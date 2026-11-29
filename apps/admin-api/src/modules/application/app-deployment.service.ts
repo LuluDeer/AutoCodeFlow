@@ -53,6 +53,7 @@ import {
 } from "../../common/utils/safe-http.util";
 import {
   CreateDeploymentDto,
+  DeployRequestDto,
   DeploymentHeartbeatDto,
 } from "./dto/app-deployment.dto";
 // DEP-02/DEP-03: 灰度（canary）批次 + manifest 健康探针 + 自动回滚
@@ -234,6 +235,13 @@ export interface DeploymentApprovalIntent {
    * false / undefined ⇒ 沿用「只看应用开关」的旧语义。
    */
   forceApproval?: boolean;
+  /**
+   * Round5 跨用户申请：目标设备 executorId（他人设备）。
+   * 只在 `authorizationRequired === true` 时写入 approvalMeta。
+   */
+  requestedExecutorId?: string;
+  /** Round5：该行需目标设备属主（或 ADMIN）授权后才可下发。 */
+  authorizationRequired?: boolean;
 }
 
 @Injectable()
@@ -444,11 +452,21 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     page = 1,
     limit = 20,
     approvalStatus?: string,
+    // Round5 读面过滤：非 ADMIN 传自己绑定设备的 executorId 集合；
+    // undefined（ADMIN/内部调用）= 不过滤，逐字节保持既有语义。
+    executorIds?: string[],
   ): Promise<{ data: AppDeployment[]; total: number }> {
     const where: import("typeorm").FindOptionsWhere<AppDeployment> = {};
     if (applicationId) where.applicationId = applicationId;
     // DEP-04: 审批待办列表过滤（值域由 controller DTO IsEnum 把关）。
     if (approvalStatus) where.approvalStatus = approvalStatus;
+    if (executorIds) {
+      // 空集合必须返回零行；用一个不可能的 UUID 代替 In([]) 以避开
+      // TypeORM 版本对空 IN 列表的行为差异。
+      where.executorId = In(
+        executorIds.length ? executorIds : ["__round5_no_executor__"],
+      );
+    }
     const [data, total] = await this.repo.findAndCount({
       where,
       order: { createdAt: "DESC" },
@@ -1252,6 +1270,17 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       // 无限堆积）；ONCE 是"跑完即止"的保守缺省，显式想要常驻的调用方
       // 一定会传 runMode。前端 18130d66 起按应用形态显式默认，该缺省只
       // 兜住 API 直调/旧客户端路径。
+      // Round5 跨用户申请：目标设备与"需授权"标记随冻结行落 approvalMeta。
+      // 申请人身份/时刻一律取服务端 JWT 主体与服务器时间——不接受调用方自报，
+      // 防止把 requestedBy 伪造成设备属主或他人。
+      const requestedAt = new Date().toISOString();
+      const crossUserMeta =
+        intent?.authorizationRequired === true && intent?.requestedExecutorId
+          ? {
+              requestedExecutorId: intent.requestedExecutorId,
+              authorizationRequired: true as const,
+            }
+          : {};
       const request = this.repo.create({
         applicationId,
         executorId: executor.id,
@@ -1264,7 +1293,8 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
         approvalMeta: {
           requestedBy: actor?.id ?? null,
           requestedByName: actor?.name ?? null,
-          requestedAt: new Date().toISOString(),
+          requestedAt,
+          ...crossUserMeta,
         },
         // FEAT-20: 提交动作来源落列（审批行与其派发行同源，approve 接力时
         // 覆写为 approval 语义）。
@@ -1468,6 +1498,65 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     return this.maskDeploymentForRead(saved);
   }
 
+  /**
+   * Round5：申请部署到**他人设备**。复用 deploy() 的 forceApproval 冻结分支：
+   * 落 pending_approval 行 + approvalMeta 授权痕迹，**不 push 到执行器**。
+   * 真正的下发只发生在 approveDeployment()（由目标设备属主或 ADMIN 触发）。
+   *
+   * 与普通 deploy 的两点差异：
+   *   ① executorId 必填且必须存在——不走 deploy() 的"悬空 id 重新选机"兜底，
+   *      否则申请会落到一台申请人并未指定的设备上；
+   *   ② intent 带 requestedExecutorId/authorizationRequired，让属主在待办里
+   *      能据 approvalMeta 判定这是跨设备申请。
+   */
+  async requestDeployToExecutor(
+    applicationId: string,
+    dto: DeployRequestDto,
+    actor?: DeploymentApprovalActor,
+  ): Promise<AppDeployment> {
+    // 非法/不存在的 executorId ⇒ EXECUTOR_NOT_FOUND（404），不建行。
+    // R16: findOne 抛的 AppError("EXECUTOR_NOT_FOUND") 是统一 404，不携带
+    // 设备细节（存在性差异只体现在"能否建行"这一产品语义上，错误信息同形）。
+    await this.executorService.findOne(dto.executorId);
+
+    // R16：每用户每设备 pending 申请去重——同一 executorId + userId 已有
+    // pending approval 时返回 409，防止审批洪水（骚扰式重复申请）。
+    // 用 find + 内存过滤而非 jsonb 路径查询：跨 DB 可移植，且 pending 行数
+    // 被 in-flight 闸约束，规模可控。
+    if (actor?.id != null) {
+      const pendingRows = await this.repo.find({
+        where: {
+          executorId: dto.executorId,
+          approvalStatus: DeploymentApprovalStatus.PENDING_APPROVAL,
+          status: DeploymentStatus.PENDING,
+        },
+      });
+      const duplicate = (pendingRows ?? []).some(
+        (row) => row.approvalMeta?.requestedBy === actor.id,
+      );
+      if (duplicate) {
+        throw new AppError(ErrorCode.APP_DEPLOYMENT_ALREADY_IN_FLIGHT, {
+          name: applicationId,
+          detail: ` (pending deploy-request to executor ${dto.executorId} by user ${actor.id})`,
+        });
+      }
+    }
+
+    return this.deploy(
+      applicationId,
+      dto,
+      actor,
+      actor?.name
+        ? { operator: actor.name, triggerType: DeploymentTriggerType.MANUAL }
+        : undefined,
+      {
+        forceApproval: true,
+        requestedExecutorId: dto.executorId,
+        authorizationRequired: true,
+      },
+    );
+  }
+
   // -----------------------------------------------------------------------
   // DEP-04: deployment approval flow
   // -----------------------------------------------------------------------
@@ -1484,18 +1573,51 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
    * 编排顺序（决策落库 → 推送执行器 → 审计留痕 → 事件落库 → 掩码返回）
    * 在协作者内保持不变，见协作者类头注「时序不变量」。
    */
+  /**
+   * Round5：审批人类型（owner=设备属主 / admin=平台管理员）落 approvalMeta。
+   * 决策本身已由协作者 CAS 提交，这里只补一个审计标记；失败仅 warn，不回滚
+   * 已生效的审批（与审计/事件 best-effort 同口径）。
+   */
+  private async stampApproverKind(
+    deploymentId: string,
+    row: AppDeployment,
+    kind?: "owner" | "admin",
+  ): Promise<void> {
+    if (!kind) return;
+    const approvalMeta: Record<string, any> = {
+      ...(row.approvalMeta ?? {}),
+      approverKind: kind,
+    };
+    row.approvalMeta = approvalMeta;
+    try {
+      // adr-026-exempt: 审批决策本身已由协作者 CAS（approvalStatus=PENDING_APPROVAL
+      // 谓词）提交；这里只补 jsonb 审计标记 approverKind（非状态列），best-effort
+      // 不回滚已生效决策——按 id 单键更新不会覆盖并发写入的状态列。
+      await this.repo.update({ id: deploymentId }, { approvalMeta });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Approver kind stamp failed for deployment ${deploymentId}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
   async approveDeployment(
     deploymentId: string,
     actor: DeploymentApprovalActor,
     reason?: string,
     trigger?: DeploymentTriggerContext,
+    // Round5: controller 按 JWT role 传 owner/admin；内部直调不传 ⇒ 不补标记。
+    approverKind?: "owner" | "admin",
   ): Promise<AppDeployment> {
-    return this.approval.approveDeployment(
+    const result = await this.approval.approveDeployment(
       deploymentId,
       actor,
       reason,
       trigger,
     );
+    await this.stampApproverKind(deploymentId, result, approverKind);
+    return result;
   }
 
   /** DEP-04: 审批拒绝——终态落 FAILED（离开 in-flight 集合），reason 随
@@ -1512,8 +1634,16 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     deploymentId: string,
     actor: DeploymentApprovalActor,
     reason?: string,
+    // Round5: owner/admin 审计标记，语义同 approveDeployment。
+    approverKind?: "owner" | "admin",
   ): Promise<AppDeployment> {
-    return this.approval.rejectDeployment(deploymentId, actor, reason);
+    const result = await this.approval.rejectDeployment(
+      deploymentId,
+      actor,
+      reason,
+    );
+    await this.stampApproverKind(deploymentId, result, approverKind);
+    return result;
   }
 
   /** DEP-04: 提交者撤回自己的待审批请求（第二人规则的镜像面——其他管理员

@@ -92,6 +92,44 @@ export class CreateDeploymentDto {
   startCommand?: string;
 }
 
+/**
+ * Round5：申请把应用部署到**他人设备**。
+ *
+ * 与普通 deploy 的差别只有一处：`executorId` 必填（目标设备由申请人点名，
+ * 不走"自动选负载最低设备"），服务端强制冻结为待审批行，等待该设备属主
+ * （或 ADMIN）授权后才下发。其余部署字段与 CreateDeploymentDto 同口径。
+ */
+export class DeployRequestDto {
+  @ApiProperty({
+    description: "目标执行器 ID（他人设备；需该设备属主授权后才会下发）",
+  })
+  @IsUUID()
+  executorId: string;
+
+  @ApiPropertyOptional({ enum: RunMode, default: RunMode.DAEMON })
+  @IsEnum(RunMode)
+  @IsOptional()
+  runMode?: RunMode;
+
+  @ApiPropertyOptional({
+    description: `环境变量覆盖（≤${DEPLOYMENT_ENV_MAX_KEYS} 个键，每个值 ≤${DEPLOYMENT_ENV_VALUE_MAX_BYTES} 字节）`,
+    type: "object",
+    additionalProperties: { type: "string" },
+  })
+  @IsObject()
+  @Validate(DeploymentEnvSizeConstraint)
+  @IsOptional()
+  env?: Record<string, string>;
+
+  @ApiPropertyOptional({
+    description: "启动命令覆盖（留空则使用 manifest 的 entrypoint）",
+  })
+  @IsString()
+  @MaxLength(2000)
+  @IsOptional()
+  startCommand?: string;
+}
+
 /** DEP-04: 审批动作请求体（approve/reject 共用；reason 可选 ≤200，拒绝时
  *  建议携带——随 approvalMeta/statusMessage 留痕，语义对齐 AUTH-05）。 */
 export class ApprovalActionDto {
