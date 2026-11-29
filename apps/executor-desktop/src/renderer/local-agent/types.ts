@@ -8,6 +8,7 @@
 
 export type LocalSessionStatus =
   | 'idle'
+  | 'queued'
   | 'running'
   | 'waiting_approval'
   | 'succeeded'
@@ -15,6 +16,26 @@ export type LocalSessionStatus =
   | 'cancelled';
 
 export type ApprovalScope = 'once' | 'session' | 'workspace';
+
+/** 与 main/local-agent/types.ts 同形；稳定码，UI 按码选 CTA。 */
+export type LocalFailureCode =
+  | 'llm_unauthorized'
+  | 'llm_unreachable'
+  | 'approval_denied'
+  | 'aborted'
+  | 'tool_failed'
+  | 'executor_restart'
+  | 'unknown';
+
+export type LocalFailureStage = 'preflight' | 'plan' | 'trial' | 'verify' | 'run';
+
+export interface LocalFailure {
+  code: LocalFailureCode;
+  stage: LocalFailureStage;
+  stepSeq?: number;
+  retryable: boolean;
+  hint: string;
+}
 
 /** 连接中台后可用的免本地配置模型选项（C-CORE llmFor 在 relayDeps 齐全时忽略具体 model）。 */
 export const RELAY_MODEL_ID = '__relay__';
@@ -42,6 +63,8 @@ export interface LocalStepUsage {
 
 export interface LocalStep {
   seq: number;
+  /** 稳定身份锚点；旧 preload 未投影时缺省，「从这里重试」按钮依赖它。 */
+  stepId?: string;
   kind: 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
   summary: string;
   detail?: string;
@@ -73,10 +96,17 @@ export interface LocalSession {
   status: LocalSessionStatus;
   createdAt: string;
   updatedAt: string;
+  /** 软删除时刻；缺省=未删除。 */
+  deletedAt?: string;
   model: string;
   steps: LocalStep[];
   approvals: LocalApproval[];
   error?: string;
+  lastFailure?: LocalFailure;
+  /** 全局并发闸排队态；renderer 据此显示「待恢复（第 N 位）」。 */
+  resumeState?: 'queued';
+  resumeQueuePosition?: number;
+  resumeQueueTotal?: number;
 }
 
 /** `localAgent:listSessions` 只回摘要，不携带 steps/approvals 明细。 */
@@ -170,10 +200,17 @@ export interface IpcEnvelope<T> {
 }
 
 /** renderer 侧只声明本页用到的最小桥面；L-BRIDGE 负责 preload 实际暴露。 */
+export interface LocalForkSessionInput {
+  id: string;
+  targetStepId: string;
+}
+
 export interface LocalAgentBridge {
   listSessions: () => Promise<IpcEnvelope<LocalSessionSummary[]>>;
   getSession: (id: string) => Promise<IpcEnvelope<LocalSession | null>>;
   createSession: (input: LocalCreateSessionInput) => Promise<IpcEnvelope<LocalSession>>;
+  /** 从这里重试：通道 localAgent:forkSession；lead 接线前按可选方法守卫降级。 */
+  forkSession?: (input: LocalForkSessionInput) => Promise<IpcEnvelope<LocalSession>>;
   sendMessage: (input: LocalSendMessageInput) => Promise<IpcEnvelope<LocalSession>>;
   cancel: (id: string) => Promise<IpcEnvelope<LocalSession>>;
   decideApproval: (input: LocalDecisionInput) => Promise<IpcEnvelope<LocalSession>>;

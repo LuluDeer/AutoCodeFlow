@@ -74,10 +74,47 @@ type _Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 
 // 会建同形类型），preload 与 d.ts 两份同形投影由编译期断言钉住关键形状。
 export type LocalAgentResult<T> = { ok: true; data: T } | { ok: false; error: string };
 export type LocalSessionStatus =
-  | 'idle' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
+  | 'idle' | 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
 export type LocalStepKind =
   | 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
 export type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
+
+export interface ConnectionStatusView {
+  state: 'unconfigured' | 'connecting' | 'connected' | 'unreachable' | 'auth_invalid';
+  reason: 'unconfigured' | 'not_probed' | 'ok' | 'network' | 'unauthorized' | 'version' | 'timeout';
+  message: string;
+  checkedAt: string;
+  baseUrlMasked: string;
+  version: string;
+}
+export interface LocalProgramView {
+  id: string;
+  name: string;
+  status: string;
+  address: string;
+}
+
+/** 工作台本机程序：preload 白名单投影，不含 logPath / deployDir / appRoot 等绝对路径。 */
+export interface LocalDeployedAppView {
+  appId: string;
+  appName: string | null;
+  deploymentId: string;
+  version: string | null;
+  releaseKey: string;
+  isCurrent: boolean;
+  hasLog: boolean;
+  runMode: string | null;
+}
+export type LocalRunningMapView = Record<string, { pid?: number; running?: boolean }>;
+export interface LocalAppLogView {
+  lines: string[];
+  totalLines?: number;
+  missing?: boolean;
+  error?: string;
+  truncated?: boolean;
+}
+export interface LocalAppControlResultView { ok: boolean; error?: string }
+export interface LocalExecutorStatusView { running: boolean }
 
 export interface LocalSessionSummary {
   id: string;
@@ -85,6 +122,11 @@ export interface LocalSessionSummary {
   goal: string;
   /** 仅 basename：绝对路径不进 renderer，只在 pickWorkspace 成功后作为 path 出现。 */
   workspaceRoot: string;
+  /** FNV-1a 短 hash，区分同名目录；缺字段时退回 basename 分组。 */
+  workspaceHash?: string;
+  resumeState?: string;
+  resumeQueuePosition?: number;
+  resumeQueueTotal?: number;
   status: LocalSessionStatus;
   createdAt: string;
   updatedAt: string;
@@ -92,6 +134,18 @@ export interface LocalSessionSummary {
   deletedAt?: string;
   model: string;
   error?: string;
+  /** 失败卡事实源；preload 白名单投影，hint 无 token/URL/绝对路径。 */
+  lastFailure?: {
+    code: 'llm_unauthorized' | 'llm_unreachable' | 'approval_denied' | 'aborted' | 'tool_failed' | 'executor_restart' | 'unknown';
+    stage: 'preflight' | 'plan' | 'trial' | 'verify' | 'run';
+    stepSeq?: number;
+    retryable: boolean;
+    hint: string;
+  };
+  /** 全局并发闸排队态；preload 白名单投影，缺字段时 UI 回落旧文案。 */
+  resumeState?: 'queued';
+  resumeQueuePosition?: number;
+  resumeQueueTotal?: number;
 }
 /**
  * 本步 LLM 用量；字段全部可选，preload 只投影实际存在的有限数字。
@@ -105,6 +159,8 @@ export interface LocalStepUsage {
 }
 export interface LocalStep {
   seq: number;
+  /** 稳定步骤身份；分叉/撤销用它锚定，seq 只用于展示排序。 */
+  stepId?: string;
   kind: LocalStepKind;
   summary: string;
   detail?: string;
@@ -365,10 +421,56 @@ export interface ElectronApiBridge {
   restoreSession: (id: string) => Promise<LocalAgentResult<{ restored: boolean }>>;
   purgeSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   exportSession: (id: string) => Promise<LocalAgentResult<LocalSession | null>>;
+  /** 从某一步分叉出新会话并自动起跑；原会话字节不变。 */
+  forkSession: (input: { id: string; targetStepId: string }) => Promise<LocalAgentResult<LocalSession | null>>;
+  /** 撤销某步的文件改动；renderer 只传 {sessionId, seq}，真实路径在主进程取。 */
+  revertFile: (input: { sessionId: string; seq: number }) => Promise<
+    LocalAgentResult<{ ok: true } | { ok: false; error: string }>
+  >;
+  /** checkpoint 组合回退：对话 / 文件 / 两者，原子预检 + 倒序回放 + 补偿。 */
+  rewindToCheckpoint: (input: {
+    id: string;
+    targetStepId: string;
+    scope: 'conversation' | 'workspace' | 'both';
+  }) => Promise<LocalAgentResult<{
+    ok: boolean;
+    strategy?: string;
+    scope?: string;
+    sessionId?: string;
+    restored?: unknown[];
+    restoredCount?: number;
+    failed?: Array<{ seq?: number; stepId?: string; path?: string; reason?: string }>;
+    error?: string;
+  }>>;
+  /** 本机模型端点探测：候选只含 baseUrl/model/source，无 apiKey。 */
+  /** 最近工作区（绝对路径，最多 10），用于新建时复用；只有此通道与 pickWorkspace 回传绝对路径。 */
+  readRecentWorkspaces: () => Promise<LocalAgentResult<string[]>>;
+  probeLocalProviders: () => Promise<LocalAgentResult<{
+    candidates: Array<{ id: string; baseUrl: string; model: string; source: string }>;
+    failures: Array<{ baseUrl: string; reason: string; detail?: string }>;
+  }>>;
   /** 中台连接态：只读状态 / 显式探活 / 本机程序只读列表。 */
   getConnectionStatus: () => Promise<LocalAgentResult<ConnectionStatusView>>;
   probeConnection: () => Promise<LocalAgentResult<ConnectionStatusView>>;
   listLocalPrograms: () => Promise<LocalAgentResult<LocalProgramView[]>>;
+  /** 工作台本机部署程序：复用 apps:*，由 preload 做字段白名单投影。 */
+  localAgentListDeployedApps: () => Promise<LocalAgentResult<LocalDeployedAppView[]>>;
+  localAgentGetRunningApps: () => Promise<LocalAgentResult<LocalRunningMapView>>;
+  localAgentReadAppLog: (input: {
+    appId: string;
+    releaseKey: string;
+    fromLine?: number;
+  }) => Promise<LocalAgentResult<LocalAppLogView>>;
+  localAgentStartApp: (
+    appId: string,
+    releaseKey: string,
+  ) => Promise<LocalAgentResult<LocalAppControlResultView>>;
+  localAgentStopApp: (
+    appId: string,
+    releaseKey: string,
+  ) => Promise<LocalAgentResult<LocalAppControlResultView>>;
+  /** 只回进程是否运行；config / token 不进此通道。 */
+  localAgentGetExecutorStatus: () => Promise<LocalAgentResult<LocalExecutorStatusView>>;
   getProviders: () => Promise<LocalAgentResult<LocalProviderView[]>>;
   saveProvider: (input: {
     id: string;
@@ -392,6 +494,11 @@ export interface ElectronApiBridge {
     path?: string;
     sessionId?: string;
   }) => Promise<LocalAgentResult<WorkspaceFileView>>;
+  /** 结果可用性：只传 sessionId + 相对路径；主进程 containment 后 shell.openPath。 */
+  revealWorkspacePath: (input: {
+    sessionId: string;
+    relPath: string;
+  }) => Promise<LocalAgentResult<{ ok: boolean; error?: string }>>;
 
   // ── A-BRIDGE：连接中台高级操作（嵌套命名空间）────────────────────────────
   acfConsole: AcfConsoleBridge;
@@ -449,6 +556,17 @@ type _StopAppTakesIdAndReleaseKey = Assert<
       : false
     : false
 >;
+/** 本机程序投影不携带绝对路径，日志入口由 appId+releaseKey 在 preload 内反查。 */
+type _LocalDeployedAppHasNoAbsolutePath = Assert<
+  'logPath' extends keyof LocalDeployedAppView ? false : true
+>;
+type _LocalAppControlTakesIdAndReleaseKey = Assert<
+  Parameters<ElectronApiBridge['localAgentStartApp']>[0] extends string
+    ? Parameters<ElectronApiBridge['localAgentStartApp']>[1] extends string
+      ? true
+      : false
+    : false
+>;
 type _WorkspaceFileListIsBounded = Assert<
   ReturnType<ElectronApiBridge['listWorkspaceFiles']> extends Promise<LocalAgentResult<string[]>>
     ? true
@@ -460,6 +578,10 @@ type _WorkspaceFileContentIsBounded = Assert<
   >
     ? true
     : false
+>;
+/** 打开目录只接受 sessionId + 相对路径，绝不把 workspaceRoot 绝对路径交给 renderer。 */
+type _RevealWorkspacePathIsRelative = Assert<
+  'workspaceRoot' extends keyof Parameters<ElectronApiBridge['revealWorkspacePath']>[0] ? false : true
 >;
 
 declare global {

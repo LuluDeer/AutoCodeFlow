@@ -16,7 +16,10 @@ import SessionTimeline from '../local-agent/components/SessionTimeline';
 import SessionInspector from '../local-agent/components/SessionInspector';
 import WorkbenchHeader from '../local-agent/components/WorkbenchHeader';
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import ConnectionPanel from '../local-agent/components/ConnectionPanel';
 import { t } from '../local-agent/components/shared';
+import { tSession } from '../local-agent/texts-session';
+import Icon from '../components/Icon';
 
 export default function LocalWorkbench({ active }: { active: boolean }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
@@ -48,7 +51,27 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
         onDismissError={() => c.setActionError(null)}
       />
 
-      <div className={`localwb-grid is-drawer-${c.drawer}`}>
+      <ConnectionPanel compact />
+
+      {/* ONE-LINE-START：平台连接降级为可选高级入口——显眼但不占主视觉。 */}
+      <div
+        className="localwb-connect-entry"
+        data-testid="open-platform-wizard"
+        style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 12px' }}
+      >
+        <button
+          type="button"
+          className="btn btn-sm btn-outline"
+          onClick={() => {
+            if (typeof window.electronAPI?.openWizard === 'function') void window.electronAPI.openWizard();
+            else window.location.hash = 'wizard';
+          }}
+        >
+          <Icon name="link" className="icon-xs" /> {tSession('localWb3.connect.advanced')}
+        </button>
+      </div>
+
+      <div className={`localwb-grid is-drawer-${c.drawer}`} data-testid="wb-grid">
         {c.drawer !== 'none' ? (
           <button
             type="button"
@@ -61,6 +84,9 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
         <SessionRail
           bridgeOk={c.bridgeOk}
           sessions={c.visibleSessions}
+          firstRun={c.firstRun}
+          recentWorkspaces={c.recentWorkspaces}
+          onUseRecent={c.useRecentWorkspace}
           query={c.query}
           showDeleted={c.showDeleted}
           onQueryChange={c.setQuery}
@@ -82,6 +108,9 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
           relayHint={c.relayHint}
           execOff={c.execOff}
           onEnableExec={() => void c.enableStandardExecution()}
+          guide={c.guide}
+          createHint={c.createHint}
+          onGuideAction={c.guideAction}
           onGoalChange={c.setGoal}
           onModelChange={c.setModel}
           onCreate={() => void c.create()}
@@ -122,14 +151,18 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
           onCancel={() => void c.cancel()}
           onOpenConfig={c.openConfig}
           onRelaunch={onRelaunch}
+          onRewindComplete={(result) => {
+            void (async () => {
+              await c.bootstrap();
+              if (result.sessionId) c.selectSession(result.sessionId);
+            })();
+          }}
         />
 
         <SessionInspector
           activeSession={c.activeSession}
           approvals={c.approvals}
           selectedProvider={c.selectedProvider}
-          actingKey={c.actingKey}
-          onDecide={onDecide}
           relayReady={c.relayReady}
           onOpenConfig={c.openConfig}
           workspaceFiles={c.workspaceFiles}
@@ -141,7 +174,6 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
           onToggleFile={c.toggleFile}
           onPreviewFile={(path) => void c.previewFile(path)}
           onRefreshFiles={() => void c.refreshFiles()}
-          onRelaunch={onRelaunch}
         />
       </div>
     </section>

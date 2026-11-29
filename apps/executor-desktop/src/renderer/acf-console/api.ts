@@ -24,6 +24,14 @@ import type {
   BridgeMethod,
 } from './types';
 import { expectOk, readEnvelopeData } from './view-model';
+import type { SopBump } from './view-model';
+
+/** 门禁切片新增：按档位发布；types.ts 的 boolean bump 仍向后兼容。 */
+export interface GatePublishInput {
+  id: string;
+  bump: SopBump;
+  changelog: string;
+}
 
 type InvokeFn = (...args: unknown[]) => Promise<unknown>;
 
@@ -136,10 +144,14 @@ export async function listSopDrafts(): Promise<unknown> {
   return invokeData<unknown>('listSopDrafts', [], 'SOP 草稿列表读取失败');
 }
 
-export async function publishSop(input: AcfPublishInput): Promise<void> {
+export async function publishSop(input: AcfPublishInput | GatePublishInput): Promise<void> {
+  const raw: unknown = input?.bump;
+  const tier: SopBump | null =
+    raw === 'patch' || raw === 'minor' || raw === 'major' ? raw : null;
   const payload: Record<string, unknown> = {
     id: nonempty(input?.id, 'SOP ID'),
-    bump: input?.bump === true,
+    // 档位字符串优先；旧 boolean 契约原样透传，主进程两种都认。
+    bump: tier ?? (input?.bump === true),
   };
   if (typeof input?.changelog === 'string' && input.changelog.trim() !== '') {
     payload.changelog = input.changelog.trim();

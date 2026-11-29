@@ -2368,6 +2368,19 @@ await import('./pages/status/status-helpers.selftest.mjs');
 // Round9-21：本轮新增的 renderer selftest 统一接线（真执行，防"写了没跑"）。
 await import('./acf-console/acf-console.selftest.mjs');
 await import('./local-agent/local-agent.selftest.mjs');
+await import('./local-agent/revert-ui.selftest.mjs');
+await import('./local-agent/bridge-console.selftest.mjs');
+await import('./local-agent/rewind-ui.selftest.mjs');
+await import('./local-agent/connection-state.selftest.mjs');
+await import('./local-agent/wb-ia.selftest.mjs');
+await import('./local-agent/first-run-workbench.selftest.mjs');
+await import('./local-agent/result-util.selftest.mjs');
+await import('./local-agent/offline-diag.selftest.mjs');
+await import('./acf-console/console-gate.selftest.mjs');
+await import('./pages/config/local-model-autodetect.selftest.mjs');
+await import('./pages/config/probe-cors-fallback.selftest.mjs');
+await import('./local-agent/relay-dynamic.selftest.mjs');
+await import('./local-agent/workspace-hub.selftest.mjs');
 await import('./pages/apps/apps-control.selftest.mjs');
 await import('./pages/config/local-model-form.selftest.mjs');
 

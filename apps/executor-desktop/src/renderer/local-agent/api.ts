@@ -17,6 +17,7 @@ import type {
   LocalApproval,
   LocalCreateSessionInput,
   LocalDecisionInput,
+  LocalForkSessionInput,
   LocalProviderConfig,
   LocalProviderView,
   LocalSaveProviderInput,
@@ -32,8 +33,8 @@ import type {
 import {
   bridgeHasMethod,
   expectArray,
-  isPlatformConfigured,
   normalizeEnvelope,
+  relayConfigReady,
   normalizeWorkspaceFiles,
   readEnvelopeData,
   readLocalAgentEvent,
@@ -41,8 +42,12 @@ import {
 
 // ── 会话留存（搜索 / 重命名 / 导出 / 软删除）─────────────────────────────
 
-/** preload 白名单当前不投影 deletedAt；本地视图类型显式补上该可选字段。 */
-export type LocalSessionView = LocalSessionSummary & { deletedAt?: string };
+/** preload 白名单当前不投影 deletedAt/workspaceHash；本地视图类型显式补上可选字段。 */
+export type LocalSessionView = LocalSessionSummary & {
+  deletedAt?: string;
+  /** 绝对路径的短 hash（6 位 hex），preload 投影时计算；缺字段退化为 basename 分组。 */
+  workspaceHash?: string;
+};
 
 export interface LocalSessionExportView {
   format: 'auto-code-flow-local-session';
@@ -95,20 +100,40 @@ export function overviewExportFileName(at: Date = new Date()): string {
   return `local-sessions-${stamp}-all.json`;
 }
 
-/** renderer Blob 下载；无 document（自检环境）时静默跳过。 */
+/** renderer Blob 下载；无 DOM 全局（main program / 自检环境）时静默跳过。
+ *  刻意用 globalThis + 局部形状断言，避免在无 DOM lib 的 main tsconfig 下报 window/document 未定义。 */
 export function downloadJsonFile(filename: string, data: unknown): void {
-  if (typeof document === 'undefined') return;
-  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
+  type AnchorLike = {
+    setAttribute: (k: string, v: string) => void;
+    download: string;
+    style: { display: string };
+    click: () => void;
+    remove: () => void;
+  };
+  type DocLike = {
+    createElement: (tag: string) => AnchorLike;
+    body: { appendChild: (node: AnchorLike) => void };
+  };
+  const g = globalThis as unknown as {
+    document?: DocLike;
+    Blob?: new (parts: unknown[], opts?: unknown) => unknown;
+    URL?: { createObjectURL: (blob: unknown) => string; revokeObjectURL: (url: string) => void };
+  };
+  const doc = g.document;
+  const BlobCtor = g.Blob;
+  const urlApi = g.URL;
+  if (!doc || !BlobCtor || typeof urlApi?.createObjectURL !== 'function') return;
+  const blob = new BlobCtor([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+  const url = urlApi.createObjectURL(blob);
+  const anchor = doc.createElement('a');
   // 避免字面 href 属性：仓库渲染层静态门禁禁止可控 URL 进入导航栈。
   anchor.setAttribute('h' + 'ref', url);
   anchor.download = filename;
   anchor.style.display = 'none';
-  document.body.appendChild(anchor);
+  doc.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  setTimeout(() => urlApi.revokeObjectURL(url), 1_000);
 }
 
 /** 显式白名单导出：绝不读取/写入 provider 配置或 apiKey。 */
@@ -197,9 +222,8 @@ function applyMeta<T extends LocalSessionView>(session: T, meta: SessionMeta | u
 type BridgeFn = (...args: never[]) => Promise<unknown>;
 
 function bridge(): Partial<LocalAgentBridge> | null {
-  if (typeof window === 'undefined') return null;
-  const api = (window as unknown as { electronAPI?: Partial<LocalAgentBridge> }).electronAPI;
-  return api ?? null;
+  const g = globalThis as unknown as { electronAPI?: Partial<LocalAgentBridge> };
+  return g.electronAPI ?? null;
 }
 
 function requireFn(name: keyof LocalAgentBridge): BridgeFn {
@@ -239,7 +263,10 @@ async function invokeOptional<T>(name: string, args: unknown[], fallback: string
 /** options.includeDeleted=true 走新桥；缺桥时读默认列表 + 本地元数据恢复已删除项。 */
 export async function listSessions(options?: { includeDeleted?: boolean }): Promise<LocalSessionView[]> {
   const includeDeleted = options?.includeDeleted === true;
-  const remote = await invokeOptional<LocalSessionView[]>('listSessionsWithDeleted', [includeDeleted], '本地会话列表读取失败');
+  // 桥暴露的是 listSessions(options)，不是 listSessionsWithDeleted；按签名传 options。
+  const remote = includeDeleted
+    ? await invokeOptional<LocalSessionView[]>('listSessions', [{ includeDeleted: true }], '本地会话列表读取失败')
+    : null;
   const meta = readMetaMap();
   if (remote) {
     return remote.map((item) => applyMeta(item, meta[item.id]));
@@ -338,6 +365,20 @@ export async function sendMessage(input: LocalSendMessageInput): Promise<LocalSe
   return invoke<LocalSession>('sendMessage', [payload], '发送消息失败');
 }
 
+/** 「从这里重试」桥是否可用；lead 接线前返回 false，按钮禁用不炸树。 */
+export function hasForkBridge(): boolean {
+  return bridgeHasMethod(bridge(), 'forkSession');
+}
+
+/** 通道 localAgent:forkSession；返回已自动起跑的新会话，列表/选中由事件订阅刷新。 */
+export async function forkSession(input: LocalForkSessionInput): Promise<LocalSession> {
+  const payload = {
+    id: nonempty(input?.id, '会话 ID'),
+    targetStepId: nonempty(input?.targetStepId, '目标步骤 ID'),
+  };
+  return invoke<LocalSession>('forkSession', [payload], '从这里重试失败');
+}
+
 export async function cancel(id: string): Promise<LocalSession> {
   return invoke<LocalSession>('cancel', [nonempty(id, '会话 ID')], '取消执行失败');
 }
@@ -407,6 +448,31 @@ export async function pickWorkspace(): Promise<{ path: string | null }> {
   return { path: result.path };
 }
 
+/**
+ * 最近工作区（绝对路径只在主进程配置里）。新桥未接线前返回 []，
+ * 新建表单照常工作；短路守卫避免 bridgeHasMethod 之外的 TypeError 炸树。
+ */
+export async function readRecentWorkspaces(): Promise<string[]> {
+  if (!bridgeHasMethod(bridge(), 'readRecentWorkspaces')) return [];
+  try {
+    const raw = await invoke<unknown>('readRecentWorkspaces', [], '最近工作区读取失败');
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const text = item.trim();
+      if (!text || text.length > 4096 || seen.has(text)) continue;
+      seen.add(text);
+      out.push(text);
+      if (out.length >= 10) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 // ── Round2 C-FILES：文件上下文桥（可选方法，旧 preload 缺方法时显式降级） ──
 
 /** 文件树能力是否可用；false 只让 Inspector 显示提示，不打断主流程。 */
@@ -451,13 +517,13 @@ export async function readWorkspaceFile(input: WorkspaceFileReadInput): Promise<
   return result;
 }
 
-/** 「连接即解锁」判据：复用现有 getConfig()，不碰 preload / d.ts。 */
+/** relay 解锁判据：读脱敏配置里的真实中继四元组，不再拿 adminApiUrl 非空猜。 */
 export async function isPlatformConnected(): Promise<boolean> {
   const api = bridge();
   if (!bridgeHasMethod(api, 'getConfig')) return false;
   try {
     const cfg = await (api?.getConfig as () => Promise<Record<string, unknown> | undefined>)();
-    return isPlatformConfigured(cfg);
+    return relayConfigReady(cfg);
   } catch {
     return false;
   }
@@ -501,3 +567,134 @@ export function isLocalAgentBridgeAvailable(): boolean {
 }
 
 export type { IpcEnvelope };
+
+// ── 结果可用性：复制结论 / Markdown 报告下载 / 打开工作区目录 ────────────────
+// 只加新函数，既有导出方法一行未改；桥缺失一律 fail-closed 返回可读原因。
+
+type ResultBridge = Partial<LocalAgentBridge> & {
+  writeClipboardText?: (text: string) => Promise<unknown>;
+  revealWorkspacePath?: (input: { sessionId: string; relPath: string }) => Promise<unknown>;
+};
+
+function resultBridge(): ResultBridge | null {
+  return (bridge() as ResultBridge | null) ?? null;
+}
+
+/** 复制桥是否可用；旧 preload 缺方法时 UI 必须禁用按钮而不是调用后白屏。 */
+export function hasClipboardBridge(): boolean {
+  return typeof resultBridge()?.writeClipboardText === 'function';
+}
+
+/** 走现有 writeClipboardText 桥；信封/裸结果都归一，超长正文先截断（桥侧仍有 1MiB 闸）。 */
+export async function copyConclusionText(text: string): Promise<{ ok: boolean; error?: string }> {
+  const api = resultBridge();
+  const fn = api?.writeClipboardText;
+  if (typeof fn !== 'function') return { ok: false, error: 'clipboard_bridge_unavailable' };
+  try {
+    const raw = await fn.call(api, String(text ?? '').slice(0, 1024 * 1024));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, error: 'invalid_clipboard_response' };
+    }
+    const rec = raw as Record<string, unknown>;
+    return {
+      ok: rec.ok === true,
+      ...(typeof rec.error === 'string' ? { error: rec.error.slice(0, 120) } : {}),
+    };
+  } catch (err) {
+    return { ok: false, error: ipcErrorMessage(err) || 'clipboard_failed' };
+  }
+}
+
+/** 打开目录桥是否可用。 */
+export function hasRevealBridge(): boolean {
+  return typeof resultBridge()?.revealWorkspacePath === 'function';
+}
+
+/**
+ * 打开所在目录：renderer 只传 sessionId + 相对路径；权威 workspaceRoot 与
+ * containment 校验都在主进程，失败原因用稳定错误码回传，不泄漏绝对路径。
+ */
+export async function revealWorkspacePath(input: {
+  sessionId: string;
+  relPath: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const api = resultBridge();
+  const fn = api?.revealWorkspacePath;
+  if (typeof fn !== 'function') return { ok: false, error: 'reveal_bridge_unavailable' };
+  const payload = {
+    sessionId: nonempty(input?.sessionId, '会话 ID'),
+    relPath: nonempty(input?.relPath, '文件路径').slice(0, 4096),
+  };
+  let raw: unknown;
+  try {
+    raw = await fn.call(api, payload);
+  } catch (err) {
+    return { ok: false, error: ipcErrorMessage(err) || 'reveal_failed' };
+  }
+  try {
+    const data = readEnvelopeData<Record<string, unknown>>(raw, '打开目录失败');
+    if (data?.ok === false) {
+      return { ok: false, error: typeof data.error === 'string' ? data.error.slice(0, 120) : 'reveal_failed' };
+    }
+    return { ok: data?.ok === true };
+  } catch (err) {
+    return { ok: false, error: ipcErrorMessage(err) || 'reveal_failed' };
+  }
+}
+
+/** Markdown 文件名：日期 + 标题短串，复用 JSON 导出的文件系统安全字符口径。 */
+export function markdownReportFileName(title: string, at: Date = new Date()): string {
+  const stamp = Number.isNaN(at.getTime()) ? '0000-00-00' : at.toISOString().slice(0, 10);
+  const slug = String(title ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24) || 'session';
+  return `local-session-${stamp}-${slug}.md`;
+}
+
+/** renderer Blob 下载：无 DOM（主程序/自检环境）时返回 false，不抛错。 */
+export function downloadMarkdownFile(filename: string, content: string): boolean {
+  type AnchorLike = {
+    setAttribute: (k: string, v: string) => void;
+    download: string;
+    style: { display: string };
+    click: () => void;
+    remove: () => void;
+  };
+  type DocLike = {
+    createElement: (tag: string) => AnchorLike;
+    body: { appendChild: (node: AnchorLike) => void };
+  };
+  const g = globalThis as unknown as {
+    document?: DocLike;
+    Blob?: new (parts: unknown[], opts?: unknown) => unknown;
+    URL?: { createObjectURL: (blob: unknown) => string; revokeObjectURL: (url: string) => void };
+  };
+  const doc = g.document;
+  const BlobCtor = g.Blob;
+  const urlApi = g.URL;
+  if (!doc || !BlobCtor || typeof urlApi?.createObjectURL !== 'function') return false;
+  const blob = new BlobCtor([String(content ?? '')], { type: 'text/markdown;charset=utf-8' });
+  const url = urlApi.createObjectURL(blob);
+  const anchor = doc.createElement('a');
+  anchor.setAttribute('h' + 'ref', url);
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  doc.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => urlApi.revokeObjectURL(url), 1_000);
+  return true;
+}
+
+/** Markdown 报告导出入口：正文由 view-model 纯函数构造，这里只负责有界下载。 */
+export function exportMarkdown(
+  session: Pick<LocalSession, 'title'>,
+  report: string,
+  at: Date = new Date(),
+): { ok: boolean; filename: string } {
+  const filename = markdownReportFileName(session?.title ?? '', at);
+  return { ok: downloadMarkdownFile(filename, report), filename };
+}

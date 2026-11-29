@@ -38,6 +38,8 @@ export interface SectionCardProps {
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
+  /** 门禁分区隐藏「刷新」：USER 点了仍会 403，不给无效入口。 */
+  refreshHidden?: boolean;
   children: React.ReactNode;
 }
 
@@ -47,6 +49,7 @@ export function SectionCard({
   loading,
   error,
   onRefresh,
+  refreshHidden,
   children,
 }: SectionCardProps): React.JSX.Element {
   return (
@@ -56,9 +59,11 @@ export function SectionCard({
           <h3>{title}</h3>
           {desc ? <p className="acfc-card-desc">{desc}</p> : null}
         </div>
-        <button type="button" className="acfc-btn acfc-btn-ghost" onClick={onRefresh} disabled={loading}>
-          {t('acfConsole.action.refresh')}
-        </button>
+        {refreshHidden ? null : (
+          <button type="button" className="acfc-btn acfc-btn-ghost" onClick={onRefresh} disabled={loading}>
+            {t('acfConsole.action.refresh')}
+          </button>
+        )}
       </div>
       <ErrorBar message={error} onRetry={onRefresh} />
       {loading ? <p className="acfc-loading" role="status">{t('acfConsole.loading')}</p> : children}

@@ -173,4 +173,41 @@ check(section.includes('formKeyPlaintext'), '编辑表单按明文态显示警�
 check(section.includes('plaintextWarningText(getRendererLocale())'), '警告文案按当前 locale 选 zh/en');
 check((section.match(/info-banner warn/g) || []).length >= 2, '列表与表单各有一处黄色 info-banner.warn 警告');
 
+// ── 14. CORS / 网络错误 → 明确原因码 + 可操作 UI 文案 ──────────────────
+const CORS_HINT = '浏览器直连受限，请通过主进程探测（推荐）或配置允许跨域';
+eq(m.classifyFetchError(new TypeError('Failed to fetch')), 'cors_or_network', '浏览器 CORS/网络 TypeError → cors_or_network');
+eq(m.classifyFetchError(new Error('NetworkError when attempting to fetch resource.')), 'cors_or_network', 'NetworkError 文案 → cors_or_network');
+eq(m.classifyFetchError(new Error('fetch failed')), 'cors_or_network', 'Node fetch failed → cors_or_network');
+eq(m.classifyFetchError(new Error('boom')), 'connection-refused', '未知异常保留 connection-refused 兜底');
+eq(m.classifyFetchError(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })),
+  'connection-refused', '带 ECONNREFUSED cause 的精确网络拒绝仍判 connection-refused');
+
+// 真行为：降级探测的假 fetch 抛 TypeError，必须产出 cors_or_network 而非 connection-refused。
+const corsProbe = await m.probeLocalModels({
+  fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+  baseUrls: ['http://127.0.0.1:59999/v1'],
+});
+check(corsProbe.candidates.length === 0, 'CORS 失败无候选');
+check(corsProbe.failures.length >= 1, 'CORS 失败有失败项');
+check(corsProbe.failures.every((f) => f.reason === 'cors_or_network'), '所有失败项原因码为 cors_or_network');
+check(corsProbe.failures.some((f) => f.detail.includes(CORS_HINT)), '中文 detail 带可操作引导文案');
+
+eq(m.localAutodetectText('zh').reason.cors_or_network, CORS_HINT, '中文 UI 提示文案精确匹配');
+check(m.localAutodetectText('en').reason.cors_or_network.includes('CORS'), '英文 UI 提示含 CORS');
+check(m.probeFailureText({ baseUrl: 'http://127.0.0.1:11434/v1', reason: 'cors_or_network', detail: CORS_HINT }, 'en').includes('CORS'), '英文失败上屏文案含 CORS');
+check(m.localAutodetectText('zh').corsFallback.includes('手动填写'), '中文兜底提示指向手动填写');
+check(m.localAutodetectText('en').corsFallback.includes('fill Base URL'), '英文兜底提示指向手动填写');
+const fromBridge = m.normalizeProbeResult({ ok: true, data: {
+  failures: [{ baseUrl: 'http://127.0.0.1:11434/v1', reason: 'cors_or_network', detail: 'x' }],
+} });
+eq(fromBridge.failures.map((f) => f.reason), ['cors_or_network'], '桥返回值消毒接受 cors_or_network 原因码');
+
+// data-testid 锚点（与 e2e 契约一致）。
+for (const anchor of [
+  'config-local-model-section', 'config-local-model-probe',
+  'config-probe-candidate-${c.id}', 'config-probe-use-${c.id}', 'config-probe-cors-fallback',
+]) {
+  check(section.includes(anchor), `LocalModelSection 含 data-testid 锚点 ${anchor}`);
+}
+
 console.log(`local-model-form selftest: ${checked} checks passed`);

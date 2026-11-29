@@ -2,9 +2,12 @@
 import React from 'react';
 import { approvalStatusToken } from '../view-model';
 import type { ApprovalView } from '../types';
+import { tGate } from '../texts-gate';
 import { ErrorBar, SectionCard, StatusBadge, shortId, t } from './shared';
 
 export interface ApprovalsPanelProps {
+  /** 审批端点类级 ADMIN-only；false 时整区只读并隐藏所有决策按钮。 */
+  admin: boolean;
   items: ApprovalView[];
   loading: boolean;
   error: string | null;
@@ -18,6 +21,7 @@ export interface ApprovalsPanelProps {
 }
 
 export default function ApprovalsPanel({
+  admin,
   items,
   loading,
   error,
@@ -36,8 +40,13 @@ export default function ApprovalsPanel({
       loading={loading}
       error={error}
       onRefresh={onRefresh}
+      refreshHidden={!admin}
     >
-      {items.length === 0 ? (
+      {!admin ? (
+        <p className="acfc-hint" role="status" data-testid="acfc-gate-approvals">
+          <strong>{tGate('gate.adminRequired')}</strong> · {tGate('gate.approvals')}
+        </p>
+      ) : items.length === 0 ? (
         <p className="acfc-empty" role="status">{t('acfConsole.approval.empty')}</p>
       ) : (
         <ul className="acfc-list">
@@ -71,6 +80,7 @@ export default function ApprovalsPanel({
                   <button
                     type="button"
                     className="acfc-btn acfc-btn-primary"
+                    data-testid={`acfc-approval-grant-${item.identity}`}
                     disabled={Boolean(rowBusy)}
                     onClick={() => onDecide(item, 'grant')}
                   >
@@ -79,6 +89,7 @@ export default function ApprovalsPanel({
                   <button
                     type="button"
                     className="acfc-btn acfc-btn-danger"
+                    data-testid={`acfc-approval-deny-${item.identity}`}
                     disabled={Boolean(rowBusy)}
                     onClick={() => onDecide(item, 'deny')}
                   >

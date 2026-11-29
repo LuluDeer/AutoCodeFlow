@@ -10,6 +10,8 @@ import type {
   ApprovalScope,
   LocalAgentEvent,
   LocalApproval,
+  LocalFailureCode,
+  LocalFailureStage,
   LocalProviderView,
   LocalSession,
   LocalSessionStatus,
@@ -64,6 +66,13 @@ export function sessionSummaryOf(session: LocalSession): LocalSessionSummary {
     updatedAt: session.updatedAt,
     model: session.model,
     error: session.error,
+    ...(session.resumeState === 'queued' ? { resumeState: 'queued' as const } : {}),
+    ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1
+      ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) }
+      : {}),
+    ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1
+      ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) }
+      : {}),
   };
 }
 
@@ -112,6 +121,72 @@ export function workspaceBasename(value: string | undefined, fallback = '—'): 
   if (trimmed === '') return fallback;
   const parts = trimmed.split(/[\\/]/).filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : fallback;
+}
+
+/**
+ * 绝对路径 → 短 hash（FNV-1a 32bit 前 6 位 hex）。主进程/preload 投影时计算并随
+ * session 带出 `workspaceHash`；renderer 只拿到 basename，无法自行算绝对路径 hash。
+ * 纯函数，无 Node 依赖，selftest 可直接驱动同名目录的分组判据。
+ */
+export function projectHashOf(absolutePath: string | undefined): string {
+  if (typeof absolutePath !== 'string' || absolutePath.trim() === '') return '';
+  let hash = 0x811c9dc5;
+  const text = absolutePath.trim();
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0').slice(0, 6);
+}
+
+/** 合法 workspaceHash 判据：6 位 hex，大小写不敏感；非法值退回无 hash（旧行为）。 */
+function validProjectHash(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().toLowerCase();
+  return /^[0-9a-f]{6}$/.test(text) ? text : null;
+}
+
+/**
+ * 项目分组键 = basename + '#' + 短 hash。同名目录（不同绝对路径）不合并；
+ * 缺 workspaceHash 的历史会话退化为纯 basename，仍与旧行为一致。
+ * UI 展示名请另用 workspaceBasename()，不要把 key 直接上屏。
+ */
+export function projectKeyOf(session: {
+  workspaceRoot?: string;
+  workspaceHash?: string;
+} | null | undefined): string {
+  const name = workspaceBasename(session?.workspaceRoot, '—');
+  const hash = validProjectHash(session?.workspaceHash);
+  return hash ? `${name}#${hash}` : name;
+}
+
+export interface SessionProjectGroup<T> {
+  key: string;
+  /** 只给 UI 展示：basename，绝不带 hash/绝对路径。 */
+  label: string;
+  sessions: T[];
+}
+
+/**
+ * 会话按 projectKey 分组；组间顺序按输入首次出现（调用方通常已按 updatedAt 倒序），
+ * 组内保持输入顺序。筛选/搜索由调用方先做（传进来的是 visibleSessions），分组不再二次过滤。
+ */
+export function groupSessionsByProject<T extends { workspaceRoot?: string; workspaceHash?: string }>(
+  sessions: readonly T[],
+): SessionProjectGroup<T>[] {
+  const groups: SessionProjectGroup<T>[] = [];
+  const byKey = new Map<string, SessionProjectGroup<T>>();
+  for (const item of Array.isArray(sessions) ? sessions : []) {
+    const key = projectKeyOf(item);
+    let group = byKey.get(key);
+    if (!group) {
+      group = { key, label: workspaceBasename(item?.workspaceRoot, '—'), sessions: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.sessions.push(item);
+  }
+  return groups;
 }
 
 /** 工具入参只读展示；桥省略 toolArgs 时返回空串，不伪造内容。 */
@@ -183,13 +258,117 @@ export function recoveryNotice(
   return null;
 }
 
+/** 视图层阶段反推（不 import 主进程）：最后一条非结论步骤决定阶段。 */
+function viewStageOf(steps: readonly LocalStep[]): LocalFailureStage {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || step.kind === 'assistant') continue;
+    if (step.kind === 'trial' || (step.kind === 'tool' && step.toolName === 'local.trialRun')) return 'trial';
+    if (step.kind === 'verify') return 'verify';
+    if (step.kind === 'plan') return 'plan';
+    if (step.kind === 'tool') return step.toolName === 'local.preflight' ? 'preflight' : 'trial';
+  }
+  return 'run';
+}
+
+export interface FailureCardView {
+  code: LocalFailureCode;
+  stage: LocalFailureStage;
+  stageKey: string;
+  hintKey: string;
+  /** 可行动短句；缺 lastFailure 时回落 error 正文（仍受长度限制）。 */
+  rootCause: string;
+  stepCount: number;
+  stepSeq?: number;
+  cta: 'config' | 'relaunch';
+  retryable: boolean;
+}
+
+/** 失败卡纯函数：只有 failed 会话出卡；配置类失败定向「去配置模型」，其余「重新发起」。 */
+export function failureCardOf(
+  session: Pick<LocalSession, 'status' | 'error' | 'steps' | 'lastFailure'> | null | undefined,
+): FailureCardView | null {
+  if (!session || session.status !== 'failed') return null;
+  const steps = sortSteps(Array.isArray(session.steps) ? session.steps : []);
+  const stepCount = steps.filter((step) => step.kind !== 'assistant').length;
+  const failure = session.lastFailure;
+  const code: LocalFailureCode = failure?.code ?? 'unknown';
+  const stage: LocalFailureStage = failure?.stage ?? viewStageOf(steps);
+  const hint = typeof failure?.hint === 'string' ? failure.hint.trim() : '';
+  const error = typeof session.error === 'string' ? session.error.trim().slice(0, 200) : '';
+  return {
+    code,
+    stage,
+    stageKey: `diag.stage.${stage}`,
+    hintKey: `diag.hint.${code}`,
+    rootCause: hint || error || '未知错误',
+    stepCount,
+    ...(typeof failure?.stepSeq === 'number' && failure.stepSeq >= 1 ? { stepSeq: failure.stepSeq } : {}),
+    cta: code === 'llm_unauthorized' ? 'config' : 'relaunch',
+    retryable: failure?.retryable ?? true,
+  };
+}
+
+export interface StallHintView {
+  cta: 'cancel';
+  minutes: number;
+  status: 'running' | 'waiting_approval';
+}
+
+/** 卡住逃生：活跃态超阈值返回「取消重发」CTA；不改 runner 状态语义，只提示。 */
+export function stallHintOf(
+  session: Pick<LocalSession, 'status' | 'updatedAt'> | null | undefined,
+  nowMs: number = Date.now(),
+  staleMs = 10 * 60 * 1000,
+): StallHintView | null {
+  if (!isActiveStatus(session?.status)) return null;
+  if (!isPossiblyStalled(session, nowMs, staleMs)) return null;
+  return {
+    cta: 'cancel',
+    minutes: Math.max(1, Math.floor(staleMs / 60_000)),
+    status: session!.status as StallHintView['status'],
+  };
+}
+
 export function statusTone(status: LocalSessionStatus | undefined): string {
   if (status === 'succeeded') return 'ok';
   if (status === 'failed') return 'fail';
+  if (status === 'queued') return 'warn';
   if (status === 'waiting_approval') return 'warn';
   if (status === 'running') return 'live';
   if (status === 'cancelled') return 'muted';
   return 'idle';
+}
+
+export interface ResumeQueueHintView {
+  /** 直接上屏的短句；无位置时为「待恢复」，有序号时为「待恢复（第 N 位）」。 */
+  text: string;
+  /** 有效排队序号（1 起）；缺字段时为 0。 */
+  position: number;
+  /** 入队时可见总数；缺字段时为 0。 */
+  total: number;
+}
+
+/**
+ * queued 会话的排队提示：主进程并发闸落盘 resumeState/position 后，
+ * 列表与详情必须明示「没丢、在排队」，而不是只显示一个静态 queued。
+ * 旧数据只有 status=queued 时仍回落为「待恢复」，不伪造序号。
+ */
+export function resumeQueueHint(
+  session: Pick<LocalSession, 'status' | 'resumeState' | 'resumeQueuePosition' | 'resumeQueueTotal'> | null | undefined,
+): ResumeQueueHintView | null {
+  if (!session || session.status !== 'queued') return null;
+  const position = typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1
+    ? Math.floor(session.resumeQueuePosition)
+    : 0;
+  const total = typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1
+    ? Math.floor(session.resumeQueueTotal)
+    : 0;
+  return {
+    text: position > 0 ? `待恢复（第 ${position} 位）` : '待恢复',
+    position,
+    total,
+  };
 }
 
 /** 模型下拉只列 enabled 且字段齐全的 provider。 */
@@ -544,6 +723,26 @@ export function isPlatformConfigured(config: unknown): boolean {
   return typeof url === 'string' && url.trim() !== '';
 }
 
+/**
+ * relay 选项解锁判据（取代「adminApiUrl 非空即 ready」）：
+ * 读 config:get 的脱敏视图里真实中继四元组——URL、token 掩码、地址、工作目录。
+ * token 明文绝不过桥，但掩码非空即证明主进程已有可用 token 信封。
+ * 任一项缺失，UI 不展示 relay，避免用户选中后会话秒 failed。
+ */
+export function relayConfigReady(config: unknown): boolean {
+  if (!isRecord(config)) return false;
+  const text = (value: unknown): string =>
+    typeof value === 'string' && value.trim() ? value.trim() : '';
+  if (!text(config.adminApiUrl) || !text(config.executorToken) || !text(config.workDir)) {
+    return false;
+  }
+  const publicAddress = text(config.executorAddressPublic);
+  if (publicAddress) return true;
+  const host = text(config.executorHost);
+  const port = config.executorPort;
+  return Boolean(host && typeof port === 'number' && Number.isFinite(port) && port > 0);
+}
+
 export function isRelayModel(model: string | undefined): boolean {
   return model === RELAY_MODEL_ID;
 }
@@ -604,4 +803,213 @@ export function isUnseenSessionId(
   knownIds: ReadonlySet<string>,
 ): boolean {
   return typeof sessionId === 'string' && sessionId.length > 0 && !knownIds.has(sessionId);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 结果可用性：一键复制结论 / Markdown 报告 / 仅本次改动筛选。
+// 纯函数、无 Electron/React 依赖；文本复用 render 层既有脱敏口径，
+// 报告只取 session 白名单字段，绝不读取 provider/apiKey/绝对路径。
+// ─────────────────────────────────────────────────────────────────────────────
+
+const RESULT_ABS_RE = /(^|[\s("'=:：，,；;])(?:\/|[A-Za-z]:[\\/])[^\s,;"'）)]+/g;
+
+function clipResultText(value: unknown, max: number): string {
+  const text = typeof value === 'string' ? value : '';
+  return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/**
+ * 报告/剪贴板正文的纵深防御：令牌与键值掩码 + 绝对路径收口 + 有界截取。
+ * 相对路径（src/a.ts）保留，绝对路径与盘符路径一律替换为 [path]。
+ */
+export function redactResultText(value: unknown, max = 2_000): string {
+  return clipResultText(value, max)
+    .replace(TOOL_TOKEN_RE, '[redacted]')
+    .replace(TOOL_FIELD_RE, '$1=[redacted]')
+    .replace(RESULT_ABS_RE, (_match, prefix: string) => `${prefix}[path]`);
+}
+
+/** 与 normalizeWorkspaceFiles 同源的相对路径判据，挡住 [path]/[redacted] 占位符。 */
+function isResultRelativePath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const path = raw.trim().replace(/\\/g, '/').slice(0, 512);
+  if (!path || path.startsWith('/') || path.includes('[path]') || path.includes('[redacted]')) return '';
+  if (/^[A-Za-z]:[\\/]/.test(path)) return '';
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length === 0 || parts.some((p) => p === '..' || p.startsWith('.') || FILE_IGNORED_DIRS.has(p))) return '';
+  return parts.join('/');
+}
+
+/** 结构化 writtenFiles（若上游新增该字段）：step / toolPart 两层都收，白名单后再去重。 */
+export function structuredWrittenFiles(steps: readonly LocalStep[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const step of Array.isArray(steps) ? steps : []) {
+    const record = step as unknown as Record<string, unknown>;
+    const candidates: unknown[] = [];
+    if (Array.isArray(record.writtenFiles)) candidates.push(...record.writtenFiles);
+    const part = record.toolPart;
+    if (isRecord(part) && Array.isArray(part.writtenFiles)) candidates.push(...part.writtenFiles);
+    for (const raw of candidates) {
+      const path = isResultRelativePath(raw);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      out.push(path);
+      if (out.length >= 24) return out;
+    }
+  }
+  return out;
+}
+
+/** 结论 detail 的产物清单（runner 文案「已创建/修改 N 个文件：a、b」），仅展示用。 */
+export function conclusionFileList(detail: unknown): string[] {
+  if (typeof detail !== 'string') return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const match of detail.matchAll(/个文件：([^；。\n]+)/g)) {
+    for (const raw of match[1].split(/[、,;；]/)) {
+      const path = isResultRelativePath(raw);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      out.push(path);
+      if (out.length >= 24) return out;
+    }
+  }
+  return out;
+}
+
+/** 本次改动集：toolPart.change.path + 结构化 writtenFiles；改动文件树筛选的唯一口径。 */
+export function changedPathsOf(steps: readonly LocalStep[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: unknown): void => {
+    const path = isResultRelativePath(raw);
+    if (!path || seen.has(path)) return;
+    seen.add(path);
+    out.push(path);
+  };
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (hasChange(step)) push(step.toolPart?.change?.path);
+  }
+  for (const path of structuredWrittenFiles(steps)) push(path);
+  return out;
+}
+
+/** 失败会话的错误码/原因：结论 detail 以前段为先，缺段时回落 session.error。 */
+export function errorCodeOf(detail: unknown, sessionError?: string): string {
+  const text = typeof detail === 'string' ? detail : '';
+  const fromDetail = /错误：([^；。\n]+)/.exec(text)?.[1] ?? '';
+  return redactResultText(fromDetail || sessionError || '', 600);
+}
+
+/** 一键复制正文：summary + detail + 产物清单 + 错误码（若有）。 */
+export function conclusionCopyText(step: LocalStep, sessionError?: string): string {
+  if (!step) return '';
+  const summary = redactResultText(step.summary, 300);
+  const detail = redactResultText(step.detail, 2_000);
+  const files = conclusionFileList(step.detail);
+  const error = errorCodeOf(step.detail, sessionError);
+  return [
+    `结论：${summary || '—'}`,
+    `详情：${detail || '—'}`,
+    `产物清单：${files.length > 0 ? `\n${files.map((p) => `- ${p}`).join('\n')}` : '（无）'}`,
+    ...(error ? [`错误码/原因：${error}`] : []),
+  ].join('\n');
+}
+
+function mdCell(value: unknown): string {
+  return redactResultText(value, 2_000).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+}
+
+function mdBlock(value: unknown): string {
+  const text = redactResultText(value, 4_000);
+  return text.split('\n').map((line) => `> ${line}`).join('\n');
+}
+
+function usageCell(usage: LocalStep['usage']): string {
+  if (!usage) return '—';
+  const num = (v: number | undefined): string =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? String(v) : '—';
+  const tokens = `${num(usage.promptTokens)}/${num(usage.completionTokens)}/${num(usage.totalTokens)}`;
+  const cost = typeof usage.costUsd === 'number' && Number.isFinite(usage.costUsd)
+    ? ` · $${usage.costUsd}` : '';
+  return `${tokens}${cost}`;
+}
+
+/**
+ * Markdown 报告：目标/时间/模型/结论/步骤时间线（usage+cost）/审批/改动 diff/产物清单。
+ * 只吃 renderer 已投影的白名单字段；工作区只写 basename，正文统一走 redactResultText。
+ */
+export function buildMarkdownReport(session: LocalSession, exportedAt: string = new Date().toISOString()): string {
+  const steps = sortSteps(session?.steps ?? []);
+  const conclusion = [...steps].reverse().find((s) => isConclusionStep(s)) ?? null;
+  const files = [...new Set([...conclusionFileList(conclusion?.detail), ...changedPathsOf(steps)])];
+  const error = errorCodeOf(conclusion?.detail, session?.error);
+  const lines: string[] = [
+    '# 本地 Agent 会话报告',
+    '',
+    `- 导出时间：${mdCell(exportedAt)}`,
+    '',
+    '## 基本信息',
+    '',
+    `- 目标：${mdCell(session?.goal)}`,
+    `- 状态：${mdCell(session?.status)}`,
+    `- 创建时间：${mdCell(session?.createdAt)}`,
+    `- 更新时间：${mdCell(session?.updatedAt)}`,
+    `- 模型：${mdCell(session?.model)}`,
+    `- 工作区：${mdCell(workspaceBasename(session?.workspaceRoot))}`,
+    '',
+    '## 结论',
+    '',
+    conclusion
+      ? `- 摘要：${mdCell(conclusion.summary)}\n- 时间：${mdCell(conclusion.timestamp)}\n\n${mdBlock(conclusion.detail || '—')}`
+      : '（本次会话尚无终态结论）',
+    '',
+    '## 步骤时间线',
+    '',
+    '| # | 时间 | 类型 | 摘要 | Tokens(P/C/T) · 成本 |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const step of steps) {
+    lines.push(`| ${step.seq} | ${mdCell(step.timestamp)} | ${mdCell(step.kind)} | ${mdCell(step.summary)} | ${usageCell(step.usage)} |`);
+    if (typeof step.detail === 'string' && step.detail.trim()) lines.push('', mdBlock(step.detail));
+  }
+  lines.push('', '## 审批', '');
+  const approvals = Array.isArray(session?.approvals) ? session.approvals : [];
+  if (approvals.length === 0) lines.push('（无审批记录）');
+  else {
+    lines.push('| 键 | 标题 | 状态 | 时间 | 详情 |', '| --- | --- | --- | --- | --- |');
+    for (const item of approvals) {
+      lines.push(`| ${mdCell(item.key)} | ${mdCell(item.title)} | ${mdCell(item.status)} | ${mdCell(item.createdAt)} | ${mdCell(item.detail || item.reason)} |`);
+    }
+  }
+  lines.push('', '## 改动 diff', '');
+  const changed = steps.filter(hasChange);
+  if (changed.length === 0) lines.push('（无可审计的结构化改动）');
+  else {
+    for (const step of changed) {
+      const diff = formatDiff(step.toolPart?.change);
+      lines.push(
+        `### #${step.seq} ${mdCell(diff.path)}`,
+        '',
+        '- 原文：',
+        '```text',
+        sanitizeToolText(diff.before, 4_000) || '（空）',
+        '```',
+        '- 新文：',
+        '```text',
+        sanitizeToolText(diff.after, 4_000) || '（空）',
+        '```',
+      );
+      if (diff.truncated) lines.push('- 说明：diff 已按行截断。');
+      if (diff.redacted) lines.push('- 说明：含脱敏内容，展示非真实原文。');
+      lines.push('');
+    }
+  }
+  lines.push('## 产物清单', '');
+  if (files.length === 0) lines.push('（无）');
+  else for (const file of files) lines.push(`- \`${file}\``);
+  lines.push('', '## 错误码 / 原因', '', error ? mdBlock(error) : '（无）');
+  lines.push('', '---', '', '> 脱敏说明：apiKey/token/secret 与绝对路径不会进入本报告；工作区仅记录目录名。');
+  return `${lines.join('\n')}\n`;
 }

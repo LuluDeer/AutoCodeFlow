@@ -5,10 +5,11 @@
  * 挤占棘轮预算；更重要的是「事件可能比挂载早」这件事有独立时序语义，值得单独
  * 断言（见 local-model-form.selftest.mjs 的 pending 标记真值表）。
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   LOCAL_MODEL_CONFIG_EVENT, consumeLocalModelConfigRequested,
   CONNECTION_CONFIG_EVENT, consumeConnectionConfigRequested,
+  localAutodetectText, type LocalProbeResult,
 } from './local-model-form';
 
 export function useLocalModelDeepLink(onOpen: () => void): void {
@@ -37,4 +38,32 @@ export function useConnectionDeepLink(onOpen: () => void): void {
     if (consumeConnectionConfigRequested(target)) onOpen();
     return () => window.removeEventListener(CONNECTION_CONFIG_EVENT, onEvent);
   }, [onOpen]);
+}
+
+/**
+ * 首次进配置页且确实没有 provider 时自动探测一次：失败只给提示，不阻塞手动配置。
+ * 回调放 ref ⇒ effect 只随 ready/empty 重建，探测中的 state 刷新不会重触发；
+ * ran 门闩保证「一次」（用户仍可用页面上的「自动探测」按钮再跑）。
+ */
+export function useLocalModelAutoProbe({ ready, empty, locale, onProbe, onHint }: {
+  ready: boolean;
+  empty: boolean;
+  locale: 'zh' | 'en';
+  onProbe: () => Promise<LocalProbeResult>;
+  onHint: (text: string | null) => void;
+}): void {
+  const ran = useRef(false);
+  const cb = useRef({ onProbe, onHint, locale });
+  cb.current = { onProbe, onHint, locale };
+  useEffect(() => {
+    if (!ready || !empty || ran.current) return;
+    ran.current = true;
+    const text = localAutodetectText(cb.current.locale);
+    void cb.current.onProbe().then(
+      (result) => cb.current.onHint(result.candidates.length > 0
+        ? `${text.autoScan}：${result.candidates.length}`
+        : text.autoNone),
+      () => cb.current.onHint(text.autoNone),
+    );
+  }, [ready, empty]);
 }

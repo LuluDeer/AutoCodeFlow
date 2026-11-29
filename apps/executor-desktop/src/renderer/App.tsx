@@ -98,7 +98,11 @@ function TabIcon({ kind }: { kind: Tab }) {
   return <Icon name={map[kind]} className="tab-icon" />;
 }
 
-/** 读取持久化的上次 Tab；非法/缺失值回落 status（不得渲染未知 Tab）。 */
+/**
+ * 读取持久化的上次 Tab；非法/缺失值回落 workbench（不得渲染未知 Tab）。
+ * ONE-LINE-START：全新 userData 没有历史 Tab，第一眼就是单输入框 + 内联引导；
+ * 老用户已有的 localStorage 值照旧生效，零迁移。
+ */
 function readInitialTab(): Tab {
   try {
     const v = window.localStorage.getItem(TAB_STORAGE_KEY);
@@ -106,7 +110,7 @@ function readInitialTab(): Tab {
   } catch {
     /* localStorage 不可用（隐私模式等）时静默回落默认 */
   }
-  return 'status';
+  return 'workbench';
 }
 
 // F-21（DEEP_REVIEW 0ef3bbe）：React.lazy 必须在模块顶层创建，避免每次 App 渲染

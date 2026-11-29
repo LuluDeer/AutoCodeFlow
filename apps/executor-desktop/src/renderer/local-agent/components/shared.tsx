@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 import {
+  conclusionCopyText,
   formatClock,
   formatDiff,
   formatStepArgs,
@@ -15,8 +16,19 @@ import {
   statusTone,
   stepKindLabelKey,
 } from '../view-model';
+import { copyConclusionText, hasClipboardBridge } from '../api';
 import type { ApprovalScope, LocalApproval, LocalSessionStatus, LocalStep } from '../types';
 import { lt } from '../texts';
+import { tResult } from '../texts-result';
+import { ctxCost, ctxNumber, tCtx } from '../texts-context';
+import {
+  callRevertFile,
+  hasRevertBridge,
+  revertErrorText,
+  rewindFailureText,
+  tRevert,
+} from '../texts-revert';
+import type { RewindRequest, RewindResult, RewindScope } from '../rewind-bridge';
 
 export type CfgText = (key: string, ...args: (string | number | boolean)[]) => string;
 export type Decision = 'grant' | 'deny';
@@ -126,7 +138,109 @@ export function ApprovalList({
   );
 }
 
-export function StepRow({ step, texts }: { step: LocalStep; texts: CfgText }): React.JSX.Element {
+/**
+ * 单步「撤销这次改动」控件：只经桥传 {sessionId, seq}，
+ * 不把展示用（已脱敏/截断）的 before/after 回传主进程。
+ * 成功/失败都在原位可见；失败显示具体原因码对应的用户可读文案。
+ */
+export function RevertControl({
+  sessionId,
+  seq,
+  compact = false,
+}: {
+  sessionId: string | undefined;
+  seq: number;
+  compact?: boolean;
+}): React.JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const bridgeReady = hasRevertBridge() && typeof sessionId === 'string' && sessionId !== '';
+
+  async function run(): Promise<void> {
+    if (busy || !bridgeReady || !sessionId) return;
+    setBusy(true);
+    setFeedback(null);
+    const result = await callRevertFile({ sessionId, seq });
+    setBusy(false);
+    setFeedback(result.ok
+      ? { tone: 'ok', text: tRevert('revert.ok') }
+      : { tone: 'error', text: `${tRevert('revert.fail.title')}${revertErrorText(result.reason)}` });
+  }
+
+  return (
+    <span className={`localwb-revert${compact ? ' is-compact' : ''}`}>
+      <button
+        type="button"
+        className="btn btn-sm btn-outline localwb-revert-button"
+        disabled={!bridgeReady || busy}
+        title={bridgeReady ? undefined : tRevert('revert.disabled.title')}
+        onClick={() => void run()}
+      >
+        {busy ? tRevert('revert.busy') : tRevert('revert.button')}
+      </button>
+      {feedback ? (
+        <span
+          className={`localwb-revert-feedback is-${feedback.tone}`}
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+        >{feedback.text}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * 结论一键复制：summary + detail + 产物清单 + 错误码由纯函数拼装；
+ * 桥缺失时按钮禁用并在 title 上说明原因，成功/失败都在原位可见。
+ */
+export function ConclusionCopyButton({ step }: { step: LocalStep }): React.JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const bridgeReady = hasClipboardBridge();
+
+  async function run(): Promise<void> {
+    if (busy || !bridgeReady) return;
+    setBusy(true);
+    setFeedback(null);
+    const result = await copyConclusionText(conclusionCopyText(step));
+    setBusy(false);
+    setFeedback(result.ok
+      ? { tone: 'ok', text: tResult('result.copy.ok') }
+      : { tone: 'error', text: `${tResult('result.copy.fail')}${result.error ? `：${result.error}` : ''}` });
+  }
+
+  return (
+    <span className="localwb-result-copy">
+      <button
+        type="button"
+        className="btn btn-sm btn-outline"
+        data-testid="conclusion-copy"
+        disabled={!bridgeReady || busy}
+        title={bridgeReady ? undefined : tResult('result.copy.noBridge')}
+        onClick={() => void run()}
+      >
+        {busy ? tResult('result.copy.busy') : tResult('result.copy.button')}
+      </button>
+      {feedback ? (
+        <span
+          className={`localwb-result-copy-feedback is-${feedback.tone}`}
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+          data-testid="conclusion-copy-feedback"
+        >{feedback.text}</span>
+      ) : null}
+    </span>
+  );
+}
+
+export function StepRow({
+  step,
+  texts,
+  sessionId,
+}: {
+  step: LocalStep;
+  texts: CfgText;
+  /** 由 SessionTimeline 传入 activeSession.id；缺省时禁用撤销按钮。 */
+  sessionId?: string;
+}): React.JSX.Element {
   const args = formatStepArgs(step.toolArgs);
   const isTool = step.kind === 'tool';
   const isConclusion = isConclusionStep(step);
@@ -134,16 +248,33 @@ export function StepRow({ step, texts }: { step: LocalStep; texts: CfgText }): R
   const part = isToolPart(step.toolPart) ? step.toolPart : null;
   const diff = hasChange(step) ? formatDiff(step.toolPart?.change) : null;
   return (
-    <article className={`localwb-step kind-${step.kind}${isConclusion ? ' is-conclusion' : ''}`}>
+    <article
+      className={`localwb-step kind-${step.kind}${isConclusion ? ' is-conclusion' : ''}`}
+      data-session-id={sessionId ?? ''}
+    >
       <div className="localwb-step-head">
         <span className="localwb-step-seq">#{step.seq}</span>
         <span className="localwb-step-kind">
           {isConclusion ? lt('localWb.step.assistant') : texts(stepKindLabelKey(step.kind))}
         </span>
         <strong className={`localwb-step-summary${isConclusion ? ' is-conclusion-summary' : ''}`}>{step.summary}</strong>
+        {isConclusion ? <ConclusionCopyButton step={step} /> : null}
         {step.toolName ? <code className="localwb-step-tool">{step.toolName}</code> : null}
         {part ? (
           <span className={`localwb-tool-badge is-${part.status}`}>{lt(`localWb2.tool.${part.status}`)}</span>
+        ) : null}
+        {step.usage ? (
+          <span className="localwb-step-usage" title={tCtx('ctx.usage.title')}>
+            {tCtx(
+              'ctx.usage.tokens',
+              ctxNumber(step.usage.promptTokens),
+              ctxNumber(step.usage.completionTokens),
+              ctxNumber(step.usage.totalTokens),
+            )}
+            {step.usage.costUsd !== undefined
+              ? ` · ${tCtx('ctx.usage.cost', ctxCost(step.usage.costUsd))}`
+              : ''}
+          </span>
         ) : null}
         <time className="localwb-step-time">{formatClock(step.timestamp)}</time>
       </div>
@@ -209,8 +340,305 @@ export function StepRow({ step, texts }: { step: LocalStep; texts: CfgText }): R
           </div>
           {diff.redacted ? <p className="localwb-diff-hint" role="note">{lt('localWb2.diff.redacted')}</p> : null}
           {diff.truncated ? <p className="localwb-diff-hint">{lt('localWb2.diff.truncated')}</p> : null}
+          {/* 撤销入口已收敛到 step 行的「⋯ 操作」，此处只作只读 diff 展示。 */}
+          <p className="localwb-diff-hint">{tRevert('ia.revert.summary.readonly')}</p>
         </details>
       ) : null}
     </article>
+  );
+}
+
+// ── checkpoint 回退控件（独立于上方 RevertControl，不改动其逻辑）─────────────
+
+export interface RewindCheckpoint {
+  /** 旧会话步骤缺 stepId 时为空串，此时只能展示禁用原因，绝不发 IPC。 */
+  stepId: string;
+  seq: number;
+  timestamp: string;
+  path: string;
+  summary: string;
+  disabled: boolean;
+  disabledReason: string;
+}
+
+/** 从当前会话步骤派生 checkpoint：只留有 change 且未脱敏/未截断的步，不新增 IPC/表。 */
+export function rewindCheckpoints(steps: readonly LocalStep[]): RewindCheckpoint[] {
+  const out: RewindCheckpoint[] = [];
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (!hasChange(step)) continue;
+    const diff = formatDiff(step.toolPart?.change);
+    if (diff.redacted || diff.truncated || !diff.path) continue;
+    const id = typeof step.stepId === 'string' ? step.stepId.trim() : '';
+    out.push({
+      stepId: id,
+      seq: step.seq,
+      timestamp: step.timestamp,
+      path: diff.path,
+      summary: step.summary,
+      disabled: id === '',
+      disabledReason: id === '' ? tRevert('rewind.checkpoint.noId') : '',
+    });
+  }
+  return out;
+}
+
+/** 唯一发 IPC 前的载荷构造函数：非法 checkpoint / 缺会话 id 一律返回 null。 */
+export function rewindRequestOf(
+  sessionId: string | undefined,
+  checkpoint: RewindCheckpoint | null | undefined,
+  scope: RewindScope,
+): RewindRequest | null {
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!id || !checkpoint || checkpoint.disabled || !checkpoint.stepId) return null;
+  return { id, targetStepId: checkpoint.stepId, scope };
+}
+
+export function RewindCheckpointList({
+  checkpoints,
+  selectedStepId,
+  bridgeReady,
+  busy,
+  onSelect,
+  onRewind,
+}: {
+  checkpoints: RewindCheckpoint[];
+  selectedStepId: string | null;
+  bridgeReady: boolean;
+  busy: boolean;
+  onSelect: (stepId: string) => void;
+  onRewind: (checkpoint: RewindCheckpoint) => void;
+}): React.JSX.Element {
+  return (
+    <section className="localwb-rewind-checkpoints" aria-label={tRevert('rewind.title')}>
+      <h3 className="localwb-rewind-title">{tRevert('rewind.checkpoint.title')}</h3>
+      {checkpoints.length === 0 ? (
+        <p className="localwb-rewind-empty">{tRevert('rewind.checkpoint.empty')}</p>
+      ) : (
+        <ol className="localwb-rewind-list">
+          {checkpoints.map((cp) => {
+            const blocked = cp.disabled || !bridgeReady || busy;
+            return (
+              <li
+                key={cp.stepId || `legacy-${cp.seq}`}
+                className={`localwb-rewind-item${cp.disabled ? ' is-disabled' : ''}`}
+                data-seq={cp.seq}
+              >
+                <label className="localwb-rewind-pick">
+                  <input
+                    type="checkbox"
+                    data-testid="rewind-checkpoint-checkbox"
+                    checked={!cp.disabled && selectedStepId === cp.stepId}
+                    disabled={blocked}
+                    onChange={() => { if (!cp.disabled) onSelect(cp.stepId); }}
+                  />
+                  <span className="localwb-rewind-seq">#{cp.seq}</span>
+                  <time>{formatClock(cp.timestamp)}</time>
+                  <code>{cp.path}</code>
+                </label>
+                {cp.disabled ? (
+                  <small className="localwb-rewind-disabled" role="note">{cp.disabledReason}</small>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline localwb-rewind-run"
+                  data-testid="rewind-from-step"
+                  data-step-id={cp.stepId}
+                  disabled={blocked}
+                  title={cp.disabled ? cp.disabledReason : (!bridgeReady ? tRevert('rewind.disabled.title') : undefined)}
+                  onClick={() => { if (!cp.disabled) onRewind(cp); }}
+                >
+                  {tRevert('rewind.button')}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** scope 三态弹层：默认「对话+文件」，确认前只改本地状态，确认才把 scope 交给调用方发 IPC。 */
+export function RewindScopePicker({
+  checkpoint,
+  bridgeReady,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  checkpoint: RewindCheckpoint;
+  bridgeReady: boolean;
+  busy: boolean;
+  onConfirm: (scope: RewindScope) => void;
+  onCancel: () => void;
+}): React.JSX.Element {
+  const [scope, setScope] = useState<RewindScope>('both');
+  const blocked = busy || !bridgeReady || checkpoint.disabled || !checkpoint.stepId;
+  return (
+    <div className="localwb-rewind-overlay" role="dialog" aria-modal="true" aria-label={tRevert('rewind.picker.title')}>
+      <div className="localwb-rewind-picker">
+        <h3>{tRevert('rewind.picker.title')}</h3>
+        <p className="localwb-rewind-target"><code>{checkpoint.path}</code> · #{checkpoint.seq}</p>
+        <div className="localwb-rewind-scopes" role="group">
+          {(['workspace', 'both', 'conversation'] as RewindScope[]).map((item) => {
+            const label = item === 'workspace'
+              ? 'rewind.scope.workspace'
+              : item === 'both' ? 'rewind.scope.both' : 'rewind.scope.conversation';
+            return (
+              <button
+                key={item}
+                type="button"
+                className={`btn btn-sm ${scope === item ? 'btn-primary' : 'btn-outline'}`}
+                data-testid={`rewind-scope-${item}`}
+                data-scope={item}
+                aria-pressed={scope === item}
+                disabled={busy}
+                onClick={() => setScope(item)}
+              >
+                {tRevert(label)}
+              </button>
+            );
+          })}
+        </div>
+        <div className="localwb-rewind-picker-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-testid="rewind-scope-confirm"
+            disabled={blocked}
+            title={blocked && !bridgeReady ? tRevert('rewind.disabled.title') : undefined}
+            onClick={() => { if (!blocked) onConfirm(scope); }}
+          >
+            {busy ? tRevert('rewind.busy') : tRevert('rewind.confirm')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            data-testid="rewind-scope-cancel"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {tRevert('rewind.cancel')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * step 行内唯一操作入口：一个「⋯ 操作」展开二级菜单，三选项分别复用既有
+ * forkSession / rewindToCheckpoint / revertFile 桥调用，并逐项写明副作用。
+ * 用原生 <details> 承载二级层：SSR 静态标记能看到全部选项文案，键盘也可展开；
+ * 不新增 IPC，也不改动 RevertControl 的内部实现（直接复用它渲染「撤销这次改动」）。
+ */
+export function StepActionMenu({
+  step,
+  sessionId,
+  forkReady,
+  forkBusy,
+  rewindReady,
+  rewindBusy,
+  onFork,
+  onRewind,
+}: {
+  step: LocalStep;
+  sessionId: string | undefined;
+  forkReady: boolean;
+  forkBusy: boolean;
+  rewindReady: boolean;
+  rewindBusy: boolean;
+  onFork: (stepId: string) => void;
+  onRewind: (checkpoint: RewindCheckpoint) => void;
+}): React.JSX.Element {
+  const checkpoint = rewindCheckpoints([step])[0] ?? null;
+  const forkable = forkReady && !!step.stepId && (step.kind === 'user' || step.kind === 'assistant');
+  const rewindable = rewindReady && !!checkpoint && !checkpoint.disabled;
+  const revertable = rewindReady && !!sessionId && !!checkpoint && !checkpoint.disabled && hasRevertBridge();
+
+  return (
+    <details className="localwb-step-actions" data-testid="step-action-menu-root">
+      <summary className="localwb-step-action-toggle" data-testid="step-action-menu">
+        {tRevert('ia.action.menu')}
+      </summary>
+      <div className="localwb-step-action-popover">
+        {forkable ? (
+          <button
+            type="button"
+            className="localwb-step-action-item"
+            data-testid="step-action-fork"
+            disabled={forkBusy}
+            onClick={() => { if (step.stepId) onFork(step.stepId); }}
+          >
+            <strong>{tRevert('ia.action.fork.label')}</strong>
+            <small>{tRevert('ia.action.fork.detail')}</small>
+          </button>
+        ) : (
+          <p className="localwb-step-action-item is-disabled" data-testid="step-action-fork" aria-disabled="true">
+            <strong>{tRevert('ia.action.fork.label')}</strong>
+            <small>{tRevert('ia.action.disabled')}</small>
+          </p>
+        )}
+        {rewindable && checkpoint ? (
+          <button
+            type="button"
+            className="localwb-step-action-item"
+            data-testid="step-action-rewind"
+            disabled={rewindBusy}
+            onClick={() => onRewind(checkpoint)}
+          >
+            <strong>{tRevert('ia.action.rewind.label')}</strong>
+            <small>{tRevert('ia.action.rewind.detail')}</small>
+          </button>
+        ) : (
+          <p className="localwb-step-action-item is-disabled" data-testid="step-action-rewind" aria-disabled="true">
+            <strong>{tRevert('ia.action.rewind.label')}</strong>
+            <small>{tRevert('ia.action.disabled')}</small>
+          </p>
+        )}
+        {revertable ? (
+          <div className="localwb-step-action-item" data-testid="step-action-revert">
+            <RevertControl sessionId={sessionId} seq={step.seq} compact />
+            <small>{tRevert('ia.action.revert.detail')}</small>
+          </div>
+        ) : (
+          <p className="localwb-step-action-item is-disabled" data-testid="step-action-revert" aria-disabled="true">
+            <strong>{tRevert('ia.action.revert.label')}</strong>
+            <small>{tRevert('ia.action.disabled')}</small>
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** 结果原位可见：workspace 报恢复数，会话型报新会话；失败逐条列 failed[] 的具体原因。 */
+export function RewindFeedback({ result }: { result: RewindResult | null }): React.JSX.Element | null {
+  if (!result) return null;
+  if (result.ok) {
+    const text = result.scope === 'workspace'
+      ? tRevert('rewind.ok.workspace', result.restored)
+      : tRevert('rewind.ok.session');
+    return (
+      <div className="localwb-rewind-feedback is-ok" role="status" data-testid="rewind-feedback">{text}</div>
+    );
+  }
+  const rows = result.failed.length > 0
+    ? result.failed.map((item, index) => {
+      const seq = typeof item.seq === 'number' ? item.seq : index + 1;
+      const path = item.path || item.stepId || '—';
+      const reason = rewindFailureText(item.reason ?? result.error ?? 'invalid_input');
+      return (
+        <li key={`${item.stepId ?? item.seq ?? index}-${index}`} data-reason={item.reason}>
+          {tRevert('rewind.fail.item', seq, path, reason)}
+        </li>
+      );
+    })
+    : [<li key="error" data-reason={result.error}>{rewindFailureText(result.error ?? 'invalid_input')}</li>];
+  return (
+    <div className="localwb-rewind-feedback is-error" role="alert" data-testid="rewind-feedback">
+      <strong>{tRevert('rewind.fail.title')}</strong>
+      <ul>{rows}</ul>
+    </div>
   );
 }

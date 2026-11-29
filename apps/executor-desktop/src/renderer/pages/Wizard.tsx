@@ -11,6 +11,7 @@ import { ipcErrorMessage } from '../ipc-error';
 import { pickRecommendedIp } from '../network-address';
 // R5-T1：bind host 单一真源——探针 / 保存 / 完成页摘要三点同源。
 import { wizardBindHost } from './wizard/wizard-bind-host';
+import { tSession } from '../local-agent/texts-session';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -200,6 +201,37 @@ export default function Wizard() {
     }
   }
 
+  /**
+   * ONE-LINE-START：跳过平台连接，仅本地使用。不校验任何平台字段：走既有
+   * save-and-close-wizard 全链路落 configured:true，并关窗进工作台。关闭
+   * autoStartExecutor 是为了跳过执行器健康判定（离线用户不需要平台注册）。
+   */
+  async function skipLocalOnly(): Promise<void> {
+    setSaving(true);
+    setFinishError(null);
+    try {
+      const r = await window.electronAPI.saveAndCloseWizard({
+        ...DEFAULT_FORM,
+        autoStartExecutor: false,
+        autoStart: false,
+        executorHost: bindHost,
+        maxConcurrentTasks: typeof wizardCfg?.maxConcurrentTasks === 'number' ? wizardCfg.maxConcurrentTasks : 10,
+        workDir: '',
+        logLevel: typeof wizardCfg?.logLevel === 'string' ? wizardCfg.logLevel : 'info',
+      });
+      if (r && r.ok === false) {
+        setFinishError(r.error || t('wizard.saveFail'));
+        return;
+      }
+      // 主进程配置已落盘；即使执行器启动判定带回 error，也放行离线工作台。
+      window.location.hash = '';
+    } catch (err) {
+      setFinishError(ipcErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="wizard-wrap">
       <main className="wizard" ref={wizardRef}>
@@ -238,7 +270,7 @@ export default function Wizard() {
           </div>
         </div>
 
-        {step === 1 && <StepWelcome onNext={() => setStep(2)} />}
+        {step === 1 && <StepWelcome onNext={() => setStep(2)} onSkip={() => void skipLocalOnly()} skipping={saving} />}
         {step === 2 && (
           <StepConnect
             url={form.adminApiUrl}
@@ -283,7 +315,11 @@ export default function Wizard() {
   );
 }
 
-function StepWelcome({ onNext }: { onNext: () => void }) {
+function StepWelcome({ onNext, onSkip, skipping }: {
+  onNext: () => void;
+  onSkip: () => void;
+  skipping: boolean;
+}) {
   return (
     <>
       <h1 className="wizard-title" tabIndex={-1}>{t('wizard.welcome.title')}</h1>
@@ -322,7 +358,17 @@ function StepWelcome({ onNext }: { onNext: () => void }) {
       </div>
       <div className="wizard-actions">
         <button className="btn btn-primary btn-lg" onClick={onNext}>{t('wizard.welcome.start')} <Icon name="chevron-right" className="icon-xs" /></button>
+        <button
+          type="button"
+          className="btn btn-outline btn-lg"
+          data-testid="wizard-skip-local"
+          onClick={onSkip}
+          disabled={skipping}
+        >
+          {tSession('localWb3.wizard.skip')}
+        </button>
       </div>
+      <p className="wizard-subtitle" data-testid="wizard-offline-hint">{tSession('localWb3.wizard.offlineHint')}</p>
     </>
   );
 }

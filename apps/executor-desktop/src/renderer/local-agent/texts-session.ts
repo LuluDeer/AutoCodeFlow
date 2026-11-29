@@ -37,6 +37,21 @@ const ZH: Record<string, TextEntry> = {
   'localWb3.guide.create': '创建会话',
   'localWb3.guide.done': '已完成',
   'localWb3.guide.todo': '待完成',
+  // ONE-LINE-START：离线首启文案（zh/en 成对，缺键回退键名由 tSession 兜底）
+  'localWb3.wizard.skip': '跳过，仅本地使用',
+  'localWb3.wizard.offlineHint': '不连接中台也能直接写目标开工，稍后可随时连接。',
+  'localWb3.connect.advanced': '连接中台（高级）',
+  'localWb3.guide.inlineTitle': '开工前 3 件事',
+  'localWb3.guide.ready': '就绪：写一句话目标即可创建',
+  'localWb3.guide.missing': (items) => `创建还缺：${items}`,
+  'localWb3.guide.execAutoShort': '首次创建自动开启',
+  'localWb3.guide.goActionGoal': '去填写',
+  'localWb3.guide.execAuto': '沙箱执行将在首次创建时自动开启（可在设置中降级）',
+  'localWb3.guide.execGrantFailed': '沙箱执行授权失败，已停止创建；可在设置页手动授权后重试',
+  'localWb3.fork.button': '从这里重试',
+  'localWb3.fork.hint': '复制到这里为止的历史并自动起跑新会话，原会话不变',
+  'localWb3.fork.failed': '从这里重试失败',
+  'localWb3.fork.unavailable': '当前版本不支持分支重试',
 };
 
 const EN: Record<string, TextEntry> = {
@@ -70,6 +85,20 @@ const EN: Record<string, TextEntry> = {
   'localWb3.guide.create': 'Create session',
   'localWb3.guide.done': 'Done',
   'localWb3.guide.todo': 'To do',
+  'localWb3.wizard.skip': 'Skip and use locally',
+  'localWb3.wizard.offlineHint': 'No platform needed — start with a goal, connect later anytime.',
+  'localWb3.connect.advanced': 'Connect platform (advanced)',
+  'localWb3.guide.inlineTitle': '3 things before you start',
+  'localWb3.guide.ready': 'Ready: write a one-line goal and create',
+  'localWb3.guide.missing': (items) => `Still needed before create: ${items}`,
+  'localWb3.guide.execAutoShort': 'auto-enabled on first create',
+  'localWb3.guide.goActionGoal': 'Write goal',
+  'localWb3.guide.execAuto': 'Sandbox execution is enabled on first create (downgrade in settings).',
+  'localWb3.guide.execGrantFailed': 'Sandbox authorization failed; create stopped. Grant manually in settings and retry.',
+  'localWb3.fork.button': 'Retry from here',
+  'localWb3.fork.hint': 'Fork a new session up to this step and auto-start; the original stays unchanged',
+  'localWb3.fork.failed': 'Failed to fork session',
+  'localWb3.fork.unavailable': 'Branch retry unavailable in this build',
 };
 
 /** 与 texts.ts / createCfgTexts 同口径：缺键回退键名；SSR/无 navigator 时按 zh。 */

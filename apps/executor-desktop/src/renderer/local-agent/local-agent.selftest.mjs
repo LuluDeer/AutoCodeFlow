@@ -116,11 +116,12 @@ assert.equal(vm.stepKindLabelKey('tool'), 'localWb.step.tool');
 assert.equal(vm.formatClock('2026-01-01T00:00:00.000Z').length, 5);
 assert.equal(vm.titleFromGoal('  a   b  '), 'a b');
 
-// ⑫ 文件树勾选 → injectedMessages（去重、保序、文案形如「参考工作区文件：<relpath>」）
+// ⑫ 文件树勾选 → injectedMessages（去重、保序；无正文时明确标注未注入，
+//    避免用户误以为文件内容已交给 agent —— C-CORE 正文注入由 hook 预取后另行拼装）
 const chosen = ['src/a.ts', 'docs/readme.md', 'src/a.ts', '  ', null];
 assert.deepEqual(vm.buildInjectedMessages(chosen), [
-  '参考工作区文件：src/a.ts',
-  '参考工作区文件：docs/readme.md',
+  '参考工作区文件：src/a.ts（正文尚未载入，本次未注入）',
+  '参考工作区文件：docs/readme.md（正文尚未载入，本次未注入）',
 ]);
 
 // ⑬ 文件列表归一：C-CORE 回 string[]，绝对路径/.. /隐藏项/node_modules/超额全部收敛

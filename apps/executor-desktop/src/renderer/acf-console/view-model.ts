@@ -206,6 +206,89 @@ export function consoleStageOf(input: {
   return 'ready';
 }
 
+/**
+ * 工作台 ↔ 中台的「统一连接判据」（纯函数）：executorToken 探活成功只代表设备已连，
+ * 用户 JWT session 有效才代表中台操作台可用。三态避免「工作台已连接、console 要登录」
+ * 的割裂文案：device-offline / device-only / console-ready。
+ */
+export type ConsoleLinkStage = 'device-offline' | 'device-only' | 'console-ready';
+
+export function consoleLinkStageOf(input: {
+  connected: boolean;
+  session?: AcfSessionView | null;
+  now?: number;
+}): ConsoleLinkStage {
+  if (!input.connected) return 'device-offline';
+  if (isSessionExpired(input.session ?? null, input.now ?? Date.now())) return 'device-only';
+  return 'console-ready';
+}
+
+/** 待审批徽标计数：裸数组 / {data:[]} / {total:N} 三种后端形态都兼容，脏值归零。 */
+export function pendingApprovalCountOf(raw: unknown): number {
+  if (Array.isArray(raw)) return raw.length;
+  const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+  if (!obj) return 0;
+  if (Array.isArray(obj.data)) return obj.data.length;
+  return typeof obj.total === 'number' && Number.isFinite(obj.total) && obj.total > 0
+    ? Math.floor(obj.total)
+    : 0;
+}
+
+/** 执行器行定位判据：executorId 或 address 命中都算（本机程序列表可能只给地址）。 */
+export function isExecutorFocused(
+  item: { id: string; address?: string },
+  focus: string | null | undefined,
+): boolean {
+  if (!focus) return false;
+  return item.id === focus || (!!item.address && item.address === focus);
+}
+
+/** 发布档位白名单；非法值一律回落 patch（与后端 PublishSopDto 的 @IsIn 对齐）。 */
+export type SopBump = 'patch' | 'minor' | 'major';
+
+export function normalizeSopBump(value: unknown): SopBump {
+  return value === 'minor' || value === 'major' ? value : 'patch';
+}
+
+/**
+ * 管理面高级操作门禁：UserRole.ADMIN 的落库字面量是小写 'admin'
+ * （apps/admin-api/src/modules/users/entities/user.entity.ts:11）。
+ * 大小写容忍只为兼容旧数据；缺角色一律按 USER 处理。
+ */
+export function isAdminSession(session: AcfSessionView | null): boolean {
+  return typeof session?.role === 'string' && session.role.trim().toLowerCase() === 'admin';
+}
+
+/** 常用配置键下拉候选：纯前端常量，点选只填查询框，不下发任何写操作。 */
+export const COMMON_CONFIG_KEYS: readonly string[] = [
+  'agent.collab.sopPolicy.permissionPolicy',
+  'agent.collab.sopPolicy.allowedProfiles',
+  'agent.policy.writeRequiresApproval',
+  'agent.policy.dangerousRequiresApproval',
+  'agent.budget.maxSteps',
+  'agent.trigger.enabled',
+  'telemetry.ttfv.enabled',
+];
+
+/** 下拉选择写入查询框：空占位项保持原值，避免误清已填的 key。 */
+export function applyConfigKeyPreset(current: string, selected: string): string {
+  const next = text(selected);
+  return next === '' ? text(current) : next;
+}
+
+/** 指派预填（纯函数）：不改入参，保留每张 SOP 的版本，写入执行器 id/address。 */
+export function prefillAssignInputs<T extends { version: string; executorId: string; executorAddress: string }>(
+  inputs: Record<string, T>,
+  executorId: string,
+  executorAddress: string,
+): Record<string, T> {
+  const next: Record<string, T> = {};
+  for (const [id, value] of Object.entries(inputs)) {
+    next[id] = { ...value, executorId, executorAddress };
+  }
+  return next;
+}
+
 export function approvalStatusToken(value: unknown): AcfStatusToken {
   const status = text(value).toLowerCase();
   if (status === 'pending' || status === 'waiting' || status === 'waiting_approval') return 'pending';

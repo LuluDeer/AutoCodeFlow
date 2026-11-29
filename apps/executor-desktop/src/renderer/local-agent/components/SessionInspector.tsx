@@ -2,20 +2,30 @@
  * 右侧 inspector：能力解锁状态 + 当前会话状态 + 审批双入口 + 工作区文件树 + provider 摘要。
  * Round2 C-UI：文件树勾选注入上下文；审批与 Timeline 共用同一个 ApprovalList。
  */
-import React from 'react';
-import { canRelaunch, formatClock, providerLabel, recoveryNotice, workspaceBasename } from '../view-model';
+import React, { useState } from 'react';
+import {
+  buildMarkdownReport,
+  changedPathsOf,
+  formatClock,
+  formatDiff,
+  hasChange,
+  providerLabel,
+  workspaceBasename,
+} from '../view-model';
 import type { LocalApproval, LocalProviderView, LocalSession, WorkspaceFileEntry } from '../types';
-import { t, ApprovalList, StatusChip, type Decision, type DecisionExtras } from './shared';
+import { exportMarkdown, hasRevealBridge, revealWorkspacePath } from '../api';
+import { t, StatusChip } from './shared';
 import { lt } from '../texts';
+import { tResult } from '../texts-result';
 import { ctxCost, ctxNumber, tCtx } from '../texts-context';
+import { tRevert } from '../texts-revert';
 import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
 
 export interface SessionInspectorProps {
   activeSession: LocalSession | null;
+  /** 仅用于只读计数镜像；可执行审批卡片唯一渲染在 Timeline。 */
   approvals: LocalApproval[];
   selectedProvider: LocalProviderView | null;
-  actingKey: string | null;
-  onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
   relayReady: boolean;
   onOpenConfig: () => void;
   workspaceFiles: WorkspaceFileEntry[];
@@ -27,16 +37,12 @@ export interface SessionInspectorProps {
   onToggleFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
   onRefreshFiles: () => void;
-  /** 终态会话「重新发起」：复用 sendMessage 开新轮，成功后由页面刷新。 */
-  onRelaunch: () => void;
 }
 
 export default function SessionInspector({
   activeSession,
   approvals,
   selectedProvider,
-  actingKey,
-  onDecide,
   relayReady,
   onOpenConfig,
   workspaceFiles,
@@ -48,10 +54,38 @@ export default function SessionInspector({
   onToggleFile,
   onPreviewFile,
   onRefreshFiles,
-  onRelaunch,
 }: SessionInspectorProps): React.JSX.Element {
-  const notice = recoveryNotice(activeSession);
   const injected = useInjectedContextSnapshot();
+  const [fileFilter, setFileFilter] = useState<'all' | 'changed'>('all');
+  const [exportFeedback, setExportFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [revealFeedback, setRevealFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  /** 本会话可审计的 edit 改动（与 StepRow 的 hasChange 判据同源）。 */
+  const changes = (activeSession?.steps ?? [])
+    .filter(hasChange)
+    .map((step) => ({ step, diff: formatDiff(step.toolPart?.change) }));
+  const changedSet = new Set(changedPathsOf(activeSession?.steps ?? []));
+  const visibleFiles = fileFilter === 'changed'
+    ? workspaceFiles.filter((entry) => changedSet.has(entry.path))
+    : workspaceFiles;
+  const revealReady = hasRevealBridge();
+
+  async function onExportMarkdown(): Promise<void> {
+    if (!activeSession) return;
+    setExportFeedback(null);
+    const result = exportMarkdown(activeSession, buildMarkdownReport(activeSession));
+    setExportFeedback(result.ok
+      ? { tone: 'ok', text: tResult('result.md.ok') }
+      : { tone: 'error', text: tResult('result.md.fail') });
+  }
+
+  async function onReveal(path: string): Promise<void> {
+    if (!activeSession || !revealReady) return;
+    setRevealFeedback(null);
+    const result = await revealWorkspacePath({ sessionId: activeSession.id, relPath: path });
+    setRevealFeedback(result.ok
+      ? { tone: 'ok', text: `${tResult('result.files.revealOk')} · ${path}` }
+      : { tone: 'error', text: `${tResult('result.files.openDirFail')}${result.error ? `：${result.error}` : ''}` });
+  }
   const ctxFlagOf = (path: string): string => {
     const file = injected.files.find((item) => item.path === path);
     if (!file) return '';
@@ -90,27 +124,62 @@ export default function SessionInspector({
               <div><dt>{t('localWb.inspector.created')}</dt><dd>{formatClock(activeSession.createdAt)}</dd></div>
               <div><dt>{t('localWb.inspector.updated')}</dt><dd>{formatClock(activeSession.updatedAt)}</dd></div>
             </dl>
-            {canRelaunch(activeSession) ? (
-              <button type="button" className="btn btn-sm btn-outline" onClick={onRelaunch}>
-                {lt('localWb2.relaunch.button')}
+            <div className="localwb-result-export">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                data-testid="inspector-export-markdown"
+                onClick={() => void onExportMarkdown()}
+              >
+                {tResult('result.md.button')}
               </button>
-            ) : null}
+              {exportFeedback ? (
+                <span
+                  className={`localwb-result-export-feedback is-${exportFeedback.tone}`}
+                  role={exportFeedback.tone === 'error' ? 'alert' : 'status'}
+                  data-testid="inspector-export-feedback"
+                >{exportFeedback.text}</span>
+              ) : null}
+            </div>
           </section>
 
-          {notice ? (
-            <section className="localwb-inspector-block">
-              <p className="localwb-alert is-error" role="alert">
-                {lt(notice === 'interrupted' ? 'localWb2.recovery.interrupted' : 'localWb2.recovery.stalled')}
-              </p>
-            </section>
-          ) : null}
-
-          <section className="localwb-inspector-block">
+          {/* 审批可执行卡片唯一渲染在 Timeline；这里只留计数镜像，杜绝三栏重复。 */}
+          <section
+            className="localwb-inspector-block localwb-approvals-summary"
+            data-testid="inspector-approvals-summary"
+          >
             <h3>{t('localWb.inspector.approvals')}</h3>
-            {approvals.length === 0 ? (
-              <p className="localwb-empty">{t('localWb.empty.noApprovals')}</p>
+            <p className="localwb-inspector-hint" data-testid="inspector-approval-count">
+              {approvals.length === 0
+                ? tRevert('ia.approvals.none')
+                : tRevert('ia.approvals.count', approvals.length)}
+            </p>
+          </section>
+
+          {/* 只读清单：不做任何可执行回退；操作统一到 Timeline 的 step 行内菜单。 */}
+          <section
+            className="localwb-inspector-block localwb-revert-summary is-readonly"
+            data-testid="inspector-revert-summary"
+          >
+            <h3>{tRevert('revert.summary.title')} · {changes.length}</h3>
+            <p className="localwb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
+            {changes.length === 0 ? (
+              <p className="localwb-empty">{tRevert('revert.summary.empty')}</p>
             ) : (
-              <ApprovalList items={approvals} actingKey={actingKey} onDecide={onDecide} />
+              <ul className="localwb-revert-list">
+                {changes.map(({ step, diff }) => (
+                  <li key={step.seq} className="localwb-revert-row" data-step-seq={step.seq}>
+                    <span className="localwb-revert-label">
+                      {tRevert('revert.summary.seq', step.seq, diff.path)}
+                    </span>
+                    {diff.redacted || diff.truncated ? (
+                      <span className="localwb-diff-hint" title={tRevert('revert.disabled.title')}>
+                        {tRevert('revert.disabled.title')}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 
@@ -143,13 +212,31 @@ export default function SessionInspector({
                 {lt('localWb2.files.refresh')}
               </button>
             </h3>
+            <div className="localwb-file-filter" role="group" aria-label={tResult('result.files.changed')}>
+              <button
+                type="button"
+                className={`btn btn-xs ${fileFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
+                data-testid="file-filter-all"
+                aria-pressed={fileFilter === 'all'}
+                onClick={() => setFileFilter('all')}
+              >{tResult('result.files.all')}</button>
+              <button
+                type="button"
+                className={`btn btn-xs ${fileFilter === 'changed' ? 'btn-primary' : 'btn-outline'}`}
+                data-testid="file-filter-changed"
+                aria-pressed={fileFilter === 'changed'}
+                onClick={() => setFileFilter('changed')}
+              >{tResult('result.files.changed')}</button>
+            </div>
             {filesError ? <p className="localwb-alert is-error" role="alert">{filesError}</p> : null}
             {filesLoading ? <p className="localwb-empty">{lt('localWb2.files.loading')}</p> : null}
-            {!filesError && !filesLoading && workspaceFiles.length === 0 ? (
-              <p className="localwb-empty">{lt('localWb2.files.empty')}</p>
+            {!filesError && !filesLoading && visibleFiles.length === 0 ? (
+              <p className="localwb-empty" data-testid="file-filter-empty">
+                {fileFilter === 'changed' ? tResult('result.files.changedEmpty') : lt('localWb2.files.empty')}
+              </p>
             ) : null}
             <div className="localwb-file-tree">
-              {workspaceFiles.map((entry) => (
+              {visibleFiles.map((entry) => (
                 <label key={entry.path} className="localwb-file-item">
                   <input
                     type="checkbox"
@@ -167,9 +254,25 @@ export default function SessionInspector({
                   {ctxFlagOf(entry.path) ? (
                     <span className="localwb-file-ctx-flag">{ctxFlagOf(entry.path)}</span>
                   ) : null}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline localwb-file-reveal"
+                    data-testid="file-open-dir"
+                    data-path={entry.path}
+                    disabled={!revealReady}
+                    title={revealReady ? undefined : tResult('result.files.noBridge')}
+                    onClick={() => void onReveal(entry.path)}
+                  >{tResult('result.files.openDir')}</button>
                 </label>
               ))}
             </div>
+            {revealFeedback ? (
+              <p
+                className={`localwb-result-reveal-feedback is-${revealFeedback.tone}`}
+                role={revealFeedback.tone === 'error' ? 'alert' : 'status'}
+                data-testid="file-open-dir-feedback"
+              >{revealFeedback.text}</p>
+            ) : null}
             <p className="localwb-inspector-hint" data-ctx="pending-summary">
               {tCtx('ctx.files.pending', injected.files.length, injected.totalChars)}
             </p>

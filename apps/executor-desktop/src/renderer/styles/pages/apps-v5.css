@@ -216,11 +216,13 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  /* 窄窗下按钮组总宽可能超过列宽：换行而不是向左溢出压到「执行日志」状态列。 */
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .appx-action-btn {
   min-height: var(--control-h-sm);
-  padding: 0 9px;
+  padding: 0 6px;
   white-space: nowrap;
 }
 .appx-menu { position: relative; display: inline-flex; }

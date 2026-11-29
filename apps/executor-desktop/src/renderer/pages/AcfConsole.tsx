@@ -1,3 +1,4 @@
+/** ALLOW: 中台操作台角色门禁与 SOP 发布指派闭环集中在同页，AcfConsole 函数体 338 行；拆分属独立重构任务。 */
 /**
  * 连接中台后的高级操作台（第六个 Tab）。
  *
@@ -15,7 +16,10 @@ import {
   AUTH_INVALIDATION_MESSAGE,
   consoleStageOf,
   formatConfigValue,
+  isAdminSession,
   isAuthInvalidationError,
+  normalizeSopBump,
+  prefillAssignInputs,
   sanitizeSessionView,
   toApprovalViews,
   toExecutorViews,
@@ -37,9 +41,11 @@ import LoginPanel from '../acf-console/components/LoginPanel';
 import PlatformIntro from '../acf-console/components/PlatformIntro';
 import ReadOnlyPanel from '../acf-console/components/ReadOnlyPanel';
 import SopPanel from '../acf-console/components/SopPanel';
-import type { SopAssignInput } from '../acf-console/components/SopPanel';
+import type { SopAssignInput, SopPublishInput } from '../acf-console/components/SopPanel';
 import { t } from '../acf-console/components/shared';
+import { tGate } from '../acf-console/texts-gate';
 import type { AcfSectionKey, ConsoleViewStage } from '../acf-console/components/shared';
+import { tConn } from '../local-agent/texts-connect';
 import '../styles/acf-console.css';
 
 interface ConfigState {
@@ -108,6 +114,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
   const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
   const [denyReasons, setDenyReasons] = useState<Record<string, string>>({});
   const [assignInputs, setAssignInputs] = useState<Record<string, SopAssignInput>>({});
+  const [publishInputs, setPublishInputs] = useState<Record<string, SopPublishInput>>({});
+  const [prefillExecutor, setPrefillExecutor] = useState<{ id: string; address: string } | null>(null);
+  const [notice, setNotice] = useState('');
   const [configKey, setConfigKey] = useState('');
   const [configValue, setConfigValue] = useState<string | null>(null);
   const [configBusy, setConfigBusy] = useState(false);
@@ -122,6 +131,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
   const configRetryRef = useRef<(() => void) | null>(null);
   const bridgeOk = useMemo(() => api.isAcfConsoleBridgeAvailable(), []);
   const stage: ConsoleViewStage = !config.loaded ? 'loading' : consoleStageOf({ adminApiUrl: config.adminApiUrl, session });
+  // 后端 UserRole.ADMIN 字面量小写 'admin'；非 ADMIN 不渲染任何必 403 的操作入口。
+  const isAdmin = isAdminSession(session);
   async function loadConfig(): Promise<void> {
     setConfig((prev) => ({ ...prev, loaded: false, error: null }));
     const getConfig = (window.electronAPI as unknown as {
@@ -156,6 +167,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
   }
   async function bootstrap(): Promise<void> { await loadConfig(); await loadSession(); }
   async function loadSection(section: AcfSectionKey): Promise<void> {
+    // 审批与 SOP 管理面类级 ADMIN-only：USER 不发注定 403 的列表请求。
+    if (!isAdmin && (section === 'approvals' || section === 'sops')) return;
     setSectionLoading((prev) => ({ ...prev, [section]: true }));
     setSectionErrors((prev) => ({ ...prev, [section]: null }));
     try {
@@ -168,8 +181,16 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
           const next = { ...prev };
           for (const item of views) {
             if (!next[item.id]) {
-              next[item.id] = { version: item.currentVersion, executorId: '', executorAddress: '' };
+              next[item.id] = { version: item.currentVersion, executorId: prefillExecutor?.id ?? '', executorAddress: prefillExecutor?.address ?? '' };
             }
+          }
+          return next;
+        });
+        // 发布档位默认 patch、changelog 留空（空时发布按钮禁用）。
+        setPublishInputs((prev) => {
+          const next = { ...prev };
+          for (const item of views) {
+            if (!next[item.id]) next[item.id] = { bump: 'patch', changelog: '' };
           }
           return next;
         });
@@ -274,8 +295,16 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     });
   }
   async function publishSop(item: SopDraftView): Promise<void> {
+    const input = publishInputs[item.id] ?? { bump: 'patch' as const, changelog: '' };
+    const bump = normalizeSopBump(input.bump);
+    const changelog = input.changelog.trim();
+    if (!changelog) {
+      setRowErrors((prev) => ({ ...prev, [`sop:publish:${item.id}`]: tGate('sop.changelogRequired') }));
+      return;
+    }
     await runRowAction(`sop:publish:${item.id}`, 'acfConsole.sop.error', async () => {
-      await api.publishSop({ id: item.id, bump: true });
+      await api.publishSop({ id: item.id, bump, changelog });
+      setPublishInputs((prev) => ({ ...prev, [item.id]: { bump, changelog: '' } }));
       await loadSection('sops');
     });
   }
@@ -293,6 +322,7 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
         executorAddress: input.executorAddress.trim(),
       });
       await loadSection('sops');
+      setNotice(tConn('connection.assignSubmitted', item.title || item.id));
     });
   }
   function updateAssignInput(id: string, field: keyof SopAssignInput, value: string): void {
@@ -305,6 +335,17 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
         [field]: value,
       },
     }));
+  }
+  function updatePublishInput(id: string, field: keyof SopPublishInput, value: string): void {
+    setPublishInputs((prev) => {
+      const next: SopPublishInput = {
+        bump: normalizeSopBump(prev[id]?.bump),
+        changelog: prev[id]?.changelog ?? '',
+      };
+      if (field === 'bump') next.bump = normalizeSopBump(value);
+      else next.changelog = value;
+      return { ...prev, [id]: next };
+    });
   }
   const queryConfig = async (): Promise<void> => {
     if (configBusyRef.current) return;
@@ -347,28 +388,42 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
           <PlatformIntro />
         </div>
       ) : null}
+      {notice ? <p className="acfc-notice" role="status" data-testid="acfc-notice">{notice}</p> : null}
       {stage === 'ready' ? (
         <div className="acfc-grid">
           <div className="acfc-column">
-            <ApprovalsPanel items={approvals} loading={sectionLoading.approvals}
+            <ApprovalsPanel admin={isAdmin} items={approvals} loading={sectionLoading.approvals}
               error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
               onRefresh={() => { void loadSection('approvals'); }}
               onDecide={(item, decision) => { void decide(item, decision); }}
               onDenyReasonChange={(identity, reason) => setDenyReasons((prev) => ({ ...prev, [identity]: reason }))}
               onRetryRow={retryRow}
             />
-            <SopPanel items={sops} loading={sectionLoading.sops} error={sectionErrors.sops}
-              rowBusy={rowBusy} rowErrors={rowErrors} assignInputs={assignInputs}
+            <SopPanel admin={isAdmin} items={sops} loading={sectionLoading.sops} error={sectionErrors.sops}
+              rowBusy={rowBusy} rowErrors={rowErrors} assignInputs={assignInputs} publishInputs={publishInputs}
+              prefillExecutor={prefillExecutor}
               onRefresh={() => { void loadSection('sops'); }}
               onPublish={(item) => { void publishSop(item); }} onAssign={(item) => { void assignSop(item); }}
-              onAssignInputChange={updateAssignInput} onRetryRow={retryRow}
+              onAssignInputChange={updateAssignInput} onPublishInputChange={updatePublishInput} onRetryRow={retryRow}
             />
             <DevicePanel active={active} refreshToken={deviceRefresh} />
           </div>
-          <ReadOnlyPanel executors={executors} projects={projects}
+          <ReadOnlyPanel admin={isAdmin} executors={executors} projects={projects}
             sectionLoading={sectionLoading} sectionErrors={sectionErrors}
             configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
             onRefreshExecutors={() => { void loadSection('executors'); }}
+            onAssignExecutor={(item) => {
+              setPrefillExecutor({ id: item.id, address: item.address });
+              setAssignInputs((prev) => {
+                const next = prefillAssignInputs(prev, item.id, item.address);
+                // 行未加载也补齐：版本取草稿当前版本，地址/id 只来自选中的执行器。
+                for (const sop of sops) {
+                  if (!next[sop.id]) next[sop.id] = { version: sop.currentVersion, executorId: item.id, executorAddress: item.address };
+                }
+                return next;
+              });
+              setNotice(tConn('connection.assignPrefilled', item.name || item.id));
+            }}
             onRefreshProjects={() => { void loadSection('projects'); }}
             onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
             onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}

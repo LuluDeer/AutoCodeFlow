@@ -1,3 +1,4 @@
+/** ALLOW: 本地工作台控制器：首启四步引导、软删/恢复/导出、注入文件状态与现有会话动作集中在单一 hook，主函数 385 行；拆分另立任务。 */
 /**
  * 本地工作台 controller hook（Round2 C-UI）。
  *
@@ -57,6 +58,41 @@ function configBridge(): ConfigBridge | null {
   return (window as unknown as { electronAPI?: ConfigBridge }).electronAPI ?? null;
 }
 
+// ONE-LINE-START：create 的必填项判定抽成纯函数，缺什么就报什么——
+// 旧实现只在 controller 里 `if (!goal || !workspace || !model) return`，按钮灰了却不说原因。
+export interface CreateInputShape {
+  goal: string;
+  workspace: string;
+  model: string;
+  relayReady: boolean;
+  selectedProvider: boolean;
+}
+export type CreateMissingField = 'goal' | 'workspace' | 'model';
+const MISSING_LABEL_KEY: Record<CreateMissingField, string> = {
+  goal: 'localWb3.guide.step4',
+  workspace: 'localWb3.guide.step2',
+  model: 'localWb3.guide.step1',
+};
+
+export function missingCreateFields(input: CreateInputShape): CreateMissingField[] {
+  const missing: CreateMissingField[] = [];
+  if (!input.goal.trim()) missing.push('goal');
+  if (!input.workspace.trim()) missing.push('workspace');
+  const relay = isRelayModel(input.model);
+  if (!input.model || (relay ? !input.relayReady : !input.selectedProvider)) missing.push('model');
+  return missing;
+}
+
+export function createMissingHint(
+  input: CreateInputShape,
+  text: (key: string, ...args: (string | number | boolean)[]) => string,
+): string | null {
+  const missing = missingCreateFields(input);
+  return missing.length
+    ? text('localWb3.guide.missing', missing.map((key) => text(MISSING_LABEL_KEY[key])).join('、'))
+    : null;
+}
+
 type DrawerState = 'none' | 'rail' | 'inspector';
 
 /** 把已见 session id 并入集合；纯函数，避免在工作台 hook 内堆行数。 */
@@ -113,11 +149,16 @@ function applyLocalAgentEvent(
 
 export function useLocalWorkbenchController(active: boolean) {
   const [sessions, setSessions] = useState<LocalSessionSummary[]>([]);
+  // 「曾经有过会话」与「当前列表为空」不同：删掉最后一个会话后仍要显示工具栏，
+  // 否则用户无法打开 showDeleted 去恢复（真 UI 旅程实测暴露）。
+  const [everHadSessions, setEverHadSessions] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<LocalSession | null>(null);
   const [providers, setProviders] = useState<LocalProviderView[]>([]);
   const [goal, setGoal] = useState('');
   const [workspace, setWorkspace] = useState('');
+  /** 最近工作区绝对路径（主进程配置）；只用于新建表单下拉，展示走 basename。 */
+  const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>([]);
   const [model, setModel] = useState('');
   const [message, setMessage] = useState('');
   const [listError, setListError] = useState<string | null>(null);
@@ -174,6 +215,7 @@ export function useLocalWorkbenchController(active: boolean) {
       setDetail(session);
       if (session) {
         setSessions((prev) => mergeSessionIntoList(prev, session));
+        setEverHadSessions(true);
         knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       }
     } catch (err) {
@@ -193,13 +235,13 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  /** 一键把档位写成 standard + sandbox，成功后刷新，失败落错误条。 */
-  async function enableStandardExecution(): Promise<void> {
+  /** 一键把档位写成 standard + sandbox；返回是否真的授权成功，create 据此继续/中止。 */
+  async function enableStandardExecution(): Promise<boolean> {
     setActionError(null);
     const bridge = configBridge();
     if (typeof bridge?.getConfig !== 'function' || typeof bridge.saveConfig !== 'function') {
       setActionError(lt('localWb2.exec.enableFailed'));
-      return;
+      return false;
     }
     try {
       const current = await bridge.getConfig();
@@ -209,14 +251,26 @@ export function useLocalWorkbenchController(active: boolean) {
         agentCodeExecution: 'sandbox',
       });
       await loadExecConfig();
+      return true;
     } catch (err) {
       setActionError(ipcErrorMessage(err) || lt('localWb2.exec.enableFailed'));
+      return false;
+    }
+  }
+
+  /** 读最近工作区： bootstrap 时预填最近一次；桥缺失时保持空，不打断主流程。 */
+  async function loadRecentWorkspaces(prefill: boolean): Promise<void> {
+    const items = await api.readRecentWorkspaces();
+    setRecentWorkspaces(items);
+    if (prefill && items.length > 0) {
+      setWorkspace((prev) => (prev.trim() ? prev : items[0]));
     }
   }
 
   async function bootstrap(): Promise<void> {
     setActionError(null);
     void loadExecConfig();
+    void loadRecentWorkspaces(true);
     const [listResult, providerResult] = await Promise.allSettled([
       api.listSessions({ includeDeleted: showDeleted }),
       api.getProviders(),
@@ -225,6 +279,7 @@ export function useLocalWorkbenchController(active: boolean) {
     if (listResult.status === 'fulfilled') {
       const items = sortSessionsByUpdatedAt(listResult.value);
       setSessions(items);
+      if (items.length > 0) setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, items);
       setListError(null);
       firstId = items[0]?.id ?? null;
@@ -289,8 +344,21 @@ export function useLocalWorkbenchController(active: boolean) {
   }
 
   async function create(): Promise<void> {
+    const input = { goal, workspace, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
+    const missing = missingCreateFields(input);
+    if (missing.length) {
+      setActionError(createMissingHint(input, tSession));
+      return;
+    }
+    if (busy) return;
+    // 首次创建一键授权：离线默认档是 minimal/off，自动写 standard+sandbox；
+    // 授权失败就地报错并停止创建，绝不静默无操作。设置页仍可随时降级。
+    const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
+    if (execOff && !explicitOff && !(await enableStandardExecution())) {
+      setActionError(tSession('localWb3.guide.execGrantFailed'));
+      return;
+    }
     const relay = isRelayModel(model);
-    if (busy || !goal.trim() || !workspace.trim() || !model || (!relay && !selectedProvider)) return;
     await runAction(
       t('localWb.error.createFailed'),
       () => api.createSession({
@@ -457,9 +525,17 @@ export function useLocalWorkbenchController(active: boolean) {
     try {
       const result = await api.pickWorkspace();
       if (result.path) setWorkspace(result.path);
+      // pick 成功后主进程已写入 recentWorkspaces，刷新下拉（失败静默，不影响已选路径）。
+      await loadRecentWorkspaces(false);
     } catch (err) {
       setActionError(ipcErrorMessage(err) || t('localWb.error.pickFailed'));
     }
+  }
+
+  /** 下拉一键切换：直接改新建表单的 workspace，不发 IPC、不改已选会话。 */
+  function useRecentWorkspace(path: string): void {
+    const clean = typeof path === 'string' ? path.trim() : '';
+    if (clean) setWorkspace(clean);
   }
 
   function openConfig(): void {
@@ -482,17 +558,26 @@ export function useLocalWorkbenchController(active: boolean) {
     goal.trim() && workspace.trim() && model && !busy &&
     (isRelayModel(model) ? fileCtx.relayReady : Boolean(selectedProvider)),
   );
+  const createInput = {
+    goal, workspace, model,
+    relayReady: fileCtx.relayReady,
+    selectedProvider: Boolean(selectedProvider),
+  };
+  const createHint = sessions.length === 0 ? createMissingHint(createInput, tSession) : null;
+  // 首屏引导只在「从未有过会话」时出现；删空后仍保留工具栏以便恢复。
+  const firstRun = sessions.length === 0 && !everHadSessions;
 
   return {
     sessions, visibleSessions, query, showDeleted, selectedId, detail, providers, goal, workspace, model, message,
+    recentWorkspaces,
     listError, providerError, detailError, actionError, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
-    guide,
+    guide, createHint, firstRun,
     setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
     setActionError, choose, loadDetail, bootstrap, create, send, cancel, decide,
     remove, restore, rename, exportOne, exportAll, toggleShowDeleted, guideAction,
-    pick, openConfig, selectSession,
+    pick, useRecentWorkspace, openConfig, selectSession,
     ...fileCtx,
   };
 }

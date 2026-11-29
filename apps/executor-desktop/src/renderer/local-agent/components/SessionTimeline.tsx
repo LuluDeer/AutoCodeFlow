@@ -2,13 +2,25 @@
  * 中间时间线：步骤列表 + 审批 pending 卡片 + 发送/取消消息输入。
  * 从 LocalWorkbench.tsx 原样拆出，DOM/CSS/i18n 行为不变；状态与回调全部显式 props。
  */
-import React from 'react';
+import React, { useState } from 'react';
 import Icon from '../../components/Icon';
+import * as api from '../api';
+import { ipcErrorMessage } from '../../ipc-error';
 import type { LocalApproval, LocalSession, LocalStep } from '../types';
-import { canRelaunch, recoveryNotice } from '../view-model';
-import { t, ApprovalList, StepRow, StatusChip, type CfgText, type Decision, type DecisionExtras } from './shared';
+import { canRelaunch, failureCardOf, recoveryNotice, stallHintOf } from '../view-model';
+import {
+  t, ApprovalList, StepRow, StatusChip, StepActionMenu,
+  RewindScopePicker, RewindFeedback,
+  rewindRequestOf,
+  type CfgText, type Decision, type DecisionExtras, type RewindCheckpoint,
+} from './shared';
+import {
+  callRewindToCheckpoint, hasRewindBridge,
+  type RewindResult, type RewindScope,
+} from '../rewind-bridge';
 import { lt } from '../texts';
 import { tSession } from '../texts-session';
+import { tDiag } from '../texts-diag';
 
 export interface FirstRunGuide {
   providerDone: boolean;
@@ -50,17 +62,17 @@ export interface SessionTimelineProps {
   onOpenConfig: () => void;
   /** 终态会话「重新发起」：复用 sendMessage 开新轮，成功后由页面刷新。 */
   onRelaunch: () => void;
+  /**
+   * checkpoint 回退成功且产生新会话（both/conversation）时的接线点：
+   * lead 在此刷新会话列表并选中 result.sessionId。不传时本组件仍原位显示结果。
+   */
+  onRewindComplete?: (result: RewindResult) => void;
 }
 
 export default function SessionTimeline({
   activeSession,
   sessionsCount,
   modelsCount,
-  guide,
-  guideGoal,
-  onGuideGoalChange,
-  onGuideAction,
-  onGuideCreate,
   steps,
   approvals,
   detailError,
@@ -80,55 +92,63 @@ export default function SessionTimeline({
   onCancel,
   onOpenConfig,
   onRelaunch,
+  onRewindComplete,
 }: SessionTimelineProps): React.JSX.Element {
+  const [forkBusy, setForkBusy] = useState(false);
+  const [forkError, setForkError] = useState<string | null>(null);
+  const [rewindTarget, setRewindTarget] = useState<RewindCheckpoint | null>(null);
+  const [rewindBusy, setRewindBusy] = useState(false);
+  const [rewindResult, setRewindResult] = useState<RewindResult | null>(null);
+  const forkBridgeOk = api.hasForkBridge();
+  const rewindBridgeOk = hasRewindBridge();
   const notice = recoveryNotice(activeSession);
+  const failureCard = failureCardOf(activeSession);
+  const stall = stallHintOf(activeSession);
   const relaunchable = canRelaunch(activeSession) && !busy;
+
+  /** 分支重试：service 端已自动起跑；列表刷新/选中新会话由 localAgent 事件订阅完成。 */
+  async function handleFork(stepId: string): Promise<void> {
+    const id = activeSession?.id;
+    if (!id || !stepId || forkBusy || !forkBridgeOk) return;
+    setForkBusy(true);
+    setForkError(null);
+    try {
+      await api.forkSession({ id, targetStepId: stepId });
+    } catch (err) {
+      setForkError(ipcErrorMessage(err) || tSession('localWb3.fork.failed'));
+    } finally {
+      setForkBusy(false);
+    }
+  }
+
+  /** checkpoint 回退：scope 弹层确认后才发 IPC；失败结果（含 failed[]）原位上屏。 */
+  async function runRewind(scope: RewindScope): Promise<void> {
+    const payload = rewindRequestOf(activeSession?.id, rewindTarget, scope);
+    if (!payload || rewindBusy || !rewindBridgeOk) return;
+    setRewindBusy(true);
+    setRewindResult(null);
+    const result = await callRewindToCheckpoint(payload);
+    setRewindBusy(false);
+    setRewindTarget(null);
+    setRewindResult(result);
+    // 会话型回退产生新会话：交给 lead 刷新列表并选中；workspace 只保留原位反馈。
+    if (result.ok && result.sessionId) onRewindComplete?.(result);
+  }
+
   return (
-    <main className="localwb-center" aria-label={t('localWb.timeline.title')}>
+    <main className="localwb-center" data-testid="wb-timeline" aria-label={t('localWb.timeline.title')}>
       {!activeSession ? (
         sessionsCount === 0 ? (
-          <section className="localwb-empty is-guide" aria-label={tSession('localWb3.guide.title')}>
-            <h2>{tSession('localWb3.guide.title')}</h2>
-            <p>{tSession('localWb3.guide.subtitle')}</p>
-            <ol className="localwb-guide-steps">
-              {([1, 2, 3, 4] as const).map((step) => {
-                const done = step === 1 ? guide.providerDone
-                  : step === 2 ? guide.workspaceDone
-                    : step === 3 ? guide.execDone
-                      : guide.goalDone;
-                const actionKey = step === 1 ? 'localWb3.guide.goConfig'
-                  : step === 2 ? 'localWb3.guide.pick'
-                    : step === 3 ? 'localWb3.guide.enableExec'
-                      : 'localWb3.guide.step4Detail';
-                return (
-                  <li key={step} data-step={step} data-done={done ? 'true' : 'false'}>
-                    <button type="button" onClick={() => onGuideAction(step)} disabled={done}>
-                      <span aria-hidden="true" className="localwb-guide-check">{done ? '✓' : '○'}</span>
-                      <strong>{tSession(`localWb3.guide.step${step}`)}</strong>
-                      <small>{tSession(`localWb3.guide.step${step}Detail`)}</small>
-                      <em>{done ? tSession('localWb3.guide.done') : tSession(actionKey)}</em>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-            <div className="localwb-guide-create">
-              <textarea
-                id="localwb-guide-goal"
-                rows={2}
-                value={guideGoal}
-                placeholder={tSession('localWb3.guide.goalPlaceholder')}
-                onChange={(e) => onGuideGoalChange(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={!guideGoal.trim() || busy}
-                onClick={onGuideCreate}
-              >
-                {tSession('localWb3.guide.create')}
-              </button>
-            </div>
+          <section
+            className="localwb-empty is-guide"
+            data-testid="first-run-guide"
+            aria-label={tSession('localWb3.guide.title')}
+          >
+            {/* ONE-LINE-START：原 4 步大卡 + 第二输入框已删除；唯一输入框在
+                SessionRail，四步状态收敛为它下方一行（first-run-inline-guide）。
+                E2E 锚点 first-run-guide 保留，但不再占首屏。 */}
+            <p>{tSession('localWb3.guide.ready')}</p>
+            <p>{tSession('localWb3.wizard.offlineHint')}</p>
           </section>
         ) : (
           <div className="localwb-empty is-center">
@@ -158,11 +178,60 @@ export default function SessionTimeline({
               {expanded ? t('localWb.timeline.collapse') : t('localWb.timeline.expand')}
             </button>
             {relaunchable ? (
-              <button type="button" className="btn btn-sm btn-outline" onClick={onRelaunch}>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                data-testid="timeline-relaunch"
+                onClick={onRelaunch}
+              >
                 {lt('localWb2.relaunch.button')}
               </button>
             ) : null}
           </div>
+
+          {failureCard ? (
+            <section className="localwb-alert is-error" data-testid="failure-card" role="alert">
+              <strong>{tDiag('diag.failure.title')}</strong>
+              <div>{tDiag('diag.failure.stage')}：{tDiag(failureCard.stageKey)}</div>
+              <div title={tDiag(failureCard.hintKey)}>
+                {tDiag('diag.failure.root')}：{failureCard.rootCause}
+              </div>
+              <div>{tDiag('diag.failure.steps', failureCard.stepCount)}</div>
+              <div>
+                {tDiag('diag.failure.step')}：
+                {failureCard.stepSeq
+                  ? tDiag('diag.failure.stepValue', failureCard.stepSeq)
+                  : tDiag('diag.failure.noStep')}
+              </div>
+              <div>
+                {failureCard.retryable
+                  ? tDiag('diag.failure.retryable')
+                  : tDiag('diag.failure.notRetryable')}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                data-testid="failure-cta"
+                onClick={failureCard.cta === 'config' ? onOpenConfig : onRelaunch}
+              >
+                {tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')}
+              </button>
+            </section>
+          ) : null}
+          {stall ? (
+            <section className="localwb-alert is-warn" data-testid="stall-card" role="alert">
+              <strong>{tDiag('diag.stall.title')}</strong>
+              <span>{tDiag('diag.stall.hint', stall.minutes)}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                data-testid="stall-cancel"
+                onClick={onCancel}
+              >
+                {tDiag('diag.stall.cancel')}
+              </button>
+            </section>
+          ) : null}
 
           {detailError ? (
             <div className="localwb-alert is-error" role="alert">
@@ -172,24 +241,56 @@ export default function SessionTimeline({
               </button>
             </div>
           ) : null}
-          {activeSession.error ? (
+          {activeSession.error && activeSession.status !== 'cancelled' ? (
             <div className="localwb-alert is-error" role="alert">{activeSession.error}</div>
           ) : null}
-          {notice ? (
-            <div className="localwb-alert is-error" role="alert">
-              <span>
-                {lt(notice === 'interrupted' ? 'localWb2.recovery.interrupted' : 'localWb2.recovery.stalled')}
-              </span>
+          {activeSession.status === 'cancelled' ? (
+            <div className="localwb-alert is-muted" data-testid="cancelled-notice" role="status">
+              {t('localWb.status.cancelled')} · {activeSession.error || '用户取消'}
             </div>
           ) : null}
+          {notice === 'interrupted' ? (
+            <div className="localwb-alert is-error" data-testid="recovery-notice" role="alert">
+              <span>{lt('localWb2.recovery.interrupted')}</span>
+            </div>
+          ) : null}
+          {forkError ? (
+            <div className="localwb-alert is-error" role="alert">{forkError}</div>
+          ) : null}
 
-          <ApprovalList items={approvals} actingKey={actingKey} onDecide={onDecide} />
+          {/* 审批唯一入口：Inspector 只保留计数镜像，不在两处渲染可执行卡片。 */}
+          <div data-testid="timeline-approvals">
+            <ApprovalList items={approvals} actingKey={actingKey} onDecide={onDecide} />
+          </div>
+          <RewindFeedback result={rewindResult} />
 
           <div className="localwb-timeline">
             {steps.length === 0 ? (
               <div className="localwb-empty">{t('localWb.timeline.empty')}</div>
             ) : expanded ? (
-              steps.map((step) => <StepRow key={`${step.seq}-${step.timestamp}`} step={step} texts={t as CfgText} />)
+              steps.map((step) => (
+                <div
+                  className="localwb-step-item"
+                  data-step-id={step.stepId ?? ''}
+                  key={step.stepId ?? `${step.seq}-${step.timestamp}`}
+                >
+                  <StepRow step={step} texts={t as CfgText} sessionId={activeSession?.id} />
+                  {/* 三按钮收敛为一个行内入口；scope 在选择「回退到此处」后才展开。 */}
+                  <StepActionMenu
+                    step={step}
+                    sessionId={activeSession?.id}
+                    forkReady={forkBridgeOk}
+                    forkBusy={forkBusy}
+                    rewindReady={rewindBridgeOk}
+                    rewindBusy={rewindBusy}
+                    onFork={(stepId) => { void handleFork(stepId); }}
+                    onRewind={(checkpoint) => {
+                      setRewindResult(null);
+                      setRewindTarget(checkpoint);
+                    }}
+                  />
+                </div>
+              ))
             ) : null}
           </div>
 
@@ -231,9 +332,22 @@ export default function SessionTimeline({
               <button type="button" className="btn btn-sm btn-outline" disabled={!canCancel} onClick={onCancel}>
                 {t('localWb.action.cancel')}
               </button>
-              <span className="localwb-composer-hint">{t('localWb.composer.hint')}</span>
+              <span className="localwb-composer-hint">
+                {approvals.some((a) => a.status === 'pending')
+                  ? t('localWb.composer.awaitingApproval')
+                  : t('localWb.composer.hint')}
+              </span>
             </div>
           </footer>
+          {rewindTarget ? (
+            <RewindScopePicker
+              checkpoint={rewindTarget}
+              bridgeReady={rewindBridgeOk}
+              busy={rewindBusy}
+              onConfirm={(scope) => { void runRewind(scope); }}
+              onCancel={() => setRewindTarget(null)}
+            />
+          ) : null}
         </>
       )}
     </main>
