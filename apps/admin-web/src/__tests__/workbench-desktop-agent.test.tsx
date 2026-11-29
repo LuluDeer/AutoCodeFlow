@@ -125,6 +125,20 @@ describe('桌面 Agent 状态条', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  it('部分可用桥只渲染可用区块，缺失能力不连带隐藏', async () => {
+    (window as unknown as { workbenchApi?: unknown }).workbenchApi = {
+      getDesktopContext: vi.fn(async () => ({ executorName: '仅上下文可用' })),
+      getRecentAgentEvents: vi.fn(async () => []),
+    };
+    const { container } = render(<DesktopAgentStrip />);
+
+    expect(await screen.findByTestId('desktop-agent-strip')).toBeTruthy();
+    expect(screen.getByTestId('desktop-agent-executor').textContent).toContain('仅上下文可用');
+    expect(screen.getByTestId('desktop-agent-events')).toBeTruthy();
+    expect(screen.queryByTestId('desktop-agent-cancel')).toBeNull();
+    expect(container.textContent).not.toContain('SECRET_TOKEN_SHOULD_NOT_RENDER');
+  });
+
   it('没有运行中事件时不显示取消本机指派', async () => {
     installBridge({
       getRecentAgentEvents: async () => [{

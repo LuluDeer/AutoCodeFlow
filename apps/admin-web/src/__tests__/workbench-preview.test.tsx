@@ -86,7 +86,8 @@ describe('工作台最小验证页', () => {
     expect(screen.getByText('业务目标')).toBeTruthy();
     expect(screen.getByText('执行频率')).toBeTruthy();
     expect(screen.getByText('可选参数')).toBeTruthy();
-    expect(screen.getByText('每天')).toBeTruthy();
+    // 空态 Composer 也带 cadence 选择（"每天"），与传统表单同文案 ⇒ 用 getAllByText 容忍重复
+    expect(screen.getAllByText('每天').length).toBeGreaterThan(0);
     expect(document.body.textContent ?? '').not.toMatch(/cron|uuid|glue|executor/i);
   });
 

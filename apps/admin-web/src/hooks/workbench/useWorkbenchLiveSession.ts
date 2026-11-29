@@ -5,17 +5,20 @@
  * This collaborator owns a single effect for one `sessionId`. Switching the
  * session unmounts the effect, which closes the old stream and stops polling —
  * two streams for one page are therefore impossible by construction.
+ *
+ * Cursor contract: backend replay uses `WHERE seq > fromSeq`, then emits
+ * `synced.lastSeq` as the last replayed seq. The next stream must send that
+ * exact `lastSeq`, never `lastSeq + 1` (which would drop the next event).
  */
 import { useEffect, type MutableRefObject } from 'react';
 import { getApiBaseUrl } from '../../api/client';
 import { createSseClient, type SseClient, type SseClientStatus } from '../../api/sse-client';
-import { isTerminalSession } from '../../components/workbench/WorkbenchSessionPanel';
 import {
   applyWorkbenchFrame,
-  maxObservedSeq,
   parseWorkbenchFrame,
   type WorkbenchStreamStatus,
 } from '../../pages/workbench/stream';
+import { isTerminalStatus } from '../../pages/workbench/session-status';
 import type { WorkbenchSessionDetail } from '../../pages/workbench/types-public';
 
 export interface WorkbenchLiveSessionOptions {
@@ -40,6 +43,15 @@ const SSE_EVENTS = [
 
 const POLL_INTERVAL_MS = 2000;
 
+/** Backend replay is `seq > fromSeq`; resume with the last observed seq itself. */
+export function workbenchStreamQuery(lastSeq: number): Record<string, number> {
+  return lastSeq > 0 ? { fromSeq: lastSeq } : {};
+}
+
+function numericSeq(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function useWorkbenchLiveSession({
   sessionId,
   detailRef,
@@ -60,11 +72,11 @@ export function useWorkbenchLiveSession({
     let client: SseClient | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let polling = false;
+    let streamEpoch = 0;
     const activeId = sessionId;
 
     const applySnapshot = (next: WorkbenchSessionDetail | null) => {
       if (!alive || !next) return;
-      if (next.steps.length > 0) lastSeqRef.current = Math.max(lastSeqRef.current, maxObservedSeq(next));
       setDetail(next);
     };
 
@@ -84,7 +96,7 @@ export function useWorkbenchLiveSession({
           const next = await fetchDetail(activeId);
           if (!alive || !polling) return;
           applySnapshot(next);
-          if (next && isTerminalSession(next.status)) { stopPolling(); return; }
+          if (next && isTerminalStatus(next.status)) { stopPolling(); return; }
         } catch {
           // Keep the last snapshot; retry on the next tick.
         }
@@ -93,20 +105,75 @@ export function useWorkbenchLiveSession({
       void poll();
     };
 
-    const handleFrame = (data: string) => {
+    function attachStream() {
+      if (!alive || typeof EventSource === 'undefined') return;
+      const epoch = ++streamEpoch;
+      client?.close();
+      const events: Record<string, (e: MessageEvent) => void> = {};
+      for (const name of SSE_EVENTS) events[name] = (e) => handleFrame(e.data, epoch);
+
+      client = createSseClient({
+        baseUrl: getApiBaseUrl(),
+        path: `/workbench/sessions/${encodeURIComponent(activeId)}/stream`,
+        query: () => workbenchStreamQuery(lastSeqRef.current),
+        reconnect: false,
+        onStatus: (s: SseClientStatus) => {
+          if (!alive || epoch !== streamEpoch) return;
+          if (s === 'live') {
+            setStreamStatus('live');
+            stopPolling();
+          } else if (s === 'reconnecting') {
+            setStreamStatus('polling');
+            startPolling();
+          } else {
+            setStreamStatus('connecting');
+          }
+        },
+        onMessage: (e) => handleFrame(e.data, epoch),
+        events,
+      });
+    }
+
+    function rebuildStream() {
       if (!alive) return;
+      // Invalidate frames queued by the old subscriber before closing it.
+      streamEpoch += 1;
+      client?.close();
+      client = null;
+      setStreamStatus('connecting');
+      void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
+      attachStream();
+    }
+
+    const handleFrame = (data: string, epoch: number) => {
+      if (!alive || epoch !== streamEpoch) return;
       const frame = parseWorkbenchFrame(data);
       if (!frame) return;
-      if (frame.type === 'synced' || frame.type === 'resync_required') {
+
+      const syncedSeq = numericSeq(frame.lastSeq);
+      if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
+
+      if (frame.type === 'synced') {
         void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
         return;
       }
-      if (typeof frame.seq === 'number') lastSeqRef.current = Math.max(lastSeqRef.current, frame.seq);
+      if (frame.type === 'resync_required') {
+        // Queue overflow drops frames; REST alone cannot repair the SSE stream.
+        rebuildStream();
+        return;
+      }
+
+      const seq = numericSeq(frame.seq);
+      if (seq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, seq);
       const previous = detailRef.current;
       if (!previous) return;
       const next = applyWorkbenchFrame(previous, frame);
       setDetail(next);
-      if (isTerminalSession(next.status)) client?.close();
+      if (isTerminalStatus(next.status)) {
+        streamEpoch += 1;
+        client?.close();
+        client = null;
+      }
     };
 
     const bootstrap = async () => {
@@ -123,46 +190,18 @@ export function useWorkbenchLiveSession({
         startPolling();
         return;
       }
-      if (!alive || !detailRef.current || isTerminalSession(detailRef.current.status)) return;
+      if (!alive || !detailRef.current || isTerminalStatus(detailRef.current.status)) return;
       // jsdom/SSR has no EventSource: the REST snapshot above is the only read,
       // so existing tests still observe exactly one getWorkbenchSession call.
       if (typeof EventSource === 'undefined') return;
-
-      const events: Record<string, (e: MessageEvent) => void> = {};
-      for (const name of SSE_EVENTS) events[name] = (e) => handleFrame(e.data);
-
-      client = createSseClient({
-        baseUrl: getApiBaseUrl(),
-        path: `/workbench/sessions/${encodeURIComponent(activeId)}/stream`,
-        query: () => {
-          // Omitting the key is semantically different from sending -1: the
-          // stream starts from the beginning only when no resume cursor exists.
-          const params: Record<string, string | number> = {};
-          if (lastSeqRef.current > 0) params.fromSeq = lastSeqRef.current + 1;
-          return params;
-        },
-        reconnect: false,
-        onStatus: (s: SseClientStatus) => {
-          if (!alive) return;
-          if (s === 'live') {
-            setStreamStatus('live');
-            stopPolling();
-          } else if (s === 'reconnecting') {
-            setStreamStatus('polling');
-            startPolling();
-          } else {
-            setStreamStatus('connecting');
-          }
-        },
-        onMessage: (e) => handleFrame(e.data),
-        events,
-      });
+      attachStream();
     };
 
     void bootstrap();
 
     return () => {
       alive = false;
+      streamEpoch += 1;
       stopPolling();
       client?.close();
       client = null;

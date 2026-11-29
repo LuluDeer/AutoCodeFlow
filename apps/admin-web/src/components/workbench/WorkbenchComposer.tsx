@@ -60,8 +60,21 @@ export default function WorkbenchComposer({
   const [textPreviews, setTextPreviews] = useState<DesktopPickedFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const lastSeedTokenRef = useRef(seedToken);
 
   useEffect(() => {
+    const tokenChanged = lastSeedTokenRef.current !== seedToken;
+    lastSeedTokenRef.current = seedToken;
+    if (tokenChanged) {
+      // 新建会话 token 变化 ⇒ 无条件清掉上一会话的 draft；
+      // starter 场景随后用 initialPrompt/initialCadence 回填新种子。
+      setPrompt('');
+      setParams([]);
+      setAttachmentNames([]);
+      setTextPreviews([]);
+      setAttachmentError(null);
+      if (fileRef.current) fileRef.current.value = '';
+    }
     if (initialPrompt) setPrompt(initialPrompt);
     if (initialCadence) setCadence(initialCadence);
   }, [initialPrompt, initialCadence, seedToken]);
@@ -85,10 +98,10 @@ export default function WorkbenchComposer({
     if (fileRef.current) fileRef.current.value = '';
   };
 
-  const pickDesktopFiles = async (bridge: DesktopBridge) => {
+  const pickDesktopFiles = async (pickLocalFiles: NonNullable<DesktopBridge['pickLocalFiles']>) => {
     setAttachmentError(null);
     try {
-      const picked = normalizePickedFiles(await bridge.pickLocalFiles());
+      const picked = normalizePickedFiles(await pickLocalFiles());
       if (picked.length === 0) return;
       setAttachmentNames((prev) => [...prev, ...picked.map((file) => file.name)]);
       // textPreview 只进本地展示状态；submit 的契约里没有它，也不会进入 context/prompt。
@@ -99,9 +112,9 @@ export default function WorkbenchComposer({
   };
 
   const handleAttachClick = () => {
-    const bridge = getDesktopBridge();
-    if (bridge) {
-      void pickDesktopFiles(bridge);
+    const pickLocalFiles = getDesktopBridge()?.pickLocalFiles;
+    if (pickLocalFiles) {
+      void pickDesktopFiles(pickLocalFiles);
       return;
     }
     setAttachmentError(null);

@@ -19,10 +19,10 @@ import WorkbenchCenter from './workbench/WorkbenchCenter';
 import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
+import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
-const TERMINAL = ['succeeded', 'completed', 'failed', 'cancelled'];
 
 export default function WorkbenchPage() {
   const { t } = useTranslation();
@@ -35,12 +35,15 @@ export default function WorkbenchPage() {
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<string | null>(null);
   const [starter, setStarter] = useState<Starter>(EMPTY_STARTER);
+  const [restoredAnchor, setRestoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
 
   // Lazy forward of session.reset: the form hook must run first (it computes
   // the commit anchor needed by the session hook).
   const sessionResetRef = useRef<() => void>(() => {});
-  const form = useWorkbenchForm({ onPreviewStart: () => sessionResetRef.current() });
-  const [restoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
+  const form = useWorkbenchForm({
+    onPreviewStart: () => sessionResetRef.current(),
+    onAnchorCleared: () => setRestoredAnchor(null),
+  });
   const activeAnchor = sessionAnchor(
     form.commitResult,
     form.result?.cardHash,
@@ -50,9 +53,9 @@ export default function WorkbenchPage() {
   sessionResetRef.current = sessionCtl.reset;
 
   const { detail, streamStatus, sessionId, session } = sessionCtl;
-  const running = Boolean(detail && !TERMINAL.includes(detail.status));
+  const running = Boolean(detail && isRecoverableStatus(detail.status));
   const isLive = streamStatus === 'live' && running;
-  const terminal = Boolean(detail && TERMINAL.includes(detail.status));
+  const terminal = Boolean(detail && isTerminalStatus(detail.status));
   /** 终态会话不允许追加：后端会回 rejected_terminal，前端先本地挡住并给明确出口。 */
   const rejectIfTerminal = () => {
     if (!terminal) return false;
@@ -62,6 +65,7 @@ export default function WorkbenchPage() {
 
   const handleNew = () => {
     sessionCtl.reset();
+    setRestoredAnchor(null);
     setTerminalNotice(null);
     setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
     if (isMobile) setRailOpen(false);
@@ -79,7 +83,7 @@ export default function WorkbenchPage() {
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
     if (Object.keys(draft.params).length > 0) context.params = draft.params;
     if (draft.attachmentNames.length > 0) context.attachments = draft.attachmentNames;
-    if (!sessionId || detail && TERMINAL.includes(detail.status)) {
+    if (!sessionId || terminal) {
       void sessionCtl.startChat({
         prompt: draft.prompt,
         ...(Object.keys(context).length > 0 ? { context } : {}),

@@ -29,6 +29,12 @@ export default function WorkbenchShell({
   onOpenRail, onCloseRail, onToggleInspector, onCloseInspector,
 }: WorkbenchShellProps) {
   const { t } = useTranslation();
+  // 210px = 全局顶栏 + PageHeader + 内容区上下留白 + 底部旧版入口折叠条。
+  // 每条横幅（error/fallback）再占约 60px（含 12px 下边距），从 grid 高度里扣掉，
+  // 保证会话态出现降级横幅后发送按钮仍在 900px 视口内。
+  const bannerOffset = (error ? 60 : 0) + (fallback ? 60 : 0);
+  const gridHeight = `calc(100vh - ${210 + bannerOffset}px)`;
+
   return (
     <>
       <PageHeader
@@ -80,17 +86,45 @@ export default function WorkbenchShell({
               : '248px minmax(0, 1fr)',
           gap: 12,
           alignItems: 'stretch',
-          minHeight: 560,
+          // 移动端仍是单栏 + Drawer 形态：沿用原 minHeight，不施加桌面限高。
+          ...(isMobile
+            ? { minHeight: 560 }
+            : { height: gridHeight, minHeight: 360 }),
         }}
       >
         {!isMobile ? (
-          <Card size="small" styles={{ body: { height: '100%', padding: 8 } }}>{rail}</Card>
+          <Card
+            size="small"
+            styles={{ body: { height: '100%', padding: 8, minHeight: 0, overflow: 'auto' } }}
+          >
+            {rail}
+          </Card>
         ) : null}
-        <Card size="small" styles={{ body: { height: '100%', padding: 12, display: 'flex', minHeight: 0 } }}>
+        <Card
+          size="small"
+          // grid item 只 stretch 外层盒子；body 的百分比高度在 auto 高度的
+          // Card 上不生效，必须让 Card 自身成为定高 flex 容器，内部才能滚动。
+          style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}
+          styles={{
+            body: {
+              flex: '1 1 auto',
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: 0,
+              overflow: 'hidden',
+            },
+          }}
+        >
           {center}
         </Card>
         {!isMobile && inspectorOpen ? (
-          <Card size="small" styles={{ body: { height: '100%', padding: 8 } }}>{inspector}</Card>
+          <Card
+            size="small"
+            styles={{ body: { height: '100%', padding: 8, minHeight: 0, overflow: 'auto' } }}
+          >
+            {inspector}
+          </Card>
         ) : null}
       </div>
 

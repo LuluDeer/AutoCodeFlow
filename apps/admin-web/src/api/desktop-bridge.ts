@@ -3,7 +3,8 @@
  *
  * 纪律：
  *  - 只读取 `window.workbenchApi`，不 import electron、不走 axios；
- *  - SSR / 普通浏览器 / 方法不全一律返回 null，调用方保持原 Web 行为；
+ *  - SSR / 普通浏览器 / 桥上没有任何本模块需要的方法都返回 null；
+ *  - 按方法粒度降级：缺失的方法不暴露，已实现的能力照常可用；
  *  - 过桥数据一律按不可信输入归一化后再进入 React 状态。
  */
 
@@ -53,12 +54,28 @@ export interface DesktopCancelResult {
  * 本模块消费的窄桥面；桥上其余方法一律不在本模块的依赖与转发范围内。
  */
 export interface DesktopBridge {
-  pickLocalFiles: () => Promise<readonly DesktopPickedFile[]>;
-  getDesktopContext: () => Promise<DesktopContext>;
-  getRecentAgentEvents: () => Promise<readonly DesktopAgentEvent[]>;
-  onAgentEvent: (listener: (event: unknown) => void) => () => void;
-  cancelAgentAssignment: (assignmentId?: string) => Promise<DesktopCancelResult>;
+  pickLocalFiles?: () => Promise<readonly DesktopPickedFile[]>;
+  getDesktopContext?: () => Promise<DesktopContext>;
+  getRecentAgentEvents?: () => Promise<readonly DesktopAgentEvent[]>;
+  onAgentEvent?: (listener: (event: unknown) => void) => () => void;
+  cancelAgentAssignment?: (assignmentId?: string) => Promise<DesktopCancelResult>;
 }
+
+export interface DesktopBridgeCapabilities {
+  pickLocalFiles: boolean;
+  getDesktopContext: boolean;
+  getRecentAgentEvents: boolean;
+  onAgentEvent: boolean;
+  cancelAgentAssignment: boolean;
+}
+
+export const DESKTOP_BRIDGE_METHODS = [
+  'pickLocalFiles',
+  'getDesktopContext',
+  'getRecentAgentEvents',
+  'onAgentEvent',
+  'cancelAgentAssignment',
+] as const satisfies readonly (keyof DesktopBridge)[];
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -67,23 +84,32 @@ function isRecord(value: unknown): value is UnknownRecord {
 }
 
 /**
- * 返回可用的桌面桥；非 Electron、SSR、桥方法不全都返回 null。
- * 逐方法 typeof 探测，避免「半个桥」进入业务路径后运行时炸裂。
+ * 返回按方法粒度过滤后的桌面桥：没有任何可用方法才返回 null。
+ * 每个能力由调用方独立判空/禁用，避免「整条桥缺失 ⇒ 所有能力隐藏」。
  */
+export function getDesktopBridgeCapabilities(bridge: DesktopBridge | null): DesktopBridgeCapabilities {
+  return {
+    pickLocalFiles: typeof bridge?.pickLocalFiles === 'function',
+    getDesktopContext: typeof bridge?.getDesktopContext === 'function',
+    getRecentAgentEvents: typeof bridge?.getRecentAgentEvents === 'function',
+    onAgentEvent: typeof bridge?.onAgentEvent === 'function',
+    cancelAgentAssignment: typeof bridge?.cancelAgentAssignment === 'function',
+  };
+}
+
 export function getDesktopBridge(): DesktopBridge | null {
   if (typeof window === 'undefined') return null;
   const candidate = (window as Window & { workbenchApi?: unknown }).workbenchApi;
   if (!isRecord(candidate)) return null;
-  if (
-    typeof candidate.pickLocalFiles !== 'function' ||
-    typeof candidate.getDesktopContext !== 'function' ||
-    typeof candidate.getRecentAgentEvents !== 'function' ||
-    typeof candidate.onAgentEvent !== 'function' ||
-    typeof candidate.cancelAgentAssignment !== 'function'
-  ) {
-    return null;
+
+  const bridge: DesktopBridge = {};
+  for (const method of DESKTOP_BRIDGE_METHODS) {
+    if (typeof candidate[method] === 'function') {
+      // 只投影函数，避免半个桥的非函数脏字段进入业务路径。
+      Object.assign(bridge, { [method]: candidate[method] });
+    }
   }
-  return candidate as unknown as DesktopBridge;
+  return Object.keys(bridge).length > 0 ? bridge : null;
 }
 
 /** 桌面上下文只认三个白名单字段，其余字段（含凭据/路径）就地丢弃。 */

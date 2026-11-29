@@ -27,9 +27,15 @@ function eventTypeLabel(t: (key: string) => string, type: DesktopAgentEventType)
  */
 export default function DesktopAgentStrip() {
   const { t } = useTranslation();
-  const { bridge, context, events, running, cancelling, cancelError, cancelAssignment } = useDesktopAgent();
+  const { bridge, capabilities, context, events, running, cancelling, cancelError, cancelAssignment } = useDesktopAgent();
 
   if (!bridge) return null;
+
+  const canShowContext = capabilities.getDesktopContext;
+  const canShowReplay = capabilities.getRecentAgentEvents;
+  const canShowLive = capabilities.onAgentEvent;
+  const canShowCancel = capabilities.cancelAgentAssignment;
+  if (!canShowContext && !canShowReplay && !canShowLive && !canShowCancel) return null;
 
   const executorName = context.executorName?.trim() || t('workbench.desktop.executorUnknown');
   const agentEnabled = context.agentEnabled === true;
@@ -44,18 +50,22 @@ export default function DesktopAgentStrip() {
       style={{ marginBottom: 12 }}
     >
       <Space size={4} wrap>
-        <Text data-testid="desktop-agent-executor">
-          {t('workbench.desktop.executor')}: {executorName}
-        </Text>
-        <Tag color={agentEnabled ? 'success' : 'default'} data-testid="desktop-agent-enabled">
-          {agentEnabled ? t('workbench.desktop.agentEnabled') : t('workbench.desktop.agentDisabled')}
-        </Tag>
-        <Tag color={platformConfigured ? 'blue' : 'warning'} data-testid="desktop-agent-platform">
-          {platformConfigured
-            ? t('workbench.desktop.platformConfigured')
-            : t('workbench.desktop.platformMissing')}
-        </Tag>
-        {running ? (
+        {canShowContext ? (
+          <>
+            <Text data-testid="desktop-agent-executor">
+              {t('workbench.desktop.executor')}: {executorName}
+            </Text>
+            <Tag color={agentEnabled ? 'success' : 'default'} data-testid="desktop-agent-enabled">
+              {agentEnabled ? t('workbench.desktop.agentEnabled') : t('workbench.desktop.agentDisabled')}
+            </Tag>
+            <Tag color={platformConfigured ? 'blue' : 'warning'} data-testid="desktop-agent-platform">
+              {platformConfigured
+                ? t('workbench.desktop.platformConfigured')
+                : t('workbench.desktop.platformMissing')}
+            </Tag>
+          </>
+        ) : null}
+        {canShowCancel && running ? (
           <Button
             size="small"
             danger
@@ -68,21 +78,23 @@ export default function DesktopAgentStrip() {
         ) : null}
       </Space>
 
-      <div data-testid="desktop-agent-events" style={{ marginTop: 8 }}>
-        {recentEvents.length === 0 ? (
-          <Text type="secondary">{t('workbench.desktop.noEvents')}</Text>
-        ) : (
-          recentEvents.map((event, index) => (
-            <div key={`${event.assignmentId}:${event.timestamp}:${index}`} data-testid="desktop-agent-event">
-              <Text strong>{eventTypeLabel(t, event.type)}</Text>
-              <Text> · {event.summary}</Text>
-              {event.detail ? <Text type="secondary"> — {event.detail}</Text> : null}
-            </div>
-          ))
-        )}
-      </div>
+      {canShowReplay || canShowLive ? (
+        <div data-testid="desktop-agent-events" style={{ marginTop: 8 }}>
+          {recentEvents.length === 0 ? (
+            <Text type="secondary">{t('workbench.desktop.noEvents')}</Text>
+          ) : (
+            recentEvents.map((event, index) => (
+              <div key={`${event.assignmentId}:${event.timestamp}:${index}`} data-testid="desktop-agent-event">
+                <Text strong>{eventTypeLabel(t, event.type)}</Text>
+                <Text> · {event.summary}</Text>
+                {event.detail ? <Text type="secondary"> — {event.detail}</Text> : null}
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
 
-      {cancelError ? (
+      {canShowCancel && cancelError ? (
         <Text type="danger" data-testid="desktop-agent-cancel-error">
           {t('workbench.desktop.cancelFailed')}
         </Text>

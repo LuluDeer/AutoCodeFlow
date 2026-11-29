@@ -373,7 +373,7 @@ export function useWorkbenchSession(
         if (!alive) return;
         setSessions([]);
         setSessionsState('error');
-        setSessionsError(t('sopFromVideo.sessions.loadFail'));
+        setSessionsError(t('workbench.session.listLoadFail'));
       }
     })();
     return () => { alive = false; };

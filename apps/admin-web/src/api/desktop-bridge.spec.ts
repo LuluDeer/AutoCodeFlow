@@ -2,28 +2,23 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as bridgeModule from './desktop-bridge';
-import { getDesktopBridge, type DesktopBridge } from './desktop-bridge';
-
-/**
- * 桌面桥退役三通道后的唯一消费面：五个方法缺一不可。
- * 顺序刻意与接口声明顺序不同，避免有人把「声明顺序」当成契约。
- */
-const REQUIRED = [
-  'getDesktopContext',
-  'cancelAgentAssignment',
-  'pickLocalFiles',
-  'getRecentAgentEvents',
-  'onAgentEvent',
-] as const;
-
-/** 已从桌面桥退役、admin-web 不得重新依赖的三条通道。 */
-const RETIRED = ['getUrl', 'navigate', 'close'] as const;
+import {
+  DESKTOP_BRIDGE_METHODS,
+  getDesktopBridge,
+  getDesktopBridgeCapabilities,
+  type DesktopBridge,
+} from './desktop-bridge';
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 
 type WorkbenchApi = Record<string, unknown>;
 type WorkbenchWindow = Window & { workbenchApi?: unknown };
+
+const CAPABILITIES = DESKTOP_BRIDGE_METHODS;
+
+/** 已从桌面桥退役、admin-web 不得重新依赖的三条通道。 */
+const RETIRED = ['getUrl', 'navigate', 'close'] as const;
 
 function makeCompleteBridge(): WorkbenchApi {
   return {
@@ -45,38 +40,53 @@ afterEach(() => {
   setWorkbenchApi(undefined);
 });
 
-describe('getDesktopBridge: runtime guard for the five required methods', () => {
-  it('returns non-null when all five are present and every key is a function', () => {
+describe('getDesktopBridge: capability-level degradation', () => {
+  it('returns non-null when all five methods are present and every key is a function', () => {
     setWorkbenchApi(makeCompleteBridge());
     const bridge = getDesktopBridge();
     expect(bridge).not.toBeNull();
-    for (const key of REQUIRED) {
+    for (const key of CAPABILITIES) {
       expect(typeof bridge?.[key]).toBe('function');
     }
+    expect(getDesktopBridgeCapabilities(bridge)).toEqual({
+      pickLocalFiles: true,
+      getDesktopContext: true,
+      getRecentAgentEvents: true,
+      onAgentEvent: true,
+      cancelAgentAssignment: true,
+    });
   });
 
-  for (const missing of REQUIRED) {
-    it(`returns null after removing ${missing}`, () => {
+  for (const missing of CAPABILITIES) {
+    it(`keeps the other capabilities after removing ${missing}`, () => {
       const api = makeCompleteBridge();
       delete api[missing];
       setWorkbenchApi(api);
-      expect(getDesktopBridge()).toBeNull();
+      const bridge = getDesktopBridge();
+      expect(bridge).not.toBeNull();
+      expect(bridge?.[missing]).toBeUndefined();
+      expect(getDesktopBridgeCapabilities(bridge)[missing]).toBe(false);
+      for (const key of CAPABILITIES) {
+        if (key !== missing) expect(typeof bridge?.[key]).toBe('function');
+      }
     });
   }
 
-  it('returns null when no bridge is injected or a non-object is injected', () => {
+  it('returns null when no bridge is injected, a non-object is injected, or no method is usable', () => {
     setWorkbenchApi(undefined);
     expect(getDesktopBridge()).toBeNull();
 
     (window as WorkbenchWindow).workbenchApi = 'not-a-bridge';
     expect(getDesktopBridge()).toBeNull();
+
+    setWorkbenchApi({ pickLocalFiles: 'not-a-function', unrelated: () => {} });
+    expect(getDesktopBridge()).toBeNull();
   });
 });
 
 describe('retired channels counter-evidence', () => {
-  it('type level: DesktopBridge keys exactly equal REQUIRED', () => {
-    // 值级赋值触发编译期比较：键集合多/少/改名时此处即报错（vitest 侧恒为 true）。
-    const exact: Equal<keyof DesktopBridge, (typeof REQUIRED)[number]> = true;
+  it('type level: DesktopBridge keys exactly equal the five capability methods', () => {
+    const exact: Equal<keyof DesktopBridge, (typeof CAPABILITIES)[number]> = true;
     expect(exact).toBe(true);
   });
 

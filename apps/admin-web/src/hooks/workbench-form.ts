@@ -46,6 +46,79 @@ export interface ConfirmRecord {
 export interface UseWorkbenchFormOptions {
   /** 新一轮预览开始时清空会话面板（由页面转发 useWorkbenchSession.reset）。 */
   onPreviewStart?: () => void;
+  /** 新一轮预览清掉 localStorage 锚点后同步页面内存态，防旧恢复卡残留。 */
+  onAnchorCleared?: () => void;
+}
+
+const PREVIEW_STORAGE_KEY = 'workbench.previewSnapshot';
+
+export interface WorkbenchPreviewSnapshot {
+  result: PreviewPlanResult;
+  submittedInput: SubmittedInput;
+  /** 与 result.cardHash 同源存一份，刷新后 convertReady 的判据明确可见。 */
+  cardHash: string;
+}
+
+function previewStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage ?? window.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function readWorkbenchPreview(): WorkbenchPreviewSnapshot | null {
+  const storage = previewStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(PREVIEW_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isRecord(parsed) || !isRecord(parsed.result) || !isRecord(parsed.submittedInput)) return null;
+    const { result, submittedInput, cardHash } = parsed;
+    if (
+      typeof cardHash !== 'string' || !cardHash
+      || result.cardHash !== cardHash
+      || typeof result.eligible !== 'boolean'
+      || !Array.isArray(result.checks)
+      || !isRecord(result.card)
+      || typeof submittedInput.goal !== 'string'
+      || !submittedInput.goal
+      || !['daily', 'weekly', 'monthly'].includes(String(submittedInput.cadence))
+    ) return null;
+    return {
+      result: result as unknown as PreviewPlanResult,
+      submittedInput: submittedInput as unknown as SubmittedInput,
+      cardHash,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function persistWorkbenchPreview(snapshot: WorkbenchPreviewSnapshot): void {
+  const storage = previewStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Private mode / quota exhaustion: in-memory state still works for this page.
+  }
+}
+
+export function clearWorkbenchPreview(): void {
+  const storage = previewStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(PREVIEW_STORAGE_KEY);
+  } catch {
+    // Same as above.
+  }
 }
 
 export interface UseWorkbenchFormResult {
@@ -135,14 +208,15 @@ function parseParams(raw: string): Record<string, string> {
 }
 
 export function useWorkbenchForm(
-  { onPreviewStart }: UseWorkbenchFormOptions = {},
+  { onPreviewStart, onAnchorCleared }: UseWorkbenchFormOptions = {},
 ): UseWorkbenchFormResult {
   const { t } = useTranslation();
+  const [restoredPreview] = useState<WorkbenchPreviewSnapshot | null>(() => readWorkbenchPreview());
   const [goal, setGoal] = useState('');
   const [cadence, setCadence] = useState<WorkbenchCadence>('daily');
   const [paramText, setParamText] = useState('');
-  const [result, setResult] = useState<PreviewPlanResult | null>(null);
-  const [submittedInput, setSubmittedInput] = useState<SubmittedInput | null>(null);
+  const [result, setResult] = useState<PreviewPlanResult | null>(restoredPreview?.result ?? null);
+  const [submittedInput, setSubmittedInput] = useState<SubmittedInput | null>(restoredPreview?.submittedInput ?? null);
   const [error, setError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -168,6 +242,8 @@ export function useWorkbenchForm(
   } | null>(null);
   const onPreviewStartRef = useRef(onPreviewStart);
   onPreviewStartRef.current = onPreviewStart;
+  const onAnchorClearedRef = useRef(onAnchorCleared);
+  onAnchorClearedRef.current = onAnchorCleared;
 
   const hasFail = result?.checks.some((c) => c.status === 'fail') ?? false;
   const canConfirm = Boolean(result?.eligible) && !hasFail;
@@ -186,7 +262,9 @@ export function useWorkbenchForm(
     setCommitResult(null);
     setCommitError(null);
     clearWorkbenchCommit();
+    clearWorkbenchPreview();
     clearWorkbenchAnchor();
+    onAnchorClearedRef.current?.();
     // Writer B：新一轮预览清空上一轮会话面板，避免展示过期草稿的会话。
     onPreviewStartRef.current?.();
     try {
@@ -195,6 +273,7 @@ export function useWorkbenchForm(
       const data = await previewPlan(input);
       setResult(data);
       setSubmittedInput(input);
+      persistWorkbenchPreview({ result: data, submittedInput: input, cardHash: data.cardHash });
     } catch {
       setError(t('workbench.previewFailed'));
     } finally {

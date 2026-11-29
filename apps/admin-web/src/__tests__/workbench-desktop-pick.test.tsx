@@ -60,18 +60,30 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('桥方法不全时不进入桌面分支', () => {
+  it('桥上缺少 pickLocalFiles 时仅附件能力降级，保留 input 路径', () => {
     (window as unknown as { workbenchApi?: unknown }).workbenchApi = {
-      pickLocalFiles: vi.fn(),
-      getDesktopContext: vi.fn(),
+      getDesktopContext: vi.fn(async () => ({})),
+      getRecentAgentEvents: vi.fn(async () => []),
     };
-    expect(getDesktopBridge()).toBeNull();
 
     const { getByTestId } = render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
     const input = getByTestId('workbench-composer-file');
     const clickSpy = vi.spyOn(input as HTMLInputElement, 'click');
     fireEvent.click(screen.getByRole('button', { name: '附件' }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('部分桥只要 pickLocalFiles 可用仍走桌面附件', async () => {
+    const pickLocalFiles = vi.fn(async () => [{ name: 'partial.txt', size: 4 }]);
+    (window as unknown as { workbenchApi?: unknown }).workbenchApi = { pickLocalFiles };
+
+    const { getByTestId } = render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
+    const clickSpy = vi.spyOn(getByTestId('workbench-composer-file') as HTMLInputElement, 'click');
+    fireEvent.click(screen.getByRole('button', { name: '附件' }));
+
+    await screen.findByText('partial.txt');
+    expect(pickLocalFiles).toHaveBeenCalledTimes(1);
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 
   it('有桥时调用 pickLocalFiles，写入 attachmentNames；textPreview 仅本地展示且不进请求', async () => {

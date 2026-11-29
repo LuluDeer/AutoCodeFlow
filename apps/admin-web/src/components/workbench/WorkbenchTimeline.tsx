@@ -14,6 +14,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '../MarkdownView';
 import { clip, formatTime, statusTone } from '../../pages/workbench/format';
+import { isTerminalStatus } from '../../pages/workbench/session-status';
 import {
   approvalStatusLabel,
   sessionStatusLabel,
@@ -245,7 +246,7 @@ export default function WorkbenchTimeline({
 }: WorkbenchTimelineProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(true);
-  const isTerminal = ['succeeded', 'completed', 'failed', 'cancelled'].includes(detail.status);
+  const isTerminal = isTerminalStatus(detail.status);
   const lastUserStep = [...detail.steps].reverse().find((s) => s.role === 'user');
 
   return (

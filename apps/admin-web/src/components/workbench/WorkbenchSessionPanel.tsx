@@ -16,12 +16,10 @@
 import { Alert, Button, Card, Collapse, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
+import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { sessionStatusLabel } from './statusLabel';
 
-/** 与后端 status 取值对齐；未知状态照原样显示（不编造）。 */
-const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'waiting_input', 'completed']);
-
-/** 兼容既有调用方：状态文案实现已统一收敛到 statusLabel.ts。 */
+/** 兼容既有调用方：状态文案实现已统一收敛到 statusLabel.ts；终态判定收敛到 session-status.ts。 */
 export { sessionStatusLabel };
 
 export interface WorkbenchSessionView {
@@ -57,7 +55,7 @@ export interface WorkbenchSessionView {
 }
 
 export function isTerminalSession(status: string): boolean {
-  return TERMINAL_STATUSES.has(status);
+  return isTerminalStatus(status);
 }
 
 /** 刷新恢复专用卡片：与 WorkbenchSessionAction 同构，但不依赖页面内表单锚点。 */
@@ -179,7 +177,7 @@ export default function WorkbenchSessionPanel({ session }: { session: WorkbenchS
           {t('workbench.session.status', { status: statusLabel })}
           <Tag style={{ marginLeft: 8 }}>{statusLabel}</Tag>
         </div>
-        {isTerminalSession(session.status) && (
+        {isTerminalStatus(session.status) && (
           <Alert
             type={session.status === 'failed' ? 'warning' : 'info'}
             showIcon

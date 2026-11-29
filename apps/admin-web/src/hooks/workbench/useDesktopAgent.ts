@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   getDesktopBridge,
+  getDesktopBridgeCapabilities,
   normalizeAgentEvent,
   normalizeAgentEvents,
   normalizeDesktopContext,
   type DesktopAgentEvent,
   type DesktopBridge,
+  type DesktopBridgeCapabilities,
   type DesktopContext,
 } from '../../api/desktop-bridge';
 
@@ -40,6 +42,7 @@ function activeAssignmentIdFromReplay(events: readonly DesktopAgentEvent[]): str
 
 export interface UseDesktopAgentResult {
   bridge: DesktopBridge | null;
+  capabilities: DesktopBridgeCapabilities;
   context: DesktopContext;
   events: readonly DesktopAgentEvent[];
   activeAssignmentId: string | null;
@@ -55,6 +58,7 @@ export interface UseDesktopAgentResult {
  */
 export function useDesktopAgent(): UseDesktopAgentResult {
   const [bridge] = useState<DesktopBridge | null>(() => getDesktopBridge());
+  const capabilities = getDesktopBridgeCapabilities(bridge);
   const [context, setContext] = useState<DesktopContext>({});
   const [events, setEvents] = useState<DesktopAgentEvent[]>([]);
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
@@ -66,26 +70,35 @@ export function useDesktopAgent(): UseDesktopAgentResult {
     let alive = true;
 
     try {
-      Promise.resolve(bridge.getDesktopContext())
-        .then((value) => { if (alive) setContext(normalizeDesktopContext(value)); })
-        .catch(() => { if (alive) setContext({}); });
+      if (bridge.getDesktopContext) {
+        Promise.resolve(bridge.getDesktopContext())
+          .then((value) => { if (alive) setContext(normalizeDesktopContext(value)); })
+          .catch(() => { if (alive) setContext({}); });
+      } else {
+        setContext({});
+      }
     } catch {
       if (alive) setContext({});
     }
 
     try {
-      Promise.resolve(bridge.getRecentAgentEvents())
-        .then((value) => {
-          if (!alive) return;
-          const replay = normalizeAgentEvents(value).slice(-MAX_EVENTS);
-          setEvents(replay);
-          setActiveAssignmentId(activeAssignmentIdFromReplay(replay));
-        })
-        .catch(() => {
-          if (!alive) return;
-          setEvents([]);
-          setActiveAssignmentId(null);
-        });
+      if (bridge.getRecentAgentEvents) {
+        Promise.resolve(bridge.getRecentAgentEvents())
+          .then((value) => {
+            if (!alive) return;
+            const replay = normalizeAgentEvents(value).slice(-MAX_EVENTS);
+            setEvents(replay);
+            setActiveAssignmentId(activeAssignmentIdFromReplay(replay));
+          })
+          .catch(() => {
+            if (!alive) return;
+            setEvents([]);
+            setActiveAssignmentId(null);
+          });
+      } else {
+        setEvents([]);
+        setActiveAssignmentId(null);
+      }
     } catch {
       setEvents([]);
       setActiveAssignmentId(null);
@@ -100,11 +113,13 @@ export function useDesktopAgent(): UseDesktopAgentResult {
     };
 
     let unsubscribe: (() => void) | null = null;
-    try {
-      const maybeUnsubscribe = bridge.onAgentEvent(listener);
-      if (typeof maybeUnsubscribe === 'function') unsubscribe = maybeUnsubscribe;
-    } catch {
-      unsubscribe = null;
+    if (bridge.onAgentEvent) {
+      try {
+        const maybeUnsubscribe = bridge.onAgentEvent(listener);
+        if (typeof maybeUnsubscribe === 'function') unsubscribe = maybeUnsubscribe;
+      } catch {
+        unsubscribe = null;
+      }
     }
 
     return () => {
@@ -114,7 +129,7 @@ export function useDesktopAgent(): UseDesktopAgentResult {
   }, [bridge]);
 
   const cancelAssignment = useCallback(async () => {
-    if (!bridge || !activeAssignmentId || cancelling) return;
+    if (!bridge?.cancelAgentAssignment || !activeAssignmentId || cancelling) return;
     setCancelling(true);
     setCancelError(false);
     try {
@@ -133,6 +148,7 @@ export function useDesktopAgent(): UseDesktopAgentResult {
 
   return {
     bridge,
+    capabilities,
     context,
     events,
     activeAssignmentId,
