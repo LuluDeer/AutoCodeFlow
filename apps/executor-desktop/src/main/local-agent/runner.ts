@@ -1,3 +1,4 @@
+/** ALLOW: C-CORE 正文注入：usage 抽取按 preflight/plan/trial/diagnose/verify 窗口落步，runLocalSessionInternal 323 行；与既有 trial/diff 仲裁同源，暂不拆分以免改变执行语义。 */
 /**
  * 离线本地 Agent 循环：复用 agent/runtime 的 buildLoopHandlers + agent/loop 的闸门，
  * 但不触碰任何中台实体（SOP 由用户 goal 现构，权限取本机最保守可执行档）。
@@ -5,7 +6,7 @@
  * 审批语义：默认每次试跑前请求 LocalApproval；pending 时 runAgentLoop 的 trialRun
  * handler 挂起，decide('grant') 后恢复，decide('deny') 收敛为 failed，cancel 走 AbortSignal。
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   LocalApproval,
   LocalApprovalRule,
@@ -13,6 +14,9 @@ import type {
   LocalSessionStatus,
   LocalStep,
   LocalStepUsage,
+  LocalFailure,
+  LocalFailureCode,
+  LocalFailureStage,
 } from './types';
 import { LocalSessionStore } from './session-store';
 import {
@@ -160,6 +164,69 @@ class AbortError extends Error {
   }
 }
 
+/** 固定可行动短句：码决定文案，绝不把原始错误正文（含 token/URL/路径）拼进 hint。 */
+export const LOCAL_FAILURE_HINTS: Record<LocalFailureCode, string> = {
+  llm_unauthorized: '密钥无效，去配置模型',
+  llm_unreachable: '模型服务不可达，检查连接后重试',
+  approval_denied: '审批被拒绝，可重新发起',
+  aborted: '已取消，可重新发起',
+  tool_failed: '试跑失败，检查方案后重新发起',
+  executor_restart: '执行器已重启，请重新发起',
+  unknown: '任务失败，查看原因后重新发起',
+};
+
+/** 失败阶段从最后一条有信息量的步骤反推；结论步不算，缺步骤回落 run。 */
+export function stageFromSteps(steps: readonly LocalStep[] = []): LocalFailureStage {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || step.kind === 'assistant') continue;
+    if (step.kind === 'trial' || (step.kind === 'tool' && step.toolName === LOCAL_TOOL_TRIAL)) return 'trial';
+    if (step.kind === 'verify') return 'verify';
+    if (step.kind === 'plan') return 'plan';
+    if (step.kind === 'tool' && step.toolName === LOCAL_TOOL_PREFLIGHT) return 'preflight';
+    if (step.kind === 'tool') return 'trial';
+  }
+  return 'run';
+}
+
+export interface FailureClassifyInput {
+  signal?: AbortSignal;
+  steps?: readonly LocalStep[];
+  cancelled?: boolean;
+}
+
+/** 稳定失败分类：只看错误正文里的状态码/固定词，产物里不含任何原始正文。 */
+export function classifyLocalFailure(err: unknown, input: FailureClassifyInput = {}): LocalFailure {
+  const text = err instanceof Error ? err.message : String(err);
+  const steps = Array.isArray(input.steps) ? input.steps : [];
+  const lastSeq = steps.reduce((max, step) => (
+    typeof step?.seq === 'number' && Number.isFinite(step.seq) ? Math.max(max, step.seq) : max
+  ), 0);
+  const base: Pick<LocalFailure, 'stage' | 'stepSeq'> = {
+    stage: stageFromSteps(steps),
+    ...(lastSeq > 0 ? { stepSeq: lastSeq } : {}),
+  };
+  const aborted = input.cancelled === true || input.signal?.aborted === true ||
+    err instanceof AbortError || /用户取消|aborted/i.test(text);
+  if (aborted) return { ...base, code: 'aborted', retryable: true, hint: LOCAL_FAILURE_HINTS.aborted };
+  if (/拒绝|denied|approval_denied/i.test(text)) {
+    return { ...base, code: 'approval_denied', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.approval_denied };
+  }
+  if (/status=401|\b401\b|unauthorized|密钥无效|invalid[_-]?api[_-]?key/i.test(text)) {
+    return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_HINTS.llm_unauthorized };
+  }
+  if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|unreachable|未连接|status=5\d\d|network/i.test(text)) {
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_HINTS.llm_unreachable };
+  }
+  if (/重启|中断|restart|interrupt/i.test(text)) {
+    return { ...base, code: 'executor_restart', retryable: true, hint: LOCAL_FAILURE_HINTS.executor_restart };
+  }
+  if (/试跑|sandbox|exit code|工具失败|tool_failed/i.test(text)) {
+    return { ...base, code: 'tool_failed', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.tool_failed };
+  }
+  return { ...base, code: 'unknown', retryable: true, hint: LOCAL_FAILURE_HINTS.unknown };
+}
+
 const activeRuns = new Set<string>();
 
 export function isLocalRunActive(sessionId: string): boolean {
@@ -181,6 +248,8 @@ export interface LocalRunDeps {
   sop?: SopPayload;
   injectedMessages?: string[];
   now?: () => string;
+  /** 本轮运行世代；persist 前 CAS 校验，取消后旧 run 的终态写入会被丢弃。 */
+  runEpoch?: number;
 }
 
 export interface LocalRunHandle {
@@ -194,7 +263,7 @@ function nowIso(): string {
 
 function appendStep(session: LocalSession, step: Omit<LocalStep, 'seq' | 'timestamp'>, timestamp: string): void {
   const seq = session.steps.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
-  session.steps.push({ ...step, seq, timestamp });
+  session.steps.push({ ...step, seq, timestamp, stepId: randomUUID() });
 }
 
 /** 终态结论：旧结论先清掉（重跑不重复追加），新结论恒在 steps 末尾。 */
@@ -409,24 +478,33 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
     deps.hooks?.onEvent?.(type, next);
   };
+  const expectedEpoch = deps.runEpoch ?? (session.runEpoch ?? 0);
   const persist = async (
     type: LocalRunnerEventType,
     mutate: (s: LocalSession) => void,
   ): Promise<LocalSession> => {
     const current = await deps.store.get(sessionId);
     if (!current) throw new Error('会话不存在');
+    if ((current.runEpoch ?? 0) !== expectedEpoch) return current;
     mutate(current);
+    current.runEpoch = expectedEpoch;
     current.updatedAt = timestamp();
-    const saved = await deps.store.save(current);
-    session = saved;
-    emit(type, saved);
-    return saved;
+    // 内存替身/旧 store 可能没有 CAS；有 epoch 校验兜底时退回普通 save。
+    const result = typeof deps.store.compareAndSave === 'function'
+      ? await deps.store.compareAndSave(current, expectedEpoch)
+      : { saved: await deps.store.save(current), stale: false as const };
+    if (result.stale) return result.saved;
+    session = result.saved;
+    emit(type, result.saved);
+    return result.saved;
   };
 
-  await persist('status', (s) => {
+  const first = await persist('status', (s) => {
     s.status = 'running';
     s.error = undefined;
+    s.lastFailure = undefined;
   });
+  if ((first.runEpoch ?? 0) !== expectedEpoch) throw new AbortError();
 
   const sop = deps.sop ?? buildLocalSop(session);
   const environment = deps.environment ?? await (deps.collectEnvironment ?? collectEnvironmentReport)();
@@ -708,6 +786,9 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       s.status = status;
       if (error) s.error = error;
       else s.error = undefined;
+      if (!succeeded && !cancelled) {
+        s.lastFailure = classifyLocalFailure(error, { signal, steps: s.steps, cancelled });
+      }
       writeConclusion(s, status, error, writtenFiles, timestamp());
     });
   } catch (err: unknown) {
@@ -719,6 +800,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     return await persist(cancelled ? 'status' : 'error', (s) => {
       s.status = status;
       s.error = error;
+      s.lastFailure = classifyLocalFailure(err, { signal, steps: s.steps, cancelled });
       writeConclusion(s, status, error, writtenFiles, timestamp());
     });
   }

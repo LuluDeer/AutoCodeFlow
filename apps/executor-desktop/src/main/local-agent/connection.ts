@@ -281,15 +281,26 @@ export function normalizeLocalPrograms(raw: unknown, config: ConnectionConfig = 
   return (local.length > 0 ? local : rows).slice(0, 100);
 }
 
-function localFallbackProgram(config: ConnectionConfig): LocalProgram {
-  const address = config.executorAddressPublic
-    || (config.executorHost && config.executorPort ? `${config.executorHost}:${config.executorPort}` : '本机');
-  return {
-    id: 'local-executor',
-    name: boundText(config.executorName, 160) || '本机执行器',
-    status: 'configured',
-    address: boundText(address, 240),
-  };
+/**
+ * 程序列表响应形状闸门：只有「真数组或明确的数据数组」才算读成功。
+ * 非数组 / ok:false / 无法识别的嵌套形状一律视为读取失败，绝不降级成
+ * 固定占位设备（那是 P0 假数据的根因）。
+ */
+function assertProgramListPayload(raw: unknown): void {
+  if (Array.isArray(raw)) return;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    if (rec.ok === false) {
+      throw new Error(boundText(rec.error, 240) || '中台返回失败');
+    }
+    const data = rec.data !== undefined ? rec.data : rec;
+    if (Array.isArray(data)) return;
+    if (data && typeof data === 'object') {
+      const obj = data as Record<string, unknown>;
+      if (['items', 'list', 'executors'].some((key) => Array.isArray(obj[key]))) return;
+    }
+  }
+  throw new Error('响应不是程序列表');
 }
 
 // ---------------------------------------------------------------------------
@@ -430,10 +441,12 @@ export function createConnectionService(deps: ConnectionDeps = {}): ConnectionSe
         config = {};
       }
       try {
-        const rows = normalizeLocalPrograms(await listPlatformPrograms(), config);
-        return rows.length > 0 ? rows : [localFallbackProgram(config)];
-      } catch {
-        return [localFallbackProgram(config)];
+        const raw = await listPlatformPrograms();
+        assertProgramListPayload(raw);
+        return normalizeLocalPrograms(raw, config);
+      } catch (err) {
+        const detail = redactConnectionText(err instanceof Error ? err.message : String(err));
+        throw new Error(`中台程序列表读取失败：${detail || '请求失败'}`);
       }
     },
   };

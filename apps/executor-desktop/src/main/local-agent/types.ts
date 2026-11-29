@@ -6,11 +6,37 @@
 
 export type LocalSessionStatus =
   | 'idle'
+  | 'queued'
   | 'running'
   | 'waiting_approval'
   | 'succeeded'
   | 'failed'
   | 'cancelled';
+
+/** 稳定失败码：UI 按码选 CTA，绝不从文案反推。 */
+export type LocalFailureCode =
+  | 'llm_unauthorized'
+  | 'llm_unreachable'
+  | 'approval_denied'
+  | 'aborted'
+  | 'tool_failed'
+  | 'executor_restart'
+  | 'unknown';
+
+/** 失败所处阶段；与步骤 kind 对得上，缺字段时 UI 回落 run。 */
+export type LocalFailureStage = 'preflight' | 'plan' | 'trial' | 'verify' | 'run';
+
+/**
+ * 终态失败结构。hint 为固定可行动短句，不含 token / URL / 绝对路径。
+ * 与 renderer/local-agent/types.ts、renderer/electron-api.d.ts 三处同形。
+ */
+export interface LocalFailure {
+  code: LocalFailureCode;
+  stage: LocalFailureStage;
+  stepSeq?: number;
+  retryable: boolean;
+  hint: string;
+}
 
 export interface LocalSession {
   id: string;              // uuid
@@ -26,6 +52,16 @@ export interface LocalSession {
   /** 审批记忆规则：tool 命中后不再弹出审批；session 随会话落盘，workspace 另存工作区规则文件。 */
   approvalRules?: LocalApprovalRule[];
   error?: string;
+  /** 失败卡的唯一事实源；成功/运行中的会话不带该字段。 */
+  lastFailure?: LocalFailure;
+  /** 单次运行世代：startRun 递增，取消/重启后旧的落盘写入因 epoch 失配被丢弃。 */
+  runEpoch?: number;
+  /** 全局并发闸排队态：只有 status=queued 且仍在待恢复队列时存在。 */
+  resumeState?: 'queued';
+  /** 待恢复队列位置（1 起）；与 resumeState 同存同灭。 */
+  resumeQueuePosition?: number;
+  /** 入队时可见的排队总数；位置刷新后同步更新。 */
+  resumeQueueTotal?: number;
 }
 
 export interface LocalApprovalRule {
@@ -57,6 +93,8 @@ export interface LocalStepUsage {
 
 export interface LocalStep {
   seq: number;
+  /** 稳定身份锚点：由 runner/service 分配，normalize 白名单保留；seq 可重排，stepId 不变。 */
+  stepId?: string;
   kind: 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
   summary: string;
   detail?: string;

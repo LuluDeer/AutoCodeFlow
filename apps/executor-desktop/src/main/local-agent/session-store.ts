@@ -43,7 +43,7 @@ const WORKSPACE_RULES_FILE = 'workspace-approval-rules.json';
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const STATUSES = new Set<LocalSessionStatus>([
-  'idle', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
+  'idle', 'queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
 ]);
 
 interface IndexEntry {
@@ -83,6 +83,9 @@ function normalizeStep(raw: unknown, index: number, timestamp: string): LocalSte
     summary: clampText(r.summary, 2_000),
     timestamp: typeof r.timestamp === 'string' && r.timestamp ? r.timestamp : timestamp,
   };
+  // stepId 是稳定身份锚点：白名单保留，不随 seq 重排变化；旧数据缺字段时保持缺省。
+  const stepId = typeof r.stepId === 'string' && r.stepId.trim() ? r.stepId.slice(0, 128) : '';
+  if (stepId) step.stepId = stepId;
   const detail = clampText(r.detail, 20_000, '');
   if (detail) step.detail = detail;
   if (typeof r.toolName === 'string') step.toolName = r.toolName.slice(0, 120);
@@ -194,7 +197,21 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     approvals,
   };
   if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
+  if (Number.isFinite(raw.runEpoch) && Number(raw.runEpoch) > 0) {
+    normalized.runEpoch = Math.min(1_000_000, Math.floor(Number(raw.runEpoch)));
+  }
   if (typeof raw.error === 'string' && raw.error) normalized.error = raw.error.slice(0, 4_000);
+  if (raw.resumeState === 'queued') {
+    normalized.resumeState = 'queued';
+    const position = Number(raw.resumeQueuePosition);
+    if (Number.isFinite(position) && position >= 1 && position <= 10_000) {
+      normalized.resumeQueuePosition = Math.floor(position);
+    }
+    const total = Number(raw.resumeQueueTotal);
+    if (Number.isFinite(total) && total >= 1 && total <= 10_000) {
+      normalized.resumeQueueTotal = Math.floor(total);
+    }
+  }
   const rawDeletedAt = (raw as LocalSessionRecord).deletedAt;
   if (typeof rawDeletedAt === 'string' && rawDeletedAt) normalized.deletedAt = rawDeletedAt.slice(0, 64);
   return normalized;
@@ -379,6 +396,30 @@ export class LocalSessionStore {
       this.atomicWrite(this.sessionFile(normalized.id), normalized);
       this.writeIndexUnlocked();
       return normalized;
+    });
+  }
+
+  /** CAS 保存：只有落盘 runEpoch 与 expectedEpoch 一致才写入；失配返回最新落盘会话。 */
+  async compareAndSave(
+    session: LocalSession,
+    expectedEpoch: number,
+  ): Promise<{ saved: LocalSession; stale: false } | { saved: LocalSession; stale: true }> {
+    const requestedEpoch = Number.isFinite(expectedEpoch) ? Math.floor(expectedEpoch) : 0;
+    return this.enqueue(() => {
+      const current = this.readSessionFile(session.id);
+      if (!current) {
+        const normalized = normalizeLocalSession(session);
+        this.atomicWrite(this.sessionFile(normalized.id), normalized);
+        this.writeIndexUnlocked();
+        return { saved: normalized, stale: false };
+      }
+      if ((current.runEpoch ?? 0) !== requestedEpoch) {
+        return { saved: current, stale: true };
+      }
+      const normalized = normalizeLocalSession(session);
+      this.atomicWrite(this.sessionFile(normalized.id), normalized);
+      this.writeIndexUnlocked();
+      return { saved: normalized, stale: false };
     });
   }
 

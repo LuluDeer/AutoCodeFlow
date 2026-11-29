@@ -50,6 +50,18 @@ function savedUiLanguage(): string | undefined {
   }
 }
 
+/**
+ * 首启窗口目标（ONE-LINE-START）：默认直入工作台；ACF_FORCE_WIZARD=1 时仍强制
+ * 弹向导，让既有 Wizard E2E 无需改动即可继续验证平台连接路径。
+ * 抽成无依赖纯函数，selftest 可真执行判定，不靠源码静态断言猜行为。
+ */
+export type StartupWindowMode = 'wizard' | 'workbench' | 'status';
+export function startupWindowMode(configured: unknown, forceWizard: boolean): StartupWindowMode {
+  if (forceWizard) return 'wizard';
+  if (configured === true) return 'status';
+  return 'workbench';
+}
+
 // WIN-DISPLAY-HWACCEL (1.4.5 hotfix / N48)：部分 Windows 机器/显卡驱动上，
 // Chromium 硬件加速合成失败会表现为「窗口有背景色但内容黑屏」——与 v1.4.4
 // 修复透明后用户实测吻合。该故障不影响托盘/主进程，日志也往往无报错。
@@ -164,11 +176,12 @@ app.on('second-instance', (_event, argv) => {
     }
     return;
   }
-  // P3-3：未配置态与托盘「打开配置」（B-14）同语义——用户再次启动应用时
-  // 显然想进入应用；尚未完成向导就拉状态页，页面只有空状态与「未配置」，
-  // 引导入口错位。开向导与首次启动行为一致；已配置保持原语义。
-  if (!configStore.get('configured')) {
-    windowManager.openWizard();
+  // ONE-LINE-START：未配置不再强制向导——用户第一眼就是离线工作台的输入框。
+  // ACF_FORCE_WIZARD=1 走旧路径，E2E 的平台连接链路保持可验证。
+  const secondMode = startupWindowMode(configStore.get('configured'), process.env.ACF_FORCE_WIZARD === '1');
+  if (secondMode !== 'status') {
+    if (secondMode === 'wizard') windowManager.openWizard();
+    else windowManager.focusOrOpenStatus();
     return;
   }
   windowManager.focusOrOpenStatus();
@@ -446,9 +459,12 @@ app.whenReady().then(async () => {
   void sweepReleasesWithCurrentConfig();
 
   const cfg = configStore.getAll();
-  if (!cfg.configured) {
-    // 首次运行，打开配置向导
-    windowManager.openWizard();
+  // ONE-LINE-START：全新 userData 默认开主窗并停在 workbench tab；只有显式
+  // ACF_FORCE_WIZARD=1 才复现「首启必须连平台」的旧流程（E2E 兼容开关）。
+  const startupMode = startupWindowMode(cfg.configured, process.env.ACF_FORCE_WIZARD === '1');
+  if (startupMode !== 'status') {
+    if (startupMode === 'wizard') windowManager.openWizard();
+    else windowManager.focusOrOpenStatus();
   } else if (cfg.autoStartExecutor) {
     // 已配置且设置了自动启动
     // B-1：同托盘路径——启动期故障（端口被占等）必须在此接住，不能把

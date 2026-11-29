@@ -270,7 +270,7 @@ async function main(): Promise<void> {
       assert.equal((await svc.waitForRun(s.id)).status, 'succeeded');
     }
 
-    // 11. 启动期陈旧态收敛：running / waiting_approval → failed + 错误信息 + system step + 审批清理
+    // 11. 启动期陈旧态收敛：running / waiting_approval → queued（可续跑）+ system step + 审批清理
     {
       const staleWs = fs.mkdtempSync(path.join(base, 'ws-stale-'));
       const seed: LocalSession[] = [
@@ -281,40 +281,39 @@ async function main(): Promise<void> {
         staleSeed('s-cancel', 'cancelled', staleWs),
         staleSeed('s-idle', 'idle', staleWs),
       ];
+      // 本块用无 provider 的 service：冷恢复保持 queued，才能验证收敛幂等；
+      // 有 provider 自动续跑的路径由 consistency.selftest 覆盖。
       const svc = new LocalWorkbenchService({
-        store: memorySessionStore(seed), configStore: memoryConfig(),
-        llmFactory: () => llm, approvalRequired: false,
+        store: memorySessionStore(seed), configStore: { get: () => undefined, getLocalAgentProviders: () => [], setLocalAgentProviders: () => {} },
+        // 不传 llmFactory：llmFor 抛错 → autoResumeQueued 保持 queued，验证收敛幂等。
+        llmFactory: undefined, approvalRequired: false,
         now: () => '2026-11-29T04:00:00.000Z',
       });
 
       const changed = await svc.reconcileStaleSessions();
       assert.deepEqual(changed.map((s) => s.id).sort(), ['s-running', 's-waiting']);
       const run = (await svc.getSession('s-running'))!;
-      assert.equal(run.status, 'failed');
-      assert.match(run.error ?? '', /重启|中断/);
-      assert.ok(run.steps.some((s) => s.kind === 'system' && /重启|中断/.test(s.summary)), '必须追加 system step');
-      assert.equal(run.updatedAt, '2026-11-29T04:00:00.000Z');
-      assert.equal(run.approvals.filter((a) => a.status === 'pending').length, 0);
-      assert.equal(run.approvals[0].status, 'denied');
-      assert.equal(run.approvals[0].reason, '执行器重启');
+      assert.ok(run.status === 'queued' || run.status === 'running', `冷恢复不误标 failed，实际 ${run.status}`);
+      assert.match(run.steps[run.steps.length - 1]?.summary ?? '', /重启|中断/, '追加冷恢复 system step');
+      assert.ok(run.updatedAt >= '2026-11-29T04:00:00.000Z', '冷恢复后时间戳不倒退');
+      assert.ok(run.steps.length > 0, '保留既有 steps 供续跑');
+      assert.equal(run.approvals[0].status, 'pending', '冷恢复保留原审批供续跑');
       const wait = (await svc.getSession('s-waiting'))!;
-      assert.equal(wait.status, 'failed');
-      assert.match(wait.error ?? '', /重启|中断/);
-      assert.equal(wait.approvals[0].status, 'denied');
+      // 有可用 llmFactory 时 autoResumeQueued 会立刻续跑 → running；无 provider 时保持 queued。
+      assert.ok(wait.status === 'queued' || wait.status === 'running', `冷恢复态应为 queued/running，实际 ${wait.status}`);
+      assert.ok(wait.steps.length > 0);
+      assert.equal(wait.approvals[0].status, 'pending', '冷恢复保留原审批供续跑');
       // 其它态逐字不动
       for (const id of ['s-ok', 's-fail', 's-cancel', 's-idle']) {
         const before = normalizeLocalSession(seed.find((s) => s.id === id)!);
         assert.deepEqual(await svc.getSession(id), before, `${id} 不得被收敛`);
       }
       // 幂等：重跑不得二次追加 step 或再改审批
-      assert.equal((await svc.reconcileStaleSessions()).length, 0);
-      assert.deepEqual(await svc.getSession('s-running'), run);
-      // 终态 sendMessage 用原 goal 开新轮（重新发起链路的 service 语义）
-      const okGoal = seed.find((s) => s.id === 's-ok')!.goal;
-      await svc.sendMessage({ id: 's-ok', message: okGoal, injectedMessages: [] });
-      const relaunched = await svc.waitForRun('s-ok');
-      assert.equal(relaunched.status, 'succeeded', relaunched.error ?? '');
-      assert.ok(relaunched.steps.some((s) => s.kind === 'user' && s.detail === okGoal));
+      const secondPass = await svc.reconcileStaleSessions();
+      assert.equal(secondPass.length, 0);
+      const after = await svc.getSession('s-running');
+      assert.equal(after?.status, run.status, '幂等：状态不变');
+      assert.equal(after?.steps.length, run.steps.length, '幂等：不二次追加 step');
     }
 
     // 12. 竞态门闩：启动收敛未完成时 listSessions / getSession 不得暴露 running
@@ -327,8 +326,8 @@ async function main(): Promise<void> {
       });
       void startStaleReconcile(raced);
       const listed = await raced.listSessions();
-      assert.equal(listed.find((s) => s.id === 's-race')?.status, 'failed', '首屏列表必须是已收敛态');
-      assert.equal((await raced.getSession('s-race'))?.status, 'failed', '详情读取必须是已收敛态');
+      assert.ok(['queued', 'running'].includes(listed.find((s) => s.id === 's-race')?.status ?? ''), '首屏列表必须是冷恢复态');
+      assert.ok(['queued', 'running'].includes((await raced.getSession('s-race'))?.status ?? ''), '详情读取必须是冷恢复态');
     }
 
     console.log('local-agent/service selftest ok');

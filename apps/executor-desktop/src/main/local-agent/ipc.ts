@@ -10,12 +10,15 @@
  *    preload 再做字段白名单投影，这里只保证错误信息不携带凭据/绝对路径。
  *  - 错误文案一旦命中敏感模式即回落稳定错误码，绝不赌脱敏残留。
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { dialog, ipcMain, BrowserWindow } from 'electron';
+import { dialog, ipcMain, BrowserWindow, shell } from 'electron';
 import log from '../logger';
 import { localAgentService } from './service';
+import { revertChangeFragment } from './revert';
 import { connectionService } from './connection';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
+import { probeLocalProviders } from './provider';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 type LocalAgentProviderConfigLike = {
@@ -117,6 +120,72 @@ function localAgentProviderConfig(value: unknown): LocalAgentProviderConfigLike 
   return config;
 }
 
+// ── 结果可用性：打开工作区文件所在目录（fail-closed containment）────────────
+export type RevealTargetResult =
+  | { ok: true; target: string; dir: string }
+  | { ok: false; error: string };
+
+function revealRelativePath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 4096) return '';
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) return '';
+  const value = raw.trim().replace(/\\/g, '/');
+  if (value.startsWith('/') || value.startsWith('//') || path.isAbsolute(value) || path.win32.isAbsolute(value)) return '';
+  const segments = value.split('/').filter((s) => s.length > 0);
+  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return '';
+  return segments.join('/');
+}
+
+function isContained(root: string, target: string): boolean {
+  return target === root || target.startsWith(root + path.sep);
+}
+
+/**
+ * 纯函数：renderer 只给相对路径，workspaceRoot 取会话记录；
+ * 形状闸 → 逐段 lstat 拒符号链接 → resolve containment → realpath 二次 containment。
+ * 任一失败即返回稳定错误码，绝不把绝对路径交给 renderer。
+ */
+export function resolveRevealTarget(workspaceRoot: unknown, relPath: unknown): RevealTargetResult {
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) return { ok: false, error: 'invalid_workspace' };
+  const rel = revealRelativePath(relPath);
+  if (!rel) return { ok: false, error: 'invalid_relative_path' };
+  const base = path.resolve(workspaceRoot.trim());
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(base);
+  } catch {
+    return { ok: false, error: 'workspace_missing' };
+  }
+  if (!stat.isDirectory()) return { ok: false, error: 'invalid_workspace' };
+  let cursor = base;
+  for (const segment of rel.split('/')) {
+    cursor = path.join(cursor, segment);
+    let entry: fs.Stats;
+    try {
+      entry = fs.lstatSync(cursor);
+    } catch {
+      return { ok: false, error: 'file_not_found' };
+    }
+    if (entry.isSymbolicLink()) return { ok: false, error: 'symlink_not_allowed' };
+  }
+  const target = path.resolve(base, rel);
+  const dir = path.dirname(target);
+  if (!isContained(base, target) || !isContained(base, dir)) return { ok: false, error: 'outside_workspace' };
+  let realBase: string;
+  let realTarget: string;
+  let realDir: string;
+  try {
+    realBase = fs.realpathSync(base);
+    realTarget = fs.realpathSync(target);
+    realDir = fs.realpathSync(dir);
+  } catch {
+    return { ok: false, error: 'file_not_found' };
+  }
+  if (!isContained(realBase, realTarget) || !isContained(realBase, realDir)) {
+    return { ok: false, error: 'outside_workspace' };
+  }
+  return { ok: true, target, dir };
+}
+
 async function localAgentCall<T>(
   channel: string,
   fn: () => Promise<T> | T,
@@ -131,6 +200,30 @@ async function localAgentCall<T>(
     log.warn(`localAgent:${channel} failed: ${message}`);
     return { ok: false, error: message };
   }
+}
+
+/**
+ * 最近工作区落盘访问器：惰性构造并缓存单个 ConfigStore，保证读/写同一实例；
+ * 失败时返回 null（pickWorkspace 仍需成功，配置故障不阻断选目录）。
+ */
+type RecentWorkspaceStore = {
+  getRecentWorkspaces: () => string[];
+  touchRecentWorkspace: (picked: string) => string[];
+};
+let recentWorkspaceStoreCache: RecentWorkspaceStore | null = null;
+let recentWorkspaceStoreResolved = false;
+
+function recentWorkspaceStore(): RecentWorkspaceStore | null {
+  if (recentWorkspaceStoreResolved) return recentWorkspaceStoreCache;
+  recentWorkspaceStoreResolved = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('../config-store') as typeof import('../config-store');
+    recentWorkspaceStoreCache = new mod.ConfigStore() as unknown as RecentWorkspaceStore;
+  } catch {
+    recentWorkspaceStoreCache = null;
+  }
+  return recentWorkspaceStoreCache;
 }
 
 /** 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。 */
@@ -222,6 +315,11 @@ export function registerLocalAgentIpcHandlers(): void {
     localAgentCall('getProviders', () => localAgentService.getProviders()),
   );
 
+  // relay 按需构造：配置保存后可显式失效（llmFor 也会按配置指纹自动失效）。
+  ipcMain.handle('localAgent:refreshRelay', () =>
+    localAgentCall('refreshRelay', () => localAgentService.refreshRelay()),
+  );
+
   ipcMain.handle('localAgent:saveProvider', (_event, input: unknown) => {
     const value = localAgentRecord(input);
     return localAgentCall('saveProvider', () =>
@@ -248,6 +346,23 @@ export function registerLocalAgentIpcHandlers(): void {
     }),
   );
 
+  // 文件项「打开所在目录」：相对路径 + 会话 id 过桥，真实 root 与 containment 在主进程。
+  ipcMain.handle('localAgent:revealWorkspacePath', (_event, input: unknown) =>
+    localAgentCall('revealWorkspacePath', async () => {
+      const value = localAgentRecord(input);
+      const session = await localAgentService.getSession(localAgentString(value.sessionId, 'sessionId'));
+      if (!session?.workspaceRoot) return { ok: false, error: 'invalid_session' };
+      const resolved = resolveRevealTarget(session.workspaceRoot, value.relPath ?? value.path);
+      if (!resolved.ok) return { ok: false, error: resolved.error };
+      const failure = await shell.openPath(resolved.dir);
+      if (failure) {
+        log.warn(`localAgent:revealWorkspacePath open failed: ${failure.slice(0, 120)}`);
+        return { ok: false, error: 'open_failed' };
+      }
+      return { ok: true };
+    }),
+  );
+
   ipcMain.handle('localAgent:pickWorkspace', () =>
     localAgentCall('pickWorkspace', async () => {
       const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
@@ -255,15 +370,76 @@ export function registerLocalAgentIpcHandlers(): void {
       const result = parent
         ? await dialog.showOpenDialog(parent, options)
         : await dialog.showOpenDialog(options);
-      return {
-        path: result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0],
-      };
+      const picked = result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+      // 选目录成功即记录到主进程配置；配置故障不阻断 pick 本身。
+      if (picked) {
+        try {
+          recentWorkspaceStore()?.touchRecentWorkspace(picked);
+        } catch (err) {
+          log.warn(`localAgent:pickWorkspace touchRecentWorkspace failed: ${String(err).slice(0, 120)}`);
+        }
+      }
+      return { path: picked };
     }),
   );
 
+  /** 最近工作区读取（绝对路径只在主进程配置里；renderer 下拉只展示 basename）。 */
+  ipcMain.handle('localAgent:readRecentWorkspaces', () =>
+    localAgentCall('readRecentWorkspaces', () => recentWorkspaceStore()?.getRecentWorkspaces() ?? []),
+  );
+
+  ipcMain.handle('localAgent:forkSession', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    return localAgentCall('forkSession', () =>
+      localAgentService.forkSession({
+        id: localAgentString(value.id, 'id'),
+        targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
+      }),
+    );
+  });
+
+  // 文件改动撤销：renderer 只传 sessionId+seq，真实 workspaceRoot / 未脱敏 change 在主进程取。
+  ipcMain.handle('localAgent:revertFile', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    return localAgentCall('revertFile', async () => {
+      const session = await localAgentService.getSession(localAgentString(value.sessionId, 'sessionId'));
+      if (!session) return { ok: false, error: 'invalid_input' as const };
+      const seq = Number(value.seq);
+      const step = Number.isInteger(seq)
+        ? session.steps.find((s) => s.seq === seq)
+        : undefined;
+      const change = step?.toolPart?.change;
+      if (!change || !session.workspaceRoot) {
+        return { ok: false, error: 'invalid_input' as const };
+      }
+      return revertChangeFragment({ workspaceRoot: session.workspaceRoot, ...change });
+    });
+  });
+
+  // checkpoint 原子回退：renderer 只传定位符 + 范围；workspaceRoot / 未脱敏 change 在主进程取。
+  ipcMain.handle('localAgent:rewindToCheckpoint', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const scope = value.scope === 'conversation' || value.scope === 'workspace' || value.scope === 'both'
+      ? value.scope
+      : null;
+    if (!scope) return { ok: false, error: 'invalid_input' };
+    return localAgentCall('rewindToCheckpoint', () =>
+      localAgentService.rewindToCheckpoint({
+        id: localAgentString(value.id, 'id'),
+        targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
+        scope,
+      }),
+    );
+  });
+
   // 中台连接：真实探活 / 断连原因 / 本机程序只读列举。
+  // relayReady 由 service 现读配置四元组得出（不含 token 明文），renderer 不再拿
+  // adminApiUrl 非空当「已连接」；探活态仍由 connectionService 原样返回。
   ipcMain.handle('localAgent:getConnectionStatus', () =>
-    localAgentCall('getConnectionStatus', () => connectionService().getStatus()),
+    localAgentCall('getConnectionStatus', async () => ({
+      ...(await connectionService().getStatus()),
+      relayReady: localAgentService.getRelayReady(),
+    })),
   );
 
   ipcMain.handle('localAgent:probeConnection', () =>
@@ -272,5 +448,10 @@ export function registerLocalAgentIpcHandlers(): void {
 
   ipcMain.handle('localAgent:listLocalPrograms', () =>
     localAgentCall('listLocalPrograms', () => connectionService().listPrograms()),
+  );
+
+  // 本地模型自动探测：候选只含 baseUrl/model/source，apiKey 绝不过桥。
+  ipcMain.handle('localAgent:probeLocalProviders', () =>
+    localAgentCall('probeLocalProviders', () => probeLocalProviders()),
   );
 }

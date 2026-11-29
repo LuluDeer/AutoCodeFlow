@@ -1,5 +1,5 @@
 /**
- * 会话留存自检：store/service 真临时目录落盘 + renderer api 纯函数与 localStorage 兜底。
+ * 会话留存自检：store/service 真临时目录落盘（renderer 侧另有 local-agent.selftest.mjs 覆盖）。
  * 运行：esbuild 打包后 node 执行（见报告命令）。
  */
 import * as assert from 'node:assert/strict';
@@ -10,15 +10,6 @@ import { randomUUID } from 'node:crypto';
 import { LocalSessionStore } from './session-store';
 import { LocalWorkbenchService, buildSessionExport } from './service';
 import type { LocalSession } from './types';
-import {
-  buildSessionExport as buildRendererExport,
-  filterSessionsByQuery,
-  sessionExportFileName,
-  listSessions as apiListSessions,
-  renameSession as apiRename,
-  restoreSession as apiRestore,
-  softDeleteSession as apiSoftDelete,
-} from '../../renderer/local-agent/api';
 
 function makeSession(id: string, overrides: Partial<LocalSession> = {}): LocalSession {
   const now = new Date().toISOString();
@@ -33,18 +24,6 @@ function makeSession(id: string, overrides: Partial<LocalSession> = {}): LocalSe
   };
 }
 
-function memoryStorage(): Storage {
-  const rows = new Map<string, string>();
-  return {
-    get length() { return rows.size; },
-    clear: () => rows.clear(),
-    getItem: (k: string) => rows.get(k) ?? null,
-    key: (i: number) => [...rows.keys()][i] ?? null,
-    removeItem: (k: string) => { rows.delete(k); },
-    setItem: (k: string, v: string) => { rows.set(k, String(v)); },
-  } as Storage;
-}
-
 async function main(): Promise<void> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'session-retain-selftest-'));
   try {
@@ -52,7 +31,7 @@ async function main(): Promise<void> {
     const configStore = {
       get: () => undefined,
       getLocalAgentProviders: () => [],
-    } as unknown as ConstructorParameters<typeof LocalWorkbenchService>[0]['configStore'];
+    } as unknown as NonNullable<ConstructorParameters<typeof LocalWorkbenchService>[0]>['configStore'];
     const service = new LocalWorkbenchService({ store, configStore, approvalRequired: false });
 
     const session = makeSession(randomUUID(), {
@@ -101,34 +80,6 @@ async function main(): Promise<void> {
     // ⑤ 彻底删除：文件消失
     assert.deepEqual(await service.purgeSession(session.id), { deleted: true });
     assert.equal(await store.get(session.id), null);
-
-    // ⑥ renderer 纯函数：搜索过滤（标题/goal）、文件名、导出白名单
-    const items = [makeSession('a', { title: '周报汇总' }), makeSession('b', { title: 'x', goal: '周报' }), makeSession('c')];
-    assert.deepEqual(filterSessionsByQuery(items, '周报').map((s) => s.id), ['a', 'b']);
-    assert.deepEqual(filterSessionsByQuery(items, '   '), items);
-    const file = sessionExportFileName('周报 / 汇总:*?', new Date('2026-11-29T00:00:00.000Z'));
-    assert.match(file, /^local-session-2026-11-29-周报-汇总\.json$/);
-    const rendererExport = buildRendererExport({ ...makeSession('d'), apiKey: 'sk-secret' } as never);
-    assert.equal(JSON.stringify(rendererExport).includes('sk-secret'), false);
-
-    // ⑦ renderer 无新桥时 localStorage 兜底：改名/软删/恢复/刷新后仍在
-    const wire = makeSession('wire-1', { title: '原始标题' });
-    const storage = memoryStorage();
-    Object.assign(globalThis, {
-      localStorage: storage,
-      window: { electronAPI: { listSessions: async () => ({ ok: true, data: [wire] }) } },
-    });
-    assert.equal((await apiListSessions()).length, 1);
-    await apiRename('wire-1', '改名成功');
-    assert.equal((await apiListSessions())[0].title, '改名成功');
-    assert.equal(JSON.parse(storage.getItem('localwb.session.meta.v1')!)['wire-1'].title, '改名成功');
-    await apiSoftDelete('wire-1');
-    assert.equal((await apiListSessions()).length, 0);
-    const withDeleted = await apiListSessions({ includeDeleted: true });
-    assert.equal(withDeleted.length, 1);
-    assert.ok(withDeleted[0].deletedAt);
-    await apiRestore('wire-1');
-    assert.equal((await apiListSessions()).length, 1);
 
     console.log('session-lifecycle selftest ok');
   } finally {

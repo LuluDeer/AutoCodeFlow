@@ -136,6 +136,14 @@ export interface AppConfig {
   localAgentProviders?: LocalAgentProviderRecord[];
 
   /**
+   * 最近使用过的工作区绝对路径（仅主进程配置落盘；renderer 只读 basename 展示）。
+   *
+   * 写入口唯一：ConfigStore.touchRecentWorkspace，去重 + 最多 RECENT_WORKSPACES_MAX 条。
+   * 可选字段 + defaults 补 []：旧配置文件缺该键时由 electron-store 补齐，升级零行为变化。
+   */
+  recentWorkspaces?: string[];
+
+  /**
    * A-CORE 用户 JWT 管理面会话白名单键。accessEnc/refreshEnc 是 safeStorage
    * 信封（enc:ss:...），绝不落明文；IPC 读面只回脱敏 AcfSessionView（无 token）。
    */
@@ -217,7 +225,59 @@ const defaults = {
   agentEnabled: false,
   // L-CORE：本地工作台 provider 默认空——没有显式配置就不能跑本地模型。
   localAgentProviders: [],
+  // 最近工作区默认空；旧配置文件缺键由 defaults 补齐，升级后行为不变。
+  recentWorkspaces: [],
 } satisfies Partial<AppConfig>;
+
+/** 最近工作区落盘上限：去重后最多保留 10 条绝对路径。 */
+export const RECENT_WORKSPACES_MAX = 10;
+
+/**
+ * 最近工作区纯归一化：只收非空绝对路径，去重保序，截断到 max。
+ * 非法项（相对路径 / 非字符串 / 空串）直接丢弃，不抛错；返回新数组。
+ * 注入 max/now 便于 selftest 驱动；主进程落盘只用默认值。
+ */
+export function normalizeRecentWorkspaces(
+  value: unknown,
+  max: number = RECENT_WORKSPACES_MAX,
+): string[] {
+  const limit = Number.isInteger(max) && max > 0 ? Math.min(max, RECENT_WORKSPACES_MAX) : RECENT_WORKSPACES_MAX;
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed === '' || trimmed.length > 4096) continue;
+    if (!path.isAbsolute(trimmed) && !path.win32.isAbsolute(trimmed)) continue;
+    // Windows 盘符大小写视为同一目录；POSIX 原样。
+    const key = path.win32.isAbsolute(trimmed) ? trimmed.toLowerCase() : trimmed;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * touch：把 picked 提到队首（去重），其余保序；picked 非法时原样归一化返回。
+ * 纯函数，便于 selftest 直接断言「最近一次置顶 + 去重 + 上限」三件事。
+ */
+export function touchRecentWorkspace(
+  value: unknown,
+  picked: unknown,
+  max: number = RECENT_WORKSPACES_MAX,
+): string[] {
+  const rest = normalizeRecentWorkspaces(value, max);
+  const clean = typeof picked === 'string' && picked.trim() ? picked.trim() : '';
+  if (!clean || (!path.isAbsolute(clean) && !path.win32.isAbsolute(clean))) return rest;
+  const key = path.win32.isAbsolute(clean) ? clean.toLowerCase() : clean;
+  const deduped = rest.filter((item) => (
+    (path.win32.isAbsolute(item) ? item.toLowerCase() : item) !== key
+  ));
+  return normalizeRecentWorkspaces([clean, ...deduped], max);
+}
 
 /**
  * Config-page fields that reference the token but must never receive the
@@ -441,6 +501,21 @@ export class ConfigStore {
       .filter((p): p is LocalAgentProviderRecord => p !== null)
       .slice(0, 50);
     this.store.set('localAgentProviders', cleaned);
+  }
+
+  /** 最近工作区读取（返回归一化 clone；非法/历史脏数据不会进入 renderer）。 */
+  getRecentWorkspaces(): string[] {
+    return normalizeRecentWorkspaces(this.store.get('recentWorkspaces'));
+  }
+
+  /**
+   * 最近工作区落盘：pickWorkspace 成功后调用。去重、置顶、上限 10；
+   * 只存绝对路径，basename 投影由 renderer 负责。返回新列表供调用方核验。
+   */
+  touchRecentWorkspace(picked: string): string[] {
+    const next = touchRecentWorkspace(this.getRecentWorkspaces(), picked);
+    this.setRaw('recentWorkspaces', next);
+    return next;
   }
 
   /** A-CORE：管理面会话白名单读取（返回 clone；非信封值视为无效会话）。 */

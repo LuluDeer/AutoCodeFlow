@@ -93,6 +93,8 @@ export const IMPORTABLE_CONFIG_KEYS = [
   // i18n-DESK-01：界面语言设置（zh/en/auto，默认 zh）。进白名单 = 配置备份
   // 跨机迁移时语言设置一并带走（导入侧仍走同一消毒通道，落盘前 clamp）。
   'uiLanguage',
+  // 最近工作区（最多 10 条绝对路径）随配置备份迁移；导入侧仍按白名单消毒。
+  'recentWorkspaces',
   'uvPath',
   'uvPythonInstallDir',
   'uvPythonInstallMirror',
