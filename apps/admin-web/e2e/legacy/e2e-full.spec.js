@@ -1259,7 +1259,8 @@ test('27. pinned 离线语义 — 目标执行器离线 trigger FAILED，错误�
     await expect(row).toContainText('失败');
     await row.getByRole('button', { name: /详情/ }).click();
     await page.waitForURL(/\/executions\//);
-    await expect(page.getByText('执行器离线', { exact: true })).toBeVisible({ timeout: 10000 });
+    // 失败诊断卡与详情分类 Tag 都会显示「执行器离线」——用 first() 避免 strict mode 冲突。
+    await expect(page.getByText('执行器离线', { exact: true }).first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByText(/已离线/).first()).toBeVisible();
     console.log('  ✓ 执行详情页失败分类「执行器离线」+ 错误消息 UI 可读');
     await page.screenshot({ path: '/tmp/e2e-27-pinned-offline.png' });
