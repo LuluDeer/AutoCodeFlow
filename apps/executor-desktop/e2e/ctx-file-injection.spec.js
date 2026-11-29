@@ -70,7 +70,15 @@ test.describe('工作区文件注入真机链路', () => {
       fs.writeFileSync(path.join(workspace, 'ctx.txt'), FILE_BODY, 'utf8');
       fs.writeFileSync(path.join(workspace, 'huge.txt'), 'X'.repeat(300 * 1024), 'utf8');
       fs.writeFileSync(path.join(os.tmpdir(), 'acf-ctx-outside.txt'), 'OUTSIDE', 'utf8');
-      fs.symlinkSync(path.join(os.tmpdir(), 'acf-ctx-outside.txt'), path.join(workspace, 'link.txt'));
+      // Windows 非开发者模式无 symlink 权限（EPERM）：软链边界子例降级跳过，其余断言照跑（Linux CI 全量）。
+      let symlinkOk = true;
+      try {
+        fs.symlinkSync(path.join(os.tmpdir(), 'acf-ctx-outside.txt'), path.join(workspace, 'link.txt'));
+      } catch (e) {
+        if (!['EPERM', 'EACCES', 'ENOSYS'].includes(e.code)) throw e;
+        symlinkOk = false;
+        test.info().annotations.push({ type: 'env-skip', description: 'Windows symlink 权限不足，软链边界子例跳过' });
+      }
 
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
@@ -103,8 +111,10 @@ test.describe('工作区文件注入真机链路', () => {
       // ② 边界：>256KB（默认 64KB 上限）/ 软链 / 绝对路径 全部被拒
       const huge = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'huge.txt' }), workspace);
       expect(huge.ok).toBe(false);
-      const link = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'link.txt' }), workspace);
-      expect(link.ok).toBe(false);
+      if (symlinkOk) {
+        const link = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'link.txt' }), workspace);
+        expect(link.ok).toBe(false);
+      }
       const outsidePath = path.join(os.tmpdir(), 'acf-ctx-outside.txt');
       const absolute = await win.evaluate(({ ws, abs }) => window.electronAPI.readWorkspaceFile({
         workspaceRoot: ws, relPath: abs,

@@ -127,12 +127,15 @@ function makeTail(n) {
 const active = new Set();
 let interrupted = false;
 
+/** Windows：npm 是 .cmd shim，spawn 不走 shell 会 ENOENT；进程组清理用 taskkill /T 替代负 pid。 */
+const IS_WIN = process.platform === "win32";
+
 /** 跑一段 `npm run <name>`：detached 进程组（SIGINT 时可整组清理），捕获输出 + 计时。 */
 function runStep(seg, { live }) {
   return new Promise((resolveStep) => {
     const name = STEP_RE.exec(seg)[1];
     const t0 = Date.now();
-    const child = spawn("npm", ["run", name], { cwd: ROOT, detached: true });
+    const child = spawn("npm", ["run", name], { cwd: ROOT, detached: !IS_WIN, shell: IS_WIN });
     active.add(child);
     const outTail = makeTail(20);
     const errTail = makeTail(20);
@@ -157,6 +160,10 @@ function runStep(seg, { live }) {
 
 function killAll() {
   for (const child of active) {
+    if (IS_WIN) {
+      try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]); } catch { /* 已退出 */ }
+      continue;
+    }
     try {
       process.kill(-child.pid, "SIGTERM"); // detached ⇒ 负 pid 杀整组（npm → sh → node 子树）
     } catch {

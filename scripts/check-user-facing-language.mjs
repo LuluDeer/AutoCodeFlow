@@ -677,10 +677,10 @@ export function collectAdminApi(root = DEFAULT_ROOT) {
   if (!fs.existsSync(base)) return out;
   for (const f of walk(base)) {
     if (!f.endsWith('.ts')) continue;
-    const rel = path.relative(root, f);
+    const rel = path.relative(root, f).split(path.sep).join('/');
     const src = fs.readFileSync(f, 'utf-8');
     // 采集面 B2：错误码表的 zh 文案（AppError 之后的用户面真身）
-    if (rel.includes(`${path.sep}common${path.sep}errors${path.sep}catalog${path.sep}`)) {
+    if (rel.includes('/common/errors/catalog/')) {
       for (const hit of collectCatalogZh(src)) {
         out.push({ kind: 'catalog-zh', key: rel, text: hit.text, line: hit.line });
       }
@@ -754,7 +754,7 @@ export function collectExecutors(root = DEFAULT_ROOT) {
       }
       if (!t.py && !f.endsWith('.ts')) continue;
       const src = fs.readFileSync(f, 'utf-8');
-      const rel = path.relative(root, f);
+      const rel = path.relative(root, f).split(path.sep).join('/');
       const hits = t.py
         ? collectPythonMessages(src, { library: t.lib })
         : collectThrownMessages(src);
@@ -921,7 +921,7 @@ export function collectAdminWeb(root = DEFAULT_ROOT) {
     if (!/\.tsx?$/.test(f)) continue;
     const src = fs.readFileSync(f, 'utf-8');
     for (const hit of collectWebCopy(src)) {
-      out.push({ kind: 'web-copy', key: path.relative(root, f), text: hit.text, line: hit.line });
+      out.push({ kind: 'web-copy', key: path.relative(root, f).split(path.sep).join('/'), text: hit.text, line: hit.line });
     }
   }
   return out;
@@ -999,8 +999,16 @@ const DEFAULT_REVIEW_BY = '2026-12-15';
  * @param {unknown} entry
  * @returns {{key: string, owner?: string, review_by?: string, legacy?: boolean}|null}
  */
+/** 复合键（kind\t路径\t文本）的路径段统一正斜杠：Windows 下 path.relative/join
+ *  产反斜杠，与基线正斜杠键失配会误报「新增+陈旧」双红（2026-11-29 实测）。 */
+const posixKey = (k) => {
+  const p = k.split('\t');
+  if (p.length >= 2) p[1] = p[1].split('\\').join('/');
+  return p.join('\t');
+};
+
 function normalizeKnownEntry(entry) {
-  if (typeof entry === 'string') return { key: entry, legacy: true };
+  if (typeof entry === 'string') return { key: posixKey(entry), legacy: true };
   if (
     entry !== null &&
     typeof entry === 'object' &&
@@ -1008,7 +1016,7 @@ function normalizeKnownEntry(entry) {
     typeof entry.key === 'string' &&
     entry.key !== ''
   ) {
-    return { ...entry, legacy: false };
+    return { ...entry, key: posixKey(entry.key), legacy: false };
   }
   return null;
 }
@@ -1164,7 +1172,7 @@ export function validateRegistration({ known, signoffs, today }) {
 
 /** 稳定键：kind + 位置 + 文本（文本本身进键，避免同位置换文案被漏检）。 */
 function itemKey(it) {
-  return `${it.kind}\t${it.key}\t${it.text}`;
+  return posixKey(`${it.kind}\t${it.key}\t${it.text}`);
 }
 
 export function collectAll(root = DEFAULT_ROOT) {
