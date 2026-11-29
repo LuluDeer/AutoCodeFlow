@@ -23,6 +23,9 @@ import { join } from "path";
 import { createHash } from "crypto";
 import { EventEmitter } from "node:events";
 import { ExecutorController } from "../executor.controller";
+import { getRepositoryToken } from "@nestjs/typeorm";
+import { AppDeployment } from "../../application/entities/app-deployment.entity";
+import { ExecutorBindingService } from "../executor-binding.service";
 import { ExecutorStatus, ExecutorType } from "../entities/executor.entity";
 import {
   INSTALL_SCRIPT,
@@ -916,6 +919,16 @@ describe("ExecutorController", () => {
           { provide: SystemConfigService, useValue: {} },
           { provide: APP_GUARD, useValue: jwtGuard },
           { provide: APP_GUARD, useClass: RolesGuard },
+          // Round3 给 ExecutorOwnershipGuard 加了归属依赖：即使这些 admin 用例
+          // 走 ADMIN 短路不真查询，Nest DI 仍要求 provider 可解析。
+          {
+            provide: ExecutorBindingService,
+            useValue: {
+              isBound: async () => true,
+              listBoundExecutorIds: async () => [],
+            },
+          },
+          { provide: getRepositoryToken(AppDeployment), useValue: {} },
         ],
       })
         .overrideGuard(JwtAuthGuard)

@@ -17,6 +17,8 @@ import {
   Optional,
   Inject,
 } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
@@ -66,6 +68,13 @@ import { ProjectAccessService } from "../project/project-access.service";
 // WriteGuard 装饰器本文件已 import（register 的 token 形态在用）。
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { ExecutorService } from "./executor.service";
+import { ExecutorBindingService } from "./executor-binding.service";
+import {
+  ExecutorOwnershipGuard,
+  ExecutorBindingApiBase,
+} from "./executor-binding.guard";
+import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
+import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { INSTALL_SCRIPT } from "./install-script.content";
 import { SystemConfigService } from "../config/config.service";
@@ -183,7 +192,7 @@ function isUnauthorizedPushError(err: unknown): boolean {
 
 @ApiTags("Executors")
 @Controller("executors")
-export class ExecutorController {
+export class ExecutorController extends ExecutorBindingApiBase {
   /** BUG-01：401 重签重试路径的 warn 日志（首发 401 / 重试结果）。 */
   private readonly logger = new Logger(ExecutorController.name);
 
@@ -204,7 +213,16 @@ export class ExecutorController {
     // 位次不破。
     @Optional()
     private readonly projectAccess: ProjectAccessService | null = null,
-  ) {}
+    @Optional()
+    private readonly bindingApiService: ExecutorBindingService | null = null,
+    @Optional()
+    private readonly approvalApiService: AgentApprovalsService | null = null,
+    @Optional()
+    @InjectRepository(AgentApproval)
+    private readonly approvalReasonRepo: Repository<AgentApproval> | null = null,
+  ) {
+    super(svc, bindingApiService, approvalApiService, approvalReasonRepo);
+  }
 
   /**
    * N-02③（ADR-013 2026-10-02 温和下放）：元数据面写权限判定——ADMIN 短路；
@@ -388,6 +406,14 @@ export class ExecutorController {
         PROTOCOL_SUPPORTED_MIN,
       ),
     };
+  }
+
+  @ApiBearerAuth("JWT")
+  @UseGuards(JwtAuthGuard)
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @Get("mine")
+  mine(@CurrentUser() user: AuthUser) {
+    return super.mineImpl(user);
   }
 
   @Public()
@@ -1005,8 +1031,23 @@ export class ExecutorController {
     summary: "列出执行器（截断上限见描述；不支持分页）",
   })
   @ApiOkResponse({ type: [ExecutorResponseDto] })
-  findAll() {
-    return this.svc.findAll();
+  async findAll(@CurrentUser() user?: AuthUser | ApiKeyUser) {
+    return this.svc.findAll(await this.visibleExecutorIds(user));
+  }
+
+  /**
+   * Round16 读面过滤判据（与 application.service.readFilterExecutorIds 同口径）：
+   * ADMIN / 无 HTTP 主体 ⇒ null（不过滤，内部调用与管理员零变化）；
+   * 普通用户 ⇒ 绑定设备的 executorId 数组；机器凭据/绑定服务缺席 ⇒ []（fail-closed）。
+   */
+  private async visibleExecutorIds(
+    user?: AuthUser | ApiKeyUser | null,
+  ): Promise<string[] | null> {
+    if (!user || isApiKeyUser(user) || user.role === UserRole.ADMIN) {
+      return isApiKeyUser(user) ? [] : null;
+    }
+    if (!this.bindingApiService || !user.id) return [];
+    return await this.bindingApiService.listBoundExecutorIds(user.id);
   }
 
   @ApiBearerAuth("JWT")
@@ -1230,7 +1271,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Patch(":id")
   @ApiOkResponse({ type: ExecutorResponseDto })
   // N-02③（ADR-013 2026-10-02 温和下放）：ADMIN 或所属项目 editor+ 可改元
@@ -1287,7 +1328,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Post(":id/reload-config")
   // N-02③（ADR-013 2026-10-02 温和下放）：ADMIN 或所属项目 editor+ 可推配置
   // 热更（载荷携带执行器令牌，但 push 载荷不新增暴露面——token 经 issueToken
@@ -1722,7 +1763,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Delete(":id")
   @ApiResponse({ status: 204, description: "已移除（无内容）" })
   @HttpCode(HttpStatus.NO_CONTENT)
