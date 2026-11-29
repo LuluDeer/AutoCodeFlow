@@ -463,10 +463,10 @@
     "apps/admin-api/src/modules/executor/executor.controller.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1256,
-      "why": "【Round16 读面过滤重签 1247→1256】+9 非注释行：GET /executors 注入 @CurrentUser 与 visibleExecutorIds 判据（绑定设备；ADMIN/null 零变化）。其他度量未放宽 | 2026-11-04 实测 nonCommentLines=1218 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。【R292 重签 1218→1222：+4 行系 pullExecutorConfig（@Get config）/getTerminalStates 两 handler 各补 2 条 @ApiQuery({required:false})，消除 openapi 契约把可选 query 标必填的欠账（query-param-required 守卫已回收对应条目）；为必要的契约正确性修复，非无上限增长】 | 【2026-11-29 第九轮设备关联模型】新增 4 个用户面端点：register-for-user（登录一键注册，复用 register 身份链）、mine（我的设备列表）、binding-request（direct 设备关联申请）、binding-requests/:key/decide（ADMIN 审批）；通过继承 ExecutorBindingApiBase 挂路由，非注释行增至 1247，按实测上调棘轮。",
+      "maxLines": 1258,
+      "why": "【Round16 读面过滤重签 1247→1256】+9 非注释行：GET /executors 注入 @CurrentUser 与 visibleExecutorIds 判据（绑定设备；ADMIN/null 零变化）。其他度量未放宽 | 2026-11-04 实测 nonCommentLines=1218 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。【R292 重签 1218→1222：+4 行系 pullExecutorConfig（@Get config）/getTerminalStates 两 handler 各补 2 条 @ApiQuery({required:false})，消除 openapi 契约把可选 query 标必填的欠账（query-param-required 守卫已回收对应条目）；为必要的契约正确性修复，非无上限增长】 | 【2026-11-29 第九轮设备关联模型】新增 4 个用户面端点：register-for-user（登录一键注册，复用 register 身份链）、mine（我的设备列表）、binding-request（direct 设备关联申请）、binding-requests/:key/decide（ADMIN 审批）；通过继承 ExecutorBindingApiBase 挂路由，非注释行增至 1247，按实测上调棘轮。 | 【2026-11-29 CI 红灯修复重签 1256→1258（+2 行）】response-schema 守卫发现 /executors/mine 缺 @ApiResponse({ type })（前端只能手写 interface）；Swagger 只扫描 controller 路由方法，故在 mine() 加一行装饰器 + 一行 DTO import（DTO 本身在 executor/dto 新文件，不占本文件体量）；响应 schema 覆盖率 301/321→305/321，未改任何业务逻辑。回滚值 1256。",
       "ceiling": {
-        "nonCommentLines": 1256,
+        "nonCommentLines": 1258,
         "functionLines": 145,
         "ctorParams": 0,
         "exports": 1,
@@ -700,10 +700,10 @@
     "apps/admin-web/e2e/legacy/e2e-full.spec.js": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1696,
-      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。",
+      "maxLines": 1725,
+      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。 | 【2026-11-29 CI 红灯修复重签 1696→1725（+29 行）】归属 guard 改为非属主统一 404 后，原 RBAC 用例 35/37 硬断言 403 导致 CI e2e-full 红；新增 expectBlocked(resp,label,[403,404]) 判定「403/404 都算被拦且包络 code===HTTP status、非 JSON/5xx 仍红」，并给两个用例补被拦后 approvalStatus 仍 pending_approval 的无副作用断言；no-token 仍严格 401、其余写面仍严格 403、375px 无溢出断言未动。全部新增行都是安全红线测试，未放宽任何断言，回滚值 1696。",
       "ceiling": {
-        "nonCommentLines": 1696,
+        "nonCommentLines": 1725,
         "functionLines": 23,
         "ctorParams": 0,
         "exports": 0,

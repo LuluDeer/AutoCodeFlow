@@ -59,7 +59,13 @@ describe('D-P1-2: 两处裸 clipboard 走 copyText 并按返回值分支', () =>
 describe('D-P2-01b: Alert 用 title= 而非 deprecated 的 message=', () => {
   it('各目标 Alert 已迁 title=', () => {
     expect(APP_DEPLOY).toContain("t('appDeploy.alert.pendingApprovalAdmin'");
-    expect(APP_DEPLOY).toContain("title={t('appDeploy.modal.smartScheduling')}");
+    // D-P2-01b 语义档：applyMode 三元也可以走 alert.applyIntro；这里只钉死
+    // smartScheduling 这个 key 仍落在 Alert 的 title= 里。改成 message={t(...)}
+    // 会同时触发本断言与下一行 not.toMatch 的红色（反证有效）。
+    expect(
+      APP_DEPLOY,
+      'smartScheduling 必须在 Alert title= 内（允许 applyMode 三元）',
+    ).toMatch(/title=\{[^}]*t\('appDeploy\.modal\.smartScheduling'\)[^}]*\}/);
     expect(APP_DEPLOY).not.toMatch(/message=\{t\('appDeploy\.(alert|modal\.smartScheduling)/);
 
     expect(EXEC_PAGE).toContain("title={t('execDetail.retriggerConfirm.differs')}");

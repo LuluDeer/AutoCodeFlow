@@ -459,3 +459,16 @@ export function codeExecutionOff(config: ExecPermissionConfig): boolean {
 export function isStandardExecutable(config: ExecPermissionConfig): boolean {
   return !codeExecutionOff(config);
 }
+
+/**
+ * 新会话自动选中的判据：localAgent 事件带来的 session id 尚未出现在已知列表里。
+ *
+ * 只比较 id，不依赖侧栏 DOM 位置、窗口尺寸或滚动状态；已见过的会话事件仍走
+ * 原语义（只有当前选中会话才刷新 detail），避免打断用户正在看的会话。
+ */
+export function isUnseenSessionId(
+  sessionId: string | undefined,
+  knownIds: ReadonlySet<string>,
+): boolean {
+  return typeof sessionId === 'string' && sessionId.length > 0 && !knownIds.has(sessionId);
+}

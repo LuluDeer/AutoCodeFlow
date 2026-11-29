@@ -52,6 +52,7 @@ import {
   ExecutorResponseDto,
   ExecutorTokenResponseDto,
 } from "./dto/executor-response.dto";
+import { ExecutorMineResponseDto } from "./dto/executor-mine-response.dto";
 import { ConfigService } from "@nestjs/config";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Public } from "../../common/decorators/public.decorator";
@@ -412,6 +413,7 @@ export class ExecutorController extends ExecutorBindingApiBase {
   @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.ADMIN)
   @Get("mine")
+  @ApiResponse({ status: 200, type: ExecutorMineResponseDto, isArray: true })
   mine(@CurrentUser() user: AuthUser) {
     return super.mineImpl(user);
   }

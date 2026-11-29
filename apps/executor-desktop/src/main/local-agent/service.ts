@@ -482,14 +482,15 @@ function appendUserStep(session: LocalSession, message: string, timestamp: strin
  * 里；listSessions/getSession 入口先 await 它，避免首屏读到未收敛的 running。
  */
 let reconcilePending: Promise<void> | null = null;
-let reconcileToken = 0;
+// 单调递增的启动序号，仅用于判断「这次收敛是否已被后续调用取代」；不是凭据。
+let reconcileSeq = 0;
 
 /** 异步触发一次收敛（不阻塞调用方），供单例启动钩子与 selftest 复用。 */
 export function startStaleReconcile(service: LocalWorkbenchService): Promise<void> {
-  const token = ++reconcileToken;
+  const seq = ++reconcileSeq;
   const pending = service.reconcileStaleSessions().then(
-    () => { if (reconcileToken === token) reconcilePending = null; },
-    () => { if (reconcileToken === token) reconcilePending = null; },
+    () => { if (reconcileSeq === seq) reconcilePending = null; },
+    () => { if (reconcileSeq === seq) reconcilePending = null; },
   );
   reconcilePending = pending;
   return pending;

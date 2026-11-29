@@ -919,6 +919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app-deployments/applications/{appId}/deploy-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 申请部署到他人设备（待设备属主授权） */
+        post: operations["AppDeploymentController_requestDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app-deployments/applications/{appId}/events": {
         parameters: {
             query?: never;
@@ -946,7 +963,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出待审批的部署 */
+        /** 列出待审批的部署（非 ADMIN 仅自己设备） */
         get: operations["AppDeploymentController_listPendingApprovals"];
         put?: never;
         post?: never;
@@ -1023,7 +1040,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 审批通过待处理的部署（第二人审批） */
+        /** 审批通过待处理的部署（第二人审批 / 设备属主） */
         post: operations["AppDeploymentController_approve"];
         delete?: never;
         options?: never;
@@ -1057,7 +1074,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 驳回待处理的部署（第二人审批） */
+        /** 驳回待处理的部署（第二人审批 / 设备属主） */
         post: operations["AppDeploymentController_reject"];
         delete?: never;
         options?: never;
@@ -2410,6 +2427,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executors/binding-requests/{key}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 处置设备关联申请 */
+        post: operations["ExecutorController_decideBindingRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executors/command-result": {
         parameters: {
             query?: never;
@@ -2530,6 +2564,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executors/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ExecutorController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executors/offline": {
         parameters: {
             query?: never;
@@ -2604,6 +2654,23 @@ export interface paths {
          * @description 执行器启动时调用，用于向中台注册。鉴权需要共享令牌。
          */
         post: operations["ExecutorController_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executors/register-for-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 一键注册并绑定为我的设备 */
+        post: operations["ExecutorController_registerForUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2716,6 +2783,23 @@ export interface paths {
          * @description 更新执行器的分组、标签、描述与最大并发任务数。需要 ADMIN 角色，或该执行器所属项目的 editor 及以上角色。
          */
         patch: operations["ExecutorController_update"];
+        trace?: never;
+    };
+    "/executors/{id}/binding-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 申请关联执行器 */
+        post: operations["ExecutorController_requestBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/executors/{id}/executions": {
@@ -7262,6 +7346,21 @@ export interface components {
         DeleteTaskResponseDto: {
             deleted: boolean;
         };
+        DeployRequestDto: {
+            /** @description 环境变量覆盖（≤50 个键，每个值 ≤4096 字节） */
+            env?: {
+                [key: string]: string;
+            };
+            /** @description 目标执行器 ID（他人设备；需该设备属主授权后才会下发） */
+            executorId: string;
+            /**
+             * @default daemon
+             * @enum {string}
+             */
+            runMode?: "once" | "daemon" | "scheduled";
+            /** @description 启动命令覆盖（留空则使用 manifest 的 entrypoint） */
+            startCommand?: string;
+        };
         DeployVersionDto: {
             /** @description 仅对这些执行器对应的 RUNNING 部署行下发（重复 id 幂等去重）。缺省 = 该应用全部 RUNNING 部署行（与旧 rollback 一致）。执行器无部署行/行状态不可下发的进响应 skipped 明细，不报错 */
             executorIds?: string[];
@@ -7714,6 +7813,44 @@ export interface components {
              */
             reason?: string;
         };
+        ExecutorBindingApprovalDto: {
+            approvalKey: string;
+            argsDigest: string | null;
+            /** Format: date-time */
+            consumedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            decidedBy: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: uuid */
+            id: string;
+            policyFingerprint: string | null;
+            preview: string | null;
+            reason: string;
+            /** @enum {string} */
+            scope: "once" | "session";
+            /** Format: uuid */
+            sessionId: string;
+            /** @enum {string} */
+            status: "pending" | "granted" | "consumed" | "denied" | "expired";
+            toolName: string;
+        };
+        ExecutorBindingDecisionResponseDto: {
+            approval: components["schemas"]["ExecutorBindingApprovalDto"];
+            binding: components["schemas"]["ExecutorUserBindingBriefDto"] | null;
+            ok: boolean;
+            reason?: string;
+        };
+        ExecutorBindingRequestResponseDto: {
+            approval: components["schemas"]["ExecutorBindingApprovalDto"];
+            approvalKey: string;
+            repeat: boolean;
+            /** @enum {string} */
+            status: "pending" | "granted" | "consumed" | "denied" | "expired";
+        };
         ExecutorCommandResultDto: {
             /**
              * @description 执行器注册地址
@@ -8018,6 +8155,96 @@ export interface components {
                 totalExecutions: number;
             };
         };
+        ExecutorMineResponseDto: {
+            /** @description http://host:port，全局唯一 */
+            address: string;
+            /** @description 执行器应用名（按进程的注册键） */
+            appName: string;
+            binding: components["schemas"]["ExecutorUserBindingMineDto"];
+            /** @description 声明的运行时能力域 */
+            capabilities: string[] | null;
+            /** @description 连续丢失/失败的心跳次数（失联清扫输入） */
+            consecutiveHeartbeatMisses: number;
+            cpuUsage: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 滞留在死信队列中的控制面命令数 */
+            deadLetterCount: number | null;
+            description: string | null;
+            /** @description 跨地址变更保持稳定的设备身份（= sha256(deviceId + ':' + installSalt)，64 位小写十六进制字符）。ADR-017 第三阶段：迁移 1790000000054 之后为 NOT NULL —— 从未上报过指纹的执行器会以服务端生成的 `legacy:{address}` 兜底键存储。 */
+            deviceFingerprint: string;
+            diskUsage: number | null;
+            /**
+             * @description push = 平台拨向执行器；pull = 执行器长轮询（受 NAT 约束）
+             * @enum {string}
+             */
+            dispatchMode: "push" | "pull";
+            /**
+             * Format: date-time
+             * @description 执行器进程启动时间（重启检测）
+             */
+            executorStartedAt: string | null;
+            /** @description 按进程的实例 ID（幂等令牌签发） */
+            executorStartupId: string | null;
+            /** @description 执行器自报的包版本 */
+            executorVersion: string | null;
+            failedTaskCount: number;
+            groupName: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description 执行器上报的解释器池（D5：null = 从未上报，[] = 上报为空） */
+            interpreters: {
+                available?: boolean;
+                discoveredAt?: string;
+                path?: string;
+                version: string;
+            }[] | null;
+            /**
+             * Format: date-time
+             * @description 最近一次被接受的心跳
+             */
+            lastHeartbeat: string | null;
+            /** @description 派发门禁容量；null = 不限 */
+            maxConcurrentTasks: number | null;
+            memUsage: number | null;
+            name: string;
+            /** @description 毫秒 */
+            networkLatency: number | null;
+            /**
+             * @description 离线原因（在线时为 null）
+             * @enum {string|null}
+             */
+            offlineReason: "manual" | "stale_timeout" | null;
+            /** Format: uuid */
+            projectId: string | null;
+            /** @description 注册时协商的协议版本（pull 控制面门禁） */
+            protocolVersion: number | null;
+            /** @description 已预留但尚未领取的 pull 槽位（仅供展示/告警 —— 不是派发门禁） */
+            reservedSlots: number | null;
+            /** @description 该执行器当前已领取的执行 ID（E-01-RPT 存活上报） */
+            runningExecutionIds: string[] | null;
+            /** @description 当前运行中的任务数（含已预留但未领取的 pull 槽位） */
+            runningTaskCount: number;
+            /** @enum {string} */
+            source: "login" | "direct";
+            /** @enum {string} */
+            status: "online" | "offline";
+            tags: string[] | null;
+            /**
+             * @description S4-C4（协议 v9）：执行器的**任务沙箱姿态**——那台机器上的 TASK_SANDBOX 到底开没开。**三态（读面必须区分，塌成两态就退回「看不出来」）**：`null` = **未上报**（旧执行器 / 本列上线前的存量行——**不等于直跑**，详情页显示「未上报」）；`""` = 已上报且**直跑**（未沙箱）；`"bwrap"` = 已上报且在 fail-closed 沙箱里。取值域只有 `""` 与 `"bwrap"`（非法上报按未上报处理，见 ExecutorHeartbeatDto）。纯观测列：不参与派发/准入判定。
+             * @enum {string|null}
+             */
+            taskSandbox: "" | "bwrap" | null;
+            totalTaskCount: number;
+            /** @enum {string} */
+            type: "python" | "node" | "universal";
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 乐观锁 @VersionColumn（TypeORM 版本列） */
+            version: number;
+            /** @description 仅 list 面（findAll）逐行附带：自报版本是否满足 EXECUTOR_MIN_VERSION 门禁 */
+            versionCompliant?: boolean;
+        };
         ExecutorOfflineDto: {
             /** @enum {boolean} */
             success: true;
@@ -8260,6 +8487,10 @@ export interface components {
              * @example 1.0.0
              */
             version?: string;
+        };
+        ExecutorRegisterForUserResponseDto: {
+            binding: components["schemas"]["ExecutorUserBindingBriefDto"];
+            executor: components["schemas"]["ExecutorResponseDto"];
         };
         ExecutorRegisterResponseDto: {
             /** @description http://host:port，全局唯一 */
@@ -8504,6 +8735,23 @@ export interface components {
             token: string;
             /** @description 存储的 bcrypt/sha 哈希，用于校验 */
             tokenHash: string;
+        };
+        ExecutorUserBindingBriefDto: {
+            bound: boolean;
+            /** Format: uuid */
+            executorId: string;
+            /** @enum {string} */
+            source: "login" | "direct";
+            userId: number;
+        };
+        ExecutorUserBindingMineDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            executorId: string;
+            /** @enum {string} */
+            source: "login" | "direct";
+            userId: number;
         };
         GitRollbackResponseDto: {
             execution: components["schemas"]["TaskExecutionResponseDto"];
@@ -12597,6 +12845,32 @@ export interface operations {
             };
         };
     };
+    AppDeploymentController_requestDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployRequestDto"];
+            };
+        };
+        responses: {
+            /** @description 已冻结的待审批部署请求行（未下发到执行器） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppDeploymentResponseDto"];
+                };
+            };
+        };
+    };
     AppDeploymentController_listApplicationEvents: {
         parameters: {
             query?: {
@@ -15245,6 +15519,36 @@ export interface operations {
             };
         };
     };
+    ExecutorController_decideBindingRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 审批单 approvalKey */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    decision: "grant" | "deny";
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorBindingDecisionResponseDto"];
+                };
+            };
+        };
+    };
     ExecutorController_reportCommandResult: {
         parameters: {
             query?: never;
@@ -15422,6 +15726,25 @@ export interface operations {
             };
         };
     };
+    ExecutorController_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorMineResponseDto"][];
+                };
+            };
+        };
+    };
     ExecutorController_offline: {
         parameters: {
             query?: never;
@@ -15536,6 +15859,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExecutorRegisterResponseDto"];
+                };
+            };
+        };
+    };
+    ExecutorController_registerForUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorRegisterForUserResponseDto"];
                 };
             };
         };
@@ -15755,6 +16097,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    ExecutorController_requestBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 执行器 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorBindingRequestResponseDto"];
+                };
             };
         };
     };

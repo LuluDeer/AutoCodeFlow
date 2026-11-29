@@ -148,9 +148,15 @@ test.describe('离线工作台完整旅程', () => {
       expect(last.kind).toBe('assistant');
       expect(last.summary).toContain('已完成');
       expect(last.detail).toContain('main.js');
-      // 真机 UI：会话经 IPC 创建后列表未必自动选中 → 点它让 timeline 渲染结论。
-      await win.locator('.localwb-session').first().click();
-      await win.waitForTimeout(500);
+      // ⑤ 真机 UI：IPC 新建会话后，本地工作台通过 localAgent:event 自动选中它；
+      //    不再点击侧栏按钮——按钮在 Windows 真机可能落在可视区外。
+      await expect(win.locator('.localwb-session[aria-current="true"]')).toHaveCount(1, { timeout: 15_000 });
+      await expect(
+        win.locator('#workbench-panel .localwb-center .localwb-step.is-conclusion'),
+      ).toHaveCount(1, { timeout: 15_000 });
+      await expect(
+        win.locator('#workbench-panel .localwb-center .localwb-step.is-conclusion .localwb-step-kind'),
+      ).toHaveText('结论');
       const timelineText = await win.locator('#workbench-panel').textContent();
       expect(timelineText).toContain('结论');
       expect(stub.calls.length).toBeGreaterThanOrEqual(2); // 预检 + 规划至少各一次

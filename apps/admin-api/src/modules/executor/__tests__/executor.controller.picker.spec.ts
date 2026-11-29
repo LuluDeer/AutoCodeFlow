@@ -40,6 +40,10 @@ import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { ProjectAccessService } from "../../project/project-access.service";
 import { UserRole } from "../../users/entities/user.entity";
+import {
+  executorBindingServiceProvider,
+  appDeploymentRepositoryProvider,
+} from "../../../../test/helpers/executor-binding.mock";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ① service：读面契约 + 截断显式化（正常返回 / 超限）
@@ -260,6 +264,10 @@ describe("ExecutorController GET /executors/picker — RBAC & routing", () => {
         },
         { provide: APP_GUARD, useValue: jwtGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
+        // HTTP harness 含 @UseGuards(ExecutorOwnershipGuard)：Nest DI 仍需解析
+        // guard 的绑定服务与 AppDeploymentRepository（本 spec 不触达归属分支）。
+        executorBindingServiceProvider(),
+        appDeploymentRepositoryProvider(),
       ],
     })
       .overrideGuard(JwtAuthGuard)

@@ -881,6 +881,13 @@
       "reason": "桥返回未知载荷的归一化中间类型（Record<string, unknown> 别名），纯 TS 工具类型，无任何合同对应。",
       "owner": "arch-core",
       "review_by": "2026-12-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/desktop-bridge.ts",
+      "name": "DesktopBridgeCapabilities",
+      "reason": "Electron preload 桥能力探测结果（pickLocalFiles/getDesktopContext/getRecentAgentEvents/onAgentEvent/cancelAgentAssignment 五个方法的存在性布尔）；getDesktopBridgeCapabilities() 逐方法探测 window.workbenchApi 得到，是 IPC 能力降级的纯视图模型，无 OpenAPI 端点与 schema 对应。",
+      "owner": "arch-core",
+      "review_by": "2026-12-30"
     }
   ]
 }

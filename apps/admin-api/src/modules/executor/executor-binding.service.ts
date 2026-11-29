@@ -1,18 +1,11 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import { AppError } from "../../common/errors/app-error";
 import {
   ExecutorUserBinding,
   type ExecutorBindingSource,
 } from "./entities/executor-user-binding.entity";
-
-/**
- * ownership guard 与「资源不存在」共用的统一文案。
- *
- * 非属主与设备不存在都走同一条 NotFoundException 分支，响应不泄漏资源存在性
- * （对齐 workbench assertOwner / executor.controller.assertExecutorWriteAccess）。
- */
-export const EXECUTOR_NOT_FOUND_MESSAGE = "Executor not found";
 
 /** PG 唯一约束冲突码；用于并发 bind 的回读兜底。 */
 const PG_UNIQUE_VIOLATION = "23505";
@@ -132,7 +125,8 @@ export class ExecutorBindingService {
   ): Promise<void> {
     if (isAdmin) return;
     if (!(await this.isBound(userId, executorId))) {
-      throw new NotFoundException(EXECUTOR_NOT_FOUND_MESSAGE);
+      // 非属主与设备不存在同形 404 + 同一 errorCode，不泄漏资源存在性。
+      throw new AppError("EXECUTOR_NOT_FOUND");
     }
   }
 }

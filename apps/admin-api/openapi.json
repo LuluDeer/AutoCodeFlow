@@ -5892,6 +5892,41 @@
         ],
         "type": "object"
       },
+      "DeployRequestDto": {
+        "properties": {
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "环境变量覆盖（≤50 个键，每个值 ≤4096 字节）",
+            "type": "object",
+            "x-i18n-en": "Environment variable overrides (<=50 keys, each value <=4096 bytes)"
+          },
+          "executorId": {
+            "description": "目标执行器 ID（他人设备；需该设备属主授权后才会下发）",
+            "type": "string",
+            "x-i18n-en": "Target executor ID (a device owned by someone else; dispatch happens only after the device owner approves it)"
+          },
+          "runMode": {
+            "default": "daemon",
+            "enum": [
+              "once",
+              "daemon",
+              "scheduled"
+            ],
+            "type": "string"
+          },
+          "startCommand": {
+            "description": "启动命令覆盖（留空则使用 manifest 的 entrypoint）",
+            "type": "string",
+            "x-i18n-en": "Startup command override (when empty, the manifest entrypoint is used)"
+          }
+        },
+        "required": [
+          "executorId"
+        ],
+        "type": "object"
+      },
       "DeployVersionDto": {
         "properties": {
           "executorIds": {
@@ -7069,6 +7104,155 @@
         },
         "type": "object"
       },
+      "ExecutorBindingApprovalDto": {
+        "properties": {
+          "approvalKey": {
+            "type": "string"
+          },
+          "argsDigest": {
+            "nullable": true,
+            "type": "string"
+          },
+          "consumedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyFingerprint": {
+            "nullable": true,
+            "type": "string"
+          },
+          "preview": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "once",
+              "session"
+            ],
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "granted",
+              "consumed",
+              "denied",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "approvalKey",
+          "sessionId",
+          "toolName",
+          "reason",
+          "argsDigest",
+          "preview",
+          "status",
+          "scope",
+          "policyFingerprint",
+          "expiresAt",
+          "decidedBy",
+          "decidedAt",
+          "consumedAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ExecutorBindingDecisionResponseDto": {
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/ExecutorBindingApprovalDto"
+          },
+          "binding": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExecutorUserBindingBriefDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "approval",
+          "binding"
+        ],
+        "type": "object"
+      },
+      "ExecutorBindingRequestResponseDto": {
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/ExecutorBindingApprovalDto"
+          },
+          "approvalKey": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "granted",
+              "consumed",
+              "denied",
+              "expired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvalKey",
+          "status",
+          "approval",
+          "repeat"
+        ],
+        "type": "object"
+      },
       "ExecutorCommandResultDto": {
         "properties": {
           "address": {
@@ -7824,6 +8008,293 @@
         ],
         "type": "object"
       },
+      "ExecutorMineResponseDto": {
+        "properties": {
+          "address": {
+            "description": "http://host:port，全局唯一",
+            "type": "string",
+            "x-i18n-en": "http://host:port, globally unique"
+          },
+          "appName": {
+            "description": "执行器应用名（按进程的注册键）",
+            "type": "string",
+            "x-i18n-en": "Executor application name (per-process registration key)"
+          },
+          "binding": {
+            "$ref": "#/components/schemas/ExecutorUserBindingMineDto"
+          },
+          "capabilities": {
+            "description": "声明的运行时能力域",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Declared runtime capability domain"
+          },
+          "consecutiveHeartbeatMisses": {
+            "description": "连续丢失/失败的心跳次数（失联清扫输入）",
+            "type": "number",
+            "x-i18n-en": "Consecutive missed/failed heartbeats (input to the lost-connection sweep)"
+          },
+          "cpuUsage": {
+            "nullable": true,
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadLetterCount": {
+            "description": "滞留在死信队列中的控制面命令数",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Number of control-plane commands stuck in the dead letter queue"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "deviceFingerprint": {
+            "description": "跨地址变更保持稳定的设备身份（= sha256(deviceId + ':' + installSalt)，64 位小写十六进制字符）。ADR-017 第三阶段：迁移 1790000000054 之后为 NOT NULL —— 从未上报过指纹的执行器会以服务端生成的 `legacy:{address}` 兜底键存储。",
+            "type": "string",
+            "x-i18n-en": "Device identity that stays stable across address changes (= sha256(deviceId + ':' + installSalt), 64 lowercase hex characters). ADR-017 phase 3: NOT NULL after migration 1790000000054 - executors that never reported a fingerprint are stored under the server-generated `legacy:{address}` fallback key."
+          },
+          "diskUsage": {
+            "nullable": true,
+            "type": "number"
+          },
+          "dispatchMode": {
+            "description": "push = 平台拨向执行器；pull = 执行器长轮询（受 NAT 约束）",
+            "enum": [
+              "push",
+              "pull"
+            ],
+            "type": "string",
+            "x-i18n-en": "push = platform dials the executor; pull = executor long-polls (constrained by NAT)"
+          },
+          "executorStartedAt": {
+            "description": "执行器进程启动时间（重启检测）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Executor process start time (restart detection)"
+          },
+          "executorStartupId": {
+            "description": "按进程的实例 ID（幂等令牌签发）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Per-process instance ID (idempotency token issuance)"
+          },
+          "executorVersion": {
+            "description": "执行器自报的包版本",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Package version self-reported by the executor"
+          },
+          "failedTaskCount": {
+            "type": "number"
+          },
+          "groupName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interpreters": {
+            "description": "执行器上报的解释器池（D5：null = 从未上报，[] = 上报为空）",
+            "items": {
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "discoveredAt": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "version"
+              ],
+              "type": "object"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Interpreter pool reported by the executor (D5: null = never reported, [] = reported as empty)"
+          },
+          "lastHeartbeat": {
+            "description": "最近一次被接受的心跳",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Most recent accepted heartbeat"
+          },
+          "maxConcurrentTasks": {
+            "description": "派发门禁容量；null = 不限",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Dispatch gate capacity; null = unlimited"
+          },
+          "memUsage": {
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "networkLatency": {
+            "description": "毫秒",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Milliseconds"
+          },
+          "offlineReason": {
+            "description": "离线原因（在线时为 null）",
+            "enum": [
+              "manual",
+              "stale_timeout"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Offline reason (null while online)"
+          },
+          "projectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "protocolVersion": {
+            "description": "注册时协商的协议版本（pull 控制面门禁）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Protocol version negotiated at registration (pull control-plane gate)"
+          },
+          "reservedSlots": {
+            "description": "已预留但尚未领取的 pull 槽位（仅供展示/告警 —— 不是派发门禁）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Reserved but not yet claimed pull slots (display/alerting only - not a dispatch gate)"
+          },
+          "runningExecutionIds": {
+            "description": "该执行器当前已领取的执行 ID（E-01-RPT 存活上报）",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Execution IDs currently claimed by this executor (E-01-RPT liveness reporting)"
+          },
+          "runningTaskCount": {
+            "description": "当前运行中的任务数（含已预留但未领取的 pull 槽位）",
+            "type": "number",
+            "x-i18n-en": "Number of currently running tasks (including reserved but unclaimed pull slots)"
+          },
+          "source": {
+            "enum": [
+              "login",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "online",
+              "offline"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "taskSandbox": {
+            "description": "S4-C4（协议 v9）：执行器的**任务沙箱姿态**——那台机器上的 TASK_SANDBOX 到底开没开。**三态（读面必须区分，塌成两态就退回「看不出来」）**：`null` = **未上报**（旧执行器 / 本列上线前的存量行——**不等于直跑**，详情页显示「未上报」）；`\"\"` = 已上报且**直跑**（未沙箱）；`\"bwrap\"` = 已上报且在 fail-closed 沙箱里。取值域只有 `\"\"` 与 `\"bwrap\"`（非法上报按未上报处理，见 ExecutorHeartbeatDto）。纯观测列：不参与派发/准入判定。",
+            "enum": [
+              "",
+              "bwrap"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "S4-C4 (protocol v9): the executor's **task sandbox posture** - whether TASK_SANDBOX is actually on for that machine. **Three states (the read face MUST distinguish them; collapsing to two states falls back to \"cannot tell\")**: `null` = **not reported** (old executor / rows that predate this column - **this is NOT \"running unsandboxed\"**; the detail page shows \"not reported\"); `\"\"` = reported and running **unsandboxed**; `\"bwrap\"` = reported and running inside a fail-closed sandbox. The value domain is exactly `\"\"` and `\"bwrap\"` (illegal reports are treated as \"not reported\", see ExecutorHeartbeatDto). Observation-only column: it takes no part in dispatch or admission decisions."
+          },
+          "totalTaskCount": {
+            "type": "number"
+          },
+          "type": {
+            "enum": [
+              "python",
+              "node",
+              "universal"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "description": "乐观锁 @VersionColumn（TypeORM 版本列）",
+            "type": "number",
+            "x-i18n-en": "Optimistic lock @VersionColumn (TypeORM version column)"
+          },
+          "versionCompliant": {
+            "description": "仅 list 面（findAll）逐行附带：自报版本是否满足 EXECUTOR_MIN_VERSION 门禁",
+            "type": "boolean",
+            "x-i18n-en": "Attached per row only on the list surface (findAll): whether the self-reported version satisfies the EXECUTOR_MIN_VERSION gate"
+          }
+        },
+        "required": [
+          "id",
+          "appName",
+          "address",
+          "status",
+          "offlineReason",
+          "consecutiveHeartbeatMisses",
+          "type",
+          "executorVersion",
+          "protocolVersion",
+          "dispatchMode",
+          "capabilities",
+          "lastHeartbeat",
+          "executorStartedAt",
+          "executorStartupId",
+          "deviceFingerprint",
+          "runningTaskCount",
+          "cpuUsage",
+          "memUsage",
+          "diskUsage",
+          "networkLatency",
+          "totalTaskCount",
+          "failedTaskCount",
+          "maxConcurrentTasks",
+          "runningExecutionIds",
+          "reservedSlots",
+          "deadLetterCount",
+          "taskSandbox",
+          "interpreters",
+          "groupName",
+          "tags",
+          "description",
+          "projectId",
+          "createdAt",
+          "updatedAt",
+          "version",
+          "name",
+          "source",
+          "binding"
+        ],
+        "type": "object"
+      },
       "ExecutorOfflineDto": {
         "properties": {
           "success": {
@@ -8354,6 +8825,21 @@
         "required": [
           "appName",
           "address"
+        ],
+        "type": "object"
+      },
+      "ExecutorRegisterForUserResponseDto": {
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/ExecutorUserBindingBriefDto"
+          },
+          "executor": {
+            "$ref": "#/components/schemas/ExecutorResponseDto"
+          }
+        },
+        "required": [
+          "executor",
+          "binding"
         ],
         "type": "object"
       },
@@ -9108,6 +9594,63 @@
         "required": [
           "token",
           "tokenHash"
+        ],
+        "type": "object"
+      },
+      "ExecutorUserBindingBriefDto": {
+        "properties": {
+          "bound": {
+            "type": "boolean"
+          },
+          "executorId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "login",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "userId": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "executorId",
+          "userId",
+          "source",
+          "bound"
+        ],
+        "type": "object"
+      },
+      "ExecutorUserBindingMineDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "executorId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "login",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "userId": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "executorId",
+          "userId",
+          "source",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -18950,6 +19493,56 @@
         }
       }
     },
+    "/app-deployments/applications/{appId}/deploy-request": {
+      "post": {
+        "operationId": "AppDeploymentController_requestDeploy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "appId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDeploymentResponseDto"
+                }
+              }
+            },
+            "description": "已冻结的待审批部署请求行（未下发到执行器）",
+            "x-i18n-en": "Frozen pending-approval deployment request row (not dispatched to the executor)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "申请部署到他人设备（待设备属主授权）",
+        "tags": [
+          "App Deployment"
+        ],
+        "x-i18n-en": {
+          "summary": "Request deployment to another person's device (pending approval by the device owner)"
+        }
+      }
+    },
     "/app-deployments/applications/{appId}/events": {
       "get": {
         "description": "R4（部署模型评审 2026-10-23 §4.1A）：不可变部署事件流（append-only）。每个部署域写动作一行短事实快照（事件类型/版本事实/操作人）；事件无 UPDATE/DELETE 路径，remove 事件比部署行活得久（事件表无外键）。分页默认 50、上限 200，按 createdAt 倒序。事件 detail 由写入侧保证不含 env 密钥",
@@ -19121,12 +19714,12 @@
             "bearer": []
           }
         ],
-        "summary": "列出待审批的部署",
+        "summary": "列出待审批的部署（非 ADMIN 仅自己设备）",
         "tags": [
           "App Deployment"
         ],
         "x-i18n-en": {
-          "summary": "List deployments pending approval"
+          "summary": "List deployments pending approval (non-ADMIN users see only their own devices)"
         }
       }
     },
@@ -19336,12 +19929,12 @@
             "bearer": []
           }
         ],
-        "summary": "审批通过待处理的部署（第二人审批）",
+        "summary": "审批通过待处理的部署（第二人审批 / 设备属主）",
         "tags": [
           "App Deployment"
         ],
         "x-i18n-en": {
-          "summary": "Approve a pending deployment (second-person approval)"
+          "summary": "Approve a pending deployment (second approver / device owner)"
         }
       }
     },
@@ -19426,12 +20019,12 @@
             "bearer": []
           }
         ],
-        "summary": "驳回待处理的部署（第二人审批）",
+        "summary": "驳回待处理的部署（第二人审批 / 设备属主）",
         "tags": [
           "App Deployment"
         ],
         "x-i18n-en": {
-          "summary": "Reject a pending deployment (second-person approval)"
+          "summary": "Reject a pending deployment (second approver / device owner)"
         }
       }
     },
@@ -23965,6 +24558,72 @@
         }
       }
     },
+    "/executors/binding-requests/{key}/decide": {
+      "post": {
+        "operationId": "ExecutorController_decideBindingRequest",
+        "parameters": [
+          {
+            "description": "审批单 approvalKey",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Approval request approvalKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "grant",
+                      "deny"
+                    ],
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorBindingDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "处置设备关联申请",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "summary": "Handle a device association request"
+        }
+      }
+    },
     "/executors/command-result": {
       "post": {
         "description": "ARCH-33：pull 模式执行器上报其从 pull 响应中领取的控制命令（deploy / app-stop / app-uninstall / config-reload / kill-execution / update-package）的执行结果。属尽力而为——业务的终态仍通过各自的回调收敛。",
@@ -24236,6 +24895,35 @@
         }
       }
     },
+    "/executors/mine": {
+      "get": {
+        "operationId": "ExecutorController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExecutorMineResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "tags": [
+          "Executors"
+        ]
+      }
+    },
     "/executors/offline": {
       "post": {
         "description": "执行器优雅停机时调用，用于通知中台并将该执行器标记为离线。",
@@ -24422,6 +25110,36 @@
         "x-i18n-en": {
           "description": "Called at executor startup to register with the control plane. Authentication requires the shared token.",
           "summary": "Register executor"
+        }
+      }
+    },
+    "/executors/register-for-user": {
+      "post": {
+        "operationId": "ExecutorController_registerForUser",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorRegisterForUserResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "一键注册并绑定为我的设备",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "summary": "Register with one click and bind as my device"
         }
       }
     },
@@ -24800,6 +25518,47 @@
         "x-i18n-en": {
           "description": "Update the executor's group, tags, description, and maximum concurrent tasks. Requires the ADMIN role, or the editor role or above on the project that owns the executor.",
           "summary": "Update executor metadata"
+        }
+      }
+    },
+    "/executors/{id}/binding-request": {
+      "post": {
+        "operationId": "ExecutorController_requestBinding",
+        "parameters": [
+          {
+            "description": "执行器 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Executor id"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorBindingRequestResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "申请关联执行器",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "summary": "Request to associate an executor"
         }
       }
     },

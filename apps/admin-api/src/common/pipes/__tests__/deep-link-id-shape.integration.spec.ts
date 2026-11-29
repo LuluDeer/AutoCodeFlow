@@ -46,6 +46,10 @@ import { AuditService } from "../../../modules/audit/audit.service";
 import { JwtAuthGuard } from "../../guards/jwt-auth.guard";
 import { HttpExceptionFilter } from "../../filters/http-exception.filter";
 import { AppError } from "../../errors/app-error";
+import {
+  executorBindingServiceProvider,
+  appDeploymentRepositoryProvider,
+} from "../../../../test/helpers/executor-binding.mock";
 
 const TASK_UUID = "2509e892-cb1c-4746-9505-2dfe932ebf33";
 
@@ -130,6 +134,10 @@ describe("F-41 深链 ID 形态校验（400 形态错 / 404 不存在，不再 5
         { provide: AppDeploymentService, useValue: {} },
         { provide: ConfigService, useValue: {} },
         { provide: SystemConfigService, useValue: {} },
+        // 五个控制器里含 ExecutorController（@UseGuards(ExecutorOwnershipGuard)），
+        // Nest 编译期会解析 guard 依赖；本 spec 只审计 ID 形态，替身默认放行。
+        executorBindingServiceProvider(),
+        appDeploymentRepositoryProvider(),
       ],
     })
       // 审计的是 ID 形态校验与错误映射，不是认证——两个守卫放行

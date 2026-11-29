@@ -1379,6 +1379,27 @@ async function expectRedline(resp, status, label) {
   }
 }
 
+/**
+ * 被拦断言（ownership guard 契约）：普通用户打属主/管理员写面时，
+ * RBAC 仍返回 403，fail-closed 的存在性隐藏统一 404（body.message="Executor not found"）。
+ * 两者都证明「被拦」；仍逐字校验包络 code === HTTP status，避免把 5xx/200 误判为通过。
+ */
+async function expectBlocked(resp, label, allowed = [403, 404]) {
+  const text = await resp.text();
+  expect(
+    allowed,
+    `${label}: HTTP ${resp.status()} 不在被拦集合 ${allowed.join('/')}（body=${text.slice(0, 200)}）`,
+  ).toContain(resp.status());
+  try {
+    const body = JSON.parse(text);
+    if (typeof body?.code === 'number') {
+      expect(body.code, `${label}: 包络 code ${body.code} != HTTP ${resp.status()}`).toBe(resp.status());
+    }
+  } catch {
+    throw new Error(`${label}: 非 JSON 响应（body=${text.slice(0, 200)}）`);
+  }
+}
+
 // 幂等确保第二管理员（role=admin）存在。名字含「B」便于排障时与 seed admin 区分。
 const ADMIN_B = 'e2e_admin_b';
 const ADMIN_B_PASS = 'E2e#AdminB123';
@@ -1554,9 +1575,9 @@ test.describe('security-redline-approval', () => {
     const dep = await createPendingDeployment(request, appId);
     const userTok = await apiLogin(request, E2E_USER, E2E_USER_PASS);
     const cases = [
-      ['approve', `${API}/api/app-deployments/${dep.id}/approval/approve`, userTok, 403],
-      ['reject', `${API}/api/app-deployments/${dep.id}/approval/reject`, userTok, 403],
-      ['cancel', `${API}/api/app-deployments/${dep.id}/approval/cancel`, userTok, 403],
+      ['approve', `${API}/api/app-deployments/${dep.id}/approval/approve`, userTok, [403, 404]],
+      ['reject', `${API}/api/app-deployments/${dep.id}/approval/reject`, userTok, [403, 404]],
+      ['cancel', `${API}/api/app-deployments/${dep.id}/approval/cancel`, userTok, [403, 404]],
       ['no-token', `${API}/api/app-deployments/${dep.id}/approval/approve`, null, 401],
     ];
     for (const [name, url, tok, status] of cases) {
@@ -1564,15 +1585,26 @@ test.describe('security-redline-approval', () => {
         headers: { Authorization: `Bearer ${tok}` },
         data: {},
       } : { data: {} });
-      await expectRedline(r, status, `审批面 ${name}`);
-      console.log(`  ✓ 审批面 ${name} → ${status}`);
+      if (Array.isArray(status)) {
+        // ownership guard fail-closed：RBAC 403 与隐藏存在性 404 都算「被拦」。
+        await expectBlocked(r, `审批面 ${name}`, status);
+        console.log(`  ✓ 审批面 ${name} → 403/404（被拦）`);
+      } else {
+        await expectRedline(r, status, `审批面 ${name}`);
+        console.log(`  ✓ 审批面 ${name} → ${status}`);
+      }
     }
+    // 无副作用：三动作全被拦，待审批行必须仍是 pending_approval（未批准/未拒绝/未撤回）。
+    const afterBlocked = await (await request.get(`${API}/api/app-deployments/${dep.id}`, {
+      headers: { Authorization: `Bearer ${adminTok}` },
+    })).json();
+    expect(afterBlocked.data?.approvalStatus, '被拦后审批状态不得改变').toBe('pending_approval');
     // 待办列表是 GET 端点（GET /app-deployments/approvals/pending，@Roles(ADMIN)）
     const inbox = await request.get(`${API}/api/app-deployments/approvals/pending`, {
       headers: { Authorization: `Bearer ${userTok}` },
     });
-    await expectRedline(inbox, 403, '审批面 pending-inbox（GET）');
-    console.log('  ✓ 审批面 pending-inbox（GET）→ 403');
+    await expectBlocked(inbox, '审批面 pending-inbox（GET）');
+    console.log('  ✓ 审批面 pending-inbox（GET）→ 403/404（被拦）');
   });
 
   // ── P0-2：第二人 approve 成功 → 部署真实派发（攻击面之外的正向闭环）────────
@@ -1661,8 +1693,15 @@ test.describe('security-redline-rbac', () => {
         headers: { Authorization: `Bearer ${userTok}` },
         ...(data !== null ? { data } : {}),
       });
-      await expectRedline(r, 403, `普通用户 ${label}`);
-      console.log(`  ✓ ${label} → 403`);
+      // ownership guard fail-closed：PATCH 元数据走属主门禁，未命中属主时统一 404；
+      // 其余写面仍由 RBAC 403 拦截。两者都算「被拦」。
+      if (label === 'PATCH 元数据') {
+        await expectBlocked(r, `普通用户 ${label}`);
+        console.log(`  ✓ ${label} → 403/404（被拦）`);
+      } else {
+        await expectRedline(r, 403, `普通用户 ${label}`);
+        console.log(`  ✓ ${label} → 403`);
+      }
     }
   });
 

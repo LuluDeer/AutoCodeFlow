@@ -1,9 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import type { Repository } from "typeorm";
-import {
-  ExecutorBindingService,
-  EXECUTOR_NOT_FOUND_MESSAGE,
-} from "../executor-binding.service";
+import { ExecutorBindingService } from "../executor-binding.service";
 import {
   ExecutorUserBinding,
   type ExecutorBindingSource,
@@ -236,8 +233,12 @@ describe("ExecutorBindingService（D1 数据层，内存 fake Repository）", ()
     await svc.bind("e1", 7, "login");
 
     const err = await caught(() => svc.assertUserCanManage(8, "e1", false));
+    // AppError(404) 刻意把原型对齐 NotFoundException（见 app-error.ts），
+    // 所以仍断 404 类，同时钉住业务码——裸 NotFoundException 没有 errorCode。
     expect(err).toBeInstanceOf(NotFoundException);
-    expect((err as Error).message).toBe(EXECUTOR_NOT_FOUND_MESSAGE);
+    expect((err as { errorCode?: string }).errorCode).toBe(
+      "EXECUTOR_NOT_FOUND",
+    );
   });
 
   it("assertUserCanManage：设备无任何绑定也抛同一 404（不泄漏存在性）", async () => {
@@ -245,7 +246,11 @@ describe("ExecutorBindingService（D1 数据层，内存 fake Repository）", ()
     const svc = makeService(fake);
 
     const err = await caught(() => svc.assertUserCanManage(7, "e1", false));
+    // AppError(404) 刻意把原型对齐 NotFoundException（见 app-error.ts），
+    // 所以仍断 404 类，同时钉住业务码——裸 NotFoundException 没有 errorCode。
     expect(err).toBeInstanceOf(NotFoundException);
-    expect((err as Error).message).toBe(EXECUTOR_NOT_FOUND_MESSAGE);
+    expect((err as { errorCode?: string }).errorCode).toBe(
+      "EXECUTOR_NOT_FOUND",
+    );
   });
 });

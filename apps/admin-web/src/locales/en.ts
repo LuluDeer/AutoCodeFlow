@@ -2511,7 +2511,6 @@ export default {
   'appDeploy.time.hoursAgo': '{{hours}} hr ago',
   'appDeploy.op.secondPersonSelf': 'Two-person rule: you cannot approve your own deploy request',
   'appDeploy.op.submitter': 'Submitted by: {{name}}',
-  'appDeploy.op.adminOnlyApprove': 'Only administrators can approve',
   // Round5 DF: cross-user deploy request + owner-gated approval (mirrors zh.ts)
   'appDeploy.op.ownerOrAdminOnlyApprove': 'Only the device owner or an administrator can approve',
   'appDeploy.action.applyDeploy': 'Request deploy to another device',
@@ -2555,7 +2554,6 @@ export default {
   'appDeploy.alert.noExecutorTitle': 'No executors available',
   'appDeploy.alert.noExecutorDesc': 'At least one online executor is required to deploy. Please install and start an executor first.',
   'appDeploy.alert.pendingApprovalAdmin': '{{count}} deploy request(s) awaiting approval (two-person rule: the requester cannot approve)',
-  'appDeploy.alert.pendingApprovalUser': 'A deploy request is awaiting administrator approval; it will be dispatched to executors only after approval',
   'appDeploy.loadError': 'Failed to load the deployment list',
   'appDeploy.empty': 'This application has not been deployed yet',
   'appDeploy.count': '{{count}} total',

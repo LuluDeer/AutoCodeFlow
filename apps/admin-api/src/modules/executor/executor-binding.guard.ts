@@ -3,7 +3,6 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
-  NotFoundException,
   Param,
   Post,
   SetMetadata,
@@ -17,6 +16,7 @@ import {
   ApiBody,
   ApiOperation,
   ApiParam,
+  ApiResponse,
 } from "@nestjs/swagger";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
@@ -31,12 +31,13 @@ import {
 } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ExecutorService } from "./executor.service";
-import {
-  EXECUTOR_NOT_FOUND_MESSAGE,
-  ExecutorBindingService,
-} from "./executor-binding.service";
+import { ExecutorBindingService } from "./executor-binding.service";
 import { createHash } from "crypto";
 import { AppDeployment } from "../application/entities/app-deployment.entity";
+import { ExecutorRegisterForUserResponseDto } from "./dto/executor-register-for-user-response.dto";
+import { ExecutorMineResponseDto } from "./dto/executor-mine-response.dto";
+import { ExecutorBindingRequestResponseDto } from "./dto/executor-binding-request-response.dto";
+import { ExecutorBindingDecisionResponseDto } from "./dto/executor-binding-decision-response.dto";
 
 /**
  * Round4 O1：标记 guard 的资源场景。
@@ -162,6 +163,7 @@ export abstract class ExecutorBindingApiBase {
   @Roles(UserRole.USER, UserRole.ADMIN)
   @Post("register-for-user")
   @ApiOperation({ summary: "一键注册并绑定为我的设备" })
+  @ApiResponse({ status: 201, type: ExecutorRegisterForUserResponseDto })
   async registerForUser(
     @Body()
     body: {
@@ -191,7 +193,9 @@ export abstract class ExecutorBindingApiBase {
     const executor = await this.bindingSvc.register(
       pickExecutorRegisterPayload(body),
     );
-    if (!this.bindingService || !executor?.id) throw new NotFoundException();
+    // 装配缺失与「设备不存在」同形 404（fail-closed，不泄漏后端装配状态）。
+    if (!this.bindingService || !executor?.id)
+      throw new AppError("EXECUTOR_NOT_FOUND");
     const binding = await this.bindingService.bind(
       executor.id,
       user.id,
@@ -208,8 +212,9 @@ export abstract class ExecutorBindingApiBase {
     };
   }
 
+  @ApiResponse({ status: 200, type: ExecutorMineResponseDto, isArray: true })
   async mineImpl(user: AuthUser) {
-    if (!this.bindingService) throw new NotFoundException();
+    if (!this.bindingService) throw new AppError("EXECUTOR_NOT_FOUND");
     const bindings = await this.bindingService.listUserExecutors(user.id);
     const rows = await Promise.all(
       bindings.map(async (b) => {
@@ -240,11 +245,13 @@ export abstract class ExecutorBindingApiBase {
   @Post(":id/binding-request")
   @ApiOperation({ summary: "申请关联执行器" })
   @ApiParam({ name: "id", description: "执行器 ID" })
+  @ApiResponse({ status: 201, type: ExecutorBindingRequestResponseDto })
   async requestBinding(
     @Param("id", ParseUuidShapePipe) id: string,
     @CurrentUser() user: AuthUser,
   ) {
-    if (!this.approvals) throw new NotFoundException();
+    if (!this.approvals)
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: "" });
     const executor = await this.bindingSvc.findOne(id);
     const approvalKey = buildExecutorBindingApprovalKey(id, user.id);
     const existing = await this.approvals.findByKey(approvalKey);
@@ -281,21 +288,24 @@ export abstract class ExecutorBindingApiBase {
       },
     },
   })
+  @ApiResponse({ status: 201, type: ExecutorBindingDecisionResponseDto })
   async decideBindingRequest(
     @Param("key") key: string,
     @Body() body: { decision: "grant" | "deny"; reason?: string },
     @CurrentUser() user: AuthUser,
   ) {
-    if (!this.approvals || !this.bindingService) throw new NotFoundException();
+    if (!this.approvals || !this.bindingService) {
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: key });
+    }
     const parsed = parseExecutorBindingApprovalKey(key);
     // R16: 审批单里的 executorId 也做形状校验——审批单可能来自旧版本/手工
     // 构造，避免非法 id 进入 findOne/bind。
     if (!parsed || !isUuidShape(parsed.executorId)) {
-      throw new NotFoundException();
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: key });
     }
     const approval = await this.approvals.findByKey(key);
     if (!approval || approval.toolName !== EXECUTOR_BINDING_TOOL_NAME) {
-      throw new NotFoundException();
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: key });
     }
     const decision = body?.decision;
     if (decision !== "grant" && decision !== "deny") {
@@ -313,7 +323,8 @@ export abstract class ExecutorBindingApiBase {
         user.username,
         "deny",
       );
-      if (!denied) throw new NotFoundException();
+      if (!denied)
+        throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: key });
       const reason =
         typeof body?.reason === "string" && body.reason.trim()
           ? body.reason.trim().slice(0, 2000)
@@ -334,7 +345,8 @@ export abstract class ExecutorBindingApiBase {
       user.username,
       "grant",
     );
-    if (!granted) throw new NotFoundException();
+    if (!granted)
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey: key });
     const binding = await this.bindingService.bind(
       executor.id,
       parsed.userId,
@@ -422,12 +434,12 @@ export class ExecutorOwnershipGuard implements CanActivate {
       const executor = await this.executors.findByAddress(params.address);
       executorId = executor?.id ?? null;
     }
-    if (!executorId) throw new NotFoundException(EXECUTOR_NOT_FOUND_MESSAGE);
+    if (!executorId) throw new AppError("EXECUTOR_NOT_FOUND");
 
     const userId = isApiKeyUser(user) ? user.userId : user?.id;
-    if (!userId) throw new NotFoundException(EXECUTOR_NOT_FOUND_MESSAGE);
+    if (!userId) throw new AppError("EXECUTOR_NOT_FOUND");
     const bound = await this.bindings.isBound(userId, executorId);
-    if (!bound) throw new NotFoundException(EXECUTOR_NOT_FOUND_MESSAGE);
+    if (!bound) throw new AppError("EXECUTOR_NOT_FOUND");
     return true;
   }
 }

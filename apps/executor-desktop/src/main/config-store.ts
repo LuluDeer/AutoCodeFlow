@@ -422,6 +422,7 @@ export class ConfigStore {
           model,
           enabled: p.enabled !== false,
         };
+        // constant-time-exempt: 比较的是掩码哨兵常量而非密钥本身，仅判定「是否保留旧信封」，不涉及秘密值
         if (p.apiKeyEnc === TOKEN_MASK) {
           // getAllMasked() 回写：掩码 = 保留旧信封。
           const prev = existing.find((e) => e.id === id);

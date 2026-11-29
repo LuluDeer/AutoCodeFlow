@@ -2506,7 +2506,6 @@ export default {
   'appDeploy.time.hoursAgo': '{{hours}}小时前',
   'appDeploy.op.secondPersonSelf': '第二人规则：不能审批自己提交的部署请求',
   'appDeploy.op.submitter': '提交人：{{name}}',
-  'appDeploy.op.adminOnlyApprove': '仅管理员可审批',
   // Round5 DF：跨用户部署申请 + 属主授权门控（与 en.ts 成对）
   'appDeploy.op.ownerOrAdminOnlyApprove': '仅设备属主或管理员可审批',
   'appDeploy.action.applyDeploy': '申请部署到他人设备',
@@ -2551,7 +2550,6 @@ export default {
   'appDeploy.alert.noExecutorTitle': '无可用执行器',
   'appDeploy.alert.noExecutorDesc': '需要至少一个在线执行器才能部署。请先安装并启动执行器。',
   'appDeploy.alert.pendingApprovalAdmin': '有 {{count}} 个部署请求等待审批（第二人规则：提交者本人不能审批）',
-  'appDeploy.alert.pendingApprovalUser': '有部署请求正在等待管理员审批，批准后才会派发到执行器',
   'appDeploy.loadError': '部署列表加载失败',
   'appDeploy.empty': '该应用尚未部署',
   'appDeploy.count': '共 {{count}} 条',

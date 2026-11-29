@@ -1443,7 +1443,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 316 个操作，覆盖 273 个路径。
+共 321 个操作，覆盖 278 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1506,14 +1506,15 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/app-deployments` | 列出部署 |
 | DELETE | `/app-deployments/{id}` | 删除已结束的部署记录（failed/stopped） |
 | GET | `/app-deployments/{id}` | 获取部署详情 |
-| POST | `/app-deployments/{id}/approval/approve` | 审批通过待处理的部署（第二人审批） |
+| POST | `/app-deployments/{id}/approval/approve` | 审批通过待处理的部署（第二人审批 / 设备属主） |
 | POST | `/app-deployments/{id}/approval/cancel` | 撤销自己发起的待审批部署请求（仅发起人） |
-| POST | `/app-deployments/{id}/approval/reject` | 驳回待处理的部署（第二人审批） |
+| POST | `/app-deployments/{id}/approval/reject` | 驳回待处理的部署（第二人审批 / 设备属主） |
 | POST | `/app-deployments/{id}/stop` | 停止运行中的部署 |
 | POST | `/app-deployments/{id}/upgrade` | 触发叠加升级 |
 | POST | `/app-deployments/applications/{appId}/deploy` | 将应用分配到执行器 |
+| POST | `/app-deployments/applications/{appId}/deploy-request` | 申请部署到他人设备（待设备属主授权） |
 | GET | `/app-deployments/applications/{appId}/events` | 列出应用的部署事件流（不可变动作追溯） |
-| GET | `/app-deployments/approvals/pending` | 列出待审批的部署 |
+| GET | `/app-deployments/approvals/pending` | 列出待审批的部署（非 ADMIN 仅自己设备） |
 | POST | `/app-deployments/heartbeat` | 执行器上报应用运行状态（需要 X-Executor-Token） |
 | GET | `/app-deployments/stats` | 各应用的部署统计（聚合） |
 | GET | `/applications` | 获取应用列表 |
@@ -1604,6 +1605,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/executors/{id}` | 删除执行器记录 |
 | GET | `/executors/{id}` | 获取单个执行器详情 |
 | PATCH | `/executors/{id}` | 更新执行器元数据 |
+| POST | `/executors/{id}/binding-request` | 申请关联执行器 |
 | GET | `/executors/{id}/executions` | 获取执行器的任务执行历史 |
 | GET | `/executors/{id}/metrics` | 获取执行器性能指标 |
 | POST | `/executors/{id}/reload-config` | 向执行器推送配置热更新 |
@@ -1611,16 +1613,19 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/executors/{id}/rotate-token` | 轮换执行器令牌 |
 | POST | `/executors/{id}/set-offline` | 将执行器标记为离线 |
 | GET | `/executors/artifact/executor-node.tar.gz` | 下载 executor-node 安装产物（tar.gz） |
+| POST | `/executors/binding-requests/{key}/decide` | 处置设备关联申请 |
 | POST | `/executors/command-result` | 上报 pull 控制命令的执行结果 |
 | GET | `/executors/config` | 获取面向执行器的配置（pull 模式热更新） |
 | GET | `/executors/groups` | 获取全部执行器分组 |
 | POST | `/executors/heartbeat` | 心跳上报 |
 | GET | `/executors/install-cmd` | 获取执行器安装命令 |
 | GET | `/executors/install.sh` | 下载执行器安装脚本 |
+| GET | `/executors/mine` | - |
 | POST | `/executors/offline` | 执行器下线通知 |
 | GET | `/executors/picker` | 列出执行器选择器选项（轻量） |
 | POST | `/executors/pull` | 拉取派发载荷（长轮询） |
 | POST | `/executors/register` | 注册执行器 |
+| POST | `/executors/register-for-user` | 一键注册并绑定为我的设备 |
 | GET | `/executors/runtime-config` | 获取生效的执行器运行配置 |
 | GET | `/executors/tags` | 获取全部执行器标签 |
 | POST | `/executors/token` | 获取动态令牌 |

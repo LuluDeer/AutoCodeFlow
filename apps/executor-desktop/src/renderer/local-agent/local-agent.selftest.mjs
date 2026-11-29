@@ -369,4 +369,21 @@ assert.equal(vm.isStandardExecutable({ agentPermissionProfile: 'standard', agent
   assert.ok(rail.includes('disabled={busy || !goal.trim()'), 'submit 条件未含 execOff（非阻断）');
 }
 
-console.log(`L-UI local-agent 纯函数自检: 31 组断言通过`);
+// ㉜ IPC 新建会话自动选中判据 + controller 接线（不依赖侧栏位置）
+{
+  assert.equal(vm.isUnseenSessionId('fresh', new Set(['old'])), true, '未见过的会话事件应自动选中');
+  assert.equal(vm.isUnseenSessionId('old', new Set(['old'])), false, '已见过的会话事件保持原选中语义');
+  assert.equal(vm.isUnseenSessionId('', new Set()), false, '空 id 不触发自动选中');
+  assert.equal(vm.isUnseenSessionId(undefined, new Set()), false, '缺 id 不触发自动选中');
+  const ctrl = readFileSync(resolve(root, 'components/useLocalWorkbenchController.ts'), 'utf8');
+  assert.ok(
+    ctrl.includes('isUnseenSessionId(event.sessionId, knownIdsRef.current)'),
+    'localAgent 事件必须按未见 id 自动选中新会话',
+  );
+  assert.ok(
+    ctrl.includes('autoSelectedIdRef.current = event.sessionId'),
+    '自动选中必须跨 bootstrap 保留，避免被旧列表首项盖回',
+  );
+}
+
+console.log(`L-UI local-agent 纯函数自检: 32 组断言通过`);

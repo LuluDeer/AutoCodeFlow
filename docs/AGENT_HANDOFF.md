@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-11-29 · 空降负责人第二十八轮：CI 12 红全修 + 守卫链隐藏欠账清账）
+
+**方向来源**：用户「CI 基本上都结束了，报错都进行修复」。CI run `46207712950` 共 12 个失败 job，按用户可验收路径切 4 片并行；期间整机两次 OOM，改为「所有重验证由 lead 串行、子 agent 只写代码 + 单文件轻验」后完成。
+
+**原始 12 红的处置**：
+- admin-api-test ×4 + coverage：`ExecutorOwnershipGuard` 新增的 `ExecutorBindingService` 依赖没进 4 个 HTTP harness → 共享 `test/helpers/executor-binding.mock.ts`，4 个失败 spec 逐一补齐（默认放行语义不变，生产 guard 零改）。
+- check-migrations / desktop-bundle-drift / api-types-drift：atlas 两处迁移自述 155/154→156 与末个迁移名、executor-node source-digest 回填、10 条新中文描述补进 `openapi-en-map.json` 并重导 openapi（2428 处注入）。
+- admin-web-build：design-audit 精确字符串断言改语义正则（反证仍红）；2 条旧「仅管理员审批」孤儿 key 成对删除（当前模型是属主或管理员审批）。
+- north-star-real-e2e / e2e-full ×3：首页重定向 `/workbench` 后改走 `/dashboard` 并展开默认收起的 monitor 面板（真后端断言全留）；归属 guard 的 fail-closed 404 契约用 `expectBlocked(...,[403,404])` 对齐，no-token 仍严格 401，新增「被拦后仍 pending_approval」无副作用断言；UI-09 改按稳定类名断言 KPI。
+- desktop-e2e-smoke（Windows）：侧栏按钮在真机 viewport 外，旧用例靠 click 补救。方案 A——IPC 新建会话事件按「未见 id」自动选中，`autoSelectedIdRef` 防 bootstrap 覆盖，手动选择/删除清状态；E2E 改断言自动选中与 timeline「结论」，不再依赖窗口尺寸。
+
+**守卫链挖出的隐藏欠账（前序 job 失败掩盖，逐条清）**：① `constant-time` 3 处（计数器误命名 `token` → `reconcileSeq`；掩码哨兵比较加带理由豁免）；② `infra-doc-counts` 第三处 155→156；③ `error-migration` 12 处裸 `NotFoundException` → `AppError(EXECUTOR_NOT_FOUND / AGENT_APPROVAL_NOT_FOUND)`，404 与 fail-closed 语义不变；④ `response-schema` 4 个新端点补响应 DTO 与 `@ApiResponse`，覆盖 301/321→305/321 后上探基线；⑤ `web-type-drift` / `field-drift` 的 `DesktopBridgeCapabilities` 按同类视图模型带理由登记；⑥ prettier 6 处折行；⑦ 本地两个 PG 实例的测试库台账均补到 156。
+
+**验收（最高：真机 + 完整守卫链）**：守卫矩阵 **135/135**（跑了 9 轮，每轮暴露一处被掩盖欠账）；`typecheck:all` 8 端 0；`git diff --check` 0；真机 Electron E2E **12/12**（含修复后的离线旅程）；单 spec 补验 33/33、63/63、11/11 与 3 个 binding spec 全绿；swagger 导出 + i18n 2428 节点 + response-schema 305/321 全绿。
+
+**未达/后续**：① 真中台多用户端到端、Windows/macOS 真机仍由 CI 覆盖；② mock 契约对齐、E2E DOM→功能断言、MCP 基建三项专项未启动；③ 本轮改动待提交推送后重盯 CI。
+
+**方法学**：CI job 内 step 是顺序的——前一步失败会让后续守卫整段不执行，本地「守卫矩阵」才把它们逐条暴露；「本地全绿」必须跑完整矩阵，不能只跑单点。OOM 后重验证必须串行，并发 agent 只写码、不跑编译。
+
+---
+
 ## 本次交接（2026-11-29 · 空降负责人第二十七轮：权限档位卡点引导）
 
 **方向来源**：用户「处在目标时，保持想法继续」。上一轮真机完整旅程 e2e 暴露的真实缺口——默认权限档位 minimal 的 `codeExecution=off`，业务人员离线配好 provider 后点"新建并运行"才发现跑不了任务，UI 对此毫无提示，测试只能用 IPC 预置 standard 绕过。这是"体验不好"的具体表现。

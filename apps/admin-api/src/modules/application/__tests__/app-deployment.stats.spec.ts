@@ -49,6 +49,10 @@ import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { UserRole } from "../../users/entities/user.entity";
+import {
+  executorBindingServiceProvider,
+  appDeploymentRepositoryProvider,
+} from "../../../../test/helpers/executor-binding.mock";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ① service.findStats()：聚合口径
@@ -228,6 +232,10 @@ describe("AppDeploymentController GET /app-deployments/stats — routing & RBAC"
         },
         { provide: APP_GUARD, useValue: jwtGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
+        // AppDeploymentController 的写端点挂 ExecutorOwnershipGuard；即使本 spec
+        // 只测 stats 路由，Nest DI 也要能解析 guard 的构造依赖。
+        executorBindingServiceProvider(),
+        appDeploymentRepositoryProvider(),
       ],
     })
       .overrideGuard(JwtAuthGuard)

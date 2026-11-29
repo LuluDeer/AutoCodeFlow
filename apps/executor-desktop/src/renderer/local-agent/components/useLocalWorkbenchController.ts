@@ -6,6 +6,7 @@
  * 所有 IPC 仍走 local-agent/api.ts；缺桥方法按 typeof 守卫降级，错误落页内错误条。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { ipcErrorMessage } from '../../ipc-error';
 import { requestTabSwitch } from '../../tab-switch';
 // Round10：工作台「去配置本地模型」深链——切 tab 后同步打标并发事件，
@@ -19,12 +20,19 @@ import {
   enabledProviders,
   isActiveStatus,
   isRelayModel,
+  isUnseenSessionId,
   mergeSessionIntoList,
   pendingApprovals,
   sortSessionsByUpdatedAt,
   sortSteps,
 } from '../view-model';
-import type { ApprovalScope, LocalProviderView, LocalSession, LocalSessionSummary } from '../types';
+import type {
+  ApprovalScope,
+  LocalAgentEvent,
+  LocalProviderView,
+  LocalSession,
+  LocalSessionSummary,
+} from '../types';
 import { RELAY_MODEL_ID } from '../types';
 import { t } from './shared';
 import type { Decision } from './shared';
@@ -45,6 +53,60 @@ type ConfigBridge = {
 function configBridge(): ConfigBridge | null {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { electronAPI?: ConfigBridge }).electronAPI ?? null;
+}
+
+type DrawerState = 'none' | 'rail' | 'inspector';
+
+/** 把已见 session id 并入集合；纯函数，避免在工作台 hook 内堆行数。 */
+function withKnownSessionIds(
+  known: ReadonlySet<string>,
+  items: readonly { id: string }[],
+): Set<string> {
+  const next = new Set(known);
+  for (const item of items) next.add(item.id);
+  return next;
+}
+
+/** 删除会话时同步清掉「已见」与「自动选中」痕迹，避免后续事件误判。 */
+function forgetSessionId(
+  knownRef: { current: Set<string> },
+  autoRef: { current: string | null },
+  id: string,
+): void {
+  const next = new Set(knownRef.current);
+  next.delete(id);
+  knownRef.current = next;
+  if (autoRef.current === id) autoRef.current = null;
+}
+
+/**
+ * localAgent 事件接线：未见 id ⇒ 自动选中（任何来源的 IPC 新建会话）；
+ * 已见 id ⇒ 保持原语义，只刷新当前选中会话的 detail。
+ */
+function applyLocalAgentEvent(
+  event: LocalAgentEvent,
+  knownIdsRef: { current: Set<string> },
+  autoSelectedIdRef: { current: string | null },
+  selectedRef: { current: string | null },
+  choose: (id: string | null) => void,
+  setSessions: Dispatch<SetStateAction<LocalSessionSummary[]>>,
+  setDetail: Dispatch<SetStateAction<LocalSession | null>>,
+  setDrawer: Dispatch<SetStateAction<DrawerState>>,
+): void {
+  const shouldAutoSelect = isUnseenSessionId(event.sessionId, knownIdsRef.current);
+  knownIdsRef.current = withKnownSessionIds(knownIdsRef.current, [
+    { id: event.sessionId }, event.session,
+  ]);
+  setSessions((prev) => mergeSessionIntoList(prev, event.session));
+  if (!shouldAutoSelect) {
+    if (event.sessionId === selectedRef.current) setDetail(event.session);
+    return;
+  }
+  // 不碰侧栏 DOM：窗口尺寸/滚动位置都不会让新会话详情漏渲染。
+  autoSelectedIdRef.current = event.sessionId;
+  choose(event.sessionId);
+  setDetail(event.session);
+  setDrawer('none');
 }
 
 export function useLocalWorkbenchController(active: boolean) {
@@ -71,6 +133,10 @@ export function useLocalWorkbenchController(active: boolean) {
   // 事件回调不该随 selectedId 反复重挂：用 ref 读当前选中会话。
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selectedId;
+  // IPC（含 E2E/桥直调）新建会话的事件比 React 状态先到；用 ref 记住已见 id，
+  // 保证「新会话自动选中」只发生一次，已有会话事件仍只刷新当前选中项。
+  const knownSessionIdsRef = useRef<Set<string>>(new Set());
+  const autoSelectedIdRef = useRef<string | null>(null);
 
   const fileCtx = useWorkspaceFileContext(active, selectedId);
   const models = useMemo(() => enabledProviders(providers), [providers]);
@@ -94,7 +160,10 @@ export function useLocalWorkbenchController(active: boolean) {
     try {
       const session = await api.getSession(id);
       setDetail(session);
-      if (session) setSessions((prev) => mergeSessionIntoList(prev, session));
+      if (session) {
+        setSessions((prev) => mergeSessionIntoList(prev, session));
+        knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+      }
     } catch (err) {
       setDetail(null);
       setDetailError(ipcErrorMessage(err));
@@ -144,13 +213,17 @@ export function useLocalWorkbenchController(active: boolean) {
     if (listResult.status === 'fulfilled') {
       const items = sortSessionsByUpdatedAt(listResult.value);
       setSessions(items);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, items);
       setListError(null);
       firstId = items[0]?.id ?? null;
     } else {
       setSessions([]);
       setListError(ipcErrorMessage(listResult.reason));
     }
-    choose(firstId);
+    // 若 IPC 新建会话的事件先于本次 list 回来，保留自动选中的新会话，
+    // 不被稍旧的列表首项盖回。
+    const preferredId = autoSelectedIdRef.current ?? firstId;
+    choose(preferredId);
     if (providerResult.status === 'fulfilled') {
       const items = providerResult.value;
       setProviders(items);
@@ -165,7 +238,7 @@ export function useLocalWorkbenchController(active: boolean) {
       setModel('');
       setProviderError(ipcErrorMessage(providerResult.reason));
     }
-    if (firstId) await loadDetail(firstId);
+    if (preferredId) await loadDetail(preferredId);
     else setDetail(null);
   }
 
@@ -179,8 +252,8 @@ export function useLocalWorkbenchController(active: boolean) {
   useEffect(() => {
     if (!active) return;
     return api.subscribeLocalAgentEvent((event) => {
-      setSessions((prev) => mergeSessionIntoList(prev, event.session));
-      if (event.sessionId === selectedRef.current) setDetail(event.session);
+      applyLocalAgentEvent(event, knownSessionIdsRef, autoSelectedIdRef, selectedRef, choose,
+        setSessions, setDetail, setDrawer);
     });
   }, [active]);
 
@@ -194,6 +267,7 @@ export function useLocalWorkbenchController(active: boolean) {
     try {
       const session = await fn();
       setSessions((prev) => mergeSessionIntoList(prev, session));
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       onSuccess(session);
     } catch (err) {
       setActionError(ipcErrorMessage(err) || fallback);
@@ -213,6 +287,7 @@ export function useLocalWorkbenchController(active: boolean) {
         model: relay ? RELAY_MODEL_ID : selectedProvider!.model,
       }),
       (session) => {
+        autoSelectedIdRef.current = session.id;
         choose(session.id);
         setDetail(session);
         setGoal('');
@@ -255,6 +330,7 @@ export function useLocalWorkbenchController(active: boolean) {
       const options = decisionOptions(extras?.scope, extras?.reason);
       const session = await api.decideApproval({ id, key, decision, ...options });
       setSessions((prev) => mergeSessionIntoList(prev, session));
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       setDetail(session);
     } catch (err) {
       setActionError(ipcErrorMessage(err) || t('localWb.error.approvalFailed'));
@@ -273,6 +349,7 @@ export function useLocalWorkbenchController(active: boolean) {
       const next = sessions.filter((item) => item.id !== id);
       setSessions(next);
       setConfirmDeleteId(null);
+      forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, id);
       if (selectedId === id) {
         const nextId = next[0]?.id ?? null;
         choose(nextId);
@@ -303,6 +380,8 @@ export function useLocalWorkbenchController(active: boolean) {
   }
 
   function selectSession(id: string): void {
+    // 用户手动点选会话优先：取消尚未落定的自动选中，bootstrap 不再抢回。
+    autoSelectedIdRef.current = null;
     choose(id);
     setDrawer('none');
     void loadDetail(id);

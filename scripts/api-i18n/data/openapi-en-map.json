@@ -2176,5 +2176,15 @@
   "SOP 页深链（/sops?sop=<sopId>，SopsPage 现行深链契约）": "Deep link to the SOP page (/sops?sop=<sopId>, the current SopsPage deep-link contract)",
   "把工作台会话转写为 SOP 草稿（不发布）": "Convert a workbench session into a SOP draft (never publishes)",
   "机器验收状态（切片 D1）：unverified=已进验收流程未出结论（含 spawn 失败 fail-closed）；passed/failed/unclear=复核会话 VERDICT 落账；null=迁移前存量行，无验收语义": "Machine acceptance status (slice D1): unverified=entered the verification flow without a verdict (incl. spawn failure, fail-closed); passed/failed/unclear=verdict recorded from the review session VERDICT; null=legacy rows before the migration, no acceptance semantics",
-  "校验会话归属、commit 锚点与发布审批 consumed 后，将方案卡与会话步骤固化为一份新的 SOP 草稿（归属当前用户）。返回 slug/sopId/deeplink；发布与指派仍需管理员在 SOP 页人工完成。未提交方案卡、卡片漂移或审批未 consumed 一律 409。": "After validating session ownership, the commit anchors and a consumed release approval, freezes the plan card and session steps into a new SOP draft owned by the current user. Returns slug/sopId/deeplink; publishing and assignment remain admin actions on the SOP page. Sessions without a committed card, drifted cards, or an unconsumed approval always get 409."
+  "校验会话归属、commit 锚点与发布审批 consumed 后，将方案卡与会话步骤固化为一份新的 SOP 草稿（归属当前用户）。返回 slug/sopId/deeplink；发布与指派仍需管理员在 SOP 页人工完成。未提交方案卡、卡片漂移或审批未 consumed 一律 409。": "After validating session ownership, the commit anchors and a consumed release approval, freezes the plan card and session steps into a new SOP draft owned by the current user. Returns slug/sopId/deeplink; publishing and assignment remain admin actions on the SOP page. Sessions without a committed card, drifted cards, or an unconsumed approval always get 409.",
+  "目标执行器 ID（他人设备；需该设备属主授权后才会下发）": "Target executor ID (a device owned by someone else; dispatch happens only after the device owner approves it)",
+  "一键注册并绑定为我的设备": "Register with one click and bind as my device",
+  "申请关联执行器": "Request to associate an executor",
+  "处置设备关联申请": "Handle a device association request",
+  "审批单 approvalKey": "Approval request approvalKey",
+  "申请部署到他人设备（待设备属主授权）": "Request deployment to another person's device (pending approval by the device owner)",
+  "已冻结的待审批部署请求行（未下发到执行器）": "Frozen pending-approval deployment request row (not dispatched to the executor)",
+  "列出待审批的部署（非 ADMIN 仅自己设备）": "List deployments pending approval (non-ADMIN users see only their own devices)",
+  "审批通过待处理的部署（第二人审批 / 设备属主）": "Approve a pending deployment (second approver / device owner)",
+  "驳回待处理的部署（第二人审批 / 设备属主）": "Reject a pending deployment (second approver / device owner)"
 }
