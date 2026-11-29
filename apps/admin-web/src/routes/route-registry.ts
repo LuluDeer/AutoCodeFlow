@@ -48,6 +48,7 @@ export interface RouteDescriptor {
 
 /** 全站页面注册表。顺序即命令面板/侧栏的默认展示顺序（分组由消费方决定）。 */
 export const ROUTES: readonly RouteDescriptor[] = [
+  { path: '/workbench', labelKey: 'nav.workbench', descriptionKey: 'palette.pageNav.workbenchDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/dashboard', labelKey: 'nav.dashboard', descriptionKey: 'palette.pageNav.dashboardDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/tasks', labelKey: 'nav.tasks', descriptionKey: 'palette.pageNav.tasksDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/task-templates', labelKey: 'nav.taskTemplates', descriptionKey: 'palette.pageNav.taskTemplatesDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
@@ -69,7 +70,6 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/settings', labelKey: 'nav.settings', descriptionKey: 'palette.pageNav.settingsDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/sops', labelKey: 'nav.sops', descriptionKey: 'palette.pageNav.sopsDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/agent-sessions', labelKey: 'nav.agents', descriptionKey: 'palette.pageNav.agentsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/workbench', labelKey: 'nav.workbench', descriptionKey: 'palette.pageNav.workbenchDesc', sidebar: true, palette: true, adminOnly: false },
   // 以下页面已上线但属于深链/向导页：面板显式标记 shellVisible: [] —— ADMIN 可达，
   // 侧栏不渲染重复入口；USER 由 adminOnly 直接挡在门外。
   { path: '/sops/from-video', labelKey: 'nav.fromVideo', descriptionKey: 'palette.pageNav.fromVideoDesc', sidebar: false, palette: true, adminOnly: true, shellVisible: [] },
@@ -143,7 +143,13 @@ export function shellMenuRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
   return roleVisibleRoutes(isAdmin).filter((route) => shellVisibleFor(route, isAdmin));
 }
 
-/** 首页按角色落到各自默认工作台（role 尚未补齐时按非 ADMIN 安全处理）。 */
-export function homePathForRole(role: string | undefined): string {
-  return role === 'admin' ? '/dashboard' : '/workbench';
+/**
+ * 首页统一落到工作台：docs/POSITIONING.md 定义工作台是业务入口，对全角色可见。
+ * role 由 GET /auth/profile 异步补齐，ADMIN/USER 首帧都进 /workbench，
+ * 杜绝「role 未定 → 临时按非 ADMIN 兜底 → profile 回来再跳」的双跳。
+ */
+export function homePathForRole(_role: string | undefined): string {
+  // 参数保留以兼容调用方签名（role 异步补齐前也要能决策），当前两角色同落工作台。
+  void _role;
+  return '/workbench';
 }

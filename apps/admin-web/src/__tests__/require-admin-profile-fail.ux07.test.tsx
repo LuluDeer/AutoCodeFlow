@@ -18,8 +18,8 @@
  * 「加载失败 → 可重试错误态」用例立即变红。
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import RequireAdmin from '../components/RequireAdmin';
 import { useAuthStore } from '../store/auth';
 import zh from '../locales/zh';
@@ -32,6 +32,11 @@ vi.mock('../api/auth', () => ({
 
 /** 取中文词条真值，避免断言写死文案（文案改动不该让行为测试变红）。 */
 const zhDict = zh as Record<string, string>;
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname}</div>;
+}
 
 function renderGate() {
   return render(
@@ -102,6 +107,22 @@ describe('UX-07：ADMIN 门控的「加载中 / 加载失败 / 无权限」三�
     useAuthStore.setState({ user: { id: 1, username: 'a', role: 'admin' } });
     renderGate();
     expect(screen.getByTestId('admin-content')).toBeTruthy();
+  });
+
+  it('兜底出口「返回首页」现在统一落 /workbench（不再是 /dashboard）', () => {
+    useAuthStore.setState({ profileError: 'Network Error' });
+    render(
+      <MemoryRouter initialEntries={['/users']}>
+        <Routes>
+          <Route path="/users" element={
+            <RequireAdmin><div>secret</div></RequireAdmin>
+          } />
+          <Route path="/workbench" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText(zhDict['requireAdmin.backHome']));
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
   });
 
   it('store：setUser 成功后清除上一次的 profileError（重试成功不该还显示错误）', () => {

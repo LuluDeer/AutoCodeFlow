@@ -1,20 +1,17 @@
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import { homePathForRole } from '../routes/route-registry';
-import PageSkeleton from '../components/PageSkeleton';
 
 /**
- * 登录后的默认落地页：ADMIN 进控制台，USER 进工作台。
+ * 登录后的默认落地页：工作台是业务入口，对全角色可见。
  *
- * role 尚未落定时直接跳 `/workbench` 会把 ADMIN 首帧送错页——profile 是
- * `GET /auth/profile` 异步补齐的，旧实现用 `homePathForRole(undefined)` 的
- * 非 ADMIN 兜底当成了「确定是 USER」。现在失败才安全兜底，未确定时停在骨架屏。
+ * role 由 GET /auth/profile 异步补齐，旧实现用骨架屏等 profile 回来才跳，
+ * 造成「token 在但 role 未定 → 2.8s 骨架 → 6.5s 才 Navigate」的双跳。
+ * 现在 token 存在即跳 /workbench（homePathForRole 对 ADMIN/USER 统一返回），
+ * 无 token 才走登录页；profileError 也兜底到 /workbench，不再阻塞。
  */
 export function RoleHomeRedirect() {
-  const { token, user, profileError } = useAuthStore();
-  const role = user?.role;
-  if (role) return <Navigate to={homePathForRole(role)} replace />;
-  // 未登录或 profile 明确失败才走安全兜底；有 token 且 profile 在途时留在骨架屏。
-  if (profileError || !token) return <Navigate to={homePathForRole(undefined)} replace />;
-  return <PageSkeleton />;
+  const { token } = useAuthStore();
+  if (!token) return <Navigate to="/login" replace />;
+  return <Navigate to={homePathForRole(undefined)} replace />;
 }

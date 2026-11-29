@@ -1,9 +1,7 @@
 /**
- * 登录成功落地页：普通密码登录与 TOTP 第二段登录共用 completeLogin，
- * 无 ?redirect= 时：role 已确定则按 homePathForRole(role) 落到角色首页；
- * role 未随登录响应返回则先回壳层索引路由，由 profile 补全后 RoleHomeRedirect 再决定：
- * - admin -> /dashboard
- * - user  -> /workbench
+ * 登录成功落地页：普通密码登录与 TOTP 第二段登录共用 completeLogin。
+ * 工作台是业务入口、对全角色可见，ADMIN/USER 统一落 /workbench；
+ * RoleHomeRedirect 不再等 GET /auth/profile 异步补齐 role（消除双跳）。
  * 同时保留既有 ?redirect= 站内回跳优先级。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -73,6 +71,19 @@ function submitLogin(username = 'alice', password = 'pw123456') {
   fireEvent.submit(document.querySelector('form.ant-form')!);
 }
 
+function renderHomeRedirect() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<RoleHomeRedirect />} />
+        <Route path="/login" element={<LocationProbe />} />
+        <Route path="/dashboard" element={<LocationProbe />} />
+        <Route path="/workbench" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 beforeEach(() => {
   localStorage.clear();
   useAuthStore.getState().logout();
@@ -90,7 +101,7 @@ afterEach(() => {
 });
 
 describe('LoginPage 登录成功按角色跳转', () => {
-  it('ADMIN：登录成功跳 /dashboard', async () => {
+  it('ADMIN：登录成功跳 /workbench', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       accessToken: 'admin-at',
       refreshToken: 'admin-rt',
@@ -101,7 +112,7 @@ describe('LoginPage 登录成功按角色跳转', () => {
     submitLogin('admin', 'pw123456');
 
     await waitFor(() =>
-      expect(mockNav).toHaveBeenCalledWith('/dashboard', { replace: true }),
+      expect(mockNav).toHaveBeenCalledWith('/workbench', { replace: true }),
     );
     expect(useAuthStore.getState().user?.role).toBe('admin');
   });
@@ -139,42 +150,72 @@ describe('LoginPage 登录成功按角色跳转', () => {
     expect(mockNav).not.toHaveBeenCalledWith('/workbench', { replace: true });
   });
 
-  it('ADMIN 响应缺 role：先交壳层 profile 补全，补全后由 RoleHomeRedirect 跳 /dashboard', async () => {
+  it('ADMIN 响应缺 role：token 存在即落 /workbench，不等 profile（无双跳）', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       accessToken: 'admin-at',
       refreshToken: 'admin-rt',
-      // 后端本次可只回 token；role 由 MainLayout 的 GET /auth/profile 补齐
+      // 后端本次可只回 token；role 由 MainLayout 的 GET /auth/profile 异步补齐
       user: { id: 1, username: 'admin' },
-    } as never);
-    vi.mocked(authApi.me).mockResolvedValue({
-      id: 1, username: 'admin', role: 'admin',
     } as never);
 
     renderLogin();
     submitLogin('admin', 'pw123456');
 
+    // 登录响应无 role 时先回壳层索引路由 '/'，再由 RoleHomeRedirect 立即跳 /workbench
     await waitFor(() =>
       expect(mockNav).toHaveBeenCalledWith('/', { replace: true }),
     );
-    expect(mockNav).not.toHaveBeenCalledWith('/workbench', { replace: true });
-    expect(mockNav).not.toHaveBeenCalledWith('/dashboard', { replace: true });
 
-    // 模拟 MainLayout 的 profile effect：authApi.me() -> setUser(me)
-    const profiled = await authApi.me();
-    useAuthStore.getState().setUser(profiled);
     cleanup();
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<RoleHomeRedirect />} />
-          <Route path="/dashboard" element={<LocationProbe />} />
-          <Route path="/workbench" element={<LocationProbe />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    useAuthStore.setState({ token: 'admin-at', user: { id: 1, username: 'admin' }, profileError: null });
+    renderHomeRedirect();
     await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toBe('/dashboard'),
+      expect(screen.getByTestId('location').textContent).toBe('/workbench'),
     );
+    // 无骨架等待
+    expect(document.querySelector('.ant-skeleton')).toBeNull();
+  });
+});
+
+describe('RoleHomeRedirect 落地决策', () => {
+  it('token + role=admin → 立即落 /workbench，无骨架', () => {
+    useAuthStore.setState({
+      token: 'at', user: { id: 1, username: 'admin', role: 'admin' }, profileError: null,
+    });
+    renderHomeRedirect();
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
+    expect(document.querySelector('.ant-skeleton')).toBeNull();
+  });
+
+  it('token + role=user → 立即落 /workbench，无骨架', () => {
+    useAuthStore.setState({
+      token: 'at', user: { id: 2, username: 'alice', role: 'user' }, profileError: null,
+    });
+    renderHomeRedirect();
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
+    expect(document.querySelector('.ant-skeleton')).toBeNull();
+  });
+
+  it('token 在但 role 未定（profile 在途）→ 仍立即落 /workbench，不等 profile', () => {
+    useAuthStore.setState({
+      token: 'at', user: { id: 1, username: 'admin' }, profileError: null,
+    });
+    renderHomeRedirect();
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
+    expect(document.querySelector('.ant-skeleton')).toBeNull();
+  });
+
+  it('profileError 兜底 → 仍落 /workbench', () => {
+    useAuthStore.setState({
+      token: 'at', user: null, profileError: 'Network Error',
+    });
+    renderHomeRedirect();
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
+  });
+
+  it('token 缺失 → 走登录页', () => {
+    useAuthStore.setState({ token: null, user: null, profileError: null });
+    renderHomeRedirect();
+    expect(screen.getByTestId('location').textContent).toBe('/login');
   });
 });

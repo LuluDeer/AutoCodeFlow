@@ -22,6 +22,9 @@
  * ② `schedulerMetrics` 失败 ⇒ 延迟卡显示「读取失败…」而**不**显示「暂无定时触发样本」，
  *    且页内错误块出现；
  * ③ 控制组：两路都成功 ⇒ 健康 Tag + 样本数 + **没有**错误块（证明①②不是恒显示的假绿）。
+ *
+ * Round4-P1：KPI/趋势/失败榜移入默认收起的「运行监控」区，但折叠只切 display、
+ * 不卸载 DOM——本套件所有 testid、`—` 与 `0%` 断言口径不变。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';

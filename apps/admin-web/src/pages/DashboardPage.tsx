@@ -337,22 +337,24 @@ export default function DashboardPage() {
         <StateError error={dashboardError} title={t('dashboard.error.title')} onRetry={refetchAll} />
       )}
 
-      {/* B1 首体验引导：收口横幅 + 空态引导卡（状态机/持久化在 onboarding 组件内）。
-          UX-AUDIT：业务用户的「创建第一个任务」改走工作台（他们被授权的自然语言入口），
-          并在引导卡上方给出一句解释；原 /tasks/new 对 USER 是禁用提交的死按钮。 */}
-      {!isAdmin && <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('dashboard.createFirstHint')}</Text>}
-      <DashboardOnboardingSection
-        totalTasks={s?.totalTasks}
-        executionCount={s?.executions?.total}
-        successCount={s?.executions?.success}
-        onCreateTask={() => nav(isAdmin ? '/tasks/new' : '/workbench')}
-        onOpenTasks={() => nav('/tasks')}
-        onOpenExecutions={() => nav('/executions')}
-      />
+      {/* Round4-P1：业务入口顶置——ADMIN 与 USER 都从工作台发起（SOP 定义完成标准，Agent 执行留证）。 */}
+      <Button type="primary" data-testid="dashboard-workbench-cta" onClick={() => nav('/workbench')}>
+        {t('dashboard.openWorkbench')}
+      </Button>
 
-      {/* IA-DASHBOARD：清晰分层——运行脉搏 / 经营成本；不再是一整面卡片墙。 */}
-      <Text strong style={{ fontSize: 15, marginTop: 4 }}>{t('dashboard.title')}</Text>
-      {/* P2-1 口径分组（随当前项目）：任务/执行类聚合，请求带 projectId，切项目数值变化。 */}
+      {/* 运行监控：北极星/KPI/趋势/失败榜与原运维引导卡一起下沉，默认收起，首屏只讲业务价值与审批。 */}
+      <ExecutiveCockpitSection isAdmin={isAdmin}>
+        {!isAdmin && <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('dashboard.createFirstHint')}</Text>}
+        <DashboardOnboardingSection
+          totalTasks={s?.totalTasks}
+          executionCount={s?.executions?.total}
+          successCount={s?.executions?.success}
+          onCreateTask={() => nav(isAdmin ? '/tasks/new' : '/workbench')}
+          onOpenTasks={() => nav('/tasks')}
+          onOpenExecutions={() => nav('/executions')}
+        />
+
+        {/* P2-1 口径分组（随当前项目）：任务/执行类聚合，请求带 projectId，切项目数值变化。 */}
       <ScopeSectionHeader scope="project" testId="scope-group-project" />
 
       {/* T2（P1）：整个 KPI 区外提——读失败显示 `—`，不渲染 0% 红环；
@@ -366,9 +368,7 @@ export default function DashboardPage() {
         sparkTrend={sparkTrend}
       />
 
-      <ExecutiveCockpitSection isAdmin={isAdmin} />
-
-      {/* 趋势图 */}
+        {/* 趋势图 */}
       <Card
         size="small" variant="borderless"
         title={<Text strong style={{ fontSize: 14 }}>{t('dashboard.trend')}</Text>}
@@ -476,6 +476,7 @@ export default function DashboardPage() {
           </Card>
         </Col>
       </Row>
+      </ExecutiveCockpitSection>
 
     </div>
   );

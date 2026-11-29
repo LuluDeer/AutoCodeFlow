@@ -1,8 +1,9 @@
 /**
  * Dashboard 按角色渲染首屏 —— 第 2 级：组件级（RTL + API 层 mock）。
  *
- * 契约（task-13 切片 C1 驾驶舱瘦身）：ApprovalQueueCard 对所有角色渲染；
- * NorthStarCard 仅 role=admin 渲染；驾驶舱不再渲染 CostPostureCard /
+ * 契约（task-13 切片 C1 驾驶舱瘦身 + Round4-P1 定位重述）：ApprovalQueueCard
+ * 对所有角色渲染、首屏常驻；NorthStarCard 仅 role=admin 渲染，默认收起在
+ * 「运行监控」区（DOM 保留、testid 不变）；驾驶舱不再渲染 CostPostureCard /
  * TtfvCard（ttfv 组件已删除，cost 卡 testid 不应出现在 boss-cockpit 内）；
  * user 分支不触发 north-star 请求；
  * role 首帧未就绪（user=undefined）按非 admin 处理，不闪 403；
@@ -257,7 +258,7 @@ afterEach(() => {
 });
 
 describe('Dashboard 按角色渲染首屏（第 2 级组件级）', () => {
-  it('1. role=admin ⇒ 两卡渲染（审批 + 北极星），成本/TTFV 卡不再上驾驶舱', async () => {
+  it('1. role=admin ⇒ 审批卡首屏 + 北极星卡在默认收起的运行监控区，成本/TTFV 卡不再上驾驶舱', async () => {
     setRole('admin');
     renderDashboard();
     expect(await screen.findByTestId('boss-cockpit')).toBeTruthy();

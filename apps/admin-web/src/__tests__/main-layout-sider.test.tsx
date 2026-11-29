@@ -84,6 +84,28 @@ describe('UI-03 侧边栏分组 IA（P1-6 新 IA）', () => {
     }
   });
 
+  it('五个场景分组名称未被破坏（自动化/辅助/节点/治理/系统）', () => {
+    renderLayout();
+    const menu = document.querySelector('.ant-menu') as HTMLElement;
+    const titles = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
+      .map((el) => el.textContent);
+    for (const group of ['自动化', '辅助', '节点', '治理', '系统']) {
+      expect(titles).toContain(group);
+    }
+  });
+
+  it('工作台在侧栏第一位（ADMIN：非分组入口先渲染，先于控制台）', () => {
+    renderLayout();
+    const menu = document.querySelector('.ant-menu') as HTMLElement;
+    const titles = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
+      .map((el) => el.textContent);
+    const workbenchIdx = titles.indexOf('工作台');
+    const dashboardIdx = titles.indexOf('控制台');
+    expect(workbenchIdx).toBeGreaterThanOrEqual(0);
+    expect(dashboardIdx).toBeGreaterThanOrEqual(0);
+    expect(workbenchIdx).toBeLessThan(dashboardIdx);
+  });
+
   it('高频直达入口（控制台/执行记录）不包折叠组，展开分组即见全部页面项', async () => {
     renderLayout();
     // 展开默认收起的分组（受控 openKeys——点击分组标题）；自动化组默认展开

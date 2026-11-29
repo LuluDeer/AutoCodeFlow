@@ -343,10 +343,10 @@ export default function MainLayout() {
     edit: t('nav.taskEdit'),
   };
   const pathSegments = location.pathname.split('/').filter(Boolean);
-  // UIAUD-B1-P1-3：面包屑「首页」项不再是硬编码 /dashboard——USER 侧栏没有
-  // /dashboard 入口（route-registry shellVisible:['admin']），点首页图标会落到
-  // 一个侧栏孤页。改为 homePathForRole(role)：ADMIN→/dashboard、USER→/workbench，
-  // 与登录后 RoleHomeRedirect / logo 点击同一份单一事实源。
+  // UIAUD-B1-P1-3：面包屑「首页」项不再是硬编码 /dashboard——原方案按角色分叉
+  // （ADMIN→/dashboard、USER→/workbench），但 /dashboard 是运维视角、业务人员难懂；
+  // Round4 起 homePathForRole 对全角色统一返回 /workbench（docs/POSITIONING.md 的
+  // 业务入口），与登录后 RoleHomeRedirect / logo 点击同一份单一事实源。
   const breadcrumbItems = [
     { title: <Link to={homePathForRole(user?.role)}><HomeOutlined /></Link> },
     ...pathSegments.map((seg, idx) => {

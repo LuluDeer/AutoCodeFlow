@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { paletteRoutes, shellMenuRoutes, homePathForRole } from '../routes/route-registry';
 import RequireAdmin from '../components/RequireAdmin';
 import { RoleHomeRedirect } from '../layouts/RoleHomeRedirect';
@@ -47,7 +47,7 @@ describe('角色死路修复', () => {
     expect(shell).toContain('/users');
   });
 
-  it('403 返回按角色跳：USER 去 /workbench，ADMIN 去 /dashboard', () => {
+  it('403 返回按角色跳：USER 与 ADMIN 都去 /workbench', () => {
     useAuthStore.setState({
       user: { id: 2, username: 'dev', role: 'user' },
       profileError: null,
@@ -60,6 +60,7 @@ describe('角色死路修复', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '返回我的首页' }));
     expect(screen.getByTestId('route-probe').textContent).toBe(homePathForRole('user'));
+    expect(homePathForRole('admin')).toBe('/workbench');
     userView.unmount();
 
     useAuthStore.setState({
@@ -75,7 +76,7 @@ describe('角色死路修复', () => {
     expect(screen.queryByText('返回我的首页')).toBeNull();
   });
 
-  it('role 未确定且有 token 时，RoleHomeRedirect 停在骨架屏而不首帧跳 /workbench', () => {
+  it('role 未确定但有 token 时，RoleHomeRedirect 立即跳 /workbench 不等 profile（无双跳）', () => {
     useAuthStore.setState({
       token: 'token-fixture',
       user: { id: 1, username: 'admin', email: 'a@example.com' },
@@ -83,11 +84,13 @@ describe('角色死路修复', () => {
     });
     render(
       <MemoryRouter initialEntries={['/']}>
-        <RoleHomeRedirect />
-        <Probe />
+        <Routes>
+          <Route path="/" element={<RoleHomeRedirect />} />
+          <Route path="/workbench" element={<Probe />} />
+        </Routes>
       </MemoryRouter>,
     );
-    expect(document.querySelector('.ant-skeleton')).not.toBeNull();
-    expect(screen.getByTestId('route-probe').textContent).toBe('/');
+    expect(screen.getByTestId('route-probe').textContent).toBe('/workbench');
+    expect(document.querySelector('.ant-skeleton')).toBeNull();
   });
 });
