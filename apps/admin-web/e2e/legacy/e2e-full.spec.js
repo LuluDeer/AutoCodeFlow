@@ -1704,7 +1704,7 @@ test.describe('security-redline-rbac', () => {
     }
   });
 
-  test('38. 应用与部署写面全 403 — create/update/delete/deploy/upgrade-all/rollback', async ({ request }) => {
+  test('38. 应用与部署写面全被拦（403/404）— create/update/delete/deploy/upgrade-all/rollback', async ({ request }) => {
     const ghost = randomUUID();
     const cases = [
       ['POST 建应用', 'post', `${API}/api/applications`, { name: `e2e-redline-${randomUUID().slice(0, 8)}`, version: '1.0.0', runtime: 'node' }],
@@ -1720,8 +1720,10 @@ test.describe('security-redline-rbac', () => {
         headers: { Authorization: `Bearer ${userTok}` },
         ...(data !== null ? { data } : {}),
       });
-      await expectRedline(r, 403, `普通用户 ${label}`);
-      console.log(`  ✓ ${label} → 403`);
+      // 按 applicationId 定位的写面走属主门禁：非属主/不存在资源统一 404；
+      // 无 id 的创建端点仍由 RBAC 403 拦截。两者都算「被拦」。
+      await expectBlocked(r, `普通用户 ${label}`);
+      console.log(`  ✓ ${label} → 403/404（被拦）`);
     }
   });
 
@@ -1851,8 +1853,9 @@ test.describe('security-redline-rbac', () => {
         headers: { Authorization: `Bearer ${userTok}` },
         ...(data !== null ? { data } : {}),
       });
-      await expectRedline(r, 403, `普通用户 ${label}`);
-      console.log(`  ✓ ${label} → 403（NF-03 属主守卫）`);
+      // NF-03 属主守卫：非属主统一 404（fail-closed），与 RBAC 403 都算被拦。
+      await expectBlocked(r, `普通用户 ${label}`);
+      console.log(`  ✓ ${label} → 403/404（NF-03 属主守卫）`);
     }
 
     // 对照组：读面对普通用户开放（证明 403 来自属主守卫而非 token 失效）
