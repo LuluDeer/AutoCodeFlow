@@ -1,0 +1,380 @@
+/**
+ * 连接中台后的高级操作台（第六个 Tab）。
+ *
+ * 状态机：未配置 adminApiUrl → 引导去设置页；已配置但无有效会话 → 登录框；
+ * 已登录 → 四个分区（审批 / SOP / 执行器 / 项目）+ 我的设备 + 只读配置键查询。
+ *
+ * 所有 IPC 走 acf-console/api.ts：先 typeof 守卫、信封归一，错误原位显示并
+ * 带重试；页面不保存 token、不保存密码，只持有脱敏的四字段 session 视图。
+ * 页面常驻挂载，非 active 不发任何中台请求。
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ipcErrorMessage } from '../ipc-error';
+import * as api from '../acf-console/api';
+import {
+  AUTH_INVALIDATION_MESSAGE,
+  consoleStageOf,
+  formatConfigValue,
+  isAuthInvalidationError,
+  sanitizeSessionView,
+  toApprovalViews,
+  toExecutorViews,
+  toProjectViews,
+  toSopDraftViews,
+} from '../acf-console/view-model';
+import type {
+  AcfSessionView,
+  ApprovalView,
+  ExecutorView,
+  ProjectView,
+  SopDraftView,
+} from '../acf-console/types';
+import ApprovalsPanel from '../acf-console/components/ApprovalsPanel';
+import ConsoleHeader from '../acf-console/components/ConsoleHeader';
+import DevicePanel from '../acf-console/components/DevicePanel';
+import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
+import LoginPanel from '../acf-console/components/LoginPanel';
+import PlatformIntro from '../acf-console/components/PlatformIntro';
+import ReadOnlyPanel from '../acf-console/components/ReadOnlyPanel';
+import SopPanel from '../acf-console/components/SopPanel';
+import type { SopAssignInput } from '../acf-console/components/SopPanel';
+import { t } from '../acf-console/components/shared';
+import type { AcfSectionKey, ConsoleViewStage } from '../acf-console/components/shared';
+import '../styles/acf-console.css';
+
+interface ConfigState {
+  loaded: boolean;
+  adminApiUrl: string;
+  error: string | null;
+}
+
+function emptySectionErrors(): Record<AcfSectionKey, string | null> {
+  return { approvals: null, sops: null, executors: null, projects: null };
+}
+
+function emptySectionLoading(): Record<AcfSectionKey, boolean> {
+  return { approvals: false, sops: false, executors: false, projects: false };
+}
+
+function errText(err: unknown, fallbackKey: string): string {
+  return ipcErrorMessage(err) || t(fallbackKey);
+}
+
+/**
+ * 会话失效后回读 getSession：只有明确未登录（null）才清本地 session，让
+ * consoleStageOf 立刻回退登录分区；回读自身失败时保留 session 与原错误。
+ */
+async function refreshInvalidatedSession(
+  setSession: (next: AcfSessionView | null) => void,
+): Promise<string | null> {
+  try {
+    if (!sanitizeSessionView(await api.getSession())) {
+      setSession(null);
+      return AUTH_INVALIDATION_MESSAGE;
+    }
+  } catch {
+    // 回读失败属"可能是别的错误"：不伪造登出，沿用原操作错误。
+  }
+  return null;
+}
+
+/** 本机注册参数只从 config 读，绝不手拼/取渲染层输入；缺地址时返回 null，由 header 引导配置。 */
+function readDeviceConfig(raw: Record<string, unknown> | undefined): DeviceRegistrationConfig | null {
+  if (!raw) return null;
+  const appName = typeof raw.executorName === 'string' ? raw.executorName.trim() : '';
+  const publicAddress = typeof raw.executorAddressPublic === 'string' ? raw.executorAddressPublic.trim() : '';
+  const host = typeof raw.executorHost === 'string' ? raw.executorHost.trim() : '';
+  const port = typeof raw.executorPort === 'number' && Number.isFinite(raw.executorPort) ? raw.executorPort : 0;
+  const address = publicAddress || (host && port > 0 ? `${host}:${port}` : '');
+  return address ? { appName, address } : null;
+}
+
+export default function AcfConsole({ active }: { active: boolean }): React.JSX.Element {
+  const [config, setConfig] = useState<ConfigState>({ loaded: false, adminApiUrl: '', error: null });
+  const [session, setSession] = useState<AcfSessionView | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalView[]>([]);
+  const [sops, setSops] = useState<SopDraftView[]>([]);
+  const [executors, setExecutors] = useState<ExecutorView[]>([]);
+  const [projects, setProjects] = useState<ProjectView[]>([]);
+  const [sectionErrors, setSectionErrors] = useState<Record<AcfSectionKey, string | null>>(emptySectionErrors);
+  const [sectionLoading, setSectionLoading] = useState<Record<AcfSectionKey, boolean>>(emptySectionLoading);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [rowErrors, setRowErrors] = useState<Record<string, string | null>>({});
+  const [denyReasons, setDenyReasons] = useState<Record<string, string>>({});
+  const [assignInputs, setAssignInputs] = useState<Record<string, SopAssignInput>>({});
+  const [configKey, setConfigKey] = useState('');
+  const [configValue, setConfigValue] = useState<string | null>(null);
+  const [configBusy, setConfigBusy] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [deviceConfig, setDeviceConfig] = useState<DeviceRegistrationConfig | null>(null);
+  const [deviceRefresh, setDeviceRefresh] = useState(0);
+  const rowBusyRef = useRef<string | null>(null);
+  const loginBusyRef = useRef(false);
+  const configBusyRef = useRef(false);
+  /** 每个原位错误保留最后一次动作的重试入口，重试按钮不需要猜用户意图。 */
+  const rowRetryRef = useRef<Record<string, () => void>>({});
+  const configRetryRef = useRef<(() => void) | null>(null);
+  const bridgeOk = useMemo(() => api.isAcfConsoleBridgeAvailable(), []);
+  const stage: ConsoleViewStage = !config.loaded ? 'loading' : consoleStageOf({ adminApiUrl: config.adminApiUrl, session });
+  async function loadConfig(): Promise<void> {
+    setConfig((prev) => ({ ...prev, loaded: false, error: null }));
+    const getConfig = (window.electronAPI as unknown as {
+      getConfig?: () => Promise<Record<string, unknown> | undefined>;
+    } | undefined)?.getConfig;
+    if (typeof getConfig !== 'function') {
+      setConfig({ loaded: true, adminApiUrl: '', error: t('acfConsole.error.configFailed') });
+      setDeviceConfig(null);
+      return;
+    }
+    try {
+      const raw = await getConfig();
+      const url = typeof raw?.adminApiUrl === 'string' ? raw.adminApiUrl.trim() : '';
+      setConfig({ loaded: true, adminApiUrl: url, error: null });
+      setDeviceConfig(readDeviceConfig(raw));
+    } catch (err) {
+      setConfig({ loaded: true, adminApiUrl: '', error: errText(err, 'acfConsole.error.configFailed') });
+      setDeviceConfig(null);
+    }
+  }
+  async function loadSession(): Promise<void> {
+    setSessionLoading(true);
+    setSessionError(null);
+    try {
+      setSession(sanitizeSessionView(await api.getSession()));
+    } catch (err) {
+      setSession(null);
+      setSessionError(errText(err, 'acfConsole.error.sessionFailed'));
+    } finally {
+      setSessionLoading(false);
+    }
+  }
+  async function bootstrap(): Promise<void> { await loadConfig(); await loadSession(); }
+  async function loadSection(section: AcfSectionKey): Promise<void> {
+    setSectionLoading((prev) => ({ ...prev, [section]: true }));
+    setSectionErrors((prev) => ({ ...prev, [section]: null }));
+    try {
+      if (section === 'approvals') {
+        setApprovals(toApprovalViews(await api.listPendingApprovals(), t('acfConsole.approval.error')));
+      } else if (section === 'sops') {
+        const views = toSopDraftViews(await api.listSopDrafts(), t('acfConsole.sop.error'));
+        setSops(views);
+        setAssignInputs((prev) => {
+          const next = { ...prev };
+          for (const item of views) {
+            if (!next[item.id]) {
+              next[item.id] = { version: item.currentVersion, executorId: '', executorAddress: '' };
+            }
+          }
+          return next;
+        });
+      } else if (section === 'executors') {
+        setExecutors(toExecutorViews(await api.listExecutors(), t('acfConsole.executor.error')));
+      } else {
+        setProjects(toProjectViews(await api.listProjects(), t('acfConsole.project.error')));
+      }
+    } catch (err) {
+      const fallback = section === 'approvals' ? 'acfConsole.approval.error'
+        : section === 'sops' ? 'acfConsole.sop.error'
+          : section === 'executors' ? 'acfConsole.executor.error'
+            : 'acfConsole.project.error';
+      const message = errText(err, fallback);
+      const authMessage = isAuthInvalidationError(err) ? await refreshInvalidatedSession(setSession) : null;
+      setSectionErrors((prev) => ({ ...prev, [section]: authMessage ?? message }));
+    } finally {
+      setSectionLoading((prev) => ({ ...prev, [section]: false }));
+    }
+  }
+  useEffect(() => {
+    if (!active) return;
+    void bootstrap();
+  }, [active]);
+  useEffect(() => {
+    if (!active || stage !== 'ready') return;
+    void Promise.all([
+      loadSection('approvals'),
+      loadSection('sops'),
+      loadSection('executors'),
+      loadSection('projects'),
+    ]);
+  }, [active, stage]);
+  async function submitLogin(): Promise<void> {
+    if (loginBusyRef.current) return;
+    const name = username.trim();
+    if (!name || !password) {
+      setLoginError(t('acfConsole.error.loginRequired'));
+      return;
+    }
+    loginBusyRef.current = true;
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      await api.login({ username: name, password });
+      setPassword('');
+      const next = sanitizeSessionView(await api.getSession());
+      if (!next) throw new Error(t('acfConsole.login.error'));
+      setSession(next);
+    } catch (err) {
+      setLoginError(errText(err, 'acfConsole.login.error'));
+    } finally {
+      loginBusyRef.current = false;
+      setLoginBusy(false);
+    }
+  }
+  async function logout(): Promise<void> {
+    setSessionError(null);
+    try {
+      await api.logout();
+      setSession(null);
+      setPassword('');
+      setApprovals([]);
+      setSops([]);
+      setExecutors([]);
+      setProjects([]);
+      setConfigValue(null);
+    } catch (err) {
+      setSessionError(errText(err, 'acfConsole.error.sessionFailed'));
+    }
+  }
+  async function runRowAction(key: string, fallbackKey: string, action: () => Promise<void>): Promise<void> {
+    if (rowBusyRef.current) return;
+    rowBusyRef.current = key;
+    setRowBusy(key);
+    setRowErrors((prev) => ({ ...prev, [key]: null }));
+    rowRetryRef.current[key] = () => { void runRowAction(key, fallbackKey, action); };
+    try {
+      await action();
+      delete rowRetryRef.current[key];
+    } catch (err) {
+      const message = errText(err, fallbackKey);
+      const authMessage = isAuthInvalidationError(err) ? await refreshInvalidatedSession(setSession) : null;
+      setRowErrors((prev) => ({ ...prev, [key]: authMessage ?? message }));
+    } finally {
+      rowBusyRef.current = null;
+      setRowBusy(null);
+    }
+  }
+  function retryRow(key: string): void { rowRetryRef.current[key]?.(); }
+  async function decide(item: ApprovalView, decision: 'grant' | 'deny'): Promise<void> {
+    const reason = (denyReasons[item.identity] ?? '').trim();
+    if (decision === 'deny' && !reason) {
+      setRowErrors((prev) => ({ ...prev, [`approval:${item.identity}`]: t('acfConsole.error.denyReasonRequired') }));
+      return;
+    }
+    const key = `approval:${item.identity}`;
+    await runRowAction(key, 'acfConsole.approval.error', async () => {
+      await api.decideApproval({ sessionId: item.sessionId, key: item.key, decision, reason });
+      setApprovals((prev) => prev.filter((row) => row.identity !== item.identity));
+      setDenyReasons((prev) => ({ ...prev, [item.identity]: '' }));
+    });
+  }
+  async function publishSop(item: SopDraftView): Promise<void> {
+    await runRowAction(`sop:publish:${item.id}`, 'acfConsole.sop.error', async () => {
+      await api.publishSop({ id: item.id, bump: true });
+      await loadSection('sops');
+    });
+  }
+  async function assignSop(item: SopDraftView): Promise<void> {
+    const input = assignInputs[item.id] ?? { version: item.currentVersion, executorId: '', executorAddress: '' };
+    if (!input.version.trim() || !input.executorId.trim() || !input.executorAddress.trim()) {
+      setRowErrors((prev) => ({ ...prev, [`sop:assign:${item.id}`]: t('acfConsole.error.assignRequired') }));
+      return;
+    }
+    await runRowAction(`sop:assign:${item.id}`, 'acfConsole.sop.error', async () => {
+      await api.assignSop({
+        id: item.id,
+        version: input.version.trim(),
+        executorId: input.executorId.trim(),
+        executorAddress: input.executorAddress.trim(),
+      });
+      await loadSection('sops');
+    });
+  }
+  function updateAssignInput(id: string, field: keyof SopAssignInput, value: string): void {
+    setAssignInputs((prev) => ({
+      ...prev,
+      [id]: {
+        version: prev[id]?.version ?? '',
+        executorId: prev[id]?.executorId ?? '',
+        executorAddress: prev[id]?.executorAddress ?? '',
+        [field]: value,
+      },
+    }));
+  }
+  const queryConfig = async (): Promise<void> => {
+    if (configBusyRef.current) return;
+    const key = configKey.trim();
+    if (!key) {
+      setConfigError(t('acfConsole.error.configKeyRequired'));
+      return;
+    }
+    configBusyRef.current = true;
+    setConfigBusy(true);
+    setConfigError(null);
+    setConfigValue(null);
+    configRetryRef.current = () => { void queryConfig(); };
+    try {
+      setConfigValue(formatConfigValue(await api.getSystemConfig(key)));
+      configRetryRef.current = null;
+    } catch (err) {
+      setConfigError(errText(err, 'acfConsole.config.error'));
+    } finally {
+      configBusyRef.current = false;
+      setConfigBusy(false);
+    }
+  };
+  return (
+    <section className="acfc" aria-label={t('acfConsole.title')}>
+      <ConsoleHeader stage={stage} session={session} bridgeOk={bridgeOk}
+        configError={config.error} sessionError={sessionError}
+        deviceConfig={deviceConfig}
+        onRegistered={() => { setDeviceRefresh((n) => n + 1); }}
+        onBootstrap={() => { void bootstrap(); }} onReloadConfig={() => { void loadConfig(); }}
+        onReloadSession={() => { void loadSession(); }} onLogout={() => { void logout(); }}
+      />
+      {stage === 'login' ? (
+        <div className="acfc-login-layout">
+          <LoginPanel username={username} password={password}
+            submitting={loginBusy} sessionLoading={sessionLoading} error={loginError}
+            onUsernameChange={setUsername} onPasswordChange={setPassword}
+            onSubmit={() => { void submitLogin(); }} onRetry={() => { void submitLogin(); }}
+          />
+          <PlatformIntro />
+        </div>
+      ) : null}
+      {stage === 'ready' ? (
+        <div className="acfc-grid">
+          <div className="acfc-column">
+            <ApprovalsPanel items={approvals} loading={sectionLoading.approvals}
+              error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
+              onRefresh={() => { void loadSection('approvals'); }}
+              onDecide={(item, decision) => { void decide(item, decision); }}
+              onDenyReasonChange={(identity, reason) => setDenyReasons((prev) => ({ ...prev, [identity]: reason }))}
+              onRetryRow={retryRow}
+            />
+            <SopPanel items={sops} loading={sectionLoading.sops} error={sectionErrors.sops}
+              rowBusy={rowBusy} rowErrors={rowErrors} assignInputs={assignInputs}
+              onRefresh={() => { void loadSection('sops'); }}
+              onPublish={(item) => { void publishSop(item); }} onAssign={(item) => { void assignSop(item); }}
+              onAssignInputChange={updateAssignInput} onRetryRow={retryRow}
+            />
+            <DevicePanel active={active} refreshToken={deviceRefresh} />
+          </div>
+          <ReadOnlyPanel executors={executors} projects={projects}
+            sectionLoading={sectionLoading} sectionErrors={sectionErrors}
+            configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
+            onRefreshExecutors={() => { void loadSection('executors'); }}
+            onRefreshProjects={() => { void loadSection('projects'); }}
+            onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
+            onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}
+          />
+        </div>
+      ) : null}
+    </section>
+  );
+}

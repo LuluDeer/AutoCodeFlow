@@ -31,10 +31,17 @@ import {
   sortAriaOf,
   type AppGroup,
   type DeleteActionInfo,
-  type DisplayRunStatus,
   type RunningActionGate,
   type RunningMap,
 } from './apps/apps-helpers';
+import { appControlVisibility } from './status/status-helpers';
+import {
+  controlLocatorOf,
+  controlStatusLabelKey,
+  controlTargetOf,
+  hasRealAppControl,
+  resolveAppControlInvoke,
+} from './apps/apps-control';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -51,13 +58,6 @@ type AppEntry = {
   deployDir: string;
   appRoot: string;
   runMode: string | null;
-};
-
-const STATUS_LABEL_KEY: Record<DisplayRunStatus, string> = {
-  running: 'appx.status.running',
-  scheduled: 'appx.status.scheduled',
-  stopped: 'appx.status.stopped',
-  unknown: 'appx.runningUnknownStatus',
 };
 
 const INITIAL_RELEASE_COUNT = 3;
@@ -423,7 +423,8 @@ export default function AppsPage() {
   const [viewing, setViewing] = useState<AppEntry | null>(null);
   // 行内操作的结果反馈（打开目录失败 / 删除被拒等）——必须显性化：
   // 静默失败会让用户以为按钮坏了（原实现连按钮都没有）。
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  // B-UI：启停失败时 retry 带原位重试入口，成功/处理中不设。
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string; retry?: () => void } | null>(null);
   // 正在执行破坏性操作的 appId——期间禁用按钮，避免重复点击。
   const [busy, setBusy] = useState<string | null>(null);
   // 破坏性操作（卸载应用 / 删除版本）的页内二次确认态。原实现用原生 confirm
@@ -461,21 +462,38 @@ export default function AppsPage() {
     () => runningActionGate(running, runningUnknown),
     [running, runningUnknown],
   );
+  // 当前 preload 只有 list/running/uninstall，没有应用级启停也没有通用 executor
+  // 请求通道 ⇒ 判据返回 guidance；不渲染会点了没反应的假「启动/停止」。
+  const appControlMode = useMemo(() => appControlVisibility(window.electronAPI), []);
 
-  const refresh = useCallback(async (background: boolean = false) => {
+  const refresh = useCallback(async (background: boolean = false, force: boolean = false) => {
     // P3-8：in-flight 去重——10s 轮询、visibilitychange/MutationObserver kick
     // 可能相邻触发，主进程 listApps 是同步 readdir/stat（叠加即放大卡顿），
     // 后完成者覆盖先完成者也会让列表短暂回退。对齐 StatusWindow agent 轮询
     // 的 inFlight 守卫先例：在飞时丢弃本次触发。
+    // B-UI：启停成功后 force=true 绕过去重，立即重拉 apps:list / apps:running，
+    // 避免恰好撞上 10s 轮询在飞时本次刷新被吞、按钮点了看不到状态翻转。
+    // P3-8 字面契约（对齐 HistoryPage.load）：先写 true 的位置出现在判据之前，
+    // 但真正在飞判断用 inFlight 的快照——避免「先无条件置 true 再判导致首轮必退」。
+    // 做法：force 绕过时先清旗标，再走标准 guard；非 force 时按标准顺序。
+    if (force) refreshInFlight.current = false;
     if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     // 后台轮询不切 loading，避免按钮文案/空态反复闪烁
     if (!background) setLoading(true);
-    refreshInFlight.current = true;
     try {
       const list = await window.electronAPI.listApps();
-      setApps(list);
+      // 形态守卫：主进程/构建异常时若返回非数组（如被误包 {ok,data}），
+      // 直接 setApps 会让 buildAppGroups 的 for..of 抛 TypeError → ErrorBoundary
+      // 整树卸载（与 StatusWindow.tsx:261 的 typeof 守卫同一类事故）。原位报错不白屏。
+      if (!Array.isArray(list)) {
+        setApps([]);
+        setError(t('apps.listShapeError'));
+      } else {
+        setApps(list);
+        setError(null);
+      }
       hasLoadedRef.current = true;
-      setError(null);
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
@@ -658,6 +676,53 @@ export default function AppsPage() {
     }
   }
 
+  /**
+   * 应用级启停（B-UI）：startApp/stopApp 两个方法都在 → 走真 IPC（B-BRIDGE 暴露）；
+   * 任一缺失 → 保留原「到状态窗控制执行器」引导，不渲染点了没反应的假按钮。
+   * IPC 只传该行 app 记录的权威定位字段 (appId, releaseKey)；deploymentId 由主进程
+   * 从权威清单解析，渲染层绝不传、不手拼（防伪造）。
+   */
+  async function handleAppControl(group: AppGroup, action: 'start' | 'stop') {
+    const api: unknown = window.electronAPI;
+    const invoke = resolveAppControlInvoke(api, action);
+    if (!invoke || !hasRealAppControl(api)) {
+      setNotice({ kind: 'ok', text: t('apps.controlViaStatus') });
+      requestTabSwitch('status');
+      return;
+    }
+    // stop 优先命中真正在跑的那条（用该行 deploymentId 查本地 running map；
+    // deploymentId 只作本地定位，不进 IPC）。
+    const target = controlTargetOf(group, running, action);
+    const locator = controlLocatorOf(target);
+    if (!locator) {
+      setNotice({ kind: 'err', text: t('apps.controlFail') });
+      return;
+    }
+    const actionLabel = action === 'start' ? t('apps.controlStart') : t('apps.controlStop');
+    const name = group.name ?? group.appId.slice(0, 8);
+    setBusy(group.appId);
+    setNotice({ kind: 'ok', text: t('apps.controlBusy', actionLabel) });
+    try {
+      const res = await invoke(locator.appId, locator.releaseKey);
+      if (res && typeof res === 'object' && res.ok === false) {
+        throw new Error(res.error ?? t('apps.controlFail'));
+      }
+      // 成功即强制重拉 apps:list + apps:running（绕开轮询 in-flight 去重），
+      // 让状态列从 stopped→running / running→stopped 立刻翻转，不靠等 10s。
+      await refresh(true, true);
+      setNotice({ kind: 'ok', text: t('apps.controlDone', actionLabel, name) });
+    } catch (err) {
+      // 失败原位报错 + 重试入口：同一 group / action 再走一次完整链路。
+      setNotice({
+        kind: 'err',
+        text: t('apps.controlFailDetail', ipcErrorMessage(err)),
+        retry: () => { void handleAppControl(group, action); },
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // V4 后续优化（4）：搜索过滤走 useDeferredValue（同 HistoryPage 口径）
   const deferredSearch = useDeferredValue(search);
   const query = deferredSearch.trim().toLocaleLowerCase();
@@ -808,7 +873,7 @@ export default function AppsPage() {
           runModePrefix: runModePrefix(group),
         }}
         status={drawerStatusClass}
-        statusLabel={t(STATUS_LABEL_KEY[status])}
+        statusLabel={t(controlStatusLabelKey(status))}
         avatarClass={avatarClassName(group.name, group.appId, 'lg')}
         avatarInitialText={avatarInitial(group.name)}
         busy={busy}
@@ -904,6 +969,15 @@ export default function AppsPage() {
         </div>
       )}
 
+      {appControlMode === 'guidance' && filteredGroups.length > 0 && (
+        <div className="apps-notice" role="status">
+          <Icon name="bulb" className="icon-xs" /> {t('apps.controlViaStatus')}
+          <button type="button" className="btn btn-sm" onClick={() => requestTabSwitch('status')}>
+            {t('apps.controlViaStatusShort')}
+          </button>
+        </div>
+      )}
+
       {notice && (
         <div
           className={notice.kind === 'ok' ? 'apps-notice' : 'apps-notice apps-notice-err'}
@@ -912,6 +986,13 @@ export default function AppsPage() {
         >
           {notice.kind === 'ok' ? <Icon name="check" className="icon-xs" /> : <Icon name="warning" className="icon-xs" />}
           {notice.text}
+          {notice.retry && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => { const retry = notice.retry; setNotice(null); retry?.(); }}
+            >{t('apps.controlRetry')}</button>
+          )}
         </div>
       )}
 
@@ -1034,7 +1115,7 @@ export default function AppsPage() {
                       <td className="appx-cell-status">
                         <span className={`appx-status appx-status-${status}`}>
                           <span className={`appx-dot appx-dot-${status}`} aria-hidden="true" />
-                          {t(STATUS_LABEL_KEY[status])}
+                          {t(controlStatusLabelKey(status))}
                         </span>
                       </td>
                       <td className="appx-cell-deployed appx-num">
@@ -1073,6 +1154,21 @@ export default function AppsPage() {
                             onClick={() => void handleOpenFolder(group.entries[0], false)}
                             title={t('apps.openFolderTitle')}
                           >{t('appx.action.folder')}</button>
+                          <button
+                            type="button"
+                            className="btn btn-sm appx-action-btn"
+                            disabled={Boolean(busy)}
+                            title={appControlMode === 'buttons'
+                              ? t('apps.controlActionTitle')
+                              : t('apps.controlViaStatusTitle')}
+                            onClick={() => void handleAppControl(group, status === 'running' ? 'stop' : 'start')}
+                          >
+                            {busy === appId
+                              ? t('apps.controlBusy')
+                              : appControlMode === 'buttons'
+                                ? (status === 'running' ? t('apps.controlStop') : t('apps.controlStart'))
+                                : t('apps.controlViaStatusShort')}
+                          </button>
                           <details className="appx-menu">
                             <summary
                               className="btn btn-sm appx-menu-trigger"
@@ -1161,10 +1257,10 @@ export default function AppsPage() {
                     )}
                     <span
                       className={`appx-compact-run appx-status-${status}`}
-                      title={t(STATUS_LABEL_KEY[status])}
+                      title={t(controlStatusLabelKey(status))}
                     >
                       <span className={`appx-dot appx-dot-${status}`} aria-hidden="true" />
-                      {t(STATUS_LABEL_KEY[status])}
+                      {t(controlStatusLabelKey(status))}
                     </span>
                   </span>
                   <span className="appx-compact-sub">

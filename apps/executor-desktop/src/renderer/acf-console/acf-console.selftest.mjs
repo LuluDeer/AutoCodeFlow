@@ -1,0 +1,377 @@
+/**
+ * AcfConsole renderer 纯函数自检（单文件，node 直接运行）。
+ *
+ * 覆盖：状态机分支、脱敏 session 视图、列表排序/状态标签、信封归一、api 守卫。
+ * 不跑 tsc/vite/jest，不做全量编译；只用 TypeScript  transpileModule 逐文件求值。
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rendererRoot = resolve(here, '..');
+
+function loadTsModule(file, deps = {}) {
+  const source = readFileSync(file, 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    fileName: file,
+  }).outputText;
+  const mod = { exports: {} };
+  const requireShim = (spec) => {
+    if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    throw new Error(`acf-console selftest: ${file} 出现未注入依赖 ${spec}`);
+  };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
+  return mod.exports;
+}
+
+const ipcError = loadTsModule(resolve(rendererRoot, 'ipc-error.ts'));
+const vm = loadTsModule(resolve(here, 'view-model.ts'));
+const api = loadTsModule(resolve(here, 'api.ts'), {
+  '../ipc-error': ipcError,
+  './view-model': vm,
+});
+
+let passed = 0;
+function check(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`ok - ${name}`);
+}
+async function asyncTest(name, fn) {
+  await fn();
+  passed += 1;
+  console.log(`ok - ${name}`);
+}
+async function rejects(promise, pattern) {
+  try {
+    await promise;
+  } catch (err) {
+    check(pattern.test(err instanceof Error ? err.message : String(err)), `错误信息不匹配：${err}`);
+    return;
+  }
+  throw new Error('期望 Promise reject，实际 resolved');
+}
+
+// ── 1. 状态机三分支 + 过期回落 ─────────────────────────────────────
+test('状态机：未配置 → 登录 → 就绪，过期会话回落登录', () => {
+  const now = 1_700_000_000_000;
+  const session = { username: 'alice', role: 'admin', expiresAt: now + 60_000, authenticated: true };
+  check(vm.consoleStageOf({ adminApiUrl: '', session, now }) === 'unconfigured', '未配置应引导设置');
+  check(vm.consoleStageOf({ adminApiUrl: '   ', session, now }) === 'unconfigured', '空白地址视为未配置');
+  check(vm.consoleStageOf({ adminApiUrl: 'http://localhost:3000', session: null, now }) === 'login', '无会话应登录');
+  check(vm.consoleStageOf({ adminApiUrl: 'http://localhost:3000', session, now }) === 'ready', '有效会话应就绪');
+  check(vm.consoleStageOf({ adminApiUrl: 'http://localhost:3000', session, now: now + 60_001 }) === 'login', '过期会话应重新登录');
+});
+
+// ── 2. 脱敏 session 视图判据 ────────────────────────────────────────
+test('脱敏视图：仅四字段，token/refresh/password 不进渲染层', () => {
+  const raw = {
+    username: ' alice ',
+    role: 'admin',
+    expiresAt: 1_700_000_060_000,
+    authenticated: true,
+    accessToken: 'SECRET_ACCESS',
+    refreshToken: 'SECRET_REFRESH',
+    password: 'SECRET_PW',
+  };
+  const view = vm.sanitizeSessionView(raw);
+  check(view !== null, '已登录视图不应为 null');
+  check(JSON.stringify(Object.keys(view).sort()) === JSON.stringify(['authenticated', 'expiresAt', 'role', 'username']), '视图字段白名单被破坏');
+  check(!JSON.stringify(view).includes('SECRET'), '视图泄漏了 token/密码');
+  check(vm.sanitizeSessionView(null) === null, '未登录 data:null 应归一为 null');
+  check(vm.sanitizeSessionView({ ...raw, authenticated: false }) === null, 'authenticated:false 应归一为 null');
+  check(vm.isSessionExpired(view, 1_700_000_060_001), '过期判据错误');
+});
+
+// ── 3. 审批排序 + 状态标签 ──────────────────────────────────────────
+test('审批：按创建时间升序，非法时间落底；状态标签收敛', () => {
+  const items = [
+    { sessionId: 's2', key: 'b', createdAt: '2026-01-02T00:00:00Z', status: 'denied' },
+    { sessionId: 's1', key: 'a', createdAt: 'bad-date', status: 'pending' },
+    { sessionId: 's0', key: 'a', createdAt: '2026-01-01T00:00:00Z', status: 'granted' },
+  ];
+  const views = vm.toApprovalViews({ items }, 'bad list');
+  check(views.map((v) => v.sessionId).join(',') === 's0,s2,s1', '审批排序错误');
+  check(vm.approvalStatusToken('consumed') === 'granted', 'consumed 应投影为已允许');
+  check(vm.approvalStatusToken('rejected') === 'denied', 'rejected 应投影为已拒绝');
+  check(vm.approvalStatusToken('??') === 'unknown', '未知状态不得伪造');
+  check(views[0].identity.includes('s0'), '审批 identity 应含会话 ID');
+});
+
+// ── 4. SOP / 执行器 / 项目排序与状态标签 ────────────────────────────
+test('列表：SOP 倒序、执行器在线优先、项目倒序；草稿状态可识别', () => {
+  const sops = vm.toSopDraftViews([
+    { id: 'sop-1', title: 'Old', currentVersion: '1.2.0', updatedAt: '2026-01-01T00:00:00Z', status: 'published' },
+    { id: 'sop-2', title: 'New', currentVersion: null, updatedAt: '2026-02-01T00:00:00Z', status: 'draft' },
+  ], 'bad sops');
+  check(sops.map((s) => s.id).join(',') === 'sop-2,sop-1', 'SOP 应按更新时间倒序');
+  check(vm.sopStatusToken('draft') === 'draft' && vm.sopStatusToken('archived') === 'deprecated', 'SOP 状态标签错误');
+
+  const executors = vm.toExecutorViews([
+    { id: 'e1', name: 'Zeta', status: 'offline' },
+    { id: 'e2', name: 'Alpha', status: 'online' },
+  ], 'bad executors');
+  check(executors.map((e) => e.id).join(',') === 'e2,e1', '在线执行器应排前');
+  check(vm.executorStatusToken('running') === 'online' && vm.executorStatusToken('disconnected') === 'offline', '执行器状态标签错误');
+
+  const projects = vm.toProjectViews({ items: [
+    { id: 'p1', name: 'A', updatedAt: '2026-01-01T00:00:00Z' },
+    { id: 'p2', name: 'B', updatedAt: '2026-03-01T00:00:00Z' },
+  ] }, 'bad projects');
+  check(projects.map((p) => p.id).join(',') === 'p2,p1', '项目应按更新时间倒序');
+});
+
+// ── 5. 信封/列表守卫与配置值格式化 ──────────────────────────────────
+test('信封：ok:false 抛主进程消息；裸数组/{items} 均归一；配置值只读格式化', () => {
+  let threw = false;
+  try { vm.expectOk({ ok: false, error: '权限不足' }, 'fallback'); } catch (err) {
+    threw = err instanceof Error && err.message.includes('权限不足');
+  }
+  check(threw, 'ok:false 不得吞掉主进程错误');
+  check(vm.readList([1, 2], 'bad').length === 2, '裸数组应归一');
+  check(vm.readList({ items: [1, 2] }, 'bad').length === 2, '{items} 应归一');
+  threw = false;
+  try { vm.readList({ data: [] }, 'bad list'); } catch { threw = true; }
+  check(threw, '非法列表形态应抛错');
+  check(vm.formatConfigValue({ a: 1 }).includes('"a"'), '对象应 pretty JSON');
+  check(vm.formatConfigValue(null) === '—', 'null 应显式占位');
+});
+
+// ── 6. api 守卫：缺方法只 reject，不同步抛；错误不吞 ────────────────
+await asyncTest('api：桥缺失/信封错误均可读，getSession 脱敏且不保留 token', async () => {
+  globalThis.window = {};
+  let syncThrew = false;
+  let pending;
+  try { pending = api.login({ username: 'u', password: 'p' }); } catch { syncThrew = true; }
+  check(!syncThrew, '桥方法缺失时不得同步抛（StatusWindow.tsx:261 事故）');
+  await rejects(pending, /acfConsole\.login 缺失/);
+
+  const base = { ok: true, data: null };
+  globalThis.window = { electronAPI: { acfConsole: {
+    login: async () => ({ ok: true, data: { accessToken: 'LEAK' } }),
+    logout: async () => base,
+    getSession: async () => ({ ok: true, data: {
+      username: 'alice', role: 'admin', expiresAt: Date.now() + 1000,
+      authenticated: true, accessToken: 'LEAK', refreshToken: 'LEAK',
+    } }),
+    listPendingApprovals: async () => ({ ok: false, error: 'no permission' }),
+    decideApproval: async () => base,
+    listSopDrafts: async () => base,
+    publishSop: async () => base,
+    assignSop: async () => base,
+    listExecutors: async () => base,
+    listProjects: async () => base,
+    getSystemConfig: async () => base,
+  } } };
+
+  check(api.isAcfConsoleBridgeAvailable(), '全方法齐备时桥应可用');
+  check((await api.login({ username: 'u', password: 'p' })) === undefined, 'login 不应把返回 data 暴露给渲染层');
+  const session = await api.getSession();
+  check(session && session.username === 'alice', 'getSession 应返回脱敏视图');
+  check(!JSON.stringify(session).includes('LEAK'), 'getSession 不得泄漏 token');
+  await rejects(api.listPendingApprovals(), /no permission/);
+
+  globalThis.window = {};
+  check(!api.isAcfConsoleBridgeAvailable(), '无桥时应显式不可用');
+  delete globalThis.window;
+});
+
+// ── 7. 双语文案成对（静态源码判据） ─────────────────────────────────
+test('i18n：workbench-texts zh/en 键位与顺序一致', () => {
+  const src = readFileSync(resolve(rendererRoot, 'workbench-texts.ts'), 'utf8');
+  const zhStart = src.indexOf('  zh: {');
+  const enStart = src.indexOf('  en: {');
+  check(zhStart !== -1 && enStart !== -1, '缺少 zh/en 表');
+  const keys = (block) => [...block.matchAll(/^    '([A-Za-z0-9.]+)':/gm)].map((m) => m[1]);
+  const zh = keys(src.slice(zhStart, enStart));
+  const en = keys(src.slice(enStart));
+  check(zh.length > 0 && zh.join('\n') === en.join('\n'), 'zh/en 键位不对齐');
+  check(zh.includes('shell.tab.console') && zh.includes('acfConsole.approval.title'), '缺少新增文案键');
+  check(zh.includes('acfConsole.intro.title') && en.includes('acfConsole.intro.title'), 'Console 价值区文案必须 zh/en 成对');
+  check(zh.includes('acfConsole.intro.note') && en.includes('acfConsole.intro.note'), 'Console 价值区说明必须 zh/en 成对');
+});
+
+// ── 8. D3 设备：排序 + source 标签映射 ───────────────────────────────
+test('D3 设备：toMyDeviceViews 排序（在线优先→login 优先→名称）且 source 归一', () => {
+  const rows = [
+    { id: 'd-off', name: 'A-off', address: 'a1', status: 'offline', source: 'login' },
+    { id: 'd-dir', name: 'B-dir', address: 'b1', status: 'online', source: 'direct' },
+    { id: 'd-log', name: 'C-log', address: 'c1', status: 'online', source: 'login' },
+    { id: 'd-dirty', name: 'D', source: 'ROOT' },
+    { id: '', name: 'no-id' },
+  ];
+  const views = vm.toMyDeviceViews(rows, 'bad devices');
+  check(views.map((v) => v.id).join(',') === 'd-log,d-dir,d-dirty,d-off', '设备排序错误');
+  check(vm.deviceSourceToken('LOGIN') === 'login' && vm.deviceSourceToken('DIRECT') === 'direct', 'source 归一错误');
+  check(vm.deviceSourceToken('ROOT') === 'unknown', '脏 source 不得伪造');
+  check(views.find((v) => v.id === 'd-dir').source === 'direct', 'direct 来源丢失');
+  check(views.length === 4, '缺 id 的脏行应剔除');
+});
+
+// ── 9. D3 设备：source/binding 文案 zh/en 成对 ────────────────────────
+test('D3 文案：DEVICE_TEXTS zh/en 键位逐字一致', () => {
+  const zh = Object.keys(vm.DEVICE_TEXTS.zh);
+  const en = Object.keys(vm.DEVICE_TEXTS.en);
+  check(zh.length >= 20 && zh.join('\n') === en.join('\n'), '设备文案 zh/en 键位不对齐');
+  const dtZh = vm.createDeviceTexts('zh');
+  const dtEn = vm.createDeviceTexts('en');
+  check(dtZh('device.source.login') === '登录注册' && dtEn('device.source.login') === 'Login', 'source 文案错误');
+  check(dtZh('not.a.key') === 'not.a.key', '缺键应回退键名');
+});
+
+// ── 10. D3 设备：绑定申请状态判据（repeat 只表示已存在，阶段看 status）─
+test('D3 绑定状态：裸 data 与 {ok,data} 信封同判据，repeat 不等于 pending', () => {
+  check(vm.bindingRequestToken(null) === 'none', '空值应为 none');
+  check(vm.bindingRequestToken({ status: 'pending', repeat: true }) === 'pending', 'pending 应识别');
+  check(vm.bindingRequestToken({ status: 'granted', repeat: true }) === 'granted', 'granted 优先于 repeat');
+  check(vm.bindingRequestToken({ status: 'denied' }) === 'denied', 'denied 应识别');
+  check(vm.bindingRequestToken({ status: 'expired' }) === 'expired', 'expired 应识别');
+  check(vm.bindingRequestToken({ repeat: true }) === 'pending', '无 status 但 repeat=true 按待审');
+  check(vm.bindingRequestToken({ ok: true, data: { status: 'approved' } }) === 'granted', '信封 granted 应识别');
+  check(vm.bindingRequestToken({ ok: false, error: 'x' }) === 'none', '失败信封不应伪造状态');
+});
+
+// ── 11. D3 api 守卫：三方法缺桥时只 reject 不崩树 ──────────────────────
+await asyncTest('D3 api：registerForUser/listMyExecutors/requestBinding 缺方法与信封错误可读', async () => {
+  globalThis.window = { electronAPI: { acfConsole: {} } };
+  check(!api.isAcfConsoleBridgeAvailable(), '缺老方法时整桥应不可用');
+  for (const call of [
+    () => api.registerForUser({ appName: 'a', address: 'b' }),
+    () => api.listMyExecutors(),
+    () => api.requestBinding({ executorId: 'd-1' }),
+  ]) {
+    let syncThrew = false;
+    let pending;
+    try { pending = call(); } catch { syncThrew = true; }
+    check(!syncThrew, '桥方法缺失不得同步抛');
+    await rejects(pending, /缺失/);
+  }
+  const ok = { ok: true, data: [] };
+  globalThis.window = { electronAPI: { acfConsole: {
+    login: async () => ok, logout: async () => ok, getSession: async () => ({ ok: true, data: null }),
+    listPendingApprovals: async () => ok, decideApproval: async () => ok, listSopDrafts: async () => ok,
+    publishSop: async () => ok, assignSop: async () => ok, listExecutors: async () => ok,
+    listProjects: async () => ok, getSystemConfig: async () => ok,
+    registerForUser: async () => ({ ok: true, data: { executor: { id: 'd-1' } } }),
+    listMyExecutors: async () => ok,
+    requestBinding: async () => ({ ok: false, error: 'conflict' }),
+  } } };
+  check(api.isAcfConsoleBridgeAvailable(), '老方法齐备即桥可用（新三方法不进 REQUIRED）');
+  const reg = await api.registerForUser({ appName: 'a', address: 'b' });
+  check(reg.executor.id === 'd-1', '注册应透传 data');
+  await rejects(api.requestBinding({ executorId: 'd-1' }), /conflict/);
+  await rejects(api.registerForUser({ appName: '', address: 'b' }), /不能为空/);
+  delete globalThis.window;
+});
+
+// ── 12. D3 envelope 归一：合法 data 读取 / 缺 data 抛 / ok:false 透传错误 ─
+test('D3 envelope：readEnvelopeData 归一三分支', () => {
+  check(Array.isArray(vm.readEnvelopeData({ ok: true, data: [] }, 'fallback')), 'data 应透传');
+  let threw = false;
+  try { vm.readEnvelopeData({ ok: true }, 'fallback'); } catch (e) {
+    threw = e instanceof Error && e.message.includes('缺少 data');
+  }
+  check(threw, '缺 data 应抛');
+  threw = false;
+  try { vm.normalizeEnvelope({ ok: false, error: 'no permission' }, 'fallback'); } catch (e) {
+    threw = e instanceof Error && e.message.includes('no permission');
+  }
+  check(threw, 'ok:false 应透传主进程错误');
+});
+
+// ── R3-UX：Round3 三处体验修复的四条纯判据 ─────────────────────────────
+{
+  const rd = (...p) => readFileSync(resolve(rendererRoot, ...p), 'utf8');
+  const s = rd('pages', 'StatusWindow.tsx');
+  const lt = rd('local-agent', 'texts.ts');
+  const ins = rd('local-agent', 'components', 'SessionInspector.tsx');
+  const wt = rd('workbench-texts.ts');
+  const cs = rd('pages', 'AcfConsole.tsx');
+  const pi = rd('acf-console', 'components', 'PlatformIntro.tsx');
+  const css = rd('styles', 'acf-console.css');
+  const { concurrencyGauge } = await import('../concurrency-gauge.ts');
+  check(s.includes('setConfig(snapshot.config ?? {})') && !/config\.[A-Za-z_$]/.test(s) && s.includes("statusConfigNumber(config, 'maxConcurrentTasks')") && concurrencyGauge(3, undefined).known === false && concurrencyGauge(3, undefined).state === 'unknown', 'P1：config 缺失必须降级且并发表上限未知');
+  check(lt.includes("'localWb2.capability.connected': '已连接中台 · 可用中台模型、自动领取任务、自动留存执行证据'") && lt.includes("'localWb2.capability.offline': '离线模式 · 连接中台后可解锁这些能力'") && !/relay LLM|SOP 指派|产物上报|relay 选项/.test(lt) && ins.includes("lt('localWb2.capability.connected')"), 'P2：能力区必须是业务价值句且无技术术语');
+  const login = cs.slice(cs.indexOf("{stage === 'login' ?"), cs.indexOf("{stage === 'ready' ?"));
+  check(login.includes('<PlatformIntro />') && pi.includes('data-platform-intro="visible"') && css.includes('.acfc-login-layout') && css.includes('.acfc-intro-points'), 'P2：Console 登录态必须渲染右侧价值区');
+  const z = wt.indexOf('  zh: {'), e = wt.indexOf('  en: {'), keys = (b) => [...b.matchAll(/^    '([A-Za-z0-9.]+)':/gm)].map((m) => m[1]);
+  const zk = keys(wt.slice(z, e)), ek = keys(wt.slice(e));
+  check(zk.length > 0 && zk.join('\n') === ek.join('\n') && ['acfConsole.intro.title', 'acfConsole.intro.desc', 'acfConsole.intro.note'].every((k) => zk.includes(k) && ek.includes(k)), 'P2：价值区 zh/en 键位必须成对');
+}
+
+// ── R19：会话失效判据 + 两处 catch 接线（消除 renderer「假已登录」）────
+{
+  const catchBody = (src, fnStart) => {
+    const start = src.indexOf(fnStart);
+    check(start !== -1, `缺少函数 ${fnStart}`);
+    const at = src.indexOf('catch (err) {', start);
+    check(at !== -1, `${fnStart} 缺少 catch 分支`);
+    const end = src.indexOf('} finally {', at);
+    check(end !== -1, `${fnStart} 的 catch 未接到 finally`);
+    return src.slice(at, end);
+  };
+
+  test('R19 判据：中文失效文案（登录态已失效 / 请重新登录）命中', () => {
+    check(vm.isAuthInvalidationError(new Error('登录态已失效，请重新登录')), '中文失效 Error 应命中');
+    check(vm.isAuthInvalidationError('登录态已失效'), '纯字符串失效文案应命中');
+    check(vm.isAuthInvalidationError('会话过期，请重新登录'), '请重新登录应命中');
+  });
+
+  test('R19 判据：英文 unauthorized / 401 大小写不敏感', () => {
+    check(vm.isAuthInvalidationError(new Error('UNAUTHORIZED')), '大写 UNAUTHORIZED 应命中');
+    check(vm.isAuthInvalidationError('Unauthorized: token expired'), '混合大小写应命中');
+    check(vm.isAuthInvalidationError(new Error('HTTP 401')), '401 状态码应命中');
+    check(vm.isAuthInvalidationError('401 Unauthorized'), '401 + 英文应命中');
+  });
+
+  test('R19 判据：Error / 字符串 / 带 message 对象同判据', () => {
+    check(vm.isAuthInvalidationError({ message: '登录态已失效' }), '带 message 的对象应命中');
+    check(vm.isAuthInvalidationError({ message: 'unauthorized' }), '对象 message 应大小写不敏感');
+    check(vm.isAuthInvalidationError(new Error(
+      "Error invoking remote method 'acfConsole:decideApproval': Error: Unauthorized",
+    )), 'IPC 包装后的失效错误应命中');
+  });
+
+  test('R19 反例：普通网络/业务错误不触发登出，且改写文案固定', () => {
+    for (const sample of [
+      new Error('网络超时，请稍后重试'), '权限不足', new Error('审批提交失败'),
+      '500 Internal Server Error', null, undefined, {}, 401,
+    ]) {
+      check(!vm.isAuthInvalidationError(sample), `普通错误不得误判：${String(sample)}`);
+    }
+    check(vm.AUTH_INVALIDATION_MESSAGE === '登录已失效，请重新登录', '失效改写文案不对');
+  });
+
+  test('R19 接线：runRowAction catch 识别失效并原位改写行错误', () => {
+    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const body = catchBody(src, 'async function runRowAction');
+    check(body.includes('isAuthInvalidationError(err)'), 'runRowAction catch 未调用失效判据');
+    check(body.includes('refreshInvalidatedSession(setSession)'), 'runRowAction catch 未回读会话');
+    check(body.includes('authMessage ?? message') && body.includes('setRowErrors'), 'runRowAction 未原位改写错误');
+  });
+
+  test('R19 接线：loadSection catch 识别失效并原位改写分区错误', () => {
+    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const body = catchBody(src, 'async function loadSection');
+    check(body.includes('isAuthInvalidationError(err)'), 'loadSection catch 未调用失效判据');
+    check(body.includes('refreshInvalidatedSession(setSession)'), 'loadSection catch 未回读会话');
+    check(body.includes('authMessage ?? message') && body.includes('setSectionErrors'), 'loadSection 未原位改写错误');
+  });
+
+  test('R19 回退：仅 getSession 明确 null 才 setSession(null)，主函数同步刷新', () => {
+    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const vmSrc = readFileSync(resolve(here, 'view-model.ts'), 'utf8');
+    check(src.includes('setSession(null)'), '缺少 setSession(null)：状态机不会回退登录分区');
+    check(src.includes('AUTH_INVALIDATION_MESSAGE') && src.includes('isAuthInvalidationError'), '主函数未接纯函数/改写文案');
+    check(/await api\.getSession\(\)/.test(src) && !/await api\.getSession\(\)/.test(vmSrc), '会话回读应在页面 helper，纯函数层保持无副作用');
+    check(vm.consoleStageOf({ adminApiUrl: 'http://x', session: null }) === 'login', 'null session 必须回退登录分区');
+  });
+}
+
+console.log(`acf-console selftest: ${passed} cases passed`);

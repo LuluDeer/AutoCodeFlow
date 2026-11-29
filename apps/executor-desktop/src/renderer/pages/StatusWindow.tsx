@@ -9,13 +9,26 @@ import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // V4 后续优化（6）i18n 二期：状态页文案入双语表（zh 值与原硬编码逐字一致）。
-import { createCfgTexts, resolveRendererLocale } from '../i18n';
+import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 // PLAN-EXECUTOR-DESKTOP-UX 2.1：并发饱和度是纯算术（除零/NaN/超额/阈值配色
 // 都只在一处），抽到 concurrency-gauge.ts 由 test:renderer 真执行断言。
 import { concurrencyGauge } from '../concurrency-gauge';
 import RunningTaskChip from './status/RunningTaskChip';
 import WorkbenchOpenButton from './status/WorkbenchOpenButton';
-import { formatCopyLiveText, formatFailureTime, formatFailureTitle, formatRunningDuration, formatRunningMs, stopActionGate, useStatusCtrlF } from './status/status-helpers';
+import {
+  agentPollingLabelKey,
+  connectionStatusLabelKey,
+  formatCopyLiveText,
+  formatFailureTime,
+  formatFailureTitle,
+  formatRunningDuration,
+  formatRunningMs,
+  normalizeConnectionCenter,
+  statusConfigNumber, statusConfigText,
+  stopActionGate,
+  useStatusCtrlF,
+  type ConnectionCenterView,
+} from './status/status-helpers';
 import { useNowTicker } from '../time-tick';
 const locale = resolveRendererLocale(() => navigator.language);
 const t = createCfgTexts(locale);
@@ -386,6 +399,11 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [agentStatus, setAgentStatus] = useState<AgentStatusSnapshot | null>(null);
   const [agentStatusError, setAgentStatusError] = useState<string | null>(null);
+  // 中台连接面板：getHealthPanel 只给三段投影，adminApi 探针/最近成功时刻
+  // 走可选字段守卫；任一条失败都只降级对应几行，不炸整页。
+  const [centerPanel, setCenterPanel] = useState<unknown>(null);
+  const [centerProbe, setCenterProbe] = useState<unknown>(null);
+  const [centerPanelError, setCenterPanelError] = useState<string | null>(null);
   const [workbenchError, setWorkbenchError] = useState<string | null>(null);
   // 右栏「日志文件」快捷区（与全屏查看器共用 listLogFiles IPC）
   const [logFiles, setLogFiles] = useState<Array<{ label: string; path: string; date: string }>>([]);
@@ -417,13 +435,13 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const stopGate = stopActionGate(allRecords);
   // 2.1：并发饱和度（running/max）。两个数都来自**已有**通道，无新 IPC：
   //   · running ← 上面那份全量 records（同一份数据，不再发一次 getHistory）；
-  //   · max     ← executor:status 已返回的 config.maxConcurrentTasks（与设置页
+  //   · max     ← executor:status 已返回的 config?.maxConcurrentTasks（与设置页
   //               及 executor-node 的 MAX_CONCURRENT_TASKS 同源）。
   // 配置读不到时 max 为 0 → gauge.known=false → 显示「N/—」而不是「N/0」
   // （后者会被读成"上限是 0、一切都超额"）。
   const gauge = useMemo(
-    () => concurrencyGauge(runningCount, config.maxConcurrentTasks),
-    [runningCount, config.maxConcurrentTasks],
+    () => concurrencyGauge(runningCount, statusConfigNumber(config, 'maxConcurrentTasks')),
+    [runningCount, config],
   );
   // V4-3（I-05 右栏）：最近失败 Top3（全量 records，按开始时间倒序）。
   // records 未知（null）时整卡不渲染——不谎报「没有失败」。
@@ -488,7 +506,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
         if (cancelled) return;
         setStatus(snapshot.status as Status);
         setRunning(snapshot.running);
-        setConfig(snapshot.config);
+        setConfig(snapshot.config ?? {});
         setActionError(null);
       })
       .catch((err: unknown) => {
@@ -579,6 +597,53 @@ export default function StatusWindow({ active }: { active: boolean }) {
     }, 2_000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [active]);
+
+  // 中台连接态：主数据源是既有 diagnostics:health-panel，adminApi 探针用既有
+  // config:test-connection 补一行；两者都缺时只显示「离线工作台模式」，不报错。
+  useEffect(() => {
+    if (!active) return;
+    const api = window.electronAPI;
+    const getHealthPanel = api?.getHealthPanel;
+    const testConnection = api?.testConnection;
+    const rawUrl = statusConfigText(config, 'adminApiUrl');
+    let cancelled = false;
+    let inFlight = false;
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      let panel: unknown = null;
+      let probe: unknown = null;
+      let panelError: string | null = null;
+      try {
+        if (typeof getHealthPanel === 'function') {
+          try {
+            panel = await getHealthPanel();
+          } catch (err) {
+            panelError = ipcErrorMessage(err);
+          }
+        } else {
+          panelError = t('status.centerPanelUnsupported');
+        }
+        if (rawUrl.trim() && rawUrl.trim() !== '—' && typeof testConnection === 'function') {
+          try {
+            probe = await testConnection(rawUrl);
+          } catch (err) {
+            probe = { ok: false, message: ipcErrorMessage(err) };
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setCenterPanel(panel);
+          setCenterProbe(probe);
+          setCenterPanelError(panelError);
+        }
+        inFlight = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 10_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [active, statusConfigText(config, 'adminApiUrl')]);
 
   // F-32（UIUX 审计）：右栏日志文件列表加载。读取失败不再静默为空列表
   // （空态会谎报「暂无日志文件」）——错误态 + 重试。
@@ -779,10 +844,8 @@ export default function StatusWindow({ active }: { active: boolean }) {
     if (file) handleRailOpenFile(file.path);
   }
 
-  const port = String(config.executorPort || 8002);
-  const addr = String(config.executorAddressPublic || '');
-  const name = String(config.executorName || 'Executor');
-  const apiUrl = String(config.adminApiUrl || '—');
+  const port = String(statusConfigNumber(config, 'executorPort', 8002));
+  const addr = statusConfigText(config, 'executorAddressPublic'), name = statusConfigText(config, 'executorName', 'Executor');
 
 
   async function handleOpenWorkbench() {
@@ -809,6 +872,17 @@ export default function StatusWindow({ active }: { active: boolean }) {
     : status === 'pending' && pendingAction === 'stop'
       ? t('status.desc.stopping')
       : (STATUS_DESC[status] ?? t('status.desc.unknown'));
+  const centerView: ConnectionCenterView = useMemo(
+    () => normalizeConnectionCenter({
+      adminApiUrl: statusConfigText(config, 'adminApiUrl'),
+      panel: centerPanel,
+      probe: centerProbe,
+      agentStatus,
+      agentError: agentStatusError,
+      panelError: centerPanelError,
+    }),
+    [config, centerPanel, centerProbe, agentStatus, agentStatusError, centerPanelError],
+  );
 
   return (
     <>
@@ -1090,7 +1164,10 @@ export default function StatusWindow({ active }: { active: boolean }) {
                   让给「最近失败」高频信息 */}
               <div className="overview-row">
                 <span className="overview-label"><Icon name="server" className="overview-label-icon" />{t('status.platformLabel')}</span>
-                <CopyValue value={apiUrl} />
+                <CopyValue
+                  value={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                  display={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                />
               </div>
               <div className="overview-row">
                 <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.publicLabel')}</span>
@@ -1101,6 +1178,48 @@ export default function StatusWindow({ active }: { active: boolean }) {
                 <Icon name="external" className="icon-xs" /> {t('status.openWorkbench')}
               </button>
             </section>
+
+            {/* 中台连接并列主视图：在线态显示脱敏地址 + 探针 + 心跳 + Agent 轮询；
+                未配置中台时明确显示离线工作台模式，不拿空白/错误冒充。 */}
+            <section className="overview-card" aria-label={t('status.centerHeading')}>
+              <div className="overview-heading">{t('status.centerHeading')}</div>
+              {centerView.offlineMode ? (
+                <div className="overview-agent-entry">
+                  <span className="overview-agent-entry-text">{t('status.centerOfflineMode')}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="server" className="overview-label-icon" />{t('status.centerApiLabel')}</span>
+                    <CopyValue
+                      value={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                      display={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                    />
+                  </div>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="activity" className="overview-label-icon" />{t('status.centerProbeLabel')}</span>
+                    <span className={`health-badge is-${centerView.adminApi}`}>{t(connectionStatusLabelKey(centerView.adminApi))}</span>
+                  </div>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.centerHeartbeatLabel')}</span>
+                    <span className={`health-badge is-${centerView.heartbeat}`}>{t(connectionStatusLabelKey(centerView.heartbeat))}</span>
+                  </div>
+                  <div className="overview-agent-meta">
+                    <span>{t('status.centerHeartbeatAt', centerView.heartbeatLastSuccessAt !== null
+                      ? formatLocaleDateTime(centerView.heartbeatLastSuccessAt)
+                      : t('status.centerHeartbeatNever'))}</span>
+                    <span>{t('status.centerRegistration', t(connectionStatusLabelKey(centerView.adminRegistration)))}</span>
+                    <span>{t('status.centerAgentPolling', t(agentPollingLabelKey(centerView.agentPolling)))}</span>
+                    {centerView.recentError && (
+                      <span className="overview-agent-hint" title={centerView.recentError}>
+                        {t('status.centerRecentError', centerView.recentError)}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+
             {agentStatus && !agentStatus.enabled ? (
               <section className="overview-card" aria-label={t('status.agentHeading')}>
                 <div className="overview-heading">{t('status.agentHeading')}</div>

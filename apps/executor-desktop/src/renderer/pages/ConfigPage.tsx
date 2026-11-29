@@ -54,6 +54,10 @@ import { normalizeSearchTerm, searchResultsOf } from './config/search-index';
 import { fieldErrorProps } from './config/agent-matrix';
 import AgentPermissionMatrix from './config/AgentPermissionMatrix';
 import ConfigSearchBox from './config/ConfigSearchBox';
+// Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
+// 本页只留 import + 挂载，守住 size-caps 棘轮预算。
+import LocalModelSection from './config/LocalModelSection';
+import { useLocalModelDeepLink, useConnectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
 // 绑定搬到 pages/config/use-config-writer.ts；其中的**判定**分支（保存前置三态、
@@ -133,7 +137,7 @@ function HintDetails({ label, children }: {
 // 连接与身份（首次安装即填 + 名称/并发）、网络、Python、Agent（实验性；
 // 「实验性」是重要成熟度信号，nav 标签不改「高级」）、关于与更新（低频
 // 运维项收拢）。nav 顺序不变；`general` 更名 `about`（旧 id 无残留）。
-type SectionId = 'connection' | 'network' | 'python' | 'agent' | 'about';
+type SectionId = 'connection' | 'network' | 'python' | 'agent' | 'localModel' | 'about';
 
 // N-04：label/desc 不再内联中文，键进 CFG_TEXTS（cfg.section.*，双语成对）。
 const SECTIONS: { id: SectionId; icon: IconName; labelKey: string; descKey: string }[] = [
@@ -144,6 +148,9 @@ const SECTIONS: { id: SectionId; icon: IconName; labelKey: string; descKey: stri
   // 入口**——运维只能去手工编辑 userData 里的 config.json，实际等于不可用。
   { id: 'python',     icon: 'terminal', labelKey: 'cfg.section.python', descKey: 'cfg.section.pythonDesc' },
   { id: 'agent',      icon: 'bot', labelKey: 'cfg.section.agent', descKey: 'cfg.section.agentDesc' },
+  // Round10：本地模型与 Agent 同属「运行时」心智组——离线工作台的模型来自这里，
+  // 排在 agent 之后 / about 之前，工作台深链直接落到本项。
+  { id: 'localModel', icon: 'spark', labelKey: 'cfg.section.localModel', descKey: 'cfg.section.localModelDesc' },
   { id: 'about',      icon: 'gear', labelKey: 'cfg.section.about', descKey: 'cfg.section.aboutDesc' },
 ];
 
@@ -155,6 +162,9 @@ const SECTION_KEYS: Record<SectionId, string[]> = {
   network: ['executorHost', 'executorPort', 'executorAddressPublic', 'pullMode'],
   python: ['uvPath', 'uvPythonInstallMirror', 'uvPythonInstallDir', 'pypiRegistryUrl', 'interpreterDownloadTimeoutMs'],
   agent: ['agentEnabled', 'agentPermissionProfile', 'agentCodeExecution', 'agentHostAccess', 'agentTaskExecution', 'agentAllowedApps', 'agentAllowedDomains'],
+  // 本地模型走独立 IPC（getProviders/saveProvider）+ config:save 停用，不进通用表单
+  // ⇒ 没有可标脏的 form 字段，空数组只让 dirtySectionsOf 认识这个分区。
+  localModel: [],
   about: ['logLevel', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'notifyQuietStart', 'notifyQuietEnd', 'uiLanguage'],
 };
 
@@ -162,7 +172,7 @@ const SECTION_KEYS: Record<SectionId, string[]> = {
 // 分组标题走 cfgx.nav.*（11px / --text3），不再是每项下方的副标题。
 const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
   { labelKey: 'cfgx.nav.basic', sections: ['connection', 'network'] },
-  { labelKey: 'cfgx.nav.runtime', sections: ['python', 'agent'] },
+  { labelKey: 'cfgx.nav.runtime', sections: ['python', 'agent', 'localModel'] },
   { labelKey: 'cfgx.nav.system', sections: ['about'] },
 ];
 
@@ -545,6 +555,9 @@ export default function ConfigPage() {
   const onSwitchSection = useCallback((index: number) => {
     setActive(SECTIONS[index].id);
   }, []);
+  // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
+  useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
+  useConnectionDeepLink(useCallback(() => setActive('connection'), []));
   // 初值只服务于"首次渲染、监听器尚未可能被触发"的那一瞬（渲染期紧接着就被
   // 赋值成真正的 requestSave）——留空实现在于让类型不必带 null 分支。
   const requestSaveRef = useRef<() => Promise<void>>(async () => {});
@@ -1391,6 +1404,8 @@ export default function ConfigPage() {
               </aside>
             </div>
           )}
+
+          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} />}
 
           {/* B-03：原「基本设置」更名「关于与更新」——executorName/maxConcurrentTasks
               已迁入「连接与身份」，此处收拢低频运维项：日志、自启/通知三开关、

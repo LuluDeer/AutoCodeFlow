@@ -13,6 +13,27 @@ export function stopActionGate(records: ReadonlyArray<{ status?: string }> | nul
 }
 
 /**
+ * R3-P1：executor:status 的 config 在旧 preload 里可能缺失、为 null 或半字段。
+ * 解包与默认值收在纯函数里，页面只读归一化后的值——缺字段时给中性默认值，
+ * 不让 `undefined` 顺着渲染树炸到 ErrorBoundary。
+ */
+function configRecord(config: unknown): Record<string, unknown> | null {
+  return config && typeof config === 'object' && !Array.isArray(config)
+    ? (config as Record<string, unknown>)
+    : null;
+}
+
+export function statusConfigText(config: unknown, key: string, fallback = ''): string {
+  const raw = configRecord(config)?.[key];
+  return typeof raw === 'string' ? raw : fallback;
+}
+
+export function statusConfigNumber(config: unknown, key: string, fallback = 0): number {
+  const raw = configRecord(config)?.[key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+}
+
+/**
  * 格式化右栏「最近失败」时间：
  *  · 今日显示 `HH:mm`；
  *  · 跨日（非今日）显示 `MM/DD HH:mm`，避免历史记录排在今日下方看似乱序；
@@ -133,4 +154,211 @@ export function useStatusCtrlF(
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [active, fullscreen]);
+}
+
+// ── 中台连接状态（StatusWindow 右栏）───────────────────────────────────────
+// getHealthPanel() 的返回是三段投影（runtime/health/workDir），未必带 adminApiUrl、
+// 探针结果或最近成功时刻。这里只认可选字段，缺一段就降级为 unknown，
+// 不改 preload、不在渲染层发新 IPC。
+export type ConnectionState = 'ok' | 'bad' | 'warn' | 'unknown';
+export type AgentPollingState = 'on' | 'off' | 'unknown';
+export type AppControlVisibility = 'buttons' | 'guidance';
+
+export interface ConnectionCenterInput {
+  adminApiUrl?: unknown;
+  /** window.electronAPI.getHealthPanel() 的返回值（原样传入，内部逐字段守卫）。 */
+  panel?: unknown;
+  /** window.electronAPI.testConnection() 的返回值（可选）。 */
+  probe?: unknown;
+  /** window.electronAPI.getAgentStatus() 的返回值（可选字段守卫）。 */
+  agentStatus?: unknown;
+  /** getAgentStatus() 的读取错误（可选）。 */
+  agentError?: unknown;
+  /** 面板读取失败的补充错误（可选）。 */
+  panelError?: unknown;
+}
+
+export interface ConnectionCenterView {
+  configured: boolean;
+  offlineMode: boolean;
+  adminApiMasked: string | null;
+  adminApi: ConnectionState;
+  adminRegistration: ConnectionState;
+  heartbeat: ConnectionState;
+  heartbeatLastSuccessAt: number | null;
+  agentPolling: AgentPollingState;
+  recentError: string | null;
+  overall: ConnectionState;
+}
+
+const PLACEHOLDER_URLS = new Set(['', '—', '-', 'none', 'null', 'n/a']);
+const SENSITIVE_PATH_SEGMENT_RE = /(token|secret|credential|password|passwd|apikey|api-key)/i;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+}
+
+function truncateError(value: string): string {
+  return value.length > 240 ? `${value.slice(0, 240)}…` : value;
+}
+
+/**
+ * 中台地址只展示 origin + 末段路径：
+ *  · userinfo（user:pass@host）、query、hash 一律丢掉——token 常藏在这里；
+ *  · 末段命中 token/secret/key 等词时写 [redacted]，不猜“这段是不是凭据”；
+ *  · 非法地址返回 null，宁可不显示，也不把整串原样贴进截图。
+ */
+export function maskAdminApiUrl(raw: unknown): string | null {
+  const value = asString(raw);
+  if (!value || PLACEHOLDER_URLS.has(value.toLowerCase())) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (!url.host) return null;
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (segments.length === 0) return url.origin;
+  const lastRaw = segments[segments.length - 1];
+  let last = lastRaw;
+  try { last = decodeURIComponent(lastRaw); } catch { /* 保留编码形态即可 */ }
+  const safe = SENSITIVE_PATH_SEGMENT_RE.test(last) || last.length > 64
+    ? '[redacted]'
+    : last.replace(/[/?#]/g, '');
+  return `${url.origin}/…/${safe || '[redacted]'}`;
+}
+
+function normalizeConnectionState(value: unknown): ConnectionState {
+  if (typeof value === 'boolean') return value ? 'ok' : 'bad';
+  const raw = asString(value)?.toLowerCase();
+  if (!raw) return 'unknown';
+  if (['ok', 'online', 'alive', 'healthy', 'reachable', 'registered', 'true'].includes(raw)) return 'ok';
+  if (['bad', 'error', 'failed', 'offline', 'unhealthy', 'unreachable', 'false'].includes(raw)) return 'bad';
+  return 'warn';
+}
+
+function normalizeHeartbeatState(value: unknown): ConnectionState {
+  if (typeof value === 'boolean') return value ? 'ok' : 'bad';
+  const raw = asString(value)?.toLowerCase();
+  if (!raw) return 'unknown';
+  if (['ok', 'online', 'alive', 'healthy', 'success'].includes(raw)) return 'ok';
+  if (['failed', 'error', 'offline', 'bad', 'dead'].includes(raw)) return 'bad';
+  return 'warn';
+}
+
+function timestampOf(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  const raw = asString(value);
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  if (!Number.isNaN(parsed)) return parsed;
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+}
+
+function firstTimestamp(source: Record<string, unknown> | null, keys: readonly string[]): number | null {
+  if (!source) return null;
+  for (const key of keys) {
+    const ts = timestampOf(source[key]);
+    if (ts !== null) return ts;
+  }
+  return null;
+}
+
+function firstError(source: Record<string, unknown> | null, keys: readonly string[]): string | null {
+  if (!source) return null;
+  for (const key of keys) {
+    const msg = asString(source[key]);
+    if (msg) return truncateError(msg);
+  }
+  return null;
+}
+
+function heartbeatOverall(states: readonly ConnectionState[]): ConnectionState {
+  if (states.includes('bad')) return 'bad';
+  if (states.includes('warn')) return 'warn';
+  if (states.includes('ok')) return 'ok';
+  return 'unknown';
+}
+
+/** 连接状态 → i18n 键（文案只在双语表维护，避免两处硬编码漂移）。 */
+export function connectionStatusLabelKey(state: ConnectionState): string {
+  return `status.centerState.${state}`;
+}
+
+/** Agent 轮询状态 → i18n 键。 */
+export function agentPollingLabelKey(state: AgentPollingState): string {
+  return `status.centerPolling.${state}`;
+}
+
+/**
+ * 把 getHealthPanel/testConnection/getAgentStatus 的**可选**字段收成一张视图。
+ * 未配置中台时 offlineMode=true，调用方应显示「离线工作台模式」而不是错误。
+ */
+export function normalizeConnectionCenter(input: ConnectionCenterInput): ConnectionCenterView {
+  const rawUrl = asString(input.adminApiUrl);
+  const configured = Boolean(rawUrl && !PLACEHOLDER_URLS.has(rawUrl.toLowerCase()));
+  const panel = asRecord(input.panel);
+  const panelReport = asRecord(panel?.report);
+  const health = asRecord(panelReport?.health);
+  const probe = asRecord(input.probe);
+  const agent = asRecord(input.agentStatus);
+
+  const adminApi: ConnectionState = !configured ? 'unknown'
+    : probe ? normalizeConnectionState(probe.ok) : 'unknown';
+  const adminRegistration = normalizeConnectionState(health?.adminRegistration);
+  const heartbeat = normalizeHeartbeatState(health?.heartbeatStatus);
+  const heartbeatLastSuccessAt = firstTimestamp(health, [
+    'heartbeatLastSuccessAt', 'lastHeartbeatSuccessAt', 'lastSuccessAt',
+    'lastHeartbeatAt', 'heartbeatAt',
+  ]) ?? firstTimestamp(panelReport, ['heartbeatLastSuccessAt', 'lastSuccessAt']);
+  const agentPolling: AgentPollingState = !agent ? 'unknown'
+    : agent.polling === true ? 'on'
+      : agent.enabled === false ? 'off'
+        : agent.polling === false ? 'off' : 'unknown';
+
+  const recentError = !configured ? null
+    : (panel && panel.ok === false ? firstError(panel, ['error']) : null)
+      ?? (probe && probe.ok === false ? firstError(probe, ['message', 'error']) : null)
+      ?? firstError(health, ['recentError', 'lastError', 'error'])
+      ?? firstError(asRecord(input.agentError), ['message', 'error'])
+      ?? (asString(input.agentError) ? truncateError(asString(input.agentError)!) : null)
+      ?? (asString(input.panelError) ? truncateError(asString(input.panelError)!) : null);
+
+  return {
+    configured,
+    offlineMode: !configured,
+    adminApiMasked: configured ? maskAdminApiUrl(rawUrl) : null,
+    adminApi,
+    adminRegistration,
+    heartbeat,
+    heartbeatLastSuccessAt,
+    agentPolling,
+    recentError,
+    overall: !configured ? 'unknown' : heartbeatOverall([adminApi, adminRegistration, heartbeat]),
+  };
+}
+
+/**
+ * 应用级启停按钮的可见性判据。当前 preload 只暴露 list/running/uninstall，
+ * 没有 startApp/stopApp 也没有通用 executor 请求通道 ⇒ 返回 guidance，
+ * UI 必须给「到状态窗控制执行器」的真实引导，不放假按钮。
+ */
+export function appControlVisibility(api: unknown): AppControlVisibility {
+  const record = asRecord(api);
+  if (!record) return 'guidance';
+  const hasStart = ['startApp', 'appStart'].some((key) => typeof record[key] === 'function');
+  const hasStop = ['stopApp', 'appStop'].some((key) => typeof record[key] === 'function');
+  return hasStart && hasStop ? 'buttons' : 'guidance';
 }

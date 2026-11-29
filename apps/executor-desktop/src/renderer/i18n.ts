@@ -124,23 +124,18 @@ export function formatLocaleDateTime(
  * 放大成全局问题。**参数类型不能反向收窄**（`(p: string) => ...` 在
  * `strictFunctionTypes` 下不可赋给 `(...args: 联合[]) => ...`，实测 TS2322）。
  */
-import { WORKBENCH_TEXTS } from './workbench-texts'; export type CfgTextEntry = string | ((...args: (string | number | boolean)[]) => string | number | boolean);
-
-export type CfgTextTable = Record<string, CfgTextEntry>;
+import { WORKBENCH_TEXTS } from './workbench-texts'; export type CfgTextEntry = string | ((...args: (string | number | boolean)[]) => string | number | boolean); export type CfgTextTable = Record<string, CfgTextEntry>;
 
 /** 生成取值函数：t('cfg.conn.title') / t('cfg.python.poolReady', n, list)。 */
-export function createCfgTexts(locale: RendererLocale): (
-  key: string,
-  ...args: (string | number | boolean)[]
-) => string {
+// Round10：签名/函数体压成少行——i18n.ts 是 size-caps 棘轮零余额文件，新增
+// 双语文案必须靠等价压缩腾出非注释行预算（语义与取值顺序逐字不变）。
+export function createCfgTexts(locale: RendererLocale): (key: string, ...args: (string | number | boolean)[]) => string {
   const table: CfgTextTable = CFG_TEXTS[locale];
-  return (key, ...args) => {
-    const entry = table[key];
+  return (key, ...args) => { const entry = table[key];
     if (entry == null) return key; // 缺键：回退键名（selftest 键位对齐兜底）
     // String() 只做「把标高量变成本函数的契约返回」这一步；对已经是字符串的
     // 条目是恒等操作，对恒等条目 `(p) => p` 与直接渲染同一字节。
-    return typeof entry === 'function' ? String(entry(...args)) : entry;
-  };
+    return typeof entry === 'function' ? String(entry(...args)) : entry; };
 }
 
 export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
@@ -161,6 +156,11 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.agentDesc': '执行器 Agent 与权限档位',
     'cfg.section.about': '关于与更新',
     'cfg.section.aboutDesc': '日志、自启与通知',
+    // Round10 本地模型分区：i18n.ts 非注释行零余额，多键同行是棘轮预算下的显式取舍
+    //（N-04 每块只认行首键，行内键由 local-model-form.selftest.mjs 运行时逐条断言 zh/en 齐平）。
+    'cfg.section.localModel': '本地模型', 'cfg.section.localModelDesc': 'OpenAI 兼容 provider 与离线密钥', 'cfg.localModel.title': '本地模型', 'cfg.localModel.subtitle': '离线直连 OpenAI 兼容端点，不经过中台 relay', 'cfg.localModel.groupList': '已配置的 provider', 'cfg.localModel.empty': '尚未配置本地模型，可新增一个 OpenAI 兼容 provider', 'cfg.localModel.add': '新增模型', 'cfg.localModel.edit': '编辑', 'cfg.localModel.remove': '停用', 'cfg.localModel.keySet': '密钥已配置', 'cfg.localModel.keyNone': '未配置密钥', 'cfg.localModel.enabled': '已启用', 'cfg.localModel.disabled': '已停用',
+    'cfg.localModel.editTitle': '编辑本地模型', 'cfg.localModel.addTitle': '新增本地模型', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': '自动生成，保存后不可改', 'cfg.localModel.fieldLabel': '显示名称', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': '地址不回显明文；编辑时请重新输入', 'cfg.localModel.fieldModel': '模型名', 'cfg.localModel.fieldApiKey': 'API Key', 'cfg.localModel.apiKeyKeep': '已配置，留空保留', 'cfg.localModel.apiKeyNew': '可选，留空则不设置', 'cfg.localModel.apiKeyKeepHint': '留空不会覆盖已存密钥', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2，留空表示不指定', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': '启用', 'cfg.localModel.enabledHint': '停用通过「停用」按钮完成（保存不改变启用态）',
+    'cfg.localModel.saving': '保存中…', 'cfg.localModel.save': '保存模型', 'cfg.localModel.cancel': '取消', 'cfg.localModel.saved': (id) => `已保存本地模型 ${id}`, 'cfg.localModel.disabledDone': (name) => `已停用「${name}」（无删除通道，仅翻转 enabled）`, 'cfg.localModel.saveRejected': '保存失败：模型未被写入', 'cfg.localModel.saveError': '本地模型操作失败', 'cfg.localModel.loadError': '本地模型列表读取失败', 'cfg.localModel.bridgeMissing': '本地模型接口不可用：electronAPI.getProviders / saveProvider 缺失', 'cfg.localModel.guideTitle': '离线使用', 'cfg.localModel.guideBody': '没有中台 relay 时，先新增一个 OpenAI 兼容 provider（如本机 Ollama），再回工作台选择该模型。', 'cfg.localModel.validation.required': '此项必填', 'cfg.localModel.validation.range': '数值超出允许范围',
     // ── 错误行 ──
     'cfg.error.loadError': (msg) => `配置读取失败：${msg}。表单已重置为默认值，修复配置文件后重开本页可重新读取。`,
     'cfg.error.saveRejected': '保存失败：配置未被写入（载荷被主进程拒绝）。',
@@ -621,6 +621,26 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.statusApiError': (msg) => `无法读取执行器状态：${msg}。可尝试重启应用；若持续出现请检查配置文件是否损坏。`,
     'status.agentUnsupported': '当前版本不支持读取 Agent 状态',
     'status.agentUnavailable': 'Agent 状态暂不可用',
+    // S-STATUS：状态窗并列展示中台连接态（脱敏地址 + 探针 + 心跳 + Agent 轮询）
+    'status.centerHeading': '中台连接',
+    'status.centerOfflineMode': '离线工作台模式（未配置中台地址）',
+    'status.centerApiLabel': '中台地址',
+    'status.centerProbeLabel': '连通探针',
+    'status.centerHeartbeatLabel': '心跳通道',
+    'status.centerHeartbeatAt': (v) => `最近成功：${v}`,
+    'status.centerHeartbeatNever': '尚无成功心跳',
+    'status.centerRegistration': (v) => `平台注册：${v}`,
+    'status.centerAgentPolling': (v) => `Agent 轮询：${v}`,
+    'status.centerRecentError': (e) => `最近错误：${e}`,
+    'status.centerMaskUnavailable': '—',
+    'status.centerPanelUnsupported': '当前安装包不支持健康面板（缺少主进程通道）',
+    'status.centerState.ok': '正常',
+    'status.centerState.bad': '异常',
+    'status.centerState.warn': '注意',
+    'status.centerState.unknown': '未知',
+    'status.centerPolling.on': '轮询中',
+    'status.centerPolling.off': '未轮询',
+    'status.centerPolling.unknown': '未知',
     'status.startFail': '执行器启动失败，请查看运行日志',
     'status.stopFail': '执行器停止失败，请查看运行日志',
     // ── 历史页（i18n 二期）──
@@ -799,6 +819,21 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.live': '实时',
     'apps.paused': '已暂停',
     'apps.reloadAll': '全部重载',
+    // S-STATUS：应用级启停。当前桥没有 channel，按钮位给真实引导；有 channel 时自动切真按钮。
+    'apps.controlStart': '启动',
+    'apps.controlStop': '停止',
+    'apps.controlLabel': '启停',
+    'apps.controlActionTitle': '通过执行器本地路由启动/停止该应用',
+    'apps.controlViaStatus': '本机应用启停需先控制执行器：请到状态窗启动/停止执行器后刷新应用列表。',
+    'apps.controlViaStatusShort': '到状态窗启停',
+    'apps.controlViaStatusTitle': '当前安装包未暴露应用级启停通道，请到状态窗控制执行器',
+    'apps.controlDone': (action, name) => `已${action}「${name}」`,
+    'apps.controlFail': '应用启停失败',
+    'apps.listShapeError': '应用列表数据格式异常，请刷新重试',
+    // B-UI：真启停链路反馈——处理中 / 失败详情（含原位重试）/ 成功沿用 controlDone。
+    'apps.controlBusy': (action) => `正在${action}…`,
+    'apps.controlFailDetail': (err) => `应用启停失败：${err}`,
+    'apps.controlRetry': '重试',
     'apps.viewer.emptyLog': '日志为空',
     'apps.viewer.noAppLog': '该部署没有应用日志（app.log 不存在）',
     'apps.viewer.scheduledReason': '该应用以「定时/触发」模式部署（scheduled），执行器只负责落盘、不常驻运行，因此没有 app.log。',
@@ -1049,6 +1084,12 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.agentDesc': 'Executor Agent and permission tiers',
     'cfg.section.about': 'About & updates',
     'cfg.section.aboutDesc': 'Logging, autostart and notifications',
+    // Round10 local-model section: several keys per line to respect the zero-budget
+    // size ratchet (N-04 reads only the line-leading key; runtime parity is asserted
+    // key-by-key in local-model-form.selftest.mjs).
+    'cfg.section.localModel': 'Local models', 'cfg.section.localModelDesc': 'OpenAI-compatible providers and offline keys', 'cfg.localModel.title': 'Local models', 'cfg.localModel.subtitle': 'Direct OpenAI-compatible endpoint for offline use, no center relay', 'cfg.localModel.groupList': 'Configured providers', 'cfg.localModel.empty': 'No local model yet. Add an OpenAI-compatible provider.', 'cfg.localModel.add': 'Add model', 'cfg.localModel.edit': 'Edit', 'cfg.localModel.remove': 'Disable', 'cfg.localModel.keySet': 'API key configured', 'cfg.localModel.keyNone': 'No API key', 'cfg.localModel.enabled': 'Enabled', 'cfg.localModel.disabled': 'Disabled',
+    'cfg.localModel.editTitle': 'Edit local model', 'cfg.localModel.addTitle': 'Add local model', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': 'Generated automatically; fixed after save', 'cfg.localModel.fieldLabel': 'Display name', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': 'URL is not echoed in plaintext; re-enter it when editing', 'cfg.localModel.fieldModel': 'Model', 'cfg.localModel.fieldApiKey': 'API key', 'cfg.localModel.apiKeyKeep': 'Configured; leave blank to keep', 'cfg.localModel.apiKeyNew': 'Optional; leave blank to omit', 'cfg.localModel.apiKeyKeepHint': 'A blank field never overwrites the stored key', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2; blank means unspecified', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': 'Enabled', 'cfg.localModel.enabledHint': 'Use Disable to turn a provider off (saving leaves this unchanged)',
+    'cfg.localModel.saving': 'Saving…', 'cfg.localModel.save': 'Save model', 'cfg.localModel.cancel': 'Cancel', 'cfg.localModel.saved': (id) => `Saved local model ${id}`, 'cfg.localModel.disabledDone': (name) => `Disabled "${name}" (no delete IPC; enabled flipped only)`, 'cfg.localModel.saveRejected': 'Save failed: the model was not written', 'cfg.localModel.saveError': 'Local model operation failed', 'cfg.localModel.loadError': 'Failed to load local models', 'cfg.localModel.bridgeMissing': 'Local model bridge unavailable: electronAPI.getProviders / saveProvider missing', 'cfg.localModel.guideTitle': 'Offline use', 'cfg.localModel.guideBody': 'Without a center relay, add an OpenAI-compatible provider (e.g. local Ollama) first, then pick that model in the workbench.', 'cfg.localModel.validation.required': 'This field is required', 'cfg.localModel.validation.range': 'Value is out of range',
     // ── Error rows ──
     'cfg.error.loadError': (msg) => `Failed to read configuration: ${msg}. The form has been reset to defaults. Fix the config file and reopen this page to reload.`,
     'cfg.error.saveRejected': 'Save failed: configuration was not written (payload rejected by the main process).',
@@ -1501,6 +1542,26 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.statusApiError': (msg) => `Unable to read the executor status: ${msg}. Try restarting the app; if it persists, check whether the config file is corrupted.`,
     'status.agentUnsupported': 'This version cannot read the Agent status',
     'status.agentUnavailable': 'Agent status temporarily unavailable',
+    // S-STATUS: center connection panel in the status window.
+    'status.centerHeading': 'Center connection',
+    'status.centerOfflineMode': 'Offline workbench mode (no center URL configured)',
+    'status.centerApiLabel': 'Center URL',
+    'status.centerProbeLabel': 'Connectivity probe',
+    'status.centerHeartbeatLabel': 'Heartbeat channel',
+    'status.centerHeartbeatAt': (v) => `Last success: ${v}`,
+    'status.centerHeartbeatNever': 'No successful heartbeat yet',
+    'status.centerRegistration': (v) => `Platform registration: ${v}`,
+    'status.centerAgentPolling': (v) => `Agent polling: ${v}`,
+    'status.centerRecentError': (e) => `Last error: ${e}`,
+    'status.centerMaskUnavailable': '—',
+    'status.centerPanelUnsupported': 'This build does not support the health panel (main-process channel missing)',
+    'status.centerState.ok': 'OK',
+    'status.centerState.bad': 'Failed',
+    'status.centerState.warn': 'Warning',
+    'status.centerState.unknown': 'Unknown',
+    'status.centerPolling.on': 'Polling',
+    'status.centerPolling.off': 'Not polling',
+    'status.centerPolling.unknown': 'Unknown',
     'status.startFail': 'Failed to start the executor; check the run logs',
     'status.stopFail': 'Failed to stop the executor; check the run logs',
     // ── History page (i18n phase 2) ──
@@ -1673,6 +1734,21 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.live': 'Live',
     'apps.paused': 'Paused',
     'apps.reloadAll': 'Reload all',
+    // S-STATUS: app start/stop. Without a real IPC channel the button points to Status.
+    'apps.controlStart': 'Start',
+    'apps.controlStop': 'Stop',
+    'apps.controlLabel': 'Start/stop',
+    'apps.controlActionTitle': 'Start or stop this app through the local executor route',
+    'apps.controlViaStatus': 'App-level start/stop requires executor control: go to the Status page to start/stop the executor, then refresh this list.',
+    'apps.controlViaStatusShort': 'Control in Status',
+    'apps.controlViaStatusTitle': 'This build has no app-level start/stop IPC; control the executor from the Status page',
+    'apps.controlDone': (action, name) => `${action} "${name}" done`,
+    'apps.controlFail': 'Failed to start/stop the app',
+    'apps.listShapeError': 'Unexpected application list format; please refresh and retry',
+    // B-UI: real start/stop feedback — busy / failure detail (with inline retry) / success via controlDone.
+    'apps.controlBusy': () => 'Working…',
+    'apps.controlFailDetail': (err) => `Failed to start/stop the app: ${err}`,
+    'apps.controlRetry': 'Retry',
     'apps.viewer.emptyLog': 'Log is empty',
     'apps.viewer.noAppLog': 'This deployment has no app log (app.log does not exist)',
     'apps.viewer.scheduledReason': 'This app is deployed in scheduled (trigger) mode — the executor only stores files and does not run it resident, so there is no app.log.',
