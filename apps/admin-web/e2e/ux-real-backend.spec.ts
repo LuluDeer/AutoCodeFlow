@@ -8,7 +8,7 @@ async function login(page: Page) {
   await page.locator('input[autocomplete="username"]').fill(USERNAME);
   await page.locator('input[autocomplete="current-password"]').fill(PASSWORD);
   await page.locator('button[type="submit"]').click();
-  await page.waitForURL(/\/dashboard(?:\?|$)/, { timeout: 20_000 });
+  await page.waitForURL(/\/workbench(?:\?|$)/, { timeout: 20_000 });
 }
 
 test.describe('UX authoritative browser-real walkthrough', () => {

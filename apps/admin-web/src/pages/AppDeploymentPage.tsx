@@ -19,12 +19,12 @@ import {
   RocketOutlined, StopOutlined, ReloadOutlined, PlusOutlined,
   ThunderboltOutlined, UpCircleOutlined, CheckOutlined, CloseOutlined,
   UndoOutlined, DeleteOutlined,
-  CopyOutlined,
+  CopyOutlined, SendOutlined,
 } from '@ant-design/icons';
 import { deploymentsApi, AppDeployment, applicationsApi } from '../api/applications';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import DeployModeFields from '../components/DeployModeFields';
-import { executorsApi, ExecutorPickerItem } from '../api/executors';
+import { executorsApi, ExecutorPickerItem, Executor } from '../api/executors';
 import { useExecutorNames } from '../hooks/useExecutorNames';
 // §8.3 工单 10：行 id 是阶段 3 的稳定身份（同址多行时「名字+地址」不再唯一）。
 import { shortExecutorRowId } from '../utils/executorRowId';
@@ -164,6 +164,10 @@ export default function AppDeploymentPage({
   const [rejectForm] = Form.useForm();
   const [rejecting, setRejecting] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
+  // Round5 DF：属主判定读面 + 跨用户申请弹窗状态。
+  const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
+  const [applyMode, setApplyMode] = useState(false);
+  const [applyDone, setApplyDone] = useState(false);
 
   // 用户报障（中台「执行器」列只有 IP:端口）：执行器可读名解析。
   // **复用 fetchAll 已拉的 pickerExecutors**（不传参即自拉——这里必须传，
@@ -234,6 +238,19 @@ export default function AppDeploymentPage({
     return () => { const { current } = fetchSeq; fetchSeq.current = current + 1; };
   }, [fetchAll]);
 
+  // Round5 DF：属主集合独立于部署列表加载——读失败按空集处理（fail-closed：
+  // 审批按钮退回禁用），不拖垮整页列表；身份切换后重新拉取。
+  useEffect(() => {
+    let cancelled = false;
+    const read = typeof executorsApi.mine === 'function' ? executorsApi.mine() : Promise.resolve([] as Executor[]);
+    void Promise.resolve(read)
+      .then((rows) => {
+        if (!cancelled) setOwnedExecutorIds(new Set((rows ?? []).map((e) => e.id).filter(Boolean)));
+      })
+      .catch(() => { if (!cancelled) setOwnedExecutorIds(new Set()); });
+    return () => { cancelled = true; };
+  }, [me?.id]);
+
   // NETOPT-7③（2026-09-20）：deploy/upgrade/upgrade-all 成功后的延时刷新不再直接
   // `setTimeout(fetchAll, …)`——fetchAll 是 useCallback([applicationId, page])，
   // 定时器持有动作时刻的旧闭包：1.5-2s 窗口内翻页，定时器会以旧 page 重发请求，
@@ -280,7 +297,7 @@ export default function AppDeploymentPage({
       } else {
         message.success(t('appDeploy.msg.deployStarted'));
       }
-      setDeployModalOpen(false);
+      closeDeployModal();
       deployForm.resetFields();
       scheduleDelayedRefresh(1500);
     } catch (err: unknown) {
@@ -289,6 +306,38 @@ export default function AppDeploymentPage({
     } finally {
       setDeploying(false);
     }
+  };
+
+  // Round5 DF：申请部署到他人设备——后端强制冻结为待审批行，不 push。
+  const handleApply = async () => {
+    try {
+      const values = await deployForm.validateFields();
+      const executorId: string | undefined = values.executorId || values.executorIdManual || undefined;
+      if (!executorId) {
+        message.warning(t('appDeploy.msg.applyExecutorRequired'));
+        return;
+      }
+      setDeploying(true);
+      await deploymentsApi.apply(applicationId, {
+        executorId,
+        runMode: values.runMode || 'once',
+        startCommand: values.startCommand,
+      });
+      setApplyDone(true);
+      message.success(t('appDeploy.msg.applyPendingOwner'));
+      scheduleDelayedRefresh(1500);
+    } catch (err: unknown) {
+      if (isFormValidationError(err)) return;
+      showApiError(err, t('appDeploy.msg.applyFail'));
+    } finally {
+      setDeploying(false);
+    }
+  };
+
+  const closeDeployModal = () => {
+    setDeployModalOpen(false);
+    setApplyMode(false);
+    setApplyDone(false);
   };
 
   // DEP-04: 审批三动作（后端第二人规则兜底；前端对提交者本人禁用批准/拒绝）
@@ -493,9 +542,20 @@ export default function AppDeploymentPage({
       .filter(Boolean) as string[]
   );
   const availableExecutors = onlineExecutors.filter(e => !occupiedExecutorIds.has(e.id));
+  // 申请模式展示全部已知设备（含被占用/他人设备）；正常部署仍只看可部署设备。
+  const selectableExecutors = applyMode ? pickerExecutors : availableExecutors;
 
   const openDeployModal = () => {
     deployForm.resetFields();
+    setApplyMode(false);
+    setApplyDone(false);
+    setDeployModalOpen(true);
+  };
+
+  const openApplyModal = () => {
+    deployForm.resetFields();
+    setApplyMode(true);
+    setApplyDone(false);
     setDeployModalOpen(true);
   };
 
@@ -629,14 +689,14 @@ export default function AppDeploymentPage({
         // DEP-04: 待审批行——出口只有审批三动作（后端对 upgrade/stop 返回 409）
         if (r.approvalStatus === 'pending_approval') {
           const isRequester = me?.id != null && r.approvalMeta?.requestedBy != null && me.id === r.approvalMeta.requestedBy;
+          const isOwner = r.executorId != null && ownedExecutorIds.has(r.executorId);
           const requesterName = r.approvalMeta?.requestedByName;
-          const secondPersonHint = isAdmin
-            ? isRequester
-              ? t('appDeploy.op.secondPersonSelf')
-              : requesterName
-                ? t('appDeploy.op.submitter', { name: requesterName })
-                : undefined
-            : t('appDeploy.op.adminOnlyApprove');
+          const secondPersonHint = isRequester
+            ? t('appDeploy.op.secondPersonSelf')
+            : (isAdmin || isOwner)
+              ? requesterName ? t('appDeploy.op.submitter', { name: requesterName }) : undefined
+              : t('appDeploy.op.ownerOrAdminOnlyApprove');
+          const approvalDisabled = (!isAdmin && !isOwner) || isRequester;
           return (
             <Space size={4} wrap>
               <Tooltip title={secondPersonHint}>
@@ -645,7 +705,7 @@ export default function AppDeploymentPage({
                   type="primary"
                   icon={<CheckOutlined />}
                   loading={actingId === r.id}
-                  disabled={!isAdmin || isRequester}
+                  disabled={approvalDisabled}
                   onClick={() => handleApprove(r.id)}
                 >
                   {t('appDeploy.action.approve')}
@@ -656,7 +716,7 @@ export default function AppDeploymentPage({
                   size="small"
                   danger
                   icon={<CloseOutlined />}
-                  disabled={!isAdmin || isRequester}
+                  disabled={approvalDisabled}
                   onClick={() => { rejectForm.resetFields(); setRejectTarget(r); }}
                 >
                   {t('appDeploy.action.reject')}
@@ -792,6 +852,10 @@ export default function AppDeploymentPage({
               {t('appDeploy.action.create')}
             </Button>
           </Tooltip>
+          {/* Round5 DF：申请他人设备——不受在线执行器/ADMIN 限制，可手填 id。 */}
+          <Button icon={<SendOutlined />} onClick={openApplyModal}>
+            {t('appDeploy.action.applyDeploy')}
+          </Button>
         </Space>
       </div>
 
@@ -813,7 +877,7 @@ export default function AppDeploymentPage({
           title={
             isAdmin
               ? t('appDeploy.alert.pendingApprovalAdmin', { count: pendingApprovalCount })
-              : t('appDeploy.alert.pendingApprovalUser')
+              : t('appDeploy.alert.pendingApprovalOwner')
           }
           style={{ marginBottom: 16 }}
         />
@@ -864,12 +928,12 @@ export default function AppDeploymentPage({
 
       {/* 部署弹窗 */}
       <Modal
-        title={t('appDeploy.modal.create')}
+        title={applyMode ? t('appDeploy.modal.applyTitle') : t('appDeploy.modal.create')}
         open={deployModalOpen}
-        onCancel={() => setDeployModalOpen(false)}
-        onOk={handleDeploy}
+        onCancel={closeDeployModal}
+        onOk={applyMode ? handleApply : handleDeploy}
         confirmLoading={deploying}
-        okText={t('appDeploy.action.deployNow')}
+        okText={applyMode ? t('appDeploy.action.submitApply') : t('appDeploy.action.deployNow')}
         okButtonProps={{ icon: <RocketOutlined /> }}
         width={540}
       >
@@ -877,9 +941,12 @@ export default function AppDeploymentPage({
           type="info"
           icon={<ThunderboltOutlined />}
           showIcon
-          title={t('appDeploy.modal.smartScheduling')}
+          title={applyMode ? t('appDeploy.alert.applyIntro') : t('appDeploy.modal.smartScheduling')}
           style={{ marginBottom: 16 }}
         />
+        {applyDone && (
+          <Alert type="success" showIcon title={t('appDeploy.msg.applyPendingOwner')} style={{ marginBottom: 16 }} />
+        )}
 
         <Form form={deployForm} layout="vertical">
           {/* P1-15：runMode 字段 + 模式说明抽到共享组件 DeployModeFields，
@@ -903,9 +970,9 @@ export default function AppDeploymentPage({
               }
               popupRender={(menu) => (
                 <>
-                  {availableExecutors.length > 0 && (
+                  {selectableExecutors.length > 0 && (
                     <div style={{ padding: '8px 12px', borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
-                      <Text type="secondary" style={{ fontSize: 12 }}>{t('appDeploy.executor.availableHeader', { count: availableExecutors.length })}</Text>
+                      <Text type="secondary" style={{ fontSize: 12 }}>{t('appDeploy.executor.availableHeader', { count: selectableExecutors.length })}</Text>
                     </div>
                   )}
                   {/* picker 超限的显式告警（复用执行器列表页的截断文案）：
@@ -922,13 +989,22 @@ export default function AppDeploymentPage({
                 </>
               )}
             >
-              {availableExecutors.map(e => (
+              {selectableExecutors.map(e => (
                 <Select.Option key={e.id} value={e.id} searchText={`${e.appName} ${e.address}`}>
                   <ExecutorCard executor={e} />
                 </Select.Option>
               ))}
             </Select>
           </Form.Item>
+          {applyMode && (
+            <Form.Item
+              name="executorIdManual"
+              label={t('appDeploy.field.applyExecutorId')}
+              extra={t('appDeploy.field.applyExecutorIdHint')}
+            >
+              <Input placeholder={t('appDeploy.placeholder.applyExecutorId')} allowClear />
+            </Form.Item>
+          )}
         </Form>
 
         {availableExecutors.length > 0 && (

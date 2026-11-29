@@ -155,8 +155,11 @@ export default {
   'nav.userMenu.aria': 'User menu',
   'nav.more.aria': 'More options',
 
-  'dashboard.title': 'Dashboard',
-  'dashboard.description': 'System overview — real-time updates (SSE, 30s fallback polling)',
+  // Round4-P1: homepage restates the product positioning (docs/POSITIONING.md).
+  'dashboard.title': 'Describe recurring work once — agents run it and leave auditable evidence',
+  'dashboard.description': 'Set the goal → confirm the plan → run after approval → leave an audit trail at every step.',
+  'dashboard.openWorkbench': 'Open Workbench',
+  'dashboard.monitor.title': 'Operations monitoring',
   'dashboard.stream.tooltip': 'Metrics stream (/metrics/stream); falls back to 30s polling when disconnected: {{status}}',
   'dashboard.stream.live': 'Live',
   'dashboard.stream.reconnecting': 'Reconnecting',
@@ -215,8 +218,8 @@ export default {
   'dashboard.recentFailures.readFailed': 'Read failed — recent failure records are unknown; hit refresh to retry',
   'dashboard.unknownError': 'Unknown error',
 
-  // Executive cockpit: four cards on one screen. Null / degraded stays unknown — never 0.
-  'dashboard.cockpit.title': 'Executive cockpit',
+  // Execution & approvals: approvals stay above the fold; North Star/KPI/trend/failures move to the collapsed monitoring section.
+  'dashboard.cockpit.title': 'Execution & approvals',
   'dashboard.cockpit.approval.title': 'Awaiting my approval',
   'dashboard.cockpit.approval.queueHint': 'Longest waiting {{count}}',
   'dashboard.cockpit.approval.noReason': 'No reason provided',
@@ -2509,6 +2512,19 @@ export default {
   'appDeploy.op.secondPersonSelf': 'Two-person rule: you cannot approve your own deploy request',
   'appDeploy.op.submitter': 'Submitted by: {{name}}',
   'appDeploy.op.adminOnlyApprove': 'Only administrators can approve',
+  // Round5 DF: cross-user deploy request + owner-gated approval (mirrors zh.ts)
+  'appDeploy.op.ownerOrAdminOnlyApprove': 'Only the device owner or an administrator can approve',
+  'appDeploy.action.applyDeploy': 'Request deploy to another device',
+  'appDeploy.action.submitApply': 'Submit request',
+  'appDeploy.alert.pendingApprovalOwner': 'A deploy request is awaiting approval from the device owner or an administrator; it will be dispatched only after approval',
+  'appDeploy.modal.applyTitle': 'Request deploy to another device',
+  'appDeploy.alert.applyIntro': 'Choose a target device and submit. The request stays frozen until the device owner or an administrator authorizes it.',
+  'appDeploy.field.applyExecutorId': 'Target executor ID',
+  'appDeploy.field.applyExecutorIdHint': 'Pick from the list above, or paste the executor ID provided by the device owner.',
+  'appDeploy.placeholder.applyExecutorId': 'Enter executor ID',
+  'appDeploy.msg.applyExecutorRequired': 'Select or enter the target executor ID',
+  'appDeploy.msg.applyPendingOwner': 'Request submitted, awaiting device owner authorization',
+  'appDeploy.msg.applyFail': 'Failed to request deployment',
   'appDeploy.op.cancelConfirm': 'Cancel your deploy request?',
   'appDeploy.op.adminOnlyUpgrade': 'Only administrators can upgrade deployments',
   // R171 (P2-4): state the consequences, not just "are you sure": what stops, what is
@@ -4776,6 +4792,7 @@ export default {
   'workbench.session.recent': 'Recent sessions',
   'workbench.session.search': 'Search title or session ID',
   'workbench.session.reload': 'Reload sessions',
+  'workbench.session.listLoadFail': 'Failed to load workbench sessions (this does NOT mean there are none — please retry)',
   'workbench.session.loading': 'Loading sessions…',
   'workbench.session.empty': 'No sessions yet — start with a prompt.',
   'workbench.session.filter.status': 'Filter by status',

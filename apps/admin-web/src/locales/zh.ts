@@ -162,8 +162,11 @@ export default {
   'nav.more.aria': '更多选项',
 
   // ── 控制台（DashboardPage）──
-  'dashboard.title': '控制台',
-  'dashboard.description': '系统运行总览，实时更新（SSE，30 秒兜底轮询）',
+  // Round4-P1：首页重述业务定位（docs/POSITIONING.md）——业务用户一眼看懂并能入口发起。
+  'dashboard.title': '用一句话发起重复工作，Agent 自动执行并留下证据',
+  'dashboard.description': '写目标 → 确认计划 → 审批后执行 → 每步留痕：你定义做到什么算完成，Agent 在真实桌面执行。',
+  'dashboard.openWorkbench': '去工作台发起',
+  'dashboard.monitor.title': '运行监控',
   'dashboard.stream.tooltip': '汇总推送流（/metrics/stream）；断线时退化为 30 秒兜底轮询：{{status}}',
   'dashboard.stream.live': '实时',
   'dashboard.stream.reconnecting': '重连中',
@@ -222,8 +225,8 @@ export default {
   'dashboard.recentFailures.readFailed': '读取失败——近期失败记录无法确认，请点刷新重试',
   'dashboard.unknownError': '未知错误',
 
-  // 老板驾驶舱：一屏聚合四张牌。null / degraded 一律标缺，绝不退化成 0。
-  'dashboard.cockpit.title': '老板驾驶舱',
+  // 执行与审批概览：审批卡首屏常驻，北极星/KPI/趋势/失败榜归入运行监控折叠区。
+  'dashboard.cockpit.title': '执行与审批概览',
   'dashboard.cockpit.approval.title': '待我审批',
   'dashboard.cockpit.approval.queueHint': '最久等待的 {{count}} 单',
   'dashboard.cockpit.approval.noReason': '未给出理由',
@@ -2504,6 +2507,19 @@ export default {
   'appDeploy.op.secondPersonSelf': '第二人规则：不能审批自己提交的部署请求',
   'appDeploy.op.submitter': '提交人：{{name}}',
   'appDeploy.op.adminOnlyApprove': '仅管理员可审批',
+  // Round5 DF：跨用户部署申请 + 属主授权门控（与 en.ts 成对）
+  'appDeploy.op.ownerOrAdminOnlyApprove': '仅设备属主或管理员可审批',
+  'appDeploy.action.applyDeploy': '申请部署到他人设备',
+  'appDeploy.action.submitApply': '提交申请',
+  'appDeploy.alert.pendingApprovalOwner': '有部署请求正在等待设备属主或管理员审批，批准后才会派发到执行器',
+  'appDeploy.modal.applyTitle': '申请部署到他人设备',
+  'appDeploy.alert.applyIntro': '填写目标设备后提交，请求会冻结为待审批，由该设备属主或管理员授权后才会派发。',
+  'appDeploy.field.applyExecutorId': '目标设备执行器 ID',
+  'appDeploy.field.applyExecutorIdHint': '可在上方列表选择，或直接输入设备属主提供的执行器 ID。',
+  'appDeploy.placeholder.applyExecutorId': '输入执行器 ID',
+  'appDeploy.msg.applyExecutorRequired': '请选择或输入目标设备的执行器 ID',
+  'appDeploy.msg.applyPendingOwner': '申请已提交，待设备属主授权',
+  'appDeploy.msg.applyFail': '申请部署失败',
   'appDeploy.op.cancelConfirm': '确认撤销自己的部署请求？',
   'appDeploy.op.adminOnlyUpgrade': '仅管理员可升级部署',
   // R171（P2-4）：原文案只有「确认停止？」——不写后果等于问「你确定吗」。现在
@@ -4769,6 +4785,7 @@ export default {
   'workbench.session.recent': '最近会话',
   'workbench.session.search': '搜索标题或会话 ID',
   'workbench.session.reload': '刷新会话列表',
+  'workbench.session.listLoadFail': '获取工作台会话列表失败（这不代表没有历史会话，请重试）',
   'workbench.session.loading': '正在加载会话…',
   'workbench.session.empty': '还没有会话，先发起一句指令吧。',
   'workbench.session.filter.status': '按状态筛选',

@@ -15,6 +15,7 @@ vi.mock('../api/applications', () => ({
   deploymentsApi: {
     list: vi.fn(),
     deploy: vi.fn(),
+    apply: vi.fn(),
     stop: vi.fn(),
     upgrade: vi.fn(),
     approve: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock('../api/applications', () => ({
   applicationsApi: { upgradeAll: vi.fn() },
 }));
 vi.mock('../api/executors', () => ({
-  executorsApi: { list: vi.fn(), picker: vi.fn() },
+  executorsApi: { list: vi.fn(), picker: vi.fn(), mine: vi.fn() },
 }));
 
 // jsdom 缺失 antd 依赖的浏览器 API，先行补齐（对齐既有先例）
@@ -81,6 +82,9 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: 1, username: 'bob', role: 'admin' } });
   // 页面已不请求 list()（R3-E 收口：名字解析吃 picker 行），list mock 随之退场
   vi.mocked(executorsApi.picker).mockReset().mockResolvedValue({ items: [], total: 0, truncated: false, limit: 2000 } as never);
+  vi.mocked(executorsApi.mine).mockReset().mockResolvedValue([] as never);
+  vi.mocked(deploymentsApi.approve).mockClear();
+  vi.mocked(deploymentsApi.apply).mockClear();
 });
 
 afterEach(() => {
@@ -178,14 +182,102 @@ describe('AppDeploymentPage 部署审批流（DEP-04）', () => {
     expect(screen.queryByText('批准')).toBeNull();
   });
 
-  it('普通用户：待审批行审批按钮禁用（RBAC 对齐 W3）', async () => {
+  it('属主（普通用户）：自己设备上的部署审批按钮可用', async () => {
     useAuthStore.setState({ user: { id: 3, username: 'dev', role: 'user' } });
-    mockList([pendingDep()]);
+    vi.mocked(executorsApi.mine).mockResolvedValue([{ id: 'exec-1' }] as never);
+    mockList([pendingDep({ executorId: 'exec-1' })]);
+    vi.mocked(deploymentsApi.approve).mockResolvedValue({} as never);
     render(<AppDeploymentPage applicationId="app-1" />);
 
     const approveBtn = (await screen.findByText('批准')).closest('button')!;
     const rejectBtn = screen.getByText('拒绝').closest('button')!;
+    await waitFor(() => expect(approveBtn.disabled).toBe(false));
+    expect(rejectBtn.disabled).toBe(false);
+    fireEvent.click(approveBtn);
+    await waitFor(() => expect(vi.mocked(deploymentsApi.approve)).toHaveBeenCalledWith('dep-1'));
+  });
+
+  it('非属主普通用户：他人设备上的部署审批按钮禁用', async () => {
+    useAuthStore.setState({ user: { id: 3, username: 'dev', role: 'user' } });
+    vi.mocked(executorsApi.mine).mockResolvedValue([{ id: 'someone-else' }] as never);
+    mockList([pendingDep({ executorId: 'exec-1' })]);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    const approveBtn = (await screen.findByText('批准')).closest('button')!;
+    await waitFor(() => expect(vi.mocked(executorsApi.mine)).toHaveBeenCalled());
     expect(approveBtn.disabled).toBe(true);
-    expect(rejectBtn.disabled).toBe(true);
+    expect(screen.getByText('拒绝').closest('button')!.disabled).toBe(true);
+    expect(vi.mocked(deploymentsApi.approve)).not.toHaveBeenCalled();
+  });
+
+  it('ADMIN 全权：非属主也能审批（第二人规则仍生效）', async () => {
+    vi.mocked(executorsApi.mine).mockResolvedValue([] as never);
+    mockList([pendingDep({ executorId: 'exec-1' })]);
+    vi.mocked(deploymentsApi.approve).mockResolvedValue({} as never);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    const approveBtn = (await screen.findByText('批准')).closest('button')!;
+    expect(approveBtn.disabled).toBe(false);
+    fireEvent.click(approveBtn);
+    await waitFor(() => expect(vi.mocked(deploymentsApi.approve)).toHaveBeenCalledWith('dep-1'));
+  });
+});
+
+describe('AppDeploymentPage 跨用户部署申请（Round5 DF）', () => {
+  const openApply = async () => {
+    const btn = await screen.findByText('申请部署到他人设备');
+    fireEvent.click(btn.closest('button')!);
+    await screen.findByPlaceholderText('输入执行器 ID');
+  };
+
+  it('申请按钮提交正确 payload（他人设备 id + 运行模式）', async () => {
+    useAuthStore.setState({ user: { id: 3, username: 'dev', role: 'user' } });
+    mockList([]);
+    vi.mocked(deploymentsApi.apply).mockResolvedValue({ approvalStatus: 'pending_approval' } as never);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    await openApply();
+    fireEvent.change(screen.getByPlaceholderText('输入执行器 ID'), {
+      target: { value: 'foreign-exec-9' },
+    });
+    fireEvent.click(screen.getByText('提交申请').closest('button')!);
+    await waitFor(() =>
+      expect(vi.mocked(deploymentsApi.apply)).toHaveBeenCalledWith('app-1', {
+        executorId: 'foreign-exec-9',
+        runMode: 'once',
+        startCommand: undefined,
+      }),
+    );
+  });
+
+  it('申请成功后显示「待设备属主授权」状态', async () => {
+    mockList([]);
+    vi.mocked(deploymentsApi.apply).mockResolvedValue({ approvalStatus: 'pending_approval' } as never);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    await openApply();
+    fireEvent.change(screen.getByPlaceholderText('输入执行器 ID'), {
+      target: { value: 'foreign-exec-9' },
+    });
+    fireEvent.click(screen.getByText('提交申请').closest('button')!);
+    const dialog = screen.getByText('申请部署到他人设备', { selector: '.ant-modal-title' }).closest('.ant-modal')!;
+    await waitFor(() => expect(dialog.textContent).toContain('申请已提交，待设备属主授权'));
+  });
+
+  it('申请失败不吞：错误 toast 呈现且无成功态', async () => {
+    const { message } = await import('../utils/toast');
+    const errSpy = vi.spyOn(message, 'error');
+    mockList([]);
+    vi.mocked(deploymentsApi.apply).mockRejectedValue(new Error('executor forbidden'));
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    await openApply();
+    fireEvent.change(screen.getByPlaceholderText('输入执行器 ID'), {
+      target: { value: 'foreign-exec-9' },
+    });
+    fireEvent.click(screen.getByText('提交申请').closest('button')!);
+    await waitFor(() => expect(errSpy).toHaveBeenCalled());
+    const dialog = screen.getByText('申请部署到他人设备', { selector: '.ant-modal-title' }).closest('.ant-modal')!;
+    expect(dialog.textContent).not.toContain('申请已提交，待设备属主授权');
   });
 });

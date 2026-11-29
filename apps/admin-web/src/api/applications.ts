@@ -424,6 +424,15 @@ export const deploymentsApi = {
   get: (id: string) => client.get<AppDeployment>(`/app-deployments/${id}`),
   deploy: (appId: string, dto: CreateDeploymentDto) =>
     client.post<AppDeployment>(`/app-deployments/applications/${appId}/deploy`, dto),
+  /**
+   * Round5 DF：跨用户部署申请。与 deploy 不同，本端点**不校验** executorId
+   * 归属（他人设备 id 是合法申请），后端强制冻结为 pending_approval 且不 push。
+   */
+  apply: (appId: string, dto: CreateDeploymentDto) =>
+    client.post<AppDeployment>(
+      `/app-deployments/applications/${appId}/deploy-request`,
+      dto,
+    ),
   upgrade: (id: string) =>
     client.post<AppDeployment>(`/app-deployments/${id}/upgrade`),
   stop: (id: string) =>

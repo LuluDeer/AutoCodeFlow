@@ -421,6 +421,11 @@ export const executorsApi = {
     signal
       ? client.get('/executors', { signal }) as Promise<Executor[]>
       : client.get('/executors') as Promise<Executor[]>,
+  /** Round5 DF：当前用户绑定的设备（审批按钮属主门控用）。 */
+  mine: (signal?: AbortSignal) =>
+    signal
+      ? client.get('/executors/mine', { signal }) as Promise<Executor[]>
+      : client.get('/executors/mine') as Promise<Executor[]>,
   /**
    * GET /executors/picker：执行器选择器的轻量数据源（6 列读面 + 显式截断旗标）。
    * 供 AppDeploymentPage 部署模态 / ApplicationListPage 快速部署两个下拉使用

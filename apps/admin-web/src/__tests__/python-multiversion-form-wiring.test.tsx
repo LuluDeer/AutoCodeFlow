@@ -34,6 +34,12 @@ vi.mock('../api/executors', () => ({
 }));
 vi.mock('../api/applications', () => ({ applicationsApi: { list: vi.fn() } }));
 vi.mock('../api/projects', () => ({ projectsApi: { list: vi.fn() } }));
+// 运行版本契约由 TaskFormPage 在 useEffect 里真实拉取（configApi.getRuntimeVersion），
+// 不 mock 会让用例结果依赖本地 VITE_API_URL（.env 存在与否决定请求打到哪），
+// 造成「移走 .env 就绿」的环境脆弱。此处固定返回 undefined → 走前端默认常量断言。
+vi.mock('../api/config', () => ({
+  configApi: { getRuntimeVersion: vi.fn().mockResolvedValue(undefined) },
+}));
 // GlueEditor 是 monaco 重依赖（jsdom 缺浏览器 API），组件级用例一律桩掉
 // （对齐 task-form-page.test.tsx 先例）。
 vi.mock('../components/GlueEditor', () => ({ default: () => <div data-testid="glue-editor" /> }));

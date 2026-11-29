@@ -89,7 +89,7 @@ test.describe('UX authoritative browser-stub walkthrough', () => {
     await page.locator('input[autocomplete="current-password"]').fill('ux-stub-password');
     await page.locator('button[type="submit"]').click();
 
-    await page.waitForURL(/\/dashboard(?:\?|$)/, { timeout: 10_000 });
+    await page.waitForURL(/\/workbench(?:\?|$)/, { timeout: 10_000 });
     expect(writes).toContain('POST /auth/login');
     expect(await page.evaluate(() => !!localStorage.getItem('autoflow-auth'))).toBe(true);
     expect((await page.locator('body').textContent())?.length ?? 0).toBeGreaterThan(20);
