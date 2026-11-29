@@ -91,6 +91,6 @@ describe('工作台降级横幅', () => {
     render(<MemoryRouter><WorkbenchPage /></MemoryRouter>);
     expect(screen.getByText('实时连接暂不可用，已切换为定时刷新。')).toBeTruthy();
     expect(screen.getByText('旧版草稿入口 / Advanced')).toBeTruthy();
-    expect(screen.getByText(/仅需要旧版方案预览\/确认流程时展开此处/)).toBeTruthy();
+    expect(screen.getByText(/默认不呈现；仅在排查旧流程时展开/)).toBeTruthy();
   });
 });

@@ -238,7 +238,7 @@ describe('ExecutionDetailPage 日志级别过滤（OBS-03）', () => {
     await vi.waitFor(() => expect(getPre().textContent).toBe('err-only-1\nerr-only-2'));
 
     // 复制 = 当前过滤视图
-    fireEvent.click(screen.getByRole('button', { name: /复制/ }));
+    fireEvent.click(screen.getByRole('button', { name: /复制$/ }));
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('err-only-1\nerr-only-2'));
 
     // 下载 = 当前过滤视图

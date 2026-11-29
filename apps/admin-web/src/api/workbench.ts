@@ -5,10 +5,12 @@ type GeneratedSessionDetail = components['schemas']['WorkbenchSessionDetailRespo
 
 /** 业务侧频率（界面只呈现中文标签，这里保留后端契约的英文枚举值）。 */
 export type WorkbenchCadence = 'daily' | 'weekly' | 'monthly';
+/** admin-api PREVIEW_CADENCES 全量取值；composer 可直接把 once/hourly 送进预览链。 */
+export type PreviewCadence = WorkbenchCadence | 'once' | 'hourly';
 
 export interface PreviewPlanInput {
   goal: string;
-  cadence: WorkbenchCadence;
+  cadence: PreviewCadence;
   params?: Record<string, string>;
 }
 
@@ -48,7 +50,7 @@ export interface PreviewPlanResult {
  */
 export interface CommitPlanInput {
   goal: string;
-  cadence: WorkbenchCadence;
+  cadence: PreviewCadence;
   params?: Record<string, string>;
   expectedCardHash: string;
   expectedPolicyGeneration: string;
@@ -111,7 +113,7 @@ export function commitPlan(input: CommitPlanInput): Promise<CommitResult> {
  */
 export function convertSessionToSop(
   sessionId: string,
-  input: { cadence: WorkbenchCadence; params?: Record<string, string> },
+  input: { cadence: PreviewCadence; params?: Record<string, string> },
 ): Promise<{
   slug: string;
   sopId: string;

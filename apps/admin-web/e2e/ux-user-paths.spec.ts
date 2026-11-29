@@ -10,7 +10,7 @@ function json(body: unknown, status = 200) {
 /** 与 ux-walkthrough.mjs 的 fixture 同源口径，但保持 spec 自包含、CI 可复现。 */
 async function stubApi(page: Page) {
   const writes: string[] = [];
-  await page.route('**/api/**', async (route) => {
+  await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname.replace(/^\/api/, '');

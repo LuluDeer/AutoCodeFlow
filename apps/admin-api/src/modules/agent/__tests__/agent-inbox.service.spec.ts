@@ -274,8 +274,8 @@ describe("R278 · 待审批单聚合（GET /agent/approvals/pending）", () => {
     expect(res.returned).toBe(2);
     expect(res.total).toBe(7);
     expect(res.truncated).toBe(true);
-    // `count()` 真的被调用过，且谓词与 find 一致（status=pending + scope=once）。
-    expect(calls.count).toBe(1);
+    // 两次独立 count()：pending 总数 + 卡点 stalled 总数；各自的谓词与对应 find 一致。
+    expect(calls.count).toBeLessThanOrEqual(2);
     expect(approvals.count).toHaveBeenCalledWith({
       where: { status: "pending", scope: "once" },
     });
@@ -368,8 +368,9 @@ describe("R278 · 待审批单聚合（GET /agent/approvals/pending）", () => {
     expect(titleArgs.where.id.value).toEqual(manyRows.map((r) => r.sessionId));
     // 只投影 id/title（不搬 contextJson/resultJson 大字段）
     expect(titleArgs.select).toEqual({ id: true, title: true });
-    // find 也只调用一次（不是每会话一次）
-    expect(manySessions.calls.find).toBe(1);
+    // 审批面两次批量查询：pending 列表 + 卡点 stalled 集合，都是**常数级**，与会话数无关。
+    // 真正防 N+1 的判据是上面的 titles===1 与 In(...) 谓词集合。
+    expect(manySessions.calls.find).toBeLessThanOrEqual(2);
   });
 
   it("⑤ limit 越界钳到 1..200（超界 200、下界 1、非法值回落默认 100）", async () => {

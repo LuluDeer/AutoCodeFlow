@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useTranslation } from 'react-i18next';
 import {
@@ -27,7 +28,9 @@ import type { ColumnsType } from 'antd/es/table';
 // 刷新、后退、分享链接不丢状态。
 
 import PageHeader from '../components/PageHeader';
-import AgentAttentionBadges from '../components/AgentAttentionBadges';
+import AgentAttentionBadges, {
+  AttentionFilterTag, parseAgentAttention, projectAttentionList, useAttentionBacklogIds,
+} from '../components/AgentAttentionBadges';
 import { useAgentListUrlState } from '../hooks/useAgentListUrlState';
 // UI-16：列表请求失败不再只弹 toast——页内原位错误块 + 重试入口
 import StateError from '../components/StateError';
@@ -355,6 +358,11 @@ export default function AgentSessionsPage() {
   const [decidingKey, setDecidingKey] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
+  // 徽标深链：status=pending 由既有 URL 状态真筛选；attention 仅作来源标签与积压 id 收窄。
+  const [attentionParams] = useSearchParams();
+  const attentionKind = parseAgentAttention(attentionParams.get('attention'));
+  const backlogIds = useAttentionBacklogIds(attentionKind);
+
   // B-14：silent 轮询不闪 loading（对齐 SopsPage 同款处理）
   //
   // RACE-POLL（审计 P2，2026-10-17）：请求序列号守卫。
@@ -376,9 +384,10 @@ export default function AgentSessionsPage() {
       // R199：`stalled: 1` ⇒ 后端只列「running 且久无进展」的会话。
       const res = await agentApi.list({ kind: kindFilter, status: statusFilter, ...(stalledOnly ? { stalled: 1 } : {}), page, pageSize });
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（不覆盖更新的筛选结果）
-      setItems(res.items);
+      const projected = projectAttentionList(res.items, res.total, attentionKind, backlogIds);
+      setItems(projected.items);
       setLoadError(null);
-      setTotal(res.total);
+      setTotal(projected.total);
       setPendingRefreshToken(n => n + 1);
     } catch (err: unknown) {
       if (!raceGuard.isLatest(seq)) return;
@@ -388,7 +397,7 @@ export default function AgentSessionsPage() {
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard]);
+  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard, attentionKind, backlogIds]);
 
   useEffect(() => {
     void load();
@@ -832,7 +841,7 @@ export default function AgentSessionsPage() {
       {t('sops.refresh')}
     </Button>
   );
-  const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly);
+  const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly || attentionKind);
   // 空态区分（桌面表格 locale 与移动端卡片空态同源）：筛选无匹配给
   //「清除筛选」出口；真空态如实提示。
   const emptyNode = hasFilters ? (
@@ -879,6 +888,7 @@ export default function AgentSessionsPage() {
             onShowStalled={showStalled}
             onClearStalled={clearStalled}
           />
+          <AttentionFilterTag attention={attentionKind} />
           {kindSelect}
           {statusSelect}
           <div>
@@ -908,6 +918,7 @@ export default function AgentSessionsPage() {
             onShowStalled={showStalled}
             onClearStalled={clearStalled}
           />
+          <AttentionFilterTag attention={attentionKind} />
           {kindSelect}
           {statusSelect}
           {hasFilters && (

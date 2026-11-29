@@ -5497,6 +5497,10 @@ export interface components {
             returned: number;
             /** @description 这些待审批单涉及的**会话数**（`COUNT(DISTINCT sessionId)`）；读不到 ⇒ null */
             sessionTotal: number | null;
+            /** @description 已批准但未消费的卡点单；缺席/空数组不改变 pending 语义。读失败为空数组 + degraded */
+            stalled?: components["schemas"]["AgentStalledApprovalItemDto"][];
+            /** @description 卡点单总数（独立 count）；读不到 ⇒ null，绝不 0 */
+            stalledTotal?: number | null;
             /** @description 待审批单**总数**（独立 `count()`，不是 `items.length` 的别名）；读不到 ⇒ null，**绝不 0** */
             total: number | null;
             /** @description 是否截断（`returned < total`）。`total` 未知时为 false —— 此时「是否截断」本身也不可知，由 `degraded` 表达 */
@@ -5623,6 +5627,31 @@ export interface components {
             ok: boolean;
             /** @description ok=false 时出现 */
             reason?: string;
+        };
+        AgentStalledApprovalItemDto: {
+            /** @description 审批幂等键；处置端点用它定位 */
+            approvalKey: string;
+            /**
+             * @description consume 失败的可断言三态之一
+             * @enum {string}
+             */
+            consumeFailure: "policy_changed" | "not_granted" | "missing";
+            /**
+             * Format: date-time
+             * @description 批准时刻（ISO）；旧单无记录时为 null
+             */
+            decidedAt: string | null;
+            /** @description 人类可读的短句原因（不含 token / 密钥 / 绝对路径） */
+            reason: string | null;
+            /**
+             * Format: uuid
+             * @description 所属会话 id
+             */
+            sessionId: string;
+            /** @description 会话标题；读不到为 null，绝不退回 uuid */
+            sessionTitle: string | null;
+            /** @description 触发闸门的工具名 */
+            toolName: string;
         };
         AgentSteerDto: {
             /** @description 用户追加的 steer 正文（步边界注入下一轮模型） */

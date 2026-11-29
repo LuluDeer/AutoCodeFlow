@@ -968,6 +968,20 @@
             "type": "number",
             "x-i18n-en": "Number of **sessions** these pending approvals belong to (`COUNT(DISTINCT sessionId)`); null when it cannot be read"
           },
+          "stalled": {
+            "description": "已批准但未消费的卡点单；缺席/空数组不改变 pending 语义。读失败为空数组 + degraded",
+            "items": {
+              "$ref": "#/components/schemas/AgentStalledApprovalItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Approved-but-unconsumed stalled approval; absence/empty array does not change pending semantics. Read failure yields an empty array + degraded"
+          },
+          "stalledTotal": {
+            "description": "卡点单总数（独立 count）；读不到 ⇒ null，绝不 0",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Total stalled approvals (independent count); null when unavailable, never 0"
+          },
           "total": {
             "description": "待审批单**总数**（独立 `count()`，不是 `items.length` 的别名）；读不到 ⇒ null，**绝不 0**",
             "nullable": true,
@@ -1367,6 +1381,65 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "AgentStalledApprovalItemDto": {
+        "properties": {
+          "approvalKey": {
+            "description": "审批幂等键；处置端点用它定位",
+            "type": "string",
+            "x-i18n-en": "Approval idempotency key; the consume endpoint uses it for lookup"
+          },
+          "consumeFailure": {
+            "description": "consume 失败的可断言三态之一",
+            "enum": [
+              "policy_changed",
+              "not_granted",
+              "missing"
+            ],
+            "type": "string",
+            "x-i18n-en": "One of the three assertable consume-failure states"
+          },
+          "decidedAt": {
+            "description": "批准时刻（ISO）；旧单无记录时为 null",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Time of approval (ISO); null for legacy rows without a record"
+          },
+          "reason": {
+            "description": "人类可读的短句原因（不含 token / 密钥 / 绝对路径）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Short human-readable reason (no token / secret / absolute path)"
+          },
+          "sessionId": {
+            "description": "所属会话 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning session id"
+          },
+          "sessionTitle": {
+            "description": "会话标题；读不到为 null，绝不退回 uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session title; null when unavailable, never falls back to the uuid"
+          },
+          "toolName": {
+            "description": "触发闸门的工具名",
+            "type": "string",
+            "x-i18n-en": "Name of the tool that triggered the gate"
+          }
+        },
+        "required": [
+          "approvalKey",
+          "sessionId",
+          "sessionTitle",
+          "toolName",
+          "reason",
+          "decidedAt",
+          "consumeFailure"
         ],
         "type": "object"
       },

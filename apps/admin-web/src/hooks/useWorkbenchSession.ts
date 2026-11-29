@@ -1,3 +1,4 @@
+/** ALLOW: DIAGWB 会话装载：分页续拉、筛选态续载与去重逻辑集中在同一数据流 hook，主函数 306 行；保持单一数据源避免竞态，拆分另立任务。 */
 /**
  * Workbench session orchestration: creation, live SSE timeline, error/recovery,
  * and refresh restoration.

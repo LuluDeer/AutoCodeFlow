@@ -67,8 +67,9 @@ export function RetryReleaseButton({
       if (res?.published) {
         message.success(t('audit.retryRelease.published'));
       } else {
-        message.success(
-          t('audit.retryRelease.stillFailed', { reason: res?.reason ?? reason }),
+        // published=false 是后端明确给出的「没发布」事实，不是成功。
+        message.warning(
+          t('audit.retryRelease.notPublished', { reason: res?.reason ?? reason }),
         );
       }
       await onDone?.();

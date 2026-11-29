@@ -15,13 +15,86 @@
  *
  * 判据（卡住）见 `docs/observability/agent-stalled-criterion.md`。
  */
+import { useEffect, useState } from "react";
 import { Space, Tag } from "antd";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { agentApi } from "../api/agent";
 import PendingTakeoverBadge from "./PendingTakeoverBadge";
 import StalledBadge from "./StalledBadge";
 import BacklogBadge from "./BacklogBadge";
 import QueueStallBadge from "./QueueStallBadge";
 import QueueIdleBadge from "./QueueIdleBadge";
+
+export type AgentAttentionKind = "backlog" | "queue-stall" | "queue-idle";
+
+/**
+ * 三种观测的会话面：后端会话列表只有 `status` 过滤能力，而这三类都是
+ * 「pending 但没有真正跑起来」的会话 ⇒ `status=pending` 是真实的服务端筛选；
+ * `attention` 让列表页接住参数、显示可清除的来源标签并（积压时）按 id 收窄。
+ */
+export function agentAttentionPath(kind: AgentAttentionKind): string {
+  const params = new URLSearchParams({ attention: kind, status: "pending" });
+  return `/agent-sessions?${params.toString()}`;
+}
+
+/** 只认三个已知值；未知值一律当「没有来源筛选」，不猜。 */
+export function parseAgentAttention(raw: string | null): AgentAttentionKind | null {
+  if (raw === "backlog" || raw === "queue-stall" || raw === "queue-idle") return raw;
+  return null;
+}
+
+/** 积压 id 集合的读取（读不到 ⇒ null，不是空集合）。 */
+export function useAttentionBacklogIds(attention: AgentAttentionKind | null): string[] | null {
+  const [ids, setIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (attention !== "backlog" || typeof agentApi.backloggedCount !== "function") {
+      setIds(null);
+      return;
+    }
+    let alive = true;
+    setIds(null);
+    void agentApi.backloggedCount().then((r) => {
+      if (!alive) return;
+      setIds(Array.isArray(r?.sessionIds) ? r.sessionIds : []);
+    }).catch(() => { if (alive) setIds([]); });
+    return () => { alive = false; };
+  }, [attention]);
+  return ids;
+}
+
+/** 列表投影：只有积压能按 id 收窄；其余两类由 status=pending 服务端筛选。 */
+export function projectAttentionList<T extends { id: string }>(
+  items: readonly T[],
+  total: number,
+  attention: AgentAttentionKind | null,
+  backlogIds: readonly string[] | null,
+): { items: T[]; total: number } {
+  if (attention !== "backlog" || backlogIds === null) return { items: [...items], total };
+  const filtered = items.filter((item) => backlogIds.includes(item.id));
+  return { items: filtered, total: filtered.length };
+}
+
+/** 可清除的来源标签，URL 参数由组件自己收口。 */
+export function AttentionFilterTag({ attention }: { attention: AgentAttentionKind | null }) {
+  const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  if (!attention) return null;
+  return (
+    <Tag
+      closable
+      color="blue"
+      data-testid="agent-attention-filter"
+      onClose={() => {
+        const next = new URLSearchParams(params);
+        next.delete("attention");
+        setParams(next, { replace: true });
+      }}
+    >
+      {t(`agents.attention.${attention}`)}
+    </Tag>
+  );
+}
 
 export interface AgentAttentionBadgesProps {
   /** 主列表刷新信号（+1 ⇒ 两个徽标都跟着刷）。 */
@@ -32,12 +105,12 @@ export interface AgentAttentionBadgesProps {
   onShowPending: () => void;
   /** 点「卡住」⇒ 只看卡住的会话。 */
   onShowStalled: () => void;
-  /**
-   * 点「积压」⇒ 处置指引。
-   * 可选：不传时由 `BacklogBadge` **自己**弹出「如何重新入队」的说明
-   * （让解释跟着徽标走，页面不必知道这条业务的细节）。
-   */
+  /** 点「积压」⇒ 跳积压会话列表；不传时组件按 attention=backlog 导航。 */
   onShowBacklog?: () => void;
+  /** 点「队列停摆」⇒ 跳 pending 会话列表；不传时按 attention=queue-stall 导航。 */
+  onShowQueueStall?: () => void;
+  /** 点「队列空转」⇒ 跳 pending 会话列表；不传时按 attention=queue-idle 导航。 */
+  onShowQueueIdle?: () => void;
   /** 关掉「只看卡住」标签 ⇒ 回到全部。 */
   onClearStalled: () => void;
 }
@@ -48,18 +121,25 @@ export default function AgentAttentionBadges({
   onShowPending,
   onShowStalled,
   onShowBacklog,
+  onShowQueueStall,
+  onShowQueueIdle,
   onClearStalled,
 }: AgentAttentionBadgesProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const jump = (kind: AgentAttentionKind, provided?: () => void) => () => {
+    if (provided) provided();
+    else navigate(agentAttentionPath(kind));
+  };
   return (
     <Space size={4}>
       <PendingTakeoverBadge refreshToken={refreshToken} onJump={onShowPending} />
       <StalledBadge refreshToken={refreshToken} onJump={onShowStalled} />
-      <BacklogBadge refreshToken={refreshToken} onJump={onShowBacklog} />
-      <QueueStallBadge refreshToken={refreshToken} />
+      <BacklogBadge refreshToken={refreshToken} onJump={jump("backlog", onShowBacklog)} />
+      <QueueStallBadge refreshToken={refreshToken} onJump={jump("queue-stall", onShowQueueStall)} />
       {/* R207：空转与停摆**互补**（停摆在册却不再消费）；后端已做让位，
           本徽标在 `suppressedBy === "queue-stall"` 时**静默**（见组件头注）。 */}
-      <QueueIdleBadge refreshToken={refreshToken} />
+      <QueueIdleBadge refreshToken={refreshToken} onJump={jump("queue-idle", onShowQueueIdle)} />
       {/* 「只看卡住」必须有清除入口 —— 否则点了徽标就「回不去了」。 */}
       {stalledOnly ? (
         <Tag closable color="orange" onClose={onClearStalled}>

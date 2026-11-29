@@ -133,7 +133,7 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     expect(mockedMessage.error).not.toHaveBeenCalled();
   });
 
-  it('⑤ published=false（业务失败，非抛错）⇒ 同样 success + onDone 收口', async () => {
+  it('⑤ published=false（业务失败，非抛错）⇒ warning 提示未发布，不再假报 success', async () => {
     mockedAudit.retryRelease.mockResolvedValue({
       retried: true,
       published: false,
@@ -143,10 +143,10 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     renderButton('content_changed', onDone);
     fireEvent.click(button()!);
     await waitFor(() => {
-      expect(mockedMessage.success).toHaveBeenCalledTimes(1);
+      expect(mockedMessage.warning).toHaveBeenCalled();
       expect(onDone).toHaveBeenCalledTimes(1);
     });
-    expect(mockedMessage.error).not.toHaveBeenCalled();
+    expect(mockedMessage.success).not.toHaveBeenCalled();
   });
 
   it('⑥ loading 中按钮禁用，重复点击不再发第二个请求', async () => {

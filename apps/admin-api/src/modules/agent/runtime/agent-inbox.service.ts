@@ -58,7 +58,12 @@ import type {
   AgentInboxCountsResponseDto,
   AgentPendingApprovalItemDto,
   AgentPendingApprovalsResponseDto,
+  StalledApprovalConsumeFailure,
 } from "../dto/agent-inbox.dto";
+import {
+  AgentApprovalsService,
+  computeApprovalPolicyFingerprint,
+} from "./agent-approvals.service";
 import { AgentBacklogService } from "./agent-backlog.service";
 import { AgentQueueStallService } from "./agent-queue-stall.service";
 import { AgentSessionService } from "./agent-session.service";
@@ -115,6 +120,16 @@ export function resolveFailedWindowHours(raw: unknown): number {
 
 /** 计入「失败待办」的会话状态。`aborted` **刻意不在内**（见判据文档 §2.1）。 */
 const FAILED_SESSION_STATUSES = ["failed", "budget_exceeded"] as const;
+
+/** 卡点原因的展示短句：固定文案，绝不拼接 token / 密钥 / 路径。 */
+const STALLED_CONSUME_FAILURE_REASON: Record<
+  StalledApprovalConsumeFailure,
+  string
+> = {
+  policy_changed: "Approval policy changed; re-approval is required.",
+  not_granted: "Approval is no longer active.",
+  missing: "Approval record is no longer available.",
+};
 
 /** 一次子查询的结果：`value === null` 恒表示**未知**（读失败），而不是 0。 */
 interface ReadResult<T> {
@@ -179,6 +194,11 @@ function pendingWhere(scope: ViewerScope) {
   };
 }
 
+/** 卡点单与 pending 共用视域/scope，只把状态改成 granted（非 consumed）。 */
+function stalledWhere(scope: ViewerScope) {
+  return { ...pendingWhere(scope), status: "granted" as const };
+}
+
 @Injectable()
 export class AgentInboxService {
   private readonly logger = new Logger(AgentInboxService.name);
@@ -222,6 +242,12 @@ export class AgentInboxService {
      */
     @Optional()
     private readonly config?: ConfigService | null,
+    /**
+     * 卡点原因的读面：复用 `explainConsumeFailure()` 的三态判定，不在收件箱里
+     * 另抄一份指纹比较。末位可选 ⇒ 既有定位参数装配保持错位不变。
+     */
+    @Optional()
+    private readonly approvalsService?: AgentApprovalsService | null,
   ) {}
 
   /**
@@ -277,33 +303,52 @@ export class AgentInboxService {
         returned: 0,
         truncated: false, // mutation-residue-ok: fail-closed 视域常量非变异体
         degraded: true, // mutation-residue-ok: fail-closed 视域常量非变异体
+        stalled: [],
+        stalledTotal: null,
       };
     }
 
     const limit = clampPendingApprovalLimit(input.limit);
     const where = pendingWhere(scope);
 
-    // 三个独立查询并行发：彼此不依赖，串行会白等两个往返。
-    const [items, total, sessionTotal] = await Promise.all([
-      this.read("pending.items", () =>
-        this.approvals.find({
-          where,
-          // 最久等待的在前：待办列表的排序语义（与 `listForSession` 的 ASC 一致）。
-          order: { createdAt: "ASC" },
-          take: limit,
-        }),
-      ),
-      this.read("pending.total", () => this.approvals.count({ where })),
-      this.read("pending.sessionTotal", () =>
-        this.countPendingSessions(scope.sessionIds),
-      ),
-    ]);
+    // 五个独立查询并行发：彼此不依赖，串行会白等往返。
+    const [items, total, sessionTotal, stalledItems, stalledTotal] =
+      await Promise.all([
+        this.read("pending.items", () =>
+          this.approvals.find({
+            where,
+            // 最久等待的在前：待办列表的排序语义（与 `listForSession` 的 ASC 一致）。
+            order: { createdAt: "ASC" },
+            take: limit,
+          }),
+        ),
+        this.read("pending.total", () => this.approvals.count({ where })),
+        this.read("pending.sessionTotal", () =>
+          this.countPendingSessions(scope.sessionIds),
+        ),
+        this.read("pending.stalled", () =>
+          this.approvals.find({
+            where: stalledWhere(scope),
+            order: { decidedAt: "ASC" },
+            take: limit,
+          }),
+        ),
+        this.read("pending.stalledTotal", () =>
+          this.approvals.count({ where: stalledWhere(scope) }),
+        ),
+      ]);
 
     // 二次拦截：即使仓储谓词意外漏过滤，也不会把他人 reason/preview 投影出去。
-    const rows = (items.value ?? []).filter(
-      (r) => !scope.sessionIds || scope.sessionIds.includes(r.sessionId),
+    const inScope = (r: AgentApproval) =>
+      !scope.sessionIds || scope.sessionIds.includes(r.sessionId);
+    const rows = (items.value ?? []).filter(inScope);
+    // 卡点行是独立集合：pending 的语义与数量口径一字不改。
+    const stalledRows = (stalledItems.value ?? []).filter(
+      (r) => r.status === "granted" && inScope(r),
     );
-    const sessionIds = [...new Set(rows.map((r) => r.sessionId))];
+    const sessionIds = [
+      ...new Set([...rows, ...stalledRows].map((r) => r.sessionId)),
+    ];
     // 一次 `In(...)` 批量取标题 ⇒ 查询数与会话数**无关**（消除 N+1）。
     const titles = await this.readTitles(sessionIds);
 
@@ -322,12 +367,43 @@ export class AgentInboxService {
       argsDigest: row.argsDigest ?? null,
     }));
 
+    const currentPolicyFingerprint = this.currentPolicyFingerprint();
+    const stalledReasons = await Promise.all(
+      stalledRows.map((row) =>
+        this.read("pending.stalledConsumeFailure", () => {
+          if (!this.approvalsService) {
+            throw new Error("approvals-service-unavailable");
+          }
+          return this.approvalsService.explainConsumeFailure(
+            row.approvalKey,
+            currentPolicyFingerprint,
+          );
+        }),
+      ),
+    );
+    const stalled = stalledRows.map((row, i) => {
+      // 判定读失败 ⇒ fail-closed 报 policy_changed（引导重新审批），并标 degraded。
+      const failure = stalledReasons[i].value ?? "policy_changed";
+      return {
+        approvalKey: row.approvalKey,
+        sessionId: row.sessionId,
+        sessionTitle: titles.value?.get(row.sessionId) ?? null,
+        toolName: row.toolName,
+        reason: STALLED_CONSUME_FAILURE_REASON[failure],
+        decidedAt: row.decidedAt?.toISOString() ?? null,
+        consumeFailure: failure,
+      };
+    });
+
     const returned = projected.length;
     const degraded =
       scope.degraded ||
       items.degraded ||
       total.degraded ||
       sessionTotal.degraded ||
+      stalledItems.degraded ||
+      stalledTotal.degraded ||
+      stalledReasons.some((r) => r.degraded) ||
       titles.degraded;
 
     return {
@@ -338,6 +414,8 @@ export class AgentInboxService {
       // `total` 未知 ⇒ 只能表达「未知」⇒ false；「未知」这件事由 degraded 说。
       truncated: total.value === null ? false : returned < total.value,
       degraded,
+      stalled,
+      stalledTotal: stalledTotal.value,
     };
   }
 
@@ -566,6 +644,38 @@ export class AgentInboxService {
       }
       return map;
     });
+  }
+
+  /** 当前策略指纹：与工具执行体的读法同源，读不到回 null（fail-closed）。 */
+  private currentPolicyFingerprint(): string | null {
+    try {
+      const readBool = (key: string, fallback: boolean): boolean => {
+        const raw = this.config?.get(key);
+        if (raw === undefined || raw === null || raw === "") return fallback;
+        if (typeof raw === "boolean") return raw;
+        const s = String(raw).trim().toLowerCase();
+        if (s === "true" || s === "1") return true;
+        if (s === "false" || s === "0") return false;
+        return fallback;
+      };
+      return computeApprovalPolicyFingerprint({
+        writeRequiresApproval: readBool(
+          "agent.policy.writeRequiresApproval",
+          false,
+        ),
+        dangerousRequiresApproval: readBool(
+          "agent.policy.dangerousRequiresApproval",
+          true,
+        ),
+        allowDangerous: readBool("agent.policy.allowDangerous", false),
+        executableSourceGate: readBool(
+          "agent.policy.executableSourceGate",
+          true,
+        ),
+      });
+    } catch {
+      return null;
+    }
   }
 
   // ── 基础设施 ──────────────────────────────────────────────────────────────

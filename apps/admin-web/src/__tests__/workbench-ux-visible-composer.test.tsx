@@ -32,6 +32,7 @@ const formFixture = vi.hoisted(() => ({
   error: null,
   previewing: false,
   handlePreview: vi.fn(),
+  previewFromDraft: vi.fn(),
   records: [],
   converting: false,
   convertError: null,

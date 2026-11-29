@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 /**
  * R278 · 待办收件箱的**服务端聚合**响应契约。
@@ -66,6 +66,47 @@ export class AgentPendingApprovalItemDto {
   argsDigest: string | null;
 }
 
+/** `explainConsumeFailure()` 的三态闭集（前端按此枚举渲染中文标签）。 */
+export type StalledApprovalConsumeFailure =
+  "policy_changed" | "not_granted" | "missing";
+
+/** 已 granted 但未能 consume 的卡点审批行（与 pending 行分开计数）。 */
+export class AgentStalledApprovalItemDto {
+  @ApiProperty({ description: "审批幂等键；处置端点用它定位" })
+  approvalKey: string;
+
+  @ApiProperty({ format: "uuid", description: "所属会话 id" })
+  sessionId: string;
+
+  @ApiProperty({
+    nullable: true,
+    description: "会话标题；读不到为 null，绝不退回 uuid",
+  })
+  sessionTitle: string | null;
+
+  @ApiProperty({ description: "触发闸门的工具名" })
+  toolName: string;
+
+  @ApiProperty({
+    nullable: true,
+    description: "人类可读的短句原因（不含 token / 密钥 / 绝对路径）",
+  })
+  reason: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    format: "date-time",
+    description: "批准时刻（ISO）；旧单无记录时为 null",
+  })
+  decidedAt: string | null;
+
+  @ApiProperty({
+    enum: ["policy_changed", "not_granted", "missing"],
+    description: "consume 失败的可断言三态之一",
+  })
+  consumeFailure: StalledApprovalConsumeFailure;
+}
+
 /**
  * `GET /agent/approvals/pending` 的响应契约。
  */
@@ -109,6 +150,20 @@ export class AgentPendingApprovalsResponseDto {
       "是否有子查询读失败（此时对应字段为 null）。**HTTP 仍是 200**：部分可用不等于整页失败",
   })
   degraded: boolean;
+
+  @ApiPropertyOptional({
+    type: [AgentStalledApprovalItemDto],
+    description:
+      "已批准但未消费的卡点单；缺席/空数组不改变 pending 语义。读失败为空数组 + degraded",
+  })
+  stalled?: AgentStalledApprovalItemDto[];
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description: "卡点单总数（独立 count）；读不到 ⇒ null，绝不 0",
+  })
+  stalledTotal?: number | null;
 }
 
 /**

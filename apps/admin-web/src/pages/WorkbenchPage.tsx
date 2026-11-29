@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Card, Collapse, message, Space, Typography } from 'antd';
+/** ALLOW: 业务主路径改造：提问即出卡 + 方案卡渲染 + 草稿发布进度卡集中在同页，WorkbenchPage 函数体 401 行；拆分属独立重构任务。 */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Alert, Button, Card, Collapse, message, Space, Tag, Timeline, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../store/auth';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
@@ -20,6 +21,8 @@ import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
+import { sopsApi } from '../api/sops';
+import { formatDateTime } from '../utils/timeFormat';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
@@ -28,6 +31,17 @@ const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', toke
 export function workbenchDraftPath(sessionId: string, sopId: string): string {
   const params = new URLSearchParams({ session: sessionId, draft: sopId });
   return `/workbench?${params.toString()}`;
+}
+
+/** 草稿状态文案只从真实读面派生；URL 上的 ?draft= 不参与判定。 */
+function draftStateText(
+  status: string,
+  published: boolean,
+  t: import('i18next').TFunction,
+): string {
+  if (published || status === 'published') return t('workbench.bizcard.draftStatusPublished');
+  if (status === 'draft') return t('workbench.bizcard.draftWaitingApproval');
+  return t('workbench.bizcard.draftStatusOther', { status });
 }
 
 export default function WorkbenchPage() {
@@ -59,6 +73,8 @@ export default function WorkbenchPage() {
   sessionResetRef.current = sessionCtl.reset;
 
   const { detail, streamStatus, sessionId, session } = sessionCtl;
+  const location = useLocation();
+  const draftParam = new URLSearchParams(location.search).get('draft');
   const running = Boolean(detail && isRecoverableStatus(detail.status));
   const isLive = streamStatus === 'live' && running;
   const terminal = Boolean(detail && isTerminalStatus(detail.status));
@@ -89,6 +105,17 @@ export default function WorkbenchPage() {
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
     if (Object.keys(draft.params).length > 0) context.params = draft.params;
     if (draft.attachmentNames.length > 0) context.attachments = draft.attachmentNames;
+    // 提问即出卡：chat 会话照常创建；同一句话并行走 previewPlan 在主区出规则草案卡。
+    // 不接 AI 开关（前端无此开关），绝不声称 LLM 已理解需求。
+    const cardParams: Record<string, string> = {};
+    for (const [key, value] of Object.entries(draft.params)) {
+      if (key.trim() && value.trim()) cardParams[key.trim()] = value.trim();
+    }
+    void form.previewFromDraft({
+      goal: draft.prompt.trim(),
+      cadence: draft.cadence,
+      ...(Object.keys(cardParams).length > 0 ? { params: cardParams } : {}),
+    });
     if (!sessionId || terminal) {
       void sessionCtl.startChat({
         prompt: draft.prompt,
@@ -204,6 +231,179 @@ export default function WorkbenchPage() {
     />
   );
 
+  // 提问即出卡：规则草案卡常驻主区，不再要求用户去折叠的高级模式重打一遍。
+  // 旧版高级模式自己渲染 WorkbenchPlanSection：展开时隐藏主区卡，避免同标题重复。
+  const planCard = form.result && !legacyOpen ? (
+    <Card
+      size="small"
+      data-testid="bizcard-plan-card"
+      title={<span>{t('workbench.bizcard.title')}</span>}
+      style={{ marginTop: 16 }}
+    >
+      <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+        <Typography.Text strong data-testid="bizcard-title">
+          {form.result.card.title}
+        </Typography.Text>
+        <Typography.Text type="secondary" data-testid="bizcard-rule-notice">
+          {t('workbench.bizcard.ruleDraftNotice')}
+        </Typography.Text>
+        <Space size={8} wrap>
+          <Tag
+            color={form.result.eligible ? 'green' : 'orange'}
+            data-testid="bizcard-eligible"
+          >
+            {t(form.result.eligible ? 'workbench.bizcard.eligibleYes' : 'workbench.bizcard.eligibleNo')}
+          </Tag>
+          <Typography.Text code copyable={{ text: form.result.cardHash }} data-testid="bizcard-hash">
+            {t('workbench.bizcard.cardHash', { hash: form.result.cardHash })}
+          </Typography.Text>
+        </Space>
+        {form.result.checks.filter((c) => c.status === 'fail').map((c) => (
+          <Typography.Text key={c.field} type="danger" data-testid="bizcard-failed-check">
+            {c.field}: {c.message}
+          </Typography.Text>
+        ))}
+        {form.error ? (
+          <Alert type="error" showIcon title={form.error} data-testid="bizcard-preview-error" />
+        ) : null}
+      </Space>
+    </Card>
+  ) : null;
+
+  // 草稿卡只认真实读面：本轮 convert 回执（status/published）或按 sopId 读回的
+  // SOP 状态。URL 上的 ?draft= 只是寻址参数，**不是**成功证据。
+  const draftSopId = form.convertResult?.sopId ?? draftParam;
+  const [fetchedDraft, setFetchedDraft] = useState<{
+    sopId: string;
+    status: string | null;
+    published: boolean;
+    updatedAt: string | null;
+    error: unknown;
+  }>({ sopId: '', status: null, published: false, updatedAt: null, error: null });
+  const [draftRetryToken, setDraftRetryToken] = useState(0);
+
+  useEffect(() => {
+    if (!draftSopId || form.convertResult) return;
+    const getSop = sopsApi.get;
+    if (typeof getSop !== 'function') {
+      setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: new Error('sop.get unavailable') });
+      return;
+    }
+    let alive = true;
+    setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: null });
+    void getSop(draftSopId)
+      .then((sop) => {
+        if (!alive) return;
+        const status = typeof sop?.status === 'string' && sop.status.trim() ? sop.status : null;
+        const updatedAt =
+          typeof sop?.updatedAt === 'string' ? sop.updatedAt
+          : typeof sop?.createdAt === 'string' ? sop.createdAt
+          : null;
+        setFetchedDraft({
+          sopId: draftSopId,
+          status,
+          published: status === 'published' || Boolean(sop?.currentVersion),
+          updatedAt,
+          error: status ? null : new Error('sop.status unavailable'),
+        });
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: err });
+      });
+    return () => { alive = false; };
+  }, [draftSopId, draftRetryToken, form.convertResult]);
+
+  const convertTruth = form.convertResult;
+  const draftTruth = convertTruth
+    ? {
+        sopId: convertTruth.sopId,
+        status: convertTruth.status,
+        published: convertTruth.published === true,
+        updatedAt: detail?.updatedAt ? String(detail.updatedAt) : null,
+      }
+    : fetchedDraft.sopId === draftSopId ? fetchedDraft : null;
+  const draftStatusKnown = Boolean(draftTruth?.status);
+  const draftTimeText = draftTruth?.updatedAt
+    ? t('workbench.bizcard.draftUpdatedAt', { at: formatDateTime(draftTruth.updatedAt) })
+    : null;
+
+  const publishApproval = detail?.approvalItems?.find((item) => /publish/i.test(item.toolName));
+  const releaseStatus = publishApproval?.status ?? form.approvalStatus;
+  let approvalStep = t('workbench.bizcard.stepApprovalPending');
+  if (releaseStatus === 'granted' || releaseStatus === 'consumed' || releaseStatus === 'approved') {
+    approvalStep = t('workbench.bizcard.stepApprovalGranted');
+  } else if (releaseStatus === 'denied' || releaseStatus === 'rejected') {
+    approvalStep = t('workbench.bizcard.stepApprovalDenied');
+  } else if (releaseStatus === 'failed') {
+    approvalStep = t('workbench.bizcard.stepApprovalFailed');
+  } else if (releaseStatus === 'not_requested') {
+    approvalStep = t('workbench.bizcard.stepApprovalNotRequested');
+  }
+  // 只有真实审批读面（审批单 key 或会话 approvalItems）存在才可谈"进度可见"。
+  const hasProgressDetail = Boolean(publishApproval || form.commitResult?.approvalKey);
+  if (!hasProgressDetail) approvalStep = t('workbench.bizcard.stepApprovalUnknown');
+  const draftCard = draftSopId ? (
+    <Card
+      size="small"
+      data-testid="bizcard-draft-status"
+      title={<span>{t('workbench.bizcard.draftTitle')}</span>}
+      style={{ marginTop: 16 }}
+    >
+      <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+        <Typography.Text strong data-testid="bizcard-draft-state">
+          {draftStatusKnown
+            ? draftStateText(draftTruth!.status as string, draftTruth!.published, t)
+            : t('workbench.bizcard.draftStatusUnknown')}
+        </Typography.Text>
+        {draftTimeText ? (
+          <Typography.Text type="secondary" data-testid="bizcard-draft-timestamp">
+            {draftTimeText}
+          </Typography.Text>
+        ) : null}
+        {form.convertResult?.slug ? (
+          <Typography.Text type="secondary">
+            {t('workbench.bizcard.draftSlug', { slug: form.convertResult.slug })}
+          </Typography.Text>
+        ) : null}
+        {draftStatusKnown ? (
+          <Timeline
+            items={[
+              { color: form.commitResult ? 'green' : 'gray', content: t('workbench.bizcard.stepCommitted') },
+              {
+                color: draftTruth!.status === 'draft' || draftTruth!.published ? 'green' : 'gray',
+                content: t('workbench.bizcard.stepDrafted'),
+              },
+              {
+                color: !hasProgressDetail ? 'gray'
+                  : releaseStatus === 'denied' || releaseStatus === 'rejected' || releaseStatus === 'failed' ? 'red' : 'blue',
+                content: approvalStep,
+              },
+            ]}
+          />
+        ) : (
+          <Button
+            size="small"
+            data-testid="bizcard-draft-retry"
+            onClick={() => setDraftRetryToken((n) => n + 1)}
+          >
+            {t('workbench.bizcard.draftRetry')}
+          </Button>
+        )}
+        {!hasProgressDetail ? (
+          <Typography.Text type="secondary" data-testid="bizcard-progress-unavailable">
+            {t('workbench.bizcard.progressUnavailable')}
+          </Typography.Text>
+        ) : null}
+        {sessionId ? (
+          <Typography.Link href={workbenchDraftPath(sessionId, draftSopId)} data-testid="bizcard-draft-link">
+            {t('diagwb.convert.openMine')}
+          </Typography.Link>
+        ) : null}
+      </Space>
+    </Card>
+  ) : null;
+
   const legacyBody = legacyOpen ? (
     <LegacyFlow
       goal={form.goal}
@@ -271,6 +471,9 @@ export default function WorkbenchPage() {
         onToggleInspector={() => setInspectorOpen((v) => !v)}
         onCloseInspector={() => setInspectorOpen(false)}
       />
+
+      {planCard}
+      {draftCard}
 
       {/* DIAGWB：LegacyFlow 默认不挂载；只有显式展开「高级模式」才进入旧表单，
           避免用户在新版三栏会话与旧版预览/确认两套表单间摇摆。 */}

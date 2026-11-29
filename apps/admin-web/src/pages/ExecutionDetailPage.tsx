@@ -194,11 +194,11 @@ function FailureDiagnosisCard({
         <Text type="secondary" style={{ fontSize: 12 }}>{t('diagfail.subtitle')}</Text>
       </div>
       <div style={{ marginBottom: 8 }}>
-        <Text strong>{t('diagfail.reasonLabel')}：</Text>
+        <Text strong>{t('diagfail.reasonLabel.colon')}</Text>
         <Text data-testid="diagfail-reason-text">{reasonText}</Text>
       </div>
       <div style={{ marginBottom: 8 }}>
-        <Text strong>{t('diagfail.actionLabel')}：</Text>
+        <Text strong>{t('diagfail.actionLabel.colon')}</Text>
         <Text data-testid="diagfail-action-text">{actionText}</Text>
       </div>
       <Space size={8} wrap style={{ marginBottom: 8 }}>
@@ -230,7 +230,7 @@ function FailureDiagnosisCard({
       <div data-testid="diagfail-ai-section" style={{ marginTop: 8 }}>
         {aiAnalysis ? (
           <>
-            <Text strong>{t('diagfail.aiTitle')}：</Text>
+            <Text strong>{t('diagfail.aiTitle.colon')}</Text>
             <Text
               data-testid="diagfail-ai-text"
               style={{ display: 'block', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 4, maxHeight: 160, overflow: 'auto' }}
@@ -243,7 +243,7 @@ function FailureDiagnosisCard({
           </>
         ) : (
           <Space size={8} wrap>
-            <Text strong>{t('diagfail.aiTitle')}：</Text>
+            <Text strong>{t('diagfail.aiTitle.colon')}</Text>
             <Text type="secondary">{t('diagfail.aiEmpty')} {t('diagfail.aiHint')}</Text>
             {canAnalyze && (
               <Button size="small" icon={<RobotOutlined />} loading={analyzing} onClick={onAnalyze}>

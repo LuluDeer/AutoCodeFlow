@@ -12,6 +12,7 @@ import {
   previewPlan,
   commitPlan,
   type CommitResult,
+  type PreviewCadence,
   type PreviewPlanResult,
   type WorkbenchCadence,
 } from '../api/workbench';
@@ -32,7 +33,14 @@ import {
  */
 export interface SubmittedInput {
   goal: string;
-  cadence: WorkbenchCadence;
+  cadence: PreviewCadence;
+  params?: Record<string, string>;
+}
+
+/** 默认 composer 直接出卡的输入：不经过 legacy 表单 state，也不重置会话。 */
+export interface ComposerPreviewInput {
+  goal: string;
+  cadence: PreviewCadence;
   params?: Record<string, string>;
 }
 
@@ -152,6 +160,8 @@ export interface UseWorkbenchFormResult {
     deeplink: string;
   } | null;
   handlePreview: () => Promise<void>;
+  /** 提问即出卡：复用 previewPlan，但不走 legacy 表单、不重置当前会话。 */
+  previewFromDraft: (input: ComposerPreviewInput) => Promise<void>;
   handleConfirm: () => Promise<void>;
   /** 切片 E1：把 commit 锚定的工作台会话转写为 SOP 草稿（返回 null = 未执行）。 */
   handleConvertToSop: (
@@ -253,8 +263,14 @@ export function useWorkbenchForm(
   const approvalStatus: CommitResult['approvalStatus'] =
     commitResult?.approvalStatus ?? (approvalKey ? 'submitted' : 'not_requested');
 
-  async function handlePreview() {
-    if (!goal.trim()) { setError(t('workbench.goalRequired')); return; }
+  /**
+   * 唯一的预览执行体：legacy 预览与 composer 提问都复用 previewPlan。
+   * 唯一差别是 legacy 旧流程需要换会话，composer 出卡不能把刚开的 chat 会话清掉。
+   */
+  async function runPreview(
+    input: SubmittedInput,
+    { resetSession }: { resetSession: boolean },
+  ) {
     setPreviewing(true);
     setError(null);
     setResult(null);
@@ -265,11 +281,8 @@ export function useWorkbenchForm(
     clearWorkbenchPreview();
     clearWorkbenchAnchor();
     onAnchorClearedRef.current?.();
-    // Writer B：新一轮预览清空上一轮会话面板，避免展示过期草稿的会话。
-    onPreviewStartRef.current?.();
+    if (resetSession) onPreviewStartRef.current?.();
     try {
-      const params = parseParams(paramText);
-      const input: SubmittedInput = { goal: goal.trim(), cadence, ...(Object.keys(params).length > 0 ? { params } : {}) };
       const data = await previewPlan(input);
       setResult(data);
       setSubmittedInput(input);
@@ -279,6 +292,29 @@ export function useWorkbenchForm(
     } finally {
       setPreviewing(false);
     }
+  }
+
+  async function handlePreview() {
+    if (!goal.trim()) { setError(t('workbench.goalRequired')); return; }
+    const params = parseParams(paramText);
+    await runPreview(
+      { goal: goal.trim(), cadence, ...(Object.keys(params).length > 0 ? { params } : {}) },
+      { resetSession: true },
+    );
+  }
+
+  /** 提问即出卡：goal 为用户 composer 原文，不伪造 LLM 理解，不重置会话。 */
+  async function previewFromDraft(input: ComposerPreviewInput) {
+    const goal = input.goal.trim();
+    if (!goal) return;
+    await runPreview(
+      {
+        goal,
+        cadence: input.cadence,
+        ...(input.params && Object.keys(input.params).length > 0 ? { params: input.params } : {}),
+      },
+      { resetSession: false },
+    );
   }
 
   async function handleConfirm() {
@@ -380,6 +416,6 @@ export function useWorkbenchForm(
     approvalKey, approvalStatus,
     isAdmin,
     converting, convertError, convertResult,
-    handlePreview, handleConfirm, handleConvertToSop,
+    handlePreview, previewFromDraft, handleConfirm, handleConvertToSop,
   };
 }

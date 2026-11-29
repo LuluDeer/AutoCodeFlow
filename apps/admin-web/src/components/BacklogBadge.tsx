@@ -33,14 +33,13 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Tooltip } from "antd";
-import { message } from "../utils/toast";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
 
 export interface BacklogBadgeProps {
   /**
-   * 点徽标时的回调。**可选**：不传时徽标自己弹出「如何重新入队」的说明
-   * （解释跟着徽标走，页面不必知道这条业务的细节）。
+   * 点徽标时的真实跳转回调（列表页接住 attention 参数并筛选）。
+   * 组件不再弹「如何重新入队」的说明——那不是导航。
    */
   onJump?: () => void;
   /** 主列表刷新信号（+1 ⇒ 徽标跟着刷）。 */
@@ -118,7 +117,7 @@ export default function BacklogBadge({ onJump, refreshToken = 0 }: BacklogBadgeP
         <Button
           size="small"
           type="text"
-          onClick={onJump ?? (() => message.info(t("agents.backlog.howTo")))}
+          onClick={onJump}
           data-testid="backlog-jump"
         >
           {t("agents.backlog.label")}

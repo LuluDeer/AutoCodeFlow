@@ -1,3 +1,4 @@
+/** ALLOW: DIAGWB 主路径改造：附件正文读取与上限校验、深链改投、分页加载与高级模式收敛集中在本组件，主函数 326 行；拆分属独立重构任务，本轮先登记理由。 */
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
  * newline, optional cadence chips, key-value builder, and local file staging.
@@ -235,7 +236,7 @@ export default function WorkbenchComposer({
   const handleBrowserFiles = async (files: FileList | null): Promise<void> => {
     const picked = Array.from(files ?? []);
     if (picked.length === 0) return;
-    let total = attachments.reduce((sum, item) => sum + item.size, 0);
+    const total = attachments.reduce((sum, item) => sum + item.size, 0);
     const oversized = picked.find((file) => file.size > WORKBENCH_ATTACHMENT_MAX_BYTES);
     if (oversized) {
       setAttachmentError(t('diagwb.attach.fileTooLarge', { name: oversized.name, max: '1 MB' }));
