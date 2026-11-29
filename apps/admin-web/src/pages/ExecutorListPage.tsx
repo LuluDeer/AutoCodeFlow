@@ -611,7 +611,7 @@ export default function ExecutorListPage() {
           allowClear style={{ width: 148, maxWidth: '100%' }}
           value={statusFilter}
           onChange={(v) => setStatusFilter(v)}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={[
             { value: 'online', label: t('execList.status.online') },
             { value: 'offline', label: t('execList.status.offline') },
@@ -627,7 +627,7 @@ export default function ExecutorListPage() {
           allowClear style={{ width: 170, maxWidth: '100%' }}
           value={offlineReasonFilter}
           onChange={(v) => setOfflineReasonFilter(v)}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={offlineReasonOptions}
         />
         <Select
@@ -635,7 +635,7 @@ export default function ExecutorListPage() {
           allowClear style={{ width: 170, maxWidth: '100%' }}
           value={modeFilter}
           onChange={(v) => setModeFilter(v)}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={[
             { value: 'push', label: t('execList.dispatchPush') },
             { value: 'pull', label: t('execList.dispatchPull') },
@@ -663,7 +663,7 @@ export default function ExecutorListPage() {
             allowClear style={{ width: 130, maxWidth: '100%' }}
             value={groupFilter}
             onChange={(v) => setGroupFilter(v)}
-            suffixIcon={<FilterOutlined />}
+            suffix={<FilterOutlined />}
             options={(groups ?? []).map(g => ({ value: g, label: g }))}
           />
         )}

@@ -284,7 +284,7 @@ export default function ActivationStatsPage() {
               style={{ marginTop: 16 }}
               type={data.dualBasis.priceReason === 'OK' ? 'success' : 'info'}
               showIcon
-              message={
+              title={
                 data.dualBasis.priceReason === 'OK' &&
                 data.dualBasis.currencyValue != null
                   ? t('activation.convertedAmount', { amount: data.dualBasis.currencyValue })
@@ -307,7 +307,7 @@ export default function ActivationStatsPage() {
         <Alert
           style={{ marginTop: 16 }}
           type="error"
-          message={t('activation.loadFailed')}
+          title={t('activation.loadFailed')}
           action={<Button onClick={() => void refetch()}>{t('activation.retry')}</Button>}
         />
       ) : null}

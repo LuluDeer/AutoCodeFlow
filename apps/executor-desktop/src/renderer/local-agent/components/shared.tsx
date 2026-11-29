@@ -235,11 +235,14 @@ export function StepRow({
   step,
   texts,
   sessionId,
+  actions,
 }: {
   step: LocalStep;
   texts: CfgText;
   /** 由 SessionTimeline 传入 activeSession.id；缺省时禁用撤销按钮。 */
   sessionId?: string;
+  /** 行内操作菜单（⋯ 操作）插槽：渲染在卡片头右侧，不再占卡片外孤行。 */
+  actions?: React.ReactNode;
 }): React.JSX.Element {
   const args = formatStepArgs(step.toolArgs);
   const isTool = step.kind === 'tool';
@@ -276,6 +279,7 @@ export function StepRow({
               : ''}
           </span>
         ) : null}
+        {actions ?? null}
         <time className="localwb-step-time">{formatClock(step.timestamp)}</time>
       </div>
       {isConclusion && hasDetail ? (

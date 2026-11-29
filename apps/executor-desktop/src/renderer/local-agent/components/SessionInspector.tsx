@@ -185,24 +185,31 @@ export default function SessionInspector({
 
           <section className="localwb-inspector-block localwb-usage">
             <h3>{tCtx('ctx.usage.title')}</h3>
-            {activeSession.steps.length === 0 ? (
-              <p className="localwb-empty">{tCtx('ctx.usage.empty')}</p>
-            ) : (
-              <ul className="localwb-usage-list">
-                {activeSession.steps.map((step) => (
-                  <li key={step.seq} className="localwb-usage-row" data-step-seq={step.seq}>
-                    <span className="localwb-usage-step">#{step.seq} {step.kind}</span>
-                    <span className="localwb-usage-tokens">
-                      {tCtx('ctx.usage.tokens',
-                        ctxNumber(step.usage?.promptTokens),
-                        ctxNumber(step.usage?.completionTokens),
-                        ctxNumber(step.usage?.totalTokens))}
-                    </span>
-                    <span className="localwb-usage-cost">{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {(() => {
+              // UX 走查 2026-11-29：无 token/成本数据的步骤不再渲染整行「—」占位，
+              // 全部缺失时与空会话同款空态，避免 inspector 被占位符刷屏。
+              const usageSteps = activeSession.steps.filter((step) => step.usage
+                && (step.usage.promptTokens != null || step.usage.completionTokens != null
+                  || step.usage.totalTokens != null || step.usage.costUsd != null));
+              return usageSteps.length === 0 ? (
+                <p className="localwb-empty">{tCtx('ctx.usage.empty')}</p>
+              ) : (
+                <ul className="localwb-usage-list">
+                  {usageSteps.map((step) => (
+                    <li key={step.seq} className="localwb-usage-row" data-step-seq={step.seq}>
+                      <span className="localwb-usage-step">#{step.seq} {step.kind}</span>
+                      <span className="localwb-usage-tokens">
+                        {tCtx('ctx.usage.tokens',
+                          ctxNumber(step.usage?.promptTokens),
+                          ctxNumber(step.usage?.completionTokens),
+                          ctxNumber(step.usage?.totalTokens))}
+                      </span>
+                      <span className="localwb-usage-cost">{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
           </section>
 
           <section className="localwb-inspector-block localwb-files">

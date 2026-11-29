@@ -133,7 +133,7 @@ export default function WorkbenchShell({
           open={railOpen}
           onClose={onCloseRail}
           title={t('workbench.layout.sessions')}
-          width="86vw"
+          size="86vw"
           destroyOnHidden
         >
           {rail}
@@ -144,7 +144,7 @@ export default function WorkbenchShell({
           open={inspectorOpen}
           onClose={onCloseInspector}
           title={t('workbench.layout.inspector')}
-          width="92vw"
+          size="92vw"
           destroyOnHidden
         >
           {inspector}

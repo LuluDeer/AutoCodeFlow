@@ -23,7 +23,7 @@ export default function PagingModePopover({
       trigger="click"
       placement="bottomRight"
       content={
-        <Space direction="vertical" size={8} style={{ maxWidth: 320 }}>
+        <Space orientation="vertical" size={8} style={{ maxWidth: 320 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
             {t('execs.stablePaging.hint')}
           </Text>

@@ -29,7 +29,9 @@ export function ExecutiveCockpitSection({ isAdmin, children }: { isAdmin: boolea
     <section data-testid="boss-cockpit" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Text strong style={{ fontSize: 15 }}>{t('dashboard.cockpit.title')}</Text>
       <Row gutter={[16, 16]} align="stretch">
-        <Col xs={24} md={12}><ApprovalQueueCard /></Col>
+        {/* UX 走查 2026-11-29：首屏只剩审批卡一张，md 半宽会在右侧留整片空白；
+            独占整行让队列行有完整阅读宽度（IA 不变：仍只有审批卡常驻首屏）。 */}
+        <Col xs={24}><ApprovalQueueCard /></Col>
       </Row>
       <div data-testid="dashboard-monitor-collapse">
         <Button

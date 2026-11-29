@@ -8,14 +8,12 @@ type WorkbenchTextEntry = string | ((...args: (string | number | boolean)[]) => 
 
 export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEntry>> = {
   zh: {
-    // ── 既有中台工作台入口（保留，文案不动）──
-    'status.openWorkbench': '打开工作台',
-    'status.openWorkbenchTitle': '在独立窗口打开中台业务工作台',
+    // ── 中台工作台入口（独立窗口；未配置平台地址时禁用并提示）──
     'status.workbenchOpenFailed': '工作台打开失败，请检查平台地址配置',
-    // ── 状态页新入口：本地工作台优先，中台降级为次级 ──
+    // ── 状态页入口：本地 / 中台两个工作台并列命名，去掉重复的「打开工作台」──
     'status.openLocalWorkbench': '本地工作台',
     'status.openLocalWorkbenchTitle': '打开离线可用的本地 Agent 工作台',
-    'status.connectRemoteWorkbench': '连接中台工作台',
+    'status.connectRemoteWorkbench': '中台工作台',
     'status.connectRemoteWorkbenchTitle': '在独立窗口打开中台业务工作台（需配置平台地址）',
     'status.remoteWorkbenchUnconfigured': '未配置中台地址，无法连接中台工作台',
     'status.remoteWorkbenchConfigError': '中台地址读取失败，无法连接中台工作台',
@@ -143,7 +141,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'acfConsole.action.assign': '指派',
     'acfConsole.action.working': '提交中...',
     'acfConsole.guide.title': '尚未配置中台地址',
-    'acfConsole.guide.desc': '中台操作台需要先在设置页填写平台地址（adminApiUrl）。保存后回到本页登录即可。',
+    'acfConsole.guide.desc': '中台操作台需要先在「设置 → 连接与身份」填写平台地址。保存后回到本页登录即可。',
     'acfConsole.guide.action': '去配置平台地址',
     'acfConsole.login.title': '登录中台',
     'acfConsole.login.username': '用户名',
@@ -207,12 +205,10 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'acfConsole.status.unknown': '未知',
   },
   en: {
-    'status.openWorkbench': 'Open Workbench',
-    'status.openWorkbenchTitle': 'Open the business workbench in a separate window',
     'status.workbenchOpenFailed': 'Could not open the workbench; check the platform URL setting',
     'status.openLocalWorkbench': 'Local Workbench',
     'status.openLocalWorkbenchTitle': 'Open the offline-capable local Agent workbench',
-    'status.connectRemoteWorkbench': 'Connect to Central Workbench',
+    'status.connectRemoteWorkbench': 'Central Workbench',
     'status.connectRemoteWorkbenchTitle': 'Open the central workbench in a separate window (platform URL required)',
     'status.remoteWorkbenchUnconfigured': 'No platform URL configured; cannot connect to the central workbench',
     'status.remoteWorkbenchConfigError': 'Could not read the platform URL; cannot connect to the central workbench',
@@ -338,7 +334,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'acfConsole.action.assign': 'Assign',
     'acfConsole.action.working': 'Submitting...',
     'acfConsole.guide.title': 'No platform URL configured',
-    'acfConsole.guide.desc': 'Set the platform URL (adminApiUrl) under Settings before using Central Operations. Return here to sign in after saving.',
+    'acfConsole.guide.desc': 'Set the platform URL under Settings → Connection & Identity before using Central Operations. Return here to sign in after saving.',
     'acfConsole.guide.action': 'Open platform settings',
     'acfConsole.login.title': 'Sign in to the platform',
     'acfConsole.login.username': 'Username',

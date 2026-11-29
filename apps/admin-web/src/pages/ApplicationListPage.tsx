@@ -758,7 +758,7 @@ export default function ApplicationListPage() {
           style={{ width: 160 }}
           value={statusFilter}
           onChange={setStatusFilter}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={[
             { value: 'active', label: t('appList.status.active') },
             { value: 'deploying', label: t('appList.status.deploying') },

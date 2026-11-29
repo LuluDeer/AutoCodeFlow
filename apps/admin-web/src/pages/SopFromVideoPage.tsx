@@ -110,16 +110,18 @@ export default function SopFromVideoPage() {
   // 刷新后续跑标题正文为空（保存被 required 拦下，用户以为稿子丢了），
   // 切会话时表单留着**上一个会话**的正文（保存会把 A 写成 B 的草稿）。
   useEffect(() => {
-    form.resetFields();
     const draft = session?.draft;
-    if (draft) {
-      form.setFieldsValue({
-        title: draft.title,
-        slug: draft.slug,
-        bodyMarkdown: draft.bodyMarkdown,
-        frontMatterYaml: draft.frontMatterYaml,
-      });
-    }
+    // Form 只在有草稿时挂载；无草稿时调用 resetFields 会触发 antd
+    // 「useForm not connected」告警（走查 2026-11-29 实测）。草稿到达后
+    // effect 随 session?.draft 变化再跑，回填时序不变。
+    if (!draft) return;
+    form.resetFields();
+    form.setFieldsValue({
+      title: draft.title,
+      slug: draft.slug,
+      bodyMarkdown: draft.bodyMarkdown,
+      frontMatterYaml: draft.frontMatterYaml,
+    });
   }, [session?.id, session?.draft, form]);
 
   const applySession = useCallback(

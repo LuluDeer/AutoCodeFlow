@@ -872,7 +872,7 @@ export default function ExecutionsPage() {
             setPage(1);
             resetCursorStack(stablePaging);
           }}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           maxTagCount="responsive"
           options={[
             { value: 'pending',   label: t('execs.status.pending') },
@@ -891,7 +891,7 @@ export default function ExecutionsPage() {
           style={{ width: 140, maxWidth: '100%' }}
           value={runtimeFilter}
           onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
         />
         <Select
@@ -900,7 +900,7 @@ export default function ExecutionsPage() {
           style={{ width: 160, maxWidth: '100%' }}
           value={triggerTypeFilter}
           onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
         />
         <Input

@@ -1151,12 +1151,6 @@ export default function AppsPage() {
                           <button
                             type="button"
                             className="btn btn-sm appx-action-btn"
-                            onClick={() => void handleOpenFolder(group.entries[0], false)}
-                            title={t('apps.openFolderTitle')}
-                          >{t('appx.action.folder')}</button>
-                          <button
-                            type="button"
-                            className="btn btn-sm appx-action-btn"
                             disabled={Boolean(busy)}
                             title={appControlMode === 'buttons'
                               ? t('apps.controlActionTitle')
@@ -1176,6 +1170,15 @@ export default function AppsPage() {
                               title={t('appx.col.actions')}
                             >⋯</summary>
                             <div className="appx-menu-pop">
+                              <button
+                                type="button"
+                                className="appx-menu-item"
+                                onClick={event => {
+                                  event.currentTarget.closest('details')?.removeAttribute('open');
+                                  void handleOpenFolder(group.entries[0], false);
+                                }}
+                                title={t('apps.openFolderTitle')}
+                              >{t('appx.action.folder')}</button>
                               <button
                                 type="button"
                                 className="appx-menu-item"

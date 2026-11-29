@@ -216,8 +216,9 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  /* 窄窗下按钮组总宽可能超过列宽：换行而不是向左溢出压到「执行日志」状态列。 */
-  flex-wrap: wrap;
+  /* UX 走查 2026-11-29：打开目录收进 ⋯ 菜单后行内只剩 日志/启停/⋯ 三件，
+     单行排布不再换行把 ⋯ 孤到第二行（原 wrap 是四件超列宽的补救）。 */
+  flex-wrap: nowrap;
   gap: 4px;
 }
 .appx-action-btn {

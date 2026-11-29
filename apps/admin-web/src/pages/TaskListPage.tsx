@@ -750,7 +750,7 @@ export default function TaskListPage() {
           style={{ width: 148, maxWidth: '100%' }}
           value={statusFilter}
           onChange={v => { setStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffixIcon={<FilterOutlined />}
+          suffix={<FilterOutlined />}
           options={[
             { value: 'active', label: t('taskList.status.active') },
             { value: 'paused', label: t('taskList.status.paused') },

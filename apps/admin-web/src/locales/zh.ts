@@ -4870,6 +4870,8 @@ export default {
   'workbench.session.filter.status': '按状态筛选',
   'workbench.session.filter.kind': '按类型筛选',
   'workbench.filter.all': '全部',
+  'workbench.filter.allStatus': '全部状态',
+  'workbench.filter.allKind': '全部类型',
   'workbench.kind.chat': '对话',
   'workbench.kind.sop': '起草 SOP',
   'workbench.kind.plan': '计划',

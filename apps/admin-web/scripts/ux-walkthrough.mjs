@@ -543,6 +543,23 @@ const ROUTES = [
   ]],
   ['GET', /^\/applications\/([^/]+)\/removal-impact$/, () => ({ applicationName: APPLICATIONS[0].name, tasksLosingSource: 4, deploymentCount: 3, packageFileWillBeDeleted: true })],
   ['GET', /^\/applications\/([^/]+)$/, (u, q, m) => APPLICATIONS.find((a) => a.id === m[1]) || APPLICATIONS[0]],
+  // UX 走查 2026-11-29 夹具补缺：以下四端点后端真实存在（CodeGraph 核实路由），
+  // 此前走查夹具缺位 → 404 噪声（dashboard 北极星 / applications 统计 /
+  // workbench 会话 / audit 动作清单）。形状对齐 generated api-types。
+  ['GET', /^\/agent\/north-star\/metrics$/, () => ({
+    as_of: ISO(0),
+    business_confirmed: { totals: { active_install_weeks: 0, confirmed_events: 0 }, weeks: [] },
+    business_results_proxy: { totals: { executions: 0 }, weeks: [] },
+    promotionEligibility: {
+      activeInstallWeeks: 0, eligible: false, reasonDetails: [], reasons: [],
+      thresholds: { minActiveInstallWeeks: 8, minWeeks: 4 }, weeks: 0,
+    },
+    ttfv: { activation24h: null, asOf: ISO(0), dataStatus: 'no_data', medianMinutes: null, note: 'walkthrough fixture: no samples', sampleSize: 0 },
+    warnings: [],
+  })],
+  ['GET', /^\/app-deployments\/stats$/, () => []],
+  ['GET', /^\/workbench\/sessions$/, () => ({ items: [], total: 0, page: 1, pageSize: 20 })],
+  ['GET', /^\/audit\/actions$/, () => ({ actions: ['task.create', 'task.update', 'execution.trigger', 'deployment.approve'] })],
   // P1-4 收件箱夹具：部署审批待办（GET /app-deployments/approvals/pending，Paginated 信封）
   ['GET', /^\/app-deployments\/approvals\/pending$/, () => ({
     data: [{
@@ -854,7 +871,8 @@ const INTERACTIONS = [
   { key: 'agent-sessions', path: '/agent-sessions', trigger: 'button >> text=/详\\s*情/', kind: 'drawer', desc: '会话详情抽屉' },
   { key: 'sops', path: '/sops', trigger: 'button >> text=/详\\s*情/', kind: 'drawer', desc: 'SOP 详情抽屉' },
   { key: 'projects', path: '/projects', trigger: 'button:has-text("成员")', kind: 'drawer', desc: '成员管理抽屉' },
-  { key: 'task-detail', path: '/tasks/t-1001', trigger: '[data-testid="version-history"]', kind: 'drawer', desc: '版本历史抽屉' },
+  // P1-7 起版本历史入口收在页头「更多」下拉内：先开菜单再点条目（preTrigger）。
+  { key: 'task-detail', path: '/tasks/t-1001', preTrigger: 'button >> text=/更\\s*多/', trigger: '[data-testid="version-history"]', kind: 'drawer', desc: '版本历史抽屉' },
   { key: 'applications', path: '/applications', trigger: 'button:has-text("创建应用")', kind: 'modal', desc: '新建应用弹窗' },
   { key: 'settings-config', path: '/settings?tab=config', trigger: 'button[aria-label*="变更历史"]', kind: 'modal', desc: '配置变更历史 Modal' },
   { key: 'executor-packages', path: '/executor-packages', trigger: 'button:has-text("上传新包")', kind: 'modal', desc: '上传执行器包弹窗' },
@@ -1089,8 +1107,11 @@ async function probeOverlay(page) {
   return page.evaluate(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const wrapper = document.querySelector('.ant-drawer-content-wrapper');
-    const modal = document.querySelector('.ant-modal');
+    // 只取「可见」浮层根：同页可能存在关闭但仍挂载的 Modal/Drawer（rect 0），
+    // 文档序首个匹配会命中隐藏层 → 关闭按钮误报 rect 0..0（2026-11-29 实测）。
+    const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const wrapper = [...document.querySelectorAll('.ant-drawer-content-wrapper')].find(visible) || null;
+    const modal = [...document.querySelectorAll('.ant-modal')].find(visible) || null;
     const root = wrapper || modal;
     if (!root) return { found: false };
     const rect = root.getBoundingClientRect();
@@ -1102,7 +1123,7 @@ async function probeOverlay(page) {
     for (const sel of wrapper
       ? ['.ant-drawer-content-wrapper', '.ant-drawer-content', '.ant-drawer-body']
       : ['.ant-modal', '.ant-modal-content', '.ant-modal-body']) {
-      const el = document.querySelector(sel);
+      const el = root.matches(sel) ? root : root.querySelector(sel);
       if (!el || el.scrollWidth <= el.clientWidth + 1) continue;
       const entry = { sel, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overflowX: getComputedStyle(el).overflowX };
       if (sel.endsWith('-body') && (entry.overflowX === 'auto' || entry.overflowX === 'scroll')) innerScrollBody.push(entry);
@@ -1152,7 +1173,7 @@ async function probeOverlay(page) {
       top.push(o);
       if (top.length >= 3) break;
     }
-    const close = document.querySelector('.ant-drawer-close, .ant-modal-close');
+    const close = root.querySelector('.ant-drawer-close, .ant-modal-close');
     let closeInfo = null;
     if (close) {
       const cr = close.getBoundingClientRect();
@@ -1219,7 +1240,9 @@ async function runFlow(page, ix) {
       await page.locator('input[autocomplete="username"]').fill('admin');
       await page.locator('input[autocomplete="current-password"]').fill('walkthrough-password');
       await page.locator('button[type="submit"]').click();
-      await page.waitForURL(/\/dashboard(?:\?|$)/, { timeout: 8000 });
+      // 登录后统一落地 /workbench（route-registry homePathForRole，POSITIONING.md
+      // 定义工作台为全角色业务入口）；旧断言 /dashboard 已过期（2026-11-29 修正）。
+      await page.waitForURL(/\/workbench(?:\?|$)/, { timeout: 8000 });
       return { url: new URL(page.url()).pathname, storedToken: await page.evaluate(() => !!localStorage.getItem('autoflow-auth')) };
     case 'inbox-approve':
     case 'inbox-resume':
@@ -1307,10 +1330,14 @@ async function testInteraction(browser, ix, viewport, opts = {}) {
         } else if (ix.expectWrite) {
           findings.push({ level: 'info', text: `真实提交已命中: ${ix.expectWrite}` });
         }
-        if (ix.flow === 'login' && (!flowEvidence.storedToken || flowEvidence.url !== '/dashboard')) {
+        if (ix.flow === 'login' && (!flowEvidence.storedToken || flowEvidence.url !== '/workbench')) {
           findings.push({ level: 'A', text: `登录提交未落地: url=${flowEvidence.url}, tokenStored=${flowEvidence.storedToken}` });
         }
       } else {
+        if (ix.preTrigger) {
+          await page.click(ix.preTrigger, { timeout: 8000 });
+          await page.waitForSelector('.ant-dropdown-menu', { timeout: 8000 });
+        }
         await page.click(ix.trigger, { timeout: 8000 });
         await page.waitForSelector(ix.kind === 'drawer' ? '.ant-drawer-open' : '.ant-modal', { timeout: 8000 });
         await page.waitForTimeout(1000); // 详情数据/表单渲染

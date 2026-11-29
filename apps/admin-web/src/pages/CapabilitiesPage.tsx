@@ -194,7 +194,7 @@ function CapabilityTableCard({
       </Space>
 
       {error ? (
-        <Alert type="error" showIcon message={t('capabilities.loadFailed')} style={{ marginBottom: 16 }} />
+        <Alert type="error" showIcon title={t('capabilities.loadFailed')} style={{ marginBottom: 16 }} />
       ) : null}
 
       <Card title={t('capabilities.list.title')} style={{ marginBottom: 16 }}>
@@ -365,7 +365,7 @@ function CapabilityFormModal({
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message={t('capabilities.form.managedWarning')}
+          title={t('capabilities.form.managedWarning')}
         />
         <Form.Item label={t('capabilities.field.sourceType')} name="sourceType" rules={[{ required: true }]}>
           <Select data-testid="cap-source-type" options={sourceOptions(t)} />
@@ -431,7 +431,7 @@ function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] })
       <Paragraph type="secondary">
         {t('capabilities.resolve.desc')}
       </Paragraph>
-      <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      <Space orientation="vertical" style={{ width: '100%' }} size="middle">
         <div>
           <div style={{ marginBottom: 4 }}>{t('capabilities.field.capability')}</div>
           <Select
@@ -481,7 +481,7 @@ function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] })
         </Button>
       </Space>
       {resolveError ? (
-        <Alert type="error" showIcon message={resolveError} style={{ marginTop: 12 }} />
+        <Alert type="error" showIcon title={resolveError} style={{ marginTop: 12 }} />
       ) : null}
       {resolveResult ? (
         <div data-testid="resolve-result" style={{ marginTop: 12 }}>
@@ -550,7 +550,7 @@ function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
       <Paragraph type="secondary">
         {t('capabilities.dump.desc')}
       </Paragraph>
-      <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      <Space orientation="vertical" style={{ width: '100%' }} size="middle">
         <div>
           <div style={{ marginBottom: 4 }}>{t('capabilities.field.capability')}</div>
           <Select
@@ -591,7 +591,7 @@ function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
         </Button>
       </Space>
       {dumpError ? (
-        <Alert type="error" showIcon message={dumpError} style={{ marginTop: 12 }} />
+        <Alert type="error" showIcon title={dumpError} style={{ marginTop: 12 }} />
       ) : null}
       {dumpResult ? (
         <Table<CapabilityDump['dump'][number]>
@@ -606,7 +606,7 @@ function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
               title: t('capabilities.dump.col.layers'),
               key: 'layers',
               render: (_: unknown, row: CapabilityDump['dump'][number]) => (
-                <Space direction="vertical" size={0}>
+                <Space orientation="vertical" size={0}>
                   {row.layers.map((layer) => (
                     <span key={layer.name} data-testid={`dump-layer-${layer.name}`}>
                       {layer.name}：{formatValue(layer.value)}

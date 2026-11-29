@@ -198,11 +198,20 @@ try {
       writeFileSync(path.join(root, 'src', 'a.txt'), 'fixture');
       writeFileSync(path.join(root, 'outside.txt'), 'outside');
       writeFileSync(path.join(tmpdir(), 'result-util-outside.txt'), 'outside');
-      symlinkSync(path.join(tmpdir(), 'result-util-outside.txt'), path.join(root, 'src', 'link.txt'));
+      // Windows 非开发者模式/无管理员权限时 symlink 创建抛 EPERM——环境限制而非
+      // 实现缺陷：跳过符号链接逃逸子例并显式声明（Linux CI 仍真测该子例）。
+      let symlinkCase = true;
+      try {
+        symlinkSync(path.join(tmpdir(), 'result-util-outside.txt'), path.join(root, 'src', 'link.txt'));
+      } catch (err) {
+        if (err.code !== 'EPERM' && err.code !== 'EACCES' && err.code !== 'ENOSYS') throw err;
+        symlinkCase = false;
+        console.log('result-util selftest: 跳过 symlink 逃逸子例（本机无创建符号链接权限；Linux CI 仍真测）');
+      }
       const legal = ipc.resolveRevealTarget(root, 'src/a.txt');
       eq(legal.ok, true, '工作区内相对路径通过');
       eq(legal.dir, path.join(root, 'src'), '打开目标为所在目录');
-      for (const bad of ['/etc/passwd', '../outside.txt', 'src/../../x', 'src/link.txt', 'C:\\Windows\\win.ini', 'src/.hidden']) {
+      for (const bad of ['/etc/passwd', '../outside.txt', 'src/../../x', ...(symlinkCase ? ['src/link.txt'] : []), 'C:\\Windows\\win.ini', 'src/.hidden']) {
         const rejected = ipc.resolveRevealTarget(root, bad);
         eq(rejected.ok, false, `拒绝越界/不安全路径 ${bad}`);
         ok(typeof rejected.error === 'string' && rejected.error.length > 0, `拒绝原因可见 ${bad}`);

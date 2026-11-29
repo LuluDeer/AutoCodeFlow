@@ -362,7 +362,7 @@ export default function ConnectionPanel({
         disabled={busy}
         onClick={() => void reloadStatus()}
       >
-        {busy ? tConn('connection.reconnecting') : tConn('connection.reconnect')}
+        {busy ? tConn('connection.reconnecting') : tConn(connected ? 'connection.reconnect' : 'connection.connect')}
       </button>
       {compact ? (
         <button

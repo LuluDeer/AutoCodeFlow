@@ -429,7 +429,7 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
               type="info"
               showIcon
               style={{ marginBottom: 8 }}
-              message={t('sysSettings.history.truncated', {
+              title={t('sysSettings.history.truncated', {
                 shown: data?.data?.length ?? 0,
                 total: data?.total ?? 0,
               })}

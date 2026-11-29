@@ -1274,7 +1274,7 @@ function ReleasesTab({ app, locator }: { app: Application; locator: DeployLocato
           showIcon
           style={{ marginBottom: 12 }}
           data-testid="releases-truncated-alert"
-          message={t('appDetail.releases.truncated.title')}
+          title={t('appDetail.releases.truncated.title')}
           description={(
             <div>
               <div>{t('appDetail.releases.truncated.desc')}</div>

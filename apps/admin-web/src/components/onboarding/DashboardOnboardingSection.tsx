@@ -51,7 +51,7 @@ export default function DashboardOnboardingSection({
           showIcon
           closable
           onClose={guide.closeCompleteBanner}
-          message={t('onboarding.complete.title')}
+          title={t('onboarding.complete.title')}
           description={t('onboarding.complete.subtitle')}
         />
       )}

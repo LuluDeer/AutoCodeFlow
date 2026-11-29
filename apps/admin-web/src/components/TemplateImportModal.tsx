@@ -135,7 +135,7 @@ export default function TemplateImportModal({
       type="warning"
       showIcon
       style={{ marginBottom: 12 }}
-      message={t('templateImport.conflict.title', { count: conflicts.length })}
+      title={t('templateImport.conflict.title', { count: conflicts.length })}
       description={
         <Space orientation="vertical" size={4}>
           {conflicts.map((c, i) => (
@@ -219,7 +219,7 @@ export default function TemplateImportModal({
           type="error"
           showIcon
           style={{ marginTop: 12 }}
-          message={t('templateImport.error.title')}
+          title={t('templateImport.error.title')}
           description={
             <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
               {issues.map((issue, i) => (
@@ -271,7 +271,7 @@ export default function TemplateImportModal({
         <Alert
           type="success"
           showIcon
-          message={t('templateImport.result.created', { name: importedName })}
+          title={t('templateImport.result.created', { name: importedName })}
         />
       ) : payload ? reviewBody : inputBody}
     </Modal>

@@ -121,6 +121,16 @@ export default function SessionRail({
 }: SessionRailProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  /**
+   * 紧凑新建表单：已有会话后默认收起为「目标 + 新建」一行，把高度还给会话列表
+   * （ UX 走查 2026-11-29：常驻全量表单占 ~450px，两条会话就看不到第二条）。
+   * formOpen=null 表示「跟随 firstRun」：首个会话创建后 firstRun 翻 false 即
+   * 自动收起；用户点「选项」后落显式布尔，不再被自动逻辑覆盖。无可用模型时
+   * 强制展开，避免提交禁用却看不到原因。锚点 #localwb-guide-goal /
+   * .localwb-new-submit 常驻（紧凑态只隐藏字段，不卸载控件）。
+   */
+  const [formOpen, setFormOpen] = useState<boolean | null>(null);
+  const expanded = (formOpen ?? firstRun) || (models.length === 0 && !relayReady);
   /** 项目分组折叠：key 为 projectKey；默认全展开，点组头切换。 */
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const visibleSessions = filterSessionsByQuery(sessions, query)
@@ -148,7 +158,7 @@ export default function SessionRail({
     <aside className="localwb-rail" data-testid="wb-rail" aria-label={t('localWb.rail.title')}>
       <h2 className="localwb-rail-title">{t('localWb.rail.title')}</h2>
       <form
-        className="localwb-new"
+        className={`localwb-new${expanded ? '' : ' is-compact'}`}
         onSubmit={(e) => { e.preventDefault(); onCreate(); }}
       >
         {firstRun ? (
@@ -156,7 +166,6 @@ export default function SessionRail({
             className="localwb-inline-guide"
             data-testid="first-run-inline-guide"
             aria-label={tSession('localWb3.guide.inlineTitle')}
-            style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0', fontSize: 11 }}
           >
             {([1, 2, 3, 4] as const).map((step) => {
               const done = step === 1 ? guide.providerDone : step === 2 ? guide.workspaceDone
@@ -168,7 +177,7 @@ export default function SessionRail({
               return (
                 <button
                   key={step} type="button" data-step={step} data-done={done ? 'true' : 'false'}
-                  style={{ fontSize: 11, padding: '2px 6px' }} disabled={done}
+                  className="localwb-guide-step" disabled={done}
                   onClick={() => onGuideAction(step)}
                 >
                   {done ? '✓' : '○'} {tSession(labelKey)} · {tSession(actionKey)}
@@ -177,12 +186,12 @@ export default function SessionRail({
             })}
           </div>
         ) : null}
-        <label className="localwb-field">
+        <label className="localwb-field localwb-field-goal">
           <span>{t('localWb.new.goal')}</span>
           <textarea
             id="localwb-guide-goal"
             value={goal}
-            rows={3}
+            rows={expanded ? 3 : 1}
             placeholder={t('localWb.new.goalPlaceholder')}
             onChange={(e) => onGoalChange(e.target.value)}
           />
@@ -232,11 +241,7 @@ export default function SessionRail({
         </label>
         {relayHint ? <p className="localwb-alert is-error" role="alert">{relayHint}</p> : null}
         {execOff ? (
-          <div
-            className="localwb-alert is-warn"
-            role="status"
-            style={{ borderColor: 'var(--yellow-border)', background: 'var(--yellow-bg)', color: 'var(--yellow-text)' }}
-          >
+          <div className="localwb-alert is-warn localwb-alert-stack" role="status">
             <span>{lt('localWb2.exec.offHint')}</span>
             <button type="button" className="btn btn-sm btn-outline" onClick={onEnableExec} disabled={busy}>
               {lt('localWb2.exec.enableStandard')}
@@ -253,13 +258,25 @@ export default function SessionRail({
             {createHint}
           </p>
         ) : null}
-        <button
-          type="submit"
-          className="btn btn-primary localwb-new-submit"
-          disabled={busy || !goal.trim() || !workspace.trim() || !model || (model !== RELAY_MODEL_ID && !models.some((p) => p.id === model))}
-        >
-          <Icon name="bot" className="icon-xs" /> {t('localWb.new.submit')}
-        </button>
+        <div className="localwb-new-actions">
+          <button
+            type="submit"
+            className="btn btn-primary localwb-new-submit"
+            disabled={busy || !goal.trim() || !workspace.trim() || !model || (model !== RELAY_MODEL_ID && !models.some((p) => p.id === model))}
+          >
+            <Icon name="bot" className="icon-xs" /> {t('localWb.new.submit')}
+          </button>
+          {!firstRun ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline localwb-new-toggle"
+              aria-expanded={expanded}
+              onClick={() => setFormOpen(!expanded)}
+            >
+              {tSession(expanded ? 'localWb3.new.collapse' : 'localWb3.new.options')}
+            </button>
+          ) : null}
+        </div>
       </form>
 
       {!bridgeOk ? null : models.length === 0 ? (

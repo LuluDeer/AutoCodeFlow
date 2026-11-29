@@ -404,7 +404,6 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const [centerPanel, setCenterPanel] = useState<unknown>(null);
   const [centerProbe, setCenterProbe] = useState<unknown>(null);
   const [centerPanelError, setCenterPanelError] = useState<string | null>(null);
-  const [workbenchError, setWorkbenchError] = useState<string | null>(null);
   // 右栏「日志文件」快捷区（与全屏查看器共用 listLogFiles IPC）
   const [logFiles, setLogFiles] = useState<Array<{ label: string; path: string; date: string }>>([]);
   const [railFileError, setRailFileError] = useState<string | null>(null);
@@ -847,16 +846,6 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const port = String(statusConfigNumber(config, 'executorPort', 8002));
   const addr = statusConfigText(config, 'executorAddressPublic'), name = statusConfigText(config, 'executorName', 'Executor');
 
-
-  async function handleOpenWorkbench() {
-    setWorkbenchError(null);
-    try {
-      const result = await window.electronAPI.openWorkbench();
-      if (!result?.ok) setWorkbenchError(t('status.workbenchOpenFailed'));
-    } catch {
-      setWorkbenchError(t('status.workbenchOpenFailed'));
-    }
-  }
   // status 经 IPC 以裸字符串到达（snapshot.status as Status 只是断言）：主进程
   // 未来新增状态（或异常值）时不得让状态大字渲染成空白——已知值查表、未知值
   // 原样透出（与 HistoryPage.statusBadge 的「未知」回退、agentOutcomeLabel 的
@@ -938,18 +927,9 @@ export default function StatusWindow({ active }: { active: boolean }) {
             </div>
             <p className="hero-status-text" key={statusDescription}>{statusDescription}</p>
             {actionError && <div className="hero-error" role="alert">{actionError}</div>}
-            {workbenchError && <div className="hero-error" role="alert">{workbenchError}</div>}
           </div>
           <div className="hero-controls">
             <WorkbenchOpenButton />
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => void handleOpenWorkbench()}
-              title={t('status.openWorkbenchTitle')}
-            >
-              <Icon name="external" className="icon-xs" /> {t('status.openWorkbench')}
-            </button>
             {status === 'offline' && running && (
               <button className="btn btn-primary" onClick={() => requestTabSwitch('config')}>
                 {t('status.checkConnection')}
@@ -1174,9 +1154,6 @@ export default function StatusWindow({ active }: { active: boolean }) {
                 <CopyValue value={addr || t('ui.publicAuto', port)} />
               </div>
               <WorkbenchOpenButton />
-              <button type="button" className="btn btn-sm" onClick={() => void handleOpenWorkbench()} title={t('status.openWorkbenchTitle')}>
-                <Icon name="external" className="icon-xs" /> {t('status.openWorkbench')}
-              </button>
             </section>
 
             {/* 中台连接并列主视图：在线态显示脱敏地址 + 探针 + 心跳 + Agent 轮询；

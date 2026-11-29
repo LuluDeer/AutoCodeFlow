@@ -366,7 +366,11 @@ assert.equal(vm.isStandardExecutable({ agentPermissionProfile: 'standard', agent
   assert.ok(rail.includes('onEnableExec: () => void;'), 'props.onEnableExec');
   assert.ok(rail.includes("lt('localWb2.exec.offHint')"), '警告文案');
   assert.ok(rail.includes("lt('localWb2.exec.enableStandard')"), '启用按钮文案');
-  assert.ok(rail.includes('var(--yellow-bg)'), '黄色底色');
+  // 2026-11-29 重签：黄色警示改由 CSS 类承担（.localwb-alert.is-warn），
+  // 竖排布局类 localwb-alert-stack 保证文案整行可读；不再钉内联样式。
+  assert.ok(rail.includes('localwb-alert is-warn localwb-alert-stack'), '非阻断黄色警告条（竖排类）');
+  const wbCss = readFileSync(resolve(root, '../styles/local-workbench.css'), 'utf8');
+  assert.ok(/\.localwb-alert\.is-warn\s*\{[^}]*var\(--yellow-bg\)/.test(wbCss), '黄色底色（CSS 类）');
   assert.ok(rail.includes('disabled={busy || !goal.trim()'), 'submit 条件未含 execOff（非阻断）');
 }
 

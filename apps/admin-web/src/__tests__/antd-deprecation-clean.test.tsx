@@ -36,7 +36,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cloneElement } from 'react';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import TaskDetailPage from '../pages/TaskDetailPage';
 import ApplicationDetailPage from '../pages/ApplicationDetailPage';
@@ -502,5 +502,42 @@ describe('静态守卫：Descriptions span 与 Drawer size 配置形态', () => 
     expect(drawerBlock).not.toMatch(/\bwidth=/);
     expect(drawerBlock).toContain("size={isMobile ? '100%' : 720}");
     // 桌面宽度语义不变（720px）已由上一断言锚定
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 全源码扫（2026-11-29 走查复发收敛）：上一轮只钉了四张详情页，其余页面的
+// Select suffixIcon / Modal destroyOnClose / Space direction / Alert message /
+// Drawer width 仍在真实 Chromium 里发 deprecated 告警。此处对 src 下全部
+// 业务 tsx（排除 __tests__）做开标签级扫描，任何复发即红。
+// ---------------------------------------------------------------------------
+function walkTsx(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkTsx(full, out);
+    else if (entry.name.endsWith('.tsx')) out.push(full);
+  }
+  return out;
+}
+
+const DEPRECATED_PROP_SWEEP: Array<[string, RegExp]> = [
+  ['Select suffixIcon（v6 用 suffix）', /\bsuffixIcon=/],
+  ['Modal/Drawer destroyOnClose（v6 用 destroyOnHidden）', /\bdestroyOnClose\b/],
+  ['Space direction（v6 用 orientation）', /<Space\b[^>]*?\bdirection=/s],
+  ['Alert message（v6 用 title）', /<Alert\b[^>]*?\bmessage=/s],
+  ['Drawer width（v6 用 size）', /<Drawer\b[^>]*?\bwidth=/s],
+];
+
+describe('静态守卫：antd v6 弃用 prop 全源码扫', () => {
+  it('src 业务 tsx 不得再出现五类弃用 prop', () => {
+    const offenders: string[] = [];
+    for (const file of walkTsx(SRC)) {
+      const src = stripComments(readFileSync(file, 'utf-8'));
+      for (const [label, re] of DEPRECATED_PROP_SWEEP) {
+        if (re.test(src)) offenders.push(`${file.replace(SRC, 'src')}: ${label}`);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

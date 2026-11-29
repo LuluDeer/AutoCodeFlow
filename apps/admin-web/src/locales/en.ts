@@ -4877,6 +4877,8 @@ export default {
   'workbench.session.filter.status': 'Filter by status',
   'workbench.session.filter.kind': 'Filter by kind',
   'workbench.filter.all': 'All',
+  'workbench.filter.allStatus': 'All statuses',
+  'workbench.filter.allKind': 'All kinds',
   'workbench.kind.chat': 'Chat',
   'workbench.kind.sop': 'SOP draft',
   'workbench.kind.plan': 'Plan',

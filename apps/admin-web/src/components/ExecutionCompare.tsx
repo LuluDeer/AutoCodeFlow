@@ -146,7 +146,7 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          message={t('execCompare.missingData', { missing: missingCount, total: compareIds.length })}
+          title={t('execCompare.missingData', { missing: missingCount, total: compareIds.length })}
         />
       ) : null}
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }} wrap>

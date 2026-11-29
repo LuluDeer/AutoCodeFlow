@@ -192,7 +192,7 @@ export default function WorkbenchSessionRail({
             aria-label={t('workbench.session.filter.status')}
             options={STATUS_FILTERS.map((value) => ({
               value,
-              label: value === 'all' ? t('workbench.filter.all') : statusLabel(t, value),
+              label: value === 'all' ? t('workbench.filter.allStatus') : statusLabel(t, value),
             }))}
           />
           <Select<KindFilter>
@@ -203,7 +203,7 @@ export default function WorkbenchSessionRail({
             aria-label={t('workbench.session.filter.kind')}
             options={KIND_FILTERS.map((value) => ({
               value,
-              label: value === 'all' ? t('workbench.filter.all') : kindLabel(t, value),
+              label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
             }))}
           />
         </Space>

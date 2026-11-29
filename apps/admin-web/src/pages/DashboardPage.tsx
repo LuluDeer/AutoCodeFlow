@@ -337,8 +337,10 @@ export default function DashboardPage() {
         <StateError error={dashboardError} title={t('dashboard.error.title')} onRetry={refetchAll} />
       )}
 
-      {/* Round4-P1：业务入口顶置——ADMIN 与 USER 都从工作台发起（SOP 定义完成标准，Agent 执行留证）。 */}
-      <Button type="primary" data-testid="dashboard-workbench-cta" onClick={() => nav('/workbench')}>
+      {/* Round4-P1：业务入口顶置——ADMIN 与 USER 都从工作台发起（SOP 定义完成标准，Agent 执行留证）。
+          UX 走查 2026-11-29：flex 列容器默认 stretch 会把 CTA 拉成整行宽按钮，
+          收回自身宽度，视觉重心回到审批概览。 */}
+      <Button type="primary" style={{ alignSelf: 'flex-start' }} data-testid="dashboard-workbench-cta" onClick={() => nav('/workbench')}>
         {t('dashboard.openWorkbench')}
       </Button>
 

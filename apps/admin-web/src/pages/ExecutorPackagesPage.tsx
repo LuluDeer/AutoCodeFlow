@@ -765,7 +765,7 @@ export default function ExecutorPackagesPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message={t('execPkg.fleetVersions.loadFail')}
+          title={t('execPkg.fleetVersions.loadFail')}
         />
       ) : null}
       {!fleetVersionsLoadError && fleetVersionKeys.length > 0 && (

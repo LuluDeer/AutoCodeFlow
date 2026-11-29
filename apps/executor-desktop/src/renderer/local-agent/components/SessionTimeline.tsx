@@ -190,32 +190,45 @@ export default function SessionTimeline({
           </div>
 
           {failureCard ? (
-            <section className="localwb-alert is-error" data-testid="failure-card" role="alert">
-              <strong>{tDiag('diag.failure.title')}</strong>
-              <div>{tDiag('diag.failure.stage')}：{tDiag(failureCard.stageKey)}</div>
-              <div title={tDiag(failureCard.hintKey)}>
+            /* UX 走查 2026-11-29：原 flex 横排把「已做 N 步 / 可重试」等标签挤成
+               竖排断行；改为标题行 + 自适应定义网格 + 整行根因，窄窗不再挤压。 */
+            <section className="localwb-alert is-error localwb-failure" data-testid="failure-card" role="alert">
+              <div className="localwb-failure-head">
+                <strong>{tDiag('diag.failure.title')}</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  data-testid="failure-cta"
+                  onClick={failureCard.cta === 'config' ? onOpenConfig : onRelaunch}
+                >
+                  {tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')}
+                </button>
+              </div>
+              <dl className="localwb-failure-grid">
+                <div>
+                  <dt>{tDiag('diag.failure.stage')}</dt>
+                  <dd>{tDiag(failureCard.stageKey)}</dd>
+                </div>
+                <div>
+                  <dt>{tDiag('diag.failure.step')}</dt>
+                  <dd>
+                    {failureCard.stepSeq
+                      ? tDiag('diag.failure.stepValue', failureCard.stepSeq)
+                      : tDiag('diag.failure.noStep')}
+                  </dd>
+                </div>
+                <div><dd>{tDiag('diag.failure.steps', failureCard.stepCount)}</dd></div>
+                <div>
+                  <dd>
+                    {failureCard.retryable
+                      ? tDiag('diag.failure.retryable')
+                      : tDiag('diag.failure.notRetryable')}
+                  </dd>
+                </div>
+              </dl>
+              <div className="localwb-failure-root" title={tDiag(failureCard.hintKey)}>
                 {tDiag('diag.failure.root')}：{failureCard.rootCause}
               </div>
-              <div>{tDiag('diag.failure.steps', failureCard.stepCount)}</div>
-              <div>
-                {tDiag('diag.failure.step')}：
-                {failureCard.stepSeq
-                  ? tDiag('diag.failure.stepValue', failureCard.stepSeq)
-                  : tDiag('diag.failure.noStep')}
-              </div>
-              <div>
-                {failureCard.retryable
-                  ? tDiag('diag.failure.retryable')
-                  : tDiag('diag.failure.notRetryable')}
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                data-testid="failure-cta"
-                onClick={failureCard.cta === 'config' ? onOpenConfig : onRelaunch}
-              >
-                {tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')}
-              </button>
             </section>
           ) : null}
           {stall ? (
@@ -241,7 +254,8 @@ export default function SessionTimeline({
               </button>
             </div>
           ) : null}
-          {activeSession.error && activeSession.status !== 'cancelled' ? (
+          {activeSession.error && activeSession.status !== 'cancelled'
+            && !(failureCard && failureCard.rootCause === activeSession.error.trim().slice(0, 200)) ? (
             <div className="localwb-alert is-error" role="alert">{activeSession.error}</div>
           ) : null}
           {activeSession.status === 'cancelled' ? (
@@ -274,20 +288,27 @@ export default function SessionTimeline({
                   data-step-id={step.stepId ?? ''}
                   key={step.stepId ?? `${step.seq}-${step.timestamp}`}
                 >
-                  <StepRow step={step} texts={t as CfgText} sessionId={activeSession?.id} />
-                  {/* 三按钮收敛为一个行内入口；scope 在选择「回退到此处」后才展开。 */}
-                  <StepActionMenu
+                  <StepRow
                     step={step}
+                    texts={t as CfgText}
                     sessionId={activeSession?.id}
-                    forkReady={forkBridgeOk}
-                    forkBusy={forkBusy}
-                    rewindReady={rewindBridgeOk}
-                    rewindBusy={rewindBusy}
-                    onFork={(stepId) => { void handleFork(stepId); }}
-                    onRewind={(checkpoint) => {
-                      setRewindResult(null);
-                      setRewindTarget(checkpoint);
-                    }}
+                    actions={(
+                      /* 三按钮收敛为一个行内入口；scope 在选择「回退到此处」后才展开。
+                         UX 走查 2026-11-29：菜单从卡片外的孤行移入卡片头右侧。 */
+                      <StepActionMenu
+                        step={step}
+                        sessionId={activeSession?.id}
+                        forkReady={forkBridgeOk}
+                        forkBusy={forkBusy}
+                        rewindReady={rewindBridgeOk}
+                        rewindBusy={rewindBusy}
+                        onFork={(stepId) => { void handleFork(stepId); }}
+                        onRewind={(checkpoint) => {
+                          setRewindResult(null);
+                          setRewindTarget(checkpoint);
+                        }}
+                      />
+                    )}
                   />
                 </div>
               ))

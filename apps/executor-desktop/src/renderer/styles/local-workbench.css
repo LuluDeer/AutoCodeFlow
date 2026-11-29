@@ -444,10 +444,45 @@
 }
 
 .localwb-approval-actions {
-  display: flex;
+  display: inline-flex;
   gap: var(--space-2);
   align-items: center;
   margin-top: var(--space-2);
+  vertical-align: middle;
+}
+
+/* UX 走查 2026-11-29：审批控件此前无字段样式，拒绝原因输入框走浏览器默认
+   宽度导致 placeholder 截断；显式给宽度与控件高度，与授权范围/按钮同排。 */
+.localwb-approval-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-3) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text2);
+  vertical-align: middle;
+}
+.localwb-approval-field select {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+.localwb-approval-reason {
+  width: 260px;
+  max-width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
 }
 
 .localwb-approval-state {
@@ -871,6 +906,155 @@
 .localwb-revert-summary.is-readonly .localwb-inspector-hint {
   color: var(--text3);
   font-size: var(--fs-xs);
+}
+
+/* ── UX 走查 2026-11-29：紧凑新建 / 引导清单 / 失败卡网格 / 卡内步骤菜单 / 悬停会话操作 ── */
+
+.localwb-alert.is-warn {
+  border-color: var(--yellow-border);
+  background: var(--yellow-bg);
+  color: var(--yellow-text);
+}
+
+/* 竖排告警：文案整行可读，按钮另起一行，不再被 flex 横排挤成断行窄列。 */
+.localwb-alert-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.localwb-alert-stack > span { overflow-wrap: anywhere; }
+.localwb-alert-stack .btn { align-self: flex-start; }
+
+/* 首启四步引导：从「裸按钮换行列表」改为可读清单，完成态弱化。 */
+.localwb-inline-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+.localwb-guide-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  color: var(--text2);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.localwb-guide-step:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+.localwb-guide-step[data-done='true'] {
+  border-color: transparent;
+  background: var(--accent-muted);
+  color: var(--text3);
+  cursor: default;
+}
+
+/* 新建表单：提交 + 选项开关同行；紧凑态只留目标输入与提交行。 */
+.localwb-new-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.localwb-new-actions .localwb-new-submit { flex: 1; }
+.localwb-new.is-compact {
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+.localwb-new.is-compact .localwb-field:not(.localwb-field-goal),
+.localwb-new.is-compact .localwb-field-goal > span { display: none; }
+.localwb-new.is-compact .localwb-field-goal textarea {
+  min-height: 34px;
+  resize: none;
+}
+.localwb-new.is-compact .localwb-new-toggle { flex-shrink: 0; }
+
+/* 会话操作：悬停/键盘聚焦浮现的右上角浮层，静止态不占行高。 */
+.localwb-session-actions {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+.localwb-session-wrap:hover .localwb-session-actions,
+.localwb-session-wrap:focus-within .localwb-session-actions { opacity: 1; }
+.localwb-session-actions .btn {
+  padding: 1px 6px;
+  font-size: var(--fs-xs);
+  min-height: 22px;
+}
+.localwb-session-actions .localwb-session-delete {
+  position: static;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+/* 失败诊断卡：标题行 + 自适应定义网格 + 整行根因（窄窗不挤压标签）。 */
+.localwb-failure {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+.localwb-failure-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.localwb-failure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.localwb-failure-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.localwb-failure-grid dt {
+  font-size: var(--fs-xs);
+  opacity: 0.8;
+}
+.localwb-failure-grid dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.localwb-failure-root {
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--red-border);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ⋯ 操作菜单入卡片头：右对齐、弹层向右下展开，不遮卡片正文。 */
+.localwb-step-head .localwb-step-actions {
+  margin-left: auto;
+  align-self: center;
+  flex-shrink: 0;
+}
+.localwb-step-head .localwb-step-action-popover {
+  left: auto;
+  right: 0;
+  top: calc(100% + 4px);
 }
 
 .localwb-revert-summary .localwb-revert-label {

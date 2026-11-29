@@ -272,7 +272,7 @@ export default function TaskFormBasicSection({
             mode="tags"
             placeholder={t('taskForm.field.requirements.placeholder')}
             open={false}
-            suffixIcon={null}
+            suffix={null}
             tokenSeparators={[]}
           />
         </Form.Item>
