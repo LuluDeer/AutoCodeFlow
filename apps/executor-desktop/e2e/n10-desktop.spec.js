@@ -44,7 +44,7 @@ function launchApp(extraEnv = {}) {
     // en* 走英文表）；CI runner 缺省 locale 是 en，必须在启动参数里钉住
     // 中文，用例 2 的 zh 文案断言才是确定性的（env LANG 作 Linux 侧双保险）。
     args: ['--lang=zh-CN', APP_ENTRY],
-    env: { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8', ...extraEnv },
+    env: { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8', ACF_FORCE_WIZARD: '1', ...extraEnv },
   });
 }
 

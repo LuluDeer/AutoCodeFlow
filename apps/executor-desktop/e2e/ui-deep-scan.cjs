@@ -972,7 +972,8 @@ async function scanFixture(kind) {
   const app = await electron.launch({
     executablePath: ELECTRON_BIN,
     args: [APP_ENTRY],
-    env: { ...process.env, ELECTRON_USER_DATA_DIR: userData },
+    // 首启已改为直入工作台；本脚本要扫向导 5 步，显式强制弹向导。
+    env: { ...process.env, ELECTRON_USER_DATA_DIR: userData, ACF_FORCE_WIZARD: '1' },
   });
 
   try {
@@ -1041,7 +1042,8 @@ async function scanFixture(kind) {
     }, [cfg, workDir]);
     const page = await statusReady;
     await page.waitForLoadState('domcontentloaded');
-    await page.getByText(L.logTitle).first().waitFor({ timeout: 20000 });
+    // 首启默认 tab 已改为 workbench，不再含「运行日志」；等 .app 骨架即可。
+    await page.locator('.app').waitFor({ timeout: 20000 });
     await sleep(800);
     if (SELFTEST) await runSelfTest(page);
 

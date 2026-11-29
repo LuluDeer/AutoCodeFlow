@@ -49,6 +49,7 @@ function launchApp(extraEnv = {}) {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
       LC_ALL: 'zh_CN.UTF-8',
+      ACF_FORCE_WIZARD: '1',
       ...extraEnv,
     },
   });
@@ -173,16 +174,16 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.requestBinding', 'acfConsole.testConnection',
           'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
           'deleteSession',
-          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'getAgentStatus', 'getAutoLaunch',
+          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportSession', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
           'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs',
-          'getWindowState', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
+          'getWindowState', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
           'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLocalAgentEvent', 'onLogLine',
           'onStatusChange', 'onSwitchTab', 'onUpdateAvailable', 'onUpdateDownloaded',
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
-          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'readAppLog', 'readLog', 'readWorkspaceFile', 'revealExecLog',
-          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'startApp', 'startExecutor',
+          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'probeLocalProviders', 'probeConnection', 'purgeSession', 'readAppLog', 'readRecentWorkspaces', 'readLog', 'readWorkspaceFile', 'renameSession', 'revealWorkspacePath', 'restoreSession', 'revealExecLog', 'revertFile', 'rewindToCheckpoint',
+          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'softDeleteSession', 'startApp', 'startExecutor',
           'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
         ].sort(),
       );
@@ -224,6 +225,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
   });
 
   test('主窗口按工作区放大，支持最大化并记住调整后的尺寸', async () => {
+    // Xwayland 无 WM 的合成器上首帧/窗口事件可达 30s（历史真机量化 ~28s 环境税），
+    // 30s 默认超时会把环境慢误报成功能回归；这里显式放宽，断言一字不改。
+    test.setTimeout(90_000);
     const userData = tmpUserData();
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {

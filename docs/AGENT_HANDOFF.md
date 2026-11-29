@@ -5,6 +5,168 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-11-29 · 空降负责人第三十六轮：relay 动态化 + 并发闸 + 多项目工作区）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。本轮先派 2 路调研（多项目工作区 / 红队找遗留），红队抓出两个 P0：relay 会话在冷启动配置后必失败、20 会话重启会并发风暴；工作区调研抓出「选目录不记忆、无项目维度」。派 3 路实现。策略不变：实现 agent 只写码轻验，lead 独占集成与串行重验（E2E 一律带 config，1 worker）。
+
+**红队证据**：`relayFactory` 构造时算一次（service.ts:200-201），bootstrap 首启建单例、向导随后才写配置 → relay 秒 failed；renderer 以 adminApiUrl 非空判 relayReady（view-model.ts:614-620）；reconcile 逐个 autoResume 20 会话（service.ts:295-346），startRun 无全局闸 → OOM/429。另修两个小问题：取消被渲染成红色错误、审批中发送像无反应。
+
+**交付（3 条路径 + 2 个小修）**
+- **relay 动态化**（relay-dynamic）：llmFor 每次从 configStore 现读 relay 四元组，按配置指纹建/复用 factory；配置保存后无需重启即可用；renderer 判据改读真实配置而非 adminApiUrl 非空。
+- **并发闸**（resume-gate）：`MAX_LOCAL_CONCURRENT_RUNS=2` + FIFO；startRun 入口门禁、终态释放泵下一轮；20 会话重启只起 2 个，其余 queued 带序号显示「待恢复（第 N 位）」。
+- **多项目工作区**（workspace-hub）：pickWorkspace 成功写 configStore.recentWorkspaces（去重/上限 10/绝对路径闸）；新建表单预填最近目录 + 下拉一键切换；会话按 `basename+hash6` 分组可折叠；preload 投影 workspaceHash 区分同名目录。
+- **小修**：cancelled 用中性提示不再红字；审批待处理时 composer 提示「请先批准或驳回」。
+
+**lead 集成**：补 preload 桥 readRecentWorkspaces / workspaceHash / 3 个排队字段、d.ts 同步；给 SessionRail 传 workspace props；补 AppConfig.recentWorkspaces 进配置导入白名单（SYNC 守卫）；修 workspace-hub selftest 的源码路径兼容与 prefer-const；selftest shim 注入 texts-workspace / groupSessionsByProject；体量基线重签 1881→1883 + SessionRail ALLOW。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **20/20**（串行 1 worker，含 n10/true-journey/新增 2 个一致性 spec）；admin-web 全量 423 files 全绿；desktop main/renderer selftest 全绿（新增 relay-dynamic 4 cases / resume-gate 20 场景 / workspace-hub 4+5 组）；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；build 成功。
+
+**未达/后续**：① renderer 降级探测依赖 CORS（桥路径不受影响）；② GUI native run 不传 signal，GUI 步骤取消延迟一步；③ 真中台多用户审批端到端无凭据；④ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十五轮：取消竞态 + 冷恢复 + 探测降级）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。按上轮未达项优先修两个数据一致性问题，并派 2 路实现 + 1 路 e2e。过程中用户发现我跑测试时一次性开了 8 个 Electron 客户端——根因是命令漏了 `--config=e2e/playwright.config.js`，Playwright 用默认并发（CPU 核数一半，本机 16→8）。项目配置明确 `workers: 1`（单实例锁 + 托盘，串行最稳），且用户多次强调防 OOM。已按正确命令串行重跑 **17/17 全绿**（`Running 17 tests using 1 worker`，5.8m），无误用多实例。**纪律：桌面 E2E 一律带 `--config=e2e/playwright.config.js`，不得用默认并发。**
+
+**交付（2 个一致性修复 + 1 个降级修复 + 2 个真机验收）**
+- **取消竞态**（run-consistency）：LocalSession 加 `runEpoch`，persist CAS 校验；cancel 递增 epoch 后 runner 终态写入被丢弃，结论不再覆盖 cancelled；冷恢复把 running/waiting_approval 转 `queued`（保留 steps/approvals），有 provider 自动续跑、无 provider 保持可续跑。
+- **探测降级**（probe-cors-fix）：renderer 直连遇 CORS 归 `cors_or_network` 并给可行动提示；配置页本地模型分区/探测/候选/使用加 data-testid。
+- **真机验收**（consistency-e2e）：新增 cancel-consistency（迟到规划响应不覆盖 cancelled）与 cold-resume（running 残留重启后续跑）两个 spec，均真机第 4 级。
+
+**lead 集成与修正**：修 service/renderer 的 queued 类型与文案/tone；runner persist 对无 CAS 的 mock 回退 save；旧 service.selftest 从「一律 failed」改为 queued/可续跑语义（并修正审批保留、autoResume 边界）；清理未用导入；体量基线重签 1880→1881。review 中撤回了 agent 加的「pending 审批标 denied」（会丢审批），改回保留供续跑。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **17/17**（含 2 个新一致性 spec，串行 1 worker）；desktop main/renderer selftest 全绿（新增 consistency 4/4）；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；build 成功。
+
+**未达/后续**：① renderer 降级探测依赖 CORS，桥路径不受影响；② GUI native run 不传 signal，取消在 GUI 步骤可能延迟一步；③ 真中台多用户审批端到端无凭据；④ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十四轮：失败诊断卡 + 中台角色门禁 + 两个真机缺口补齐）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。本轮先派 3 路定向调研（离线失败诊断 / 会话并发 / 中台操作台可达性），并按证据派 3 路实现 + 1 路补 e2e。同时修了 UI 审计脚本因上轮首启改造失效的问题（加 ACF_FORCE_WIZARD=1、等 .app 骨架）。策略不变：实现 agent 只写码轻验，lead 独占集成与串行重验。
+
+**调研戳破的事实**：本地会话失败只落 `error:string` 单字符串，无结构码/阶段/根因；provider 401 直接显示英文 `status=401` 且无下一步入口；审批等待无超时、10 分钟 stall 只提示不改状态 → 永远转圈；AcfConsole 审批/SOP/配置端点 ADMIN-only 但 UI 对 USER 显示（点了必 403）；SOP 指派手填 version/executorId/address；发布 bump 恒 true 无 changelog；配置查询无 key 浏览。并发审计另发现取消与 runner 结尾无版本校验的落盘竞态（本轮未动）。
+
+**交付（3 条路径 + 2 个验收补齐）**
+- **离线失败诊断**（offline-diag-fix）：runner/service 失败写 `lastFailure{code,stage,stepSeq,retryable,hint}`（7 码覆盖 401/不可达/拒绝/取消/工具/重启/unknown，敏感信息不进 hint）；Timeline 顶部失败卡显示阶段/根因/步数/失败步骤 + 定向 CTA（401→去配置模型，其余→重新发起）；卡住 10 分钟出「取消重发」。
+- **中台角色门禁与闭环**（console-gate-fix）：USER 隐藏三块 ADMIN 操作并跳过注定 403 的请求；执行器行「指派到此 SOP」预填 executorId/address + 草稿版本；发布加 patch/minor/major + changelog 必填；配置查询加 7 个常用 key 下拉。
+- **e2e 补齐**（gap-e2e-fix）：`rewind-scope.spec.js` 用 edit 工具 stub 产生 `toolPart.change`，真 UI 点 ⋯ → 回退到此处 → 仅文件，断言文件内容恢复；`model-autodetect.spec.js` 两例覆盖桥存在与桥缺失降级直连，provider 真落盘。
+
+**lead 集成**：接 2 个新 selftest 入口；修 4 个 selftest shim（texts-gate/texts-diag/admin prop/address 断言语义）；AcfConsole 函数体 ALLOW + 体量基线重签 1878→1880。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **12/12**（既有）+ 新增 **3/3**（回退 scope 1 + 模型探测 2，含桥缺失降级）；admin-web 浏览器 E2E 12/12；admin-web 全量 **423 files 全绿**；desktop main/renderer selftest 全绿（新增 offline-diag 24+40 断言、console-gate 4 cases）；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；UI 深扫恢复可跑（11 states / 0 warn / 仅 hover 按钮设计态 dead-control）。
+
+**未达/后续**：① 取消与 runner 结尾的落盘竞态未修（需 runEpoch + persist 校验，审计已定位 service.ts:220-231 / runner.ts:413-424）；② 重启 running 会话一律 failed，未做 queued/resume 冷恢复；③ renderer 降级探测依赖 CORS，真实 Ollama/LM Studio 未回 CORS 时会失败（桥路径不受影响）；④ 配置页本地模型分区无 data-testid，e2e 只能靠 role/文案；⑤ 真中台多用户审批端到端无凭据；⑥ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十三轮：一句话启动 + 真 UI 旅程揪出 3 个桥契约错配）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。本轮先**真机截图**全新 userData 首屏——5 步向导欢迎页写「让执行器连上平台开始工作」，与「离线也能当工作台」正面冲突。再派 3 路调研（E2E 绕过审计 / 新用户走查 / 结果复用）+ 4 路实现。策略不变：实现 agent 只写码轻验，lead 独占集成与串行重验（防 OOM）。
+
+**调研戳破的事实**：首启 5 步平台向导 + 4 步本地引导 = 9 步（opencode/ZCode 仅 2-3 步）；现有 E2E 大量用 `page.evaluate(window.electronAPI.xxx)` 绕过 UI，8 类新功能从未被真 UI 点击；结论无一键复制、无 Markdown 导出，文件树是全量不是本次改动；引导创建只判 goal 却需 workspace/model/provider，静默无操作。
+
+**交付（4 条路径）**
+- **一句话启动**（oneline-start）：全新 userData 默认直入工作台；Wizard 降级为「连接中台（高级）」可选入口 + 欢迎页「跳过，仅本地使用」；保留 `ACF_FORCE_WIZARD=1` 兼容既有 E2E；四步引导收敛为一行内联提示；缺字段原位提示不再静默；首次创建自动 standard+sandbox。
+- **本地模型自动探测**（model-autodetect）：并发探测 Ollama/LM Studio（2s/端点），候选仅 baseUrl/model/source 无 apiKey；配置页「自动探测 → 一键使用」；首次无 provider 自动探测一次。
+- **结果复用**（result-util）：结论一键复制、Markdown 报告导出（脱敏）、文件树「全部/仅本次改动」筛选、打开所在目录（containment fail-closed）。
+- **真 UI 完整旅程**（truejourney-e2e）：新建 spec 用真 UI 点击走完首启→配置→创建→注入→审批→搜索/改名/导出/软删/恢复→菜单分叉→展开本机程序。
+
+**真 UI 揪出的 3 个桥契约错配（单测全绿却真机坏）**：① `renameSession` preload 收 `(id,title)` 位置参数、renderer 传 `{id,title}` 对象 → `invalid id`，改名落盘失败；② `listSessionsWithDeleted` 桥方法根本没暴露 → 已删除会话无法显示、无法恢复；③ compact 连接条把程序分区完全隐藏且无展开入口 → 用户看不到本机程序。另修 `firstRun` 用「当前列表为空」导致删空后工具栏消失的真 bug。
+
+**lead 集成**：补 `probeLocalProviders` IPC/桥/类型；自测接线 5 个；修 4 个 selftest shim（apiStub/resultApiStub/provider/Blob 全局污染）；既有 E2E 加 `ACF_FORCE_WIZARD=1`；桥白名单补 3 方法；体量基线重签 + 配置组件 ALLOW。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **12/12**（含新真 UI 完整旅程）；admin-web 浏览器 E2E 12/12；admin-web 全量 **423 files 全绿**；desktop **84 main selftest + 24 renderer 组**；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；build 成功。
+
+**未达/后续**：① 真 UI 旅程里 stub plan 走 plan.files 无 edit diff，回退 scope 仍只由 selftest 覆盖；② 模型自动探测的 renderer 降级直连未做真机验证；③ 真中台多用户审批端到端无凭据；④ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十二轮：假成功清零 + 本机程序真实化 + 工作台 IA 收敛）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。本轮先跑**真 Electron UI 深度扫描**（38 err / 16 warn），再派 3 路只读调研（本机程序可操作化 / IA 过载 / stub 登记册），按证据派 3 路实现。策略不变：实现 agent 只写码轻验，lead 独占集成与串行重验（防 OOM）。参考项目只在调研里用，未写入项目。
+
+**调研戳破的假成功**：① 本机程序列表读失败时用 `localFallbackProgram` 假设备冒充（connection.ts:425-437）；② 「定位到此设备」发的 tab 事件无人监听（ConnectionPanel.tsx:27-29 vs AcfConsole 无接收）；③ 草稿卡只看 URL 有 `draft` 就显示绿色成功（WorkbenchPage.tsx:261,294-295）；④ 积压/停摆/空转徽标点击无反应；⑤ 重试发布 `published=false` 仍弹成功 toast；⑥ 三轮改造后同一步三个回退按钮语义重叠、审批/告警/relaunch 在三栏重复渲染。
+
+**交付（3 条可验收路径）**
+- **本机程序真实化**（local-apps-fix）：删假设备；失败/异常显式报错+重试，空态诚实；新增「本机部署程序」分区复用 `listApps`/`getRunningApps`/`readAppLog`/`startApp`/`stopApp`，离线可读、executor 未响应时禁用启停并给指引；「定位到此设备」改为面板内详情卡（不再发无人监听的事件）。
+- **IA 收敛**（wb-ia-fix）：首屏隐藏高级控件、引导独占主区；审批/recovery/relaunch 各留一份；同一步三按钮收敛为「⋯ 操作」二级菜单，三选项写明副作用；删除顶部 checkpoint 列表，改为选中 step 后行内展开 scope。
+- **假成功清零**（fake-success-fix）：草稿卡只认真实状态字段，读不到就「状态暂不可确认」+重试；三徽标点击导航到真筛选列表；published=false 显示 warning 不弹成功。
+
+**lead 集成**：给 ConnectionPanel 加 `compact` prop 并接首屏窄条；更新 rewind-ui 自测锚点（顶部列表已删）；补 preload 5 个本机程序桥方法与白名单；修 3 处回归——旧重试测试断言、`AgentAttentionBadges` 动态键未登记、2 条孤儿词条；两处「条件投影被误判变异体」加带理由豁免；renderer.selftest 体量重签 1873→1875；修 apps 表格按钮组溢出压到状态列（UI 深扫 overlap 16→0）。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **11/11**、admin-web 浏览器 E2E **12/12**；admin-web 全量 **423 files / 3398 passed**；desktop **83 main selftest + 21 renderer 组**（新增 connection-state 7 例、wb-ia 4 cases、rewind-ui 65 checks）；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；双端 build exit 0。UI 深扫 overlap 已清零，剩余 dead-control 11 处为日志行 hover 浮现按钮的设计态（非缺陷）。
+
+**未达/后续**：① 本机程序面板只做了静态/替身验收，未做「真 executor + workDir 夹具」进程内集成；② 三徽标是粗筛（后端无 queue-stall/queue-idle 会话级端点）；③ 草稿进度读 real API 但后端仍无审批时间戳；④ 真中台多用户审批端到端无凭据；⑤ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十一轮：组合回退 checkpoint + 业务主路径提问即出卡）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。挑上轮未达项里用户感知最强的两件：① 分叉/片段撤销后仍缺「回到某一步的对话+文件整体状态」；② 业务用户问完拿不到方案卡、草稿停在死链。策略：2 路只读调研 + 3 路实现 agent 只写码轻验，lead 独占集成与串行重验证（防 OOM）。参考项目只用于调研结论，未写入项目。
+
+**调研戳破的事实**：`forkSession` 只复制前缀、文件字节不动；`revertChangeFragment` 只撤单步片段、同文件多步改动退不了；没有 checkpoint 列表、没有父子元数据。业务侧 composer 提交只开 chat 会话不产方案卡（卡藏在折叠 LegacyFlow），convert 恒 draft 且 USER 无 `/sops`，`buildPreview` 不调 LLM、标题是模板串。
+
+**交付（3 条可验收路径）**
+- **组合回退服务**（rewind-service）：`previewRewind` 零写入预检 + `rewindToCheckpoint({id,targetStepId,scope})` 支持 conversation/workspace/both；workspace 全量预检后倒序写、任一 unsafe 零写入；both 预检→倒序写→fork 截对话、失败按 before/after 反向补偿；`rewindLocks` 防重入；新增 `target_not_found`/`concurrent` 失败码。
+- **checkpoint 界面**（rewind-ui）：从现有 steps 派生 checkpoint（零新增表/IPC），时间线紧凑挑点 + 三态 scope 弹层（仅文件/对话+文件/仅对话）+ 失败原因上屏；SessionRail 分支徽标；桥缺失时按钮禁用。
+- **提问即出卡**（biz-card）：默认 composer 提交即同页出方案卡（cardHash/eligible/失败项），明确标注「规则草案 · 仅供参考，不自动落库」、不伪造 AI 增强；草稿卡显示「等待主管批准」状态与深链，进度字段缺失时如实标不可见。
+
+**lead 集成**：IPC `localAgent:rewindToCheckpoint` + preload 白名单投影 + d.ts 类型；`onRewindComplete` 回调接列表刷新与选中；4 个新 selftest 接线（rewind + rewind-ui）；bridge 白名单 + CSS；修 3 处回归——form fixture 缺 `previewFromDraft`、WorkbenchPage 动态键未登记、三份基线（PreviewCadence 类型 ×2 + WorkbenchPage 函数体/renderer.selftest 体量）；未生成任何 src 内 .js 残留。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **11/11**、admin-web 浏览器 E2E **12/12**；admin-web 全量 **420 files / 3391 passed**；desktop **83 main selftest + 19 renderer 组**（rewind-selftest 4 用例、rewind-ui 66 checks）；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；双端 build exit 0。
+
+**未达/后续**：① biz-card 只有组件单测，缺独立浏览器 spec（下轮优先补）；② 后端缺口——`buildPreview` 不消费 useAi、convert/会话详情无审批时间戳（需 admin-api 立项）；③ checkpoint 只支持单会话内回退，跨父会话取点未做；④ 真中台多用户审批端到端无凭据；⑤ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第三十轮：连接即达中台操作 + 会话分叉/文件撤销 + 浏览器级验收补齐）
+
+**方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。上轮未达项挑三件最高价值自主推进：① 连接后只能看本机程序、**够不到中台高级操作**；② 参考 zcode 的会话树/rewind 能力缺失；③ 新 UI 只有组件单测、缺第 4 级证据。策略：3 路只读调研 + 4 路实现 agent 只写码轻验，lead 独占集成与串行重验证（防 OOM）。参考项目只在调研结论里用，未写入项目。
+
+**调研戳破的事实**：高级操作（审批/SOP 发布指派/设备绑定/执行器列表）**都已真实实现**在 AcfConsole tab，但 `requestTabSwitch('console')` 白名单有、**无任何调用方**；ConnectionPanel 只有 reconnect/refresh，且 exec-token 连接态与用户 JWT 登录态割裂（connected 时 console 仍要登录）；LocalStep 只有 seq/timestamp 无稳定 id，`change.before/after` 是**编辑片段**而非整文件。
+
+**交付（4 条用户可验收路径）**
+- **连接即达高级操作**（bridge-console）：connected 态「打开中台操作台」+ 审批徽标 + 「已连设备/未登录中台」诚实三态；本机程序行「定位到此设备」经 `requestTabSwitch('console',{executorId})` 深链并高亮；执行器行「指派」预填 id/address，不再手填。
+- **从这条消息分叉重试**（session-fork）：LocalStep 加稳定 `stepId`；`forkSession` 复制前缀到新会话（新 id、原文件字节不变、approvals 按时间截取）并自动起跑；时间线每条 user/assistant 步有「从这里重试」按钮。
+- **文件改动一键撤销**（file-revert）：复用 `toolPart.change` 片段语义，`revertChangeFragment` 要求 after 恰好出现 1 次才回退那一处、保留用户其他编辑；逐段 lstat 拒软链 + realpath containment + `[redacted]` 拒绝；StepRow diff 区块与 Inspector 摘要可点。
+- **浏览器级验收**（e2e-newui）：新建 5 个 spec（admin-web 3 + desktop 2），全部第 4 级。
+
+**lead 集成（不只是拼 diff）**：IPC 补 `forkSession`/`revertFile` 两通道（撤销只传 `{sessionId,seq}`，真实路径与未脱敏 change 在主进程取）+ preload 白名单 + d.ts + stepId 投影；接线 4 个新 selftest（其中 session-lifecycle 精简掉跨 rootDir 的 renderer 导入）；bridge 白名单补 2 方法；清理 agent 误落在 `src/` 的 4 个 .js 编译残留（否则 mutation 守卫误报）；preload 体量豁免与 renderer.selftest 基线按实测重签；修 e2e mock 误拦 `/src/api/*.ts` 与响应字段名 `consumeFailureReason→consumeFailure`、执行器行改用 address 定位、注入正文在 **user message**（非 system prompt）的断言口径。
+
+**验收（最高：真机第 4 级）**：桌面真机 E2E **11/11**（新增 ctx-file-injection + connection-state + 既有 9）；admin-web 新 E2E **4/4** + 既有 ux-user-paths **8/8**；desktop `test:main` **82 selftest** + `test:renderer` **18 组**；`typecheck:all` 8 端 exit 0；守卫链 **135/135**；`build:web`/`build:desktop` exit 0。
+
+**未达/后续**：① 会话树只做到「分叉重试」，尚未做 checkpoint 列表/文件回退组合；② 文件撤销只覆盖 edit 片段，整文件覆盖场景保留严格模式但未上 UI；③ 真中台多用户审批端到端无凭据；④ 本批改动未提交。
+
+---
+
+## 本次交接（2026-11-29 · 空降负责人第二十九轮：离线工作台可验收化 + 三处"假成功"闭环）
+
+**方向来源**：用户「空降负责人，不要盲从 md；很多功能没实现、定位也有问题、体验也不好；desktop 不连接也要像 zcode 工作台一样好用，连上后可看本机程序并接 ACF 中台；调研不限 agent 数，编译 agent 别太多防 OOM」。策略：6 路只读调研（桌面/管理端 UI/定位/参考工作台/缺口/精准复核）+ 8 路实现 agent 只写码轻验，lead 独占集成与全部重验证（串行）。参考项目只在调研结论里用，未写入项目。
+
+**调研戳破的四个"假绿"**：① 离线桌面勾选文件只注入 `参考工作区文件：path` 文本，正文从未进模型（`view-model.ts:300`）；② 连接态只看配置存在就判已连，无探活/原因（`api.ts:217`）；③ USER 转换 SOP 拿到的 `/sops` 深链是 ADMIN-only，业务用户点开即死（`WorkbenchPage.tsx:118`）；④ 收件箱 "granted 未 consumed" 的审批凭空消失，且计数 `backlogTruncated` 前端丢字段。
+
+**交付（按用户可验收路径，写域互斥）**
+- **失败诊断**（web-faildiag）：失败详情页首屏诊断卡（分类 Tag/原因/runbook 下一步/复制诊断/AI 根因常驻），未知 token 保留可搜索。`diagfail.*` 文案。
+- **离线归因**（web-offline）：执行器离线原因徽标（manual/stale_timeout/409）、最后心跳、失败次数、建议动作与原因筛选。
+- **审批定位**（web-inbox + api-stalled）：收件箱 `N+` 诚实计数、卡点行三态原因（policy_changed/not_granted/missing）与会话事件深链；后端 pending 响应新增**可选** `stalled`/`stalledTotal`，不改原 pending 口径。
+- **工作台主路径**（web-workbench）：USER 深链改投 `/workbench?session=&draft=`；附件读正文（1MB/4MB 上限，后端不支持时诚实降级）；会话服务端分页"加载更多"；LegacyFlow 默认不挂载。
+- **桌面上下文**（desk-ctx）：勾选文件经主进程 IPC 读正文（8KB/单文件、32KB/总量、超限显式标注），`buildInjectedMessages` 产 `<workspace-file>` 正文消息；usage 落 `LocalStep.usage`（main/renderer/d.ts 三处同形）并在时间线渲染。
+- **桌面会话**（desk-session）：搜索/双击重命名/JSON 导出（无 apiKey）/软删除+恢复+彻底删除；首启四步引导卡。
+- **桌面连接**（desk-connect）：五态连接状态、401/超时/网络等原因、一键重连、本机程序只读列表；relay 尊重用户所选 model。
+
+**lead 集成（不只是拼 diff）**：IPC 补 6 通道（rename/softDelete/restore/purge/export/listSessionsWithDeleted）+ preload 白名单透传 `injectedMessages`/`deletedAt`/usage + d.ts 三类视图；`ConnectionPanel` 挂载并补 CSS；bridge 白名单补 8 方法；4 个 locale 片内联进 zh/en（守卫只认识字面量键，spread 不可见）；3 个 main selftest 接线；openapi 重导 + 7 条英文映射 + 前端类型重导；4 个视图模型类型与 4 个未配对类型登记漂移基线；2 个超基线条目重签 + 4 处 ALLOW 理由；修复 5 个回归测试（按钮同名、全角标点、Legacy 文案）。
+
+**验收（最高：真机 E2E 第 4 级；全量单测 + 全守卫链串行防 OOM）**：
+- **真机 Electron E2E 9/9**（`desktop-smoke` + `offline-journey`，真 Xwayland + 真 HTTP stub provider 跑完会话、结论与文件落盘）；窗口尺寸用例默认 30s 超时被 Xwayland 首帧 ~31s 环境税触发，显式放宽到 90s 后断言原样通过。
+- admin-web **419 files / 3388 passed / 1 skipped**；admin-api **627 suites / 10024 passed / 9 skipped（exit 0）**；desktop `test:main` **80 selftest** + `test:renderer` **16 组全绿**；`typecheck:all` **8 端 exit 0**；守卫链 **135/135**（6 处失败逐条清账）；`lint:i18n` 3957 静态键全成对；`check:api-i18n` 2437 处注入全绿；`build:web` / `build:desktop` 均 exit 0。
+- admin-api 首轮全量曾 2 处 inbox 计数断言红（新增 stalled 查询使 find/count 从 1→2），已改为「常数级 ≤2」并保留 titles=1 的 N+1 强判据，复跑全量转绿。
+
+**未达/后续**：① admin-web 新 UI 路径（诊断卡/离线徽标/卡点行）尚无独立浏览器 spec，本轮只到组件单测 + 真机桌面桥；② 附件正文的后端 DTO 字段缺口需立项（前端已诚实降级）；③ 卡点后端契约是内存替身单测，真 PG e2e 未跑；④ 参考工作台的"工具审批页/会话树"仍未实现；⑤ 本批改动未提交。
+
+---
+
 ## 本次交接（2026-11-29 · 空降负责人第二十八轮：CI 12 红全修 + 守卫链隐藏欠账清账）
 
 **方向来源**：用户「CI 基本上都结束了，报错都进行修复」。CI run `46207712950` 共 12 个失败 job，按用户可验收路径切 4 片并行；期间整机两次 OOM，改为「所有重验证由 lead 串行、子 agent 只写代码 + 单文件轻验」后完成。

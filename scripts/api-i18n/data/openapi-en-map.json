@@ -2186,5 +2186,12 @@
   "已冻结的待审批部署请求行（未下发到执行器）": "Frozen pending-approval deployment request row (not dispatched to the executor)",
   "列出待审批的部署（非 ADMIN 仅自己设备）": "List deployments pending approval (non-ADMIN users see only their own devices)",
   "审批通过待处理的部署（第二人审批 / 设备属主）": "Approve a pending deployment (second approver / device owner)",
-  "驳回待处理的部署（第二人审批 / 设备属主）": "Reject a pending deployment (second approver / device owner)"
+  "驳回待处理的部署（第二人审批 / 设备属主）": "Reject a pending deployment (second approver / device owner)",
+  "审批幂等键；处置端点用它定位": "Approval idempotency key; the consume endpoint uses it for lookup",
+  "会话标题；读不到为 null，绝不退回 uuid": "Session title; null when unavailable, never falls back to the uuid",
+  "人类可读的短句原因（不含 token / 密钥 / 绝对路径）": "Short human-readable reason (no token / secret / absolute path)",
+  "批准时刻（ISO）；旧单无记录时为 null": "Time of approval (ISO); null for legacy rows without a record",
+  "consume 失败的可断言三态之一": "One of the three assertable consume-failure states",
+  "已批准但未消费的卡点单；缺席/空数组不改变 pending 语义。读失败为空数组 + degraded": "Approved-but-unconsumed stalled approval; absence/empty array does not change pending semantics. Read failure yields an empty array + degraded",
+  "卡点单总数（独立 count）；读不到 ⇒ null，绝不 0": "Total stalled approvals (independent count); null when unavailable, never 0"
 }

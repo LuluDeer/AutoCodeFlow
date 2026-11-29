@@ -888,6 +888,41 @@
       "reason": "Electron preload 桥能力探测结果（pickLocalFiles/getDesktopContext/getRecentAgentEvents/onAgentEvent/cancelAgentAssignment 五个方法的存在性布尔）；getDesktopBridgeCapabilities() 逐方法探测 window.workbenchApi 得到，是 IPC 能力降级的纯视图模型，无 OpenAPI 端点与 schema 对应。",
       "owner": "arch-core",
       "review_by": "2026-12-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/inbox.ts",
+      "name": "StuckApprovalReason",
+      "reason": "卡点审批三态原因（policy_changed/not_granted/missing）的前端联合视图模型；后端 consumeFailure 是 string 联合但无同名 schema。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "file": "apps/admin-web/src/api/inbox.ts",
+      "name": "InboxCountsEnvelope",
+      "reason": "收件箱计数包络（counts/backlogTruncated/degraded/sopPendingTotal 等）的前端视图模型，后端聚合响应无对应 schema。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "file": "apps/admin-web/src/api/inbox.ts",
+      "name": "AgentStuckApprovalRow",
+      "reason": "已批准未消费的卡点行视图模型（会话标题/工具名/原因/跳转），前端聚合展示形状，后端 DTO 字段分散。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "file": "apps/admin-web/src/api/inbox.ts",
+      "name": "AgentPendingApprovalsWithStalled",
+      "reason": "pending 响应 + stalled 卡点行的前端复合信封，readInboxCountsEnvelope 的返回形状，后端无同名 schema。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "file": "apps/admin-web/src/api/workbench.ts",
+      "name": "PreviewCadence",
+      "reason": "方案卡执行节奏的联合字面量（once/hourly/daily/weekly/monthly），后端 openapi 无同名 schema，纯前端入参视图模型。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
     }
   ]
 }

@@ -74,12 +74,6 @@
       "review_by": "2026-12-15"
     },
     {
-      "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:consecutiveHeartbeatMisses",
-      "reason": "待处置（missing·生成物有·手写无）：后端已下发 consecutiveHeartbeatMisses，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
-      "owner": "arch-core",
-      "review_by": "2026-12-15"
-    },
-    {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:createdAt",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 createdAt，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
@@ -710,6 +704,36 @@
       "reason": "Electron preload 桥能力探测结果（五个方法的存在性布尔），由 getDesktopBridgeCapabilities() 逐方法探测得到；无同名 OpenAPI schema 可配对，属 IPC 能力降级视图模型，与同文件 DesktopBridge 同类。",
       "owner": "arch-core",
       "review_by": "2026-12-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/inbox.ts\tStuckApprovalReason",
+      "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "key": "apps/admin-web/src/api/inbox.ts\tInboxCountsEnvelope",
+      "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "key": "apps/admin-web/src/api/inbox.ts\tAgentStuckApprovalRow",
+      "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "key": "apps/admin-web/src/api/inbox.ts\tAgentPendingApprovalsWithStalled",
+      "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
+    },
+    {
+      "key": "apps/admin-web/src/api/workbench.ts\tPreviewCadence",
+      "reason": "方案卡节奏的纯前端联合字面量，生成合同无同名 schema，字段比对不适用。",
+      "owner": "arch-core",
+      "review_by": "2026-12-15"
     }
   ]
 }

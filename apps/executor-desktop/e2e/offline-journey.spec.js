@@ -66,6 +66,7 @@ test.describe('离线工作台完整旅程', () => {
           LANG: 'zh_CN.UTF-8',
           LC_ALL: 'zh_CN.UTF-8',
           ELECTRON_USER_DATA_DIR: userData,
+          ACF_FORCE_WIZARD: '1',
         },
       });
 
