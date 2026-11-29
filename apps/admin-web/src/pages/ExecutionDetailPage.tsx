@@ -1,6 +1,6 @@
 import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox } from 'antd';
 import { message } from '../utils/toast';
-import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined, CopyOutlined, ExperimentOutlined, LinkOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,6 +14,14 @@ import {
 } from '../api/queries';
 import { getErrMsg, showApiError } from '../utils/error';
 import { hasAiAnalysis } from '../utils/ai-analysis-result';
+import {
+  buildFailureDiagnosisText,
+  failureReasonColor,
+  failureReasonExplanation,
+  failureReasonLabel,
+  FAILURE_REASON_T_KEYS,
+} from '../utils/failure-reason-label';
+import { formatDateTime } from '../utils/timeFormat';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 // OBS-04: 分析报告/时间线面板（核心展示逻辑独立成组件文件，便于单独测试）
@@ -30,6 +38,8 @@ import { useRetryPanelData } from '../hooks/useRetryPanelData';
 import ExecutionLogSection from '../components/ExecutionLogSection';
 // CORE-02: 重试链纯逻辑（Card 迁入重试 Tab 时沿用）
 import { buildRetryChain, nextPendingRetryAt, type RetryChainLink } from './retry-chain';
+// 失败诊断卡片与日志 Tab 内的失败卡片共用同一份 runbook 纯逻辑，避免两套建议动作漂移。
+import { failureRunbookAction, FAILURE_CARD_STATUSES } from './failure-runbook';
 
 // REFACTOR-EXEC-01 兼容导出：ui09-mobile-pages.test 从本页锚定列数配置
 // （常量的事实源已随信息卡迁至 components/ExecutionInfoCard.tsx）。
@@ -64,6 +74,189 @@ function normalizeTabKey(raw: string | null): TabKey {
   return (TAB_KEYS as readonly string[]).includes(raw || '') ? (raw as TabKey) : TAB_KEY_DEFAULT;
 }
 
+interface FailureDiagnosisCardProps {
+  taskId: string;
+  execId: string;
+  statusLabel: string;
+  errorCode: string;
+  categoryLabel: string;
+  reasonText: string;
+  actionText: string;
+  timeText: string;
+  aiAnalysis: string | null | undefined;
+  canAnalyze: boolean;
+  analyzing: boolean;
+  canRetrigger: boolean;
+  retriggering: boolean;
+  onAnalyze: () => void;
+  onViewLogs: () => void;
+  onViewTimeline: () => void;
+  onOpenTask: () => void;
+  onRetrigger: () => void;
+}
+
+/** 页首诊断卡：把分类、原因、下一步、AI 根因与复制入口放在同一视野。 */
+function FailureDiagnosisCard({
+  taskId,
+  execId,
+  statusLabel,
+  errorCode,
+  categoryLabel,
+  reasonText,
+  actionText,
+  timeText,
+  aiAnalysis,
+  canAnalyze,
+  analyzing,
+  canRetrigger,
+  retriggering,
+  onAnalyze,
+  onViewLogs,
+  onViewTimeline,
+  onOpenTask,
+  onRetrigger,
+}: FailureDiagnosisCardProps) {
+  const { t } = useTranslation();
+  const [copyFeedback, setCopyFeedback] = useState<'ok' | 'error' | null>(null);
+
+  function legacyCopy(text: string): void {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    if (!ok) throw new Error('clipboard execCommand returned false');
+  }
+
+  async function copyDiagnosis(): Promise<void> {
+    const text = buildFailureDiagnosisText({
+      errorCode,
+      categoryLabel,
+      reasonText,
+      actionText,
+      taskId,
+      execId,
+      timeText,
+      aiAnalysis,
+    }, t);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        legacyCopy(text);
+      }
+      setCopyFeedback('ok');
+      message.success(t('diagfail.copied'));
+    } catch {
+      setCopyFeedback('error');
+      message.error(t('diagfail.copyFailed'));
+    }
+  }
+
+  return (
+    <Card
+      data-testid="failure-diagnosis-card"
+      style={{ marginBottom: 16 }}
+      title={
+        <Space size={8} wrap>
+          <ExperimentOutlined />
+          <span>{t('diagfail.title')}</span>
+          <Tag color={failureReasonColor(errorCode)} data-testid="diagfail-category-tag">
+            {categoryLabel || statusLabel}
+          </Tag>
+        </Space>
+      }
+      extra={
+        <Space size={8} wrap>
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            data-testid="diagfail-copy"
+            onClick={() => void copyDiagnosis()}
+          >
+            {t('diagfail.copy')}
+          </Button>
+          {copyFeedback && (
+            <Text
+              data-testid="diagfail-copy-feedback"
+              type={copyFeedback === 'ok' ? 'success' : 'danger'}
+            >
+              {copyFeedback === 'ok' ? t('diagfail.copied') : t('diagfail.copyFailed')}
+            </Text>
+          )}
+        </Space>
+      }
+    >
+      <div style={{ marginBottom: 8 }}>
+        <Text type="secondary" style={{ fontSize: 12 }}>{t('diagfail.subtitle')}</Text>
+      </div>
+      <div style={{ marginBottom: 8 }}>
+        <Text strong>{t('diagfail.reasonLabel')}：</Text>
+        <Text data-testid="diagfail-reason-text">{reasonText}</Text>
+      </div>
+      <div style={{ marginBottom: 8 }}>
+        <Text strong>{t('diagfail.actionLabel')}：</Text>
+        <Text data-testid="diagfail-action-text">{actionText}</Text>
+      </div>
+      <Space size={8} wrap style={{ marginBottom: 8 }}>
+        <Text type="secondary">{t('diagfail.errorCodeLabel')}:</Text>
+        <Text code data-testid="diagfail-error-code">{errorCode}</Text>
+        <Text type="secondary">{t('diagfail.taskIdLabel')}:</Text>
+        <Text code>{taskId}</Text>
+        <Text type="secondary">{t('diagfail.executionIdLabel')}:</Text>
+        <Text code>{execId}</Text>
+        <Text type="secondary">{t('diagfail.timeLabel')}:</Text>
+        <Text>{timeText}</Text>
+      </Space>
+      <Space size={4} wrap>
+        <Button type="link" size="small" icon={<LinkOutlined />} onClick={onViewLogs}>
+          {t('diagfail.viewLogs')}
+        </Button>
+        <Button type="link" size="small" icon={<FieldTimeOutlined />} onClick={onViewTimeline}>
+          {t('diagfail.viewTimeline')}
+        </Button>
+        <Button type="link" size="small" icon={<AppstoreOutlined />} onClick={onOpenTask}>
+          {t('diagfail.openTask')}
+        </Button>
+        {canRetrigger && (
+          <Button type="link" size="small" icon={<RedoOutlined />} loading={retriggering} onClick={onRetrigger}>
+            {t('diagfail.retrigger')}
+          </Button>
+        )}
+      </Space>
+      <div data-testid="diagfail-ai-section" style={{ marginTop: 8 }}>
+        {aiAnalysis ? (
+          <>
+            <Text strong>{t('diagfail.aiTitle')}：</Text>
+            <Text
+              data-testid="diagfail-ai-text"
+              style={{ display: 'block', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 4, maxHeight: 160, overflow: 'auto' }}
+            >
+              {aiAnalysis}
+            </Text>
+            <Button type="link" size="small" icon={<FieldTimeOutlined />} onClick={onViewTimeline} style={{ paddingInline: 0 }}>
+              {t('diagfail.aiView')}
+            </Button>
+          </>
+        ) : (
+          <Space size={8} wrap>
+            <Text strong>{t('diagfail.aiTitle')}：</Text>
+            <Text type="secondary">{t('diagfail.aiEmpty')} {t('diagfail.aiHint')}</Text>
+            {canAnalyze && (
+              <Button size="small" icon={<RobotOutlined />} loading={analyzing} onClick={onAnalyze}>
+                {t('diagfail.aiGenerate')}
+              </Button>
+            )}
+          </Space>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function ExecutionDetailPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色/边框走 antd token，暗色主题自适应。
@@ -80,6 +273,7 @@ export default function ExecutionDetailPage() {
   const [replayPinned, setReplayPinned] = useState(false);
   const [killing, setKilling] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const analyzeInFlightRef = useRef(false);
   // REFACTOR-EXEC-03：SSE 生命周期由 ExecutionLogSection 上报（页头「实时更新」
   // 徽标与断流告警条的消费端在页头，DOM 位置无法随日志子系统迁移）。
   const [streamStatus, setStreamStatus] = useState({ streaming: false, disconnected: false });
@@ -229,6 +423,46 @@ export default function ExecutionDetailPage() {
     }, { replace: true });
   };
 
+  // FAILDIAG-01: 终态失败类统一在页首给「是什么 / 为什么 / 下一步」。
+  // failureReason 为裸 token 时保留完整码，标签仍走既有截断策略，避免吞掉可搜索信息。
+  const showDiagnosis = FAILURE_CARD_STATUSES.includes(data?.status as string);
+  const diagnosisErrorCode = data?.failureReason?.trim()
+    || (data?.status === 'cancelled' ? 'cancelled' : 'unknown');
+  const diagnosisCategoryLabel = data?.failureReason
+    ? failureReasonLabel(data.failureReason, t)
+    : status.label;
+  const diagnosisReasonText = FAILURE_REASON_T_KEYS[diagnosisErrorCode] || diagnosisErrorCode === 'cancelled'
+    ? failureReasonExplanation(diagnosisErrorCode, t)
+    : `${failureReasonExplanation(diagnosisErrorCode, t)}（${diagnosisErrorCode}）`;
+  const diagnosisActionText = failureRunbookAction(
+    data?.failureReason,
+    t,
+    data?.status,
+    data?.synthetic,
+  ).action;
+  const diagnosisTimeText = formatDateTime(data?.endTime ?? data?.startTime ?? data?.createdAt);
+  const canAnalyze = ['failed', 'timeout'].includes(data?.status as string);
+
+  /** AI 根因入口：页头按钮与诊断区块共用同一动作，避免两处各自发请求。 */
+  const handleAnalyze = async () => {
+    if (analyzeInFlightRef.current) return;
+    analyzeInFlightRef.current = true;
+    setAnalyzing(true);
+    try {
+      const analysis = await tasksApi.analyzeExecution(taskId!, execId!);
+      // UX-AUDIT：后端 analyze 走「永不抛错」封装，空串结果照常 200 返回——
+      // 此前无条件 success 会把「没产出报告」谎报成「分析完成」。
+      if (hasAiAnalysis(analysis)) message.success(t('execDetail.aiAnalyzeDone'));
+      else message.warning(t('aiAnalysis.notReady'));
+      refresh(); handleTabChange('report');
+    } catch (err: unknown) {
+      showApiError(err, t('execDetail.aiAnalyzeFail'));
+    } finally {
+      setAnalyzing(false);
+      analyzeInFlightRef.current = false;
+    }
+  };
+
   return (
     // UI-09：页面根类承载窄屏工具类作用域（面包屑收缩/工具条换行见 index.css）
     <div className="ui09-exec-detail">
@@ -282,25 +516,11 @@ export default function ExecutionDetailPage() {
                 {t('execDetail.retrigger')}
               </Button>
             )}
-            {['failed', 'timeout'].includes(data?.status as string) && (
+            {canAnalyze && (
               <Button
                 icon={<RobotOutlined />}
                 loading={analyzing}
-                onClick={async () => {
-                  setAnalyzing(true);
-                  try {
-                    const analysis = await tasksApi.analyzeExecution(taskId!, execId!);
-                    // UX-AUDIT：后端 analyze 走「永不抛错」封装，空串结果照常 200 返回——
-                    // 此前无条件 success 会把「没产出报告」谎报成「分析完成」。
-                    if (hasAiAnalysis(analysis)) message.success(t('execDetail.aiAnalyzeDone'));
-                    else message.warning(t('aiAnalysis.notReady'));
-                    refresh(); handleTabChange('report');
-                  } catch (err: unknown) {
-                    showApiError(err, t('execDetail.aiAnalyzeFail'));
-                  } finally {
-                    setAnalyzing(false);
-                  }
-                }}
+                onClick={() => void handleAnalyze()}
               >
                 {t('execDetail.aiAnalyze')}
               </Button>
@@ -336,6 +556,30 @@ export default function ExecutionDetailPage() {
           showIcon
           title={t('execDetail.waitingNotice')}
           style={{ marginBottom: 16 }}
+        />
+      )}
+
+      {/* FAILDIAG-01: 页首诊断区——失败终态一眼看到分类、原因、下一步与 AI 根因。 */}
+      {showDiagnosis && (
+        <FailureDiagnosisCard
+          taskId={taskId!}
+          execId={execId!}
+          statusLabel={String(status.label ?? diagnosisErrorCode)}
+          errorCode={diagnosisErrorCode}
+          categoryLabel={diagnosisCategoryLabel || diagnosisErrorCode}
+          reasonText={diagnosisReasonText}
+          actionText={diagnosisActionText}
+          timeText={diagnosisTimeText}
+          aiAnalysis={data?.aiAnalysis}
+          canAnalyze={canAnalyze}
+          analyzing={analyzing}
+          canRetrigger={RETRIGGERABLE_STATUSES.includes(data?.status as string)}
+          retriggering={retrying}
+          onAnalyze={() => void handleAnalyze()}
+          onViewLogs={() => handleTabChange('logs')}
+          onViewTimeline={() => handleTabChange('report')}
+          onOpenTask={() => nav(`/tasks/${taskId}`)}
+          onRetrigger={openRetrigger}
         />
       )}
 

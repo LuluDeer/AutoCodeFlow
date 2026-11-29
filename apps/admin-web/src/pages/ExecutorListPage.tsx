@@ -72,6 +72,99 @@ function dispatchModeOf(ex: Executor): 'push' | 'pull' {
   return ex.dispatchMode === 'pull' ? 'pull' : 'push';
 }
 
+/**
+ * DIAG-OFFLINE：离线原因的读面。后端 DTO 当前枚举只有 manual/stale_timeout；
+ * no_heartbeat_409 是**预留兼容位**，只有后端真的下发该值时才出现在筛选选项里。
+ * null/undefined 一律落 unknown——在线行与旧版执行器未上报共用该语义，
+ * 文案刻意写成「在线/未知」并在 tooltip 解释，不把它误报成「一定在线」。
+ */
+export type DiagOfflineReason = Executor['offlineReason'] | 'no_heartbeat_409';
+export type OfflineReasonFilterValue =
+  | 'manual'
+  | 'stale_timeout'
+  | 'no_heartbeat_409'
+  | 'unknown'
+  | undefined;
+type OfflineReasonValue = Exclude<DiagOfflineReason, null | undefined> | 'unknown';
+type OfflineReasonTone = 'blue' | 'red' | 'orange' | 'default';
+
+export function normalizeOfflineReason(reason: DiagOfflineReason): OfflineReasonValue {
+  return reason ?? 'unknown';
+}
+
+export function diagnoseOfflineReason(reason: DiagOfflineReason): {
+  badgeKey: string;
+  actionKey: string;
+  tone: OfflineReasonTone;
+} {
+  switch (normalizeOfflineReason(reason)) {
+    case 'manual':
+      return { badgeKey: 'diagoffline.badge.manual', actionKey: 'diagoffline.action.manual', tone: 'blue' };
+    case 'stale_timeout':
+      return { badgeKey: 'diagoffline.badge.stale_timeout', actionKey: 'diagoffline.action.stale_timeout', tone: 'red' };
+    case 'no_heartbeat_409':
+      return { badgeKey: 'diagoffline.badge.no_heartbeat_409', actionKey: 'diagoffline.action.no_heartbeat_409', tone: 'orange' };
+    default:
+      return { badgeKey: 'diagoffline.badge.unknown', actionKey: 'diagoffline.action.unknown', tone: 'default' };
+  }
+}
+
+export function matchesOfflineReasonFilter(
+  reason: DiagOfflineReason,
+  filter: OfflineReasonFilterValue,
+): boolean {
+  if (!filter) return true;
+  if (filter === 'unknown') return reason == null;
+  return reason === filter;
+}
+
+export interface OfflineReasonDiagnosisProps {
+  t: TFunc;
+  status?: string;
+  reason?: DiagOfflineReason;
+  lastHeartbeat?: string | null;
+  consecutiveHeartbeatMisses?: number | null;
+}
+
+/** 状态列里的原因徽标 + 离线行的诊断动作；纯展示组件便于组件级单测独立渲染。 */
+export function OfflineReasonDiagnosis({
+  t,
+  status,
+  reason,
+  lastHeartbeat,
+  consecutiveHeartbeatMisses,
+}: OfflineReasonDiagnosisProps) {
+  const info = diagnoseOfflineReason(reason);
+  const reasonKey = normalizeOfflineReason(reason);
+  const lastHeartbeatText = lastHeartbeat && Number.isFinite(Date.parse(lastHeartbeat))
+    ? formatDateTime(lastHeartbeat)
+    : t('diagoffline.detail.unknown');
+  const missesText = typeof consecutiveHeartbeatMisses === 'number' && Number.isFinite(consecutiveHeartbeatMisses)
+    ? String(consecutiveHeartbeatMisses)
+    : t('diagoffline.detail.unknown');
+
+  return (
+    <Space orientation="vertical" size={0} data-testid="diagoffline">
+      <Tooltip title={reasonKey === 'unknown' ? t('diagoffline.badge.unknown.tip') : undefined}>
+        <Tag color={info.tone} style={{ marginInlineEnd: 0 }}>{t(info.badgeKey)}</Tag>
+      </Tooltip>
+      {status === 'offline' && (
+        <>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            {t('diagoffline.detail.lastHeartbeat')}: {lastHeartbeatText}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            {t('diagoffline.detail.misses')}: {missesText}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            {t('diagoffline.detail.action')}: {t(info.actionKey)}
+          </Typography.Text>
+        </>
+      )}
+    </Space>
+  );
+}
+
 export default function ExecutorListPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色/填充走 antd token，暗色主题自适应。
@@ -130,6 +223,9 @@ export default function ExecutorListPage() {
   // 用户「一屏全是 pull 设备」时无法一眼确认机队构成，也就无法判断
   // 「地址冲突告警」与自己的拓扑是否矛盾。
   const [modeFilter, setModeFilter] = useState<'push' | 'pull' | undefined>();
+  // DIAG-OFFLINE：按离线原因筛选；unknown 命中 null/undefined（旧执行器未上报），
+  // no_heartbeat_409 只在后端真下发该值时动态出现，避免死选项。
+  const [offlineReasonFilter, setOfflineReasonFilter] = useState<OfflineReasonFilterValue>();
   const [installCmdModal, setInstallCmdModal] = useState(false);
   // UI-07 ①：卡片/表格双视图（localStorage 记忆，读失败回退表格）
   const [viewMode, setViewMode] = useState<ExecutorViewMode>(() => readViewMode(typeof localStorage !== 'undefined' ? localStorage : undefined));
@@ -198,6 +294,18 @@ export default function ExecutorListPage() {
     return Date.now() - new Date(e.lastHeartbeat).getTime() > LONG_OFFLINE_BANNER_MS;
   }), [executors]);
 
+  const offlineReasonOptions = useMemo<Array<{
+    value: Exclude<OfflineReasonFilterValue, undefined>;
+    label: string;
+  }>>(() => [
+    { value: 'manual', label: t('diagoffline.filter.manual') },
+    { value: 'stale_timeout', label: t('diagoffline.filter.stale_timeout') },
+    ...(executors.some((ex) => normalizeOfflineReason(ex.offlineReason) === 'no_heartbeat_409')
+      ? [{ value: 'no_heartbeat_409' as const, label: t('diagoffline.filter.no_heartbeat_409') }]
+      : []),
+    { value: 'unknown', label: t('diagoffline.filter.unknown') },
+  ], [executors, t]);
+
   const filtered = useMemo(() => executors.filter((ex) => {
     const needle = searchText.toLowerCase();
     const matchSearch = !searchText ||
@@ -210,10 +318,11 @@ export default function ExecutorListPage() {
     return matchSearch &&
       (!statusFilter || ex.status === statusFilter) &&
       (!groupFilter || ex.groupName === groupFilter) &&
-      (!modeFilter || dispatchModeOf(ex) === modeFilter);
-  }), [executors, searchText, statusFilter, groupFilter, modeFilter]);
+      (!modeFilter || dispatchModeOf(ex) === modeFilter) &&
+      (!offlineReasonFilter || matchesOfflineReasonFilter(ex.offlineReason, offlineReasonFilter));
+  }), [executors, searchText, statusFilter, groupFilter, modeFilter, offlineReasonFilter]);
 
-  const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter);
+  const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter || offlineReasonFilter);
   const onlineCount = executors.filter(e => e.status === 'online').length;
 
   // UI-07 ③：选中执行器实体（批量操作条需要 status/appName/address）。
@@ -231,7 +340,7 @@ export default function ExecutorListPage() {
       // 引用不变时不 setState，避免无谓重渲染
       return next.length === prev.length ? prev : next;
     });
-  }, [searchText, statusFilter, groupFilter, modeFilter]);
+  }, [searchText, statusFilter, groupFilter, modeFilter, offlineReasonFilter]);
   const selectedExecutors = useMemo(
     () => executors.filter((ex) => selectedRowKeys.includes(ex.id)),
     [executors, selectedRowKeys],
@@ -281,8 +390,9 @@ export default function ExecutorListPage() {
       title: t('execList.col.status'),
       dataIndex: 'status',
       key: 'status',
-      // UI 打磨：90 内「版本漂移」等 4 字 Tag 逼近换行，行高抖动 → 110
-      width: 110,
+      // UI 打磨：110 只容得下状态点；DIAG-OFFLINE 原因徽标 + 诊断文案需要更宽，
+      // 避免「心跳被 409 拒绝」「检查网络/执行器进程」在行内折成竖排。
+      width: 168,
       // B-14：状态列本地排序（前端行数据，online/offline 字典序）
       sorter: (a: Executor, b: Executor) => a.status.localeCompare(b.status),
       render: (v: string, r: Executor) => (
@@ -295,6 +405,14 @@ export default function ExecutorListPage() {
           <Badge
             status={v === 'online' ? 'success' : 'default'}
             text={v === 'online' ? t('execList.status.online') : t('execList.status.offline')}
+          />
+          {/* DIAG-OFFLINE：状态点旁的原因徽标；离线行再给最后心跳/失败次数/建议动作。 */}
+          <OfflineReasonDiagnosis
+            t={t}
+            status={v}
+            reason={r.offlineReason}
+            lastHeartbeat={r.lastHeartbeat}
+            consecutiveHeartbeatMisses={r.consecutiveHeartbeatMisses}
           />
           {/* U16: 死信积压仅 >0 时高亮（null=旧版未上报、0=无积压均不打扰，
               三态细分见详情页活性上报区） */}
@@ -505,6 +623,14 @@ export default function ExecutorListPage() {
           ]}
         />
         <Select
+          placeholder={t('diagoffline.filter.all')}
+          allowClear style={{ width: 170, maxWidth: '100%' }}
+          value={offlineReasonFilter}
+          onChange={(v) => setOfflineReasonFilter(v)}
+          suffixIcon={<FilterOutlined />}
+          options={offlineReasonOptions}
+        />
+        <Select
           placeholder={t('execList.dispatchAll')}
           allowClear style={{ width: 170, maxWidth: '100%' }}
           value={modeFilter}
@@ -542,7 +668,7 @@ export default function ExecutorListPage() {
           />
         )}
         {hasFilters && (
-          <Button size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); }}>{t('execList.clearFilters')}</Button>
+          <Button size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>{t('execList.clearFilters')}</Button>
         )}
         {hasFilters && (
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
@@ -596,7 +722,7 @@ export default function ExecutorListPage() {
           // 机群确空给 ADMIN 安装入口
           emptyExtra={
             hasFilters ? (
-              <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); }}>
+              <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>
                 {t('execList.clearFilters')}
               </Button>
             ) : isAdmin ? (
@@ -621,7 +747,7 @@ export default function ExecutorListPage() {
             emptyText: hasFilters ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('execList.empty.noMatch')}>
                 {/* B-7：与卡片空态同一复位口径（含分组筛选） */}
-                <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); }}>
+                <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>
                   {t('execList.clearFilters')}
                 </Button>
               </Empty>

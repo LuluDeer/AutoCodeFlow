@@ -1,0 +1,21 @@
+// DIAG-OFFLINE：执行器离线原因展示 / 筛选文案（扁平 key，由 lead 在 locales/zh.ts spread）。
+export default {
+  'diagoffline.filter.all': '全部离线原因',
+  'diagoffline.filter.manual': '主动下线',
+  'diagoffline.filter.stale_timeout': '心跳超时',
+  'diagoffline.filter.no_heartbeat_409': '心跳被 409 拒绝',
+  'diagoffline.filter.unknown': '原因未知',
+  'diagoffline.badge.manual': '主动下线',
+  'diagoffline.badge.stale_timeout': '心跳超时',
+  'diagoffline.badge.no_heartbeat_409': '心跳被 409 拒绝',
+  'diagoffline.badge.unknown': '在线/未知',
+  'diagoffline.badge.unknown.tip': '原因未上报：可能是旧版执行器未标注，也可能是历史离线行；请结合心跳时间判断，不表示一定在线',
+  'diagoffline.detail.lastHeartbeat': '最后心跳',
+  'diagoffline.detail.misses': '连续心跳失败',
+  'diagoffline.detail.unknown': '未知',
+  'diagoffline.detail.action': '建议动作',
+  'diagoffline.action.manual': '重新上线',
+  'diagoffline.action.stale_timeout': '检查网络/执行器进程',
+  'diagoffline.action.no_heartbeat_409': '检查 token/版本',
+  'diagoffline.action.unknown': '查看执行器日志或重新注册',
+};

@@ -159,7 +159,22 @@ export interface InboxItem {
    *   由 `blockedHours()` 与当前时间现算。
    */
   blockedAssignment?: components['schemas']['SopAssignmentLagItemDto'];
+  /**
+   * 已批准但未消费的卡点原因（后端 `explainConsumeFailure` 的三态枚举）。
+   * 灰度期字段：旧后端/旧聚合行缺席 ⇒ `undefined`（不是「没有卡点」）。
+   * 页面据此把该行标注出来，而不是让「点了批准却没生效」的单子静默消失。
+   */
+  consumeFailureReason?: StuckApprovalReason;
 }
+
+/**
+ * 审批单「消费失败」的可展示原因——逐字对齐后端
+ * `AgentApprovalsService.explainConsumeFailure()` 的返回：
+ * - `policy_changed` 策略指纹变了（批准依据失效，需重新发起）
+ * - `not_granted`     行不是 granted（已被领取 / 被拒 / 过期）
+ * - `missing`         行不存在
+ */
+export type StuckApprovalReason = 'policy_changed' | 'not_granted' | 'missing';
 
 /** 单个小节的装载状态。 */
 export interface InboxSectionState {
@@ -221,6 +236,22 @@ export type InboxSections = Record<InboxSectionKey, InboxSectionState>;
 
 /** 顶栏计数口径：`null` 表示没有独立计数或读取失败，均不等于 0。 */
 export type InboxCountMap = Record<InboxSectionKey, number | null>;
+
+/**
+ * 计数信封：`loadInboxCounts` 的纯 map 之外，**单独**携带服务端给出的
+ * `backlogTruncated`（R396）。
+ *
+ * 为什么不塞进 `InboxCountMap`：它是 `Record<SectionKey, number | null>`，
+ * 徽标/测试按这个形状遍历；多挂一个布尔字段会让 `summarizeInboxCounts` 的
+ * 遍历与 `toEqual` 契约同时漂移。这里用独立返回面，旧调用点一行不动。
+ */
+export interface InboxCountsEnvelope {
+  counts: InboxCountMap;
+  /** 积压对账是否被探测上限截断（true ⇒ `counts.backlogged` 是下界，按 `N+` 渲染）。 */
+  backlogTruncated: boolean;
+  /** 计数读面整体失败 ⇒ 未知，不是「没截断」。 */
+  degraded: boolean;
+}
 
 /**
  * 「全部读不到」——整体不可用时的**唯一**回落值（R278/D3）。
@@ -359,17 +390,94 @@ function pendingApprovalOf(row: AgentPendingApprovalRow): AgentApproval {
 }
 
 /**
+ * 审批「已批准但未生效」卡点行的局部读视图。
+ *
+ * 后端 `explainConsumeFailure()` 已能判定三态原因，当前尚未把它们挂到
+ * `GET /agent/approvals/pending` 的响应上（见报告「后端缺口」）。这里先定义
+ * 消费契约：`stalled` 缺席 ⇒ 没有卡点行可显示（但不谎报「没有卡点」）。
+ */
+export interface AgentStuckApprovalRow {
+  approvalKey: string;
+  sessionId: string;
+  sessionTitle: string | null;
+  toolName: string;
+  reason: string | null;
+  /** 批准时刻；用于「已等待多久」。 */
+  decidedAt: string | null;
+  consumeFailure: StuckApprovalReason;
+}
+
+type AgentPendingApprovalsWithStalled = AgentPendingApprovalsResponse & {
+  stalled?: AgentStuckApprovalRow[] | null;
+  /** 卡点单总数（独立计数，可能 > 返回行数）。读不到 ⇒ null，不伪造 0。 */
+  stalledTotal?: number | null;
+};
+
+/**
  * 读全库待审批单（一次请求）。
  *
  * 用 `{ ok, value | error }` 显式二分而不是抛：调用方要**同时**保留「读失败」与
  * 「读到了但是降级」两种不同事实（前者 SECTION error 态，后者 total:null + degraded）。
  * 这个结构是**本文件内部的读结果信封**、不映射任何合同 DTO，故刻意不导出。
  */
-function readPendingApprovals(signal?: AbortSignal): Promise<{ ok: true; value: AgentPendingApprovalsResponse } | { ok: false; error: unknown }> {
+function readPendingApprovals(signal?: AbortSignal): Promise<{ ok: true; value: AgentPendingApprovalsWithStalled } | { ok: false; error: unknown }> {
   return agentApi.listPendingApprovals(SECTION_PAGE_SIZE, signal).then(
-    (value) => ({ ok: true as const, value }),
+    (value) => ({ ok: true as const, value: value as AgentPendingApprovalsWithStalled }),
     (error) => ({ ok: false as const, error }),
   );
+}
+
+/** 卡点行 → 页面行：与原 pending 行同款深链，额外带三态原因。 */
+function stuckApprovalItem(row: AgentStuckApprovalRow): InboxItem {
+  return {
+    id: `stl-${row.approvalKey}`,
+    section: 'agentApprovals',
+    title: row.sessionTitle ?? '',
+    subtitle: row.toolName,
+    waitingSince: row.decidedAt ?? null,
+    // 事件时间线 = 会话详情的 steps 页签（`agentSessionUrl` 默认 tab）；
+    // 会话 id 始终拼进去，即便标题读不到也能定位。
+    detailUrl: agentSessionUrl(row.sessionId),
+    session: {
+      id: row.sessionId,
+      kind: '',
+      status: 'waiting_input',
+      title: row.sessionTitle,
+      triggerSource: '',
+      createdBy: null,
+      parentSessionId: null,
+      contextJson: null,
+      scopeJson: null,
+      budgetJson: null,
+      resultJson: null,
+      summary: null,
+      errorMessage: null,
+      totalSteps: 0,
+      totalTokensIn: 0,
+      totalTokensOut: 0,
+      totalToolCalls: 0,
+      waitingFor: null,
+      startedAt: null,
+      finishedAt: null,
+      createdAt: row.decidedAt ?? '',
+      updatedAt: row.decidedAt ?? '',
+    },
+    approval: {
+      id: row.approvalKey,
+      approvalKey: row.approvalKey,
+      sessionId: row.sessionId,
+      toolName: row.toolName,
+      reason: row.reason ?? '',
+      status: 'granted',
+      decidedBy: null,
+      decidedAt: row.decidedAt,
+      consumedAt: null,
+      createdAt: row.decidedAt ?? '',
+      preview: null,
+      argsDigest: null,
+    },
+    consumeFailureReason: row.consumeFailure,
+  };
 }
 
 function readWaitingSessions(signal?: AbortSignal): Promise<
@@ -404,16 +512,16 @@ async function loadAgentWaiting(signal?: AbortSignal): Promise<{ approvals: Inbo
   if (!pending.ok) {
     approvalSection = ERROR('agentApprovals', pending.error);
   } else {
-    const res: AgentPendingApprovalsResponse | undefined = pending.value;
+    const res: AgentPendingApprovalsWithStalled | undefined = pending.value;
     const rows = res?.items ?? [];
-    const meta = metaOf(rows.length, res?.total);
-    // 服务端是截断判定的权威（它看得见全库）；本地 meta 只兜「服务端没给该字段」的
-    // 旧后端形态，两者同口径：total 未知 ⇒ false，未知由 degraded 表达。
-    const truncated = res?.truncated ?? meta.truncated;
-    const degraded = !!res?.degraded;
-    approvalsCertain = !truncated && !degraded && res?.total != null;
-    approvalSessionIds = new Set(rows.map((r) => r.sessionId));
-    approvalSection = READY('agentApprovals', rows.map((row) => {
+    // R396：卡点行（granted 未 consumed）与 pending 行合并在同一「审批」小节。
+    // 没有 stalled 字段的旧后端 ⇒ []，行为与此前逐字一致。
+    const stalledRows = (res?.stalled ?? []).filter(
+      (r) => r && typeof r.approvalKey === 'string' && typeof r.sessionId === 'string'
+        && (r.consumeFailure === 'policy_changed' || r.consumeFailure === 'not_granted' || r.consumeFailure === 'missing'),
+    );
+    const stuckItems = stalledRows.map(stuckApprovalItem);
+    const allApprovalItems = [...rows.map((row) => {
       const session = approvalSessionStub(row);
       return {
         id: `apr-${row.approvalKey}`,
@@ -426,7 +534,26 @@ async function loadAgentWaiting(signal?: AbortSignal): Promise<{ approvals: Inbo
         session,
         approval: pendingApprovalOf(row),
       };
-    }), { total: meta.total, returned: meta.returned, truncated, degraded });
+    }), ...stuckItems];
+    const meta = metaOf(rows.length, res?.total);
+    // 服务端是截断判定的权威（它看得见全库）；本地 meta 只兜「服务端没给该字段」的
+    // 旧后端形态，两者同口径：total 未知 ⇒ false，未知由 degraded 表达。
+    const truncated = res?.truncated ?? meta.truncated;
+    const degraded = !!res?.degraded;
+    approvalsCertain = !truncated && !degraded && res?.total != null;
+    approvalSessionIds = new Set(allApprovalItems.map((r) => r.session?.id ?? ''));
+    // 卡点单也进总数：否则「批了没生效」的单会从计数里消失，与「待办数不撒谎」相悖。
+    const stalledTotal = typeof res?.stalledTotal === 'number' && Number.isFinite(res.stalledTotal)
+      ? res.stalledTotal : null;
+    const combinedTotal = meta.total === null || stalledTotal === null
+      ? (stalledRows.length ? null : meta.total)
+      : meta.total + stalledTotal;
+    approvalSection = READY('agentApprovals', allApprovalItems, {
+      total: combinedTotal,
+      returned: rows.length + stuckItems.length,
+      truncated: truncated || (stalledTotal !== null && stalledTotal > stalledRows.length),
+      degraded,
+    });
   }
 
   // ── 等待输入会话小节 ──
@@ -503,11 +630,20 @@ export function failedWindowSince(hours: number, now: number = Date.now()): stri
  */
 async function readInboxCounts(
   signal?: AbortSignal,
-): Promise<{ counts: InboxCountMap; windowHours: number }> {
-  const fallback = { counts: unknownCounts(), windowHours: AGENT_FAILED_WINDOW_HOURS_DEFAULT };
+): Promise<{ counts: InboxCountMap; windowHours: number; backlogTruncated: boolean; degraded: boolean }> {
+  const fallback = {
+    counts: unknownCounts(),
+    windowHours: AGENT_FAILED_WINDOW_HOURS_DEFAULT,
+    // 整体读不到 ⇒ 不能断言「没截断」（未知 ≠ false 的事实）。
+    backlogTruncated: false,
+    degraded: true,
+  };
   try {
     const raw = (await agentApi.inboxCounts(signal)) as unknown as
-      | (Record<string, unknown> & { failedSessions?: number | null; failedWindowHours?: number })
+      | (Record<string, unknown> & {
+        failedSessions?: number | null; failedWindowHours?: number;
+        backlogTruncated?: boolean; degraded?: boolean;
+      })
       | undefined;
     const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     const hours = num(raw?.failedWindowHours);
@@ -528,6 +664,10 @@ async function readInboxCounts(
         sopBlocked: null,
         recentFailures: null,
       },
+      // R396：**服务端权威截断位**。缺省 false（旧后端没这个字段）而不是猜 true；
+      // 与 `degraded` 分开——「没读到截断位」由 degraded/整体未知表达，不混为一谈。
+      backlogTruncated: raw?.backlogTruncated === true,
+      degraded: raw?.degraded === true,
       // 窗口是**配置**不是事实 ⇒ 读不到时回默认值（与「计数读不到 = null」不同）。
       windowHours: hours !== null && hours > 0 ? hours : AGENT_FAILED_WINDOW_HOURS_DEFAULT,
     };
@@ -1032,6 +1172,30 @@ export async function loadInboxCounts(signal?: AbortSignal): Promise<InboxCountM
   return { ...counts, sopClarifications: sopPendingTotal, sopBlocked: sopBlockedTotal };
 }
 
+/**
+ * R396：带**截断元信息**的计数读面（与 `loadInboxCounts` 同源、同请求数）。
+ *
+ * 为什么单独开一个函数：`loadInboxCounts` 的返回是纯 `InboxCountMap`，
+ * 顶栏徽标与一打既有测试按这个形状断言（`toEqual`）。把 `backlogTruncated`
+ * 混进 map 会同时破坏那两处。这里把「数字」与「数字是否可信」分成两个出口，
+ * 页面/section 层按需取用，旧的消费方一行不动。
+ *
+ * - `backlogTruncated=true` ⇒ `counts.backlogged` 是**下界**，UI 必须按 `N+` 渲染；
+ * - 整体读失败 ⇒ `backlogTruncated=false` 但 `degraded=true`（未知不是「没截断」）。
+ */
+export async function loadInboxCountsEnvelope(signal?: AbortSignal): Promise<InboxCountsEnvelope> {
+  const [{ counts, backlogTruncated, degraded }, sopPendingTotal, sopBlockedTotal] = await Promise.all([
+    readInboxCounts(signal),
+    readSopClarificationTotal(signal),
+    readSopBlockedTotal(signal),
+  ]);
+  return {
+    counts: { ...counts, sopClarifications: sopPendingTotal, sopBlocked: sopBlockedTotal },
+    backlogTruncated,
+    degraded,
+  };
+}
+
 // ── 纯函数（可单测） ───────────────────────────────────────────────────────────
 
 /**
@@ -1142,6 +1306,32 @@ export function describeBacklogCount(section: InboxSectionState):
   if (!section.truncated) return { kind: 'exact', found };
   const probed = typeof section.probed === 'number' && Number.isFinite(section.probed) ? section.probed : null;
   return { kind: 'capped', returned, found, probed };
+}
+
+/**
+ * 有上界的计数显示（R396）：截断 ⇒ `N+`，未截断 ⇒ `N`，读不到 ⇒ `—`。
+ *
+ * 为什么要 `+` 而不是只画 N：`backlogTruncated=true` 时服务端只探测了前 200 条
+ * pending，`count` 是**下界**——把下界画成确切 N 就是在撒谎。`+` 是一个成本的
+ * 诚实符号：用户一眼知道「至少这么多」，与 `queueStallPendingLabel` 同款口径。
+ *
+ * `null` / `undefined` 是「读不到」，与 `0`（事实为零）严格不同，绝不画成 `0+`。
+ */
+export function boundedCountText(n: number | null | undefined, truncated: boolean): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
+  return truncated ? `${n}+` : `${n}`;
+}
+
+/**
+ * `backlogged` 小节的计数标签：服务端权威截断位优先，回落小节自己的探针位。
+ * 页面标题/徽标只调这一个出口，保证 `N+` 口径不再各写各的。
+ */
+export function backlogBadgeText(
+  count: number | null | undefined,
+  serverTruncated: boolean | undefined,
+  sectionTruncated: boolean | undefined,
+): string {
+  return boundedCountText(count, serverTruncated === true || sectionTruncated === true);
 }
 
 /**

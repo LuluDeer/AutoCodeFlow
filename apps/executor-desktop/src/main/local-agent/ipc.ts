@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { dialog, ipcMain, BrowserWindow } from 'electron';
 import log from '../logger';
 import { localAgentService } from './service';
+import { connectionService } from './connection';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -138,6 +139,12 @@ export function registerLocalAgentIpcHandlers(): void {
     localAgentCall('listSessions', () => localAgentService.listSessions()),
   );
 
+  ipcMain.handle('localAgent:listSessionsWithDeleted', (_event, includeDeleted: unknown) =>
+    localAgentCall('listSessionsWithDeleted', () =>
+      localAgentService.listSessions({ includeDeleted: includeDeleted === true }),
+    ),
+  );
+
   ipcMain.handle('localAgent:getSession', (_event, id: unknown) =>
     localAgentCall('getSession', () => localAgentService.getSession(localAgentString(id, 'id'))),
   );
@@ -191,6 +198,26 @@ export function registerLocalAgentIpcHandlers(): void {
     localAgentCall('deleteSession', () => localAgentService.deleteSession(localAgentString(id, 'id'))),
   );
 
+  // 会话生命周期：重命名 / 软删 / 恢复 / 彻底删除 / 导出备份。
+  ipcMain.handle('localAgent:renameSession', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    return localAgentCall('renameSession', () =>
+      localAgentService.renameSession(localAgentString(value.id, 'id'), localAgentString(value.title, 'title').slice(0, 200)),
+    );
+  });
+  ipcMain.handle('localAgent:softDeleteSession', (_event, id: unknown) =>
+    localAgentCall('softDeleteSession', () => localAgentService.softDeleteSession(localAgentString(id, 'id'))),
+  );
+  ipcMain.handle('localAgent:restoreSession', (_event, id: unknown) =>
+    localAgentCall('restoreSession', () => localAgentService.restoreSession(localAgentString(id, 'id'))),
+  );
+  ipcMain.handle('localAgent:purgeSession', (_event, id: unknown) =>
+    localAgentCall('purgeSession', () => localAgentService.purgeSession(localAgentString(id, 'id'))),
+  );
+  ipcMain.handle('localAgent:exportSession', (_event, id: unknown) =>
+    localAgentCall('exportSession', () => localAgentService.exportSession(localAgentString(id, 'id'))),
+  );
+
   ipcMain.handle('localAgent:getProviders', () =>
     localAgentCall('getProviders', () => localAgentService.getProviders()),
   );
@@ -232,5 +259,18 @@ export function registerLocalAgentIpcHandlers(): void {
         path: result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0],
       };
     }),
+  );
+
+  // 中台连接：真实探活 / 断连原因 / 本机程序只读列举。
+  ipcMain.handle('localAgent:getConnectionStatus', () =>
+    localAgentCall('getConnectionStatus', () => connectionService().getStatus()),
+  );
+
+  ipcMain.handle('localAgent:probeConnection', () =>
+    localAgentCall('probeConnection', () => connectionService().probe()),
+  );
+
+  ipcMain.handle('localAgent:listLocalPrograms', () =>
+    localAgentCall('listLocalPrograms', () => connectionService().listPrograms()),
   );
 }

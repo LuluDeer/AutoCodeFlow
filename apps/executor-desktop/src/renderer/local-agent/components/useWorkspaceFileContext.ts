@@ -4,11 +4,29 @@
  * 从 useLocalWorkbenchController 再切一层，保证任何单个函数体 ≤300 行（size-caps 硬闸）。
  * 缺桥方法一律 typeof 守卫降级：只显示提示，不把 React 树带崩。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ipcErrorMessage } from '../../ipc-error';
 import * as api from '../api';
 import { lt } from '../texts';
 import type { WorkspaceFileEntry } from '../types';
+import {
+  CTX_FILE_MAX_CHARS,
+  clearInjectedFiles,
+  getInjectedContextSnapshot,
+  removeInjectedFile,
+  resetInjectedContext,
+  setInjectedFile,
+  subscribeInjectedContext,
+  truncateInjectedContent,
+  type InjectedContextSnapshot,
+} from '../view-model';
+
+/** Inspector 订阅同一份注入缓存，勾选/读取完成/发送统计都能即时刷新。 */
+export function useInjectedContextSnapshot(): InjectedContextSnapshot {
+  return useSyncExternalStore(
+    subscribeInjectedContext, getInjectedContextSnapshot, getInjectedContextSnapshot,
+  );
+}
 
 export interface FilePreview {
   path: string;
@@ -24,6 +42,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   const [filesLoading, setFilesLoading] = useState(false);
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const selectedPathsRef = useRef<string[]>([]);
 
   // 「连接即解锁」：复用现有 getConfig().adminApiUrl，不碰 preload/d.ts。
   useEffect(() => {
@@ -33,6 +52,8 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
 
   // 会话切换时重取文件列表；旧 preload 无 listWorkspaceFiles 时只显示提示。
   useEffect(() => {
+    selectedPathsRef.current = [];
+    resetInjectedContext(selectedId);
     setSelectedPaths([]);
     setFilePreview(null);
     setPreviewError(null);
@@ -60,16 +81,58 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     return () => { cancelled = true; };
   }, [active, selectedId]);
 
+  /**
+   * 正文本身只经既有 readWorkspaceFile IPC 由主进程读取；renderer 不碰绝对路径。
+   * 读取完成前勾选状态仍在，注入文案会如实说「正文尚未载入，本次未注入」。
+   */
+  async function loadContextFile(path: string): Promise<void> {
+    if (!selectedId) return;
+    if (!api.hasWorkspaceFileReadBridge()) {
+      setInjectedFile(selectedId, {
+        path, content: '', size: 0, chars: 0, truncated: false, failed: true, error: 'unavailable',
+      });
+      return;
+    }
+    try {
+      const result = await api.readWorkspaceFile({ sessionId: selectedId, path });
+      if (!selectedPathsRef.current.includes(path)) return;
+      const body = truncateInjectedContent(result.content, CTX_FILE_MAX_CHARS);
+      setInjectedFile(selectedId, {
+        path: result.path || path,
+        content: body.content,
+        size: result.size,
+        chars: body.chars,
+        truncated: body.truncated,
+      });
+    } catch (err) {
+      if (!selectedPathsRef.current.includes(path)) return;
+      setInjectedFile(selectedId, {
+        path, content: '', size: 0, chars: 0, truncated: false, failed: true,
+        error: ipcErrorMessage(err),
+      });
+    }
+  }
+
   function toggleFile(path: string): void {
-    setSelectedPaths((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
+    const next = selectedPathsRef.current.includes(path)
+      ? selectedPathsRef.current.filter((p) => p !== path)
+      : [...selectedPathsRef.current, path];
+    selectedPathsRef.current = next;
+    setSelectedPaths(next);
+    if (next.includes(path)) void loadContextFile(path);
+    else if (selectedId) removeInjectedFile(selectedId, path);
   }
 
   function removeFile(path: string): void {
-    setSelectedPaths((prev) => prev.filter((p) => p !== path));
+    selectedPathsRef.current = selectedPathsRef.current.filter((p) => p !== path);
+    setSelectedPaths(selectedPathsRef.current);
+    if (selectedId) removeInjectedFile(selectedId, path);
   }
 
   function clearSelection(): void {
+    selectedPathsRef.current = [];
     setSelectedPaths([]);
+    clearInjectedFiles(selectedId);
   }
 
   async function refreshFiles(): Promise<void> {
@@ -104,6 +167,6 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   return {
     relayReady, workspaceFiles, selectedPaths, filesError, filesLoading,
     filePreview, previewError, toggleFile, removeFile, clearSelection,
-    refreshFiles, previewFile,
+    refreshFiles, previewFile, injectedContext: getInjectedContextSnapshot(),
   };
 }

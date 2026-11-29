@@ -8,6 +8,14 @@ import type { LocalApproval, LocalSession, LocalStep } from '../types';
 import { canRelaunch, recoveryNotice } from '../view-model';
 import { t, ApprovalList, StepRow, StatusChip, type CfgText, type Decision, type DecisionExtras } from './shared';
 import { lt } from '../texts';
+import { tSession } from '../texts-session';
+
+export interface FirstRunGuide {
+  providerDone: boolean;
+  workspaceDone: boolean;
+  execDone: boolean;
+  goalDone: boolean;
+}
 
 export interface SessionTimelineProps {
   activeSession: LocalSession | null;
@@ -15,6 +23,12 @@ export interface SessionTimelineProps {
   sessionsCount: number;
   /** 无可用模型时空态展示「去配置」按钮。 */
   modelsCount: number;
+  /** 首次打开且无会话：分步引导卡（每步可点击执行）。 */
+  guide: FirstRunGuide;
+  guideGoal: string;
+  onGuideGoalChange: (value: string) => void;
+  onGuideAction: (step: 1 | 2 | 3 | 4) => void;
+  onGuideCreate: () => void;
   steps: LocalStep[];
   approvals: LocalApproval[];
   detailError: string | null;
@@ -42,6 +56,11 @@ export default function SessionTimeline({
   activeSession,
   sessionsCount,
   modelsCount,
+  guide,
+  guideGoal,
+  onGuideGoalChange,
+  onGuideAction,
+  onGuideCreate,
   steps,
   approvals,
   detailError,
@@ -67,15 +86,61 @@ export default function SessionTimeline({
   return (
     <main className="localwb-center" aria-label={t('localWb.timeline.title')}>
       {!activeSession ? (
-        <div className="localwb-empty is-center">
-          <Icon name="bot" className="localwb-empty-icon" />
-          <p>{sessionsCount === 0 ? t('localWb.empty.noSessions') : t('localWb.empty.noDetail')}</p>
-          {modelsCount === 0 ? (
-            <button type="button" className="btn btn-sm btn-primary" onClick={onOpenConfig}>
-              {t('localWb.empty.gotoConfig')}
-            </button>
-          ) : null}
-        </div>
+        sessionsCount === 0 ? (
+          <section className="localwb-empty is-guide" aria-label={tSession('localWb3.guide.title')}>
+            <h2>{tSession('localWb3.guide.title')}</h2>
+            <p>{tSession('localWb3.guide.subtitle')}</p>
+            <ol className="localwb-guide-steps">
+              {([1, 2, 3, 4] as const).map((step) => {
+                const done = step === 1 ? guide.providerDone
+                  : step === 2 ? guide.workspaceDone
+                    : step === 3 ? guide.execDone
+                      : guide.goalDone;
+                const actionKey = step === 1 ? 'localWb3.guide.goConfig'
+                  : step === 2 ? 'localWb3.guide.pick'
+                    : step === 3 ? 'localWb3.guide.enableExec'
+                      : 'localWb3.guide.step4Detail';
+                return (
+                  <li key={step} data-step={step} data-done={done ? 'true' : 'false'}>
+                    <button type="button" onClick={() => onGuideAction(step)} disabled={done}>
+                      <span aria-hidden="true" className="localwb-guide-check">{done ? '✓' : '○'}</span>
+                      <strong>{tSession(`localWb3.guide.step${step}`)}</strong>
+                      <small>{tSession(`localWb3.guide.step${step}Detail`)}</small>
+                      <em>{done ? tSession('localWb3.guide.done') : tSession(actionKey)}</em>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="localwb-guide-create">
+              <textarea
+                id="localwb-guide-goal"
+                rows={2}
+                value={guideGoal}
+                placeholder={tSession('localWb3.guide.goalPlaceholder')}
+                onChange={(e) => onGuideGoalChange(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!guideGoal.trim() || busy}
+                onClick={onGuideCreate}
+              >
+                {tSession('localWb3.guide.create')}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <div className="localwb-empty is-center">
+            <Icon name="bot" className="localwb-empty-icon" />
+            <p>{t('localWb.empty.noDetail')}</p>
+            {modelsCount === 0 ? (
+              <button type="button" className="btn btn-sm btn-primary" onClick={onOpenConfig}>
+                {t('localWb.empty.gotoConfig')}
+              </button>
+            ) : null}
+          </div>
+        )
       ) : (
         <>
           <div className="localwb-timeline-head">

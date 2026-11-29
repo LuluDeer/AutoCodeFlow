@@ -7,6 +7,8 @@ import { canRelaunch, formatClock, providerLabel, recoveryNotice, workspaceBasen
 import type { LocalApproval, LocalProviderView, LocalSession, WorkspaceFileEntry } from '../types';
 import { t, ApprovalList, StatusChip, type Decision, type DecisionExtras } from './shared';
 import { lt } from '../texts';
+import { ctxCost, ctxNumber, tCtx } from '../texts-context';
+import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
 
 export interface SessionInspectorProps {
   activeSession: LocalSession | null;
@@ -49,6 +51,15 @@ export default function SessionInspector({
   onRelaunch,
 }: SessionInspectorProps): React.JSX.Element {
   const notice = recoveryNotice(activeSession);
+  const injected = useInjectedContextSnapshot();
+  const ctxFlagOf = (path: string): string => {
+    const file = injected.files.find((item) => item.path === path);
+    if (!file) return '';
+    if (file.failed) return tCtx('ctx.files.failed');
+    if (file.omitted) return tCtx('ctx.files.omitted');
+    if (file.truncated) return tCtx('ctx.files.truncated');
+    return '';
+  };
   return (
     <aside className="localwb-inspector" aria-label={t('localWb.inspector.title')}>
       <h2 className="localwb-inspector-title">{t('localWb.inspector.title')}</h2>
@@ -103,6 +114,28 @@ export default function SessionInspector({
             )}
           </section>
 
+          <section className="localwb-inspector-block localwb-usage">
+            <h3>{tCtx('ctx.usage.title')}</h3>
+            {activeSession.steps.length === 0 ? (
+              <p className="localwb-empty">{tCtx('ctx.usage.empty')}</p>
+            ) : (
+              <ul className="localwb-usage-list">
+                {activeSession.steps.map((step) => (
+                  <li key={step.seq} className="localwb-usage-row" data-step-seq={step.seq}>
+                    <span className="localwb-usage-step">#{step.seq} {step.kind}</span>
+                    <span className="localwb-usage-tokens">
+                      {tCtx('ctx.usage.tokens',
+                        ctxNumber(step.usage?.promptTokens),
+                        ctxNumber(step.usage?.completionTokens),
+                        ctxNumber(step.usage?.totalTokens))}
+                    </span>
+                    <span className="localwb-usage-cost">{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           <section className="localwb-inspector-block localwb-files">
             <h3>
               {lt('localWb2.files.title')}
@@ -131,9 +164,23 @@ export default function SessionInspector({
                   >
                     {entry.path}
                   </button>
+                  {ctxFlagOf(entry.path) ? (
+                    <span className="localwb-file-ctx-flag">{ctxFlagOf(entry.path)}</span>
+                  ) : null}
                 </label>
               ))}
             </div>
+            <p className="localwb-inspector-hint" data-ctx="pending-summary">
+              {tCtx('ctx.files.pending', injected.files.length, injected.totalChars)}
+            </p>
+            {injected.lastSent ? (
+              <p className="localwb-inspector-hint" data-ctx="injected-summary">
+                {tCtx('ctx.files.injected', injected.lastSent.count, injected.lastSent.chars)}
+                {injected.lastSent.truncatedCount > 0
+                  ? ` · ${injected.lastSent.truncatedCount} ${tCtx('ctx.files.truncated')}`
+                  : ''}
+              </p>
+            ) : null}
             <p className="localwb-inspector-hint">{lt('localWb2.files.previewHint')}</p>
             {previewError ? <p className="localwb-alert is-error" role="alert">{previewError}</p> : null}
             {filePreview ? (

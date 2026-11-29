@@ -12,6 +12,7 @@ import type {
   LocalSession,
   LocalSessionStatus,
   LocalStep,
+  LocalStepUsage,
 } from './types';
 import { LocalSessionStore } from './session-store';
 import {
@@ -291,24 +292,73 @@ async function applyMatchedApprovalRule(
   return matched.decision === 'grant' ? 'granted' : 'denied';
 }
 
+function finiteUsageNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** 从 LLM 响应抽 usage：OpenAI snake_case / camelCase / tokensIn-Out 兼容；字段缺失就缺字段。 */
+export function extractLlmUsage(raw: unknown): LocalStepUsage | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const u = raw as Record<string, unknown>;
+  const usage: LocalStepUsage = {};
+  const prompt = finiteUsageNumber(u.prompt_tokens ?? u.promptTokens ?? u.input_tokens ?? u.inputTokens);
+  if (prompt !== undefined) usage.promptTokens = prompt;
+  const completion = finiteUsageNumber(u.completion_tokens ?? u.completionTokens ?? u.output_tokens ?? u.outputTokens);
+  if (completion !== undefined) usage.completionTokens = completion;
+  const total = finiteUsageNumber(u.total_tokens ?? u.totalTokens);
+  if (total !== undefined) usage.totalTokens = total;
+  const cost = finiteUsageNumber(u.costUsd ?? u.cost ?? u.total_cost_usd ?? u.totalCostUsd);
+  if (cost !== undefined) usage.costUsd = cost;
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
+/** 同一 handler 内多次 LLM 调用才累加；只在两边都真实存在的字段上相加。 */
+export function mergeLlmUsage(
+  a: LocalStepUsage | undefined,
+  b: LocalStepUsage | undefined,
+): LocalStepUsage | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const add = (x: number | undefined, y: number | undefined): number | undefined =>
+    x === undefined || y === undefined ? undefined : x + y;
+  const usage: LocalStepUsage = {};
+  const prompt = add(a.promptTokens, b.promptTokens);
+  if (prompt !== undefined) usage.promptTokens = prompt;
+  const completion = add(a.completionTokens, b.completionTokens);
+  if (completion !== undefined) usage.completionTokens = completion;
+  const total = add(a.totalTokens, b.totalTokens);
+  if (total !== undefined) usage.totalTokens = total;
+  const cost = add(a.costUsd, b.costUsd);
+  if (cost !== undefined) usage.costUsd = cost;
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
 /**
  * 首轮只读预检接线：把只读探目录/读文件的事实追加进 sop.bodyMarkdown（baseContext 自动带入），
  * 并落一条 tool step。失败/异常只记 detail，不阻断主链。逻辑主体在 tool-preflight.ts。
  */
 async function preflightForPlan(
   deps: LocalRunDeps,
+  llm: LlmClient,
+  takeUsage: () => LocalStepUsage | undefined,
   root: string,
   sop: SopPayload,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
   timestamp: () => string,
 ): Promise<string[]> {
-  const record = async (error: string | undefined, readFiles: number, toolCalls: number): Promise<void> => {
+  const record = async (
+    error: string | undefined,
+    readFiles: number,
+    toolCalls: number,
+    usage?: LocalStepUsage,
+  ): Promise<void> => {
     await persist('step', (s) => {
       appendStep(s, {
         kind: 'tool',
         summary: error ? '工作区只读预检失败' : `工作区只读预检：读取了 ${readFiles} 个文件`,
         toolName: LOCAL_TOOL_PREFLIGHT,
         toolArgs: { readFiles, toolCalls },
+        ...(usage ? { usage } : {}),
         toolPart: {
           tool: LOCAL_TOOL_PREFLIGHT,
           status: error ? 'error' : 'ok',
@@ -335,17 +385,17 @@ async function preflightForPlan(
   };
   try {
     const result = await runPreflight({
-      llm: deps.llm,
+      llm,
       root,
       files: listWorkspaceFiles(root),
       signal: deps.signal,
     });
     if (result.context) sop.bodyMarkdown += `\n## 工作区预检（只读）\n${result.context}`;
-    await record(result.error, result.readFiles, result.toolCalls);
+    await record(result.error, result.readFiles, result.toolCalls, takeUsage());
     if (result.changes?.length) await recordChanges(result.changes);
     return result.editedPaths;
   } catch (err) {
-    await record(err instanceof Error ? err.message : String(err), 0, 0);
+    await record(err instanceof Error ? err.message : String(err), 0, 0, takeUsage());
     return [];
   }
 }
@@ -384,6 +434,22 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   const profile = deps.permissionProfile === 'minimal' ? 'minimal' : 'standard';
   const permissions = resolveLocalPermissions({ preset: profile });
 
+  // LLM 响应可能带 usage（OpenAI 兼容字段）；包装一层捕获，按 handler 窗口落到对应 step。
+  let pendingUsage: LocalStepUsage | undefined;
+  const takeUsage = (): LocalStepUsage | undefined => {
+    const usage = pendingUsage;
+    pendingUsage = undefined;
+    return usage;
+  };
+  const trackedLlm: LlmClient = {
+    chat: async (input) => {
+      const res = await deps.llm.chat(input);
+      const usage = extractLlmUsage((res as { usage?: unknown }).usage) ?? extractLlmUsage(res);
+      if (usage) pendingUsage = mergeLlmUsage(pendingUsage, usage);
+      return res;
+    },
+  };
+
   const runtimeDeps: Parameters<typeof buildLoopHandlers>[0] = {
     address: 'local-agent',
     assignmentId: session.id,
@@ -421,7 +487,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     })).catch(() => undefined);
   };
 
-  const base = buildLoopHandlers(runtimeDeps, deps.llm);
+  const base = buildLoopHandlers(runtimeDeps, trackedLlm);
   /** 预检 edit 已写盘的文件；trialRun 包装据此过滤 candidate.files，防整文件覆盖。 */
   let editedPaths: string[] = [];
   let appliedMessages = 0;
@@ -494,14 +560,18 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       flushInjected();
       if (signal?.aborted) throw new AbortError();
       if (input.iteration === 1) {
-        editedPaths = await preflightForPlan(deps, runtimeDeps.workspaceRoot, sop, persist, timestamp);
+        editedPaths = await preflightForPlan(
+          deps, trackedLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
+        );
       }
       const candidate = await base.plan(input);
+      const usage = takeUsage();
       await persist('step', (s) => {
         appendStep(s, {
           kind: 'plan',
           summary: `第 ${input.iteration} 轮完成规划`,
           detail: candidate.slice(0, 2_000),
+          ...(usage ? { usage } : {}),
         }, timestamp());
       });
       return candidate;
@@ -559,8 +629,10 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       // 仲裁只改 JSON candidate.files；纯文本方案原样透传。
       const candidate = arbitrateEditedFiles(input.candidate, editedPaths);
       let trial: TrialOutcome;
+      let usage: LocalStepUsage | undefined;
       try {
         trial = await base.trialRun(candidate === input.candidate ? input : { ...input, candidate });
+        usage = takeUsage();
       } catch (err) {
         await finishTool('error', err instanceof Error ? err.message : String(err));
         throw err;
@@ -575,26 +647,31 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           kind: 'trial',
           summary: trial.ok ? `第 ${input.iteration} 轮试跑通过` : `第 ${input.iteration} 轮试跑未通过`,
           detail: sanitizeToolText(trial.output, 4_000),
+          ...(usage ? { usage } : {}),
         }, timestamp());
       });
       return trial;
     },
     diagnose: async (input) => {
       const next = await base.diagnose(input);
+      const usage = takeUsage();
       await persist('step', (s) => {
         appendStep(s, {
           kind: 'system',
           summary: `第 ${input.iteration} 轮诊断：${typeof next === 'string' ? next : next.action}`,
+          ...(usage ? { usage } : {}),
         }, timestamp());
       });
       return next;
     },
     verify: async (input) => {
       const passed = await base.verify(input);
+      const usage = takeUsage();
       await persist('step', (s) => {
         appendStep(s, {
           kind: 'verify',
           summary: `第 ${input.iteration} 轮验收${passed ? '通过' : '未通过'}`,
+          ...(usage ? { usage } : {}),
         }, timestamp());
       });
       return passed;

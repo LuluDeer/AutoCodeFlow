@@ -1,16 +1,14 @@
 /**
  * C-RELAY：连接中台后，本地会话直接解锁中台 LLM（无需本地配 provider）。
  *
- * 默认复用 `main/agent/collab-client.ts` 的 CollabClient.llmRelay（机器 token +
- * address 双标识，admin-api 的 /api/agent-collab/llm）。fetchImpl 仅用于
- * selftest/特殊宿主注入：CollabClient 的注入面是 http/https 模块而非 fetch，
- * 注入时走同一协议与同一信封解包，不改变请求形状。
+ * 请求统一走 /api/agent-collab/llm：机器 token + address 双标识；显式模型会作为
+ * `model` 字段透传，`__relay__` 仍代表「由中台 provider 决定」。fetchImpl 仅用于
+ * selftest/特殊宿主注入，未注入时用宿主全局 fetch。
  */
 import type { LlmClient } from '../agent/runtime';
-import {
-  CollabClient,
-  type LlmRelayMessage,
-  type LlmRelayResponse,
+import type {
+  LlmRelayMessage,
+  LlmRelayResponse,
 } from '../agent/collab-client';
 
 export interface RelayFetchResponseLike {
@@ -49,17 +47,28 @@ export function createRelayLlmFactory(deps: RelayLlmDeps): (model: string) => Ll
   const address = required(deps, 'address');
   required(deps, 'workDir'); // 身份链的一部分，缺了也视为未连接
   const baseUrl = adminApiUrl.replace(/\/+$/, '');
-  const client = new CollabClient({ baseUrl, token: executorToken });
+  const fetchImpl: RelayFetchImpl = deps.fetchImpl ?? ((url, init) => {
+    const globalFetch = (globalThis as unknown as {
+      fetch?: (input: string, opts: unknown) => Promise<RelayFetchResponseLike>;
+    }).fetch;
+    if (typeof globalFetch !== 'function') {
+      return Promise.reject(new Error('relay 请求失败：fetch 不可用'));
+    }
+    return globalFetch(url, init);
+  });
 
-  const viaFetch = async (messages: LlmRelayMessage[]): Promise<LlmRelayResponse> => {
-    const fetchImpl = deps.fetchImpl!;
+  const viaFetch = async (messages: LlmRelayMessage[], model: string): Promise<LlmRelayResponse> => {
+    const body: Record<string, unknown> = { address, messages };
+    const selected = typeof model === 'string' ? model.trim() : '';
+    // `__relay__` = 中台默认模型；其余值必须透传，不能再静默忽略用户选择。
+    if (selected && selected !== RELAY_MODEL_LITERAL) body.model = selected;
     const response = await fetchImpl(`${baseUrl}/api/agent-collab/llm`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${executorToken}`,
       },
-      body: JSON.stringify({ address, messages }),
+      body: JSON.stringify(body),
     });
     const raw = await response.text();
     if (!response.ok) {
@@ -84,8 +93,7 @@ export function createRelayLlmFactory(deps: RelayLlmDeps): (model: string) => Ll
     return { ok: true, content };
   };
 
-  // model 参数刻意忽略：连接中台即解锁，具体模型由中台 provider 决定。
-  return (_model: string): LlmClient => ({
+  return (model: string): LlmClient => ({
     chat: async (input) => {
       const messages = input.messages.map((m) => ({
         role: m.role,
@@ -93,9 +101,7 @@ export function createRelayLlmFactory(deps: RelayLlmDeps): (model: string) => Ll
       })) as LlmRelayMessage[];
       let res: LlmRelayResponse;
       try {
-        res = deps.fetchImpl
-          ? await viaFetch(messages)
-          : await client.llmRelay(address, { messages });
+        res = await viaFetch(messages, model);
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) };
       }

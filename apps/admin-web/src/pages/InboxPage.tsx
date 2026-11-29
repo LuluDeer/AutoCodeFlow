@@ -54,6 +54,7 @@ import {
   isSelfDeployment,
   blockedHours,
   loadInbox,
+  boundedCountText,
   queueStallPendingLabel,
   sortInboxItemsByWaitingSince,
   type InboxItem,
@@ -265,21 +266,31 @@ function InboxRowActions({
           )}
         </Space>
       );
-    case 'agentApprovals':
+    case 'agentApprovals': {
+      // R396：卡点行（已批准但未生效）不能再「拒绝」——它已经是 granted。
+      // 给的是事件时间线深链：让用户看「批了却没执行」的上下文，而不是再操作一次。
+      const stalled = !!item.consumeFailureReason;
       return (
         <Space size={4} wrap>
-          {canFollowDetailUrl(item.detailUrl, canWrite) && <Link to={item.detailUrl!} style={{ fontSize: 12 }}>{t('inbox.action.reviewApproval')}</Link>}
-          <Button
-            size="small"
-            danger
-            disabled={!canWrite || rowActing}
-            loading={rowActing && actingAction === 'deny'}
-            onClick={() => onDeny(item)}
-          >
-            {t('inbox.action.deny')}
-          </Button>
+          {canFollowDetailUrl(item.detailUrl, canWrite) && (
+            <Link to={item.detailUrl!} style={{ fontSize: 12 }}>
+              {t(stalled ? 'diaginbox.action.viewEvents' : 'inbox.action.reviewApproval')}
+            </Link>
+          )}
+          {!stalled && (
+            <Button
+              size="small"
+              danger
+              disabled={!canWrite || rowActing}
+              loading={rowActing && actingAction === 'deny'}
+              onClick={() => onDeny(item)}
+            >
+              {t('inbox.action.deny')}
+            </Button>
+          )}
         </Space>
       );
+    }
     case 'agentWaiting':
     case 'stalled':
     case 'backlogged':
@@ -399,6 +410,15 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
               ? formatRelativeTime(item.waitingSince, t)
               : t('inbox.noTimeInfo')}
           </Text>
+          {item.consumeFailureReason && (
+            <Tag
+              color="red"
+              data-testid={`inbox-stall-reason-${item.consumeFailureReason}`}
+              title={t('diaginbox.stall.hint')}
+            >
+              {t(`diaginbox.stall.${item.consumeFailureReason}`)}
+            </Tag>
+          )}
         </div>
         {subtitle && (
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
@@ -538,6 +558,13 @@ export default function InboxPage() {
     const title = (
       <Space size={8}>
         <Tag color={SECTION_TAG_COLOR[key]}>{t(`inbox.section.${key}`)}</Tag>
+        {/* R396：积压是**下界**时必须是 `N+`，不能把探到的 N 冒充总数。
+            `section.truncated` 与 `counts.backlogTruncated` 同源（后端 findBacklogged()）。 */}
+        {key === 'backlogged' && (
+          <Text strong data-testid="inbox-backlog-bounded" style={{ fontSize: 13 }}>
+            {boundedCountText(section.total, section.truncated === true)}
+          </Text>
+        )}
         <Text type="secondary" style={{ fontSize: 12 }} data-testid={`inbox-count-${key}`}>
           {sectionCountLabel(section, t)}
           {sectionWindowLabel(section, t)}

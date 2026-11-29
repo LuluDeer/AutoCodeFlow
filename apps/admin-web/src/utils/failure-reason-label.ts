@@ -59,3 +59,94 @@ export function failureReasonLabel(
     ? `${reason.slice(0, UNKNOWN_REASON_TRUNCATE)}…`
     : reason;
 }
+
+/** 失败诊断 Tag 的语义色（与分类标签共用同一份键集；未知值走 default）。 */
+export const FAILURE_REASON_COLORS: Record<string, string> = {
+  package_fetch_failed: 'volcano',
+  git_fetch_failed: 'volcano',
+  dependency_install_failed: 'orange',
+  runtime_missing: 'orange',
+  sandbox_unavailable: 'orange',
+  interpreter_unavailable: 'orange',
+  script_error: 'red',
+  timeout: 'orange',
+  executor_offline: 'red',
+  executor_restart: 'red',
+  stale_recovered: 'orange',
+  killed: 'volcano',
+  cancelled: 'default',
+  unknown: 'default',
+  application_missing: 'volcano',
+  never_dispatched: 'orange',
+};
+
+/** 获取分类颜色；新枚举未同步时保留 default，界面仍可诊断。 */
+export function failureReasonColor(reason: string | null | undefined): string {
+  return reason ? FAILURE_REASON_COLORS[reason] ?? 'default' : 'default';
+}
+
+/**
+ * 人类可读原因文案键（diagfail.* 新 locale 片）。
+ * 与标签键分开：标签回答「哪一类」，这里回答「发生了什么」。
+ * `cancelled` 是 status 哨兵（后端无 failureReason），故一并登记。
+ */
+export const FAILURE_REASON_DIAGNOSIS_T_KEYS: Record<string, string> = {
+  package_fetch_failed: 'diagfail.reason.packageFetchFailed',
+  git_fetch_failed: 'diagfail.reason.gitFetchFailed',
+  dependency_install_failed: 'diagfail.reason.dependencyInstallFailed',
+  runtime_missing: 'diagfail.reason.runtimeMissing',
+  sandbox_unavailable: 'diagfail.reason.sandboxUnavailable',
+  interpreter_unavailable: 'diagfail.reason.interpreterUnavailable',
+  script_error: 'diagfail.reason.scriptError',
+  timeout: 'diagfail.reason.timeout',
+  executor_offline: 'diagfail.reason.executorOffline',
+  executor_restart: 'diagfail.reason.executorRestart',
+  stale_recovered: 'diagfail.reason.staleRecovered',
+  killed: 'diagfail.reason.killed',
+  cancelled: 'diagfail.reason.cancelled',
+  unknown: 'diagfail.reason.unknown',
+  application_missing: 'diagfail.reason.applicationMissing',
+  never_dispatched: 'diagfail.reason.neverDispatched',
+};
+
+/** 人类可读原因；未登记 token 统一走 unknown 说明，原始码由调用方单独保留。 */
+export function failureReasonExplanation(
+  reason: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  const key = reason
+    ? FAILURE_REASON_DIAGNOSIS_T_KEYS[reason] ?? FAILURE_REASON_DIAGNOSIS_T_KEYS.unknown
+    : FAILURE_REASON_DIAGNOSIS_T_KEYS.unknown;
+  return t(key);
+}
+
+export interface FailureDiagnosisCopyInput {
+  errorCode: string;
+  categoryLabel: string;
+  reasonText: string;
+  actionText: string;
+  taskId: string;
+  execId: string;
+  timeText: string;
+  aiAnalysis?: string | null;
+}
+
+/** 一键复制的纯文本载荷：错误码、原因、任务 id、时间四项恒定出现。 */
+export function buildFailureDiagnosisText(
+  input: FailureDiagnosisCopyInput,
+  t: (key: string) => string,
+): string {
+  const lines = [
+    `${t('diagfail.errorCodeLabel')}: ${input.errorCode}`,
+    `${t('diagfail.categoryLabel')}: ${input.categoryLabel}`,
+    `${t('diagfail.reasonLabel')}: ${input.reasonText}`,
+    `${t('diagfail.actionLabel')}: ${input.actionText}`,
+    `${t('diagfail.taskIdLabel')}: ${input.taskId}`,
+    `${t('diagfail.executionIdLabel')}: ${input.execId}`,
+    `${t('diagfail.timeLabel')}: ${input.timeText}`,
+  ];
+  if (input.aiAnalysis && input.aiAnalysis.trim() !== '') {
+    lines.push(`${t('diagfail.aiTitle')}: ${input.aiAnalysis.trim()}`);
+  }
+  return lines.join('\n');
+}

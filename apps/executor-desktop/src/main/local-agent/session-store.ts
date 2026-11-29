@@ -21,6 +21,21 @@ import type {
   LocalToolPart,
 } from './types';
 
+/**
+ * 会话扩展字段：软删除标记与步骤用量。types.ts 由其它切片拥有，这里在本文件内
+ * 做交集类型投影，不改共享类型契约。
+ */
+export interface LocalStepUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+export type LocalStepWithUsage = LocalStep & { usage?: LocalStepUsage };
+export type LocalSessionRecord = LocalSession & { deletedAt?: string };
+
+export const LOCAL_SESSION_META_KEY = 'localAgentSessionMeta';
+
 export const LOCAL_STEPS_MAX = 500;
 export const LOCAL_APPROVALS_MAX = 100;
 export const LOCAL_APPROVAL_RULES_MAX = 100;
@@ -36,6 +51,7 @@ interface IndexEntry {
   updatedAt: string;
   status: LocalSessionStatus;
   title: string;
+  deletedAt?: string;
 }
 
 function defaultUserDataDir(): string {
@@ -105,6 +121,17 @@ function normalizeStep(raw: unknown, index: number, timestamp: string): LocalSte
       step.toolPart = part;
     }
   }
+  // desk-ctx 契约：token/cost 用量随步骤落盘，跨重启不丢；只收有限非负数。
+  const rawUsage = r.usage;
+  if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
+    const u = rawUsage as Record<string, unknown>;
+    const usage: LocalStepUsage = {};
+    for (const key of ['promptTokens', 'completionTokens', 'totalTokens', 'costUsd'] as const) {
+      const value = u[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) usage[key] = value;
+    }
+    if (Object.keys(usage).length > 0) (step as LocalStepWithUsage).usage = usage;
+  }
   return step;
 }
 
@@ -136,7 +163,7 @@ function normalizeApproval(raw: unknown, timestamp: string): LocalApproval | nul
 }
 
 /** 把外部输入收敛为可安全落盘的会话形状（同时执行 steps 上限）。 */
-export function normalizeLocalSession(raw: LocalSession): LocalSession {
+export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
   const timestamp = typeof raw.updatedAt === 'string' && raw.updatedAt
     ? raw.updatedAt
     : new Date().toISOString();
@@ -154,7 +181,7 @@ export function normalizeLocalSession(raw: LocalSession): LocalSession {
     .filter((r): r is LocalApprovalRule => r !== null)
     .slice(-LOCAL_APPROVAL_RULES_MAX);
   const status = STATUSES.has(raw.status) ? raw.status : 'idle';
-  const normalized: LocalSession = {
+  const normalized: LocalSessionRecord = {
     id: clampText(raw.id, 128),
     title: clampText(raw.title, 80),
     goal: clampText(raw.goal, 100_000),
@@ -168,6 +195,8 @@ export function normalizeLocalSession(raw: LocalSession): LocalSession {
   };
   if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
   if (typeof raw.error === 'string' && raw.error) normalized.error = raw.error.slice(0, 4_000);
+  const rawDeletedAt = (raw as LocalSessionRecord).deletedAt;
+  if (typeof rawDeletedAt === 'string' && rawDeletedAt) normalized.deletedAt = rawDeletedAt.slice(0, 64);
   return normalized;
 }
 
@@ -282,8 +311,14 @@ export class LocalSessionStore {
         .map((name) => name.slice(0, -'.json'.length))
         .filter((id) => ID_PATTERN.test(id))
         .map((id) => this.readSessionFile(id))
-        .filter((s): s is LocalSession => s !== null)
-        .map((s) => ({ id: s.id, updatedAt: s.updatedAt, status: s.status, title: s.title }))
+        .filter((s): s is LocalSessionRecord => s !== null)
+        .map((s) => ({
+          id: s.id,
+          updatedAt: s.updatedAt,
+          status: s.status,
+          title: s.title,
+          ...(s.deletedAt ? { deletedAt: s.deletedAt } : {}),
+        }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     } catch {
       entries = [];
@@ -309,7 +344,14 @@ export class LocalSessionStore {
     }
   }
 
+  /** 默认列表隐藏软删除会话；彻底删除仍由 delete() 负责。 */
   async list(): Promise<LocalSession[]> {
+    const all = await this.listIncludingDeleted();
+    return all.filter((s) => !s.deletedAt);
+  }
+
+  /** 含软删除会话（供「显示已删除」入口与自检使用）。 */
+  async listIncludingDeleted(): Promise<LocalSessionRecord[]> {
     return this.enqueue(() => {
       let entries = this.readIndex();
       if (entries.length === 0) {
@@ -319,7 +361,7 @@ export class LocalSessionStore {
       }
       const sessions = entries
         .map((e) => this.readSessionFile(e.id))
-        .filter((s): s is LocalSession => s !== null)
+        .filter((s): s is LocalSessionRecord => s !== null)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return sessions;
     });
@@ -353,6 +395,36 @@ export class LocalSessionStore {
     });
   }
 
+  /** 软删除：只打 deletedAt 标记，文件保留，可恢复。 */
+  async softDelete(id: string, at?: string): Promise<boolean> {
+    return this.enqueue(() => {
+      const current: LocalSessionRecord | null = this.readSessionFile(id);
+      if (!current) return false;
+      if (current.deletedAt) return true;
+      current.deletedAt = (at || new Date().toISOString()).slice(0, 64);
+      current.updatedAt = current.deletedAt;
+      const normalized = normalizeLocalSession(current);
+      this.atomicWrite(this.sessionFile(id), normalized);
+      this.writeIndexUnlocked();
+      return true;
+    });
+  }
+
+  /** 恢复：去掉 deletedAt，重新进入默认列表。 */
+  async restore(id: string, at?: string): Promise<LocalSessionRecord | null> {
+    return this.enqueue(() => {
+      const current: LocalSessionRecord | null = this.readSessionFile(id);
+      if (!current || !current.deletedAt) return null;
+      delete current.deletedAt;
+      current.updatedAt = (at || new Date().toISOString()).slice(0, 64);
+      const normalized = normalizeLocalSession(current);
+      this.atomicWrite(this.sessionFile(id), normalized);
+      this.writeIndexUnlocked();
+      return normalized;
+    });
+  }
+
+  /** 彻底删除（保留原语义）：物理删文件 + 重建 index。 */
   async delete(id: string): Promise<boolean> {
     return this.enqueue(() => {
       const file = this.sessionFile(id);

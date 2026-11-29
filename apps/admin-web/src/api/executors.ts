@@ -16,6 +16,11 @@ export interface Executor {
   totalTaskCount?: number;
   failedTaskCount?: number;
   lastHeartbeat: string;
+  /**
+   * NETOPT-G P1-7：后端 ExecutorResponseDto 逐行返回的连续心跳失败次数。
+   * 旧后端 / 缓存快照可能没有该键 ⇒ undefined，UI 必须显示「未知」而不是 0。
+   */
+  consecutiveHeartbeatMisses?: number;
   groupName?: string | null;
   tags?: string[] | null;
   description?: string | null;

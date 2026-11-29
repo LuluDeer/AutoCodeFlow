@@ -1,7 +1,10 @@
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
- * newline, optional cadence chips, key-value builder, and a safe file
- * placeholder (files are named only — no bytes are uploaded yet).
+ * newline, optional cadence chips, key-value builder, and local file staging.
+ *
+ * 附件字节会在本地读取并暂存，但当前 POST /workbench/chat-sessions 与
+ * POST /workbench/sessions/:id/messages 的后端 DTO 只有 prompt/content，
+ * 没有可消费的附件正文字段；因此提交时如实提示「后端暂不支持」，不伪造字段。
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Popover, Space, Tag, Tooltip, Typography } from 'antd';
@@ -19,6 +22,82 @@ const { Text } = Typography;
 
 const CADENCES: ComposerCadence[] = ['once', 'hourly', 'daily', 'weekly', 'monthly'];
 
+export const WORKBENCH_ATTACHMENT_MAX_BYTES = 1024 * 1024;
+export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
+const STAGED_ATTACHMENTS_KEY = 'workbench.attachments.staged.v1';
+
+export interface ComposerAttachment {
+  name: string;
+  size: number;
+  mimeType: string;
+  /** text 文件是纯文本；二进制文件为 data URL（本地暂存，不进入请求体）。 */
+  content: string;
+  source: 'file' | 'desktop-preview';
+}
+
+export interface StagedWorkbenchAttachment extends ComposerAttachment {
+  stagedAt: string;
+}
+
+/** sessionStorage 不可用时退化到模块内存，保证「本地暂存」语义不依赖存储权限。 */
+let memoryStaged: StagedWorkbenchAttachment[] = [];
+
+export function readStagedWorkbenchAttachments(): StagedWorkbenchAttachment[] {
+  try {
+    const raw = window.sessionStorage.getItem(STAGED_ATTACHMENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return parsed as StagedWorkbenchAttachment[];
+    }
+  } catch {
+    // 隐私模式 / 禁用存储：继续用模块内存。
+  }
+  return memoryStaged;
+}
+
+export function clearStagedWorkbenchAttachments(): void {
+  memoryStaged = [];
+  try {
+    window.sessionStorage.removeItem(STAGED_ATTACHMENTS_KEY);
+  } catch {
+    // 同上。
+  }
+}
+
+function stageAttachments(items: ComposerAttachment[]): void {
+  const stagedAt = new Date().toISOString();
+  const staged = items.map((item) => ({ ...item, stagedAt }));
+  memoryStaged = staged;
+  try {
+    window.sessionStorage.setItem(STAGED_ATTACHMENTS_KEY, JSON.stringify(staged));
+  } catch {
+    // 配额不足时模块内存仍是本次会话内的真实暂存。
+  }
+}
+
+function isTextLike(file: { name: string; type?: string }): boolean {
+  if (file.type?.startsWith('text/')) return true;
+  return /\.(txt|md|csv|json|log|ya?ml|tsx?|jsx?|html?|css|xml)$/i.test(file.name);
+}
+
+function readFileContent(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('file read failed'));
+    if (isTextLike({ name: file.name, type: file.type })) reader.readAsText(file);
+    else reader.readAsDataURL(file);
+  });
+}
+
+function approximateBytes(content: string): number {
+  try {
+    return new Blob([content]).size;
+  } catch {
+    return content.length;
+  }
+}
+
 function cadenceLabel(t: (k: string) => string, cadence: ComposerCadence): string {
   switch (cadence) {
     case 'once': return t('workbench.cadence.once');
@@ -35,6 +114,11 @@ export interface ComposerDraft {
   cadence: ComposerCadence;
   params: Record<string, string>;
   attachmentNames: string[];
+  /**
+   * 本地暂存的附件正文。刻意设为不可枚举：旧调用方仍只看到 attachmentNames，
+   * 不会把暂存的字节误当成后端已支持的请求字段。
+   */
+  attachments?: ComposerAttachment[];
 }
 
 export interface WorkbenchComposerProps {
@@ -56,9 +140,10 @@ export default function WorkbenchComposer({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cadence, setCadence] = useState<ComposerCadence>(initialCadence);
   const [params, setParams] = useState<Array<{ key: string; value: string }>>([]);
-  const [attachmentNames, setAttachmentNames] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [textPreviews, setTextPreviews] = useState<DesktopPickedFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const lastSeedTokenRef = useRef(seedToken);
 
@@ -70,9 +155,11 @@ export default function WorkbenchComposer({
       // starter 场景随后用 initialPrompt/initialCadence 回填新种子。
       setPrompt('');
       setParams([]);
-      setAttachmentNames([]);
+      setAttachments([]);
       setTextPreviews([]);
       setAttachmentError(null);
+      setAttachmentNotice(null);
+      clearStagedWorkbenchAttachments();
       if (fileRef.current) fileRef.current.value = '';
     }
     if (initialPrompt) setPrompt(initialPrompt);
@@ -81,6 +168,35 @@ export default function WorkbenchComposer({
 
   const trimmed = prompt.trim();
   const canSend = trimmed.length > 0 && !disabled && !sending;
+  const attachmentNames = attachments.map((item) => item.name);
+
+  const acceptAttachments = (incoming: ComposerAttachment[]): boolean => {
+    if (incoming.length === 0) return true;
+    let total = attachments.reduce((sum, item) => sum + item.size, 0);
+    const accepted: ComposerAttachment[] = [];
+    let firstError: string | null = null;
+    for (const item of incoming) {
+      if (item.size > WORKBENCH_ATTACHMENT_MAX_BYTES) {
+        firstError ??= t('diagwb.attach.fileTooLarge', { name: item.name, max: '1 MB' });
+        continue;
+      }
+      if (total + item.size > WORKBENCH_ATTACHMENT_TOTAL_BYTES) {
+        firstError ??= t('diagwb.attach.totalTooLarge', { max: '4 MB' });
+        continue;
+      }
+      total += item.size;
+      accepted.push(item);
+    }
+    if (firstError) {
+      setAttachmentError(firstError);
+    } else {
+      setAttachmentError(null);
+    }
+    if (accepted.length === 0) return false;
+    setAttachments((prev) => [...prev, ...accepted]);
+    setAttachmentNotice(null);
+    return true;
+  };
 
   const submit = () => {
     if (!canSend) return;
@@ -89,13 +205,59 @@ export default function WorkbenchComposer({
       const key = item.key.trim();
       if (key) record[key] = item.value;
     }
-    onSend({ prompt: trimmed, cadence, params: record, attachmentNames });
+    const draft: ComposerDraft = {
+      prompt: trimmed,
+      cadence,
+      params: record,
+      attachmentNames,
+    };
+    if (attachments.length > 0) {
+      stageAttachments(attachments);
+      Object.defineProperty(draft, 'attachments', {
+        value: attachments,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      setAttachmentNotice(t('diagwb.attach.backendUnsupported'));
+    } else {
+      setAttachmentNotice(null);
+    }
+    onSend(draft);
     setPrompt('');
     setParams([]);
-    setAttachmentNames([]);
+    setAttachments([]);
     setTextPreviews([]);
     setAttachmentError(null);
     if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const handleBrowserFiles = async (files: FileList | null): Promise<void> => {
+    const picked = Array.from(files ?? []);
+    if (picked.length === 0) return;
+    let total = attachments.reduce((sum, item) => sum + item.size, 0);
+    const oversized = picked.find((file) => file.size > WORKBENCH_ATTACHMENT_MAX_BYTES);
+    if (oversized) {
+      setAttachmentError(t('diagwb.attach.fileTooLarge', { name: oversized.name, max: '1 MB' }));
+      return;
+    }
+    if (picked.some((file) => total + file.size > WORKBENCH_ATTACHMENT_TOTAL_BYTES)) {
+      setAttachmentError(t('diagwb.attach.totalTooLarge', { max: '4 MB' }));
+      return;
+    }
+    setAttachmentError(null);
+    try {
+      const read = await Promise.all(picked.map(async (file): Promise<ComposerAttachment> => ({
+        name: file.name,
+        size: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        content: await readFileContent(file),
+        source: 'file' as const,
+      })));
+      acceptAttachments(read);
+    } catch {
+      setAttachmentError(t('workbench.attach.pickFailed'));
+    }
   };
 
   const pickDesktopFiles = async (pickLocalFiles: NonNullable<DesktopBridge['pickLocalFiles']>) => {
@@ -103,8 +265,17 @@ export default function WorkbenchComposer({
     try {
       const picked = normalizePickedFiles(await pickLocalFiles());
       if (picked.length === 0) return;
-      setAttachmentNames((prev) => [...prev, ...picked.map((file) => file.name)]);
-      // textPreview 只进本地展示状态；submit 的契约里没有它，也不会进入 context/prompt。
+      const asAttachments: ComposerAttachment[] = picked.map((file) => {
+        const content = file.textPreview ?? '';
+        return {
+          name: file.name,
+          size: file.size ?? approximateBytes(content),
+          mimeType: file.mimeType ?? 'application/octet-stream',
+          content,
+          source: 'desktop-preview',
+        };
+      });
+      if (!acceptAttachments(asAttachments)) return;
       setTextPreviews((prev) => [...prev, ...picked.filter((file) => file.textPreview)]);
     } catch {
       setAttachmentError(t('workbench.attach.pickFailed'));
@@ -180,13 +351,13 @@ export default function WorkbenchComposer({
 
       {attachmentNames.length > 0 ? (
         <Space size={4} wrap style={{ marginTop: 6 }}>
-          {attachmentNames.map((name) => (
+          {attachments.map((item, index) => (
             <Tag
-              key={name}
+              key={`${item.name}:${index}`}
               closable
-              onClose={() => setAttachmentNames((prev) => prev.filter((n) => n !== name))}
+              onClose={() => setAttachments((prev) => prev.filter((_, i) => i !== index))}
             >
-              {name}
+              {item.name}
             </Tag>
           ))}
         </Space>
@@ -209,6 +380,12 @@ export default function WorkbenchComposer({
       {attachmentError ? (
         <Text type="danger" style={{ fontSize: 11 }} data-testid="workbench-composer-attach-error">
           {attachmentError}
+        </Text>
+      ) : null}
+
+      {attachmentNotice ? (
+        <Text type="warning" style={{ fontSize: 11 }} data-testid="workbench-composer-attach-unsupported">
+          {attachmentNotice}
         </Text>
       ) : null}
 
@@ -235,8 +412,9 @@ export default function WorkbenchComposer({
             hidden
             data-testid="workbench-composer-file"
             onChange={(e) => {
-              const names = Array.from(e.target.files ?? []).map((f) => f.name);
-              setAttachmentNames((prev) => [...prev, ...names]);
+              void handleBrowserFiles(e.target.files).finally(() => {
+                e.target.value = '';
+              });
             }}
           />
           <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.composer.enterHint')}</Text>

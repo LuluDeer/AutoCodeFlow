@@ -43,6 +43,18 @@ export interface LocalToolPart {
   change?: { path: string; before: string; after: string };
 }
 
+/**
+ * 本步 LLM 调用的用量；字段全部可选——响应没带就缺字段，UI 显示「—」，绝不补 0。
+ * 与 renderer/local-agent/types.ts、renderer/electron-api.d.ts 三处同形。
+ */
+export interface LocalStepUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  /** 仅当上游响应明确给出成本时使用；本地不按模型价目推算。 */
+  costUsd?: number;
+}
+
 export interface LocalStep {
   seq: number;
   kind: 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
@@ -52,6 +64,7 @@ export interface LocalStep {
   toolName?: string;
   toolArgs?: Record<string, unknown>;
   toolPart?: LocalToolPart;
+  usage?: LocalStepUsage;
 }
 
 export interface LocalApproval {

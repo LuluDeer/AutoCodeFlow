@@ -3,8 +3,14 @@
  * {ok,error} 包络由桥统一包裹。每次状态变更向 localAgent:event 订阅者广播。
  */
 import { randomUUID } from 'node:crypto';
-import type { LocalProviderConfig, LocalSession, LocalStep } from './types';
-import { LocalSessionStore } from './session-store';
+import type {
+  LocalProviderConfig,
+  LocalApproval,
+  LocalSession,
+  LocalSessionStatus,
+  LocalStep,
+} from './types';
+import { LocalSessionStore, type LocalSessionRecord } from './session-store';
 import {
   LocalApprovalGate,
   buildLocalSop,
@@ -29,6 +35,58 @@ import {
 import type { LlmClient } from '../agent/runtime';
 
 export type LocalAgentEventType = LocalRunnerEventType;
+
+/** 导出 JSON 的显式白名单：只带会话自身字段，绝不携带 provider 配置/apiKey。 */
+export interface LocalSessionExport {
+  format: 'auto-code-flow-local-session';
+  version: 1;
+  exportedAt: string;
+  id: string;
+  title: string;
+  goal: string;
+  workspaceRoot: string;
+  model: string;
+  status: LocalSessionStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  steps: LocalStep[];
+  approvals: LocalApproval[];
+  conclusion?: { summary: string; detail?: string; timestamp: string };
+}
+
+export function buildSessionExport(
+  session: LocalSessionRecord,
+  exportedAt: string = new Date().toISOString(),
+): LocalSessionExport {
+  const steps = Array.isArray(session.steps) ? session.steps : [];
+  const approvals = Array.isArray(session.approvals) ? session.approvals : [];
+  const lastConclusion = [...steps].reverse().find((s) => s.kind === 'assistant');
+  const result: LocalSessionExport = {
+    format: 'auto-code-flow-local-session',
+    version: 1,
+    exportedAt,
+    id: session.id,
+    title: session.title,
+    goal: session.goal,
+    workspaceRoot: session.workspaceRoot,
+    model: session.model,
+    status: session.status,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    steps,
+    approvals,
+  };
+  if (session.deletedAt) result.deletedAt = session.deletedAt;
+  if (lastConclusion) {
+    result.conclusion = {
+      summary: lastConclusion.summary,
+      ...(lastConclusion.detail ? { detail: lastConclusion.detail } : {}),
+      timestamp: lastConclusion.timestamp,
+    };
+  }
+  return result;
+}
 
 export interface LocalAgentEvent {
   sessionId: string;
@@ -163,11 +221,47 @@ export class LocalWorkbenchService {
     return saved;
   }
 
-  async listSessions(): Promise<LocalSession[]> {
+  async listSessions(options?: { includeDeleted?: boolean }): Promise<LocalSession[]> {
     // 启动期收敛是异步触发的：读路径先等它，首屏绝不暴露假 running。
     if (reconcilePending) await reconcilePending;
-    const all = await this.store.list();
+    const all = options?.includeDeleted === true
+      ? await this.store.listIncludingDeleted()
+      : await this.store.list();
     return all.map(summary);
+  }
+
+  /** 重命名只改 title，goal/steps 不动；落盘后刷新仍在。 */
+  async renameSession(id: string, title: string): Promise<LocalSession> {
+    const clean = typeof title === 'string' ? title.trim().slice(0, 80) : '';
+    if (!clean) throw new Error('会话标题不能为空');
+    return this.persist(id, (s) => { s.title = clean; }, 'status');
+  }
+
+  /** 软删除：标记 deletedAt；列表中默认隐藏，文件保留可恢复。 */
+  async softDeleteSession(id: string): Promise<{ deleted: boolean }> {
+    this.controllers.get(id)?.abort();
+    this.gate.cancelAll(id);
+    const deleted = await this.store.softDelete(id, this.now());
+    this.controllers.delete(id);
+    this.handles.delete(id);
+    this.runs.delete(id);
+    return { deleted };
+  }
+
+  async restoreSession(id: string): Promise<{ restored: boolean }> {
+    const restored = await this.store.restore(id, this.now());
+    if (restored) this.emit('status', restored);
+    return { restored: restored !== null };
+  }
+
+  /** 彻底删除：物理删除文件，仅在「显示已删除」里二次确认后调用。 */
+  async purgeSession(id: string): Promise<{ deleted: boolean }> {
+    return this.deleteSession(id);
+  }
+
+  async exportSession(id: string): Promise<LocalSessionExport | null> {
+    const session = await this.getSession(id);
+    return session ? buildSessionExport(session as LocalSessionRecord) : null;
   }
 
   async getSession(id: string): Promise<LocalSession | null> {
@@ -507,8 +601,13 @@ function instance(): LocalWorkbenchService {
 }
 
 export const localAgentService = {
-  listSessions: () => instance().listSessions(),
+  listSessions: (options?: { includeDeleted?: boolean }) => instance().listSessions(options),
   getSession: (id: string) => instance().getSession(id),
+  renameSession: (id: string, title: string) => instance().renameSession(id, title),
+  softDeleteSession: (id: string) => instance().softDeleteSession(id),
+  restoreSession: (id: string) => instance().restoreSession(id),
+  purgeSession: (id: string) => instance().purgeSession(id),
+  exportSession: (id: string) => instance().exportSession(id),
   createSession: (input: { goal: string; workspaceRoot: string; model: string }) => instance().createSession(input),
   sendMessage: (input: {
     id: string;

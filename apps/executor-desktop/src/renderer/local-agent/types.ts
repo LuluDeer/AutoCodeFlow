@@ -29,6 +29,17 @@ export interface LocalToolPart {
   change?: { path: string; before: string; after: string };
 }
 
+/**
+ * 本步 LLM 用量；字段全部可选：响应没带就是缺字段，UI 显示「—」。
+ * 与 main/local-agent/types.ts、renderer/electron-api.d.ts 三处同形。
+ */
+export interface LocalStepUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+
 export interface LocalStep {
   seq: number;
   kind: 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
@@ -39,6 +50,7 @@ export interface LocalStep {
   // L-BRIDGE 安全投影：toolArgs 恒省略；渲染层缺省视为「无参数」。
   toolArgs?: Record<string, unknown>;
   toolPart?: LocalToolPart;
+  usage?: LocalStepUsage;
 }
 
 export interface LocalApproval {

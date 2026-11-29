@@ -45,6 +45,7 @@ const SESSION_QUERY_KEY = 'session';
 const SESSION_STORAGE_KEY = 'workbench.sessionId';
 const ANCHOR_STORAGE_KEY = 'workbench.anchor';
 const COMMIT_STORAGE_KEY = 'workbench.commitResult';
+const SESSION_PAGE_SIZE = 50;
 
 export interface WorkbenchAnchor {
   sopId: string;
@@ -66,6 +67,10 @@ export interface UseWorkbenchSessionResult {
   sessions: WorkbenchSessionListItem[];
   sessionsState: SessionListState;
   sessionsError: string | null;
+  sessionsTotal: number;
+  hasMoreSessions: boolean;
+  loadingMoreSessions: boolean;
+  loadMoreSessions: () => void;
   start: () => Promise<void>;
   startChat: (input: WorkbenchCreateChatInput) => Promise<void>;
   sendMessage: (content: string, mode?: WorkbenchMessageMode) => Promise<void>;
@@ -348,6 +353,13 @@ export function useWorkbenchSession(
   const [sessions, setSessions] = useState<WorkbenchSessionListItem[]>([]);
   const [sessionsState, setSessionsState] = useState<SessionListState>('idle');
   const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const sessionsRef = useRef<WorkbenchSessionListItem[]>([]);
+  const pageRef = useRef(1);
+  const totalRef = useRef(0);
+  const loadingMoreRef = useRef(false);
   const startingRef = useRef(false);
   const detailRef = useRef<WorkbenchSessionDetail | null>(null);
   const lastSeqRef = useRef(0);
@@ -358,26 +370,75 @@ export function useWorkbenchSession(
     setSession(next ? projectToView(next) : null);
   }, []);
 
+  const commitSessions = useCallback((next: WorkbenchSessionListItem[]) => {
+    sessionsRef.current = next;
+    setSessions(next);
+  }, []);
+
   const reloadSessions = useCallback(() => {
     if (typeof listWorkbenchSessions !== 'function') return;
     let alive = true;
+    pageRef.current = 1;
+    totalRef.current = 0;
+    loadingMoreRef.current = false;
+    setLoadingMoreSessions(false);
     setSessionsState('loading');
     setSessionsError(null);
+    setSessionsTotal(0);
+    setHasMoreSessions(false);
+    commitSessions([]);
     void (async () => {
       try {
-        const list = await listWorkbenchSessions({ page: 1, pageSize: 50 });
+        const list = await listWorkbenchSessions({ page: 1, pageSize: SESSION_PAGE_SIZE });
         if (!alive) return;
-        setSessions(list.items as WorkbenchSessionListItem[]);
+        const items = (list.items ?? []) as WorkbenchSessionListItem[];
+        const total = typeof list.total === 'number' ? list.total : items.length;
+        totalRef.current = total;
+        commitSessions(items);
+        setSessionsTotal(total);
+        setHasMoreSessions(items.length < total);
         setSessionsState('ready');
       } catch {
         if (!alive) return;
-        setSessions([]);
+        commitSessions([]);
         setSessionsState('error');
         setSessionsError(t('workbench.session.listLoadFail'));
       }
     })();
     return () => { alive = false; };
-  }, [t]);
+  }, [commitSessions, t]);
+
+  const loadMoreSessions = useCallback(() => {
+    if (typeof listWorkbenchSessions !== 'function') return;
+    if (loadingMoreRef.current || sessionsRef.current.length >= totalRef.current) return;
+    const nextPage = pageRef.current + 1;
+    loadingMoreRef.current = true;
+    setLoadingMoreSessions(true);
+    setSessionsError(null);
+    void (async () => {
+      try {
+        const list = await listWorkbenchSessions({ page: nextPage, pageSize: SESSION_PAGE_SIZE });
+        const items = (list.items ?? []) as WorkbenchSessionListItem[];
+        const total = typeof list.total === 'number' ? list.total : sessionsRef.current.length + items.length;
+        const seen = new Set(sessionsRef.current.map((item) => item.sessionId));
+        const merged = [
+          ...sessionsRef.current,
+          ...items.filter((item) => !seen.has(item.sessionId)),
+        ];
+        pageRef.current = nextPage;
+        totalRef.current = total;
+        commitSessions(merged);
+        setSessionsTotal(total);
+        setHasMoreSessions(merged.length < total);
+        setSessionsState('ready');
+      } catch {
+        setSessionsError(t('diagwb.session.loadMoreFail'));
+      } finally {
+        loadingMoreRef.current = false;
+        setLoadingMoreSessions(false);
+      }
+    })();
+  }, [commitSessions, t]);
 
   useEffect(() => {
     const stop = reloadSessions();
@@ -571,6 +632,10 @@ export function useWorkbenchSession(
     sessions,
     sessionsState,
     sessionsError,
+    sessionsTotal,
+    hasMoreSessions,
+    loadingMoreSessions,
+    loadMoreSessions,
     start,
     startChat,
     sendMessage,

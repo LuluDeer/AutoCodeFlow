@@ -24,6 +24,12 @@ import { isRecoverableStatus, isTerminalStatus } from './workbench/session-statu
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
 
+/** USER 不进 ADMIN-only 的 /sops：深链落到自己的工作台会话 + 草稿标识。 */
+export function workbenchDraftPath(sessionId: string, sopId: string): string {
+  const params = new URLSearchParams({ session: sessionId, draft: sopId });
+  return `/workbench?${params.toString()}`;
+}
+
 export default function WorkbenchPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -106,8 +112,8 @@ export default function WorkbenchPage() {
   // 切片 E1（workbench→SOP 直连）：commit submitted + 已有工作台会话 + 本轮
   // 存在 preview 锚点 ⇒ 展示次要 CTA。审批未 consumed 由后端 409 稳定码如实
   // 拒绝（err.WORKBENCH_CONVERT_APPROVAL_NOT_CONSUMED 词条生成链已覆盖）。
-  // 成功：message 提示；ADMIN 直接 navigate 到 SOP 页深链；USER 不自动跳
-  // （/sops 为 ADMIN-only，遵循既有 403 墙纪律），给 slug 结果行 + 可复制链接。
+  // 成功：message 提示；ADMIN 直接 navigate 到 SOP 页深链；USER 落到自己的
+  // 工作台会话深链（/workbench?session=&draft=），不放宽 /sops 的 ADMIN 权限。
   const convertReady = Boolean(
     form.commitResult &&
       form.approvalStatus === 'submitted' &&
@@ -135,13 +141,22 @@ export default function WorkbenchPage() {
       {form.convertError ? (
         <Alert type="error" showIcon title={form.convertError} data-testid="workbench-convert-error" />
       ) : null}
-      {!isAdmin && form.convertResult ? (
-        <Typography.Text
-          copyable={{ text: form.convertResult.deeplink }}
-          data-testid="workbench-convert-result"
-        >
-          {t('workbench.convert.ok', { slug: form.convertResult.slug })}
-        </Typography.Text>
+      {!isAdmin && form.convertResult && sessionId ? (
+        <Space size={4} wrap>
+          <Typography.Link
+            href={workbenchDraftPath(sessionId, form.convertResult.sopId)}
+            data-testid="workbench-convert-user-link"
+            copyable
+          >
+            {t('diagwb.convert.openMine')}
+          </Typography.Link>
+          <Typography.Text
+            copyable={{ text: form.convertResult.deeplink }}
+            data-testid="workbench-convert-result"
+          >
+            {t('workbench.convert.ok', { slug: form.convertResult.slug })}
+          </Typography.Text>
+        </Space>
       ) : null}
     </Space>
   ) : null;
@@ -156,6 +171,10 @@ export default function WorkbenchPage() {
       onStarter={handleStarter}
       onRestore={(id) => { sessionCtl.restore(id); if (isMobile) setRailOpen(false); }}
       onReload={sessionCtl.reloadSessions}
+      total={sessionCtl.sessionsTotal}
+      hasMore={sessionCtl.hasMoreSessions}
+      loadingMore={sessionCtl.loadingMoreSessions}
+      onLoadMore={sessionCtl.loadMoreSessions}
     />
   );
 
@@ -225,6 +244,16 @@ export default function WorkbenchPage() {
     </Typography.Text>
   );
 
+  const legacyExplanation = (
+    <Typography.Text
+      type="secondary"
+      style={{ fontSize: 11 }}
+      data-testid="workbench-legacy-explanation"
+    >
+      {t('diagwb.legacy.explanation')}
+    </Typography.Text>
+  );
+
   return (
     <div data-testid="workbench-page" style={{ padding: 16, minHeight: 0 }}>
       <DesktopAgentStrip />
@@ -243,11 +272,8 @@ export default function WorkbenchPage() {
         onCloseInspector={() => setInspectorOpen(false)}
       />
 
-      {/* UIAUD-B1-P0-2：legacy 入口不再对所有角色首屏渲染成整卡。
-          · ADMIN：保留原「Advanced」卡片（默认折叠），运维排查场景可达；
-          · USER：首屏只保留新流程——legacy 收进页尾 ghost 折叠区（antd Collapse
-            items API，antd 6 已弃用 Panel 子元素式），展开逻辑同一 state，
-            功能不删除，只是降为次要入口且不再与主流程抢首屏。 */}
+      {/* DIAGWB：LegacyFlow 默认不挂载；只有显式展开「高级模式」才进入旧表单，
+          避免用户在新版三栏会话与旧版预览/确认两套表单间摇摆。 */}
       {isAdmin ? (
         <Card
           size="small"
@@ -269,7 +295,10 @@ export default function WorkbenchPage() {
           }
           style={{ marginTop: 16 }}
         >
-          {legacyBody}
+          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+            {legacyExplanation}
+            {legacyBody}
+          </Space>
         </Card>
       ) : (
         <Collapse
@@ -278,15 +307,12 @@ export default function WorkbenchPage() {
           items={[{
             key: 'legacy',
             label: (
-              <span data-testid="workbench-legacy-toggle" style={{ fontSize: 12 }}>
-                {t('workbench.legacy.advanced')}
-              </span>
+              <Space size={4} wrap data-testid="workbench-legacy-toggle">
+                <span style={{ fontSize: 12 }}>{t('workbench.legacy.advanced')}</span>
+                {legacyExplanation}
+              </Space>
             ),
             children: legacyBody,
-            // forceRender：折叠态也挂载 children——与 ADMIN 卡片形态一致
-            // （内容在 DOM、视觉折叠），LegacyFlow 是纯展示组件（无 effect/请求），
-            // 提前挂载零成本，且读屏/测试可在 DOM 中发现折叠说明文案。
-            forceRender: true,
           }]}
           onChange={(keys) => setLegacyOpen(Array.isArray(keys) ? keys.includes('legacy') : keys === 'legacy')}
         />

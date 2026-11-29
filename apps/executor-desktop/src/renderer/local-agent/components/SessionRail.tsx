@@ -2,17 +2,28 @@
  * 左侧会话 rail：新建会话表单 + 会话列表（含删除确认）。
  * 从 LocalWorkbench.tsx 原样拆出，DOM/CSS/i18n 行为不变；状态与回调全部显式 props。
  */
-import React from 'react';
+import React, { useState } from 'react';
 import Icon from '../../components/Icon';
+import { filterSessionsByQuery, type LocalSessionView } from '../api';
 import { formatClock, providerLabel, workspaceBasename } from '../view-model';
-import type { LocalProviderView, LocalSessionSummary } from '../types';
+import type { LocalProviderView } from '../types';
 import { t, StatusChip } from './shared';
 import { lt } from '../texts';
+import { tSession } from '../texts-session';
 import { RELAY_MODEL_ID } from '../types';
 
 export interface SessionRailProps {
   bridgeOk: boolean;
-  sessions: LocalSessionSummary[];
+  sessions: LocalSessionView[];
+  query: string;
+  showDeleted: boolean;
+  /** 当前是否显示已删除会话；已删除项不进默认列表。 */
+  onQueryChange: (value: string) => void;
+  onToggleShowDeleted: () => void;
+  onRename: (id: string, title: string) => void;
+  onRestore: (id: string) => void;
+  onExport: (id: string) => void;
+  onExportAll: () => void;
   selectedId: string | null;
   /** 由主页面用 enabledProviders(providers) 计算后传入。 */
   models: LocalProviderView[];
@@ -46,6 +57,14 @@ export interface SessionRailProps {
 export default function SessionRail({
   bridgeOk,
   sessions,
+  query,
+  showDeleted,
+  onQueryChange,
+  onToggleShowDeleted,
+  onRename,
+  onRestore,
+  onExport,
+  onExportAll,
   selectedId,
   models,
   goal,
@@ -70,6 +89,20 @@ export default function SessionRail({
   onCancelDelete,
   onRemove,
 }: SessionRailProps): React.JSX.Element {
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const visibleSessions = filterSessionsByQuery(sessions, query)
+    .filter((item) => showDeleted || !item.deletedAt);
+  function beginRename(item: LocalSessionView): void {
+    setRenamingId(item.id);
+    setRenameDraft(item.title || item.goal || '');
+  }
+  function commitRename(): void {
+    const id = renamingId;
+    const title = renameDraft.trim();
+    setRenamingId(null);
+    if (id && title) onRename(id, title);
+  }
   return (
     <aside className="localwb-rail" aria-label={t('localWb.rail.title')}>
       <h2 className="localwb-rail-title">{t('localWb.rail.title')}</h2>
@@ -149,6 +182,33 @@ export default function SessionRail({
         </div>
       ) : null}
 
+      <div className="localwb-session-tools">
+        <input
+          className="localwb-session-search"
+          type="search"
+          value={query}
+          placeholder={tSession('localWb3.search.placeholder')}
+          aria-label={tSession('localWb3.search.placeholder')}
+          onChange={(e) => onQueryChange(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn btn-sm btn-outline"
+          onClick={onExportAll}
+          disabled={busy || sessions.length === 0}
+        >
+          {tSession('localWb3.session.exportAll')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-outline"
+          aria-pressed={showDeleted}
+          onClick={onToggleShowDeleted}
+        >
+          {tSession(showDeleted ? 'localWb3.session.hideDeleted' : 'localWb3.session.showDeleted')}
+        </button>
+      </div>
+
       <div className="localwb-session-list">
         {listError ? (
           <div className="localwb-alert is-error" role="alert">
@@ -157,32 +217,62 @@ export default function SessionRail({
               {t('localWb.action.retry')}
             </button>
           </div>
-        ) : sessions.length === 0 ? (
-          <div className="localwb-empty">{t('localWb.empty.noSessions')}</div>
+        ) : visibleSessions.length === 0 ? (
+          <div className="localwb-empty">
+            {query.trim() ? tSession('localWb3.search.empty') : t('localWb.empty.noSessions')}
+          </div>
         ) : (
-          sessions.map((item) => {
+          visibleSessions.map((item) => {
             const isActive = item.id === selectedId;
+            const isDeleted = Boolean(item.deletedAt);
             return (
-              <div key={item.id} className={`localwb-session-wrap${isActive ? ' is-active' : ''}`}>
-                <button
-                  type="button"
-                  className="localwb-session"
-                  aria-current={isActive ? 'true' : undefined}
-                  onClick={() => onSelect(item.id)}
-                >
-                  <span className="localwb-session-top">
-                    <strong>{item.title || item.goal || t('localWb.session.untitled')}</strong>
-                    <time>{formatClock(item.updatedAt)}</time>
-                  </span>
-                  <span className="localwb-session-meta">
-                    <StatusChip status={item.status} text={t(`localWb.status.${item.status}`)} />
-                    <span className="localwb-session-model">{item.model}</span>
-                  </span>
-                  <span className="localwb-session-workspace">{workspaceBasename(item.workspaceRoot)}</span>
-                </button>
+              <div
+                key={item.id}
+                className={`localwb-session-wrap${isActive ? ' is-active' : ''}`}
+                style={isDeleted ? { opacity: 0.65 } : undefined}
+              >
+                {renamingId === item.id ? (
+                  <div className="localwb-session-rename">
+                    <input
+                      autoFocus
+                      aria-label={tSession('localWb3.session.rename')}
+                      value={renameDraft}
+                      maxLength={80}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                        if (e.key === 'Escape') { e.preventDefault(); setRenamingId(null); }
+                      }}
+                      onBlur={commitRename}
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="localwb-session"
+                    aria-current={isActive ? 'true' : undefined}
+                    onClick={() => onSelect(item.id)}
+                  >
+                    <span className="localwb-session-top">
+                      <strong
+                        title={tSession('localWb3.session.renameHint')}
+                        onDoubleClick={(e) => { e.preventDefault(); beginRename(item); }}
+                      >{item.title || item.goal || t('localWb.session.untitled')}</strong>
+                      {isDeleted ? (
+                        <span className="localwb-status">{tSession('localWb3.session.deleted')}</span>
+                      ) : null}
+                      <time>{formatClock(item.updatedAt)}</time>
+                    </span>
+                    <span className="localwb-session-meta">
+                      <StatusChip status={item.status} text={t(`localWb.status.${item.status}`)} />
+                      <span className="localwb-session-model">{item.model}</span>
+                    </span>
+                    <span className="localwb-session-workspace">{workspaceBasename(item.workspaceRoot)}</span>
+                  </button>
+                )}
                 {confirmDeleteId === item.id ? (
                   <div className="localwb-confirm">
-                    <span>{t('localWb.session.confirmDelete')}</span>
+                    <span>{isDeleted ? tSession('localWb3.session.confirmPurge') : t('localWb.session.confirmDelete')}</span>
                     <button type="button" className="btn btn-sm btn-danger" onClick={() => onRemove(item.id)} disabled={busy}>
                       {t('localWb.action.confirm')}
                     </button>
@@ -191,15 +281,48 @@ export default function SessionRail({
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    className="localwb-session-delete"
-                    title={t('localWb.session.delete')}
-                    aria-label={t('localWb.session.delete')}
-                    onClick={() => onAskDelete(item.id)}
-                  >
-                    <Icon name="trash" className="icon-xs" />
-                  </button>
+                  <div className="localwb-session-actions">
+                    {!isDeleted ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline"
+                        title={tSession('localWb3.session.rename')}
+                        aria-label={tSession('localWb3.session.rename')}
+                        onClick={() => beginRename(item)}
+                      >
+                        {tSession('localWb3.session.rename')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline"
+                      title={tSession('localWb3.session.export')}
+                      aria-label={tSession('localWb3.session.export')}
+                      onClick={() => onExport(item.id)}
+                    >
+                      {tSession('localWb3.session.export')}
+                    </button>
+                    {isDeleted ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline"
+                        title={tSession('localWb3.session.restore')}
+                        aria-label={tSession('localWb3.session.restore')}
+                        onClick={() => onRestore(item.id)}
+                      >
+                        {tSession('localWb3.session.restore')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="localwb-session-delete"
+                      title={isDeleted ? tSession('localWb3.session.purge') : t('localWb.session.delete')}
+                      aria-label={isDeleted ? tSession('localWb3.session.purge') : t('localWb.session.delete')}
+                      onClick={() => onAskDelete(item.id)}
+                    >
+                      <Icon name="trash" className="icon-xs" />
+                    </button>
+                  </div>
                 )}
               </div>
             );

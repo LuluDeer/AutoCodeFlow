@@ -76,8 +76,15 @@ interface LocalSessionSummaryView {
   status: LocalSessionStatus;
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string;
   model: string;
   error?: string;
+}
+interface LocalStepUsageView {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
 }
 interface LocalStepView {
   seq: number;
@@ -94,6 +101,8 @@ interface LocalStepView {
     output?: string;
     change?: { path: string; before: string; after: string };
   };
+  /** 只投影实际存在的有限非负数；缺字段的 step 不带 usage，UI 显示「—」。 */
+  usage?: LocalStepUsageView;
 }
 interface LocalApprovalView {
   key: string;
@@ -176,6 +185,24 @@ function projectWorkspaceRoot(raw: unknown): string {
   return safeLocalText(base, 256);
 }
 
+/** usage 白名单投影：与 d.ts 同形，只收有限非负数，不凭模型价目推算成本。 */
+function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const u = raw as Record<string, unknown>;
+  const num = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const usage: LocalStepUsageView = {};
+  const promptTokens = num(u.promptTokens);
+  if (promptTokens !== undefined) usage.promptTokens = promptTokens;
+  const completionTokens = num(u.completionTokens);
+  if (completionTokens !== undefined) usage.completionTokens = completionTokens;
+  const totalTokens = num(u.totalTokens);
+  if (totalTokens !== undefined) usage.totalTokens = totalTokens;
+  const costUsd = num(u.costUsd);
+  if (costUsd !== undefined) usage.costUsd = costUsd;
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
 function projectLocalStep(raw: unknown): LocalStepView | null {
   if (!isLocalRecord(raw)) return null;
   if (typeof raw.seq !== 'number' || !Number.isFinite(raw.seq)) return null;
@@ -192,6 +219,8 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
   if (detail) step.detail = detail;
   const toolName = boundedText(raw.toolName, 256);
   if (toolName) step.toolName = toolName;
+  const usage = projectLocalStepUsage(raw.usage);
+  if (usage) step.usage = usage;
   // 结构化工具步骤：字段白名单 + 有界脱敏投影（change 是 edit 的替换片段，
   // before/after 按不可信文本处理：令牌/路径脱敏由 safeLocalText 负责）。
   const part = raw.toolPart;
@@ -251,6 +280,8 @@ function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | nul
   };
   const error = safeLocalText(raw.error, 2048);
   if (error) summary.error = error;
+  const deletedAt = boundedText(raw.deletedAt, 64);
+  if (deletedAt) summary.deletedAt = deletedAt;
   return summary;
 }
 
@@ -423,6 +454,42 @@ function projectWorkspaceFile(raw: unknown): { path: string; content: string; si
       ? raw.size
       : content.length;
   return { path: relPath, content, size };
+}
+
+// 中台连接状态/本机程序：字段白名单投影。凭据字段在此处被结构性丢弃。
+const CONNECTION_STATE_VALUES = ['unconfigured', 'connecting', 'connected', 'unreachable', 'auth_invalid'] as const;
+const CONNECTION_REASON_VALUES = ['unconfigured', 'not_probed', 'ok', 'network', 'unauthorized', 'version', 'timeout'] as const;
+
+function projectConnectionStatus(raw: unknown): {
+  state: typeof CONNECTION_STATE_VALUES[number];
+  reason: typeof CONNECTION_REASON_VALUES[number];
+  message: string;
+  checkedAt: string;
+  baseUrlMasked: string;
+  version: string;
+} {
+  const rec = isLocalRecord(raw) ? raw : {};
+  return {
+    state: oneOf(rec.state, CONNECTION_STATE_VALUES, 'connecting'),
+    reason: oneOf(rec.reason, CONNECTION_REASON_VALUES, 'network'),
+    message: boundedText(rec.message, 240),
+    checkedAt: boundedText(rec.checkedAt, 40),
+    baseUrlMasked: boundedText(rec.baseUrlMasked, 240),
+    version: boundedText(rec.version, 64),
+  };
+}
+
+function projectLocalPrograms(raw: unknown): Array<{ id: string; name: string; status: string; address: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 100).map((item) => {
+    const rec = isLocalRecord(item) ? item : {};
+    return {
+      id: boundedText(rec.id, 120),
+      name: boundedText(rec.name, 160),
+      status: boundedText(rec.status, 60),
+      address: boundedText(rec.address, 240),
+    };
+  }).filter((item) => item.name.length > 0 || item.address.length > 0);
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -649,8 +716,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── 本地 Agent 工作台 ──────────────────────────────────
   // 所有返回值先过 invokeLocalAgent 的 envelope + 字段白名单投影；
   // 绝对路径只在 pickWorkspace 成功后作为用户明确选择的 path 出现。
-  listSessions: () => invokeLocalAgent(
-    () => ipcRenderer.invoke('localAgent:listSessions'),
+  listSessions: (options?: { includeDeleted?: boolean }) => invokeLocalAgent(
+    () => options?.includeDeleted
+      ? ipcRenderer.invoke('localAgent:listSessionsWithDeleted', true)
+      : ipcRenderer.invoke('localAgent:listSessions'),
     (data) =>
       Array.isArray(data)
         ? data.map(projectLocalSessionSummary).filter((session): session is LocalSessionSummaryView => session !== null)
@@ -672,12 +741,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => projectLocalSession(data),
     );
   },
-  sendMessage: (input: { id: string; message: string }) => {
+  sendMessage: (input: { id: string; message: string; injectedMessages?: string[] }) => {
     const value = localAgentInput(input);
+    const injected = Array.isArray(value.injectedMessages)
+      ? value.injectedMessages
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, 200)
+          .map((item) => asString(item, MAX_CLIPBOARD_ARG))
+      : [];
     return invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:sendMessage', {
         id: asString(value.id),
         message: asString(value.message, MAX_CLIPBOARD_ARG),
+        ...(injected.length > 0 ? { injectedMessages: injected } : {}),
       }),
       (data) => projectLocalSession(data),
     );
@@ -716,6 +792,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
       () => ipcRenderer.invoke('localAgent:deleteSession', asString(id)),
       (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
     ),
+  renameSession: (id: string, title: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:renameSession', { id: asString(id), title: asString(title, 200) }),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    ),
+  softDeleteSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:softDeleteSession', asString(id)),
+      (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
+    ),
+  restoreSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:restoreSession', asString(id)),
+      (data) => ({ restored: isLocalRecord(data) && data.restored === true }),
+    ),
+  purgeSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:purgeSession', asString(id)),
+      (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
+    ),
+  exportSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:exportSession', asString(id)),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    ),
   getProviders: () => invokeLocalAgent(
     () => ipcRenderer.invoke('localAgent:getProviders'),
     (data) =>
@@ -740,6 +841,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
         : null,
     }),
   ),
+
+  // 中台连接：状态只读、探活由按钮显式触发、程序列表只读刷新。
+  getConnectionStatus: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:getConnectionStatus'),
+    (data) => projectConnectionStatus(data),
+  ),
+  probeConnection: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:probeConnection'),
+    (data) => projectConnectionStatus(data),
+  ),
+  listLocalPrograms: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:listLocalPrograms'),
+    (data) => projectLocalPrograms(data),
+  ),
+
   onLocalAgentEvent: (cb: (event: LocalAgentEventView) => void) => {
     const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
       const event = projectLocalAgentEvent(raw);

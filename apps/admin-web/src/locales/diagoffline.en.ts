@@ -1,0 +1,21 @@
+// DIAG-OFFLINE: executor offline-reason display/filter copy (flat keys; lead spreads into locales/en.ts).
+export default {
+  'diagoffline.filter.all': 'All offline reasons',
+  'diagoffline.filter.manual': 'Manual offline',
+  'diagoffline.filter.stale_timeout': 'Heartbeat timeout',
+  'diagoffline.filter.no_heartbeat_409': 'Heartbeat rejected (409)',
+  'diagoffline.filter.unknown': 'Unknown reason',
+  'diagoffline.badge.manual': 'Manual offline',
+  'diagoffline.badge.stale_timeout': 'Heartbeat timeout',
+  'diagoffline.badge.no_heartbeat_409': 'Heartbeat rejected (409)',
+  'diagoffline.badge.unknown': 'Online / unknown',
+  'diagoffline.badge.unknown.tip': 'Reason not reported: an older executor may omit it, or a legacy offline row may be unlabelled. Check the last heartbeat; this does not guarantee the executor is online',
+  'diagoffline.detail.lastHeartbeat': 'Last heartbeat',
+  'diagoffline.detail.misses': 'Consecutive heartbeat misses',
+  'diagoffline.detail.unknown': 'Unknown',
+  'diagoffline.detail.action': 'Suggested action',
+  'diagoffline.action.manual': 'Bring it back online',
+  'diagoffline.action.stale_timeout': 'Check network / executor process',
+  'diagoffline.action.no_heartbeat_409': 'Check token / version',
+  'diagoffline.action.unknown': 'Check executor logs or re-register',
+};

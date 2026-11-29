@@ -37,6 +37,8 @@ import { RELAY_MODEL_ID } from '../types';
 import { t } from './shared';
 import type { Decision } from './shared';
 import { lt } from '../texts';
+import { tSession } from '../texts-session';
+import type { FirstRunGuide } from './SessionTimeline';
 import { useWorkspaceFileContext } from './useWorkspaceFileContext';
 
 export interface DecisionExtras {
@@ -127,6 +129,8 @@ export function useLocalWorkbenchController(active: boolean) {
   const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
+  const [query, setQuery] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
   /** bootstrap 读到的一次性权限配置（getAllMasked）；读失败保持 null，execOff 保守为 true。 */
   const [execConfig, setExecConfig] = useState<Record<string, unknown> | null>(null);
 
@@ -149,6 +153,14 @@ export function useLocalWorkbenchController(active: boolean) {
     ? lt('localWb2.model.relayDisabled')
     : null;
   const execOff = codeExecutionOff(execConfig);
+  const sessionViews = sessions as api.LocalSessionView[];
+  const visibleSessions = api.filterSessionsByQuery(sessionViews, query);
+  const guide: FirstRunGuide = {
+    providerDone: models.length > 0 || fileCtx.relayReady,
+    workspaceDone: Boolean(workspace.trim()),
+    execDone: !execOff,
+    goalDone: sessions.length > 0,
+  };
 
   function choose(id: string | null): void {
     selectedRef.current = id;
@@ -206,7 +218,7 @@ export function useLocalWorkbenchController(active: boolean) {
     setActionError(null);
     void loadExecConfig();
     const [listResult, providerResult] = await Promise.allSettled([
-      api.listSessions(),
+      api.listSessions({ includeDeleted: showDeleted }),
       api.getProviders(),
     ]);
     let firstId: string | null = null;
@@ -339,28 +351,105 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
+  /** 列表里点删除：普通会话软删；已删除项走彻底删除（二次确认在 rail）。 */
   async function remove(id: string): Promise<void> {
     if (busy) return;
+    const target = sessionViews.find((item) => item.id === id);
     setActionError(null);
     setBusy(true);
     try {
-      const result = await api.deleteSession(id);
+      const result = target?.deletedAt
+        ? await api.purgeSession(id)
+        : await api.softDeleteSession(id);
       if (!result.deleted) throw new Error(t('localWb.error.deleteRejected'));
-      const next = sessions.filter((item) => item.id !== id);
-      setSessions(next);
+      await bootstrap();
       setConfirmDeleteId(null);
       forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, id);
-      if (selectedId === id) {
-        const nextId = next[0]?.id ?? null;
-        choose(nextId);
-        if (nextId) await loadDetail(nextId);
-        else setDetail(null);
-      }
     } catch (err) {
       setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function restore(id: string): Promise<void> {
+    if (busy) return;
+    setActionError(null);
+    try {
+      const result = await api.restoreSession(id);
+      if (!result.restored) throw new Error(t('localWb.error.deleteRejected'));
+      await bootstrap();
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+    }
+  }
+
+  async function rename(id: string, title: string): Promise<void> {
+    if (busy) return;
+    setActionError(null);
+    try {
+      const clean = await api.renameSession(id, title);
+      setSessions((prev) => prev.map((item) => item.id === id ? { ...item, title: clean } : item));
+      if (detail?.id === id) setDetail({ ...detail, title: clean });
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.rename'));
+    }
+  }
+
+  async function exportOne(id: string): Promise<void> {
+    setActionError(null);
+    try {
+      const data = await api.exportSession(id);
+      if (!data) throw new Error(tSession('localWb3.session.exportFailed'));
+      api.downloadJsonFile(api.sessionExportFileName(data.title), data);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+    }
+  }
+
+  async function exportAll(): Promise<void> {
+    setActionError(null);
+    try {
+      const exportedAt = new Date().toISOString();
+      const items = await Promise.all(sessionViews.map(async (item) => {
+        const full = await api.getSession(item.id);
+        return full
+          ? api.buildSessionExport(full, exportedAt)
+          : api.buildSessionExport(item as api.LocalSessionView & { steps: []; approvals: [] }, exportedAt);
+      }));
+      api.downloadJsonFile(api.overviewExportFileName(new Date(exportedAt)), {
+        format: 'auto-code-flow-local-sessions',
+        version: 1,
+        exportedAt,
+        sessions: items,
+      });
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+    }
+  }
+
+  async function toggleShowDeleted(): Promise<void> {
+    const next = !showDeleted;
+    setShowDeleted(next);
+    setActionError(null);
+    try {
+      const items = await api.listSessions({ includeDeleted: next });
+      setSessions(sortSessionsByUpdatedAt(items));
+      if (selectedId && !items.some((item) => item.id === selectedId)) {
+        choose(items[0]?.id ?? null);
+        if (items[0]) await loadDetail(items[0].id);
+        else setDetail(null);
+      }
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+    }
+  }
+
+  function guideAction(step: 1 | 2 | 3 | 4): void {
+    if (step === 1) openConfig();
+    else if (step === 2) void pick();
+    else if (step === 3) void enableStandardExecution();
+    else document.getElementById('localwb-guide-goal')?.focus();
   }
 
   async function pick(): Promise<void> {
@@ -395,13 +484,15 @@ export function useLocalWorkbenchController(active: boolean) {
   );
 
   return {
-    sessions, selectedId, detail, providers, goal, workspace, model, message,
+    sessions, visibleSessions, query, showDeleted, selectedId, detail, providers, goal, workspace, model, message,
     listError, providerError, detailError, actionError, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
-    setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded,
+    guide,
+    setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
     setActionError, choose, loadDetail, bootstrap, create, send, cancel, decide,
-    remove, pick, openConfig, selectSession,
+    remove, restore, rename, exportOne, exportAll, toggleShowDeleted, guideAction,
+    pick, openConfig, selectSession,
     ...fileCtx,
   };
 }

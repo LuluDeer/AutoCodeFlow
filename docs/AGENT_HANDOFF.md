@@ -20,7 +20,9 @@
 
 **验收（最高：真机 + 完整守卫链）**：守卫矩阵 **135/135**（跑了 9 轮，每轮暴露一处被掩盖欠账）；`typecheck:all` 8 端 0；`git diff --check` 0；真机 Electron E2E **12/12**（含修复后的离线旅程）；单 spec 补验 33/33、63/63、11/11 与 3 个 binding spec 全绿；swagger 导出 + i18n 2428 节点 + response-schema 305/321 全绿。
 
-**未达/后续**：① 真中台多用户端到端、Windows/macOS 真机仍由 CI 覆盖；② mock 契约对齐、E2E DOM→功能断言、MCP 基建三项专项未启动；③ 本轮改动待提交推送后重盯 CI。
+**CI 复跑（四轮收敛，最终 run `46221086422` success）**：首推 `14a24bc0` 后 6 红（lint 只扫 `src` 漏了 `test/`、bundle 只回填 source-digest 漏字节 hash、pending-inbox 实为 `@Roles(ADMIN,USER)` 读面、reload-config 等按 id 写面走归属 guard 404）→ `a168468f`；第二轮剩用例 38 `POST deploy` 404 → `d49a9848` 一次性把所有按资源 id 的写面（应用/部署、NF-03 任务）对齐为 403/404 都算被拦，保留第二人规则与平台级端点的严格 403；第三轮 `check-failure-classifiers` selftest ③ 偶发假绿 → `14767dd7` 修真缺陷：`importStrippedTypeScript` 用 `Date.now()` 毫秒级临时文件名，同进程连续加载两份 TS 落同毫秒时路径相同、Node ESM 按 URL 缓存使 admin 拿到 node 未改坏版本，改 UUID 后稳定。四轮全程无并发重命令（OOM 教训）。
+
+**未达/后续**：① 真中台多用户端到端无凭据；② mock 契约对齐、E2E DOM→功能断言、MCP 基建三项专项未启动；③ 已推 4 个 commit 且 CI 全绿，工作区干净。
 
 **方法学**：CI job 内 step 是顺序的——前一步失败会让后续守卫整段不执行，本地「守卫矩阵」才把它们逐条暴露；「本地全绿」必须跑完整矩阵，不能只跑单点。OOM 后重验证必须串行，并发 agent 只写码、不跑编译。
 

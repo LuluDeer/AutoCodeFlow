@@ -296,7 +296,126 @@ export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileE
   return out;
 }
 
-/** 勾选路径 → sendMessage.injectedMessages 文案（去重、保序）。 */
+// ─────────────────────────────────────────────────────────────────────────────
+// 文件正文注入：正文只能由主进程 IPC 读取后进入 renderer 缓存，这里负责有界打包。
+
+export const CTX_FILE_MAX_CHARS = 8 * 1024;
+export const CTX_TOTAL_MAX_CHARS = 32 * 1024;
+
+export interface InjectedFile {
+  path: string;
+  content: string;
+  size: number;
+  chars: number;
+  truncated: boolean;
+  omitted?: boolean;
+  failed?: boolean;
+  error?: string;
+}
+
+export interface InjectedContextSnapshot {
+  sessionId: string | null;
+  files: InjectedFile[];
+  totalChars: number;
+  lastSent: { count: number; chars: number; truncatedCount: number } | null;
+}
+
+const EMPTY_INJECTED_CONTEXT: InjectedContextSnapshot = {
+  sessionId: null, files: [], totalChars: 0, lastSent: null,
+};
+let injectedContext: InjectedContextSnapshot = EMPTY_INJECTED_CONTEXT;
+const ctxListeners = new Set<() => void>();
+
+function publishInjectedContext(next: InjectedContextSnapshot): void {
+  injectedContext = next;
+  for (const listener of ctxListeners) listener();
+}
+
+export function subscribeInjectedContext(listener: () => void): () => void {
+  ctxListeners.add(listener);
+  return () => { ctxListeners.delete(listener); };
+}
+
+export function getInjectedContextSnapshot(): InjectedContextSnapshot {
+  return injectedContext;
+}
+
+export function resetInjectedContext(sessionId: string | null): void {
+  publishInjectedContext({ ...EMPTY_INJECTED_CONTEXT, sessionId, files: [] });
+}
+
+export function clearInjectedFiles(sessionId: string | null): void {
+  if (injectedContext.sessionId !== sessionId) return;
+  publishInjectedContext({ ...injectedContext, files: [], totalChars: 0 });
+}
+
+/** 单文件 8KB 上限；超限保留前缀并显式标 truncated，不静默丢尾。 */
+export function truncateInjectedContent(
+  content: unknown,
+  maxChars = CTX_FILE_MAX_CHARS,
+): { content: string; truncated: boolean; chars: number } {
+  const text = typeof content === 'string' ? content : '';
+  if (text.length <= maxChars) return { content: text, truncated: false, chars: text.length };
+  return { content: text.slice(0, maxChars), truncated: true, chars: maxChars };
+}
+
+/** 总量 32KB 上限：按加入顺序分配预算，超出的文件标 omitted（UI/注入文案都说明未注入）。 */
+function applyBudget(files: readonly InjectedFile[]): InjectedFile[] {
+  let used = 0;
+  return files.map((file) => {
+    if (file.failed) return { ...file, content: '', chars: 0, omitted: true };
+    const room = Math.max(0, CTX_TOTAL_MAX_CHARS - used);
+    const take = Math.min(file.content.length, room);
+    used += take;
+    return {
+      ...file,
+      content: file.content.slice(0, take),
+      chars: take,
+      truncated: file.truncated || take < file.content.length,
+      omitted: take === 0,
+    };
+  });
+}
+
+export function setInjectedFile(sessionId: string | null, file: InjectedFile): void {
+  if (sessionId === null || injectedContext.sessionId !== sessionId) return;
+  const files = injectedContext.files.some((f) => f.path === file.path)
+    ? injectedContext.files.map((f) => (f.path === file.path ? file : f))
+    : [...injectedContext.files, file];
+  const budgeted = applyBudget(files);
+  publishInjectedContext({
+    ...injectedContext,
+    files: budgeted,
+    totalChars: budgeted.reduce((n, f) => n + f.chars, 0),
+  });
+}
+
+export function removeInjectedFile(sessionId: string | null, path: string): void {
+  if (injectedContext.sessionId !== sessionId) return;
+  const files = injectedContext.files.filter((f) => f.path !== path);
+  publishInjectedContext({
+    ...injectedContext, files, totalChars: files.reduce((n, f) => n + f.chars, 0),
+  });
+}
+
+/** 发送瞬间记住实际交付量：controller 随后 clearSelection 也不会抹掉这段事实。 */
+export function markInjectedSent(): InjectedContextSnapshot {
+  const delivered = injectedContext.files.filter((f) => !f.omitted && !f.failed);
+  publishInjectedContext({
+    ...injectedContext,
+    lastSent: {
+      count: delivered.length,
+      chars: delivered.reduce((n, f) => n + f.chars, 0),
+      truncatedCount: delivered.filter((f) => f.truncated).length,
+    },
+  });
+  return injectedContext;
+}
+
+/**
+ * 勾选路径 → sendMessage.injectedMessages：去重、保序，正文来自主进程 IPC 预取缓存。
+ * 文案自带「已注入 N 字符 / 已截断」标记，runner 原样拼进 SOP prompt。
+ */
 export function buildInjectedMessages(paths: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -305,8 +424,22 @@ export function buildInjectedMessages(paths: readonly string[]): string[] {
     const path = item.trim();
     if (!path || seen.has(path)) continue;
     seen.add(path);
-    out.push(`参考工作区文件：${path}`);
+    const file = injectedContext.files.find((f) => f.path === path);
+    if (!file) {
+      out.push(`参考工作区文件：${path}（正文尚未载入，本次未注入）`);
+    } else if (file.failed) {
+      out.push(`参考工作区文件：${path}（读取失败，本次未注入）`);
+    } else if (file.omitted) {
+      out.push(`参考工作区文件：${path}（超出注入总量上限，本次未注入）`);
+    } else {
+      const flag = file.truncated ? '，正文已截断' : '';
+      out.push(
+        `参考工作区文件：${path}（已注入 ${file.chars} 字符${flag}）\n` +
+        `<workspace-file path="${path}">\n${file.content}\n</workspace-file>`,
+      );
+    }
   }
+  if (out.length > 0) markInjectedSent();
   return out;
 }
 

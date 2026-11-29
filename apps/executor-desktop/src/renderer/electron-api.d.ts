@@ -88,8 +88,20 @@ export interface LocalSessionSummary {
   status: LocalSessionStatus;
   createdAt: string;
   updatedAt: string;
+  /** 软删除时刻；缺省=未删除。彻底删除会从磁盘移除。 */
+  deletedAt?: string;
   model: string;
   error?: string;
+}
+/**
+ * 本步 LLM 用量；字段全部可选，preload 只投影实际存在的有限数字。
+ * 与 main/local-agent/types.ts、renderer/local-agent/types.ts 同形。
+ */
+export interface LocalStepUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
 }
 export interface LocalStep {
   seq: number;
@@ -108,6 +120,8 @@ export interface LocalStep {
     output?: string;
     change?: { path: string; before: string; after: string };
   };
+  /** LLM 响应携带时才存在；缺失时 UI 显示「—」，不得补 0。 */
+  usage?: LocalStepUsage;
 }
 export interface LocalApproval {
   key: string;
@@ -325,14 +339,18 @@ export interface ElectronApiBridge {
   onAgentLiveEvent: (cb: (event: unknown) => void) => () => void;
 
   // ── 本地 Agent 工作台（离线，不依赖中台）────────────────────────────────
-  listSessions: () => Promise<LocalAgentResult<LocalSessionSummary[]>>;
+  listSessions: (options?: { includeDeleted?: boolean }) => Promise<LocalAgentResult<LocalSessionSummary[]>>;
   getSession: (id: string) => Promise<LocalAgentResult<LocalSession | null>>;
   createSession: (input: {
     goal: string;
     workspaceRoot: string;
     model: string;
   }) => Promise<LocalAgentResult<LocalSession>>;
-  sendMessage: (input: { id: string; message: string }) => Promise<LocalAgentResult<LocalSession>>;
+  sendMessage: (input: {
+    id: string;
+    message: string;
+    injectedMessages?: string[];
+  }) => Promise<LocalAgentResult<LocalSession>>;
   cancel: (id: string) => Promise<LocalAgentResult<LocalSession>>;
   decideApproval: (input: {
     id: string;
@@ -342,6 +360,15 @@ export interface ElectronApiBridge {
     reason?: string;
   }) => Promise<LocalAgentResult<LocalSession>>;
   deleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
+  renameSession: (id: string, title: string) => Promise<LocalAgentResult<LocalSession | null>>;
+  softDeleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
+  restoreSession: (id: string) => Promise<LocalAgentResult<{ restored: boolean }>>;
+  purgeSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
+  exportSession: (id: string) => Promise<LocalAgentResult<LocalSession | null>>;
+  /** 中台连接态：只读状态 / 显式探活 / 本机程序只读列表。 */
+  getConnectionStatus: () => Promise<LocalAgentResult<ConnectionStatusView>>;
+  probeConnection: () => Promise<LocalAgentResult<ConnectionStatusView>>;
+  listLocalPrograms: () => Promise<LocalAgentResult<LocalProgramView[]>>;
   getProviders: () => Promise<LocalAgentResult<LocalProviderView[]>>;
   saveProvider: (input: {
     id: string;

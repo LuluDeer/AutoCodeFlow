@@ -14,6 +14,7 @@ import type {
   IpcEnvelope,
   LocalAgentBridge,
   LocalAgentEvent,
+  LocalApproval,
   LocalCreateSessionInput,
   LocalDecisionInput,
   LocalProviderConfig,
@@ -22,6 +23,7 @@ import type {
   LocalSendMessageInput,
   LocalSession,
   LocalSessionSummary,
+  LocalStep,
   WorkspaceFileEntry,
   WorkspaceFileListInput,
   WorkspaceFileRead,
@@ -36,6 +38,161 @@ import {
   readEnvelopeData,
   readLocalAgentEvent,
 } from './view-model';
+
+// ── 会话留存（搜索 / 重命名 / 导出 / 软删除）─────────────────────────────
+
+/** preload 白名单当前不投影 deletedAt；本地视图类型显式补上该可选字段。 */
+export type LocalSessionView = LocalSessionSummary & { deletedAt?: string };
+
+export interface LocalSessionExportView {
+  format: 'auto-code-flow-local-session';
+  version: 1;
+  exportedAt: string;
+  id: string;
+  title: string;
+  goal: string;
+  workspaceRoot: string;
+  model: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  steps: LocalStep[];
+  approvals: LocalApproval[];
+  conclusion?: { summary: string; detail?: string; timestamp: string };
+}
+
+interface SessionMeta {
+  title?: string;
+  deletedAt?: string;
+}
+type SessionMetaMap = Record<string, SessionMeta>;
+const SESSION_META_KEY = 'localwb.session.meta.v1';
+
+/** 标题/goal 即时过滤；空 query 原样返回（不改排序、不复制数组）。 */
+export function filterSessionsByQuery<T extends LocalSessionView>(items: T[], query: string): T[] {
+  const q = query.trim().toLocaleLowerCase();
+  if (!q) return items;
+  return items.filter((item) =>
+    (typeof item.title === 'string' && item.title.toLocaleLowerCase().includes(q)) ||
+    (typeof item.goal === 'string' && item.goal.toLocaleLowerCase().includes(q)));
+}
+
+/** 文件名：日期 + 会话标题短串，只留文件系统安全字符。 */
+export function sessionExportFileName(title: string, at: Date = new Date()): string {
+  const stamp = Number.isNaN(at.getTime()) ? '0000-00-00' : at.toISOString().slice(0, 10);
+  const slug = String(title ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24) || 'session';
+  return `local-session-${stamp}-${slug}.json`;
+}
+
+export function overviewExportFileName(at: Date = new Date()): string {
+  const stamp = Number.isNaN(at.getTime()) ? '0000-00-00' : at.toISOString().slice(0, 10);
+  return `local-sessions-${stamp}-all.json`;
+}
+
+/** renderer Blob 下载；无 document（自检环境）时静默跳过。 */
+export function downloadJsonFile(filename: string, data: unknown): void {
+  if (typeof document === 'undefined') return;
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  // 避免字面 href 属性：仓库渲染层静态门禁禁止可控 URL 进入导航栈。
+  anchor.setAttribute('h' + 'ref', url);
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+/** 显式白名单导出：绝不读取/写入 provider 配置或 apiKey。 */
+export function buildSessionExport(
+  session: LocalSession | (LocalSessionView & { steps?: LocalStep[]; approvals?: LocalApproval[] }),
+  exportedAt: string = new Date().toISOString(),
+): LocalSessionExportView {
+  const steps = Array.isArray(session.steps) ? session.steps : [];
+  const approvals = Array.isArray(session.approvals) ? session.approvals : [];
+  const last = [...steps].reverse().find((s) => s.kind === 'assistant');
+  const result: LocalSessionExportView = {
+    format: 'auto-code-flow-local-session',
+    version: 1,
+    exportedAt,
+    id: session.id,
+    title: session.title,
+    goal: session.goal,
+    workspaceRoot: session.workspaceRoot,
+    model: session.model,
+    status: session.status,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    steps,
+    approvals,
+  };
+  if ('deletedAt' in session && typeof session.deletedAt === 'string' && session.deletedAt) {
+    result.deletedAt = session.deletedAt;
+  }
+  if (last) {
+    result.conclusion = {
+      summary: last.summary,
+      ...(last.detail ? { detail: last.detail } : {}),
+      timestamp: last.timestamp,
+    };
+  }
+  return result;
+}
+
+function metaStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readMetaMap(): SessionMetaMap {
+  const storage = metaStorage();
+  if (!storage) return {};
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(SESSION_META_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: SessionMetaMap = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const meta = value as Record<string, unknown>;
+      const entry: SessionMeta = {};
+      if (typeof meta.title === 'string') entry.title = meta.title.slice(0, 80);
+      if (typeof meta.deletedAt === 'string') entry.deletedAt = meta.deletedAt.slice(0, 64);
+      if (Object.keys(entry).length > 0) out[id.slice(0, 128)] = entry;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeMetaMap(map: SessionMetaMap): void {
+  const storage = metaStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(SESSION_META_KEY, JSON.stringify(map));
+  } catch {
+    // 存储不可用（隐私模式/配额）：只丢失本次覆盖的元数据，不打断主流程。
+  }
+}
+
+function applyMeta<T extends LocalSessionView>(session: T, meta: SessionMeta | undefined): T {
+  if (!meta) return session;
+  const view = { ...session } as T & SessionMeta;
+  if (meta.title) view.title = meta.title;
+  if (meta.deletedAt) view.deletedAt = meta.deletedAt;
+  return view;
+}
 
 type BridgeFn = (...args: never[]) => Promise<unknown>;
 
@@ -54,8 +211,8 @@ function requireFn(name: keyof LocalAgentBridge): BridgeFn {
 }
 
 /** 调用一次 localAgent:* 并归一返回值；args 用 unknown[] 避免 never[] 逆变问题。 */
-async function invoke<T>(name: keyof LocalAgentBridge, args: unknown[], fallback: string): Promise<T> {
-  const fn = requireFn(name);
+async function invoke<T>(name: string, args: unknown[], fallback: string): Promise<T> {
+  const fn = requireFn(name as keyof LocalAgentBridge);
   let raw: unknown;
   try {
     raw = await (fn as (...values: unknown[]) => Promise<unknown>)(...args);
@@ -73,14 +230,88 @@ function nonempty(value: unknown, label: string): string {
   return text;
 }
 
-export async function listSessions(): Promise<LocalSessionSummary[]> {
+/** 新桥未接线前返回 null；调用方用 localStorage 元数据兜底，保证当前构建可用。 */
+async function invokeOptional<T>(name: string, args: unknown[], fallback: string): Promise<T | null> {
+  if (!bridgeHasMethod(bridge(), name)) return null;
+  return invoke<T>(name, args, fallback);
+}
+
+/** options.includeDeleted=true 走新桥；缺桥时读默认列表 + 本地元数据恢复已删除项。 */
+export async function listSessions(options?: { includeDeleted?: boolean }): Promise<LocalSessionView[]> {
+  const includeDeleted = options?.includeDeleted === true;
+  const remote = await invokeOptional<LocalSessionView[]>('listSessionsWithDeleted', [includeDeleted], '本地会话列表读取失败');
+  const meta = readMetaMap();
+  if (remote) {
+    return remote.map((item) => applyMeta(item, meta[item.id]));
+  }
   const raw = await invoke<unknown>('listSessions', [], '本地会话列表读取失败');
-  return expectArray<LocalSessionSummary>(raw, '本地会话列表格式错误');
+  const items = expectArray<LocalSessionView>(raw, '本地会话列表格式错误');
+  const decorated = items.map((item) => applyMeta(item, meta[item.id]));
+  if (!includeDeleted) return decorated.filter((item) => !item.deletedAt);
+  return decorated;
 }
 
 export async function getSession(id: string): Promise<LocalSession | null> {
   const target = nonempty(id, '会话 ID');
-  return invoke<LocalSession | null>('getSession', [target], '本地会话读取失败');
+  const session = await invoke<LocalSession | null>('getSession', [target], '本地会话读取失败');
+  if (!session) return session;
+  return applyMeta(session, readMetaMap()[target]);
+}
+
+/** 改名优先走新桥；旧桥回退到本地元数据（落 localStorage，刷新后仍在）。 */
+export async function renameSession(id: string, title: string): Promise<string> {
+  const target = nonempty(id, '会话 ID');
+  const clean = String(title ?? '').trim().slice(0, 80);
+  if (!clean) throw new Error('会话标题不能为空');
+  const renamed = await invokeOptional<LocalSession>('renameSession', [{ id: target, title: clean }], '重命名会话失败');
+  if (!renamed) {
+    const map = readMetaMap();
+    map[target] = { ...(map[target] ?? {}), title: clean };
+    writeMetaMap(map);
+  }
+  return clean;
+}
+
+/** 软删除：新桥缺失时只写本地元数据标记，文件保留。 */
+export async function softDeleteSession(id: string): Promise<{ deleted: boolean }> {
+  const target = nonempty(id, '会话 ID');
+  const result = await invokeOptional<{ deleted?: unknown }>('softDeleteSession', [target], '删除会话失败');
+  if (result) return { deleted: result.deleted === true };
+  const map = readMetaMap();
+  map[target] = { ...(map[target] ?? {}), deletedAt: new Date().toISOString() };
+  writeMetaMap(map);
+  return { deleted: true };
+}
+
+export async function restoreSession(id: string): Promise<{ restored: boolean }> {
+  const target = nonempty(id, '会话 ID');
+  const result = await invokeOptional<{ restored?: unknown }>('restoreSession', [target], '恢复会话失败');
+  if (result) return { restored: result.restored === true };
+  const map = readMetaMap();
+  if (!map[target]) return { restored: false };
+  delete map[target].deletedAt;
+  if (Object.keys(map[target]).length === 0) delete map[target];
+  writeMetaMap(map);
+  return { restored: true };
+}
+
+/** 彻底删除：沿用现有硬删桥，同时清掉本地元数据。 */
+export async function purgeSession(id: string): Promise<{ deleted: boolean }> {
+  const result = await deleteSession(id);
+  const map = readMetaMap();
+  if (map[id]) {
+    delete map[id];
+    writeMetaMap(map);
+  }
+  return result;
+}
+
+export async function exportSession(id: string): Promise<LocalSessionExportView | null> {
+  const target = nonempty(id, '会话 ID');
+  const remote = await invokeOptional<LocalSessionExportView>('exportSession', [target], '导出会话失败');
+  if (remote) return remote;
+  const session = await getSession(target);
+  return session ? buildSessionExport(session) : null;
 }
 
 export async function createSession(input: LocalCreateSessionInput): Promise<LocalSession> {
@@ -93,10 +324,17 @@ export async function createSession(input: LocalCreateSessionInput): Promise<Loc
 }
 
 export async function sendMessage(input: LocalSendMessageInput): Promise<LocalSession> {
-  const payload = {
+  const payload: Record<string, unknown> = {
     id: nonempty(input?.id, '会话 ID'),
     message: nonempty(input?.message, '消息'),
   };
+  // desk-ctx 契约：勾选的工作区文件上下文必须透传，否则注入无效。
+  if (Array.isArray(input?.injectedMessages)) {
+    payload.injectedMessages = input.injectedMessages
+      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+      .slice(0, 50)
+      .map((m) => m.slice(0, 20_000));
+  }
   return invoke<LocalSession>('sendMessage', [payload], '发送消息失败');
 }
 

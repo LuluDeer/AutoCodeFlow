@@ -3,7 +3,7 @@
  * Collapses on narrow screens; the parent owns the collapse state so the same
  * rail can be shown as a drawer on mobile.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   PlusOutlined,
@@ -88,10 +88,15 @@ export interface WorkbenchSessionRailProps {
   onStarter: (starter: { prompt: string; kind: Starter['kind']; cadence: ComposerCadence }) => void;
   onRestore: (id: string) => void;
   onReload: () => void;
+  total?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }
 
 export default function WorkbenchSessionRail({
   sessions, state, error, activeId, onNew, onStarter, onRestore, onReload,
+  total = 0, hasMore = false, loadingMore = false, onLoadMore,
 }: WorkbenchSessionRailProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -110,6 +115,14 @@ export default function WorkbenchSessionRail({
       );
     });
   }, [sessions, query, status, kind]);
+
+  // 后端列表接口目前只支持 page/pageSize（无服务端筛选参数）：筛选前先把后续页
+  // 拉到内存，保证用户筛到 3 个月前的会话时看的不是「只查了前 50 条」的假空。
+  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  useEffect(() => {
+    if (!filterActive || !hasMore || loadingMore) return;
+    onLoadMore?.();
+  }, [filterActive, hasMore, loadingMore, onLoadMore]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 12 }} data-testid="workbench-rail">
@@ -248,6 +261,24 @@ export default function WorkbenchSessionRail({
             })}
           </Space>
         )}
+        {total > 0 ? (
+          <div style={{ marginTop: 8, textAlign: 'center' }}>
+            <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+              {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
+            </Text>
+            {hasMore ? (
+              <Button
+                size="small"
+                block
+                data-testid="workbench-session-load-more"
+                loading={loadingMore}
+                onClick={onLoadMore}
+              >
+                {t('diagwb.session.loadMore')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

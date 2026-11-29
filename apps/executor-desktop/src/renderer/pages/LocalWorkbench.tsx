@@ -60,7 +60,15 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
 
         <SessionRail
           bridgeOk={c.bridgeOk}
-          sessions={c.sessions}
+          sessions={c.visibleSessions}
+          query={c.query}
+          showDeleted={c.showDeleted}
+          onQueryChange={c.setQuery}
+          onToggleShowDeleted={() => void c.toggleShowDeleted()}
+          onRename={(id, title) => void c.rename(id, title)}
+          onRestore={(id) => void c.restore(id)}
+          onExport={(id) => void c.exportOne(id)}
+          onExportAll={() => void c.exportAll()}
           selectedId={c.selectedId}
           models={c.models}
           goal={c.goal}
@@ -90,6 +98,11 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
           activeSession={c.activeSession}
           sessionsCount={c.sessions.length}
           modelsCount={c.models.length}
+          guide={c.guide}
+          guideGoal={c.goal}
+          onGuideGoalChange={c.setGoal}
+          onGuideAction={c.guideAction}
+          onGuideCreate={() => void c.create()}
           steps={c.steps}
           approvals={c.approvals}
           detailError={c.detailError}
