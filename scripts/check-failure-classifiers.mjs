@@ -31,6 +31,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -360,7 +361,9 @@ async function importStrippedTypeScript(absPath) {
   const path = await import("node:path");
   const src = fs.readFileSync(absPath, "utf8");
   const stripped = stripTypeScriptTypes(src, { mode: "strip" });
-  const tmp = path.join(os.tmpdir(), `dsh-failure-classifier-${process.pid}-${Date.now()}.mjs`);
+  // 同进程连续加载两份 TS 时 Date.now() 可能落在同一毫秒 ⇒ 路径相同 ⇒
+  // Node ESM 按 URL 缓存模块，第二份拿到的是第一份（反证 ③ 因此假绿）。用 UUID 保证每次唯一。
+  const tmp = path.join(os.tmpdir(), `dsh-failure-classifier-${process.pid}-${randomUUID()}.mjs`);
   fs.writeFileSync(tmp, stripped, "utf8");
   try {
     return await import(`file://${tmp}`);
