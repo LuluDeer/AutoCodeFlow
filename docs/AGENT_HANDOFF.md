@@ -5,6 +5,34 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-11-29 · 外部接管前端专项优化轮：真机逐页审 UI + 两端体验真修 + 守卫 Windows 兼容）
+
+**方向来源**：用户以「新接管项目的外部专业前端工程师」身份要求对中台与桌面客户端前端全面优化，真实站在使用者视角审页面（尤其桌面客户端），并明确警告旧设计与旧测试不可盲信。本轮不派子 agent（用户未要求多 agent），主会话直做；探查一律 CodeGraph CLI 优先（MCP busy 时按 AGENTS.md 兜底）。
+
+**审计手段（不信任旧测试的前提）**：① 桌面 `e2e/ui-deep-scan.cjs --fixture=rich --shots=all --sizes=760x560,1024x700,1440x900` 92 态几何零问题；169 个 dead-control 全为 `.log-line-tool` 悬停按钮，components.css 已有 `:focus-within` 显现 ⇒ 扫描器噪声，不改。深扫不覆盖 LocalWorkbench/AcfConsole ⇒ 自写真 Electron + 本地 HTTP stub 截图脚本补盲（产物 `e2e/.wb-shots/01..17`，脚本用完已删）。② 中台 `scripts/ux-walkthrough.mjs` 真浏览器走查：report 的 JS-ERR 实为 antd v6 弃用告警 + useForm 未连接 + 4 个 404；CodeGraph 核实 4 端点后端真实存在 ⇒ 纯走查夹具缺口，已补。③ 逐张目视截图揪出旧测试没钉住的真缺陷（见下）。
+
+**桌面客户端交付（使用者视角真缺陷）**
+- 状态页 hero 与右栏「打开工作台 / 连接中台工作台」同调一个 IPC，纯重复 ⇒ 删重复按钮，保留语义改名「中台工作台」。
+- 应用表行内操作换行、「⋯」孤行 ⇒ 「打开目录」收进 ⋯ 菜单首项 + 操作列 nowrap。
+- 工作台首启沙箱警告与失败诊断卡被 flex 横排挤成竖排断行 ⇒ 警告整行自然换行 + 按钮独立行；失败卡改 head + 定义列表网格（保留 failure-card/failure-cta testid 与全部诊断键）。
+- 失败根因横幅与诊断卡重复 ⇒ 去重条件渲染。
+- 侧栏新建表单常驻全量展开占 ~450px、会话列表只见 1.5 条 ⇒ 紧凑态（`formOpen ?? firstRun` 派生式，首会话创建自动收起；不引入 useEffect 同步，兼容 first-run selftest 的 React stub）。
+- 步骤「⋯ 操作」孤行在卡片外 ⇒ 经 StepRow actions prop 收进卡片头时间戳旁。
+- inspector 用量面板整屏「—」占位 ⇒ 无数据步骤时诚实空态。
+- 会话行操作按钮常驻占行高 ⇒ 悬停/聚焦浮层；审批拒绝原因输入框浏览器默认宽截断 placeholder ⇒ 260px；ConnectionPanel 未连接仍写「重新连接」⇒ 「连接」；操作台未配置空态贴左上且暴露 adminApiUrl 原始键名 ⇒ 居中 + 用户语言。
+
+**中台交付**：dashboard CTA 被 flex stretch 拉成整行宽 ⇒ alignSelf 收拢；cockpit 审批卡 md 半宽右留空白 ⇒ Col xs24（IA 结构不动，boss-cockpit 测试仍钉）；workbench rail 两个无标签「全部」下拉 ⇒ 「全部状态 / 全部类型」可见语义（zh/en 新键成对）；sop-from-video 无草稿时 effect 调 resetFields 触发 useForm 告警 ⇒ effect guard；**antd v6 弃用 prop 全量迁移 18 文件 35 处**（Alert title / Select suffix / Space orientation / Drawer size / Modal destroyOnHidden），并给 antd-deprecation-clean 测试加**全源码扫**（walkTsx + DEPRECATED_PROP_SWEEP，排除 __tests__、stripComments）防复发。
+
+**守卫/基建 Windows 兼容（本轮验收必须，最小修）**：① run-guards-chain.mjs `spawn("npm")` 无 shell 在 Windows 必 ENOENT（npm 是 .cmd shim）⇒ win32 走 shell + taskkill /T 清子树；② check-user-facing-language.mjs 扫描键反斜杠 vs 基线正斜杠 ⇒ 同 3 条误报「新增+陈旧」双红 ⇒ 复合键路径段统一正斜杠（posixKey，selftest 29/29 + 真树 8/8 转绿）；③ result-util.selftest 与 ctx-file-injection.spec 的 symlink 子例在 Windows 非开发者模式 EPERM ⇒ 环境降级跳过并 console/annotation 声明（Linux CI 仍真测）；④ local-agent.selftest ㉛ 内联样式锚点按新实现重签为 CSS 类断言；⑤ size-caps 基线重签两处（ux-walkthrough 1419→1438、AppsPage functionLines 869→872，why 写明本轮原因）。
+
+**验收（分级注明）**：最高级 = **真机第 4 级**。桌面真机 E2E 子集 **17/17**（true-journey / rewind-scope / offline-journey / ctx-file-injection / n10-desktop / cold-resume / connection-state / desktop-smoke，1 worker）；桌面 typecheck:renderer + build:renderer + test:renderer 全链绿；中台生产构建（tsc -b + vite）绿；中台 vitest 受影响子集 80 + antd 单文件 11 绿；中台真浏览器走查第三轮 **A 级 0 / console error 0 / warning 0 / 404 缺口 0 / 溢出 0 / 暗色干净**，登录真实 POST 后落地 /workbench、版本历史抽屉 375/600 可达、成员抽屉关闭钮可点。走查自身三处过期断言已修（close 按钮只在可见浮层根内查——关闭仍挂载的 Modal 曾致 rect 0 误报，实测探针证实；版本历史经 preTrigger 先开「更多」菜单；登录落地断言 /dashboard→/workbench 对齐 homePathForRole）。
+
+**守卫链全量（135 段）本机 Windows 首跑：111 ok / 24 红**，红段经逐段单跑 triage **全部落在本次改动面之外**——① Windows 环境：Python 缺失（ssrf-parity / protocol-three-way / cross-end / failure-classifiers×2）、YAML 解析器缺失（workflow-yaml）、node native crash/OOM（constant-time / lint:api / lint:node-sdk / guard-liveness coverage / e2e-migration-readiness 的 WSL+ENOMEM）、慢盘性能误报（live-specs-wired 3.7s>2s 上限，守卫本体通过）、jest-flags 临时夹具无 node_modules 结构红；② 存量内容欠账：mcp-tool-surface 56≠63、sanitize-parity 第二份字面量、test:docs 的 .codeartsdoer/.qoder junk、conditional-writes 1/55 路径分隔同族；③ 瞬态/已修：size-caps 与 user-facing-language 是链跑在修复落盘前的旧红（单跑已绿）、infra-doc-counts 与 desktop-bundle-drift 单跑绿（并发瞬态）、mutation-residue 链跑时工作树未提交故红（提交后单跑绿）。**本轮改动相关守卫全绿**（lint:web / lint:desktop / renderer 全链 / vitest 子集 / size-caps / language / e2e / 走查），无一段红可归因本 diff。另：修复后状态页/应用表两态深扫复验因本机 Electron 启动进程连续三次 native crash（0xC0000409 等，与链内崩溃同族）未能产出 after 截图，该两处由 selftest 锚点 + 真机 E2E（desktop-smoke / true-journey）背书；工作台与中台 after 截图已目验。
+
+**未达/后续**：① 已知小项记录在案非阻塞：tasks 表「下次执行」表头换行与最近执行时长断行、composer 空闲态「取消」语义、深扫 dead-control 噪声（已有 focus-within）；② Windows 无 Python/YAML 解析器导致的链红需环境补齐或 CI（Linux）口径验收；③ mcp 工具数/sanitize/docs 存量欠账另轮清；④ 真中台多用户审批端到端仍无凭据；⑤ 本轮提交 develop，未 push（用户偏好）。
+
+---
+
 ## 本次交接（2026-11-29 · 空降负责人第三十六轮：relay 动态化 + 并发闸 + 多项目工作区）
 
 **方向来源**：用户「处在目标时，请自己给自己新目标和方向编排推进」。本轮先派 2 路调研（多项目工作区 / 红队找遗留），红队抓出两个 P0：relay 会话在冷启动配置后必失败、20 会话重启会并发风暴；工作区调研抓出「选目录不记忆、无项目维度」。派 3 路实现。策略不变：实现 agent 只写码轻验，lead 独占集成与串行重验（E2E 一律带 config，1 worker）。
