@@ -161,9 +161,9 @@ test.describe('真 UI 点击离线工作台旅程', () => {
       const guide = panel.locator('[data-testid="first-run-inline-guide"]');
       const step1 = guide.locator('[data-step="1"]');
       if (await step1.isEnabled()) {
-        // Windows 默认窗口下 rail 滚动区可能没把引导行滚进 viewport。
+        // 引导行已置顶，仍保留 scrollIntoView 兜底窄窗。
         await step1.scrollIntoViewIfNeeded();
-        await step1.click({ force: true });
+        await step1.click();
       } else await panel.locator('.localwb-capability button').first().click();
       await expect(win.locator('#config-panel')).toBeVisible({ timeout: 15_000 });
       await expect(win.locator('#config-panel')).toContainText('journey-stub', { timeout: 15_000 });
@@ -174,13 +174,13 @@ test.describe('真 UI 点击离线工作台旅程', () => {
       await expect(panel.locator('select option[value="journey-stub"]')).toHaveCount(1, { timeout: 15_000 });
 
       await guide.locator('[data-step="2"]').scrollIntoViewIfNeeded();
-      await guide.locator('[data-step="2"]').click({ force: true });
+      await guide.locator('[data-step="2"]').click();
       await expect(panel.locator('.localwb-pick-row input')).toHaveValue(workspace, { timeout: 15_000 });
       const step3 = guide.locator('[data-step="3"]');
-      if (await step3.isEnabled()) { await step3.scrollIntoViewIfNeeded(); await step3.click({ force: true }); } // 未默认可执行时真点一键启用
+      if (await step3.isEnabled()) { await step3.scrollIntoViewIfNeeded(); await step3.click(); } // 未默认可执行时真点一键启用
       await expect(guide.locator('[data-step="3"][data-done="true"]')).toBeVisible({ timeout: 15_000 });
       await guide.locator('[data-step="4"]').scrollIntoViewIfNeeded();
-      await guide.locator('[data-step="4"]').click({ force: true });
+      await guide.locator('[data-step="4"]').click();
       await expect(panel.locator('#localwb-guide-goal')).toBeFocused();
 
       // ③ 真 UI 填写目标/选模型/点「新建并运行」。

@@ -151,6 +151,32 @@ export default function SessionRail({
         className="localwb-new"
         onSubmit={(e) => { e.preventDefault(); onCreate(); }}
       >
+        {firstRun ? (
+          <div
+            className="localwb-inline-guide"
+            data-testid="first-run-inline-guide"
+            aria-label={tSession('localWb3.guide.inlineTitle')}
+            style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0', fontSize: 11 }}
+          >
+            {([1, 2, 3, 4] as const).map((step) => {
+              const done = step === 1 ? guide.providerDone : step === 2 ? guide.workspaceDone
+                : step === 3 ? guide.execDone : guide.goalDone;
+              const labelKey = step === 1 ? 'localWb3.guide.step1' : step === 2 ? 'localWb3.guide.step2'
+                : step === 3 ? 'localWb3.guide.step3' : 'localWb3.guide.step4';
+              const actionKey = step === 1 ? 'localWb3.guide.goConfig' : step === 2 ? 'localWb3.guide.pick'
+                : step === 3 ? 'localWb3.guide.execAutoShort' : 'localWb3.guide.goActionGoal';
+              return (
+                <button
+                  key={step} type="button" data-step={step} data-done={done ? 'true' : 'false'}
+                  style={{ fontSize: 11, padding: '2px 6px' }} disabled={done}
+                  onClick={() => onGuideAction(step)}
+                >
+                  {done ? '✓' : '○'} {tSession(labelKey)} · {tSession(actionKey)}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <label className="localwb-field">
           <span>{t('localWb.new.goal')}</span>
           <textarea
@@ -215,32 +241,6 @@ export default function SessionRail({
             <button type="button" className="btn btn-sm btn-outline" onClick={onEnableExec} disabled={busy}>
               {lt('localWb2.exec.enableStandard')}
             </button>
-          </div>
-        ) : null}
-        {firstRun ? (
-          <div
-            className="localwb-inline-guide"
-            data-testid="first-run-inline-guide"
-            aria-label={tSession('localWb3.guide.inlineTitle')}
-            style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0', fontSize: 11 }}
-          >
-            {([1, 2, 3, 4] as const).map((step) => {
-              const done = step === 1 ? guide.providerDone : step === 2 ? guide.workspaceDone
-                : step === 3 ? guide.execDone : guide.goalDone;
-              const labelKey = step === 1 ? 'localWb3.guide.step1' : step === 2 ? 'localWb3.guide.step2'
-                : step === 3 ? 'localWb3.guide.step3' : 'localWb3.guide.step4';
-              const actionKey = step === 1 ? 'localWb3.guide.goConfig' : step === 2 ? 'localWb3.guide.pick'
-                : step === 3 ? 'localWb3.guide.execAutoShort' : 'localWb3.guide.goActionGoal';
-              return (
-                <button
-                  key={step} type="button" data-step={step} data-done={done ? 'true' : 'false'}
-                  style={{ fontSize: 11, padding: '2px 6px' }} disabled={done}
-                  onClick={() => onGuideAction(step)}
-                >
-                  {done ? '✓' : '○'} {tSession(labelKey)} · {tSession(actionKey)}
-                </button>
-              );
-            })}
           </div>
         ) : null}
         {firstRun ? (
