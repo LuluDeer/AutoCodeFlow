@@ -319,6 +319,8 @@ export class AgentController {
      * 的「非法深链安全回落、绝不 400」同一契约），绝不因一个坏 query 让整页 500。
      */
     @Query("since") since?: string,
+    // Round16 读面过滤：追加在末尾，既有定位参数装配的 spec 不受影响。
+    @CurrentUser() user?: AuthUser | null,
   ) {
     const result = await this.sessions.list({
       kind,
@@ -335,6 +337,7 @@ export class AgentController {
       page: page ? parseInt(page, 10) : undefined,
       pageSize: pageSize ? parseInt(pageSize, 10) : undefined,
       since: parseSinceParam(since),
+      viewer: user ?? null,
     });
     return result;
   }

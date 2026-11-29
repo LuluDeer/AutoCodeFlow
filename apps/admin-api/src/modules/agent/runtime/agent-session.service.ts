@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { UserRole } from "../../users/entities/user.entity";
 import { Cron } from "@nestjs/schedule";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, LessThan, Not, Repository } from "typeorm";
@@ -704,6 +705,12 @@ export class AgentSessionService {
     since?: Date;
     page?: number;
     pageSize?: number;
+    /**
+     * Round16 读面过滤：只有 HTTP 列表传 viewer；内部调用（收件箱/SOP 兜底等）
+     * 省略即旧行为。AgentSession 无 executorId 列，唯一真实归属列是 createdBy
+     * （`user:<username>` / `system:<...>`），故按发起用户名收口。
+     */
+    viewer?: { username?: string; role?: UserRole } | null;
   }): Promise<{ items: AgentSession[]; total: number }> {
     // NaN 守卫（R3 后端遗留）：HTTP 层 parseInt("abc")=NaN 会穿透下面的
     // Math.max/Math.min 钳制（Math.max(1, NaN)=NaN），NaN 直达 skip/take
@@ -728,6 +735,15 @@ export class AgentSessionService {
     // R279：可选时间下界（缺省 ⇒ 不加谓词，旧行为不变）。
     if (options.since)
       qb.andWhere("s.createdAt >= :since", { since: options.since });
+    // Round16：ADMIN / 无主体不过滤；普通用户只看自己发起的会话；
+    // 无 username（API-Key 等）fail-closed 空集。system:* 会话无人类归属 ⇒ 不可见。
+    if (options.viewer && options.viewer.role !== UserRole.ADMIN) {
+      if (options.viewer.username)
+        qb.andWhere("s.createdBy = :__viewer", {
+          __viewer: `user:${options.viewer.username}`,
+        });
+      else qb.andWhere("1 = 0");
+    }
     qb.orderBy("s.createdAt", "DESC")
       .skip((page - 1) * pageSize)
       .take(pageSize);

@@ -226,8 +226,16 @@ export class ApplicationController {
   // @Query 一律推断成 required: true。
   @ApiQuery({ name: "projectId", required: false, type: String })
   // AUTH-01: 可选 projectId 过滤（"default" = 默认项目视图，含未分配行）。
-  findAll(@Query("projectId") projectId?: string) {
-    return this.svc.findAll(projectId);
+  // Round6: 显式透传当前用户——ADMIN/无用户由 service 走原路径，普通用户
+  // 由 service 按绑定设备收口读面（无部署的公共应用仍保留）。
+  findAll(
+    @Query("projectId") projectId?: string,
+    @CurrentUser() user?: { id: number; role?: UserRole } | null,
+  ) {
+    // 无 user（存量直调/内部调用）时保持原调用形状：只传 projectId。
+    return user
+      ? this.svc.findAll(projectId, user)
+      : this.svc.findAll(projectId);
   }
 
   @Get(":id")
@@ -240,8 +248,12 @@ export class ApplicationController {
   // F-41（UIUX 审计 P1-2）：应用详情是审计在列的深链之一（/applications/abc
   // 旧实现 500）——非 UUID 在进 service/DB 前先 400（第一道防线；全局 22P02
   // 兜底映射见 http-exception.filter）。
-  findById(@Param("id", ParseUuidShapePipe) id: string) {
-    return this.svc.findById(id);
+  // Round6: 非属主且非公共应用在 service 层 404（与不存在同形）。
+  findById(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: { id: number; role?: UserRole } | null,
+  ) {
+    return user ? this.svc.findById(id, user) : this.svc.findById(id);
   }
 
   // R1: application lifecycle (create/update/delete) plus all deployment

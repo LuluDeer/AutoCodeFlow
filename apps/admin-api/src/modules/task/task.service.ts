@@ -49,6 +49,8 @@ import {
   normalizeTaskPriority,
 } from "./entities/task.entity";
 import { UserRole } from "../users/entities/user.entity";
+// Round16 读面过滤：只读复用绑定服务的 listBoundExecutorIds（不改绑定服务）。
+import type { ExecutorBindingService } from "../executor/executor-binding.service";
 import {
   TaskExecution,
   ExecutionStatus,
@@ -588,6 +590,16 @@ const TASK_LIST_EQUALITY_FILTERS = [
   "triggerType",
   "applicationId",
 ] as const;
+
+/**
+ * Round16 GET /tasks 读面归属判据（全部来自真实实体列）：
+ * - `ownerUserId`：Task 实体列（NF-03，create 时落 user.id）；
+ * - `executorId`：Task 实体列（R6 任务级 pinning），与绑定设备 id 同域可比。
+ * null = 不过滤（ADMIN / 内部调用）；userId+executorIds = OR 归属。
+ */
+type TaskListReadFilterUser =
+  { id?: number; role?: UserRole } | null | undefined;
+type TaskListReadFilter = { userId?: number; executorIds: string[] } | null;
 
 @Injectable()
 export class TaskService implements OnModuleInit {
@@ -1202,6 +1214,10 @@ export class TaskService implements OnModuleInit {
     private readonly artifactIndexRepo?: Repository<ExecutionArtifactRow> | null,
     @Optional()
     private readonly taskModuleSystemConfig?: SystemConfigService | null,
+    // Round16：追加末尾且 @Optional——既有 spec 的定位参数装配不位移；
+    // 生产由 TaskModule 已 import 的 ExecutorModule 导出该 provider。
+    @Optional()
+    private readonly bindings?: ExecutorBindingService | null,
   ) {
     // R-26（DEEP_REVIEW 0ef3bbe）: 关键 @Optional 依赖缺失时降级不可观测——
     // 事件总线/审计静默缺失会让终态事件不发、依赖触发审计不写。生产装配下这些
@@ -1802,7 +1818,20 @@ export class TaskService implements OnModuleInit {
     await this.taskVersioning.renameDependencyAlias(taskId, oldName, newName);
   }
 
-  async findAll(p: ListTasksQueryDto) {
+  /** ADMIN / 无主体 → null（零变化）；其他用户 → 本人创建 ∪ 绑定设备上的任务。 */
+  private async readFilterForList(
+    user: TaskListReadFilterUser,
+  ): Promise<TaskListReadFilter> {
+    if (!user || user.role === UserRole.ADMIN) return null;
+    const executorIds =
+      this.bindings && user.id
+        ? await this.bindings.listBoundExecutorIds(user.id)
+        : [];
+    return { userId: user.id, executorIds };
+  }
+
+  async findAll(p: ListTasksQueryDto, user?: TaskListReadFilterUser) {
+    const readFilter = await this.readFilterForList(user);
     // F-10（DEEP_REVIEW 0ef3bbe）: 轻量投影——?fields=id,name 时只 select
     // 白名单列，跳过 params/secrets/glueSource 等重量列。非法字段 400。
     // （前置解析与 lastStatus 分支共用：两条路径的投影/排序语义必须一致。）
@@ -1867,7 +1896,7 @@ export class TaskService implements OnModuleInit {
     // 不带 cursor 时下面一行都不执行，旧路径逐字节不变。
     if (p.cursor !== undefined && p.cursor !== null) {
       this.assertCursorCompatibleWithQuery(p);
-      return this.findAllByKeyset(p, select);
+      return this.findAllByKeyset(p, select, readFilter);
     }
 
     // P2-18: lastStatus（最近一次执行状态）——执行维度的派生过滤，Task 实体
@@ -1878,11 +1907,11 @@ export class TaskService implements OnModuleInit {
       const [[sortKey, dir]] = Object.entries(order) as Array<
         [string, "ASC" | "DESC"]
       >;
-      return this.findAllByLastStatus(p, select, sortKey, dir);
+      return this.findAllByLastStatus(p, select, sortKey, dir, readFilter);
     }
 
     // 过滤条件装配（抽成私有方法，keyset 分支复用同一份，杜绝两套过滤漂移）
-    const where = this.buildTaskListWhere(p);
+    const where = this.buildTaskListWhere(p, readFilter);
 
     const [list, total] = await this.taskRepo.findAndCount({
       where,
@@ -1915,6 +1944,7 @@ export class TaskService implements OnModuleInit {
    */
   private buildTaskListWhere(
     p: ListTasksQueryDto,
+    readFilter?: TaskListReadFilter,
   ): Record<string, unknown> | Record<string, unknown>[] {
     const base: Record<string, unknown> = {
       status: Not(TaskStatus.DELETED),
@@ -1937,23 +1967,30 @@ export class TaskService implements OnModuleInit {
     // 关键字检索：name OR description。两个数组元素各自带上 base 的全部
     // AND 条件（TypeORM 的数组语义是元素间 OR，元素内 AND）——否则
     // runtime/projectId 等过滤会被 OR 短路掉。
-    if (p.q) {
-      const like = `%${escapeLikePattern(p.q)}%`;
-      return [
-        // name 分支：base 已有 name 过滤时并列（And）而非覆盖。
-        {
-          ...base,
-          name:
-            nameFilter !== undefined
-              ? And(nameFilter, ILike(like) as never)
-              : ILike(like),
-        },
-        // description 可空：NULL ILIKE x 结果为 NULL（非 true），自然不命中，
-        // 无需 COALESCE。base.name（若存在）仍在此分支生效（元素内 AND）。
-        { ...base, description: ILike(like) },
-      ];
-    }
-    return base;
+    const branches: Record<string, unknown>[] = p.q
+      ? [
+          // name 分支：base 已有 name 过滤时并列（And）而非覆盖。
+          {
+            ...base,
+            name:
+              nameFilter !== undefined
+                ? And(nameFilter, ILike(`%${escapeLikePattern(p.q)}%`) as never)
+                : ILike(`%${escapeLikePattern(p.q)}%`),
+          },
+          // description 可空：NULL ILIKE x 结果为 NULL（非 true），自然不命中，
+          // 无需 COALESCE。base.name（若存在）仍在此分支生效（元素内 AND）。
+          { ...base, description: ILike(`%${escapeLikePattern(p.q)}%`) },
+        ]
+      : [base];
+    if (!readFilter) return branches.length === 1 ? branches[0] : branches;
+    // 归属谓词与 q 的 OR 分支做笛卡尔积：数组 where 元素内 AND、元素间 OR，
+    // 故搜索与归属两个维度都不会被对方短路。
+    const owners: Record<string, unknown>[] = [];
+    if (readFilter.userId) owners.push({ ownerUserId: readFilter.userId });
+    if (readFilter.executorIds.length)
+      owners.push({ executorId: In(readFilter.executorIds) });
+    if (!owners.length) owners.push({ id: IsNull() }); // PK 非空 ⇒ 恒不命中
+    return branches.flatMap((b) => owners.map((o) => ({ ...b, ...o })));
   }
 
   /**
@@ -2092,6 +2129,7 @@ export class TaskService implements OnModuleInit {
   private async findAllByKeyset(
     p: ListTasksQueryDto,
     select: Record<string, true> | undefined,
+    readFilter?: TaskListReadFilter,
   ) {
     // 空串 = 调用方显式声明的 keyset 起点（见 getExecutions 的同款约定）；
     // 非空则必须是合法游标，否则 400 —— 绝不降级到 OFFSET 分支。
@@ -2108,7 +2146,7 @@ export class TaskService implements OnModuleInit {
     // qb.where 接受对象**数组**并按 "(a) OR (b)" 加括号拼接（实测 typeorm
     // 1.1.1 getWhereCondition → createWhereConditionExpression），与
     // findAndCount 的数组 where 语义完全一致——故两条路径不会漂移。
-    qb.where(this.buildTaskListWhere(p) as never);
+    qb.where(this.buildTaskListWhere(p, readFilter) as never);
 
     // total 必须在加游标谓词之前取（理由同 getExecutionsByKeyset：typeorm 的
     // COUNT 保留 WHERE，getManyAndCount 会把「共 N 条」算成「剩余 N 条」）。
@@ -2314,6 +2352,7 @@ export class TaskService implements OnModuleInit {
     select: Record<string, true> | undefined,
     sortKey: string,
     dir: "ASC" | "DESC",
+    readFilter?: TaskListReadFilter,
   ) {
     const qb = this.taskRepo.createQueryBuilder("task");
 
@@ -2355,6 +2394,24 @@ export class TaskService implements OnModuleInit {
           __projectId: p.projectId,
         });
       }
+    }
+
+    // Round16 归属过滤：手写 qb 分支必须与对象 where 同口径。
+    if (readFilter) {
+      const parts: string[] = [];
+      const params: Record<string, unknown> = {};
+      if (readFilter.userId) {
+        parts.push("task.ownerUserId = :__viewerOwner");
+        params.__viewerOwner = readFilter.userId;
+      }
+      if (readFilter.executorIds.length) {
+        parts.push("task.executorId IN (:...__viewerExecutors)");
+        params.__viewerExecutors = readFilter.executorIds;
+      }
+      qb.andWhere(
+        parts.length ? `(${parts.join(" OR ")})` : "task.id IS NULL",
+        params,
+      );
     }
 
     // lastStatus EXISTS：关联子查询（te/te2 引用外层别名 task 的行）

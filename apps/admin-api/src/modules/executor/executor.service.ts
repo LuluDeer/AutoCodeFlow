@@ -4169,7 +4169,11 @@ export class ExecutorService implements OnModuleInit {
     }
   }
 
-  findAll() {
+  /**
+   * Round16：`visibleIds` 是 HTTP 层算出的**绑定设备 id 集合**；null/undefined
+   * = 不按归属收口（ADMIN / 内部调用逐字节走旧路径）。空数组 fail-closed。
+   */
+  findAll(visibleIds?: readonly string[] | null) {
     // Cap the result set: an admin UI listing does not need every historical executor.
     // Use pagination if the UI needs more — the ExecutorListPage supports filters/search.
     // 上限值经 EXECUTOR_LIST_LIMIT 导出并由 getRuntimeConfig() 回传前端，
@@ -4181,14 +4185,24 @@ export class ExecutorService implements OnModuleInit {
     // 门禁关 / 执行器未上报版本 → true（isVersionCompliant 宽松语义）。
     const minVersion =
       this.configService.get<string>("executor.minVersion") || "";
+    const project = (rows: Executor[]) =>
+      rows.map((e) => ({
+        ...e,
+        versionCompliant: isVersionCompliant(e.executorVersion, minVersion),
+      }));
+    if (visibleIds === null || visibleIds === undefined) {
+      return this.repo
+        .find({ order: { createdAt: "DESC" }, take: EXECUTOR_LIST_LIMIT })
+        .then(project);
+    }
+    if (!visibleIds.length) return Promise.resolve([]);
     return this.repo
-      .find({ order: { createdAt: "DESC" }, take: EXECUTOR_LIST_LIMIT })
-      .then((rows) =>
-        rows.map((e) => ({
-          ...e,
-          versionCompliant: isVersionCompliant(e.executorVersion, minVersion),
-        })),
-      );
+      .find({
+        where: { id: In([...visibleIds]) },
+        order: { createdAt: "DESC" },
+        take: EXECUTOR_LIST_LIMIT,
+      })
+      .then(project);
   }
 
   /**

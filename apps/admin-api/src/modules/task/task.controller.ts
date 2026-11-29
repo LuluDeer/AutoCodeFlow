@@ -296,8 +296,8 @@ export class TaskController {
     description:
       "分页列表（list/items 双键，R-21）。默认投影 = 完整实体但密钥已掩码；?fields= 会裁剪 items（F-10）。带 cursor 时额外含 nextCursor。",
   })
-  findAll(@Query() p: ListTasksQueryDto) {
-    return this.taskService.findAll(p);
+  findAll(@Query() p: ListTasksQueryDto, @CurrentUser() user?: AuthUser) {
+    return this.taskService.findAll(p, user);
   }
 
   // SEC-09: 中档限流（触发/执行干预写面，OPS_THROTTLE 默认 30/min）

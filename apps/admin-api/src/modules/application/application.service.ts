@@ -60,6 +60,12 @@ import { NotificationService } from "../notification/notification.service";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+// Round6 应用读面过滤：按当前用户绑定设备收口。只新增 @Optional 尾参，
+// 生产由 ApplicationModule → ExecutorModule(export) 注入；单测缺席即降级。
+import { ExecutorBindingService } from "../executor/executor-binding.service";
+
+/** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
+type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
 
 /**
  * R4: Promise wrapper around async child_process.spawn. Aggregates
@@ -180,6 +186,10 @@ export class ApplicationService implements OnModuleInit {
     // 时降级为仅日志/审计）。
     @Optional()
     private readonly notificationService: NotificationService | null = null,
+    // Round6：设备绑定只读查询。@Optional 保持既有位置装配的单测兼容；
+    // 缺席时普通用户走 fail-closed（只看见无部署的公共应用）。
+    @Optional()
+    private readonly bindings?: ExecutorBindingService | null,
   ) {}
 
   private _taskService: import("../task/task.service").TaskService | null =
@@ -213,11 +223,68 @@ export class ApplicationService implements OnModuleInit {
   }
 
   /**
+   * Round6 读面过滤判据（三条路径共用）：
+   *  - 无 user / ADMIN ⇒ null（不过滤，既有语义逐字节不变）；
+   *  - 普通用户 ⇒ 绑定设备的 executorId 数组（空数组 = 一台都没绑定）。
+   * 绑定服务缺席时返回 []（fail-closed：宁可少看，不可越权看别人的）。
+   */
+  private async readFilterExecutorIds(
+    user: ReadFilterUser,
+  ): Promise<string[] | null> {
+    if (!user || user.role === UserRole.ADMIN) return null;
+    if (!this.bindings || !user.id) return [];
+    return await this.bindings.listBoundExecutorIds(user.id);
+  }
+
+  /**
+   * Round6：在应用行上套「绑定设备可见性」。
+   * 可见 ⇔ 在自己绑定设备上有 deployment，或**完全没有** deployment。
+   *
+   * 为什么保留「无部署的公共应用」：任务表单下拉走
+   * useTaskFormReferenceData → applicationsApi.list，所有登录用户都要能从
+   * 这里选应用（含尚未部署、只定义了包/Git 源的应用）。若把无部署应用一并
+   * 隐藏，普通用户将无法为这些应用建任务——属于把读面收口做成功能破坏。
+   * 只隐藏「仅在他人设备上有部署、自己设备上一条都没有」的应用。
+   *
+   * deploymentRepo 缺席（存量单测装配）时返回空集，fail-closed。
+   */
+  private async filterByBoundDevice<T extends { id: string }>(
+    rows: T[],
+    executorIds: string[],
+  ): Promise<T[]> {
+    if (rows.length === 0) return rows;
+    const repo = this.deploymentRepo;
+    if (!repo) return [];
+
+    const deployments = await repo.find({
+      select: { applicationId: true, executorId: true },
+    });
+    const onOwnDevice = new Set<string>();
+    const hasAnyDeployment = new Set<string>();
+    for (const d of deployments) {
+      if (!d.applicationId) continue;
+      hasAnyDeployment.add(d.applicationId);
+      if (d.executorId && executorIds.includes(d.executorId)) {
+        onOwnDevice.add(d.applicationId);
+      }
+    }
+    return rows.filter(
+      (row) => onOwnDevice.has(row.id) || !hasAnyDeployment.has(row.id),
+    );
+  }
+
+  /**
    * AUTH-01: 可选 projectId 过滤——"default" 映射为默认项目（未分配 NULL
    * 行一起归入默认项目视图，Or 处理）；具体 uuid 则精确匹配。不传时行为
    * 与既往完全一致（全量列表）。
+   *
+   * Round6: 可选 user——仅 controller 显式传入时按绑定设备收口；内部调用/
+   * 缺省参数零变化（含 projectId 过滤语义不变）。
    */
-  async findAll(projectId?: string): Promise<Application[]> {
+  async findAll(
+    projectId?: string,
+    user?: ReadFilterUser,
+  ): Promise<Application[]> {
     const findOptions: {
       order: { createdAt: "DESC" };
       where?: Record<string, unknown>;
@@ -229,12 +296,25 @@ export class ApplicationService implements OnModuleInit {
           : { projectId };
     }
     const rows = await this.repo.find(findOptions);
-    return rows.map((r) => this.maskReadSurface(r));
+    const executorIds = await this.readFilterExecutorIds(user);
+    const visible =
+      executorIds === null
+        ? rows
+        : await this.filterByBoundDevice(rows, executorIds);
+    return visible.map((r) => this.maskReadSurface(r));
   }
 
-  async findById(id: string): Promise<Application> {
+  async findById(id: string, user?: ReadFilterUser): Promise<Application> {
     const app = await this.repo.findOne({ where: { id } });
     if (!app) throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+    const executorIds = await this.readFilterExecutorIds(user);
+    if (executorIds !== null) {
+      // 非属主与不存在同形 404（同一错误码/状态），不泄漏资源存在性。
+      const visible = await this.filterByBoundDevice([app], executorIds);
+      if (visible.length === 0) {
+        throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+      }
+    }
     return this.maskReadSurface(app);
   }
 
