@@ -793,4 +793,4 @@ source-digest: 23c11fe0a1d2a24bde4162d8f9c95c247a2ee3a7124a1533d3d49b9c28f10ec4
 #   ncc 会把依赖树内联进产物 ⇒ 仅依赖变更、src 零改动，source-digest 不变
 #   （2534ce3b…，61 个输入文件），字节哈希必变。本机 Linux（node 26 / ncc 0.45.0）重打
 #   53aa2ffc…，与 CI（run 45016297344）实测 actual **逐字节一致**。
-21ea0cdeb2f8b3ad8cf685bd59ff66ed6349e67f06a5249b0f89c92bb8e2123d  index.js
+46fa7380b32520671d896f22de8b1b6e9c7007680580c7ae95cdb50ba55ac07d  index.js

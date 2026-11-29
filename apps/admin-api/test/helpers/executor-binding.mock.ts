@@ -46,14 +46,12 @@ export function makeExecutorBindingServiceMock(
     /** D1 管理权判定；ADMIN 由调用方短路，替身默认放行。 */
     assertUserCanManage: jest.fn(async () => undefined),
     /** 幂等绑定；返回带主键的行对象供上层继续读取。 */
-    bind: jest.fn(
-      async (executorId: string, userId: number, source: any) => ({
-        id: "binding-fixture",
-        executorId,
-        userId,
-        source,
-      }),
-    ),
+    bind: jest.fn(async (executorId: string, userId: number, source: any) => ({
+      id: "binding-fixture",
+      executorId,
+      userId,
+      source,
+    })),
     unbind: jest.fn(async () => false),
   };
 

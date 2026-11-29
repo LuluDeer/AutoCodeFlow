@@ -1603,8 +1603,12 @@ test.describe('security-redline-approval', () => {
     const inbox = await request.get(`${API}/api/app-deployments/approvals/pending`, {
       headers: { Authorization: `Bearer ${userTok}` },
     });
-    await expectBlocked(inbox, '审批面 pending-inbox（GET）');
-    console.log('  ✓ 审批面 pending-inbox（GET）→ 403/404（被拦）');
+    // 待办列表是读面：@Roles(ADMIN, USER)，普通用户可请求，但读面按绑定设备过滤。
+    // 该用户未被授权任何设备 ⇒ 200 空列表；越权数据不能出现在响应里。
+    expect(inbox.status(), '审批待办读面对普通用户开放').toBe(200);
+    const inboxBody = await inbox.json();
+    expect(inboxBody?.data?.data ?? [], '普通用户不得看到他人设备的待办').toHaveLength(0);
+    console.log('  ✓ 审批面 pending-inbox（GET）→ 200 且无越权数据');
   });
 
   // ── P0-2：第二人 approve 成功 → 部署真实派发（攻击面之外的正向闭环）────────
@@ -1678,7 +1682,7 @@ test.describe('security-redline-rbac', () => {
     expect(probe.status(), '探针 GET /users 应 403（token 有效且被 RBAC 拦截）').toBe(403);
   });
 
-  test('37. 执行器写面全 403 — patch/reload-config/rotate-token/set-offline/delete', async ({ request }) => {
+  test('37. 执行器写面全被拦（403/404）— patch/reload-config/rotate-token/set-offline/delete', async ({ request }) => {
     const executor = await getFirstOnlineExecutor(request);
     const ghostId = randomUUID();
     const cases = [
@@ -1693,15 +1697,10 @@ test.describe('security-redline-rbac', () => {
         headers: { Authorization: `Bearer ${userTok}` },
         ...(data !== null ? { data } : {}),
       });
-      // ownership guard fail-closed：PATCH 元数据走属主门禁，未命中属主时统一 404；
-      // 其余写面仍由 RBAC 403 拦截。两者都算「被拦」。
-      if (label === 'PATCH 元数据') {
-        await expectBlocked(r, `普通用户 ${label}`);
-        console.log(`  ✓ ${label} → 403/404（被拦）`);
-      } else {
-        await expectRedline(r, 403, `普通用户 ${label}`);
-        console.log(`  ✓ ${label} → 403`);
-      }
+      // ownership guard fail-closed：按 executorId 定位的写面走属主门禁，
+      // 非属主统一 404；RBAC 403 与 fail-closed 404 都算「被拦」。
+      await expectBlocked(r, `普通用户 ${label}`);
+      console.log(`  ✓ ${label} → 403/404（被拦）`);
     }
   });
 
