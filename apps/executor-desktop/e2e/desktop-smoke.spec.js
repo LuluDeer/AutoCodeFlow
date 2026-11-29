@@ -11,6 +11,8 @@
 //     --config=e2e/playwright.config.js e2e/desktop-smoke.spec.js
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
+// Round17：递归收集桥面（含 acfConsole.* 嵌套方法），防"加到嵌套对象里顶层键不变"的假绿。
+const { collectBridgeSurface } = require('./bridge-surface.js');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 
@@ -109,11 +111,16 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
         }
       }
       // 通道白名单：preload 暴露的通道与 src/preload/index.ts 对齐（防悄悄新增透传）
+      // Round17 守卫加固：**递归收集防嵌套绕过**。旧实现 `Object.keys(top)` 只取
+      // 顶层键；Round2 起 acfConsole 是嵌套对象，往里加任何方法顶层键集合都不变，
+      // 白名单恒绿（守卫名存实亡）。现改为递归收集 parent.child 形式的方法名，
+      // 深度 ≤2：顶层保留所有键，第二层只收 typeof === 'function' 的可枚举方法，
+      // 第三层不展开。新增任何桥方法都会让下面的精确相等断言变红。
       // DSK-05：补 downloadUpdate / onUpdateProgress（autoDownload=false 下的
       // 显式下载入口与独立进度通道）。
       // python_task_multiversion：补 getPythonEnvStatus（设置页「Python 运行环境」
       // 的诊断面——只读回报实际生效的 uv / 解释器池路径，不写配置、不下发凭据）。
-      const channels = await win.evaluate(() => Object.keys(window.electronAPI).sort());
+      const channels = (await win.evaluate(collectBridgeSurface)).sort();
       // N-10 复核：本白名单**早已漂移**（此 job 是 PR/dispatch 门控，develop push 不跑，
       // 故长期无人发现）。实测运行时 41 个通道，白名单只列了 32 个——漏掉
       // deleteAppRelease / getAgentStatus / getRunningApps / openAppFolder /
@@ -155,19 +162,28 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       expect(channels).toEqual(
         [
           'applyTheme', 'bootTheme',
-          'cancelUpdateDownload',
-          'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'deleteAppRelease',
+          'acfConsole', 'cancel', 'cancelUpdateDownload',
+          // Round17：递归收集后的嵌套方法（旧 Object.keys 守卫看不到这些键）
+          'acfConsole.assignSop', 'acfConsole.decideApproval',
+          'acfConsole.getSession', 'acfConsole.getSystemConfig',
+          'acfConsole.listExecutors', 'acfConsole.listMyExecutors',
+          'acfConsole.listPendingApprovals', 'acfConsole.listProjects',
+          'acfConsole.listSopDrafts', 'acfConsole.login', 'acfConsole.logout',
+          'acfConsole.publishSop', 'acfConsole.registerForUser',
+          'acfConsole.requestBinding', 'acfConsole.testConnection',
+          'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
+          'deleteSession',
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
-          'getLocalIPs', 'getPythonEnvStatus', 'getRunningApps', 'getStatus', 'getTodayLogs',
-          'getWindowState', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'minimizeWindow',
-          'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLogLine',
+          'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs',
+          'getWindowState', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
+          'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLocalAgentEvent', 'onLogLine',
           'onStatusChange', 'onSwitchTab', 'onUpdateAvailable', 'onUpdateDownloaded',
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
-          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'readAppLog', 'readLog', 'revealExecLog',
-          'saveAndCloseWizard', 'saveConfig', 'saveTheme', 'setAutoLaunch', 'startExecutor',
-          'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
+          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'readAppLog', 'readLog', 'readWorkspaceFile', 'revealExecLog',
+          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'startApp', 'startExecutor',
+          'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
         ].sort(),
       );
     } finally {

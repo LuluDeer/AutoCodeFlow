@@ -1,0 +1,674 @@
+/**
+ * 离线本地 Agent 循环：复用 agent/runtime 的 buildLoopHandlers + agent/loop 的闸门，
+ * 但不触碰任何中台实体（SOP 由用户 goal 现构，权限取本机最保守可执行档）。
+ *
+ * 审批语义：默认每次试跑前请求 LocalApproval；pending 时 runAgentLoop 的 trialRun
+ * handler 挂起，decide('grant') 后恢复，decide('deny') 收敛为 failed，cancel 走 AbortSignal。
+ */
+import { createHash } from 'node:crypto';
+import type {
+  LocalApproval,
+  LocalApprovalRule,
+  LocalSession,
+  LocalSessionStatus,
+  LocalStep,
+} from './types';
+import { LocalSessionStore } from './session-store';
+import {
+  buildConclusion,
+  captureWrittenFiles,
+  type ConclusionContent,
+  type ConclusionStatus,
+} from './conclusion';
+import {
+  buildLoopHandlers,
+  extractJsonObject,
+  type LlmClient,
+  type SopPayload,
+} from '../agent/runtime';
+import { runAgentLoop, type LoopHandlers, type TrialOutcome } from '../agent/loop';
+import { resolveLocalPermissions } from '../agent/permission-profile';
+import {
+  collectEnvironmentReport,
+  type EnvironmentReport,
+} from '../agent/perception';
+import { listWorkspaceFiles } from './workspace';
+import { LOCAL_TOOL_PREFLIGHT, runPreflight } from './tool-preflight';
+
+export type LocalRunnerEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
+export type LocalApprovalDecision = 'granted' | 'denied';
+
+/** 工具步骤的统一标识：审批规则与 UI 徽章都按这个 tool 字段匹配。 */
+export const LOCAL_TOOL_TRIAL = 'local.trialRun';
+
+const TOOL_SECRET_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
+const TOOL_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
+
+/** 工具 input/output 入 step 前的脱敏：令牌/键值/绝对路径一律抹掉。 */
+export function sanitizeToolText(value: unknown, max = 2_000): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .replace(TOOL_SECRET_RE, '[redacted]')
+    .replace(TOOL_FIELD_RE, '$1=[redacted]')
+    .split(/(\s+)/)
+    .map((part) => {
+      if (part.startsWith('/') || part.startsWith('\\\\')) return '[path]';
+      if (part.length >= 3 && part[1] === ':' && (part[2] === '/' || part[2] === '\\')) return '[path]';
+      return part;
+    })
+    .join('');
+  return cleaned.slice(0, max);
+}
+
+/**
+ * 写冲突仲裁：预检 edit 已直接写盘的文件，plan 的 files 数组不得整文件覆盖。
+ * candidate 非 JSON（纯文本方案）原样返回，不破坏既有路径。
+ */
+export function arbitrateEditedFiles(candidate: string, editedPaths: string[]): string {
+  if (typeof candidate !== 'string' || !Array.isArray(editedPaths) || editedPaths.length === 0) {
+    return candidate;
+  }
+  const edited = new Set(editedPaths.filter((p): p is string => typeof p === 'string'));
+  if (edited.size === 0) return candidate;
+  const obj = extractJsonObject(candidate);
+  if (!obj || !Array.isArray(obj.files)) return candidate;
+  const kept = obj.files.filter((f) => {
+    if (!f || typeof f !== 'object') return true;
+    const rec = f as Record<string, unknown>;
+    return typeof rec.path !== 'string' || !edited.has(rec.path);
+  });
+  if (kept.length === obj.files.length) return candidate;
+  return JSON.stringify({ ...obj, files: kept });
+}
+
+export interface LocalRunnerHooks {
+  onEvent?: (type: LocalRunnerEventType, session: LocalSession) => void;
+}
+
+interface PendingApproval {
+  resolve: (decision: LocalApprovalDecision) => void;
+}
+
+/** 跨 run 存活的审批门：service 用同一实例接 decideApproval / cancel。 */
+export class LocalApprovalGate {
+  private readonly pending = new Map<string, PendingApproval>();
+
+  private static key(sessionId: string, key: string): string {
+    return `${sessionId}\u0000${key}`;
+  }
+
+  request(
+    sessionId: string,
+    key: string,
+    onPending: (approval: LocalApproval) => void,
+    tool?: string,
+  ): Promise<LocalApprovalDecision> {
+    const mapKey = LocalApprovalGate.key(sessionId, key);
+    const existing = this.pending.get(mapKey);
+    if (existing) {
+      return new Promise((resolve) => {
+        const original = existing.resolve;
+        existing.resolve = (d) => { original(d); resolve(d); };
+      });
+    }
+    let resolve!: (decision: LocalApprovalDecision) => void;
+    const promise = new Promise<LocalApprovalDecision>((r) => { resolve = r; });
+    this.pending.set(mapKey, { resolve: (d) => {
+      this.pending.delete(mapKey);
+      resolve(d);
+    } });
+    onPending({
+      key,
+      title: '执行本地代码前确认',
+      detail: '本地 Agent 已产出候选实现，是否允许在工作区内沙箱试跑？',
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      ...(tool ? { tool } : {}),
+    });
+    return promise;
+  }
+
+  decide(sessionId: string, key: string, decision: LocalApprovalDecision): boolean {
+    const p = this.pending.get(LocalApprovalGate.key(sessionId, key));
+    if (!p) return false;
+    p.resolve(decision);
+    return true;
+  }
+
+  cancelAll(sessionId: string): void {
+    const prefix = `${sessionId}\u0000`;
+    for (const [mapKey, p] of [...this.pending]) {
+      if (mapKey.startsWith(prefix)) {
+        this.pending.delete(mapKey);
+        p.resolve('denied');
+      }
+    }
+  }
+
+  hasPending(sessionId: string, key?: string): boolean {
+    if (key) return this.pending.has(LocalApprovalGate.key(sessionId, key));
+    const prefix = `${sessionId}\u0000`;
+    return [...this.pending.keys()].some((k) => k.startsWith(prefix));
+  }
+}
+
+class AbortError extends Error {
+  constructor() {
+    super('用户取消');
+    this.name = 'AbortError';
+  }
+}
+
+const activeRuns = new Set<string>();
+
+export function isLocalRunActive(sessionId: string): boolean {
+  return activeRuns.has(sessionId);
+}
+
+export interface LocalRunDeps {
+  store: LocalSessionStore;
+  llm: LlmClient;
+  signal?: AbortSignal;
+  hooks?: LocalRunnerHooks;
+  gate?: LocalApprovalGate;
+  /** 默认 true：试跑前必须有一次显式审批。selftest 可关掉以跑无中断 happy path。 */
+  approvalRequired?: boolean;
+  /** 配置里的 agentPermissionProfile；缺省用 standard（沙箱进程 + 无 host/browser/GUI）。 */
+  permissionProfile?: string;
+  environment?: EnvironmentReport;
+  collectEnvironment?: () => Promise<EnvironmentReport>;
+  sop?: SopPayload;
+  injectedMessages?: string[];
+  now?: () => string;
+}
+
+export interface LocalRunHandle {
+  injectMessage: (message: string) => void;
+  done: Promise<LocalSession>;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function appendStep(session: LocalSession, step: Omit<LocalStep, 'seq' | 'timestamp'>, timestamp: string): void {
+  const seq = session.steps.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
+  session.steps.push({ ...step, seq, timestamp });
+}
+
+/** 终态结论：旧结论先清掉（重跑不重复追加），新结论恒在 steps 末尾。 */
+function appendConclusion(session: LocalSession, content: ConclusionContent, timestamp: string): void {
+  for (let i = session.steps.length - 1; i >= 0; i -= 1) {
+    if (session.steps[i].kind === 'assistant') session.steps.splice(i, 1);
+  }
+  appendStep(session, {
+    kind: 'assistant',
+    summary: content.summary,
+    detail: content.detail,
+  }, timestamp);
+}
+
+/** 终态一步收口：用当前落盘会话的事实归纳结论并追加，避免把逻辑塞回长函数。 */
+function writeConclusion(
+  session: LocalSession,
+  status: ConclusionStatus,
+  error: string | undefined,
+  writtenFiles: readonly string[],
+  timestamp: string,
+): void {
+  const content = buildConclusion({
+    goal: session.goal, status, error, steps: session.steps, files: writtenFiles,
+  });
+  appendConclusion(session, content, timestamp);
+}
+
+/** 用户 goal → 最小 SopPayload（非 command acceptance 让 verify 只做逻辑自检，不跑外部命令）。 */
+export function buildLocalSop(session: LocalSession, extraMessages: string[] = []): SopPayload {
+  const hash = createHash('sha256').update(session.goal).digest('hex').slice(0, 16);
+  const messages = [...session.steps
+    .filter((s) => s.kind === 'user')
+    .map((s) => s.detail ?? s.summary)
+    .filter((t) => t && t !== session.goal)
+    .slice(-10), ...extraMessages].filter(Boolean);
+  const body = [
+    '# 本地目标',
+    session.goal,
+    messages.length ? `\n## 用户追加消息\n${messages.map((m, i) => `${i + 1}. ${m}`).join('\n')}` : '',
+    '',
+    '## 验收',
+    '产出满足用户目标的实现或说明；工作区内的文件即交付物。',
+  ].filter(Boolean).join('\n');
+  return {
+    slug: `local-${session.id.slice(0, 8)}`,
+    title: session.title || session.goal.slice(0, 80),
+    version: '1.0.0',
+    contentHash: hash,
+    frontMatter: {
+      capabilities: ['filesystem'],
+      constraints: {},
+      acceptance: [{ kind: 'manual', description: '满足用户目标' }],
+      clarification: { maxRounds: 0 },
+    },
+    bodyMarkdown: body,
+  };
+}
+
+function eventStepKind(type: string): LocalStep['kind'] {
+  switch (type) {
+    case 'file': case 'screenshot': return 'file';
+    case 'browser': case 'gui': return 'tool';
+    case 'verify': return 'verify';
+    case 'trial': return 'trial';
+    default: return 'system';
+  }
+}
+
+/** 命中记忆规则时的状态收敛（抽离以免 runLocalSessionInternal 越过体量上限）。 */
+async function applyMatchedApprovalRule(
+  matched: LocalApprovalRule,
+  key: string,
+  detail: string,
+  tool: string,
+  timestamp: string,
+  persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
+): Promise<LocalApprovalDecision> {
+  await persist('approval', (s) => {
+    s.status = matched.decision === 'grant' ? 'running' : 'failed';
+    const recordStatus = matched.decision === 'grant' ? 'granted' : 'denied';
+    const existing = s.approvals.find((a) => a.key === key);
+    if (existing) {
+      existing.status = recordStatus;
+    } else {
+      s.approvals.push({
+        key, title: '审批规则自动放行', detail, createdAt: timestamp,
+        status: recordStatus, tool,
+        scope: matched.scope === 'workspace' ? 'workspace' : 'session',
+      });
+    }
+    if (matched.decision === 'deny') s.error = '用户拒绝执行试跑';
+  });
+  // 规则表用 grant/deny 落盘，gate 的两态语义用 granted/denied —— 此处映射。
+  return matched.decision === 'grant' ? 'granted' : 'denied';
+}
+
+/**
+ * 首轮只读预检接线：把只读探目录/读文件的事实追加进 sop.bodyMarkdown（baseContext 自动带入），
+ * 并落一条 tool step。失败/异常只记 detail，不阻断主链。逻辑主体在 tool-preflight.ts。
+ */
+async function preflightForPlan(
+  deps: LocalRunDeps,
+  root: string,
+  sop: SopPayload,
+  persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
+  timestamp: () => string,
+): Promise<string[]> {
+  const record = async (error: string | undefined, readFiles: number, toolCalls: number): Promise<void> => {
+    await persist('step', (s) => {
+      appendStep(s, {
+        kind: 'tool',
+        summary: error ? '工作区只读预检失败' : `工作区只读预检：读取了 ${readFiles} 个文件`,
+        toolName: LOCAL_TOOL_PREFLIGHT,
+        toolArgs: { readFiles, toolCalls },
+        toolPart: {
+          tool: LOCAL_TOOL_PREFLIGHT,
+          status: error ? 'error' : 'ok',
+          output: sanitizeToolText(error ?? `toolCalls=${toolCalls}`, 2_000),
+        },
+        ...(error ? { detail: sanitizeToolText(error, 2_000) } : {}),
+      }, timestamp());
+    });
+  };
+  /** 每次成功 edit 单独落一条 tool step，change 与该 edit 一一对应并随会话落盘。 */
+  const recordChanges = async (
+    changes: Array<{ path: string; before: string; after: string }>,
+  ): Promise<void> => {
+    for (const change of changes) {
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'tool',
+          summary: `工作区 edit 变更：${change.path.slice(0, 200)}`,
+          toolName: LOCAL_TOOL_PREFLIGHT,
+          toolPart: { tool: LOCAL_TOOL_PREFLIGHT, status: 'ok', change },
+        }, timestamp());
+      });
+    }
+  };
+  try {
+    const result = await runPreflight({
+      llm: deps.llm,
+      root,
+      files: listWorkspaceFiles(root),
+      signal: deps.signal,
+    });
+    if (result.context) sop.bodyMarkdown += `\n## 工作区预检（只读）\n${result.context}`;
+    await record(result.error, result.readFiles, result.toolCalls);
+    if (result.changes?.length) await recordChanges(result.changes);
+    return result.editedPaths;
+  } catch (err) {
+    await record(err instanceof Error ? err.message : String(err), 0, 0);
+    return [];
+  }
+}
+
+async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): Promise<LocalSession> {
+  const timestamp = deps.now ?? nowIso;
+  const signal = deps.signal;
+  let session = await deps.store.get(sessionId);
+  if (!session) throw new Error('会话不存在');
+
+  const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
+    deps.hooks?.onEvent?.(type, next);
+  };
+  const persist = async (
+    type: LocalRunnerEventType,
+    mutate: (s: LocalSession) => void,
+  ): Promise<LocalSession> => {
+    const current = await deps.store.get(sessionId);
+    if (!current) throw new Error('会话不存在');
+    mutate(current);
+    current.updatedAt = timestamp();
+    const saved = await deps.store.save(current);
+    session = saved;
+    emit(type, saved);
+    return saved;
+  };
+
+  await persist('status', (s) => {
+    s.status = 'running';
+    s.error = undefined;
+  });
+
+  const sop = deps.sop ?? buildLocalSop(session);
+  const environment = deps.environment ?? await (deps.collectEnvironment ?? collectEnvironmentReport)();
+  // 最保守可执行档：sandbox 进程试跑；不开放 host/browser/GUI。配置显式 minimal 时完全禁用代码执行。
+  const profile = deps.permissionProfile === 'minimal' ? 'minimal' : 'standard';
+  const permissions = resolveLocalPermissions({ preset: profile });
+
+  const runtimeDeps: Parameters<typeof buildLoopHandlers>[0] = {
+    address: 'local-agent',
+    assignmentId: session.id,
+    client: {} as never,
+    permissions,
+    sop,
+    workspaceRoot: session.workspaceRoot,
+    environment,
+    signal,
+    onEvent: () => undefined,
+  };
+  // runtime 的事件回调不能 await，串行挂到链尾，最终态之前统一 drain。
+  let eventChain: Promise<unknown> = Promise.resolve();
+  /** runtime 写盘事件同步捕获：step 落盘存在 get/save 竞态，结论不能只依赖 steps。 */
+  const writtenFiles: string[] = [];
+  runtimeDeps.onEvent = (type, summary, detail) => {
+    if (type === 'file' && typeof detail === 'string') captureWrittenFiles(detail, writtenFiles);
+    if (type === 'plan' || type === 'trial' || type === 'verify') return;
+    eventChain = eventChain.then(() => persist('step', (s) => {
+      const kind = eventStepKind(type);
+      const safeDetail = sanitizeToolText(String(detail ?? ''), 2_000);
+      appendStep(s, {
+        kind,
+        summary: sanitizeToolText(String(summary), 300),
+        ...(safeDetail ? { detail: safeDetail } : {}),
+        ...(kind === 'tool' ? {
+          toolName: String(type).slice(0, 120),
+          toolPart: {
+            tool: String(type).slice(0, 120),
+            status: 'ok' as const,
+            ...(safeDetail ? { output: safeDetail } : {}),
+          },
+        } : {}),
+      }, timestamp());
+    })).catch(() => undefined);
+  };
+
+  const base = buildLoopHandlers(runtimeDeps, deps.llm);
+  /** 预检 edit 已写盘的文件；trialRun 包装据此过滤 candidate.files，防整文件覆盖。 */
+  let editedPaths: string[] = [];
+  let appliedMessages = 0;
+  const flushInjected = (): void => {
+    const injected = deps.injectedMessages ?? [];
+    while (appliedMessages < injected.length) {
+      const message = injected[appliedMessages++];
+      if (typeof message === 'string' && message.trim()) {
+        sop.bodyMarkdown += `\n${message.trim()}`;
+      }
+    }
+  };
+
+  const requestApproval = async (
+    key: string,
+    detail: string,
+    tool: string,
+  ): Promise<LocalApprovalDecision> => {
+    const gate = deps.gate ?? new LocalApprovalGate();
+    const current = await deps.store.get(sessionId);
+    const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
+    const workspaceRules = await deps.store.getWorkspaceApprovalRules?.() ?? [];
+    const matched = sessionRules.find((r) => r.tool === tool)
+      ?? workspaceRules.find((r) => r.tool === tool);
+    if (matched) {
+      return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist);
+    }
+    let approval: LocalApproval | null = null;
+    const wait = gate.request(sessionId, key, (created) => { approval = created; }, tool);
+    await persist('approval', (s) => {
+      s.status = 'waiting_approval';
+      if (!approval) return;
+      const existing = s.approvals.find((a) => a.key === approval!.key);
+      if (existing) {
+        // 同一 key 的下一轮审批：重置为 pending，避免 UI 看不到新审批单。
+        existing.status = 'pending';
+        existing.detail = detail;
+        existing.tool = approval.tool;
+        existing.scope = 'once';
+      } else {
+        s.approvals.push({ ...approval, detail, status: 'pending' });
+      }
+    });
+    let abortListener: (() => void) | null = null;
+    const onAbort = new Promise<never>((_resolve, reject) => {
+      if (!signal) return;
+      if (signal.aborted) { reject(new AbortError()); return; }
+      abortListener = () => reject(new AbortError());
+      signal.addEventListener('abort', abortListener, { once: true });
+    });
+    try {
+      const decision = await Promise.race([wait, onAbort]);
+      await persist('approval', (s) => {
+        const record = s.approvals.find((a) => a.key === key);
+        if (record) record.status = decision;
+        if (decision === 'granted') s.status = 'running';
+        else {
+          s.status = 'failed';
+          s.error = '用户拒绝执行试跑';
+        }
+      });
+      return decision;
+    } finally {
+      if (abortListener) signal?.removeEventListener('abort', abortListener);
+    }
+  };
+
+  const handlers: LoopHandlers = {
+    plan: async (input) => {
+      flushInjected();
+      if (signal?.aborted) throw new AbortError();
+      if (input.iteration === 1) {
+        editedPaths = await preflightForPlan(deps, runtimeDeps.workspaceRoot, sop, persist, timestamp);
+      }
+      const candidate = await base.plan(input);
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'plan',
+          summary: `第 ${input.iteration} 轮完成规划`,
+          detail: candidate.slice(0, 2_000),
+        }, timestamp());
+      });
+      return candidate;
+    },
+    trialRun: async (input) => {
+      let toolStepSeq = 0;
+      const toolInput = sanitizeToolText(JSON.stringify({ iteration: input.iteration }));
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'tool',
+          summary: `第 ${input.iteration} 轮请求沙箱试跑`,
+          toolName: LOCAL_TOOL_TRIAL,
+          toolArgs: { iteration: input.iteration },
+          toolPart: { tool: LOCAL_TOOL_TRIAL, status: 'running', input: toolInput },
+        }, timestamp());
+        toolStepSeq = s.steps[s.steps.length - 1].seq;
+      });
+      const finishTool = async (
+        status: 'ok' | 'error',
+        output: string,
+        detail?: string,
+      ): Promise<void> => {
+        await persist('step', (s) => {
+          const target = s.steps.find((x) => x.seq === toolStepSeq);
+          if (!target) return;
+          if (target.toolPart) {
+            target.toolPart.status = status;
+            target.toolPart.output = sanitizeToolText(output);
+          }
+          if (detail) target.detail = sanitizeToolText(detail, 20_000);
+        });
+      };
+      if (deps.approvalRequired !== false) {
+        const key = `trial-${input.iteration}`;
+        const decision = await requestApproval(
+          key,
+          `第 ${input.iteration} 轮候选：${input.candidate.slice(0, 500)}`,
+          LOCAL_TOOL_TRIAL,
+        );
+        if (decision === 'denied') {
+          // reason 由 service.decideApproval 写回 detail/output；这里只收敛状态，不覆盖理由。
+          await persist('step', (s) => {
+            const target = s.steps.find((x) => x.seq === toolStepSeq);
+            if (target?.toolPart) target.toolPart.status = 'error';
+          });
+          if (signal?.aborted) throw new AbortError();
+          throw new Error('用户拒绝执行试跑');
+        }
+        await persist('status', (s) => { s.status = 'running'; });
+      }
+      if (signal?.aborted) {
+        await finishTool('error', '用户取消');
+        throw new AbortError();
+      }
+      // 仲裁只改 JSON candidate.files；纯文本方案原样透传。
+      const candidate = arbitrateEditedFiles(input.candidate, editedPaths);
+      let trial: TrialOutcome;
+      try {
+        trial = await base.trialRun(candidate === input.candidate ? input : { ...input, candidate });
+      } catch (err) {
+        await finishTool('error', err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+      await finishTool(
+        trial.ok ? 'ok' : 'error',
+        trial.output,
+        `第 ${input.iteration} 轮沙箱试跑${trial.ok ? '通过' : '未通过'}`,
+      );
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'trial',
+          summary: trial.ok ? `第 ${input.iteration} 轮试跑通过` : `第 ${input.iteration} 轮试跑未通过`,
+          detail: sanitizeToolText(trial.output, 4_000),
+        }, timestamp());
+      });
+      return trial;
+    },
+    diagnose: async (input) => {
+      const next = await base.diagnose(input);
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'system',
+          summary: `第 ${input.iteration} 轮诊断：${typeof next === 'string' ? next : next.action}`,
+        }, timestamp());
+      });
+      return next;
+    },
+    verify: async (input) => {
+      const passed = await base.verify(input);
+      await persist('step', (s) => {
+        appendStep(s, {
+          kind: 'verify',
+          summary: `第 ${input.iteration} 轮验收${passed ? '通过' : '未通过'}`,
+        }, timestamp());
+      });
+      return passed;
+    },
+  };
+
+  try {
+    const result = await runAgentLoop({
+      environment,
+      permissions,
+      handlers,
+      signal,
+      onClarify: (payload) => {
+        eventChain = eventChain.then(() => persist('step', (s) => {
+          appendStep(s, {
+            kind: 'system',
+            summary: '需要补充信息',
+            detail: payload.question.slice(0, 2_000),
+          }, timestamp());
+        })).catch(() => undefined);
+      },
+    });
+    await eventChain;
+    const cancelled = signal?.aborted === true || result.outcome === 'cancelled';
+    const succeeded = !cancelled && result.outcome === 'delivered';
+    const status: LocalSessionStatus = cancelled ? 'cancelled' : succeeded ? 'succeeded' : 'failed';
+    const error = cancelled
+      ? signal?.aborted ? '用户取消' : result.stopMessage || '已取消'
+      : succeeded
+        ? undefined
+        : result.stopMessage || result.pendingQuestion || `本地循环结束：${result.outcome}`;
+    // 结论只从已经落盘的事实归纳，不额外调 LLM（不增加 relay 成本/失败面）。
+    return await persist(succeeded ? 'done' : cancelled ? 'status' : 'error', (s) => {
+      s.status = status;
+      if (error) s.error = error;
+      else s.error = undefined;
+      writeConclusion(s, status, error, writtenFiles, timestamp());
+    });
+  } catch (err: unknown) {
+    await eventChain;
+    const cancelled = signal?.aborted === true || err instanceof AbortError;
+    const message = err instanceof Error ? err.message : String(err);
+    const status: LocalSessionStatus = cancelled ? 'cancelled' : 'failed';
+    const error = cancelled ? '用户取消' : message.slice(0, 4_000);
+    return await persist(cancelled ? 'status' : 'error', (s) => {
+      s.status = status;
+      s.error = error;
+      writeConclusion(s, status, error, writtenFiles, timestamp());
+    });
+  }
+}
+
+/** 跑一轮（单飞行）；重复调用同会话直接拒绝。 */
+export async function runLocalSession(sessionId: string, deps: LocalRunDeps): Promise<LocalSession> {
+  if (activeRuns.has(sessionId)) throw new Error('会话正在运行');
+  activeRuns.add(sessionId);
+  try {
+    return await runLocalSessionInternal(sessionId, deps);
+  } finally {
+    activeRuns.delete(sessionId);
+  }
+}
+
+/** 启动一轮并返回句柄，供 service 在运行中注入追加消息。 */
+export function startLocalRun(sessionId: string, deps: LocalRunDeps): LocalRunHandle {
+  const sop = deps.sop ?? buildLocalSop({
+    id: sessionId,
+    title: '', goal: '', workspaceRoot: '', status: 'idle',
+    createdAt: '', updatedAt: '', model: '', steps: [], approvals: [],
+  });
+  const injectedMessages: string[] = deps.injectedMessages ?? [];
+  const done = runLocalSession(sessionId, { ...deps, sop, injectedMessages });
+  return {
+    injectMessage: (message) => { injectedMessages.push(message); },
+    done,
+  };
+}

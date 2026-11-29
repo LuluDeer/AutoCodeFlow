@@ -1,6 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+// R17 守卫加固：文本判据统一先剥注释——红队实证注释写 onSwitchTab 等词能骗过裸 includes。
+// 与文件内既有 :1464 / :2123 用法同源：块注释整段删、整行 // 注释删。
+const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
 const root = resolve(import.meta.dirname);
 // 样式已拆分为四基础文件 + 三份 V5 页面样式（顺序与 main.tsx 的 import 一致）；
 // 全部纳入守卫，避免 V5 新样式成为无人检查的裸色飞地。
@@ -11,10 +15,10 @@ const cssFiles = [
 const cssByFile = new Map(
   cssFiles.map((file) => [file, readFileSync(resolve(root, 'styles', file), 'utf8')]),
 );
-const css = [...cssByFile.values()].join('\n');
-const app = readFileSync(resolve(root, 'App.tsx'), 'utf8');
+const css = stripComments([...cssByFile.values()].join('\n'));
+const app = stripComments(readFileSync(resolve(root, 'App.tsx'), 'utf8'));
 const pages = ['AppsPage.tsx', 'ConfigPage.tsx', 'HistoryPage.tsx', 'StatusWindow.tsx', 'Wizard.tsx']
-  .map((file) => readFileSync(resolve(root, 'pages', file), 'utf8'));
+  .map((file) => stripComments(readFileSync(resolve(root, 'pages', file), 'utf8')));
 
 const requiredTokens = [
   // 2026-10 明亮专业风基线（用户选定）：品牌锚点由深色午夜蓝翻转为浅色系，
@@ -63,9 +67,11 @@ if (!css.includes('@media (prefers-reduced-motion: reduce)')) {
 if ((app + pages.join('\n')).includes('style=')) {
   throw new Error('renderer JSX still contains inline style');
 }
-if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) {
-  throw new Error('App IPC wiring was changed or removed');
-}
+if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) throw new Error('App IPC wiring was changed or removed');
+// R17 变异反证：注释含三词、实现为空的假源码——原文命中，剥注释后必须全 false（守卫会红即证明改造有效）。
+const fakeGuardSrc = '// onSwitchTab minimizeWindow closeWindow\nconst app = {};';
+const guardLeak = ['onSwitchTab', 'minimizeWindow', 'closeWindow'].some((k) => stripComments(fakeGuardSrc).includes(k));
+if (!fakeGuardSrc.includes('onSwitchTab') || guardLeak) throw new Error('R17: stripComments 反证失败——注释关键词骗过了 IPC 守卫');
 if (!css.includes('.btn-primary') || !css.includes('.btn-success') || !css.includes('.btn-danger')) {
   throw new Error('button variant styles are missing');
 }
@@ -140,9 +146,7 @@ if (!app.includes("src={foxImg}") || !wizard.includes("src={foxImg}")) {
 if (!css.includes('.titlebar-mark') || css.includes('.titlebar-mark svg')) {
   throw new Error('顶栏品牌位仍按「图标容器」排版（.titlebar-mark svg）——狐狸是 <img>，应走 object-fit');
 }
-if (!app.includes('role="tablist"') || !app.includes('role="tab"') || !app.includes('aria-selected') || !app.includes('role="tabpanel"')) {
-  throw new Error('App tabs are missing accessible tab semantics');
-}
+if (!app.includes('role="tablist"') || !app.includes('role="tab"') || !app.includes('aria-selected') || !app.includes('role="tabpanel"')) throw new Error('App tabs are missing accessible tab semantics');
 // IP 快捷选择必须是真正的按钮并暴露选中态。实现早期用 `.ip-option`，样式打磨
 // 后改名为 `.ip-chip`（CSS 里两个类都还在），本断言未同步 → main 上长期为红。
 // 断言意图是"按钮语义 + aria-pressed 选中态"，与类名无关，故两个类名都接受。
@@ -349,7 +353,7 @@ const updaterSrc = readFileSync(resolve(root, '..', 'main', 'updater.ts'), 'utf8
 if (!updaterSrc.includes("progress: 'updater:progress'")) {
   throw new Error('DSK-05: 进度事件必须走独立通道（复用 available 会污染版本号）');
 }
-const preloadSrc = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
+const preloadSrc = stripComments(readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8'));
 for (const ch of ['updater:download', "ipcRenderer.on('updater:progress'"]) {
   if (!preloadSrc.includes(ch)) {
     throw new Error(`DSK-05: preload 未暴露 ${ch}`);
@@ -593,8 +597,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
   // max 的真值源必须是 executor:status 已返回的 config.maxConcurrentTasks，
   // 不得为此新建 IPC（本仓纪律：不制造第二套采集）
-  if (!status.includes('config.maxConcurrentTasks')) {
-    throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks');
+  if (!status.includes("statusConfigNumber(config, 'maxConcurrentTasks')")) {
+    throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks（缺字段由纯函数降级）');
   }
   // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>
   if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(status)) {
@@ -993,6 +997,15 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     throw new Error('P3-3: 超长复制必须诚实返回 {ok:false,error:"tooLarge"}（假「已复制」比失败更伤信任）');
   }
   if (MAX_CLIPBOARD_ARG !== 1024 * 1024) throw new Error('P3-3: 剪贴板上限语义变化，断言需同步');
+  // R7-E2E：本地审批的 scope/reason 必须过桥——真机交互 E2E 曾抓到 preload
+  // 只透传 id/key/decision，导致 UI 选的 workspace/session 授权与驳回理由静默丢失。
+  const decideApprovalBlock = preloadSrc.match(/decideApproval: \(input: \{[\s\S]*?\n  \},(?=\n  deleteApproval|\n  deleteSession|\n  getProviders|\n  listSessions)/);
+  if (!decideApprovalBlock) throw new Error('R7-E2E: preload decideApproval 实现形态变化，断言需同步');
+  // 针对 ipcRenderer.invoke 的实参断言，而非类型签名/注释——否则删掉透传行仍命中。
+  const bridgeArgs = decideApprovalBlock[0];
+  if (!/\{\s*scope\s*\}/.test(bridgeArgs) || !/reason:\s*asString\(/.test(bridgeArgs)) {
+    throw new Error('R7-E2E: preload decideApproval 必须把 scope/reason 放进 IPC 实参（授权范围与审计理由不得丢失）');
+  }
   // 渲染层消费 tooLarge（复制失败文案区分「内容过大」）
   if (!pages[3].includes("r?.error === 'tooLarge'") || !pages[2].includes("r?.error === 'tooLarge'")) {
     throw new Error('P3-3: StatusWindow/HistoryPage 复制失败未区分「内容过大」（status.copyTooLarge 词条接线丢失）');
@@ -2352,6 +2365,11 @@ await import('./pages/apps/apps-helpers.selftest.mjs');
 await import('./pages/config/agent-matrix.selftest.mjs');
 await import('./pages/history/history-nav.selftest.mjs');
 await import('./pages/status/status-helpers.selftest.mjs');
+// Round9-21：本轮新增的 renderer selftest 统一接线（真执行，防"写了没跑"）。
+await import('./acf-console/acf-console.selftest.mjs');
+await import('./local-agent/local-agent.selftest.mjs');
+await import('./pages/apps/apps-control.selftest.mjs');
+await import('./pages/config/local-model-form.selftest.mjs');
 
 // ── P1 全屏日志查看器 dialog 语义 / 背景 inert + P2 主进程底色单源守卫 ────
 {
@@ -2480,7 +2498,7 @@ await import('./pages/status/status-helpers.selftest.mjs');
 
 // ── R5 导航/通知链四项（T1-T4）接线守卫 ─────────────────────────────
 {
-  const srcOf = (p) => readFileSync(resolve(root, p), 'utf8');
+  const srcOf = (p) => stripComments(readFileSync(resolve(root, p), 'utf8'));
   const tabSwitchSrc = srcOf('tab-switch.ts');
   const appSrc = srcOf('App.tsx');
   const historySrc = srcOf('pages/HistoryPage.tsx');

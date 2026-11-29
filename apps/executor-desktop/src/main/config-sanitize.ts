@@ -108,7 +108,7 @@ export const BOOLEAN_FIELDS: readonly string[] = [
  * 同一消毒通道，导入的 configured 同样不再透传——导入到新机器后仍走一次
  * 向导确认启动参数（导入文件可能只含部分字段，静默标成已配置更危险）。
  */
-export const RENDERER_IMMUTABLE_KEYS: readonly string[] = ['configured'];
+export const RENDERER_IMMUTABLE_KEYS: readonly string[] = ['configured', 'acfConsoleSession'];
 
 /**
  * P7a（agent-and-deployment / ADR-022）：Agent 权限档位的**封闭枚举**字段。
@@ -195,6 +195,11 @@ export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set<string>([
   // "空白 = 不修改"规则），都不属于上面的形状字段表：
   'executorToken',
   'workDir',
+  // L-CORE 本地 provider 数组（形状消毒在 ConfigStore.setLocalAgentProviders 的
+  // 专用 setter 完成；这里只需让它通过键级白名单，不被无条件丢弃）。
+  'localAgentProviders',
+  // 用户登录态：渲染层不可写，走 acfConsole 专用 IPC；导入面由 export-flows 剥离。
+  'acfConsoleSession',
   // 已知但渲染层不可写（sanitize 输出里被剔除）：
   ...RENDERER_IMMUTABLE_KEYS,
 ]);

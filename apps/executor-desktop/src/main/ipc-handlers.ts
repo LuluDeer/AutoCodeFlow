@@ -33,6 +33,9 @@ import {
 import { createUvPathProbe, probeWorkDirWritable } from './diag-probes';
 import { configStore, executorProcess, getAgentHostStatus, heartbeat, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
 import type { AppConfig } from './config-store';
+import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
+// A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
+import { registerAcfConsoleIpcHandlers } from './acf-console/ipc';
 import { EXECUTOR_RESTART_REQUIRED_FIELDS } from './config-restart';
 import { decryptToken } from './token-crypto';
 import { setAutoLaunchEnabled, getAutoLaunchEnabled } from './autolaunch';
@@ -107,7 +110,6 @@ import { uiText } from './ui-texts';
 import { checkPortAvailable } from './port-check';
 // sender 白名单的 file: 锚点必须与 loadFile 的入口页同源（window-manager 唯一真值源）。
 import { resolveRendererIndex } from './window-manager';
-
 /**
  * SEC-IPC-SENDER（R86-A1 轴 1）：**本文件唯一的 ipcMain 注册入口**。
  *
@@ -1507,6 +1509,17 @@ export function registerIpcHandlers(): void {
     },
   );
 
+  // B-BRIDGE：应用启停。deploymentId 只从权威清单（listDeployedApps +
+  // app.json）按 appId+releaseKey 反查，渲染层传来的 deploymentId 一概不信
+  // ——与 apps:delete-release 同一防伪造姿态（见上方 resolveDeploymentIdForRelease）。
+  // B-BACKEND 的 /api/app-start 若尚未落盘，此处先按契约写调用，集成阶段对齐。
+  ipcMain.handle('apps:start', (_event, appId: string, releaseKey: string) =>
+    controlDeployedApp('/api/app-start', appId, releaseKey),
+  );
+  ipcMain.handle('apps:stop', (_event, appId: string, releaseKey: string) =>
+    controlDeployedApp('/api/app-stop', appId, releaseKey),
+  );
+
   // 列出本应用名下正在运行的 daemon（deploymentId → pid），供 UI 显示
   // 「运行中」并阻止删除正在跑的版本。
   ipcMain.handle('apps:running', async () => {
@@ -1566,6 +1579,13 @@ export function registerIpcHandlers(): void {
   // 与 executor-process 构造子进程 env 时的对外地址兜底同源（network-util），
   // 避免一处改了网卡筛选规则、另一处漂移。
   ipcMain.handle('network:local-ips', () => listLocalIPv4s());
+
+  // L-BRIDGE：本地 Agent 工作台 10 通道注册在独立文件（size-caps 只减不增）。
+  registerLocalAgentIpcHandlers();
+
+  // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
+  registerAcfConsoleIpcHandlers();
+
 }
 
 /**
@@ -1583,6 +1603,48 @@ export function registerIpcHandlers(): void {
  * `reached=false` 专指「连不上/超时」（executor 没在监听），调用方据此判定
  * 可以安全回落本地删除；拿到 4xx/5xx 应答则**不**回落（executor 明确拒绝了）。
  */
+/**
+ * B-BRIDGE：应用启停的权威 deploymentId 解析 + executor 回环调用。
+ *
+ * 渲染层只能给出 appId+releaseKey（apps:list 的行标识）；真正的 deploymentId
+ * 从磁盘权威清单反查，杜绝陈旧列表/重放停在"别的应用"上。先经 resolveReleaseDir
+ * 做白名单+containment 校验，再经 resolveDeploymentIdForRelease 取 id（多条
+ * 记录 id 不一致时该函数返回 null，fail-closed）。本地 token 只经
+ * postToLocalExecutor 的 Bearer 头，绝不过 IPC。
+ */
+async function controlDeployedApp(
+  routePath: '/api/app-start' | '/api/app-stop',
+  appId: unknown,
+  releaseKey: unknown,
+): Promise<{ ok: boolean; error?: string }> {
+  const action = routePath === '/api/app-start' ? 'start' : 'stop';
+  const workDir = configStore.get('workDir') as string | undefined;
+  const resolved = resolveReleaseDir(workDir, appId, releaseKey);
+  if (!resolved.ok) {
+    log.warn(`apps:${action} rejected: ${resolved.error}`);
+    return { ok: false, error: resolved.error };
+  }
+  let deployedApps: Awaited<ReturnType<typeof listDeployedApps>>;
+  try {
+    deployedApps = await listDeployedApps(workDir);
+  } catch (err) {
+    log.warn(`apps:${action}: listDeployedApps failed (${String(err)}) — refusing to control`);
+    return { ok: false, error: '无法读取已部署应用清单，已拒绝操作' };
+  }
+  const deploymentId = resolveDeploymentIdForRelease(deployedApps, appId, releaseKey);
+  if (!deploymentId) {
+    log.warn(`apps:${action}: 权威清单中找不到 ${String(appId)}/${String(releaseKey)} — refusing`);
+    return { ok: false, error: '应用清单里找不到该版本，已拒绝操作' };
+  }
+  const res = await postToLocalExecutor(routePath, { deploymentId }, 15_000);
+  if (!res.ok) {
+    log.warn(`apps:${action} ${deploymentId}: ${res.error ?? `HTTP ${res.status ?? 0}`}`);
+    return { ok: false, error: res.error ?? `执行器返回 HTTP ${res.status ?? 0}` };
+  }
+  log.info(`apps:${action} ${deploymentId} ok`);
+  return { ok: true };
+}
+
 function postToLocalExecutor(
   routePath: string,
   body: unknown,

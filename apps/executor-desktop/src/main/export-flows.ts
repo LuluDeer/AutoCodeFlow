@@ -107,6 +107,12 @@ export const IMPORTABLE_CONFIG_KEYS = [
   'agentAllowedApps',
   'agentAllowedDomains',
   'agentEnabled',
+  // L-CORE 本地工作台 provider（apiKeyEnc 是 safeStorage 信封，导出时 getAllMasked
+  // 已替换为 TOKEN_MASK；导入侧 setLocalAgentProviders 按哨兵保留存量信封）。
+  'localAgentProviders',
+  // acfConsoleSession 是加密的用户登录态；登记只为 SYNC 逐键对齐，
+  // 下方 parseConfigImport 无条件剥离 + DIAGNOSTIC_SECRET_KEYS 排除，绝不随配置迁移。
+  'acfConsoleSession',
 ] as const satisfies readonly (keyof AppConfig)[];
 
 export type ImportParseResult =
@@ -140,6 +146,9 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
   if (typeof token !== 'string' || token.trim() === '' || token === EXPORT_TOKEN_MASK) {
     delete out.executorToken;
   }
+  // 用户登录态绝不从配置文件导入：导入文件是任意外部内容，塞一个伪造的
+  // accessEnc 会冒充别人的登录身份。无条件剥离。
+  delete out.acfConsoleSession;
   if (Object.keys(out).length === 0) {
     return { ok: false, error: '配置文件中没有可导入的配置项' };
   }
@@ -209,6 +218,7 @@ export const DIAGNOSTIC_SECRET_KEYS = [
   'refreshToken',
   'privateKey',
   'clientSecret',
+  'acfConsoleSession',
 ] as const;
 
 /** 报告里的敏感值统一替换成这个哨兵（与 EXPORT_TOKEN_MASK 同值，便于比对）。 */

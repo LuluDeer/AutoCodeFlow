@@ -9,6 +9,7 @@ import * as path from 'path';
 import { decryptToken, encryptToken, isValueEncrypted } from './token-crypto';
 import { createStoreToleratingCorruption, hardenConfigFilePermissions } from './config-recovery';
 import type { UiLanguage } from './ui-language';
+import type { AcfSession } from './acf-console/types';
 import log from './logger';
 
 export interface AppConfig {
@@ -127,6 +128,30 @@ export interface AppConfig {
    * 开始轮询 agent-collab 通道并接受 SOP 指派。
    */
   agentEnabled?: boolean;
+
+  /**
+   * L-CORE 本地工作台 provider 白名单键。apiKeyEnc 经 safeStorage 加密，
+   * 与 executorToken 同款信封（enc:ss:...），绝不落明文。
+   */
+  localAgentProviders?: LocalAgentProviderRecord[];
+
+  /**
+   * A-CORE 用户 JWT 管理面会话白名单键。accessEnc/refreshEnc 是 safeStorage
+   * 信封（enc:ss:...），绝不落明文；IPC 读面只回脱敏 AcfSessionView（无 token）。
+   */
+  acfConsoleSession?: AcfSession;
+}
+
+/** 本地 provider 落盘形状（apiKeyEnc 为 safeStorage 信封）。 */
+export interface LocalAgentProviderRecord {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  apiKeyEnc?: string;
+  temperature?: number;
+  maxTokens?: number;
+  enabled: boolean;
 }
 
 // electron-store 11（conf 15）移除了 JSON schema（ajv）支持，旧 schema 里
@@ -190,6 +215,8 @@ const defaults = {
   // P7b：Agent 总开关默认 false（ADR-022 显式开启原则；旧配置缺键由
   // defaults 补齐，升级后零行为变化）。
   agentEnabled: false,
+  // L-CORE：本地工作台 provider 默认空——没有显式配置就不能跑本地模型。
+  localAgentProviders: [],
 } satisfies Partial<AppConfig>;
 
 /**
@@ -323,7 +350,19 @@ export class ConfigStore {
         }
         continue;
       }
+      if (k === 'localAgentProviders' || k === 'acfConsoleSession') {
+        // 白名单键走专用 setter（逐项消毒 + clone），不接受调用方塞进来的裸对象图。
+        continue;
+      }
       this.store.set(k as keyof AppConfig, v);
+    }
+    if (Object.prototype.hasOwnProperty.call(config, 'localAgentProviders')) {
+      this.setLocalAgentProviders(config.localAgentProviders ?? []);
+    }
+    if (Object.prototype.hasOwnProperty.call(config, 'acfConsoleSession')) {
+      const session = config.acfConsoleSession;
+      if (session) this.setAcfConsoleSession(session);
+      else this.clearAcfConsoleSession();
     }
     // P3-2：写盘后收紧权限——config.json 含执行器共享令牌，不能跟随 umask
     // 放开同机其他用户的读权限（best-effort：Windows/权限被拒时静默跳过）。
@@ -357,12 +396,130 @@ export class ConfigStore {
     return decryptToken(this.store.get('executorToken') as string);
   }
 
+  /** L-CORE：本地 provider 白名单读取（返回 clone，调用方改不动内存态）。 */
+  getLocalAgentProviders(): LocalAgentProviderRecord[] {
+    const raw = this.store.get('localAgentProviders');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((p): p is LocalAgentProviderRecord => !!p && typeof p === 'object')
+      .map((p) => ({ ...p }));
+  }
+
+  /** L-CORE：本地 provider 白名单写入（逐字段消毒；空/非法条目直接丢弃）。 */
+  setLocalAgentProviders(providers: LocalAgentProviderRecord[]): void {
+    const existing = this.getLocalAgentProviders();
+    const cleaned: LocalAgentProviderRecord[] = (Array.isArray(providers) ? providers : [])
+      .filter((p): p is LocalAgentProviderRecord => !!p && typeof p === 'object')
+      .map((p) => {
+        const id = typeof p.id === 'string' ? p.id.trim().slice(0, 120) : '';
+        const baseUrl = typeof p.baseUrl === 'string' ? p.baseUrl.trim().slice(0, 2_000) : '';
+        const model = typeof p.model === 'string' ? p.model.trim().slice(0, 200) : '';
+        if (!id || !baseUrl || !model) return null;
+        const rec: LocalAgentProviderRecord = {
+          id,
+          label: typeof p.label === 'string' && p.label.trim() ? p.label.trim().slice(0, 120) : id,
+          baseUrl,
+          model,
+          enabled: p.enabled !== false,
+        };
+        if (p.apiKeyEnc === TOKEN_MASK) {
+          // getAllMasked() 回写：掩码 = 保留旧信封。
+          const prev = existing.find((e) => e.id === id);
+          if (prev?.apiKeyEnc) rec.apiKeyEnc = prev.apiKeyEnc;
+        } else if (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc) {
+          rec.apiKeyEnc = p.apiKeyEnc;
+        }
+        if (Number.isFinite(p.temperature)) {
+          rec.temperature = Math.min(2, Math.max(0, Number(p.temperature)));
+        }
+        if (Number.isFinite(p.maxTokens)) {
+          rec.maxTokens = Math.min(128_000, Math.max(1, Math.floor(Number(p.maxTokens))));
+        }
+        return rec;
+      })
+      .filter((p): p is LocalAgentProviderRecord => p !== null)
+      .slice(0, 50);
+    this.store.set('localAgentProviders', cleaned);
+  }
+
+  /** A-CORE：管理面会话白名单读取（返回 clone；非信封值视为无效会话）。 */
+  getAcfConsoleSession(): AcfSession | undefined {
+    const raw = this.store.get('acfConsoleSession') as AcfSession | undefined;
+    if (!raw || typeof raw !== 'object') return undefined;
+    const accessEnc = typeof raw.accessEnc === 'string' && isValueEncrypted(raw.accessEnc)
+      ? raw.accessEnc
+      : '';
+    const refreshEnc = typeof raw.refreshEnc === 'string' && isValueEncrypted(raw.refreshEnc)
+      ? raw.refreshEnc
+      : '';
+    if (!accessEnc || !refreshEnc) return undefined;
+    const user = raw.user && typeof raw.user === 'object' ? raw.user : undefined;
+    if (!user) return undefined;
+    return {
+      accessEnc,
+      refreshEnc,
+      user: {
+        id: typeof user.id === 'string' ? user.id.slice(0, 120) : '',
+        username: typeof user.username === 'string' ? user.username.slice(0, 120) : '',
+        role: typeof user.role === 'string' ? user.role.slice(0, 60) : 'user',
+      },
+      expiresAt: Number.isFinite(raw.expiresAt) ? Number(raw.expiresAt) : 0,
+    };
+  }
+
+  /** A-CORE：管理面会话白名单写入（只收 safeStorage 信封；逐字段消毒）。 */
+  setAcfConsoleSession(session: AcfSession): void {
+    if (!session || typeof session !== 'object') return;
+    const accessEnc = typeof session.accessEnc === 'string' && isValueEncrypted(session.accessEnc)
+      ? session.accessEnc
+      : '';
+    const refreshEnc = typeof session.refreshEnc === 'string' && isValueEncrypted(session.refreshEnc)
+      ? session.refreshEnc
+      : '';
+    if (!accessEnc || !refreshEnc) return;
+    const user = session.user && typeof session.user === 'object' ? session.user : undefined;
+    const clean: AcfSession = {
+      accessEnc,
+      refreshEnc,
+      user: {
+        id: typeof user?.id === 'string' ? user.id.slice(0, 120) : '',
+        username: typeof user?.username === 'string' ? user.username.slice(0, 120) : '',
+        role: typeof user?.role === 'string' ? user.role.slice(0, 60) : 'user',
+      },
+      expiresAt: Number.isFinite(session.expiresAt) ? Math.floor(session.expiresAt) : 0,
+    };
+    this.store.set('acfConsoleSession', clean);
+  }
+
+  /** A-CORE：退出登录——整键删除，不留残余信封。 */
+  clearAcfConsoleSession(): void {
+    this.store.delete('acfConsoleSession' as keyof AppConfig);
+  }
+
   /**
    * IPC-facing read: like getAll() but the token is replaced by the mask
    * sentinel so the plaintext/ciphertext never crosses the bridge.
    */
   getAllMasked(): AppConfig {
     const cfg = this.getAll();
-    return { ...cfg, executorToken: cfg.executorToken ? TOKEN_MASK : '' };
+    const acf = this.getAcfConsoleSession();
+    return {
+      ...cfg,
+      executorToken: cfg.executorToken ? TOKEN_MASK : '',
+      localAgentProviders: this.getLocalAgentProviders().map((p) => ({
+        ...p,
+        apiKeyEnc: p.apiKeyEnc ? TOKEN_MASK : '',
+      })),
+      // A-CORE：管理面会话只回脱敏视图（用户名/角色/过期态），信封绝不跨桥。
+      // 运行形状是 AcfSessionView；AppConfig 的字段类型仅描述落盘形状，故此处断言。
+      acfConsoleSession: acf
+        ? ({
+            username: acf.user.username,
+            role: acf.user.role,
+            expiresAt: acf.expiresAt,
+            authenticated: acf.expiresAt > Date.now(),
+          } as unknown as AcfSession)
+        : undefined,
+    };
   }
 }
