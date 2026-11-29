@@ -138,6 +138,12 @@ test.describe('真 UI 点击离线工作台旅程', () => {
       }
       const win = await waitForMainPage(app);
       await expect(win.locator('.app')).toHaveCount(1);
+      // Windows CI runner 无 WM 时 Electron 默认窗口可能极小，rail 被裁到 viewport 外；
+      // 显式放大到 1440x900（与 desktop-smoke 的"按工作区放大"同口径）。
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1440, 900);
+      });
+      await win.waitForTimeout(300);
       await win.locator('#workbench-tab').click();
       const panel = win.locator('#workbench-panel');
       await expect(panel.locator('[data-testid="wb-rail"]')).toBeVisible({ timeout: 15_000 });
