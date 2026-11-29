@@ -122,7 +122,7 @@ const RESTART_MAX_ATTEMPTS = 10;
 /** 连续运行满该时长即视为"一次健康启动"，重启计数清零。 */
 const RESTART_HEALTHY_AFTER_MS = 60_000;
 
-interface DaemonSpec {
+export interface DaemonSpec {
   appRoot: string;
   deployDir: string;
   runtime: string;
@@ -155,7 +155,7 @@ const restartTimers = new Map<string, NodeJS.Timeout>();
  * 内存 only，**不落盘**：envVars 可能含密钥（.env 已按 E-40 单独写盘，但这里
  * 的是进程启动用的合并 env），持久化等于在磁盘上多留一份密钥副本。
  */
-interface StartedAppSpec {
+export interface StartedAppSpec {
   appRoot: string;
   deployDir: string;
   runtime: string;
@@ -165,6 +165,380 @@ interface StartedAppSpec {
   runtimeVersion?: string | null;
 }
 const startedAppSpecs = new Map<string, StartedAppSpec>();
+
+/* ── Round2 B-BACKEND: POST /api/app-start ────────────────────────────────
+ * 同一套逻辑供 HTTP route 与 selftest 注入驱动；不另起 daemon 重启体系。
+ */
+export interface AppStartState {
+  runningApps: Map<string, ChildProcess>;
+  startedAppSpecs: Map<string, StartedAppSpec>;
+  daemonSpecs: Map<string, DaemonSpec>;
+}
+export type StartAppForControl = (
+  deploymentId: string,
+  appRoot: string,
+  deployDir: string,
+  runtime: string,
+  entrypoint: string,
+  runMode: string,
+  envVars: Record<string, string>,
+  runtimeVersion?: string | null,
+) => void;
+export interface AppStartOptions {
+  workDir?: string;
+  state?: AppStartState;
+  startApp?: StartAppForControl;
+}
+export type AppStartResult =
+  | {
+      ok: true;
+      deploymentId: string;
+      source: 'running' | 'memory' | 'disk';
+      alreadyRunning?: boolean;
+      pid?: number;
+      appId?: string;
+      releaseKey?: string;
+    }
+  | { ok: false; status: number; error: string };
+export type AppStartSpecResolution =
+  | {
+      ok: true;
+      source: 'memory' | 'disk';
+      spec: StartedAppSpec;
+      appId?: string;
+      releaseKey?: string;
+    }
+  | { ok: false; status: number; error: string };
+interface DiskRelease {
+  appId: string;
+  appRoot: string;
+  releaseDir: string;
+  releaseKey: string;
+}
+
+const APP_START_RUNTIME_ALIASES: Record<string, string> = {
+  node: 'node',
+  nodejs: 'node',
+  python: 'python',
+  python3: 'python',
+};
+const APP_START_RUN_MODES = new Set(['once', 'daemon', 'scheduled']);
+/** app.json 允许回填到子进程 env 的字段；其余（含 .env 全量）一律不读。 */
+const APP_START_ALLOWED_ENV_KEYS = new Set([
+  'PORT', 'NODE_ENV', 'TZ', 'PYTHONUNBUFFERED', 'PYTHONIOENCODING', 'PYTHONFAULTHANDLER',
+]);
+const APP_START_DEFAULT_ENTRYPOINTS: Record<string, string[]> = {
+  node: ['main.js', 'index.js'],
+  python: ['main.py'],
+};
+const APP_START_RELEASE_SUFFIX_RE = /^[0-9a-z]{4,}-[0-9a-z]{1,8}-[0-9a-z]{1,8}$/i;
+const APP_START_JSON_MAX_BYTES = 1024 * 1024;
+
+function defaultAppStartState(): AppStartState {
+  return { runningApps, startedAppSpecs, daemonSpecs };
+}
+
+function isInside(target: string, root: string): boolean {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  return resolvedTarget !== resolvedRoot && resolvedTarget.startsWith(resolvedRoot + path.sep);
+}
+
+function isRealInside(target: string, root: string): boolean {
+  try {
+    const realRoot = fs.realpathSync(root);
+    const realTarget = fs.realpathSync(target);
+    return realTarget !== realRoot && realTarget.startsWith(realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+function isRealDir(target: string): boolean {
+  try {
+    return fs.lstatSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readStartJson(file: string): Record<string, unknown> | null {
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > APP_START_JSON_MAX_BYTES) return null;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function startString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function normalizeStartRuntime(
+  value: unknown,
+  rawVersion: unknown,
+): { runtime: string; runtimeVersion: string | null } | null {
+  const alias = startString(value)?.toLowerCase();
+  const runtime = alias ? APP_START_RUNTIME_ALIASES[alias] : undefined;
+  if (!runtime) return null;
+  const version = startString(rawVersion);
+  return {
+    runtime,
+    runtimeVersion: version && /^\d+(?:\.\d+){1,2}$/.test(version) ? version : null,
+  };
+}
+
+function normalizeStartEntrypoint(value: unknown, runtime: string): string | null {
+  const requested = startString(value);
+  const candidates = requested ? [requested] : (APP_START_DEFAULT_ENTRYPOINTS[runtime] ?? []);
+  for (const candidate of candidates) {
+    if (!isSafePathSegment(candidate)) continue;
+    if (runtime === 'node' && !/\.(?:js|mjs|cjs)$/.test(candidate)) continue;
+    if (runtime === 'python' && !/\.py$/.test(candidate)) continue;
+    return candidate;
+  }
+  // 默认入口即使文件暂未落盘也给出确定值：startApp 会在 spawn 时明确报 ENOENT。
+  return APP_START_DEFAULT_ENTRYPOINTS[runtime]?.[0] ?? null;
+}
+
+function whitelistStartEnv(...metas: Array<Record<string, unknown> | null>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const meta of metas) {
+    if (!meta) continue;
+    for (const key of APP_START_ALLOWED_ENV_KEYS) {
+      const direct = meta[key];
+      if (typeof direct === 'string' && direct.length <= 1024) out[key] = direct;
+    }
+    for (const containerKey of ['envVars', 'env'] as const) {
+      const container = meta[containerKey];
+      if (!container || typeof container !== 'object' || Array.isArray(container)) continue;
+      for (const [key, value] of Object.entries(container as Record<string, unknown>)) {
+        if (APP_START_ALLOWED_ENV_KEYS.has(key) && typeof value === 'string' && value.length <= 1024) {
+          out[key] = value;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function matchesDeploymentLeaf(name: string, deploymentId: string): boolean {
+  if (!isSafePathSegment(name)) return false;
+  if (name === deploymentId) return true;
+  // resolveReleasePaths 的唯一后缀：releases/<version>/<deploymentId>-<ts>-<pid>-<seq>
+  if (name.startsWith(`${deploymentId}-`)) {
+    return APP_START_RELEASE_SUFFIX_RE.test(name.slice(deploymentId.length + 1));
+  }
+  // 旧单段布局：<version>-<deploymentId>[-suffix]
+  const tail = `-${deploymentId}-`;
+  const suffixAt = name.lastIndexOf(tail);
+  return suffixAt >= 0 && APP_START_RELEASE_SUFFIX_RE.test(name.slice(suffixAt + tail.length))
+    || name.endsWith(`-${deploymentId}`);
+}
+
+function findReleaseForDeployment(workDir: string, deploymentId: string): DiskRelease | null {
+  const appsRoot = path.resolve(workDir, 'apps');
+  let appEntries: fs.Dirent[];
+  try {
+    appEntries = fs.readdirSync(appsRoot, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const appEntry of appEntries) {
+    if (!appEntry.isDirectory() || !isSafePathSegment(appEntry.name)) continue;
+    const appRoot = path.resolve(appsRoot, appEntry.name);
+    if (!isInside(appRoot, appsRoot) || !isRealInside(appRoot, appsRoot)) continue;
+    const releasesDir = path.join(appRoot, 'releases');
+    const appMeta = readStartJson(path.join(appRoot, 'app.json'));
+
+    // 首选复用部署侧 release 解析函数（5c 两段键），避免自造路径规则。
+    if (appMeta && appMeta.lastDeploymentId === deploymentId) {
+      const lastVersion = startString(appMeta.lastVersion);
+      if (lastVersion && isSafePathSegment(lastVersion)) {
+        try {
+          const paths = buildDeploymentPaths(workDir, appEntry.name, deploymentId, lastVersion);
+          if (isRealDir(paths.finalReleaseDir) && isInside(paths.finalReleaseDir, releasesDir)
+            && isRealInside(paths.finalReleaseDir, appRoot)) {
+            return {
+              appId: appEntry.name,
+              appRoot,
+              releaseDir: paths.finalReleaseDir,
+              releaseKey: paths.releaseKey,
+            };
+          }
+        } catch { /* 落到磁盘扫描兜底（旧布局/唯一后缀） */ }
+      }
+    }
+
+    const consider = (releaseDir: string): DiskRelease | null => {
+      if (!isRealDir(releaseDir) || !isInside(releaseDir, releasesDir)
+        || !isRealInside(releaseDir, appRoot)) return null;
+      const rel = path.relative(releasesDir, releaseDir);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+      const segments = rel.split(path.sep);
+      if (segments.length < 1 || segments.length > 2 || segments.some((s) => !isSafePathSegment(s))) return null;
+      if (!matchesDeploymentLeaf(path.basename(releaseDir), deploymentId)) return null;
+      return {
+        appId: appEntry.name,
+        appRoot,
+        releaseDir,
+        releaseKey: segments.join('/'),
+      };
+    };
+
+    let groups: fs.Dirent[];
+    try {
+      groups = fs.readdirSync(releasesDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const group of groups) {
+      if (!group.isDirectory() || !isSafePathSegment(group.name)) continue;
+      const groupDir = path.resolve(releasesDir, group.name);
+      if (!isInside(groupDir, releasesDir)) continue;
+      const direct = consider(groupDir);
+      if (direct) return direct;
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(groupDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const child of children) {
+        if (!child.isDirectory() || !isSafePathSegment(child.name)) continue;
+        const nested = consider(path.resolve(groupDir, child.name));
+        if (nested) return nested;
+      }
+    }
+  }
+  return null;
+}
+
+function specFromDiskRelease(found: DiskRelease, deploymentId: string): AppStartSpecResolution {
+  const appMeta = readStartJson(path.join(found.appRoot, 'app.json')) ?? {};
+  const releaseMeta = readStartJson(path.join(found.releaseDir, 'app.json')) ?? {};
+  if (appMeta.lastDeploymentId && appMeta.lastDeploymentId !== deploymentId) {
+    return { ok: false, status: 404, error: `找不到 deploymentId ${deploymentId} 的已部署应用描述` };
+  }
+  const runtimeInfo = normalizeStartRuntime(
+    appMeta.runtime ?? releaseMeta.runtime,
+    releaseMeta.runtimeVersion ?? appMeta.runtimeVersion,
+  );
+  if (!runtimeInfo) {
+    return { ok: false, status: 400, error: 'app.json 的 runtime 不在启动白名单（node/nodejs/python/python3）内' };
+  }
+  const entrypoint = normalizeStartEntrypoint(
+    releaseMeta.entrypoint ?? appMeta.entrypoint,
+    runtimeInfo.runtime,
+  );
+  if (!entrypoint) {
+    return { ok: false, status: 400, error: 'app.json 的 entrypoint 不是安全的单段文件名' };
+  }
+  const requestedMode = startString(releaseMeta.runMode ?? appMeta.runMode)?.toLowerCase();
+  const runMode = requestedMode && APP_START_RUN_MODES.has(requestedMode) ? requestedMode : 'daemon';
+  return {
+    ok: true,
+    source: 'disk',
+    appId: found.appId,
+    releaseKey: found.releaseKey,
+    spec: {
+      appRoot: found.appRoot,
+      deployDir: found.releaseDir,
+      runtime: runtimeInfo.runtime,
+      entrypoint,
+      runMode,
+      envVars: whitelistStartEnv(appMeta, releaseMeta),
+      runtimeVersion: runtimeInfo.runtimeVersion,
+    },
+  };
+}
+
+/** 解析启动 spec：内存事实优先；无内存记录才按磁盘 release 重建最小 spec。 */
+export function resolveAppStartSpec(
+  deploymentId: unknown,
+  options: AppStartOptions = {},
+): AppStartSpecResolution {
+  if (typeof deploymentId !== 'string' || !isSafePathSegment(deploymentId)) {
+    return { ok: false, status: 400, error: 'deploymentId 含不受支持的字符' };
+  }
+  const state = options.state ?? defaultAppStartState();
+  const started = state.startedAppSpecs.get(deploymentId);
+  if (started) {
+    return { ok: true, source: 'memory', spec: { ...started, envVars: { ...started.envVars } } };
+  }
+  const daemon = state.daemonSpecs.get(deploymentId);
+  if (daemon) {
+    return {
+      ok: true,
+      source: 'memory',
+      spec: {
+        appRoot: daemon.appRoot,
+        deployDir: daemon.deployDir,
+        runtime: daemon.runtime,
+        entrypoint: daemon.entrypoint,
+        runMode: 'daemon',
+        envVars: { ...daemon.envVars },
+        runtimeVersion: daemon.runtimeVersion,
+      },
+    };
+  }
+  const found = findReleaseForDeployment(options.workDir ?? config.workDir, deploymentId);
+  if (!found) {
+    return { ok: false, status: 404, error: `找不到 deploymentId ${deploymentId} 的已部署应用描述` };
+  }
+  return specFromDiskRelease(found, deploymentId);
+}
+
+/** /api/app-start 的核心逻辑；注入 state/startApp 即为 selftest 替身。 */
+export function startDeployedApp(
+  deploymentId: unknown,
+  options: AppStartOptions = {},
+): AppStartResult {
+  const state = options.state ?? defaultAppStartState();
+  const running = state.runningApps.get(String(deploymentId));
+  if (running) {
+    return {
+      ok: true,
+      deploymentId: String(deploymentId),
+      source: 'running',
+      alreadyRunning: true,
+      pid: running.pid,
+    };
+  }
+  const resolved = resolveAppStartSpec(deploymentId, options);
+  if (!resolved.ok) return resolved;
+  const id = typeof deploymentId === 'string' ? deploymentId : '';
+  try {
+    const launch = options.startApp ?? startApp;
+    launch(
+      id,
+      resolved.spec.appRoot,
+      resolved.spec.deployDir,
+      resolved.spec.runtime,
+      resolved.spec.entrypoint,
+      resolved.spec.runMode,
+      resolved.spec.envVars,
+      resolved.spec.runtimeVersion,
+    );
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return { ok: false, status: 500, error: `启动应用失败：${reason}` };
+  }
+  const child = state.runningApps.get(id);
+  return {
+    ok: true,
+    deploymentId: id,
+    source: resolved.source,
+    ...(resolved.appId ? { appId: resolved.appId } : {}),
+    ...(resolved.releaseKey ? { releaseKey: resolved.releaseKey } : {}),
+    ...(child?.pid !== undefined ? { pid: child.pid } : {}),
+  };
+}
 
 /** 测试用：清空重启状态（避免用例间串扰）。 */
 export function resetDaemonRestartState(): void {
@@ -1710,6 +2084,15 @@ function stopRunningApp(deploymentId: string): boolean {
   return true;
 }
 
+/** Start a deployed app (Round2 B-BACKEND). 与 app-stop 同挂 /api + verifyToken。 */
+deployRouter.post('/app-start', (req: Request, res: Response) => {
+  const result = startDeployedApp(req.body?.deploymentId);
+  if (!result.ok) {
+    return res.status(result.status).json({ ok: false, error: result.error });
+  }
+  return res.json(result);
+});
+
 /** Stop a running app */
 deployRouter.post('/app-stop', (req: Request, res: Response) => {
   const { deploymentId } = req.body;
@@ -1807,6 +2190,7 @@ export {
   runningApps,
   runningAppRoots,
   daemonSpecs,
+  startedAppSpecs,
   startApp,
   switchCurrentRelease,
   restoreCurrentRelease,
