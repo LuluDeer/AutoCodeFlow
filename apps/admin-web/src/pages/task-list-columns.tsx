@@ -41,8 +41,9 @@ import { runtimeLabel } from '../utils/runtime-label';
 import {
   nextRunOutcome, formatFireTime, formatWindowEdge, previewNeedsTimezoneWarning,
 } from '../utils/trigger-preview';
-import { formatDateTime, formatRelativeTime, formatDuration } from '../utils/timeFormat';
 import { describeCron } from '../utils/cron-desc';
+// 上次执行摘要：桌面列与移动端卡片共用同一渲染（含失败徽章/耗时/详情深链）。
+import { renderLastExecution } from './task-list/lastExecution';
 
 const { Text } = Typography;
 
@@ -59,23 +60,6 @@ type StatusConfig = Record<string, {
 
 /** 触发类型 → 标签文案（`TaskListPage` 的 `TRIGGER_LABEL(t)` 的返回值形状）。 */
 type TriggerLabelMap = Record<string, string>;
-
-/**
- * 执行状态 → 徽章/文案映射（与 `ExecutionsPage` 的 STATUS_MAP 同口径；文案复用
- * `execs.status.*` 词条，不另造任务列表私有副本）。P1-1：上次执行列从此不仅有
- * 相对时间，还带结果语义色与文案。
- */
-type ExecBadge = 'success' | 'processing' | 'error' | 'default' | 'warning';
-const EXEC_STATUS_MAP: Record<string, { badge: ExecBadge; labelKey: string }> = {
-  pending: { badge: 'default', labelKey: 'execs.status.pending' },
-  running: { badge: 'processing', labelKey: 'execs.status.running' },
-  waiting: { badge: 'warning', labelKey: 'execs.status.waiting' },
-  success: { badge: 'success', labelKey: 'execs.status.success' },
-  failed: { badge: 'error', labelKey: 'execs.status.failed' },
-  timeout: { badge: 'warning', labelKey: 'execs.status.timeout' },
-  killed: { badge: 'error', labelKey: 'execs.status.killed' },
-  cancelled: { badge: 'default', labelKey: 'execs.status.cancelled' },
-};
 
 /**
  * 列定义所需的全部外部依赖——**全部显式传入**，本模块不捕获任何页面 state。
@@ -269,50 +253,7 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
       key: 'lastRun',
       width: 190,
       ...hideOnMobile,
-      render: (_: unknown, r: Task) => {
-        const summary = r.lastExecution ?? null;
-        const time = summary?.startTime ?? summary?.createdAt ?? r.lastTriggerTime;
-        if (!time) {
-          return (
-            <Tooltip title={t('taskList.lastRun.neverTooltip')}>
-              <Text type="secondary" style={{ fontSize: 12 }}>{t('taskList.lastRun.never')}</Text>
-            </Tooltip>
-          );
-        }
-        const cfg = summary ? EXEC_STATUS_MAP[summary.status] : null;
-        const durationText = summary?.duration != null ? formatDuration(summary.duration, t) : null;
-        const body = (
-          <div style={{ minWidth: 0 }}>
-            {summary && (
-              <Badge
-                status={cfg?.badge ?? 'default'}
-                text={cfg ? t(cfg.labelKey) : summary.status}
-              />
-            )}
-            <div style={{ fontSize: 12, lineHeight: 1.6 }}>
-              <Tooltip title={formatDateTime(time)}>
-                <Text type="secondary" style={{ fontSize: 12 }}>{formatRelativeTime(time, t)}</Text>
-              </Tooltip>
-              {durationText && (
-                <Text type="secondary" style={{ fontSize: 11, marginInlineStart: 6 }}>· {durationText}</Text>
-              )}
-            </div>
-          </div>
-        );
-        // 有真实执行记录 → 结果/时间整格直达该次执行详情（复用执行列表深链口径）
-        if (summary?.id) {
-          return (
-            <Link
-              to={`/tasks/${r.id}/executions/${summary.id}`}
-              title={t('execs.action.detail')}
-              style={{ display: 'block', minWidth: 0, color: 'inherit' }}
-            >
-              {body}
-            </Link>
-          );
-        }
-        return body;
-      },
+      render: (_: unknown, r: Task) => renderLastExecution(t, r),
     },
     {
       title: t('taskList.col.nextRun'),
@@ -328,13 +269,15 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
       key: 'toggle',
       width: 80,
       render: (_: unknown, r: Task) => (
-        <Switch
-          size="small"
-          checked={r.status === 'active'}
-          loading={togglingId === r.id}
-          onChange={checked => checked ? onResume(r.id) : onPause(r.id)}
-          disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id)}
-        />
+        <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
+          <Switch
+            size="small"
+            checked={r.status === 'active'}
+            loading={togglingId === r.id}
+            onChange={checked => checked ? onResume(r.id) : onPause(r.id)}
+            disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id) || !isAdmin}
+          />
+        </Tooltip>
       ),
     },
     {

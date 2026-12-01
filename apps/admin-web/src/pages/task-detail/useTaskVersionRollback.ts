@@ -76,7 +76,6 @@ import { tasksApi } from '../../api/tasks';
 import type { TaskVersion, VersionDiff } from '../../api/tasks';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
-import '../../i18n';
 
 export interface TaskVersionRollback {
   versionDrawerOpen: boolean;
@@ -97,8 +96,11 @@ export interface TaskVersionRollback {
    */
   versionsError: unknown;
   pickedVersionIds: string[];
-  setPickedVersionIds: Dispatch<SetStateAction<string[]>>;
+  /** P2：第 3 个勾选会被拒收并提示，避免 slice(-2) 静默丢项。 */
+  setPickedVersionIds: (ids: string[]) => void;
   versionDiff: VersionDiff | null;
+  /** P1：本次 diff 对应的版本标签（卡片标题必须带版本号）。 */
+  versionDiffPair: { from: string; to: string } | null;
   setVersionDiff: Dispatch<SetStateAction<VersionDiff | null>>;
   /**
    * R170：**本次**对比的失败原因（null = 没失败）。
@@ -141,9 +143,17 @@ export function useTaskVersionRollback(
   const [versionsLoading, setVersionsLoading] = useState(false);
   // R171（P2-2）：版本列表的读取失败（见接口注释「读失败 ≠ 没有版本」）。
   const [versionsError, setVersionsError] = useState<unknown>(null);
-  // 最多勾两个：超出时保留最近两次勾选（rowSelection onChange 里裁剪）。
-  const [pickedVersionIds, setPickedVersionIds] = useState<string[]>([]);
+  // 最多勾两个：第 3 个即时提示并保留最近两次（绝不静默 slice）。
+  const [pickedVersionIds, setPickedIds] = useState<string[]>([]);
+  const pickedRef = useRef<string[]>([]);
+  const setPickedVersionIds = useCallback((ids: string[]) => {
+    if (ids.length > 2) message.warning(t('taskDetail.version.pickLimit'));
+    const kept = ids.slice(-2);
+    pickedRef.current = kept;
+    setPickedIds(kept);
+  }, [t]);
   const [versionDiff, setVersionDiff] = useState<VersionDiff | null>(null);
+  const [versionDiffPair, setVersionDiffPair] = useState<{ from: string; to: string } | null>(null);
   const [versionDiffError, setVersionDiffError] = useState<unknown>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   // 回滚确认弹窗的目标版本（null = 关闭）。
@@ -154,6 +164,9 @@ export function useTaskVersionRollback(
   // 新 id 的响应落地。用「单调序号 + 发起 id」双重闸门：只有发起 id 仍是当前
   // id、且请求序号仍是最后一次发出的请求，才允许写 versions 三件套。
   const versionRequestSeqRef = useRef(0);
+  const compareRequestSeqRef = useRef(0);
+  const compareSnapshotRef = useRef<string[]>([]);
+  const rollingBackRef = useRef(false);
   const currentIdRef = useRef(id);
   currentIdRef.current = id;
 
@@ -167,11 +180,14 @@ export function useTaskVersionRollback(
   // 否则从 A 切到 B 的第一帧仍会看到 A 的列表/错误/勾选/diff。
   useEffect(() => {
     versionRequestSeqRef.current += 1;
+    compareRequestSeqRef.current += 1;
     setVersions([]);
     setVersionsError(null);
     setVersionsLoading(false);
-    setPickedVersionIds([]);
+    setPickedIds([]);
+    pickedRef.current = [];
     setVersionDiff(null);
+    setVersionDiffPair(null);
     setVersionDiffError(null);
   }, [id]);
 
@@ -206,33 +222,52 @@ export function useTaskVersionRollback(
   useEffect(() => {
     if (versionDrawerOpen) {
       // 每次打开重置上次会话的勾选与 diff，避免跨任务/跨会话串数据。
-      setPickedVersionIds([]);
+      compareRequestSeqRef.current += 1;
+      setPickedIds([]);
+      pickedRef.current = [];
       setVersionDiff(null);
+      setVersionDiffPair(null);
       loadVersions();
     }
   }, [versionDrawerOpen, loadVersions]);
 
   const handleCompareVersions = async () => {
     if (!id || pickedVersionIds.length !== 2) return;
+    // P1：序号 + 勾选快照双闸门。慢响应回来时若勾选已变/请求已被新请求取代，
+    // 一律丢弃——绝不把 A↔B 的结果写进 C↔D 的标题下。
+    const picked = [...pickedVersionIds];
+    const snapshotKey = picked.join('|');
+    const requestSeq = ++compareRequestSeqRef.current;
+    compareSnapshotRef.current = picked;
+    const labelOf = (vId: string) =>
+      versions.find((v) => v.id === vId)?.version || vId.slice(0, 8);
     setDiffLoading(true);
     setVersionDiffError(null);
     try {
-      setVersionDiff(
-        await tasksApi.compareVersions(id, pickedVersionIds[0], pickedVersionIds[1]),
-      );
+      const diff = await tasksApi.compareVersions(id, picked[0], picked[1]);
+      const stale =
+        requestSeq !== compareRequestSeqRef.current ||
+        compareSnapshotRef.current.join('|') !== snapshotKey ||
+        pickedRef.current.join('|') !== snapshotKey;
+      if (stale) return;
+      setVersionDiff(diff);
+      setVersionDiffPair({ from: labelOf(picked[0]), to: labelOf(picked[1]) });
     } catch (err: unknown) {
+      if (requestSeq !== compareRequestSeqRef.current) return;
       // R170：**先清掉上一次的 diff**，再记错。留着旧 diff 会让用户把上一对的差异
       // 当成这一对的来读，并据此点「回滚」—— 那是不可逆动作上最贵的一种假事实。
       setVersionDiff(null);
+      setVersionDiffPair(null);
       setVersionDiffError(err);
       showApiError(err, t('taskDetail.version.diffFail'));
     } finally {
-      setDiffLoading(false);
+      if (requestSeq === compareRequestSeqRef.current) setDiffLoading(false);
     }
   };
 
   const handleRollbackConfirm = async () => {
-    if (!id || !rollbackTarget) return;
+    if (!id || !rollbackTarget || rollingBackRef.current) return;
+    rollingBackRef.current = true;
     setRollingBack(true);
     try {
       await tasksApi.rollbackToVersion(id, rollbackTarget.id);
@@ -241,13 +276,16 @@ export function useTaskVersionRollback(
       );
       setRollbackTarget(null);
       setVersionDiff(null);
-      setPickedVersionIds([]);
+      setVersionDiffPair(null);
+      setPickedIds([]);
+      pickedRef.current = [];
       // 回滚改写任务配置并追加新版本——任务面 + 版本列表双刷新。
       refreshTask();
       loadVersions();
     } catch (err: unknown) {
       showApiError(err, t('taskDetail.version.rollbackFail'));
     } finally {
+      rollingBackRef.current = false;
       setRollingBack(false);
     }
   };
@@ -262,6 +300,7 @@ export function useTaskVersionRollback(
     setPickedVersionIds,
     versionDiff,
     setVersionDiff,
+    versionDiffPair,
     versionDiffError,
     diffLoading,
     rollbackTarget,

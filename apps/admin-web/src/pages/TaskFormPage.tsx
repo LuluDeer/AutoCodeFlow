@@ -14,7 +14,6 @@ import { Form,
   Space,
   Typography,
   Tooltip,
-  theme,
   Alert,
   Empty,
   Result,
@@ -57,6 +56,9 @@ import { useCodeSourceSwitchGuard } from './task-form-code-source';
 // handleTemplateConfirm）整块迁入该 hook——全页唯一零共享 state 交叉的子域。
 import { useTaskFormTemplate } from './task-form/useTaskFormTemplate';
 import PageHeader from '../components/PageHeader';
+// V5（2026-11 详情页打磨）：本页私有版式（锚点条对齐 / 常驻提交条外壳）。
+// 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
+import '../styles/detail-pages-v5.css';
 // REFACTOR-TASKFORM-01/02：参数与 Glue 分区展示组件（原内联 JSX 原样迁出）
 import TaskFormParamsSection from '../components/task-form/TaskFormParamsSection';
 import TaskFormGlueSection from '../components/task-form/TaskFormGlueSection';
@@ -201,6 +203,9 @@ export default function TaskFormPage() {
     dirtyRef.current = false;
     setDirty(false);
   }, []);
+  // 自持 state setter 先写 ref 再置脏：setState 异步，快照必须读到本次值。
+  const captureDraftSnapshotRef = useRef<() => void>(() => undefined);
+  const markDirty = useCallback(() => { dirtyRef.current = true; setDirty(true); captureDraftSnapshotRef.current(); }, []);
   // P1-4：浏览器关闭/刷新未保存守卫（站内跳转由 navigationBlocker + 确认弹窗兜底）。
   useEffect(() => {
     if (!dirty && !glueDirty) return;
@@ -347,7 +352,8 @@ export default function TaskFormPage() {
     }
     return map;
   }, [completion]);
-  const { token } = theme.useToken();
+  // V5：提交条底色/分隔线已并入 `styles/detail-pages-v5.css` 的 `.cdp-submit-bar`，
+  // 本页不再需要 theme token（表单内其余配色仍由 antd 组件自身 + 全局皮肤负责）。
 
   // python_task_multiversion：`?applicationId=` 创建态语义 = 以该应用整包为
   // 代码来源。表单回填与来源切换的触发时机由下方独立预填 effect 决定（BUGFIX：
@@ -364,6 +370,15 @@ export default function TaskFormPage() {
     groups, allTags, executors, apps, appsLoading, projectOptions, taskOptions, depNameSnapshotRef,
   } = useTaskFormReferenceData({ form });
 
+  /** zip 来源未选应用（后端会 400，此处前置到提交前拦截并给出可读文案） */
+  const zipApplicationMissing = codeSource === 'application_zip' && !applicationIdWatch;
+  // R7 刀 2：提交前四道闸门（段 A/B/C/D），模板入口也要复用（P2-F7）。
+  const { runPreSubmitGates } = useTaskFormValidation({
+    form,
+    executorMode,
+    zipApplicationMissing,
+  });
+
   // FEAT-13（R7 刀 1）：模板子域整体迁入 hook（tplModalOpen / tplSaving /
   // openSaveAsTemplate / handleTemplateConfirm）。这是本页第一个按子域切出的
   // 逻辑块：它**只读** form 与三个自持 state（runtimeVersion / codeSource /
@@ -379,6 +394,11 @@ export default function TaskFormPage() {
     previousCodeSourceRef,
     executorMode,
     depNameSnapshotRef,
+    runPreSubmitGates,
+    onGateResult: (gate) => {
+      if (gate.announcement !== null) setValidationAnnouncement(gate.announcement);
+      if (gate.blocked && gate.section) scrollToSection(GATE_SECTION_ANCHOR[gate.section]);
+    },
   });
 
   /**
@@ -526,7 +546,7 @@ export default function TaskFormPage() {
   // P0（UX-AUDIT-2026-09-21 §P0-5）：切换代码来源前的损失预告——判定与确认
   // 弹窗交互原样迁出至 useCodeSourceSwitchGuard（判据复用 applyCodeSourcePayload，
   // 与提交路径同源）。codeSource 的持有方与消费方（提交链路）仍在本页。
-  const handleCodeSourceChange = useCodeSourceSwitchGuard(form, codeSource, setCodeSource);
+  const handleCodeSourceChange = useCodeSourceSwitchGuard(form, codeSource, (src) => handleCodeSourceStateChange(src));
 
   /**
    * DRAFT-01：草稿恢复。
@@ -592,15 +612,24 @@ export default function TaskFormPage() {
   /** DRAFT-01：把当前表单 + 自持 state 快照成草稿载荷（由 onValuesChange 驱动）。
    * 附加的三个自持键必须与 DRAFT_STATE_ONLY_KEYS 一致（F-39：恢复侧按该清单
    * 从 setFieldsValue 中剔除它们；两处共用同一常量防漂移）。 */
-  const captureDraftSnapshot = useCallback(() => {
-    setDraftValues({
-      ...form.getFieldsValue(true),
-      // 不在表单字段树里的自持 state（与提交链路同一份清单）
-      runtimeVersion,
-      codeSource,
-      executorMode,
-    });
-  }, [form, runtimeVersion, codeSource, executorMode]);
+  // 自持 state 的同步镜像：setter 里先写 ref 再置脏，快照才能读到**本次**的值。
+  const runtimeVersionRef = useRef(runtimeVersion), codeSourceRef = useRef(codeSource), executorModeRef = useRef(executorMode);
+  runtimeVersionRef.current = runtimeVersion; codeSourceRef.current = codeSource; executorModeRef.current = executorMode;
+  const captureDraftSnapshot = useCallback(() => setDraftValues({
+    ...form.getFieldsValue(true),
+    runtimeVersion: runtimeVersionRef.current, codeSource: codeSourceRef.current, executorMode: executorModeRef.current,
+  }), [form]);
+  captureDraftSnapshotRef.current = captureDraftSnapshot;
+
+  const handleRuntimeVersionChange = useCallback((next: string | null) => {
+    runtimeVersionRef.current = normalizeRuntimeVersion(next); setRuntimeVersion(runtimeVersionRef.current); markDirty();
+  }, [markDirty]);
+  const handleExecutorModeChange = useCallback((next: 'auto' | 'group' | 'pinned' | 'broadcast') => {
+    executorModeRef.current = next; setExecutorMode(next); markDirty();
+  }, [markDirty]);
+  const handleCodeSourceStateChange = useCallback((next: CodeSource) => {
+    codeSourceRef.current = next; setCodeSource(next); markDirty();
+  }, [markDirty]);
 
   /** DRAFT-01：显式丢弃草稿——同时取消挂起的防抖写入（防"丢弃后又复活"） */
   const handleDiscardDraft = useCallback(() => {
@@ -701,18 +730,6 @@ export default function TaskFormPage() {
   // useTaskFormTemplate（模板子域：零共享 state 交叉，见该 hook 头注释的判定）。
 
   const glueTaskId = createdTaskId || (isEdit ? editId : null);
-
-  /** zip 来源未选应用（后端会 400，此处前置到提交前拦截并给出可读文案） */
-  const zipApplicationMissing = codeSource === 'application_zip' && !applicationIdWatch;
-
-  // R7 刀 2：提交前四道闸门（段 A/B/C/D）。入参只有 `form` + 两个派生量，
-  // 返回值是**拦截结果返回协议**（见该 hook 头注释）：页面不按 A/B/C/D 分别分支。
-  // 调用位置必须晚于 `zipApplicationMissing`（hook 是顶层调用，不能放到条件里）。
-  const { runPreSubmitGates } = useTaskFormValidation({
-    form,
-    executorMode,
-    zipApplicationMissing,
-  });
 
   // R7 刀 3：提交载荷（段 E cron 原地规范化 + 段 G 8 层 apply*Payload 组装）。
   // 三个自持 state 按值传（每次渲染的最新值），两个 ref 按**对象**传（`.current`
@@ -903,7 +920,7 @@ export default function TaskFormPage() {
     //   被拉伸到近 1500px，可读性与扫视效率明显变差。
     // 因此这不是"忘了删的旧限制"，而是权衡后保留的现行设计；若要再次放开，
     // 应连同本注释与 FORM-WIDTH-01 一起改，避免第二处矛盾。
-    <div>
+    <div className="cdp-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，面包屑语义=任务→新建/编辑；
           原返回按钮保留于 extra 首位，行为不变） */}
       <PageHeader
@@ -948,13 +965,10 @@ export default function TaskFormPage() {
         />
       )}
 
-      <div
-        style={{
-          display: 'flex', flexWrap: 'wrap',
-          gap: 24,
-          alignItems: 'flex-start',
-        }}
-      >
+      {/* V5：两栏骨架下沉到 `cdp-form-layout`（gap 24 / align start / 可换行），
+          锚点条宽度与内容列起缩点由 CSS 单点给出——此前宽度是内联 160px，
+          与内容列的 1080px 上限各自为政，锚点条与完成度条左缘也差 6px。 */}
+      <div className="cdp-form-layout">
         {/* 页框架（REFACTOR-TASKFORM-11）：左侧锚点条（UI-06 具名 navigation +
             G-4 断点显隐）与 UI-12 校验失败播报区（role="status"）。
             jsdom 无布局——测试只断言锚点渲染与点击可滚，不测监听。
@@ -972,18 +986,15 @@ export default function TaskFormPage() {
             Glue 编辑器在此宽度下同样可用。
             注：该上限曾被 4e0206aa 移除、f84accc6 加回（见页面顶部 return 处
             的完整沿革注释）；当前**保留**，改动前请同步那处说明。 */}
-        <div style={{ flex: 1, minWidth: 0, maxWidth: 1080 }}>
+        <div className="cdp-form-main">
           <Form
             form={form}
             layout="vertical"
             initialValues={{ triggerType: 'manual', runtime: 'python', timeout: 300, maxRetry: 3, retryDelay: 0, priority: 2, timeoutAction: 'kill', blockStrategy: 'serial' }}
             onValuesChange={(changed) => {
               if (changed.triggerType) setTriggerType(changed.triggerType);
-              // P1-4：用户手改即标记未保存（antd setFieldsValue 程序化回填不触发本回调）。
-              setDirty(true);
-              // DRAFT-01：用户手改即快照进草稿（程序化回填不触发本回调，
-              // 因此草稿只会记录**用户真的输入过**的内容）。
-              captureDraftSnapshot();
+              // P1-4 / DRAFT-01：用户手改即置脏 + 快照（含三个自持 state）。
+              markDirty();
             }}
           >
             {/* 分区一：基本配置（原 step 0）——REFACTOR-TASKFORM-03 迁至
@@ -994,7 +1005,7 @@ export default function TaskFormPage() {
               codeSource={codeSource}
               onCodeSourceChange={handleCodeSourceChange}
               runtimeVersion={runtimeVersion}
-              onRuntimeVersionChange={setRuntimeVersion}
+              onRuntimeVersionChange={handleRuntimeVersionChange}
               apps={apps}
               appsLoading={appsLoading}
               projectOptions={projectOptions}
@@ -1013,7 +1024,7 @@ export default function TaskFormPage() {
                 REFACTOR-TASKFORM-05 迁至 TaskFormExecutorSection */}
             <TaskFormExecutorSection
               executorMode={executorMode}
-              onExecutorModeChange={setExecutorMode}
+              onExecutorModeChange={handleExecutorModeChange}
               executors={executors}
               groups={groups}
               allTags={allTags}
@@ -1045,16 +1056,17 @@ export default function TaskFormPage() {
           />
 
           {/* 提交条：单页常驻（不再依附任一步骤），语义与原 step 2 提交按钮一致 */}
+          {/* 常驻提交条：`position/bottom` 仍是内联契约（UI-09 375px 用例钉住
+              sticky + bottom:0），视觉外壳（不透明面 / 1px 边框 / 圆角 / 上浮投影 /
+              20px 上间距）下沉到 `cdp-submit-bar`。此前底色取页面 canvas、无边框无
+              圆角，滚到底时正好盖住最后一个分区卡片的下边框——这就是「提交条与
+              内容重叠半格」的来源。 */}
           <div
+            className="cdp-submit-bar"
             data-testid="task-form-submit-bar"
             style={{
               position: 'sticky',
               bottom: 0,
-              padding: '12px 0',
-              background: token.colorBgLayout,
-              borderTop: `1px solid ${token.colorBorderSecondary}`,
-              display: 'flex',
-              justifyContent: 'flex-end',
               zIndex: 10,
             }}
           >

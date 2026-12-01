@@ -8,9 +8,13 @@
  *
  * 文案走组件内 useTranslation（views.* 词条）；校验结果由父级回调回传
  * `{ ok, reason }`，行内报错。
+ *
+ * VISUAL（列表页 V5）：密度收到中性水平——控件 32px / 12px 字号 / 8px 间距，
+ * 与所在面板的 `cx-toolbar` 同一节奏（样式在 list-pages-v5.css 的 `.lpx-views`）。
+ * 组件本身仍是纯回调壳，不含持久化与筛选语义。
  */
 import { useRef, useState } from 'react';
-import { Button, Input, Popconfirm, Select, Space, Typography } from 'antd';
+import { Button, Input, Popconfirm, Select } from 'antd';
 import {
   CheckOutlined,
   DeleteOutlined,
@@ -21,8 +25,6 @@ import type { InputRef } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { SavedView } from '../../utils/savedViews';
 import { VIEW_NAME_MAX } from '../../utils/savedViews';
-
-const { Text } = Typography;
 
 export interface SaveResult {
   ok: boolean;
@@ -108,7 +110,6 @@ export default function SavedViewsBar<F>({
     <Input
       ref={inputRef}
       autoFocus
-      size="small"
       style={{ width: 180 }}
       value={draft}
       maxLength={VIEW_NAME_MAX}
@@ -128,11 +129,10 @@ export default function SavedViewsBar<F>({
   );
 
   return (
-    <Space wrap align="center" size={8}>
+    <div className="lpx-views" role="group" aria-label={t('views.save')}>
       <Select
         data-testid="saved-views-select"
-        style={{ minWidth: 180 }}
-        size="small"
+        style={{ minWidth: 176 }}
         allowClear
         placeholder={t('views.current')}
         value={activeId ?? undefined}
@@ -143,7 +143,7 @@ export default function SavedViewsBar<F>({
       {mode === 'save' ? (
         renderInlineInput(submitSave, t('views.savePlaceholder'))
       ) : (
-        <Button size="small" icon={<SaveOutlined />} onClick={startSave}>
+        <Button icon={<SaveOutlined />} onClick={startSave}>
           {t('views.save')}
         </Button>
       )}
@@ -152,7 +152,7 @@ export default function SavedViewsBar<F>({
           {mode === 'rename' ? (
             renderInlineInput(submitRename, t('views.rename'))
           ) : (
-            <Button size="small" icon={<EditOutlined />} onClick={startRename}>
+            <Button icon={<EditOutlined />} onClick={startRename}>
               {t('views.rename')}
             </Button>
           )}
@@ -162,17 +162,17 @@ export default function SavedViewsBar<F>({
             okText={t('views.remove')}
             cancelText={t('taskList.cancel')}
           >
-            <Button size="small" danger icon={<DeleteOutlined />}>
+            <Button danger icon={<DeleteOutlined />}>
               {t('views.remove')}
             </Button>
           </Popconfirm>
         </>
       )}
       {error && (
-        <Text type="danger" role="alert" style={{ fontSize: 12 }}>
+        <span className="lpx-views-error" role="alert">
           {error}
-        </Text>
+        </span>
       )}
-    </Space>
+    </div>
   );
 }

@@ -186,9 +186,9 @@ export default function TaskFormExecutorSection({
                     transition: 'all var(--motion-normal) var(--motion-easing)',
                   }}
                 >
-                  <Space>
+                  <Space wrap>
                     {o.icon}
-                    <span style={{ fontWeight: 500 }}>{o.label}</span>
+                    <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{o.label}</span>
                     <Text type="secondary" style={{ fontSize: 12 }}>
                       {o.value === 'broadcast' && broadcastDisabledByPin
                         ? t('taskForm.executor.broadcastBlocked')

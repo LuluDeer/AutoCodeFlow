@@ -5,8 +5,12 @@
  * 勾选显隐、上移 / 下移、恢复默认三个交互入口。
  * 顺序序列 = prefs.order；行内上移 / 下移交换相邻项；边界按钮禁用。
  * 最后一个可见列不可隐藏由模型层守卫，本组件不做死面判定。
+ *
+ * VISUAL（列表页 V5）：触发按钮与弹层同密度——32px 按钮、12px 字号、28px 行高，
+ * 与 `cx-toolbar` 的 Select / 搜索框同一水平（样式在 list-pages-v5.css 的
+ * `.lpx-colset*`）。尺寸 token 不在此改写，只作用于本组件内部结构。
  */
-import { Button, Checkbox, Popover, Tooltip, Typography } from 'antd';
+import { Button, Checkbox, Popover, Tooltip } from 'antd';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -15,8 +19,6 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { ColumnPrefs } from '../../utils/columnPrefs';
-
-const { Text } = Typography;
 
 export interface ColumnOption {
   key: string;
@@ -55,28 +57,18 @@ export default function ColumnSettingsPopover({
       trigger="click"
       placement="bottomRight"
       content={
-        <div style={{ maxWidth: 260 }}>
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-            {t('columns.settings.desc')}
-          </Text>
+        <div className="lpx-colset">
+          <p className="lpx-colset-desc">{t('columns.settings.desc')}</p>
           <div role="listbox" aria-label={buttonLabel}>
             {rows.map(({ key, idx, label }) => (
-              <div
-                key={key}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '3px 0',
-                }}
-              >
+              <div key={key} className="lpx-colset-row">
                 <Checkbox
                   checked={!hidden.has(key)}
                   onChange={() => onToggle(key)}
                 >
                   {label}
                 </Checkbox>
-                <span style={{ flex: 1 }} />
+                <span className="lpx-colset-spacer" />
                 <Tooltip title={t('columns.moveUp')}>
                   <Button
                     type="text"
@@ -100,15 +92,19 @@ export default function ColumnSettingsPopover({
               </div>
             ))}
           </div>
-          <div style={{ borderTop: '1px solid rgba(0,0,0,0.08)', marginTop: 8, paddingTop: 8 }}>
-            <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
+          <div className="lpx-colset-foot">
+            <Button icon={<ReloadOutlined />} onClick={onReset}>
               {t('columns.reset')}
             </Button>
           </div>
         </div>
       }
     >
-      <Button icon={<ColumnWidthOutlined />} data-testid={buttonTestId}>
+      <Button
+        className="lpx-colset-trigger"
+        icon={<ColumnWidthOutlined />}
+        data-testid={buttonTestId}
+      >
         {buttonLabel}
       </Button>
     </Popover>

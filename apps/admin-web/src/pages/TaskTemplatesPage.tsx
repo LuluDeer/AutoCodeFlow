@@ -1,7 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card,
-  Row,
-  Col,
   Typography,
   Tag,
   Space,
@@ -15,7 +13,7 @@ import { message } from '../utils/toast';
 import {
   CopyOutlined, DeleteOutlined, FileTextOutlined,
   ApiOutlined, FieldTimeOutlined, CodeOutlined,
-  EyeOutlined, EditOutlined, DownloadOutlined, ImportOutlined, SearchOutlined,
+  EyeOutlined, EditOutlined, DownloadOutlined, ImportOutlined, SearchOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +22,8 @@ import { useTaskTemplates } from '../api/queries';
 import { showApiError } from '../utils/error';
 import { isAdminUser, useAuthStore, type AuthUser } from '../store/auth';
 import PageHeader from '../components/PageHeader';
+// QUEUE-PAGES-V5：本页私有版式词汇（页头描述限宽 / 模板栅格 / 工具条）
+import '../styles/queue-pages-v5.css';
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import TemplateImportModal from '../components/TemplateImportModal';
@@ -142,6 +142,11 @@ export default function TaskTemplatesPage() {
   // FEAT-17: useRequest 换 useTaskTemplates（模板删除后 refresh 走 refetch）。
   const { data: templates, isLoading: loading, error, refetch } = useTaskTemplates();
   const refresh = () => void refetch();
+  // P2：模板列表不再只能靠手动刷新；60s 轮询让别的标签页新建的模板可见。
+  useEffect(() => {
+    const timer = window.setInterval(refresh, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refetch]);
 
   // P1-5：关键字搜索 + 导入 / 编辑 / 预览弹窗状态。
   const [keyword, setKeyword] = useState('');
@@ -193,10 +198,10 @@ export default function TaskTemplatesPage() {
   // UI-08：首屏加载（卡片页形态）以骨架屏替代裸 Spin
   if (loading) {
     return (
-      <div>
+      <div className="cx-page cx-list-page">
         <PageHeader
           title={t('templates.title')}
-          description={t('templates.description')}
+          description={<span className="qp-page-desc">{t('templates.description')}</span>}
         />
         <PageSkeleton variant="cards" rows={4} />
       </div>
@@ -204,15 +209,21 @@ export default function TaskTemplatesPage() {
   }
 
   return (
-    <div>
-      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，导入模板迁 extra） */}
+    <div className="cx-page cx-list-page">
+      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，导入模板迁 extra）
+          QUEUE-PAGES-V5：描述同样收窄限行（与 /sops 同族，两页页头必须同形）。 */}
       <PageHeader
         title={t('templates.title')}
-        description={t('templates.description')}
+        description={<span className="qp-page-desc">{t('templates.description')}</span>}
         extra={
-          <Button icon={<ImportOutlined aria-hidden />} onClick={() => setImportOpen(true)}>
-            {t('templates.import')}
-          </Button>
+          <Space>
+            <Button icon={<ReloadOutlined aria-hidden />} onClick={refresh}>
+              {t('taskDetail.refresh')}
+            </Button>
+            <Button icon={<ImportOutlined aria-hidden />} onClick={() => setImportOpen(true)}>
+              {t('templates.import')}
+            </Button>
+          </Space>
         }
       />
 
@@ -231,27 +242,52 @@ export default function TaskTemplatesPage() {
       )}
 
       {!error && (
-        <Space style={{ marginBottom: 16 }} wrap>
-          <Input
-            allowClear
-            prefix={<SearchOutlined aria-hidden />}
-            placeholder={t('templates.searchPlaceholder')}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            style={{ width: 240, maxWidth: '100%' }}
-          />
-        </Space>
+        /*
+         * QUEUE-PAGES-V5：搜索从「裸 Input + 独立外边距」收进 `cx-toolbar`
+         * （与 /sops、/inbox、/agent-sessions 同一条工具条词汇），并在右侧给出
+         * 结果计数——此前卡片栅格上方既没有筛选入口的归属，也没有"筛出来几条"。
+         */
+        <div className="cx-card qp-panel">
+          <div className="cx-toolbar">
+            <div className="cx-toolbar-row">
+              <Input
+                allowClear
+                className="cx-toolbar-search"
+                aria-label={t('templates.searchPlaceholder')}
+                prefix={<SearchOutlined aria-hidden />}
+                placeholder={t('templates.searchPlaceholder')}
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+              <span className="cx-toolbar-spacer" />
+              <span className="cx-toolbar-note">
+                {t('execList.count', { filtered: filteredTemplates.length, total: templates?.length ?? 0 })}
+              </span>
+            </div>
+          </div>
+        </div>
       )}
 
       {!error && (templates?.length ?? 0) > 0 && filteredTemplates.length === 0 && (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('templates.searchNoResult')} />
       )}
 
-      <Row gutter={[16, 16]}>
+      {/*
+       * QUEUE-PAGES-V5：antd `Row/Col` 换成 `qp-tpl-grid`（auto-fill minmax(260px,1fr)）。
+       *
+       * 原因不是审美：`Col xl={6}` 在 1280–1600 之间固定四列，卡片可用宽度约 241px，
+       * 卡片头里的「模板名 + 官方 Tag」与操作行的五个按钮都要在这 241px 里折行，
+       * 历史上正是它们互相重叠。auto-fill 让列数随可用宽度决定，最小 260px 是
+       * 「名称 + Tag 同排不折」的下界。
+       *
+       * 卡片仍是 `.ant-card`（`task-templates-page.test.tsx` 按 closest('.ant-card')
+       * 定位编辑/删除按钮），只是外层栅格不再由 antd 提供。
+       */}
+      <div className="qp-tpl-grid">
         {filteredTemplates.map((tpl) => {
           const summaryBits = configSummary(tpl.config, t);
           return (
-          <Col xs={24} sm={12} lg={8} xl={6} key={tpl.id}>
+          <div key={tpl.id}>
             <Card
               style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
               styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column' } }}
@@ -270,7 +306,11 @@ export default function TaskTemplatesPage() {
                   : <Tag>{t('templates.custom')}</Tag>
               }
             >
-              <Paragraph type="secondary" ellipsis={{ rows: 2 }} style={{ minHeight: 44, marginBottom: 8 }}>
+              <Paragraph
+                type="secondary"
+                ellipsis={{ rows: 2, tooltip: tpl.description || t('templates.noDesc') }}
+                style={{ minHeight: 44, marginBottom: 8 }}
+              >
                 {tpl.description || t('templates.noDesc')}
               </Paragraph>
               <Space size={4} wrap style={{ marginBottom: 8 }}>
@@ -347,10 +387,10 @@ export default function TaskTemplatesPage() {
                 )}
               </div>
             </Card>
-          </Col>
+          </div>
           );
         })}
-      </Row>
+      </div>
 
       <TemplateUseDialog
         template={usingTpl}

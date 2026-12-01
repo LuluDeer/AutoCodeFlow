@@ -60,18 +60,24 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
 
   return (
     <>
+      {/* V5（详情页打磨）：入口从文字按钮降为**图标按钮**——任务详情页头在 375px
+          下同时挂着返回/产物/诊断/触发/更多/删除六枚文字按钮，整条 724px 横向滚动。
+          收敛后这里只占 32px，但**可访问名不变**（aria-label + title 仍是
+          「请 Agent 诊断此任务」），读屏与既有用例都按同一个名字命中。 */}
       <Button
+        className="cdp-icon-btn"
+        type="text"
         icon={<RobotOutlined />}
         aria-haspopup="dialog"
+        aria-label={t('taskDetail.agentDiagnose')}
+        title={t('taskDetail.agentDiagnose')}
         disabled={creating}
         onClick={() => {
           setStatus('idle');
           setRequestErr(null);
           setDraft(t('taskDetail.agentDefaultQuestion'));
         }}
-      >
-        {t('taskDetail.agentDiagnose')}
-      </Button>
+      />
       <Modal
         open={draft !== null}
         title={t('taskDetail.agentDiagnose')}
