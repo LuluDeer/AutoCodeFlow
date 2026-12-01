@@ -26,14 +26,17 @@ import { Steps,
   Spin,
   Tag,
   Divider,
-  Tooltip,
   Row,
   Col,
   Input,
   theme,
-  Radio } from 'antd';
+  Radio,
+  Grid } from 'antd';
 import { message } from '../utils/toast';
 import PageHeader from '../components/PageHeader';
+// V5（2026-11 详情页打磨）：向导私有版式（左侧步骤轨 + 右侧当前步）。
+// 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
+import '../styles/detail-pages-v5.css';
 import StateError from '../components/StateError';
 import {
   DownloadOutlined,
@@ -47,9 +50,10 @@ import {
   CloseCircleOutlined,
   EyeOutlined,
   EyeInvisibleOutlined,
-  InfoCircleOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+// 命令块/要求行外提（本页棘轮已顶格；两者只吃 props，与向导状态零耦合）
+import { CodeBlock, ReqRow } from './executor-install/InstallBlocks';
 import { executorPackagesApi, ExecutorPackage } from '../api/executor-packages';
 import { executorsApi, Executor, InstallCmdResult } from '../api/executors';
 import { showApiError } from '../utils/error';
@@ -152,66 +156,14 @@ export function classifyOneClickPlatform(platform?: string): 'windows' | 'darwin
   return 'unknown';
 }
 
-const CODE_BLOCK_STYLE: React.CSSProperties = {
-  background: '#1d1e27',
-  borderRadius: 6,
-  padding: '12px 16px',
-  position: 'relative',
-  fontFamily: 'monospace',
-  fontSize: 13,
-  color: '#e8e8e8',
-  wordBreak: 'break-all',
-  lineHeight: 1.6,
-};
-
-function CodeBlock({ code, label }: { code: string; label: string }) {
-  const { t } = useTranslation();
-  return (
-    <div style={CODE_BLOCK_STYLE}>
-      <span style={{ whiteSpace: 'pre-wrap' }}>{code}</span>
-      <Tooltip title={t('install.copy')}>
-        <Button
-          type="text"
-          size="small"
-          icon={<CopyOutlined />}
-          style={{ position: 'absolute', top: 6, right: 6, color: '#aaa' }}
-          // UX-04（本轮体验审查）：此前 `.then(() => message.success(...))`
-          // **没有 rejection handler**——剪贴板被拒时点了没反应也无报错，
-          // 用户以为命令已复制。改用统一封装按真实结果反馈。
-          onClick={async () => {
-            const ok = await copyText(code);
-            if (ok) {
-              message.success(t('install.copiedLabel', { label }));
-            } else {
-              message.error(t('install.copyFail'));
-            }
-          }}
-          aria-label={t('install.copyLabel', { label })}
-        />
-      </Tooltip>
-    </div>
-  );
-}
-
-function ReqRow({ label, note }: { label: string; note?: string }) {
-  // F-15（DEEP_REVIEW 0ef3bbe）：主色图标走 antd token，暗色主题自适应。
-  const { token } = theme.useToken();
-  return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
-      <InfoCircleOutlined style={{ color: token.colorPrimary, marginTop: 3 }} />
-      <div>
-        <Text>{label}</Text>
-        {note && <div><Text type="secondary" style={{ fontSize: 12 }}>{note}</Text></div>}
-      </div>
-    </div>
-  );
-}
 
 export default function ExecutorInstallWizardPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充/提示/成功色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
+  // V5：步骤轨方向随断点（<lg 横向单行、≥lg 纵向两栏），见下方 cdp-wizard 注释。
+  const screens = Grid.useBreakpoint();
   const platformLabels = PLATFORM_LABELS(t);
   const typeLabels = TYPE_LABELS(t);
   const [currentStep, setCurrentStep] = useState(0);
@@ -522,7 +474,7 @@ export default function ExecutorInstallWizardPage() {
   const envVarBlock = envKeysForMode.map((k) => `${k}=${envVarValues[k]}`).join('\n');
 
   return (
-    <div>
+    <div className="cdp-page">
       {/* UI-03/UI-08：页头标准化（返回按钮迁入 PageHeader extra，行为不变） */}
       <PageHeader
         title={t('install.title')}
@@ -551,17 +503,33 @@ export default function ExecutorInstallWizardPage() {
       ) : null}
 
       {/* UI 打磨（用户反馈）：去掉 maxWidth 900——宽屏右侧留大片空白，改随内容区全宽 */}
-      <Steps
-        current={currentStep}
-        style={{ marginBottom: 32 }}
-        items={[
-          { title: t('install.step1'), icon: <DesktopOutlined /> },
-          { title: t('install.step2'), icon: <DownloadOutlined /> },
-          { title: t('install.step3'), icon: <KeyOutlined /> },
-          { title: t('install.step4'), icon: <CodeOutlined /> },
-          { title: t('install.step5'), icon: <CheckCircleOutlined /> },
-        ]}
-      />
+      {/* V5：向导的**步骤感**。
+          此前结构是「一条横向 Steps + 下面线性堆叠的 10 张 antd Card」：Steps 只有
+          一个 current 高亮，滚过一屏后「我在第几步」完全丢失；每张卡片还各自带
+          投影，读起来像十块互不相干的表单。
+          现在：外层 `cdp-wizard` 是两列网格——左列纵向 Steps 常驻（sticky，带
+          每一步的一行说明），右列只放**当前步**的卡片。因为 5 个 step 分支是
+          同层兄弟（`{currentStep === n && <Card/>}`），它们会自动落到第二列，
+          不需要给分支包新容器（也就不动任何条件渲染语义）。
+          `<1200px` 退回单列、Steps 回到顶部横条。 */}
+      <div className="cdp-wizard">
+        <div className="cdp-wizard-steps">
+          {/* antd 6 起 `direction` 已 deprecated（控制台 warn），纵向轨用
+              `orientation`。窄屏（<980px）退回横向 Steps：纵向 5 行在 390px 下
+              要占掉 260px 首屏高度，而横向条只占一行——步骤感保留，正文先露出。 */}
+          <Steps
+            orientation={screens.lg ? 'vertical' : 'horizontal'}
+            current={currentStep}
+            items={[
+              { title: t('install.step1'), icon: <DesktopOutlined /> },
+              { title: t('install.step2'), icon: <DownloadOutlined /> },
+              { title: t('install.step3'), icon: <KeyOutlined /> },
+              { title: t('install.step4'), icon: <CodeOutlined /> },
+              { title: t('install.step5'), icon: <CheckCircleOutlined /> },
+            ]}
+          />
+        </div>
+        <div className="cdp-wizard-main">
 
       {/* Step 0: 系统要求 */}
       {currentStep === 0 && (
@@ -1084,6 +1052,8 @@ export default function ExecutorInstallWizardPage() {
           </Space>
         </Card>
       )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,28 +1,25 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Table,
-  Typography,
-  Badge,
-  Button, Checkbox,
+  Button,
   Input,
   Select,
   Space,
   Empty,
   Tooltip,
-  Popconfirm,
   DatePicker,
-  Card,
+  Pagination,
   Alert,
   Tag } from 'antd';
 import type { TablePaginationConfig } from 'antd';
 import { message } from '../utils/toast';
 import {
-  SearchOutlined, FilterOutlined, ReloadOutlined, EyeOutlined, StopOutlined,
+  SearchOutlined, FilterOutlined, ReloadOutlined,
   SwapOutlined, DownloadOutlined, LeftOutlined, RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tasksApi } from '../api/tasks';
 import type { TaskExecution } from '../api/tasks';
@@ -34,14 +31,14 @@ import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useProjectFilter } from '../hooks/useProjectFilter';
-import { formatDateTime, formatDuration, formatRelativeTime } from '../utils/timeFormat';
+import { formatDateTime, formatDuration } from '../utils/timeFormat';
 // ADR-017 阶段 3（决策 §7 读面富化）：执行器可读名解析（id 优先、地址回落）。
 // 阶段 3 起 pull 允许同址多行并存，仅显示 IP:端口 无法回答「哪台机器」。
 import { useExecutorNames } from '../hooks/useExecutorNames';
 import { ExecutionCompareModal, COMPARE_MAX } from '../components/ExecutionCompare';
 import PageHeader from '../components/PageHeader';
-// UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
-import PageSkeleton from '../components/PageSkeleton';
+// P0-2（UI 优化 2026-12）：使用新的加载态组件
+import { LoadingTable, LoadingList } from '../components/LoadingState';
 import StateError from '../components/StateError';
 // MOBILE-CARD-01：≤768px 时表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -84,8 +81,10 @@ import {
   selectValueFor,
 } from './executions/statusFilter';
 import PagingModePopover from './executions/PagingModePopover';
+import ExecMobileCard from './executions/mobileCards';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
+import '../styles/list-pages-v5.css';
 
-const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
 /** UI-08：首屏 Skeleton 渲染判据——初次加载（无数据）且未出错时以骨架屏替代表格 Spin */
@@ -248,9 +247,11 @@ export default function ExecutionsPage() {
   const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => searchParams.get('runtime') || undefined);
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => searchParams.get('triggerType') || undefined);
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
+  // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
+  // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
   const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(() => {
-    const start = searchParams.get('startTime');
-    const end = searchParams.get('endTime');
+    const start = searchParams.get('startTime') ?? searchParams.get('from');
+    const end = searchParams.get('endTime') ?? searchParams.get('to');
     const sd = start ? dayjs(start) : null;
     const ed = end ? dayjs(end) : null;
     if (sd && ed && sd.isValid() && ed.isValid()) return [sd, ed];
@@ -422,13 +423,18 @@ export default function ExecutionsPage() {
     setTimeRange((prev) => {
       const curStart = prev?.[0] ?? null;
       const curEnd = prev?.[1] ?? null;
+      // 单边缺失时不塌缩成零宽区间 [curEnd,curEnd]：
+      // ① 用户清除 RangePicker 是成对清除，不会只清一端；
+      // ② 单边 undefined 只可能来自 URL 规范化（如 Dashboard 传 from/to，
+      //    useUrlStateSync 只认 startTime/endTime 而把 from/to 视为清空）。
+      // 两种情况都应保留已还原的区间，否则卡片「近 30 天」深链落地即退化成
+      // 「某一瞬间」几乎必空。
+      if (!v) return prev;
       if (side === 'start') {
-        if (!v) return curEnd ? [curEnd, curEnd] : null;
         const sd = dayjs(v);
         if (!sd.isValid()) return prev;
         return [sd, curEnd ?? sd];
       }
-      if (!v) return curStart ? [curStart, curStart] : null;
       const ed = dayjs(v);
       if (!ed.isValid()) return prev;
       return [curStart ?? ed, ed];
@@ -606,25 +612,12 @@ export default function ExecutionsPage() {
    * 总数，antd 会照着算出总页数并渲染出来），这是"页码还在但点第 5 页其实是
    * 第 2 页"式静默错乱。
    */
-  const tablePagination: false | TablePaginationConfig = stablePaging
-    ? false
-    : {
-        total,
-        current: page,
-        pageSize,
-        // §2.1：pageSize 变更同样要重置游标栈——每页条数变了，旧的
-        // (createdAt,id) 游标与新的切片边界不再对应。
-        onChange: (p, ps) => {
-          setPage(p);
-          setPageSize(ps ?? 20);
-          resetCursorStack(stablePaging);
-        },
-        // F-44（UIUX 审计 P2-2）：请求失败 ≠ 空结果——total=0（data undefined 兜底）
-        // 会被渲染成「共 0 条」，用户误判执行记录丢失。错误态下不显示计数
-        // （错误详情与重试入口见上方 StateError）。
-        showTotal: (t2) => (error ? '' : t('execs.count', { count: t2 })),
-        showSizeChanger: true,
-      };
+  // 版式（列表页 V5）：表格自身**不渲染**页码器——页码器统一住在底栏
+  // `cx-panel-foot`，与左侧真实总数同一条底带。antd 的内建页码器会自带一条
+  // border-top，与 panel-foot 叠成「两条底带」；本页还是服务端分页，
+  // `dataSource` 只有当前页的行，保留内建分页只会在渲染层多切一次数据。
+  // keyset 模式同理（游标分页没有"第 N 页"坐标系，见下方 original 注释）。
+  const tablePagination: false | TablePaginationConfig = false;
 
   const clearFilters = () => {
     setSearch('');
@@ -758,27 +751,17 @@ export default function ExecutionsPage() {
     [t, presetAnchor],
   );
 
+  // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
+  // + 贴边表格 + 底栏分页）。8 个筛选控件不再铺在页头下面当一排裸控件：它们收进
+  // 所属面板的 cx-toolbar，与所过滤的表格同卡；保存视图与分页模式收在同一行右侧。
   return (
-    <div>
+    <div className="cx-page cx-list-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，刷新进 extra） */}
       <PageHeader
         title={t('execs.title')}
         description={t('execs.description')}
         extra={
           <>
-            {/* COLSET：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念。 */}
-            {!isMobile && (
-              <ColumnSettingsPopover
-                buttonTestId="executions-column-settings"
-                buttonLabel={t('execs.columnSettings')}
-                options={execColumnOptions(t)}
-                prefs={cols.prefs}
-                hidden={cols.hidden}
-                onToggle={cols.toggle}
-                onMove={cols.move}
-                onReset={cols.reset}
-              />
-            )}
             {/* 审计 P2：导出当前筛选结果的当前页为 CSV（空页禁用，无可导内容）。
                 ⚠️ 语义**保持不变**：仍只导这一页。全量导出是右边那个独立按钮。 */}
             <Button
@@ -813,127 +796,6 @@ export default function ExecutionsPage() {
         }
       />
 
-      {/* 保存筛选视图：切换 / 保存 / 重命名 / 删除口径快照 */}
-      <Space style={{ marginBottom: 12 }} wrap>
-        <SavedViewsBar
-          views={execViews.views}
-          activeId={execViews.activeId}
-          onSave={saveExecView}
-          onRename={(id, name) => execViews.rename(id, name)}
-          onRemove={execViews.remove}
-          onApply={applyExecView}
-          onClearActive={() => execViews.activate(null)}
-        />
-      </Space>
-
-      {/* UI-09：筛选区 wrap 堆叠（Space wrap 已有），输入/选择窄屏自适应宽度 */}
-      <Space style={{ marginBottom: 16 }} wrap className="ui09-filter-bar">
-        {selectedIds.length > 0 && (
-          <Button
-            icon={<SwapOutlined />}
-            type="primary"
-            disabled={selectedIds.length < 2}
-            onClick={() => {
-              if (selectedIds.length > COMPARE_MAX) {
-                message.warning(t('execs.compare.limit', { max: COMPARE_MAX }));
-                return;
-              }
-              setCompareOpen(true);
-            }}
-          >
-            {t('execs.compare', { count: selectedIds.length })}
-          </Button>
-        )}
-        {selectedIds.length > 0 && (
-          <ExecutionsBatchKillButton
-            count={selectedIds.length}
-            busy={batchKill.busy}
-            progress={batchKill.progress}
-            onConfirm={() => void batchKill.run()}
-          />
-        )}
-        <Input
-          placeholder={t('execs.searchPlaceholder')}
-          prefix={<SearchOutlined />}
-          value={search}
-          // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）。
-          onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-          allowClear
-          style={{ width: 200, maxWidth: '100%' }}
-        />
-        <Select
-          mode="multiple"
-          placeholder={t('execs.statusAll')}
-          allowClear
-          style={{ width: 200, maxWidth: '100%' }}
-          value={selectValueFor(statuses)}
-          onChange={(v) => {
-            setStatuses((v as string[]).map(String));
-            setPage(1);
-            resetCursorStack(stablePaging);
-          }}
-          suffix={<FilterOutlined />}
-          maxTagCount="responsive"
-          options={[
-            { value: 'pending',   label: t('execs.status.pending') },
-            { value: 'running',   label: t('execs.status.running') },
-            { value: 'waiting',   label: t('execs.status.waiting') },
-            { value: 'success',   label: t('execs.status.success') },
-            { value: 'failed',    label: t('execs.status.failed') },
-            { value: 'timeout',   label: t('execs.status.timeout') },
-            { value: 'killed',    label: t('execs.status.killed') },
-            { value: 'cancelled', label: t('execs.status.cancelled') },
-          ]}
-        />
-        <Select
-          placeholder={t('execs.runtimeAll')}
-          allowClear
-          style={{ width: 140, maxWidth: '100%' }}
-          value={runtimeFilter}
-          onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffix={<FilterOutlined />}
-          options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
-        />
-        <Select
-          placeholder={t('execs.triggerAll')}
-          allowClear
-          style={{ width: 160, maxWidth: '100%' }}
-          value={triggerTypeFilter}
-          onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffix={<FilterOutlined />}
-          options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
-        />
-        <Input
-          placeholder={t('execs.executorPlaceholder')}
-          value={executorFilter}
-          onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-          allowClear
-          style={{ width: 180, maxWidth: '100%' }}
-        />
-        {/* 快捷区间定义见上方 timePresets：时刻粒度与手选一致，预设只是少点几下。 */}
-        <RangePicker
-          showTime
-          format="MM-DD HH:mm"
-          presets={timePresets}
-          placeholder={[t('execs.timeStart'), t('execs.timeEnd')]}
-          value={timeRange}
-          // W4：展开即把锚点刷新为「此刻」，预设窗口永远相对当前时刻（长时间
-          // 挂机不重渲也不会给出过期窗口）。
-          onOpenChange={(open) => {
-            if (open) setPresetAnchor(dayjs());
-          }}
-          onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
-          style={{ width: 320, maxWidth: '100%' }}
-        />
-        {hasFilters && (
-          <Button size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
-        )}
-        {/* 游标分页能力保留，但入口收敛为高级说明，不再占筛选栏主视觉 */}
-        <div style={{ marginLeft: 'auto' }}>
-          <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
-        </div>
-      </Space>
-
       {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
           （写操作失败仍走 toast，语义不变） */}
       {error ? (
@@ -941,7 +803,6 @@ export default function ExecutionsPage() {
           error={error}
           title={t('execs.error.title')}
           onRetry={() => void refetch()}
-          style={{ marginBottom: 16 }}
         />
       ) : null}
 
@@ -954,7 +815,6 @@ export default function ExecutionsPage() {
           type="warning"
           showIcon
           data-testid="execs-failure-buckets"
-          style={{ marginBottom: 12 }}
           title={t('execs.failureBuckets.title', {
             total: failureBuckets.reduce((n, b) => n + b.count, 0),
           })}
@@ -970,170 +830,306 @@ export default function ExecutionsPage() {
         />
       )}
 
-      {isMobile ? (
-        /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下表格横向滚动，表头
-           「任务名称」逐字竖排、操作列溢出。卡片按值班首查信息组织：状态 +
-           任务名 / 触发·执行器 / 时间·耗时 / 错误 / 详情。 */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {shouldShowSkeleton(loading, error, executions.length) ? <PageSkeleton variant="cards" /> : executions.length === 0 ? (
-            /* 空态区分：筛选无匹配给「清除筛选」出口；真空态如实提示
-               （执行记录由任务触发产生，无直接创建入口可引导） */
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={pageOutOfRange
-                ? t('execs.empty.outOfRange', { count: total })
-                : hasFilters ? t('execs.empty.noMatch') : t('execs.empty')}
-            >
-              {pageOutOfRange ? (
-                <Button type="link" size="small" onClick={() => setPage(1)}>{t('execs.backToFirstPage')}</Button>
-              ) : hasFilters ? (
-                <Button type="link" size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
-              ) : (
-                <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
-              )}
-            </Empty>
-          ) : (
-            executions.map((r) => {
-              const cfg = statusMap[r.status] || { badge: 'default' as BadgeStatus, label: r.status };
-              return (
-                <Card key={r.id} size="small">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <Checkbox checked={selectedIds.includes(r.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? (ids.includes(r.id) ? ids : [...ids, r.id]) : ids.filter((id) => id !== r.id))} aria-label={r.taskName || r.taskId} />
-                    <Link to={`/tasks/${r.taskId}`} style={{ fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {r.taskName || r.taskId}
-                    </Link>
-                    <Badge status={cfg.badge} text={cfg.label} style={{ whiteSpace: 'nowrap', flexShrink: 0 }} />
-                  </div>
-                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                    {/* ADR-017 阶段 3（决策 §7）：与表格列同口径——名字优先、
-                        地址回落（移动端窄，故只显示一个；地址在桌面端可见）。 */}
-                    {[triggerLabel(r.triggerType, t), nameOf(r) ?? r.executorAddress].filter(Boolean).join(' · ')}
-                  </div>
-                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                    {r.startTime ? `${formatRelativeTime(r.startTime, t)} · ${r.duration != null ? formatDuration(r.duration, t) : '—'}` : '—'}
-                  </div>
-                  {r.errorMessage && (
-                    <Typography.Paragraph type="danger" style={{ marginTop: 6, marginBottom: 0, fontSize: 12 }} ellipsis={{ rows: 2, tooltip: r.errorMessage }}>
-                      {r.errorMessage}
-                    </Typography.Paragraph>
-                  )}
-                  <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 4 }}>
-                    {(r.status === 'running' || r.status === 'waiting') && (
-                      <Popconfirm
-                        title={t('execs.killConfirm')}
-                        description={r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc')}
-                        onConfirm={() => handleKill(r)}
-                        okText={t('execs.action.kill')} okButtonProps={{ danger: true }}
-                      >
-                        <Button size="small" danger icon={<StopOutlined />} loading={killingId === r.id}>
-                          {t('execs.action.kill')}
-                        </Button>
-                      </Popconfirm>
-                    )}
-                    <Button size="small" icon={<EyeOutlined />} onClick={() => nav(`/tasks/${r.taskId}/executions/${r.id}`)}>
-                      {t('execs.action.detail')}
-                    </Button>
-                  </div>
-                </Card>
-              );
-            })
-          )}
+      <section className="cx-card lpx-panel" data-testid="executions-panel">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('nav.executions')}</h2>
+          </div>
+          <div className="cx-card-tools">
+            {/* COLSET：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念。 */}
+            {!isMobile && (
+              <ColumnSettingsPopover
+                buttonTestId="executions-column-settings"
+                buttonLabel={t('execs.columnSettings')}
+                options={execColumnOptions(t)}
+                prefs={cols.prefs}
+                hidden={cols.hidden}
+                onToggle={cols.toggle}
+                onMove={cols.move}
+                onReset={cols.reset}
+              />
+            )}
+          </div>
         </div>
-      ) : (
-      <Table
-        rowKey="id"
-        columns={visibleColumns}
-        dataSource={executions}
-        loading={loading}
-        // UI-09：次要列窄屏收起（CSS 媒体查询 .ui09-hide-mobile）+ scroll.x 横向滚动兜底
-        // UI 打磨（2026-10-23）：scroll.x 与列宽合计对齐——固定列 775（状态 90 +
-        // 触发 90 + 执行器 160 + 开始 130 + 耗时 90 + 操作 210）+ 勾选 32 +
-        // 任务/错误两个弹性列各 ~160 ≈ 967，取 1080 留出弹性余量。
-        // 原 1040 是操作列 135 时代的数，操作列加宽后必须同步上调，否则
-        // 固定列会把弹性列挤到比 minWidth 还窄。
-        scroll={{ x: 1158 }}
-        rowSelection={{
-          selectedRowKeys: selectedIds,
-          onChange: (keys) => setSelectedIds(keys as string[]),
-        }}
-        // §2.1：两种分页形态**互斥**——这是本页最关键的一处语义切换。
-        //
-        // keyset 模式（开关打开）下 `pagination={false}`：游标分页没有"第 N 页"
-        // 这个概念，页码器必须**整体消失**而不是留在原地。若只禁用它、或保留
-        // 页码却把 current 硬钉在 1，用户点「第 5 页」会被告知"在第 1 页"，
-        // 或更糟——页码变了但列表没变（静默错乱）。宁可没有页码，也不能给一个
-        // 骗人的页码。翻页改由表格下方自绘的「上一页 / 下一页」承担。
-        //
-        // OFFSET 模式（开关关闭）保持原样，逐字节不变。
-        pagination={tablePagination}
-        locale={{
-          // 空态区分（与移动端卡片同口径）：筛选无匹配 ≠ 从未有过执行——
-          // 前者给「清除筛选」出口，避免用户把筛选打空误读成"执行记录丢了"。
-          // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
-          emptyText: shouldShowSkeleton(loading, error, executions.length) ? (
-            <PageSkeleton variant="table" />
-          ) : (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                /* F-48：越界页优先于筛选/真空态文案（越界时「没有匹配」同样误导） */
-                pageOutOfRange
-                  ? t('execs.empty.outOfRange', { count: total })
-                  : hasFilters
-                    ? t('execs.empty.noMatch')
-                    : t('execs.empty')
-              }
-            >
-              {pageOutOfRange ? (
-                <Button type="link" size="small" onClick={() => setPage(1)}>{t('execs.backToFirstPage')}</Button>
-              ) : hasFilters ? (
-                <Button type="link" size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
-              ) : (
-                <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
-              )}
-            </Empty>
-          ),
-        }}
-      />
-      )}
 
-      {/* 自绘分页器：keyset 走游标栈（无页码跳转）；OFFSET 仅在卡片分支补页码器。
-          游标分页只有「下一页」令牌，上一页靠游标栈回退；OFFSET 则直接 setPage。
-          两者都只有「上一页 / 下一页」+ 总数，表格与移动端卡片共用同一份数据。 */}
-      {stablePaging || isMobile ? (
-        <div
-          style={{
-            marginTop: 16,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: 12,
-          }}
-        >
-          {/* F-44（UIUX 审计 P2-2）：错误态不显示「共 0 条」计数（同上方 StateError 分流） */}
-          {!error && (
-            <Text type="secondary" style={{ fontSize: 12 }}>{t('execs.count', { count: total })}</Text>
-          )}
-          <Button
-            size="small"
-            icon={<LeftOutlined />}
-            // keyset 栈首禁用；OFFSET 首页禁用
-            disabled={stablePaging ? cursorState.index === 0 : page <= 1}
-            onClick={stablePaging ? goPrev : () => setPage((p) => Math.max(1, p - 1))}
-          >
-            {t('execs.pager.prev')}
-          </Button>
-          <Button
-            size="small"
-            // keyset 以 nextCursor 判末页；OFFSET 以 total/pageSize 判末页
-            disabled={stablePaging ? !canNext : page * pageSize >= total}
-            onClick={stablePaging ? goNext : () => setPage((p) => p + 1)}
-          >
-            {t('execs.pager.next')}
-            <RightOutlined />
-          </Button>
+        <div className="cx-toolbar" data-testid="executions-toolbar">
+          {/* 第 1 行：搜索 + 状态 / 运行时 / 触发方式 + 执行器 + 清除；右侧分页模式 */}
+          <div className="cx-toolbar-row">
+            <Input
+              className="cx-toolbar-search"
+              placeholder={t('execs.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              value={search}
+              // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）。
+              onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
+              allowClear
+            />
+            <Select
+              mode="multiple"
+              placeholder={t('execs.statusAll')}
+              allowClear
+              style={{ width: 188 }}
+              value={selectValueFor(statuses)}
+              onChange={(v) => {
+                setStatuses((v as string[]).map(String));
+                setPage(1);
+                resetCursorStack(stablePaging);
+              }}
+              suffix={<FilterOutlined />}
+              maxTagCount="responsive"
+              options={[
+                { value: 'pending',   label: t('execs.status.pending') },
+                { value: 'running',   label: t('execs.status.running') },
+                { value: 'waiting',   label: t('execs.status.waiting') },
+                { value: 'success',   label: t('execs.status.success') },
+                { value: 'failed',    label: t('execs.status.failed') },
+                { value: 'timeout',   label: t('execs.status.timeout') },
+                { value: 'killed',    label: t('execs.status.killed') },
+                { value: 'cancelled', label: t('execs.status.cancelled') },
+              ]}
+            />
+            <Select
+              placeholder={t('execs.runtimeAll')}
+              allowClear
+              style={{ width: 132 }}
+              value={runtimeFilter}
+              onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              suffix={<FilterOutlined />}
+              options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
+            />
+            <Select
+              placeholder={t('execs.triggerAll')}
+              allowClear
+              style={{ width: 148 }}
+              value={triggerTypeFilter}
+              onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              suffix={<FilterOutlined />}
+              options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
+            />
+            <Input
+              placeholder={t('execs.executorPlaceholder')}
+              value={executorFilter}
+              onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
+              allowClear
+              style={{ width: 164 }}
+            />
+            {hasFilters && (
+              <Button size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
+            )}
+            <span className="cx-toolbar-spacer" />
+            {/* 游标分页能力保留，但入口收敛为高级说明，不再占筛选栏主视觉 */}
+            <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
+          </div>
+
+          {/* 第 2 行：时间窗口 + 保存视图（快照当前筛选 / 分页口径） */}
+          <div className="cx-toolbar-row">
+            {/* 快捷区间定义见上方 timePresets：时刻粒度与手选一致，预设只是少点几下。 */}
+            <RangePicker
+              showTime
+              format="MM-DD HH:mm"
+              presets={timePresets}
+              placeholder={[t('execs.timeStart'), t('execs.timeEnd')]}
+              value={timeRange}
+              // W4：展开即把锚点刷新为「此刻」，预设窗口永远相对当前时刻（长时间
+              // 挂机不重渲也不会给出过期窗口）。
+              onOpenChange={(open) => {
+                if (open) setPresetAnchor(dayjs());
+              }}
+              onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
+              style={{ width: 300 }}
+            />
+            <span className="cx-toolbar-spacer" />
+            <SavedViewsBar
+              views={execViews.views}
+              activeId={execViews.activeId}
+              onSave={saveExecView}
+              onRename={(id, name) => execViews.rename(id, name)}
+              onRemove={execViews.remove}
+              onApply={applyExecView}
+              onClearActive={() => execViews.activate(null)}
+            />
+          </div>
         </div>
-      ) : null}
+
+        {/* 选中态操作条：与工具条同色系，不再挤在筛选行里把两大组控件混在一起 */}
+        {selectedIds.length > 0 && (
+          <div className="lpx-bulkbar">
+            <span className="lpx-bulkbar-label">
+              <SwapOutlined />
+              {t('execs.compare', { count: selectedIds.length })}
+            </span>
+            <Button
+              icon={<SwapOutlined />}
+              type="primary"
+              disabled={selectedIds.length < 2}
+              onClick={() => {
+                if (selectedIds.length > COMPARE_MAX) {
+                  message.warning(t('execs.compare.limit', { max: COMPARE_MAX }));
+                  return;
+                }
+                setCompareOpen(true);
+              }}
+            >
+              {t('execs.compare', { count: selectedIds.length })}
+            </Button>
+            <ExecutionsBatchKillButton
+              count={selectedIds.length}
+              busy={batchKill.busy}
+              progress={batchKill.progress}
+              onConfirm={() => void batchKill.run()}
+            />
+          </div>
+        )}
+
+        <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下表格横向滚动，表头
+               「任务名称」逐字竖排、操作列溢出。卡片视觉已收敛到 .lpx-card
+               （勾选+任务名+状态 / 次要行 / 操作行），一屏 3 行信息。 */
+            <div className="lpx-card-stack" style={{ padding: 12 }}>
+              {shouldShowSkeleton(loading, error, executions.length) ? <LoadingList count={5} /> : executions.length === 0 ? (
+                /* 空态区分：筛选无匹配给「清除筛选」出口；真空态如实提示
+                   （执行记录由任务触发产生，无直接创建入口可引导） */
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={pageOutOfRange
+                    ? t('execs.empty.outOfRange', { count: total })
+                    : hasFilters ? t('execs.empty.noMatch') : t('execs.empty')}
+                >
+                  {pageOutOfRange ? (
+                    <Button type="link" size="small" onClick={() => setPage(1)}>{t('execs.backToFirstPage')}</Button>
+                  ) : hasFilters ? (
+                    <Button type="link" size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
+                  ) : (
+                    <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
+                  )}
+                </Empty>
+              ) : (
+                executions.map((r) => (
+                  <ExecMobileCard
+                    key={r.id}
+                    row={r}
+                    t={t}
+                    statusMap={statusMap}
+                    nameOf={nameOf}
+                    selected={selectedIds.includes(r.id)}
+                    killingId={killingId}
+                    onSelectChange={(id, checked) => setSelectedIds((ids) => (checked
+                      ? (ids.includes(id) ? ids : [...ids, id])
+                      : ids.filter((x) => x !== id)))}
+                    onKill={handleKill}
+                    onOpen={(row) => nav(`/tasks/${row.taskId}/executions/${row.id}`)}
+                  />
+                ))
+              )}
+            </div>
+          ) : (
+          <Table
+            className="acf-table-enhanced acf-table-striped"
+            rowKey="id"
+            columns={visibleColumns}
+            dataSource={executions}
+            loading={loading}
+            // UI-09：次要列窄屏收起（CSS 媒体查询 .ui09-hide-mobile）+ scroll.x 横向滚动兜底
+            // scroll.x 与列宽合计对齐——固定列 775（状态 90 + 触发 90 + 执行器 160 +
+            // 开始 130 + 耗时 90 + 操作 210）+ 勾选 32 + 任务/错误两个弹性列各 ~160
+            // ≈ 967，取 1158 留出弹性余量（mobile-ui09 用例钉住这个数）。
+            scroll={{ x: 1158 }}
+            rowSelection={{
+              selectedRowKeys: selectedIds,
+              onChange: (keys) => setSelectedIds(keys as string[]),
+            }}
+            // §2.1：两种分页形态**互斥**——这是本页最关键的一处语义切换。
+            //
+            // keyset 模式（开关打开）下 `pagination={false}`：游标分页没有"第 N 页"
+            // 这个概念，页码器必须**整体消失**而不是留在原地。若只禁用它、或保留
+            // 页码却把 current 硬钉在 1，用户点「第 5 页」会被告知"在第 1 页"，
+            // 或更糟——页码变了但列表没变（静默错乱）。宁可没有页码，也不能给一个
+            // 骗人的页码。翻页改由底栏自绘的「上一页 / 下一页」承担。
+            //
+            // OFFSET 模式（开关关闭）保持原样，逐字节不变。
+            pagination={tablePagination}
+            locale={{
+              // 空态区分（与移动端卡片同口径）：筛选无匹配 ≠ 从未有过执行——
+              // 前者给「清除筛选」出口，避免用户把筛选打空误读成"执行记录丢了"。
+              // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
+              emptyText: shouldShowSkeleton(loading, error, executions.length) ? (
+                <LoadingTable rows={10} />
+              ) : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    /* F-48：越界页优先于筛选/真空态文案（越界时「没有匹配」同样误导） */
+                    pageOutOfRange
+                      ? t('execs.empty.outOfRange', { count: total })
+                      : hasFilters
+                        ? t('execs.empty.noMatch')
+                        : t('execs.empty')
+                  }
+                >
+                  {pageOutOfRange ? (
+                    <Button type="link" size="small" onClick={() => setPage(1)}>{t('execs.backToFirstPage')}</Button>
+                  ) : hasFilters ? (
+                    <Button type="link" size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
+                  ) : (
+                    <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
+                  )}
+                </Empty>
+              ),
+            }}
+          />
+          )}
+        </div>
+
+        {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。
+            自绘分页器：keyset 走游标栈（无页码跳转）；OFFSET 仅在卡片分支补页码器。
+            游标分页只有「下一页」令牌，上一页靠游标栈回退；OFFSET 则直接 setPage。
+            两者都只有「上一页 / 下一页」+ 总数，表格与移动端卡片共用同一份数据。 */}
+        <div className="cx-panel-foot">
+          {/* F-44（UIUX 审计 P2-2）：错误态不显示「共 0 条」计数（同上方 StateError 分流） */}
+          <span className="cx-panel-foot-info" data-testid="executions-total">
+            {error ? '' : t('execs.count', { count: total })}
+          </span>
+          {stablePaging || isMobile ? (
+            <span className="lpx-pager">
+              <Button
+                size="small"
+                icon={<LeftOutlined />}
+                // keyset 栈首禁用；OFFSET 首页禁用
+                disabled={stablePaging ? cursorState.index === 0 : page <= 1}
+                onClick={stablePaging ? goPrev : () => setPage((p) => Math.max(1, p - 1))}
+              >
+                {t('execs.pager.prev')}
+              </Button>
+              <Button
+                size="small"
+                // keyset 以 nextCursor 判末页；OFFSET 以 total/pageSize 判末页
+                disabled={stablePaging ? !canNext : page * pageSize >= total}
+                onClick={stablePaging ? goNext : () => setPage((p) => p + 1)}
+              >
+                {t('execs.pager.next')}
+                <RightOutlined />
+              </Button>
+            </span>
+          ) : (
+            /* OFFSET 桌面：页码器住在底栏右侧（表格内建分页已关闭），换页与改
+               每页条数都要重置游标栈——keyset 下页大小变了，旧游标对应的切片
+               边界就不成立了。总数已在左侧 executions-total，不再渲染第二份。 */
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              total={total}
+              showSizeChanger
+              showTotal={undefined}
+              onChange={(p, ps) => {
+                setPage(p);
+                setPageSize(ps ?? 20);
+                resetCursorStack(stablePaging);
+              }}
+            />
+          )}
+        </div>
+      </section>
 
       <ExecutionCompareModal
         open={compareOpen}

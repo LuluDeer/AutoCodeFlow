@@ -31,7 +31,10 @@ export default function RunningCountCell({ executor }: { executor: Executor }) {
 
   return (
     <>
-      <Typography.Text strong style={{ color: running > 0 ? token.colorPrimary : undefined, whiteSpace: 'nowrap' }}>
+      {/* 文字不能吃 token.colorPrimary（亮面 #22C55E 白底 2.28:1，实测 console-audit
+          在 /executors 把它判成 contrast 失败）。语义「有活在跑」用**文字档**的
+          colorSuccessText（亮 #15803d = 5.02:1），色相不变、可读性达标。 */}
+      <Typography.Text strong style={{ color: running > 0 ? token.colorSuccessText : undefined, whiteSpace: 'nowrap' }}>
         {label}
       </Typography.Text>
       <InconsistentMetricsTag variant="icon" occupiedSlots={occupiedSlots} reservedSlots={executor.reservedSlots} />

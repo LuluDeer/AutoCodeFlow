@@ -837,7 +837,7 @@ export default function ExecutionLogSection({
       )}
       <Card
         title={t('execDetail.log.title')}
-        className="ui09-log-toolbar-card"
+        className="ui09-log-toolbar-card cdp-log-card"
         styles={{ body: { paddingTop: 12 } }}
         extra={
           <ExecutionLogToolbar

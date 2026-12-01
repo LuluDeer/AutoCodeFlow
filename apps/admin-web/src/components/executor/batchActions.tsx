@@ -30,6 +30,8 @@ export interface BatchOutcome {
   ok: boolean;
   /** rotate 成功时的明文 token（Modal 一次性展示） */
   token?: string;
+  /** pull v2 热更返回 {queued:true}：命令只是入队，不等于「已推送/已应用」 */
+  queued?: boolean;
   error?: string;
 }
 
@@ -37,19 +39,21 @@ export interface BatchSummary {
   total: number;
   succeeded: number;
   failed: number;
+  /** 成功台里属于「入队」的台数（与单台详情页 res.queued 同口径） */
+  queued: number;
   outcomes: BatchOutcome[];
 }
 
 /** 并行执行单台操作并收集逐台结果（allSettled：单台失败不中断其余） */
 export async function runBatch(
   executors: Executor[],
-  action: (ex: Executor) => Promise<{ token?: string }>,
+  action: (ex: Executor) => Promise<{ token?: string; queued?: boolean } | null | undefined>,
   fallbackMsg?: string,
 ): Promise<BatchSummary> {
   const settled = await Promise.allSettled(
     executors.map(async (ex) => {
       const res = await action(ex);
-      return { executor: ex, ok: true, token: res?.token } as BatchOutcome;
+      return { executor: ex, ok: true, token: res?.token, queued: res?.queued === true } as BatchOutcome;
     }),
   );
   const outcomes: BatchOutcome[] = settled.map((r, i) =>
@@ -65,6 +69,7 @@ export async function runBatch(
     total: executors.length,
     succeeded: outcomes.filter((o) => o.ok).length,
     failed: outcomes.filter((o) => !o.ok).length,
+    queued: outcomes.filter((o) => o.ok && o.queued).length,
     outcomes,
   };
 }
@@ -81,6 +86,37 @@ export function reportBatchSummary(summary: BatchSummary, okText: string, t: TFu
       message.error(t('batchAction.partFailItem', { name: o.executor.appName, error: o.error }));
     });
   }
+}
+
+/**
+ * 批量热更专用汇总：pull v2 的 `{queued:true}` 是「入队」而非「已推送」。
+ * 单机详情页按 res.queued 分支，这里对同一字段做等价拆分；失败台仍逐台报错。
+ */
+export function reportReloadSummary(summary: BatchSummary, t: TFunc): void {
+  const actionText = t('batchAction.batchReload');
+  const pushed = summary.succeeded - summary.queued;
+  if (summary.queued > 0) {
+    // 入队台数 = queued:true 的台数，绝不并进「已推送/已应用」。
+    message.success(t('execList.batchReloadQueued', {
+      queued: summary.queued, pushed, total: summary.total,
+    }));
+  }
+  if (summary.failed === 0) {
+    if (summary.queued === 0) {
+      message.success(t('batchAction.finish.success', { action: actionText, ok: pushed, total: summary.total }));
+    }
+    return;
+  }
+  if (summary.succeeded === 0) {
+    message.error(t('batchAction.finish.fail', {
+      action: actionText, error: summary.outcomes.find((o) => !o.ok)?.error ?? t('batchAction.allFail'),
+    }));
+    return;
+  }
+  message.warning(t('batchAction.finish.partial', { action: actionText, ok: pushed, fail: summary.failed }));
+  summary.outcomes.filter((o) => !o.ok).forEach((o) => {
+    message.error(t('batchAction.partFailItem', { name: o.executor.appName, error: o.error }));
+  });
 }
 
 export interface BatchConfirmParams {
@@ -126,11 +162,13 @@ export function confirmBatchReloadConfig(params: BatchConfirmParams): void {
     onOk: async () => {
       onStart?.();
       try {
-        const summary = await runBatch(pushable, async (ex) => {
-          await executorsApi.reloadConfig(ex.id, {});
-          return {};
-        }, t('batchAction.operateFail'));
-        reportBatchSummary(summary, t('batchAction.batchReload'), t);
+        const summary = await runBatch(
+          pushable,
+          (ex) => executorsApi.reloadConfig(ex.id, {}),
+          t('batchAction.operateFail'),
+        );
+        // pull v2 的 queued:true 不再被 fulfilled 一律报成功（与单机同口径）。
+        reportReloadSummary(summary, t);
         onDone?.();
       } catch (err) {
         showApiError(err, t('batchAction.reloadFail'));

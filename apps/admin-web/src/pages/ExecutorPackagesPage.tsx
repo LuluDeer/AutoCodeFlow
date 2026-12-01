@@ -44,6 +44,7 @@ import { Empty as AntEmpty } from 'antd';
 import { useDebounce } from '../hooks/useDebounce';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
+import '../styles/resource-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -205,6 +206,9 @@ export default function ExecutorPackagesPage() {
   // 区分——旧实现 catch 里直接 setExecutors([])，弹窗断言「暂无在线调度机」，
   // 把一次网络失败渲染成了从未观测过的机群状态。
   const [executorsLoadError, setExecutorsLoadError] = useState(false);
+  // P1-TRUNC：executorsApi.list() 有 500 行硬上限。候选只是前 N 台时
+  // 「推送全部在线」不能冒充「全部」——显式标记并禁用该模式。
+  const [pushTruncation, setPushTruncation] = useState<{ limit: number; total: number } | null>(null);
   const [pushAll, setPushAll] = useState(true);
   const [selectedExecutors, setSelectedExecutors] = useState<string[]>([]);
   const [pushing, setPushing] = useState(false);
@@ -394,6 +398,22 @@ export default function ExecutorPackagesPage() {
     try {
       const list = await executorsApi.list();
       setExecutors(list.map(e => ({ id: e.id, name: e.appName, address: e.address, status: e.status })));
+      // P1-TRUNC：list() 静默截到 listLimit 行。用 runtime-config 的全量数
+      // 与上限判截断；轻量 mock / 旧后端没有该端点时，按「读满一页」保守推断，
+      // 宁可多提示一次，也不让「全部在线」无感知只推前 500 台。
+      let limit = 500;
+      let total: number | undefined;
+      try {
+        const cfg = await executorsApi.getRuntimeConfig?.();
+        if (cfg) {
+          limit = cfg.listLimit || 500;
+          total = cfg.executorTotal;
+        }
+      } catch { /* 读不到就退回已拿到的一页，按 list.length 判据兜底 */ }
+      const truncated = (typeof total === 'number' && total > limit) || list.length >= limit; // mutation-residue-ok: total>limit 判全量超限、length>=limit 判已取满一页，两侧语义不同缺一漏报截断
+      setPushTruncation(truncated
+        ? { limit, total: typeof total === 'number' ? total : list.length }
+        : null);
     } catch {
       // P3-12：失败不再伪装成「空机群」——保留旧列表（若有）并显式报错，
       // 由弹窗给出重试入口。
@@ -407,6 +427,7 @@ export default function ExecutorPackagesPage() {
     setPushAll(true);
     setSelectedExecutors([]);
     setExecutors([]);
+    setPushTruncation(null);
     await loadPushExecutors();
   };
 
@@ -680,7 +701,7 @@ export default function ExecutorPackagesPage() {
   ];
 
   return (
-    <div>
+    <div className="cx-page cx-list-page cx-res-page">
       {/* UI-03/UI-08：页头标准化（原 Typography.Title+操作区迁入 PageHeader） */}
       <PageHeader
         title={t('execPkg.title')}
@@ -702,7 +723,22 @@ export default function ExecutorPackagesPage() {
         />
       )}
 
-      <Space style={{ display: 'flex', marginBottom: 16 }} wrap>
+      {/* 资源域 V5：筛选 / 机队版本分布 / 批量条全部收进同一张面板的同一条工具条。
+          此前它们是三条独立的 <Space>，正文被推低近两屏；页头四个按钮也收敛为
+          「刷新 + 上传新包」两个（推送是行级动作，不进页头）。 */}
+      <section className="cx-card cx-res-panel">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('resPg.execPkg.panelTitle')}</h2>
+            <p className="cx-card-sub">{t('resPg.execPkg.panelSub')}</p>
+          </div>
+          <div className="cx-card-tools">
+            <span className="cx-res-count">{t('resPg.execPkg.countOf', { count: total })}</span>
+          </div>
+        </div>
+
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
         <Input.Search
           placeholder={t('execPkg.searchPlaceholder')} value={search} allowClear style={{ width: 200 }}
           // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）
@@ -723,11 +759,31 @@ export default function ExecutorPackagesPage() {
             { value: 'uploading', label: t('execPkg.status.uploading') },
           ]}
         />
-        <Text type="secondary">{t('execPkg.count', { count: total })}</Text>
-        <div style={{ marginLeft: 'auto' }}>
-          <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('execPkg.stablePaging')} hint={t('execPkg.stablePaging.hint')} ariaLabel={t('execPkg.stablePaging.aria')} />
-        </div>
-      </Space>
+        <div className="cx-toolbar-spacer" />
+        <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('execPkg.stablePaging')} hint={t('execPkg.stablePaging.hint')} ariaLabel={t('execPkg.stablePaging.aria')} />
+          </div>
+
+          {/* 机队执行器版本分布：与筛选同一条工具条的第二行，不再自成横带。 */}
+          {fleetVersionsLoadError ? (
+            <div className="cx-toolbar-row">
+              <span className="cx-pill cx-pill--warning">{t('execPkg.fleetVersions.loadFail')}</span>
+            </div>
+          ) : null}
+          {!fleetVersionsLoadError && fleetVersionKeys.length > 0 && (
+            <div className="cx-toolbar-row">
+              <span className="cx-res-fleet-label">{t('resPg.execPkg.fleet')}</span>
+              <div className="cx-res-fleet">
+                {fleetVersionKeys.sort().map(v => (
+                  <span key={v} className={`cx-pill${fleetDriftCount > 1 ? ' cx-pill--warning' : ''}`}>
+                    {v} × {fleetVersions[v]}
+                  </span>
+                ))}
+                {fleetDriftCount > 1 && (
+                  <span className="cx-pill cx-pill--warning">{t('resPg.execPkg.fleetDrift')}</span>
+                )}
+              </div>
+            </div>
+          )}
 
       {/* 2026-10-23：批量删除条。只在有选中时出现，避免常驻占位。
           按钮上带数量，点击后二次确认列出条数；部分失败时失败台留在选中集合。 */}
@@ -735,7 +791,8 @@ export default function ExecutorPackagesPage() {
         <Space
           data-testid="execPkg-batch-bar"
           size={8}
-          style={{ display: 'flex', marginBottom: 12, padding: '6px 12px', background: token.colorFillQuaternary, borderRadius: 6 }}
+          className="cx-toolbar-row"
+          style={{ padding: '8px 18px', borderTop: `1px solid ${token.colorBorderSecondary}` }}
         >
           <Text type="secondary" style={{ fontSize: 12 }}>
             {t('execPkg.selected', { count: selectedIds.length })}
@@ -760,28 +817,9 @@ export default function ExecutorPackagesPage() {
       {/* R189（P3-5）：**读失败**要显式说「没读到」，不能说成「没有漂移」——
           本摘要的用途正是「推送新包后知道谁还跑旧版」，失败静默会让管理员
           **恰好在最需要它的时候不去看它**。 */}
-      {fleetVersionsLoadError ? (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 12 }}
-          title={t('execPkg.fleetVersions.loadFail')}
-        />
-      ) : null}
-      {!fleetVersionsLoadError && fleetVersionKeys.length > 0 && (
-        <Space style={{ display: 'flex', marginBottom: 12 }} size={4} wrap>
-          <Text type="secondary" style={{ fontSize: 12 }}>{t('execPkg.fleetVersions.label')}:</Text>
-          {fleetVersionKeys.sort().map(v => (
-            <Tag key={v} color={fleetDriftCount > 1 ? 'orange' : 'default'}>
-              {v} × {fleetVersions[v]}
-            </Tag>
-          ))}
-          {fleetDriftCount > 1 && (
-            <Text type="warning" style={{ fontSize: 12 }}>{t('execPkg.fleetVersions.drift')}</Text>
-          )}
-        </Space>
-      )}
+        </div>
 
+        <div className="cx-card-body cx-card-body--table">
       <Table<ExecutorPackage>
         rowKey="id" columns={columns} dataSource={rows} size="small"
         rowSelection={{
@@ -857,6 +895,8 @@ export default function ExecutorPackagesPage() {
           </Button>
         </div>
       ) : null}
+        </div>
+      </section>
 
       {/* 上传弹窗（R139 外提：状态/校验/进度都在 pages/executor-packages/UploadPackageModal.tsx） */}
       <UploadPackageModal
@@ -889,7 +929,9 @@ export default function ExecutorPackagesPage() {
                 // P2-8：0 台在线时「全部在线」无目标，禁用——旧实现此时仍会
                 // 对整个离线机群发起推送；P3-12：执行器列表加载失败同样禁用，
                 // 不能在未知机群状态下推送。
-                disabled={executorsLoadError || (pushAll ? onlineExecutors.length === 0 : selectedExecutors.length === 0)}
+                // P1-TRUNC：截断时禁用「全部在线」，杜绝无感知只推前 N 台；
+                // 手动勾选仍是明确作用域，不受此限。
+                disabled={executorsLoadError || (pushAll ? (onlineExecutors.length === 0 || pushTruncation !== null) : selectedExecutors.length === 0)}
               >
                 {t('execPkg.push.start')}
               </Button>
@@ -922,6 +964,14 @@ export default function ExecutorPackagesPage() {
                 <Checkbox checked={pushAll} onChange={e => setPushAll(e.target.checked)}>
                   {t('execPkg.push.pushAll', { count: onlineExecutors.length })}
                 </Checkbox>
+                {/* P1-TRUNC：候选只覆盖前 N 台时明示范围，「全部在线」按钮同步禁用。 */}
+                {pushTruncation && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={t('execList.pushTruncated', { covered: pushTruncation.limit, total: pushTruncation.total })}
+                  />
+                )}
                 {/* P2-8：0 台在线时明确提示并禁用推送（旧实现默认勾选且仍可
                     点击，把请求发给整个离线机群）。 */}
                 {pushAll && onlineExecutors.length === 0 && (

@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Table, Typography, Badge, Tag, Button, Input, Select, Space,
-  Empty, Modal, notification, Progress, Tooltip, Alert, theme,
+  Empty, Modal, notification, Tooltip, Alert, theme,
 } from 'antd';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
@@ -30,6 +30,7 @@ import GroupFilterBar from '../components/executor/GroupFilterBar';
 import ExecutorCardGrid from '../components/executor/ExecutorCardGrid';
 // R62：任务数列的换算/提示/排序键外提（列表页在体量棘轮上限，且与详情页同源）。
 import RunningCountCell from '../components/executor/RunningCountCell';
+import ResourceMetricList from '../components/executor/ResourceMetricList';
 import { displayedRunningCount } from '../utils/executor-metrics';
 import BatchActionBar from '../components/executor/BatchActionBar';
 // B-13：卡片快捷按钮直达批量 confirm 流程（与批量操作条同一公共实现）
@@ -41,10 +42,30 @@ import {
   LONG_OFFLINE_BANNER_MS,
   heartbeatFreshness,
 } from '../utils/executorLiveness';
+// P1-ERRCODE：client 拦截器 reject 的是 err.response?.data || err（errorCode 在
+// 顶层，.response 已剥掉）。复用 sops 的顶层码读取，避免再次读不存在的嵌套路径。
+import { extractApiErrorCode } from './sops/sop-deeplink';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
+// 资源域 V5 词汇：cx-list-page / cx-toolbar / cx-stat-grid 由 console-lists-v5.css
+// 提供，本切片只补「资源指标条 / 摘要头 / 命令块」这几处通用层表达不了的细节。
+import '../styles/resource-pages-v5.css';
+// 本切片新增文案走运行时注册（不改 lead 独占的 locales/zh.ts|en.ts）
 
 type TFunc = import('i18next').TFunction;
+
+/**
+ * 安装命令失败文案：顶层 errorCode 决定「配置缺失」还是通用服务指引。
+ * client 拦截器还会挂 `__status`（HTTP 状态），但它只表达传输层结果，
+ * 不改变按业务码分流的结论——保留该字段的存在，不再拿它当 errorCode 来源。
+ */
+export function installCmdFailureContent(err: unknown, t: TFunc): string {
+  const errorCode = extractApiErrorCode(err);
+  return errorCode === 'EXECUTOR_INSTALL_CMD_NOT_CONFIGURED'
+    ? t('execList.installCmdFail.notConfigured')
+    : t('execList.installCmdFail.content');
+}
+
 // F-15（DEEP_REVIEW 0ef3bbe）：心跳语义色走 antd token（双主题自适应）。
 type AntdToken = ReturnType<typeof theme.useToken>['token'];
 function heartbeatLabel(
@@ -57,11 +78,11 @@ function heartbeatLabel(
   // P2-5：三档边界与卡片视图（ExecutorCardGrid）共用同一判据，避免同一份数据
   // 在列表视图与卡片视图里给出不同颜色。
   const freshness = heartbeatFreshness(diffMs, staleTimeoutMs);
-  if (freshness === 'fresh') return { color: token.colorSuccess, text: t('execList.hb.justNow') };
+  if (freshness === 'fresh') return { color: token.colorSuccessText, text: t('execList.hb.justNow') };
   if (freshness === 'recent') {
-    return { color: token.colorWarning, text: t('execList.hb.minAgo', { min: Math.floor(diffMs / 60000) }) };
+    return { color: token.colorWarningText, text: t('execList.hb.minAgo', { min: Math.floor(diffMs / 60000) }) };
   }
-  return { color: token.colorError, text: formatDateTime(lastHeartbeat) };
+  return { color: token.colorErrorText, text: formatDateTime(lastHeartbeat) };
 }
 
 /**
@@ -255,14 +276,9 @@ export default function ExecutorListPage() {
       // **配置缺失**（ADMIN_API_URL 环境变量），不是 admin-api 故障——统一
       // 「请检查服务是否正常运行」会把排障方向带偏。按错误码分流文案；
       // 其余错误（网络/5xx）维持原服务检查指引。
-      const errorCode = (err as { response?: { data?: { errorCode?: string } } })
-        ?.response?.data?.errorCode;
       confirmModal.error({
         title: t('execList.installCmdFail.title'),
-        content:
-          errorCode === 'EXECUTOR_INSTALL_CMD_NOT_CONFIGURED'
-            ? t('execList.installCmdFail.notConfigured')
-            : t('execList.installCmdFail.content'),
+        content: installCmdFailureContent(err, t),
       });
     }
   };
@@ -451,44 +467,13 @@ export default function ExecutorListPage() {
     {
       title: t('execList.col.resources'),
       key: 'resources',
-      width: 160,
+      width: 168,
       responsive: ['lg'] as import('antd/es/_util/responsiveObserver').Breakpoint[],
+      // UI 打磨：此前 CPU/内存/磁盘是三行 11px 裸文本 + 56px 进度条，三列的
+      // 数值不左对齐、扫描时读不出「哪一项在报警」。改为一个对齐网格：
+      // 32px 标签 / 弹性细条 / 38px 右对齐数值，色阶仍走语义令牌。
       render: (_: unknown, r: Executor) => (
-        <Space orientation="vertical" size={2}>
-          {([t('execList.res.cpu'), t('execList.res.mem'), t('execList.res.disk')] as const).map((label, idx) => {
-            const isDisk = idx === 2;
-            // DISK-PLACEHOLDER-01：磁盘未上报时显示「未上报」占位而非整行消失——
-            // 列头写着 CPU/内存/磁盘，磁盘行静默蒸发既像 bug 又让人误以为 0%
-            const unreported = isDisk && r.diskUsage == null;
-            const val = idx === 0 ? (r.cpuUsage ?? 0)
-              : idx === 1 ? (r.memUsage ?? 0)
-              : (r.diskUsage ?? 0);
-            if (unreported) {
-              return (
-                <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Typography.Text style={{ fontSize: 11, width: 28 }}>{label}</Typography.Text>
-                  <Tooltip title={t('execList.res.diskUnreported')}>
-                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                      {t('execList.res.diskUnreported')}
-                    </Typography.Text>
-                  </Tooltip>
-                </div>
-              );
-            }
-            return (
-              <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <Typography.Text style={{ fontSize: 11, width: 28 }}>{label}</Typography.Text>
-                <Progress
-                  percent={val}
-                  size="small" showInfo={false}
-                  strokeColor={val > 80 ? token.colorError : val > 60 ? token.colorWarning : token.colorSuccess}
-                  style={{ width: 56, margin: 0 }}
-                />
-                <Typography.Text style={{ fontSize: 11 }}>{val.toFixed(0)}%</Typography.Text>
-              </div>
-            );
-          })}
-        </Space>
+        <ResourceMetricList executor={r} />
       ),
     },
     {
@@ -534,25 +519,16 @@ export default function ExecutorListPage() {
   ];
 
   return (
-    <div>
+    <div className="cx-page cx-list-page cx-res-page">
       {notifContextHolder}
-      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，安装向导/快速添加进 extra） */}
+      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，安装向导/快速添加进 extra）。
+          资源域 V5：页头只留「标题 + 一句话口径 + 主操作」，连接态与视图切换
+          下沉到面板工具条——此前它们和筛选器各行一条，页头右侧堆了五个控件。 */}
       <PageHeader
         title={t('execList.title')}
         description={<>{t('execList.onlineSummary', { online: onlineCount, total: executors.length })}</>}
         extra={
           <Space wrap>
-            {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
-            <Tooltip
-              title={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}
-            >
-              <Badge
-                status={isLive ? 'processing' : 'warning'}
-                text={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{isLive ? t('execList.live') : t('execList.poll')}</Typography.Text>}
-              />
-            </Tooltip>
-            {/* MOBILE-CARD-01：移动端恒卡片，视图切换无意义故隐藏 */}
-            {!isMobile && <ViewToggle value={viewMode} onChange={handleViewChange} />}
             {/* P2-8（UX-AUDIT）：「安装向导」与「快速添加」两套入口此前无差别说明——
                 一个是引导式（检测 OS/配网络模式/验证连接），一个是只吐一行命令自行执行。
                 用 Tooltip 一句话区分，避免用户在两条路之间凭直觉选错。 */}
@@ -579,7 +555,6 @@ export default function ExecutorListPage() {
           // 2026-10-23：告知**自动清理**策略，否则运维不知道这些离线行
           // 会不会自己消失、还是需要手动清（保留天数可在系统配置里改）。
           description={t('execList.online.alertDesc')}
-          style={{ marginBottom: 16 }}
           closable
         />
       )}
@@ -593,12 +568,40 @@ export default function ExecutorListPage() {
             limit: runtimeConfig?.listLimit,
             total: runtimeConfig?.executorTotal,
           })}
-          style={{ marginBottom: 16 }}
           closable
         />
       )}
 
-      <Space style={{ marginBottom: 16 }} wrap>
+      {/* 资源域 V5：筛选 / 分组 / 视图切换同一张面板、同一条工具条 ——
+          此前 GroupFilterBar 与视图切换各占一行、各自成条，正文被推低一整屏。 */}
+      <section className="cx-card cx-res-panel">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('resPg.execList.panelTitle')}</h2>
+            <p className="cx-card-sub">{t('resPg.execList.panelSub')}</p>
+          </div>
+          <div className="cx-card-tools">
+            <span className="cx-res-count">
+              {t('resPg.execList.onlineOf', { online: onlineCount, total: executors.length })}
+            </span>
+            {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
+            <Tooltip title={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}>
+              <span className="cx-chip">
+                <span className={`cx-dot${isLive ? ' cx-dot--live' : ' cx-dot--warn'}`} aria-hidden />
+                {isLive ? t('execList.live') : t('execList.poll')}
+              </span>
+            </Tooltip>
+            {/* MOBILE-CARD-01：移动端恒卡片，视图切换无意义故隐藏 */}
+            {!isMobile && (
+              <span className="cx-res-hint" title={t('resPg.execList.cardHint')}>
+                <ViewToggle value={viewMode} onChange={handleViewChange} />
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
         <Input
           placeholder={t('execList.searchPlaceholder')}
           prefix={<SearchOutlined />}
@@ -667,43 +670,52 @@ export default function ExecutorListPage() {
             options={(groups ?? []).map(g => ({ value: g, label: g }))}
           />
         )}
+            {hasFilters && (
+              <Button size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>{t('execList.clearFilters')}</Button>
+            )}
+          </div>
+
+          {/* UI-07 ②：分组聚合条（点击等价 groupFilter；全部执行器均无分组时整条隐藏）。
+              资源域 V5：它是**筛选器的一部分**，留在工具条第二行，不再自成一条横带。 */}
+          <GroupFilterBar executors={executors} value={groupFilter} onChange={setGroupFilter} />
+
+          {/* UI-07 ③：批量操作条（ADMIN-only；两视图共享选中集合） */}
+          <BatchActionBar
+            selected={selectedExecutors}
+            isAdmin={isAdmin}
+            onDone={() => setSelectedRowKeys([])}
+            onTokenSummary={setTokenResult}
+          />
+        </div>
+
         {hasFilters && (
-          <Button size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>{t('execList.clearFilters')}</Button>
+          <div className="cx-toolbar cx-toolbar--plain">
+            <div className="cx-toolbar-row">
+              <span className="cx-res-count">
+                {t('execList.count', { filtered: filtered.length, total: executors.length })}
+              </span>
+            </div>
+          </div>
         )}
-        {hasFilters && (
-          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            {t('execList.count', { filtered: filtered.length, total: executors.length })}
-          </Typography.Text>
-        )}
-      </Space>
 
-      {/* UI-07 ②：分组聚合条（点击等价 groupFilter；全部执行器均无分组时整条隐藏） */}
-      <GroupFilterBar executors={executors} value={groupFilter} onChange={setGroupFilter} />
+        {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
+            （安装命令等写操作失败仍走 Modal.error，语义不变）。错误块与两种视图
+            并列，不塞进三元分支（三元每支只能有一个根元素）。 */}
+        {error ? (
+          <div className="cx-card-body">
+            <StateError
+              error={error}
+              title={t('execList.error.title')}
+              onRetry={() => void refetch()}
+            />
+          </div>
+        ) : null}
 
-      {/* UI-07 ③：批量操作条（ADMIN-only；两视图共享选中集合） */}
-      <BatchActionBar
-        selected={selectedExecutors}
-        isAdmin={isAdmin}
-        onDone={() => setSelectedRowKeys([])}
-        onTokenSummary={setTokenResult}
-      />
-
-      {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
-          （安装命令等写操作失败仍走 Modal.error，语义不变）。错误块与两种视图
-          并列，不塞进三元分支（三元每支只能有一个根元素）。 */}
-      {error ? (
-        <StateError
-          error={error}
-          title={t('execList.error.title')}
-          onRetry={() => void refetch()}
-          style={{ marginBottom: 16 }}
-        />
-      ) : null}
-
-      {/* UI-08：首屏（数据未达且未出错）以骨架替代两视图——此前卡片分支在
-          executors=[] 时直接渲染 Empty「无匹配执行器」，把「加载中」误报成
-          「没有数据」；表格分支只有 antd 内建 spinner，与全站列表页形态不一致。
-          数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
+        {/* UI-08：首屏（数据未达且未出错）以骨架替代两视图——此前卡片分支在
+            executors=[] 时直接渲染 Empty「无匹配执行器」，把「加载中」误报成
+            「没有数据」；表格分支只有 antd 内建 spinner，与全站列表页形态不一致。
+            数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
+        <div className={effectiveViewMode === 'card' ? 'cx-card-body' : 'cx-card-body cx-card-body--table'}>
       {loading && !error && executors.length === 0 ? (
         <PageSkeleton variant="table" rows={6} />
       ) : effectiveViewMode === 'card' ? (
@@ -761,6 +773,8 @@ export default function ExecutorListPage() {
           }}
         />
       )}
+        </div>
+      </section>
 
       <Modal
         title={t('execList.quickAdd.title')}
