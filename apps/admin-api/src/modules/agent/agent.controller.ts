@@ -1,3 +1,4 @@
+/** ALLOW: Agent 控制器聚合会话/审批/触发器/配置全部 HTTP 面，新增定时巡检配置端点后拆分属独立重构任务。 */
 import { ModuleRef } from "@nestjs/core";
 import {
   Body,
@@ -6,7 +7,9 @@ import {
   Logger,
   Param,
   Post,
+  Put,
   Query,
+  Req,
   UseGuards,
   Optional,
 } from "@nestjs/common";
@@ -29,6 +32,7 @@ import {
 import { InjectQueue } from "@nestjs/bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
+import type { Request } from "express";
 import type { Queue } from "bullmq";
 import type { Repository } from "typeorm";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -115,6 +119,17 @@ import {
   maybeResumeAfterDeny,
   type DenyResumeResult,
 } from "./runtime/agent-deny-resume.collaborator";
+// 定时环境巡检开关（中台配置优先 / env 兜底）：读面与 service 的 cron tick
+// 共用 AGENT_TRIGGER_CRON_CONFIG_KEY + parseCronEnabled 同一口径。
+import {
+  AGENT_TRIGGER_CRON_CONFIG_KEY,
+  parseCronEnabled,
+} from "./trigger/agent-trigger.service";
+import {
+  AgentTriggerConfigDto,
+  AgentTriggerConfigResponseDto,
+  AgentTriggerConfigUpdateResponseDto,
+} from "./dto/agent-trigger-config.dto";
 
 /**
  * R279：把 `since` query（ISO-8601）解析成 `Date`；**解析不出 ⇒ `undefined`（不筛）**。
@@ -290,6 +305,69 @@ export class AgentController {
     @Optional()
     private readonly eventStream?: AgentEventStreamService | null,
   ) {}
+
+  /**
+   * 定时环境巡检开关读面（ADMIN-only，类级 JwtAuthGuard + RolesGuard 已覆盖）。
+   *
+   * 中台系统配置行优先；缺键/读异常 → 回落 env（AGENT_TRIGGER_CRON_ENABLED）。
+   * 与 AgentTriggerService.isCronEnabled() 共用同一 key + parseCronEnabled +
+   * fallback 口径，保证「页面看到的」===「cron tick 实际用的」。
+   */
+  @Get("trigger-config")
+  @ApiOperation({ summary: "读取定时环境巡检开关（中台优先 / env 兜底）" })
+  @ApiOkResponse({ type: AgentTriggerConfigResponseDto })
+  async getTriggerConfig(): Promise<AgentTriggerConfigResponseDto> {
+    const cron = "0 5 * * * *";
+    const fallback =
+      this.config?.get<boolean>(AGENT_TRIGGER_CRON_CONFIG_KEY) !== false;
+    if (!this.systemConfig) {
+      return { cronEnabled: fallback, source: "environment", cron };
+    }
+    try {
+      const row = await this.systemConfig.findOne(AGENT_TRIGGER_CRON_CONFIG_KEY);
+      // 有键 → 以 DB 为准（value 非法时 parseCronEnabled 回落 fallback，但 source
+      // 仍记 database——键确实存在，便于运维识别「中台写了个坏值」）。
+      return {
+        cronEnabled: parseCronEnabled(row?.value, fallback),
+        source: "database",
+        cron,
+      };
+    } catch {
+      // 缺键（CONFIG_ITEM_NOT_FOUND）或读异常 → env 兜底。
+      return { cronEnabled: fallback, source: "environment", cron };
+    }
+  }
+
+  /** 定时环境巡检开关写面（ADMIN-only）；upsert 内部落历史 + 审计 + 缓存失效。 */
+  @Put("trigger-config")
+  @ApiOperation({ summary: "设置定时环境巡检开关（写入中台系统配置）" })
+  @ApiOkResponse({ type: AgentTriggerConfigUpdateResponseDto })
+  async putTriggerConfig(
+    @Body() dto: AgentTriggerConfigDto,
+    @CurrentUser() user?: AuthUser | null,
+    @Req() req?: Request,
+  ): Promise<AgentTriggerConfigUpdateResponseDto> {
+    if (!this.systemConfig) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const cronEnabled = dto.cronEnabled === true;
+    await this.systemConfig.upsert(
+      {
+        key: AGENT_TRIGGER_CRON_CONFIG_KEY,
+        value: String(cronEnabled), // 'true' | 'false'
+        valueType: "boolean",
+        description: "定时环境巡检开关",
+      },
+      {
+        userId: user?.id != null ? user.id : undefined, // PK-21：integer 直传
+        username: user?.username,
+        ipAddress: req?.ip,
+      },
+    );
+    // 缓存失效 + 跨实例广播由 SystemConfigService.upsert 的 finally 保证；
+    // 写后本进程立即可见（下个 cron tick 读到新值）。
+    return { ok: true, cronEnabled };
+  }
 
   @Get("sessions")
   @ApiOperation({ summary: "列出 Agent 会话（最新在前）" })

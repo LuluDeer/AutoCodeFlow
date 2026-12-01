@@ -3,6 +3,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Cron } from "@nestjs/schedule";
@@ -20,6 +21,9 @@ import { DomainEventBus } from "../../../common/services/domain-event-bus.servic
 import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
 import type { ExecutionTerminalEventPayload } from "../../../common/events/domain-events";
 import type { AgentSessionKind } from "../entities/agent-session.entity";
+// 中台可写巡检开关（DB 优先、env 兜底）。SystemConfigService 为 @Optional 尾参：
+// 既有 spec/装配按位置注入 6 参，插在中间会整体错位（同 AgentController 的多处教训）。
+import { SystemConfigService } from "../../config/config.service";
 // 静默降级轮：两处 fail-open 的信号（计数不抛错、不改语义），走 runtime-metrics
 // 的模块级注册表——metrics 模块位于依赖链上游，接 DI 会成环，故只走 recordRuntime。
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
@@ -27,6 +31,25 @@ import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 // 本侧用 import type 把写点钉在那个联合上 ⇒ 新增 stage 忘登记先在编译期红，
 // 不存在「写了一个未登记标签」的漂移（同 scheduler 对 deferred reason 的做法）。
 import type { RuntimeAgentEventTriggerStage } from "../../metrics/runtime-metrics";
+
+/** 中台可写的巡检开关键；DB 行缺失/异常时回落 env（保持既有默认开）。 */
+export const AGENT_TRIGGER_CRON_CONFIG_KEY = "agent.trigger.cronEnabled";
+
+/**
+ * DB value → boolean 的唯一口径（service 的 tick 与 controller 的读面共用）。
+ * 只认字面量 'false'/'true'（大小写/空白容错），其余一律回落 fallback。
+ */
+export function parseCronEnabled(
+  raw: unknown,
+  fallback: boolean,
+): boolean {
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    if (s === "false") return false;
+    if (s === "true") return true;
+  }
+  return fallback;
+}
 
 /**
  * 巡检熔断参数（2026-10-23）。
@@ -189,6 +212,14 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
     private readonly bus: DomainEventBus,
     private readonly config: ConfigService,
     @InjectQueue(AGENT_QUEUE_NAME) private readonly queue: Queue<AgentJobData>,
+    /**
+     * 中台运行期可写的巡检开关（DB 优先、env 兜底）。
+     * ⚠️ **追加在末尾且 @Optional**：既有 spec 用位置参数装配（6 参），
+     * 插在中间会整体错位。生产由 AgentModule 注入（SystemConfigModule 已导出）；
+     * 缺席时 isCronEnabled 回落 env，语义与改造前逐字节一致。
+     */
+    @Optional()
+    private readonly systemConfig?: SystemConfigService | null,
   ) {}
 
   // ── 生命周期 ────────────────────────────────────────────────────
@@ -392,6 +423,29 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
   // ── 定时触发 ────────────────────────────────────────────────────
 
   /**
+   * 定时巡检开关：**中台(DB)优先，env 兜底**。
+   *
+   * - DB 行 value='false' → false；value='true' → true。
+   * - 键不存在（findOne 抛 CONFIG_ITEM_NOT_FOUND）/ 读库异常 / service 缺席 →
+   *   回落 `config.get(...) !== false`，保持既有默认开（env 只在显式 "false"
+   *   时关）。**绝不把读库异常抛到 cron tick 之外**（fail-open 到原语义）。
+   *
+   * 每次 tick 现读（SystemConfigService 自带 TTL 缓存 + 跨实例失效广播），
+   * 中台 PUT 后下一个周期即可生效，无需重启。
+   */
+  async isCronEnabled(): Promise<boolean> {
+    const fallback =
+      this.config.get<boolean>(AGENT_TRIGGER_CRON_CONFIG_KEY) !== false;
+    if (!this.systemConfig) return fallback;
+    try {
+      const row = await this.systemConfig.findOne(AGENT_TRIGGER_CRON_CONFIG_KEY);
+      return parseCronEnabled(row?.value, fallback);
+    } catch {
+      return fallback;
+    }
+  }
+
+  /**
    * 定时巡检。
    *
    * 频率：每小时（可配）。刻意**不用更短的间隔**——巡检会消耗 LLM 配额，
@@ -402,7 +456,7 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
   @Cron("0 5 * * * *")
   async scheduledWatch(): Promise<void> {
     if (!this.enabled()) return;
-    if (this.config.get<boolean>("agent.trigger.cronEnabled") === false) return;
+    if (!(await this.isCronEnabled())) return;
 
     // ★ 多副本门禁：非 leader 直接跳过，否则 N 个副本会起 N 个会话
     if (!this.isLeader()) {
