@@ -667,9 +667,7 @@ export default function CommandPalette({
               return (
                 <div
                   key={item.key}
-                  role="option"
-                  id={`${OPTION_ID_PREFIX}${flatIdx}`}
-                  aria-selected={active}
+                  role="presentation"
                   data-palette-index={flatIdx}
                   onClick={() => go(section.kind, item)}
                   onMouseEnter={() => setActiveIndex(flatIdx)}
@@ -684,37 +682,41 @@ export default function CommandPalette({
                     background: active ? token.colorBgTextHover : undefined,
                   }}
                 >
-                  <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
-                    {metaIcon}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span
-                      style={{
-                        display: 'block',
-                        fontSize: 14,
-                        color: token.colorText,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {item.title}
+                  {/* A11Y-P2：option 只承载标题/描述；行内按钮作为同级 group，不嵌进 option。 */}
+                  <div role="option" id={`${OPTION_ID_PREFIX}${flatIdx}`} aria-selected={active}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                    <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
+                      {metaIcon}
                     </span>
-                    {item.description && (
+                    <span style={{ flex: 1, minWidth: 0 }}>
                       <span
                         style={{
                           display: 'block',
-                          fontSize: 12,
-                          color: token.colorTextSecondary,
+                          fontSize: 14,
+                          color: token.colorText,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {item.description}
+                        {item.title}
                       </span>
-                    )}
-                  </span>
+                      {item.description && (
+                        <span
+                          style={{
+                            display: 'block',
+                            fontSize: 12,
+                            color: token.colorTextSecondary,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.description}
+                        </span>
+                      )}
+                    </span>
+                  </div>
                   {/* UI-11 任务行内动作：触发/暂停/恢复（点击不冒泡跳转，键盘可达） */}
                   {section.kind === 'task' && isAdmin && item.actions && (
                     <span

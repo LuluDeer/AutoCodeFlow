@@ -13,17 +13,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Button,
-  Card,
-  Empty,
   Input,
   Modal,
   Space,
   Tag,
   Tooltip,
   Typography,
-  theme,
 } from 'antd';
 import { Link } from 'react-router-dom';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
@@ -35,6 +31,9 @@ import InboxFilterBar, { type InboxFilterMode } from '../components/inbox/InboxF
 import { INBOX_GROUPS, matchesInboxQuery } from '../components/inbox/InboxGroups';
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
+import InboxSection from './inbox/InboxSection';
+// QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
+import '../styles/queue-pages-v5.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
@@ -43,23 +42,13 @@ import { useAuthStore, isAdminUser } from '../store/auth';
 import { isAdminOnlyRoute } from '../routes/route-registry';
 import {
   isInboxAllClear,
-  SECTION_PAGE_SIZE,
-  NOTICE_TESTID,
   isSectionVisible,
-  noticeTitle,
-  emptySectionReason,
-  sectionCountLabel,
-  sectionNotices,
-  sectionWindowLabel,
   isSelfDeployment,
   blockedHours,
   loadInbox,
-  boundedCountText,
-  queueStallPendingLabel,
   sortInboxItemsByWaitingSince,
   type InboxItem,
   type InboxSectionKey,
-  type InboxSectionState,
   type InboxSections,
 } from '../api/inbox';
 
@@ -83,18 +72,6 @@ const SECTION_ORDER: InboxSectionKey[] = [
   'recentFailures',
 ];
 
-const SECTION_TAG_COLOR: Record<InboxSectionKey, string> = {
-  deployments: 'orange',
-  agentApprovals: 'gold',
-  agentWaiting: 'blue',
-  agentFailures: 'red',
-  sopClarifications: 'purple',
-  sopBlocked: 'geekblue',
-  stalled: 'red',
-  backlogged: 'volcano',
-  queueStall: 'magenta',
-  recentFailures: 'default',
-};
 
 /**
  * 只读参考小节（不提供处置动作，只给详情深链）。
@@ -315,31 +292,6 @@ function InboxRowActions({
   }
 }
 
-/**
- * 空列表时的措辞（四种形态的唯一翻译出口，判定在 `api/inbox.emptySectionReason`）。
- *
- * ①「本类暂无待办」只有在**确认清零**时才说；②③ 是「有 N 条但不在下方」的两种成因
- * （口径差 / 未被装配出来），④ 是「读不到」——四种说成一句话就是结论错。
- */
-function emptySectionText(section: InboxSectionState, t: ReturnType<typeof useTranslation>['t']): string {
-  const reason = emptySectionReason(section);
-  switch (reason.kind) {
-    case 'unknown':
-      return t('inbox.empty.unknownSection');
-    case 'budgetExcluded':
-      return t('inbox.failed.pendingBeyondRows', { n: reason.n });
-    case 'beyondRows':
-      // 措辞按小节选：失败会话那边是「预算耗尽」，澄清这边是「行没装配出来」——
-      // 同一句数字、两种成因，说错成因等于给运营一条错线索。
-      if (section.key === 'sopClarifications') return t('inbox.sop.pendingBeyondRows', { n: reason.n });
-      // R286：阻塞工单的成因不同（行没装配出来），措辞不能复用澄清那句。
-      if (section.key === 'sopBlocked') return t('inbox.sopBlocked.pendingBeyondRows', { n: reason.n });
-      return t('inbox.empty.pendingBeyondRows', { n: reason.n });
-    default:
-      return t('inbox.empty.section');
-  }
-}
-
 interface InboxRowProps {
   item: InboxItem;
   canWrite: boolean;
@@ -363,7 +315,6 @@ interface InboxRowProps {
  */
 function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, onReject, onGrant, onDeny, onResume }: InboxRowProps) {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   const subtitle = inboxSubtitleText(item, t);
   const title = inboxTitleText(item, t);
   // ADR-045：发布审批行（`sop_publish`）走专用卡——通用行只有「会话标题 · 工具名 ·
@@ -388,28 +339,20 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
     );
   }
   return (
-    <div
-      data-testid={`inbox-row-${item.section}`}
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        gap: 12,
-        flexWrap: 'wrap',
-        padding: '10px 0',
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-      }}
-    >
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-          <Text strong style={{ fontSize: 13 }}>
-            {title}
-          </Text>
-          <Text type="secondary" style={{ fontSize: 12 }}>
+    /*
+     * QUEUE-PAGES-V5：行版式从四段内联 style 收进 `qp-row*` 类（border/gap/折行
+     * 全在 CSS）。行为契约不变：`data-testid` 仍在行根，标题/时间/副标题/动作的
+     * 层级与 DOM 顺序一致。
+     */
+    <div data-testid={`inbox-row-${item.section}`} className="qp-row">
+      <div className="qp-row-main">
+        <div className="qp-row-title">
+          <span>{title}</span>
+          <span className="qp-row-time">
             {item.section === 'stalled' ? t('inbox.inspectProgress') : item.waitingSince
               ? formatRelativeTime(item.waitingSince, t)
               : t('inbox.noTimeInfo')}
-          </Text>
+          </span>
           {item.consumeFailureReason && (
             <Tag
               color="red"
@@ -420,13 +363,9 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
             </Tag>
           )}
         </div>
-        {subtitle && (
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
-            {subtitle}
-          </Text>
-        )}
+        {subtitle && <p className="qp-row-sub">{subtitle}</p>}
       </div>
-      <Space wrap>
+      <div className="qp-row-actions">
         <InboxRowActions
           item={item}
           canWrite={canWrite}
@@ -438,7 +377,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
           onDeny={onDeny}
           onResume={onResume}
         />
-      </Space>
+      </div>
     </div>
   );
 }
@@ -536,6 +475,13 @@ export default function InboxPage() {
     />
   );
 
+  /**
+   * 小节版式已外提到 `pages/inbox/InboxSection.tsx`（本页组件体受 `check:size-caps`
+   * 的 300 行约束）。这里只剩三件真正属于页面的接线：
+   * ① `isSectionVisible` 的可显判定（R279/D1）；
+   * ② 搜索过滤 + 按等待时长排序（不改后端语义，只作用于已读到的行）；
+   * ③ 把当前身份/权限/写动作绑到行节点上。
+   */
   const renderSection = (key: InboxSectionKey) => {
     const section = sections?.[key];
     if (!section) return null;
@@ -543,123 +489,34 @@ export default function InboxPage() {
     // 判定在 api/inbox.isSectionVisible，其余七个小节恒为 true（既有交付面不动）。
     if (!isSectionVisible(section)) return null;
 
-    const visibleRows = (items: InboxItem[]) => {
-      const filtered = query.trim()
-        ? items.filter((item) =>
-            matchesInboxQuery(
-              { title: inboxTitleText(item, t), subtitle: inboxSubtitleText(item, t), approval: item.approval },
-              query,
-            ),
-          )
-        : items;
-      return sortInboxItemsByWaitingSince(filtered).map(renderRow);
-    };
-
-    const title = (
-      <Space size={8}>
-        <Tag color={SECTION_TAG_COLOR[key]}>{t(`inbox.section.${key}`)}</Tag>
-        {/* R396：积压是**下界**时必须是 `N+`，不能把探到的 N 冒充总数。
-            `section.truncated` 与 `counts.backlogTruncated` 同源（后端 findBacklogged()）。 */}
-        {key === 'backlogged' && (
-          <Text strong data-testid="inbox-backlog-bounded" style={{ fontSize: 13 }}>
-            {boundedCountText(section.total, section.truncated === true)}
-          </Text>
-        )}
-        <Text type="secondary" style={{ fontSize: 12 }} data-testid={`inbox-count-${key}`}>
-          {sectionCountLabel(section, t)}
-          {sectionWindowLabel(section, t)}
-        </Text>
-      </Space>
-    );
+    const filtered = query.trim()
+      ? section.items.filter((item) =>
+          matchesInboxQuery(
+            { title: inboxTitleText(item, t), subtitle: inboxSubtitleText(item, t), approval: item.approval },
+            query,
+          ),
+        )
+      : section.items;
 
     return (
-      <Card key={key} size="small" title={title} style={{ marginBottom: 16 }} data-testid={`inbox-section-${key}`}>
-        {/* R278/D2+D3：截断 / 未知 / 降级 / 上限四条告警的判定全在 api/inbox.ts 的纯函数里。 */}
-        {sectionNotices(section, SECTION_PAGE_SIZE).map((notice) => (
-          <Alert
-            key={notice}
-            type="warning"
-            showIcon
-            style={{ marginBottom: 8 }}
-            data-testid={NOTICE_TESTID[notice](key)}
-            title={noticeTitle(notice, section, t)}
-          />
-        ))}
-        {section.status === 'error' ? (
-          <>
-            <StateError
-              error={section.error}
-              title={key === 'agentApprovals' && section.items.length ? t('inbox.approvalsIncomplete') : t('inbox.loadFailed')}
-              onRetry={() => void reload()}
-            />
-            {visibleRows(section.items)}
-          </>
-        ) : key === 'queueStall' ? (
-          queueStall ? (
-            <Alert
-              type={queueStall.stalled ? 'error' : queueStall.degraded ? 'warning' : 'success'}
-              showIcon
-              title={queueStall.stalled ? t('inbox.queueStall.stalled') : t('inbox.queueStall.ok')}
-              description={
-                <div>
-                  {queueStall.stalled && (
-                    <Paragraph style={{ margin: '4px 0' }}>
-                      {/* R211：reason 是后端枚举代码（paused / no-worker），必须走 i18n 映射；
-                          workersKnown=false 时不得断言「没有 worker」，与 QueueStallBadge 同口径。 */}
-                      {queueStall.reason === 'paused'
-                        ? t('agents.queueStall.pausedHint', { pending: queueStall.pendingJobs })
-                        : queueStall.workersKnown !== false
-                          ? t('agents.queueStall.noWorkerHint', { pending: queueStall.pendingJobs })
-                          : t('agents.queueStall.workerUnknownHint', { pending: queueStall.pendingJobs })}
-                    </Paragraph>
-                  )}
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t('inbox.queueStall.pendingJobs', { n: queueStallPendingLabel(queueStall) })}
-                    {queueStall.degradedCounts ? ` · ${t('agents.queueStall.countsPartialHint')}` : ''}
-                    {queueStall.degraded ? ` · ${t('inbox.queueStall.degraded')}` : ''}
-                  </Text>
-                  {/* WEBUX：/agent-sessions 是 ADMIN-only 路由；业务用户看到链接只会撞 403。 */}
-                  {canFollowDetailUrl('/agent-sessions', canWrite) && (
-                    <div style={{ marginTop: 8 }}>
-                      <Link to="/agent-sessions">
-                        {t('inbox.queueStall.viewSessions')}
-                      </Link>
-                    </div>
-                  )}
-                </div>
-              }
-            />
-          ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('inbox.empty.section')} />
-          )
-        ) : section.items.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              // 总数读不到 / 降级 ⇒ 不能把空列表说成「本类暂无待办」。
-              // 注：`agentFailures` 的专属措辞由标题上方的 unknown 告警承担
-              // （`noticeTitle` 对失败小节返回 inbox.failed.unknownHint）——同一件事
-              // 在同一个卡片里说两遍不会更清楚，只会把两条告警挤在一起。
-              // R279 补充：还有第五种情形 —— **计数>0 但一行都没有**（`budget_exceeded`
-              // 只进计数、不进行列表）。这时既不能说「暂无」（有 N 条待处理），也不能
-              // 只说「读不到」（读到了，是 5）。所以这一格单独说清「几条、为什么不在下方」，
-              // 否则 `isInboxAllClear` 因为这个差值判「未清零」，而页面上看不到原因。
-              emptySectionText(section, t)
-            }
-          />
-        ) : (
-          visibleRows(section.items)
-        )}
-      </Card>
+      <InboxSection
+        key={key}
+        sectionKey={key}
+        section={section}
+        rows={sortInboxItemsByWaitingSince(filtered).map(renderRow)}
+        queueStall={queueStall ?? undefined}
+        canFollowSessions={canFollowDetailUrl('/agent-sessions', canWrite)}
+        onRetry={() => void reload()}
+      />
     );
   };
 
   return (
-    <div data-testid="inbox-page">
+    <div data-testid="inbox-page" className="cx-page cx-list-page">
       <PageHeader
         title={t('inbox.title')}
-        description={t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}
-        extra={<Button icon={<ReloadOutlined />} onClick={() => void reload()} loading={loading}>{t('inbox.action.refresh')}</Button>}
+        description={<span className="qp-page-desc">{t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}</span>}
+        extra={<Button icon={<ReloadOutlined aria-hidden />} onClick={() => void reload()} loading={loading}>{t('inbox.action.refresh')}</Button>}
       />
 
       {sections === null && loadError ? (
@@ -671,23 +528,41 @@ export default function InboxPage() {
       ) : loading && !sections ? (
         <PageSkeleton variant="cards" rows={4} />
       ) : allClear ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={<div><Text strong>{t('inbox.empty.title')}</Text><br /><Text type="secondary" style={{ fontSize: 12 }}>{t('inbox.empty.description')}</Text></div>}
-        />
+        <div className="cx-card">
+          <div className="cx-card-body">
+            <div className="cx-empty">
+              <p className="cx-empty-title">{t('inbox.empty.title')}</p>
+              <p className="cx-empty-desc">{t('inbox.empty.description')}</p>
+            </div>
+          </div>
+        </div>
       ) : (
         <>
-          <InboxFilterBar value={filterMode} onChange={setFilterMode} />
-          <Input
-            allowClear
-            aria-label={t('nav.search.aria')}
-            prefix={<SearchOutlined aria-hidden />}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            style={{ marginBottom: 12, maxWidth: 360 }}
-          />
+          {/*
+           * QUEUE-PAGES-V5：三个分段 + 裸搜索框收进一条 `cx-toolbar`。
+           *
+           * 此前 `全部 / 需处理 / 只读关注`（antd Radio 组）在左、搜索框在下一行
+           * 且各自带独立外边距，两个控件像两套筛选体系。现在它们是同一条工具条的
+           * 两段：分段在左、搜索右对齐（`cx-toolbar-spacer`），窄屏自动换行。
+           */}
+          <div className="cx-card qp-panel">
+            <div className="cx-toolbar">
+              <div className="cx-toolbar-row">
+                <InboxFilterBar value={filterMode} onChange={setFilterMode} />
+                <span className="cx-toolbar-spacer" />
+                <Input
+                  allowClear
+                  className="cx-toolbar-search"
+                  aria-label={t('nav.search.aria')}
+                  prefix={<SearchOutlined aria-hidden />}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
           {!canWrite && (
-            <Space wrap style={{ marginBottom: 12 }} data-testid="inbox-user-actions">
+            <Space wrap data-testid="inbox-user-actions">
               <Link to="/workbench">{t('nav.workbench')}</Link>
               <Link to="/executions">{t('nav.executions')}</Link>
             </Space>
@@ -697,12 +572,21 @@ export default function InboxPage() {
               filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key),
             );
             if (!keys.length) return null;
+            /*
+             * 每个分组一张 `cx-card`（此前是「裸标题 + 每组 N 张 Card」）：
+             * 组标题从 14px 粗体文字升成卡片头，组内小节用 hairline 分隔——
+             * 「十个小组节」在视觉上归成三块，而不是十块同样重的白卡。
+             */
             return (
-              <section key={group.key} data-testid={`inbox-group-${group.key}`}>
-                <Text strong style={{ display: 'block', margin: '4px 0 8px', fontSize: 14 }}>
-                  {t(group.labelKey)}
-                </Text>
-                {keys.map(renderSection)}
+              <section key={group.key} className="cx-card qp-group" data-testid={`inbox-group-${group.key}`}>
+                <div className="cx-card-head">
+                  <div>
+                    <h2 className="cx-card-title">{t(group.labelKey)}</h2>
+                  </div>
+                </div>
+                <div className="cx-card-body qp-group-body">
+                  {keys.map(renderSection)}
+                </div>
               </section>
             );
           })}

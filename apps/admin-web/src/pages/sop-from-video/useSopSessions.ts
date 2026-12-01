@@ -9,7 +9,7 @@
  * 更没有任何线索去重试。
  *
  * 而本页的 Provider 列表**早已**做足了三态（`useVideoProviders` 的
- * `loading | ready | error` + `ProviderStatusAlert`），其头注明写
+ * `loading | ready | error` + `ProviderStatusAlert`），其头注写
  * 「『未知』绝不当作『没有』」——**同一页两套对待「读不到」的方式**，是本条的实质。
  *
  * ## 后果（为什么值得修）
@@ -44,18 +44,26 @@ export interface SopSessionsResult {
   error: unknown;
   /** 重新拉取——失败态唯一的重试入口。 */
   reload: () => void;
+  /** 服务端分页：前 20 条只是第一页，不是全部（第 21 条以后仍花钱生成过）。 */
+  page: number;
+  pageSize: number;
+  total: number;
+  setPage: (page: number) => void;
 }
 
+/** 每页条数固定 20（与服务端默认一致），但**允许翻页**，不再硬截。 */
+const PAGE_SIZE = 20;
+
 /**
- * 拉取历史会话（每页 20 条）。
- *
- * `alive` 守卫与同页 `useVideoProviders` 同纪律：卸载后不再 setState
- * （也避免 StrictMode 双跑时后到的旧响应覆盖新状态）。
+ * 拉取历史会话（分页）。`alive` 守卫与同页 `useVideoProviders` 同纪律：
+ * 卸载后不再 setState（也避免 StrictMode 双跑时后到的旧响应覆盖新状态）。
  */
 export function useSopSessions(): SopSessionsResult {
   const [sessions, setSessions] = useState<SopSessionListItem[]>([]);
   const [state, setState] = useState<SopSessionsState>('loading');
   const [error, setError] = useState<unknown>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   // 重试序号：点「重试」只是 +1，effect 重跑；不把 reload 做成命令式请求，
   // 免得与首载两条路径各自维护 loading/error（同 `useVideoProviders`）。
   const [attempt, setAttempt] = useState(0);
@@ -66,9 +74,10 @@ export function useSopSessions(): SopSessionsResult {
     setError(null);
     void (async () => {
       try {
-        const list = await aiApi.listSopSessions({ pageSize: 20 });
+        const list = await aiApi.listSopSessions({ page, pageSize: PAGE_SIZE });
         if (!alive) return;
         setSessions(list.items);
+        setTotal(list.total);
         setState('ready');
       } catch (err: unknown) {
         if (!alive) return;
@@ -80,9 +89,9 @@ export function useSopSessions(): SopSessionsResult {
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [attempt, page]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return { sessions, state, error, reload };
+  return { sessions, state, error, reload, page, pageSize: PAGE_SIZE, total, setPage };
 }

@@ -54,6 +54,7 @@ import { resolveDeployLocator, findDeployLocatorMatch, getVersionKey, deployRowP
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
+import '../styles/resource-pages-v5.css';
 import { getErrMsg, isFormValidationError, isNotFoundError, showApiError } from '../utils/error';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 // UX-06：触发方式 / 版本状态的展示标签唯一事实源（此前直接渲染裸枚举）。
@@ -1420,7 +1421,7 @@ export default function ApplicationDetailPage() {
   if (notFound || !app) return <Empty description={t('appDetail.notFound')} />;
 
   return (
-    <div>
+    <div className="cx-page cx-list-page cx-res-page">
       {/* UI-03/UI-08：页头标准化（返回/刷新迁入 extra，面包屑声明二级层级） */}
       <PageHeader
         title={app.name}
@@ -1443,7 +1444,31 @@ export default function ApplicationDetailPage() {
         }
       />
 
+      {/* 资源域 V5：摘要头 —— 此前进页后是「页头 + 五个 Tab + 14 张平铺 Card」，
+          用户要知道这个应用现在什么版本、跑在什么运行时、有没有失败实例，
+          必须先点到对应 Tab 里翻。这里把五个判据收成一行，Tab 只承载细节。 */}
+      <div className="cx-res-summary" data-testid="app-detail-summary-head">
+        <div className="cx-res-summary-cell">
+          <span className="cx-res-summary-label">{t('resPg.appDetail.summary.version')}</span>
+          <span className="cx-res-summary-value cx-res-summary-value--text">{app.version || '—'}</span>
+          <span className="cx-res-summary-foot">{app.gitBranch ? t('appList.branch', { branch: app.gitBranch }) : '—'}</span>
+        </div>
+        <div className="cx-res-summary-cell">
+          <span className="cx-res-summary-label">{t('resPg.appDetail.summary.runtime')}</span>
+          <span className="cx-res-summary-value cx-res-summary-value--text">{runtimeLabel(app.runtime, t)}</span>
+          <span className="cx-res-summary-foot">{app.entrypoint || '—'}</span>
+        </div>
+        <div className="cx-res-summary-cell">
+          <span className="cx-res-summary-label">{t('resPg.appDetail.summary.status')}</span>
+          <span className={`cx-res-summary-value cx-res-summary-value--text${app.status === 'failed' ? ' cx-res-summary-value--danger' : app.status === 'active' || app.status === 'running' ? ' cx-res-summary-value--accent' : ''}`}>
+            {STATUS_LABELS(t)[app.status] || app.status}
+          </span>
+          <span className="cx-res-summary-foot">{app.updatedAt ? formatDateTime(app.updatedAt) : '—'}</span>
+        </div>
+      </div>
+
       <Tabs
+        className="cx-res-tabs"
         activeKey={activeTab}
         onChange={(key) => setSearchParams({ tab: key })}
         destroyOnHidden={false}

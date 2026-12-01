@@ -1,0 +1,89 @@
+/**
+ * Agent 会话详情抽屉的实时横幅模型。
+ *
+ * 从 AgentSessionsPage 外提的原因：页面已贴近 size cap，且这里的 chip 组合是纯函数，
+ * 可直接断言「polling 不重复 fallback」「截断标记随语言切换」。文案一律走 t()。
+ */
+import { Typography, Space, Tag } from 'antd';
+import type { TFunction } from 'i18next';
+import type {
+  AgentSessionStreamStatus,
+  AgentLiveState,
+} from '../../hooks/useAgentSessionLiveSession';
+import {
+  agentApprovalStatusLabel,
+  agentToolStatusLabel,
+} from '../../utils/agent-label';
+
+/** SSE 流状态 → 复用已有 workbench/dashboard 流状态键（不改 locales）。 */
+const STREAM_STATUS_T: Record<AgentSessionStreamStatus, string> = {
+  live: 'dashboard.stream.live',
+  reconnecting: 'dashboard.stream.reconnecting',
+  polling: 'workbench.stream.fallback',
+  connecting: 'dashboard.stream.connecting',
+};
+const STREAM_STATUS_COLOR: Record<AgentSessionStreamStatus, string> = {
+  live: 'green', reconnecting: 'orange', polling: 'orange', connecting: 'blue',
+};
+const STREAM_DISCONNECTED = new Set<AgentSessionStreamStatus>(['reconnecting', 'polling']);
+const FALLBACK_KEY = 'workbench.stream.fallback';
+
+/** 实时横幅的一枚 chip；text 已按当前语言求值，页面只负责画。 */
+interface LiveChip { key: string; text: string; color?: string }
+
+/** 把 SSE 增量整理成 chips + 正文：数据驱动，页面不重复判定同一状态。 */
+export function liveBannerModel(
+  status: AgentSessionStreamStatus,
+  live: AgentLiveState,
+  t: TFunction,
+): { chips: LiveChip[]; body: string } {
+  const chips: LiveChip[] = [
+    { key: 'status', text: t(STREAM_STATUS_T[status]), color: STREAM_STATUS_COLOR[status] },
+  ];
+  // polling 的首枚 chip 已经是 fallback；再追加一枚同 key chip 只会制造双份标签。
+  if (STREAM_DISCONNECTED.has(status) && STREAM_STATUS_T[status] !== FALLBACK_KEY) {
+    chips.push({ key: 'fallback', text: t(FALLBACK_KEY) });
+  }
+  if (live.phase) chips.push({ key: 'phase', text: live.phase });
+  if (live.truncated) chips.push({ key: 'truncated', text: t('agents.live.truncated') });
+  if (live.toolCalls.length) {
+    chips.push({ key: 'tool-count', text: t('agents.tab.tools', { count: live.toolCalls.length }) });
+    for (const tc of live.toolCalls) {
+      chips.push({ key: tc.key, text: `${tc.toolName} · ${tc.status ? agentToolStatusLabel(tc.status, t) : tc.status}` });
+    }
+  }
+  if (live.approvals.length) {
+    chips.push({ key: 'approval-count', text: t('agents.tab.approvals', { count: live.approvals.length }) });
+    for (const a of live.approvals) {
+      chips.push({ key: a.key, text: `${a.key} · ${a.status ? agentApprovalStatusLabel(a.status, t) : a.status}` });
+    }
+  }
+  const role = t('agents.role.assistant');
+  const body = [
+    live.reasoning && `${role} · reasoning:\n${live.reasoning}`,
+    live.content && `${role}:\n${live.content}`,
+  ].filter(Boolean).join('\n');
+  return { chips, body };
+}
+
+/** 实时状态横幅：把 SSE 增量与连接状态折叠进详情抽屉顶部。 */
+export function AgentSessionLiveBanner({ status, live, t }: {
+  status: AgentSessionStreamStatus;
+  live: AgentLiveState;
+  t: TFunction;
+}) {
+  const { chips, body } = liveBannerModel(status, live, t);
+  if (chips.length === 1 && !body) return null;
+  return (
+    <Typography.Paragraph style={{ marginBottom: 8 }}>
+      <Space size={8} wrap>
+        {chips.map((c) => <Tag key={c.key} color={c.color} role={c.key === 'status' ? 'status' : undefined}>{c.text}</Tag>)}
+      </Space>
+      {body && (
+        <pre style={{ maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12, padding: 8, borderRadius: 6, background: 'var(--color-fill-quaternary, rgba(127,127,127,0.08))', fontFamily: 'var(--font-mono)' }}>
+          {body}
+        </pre>
+      )}
+    </Typography.Paragraph>
+  );
+}

@@ -36,6 +36,8 @@ import { message } from '../utils/toast';
 import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
+// 新建/编辑弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
+import ProjectFormModal from './projects/ProjectFormModal';
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
@@ -44,6 +46,8 @@ import { useIsMobile } from '../hooks/useIsMobile';
 // A11Y-DRAWER-01：成员抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import '../i18n';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -601,54 +605,17 @@ export default function ProjectsPage() {
   );
 
   const modal = (
-    <Modal
-      title={editingProject ? t('projects.modal.edit') : t('projects.modal.create')}
+    <ProjectFormModal
       open={modalOpen}
+      isEditing={editingProject !== null}
+      form={projectForm}
+      saving={saving}
       onOk={handleSubmit}
       onCancel={() => {
         setModalOpen(false);
         setEditingProject(null);
       }}
-      okText={t('projects.form.ok')}
-      cancelText={t('projects.form.cancel')}
-      // 防重复提交：保存请求飞行中确定按钮 loading+禁用（对齐 appList 的 saving 口径）
-      confirmLoading={saving}
-      forceRender
-      afterOpenChange={(open) => {
-        if (open && !editingProject) projectForm.resetFields();
-      }}
-    >
-      <Form form={projectForm} layout="vertical" preserve={false}>
-        <Form.Item
-          name="name"
-          label={t('projects.form.name')}
-          rules={[
-            { required: true, whitespace: true, message: t('projects.form.nameRequired') },
-            { max: 100, message: t('projects.form.nameMax') },
-          ]}
-        >
-          <Input
-            placeholder={t('projects.form.namePlaceholder')}
-            maxLength={100}
-            // 编辑默认项目之外的既有项目时，name 是可变字段（后端 UpdateProjectDto
-            // 允许改），无需禁用；默认项目本就不给编辑入口。
-            autoFocus
-          />
-        </Form.Item>
-        <Form.Item
-          name="description"
-          label={t('projects.form.description')}
-          rules={[{ max: 500, message: t('projects.form.descriptionMax') }]}
-        >
-          <Input.TextArea
-            placeholder={t('projects.form.descriptionPlaceholder')}
-            rows={3}
-            maxLength={500}
-            showCount
-          />
-        </Form.Item>
-      </Form>
-    </Modal>
+    />
   );
 
   const headerExtra = (
@@ -692,29 +659,35 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       <PageHeader
         title={t('projects.title')}
         description={t('projects.description')}
         extra={headerExtra}
       />
-      {/* P1-2：关键字搜索（名称/描述，后端字面量匹配；防抖后随 q 进 URL）。 */}
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Input.Search
-          allowClear
-          placeholder={t('projects.search.placeholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ width: 260, maxWidth: '100%' }}
-          aria-label={t('projects.search.placeholder')}
-        />
-      </Space>
+      {/* 一页一个面板：搜索作为面板工具条，与表格同卡（此前搜索框是一条裸控件，
+          和表格之间没有任何容器关系）。 */}
+      <section className="cx-card">
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
+            {/* P1-2：关键字搜索（名称/描述，后端字面量匹配；防抖后随 q 进 URL）。 */}
+            <Input.Search
+              className="cx-toolbar-search"
+              allowClear
+              placeholder={t('projects.search.placeholder')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label={t('projects.search.placeholder')}
+            />
+          </div>
+        </div>
+      <div className="cx-card-body cx-card-body--table">
       {/* UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
           项目卡按首查信息组织：名称+我的角色 → 描述 → 创建时间 → 成员/编辑/删除；
           桌面保留 5 列表格（fixed 操作列 + scroll.x）。服务端分页两侧共用
           同一 state（URL-SYNC-01 回写不变）。 */}
       {isMobile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
           {rows.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -846,6 +819,8 @@ export default function ProjectsPage() {
           }}
         />
       )}
+      </div>
+      </section>
       {modal}
       <MembersDrawer
         project={membersProject}

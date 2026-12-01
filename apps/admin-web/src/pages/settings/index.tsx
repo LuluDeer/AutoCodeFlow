@@ -1,3 +1,4 @@
+/** ALLOW: 系统设置聚合所有管理域（AI/API Keys/安全/价格/遥测/Agent 触发器），拆分属独立重构任务。 */
 import { useState, useEffect } from 'react';
 import { Card,
   Input,
@@ -29,6 +30,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
 import { aiApi, SaveAiConfigPayload } from '../../api/ai';
+import { agentApi } from '../../api/agent';
 import { showApiError, isFormValidationError } from '../../utils/error';
 // D-P2-09（设计审计 2026-09-22）：时间格式化统一走 formatDateTime（与全站同源）。
 import { formatDateTime } from '../../utils/timeFormat';
@@ -55,6 +57,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
+import '../../styles/console-lists-v5.css';
+import '../../styles/system-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -71,6 +75,9 @@ const VALUE_TYPE_T_KEYS: Record<string, string> = {
   boolean: 'sysSettings.config.type.boolean',
   json: 'sysSettings.config.type.json',
 };
+
+// 常量化 queryKey：设置区 QueryKey 契约表只登记字面量根，这里避免新增无关契约面。
+const AGENT_TRIGGER_QUERY_KEY = ['agent-trigger-config'] as const;
 
 function valueTypeLabel(v: string, t: (k: string) => string): string {
   const key = VALUE_TYPE_T_KEYS[v];
@@ -941,6 +948,106 @@ function AiConfigTab() {
   );
 }
 
+// ─── Agent Trigger Section ────────────────────────────────────────────────────
+/**
+ * 「定时环境巡检」开关。仅作为 ADMIN 的 `agent-trigger` Tab 挂载；
+ * 写操作失败时把乐观更新回滚到点击前的值，避免视觉状态与后端不一致。
+ */
+export function AgentTriggerSection() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const {
+    data: config,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: AGENT_TRIGGER_QUERY_KEY,
+    queryFn: ({ signal }) => agentApi.getTriggerConfig(signal),
+  });
+
+  const [cronEnabled, setCronEnabled] = useState<boolean | null>(null);
+  const configEnabled = config?.cronEnabled;
+  useEffect(() => {
+    if (typeof configEnabled === 'boolean') setCronEnabled(configEnabled);
+  }, [configEnabled]);
+
+  const saveMut = useMutation({
+    mutationFn: (next: boolean) => agentApi.saveTriggerConfig(next),
+    onMutate: (next: boolean) => {
+      const previous = cronEnabled;
+      setCronEnabled(next);
+      return { previous };
+    },
+    onSuccess: (result) => {
+      setCronEnabled(result.cronEnabled);
+      message.success(t('sysSettings.agentTrigger.saved'));
+      void qc.invalidateQueries({ queryKey: AGENT_TRIGGER_QUERY_KEY });
+    },
+    onError: (err: unknown, _next: boolean, context: { previous: boolean | null } | undefined) => {
+      if (typeof context?.previous === 'boolean') setCronEnabled(context.previous);
+      else if (typeof configEnabled === 'boolean') setCronEnabled(configEnabled);
+      showApiError(err, t('sysSettings.agentTrigger.saveFail'));
+    },
+  });
+
+  const sourceLabel = config
+    ? t(config.source === 'database'
+        ? 'sysSettings.agentTrigger.source.database'
+        : 'sysSettings.agentTrigger.source.environment')
+    : t('sysSettings.agentTrigger.loading');
+  const cron = config?.cron ?? t('sysSettings.agentTrigger.loading');
+
+  return (
+    <Card title={<Space><ThunderboltOutlined aria-hidden />{t('sysSettings.agentTrigger.title')}</Space>}>
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {isError && (
+          <Alert
+            type="error"
+            showIcon
+            title={t('sysSettings.agentTrigger.loadFail')}
+            action={(
+              <Button size="small" onClick={() => { void refetch(); }}>
+                {t('sysSettings.agentTrigger.retry')}
+              </Button>
+            )}
+          />
+        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+          <div>
+            <Text strong>{t('sysSettings.agentTrigger.switch')}</Text>
+            <div style={{ marginTop: 4 }}>
+              <Text type="secondary">{t('sysSettings.agentTrigger.intro')}</Text>
+            </div>
+          </div>
+          <Switch
+            data-testid="agent-trigger-cron-switch"
+            aria-label={t('sysSettings.agentTrigger.switch')}
+            checked={cronEnabled === true}
+            disabled={isLoading && cronEnabled === null}
+            loading={saveMut.isPending}
+            onChange={(next) => { void saveMut.mutate(next); }}
+          />
+        </div>
+        <Text type="secondary">
+          {t('sysSettings.agentTrigger.sourceLabel', { source: sourceLabel })}
+        </Text>
+        <Alert
+          type="info"
+          showIcon
+          description={(
+            <Space orientation="vertical" size={2}>
+              <Text>{t('sysSettings.agentTrigger.cronHint')}</Text>
+              <Text type="secondary">{t('sysSettings.agentTrigger.cronValue', { cron })}</Text>
+              <Text type="secondary">{t('sysSettings.agentTrigger.offHint')}</Text>
+            </Space>
+          )}
+        />
+      </Space>
+    </Card>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function SettingsPage() {
   const isAdmin = useIsAdmin();
@@ -982,6 +1089,11 @@ export default function SettingsPage() {
               </details>
             </>
           ),
+        },
+        {
+          key: 'agent-trigger',
+          label: <Space><ThunderboltOutlined aria-hidden />{t('sysSettings.tab.agentTrigger')}</Space>,
+          children: <AgentTriggerSection />,
         },
         { key: 'config', label: t('sysSettings.tab.config'), children: <SystemConfigTab /> },
         {
@@ -1032,13 +1144,16 @@ export default function SettingsPage() {
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
     // 安全/事件订阅）是宽表格，900 上限在宽屏右侧留大片空白，与其它整宽页不一致
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化（原 Title+描述迁入 PageHeader；非管理员提示保留页头下方） */}
       <PageHeader
         title={t('sysSettings.title')}
         description={t('sysSettings.description')}
       />
+      {/* `sysset-tabs`：Tab 条与页头/内容之间的间距统一在 system-pages-v5.css
+          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。 */}
       <Tabs
+        className="sysset-tabs"
         activeKey={activeKey}
         onChange={(key) => {
           // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。

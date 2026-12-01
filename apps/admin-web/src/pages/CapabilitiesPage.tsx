@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormInstance } from 'antd';
 import {
   Alert,
   Button,
-  Card,
   Form,
   Input,
   Modal,
@@ -27,10 +26,6 @@ import {
   type Capability,
   type CapabilityDump,
   type CapabilityResolution,
-  type CapabilityScopeMode,
-  type CapabilityGuidance,
-  type CapabilityVisibility,
-  type CapabilitySourceType,
   type CapabilityKind,
   type ResolveLayer,
 } from '../api/capabilities';
@@ -38,116 +33,25 @@ import { message } from '../utils/toast';
 import { showApiError } from '../utils/error';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import { useTranslation } from 'react-i18next';
-import i18n from '../i18n';
+import PageHeader from '../components/PageHeader';
+import {
+  DECISION_COLOR,
+  decisionLabel,
+  formatValue,
+  guidanceOptions,
+  kindOptions,
+  modeOptions,
+  optionLabel,
+  parseOptionalObject,
+  sourceOptions,
+  useDefaultCapabilityKey,
+  visibilityOptions,
+  type CapabilityFormValues,
+} from './capabilities-page/options';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
-const { Text, Paragraph } = Typography;
-
-type Translate = import('i18next').TFunction;
-
-/** 选项/映射表的文案在渲染期由组件 hook 的 t 构造，语言切换即时生效。 */
-const kindOptions = (t: Translate): Array<{ value: CapabilityKind; label: string }> => [
-  { value: 'skill', label: t('capabilities.kind.skill') },
-  { value: 'mcp', label: t('capabilities.kind.mcp') },
-  { value: 'agent', label: t('capabilities.kind.agent') },
-  { value: 'provider', label: t('capabilities.kind.provider') },
-  { value: 'template', label: t('capabilities.kind.template') },
-];
-const visibilityOptions = (t: Translate): Array<{ value: CapabilityVisibility; label: string }> => [
-  { value: 'global', label: t('capabilities.visibility.global') },
-  { value: 'project', label: t('capabilities.visibility.project') },
-  { value: 'private', label: t('capabilities.visibility.private') },
-];
-const modeOptions = (t: Translate): Array<{ value: CapabilityScopeMode; label: string }> => [
-  { value: 'managed', label: t('capabilities.scope.managed') },
-  { value: 'supervised', label: t('capabilities.scope.supervised') },
-  { value: 'self_service', label: t('capabilities.scope.selfService') },
-];
-const guidanceOptions = (t: Translate): Array<{ value: CapabilityGuidance; label: string }> => [
-  { value: 'L1', label: t('capabilities.guidance.l1') },
-  { value: 'L2', label: t('capabilities.guidance.l2') },
-  { value: 'L3', label: t('capabilities.guidance.l3') },
-];
-/**
- * N25：选项 value 由 CapabilitySourceType 约束；八源闭包由后端 source-policy
- * 单一事实源派生，主控统一回填前端派生类型前，新源值用类型断言保持本切片可编译。
- */
-const sourceOptions = (t: Translate): Array<{ value: CapabilitySourceType; label: string }> => [
-  { value: 'builtin', label: t('capabilities.source.builtin') },
-  { value: 'registry', label: t('capabilities.source.registry') },
-  { value: 'git', label: t('capabilities.source.git') },
-  { value: 'folder', label: t('capabilities.source.folder') },
-  { value: 'npm' as CapabilitySourceType, label: t('capabilities.source.npm') },
-  { value: 'github' as CapabilitySourceType, label: t('capabilities.source.github') },
-  { value: 'server' as CapabilitySourceType, label: t('capabilities.source.server') },
-  { value: 'mcp:' as CapabilitySourceType, label: t('capabilities.source.mcp') },
-];
-function decisionLabel(t: Translate, decision: string): string {
-  switch (decision) {
-    case 'allow':
-      return t('capabilities.decision.allow');
-    case 'ask':
-      return t('capabilities.decision.ask');
-    case 'deny':
-      return t('capabilities.decision.deny');
-    default:
-      return decision;
-  }
-}
-const DECISION_COLOR: Record<string, string> = {
-  allow: 'green',
-  ask: 'orange',
-  deny: 'red',
-};
-
-interface CapabilityFormValues {
-  key: string;
-  kind: CapabilityKind;
-  label: string;
-  description?: string;
-  version?: string;
-  visibility: CapabilityVisibility;
-  scopeMode: CapabilityScopeMode;
-  guidance: CapabilityGuidance;
-  sourceType: CapabilitySourceType;
-  sourceRef?: string;
-  manifestText: string;
-}
-
-type OptionalObjectResult =
-  | { ok: true; value: Record<string, unknown> | null }
-  | { ok: false };
-
-/** 空串 = 不提供该下层；否则先做 JSON.parse 预检，失败只报错不发请求。 */
-function parseOptionalObject(text: string, label: string): OptionalObjectResult {
-  const trimmed = text.trim();
-  if (!trimmed) return { ok: true, value: null };
-  try {
-    return { ok: true, value: parseJsonObject(trimmed, label) };
-  } catch {
-    message.error(i18n.t('capabilities.parse.invalidJson', { label }));
-    return { ok: false };
-  }
-}
-
-function formatValue(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined) return '—';
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-/** 列表到手后给可视化区各选一个默认 key，用户可改选。 */
-function useDefaultCapabilityKey(capabilities: Capability[]) {
-  const [key, setKey] = useState('');
-  useEffect(() => {
-    if (capabilities.length === 0) return;
-    if (!key) setKey(capabilities[0].key);
-  }, [capabilities, key]);
-  return [key, setKey] as const;
-}
+const { Text } = Typography;
 
 interface CapabilityTableCardProps {
   capabilities: Capability[];
@@ -182,117 +86,161 @@ function CapabilityTableCard({
   const { t } = useTranslation();
   return (
     <>
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Button icon={<ReloadOutlined />} loading={isFetching} onClick={onRefresh}>
-          {t('capabilities.refresh')}
-        </Button>
-        {admin ? (
-          <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
-            {t('capabilities.create')}
-          </Button>
-        ) : null}
-      </Space>
-
       {error ? (
-        <Alert type="error" showIcon title={t('capabilities.loadFailed')} style={{ marginBottom: 16 }} />
+        <Alert
+          type="error"
+          showIcon
+          title={t('capabilities.loadFailed')}
+          style={{ marginBottom: 16 }}
+        />
       ) : null}
 
-      <Card title={t('capabilities.list.title')} style={{ marginBottom: 16 }}>
-        <Table<Capability>
-          data-testid="capabilities-table"
-          rowKey="id"
-          loading={isLoading}
-          dataSource={capabilities}
-          pagination={false}
-          locale={{ emptyText: t('capabilities.empty') }}
-          columns={[
-            { title: t('capabilities.col.key'), dataIndex: 'key', key: 'key' },
-            {
-              title: t('capabilities.col.kind'),
-              dataIndex: 'kind',
-              key: 'kind',
-              render: (v: string) => <Tag color="blue">{v}</Tag>,
-            },
-            { title: t('capabilities.col.label'), dataIndex: 'label', key: 'label' },
-            { title: t('capabilities.col.version'), dataIndex: 'version', key: 'version' },
-            {
-              title: t('capabilities.col.visibility'),
-              dataIndex: 'visibility',
-              key: 'visibility',
-              render: (v: string) => <Tag>{v}</Tag>,
-            },
-            {
-              title: t('capabilities.col.scope'),
-              key: 'scope',
-              render: (_: unknown, row: Capability) => (
-                <span data-testid={`cap-scope-${row.key}`}>
-                  {row.scope?.mode ?? '—'} × {row.scope?.guidance ?? '—'}
-                </span>
-              ),
-            },
-            {
-              title: t('capabilities.col.enabled'),
-              dataIndex: 'enabled',
-              key: 'enabled',
-              render: (v: boolean) => (
-                <Tag color={v ? 'green' : 'default'}>{v ? t('capabilities.enabled') : t('capabilities.disabled')}</Tag>
-              ),
-            },
-            ...(admin
-              ? [
-                  {
-                    title: t('capabilities.col.actions'),
-                    key: 'actions',
-                    render: (_: unknown, row: Capability) => (
-                      <Space size={4}>
-                        <Button
-                          type="link"
-                          size="small"
-                          icon={<EditOutlined aria-hidden />}
-                          onClick={() => onEdit(row)}
-                        >
-                          {t('capabilities.edit')}
-                        </Button>
-                        <Button
-                          type="link"
-                          size="small"
-                          aria-label={t('capabilities.transfer.aria', { key: row.key })}
-                          onClick={() => onTransfer(row)}
-                        >
-                          {t('capabilities.transfer')}
-                        </Button>
-                        <Button
-                          type="link"
-                          size="small"
-                          loading={busyId === row.id}
-                          onClick={() => onToggle(row)}
-                        >
-                          {row.enabled ? t('capabilities.toggle.disable') : t('capabilities.toggle.enable')}
-                        </Button>
-                        <Popconfirm
-                          title={t('capabilities.delete.confirm')}
-                          okText={t('capabilities.delete.confirmOk')}
-                          cancelText={t('capabilities.cancel')}
-                          onConfirm={() => onRemove(row)}
-                        >
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('capabilities.list.title')}</h2>
+          </div>
+          <div className="cx-card-tools">
+            <Button
+              icon={<ReloadOutlined aria-hidden />}
+              loading={isFetching}
+              onClick={onRefresh}
+            >
+              {t('capabilities.refresh')}
+            </Button>
+            {admin ? (
+              <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={onCreate}>
+                {t('capabilities.create')}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        <div className="cx-card-body cx-card-body--table">
+          <Table<Capability>
+            data-testid="capabilities-table"
+            rowKey="id"
+            loading={isLoading}
+            dataSource={capabilities}
+            pagination={false}
+            scroll={{ x: 1080 }}
+            locale={{ emptyText: t('capabilities.empty') }}
+            columns={[
+              {
+                title: t('capabilities.col.key'),
+                dataIndex: 'key',
+                key: 'key',
+                width: 180,
+                render: (v: string) => <span className="sys-mono">{v}</span>,
+              },
+              {
+                title: t('capabilities.col.kind'),
+                dataIndex: 'kind',
+                key: 'kind',
+                width: 150,
+                render: (v: string) => <Tag color="blue">{optionLabel(kindOptions(t), v)}</Tag>,
+              },
+              { title: t('capabilities.col.label'), dataIndex: 'label', key: 'label', width: 160 },
+              { title: t('capabilities.col.version'), dataIndex: 'version', key: 'version', width: 90 },
+              {
+                title: t('capabilities.col.visibility'),
+                dataIndex: 'visibility',
+                key: 'visibility',
+                width: 140,
+                render: (v: string) => <Tag>{optionLabel(visibilityOptions(t), v)}</Tag>,
+              },
+              {
+                // 作用域拆成两个 pill：整列窄，单行文本此前折成三行。
+                title: t('capabilities.col.scope'),
+                key: 'scope',
+                width: 230,
+                render: (_: unknown, row: Capability) => (
+                  <span className="sys-pill-group" data-testid={`cap-scope-${row.key}`}>
+                    <span className="cx-pill cx-pill--info">
+                      {optionLabel(modeOptions(t), row.scope?.mode)}
+                    </span>
+                    {' '}
+                    <span className="sys-pill-sep" aria-hidden>×</span>
+                    {' '}
+                    <span className="cx-pill cx-pill--warning">
+                      {optionLabel(guidanceOptions(t), row.scope?.guidance)}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                title: t('capabilities.col.enabled'),
+                dataIndex: 'enabled',
+                key: 'enabled',
+                width: 100,
+                render: (v: boolean) => (
+                  <Tag color={v ? 'green' : 'default'}>{v ? t('capabilities.enabled') : t('capabilities.disabled')}</Tag>
+                ),
+              },
+              ...(admin
+                ? [
+                    {
+                      title: t('capabilities.col.actions'),
+                      key: 'actions',
+                      width: 250,
+                      render: (_: unknown, row: Capability) => (
+                        <Space size={4} wrap>
                           <Button
                             type="link"
                             size="small"
-                            danger
-                            icon={<DeleteOutlined aria-hidden />}
-                            aria-label={t('capabilities.delete.aria', { key: row.key })}
+                            icon={<EditOutlined aria-hidden />}
+                            onClick={() => onEdit(row)}
                           >
-                            {t('capabilities.delete')}
+                            {t('capabilities.edit')}
                           </Button>
-                        </Popconfirm>
-                      </Space>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </Card>
+                          <Button
+                            type="link"
+                            size="small"
+                            aria-label={t('capabilities.transfer.aria', { key: row.key })}
+                            onClick={() => onTransfer(row)}
+                          >
+                            {t('capabilities.transfer')}
+                          </Button>
+                          <Popconfirm
+                            title={row.enabled
+                              ? t('capabilities.toggle.confirmDisable', { key: row.key })
+                              : t('capabilities.toggle.confirmEnable', { key: row.key })}
+                            okText={t('capabilities.toggle.confirmOk')}
+                            cancelText={t('capabilities.cancel')}
+                            onConfirm={() => onToggle(row)}
+                          >
+                            <Button
+                              type="link"
+                              size="small"
+                              loading={busyId === row.id}
+                            >
+                              {row.enabled ? t('capabilities.toggle.disable') : t('capabilities.toggle.enable')}
+                            </Button>
+                          </Popconfirm>
+                          <Popconfirm
+                            title={t('capabilities.delete.confirm')}
+                            okText={t('capabilities.delete.confirmOk')}
+                            cancelText={t('capabilities.cancel')}
+                            onConfirm={() => onRemove(row)}
+                          >
+                            <Button
+                              type="link"
+                              size="small"
+                              danger
+                              icon={<DeleteOutlined aria-hidden />}
+                              aria-label={t('capabilities.delete.aria', { key: row.key })}
+                            >
+                              {t('capabilities.delete')}
+                            </Button>
+                          </Popconfirm>
+                        </Space>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </div>
+      </section>
     </>
   );
 }
@@ -378,7 +326,7 @@ function CapabilityFormModal({
           name="manifestText"
           rules={[{ required: true, message: t('capabilities.field.manifest.required') }]}
         >
-          <Input.TextArea data-testid="cap-manifest" rows={8} />
+          <Input.TextArea className="sys-code" data-testid="cap-manifest" rows={8} />
         </Form.Item>
       </Form>
     </Modal>
@@ -427,80 +375,95 @@ function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] })
   }
 
   return (
-    <Card title={t('capabilities.resolve.title')} style={{ marginBottom: 16 }}>
-      <Paragraph type="secondary">
-        {t('capabilities.resolve.desc')}
-      </Paragraph>
-      <Space orientation="vertical" style={{ width: '100%' }} size="middle">
+    <section className="cx-card">
+      <div className="cx-card-head">
         <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.field.capability')}</div>
-          <Select
-            data-testid="resolve-key"
-            showSearch
-            style={{ width: 320 }}
-            value={resolveKey || undefined}
-            onChange={setResolveKey}
-            options={keyOptions}
-            placeholder={t('capabilities.selectCapability')}
-          />
+          <h2 className="cx-card-title">{t('capabilities.resolve.title')}</h2>
+          <p className="cx-card-sub">{t('capabilities.resolve.desc')}</p>
         </div>
-        <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.layer.managedJson')}</div>
-          <Input.TextArea
-            data-testid="resolve-managed"
-            rows={3}
-            value={managedText}
-            onChange={(e) => setManagedText(e.target.value)}
-          />
-        </div>
-        <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.layer.projectJsonEmpty')}</div>
-          <Input.TextArea
-            data-testid="resolve-project"
-            rows={3}
-            value={projectText}
-            onChange={(e) => setProjectText(e.target.value)}
-          />
-        </div>
-        <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.layer.privateJsonEmpty')}</div>
-          <Input.TextArea
-            data-testid="resolve-private"
-            rows={3}
-            value={privateText}
-            onChange={(e) => setPrivateText(e.target.value)}
-          />
-        </div>
-        <Button
-          type="primary"
-          data-testid="resolve-submit"
-          loading={resolving}
-          onClick={() => void runResolve()}
-        >
-          {t('capabilities.resolve.run')}
-        </Button>
-      </Space>
-      {resolveError ? (
-        <Alert type="error" showIcon title={resolveError} style={{ marginTop: 12 }} />
-      ) : null}
-      {resolveResult ? (
-        <div data-testid="resolve-result" style={{ marginTop: 12 }}>
-          <Space style={{ marginBottom: 8 }}>
-            <Text>{t('capabilities.resolve.decisionLabel')}</Text>
-            <Tag
-              data-testid="resolve-decision"
-              color={DECISION_COLOR[resolveResult.decision] ?? 'default'}
+      </div>
+      <div className="cx-card-body">
+        <div className="sys-form-stack">
+          <div className="sys-form-row">
+            <span className="sys-field-label">{t('capabilities.field.capability')}</span>
+            <Select
+              data-testid="resolve-key"
+              showSearch
+              style={{ width: 320, maxWidth: '100%' }}
+              value={resolveKey || undefined}
+              onChange={setResolveKey}
+              options={keyOptions}
+              placeholder={t('capabilities.selectCapability')}
+            />
+          </div>
+          {/* 三层配置是并列关系：>=1180 一行三列，窄屏堆叠。 */}
+          <div className="sys-layer-grid">
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.layer.managedJson')}</span>
+              <Input.TextArea
+                className="sys-code"
+                data-testid="resolve-managed"
+                rows={4}
+                value={managedText}
+                onChange={(e) => setManagedText(e.target.value)}
+              />
+            </div>
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.layer.projectJsonEmpty')}</span>
+              <Input.TextArea
+                className="sys-code"
+                data-testid="resolve-project"
+                rows={4}
+                value={projectText}
+                onChange={(e) => setProjectText(e.target.value)}
+              />
+            </div>
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.layer.privateJsonEmpty')}</span>
+              <Input.TextArea
+                className="sys-code"
+                data-testid="resolve-private"
+                rows={4}
+                value={privateText}
+                onChange={(e) => setPrivateText(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="sys-actions-row">
+            <Button
+              type="primary"
+              data-testid="resolve-submit"
+              loading={resolving}
+              onClick={() => void runResolve()}
             >
-              {decisionLabel(t, resolveResult.decision)}
-            </Tag>
-          </Space>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.resolve.effectiveLabel')}</div>
-          <pre data-testid="resolve-effective" style={{ margin: 0 }}>
-            {JSON.stringify(resolveResult.effective, null, 2)}
-          </pre>
+              {t('capabilities.resolve.run')}
+            </Button>
+          </div>
         </div>
-      ) : null}
-    </Card>
+        {resolveError ? (
+          <Alert type="error" showIcon title={resolveError} style={{ marginTop: 12 }} />
+        ) : null}
+        {resolveResult ? (
+          <div className="sys-result" data-testid="resolve-result">
+            <div className="sys-result-head">
+              <Text>{t('capabilities.resolve.decisionLabel')}</Text>
+              <Tag
+                data-testid="resolve-decision"
+                color={DECISION_COLOR[resolveResult.decision] ?? 'default'}
+              >
+                {decisionLabel(t, resolveResult.decision)}
+              </Tag>
+            </div>
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.resolve.effectiveLabel')}</span>
+              <pre className="sys-code-pre" data-testid="resolve-effective">
+                {JSON.stringify(resolveResult.effective, null, 2)}
+              </pre>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -546,87 +509,114 @@ function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
   }
 
   return (
-    <Card title={t('capabilities.dump.title')}>
-      <Paragraph type="secondary">
-        {t('capabilities.dump.desc')}
-      </Paragraph>
-      <Space orientation="vertical" style={{ width: '100%' }} size="middle">
+    <section className="cx-card">
+      <div className="cx-card-head">
         <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.field.capability')}</div>
-          <Select
-            data-testid="dump-key"
-            showSearch
-            style={{ width: 320 }}
-            value={dumpKey || undefined}
-            onChange={setDumpKey}
-            options={keyOptions}
-            placeholder={t('capabilities.selectCapability')}
-          />
+          <h2 className="cx-card-title">{t('capabilities.dump.title')}</h2>
+          <p className="cx-card-sub">{t('capabilities.dump.desc')}</p>
         </div>
-        <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.layer.projectJsonEmpty')}</div>
-          <Input.TextArea
-            data-testid="dump-project"
-            rows={3}
-            value={dumpProjectText}
-            onChange={(e) => setDumpProjectText(e.target.value)}
-          />
+      </div>
+      <div className="cx-card-body">
+        <div className="sys-form-stack">
+          <div className="sys-form-row">
+            <span className="sys-field-label">{t('capabilities.field.capability')}</span>
+            <Select
+              data-testid="dump-key"
+              showSearch
+              style={{ width: 320, maxWidth: '100%' }}
+              value={dumpKey || undefined}
+              onChange={setDumpKey}
+              options={keyOptions}
+              placeholder={t('capabilities.selectCapability')}
+            />
+          </div>
+          <div className="sys-layer-grid">
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.layer.projectJsonEmpty')}</span>
+              <Input.TextArea
+                className="sys-code"
+                data-testid="dump-project"
+                rows={4}
+                value={dumpProjectText}
+                onChange={(e) => setDumpProjectText(e.target.value)}
+              />
+            </div>
+            <div className="sys-form-row">
+              <span className="sys-field-label">{t('capabilities.layer.privateJsonEmpty')}</span>
+              <Input.TextArea
+                className="sys-code"
+                data-testid="dump-private"
+                rows={4}
+                value={dumpPrivateText}
+                onChange={(e) => setDumpPrivateText(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="sys-actions-row">
+            <Button
+              type="primary"
+              data-testid="dump-submit"
+              loading={dumping}
+              onClick={() => void runDump()}
+            >
+              {t('capabilities.dump.export')}
+            </Button>
+          </div>
         </div>
-        <div>
-          <div style={{ marginBottom: 4 }}>{t('capabilities.layer.privateJsonEmpty')}</div>
-          <Input.TextArea
-            data-testid="dump-private"
-            rows={3}
-            value={dumpPrivateText}
-            onChange={(e) => setDumpPrivateText(e.target.value)}
+        {dumpError ? (
+          <Alert type="error" showIcon title={dumpError} style={{ marginTop: 12 }} />
+        ) : null}
+        {dumpResult ? (
+          <Table<CapabilityDump['dump'][number]>
+            data-testid="dump-table"
+            style={{ marginTop: 14 }}
+            rowKey="field"
+            pagination={false}
+            dataSource={dumpResult.dump}
+            columns={[
+              {
+                title: t('capabilities.dump.col.field'),
+                dataIndex: 'field',
+                key: 'field',
+                width: 160,
+                render: (v: string) => <span className="sys-mono">{v}</span>,
+              },
+              {
+                title: t('capabilities.dump.col.layers'),
+                key: 'layers',
+                render: (_: unknown, row: CapabilityDump['dump'][number]) => (
+                  <Space orientation="vertical" size={0}>
+                    {row.layers.map((layer) => (
+                      <span className="sys-mono" key={layer.name} data-testid={`dump-layer-${layer.name}`}>
+                        {layer.name}：{formatValue(layer.value)}
+                      </span>
+                    ))}
+                  </Space>
+                ),
+              },
+              {
+                title: t('capabilities.dump.col.effective'),
+                key: 'effective',
+                render: (_: unknown, row: CapabilityDump['dump'][number]) =>
+                  formatValue(row.effective),
+              },
+              {
+                title: t('capabilities.dump.col.source'),
+                dataIndex: 'source',
+                key: 'source',
+                width: 110,
+              },
+              {
+                title: t('capabilities.dump.col.rule'),
+                dataIndex: 'rule',
+                key: 'rule',
+                width: 110,
+              },
+            ]}
           />
-        </div>
-        <Button
-          type="primary"
-          data-testid="dump-submit"
-          loading={dumping}
-          onClick={() => void runDump()}
-        >
-          {t('capabilities.dump.export')}
-        </Button>
-      </Space>
-      {dumpError ? (
-        <Alert type="error" showIcon title={dumpError} style={{ marginTop: 12 }} />
-      ) : null}
-      {dumpResult ? (
-        <Table<CapabilityDump['dump'][number]>
-          data-testid="dump-table"
-          style={{ marginTop: 12 }}
-          rowKey="field"
-          pagination={false}
-          dataSource={dumpResult.dump}
-          columns={[
-            { title: t('capabilities.dump.col.field'), dataIndex: 'field', key: 'field' },
-            {
-              title: t('capabilities.dump.col.layers'),
-              key: 'layers',
-              render: (_: unknown, row: CapabilityDump['dump'][number]) => (
-                <Space orientation="vertical" size={0}>
-                  {row.layers.map((layer) => (
-                    <span key={layer.name} data-testid={`dump-layer-${layer.name}`}>
-                      {layer.name}：{formatValue(layer.value)}
-                    </span>
-                  ))}
-                </Space>
-              ),
-            },
-            {
-              title: t('capabilities.dump.col.effective'),
-              key: 'effective',
-              render: (_: unknown, row: CapabilityDump['dump'][number]) =>
-                formatValue(row.effective),
-            },
-            { title: t('capabilities.dump.col.source'), dataIndex: 'source', key: 'source' },
-            { title: t('capabilities.dump.col.rule'), dataIndex: 'rule', key: 'rule' },
-          ]}
-        />
-      ) : null}
-    </Card>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -794,11 +784,19 @@ export default function CapabilitiesPage() {
   }
 
   return (
-    <div data-testid="capabilities-page">
-      <Typography.Title level={3}>{t('capabilities.page.title')}</Typography.Title>
-      <Paragraph type="secondary">
-        {t('capabilities.page.desc')}
-      </Paragraph>
+    <div
+      // `capabilities.page.title`（「中台管控 · 能力注册表」）是**定位串**而非标题：
+      // 中间点在这里表达「域 · 页」的层级，适合做区域的可访问名，不适合做 h1。
+      // 把它留在 aria-label 上，h1 交还给真正的页名（能力治理），一个字都不丢。
+      role="region"
+      aria-label={t('capabilities.page.title')}
+      className="cx-page cx-list-page sys-page"
+      data-testid="capabilities-page"
+    >
+      <PageHeader
+        title={t('nav.capabilities')}
+        description={t('capabilities.page.desc')}
+      />
 
       <CapabilityTableCard
         capabilities={capabilities}

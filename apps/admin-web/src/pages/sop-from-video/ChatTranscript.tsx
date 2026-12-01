@@ -11,7 +11,7 @@
  * 主题 token，随明暗算法翻转；前景继承 colorText，气泡上不覆盖字色，避免暗色下
  * 浅底配浅字导致消息不可读。
  */
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { theme } from 'antd';
 import type { SopSessionMessage } from '../../api/ai';
 
@@ -41,8 +41,19 @@ export default function ChatTranscript({
   streamingText,
 }: ChatTranscriptProps) {
   const { token } = theme.useToken();
+  // 流式输出跟随底部：仅在用户已贴底时自动滚，用户上滚查历史时不抢视口。
+  const boxRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box && pinnedRef.current) box.scrollTop = box.scrollHeight;
+  }, [messages, streamingText]);
+  const onScroll = () => {
+    const box = boxRef.current;
+    if (box) pinnedRef.current = box.scrollHeight - box.scrollTop - box.clientHeight <= 24;
+  };
   return (
-    <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+    <div ref={boxRef} onScroll={onScroll} data-testid="sop-chat-transcript" style={{ maxHeight: 420, overflowY: 'auto' }}>
       {messages.map((m, i) => (
         <div
           key={`${m.at}-${i}`}

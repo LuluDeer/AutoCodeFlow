@@ -33,6 +33,8 @@ import { ReloadOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 
 import PageHeader from '../components/PageHeader';
+// QUEUE-PAGES-V5：本页私有版式词汇（页头描述限宽 / 面板底栏 / 行内操作主次）
+import '../styles/queue-pages-v5.css';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
@@ -70,6 +72,7 @@ import {
   REASSIGNABLE_ASSIGNMENT_STATUSES,
   assignmentRowDomId,
   dispatchInboxRefresh,
+  extractApiErrorCode,
   resolveSopDeepLink,
 } from './sops/sop-deeplink';
 // SOPS-TIME-01：时间列统一走 formatDateTime（locale 感知 + 空值回退 '—'）
@@ -184,6 +187,8 @@ export default function SopsPage() {
   // versions/assignments 来自同一个 Promise.all，故共用一份 loading/error。
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<unknown>(null);
+  // 指派媒体逐条读取失败：局部错误态（不再写 [] 伪装成「没有媒体」）
+  const [mediaError, setMediaError] = useState<unknown>(null);
   const [clarifications, setClarifications] = useState<Record<string, SopClarification[]>>({});
   const [draftOpen, setDraftOpen] = useState(false);
   const [draft, setDraft] = useState({ slug: '', title: '', frontMatterYaml: '', bodyMarkdown: '' });
@@ -231,6 +236,8 @@ export default function SopsPage() {
   // 必须落到页内错误块——此前只弹一条一闪而过的 toast，表格停在「暂无数据」
   // 空态，把读取失败谎报成「还没有任何 SOP」。
   const [loadError, setLoadError] = useState<unknown>(null);
+  // 静默轮询失败 ≠ 列表是最新的：保留旧数据但打上陈旧标记（非阻断提示 + 重试）
+  const [loadStale, setLoadStale] = useState<unknown>(null);
   // UIUX-F-3（审计 P2-2，对齐 AgentSessionsPage 同名实现的 RACE-POLL 守卫）：
   // load 有三个并发入口——翻页 effect、15s 静默轮询、写后手动刷新。无「谁是
   // 最新」判据时，第 1 页的慢响应可晚于第 2 页到达：分页器停在第 2 页而表格
@@ -247,12 +254,16 @@ export default function SopsPage() {
       setTotal(res.total);
       // 成功即清错误（后台静默拍自愈同效）
       setLoadError(null);
+      setLoadStale(null);
     } catch (err: unknown) {
       if (!raceGuard.isLatest(seq)) return;
-      // B-14：后台轮询失败静默——连续弹 message 是噪音，列表保留旧数据
+      // B-14：后台轮询失败静默——不弹 toast 打断用户，但必须标记「数据可能不是最新」，
+      // 并给重试入口；此前旧数据被无声保留，用户以为看到的是实时状态。
       if (!opts?.silent) {
         setLoadError(err);
         message.error(t('sops.loadFailed'));
+      } else {
+        setLoadStale(err);
       }
     } finally {
       if (raceGuard.isLatest(seq) && !opts?.silent) setLoading(false);
@@ -290,6 +301,7 @@ export default function SopsPage() {
     setAssignmentLinkMissing(false);
     setDetailLoading(true);
     setDetailError(null);
+    setMediaError(null);
     try {
       const [vs, asg] = await Promise.all([sopsApi.versions(sop.id), sopsApi.assignments(sop.id)]);
       if (seq !== detailSeq.current) return;
@@ -312,8 +324,10 @@ export default function SopsPage() {
           clars[a.id] = d.clarifications;
           try {
             med[a.id] = await sopsApi.assignmentMedia(a.id);
-          } catch {
+          } catch (err: unknown) {
+            // 读不到 ≠ 没有媒体：保留空数组避免整块崩，但记录错误由局部提示呈现。
             med[a.id] = [];
+            if (seq === detailSeq.current) setMediaError(err);
           }
         }),
       );
@@ -333,6 +347,9 @@ export default function SopsPage() {
   const [searchParams] = useSearchParams();
   const deepLink = resolveSopDeepLink(searchParams);
   const deepLinkApplied = useRef<string | null>(null);
+  // 深链单取失败此前只重置 ref 就静默吞掉：用户点了链接却停在列表，没有错误也没有重试。
+  const [deepLinkError, setDeepLinkError] = useState<unknown>(null);
+  const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
   useEffect(() => {
     if (!deepLink.sopId || !deepLink.key) return;
     if (deepLinkApplied.current === deepLink.key) return;
@@ -348,11 +365,17 @@ export default function SopsPage() {
     }
     void sopsApi
       .get(deepLink.sopId)
-      .then((sop) => openDetail(sop, deepLink.initialTab, deepLink.assignmentId))
-      .catch(() => {
+      .then((sop) => {
+        setDeepLinkError(null);
+        return openDetail(sop, deepLink.initialTab, deepLink.assignmentId);
+      })
+      .catch((err: unknown) => {
+        // ref 复位让重试（页内 StateError）能重新走到这条拉取路径。
         deepLinkApplied.current = null;
+        setDeepLinkError(err);
+        showApiError(err, t('sops.deepLinkLoadFailed'));
       });
-  }, [deepLink.sopId, deepLink.assignmentId, deepLink.key, deepLink.initialTab, items, detail, openDetail]);
+  }, [deepLink.sopId, deepLink.assignmentId, deepLink.key, deepLink.initialTab, items, detail, openDetail, t, deepLinkAttempt]);
   // 打开指派对话框：拉当前租约内可接单的执行器。
   // P3-1：取数段外提成 useAssignableExecutors（reloadAssignable）——三态
   // （loading / ready / error）由 hook 持有，取数失败**不再**用一条会消失的
@@ -507,8 +530,9 @@ export default function SopsPage() {
       setDraftOpen(false);
       setDraft({ slug: '', title: '', frontMatterYaml: '', bodyMarkdown: '' });
       void load();
-    } catch {
-      message.error(t('sops.draftFailed'));
+    } catch (err: unknown) {
+      // 后端拒绝原因（slug 重复/标题非法/权限）必须透出，不吞成一条通用失败。
+      showApiError(err, t('sops.draftFailed'));
     } finally {
       setCreatingDraft(false);
     }
@@ -535,9 +559,12 @@ export default function SopsPage() {
         // 409「有未结束指派」是**可行动**的失败：此前只能去改库（cancelled 是
         // 零写入点的死状态）。这里直接给出下一步——确认后取消全部未结束指派
         // 并立即重试归档。
-        const code = (err as { response?: { data?: { errorCode?: string } } })
-          ?.response?.data?.errorCode;
-        if (code === 'SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS') {
+        // client 拦截器 reject 的是响应体本身（errorCode 在顶层，HTTP 状态挂
+        // __status），不是原始 Axios Error；extractApiErrorCode 兼容两种形态。
+        const code = extractApiErrorCode(err);
+        const status = (err as { __status?: unknown } | null)?.__status
+          ?? (err as { response?: { status?: unknown } } | null)?.response?.status;
+        if (code === 'SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS' && status === 409) {
           // 2026-10-23：给两条路——**先看清楚再决定**（打开详情抽屉的指派 Tab），
           // 或直接取消并归档。只有「取消」一条路等于逼用户盲签：他不知道
           // 这些工单是谁的、跑到哪一步、取消会不会丢掉正在跑的结果。
@@ -607,9 +634,20 @@ export default function SopsPage() {
     [detail?.id, load, openDetail, t],
   );
 
+  /*
+   * QUEUE-PAGES-V5：行内操作分主次。
+   *
+   * 此前「详情」「归档」两个并排按钮，且归档是 danger 主色——一列下来整张表被
+   * 红框按住，危险动作和查看动作同等显眼。现在：
+   * · 「详情」仍是唯一的行内主按钮；
+   * · 归档/恢复降为低强调 text 链接（危险语义由 Popconfirm 的确认键承担，
+   *   那里才是真正发生写操作的地方）；
+   * · `data-testid` 与 Popconfirm 的二次确认流程一行未动
+   *   （`sop-archive-<slug>` / `sop-restore-<slug>` 仍是可点节点）。
+   */
   const renderSopActions = (record: Sop) => (
     <Space size={4}>
-      <Button size="small" onClick={() => void openDetail(record)}>
+      <Button size="small" type="primary" ghost onClick={() => void openDetail(record)}>
         {t('sops.view')}
       </Button>
       {record.status === 'deprecated' ? (
@@ -620,7 +658,7 @@ export default function SopsPage() {
           cancelText={t('sops.cancel')}
           onConfirm={() => void mutateArchive(record, 'restore')}
         >
-          <Button size="small" data-testid={`sop-restore-${record.slug}`} loading={archivingId === record.id}>
+          <Button size="small" type="text" className="qp-act-link" data-testid={`sop-restore-${record.slug}`} loading={archivingId === record.id}>
             {t('sops.restore.btn')}
           </Button>
         </Popconfirm>
@@ -633,7 +671,7 @@ export default function SopsPage() {
           cancelText={t('sops.cancel')}
           onConfirm={() => void mutateArchive(record, 'deprecate')}
         >
-          <Button size="small" danger data-testid={`sop-archive-${record.slug}`} loading={archivingId === record.id}>
+          <Button size="small" type="text" danger className="qp-act-link" data-testid={`sop-archive-${record.slug}`} loading={archivingId === record.id}>
             {t('sops.archive.btn')}
           </Button>
         </Popconfirm>
@@ -710,6 +748,7 @@ export default function SopsPage() {
           <AssignmentActionCell
             assignment={a}
             hasEscalatedClarification={hasEscalatedClarification(a.id)}
+            assignDisabled={detail.status !== 'published'}
             onCancel={cancelFlow.open}
             onReassign={(target) => openAssign(detail, target.sopVersion)}
           />
@@ -727,24 +766,19 @@ export default function SopsPage() {
     && !!detail.bodyMarkdown;
 
   return (
-    <div>
+    <div className="cx-page cx-list-page">
+
       <PageHeader
         title={t('sops.title')}
-        description={t('sops.description')}
+        description={<span className="qp-page-desc">{t('sops.description')}</span>}
+        /* QUEUE-PAGES-V5：描述限宽后与操作区稳定同排；主操作只留「新建草稿」一个主按钮。 */
         extra={
-          <Space>
-            <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void load()}>
-              {t('sops.refresh')}
-            </Button>
-            <Button
-              icon={<VideoCameraOutlined aria-hidden />}
-              onClick={() => navigate('/sops/from-video')}
-            >
+          <Space wrap>
+            <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void load()}>{t('sops.refresh')}</Button>
+            <Button icon={<VideoCameraOutlined aria-hidden />} onClick={() => navigate('/sops/from-video')}>
               {t('sops.fromVideo')}
             </Button>
-            <Button type="primary" onClick={() => setDraftOpen(true)}>
-              {t('sops.newDraft')}
-            </Button>
+            <Button type="primary" onClick={() => setDraftOpen(true)}>{t('sops.newDraft')}</Button>
           </Space>
         }
       />
@@ -758,20 +792,44 @@ export default function SopsPage() {
           style={{ marginBottom: 16 }}
         />
       )}
+      {/* 静默轮询失败：旧数据仍在，但必须标明「可能不是最新」并给手动刷新。 */}
+      {loadStale !== null && loadError === null && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={t('sops.listStale')}
+          action={<Button size="small" onClick={() => void load()}>{t('sops.refresh')}</Button>}
+          data-testid="sop-list-stale"
+        />
+      )}
+      {/* 深链 /sops?sop=<id> 单取失败：页内错误 + 重试，不再静默停在列表。 */}
+      {deepLinkError !== null && (
+        <StateError
+          error={deepLinkError}
+          title={t('sops.deepLinkLoadFailed')}
+          onRetry={() => { setDeepLinkError(null); setDeepLinkAttempt((n) => n + 1); }}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       {/* UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
           SOP 卡按首查信息组织：slug+状态 → 标题 → 版本/更新时间 → 操作；
           桌面保留 6 列表格。加载失败时空态不渲染（StateError 已如实呈现，
           与桌面 locale 口径一致），避免把失败读成空列表。 */}
       {isMobile ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {!loadError && items.length === 0 && (
+          {/* UI-08：移动端首屏同样不能用「暂无 SOP」冒充「还没读到」。 */}
+          {shouldShowSkeleton(loading, loadError, items.length) && (
+            <PageSkeleton variant="cards" />
+          )}
+          {!loading && !loadError && items.length === 0 && (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('sops.empty')} />
           )}
           {items.map((sop) => (
             <Card key={sop.id} size="small">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>{sop.slug}</Text>
-                {statusTag(sop.status, t)}
+                <span className="cx-status-strip">{statusTag(sop.status, t)}</span>
               </div>
               {sop.title && (
                 <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>{sop.title}</div>
@@ -785,38 +843,38 @@ export default function SopsPage() {
             </Card>
           ))}
           {items.length > 0 && (
-            <Pagination
-              size="small"
-              current={page}
-              pageSize={pageSize}
-              total={total}
-              showSizeChanger={false}
-              onChange={(p, ps) => { setPage(p); setPageSize(ps); }}
-              style={{ alignSelf: 'flex-end' }}
-            />
+            <div className="cx-panel-foot">
+              <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+              <Pagination size="small" current={page} pageSize={pageSize} total={total}
+                showSizeChanger={false} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
+            </div>
           )}
         </div>
       ) : (
-        <Table<Sop>
-          rowKey="id"
-          loading={loading}
-          columns={sopColumns}
-          dataSource={items}
-          pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: (p, ps) => { setPage(p); setPageSize(ps); } }}
-          size="middle"
-          // 2026-10-23：此前无 scroll——列宽合计 770（slug 200 + 状态 110 +
-          // 版本 100 + 更新时间 170 + 操作 190）+ 标题弹性列最小 160 ≈ 930。
-          // 抽屉/小窗下会把「操作」里的归档按钮挤到看不见，补横向滚动兜底。
-          scroll={{ x: 940 }}
-          // UX-05：加载失败时不再渲染「暂无数据」空态（上方 StateError 已如实呈现
-          // 失败原因与重试入口），避免把失败读成空列表（ExecutorPackagesPage 同款）
-          // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
-          locale={loadError
-            ? { emptyText: null }
-            : (shouldShowSkeleton(loading, loadError, items.length)
-              ? { emptyText: <PageSkeleton variant="table" /> }
-              : undefined)}
-        />
+        /* QUEUE-PAGES-V5：一张表 = 一张卡；分页挪到 `cx-panel-foot`（与「共 N 条」同一条底栏）。 */
+        <section className="cx-card qp-panel">
+          <div className="cx-card-body cx-card-body--table">
+            <Table<Sop>
+              rowKey="id"
+              loading={loading}
+              columns={sopColumns}
+              dataSource={items}
+              pagination={false}
+              size="middle"
+              /* 2026-10-23：此前无 scroll——列宽合计 ≈930，抽屉/小窗下会把操作列挤到看不见。 */
+              scroll={{ x: 940 }}
+              /* UX-05 + UI-08：加载失败不渲染「暂无数据」空态（上方 StateError 已如实呈现）；
+                 首屏（无数据未出错）以骨架替代 Spin，翻页/刷新仍走表格 loading。 */
+              locale={loadError ? { emptyText: null }
+                : (shouldShowSkeleton(loading, loadError, items.length) ? { emptyText: <PageSkeleton variant="table" /> } : undefined)}
+            />
+          </div>
+          <div className="cx-panel-foot">
+            <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+            <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger
+              pageSizeOptions={[10, 20, 50]} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
+          </div>
+        </section>
       )}
 
       <Drawer
@@ -944,6 +1002,16 @@ export default function SopsPage() {
                         } as HTMLAttributes<HTMLElement>;
                       }}
                     />
+                    {mediaError !== null && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        style={{ marginBottom: 8 }}
+                        title={t('sops.mediaLoadFailed')}
+                        action={<Button size="small" onClick={() => { if (detail) void openDetail(detail, detailTab); }}>{t('sops.retry')}</Button>}
+                        data-testid="sop-media-error"
+                      />
+                    )}
                     <AssignmentClarificationsList
                       assignments={assignments}
                       clarifications={clarifications}

@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { Typography, Breadcrumb, Space } from 'antd';
 import { Link } from 'react-router-dom';
-import { useThemeStore, selectResolvedTheme } from '../theme/store';
-import { LIGHT_TOKENS, DARK_TOKENS } from '../theme/tokens';
+import '../styles/page-header.css';
 
 const { Title, Text } = Typography;
 
@@ -31,11 +30,11 @@ export interface PageHeaderProps {
  * UI-03：页头标准化组件（计划书 §6.1③）。
  * 统一各页「标题 / 描述 / 操作区 / 面包屑」的排版结构，样式消费 UI-01 主题
  * 分面令牌（亮暗面跟随 theme store），替代各页硬编码的 Typography.Title 区块。
+ *
+ * VISUAL-REFRESH（2026-11-30）：排版尺度从内联魔法数迁至 page-header.css，
+ * 组件只保留语义 className、A11Y 大纲与数据契约。
  */
 export default function PageHeader({ title, description, extra, breadcrumb }: PageHeaderProps) {
-  const dark = useThemeStore(selectResolvedTheme) === 'dark';
-  const borderColor = dark ? DARK_TOKENS.border : LIGHT_TOKENS.border;
-
   const crumbItems = breadcrumb?.map((c, i) => {
     const isLast = i === breadcrumb.length - 1;
     if (!isLast && c.to) return { title: <Link to={c.to}>{c.title}</Link> };
@@ -43,38 +42,28 @@ export default function PageHeader({ title, description, extra, breadcrumb }: Pa
   });
 
   return (
-    <div data-testid="page-header" style={{ marginBottom: 16 }}>
+    <div className="acf-page-header" data-testid="page-header">
       {crumbItems && crumbItems.length > 0 && (
-        <Breadcrumb items={crumbItems} style={{ marginBottom: 8, fontSize: 13 }} />
+        <Breadcrumb className="acf-page-crumb" items={crumbItems} />
       )}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          gap: 16,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ minWidth: 0 }}>
-          {/* A11Y（2026-10-27）：此前全站页标题是 h4（只有登录页有 h1），
-              屏幕阅读器的标题大纲从 h4 起、没有页级根标题——按 "h" 键跳转的
-              用户会落到一个没有父节点的大纲里。改成 level={1} 建立页级根标题，
-              并用 fontSize 覆盖 antd h1 的 38px 默认值，视觉与改动前逐像素一致
-              （原 h4 默认 20px；字号/字重/行高都由这条内联样式接管）。 */}
-          <Title level={1} style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 600 }}>
+      <div className="acf-page-header-row">
+        <div className="acf-page-heading">
+          {/* A11Y（2026-10-27）：页级根标题保持 level={1}，屏幕阅读器按 "h" 键跳转
+              仍落在有父节点的大纲里。视觉字号 / 字重 / 行高不再由内联样式接管，
+              统一交给 page-header.css 的 .acf-page-title（VISUAL-REFRESH 令牌）。 */}
+          <Title level={1} className="acf-page-title">
             {title}
           </Title>
           {description != null && (
-            <Text type="secondary" style={{ fontSize: 13 }}>
+            <Text type="secondary" className="acf-page-desc">
               {description}
             </Text>
           )}
         </div>
-        {extra != null && <Space wrap>{extra}</Space>}
+        {extra != null && <Space wrap className="acf-page-actions">{extra}</Space>}
       </div>
-      {/* 分隔线：亮暗面边框色来自 tokens（双主题对齐 MainLayout 壳层观感） */}
-      <div style={{ height: 1, background: borderColor, marginTop: 12 }} />
+      {/* 分隔线：色值由 CSS var(--color-border) 跟随亮暗主题，不再由 JS 分支注入 */}
+      <div className="acf-page-divider" />
     </div>
   );
 }

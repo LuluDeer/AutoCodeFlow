@@ -43,6 +43,8 @@ import {
 } from '../utils/passwordPolicy';
 import StateError from '../components/StateError';
 import PageSkeleton from '../components/PageSkeleton';
+// 重置密码弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
+import ResetPasswordModal from './user-management/ResetPasswordModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
@@ -51,6 +53,8 @@ import { useDebounce } from '../hooks/useDebounce';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { Option } = Select;
 
@@ -479,38 +483,47 @@ export default function UserManagementPage() {
   return (
     // UI 打磨：去掉页级 padding 24——MainLayout Content 已有 20/24 内边距，
     // 此前双重缩进使本页比其它列表页多一圈 48px，同类页面观感不一致
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化（主 CTA 置于 PageHeader.extra 右侧） */}
       <PageHeader
         title={t('users.title')}
         description={t('users.description')}
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('users.create')}</Button>}
       />
-      <Card>
-        <div style={{ marginBottom: 16 }}>
-          <Input
-            placeholder={t('users.searchPlaceholder')}
-            prefix={<SearchOutlined />}
-            allowClear
-            value={searchText}
-            onChange={(e) => handleSearch(e.target.value)}
-            style={{ maxWidth: 300 }}
-          />
+
+      {error ? (
+        <StateError
+          error={error}
+          title={t('users.error.title')}
+          onRetry={() => void refetch()}
+        />
+      ) : null}
+
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('users.title')}</h2>
+          </div>
         </div>
-        {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
-            （新建/禁用等 mutation 失败仍走 toast，语义不变） */}
-        {error ? (
-          <StateError
-            error={error}
-            title={t('users.error.title')}
-            onRetry={() => void refetch()}
-            style={{ marginBottom: 16 }}
-          />
-        ) : null}
+        {/* 搜索与表格同卡：此前搜索框单独占一条（页头下方一块裸控件），
+            与「一页一个面板 + 工具条」的骨架不一致。 */}
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
+            <Input
+              className="cx-toolbar-search"
+              placeholder={t('users.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              allowClear
+              value={searchText}
+              onChange={(e) => handleSearch(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——6 列定宽表格在 375px 需横向滚动。
                卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
               {users.length === 0 ? (
                 isLoading
                   ? <PageSkeleton variant="table" rows={4} />
@@ -600,7 +613,8 @@ export default function UserManagementPage() {
             }}
           />
           )}
-      </Card>
+        </div>
+      </section>
 
       <Modal
         title={editing ? t('users.modal.edit') : t('users.modal.create')}
@@ -698,73 +712,18 @@ export default function UserManagementPage() {
         </Form>
       </Modal>
 
-      <Modal
-        title={t('users.resetPwd.title', { name: resetPwdUser?.username ?? '' })}
+      <ResetPasswordModal
         open={resetPwdModalOpen}
+        user={resetPwdUser}
+        form={resetPwdForm}
+        password={(resetPwdWatchedPassword as string | undefined) ?? ''}
+        loading={resetPwdMutation.isPending}
         onOk={handleResetPwdSubmit}
         onCancel={() => {
           setResetPwdModalOpen(false);
           resetPwdForm.resetFields();
         }}
-        confirmLoading={resetPwdMutation.isPending}
-        okText={t('users.resetPwd.ok')}
-        cancelText={t('users.cancel')}
-        destroyOnHidden
-      >
-        <Form
-          form={resetPwdForm}
-          layout="vertical"
-          style={{ marginTop: 16 }}
-          autoComplete="off"
-        >
-          <Form.Item
-            name="newPassword"
-            label={t('users.resetPwd.newPassword')}
-            rules={[
-              { required: true, message: t('users.resetPwd.newPasswordRequired') },
-              { min: PASSWORD_MIN_LENGTH, message: t('users.resetPwd.newPasswordMin') },
-              {
-                pattern: PASSWORD_POLICY_PATTERN,
-                message: t('users.field.passwordPattern'),
-              },
-            ]}
-          >
-            <Input.Password
-              placeholder={t('users.resetPwd.newPasswordPlaceholder')}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-          <div style={{ marginTop: -16, marginBottom: 12 }}>
-            <PasswordStrengthMeter
-              password={(resetPwdWatchedPassword as string | undefined) ?? ''}
-              idPrefix="pwd-reset"
-            />
-          </div>
-          <Form.Item
-            name="confirmPassword"
-            label={t('users.resetPwd.confirm')}
-            dependencies={['newPassword']}
-            rules={[
-              { required: true, message: t('users.resetPwd.confirmRequired') },
-              ({ getFieldValue }) => ({
-                validator(_, value) {
-                  if (!value || getFieldValue('newPassword') === value) {
-                    return Promise.resolve();
-                  }
-                  return Promise.reject(
-                    new Error(t('users.resetPwd.mismatch')),
-                  );
-                },
-              }),
-            ]}
-          >
-            <Input.Password
-              placeholder={t('users.resetPwd.confirmPlaceholder')}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+      />
     </div>
   );
 }

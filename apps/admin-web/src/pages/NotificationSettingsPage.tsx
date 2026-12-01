@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Form, Input, Switch, Button, Space, Tabs, Divider, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, theme } from 'antd';
+import { Card, Form, Input, Switch, Button, Space, Tabs, Divider, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme } from 'antd';
 import { message } from '../utils/toast';
 import { CheckCircleFilled, CloseCircleFilled, InfoCircleOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -16,6 +16,8 @@ import '../i18n';
 import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
 import { Link, useSearchParams } from 'react-router-dom';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -272,7 +274,7 @@ function ChannelConfigForm({
 
   return (
     <div>
-      <Text type="secondary">{description}</Text>
+      <Text type="secondary" className="sysnotif-desc">{description}</Text>
       <Divider />
       <Form
         form={form}
@@ -724,7 +726,7 @@ export default function NotificationSettingsPage() {
   ];
 
   return (
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化，将顶部 alarmNotice（含 /tasks 跳转）收敛进 description 降噪三层 Alert 堆叠 */}
       <PageHeader
         title={t('notif.title')}
@@ -744,42 +746,55 @@ export default function NotificationSettingsPage() {
       {channelsError && !channels ? (
         <StateError error={channelsError} title={t('notif.channel.loadFail')} onRetry={refresh} />
       ) : (
-        <Card loading={loading}>
-          {/* 2026-10-23：**全部渠道禁用 = 平台不会发出任何告警**，这是最该被看见
-              的状态，而此前页面上只有一排灰色「已禁用」标签——运维很容易以为
-              "通知配好了"，直到出事才发现一条都没发出去。此处升为顶部告警条。
-              只在渠道已加载且**确实一个都没启用**时出现（加载中不闪）。 */}
-          {!loading && channels && channels.length > 0 && channels.every((c) => !c.enabled) && (
-            <Alert
-              type="warning"
-              showIcon
-              data-testid="notif-all-disabled"
-              style={{ marginBottom: 16 }}
-              title={t('notif.allDisabled.title')}
-              description={t('notif.allDisabled.desc')}
-            />
-          )}
-          {/* W1：ChannelConfigForm 自带渠道私有 form 与测试状态，切 Tab 无需 resetFields */}
-          <Tabs
-            activeKey={activeTab}
-            onChange={(k) => {
-              // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
-              setSearchParams((prev) => {
-                const next = new URLSearchParams(prev);
-                next.set('tab', k);
-                return next;
-              });
-            }}
-            items={tabItems2}
-          />
-        </Card>
+        <section className="cx-card">
+          <div className="cx-card-body">
+            {/* 2026-10-23：**全部渠道禁用 = 平台不会发出任何告警**，这是最该被看见
+                的状态，而此前页面上只有一排灰色「已禁用」标签——运维很容易以为
+                "通知配好了"，直到出事才发现一条都没发出去。此处升为顶部告警条。
+                只在渠道已加载且**确实一个都没启用**时出现（加载中不闪）。 */}
+            {!loading && channels && channels.length > 0 && channels.every((c) => !c.enabled) && (
+              <Alert
+                type="warning"
+                showIcon
+                data-testid="notif-all-disabled"
+                style={{ marginBottom: 16 }}
+                title={t('notif.allDisabled.title')}
+                description={t('notif.allDisabled.desc')}
+              />
+            )}
+            {/* W1：ChannelConfigForm 自带渠道私有 form 与测试状态，切 Tab 无需 resetFields。
+                六个渠道共用一个卡片壳（此前面板各自成篇），字段说明统一在
+                system-pages-v5.css 的 .sysnotif-desc 里定行高与宽度。 */}
+            <Spin spinning={loading}>
+              <Tabs
+                className="sysnotif-tabs"
+                activeKey={activeTab}
+                onChange={(k) => {
+                  // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
+                  setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.set('tab', k);
+                    return next;
+                  });
+                }}
+                items={tabItems2}
+              />
+            </Spin>
+          </div>
+        </section>
       )}
 
-      <Card title={t('notif.test.title')} style={{ marginTop: 16 }}>
-        <Form
-          layout="vertical"
-          onFinish={(values) => { setGlobalTestResult(null); sendTest(values); }}
-        >
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('notif.test.title')}</h2>
+          </div>
+        </div>
+        <div className="cx-card-body">
+          <Form
+            layout="vertical"
+            onFinish={(values) => { setGlobalTestResult(null); sendTest(values); }}
+          >
           <Form.Item name="channels" label={t('notif.test.channels')} rules={[{ required: true, message: t('notif.test.channelsRequired') }]}>
             <Checkbox.Group>
               <Space wrap size={[16, 8]}>
@@ -821,7 +836,8 @@ export default function NotificationSettingsPage() {
             </Space>
           </Form.Item>
         </Form>
-      </Card>
+        </div>
+      </section>
     </div>
   );
 }

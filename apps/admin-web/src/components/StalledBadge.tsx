@@ -23,9 +23,14 @@
  *
  * 见 `docs/observability/agent-stalled-criterion.md`（**先定判据再写代码**）：
  * > stalled = `running` 且「最近一步 `AgentStep` 的 `createdAt`」距今超过 N 分钟（默认 15）。
+ *
+ * ## 版式（QUEUE-PAGES-V5）
+ *
+ * 与 R198 同款升格为 `cx-stat` 小格：标签 / 数值分两行，整格可点。此前 `Badge` 的
+ * 红点上标与相邻控件同处一条视觉带，五个计数读起来是一串文字而不是五个结论。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Tooltip } from "antd";
+import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
 
@@ -73,9 +78,16 @@ export default function StalledBadge({ onJump, refreshToken = 0, minutes }: Stal
   if (state.error) {
     return (
       <Tooltip title={t("agents.stalled.loadFailHint")}>
-        <Button size="small" danger type="text" onClick={() => void load()} data-testid="stalled-load-fail">
-          {t("agents.stalled.loadFail")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="stalled-load-fail"
+        >
+          <span className="cx-stat-label">{t("agents.stalled.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.stalled.loadFail")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -84,10 +96,14 @@ export default function StalledBadge({ onJump, refreshToken = 0, minutes }: Stal
   if (state.count === null || state.count === 0) return null;
 
   return (
-    <Badge count={state.count} size="small" offset={[-2, 2]}>
-      <Button size="small" type="text" onClick={onJump} data-testid="stalled-jump">
-        {t("agents.stalled.label")}
-      </Button>
-    </Badge>
+    <button
+      type="button"
+      className="cx-stat qp-stat"
+      onClick={onJump}
+      data-testid="stalled-jump"
+    >
+      <span className="cx-stat-label">{t("agents.stalled.label")}</span>
+      <span className="cx-stat-value cx-stat-value--danger">{state.count}</span>
+    </button>
   );
 }

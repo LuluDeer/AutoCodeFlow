@@ -51,11 +51,19 @@ function prepareCreate(draft: Draft): { body: CreateBody } | { error: Validation
     // Two matching questions describe one goal. Keep the supplied JSON as-is.
   } else if (question) {
     context = { question, ...context };
-  } else if (kind === 'chat' && !(typeof context?.goal === 'string' && context.goal.trim())) {
-    // The runtime reads context, not the display title. Preserve title-only chat,
-    // but don't reinterpret a title as an instruction alongside other metadata.
-    if (!title || (context && Object.keys(context).length > 0)) return { error: 'missingGoal' };
-    context = { question: title };
+  }
+
+  const hasGoal = Boolean(question) ||
+    (typeof context?.question === 'string' && context.question.trim().length > 0) ||
+    (typeof context?.goal === 'string' && context.goal.trim().length > 0);
+  if (!hasGoal) {
+    // 只有 chat 允许把「唯一标题」当作用户指令；其它 kind 的标题只是展示名，
+    // 没有 question/goal 的会话没有用户指令，直接入队就是烧预算。
+    if (kind === 'chat' && title && !context) {
+      context = { question: title };
+    } else {
+      return { error: 'missingGoal' };
+    }
   }
   return { body: { kind, ...(title ? { title } : {}), ...(context ? { context } : {}) } };
 }
@@ -144,7 +152,9 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
       onOk={() => void submit()}
       onCancel={() => {
         if (inFlight.current) return;
+        setDraft(EMPTY_DRAFT);
         setError(null);
+        setRequestErr(null);
         onClose();
       }}
       destroyOnHidden

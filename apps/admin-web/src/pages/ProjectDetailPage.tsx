@@ -1,5 +1,5 @@
 import {
-  Button, Card, Col, Empty, Row, Statistic, Table, Tag, Tooltip, Typography,
+  Button, Card, Empty, Statistic, Table, Tag, Tooltip, Typography,
 } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -20,6 +20,8 @@ import { formatDateTime, formatDuration } from '../utils/timeFormat';
 import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 import { failureReasonLabel } from '../utils/failure-reason-label';
 import '../i18n';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -37,6 +39,12 @@ const { Text } = Typography;
  * - 应用数当前受写入口限制（应用 DTO 尚未开放 projectId），非默认项目预期为 0，
  *   这是真实查询结果，前端不补假统计。
  * - 最近失败/活动列表为空时返回空数组，走空态而非占位行。
+ *
+ * ## 版式（CONSOLE-V5 三轮，2026-12）
+ *
+ * 此前是「页头 + 六张 size=small 卡片平铺 + 两张表」，没有任何摘要头：读者
+ * 落页后先看到六块同尺寸方块，再读两张表，不知道这个项目「现在怎么样」。
+ * 现在：页头（唯一 h1 + 返回）→ 一行 `cx-stat` 计数（数字优先）→ 两块表格卡片。
  */
 export default function ProjectDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
@@ -59,7 +67,7 @@ export default function ProjectDetailPage() {
 
   if (loading) {
     return (
-      <div>
+      <div className="cx-page cx-list-page sys-page">
         <PageHeader title={t('projects.detail.title')} />
         <PageSkeleton variant="table" />
       </div>
@@ -67,7 +75,7 @@ export default function ProjectDetailPage() {
   }
   if (error) {
     return (
-      <div>
+      <div className="cx-page cx-list-page sys-page">
         <PageHeader title={t('projects.detail.title')} />
         <StateError
           error={error}
@@ -186,9 +194,52 @@ export default function ProjectDetailPage() {
     summary?.failureRate === null || summary?.failureRate === undefined
       ? t('projects.detail.noData')
       : summary.failureRate;
+  const timeoutCount = summary?.timeoutExecutionsLast7d ?? 0;
+
+  /** 页级计数格：数值 22px 等宽（cx-stat），标签 12px 在上，脚注 11.5px 在下。 */
+  const stats = [
+    {
+      label: t('projects.detail.stat.tasks'),
+      value: summary?.taskCount ?? 0,
+      testId: 'project-stat-tasks',
+    },
+    {
+      label: t('projects.detail.stat.apps'),
+      value: summary?.applicationCount ?? 0,
+      hint: t('projects.detail.stat.appsHint'),
+      testId: 'project-stat-apps',
+    },
+    {
+      label: t('projects.detail.stat.members'),
+      value: summary?.memberCount ?? 0,
+      testId: 'project-stat-members',
+    },
+    {
+      label: t('projects.detail.stat.executions7d'),
+      value: summary?.executionsLast7d ?? 0,
+      testId: 'project-stat-executions7d',
+    },
+    {
+      label: t('projects.detail.stat.failed7d'),
+      value: summary?.failedExecutionsLast7d ?? 0,
+      foot: timeoutCount > 0
+        ? t('projects.detail.stat.timeoutSuffix', { count: timeoutCount })
+        : undefined,
+      testId: 'project-stat-failed7d',
+    },
+    {
+      label: t('projects.detail.stat.failureRate'),
+      value: failureRateValue,
+      suffix:
+        summary?.failureRate === null || summary?.failureRate === undefined
+          ? undefined
+          : '%',
+      testId: 'project-stat-failure-rate',
+    },
+  ];
 
   return (
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       <PageHeader
         title={title}
         description={entity?.description ?? undefined}
@@ -199,88 +250,86 @@ export default function ProjectDetailPage() {
         }
       />
 
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title={t('projects.detail.stat.tasks')} value={summary?.taskCount ?? 0} />
+      {/* 摘要头：六个计数收成一行可扫读的格子（此前六张同尺寸卡片平铺，
+          读者落页后不知道该先看哪个数字）。保留 antd Statistic 承载数值语义
+          （<Statistic> 的 .ant-statistic-content 是既有测试与读屏的锚点），
+          视觉尺度由 system-pages-v5.css 的 .sysd-stats 统一到 cx-stat 量级。 */}
+      <div className="cx-stat-grid">
+        {stats.map((s) => (
+          <Card key={s.testId} size="small" className="sysd-stats">
+            {s.hint ? (
+              <Tooltip title={s.hint}>
+                <Statistic
+                  data-testid={s.testId}
+                  title={s.label}
+                  value={s.value}
+                  suffix={s.suffix}
+                />
+              </Tooltip>
+            ) : (
+              <Statistic
+                data-testid={s.testId}
+                title={s.label}
+                value={s.value}
+                suffix={s.suffix}
+              />
+            )}
+            {s.foot ? <div className="sysd-stat-foot">{s.foot}</div> : null}
           </Card>
-        </Col>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title={
-                <Tooltip title={t('projects.detail.stat.appsHint')}>
-                  <span>{t('projects.detail.stat.apps')}</span>
-                </Tooltip>
-              }
-              value={summary?.applicationCount ?? 0}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic title={t('projects.detail.stat.members')} value={summary?.memberCount ?? 0} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title={t('projects.detail.stat.executions7d')}
-              value={summary?.executionsLast7d ?? 0}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title={t('projects.detail.stat.failed7d')}
-              value={summary?.failedExecutionsLast7d ?? 0}
-              suffix={
-                (summary?.timeoutExecutionsLast7d ?? 0) > 0
-                  ? t('projects.detail.stat.timeoutSuffix', {
-                      count: summary?.timeoutExecutionsLast7d ?? 0,
-                    })
-                  : undefined
-              }
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
-            <Statistic
-              title={t('projects.detail.stat.failureRate')}
-              value={failureRateValue}
-              suffix={summary?.failureRate === null || summary?.failureRate === undefined ? undefined : '%'}
-            />
-          </Card>
-        </Col>
-      </Row>
+        ))}
+      </div>
 
-      <Card
-        size="small"
-        title={t('projects.detail.recentFailures.title')}
-        style={{ marginBottom: 16 }}
-      >
-        <Table<ProjectSummaryRecentFailure>
-          rowKey="id"
-          size="small"
-          columns={failureColumns}
-          dataSource={failures}
-          pagination={false}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('projects.detail.recentFailures.empty')} /> }}
-        />
-      </Card>
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('projects.detail.recentFailures.title')}</h2>
+          </div>
+        </div>
+        <div className="cx-card-body cx-card-body--table sys-table-flush">
+          <Table<ProjectSummaryRecentFailure>
+            rowKey="id"
+            size="small"
+            columns={failureColumns}
+            dataSource={failures}
+            scroll={{ x: 860 }}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={t('projects.detail.recentFailures.empty')}
+                />
+              ),
+            }}
+          />
+        </div>
+      </section>
 
-      <Card size="small" title={t('projects.detail.recentActivity.title')}>
-        <Table<ProjectSummaryRecentExecution>
-          rowKey="id"
-          size="small"
-          columns={activityColumns}
-          dataSource={activity}
-          pagination={false}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('projects.detail.recentActivity.empty')} /> }}
-        />
-      </Card>
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('projects.detail.recentActivity.title')}</h2>
+          </div>
+        </div>
+        <div className="cx-card-body cx-card-body--table sys-table-flush">
+          <Table<ProjectSummaryRecentExecution>
+            rowKey="id"
+            size="small"
+            columns={activityColumns}
+            dataSource={activity}
+            scroll={{ x: 640 }}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={t('projects.detail.recentActivity.empty')}
+                />
+              ),
+            }}
+          />
+        </div>
+      </section>
     </div>
   );
 }

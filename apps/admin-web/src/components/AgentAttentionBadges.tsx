@@ -16,7 +16,7 @@
  * 判据（卡住）见 `docs/observability/agent-stalled-criterion.md`。
  */
 import { useEffect, useState } from "react";
-import { Space, Tag } from "antd";
+import { Tag } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
@@ -132,7 +132,18 @@ export default function AgentAttentionBadges({
     else navigate(agentAttentionPath(kind));
   };
   return (
-    <Space size={4}>
+    /*
+     * QUEUE-PAGES-V5：容器从 antd `<Space>` 换成页级 `cx-stat-grid`。
+     *
+     * 原形态是五个 `<Badge>`（红点上标）+ 一条清除标签挤在一行：数字与标签互相
+     * 覆盖，五个不同口径读起来像一串红字。现在每个徽标自带 `cx-stat` 格
+     * （标签/数值两行、整格可点），栅格按可用宽度自适应列数 ⇒ 窄屏自动 2×2/1 列，
+     * 不再需要页面侧各写一份堆叠样式。
+     *
+     * 空态：五个徽标都可能静默（真的读到 0 / 让位给停摆），此时 `:empty` 的栅格
+     * 不占高度（`gap` 不作用于无子项容器）。
+     */
+    <div className="cx-stat-grid qp-attention">
       <PendingTakeoverBadge refreshToken={refreshToken} onJump={onShowPending} />
       <StalledBadge refreshToken={refreshToken} onJump={onShowStalled} />
       <BacklogBadge refreshToken={refreshToken} onJump={jump("backlog", onShowBacklog)} />
@@ -140,12 +151,13 @@ export default function AgentAttentionBadges({
       {/* R207：空转与停摆**互补**（停摆在册却不再消费）；后端已做让位，
           本徽标在 `suppressedBy === "queue-stall"` 时**静默**（见组件头注）。 */}
       <QueueIdleBadge refreshToken={refreshToken} onJump={jump("queue-idle", onShowQueueIdle)} />
-      {/* 「只看卡住」必须有清除入口 —— 否则点了徽标就「回不去了」。 */}
+      {/* 「只看卡住」必须有清除入口 —— 否则点了徽标就「回不去了」。
+          它是筛选状态而非计数 ⇒ 不进计数格，单独一条可关闭 chip。 */}
       {stalledOnly ? (
         <Tag closable color="orange" onClose={onClearStalled}>
           {t("agents.stalled.onlyStalled")}
         </Tag>
       ) : null}
-    </Space>
+    </div>
   );
 }
