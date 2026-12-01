@@ -1,25 +1,31 @@
 /**
- * 主时间线：步骤、工具调用、审批卡、错误/等待提示统一在中间栏可读。
+ * Console V5 —— 会话态时间线（对话优先、技术细节默认收起）。
  *
- * ApprovalList 同时被 Timeline 与 Inspector 消费：主时间线内联是默认审批入口，
- * 移动端抽屉收起时也能直接批准/拒绝；Inspector 保留镜像供管理员对照产物。
+ * 结构：状态 chips 行 → 头像 + 内容列的消息流（user 反向 + surface-2 气泡）
+ * → 审批卡（左侧 warning 条）→ 执行过程折叠（步骤 / 工具调用，默认收起）
+ * → 回到最新。
+ *
+ * 行为逐字保留：审批命令按 callId 关联 argsRaw（同名工具不串单）、
+ * 新审批自动跟到底、滚动离心判定、终态结论卡、重试入口。
  */
-import { useState } from 'react';
-import { Alert, Button, Collapse, Space, Tag, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Collapse, Typography } from 'antd';
 import {
-  DownOutlined,
+  ArrowDownOutlined,
+  BulbOutlined,
   LoadingOutlined,
-  RightOutlined,
+  RobotOutlined,
+  SettingOutlined,
+  ThunderboltOutlined,
+  ToolOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '../MarkdownView';
 import { clip, formatTime, statusTone } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
-import {
-  approvalStatusLabel,
-  sessionStatusLabel,
-  toolStatusLabel,
-} from './statusLabel';
+import { approvalStatusLabel, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+
 import type {
   WorkbenchApprovalDecision,
   WorkbenchApprovalItem,
@@ -30,7 +36,8 @@ import type {
 
 const { Text } = Typography;
 
-/** 后端契约尚未把 callId/argsRaw 写进共享 DTO：此处只读扩展字段，缺则静默降级。 */
+export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
+
 type ApprovalWithCall = WorkbenchApprovalItem & { callId?: string | null };
 type ToolCallWithRaw = WorkbenchToolCall & { callId?: string | null; argsRaw?: unknown };
 
@@ -45,11 +52,29 @@ function stepRoleLabel(t: (k: string) => string, role: string): string {
   }
 }
 
-/**
- * 用 callId（不是数组序号、不是同名工具猜测）关联审批单与工具调用，
- * 从 argsRaw 抽出 shell command / terminal_send.text。解析失败返回 null，
- * 调用方不渲染任何占位垃圾。
- */
+/** 角色 → 头像图标；纯装饰，role 文案仍由 aria/text 承载。 */
+function roleIcon(role: string) {
+  switch (role) {
+    case 'user': return <UserOutlined aria-hidden />;
+    case 'assistant': return <ThunderboltOutlined aria-hidden />;
+    case 'reasoning': return <BulbOutlined aria-hidden />;
+    case 'tool': return <ToolOutlined aria-hidden />;
+    case 'system': return <SettingOutlined aria-hidden />;
+    default: return <RobotOutlined aria-hidden />;
+  }
+}
+
+/** statusTone → console-v5 状态 pill 修饰类。 */
+function pillClass(tone: string): string {
+  switch (tone) {
+    case 'success': return 'cx-pill cx-pill--success';
+    case 'warning': return 'cx-pill cx-pill--warning';
+    case 'error': return 'cx-pill cx-pill--danger';
+    case 'processing': return 'cx-pill cx-pill--info';
+    default: return 'cx-pill';
+  }
+}
+
 function approvalCommandOf(
   approval: WorkbenchApprovalItem,
   toolCalls: readonly WorkbenchToolCall[],
@@ -60,11 +85,7 @@ function approvalCommandOf(
   if (!call) return null;
   let args: unknown = (call as ToolCallWithRaw).argsRaw;
   if (typeof args === 'string') {
-    try {
-      args = JSON.parse(args);
-    } catch {
-      return null;
-    }
+    try { args = JSON.parse(args); } catch { return null; }
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
   const raw = args as Record<string, unknown>;
@@ -84,30 +105,37 @@ function toolDuration(call: WorkbenchToolCall): string | null {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
+/**
+ * 三种密度：
+ *   user      气泡右对齐，最大 86% 宽；
+ *   assistant 无气泡、整行宽（正文才是主体）；
+ *   tool      紧凑单行（图标 20px + 弱化正文），不再和对话抢同一份视觉重量。
+ */
 function StepCard({ step }: { step: WorkbenchStep }) {
   const { t } = useTranslation();
   const body = step.content || step.contentPreview || '';
   const isUser = step.role === 'user';
+  const isAssistant = step.role === 'assistant';
+  const dense = !isUser && !isAssistant;
+  const modifier = isUser ? ' cxwb-msg--user' : isAssistant ? ' cxwb-msg--assistant' : ' cxwb-msg--tool cxwb-msg--compact';
   return (
     <div
       data-testid="workbench-step"
-      style={{
-        padding: 10,
-        borderRadius: 8,
-        background: isUser ? 'rgba(22,119,255,0.055)' : 'rgba(127,127,127,0.055)',
-        border: '1px solid rgba(127,127,127,0.12)',
-      }}
+      data-role={step.role}
+      className={`cxwb-msg${modifier}`}
     >
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-        <Tag color={isUser ? 'blue' : 'default'} style={{ marginInlineEnd: 0 }}>
-          {stepRoleLabel(t, step.role)}
-        </Tag>
-        <Text type="secondary" style={{ fontSize: 11 }}>#{step.seq}</Text>
-        <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
-          {formatTime(step.createdAt)}
-        </Text>
+      <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon(step.role)}</span>
+      <div className="cxwb-msg-main">
+        <div className="cxwb-msg-head">
+          <span className="cxwb-msg-role">{stepRoleLabel(t, step.role)}</span>
+          <span className="cxwb-msg-time">{formatTime(step.createdAt)}</span>
+        </div>
+        <div className="cxwb-msg-body">
+          {body
+            ? (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
+            : <Text type="secondary">{t('workbench.timeline.emptyStep')}</Text>}
+        </div>
       </div>
-      {body ? <MarkdownView source={body} /> : <Text type="secondary">{t('workbench.timeline.emptyStep')}</Text>}
     </div>
   );
 }
@@ -116,37 +144,42 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
   const { t } = useTranslation();
   const duration = toolDuration(call);
   return (
-    <div data-testid="workbench-tool-card" style={{ border: '1px solid rgba(127,127,127,0.16)', borderRadius: 8 }}>
-      <Collapse
-        ghost
-        items={[{
-          key: 'tool',
-          label: (
-            <Space size={6} wrap>
-              <Text strong style={{ fontSize: 13 }}>{call.toolName}</Text>
-              <Tag color={statusTone(call.status)}>{toolStatusLabel(t, call.status)}</Tag>
-              {duration ? <Text type="secondary" style={{ fontSize: 11 }}>{duration}</Text> : null}
-              {call.errorSummary ? <Text type="danger" style={{ fontSize: 11 }}>{clip(call.errorSummary, 120)}</Text> : null}
-            </Space>
-          ),
-          children: (
-            <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-              <div>
-                <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.tool.args')}</Text>
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>
-                  {call.argsPreview || t('workbench.timeline.none')}
-                </pre>
-              </div>
-              <div>
-                <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.tool.output')}</Text>
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>
-                  {call.outputPreview || t('workbench.timeline.none')}
-                </pre>
-              </div>
-            </Space>
-          ),
-        }]}
-      />
+    <div data-testid="workbench-tool-card" className="cxwb-msg cxwb-msg--tool">
+      <span className="cxwb-msg-avatar" aria-hidden="true"><ToolOutlined /></span>
+      <div className="cxwb-msg-main">
+        <div className="cxwb-msg-fold">
+          <Collapse
+            ghost
+            items={[{
+              key: 'tool',
+              label: (
+                <span className="cxwb-fold-label">
+                  <Text strong>{call.toolName}</Text>
+                  <span className={pillClass(statusTone(call.status))}>{toolStatusLabel(t, call.status)}</span>
+                  {duration ? <span className="cxwb-msg-time">{duration}</span> : null}
+                  {call.errorSummary ? <Text type="danger" className="cxwb-msg-time">{clip(call.errorSummary, 120)}</Text> : null}
+                </span>
+              ),
+              children: (
+                <div className="cxwb-fold-body">
+                  <div>
+                    <Text type="secondary" className="cxwb-msg-time">{t('workbench.tool.args')}</Text>
+                    <pre className="cxwb-code">
+                      {call.argsPreview || t('workbench.timeline.none')}
+                    </pre>
+                  </div>
+                  <div>
+                    <Text type="secondary" className="cxwb-msg-time">{t('workbench.tool.output')}</Text>
+                    <pre className="cxwb-code">
+                      {call.outputPreview || t('workbench.timeline.none')}
+                    </pre>
+                  </div>
+                </div>
+              ),
+            }]}
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -160,50 +193,55 @@ function ApprovalCard({
   item: WorkbenchApprovalItem;
   command: string | null;
   acting: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalDecision) => void;
+  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
 }) {
   const { t } = useTranslation();
   const showDigest = Boolean(item.argsDigest);
   return (
     <div
       data-testid="workbench-approval-card"
-      style={{ border: '1px solid rgba(250,173,20,0.45)', borderRadius: 8, padding: 10 }}
+      data-approval-key={item.approvalKey}
+      tabIndex={-1}
+      className="cxwb-approval"
     >
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-        <Text strong style={{ fontSize: 13 }}>{item.toolName}</Text>
-        <Tag color={statusTone(item.status)}>{approvalStatusLabel(t, item.status)}</Tag>
+      <div className="cxwb-approval-head">
+        <span className="cxwb-approval-title">{item.toolName}</span>
+        <span className={item.status === 'pending' ? 'cx-pill cx-pill--warning' : pillClass(statusTone(item.status))}>
+          {approvalStatusLabel(t, item.status)}
+        </span>
       </div>
       {command ? (
-        <Text
-          data-testid="workbench-approval-command"
-          style={{ fontSize: 12, display: 'block', marginBottom: 6, wordBreak: 'break-all' }}
-        >
+        <Text data-testid="workbench-approval-command" className="cxwb-approval-command">
           {t('workbench.approval.willRun', { command })}
         </Text>
       ) : null}
       {item.reason ? (
-        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
-          {item.reason}
-        </Text>
+        <Text className="cxwb-approval-reason">{item.reason}</Text>
       ) : null}
-      <Collapse
-        ghost
-        items={[{
-          key: 'digest',
-          label: <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.approval.digest')}</Text>,
-          children: (
-            <pre style={{ margin: 0, fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-              {showDigest ? item.argsDigest : t('workbench.approval.noDigest')}
-            </pre>
-          ),
-        }]}
-      />
+      <div className="cxwb-msg-fold">
+        <Collapse
+          ghost
+          items={[{
+            key: 'digest',
+            label: <Text type="secondary" className="cxwb-msg-time">{t('workbench.approval.digest')}</Text>,
+            children: (
+              <dl className="cxwb-approval-digest-body">
+                <dt>{t('workbench.tool.args')}</dt>
+                <dd>{showDigest ? item.argsDigest : t('workbench.approval.noDigest')}</dd>
+              </dl>
+            ),
+          }]}
+        />
+      </div>
       {item.status === 'pending' ? (
-        <Space size={4} style={{ marginTop: 6 }} wrap>
+        <div className="cxwb-approval-actions" role="group" aria-label={t('workbench.approval.digest')}>
           {item.canDecide ? (
             <>
-              <Button size="small" type="primary" loading={acting} onClick={() => onDecide(item.approvalKey, 'grant')}>
-                {t('workbench.approval.grant')}
+              <Button size="small" type="primary" className="wb2-cta-token" loading={acting} title={t('workbench.approval.grant')} onClick={() => onDecide(item.approvalKey, 'grant')}>
+                {t('workbench.approval.grantOnce')}
+              </Button>
+              <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'grant-session')}>
+                {t('workbench.approval.grantSession')}
               </Button>
               <Button size="small" danger loading={acting} onClick={() => onDecide(item.approvalKey, 'deny')}>
                 {t('workbench.approval.deny')}
@@ -216,16 +254,16 @@ function ApprovalCard({
             </Button>
           ) : null}
           {!item.canDecide && !item.canWithdraw ? (
-            <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.approval.noAction')}</Text>
+            <Text type="secondary" className="cxwb-approval-meta">{t('workbench.approval.noAction')}</Text>
           ) : null}
           {item.reviewUrl ? (
             <Button size="small" type="link" href={item.reviewUrl} target="_blank" rel="noreferrer">
               {t('workbench.approval.review')}
             </Button>
           ) : null}
-        </Space>
+        </div>
       ) : (
-        <Text type="secondary" style={{ fontSize: 11 }}>
+        <Text type="secondary" className="cxwb-approval-meta">
           {item.decidedBy ? t('workbench.approval.decidedBy', { user: item.decidedBy }) : null}
         </Text>
       )}
@@ -237,91 +275,197 @@ export interface WorkbenchTimelineProps {
   detail: WorkbenchSessionDetail;
   live: boolean;
   actingKey: string | null;
-  onDecide: (key: string, decision: WorkbenchApprovalDecision) => void;
+  sessionAutoGrant?: boolean;
+  onDisableAutoGrant?: () => void;
+  hideError?: boolean;
+  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
   onRetry: (text: string) => void;
 }
 
 export default function WorkbenchTimeline({
-  detail, live, actingKey, onDecide, onRetry,
+  detail, live, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
+  hideError = false, onDecide, onRetry,
 }: WorkbenchTimelineProps) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(true);
+  const [processOpen, setProcessOpen] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const approvalCountRef = useRef(detail.approvalItems.length);
   const isTerminal = isTerminalStatus(detail.status);
-  const lastUserStep = [...detail.steps].reverse().find((s) => s.role === 'user');
+  const userSteps = detail.steps.filter((s) => s.role === 'user');
+  const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
+  const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
+  const lastUserStep = userSteps[userSteps.length - 1];
+  const conclusionText = typeof detail.conclusion === 'string'
+    ? detail.conclusion
+    : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
+  /** 需要人在主时间线里处置的审批数：决定是否给「下一步」引导行。 */
+  const pendingForUser = detail.approvalItems.filter(
+    (item) => item.status === 'pending' && (item.canDecide || item.canWithdraw),
+  ).length;
+  const contentKey = [
+    detail.steps.length,
+    detail.toolCalls.length,
+    detail.approvalItems.length,
+    conclusionText.length,
+    detail.errorMessage ?? '',
+  ].join(':');
+
+  useEffect(() => {
+    if (detail.approvalItems.length > approvalCountRef.current) setFollow(true);
+    approvalCountRef.current = detail.approvalItems.length;
+  }, [detail.approvalItems.length]);
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (node && follow) node.scrollTop = node.scrollHeight;
+  }, [contentKey, follow]);
+  /**
+   * 首帧贴底不够：审批卡里的 Collapse 展开后才落定高度，直接读 scrollHeight
+   * 会停在「差几十像素」的位置（实测 1440×900 下 scrollTop=191 / 应 276），
+   * 表现为刚进来就看不到最新一条。下一帧再贴一次，并在容器尺寸变化时补。
+   */
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node || !follow) return undefined;
+    let raf = 0;
+    const pin = () => { node.scrollTop = node.scrollHeight; };
+    raf = requestAnimationFrame(() => { pin(); raf = requestAnimationFrame(pin); });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => { if (follow) pin(); });
+      observer.observe(node);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+    };
+  }, [contentKey, follow]);
+  const onScroll = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+    setFollow(nearBottom);
+  };
 
   return (
-    <div data-testid="workbench-timeline" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
-        <Button
-          type="text"
-          size="small"
-          onClick={() => setExpanded((v) => !v)}
-          icon={expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
-        >
-          {expanded ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
-        </Button>
-        <Tag color={statusTone(detail.status)}>{sessionStatusLabel(t, detail.status)}</Tag>
-        {detail.phase ? <Tag>{detail.phase}</Tag> : null}
-        {live ? (
-          <Tag icon={<LoadingOutlined />} color="processing">{t('workbench.timeline.live')}</Tag>
-        ) : null}
-        <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
+    <div className="cxwb-timeline wb-ux-timeline" data-testid="workbench-timeline">
+      <div className="cxwb-timeline-head">
+        <div className="cxwb-timeline-headrow wb-ux-timeline-headrow">
+          <span className={pillClass(statusTone(detail.status))}>{sessionStatusLabel(t, detail.status)}</span>
+          {detail.phase ? <span className="cx-pill">{detail.phase}</span> : null}
+          {live ? (
+            <span className="cx-pill cx-pill--info">
+              <LoadingOutlined aria-hidden />
+              {t('workbench.timeline.live')}
+            </span>
+          ) : null}
+          {sessionAutoGrant ? (
+            <span className="cx-pill cx-pill--warning" data-testid="workbench-auto-grant-tag">
+              {t('workbench.approval.sessionPolicyOn')}
+              {onDisableAutoGrant ? (
+                <Button type="link" size="small" onClick={onDisableAutoGrant} data-testid="workbench-auto-grant-stop">
+                  {t('workbench.approval.sessionPolicyOff')}
+                </Button>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+        <span className="cxwb-timeline-count">
           {t('workbench.timeline.steps', { count: detail.stepCount ?? detail.steps.length })}
-        </Text>
+        </span>
       </div>
 
-      {detail.errorMessage ? (
-        <Alert
-          type="error"
-          showIcon
-          title={detail.errorMessage}
-          style={{ marginBottom: 10 }}
-          action={lastUserStep?.content ? (
-            <Button size="small" onClick={() => onRetry(lastUserStep.content || '')}>
-              {t('workbench.action.retry')}
-            </Button>
-          ) : undefined}
-        />
-      ) : null}
-      {detail.waitingFor ? (
-        <Alert type="warning" showIcon title={detail.waitingFor} style={{ marginBottom: 10 }} />
-      ) : null}
-      {/* 默认审批入口：折叠抽屉/移动端也能处置，Inspector 只保留镜像。 */}
-      <ApprovalList
-        items={detail.approvalItems}
-        toolCalls={detail.toolCalls}
-        actingKey={actingKey}
-        onDecide={onDecide}
-      />
-      {isTerminal && detail.conclusion ? (
-        <Alert
-          type="info"
-          showIcon
-          title={t('workbench.timeline.conclusion')}
-          description={typeof detail.conclusion === 'string' ? detail.conclusion : JSON.stringify(detail.conclusion)}
-          style={{ marginBottom: 10 }}
-        />
-      ) : null}
+      <div className="cxwb-timeline-inner">
+        <div className="cxwb-timeline-scroll wb-ux-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
+          {!hideError && detail.errorMessage ? (
+            <Alert
+              type="error"
+              showIcon
+              title={detail.errorMessage}
+              className="cxwb-timeline-alert"
+              action={lastUserStep?.content ? (
+                <Button size="small" onClick={() => onRetry(lastUserStep.content || '')}>
+                  {t('workbench.action.retry')}
+                </Button>
+              ) : undefined}
+            />
+          ) : null}
+          {detail.waitingFor ? (
+            <Alert type="warning" showIcon title={detail.waitingFor} className="cxwb-timeline-alert" />
+          ) : null}
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
-        {expanded ? (
-          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-            {detail.steps.length === 0 ? (
-              <Text type="secondary">{t('workbench.timeline.empty')}</Text>
-            ) : detail.steps.map((step) => <StepCard key={step.seq} step={step} />)}
-            {detail.toolCalls.length > 0 ? (
-              <div>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('workbench.timeline.tools', { count: detail.toolCalls.length })}
-                </Text>
-                <Space orientation="vertical" size={6} style={{ width: '100%', marginTop: 6 }}>
-                  {detail.toolCalls.map((call, idx) => (
-                    <ToolCard key={call.id ?? `${call.toolName}-${idx}`} call={call} />
-                  ))}
-                </Space>
+          <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
+          {lastUserStep ? <StepCard step={lastUserStep} /> : null}
+          {assistantSteps.length > 0 ? assistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {isTerminal && conclusionText ? (
+            <div className="cxwb-msg">
+              <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
+              <div className="cxwb-msg-main">
+                <div className="cxwb-msg-head">
+                  <span className="cxwb-msg-role">{t('workbench.timeline.conclusion')}</span>
+                </div>
+                <div className="cxwb-msg-body">{conclusionText}</div>
               </div>
-            ) : null}
-          </Space>
+            </div>
+          ) : null}
+          {detail.steps.length === 0 && !lastUserStep && !conclusionText ? (
+            <Text type="secondary">{t('workbench.timeline.empty')}</Text>
+          ) : null}
+
+          <ApprovalList
+            items={detail.approvalItems}
+            toolCalls={detail.toolCalls}
+            actingKey={actingKey}
+            onDecide={onDecide}
+          />
+          {pendingForUser > 0 ? (
+            <div className="cxwb-timeline-next" data-testid="workbench-timeline-next-action">
+              <span className="cxwb-timeline-next-dot" aria-hidden="true" />
+              {t('console.wb.dockHint')}
+            </div>
+          ) : null}
+
+          {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
+            <div className="cxwb-msg-fold cxwb-process-fold">
+              <Collapse
+                ghost
+                activeKey={processOpen ? ['process'] : []}
+                onChange={(keys) => setProcessOpen(Array.isArray(keys) ? keys.includes('process') : keys === 'process')}
+                items={[{
+                  key: 'process',
+                  label: (
+                    <span className="cxwb-fold-label">
+                      <Text strong>{t('workbench.v2.executionDetails')}</Text>
+                      <Text type="secondary" className="cxwb-msg-time">
+                        {processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
+                      </Text>
+                      <Text type="secondary" className="cxwb-msg-time">
+                        {t('workbench.timeline.tools', { count: detail.toolCalls.length })}
+                      </Text>
+                    </span>
+                  ),
+                  children: (
+                    <div className="cxwb-fold-body">
+                      {processSteps.map((step) => <StepCard key={step.seq} step={step} />)}
+                      {detail.toolCalls.map((call, idx) => (
+                        <ToolCard key={call.id ?? `${call.toolName}-${idx}`} call={call} />
+                      ))}
+                    </div>
+                  ),
+                }]}
+              />
+            </div>
+          ) : null}
+        </div>
+        {!follow ? (
+          <Button
+            className="cxwb-back-latest wb-ux-back-latest"
+            icon={<ArrowDownOutlined aria-hidden />}
+            data-testid="workbench-timeline-back-latest"
+            onClick={() => { setFollow(true); if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }}
+          >
+            {t('workbench.timeline.backToLatest')}
+          </Button>
         ) : null}
       </div>
     </div>
@@ -337,20 +481,33 @@ export function ApprovalList({
   items: WorkbenchApprovalItem[];
   toolCalls?: readonly WorkbenchToolCall[];
   actingKey: string | null;
-  onDecide: (key: string, decision: WorkbenchApprovalDecision) => void;
+  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
 }) {
+  const { t } = useTranslation();
   if (items.length === 0) return null;
   return (
-    <Space orientation="vertical" size={8} style={{ width: '100%', marginBottom: 10 }}>
-      {items.map((item) => (
-        <ApprovalCard
-          key={item.approvalKey}
-          item={item}
-          command={approvalCommandOf(item, toolCalls)}
-          acting={actingKey === item.approvalKey}
-          onDecide={onDecide}
-        />
-      ))}
-    </Space>
+    <div className="wb-ux-approval-list">
+      <Collapse
+        ghost
+        defaultActiveKey={['items']}
+        items={[{
+          key: 'items',
+          label: <span className="cxwb-section-title">{t('workbench.inspector.approvals', { count: items.length })}</span>,
+          children: (
+            <div className="cxwb-approval-list">
+              {items.map((item) => (
+                <ApprovalCard
+                  key={item.approvalKey}
+                  item={item}
+                  command={approvalCommandOf(item, toolCalls)}
+                  acting={actingKey === item.approvalKey}
+                  onDecide={onDecide}
+                />
+              ))}
+            </div>
+          ),
+        }]}
+      />
+    </div>
   );
 }

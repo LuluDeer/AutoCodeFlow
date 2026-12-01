@@ -1,8 +1,7 @@
 /**
- * Legacy plan preview/commit/run flow, retained for existing behavior and
- * test contracts. Kept as a separate component so WorkbenchPage stays focused
- * on the 3-pane shell. Own i18n keys/test IDs are unchanged; the slice-E1
- * convert CTA arrives as a ready-made `convertAction` node from the page.
+ * RETIRED — 旧版草稿 / 预览确认双轨组件。WorkbenchPage 已不再 import / 渲染本文件，
+ * 单一流程为「自然语言输入 → 会话时间线 → 审批/工具调用处置 → 完成」。
+ * 文件保留仅为避免外部直接引用断裂；后续可整体删除。
  */
 import type { ReactNode } from 'react';
 import type { PreviewPlanResult, WorkbenchCadence } from '../../api/workbench';

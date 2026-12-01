@@ -1,9 +1,18 @@
-/** ALLOW: 业务主路径改造：提问即出卡 + 方案卡渲染 + 草稿发布进度卡集中在同页，WorkbenchPage 函数体 401 行；拆分属独立重构任务。 */
+/**
+ * 工作台单一流程：自然语言输入 → 会话时间线 → 审批/工具调用处置 → 完成。
+ * 旧版草稿/预览确认双轨（LegacyFlow / planCard / draftCard / 下部折叠区）已下线；
+ * 后端 convert/rewind 能力保留，但页面只提供一种 UI。
+ * Console V5：样式由 console-v5.css（页面设计系统）+ workbench-v5.css（本页细节）
+ * 承担；workbench-v2.css 只保留 wb2-primary / wb2-cta-token 与 v4-page 兼容钩子。
+ * data-testid / wb-ux-* 钩子逐字保留。
+ */
+import '../styles/workbench-v2.css';
+import '../styles/console-v5.css';
+import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Alert, Button, Card, Collapse, message, Space, Tag, Timeline, Typography } from 'antd';
+import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore } from '../store/auth';
+import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
@@ -15,44 +24,53 @@ import {
   useWorkbenchSession,
   type WorkbenchAnchor,
 } from '../hooks/useWorkbenchSession';
-import LegacyFlow from './workbench/LegacyFlow';
 import WorkbenchCenter from './workbench/WorkbenchCenter';
 import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
-import { sopsApi } from '../api/sops';
-import { formatDateTime } from '../utils/timeFormat';
+import { LAYOUT_TOKENS } from '../theme/tokens';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
 
-/** USER 不进 ADMIN-only 的 /sops：深链落到自己的工作台会话 + 草稿标识。 */
+/** USER 深链落回自己的工作台会话；后端地址函数保留，供深链构造与回归使用。 */
 export function workbenchDraftPath(sessionId: string, sopId: string): string {
   const params = new URLSearchParams({ session: sessionId, draft: sopId });
   return `/workbench?${params.toString()}`;
 }
 
-/** 草稿状态文案只从真实读面派生；URL 上的 ?draft= 不参与判定。 */
-function draftStateText(
-  status: string,
-  published: boolean,
-  t: import('i18next').TFunction,
-): string {
-  if (published || status === 'published') return t('workbench.bizcard.draftStatusPublished');
-  if (status === 'draft') return t('workbench.bizcard.draftWaitingApproval');
-  return t('workbench.bizcard.draftStatusOther', { status });
+const WORKBENCH_REPLAY_LIMIT = 5000;
+
+function historyTruncatedNotice(t: import('i18next').TFunction) {
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      data-testid="workbench-history-truncated"
+      title={t('workbench.history.truncated', { count: WORKBENCH_REPLAY_LIMIT })}
+      style={{ marginBottom: 'var(--space-sm)' }}
+    />
+  );
+}
+
+function cancelConfirmationText(t: import('i18next').TFunction) {
+  return {
+    description: t('workbench.cancel.confirmDescription'),
+    okText: t('workbench.cancel.confirmOk'),
+    cancelText: t('workbench.cancel.confirmCancel'),
+  };
 }
 
 export default function WorkbenchPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const isAdmin = useAuthStore((s) => s.user?.role) === 'admin';
   const [railOpen, setRailOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(!isMobile);
-  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [actingKey, setActingKey] = useState<string | null>(null);
+  // 窄屏下中栏的「检查面板」入口要打开的是抽屉（壳层自己持有抽屉状态），
+  // 所以用序号把「用户点了」这个事件传下去，而不是只翻 inspectorOpen。
+  const [inspectorRequest, setInspectorRequest] = useState(0);
   const [terminalNotice, setTerminalNotice] = useState<string | null>(null);
   const [starter, setStarter] = useState<Starter>(EMPTY_STARTER);
   const [restoredAnchor, setRestoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
@@ -72,12 +90,27 @@ export default function WorkbenchPage() {
   const sessionCtl = useWorkbenchSession(useCallback(() => activeAnchor, [activeAnchor]));
   sessionResetRef.current = sessionCtl.reset;
 
-  const { detail, streamStatus, sessionId, session } = sessionCtl;
-  const location = useLocation();
-  const draftParam = new URLSearchParams(location.search).get('draft');
+  const { detail, streamStatus, sessionId } = sessionCtl;
   const running = Boolean(detail && isRecoverableStatus(detail.status));
   const isLive = streamStatus === 'live' && running;
   const terminal = Boolean(detail && isTerminalStatus(detail.status));
+  // 检查面板的显隐按会话记忆；宽屏常驻三栏，中窄屏只记忆「启用」而不自动弹抽屉。
+  const inspectorStorageKey = sessionId ? `workbench.inspector.${sessionId}` : 'workbench.inspector.default';
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(inspectorStorageKey);
+      if (saved !== null) setInspectorOpen(saved === '1');
+    } catch {
+      /* 存储不可用时保留默认态 */
+    }
+  }, [inspectorStorageKey]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(inspectorStorageKey, inspectorOpen ? '1' : '0');
+    } catch {
+      /* 存储不可用时不影响本次会话 */
+    }
+  }, [inspectorStorageKey, inspectorOpen]);
   /** 终态会话不允许追加：后端会回 rejected_terminal，前端先本地挡住并给明确出口。 */
   const rejectIfTerminal = () => {
     if (!terminal) return false;
@@ -105,8 +138,7 @@ export default function WorkbenchPage() {
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
     if (Object.keys(draft.params).length > 0) context.params = draft.params;
     if (draft.attachmentNames.length > 0) context.attachments = draft.attachmentNames;
-    // 提问即出卡：chat 会话照常创建；同一句话并行走 previewPlan 在主区出规则草案卡。
-    // 不接 AI 开关（前端无此开关），绝不声称 LLM 已理解需求。
+    // 提问即出规则草案：同一句话并行走 previewPlan；不接 AI 开关，不声称 LLM 已理解。
     const cardParams: Record<string, string> = {};
     for (const [key, value] of Object.entries(draft.params)) {
       if (key.trim() && value.trim()) cardParams[key.trim()] = value.trim();
@@ -126,9 +158,62 @@ export default function WorkbenchPage() {
     }
   };
 
-  const handleDecide = (key: string, decision: 'grant' | 'deny' | 'withdraw') => {
+  // 会话级自动允许：仅前端策略，后端仍逐单收到 grant；策略随会话切换而重置。
+  const [sessionAutoGrant, setSessionAutoGrant] = useState(false);
+  const [autoGrantFailedKeys, setAutoGrantFailedKeys] = useState<string[]>([]);
+  const autoGrantKeysRef = useRef<Set<string>>(new Set());
+  const autoGrantAttemptRef = useRef<Set<string>>(new Set());
+  const lastActionErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    autoGrantKeysRef.current = new Set();
+    autoGrantAttemptRef.current = new Set();
+    setAutoGrantFailedKeys([]);
+    setSessionAutoGrant(false);
+  }, [sessionId]);
+
+  const handleDecide = (key: string, decision: 'grant' | 'deny' | 'withdraw' | 'grant-session') => {
+    if (decision === 'grant-session') {
+      setSessionAutoGrant(true);
+      autoGrantAttemptRef.current.add(key);
+    }
     setActingKey(key);
-    void sessionCtl.decideApproval(key, decision).finally(() => setActingKey(null));
+    void sessionCtl.decideApproval(key, decision === 'grant-session' ? 'grant' : decision).finally(() => setActingKey(null));
+  };
+
+  // 自动允许只处理「新出现且还没处置过」的待审批单；已处置的 key 永不重试，
+  // 避免后端 409 循环。用户可随时点 Timeline 上的停止按钮关闭策略。
+  useEffect(() => {
+    if (!sessionAutoGrant || !detail) return;
+    const pending = detail.approvalItems.filter(
+      (item) => item.status === 'pending' && item.canDecide && !autoGrantKeysRef.current.has(item.approvalKey),
+    );
+    if (pending.length === 0) return;
+    for (const item of pending) {
+      autoGrantKeysRef.current.add(item.approvalKey);
+      autoGrantAttemptRef.current.add(item.approvalKey);
+    }
+    pending.forEach((item) => handleDecide(item.approvalKey, 'grant'));
+    // handleDecide 每次渲染重建但闭包语义稳定；列进依赖会让每个 SSE 帧重跑 effect。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionAutoGrant, detail]);
+
+  // 自动允许失败不能永久停在「自动允许中」：把本轮已尝试的 key 从去重集合中摘掉，
+  // 关掉策略并给出重试出口；重试时这些 key 会被重新处理。
+  useEffect(() => {
+    const previous = lastActionErrorRef.current;
+    lastActionErrorRef.current = sessionCtl.actionError;
+    if (!sessionCtl.actionError || previous === sessionCtl.actionError) return;
+    if (autoGrantAttemptRef.current.size === 0) return;
+    const failed = [...autoGrantAttemptRef.current];
+    autoGrantAttemptRef.current.clear();
+    for (const key of failed) autoGrantKeysRef.current.delete(key);
+    setAutoGrantFailedKeys(failed);
+    setSessionAutoGrant(false);
+  }, [sessionCtl.actionError]);
+
+  const retryAutoGrant = () => {
+    setAutoGrantFailedKeys([]);
+    setSessionAutoGrant(true);
   };
 
   const handleRetry = (text: string) => {
@@ -136,57 +221,21 @@ export default function WorkbenchPage() {
     if (sessionId) void sessionCtl.sendMessage(text, 'followup');
   };
 
-  // 切片 E1（workbench→SOP 直连）：commit submitted + 已有工作台会话 + 本轮
-  // 存在 preview 锚点 ⇒ 展示次要 CTA。审批未 consumed 由后端 409 稳定码如实
-  // 拒绝（err.WORKBENCH_CONVERT_APPROVAL_NOT_CONSUMED 词条生成链已覆盖）。
-  // 成功：message 提示；ADMIN 直接 navigate 到 SOP 页深链；USER 落到自己的
-  // 工作台会话深链（/workbench?session=&draft=），不放宽 /sops 的 ADMIN 权限。
-  const convertReady = Boolean(
-    form.commitResult &&
-      form.approvalStatus === 'submitted' &&
-      sessionId &&
-      form.submittedInput &&
-      form.result?.cardHash,
-  );
-  const handleConvert = async () => {
-    if (!sessionId) return;
-    const saved = await form.handleConvertToSop(sessionId);
-    if (!saved) return;
-    message.success(t('workbench.convert.ok', { slug: saved.slug }));
-    if (isAdmin) navigate(saved.deeplink);
-  };
-  const convertAction = convertReady ? (
-    <Space orientation="vertical" size="small" style={{ marginTop: 12, width: '100%' }}>
-      <Button
-        size="small"
-        data-testid="workbench-convert-cta"
-        loading={form.converting}
-        onClick={() => void handleConvert()}
-      >
-        {t('workbench.convert.cta')}
-      </Button>
-      {form.convertError ? (
-        <Alert type="error" showIcon title={form.convertError} data-testid="workbench-convert-error" />
-      ) : null}
-      {!isAdmin && form.convertResult && sessionId ? (
-        <Space size={4} wrap>
-          <Typography.Link
-            href={workbenchDraftPath(sessionId, form.convertResult.sopId)}
-            data-testid="workbench-convert-user-link"
-            copyable
-          >
-            {t('diagwb.convert.openMine')}
-          </Typography.Link>
-          <Typography.Text
-            copyable={{ text: form.convertResult.deeplink }}
-            data-testid="workbench-convert-result"
-          >
-            {t('workbench.convert.ok', { slug: form.convertResult.slug })}
-          </Typography.Text>
-        </Space>
-      ) : null}
-    </Space>
-  ) : null;
+  const lastUserPrompt = [...(detail?.steps ?? [])].reverse().find((step) => step.role === 'user')?.content;
+  const aggregatedError = autoGrantFailedKeys.length > 0
+    ? t('workbench.approval.autoGrantPartialFailed')
+    : terminalNotice ?? sessionCtl.error ?? sessionCtl.actionError ?? detail?.errorMessage ?? null;
+  const aggregatedRetry = autoGrantFailedKeys.length > 0
+    ? retryAutoGrant
+    : detail?.errorMessage && lastUserPrompt
+      ? () => handleRetry(lastUserPrompt)
+      : undefined;
+
+  // 顶栏口径：会话总数优先用分页 total，进行中按与左栏一致的活跃状态集统计。
+  const sessionCount = sessionCtl.sessionsTotal > 0 ? sessionCtl.sessionsTotal : sessionCtl.sessions.length;
+  const activeCount = sessionCtl.sessions.filter(
+    (item) => item.status === 'running' || item.status === 'waiting_input' || item.status === 'waiting_approval',
+  ).length;
 
   const rail = (
     <WorkbenchSessionRail
@@ -208,8 +257,6 @@ export default function WorkbenchPage() {
   const inspector = (
     <WorkbenchInspector
       detail={detail}
-      actingKey={actingKey}
-      onDecide={handleDecide}
       verification={{ cardHash: form.result?.cardHash, policyGeneration: form.result?.policyGeneration }}
     />
   );
@@ -217,309 +264,63 @@ export default function WorkbenchPage() {
   const center = (
     <WorkbenchCenter
       detail={detail}
+      sessionId={sessionId}
       live={isLive}
       running={running}
       sending={sessionCtl.startingChat}
       actingKey={actingKey}
+      sessionAutoGrant={sessionAutoGrant}
+      onDisableAutoGrant={() => setSessionAutoGrant(false)}
+      hideError={Boolean(aggregatedError)}
       starterPrompt={starter.prompt}
       starterCadence={starter.cadence}
       seedToken={starter.token}
       onSend={handleSend}
       onCancel={() => void sessionCtl.cancel()}
+      cancelConfirmation={cancelConfirmationText(t)}
       onDecide={handleDecide}
       onRetry={handleRetry}
+      onOpenInspector={() => {
+        setInspectorOpen(true);
+        setInspectorRequest((n) => n + 1);
+      }}
     />
   );
 
-  // 提问即出卡：规则草案卡常驻主区，不再要求用户去折叠的高级模式重打一遍。
-  // 旧版高级模式自己渲染 WorkbenchPlanSection：展开时隐藏主区卡，避免同标题重复。
-  const planCard = form.result && !legacyOpen ? (
-    <Card
-      size="small"
-      data-testid="bizcard-plan-card"
-      title={<span>{t('workbench.bizcard.title')}</span>}
-      style={{ marginTop: 16 }}
-    >
-      <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-        <Typography.Text strong data-testid="bizcard-title">
-          {form.result.card.title}
-        </Typography.Text>
-        <Typography.Text type="secondary" data-testid="bizcard-rule-notice">
-          {t('workbench.bizcard.ruleDraftNotice')}
-        </Typography.Text>
-        <Space size={8} wrap>
-          <Tag
-            color={form.result.eligible ? 'green' : 'orange'}
-            data-testid="bizcard-eligible"
-          >
-            {t(form.result.eligible ? 'workbench.bizcard.eligibleYes' : 'workbench.bizcard.eligibleNo')}
-          </Tag>
-          <Typography.Text code copyable={{ text: form.result.cardHash }} data-testid="bizcard-hash">
-            {t('workbench.bizcard.cardHash', { hash: form.result.cardHash })}
-          </Typography.Text>
-        </Space>
-        {form.result.checks.filter((c) => c.status === 'fail').map((c) => (
-          <Typography.Text key={c.field} type="danger" data-testid="bizcard-failed-check">
-            {c.field}: {c.message}
-          </Typography.Text>
-        ))}
-        {form.error ? (
-          <Alert type="error" showIcon title={form.error} data-testid="bizcard-preview-error" />
-        ) : null}
-      </Space>
-    </Card>
-  ) : null;
-
-  // 草稿卡只认真实读面：本轮 convert 回执（status/published）或按 sopId 读回的
-  // SOP 状态。URL 上的 ?draft= 只是寻址参数，**不是**成功证据。
-  const draftSopId = form.convertResult?.sopId ?? draftParam;
-  const [fetchedDraft, setFetchedDraft] = useState<{
-    sopId: string;
-    status: string | null;
-    published: boolean;
-    updatedAt: string | null;
-    error: unknown;
-  }>({ sopId: '', status: null, published: false, updatedAt: null, error: null });
-  const [draftRetryToken, setDraftRetryToken] = useState(0);
-
-  useEffect(() => {
-    if (!draftSopId || form.convertResult) return;
-    const getSop = sopsApi.get;
-    if (typeof getSop !== 'function') {
-      setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: new Error('sop.get unavailable') });
-      return;
-    }
-    let alive = true;
-    setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: null });
-    void getSop(draftSopId)
-      .then((sop) => {
-        if (!alive) return;
-        const status = typeof sop?.status === 'string' && sop.status.trim() ? sop.status : null;
-        const updatedAt =
-          typeof sop?.updatedAt === 'string' ? sop.updatedAt
-          : typeof sop?.createdAt === 'string' ? sop.createdAt
-          : null;
-        setFetchedDraft({
-          sopId: draftSopId,
-          status,
-          published: status === 'published' || Boolean(sop?.currentVersion),
-          updatedAt,
-          error: status ? null : new Error('sop.status unavailable'),
-        });
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setFetchedDraft({ sopId: draftSopId, status: null, published: false, updatedAt: null, error: err });
-      });
-    return () => { alive = false; };
-  }, [draftSopId, draftRetryToken, form.convertResult]);
-
-  const convertTruth = form.convertResult;
-  const draftTruth = convertTruth
-    ? {
-        sopId: convertTruth.sopId,
-        status: convertTruth.status,
-        published: convertTruth.published === true,
-        updatedAt: detail?.updatedAt ? String(detail.updatedAt) : null,
-      }
-    : fetchedDraft.sopId === draftSopId ? fetchedDraft : null;
-  const draftStatusKnown = Boolean(draftTruth?.status);
-  const draftTimeText = draftTruth?.updatedAt
-    ? t('workbench.bizcard.draftUpdatedAt', { at: formatDateTime(draftTruth.updatedAt) })
-    : null;
-
-  const publishApproval = detail?.approvalItems?.find((item) => /publish/i.test(item.toolName));
-  const releaseStatus = publishApproval?.status ?? form.approvalStatus;
-  let approvalStep = t('workbench.bizcard.stepApprovalPending');
-  if (releaseStatus === 'granted' || releaseStatus === 'consumed' || releaseStatus === 'approved') {
-    approvalStep = t('workbench.bizcard.stepApprovalGranted');
-  } else if (releaseStatus === 'denied' || releaseStatus === 'rejected') {
-    approvalStep = t('workbench.bizcard.stepApprovalDenied');
-  } else if (releaseStatus === 'failed') {
-    approvalStep = t('workbench.bizcard.stepApprovalFailed');
-  } else if (releaseStatus === 'not_requested') {
-    approvalStep = t('workbench.bizcard.stepApprovalNotRequested');
-  }
-  // 只有真实审批读面（审批单 key 或会话 approvalItems）存在才可谈"进度可见"。
-  const hasProgressDetail = Boolean(publishApproval || form.commitResult?.approvalKey);
-  if (!hasProgressDetail) approvalStep = t('workbench.bizcard.stepApprovalUnknown');
-  const draftCard = draftSopId ? (
-    <Card
-      size="small"
-      data-testid="bizcard-draft-status"
-      title={<span>{t('workbench.bizcard.draftTitle')}</span>}
-      style={{ marginTop: 16 }}
-    >
-      <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-        <Typography.Text strong data-testid="bizcard-draft-state">
-          {draftStatusKnown
-            ? draftStateText(draftTruth!.status as string, draftTruth!.published, t)
-            : t('workbench.bizcard.draftStatusUnknown')}
-        </Typography.Text>
-        {draftTimeText ? (
-          <Typography.Text type="secondary" data-testid="bizcard-draft-timestamp">
-            {draftTimeText}
-          </Typography.Text>
-        ) : null}
-        {form.convertResult?.slug ? (
-          <Typography.Text type="secondary">
-            {t('workbench.bizcard.draftSlug', { slug: form.convertResult.slug })}
-          </Typography.Text>
-        ) : null}
-        {draftStatusKnown ? (
-          <Timeline
-            items={[
-              { color: form.commitResult ? 'green' : 'gray', content: t('workbench.bizcard.stepCommitted') },
-              {
-                color: draftTruth!.status === 'draft' || draftTruth!.published ? 'green' : 'gray',
-                content: t('workbench.bizcard.stepDrafted'),
-              },
-              {
-                color: !hasProgressDetail ? 'gray'
-                  : releaseStatus === 'denied' || releaseStatus === 'rejected' || releaseStatus === 'failed' ? 'red' : 'blue',
-                content: approvalStep,
-              },
-            ]}
-          />
-        ) : (
-          <Button
-            size="small"
-            data-testid="bizcard-draft-retry"
-            onClick={() => setDraftRetryToken((n) => n + 1)}
-          >
-            {t('workbench.bizcard.draftRetry')}
-          </Button>
-        )}
-        {!hasProgressDetail ? (
-          <Typography.Text type="secondary" data-testid="bizcard-progress-unavailable">
-            {t('workbench.bizcard.progressUnavailable')}
-          </Typography.Text>
-        ) : null}
-        {sessionId ? (
-          <Typography.Link href={workbenchDraftPath(sessionId, draftSopId)} data-testid="bizcard-draft-link">
-            {t('diagwb.convert.openMine')}
-          </Typography.Link>
-        ) : null}
-      </Space>
-    </Card>
-  ) : null;
-
-  const legacyBody = legacyOpen ? (
-    <LegacyFlow
-      goal={form.goal}
-      setGoal={form.setGoal}
-      cadence={form.cadence}
-      setCadence={form.setCadence}
-      paramText={form.paramText}
-      setParamText={form.setParamText}
-      result={form.result}
-      canConfirm={form.canConfirm}
-      committing={form.committing}
-      commitError={form.commitError}
-      handleConfirm={() => void form.handleConfirm()}
-      commitResult={form.commitResult}
-      approvalStatus={form.approvalStatus}
-      approvalKey={form.approvalKey}
-      isAdmin={form.isAdmin}
-      convertAction={convertAction}
-      error={form.error}
-      previewing={form.previewing}
-      handlePreview={() => void form.handlePreview()}
-      records={form.records}
-      sessionError={sessionCtl.error}
-      startingSession={sessionCtl.starting}
-      sessionId={sessionId}
-      session={session}
-      activeAnchor={activeAnchor}
-      startSession={() => void sessionCtl.start()}
-      sessions={sessionCtl.sessions}
-      sessionsState={sessionCtl.sessionsState}
-      sessionsError={sessionCtl.sessionsError}
-      restoreSession={sessionCtl.restore}
-      reloadSessions={sessionCtl.reloadSessions}
-    />
-  ) : (
-    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-      {t('workbench.legacy.collapsedHint')}
-    </Typography.Text>
-  );
-
-  const legacyExplanation = (
-    <Typography.Text
-      type="secondary"
-      style={{ fontSize: 11 }}
-      data-testid="workbench-legacy-explanation"
-    >
-      {t('diagwb.legacy.explanation')}
-    </Typography.Text>
-  );
-
+  // 主内容区扣掉全局顶栏 + MainLayout 的上下 20px 内边距；时间线在 shell 内滚动，
+  // Composer 固定底部。宽度由 WB UX 样式表按断点铺满。
   return (
-    <div data-testid="workbench-page" style={{ padding: 16, minHeight: 0 }}>
-      <DesktopAgentStrip />
-      <WorkbenchShell
-        isMobile={isMobile}
-        railOpen={railOpen}
-        inspectorOpen={inspectorOpen}
-        rail={rail}
-        center={center}
-        inspector={inspector}
-        error={terminalNotice ?? sessionCtl.error ?? sessionCtl.actionError}
-        fallback={streamStatus === 'polling'}
-        onOpenRail={() => setRailOpen(true)}
-        onCloseRail={() => setRailOpen(false)}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
-        onCloseInspector={() => setInspectorOpen(false)}
-      />
-
-      {planCard}
-      {draftCard}
-
-      {/* DIAGWB：LegacyFlow 默认不挂载；只有显式展开「高级模式」才进入旧表单，
-          避免用户在新版三栏会话与旧版预览/确认两套表单间摇摆。 */}
-      {isAdmin ? (
-        <Card
-          size="small"
-          title={
-            <Button
-              type="link"
-              size="small"
-              onClick={() => setLegacyOpen((v) => !v)}
-              data-testid="workbench-legacy-toggle"
-            >
-              <Space size={4} wrap>
-                <span>{t('workbench.legacy.advanced')}</span>
-                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                  {t('workbench.legacy.title')}
-                </Typography.Text>
-                <span>{legacyOpen ? '▲' : '▼'}</span>
-              </Space>
-            </Button>
-          }
-          style={{ marginTop: 16 }}
-        >
-          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-            {legacyExplanation}
-            {legacyBody}
-          </Space>
-        </Card>
-      ) : (
-        <Collapse
-          ghost
-          style={{ marginTop: 16 }}
-          items={[{
-            key: 'legacy',
-            label: (
-              <Space size={4} wrap data-testid="workbench-legacy-toggle">
-                <span style={{ fontSize: 12 }}>{t('workbench.legacy.advanced')}</span>
-                {legacyExplanation}
-              </Space>
-            ),
-            children: legacyBody,
-          }]}
-          onChange={(keys) => setLegacyOpen(Array.isArray(keys) ? keys.includes('legacy') : keys === 'legacy')}
+    <div
+      className="wb-ux-page wb2-page v4-page"
+      style={{ height: `calc(100vh - ${LAYOUT_TOKENS.headerHeight + 40}px)`, minHeight: 520 }}
+    >
+      <PageCanvas testId="workbench-page">
+        {sessionCtl.historyTruncated ? historyTruncatedNotice(t) : null}
+        <div className="wb-ux-page-strip"><DesktopAgentStrip /></div>
+        <WorkbenchShell
+          isMobile={isMobile}
+          railOpen={railOpen}
+          inspectorOpen={inspectorOpen}
+          rail={rail}
+          center={center}
+          inspector={inspector}
+          error={aggregatedError}
+          onRetry={aggregatedRetry}
+          fallback={streamStatus === 'polling'}
+          working={running}
+          live={streamStatus === 'live'}
+          sessionCount={sessionCount}
+          activeCount={activeCount}
+          contextTitle={detail?.title?.trim() || null}
+          inspectorRequest={inspectorRequest}
+          pendingApprovals={detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0}
+          onNewTask={handleNew}
+          onOpenRail={() => setRailOpen(true)}
+          onCloseRail={() => setRailOpen(false)}
+          onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onCloseInspector={() => setInspectorOpen(false)}
         />
-      )}
+      </PageCanvas>
     </div>
   );
 }

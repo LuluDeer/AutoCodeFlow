@@ -1,36 +1,29 @@
 /**
- * Right inspector: collapsible Plan / Approvals / Artifacts. Artifacts use
- * previewUrl (falling back to downloadUrl) and render the JSON preview in a
- * modal. Verification details (cardHash / policyGeneration) stay hidden behind
- * an accordion so the calm surface shows facts, not internal identifiers.
+ * Console V5 —— 右栏检查面板。
+ *
+ * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物 / 文件上下文
+ * 的行化列表；说明页是引导、只读说明、校验详情与历史。产物仍可预览/下载。
+ * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
 import { useEffect, useState } from 'react';
-import {
-  Alert,
-  Button,
-  Collapse,
-  Image,
-  Modal,
-  Space,
-  Spin,
-  Typography,
-} from 'antd';
-import { DownloadOutlined, EyeOutlined } from '@ant-design/icons';
+import { Alert, Collapse, Image, Modal, Spin, Tabs, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
 import { artifactsApi } from '../../api/artifacts';
 import type {
-  WorkbenchApprovalDecision,
   WorkbenchApprovalItem,
   WorkbenchArtifact,
   WorkbenchArtifactPreview,
   WorkbenchSessionDetail,
 } from '../../pages/workbench/types-public';
-import { formatBytes, formatTime, parseArtifactUrl } from '../../pages/workbench/format';
+import type { WorkbenchApprovalAction } from './WorkbenchTimeline';
+import { formatBytes, parseArtifactUrl } from '../../pages/workbench/format';
 import { artifactPreviewErrorLabel } from './statusLabel';
-import { ApprovalList } from './WorkbenchTimeline';
+// 事实/说明两页签各自外提（本组件按最长函数体计量，页内局部片段不减少任何行）
+import InspectorFacts from './inspector/InspectorFacts';
+import InspectorNotes from './inspector/InspectorNotes';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 interface PreviewState {
   loading: boolean;
@@ -55,8 +48,6 @@ function useArtifactPreview(artifact: WorkbenchArtifact | null) {
     let objectUrl: string | null = null;
     void (async () => {
       try {
-        // Image preview endpoints return content=null; fetch the authenticated
-        // blob and show it through an object URL instead of a bare <img src>.
         const ext = artifact.name.split('.').pop()?.toLowerCase() ?? '';
         const imageLike = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
         if (imageLike) {
@@ -98,13 +89,14 @@ function useArtifactPreview(artifact: WorkbenchArtifact | null) {
 
 export interface WorkbenchInspectorProps {
   detail: WorkbenchSessionDetail | null;
-  actingKey: string | null;
-  onDecide: (key: string, decision: WorkbenchApprovalDecision) => void;
+  actingKey?: string | null;
+  /** 保留兼容旧调用方；Inspector 不提供第二个审批处置入口。 */
+  onDecide?: (key: string, decision: WorkbenchApprovalAction) => void;
   verification?: { cardHash?: string; policyGeneration?: string } | null;
 }
 
 export default function WorkbenchInspector({
-  detail, actingKey, onDecide, verification,
+  detail, verification,
 }: WorkbenchInspectorProps) {
   const { t } = useTranslation();
   const [previewTarget, setPreviewTarget] = useState<WorkbenchArtifact | null>(null);
@@ -112,140 +104,71 @@ export default function WorkbenchInspector({
   const approvals: WorkbenchApprovalItem[] = detail?.approvalItems ?? [];
   const artifacts = detail?.artifacts ?? [];
   const hasPlan = Boolean(detail?.phase || detail?.waitingFor || detail?.conclusion);
+  const pendingApprovals = approvals.filter((item) => item.status === 'pending').length;
+  const decidedApprovals = approvals.length - pendingApprovals;
+  const artifactLabel = t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '');
+  const focusTimeline = () => {
+    const node = document.getElementById('wb-ux-center-timeline');
+    if (!node) return;
+    node.scrollIntoView({ block: 'nearest' });
+    node.focus({ preventScroll: true });
+  };
+  /**
+   * 产物 / 审批要能直接跳转：审批处置只在主时间线，所以跳转必须精确到那张卡，
+   * 而不是把用户丢回时间线顶部再自己找。
+   */
+  const focusApproval = (approvalKey: string) => {
+    const node = document.querySelector<HTMLElement>(
+      `[data-testid="workbench-approval-card"][data-approval-key="${CSS.escape(approvalKey)}"]`,
+    );
+    if (!node) {
+      focusTimeline();
+      return;
+    }
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    node.focus?.({ preventScroll: true });
+  };
 
-  const items: Array<{ key: string; label: string; children: React.ReactNode }> = [
-    {
-      key: 'plan',
-      label: t('workbench.inspector.plan'),
-      children: hasPlan ? (
-        <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-          {detail?.phase ? (
-            <div>
-              <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.inspector.phase')}</Text>
-              <div>{detail.phase}</div>
-            </div>
-          ) : null}
-          {detail?.waitingFor ? (
-            <div>
-              <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.inspector.waiting')}</Text>
-              <div>{detail.waitingFor}</div>
-            </div>
-          ) : null}
-          {detail?.conclusion ? (
-            <div>
-              <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.timeline.conclusion')}</Text>
-              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {typeof detail.conclusion === 'string'
-                  ? detail.conclusion
-                  : JSON.stringify(detail.conclusion, null, 2)}
-              </div>
-            </div>
-          ) : null}
-        </Space>
-      ) : <Text type="secondary">{t('workbench.inspector.noPlan')}</Text>,
-    },
-    {
-      key: 'approvals',
-      label: t('workbench.inspector.approvals', { count: approvals.length }),
-      children: approvals.length > 0 ? (
-        <ApprovalList
-          items={approvals}
-          toolCalls={detail?.toolCalls ?? []}
-          actingKey={actingKey}
-          onDecide={onDecide}
-        />
-      ) : <Text type="secondary">{t('workbench.inspector.noApprovals')}</Text>,
-    },
-    {
-      key: 'artifacts',
-      label: t('workbench.inspector.artifacts', { count: artifacts.length }),
-      children: artifacts.length > 0 ? (
-        <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-          {artifacts.map((artifact) => {
-            const parsed = parseArtifactUrl(artifact);
-            return (
-              <div
-                key={artifact.id}
-                data-testid="workbench-artifact"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  border: '1px solid rgba(127,127,127,0.14)',
-                  borderRadius: 8,
-                  padding: '6px 8px',
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <Text strong ellipsis style={{ fontSize: 12, display: 'block' }}>{artifact.name}</Text>
-                  <Text type="secondary" style={{ fontSize: 11 }}>
-                    {formatBytes(artifact.size)} · {formatTime(artifact.createdAt)}
-                  </Text>
-                </div>
-                {parsed ? (
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<EyeOutlined aria-hidden />}
-                    aria-label={t('workbench.artifact.preview')}
-                    data-testid="workbench-artifact-preview"
-                    onClick={() => setPreviewTarget(artifact)}
-                  />
-                ) : null}
-                {parsed ? (
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<DownloadOutlined aria-hidden />}
-                    aria-label={t('workbench.artifact.download')}
-                    data-testid="workbench-artifact-download"
-                    onClick={() => { void artifactsApi.downloadArtifact(parsed.execId, parsed.name); }}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
-        </Space>
-      ) : <Text type="secondary">{t('workbench.inspector.noArtifacts')}</Text>,
-    },
-  ];
+  const facts = (
+    <InspectorFacts
+      detail={detail}
+      hasPlan={hasPlan}
+      approvals={approvals}
+      artifacts={artifacts}
+      pendingApprovals={pendingApprovals}
+      decidedApprovals={decidedApprovals}
+      artifactLabel={artifactLabel}
+      onFocusTimeline={focusTimeline}
+      onFocusApproval={focusApproval}
+      onPreview={setPreviewTarget}
+    />
+  );
 
-  if (verification && (verification.cardHash || verification.policyGeneration)) {
-    items.push({
-      key: 'verification',
-      label: t('workbench.inspector.verification'),
-      children: (
-        <Space orientation="vertical" size={4}>
-          {verification.cardHash ? (
-            <Text type="secondary" style={{ fontSize: 11, wordBreak: 'break-all' }}>
-              {t('workbench.history.cardHash', { hash: verification.cardHash })}
-            </Text>
-          ) : null}
-          {verification.policyGeneration ? (
-            <Text type="secondary" style={{ fontSize: 11, wordBreak: 'break-all' }}>
-              {t('workbench.history.generation', { generation: verification.policyGeneration })}
-            </Text>
-          ) : null}
-        </Space>
-      ),
-    });
-  }
+  const historySteps = [...(detail?.steps ?? [])].reverse().slice(0, 5);
+  const hasVerification = Boolean(verification && (verification.cardHash || verification.policyGeneration));
+  /** 说明页签：没有任何可校验记录时只给一段，不铺四段「暂无」。 */
+  const notesHasBody = hasVerification || historySteps.length > 0;
 
-  const statusTag = detail ? (
-    <div style={{ marginBottom: 10 }}>
-      <Space size={4} wrap>
-        <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.inspector.session')}</Text>
-        <Text style={{ fontSize: 12 }} copyable={{ text: detail.sessionId }}>
-          {detail.sessionId.slice(0, 8)}…
-        </Text>
-      </Space>
-    </div>
-  ) : null;
+  const notes = (
+    <InspectorNotes
+      detail={detail}
+      verification={verification}
+      historySteps={historySteps}
+      hasVerification={hasVerification}
+      notesHasBody={notesHasBody}
+    />
+  );
 
   return (
-    <div data-testid="workbench-inspector" style={{ height: '100%', minHeight: 0 }}>
-      {statusTag}
-      <Collapse defaultActiveKey={['plan', 'approvals', 'artifacts']} items={items} ghost />
+    <div data-testid="workbench-inspector" className="cxwb-inspector-body">
+      <Tabs
+        className="cxwb-inspector-tabs"
+        defaultActiveKey="facts"
+        items={[
+          { key: 'facts', label: t('workbench.inspector.tabs.facts'), children: facts, forceRender: true },
+          { key: 'notes', label: t('workbench.inspector.tabs.about'), children: notes, forceRender: true },
+        ]}
+      />
 
       <Modal
         open={previewTarget !== null}
@@ -255,45 +178,33 @@ export default function WorkbenchInspector({
         width={720}
         destroyOnHidden
       >
-        {preview.loading ? <div style={{ textAlign: 'center', padding: 40 }}><Spin /></div> : null}
+        {preview.loading ? <div className="cxwb-preview-loading"><Spin /></div> : null}
         {preview.error ? (
-          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+          <div className="cxwb-fact-list">
             <Alert type="error" showIcon title={artifactPreviewErrorLabel(t, preview.error)} />
             <Collapse
               ghost
               size="small"
               items={[{
                 key: 'artifact-error-detail',
-                label: <Text type="secondary" style={{ fontSize: 11 }}>{t('statusLabel.technicalDetails')}</Text>,
-                children: <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 11 }}>{preview.error}</pre>,
+                label: <Text type="secondary" className="cxwb-artifact-meta">{t('statusLabel.technicalDetails')}</Text>,
+                children: <pre className="cxwb-code">{preview.error}</pre>,
               }]}
             />
-          </Space>
+          </div>
         ) : null}
         {preview.data ? (
           <div>
-            <Paragraph type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" className="cxwb-artifact-meta">
               {preview.data.mimeType} · {formatBytes(preview.data.size)}
               {preview.data.truncated ? ` · ${t('workbench.artifact.truncated')}` : ''}
-            </Paragraph>
+            </Text>
             {preview.data.kind === 'text' ? (
-              <pre
-                style={{
-                  maxHeight: '55vh',
-                  overflow: 'auto',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  padding: 12,
-                  background: 'rgba(127,127,127,0.07)',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  margin: 0,
-                }}
-              >
+              <pre className="cxwb-code cxwb-code--preview">
                 {preview.data.content ?? ''}
               </pre>
             ) : preview.data.kind === 'image' && preview.imageUrl ? (
-              <Image src={preview.imageUrl} alt={previewTarget?.name} style={{ maxHeight: '55vh' }} />
+              <Image src={preview.imageUrl} alt={previewTarget?.name} className="cxwb-preview-image" />
             ) : (
               <Alert type="info" showIcon title={t('workbench.artifact.binary')} />
             )}

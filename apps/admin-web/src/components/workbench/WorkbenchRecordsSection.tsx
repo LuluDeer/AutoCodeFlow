@@ -17,17 +17,23 @@ export default function WorkbenchRecordsSection({ records }: WorkbenchRecordsSec
     <Card title={t('workbench.history.title')}>
       <Space orientation="vertical">
         {records.map((record, i) => (
-          <div
+          <dl
             key={`${record.cardHash}-${i}`}
+            className="wb-ux-confirm-record"
             data-testid="workbench-confirm-record"
             data-generation={record.policyGeneration}
           >
-            <span>{t('workbench.history.note')}</span>
-            <span>{t('workbench.history.cardHash', { hash: record.cardHash })}</span>
-            <span>{t('workbench.history.generation', { generation: record.policyGeneration.slice(0, 8) })}</span>
-            <span>{t('workbench.history.time', { time: record.at })}</span>
-            <span>{t('workbench.history.user', { user: record.user })}</span>
-          </div>
+            <dt>{t('workbench.history.noteLabel')}</dt>
+            <dd>{t('workbench.history.note')}</dd>
+            <dt>{t('workbench.history.cardHashLabel')}</dt>
+            <dd>{t('workbench.history.cardHash', { hash: record.cardHash })}</dd>
+            <dt>{t('workbench.history.generationLabel')}</dt>
+            <dd>{t('workbench.history.generation', { generation: record.policyGeneration })}</dd>
+            <dt>{t('workbench.history.timeLabel')}</dt>
+            <dd>{t('workbench.history.time', { time: record.at })}</dd>
+            <dt>{t('workbench.history.userLabel')}</dt>
+            <dd>{t('workbench.history.user', { user: record.user })}</dd>
+          </dl>
         ))}
       </Space>
     </Card>

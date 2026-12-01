@@ -1,4 +1,11 @@
-import { Button, Card, Space, Tag, Typography } from 'antd';
+/**
+ * Console V5 —— 本机（桌面桥）Agent 状态条。
+ *
+ * 收成一行：状态点 + 执行器名 + 能力 chip + 取消按钮 + 最近事件摘要，
+ * 不再是独立卡片（无阴影、无标题栏）。仅在桥完整存在时渲染。
+ * 事件 payload 经白名单归一化后只作为 React 文本节点展示，不执行、不注入 HTML。
+ */
+import { Button, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { DesktopAgentEventType } from '../../api/desktop-bridge';
 import { useDesktopAgent } from '../../hooks/workbench/useDesktopAgent';
@@ -21,10 +28,6 @@ function eventTypeLabel(t: (key: string) => string, type: DesktopAgentEventType)
   }
 }
 
-/**
- * 桌面工作台专属状态条：仅在窄桥完整存在时渲染。
- * 事件 payload 经过白名单归一化后只作为 React 文本节点展示，不执行、不注入 HTML。
- */
 export default function DesktopAgentStrip() {
   const { t } = useTranslation();
   const { bridge, capabilities, context, events, running, cancelling, cancelError, cancelAssignment } = useDesktopAgent();
@@ -43,62 +46,73 @@ export default function DesktopAgentStrip() {
   const recentEvents = events.slice(-5);
 
   return (
-    <Card
-      size="small"
-      title={t('workbench.desktop.title')}
+    <div
+      className="cxwb-agent"
       data-testid="desktop-agent-strip"
-      style={{ marginBottom: 12 }}
+      aria-label={t('workbench.desktop.title')}
     >
-      <Space size={4} wrap>
-        {canShowContext ? (
-          <>
-            <Text data-testid="desktop-agent-executor">
-              {t('workbench.desktop.executor')}: {executorName}
-            </Text>
-            <Tag color={agentEnabled ? 'success' : 'default'} data-testid="desktop-agent-enabled">
-              {agentEnabled ? t('workbench.desktop.agentEnabled') : t('workbench.desktop.agentDisabled')}
-            </Tag>
-            <Tag color={platformConfigured ? 'blue' : 'warning'} data-testid="desktop-agent-platform">
-              {platformConfigured
-                ? t('workbench.desktop.platformConfigured')
-                : t('workbench.desktop.platformMissing')}
-            </Tag>
-          </>
-        ) : null}
-        {canShowCancel && running ? (
-          <Button
-            size="small"
-            danger
-            loading={cancelling}
-            onClick={() => void cancelAssignment()}
-            data-testid="desktop-agent-cancel"
+      <span className={`cx-dot ${agentEnabled ? 'cx-dot--live' : 'cx-dot--idle'}`} aria-hidden="true" />
+
+      {canShowContext ? (
+        <>
+          <span className="cxwb-agent-name" data-testid="desktop-agent-executor">
+            {executorName}
+          </span>
+          <span
+            className={`cxwb-agent-chip${agentEnabled ? ' cxwb-agent-chip--on' : ''}`}
+            data-testid="desktop-agent-enabled"
           >
-            {t('workbench.desktop.cancel')}
-          </Button>
-        ) : null}
-      </Space>
+            {agentEnabled ? t('workbench.desktop.agentEnabled') : t('workbench.desktop.agentDisabled')}
+          </span>
+          <span
+            className={`cxwb-agent-chip${platformConfigured ? ' cxwb-agent-chip--on' : ' cxwb-agent-chip--warn'}`}
+            data-testid="desktop-agent-platform"
+          >
+            {platformConfigured
+              ? t('workbench.desktop.platformConfigured')
+              : t('workbench.desktop.platformMissing')}
+          </span>
+        </>
+      ) : null}
 
       {canShowReplay || canShowLive ? (
-        <div data-testid="desktop-agent-events" style={{ marginTop: 8 }}>
+        <div className="cxwb-agent-events" data-testid="desktop-agent-events">
           {recentEvents.length === 0 ? (
-            <Text type="secondary">{t('workbench.desktop.noEvents')}</Text>
+            <span>{t('workbench.desktop.noEvents')}</span>
           ) : (
             recentEvents.map((event, index) => (
-              <div key={`${event.assignmentId}:${event.timestamp}:${index}`} data-testid="desktop-agent-event">
-                <Text strong>{eventTypeLabel(t, event.type)}</Text>
-                <Text> · {event.summary}</Text>
-                {event.detail ? <Text type="secondary"> — {event.detail}</Text> : null}
-              </div>
+              <span
+                key={`${event.assignmentId}:${event.timestamp}:${index}`}
+                className="cxwb-agent-event"
+                data-testid="desktop-agent-event"
+              >
+                <b>{eventTypeLabel(t, event.type)}</b>
+                <span>{event.summary}</span>
+                {event.detail ? <span>{event.detail}</span> : null}
+              </span>
             ))
           )}
         </div>
       ) : null}
 
       {canShowCancel && cancelError ? (
-        <Text type="danger" data-testid="desktop-agent-cancel-error">
+        <Text type="danger" className="cxwb-agent-error" data-testid="desktop-agent-cancel-error">
           {t('workbench.desktop.cancelFailed')}
         </Text>
       ) : null}
-    </Card>
+
+      {canShowCancel && running ? (
+        <Button
+          size="small"
+          type="text"
+          danger
+          loading={cancelling}
+          onClick={() => void cancelAssignment()}
+          data-testid="desktop-agent-cancel"
+        >
+          {t('workbench.desktop.cancel')}
+        </Button>
+      ) : null}
+    </div>
   );
 }

@@ -1,8 +1,7 @@
 /**
- * 工作台方案卡 / 检查结果 / 确认按钮。从 WorkbenchPage 外提以守住 300 行天花板。
- * 纯展示 + 回调，状态由 useWorkbenchForm 持有；JSX 与文案逐字保留。
+ * 工作台方案卡 / 检查结果 / 确认按钮。文案与回调逐字保留，仅替换原生 p 与裸 px。
  */
-import { Alert, Button, Card, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Tag, Typography, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { PreviewPlanResult } from '../../api/workbench';
 
@@ -34,19 +33,26 @@ export default function WorkbenchPlanSection({
   result, canConfirm, committing, commitError, onConfirm,
 }: WorkbenchPlanSectionProps) {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
   return (
-    <Card title={t('workbench.preview.title')} style={{ marginBottom: 16 }}>
+    <Card title={t('workbench.preview.title')} style={{ marginBottom: token.padding }}>
       <Typography.Title level={4}>{result.card.title}</Typography.Title>
-      <p>{t('workbench.card.trigger', { text: result.card.triggerText })}</p>
-      <div style={{ marginBottom: 8 }}>
+      <Typography.Paragraph>
+        {t('workbench.card.trigger', { text: result.card.triggerText })}
+      </Typography.Paragraph>
+      <div style={{ marginBottom: token.paddingSM }}>
         {t('workbench.card.hints')}
         {result.card.capabilityHints.map((hint, i) => (
           <Tag key={`${hint}-${i}`} color="blue">{hint}</Tag>
         ))}
       </div>
-      <p>{t('workbench.card.acceptance', { text: result.card.acceptanceText })}</p>
-      <p>{t('workbench.card.budget', { max: result.card.budget.maxTurns })}</p>
-      <div style={{ marginBottom: 8 }}>
+      <Typography.Paragraph>
+        {t('workbench.card.acceptance', { text: result.card.acceptanceText })}
+      </Typography.Paragraph>
+      <Typography.Paragraph>
+        {t('workbench.card.budget', { max: result.card.budget.maxTurns })}
+      </Typography.Paragraph>
+      <div style={{ marginBottom: token.paddingSM }}>
         {t('workbench.card.checks')}
         {result.checks.map((check, i) => (
           <Tag key={`${check.field}-${i}`} color={CHECK_COLOR[check.status]}>
@@ -59,7 +65,7 @@ export default function WorkbenchPlanSection({
           type="warning"
           showIcon
           title={t('workbench.notEligible')}
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: token.paddingSM }}
         />
       ) : null}
       <Button
@@ -71,12 +77,12 @@ export default function WorkbenchPlanSection({
         {t('workbench.confirm.action')}
       </Button>
       {!canConfirm && result.eligible ? (
-        <Typography.Text type="secondary" style={{ marginLeft: 12 }}>
+        <Typography.Text type="secondary" style={{ marginLeft: token.paddingSM }}>
           {t('workbench.hasFail')}
         </Typography.Text>
       ) : null}
       {commitError ? (
-        <Alert type="error" showIcon title={commitError} style={{ marginTop: 12 }} />
+        <Alert type="error" showIcon title={commitError} style={{ marginTop: token.paddingSM }} />
       ) : null}
     </Card>
   );

@@ -1,15 +1,21 @@
 /** ALLOW: DIAGWB 主路径改造：附件正文读取与上限校验、深链改投、分页加载与高级模式收敛集中在本组件，主函数 326 行；拆分属独立重构任务，本轮先登记理由。 */
 /**
- * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
- * newline, optional cadence chips, key-value builder, and local file staging.
+ * Console V5 —— 工作台 Composer。
  *
- * 附件字节会在本地读取并暂存，但当前 POST /workbench/chat-sessions 与
- * POST /workbench/sessions/:id/messages 的后端 DTO 只有 prompt/content，
- * 没有可消费的附件正文字段；因此提交时如实提示「后端暂不支持」，不伪造字段。
+ * 形态：1px 边框卡片（focus-within 出 3px 光环）+ 无边框自增高 textarea +
+ * 一行底栏（左：更多选项 / 附件 / 频率；右：提示 + 发送/停止）。
+ * 空态用 hero 变体（更高、更宽松），会话态用紧凑常驻形态。
+ *
+ * 行为逐字保留：Enter 发送 / Shift+Enter 换行（输入法组合态不发送）、
+ * 本地暂存附件正文但不进请求体（如实提示后端暂不支持）、单文件 1 MB /
+ * 合计 4 MB 上限、桌面桥 pickLocalFiles 优先、取消运行需二次确认。
+ *
+ * 两个同名 `workbench-composer-file` 输入框按「更多选项」展开态二选一挂载，
+ * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Popover, Space, Tag, Tooltip, Typography } from 'antd';
-import { PaperClipOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
+import { Button, Input, Popconfirm, Popover, Space, Tag, Tooltip, Typography } from 'antd';
+import { DownOutlined, PaperClipOutlined, SendOutlined, SettingOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   getDesktopBridge,
@@ -18,6 +24,15 @@ import {
   type DesktopPickedFile,
 } from '../../api/desktop-bridge';
 import type { ComposerCadence } from '../../pages/workbench/types-public';
+
+/**
+ * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
+ * newline, optional cadence chips, key-value builder, and local file staging.
+ *
+ * 附件字节会在本地读取并暂存，但当前 POST /workbench/chat-sessions 与
+ * POST /workbench/sessions/:id/messages 的后端 DTO 只有 prompt/content，
+ * 没有可消费的附件正文字段；因此提交时如实提示「后端暂不支持」，不伪造字段。
+ */
 
 const { Text } = Typography;
 
@@ -110,6 +125,27 @@ function cadenceLabel(t: (k: string) => string, cadence: ComposerCadence): strin
   }
 }
 
+/**
+ * 底栏宽度够放「更多/附件/频次/发送」时才把频次 chips 放底栏；
+ * 窄屏（<1280，含两栏平板与手机）收进「更多选项」面板，保证底栏单行。
+ */
+function useWideFooter(): boolean {
+  const query = '(min-width: 1280px)';
+  const read = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : true;
+  const [wide, setWide] = useState(read);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia(query);
+    const onChange = () => setWide(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return wide;
+}
+
 export interface ComposerDraft {
   prompt: string;
   cadence: ComposerCadence;
@@ -125,6 +161,8 @@ export interface ComposerDraft {
 export interface WorkbenchComposerProps {
   onSend: (draft: ComposerDraft) => void;
   onCancel: () => void;
+  /** 跨切片契约：传入后停止按钮改为 Popconfirm，只有确认才真正取消。 */
+  cancelConfirmation?: { description: string; okText: string; cancelText: string };
   running: boolean;
   sending: boolean;
   disabled?: boolean;
@@ -132,12 +170,15 @@ export interface WorkbenchComposerProps {
   initialCadence?: ComposerCadence;
   /** Value-change token: bump to re-apply the initial prompt. */
   seedToken?: number;
+  /** 空态 hero 的大输入形态：更高、更宽松；会话态为常驻紧凑形态。 */
+  hero?: boolean;
 }
 
 export default function WorkbenchComposer({
-  onSend, onCancel, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0,
+  onSend, onCancel, cancelConfirmation, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cadence, setCadence] = useState<ComposerCadence>(initialCadence);
   const [params, setParams] = useState<Array<{ key: string; value: string }>>([]);
@@ -294,9 +335,9 @@ export default function WorkbenchComposer({
   };
 
   const kvEditor = (
-    <div style={{ width: 320 }}>
+    <div className="cxwb-kv-editor">
       {params.map((item, idx) => (
-        <Space key={idx} size={4} style={{ marginBottom: 6 }}>
+        <Space key={idx} size={4} className="cxwb-kv-row">
           <Input
             size="small"
             aria-label={t('workbench.params.key')}
@@ -333,9 +374,79 @@ export default function WorkbenchComposer({
     </div>
   );
 
+  // Popconfirm 会克隆 trigger 并注入自己的 onClick：二次确认态不能再把 onCancel
+  // 直接挂在 stop 按钮上，否则打开弹层瞬间就取消了会话。
+  const stopButton = (onClick?: () => void) => (
+    <Button
+      type="text"
+      danger
+      size="small"
+      className="cxwb-stop-btn"
+      icon={<StopOutlined aria-hidden />}
+      onClick={onClick}
+      data-testid="workbench-stop"
+    >
+      {t('workbench.action.stop')}
+    </Button>
+  );
+  const guardedStopButton = cancelConfirmation ? (
+    <span className="cxwb-stop-wrap" data-testid="workbench-cancel-popconfirm">
+      <Popconfirm
+        title={cancelConfirmation.description}
+        okText={cancelConfirmation.okText}
+        cancelText={cancelConfirmation.cancelText}
+        okButtonProps={{ 'data-testid': 'workbench-cancel-confirm-ok' }}
+        cancelButtonProps={{ 'data-testid': 'workbench-cancel-confirm-cancel' }}
+        destroyOnHidden
+        onConfirm={onCancel}
+      >
+        {stopButton()}
+      </Popconfirm>
+    </span>
+  ) : stopButton(onCancel);
+
+  const wideFooter = useWideFooter();
+
+  const cadenceGroup = (
+    <div className="cxwb-cadence" role="group" aria-label={t('workbench.field.cadence')}>
+      {CADENCES.map((value) => (
+        <Button
+          key={value}
+          size="small"
+          type="text"
+          className="cxwb-chip-btn"
+          aria-pressed={cadence === value}
+          onClick={() => setCadence(value)}
+          disabled={disabled}
+        >
+          {cadenceLabel(t, value)}
+        </Button>
+      ))}
+    </div>
+  );
+
+  const fileInput = (
+    <input
+      ref={fileRef}
+      type="file"
+      multiple
+      hidden
+      data-testid="workbench-composer-file"
+      onChange={(e) => {
+        void handleBrowserFiles(e.target.files).finally(() => {
+          e.target.value = '';
+        });
+      }}
+    />
+  );
+
   return (
-    <div data-testid="workbench-composer" style={{ borderTop: '1px solid rgba(127,127,127,0.18)', paddingTop: 12 }}>
+    <div
+      className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
+      data-testid="workbench-composer"
+    >
       <Input.TextArea
+        className="cxwb-composer-textarea"
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
@@ -345,13 +456,13 @@ export default function WorkbenchComposer({
           }
         }}
         placeholder={t('workbench.composer.placeholder')}
-        autoSize={{ minRows: 2, maxRows: 8 }}
+        autoSize={{ minRows: hero ? 3 : 2, maxRows: 8 }}
         disabled={disabled || sending}
         data-testid="workbench-composer-input"
       />
 
       {attachmentNames.length > 0 ? (
-        <Space size={4} wrap style={{ marginTop: 6 }}>
+        <div className="cxwb-composer-tags">
           {attachments.map((item, index) => (
             <Tag
               key={`${item.name}:${index}`}
@@ -361,16 +472,16 @@ export default function WorkbenchComposer({
               {item.name}
             </Tag>
           ))}
-        </Space>
+        </div>
       ) : null}
 
       {textPreviews.length > 0 ? (
-        <div data-testid="workbench-composer-text-previews" style={{ marginTop: 6 }}>
+        <div data-testid="workbench-composer-text-previews">
           {textPreviews.map((file, index) => (
             <Text
               key={`${file.name}:${index}`}
               type="secondary"
-              style={{ display: 'block', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
+              className="cxwb-composer-note cxwb-composer-preview"
             >
               {t('workbench.attach.previewLabel', { name: file.name })}: {file.textPreview?.slice(0, 240)}
             </Text>
@@ -379,75 +490,72 @@ export default function WorkbenchComposer({
       ) : null}
 
       {attachmentError ? (
-        <Text type="danger" style={{ fontSize: 11 }} data-testid="workbench-composer-attach-error">
+        <Text type="danger" className="cxwb-composer-note" data-testid="workbench-composer-attach-error">
           {attachmentError}
         </Text>
       ) : null}
 
       {attachmentNotice ? (
-        <Text type="warning" style={{ fontSize: 11 }} data-testid="workbench-composer-attach-unsupported">
+        <Text type="warning" className="cxwb-composer-note" data-testid="workbench-composer-attach-unsupported">
           {attachmentNotice}
         </Text>
       ) : null}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
-        <Space size={4} wrap>
+      {moreOpen ? (
+        <div className="cxwb-composer-more" data-testid="workbench-composer-more-body">
           <Popover content={kvEditor} title={t('workbench.params.title')} trigger="click" placement="topLeft">
             <Button size="small" type="text" disabled={disabled}>{t('workbench.params.button')}</Button>
           </Popover>
+          {hero && wideFooter ? null : cadenceGroup}
+          {fileInput}
+        </div>
+      ) : null}
+
+      <div className="cxwb-composer-foot">
+        <div className="cxwb-composer-left">
+          <Button
+            type="text"
+            size="small"
+            className="cxwb-more-toggle"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            aria-label={t('workbench.v2.moreOptions')}
+            data-testid="workbench-composer-more"
+            icon={<SettingOutlined aria-hidden />}
+          >
+            <span className="cxwb-more-label">{t('workbench.v2.moreOptions')}</span>
+            {moreOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+          </Button>
           <Tooltip title={t('workbench.attach.hint')}>
             <Button
               size="small"
               type="text"
+              className="cxwb-attach-btn"
               icon={<PaperClipOutlined aria-hidden />}
-              disabled={disabled}
+              aria-label={t('workbench.attach.button')}
+              disabled={disabled || running}
               onClick={handleAttachClick}
             >
-              {t('workbench.attach.button')}
+              <span className="cxwb-attach-label">{t('workbench.attach.button')}</span>
             </Button>
           </Tooltip>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            hidden
-            data-testid="workbench-composer-file"
-            onChange={(e) => {
-              void handleBrowserFiles(e.target.files).finally(() => {
-                e.target.value = '';
-              });
-            }}
-          />
-          <Text type="secondary" style={{ fontSize: 11 }}>{t('workbench.composer.enterHint')}</Text>
-        </Space>
+          {hero && wideFooter ? cadenceGroup : null}
+        </div>
 
-        <Space size={4}>
-          <Space size={2} wrap>
-            {CADENCES.map((value) => (
-              <Button
-                key={value}
-                size="small"
-                type={cadence === value ? 'primary' : 'text'}
-                onClick={() => setCadence(value)}
-                disabled={disabled}
-              >
-                {cadenceLabel(t, value)}
-              </Button>
-            ))}
-          </Space>
-          {running ? (
-            <Button
-              danger
-              size="small"
-              icon={<StopOutlined aria-hidden />}
-              onClick={onCancel}
-              data-testid="workbench-stop"
-            >
-              {t('workbench.action.stop')}
-            </Button>
-          ) : null}
+        <div className="cxwb-composer-right">
+          {running
+            ? <span className="cxwb-composer-hint cxwb-composer-hint--live">{t('console.wb.runningHint')}</span>
+            : trimmed && (sending || disabled)
+              ? (
+                <Text type="secondary" className="cxwb-composer-hint" data-testid="workbench-composer-disabled-hint">
+                  {t('workbench.composer.disabledHint')}
+                </Text>
+              )
+              : <span className="cxwb-composer-hint">{t('workbench.composer.enterHint')}</span>}
+          {running ? guardedStopButton : null}
           <Button
             type="primary"
+            className="wb2-cta-token"
             size="small"
             icon={<SendOutlined aria-hidden />}
             loading={sending}
@@ -457,8 +565,10 @@ export default function WorkbenchComposer({
           >
             {t('workbench.action.send')}
           </Button>
-        </Space>
+        </div>
       </div>
+
+      {!moreOpen ? fileInput : null}
     </div>
   );
 }

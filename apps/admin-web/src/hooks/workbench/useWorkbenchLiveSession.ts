@@ -27,18 +27,22 @@ export interface WorkbenchLiveSessionOptions {
   lastSeqRef: MutableRefObject<number>;
   setDetail: (next: WorkbenchSessionDetail | null) => void;
   setStreamStatus: (status: WorkbenchStreamStatus) => void;
+  setHistoryTruncated?: (truncated: boolean) => void;
   fetchDetail: (id: string) => Promise<WorkbenchSessionDetail | null>;
   onUnauthorized: () => void;
 }
 
+/**
+ * Backend `AgentEventStreamService.streamSession` dispatches only these named
+ * SSE events. `kind` values such as `token_delta` are durable-event payload
+ * fields, never SSE event names — subscribing to them dropped every live frame.
+ */
 const SSE_EVENTS = [
+  'event',
+  'delta',
   'synced',
   'resync_required',
-  'phase_changed',
-  'status_changed',
-  'tool_call_delta',
-  'token_delta',
-  'reasoning_delta',
+  'error',
 ] as const;
 
 const POLL_INTERVAL_MS = 2000;
@@ -58,6 +62,7 @@ export function useWorkbenchLiveSession({
   lastSeqRef,
   setDetail,
   setStreamStatus,
+  setHistoryTruncated,
   fetchDetail,
   onUnauthorized,
 }: WorkbenchLiveSessionOptions): void {
@@ -65,6 +70,7 @@ export function useWorkbenchLiveSession({
     if (!sessionId) {
       setDetail(null);
       lastSeqRef.current = 0;
+      setHistoryTruncated?.(false);
       return;
     }
 
@@ -73,6 +79,7 @@ export function useWorkbenchLiveSession({
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let polling = false;
     let streamEpoch = 0;
+    let promotedFromPolling = false;
     const activeId = sessionId;
 
     const applySnapshot = (next: WorkbenchSessionDetail | null) => {
@@ -97,6 +104,19 @@ export function useWorkbenchLiveSession({
           if (!alive || !polling) return;
           applySnapshot(next);
           if (next && isTerminalStatus(next.status)) { stopPolling(); return; }
+          // A transient bootstrap failure must not downgrade the whole session.
+          // The first healthy poll restores the SSE primary; epoch guard below
+          // keeps frames queued by the pre-recovery client out of the new one.
+          if (
+            !promotedFromPolling
+            && next
+            && typeof EventSource !== 'undefined'
+          ) {
+            promotedFromPolling = true;
+            stopPolling();
+            attachStream();
+            return;
+          }
         } catch {
           // Keep the last snapshot; retry on the next tick.
         }
@@ -110,7 +130,9 @@ export function useWorkbenchLiveSession({
       const epoch = ++streamEpoch;
       client?.close();
       const events: Record<string, (e: MessageEvent) => void> = {};
-      for (const name of SSE_EVENTS) events[name] = (e) => handleFrame(e.data, epoch);
+      for (const name of SSE_EVENTS) {
+        events[name] = (e) => handleFrame(e.data, epoch, name);
+      }
 
       client = createSseClient({
         baseUrl: getApiBaseUrl(),
@@ -145,15 +167,18 @@ export function useWorkbenchLiveSession({
       attachStream();
     }
 
-    const handleFrame = (data: string, epoch: number) => {
+    const handleFrame = (data: string, epoch: number, sseEventName?: string) => {
       if (!alive || epoch !== streamEpoch) return;
-      const frame = parseWorkbenchFrame(data);
+      // Named SSE events do not repeat their name inside `data`; pass it in so
+      // the parser can distinguish `event` from `delta` before reading payload.
+      const frame = parseWorkbenchFrame(data, sseEventName);
       if (!frame) return;
 
       const syncedSeq = numericSeq(frame.lastSeq);
       if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
 
       if (frame.type === 'synced') {
+        setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
         void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
         return;
       }
@@ -179,6 +204,7 @@ export function useWorkbenchLiveSession({
     const bootstrap = async () => {
       try {
         applySnapshot(await fetchDetail(activeId));
+        setHistoryTruncated?.(false);
       } catch (err: unknown) {
         if (!alive) return;
         const obj = err as { __status?: number; status?: number; response?: { status?: number } } | null;

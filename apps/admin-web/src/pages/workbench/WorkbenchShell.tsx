@@ -1,155 +1,254 @@
 /**
- * 3-pane layout shell: header, responsive grid, drawers, and status banners.
- * The rail/inspector/center nodes are passed in already-rendered so this
- * component owns only layout and visibility concerns.
+ * Console V5 —— 工作台壳层：一条顶栏 + 卡片化三栏控制台。
+ *
+ * 职责：只做布局与顶栏（标题 / 会话计数 / 实时态 / 抽屉开关 / 新建任务），
+ * 以及错误与降级横幅。不持业务状态、不发请求。
+ *
+ * 断点：≥1280 三栏（rail 264 / center / inspector 320）；820–1279 两栏
+ * （inspector 走 Drawer）；<820 单栏（rail 与 inspector 都走 Drawer）。
+ * 与 V4 兼容钩子 `v4-workspace` / `wb-ux-shell` / `v4-col` 逐字保留（单测断言 class）。
  */
-import { Alert, Button, Card, Drawer, Space } from 'antd';
-import { MenuFoldOutlined, MenuUnfoldOutlined, MenuOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Alert, Button, Drawer } from 'antd';
+import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import PageHeader from '../../components/PageHeader';
 
 export interface WorkbenchShellProps {
   isMobile: boolean;
   railOpen: boolean;
   inspectorOpen: boolean;
-  rail: React.ReactNode;
-  center: React.ReactNode;
-  inspector: React.ReactNode;
+  rail: ReactNode;
+  center: ReactNode;
+  inspector: ReactNode;
   error: string | null;
   fallback: boolean;
+  onRetry?: () => void;
+  /** 兼容既有调用点：工作态现在由会话头呈现，不在顶栏重复。 */
+  working?: boolean;
+  /** 兼容既有调用点：待审批数现在只在会话头 / 检查面板呈现。 */
+  pendingApprovals?: number;
+  /** 顶栏口径：会话总数 / 进行中数。 */
+  sessionCount?: number;
+  activeCount?: number;
+  /** 抽屉的上下文标题：当前会话名（无会话时留空，抽屉标题退回栏目名）。 */
+  contextTitle?: string | null;
+  /**
+   * 中栏「检查面板」入口的请求序号：≤1279 时检查面板不在 DOM 里而是抽屉，
+   * 这个计数一变就把抽屉打开；宽屏则走 onToggleInspector 的常驻列开关。
+   */
+  inspectorRequest?: number;
+  live?: boolean;
+  onNewTask?: () => void;
   onOpenRail: () => void;
   onCloseRail: () => void;
   onToggleInspector: () => void;
   onCloseInspector: () => void;
 }
 
+function mediaMatches(query: string): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(query).matches;
+}
+
+function useMediaFlag(query: string): boolean {
+  const [matches, setMatches] = useState(() => mediaMatches(query));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(query);
+    setMatches(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
 export default function WorkbenchShell({
   isMobile, railOpen, inspectorOpen, rail, center, inspector,
-  error, fallback,
+  error, fallback, onRetry, live = false, sessionCount = 0, activeCount = 0,
+  contextTitle = null, inspectorRequest = 0, onNewTask,
   onOpenRail, onCloseRail, onToggleInspector, onCloseInspector,
 }: WorkbenchShellProps) {
   const { t } = useTranslation();
-  // 210px = 全局顶栏 + PageHeader + 内容区上下留白 + 底部旧版入口折叠条。
-  // 每条横幅（error/fallback）再占约 60px（含 12px 下边距），从 grid 高度里扣掉，
-  // 保证会话态出现降级横幅后发送按钮仍在 900px 视口内。
-  const bannerOffset = (error ? 60 : 0) + (fallback ? 60 : 0);
-  const gridHeight = `calc(100vh - ${210 + bannerOffset}px)`;
+  const railToggleRef = useRef<HTMLButtonElement | null>(null);
+  const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
+  const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const wide = useMediaFlag('(min-width: 1280px)');
+  const narrow = useMediaFlag('(max-width: 819px)');
+  const singleColumn = isMobile || narrow;
+  const inlineInspector = wide && !singleColumn;
+
+  // 中栏的「检查面板」入口在窄屏必须真的打开抽屉：只翻 inspectorOpen 时
+  // 抽屉状态不动，用户点了没反应（390/1024 实测）。
+  const lastInspectorRequest = useRef(inspectorRequest);
+  useEffect(() => {
+    if (inspectorRequest === lastInspectorRequest.current) return;
+    lastInspectorRequest.current = inspectorRequest;
+    if (!inlineInspector) setInspectorDrawerOpen(true);
+  }, [inspectorRequest, inlineInspector]);
+
+  const toggleInspector = () => {
+    if (inlineInspector) onToggleInspector();
+    else setInspectorDrawerOpen((v) => !v);
+  };
+
+  const workspaceClass = [
+    'cxwb-body',
+    'v4-workspace',
+    'wb-ux-shell',
+    singleColumn ? 'v4-workspace--one wb-ux-shell-mobile' : '',
+    wide && !singleColumn ? 'wb-ux-shell-wide' : '',
+    !wide && !singleColumn ? 'v4-workspace--two' : '',
+  ].filter(Boolean).join(' ');
 
   return (
     <>
-      <PageHeader
-        title={t('workbench.page.title')}
-        description={t('workbench.page.desc')}
-        extra={
-          <Space wrap>
-            {isMobile ? (
-              <Button
-                icon={<MenuOutlined aria-hidden />}
-                onClick={onOpenRail}
-                data-testid="workbench-rail-toggle"
-              >
-                {t('workbench.layout.sessions')}
-              </Button>
-            ) : null}
+      <div className="cxwb">
+        <header className="cxwb-top" data-testid="page-header">
+          <div className="cxwb-top-main">
+            <h1 className="cxwb-title">{t('workbench.page.title')}</h1>
+            <span className="cxwb-meta" aria-live="polite">
+              {t('console.wb.sessionCount', { count: sessionCount })}
+              <span aria-hidden="true"> · </span>
+              {t('console.wb.activeCount', { count: activeCount })}
+            </span>
+          </div>
+          <div className="cx-actions">
+            <span className={`cx-chip cxwb-live${live ? '' : ' cxwb-live--idle'}`}>
+              <span className={`cx-dot ${live ? 'cx-dot--live' : 'cx-dot--idle'}`} aria-hidden="true" />
+              {live ? t('workbench.v2.live') : t('workbench.v2.offline')}
+            </span>
             <Button
-              icon={inspectorOpen ? <MenuFoldOutlined aria-hidden /> : <MenuUnfoldOutlined aria-hidden />}
-              onClick={onToggleInspector}
+              ref={railToggleRef}
+              className="cxwb-toggle"
+              icon={<MenuOutlined aria-hidden />}
+              onClick={onOpenRail}
+              aria-expanded={railOpen}
+              aria-controls="wb-ux-rail-drawer"
+              data-testid="workbench-rail-toggle"
+            >
+              {t('console.wb.sessions')}
+            </Button>
+            <Button
+              ref={inspectorToggleRef}
+              className="cxwb-toggle"
+              icon={<EyeOutlined aria-hidden />}
+              onClick={toggleInspector}
+              aria-expanded={inspectorOpen || inspectorDrawerOpen}
+              aria-controls="wb-ux-inspector-drawer"
               data-testid="workbench-inspector-toggle"
             >
               {t('workbench.layout.inspector')}
             </Button>
-          </Space>
-        }
-      />
+            <Button
+              type="primary"
+              className="wb2-primary"
+              icon={<PlusOutlined aria-hidden />}
+              onClick={onNewTask}
+              data-testid="workbench-start-task"
+            >
+              {t('workbench.v2.startTask')}
+            </Button>
+          </div>
+        </header>
 
-      {error ? (
-        <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} closable />
-      ) : null}
-      {fallback ? (
-        <Alert
-          type="warning"
-          showIcon
-          title={t('workbench.stream.fallback')}
-          style={{ marginBottom: 12 }}
-          closable
-        />
-      ) : null}
+        {error || fallback ? (
+          <div className="cxwb-banner">
+            {error ? (
+              <Alert
+                type="error"
+                showIcon
+                title={error}
+                closable
+                action={onRetry ? <Button size="small" onClick={onRetry}>{t('workbench.action.retry')}</Button> : undefined}
+              />
+            ) : (
+              <Alert type="warning" showIcon title={t('workbench.stream.fallback')} closable />
+            )}
+          </div>
+        ) : null}
 
-      <div
-        data-testid="workbench-shell"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: isMobile
-            ? '1fr'
-            : inspectorOpen
-              ? '248px minmax(0, 1fr) 272px'
-              : '248px minmax(0, 1fr)',
-          gap: 12,
-          alignItems: 'stretch',
-          // 移动端仍是单栏 + Drawer 形态：沿用原 minHeight，不施加桌面限高。
-          ...(isMobile
-            ? { minHeight: 560 }
-            : { height: gridHeight, minHeight: 360 }),
-        }}
-      >
-        {!isMobile ? (
-          <Card
-            size="small"
-            styles={{ body: { height: '100%', padding: 8, minHeight: 0, overflow: 'auto' } }}
-          >
-            {rail}
-          </Card>
-        ) : null}
-        <Card
-          size="small"
-          // grid item 只 stretch 外层盒子；body 的百分比高度在 auto 高度的
-          // Card 上不生效，必须让 Card 自身成为定高 flex 容器，内部才能滚动。
-          style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}
-          styles={{
-            body: {
-              flex: '1 1 auto',
-              padding: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              minHeight: 0,
-              overflow: 'hidden',
-            },
-          }}
-        >
-          {center}
-        </Card>
-        {!isMobile && inspectorOpen ? (
-          <Card
-            size="small"
-            styles={{ body: { height: '100%', padding: 8, minHeight: 0, overflow: 'auto' } }}
-          >
-            {inspector}
-          </Card>
-        ) : null}
+        <div className={workspaceClass} data-testid="workbench-shell">
+          {singleColumn ? null : (
+            <section
+              className="v4-col cxwb-panel cxwb-rail"
+              data-testid="workbench-rail-column"
+              aria-label={t('workbench.layout.sessions')}
+            >
+              {rail}
+            </section>
+          )}
+          <section className="cxwb-panel cxwb-center" aria-label={t('workbench.v2.conversation')}>
+            {center}
+          </section>
+          {inlineInspector ? (
+            <section
+              className="v4-col cxwb-panel cxwb-inspector"
+              data-testid="workbench-inspector-column"
+              aria-label={t('workbench.layout.inspector')}
+            >
+              {inspector}
+            </section>
+          ) : null}
+        </div>
       </div>
 
-      {isMobile ? (
-        <Drawer
-          open={railOpen}
-          onClose={onCloseRail}
-          title={t('workbench.layout.sessions')}
-          size="86vw"
-          destroyOnHidden
-        >
-          {rail}
-        </Drawer>
-      ) : null}
-      {isMobile && inspectorOpen ? (
-        <Drawer
-          open={inspectorOpen}
-          onClose={onCloseInspector}
-          title={t('workbench.layout.inspector')}
-          size="92vw"
-          destroyOnHidden
-        >
-          {inspector}
-        </Drawer>
-      ) : null}
+      <Drawer
+        id="wb-ux-rail-drawer"
+        rootClassName="wb-ux-drawer cxwb-drawer"
+        open={singleColumn && railOpen}
+        onClose={() => {
+          onCloseRail();
+          requestAnimationFrame(() => railToggleRef.current?.focus());
+        }}
+        title={(
+          <span className="cxwb-drawer-title">
+            <span className="cxwb-drawer-title-main">{t('console.wb.sessions')}</span>
+            <span className="cxwb-drawer-title-sub">
+              {t('console.wb.sessionCount', { count: sessionCount })}
+              <span aria-hidden="true"> · </span>
+              {t('console.wb.activeCount', { count: activeCount })}
+            </span>
+          </span>
+        )}
+        closeIcon={<span className="cxwb-drawer-close" aria-hidden="true">✕</span>}
+        size={isMobile ? '100%' : 360}
+        keyboard
+        autoFocus
+        destroyOnHidden
+        styles={{ body: { padding: 0 } }}
+      >
+        {rail}
+      </Drawer>
+      <Drawer
+        id="wb-ux-inspector-drawer"
+        rootClassName="wb-ux-drawer cxwb-drawer"
+        open={!inlineInspector && inspectorDrawerOpen}
+        onClose={() => {
+          setInspectorDrawerOpen(false);
+          if (inspectorOpen) onCloseInspector();
+          requestAnimationFrame(() => inspectorToggleRef.current?.focus());
+        }}
+        title={(
+          <span className="cxwb-drawer-title">
+            <span className="cxwb-drawer-title-main">{contextTitle || t('workbench.layout.inspector')}</span>
+            <span className="cxwb-drawer-title-sub">
+              {t('console.wb.sessionCount', { count: sessionCount })}
+              <span aria-hidden="true"> · </span>
+              {t('console.wb.activeCount', { count: activeCount })}
+            </span>
+          </span>
+        )}
+        closeIcon={<span className="cxwb-drawer-close" aria-hidden="true">✕</span>}
+        size={isMobile ? '100%' : 400}
+        keyboard
+        autoFocus
+        destroyOnHidden
+        styles={{ body: { padding: 0 } }}
+      >
+        {inspector}
+      </Drawer>
     </>
   );
 }

@@ -1,22 +1,29 @@
 /**
- * Left rail: new session, prompt starters, search/filter, real session list.
- * Collapses on narrow screens; the parent owns the collapse state so the same
- * rail can be shown as a drawer on mobile.
+ * Console V5 —— 左栏「会话」。
+ *
+ * 结构：卡头（标题 + 数量 + 刷新/快速开始/筛选）→ 常驻搜索框 → 滚动分组
+ * （进行中 / 最近，行 = 状态点 + 标题 + 类型/状态 + 相对时间 + 待审批徽标）
+ * → 底部唯一新建入口；列表为空时由空态提供唯一的新建按钮。
+ *
+ * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
+ * 时自动翻页的既有语义逐字保留。既有 data-testid 全部保留。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { Button, Input, Select, Tooltip } from 'antd';
 import {
-  PlusOutlined,
-  MessageOutlined,
-  FileTextOutlined,
   BulbOutlined,
+  CompassOutlined,
+  FileTextOutlined,
+  InboxOutlined,
+  MessageOutlined,
+  MoreOutlined,
+  PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
-import { formatSessionTime, sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
-
-const { Text } = Typography;
+import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
+import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
 
 interface Starter {
   key: string;
@@ -28,44 +35,29 @@ interface Starter {
 
 // Keys are literal strings so the i18n orphan detector sees them as used.
 const STARTERS: Starter[] = [
-  {
-    key: 'summarize',
-    labelKey: 'workbench.starter.summarize.label',
-    promptKey: 'workbench.starter.summarize.prompt',
-    kind: 'chat',
-    cadence: 'once',
-  },
-  {
-    key: 'sop',
-    labelKey: 'workbench.starter.sop.label',
-    promptKey: 'workbench.starter.sop.prompt',
-    kind: 'sop_authoring',
-    cadence: 'once',
-  },
-  {
-    key: 'plan',
-    labelKey: 'workbench.starter.plan.label',
-    promptKey: 'workbench.starter.plan.prompt',
-    kind: 'plan',
-    cadence: 'once',
-  },
+  { key: 'summarize', labelKey: 'workbench.starter.summarize.label', promptKey: 'workbench.starter.summarize.prompt', kind: 'chat', cadence: 'once' },
+  { key: 'sop', labelKey: 'workbench.starter.sop.label', promptKey: 'workbench.starter.sop.prompt', kind: 'sop_authoring', cadence: 'once' },
+  { key: 'plan', labelKey: 'workbench.starter.plan.label', promptKey: 'workbench.starter.plan.prompt', kind: 'plan', cadence: 'once' },
 ];
 
 const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
-
 const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan'] as const;
 type KindFilter = (typeof KIND_FILTERS)[number];
 
 function statusLabel(t: (k: string) => string, status: string): string {
   switch (status) {
-    case 'pending': return t('workbench.session.status.pending');
+    case 'pending':
+    case 'queued': return t('workbench.session.status.pending');
     case 'running': return t('workbench.session.status.running');
     case 'succeeded':
     case 'completed': return t('workbench.session.status.succeeded');
-    case 'failed': return t('workbench.session.status.failed');
+    case 'failed':
+    case 'error': return t('workbench.session.status.failed');
     case 'waiting_input': return t('workbench.session.status.waiting_input');
-    case 'cancelled': return t('workbench.session.status.cancelled');
+    case 'waiting_approval': return t('workbench.approval.status.pending');
+    case 'cancelled':
+    case 'canceled': return t('workbench.session.status.cancelled');
     default: return status;
   }
 }
@@ -102,6 +94,8 @@ export default function WorkbenchSessionRail({
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [kind, setKind] = useState<KindFilter>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [startersOpen, setStartersOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -116,170 +110,247 @@ export default function WorkbenchSessionRail({
     });
   }, [sessions, query, status, kind]);
 
-  // 后端列表接口目前只支持 page/pageSize（无服务端筛选参数）：筛选前先把后续页
-  // 拉到内存，保证用户筛到 3 个月前的会话时看的不是「只查了前 50 条」的假空。
   const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
   useEffect(() => {
     if (!filterActive || !hasMore || loadingMore) return;
     onLoadMore?.();
   }, [filterActive, hasMore, loadingMore, onLoadMore]);
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 12 }} data-testid="workbench-rail">
-      <Button
-        type="primary"
-        block
-        icon={<PlusOutlined aria-hidden />}
-        data-testid="workbench-new-session"
-        onClick={onNew}
-      >
-        {t('workbench.session.new')}
-      </Button>
+  const isActiveStatus = (value: string) =>
+    value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
+  const activeItems = filtered.filter((item) => isActiveStatus(item.status));
+  const recentItems = filtered.filter((item) => !isActiveStatus(item.status));
+  const isEmpty = !error && filtered.length === 0;
+  const count = total > 0 ? total : sessions.length;
 
-      <div>
-        <Text type="secondary" style={{ fontSize: 12 }}>{t('workbench.starter.title')}</Text>
-        <Space orientation="vertical" size={4} style={{ width: '100%', marginTop: 6 }}>
-          {STARTERS.map((starter) => {
-            const icon = starter.kind === 'sop_authoring'
-              ? <FileTextOutlined aria-hidden />
-              : starter.kind === 'plan' ? <BulbOutlined aria-hidden /> : <MessageOutlined aria-hidden />;
-            return (
-              <Tooltip key={starter.key} title={t(starter.promptKey)} placement="right">
+  const clearFilters = () => { setQuery(''); setStatus('all'); setKind('all'); };
+
+  const sessionRow = (item: WorkbenchSessionListItem) => {
+    const tone = statusTone(item.status);
+    const active = item.sessionId === activeId;
+    const awaiting = item.status === 'waiting_approval';
+    const fullTitle = sessionFallbackTitle(item);
+    return (
+      <button
+        key={item.sessionId}
+        type="button"
+        data-testid="workbench-rail-session"
+        aria-current={active ? 'true' : undefined}
+        onClick={() => onRestore(item.sessionId)}
+        className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
+        title={fullTitle}
+      >
+        <span className="cxwb-session-main">
+          <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
+          <span className="cxwb-session-sub">
+            <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
+              <span className={`cxwb-dot cxwb-dot--${tone}`} aria-hidden="true" />
+              {kindLabel(t, item.kind ?? 'chat')}
+            </span>
+            {awaiting ? null : (
+              <span className="cxwb-session-status">{statusLabel(t, item.status)}</span>
+            )}
+            <span className="cxwb-session-time" title={formatDateTime(item.createdAt)}>
+              {formatRelativeTime(item.createdAt, t)}
+            </span>
+          </span>
+        </span>
+        {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
+      </button>
+    );
+  };
+
+  const group = (label: string, items: WorkbenchSessionListItem[]) => items.length > 0 ? (
+    <div className="cxwb-session-group">
+      <div className="cxwb-group-label">
+        <span>{label}</span>
+        <span className="cxwb-rail-count">{items.length}</span>
+      </div>
+      {items.map(sessionRow)}
+    </div>
+  ) : null;
+
+  return (
+    <div className="cxwb-rail-body wb-ux-rail" data-testid="workbench-rail">
+      <div className="cxwb-rail-head">
+        <div className="cxwb-rail-title-row">
+          <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
+          <div className="cxwb-rail-tools">
+            <span className="cxwb-rail-count">{count}</span>
+            <Button
+              type="text"
+              icon={<ReloadOutlined aria-hidden />}
+              aria-label={t('workbench.session.reload')}
+              onClick={onReload}
+            />
+            <Tooltip title={t('workbench.v2.quickStartCollapsed')} placement="bottom">
+              <Button
+                type="text"
+                icon={<CompassOutlined aria-hidden />}
+                aria-label={t('workbench.v2.quickStartCollapsed')}
+                aria-expanded={startersOpen}
+                onClick={() => setStartersOpen((v) => !v)}
+              />
+            </Tooltip>
+            <Button
+              type="text"
+              icon={<MoreOutlined aria-hidden />}
+              onClick={() => setFilterOpen((v) => !v)}
+              aria-expanded={filterOpen}
+              aria-label={t('workbench.v2.filterToggle')}
+              data-testid="workbench-rail-filter-toggle"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
+        {/* 搜索与筛选是工具带而不是栏头：三栏的滚动区必须在同一 y 起点开始，
+            所以它们留在滚动容器里 sticky 吸顶，栏头只承担标题 + 工具。 */}
+        <div className="cxwb-rail-toolband">
+          <Input
+            className="cxwb-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('workbench.session.search')}
+            allowClear
+            aria-label={t('workbench.session.search')}
+          />
+
+          {filterOpen ? (
+            <div className="cxwb-filter-panel" data-testid="workbench-rail-filter-panel">
+              <div className="cxwb-filter-row" title={t('workbench.filter.all')}>
+                <Select<StatusFilter>
+                  value={status}
+                  onChange={setStatus}
+                  aria-label={t('workbench.session.filter.status')}
+                  options={STATUS_FILTERS.map((value) => ({
+                    value,
+                    label: value === 'all' ? t('workbench.filter.allStatus') : statusLabel(t, value),
+                  }))}
+                />
+                <Select<KindFilter>
+                  value={kind}
+                  onChange={setKind}
+                  aria-label={t('workbench.session.filter.kind')}
+                  options={KIND_FILTERS.map((value) => ({
+                    value,
+                    label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
+                  }))}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
+        {error ? (
+          <div className="cxwb-rail-error">
+            <span>{error}</span>
+            <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
+              {t('workbench.session.reload')}
+            </Button>
+          </div>
+        ) : isEmpty ? (
+          <div className="cxwb-rail-empty">
+            {state === 'loading' ? (
+              <span className="cxwb-rail-empty-title">{t('workbench.session.loading')}</span>
+            ) : filterActive ? (
+              <>
+                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
+                <span className="cxwb-rail-empty-title">{t('console.wb.searchEmpty')}</span>
+                <span className="cxwb-rail-empty-desc">{t('console.wb.searchEmptyDesc')}</span>
+                <Button size="small" data-testid="workbench-rail-clear-filters" onClick={clearFilters}>
+                  {t('workbench.session.clearFilters')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
+                <span className="cxwb-rail-empty-title">{t('workbench.session.empty')}</span>
+                <span className="cxwb-rail-empty-desc">{t('console.wb.desc')}</span>
                 <Button
+                  type="default"
+                  size="small"
+                  className="cxwb-rail-cta"
+                  icon={<PlusOutlined aria-hidden />}
+                  data-testid="workbench-rail-empty-new"
+                  onClick={onNew}
+                >
+                  {t('workbench.session.new')}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            {startersOpen ? (
+              <div className="cxwb-starters">
+                <div className="cxwb-group-label">
+                  <span>{t('workbench.starter.title')}</span>
+                </div>
+                {STARTERS.map((starter) => {
+                  const icon = starter.kind === 'sop_authoring'
+                    ? <FileTextOutlined aria-hidden />
+                    : starter.kind === 'plan' ? <BulbOutlined aria-hidden /> : <MessageOutlined aria-hidden />;
+                  return (
+                    <Tooltip key={starter.key} title={t(starter.promptKey)} placement="right">
+                      <Button
+                        type="text"
+                        block
+                        className="cxwb-starter"
+                        icon={icon}
+                        data-testid={`workbench-starter-${starter.key}`}
+                        onClick={() => onStarter({
+                          prompt: t(starter.promptKey),
+                          kind: starter.kind,
+                          cadence: starter.cadence,
+                        })}
+                      >
+                        {t(starter.labelKey)}
+                      </Button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {group(t('workbench.session.groupActive'), activeItems)}
+            {group(t('workbench.session.recent'), recentItems)}
+
+            {hasMore ? (
+              <div className="cxwb-rail-more">
+                <span className="cxwb-rail-count">
+                  {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
+                </span>
+                <Button
+                  size="small"
                   type="text"
                   block
-                  style={{ textAlign: 'left' }}
-                  icon={icon}
-                  data-testid={`workbench-starter-${starter.key}`}
-                  onClick={() => onStarter({
-                    prompt: t(starter.promptKey),
-                    kind: starter.kind,
-                    cadence: starter.cadence,
-                  })}
+                  data-testid="workbench-session-load-more"
+                  loading={loadingMore}
+                  onClick={onLoadMore}
                 >
-                  {t(starter.labelKey)}
+                  {t('diagwb.session.loadMore')}
                 </Button>
-              </Tooltip>
-            );
-          })}
-        </Space>
-      </div>
-
-      <div style={{ borderTop: '1px solid rgba(127,127,127,0.18)', paddingTop: 12 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <Text strong style={{ fontSize: 13 }}>{t('workbench.session.recent')}</Text>
-          <Button
-            type="text"
-            size="small"
-            icon={<ReloadOutlined aria-hidden />}
-            aria-label={t('workbench.session.reload')}
-            onClick={onReload}
-          />
-        </div>
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t('workbench.session.search')}
-          allowClear
-          size="small"
-        />
-        <Space size={4} style={{ marginTop: 8, width: '100%' }} wrap>
-          <Select<StatusFilter>
-            size="small"
-            value={status}
-            onChange={setStatus}
-            style={{ width: 118 }}
-            aria-label={t('workbench.session.filter.status')}
-            options={STATUS_FILTERS.map((value) => ({
-              value,
-              label: value === 'all' ? t('workbench.filter.allStatus') : statusLabel(t, value),
-            }))}
-          />
-          <Select<KindFilter>
-            size="small"
-            value={kind}
-            onChange={setKind}
-            style={{ width: 118 }}
-            aria-label={t('workbench.session.filter.kind')}
-            options={KIND_FILTERS.map((value) => ({
-              value,
-              label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
-            }))}
-          />
-        </Space>
-      </div>
-
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', marginTop: 4 }}>
-        {error ? <Text type="danger" style={{ fontSize: 12 }}>{error}</Text> : null}
-        {filtered.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={state === 'loading' ? t('workbench.session.loading') : t('workbench.session.empty')}
-            style={{ marginTop: 24 }}
-          />
-        ) : (
-          <Space orientation="vertical" size={2} style={{ width: '100%' }}>
-            {filtered.map((item) => {
-              const tone = statusTone(item.status);
-              return (
-                <button
-                  key={item.sessionId}
-                  type="button"
-                  data-testid="workbench-rail-session"
-                  aria-current={item.sessionId === activeId ? 'true' : undefined}
-                  onClick={() => onRestore(item.sessionId)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    border: item.sessionId === activeId ? '1px solid rgba(22,119,255,0.45)' : '1px solid transparent',
-                    background: item.sessionId === activeId ? 'rgba(22,119,255,0.06)' : 'transparent',
-                    borderRadius: 8,
-                    padding: '8px 10px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Tag color={tone} style={{ marginInlineEnd: 0, minWidth: 8, height: 8, padding: 0, borderRadius: 4 }} />
-                    <Text strong ellipsis style={{ flex: 1, fontSize: 13 }}>
-                      {sessionFallbackTitle(item)}
-                    </Text>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, marginTop: 4, paddingLeft: 14 }}>
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      {kindLabel(t, item.kind ?? 'chat')}
-                    </Text>
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      {statusLabel(t, item.status)}
-                    </Text>
-                    <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
-                      {formatSessionTime(item.createdAt)}
-                    </Text>
-                  </div>
-                </button>
-              );
-            })}
-          </Space>
-        )}
-        {total > 0 ? (
-          <div style={{ marginTop: 8, textAlign: 'center' }}>
-            <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
-              {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
-            </Text>
-            {hasMore ? (
-              <Button
-                size="small"
-                block
-                data-testid="workbench-session-load-more"
-                loading={loadingMore}
-                onClick={onLoadMore}
-              >
-                {t('diagwb.session.loadMore')}
-              </Button>
+              </div>
             ) : null}
-          </div>
-        ) : null}
+          </>
+        )}
       </div>
+
+      {isEmpty && !filterActive ? null : (
+        <div className="cxwb-rail-foot">
+          <Button
+            type="default"
+            block
+            className="cxwb-rail-cta"
+            icon={<PlusOutlined aria-hidden />}
+            data-testid="workbench-new-session"
+            onClick={onNew}
+          >
+            {t('workbench.session.new')}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

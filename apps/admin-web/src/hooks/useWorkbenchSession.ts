@@ -61,6 +61,7 @@ export interface UseWorkbenchSessionResult {
   session: WorkbenchSessionView | null;
   detail: WorkbenchSessionDetail | null;
   streamStatus: WorkbenchStreamStatus;
+  historyTruncated: boolean;
   error: string | null;
   actionError: string | null;
   starting: boolean;
@@ -347,6 +348,7 @@ export function useWorkbenchSession(
   const [detail, setDetailState] = useState<WorkbenchSessionDetail | null>(null);
   const [session, setSession] = useState<WorkbenchSessionView | null>(null);
   const [streamStatus, setStreamStatus] = useState<WorkbenchStreamStatus>('connecting');
+  const [historyTruncated, setHistoryTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -362,8 +364,16 @@ export function useWorkbenchSession(
   const totalRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const startingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const sessionListRequestRef = useRef(0);
+  const loadMoreRequestRef = useRef(0);
   const detailRef = useRef<WorkbenchSessionDetail | null>(null);
   const lastSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const setDetail = useCallback((next: WorkbenchSessionDetail | null) => {
     detailRef.current = next;
@@ -379,6 +389,8 @@ export function useWorkbenchSession(
   const reloadSessions = useCallback(() => {
     if (typeof listWorkbenchSessions !== 'function') return;
     let alive = true;
+    const requestId = ++sessionListRequestRef.current;
+    loadMoreRequestRef.current += 1;
     pageRef.current = 1;
     totalRef.current = 0;
     loadingMoreRef.current = false;
@@ -391,7 +403,7 @@ export function useWorkbenchSession(
     void (async () => {
       try {
         const list = await listWorkbenchSessions({ page: 1, pageSize: SESSION_PAGE_SIZE });
-        if (!alive) return;
+        if (!alive || !mountedRef.current || requestId !== sessionListRequestRef.current) return;
         const items = (list.items ?? []) as WorkbenchSessionListItem[];
         const total = typeof list.total === 'number' ? list.total : items.length;
         totalRef.current = total;
@@ -400,7 +412,7 @@ export function useWorkbenchSession(
         setHasMoreSessions(items.length < total);
         setSessionsState('ready');
       } catch {
-        if (!alive) return;
+        if (!alive || !mountedRef.current || requestId !== sessionListRequestRef.current) return;
         commitSessions([]);
         setSessionsState('error');
         setSessionsError(t('workbench.session.listLoadFail'));
@@ -413,12 +425,14 @@ export function useWorkbenchSession(
     if (typeof listWorkbenchSessions !== 'function') return;
     if (loadingMoreRef.current || sessionsRef.current.length >= totalRef.current) return;
     const nextPage = pageRef.current + 1;
+    const requestId = ++loadMoreRequestRef.current;
     loadingMoreRef.current = true;
     setLoadingMoreSessions(true);
     setSessionsError(null);
     void (async () => {
       try {
         const list = await listWorkbenchSessions({ page: nextPage, pageSize: SESSION_PAGE_SIZE });
+        if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
         const items = (list.items ?? []) as WorkbenchSessionListItem[];
         const total = typeof list.total === 'number' ? list.total : sessionsRef.current.length + items.length;
         const seen = new Set(sessionsRef.current.map((item) => item.sessionId));
@@ -433,10 +447,13 @@ export function useWorkbenchSession(
         setHasMoreSessions(merged.length < total);
         setSessionsState('ready');
       } catch {
+        if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
         setSessionsError(t('diagwb.session.loadMoreFail'));
       } finally {
-        loadingMoreRef.current = false;
-        setLoadingMoreSessions(false);
+        if (mountedRef.current && requestId === loadMoreRequestRef.current) {
+          loadingMoreRef.current = false;
+          setLoadingMoreSessions(false);
+        }
       }
     })();
   }, [commitSessions, t]);
@@ -472,6 +489,7 @@ export function useWorkbenchSession(
     lastSeqRef,
     setDetail,
     setStreamStatus,
+    setHistoryTruncated,
     fetchDetail,
     onUnauthorized,
   });
@@ -543,10 +561,14 @@ export function useWorkbenchSession(
   }, [actionErrorText, reloadSessions]);
 
   const refreshActive = useCallback(async () => {
-    if (!detailRef.current || typeof getWorkbenchSession !== 'function') return;
+    const activeId = detailRef.current?.sessionId;
+    if (!activeId || typeof getWorkbenchSession !== 'function') return;
     try {
-      const raw = await getWorkbenchSession(detailRef.current.sessionId);
-      setDetail(normalizeDetail(detailRef.current.sessionId, raw));
+      const raw = await getWorkbenchSession(activeId);
+      // A fast session switch must not let the old snapshot overwrite the new
+      // session's timeline (restore() clears detailRef on purpose).
+      if (detailRef.current?.sessionId !== activeId) return;
+      setDetail(normalizeDetail(activeId, raw));
     } catch {
       // SSE will deliver the authoritative state; avoid a duplicate error toast.
     }
@@ -609,6 +631,7 @@ export function useWorkbenchSession(
     setDetail(null);
     setError(null);
     setActionError(null);
+    setHistoryTruncated(false);
     lastSeqRef.current = 0;
   }, [setDetail]);
 
@@ -618,6 +641,7 @@ export function useWorkbenchSession(
     setDetail(null);
     setError(null);
     setActionError(null);
+    setHistoryTruncated(false);
     lastSeqRef.current = 0;
   }, [setDetail]);
 
@@ -626,6 +650,7 @@ export function useWorkbenchSession(
     session,
     detail,
     streamStatus,
+    historyTruncated,
     error,
     actionError,
     starting,

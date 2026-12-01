@@ -16,6 +16,7 @@ export type WorkbenchStreamStatus = 'connecting' | 'live' | 'polling';
 export interface WorkbenchDeltaFrame {
   type: string;
   seq?: number;
+  lastSeq?: number;
   step?: unknown;
   toolCall?: unknown;
   approval?: unknown;
@@ -27,6 +28,15 @@ export interface WorkbenchDeltaFrame {
   message?: string;
   session?: unknown;
   snapshot?: unknown;
+  truncated?: boolean;
+  hasMore?: boolean;
+  name?: string;
+  toolName?: string;
+  toolCallId?: string;
+  args?: unknown;
+  argsPreview?: string | null;
+  outputPreview?: string | null;
+  errorSummary?: string | null;
   [key: string]: unknown;
 }
 
@@ -110,6 +120,44 @@ function frameText(frame: WorkbenchDeltaFrame): string {
   return frame.text ?? frame.delta ?? '';
 }
 
+function previewArgs(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (value === undefined || value === null) return null;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Backend `delta` frames carry `{type:'tool_call_delta',name,args}` and durable
+ * `event` frames carry tool identity inside `payload.payload`. Normalize both
+ * into the existing tool-call reducer instead of dropping them.
+ */
+function frameToolCall(frame: WorkbenchDeltaFrame): WorkbenchToolCall | null {
+  const direct = parseToolCall(frame.toolCall);
+  if (direct) return direct;
+  if (
+    frame.type !== 'tool_call_delta'
+    && frame.type !== 'tool_call_recorded'
+    && frame.type !== 'tool_call_status_changed'
+  ) return null;
+  const toolName = asString(frame.name) ?? asString(frame.toolName);
+  if (!toolName) return null;
+  return parseToolCall({
+    id: asString(frame.id) ?? asString(frame.toolCallId),
+    toolName,
+    status: asString(frame.status)
+      ?? (frame.type === 'tool_call_delta' ? 'in_flight' : 'unknown'),
+    argsPreview: asString(frame.argsPreview) ?? previewArgs(frame.args),
+    outputPreview: asString(frame.outputPreview),
+    errorSummary: asString(frame.errorSummary),
+    createdAt: asString(frame.createdAt),
+    stateChangedAt: asString(frame.stateChangedAt),
+  });
+}
+
 /**
  * Apply durable frames / deltas to the current snapshot.
  * Unknown frame types are ignored: a resync must follow for real gaps.
@@ -124,7 +172,7 @@ export function applyWorkbenchFrame(
     next = { ...next, steps: mergeStep(next.steps, step) };
   }
 
-  const toolCall = parseToolCall(frame.toolCall);
+  const toolCall = frameToolCall(frame);
   if (toolCall) {
     next = { ...next, toolCalls: mergeToolCall(next.toolCalls, toolCall) };
   }
@@ -136,9 +184,11 @@ export function applyWorkbenchFrame(
 
   const text = frameText(frame);
   if (text && frame.type.includes('delta')) {
+    // Delta frames from the realtime channel carry no seq: append to the
+    // current step instead of minting a new step for every token.
     const seq = typeof frame.seq === 'number'
       ? frame.seq
-      : (next.steps.length > 0 ? next.steps[next.steps.length - 1].seq : 0) + 1;
+      : (next.steps.length > 0 ? next.steps[next.steps.length - 1].seq : 1);
     const role = frame.type.startsWith('reasoning') ? 'reasoning' : 'assistant';
     const previous = next.steps.find((s) => s.seq === seq);
     const content = `${previous?.content ?? ''}${text}`;
@@ -149,7 +199,8 @@ export function applyWorkbenchFrame(
     next = { ...next, phase: frame.phase };
   }
 
-  if (frame.status) {
+  // `tool_call_*` payload.status is the tool status, never the session status.
+  if (frame.status && !frame.type.startsWith('tool_call')) {
     next = { ...next, status: frame.status };
   }
 
@@ -185,13 +236,195 @@ export function parseSessionSnapshot(value: unknown): Partial<WorkbenchSessionDe
   return Object.keys(out).length > 0 ? out : null;
 }
 
+const TERMINAL_EVENT_KINDS = new Set([
+  'succeeded', 'failed', 'aborted', 'budget_exceeded',
+]);
+
+function numericField(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function durableStatus(kind: string, payload: Record<string, unknown>): string | null {
+  const status = asString(payload.status);
+  if (status) return status;
+  if (kind === 'session_started' || kind === 'session_running') return 'running';
+  if (TERMINAL_EVENT_KINDS.has(kind)) return kind;
+  return null;
+}
+
+/**
+ * Backend replay/realtime durable frame: `event: event` with payload
+ * `{seq, kind, payload, createdAt}`. `kind` is the reducer type; the nested
+ * `payload` carries token/status/tool facts. Never send `kind` as its own SSE
+ * event name — that was the original contract mismatch.
+ */
+function normalizeDurableEvent(parsed: Record<string, unknown>): WorkbenchDeltaFrame {
+  const kind = asString(parsed.kind) ?? 'event';
+  const payload = isRecord(parsed.payload) ? parsed.payload : {};
+  const out: WorkbenchDeltaFrame = { ...parsed, type: kind };
+  const seq = numericField(parsed.seq);
+  if (seq !== undefined) out.seq = seq;
+
+  switch (kind) {
+    case 'token_delta':
+    case 'reasoning_delta': {
+      out.text = asString(payload.text) ?? asString(payload.delta) ?? '';
+      break;
+    }
+    case 'phase_changed': {
+      out.phase = asString(payload.phase) ?? '';
+      break;
+    }
+    case 'status_changed':
+    case 'session_status_changed':
+    case 'session_started':
+    case 'session_running':
+    case 'session_finished':
+    case 'succeeded':
+    case 'failed':
+    case 'aborted':
+    case 'budget_exceeded': {
+      const status = durableStatus(kind, payload);
+      if (status) out.status = status;
+      break;
+    }
+    case 'tool_call_delta': {
+      const toolName = asString(payload.name) ?? asString(payload.toolName);
+      if (toolName) {
+        out.toolCall = {
+          toolName,
+          status: 'in_flight',
+          argsPreview: previewArgs(payload.args),
+        };
+      }
+      delete out.status;
+      break;
+    }
+    case 'tool_call_recorded':
+    case 'tool_call_status_changed': {
+      const toolName = asString(payload.toolName);
+      if (toolName) {
+        out.toolCall = {
+          id: asString(payload.toolCallId) ?? undefined,
+          toolName,
+          status: asString(payload.status) ?? 'unknown',
+          outputPreview: asString(payload.errorMessage) ?? undefined,
+          errorSummary: asString(payload.errorMessage) ?? undefined,
+        };
+      }
+      delete out.status;
+      break;
+    }
+    case 'approval_requested':
+    case 'approval_decided': {
+      const approvalKey = asString(payload.approvalKey);
+      if (approvalKey) {
+        out.approval = {
+          approvalKey,
+          toolName: asString(payload.toolName) ?? 'tool',
+          status: asString(payload.status) ?? 'pending',
+          reason: asString(payload.reason),
+          decidedBy: asString(payload.decidedBy),
+          createdAt: asString(payload.createdAt),
+        };
+      }
+      delete out.status;
+      break;
+    }
+    case 'step_appended':
+    case 'step_recorded': {
+      if (isRecord(payload.step)) {
+        out.step = payload.step;
+      } else {
+        const stepSeq = numericField(payload.stepSeq);
+        const role = asString(payload.role);
+        if (stepSeq !== undefined && role) {
+          const content = asString(payload.content);
+          const preview = asString(payload.contentPreview);
+          out.step = {
+            seq: stepSeq,
+            role,
+            ...(content ? { content } : {}),
+            ...(preview ? { contentPreview: preview } : {}),
+          };
+        }
+      }
+      delete out.status;
+      break;
+    }
+    default:
+      break;
+  }
+  return out;
+}
+
+/** Backend `event: delta` payload is the delta object itself (`AgentDeltaFrame`). */
+function normalizeDeltaEvent(parsed: Record<string, unknown>): WorkbenchDeltaFrame {
+  const payload = isRecord(parsed.payload) ? parsed.payload : parsed;
+  const type = asString(payload.type) ?? 'delta';
+  const out: WorkbenchDeltaFrame = { ...parsed, ...payload, type };
+  if (type === 'token_delta' || type === 'reasoning_delta') {
+    out.text = asString(payload.text) ?? asString(payload.delta) ?? '';
+  } else if (type === 'phase_changed') {
+    out.phase = asString(payload.phase) ?? '';
+  } else if (type === 'status_changed') {
+    out.status = asString(payload.status) ?? '';
+  } else if (type === 'tool_call_delta') {
+    const toolName = asString(payload.name) ?? asString(payload.toolName);
+    if (toolName) {
+      out.toolCall = {
+        toolName,
+        status: 'in_flight',
+        argsPreview: previewArgs(payload.args),
+      };
+    }
+    delete out.status;
+  }
+  return out;
+}
+
+/** Backend `event: synced` boundary; carries replay cursor and truncation flags. */
+function normalizeSyncedEvent(parsed: Record<string, unknown>): WorkbenchDeltaFrame {
+  const payload = isRecord(parsed.payload) ? parsed.payload : parsed;
+  const out: WorkbenchDeltaFrame = { ...parsed, ...payload, type: 'synced' };
+  const lastSeq = numericField(payload.lastSeq) ?? numericField(parsed.lastSeq);
+  if (lastSeq !== undefined) out.lastSeq = lastSeq;
+  const status = asString(payload.status);
+  if (status) out.status = status;
+  else delete out.status;
+  out.hasMore = payload.hasMore === true;
+  out.truncated = payload.truncated === true || out.hasMore === true;
+  return out;
+}
+
 /** Payload parser shared by the unnamed `message` frame and named events. */
-export function parseWorkbenchFrame(data: string): WorkbenchDeltaFrame | null {
-  if (!data.trim()) return null;
+export function parseWorkbenchFrame(
+  /**
+   * EventSource 的原生事件（如具名 `error`）不是 MessageEvent，`e.data` 为
+   * `undefined`；未命名 `message` 帧在断流重连瞬间也可能给空串。两者都必须
+   * 在解析边界被挡掉，否则 `.trim()` 会把异常抛进 SSE 回调，整页变红。
+   */
+  data: string | null | undefined,
+  sseEventName?: string,
+): WorkbenchDeltaFrame | null {
+  if (typeof data !== 'string' || !data.trim()) return null;
   try {
     const parsed: unknown = JSON.parse(data);
     if (!isRecord(parsed)) return null;
-    const type = asString(parsed.type) ?? asString(parsed.event) ?? 'message';
+    const eventName = sseEventName ?? asString(parsed.event);
+    if (eventName === 'event') return normalizeDurableEvent(parsed);
+    if (eventName === 'delta') return normalizeDeltaEvent(parsed);
+    if (eventName === 'synced') return normalizeSyncedEvent(parsed);
+    if (eventName === 'resync_required' || eventName === 'error') {
+      const payload = isRecord(parsed.payload) ? parsed.payload : {};
+      return {
+        ...parsed,
+        ...payload,
+        type: eventName,
+        message: asString(payload.message) ?? asString(parsed.message) ?? undefined,
+      };
+    }
+    const type = asString(parsed.type) ?? eventName ?? 'message';
     return { ...parsed, type };
   } catch {
     return null;
