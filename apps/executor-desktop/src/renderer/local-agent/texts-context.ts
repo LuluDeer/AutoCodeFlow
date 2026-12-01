@@ -1,7 +1,8 @@
 /**
- * 文件正文注入 / token 成本的独立文案。
+ * 文件正文注入 / token 成本的独立文案（zh/en 成对）。
  * 刻意不碰既有 texts.ts：那份由其他 agent 维护，这里只服务本切片的 UI。
  */
+import { getRendererLocale } from '../i18n';
 
 export type CtxTextKey =
   | 'ctx.files.injected'
@@ -32,9 +33,25 @@ const ZH: Record<CtxTextKey, string> = {
   'ctx.usage.missing': '—',
 };
 
-/** 极简占位替换：{0}/{1} 按顺序填，缺参留空串。 */
+const EN: Record<CtxTextKey, string> = {
+  'ctx.files.injected': '{0} files injected / {1} chars',
+  'ctx.files.pending': '{0} files pending / {1} chars',
+  'ctx.files.truncated': 'Truncated',
+  'ctx.files.omitted': 'Skipped: total limit exceeded',
+  'ctx.files.failed': 'Read failed, not injected',
+  'ctx.files.reading': 'Reading file content',
+  'ctx.files.unavailable': 'File read bridge unavailable',
+  'ctx.usage.title': 'Usage / cost for this step',
+  'ctx.usage.empty': 'No steps yet',
+  'ctx.usage.tokens': 'In {0} · out {1} · total {2}',
+  'ctx.usage.cost': 'Cost {0}',
+  'ctx.usage.missing': '—',
+};
+
+/** 极简占位替换：{0}/{1} 按顺序填，缺参留空串。按当前渲染语言分表。 */
 export function tCtx(key: CtxTextKey, ...args: Array<string | number>): string {
-  return ZH[key].replace(/\{(\d+)\}/g, (_m, i: string) => {
+  const table = getRendererLocale() === 'en' ? EN : ZH;
+  return table[key].replace(/\{(\d+)\}/g, (_m, i: string) => {
     const value = args[Number(i)];
     return value === undefined ? '' : String(value);
   });

@@ -350,7 +350,7 @@ export default function ConnectionPanel({
         <p className="localwb-connection-detail" data-testid="connection-reason">{status.message}</p>
       ) : null}
       {status.checkedAt ? (
-        <p className="localwb-connection-hint">{tConn('connection.checkedAt', status.checkedAt)}</p>
+        <p className="localwb-connection-hint is-checked-at">{tConn('connection.checkedAt', status.checkedAt)}</p>
       ) : null}
       {inlineError ? (
         <p className="localwb-alert is-error" role="alert" data-testid="connection-inline-error">{inlineError}</p>

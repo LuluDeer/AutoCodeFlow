@@ -145,6 +145,7 @@ try {
       },
     };
     react.default = react;
+    const texts = { lt: (key, ...args) => key + (args.length ? `(${args.join('|')})` : '') };
     const shared = {
       t: (key, ...args) => key + (args.length ? `(${args.join('|')})` : ''),
       ApprovalList: () => createElement('div', null),
@@ -155,7 +156,14 @@ try {
       RewindFeedback: () => createElement('div', null),
       rewindRequestOf: () => null,
     };
-    const Timeline = loadTs('components/SessionTimeline.tsx', {
+    const conversationStep = loadTs('components/ConversationStep.tsx', {
+      react,
+      '../../components/Icon': { __esModule: true, default: () => createElement('span', null) },
+      '../view-model': vm,
+      './shared': shared,
+      '../texts': texts,
+    });
+    const Pane = loadTs('components/ConversationPane.tsx', {
       react,
       '../../components/Icon': { __esModule: true, default: () => createElement('span', null) },
       '../api': { hasForkBridge: () => false, forkSession: async () => ({ ok: true }) },
@@ -163,9 +171,10 @@ try {
       '../view-model': vm,
       './shared': shared,
       '../rewind-bridge': { callRewindToCheckpoint: async () => ({ ok: false }), hasRewindBridge: () => false },
-      '../texts': { lt: (key) => key },
+      '../texts': texts,
       '../texts-session': { tSession: (key) => key },
       '../texts-diag': tDiagMod,
+      './ConversationStep': conversationStep,
     }).default;
 
     const byTestId = (node, id, out = []) => {
@@ -174,25 +183,34 @@ try {
       (node.children || []).forEach((child) => byTestId(child, id, out));
       return out;
     };
+    const byType = (node, type, out = []) => {
+      if (!node || typeof node !== 'object') return out;
+      if (node.type === type) out.push(node);
+      (node.children || []).forEach((child) => byType(child, type, out));
+      return out;
+    };
     const flatten = (node, out = []) => {
       if (node === null || node === undefined || typeof node === 'boolean') return out;
       if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out; }
       if (Array.isArray(node)) { node.forEach((n) => flatten(n, out)); return out; }
-      if (typeof node === 'object') { flatten(node.children, out); return out; }
+      if (typeof node === 'object') {
+        Object.values(node.props || {}).forEach((value) => {
+          if (typeof value !== 'function') flatten(value, out);
+        });
+        flatten(node.children, out);
+        return out;
+      }
       return out;
     };
     let configClicked = 0;
     let cancelClicked = 0;
     const baseProps = {
-      activeSession: null, sessionsCount: 1, modelsCount: 1,
-      guide: {}, guideGoal: '', onGuideGoalChange: () => {}, onGuideAction: () => {}, onGuideCreate: () => {},
-      steps: [], approvals: [], detailError: null, message: '', busy: false, actingKey: null,
-      expanded: true, canSend: true, canCancel: true, selectedPaths: [],
-      onToggleExpanded: () => {}, onRetryDetail: () => {}, onDecide: () => {},
-      onMessageChange: () => {}, onRemoveFile: () => {}, onSend: () => {},
+      steps: [], approvals: [], detailError: null, error: null, onDismissError() {},
+      message: '', busy: false, actingKey: null, canSend: true, canCancel: true, selectedPaths: [],
+      onDecide() {}, onMessageChange() {}, onRemoveFile() {}, onSend() {},
       onCancel: () => { cancelClicked += 1; },
       onOpenConfig: () => { configClicked += 1; },
-      onRelaunch: () => {},
+      onRelaunch() {}, onRetryDetail() {}, onToggleInspector() {},
     };
     slots = []; cursor = 0;
     const failedSession = session({
@@ -203,31 +221,29 @@ try {
         hint: '密钥无效，去配置模型',
       },
     });
-    const tree = Timeline({ ...baseProps, activeSession: failedSession });
-    const card = byTestId(tree, 'failure-card')[0];
-    ok(!!card, '失败卡渲染到 timeline 顶部');
-    const cardText = flatten(card).join(' ');
-    ok(cardText.includes('失败阶段'), '卡上显示失败阶段');
-    ok(cardText.includes('根因'), '卡上显示根因');
-    ok(cardText.includes('已做 2 步'), '卡上显示已做步数');
-    ok(cardText.includes('失败步骤定位'), '卡上显示失败步骤定位');
-    ok(cardText.includes('#1'), '卡上显示失败步骤序号');
-    ok(flatten(tree).join(' ').includes('原始错误文案保留'), '既有 error 文案仍保留');
-    const cta = byTestId(tree, 'failure-cta')[0];
-    eq(flatten(cta).join(''), '去配置模型', '401 CTA 文案');
-    cta.props.onClick();
+    const tree = Pane({ ...baseProps, activeSession: failedSession });
+    const card = byType(tree, 'ConversationNotice').find((n) => n.props?.testId === 'failure-card');
+    ok(!!card, '失败卡渲染到对话流');
+    const cardText = [card.props.title, card.props.description, card.props.technical].join(' ');
+    ok(String(card.props.title || '').length > 0, '卡上显示失败标题');
+    ok(cardText.includes('规划'), '卡上显示失败阶段');
+    ok(cardText.includes('根因'), '卡上显示根因标签');
+    ok(cardText.includes('密钥无效，去配置模型'), '卡上保留可行动根因');
+    eq(card.props.ctaLabel, '去配置模型', '401 CTA 文案');
+    ok(typeof card.props.onCta === 'function', '失败卡有可点 CTA');
+    card.props.onCta();
     eq(configClicked, 1, '401 CTA 触发打开配置');
 
     slots = []; cursor = 0;
     const stalled = session({
       status: 'running', updatedAt: new Date(Date.now() - 11 * 60_000).toISOString(), lastFailure: undefined,
     });
-    const stallTree = Timeline({ ...baseProps, activeSession: stalled });
-    const stallCard = byTestId(stallTree, 'stall-card')[0];
-    ok(!!stallCard, '卡住提示渲染到 timeline 顶部');
-    ok(flatten(stallCard).join(' ').includes('取消重发'), '卡住提示含取消重发 CTA');
-    const cancel = byTestId(stallTree, 'stall-cancel')[0];
-    cancel.props.onClick();
+    const stallTree = Pane({ ...baseProps, activeSession: stalled });
+    const stallCard = byType(stallTree, 'ConversationNotice').find((n) => n.props?.testId === 'stall-card');
+    ok(!!stallCard, '卡住提示渲染到对话流');
+    eq(stallCard.props.ctaLabel, '取消重发', '卡住提示含取消重发 CTA');
+    ok(typeof stallCard.props.onCta === 'function', '卡住提示有可点 CTA');
+    stallCard.props.onCta();
     eq(cancelClicked, 1, '卡住 CTA 走既有 cancel');
   }
 

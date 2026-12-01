@@ -293,6 +293,37 @@ textarea:focus-visible,
   }
 }
 
+/* ≤480px：tab 平分会把 6 个标签压到互相覆盖。改为单行可横向滚动，
+   标签按内容保宽、不换行；选中态保留药丸样式。tablist 语义/键盘导航不变。 */
+@media (max-width: 480px) {
+  .topbar-tabs {
+    flex-basis: 100%;
+    height: 40px;
+    padding: 0 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-app-region: no-drag;
+  }
+  .topbar-tabs::-webkit-scrollbar { display: none; }
+  .tabs {
+    flex: 0 0 auto;
+    width: max-content;
+    min-width: 100%;
+    height: 100%;
+    gap: 4px;
+    padding: 0;
+  }
+  .tab {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .tab-icon { width: 14px; height: 14px; }
+}
+
 /* ── 主内容区 ───────────────────────────────────────────────────────── */
 .main-content {
   flex: 1;

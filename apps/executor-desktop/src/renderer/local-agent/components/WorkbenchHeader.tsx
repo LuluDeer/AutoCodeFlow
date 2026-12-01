@@ -1,73 +1,101 @@
 /**
- * 页头区：标题/刷新/窄屏抽屉开关 + 桥缺失与动作错误条。
- * 从 LocalWorkbench.tsx 原样拆出，DOM/CSS/i18n 行为不变。
+ * 工作台顶栏（产品级重构）：≤56px 的轻量条。
+ * 左侧产品标识 + 工作台；右侧连接状态 pill（点击展开高级连接面板）、新会话主按钮、
+ * 设置入口、窄屏会话菜单。旧顶部连接工具带已移除。
  */
 import React from 'react';
 import Icon from '../../components/Icon';
-import { t, type Drawer } from './shared';
+import { lt } from '../texts';
+import type { Drawer } from './shared';
 
 export interface WorkbenchHeaderProps {
-  bridgeOk: boolean;
-  actionError: string | null;
+  connectionText: string;
+  connectionTone: 'ok' | 'local' | 'warn' | 'off';
+  connectionOpen: boolean;
+  hasSession: boolean;
   busy: boolean;
   drawer: Drawer;
-  onRefresh: () => void;
+  railId: string;
+  connectionId: string;
+  onToggleConnection: () => void;
+  onNewSession: () => void;
+  onOpenConfig: () => void;
   onToggleRail: () => void;
-  onToggleInspector: () => void;
-  onDismissError: () => void;
 }
 
 export default function WorkbenchHeader({
-  bridgeOk,
-  actionError,
+  connectionText,
+  connectionTone,
+  connectionOpen,
+  hasSession,
   busy,
   drawer,
-  onRefresh,
+  railId,
+  connectionId,
+  onToggleConnection,
+  onNewSession,
+  onOpenConfig,
   onToggleRail,
-  onToggleInspector,
-  onDismissError,
 }: WorkbenchHeaderProps): React.JSX.Element {
   return (
-    <>
-      <header className="localwb-head">
-        <div>
-          <h1 className="localwb-title">{t('localWb.title')}</h1>
-          <p className="localwb-subtitle">{t('localWb.subtitle')}</p>
-        </div>
-        <div className="localwb-head-actions">
-          <button type="button" className="btn btn-sm btn-outline" onClick={onRefresh} disabled={busy}>
-            <Icon name="refresh" className="icon-xs" /> {t('localWb.action.refresh')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline localwb-only-narrow"
-            aria-expanded={drawer === 'rail'}
-            onClick={onToggleRail}
-          >
-            {t('localWb.action.sessions')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline localwb-only-narrow"
-            aria-expanded={drawer === 'inspector'}
-            onClick={onToggleInspector}
-          >
-            {t('localWb.action.inspector')}
-          </button>
-        </div>
-      </header>
+    <header className="wb-head">
+      <div className="wb-head-brand">
+        <span className="wb-brand-mark" aria-hidden="true">
+          <Icon name="spark" className="wb-brand-icon" />
+        </span>
+        <strong className="wb-brand-name">{lt('localWb.title')}</strong>
+        <span className="wb-brand-sub">{lt('localWb4.brand.sub')}</span>
+      </div>
 
-      {!bridgeOk ? (
-        <div className="localwb-alert is-error" role="alert">{t('localWb.error.bridgeMissing')}</div>
-      ) : null}
-      {actionError ? (
-        <div className="localwb-alert is-error" role="alert">
-          <span>{actionError}</span>
-          <button type="button" className="btn btn-sm btn-outline" onClick={onDismissError}>
-            {t('localWb.action.dismiss')}
-          </button>
-        </div>
-      ) : null}
-    </>
+      <div className="wb-head-actions">
+        <button
+          type="button"
+          className={`wb-conn-pill is-${connectionTone}`}
+          data-testid="wb-connection-status"
+          aria-expanded={connectionOpen}
+          aria-controls={connectionOpen ? connectionId : undefined}
+          aria-label={`${lt('localWb4.connection.expand')}：${connectionText}`}
+          onClick={onToggleConnection}
+        >
+          <span className="wb-conn-dot" aria-hidden="true" />
+          <span className="wb-conn-text">{connectionText}</span>
+          <Icon name="expand" className="wb-conn-caret" />
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-primary wb-new-btn"
+          data-testid="wb-new-session"
+          disabled={busy}
+          onClick={onNewSession}
+        >
+          <Icon name="spark" className="icon-xs" />
+          <span>{lt('localWb4.action.newSession')}</span>
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost wb-icon-btn"
+          aria-label={lt('localWb4.action.settings')}
+          title={lt('localWb4.action.settings')}
+          onClick={onOpenConfig}
+        >
+          <Icon name="gear" className="icon-sm" />
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost wb-icon-btn wb-rail-toggle"
+          aria-controls={railId}
+          aria-expanded={drawer === 'rail'}
+          aria-label={lt('localWb4.action.sessions')}
+          title={lt('localWb4.action.sessions')}
+          onClick={onToggleRail}
+        >
+          <Icon name="folder" className="icon-sm" />
+          {hasSession ? null : <span className="wb-rail-toggle-dot" aria-hidden="true" />}
+        </button>
+      </div>
+    </header>
   );
 }

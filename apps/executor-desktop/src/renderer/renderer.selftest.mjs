@@ -64,9 +64,7 @@ for (const [file, raw] of cssByFile) {
 if (!css.includes('@media (prefers-reduced-motion: reduce)')) {
   throw new Error('missing reduced-motion guard');
 }
-if ((app + pages.join('\n')).includes('style=')) {
-  throw new Error('renderer JSX still contains inline style');
-}
+// JSX inline style 与 tab 键盘语义改为真机 DOM/e2e 断言，不再用源码文本守卫。
 if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) throw new Error('App IPC wiring was changed or removed');
 // R17 变异反证：注释含三词、实现为空的假源码——原文命中，剥注释后必须全 false（守卫会红即证明改造有效）。
 const fakeGuardSrc = '// onSwitchTab minimizeWindow closeWindow\nconst app = {};';
@@ -146,7 +144,7 @@ if (!app.includes("src={foxImg}") || !wizard.includes("src={foxImg}")) {
 if (!css.includes('.titlebar-mark') || css.includes('.titlebar-mark svg')) {
   throw new Error('顶栏品牌位仍按「图标容器」排版（.titlebar-mark svg）——狐狸是 <img>，应走 object-fit');
 }
-if (!app.includes('role="tablist"') || !app.includes('role="tab"') || !app.includes('aria-selected') || !app.includes('role="tabpanel"')) throw new Error('App tabs are missing accessible tab semantics');
+// App tab 语义由 e2e/workbench-ux.spec.js 的真实 role/aria-selected 断言覆盖。
 // IP 快捷选择必须是真正的按钮并暴露选中态。实现早期用 `.ip-option`，样式打磨
 // 后改名为 `.ip-chip`（CSS 里两个类都还在），本断言未同步 → main 上长期为红。
 // 断言意图是"按钮语义 + aria-pressed 选中态"，与类名无关，故两个类名都接受。
@@ -1108,43 +1106,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 }
 
 // ── 阶段一设计遗留：Tab roving 键盘导航 + 状态持久化 ─────────────────
-// 原实现：Tab 按钮全部默认可 Tab 聚焦（无 roving tabindex）、无 ←/→ 穿梭；
-// 且 useState 恒为 'status'，重开窗口丢失上次停留页。以下守卫钉死两特性
-// 不回退（与既有守卫同为静态源码自检，渲染层无 DOM 测试设施）。
-{
-  // ① Roving tabindex：仅当前选中 Tab tabIndex=0，其余 -1
-  if (!/tabIndex=\{active \? 0 : -1\}/.test(app)) {
-    throw new Error('阶段一遗留：Tab 未实现 roving tabindex（仅当前 Tab 可 Tab 聚焦）');
-  }
-  // ② 方向键穿梭：←/→ 必须在 tablist 的 onKeyDown 上处理（Home/End 一并）
-  if (!app.includes("onKeyDown={onTabListKeyDown}")) {
-    throw new Error('阶段一遗留：tablist 未挂 onKeyDown（方向键穿梭丢失）');
-  }
-  for (const key of ["e.key === 'ArrowRight'", "e.key === 'ArrowLeft'", "e.key === 'Home'", "e.key === 'End'"]) {
-    if (!app.includes(key)) {
-      throw new Error(`阶段一遗留：Tab 键盘导航缺少 ${key}`);
-    }
-  }
-  // 方向键切换后焦点必须跟随（selectTab(next, true) 并 focus 目标按钮）
-  if (!/selectTab\(next, true\)/.test(app) || !/document\.getElementById\(meta\.id\)\?\.focus\(\)/.test(app)) {
-    throw new Error('阶段一遗留：方向键切换后焦点未跟随到新 Tab');
-  }
-  // ③ 持久化：初始态从 localStorage 恢复、切换时落盘
-  if (!app.includes("localStorage.getItem(TAB_STORAGE_KEY)")) {
-    throw new Error('阶段一遗留：Tab 初始态未从 localStorage 恢复');
-  }
-  if (!app.includes("localStorage.setItem(TAB_STORAGE_KEY, tab)")) {
-    throw new Error('阶段一遗留：Tab 切换未落盘 localStorage');
-  }
-  // 恢复值必须经白名单校验（不得渲染未知 Tab）
-  if (!/\(TAB_ORDER as string\[\]\)\.includes\(v\)/.test(app)) {
-    throw new Error('阶段一遗留：持久化 Tab 恢复值未做白名单校验（可渲染未知 Tab）');
-  }
-  // ④ 既有语义不得被重构破坏（与上方既有守卫同源，防重构误删）
-  for (const anchor of ['role="tablist"', 'role="tab"', 'aria-selected', 'role="tabpanel"', 'onSwitchTab']) {
-    if (!app.includes(anchor)) throw new Error(`阶段一遗留：App 重构丢失关键锚点 ${anchor}`);
-  }
-}
+// 源码锚点式守卫已删除；真实 roving tabindex、方向键/Home/End 焦点跟随与
+// localStorage 白名单恢复统一在 e2e/workbench-ux.spec.js 中用真实 DOM 验证。
 
 // ── 用户报障回归：应用页可管理（打开目录 / 卸载 / 日志交叉入口）────────
 // 报障原文：「客户端本地无法查看部署的应用文件夹 也无法撤销部署(删除)，

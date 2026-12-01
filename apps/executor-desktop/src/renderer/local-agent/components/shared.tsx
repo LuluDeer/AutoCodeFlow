@@ -41,6 +41,20 @@ export type Drawer = 'none' | 'rail' | 'inspector';
 /** 与原页面同源的文本函数（i18n 解析口径完全一致）。 */
 export const t: CfgText = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
+/**
+ * 真正的 React portal 工厂由页面入口注入（LocalWorkbench 从 react-dom 引入 createPortal）。
+ * shared.tsx 自身不静态依赖 react-dom，兼容仅注入 useState 的 SSR/自检替身；
+ * 未注入时回退到原位渲染，锚点与回调签名不变。
+ */
+type PortalFactory = (children: React.ReactNode, container: Element | DocumentFragment) => React.ReactElement;
+let portalFactory: PortalFactory | null = null;
+export function setWorkbenchPortal(factory: PortalFactory): void {
+  portalFactory = factory;
+}
+
+let focusBeforeRewindPicker: HTMLElement | null = null;
+let stepMenuCleanup: (() => void) | null = null;
+
 export function StatusChip({ status, text }: { status: LocalSessionStatus | undefined; text: string }): React.JSX.Element {
   return <span className={`localwb-status is-${statusTone(status)}`}>{text}</span>;
 }
@@ -56,22 +70,47 @@ function ApprovalCard({
 }): React.JSX.Element {
   const [scope, setScope] = useState<ApprovalScope>('once');
   const [reason, setReason] = useState('');
-  const disabled = actingKey !== null;
+  const acting = actingKey === item.key;
+  const grantText = scope === 'session'
+    ? lt('localWb4.approval.grantSession')
+    : scope === 'workspace' ? lt('localWb4.approval.grantWorkspace') : lt('localWb2.approval.grantOnce');
   return (
     <article className={`localwb-approval is-${item.status}`}>
       <div className="localwb-approval-head">
         <strong>{item.title || t('localWb.approval.untitled')}</strong>
-        <time>{formatClock(item.createdAt)}</time>
+        <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time>
       </div>
-      {item.detail ? <p className="localwb-approval-detail">{item.detail}</p> : null}
-      {item.tool ? <p className="localwb-approval-tool"><code>{item.tool}</code></p> : null}
-      {item.scope ? <p className="localwb-approval-scope-current">{item.scope}</p> : null}
-      {item.reason ? <p className="localwb-approval-reason-current">{item.reason}</p> : null}
+      <dl className="localwb-approval-params">
+        {item.detail ? (
+          <div>
+            <dt>{lt('localWb2.approval.detail')}</dt>
+            <dd><span>{item.detail}</span></dd>
+          </div>
+        ) : null}
+        {item.tool ? (
+          <div>
+            <dt>{lt('localWb2.approval.tool')}</dt>
+            <dd><code>{item.tool}</code></dd>
+          </div>
+        ) : null}
+        {item.scope ? (
+          <div>
+            <dt>{lt('localWb2.approval.currentScope')}</dt>
+            <dd><code>{item.scope}</code></dd>
+          </div>
+        ) : null}
+        {item.reason ? (
+          <div>
+            <dt>{lt('localWb2.approval.currentReason')}</dt>
+            <dd><span>{item.reason}</span></dd>
+          </div>
+        ) : null}
+      </dl>
       {item.status === 'pending' ? (
         <>
           <label className="localwb-approval-field">
             <span>{lt('localWb2.approval.scope')}</span>
-            <select value={scope} disabled={disabled} onChange={(e) => setScope(e.target.value as ApprovalScope)}>
+            <select value={scope} disabled={acting} aria-busy={acting} onChange={(e) => setScope(e.target.value as ApprovalScope)}>
               <option value="once">{lt('localWb2.approval.once')}</option>
               <option value="session">{lt('localWb2.approval.session')}</option>
               <option value="workspace">{lt('localWb2.approval.workspace')}</option>
@@ -82,7 +121,7 @@ function ApprovalCard({
               className="localwb-approval-reason"
               value={reason}
               maxLength={500}
-              disabled={disabled}
+              disabled={acting} aria-busy={acting}
               placeholder={lt('localWb2.approval.reason')}
               onChange={(e) => setReason(e.target.value)}
             />
@@ -91,17 +130,15 @@ function ApprovalCard({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={disabled}
+              disabled={acting} aria-busy={acting}
               onClick={() => onDecide(item.key, 'grant', { scope })}
             >
-              {actingKey === item.key
-                ? t('localWb.approval.working')
-                : lt('localWb2.approval.grant2')}
+              {acting ? t('localWb.approval.working') : grantText}
             </button>
             <button
               type="button"
               className="btn btn-sm btn-outline"
-              disabled={disabled}
+              disabled={acting} aria-busy={acting}
               onClick={() => onDecide(item.key, 'deny', { reason })}
             >
               {lt('localWb2.approval.deny2')}
@@ -280,7 +317,7 @@ export function StepRow({
           </span>
         ) : null}
         {actions ?? null}
-        <time className="localwb-step-time">{formatClock(step.timestamp)}</time>
+        <time className="localwb-step-time" dateTime={step.timestamp}>{formatClock(step.timestamp)}</time>
       </div>
       {isConclusion && hasDetail ? (
         // 结论默认展开、不折叠：用户一眼看到 agent 到底交付了什么。
@@ -330,17 +367,11 @@ export function StepRow({
           <div className="localwb-diff-path"><code>{diff.path}</code></div>
           <div className="localwb-step-detail-row">
             <span>{lt('localWb2.diff.before')}</span>
-            <pre
-              className="localwb-diff-before"
-              style={{ color: '#fca5a5', backgroundColor: 'rgba(127, 29, 29, 0.25)' }}
-            >{diff.before}</pre>
+            <pre className="localwb-diff-before">{diff.before}</pre>
           </div>
           <div className="localwb-step-detail-row">
             <span>{lt('localWb2.diff.after')}</span>
-            <pre
-              className="localwb-diff-after"
-              style={{ color: '#86efac', backgroundColor: 'rgba(20, 83, 45, 0.25)' }}
-            >{diff.after}</pre>
+            <pre className="localwb-diff-after">{diff.after}</pre>
           </div>
           {diff.redacted ? <p className="localwb-diff-hint" role="note">{lt('localWb2.diff.redacted')}</p> : null}
           {diff.truncated ? <p className="localwb-diff-hint">{lt('localWb2.diff.truncated')}</p> : null}
@@ -436,7 +467,7 @@ export function RewindCheckpointList({
                     onChange={() => { if (!cp.disabled) onSelect(cp.stepId); }}
                   />
                   <span className="localwb-rewind-seq">#{cp.seq}</span>
-                  <time>{formatClock(cp.timestamp)}</time>
+                  <time dateTime={cp.timestamp}>{formatClock(cp.timestamp)}</time>
                   <code>{cp.path}</code>
                 </label>
                 {cp.disabled ? (
@@ -462,7 +493,7 @@ export function RewindCheckpointList({
   );
 }
 
-/** scope 三态弹层：默认「对话+文件」，确认前只改本地状态，确认才把 scope 交给调用方发 IPC。 */
+/** scope 三态弹层：portal 到 document.body 做真全屏遮罩；焦点进入、Tab 循环、Esc 关闭并还原。 */
 export function RewindScopePicker({
   checkpoint,
   bridgeReady,
@@ -478,8 +509,59 @@ export function RewindScopePicker({
 }): React.JSX.Element {
   const [scope, setScope] = useState<RewindScope>('both');
   const blocked = busy || !bridgeReady || checkpoint.disabled || !checkpoint.stepId;
-  return (
-    <div className="localwb-rewind-overlay" role="dialog" aria-modal="true" aria-label={tRevert('rewind.picker.title')}>
+
+  function handleOverlayRef(node: HTMLDivElement | null): void {
+    if (!node) {
+      if (focusBeforeRewindPicker?.isConnected) {
+        focusBeforeRewindPicker.focus();
+        focusBeforeRewindPicker = null;
+      }
+      return;
+    }
+    const active = document.activeElement;
+    if (!node.contains(active)) {
+      focusBeforeRewindPicker = active instanceof HTMLElement ? active : null;
+      const confirm = node.querySelector<HTMLElement>('[data-testid="rewind-scope-confirm"]');
+      (confirm ?? node).focus();
+    }
+  }
+
+  function handleOverlayKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onCancel();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const node = event.currentTarget;
+    const selector = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const items = Array.from(node.querySelectorAll<HTMLElement>(selector));
+    if (items.length === 0) {
+      event.preventDefault();
+      node.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  const overlay = (
+    <div
+      ref={handleOverlayRef}
+      className="localwb-rewind-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tRevert('rewind.picker.title')}
+      tabIndex={-1}
+      onKeyDown={handleOverlayKeyDown}
+    >
       <div className="localwb-rewind-picker">
         <h3>{tRevert('rewind.picker.title')}</h3>
         <p className="localwb-rewind-target"><code>{checkpoint.path}</code> · #{checkpoint.seq}</p>
@@ -528,14 +610,47 @@ export function RewindScopePicker({
       </div>
     </div>
   );
+  const host = typeof document === 'undefined' ? null : document.body;
+  return host && portalFactory ? portalFactory(overlay, host) : overlay;
 }
 
 /**
  * step 行内唯一操作入口：一个「⋯ 操作」展开二级菜单，三选项分别复用既有
  * forkSession / rewindToCheckpoint / revertFile 桥调用，并逐项写明副作用。
- * 用原生 <details> 承载二级层：SSR 静态标记能看到全部选项文案，键盘也可展开；
- * 不新增 IPC，也不改动 RevertControl 的内部实现（直接复用它渲染「撤销这次改动」）。
+ * 原生 <details> 保留 SSR 静态标记；DOM ref 回调补外部点击/Esc 关闭与边界翻转，
+ * 不引入 useEffect/useRef，兼容仅注入 useState 的渲染替身。
  */
+function handleStepMenuRef(node: HTMLDetailsElement | null): void {
+  stepMenuCleanup?.();
+  stepMenuCleanup = null;
+  if (!node || typeof document === 'undefined') return;
+  const onPointerDown = (event: PointerEvent): void => {
+    if (!node.open) return;
+    const target = event.target;
+    if (target instanceof Node && !node.contains(target)) node.open = false;
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !node.open) return;
+    event.preventDefault();
+    node.open = false;
+    node.querySelector<HTMLElement>('summary')?.focus();
+  };
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('keydown', onKeyDown);
+  stepMenuCleanup = () => {
+    document.removeEventListener('pointerdown', onPointerDown);
+    document.removeEventListener('keydown', onKeyDown);
+  };
+}
+
+function handleStepMenuToggle(event: React.SyntheticEvent<HTMLDetailsElement>): void {
+  const node = event.currentTarget;
+  if (!node.open) return;
+  const rect = node.getBoundingClientRect();
+  const flip = rect.right + 280 > window.innerWidth || rect.left < 0;
+  node.dataset.flip = flip ? 'true' : 'false';
+}
+
 export function StepActionMenu({
   step,
   sessionId,
@@ -561,7 +676,12 @@ export function StepActionMenu({
   const revertable = rewindReady && !!sessionId && !!checkpoint && !checkpoint.disabled && hasRevertBridge();
 
   return (
-    <details className="localwb-step-actions" data-testid="step-action-menu-root">
+    <details
+      ref={handleStepMenuRef}
+      className="localwb-step-actions"
+      data-testid="step-action-menu-root"
+      onToggle={handleStepMenuToggle}
+    >
       <summary className="localwb-step-action-toggle" data-testid="step-action-menu">
         {tRevert('ia.action.menu')}
       </summary>

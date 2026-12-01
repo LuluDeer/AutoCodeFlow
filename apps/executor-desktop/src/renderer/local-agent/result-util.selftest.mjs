@@ -237,19 +237,7 @@ try {
     }
   }
 
-  // ⑦ UI 接线锚点（静态）：按钮/filter/测试 id 都在，防「纯函数通过但页面没接」
-  {
-    const sharedSrc = read('components/shared.tsx');
-    const inspectorSrc = read('components/SessionInspector.tsx');
-    const preloadSrc = read('../../preload/index.ts');
-    for (const needle of ['conclusion-copy', 'ConclusionCopyButton', 'copyConclusionText']) {
-      ok(sharedSrc.includes(needle), `StepRow 接线锚点 ${needle}`);
-    }
-    for (const needle of ['inspector-export-markdown', 'file-filter-changed', 'file-filter-empty', 'file-open-dir', 'revealWorkspacePath']) {
-      ok(inspectorSrc.includes(needle), `Inspector 接线锚点 ${needle}`);
-    }
-    ok(preloadSrc.includes("'localAgent:revealWorkspacePath'"), 'preload 绑定具名 channel');
-  }
+  // ⑦ UI 接线由真机 e2e 断言（复制/导出/筛选/打开目录），不再读源码字符串。
 } catch (err) {
   console.error(err);
   process.exitCode = 1;

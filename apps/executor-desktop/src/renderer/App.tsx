@@ -232,7 +232,9 @@ function MainWindow() {
       const idx = Number(e.key) - 1;
       if (!Number.isInteger(idx) || idx < 0 || idx >= TAB_ORDER.length) return;
       e.preventDefault();
-      setTab(TAB_ORDER[idx]);
+      // 焦点跟随到新 Tab，否则旧按钮变 tabIndex=-1 后键盘焦点悬空（roving tabindex 约定）。
+      // selectTab 只依赖 setTab 与常量 TABS，首次渲染的闭包即可安全复用。
+      selectTab(TAB_ORDER[idx], true);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);

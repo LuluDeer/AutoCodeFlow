@@ -132,6 +132,8 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   function clearSelection(): void {
     selectedPathsRef.current = [];
     setSelectedPaths([]);
+    setFilePreview(null);
+    setPreviewError(null);
     clearInjectedFiles(selectedId);
   }
 
@@ -166,7 +168,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
 
   return {
     relayReady, workspaceFiles, selectedPaths, filesError, filesLoading,
-    filePreview, previewError, toggleFile, removeFile, clearSelection,
+    filePreview, previewError, toggleFile, removeFile, clearSelection, clearPreview: clearSelection,
     refreshFiles, previewFile, injectedContext: getInjectedContextSnapshot(),
   };
 }

@@ -1,32 +1,129 @@
 /**
- * 本地 Agent 工作台（离线可用 / 连接中台即解锁高级能力）。
- *
- * Round2 C-UI：状态与动作全部抽到 `components/useLocalWorkbenchController.ts`，
- * 本文件只做三栏 JSX 接线（size-caps：主函数 ≤300 行）。
- * 所有 IPC 仍走 local-agent/api.ts：桥缺失先 typeof 守卫、错误归一后落到页内错误条，
- * 绝不因方法缺失把 React 整棵树带崩（StatusWindow.tsx:261 事故教训）。
+ * 本地 Agent 工作台（产品级重构）：业务人员零学习成本的对话式主界面。
+ * 顶栏 ≤56px + 左会话栏 + 中央对话主区；Inspector 默认隐藏、按需抽屉；
+ * 连接中台等高级能力收进顶栏状态 pill 的展开面板，主路径不再出现开发者工具带。
+ * 状态与 IPC 全部留在 useLocalWorkbenchController。
  */
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as api from '../local-agent/api';
-import { ipcErrorMessage } from '../ipc-error';
 import { relaunchRequest } from '../local-agent/view-model';
 import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
+import { setWorkbenchPortal, t } from '../local-agent/components/shared';
 import SessionRail from '../local-agent/components/SessionRail';
-import SessionTimeline from '../local-agent/components/SessionTimeline';
-import SessionInspector from '../local-agent/components/SessionInspector';
+import ConversationPane from '../local-agent/components/ConversationPane';
+import WorkbenchLanding from '../local-agent/components/WorkbenchLanding';
 import WorkbenchHeader from '../local-agent/components/WorkbenchHeader';
-import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import SessionInspector from '../local-agent/components/SessionInspector';
 import ConnectionPanel from '../local-agent/components/ConnectionPanel';
-import { t } from '../local-agent/components/shared';
-import { tSession } from '../local-agent/texts-session';
+import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import { lt } from '../local-agent/texts';
 import Icon from '../components/Icon';
+
+// shared.tsx 不静态依赖 react-dom（自检替身只注入 useState），由页面入口注入真实 portal 工厂。
+setWorkbenchPortal(createPortal);
+
+const RAIL_ID = 'localwb-session-rail';
+const INSPECTOR_ID = 'localwb-session-inspector';
+const CONNECTION_ID = 'wb-connection-popover';
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia(query);
+    const update = (): void => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}
 
 export default function LocalWorkbench({ active }: { active: boolean }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
+  const loading = Boolean(c.bootstrapLoading);
+  const narrow900 = useMediaQuery('(max-width: 899px)');
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const centerRef = useRef<HTMLDivElement>(null);
+
+  const railDrawer = narrow900 && c.drawer === 'rail';
+  const inspectorDrawer = c.drawer === 'inspector';
+  const drawerOpen = railDrawer || inspectorDrawer;
+
+  const closeDrawer = useCallback((): void => {
+    c.setDrawer('none');
+  }, [c.setDrawer]);
+
+  const focusApprovals = useCallback((): void => {
+    closeDrawer();
+    window.requestAnimationFrame(() => {
+      const anchor = document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]');
+      if (!anchor) return;
+      anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const button = anchor.querySelector<HTMLButtonElement>('button:not([disabled])');
+      if (button) button.focus();
+      else anchor.focus();
+    });
+  }, [closeDrawer]);
+
+  const startNewSession = useCallback((): void => {
+    c.choose(null);
+    c.setMessage('');
+    c.setGoal('');
+    c.setConfirmDeleteId(null);
+    c.clearPreview();
+    c.setDrawer('none');
+    setConnectionOpen(false);
+    window.requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLTextAreaElement>('[data-testid="wb-start-input"]');
+      if (input) input.focus();
+    });
+  }, [c.choose, c.setMessage, c.setDrawer]);
+
+  const connectionReturnFocusRef = useRef<HTMLElement | null>(null);
+  const toggleConnection = useCallback((): void => {
+    connectionReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConnectionOpen((value) => !value);
+  }, []);
+  const closeConnection = useCallback((): void => {
+    setConnectionOpen(false);
+    window.requestAnimationFrame(() => connectionReturnFocusRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    const node = centerRef.current;
+    if (node) node.inert = drawerOpen;
+    const rail = document.getElementById(RAIL_ID);
+    if (rail) rail.inert = inspectorDrawer;
+    return () => {
+      if (node) node.inert = false;
+      if (rail) rail.inert = false;
+    };
+  }, [drawerOpen, inspectorDrawer]);
+
+  useEffect(() => {
+    if (!connectionOpen) return;
+    const popover = document.getElementById(CONNECTION_ID);
+    popover?.querySelector<HTMLElement>('button')?.focus();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeConnection();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [connectionOpen, closeConnection]);
+
   const onDecide = (key: string, decision: Decision, extras?: DecisionExtras): void => {
     void c.decide(key, decision, extras);
   };
-  // 终态「重新发起」：复用 sendMessage 开新轮语义，成功后整页刷新（列表 + 详情）。
+
   const onRelaunch = (): void => {
     const request = relaunchRequest(c.activeSession, c.bridgeOk);
     if (!request || c.busy) return;
@@ -34,147 +131,186 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
       await api.sendMessage(request);
       await c.bootstrap();
     })().catch((err: unknown) => {
-      c.setActionError(ipcErrorMessage(err) || t('localWb.error.sendFailed'));
+      c.setActionError(t('localWb.error.sendFailed'));
+      void err;
     });
   };
 
+  const connectionText = c.relayReady
+    ? lt('localWb4.connection.online')
+    : c.bridgeOk ? lt('localWb4.connection.offline') : lt('localWb4.connection.degraded');
+  const connectionTone: 'ok' | 'local' | 'warn' = c.relayReady ? 'ok' : c.bridgeOk ? 'local' : 'warn';
+
   return (
-    <section className="localwb" aria-label={t('localWb.title')}>
+    <section className="localwb" aria-label={lt('localWb.title')}>
       <WorkbenchHeader
-        bridgeOk={c.bridgeOk}
-        actionError={c.actionError}
+        connectionText={connectionText}
+        connectionTone={connectionTone}
+        connectionOpen={connectionOpen}
+        hasSession={Boolean(c.activeSession)}
         busy={c.busy}
         drawer={c.drawer as Drawer}
-        onRefresh={() => void c.bootstrap()}
+        railId={RAIL_ID}
+        connectionId={CONNECTION_ID}
+        onToggleConnection={toggleConnection}
+        onNewSession={startNewSession}
+        onOpenConfig={c.openConfig}
         onToggleRail={() => c.setDrawer(c.drawer === 'rail' ? 'none' : 'rail')}
-        onToggleInspector={() => c.setDrawer(c.drawer === 'inspector' ? 'none' : 'inspector')}
-        onDismissError={() => c.setActionError(null)}
       />
 
-      <ConnectionPanel compact />
+      {connectionOpen ? (
+        <>
+          <div
+            className="wb-connection-backdrop"
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={closeConnection}
+          />
+          <div
+            id={CONNECTION_ID}
+            className="wb-connection-popover"
+            role="region"
+            aria-label={lt('localWb4.connection.expand')}
+          >
+            <div className="wb-connection-popover-head">
+              <strong>{lt('localWb4.connection.expand')}</strong>
+              <button type="button" className="btn btn-xs btn-ghost" aria-label={t('localWb.action.dismiss')} onClick={closeConnection}>
+                <Icon name="close" className="icon-sm" />
+              </button>
+            </div>
+            <ConnectionPanel />
+          </div>
+        </>
+      ) : null}
 
-      {/* ONE-LINE-START：平台连接降级为可选高级入口——显眼但不占主视觉。 */}
       <div
-        className="localwb-connect-entry"
-        data-testid="open-platform-wizard"
-        style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 12px' }}
+        className={`localwb-grid is-drawer-${c.drawer}`}
+        data-testid="wb-grid"
+        aria-busy={loading ? true : undefined}
       >
-        <button
-          type="button"
-          className="btn btn-sm btn-outline"
-          onClick={() => {
-            if (typeof window.electronAPI?.openWizard === 'function') void window.electronAPI.openWizard();
-            else window.location.hash = 'wizard';
-          }}
-        >
-          <Icon name="link" className="icon-xs" /> {tSession('localWb3.connect.advanced')}
-        </button>
-      </div>
-
-      <div className={`localwb-grid is-drawer-${c.drawer}`} data-testid="wb-grid">
-        {c.drawer !== 'none' ? (
-          <button
-            type="button"
+        {loading ? <span className="localwb-sr-only" data-testid="wb-loading" /> : null}
+        {drawerOpen ? (
+          <div
             className="localwb-backdrop"
-            aria-label={t('localWb.action.closeDrawer')}
-            onClick={() => c.setDrawer('none')}
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={closeDrawer}
           />
         ) : null}
 
         <SessionRail
-          bridgeOk={c.bridgeOk}
           sessions={c.visibleSessions}
-          firstRun={c.firstRun}
-          recentWorkspaces={c.recentWorkspaces}
-          onUseRecent={c.useRecentWorkspace}
-          query={c.query}
-          showDeleted={c.showDeleted}
-          onQueryChange={c.setQuery}
-          onToggleShowDeleted={() => void c.toggleShowDeleted()}
-          onRename={(id, title) => void c.rename(id, title)}
-          onRestore={(id) => void c.restore(id)}
-          onExport={(id) => void c.exportOne(id)}
-          onExportAll={() => void c.exportAll()}
           selectedId={c.selectedId}
-          models={c.models}
-          goal={c.goal}
-          workspace={c.workspace}
-          model={c.model}
-          busy={c.busy}
-          listError={c.listError}
-          providerError={c.providerError}
-          confirmDeleteId={c.confirmDeleteId}
-          relayReady={c.relayReady}
-          relayHint={c.relayHint}
-          execOff={c.execOff}
-          onEnableExec={() => void c.enableStandardExecution()}
-          guide={c.guide}
-          createHint={c.createHint}
-          onGuideAction={c.guideAction}
-          onGoalChange={c.setGoal}
-          onModelChange={c.setModel}
-          onCreate={() => void c.create()}
-          onPick={() => void c.pick()}
-          onOpenConfig={c.openConfig}
-          onBootstrap={() => void c.bootstrap()}
+          query={c.query}
+          onQueryChange={c.setQuery}
           onSelect={c.selectSession}
+          onNewSession={startNewSession}
+          onRename={(id, title) => void c.rename(id, title)}
+          onExport={(id) => void c.exportOne(id)}
           onAskDelete={c.setConfirmDeleteId}
           onCancelDelete={() => c.setConfirmDeleteId(null)}
           onRemove={(id) => void c.remove(id)}
-        />
-
-        <SessionTimeline
-          activeSession={c.activeSession}
-          sessionsCount={c.sessions.length}
-          modelsCount={c.models.length}
-          guide={c.guide}
-          guideGoal={c.goal}
-          onGuideGoalChange={c.setGoal}
-          onGuideAction={c.guideAction}
-          onGuideCreate={() => void c.create()}
-          steps={c.steps}
-          approvals={c.approvals}
-          detailError={c.detailError}
-          message={c.message}
+          onRestore={(id) => void c.restore(id)}
+          confirmDeleteId={c.confirmDeleteId}
+          showDeleted={c.showDeleted}
+          onToggleShowDeleted={() => void c.toggleShowDeleted()}
+          onExportAll={() => void c.exportAll()}
           busy={c.busy}
-          actingKey={c.actingKey}
-          expanded={c.expanded}
-          canSend={c.canSend}
-          canCancel={c.canCancel}
-          selectedPaths={c.selectedPaths}
-          onToggleExpanded={() => c.setExpanded((v) => !v)}
-          onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
-          onDecide={onDecide}
-          onMessageChange={c.setMessage}
-          onRemoveFile={c.removeFile}
-          onSend={() => void c.send()}
-          onCancel={() => void c.cancel()}
-          onOpenConfig={c.openConfig}
-          onRelaunch={onRelaunch}
-          onRewindComplete={(result) => {
-            void (async () => {
-              await c.bootstrap();
-              if (result.sessionId) c.selectSession(result.sessionId);
-            })();
-          }}
+          loading={loading}
+          listError={c.listError}
+          providerError={c.providerError}
+          onRetry={() => void c.bootstrap()}
+          panelId={RAIL_ID}
+          drawerOpen={railDrawer}
+          onClose={closeDrawer}
         />
 
-        <SessionInspector
-          activeSession={c.activeSession}
-          approvals={c.approvals}
-          selectedProvider={c.selectedProvider}
-          relayReady={c.relayReady}
-          onOpenConfig={c.openConfig}
-          workspaceFiles={c.workspaceFiles}
-          selectedPaths={c.selectedPaths}
-          filesError={c.filesError}
-          filesLoading={c.filesLoading}
-          filePreview={c.filePreview}
-          previewError={c.previewError}
-          onToggleFile={c.toggleFile}
-          onPreviewFile={(path) => void c.previewFile(path)}
-          onRefreshFiles={() => void c.refreshFiles()}
-        />
+        <div ref={centerRef} className="wb-main" role="region" data-testid="wb-timeline" aria-label={lt('localWb.title')}>
+          {loading ? (
+            <div className="wb-skeleton wb-main-skeleton" data-testid="wb-loading-main">
+              <span className="wb-skeleton-line is-lg" />
+              <span className="wb-skeleton-line is-md" />
+              <span className="wb-skeleton-line" />
+            </div>
+          ) : c.activeSession ? (
+            <ConversationPane
+              activeSession={c.activeSession}
+              steps={c.steps}
+              approvals={c.approvals}
+              detailError={c.detailError}
+              error={c.actionError}
+              onDismissError={() => c.setActionError(null)}
+              message={c.message}
+              busy={c.busy}
+              actingKey={c.actingKey}
+              canSend={c.canSend}
+              canCancel={c.canCancel}
+              selectedPaths={c.selectedPaths}
+              onDecide={onDecide}
+              onMessageChange={c.setMessage}
+              onRemoveFile={c.removeFile}
+              onSend={() => void c.send()}
+              onCancel={() => void c.cancel()}
+              onOpenConfig={c.openConfig}
+              onRelaunch={onRelaunch}
+              onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
+              onToggleInspector={() => c.setDrawer(inspectorDrawer ? 'none' : 'inspector')}
+              onRewindComplete={(result) => {
+                void (async () => {
+                  await c.bootstrap();
+                  if (result.sessionId) c.selectSession(result.sessionId);
+                })();
+              }}
+            />
+          ) : (
+            <WorkbenchLanding
+              busy={c.busy}
+              error={c.actionError}
+              onDismissError={() => c.setActionError(null)}
+              onStart={(prompt) => void c.createFromPrompt(prompt)}
+              models={c.models}
+              model={c.model}
+              onModelChange={c.setModel}
+              workspace={c.workspace}
+              recentWorkspaces={c.recentWorkspaces}
+              onUseRecent={c.useRecentWorkspace}
+              onPick={() => void c.pick()}
+              execOff={c.execOff}
+              onEnableExec={() => void c.enableStandardExecution()}
+              relayReady={c.relayReady}
+              relayHint={c.relayHint}
+              advancedGoal={c.goal}
+              onAdvancedGoalChange={c.setGoal}
+              onAdvancedCreate={() => void c.create()}
+              canAdvancedCreate={Boolean(c.canCreate && !c.busy)}
+              onOpenConfig={c.openConfig}
+            />
+          )}
+        </div>
+
+        {inspectorDrawer ? (
+          <SessionInspector
+            activeSession={c.activeSession}
+            approvals={c.approvals}
+            selectedProvider={c.selectedProvider}
+            relayReady={c.relayReady}
+            loading={loading}
+            panelId={INSPECTOR_ID}
+            drawerOpen
+            onClose={closeDrawer}
+            onFocusApprovals={focusApprovals}
+            onOpenConfig={c.openConfig}
+            workspaceFiles={c.workspaceFiles}
+            selectedPaths={c.selectedPaths}
+            filesError={c.filesError}
+            filesLoading={c.filesLoading}
+            filePreview={c.filePreview}
+            previewError={c.previewError}
+            onToggleFile={c.toggleFile}
+            onPreviewFile={(path) => void c.previewFile(path)}
+            onRefreshFiles={() => void c.refreshFiles()}
+          />
+        ) : null}
       </div>
     </section>
   );

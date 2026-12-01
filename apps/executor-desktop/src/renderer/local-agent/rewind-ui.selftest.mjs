@@ -289,22 +289,10 @@ try {
     eq(rail.forkLabelOf('分支自 原始目标'), '原始目标', '识别 title 中的分支自');
     eq(rail.forkLabelOf('普通会话'), null, '普通会话不误报');
     eq(rail.forkLabelOf(undefined), null, '缺 title 不误报');
-    ok(read('components/SessionRail.tsx').includes('localwb-session-fork'), '列表项渲染分叉标识');
+    // 列表项外观由真机 e2e 断言，不再读源码字符串。
   }
 
-  // ── ⑨ 时间线接线锚点 ──────────────────────────────────────────────────────
-  {
-    const src = read('components/SessionTimeline.tsx');
-    // IA 收敛后：顶部 checkpoint 列表已移除，改由每步「⋯ 操作」菜单承载；
-    // scope picker 在选中 step 后于时间线内展开。锚点随之更新（功能未删）。
-    for (const needle of [
-      'StepActionMenu', 'RewindScopePicker', 'RewindFeedback',
-      'rewindRequestOf(', 'callRewindToCheckpoint(',
-      'onRewindComplete?.(result)', 'hasRewindBridge()',
-    ]) ok(src.includes(needle), `SessionTimeline 接线锚点 ${needle}`);
-    ok(read('rewind-bridge.ts').includes('typeof window'), '桥用 typeof 守卫');
-    ok(read('components/shared.tsx').includes('export function RevertControl({'), '已有 RevertControl 仍保留');
-  }
+  // ── ⑨ 回退桥 guard 用真执行覆盖（②/③）；时间线接线由真机 e2e 断言。 ──
 
   console.log(`rewind-ui selftest: ${checks} checks passed`);
 } catch (err) {

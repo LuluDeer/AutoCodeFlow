@@ -271,19 +271,11 @@ assert.equal(vm.recoveryNotice(null), null);
   }
 }
 
-// ㉔ 终态结论：判据 + StepRow 样式类 + 默认展开的 detail（不折叠）
+// ㉔ 终态结论判据：纯函数部分保留；StepRow 的结构外观由真机 e2e 断言，不再读源码字符串。
 assert.equal(vm.stepKindLabelKey('assistant'), 'localWb.step.assistant');
 assert.equal(vm.isConclusionStep({ seq: 1, kind: 'assistant', summary: '已完成', timestamp: '' }), true);
 assert.equal(vm.isConclusionStep({ seq: 1, kind: 'plan', summary: '第 1 轮完成规划', timestamp: '' }), false);
 assert.equal(vm.isConclusionStep(null), false);
-{
-  const shared = readFileSync(resolve(root, 'components/shared.tsx'), 'utf8');
-  assert.match(shared, /isConclusion \? ' is-conclusion'/);
-  assert.match(shared, /isConclusion \? ' is-conclusion-summary'/);
-  assert.match(shared, /lt\('localWb\.step\.assistant'\)/);
-  assert.match(shared, /<div className="localwb-step-detail is-conclusion-detail">/);
-  assert.match(shared, /<pre>\{step\.detail\}<\/pre>/);
-}
 
 // ㉕ edit diff 判据：path/before/after 三字段齐全才算有变更
 const changeStep = (change) => ({
@@ -321,16 +313,7 @@ assert.equal(
   false,
 );
 
-// ㉘ StepRow 渲染结构化 diff：可展开 details + 双色 pre + 路径头 + 截断提示
-{
-  const shared = readFileSync(resolve(root, 'components/shared.tsx'), 'utf8');
-  assert.match(shared, /<details className="localwb-diff">/);
-  assert.match(shared, /localwb-diff-before/);
-  assert.match(shared, /localwb-diff-after/);
-  assert.match(shared, /localwb-diff-path/);
-  assert.match(shared, /formatDiff\(step\.toolPart\?\.change\)/);
-  assert.match(shared, /localWb2\.diff\.truncated/);
-}
+// ㉘ StepRow 结构化 diff 的格式化判据保留；DOM 展开/双色呈现由真机 e2e 断言，不再读源码字符串。
 
 // ㉙ Round21 执行权限判据：缺省/非法/minimal → off；standard/显式 sandbox → 可执行
 assert.equal(vm.codeExecutionOff({}), true, '缺省档位保守 off');
@@ -348,47 +331,14 @@ assert.equal(vm.isStandardExecutable({ agentPermissionProfile: 'standard' }), tr
 assert.equal(vm.isStandardExecutable({ agentPermissionProfile: 'minimal' }), false);
 assert.equal(vm.isStandardExecutable({ agentPermissionProfile: 'standard', agentCodeExecution: 'off' }), false);
 
-// ㉚ controller 返回形状 + 写盘内容：execOff / enableStandardExecution 供 lead 接线
-{
-  const ctrl = readFileSync(resolve(root, 'components/useLocalWorkbenchController.ts'), 'utf8');
-  assert.ok(ctrl.includes('codeExecutionOff(execConfig)'), '必须从 execConfig 计算 execOff');
-  assert.ok(ctrl.includes('void loadExecConfig();'), 'bootstrap 必须读一次权限配置且不阻断');
-  assert.ok(ctrl.includes("agentPermissionProfile: 'standard'"), '写 standard');
-  assert.ok(ctrl.includes("agentCodeExecution: 'sandbox'"), '写 sandbox');
-  assert.ok(ctrl.includes('await loadExecConfig();'), '写成功后刷新 execConfig');
-  assert.ok(ctrl.includes('execOff, enableStandardExecution, canSend'), '返回对象含两项接线契约');
-}
-
-// ㉛ SessionRail 新增两个 props + 非阻断黄色警告条
-{
-  const rail = readFileSync(resolve(root, 'components/SessionRail.tsx'), 'utf8');
-  assert.ok(rail.includes('execOff: boolean;'), 'props.execOff');
-  assert.ok(rail.includes('onEnableExec: () => void;'), 'props.onEnableExec');
-  assert.ok(rail.includes("lt('localWb2.exec.offHint')"), '警告文案');
-  assert.ok(rail.includes("lt('localWb2.exec.enableStandard')"), '启用按钮文案');
-  // 2026-11-29 重签：黄色警示改由 CSS 类承担（.localwb-alert.is-warn），
-  // 竖排布局类 localwb-alert-stack 保证文案整行可读；不再钉内联样式。
-  assert.ok(rail.includes('localwb-alert is-warn localwb-alert-stack'), '非阻断黄色警告条（竖排类）');
-  const wbCss = readFileSync(resolve(root, '../styles/local-workbench.css'), 'utf8');
-  assert.ok(/\.localwb-alert\.is-warn\s*\{[^}]*var\(--yellow-bg\)/.test(wbCss), '黄色底色（CSS 类）');
-  assert.ok(rail.includes('disabled={busy || !goal.trim()'), 'submit 条件未含 execOff（非阻断）');
-}
-
-// ㉜ IPC 新建会话自动选中判据 + controller 接线（不依赖侧栏位置）
-{
-  assert.equal(vm.isUnseenSessionId('fresh', new Set(['old'])), true, '未见过的会话事件应自动选中');
-  assert.equal(vm.isUnseenSessionId('old', new Set(['old'])), false, '已见过的会话事件保持原选中语义');
-  assert.equal(vm.isUnseenSessionId('', new Set()), false, '空 id 不触发自动选中');
-  assert.equal(vm.isUnseenSessionId(undefined, new Set()), false, '缺 id 不触发自动选中');
-  const ctrl = readFileSync(resolve(root, 'components/useLocalWorkbenchController.ts'), 'utf8');
-  assert.ok(
-    ctrl.includes('isUnseenSessionId(event.sessionId, knownIdsRef.current)'),
-    'localAgent 事件必须按未见 id 自动选中新会话',
-  );
-  assert.ok(
-    ctrl.includes('autoSelectedIdRef.current = event.sessionId'),
-    '自动选中必须跨 bootstrap 保留，避免被旧列表首项盖回',
-  );
-}
+// ㉜ IPC 新建会话自动选中判据保留纯函数真执行；controller 接线由真机 e2e 断言。
+assert.equal(vm.isUnseenSessionId('fresh', new Set(['old'])), true, '未见过的会话事件应自动选中');
+assert.equal(vm.isUnseenSessionId('old', new Set(['old'])), false, '已见过的会话事件保持原选中语义');
+assert.equal(vm.isUnseenSessionId('', new Set()), false, '空 id 不触发自动选中');
+assert.equal(vm.isUnseenSessionId(undefined, new Set()), false, '缺 id 不触发自动选中');
 
 console.log(`L-UI local-agent 纯函数自检: 32 组断言通过`);
+
+// 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
+// 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。
+await import('./workbench-ux.selftest.mjs');

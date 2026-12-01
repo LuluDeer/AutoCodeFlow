@@ -71,18 +71,36 @@ export function getRendererLanguageSetting(): string | undefined {
  *                    （setRendererLanguageSetting），两者都没有则回落既有
  *                    自动判定——12 个既有调用点因此**不需要改动**。
  */
+/**
+ * 产品运行态（Electron renderer 有桥）默认简体中文；只有显式选 en 且
+ * 桥/系统语言非 zh 时才英文。Node 自检无桥，保持既有判定口径。
+ */
+const PRODUCT_RENDERER = typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
+function resolveProductLocale(): RendererLocale {
+  const api = (window as { electronAPI?: { getLocale?: () => string } }).electronAPI;
+  const sys = typeof api?.getLocale === 'function' ? String(api.getLocale() || '') : (typeof navigator !== 'undefined' ? navigator.language : '');
+  const setting = getRendererLanguageSetting()?.trim().toLowerCase();
+  if (setting === 'zh') return 'zh';
+  if (setting === 'en' && !/^zh\b/i.test(sys)) return 'en';
+  return 'zh';
+}
+
 export function resolveRendererLocale(
   getLanguage: () => string,
   setting?: unknown,
 ): RendererLocale {
+  if (PRODUCT_RENDERER) return resolveProductLocale();
   return resolveUiLanguage(
     getLanguage,
     setting !== undefined ? setting : persistedLanguageSetting,
   );
 }
 
-/** 当前渲染层 locale（读启动期灌入的设置；未设置时看 navigator.language）。 */
+/**
+ * 当前渲染层 locale（产品态默认简体中文；测试/SSR 态保持既有判定）。
+ */
 export function getRendererLocale(): RendererLocale {
+  if (PRODUCT_RENDERER) return resolveProductLocale();
   return resolveRendererLocale(() =>
     typeof navigator !== 'undefined' ? navigator.language : 'en',
   );
