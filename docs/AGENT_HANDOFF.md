@@ -5,6 +5,315 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-11-30 · V5：工作台 / 执行总览推翻重写，统一 cx 设计系统）
+
+**方向来源**：用户「中台的工作台和执行总览需要你全面推翻重构，太丑，而且信息排版布局和 UI 都不符合要求；现在换你新模型」。本轮不修旧模块，直接重写两页的**页面骨架 + 信息层级 + 视觉语言**，并先写死契约再动代码。
+
+**先定契约（可验证的设计输入）**
+- `docs/design/console-redesign-2026-11.md`：缺陷诊断、8 条设计原则、`--cx-*` 令牌、组件契约、线框、验收口径、文件归属。
+- `docs/design/workbench-contract.md`（59 个可达 testid / 250 个 i18n 键 / 27 个测试文件 157 条基线）与 `docs/design/dashboard-contract.md`（77 个 testid 中 59 个必保留 / 125 个键 / 25 条行为 / 3 处源码文本断言）。
+- 两页共同消费 `src/styles/console-v5.css`（由 lead 独占）＋各自 `dashboard-v5.css` / `dashboard-panels-v5.css` / `workbench-v5.css`；旧 `console-v4.css` 已从两页移除，`dashboard-v2.css` / `workbench-v2.css` 只留测试钉住的兼容钩子。
+
+**交付（浏览器截图定级）**
+- **执行总览**：`.cx-page` 页头（单 h1 + 说明 + 项目/调度/流状态 chips）→ 4 张 `.cx-kpi`（成功率只出现一次，无圆环、无重复数字）→ 趋势 8 列（双 Y 轴、7/14/30、关动画）＋行动中心 4 列（待审批/失败/卡住/运行中，深链全保留）→ 北极星横带 → 分析三卡（失败 Top / 执行器热力 / 调度延迟）→ 最近执行 8 列表格（详情链接 hover 才显形）＋快捷入口 4 列。8 路 refetch、项目口径、角色分支、读失败 `—` 全部未变。
+- **工作台**：三栏工作区（264 / 1fr / 320，≥1280 铺满；<1280 两栏 + 抽屉；<820 单栏）。空态=eyebrow→价值标题→Composer→4 张起步卡；会话态=会话头（编号/待审批 chip + 运行态）+ 时间线独立滚动 + 底部停靠 Composer；右栏有会话时 3 个统计 + 5 段事实，空态只留一个空块。全页唯一绿色主按钮为顶栏「发起任务」，左栏 CTA 降为默认按钮；所有可见文本 ≥11px。
+
+**编排（AGENTS §4）**：lead 盘点契约 + 写设计规范/令牌/地基 CSS → 三个写域互斥的子 agent 并行（dashboard 骨架 / dashboard 分析面板 / workbench）→ lead 集成：修起步卡 antd Button 包裹导致 grid 失效、数字千分位收敛 `utils/number-format.ts`、孤儿键清理、测试结构断言更新 → 全量回归 + 双主题多视口截图。
+
+**验收（最高 = 浏览器真机）**
+- `npx vitest run`：**434 files / 3484 passed / 1 skipped，exit 0**；`npx tsc -b`、`npm run build`、`npm run lint:i18n`（zh/en 各 4624 键）、`node scripts/north-star-health.mjs`（5/5 PASS）全 0。
+- 1440/1024/390 × 亮/暗截图 + DOM 量测：无横向滚动、无元素重叠、无 <11px 文本、KPI/卡片等高、趋势 7 天完整、会话态三栏无裁切。脚本 `scripts/redesign-audit.mjs`（可复跑）。
+- 契约钉：59 个 dashboard testid、59 个工作台 testid、5 个 `vi.mock` 路径、3 处源码文本断言全部保留。
+
+**本轮显式修改的测试结构断言**
+- `dashboard-scheduler-read-failure`：⑥⑦ 去掉 `.ant-progress` 断言（成功率进度条已按设计删除），保留「读失败 `—`、真 0 显示 0%」的行为断言。
+- `i18n-orphans` 基线 61→62：仅新增 `dashboard.title`（定位测试要求保留的兼容锚点，页面已无渲染引用）；其余 17 个因改版失效的键已从 zh/en 删除。
+
+**未达/后续**：① 截图里的降级条/重连中来自 stub 404 与空 SSE 夹具；② 分析行三卡等高，失败榜/延迟卡在夹具数据少时留白（真实数据更多行可填）；③ 其它页面未改；④ 未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · V4：按新视觉语言重写两页，不再复用旧模块排列）
+
+**方向来源**：用户连续反馈"不够好、不够彻底"。前几轮都是把同一批模块重新排列，页面 2100px、等权重卡片墙、重复信息。V4 不再整理旧模块，按「重新定义页面」重写。
+
+**新视觉语言**：新增 `src/styles/console-v4.css`（仅消费既有令牌）——大数字态势条 `.v4-strip` / 行动带 `.v4-band` / 顶部细线面板 `.v4-panel` / 分区标题 `.v4-section-head` / 对话气泡 `.v4-msg` / 工作区栅格 `.v4-workspace` / 强调线 Composer `.v4-composer`。两页共同消费，替换 `wb2-*` / `dash-v2-*` 手写视觉层。
+
+**交付**：
+- **执行总览**：砍掉 `AvgDurationCard`（与 KPI 重复）、`RecentFailuresCard`（与 FailureTop 重复）、`DashboardOnboardingSection` 大卡（改一行 CTA）；页面从 2118px 压到约 1483px。四个视觉区：大数字条带 → 行动带（去嵌套卡片边框）→ 16/8 主栅格 → 8/8/8 三列 + 紧凑最近执行。全部默认可见，无折叠、无重复卡。
+- **工作台**：三栏对话工作区（240 + flex + 300），列高撑满、各列独立滚动；空态 Composer 紧跟标题、起步卡按最小宽度自适应 2×2；会话态消息用左右分明气泡，工具调用/审批收进可展开面板；检查面板改 antd 双页签（事实 / 说明）。旧双轨 UI 未回归。
+- **回归修复**：新增 2 个 i18n 页签键、删除 1 个孤儿键、拆分 `.wb2-primary` CSS 规则块以保留主按钮对比度守卫；起步卡栅格改 `minmax(210px,1fr)`，消除 1440px 下标题折成三行。
+
+**验收（最高 = 浏览器真机）**：真 Chrome 1440×900 双页 fullPage 截图目视（`/tmp/opencode/ui-shots-v4/`）；全量 `vitest run` **434 files / 3484 passed / 1 skipped exit 0**；`npm run build` / `npx tsc -b` / `lint:i18n` 全 0。
+
+**未达/后续**：① stub 404 与空 SSE 夹具造成截图里的报错条；② 已停用的 `AvgDurationCard` / `RecentFailuresCard` / `DashboardOnboardingSection` / `LegacyFlow` 文件仍在（其它测试引用）；③ 其它页面未改；④ 未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 第三轮：大屏铺满、去收纳、去草稿双轨、页头操作区归位）
+
+**方向来源**：用户「改动方向稍对但不彻底；要考虑大屏用户，留白不是浪费；为什么还保留运行监控收纳；工作台草稿从没人用还两边兼容，很不协调；很多页顶部刷新按钮靠左」。
+
+**交付**：
+- **执行总览去折叠**：`DashboardCockpitSection` 删除 `dashboard-monitor-*` toggle / `display:none` 面板，全部模块默认可见并按 12 栏栅格铺开：态势条带 → 行动带 → ADMIN 北极星整行 → 16/8 主 Row（趋势 / 失败 Top）→ 全局口径头 → 8/8/8 三列（执行器 / 调度延迟 / 快捷入口）→ 16/8 尾 Row（最近执行 / 最近失败）。`xs/md/lg` 三档响应式；全局口径卡由半宽改整宽，消除左侧空档。
+- **工作台单一流程**：彻底移除 `LegacyFlow`、`planCard`、`draftCard`、下部折叠区、旧版入口开关与 convert CTA；前端只剩「自然语言输入 → 会话时间线 → 审批处置 → 完成」。大屏（≥1280）三栏铺满：会话列表 240px + 主区 flex + 检查面板 300px；820–1280 两栏 + Drawer；<820 单栏 + Drawer。空态三栏各有内容（引导 / Composer + 4 起步卡 / 说明卡 + 统计），复用既有 i18n key。
+- **页头操作区归位**：根因是 `.acf-page-header` 被全局设成 `display:flex; align-items:center`，导致 `.acf-page-header-row` 缩到内容宽（实测 708px），`margin-left:auto` 无剩余空间可分配。给 row 加 `width:100%`，实测操作区从 x=870 移到 x=1222（行末 1352），刷新/状态真正靠右。
+- **死代码清账**：删除 5 个只守卫双轨 UI 的测试文件、改写 6 个保留核心能力的测试、删除 1 个纯草稿深链测试；清理 29 个双轨 i18n 孤儿键（zh/en + diagwb 共 62 行）；修 1 个异步桥测试竞态（等文案落地再断言）。
+
+**验收（最高 = 浏览器真机）**：真 Chrome 1440px 双页 fullPage 截图目视（`/tmp/opencode/ui-shots-r3b/`）；全量 `vitest run` **434 files / 3483 passed / 1 skipped exit 0**；`npm run build` / `npx tsc -b` exit 0；`lint:i18n` 与孤儿棘轮全绿。
+
+**未达/后续**：① 截图中的报错条来自 stub 404 与空 SSE 夹具；② 后端 convert/rewind API 保留但前端已无入口，`LegacyFlow.tsx` 仍留在仓库（无引用）；③ 其它页面未改；④ 未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 工作台 / 执行总览 IA 级重做：先定「显示什么」，再定「怎么呈现」）
+
+**方向来源**：用户连续反馈「说了不知道多少轮重构，布局和内容还是基本一样；小修小补解决不了 UI 丑」。上一轮把原生标签换成 antd、CSS 收成 token 层，但**首屏可见结构没变**——执行总览首屏仍只有「行动区 + 最近执行」，KPI/趋势全在默认折叠的监控面板里；工作台仍默认展开 25% 会话栏。本轮直接改信息架构。
+
+**编排（AGENTS §4）**：主控定位根因 → 两个用户可验收路径切片并行（工作台 IA / 执行总览 IA，写域互斥）→ 主控集成、修 1 个 i18n 孤儿回归 + 1 个 antd v6 弃用 prop 回归 → 全量单测 + 真浏览器截图定级。
+
+**交付（首屏可见变化）**：
+- **执行总览**：首屏从「页头 + 行动区 + 最近执行」改为「态势条带（4 个大数字横排，无卡片边框）→ 高密度行动带 → 16/8 分栏（趋势主 / 失败 Top 辅）」；最近执行、NorthStar、执行器热力、调度延迟、起步引导移进默认折叠面板（children 常驻，`display:none/flex` 切换，testid 不丢）。页头只留标题/说明/实时芯片/刷新。行动带去掉嵌套小卡片边框，改左侧细线 + 浅底。
+- **工作台**：桌面端会话栏由常驻改为 Drawer（顶栏「会话列表」按钮）；顶栏删掉并列的 working/待审批碎片，只留唯一 h1 + 价值说明 + 状态芯片 + 会话/检查/主行动；空态删三行 hero，Composer 成为视觉主体（3 行输入），起步卡 5→4 张；会话态时间线满宽、Composer 底部固定；方案/草稿/旧版入口默认折叠（自绘 fold，不卸载 children）。原生 `button`/`h1`/`h2`/`p` 全清，统一 antd Button/Typography + `theme.useToken()`。
+- **地基**：新增 `components/ui/page-kit.tsx`（PageCanvas / PageIntro / SectionBlock / MetricTile / QuickStartCard）；`eslint.config.js` 对这 2 页 + 原语加 `no-restricted-syntax`，禁止硬编码 hex 写进去（把约束前置到编辑期，不再靠事后测试捞）。
+- 删除 4 个互相覆盖的手写 CSS 精修层中的 2 个（`DashboardPageRedesign.css` / `WorkbenchPageRedesign.css`），另 2 个从 819/445 行重写为 119/194 行 token-only 兼容层；清掉 6 个因 IA 变更产生的 i18n 孤儿键（zh/en 各 6 行）。
+
+**验收定级（最高 = 浏览器真机）**：
+- 真 Chrome（browser-stub，真实构建产物 + 1440×1000）：`/dashboard` 与 `/workbench` 截图目视，首屏结构与改造前肉眼可辨；截图存本机 `/tmp/opencode/ui-shots/`（临时夹具已清理）。
+- 全量 `npx vitest run` **440 files / 3509 passed / 1 skipped exit 0**；`npm run build` exit 0；`npx tsc -b` exit 0。
+- 改造后新增的 2 个回归（i18n 孤儿棘轮、antd v6 弃用 prop 静态扫描）已修到绿。
+
+**未达/后续**：① 截图里的「请求的资源不存在 / 重连中」来自 stub 404 与空 SSE 夹具，非产品缺陷；② 其它页面（列表/详情/表单）仍沿用旧布局，本轮只做用户点名的这两页；③ 工作树未 commit / push（等明确指令）。
+
+---
+
+## 本次交接（2026-11-30 · 接手前一个 agent 的烂尾：还原真实页面 + 样式地基收敛）
+
+**方向来源**：用户「前一个 agent 改中台前端改得太烂了，接手改造，需要高级精致 UI 统一、动效交互良好，你自己做视觉验收和元素布局扫描」。
+
+**独立诊断（CodeGraph + 真浏览器双证据，推翻前版交付结论）**：
+1. **路由指向 mock 假页面（核心根因）**：`router-pages.tsx:20/43` 把 `DashboardPage`/`WorkbenchPage` 指向 `DashboardPageRedesign`（190 行硬编码中文假数据）/ `WorkbenchPageRedesign`（171 行），零 testid / i18n / SSE / 真实 hooks；而 388/647 行的真实实现被标 `DashboardPageOld`/`WorkbenchPageOld`（14–15 个文件直接 import、数十测试依赖）却无路由入口。⇒ 用户看到的是「假界面」，前版所谓「视觉重构」全部落在 mock 上。
+2. **样式层失控**：12 个互相覆盖的全局 CSS、10k 行、`bak/backup` 残留 2200+ 行；`--color-primary` 等变量重复定义 3–4 次；浏览器实测动效时长 20+ 种变体（0.06/0.15/0.2/0.3s 混用）、字号 11/12/13/14/15/20/24/28px 九档、Dashboard 8 处文本对比度 <3:1。
+
+**编排（AGENTS §4）**：主控 CodeGraph 定位 → 切 3 个写域互斥切片并行（style-foundation 全局样式地基 / page-consolidation 页面双轨收敛 / interaction-states 状态块组件）→ 主控串行集成 + 浏览器量化验收 + 目视截图 → 定级汇报。
+
+**交付**：
+- **页面双轨收敛**（page-consolidation 独立复核后反转方向）：路由改回真实 `DashboardPage`/`WorkbenchPage`，删除两个 mock 与两个 Old 导出（callers 零），`*Redesign.css` 重写为 token 精修层并 import 进真实组件；74+96 个 testid、aria、SSE、i18n key 全保留；11 个 dashboard 组件字号归一 10/11→12、15→16、18→20、28→24，次要文字与语义色改可达性 token。
+- **样式地基统一**（style-foundation）：新建 `acf-tokens/base/components/motion/responsive/page-overrides` 六层单链，main.tsx 12 import 收敛为 8；41 个 `--acf-*` 契约 token 双主题定义 + ~150 个旧 token alias；删 14 个冗余 CSS（10k→4.2k 行）；antd 组件与 `[class*='motion-']` 时长/曲线统一；reduced-motion 全局归零。
+- **状态块组件**（interaction-states）：`feedback/` 新增 StateBlock/ErrorState/Skeleton/useReducedMotion，统一空/错/载态语义（`load-failed` vs `no-data` 两态区分）、role/live/busy a11y；EmptyState/LoadingState 保留全部旧导出与 props。
+- **集成期主修复**：① 前一版遗留 lint 3 错（`useDeviceType` 的 `@ts-ignore`→类型收窄）；② 前一版遗留 i18n 19 处裸中文→17 对 zh/en 词条（`feedback.*`，零 baseline 登记）；③ LoadingState 重写丢失的 `page-skeleton` testid 补回（5 个测试钉住）；④ 前版 `DashboardCockpitSection` 把监控面板默认态改成展开、违背产品决策与测试契约→恢复折叠；⑤ 浏览器走查发现图表 legend / 调度延迟 / KPI 数值 / antd gold tag 四类低对比→文案色改可达性深档（图形色保留品牌绿）；⑥ 侧栏「快速开始」标题与新建按钮粘连→精修层补间距。
+
+**验收定级（最高 = 浏览器真机，AGENTS §4.4）**：
+- **浏览器量化扫描（自写临时工具，7 页 × 1440×900，已清理）**：动效时长达标率 27–47% → **100%**（3 档）；字号达标率 82.5→96.3%（dashboard）、91.7%（workbench）；真实横向溢出 0；真实低对比度 dashboard 8→0、workbench 4→0、inbox 1→0；pageerror 0。
+- **真 Chrome 走查 `npm run ux:walkthrough` exit 0**：375/600/1280 × 亮/暗全矩阵零 A 级溢出、零空白页；交互态抽屉/弹窗逐张截图目视确认；唯一「触发失败」是暗色 375 下 task-detail 版本历史抽屉的定位器超时（夹具问题，亮色态同交互通过）。
+- 全量 `npm test -- --run` **440 files / 3509 passed / 1 skipped exit 0**；`npm run build` ✓；tsc / lint / lint:i18n / size-caps / mutation-residue / guards-wired / user-facing-language / git diff --check 全 0。
+- **截图目视**：Dashboard（标题 32px 一级锚点、卡片分层、表格层级、语义绿统一）、Workbench（hero 28px + 绿色强调线、输入框层次、三档起步卡）逐项目视通过，侧栏粘连修复前后对比确认。
+
+**未达/后续**：① 暗色下 task-detail 版本历史抽屉的走查夹具定位器待修（产品功能亮色态已验证）；② `scripts/audit-design-tokens.mjs` 仍按文件名引用 4 个已删 CSS（scripts 为本轮写域外，主 agent 若跑需知悉）；③ 工作树未 commit / push（按规则等明确指令）。
+
+---
+
+## 本次交接（2026-11-30 · 设计驱动的中台全站视觉重构——真正改到位）
+
+**方向来源**：用户「以前端组长编排 agent 审查/探讨/打磨/优化中台所有页面，全方位彻底改造，站在开发者和使用者角度考虑各维度，允许 UI 大改；之前非常多轮都没改到位」。
+
+**为什么之前没到位（本轮独立诊断的事实）**：历史多轮（含当日上一轮「全页面独立审查」）交付全是**功能正确性修复**（SSE 契约错配、批量重试去重、client 错误码、竞态守卫），页面视觉长期停在 antd 默认素颜。真截图证据：dashboard「执行中心」标题仅 20px 与正文几乎同级；卡片全 `borderless`+灰底无层次；表格表头与数据行同为 14px；375 下靠 `!important` 补丁压缩。根因是 `PageHeader.tsx:65` 把全站 26+ 页标题内联锁死 20px、`ThemeProviders.tsx` 未配任何 fontSize 令牌、`index.css` 定义了 `--shadow-*` 却几乎没用。
+
+**编排**（AGENTS §4）：主控先 CodeGraph 定位 + 亲眼看 6 张真截图定题 → 派 **2 路只读审计 agent**（视觉缺陷清单 / 工程安全边界，均 CodeGraph 先行）→ 主控独占落地全局视觉地基（串行强依赖例外）→ 按写域互斥派 **3 路实现 agent**（PageHeader 标题层级 / 执行中心 Dashboard / AI 工作台）并行，agent 只写码+轻量定向验证 → 主控串行集成 + 全守卫 + 真浏览器走查定级验收。
+
+**改造路径（关键工程判断）**：确认 `check-size-caps.mjs:197` 只扫 `.ts/.tsx/.js/.mjs/.cjs`、**不扫 CSS**，故新建独立全局视觉层 `src/styles/visual-refresh.css`（310 行）在 main.tsx 最后引入——一次覆盖全部 37 路由，零棘轮风险、零 i18n 风险（不新增中文文案）、不动被 `primary-button-contrast.ux.test` 钉死的主按钮令牌。`theme.store.test.tsx` 钉死的 colorBgLayout/colorPrimary 等令牌一个未动。
+
+**交付**：
+- **全局视觉层**（visual-refresh.css）：1.20 模数排版尺度（--fs-2xl 28px 等 9 档 + 4 档字重 + 3 档行高 + 字距）、卡片/表格/标签/按钮/输入/空态精致化、双主题令牌、表格数字 tabular-nums、侧栏选中强调条、375 收敛。
+- **PageHeader**：去 20px 内联魔法数，迁至 page-header.css 语义 class（标题 28px/700/负字距 + 副标 + 面包屑三档），保留 `level={1}` A11Y 大纲与全部 data-testid。
+- **执行中心**：发现 `.dash-ux-attention` 左边框样式从未生效（DOM 挂 `.dash-v2-action`），把 warning 强调语义落到真正生效容器；标题三档（19/16/14）；KPI tabular-nums；折叠与数据口径不动。
+- **AI 工作台**：hero 主标题一级锚点 + 绿色强调线、输入框 `--elev-2`、起步卡三档字号 + hover 抬升、会话态/Inspector 分级；SSE/testid/aria/i18n 零变更。
+
+**集成期主控修复（写实）**：① 移除全局层里 `.ant-layout-content` 的 `animation-fill-mode:both` 整页淡入——首帧 `opacity:0` 让真浏览器走查把 12 个页面误判「未就绪」截到骨架屏（tasks-375 从 70961B 掉到 13834B）；改后走查零空白页。② `ui09-mobile-pages.test.tsx:340` 断言内联 `style.flexWrap==='wrap'`，语义已迁 `.acf-page-header-row` class，改断言 class 承载（jsdom 不计算 CSS）；另两个全量失败（keyset 游标 / workbench 部分可用桥）经单跑 36/36 证明是并发负载 flake，与本轮无关。
+
+**验收定级（最高 = 浏览器真机，AGENTS §4.4）**：
+- `tsc --noEmit -p tsconfig.app.json` 串行集成 0 错；i18n 守卫 0（4090 静态键 / zh-en 各 4632 成对）；size-caps 0（2896 文件）；mutation-residue 0（159 文件全配对）；视觉契约 5 文件 62/62（主按钮对比 / 主题令牌 / 动效 / reduced-motion）。
+- 全量 vitest 440 文件 / 3506 passed / 3 failed（ui09 已修；余 2 为已知并发 flake，单跑 36/36 通过）。
+- **真 Chrome 走查最终 exit 0**：≤600px 横向溢出页无、console/pageerror 无、疑似空白页无、暗色 console 无、交互态 A 级无。截图 `apps/admin-web/test-results/ux-walkthrough/`（改造前基线在 `ux-before-20261130/`）。
+- 目视对比确认：dashboard/task-detail/workbench 标题真正立起、卡片有层次、表格有栏目感；375 hero 与起步卡层级清晰。
+
+**未达/后续**：① 本轮聚焦全局层 + 3 个旗舰页，其余 34 路由通过全局层间接受益但未逐页手工精修（审计清单 B 里 TaskListPage/TaskFormPage/设置子页/详情页的区块标题语义化、空态组件统一未做，列下一批）；② 全量 vitest 2 个并发 flake 未逐条清（历史既有，非本轮引入）；③ 本轮未 commit/push；④ dev server 5176 仍在运行（走查依赖）。
+
+---
+
+## 本次交接（2026-11-30 · 中台全页面全方位独立审查 + 打磨改造）
+
+**方向来源**：用户指令「以前端组长编排 agent 审查/探讨/打磨/优化中台所有页面，全方位彻底改造，站在开发者和使用者角度考虑各维度」，并追加「不要管交接和既有改造，独立思维」。据此**刻意忽略 docs/AGENT_HANDOFF.md 的历史结论**，以当前磁盘源码与运行行为为唯一事实源，独立重审。
+
+**编排**（AGENTS §4）：主 agent 先 CodeGraph 定位中台全貌（22 路由 / 37k+ 行页面代码），派 **7 路只读审计 agent**（执行中枢 / 任务SOP产物 / 资源治理系统 / 跨页数据口径 / 时间+未知态 / 无障碍响应式 / 开发者工程健壮性），审计 agent 内再展开 20+ 子切片。主控独立真 Chrome 走查 37 页 × 3 视口（零横向溢出/零空白页）三条 P0 源码复核（SSE 事件名错配、批量重试重复触发、client 错误码误读）后，按写域互斥切 **9 个实现 agent** 并行改造；主控独占 locales 与 size 基线，串行集成验收。
+
+**关键发现（P0）**：① **工作台实时链路契约错配**——后端 `AgentEventStreamService.streamSession` 只发具名 `event`/`delta`/`synced`/`resync_required`/`error`，前端 `SSE_EVENTS` 却订阅 `token_delta` 等 durable 的 `kind` 名，且 `onmessage` 收不到具名帧 ⇒ 运行中 token/status/tool 增量全丢，用户看「运行中」却无进度误判卡死；修复让 `parseWorkbenchFrame` 接收 SSE event name、按 `payload.kind` 映射。② **批量部分失败重试重复触发**——`reportBatch` 有失败时不清选中，重试对已成功项再发写请求；改为收敛选中集为失败 id。③ **client 错误码误读**——client reject 的是响应体本身（顶层 errorCode），页面读 `err.response.data.errorCode` 恒 undefined，归档 409「取消未结束指派并归档」等恢复分支是死代码；统一用 `extractApiErrorCode`。
+
+**交付（9 切片，按用户可验收路径）**：
+- 工作台实时链路（P0）+ stale response/loadMore 乱序/草稿时间错显/synced 截断告知/取消二次确认。
+- 任务列表：批量失败收敛、keyset 翻页清选中、admin 守卫、错误态不谎报 0、批量确认、移动卡片执行摘要、竞态 cleanup。
+- 任务表单/详情/模板/产物：自持 state 入 dirty+草稿、执行新鲜度不依赖隐藏 Tab、回滚在途禁关、产物归属绑定执行、版本 diff 序号守卫、timeout 超界返回 null、模板校验反馈、移动产物分页、isFetching 加载态。
+- SOP/视频转 SOP：归档 409 恢复分支、移动首屏骨架、深链失败重试、续跑失败阻断防重复花钱、人工编辑不被模型草稿覆盖、历史会话 20 条截断告知、错误吞没、流式滚动。
+- Dashboard 口径：失败卡 30 天窗口参数 + 落地页 from/to 消费（主控跨页补齐）、快捷入口带 project、审批卡卡点单标注、卡住卡 sections 深链、趋势图读失败不画零平线。
+- 执行器：磁盘未上报不谎报 0%、批量热更 queued 与 pushed 分口径、推送全量 500 台截断告知、安装命令错误码、部署选项在线状态读屏。
+- 治理统计：时间窗结束日整天、历史区间不冒充近 N 天、金额配额按金额口径、stats 失败不显 0、成本不可用非绿色、能力启停/审计恢复确认、审计移动分页与深链。
+- 会话/设置：恢复会话确认、积压深链跨页、needsApprovalBadge 假阳性、非 chat 目标必填、取消清 draft、遥测重授权确认、截断 i18n。
+- 无障碍横切：移动侧栏焦点/inert/对话框语义、CommandPalette option 结构、面包屑/更多菜单 ARIA、工作台 CTA 令牌统一。
+
+**验收定级**（见下方收口）：单测/内存替身（RTL+vi.mock API）+ 静态守卫 + 真 Chrome 走查为最高级；未做真后端端到端。集成期主控修复 10 个跨切面遗留：9 个 agent 只跑定向测试未跑 tsc/全量导致的类型错误与测试脆弱断言，外加 1 个体积阈值上调（首屏 1,905,355 B，按实测抬到 1,950,000 保留 recharts 排除有牙）。基线重签诚实：6 文件 ceiling 按实测功能性增长上调（why 写明本轮原因），i18n 动态 ETA 文案登记 accepted、3 动态键文件登记 dynamicCallFiles，均非放宽判据。
+
+**验收实测（2026-11-30 本轮）**：`tsc -b` 0 错；`eslint .` 0 error / 27 既有 warning；`lint:i18n` 全绿（4090 静态键、zh/en 各 4632 成对、10 处 accepted 无陈旧）；**全量 vitest 440 files / 3509 passed / 1 skipped exit 0**；`git diff --check` 0；守卫 `check-size-caps`（0 违规）/`check-mutation-residue`（155 文件配对、1 行带理由豁免）/`check-guards-wired`（114 守卫全接线）/`check-source-text-contracts`（135 spec + 48 守卫全登记）全绿。真 Chrome 走查 37 页 × 3 视口改造后复跑见 `apps/admin-web/test-results/ux-walkthrough/report.md`。
+
+**未达/后续**：① 跨页口径两处需后端/Inbox 配合——`/agent/inbox/counts` 补 `stalledTotal` 与 Inbox 审批小节同源；Dashboard 审批卡已在字段到位时显示、未到位显示「待后端提供」。② 日界时区全站 UTC vs 本地未统一（审计 P1，跨前后端，需产品拍板时区策略）。③ 禁用原因可访问化 P1 涉及 InboxPage/ApplicationListPage（无障碍 agent 写域外）未做。④ 本轮未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 中台产品级 IA 重构：工作台 / 执行中心 / 五域菜单）
+
+**方向来源**：用户试用中台后指出三件事：① 中台工作台简陋、太丑；② 自动化控制台加了「执行与审批概览 / 现在需要处理 / 运行监控」后混乱；③ ACF 产品定位与中台菜单/模块设计看不懂，问是否要调整，并追问后续工作与目标。先真机截图（`/tmp/acf-current-workbench.png`、`/tmp/acf-current-dashboard.png`）并对照 `docs/POSITIONING.md`，结论：**定位本身成立（网络内 SOP 执行运行时，工作台只是提交目标的入口表单），但中台 IA 是按技术模块/历史 ACL 堆出来的，不是按业务动线**，必须重构。派 3 路实现 + 1 路 QA。
+
+**产品判断（对外答复口径）**
+- ACF 的一句话价值：人在网络内定义 SOP「什么算完成」，Agent 在真实桌面上执行，每步留下可审计证据。业务人员的工作台是入口表单，不是平行产品线。
+- 旧菜单「工作台 / 注册中心 / SOP / Agent 会话 / 自动化(任务/模板/控制台) / 辅助 / 节点 / 治理 / 系统」混合了对象、动作、技术层与管理域；「控制台」被塞在自动化下尤其误导。
+- 新 IA 按动线收敛为 5 域：**工作台（发起）→ 执行中心（审批/失败/运行/最近执行）→ SOP 与模板（定义）→ 资源（执行器/注册中心/应用）→ 系统（管理面）**。所有原路由保留，命令面板兜底向导/动态路由。
+
+**三路交付**
+1. **中台工作台 v2**（`admin-workbench-v2`）：顶区价值说明 + 实时/待审批状态 + 唯一「发起任务」CTA；空态 hero + 大输入 + 5 张业务起步卡，参数/附件收进「更多选项」；会话态为会话头 → 对话流 → 审批主卡（唯一可执行入口）→ 执行过程折叠 → 常驻 composer；左侧会话按进行中/最近分组 + 状态点/待审批徽标；检查面板默认收起为只读抽屉。新建 `styles/workbench-v2.css`，23 条文案由 nav agent 落 zh/en key，无临时常量表。
+2. **自动化控制台 → 执行中心**（`console-v2`）：删掉互相套娃的「执行与审批概览 / 运行监控 / 随当前项目」；新层级为「现在需要处理」（待审批/失败/卡住/运行中，每项 CTA）→「最近执行」时间线 → 默认折叠的「运行概览」；未知数据显示「状态暂不可用 · 重试」而非假 0。新建 `styles/dashboard-v2.css` 与 ActionCenterSection / RecentExecutionsTimeline / DashboardCockpitSection。
+3. **菜单 IA**（`nav-ia-v2`）：MainLayout/buildShellMenu/route-registry 改 5 域，URL 全部不变；ADMIN/USER 首页都落 `/workbench`（与菜单首项一致，位置文档定义工作台为入口）；新增 `styles/nav-v2.css`，窄屏 44px 热区与当前域高亮；旧「辅助/治理/节点」拆入执行中心/资源/系统。仅命令面板可达：`/sops/from-video`、`/executors/install`、动态任务编辑路由。
+
+**QA 收口**（`qa-ia-v2`）：7 个测试文件的旧 IA 断言改为新行为断言（五域可见文本/aria-expanded/持久化键；执行中心行动区与 CTA；工作台 hero/更多选项/附件入口），未删测试、未弱化覆盖；未发现产品缺陷。
+
+**验收（分级注明，最高第 4 级）**
+- 中台 `tsc -b` 0 错；`npm run lint` 0 error / 22 既有 warning；`lint:i18n`（含缺键守卫 4045 静态键、zh/en 各 4584）全绿；`npm run build` ✓。
+- 全量 vitest（apps/admin-web 本地 5.1.0）：**424 files / 3404 passed + 1 skipped，exit 0**。注意仓库根 `npx vitest` 会拉全局 5.1.1 误扫后端 jest/playwright spec（1104 环境性失败），正确入口是 app 本地 vitest。
+- 真浏览器截图已逐张目视确认：`apps/admin-web/test-results/workbench-v2/`（空态/会话态/375）、`console-v2/`（1440/375）、`nav-v2/`（desktop/mobile/domain）。
+- 守卫：`git diff --check`、`check:size-caps`、`check:user-facing-language` 全绿；settings/index.tsx 与 agent.controller.ts 体量按真实理由处理（前者 ALLOW，后者棘轮重签 957→1017）。
+- 中台服务仍运行：前端 http://127.0.0.1:5178，API http://127.0.0.1:3105，admin / `.env` 中初始口令。
+
+**未达 / 后续目标（按优先级）**
+- **P0 已闭环**：IA 五域、工作台 v2、执行中心、旧测试更新。
+- **P1 主链路闭环**：把工作台提交的目标真正接到 SOP 指派/发布链（POSITIONING 明确当前「未接线」），让「入口表单 → SOP 管线 → 可审计证据」成为一条完整用户路径；执行中心提供该路径的统一状态回执。
+- **P1 执行中心化**：把审批、失败重试、运行中、收件箱、执行详情统一到执行中心，减少跨页跳转；工作台只保留发起与我的会话。
+- **P2 可观测性与证据**：强化执行时间线的证据展示（产物预览、失败根因、审批留痕），不引入 step-replay/OTLP（定位文档明确非目标）。
+- **P2 业务用户引导**：起步卡与模板对齐真实 SOP，新增首次使用的 5 分钟路径提示与角色化落地。
+- **P3 持续治理**：菜单/文案/测试随产品定位走查滚动复核；避免再次出现「按技术模块堆菜单」。
+- 本轮未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 中台可视化配置「定时环境巡检」开关）
+
+**方向来源**：用户试用中台时问「定时环境巡检为什么默认开启、没有地方开关」，进一步要求能在中台直接配置。原实现只有 `AGENT_TRIGGER_CRON_ENABLED` 环境变量（Joi 默认 true，`configuration.ts:343` 只有显式 `'false'` 才关），运行期无端点、无持久化、无 UI，确属设计缺口。
+
+**后端交付**（`cron-toggle-api`）
+- `AgentTriggerService` 新增 `isCronEnabled()`：优先读系统配置 key `agent.trigger.cronEnabled`（`'true'/'false'`），缺键/读库异常/服务缺席均 fail-open 回落 env（`config.get('agent.trigger.cronEnabled') !== false`，默认开）；`scheduledWatch()` 每个 tick `await this.isCronEnabled()`，中台 PUT 后下一周期生效。
+- `AgentController` 新增 ADMIN-only `GET/PUT /api/agent/trigger-config`：GET 返回 `{cronEnabled, source:'database'|'environment', cron:'0 5 * * * *'}`；PUT 用 `SystemConfigService.upsert` 写 DB（带历史/审计/缓存失效与跨实例广播）。env 保留为兜底默认，DB 优先。
+- 改动文件：`agent-trigger.service.ts`、`agent.controller.ts`、新建 `dto/agent-trigger-config.dto.ts` 与两个 spec；未改 `agent.module.ts`（AgentModule 已 import/export SystemConfigModule）。
+
+**前端交付**（`cron-toggle-web`）
+- `api/agent.ts` 新增 `getTriggerConfig()` / `saveTriggerConfig(cronEnabled)`。
+- 系统设置新增 ADMIN-only Tab「Agent 触发器」（深链 `/settings?tab=agent-trigger`）：Switch 绑定 cronEnabled，乐观更新、PUT 失败回滚 + toast；展示配置来源（中台配置 / 环境变量默认值）、cron 说明「每小时第 5 分钟执行，仅调度 leader 节点生效」、以及「关闭只停定时巡检，事件触发与手动会话仍可用」。
+- zh/en 成对文案；新增 RTL 测试覆盖首屏状态、PUT 载荷、失败回滚。
+
+**验收（分级注明）**
+- 后端 `npx tsc --noEmit -p tsconfig.json` 0 错；相关 jest 2 suites / 41 tests 全绿；controller 回归 3 suites / 65 tests 全绿。
+- 前端 `npx tsc -b` 通过；新增 RTL 3/3；i18n 守卫两套件 29/29；settings-query-key 23/23；lint 0 errors。
+- 真机联调（重建 dist + 重启 API）：`GET /api/agent/trigger-config` 初始 `{cronEnabled:true, source:'environment'}`；PUT false 后 GET 变 `{false, source:'database'}`；PUT true 恢复后 GET `{true, source:'database'}`。
+- 真浏览器 Electron/Chromium（Playwright，workers=1）走设置页：Switch 初始 `aria-checked=true`，点击后变 false，网络面板捕获 `PUT {"cronEnabled":false}`，console 0 error；测试后已把值恢复为 true。截图 `/tmp/cron-toggle-ui.png`（临时证据，不入仓）。
+- 当前中台服务：前端 http://127.0.0.1:5178（后台 job），API http://127.0.0.1:3105，账号 admin / `.env` 中 `INITIAL_ADMIN_PASSWORD`。
+
+**未达/后续**：① 后端验收为单测/内存替身 + 真机 API 端点联调，未做「等到下一个整点第 5 分钟」的端到端 tick 观察；② DB 坏值（非 true/false）fail-open 回落 env 但 source 仍报 database，未加写面白名单（通用 config 模块职责）；③ 未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 外部接管前端第四轮：工作台全面细节打磨）
+
+**方向来源**：用户在产品级重构后要求「继续全面打磨细节」。本轮先派 **4 路只读审计**（视觉 / 交互 / 文案无障碍 / 中台一致性），再把三份客户端报告合并给 1 路实现 agent、中台报告给 1 路实现 agent；lead 复核截图、跑独立验收与守卫。用户此前已明确功能未上线、测试可随业务改动重写，本轮客户端产品代码不改测试，中台仅按裁决改了 2 处过期文案断言。
+
+**客户端交付（细节打磨，10 个 P0 + 17 个 P1）**
+- 防重复创建：`createFromPrompt` 在授权 + IPC 全窗口持 ref 锁与 busy 态，双击/连按 Ctrl+Enter 只建一个会话。
+- 审批：scope（仅这次/本次会话/整个工作区）与拒绝理由移到主卡常驻区；多 pending 只渲染一张完整卡 + 队列计数；每张卡按 `actingKey === item.key` 单独禁用；决策后保留回执。
+- 对话流：滚动跟随 + 上滚退出 + 「回到最新 + N 条新消息」；按 `activeSession.id` 重置展开/回退/错误状态，切会话不串台。
+- 文案与 i18n：`lt()` 收窄为 `keyof typeof ZH` + EN 表 `Record<LtKey, TextEntry>` 强制键集；`texts-context.ts` 补 EN 表；中文界面「Agent」→「智能助手」，统一「新任务/开始新任务/创建并开始」与「允许/拒绝/去确认」，「桥/diff/checkpoint/step/standard/provider」从默认视图消失，错误带下一步动作。
+- 视觉：状态 chip 药丸样式补齐；深色 mark 对比度达标；连接 pill 常态改中性蓝点；Rail 空态改图标+主文案+「开始第一句话」CTA；快捷卡 3+2 居中、字号 --fs-sm/600；时间色从 --text4 改 --text3；新增 `user` 图标；拒绝按钮改危险次级；composer 待审批提示加「跳到审批」且窄屏保留；Inspector 字号分层与空态降噪；375 hero/品牌块/两列快捷卡修正。
+- 无障碍与健壮性：抽屉背景 inert、backdrop 改 div；连接浮层 aria-controls/id + 焦点进出；summary 焦点环；状态 `aria-live`；Rail 状态点 sr-only；禁用原因 aria-describedby；审批锚点 role=region；删除确认 role=group + 焦点到取消；`<time dateTime>`；sessionStorage 持久化选中会话/草稿/workspace/model；列表错误重试与 providerError 上屏；改名 Esc 不关抽屉。
+
+**中台交付（P0/P1 全落地，P2 大部分）**
+- 375/600 Composer 发送按钮保持可见；Starter 的 SOP/计划误导标签移除（后端 DTO 不传 kind，按诚实口径去掉而非假装支持）。
+- Dashboard 未知态不再显示「没有待处理项」，改「状态暂不可用 · 重试」；会话列表错误态与空态互斥、筛选空态有清除出口；审批 Inspector 改只读摘要防重复处置。
+- 时间线滚动跟随覆盖审批/结论/错误；会话级自动允许失败可重试；错误三层叠加收敛为聚合状态条；「仅管理员可见」文案与实现对齐。
+- Inspector 图标跟随 drawerExpanded；Composer Enter 提示精简；中文术语统一；会话列表改相对时间；确认留痕改描述列表；Dashboard 首屏密度与快捷入口上移；硬编码 rgba 改 token。
+
+**验收（分级注明）**
+- 客户端真机 Electron `workbench-ux.spec.js + true-journey.spec.js --workers=1` → **6/6 passed**；`typecheck:renderer`、`test:renderer`、`build:renderer` 全绿。
+- 中台 `npx tsc -b`、`lint --quiet`、`vitest run workbench dashboard`（29 文件/149 用例）、`npm run build` 全绿；全量 vitest 423 文件 3398 passed / 1 skipped / 1 failed，失败为 `workbench-desktop-agent.test.tsx` 并行负载抖动，单文件复跑 5/5 全过。
+- 中台真浏览器走查 `scripts/ux-walkthrough.mjs`：workbench/dashboard 375/600 无 A 级横向溢出，console error 全为离线夹具 ERR_CONNECTION_REFUSED；截图见 `apps/admin-web/test-results/polish-verify/`。
+- 视觉证据：客户端 `apps/executor-desktop/test-results/polish-verify/` 五张（1440 中/英/暗、375、审批、Inspector）；中台 `apps/admin-web/test-results/polish-verify/` 四张（workbench/dashboard 375/1280），均已逐张目视复核。
+- 守卫：`git diff --check`、`check:size-caps`、`check:user-facing-language`、`lint:i18n` 全绿；ConversationPane 体量以真实理由补 ALLOW 注释（非静默抬基线）。
+
+**未达/后续**：① Inspector 四个空态块只做降噪未做结构性合并；② 375 全局顶栏 Tab 仍横向裁切（App shell，不影响工作台主区）；③ 中台全局 toast 在离线夹具下两条叠顶（网络失败 + SSE 票据失败），来自全局消息层，真后端下不出现，未改全局行为；④ 全量 vitest 的 1 例并行抖动需在 CI 复验；⑤ 未 commit / push。
+
+---
+
+## 本次交接（2026-11-30 · 外部接管前端第三轮：工作台产品级重构 + 测试去假绿）
+
+**方向来源**：用户连续反馈上一轮改动「变化很小、工作台仍不好用、整体设计差」，明确授权 UI 大改，要求做成「普通业务人员都能用、类似主流 agent 工作台、零学习成本」。用户中途纠偏两次：① 不要让旧 selftest 限制 UI 手脚（测试可重写）；② 当前 agent 功能均未正式上线，可随性大改，连上一轮产物也可推翻。本轮先 CodeGraph CLI 1.6.4 定位，再派 **6 路子 agent**：UX 验收清单评审、产品级 UI 重构、控制器一句话启动、旧测试重写映射、QA 测试重写、缺陷修复；lead 独占集成与最终验收。
+
+**截图证据（重构前）**：`apps/executor-desktop/test-results/true-journey.png` 显示顶部连接工具带占近 200px、左侧开发者创建表单、中间 `#1/#2/#3` 步骤与 `local.preflight` 等工具标签、右侧技术元数据常驻、右下浮动「连接中台（高级）」。评审结论：这是开发者控制台，不是业务工作台。
+
+**客户端交付（产品级重构，非调间距）**
+- 新 IA：56px 顶栏（状态 pill + 新会话 + 设置）；左侧 280px 会话栏（新会话 + 搜索 + 进行中/最近，单行标题 + 状态点 + 时间，导出/删除进 ⋯）；中央对话主区；Inspector 默认不渲染，点「会话详情」才以抽屉出现；连接中台收进顶栏状态浮层，页面级浮动 CTA 与顶部连接工具带删除。
+- 首屏（无会话）：居中 hero「今天想让本地 Agent 做什么？」+ 780px 大输入 + 「开始」+ 5 张业务语言起步卡；工作区/模型/权限折叠进「更多选项」；高级表单再折叠一层，保留 `c.create()` 但不占主路径。
+- 会话态：会话头 → 用户/Agent 对话卡 → 审批主卡（允许一次/拒绝，参数折叠）→「查看执行过程（N 步）」默认折叠区（StepRow/diff/回退/分叉只在展开后出现）→ 底部 composer。
+- 控制器新增 `createFromPrompt(prompt)`：空串不发包，自动补最近工作区/默认模型，复用首次自动授权与 `runAction` 状态机；UI 直接调用，避免 `setGoal` 后 `create()` 的 state 异步旧值。
+- 新建 `WorkbenchLanding.tsx` / `ConversationPane.tsx` / `ConversationStep.tsx`；`SessionTimeline.tsx` 瘦身为类型兼容层；`local-workbench.css` 大幅重写为对话式布局令牌。
+
+**测试去假绿**：用户明确功能未上线、测试不是约束后，QA 重写了 executor-desktop 全部工作台相关 selftest 与 e2e：删除 `includes(源码)`/`renderToStaticMarkup + includes` 假绿（first-run-workbench / wb-ia / result-util / rewind-ui / workbench-ux / connection-state / bridge-console / local-agent / renderer 的工作台段），保留纯函数真执行；新增真机行为断言覆盖一句话启动、quick card 填词、对话流/折叠/唯一审批、Inspector 抽屉、窄屏断点、深浅色、键盘路径。真机 `true-journey.spec.js` 整条重写为新 IA 主路径。
+
+**QA 抓到并已修复的 6 个真实缺陷**：① `localWb.title` / `localWb.action.send|cancel` 原始 key 上屏（texts.ts zh/en 补齐）；② 审批卡排在对话消息之前（移到消息后、执行过程前）；③ `lastFailure.hint` 覆盖后原始 `session.error` 丢失（技术详情展示脱敏原文）；④ `--lang=zh-CN` 仍英文（i18n.ts 产品渲染态默认中文，仅显式 en 且系统非 zh 才英文；Node 自检口径不变）；⑤ 375px Rail 默认铺满主区（窄屏默认 transform 移出，仅抽屉态滑入）；⑥ 375px 顶栏 6 个 Tab 重叠（≤480px 横向滚动单行 tablist）。`scripts/source-size-baseline.json` 的 i18n.ts 棘轮按实测 1745 行重签，why 写明原因。
+
+**验收（分级注明，最高第 4 级）**
+- 桌面真机 Electron：`npx playwright test --config=e2e/playwright.config.js e2e/workbench-ux.spec.js e2e/true-journey.spec.js --workers=1` → **6/6 passed**，含 375/820/1440、深浅色、Ctrl+Enter、审批与 Inspector 抽屉。
+- `typecheck:renderer`、`test:renderer`、`build:main`、`build:renderer` 全绿；`git diff --check`、`check:size-caps`、`check:user-facing-language` 全绿。
+- 视觉证据：`apps/executor-desktop/test-results/new-ia/`（重构后 QA 11 张）与 `apps/executor-desktop/test-results/fix-verify/`（修复后 4 张），已目视确认中文首屏、对话顺序、375px 主区与顶栏。
+
+**未达/后续**：① locale 产品态与 Node 自检态刻意分流，纯静态 selftest 仍走旧判定；② 中台真 PG+API 的 L4 套件本轮未起栈；③ `connection-state.spec.js` 在本机 Xwayland 的既有向导事件问题未动；④ 全部改动留在 develop 工作区，未 commit / push。
+
+---
+
+## 本次交接（2026-11-29 · 外部接管前端第二轮：多 agent 重做工作台 + 测试去假绿）
+
+**方向来源**：用户以「新接管项目的外部专业前端工程师」身份要求对中台与桌面客户端前端全面优化，明确抱怨客户端工作台「排版/布局/交互/样式都很烂」，警告旧设计与旧测试不可盲信，并明确允许编排任意数量 agent。按 AGENTS.md 先跑 CodeGraph CLI 1.6.4（`codegraph status` → `sync` 105 个 pending 文件 → explore 定位工作台/中台符号），再派 **7 路子 agent**：开源设计调研、工作台 UX 静态审计、基线测试质量审计、客户端 UI、客户端状态逻辑、中台 UI、桌面真机验收；lead 独占集成、去假绿与最终验收。
+
+**调研/审计戳破的事实**：`design-system/autocodeflow/MASTER.md` 的暗色 OLED 调色板与运行时 `styles/tokens.css` 的浅色令牌早已冲突，按用户要求不复用；UX 审计列出 20 条缺陷，其中 P1 包含：窄屏抽屉 `top:--topbar-h` 遮住折行后第二行 Tab、bootstrap 首帧空列表闪现首启引导、抽屉无 dialog/焦点陷阱/Esc/inert、RewindScopePicker 伪 `aria-modal`、连接态引用不存在的 `--surface/--success/--danger`。基线测试审计实测两条命令都真绿，但 executor 侧 90% 以上是 `includes(源码)`/`renderToStaticMarkup` 假绿；中台 `workbench-ux-visible-composer.test.tsx` 还把 `height: calc(100vh - 210px)` 这类 magic number 当断言锚点。
+
+**桌面客户端交付（可验收路径）**
+- 工作台三区重排：≥1200 三栏、≤1200 Inspector 收抽屉、≤900 双抽屉 + Timeline 全宽；作用域变量统一宽度/断点/顶栏偏移，Timeline 内容 `max-width:800px` 居中、composer 固定底部 + pill lane。
+- 首屏 `bootstrapLoading` 骨架（唯一 `data-testid="wb-loading"` + `aria-busy`），空列表不再抢跑首启引导；会话列表搜索置顶、项目分组显示最新标题、选中态左侧强调条、5 张可点击起步卡；空/错误统一「图标 + 标题 + 原因 + 行动」。
+- 窄屏 Rail/Inspector 抽屉具备 `role=dialog/aria-modal`、焦点进入、Tab 循环、Esc 关闭、焦点还原与 center inert；RewindScopePicker 用 portal 真全屏遮罩并补同样焦点语义；Inspector 审批计数一键跳到 Timeline 可操作按钮；步骤「⋯」菜单支持外部点击/Esc 关闭与边界翻转。
+- 清掉内联魔法样式与无效令牌：diff 颜色改深浅成对作用域令牌，`--surface-0`/`--color-success`/`--color-danger` 取代不存在的变量；busy 有 spinner/文案，不再只是按钮变灰；文件预览限高滚动、超长文本换行、focus-visible 环。
+- 状态逻辑修复：`visibleSessions` 成唯一过滤事实源；事件先到/旧列表后到的回填、`showDeletedRef` + `listRequestIdRef` 防陈旧回包、`detailVersionRef` 防快切竞态、IPC 异常 finally 清 busy/actingKey、`remove` 前清 autoSelected 痕迹。
+- `App.tsx` Ctrl/Cmd+1..6 切 Tab 改为 `selectTab(..., true)`，焦点跟随新 Tab（roving tabindex 不再悬空）。
+
+**中台交付**
+- WorkbenchShell 去掉 `100vh-210/270px` 高度扣算，PageHeader/横幅/shell 同属 flex 列，横幅由布局自身吸收；列宽与两级降级（≤1180 收 Inspector 抽屉、≤768 收 Rail 抽屉）全部落 `.wb-ux-*` 作用域 CSS；Drawer 原生 dialog/焦点/Esc，按钮补 `aria-expanded/aria-controls` 与 working indicator。
+- Timeline 限宽 760px 居中、状态条预留 40px、跟随最新 + 上滚退出 + 「回到最新」浮钮；审批三段式（允许一次/本次会话允许/拒绝）+ 可滚动 dt/dd 参数；Composer 作为 flex 兄弟节点常驻底部；空态 3 张起步卡、Inspector 按 sessionId 持久化开合。
+- Dashboard 重排为「待审批/失败/运行中 attention → 概览指标与趋势 → 快捷入口」，KPI/趋势移入默认收起的监控面板但 testid 全保留；不确定计数显示「—」不谎报 0；空态用品牌狐狸引导卡。新增 12 条 zh/en 成对文案，i18n 守卫全绿。
+
+**lead 集成去假绿**：清掉中台为迁就旧测试留下的「影子内联样式」（shell 的 210px/minHeight、composer 的 sticky/bottom/zIndex），把 `workbench-ux-visible-composer.test.tsx` 三条断言从内联几何值改为真实布局类/横幅/可达性断言；给 `SessionInspector.tsx`/`SessionTimeline.tsx` 补真实体量豁免理由（不是静默加基线）；修 `true-journey.spec.js` 过期审批按钮文案（「批准」→ /允许一次|批准/）；体量/语言/i18n 守卫全绿。
+
+**验收（分级注明，最高第 4 级）**
+- 桌面真机 Electron（`npx playwright test --config=e2e/playwright.config.js e2e/workbench-ux.spec.js e2e/true-journey.spec.js`，workers=1）：**4/4 通过，21.9s**。新增 3 条行为用例：IPC 替身延迟 listSessions 10s 真断言骨架+aria-busy+引导缺席；≤900 与 1100 两档抽屉 role/dialog、焦点进入/Tab 循环/Esc 焦点还原/遮罩 top≥84；审批跳转后 `document.activeElement` 落在 `timeline-approvals` 可点按钮且锚点滚入视口。
+- 桌面 `typecheck:renderer` exit 0、`lint:renderer` 0 errors（8 条既有 `noInlineConfig` warning）、`test:renderer` exit 0（新增「工作台 UX 行为自检: 25 条断言」）、`build:renderer` ✓。
+- 中台 `npx tsc -b` exit 0、`npm run build` ✓、`npm run lint` 0 errors / 22 warnings（与基线一致）；**全量 vitest 423 files / 3399 passed + 1 skipped，exit 0**。
+- 中台真浏览器走查 `node scripts/ux-walkthrough.mjs`（5177 dev server，375/600/1280 + 暗色）：exit 0；workbench/dashboard 在 375/600 无 A 级溢出、0 条 i18n/React 控制台告警；报告里的 `ERR_CONNECTION_REFUSED` 全来自离线夹具未起的 API，非本次代码。桌面 E2E 与中台走查均属第 4 级。
+- 守卫：`check:size-caps`、`check:user-facing-language`、`lint:i18n` 全绿；`git diff --check` OK。
+
+**未达/后续**：① `connection-state.spec.js` 在本机 Xwayland 卡在向导关闭后的 window 事件（既有环境/夹具问题，未深挖未改）；② RewindScopePicker 的真全屏遮罩只在行为级 selftest 覆盖，未补真机 spec；③ 中台走查报告里的 API 404/连接拒绝是离线夹具缺口，真 PG+API 的 L4 工作台套件未在本轮起栈；④ 本轮全部改动留在 develop 工作区，未 commit / push。
+
+---
+
 ## 本次交接（2026-11-29 · 外部接管前端专项优化轮：真机逐页审 UI + 两端体验真修 + 守卫 Windows 兼容）
 
 **方向来源**：用户以「新接管项目的外部专业前端工程师」身份要求对中台与桌面客户端前端全面优化，真实站在使用者视角审页面（尤其桌面客户端），并明确警告旧设计与旧测试不可盲信。本轮不派子 agent（用户未要求多 agent），主会话直做；探查一律 CodeGraph CLI 优先（MCP busy 时按 AGENTS.md 兜底）。
