@@ -1,0 +1,244 @@
+/**
+ * QUEUE-PAGES-V5 —— 「人 ↔ Agent 交接」四页（/agent-sessions、/inbox、/sops、
+ * /task-templates）的页面私有词汇。
+ *
+ * 与两个共享词汇文件的分工：
+ *   · `console-v5.css`        —— 页面骨架 / 卡片 / pill / chip（本轮只读，不碰）；
+ *   · `console-lists-v5.css`  —— 列表页词汇 cx-list-page / cx-toolbar / cx-stat-grid /
+ *                                cx-panel-foot / cx-section-head（本轮只读，不碰）；
+ *   · **本文件**               —— 这四页自己的细节：计数格的点缀、分组小节的分隔线、
+ *                                空小节压成一行、SOP/模板行内操作的主次关系。
+ *
+ * 约束（与共享词汇同款，违反即视为样式债）：
+ *   ① 只消费 `--cx-*` / `--acf-*` 令牌 —— 本文件**不出现任何 hex**；
+ *   ② 不覆盖 `.ant-card` / `.ant-table` 的全局外观（那属于 acf-components.css 皮肤层），
+ *      只在自己的类作用域内写布局；
+ *   ③ 宽高用 min/max + flex/grid，不用裸 px 定死内容区，避免窄屏横向溢出。
+ */
+
+/* ── 页级顶部块：计数格 + 工具条（顺序固定：先看规模，再做筛选） ────────── */
+
+.cx-list-page > .qp-top {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 工具条放进面板内部时不留底边（面板自己的 1px 边就是分界）。 */
+.qp-panel > .cx-toolbar {
+  border-bottom: 1px solid var(--cx-border);
+}
+
+/* ── 计数格：徽标升格为可点跳转的小格 ─────────────────────────────────── */
+
+/* 徽标本体是 <button>，这里把 antd 按钮外观整体让位给 cx-stat。 */
+button.cx-stat.qp-stat {
+  align-items: flex-start;
+  padding: 12px 14px;
+  margin: 0;
+  border: 1px solid var(--cx-border);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+  cursor: pointer;
+  font: inherit;
+  appearance: none;
+}
+
+button.cx-stat.qp-stat:focus-visible {
+  outline: 2px solid var(--cx-accent-line);
+  outline-offset: 2px;
+}
+
+/* 读不到 / 判定不完整：与「读到 0」必须长得不一样（否则等于谎报 0）。 */
+button.cx-stat.qp-stat--unknown {
+  border-style: dashed;
+  border-color: var(--cx-border-strong);
+  background: var(--cx-surface-2);
+}
+
+button.cx-stat.qp-stat--unknown .cx-stat-value {
+  color: var(--cx-ink-3);
+}
+
+/* ── 分组面板（收件箱）：一张卡装一组，小节用 hairline 分隔，不再卡中卡 ── */
+
+.qp-group + .qp-group {
+  margin-top: 0;
+}
+
+.qp-group-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.qp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 18px;
+  min-width: 0;
+}
+
+.qp-section + .qp-section {
+  border-top: 1px solid var(--cx-border);
+}
+
+/* 空小节：标题 + 「暂无」+ 一句说明，一行收掉（不再整块 ant-empty 占半屏）。 */
+.qp-section--empty {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+}
+
+.qp-section--empty .qp-section-hint {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.qp-section-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 小节计数 pill：把「· 共 1 条」的裸串换成一个能对齐的徽标。 */
+.qp-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 列表行：表格式排列靠列宽而非内联 style ───────────────────────────── */
+
+.qp-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cx-border);
+}
+
+.qp-row:last-child {
+  border-bottom: 0;
+}
+
+.qp-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.qp-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--cx-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.qp-row-time {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.qp-row-sub {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.qp-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ── 行内操作的主次：一个主按钮 + 低强调链接，归档不再是并列的危险按钮 ── */
+
+.qp-row-actions .qp-act-link {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+}
+
+.qp-row-actions .qp-act-link:hover {
+  color: var(--cx-accent-ink);
+}
+
+/* ── 页头描述：原文保留，但收窄可读宽度并限行（两行以上的技术定义不进页头） ── */
+
+.qp-page-desc {
+  max-width: 720px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ── 模板页：搜索 + 计数收进一条工具条，卡片栅格回到内容区 ─────────────── */
+
+.qp-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.qp-tpl-grid > .ant-col {
+  max-width: 100%;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 819px) {
+  .qp-section {
+    padding: 12px;
+  }
+
+  .qp-section--empty {
+    padding: 8px 12px;
+  }
+
+  .qp-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .qp-row-actions {
+    justify-content: flex-start;
+  }
+
+  .qp-tpl-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}

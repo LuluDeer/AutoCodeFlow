@@ -1,0 +1,104 @@
+/**
+ * IA-v2 侧栏视觉——只作用于 MainLayout 的 Sider（.acf-nav-v2），不改 index.css。
+ *
+ * 2026-12-01 二轮（全中台打磨）：上一版「当前域 = 绿底 + 左侧绿条；当前页 =
+ * 绿底 + 左侧绿条」把同一种强调用了两遍，实测进入 /executions 时侧栏出现
+ * **两条绿条 + 两块绿底**（父分组和子项各一份），层次反而糊了。
+ *
+ * 现在的分工：
+ *   · 当前域（父分组）：只加粗 + 主文字色，不加底色、不加条 —— 它是「分区」，
+ *     不是可点击的目的地；
+ *   · 当前页（子项）：浅品牌底 + 3px 左侧条 + 600 字重 —— 唯一强调点；
+ *   · 展开的分组容器背景透明，不再出现一整块灰底「大卡片」；
+ *   · 一级叶子（工作台）与二级项共用同样的 36px 行高与 8px 圆角。
+ *
+ * 颜色仍走 --color-* / --acf-* 别名，亮暗自动跟随。
+ */
+
+.acf-nav-v2 .ant-menu {
+  padding-inline: 8px;
+  background: transparent;
+  border-inline-end: 0 !important;
+}
+
+/* 展开的分组容器：透明，避免整块灰底把五项裹成一张卡。 */
+.acf-nav-v2 .ant-menu-inline .ant-menu-sub.ant-menu-inline {
+  background: transparent;
+}
+
+/* 一级域标题：加粗 + 固定行高，和二级项拉开层级；**不加底色/不加条**。 */
+.acf-nav-v2 .ant-menu-submenu-title {
+  min-height: 36px;
+  margin-top: 2px;
+  line-height: 36px;
+  border-radius: 8px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--acf-color-text);
+}
+
+.acf-nav-v2 .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  color: var(--acf-color-text);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 二级项与一级叶子：统一 36px / 8px 圆角 / 13px 字号，长标签不因密度错位。 */
+.acf-nav-v2 .ant-menu-item {
+  min-height: 36px;
+  line-height: 36px;
+  padding-inline: 18px !important;
+  border-radius: 8px;
+}
+
+.acf-nav-v2 .ant-menu-item .ant-menu-title-content,
+.acf-nav-v2 .ant-menu-submenu-title .ant-menu-title-content {
+  font-size: 13px;
+}
+
+/* 当前页：唯一的强调点——浅品牌底 + 左侧 3px 条 + 600 字重。
+   antd 自己也会画一条 ::after（acf-components.css 里改成了 focus-ring 色），
+   这里统一收到本规则，避免两条 3px 条叠在一起。 */
+.acf-nav-v2 .ant-menu-item-selected {
+  font-weight: 600;
+  color: var(--acf-color-link) !important;
+  background: var(--acf-color-accent-soft) !important;
+  box-shadow: inset 3px 0 0 var(--acf-color-accent);
+}
+
+.acf-nav-v2 .ant-menu-item-selected::after {
+  display: none !important;
+}
+
+.acf-nav-v2 .ant-menu-item-selected .ant-menu-item-icon,
+.acf-nav-v2 .ant-menu-item-selected .anticon {
+  color: var(--acf-color-link) !important;
+}
+
+/* 未选中项 hover：极浅中性底，不与选中态抢。 */
+.acf-nav-v2 .ant-menu-item:not(.ant-menu-item-selected):hover {
+  background: var(--acf-color-surface-raised) !important;
+}
+
+/* 域之间的呼吸位：纯 margin，不影响抽屉的 transform/position。 */
+.acf-nav-v2 .ant-menu-submenu + .ant-menu-item,
+.acf-nav-v2 .ant-menu-item + .ant-menu-submenu,
+.acf-nav-v2 .ant-menu-submenu + .ant-menu-submenu {
+  margin-top: 6px;
+}
+
+/* 折叠态：图标居中且不丢 tooltip 语义（tooltip 由 MainLayout 包装）。 */
+.acf-nav-v2.ant-layout-sider-collapsed .ant-menu-submenu-title,
+.acf-nav-v2.ant-layout-sider-collapsed .ant-menu-item {
+  padding-inline: 0 !important;
+  justify-content: center;
+}
+
+/* 窄屏抽屉：只加大热区到 44px（index.css 的 off-canvas 规则原样保留）。 */
+@media (max-width: 768px) {
+  .acf-nav-v2 .ant-menu-submenu-title,
+  .acf-nav-v2 .ant-menu-item {
+    min-height: 44px;
+    line-height: 44px;
+  }
+}

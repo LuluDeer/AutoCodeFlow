@@ -1,0 +1,331 @@
+/**
+ * Console V5 —— 项目 / 系统·治理域页面的**细节词汇**（system slice 私有）。
+ *
+ * 分工（不要重复造轮子）：
+ *   · `console-v5.css`（只读）—— 页面骨架 `cx-page`、卡片 `cx-card`、KPI、原生密度表；
+ *   · `console-lists-v5.css`（只读）—— 实体页骨架 `cx-list-page`、`cx-toolbar`、
+ *     `cx-panel-foot`、`cx-stat-grid` / `cx-stat`、`cx-section-head`、`cx-status-strip`；
+ *   · **本文件** —— 上述两套词汇覆盖不到、且属于本切片页面（项目 / 用户 / 通知 /
+ *     审计 / 能力注册表 / 能力用量 / 系统设置）的细节：等宽代码块（JSON 配置区）、
+ *     作用域 pill 组、设置页 Tab 条节奏、详情摘要头。
+ *
+ * 纪律：只消费 `--cx-*` / `--acf-*` 令牌，禁止 hex；字号 >= 11px；
+ * 不覆盖 `.ant-card` / `.ant-table` 的全局外观（那是 acf-components.css 的皮肤层），
+ * 只对「本切片页面容器内的 antd 部件」做局部节奏与排版修正。
+ */
+
+/* ── 1. 等宽代码区：JSON 配置 / 审计 detail / 生效配置 ──────────────────── */
+
+/* 三层配置（managed / project / private）与能力声明都是「要读懂结构」的文本，
+   用正文比例字体读 JSON 会让括号层级不可辨。等宽 + tabular 数字 + 缩进标记。 */
+.sys-code.ant-input {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+  min-height: 96px;
+  padding: 10px 12px;
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border);
+  resize: vertical;
+}
+
+.sys-code.ant-input:hover {
+  border-color: var(--cx-border-strong);
+}
+
+.sys-code.ant-input:focus,
+.sys-code.ant-input-focused {
+  background: var(--cx-surface);
+  border-color: var(--cx-accent);
+  box-shadow: 0 0 0 3px var(--cx-accent-soft);
+}
+
+.sys-code.ant-input::placeholder {
+  color: var(--cx-ink-3);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+/* 生效配置（resolve 结果）：只读展示，限高内滚，不把卡片撑成一条长河。 */
+.sys-code-pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+/* ── 2. 作用域 pill 组（能力表「作用域」列） ─────────────────────────────
+   `强监管（managed） × L1 · 强引导` 原先是单行文本，窄列里折成三行；
+   拆成两个 pill 后每个 pill 自身不可断行，整组按需换行（最多两行）。 */
+
+.sys-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sys-pill-group > .cx-pill {
+  white-space: nowrap;
+}
+
+/* 两个 pill 之间的 × 只作关系符，不参与信息层级。 */
+.sys-pill-sep {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+/* ── 3. 能力注册表：三段式（列表 / 解析 / 审计）的共同节奏 ────────────── */
+
+/* 表单区小标题：`能力标识` / `托管层配置（JSON）` 这类字段名，
+   此前是裸 <div>，与输入框挤在一起（marginBottom: 4）。 */
+.sys-field-label {
+  margin-bottom: 6px;
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.sys-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sys-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* JSON 层的三张输入并排（>=1180 三列，其余堆叠）——三层配置本来就是并列关系。 */
+.sys-layer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.sys-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* resolve 结果：结论徽标 + 生效配置，两块之间用 12 分隔，不各占一行。 */
+.sys-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cx-border);
+  min-width: 0;
+}
+
+.sys-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sys-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+/* antd 的 <code>（Typography code）按 0.85em 缩放：表格里写 12px 会落到
+   10.2px，低于本轮 11px 硬线。在本质治理域页面的表格内抬到 12px。 */
+.sys-page .ant-typography code,
+.sys-page .ant-table-cell code,
+.sys-page .ant-table-cell code.ant-typography {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 表格里的次级说明文字（11.5px 三级色）：`cx-muted` 只作用于原生 .cx-table，
+   antd Table 内需要本类。 */
+.sys-muted {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* ── 4. 项目详情：摘要头 + 两张活动表 ─────────────────────────────────── */
+
+/* 六个计数走 cx-stat-grid；这里只把 antd Card 的内边距压到与 cx-stat 同高，
+   让「任务数 / 应用数 / …」与列表页的计数格子看起来是同一套东西。 */
+.sysd-stats .ant-card-body {
+  padding: 12px 14px;
+}
+
+.sysd-stats .ant-statistic-title {
+  margin-bottom: 2px;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sysd-stats .ant-statistic-content {
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.sysd-stats .ant-statistic-content-suffix {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  font-family: var(--font-body);
+}
+
+/* 计数格脚注（「（超时 1）」这类口径说明）：11.5px 三级色，不上提为主信息。 */
+.sysd-stat-foot {
+  margin-top: 2px;
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* 明细表贴卡片边（与 cx-card-body--table 同口径，但表在 cx-card 里） */
+.sys-table-flush .ant-table {
+  background: transparent;
+}
+
+.sys-table-flush .ant-table-container,
+.sys-table-flush .ant-table-content {
+  border-radius: 0;
+}
+
+/* ── 5. 系统设置：Tab 条与页头之间的空隙统一 ────────────────────────────
+   六个 Tab 里各有一套「卡片 + 表单」，此前 Tab 条与页头之间是 24、Tab 与
+   内容之间是 16，两种间距在同一页里并置；这里统一成 16 / 0（内容自带间距）。 */
+
+.sysset-tabs.ant-tabs > .ant-tabs-nav {
+  margin: 0 0 16px;
+}
+
+/* 只调字号，不动 padding / margin：antd 的溢出测量读 offsetWidth（不含
+   margin），任何自加横向内边距都会让「可见边界」与测量值脱节——最后一个
+   可见 Tab 会压到 .ant-tabs-nav-more 上（实测 overlap 88–599px²）。 */
+.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+  font-size: 13px;
+}
+
+/* ≤819px：系统设置有 9 个 Tab，横向滚动条会把后 6 个 Tab 藏进「…」里，
+   读者既数不清有几个 Tab，也看不见「安全 / API Keys / 事件订阅 / TTFV」这些
+   高频入口。窄屏改为**折行**：禁用 antd 的单行溢出机制（它按 offsetWidth
+   测量并插入「更多」按钮，与折行互斥），让 nav-list 自己换行。 */
+@media (max-width: 819px) {
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    transform: none !important;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations {
+    display: none;
+  }
+}
+
+/* Tab 内容顶部不再各写一份 margin：面板自身用 cx-card / ant-card 承载。 */
+.sysset-tabs.ant-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane {
+  min-width: 0;
+}
+
+/* 设置页里的 antd Card 标题与 cx-card-title 同尺度（14/600），
+   避免同一页里 16/500 与 14/600 两套标题并存。 */
+.sysset-tabs .ant-card-head-title {
+  color: var(--cx-ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sysset-tabs .ant-card-head {
+  min-height: 0;
+  padding: 12px 0;
+  border-bottom-color: var(--cx-border);
+}
+
+/* ── 6. 通知设置：渠道面板的字段说明统一行高 ────────────────────────────
+   六个渠道的说明长短不一，此前各自成篇；把说明收成固定节奏的段落。 */
+
+/* 渠道 Tab 标签内含状态 Tag（「邮件 已启用」），6 个渠道在 390px 下必然被
+   antd 的溢出机制收进「…」：读者既看不全渠道，也点不到「企业微信 / 飞书」。
+   窄屏改为折行——禁用单行溢出机制（它按 offsetWidth 测量并插「更多」按钮，
+   与折行互斥），让 nav-list 自己换行。 */
+@media (max-width: 819px) {
+  .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    transform: none !important;
+  }
+
+  .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations {
+    display: none;
+  }
+}
+
+.sysnotif-desc {
+  display: block;
+  margin-bottom: 12px;
+  color: var(--cx-ink-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  max-width: 760px;
+}
+
+
+/* ── 7. 响应式 ───────────────────────────────────────────────────────── */
+
+@media (max-width: 819px) {
+  .sys-code.ant-input {
+    font-size: 12px;
+    min-height: 84px;
+  }
+
+  .sys-code-pre {
+    font-size: 12px;
+    max-height: 200px;
+  }
+
+  .sysd-stats .ant-statistic-content {
+    font-size: 20px;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav {
+    margin-bottom: 12px;
+  }
+}

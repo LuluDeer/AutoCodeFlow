@@ -72,8 +72,22 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       // 避免全站 <Alert type="info"> 与 processing 状态点被品牌绿染绿
       colorInfo: infoColor,
       colorInfoText: infoColor,
-      colorSuccess: DESIGN_TOKENS.accent,
+      // 语义 success 的**文本**色不能是品牌亮绿 #22C55E（白底 2.28:1）：
+      // 全站 12 处 `token.colorSuccess` 都用于文字/数字（成功率、心跳时效、
+      // 建议 Cron），实测 executor-detail 的成功率 62.5 / 55.0 只有 1.9–2.28:1。
+      // colorSuccess 保留给图形（进度条/点/图标描边在 3:1 档下可接受），
+      // 文字侧统一走 colorSuccessText（亮 #15803d 5.02:1 / 暗 #86efac）。
+      // 语义 success 不取品牌亮绿 #22C55E（白底 2.28:1）：全站 12 处
+      // `token.colorSuccess` 都落在**文字/数字**上（成功率、心跳时效、建议
+      // Cron），24px 数字按大文本档也要 ≥3:1，实测 executor-detail 的
+      // 62.5 / 55.0 只有 1.9–2.28:1。亮面收敛到 CTA 深绿 #15803d（5.02:1，
+      // 同时满足图形 3:1），暗面保留品牌绿（深底 7.25:1）。
+      colorSuccess: isDark ? DESIGN_TOKENS.accent : PRIMARY_BUTTON.bg,
       colorSuccessText: SEMANTIC_TEXT.success[resolved],
+      // 图形用 warning 在亮面 #F59E0B 白底 2.15:1，作为 24px 数字不可读；
+      // antd 的 colorWarning 又是 #faad14（1.9:1）。24px 半粗数字属大文本档
+      // （≥3:1），这里提到 --acf-color-warning（亮 #b45309 → 5.0:1）。
+      colorWarning: isDark ? DESIGN_TOKENS.accent : SEMANTIC_TEXT.warning[resolved],
       colorWarningText: SEMANTIC_TEXT.warning[resolved],
       colorError: DESIGN_TOKENS.destructive,
       colorErrorText: SEMANTIC_TEXT.danger[resolved],
@@ -85,7 +99,9 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       colorText: face.text,
       colorTextSecondary: face.textSecondary,
       colorTextTertiary: face.textSecondary,
-      colorTextPlaceholder: isDark ? '#94a3b8' : '#64748b',
+      // A4（对比度收口）：亮面占位符 #64748b on #f5f5f5 = 4.36:1（差 0.14）。
+      // 提到 #5b6879 同底色 5.20:1；暗面 #94a3b8 在 #0f172a 上已 >7:1，不动。
+      colorTextPlaceholder: isDark ? '#94a3b8' : '#5b6879',
       borderRadius: 8,
       fontFamily: FONT_STACKS.body,
       // MASTER §Typography：代码/日志/等宽场景（Typography.Text code 等）跟随
@@ -126,6 +142,12 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       Tag: {
         defaultBg: isDark ? DESIGN_TOKENS.secondary : LIGHT_TOKENS.muted,
         defaultColor: face.text,
+        // A2（预设色文字色）：antd v6 的 Tag ComponentToken 只有 defaultBg /
+        // defaultColor / solidTextColor 三个字段（见 node_modules/antd/es/tag/
+        // style/index.d.ts），**没有** colorSuccessText / colorWarningText /
+        // colorErrorText ⇒ 无法在此绑定 --acf-color-*-text。
+        // 预设色（cyan/magenta/pink/lime）的文字色改由
+        // styles/acf-components.css 的 `.ant-tag-*` 段逐色覆盖（含实测值注释）。
       },
       // T3：组件级 alias 覆盖（仅控件，不改全局 colorPrimary/colorSuccess）
       Switch: { ...controlColorOverride },
@@ -136,6 +158,13 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
         itemActiveColorHover: linkHover,
         colorPrimary: linkColor,
         colorPrimaryHover: linkHover,
+        // A3（禁用项可读性）：antd v6 的 PaginationToken **没有** `itemDisabledColor`
+        // （见 node_modules/antd/es/pagination/style/index.d.ts 的 ComponentToken 全集：
+        // 只有 itemActiveColorDisabled，管的是「当前页恰好被禁用」那一种），
+        // 常规禁用项的 `rgba(0,0,0,0.25)` 无法从 token 层改。
+        // ⇒ 落到 CSS：styles/acf-components.css 的 `.ant-pagination-*` 段把
+        //   上/下一页禁用按钮的文字色钉到 --acf-color-text-tertiary（亮 #64748b
+        //   on #f5f5f5 = 4.54:1，暗 #94a3b8 更高）。此处只留注释作为证据锚点。
       },
     },
   };

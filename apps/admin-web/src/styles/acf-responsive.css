@@ -1,0 +1,262 @@
+/* ACF responsive layer — three breakpoints, token-driven spacing only.
+ *
+ * Layer 5. This replaces the former responsive-enhancement.css blanket
+ * `*{animation-duration:0.1s}` rule. Motion is owned by acf-motion.css.
+ */
+
+/* Mobile table -> card view. These utility classes are inert on desktop. */
+.acf-table-mobile { display: block; }
+.acf-table-cards-mobile,
+.acf-cards-mobile {
+  display: none;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-3) 0;
+}
+
+.acf-table-card {
+  padding: var(--acf-space-4);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-surface);
+  box-shadow: var(--acf-shadow-1);
+  transition: box-shadow var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-table-card:active { background: var(--acf-color-surface-raised); box-shadow: var(--acf-shadow-2); }
+.acf-table-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-3);
+  padding-bottom: var(--acf-space-3);
+  border-bottom: 1px solid var(--acf-color-border);
+}
+.acf-table-card-title {
+  flex: 1;
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-lh-snug);
+}
+.acf-table-card-body { display: flex; flex-direction: column; gap: var(--acf-space-2); }
+.acf-table-card-row { display: flex; align-items: flex-start; gap: var(--acf-space-3); font-size: var(--acf-font-sm); }
+.acf-table-card-label { flex: 0 0 80px; color: var(--acf-color-text-secondary); font-weight: var(--acf-fw-medium); }
+.acf-table-card-value { flex: 1; overflow-wrap: anywhere; color: var(--acf-color-text); }
+.acf-table-card-actions {
+  display: flex;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-3);
+  padding-top: var(--acf-space-3);
+  border-top: 1px solid var(--acf-color-border);
+}
+
+.acf-card-grid-tablet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--acf-space-4);
+}
+
+@media (max-width: 768px) {
+  .ant-btn,
+  .ant-input,
+  .ant-select-selector,
+  .ant-picker,
+  a[role='button'],
+  button {
+    min-height: var(--acf-touch-target);
+  }
+
+  .ant-btn-sm { min-height: 40px; }
+  .ant-table-tbody .ant-btn { margin: var(--acf-space-1); }
+  .ant-card-body { padding: var(--acf-space-4) !important; }
+  .ant-card-head { min-height: 48px !important; padding: 0 var(--acf-space-4) !important; }
+  .ant-card { box-shadow: var(--acf-shadow-1) !important; }
+  .ant-form-item { flex-direction: column; align-items: stretch; }
+  .ant-form-item-label { flex: 0 0 auto !important; text-align: left !important; padding-bottom: var(--acf-space-1); }
+
+  .ant-modal {
+    max-width: calc(100vw - 24px) !important;
+    margin: var(--acf-space-3) auto !important;
+    top: var(--acf-space-3) !important;
+  }
+  .ant-modal-body {
+    max-height: calc(100vh - 180px);
+    overflow-y: auto;
+  }
+  .ant-drawer-content-wrapper { width: 100vw !important; max-width: 100vw !important; }
+
+  .acf-table-mobile { display: none; }
+  .acf-table-responsive.mobile-cards .ant-table { display: none; }
+  .acf-cards-mobile,
+  .acf-table-cards-mobile { display: flex; }
+  .acf-table-card-actions .ant-btn { flex: 1; min-height: var(--acf-touch-target); }
+  .acf-table-toolbar { flex-direction: column; align-items: stretch; }
+  .acf-table-toolbar-left,
+  .acf-table-toolbar-right { width: 100%; justify-content: space-between; }
+  .acf-table-search { min-width: 0; max-width: none; flex: 1; }
+  .acf-table-bulk-bar { flex-direction: column; align-items: stretch; text-align: center; }
+  .acf-table-bulk-actions { flex-direction: column; }
+  .acf-table-bulk-actions .ant-btn { width: 100%; }
+
+  .acf-mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--acf-header-height);
+    padding: 0 var(--acf-space-3);
+    border-bottom: 1px solid var(--acf-color-border);
+    background: var(--acf-color-bg);
+  }
+  .acf-mobile-header-left,
+  .acf-mobile-header-right { display: flex; align-items: center; gap: var(--acf-space-3); }
+  .acf-mobile-header-center { display: flex; flex: 1; justify-content: center; min-width: 0; }
+  .acf-mobile-header button,
+  .acf-mobile-header .ant-btn {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+    padding: var(--acf-space-2);
+  }
+  .acf-mobile-hide { display: none !important; }
+  .ant-badge-count { min-width: 20px; height: 20px; line-height: 20px; font-size: var(--acf-font-xs); }
+
+  .acf-search-mobile { width: 100%; }
+  .acf-filters-desktop { display: none; }
+  .acf-filters-trigger-mobile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--acf-space-1);
+    width: 100%;
+    min-height: var(--acf-touch-target);
+  }
+  .acf-filters-actions-mobile {
+    position: sticky;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    gap: var(--acf-space-3);
+    padding: var(--acf-space-3) var(--acf-space-4);
+    border-top: 1px solid var(--acf-color-border);
+    background: var(--acf-color-surface);
+  }
+  .acf-filters-actions-mobile .ant-btn { flex: 1; }
+
+  .acf-form-actions-mobile { display: flex; flex-direction: column; gap: var(--acf-space-3); margin-top: var(--acf-space-6); }
+  .acf-form-actions-mobile .ant-btn { width: 100%; min-height: var(--acf-touch-target); }
+  .acf-form-two-column { grid-template-columns: 1fr; }
+  .ant-steps-item-description { display: none; }
+
+  .recharts-responsive-container { min-height: 200px; max-height: 300px; }
+  .recharts-text { font-size: var(--acf-font-xs) !important; }
+  .recharts-legend-wrapper { overflow-x: auto; padding-bottom: var(--acf-space-2); }
+  .recharts-tooltip-wrapper { max-width: calc(100vw - 48px); }
+
+  .acf-mobile-bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    height: var(--acf-bottom-nav-height);
+    padding: 0 var(--acf-space-2);
+    border-top: 1px solid var(--acf-color-border);
+    background: var(--acf-color-surface);
+    box-shadow: var(--acf-shadow-2);
+  }
+  .acf-mobile-bottom-nav-item {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--acf-space-1);
+    min-height: var(--acf-touch-target);
+    color: var(--acf-color-text-secondary);
+    text-decoration: none;
+    transition: color var(--acf-dur-fast) var(--acf-ease);
+  }
+  .acf-mobile-bottom-nav-item.active { color: var(--acf-color-primary); }
+  .acf-mobile-bottom-nav-item:active { background: var(--acf-color-surface-raised); }
+  .acf-mobile-with-bottom-nav .ant-layout-content {
+    padding-bottom: calc(var(--acf-bottom-nav-height) + var(--acf-space-4)) !important;
+  }
+
+  .acf-context-menu-mobile {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1000;
+    padding: calc(var(--acf-space-5) + env(safe-area-inset-bottom)) var(--acf-space-4) var(--acf-space-4);
+    border-radius: var(--acf-radius-xl) var(--acf-radius-xl) 0 0;
+    background: var(--acf-color-surface);
+    box-shadow: var(--acf-shadow-3);
+    animation: acf-slide-up var(--acf-dur-normal) var(--acf-ease);
+  }
+  .acf-context-menu-mobile-item {
+    display: flex;
+    align-items: center;
+    gap: var(--acf-space-3);
+    padding: var(--acf-space-3);
+    border-radius: var(--acf-radius-sm);
+    color: var(--acf-color-text);
+    text-decoration: none;
+    transition: background-color var(--acf-dur-fast) var(--acf-ease);
+  }
+  .acf-context-menu-mobile-item:active { background: var(--acf-color-surface-raised); }
+  .acf-context-menu-mobile-item.danger { color: var(--acf-color-danger); }
+  .acf-pull-to-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 60px;
+    color: var(--acf-color-text-secondary);
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .ant-layout-content { padding: var(--acf-space-5) !important; }
+  .acf-dashboard-grid { grid-template-columns: 1fr; }
+  .acf-dashboard-kpi,
+  .acf-dashboard-actions,
+  .acf-dashboard-status,
+  .acf-dashboard-recent,
+  .acf-dashboard-shortcuts { grid-column: 1 / -1; }
+  .acf-table-col-secondary { display: none; }
+}
+
+@media (max-width: 768px) and (orientation: landscape) {
+  .acf-mobile-header { height: 48px; }
+  .acf-mobile-bottom-nav { display: none; }
+  .ant-modal {
+    max-width: 100vw !important;
+    max-height: 100vh;
+    margin: 0 !important;
+    top: 0 !important;
+  }
+  .ant-modal-body { max-height: calc(100vh - 120px); }
+}
+
+@supports (padding: env(safe-area-inset-bottom)) {
+  @media (max-width: 768px) {
+    .acf-mobile-bottom-nav { padding-bottom: calc(var(--acf-space-2) + env(safe-area-inset-bottom)); }
+    .ant-modal-footer { padding-bottom: calc(var(--acf-space-4) + env(safe-area-inset-bottom)) !important; }
+    .ant-drawer-body { padding-bottom: calc(var(--acf-space-6) + env(safe-area-inset-bottom)) !important; }
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .ant-card[role='button']:hover,
+  .ant-card.clickable:hover,
+  .ant-card.interactive:hover,
+  .acf-kpi-card:hover,
+  .kpi-card-modern:hover {
+    transform: none;
+    box-shadow: var(--acf-shadow-1) !important;
+  }
+}

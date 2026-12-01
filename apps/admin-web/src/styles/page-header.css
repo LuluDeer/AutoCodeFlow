@@ -1,0 +1,115 @@
+/* ============================================================================
+   PAGE-HEADER — 页头排版尺度（CONSOLE-V5 统一，2026-12-01 二轮）
+   ----------------------------------------------------------------------------
+   全站 25 个页面共用 PageHeader，页头是「同一产品」最强的锚点。此前它有两套
+   尺度：V5 重写过的两页是 26px/600，其余 23 页是 32px/700 —— 在同一侧栏里
+   切页，标题会跳字号与字重，这是最刺眼的「不像一个系统」。
+
+   本轮统一为 **26px / 600 / 1.2 / -0.022em**（与 docs/design/console-redesign
+   第 2 节「一个页面只有一个主标题」一致），并统一：
+     · 标题与描述的垂直节奏（4px）；
+     · 描述行宽上限 780px（长描述不再拉满 1400px 变成一条灰河）；
+     · 操作区与标题基线对齐（flex-end），不再在垂直中线上飘；
+     · 分隔线由页容器决定（`.cx-page-head` 内不重复画）。
+
+   只消费既有令牌：--fs-* / --fw-* / --lh-* / --tracking-* / --space-* /
+   --color-*，不新增用户可见文案，不写死色值，亮暗双主题自动跟随。
+   ============================================================================ */
+
+.acf-page-header {
+  margin-bottom: var(--space-md);
+}
+
+/* 面包屑：12px，与标题行留 --space-sm 呼吸位 */
+.acf-page-crumb.ant-breadcrumb {
+  margin-bottom: var(--space-sm) !important;
+  font-size: var(--fs-xs) !important;
+  line-height: var(--lh-tight) !important;
+}
+
+.acf-page-header-row {
+  /* .acf-page-header 被全局规则设成 flex+align-items:center，子元素会缩到内容宽；
+     显式铺满，操作区才能真正落到右边缘。 */
+  width: 100% !important;
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: flex-end !important;
+  gap: var(--space-md) !important;
+  flex-wrap: wrap !important;
+}
+
+.acf-page-heading {
+  display: flex;
+  flex: 1 1 auto !important;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+/* 确保右侧操作区域不会收缩，始终靠右 */
+.acf-page-header-row > .ant-space,
+.acf-page-header-row > .acf-page-actions {
+  flex: 0 0 auto !important;
+  margin-left: auto !important;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  /* 与标题基线对齐：按钮组底边贴住标题行底边，不压到描述行。 */
+  padding-bottom: 1px;
+}
+
+/* 标题：页面唯一 h1 —— 26px / 600 / 1.2 / -0.022em。
+   特异性说明：h1.ant-typography 的全局规则是 `font-size: 24px !important`，
+   本选择器比它多两个类，且同样 !important，故稳定胜出；`.cx-page-head` 里的
+   旧覆盖与本规则同值，已经不需要单独存在（保留为兼容锚点）。 */
+.acf-page-header .acf-page-title.ant-typography {
+  margin: 0 !important;
+  color: var(--color-foreground) !important;
+  font-size: 26px !important;
+  font-weight: var(--fw-semibold) !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.022em !important;
+}
+
+/* 描述：13px 次级色，行宽上限防止长文案铺满超宽屏。 */
+.acf-page-header .acf-page-desc.ant-typography {
+  display: block;
+  max-width: 780px;
+  margin-top: 0 !important;
+  font-size: var(--fs-sm) !important;
+  line-height: var(--lh-snug) !important;
+}
+
+/* 分隔线：边框色取自亮暗同源令牌 */
+.acf-page-divider {
+  height: 1px;
+  background: var(--color-border);
+  margin-top: var(--space-md);
+}
+
+/* 窄屏：标题降一档，操作区独占一行并左对齐（不再被挤成两行半）。 */
+@media (max-width: 819px) {
+  .acf-page-header {
+    margin-bottom: var(--space-sm);
+  }
+
+  .acf-page-header-row {
+    align-items: flex-start !important;
+    gap: var(--space-sm) !important;
+  }
+
+  .acf-page-header .acf-page-title.ant-typography {
+    font-size: 22px !important;
+    line-height: 1.24 !important;
+  }
+
+  .acf-page-header-row > .ant-space,
+  .acf-page-header-row > .acf-page-actions {
+    flex: 1 1 100% !important;
+    margin-left: 0 !important;
+    justify-content: flex-start !important;
+  }
+
+  .acf-page-divider {
+    margin-top: var(--space-sm);
+  }
+}

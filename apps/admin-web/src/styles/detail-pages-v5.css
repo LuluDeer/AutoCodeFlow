@@ -1,0 +1,424 @@
+/**
+ * Console V5 —— 「详情与流程页」私有版式词汇（本切片独占）。
+ *
+ * 覆盖：任务详情 / 任务表单 / 执行详情 / 视频转 SOP / 执行器安装向导。
+ *
+ * 只用 `--cx-*` / `--acf-*` 令牌；不写 hex、不覆盖 antd 组件皮肤
+ * （`.ant-card` / `.ant-table` 的全局外观属于 `acf-components.css`）。
+ * 这里只承载**结构**（grid/flex/gap/sticky）、**排版常量**（字号/行高/字距）
+ * 与**页面级容器**。
+ *
+ * 前缀 `cdp-`（console detail pages）刻意与 `cx-` / `qp-` 区分：本文件由
+ * 五个页面各自 import（幂等），类名不外溢，避免与其它切片抢命名空间。
+ */
+
+/* ── 页面骨架 ─────────────────────────────────────────────────────────── */
+
+.cdp-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 0 0 32px;
+}
+
+/* 页头自带的 16px 下边距与容器 gap 二选一，避免双份。 */
+.cdp-page > .acf-page-header {
+  margin-bottom: 0;
+}
+
+.cdp-page > .acf-page-header + * {
+  margin-top: 0;
+}
+
+/**
+ * 页头状态行：Badge + 调度 Tag 群 + 任务说明独立成一行。
+ *
+ * 为什么不在 `PageHeader.description` 里：描述行与标题同处 flex 行，
+ * 内容一长就把标题压成两行、并把操作区挤到换行；状态行单独占一行后，
+ * 窄屏只是自身换行，页头动作区不再跟着位移。
+ */
+.cdp-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin-top: -4px;
+  color: var(--cx-ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cdp-head-meta > .ant-badge {
+  flex: 0 0 auto;
+}
+
+.cdp-head-meta-text {
+  min-width: 0;
+  color: var(--cx-ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* 页头动作区：图标按钮压成正方形点击区，避免窄屏一行放不下五个文字按钮。 */
+.cdp-icon-btn.ant-btn {
+  width: 32px;
+  min-width: 32px;
+  padding-inline: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Tab 容器 ─────────────────────────────────────────────────────────── */
+
+.cdp-tabs > .ant-tabs-nav {
+  margin-bottom: 14px;
+}
+
+/* Tab 面板里的卡片不再叠一层外投影：面板本身就是一张卡。 */
+.cdp-tabs .ant-tabs-tabpane > .ant-card {
+  box-shadow: none;
+}
+
+.cdp-tabs .ant-tabs-tabpane > .ant-card + .ant-card {
+  margin-top: 16px;
+}
+
+/* ── 任务表单：锚点条 + 内容列 + 常驻提交条 ───────────────────────────── */
+
+/**
+ * `cdp-form-layout` 与 `cdp-rail` 的宽度都从同一处来：rail 196px + gap 24，
+ * 内容列自 620px 起伸缩。此前 rail 用内联 160px、完成度条与锚点列表各自
+ * 计算左右内边距，两者左缘差 6px（视觉上「并排但没对齐」）。
+ */
+.cdp-form-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  width: 100%;
+}
+
+.cdp-form-rail {
+  box-sizing: border-box;
+  width: 196px;
+  flex: 0 0 196px;
+  min-width: 0;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+/* 锚点列表与完成度条共用同一内边距：两段内容左缘对齐、右侧宽度一致。 */
+/* 完成度区块与锚点链接同一左右内距（10px / 6px）：两者左缘对齐。 */
+.cdp-rail-head {
+  padding-inline: 10px 6px;
+}
+
+.cdp-form-rail .ant-anchor {
+  padding-inline: 0;
+  font-size: 13px;
+}
+
+.cdp-form-rail .ant-anchor-link {
+  padding-inline: 10px 6px;
+  padding-block: 5px;
+}
+
+.cdp-form-rail .ant-anchor-link-title {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cdp-form-rail .ant-anchor-ink {
+  inset-inline-start: 0;
+}
+
+.cdp-form-main {
+  flex: 1 1 620px;
+  min-width: 0;
+  max-width: 1080px;
+}
+
+/**
+ * 常驻提交条：`position/bottom` 仍由组件内联（测试钉住该内联契约），
+ * 这里只负责它此前缺失的**视觉外壳**——半透明胶底让下方内容透出来，
+ * 正是「提交条与内容重叠半格」的来源。改为不透明面 + 1px 边框 + 圆角 +
+ * 上浮投影后，它是「浮在内容之上的操作条」，而不是盖住正文的一块色块。
+ */
+.cdp-submit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-hover);
+}
+
+/* ── 执行详情 ─────────────────────────────────────────────────────────── */
+
+.cdp-exec-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 0 0 32px;
+}
+
+.cdp-exec-page > .acf-page-header {
+  margin-bottom: 0;
+}
+
+/* 页头标题里的执行状态 pill 与任务名同一基线，窄屏不跟着涨字号。 */
+.cdp-exec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+/**
+ * 日志卡工具条：原作一条 `Space wrap` 塞进 `Card.extra`，375px 下被
+ * `.ant-card-head-wrapper` 的单行 flex 压到裁切。`index.css` 已在 ≤768px
+ * 兜过一层（`ui09` 规则），但 769–1024px 区间仍然横向溢出，且窄屏那层
+ * 把工具条压到了标题**上方**。这里不依赖断点：卡头永久上下两段
+ * （标题行 + 工具行），工具行独占整宽、可换行，任何宽度都不裁切。
+ */
+.cdp-log-card > .ant-card-head > .ant-card-head-wrapper {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.cdp-log-card > .ant-card-head .ant-card-head-title {
+  padding-block: 0;
+  white-space: normal;
+}
+
+.cdp-log-card > .ant-card-head .ant-card-extra {
+  margin-inline-start: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.cdp-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.cdp-log-toolbar > .ant-input-affix-wrapper,
+.cdp-log-toolbar > .ant-select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* ── 视频转 SOP：左会话输入 / 右对话面板 ─────────────────────────────── */
+
+.cdp-sop-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.18fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.cdp-sop-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+.cdp-sop-panel > .ant-card {
+  border: 0;
+  box-shadow: none;
+  flex: 1;
+  min-height: 0;
+}
+
+.cdp-sop-panel > .ant-card > .ant-card-body {
+  padding-bottom: 14px;
+}
+
+/* 对话流与输入区之间必须有硬边界：此前两者共处一个 Card body，
+   滚动的消息区与固定的输入框只靠 12px 间距分隔，视觉上粘成一团。 */
+.cdp-sop-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 对话流滚动区：`ChatTranscript` 自带 420px max-height 内联值，这里用
+   `!important` 把它抬到「跟随视口」——内联值是为单栏布局设的，在两栏布局里
+   太高、会把下方的草稿表单挤出首屏。 */
+.cdp-sop-chat > [data-testid='sop-chat-transcript'] {
+  max-height: min(52vh, 480px) !important;
+  padding: 2px 2px 10px;
+  scrollbar-gutter: stable;
+}
+
+.cdp-sop-composer {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.cdp-sop-composer > .ant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ── 执行器安装向导：左侧步骤轨 + 右侧步骤卡 ─────────────────────────── */
+
+/**
+ * 此前是 10 张 antd Card 线性堆叠（Steps 横条 + 每步一张大卡 + 卡内再套
+ * 三张子卡），「现在在第几步」只靠顶部横条一个 current 高亮承载，滚过一屏
+ * 就完全失去定位。改成两栏：左侧纵向步骤轨常驻（sticky），右侧只放当前步。
+ *
+ * 单列容器 + CSS Grid 自动排布，因此**不需要**把 5 个 step 分支包进新 div
+ * （`{currentStep === n && <Card/>}` 的同层兄弟自然落到第二列）。
+ */
+.cdp-wizard {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 8px 24px;
+  align-items: start;
+}
+
+.cdp-wizard-steps {
+  grid-column: 1;
+  grid-row: 1 / span 6;
+  position: sticky;
+  top: 88px;
+  padding: 16px 14px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+/* 纵向轨里每一步都摊开：标题 13px/600，说明 12px 三级色。 */
+.cdp-wizard-steps .ant-steps-item-title {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cdp-wizard-steps .ant-steps-item-description {
+  font-size: 12px;
+  color: var(--cx-ink-3);
+}
+
+.cdp-wizard-main {
+  grid-column: 2;
+  min-width: 0;
+}
+
+/* 步骤卡顶部编号（纯数字，无文案）：一眼给出「第几步 / 共几步」。 */
+.cdp-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+
+.cdp-step-index {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片内嵌的次级面板（包信息 / 命令块）不再自带投影与逐个 20px 外边距。 */
+.cdp-wizard-main .ant-card .ant-card {
+  box-shadow: none;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 1199px) {
+  .cdp-sop-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 991px) {
+  /* 步骤轨退回顶部横条：单列 + 横向 Steps（390px 下纵向 5 行要吃掉 260px
+     首屏，横向只占一行）。仍然常驻——滚到第 4 步时它跟着走，不再被裁。 */
+  .cdp-wizard {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .cdp-wizard-steps {
+    grid-column: 1;
+    grid-row: 1;
+    position: static;
+    padding: 12px 14px;
+  }
+
+  .cdp-wizard-main {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 819px) {
+  .cdp-page,
+  .cdp-exec-page {
+    gap: 12px;
+    padding-bottom: 20px;
+  }
+
+  .cdp-form-layout {
+    gap: 12px;
+  }
+
+  .cdp-form-rail {
+    width: 100%;
+    flex: 1 1 100%;
+    padding: 10px 12px;
+  }
+
+  .cdp-submit-bar {
+    margin-top: 12px;
+    padding: 10px 12px;
+  }
+
+  .cdp-log-toolbar > .ant-input-affix-wrapper,
+  .cdp-log-toolbar > .ant-select {
+    flex: 1 1 140px;
+  }
+
+  .cdp-sop-transcript {
+    max-height: min(46vh, 360px);
+  }
+}

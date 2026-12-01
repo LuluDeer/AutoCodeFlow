@@ -1,0 +1,137 @@
+/* ACF base layer — reset, document rhythm, and the single motion clock.
+ *
+ * Layer 2. Legacy shell rules that source-guard tests read from index.css are
+ * intentionally left there; this file adds only non-conflicting normalization.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+html {
+  font-family: var(--acf-font-family-body);
+  font-size: var(--acf-font-md);
+  line-height: var(--acf-lh-base);
+  font-weight: var(--acf-fw-regular);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--acf-color-bg);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-md);
+}
+
+a {
+  color: var(--acf-color-link);
+  font-weight: var(--acf-fw-medium);
+  text-decoration: none;
+  transition: color var(--acf-dur-fast) var(--acf-ease);
+}
+
+a:hover {
+  color: var(--acf-color-link-hover);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--acf-color-accent) 24%, transparent);
+  color: var(--acf-color-text);
+}
+
+/* One timing base for every animated property. Components that need the slow
+   step (drawers, siders, overlays) narrow it further in acf-components.css. */
+*,
+*::before,
+*::after {
+  transition-duration: var(--acf-dur-normal) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* antd cssinjs injects many inline-looking durations (0.06s / 0.15s / 0.2s /
+   0.3s) on interaction classes. Pin the common controls to the fast step. */
+.ant-btn,
+.ant-btn-text,
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-select-selector,
+.ant-picker,
+.ant-checkbox-wrapper,
+.ant-radio-wrapper,
+.ant-switch,
+.ant-tag,
+.ant-typography,
+.ant-breadcrumb a,
+.ant-table-cell,
+.ant-menu-item,
+.ant-menu-submenu-title,
+.ant-pagination-item,
+.ant-tabs-tab,
+.ant-collapse-header {
+  transition-duration: var(--acf-dur-fast) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* Panel-level motion uses the slow step. */
+.ant-layout-sider,
+.ant-drawer-content-wrapper,
+.ant-drawer-content,
+.ant-modal,
+.ant-modal-content,
+.ant-popover-inner,
+.ant-dropdown-menu,
+.ant-image-preview-mask,
+.ant-upload-list-item {
+  transition-duration: var(--acf-dur-slow) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* antd motion wrappers (ant-motion-collapse-*, motion-* etc.) stay on the
+   normal step so list expand/collapse never falls back to a 0.2s default. */
+[class*='motion-'],
+[class*='-motion'],
+[class*='Motion'] {
+  animation-duration: var(--acf-dur-normal) !important;
+  animation-timing-function: var(--acf-ease) !important;
+  transition-duration: var(--acf-dur-normal) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* Tables and code blocks: stable number columns and no horizontal surprises. */
+.ant-table-cell {
+  overflow-wrap: break-word;
+}
+
+.ant-statistic-content-value,
+.ant-table-cell .acf-num,
+.acf-kpi-value,
+.acf-metric-large,
+.acf-metric-medium,
+.acf-metric-small {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+pre,
+code,
+.ant-typography code {
+  font-family: var(--acf-font-family-mono);
+}

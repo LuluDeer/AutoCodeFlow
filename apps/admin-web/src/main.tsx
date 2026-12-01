@@ -11,9 +11,21 @@ import { ThemedProviders, wireThemeSync } from './theme/ThemeProviders';
 // api/queryClient.ts，便于单测断言默认值；main.tsx 只负责挂载。
 import { queryClient } from './api/queryClient';
 import { installGlobalErrorHandlers } from './utils/installGlobalErrorHandlers';
+// Global CSS: one cascade chain — tokens -> base -> components -> motion ->
+// responsive -> page-overrides. index.css keeps only guarded shell rules.
 import './index.css';
-// UI-12：可见焦点样式与「跳到主要内容」链接（独立于 index.css，避免与其在途改动冲突）
+import './styles/acf-tokens.css';
+import './styles/acf-base.css';
 import './styles/a11y-focus.css';
+import './styles/acf-components.css';
+import './styles/acf-motion.css';
+import './styles/acf-responsive.css';
+import './styles/acf-page-overrides.css';
+// CONSOLE-V5 全局词汇：cx-* 类名只在消费它的元素上生效（无元素选择器、无
+// .ant-* 覆盖），因此全站引入是安全的，且让 30+ 实体页可以按同一套骨架施工。
+// console-lists-v5 只含列表/面板/工具条词汇；页面私有细节仍留在各自 *-v5.css。
+import './styles/console-v5.css';
+import './styles/console-lists-v5.css';
 
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();

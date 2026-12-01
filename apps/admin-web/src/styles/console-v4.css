@@ -1,0 +1,129 @@
+/**
+ * Console V4 —— 执行总览 / 工作台共用的新视觉语言。
+ *
+ * 与 V2/V3 的区别：不再是一堆等权重、等边框的小卡片，而是
+ * 强层级（大数字 / 分区标题 / 说明）+ 强调线 + 表面色分面 + 高密度栅格。
+ * 所有值只消费既有令牌，不新造 hex / 魔法 px。
+ */
+
+.console-v4 {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  width: 100%;
+  min-height: 0;
+}
+
+/* 大数字态势条：无卡片边框，底部一条强调线，数字是绝对主角。 */
+.v4-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-lg);
+  align-items: end;
+  padding: var(--space-md) var(--space-lg);
+  border-bottom: thin solid var(--color-accent);
+  background: linear-gradient(180deg, var(--color-muted) 0%, transparent 100%);
+}
+
+.v4-kpi { min-width: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.v4-kpi-label {
+  color: var(--color-text-secondary);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+.v4-kpi-value {
+  color: var(--color-foreground);
+  font-size: var(--fs-3xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+.v4-kpi-hint { color: var(--color-text-secondary); font-size: var(--fs-xs); }
+
+/* 行动带：左侧强调条 + 表面分面，内部不再嵌套小卡片。 */
+.v4-band {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  border-inline-start: medium solid var(--color-accent);
+  background: var(--color-muted);
+  min-width: 0;
+}
+.v4-band-item { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.v4-band-value { font-size: var(--fs-xl); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+
+/* 面板：无外框，顶部一条细线分区，标题与内容有明确层级。 */
+.v4-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border-top: thin solid var(--color-border);
+}
+.v4-panel--accent { border-top-color: var(--color-accent); }
+.v4-panel-title { color: var(--color-foreground); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.v4-panel-body { min-width: 0; flex: 1 1 auto; }
+
+/* 分区标题：一条横线上的标题 + 右侧操作，替代散落的卡片 title。 */
+.v4-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  width: 100%;
+  padding-bottom: var(--space-xs);
+  border-bottom: thin solid var(--color-border);
+}
+.v4-section-title { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--color-text-secondary); }
+
+/* 对话消息：气泡分面，用户/助手有清晰左右区分。 */
+.v4-msg { display: flex; gap: var(--space-sm); width: 100%; }
+.v4-msg--user { flex-direction: row-reverse; }
+.v4-msg-role { flex: 0 0 auto; color: var(--color-text-secondary); font-size: var(--fs-xs); min-width: 48px; }
+.v4-msg-body {
+  max-width: 82%;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--acf-radius-md);
+  background: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.v4-msg--user .v4-msg-body { background: var(--color-accent); color: var(--color-on-accent); }
+
+/* 三栏工作区：大屏铺满，列高由视口约束，内部各自滚动。 */
+.v4-workspace {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  gap: var(--space-md);
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.v4-workspace--two { grid-template-columns: 240px minmax(0, 1fr); }
+.v4-workspace--one { grid-template-columns: minmax(0, 1fr); }
+.v4-col { display: flex; flex-direction: column; gap: var(--space-sm); min-width: 0; min-height: 0; }
+.v4-col-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+/* Composer：强视觉主体，不再被推到页面底部。 */
+.v4-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  padding: var(--space-md);
+  border: thin solid var(--color-border);
+  border-top: medium solid var(--color-accent);
+  border-radius: var(--acf-radius-md);
+  background: var(--color-muted);
+}
+
+@media (max-width: 1279px) {
+  .v4-workspace { grid-template-columns: 240px minmax(0, 1fr); }
+}
+@media (max-width: 819px) {
+  .v4-workspace { grid-template-columns: minmax(0, 1fr); }
+  .v4-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v4-band { flex-direction: column; }
+}

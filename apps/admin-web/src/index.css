@@ -27,6 +27,11 @@
   --color-on-accent: #0f172a;
   --color-link: #15803d;
   --color-link-hover: #166534;
+  /* A11Y-P2 / CTA：全站主操作统一令牌（antd 主按钮 + 工作台 .wb2-primary 同源）。 */
+  --color-cta: #15803d;
+  --color-cta-hover: #166534;
+  --color-cta-active: #14532d;
+  --color-on-cta: #ffffff;
   --color-background: #f8fafc;
   --color-foreground: #0f172a;
   --color-muted: #f1f5f9;
@@ -101,15 +106,20 @@ html[data-theme='dark'] {
   --color-on-accent: #0f172a;
   --color-link: #4ade80;
   --color-link-hover: #86efac;
+  /* 主操作按钮不随主题翻色：亮/暗同组令牌，避免出现两套主按钮。 */
+  --color-cta: #15803d;
+  --color-cta-hover: #166534;
+  --color-cta-active: #14532d;
+  --color-on-cta: #ffffff;
   --color-background: #020617;
   --color-foreground: #f8fafc;
   --color-muted: #1a1e2f;
   --color-border: #334155;
   /* UX-03：暗面用亮一档的 #F59E0B（与 tokens.ts 的 warning 同源）——
-     深底上 #D97706 对比度不足。 */
+      深底上 #D97706 对比度不足。 */
   --color-warning: #f59e0b;
   /* UX-09：暗面品牌绿对比度充足（卡面 7.25:1 / 底色 8.85:1），直接用 #22C55E
-     ——与全站强调色同源，焦点环在暗色下更醒目。 */
+      ——与全站强调色同源，焦点环在暗色下更醒目。 */
   --color-focus-ring: #22c55e;
 
   --log-bg: #020617;
@@ -118,18 +128,9 @@ html[data-theme='dark'] {
   --chart-axis-text: #94a3b8;
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html,
-body,
-#root {
-  height: 100%;
-  width: 100%;
-}
+/* Reset, document rhythm, antd control states and page-shell layout moved to
+   styles/acf-base.css -> acf-components.css -> acf-motion.css ->
+   acf-responsive.css -> acf-page-overrides.css (imported in main.tsx). */
 
 body {
   background-color: var(--color-background);
@@ -137,15 +138,6 @@ body {
   transition: background-color var(--motion-normal) var(--motion-easing);
 }
 
-a {
-  font-weight: 500;
-  color: var(--color-link);
-  text-decoration: none;
-}
-
-a:hover {
-  color: var(--color-link-hover);
-}
 
 /* UI-02：主题切换过渡（150-300ms，MASTER 反模式清单「Instant state changes」） */
 .ant-layout,
@@ -281,10 +273,13 @@ html[data-theme='dark'] mark.log-search-hit {
     left: 0;
     z-index: 1000;
     transform: translateX(-100%);
-    transition: transform var(--motion-slow) var(--motion-easing);
+    /* A11Y-P1：仅 transform 移出仍留在 Tab/读屏树；关闭态必须连可见性一起摘除。 */
+    visibility: hidden;
+    transition: transform var(--motion-slow) var(--motion-easing), visibility var(--motion-slow);
   }
   .mobile-sider-open .ant-layout-sider {
     transform: none;
+    visibility: visible;
     box-shadow: var(--shadow-xl);
   }
   .mobile-sider-open .mobile-sider-mask {
@@ -337,7 +332,11 @@ html[data-theme='dark'] mark.log-search-hit {
      （页面根类作用域，避免影响其它页面）+ 省略号（title 保全文）。 */
   .ui09-exec-detail .ant-breadcrumb li {
     min-width: 0;
-    overflow: hidden;
+    /* 不用 `overflow: hidden` 硬裁：实测 390px 下「执行器列表」li 的
+       scrollWidth 64 > clientWidth 60，文字被切掉半个字（console-audit 的
+       clipped 项直接判失败）。放行换行后由内部的 .ui09-crumb-ellipsis 负责
+       省略号，li 本身不再产生裁切。 */
+    overflow: visible;
   }
   .ui09-crumb-ellipsis {
     display: block;
@@ -389,13 +388,19 @@ html[data-theme='dark'] mark.log-search-hit {
    守卫：__tests__/primary-button-contrast.ux.test.ts 实测对比 + 值双向对齐。
    ========================================================================== */
 .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous) {
-  background: #15803d !important;
+  background: var(--color-cta) !important;
+  border-color: var(--color-cta) !important;
+  color: var(--color-on-cta) !important;
 }
 .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):hover {
-  background: #166534 !important;
+  background: var(--color-cta-hover) !important;
+  border-color: var(--color-cta-hover) !important;
+  color: var(--color-on-cta) !important;
 }
 .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):active {
-  background: #14532d !important;
+  background: var(--color-cta-active) !important;
+  border-color: var(--color-cta-active) !important;
+  color: var(--color-on-cta) !important;
 }
 
 /* 危险实心主确认按钮（Modal / Popconfirm danger okButton 等）：

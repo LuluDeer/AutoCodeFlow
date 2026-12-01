@@ -1,0 +1,425 @@
+/**
+ * 「资源域」六页（执行器 / 执行器详情 / 执行器包 / 注册表 / 应用 / 应用详情）
+ * 的页面级样式。只承载 `console-v5.css` + `console-lists-v5.css` 这两层通用词汇
+ * 表达不了、且只属于本切片的细节。
+ *
+ * 纪律：
+ *   · 颜色/圆角/阴影一律消费 `--cx-*`，字号/间距消费 `--space-*` / `--fs-*`；
+ *   · 本文件**零 hex**、零 `!important`（继承冲突交给令牌层级解决）；
+ *   · 不覆盖 `.ant-card` / `.ant-table` 的全局皮肤（那是 acf-components.css 的活）；
+ *   · 所有可见文字 ≥ 11px（`--fs-xs` = 11px 为下限）。
+ */
+
+/* ── 页面画布：与 /dashboard 同一条对齐基线 ──────────────────────────────
+   留白只由 MainLayout 的 Content 给（20/24），页内再加一层会让本切片正文比
+   执行总览右移同样的 24px —— 同一产品里连 h1 都对齐不上。 */
+
+.cx-page.cx-res-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 0 0 var(--space-lg);
+  gap: var(--space-md);
+}
+
+/* 页头与首个面板之间由容器 gap 统一给节奏，PageHeader 自带 margin 归零。 */
+.cx-res-page > .cx-page-head {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.cx-res-page > .acf-page-header {
+  margin-bottom: 0;
+}
+
+.cx-res-page > * + * {
+  margin-top: 0;
+}
+
+/* ── 面板：卡片头 + 工具条 + 表体三件套 ────────────────────────────────── */
+
+/* 工具条贴着卡片头下沿时不重复留白（cx-toolbar 自带 12/18 内边距）。 */
+.cx-res-panel > .cx-card-head + .cx-toolbar {
+  margin-top: var(--space-sm);
+}
+
+.cx-res-panel > .cx-card-body {
+  padding-top: 0;
+}
+
+/* 表体前若紧跟工具条，由工具条的下边框承担分隔，卡体不再加顶距。 */
+.cx-res-panel > .cx-toolbar + .cx-card-body--table {
+  padding-top: 0;
+}
+
+/* 空态塞进表格容器时给上下呼吸位（否则 cx-empty 贴死边框）。 */
+.cx-card-body--table > .cx-empty {
+  padding: 32px 16px;
+}
+
+/* ── 卡片头里的计数/口径短语 ──────────────────────────────────────────── */
+
+.cx-res-count {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-res-hint {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* ── 资源指标：把 11px 裸文本三行收成「标签 + 细条 + 数值」一列对齐 ──────── */
+
+.cx-res-metric-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cx-res-metric {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.cx-res-metric-label {
+  color: var(--cx-ink-3);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cx-res-metric-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--cx-surface-3);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cx-res-metric-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cx-accent);
+  transition: width var(--motion-normal) var(--motion-easing);
+}
+
+/* 色阶只表达语义（健康/告警/危险），不写死颜色。 */
+.cx-res-metric-fill--warn { background: var(--cx-warn); }
+.cx-res-metric-fill--danger { background: var(--cx-danger); }
+
+.cx-res-metric-value {
+  color: var(--cx-ink);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-res-metric-value--muted {
+  color: var(--cx-ink-3);
+  font-variant-numeric: normal;
+}
+
+/* ── 执行器卡片的统一卡头（表格视图「名称/地址/指纹」列的镜像） ────────── */
+
+.cx-res-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.cx-res-card-title-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cx-res-card-name {
+  color: var(--cx-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-res-card-name:hover { color: var(--cx-accent-ink); }
+
+.cx-res-card-meta {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 卡片视图的射频：两列网格，指标区对齐，不再每张卡高矮不一。 */
+.cx-res-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-md);
+}
+
+/* ── 详情页摘要头：一屏判断这台机器健康与否 ───────────────────────────── */
+
+.cx-res-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+.cx-res-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cx-res-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--cx-ink-3);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cx-res-summary-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--cx-ink);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-res-summary-value--text {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.cx-res-summary-value--danger { color: var(--cx-danger); }
+.cx-res-summary-value--warn { color: var(--cx-warn); }
+.cx-res-summary-value--accent { color: var(--cx-accent-ink); }
+
+.cx-res-summary-foot {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 注册表配置命令块：中性底 + 一行说明 + 复制按钮（不再用绿色大色块） ── */
+
+.cx-res-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+.cx-res-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cx-res-cmd-title {
+  margin: 0;
+  color: var(--cx-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.cx-res-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 8px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cx-res-cmd-code {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.cx-res-cmd-note {
+  margin: 0;
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* 表格里的安装命令：可断行，不撑破列宽。 */
+.cx-res-cell-code {
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+/* ── 执行器包：版本列字号层级 + 页头操作收敛 ───────────────────────────── */
+
+.cx-res-ver {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-res-ver-num {
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.cx-res-ver-tag {
+  color: var(--cx-ink-3);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+/* 机队版本分布条：与工具条同处一条，不再单独占一行。 */
+.cx-res-fleet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cx-res-fleet-label {
+  color: var(--cx-ink-3);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* ── 应用详情：摘要头 + Tab 内容与页头同一节奏 ─────────────────────────── */
+
+.cx-res-tabs > .ant-tabs-nav {
+  margin: 0 0 var(--space-md);
+}
+
+/* 窄屏七个 Tab 放不下时 antd 会渲染 `ant-tabs-nav-more`（「⋯」滚动按钮）并叠在
+   最后一个可见 Tab 上——实测 390px 下「版本追溯」被按钮盖住 ~490px²（同一组件的
+   两个子元素互相遮挡，属于 antd 的叠加式溢出实现）。
+
+   处置：窄屏把 Tab 条本身变成**可横向滑动**的容器，并隐掉「⋯」按钮——
+   该按钮是「点开看剩下的」，滑动是「拖过去看剩下的」，后者在触屏上更自然，
+   而且不会再有任何元素叠在 Tab 文字上。七个标签的激活态与跳转行为不变。 */
+@media (max-width: 819px) {
+  .cx-res-tabs > .ant-tabs-nav .ant-tabs-tab {
+    padding: 8px 6px;
+    margin: 0;
+  }
+
+  .cx-res-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab {
+    margin-left: var(--space-sm);
+  }
+
+  .cx-res-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+  }
+
+  /* 可滑动，且隐藏溢出遮挡按钮 */
+  .cx-res-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cx-res-tabs > .ant-tabs-nav .ant-tabs-nav-more {
+    display: none;
+  }
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 819px) {
+  .cx-page.cx-res-page {
+    gap: var(--space-sm);
+    padding-bottom: var(--space-md);
+  }
+
+  .cx-res-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+
+  .cx-res-summary {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    padding: var(--space-sm) var(--space-md);
+    gap: var(--space-sm);
+  }
+
+  .cx-res-summary-value {
+    font-size: 16px;
+  }
+
+  .cx-res-cmd {
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .cx-res-cmd-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-res-metric-fill {
+    transition-duration: 0.001ms;
+  }
+}
