@@ -46,7 +46,7 @@ export default function CostPostureCard() {
           {t('dashboard.cockpit.cost.unavailable')}
         </Text>
         <Tooltip title={note}>
-          <Text type="secondary" style={{ fontSize: 11, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {t('dashboard.cockpit.cost.detail', { reason: costReasonLabel(reason, t), note })}
           </Text>
         </Tooltip>
@@ -60,7 +60,7 @@ export default function CostPostureCard() {
     );
   } else {
     body = (
-      <Text style={{ fontSize: 28, fontWeight: 700, color: 'var(--color-success)' }} data-testid="boss-cost-amount">
+      <Text style={{ fontSize: 24, fontWeight: 700, color: 'var(--acf-color-success, #15803d)' }} data-testid="boss-cost-amount">
         {t('dashboard.cockpit.cost.amount', { value: amount })}
       </Text>
     );
@@ -70,7 +70,7 @@ export default function CostPostureCard() {
     <div data-testid="boss-cost-card" style={{ height: '100%' }}>
       <Card size="small" variant="borderless" title={title} style={{ background: 'var(--color-muted)', height: '100%' }}>
         {body}
-        <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 8 }}>
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
           {t('dashboard.cockpit.cost.window')}
         </Text>
       </Card>

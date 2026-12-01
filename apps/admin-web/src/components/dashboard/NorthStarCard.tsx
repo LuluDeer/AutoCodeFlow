@@ -1,26 +1,32 @@
 /**
- * R328 前端切片② —— 北极星双口径看板卡片。
+ * R328 前端切片② —— 北极星双口径看板。
  *
  * ## PM 裁决（docs/plan/north-star-business-confirmed.md §8，R324）
  *
  * 严格值（口径 D · business_confirmed）与近似值（口径 A · business_results_proxy）
  * **并列展示、不混用、不互相替代**：
  *   - 严格值：本周被业务确认执行数（confirmed_events）为主指标，活跃实例数
- *     （active_install_weeks）为辅；醒目色 + 「严格」Tag。
- *   - 近似值：有产物/有证据的执行数（executions）为参考值；弱化色 + 「参考/近似」
- *     Tag，并在 strictHint/proxyHint 中逐条说明两个口径的来源差异。
+ *     （active_install_weeks）为辅；`严格值` pill + 醒目色。
+ *   - 近似值：有产物/有证据的执行数（executions）为参考值；`参考 · 近似值`
+ *     pill + 弱化色，并在两个口径的 hint Tooltip 中说明来源差异。
  *
  * `warnings` 是「不混用」护栏（尤其「⚠️ 有产物/有证据 ≠ 被业务确认，代理值勿当
  * 严格值」），**逐字原文渲染、无条件常驻**：数据为空、周序列为空、空态时都必须
- * 出现，不因任何理由隐藏。英文界面下警告仍显示后端原文（中文），由 warning 键的
- * 标题/Tooltip 明确说明「原文来自后端，不作翻译」。
+ * 出现，不因任何理由隐藏；视觉上收进脚注 `<details>`（标题常显、原文展开可得），
+ * 英文界面下警告仍显示后端原文（中文），由 warning 键的标题说明来源。
  *
  * 全局口径：本卡不接收 projectId、请求不带项目维度，切项目数值不变；卡片自带
- * 「全局口径」Tag（刻意**不复用** Dashboard 的 `scope-badge-global` testid——
+ * 「全局口径」pill（刻意**不复用** Dashboard 的 `scope-badge-global` testid——
  * baseline `dashboard-scope-grouping.test.tsx` 断言该徽章恰好 4 枚）。
+ *
+ * v5 重绘（2026-11）：移除自带 antd Card 外壳 → 纯内容块（页面骨架负责
+ * `.cx-card cx-col-12`）；布局压成「meta 行 + 4 指标一行 + 脚注」的紧凑横条，
+ * 值统一 20px 等宽，升主判据的 reasons 与 warnings 收进 `<details>`。
  */
-import { Alert, Button, Card, Skeleton, Tag, Tooltip, Typography } from 'antd';
-import { GlobalOutlined, StarFilled, WarningOutlined } from '@ant-design/icons';
+import { Button, Tooltip, Typography } from 'antd';
+import {
+  GlobalOutlined, InfoCircleOutlined, StarFilled, WarningOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { NorthStarReport } from '../../api/metrics';
 import { useNorthStarReport } from '../../api/queries';
@@ -108,47 +114,6 @@ function formatAsOf(value: string | undefined, locale: string): string {
   }).format(date);
 }
 
-/** 卡片外壳：加载/错误/正常三态共用同一个 data-testid 与标题区。 */
-function CardShell({ children, title }: { children: React.ReactNode; title: React.ReactNode }) {
-  return (
-    <div data-testid="north-star-card" style={{ height: '100%' }}>
-      <Card
-        size="small"
-        variant="borderless"
-        style={{ background: 'var(--color-muted)', height: '100%' }}
-        title={title}
-      >
-        {children}
-      </Card>
-    </div>
-  );
-}
-
-/** 警告区：容器与标题常驻，warnings 逐条原文渲染（反证的唯一切点）。 */
-function WarningRail({ warnings }: { warnings: string[] }) {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="north-star-warnings" style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <Tooltip title={t('dashboard.northStar.warning')}>
-        <Text type="warning" style={{ fontSize: 11, fontWeight: 600 }}>
-          <WarningOutlined style={{ marginInlineEnd: 4 }} />
-          {t('dashboard.northStar.warning')}
-        </Text>
-      </Tooltip>
-      {warnings.map((warning, index) => (
-        <Alert
-          key={`${index}-${warning}`}
-          type="warning"
-          showIcon={false}
-          title={warning}
-          style={{ padding: '4px 10px', borderRadius: 4, fontSize: 11 }}
-          data-testid="north-star-warning"
-        />
-      ))}
-    </div>
-  );
-}
-
 /** 从报告里取数：所有字段缺失一律按 0 计（空态展示 0，不报错、不显示 '-'）。 */
 function readTotals(report: NorthStarReport | undefined) {
   return {
@@ -159,52 +124,49 @@ function readTotals(report: NorthStarReport | undefined) {
   };
 }
 
+/** 加载态：三行骨架，与正常态同一高度锚（防跳动）。 */
+function LoadingBlock() {
+  return (
+    <div data-testid="north-star-loading" className="dash5-ns-loading" aria-busy="true">
+      <span className="cx-skeleton" />
+      <span className="cx-skeleton" />
+      <span className="cx-skeleton" />
+    </div>
+  );
+}
+
 export default function NorthStarCard() {
   const { t, i18n } = useTranslation();
   const { data, isPending, isError, error, refetch } = useNorthStarReport();
   const totals = readTotals(data);
   const locale = i18n.resolvedLanguage?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+  const cardLabel = t('dashboard.northStar.title');
 
-  const title = (
-    <Text strong style={{ fontSize: 14 }}>
-      <StarFilled style={{ color: 'var(--color-primary)', marginInlineEnd: 6 }} />
-      {t('dashboard.northStar.title')}
-      {/* 全局口径标识：普通 Tag，不复用 scope-badge-global（baseline 恰好 4 枚） */}
-      <Tag
-        icon={<GlobalOutlined />}
-        data-testid="north-star-global-tag"
-        style={{ fontSize: 10, lineHeight: '16px', marginInlineStart: 8, marginInlineEnd: 0 }}
-      >
-        {t('projectCtx.globalScope')}
-      </Tag>
-    </Text>
-  );
-
-  // 加载骨架：周级指标首屏只占一卡高度，Skeleton 行数与正常态对齐防跳动。
+  // 加载骨架：周级指标首屏只占一卡高度，骨架行数与正常态对齐防跳动。
   if (isPending) {
     return (
-      <CardShell title={title}>
-        <div data-testid="north-star-loading">
-          <Skeleton active paragraph={{ rows: 3 }} title={false} />
-        </div>
-      </CardShell>
+      <div data-testid="north-star-card" className="dash5-ns" aria-label={cardLabel}>
+        <LoadingBlock />
+      </div>
     );
   }
 
   // 读取失败：友好提示 + 重试（仿 StateError 语义，但独立 testid 不污染页内错误块断言）。
   if (isError) {
     return (
-      <CardShell title={title}>
-        <div data-testid="north-star-read-failed" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Text type="danger" style={{ fontSize: 12 }}>{t('dashboard.northStar.readFailed')}</Text>
-          <Button size="small" onClick={() => void refetch()}>{t('dashboard.refresh')}</Button>
+      <div data-testid="north-star-card" className="dash5-ns" aria-label={cardLabel}>
+        <div data-testid="north-star-read-failed" className="dash5-ns-error">
+          <span className="dash5-ns-error-msg">{t('dashboard.northStar.readFailed')}</span>
+          <Button size="small" data-testid="north-star-retry" onClick={() => void refetch()}>
+            {t('dashboard.refresh')}
+          </Button>
           {error ? (
-            <Text type="secondary" style={{ fontSize: 11 }}>
+            <span className="dash5-ns-error-detail">
               {getErrMsg(error, t('dashboard.northStar.readFailed'))}
-            </Text>
+            </span>
           ) : null}
         </div>
-      </CardShell>
+      </div>
     );
   }
 
@@ -231,120 +193,141 @@ export default function NorthStarCard() {
     : promotionReasons;
 
   return (
-    <CardShell title={title}>
-      {/* 周口径说明：按周 + 截止 as_of（本地化时间格式） */}
-      <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 8 }}>
-        {t('dashboard.northStar.asOf', { value: formatAsOf(data?.as_of, locale) })}
-      </Text>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
-        {/* 主指标：严格值（口径 D）—— 醒目色 + 严格 Tag，绝不混入近似值 */}
-        <div data-testid="north-star-strict" style={{ flex: '1 1 220px', minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-            <Tag color="success" data-testid="north-star-strict-tag" style={{ marginInlineEnd: 0 }}>
-              {t('dashboard.northStar.strict')}
-            </Tag>
-            <Text type="secondary" style={{ fontSize: 11 }}>{t('dashboard.northStar.strictHint')}</Text>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
-            {strictUncollected ? (
-              <Tooltip title={t('dashboard.northStar.strictUncollectedHint')}>
-                <Text type="warning" style={{ fontSize: 16, fontWeight: 600 }} data-testid="north-star-strict-uncollected">
-                  {t('dashboard.northStar.strictUncollected')}
-                </Text>
-              </Tooltip>
-            ) : (
-              <>
-                <div>
-                  <Text style={{ fontSize: 28, fontWeight: 700, color: 'var(--color-success)' }} data-testid="north-star-confirmed">
-                    {totals.confirmed}
-                  </Text>
-                  <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
-                    {t('dashboard.northStar.confirmedExecutions')}
-                  </Text>
-                </div>
-                <div>
-                  <Text style={{ fontSize: 18, fontWeight: 600 }} data-testid="north-star-installs">
-                    {totals.installs}
-                  </Text>
-                  <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
-                    {t('dashboard.northStar.activeInstalls')}
-                  </Text>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* 参考值：近似值（口径 A）—— 弱化色 + 参考/近似 Tag，独立区域不与主指标并排相加 */}
-        <div
-          data-testid="north-star-proxy"
-          style={{ flex: '1 1 200px', minWidth: 0, opacity: 0.72, borderLeft: '1px solid var(--color-border)', paddingLeft: 12 }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-            <Tag data-testid="north-star-proxy-tag" style={{ marginInlineEnd: 0 }}>
-              {t('dashboard.northStar.proxy')}
-            </Tag>
-            <Text type="secondary" style={{ fontSize: 11 }}>{t('dashboard.northStar.proxyHint')}</Text>
-          </div>
-          <Text type="secondary" style={{ fontSize: 20, fontWeight: 600 }} data-testid="north-star-proxy-executions">
-            {totals.proxy}
-          </Text>
-          <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
-            {t('dashboard.northStar.proxyExecutions')}
-          </Text>
-        </div>
+    <div data-testid="north-star-card" className="dash5-ns" aria-label={cardLabel}>
+      {/* meta 行：标题 + 全局口径 + 按周口径截止时间 + 角色可见性 */}
+      <div className="dash5-ns-meta">
+        <span className="dash5-ns-title">
+          <StarFilled className="dash5-ns-title-icon" aria-hidden />
+          {cardLabel}
+        </span>
+        {/* 全局口径标识：普通 pill，不复用 scope-badge-global（baseline 恰好 4 枚） */}
+        <span className="cx-pill cx-pill--accent" data-testid="north-star-global-tag">
+          <GlobalOutlined aria-hidden />
+          {t('projectCtx.globalScope')}
+        </span>
+        <span className="dash5-ns-asof">
+          {t('dashboard.northStar.asOf', { value: formatAsOf(data?.as_of, locale) })}
+        </span>
+        <span className="dash5-ns-note">{t('console.dash.northStarNote')}</span>
       </div>
 
-      {/* R448/R449 升主判据：只判数值阈值，运营前置 coverage=full 脚本不验证（reasons 原文如实显示） */}
-      {data?.promotionEligibility && (
-        <div
-          data-testid="north-star-promotion"
-          style={{ marginTop: 10, padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 6 }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <Text strong style={{ fontSize: 12 }}>{t('dashboard.northStar.promotion.title')}</Text>
-            <Tag
-              color={data.promotionEligibility.eligible ? 'success' : 'warning'}
-              data-testid="north-star-promotion-tag"
-              style={{ marginInlineEnd: 0 }}
-            >
-              {data.promotionEligibility.eligible
-                ? t('dashboard.northStar.promotion.eligible')
-                : t('dashboard.northStar.promotion.notEligible')}
-            </Tag>
-            <Text type="secondary" style={{ fontSize: 11 }} data-testid="north-star-promotion-detail">
-              {promotionStrictUncollected
-                ? t('dashboard.northStar.promotion.uncollectedDetail')
-                : t('dashboard.northStar.promotion.detail', {
-                    weeks: data.promotionEligibility.weeks,
-                    installs: data.promotionEligibility.activeInstallWeeks,
-                  })}
-            </Text>
+      <div className="dash5-ns-grid">
+        {/* 主指标：严格值（口径 D）—— pill 标注 + 醒目色，绝不混入近似值 */}
+        <div data-testid="north-star-strict" className="dash5-ns-group dash5-ns-strict">
+          <div className="dash5-ns-group-head">
+            <span className="cx-pill cx-pill--success" data-testid="north-star-strict-tag">
+              {t('dashboard.northStar.strict')}
+            </span>
+            <Tooltip title={t('dashboard.northStar.strictHint')}>
+              <InfoCircleOutlined className="dash5-ns-hint" aria-label={t('dashboard.northStar.strictHint')} />
+            </Tooltip>
           </div>
-          <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }} data-testid="north-star-promotion-reasons">
-            {visiblePromotionReasons.map((reason, idx) => (
-              <Text
-                key={idx}
-                type={reason.tone}
-                style={{ fontSize: 11 }}
-              >
-                {reason.label}
-              </Text>
-            ))}
-            <Text type="secondary" style={{ fontSize: 11 }}>{t('dashboard.northStar.promotion.note')}</Text>
+          {strictUncollected ? (
+            <div className="dash5-ns-metric dash5-ns-metric--wide">
+              <span className="dash5-ns-label">
+                {t('dashboard.northStar.activeInstalls')} · {t('dashboard.northStar.confirmedExecutions')}
+              </span>
+              <Tooltip title={t('dashboard.northStar.strictUncollectedHint')}>
+                <span className="dash5-ns-value dash5-ns-value--warn" data-testid="north-star-strict-uncollected">
+                  {t('dashboard.northStar.strictUncollected')}
+                </span>
+              </Tooltip>
+            </div>
+          ) : (
+            <div className="dash5-ns-metrics">
+              <div className="dash5-ns-metric">
+                <span className="dash5-ns-label">{t('dashboard.northStar.activeInstalls')}</span>
+                <span className="dash5-ns-value" data-testid="north-star-installs">{totals.installs}</span>
+              </div>
+              <div className="dash5-ns-metric">
+                <span className="dash5-ns-label">{t('dashboard.northStar.confirmedExecutions')}</span>
+                <span className="dash5-ns-value" data-testid="north-star-confirmed">{totals.confirmed}</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 参考值：近似值（口径 A）—— 弱化色 + 参考 pill，独立区域不与主指标并排相加 */}
+        <div data-testid="north-star-proxy" className="dash5-ns-group dash5-ns-proxy">
+          <div className="dash5-ns-group-head">
+            <span className="cx-pill" data-testid="north-star-proxy-tag">{t('dashboard.northStar.proxy')}</span>
+            <Tooltip title={t('dashboard.northStar.proxyHint')}>
+              <InfoCircleOutlined className="dash5-ns-hint" aria-label={t('dashboard.northStar.proxyHint')} />
+            </Tooltip>
+          </div>
+          <div className="dash5-ns-metric">
+            <span className="dash5-ns-label">{t('dashboard.northStar.proxyExecutions')}</span>
+            <span className="dash5-ns-value" data-testid="north-star-proxy-executions">{totals.proxy}</span>
           </div>
         </div>
-      )}
+
+        {/* R448/R449 升主判据：只判数值阈值，运营前置 coverage=full 脚本不验证（reasons 原文如实显示） */}
+        {data?.promotionEligibility ? (
+          <div data-testid="north-star-promotion" className="dash5-ns-group">
+            <div className="dash5-ns-group-head">
+              <span className="dash5-ns-label">{t('dashboard.northStar.promotion.title')}</span>
+              <span
+                className={`cx-pill ${data.promotionEligibility.eligible ? 'cx-pill--success' : 'cx-pill--warning'}`}
+                data-testid="north-star-promotion-tag"
+              >
+                {data.promotionEligibility.eligible
+                  ? t('dashboard.northStar.promotion.eligible')
+                  : t('dashboard.northStar.promotion.notEligible')}
+              </span>
+            </div>
+            <details className="dash5-ns-guard">
+              <summary data-testid="north-star-promotion-detail">
+                {promotionStrictUncollected
+                  ? t('dashboard.northStar.promotion.uncollectedDetail')
+                  : t('dashboard.northStar.promotion.detail', {
+                      weeks: data.promotionEligibility.weeks,
+                      installs: data.promotionEligibility.activeInstallWeeks,
+                    })}
+              </summary>
+              <div className="dash5-ns-reasons" data-testid="north-star-promotion-reasons">
+                {visiblePromotionReasons.map((reason, idx) => (
+                  <Text
+                    key={idx}
+                    type={reason.tone}
+                    className="dash5-ns-reason"
+                  >
+                    {reason.label}
+                  </Text>
+                ))}
+                <Text type="secondary" className="dash5-ns-reason">
+                  {t('dashboard.northStar.promotion.note')}
+                </Text>
+              </div>
+            </details>
+          </div>
+        ) : null}
+      </div>
 
       {isEmpty && (
-        <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 8 }} data-testid="north-star-empty">
+        <span className="dash5-empty-note" data-testid="north-star-empty">
           {strictUncollected ? t('dashboard.northStar.emptyUncollected') : t('dashboard.northStar.empty')}
-        </Text>
+        </span>
       )}
 
       {/* 护栏常驻：空数据 / 空周序列 / 空态都不影响 warnings 渲染 */}
-      <WarningRail warnings={totals.warnings} />
-    </CardShell>
+      <div className="dash5-ns-footer">
+        <details className="dash5-ns-guard">
+          <summary>
+            <WarningOutlined aria-hidden /> {t('dashboard.northStar.warning')}
+          </summary>
+          <div data-testid="north-star-warnings" className="dash5-ns-warnings">
+            {totals.warnings.map((warning, index) => (
+              <p
+                key={`${index}-${warning}`}
+                className="dash5-ns-warning"
+                data-testid="north-star-warning"
+              >
+                {warning}
+              </p>
+            ))}
+          </div>
+        </details>
+      </div>
+    </div>
   );
 }

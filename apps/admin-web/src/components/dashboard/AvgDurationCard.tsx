@@ -33,28 +33,28 @@ export default function AvgDurationCard({
     <Card
       size="small"
       variant="borderless"
-      title={<Text strong style={{ fontSize: 14 }}>{t('dashboard.avgDuration')}</Text>}
+      title={<Text strong className="dash-v2-card-title">{t('dashboard.avgDuration')}</Text>}
       style={{ height: '100%' }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, minHeight: 80 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <ClockCircleOutlined style={{ fontSize: 24, color: CHART_COLORS.cpu }} />
-          <Text style={{ fontSize: 28, fontWeight: 700, color: CHART_COLORS.cpu, lineHeight: 1.2 }}>
+          <ClockCircleOutlined style={{ fontSize: 24, color: 'var(--acf-color-info, #0369a1)' }} />
+          <Text style={{ fontSize: 24, fontWeight: 700, color: 'var(--acf-color-info, #0369a1)', lineHeight: 1.2 }}>
             {formatDuration(avgDurationMs, t)}
           </Text>
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-            <ThunderboltOutlined style={{ color: CHART_COLORS.success }} />
+            <ThunderboltOutlined style={{ color: 'var(--acf-color-success, #15803d)' }} />
             <Text>{`${t('dashboard.kpi.todayRuns')} ${todayRuns}`}</Text>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <ClockCircleOutlined style={{ color: CHART_COLORS.concurrent }} />
+            <ClockCircleOutlined style={{ color: 'var(--acf-color-primary, var(--color-primary, #1677ff))' }} />
             <Text>{`${t('dashboard.kpi.running')} ${runningCount}`}</Text>
           </div>
         </div>
       </div>
-      <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
+      <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
         {t('dashboard.avgHint')}
       </Text>
       <KpiSparkline color={CHART_COLORS.cpu} hasData={sparkHasData} data={sparkData} />

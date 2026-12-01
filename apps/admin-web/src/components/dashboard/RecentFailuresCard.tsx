@@ -17,7 +17,6 @@ import { useTranslation } from 'react-i18next';
 import type { RecentFailure } from '../../api/metrics';
 import { formatDuration } from '../../utils/timeFormat';
 import { failureReasonLabel } from '../../utils/failure-reason-label';
-import { CHART_COLORS } from '../../theme/tokens';
 import PageSkeleton from '../PageSkeleton';
 import '../../i18n';
 
@@ -38,9 +37,9 @@ export default function RecentFailuresCard({ failures, failError, onOpenExecutio
     return (
       <div
         data-testid="recent-failures-read-failed"
-        style={{ textAlign: 'center', padding: '24px 0', color: 'var(--chart-axis-text)', fontSize: 12 }}
+        style={{ textAlign: 'center', padding: '24px 0', color: 'var(--acf-color-text-secondary, var(--chart-axis-text, #475569))', fontSize: 12 }}
       >
-        <CloseCircleOutlined style={{ fontSize: 28, color: CHART_COLORS.failed, marginBottom: 8 }} />
+        <CloseCircleOutlined style={{ fontSize: 24, color: 'var(--acf-color-danger, #b42318)', marginBottom: 8 }} />
         <div><Text type="danger">{t('dashboard.recentFailures.readFailed')}</Text></div>
       </div>
     );
@@ -54,7 +53,7 @@ export default function RecentFailuresCard({ failures, failError, onOpenExecutio
   if (failureList.length === 0) {
     return (
       <div data-testid="recent-failures-empty" style={{ textAlign: 'center', padding: '24px 0' }}>
-        <CheckCircleOutlined style={{ fontSize: 28, color: CHART_COLORS.success }} />
+        <CheckCircleOutlined style={{ fontSize: 24, color: 'var(--acf-color-success, #15803d)' }} />
         <div style={{ marginTop: 8 }}>
           <Text type="secondary">{t('dashboard.noFailures')}</Text>
         </div>
@@ -86,7 +85,7 @@ export default function RecentFailuresCard({ failures, failError, onOpenExecutio
                 <Tooltip title={f.errorMessage}>
                   <Text
                     type="secondary"
-                    style={{ fontSize: 11, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    style={{ fontSize: 12, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                   >
                     {f.errorMessage || t('dashboard.unknownError')}
                   </Text>
@@ -96,18 +95,18 @@ export default function RecentFailuresCard({ failures, failError, onOpenExecutio
                   <Space size={4} style={{ marginTop: 2 }}>
                     {f.failureReason && (
                       <Tooltip title={f.failureReason}>
-                        <Tag color="volcano" style={{ fontSize: 10, lineHeight: '16px', marginInlineEnd: 0 }}>
+                        <Tag color="volcano" style={{ fontSize: 12, lineHeight: '16px', marginInlineEnd: 0 }}>
                           {failureReasonLabel(f.failureReason, t)}
                         </Tag>
                       </Tooltip>
                     )}
                     {f.exitCode != null && (
-                      <Tag style={{ fontSize: 10, lineHeight: '16px', marginInlineEnd: 0 }}>exit {f.exitCode}</Tag>
+                      <Tag style={{ fontSize: 12, lineHeight: '16px', marginInlineEnd: 0 }}>exit {f.exitCode}</Tag>
                     )}
                   </Space>
                 )}
               </div>
-              <Text type="secondary" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap' }}>
+              <Text type="secondary" style={{ fontSize: 12, marginLeft: 8, whiteSpace: 'nowrap' }}>
                 {formatDuration(f.duration, t)}
               </Text>
             </div>

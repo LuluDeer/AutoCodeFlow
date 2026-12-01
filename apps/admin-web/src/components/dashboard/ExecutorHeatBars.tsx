@@ -7,8 +7,14 @@
  * 其余绿（--color-accent）。阈值与 DashboardPage
  * 既有 CPU 文字色阶（80/60）刻意分层：条形热力观感要求高水位更早预警。
  * 交互：点击行跳执行器详情 /executors/:id。
+ *
+ * v5 重绘（2026-11）：无 Card 外壳的内容块；每台执行器一行——名称 12.5px +
+ * 「已占 N」+ CPU/内存双条（条高 6px、圆角 999），条色仍由 `heatColor` 决定。
+ * testid `heat-track-*` / `heat-fill-*` 的 `${label}` 继续由 i18n 值拼接
+ * （zh = CPU / 内存），断言方按该字面取选择器。
  */
-import { Tooltip, Typography } from 'antd';
+import type { ReactNode } from 'react';
+import { Tooltip } from 'antd';
 import { ApiOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
@@ -16,9 +22,6 @@ import '../../i18n';
 // UI-03：色阶阈值常量与 heatColor 挪至 ./color-tokens（react-refresh 收敛：
 // 组件文件仅保留组件导出；色阶纯函数零 React 依赖，外部消费方仅色阶测试）。
 import { heatColor } from './color-tokens';
-import { CHART_COLORS } from '../../theme/tokens';
-
-const { Text } = Typography;
 
 /** 条形宽度百分比（0-100 钳制；null → 0）。仅本文件使用，不再导出。 */
 function heatWidth(usage: number | null | undefined): number {
@@ -52,127 +55,113 @@ interface ExecutorHeatBarsProps {
   readFailed?: boolean;
 }
 
+/** 单条资源条：标签 + 6px 轨道/填充 + 百分比（最右等宽）。 */
 function BarTrack({ label, usage }: { label: string; usage: number | null }) {
   const color = heatColor(usage);
   const width = heatWidth(usage);
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-      <Text type="secondary" style={{ fontSize: 10, width: 46, flexShrink: 0, whiteSpace: 'nowrap' }}>
-        {label}
-      </Text>
+    <div className="dash5-meter-row">
+      <span className="dash5-meter-label">{label}</span>
       <div
         data-testid={`heat-track-${label}`}
-        style={{
-          flex: 1,
-          height: 8,
-          borderRadius: 4,
-          background: 'var(--color-border)',
-          overflow: 'hidden',
-          opacity: 0.55,
-        }}
+        className="dash5-meter"
+        role="presentation"
       >
         <div
           data-testid={`heat-fill-${label}`}
-          style={{
-            width: `${width}%`,
-            height: '100%',
-            borderRadius: 4,
-            background: color,
-            transition: 'width var(--motion-slow) var(--motion-easing), background var(--motion-slow) var(--motion-easing)',
-          }}
+          className="dash5-meter-fill"
+          style={{ width: `${width}%`, background: color }}
         />
       </div>
-      <Text style={{ fontSize: 10, width: 34, textAlign: 'right', flexShrink: 0, color: 'var(--chart-axis-text)' }}>
+      <span className="dash5-meter-value">
         {usage == null ? '—' : `${Math.round(usage)}%`}
-      </Text>
+      </span>
     </div>
   );
 }
 
-/** 执行器资源热力条列表（每执行器一行：名称 + CPU 条 + 内存条） */
+/** 空态/读失败共用骨架：`.cx-empty` 居中。 */
+function StateBlock({
+  testId, tone, icon, title,
+}: {
+  testId: string;
+  tone: 'empty' | 'error';
+  icon: ReactNode;
+  title: string;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      className={`cx-empty dash5-empty${tone === 'error' ? ' dash5-empty--error' : ''}`}
+    >
+      <span className="cx-empty-icon" aria-hidden>{icon}</span>
+      <p className="cx-empty-title">{title}</p>
+    </div>
+  );
+}
+
+/** 执行器资源热力条列表（每执行器一行：名称 + 已占槽位 + CPU/内存双条） */
 export default function ExecutorHeatBars({ executors, onOpenExecutor, readFailed = false }: ExecutorHeatBarsProps) {
   const { t } = useTranslation();
   if (readFailed) {
     return (
-      <div
-        data-testid="executor-heat-read-failed"
-        style={{ textAlign: 'center', padding: '24px 0', color: 'var(--chart-axis-text)', fontSize: 12 }}
-      >
-        <CloseCircleOutlined style={{ fontSize: 28, color: CHART_COLORS.failed, marginBottom: 8 }} />
-        <div><Text type="danger">{t('heatBars.readFailed')}</Text></div>
-      </div>
+      <StateBlock
+        testId="executor-heat-read-failed"
+        tone="error"
+        icon={<CloseCircleOutlined />}
+        title={t('heatBars.readFailed')}
+      />
     );
   }
   if (executors.length === 0) {
-    return (
-      <div
-        data-testid="executor-heat-empty"
-        style={{ textAlign: 'center', padding: '24px 0', color: 'var(--chart-axis-text)', fontSize: 12 }}
-      >
-        {t('heatBars.empty')}
-      </div>
-    );
+    return <StateBlock testId="executor-heat-empty" tone="empty" icon={<ApiOutlined />} title={t('heatBars.empty')} />;
   }
   return (
-    <div data-testid="executor-heat-list" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div data-testid="executor-heat-list" className="dash5-heat">
       {executors.map(ex => {
         // R67：语义改名——`runningTaskCount` 是**已占槽位**，不是「在跑几个任务」。
         const occupiedSlots = ex.runningTaskCount;
         return (
-        <div
-          key={ex.id}
-          data-testid="executor-heat-row"
-          role="button"
-          tabIndex={0}
-          title={t('heatBars.rowTitle', {
-            address: ex.address,
-            status: t(ex.status === 'online' ? 'heatBars.status.online' : ex.status === 'busy' ? 'heatBars.status.busy' : 'heatBars.status.offline'),
-          })}
-          onClick={() => onOpenExecutor(ex.id)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              // T2（P3）：Space 默认滚动页面（role=button 不自带按钮默认行为），
-              // 与 TaskDependencyGraph 的键盘导航同款先阻止默认再触发。
-              if (e.key === ' ') e.preventDefault();
-              onOpenExecutor(ex.id);
-            }
-          }}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            padding: '8px 10px',
-            borderRadius: 6,
-            background: 'var(--color-muted)',
-            border: '1px solid var(--color-border)',
-            cursor: 'pointer',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <ApiOutlined style={{ fontSize: 12, color: 'var(--color-accent)' }} />
-            <Text ellipsis style={{ fontSize: 12, fontWeight: 500, flex: 1, minWidth: 0, color: 'var(--color-foreground)' }}>
-              {ex.appName}
-            </Text>
-            {/* R67：旧文案「运行 N」把**已占槽位**说成在跑任务数——空闲 pull 执行器
-                会显示「运行 1」而机器上根本没有任务（E-01-RPT 同类谎报）。改为如实
-                标注「已占」，并把来由放进 Tooltip 与 aria-label（读屏/触屏可达）。 */}
-            <Tooltip title={t('heatBars.occupiedTip')}>
-              <Text
-                type="secondary"
-                style={{ fontSize: 11, flexShrink: 0 }}
-                aria-label={t('heatBars.occupiedAria', { count: occupiedSlots })}
-              >
-                {t('heatBars.occupied', { count: occupiedSlots })}
-              </Text>
-            </Tooltip>
+          <div
+            key={ex.id}
+            data-testid="executor-heat-row"
+            className="dash5-heat-row"
+            role="button"
+            tabIndex={0}
+            title={t('heatBars.rowTitle', {
+              address: ex.address,
+              status: t(ex.status === 'online' ? 'heatBars.status.online' : ex.status === 'busy' ? 'heatBars.status.busy' : 'heatBars.status.offline'),
+            })}
+            onClick={() => onOpenExecutor(ex.id)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                // T2（P3）：Space 默认滚动页面（role=button 不自带按钮默认行为），
+                // 与 TaskDependencyGraph 的键盘导航同款先阻止默认再触发。
+                if (e.key === ' ') e.preventDefault();
+                onOpenExecutor(ex.id);
+              }
+            }}
+          >
+            <div className="dash5-heat-head">
+              <ApiOutlined className="dash5-heat-icon" aria-hidden />
+              <span className="dash5-heat-name" title={ex.appName}>{ex.appName}</span>
+              {/* R67：旧文案「运行 N」把**已占槽位**说成在跑任务数——空闲 pull 执行器
+                  会显示「运行 1」而机器上根本没有任务（E-01-RPT 同类谎报）。改为如实
+                  标注「已占」，并把来由放进 Tooltip 与 aria-label（读屏/触屏可达）。 */}
+              <Tooltip title={t('heatBars.occupiedTip')}>
+                <span
+                  className="dash5-heat-occupied"
+                  aria-label={t('heatBars.occupiedAria', { count: occupiedSlots })}
+                >
+                  {t('heatBars.occupied', { count: occupiedSlots })}
+                </span>
+              </Tooltip>
+            </div>
+            <div className="dash5-heat-bars">
+              <BarTrack label={t('heatBars.cpuLabel')} usage={ex.cpuUsage} />
+              <BarTrack label={t('heatBars.memLabel')} usage={ex.memUsage} />
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <BarTrack label={t('heatBars.cpuLabel')} usage={ex.cpuUsage} />
-          </div>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <BarTrack label={t('heatBars.memLabel')} usage={ex.memUsage} />
-          </div>
-        </div>
         );
       })}
     </div>
