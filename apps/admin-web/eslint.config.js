@@ -93,4 +93,23 @@ export default tseslint.config(
       ],
     },
   },
+  // V3 重构护栏：工作台 / 执行总览 / 页面原语只允许 antd token 与 theme.useToken()，
+  // 任何新增的硬编码色值在这里直接写不进去，避免再靠事后 UX 测试逐条捞漂移。
+  {
+    files: [
+      'src/components/ui/page-kit.tsx',
+      'src/pages/DashboardPage.tsx',
+      'src/pages/WorkbenchPage.tsx',
+      'src/pages/workbench/*.tsx',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Literal[value=/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i]',
+          message: '禁止硬编码色值：从 theme.useToken() 或 src/theme/tokens.ts 的令牌取值。',
+        },
+      ],
+    },
+  },
 )

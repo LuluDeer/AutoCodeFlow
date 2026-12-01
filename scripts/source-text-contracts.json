@@ -1566,7 +1566,8 @@
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
         "apps/admin-web/src/index.css",
-        "apps/admin-web/src/theme/tokens.ts"
+        "apps/admin-web/src/theme/tokens.ts",
+        "apps/admin-web/src/styles/workbench-v2.css"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
