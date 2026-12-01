@@ -37,6 +37,8 @@ import { authApi } from '../api/auth';
 import { logoutRemote } from '../api/logout';
 import { ROUTE_BY_PATH, homePathForRole } from '../routes/route-registry';
 import { buildShellMenu } from './buildShellMenu';
+// IA-V2：侧栏视觉微调只经此文件生效，不改 index.css（其他 agent 并行持有）。
+import '../styles/nav-v2.css';
 // WEB-2：命令面板/快捷键速查只在用户真的唤起时才需要——改成按需 chunk，
 // 不再整块塞进 entry（首屏 24 个资源里少两个大依赖，HTTP/1.1 下少一波）。
 const CommandPalette = lazy(() => import('../components/CommandPalette'));
@@ -68,13 +70,14 @@ import { DEFAULT_PROJECT_ID } from '../constants/project';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
+const DRAWER_FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 // UI-03：折叠态与分组展开态持久化键（localStorage 直存——单布尔/字符串数组，
 // 无需 zustand 重量级方案；key 命名对齐 autoflow-theme 惯例）
 const SIDER_COLLAPSED_KEY = 'autoflow-sider-collapsed';
 const MENU_OPEN_KEYS_KEY = 'autoflow-menu-open-keys';
-// 默认展开 ADMIN 第一域；USER 外壳无分组，此键会被 readMenuOpenKeys 过滤掉。
-const DEFAULT_OPEN_KEYS = ['g-adm-work'];
+// 默认展开 ADMIN 第一域（执行中心）；USER 外壳无分组，此键会被 readMenuOpenKeys 过滤掉。
+const DEFAULT_OPEN_KEYS = ['g-adm-exec'];
 
 // F-25（DEEP_REVIEW 0ef3bbe）：按平台动态显示搜索快捷键（Mac ⌘K / 其他 Ctrl K），
 // 与 CommandPalette 实际监听的 metaKey||ctrlKey 保持一致。判定逻辑抽到
@@ -143,6 +146,90 @@ export function pageSelfRendersBreadcrumb(pathname: string): boolean {
   // （install 同样是 /executors/ 的单段路径，先被上一条接住）。
   if (/^\/executors\/[^/]+$/.test(p)) return true;            // 执行器详情
   return false;
+}
+
+/** A11Y-P1：抽屉焦点环与 Esc/关闭焦点归还，外提避免撑大 MainLayout 函数体。 */
+function useMobileDrawerA11y({
+  mobileSiderOpen,
+  drawerActive,
+  closeMobileSider,
+}: {
+  mobileSiderOpen: boolean;
+  drawerActive: boolean;
+  closeMobileSider: () => void;
+}) {
+  useEffect(() => {
+    if (!mobileSiderOpen) return;
+    const sider = document.querySelector<HTMLElement>('[data-testid="mobile-sider"]');
+    const toggle = document.querySelector<HTMLElement>('[data-testid="mobile-menu-toggle"]');
+    const focusables = () => Array.from(
+      sider?.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE) ?? [],
+    ).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+    // 焦点进入/焦点环只在 ≤768px 真抽屉态生效；桌面 jsdom 仍保留 Esc 收起语义。
+    if (drawerActive) {
+      const nav = sider?.querySelector<HTMLElement>('[data-testid="mobile-sider-nav"]');
+      const firstNav = nav?.querySelector<HTMLElement>(DRAWER_FOCUSABLE)
+        ?? sider?.querySelector<HTMLElement>('[data-testid="mobile-sider-close"]');
+      firstNav?.focus();
+      if (!firstNav) sider?.focus();
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMobileSider();
+        toggle?.focus();
+        return;
+      }
+      if (!drawerActive || e.key !== 'Tab') return;
+      const items = focusables();
+      if (!items.length) {
+        e.preventDefault();
+        sider?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const outside = !sider?.contains(active);
+      if (e.shiftKey ? active === first || outside : active === last || outside) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (toggle?.isConnected) toggle.focus();
+    };
+  }, [mobileSiderOpen, drawerActive, closeMobileSider]);
+}
+
+/** A11Y-P2：受控下拉关闭后把焦点归还触发器。 */
+function useMenuReturnFocus(open: boolean, triggerRef: { current: HTMLButtonElement | null }) {
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) triggerRef.current?.focus();
+    wasOpen.current = open;
+  }, [open, triggerRef]);
+}
+
+function MobileDrawerClose({ label, onClose }: { label: string; onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      data-testid="mobile-sider-close"
+      aria-label={label}
+      onClick={onClose}
+      style={{
+        position: 'absolute', top: 8, right: 8, zIndex: 1,
+        width: 40, height: 40, border: 'none', background: 'transparent',
+        color: 'var(--color-foreground)', cursor: 'pointer',
+      }}
+    >
+      ×
+    </button>
+  );
 }
 
 export default function MainLayout() {
@@ -255,28 +342,18 @@ export default function MainLayout() {
     }
   };
 
-  // UI-09：移动端（≤768px）侧边栏抽屉态——纯 CSS 媒体查询承载（见 index.css），
-  // 仅切换一个类名；桌面端 .mobile-sider-mask 恒 display:none，零影响。
+  // UI-09 / A11Y-P1：移动端抽屉。关闭态 inert + visibility:hidden（不进 Tab/读屏树）；
+  // 打开态升级为 dialog：背景 inert、焦点进入首导航项、Tab 在抽屉内循环。
   const [mobileSiderOpen, setMobileSiderOpen] = useState(false);
+  const drawerActive = isMobile && mobileSiderOpen;
+  const closeMobileSider = useCallback(() => setMobileSiderOpen(false), []);
   // 路由变化后自动收起抽屉（手机选中菜单项即回到内容区）
   useEffect(() => {
     setMobileSiderOpen(false);
   }, [location.pathname]);
 
-  // UI-12：抽屉展开时 Esc 收起并把焦点归还汉堡入口（键盘用户不必摸黑找遮罩）。
-  // 仅在抽屉展开期间挂载监听，避免与命令面板的 Esc 语义打架。
-  useEffect(() => {
-    if (!mobileSiderOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setMobileSiderOpen(false);
-      // 焦点归还触发元素（遮罩是本批改为 button 后的次选入口，首归还汉堡）
-      const trigger = document.querySelector<HTMLElement>('[data-testid="mobile-menu-toggle"]');
-      if (trigger && typeof trigger.focus === 'function') trigger.focus();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [mobileSiderOpen]);
+  // UI-12：Esc / 遮罩 / 关闭按钮统一收起并把焦点归还汉堡入口；Tab 焦点环限定抽屉内。
+  useMobileDrawerA11y({ mobileSiderOpen, drawerActive, closeMobileSider });
 
   // WEB-2：⌘K/Ctrl+K 的**常驻**监听（命令面板本身改成「打开才挂载」的 lazy
   // chunk，热键必须在它挂载之前就可用）。面板内不再重复监听（hotkeys={false}），
@@ -295,6 +372,10 @@ export default function MainLayout() {
 
   // UI-12：用户菜单受控展开态——承载 aria-expanded（键盘可达 + 读屏可播报展开态）
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  // A11Y-P2：窄屏「更多」菜单同样受控；关闭后显式归还焦点给触发器。
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  useMenuReturnFocus(moreMenuOpen, moreTriggerRef);
 
   const selectedKey = '/' + location.pathname.split('/')[1];
 
@@ -348,7 +429,7 @@ export default function MainLayout() {
   // Round4 起 homePathForRole 对全角色统一返回 /workbench（docs/POSITIONING.md 的
   // 业务入口），与登录后 RoleHomeRedirect / logo 点击同一份单一事实源。
   const breadcrumbItems = [
-    { title: <Link to={homePathForRole(user?.role)}><HomeOutlined /></Link> },
+    { title: <Link to={homePathForRole(user?.role)} aria-label={t('nav.home')}><HomeOutlined /></Link> },
     ...pathSegments.map((seg, idx) => {
       const isLast = idx === pathSegments.length - 1;
       const path = '/' + pathSegments.slice(0, idx + 1).join('/');
@@ -395,6 +476,7 @@ export default function MainLayout() {
   // 窄屏「更多」下拉：主题 / 语言 / 搜索三个次要控件的收纳位。
   // 菜单项保留原行为与可读标签；桌面端这些仍是顶栏直达按钮，不下沉。
   const handleMoreMenu = ({ key }: { key: string }) => {
+    setMoreMenuOpen(false);
     if (key === 'theme') cycleThemeMode();
     else if (key === 'lang') handleLanguageToggle();
     else if (key === 'search') setPaletteOpen((v) => !v);
@@ -433,8 +515,17 @@ export default function MainLayout() {
     >
       {/* UI-12：跳转链接——键盘用户首个 Tab 即可跳过整条侧边栏导航
           （样式见 src/styles/a11y-focus.css，由 main.tsx 引入） */}
-      <a href="#main-content" className="a11y-skip-link">{t('nav.skipToContent')}</a>
+      <a href="#main-content" className="a11y-skip-link" tabIndex={drawerActive ? -1 : undefined} aria-hidden={drawerActive || undefined}>{t('nav.skipToContent')}</a>
       <Sider
+        className="acf-nav-v2"
+        data-testid="mobile-sider"
+        id="mobile-sider-drawer"
+        role={drawerActive ? 'dialog' : undefined}
+        aria-modal={drawerActive ? true : undefined}
+        aria-label={drawerActive ? t('nav.aria.main') : undefined}
+        aria-hidden={isMobile && !mobileSiderOpen ? true : undefined}
+        inert={isMobile && !mobileSiderOpen ? true : undefined}
+        tabIndex={drawerActive ? -1 : undefined}
         collapsible
         collapsed={collapsed}
         onCollapse={setCollapsed}
@@ -446,6 +537,8 @@ export default function MainLayout() {
           boxShadow: 'var(--shadow-sm)',
         }}
       >
+        {/* A11Y-P1：抽屉内显式关闭入口——Esc / 遮罩之外的键盘可达出口 */}
+        {drawerActive ? <MobileDrawerClose label={t('nav.mobile.close')} onClose={closeMobileSider} /> : null}
         {/* Logo —— UI-12：原为裸 div + onClick（键盘不可达），改为原生 button，
             Enter/Space 天然可达，aria-label 提供读屏名称 */}
         <button
@@ -485,8 +578,9 @@ export default function MainLayout() {
         </button>
 
         {/* UI-12：侧边栏菜单包进 navigation landmark 并命名，读屏可直达主导航 */}
-        <nav aria-label={t('nav.aria.main')}>
+        <nav aria-label={t('nav.aria.main')} data-testid="mobile-sider-nav">
           <Menu
+            className="acf-shell-menu"
             mode="inline"
             selectedKeys={[selectedKey]}
             openKeys={openKeys}
@@ -528,7 +622,7 @@ export default function MainLayout() {
         </div>
       </Sider>
 
-      <Layout>
+      <Layout inert={drawerActive ? true : undefined} aria-hidden={drawerActive || undefined}>
         <Header
           style={{
             background: token.colorBgContainer,
@@ -552,6 +646,7 @@ export default function MainLayout() {
             className="mobile-menu-toggle"
             aria-label={mobileSiderOpen ? t('nav.mobile.close') : t('nav.mobile.open')}
             aria-expanded={mobileSiderOpen}
+            aria-controls="mobile-sider-drawer"
             data-testid="mobile-menu-toggle"
             icon={mobileSiderOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
             onClick={() => setMobileSiderOpen((v) => !v)}
@@ -643,12 +738,17 @@ export default function MainLayout() {
                 下拉内条目保留图标 + 可读标签，键盘可 Tab 聚焦、Enter 展开。 */}
             {isMobile && (
               <Dropdown
+                open={moreMenuOpen}
+                onOpenChange={setMoreMenuOpen}
                 menu={{ items: moreMenuItems, onClick: handleMoreMenu }}
                 placement="bottomRight"
                 trigger={['click']}
               >
                 <Button
+                  ref={moreTriggerRef}
                   type="text"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
                   aria-label={t('nav.more.aria')}
                   data-testid="header-more"
                   icon={<MoreOutlined />}
@@ -749,8 +849,9 @@ export default function MainLayout() {
         className="mobile-sider-mask"
         data-testid="mobile-sider-mask"
         aria-label={t('nav.mobile.mask.aria')}
+        tabIndex={-1}
         style={{ border: 'none', padding: 0 }}
-        onClick={() => setMobileSiderOpen(false)}
+        onClick={closeMobileSider}
       />
     </Layout>
   );

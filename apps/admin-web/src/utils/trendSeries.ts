@@ -49,14 +49,16 @@ export function dailySuccessRate(
 }
 
 /**
- * 后端 trend 行 → 固定日期轴的完整序列（零执行日补零）。
- * 与 DashboardPage.buildTrendData 同源补零思路；失败曲线并入 timeout，
- * 额外派生日成功率 rate。
+ * 后端 trend 行 → 固定日期轴的完整序列。
+ * 零填充**仅限「读成功但空」**（空数组）：undefined = 请求未回/读失败，
+ * 返回空序列交给 TrendChart 的 readFailed 占位，绝不画成「每天 0 次」平线。
+ * 失败曲线并入 timeout，额外派生日成功率 rate。
  */
 export function buildTrendSeries(
   trend: readonly TrendCountRow[] | undefined,
   days: number,
 ): TrendSeriesPoint[] {
+  if (trend === undefined) return [];
   const byDate = new Map<string, TrendCountRow>();
   for (const row of trend ?? []) {
     byDate.set(String(row.date).slice(0, 10), row);

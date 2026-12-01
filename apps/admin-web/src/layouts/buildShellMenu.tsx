@@ -31,6 +31,7 @@ export interface MenuLeaf {
 
 export interface MenuGroup {
   key: string;
+  icon: ReactNode;
   label: string;
   children: MenuLeaf[];
 }
@@ -60,9 +61,20 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/workbench': <AppstoreOutlined />,
 };
 
+/** 一级域图标：域本身用业务图标，叶子沿用 ROUTE_ICON。 */
+const GROUP_ICON: Readonly<Record<string, ReactNode>> = {
+  'g-adm-exec': <DashboardOutlined />,
+  'g-adm-sop': <FileTextOutlined />,
+  'g-adm-res': <ClusterOutlined />,
+  'g-adm-sys': <SettingOutlined />,
+};
+
 /**
- * 角色化侧栏：USER 为四个平级入口；ADMIN 为固定五个域，低频页通过
- * 命令面板可达但不在侧栏再开单子项分组。分组标签复用既有 nav.group.* 词条。
+ * 角色化侧栏（IA-v2，2026-11-30）：
+ * - ADMIN = 工作台叶子 + 四个业务域（执行中心 / SOP 与模板 / 资源 / 系统），
+ *   分组来自 route-registry.ADMIN_SHELL_GROUPS，顺序即使用动线；
+ * - USER = 平级业务入口（仅非 ADMIN 路由），不暴露任何管理域。
+ * deep-link 向导页 shellVisible=[]，不进侧栏，仍由 ⌘K 命令面板兜底可达。
  */
 export function buildShellMenu(
   t: (key: string) => string,
@@ -76,7 +88,7 @@ export function buildShellMenu(
   const byPath = new Map(routes.map((route) => [route.path, route]));
   const groupedPaths = new Set(ADMIN_SHELL_GROUPS.flatMap((group) => group.paths));
   const items: MenuEntry[] = [];
-  // 非分组入口（ADMIN 的 /workbench）先渲染，保证工作台处于侧栏顶部。
+  // 非分组入口（/workbench）先渲染，保证工作台处于侧栏第一位。
   for (const route of routes) {
     if (!groupedPaths.has(route.path)) items.push(leaf(route, t));
   }
@@ -86,7 +98,12 @@ export function buildShellMenu(
       .filter((route): route is RouteDescriptor => !!route)
       .map((route) => leaf(route, t));
     if (children.length) {
-      items.push({ key: group.key, label: t(group.labelKey), children });
+      items.push({
+        key: group.key,
+        icon: GROUP_ICON[group.key] ?? <AppstoreOutlined />,
+        label: t(group.labelKey),
+        children,
+      });
     }
   }
   return items;

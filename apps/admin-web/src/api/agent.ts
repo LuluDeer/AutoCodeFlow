@@ -369,6 +369,21 @@ export const agentApi = {
         source: string;
       }>;
     }>,
+  /**
+   * Agent 触发器配置（GET /agent/trigger-config）。
+   *
+   * 读面返回当前开关值与真实来源：database = 中台配置优先，environment = 环境变量默认值。
+   * 这里用内联返回类型而不是新增顶层接口，保持 src/api/*.ts 手写类型棘轮不增。
+   */
+  getTriggerConfig: (signal?: AbortSignal) =>
+    client.get<{
+      cronEnabled: boolean;
+      source: 'database' | 'environment';
+      cron: string;
+    }>('/agent/trigger-config', signal ? { signal } : undefined),
+  /** Agent 触发器配置写入（PUT /agent/trigger-config，ADMIN only）。 */
+  saveTriggerConfig: (cronEnabled: boolean) =>
+    client.put<{ ok: true; cronEnabled: boolean }>('/agent/trigger-config', { cronEnabled }),
 };
 
 /**

@@ -1,0 +1,469 @@
+/* ==========================================================================
+   FEEDBACK — unified state-block visual language
+   --------------------------------------------------------------------------
+   Scope: this file only. It never touches src/styles/** or index.css.
+   Every token is consumed as var(--acf-*, fallback) so the setup works before
+   the global token layer lands. Motion always uses --acf-dur-* / --acf-ease.
+   ========================================================================== */
+
+:where(
+  .acf-fb-state,
+  .acf-fb-error,
+  .acf-fb-loading-overlay,
+  .acf-fb-loading-block,
+  .acf-fb-loading-inline,
+  .acf-fb-skel,
+  .acf-fb-btn,
+  .acf-fb-rows,
+  .acf-fb-form
+) {
+  --fb-primary: var(--acf-color-primary, #2563eb);
+  --fb-primary-hover: var(--acf-color-primary-hover, #1d4ed8);
+  --fb-primary-active: var(--acf-color-primary-active, #1e40af);
+  --fb-text: var(--acf-color-text, #0f172a);
+  --fb-text-2: var(--acf-color-text-secondary, #475569);
+  --fb-text-3: var(--acf-color-text-tertiary, #94a3b8);
+  --fb-bg: var(--acf-color-bg, #f8fafc);
+  --fb-surface: var(--acf-color-surface, #ffffff);
+  --fb-surface-raised: var(--acf-color-surface-raised, #ffffff);
+  --fb-border: var(--acf-color-border, #e2e8f0);
+  --fb-border-strong: var(--acf-color-border-strong, #cbd5e1);
+  --fb-success: var(--acf-color-success, #16a34a);
+  --fb-warning: var(--acf-color-warning, #d97706);
+  --fb-danger: var(--acf-color-danger, #dc2626);
+  --fb-info: var(--acf-color-info, #2563eb);
+
+  --fb-r-sm: var(--acf-radius-sm, 6px);
+  --fb-r-md: var(--acf-radius-md, 10px);
+  --fb-r-lg: var(--acf-radius-lg, 14px);
+  --fb-r-xl: var(--acf-radius-xl, 20px);
+
+  --fb-s1: var(--acf-space-1, 4px);
+  --fb-s2: var(--acf-space-2, 8px);
+  --fb-s3: var(--acf-space-3, 12px);
+  --fb-s4: var(--acf-space-4, 16px);
+  --fb-s5: var(--acf-space-5, 20px);
+  --fb-s6: var(--acf-space-6, 24px);
+  --fb-s7: var(--acf-space-7, 32px);
+  --fb-s8: var(--acf-space-8, 40px);
+
+  --fb-sh1: var(--acf-shadow-1, 0 1px 2px rgba(15, 23, 42, 0.06));
+  --fb-sh2: var(--acf-shadow-2, 0 4px 12px rgba(15, 23, 42, 0.1));
+  --fb-sh3: var(--acf-shadow-3, 0 12px 32px -8px rgba(15, 23, 42, 0.18));
+
+  --fb-dur-fast: var(--acf-dur-fast, 120ms);
+  --fb-dur-normal: var(--acf-dur-normal, 200ms);
+  --fb-dur-slow: var(--acf-dur-slow, 320ms);
+  --fb-ease: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+
+  --fb-fs-xs: var(--acf-font-xs, 12px);
+  --fb-fs-sm: var(--acf-font-sm, 13px);
+  --fb-fs-md: var(--acf-font-md, 14px);
+  --fb-fs-lg: var(--acf-font-lg, 16px);
+  --fb-fs-xl: var(--acf-font-xl, 18px);
+  --fb-fs-2xl: var(--acf-font-2xl, 22px);
+  --fb-fs-3xl: var(--acf-font-3xl, 28px);
+}
+
+/* --------------------------------------------------------------------------
+   1. StateBlock — shared empty / error surface
+   -------------------------------------------------------------------------- */
+
+.acf-fb-state {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--fb-s2);
+  width: 100%;
+  padding: var(--fb-s8) var(--fb-s5);
+  border-radius: var(--fb-r-lg);
+  color: var(--fb-text);
+  background: transparent;
+  animation: acf-fb-enter var(--fb-dur-slow) var(--fb-ease) both;
+}
+
+@keyframes acf-fb-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.acf-fb-state[data-size='sm'] {
+  padding: var(--fb-s5) var(--fb-s4);
+  gap: var(--fb-s1);
+}
+
+.acf-fb-state[data-size='lg'] {
+  padding: calc(var(--fb-s8) * 1.5) var(--fb-s7);
+  gap: var(--fb-s3);
+}
+
+.acf-fb-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: var(--fb-s1);
+  color: var(--fb-text-3);
+  transition: transform var(--fb-dur-normal) var(--fb-ease),
+    color var(--fb-dur-normal) var(--fb-ease);
+}
+
+.acf-fb-state:hover .acf-fb-state__icon {
+  transform: translateY(-2px);
+}
+
+.acf-fb-state[data-tone='info'] .acf-fb-state__icon {
+  color: var(--fb-info);
+}
+
+.acf-fb-state[data-tone='success'] .acf-fb-state__icon {
+  color: var(--fb-success);
+}
+
+.acf-fb-state[data-tone='warning'] .acf-fb-state__icon {
+  color: var(--fb-warning);
+}
+
+.acf-fb-state[data-tone='danger'] .acf-fb-state__icon {
+  color: var(--fb-danger);
+}
+
+.acf-fb-state__title {
+  font-size: var(--fb-fs-lg);
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--fb-text);
+}
+
+.acf-fb-state__desc {
+  max-width: 42ch;
+  font-size: var(--fb-fs-md);
+  line-height: 1.65;
+  color: var(--fb-text-2);
+}
+
+.acf-fb-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fb-s2);
+  margin-top: var(--fb-s3);
+}
+
+/* --------------------------------------------------------------------------
+   2. Buttons — one hover / focus / active / disabled / loading contract
+   -------------------------------------------------------------------------- */
+
+.acf-fb-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fb-s2);
+  min-height: 36px;
+  padding: 0 var(--fb-s5);
+  border: 1px solid transparent;
+  border-radius: var(--fb-r-sm);
+  font-size: var(--fb-fs-md);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--fb-dur-fast) var(--fb-ease),
+    color var(--fb-dur-fast) var(--fb-ease),
+    border-color var(--fb-dur-fast) var(--fb-ease),
+    box-shadow var(--fb-dur-fast) var(--fb-ease),
+    transform var(--fb-dur-fast) var(--fb-ease);
+}
+
+.acf-fb-btn--primary {
+  color: var(--fb-surface);
+  background: var(--fb-primary);
+  box-shadow: var(--fb-sh1);
+}
+
+.acf-fb-btn--primary:hover:not(:disabled) {
+  background: var(--fb-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--fb-sh2);
+}
+
+.acf-fb-btn--primary:active:not(:disabled) {
+  background: var(--fb-primary-active);
+  transform: translateY(0) scale(0.98);
+  box-shadow: var(--fb-sh1);
+}
+
+.acf-fb-btn:focus-visible {
+  outline: 2px solid var(--fb-primary);
+  outline-offset: 2px;
+  box-shadow: var(--fb-sh2);
+}
+
+.acf-fb-btn:disabled,
+.acf-fb-btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.acf-fb-btn[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.8;
+}
+
+.acf-fb-btn__spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: acf-fb-spin var(--fb-dur-normal) linear infinite;
+}
+
+@keyframes acf-fb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Caller-supplied antd Buttons inherit the same interaction contract. */
+.acf-fb-state__actions .ant-btn {
+  transition: background var(--fb-dur-fast) var(--fb-ease),
+    color var(--fb-dur-fast) var(--fb-ease),
+    border-color var(--fb-dur-fast) var(--fb-ease),
+    box-shadow var(--fb-dur-fast) var(--fb-ease),
+    transform var(--fb-dur-fast) var(--fb-ease);
+}
+
+.acf-fb-state__actions .ant-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--fb-sh2);
+}
+
+.acf-fb-state__actions .ant-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+  box-shadow: var(--fb-sh1);
+}
+
+.acf-fb-state__actions .ant-btn:focus-visible {
+  outline: 2px solid var(--fb-primary);
+  outline-offset: 2px;
+}
+
+.acf-fb-state__actions .ant-btn:disabled {
+  cursor: not-allowed;
+}
+
+/* Error glyphs scale with the block, not with inherited font size. */
+.acf-fb-error .acf-fb-state__icon {
+  font-size: var(--fb-fs-3xl);
+}
+
+.acf-fb-error[data-kind='no-data'] .acf-fb-state__icon {
+  color: var(--fb-text-3);
+}
+
+/* --------------------------------------------------------------------------
+   3. Loading surfaces
+   -------------------------------------------------------------------------- */
+
+.acf-fb-loading-overlay {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.32);
+  background: color-mix(in srgb, var(--fb-text) 32%, transparent);
+  backdrop-filter: blur(4px);
+  animation: acf-fb-fade var(--fb-dur-normal) var(--fb-ease) both;
+}
+
+@keyframes acf-fb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.acf-fb-loading-block {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: var(--fb-s8) var(--fb-s6);
+}
+
+.acf-fb-loading-inline {
+  position: relative;
+}
+
+.acf-fb-loading-overlay[aria-busy='true'] .ant-spin,
+.acf-fb-loading-block[aria-busy='true'] .ant-spin {
+  color: var(--fb-primary);
+}
+
+/* --------------------------------------------------------------------------
+   4. Skeleton shimmer
+   -------------------------------------------------------------------------- */
+
+.acf-fb-skel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fb-s2);
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-fb-skel__bar {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border-radius: var(--fb-r-sm);
+  background: linear-gradient(
+    90deg,
+    var(--fb-border) 0%,
+    var(--fb-surface-raised) 50%,
+    var(--fb-border) 100%
+  );
+  background-size: 200% 100%;
+  animation: acf-fb-shimmer calc(var(--fb-dur-slow) * 5) var(--fb-ease) infinite;
+}
+
+@keyframes acf-fb-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.acf-fb-skel--line .acf-fb-skel__bar {
+  height: 14px;
+}
+
+.acf-fb-skel--line .acf-fb-skel__bar:last-child {
+  width: 60%;
+}
+
+.acf-fb-skel--block .acf-fb-skel__bar {
+  height: 100px;
+  border-radius: var(--fb-r-md);
+}
+
+.acf-fb-skel--circle .acf-fb-skel__bar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.acf-fb-skel--avatar .acf-fb-skel__bar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.acf-fb-skel__bar.is-static,
+[data-reduced='true'] .acf-fb-skel__bar {
+  animation: none;
+  background-position: 0 0;
+}
+
+/* --------------------------------------------------------------------------
+   5. Compound skeletons (table / list / form)
+   -------------------------------------------------------------------------- */
+
+.acf-fb-rows {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fb-s3);
+  padding: var(--fb-s5);
+}
+
+.acf-fb-row {
+  display: flex;
+  align-items: center;
+  gap: var(--fb-s3);
+}
+
+.acf-fb-row__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.acf-fb-rows--list .acf-fb-row {
+  padding: var(--fb-s4);
+  border-bottom: 1px solid var(--fb-border);
+}
+
+.acf-fb-form {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fb-s6);
+  padding: var(--fb-s5);
+}
+
+.acf-fb-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fb-s2);
+}
+
+.acf-fb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --------------------------------------------------------------------------
+   6. Reduced motion — JS hook marker plus CSS-only fallback
+   -------------------------------------------------------------------------- */
+
+.acf-fb-state[data-reduced='true'] {
+  animation: none;
+}
+
+.acf-fb-loading-overlay[data-reduced='true'] {
+  animation: none;
+}
+
+.acf-fb-btn__spinner[data-reduced='true'] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-fb-state,
+  .acf-fb-loading-overlay,
+  .acf-fb-btn,
+  .acf-fb-btn__spinner,
+  .acf-fb-skel__bar,
+  .acf-fb-state__icon,
+  .acf-fb-state__actions .ant-btn {
+    animation: none;
+    transition-duration: 0.01ms;
+  }
+}

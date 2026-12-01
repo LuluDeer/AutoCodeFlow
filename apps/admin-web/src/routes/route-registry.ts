@@ -65,7 +65,7 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/projects', labelKey: 'nav.projects', descriptionKey: 'palette.pageNav.projectsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/audit', labelKey: 'nav.audit', descriptionKey: 'palette.pageNav.auditDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/capabilities', labelKey: 'nav.capabilities', descriptionKey: 'palette.pageNav.capabilitiesDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/activation-stats', labelKey: 'nav.activationStats', descriptionKey: 'palette.pageNav.activationStatsDesc', sidebar: true, palette: true, adminOnly: true, shellVisible: [] },
+  { path: '/activation-stats', labelKey: 'nav.activationStats', descriptionKey: 'palette.pageNav.activationStatsDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/notifications', labelKey: 'nav.notifications', descriptionKey: 'palette.pageNav.notificationsDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/settings', labelKey: 'nav.settings', descriptionKey: 'palette.pageNav.settingsDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/sops', labelKey: 'nav.sops', descriptionKey: 'palette.pageNav.sopsDesc', sidebar: true, palette: true, adminOnly: true },
@@ -125,17 +125,28 @@ export const ADMIN_ONLY_PATHS: ReadonlySet<string> = new Set(
   ROUTES.filter((route) => route.adminOnly).map((route) => route.path),
 );
 
-/** ADMIN 外壳分组（顺序即侧栏顺序；每组最多 3 项，空组由消费方跳过）。 */
+/**
+ * ADMIN 侧栏的业务动线分组（顺序即侧栏顺序；空组由消费方跳过）。
+ *
+ * 2026-11-30 IA-v2：按 docs/POSITIONING.md 的 SOP 主线重排，取代旧的
+ * 「自动化 / 辅助 / 节点 / 治理 / 系统」技术分组。工作台是独立首项叶子，
+ * 不进分组；其余页面按「执行 → SOP → 资源 → 系统」四域归类。
+ * 所有 URL 不变；deep-link 向导页（从视频建 SOP / 安装执行器）保持
+ * `shellVisible: []`，只在命令面板可达，避免侧栏重复入口。
+ */
 export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   key: string;
   labelKey: string;
   paths: readonly string[];
 }> = [
-  { key: 'g-adm-work', labelKey: 'nav.group.tasks', paths: ['/tasks', '/task-templates', '/dashboard'] },
-  { key: 'g-adm-delivery', labelKey: 'nav.group.assist', paths: ['/executions', '/artifacts', '/inbox'] },
-  { key: 'g-adm-nodes', labelKey: 'nav.group.executors', paths: ['/executors', '/executor-packages', '/applications'] },
-  { key: 'g-adm-gov', labelKey: 'nav.group.gov', paths: ['/users', '/projects', '/audit'] },
-  { key: 'g-adm-system', labelKey: 'nav.group.system', paths: ['/capabilities', '/notifications', '/settings'] },
+  // 执行中心：总览（待审批/失败/运行中/最近执行）→ 待办 → 执行记录 → 任务 → 产物 → 会话。
+  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions'] },
+  // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
+  { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
+  // 资源：能跑 SOP 的机器/注册能力与已部署应用。
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/registry', '/applications', '/executor-packages'] },
+  // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
+  { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];
 
 /** 按角色返回真正渲染在侧栏的路由集合。 */
@@ -144,9 +155,13 @@ export function shellMenuRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
 }
 
 /**
- * 首页统一落到工作台：docs/POSITIONING.md 定义工作台是业务入口，对全角色可见。
- * role 由 GET /auth/profile 异步补齐，ADMIN/USER 首帧都进 /workbench，
- * 杜绝「role 未定 → 临时按非 ADMIN 兜底 → profile 回来再跳」的双跳。
+ * 首页与菜单首项对齐：ADMIN / USER 都落 /workbench。
+ *
+ * 选择理由（IA-v2）：新侧栏第一项是「工作台」，且 docs/POSITIONING.md 定义工作台
+ * 是业务人员把目标送进 SOP 管线的入口表单（不是平行产品线）。让 ADMIN 首帧也落
+ * 工作台，菜单首项与实际落地页一致；ADMIN 的运维视角是紧随其后的「执行中心」，
+ * 一次点击即可到达，不必把登录落地页拆成按角色两套语义。
+ * role 由 GET /auth/profile 异步补齐，两角色同落一处，杜绝双跳。
  */
 export function homePathForRole(_role: string | undefined): string {
   // 参数保留以兼容调用方签名（role 异步补齐前也要能决策），当前两角色同落工作台。
