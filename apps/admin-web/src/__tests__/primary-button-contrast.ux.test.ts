@@ -61,18 +61,34 @@ function contrast(a: string, b: string): number {
 
 const CSS = read('index.css');
 const cleanCss = stripCssComments(CSS);
+const WB_CSS = read('styles/workbench-v2.css');
+const cleanWbCss = stripCssComments(WB_CSS);
 const tokensTs = read('theme/tokens.ts');
+const primaryBlock = /PRIMARY_BUTTON\s*=\s*\{([\s\S]*?)\}\s*as const/.exec(tokensTs)?.[1] ?? '';
+/** 从 tokens.ts 的 PRIMARY_BUTTON 取某一态 hex，避免只钉住 bg 一例。 */
+function primaryToken(name: 'bg' | 'hoverBg' | 'activeBg' | 'text'): string | null {
+  return new RegExp(`\\b${name}\\s*:\\s*'(#[0-9a-fA-F]{6})'`).exec(primaryBlock)?.[1].toLowerCase() ?? null;
+}
 
-/** 从 .ant-btn-primary 覆盖块里抽某一态的完整选择器与 background hex（不含危险按钮）。 */
-function primaryButtonRule(state: 'base' | 'hover' | 'active'): { selector: string; bg: string } | null {
+/** 解析 hex 或 var(--token)，令牌从 :root 取值；兼容重构前后的两种写法。 */
+function cssColor(value: string | undefined): string | null {
+  if (!value) return null;
+  const raw = value.trim();
+  const variable = /^var\((--[\w-]+)\)$/.exec(raw);
+  return (variable ? tokenIn(CSS, ':root', variable[1]) : raw)?.toLowerCase() ?? null;
+}
+
+/** 从 .ant-btn-primary 覆盖块里抽某一态的完整选择器与背景色（不含危险按钮）。 */
+function primaryButtonRule(state: 'base' | 'hover' | 'active'): { selector: string; bg: string; color: string } | null {
   const suffix = state === 'base' ? '' : `:${state}`;
   const re = new RegExp(
     `(\\.ant-btn-primary(?::not\\([^)]*\\))+)${suffix}\\s*\\{([^}]*)\\}`,
   );
   const m = re.exec(cleanCss);
   if (!m) return null;
-  const bg = /background:\s*(#[0-9a-fA-F]{6})/.exec(m[2]);
-  return bg ? { selector: m[1], bg: bg[1].toLowerCase() } : null;
+  const bg = cssColor(/background:\s*([^;!]+)/.exec(m[2])?.[1]);
+  const color = cssColor(/(?<!-)color:\s*([^;!]+)/.exec(m[2])?.[1]);
+  return bg && color ? { selector: m[1], bg, color } : null;
 }
 
 /** 从 .ant-btn-primary.ant-btn-dangerous 覆盖块里抽某一态的 background 与 color hex。 */
@@ -158,10 +174,19 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     expect(accentLight).toBe('#22c55e');
   });
 
-  it('tokens.ts 的 PRIMARY_BUTTON 与 CSS 值双向对齐（防两处漂移）', () => {
-    const m = /PRIMARY_BUTTON\s*=\s*\{[^}]*bg:\s*'(#[0-9a-fA-F]{6})'/.exec(tokensTs);
-    expect(m, 'tokens.ts 缺少 PRIMARY_BUTTON.bg').toBeTruthy();
-    expect(m![1].toLowerCase()).toBe(base);
+  it('tokens.ts 的 PRIMARY_BUTTON 三态与 antd 主按钮覆盖块逐项同源（防两处漂移）', () => {
+    for (const [state, name] of [
+      ['base', 'bg'],
+      ['hover', 'hoverBg'],
+      ['active', 'activeBg'],
+    ] as const) {
+      const rule = primaryButtonRule(state);
+      expect(rule, `缺少 .ant-btn-primary ${state} 规则`).toBeTruthy();
+      expect(primaryToken(name), `tokens.ts 缺少 PRIMARY_BUTTON.${name}`).toBe(rule!.bg);
+      expect(tokenIn(CSS, ':root', `--color-cta${state === 'base' ? '' : `-${state}`}`)).toBe(rule!.bg);
+    }
+    expect(primaryToken('text')).toBe(baseRule!.color);
+    expect(tokenIn(CSS, ':root', '--color-on-cta')).toBe(baseRule!.color);
   });
 
   it('反例存档：品牌绿直接当主按钮底色是不达标的（解释为何要加深）', () => {
@@ -169,5 +194,29 @@ describe('阶段一遗留：主操作按钮白字对比度（WCAG AA ≥4.5:1）
     // 任务建议的 #16a34a 实测只有 3.30:1，同样不达标——故取更深的 #15803d（5.02:1）
     expect(contrast('#16a34a', '#ffffff')).toBeLessThan(4.5);
     expect(contrast('#15803d', '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('工作台 CTA 与 antd 主按钮共用同一组 --color-cta* 令牌（消除亮绿深字分叉）', () => {
+    const wbPrimary = /\.wb2-primary\s*\{([^}]*)\}/.exec(cleanWbCss)?.[1] ?? '';
+    expect(wbPrimary, '.wb2-primary 规则缺失').toBeTruthy();
+    expect(wbPrimary).toMatch(/background:\s*var\(--color-cta\)/);
+    expect(wbPrimary).toMatch(/color:\s*var\(--color-on-cta\)/);
+    expect(wbPrimary, '仍在使用分叉的 wb2-green 令牌').not.toContain('var(--wb2-green)');
+    expect(wbPrimary, '仍在使用分叉的 wb2-green-ink 令牌').not.toContain('var(--wb2-green-ink)');
+    for (const state of ['hover', 'active'] as const) {
+      const rule = new RegExp(`\\.wb2-primary:${state}:not\\(:disabled\\)\\s*\\{([^}]*)\\}`).exec(cleanWbCss)?.[1] ?? '';
+      expect(rule, `.wb2-primary:${state} 未复用主按钮令牌`).toContain(
+        `var(--color-cta${state === 'hover' ? '-hover' : '-active'})`,
+      );
+    }
+    // WorkbenchComposer 的 antd 主按钮显式挂同一组令牌。
+    expect(cleanWbCss).toMatch(/\.wb2-cta-token\.ant-btn-primary[^{]*\{[^}]*var\(--color-cta\)/);
+    expect(tokenIn(CSS, ':root', '--color-cta')).toBe(base);
+  });
+
+  it('亮/暗主题 CTA 令牌同源，暗面不得回退亮绿', () => {
+    for (const name of ['--color-cta', '--color-cta-hover', '--color-cta-active', '--color-on-cta']) {
+      expect(tokenIn(CSS, "html[data-theme='dark']", name)).toBe(tokenIn(CSS, ':root', name));
+    }
   });
 });

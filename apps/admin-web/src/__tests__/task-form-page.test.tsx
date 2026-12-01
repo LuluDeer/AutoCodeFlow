@@ -719,8 +719,9 @@ describe('applyTimeoutPolicyPayload（CORE-04）', () => {
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 604800 }).estimatedDurationSec).toBe(604800);
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 12.4 }).estimatedDurationSec).toBe(12);
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 12.6 }).estimatedDurationSec).toBe(13);
-    // 超界钳到上限（后端 @Max(604800) = 7 天）
-    expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 700_000 }).estimatedDurationSec).toBe(604_800);
+    // P2-F6：超界按文档返回 null（此前静默钳到 7 天 ⇒ 界面原值/落库 7 天）。
+    expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 700_000 }).estimatedDurationSec).toBeNull();
+    expect(applyTimeoutPolicyPayload({ estimatedDurationSec: 999_999 }).estimatedDurationSec).toBeNull();
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: '' }).estimatedDurationSec).toBeNull();
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: undefined }).estimatedDurationSec).toBeNull();
     expect(applyTimeoutPolicyPayload({ estimatedDurationSec: null }).estimatedDurationSec).toBeNull();

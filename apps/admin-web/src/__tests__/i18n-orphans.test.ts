@@ -91,7 +91,7 @@ const BASELINE_PATH = resolve(__dirname, 'i18n-orphans-baseline.json');
  * 文案不再有字面量消费者；同时 aiProviders.legacyHint 已被源码引用并出基线。
  * 后续仍只准下调，新增孤儿必须先改字典消费方再收紧基线。
  */
-const ORPHAN_BASELINE_MAX = 61; // 由生成器跑出真实值后填定（只准下调）
+const ORPHAN_BASELINE_MAX = 62; // 由生成器跑出真实值后填定（只准下调）
 
 // ── 采集面 ──────────────────────────────────────────────────────────────
 

@@ -200,6 +200,19 @@ function linkByText(text: string): HTMLAnchorElement {
 
 /** URLSearchParams 把逗号编码成 %2C。 */
 const MULTI = 'status=failed%2Ctimeout';
+const hrefQuery = (href: string) => new URLSearchParams(href.split('?')[1] ?? '');
+
+/** 失败卡深链：多值 status + summary 近 30 天窗口 from/to 共存。 */
+function expectFailedWindow(href: string): void {
+  const q = hrefQuery(href);
+  expect(q.get('status')).toBe('failed,timeout');
+  const from = q.get('from');
+  const to = q.get('to');
+  expect(from).toBeTruthy();
+  expect(to).toBeTruthy();
+  expect(Date.parse(to as string) - Date.parse(from as string)).toBe(30 * 86_400_000);
+  expect(href).toContain(MULTI);
+}
 
 beforeEach(async () => {
   await setLanguage('zh');
@@ -237,9 +250,11 @@ describe('Dashboard 失败深链 — 多值 status=failed,timeout（迁移自通
 
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
     const link = linkByText('全部失败');
-    expect(link.getAttribute('href')).toBe(`/executions?${MULTI}`);
-    expect(link.getAttribute('href')).not.toMatch(/[?&]status=failed(&|$)/);
-    expect(link.getAttribute('href')).not.toBe('/executions');
+    const href = link.getAttribute('href') ?? '';
+    expectFailedWindow(href);
+    expect(href.startsWith('/executions?')).toBe(true);
+    expect(href).not.toMatch(/[?&]status=failed(&|$)/);
+    expect(href).not.toBe('/executions');
   });
 
   it('② 最近失败「全部记录」刻意不带 status（href 恰为 /executions）', async () => {
@@ -260,7 +275,7 @@ describe('Dashboard 失败深链 — 多值 status=failed,timeout（迁移自通
     fireEvent.click(linkByText('全部失败'));
 
     const probe = await screen.findByTestId('executions-probe');
-    expect(probe.textContent).toBe(`/executions?${MULTI}`);
+    expectFailedWindow(probe.textContent ?? '');
   });
 
   it('④ 点击「全部记录」真导航到裸 /executions（无 query）', async () => {
@@ -282,7 +297,12 @@ describe('Dashboard 失败深链 — 多值 status=failed,timeout（迁移自通
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
     await waitFor(() => expect(screen.getByText('全部记录')).toBeTruthy(), { timeout: 5000 });
 
-    expect(linkByText('全部失败').getAttribute('href')).toBe(`/executions?${MULTI}&project=${UUID}`);
-    expect(linkByText('全部记录').getAttribute('href')).toBe(`/executions?project=${UUID}`);
+    const failedHref = linkByText('全部失败').getAttribute('href') ?? '';
+    expectFailedWindow(failedHref);
+    expect(hrefQuery(failedHref).get('project')).toBe(UUID);
+    // 「全部记录」仍是全量口径：只有 project，无 from/to/status。
+    const allHref = linkByText('全部记录').getAttribute('href') ?? '';
+    expect(allHref).toBe(`/executions?project=${UUID}`);
+    expect(hrefQuery(allHref).has('from')).toBe(false);
   });
 });

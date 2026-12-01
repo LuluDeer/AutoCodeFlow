@@ -123,7 +123,14 @@ describe('AI 分析成功后的视野落点', () => {
 
     renderPage();
     await screen.findByText(/line-2 with keyword/);
-    fireEvent.click(screen.getByRole('button', { name: /^robot AI 分析$/ }));
+    // 2026-12-01：页头动作分级后「AI 分析」收成图标按钮，可访问名改由
+    // `aria-label` 提供（不再拼「robot + 文案」）。查询名从 `/^robot AI 分析$/`
+    // 放宽到 `/AI 分析/`：既兼容旧的图标+文字形态，也覆盖图标-only + aria-label。
+    // 两处都可能命中（页头动作 + 报告区按钮）→ 取页头那枚（`cdp-icon-btn`）。
+    const analyzeBtns = screen.getAllByRole('button', { name: /AI 分析/ });
+    fireEvent.click(
+      analyzeBtns.find((b) => b.className.includes('cdp-icon-btn')) ?? analyzeBtns[0],
+    );
 
     await vi.waitFor(() => expect(tabParam()).toBe('report'));
     await vi.waitFor(() => expect(document.body.textContent).toContain(AI_TEXT));

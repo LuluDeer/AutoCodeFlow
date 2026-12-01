@@ -316,20 +316,29 @@ afterEach(() => {
 describe('UI-09 DashboardPage 375px 产物', () => {
   it('KPI 统计卡挂 ui09-kpi-stat（窄屏降字号防大数值顶破 168px 卡片）', async () => {
     renderWithProviders(<DashboardPage />, '/dashboard');
-    await screen.findAllByText('任务总数');
+    // IA-v2 执行中心：首排两张数值统计卡「今日执行 / 运行中」取代旧「任务总数 / 在线执行器」；
+    // 另有第三张「在线执行器」卡落在折叠的全局运行概览内（面板保持挂载）。
+    await screen.findAllByText('今日执行');
+    await screen.findAllByText('运行中');
     const stats = document.querySelectorAll('.ui09-kpi-stat');
-    // 四张 KPI 卡（任务总数/今日执行/运行中/在线执行器）逐一挂类
-    expect(stats.length).toBe(4);
+    expect(stats.length).toBe(3);
+    const todayRuns = screen.getByTestId('kpi-today-runs');
+    const running = screen.getByTestId('kpi-running');
+    expect(todayRuns.querySelector('.ui09-kpi-stat')).toBeTruthy();
+    expect(running.querySelector('.ui09-kpi-stat')).toBeTruthy();
+    // 大数值真实渲染（不是被空态/骨架替代）。
+    expect(todayRuns.textContent).toContain('9,876,543');
   });
 
   it('页头 SSE 连接状态点与关键卡片正常渲染（窄屏页头允许换行）', async () => {
     renderWithProviders(<DashboardPage />, '/dashboard');
     expect(screen.getByTestId('metrics-stream-status')).toBeTruthy();
     // PageHeader 的布局容器显式允许换行，表达窄屏操作区不横向溢出的意图。
-    // 不依赖 antd 版本中不存在的 .ant-space-wrap 类名。
+    // VISUAL-REFRESH：flex-wrap 从内联 style 迁至 .acf-page-header-row 语义 class
+    // （jsdom 不计算 CSS，故断言 class 承载而非读取 style.flexWrap）。
     const pageHeader = screen.getByTestId('page-header');
     const headerLayout = pageHeader.children[0] as HTMLElement;
-    expect(headerLayout.style.flexWrap).toBe('wrap');
+    expect(headerLayout.classList.contains('acf-page-header-row')).toBe(true);
     await screen.findByText('执行趋势');
     // 趋势图数据到达后才从骨架切到 recharts（ResponsiveContainer 已注入尺寸）
     await waitFor(() => {

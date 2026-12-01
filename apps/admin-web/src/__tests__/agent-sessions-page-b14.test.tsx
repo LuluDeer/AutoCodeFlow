@@ -7,7 +7,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import '../i18n';
+import { Modal } from 'antd';
+import i18n from '../i18n';
 import AgentSessionsPage from '../pages/AgentSessionsPage';
 import { agentApi } from '../api/agent';
 import type { AgentSession } from '../api/agent';
@@ -57,6 +58,25 @@ if (!window.matchMedia) {
 }
 
 const realSetInterval = globalThis.setInterval;
+
+// locales 由主控独占；这里只在本测试进程注册待落地的新键，验证写操作确认口径。
+i18n.addResourceBundle('zh', 'translation', {
+  agents: { resumeConfirm: {
+    title: '恢复会话？',
+    description: '将重新执行该会话，可能产生写操作与 token 成本。',
+    ok: '确认恢复',
+    cancel: '取消',
+  } },
+}, true, true);
+i18n.addResourceBundle('en', 'translation', {
+  agents: { resumeConfirm: {
+    title: 'Resume session?',
+    description: 'This re-runs the session and may perform writes and consume tokens.',
+    ok: 'Resume',
+    cancel: 'Cancel',
+  } },
+}, true, true);
+void i18n.changeLanguage('zh');
 
 /** URL-SYNC-01：页面消费 useSearchParams——渲染需包 Router 上下文 */
 function renderPage() {
@@ -122,6 +142,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Modal.destroyAll();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
   vi.restoreAllMocks();
   delete (document as unknown as Record<string, unknown>).visibilityState;
 });
@@ -175,6 +197,34 @@ describe('B-8 resumable 集合排除 running', () => {
       const resume = screen.queryByText('恢复') ?? screen.queryByText('恢 复');
       expect(resume).toBeTruthy();
     });
+  });
+});
+
+describe('恢复会话写操作确认', () => {
+  it('单击「恢复」先出确认：取消不发请求；确认后仅发一次 resume', async () => {
+    vi.mocked(agentApi.detail).mockImplementation(async (id: string) => ({
+      session: sessionOf(id, 'failed'),
+      steps: [], toolCalls: [], children: [],
+    }));
+    renderPage();
+    await screen.findByText('session-s-run');
+    fireEvent.click((await screen.findAllByText('详 情'))[0]);
+    await screen.findByText('上下文与结论');
+    const resumeButton = await screen.findByText(/恢\s*复/);
+
+    fireEvent.click(resumeButton);
+    expect((await screen.findAllByText('恢复会话？')).length).toBeGreaterThan(0);
+    expect(screen.getByText(/可能产生写操作与 token 成本/)).toBeTruthy();
+    expect(agentApi.resume).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    Modal.destroyAll();
+    document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
+    expect(agentApi.resume).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByText(/恢\s*复/));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
+    await waitFor(() => expect(agentApi.resume).toHaveBeenCalledExactlyOnceWith('s-run'));
   });
 });
 

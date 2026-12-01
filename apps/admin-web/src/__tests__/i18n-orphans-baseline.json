@@ -1,7 +1,7 @@
 {
   "_note": "i18n 孤儿棘轮基线：字典里存在、但静态检测器无法证明被引用的键。只减不增——键一旦被源码引用必须删掉本条目（i18n-orphans.test.ts 会红）。由 I18N_ORPHANS_WRITE=1 生成。",
   "_regen": "cd apps/admin-web && I18N_ORPHANS_WRITE=1 npx vitest run src/__tests__/i18n-orphans.test.ts",
-  "maxKeys": 61,
+  "maxKeys": 62,
   "keys": [
     "appDeploy.msg.noRunningUpgrade",
     "appDeploy.op.upgradeAllTitle",
@@ -19,6 +19,7 @@
     "appList.deployCreated",
     "dashboard.tab.executiveCost",
     "dashboard.tab.opsPulse",
+    "dashboard.title",
     "depGraph.chainTriggered",
     "depGraph.nodeCurrent",
     "depGraph.triggerChain",

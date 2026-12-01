@@ -67,4 +67,12 @@ describe('T3 P2：趋势图 Tooltip 双主题 + 单位', () => {
     expect(lastStyle).toEqual(CHART_COLORS.tooltip(false));
     expect(lastStyle?.backgroundColor).toBe(LIGHT_TOKENS.container);
   });
+
+  it('readFailed：显示「数据暂不可用」占位，不画 area/line（不伪造零平线）', () => {
+    render(<TrendChart trendData={[point]} isDark t={(key: string) => key} readFailed />);
+
+    expect(screen.getByTestId('dashboard-trend-unavailable').textContent).toBe('dashboard.trend.unavailable');
+    expect(screen.queryByTestId('trend-area')).toBeNull();
+    expect(screen.queryByTestId('trend-line')).toBeNull();
+  });
 });

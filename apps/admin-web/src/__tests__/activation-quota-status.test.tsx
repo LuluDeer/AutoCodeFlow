@@ -158,4 +158,50 @@ describe('配额状态面板', () => {
     expect(await screen.findByText('配额状态加载失败，请稍后重试。')).toBeTruthy();
     expect(screen.queryByText('暂无配额状态记录')).toBeNull();
   });
+
+  it('金额行用 amount/amountHardLimit 判超限，次数 status=ok 不再冒充金额正常', async () => {
+    vi.mocked(getQuotaStatus).mockResolvedValue([
+      {
+        ...INVOCATION_ROW('finance-export', 'ok', 1),
+        unit: 'amount',
+        amount: 120.5,
+        currency: 'CNY',
+        amountHardLimit: 100,
+      },
+    ]);
+
+    renderPage();
+
+    const badge = await screen.findByTestId('quota-status-badge');
+    expect(badge.textContent).toBe('已超限');
+    expect(badge.className).toContain('ant-tag-error');
+    expect(document.body.textContent).not.toContain('正常');
+    expect(screen.getByText('CNY 120.50 / CNY 100')).toBeTruthy();
+  });
+
+  it('priceReason=OK 但金额不可得：横幅为 warning，不冒充成功', async () => {
+    vi.mocked(getActivationStats).mockResolvedValue({
+      ...STATS_SAMPLE,
+      dualBasis: {
+        basis: 'token',
+        invocations: 1,
+        successfulDeliveries: 1,
+        skipped: 0,
+        note: '无可折算样本',
+        tokenSample: null,
+        currencyValue: null,
+        priceReason: 'OK',
+        allocationNote: '',
+        byCapability: [],
+        byProject: [],
+      },
+    });
+
+    renderPage();
+
+    const alert = await screen.findByTestId('cost-basis-alert');
+    expect(alert.className).toContain('ant-alert-warning');
+    expect(alert.className).not.toContain('ant-alert-success');
+    expect(alert.textContent).toContain('成本金额不可用');
+  });
 });

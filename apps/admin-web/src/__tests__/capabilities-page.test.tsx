@@ -12,6 +12,7 @@ import CapabilitiesPage from '../pages/CapabilitiesPage';
 import { capabilitiesApi, type Capability, type CapabilityDump } from '../api/capabilities';
 import { client } from '../api/client';
 import { message } from '../utils/toast';
+import i18n from '../i18n';
 import type { AuthUser } from '../store/auth';
 
 const authState = vi.hoisted(() => ({
@@ -139,7 +140,8 @@ async function openTransferModal() {
   return screen.findByRole('dialog');
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await i18n.changeLanguage('zh');
   authState.user = { id: 7, username: 'tester', role: 'user' };
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue(CAPS);
   vi.mocked(capabilitiesApi.create).mockReset().mockResolvedValue(CAPS[0]);
@@ -177,8 +179,9 @@ beforeEach(() => {
   vi.mocked(message.error).mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await i18n.changeLanguage('zh');
 });
 
 describe('能力注册表页面', () => {
@@ -187,11 +190,11 @@ describe('能力注册表页面', () => {
     await screen.findByText('browser');
     expect(screen.getByText('浏览器能力')).toBeTruthy();
     expect(screen.getByText('1.2.0')).toBeTruthy();
-    expect(screen.getByText('global')).toBeTruthy();
-    expect(screen.getByText('mcp')).toBeTruthy();
-    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('managed');
-    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('L2');
-    expect(screen.getByTestId('cap-scope-filesystem').textContent).toContain('self_service × L3');
+    expect(screen.getByText('全局（global）')).toBeTruthy();
+    expect(screen.getByText('MCP 服务（mcp）')).toBeTruthy();
+    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('强监管（managed）');
+    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('L2 · 需确认');
+    expect(screen.getByTestId('cap-scope-filesystem').textContent).toContain('自治（self_service） × L3 · 高自治');
     expect(screen.getAllByText('启用').length).toBeGreaterThan(0);
     expect(screen.getAllByText('停用').length).toBeGreaterThan(0);
   });
@@ -375,5 +378,73 @@ describe('能力注册表页面', () => {
       expect(message.error).toHaveBeenCalled();
     });
     expect(capabilitiesApi.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('英文界面 kind/visibility/scope/guidance 四类枚举本地化', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    await screen.findByText('browser');
+
+    expect(screen.getByText('MCP server')).toBeTruthy();
+    expect(screen.getByText('Global')).toBeTruthy();
+    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('Managed');
+    expect(screen.getByTestId('cap-scope-browser').textContent).toContain('L2 · Confirmation required');
+    expect(screen.getByTestId('cap-scope-filesystem').textContent).toContain('Self-service × L3 · High autonomy');
+  });
+
+  it('当前 key 被删除后 resolve/dump 默认 key 重置到剩余首项', async () => {
+    renderPage();
+    await screen.findByText('browser');
+    fireEvent.click(screen.getByTestId('resolve-submit'));
+    await waitFor(() =>
+      expect(capabilitiesApi.resolve).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'browser' }),
+      ),
+    );
+
+    vi.mocked(capabilitiesApi.list).mockResolvedValue([CAPS[1]]);
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+    await waitFor(() => expect(screen.queryByText('browser')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('resolve-submit'));
+    await waitFor(() =>
+      expect(capabilitiesApi.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: 'filesystem' }),
+      ),
+    );
+  });
+
+  it('停用必须二次确认：取消不发 PATCH，确认才写 enabled=false', async () => {
+    authState.user = { id: 7, username: 'tester', role: 'admin' };
+    renderPage();
+    await screen.findByText('browser');
+
+    const toggle = screen.getByRole('button', { name: '停用' });
+    fireEvent.click(toggle);
+    let pop = await waitFor(() => {
+      const el = document.querySelector('.ant-popover') ?? document.querySelector('.ant-popconfirm');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    // 测试环境可能未加载 locales（t 返回 key）或已加载（返回中文），两者都证明确认框走了停用分支。
+    expect(pop.textContent).toMatch(/capabilities\.toggle\.confirmDisable|确认停用能力/);
+    const cancel = Array.from(pop.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').replace(/\s/g, '').includes('取消'),
+    ) as HTMLButtonElement;
+    fireEvent.click(cancel);
+    await waitFor(() => expect(capabilitiesApi.update).not.toHaveBeenCalled());
+
+    fireEvent.click(toggle);
+    pop = await waitFor(() => {
+      const el = document.querySelector('.ant-popover') ?? document.querySelector('.ant-popconfirm');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    const ok = pop.querySelector('.ant-btn-primary') as HTMLButtonElement;
+    expect(ok).toBeTruthy();
+    fireEvent.click(ok);
+    await waitFor(() =>
+      expect(capabilitiesApi.update).toHaveBeenCalledWith(CAPS[0].id, { enabled: false }),
+    );
   });
 });

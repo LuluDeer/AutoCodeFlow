@@ -191,6 +191,14 @@ describe('TaskTemplatesPage（CORE-03）', () => {
 
     expect(await screen.findByText('暂无模板')).toBeTruthy();
   });
+
+  it('页头刷新入口重新拉取模板列表', async () => {
+    renderPage();
+    await screen.findByText('定时备份');
+    expect(taskTemplatesApi.list).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+    await waitFor(() => expect(taskTemplatesApi.list).toHaveBeenCalledTimes(2));
+  });
 });
 
 describe('TaskTemplatesPage「使用模板」= 直接实例化', () => {

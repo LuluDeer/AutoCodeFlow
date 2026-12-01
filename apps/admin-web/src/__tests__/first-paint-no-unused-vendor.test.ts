@@ -155,6 +155,11 @@ describe.skipIf(!hasBuild)('首屏 preload 白名单（PERF-01 monaco / WEB-1 re
     // （超出旧上界 9,347 B，但没有新重量级 vendor 进入首屏；逐字断言全绿）。
     // 上界随真实基线抬到 1,900,000（仍只留 40 KB 正常增长余量）：
     //   若 recharts 365 KB 重演进首屏，总量 ≈ 2.22 MB，必破界，判据仍有牙。
+    // 本轮中台全方位改造后（48 个新双语词条 + 竞态守卫/确认门/错误态等组件逻辑），
+    // fresh 产物实测升到 1,905,355 B（超出旧上界 5,355 B，但没有新重量级 vendor
+    // 进入首屏；逐字断言全绿）。上界随真实基线抬到 1,950,000（仍只留约 45 KB
+    // 正常增长余量）：若 recharts 365 KB 重演进首屏，总量 ≈ 2.27 MB，必破界，
+    // 判据仍有牙。
     const refs = [...new Set(firstPaintRefs())].filter((r) => r.endsWith('.js'));
     expect(refs.length).toBeGreaterThanOrEqual(5);
     let total = 0;
@@ -163,7 +168,7 @@ describe.skipIf(!hasBuild)('首屏 preload 白名单（PERF-01 monaco / WEB-1 re
       if (existsSync(p)) total += readFileSync(p).length;
     }
     expect(total).toBeGreaterThan(500_000); // 有齿：不能因为读不到文件而恒 0
-    expect(total).toBeLessThan(1_900_000);
+    expect(total).toBeLessThan(1_950_000);
   });
 });
 

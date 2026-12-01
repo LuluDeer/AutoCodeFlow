@@ -8,11 +8,11 @@
  *     - boss-approval-unknown      null/degraded ⇒「未知（读取失败）」，绝不显示 0
  *     - boss-approval-empty        读到 0
  *     - boss-approval-link         跳 /inbox
- *   · 北极星卡不删除，与 KPI/趋势/失败榜同处默认收起的「运行监控」区；
- *     全页仅一处实例（仍在 boss-cockpit 容器内，DOM 保留只是 display:none）。
+ *   · 北极星卡不删除，与 KPI/趋势/失败榜同处默认全铺开的「运行监控」区；
+ *     全页仅一处实例（仍在 boss-cockpit 容器内，所有模块默认可见）。
  *
  * task-13 切片 C1 驾驶舱瘦身 + Round4-P1 业务定位重述：首屏常驻审批卡；
- * 北极星（admin）与 KPI/趋势/失败榜下沉到运行监控折叠区。CostPostureCard /
+ * 北极星（admin）与 KPI/趋势/失败榜按 12 栏栅格默认铺开。CostPostureCard /
  * TtfvCard 不再由驾驶舱渲染——suite 保留成本卡标缺用例
  * （组件文件仍在，供用量页复用同一 dualBasis 语义），但新增 boss-cockpit 内
  * cost/ttfv 锚缺席断言；boss-ttfv-* 锚随 TtfvCard 删除而整体缺席。
@@ -295,7 +295,7 @@ afterEach(() => {
 });
 
 describe('boss-cockpit — 执行与审批概览（第 2 级组件级）', () => {
-  it('1. 首屏区块 boss-cockpit 存在：审批卡常驻，北极星卡在默认收起的运行监控区内；cost/ttfv 锚缺席', async () => {
+  it('1. 首屏区块 boss-cockpit 存在：审批卡常驻，北极星卡在默认铺开的运行监控区；cost/ttfv 锚缺席', async () => {
     renderDashboard();
     const cockpit = await screen.findByTestId('boss-cockpit');
     expect(screen.getByTestId('boss-approval-card')).toBeTruthy();
@@ -379,7 +379,7 @@ describe('boss-cockpit — 执行与审批概览（第 2 级组件级）', () =>
     expect(screen.queryByTestId('boss-cost-unavailable')).toBeNull();
   });
 
-  it('8. 北极星卡仍在 boss-cockpit 内的运行监控区，且全页仅一处实例（防双实例）', async () => {
+  it('8. 北极星卡仍在 boss-cockpit 内且全页仅一处实例（防双实例）', async () => {
     renderDashboard();
     const cockpit = await screen.findByTestId('boss-cockpit');
     // north-star-strict 是北极星卡的既有唯一锚点；全页恰好 1 个且在 cockpit 内。

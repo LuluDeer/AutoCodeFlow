@@ -74,12 +74,14 @@ describe('buildTrendSeries', () => {
     }
   });
 
-  it('undefined 与空数组返回全零序列，rate 全 null（图表不空窗也不假报 0%）', () => {
-    for (const input of [undefined, []] as const) {
-      const series = buildTrendSeries(input, 7);
-      expect(series).toHaveLength(7);
-      expect(series.every(p => p.success === 0 && p.failed === 0 && p.rate === null)).toBe(true);
-    }
+  it('undefined（读失败/未回）返回空序列，绝不伪造「每天 0 次」平线', () => {
+    expect(buildTrendSeries(undefined, 7)).toEqual([]);
+  });
+
+  it('空数组（读成功但空）补满日期轴，计数为 0、rate 为 null', () => {
+    const series = buildTrendSeries([], 7);
+    expect(series).toHaveLength(7);
+    expect(series.every(p => p.success === 0 && p.failed === 0 && p.rate === null)).toBe(true);
   });
 
   it('乱序输入按日期轴对齐取值', () => {

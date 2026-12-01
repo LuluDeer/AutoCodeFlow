@@ -101,13 +101,9 @@ const detail = {
   artifacts: [],
 };
 
-function button(label: string): HTMLButtonElement {
-  return screen.getByText(label).closest('button') as HTMLButtonElement;
-}
-
-function renderWorkbenchPage(): void {
+function renderWorkbenchPage(initialEntries: string[] = ['/workbench']): void {
   render(
-    <MemoryRouter initialEntries={['/workbench']}>
+    <MemoryRouter initialEntries={initialEntries}>
       <Routes>
         <Route path="/workbench" element={<WorkbenchPage />} />
         <Route path="/sops" element={<div data-testid="diagwb-sops-landing" />} />
@@ -115,21 +111,6 @@ function renderWorkbenchPage(): void {
       </Routes>
     </MemoryRouter>,
   );
-}
-
-async function reachConvertCta(): Promise<void> {
-  renderWorkbenchPage();
-  // LegacyFlow 默认不挂载；显式展开高级模式才能走到 commit 锚点。
-  fireEvent.click(screen.getByTestId('workbench-legacy-toggle'));
-  fireEvent.change(screen.getByPlaceholderText('例如：每周汇总项目状态并生成报告'), {
-    target: { value: 'weekly report' },
-  });
-  fireEvent.click(button('预览方案'));
-  await screen.findByText(okResult.card.title);
-  fireEvent.click(button('确认方案'));
-  await screen.findByTestId('workbench-commit-success');
-  fireEvent.click(screen.getByTestId('workbench-run-draft'));
-  await screen.findByTestId('workbench-convert-cta');
 }
 
 beforeEach(async () => {
@@ -174,13 +155,8 @@ afterEach(async () => {
 });
 
 describe('DIAGWB：工作台主路径硬伤修复', () => {
-  it('USER 转换成果深链指向自己的会话草稿，角色可打开且不落 /sops', async () => {
-    await reachConvertCta();
-    fireEvent.click(screen.getByTestId('workbench-convert-cta'));
-
-    const link = await screen.findByTestId('workbench-convert-user-link');
-    const href = link.getAttribute('href') ?? '';
-    expect(href).toBe(workbenchDraftPath(SESSION_ID, SOP_ID));
+  it('USER 草稿深链指向自己的会话，角色可打开且不落 /sops', async () => {
+    const href = workbenchDraftPath(SESSION_ID, SOP_ID);
     expect(href).toContain(`session=${SESSION_ID}`);
     expect(href).toContain(`draft=${SOP_ID}`);
     expect(href).not.toContain('/sops');
@@ -188,7 +164,7 @@ describe('DIAGWB：工作台主路径硬伤修复', () => {
     expect(isAdminOnlyRoute('/workbench')).toBe(false);
     expect(isAdminOnlyRoute('/sops')).toBe(true);
 
-    fireEvent.click(link);
+    renderWorkbenchPage([href]);
     await waitFor(() => expect(screen.getByTestId('workbench-page')).toBeTruthy());
     expect(screen.queryByTestId('diagwb-sops-landing')).toBeNull();
   });
@@ -266,12 +242,12 @@ describe('DIAGWB：工作台主路径硬伤修复', () => {
     expect(listWorkbenchSessions).toHaveBeenCalledWith({ page: 2, pageSize: 50 });
   });
 
-  it('LegacyFlow 默认不挂载，展开高级模式后才进入旧表单', async () => {
+  it('单一流程：旧版草稿/预览确认双轨入口不再出现', async () => {
     renderWorkbenchPage();
-    expect(screen.getByTestId('workbench-legacy-explanation')).toBeTruthy();
+    expect(screen.getByTestId('workbench-composer-input')).toBeTruthy();
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy();
+    expect(screen.queryByTestId('workbench-legacy-toggle')).toBeNull();
+    expect(screen.queryByTestId('workbench-legacy-explanation')).toBeNull();
     expect(screen.queryByPlaceholderText('例如：每周汇总项目状态并生成报告')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('workbench-legacy-toggle'));
-    expect(await screen.findByPlaceholderText('例如：每周汇总项目状态并生成报告')).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import dayjs from 'dayjs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ActivationStatsPage from '../pages/ActivationStatsPage';
 import {
@@ -109,7 +110,7 @@ describe('能力用量看板', () => {
     expect(screen.queryByText('按能力分布')).toBeNull();
   });
 
-  it('切换时间范围后按新的 from/to 重新请求', async () => {
+  it('切换时间范围后按整天边界重新请求（结束日含 23:59:59.999）', async () => {
     renderPage();
     await screen.findByText('累计激活次数');
     await waitFor(() => {
@@ -128,8 +129,33 @@ describe('能力用量看板', () => {
       expect(call[0]).toBe(new Date(call[0] ?? '').toISOString());
       expect(call[1]).toBe(new Date(call[1] ?? '').toISOString());
     }
-    expect(secondCall[0]).not.toBe(firstCall[0]);
+    expect(secondCall[0]).toBe(dayjs('2026-05-01').startOf('day').toISOString());
+    expect(secondCall[1]).toBe(dayjs('2026-05-31').endOf('day').toISOString());
     expect(Date.parse(secondCall[0] ?? '')).toBeLessThan(Date.parse(firstCall[0] ?? ''));
     expect(Date.parse(secondCall[1] ?? '')).toBeGreaterThan(Date.parse(secondCall[0] ?? ''));
+  });
+
+  it('历史区间不渲染「近 N 天」配额面板，也不再发配额请求', async () => {
+    renderPage();
+    await screen.findByText('累计激活次数');
+    await waitFor(() => expect(getQuotaStatus).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '切换时间范围' }));
+    await waitFor(() => expect(getActivationStats).toHaveBeenCalledTimes(2));
+
+    expect(screen.queryByText('配额状态')).toBeNull();
+    expect(getQuotaStatus).toHaveBeenCalledTimes(1);
+    expect(getQuotaStatus).toHaveBeenCalledWith(30);
+  });
+
+  it('stats 请求失败：三张概览卡显示占位符而非 0，错误条可见', async () => {
+    vi.mocked(getActivationStats).mockRejectedValue(new Error('stats down'));
+    renderPage();
+
+    expect(await screen.findByText('用量数据加载失败，请稍后重试。')).toBeTruthy();
+    for (const testId of ['stat-total', 'stat-capabilities', 'stat-projects']) {
+      expect(screen.getByTestId(testId).textContent).toContain('—');
+      expect(screen.getByTestId(testId).textContent).not.toMatch(/(^|\D)0(\D|$)/);
+    }
   });
 });

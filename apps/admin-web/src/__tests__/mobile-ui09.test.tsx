@@ -229,12 +229,12 @@ describe('UI-09 MainLayout 移动端抽屉', () => {
     fireEvent.click(screen.getByTestId('mobile-menu-toggle'));
     const rootLayout = document.querySelector('.ant-layout') as HTMLElement;
     expect(rootLayout.className).toContain('mobile-sider-open');
-    // 展开自动化分组并点击「任务」（antd 菜单可点击节点为 li.ant-menu-item）
+    // IA-v2：任务叶子归「执行中心」域，该域默认展开（aria-expanded=true），
+    // 无需再点击分组；直接按可见文本定位叶子项即可。
     const menu = document.querySelector('.ant-menu') as HTMLElement;
-    const groupTitle = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-submenu-title'))
-      .find((el) => el.textContent === '自动化');
-    expect(groupTitle).toBeTruthy();
-    fireEvent.click(groupTitle!);
+    const execGroup = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-submenu-title'))
+      .find((el) => el.textContent === '执行中心');
+    expect(execGroup?.getAttribute('aria-expanded')).toBe('true');
     const item = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
       .find((el) => el.textContent === '任务');
     expect(item).toBeTruthy();

@@ -2,7 +2,7 @@
  * Round4-P1：首页业务定位重述验收（组件级 RTL + API 层 mock）。
  *
  * 钉住四件事：页头业务价值文案（zh/en）、两角色共用的工作台 CTA、
- * 「执行与审批概览」标题、以及默认收起但 testid 全保留的运行监控区。
+ * 「执行与审批概览」标题、以及默认全部可见的运行监控模块（所有 testid 保留）。
  * 英文用例名 + 字典取值：避免给 i18n 扫描器新增硬编码中文界面串。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -131,19 +131,32 @@ afterEach(() => {
   useAuthStore.setState({ user: null });
 });
 
-describe('Round4-P1: homepage positioning, workbench CTA and collapsed monitoring', () => {
-  it('1. zh header shows the business-value title and four-step description', async () => {
+/** 元素自身及祖先都没有内联 display:none（无 jest-dom，手工判可见）。 */
+function isVisible(el: HTMLElement | null): boolean {
+  let node = el;
+  while (node) {
+    if (node.style.display === 'none') return false;
+    node = node.parentElement;
+  }
+  return el !== null;
+}
+
+describe('Round4-P1: homepage positioning, workbench CTA and always-visible monitoring', () => {
+  it('1. zh header shows the execution-center title and four-step description', async () => {
     void setLanguage('zh');
     renderDashboard();
-    expect(await screen.findByText(zhDict['dashboard.title'])).toBeTruthy();
+    // IA-v2：可见页头标题是「执行中心」（不是 sr-only 兼容锚点上的旧业务标语）。
+    const header = await screen.findByTestId('page-header');
+    expect(header.textContent).toContain(zhDict['nav.group.execution']);
     expect(document.body.textContent).toContain(zhDict['dashboard.description']);
   });
 
-  it('2. en header shows the auditable-evidence title and description', async () => {
+  it('2. en header shows the execution-center title and description', async () => {
     localStorage.setItem(STORAGE_KEY, 'en');
     void setLanguage('en');
     renderDashboard();
-    expect(await screen.findByText(enDict['dashboard.title'])).toBeTruthy();
+    const header = await screen.findByTestId('page-header');
+    expect(header.textContent).toContain(enDict['nav.group.execution']);
     expect(document.body.textContent).toContain(enDict['dashboard.description']);
   });
 
@@ -163,32 +176,76 @@ describe('Round4-P1: homepage positioning, workbench CTA and collapsed monitorin
     expect(await screen.findByTestId('positioning-workbench-probe')).toBeTruthy();
   });
 
-  it('5. cockpit header uses execution/approvals wording in both locales', async () => {
+  it('5. 行动区标题「现在需要处理」在 zh/en 双语文案可见', async () => {
     renderDashboard();
-    expect(await screen.findByText(zhDict['dashboard.cockpit.title'])).toBeTruthy();
+    const attention = await screen.findByTestId('dashboard-attention');
+    expect(attention.getAttribute('aria-label')).toBe(zhDict['dashboard.attention.title']);
+    expect(attention.textContent).toContain(zhDict['dashboard.attention.title']);
     cleanup();
     localStorage.setItem(STORAGE_KEY, 'en');
     void setLanguage('en');
     renderDashboard();
-    expect(await screen.findByText(enDict['dashboard.cockpit.title'])).toBeTruthy();
+    const attentionEn = await screen.findByTestId('dashboard-attention');
+    expect(attentionEn.getAttribute('aria-label')).toBe(enDict['dashboard.attention.title']);
+    expect(attentionEn.textContent).toContain(enDict['dashboard.attention.title']);
   });
 
-  it('6. operations monitoring is collapsed by default (panel stays mounted)', async () => {
+  it('5b. 行动区给出 CTA、失败/运行入口与「最近执行」区块', async () => {
     renderDashboard();
-    const toggle = await screen.findByTestId('dashboard-monitor-toggle');
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByTestId('dashboard-monitor-panel').style.display).toBe('none');
+    const attention = await screen.findByTestId('dashboard-attention');
+    // CTA 就在行动区内，文案为「去工作台发起」
+    expect(attention.querySelector('[data-testid="dashboard-workbench-cta"]')!.textContent)
+      .toContain(zhDict['dashboard.openWorkbench']);
+    // 失败/运行两个可跳转入口（多值失败深链 + 运行中）
+    expect(attention.querySelector('[data-testid="dashboard-attention-failed"]')).toBeTruthy();
+    expect(attention.querySelector('[data-testid="dashboard-attention-running"]')).toBeTruthy();
+    // 「最近执行」是行动区之后的独立区块，带「查看完整列表」出口
+    const recent = screen.getByLabelText(zhDict['taskList.lastRunAll']);
+    expect(recent).toBeTruthy();
+    expect(recent.textContent).toContain(zhDict['taskList.lastRunAll']);
+    expect(recent.textContent).toContain(zhDict['palette.viewFullList']);
   });
 
-  it('7. operations monitoring expands on toggle', async () => {
+  it('5c. 行动区空态：全部为 0 且读面正常时给出明确空态，不伪装成「未知」', async () => {
+    // 覆盖为「全 0 + 读面已知」：无待审批、无失败、无卡住、无运行中。
+    mockedMetrics.getSummary.mockResolvedValue({
+      ...summary, executions: { total: 0, success: 0, failed: 0, running: 0 },
+    } as never);
+    mockedAgent.inboxCounts.mockResolvedValue({
+      pendingApprovals: 0, stalled: 0, backlogged: 0, queueStall: 0, degraded: false,
+    } as never);
     renderDashboard();
-    const toggle = await screen.findByTestId('dashboard-monitor-toggle');
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByTestId('dashboard-monitor-panel').style.display).toBe('flex');
+    const clear = await screen.findByTestId('dashboard-attention-clear');
+    expect(clear.textContent).toContain('当前没有待你处理的事项');
+    expect(screen.queryByTestId('dashboard-attention-unknown')).toBeNull();
   });
 
-  it('8. legacy testids remain mounted while the monitoring section is collapsed', async () => {
+  it('6. operations monitoring is visible by default (no collapse, mounted + shown)', async () => {
+    renderDashboard();
+    const latency = await screen.findByTestId('scheduler-latency-card');
+    expect(latency).toBeTruthy();
+    expect(isVisible(latency)).toBe(true);
+    // 无折叠钩子：面板/Toggle/Collapse 三个旧锚点整体缺席。
+    expect(screen.queryByTestId('dashboard-monitor-panel')).toBeNull();
+    expect(screen.queryByTestId('dashboard-monitor-toggle')).toBeNull();
+    expect(screen.queryByTestId('dashboard-monitor-collapse')).toBeNull();
+  });
+
+  it('7. all monitoring rows are laid out and visible by default', async () => {
+    renderDashboard();
+    await screen.findByTestId('boss-cockpit');
+    // 第二 Row：执行器热力 / 调度延迟 / 起步引导，三列同排默认可见。
+    expect(isVisible(await screen.findByTestId('scheduler-latency-card'))).toBe(true);
+    expect(isVisible(await screen.findByTestId('executor-heat-empty'))).toBe(true);
+    expect(isVisible(screen.getByLabelText(zhDict['dashboard.quick.title']))).toBe(true);
+    // 第三 Row：最近执行时间线（可见）与最近失败（空态锚）。
+    expect(isVisible(screen.getByLabelText(zhDict['taskList.lastRunAll']))).toBe(true);
+    expect(await screen.findByTestId('recent-failures-empty')).toBeTruthy();
+    // ADMIN 北极星独立整行常驻可见。
+    expect(isVisible(screen.getByTestId('north-star-card'))).toBe(true);
+  });
+
+  it('8. legacy testids remain mounted with all modules visible by default', async () => {
     renderDashboard();
     await screen.findByTestId('boss-cockpit');
     await screen.findByTestId('kpi-today-runs');
@@ -199,10 +256,13 @@ describe('Round4-P1: homepage positioning, workbench CTA and collapsed monitorin
     expect(screen.getByTestId('scope-group-global')).toBeTruthy();
   });
 
-  it('9. zh/en positioning keys are aligned and nonempty', () => {
+  it('9. zh/en 定位与执行中心关键文案 key 对齐且非空', () => {
     const keys = [
+      // 新 IA：执行中心页头 / 行动区 / 最近执行 / 运行监控
+      'nav.group.execution', 'dashboard.attention.title', 'dashboard.monitor.title',
+      'taskList.lastRunAll', 'palette.viewFullList', 'dashboard.openWorkbench',
+      // 兼容锚点（sr-only）仍在字典中，保留对齐校验
       'dashboard.title', 'dashboard.description', 'dashboard.cockpit.title',
-      'dashboard.monitor.title', 'dashboard.openWorkbench',
     ];
     for (const key of keys) {
       expect(zhDict[key]).toBeTruthy();

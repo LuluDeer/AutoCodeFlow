@@ -10,6 +10,7 @@ import { setLanguage } from '../i18n';
 import WorkbenchCenter from '../pages/workbench/WorkbenchCenter';
 import WorkbenchShell, { type WorkbenchShellProps } from '../pages/workbench/WorkbenchShell';
 import WorkbenchPage from '../pages/WorkbenchPage';
+import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
 
 const sessionStartChat = vi.hoisted(() => vi.fn());
@@ -144,14 +145,24 @@ afterEach(async () => {
   await setLanguage('zh');
 });
 
-describe('工作台 UX：空态可输入 + 900px 可见发送区', () => {
-  it('空态渲染可输入的 Composer，同时保留 Empty 引导与预设按钮', () => {
+describe('工作台 UX：空态可输入 + V4 对话工作区可达性', () => {
+  it('空态渲染可输入的 Composer，同时保留 Empty 引导与四张起步卡', () => {
     render(<WorkbenchCenter {...centerProps(null)} />);
     expect(screen.getByTestId('workbench-empty-composer')).toBeTruthy();
     expect(screen.getByTestId('workbench-composer-input')).toBeTruthy();
     expect(screen.getByTestId('workbench-send')).toBeTruthy();
     expect(screen.getByText('一句话开始协作')).toBeTruthy();
     expect(screen.getByTestId('workbench-empty-start')).toBeTruthy();
+    expect(screen.getByTestId('workbench-empty-quick-sop')).toBeTruthy();
+    expect(screen.getByTestId('workbench-empty-quick-plan')).toBeTruthy();
+    expect(screen.getByTestId('workbench-empty-quick-review')).toBeTruthy();
+  });
+
+  it('检查栏用事实 / 说明两个页签收敛信息，不堆成静态列', () => {
+    render(<WorkbenchInspector detail={null} />);
+    expect(screen.getByText('事实')).toBeTruthy();
+    expect(screen.getByText('说明')).toBeTruthy();
+    expect(screen.getByTestId('workbench-inspector-intro')).toBeTruthy();
   });
 
   it('空态输入并点击发送，onSend 收到真实草稿', () => {
@@ -175,34 +186,38 @@ describe('工作台 UX：空态可输入 + 900px 可见发送区', () => {
     expect(sessionStartChat).toHaveBeenCalledWith({ prompt: '一句话启动会话' });
   });
 
-  it('会话态 Composer sticky 贴底、时间线在限高容器内滚动', () => {
+  it('会话态落在新三栏工作区：时间线独立滚动，Composer 仍可达', () => {
     render(
       <WorkbenchShell {...shellProps(<WorkbenchCenter {...centerProps(DETAIL)} />)} />,
     );
     const shell = screen.getByTestId('workbench-shell') as HTMLElement;
-    expect(shell.style.height).toContain('100vh');
-    expect(shell.style.height).toContain('210px');
+    // 断言新布局契约：v4-workspace 栅格 + wb-ux-shell 兼容钩子，不再断言底部魔数。
+    expect(shell.className).toContain('v4-workspace');
+    expect(shell.className).toContain('wb-ux-shell');
+    expect(shell.style.height).toBe('');
+    expect(screen.getByTestId('workbench-rail-column').className).toContain('v4-col');
+    const timeline = screen.getByTestId('workbench-center-timeline') as HTMLElement;
+    expect(timeline.className).toContain('v4-col-scroll');
+    expect(timeline.className).toContain('wb-ux-center-timeline');
     const dock = screen.getByTestId('workbench-composer-dock') as HTMLElement;
-    expect(dock.style.position).toBe('sticky');
-    expect(dock.style.bottom).toBe('0px');
-    expect((screen.getByTestId('workbench-center-timeline') as HTMLElement).style.overflow).toBe('auto');
+    expect(dock.className).toContain('wb-ux-composer-dock');
     expect(screen.getByTestId('workbench-composer-input')).toBeTruthy();
     expect(screen.getByTestId('workbench-send')).toBeTruthy();
   });
 
-  it('降级横幅出现时从 grid 高度扣除，发送区仍在容器内', () => {
+  it('降级横幅出现时三栏工作区仍吸收高度，发送区仍在容器内', () => {
     render(
       <WorkbenchShell
         {...shellProps(<WorkbenchCenter {...centerProps(DETAIL)} />, { fallback: true })}
       />,
     );
     const shell = screen.getByTestId('workbench-shell') as HTMLElement;
-    expect(shell.style.height).toContain('100vh');
-    expect(shell.style.height).toContain('270px');
+    expect(shell.className).toContain('v4-workspace');
+    expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByTestId('workbench-composer-dock')).toBeTruthy();
   });
 
-  it('移动端保持单栏 + Drawer 分支，Composer 不丢失', () => {
+  it('移动端收敛为单栏 + Drawer 分支，Composer 不丢失', () => {
     render(
       <WorkbenchShell
         {...shellProps(<WorkbenchCenter {...centerProps(DETAIL)} />, {
@@ -213,9 +228,10 @@ describe('工作台 UX：空态可输入 + 900px 可见发送区', () => {
       />,
     );
     const shell = screen.getByTestId('workbench-shell') as HTMLElement;
-    expect(shell.style.height).toBe('');
-    expect(shell.style.minHeight).toBe('560px');
+    expect(shell.className).toContain('v4-workspace--one');
+    expect(shell.className).toContain('wb-ux-shell-mobile');
     expect(screen.getByTestId('workbench-rail-toggle')).toBeTruthy();
+    expect(screen.getByTestId('workbench-inspector-toggle')).toBeTruthy();
     expect(screen.getByTestId('mobile-rail-fixture')).toBeTruthy();
     expect(shell.textContent ?? '').not.toContain('rail fixture content');
     expect(screen.getByTestId('workbench-composer-input')).toBeTruthy();

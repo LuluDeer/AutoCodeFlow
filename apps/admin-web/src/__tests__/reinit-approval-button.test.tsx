@@ -18,6 +18,7 @@ import {
 import ReinitApprovalButton from '../components/audit/ReinitApprovalButton';
 import AuditDetailFooter from '../components/audit/AuditDetailFooter';
 import { auditApi } from '../api/audit';
+import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 
 vi.mock('../api/audit', async (importOriginal) => ({
@@ -51,6 +52,21 @@ function renderButton(onDone: () => void = vi.fn()) {
   );
 }
 
+/** 按钮先弹确认；直接驱动 onOk/onCancel 避免依赖 antd 静态弹层的 DOM 时序。 */
+async function openConfirm() {
+  const spy = vi.spyOn(confirmModal, 'confirm');
+  fireEvent.click(button()!);
+  await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+  return spy;
+}
+
+async function clickConfirmed() {
+  const spy = await openConfirm();
+  await act(async () => {
+    await spy.mock.calls[0][0].onOk?.();
+  });
+}
+
 beforeEach(() => {
   mockedAudit.requestReleaseRetry.mockReset().mockResolvedValue({
     approvalKey: 'apr-e2e-reinit-0001',
@@ -74,9 +90,16 @@ describe('ReinitApprovalButton 点击路径', () => {
     expect(button()!.textContent).toContain('重新发起审批');
   });
 
-  it('② 点击 ⇒ requestReleaseRetry({sopId, cardHash, contentHash})，不传 bump', async () => {
+  it('② 取消确认不发请求；确认 ⇒ requestReleaseRetry({sopId, cardHash, contentHash})，不传 bump', async () => {
     renderButton();
-    fireEvent.click(button()!);
+    const spy = await openConfirm();
+    expect(String(spy.mock.calls[0][0].title)).toMatch(/audit\.reinitApproval\.confirm|确认重新发起/);
+    spy.mock.calls[0][0].onCancel?.();
+    expect(mockedAudit.requestReleaseRetry).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await spy.mock.calls[0][0].onOk?.();
+    });
     await waitFor(() => {
       expect(mockedAudit.requestReleaseRetry).toHaveBeenCalledTimes(1);
     });
@@ -91,7 +114,7 @@ describe('ReinitApprovalButton 点击路径', () => {
   it('③ 成功 ⇒ success 文案 + onDone 刷新，不弹 error', async () => {
     const onDone = vi.fn();
     renderButton(onDone);
-    fireEvent.click(button()!);
+    await clickConfirmed();
     await waitFor(() => {
       expect(mockedMessage.success).toHaveBeenCalledTimes(1);
       expect(onDone).toHaveBeenCalledTimes(1);
@@ -106,7 +129,7 @@ describe('ReinitApprovalButton 点击路径', () => {
       response: { status: 400, data: { detail: HASH_MISMATCH } },
     });
     renderButton(onDone);
-    expect(() => fireEvent.click(button()!)).not.toThrow();
+    await clickConfirmed();
     await waitFor(() => expect(mockedMessage.error).toHaveBeenCalledTimes(1));
     expect(mockedMessage.error).toHaveBeenCalledWith(HASH_MISMATCH);
     expect(mockedMessage.success).not.toHaveBeenCalled();
@@ -119,7 +142,7 @@ describe('ReinitApprovalButton 点击路径', () => {
       response: { status: 403, data: { message: 'Forbidden resource' } },
     });
     renderButton(onDone);
-    fireEvent.click(button()!);
+    await clickConfirmed();
     await waitFor(() => expect(mockedMessage.error).toHaveBeenCalledTimes(1));
     expect(mockedMessage.error).toHaveBeenCalledWith(expect.stringContaining('无权限'));
     expect(mockedMessage.success).not.toHaveBeenCalled();
@@ -133,12 +156,14 @@ describe('ReinitApprovalButton 点击路径', () => {
     );
     const onDone = vi.fn();
     renderButton(onDone);
-    fireEvent.click(button()!);
+    const spy = await openConfirm();
+    void spy.mock.calls[0][0].onOk?.();
     await waitFor(() => {
       expect(mockedAudit.requestReleaseRetry).toHaveBeenCalledTimes(1);
       expect(button()!.disabled).toBe(true);
     });
     fireEvent.click(button()!);
+    await waitFor(() => expect(confirmModal.confirm).toHaveBeenCalledTimes(1));
     expect(mockedAudit.requestReleaseRetry).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
 

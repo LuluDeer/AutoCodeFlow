@@ -149,4 +149,21 @@ describe('ExecutionsPage 外部深链（URL-SYNC-02）', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(lastCall()?.status).toBe('failed');
   });
+
+  it('Dashboard 失败卡深链 ?status=failed,timeout&from&to → 映射为 createdAt 范围（口径闭环）', async () => {
+    const from = '2026-10-31T00:00:00.000Z';
+    const to = '2026-11-30T00:00:00.000Z';
+    renderPage(
+      `/executions?status=failed%2Ctimeout&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    );
+    await waitFor(() => {
+      expect(lastCall()?.status).toBe('failed,timeout');
+    });
+    // 核心：Dashboard 传来的 from/to 必须还原到请求的 startTime/endTime，
+    // 否则卡片「近 30 天失败 N」与列表全量 M 仍然对不上。
+    await waitFor(() => {
+      expect(lastCall()?.startTime).toBe(from);
+      expect(lastCall()?.endTime).toBe(to);
+    });
+  });
 });

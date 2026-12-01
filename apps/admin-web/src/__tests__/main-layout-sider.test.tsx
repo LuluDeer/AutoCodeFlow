@@ -1,7 +1,9 @@
 /**
- * UI-03：MainLayout 侧边栏分组 IA + 折叠态测试。
- * 覆盖：六大分组渲染与页面项归属（≤2 跳 IA）、折叠切换持久化到 localStorage、
+ * UI-03：MainLayout 侧边栏 IA-v2（五域：工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）
+ * 分组 IA + 折叠态测试。
+ * 覆盖：五域渲染与页面项归属、分组 aria-expanded 语义、折叠切换持久化到 localStorage、
  * 分组展开态持久化、折叠态下主题按钮仍可用（UI-02 适配）、ADMIN-only 过滤。
+ * 断言一律走可见文本 / aria-expanded / 菜单 DOM 顺序，不钉死 class 名或快照。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -67,75 +69,97 @@ function clickCollapseToggle() {
   fireEvent.click(screen.getByTestId('sider-toggle'));
 }
 
-/** 点击分组标题（antd 可点击节点为 .ant-menu-submenu-title，避开同名词叶子项） */
+/**
+ * 点击分组标题（antd 可点击节点为 .ant-menu-submenu-title，避开同名词叶子项）。
+ * 同时验证分组标题的 aria-expanded 真实翻转——不钉死 class 名。
+ */
 function clickGroup(label: string) {
+  const title = groupTitle(label);
+  const before = title.getAttribute('aria-expanded');
+  fireEvent.click(title);
+  expect(title.getAttribute('aria-expanded')).toBe(before === 'true' ? 'false' : 'true');
+}
+
+/** 按可见文本定位域分组标题（IA-v2 四大可折叠域） */
+function groupTitle(label: string): HTMLElement {
   const menu = document.querySelector('.ant-menu') as HTMLElement;
   const title = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-submenu-title'))
     .find((el) => el.textContent === label);
-  expect(title).toBeTruthy();
-  fireEvent.click(title!);
+  expect(title, `未找到侧栏域分组「${label}」`).toBeTruthy();
+  return title!;
 }
 
-describe('UI-03 侧边栏分组 IA（P1-6 新 IA）', () => {
-  it('渲染五个场景分组：自动化/辅助/节点/治理/系统', () => {
+/** 菜单内所有首层可见标题文本（含叶子与分组标题），用于顺序/可达断言 */
+function menuTitles(): string[] {
+  const menu = document.querySelector('.ant-menu') as HTMLElement;
+  return Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
+    .map((el) => el.textContent ?? '');
+}
+
+// IA-v2：ADMIN 侧栏 = 工作台（非分组直达）+ 四个可折叠业务域。
+const IA_GROUPS = ['执行中心', 'SOP 与模板', '资源', '系统'];
+
+describe('UI-03 侧边栏 IA-v2 五域（工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）', () => {
+  it('渲染五大业务域：工作台为一级直达项，其余四域为可折叠分组', () => {
     renderLayout();
-    for (const group of ['自动化', '辅助', '节点', '治理', '系统']) {
-      expect(screen.getByText(group)).toBeTruthy();
+    // 工作台是唯一非分组入口，恒可见；其余四域是分组标题、各自带 aria-expanded。
+    expect(screen.getByText('工作台')).toBeTruthy();
+    for (const group of IA_GROUPS) {
+      const title = groupTitle(group);
+      expect(title.getAttribute('aria-expanded')).not.toBeNull();
     }
   });
 
-  it('五个场景分组名称未被破坏（自动化/辅助/节点/治理/系统）', () => {
+  it('五域名称未被破坏且分组标题与叶子文案同源（可见文本断言）', () => {
     renderLayout();
-    const menu = document.querySelector('.ant-menu') as HTMLElement;
-    const titles = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
-      .map((el) => el.textContent);
-    for (const group of ['自动化', '辅助', '节点', '治理', '系统']) {
-      expect(titles).toContain(group);
+    const titles = menuTitles();
+    for (const domain of ['工作台', ...IA_GROUPS]) {
+      expect(titles).toContain(domain);
     }
   });
 
-  it('工作台在侧栏第一位（ADMIN：非分组入口先渲染，先于控制台）', () => {
+  it('工作台在侧栏第一位（非分组入口先于「执行中心」域）', () => {
     renderLayout();
-    const menu = document.querySelector('.ant-menu') as HTMLElement;
-    const titles = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
-      .map((el) => el.textContent);
+    const titles = menuTitles();
     const workbenchIdx = titles.indexOf('工作台');
-    const dashboardIdx = titles.indexOf('控制台');
+    const executionIdx = titles.indexOf('执行中心');
     expect(workbenchIdx).toBeGreaterThanOrEqual(0);
-    expect(dashboardIdx).toBeGreaterThanOrEqual(0);
-    expect(workbenchIdx).toBeLessThan(dashboardIdx);
+    expect(executionIdx).toBeGreaterThanOrEqual(0);
+    expect(workbenchIdx).toBeLessThan(executionIdx);
   });
 
-  it('高频直达入口（控制台/执行记录）不包折叠组，展开分组即见全部页面项', async () => {
+  it('展开四域后全部页面项可见；执行中心默认展开（aria-expanded）', async () => {
     renderLayout();
-    // 展开默认收起的分组（受控 openKeys——点击分组标题）；自动化组默认展开
-    for (const group of ['节点', '治理', '系统', '辅助']) {
+    // 执行中心默认展开，展开其余域即可见全量页面项。
+    expect(groupTitle('执行中心').getAttribute('aria-expanded')).toBe('true');
+    for (const group of ['SOP 与模板', '资源', '系统']) {
       clickGroup(group);
     }
-    // 一级页面项（分组内）——用菜单容器内标题节点断言，避开头部同名词干扰
-    const menu = document.querySelector('.ant-menu') as HTMLElement;
-    expect(menu).toBeTruthy();
-    // 直达一级入口 + 各分组页面项（管理员视角）；执行器包为 ADMIN-only，此处校验在列
-    const visible = ['控制台', '任务', '模板', '执行记录', '执行器', '执行器包', '应用', '注册中心', '用户', '项目', '审计', '通知', '设置', 'SOP', 'Agent 会话'];
+    // 新 IA 页面项：执行总览/任务/任务模板/执行记录/执行器/执行器包/应用/
+    // 注册中心/用户/项目/审计/通知/设置/SOP/Agent 会话/产物库/待办收件箱/能力治理/能力用量。
+    const visible = [
+      '工作台', '执行总览', '待办收件箱', '执行记录', '任务', '产物库', 'Agent 会话',
+      'SOP', '任务模板', '执行器', '执行器包', '应用', '注册中心',
+      '设置', '用户', '通知', '审计', '项目', '能力治理', '能力用量',
+    ];
     for (const page of visible) {
       await waitFor(() => {
-        const found = Array.from(menu.querySelectorAll<HTMLElement>('.ant-menu-title-content'))
-          .some((el) => el.textContent === page);
-        expect(found).toBe(true);
+        expect(menuTitles()).toContain(page);
       });
     }
   });
 
-  it('ADMIN-only 页面项对普通用户隐藏（分组内过滤）', () => {
+  it('ADMIN-only 页面项对普通用户隐藏（USER 外壳无分组，只保留平级直达项）', () => {
     useAuthStore.getState().setAuth('ui03-access', 'ui03-refresh', {
       id: 2, username: 'bob', role: 'user',
     });
     renderLayout();
-    // USER 外壳是四个平级直达项，没有 ADMIN 分组；admin-only 子项仍不应出现。
+    // USER 外壳是平级直达项，没有 ADMIN 分组；admin-only 子项仍不应出现。
     expect(screen.queryByText('审计')).toBeNull();
     expect(screen.queryByText('用户')).toBeNull();
     expect(screen.queryByText('通知')).toBeNull();
     expect(screen.queryByText('执行器包')).toBeNull();
+    expect(document.querySelector('.ant-menu-submenu-title')).toBeNull();
   });
 });
 
@@ -157,32 +181,36 @@ describe('UI-03 折叠态与持久化', () => {
     expect(readCollapsedPreference()).toBe(true);
   });
 
-  it('readMenuOpenKeys 过滤非法残留键并回退默认展开（自动化组）', () => {
-    expect(readMenuOpenKeys(['g-adm-work', 'g-adm-nodes', 'g-adm-system'])).toEqual(['g-adm-work']);
-    localStorage.setItem('autoflow-menu-open-keys', JSON.stringify(['g-adm-work', 'g-ghost', 42]));
-    expect(readMenuOpenKeys(['g-adm-work', 'g-adm-delivery', 'g-adm-nodes', 'g-adm-gov', 'g-adm-system'])).toEqual(['g-adm-work']);
+  it('readMenuOpenKeys 过滤非法残留键并回退默认展开（执行中心 g-adm-exec）', () => {
+    const validKeys = ['g-adm-exec', 'g-adm-sop', 'g-adm-res', 'g-adm-sys'];
+    // 无持久化 → 默认展开业务主域「执行中心」
+    expect(readMenuOpenKeys(validKeys)).toEqual(['g-adm-exec']);
+    // 合法新键保留、已下线旧键与非法类型（数字）被过滤
+    localStorage.setItem('autoflow-menu-open-keys', JSON.stringify(['g-adm-exec', 'g-adm-sop', 'g-ghost', 42]));
+    expect(readMenuOpenKeys(validKeys)).toEqual(['g-adm-exec', 'g-adm-sop']);
+    // 坏 JSON → 回退默认展开键
     localStorage.setItem('autoflow-menu-open-keys', 'not-json{');
-    expect(readMenuOpenKeys(['g-adm-work', 'g-adm-nodes'])).toEqual(['g-adm-work']);
+    expect(readMenuOpenKeys(validKeys)).toEqual(['g-adm-exec']);
   });
 
-  it('分组展开/收起持久化到 localStorage', async () => {
+  it('分组展开/收起持久化到 localStorage（执行中心默认展开，aria-expanded 同步）', async () => {
     renderLayout();
-    // 默认展开：自动化组。NAV-EXPAND-01：深链所属分组会在会话内被自动展开，
-    // 但**不写入持久化**——持久化层只反映用户动作；深链自动展开每次路由都会
-    // 重新应用，无需落盘。
-    expect(readMenuOpenKeys(['g-adm-work', 'g-adm-nodes', 'g-adm-delivery', 'g-adm-gov', 'g-adm-system']))
-      .toEqual(['g-adm-work']);
-    // 点击「自动化」收起 → 持久化不再含默认展开键
-    clickGroup('自动化');
+    // 默认展开执行中心。深链所属分组的自动展开只改内存态，不写持久化——
+    // 持久化层只反映用户动作。
+    expect(groupTitle('执行中心').getAttribute('aria-expanded')).toBe('true');
+    expect(readMenuOpenKeys(['g-adm-exec', 'g-adm-sop', 'g-adm-res', 'g-adm-sys']))
+      .toEqual(['g-adm-exec']);
+    // 点击收起执行中心 → 持久化不再含默认展开键
+    clickGroup('执行中心');
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('autoflow-menu-open-keys') || '[]');
-      expect(saved).not.toContain('g-adm-work');
+      expect(saved).not.toContain('g-adm-exec');
     });
-    // 再次点击「自动化」展开 → 持久化重新包含默认展开键
-    clickGroup('自动化');
+    // 再次点击展开 → 持久化重新包含默认展开键
+    clickGroup('执行中心');
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('autoflow-menu-open-keys') || '[]');
-      expect(saved).toContain('g-adm-work');
+      expect(saved).toContain('g-adm-exec');
     });
   });
 

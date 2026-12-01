@@ -88,6 +88,12 @@ describe('375 头部收敛：次要控件下沉「更多」下拉', () => {
     expect(screen.queryByTestId('lang-toggle')).toBeNull();
   });
 
+  it('面包屑首页图标链接具备可访问名（不再是无名图标链接）', () => {
+    mediaMatches = false;
+    renderLayout('/dashboard/audit');
+    expect(screen.getByRole('link', { name: /首页|Home/i })).toBeTruthy();
+  });
+
   it('打开更多菜单后，主题/语言/搜索条目均可读、可达', async () => {
     mediaMatches = true;
     renderLayout();
@@ -100,5 +106,22 @@ describe('375 头部收敛：次要控件下沉「更多」下拉', () => {
     // 搜索条目文案 = nav.search.aria；主题/语言条目至少带非空标签
     expect(items.some((t) => t === '全局搜索')).toBe(true);
     expect(items.every(Boolean)).toBe(true);
+  });
+
+  it('更多菜单具备受控 menu 语义，Esc 关闭后 aria-expanded=false 且焦点归还', async () => {
+    mediaMatches = true;
+    renderLayout();
+    const trigger = screen.getByTestId('header-more');
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    trigger.focus();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'));
+    expect(document.querySelector('.ant-dropdown-menu')).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });

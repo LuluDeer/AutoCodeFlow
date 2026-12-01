@@ -236,14 +236,14 @@ describe('UI-16 第四批：P2 页面读请求错误态', () => {
 
     renderPage(<DashboardPage />);
 
-    expect(await screen.findByText('控制台数据加载失败')).toBeTruthy();
+    expect(await screen.findByText('首页数据加载失败')).toBeTruthy();
     expect(screen.getByText('指标服务不可用')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /重试/ }));
 
     await waitFor(() => {
       expect(metricsApi.getSummary).toHaveBeenCalledTimes(2);
-      expect(screen.queryByText('控制台数据加载失败')).toBeNull();
+      expect(screen.queryByText('首页数据加载失败')).toBeNull();
     });
   });
 });

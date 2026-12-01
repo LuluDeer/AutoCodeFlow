@@ -163,7 +163,21 @@ describe('T3 — 亮色控件非文本对比度（WCAG 1.4.11 ≥3:1）', () => 
     const light = buildAntdTheme('light');
     // 主 token 保持品牌色（不新造 hex、不动 tokens.ts）——仅组件级覆盖生效
     expect(light.token?.colorPrimary).toBe('#22C55E');
-    expect(light.token?.colorSuccess).toBe('#22C55E');
+    // 2026-12-01：`colorSuccess` 不再等于品牌亮绿。全站 12 处 `token.colorSuccess`
+    // 都落在**文字/数字**上（成功率、心跳时效、建议 Cron），#22C55E 白底 2.28:1，
+    // 24px 数字按大文本档也要 ≥3:1（实测 executor-detail 62.5/55.0 只有 1.9–2.28）。
+    // 亮面收敛到 CTA 深绿：色相不变、白底 5.02:1；暗面仍取品牌绿（深底 7.25:1）。
+    // 这里断言语义**契约**而不是写死 hex：亮面必须 ≥4.5:1（文字档），暗面 ≥3:1。
+    for (const [mode, bg, need] of [
+      ['light', '#FFFFFF', 4.5],
+      ['dark', '#1A1E2F', 3],
+    ] as const) {
+      const c = buildAntdTheme(mode).token?.colorSuccess;
+      expect(c, `${mode}.colorSuccess 缺失`).toBeTruthy();
+      const r = contrast(c!, bg);
+      expect(r, `${mode}.colorSuccess ${c} on ${bg} 仅 ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(need);
+    }
+    expect(light.token?.colorSuccessText).toBeTruthy();
     const cases: [string, string | undefined][] = [
       ['Switch.colorPrimary', light.components?.Switch?.colorPrimary],
       ['Checkbox.colorPrimary', light.components?.Checkbox?.colorPrimary],

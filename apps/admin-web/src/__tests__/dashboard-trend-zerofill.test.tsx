@@ -41,12 +41,14 @@ describe('buildTrendSeries（A6 趋势补零，生产函数）', () => {
     }
   });
 
-  it('undefined（请求未回）与空数组：返回全零序列而非空数组（图表不空窗）', () => {
-    for (const input of [undefined, []] as const) {
-      const series = buildTrendSeries(input as never, 7);
-      expect(series).toHaveLength(7);
-      expect(series.every(p => p.success === 0 && p.failed === 0 && p.rate === null)).toBe(true);
-    }
+  it('undefined（读失败/未回）返回空序列，交给 TrendChart 占位——不是全零平线', () => {
+    expect(buildTrendSeries(undefined, 7)).toEqual([]);
+  });
+
+  it('空数组（读成功但空）补满日期轴：7 天全零、rate 全 null', () => {
+    const series = buildTrendSeries([], 7);
+    expect(series).toHaveLength(7);
+    expect(series.every(p => p.success === 0 && p.failed === 0 && p.rate === null)).toBe(true);
   });
 
   it('序列按时间升序（date 键保留 MM-DD 展示形态）', () => {

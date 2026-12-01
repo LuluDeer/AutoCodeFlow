@@ -23,10 +23,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 
 const compareVersions = vi.fn();
+const rollbackToVersion = vi.fn();
 vi.mock('../api/tasks', () => ({
   tasksApi: {
     versions: vi.fn().mockResolvedValue([]),
     compareVersions: (...a: unknown[]) => compareVersions(...a),
+    rollbackToVersion: (...a: unknown[]) => rollbackToVersion(...a),
   },
 }));
 vi.mock('../utils/toast', () => ({ message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
@@ -36,9 +38,11 @@ vi.mock('../utils/error', () => ({
 }));
 
 import { useTaskVersionRollback } from '../pages/task-detail/useTaskVersionRollback';
+import { message } from '../utils/toast';
 
 beforeEach(() => {
   compareVersions.mockReset();
+  rollbackToVersion.mockReset();
   vi.clearAllMocks();
 });
 
@@ -91,5 +95,44 @@ describe('R170：版本对比失败必须清掉上一次的差异（防回滚错
     });
     expect(result.current.versionDiffError).toBeNull();
     expect(result.current.versionDiff).toEqual({ changes: [] });
+  });
+});
+
+describe('P1/P2：慢响应、并发回滚、第三勾选', () => {
+  it('A↔B 慢响应晚于 C↔D 回来 ⇒ 旧 diff 被丢弃', async () => {
+    let resolveOld: (v: unknown) => void = () => undefined;
+    compareVersions
+      .mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }))
+      .mockResolvedValueOnce({ latest: true });
+    const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
+    act(() => result.current.setPickedVersionIds(['v1', 'v2']));
+    let oldPromise: Promise<void> = Promise.resolve();
+    act(() => { oldPromise = result.current.handleCompareVersions(); });
+    act(() => result.current.setPickedVersionIds(['v3', 'v4']));
+    await act(async () => { await result.current.handleCompareVersions(); });
+    expect(result.current.versionDiff).toEqual({ latest: true });
+    await act(async () => { resolveOld({ stale: true }); await oldPromise; });
+    expect(result.current.versionDiff).toEqual({ latest: true });
+  });
+
+  it('回滚在途重复确认 ⇒ 只发一次请求', async () => {
+    let resolveRollback: (v: unknown) => void = () => undefined;
+    rollbackToVersion.mockImplementationOnce(() => new Promise((r) => { resolveRollback = r; }));
+    const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
+    act(() => result.current.setRollbackTarget({ id: 'ver-1', version: 'v1' } as never));
+    let first: Promise<void> = Promise.resolve();
+    act(() => { first = result.current.handleRollbackConfirm(); });
+    await act(async () => { await result.current.handleRollbackConfirm(); });
+    expect(rollbackToVersion).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveRollback({}); await first; });
+    expect(result.current.rollingBack).toBe(false);
+  });
+
+  it('勾选第 3 个版本 ⇒ 提示并保留最近两个', () => {
+    const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
+    act(() => result.current.setPickedVersionIds(['v1', 'v2', 'v3']));
+    // 测试环境未加载 locales 时 t() 返回 key；生产/加载词条后返回中文。两者都证明走了同一条提示分支。
+    expect(message.warning).toHaveBeenCalledWith(expect.stringMatching(/taskDetail\.version\.pickLimit|最多同时勾选 2 个版本/));
+    expect(result.current.pickedVersionIds).toEqual(['v2', 'v3']);
   });
 });

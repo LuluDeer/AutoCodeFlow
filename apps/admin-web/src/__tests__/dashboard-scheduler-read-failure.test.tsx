@@ -23,8 +23,8 @@
  *    且页内错误块出现；
  * ③ 控制组：两路都成功 ⇒ 健康 Tag + 样本数 + **没有**错误块（证明①②不是恒显示的假绿）。
  *
- * Round4-P1：KPI/趋势/失败榜移入默认收起的「运行监控」区，但折叠只切 display、
- * 不卸载 DOM——本套件所有 testid、`—` 与 `0%` 断言口径不变。
+ * Round4-P1：KPI/趋势/失败榜现按 12 栏栅格默认全铺开——本套件所有 testid、
+ * `—` 与 `0%` 断言口径不变。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
@@ -239,7 +239,7 @@ describe('T1/T2 P1：failError / execError / summaryError 的读失败诚实性'
     expect(screen.getByText(/请点刷新重试/)).toBeTruthy();
   });
 
-  it('⑥ summaryError ⇒ KPI 显示 —，不渲染 0% 红色环', async () => {
+  it('⑥ summaryError ⇒ KPI 显示 —，不误渲染 0%', async () => {
     mockHealthy();
     mockedMetrics.getSummary.mockRejectedValue(new Error('summary 502'));
 
@@ -249,11 +249,10 @@ describe('T1/T2 P1：failError / execError / summaryError 的读失败诚实性'
     expect(screen.getByTestId('kpi-today-runs').textContent).toContain('—');
     expect(screen.getByTestId('kpi-running').textContent).toContain('—');
     expect(screen.getByTestId('kpi-success-rate').textContent).toContain('—');
-    expect(screen.getByTestId('kpi-success-rate').querySelector('.ant-progress')).toBeNull();
     expect(screen.getByTestId('kpi-success-rate').textContent).not.toContain('0%');
   });
 
-  it('⑦ 控制组：summary 读成功但 successRate=0 ⇒ 仍显示 0% 与进度环（真 0 不被吞）', async () => {
+  it('⑦ 控制组：summary 读成功但 successRate=0 ⇒ 仍显示 0%（真 0 不被吞）', async () => {
     mockHealthy();
     mockedMetrics.getSummary.mockResolvedValue({ ...summaryFixture, successRate: 0 } as never);
 
@@ -263,6 +262,6 @@ describe('T1/T2 P1：failError / execError / summaryError 的读失败诚实性'
     await waitFor(() => {
       expect(screen.getByTestId('kpi-success-rate').textContent).toContain('0%');
     });
-    expect(screen.getByTestId('kpi-success-rate').querySelector('.ant-progress')).not.toBeNull();
+    expect(screen.getByTestId('kpi-success-rate').textContent).not.toContain('—');
   });
 });

@@ -42,7 +42,12 @@ describe("R188（P3-7 / P3-8 / P3-9）· 危险操作的确认必须写明后果
   afterEach(() => vi.clearAllMocks());
 
   it("① P3-9：移动端删除任务的确认框**必须带**后果说明（与桌面端同一句）", () => {
-    const src = codeOnly(read("pages/TaskListPage.tsx"));
+    // 2026-12-01：移动端卡片视图外提成 `pages/task-list/mobileCards.tsx`
+    // （体量棘轮收口，行为零变更）。仍要求「桌面端词条 + 移动端 description」
+    // 在同一批源文件里成对出现，故把外提文件一并读入。
+    const src =
+      codeOnly(read("pages/TaskListPage.tsx")) +
+      codeOnly(read("pages/task-list/mobileCards.tsx"));
     // 移动端分支（`isMobile`）里的删除 Popconfirm 必须有 description
     const mobile = /isMobile[\s\S]*?deleteConfirm[\s\S]{0,400}?\/>\s*Popconfirm/.test(src)
       || /deleteConfirm[\s\S]{0,300}?description=/.test(src);
@@ -51,7 +56,11 @@ describe("R188（P3-7 / P3-8 / P3-9）· 危险操作的确认必须写明后果
   });
 
   it("② P3-7：终止**运行中**的执行必须有说明，且**不能**把 waiting 的说明挪走", () => {
-    const src = codeOnly(read("pages/ExecutionsPage.tsx"));
+    // 同上：列定义与移动卡片已外提到 `pages/executions/*`，一并读入。
+    const src =
+      codeOnly(read("pages/ExecutionsPage.tsx")) +
+      codeOnly(read("pages/executions/execTableColumns.tsx")) +
+      codeOnly(read("pages/executions/mobileCards.tsx"));
     // running 分支不再是 `undefined`
     expect(
       src,

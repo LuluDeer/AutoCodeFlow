@@ -48,14 +48,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/**
+ * IA-v2：附件入口收进 Composer「更多选项」折叠区（默认收起）。
+ * 先按真实用户路径展开（aria-expanded 翻转），再点击附件按钮。
+ * 注意 file input 挂在折叠区内，展开后才会 mount——spy 必须在展开之后绑。
+ */
+function openAttachments(): HTMLInputElement {
+  const more = screen.getByTestId('workbench-composer-more');
+  expect(more.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(more);
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  const attachBtn = screen.getByRole('button', { name: '附件' });
+  expect(attachBtn).toBeTruthy();
+  // file input 挂在折叠区内，展开后才 mount——必须在展开之后取节点。
+  return screen.getByTestId('workbench-composer-file') as HTMLInputElement;
+}
+
 describe('工作台附件：桌面桥与 Web 回退', () => {
   it('无桥或桥方法不全时 getDesktopBridge 返回 null，附件按钮保留 input 路径', () => {
     clearBridge();
     expect(getDesktopBridge()).toBeNull();
 
-    const { getByTestId } = render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
-    const input = getByTestId('workbench-composer-file');
-    const clickSpy = vi.spyOn(input as HTMLInputElement, 'click');
+    render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
+    const clickSpy = vi.spyOn(openAttachments(), 'click');
     fireEvent.click(screen.getByRole('button', { name: '附件' }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
@@ -66,9 +81,8 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
       getRecentAgentEvents: vi.fn(async () => []),
     };
 
-    const { getByTestId } = render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
-    const input = getByTestId('workbench-composer-file');
-    const clickSpy = vi.spyOn(input as HTMLInputElement, 'click');
+    render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
+    const clickSpy = vi.spyOn(openAttachments(), 'click');
     fireEvent.click(screen.getByRole('button', { name: '附件' }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
@@ -77,8 +91,8 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
     const pickLocalFiles = vi.fn(async () => [{ name: 'partial.txt', size: 4 }]);
     (window as unknown as { workbenchApi?: unknown }).workbenchApi = { pickLocalFiles };
 
-    const { getByTestId } = render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
-    const clickSpy = vi.spyOn(getByTestId('workbench-composer-file') as HTMLInputElement, 'click');
+    render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
+    const clickSpy = vi.spyOn(openAttachments(), 'click');
     fireEvent.click(screen.getByRole('button', { name: '附件' }));
 
     await screen.findByText('partial.txt');
@@ -96,10 +110,8 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
     ]);
     installBridge({ pickLocalFiles });
     const onSend = vi.fn();
-    const { container, getByTestId } = render(<WorkbenchComposer onSend={onSend} onCancel={vi.fn()} running={false} sending={false} />);
-    const input = getByTestId('workbench-composer-file');
-    const clickSpy = vi.spyOn(input as HTMLInputElement, 'click');
-
+    const { container } = render(<WorkbenchComposer onSend={onSend} onCancel={vi.fn()} running={false} sending={false} />);
+    const clickSpy = vi.spyOn(openAttachments(), 'click');
     fireEvent.click(screen.getByRole('button', { name: '附件' }));
     await screen.findByText('report.txt');
 
@@ -110,8 +122,8 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
     expect(container.textContent).toContain('preview-alpha');
     expect(container.querySelector('img')).toBeNull();
 
-    fireEvent.change(getByTestId('workbench-composer-input'), { target: { value: '分析附件' } });
-    fireEvent.click(getByTestId('workbench-send'));
+    fireEvent.change(screen.getByTestId('workbench-composer-input'), { target: { value: '分析附件' } });
+    fireEvent.click(screen.getByTestId('workbench-send'));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 
     const draft = onSend.mock.calls[0][0] as {

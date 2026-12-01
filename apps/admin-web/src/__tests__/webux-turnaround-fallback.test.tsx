@@ -86,11 +86,11 @@ afterEach(async () => {
 });
 
 describe('工作台降级横幅', () => {
-  it('polling + detail=null 仍显示降级横幅；LegacyFlow 默认折叠并标注 Advanced', () => {
+  it('polling + detail=null 仍显示降级横幅；双轨旧流程入口已移除', () => {
     // 切片 E1 后 WorkbenchPage 依赖 Router 上下文（useNavigate），渲染需包 MemoryRouter。
     render(<MemoryRouter><WorkbenchPage /></MemoryRouter>);
     expect(screen.getByText('实时连接暂不可用，已切换为定时刷新。')).toBeTruthy();
-    expect(screen.getByText('旧版草稿入口 / Advanced')).toBeTruthy();
-    expect(screen.getByText(/默认不呈现；仅在排查旧流程时展开/)).toBeTruthy();
+    expect(screen.queryByText('草稿流程入口')).toBeNull();
+    expect(screen.queryByText(/默认不呈现；仅在排查旧流程时展开/)).toBeNull();
   });
 });

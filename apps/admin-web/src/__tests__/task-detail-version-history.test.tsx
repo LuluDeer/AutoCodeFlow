@@ -172,6 +172,7 @@ describe('TaskDetailPage 版本历史 Drawer（A5）', () => {
     expect(vi.mocked(tasksApi.compareVersions)).toHaveBeenCalledWith('task-1', 'ver-2', 'ver-1');
 
     expect(await screen.findByText('版本差异')).toBeTruthy();
+    expect(screen.getByText('v2 → v1')).toBeTruthy();
     expect(screen.getByText('cronExpression')).toBeTruthy();
     expect(screen.getByText('0 1 * * *')).toBeTruthy();
     // 「0 2 * * *」同时是任务自身的 cron（信息页签）与 diff 新值——按计数断言
@@ -200,5 +201,32 @@ describe('TaskDetailPage 版本历史 Drawer（A5）', () => {
     );
     // 成功后刷新版本列表（第二次拉取）
     await waitFor(() => expect(vi.mocked(tasksApi.versions)).toHaveBeenCalledTimes(2));
+  });
+
+  it('P1：回滚在途三种关闭方式均无效', async () => {
+    // 永不结算的 fixture：只要请求在途，Modal 的取消/ESC/遮罩都必须失效。
+    vi.mocked(tasksApi.rollbackToVersion).mockReset()
+      .mockReturnValue(new Promise(() => undefined) as never);
+    vi.mocked(tasksApi.versions).mockReset().mockResolvedValue([
+      makeVersion({ id: 'ver-2', version: 'v2' }),
+    ] as never);
+
+    renderPage();
+    await openDrawer();
+    fireEvent.click(await screen.findByTestId('version-rollback-v2'));
+    await screen.findByText('确认回滚到 v2 ？');
+    fireEvent.click(screen.getByTestId('version-rollback-confirm'));
+
+    // 请求未结算：取消按钮 / ESC / 遮罩都不关闭。
+    await waitFor(() => expect(tasksApi.rollbackToVersion).toHaveBeenCalledTimes(1));
+    const cancel = screen.getByRole('button', { name: /取\s*消/ }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape', keyCode: 27 });
+    const mask = document.querySelector('.ant-modal-mask');
+    if (mask) fireEvent.click(mask);
+    expect(screen.queryByText('确认回滚到 v2 ？')).toBeTruthy();
+
+    expect(screen.queryByText('确认回滚到 v2 ？')).toBeTruthy();
   });
 });

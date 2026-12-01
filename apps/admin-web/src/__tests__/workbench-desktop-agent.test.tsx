@@ -133,7 +133,8 @@ describe('桌面 Agent 状态条', () => {
     const { container } = render(<DesktopAgentStrip />);
 
     expect(await screen.findByTestId('desktop-agent-strip')).toBeTruthy();
-    expect(screen.getByTestId('desktop-agent-executor').textContent).toContain('仅上下文可用');
+    // 桥是异步 resolve：先等文案落地，避免读到初始的「未命名执行器」占位。
+    await waitFor(() => expect(screen.getByTestId('desktop-agent-executor').textContent).toContain('仅上下文可用'));
     expect(screen.getByTestId('desktop-agent-events')).toBeTruthy();
     expect(screen.queryByTestId('desktop-agent-cancel')).toBeNull();
     expect(container.textContent).not.toContain('SECRET_TOKEN_SHOULD_NOT_RENDER');

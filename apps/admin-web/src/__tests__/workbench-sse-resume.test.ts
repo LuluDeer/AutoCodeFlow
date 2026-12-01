@@ -116,18 +116,32 @@ describe('useWorkbenchLiveSession 游标与重建', () => {
     expect(captured()[1].query()).toEqual({ fromSeq: 7 });
   });
 
-  it('waiting_input 不关流，终态才关流', async () => {
+  it('waiting_input 不关流，终态才关流（真实 event.kind 帧）', async () => {
     const { close } = setup();
     await act(async () => {});
     const first = captured()[0];
 
     act(() => {
-      first.events.status_changed({ data: JSON.stringify({ type: 'status_changed', seq: 4, status: 'waiting_input' }) });
+      first.events.event({
+        data: JSON.stringify({
+          seq: 4,
+          kind: 'status_changed',
+          payload: { status: 'waiting_input' },
+          createdAt: '2026-01-01T00:00:00.000Z',
+        }),
+      });
     });
     expect(close).not.toHaveBeenCalled();
 
     act(() => {
-      first.events.status_changed({ data: JSON.stringify({ type: 'status_changed', seq: 5, status: 'succeeded' }) });
+      first.events.event({
+        data: JSON.stringify({
+          seq: 5,
+          kind: 'status_changed',
+          payload: { status: 'succeeded' },
+          createdAt: '2026-01-01T00:00:01.000Z',
+        }),
+      });
     });
     expect(close).toHaveBeenCalledTimes(1);
   });

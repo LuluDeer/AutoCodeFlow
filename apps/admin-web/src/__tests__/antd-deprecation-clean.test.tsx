@@ -483,9 +483,14 @@ describe('静态守卫：Descriptions span 与 Drawer size 配置形态', () => 
   });
 
   it('ExecutorDetailPage：描述项用 span="filled"', () => {
-    const src = stripComments(read('src/pages/ExecutorDetailPage.tsx'));
-    expect(src).not.toMatch(NUMERIC_SPAN_ON_ITEM);
-    expect(src).toContain('span="filled"');
+    // 2026-12-01：执行器详情的属性卡被外提成 `executors/ExecutorBaseInfoCard.tsx`
+    // （体量棘轮收口，行为零变更）。守卫改扫**两个文件**：老位置若回潮写死
+    // 数字 span 仍要红，新位置必须出现 `span="filled"`。
+    const page = stripComments(read('src/pages/ExecutorDetailPage.tsx'));
+    const card = stripComments(read('src/pages/executors/ExecutorBaseInfoCard.tsx'));
+    expect(page).not.toMatch(NUMERIC_SPAN_ON_ITEM);
+    expect(card).not.toMatch(NUMERIC_SPAN_ON_ITEM);
+    expect(card).toContain('span="filled"');
   });
 
   it('ExecutionInfoCard（execution-detail 告警真实来源）：解释器块两项用 span="filled"', () => {

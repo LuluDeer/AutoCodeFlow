@@ -122,6 +122,16 @@ async function confirmPopconfirm(titleText: string) {
   });
 }
 
+/** 批量操作 Popconfirm 确认键：标题取 i18n 当前文案（缺词条时即 key，测试同样成立）。 */
+async function confirmBatchAction(i18nKey: string, count: number) {
+  const title = i18n.t(i18nKey, { count });
+  const anchor = await screen.findByText(title);
+  const layer = (anchor.closest('.ant-popover') ?? document.body) as HTMLElement;
+  const btns = Array.from(layer.querySelectorAll('button')) as HTMLButtonElement[];
+  expect(btns.length).toBeGreaterThan(0);
+  await act(async () => { fireEvent.click(btns[btns.length - 1]); });
+}
+
 beforeEach(() => {
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   cleanup();
@@ -210,6 +220,9 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
 
     expect(screen.getByText(/已选/)).toBeTruthy();
     fireEvent.click(findBtn(document.body, '批量触发')!);
+    // 二次确认：点按钮本身不发请求（防误点整页触发）。
+    expect(mockedTasks.batchTrigger).not.toHaveBeenCalled();
+    await confirmBatchAction('taskList.batchTrigger.ask', 2);
     await waitFor(() => {
       expect(mockedTasks.batchTrigger).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
@@ -228,12 +241,13 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(rowCheckbox(1));
     fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 2);
     await waitFor(() => {
       expect(mockedTasks.batchPause).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
   });
 
-  it('部分失败必须如实暴露，且不清空选择（回归：此前静默报成功）', async () => {
+  it('部分失败必须如实暴露，且选中集收敛为失败 id（回归：重试不得重跑成功项）', async () => {
     // 2 项里 1 项被后端拒绝——HTTP 200，失败藏在 payload 里
     mockedTasks.batchPause.mockResolvedValue([
       { id: 'task-1' },
@@ -244,14 +258,23 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(rowCheckbox(1));
     fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 2);
 
-    // 关键断言：仍有失败项 → 不能清空选择（旧实现无条件清空 + 只报成功）
+    // 关键断言：仍有失败项 → 选中集必须只剩失败 id（旧实现保留全部，重试会
+    // 把已成功的 task-1 再次暂停）。
     await waitFor(() => {
       expect(mockedTasks.batchPause).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
-    // 给 toast 一个渲染机会
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByText(/已选/)).toBeTruthy();
+    await waitFor(() => {
+      const span = screen.getByText('取消选择');
+      const bar = (span.parentElement?.parentElement ?? span) as HTMLElement;
+      expect(bar.textContent).toContain('已选 1 项');
+    });
+    fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 1);
+    await waitFor(() => {
+      expect(mockedTasks.batchPause).toHaveBeenLastCalledWith(['task-2']);
+    });
   });
 
   it('批量触发失败 → 错误 toast（getErrMsg 提取响应 message）', async () => {
@@ -262,6 +285,7 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     await screen.findAllByText(/备份\s*任务|巡检任务/);
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(findBtn(document.body, '批量触发')!);
+    await confirmBatchAction('taskList.batchTrigger.ask', 1);
     await waitFor(() => {
       expect(screen.getByText('批量触发被拒：并发上限')).toBeTruthy();
     });

@@ -349,6 +349,7 @@ describe('SopsPage UX 边界（首载失败态 / 草稿标题必填）', () => {
         .mockRejectedValueOnce(
           Object.assign(new Error('conflict'), {
             response: {
+              status: 409,
               data: {
                 errorCode: 'SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS',
                 params: { slug: 'demo', count: 1 },
@@ -396,6 +397,7 @@ describe('SopsPage UX 边界（首载失败态 / 草稿标题必填）', () => {
         .mockRejectedValue(
           Object.assign(new Error('conflict'), {
             response: {
+              status: 409,
               data: {
                 errorCode: 'SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS',
                 params: { slug: 'demo', count: 1 },

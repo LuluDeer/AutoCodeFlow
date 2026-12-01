@@ -19,6 +19,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 import RetryReleaseButton from '../components/audit/RetryReleaseButton';
 import { auditApi } from '../api/audit';
+import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 import AuditLogPage from '../pages/audit';
 import { client } from '../api/client';
@@ -77,6 +78,20 @@ function renderButton(reason: string, onDone: () => void = vi.fn()) {
 
 const button = () => screen.queryByTestId('retry-release-button') as HTMLButtonElement | null;
 
+async function openConfirm() {
+  const spy = vi.spyOn(confirmModal, 'confirm');
+  fireEvent.click(button()!);
+  await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+  return spy;
+}
+
+async function clickConfirmed() {
+  const spy = await openConfirm();
+  await act(async () => {
+    await spy.mock.calls[0][0].onOk?.();
+  });
+}
+
 beforeEach(() => {
   mockedAudit.retryRelease.mockReset().mockResolvedValue({
     retried: true,
@@ -109,9 +124,16 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     expect(mockedAudit.retryRelease).not.toHaveBeenCalled();
   });
 
-  it('③ 点击 ⇒ auditApi.retryRelease(approvalKey, reason)：参数逐位正确且只调一次', async () => {
+  it('③ 取消确认不发请求；确认 ⇒ auditApi.retryRelease(approvalKey, reason) 参数逐位正确', async () => {
     renderButton('dependency_unavailable');
-    fireEvent.click(button()!);
+    const spy = await openConfirm();
+    expect(String(spy.mock.calls[0][0].title)).toMatch(/audit\.retryRelease\.confirm|确认重试发布/);
+    spy.mock.calls[0][0].onCancel?.();
+    expect(mockedAudit.retryRelease).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await spy.mock.calls[0][0].onOk?.();
+    });
     await waitFor(() => {
       expect(mockedAudit.retryRelease).toHaveBeenCalledTimes(1);
     });
@@ -124,7 +146,7 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
   it('④ published=true ⇒ message.success + onDone，且不再重复调用 API', async () => {
     const onDone = vi.fn();
     renderButton('sop_not_found', onDone);
-    fireEvent.click(button()!);
+    await clickConfirmed();
     await waitFor(() => {
       expect(mockedMessage.success).toHaveBeenCalledTimes(1);
       expect(onDone).toHaveBeenCalledTimes(1);
@@ -141,7 +163,7 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     } as never);
     const onDone = vi.fn();
     renderButton('content_changed', onDone);
-    fireEvent.click(button()!);
+    await clickConfirmed();
     await waitFor(() => {
       expect(mockedMessage.warning).toHaveBeenCalled();
       expect(onDone).toHaveBeenCalledTimes(1);
@@ -156,13 +178,15 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     );
     const onDone = vi.fn();
     renderButton('approval_not_consumed', onDone);
-    fireEvent.click(button()!);
+    const spy = await openConfirm();
+    void spy.mock.calls[0][0].onOk?.();
 
     await waitFor(() => {
       expect(mockedAudit.retryRelease).toHaveBeenCalledTimes(1);
       expect(button()!.disabled).toBe(true);
     });
     fireEvent.click(button()!);
+    await waitFor(() => expect(confirmModal.confirm).toHaveBeenCalledTimes(1));
     expect(mockedAudit.retryRelease).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
 
@@ -176,7 +200,7 @@ describe('RetryReleaseButton 白名单闸门与点击路径', () => {
     const onDone = vi.fn();
     mockedAudit.retryRelease.mockRejectedValue({ response: { status: 400 } });
     renderButton('dependency_unavailable', onDone);
-    expect(() => fireEvent.click(button()!)).not.toThrow();
+    await clickConfirmed();
     await waitFor(() => expect(mockedMessage.error).toHaveBeenCalledTimes(1));
     expect(mockedMessage.success).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();

@@ -9,18 +9,25 @@
  *   · SSO 可用性检测失败给提示与重试入口
  *   · AI 分析空结果不谎报「分析完成」
  */
+import { useCallback } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { renderWorkbenchWithLegacy } from './workbench-legacy-helper';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '../i18n';
 import { isAdminOnlyRoute, menuRoutes, paletteRoutes } from '../routes/route-registry';
 import { useAuthStore } from '../store/auth';
-import WorkbenchPage from '../pages/WorkbenchPage';
 import LoginPage from '../pages/LoginPage';
 import CommandPalette from '../components/CommandPalette';
-import { previewPlan, commitPlan, createWorkbenchSession, getWorkbenchSession } from '../api/workbench';
+import WorkbenchSubmitSection from '../components/workbench/WorkbenchSubmitSection';
+import WorkbenchSessionPanel from '../components/workbench/WorkbenchSessionPanel';
+import { useWorkbenchForm } from '../hooks/workbench-form';
+import {
+  readWorkbenchAnchor,
+  sessionAnchor,
+  useWorkbenchSession,
+} from '../hooks/useWorkbenchSession';
+import { createWorkbenchSession, getWorkbenchSession, listWorkbenchSessions } from '../api/workbench';
 import { authApi } from '../api/auth';
 import { tasksApi } from '../api/tasks';
 import { executorsApi } from '../api/executors';
@@ -46,6 +53,12 @@ vi.mock('../api/workbench', () => ({
   commitPlan: vi.fn(),
   createWorkbenchSession: vi.fn(),
   getWorkbenchSession: vi.fn(),
+  listWorkbenchSessions: vi.fn(),
+  createWorkbenchChatSession: vi.fn(),
+  postWorkbenchMessage: vi.fn(),
+  cancelWorkbenchSession: vi.fn(),
+  decideWorkbenchApproval: vi.fn(),
+  convertSessionToSop: vi.fn(),
 }));
 vi.mock('../api/auth', () => ({
   authApi: {
@@ -86,41 +99,32 @@ describe('共享路由注册表：侧栏与命令面板角色口径一致', () =
   });
 });
 
-describe('WORK-BUSINESS：Workbench 提交成功后的诚实 CTA', () => {
-  const okResult = {
-    card: { title: '每周汇总', triggerText: '每周', capabilityHints: [], acceptanceText: '', budget: { maxTurns: 5 } },
-    checks: [{ field: 'goal', status: 'ok', message: 'ok' }],
-    eligible: true, cardHash: 'h', policyGeneration: 'p',
-  };
+describe('WORK-BUSINESS：提交结果按角色诚实展示', () => {
   const commitOk = { sopId: 'sop-1', slug: 'slug-1', status: 'draft', approvalStatus: 'submitted' } as never;
-  const btn = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement;
 
-  // 新 IA：LegacyFlow 默认折叠，提交结果与 CTA 位于展开后的 Advanced/LegacyFlow。
-  // 语义按 WorkbenchSubmitSection 现状核验：USER 不出现 /sops（显示 workbench-submitted-for-review），
-  // ADMIN submitted 保留 /sops?sop= 深链；文案/结构适配在 helper，断言语义不变。
-
-  async function submit(role: string) {
-    useAuthStore.setState({ user: { id: 1, username: 'u', role } });
-    vi.mocked(previewPlan).mockReset().mockResolvedValue(okResult as never);
-    vi.mocked(commitPlan).mockReset().mockResolvedValue(commitOk);
-    renderWorkbenchWithLegacy(<WorkbenchPage />);
-    fireEvent.change(screen.getByPlaceholderText(zhDict['workbench.goal.placeholder']), { target: { value: '目标' } });
-    fireEvent.click(btn(zhDict['workbench.preview.action']));
-    await screen.findByText(okResult.card.title);
-    fireEvent.click(btn(zhDict['workbench.confirm.action']));
-    await screen.findByTestId('workbench-commit-success');
+  // 单一流程不再有旧版 commit UI；直接渲染展示组件，保留角色/权限语义断言。
+  function renderResult(isAdmin: boolean) {
+    render(
+      <WorkbenchSubmitSection
+        commitResult={commitOk}
+        approvalStatus="submitted"
+        approvalKey="apr-sop-1"
+        isAdmin={isAdmin}
+        sessionAction={null}
+      />,
+    );
   }
 
-  it('USER：不出现 /sops 链接，显示「已提交审阅、草稿未运行」', async () => {
-    await submit('user');
+  it('USER：不出现 /sops 链接，显示「已提交审阅、草稿未运行」', () => {
+    renderResult(false);
     expect(document.querySelector('a[href^="/sops"]')).toBeNull();
     const notice = screen.getByTestId('workbench-submitted-for-review');
     expect(notice.textContent).toContain('已提交审阅');
     expect(notice.textContent).toContain('尚未运行');
   });
 
-  it('ADMIN：保留原 /sops 深链（不回归既有行为）', async () => {
-    await submit('admin');
+  it('ADMIN：保留原 /sops 深链（不回归既有行为）', () => {
+    renderResult(true);
     expect(document.querySelector('a[href="/sops?sop=sop-1"]')).toBeTruthy();
   });
 });
@@ -174,19 +178,41 @@ describe('SSO 可用性失败：提示 + 重试', () => {
   });
 });
 
-describe('WORK-BUSINESS / Writer B：运行我的草稿（受限起草会话）', () => {
-  const okResult = {
-    card: { title: '每周汇总', triggerText: '每周', capabilityHints: [], acceptanceText: '', budget: { maxTurns: 5 } },
-    checks: [{ field: 'goal', status: 'ok', message: 'ok' }],
-    eligible: true, cardHash: 'abcdef0123456789', policyGeneration: 'p',
-  };
-  const commitOk = { sopId: 'sop-1', slug: 'slug-1', status: 'draft', approvalStatus: 'submitted' } as never;
-  const btn = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement;
+describe('WORK-BUSINESS / Writer B：草稿锚点启动受限起草会话', () => {
+  function seedAnchors() {
+    window.localStorage.setItem('workbench.commitResult', JSON.stringify({
+      sopId: 'sop-1', slug: 'slug-1', status: 'draft',
+      approvalStatus: 'submitted', approvalKey: 'apr-sop-1',
+    }));
+    window.localStorage.setItem('workbench.previewSnapshot', JSON.stringify({
+      cardHash: 'abcdef0123456789',
+      result: {
+        card: { title: '每周汇总', triggerText: '每周', capabilityHints: [], acceptanceText: '', budget: { maxTurns: 5 } },
+        checks: [{ field: 'goal', status: 'ok', message: 'ok' }],
+        eligible: true, cardHash: 'abcdef0123456789', policyGeneration: 'p',
+      },
+      submittedInput: { goal: '目标', cadence: 'daily' },
+    }));
+  }
 
-  async function submittedPage(role = 'user') {
-    useAuthStore.setState({ user: { id: 1, username: 'u', role } });
-    vi.mocked(previewPlan).mockReset().mockResolvedValue(okResult as never);
-    vi.mocked(commitPlan).mockReset().mockResolvedValue(commitOk);
+  function StartProbe() {
+    const form = useWorkbenchForm();
+    const anchor = sessionAnchor(form.commitResult, form.result?.cardHash, form.submittedInput?.goal) ?? readWorkbenchAnchor();
+    const ctl = useWorkbenchSession(useCallback(() => anchor, [anchor]));
+    return (
+      <div>
+        <button type="button" data-testid="probe-start" onClick={() => void ctl.start()}>start</button>
+        <div data-testid="probe-error">{ctl.error}</div>
+        {ctl.session ? <WorkbenchSessionPanel session={ctl.session} /> : null}
+      </div>
+    );
+  }
+
+  function renderProbe() {
+    window.localStorage.clear();
+    window.history.replaceState({}, '', '/workbench');
+    seedAnchors();
+    useAuthStore.setState({ user: { id: 1, username: 'u', role: 'user' } });
     vi.mocked(createWorkbenchSession).mockReset().mockResolvedValue({ sessionId: 'sess-1', status: 'pending' });
     vi.mocked(getWorkbenchSession).mockReset().mockResolvedValue({
       sessionId: 'sess-1', kind: 'sop_authoring', status: 'running', createdBy: 1,
@@ -195,37 +221,29 @@ describe('WORK-BUSINESS / Writer B：运行我的草稿（受限起草会话）'
       toolCallCount: 2, approvals: { pending: 1, approved: 0, denied: 0 },
       artifacts: [{ id: 'a1', name: 'report.md', size: 100, createdAt: '2026-01-01T00:00:00Z' }],
     } as never);
-    renderWorkbenchWithLegacy(<WorkbenchPage />);
-    fireEvent.change(screen.getByPlaceholderText(zhDict['workbench.goal.placeholder']), { target: { value: '目标' } });
-    fireEvent.click(btn(zhDict['workbench.preview.action']));
-    await screen.findByText(okResult.card.title);
-    fireEvent.click(btn(zhDict['workbench.confirm.action']));
-    await screen.findByTestId('workbench-commit-success');
+    vi.mocked(listWorkbenchSessions).mockReset().mockResolvedValue({ items: [], total: 0 });
+    render(<MemoryRouter><StartProbe /></MemoryRouter>);
   }
 
-  it('提交后显示运行按钮；点击调用 createSession（sopId/goal/hash）并展示会话面板', async () => {
-    await submittedPage('user');
-    const runBtn = screen.getByTestId('workbench-run-draft');
-    expect(runBtn).toBeTruthy();
-    fireEvent.click(runBtn);
+  it('点击启动调用 createSession（sopId/goal/hash）并展示会话事实', async () => {
+    renderProbe();
+    fireEvent.click(screen.getByTestId('probe-start'));
     await screen.findByTestId('workbench-session-panel');
     expect(vi.mocked(createWorkbenchSession)).toHaveBeenCalledWith({
       sopId: 'sop-1', goal: '目标', expectedCardHash: 'abcdef0123456789',
     });
-    // 产品改造：创建会话请求体不再带 kind；严格参数断言之外再显式锁死缺席。
     expect(vi.mocked(createWorkbenchSession).mock.calls[0][0]).not.toHaveProperty('kind');
     expect(screen.getByTestId('workbench-session-id').textContent).toContain('sess-1');
     expect(screen.getByTestId('workbench-session-tool-calls').textContent).toContain('2');
     expect(screen.getByTestId('workbench-session-artifacts').textContent).toContain('report.md');
   });
 
-  it('创建失败（403）显示纯语言错误 + 重试按钮，点击重试再次调用', async () => {
-    await submittedPage('user');
+  it('创建失败（403）显示纯语言错误，重试再次调用', async () => {
+    renderProbe();
     vi.mocked(createWorkbenchSession).mockRejectedValueOnce({ __status: 403 });
-    fireEvent.click(screen.getByTestId('workbench-run-draft'));
-    await screen.findByTestId('workbench-session-retry');
-    expect(document.body.textContent).toContain('属于其他用户');
-    fireEvent.click(screen.getByTestId('workbench-session-retry'));
+    fireEvent.click(screen.getByTestId('probe-start'));
+    await vi.waitFor(() => expect(screen.getByTestId('probe-error').textContent).toContain('属于其他用户'));
+    fireEvent.click(screen.getByTestId('probe-start'));
     await vi.waitFor(() => expect(vi.mocked(createWorkbenchSession).mock.calls.length).toBe(2));
   });
 });

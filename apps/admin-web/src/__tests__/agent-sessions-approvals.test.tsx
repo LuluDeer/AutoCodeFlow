@@ -35,6 +35,7 @@ vi.mock('../api/agent', () => ({
     grantApproval: vi.fn(),
     denyApproval: vi.fn(),
     exportSession: vi.fn(),
+    listPendingApprovals: vi.fn(),
   },
   AGENT_SESSION_STATUSES: [
     'pending',
@@ -235,6 +236,24 @@ beforeEach(() => {
     wallClockMs: 60000,
     maxToolCalls: 20,
   });
+  // 列表徽标读「全库待审批单」；默认与 listApprovals 一致，s-wait 确有 pending 单。
+  vi.mocked(agentApi.listPendingApprovals).mockReset().mockResolvedValue({
+    items: [{
+      approvalKey: 'apr-s-wait-1700000000000',
+      sessionId: 's-wait',
+      sessionTitle: 'session-s-wait',
+      toolName: 'task_restart',
+      reason: 'write 类操作需要人工点头',
+      createdAt: '2026-01-01T00:00:00Z',
+      preview: null,
+      argsDigest: null,
+    }],
+    total: 1,
+    sessionTotal: 1,
+    returned: 1,
+    truncated: false,
+    degraded: false,
+  } as never);
 });
 
 afterEach(() => {
@@ -263,8 +282,23 @@ describe('A1 审批闭环：详情抽屉「审批单」区块', () => {
     // 未处置的 decidedBy/decidedAt 呈现占位
     expect(screen.getByText('批 准')).toBeTruthy();
     expect(screen.getByText('拒 绝')).toBeTruthy();
-    // waiting_input 行有「等待审批」徽标
+    // waiting_input 且有 pending 审批单的行有「等待审批」徽标
     expect(screen.getAllByText('等待审批').length).toBeGreaterThan(0);
+  });
+
+  it('auto-resume 造成的 waiting_input 无待审批单时不显示「等待审批」徽标', async () => {
+    vi.mocked(agentApi.list).mockResolvedValue({
+      items: [sessionOf('s-auto', 'waiting_input', '模型瞬时错误后自动续跑')],
+      total: 1,
+    });
+    vi.mocked(agentApi.listApprovals).mockResolvedValue([]);
+    vi.mocked(agentApi.listPendingApprovals).mockResolvedValue({
+      items: [], total: 0, sessionTotal: 0, returned: 0, truncated: false, degraded: false,
+    } as never);
+    renderPage();
+    await screen.findByText('session-s-auto');
+    await waitFor(() => expect(agentApi.listPendingApprovals).toHaveBeenCalled());
+    expect(screen.queryAllByText('等待审批').length).toBe(0);
   });
 
   it('已执行单展示执行时刻，granted 卡住的单展示占位（可区分「批准了但没执行」）', async () => {

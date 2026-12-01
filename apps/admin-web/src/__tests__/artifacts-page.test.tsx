@@ -11,6 +11,7 @@ import { MemoryRouter } from 'react-router-dom';
 import ArtifactsPage from '../pages/ArtifactsPage';
 import { useAllTasksForNames, useArtifactsIndex, useApplicationsList } from '../api/queries';
 import { artifactsApi } from '../api/artifacts';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { message } from '../utils/toast';
 import '../i18n';
 
@@ -26,6 +27,7 @@ vi.mock('../api/artifacts', () => ({
     fetchBlob: vi.fn(),
   },
 }));
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 const g = globalThis as Record<string, unknown>;
 if (!g.ResizeObserver) {
@@ -74,6 +76,7 @@ const envelope = (rows: typeof ROW[], total = rows.length) => ({
 
 beforeEach(() => {
   refetch.mockReset();
+  vi.mocked(useIsMobile).mockReturnValue(false);
   vi.mocked(useApplicationsList).mockReturnValue({ data: [APP] } as never);
   vi.mocked(useAllTasksForNames).mockReturnValue({ data: { items: [TASK] } } as never);
   vi.mocked(useArtifactsIndex).mockReturnValue({
@@ -332,5 +335,44 @@ describe('ArtifactsPage URL 预填', () => {
     );
     // showTotal 文案携带真实过滤后总数 37
     expect(await screen.findByText('共 37 条')).toBeTruthy();
+  });
+});
+
+describe('ArtifactsPage 移动端分页 / 更新中', () => {
+  it('移动卡片列表渲染同一套 Pagination + showTotal，可翻到第 2 页', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      ...ROW, id: `row-${i}`, name: `artifact-${i}.csv`,
+    }));
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope(rows, 37),
+      isLoading: false, isFetching: false, isError: false, error: null, refetch,
+    } as never);
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('共 37 条')).toBeTruthy();
+    const page2 = document.querySelector('.ant-pagination-item-2') as HTMLElement;
+    expect(page2).toBeTruthy();
+    fireEvent.click(page2.querySelector('a') ?? page2);
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })),
+    );
+  });
+
+  it('筛选/翻页期间 isFetching 驱动 loading，保留旧结果同时提示更新中', async () => {
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW], 1),
+      isLoading: false, isFetching: true, isError: false, error: null, refetch,
+    } as never);
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('report.csv')).toBeTruthy();
+    expect(document.querySelector('.ant-spin-spinning')).toBeTruthy();
   });
 });

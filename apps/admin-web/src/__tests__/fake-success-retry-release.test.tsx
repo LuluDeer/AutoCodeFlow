@@ -3,9 +3,10 @@
  * 组件级（内存替身）：HTTP 边界 mock 在 api/audit。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import RetryReleaseButton from '../components/audit/RetryReleaseButton';
 import { auditApi } from '../api/audit';
+import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 
 vi.mock('../api/audit', async (importOriginal) => ({
@@ -26,6 +27,15 @@ function renderButton(): void {
   render(<RetryReleaseButton approvalKey={KEY} reason={REASON} />);
 }
 
+async function clickConfirmed() {
+  const spy = vi.spyOn(confirmModal, 'confirm');
+  fireEvent.click(screen.getByTestId('retry-release-button'));
+  await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    await spy.mock.calls[0][0].onOk?.();
+  });
+}
+
 beforeEach(() => {
   mockedAudit.retryRelease.mockReset();
   mockedMessage.success.mockReset();
@@ -41,7 +51,7 @@ describe('重试发布诚实化', () => {
       retried: true, published: false, reason: REASON,
     } as never);
     renderButton();
-    fireEvent.click(screen.getByTestId('retry-release-button'));
+    await clickConfirmed();
 
     await waitFor(() => expect(mockedMessage.success).not.toHaveBeenCalled());
     await waitFor(() => expect(mockedMessage.warning).toHaveBeenCalledTimes(1));
@@ -52,7 +62,7 @@ describe('重试发布诚实化', () => {
   it('published:true ⇒ 才弹成功 toast，且不弹未发布提示', async () => {
     mockedAudit.retryRelease.mockResolvedValue({ retried: true, published: true } as never);
     renderButton();
-    fireEvent.click(screen.getByTestId('retry-release-button'));
+    await clickConfirmed();
 
     await waitFor(() => expect(mockedMessage.success).toHaveBeenCalledTimes(1));
     expect(mockedMessage.warning).not.toHaveBeenCalled();

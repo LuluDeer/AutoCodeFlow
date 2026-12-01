@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../store/auth';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Modal } from '../utils/modal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskFormPage from '../pages/TaskFormPage';
 import { tasksApi } from '../api/tasks';
@@ -122,14 +123,17 @@ function optionRowOf(name: string) {
 }
 
 const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const renderPage = () =>
+const renderPage = (client: QueryClient = testQueryClient) =>
   render(
-    <QueryClientProvider client={testQueryClient}>
+    <QueryClientProvider client={client}>
       <TaskFormPage />
     </QueryClientProvider>,
   );
 
 beforeEach(() => {
+  // 本轮 codeSource 入草稿后，前序用例切 zip 会写 localStorage 草稿；不清则本用例
+  // mount 时恢复成 zip 来源，git 默认的应用下拉 placeholder 找不到。
+  localStorage.clear();
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   vi.mocked(executorsApi.list).mockReset().mockResolvedValue([] as never);
   vi.mocked(executorsApi.getGroups).mockReset().mockResolvedValue([] as never);
@@ -142,6 +146,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 命令式确认弹窗是全局单例：切 zip 来源前若弹了损失预告未确认，会残留到下一个用例
+  // 并遮住应用下拉 ⇒ 显式清理（仓库既有 agent-sessions 测试同款范式）。
+  Modal.destroyAll();
   cleanup();
 });
 
@@ -265,7 +272,9 @@ describe('APP-SELECT-01 zip 分支健康语义（active/deploying/failed）', ()
   }, 20_000);
 
   it('部署绑定分支不禁用 deploying/failed（绑定关系与代码来源正交）', async () => {
-    renderPage();
+    // 用独立 QueryClient：前序 zip 分支用例会在共享 client 缓存 application_zip 的
+    // codeSource 派生 query，导致本用例默认 git 来源的应用下拉 placeholder 找不到。
+    renderPage(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await openBindAppDropdown('healthy-app');
 
     expect(optionRowOf('deploying-app').className).not.toContain('ant-select-item-option-disabled');

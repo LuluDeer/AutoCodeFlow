@@ -148,13 +148,42 @@ describe('AgentSessionCreateModal', () => {
     });
   });
 
-  it('不把 chat 的必填规则套给其他会话类型', async () => {
+  it('非 chat 也必须给出目标：空目标被字段级拦住，写 question 后才可提交', async () => {
     const { onCreated } = renderModal();
     fireEvent.mouseDown(screen.getByLabelText('会话类型'));
     fireEvent.click(await screen.findByText('事件处置', { selector: '.ant-select-item-option-content' }));
     submit();
-    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
-    expect(agentApi.create).toHaveBeenCalledExactlyOnceWith({ kind: 'incident' });
+    expect(screen.getByRole('alert').textContent).toContain('请说明想让 Agent 做什么');
+    expect(screen.getByLabelText<HTMLTextAreaElement>(QUESTION).getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByLabelText(QUESTION));
+    expect(agentApi.create).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    fill(QUESTION, '  处理昨晚的部署失败  ');
+    submit();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith(created.id));
+    expect(agentApi.create).toHaveBeenCalledExactlyOnceWith({
+      kind: 'incident', context: { question: '处理昨晚的部署失败' },
+    });
+  });
+
+  it('取消时清空未提交草稿，再次打开不残留上一轮输入', () => {
+    const { trigger, onClose } = renderModal();
+    fill(QUESTION, '不要保留我');
+    fill('标题', '临时标题');
+    toggleAdvanced();
+    fill(CONTEXT, '{"taskId":7}');
+    fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: /取\s*消/ }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(QUESTION).value).toBe('');
+    expect(screen.getByLabelText<HTMLInputElement>('标题').value).toBe('');
+    // destroyOnHidden 只卸载内容；draft 必须显式重置，否则这里会残留 JSON。
+    toggleAdvanced();
+    expect(screen.getByLabelText<HTMLTextAreaElement>(CONTEXT).value).toBe('');
+    expect(agentApi.create).not.toHaveBeenCalled();
   });
 
   it('即使有自然语言问题也不丢弃无效 JSON 或覆盖无效的 question', () => {
