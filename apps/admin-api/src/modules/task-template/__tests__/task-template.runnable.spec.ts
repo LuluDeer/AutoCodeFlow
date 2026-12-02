@@ -443,6 +443,33 @@ describe("官方模板行为：glueSource 真能跑", () => {
     expect(res.status).not.toBe(0);
     expect(res.stdout + res.stderr).toContain("拒绝操作受保护目录");
   });
+
+  it("log_cleanup：cwd 的 realpath 等价路径同样按受保护目录拒绝（/var ↔ /private/var）", async () => {
+    // macOS 上 mkdtemp 返回词法 /var/...，其 realpath 是 /private/var/...，而 Node
+    // 的 process.cwd() 已是 /private/var/...。只做词法比较时「params.dir 与 cwd 是
+    // 同一目录」会被漏判 ⇒ 脚本不按受保护目录拒绝，而是继续 readdir/lstat 并把
+    // cwd 里的文件名/大小/时间打进日志（删除分支另有 demo-root 前缀兜底，所以这里
+    // 断言的是「拒绝」契约本身，而不是 victim 被删）。
+    const lexicalWork = makeTempDir("acf-cleanup-cwd-real-");
+    const victim = path.join(lexicalWork, "victim.log");
+    fs.writeFileSync(victim, "keep\n");
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    fs.utimesSync(victim, old, old);
+
+    const res = await runNodeGlue(glueOf("log_cleanup"), {
+      // cwd 用 realpath 形态（子进程 process.cwd() 即此形态），params.dir 用词法
+      // 形态：两者指向同一目录，必须按受保护目录拒绝（而非继续扫描/删除）。
+      cwd: fs.realpathSync(lexicalWork),
+      params: { dir: lexicalWork, dryRun: false },
+    });
+
+    expect(res.stdout + res.stderr).toContain("拒绝操作受保护目录");
+    expect(res.status).not.toBe(0);
+    // 受保护目录不允许被扫描：拒绝时不应出现 expired 列表。
+    expect(res.stdout).not.toContain("expired=");
+    // 兜底：无论走哪条分支，victim 都不允许被删。
+    expect(fs.existsSync(victim)).toBe(true);
+  });
 });
 
 describe("从官方模板 instantiate 的任务带 glueSource", () => {

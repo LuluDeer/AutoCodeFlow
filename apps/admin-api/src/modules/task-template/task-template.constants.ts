@@ -286,6 +286,16 @@ function asAgeDays(value, fallback) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+// 路径归一：macOS 的 /var/... 与 /private/var/... 是同一目录，只比词法路径会把
+// 「同一目录」判成「目录外」。凡是做前缀/相等判定前，两侧都过一遍 realpath。
+function realpathOr(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch (err) {
+    return target;
+  }
+}
+
 const params = readParams();
 function paramValue(name) {
   if (Object.prototype.hasOwnProperty.call(params, name)) return params[name];
@@ -304,12 +314,34 @@ const dryRunParam = paramValue('dryRun');
 const deleteEnabled = dryRunParam === false || dryRunParam === 'false';
 
 // 高危根目录直接拒绝：宁可任务失败，也不在 /、home、cwd 上做任何扫描/删除。
+// 两侧都按 realpath 归一后再比：Node 的 process.cwd() 在 macOS 上已是 /private/var/...，
+// 而 params.dir 常写成 /var/...（os.tmpdir 形态），只比词法路径会让等价真实路径绕过闸门。
 const protectedDirs = [
   path.parse(targetDir).root,
   path.resolve(os.homedir()),
   path.resolve(process.cwd()),
 ];
-if (protectedDirs.indexOf(targetDir) !== -1) {
+const protectedResolved = [];
+function addProtectedDir(dir) {
+  if (protectedResolved.indexOf(dir) !== -1) return;
+  protectedResolved.push(dir);
+  const resolved = realpathOr(dir);
+  if (protectedResolved.indexOf(resolved) === -1) protectedResolved.push(resolved);
+}
+for (let i = 0; i < protectedDirs.length; i += 1) {
+  addProtectedDir(protectedDirs[i]);
+}
+const targetCandidates = [targetDir];
+const resolvedTargetDir = realpathOr(targetDir);
+if (targetCandidates.indexOf(resolvedTargetDir) === -1) {
+  targetCandidates.push(resolvedTargetDir);
+}
+
+let hitsProtected = false;
+for (let i = 0; i < targetCandidates.length; i += 1) {
+  if (protectedResolved.indexOf(targetCandidates[i]) !== -1) hitsProtected = true;
+}
+if (hitsProtected) {
   throw new Error('拒绝操作受保护目录：' + targetDir);
 }
 
@@ -386,8 +418,17 @@ if (!deleteEnabled) {
   let deleted = 0;
   for (const item of expired) {
     const abs = path.resolve(targetDir, item.name);
-    // 双保险：目标必须在（realpath 后的）演示目录内，且是 targetDir 的直接子文件。
-    if (!isInside(deleteRoot, abs) || path.dirname(abs) !== targetDir) {
+    // 双保险：必须是 targetDir 的直接子文件；且 realpath 之后仍位于（realpath 后的）
+    // 演示目录内。macOS 上 /var/... 与 /private/var/... 是同一目录，拿词法 abs 去比
+    // realpath 根会恒不成立（永远 refused），所以这里用 realpath(abs) 做前缀判定。
+    let realAbs;
+    try {
+      realAbs = fs.realpathSync(abs);
+    } catch (err) {
+      // 列目录后到删除前被移走/替换：跳过，绝不对未知路径动手。
+      continue;
+    }
+    if (path.dirname(abs) !== targetDir || !isInside(deleteRoot, realAbs)) {
       console.log('[log_cleanup] refused to delete outside ' + demoRoot + ': ' + abs);
       continue;
     }
