@@ -614,3 +614,65 @@ describe('executor-node config taskTimeoutSeconds invalid value fallback (P3-19)
     expect(config.taskTimeoutSeconds).toBe(300);
   });
 });
+
+// 第十一轮①/②/④：pull 节拍 / 心跳抖动 / 日志 flush 预算的默认值与 env 钳制。
+describe('executor-node runtime hardening configs (round 11)', () => {
+  const originalEnv = process.env;
+  const KEYS = [
+    'PULL_ERROR_BACKOFF_BASE_MS',
+    'PULL_ERROR_BACKOFF_MAX_MS',
+    'PULL_ERROR_BACKOFF_JITTER_RATIO',
+    'PULL_IDLE_BACKOFF_MIN_MS',
+    'PULL_IDLE_BACKOFF_MAX_MS',
+    'HEARTBEAT_JITTER_RATIO',
+    'LOG_FLUSH_MAX_ROUNDS',
+    'LOG_FLUSH_TIME_BUDGET_MS',
+    'LOG_FLUSH_SHUTDOWN_TIMEOUT_MS',
+  ];
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+    for (const key of KEYS) delete process.env[key];
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('defaults', async () => {
+    const { config } = await import('./config');
+    expect(config.pullErrorBackoffBaseMs).toBe(500);
+    expect(config.pullErrorBackoffMaxMs).toBe(30_000);
+    expect(config.pullErrorBackoffJitterRatio).toBe(0.2);
+    expect(config.pullIdleBackoffMinMs).toBe(200);
+    expect(config.pullIdleBackoffMaxMs).toBe(1_000);
+    expect(config.heartbeatJitterRatio).toBe(0.1);
+    expect(config.logFlushMaxRounds).toBe(8);
+    expect(config.logFlushTimeBudgetMs).toBe(2_000);
+    expect(config.logFlushShutdownTimeoutMs).toBe(5_000);
+  });
+
+  it('clamps out-of-range env values', async () => {
+    process.env.PULL_ERROR_BACKOFF_BASE_MS = '1';
+    process.env.PULL_ERROR_BACKOFF_MAX_MS = '999999';
+    process.env.PULL_ERROR_BACKOFF_JITTER_RATIO = '9';
+    process.env.PULL_IDLE_BACKOFF_MIN_MS = '-5';
+    process.env.PULL_IDLE_BACKOFF_MAX_MS = '99999';
+    process.env.HEARTBEAT_JITTER_RATIO = '5';
+    process.env.LOG_FLUSH_MAX_ROUNDS = '0';
+    process.env.LOG_FLUSH_TIME_BUDGET_MS = '1';
+    process.env.LOG_FLUSH_SHUTDOWN_TIMEOUT_MS = '1';
+
+    const { config } = await import('./config');
+    expect(config.pullErrorBackoffBaseMs).toBe(50);
+    expect(config.pullErrorBackoffMaxMs).toBe(600_000);
+    expect(config.pullErrorBackoffJitterRatio).toBe(1);
+    expect(config.pullIdleBackoffMinMs).toBe(0);
+    expect(config.pullIdleBackoffMaxMs).toBe(10_000);
+    expect(config.heartbeatJitterRatio).toBe(0.5);
+    expect(config.logFlushMaxRounds).toBe(1);
+    expect(config.logFlushTimeBudgetMs).toBe(50);
+    expect(config.logFlushShutdownTimeoutMs).toBe(100);
+  });
+});

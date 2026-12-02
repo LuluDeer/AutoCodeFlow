@@ -422,14 +422,49 @@ async function sendHeartbeat() {
   }
 }
 
-export function startHeartbeat() {
+/**
+ * 2026-12-03（第十一轮②）：心跳节拍抖动（**单侧提前**，0..ratio）。
+ *
+ * 为什么不是双侧：`startHeartbeat` 是 1s ticker + elapsed 判定，判定必须
+ * **绝不晚于**基准周期——admin 的 stale 判定是 `heartbeatIntervalSeconds` 的
+ * 固定倍数，任何「比基准晚」的抖动都会缩小安全余量（30s 心跳若抖到 33s，
+ * admin 的 3× 窗口实际只剩 2.7×）。因此只提前、不推迟：阈值 ∈
+ * [base*(1-ratio), base]，默认 10% = 27–30s；ratio 由 config 钳在 0..0.5，
+ * 永远不可能变成 1s 心跳或长停；ratio=0 时与旧行为逐字节一致。
+ *
+ * 随机源可注入：测试用 0/1 可验证上下界；生产 Math.random。
+ */
+export function jitteredHeartbeatIntervalMs(
+  baseMs: number,
+  jitterRatio: number,
+  random: () => number,
+): number {
+  const safeBase = Math.max(1, baseMs);
+  const ratio = Math.min(Math.max(Number.isFinite(jitterRatio) ? jitterRatio : 0, 0), 0.5);
+  const factor = 1 - Math.min(Math.max(random(), 0), 1) * ratio;
+  return Math.max(1, Math.round(safeBase * factor));
+}
+
+export interface HeartbeatOptions {
+  /** [0,1) 均匀随机源；测试注入以钉死抖动（生产默认 Math.random）。 */
+  random?: () => number;
+}
+
+export function startHeartbeat(options: HeartbeatOptions = {}) {
   // Poll once per second so hot-reloaded intervals take effect without
   // rebuilding the timer; main.ts can still stop it with clearInterval.
+  const random = options.random ?? Math.random;
   let lastHeartbeatAt = Date.now();
   let heartbeatInFlight = false;
   return setInterval(async () => {
     const intervalMs = config.heartbeatIntervalSeconds * 1000;
-    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < intervalMs) {
+    // 第十一轮②：每次判定都套单侧提前抖动；基准周期语义不变（见上方纯函数注释）。
+    const jitteredIntervalMs = jitteredHeartbeatIntervalMs(
+      intervalMs,
+      config.heartbeatJitterRatio ?? 0.1,
+      random,
+    );
+    if (heartbeatInFlight || Date.now() - lastHeartbeatAt < jitteredIntervalMs) {
       return;
     }
 

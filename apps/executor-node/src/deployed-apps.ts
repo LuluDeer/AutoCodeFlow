@@ -170,8 +170,12 @@ function readAppMeta(appRoot: string): AppMetaFacts {
  */
 function readCurrentReleaseKey(currentLink: string): string | null {
   try {
+    // macOS：mkdtempSync 常返回 /var/folders/...，而 realpathSync 返回
+    // /private/var/folders/...；只对 current 做 realpath、releasesDir 仍用词法
+    // 路径时，path.relative 会把同一目录误判成 releases/ 之外 → current 恒
+    // null。两侧都归一后再计算相对路径，Linux/Windows 行为不变。
     const real = fs.realpathSync(currentLink);
-    const releasesDir = path.join(path.dirname(currentLink), 'releases');
+    const releasesDir = fs.realpathSync(path.join(path.dirname(currentLink), 'releases'));
     const rel = path.relative(releasesDir, real);
     if (rel.startsWith('..') || path.isAbsolute(rel)) return null; // 指向 releases/ 之外：不归一
     return rel.split(path.sep).join('/');

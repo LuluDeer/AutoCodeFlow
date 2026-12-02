@@ -16,9 +16,42 @@ import { enforceInterpreterPoolLimits } from './interpreters';
 // 经 config.workDir（读 process.env 的 getter）重算，/config/reload 热更
 // workDir 后写路径与 routes/logs.ts 的读路径同步切换，不再于模块加载期固化
 // 导致写旧目录、读新目录的分裂。
+/** 2026-12-03（第十一轮⑤）：日志目录（含按日期子目录）的创建权限。 */
+export const LOG_DIR_MODE = 0o700;
+
+/** 已在本进程内加固过的目录（避免每次 append 都 chmod；热更 workDir 后新目录
+ *  自然不在集合里，会重新加固）。 */
+const hardenedLogDirs = new Set<string>();
+
+/**
+ * 创建日志目录并确保 0700（仅属主可读写/进入）。
+ *
+ * 安全动机：任务日志可能含业务数据/凭据输出；旧实现 `mkdirSync(..., {recursive:
+ * true})` 落成 0755（受 umask 影响），同机其他用户可读。对**已存在**的旧目录也
+ * 做一次 best-effort chmod（升级前的 0755 目录同样收紧）。
+ *
+ * 平台差异：win32 的 chmod 只映射只读位，不存在 POSIX 0700 ACL 语义——显式
+ * 跳过 chmod（`mkdir` 本身仍创建目录），与仓库既有「win32 无 ulimit 原语则
+ * 跳过」的守卫风格一致。失败只 warn 一次（目录仍可用，不阻断任务日志）。
+ */
+function ensureLogDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: LOG_DIR_MODE });
+  if (process.platform === 'win32' || hardenedLogDirs.has(dir)) return;
+  hardenedLogDirs.add(dir);
+  try {
+    fs.chmodSync(dir, LOG_DIR_MODE);
+  } catch (error: unknown) {
+    logger.warn(
+      `Failed to set 0700 on log directory ${dir}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
 function getLogsDir(): string {
   const dir = path.join(config.workDir, 'logs');
-  fs.mkdirSync(dir, { recursive: true });
+  ensureLogDir(dir);
   return dir;
 }
 
@@ -64,7 +97,7 @@ export function logDateKey(date: Date = new Date()): string {
 export function getLogFilePath(executionId: string, date?: Date): string {
   const dateStr = logDateKey(date ?? new Date());
   const dateDir = path.join(getLogsDir(), dateStr);
-  fs.mkdirSync(dateDir, { recursive: true });
+  ensureLogDir(dateDir);
   return path.join(dateDir, `${executionId}.log`);
 }
 
@@ -98,6 +131,11 @@ export function getPinnedLogFilePath(executionId: string): string | undefined {
 // free; an explicit flush covers shutdown, read-back and tests.
 const FLUSH_INTERVAL_MS = 200;
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/** 第十一轮④：单次 flush 的默认轮次/时间预算（config 可覆盖）。 */
+const DEFAULT_FLUSH_MAX_ROUNDS = 8;
+const DEFAULT_FLUSH_TIME_BUDGET_MS = 2_000;
+/** 停机 flush 的兜底超时（config.logFlushShutdownTimeoutMs 缺省时使用）。 */
+const DEFAULT_FLUSH_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 const pendingWrites = new Map<string, string>();
 let flushTimer: NodeJS.Timeout | null = null;
@@ -111,14 +149,58 @@ function scheduleFlush(): void {
   flushTimer.unref?.();
 }
 
-export async function flushLogs(): Promise<void> {
-  const run = flushing.then(async () => {
+export interface FlushLogsOptions {
+  /**
+   * 单次 flush 最多处理几「轮」快照（每轮 = 当前 pendingWrites 的全量快照）。
+   * 生产者持续 append 时，旧实现的 `while (pendingWrites.size > 0)` 可能永不返回
+   * ——固定 200ms 定时器被单次调用永久占住，后续 flush 全部排队。现在到轮次
+   * 上限即返回；未写入的内容仍留在 pendingWrites，由下个周期继续（不丢数据）。
+   */
+  maxRounds?: number;
+  /** 单次 flush 的时间预算（毫秒）；每轮开始前检查，至少保证跑完第一轮。 */
+  timeBudgetMs?: number;
+  /** 墙钟注入（测试用；默认 Date.now）。 */
+  now?: () => number;
+}
+
+function positiveIntOr(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.floor(value));
+}
+
+/**
+ * 把 pendingWrites 刷到磁盘（有界版）。
+ *
+ * 返回时**不保证** pendingWrites 为空：达到 maxRounds/timeBudget 即返回，剩余
+ * 内容等下一次调用。每轮的「取快照 → 清空 → 写入」顺序保证本轮新增的 append
+ * 落在下一轮，不会因为 clear 覆盖而丢数据。
+ */
+export async function flushLogs(options: FlushLogsOptions = {}): Promise<void> {
+  const maxRounds = positiveIntOr(
+    options.maxRounds ?? config.logFlushMaxRounds,
+    DEFAULT_FLUSH_MAX_ROUNDS,
+  );
+  const timeBudgetMs = positiveIntOr(
+    options.timeBudgetMs ?? config.logFlushTimeBudgetMs,
+    DEFAULT_FLUSH_TIME_BUDGET_MS,
+  );
+  const now = options.now ?? Date.now;
+  // 第十一轮④：即便上一轮 run 意外 reject（当前实现逐文件 catch，理论不抛），
+  // 也必须把 `flushing` 链恢复成 resolved，否则后续 flushLogs 会在 .then 入口
+  // 直接继承 rejected 状态而永远不写盘。
+  const previous = flushing.catch(() => undefined);
+  const run = previous.then(async () => {
+    const startedAt = now();
+    let rounds = 0;
     while (pendingWrites.size > 0) {
+      if (rounds >= maxRounds) break;
+      // 至少跑完第一轮：即使预算极小也让本周期有进展，避免「预算=0 时永不写」。
+      if (rounds > 0 && now() - startedAt >= timeBudgetMs) break;
       const batch = [...pendingWrites.entries()];
       pendingWrites.clear();
       for (const [filePath, content] of batch) {
         try {
-          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+          await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: LOG_DIR_MODE });
           await fs.promises.appendFile(filePath, content);
         } catch (error: unknown) {
           logger.error(
@@ -126,10 +208,57 @@ export async function flushLogs(): Promise<void> {
           );
         }
       }
+      rounds += 1;
     }
   });
-  flushing = run;
+  flushing = run.catch(() => undefined);
   await run;
+}
+
+/**
+ * 第十一轮④：停机排空——不设轮次/时间上限地 flush，但用 timeoutMs 兜底。
+ *
+ * 语义：停机路径 stopLogWriter 后不再有 200ms 定时器接手剩余内容，所以必须
+ * 「尽力一次排空」；同时 SIGTERM 不能被病态磁盘（NFS 挂起等）永久拖住——超时
+ * 记 warn 并返回 false，调用方继续停机流程（与「best effort」原语义一致，只是
+ * 把无界等待换成有界）。
+ *
+ * ⚠ 超时只解除**等待**，不取消写盘：后台 flush 仍持有 pendingWrites 快照继续
+ * 尝试（其 Promise 也无法被取消）。进程随后 exit 时未完成的写盘可能丢失——
+ * 这是「不永久拖住 SIGTERM」与「尽力排空」的取舍，已在 warn 文案中写明。
+ */
+export async function flushLogsWithTimeout(timeoutMs?: number): Promise<boolean> {
+  const safeTimeout = positiveIntOr(
+    timeoutMs ?? config.logFlushShutdownTimeoutMs,
+    DEFAULT_FLUSH_SHUTDOWN_TIMEOUT_MS,
+  );
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  const result = await Promise.race([
+    flushLogs({
+      maxRounds: Number.MAX_SAFE_INTEGER,
+      timeBudgetMs: Number.MAX_SAFE_INTEGER,
+    }).then(
+      () => 'done' as const,
+      () => 'error' as const,
+    ),
+    new Promise<'timeout'>((resolve) => {
+      timeoutHandle = setTimeout(() => resolve('timeout'), safeTimeout);
+      timeoutHandle.unref?.();
+    }),
+  ]);
+  if (timeoutHandle) clearTimeout(timeoutHandle);
+  if (result === 'timeout') {
+    logger.warn(
+      `[log] flushLogs timed out after ${safeTimeout}ms during shutdown — ` +
+        'continuing shutdown (remaining buffered log entries may be lost)',
+    );
+    return false;
+  }
+  if (result === 'error') {
+    logger.warn('[log] flushLogs failed during shutdown — continuing shutdown');
+    return false;
+  }
+  return true;
 }
 
 export function stopLogWriter(): void {

@@ -4,6 +4,7 @@ import { post, postLong, request } from './admin-client';
 import { unwrapAdminResponseData } from './admin-envelope';
 import { getRunningCount, getRunningCountArray, registerPullReservedSlotsProvider } from './scheduler';
 import { getExecutorAuthToken } from './routes/logs';
+import { type PullOutcome, pullNextDelayMs } from './pull-schedule';
 import {
   acceptExecution,
   truncateCallbackErrorMessage,
@@ -262,10 +263,12 @@ async function reportControlCommandResult(result: ControlCommandResult): Promise
  * python 侧一直回报 `ok:false`，同一件事两端分叉。只有**连 commandId 都没有**
  * 的载荷才继续走「丢弃 + warn」（没有键可入账）。
  */
-async function runControlCommands(rawCommands: unknown): Promise<void> {
-  if (!Array.isArray(rawCommands) || rawCommands.length === 0) return;
+async function runControlCommands(rawCommands: unknown): Promise<number> {
+  if (!Array.isArray(rawCommands) || rawCommands.length === 0) return 0;
 
+  let handled = 0;
   for (const raw of rawCommands) {
+    handled += 1;
     const cmd = parseControlCommand(raw);
     if (!cmd) {
       // EXEC-04：未知命令类型 → **上报** ok:false（与 python 同语义）。
@@ -287,6 +290,7 @@ async function runControlCommands(rawCommands: unknown): Promise<void> {
     // A-10: 执行完一条立即回报一条——不再攒整批。
     await reportControlCommandResult(result);
   }
+  return handled;
 }
 
 async function maybePullConfig(adminConfigVersion: unknown): Promise<void> {  if (typeof adminConfigVersion !== 'string' || adminConfigVersion.length === 0) {
@@ -346,8 +350,17 @@ async function maybePullConfig(adminConfigVersion: unknown): Promise<void> {  if
   }
 }
 
+/**
+ * 兼容层：对外保持 `pullOnce(): Promise<void>` 的既有契约（单轮、不向上抛、
+ * 无返回值——pull.spec 与外部调用方依赖此签名）。第十一轮①的节拍循环改用
+ * 内部 `pullOnceWithOutcome()` 获取三态分类，不改变单轮领取/释放语义。
+ */
 export async function pullOnce(): Promise<void> {
-  if (pullInFlight) return;
+  await pullOnceWithOutcome();
+}
+
+async function pullOnceWithOutcome(): Promise<PullOutcome> {
+  if (pullInFlight) return 'idle';
   pullInFlight = true;
   // E-01: 预留标记——true 期间本函数持有且仅持有一个账本槽位；accept 返回
   // 200（预留转正式占用）或本函数提前占位失败时置 false，finally 里对仍
@@ -360,6 +373,10 @@ export async function pullOnce(): Promise<void> {
   let stallTimer: NodeJS.Timeout | null = null;
   // 本轮已登记的派发世代：accept 未接手时由 finally 回收（回调已在 push 时盖章）。
   let notedExecutionId: string | null = null;
+  // 第十一轮①（PULL-CADENCE）：本轮结果分类。默认 idle；只有 accept 200 才是
+  // claimed（真领到任务），任何抛出才是 error——与 python `_pull_once` 的三态
+  // 对齐（SSRF/400/429 等「拒绝领取」属正常往返，仍走 idle 节拍，不进 error 退避）。
+  let outcome: PullOutcome = 'idle';
   try {
     // ARCH-33（ADR-016）：先算空闲槽位，再决定是否预留。
     //
@@ -444,14 +461,17 @@ export async function pullOnce(): Promise<void> {
     // ARCH-33（ADR-016）：先执行控制面命令。**在任何 return 之前**——命令
     // 与任务在同一次响应里下发，若先处理任务，下面的早退路径会把这批命令
     // 连同响应一起丢掉（而中台已经认为它们投递成功了）。
-    await runControlCommands(payload?.commands);
+    const handledCommands = await runControlCommands(payload?.commands);
+    // 第十一轮①：命令也是「取到了东西」——命令可能没有随任务下发（纯命令轮），
+    // 立即续轮才能尽快接住控制面后续动作；与任务领取同为 claimed 节拍。
+    if (handledCommands > 0) outcome = 'claimed';
 
     const task = payload?.task as (ExecuteRequest & { traceparent?: string }) | null;
     if (!task || !task.executionId) {
       // 空闲轮：无任务占用领取时序，才同步拉配置（失败不阻塞取件，下一轮
       // 再试；NETOPT-9-6 节流防止指纹不一致时每秒轰炸 config 端点）。
       await maybePullConfig(payload?.configVersion);
-      return; // 无任务：finally 释放预留
+      return outcome; // 无任务：finally 释放预留
     }
 
     // ARCH-33: 满载轮不该带回任务（服务端已按 freeSlots=0 跳过出队）。防御
@@ -463,7 +483,7 @@ export async function pullOnce(): Promise<void> {
         `Pull returned execution ${task.executionId} while at capacity — not claiming it ` +
           '(admin stale sweep converges the orphan RUNNING row)',
       );
-      return;
+      return outcome;
     }
 
     logger.info(`Pulled execution ${task.executionId} from admin pull queue`);
@@ -502,7 +522,7 @@ export async function pullOnce(): Promise<void> {
             `执行器拒绝了拉取到的派发任务：${message}`,
           ),
         });
-        return;
+        return outcome;
       }
     }
 
@@ -533,7 +553,7 @@ export async function pullOnce(): Promise<void> {
             `执行器拒绝了拉取到的派发任务：出站目标被拒：${message}`,
           ),
         });
-        return;
+        return outcome;
       }
     }
 
@@ -541,6 +561,7 @@ export async function pullOnce(): Promise<void> {
       slotPreReserved: true,
     });
     if (accepted.status === 200) {
+      outcome = 'claimed';
       // 所有权移交完成：槽位由执行条目持有至终态，finally 不再释放。
       slotReserved = false;
       // E-01-RPT: 预留已转为正式占用（该 executionId 随之出现在
@@ -597,6 +618,7 @@ export async function pullOnce(): Promise<void> {
         `Pull failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    outcome = 'error';
   } finally {
     pullInFlight = false;
     if (stallTimer) {
@@ -620,35 +642,100 @@ export async function pullOnce(): Promise<void> {
       forgetDispatchAttemptSeq(notedExecutionId);
     }
   }
+  return outcome;
 }
 
-// E-07: 保存 pull 循环句柄，供优雅停机（main.ts gracefulShutdown 首步）
-// clearInterval 停止——避免 drain/关机阶段继续领取新任务。
-let pullLoopInterval: NodeJS.Timeout | null = null;
+// E-07: 保存 pull 循环的**挂起轮次**句柄，供优雅停机（main.ts gracefulShutdown
+// 首步）清除——避免 drain/关机阶段继续领取新任务。第十一轮①起循环由自调度
+// setTimeout 驱动（不再固定 1s setInterval），因此停机必须清的是「下一轮」。
+let pullLoopTimer: NodeJS.Timeout | null = null;
+/** 循环世代号：停机/重启时自增，使在飞轮次的续轮回调失效（不依赖 clearTimeout 竞态）。 */
+let pullLoopGeneration = 0;
+let pullLoopStopped = true;
 
-export function startPullLoop(): NodeJS.Timeout {
-  // E-07: 保存句柄（原实现直接 return 丢弃）；停机路径据此停止 pull 循环。
-  pullLoopInterval = setInterval(() => {
-    // ARCH-33（ADR-016）：**不再**按满载短路。旧实现在满载时连 pullOnce 都
-    // 不进（`getRunningCount() < maxConcurrentTasks`），若沿用则执行器满载时
-    // 控制命令永远送不到——部署/停止/热更新全部静默失效。现在始终轮询：
-    // 满载时 pullOnce 内部按 freeSlots=0 上报，服务端只发命令、不派任务。
-    //
-    // 成本：满载执行器多出与空闲执行器相同的长轮询流量（1 请求/25s，服务端
-    // 阻塞窗口内不占 CPU）。这个代价换「满载时仍可运维」，值得。
-    void pullOnce();
-  }, 1000);
-  return pullLoopInterval;
+/** 第十一轮①：可注入的时钟/随机源（测试用；生产不传）。 */
+export interface PullLoopOptions {
+  /** 墙钟（毫秒）；用于量「整轮往返是否快得不像长轮询」。默认 Date.now。 */
+  now?: () => number;
+  /** [0,1) 均匀随机；用于 idle/error 抖动。默认 Math.random。 */
+  random?: () => number;
+}
+
+export function startPullLoop(options: PullLoopOptions = {}): NodeJS.Timeout {
+  pullLoopGeneration += 1;
+  const generation = pullLoopGeneration;
+  pullLoopStopped = false;
+  const now = options.now ?? (() => Date.now());
+  const random = options.random ?? Math.random;
+  let consecutiveFailures = 0;
+
+  function scheduleNext(delayMs: number): NodeJS.Timeout | null {
+    if (pullLoopStopped || generation !== pullLoopGeneration) return null;
+    pullLoopTimer = setTimeout(() => {
+      pullLoopTimer = null;
+      void runRound();
+    }, delayMs);
+    return pullLoopTimer;
+  }
+
+  async function runRound(): Promise<void> {
+    if (pullLoopStopped || generation !== pullLoopGeneration) return;
+    const startedAt = now();
+    let outcome: PullOutcome = 'idle';
+    try {
+      // ARCH-33（ADR-016）：**不按满载短路**。满载时 pullOnce 内部按
+      // freeSlots=0 上报，服务端只发命令、不派任务——满载执行器仍须轮询才
+      // 能收到控制面命令（部署/停止/热更新）。
+      outcome = await pullOnceWithOutcome();
+    } catch {
+      // pullOnce 自身全 catch（正常不会抛）；防御未来改动，抛出一律按 error
+      // 退避，绝不因单轮异常把循环打死。
+      outcome = 'error';
+    }
+    const roundElapsedMs = Math.max(0, now() - startedAt);
+    if (pullLoopStopped || generation !== pullLoopGeneration) return;
+
+    if (outcome === 'error') consecutiveFailures += 1;
+    else consecutiveFailures = 0;
+
+    const delayMs = pullNextDelayMs({
+      outcome,
+      consecutiveFailures,
+      roundElapsedMs,
+      random,
+      config: {
+        errorBackoffBaseMs: config.pullErrorBackoffBaseMs ?? 500,
+        errorBackoffMaxMs: config.pullErrorBackoffMaxMs ?? 30_000,
+        errorBackoffJitterRatio: config.pullErrorBackoffJitterRatio ?? 0.2,
+        idleBackoffMinMs: config.pullIdleBackoffMinMs ?? 200,
+        idleBackoffMaxMs: config.pullIdleBackoffMaxMs ?? 1_000,
+      },
+    });
+    // 可观测性：每轮一行 debug（25s 长轮询节奏下可忽略），运维可据此区分
+    // 「正常长轮询 0ms 续轮」与「退化快轮小退避 / 故障指数退避」。
+    logger.debug?.(
+      `[pull] outcome=${outcome} elapsed=${roundElapsedMs}ms ` +
+        `failures=${consecutiveFailures} nextDelay=${delayMs}ms`,
+    );
+    scheduleNext(delayMs);
+  }
+
+  const firstTimer = scheduleNext(0);
+  return firstTimer as NodeJS.Timeout;
 }
 
 /** E-07: 停止 pull 取件循环（main.ts gracefulShutdown 首步调用）。
  *
- *  两步都要做：① clearInterval 停掉后续轮次；② abort 在飞的那一轮长轮询——
- *  否则服务端 25s 阻塞窗口内仍可能带回任务被领取，且进程要多挂至多 25s。 */
+ *  两步都要做：① 清除已挂起的下一轮定时器；② abort 在飞的那一轮长轮询——
+ *  否则服务端 25s 阻塞窗口内仍可能带回任务被领取，且进程要多挂至多 25s。
+ *  第十一轮①增加世代号：即使 clearTimeout 与回调入队发生竞态，在飞轮次
+ *  settle 后也会因世代不符而不再续轮（「清挂起轮次」的确定性保证）。 */
 export function stopPullLoop(): void {
-  if (pullLoopInterval) {
-    clearInterval(pullLoopInterval);
-    pullLoopInterval = null;
+  pullLoopStopped = true;
+  pullLoopGeneration += 1;
+  if (pullLoopTimer) {
+    clearTimeout(pullLoopTimer);
+    pullLoopTimer = null;
   }
   if (pullAbortController) {
     pullAbortController.abort();

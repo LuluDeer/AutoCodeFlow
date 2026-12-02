@@ -42,7 +42,7 @@ import {
   stopLogCleanup,
   startWorkDirCleanup,
   stopWorkDirCleanup,
-  flushLogs,
+  flushLogsWithTimeout,
 } from './file-logger';
 import { checkAdminApiConnectivity, initAdminClients, post, postWithStaticToken } from './admin-client';
 import { adoptExecutorTokenHash, unwrapAdminResponseData } from './admin-envelope';
@@ -367,9 +367,12 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
   // Drain callbacks produced by stopped and completed workers before exiting
   await stopCallbackThread();
 
-  // Flush any buffered task logs to disk before exiting
+  // Flush any buffered task logs to disk before exiting.
+  // 第十一轮④：flushLogs 已改为「轮次/时间预算」有界版；停机路径改用
+  // flushLogsWithTimeout（内部不设轮次上限地尽力排空 + 总超时兜底）——病态
+  // 磁盘/持续生产者不能把 SIGTERM 永久拖住；超时已由 helper warn。
   try {
-    await flushLogs();
+    await flushLogsWithTimeout(config.logFlushShutdownTimeoutMs);
   } catch (_) { /* best effort — we are shutting down */ }
 
   // Send offline notification
