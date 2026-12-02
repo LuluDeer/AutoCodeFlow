@@ -86,6 +86,7 @@ import { fileURLToPath } from "node:url";
 // 但本地单文件拷贝/裁剪目录时会踩。下面这条断言把它变成**可读的失败**而不是栈。
 import { expectExit, makeFixtureRepo, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名
 // （`ok(name, fn)` = 本文件 selftest 里注册一条用例的那个函数）。
@@ -3419,9 +3420,7 @@ function selftest() {
 // ───────────────────────────────────────────────────────────────────────────
 
 // 只在「被直接执行」时跑主流程（被 import 时只导出纯函数，供自检/其他脚本复用）
-const IS_MAIN =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const IS_MAIN = process.argv[1] !== undefined && isMainEntry(import.meta.url);
 
 const argv = process.argv.slice(2);
 

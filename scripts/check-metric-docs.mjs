@@ -108,6 +108,7 @@ import {
   renderExpired,
   utcDay,
 } from "./lib/ratchet-baseline.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = import.meta.filename;
 const DEFAULT_ROOT = resolve(import.meta.dirname, "..");
@@ -1439,5 +1440,4 @@ export function main(argv = process.argv.slice(2)) {
  * `check-conditional-writes.mjs` 收编前同病），这也是它此前没法接 harness 的原因之一。
  * 导出 `main`/`analyze`/`runSelftest` 正是为了让 selftest 直接调真代码而不是复制判据。
  */
-const isMain = process.argv[1] && resolve(process.argv[1]) === SELF;
-if (isMain) process.exit(main());
+if (process.argv[1] && isMainEntry(import.meta.url)) process.exit(main());

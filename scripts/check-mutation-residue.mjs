@@ -81,6 +81,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, "push");
 
@@ -767,6 +768,6 @@ function runSelftest() {
   return reportCases(cases, { title: "check-mutation-residue selftest" }) === 0 ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(process.argv.includes("--selftest") ? runSelftest() : main(process.argv.slice(2)));
 }

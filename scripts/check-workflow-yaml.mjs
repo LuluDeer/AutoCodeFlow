@@ -88,6 +88,7 @@ import { createRequire } from "node:module";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const HERE = dirname(SELF);
@@ -723,6 +724,6 @@ export function main(argv = process.argv.slice(2)) {
 
 // 只有「被当作 CLI 直接跑」时才执行；被 import 时**不执行**（否则 import 本模块
 // 去做单元断言的人会被 `process.exit` 打断）。
-if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main());
 }

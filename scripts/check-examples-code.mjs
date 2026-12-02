@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 printCoverageBanner(import.meta.url, "subprocess");
 
 /** 本脚本自身的绝对路径 —— 黑盒 selftest 用 runGuard(SELF, ...) 起真子进程。 */
@@ -265,7 +266,7 @@ function main() {
   return 0;
 }
 
-const invoked = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
+const invoked = process.argv[1] && isMainEntry(import.meta.url);
 if (invoked) {
   try { process.exit(main()); }
   catch (e) { console.error("check-examples-code 结构错:", e.message); process.exit(2); }

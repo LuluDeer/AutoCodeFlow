@@ -1,0 +1,264 @@
+{
+  "$comment": [
+    "R3/task-19（2026-12-03）：**裸入口比较**的 known 基线（check-script-main-guard 判据 ④ 用）。",
+    "登记对象 = 仍然把「本文件身份」（import.meta.url / import.meta.filename / fileURLToPath(import.meta.url) / 指向它们的文件内常量）与 process.argv[1] 做 === / !== 直接比较的站点。",
+    "为什么这是缺陷：Node 26 的 ESM loader 把 import.meta.url 解析成 realpath，argv[1] 保留调用方字面路径 ⇒ 在 tmpdir / 软链调用下恒为假 ⇒ main() 静默不执行 ⇒ 子进程 exit 0 且输出全空（最贵的假绿形态）。",
+    "棘轮语义（lib/ratchet-baseline.mjs）：max 是该文件允许的裸比较处数，只减不增；实测低于 max ⇒ 红（要求下调）；文件已不违规 ⇒ 红（该删条目）；review_by 过期 ⇒ 红；缺 owner/review_by/why ⇒ 红。",
+    "本轮（R3/task-19）已迁移 51 个「自检会 spawn 自身/把自身拷进 tmpdir」的守卫到 isMainEntry —— 那 51 个是假绿会伤人的地方。剩下 42 个登记在此，按 owner 排期。",
+    "维护约定：**迁移一处就同步下调该文件的 max**（或整条删掉）；新增裸比较 ⇒ 判据 ④ 立刻红并点名文件:行。"
+  ],
+  "entries": {
+    "packages/docs-site/scripts/sync-check.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "packages/*/scripts 不在本轮 scripts/** 迁移面内（跨 owner 边界，需包 owner 复核）"
+    },
+    "scripts/agent-context-token-audit.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/agent-event-projection-audit.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/alertmanager-hmac-proxy.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/api-i18n/inject-openapi-en.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/approval-consume-pg-race.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/audit-verify.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/backlog-stale.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/check-brand-drift.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-callback-contract-drift.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-jest-cli-flags.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-live-probes-intact.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-mcp-error-hints.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-posture-matrix-tables.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-runner-labels.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/check-spec-coupling-surfaces.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/coverage-snapshot.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/demo-failure-seed.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/demo-seed.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/docs/check-doc-style.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/docs/check-docs.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/gen-vscode-launch.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/guards-repo-matrix.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/guards-repo-report.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/health-snapshot.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/load-test.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/metrics-health-collect.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/metrics-health.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/micro-benchmark.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/north-star-api-reconcile.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/north-star-health.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/north-star-pg-reconcile.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/north-star-weekly.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/py.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/rollout-claim-pg-race.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/run-guards-chain.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/sop-body-scan.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/sop-success-rate.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/ssrf-category-matrix.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+    },
+    "scripts/ttfv-proxy-report.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/ttfv-real-metrics.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    },
+    "scripts/w4-retention.mjs": {
+      "max": 1,
+      "owner": "owner-platform-2",
+      "review_by": "2027-03-31",
+      "why": "运维/演示/压测脚本，无 --selftest 夹具；假绿不伤闸，登记后按 owner 排期迁移"
+    }
+  }
+}

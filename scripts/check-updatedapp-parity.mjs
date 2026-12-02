@@ -20,7 +20,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   REPO_ROOT,
   expectExit,
@@ -29,6 +29,7 @@ import {
   runGuard,
 } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 
@@ -396,4 +397,4 @@ function runSelftest() {
   if (failed > 0) process.exit(1);
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main();
+if (process.argv[1] && isMainEntry(import.meta.url)) main();

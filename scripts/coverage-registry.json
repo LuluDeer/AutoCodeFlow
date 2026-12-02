@@ -496,7 +496,7 @@
     },
     "scripts/check-script-main-guard.mjs": {
       "helper": "push",
-      "floor": 1,
+      "floor": 6,
       "args": []
     },
     "scripts/check-sdk-docs-truthfulness.mjs": {

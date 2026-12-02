@@ -39,6 +39,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // R160 覆盖计数出口：必须在**任何依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
@@ -358,7 +359,7 @@ async function main() {
 }
 
 // 顶层动作必须包在 main-guard 里（本仓 check-script-main-guard 的纪律）。
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().catch((err) => {
     console.error("check-typecheck-covers-specs 异常终止：", err?.message ?? err);
     process.exit(2);

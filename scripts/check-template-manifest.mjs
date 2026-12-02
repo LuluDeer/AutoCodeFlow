@@ -96,6 +96,7 @@ import {
   runGuard,
 } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名
 // （`add(name, fn)` = 本文件 selftest 里注册一条用例的那个函数）。
@@ -1465,9 +1466,7 @@ async function main(argv) {
   process.exit(result.errors.length > 0 ? 1 : 0);
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === resolve(SELF);
-if (invokedDirectly) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main(process.argv).catch((err) => {
     console.error(err?.stack ?? String(err));
     process.exit(2);

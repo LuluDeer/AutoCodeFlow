@@ -65,6 +65,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // 覆盖计数行（判据④：守卫必须报出可解析的用例数，0 即红）。helper 名 `push`
 // 与下面的用例注册函数逐字相同 —— 登记表 scripts/coverage-registry.json 里也是它。
@@ -899,6 +900,6 @@ function main(argv) {
   return 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === HERE) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

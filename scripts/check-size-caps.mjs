@@ -2458,6 +2458,9 @@ function runSelftest() {
       const libDir = join(HERE, "lib");
       tree["scripts/check-size-caps.mjs"] = readFileSync(SELF, "utf8");
       tree["scripts/lib/guard-selftest.mjs"] = readFileSync(join(libDir, "guard-selftest.mjs"), "utf8");
+      // R3/task-19：入口判定实现搬到了 script-entry.mjs（harness 只 re-export）；
+      // 夹具缺这一份 ⇒ 子进程在 harness 的 import 处 MODULE_NOT_FOUND。
+      tree["scripts/lib/script-entry.mjs"] = readFileSync(join(libDir, "script-entry.mjs"), "utf8");
       tree["scripts/lib/ratchet-baseline.mjs"] = readFileSync(join(libDir, "ratchet-baseline.mjs"), "utf8");
       tree["scripts/lib/agent-coverage.mjs"] = readFileSync(join(libDir, "agent-coverage.mjs"), "utf8");
       const repo = makeFixtureRepo(tree, { prefix: "size-caps-selftest-" });

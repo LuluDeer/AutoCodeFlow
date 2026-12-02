@@ -100,6 +100,7 @@ import {
   renderExpired,
   utcDay,
 } from "./lib/ratchet-baseline.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -1679,8 +1680,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-const invokedDirectly =
-  process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const invokedDirectly = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.selftest) selftest();

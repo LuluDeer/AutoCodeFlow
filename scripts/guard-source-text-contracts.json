@@ -245,6 +245,7 @@
         "packages/**/*.{ts,tsx,js,mjs,cjs}",
         "scripts/check-size-caps.mjs",
         "scripts/lib/guard-selftest.mjs",
+        "scripts/lib/script-entry.mjs",
         "scripts/lib/ratchet-baseline.mjs",
         "scripts/lib/agent-coverage.mjs"
       ],

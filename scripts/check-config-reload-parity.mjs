@@ -32,10 +32,11 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // 覆盖哨兵：用例数 = 本文件里 `subprocess(` 的调用点数（每条 selftest 用例一个）。
 printCoverageBanner(import.meta.url, "subprocess");
@@ -401,4 +402,4 @@ function runSelftest() {
   if (failed > 0) process.exit(1);
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main();
+if (process.argv[1] && isMainEntry(import.meta.url)) main();

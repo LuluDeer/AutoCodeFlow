@@ -33,6 +33,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 /** 本脚本自身的绝对路径 —— 黑盒 selftest 用 runGuard(SELF, ...) 起真子进程。 */
 const SELF = fileURLToPath(import.meta.url);
@@ -283,7 +284,7 @@ function selftest() {
 }
 
 // ── main ───────────────────────────────────────────────────────────────────
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isMain = process.argv[1] && isMainEntry(import.meta.url);
 if (isMain) {
   const argv = process.argv.slice(2);
   if (argv.includes("--selftest")) {

@@ -667,6 +667,10 @@ function bigSpec(n, holes = []) {
 const GUARD_REL = path.join('scripts', 'check-openapi-response-schema.mjs');
 const HARNESS_REL = path.join('scripts', 'lib', 'guard-selftest.mjs');
 const RATCHET_REL = path.join('scripts', 'lib', 'ratchet-baseline.mjs');
+// R3/task-19：入口判定（`isMainEntry`）的实现搬到了 `lib/script-entry.mjs`，
+// harness 只是 re-export。夹具里少这一份 ⇒ 子进程在 harness 的 import 处就
+// `Cannot find module .../lib/script-entry.mjs` 起不来（同 harness 的教训）。
+const ENTRY_REL = path.join('scripts', 'lib', 'script-entry.mjs');
 
 /**
  * 把真守卫脚本**和它静态依赖的 harness** 一起拷进 fixture。
@@ -686,6 +690,7 @@ function guardCopy() {
     [GUARD_REL]: fs.readFileSync(path.join(here, 'check-openapi-response-schema.mjs'), 'utf8'),
     [HARNESS_REL]: fs.readFileSync(path.join(here, 'lib', 'guard-selftest.mjs'), 'utf8'),
     [RATCHET_REL]: fs.readFileSync(path.join(here, 'lib', 'ratchet-baseline.mjs'), 'utf8'),
+    [ENTRY_REL]: fs.readFileSync(path.join(here, 'lib', 'script-entry.mjs'), 'utf8'),
   };
 }
 

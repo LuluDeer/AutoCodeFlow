@@ -82,6 +82,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R159：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名。
 printCoverageBanner(import.meta.url, "subprocess");
@@ -1717,8 +1718,7 @@ function argValue(argv, flag) {
   return null;
 }
 
-const isMain =
-  Boolean(process.argv[1]) && resolve(process.argv[1]) === resolve(SELF_PATH);
+const isMain = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 
 if (isMain) {
   const argv = process.argv.slice(2);

@@ -84,6 +84,7 @@ import { join, resolve } from "node:path";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
 printCoverageBanner(import.meta.url, "must");
@@ -1134,5 +1135,4 @@ function main(argv = process.argv.slice(2)) {
  * `process.exit(report(...))`——任何 import 它的人（selftest / 未来的收编方）
  * 都会被当场带走，这也是它此前没法接 harness 的原因之一。
  */
-const isMain = process.argv[1] && resolve(process.argv[1]) === SELF;
-if (isMain) process.exit(main());
+if (process.argv[1] && isMainEntry(import.meta.url)) process.exit(main());

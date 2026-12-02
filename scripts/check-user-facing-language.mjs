@@ -148,6 +148,7 @@ import {
   renderExpired,
   utcDay,
 } from './lib/ratchet-baseline.mjs';
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -2075,7 +2076,7 @@ function argValue(argv, flag) {
   return null;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   const argv = process.argv.slice(2);
   const rootArg = argValue(argv, '--root');
   const cliRoot = rootArg ? path.resolve(rootArg) : DEFAULT_ROOT;

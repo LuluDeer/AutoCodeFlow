@@ -70,6 +70,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // 覆盖哨兵（S6-6-4）的计数出口：用例数 = 本文件里 `" + helper + "(` 的调用点数
 // （每个 `" + helper + "` 调用 = 一条 selftest 用例）。带 --selftest 与不带都打，
@@ -507,8 +508,7 @@ export function selftest() {
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────
-const isMain =
-  Boolean(process.argv[1]) && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMain = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 
 if (isMain) {
   const argv = process.argv.slice(2);

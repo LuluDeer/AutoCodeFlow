@@ -35,6 +35,7 @@ import {
   runGuard,
 } from './lib/guard-selftest.mjs';
 import { printCoverageBanner } from './lib/agent-coverage.mjs';
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, 'check');
 
@@ -472,4 +473,4 @@ function main() {
   return 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === HERE) process.exit(main());
+if (process.argv[1] && isMainEntry(import.meta.url)) process.exit(main());
