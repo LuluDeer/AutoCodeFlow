@@ -34,12 +34,15 @@
 
 | 任务 | 标题 | 负责人 | 状态 |
 |---|---|---|---|
-| task-10 | 迁移治理三连：注册表/对称性/文档计数（205 号迁移引入） | owner-control | 进行中 |
-| task-11 | 守卫自检在 macOS + Node 26 的失败归因与修复（conditional-writes / response-schema / npm-audit / mcp-tool-surface / e2e-readiness） | owner-platform | 进行中 |
-| task-12 | executor 三个 macOS/环境相关失败归因 + python RLIMIT_AS 测试口径 | owner-executor | 进行中 |
-| task-13 | admin-web 运行时审计 R9（新一轮）取一个真实缺陷修掉 | owner-web | 进行中 |
-| task-14 | Round 2 独立复核 + 全量基线 + 反证抽查 | owner-quality | 待命 |
-| task-15 | 文档裸路径指针 / 桌面 bundle 漂移 / infra 计数收口 | owner-platform | 进行中 |
+| task-10 | 迁移治理三连：注册表/对称性/文档计数（205 号迁移引入） | owner-control | ✅ 498b8cb5 |
+| task-11 | 守卫自检在 macOS + Node 26 的失败归因与修复（入口判定恒假一族） | owner-platform | ✅ 13d7717b |
+| task-12 | executor 三个 macOS/环境相关失败归因 + python RLIMIT_AS 口径 + F2 软链闸 + F3 日志 0600 | owner-executor | ✅ 7fcdc9a5 |
+| task-13 | admin-web 运行时审计 R9：项目切换竞态 + SOP 深链自动重打 | owner-web | ✅ 285aa1e0 |
+| task-14 | Round 1 六提交独立复核 + 变异反证（M1–M4） | owner-quality | ✅ 复核报告 |
+| task-15 | 文档裸路径 / 桌面 bundle 漂移 / infra+atlas 计数收口 | owner-platform | ✅ 13d7717b |
+| task-16 | F1：log_cleanup 模板 demoRoot 软链可越界删除（P2） | owner-control | 待 Round 3 |
+| task-17 | web 审计 C2/C3：轮询免重试补齐 + backlog 探针抖动 | owner-web | 待 Round 3 |
+| task-18 | 重定向鉴权按 origin 比较（node/python/protocol 同批） | owner-executor | 待 Round 3 |
 
 ### Round 1 任务板（已收口）
 
@@ -82,6 +85,29 @@
   - 全量基线（本机真跑）：admin-api **641 suites / 10,277 passed（2 skipped，41.3s）**；admin-web **3,570 passed / 23 skipped（143.8s）**；executor-node **68 suites / 2,092 passed（3 failed，见 Round 2 task-12）**；executor-python **2,206 collected / 2,200 passed / 4 skipped / 2 failed（RLIMIT_AS，macOS 不支持，见 task-12）**。
   - 守卫链 **123/135 段**，12 段红；逐条归因见 Round 2 任务板（task-10/11/15），其中 205 号迁移引入 4 段（注册表/对称性/计数/文档），其余为 macOS/Node 26 环境适配与既有漂移。
   - 提交：04c2df7c / fa577a28 / 1468d77e / ba9b4407 / 2457bc36 / 81384a29（Round 2 的守卫修复另起提交）。
+
+### Round 2 — 2026-12-03（治理收口 + 运行时审计，5 个 owner 并行）
+
+- 输入：Round 1 收口后全量基线暴露 12 段守卫红、3 个 node 失败、2 个 python 平台失败；控制面还有 205 号迁移引入的注册/对称性/计数缺口。
+- 策略：4 个写 owner 并行（control / platform / executor / web），文件边界互斥；quality 只读复核 Round 1 提交并在收口阶段跑全量。全量测试串行，定向测试每 owner 自带。
+- 验收目标：
+  - 12 段守卫红逐条归因，能修的全部转绿，环境限制项如实标注；
+  - 3 个 node 失败判定「真缺陷 / 平台差异 / 环境」，真缺陷修，平台差异改成显式条件断言；
+  - web 至少修 1 个有反证的真实运行时缺陷；
+  - quality 对 Round 1 六个提交给出独立判定 + 变异反证。
+- 结果（Round 2 收口，2026-12-03）：
+  - **守卫链 136/136 段全绿**（Round 1 收口时 123/135）。新增第 136 段 `test:dev-supervisor`。
+  - 全量（本机真跑，串行）：admin-api **641 suites / 10,277 passed（2 skipped）**；admin-web **450 files / 3,572 passed / 23 skipped**；executor-node **71 suites / 2,101 passed / 14 skipped**（Round 1 的 3 个失败全部归因并收口）；executor-python **2,208 collected / 2,204 passed / 4 skipped**（2 个 RLIMIT_AS 失败改为平台显式口径）。
+  - 安全：发现并修掉 Round 1 遗留的**软链逃逸**（`.venvs`/`.node_modules` 预置软链可穿出 workDir），node 与 python 同强度；日志文件权限从实际 0644 补到 0600（Round 1 只做了目录）。
+  - 前端：修 2 个真实缺陷（项目切换竞态覆盖、SOP 深链失败自动重打），后者此前表现为「高负载下的 flake」——归因到产品代码而非测试卫生。
+  - 平台：定位并修掉**一类**守卫假绿——Node 26 ESM 的 `import.meta.url`(realpath) 与 `process.argv[1]`(字面路径) 在 macOS `/var`↔`/private/var` 下永不相等 ⇒ 复制到 tmpdir 再跑的自检里 `main()` 静默不执行、exit 0 输出全空。
+  - quality 独立复核 Round 1 六提交：3 通过 / 3 有风险，4 组变异反证（M1–M4）全部按预期转红并已逐字节还原；其发现的 F1/F2/F3/F4 已分别转交并在本轮收口（F2/F3/F4 已修，F1 见下）。
+- 本轮未收口（进 Round 3）：
+  - **F1（P2）**：`log_cleanup` 模板的 `demoRoot` 若被预置为软链，`deleteRoot = realpath(demoRoot)` 会直接变成软链目标，`isInside` 恒真 ⇒ 可删到演示目录之外（含 `seedDemoFiles` 往目标写文件）。前置条件：能写 tmpdir + `dryRun=false`。修法：删除前 `lstat(demoRoot).isSymbolicLink()` 拒绝，或要求 `realpath(demoRoot) === join(realpath(tmpdir),'acf-demo-logs')`；需同时改常量与迁移 205 并补真跑用例。
+  - web 审计剩余候选：C2（3 个轮询 hook 未走 `pollingQueryOptions`，502 时每拍 2 发）、C3（backlog 60s 探针未抖动）、C4（`useAttentionBacklogIds` 零消费方死代码）。
+  - executor 后续：重定向鉴权按 origin（scheme+host+port）而非 hostname 比较（node/python/protocol 同批）；darwin 跳过 RLIMIT_AS 并一次性记录，避免每任务刷 WARN；python 任务日志文件补 0600。
+  - 平台后续：`resolve(argv[1]) === SELF` 裸形态全仓还有约 130 处，建议批量迁到 `isMainEntry` 并加源码守卫；`macos-latest` CI job 接线；`make dev` 端口可配置 + 就绪门禁。
+  - 控制面后续：同类「字符串内 throw」误报扫其余棘轮守卫；`check-migration-symmetry` 补「数据迁移 down 与 up 字面量可逆」的结构断言。
 
 ## 5. 模块后续队列（滚动维护）
 

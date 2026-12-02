@@ -5,6 +5,28 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 2 收口：守卫链 136/136、软链逃逸与一类守卫假绿）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 2 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段全绿**（Round 1 收口时 123/135；新增第 136 段 `test:dev-supervisor`）。
+- admin-api **641 suites / 10,277 passed（2 skipped）**；admin-web **450 files / 3,572 passed / 23 skipped**；executor-node **71 suites / 2,101 passed / 14 skipped**；executor-python **2,208 collected / 2,204 passed / 4 skipped**。
+- 安全：修掉 Round 1 遗留的**软链逃逸**——`assertDirectChildPath` 只做词法 resolve，预置 `.venvs/<key>` / `.node_modules/<key>` 为软链即可让 mkdir/uv/npm 写到 workDir 之外；现 node 用 `realpathAllowMissing`（最长已存在祖先 realpath + 尾部回拼）与 python 的 `Path.resolve()` 同强度，realpath 失败 fail-closed，且只校验这一层不误杀 venv 内部软链。
+- 权限：Round 1 只 chmod 了日志目录，文件实际仍按 umask 落 0644；补 `LOG_FILE_MODE=0600` + 首次写入时对既有旧文件收紧（appendFile 的 mode 只在创建时生效），两条写盘路径都带 mode，真跑 stat 断言 700/700/600。
+- 前端两个真实缺陷：① 应用列表页头切项目时并发两次 fetchApps，旧响应覆盖新项目行（会对错行编辑/删除）→ 接入 `utils/raceGuard`；② SOP 深链单取失败后去重键被复位，`items` 变化会**自动重打一发**（用户没点却重试、第二发成功时错误态一闪而过）→ 去重键改 `key::attempt`。后者此前表现为「高负载 flake」，归因到产品代码而非测试卫生。
+- 平台：定位一类**守卫假绿**——Node 26 的 ESM loader 把 `import.meta.url` 解析成 realpath（`/private/var/...`），而 `process.argv[1]` 保留字面路径（`/var/...`）；「把守卫复制到 tmpdir 再跑」的自检里 `resolve(argv[1]) === SELF` 恒假 ⇒ `main()` 静默不执行、exit 0 且输出全空。新增 `isMainEntry`/`samePath`/`realpathOrSelf` 并补 4 条自检用例（含真符号链接构造）。
+- 迁移治理：205 号迁移的注册行、`down()` 被判「不可逆无理由」的误报（throw 只在内联 SQL 字符串里）、atlas/infra 迁移数 160→161 三处收口，并给对称性守卫补 ⑦c/⑲ 两条例证防判据改宽。
+- 独立复核：quality 对 Round 1 六提交给出 3 通过 / 3 有风险 + 4 组变异反证（M1–M4 全部按预期转红、逐字节还原）；其 F2/F3/F4 已在本轮修复，F1 转入 Round 3。
+
+**Round 2 未收口（Round 3 任务板）**
+- **F1（P2，owner-control）**：`log_cleanup` 的 `demoRoot` 若被预置为软链，`deleteRoot = realpath(demoRoot)` 直接变成软链目标 ⇒ `isInside` 恒真，可删到演示目录之外（且 `seedDemoFiles` 会往目标写文件）。前置：能写 tmpdir + `dryRun=false`。需同时改常量与迁移 205。
+- **C2/C3（owner-web）**：3 个轮询 hook 未走 `pollingQueryOptions`（502 时每拍 2 发）；backlog 60s 探针未抖动。C4 `useAttentionBacklogIds` 为零消费方死代码。
+- **重定向鉴权按 origin（owner-executor）**：当前只比 hostname，同主机换端口/https→http 降级仍保留 Bearer；node/python/protocol 需同批改。
+- **平台**：`resolve(argv[1]) === SELF` 裸形态全仓约 130 处，建议批量迁 `isMainEntry` 并加源码守卫；`macos-latest` CI job 接线；`make dev` 端口可配置 + 就绪门禁。
+
+---
+
 ## 本次交接（2026-12-03 · Round 1 收口 + Round 2 开工：多模块负责人编排）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。编排台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
