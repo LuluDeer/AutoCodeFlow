@@ -56,6 +56,11 @@ import {
 // 纯 Node 模块（log-tail.selftest 直接驱动真实现），与游标口径的对齐论证
 // 见该模块头注。
 import { scanLogTail } from './log-tail-scan';
+// executor-runtime 审计 2026-12-01 发现 8：增量单次读上限与首读窗口同源，常量
+// 由 log-tail-scan.ts 导出（不在这里复制数字）。刻意另起一行 import 而不是
+// 合并进上一行：log-tail.selftest.ts 的 SYNC GUARD 逐字钉住上一行的形态，
+// 合并会让守卫在行为毫无变化的情况下变红。
+import { LOG_INCREMENTAL_MAX_BYTES } from './log-tail-scan';
 // python_task_multiversion：设置页的「Python 运行环境」诊断面需要与
 // executor-process 完全同源地解析 uv / 解释器池路径（否则诊断结果会与实际
 // 下发给子进程的值不一致，比没有诊断更误导）。这里刻意复用 executor-process
@@ -311,12 +316,29 @@ async function confirmExecutorRestart(): Promise<boolean> {
  * 改为按字节偏移增量读：缓存「文件 → 已读字节数 + 已发总行数」，只读新增
  * 区间，未读完的半行留到下次（避免把被截断的一行当成完整行发出去）。
  * 缓存以 path 为键并做容量上限，防止长跑进程无限增长。
+ *
+ * executor-runtime 审计 2026-12-01 发现 8（P2-2）：本函数两个缺口——
+ *  ① 首读/重建分支仍全量扫描（见下 scanLogTail 的按字节有界尾读）；
+ *  ② 增量分支 `Buffer.allocUnsafe(size - offset)` 无上界（一次轮询间隔内
+ *     app.log 暴涨几十 MB 就瞬时分配同等 buffer + 字符串副本），且
+ *     `lastNl === -1`（尾部是尚未落盘的超长单行）时既不前进也不短路 ⇒ 每个
+ *     轮询周期把同一段重新 alloc + 读 + 解码后丢弃。
+ * 现在：单次读取上限 LOG_INCREMENTAL_MAX_BYTES（4MB），按「实际可读长度」
+ * = min(待读, 上限) 分配；尾部无换行时记下「已探测位置」（peekedBytes），
+ * 文件没长就直接返回（offset 不前进、一次读都不发生）；单行超过上限时改为
+ * 单调推进 offset（进度不得停摆），并以 truncated 让查看器如实提示。
  */
 interface LogCursor {
   /** 已消费到的字节偏移（永远停在一行结尾之后） */
   offset: number;
   /** 已产出的总行数（= 下次请求的 fromLine 基准） */
   totalLines: number;
+  /**
+   * 已探测（读过、但尚未形成完整行）的字节位置。仅用于「无新数据短路」：
+   * `peekedBytes >= size` 且 `> offset` ⇒ 尾部是尚未落盘的超长单行，本轮不必
+   * 再读一遍。offset 仍是唯一的消费水位，peekedBytes 不参与行号换算。
+   */
+  peekedBytes?: number;
 }
 const logCursors = new Map<string, LogCursor>();
 const LOG_CURSOR_LIMIT = 64;
@@ -327,7 +349,15 @@ const LOG_LIST_MAX_ENTRIES = 500;
 function readLogIncremental(
   filePath: string,
   fromLine: number,
-): { lines: string[]; totalLines: number; truncated?: boolean; error?: string; missing?: boolean } {
+): {
+  lines: string[];
+  totalLines: number;
+  truncated?: boolean;
+  /** 本次读取只覆盖了文件尾部：值为实际扫描起点（绝对字节偏移），UI 据此提示。 */
+  truncatedFrom?: number;
+  error?: string;
+  missing?: boolean;
+} {
   try {
     const { size } = fs.statSync(filePath);
     let cursor = logCursors.get(filePath);
@@ -357,22 +387,32 @@ function readLogIncremental(
     // 落到「最后完整行」，后续增量读从文件尾无缝续上。返回值带 truncated
     // 口径，查看器的「已载入/文件共」汇总据此如实降级。扫描失败（文件此刻
     // 消失等）→ 落回下方既有路径由 catch 兜底，行为不劣化。
+    // 发现 8：scanLogTail 现在只扫文件末尾 LOG_TAIL_SCAN_MAX_BYTES（8MB），
+    // 因此 truncated 还覆盖「按字节截断」这一形态，truncatedFrom 回报实际
+    // 扫描起点（新增的可选字段，渲染层调用契约不变）。
     if (fromLine === 0 && (freshCursor || cursor.totalLines === 0)) {
       const scan = scanLogTail(filePath);
       if (scan) {
         cursor.offset = scan.consumedBytes;
         cursor.totalLines = scan.totalLines;
-        return { lines: scan.lines, totalLines: scan.totalLines, truncated: scan.truncated };
+        cursor.peekedBytes = scan.consumedBytes;
+        return {
+          lines: scan.lines,
+          totalLines: scan.totalLines,
+          truncated: scan.truncated,
+          ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
+        };
       }
     }
 
     // 请求起点超前于缓存已知行数（如游标被 LRU 驱逐后 UI 又从旧行号续读）→
     // 无法用偏移定位。P3-1：旧实现退回 readFileSync 整文件 + 全量 split——
     // 大日志一次主进程内存尖峰，正是 F-22 在首读分支修掉的那类形态。改走
-    // scanLogTail 尾窗重建：单遍顺序扫描、内存与文件大小无关，游标直接落到
-    // 「最后完整行」，后续增量读无缝续上；返回行按 fromLine 对齐（全局行号 =
-    // totalLines - lines.length，与渲染层换算口径一致），更早的行受尾窗上限
-    // 截断（truncated 如实上报——渲染层缓冲本就只留最后 1500/2400 行）。
+    // scanLogTail 尾窗重建：单遍顺序扫描、内存与文件大小无关（发现 8 起扫描
+    // 字节数也有界），游标直接落到「最后完整行」，后续增量读无缝续上；返回行
+    // 按 fromLine 对齐（全局行号 = totalLines - lines.length，与渲染层换算口径
+    // 一致），更早的行受尾窗上限截断（truncated 如实上报——渲染层缓冲本就只留
+    // 最后 1500/2400 行）。
     if (fromLine > cursor.totalLines) {
       const scan = scanLogTail(filePath);
       if (!scan) {
@@ -381,20 +421,38 @@ function readLogIncremental(
         return { lines: [], totalLines: 0, missing: true };
       }
       cursor.offset = scan.consumedBytes;
-      cursor.totalLines = scan.totalLines;
+      // 有界尾读的 totalLines 是按平均行长推算的估算值，重建后可能与旧水位
+      // 略有出入：对同一游标只允许单调前进——回退会被渲染层 classifyLogRead
+      // 判成「日志轮转」而清空已有缓冲（真轮转走上面 size < offset 的重建）。
+      const total = Math.max(cursor.totalLines, scan.totalLines);
+      cursor.totalLines = total;
+      cursor.peekedBytes = scan.consumedBytes;
       const skip = Math.max(0, fromLine - (scan.totalLines - scan.lines.length));
       return {
         lines: scan.lines.slice(skip),
-        totalLines: scan.totalLines,
+        totalLines: total,
         truncated: scan.truncated,
+        ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
       };
     }
 
-    // 只需读 offset..size 区间
-    const length = size - cursor.offset;
-    if (length <= 0) {
+    // 只需读 offset..size 区间。发现 8：单次读取有上限——按**实际可读长度**
+    // （min(待读, LOG_INCREMENTAL_MAX_BYTES)）分配，绝不按「待读字节」直接
+    // allocUnsafe（原实现 size - offset 可达几十 MB，一次轮询即瞬时堆尖峰）。
+    // 超出上限的部分留给下一次轮询逐窗口消费：行仍是逐行完整交付，不丢行。
+    const pending = size - cursor.offset;
+    if (pending <= 0) {
       return { lines: [], totalLines: cursor.totalLines };
     }
+    // 无进展短路：上一轮已把 offset..size 整段读过却没遇到换行（尾部是正在写、
+    // 尚未落盘的超长单行），文件没有继续长大就直接返回——offset 不前进，也不
+    // 重复 alloc/读/解码。原实现每轮把同一段重读一遍再丢弃（N=50MB 时单次
+    // 150–200MB 瞬时堆增长，且每 1.5–2s 一次）。
+    const peeked = cursor.peekedBytes ?? 0;
+    if (peeked >= size && peeked > cursor.offset) {
+      return { lines: [], totalLines: cursor.totalLines };
+    }
+    const length = Math.min(pending, LOG_INCREMENTAL_MAX_BYTES);
     const fd = fs.openSync(filePath, 'r');
     let chunk: string;
     try {
@@ -408,6 +466,19 @@ function readLogIncremental(
     // 只消费到最后一个换行符：尾部半行留待下次（避免发半行 + 重复计数）
     const lastNl = chunk.lastIndexOf('\n');
     if (lastNl === -1) {
+      if (length < pending) {
+        // 窗口已满（= 4MB）仍无换行 ⇒ 单行超过单次上限。既不能把几十 MB 的行
+        // 攒在内存里等它写完，也不能无限期把同一窗口重读下去：把已读的这段当
+        // 作该超长行的中段丢弃并推进 offset（进度单调，下一轮只读新字节），
+        // 用 truncated 让查看器如实提示。该行最终落盘时只交付尾部（超长行
+        // 本就不可能完整过桥），其后的行不受影响。
+        cursor.offset += Buffer.byteLength(chunk, 'utf-8');
+        cursor.peekedBytes = cursor.offset;
+        return { lines: [], totalLines: cursor.totalLines, truncated: true }; // mutation-residue-ok: 超长单行满窗口的确定性返回，非变异体
+      }
+      // 窗口未满：尾部半行留待下次（offset 不前进）；记下已探测位置，文件不再
+      // 长大时由上面的短路分支直接返回，不再重读。
+      cursor.peekedBytes = size;
       return { lines: [], totalLines: cursor.totalLines };
     }
     const consumable = chunk.slice(0, lastNl);
@@ -415,6 +486,7 @@ function readLogIncremental(
 
     cursor.offset += Buffer.byteLength(chunk.slice(0, lastNl + 1), 'utf-8');
     cursor.totalLines += newLines.length;
+    cursor.peekedBytes = cursor.offset;
 
     // 返回给调用方的行 = 本次新增中，调用方尚未见过的那部分
     const skip = Math.max(0, fromLine - (cursor.totalLines - newLines.length));

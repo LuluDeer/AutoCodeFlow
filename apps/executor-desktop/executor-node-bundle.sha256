@@ -763,7 +763,7 @@ source-digest: c0c317e41d3ca3d19609783fe07dd9e2e1599f4546f72e2d937974f60444e265
 #   · `src/main.ts` 的 dotenv 加载改为受 `SELFTEST_SKIP_ENV_FILE` 约束（与 admin-api R04 同语义）；
 #   · 新增 `src/config/env-file.ts`（开关纯函数）⇒ bundle 输入 **55 → 56** 个。
 #   ⇒ 语义摘要（①）必变。按 ADR-005 回填 ①；② 字节哈希**待 CI 回填**（产物 gitignored）。
-source-digest: 23c11fe0a1d2a24bde4162d8f9c95c247a2ee3a7124a1533d3d49b9c28f10ec4
+source-digest: 3f7e025ec578122b7223a2ef4c54fe1cf27e1f4ecec86615dda9f40d61946408
 
 # 2026-11-08 回填（develop 基线补账 + PR #159 的 eslint 10.13.0 → 10.14.0）：
 #   本次回填覆盖**两个叠加**的漂移，两者必须一起算，否则回填出来的值仍然对不上：
@@ -794,3 +794,15 @@ source-digest: 23c11fe0a1d2a24bde4162d8f9c95c247a2ee3a7124a1533d3d49b9c28f10ec4
 #   （2534ce3b…，61 个输入文件），字节哈希必变。本机 Linux（node 26 / ncc 0.45.0）重打
 #   53aa2ffc…，与 CI（run 45016297344）实测 actual **逐字节一致**。
 46fa7380b32520671d896f22de8b1b6e9c7007680580c7ae95cdb50ba55ac07d  index.js
+# 2026-12-01（本轮批：pull 独立限流/地址头、产物哈希异步化+有界上传、git 单飞+新鲜度、RLIMIT_CPU 派生）
+#   64 个 bundle 输入文件；本机 Linux（node 26 / ncc 0.45.0）重打。
+source-digest: a48394cf847c62b34ba5beed36babfd2cc3304cb1e6e4188f2586b6216439bc5
+a2d38bcb07efb1a093aa498f9d6c48f782d81e4b45154508fac0e98def62a101  index.js
+
+# 2026-12-02（本轮批：产物上传地址头/限流档、git_cache 活跃保护、日志日键 UTC）
+source-digest: 3bf3b74c77a988b9d207baf0825ec65fbb5efe36aece852071b62ceeb2077b07
+f40561c3c7086f8ed7fe6802c7ffa40a2c56ef06c516f2e8ee0dee0274c4a532  index.js
+
+# 2026-12-02（第六轮：429 退避 + 私有 API 指标/色板/产物重试）
+source-digest: a6b7bfcbc3e0ed79a496a67dc4a37ce1501d330809884035b3485a7047b9632b
+621ecbf2c8e97c1fc2dacf0f134f596951af5a72f8325cc49785ff8bebd23177  index.js
