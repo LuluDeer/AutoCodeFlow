@@ -1,7 +1,8 @@
 {
   "_note": "i18n 孤儿棘轮基线：字典里存在、但静态检测器无法证明被引用的键。只减不增——键一旦被源码引用必须删掉本条目（i18n-orphans.test.ts 会红）。由 I18N_ORPHANS_WRITE=1 生成。",
   "_regen": "cd apps/admin-web && I18N_ORPHANS_WRITE=1 npx vitest run src/__tests__/i18n-orphans.test.ts",
-  "maxKeys": 62,
+  "_why": "以下 3 条为 2026-12-01 死代码 A 档刻意保留的键（非检测器漏档）：dashboard.avgDuration / dashboard.avgHint —— 平均时长指标可能随产品回滚接回 KPI 区，按 dead-code.md A-2 保留；dashboard.monitor.title —— 被 __tests__/dashboard-positioning.test.tsx 的 zh/en 对齐断言钉住。消费它们的 AvgDurationCard / ExecutiveCockpitSection 已随 A-2 / A-4 删除，故静态不可判，登记为基线（62→65，同 commit 内 ORPHAN_BASELINE_MAX 同步上调）。",
+  "maxKeys": 65,
   "keys": [
     "appDeploy.msg.noRunningUpgrade",
     "appDeploy.op.upgradeAllTitle",
@@ -17,6 +18,9 @@
     "appList.deploy.startCommand",
     "appList.deploy.startCommandTooltip",
     "appList.deployCreated",
+    "dashboard.avgDuration",
+    "dashboard.avgHint",
+    "dashboard.monitor.title",
     "dashboard.tab.executiveCost",
     "dashboard.tab.opsPulse",
     "dashboard.title",

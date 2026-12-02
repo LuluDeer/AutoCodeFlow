@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button, Result } from 'antd';
+import { Button } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -9,6 +9,7 @@ import { authApi } from '../api/auth';
 import { getErrMsg } from '../utils/error';
 // UI-08 收尾：路由门控的加载态从裸 Spin 换成页面骨架屏（与全站加载形态统一）
 import PageSkeleton from './PageSkeleton';
+import { ResultStatusPage } from './feedback/ErrorState';
 
 /**
  * R5 RBAC 路由门控：包裹 ADMIN-only 路由（/executor-packages、/executors/install、
@@ -38,11 +39,12 @@ export default function RequireAdmin({ children }: { children: ReactNode }) {
   if (!user?.role) {
     if (profileError) {
       return (
-        <Result
+        <ResultStatusPage
           status="warning"
+          testId="require-admin-profile-error"
           title={t('requireAdmin.profileFailTitle')}
-          subTitle={profileError}
-          extra={[
+          description={profileError}
+          actions={[
             <Button
               key="retry"
               type="primary"
@@ -72,11 +74,12 @@ export default function RequireAdmin({ children }: { children: ReactNode }) {
 
   if (!isAdminUser(user)) {
     return (
-      <Result
+      <ResultStatusPage
         status="403"
+        testId="require-admin-forbidden"
         // UX-AUDIT：裸「403」是 HTTP 状态码 jargon，业务用户看不懂——换成自然语言标题。
         title={t('requireAdmin.title')}
-        subTitle={
+        description={
           <>
             {/* P1-20（UX 审计）：403 页只说`仅管理员可见''却不告诉用户缺什么、找谁开通 */}
             {t('requireAdmin.subTitle')}
@@ -84,7 +87,7 @@ export default function RequireAdmin({ children }: { children: ReactNode }) {
             {t('requireAdmin.forbiddenHint')}
           </>
         }
-        extra={
+        actions={
           <Button type="primary" onClick={() => nav(homePathForRole(user?.role), { replace: true })}>
             {t('requireAdmin.backHome')}
           </Button>

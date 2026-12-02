@@ -56,7 +56,7 @@ describe('P1-23: 执行器详情的轮询', () => {
       // 推进 30s —— 有 refetchInterval 才会出现第二次调用
       // act 包裹：refetch 触发的 query state 更新必须在 act 内刷新，否则告警
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(36_000);
       });
       await vi.waitFor(() =>
         expect(vi.mocked(executorsApi.get).mock.calls.length).toBeGreaterThan(1),
@@ -86,7 +86,7 @@ describe('P1-23: 执行器详情的轮询', () => {
       expect(afterFirst.metrics).toBe(1);
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(36_000);
       });
       await vi.waitFor(() => {
         // 两者都必须刷新——若只有 metrics 刷新，页面会显示"状态几小时前 + 指标刚刚"，

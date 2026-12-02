@@ -103,6 +103,10 @@ const renderPage = () =>
     </QueryClientProvider>,
   );
 beforeEach(() => {
+  // R2：参照数据改走 Query 缓存后，跨用例共享的 QueryClient 必须显式清空——
+  // 否则上一例的 candidates（groups/tags 5min、tasks 60s staleTime）会命中缓存，
+  // 用例自己的 mock 数据根本发不出去（改前每例裸 fetch，不存在这层耦合）。
+  testQueryClient.clear();
   // DRAFT-01：草稿落 localStorage——每个用例必须从干净状态起跑，否则上一个
   // 用例的输入会被下一个用例"恢复"进表单（真实产品行为，但测试需隔离）。
   localStorage.clear();
@@ -468,7 +472,7 @@ describe('UIUX-F-7 secrets 键名提交闸门', () => {
 });
 
 describe('TaskFormPage 请求生命周期', () => {
-  it('页面 GET 请求共享 AbortSignal，编辑请求卸载后不写入表单，也不提示旧请求错误', async () => {
+  it('页面 GET 请求均带 AbortSignal，编辑请求卸载后不写入表单，也不提示旧请求错误', async () => {
     let resolveTask: ((task: unknown) => void) | undefined;
     vi.mocked(tasksApi.get).mockReset().mockImplementation(() => new Promise((resolve) => {
       resolveTask = resolve;
@@ -480,7 +484,9 @@ describe('TaskFormPage 请求生命周期', () => {
       expect(executorsApi.getTags).toHaveBeenCalledWith(expect.any(AbortSignal));
       expect(executorsApi.list).toHaveBeenCalledWith(expect.any(AbortSignal));
       expect(applicationsApi.list).toHaveBeenCalledWith(expect.any(AbortSignal));
-      expect(tasksApi.listAll).toHaveBeenCalledWith({}, expect.any(AbortSignal));
+      // R2：任务候选改走既有 useAllTasksForNames()——投影显式声明 id,name
+      // （与 DAG 的 dependencies 投影分键，避免串味）。
+      expect(tasksApi.listAll).toHaveBeenCalledWith({ fields: 'id,name' }, expect.any(AbortSignal));
       expect(tasksApi.get).toHaveBeenCalledWith('task-1', expect.any(AbortSignal));
     });
     const requestSignal = vi.mocked(tasksApi.get).mock.calls[0][1];

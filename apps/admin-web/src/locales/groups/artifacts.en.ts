@@ -1,0 +1,36 @@
+// i18n 分组词条（en）——单元 `artifacts`。
+// 由 i18n 分包生成：键与值原样搬运自拆分前的 locales/en.ts 合并字典，
+// 未改写任何用户可见文案。新增词条请直接写进对应单元文件（勿再写回 zh.ts/en.ts）。
+
+export default {
+  'artifactLibrary.action.copyLink': 'Copy source link',
+  'artifactLibrary.action.download': 'Download',
+  'artifactLibrary.action.gotoExecution': 'Open run',
+  'artifactLibrary.action.preview': 'Preview',
+  'artifactLibrary.clearFilters': 'Clear filters',
+  'artifactLibrary.col.action': 'Actions',
+  'artifactLibrary.col.name': 'File name',
+  'artifactLibrary.col.taskApp': 'Task / App',
+  'artifactLibrary.col.time': 'Created',
+  'artifactLibrary.col.typeSize': 'Type / Size',
+  'artifactLibrary.description': 'Cross-execution artifact index: review historical artifacts by app or task, and jump back to the source run.',
+  'artifactLibrary.empty.desc': 'No execution artifacts yet; artifacts are reported by terminal run callbacks.',
+  'artifactLibrary.empty.noMatch': 'No artifacts match this filter; try adjusting the keyword, time range, type, app or task.',
+  'artifactLibrary.error.title': 'Failed to load artifact index',
+  'artifactLibrary.filter.allApplication': 'All apps',
+  'artifactLibrary.filter.allTask': 'All tasks',
+  'artifactLibrary.filter.allType': 'All types',
+  'artifactLibrary.filter.keywordPlaceholder': 'Search file name',
+  'artifactLibrary.filter.note': 'Filters by app, task, file-name keyword, time range and extension; conditions sync to the URL for shareable deep links.',
+  'artifactLibrary.preview.downloadOk': 'Download started',
+  'artifactLibrary.preview.imageDesc': 'Image artifact preview',
+  'artifactLibrary.preview.loadFailed': 'Failed to load preview',
+  'artifactLibrary.preview.meta': 'Type: {{mimeType}} · Size: {{size}}',
+  'artifactLibrary.preview.sha256': 'SHA-256',
+  'artifactLibrary.preview.title': 'Artifact preview',
+  'artifactLibrary.preview.truncatedTitle': 'Preview content was truncated',
+  'artifactLibrary.preview.unsupportedDesc': 'Download it to view locally.',
+  'artifactLibrary.preview.unsupportedTitle': 'This type cannot be previewed inline',
+  'artifactLibrary.title': 'Artifacts',
+  'artifactLibrary.total': '{{count}} total',
+} as const;

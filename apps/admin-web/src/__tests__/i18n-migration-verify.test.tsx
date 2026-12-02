@@ -30,7 +30,6 @@ const ADMIN_WEB = existsSync(resolve(cwd, 'src', 'locales', 'zh.ts'))
   ? cwd
   : resolve(cwd, 'apps', 'admin-web');
 const SRC = resolve(ADMIN_WEB, 'src');
-const LANGS = resolve(SRC, 'locales');
 
 const CJK_RE = /[\u4e00-\u9fff]/;
 const CJK_ANYWHERE_RE = /[\u4e00-\u9fff]/;
@@ -99,34 +98,27 @@ const TARGETS = [
   { rel: 'api/capabilities.ts', name: 'capabilities.ts', expected: 1 },
 ] as const;
 
-/** 把 zh/en 的 default export 读成扁平 key→value 表（Node 直接 require 不了 .ts，用 TS transpile）。 */
-function loadLocale(kind: 'zh' | 'en'): Record<string, string> {
-  const file = resolve(LANGS, `${kind}.ts`);
-  const out: Record<string, string> = {};
-  // 词条文件是扁平对象字面量 `'key': 'value'`，用 TS AST 精确抽取，避免误读注释。
-  const src = readFileSync(file, 'utf8');
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const visit = (node: ts.Node) => {
-    if (ts.isPropertyAssignment(node)) {
-      const k = node.name;
-      let key: string | null = null;
-      if (ts.isStringLiteral(k) || ts.isNoSubstitutionTemplateLiteral(k)) key = k.text;
-      else if (ts.isIdentifier(k)) key = k.text;
-      if (key && (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))) {
-        out[key] = (node.initializer as ts.StringLiteral).text;
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return out;
+/**
+ * 把 zh/en 的 default export 读成扁平 key→value 表。
+ *
+ * F1（web-perf 2026-12-01）后 `locales/{zh,en}.ts` 不再是「一个巨型对象字面量」，
+ * 而是 33 个单元文件（`locales/groups/*.{zh,en}.ts`）的**汇总 barrel**：本文件原
+ * 「按 AST 抽字面量属性」的读法会读到 0 个键（键都移进了单元文件），因此改为直接
+ * 求值 barrel——键集与拆分前逐字一致（由 __tests__/first-paint-no-unused-vendor
+ * .test.ts 的「组键并集 == 拆分前 HEAD 键集」守卫钉住），本文件关心的「迁移文案
+ * 是否成对落值」判据完全不变。
+ */
+async function loadLocale(kind: 'zh' | 'en'): Promise<Record<string, string>> {
+  const mod =
+    kind === 'zh' ? await import('../locales/zh') : await import('../locales/en');
+  return { ...(mod.default as unknown as Record<string, string>) };
 }
 
 let ZH: Record<string, string>;
 let EN: Record<string, string>;
-beforeAll(() => {
-  ZH = loadLocale('zh');
-  EN = loadLocale('en');
+beforeAll(async () => {
+  ZH = await loadLocale('zh');
+  EN = await loadLocale('en');
 });
 
 describe('① 判据自检（与实现无关，必须恒绿）——证明本验收判据不是永绿/永假', () => {
@@ -228,7 +220,9 @@ describe('③ 词条完整性——新增 key 在 zh/en 成对存在、en 值非
     // 用户点名：业务信息/业务目标/执行频率/确认方案 → 对应 impl 落盘的实际 key。
     const anchors: Record<string, string> = {
       'workbench.card.business': 'Business information',
-      'workbench.field.goal': 'Business goal',
+      // 2026-12-01：`workbench.field.goal` 随 LegacyFlow 下线一并删除（dead-code A-1），
+      // 改用仍在使用中的目标校验文案做同类锚点（同为「业务目标」语义）。
+      'workbench.goalRequired': 'Please enter a business goal first.',
       'workbench.field.cadence': 'Execution frequency',
       'workbench.confirm.action': 'Confirm plan',
     };

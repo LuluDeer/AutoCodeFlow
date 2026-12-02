@@ -9,12 +9,24 @@
  * browser DOM or a real HTTP response via Playwright request context.
  *
  * Honest claim: we prove the USER journey (login -> sidebar/palette -> workbench
- * preview -> commit -> run my draft -> live session panel -> API readback) works
- * end-to-end against a real backend. We do NOT assert a terminal agent success:
- * no executor is started, so the session is expected to remain non-terminal.
+ * composer send -> live session view + inspector -> reload restore -> API
+ * readback) works end-to-end against a real backend. We do NOT assert a terminal
+ * agent success: no executor is started, so the session is expected to remain
+ * non-terminal.
+ *
+ * 2026-12-01 单流程收口：LegacyFlow（预览方案 / 确认方案 / 运行我的草稿 /
+ * 旧会话面板）已随 apps/admin-web/src/pages/LegacyFlow.tsx 删除而下线。
+ * 本 spec 改走现行唯一主路径：Composer → POST /api/workbench/chat-sessions，
+ * 会话号从运行时 URL ?session= 读，不再有"提交草稿 → 拿 sopId"那一段。
  */
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { openLegacyFlow } from './workbench-legacy.helper';
+import {
+  readWorkbenchSessionId,
+  sendWorkbenchGoal,
+  waitForWorkbench,
+  waitForWorkbenchInspector,
+  waitForWorkbenchSession,
+} from './workbench-legacy.helper';
 
 const ADMIN_USER = process.env.E2E_INITIAL_ADMIN_USERNAME ?? 'admin';
 const ADMIN_PASS = process.env.E2E_INITIAL_ADMIN_PASSWORD ?? 'admin123';
@@ -68,10 +80,10 @@ async function readBrowserState(page: Page) {
 }
 
 /**
- * Full Level-4 journey. Single test so the real created USER / SOP / session are
- * all threaded through one honest story (no cross-test fixtures).
+ * Full Level-4 journey. Single test so the real created USER / session are all
+ * threaded through one honest story (no cross-test fixtures).
  */
-test('USER full journey: create user via API -> real UI login -> workbench commit -> run draft -> API readback', async ({
+test('USER full journey: create user via API -> real UI login -> workbench composer send -> session readback', async ({
   page,
   request,
 }) => {
@@ -189,75 +201,52 @@ test('USER full journey: create user via API -> real UI login -> workbench commi
   evidence.apiAssertions.palette = { sopsQueryText: paletteText.replace(/\s+/g, ' ').slice(0, 500) };
   await page.keyboard.press('Escape');
 
-  // ── Step 3: /workbench preview -> commit, honest USER copy ────────────────
-  logStep('Step 3: navigate to /workbench, real preview -> commit');
+  // ── Step 3: /workbench 单流程主路径：Composer 一句话 → 真会话 ──────────────
+  logStep('Step 3: navigate to /workbench, composer send -> real chat session');
   await page.goto('/workbench');
-  await expect(page.getByTestId('workbench-page')).toBeVisible();
-  const goal = `Level4 真栈验收：汇总昨日订单异常并推送日报 ${suffix}`;
-  // LegacyFlow is collapsed by default; open Advanced before touching the legacy form.
-  await openLegacyFlow(page);
-  await page.getByPlaceholder('例如：每周汇总项目状态并生成报告').fill(goal);
-  // 频率下拉定位到 legacy 方案草稿区（左侧会话栏也有 .ant-select，不能用全局 first()）。
-  await page.getByText('执行频率').locator('..').getByRole('combobox').click();
-  await page.locator('.ant-select-item-option-content').getByText('每周', { exact: true }).click();
-  await page.getByRole('button', { name: /预\s*览\s*方\s*案/ }).click();
-  await expect(page.getByRole('heading', { name: /^方案卡：/ })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('button', { name: /确\s*认\s*方\s*案/ })).toBeEnabled();
-  await page.getByRole('button', { name: /确\s*认\s*方\s*案/ }).click();
-
-  const success = page.getByTestId('workbench-commit-success');
-  await expect(success, 'commit success panel must appear (real API)').toBeVisible({ timeout: 30_000 });
-  const successText = await success.innerText();
-  logStep(`Step 3: success panel: ${successText.replace(/\s+/g, ' ').slice(0, 400)}`);
-  evidence.apiAssertions.commitSuccessPanel = successText.replace(/\s+/g, ' ').slice(0, 1000);
-  // Honest USER copy: submitted for review / draft not running.
-  await expect(success.getByTestId('workbench-submitted-for-review')).toBeVisible();
-  await expect(success.getByTestId('workbench-submitted-for-review')).toContainText('方案已提交审阅');
-  await expect(success.getByTestId('workbench-submitted-for-review')).toContainText('草稿尚未运行');
-  // No /sops link for USER.
-  await expect(success.locator('a[href^="/sops"]')).toHaveCount(0);
-  expect(successText, 'USER success copy must not contain a /sops deep link').not.toContain('/sops');
-  // No 403 page on this route.
+  await waitForWorkbench(page);
+  const goal = `Level4 真栈验收：起草昨日订单异常汇总 SOP 草稿 ${suffix}`;
+  // preview 仍在 handleSend 里并行发起（提问即出规则草案）；commit / 运行我的草稿
+  // 的 UI 入口已随 LegacyFlow 删除，故这里只观测真发的 preview 请求。
+  const workbenchCalls: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && /\/api\/workbench\/(preview|commit|chat-sessions|sessions)$/.test(req.url())) {
+      workbenchCalls.push(req.url());
+    }
+  });
+  const { sessionId } = await sendWorkbenchGoal(page, goal);
+  logStep(`Step 3: composer created session ${sessionId}`);
+  expect(sessionId, 'composer send must create a real session').toMatch(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+  evidence.apiAssertions.composerSend = {
+    goal,
+    sessionId,
+    postedEndpoints: workbenchCalls,
+    claim: 'Composer -> POST /api/workbench/chat-sessions → URL ?session=',
+  };
   await expect(page.getByText('无权访问该页面')).toHaveCount(0);
 
-  // Capture the committed sopId from the visible SOP编号 line.
-  const sopIdMatch = successText.match(/SOP\s*编号：\s*([0-9a-fA-F-]{36})/);
-  expect(sopIdMatch, `sopId should be visible in success panel: ${successText}`).toBeTruthy();
-  const sopId = sopIdMatch![1];
-  logStep(`Step 3: committed sopId=${sopId} (status=draft)`);
-  evidence.apiAssertions.committedSopId = sopId;
-
-  // ── Step 4: click "Run my draft" -> session panel with real backend state ─
-  logStep('Step 4: click 运行我的草稿 (real POST /api/workbench/sessions)');
-  const runBtn = page.getByTestId('workbench-run-draft');
-  await expect(runBtn).toBeVisible();
-  await runBtn.click();
-  const panel = page.getByTestId('workbench-session-panel');
-  await expect(panel, 'session panel must appear after run').toBeVisible({ timeout: 30_000 });
-  const sessionIdText = await page.getByTestId('workbench-session-id').innerText();
-  const sessionIdMatch = sessionIdText.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/);
-  expect(sessionIdMatch, `sessionId must appear in panel: ${sessionIdText}`).toBeTruthy();
-  const sessionId = sessionIdMatch![0];
-  logStep(`Step 4: sessionId=${sessionId}`);
-  evidence.apiAssertions.uiSessionId = sessionId;
-
-  // Panel polls real backend: a real status shows up, and all sections exist.
-  await expect.poll(async () => (await page.getByTestId('workbench-session-status').innerText()).trim(), { timeout: 30_000 })
-    .not.toBe('');
-  const panelStatus = (await page.getByTestId('workbench-session-status').innerText()).replace(/\s+/g, ' ').trim();
-  await expect(page.getByTestId('workbench-session-steps')).toBeVisible();
-  await expect(page.getByTestId('workbench-session-approvals')).toBeVisible();
-  await expect(page.getByTestId('workbench-session-artifacts')).toBeVisible();
-  await expect(page.getByTestId('workbench-session-tool-calls')).toBeVisible();
-  logStep(`Step 4: live panel status="${panelStatus}"; sections present`);
-  evidence.apiAssertions.uiPanel = {
-    status: panelStatus,
-    steps: await page.getByTestId('workbench-session-steps').innerText(),
-    approvals: await page.getByTestId('workbench-session-approvals').innerText(),
-    artifacts: await page.getByTestId('workbench-session-artifacts').innerText(),
-    toolCalls: await page.getByTestId('workbench-session-tool-calls').innerText(),
-    claim: 'session created + panel shows real backend state (NOT asserting terminal success)',
+  // ── Step 4: 会话主栏 + 检查面板承载真实后端状态 ───────────────────────────
+  logStep('Step 4: session view + inspector read the real backend');
+  await waitForWorkbenchSession(page);
+  await expect(page.getByTestId('workbench-timeline')).toBeVisible({ timeout: 30_000 });
+  const timelineText = (await page.getByTestId('workbench-timeline').innerText()).replace(/\s+/g, ' ').trim();
+  expect(timelineText, 'timeline must render the conversation we just sent').toContain(suffix);
+  await waitForWorkbenchInspector(page);
+  await expect(page.getByTestId('workbench-inspector-facts')).toBeVisible({ timeout: 30_000 });
+  const factsText = (await page.getByTestId('workbench-inspector-facts').innerText()).replace(/\s+/g, ' ').trim();
+  logStep(`Step 4: session view ok; inspector snippet: ${factsText.slice(0, 200)}`);
+  evidence.apiAssertions.uiSessionView = {
+    sessionId,
+    url: page.url(),
+    timeline: timelineText.slice(0, 500),
+    inspector: factsText.slice(0, 500),
+    claim: 'session view + inspector show real backend state (NOT asserting terminal success)',
   };
+  // 刷新恢复：URL ?session= 与 localStorage 都能把同一会话读回来。
+  await page.reload();
+  await waitForWorkbench(page);
+  await waitForWorkbenchSession(page);
+  expect(await readWorkbenchSessionId(page), 'reload must restore the same session').toBe(sessionId);
 
   // One success screenshot of the workbench panel, written into the artifact dir.
   if (ARTIFACT_DIR) {
@@ -282,8 +271,11 @@ test('USER full journey: create user via API -> real UI login -> workbench commi
   }>(getResp);
   logStep(`Step 5: detail=${JSON.stringify(detail)}`);
   expect(detail.sessionId).toBe(sessionId);
-  expect(detail.kind, 'kind must be sop_authoring').toBe('sop_authoring');
-  expect(detail.scope?.sops, 'scope.sops must contain the committed sopId').toContain(sopId);
+  // kind 由服务端从 prompt 推导（workbench-session.controller.ts inferWorkbenchSessionKind）：
+  // 本用例 goal 含「SOP / 草稿」→ sop_authoring。
+  expect(detail.kind, 'kind must be inferred as sop_authoring from the prompt').toBe('sop_authoring');
+  // 单流程下 chat-sessions 以 scope:{} 建会话，不挂 SOP；不存在"运行我的草稿"那条链路。
+  expect(detail.scope?.sops ?? [], 'chat-sessions creates no SOP scope').toEqual([]);
   expect(detail.createdBy, 'createdBy must be user:<id>').toBe(`user:${userId}`);
   evidence.apiAssertions.sessionReadback = {
     endpoint: `GET /api/workbench/sessions/${sessionId}`,
@@ -293,7 +285,7 @@ test('USER full journey: create user via API -> real UI login -> workbench commi
     scope: detail.scope,
     createdBy: detail.createdBy,
     expectedCreatedBy: `user:${userId}`,
-    assertions: ['kind===sop_authoring', `scope.sops contains ${sopId}`, `createdBy===user:${userId}`],
+    assertions: ['kind===sop_authoring (inferred from prompt)', 'scope.sops empty', `createdBy===user:${userId}`],
   };
   // Honest caveat: this stack runs with AI_PROVIDER=disabled and NO executor/LLM
   // route, so the enqueued session is expected to reach a real terminal 'failed'

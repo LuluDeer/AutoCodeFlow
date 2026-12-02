@@ -20,6 +20,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// 词条已搬进 locales/groups/** ⇒ 断言合并后的真实字典对象，不读源码文本
+import { zh as ZH_DICT, en as EN_DICT } from '../locales/merged';
 
 const SRC = join(__dirname, '..');
 const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');
@@ -40,8 +42,6 @@ const SETTINGS_INDEX = stripComments(read('pages/settings/index.tsx'));
 const EVENT_SUB = stripComments(read('pages/settings/EventSubscriptionsSettings.tsx'));
 const API_KEYS = stripComments(read('pages/settings/ApiKeysSettings.tsx'));
 const INDEX_CSS = read('index.css');
-const ZH = read('locales/zh.ts');
-const EN = read('locales/en.ts');
 
 describe('D-P1-2: 两处裸 clipboard 走 copyText 并按返回值分支', () => {
   it('AppDeploymentPage / ExecutionDetailPage 不再裸调 navigator.clipboard.writeText', () => {
@@ -145,8 +145,9 @@ describe('D-P2-11: 硬编码英文补 i18n（zh/en 双键）', () => {
       'sysSettings.ai.ollamaHostLabel',
       'eventSub.col.url',
     ]) {
-      expect(ZH, `${key} 在 zh 词条缺失`).toContain(`'${key}'`);
-      expect(EN, `${key} 在 en 词条缺失`).toContain(`'${key}'`);
+      // 真实字典对象断言（比"源码文本里出现 'k':"更强：那可能被覆盖或注释掉）
+      expect(ZH_DICT, `${key} 在 zh 词条缺失`).toHaveProperty(key);
+      expect(EN_DICT, `${key} 在 en 词条缺失`).toHaveProperty(key);
     }
   });
 

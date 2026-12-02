@@ -144,7 +144,12 @@ export default function TaskTemplatesPage() {
   const refresh = () => void refetch();
   // P2：模板列表不再只能靠手动刷新；60s 轮询让别的标签页新建的模板可见。
   useEffect(() => {
-    const timer = window.setInterval(refresh, 60_000);
+    const timer = window.setInterval(() => {
+      // R3（web-runtime-round2 P2）：失焦暂停——后台标签页不刷新（对齐
+      // ExecutorPackagesPage/AgentSessionsPage 先例），定时器保留，回前台下一拍自然恢复。
+      if (document.visibilityState !== 'visible') return;
+      void refetch();
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [refetch]);
 

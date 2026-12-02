@@ -1,12 +1,18 @@
 /**
  * W5 覆盖迁移（IA-INBOX 后）：通知铃只是单一 /inbox 入口，不再承载失败速览面板。
  *
- * 原 W5 的三件事改由 Dashboard 承载并在此钉住：
- *   · 「没读到」与「确实没有」必须分开：ReadFailedCard 不渲染空态；
- *   · 读失败后的重试走 Dashboard 页级 StateError（refetch 六路，含最近失败）；
+ * 原 W5 的三件事改由 Dashboard 承载：
+ *   · 「没读到」与「确实没有」必须分开（生产实现在
+ *     `components/dashboard/sections/DashboardAnalysisGrid.tsx`，页面级同语义断言见
+ *     `__tests__/dashboard-scheduler-read-failure.test.tsx`、
+ *     `__tests__/ui16-batch4-error-state.test.tsx`）；
+ *   · 读失败后的重试走 Dashboard 页级 StateError（refetch 六路，含最近失败）——本文件保留此例；
  *   · 读到空数组才显示「近期无失败记录」。
  *
  * 铃自身只保留一条断言：点击导航到 /inbox。
+ *
+ * 死代码清理（audit 2026-12-01 B-8）：原直接挂载 `RecentFailuresCard`（已无生产 importer）
+ * 的两条用例随组件一并下线，只留走真页面的重试用例。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
@@ -16,7 +22,6 @@ import { cloneElement } from 'react';
 import '../i18n';
 import { setLanguage } from '../i18n';
 import NotificationBell from '../components/NotificationBell';
-import RecentFailuresCard from '../components/dashboard/RecentFailuresCard';
 import DashboardPage from '../pages/DashboardPage';
 import { metricsApi } from '../api/metrics';
 import { tasksApi } from '../api/tasks';
@@ -153,21 +158,6 @@ function renderDashboard() {
   );
 }
 
-function renderCard(props: {
-  failures: unknown[] | undefined;
-  failError: unknown;
-}) {
-  return render(
-    <MemoryRouter>
-      <RecentFailuresCard
-        failures={props.failures as never}
-        failError={props.failError}
-        onOpenExecution={vi.fn()}
-      />
-    </MemoryRouter>,
-  );
-}
-
 beforeEach(async () => {
   await setLanguage('zh');
   cleanup();
@@ -197,25 +187,7 @@ describe('NotificationBell — 单一 /inbox 入口', () => {
   });
 });
 
-describe('Dashboard RecentFailuresCard — W5 读失败/重试/空态', () => {
-  it('读失败 → danger 文案在场，绝不渲染「近期无失败记录」空态', async () => {
-    renderCard({ failures: undefined, failError: new Error('502 Bad Gateway') });
-
-    const card = await screen.findByTestId('recent-failures-read-failed');
-    expect(card.textContent).toContain('读取失败——近期失败记录无法确认，请点刷新重试');
-    expect(card.textContent).not.toContain('近期无失败记录');
-    expect(screen.queryByTestId('recent-failures-empty')).toBeNull();
-  });
-
-  it('读到空数组 → 真·空态，且不再显示读失败文案', async () => {
-    renderCard({ failures: [], failError: null });
-
-    const card = await screen.findByTestId('recent-failures-empty');
-    expect(card.textContent).toContain('近期无失败记录');
-    expect(card.textContent).not.toContain('读取失败');
-    expect(screen.queryByTestId('recent-failures-read-failed')).toBeNull();
-  });
-
+describe('Dashboard 近期失败 — 页级读失败/重试/空态', () => {
   it('读失败后点 Dashboard 重试 → 重新拉取最近失败，空态恢复', async () => {
     mockedMetrics.getSummary.mockResolvedValue(summaryFixture as never);
     mockedMetrics.getDailyTrend.mockResolvedValue([] as never);

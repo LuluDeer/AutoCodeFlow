@@ -66,7 +66,6 @@ src/
 ├── types/                   # 类型定义（含 openapi-typescript 生成产物）
 ├── utils/                   # 工具函数
 ├── router.tsx               # 路由配置与权限门控（唯一路由真值源）
-├── router-pages.tsx         # 页面懒加载入口（保住 HMR 边界）
 └── main.tsx                 # 应用入口
 ```
 

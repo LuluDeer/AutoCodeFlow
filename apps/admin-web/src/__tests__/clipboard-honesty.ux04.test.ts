@@ -26,6 +26,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { copyText } from '../utils/clipboard';
+// 词条已搬进 locales/groups/** ⇒ 断言真实字典对象，不读源码文本
+import { zh as ZH_DICT, en as EN_DICT } from '../locales/merged';
 
 const SRC = join(__dirname, '..');
 const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');
@@ -150,15 +152,23 @@ describe('UX-04 源码层：三处调用点不得再 fire-and-forget', () => {
   });
 
   it('i18n：三个 copyFail 键在 zh/en 两套词条里都存在', () => {
-    const zh = read('locales/zh.ts');
-    const en = read('locales/en.ts');
     for (const key of [
       'apiKeys.result.copyFail',
       'eventSub.createResult.copyFail',
       'install.copyFail',
     ]) {
-      expect(zh, `${key} 在 zh 词条缺失`).toContain(`'${key}'`);
-      expect(en, `${key} 在 en 词条缺失`).toContain(`'${key}'`);
+      // 从「源码文本里搜 'k'」改成「真实字典里有 k，且值非空」——后者才是
+      // i18next 查表时的事实依据。
+      expect(ZH_DICT, `${key} 在 zh 词条缺失`).toHaveProperty(key);
+      expect(EN_DICT, `${key} 在 en 词条缺失`).toHaveProperty(key);
+      expect(
+        String((ZH_DICT as Record<string, string>)[key] ?? '').length,
+        `${key} 中文词条为空`,
+      ).toBeGreaterThan(0);
+      expect(
+        String((EN_DICT as Record<string, string>)[key] ?? '').length,
+        `${key} 英文词条为空`,
+      ).toBeGreaterThan(0);
     }
   });
 });

@@ -1,5 +1,5 @@
 import type { HTMLAttributes } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -169,6 +169,7 @@ export default function SopsPage() {
   // A11Y-DRAWER-01：详情抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
   const [items, setItems] = useState<Sop[]>([]);
+  const itemsSigRef = useRef(''); // R5：轮询浅比较签名（列表列字段）
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -250,7 +251,8 @@ export default function SopsPage() {
     try {
       const res = await sopsApi.list({ page, pageSize });
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（不覆盖更新的一页）
-      setItems(res.items);
+      const nextSig = JSON.stringify(res.items, ['id', 'status', 'title', 'slug', 'currentVersion', 'updatedAt']); // R5 浅比较
+      if (nextSig !== itemsSigRef.current) { itemsSigRef.current = nextSig; setItems(res.items); }
       setTotal(res.total);
       // 成功即清错误（后台静默拍自愈同效）
       setLoadError(null);
@@ -645,7 +647,9 @@ export default function SopsPage() {
    * · `data-testid` 与 Popconfirm 的二次确认流程一行未动
    *   （`sop-archive-<slug>` / `sop-restore-<slug>` 仍是可点节点）。
    */
-  const renderSopActions = (record: Sop) => (
+  // R5：列数组 useMemo 的依赖必须稳定——renderSopActions 包成 useCallback，
+  // 否则每次渲染都新建，sopColumns 的 memo 会跟着失效。
+  const renderSopActions = useCallback((record: Sop) => (
     <Space size={4}>
       <Button size="small" type="primary" ghost onClick={() => void openDetail(record)}>
         {t('sops.view')}
@@ -677,9 +681,9 @@ export default function SopsPage() {
         </Popconfirm>
       )}
     </Space>
-  );
+  ), [archivingId, mutateArchive, openDetail, t]);
 
-  const sopColumns: ColumnsType<Sop> = [
+  const sopColumns = useMemo<ColumnsType<Sop>>(() => [
     { title: t('sops.col.slug'), dataIndex: 'slug', width: 200 },
     { title: t('sops.col.title'), dataIndex: 'title', ellipsis: true },
     { title: t('sops.col.status'), dataIndex: 'status', width: 120, render: (s: Sop['status']) => statusTag(s, t) },
@@ -690,7 +694,7 @@ export default function SopsPage() {
       width: 200,
       render: (_, record) => renderSopActions(record),
     },
-  ];
+  ], [t, renderSopActions]);
 
   const versionColumns: ColumnsType<SopVersion> = [
     { title: t('sops.col.version'), dataIndex: 'version', width: 90 },

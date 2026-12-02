@@ -408,7 +408,7 @@ describe('AuditLogPage keyset 分页：游标必须在结果集变化时重置',
 
     await waitFor(() => {
       const p = lastListParams();
-      expect(p.get('action')).toBe('task');
+      expect(p.get('actionLike')).toBe('task');
       // 关键：不是 CURSOR_PAGE_2（带着旧筛选的游标继续翻 = 错乱数据）
       expect(p.get('cursor')).not.toBe(CURSOR_PAGE_2);
       expect(p.get('cursor')).toBe('');

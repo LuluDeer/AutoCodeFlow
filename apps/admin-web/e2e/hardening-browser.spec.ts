@@ -5,10 +5,14 @@
  * Config: apps/admin-web/playwright.hardening.config.ts
  *
  * What this spec proves at browser level:
- *  1. business user login -> workbench preview/commit/run draft -> URL ?session=
- *     -> reload -> panel restored -> continues polling real backend;
- *  2. workbench artifact entry visible -> click -> request hits real backend;
+ *  1. business user login -> workbench Composer send -> URL ?session=
+ *     -> reload -> session view restored -> continues polling real backend;
+ *  2. workbench artifact entry visible in the inspector -> download hits real backend;
  *  3. execution detail logs SSE reconnect -> no duplicated log lines.
+ *
+ * 2026-12-01 单流程收口：LegacyFlow（预览方案 / 确认方案 / 运行我的草稿）已随
+ * apps/admin-web/src/pages/LegacyFlow.tsx 删除而下线，驱动方式改为现行唯一主路径
+ * （Composer → POST /api/workbench/chat-sessions）。
  *
  * Fixtures are created in the throwaway database through the real API where
  * possible; synthetic rows are used only where no executor exists to produce a
@@ -16,7 +20,13 @@
  * real network response, or both.
  */
 import { test, expect, type APIRequestContext, type Download, type Page } from '@playwright/test';
-import { openLegacyFlow } from './workbench-legacy.helper';
+import {
+  readWorkbenchSessionId,
+  sendWorkbenchGoal,
+  waitForWorkbench,
+  waitForWorkbenchInspector,
+  waitForWorkbenchSession,
+} from './workbench-legacy.helper';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
@@ -214,30 +224,21 @@ async function appendLogLines(request: APIRequestContext, execId: string, fromLi
   expect([200, 201], `append logs: ${await resp.text().catch(() => '')}`).toContain(resp.status());
 }
 
-async function runWorkbenchDraft(page: Page, goal: string): Promise<{ sopId: string; sessionId: string }> {
+/**
+ * 现行主路径造一段真实工作台会话（2026-12-01 单流程收口后）。
+ *
+ * LegacyFlow 及其「goal 输入 → 频率下拉 → 预览方案 → 确认方案 → 运行我的草稿」
+ * 链路已随 apps/admin-web/src/pages/LegacyFlow.tsx 删除而消失，页面只剩
+ * Composer → POST /api/workbench/chat-sessions。因此：
+ *   · sessionId 来自运行时（URL ?session= / localStorage），是真会话；
+ *   · sopId 在新流程里确实不可得（chat-sessions 不产 SOP，scope 为空），
+ *     返回 null 由调用点按 null 处理，绝不伪造。
+ */
+async function runWorkbenchSession(page: Page, goal: string): Promise<{ sessionId: string; sopId: string | null }> {
   await page.goto('/workbench');
-  await expect(page.getByTestId('workbench-page')).toBeVisible();
-  await openLegacyFlow(page);
-  await page.getByPlaceholder('例如：每周汇总项目状态并生成报告').fill(goal);
-  // 频率下拉定位到 legacy 方案草稿区（左侧会话栏也有 .ant-select，不能用全局 first()）。
-  await page.getByText('执行频率').locator('..').getByRole('combobox').click();
-  await page.locator('.ant-select-item-option-content').getByText('每周', { exact: true }).click();
-  await page.getByRole('button', { name: /预\s*览\s*方\s*案/ }).click();
-  await expect(page.getByRole('heading', { name: /^方案卡：/ })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: /确\s*认\s*方\s*案/ }).click();
-  const success = page.getByTestId('workbench-commit-success');
-  await expect(success).toBeVisible({ timeout: 30_000 });
-  const successText = await success.innerText();
-  const sopMatch = successText.match(/SOP\s*编号：\s*([0-9a-fA-F-]{36})/);
-  expect(sopMatch, `sopId missing: ${successText}`).toBeTruthy();
-  const sopId = sopMatch![1];
-  await page.getByTestId('workbench-run-draft').click();
-  const panel = page.getByTestId('workbench-session-panel');
-  await expect(panel).toBeVisible({ timeout: 30_000 });
-  const sessionIdText = await page.getByTestId('workbench-session-id').innerText();
-  const sessionMatch = sessionIdText.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/);
-  expect(sessionMatch, `sessionId missing: ${sessionIdText}`).toBeTruthy();
-  return { sopId, sessionId: sessionMatch![0] };
+  await waitForWorkbench(page);
+  const { sessionId } = await sendWorkbenchGoal(page, goal);
+  return { sessionId, sopId: null };
 }
 
 /** Keep the fixture session non-terminal so the real 2s polling loop can be observed. */
@@ -274,14 +275,14 @@ async function pinSessionRunning(sessionId: string, intervalMs = 250): Promise<(
 test('workbench refresh resume keeps polling real backend', async ({ page, request }) => {
   const user = await createBusinessUser(request, 'resume');
   await loginInBrowser(page, user.username, user.password);
-  const { sessionId } = await runWorkbenchDraft(page, `H4 resume verification ${Date.now()}`);
+  const { sessionId } = await runWorkbenchSession(page, `H4 resume verification ${Date.now()}`);
 
   const urlSession = new URL(page.url()).searchParams.get('session');
   assertBrowser(
     'workbench.url_session_param',
     urlSession === sessionId,
     { expected: sessionId, observed: urlSession, url: page.url() },
-    'run draft must write session into URL query',
+    'composer send must write session into URL query',
   );
 
   const stopPin = await pinSessionRunning(sessionId);
@@ -293,14 +294,14 @@ test('workbench refresh resume keeps polling real backend', async ({ page, reque
       }
     });
     await page.reload();
-    await openLegacyFlow(page);
-    await expect(page.getByTestId('workbench-session-panel')).toBeVisible({ timeout: 30_000 });
-    const restoredId = await page.getByTestId('workbench-session-id').innerText();
+    await waitForWorkbench(page);
+    await waitForWorkbenchSession(page);
+    const restoredId = await readWorkbenchSessionId(page);
     assertBrowser(
       'workbench.refresh_panel_restored',
-      restoredId.includes(sessionId),
+      restoredId === sessionId,
       { expected: sessionId, observed: restoredId, url: page.url() },
-      'reload must restore session panel from URL',
+      'reload must restore the session view from URL',
     );
     await expect.poll(() => polls.length, { timeout: 15_000, intervals: [500, 500, 1000] })
       .toBeGreaterThanOrEqual(2);
@@ -327,7 +328,7 @@ test('workbench artifact entry reaches real backend', async ({ page, request }) 
   }
   const user = await createBusinessUser(request, 'artifact');
   await loginInBrowser(page, user.username, user.password);
-  const { sessionId } = await runWorkbenchDraft(page, `H4 artifact verification ${Date.now()}`);
+  const { sessionId } = await runWorkbenchSession(page, `H4 artifact verification ${Date.now()}`);
   const stopPin = await pinSessionRunning(sessionId);
 
   try {
@@ -358,19 +359,29 @@ test('workbench artifact entry reaches real backend', async ({ page, request }) 
       );
     });
 
-    // The session polling effect stops on terminal status. Fixture keeps it
-    // running, but reload once so the panel reads the new artifact immediately.
+    // The session stream stops on terminal status. Fixture keeps it running, but
+    // reload once so the reader picks up the new artifact immediately.
+    // 单流程后产物入口在检查面板（workbench-inspector → workbench-artifact +
+    // workbench-artifact-download 按钮），不再有旧会话面板的 <a> 链接。
+    const artifactRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes(`/tasks/executions/${execId}/artifacts/${artifactName}`)) {
+        artifactRequests.push(`${req.method()} ${req.url()}`);
+      }
+    });
     await page.reload();
-    await openLegacyFlow(page);
-    const link = page.getByTestId('workbench-session-artifact-link');
-    await expect(link).toBeVisible({ timeout: 30_000 });
-    const href = await link.getAttribute('href');
+    await waitForWorkbench(page);
+    await waitForWorkbenchInspector(page);
+
     const expectedPath = `/api/tasks/executions/${execId}/artifacts/${artifactName}`;
+    const artifactRow = page.getByTestId('workbench-artifact').filter({ hasText: artifactName });
+    await expect(artifactRow, 'artifact row must appear in the inspector').toBeVisible({ timeout: 30_000 });
+    const rowText = (await artifactRow.innerText()).replace(/\s+/g, ' ').trim();
     assertBrowser(
       'artifact.entry_visible',
-      href === expectedPath,
-      { expected: expectedPath, observed: href },
-      'artifact entry must point at real download endpoint',
+      rowText.includes(artifactName),
+      { expected: artifactName, observed: rowText, expectedPath, note: 'entry is the inspector row + download button' },
+      'artifact entry must be visible in the workbench inspector',
     );
 
     const downloadUrl = `${API_BASE}${expectedPath}`;
@@ -383,19 +394,24 @@ test('workbench artifact entry reaches real backend', async ({ page, request }) 
       'real backend must serve the artifact with a bearer token',
     );
 
-    // Plain <a download href> navigations do not surface reliably as page
-    // responses in Chromium. Capture the real download event and verify both
-    // the suggested filename and the admin-api audit row written by the
-    // authenticated backend download path used by the earlier API assertion.
+    // Blob download: the UI fetches the bytes through the authed client, then
+    // hands the browser an objectURL. Capture both the real request and the
+    // download event, and verify the admin-api audit row.
     let browserDownload: Download | null = null;
     let downloadError = '';
     try {
       const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
-      await link.click();
+      await artifactRow.getByTestId('workbench-artifact-download').click();
       browserDownload = await downloadPromise;
     } catch (err) {
       downloadError = String(err);
     }
+    assertBrowser(
+      'artifact.ui_request_hits_backend',
+      artifactRequests.some((entry) => entry.startsWith('GET ') && entry.includes(expectedPath)),
+      { expectedPath, observed: artifactRequests },
+      'clicking the artifact download button must hit the real backend artifact endpoint',
+    );
     const auditLog = path.join(RUN_DIR, 'logs', 'admin-api.log');
     await expect.poll(() => {
       try {

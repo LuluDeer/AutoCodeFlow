@@ -24,6 +24,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { INSTALL_ENV_KEYS } from '../pages/ExecutorInstallWizardPage';
+// 词条已搬进 locales/groups/** ⇒ 断言合并后的真实字典对象，不读源码文本
+import { zh as ZH_DICT, en as EN_DICT } from '../locales/merged';
 
 function findRepoRoot(from: string): string {
   let dir = from;
@@ -71,8 +73,6 @@ describe('P0-9: 安装向导的网络模式（NAT/内网可达性）', () => {
   });
 
   it('回连模式有显式说明（用户要知道它不是可选优化而是必需）', () => {
-    const zh = read('apps/admin-web/src/locales/zh.ts');
-    const en = read('apps/admin-web/src/locales/en.ts');
     for (const key of [
       'install.networkMode',
       'install.networkMode.push',
@@ -80,8 +80,9 @@ describe('P0-9: 安装向导的网络模式（NAT/内网可达性）', () => {
       'install.networkMode.pullDesc',
       'install.networkMode.pullNoticeDesc',
     ]) {
-      expect(zh, `${key} 缺中文词条`).toContain(`'${key}'`);
-      expect(en, `${key} 缺英文词条`).toContain(`'${key}'`);
+      // 真实字典对象断言（比"源码文本里出现 'k'"更强：那可能被覆盖或注释掉）
+      expect(ZH_DICT, `${key} 缺中文词条`).toHaveProperty(key);
+      expect(EN_DICT, `${key} 缺英文词条`).toHaveProperty(key);
     }
   });
 

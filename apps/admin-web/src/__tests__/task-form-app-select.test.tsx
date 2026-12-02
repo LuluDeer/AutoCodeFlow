@@ -131,6 +131,10 @@ const renderPage = (client: QueryClient = testQueryClient) =>
   );
 
 beforeEach(() => {
+  // R2：参照数据改走 Query 缓存后，跨用例共享的 QueryClient 必须显式清空——
+  // 否则上一例的 candidates（groups/tags 5min、tasks 60s staleTime）会命中缓存，
+  // 用例自己的 mock 数据根本发不出去（改前每例裸 fetch，不存在这层耦合）。
+  testQueryClient.clear();
   // 本轮 codeSource 入草稿后，前序用例切 zip 会写 localStorage 草稿；不清则本用例
   // mount 时恢复成 zip 来源，git 默认的应用下拉 placeholder 找不到。
   localStorage.clear();

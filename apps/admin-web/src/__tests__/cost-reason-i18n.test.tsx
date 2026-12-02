@@ -3,13 +3,16 @@
  *
  * 覆盖契约（第 2 级：组件级 RTL + API 层 mock，不触网）：
  *   · costReasonLabel 五种 reason 的 zh/en 文案 + 未知码原样回退（含空串不崩）；
- *   · CostPostureCard / ActivationStatsPage 两处渲染都走映射，note 与金额逻辑不变。
+ *   · ActivationStatsPage（用量页）渲染走映射，note 与金额逻辑不变。
  * 反证：删掉任一 case 映射 ⇒ 对应中文文案断言转红；还原即绿。
+ *
+ * 死代码清理（audit 2026-12-01 B-9）：驾驶舱成本卡 `CostPostureCard` 无生产 importer 已删，
+ * 其组件级 describe 一并下线；同一 dualBasis 语义（原因文案 + note 不被吞 + 金额/标缺二选一 +
+ * 未知码回退）由下面的 ActivationStatsPage 一档在真实生产消费方上继续钉住，断言不缩水。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import CostPostureCard from '../components/dashboard/CostPostureCard';
 import { costReasonLabel } from '../utils/cost-reason-label';
 import ActivationStatsPage from '../pages/ActivationStatsPage';
 import {
@@ -82,14 +85,6 @@ const statsOf = (basis: ActivationStatsDualBasis): ActivationStats => ({
 const newClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 
-function renderCostCard() {
-  return render(
-    <QueryClientProvider client={newClient()}>
-      <CostPostureCard />
-    </QueryClientProvider>,
-  );
-}
-
 function renderStatsPage() {
   return render(
     <QueryClientProvider client={newClient()}>
@@ -131,42 +126,6 @@ describe('costReasonLabel：五种 PriceReason 的双语映射与回退', () => 
     expect(costReasonLabel('READ_FAILED', t)).toBe('READ_FAILED');
     expect(costReasonLabel('UNKNOWN', t)).toBe('UNKNOWN');
     expect(costReasonLabel('', t)).toBe('');
-  });
-});
-
-describe('CostPostureCard：原因码本地化后标缺语义不变', () => {
-  it.each([
-    ['NO_TOKEN_SAMPLE', '无 token 样本'],
-    ['PRICE_MISSING', '缺价目配置'],
-    ['INVALID_TOKEN_COUNT', 'token 样本损坏'],
-    ['INVALID_PRICE', '价目配置非法'],
-  ] as Array<[PriceReason, string]>)('%s 显示中文原因且 note 不被吞', async (reason, label) => {
-    vi.mocked(getActivationStats).mockResolvedValue(statsOf(dual(reason)));
-    renderCostCard();
-    const detail = await screen.findByTestId('boss-cost-unavailable');
-    expect(detail.textContent).toContain(`原因：${label}`);
-    expect(detail.textContent).toContain(NOTE);
-    expect(detail.textContent).not.toContain(reason);
-    expect(screen.queryByTestId('boss-cost-amount')).toBeNull();
-  });
-
-  it('未知 reason 回退原码可见（保持可诊断），note 仍展示', async () => {
-    vi.mocked(getActivationStats).mockResolvedValue({
-      ...statsOf(dual('NO_TOKEN_SAMPLE')),
-      dualBasis: { ...dual('NO_TOKEN_SAMPLE'), priceReason: 'FUTURE_REASON' as PriceReason },
-    });
-    renderCostCard();
-    const detail = await screen.findByTestId('boss-cost-unavailable');
-    expect(detail.textContent).toContain('原因：FUTURE_REASON');
-    expect(detail.textContent).toContain(NOTE);
-  });
-
-  it('OK + 金额非 null ⇒ 金额显示逻辑逐字不变', async () => {
-    vi.mocked(getActivationStats).mockResolvedValue(statsOf(dual('OK', 123.45)));
-    renderCostCard();
-    const amount = await screen.findByTestId('boss-cost-amount');
-    expect(amount.textContent).toContain('123.45');
-    expect(screen.queryByTestId('boss-cost-unavailable')).toBeNull();
   });
 });
 

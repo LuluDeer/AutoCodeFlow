@@ -86,6 +86,301 @@ function useIsAdmin() {
   return isAdminUser(user);
 }
 
+// ─── R6：子域读与主实体解耦（页面级持有）─────────────────────────────────────
+/**
+ * R6（web-runtime round2 审计 §R6，2026-12-01）：
+ *
+ * **缺陷现场**：页面主实体是手写的 `fetchApp`，`loading` 时直接
+ * `return <PageSkeleton/>`（整棵 Tab 子树不挂载）；四个子域读（任务 / 版本历史 /
+ * 部署事件 / 发布追溯）都住在这棵树里 ⇒ 首屏是 **两个串行 RTT**：
+ * `GET /applications/:id` 回包 → `setApp` → 子树挂载 → 四路并发。
+ * 而 `id` 从进页面那一帧就在 URL 里（`useParams`），四个读没有任何数据依赖
+ * 必须等主实体。
+ *
+ * **修法**：四个读各自抽成本文件内的页面级 hook，**依赖从 `app` / `app.id`
+ * 改成路由 `id`**，由 ApplicationDetailPage 在首帧就调用 ⇒ 与 `fetchApp` 同刻
+ * 并发；主实体回包之后 Tabs 只做「渲染 + 权限」判断（isAdmin 门控仍在各 Tab
+ * 内），不再阻塞请求。
+ *
+ * ## 保护语义（本页没有 Query 缓存层，为什么不是 `enabled` / `removeQueries`）
+ *
+ * 本页数据层是手写 `useEffect` + api 调用，没有 react-query，所以
+ * `enabled` / `queryClient.removeQueries` 都没有对象可挂。等价物落在 hook 内：
+ *
+ *  1. **进入判据** `enabled = !!id && !notFound`：id 为空/非法不发起请求
+ *     （与 `fetchApp` 的 `if (!id) return` 同口径）；主实体 404 时 `notFound`
+ *     立即让判据失效。
+ *  2. **在飞作废**：判据失效（404 / id 变化 / 卸载）时取消在飞读——任务读是
+ *     真 abort（`tasksApi.list` 收 signal），其余三个读的 api 签名不带 signal，
+ *     用序号守卫丢弃迟到响应。catch 内先判 `aborted` / `isLatest` 再 return，
+ *     作废的请求既不会写 state，也不会冒成未捕获 rejection。
+ *  3. **结果丢弃的可见效果等同 `removeQueries`**：404 分支页面本身渲染
+ *     `<Empty/>` 并 `nav('/applications')`，子域数据即使已经落地也永远进不了
+ *     渲染树。
+ *
+ * **选型**：`enabled + 取消/序号丢弃` 而不是「先拉再清缓存」——本页没有缓存可
+ * 清，清缓存还会让失败重试多一次无谓往返；保留 `enabled` 语义则重试仍是用户
+ * 显式动作的一次请求。
+ */
+
+/** R6：任务 Tab 的数据面（原 TasksTab 内联 state + effect）。 */
+interface TasksResource {
+  /** 路由 id（= 请求用的 applicationId；「创建任务」深链也用它，不依赖主实体）。 */
+  appId: string;
+  tasks: Task[];
+  total: number;
+  page: number;
+  loading: boolean;
+  loadError: unknown;
+  fetchTasks: (pageNum: number) => Promise<void>;
+}
+
+/** R6：版本历史 Tab 的数据面（原 VersionHistoryTab 内联 state + effect）。 */
+interface VersionHistoryResource {
+  records: VersionRecord[];
+  loading: boolean;
+  loadError: unknown;
+  fetchVersions: () => Promise<void>;
+}
+
+/** R6：发布追溯 Tab 的数据面（原 ReleasesTab 内联 state + effect）。 */
+interface ReleasesResource {
+  rows: AppReleaseRow[];
+  total: number;
+  page: number;
+  loading: boolean;
+  error: unknown;
+  truncated: boolean;
+  retainedButTruncated: string[];
+  fetchReleases: (p: number) => Promise<void>;
+}
+
+/** R6：部署事件表的数据面（原 DeploymentEventsTable 内联 state + effect）。 */
+interface DeploymentEventsResource {
+  events: AppDeploymentEventRow[];
+  total: number;
+  page: number;
+  loading: boolean;
+  error: unknown;
+  eventTypeFilter: string | undefined;
+  timeRange: [Dayjs, Dayjs] | null;
+  setEventTypeFilter: (v: string | undefined) => void;
+  setTimeRange: (v: [Dayjs, Dayjs] | null) => void;
+  fetchEvents: (p: number, eventType?: string, range?: [Dayjs, Dayjs] | null) => Promise<void>;
+}
+
+/**
+ * R6：任务列表读（依赖路由 id）。
+ * 取消语义保留原 TasksTab 的 AbortController（`tasksApi.list` 收 signal——
+ * 见 `__tests__/application-detail.test.tsx`「卸载后取消」用例）。
+ */
+function useApplicationTasks(appId: string | undefined, enabled: boolean): TasksResource {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const requestControllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  const fetchTasks = useCallback(async (pageNum: number) => {
+    if (!appId) return;
+    requestControllerRef.current?.abort();
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    setPage(pageNum);
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await tasksApi.list(
+        { page: pageNum, pageSize: 20, applicationId: appId },
+        controller.signal,
+      );
+      if (!controller.signal.aborted && mountedRef.current) {
+        setTasks(res.items ?? []);
+        setTotal(res.total ?? 0);
+      }
+    } catch (err: unknown) {
+      if (!controller.signal.aborted && mountedRef.current) {
+        // UX-05：失败态落在 state（Tab 内渲染 StateError），不只弹 message
+        setLoadError(err);
+      }
+    } finally {
+      if (mountedRef.current && requestControllerRef.current === controller) {
+        requestControllerRef.current = null;
+        setLoading(false);
+      }
+    }
+  }, [appId]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (!enabled) {
+      // 判据失效（404 / id 变空）：取消在飞读，迟到响应不许写回
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = null;
+      setLoading(false);
+      return () => { mountedRef.current = false; };
+    }
+    // 首帧即发（与 fetchApp 同刻），不等主实体
+    void fetchTasks(1);
+    return () => {
+      mountedRef.current = false;
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = null;
+    };
+  }, [enabled, fetchTasks]);
+
+  return {
+    appId: appId ?? '', tasks, total, page, loading, loadError, fetchTasks,
+  };
+}
+
+/** R6：版本历史读（依赖路由 id）。 */
+function useVersionHistory(appId: string | undefined, enabled: boolean): VersionHistoryResource {
+  const [records, setRecords] = useState<VersionRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const raceGuard = useRaceGuard();
+
+  const fetchVersions = useCallback(async () => {
+    if (!appId) return;
+    const seq = raceGuard.next();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const rows = await applicationsApi.getVersionHistory(appId);
+      if (!raceGuard.isLatest(seq)) return;
+      setRecords(rows ?? []);
+    } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return;
+      setLoadError(err);
+    } finally {
+      if (raceGuard.isLatest(seq)) setLoading(false);
+    }
+  }, [appId, raceGuard]);
+
+  useEffect(() => {
+    if (!enabled) {
+      // 判据失效：推高序号 ⇒ 在飞响应作废（迟到结果不落地）
+      raceGuard.next();
+      setLoading(false);
+      return;
+    }
+    void fetchVersions();
+  }, [enabled, fetchVersions, raceGuard]);
+
+  return { records, loading, loadError, fetchVersions };
+}
+
+/** R6：发布追溯读（依赖路由 id）。序号守卫沿用原 ReleasesTab 的 RACE-PAGE 语义。 */
+function useReleases(appId: string | undefined, enabled: boolean): ReleasesResource {
+  const [rows, setRows] = useState<AppReleaseRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  // P8：版本行超上限静默截断标志——true 时版本表上方渲染显式告警条
+  const [truncated, setTruncated] = useState(false);
+  // P8-R：truncated 吞掉的版本里「仍有设备保留」的版本号列表
+  const [retainedButTruncated, setRetainedButTruncated] = useState<string[]>([]);
+  const raceGuard = useRaceGuard();
+
+  const fetchReleases = useCallback(async (p: number) => {
+    if (!appId) return;
+    const seq = raceGuard.next();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await applicationsApi.getReleases(appId, p, 20);
+      if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃
+      setRows(res.data ?? []);
+      setTotal(res.total ?? 0);
+      setPage(res.page ?? p);
+      // P8：截断标志随页落地（旧后端不带该键 → undefined → 如实按未截断）
+      setTruncated(res.truncated ?? false);
+      // P8-R：被截版本中仍有设备保留的版本号随页落地（旧后端不带该键 → 空数组）
+      setRetainedButTruncated(res.retainedButTruncated ?? []);
+    } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return; // 过期失败同样不覆盖当前视图
+      setError(err);
+    } finally {
+      if (raceGuard.isLatest(seq)) setLoading(false);
+    }
+  }, [appId, raceGuard]);
+
+  useEffect(() => {
+    if (!enabled) {
+      raceGuard.next();
+      setLoading(false);
+      return;
+    }
+    void fetchReleases(1);
+  }, [enabled, fetchReleases, raceGuard]);
+
+  return {
+    rows, total, page, loading, error, truncated, retainedButTruncated, fetchReleases,
+  };
+}
+
+/** R6：部署事件读取（依赖路由 id）。筛选/时间范围仍在 hook 内（引用变化即重拉）。 */
+function useDeploymentEvents(appId: string | undefined, enabled: boolean): DeploymentEventsResource {
+  const [events, setEvents] = useState<AppDeploymentEventRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  // 服务端过滤：eventType 单选；undefined = 全部（不带参数，请求形状不变）
+  const [eventTypeFilter, setEventTypeFilter] = useState<string | undefined>(undefined);
+  // 时间范围：null = 不筛。引用变化即触发重拉（与 eventTypeFilter 同一条依赖链）
+  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const raceGuard = useRaceGuard();
+
+  const fetchEvents = useCallback(async (p: number, eventType?: string, range?: [Dayjs, Dayjs] | null) => {
+    if (!appId) return;
+    const seq = raceGuard.next();
+    setLoading(true);
+    setError(null);
+    try {
+      // 筛选对象按值装配（无值不进对象；全空 = undefined 第 4 参，请求形状与
+      // 旧后端逐字节一致——既有测试断言的就是这个形状）。
+      const hasTime = !!(range && range[0] && range[1]);
+      const filters =
+        eventType || hasTime
+          ? {
+              ...(eventType ? { eventType } : {}),
+              ...(hasTime ? eventsRangeToSinceUntil(range as [Dayjs, Dayjs]) : {}),
+            }
+          : undefined;
+      const res = await applicationsApi.getDeploymentEvents(appId, p, 20, filters);
+      if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（RACE-PAGE 同款）
+      setEvents(res.data ?? []);
+      setTotal(res.total ?? 0);
+      setPage(res.page ?? p);
+    } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return;
+      setError(err);
+    } finally {
+      if (raceGuard.isLatest(seq)) setLoading(false);
+    }
+  }, [appId, raceGuard]);
+
+  // eventTypeFilter 进依赖：筛选变化 → 回第 1 页重拉（双触发会发两个请求）
+  useEffect(() => {
+    if (!enabled) {
+      raceGuard.next();
+      setLoading(false);
+      return;
+    }
+    void fetchEvents(1, eventTypeFilter, timeRange);
+  }, [enabled, fetchEvents, eventTypeFilter, timeRange, raceGuard]);
+
+  return {
+    events, total, page, loading, error,
+    eventTypeFilter, timeRange, setEventTypeFilter, setTimeRange, fetchEvents,
+  };
+}
+
 // ─── AI Analysis Tab ────────────────────────────────────────────────────────────
 function AiAnalysisTab({ appId }: { appId: string }) {
   const { t } = useTranslation();
@@ -301,65 +596,20 @@ function OverviewTab({ app }: { app: Application }) {
 }
 
 // ─── Tasks Tab ─────────────────────────────────────────────────────────────────
-function TasksTab({ appId, syncing, onSync }: { appId: string; syncing: boolean; onSync: () => void }) {
+/**
+ * R6：任务 Tab 现在是纯渲染面——数据/翻页/取消都在页面级 `useApplicationTasks`
+ * （依赖路由 id 而非主实体，见文件顶部 R6 注释）。原来的 `appId` prop 收敛进
+ * resource：请求的 applicationId 与「创建任务」深链用的都是路由 id，不是主实体。
+ */
+function TasksTab({ resource, syncing, onSync }: { resource: TasksResource; syncing: boolean; onSync: () => void }) {
   const nav = useNavigate();
   const { t } = useTranslation();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(false);
   // 网络性能审计（2026-09-18）：任务列表从「pageSize:100 全量拉取 + 客户端翻页」
   // 改为服务端分页（pageSize:20）——100 行无虚拟化渲染开销大，且应用内任务
-  // 超过 100 时旧逻辑直接丢失第 100 条之后的条目。
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  // UX-05（本轮体验审查）：此前失败只弹一条 message，tasks 保持 []，于是下面
-  // `tasks.length === 0 && !loading` 分支渲染「暂无任务」+「创建第一个任务」
-  // 引导按钮——**把读取失败谎报成"没有数据"**。message 几秒后消失，用户据此
-  // 以为真没任务，很可能重复创建。现记录失败态并在原位渲染 StateError（带重试）。
-  const [loadError, setLoadError] = useState<unknown>(null);
+  // 超过 100 时旧逻辑直接丢失第 100 条之后的条目。分页与失败态语义随
+  // useApplicationTasks 一并迁移（UX-05：失败态落 state，不退化成「暂无任务」）。
+  const { appId, tasks, total, page, loading, loadError, fetchTasks } = resource;
   const isAdmin = useIsAdmin();
-  const requestControllerRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
-
-  const fetchTasks = useCallback(async (pageNum: number) => {
-    requestControllerRef.current?.abort();
-    const controller = new AbortController();
-    requestControllerRef.current = controller;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await tasksApi.list(
-        { page: pageNum, pageSize: 20, applicationId: appId },
-        controller.signal,
-      );
-      if (!controller.signal.aborted && mountedRef.current) {
-        setTasks(res.items ?? []);
-        setTotal(res.total ?? 0);
-      }
-    } catch (err: unknown) {
-      if (!controller.signal.aborted && mountedRef.current) {
-        // UX-05：不再只弹 message——失败态要能落到页内，否则空列表会被读成
-        // 「这个应用确实没有任务」。
-        setLoadError(err);
-      }
-    } finally {
-      if (mountedRef.current && requestControllerRef.current === controller) {
-        requestControllerRef.current = null;
-        setLoading(false);
-      }
-    }
-  }, [appId]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    // appId 变化（或首次挂载）回到第一页重新拉取
-    setPage(1);
-    fetchTasks(1);
-    return () => {
-      mountedRef.current = false;
-      requestControllerRef.current?.abort();
-      requestControllerRef.current = null;
-    };
-  }, [fetchTasks]);
 
   return (
     <Card
@@ -428,7 +678,8 @@ function TasksTab({ appId, syncing, onSync }: { appId: string; syncing: boolean;
             total,
             showSizeChanger: false,
             showTotal: (n) => t('appDetail.tasks.total', { count: n }),
-            onChange: (p) => { setPage(p); fetchTasks(p); },
+            // R6：页码由 useApplicationTasks 在发请求时同步置位（setPage 已迁入 hook）
+            onChange: (p) => fetchTasks(p),
           }}
           // O-19：高频任务表启用 antd 内置 virtual 滚动——固定视口高度 + 固定
           // 行高（small≈39px × 10 行 ≈ 400），仅渲染可视区行。网络性能审计
@@ -524,17 +775,24 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
 // ─── Version History ─────────────────────────────────────────────────────────
 type VersionRecord = VersionHistoryEntry;
 
-function VersionHistoryTab({ app, onAppReload }: { app: Application; onAppReload: () => Promise<void> }) {
-  const [records, setRecords] = useState<VersionRecord[]>([]);
-  const [loading, setLoading] = useState(false);
+/**
+ * R6：版本历史读（原先内联在这里、依赖 `app.id`）已上提到页面级
+ * `useVersionHistory`（依赖路由 id），Tab 只保留渲染与写操作。写操作本身仍需
+ * `app`（当前版本比对、setCurrentVersion/deployVersion 的 id），故 `app` prop 保留。
+ */
+function VersionHistoryTab({ app, resource, onAppReload }: {
+  app: Application;
+  resource: VersionHistoryResource;
+  onAppReload: () => Promise<void>;
+}) {
   // R1（部署模型评审 §4.2）：旧单一「回滚」拆为「设为当前版本」+「下发到设备」，
   // 行级 loading 各自独立。
   const [settingKey, setSettingKey] = useState<string | null>(null);
   // 用户报障（中台看不出是哪个执行器）：执行器可读名解析（口径见该 hook）。
   const { nameOf } = useExecutorNames();
-  // UX-05：同 TasksTab——失败只弹 message，records 保持 []，表格 emptyText 显示
-  // 「暂无版本历史」，把读取失败谎报成"没有数据"。
-  const [loadError, setLoadError] = useState<unknown>(null);
+  // UX-05：同 TasksTab——读取失败必须落在页内 StateError（带重试），不退化成
+  // 「暂无版本历史」。失败态由 useVersionHistory 持有（loadError）。
+  const { records, loading, loadError, fetchVersions } = resource;
   const isAdmin = useIsAdmin();
   const { t } = useTranslation();
 
@@ -551,15 +809,6 @@ function VersionHistoryTab({ app, onAppReload }: { app: Application; onAppReload
   const checkedExecutors = deployModal.checked;
   const setCheckedExecutors = deployModal.setChecked;
   const [deploying, setDeploying] = useState(false);
-
-  const fetchVersions = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try { setRecords(await applicationsApi.getVersionHistory(app.id)); }
-    catch (err: unknown) { setLoadError(err); } finally { setLoading(false); }
-  }, [app.id]);
-
-  useEffect(() => { fetchVersions(); }, [fetchVersions]);
 
   /** R1 §4.2：「设为当前版本」——安全半边，只按快照恢复应用字段，不动任何设备。 */
   const handleSetCurrent = (key: string, record: VersionRecord) => {
@@ -835,59 +1084,22 @@ const EVENT_TYPE_COLOR: Record<string, string> = {
  *
  * 分页沿用 RACE-PAGE 同款序号守卫（翻页请求乱序时旧页数据不覆盖新页）。
  */
-function DeploymentEventsTable({ app }: { app: Application }) {
-  const [events, setEvents] = useState<AppDeploymentEventRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<unknown>(null);
-  // 服务端过滤（上轮遗留：事件量极大时深翻页代价高）——eventType 单选；
-  // undefined = 全部（不带参数，请求形状与旧后端逐字节一致）。
-  const [eventTypeFilter, setEventTypeFilter] = useState<string | undefined>(undefined);
-  // 时间范围（同 eventType 服务端过滤）：null = 不筛。日期粒度 → 换算口径见
-  // eventsRangeToSinceUntil（结束日当天不计入）。引用变化即触发 useEffect 重拉，
-  // 与 eventTypeFilter 同一条依赖驱动链（不手动触发，双触发会发两个请求）。
-  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
+function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResource }) {
   const { t } = useTranslation();
   // 同 ReleasesTab：执行器可读名解析（事件行 executorAddress 是写入时的地址
   // 快照，executorId 优先、address 回落；解析不到如实回落地址，绝不编造）。
   const { nameOf } = useExecutorNames();
-  const raceGuard = useRaceGuard();
-
-  const fetchEvents = useCallback(async (p: number, eventType?: string, range?: [Dayjs, Dayjs] | null) => {
-    const seq = raceGuard.next();
-    setLoading(true);
-    setError(null);
-    try {
-      // 筛选对象按值装配（无值不进对象；全空 = undefined 第 4 参，请求形状与
-      // 旧后端逐字节一致——既有测试断言的就是这个形状）。range 两端齐全才
-      // 算时间筛选生效（RangePicker 不开 allowEmpty，防御式判空以防未来改动）。
-      const hasTime = !!(range && range[0] && range[1]);
-      const filters =
-        eventType || hasTime
-          ? {
-              ...(eventType ? { eventType } : {}),
-              ...(hasTime ? eventsRangeToSinceUntil(range as [Dayjs, Dayjs]) : {}),
-            }
-          : undefined;
-      const res = await applicationsApi.getDeploymentEvents(app.id, p, 20, filters);
-      if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（RACE-PAGE 同款）
-      setEvents(res.data ?? []);
-      setTotal(res.total ?? 0);
-      setPage(res.page ?? p);
-    } catch (err: unknown) {
-      if (!raceGuard.isLatest(seq)) return;
-      setError(err);
-    } finally {
-      if (raceGuard.isLatest(seq)) setLoading(false);
-    }
-  }, [app.id, raceGuard]);
-
-  // eventTypeFilter 进依赖：筛选变化 → 回第 1 页重拉（不再手动触发，双触发
-  // 会发两个请求，raceGuard 只保序不保去重）。回第 1 页是因为旧页码对新
-  // 结果集大概率越界（空页误导），且即便未越界「第 N 页的某类型事件」语义
-  // 也已漂移。
-  useEffect(() => { fetchEvents(1, eventTypeFilter, timeRange); }, [fetchEvents, eventTypeFilter, timeRange]);
+  // R6：事件流的 state/effect（含服务端过滤、时间范围、RACE-PAGE 序号守卫）已上提
+  // 到页面级 useDeploymentEvents（依赖路由 id 而非主实体）；本组件只做渲染。
+  // 服务端过滤（上轮遗留：事件量极大时深翻页代价高）——eventType 单选；
+  // undefined = 全部（不带参数，请求形状与旧后端逐字节一致）。
+  // 时间范围（同 eventType 服务端过滤）：null = 不筛。日期粒度 → 换算口径见
+  // eventsRangeToSinceUntil（结束日当天不计入）。引用变化即触发重拉，
+  // 与 eventTypeFilter 同一条依赖驱动链（不手动触发，双触发会发两个请求）。
+  const {
+    events, total, page, loading, error,
+    eventTypeFilter, timeRange, setEventTypeFilter, setTimeRange, fetchEvents,
+  } = resource;
 
   if (error) {
     // 事件流加载失败不拖垮版本表：区块内降级 StateError（重试 + 复制）。
@@ -1064,59 +1276,29 @@ function DeploymentEventsTable({ app }: { app: Application }) {
   );
 }
 
-function ReleasesTab({ app, locator }: { app: Application; locator: DeployLocatorTarget }) {
-  const [rows, setRows] = useState<AppReleaseRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<unknown>(null);
-  // P8：版本行超上限静默截断标志——true 时在版本表上方渲染显式告警条。
-  const [truncated, setTruncated] = useState(false);
-  // P8-R：truncated 吞掉的版本里「仍有设备保留」的版本号列表——徽标行
-  // 不在页内，事实只能靠告警条文案显式带回（后端差集计算，见 AppReleasesPage）。
-  const [retainedButTruncated, setRetainedButTruncated] = useState<string[]>([]);
+/**
+ * R6：发布追溯读（原先内联在这里、依赖 `app.id`）已上提到页面级 `useReleases`
+ * （依赖路由 id）；本 Tab 只保留渲染、分页、P8 截断告警与深链定位滚动。
+ * 表下方的部署事件流同理换成页面级 `useDeploymentEvents` 的 resource。
+ */
+function ReleasesTab({ resource, eventsResource, locator }: {
+  resource: ReleasesResource;
+  eventsResource: DeploymentEventsResource;
+  locator: DeployLocatorTarget;
+}) {
   const { t } = useTranslation();
   // 用户报障（中台看不出是哪个执行器）：执行器可读名解析（口径见该 hook）。
   const { nameOf } = useExecutorNames();
   // 离线设备徽标消费主题 token（置灰文字/中性填充底），随明暗算法翻转。
   const { token } = theme.useToken();
 
-  /**
-   * RACE-PAGE（审计 P2，2026-10-17）：分页响应的序号守卫。
-   *
-   * 缺陷现场：快速点「下一页→上一页」时两个请求并发在飞，先发的可能后到
-   * ——旧页数据覆盖新页，用户看到的是上一页的内容但页码显示当前页，必须
-   * 再点一次才纠正。setRows/setTotal/setPage 三者还会被拆开写（中间态
-   * 可能行数与总数不同步）。
-   *
-   * 现在每次请求领取一个自增序号，只有「最新那一发」的响应才被采纳；过期
-   * 响应的 setLoading(false) 也不执行（否则会提前熄掉当前请求的 loading）。
-   */
-  const raceGuard = useRaceGuard();
+  // RACE-PAGE（审计 P2，2026-10-17）：分页响应的序号守卫随数据面一起进了
+  // useReleases（每次请求自增序号，只有「最新那一发」的响应被采纳，过期响应
+  // 连 setLoading(false) 都不执行）；此处只消费结果。
+  const {
+    rows, total, page, loading, error, truncated, retainedButTruncated, fetchReleases,
+  } = resource;
 
-  const fetchReleases = useCallback(async (p: number) => {
-    const seq = raceGuard.next();
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await applicationsApi.getReleases(app.id, p, 20);
-      if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃
-      setRows(res.data ?? []);
-      setTotal(res.total ?? 0);
-      setPage(res.page ?? p);
-      // P8：截断标志随页落地（旧后端不带该键 → undefined → 如实按未截断）
-      setTruncated(res.truncated ?? false);
-      // P8-R：被截版本中仍有设备保留的版本号随页落地（旧后端不带该键 → 空数组）
-      setRetainedButTruncated(res.retainedButTruncated ?? []);
-    } catch (err: unknown) {
-      if (!raceGuard.isLatest(seq)) return; // 过期失败同样不覆盖当前视图
-      setError(err);
-    } finally {
-      if (raceGuard.isLatest(seq)) setLoading(false);
-    }
-  }, [app.id, raceGuard]);
-
-  useEffect(() => { fetchReleases(1); }, [fetchReleases]);
   const hitKey = findDeployLocatorMatch(rows, locator);
   useEffect(() => { if (!loading && hitKey) scrollToSectionWhenReady(deploymentRowDomId(hitKey)); }, [loading, hitKey]);
   const columns = [
@@ -1320,7 +1502,7 @@ function ReleasesTab({ app, locator }: { app: Application; locator: DeployLocato
       </Card>
       {/* R4（§4.1A）：事件流区块（不可变动作追溯）——锚点 id 供截断告警条跳转 */}
       <div id="app-deployment-events">
-        <DeploymentEventsTable app={app} />
+        <DeploymentEventsTable resource={eventsResource} />
       </div>
     </div>
   );
@@ -1392,6 +1574,19 @@ export default function ApplicationDetailPage() {
   }, [id, nav]);
 
   useEffect(() => { fetchApp(); }, [fetchApp]);
+
+  // ── R6：四个子域读在**首帧**就发（与 fetchApp 同刻并发）────────────────
+  // 依赖是路由 `id`（URL 里第一帧就有），不是主实体——这就是 R6 的修法：
+  // 首屏从「1 发 → 4 并发」（两个串行 RTT）变成 1 个 RTT。
+  // 门控 `!!id && !notFound` = 本页的 `enabled` 等价物（见文件顶部 R6 注释）：
+  //   · id 为空/非法 ⇒ 不发起；
+  //   · 主实体 404 ⇒ 判据失效 ⇒ 在飞读被 abort / 序号作废，迟到结果丢弃；
+  //   · 主实体回包之后只做渲染与权限判断（各 Tab 内的 isAdmin 门控不变）。
+  const subresourceEnabled = !!id && !notFound;
+  const tasksResource = useApplicationTasks(id, subresourceEnabled);
+  const versionsResource = useVersionHistory(id, subresourceEnabled);
+  const releasesResource = useReleases(id, subresourceEnabled);
+  const eventsResource = useDeploymentEvents(id, subresourceEnabled);
 
   const handleSyncTasks = async () => {
     if (!id) return;
@@ -1482,18 +1677,24 @@ export default function ApplicationDetailPage() {
           {
             key: 'tasks',
             label: t('appDetail.tab.tasks'),
-            children: <TasksTab appId={app.id} syncing={syncing} onSync={handleSyncTasks} />,
+            children: <TasksTab resource={tasksResource} syncing={syncing} onSync={handleSyncTasks} />,
           },
           {
             key: 'versions',
             label: <span><HistoryOutlined /> {t('appDetail.tab.versions')}</span>,
-            children: <VersionHistoryTab app={app} onAppReload={fetchApp} />,
+            children: <VersionHistoryTab app={app} resource={versionsResource} onAppReload={fetchApp} />,
           },
           // DEP-01：统一发布追溯（版本 × 最近一次部署一屏追溯）
           {
             key: 'releases',
             label: <span><HistoryOutlined /> {t('appDetail.tab.releases')}</span>,
-            children: <ReleasesTab app={app} locator={deployLocator} />,
+            children: (
+              <ReleasesTab
+                resource={releasesResource}
+                eventsResource={eventsResource}
+                locator={deployLocator}
+              />
+            ),
           },
           {
             key: 'settings',

@@ -25,7 +25,10 @@ export interface AuditLog {
  * 列表筛选条件（与 CSV 导出**同一套参数名**，见 buildAuditExportQuery）。
  */
 export interface AuditListFilters {
+  /** 精确匹配（枚举值，走索引快路径）。 */
   action?: string;
+  /** 子串匹配（自由输入；R6 起 action 改为等值，模糊只能走这里）。 */
+  actionLike?: string;
   resource?: string;
   resourceId?: string;
   username?: string;
@@ -88,6 +91,7 @@ export function buildAuditListQuery(params: AuditListParams): string {
   };
   // 与 CSV 导出同一套"空值不携带"口径（见 buildAuditExportQuery）
   if (filters.action) query.action = filters.action;
+  if (filters.actionLike) query.actionLike = filters.actionLike;
   if (filters.resource) query.resource = filters.resource;
   if (filters.resourceId) query.resourceId = filters.resourceId;
   if (filters.username) query.username = filters.username;
@@ -156,6 +160,7 @@ export type AuditExportFilters = AuditListFilters;
 export function buildAuditExportQuery(filters: AuditExportFilters): string {
   const params: Record<string, string> = {};
   if (filters.action) params.action = filters.action;
+  if (filters.actionLike) params.actionLike = filters.actionLike;
   if (filters.resource) params.resource = filters.resource;
   if (filters.resourceId) params.resourceId = filters.resourceId;
   if (filters.username) params.username = filters.username;

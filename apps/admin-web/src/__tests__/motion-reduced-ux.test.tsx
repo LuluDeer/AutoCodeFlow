@@ -12,6 +12,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+// 词条已搬进 locales/groups/** ⇒ 断言合并后的真实字典对象，不读源码文本
+import { zh as ZH_DICT, en as EN_DICT } from '../locales/merged';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import ExecutorHeatBars, { type ExecutorHeatRow } from '../components/dashboard/ExecutorHeatBars';
@@ -140,10 +142,12 @@ describe('T3 — 纯色状态点的可访问名复用既有 i18n 键', () => {
   it('ExecutorPackagesPage 的 success Badge 带 aria-label，且在 zh/en 都有词条', () => {
     const src = read('pages/ExecutorPackagesPage.tsx');
     expect(src).toContain("aria-label={t('execList.status.online')}");
-    for (const locale of ['zh', 'en']) {
-      expect(read(`locales/${locale}.ts`), `${locale} 缺少 execList.status.online`).toContain(
-        "'execList.status.online'",
-      );
+    for (const [locale, dict] of [
+      ['zh', ZH_DICT],
+      ['en', EN_DICT],
+    ] as const) {
+      // 真实字典对象断言（源码文本已不再代表"字典里有什么"）
+      expect(dict, `${locale} 缺少 execList.status.online`).toHaveProperty('execList.status.online');
     }
   });
 });

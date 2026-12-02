@@ -286,6 +286,27 @@ export interface TaskExecution {
    * 派发）为 null。
    */
   executorId?: string | null;
+  /**
+   * correctness #3（2026-12-02）：广播执行扇出的目标执行器行 id 集合。
+   * 广播行没有单一 `executorAddress`（N 台同时在跑），stale sweep 的活性判定
+   * 与产物上传鉴权都按本集合逐个比对；存量广播行与单播行为 null。
+   *
+   * ⚠️ **仅详情/报告端点填充**（`GET /tasks/:id/executions/:execId`、
+   * `GET .../report`）。列表端点（`GET /tasks/:id/executions`、
+   * `GET /tasks/executions/all`、`stats.recentExecutions`）走 PERF-03 读投影，
+   * 该列已在 `EXECUTION_LIST_EXCLUDED_COLUMNS` 里被排除——jsonb 最多 1000 个
+   * uuid ≈ 37 KB/行，一页 100 行 ≈ 3.7 MB，列表页从不渲染它。列表消费方必须按
+   * 「可能 undefined」处理；需要目标集合请取详情。
+   *
+   * 为什么不给列表另立一个不含该字段的类型：本类型同时服务列表与详情，拆成
+   * `Omit<TaskExecution, 'broadcastTargetIds'>` 只会把「可选」变成「不可读」，
+   * 而 20+ 处既有夹具/组件都按本类型书写，收益与改动面不成比例。真正的保证在
+   * 服务端——列表读投影连 SQL 都不选这一列，响应里该键**不出现**；字段本身
+   * optional，列表侧也确实无人填充它（全仓读取该列的只有 admin-api 的服务端
+   * 实体读路径 `readBroadcastTargetIds`）。将来列表若要展示目标集合，应走详情
+   * 端点或单列窄读面，而不是在列表行里复活整列。
+   */
+  broadcastTargetIds?: string[] | null;
   startTime?: string;
   endTime?: string;
   duration?: number;

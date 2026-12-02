@@ -25,6 +25,11 @@ export function sessionStatusLabel(t: Translate, status: string): string {
       return t('workbench.session.status.failed');
     case 'waiting_input':
       return t('workbench.session.status.waiting_input');
+    // 会话停在「等你处置审批单」：复用审批单的待审批文案。C-12 D1 —— 该分支原先只
+    // 存在于 WorkbenchSessionRail 的私有副本里，导致同一状态在 rail 与面板/时间线
+    // 出现两种文案（面板侧会走下面 default 的「状态：waiting_approval」兜底）。
+    case 'waiting_approval':
+      return t('workbench.approval.status.pending');
     case 'cancelled':
     case 'canceled':
       return t('workbench.session.status.cancelled');

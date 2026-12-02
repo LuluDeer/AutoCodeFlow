@@ -10,6 +10,8 @@ import i18n from '../i18n';
 // 都在这里弹，且弹完就打 __toastedByClient 标抑制页面兜底），因此它必须和
 // utils/error.getErrMsg 走同一条「码 → 当前语言」路径，否则整条码化在前端等于白做。
 import { translateByErrorCode } from '../utils/error';
+// R8：轮询请求的「免传输层重试」登记表（Query 层写入、本层读取；无环，见 queryClient.ts 注释）。
+import { isNoTransportRetrySignal } from './queryClient';
 
 const API_URL_INTERNAL = import.meta.env.VITE_API_URL_INTERNAL || '/api';
 const API_URL_EXTERNAL = import.meta.env.VITE_API_URL_EXTERNAL || '';
@@ -73,6 +75,16 @@ declare module 'axios' {
   export interface AxiosRequestConfig {
     /** 带此标记的请求失败时不弹全局 toast（仍打 __toastedByClient 标） */
     skipGlobalToast?: boolean;
+    /**
+     * R8（web-runtime-round2）：带此标记的请求失败时**跳过传输层重试**（直接 reject）。
+     *
+     * 轮询请求的语义是「这一拍失败」，1s 后重放几乎注定再失败，而下一拍本来就会
+     * 再来——重放只是把失败放大一倍（502 期间 Dashboard 6 路轮询 12 发/30s）。
+     * 轮询 hook 走的是 `pollingQueryFn`（见 queries.ts），它登记 signal 而不是传
+     * 本字段（api 层不透传 config）；本字段留给**能拿到 config 的调用方**显式声明，
+     * 两者在拦截器里等价。
+     */
+    skipRetry?: boolean;
   }
 }
 
@@ -472,7 +484,23 @@ client.interceptors.response.use(
     const status = err.response?.status;
     const isSafeMethod = ['get', 'head', 'options'].includes((originalRequest.method || 'get').toLowerCase());
     const isTransient = !err.response || status === 502 || status === 503 || status === 504;
-    if (isSafeMethod && originalRequest._retryCount < 1 && isTransient) {
+    // R8（web-runtime-round2，P3）：轮询请求**不重放**。
+    //
+    // 上面这套「安全方法 + 暂时性故障 ⇒ 1s 后重试 1 次」对**用户动作**是值得的
+    // （点一下、进详情，一次抖动不该让用户看见错误）；对**轮询**是纯翻倍：这一拍
+    // 本来就是「失败」，1s 后同一份失败大概率原样重现，而 30s 后的下一拍照样会
+    // 来。审计实测口径：502/离线期间每个轮询 key 每拍 2 发，Dashboard 6 路 ⇒
+    // 12 发/30s（正常 6 发），离线 10 分钟 = 240 次尝试，其中一半注定白打，
+    // 且每次失败都走 toast 路径（只靠 1500ms 去重窗口收敛）。
+    //
+    // 判定来源（两者等价，任一命中即免重试）：
+    //  1) `config.skipRetry === true`：能拿到 axios config 的调用方显式声明；
+    //  2) signal 登记表命中：轮询 queryFn（queries.ts `pollingQueryFn`）在发起前
+    //     把自己这次 fetch 的 AbortSignal 登记进 queryClient.ts 的 WeakSet——
+    //     api 层只透传 signal，不透传 config，这是唯一不扩散改动面的挂点。
+    // 一次性请求（表单提交、登录、手动刷新）不登记 ⇒ 行为逐位不变。
+    const skipRetry = originalRequest.skipRetry === true || isNoTransportRetrySignal(originalRequest.signal);
+    if (!skipRetry && isSafeMethod && originalRequest._retryCount < 1 && isTransient) {
       originalRequest._retryCount++;
       await new Promise<void>(resolve => setTimeout(resolve, 1000));
       return _client(originalRequest);

@@ -23,7 +23,6 @@ import '../../i18n';
 /** 跨页共享缓存的快照可能缺字段，这里只取最小面。 */
 export interface KpiSummary {
   successRate?: number;
-  avgDurationMs?: number;
   todayRuns?: number;
   totalTasks?: number;
   totalExecutors?: number;

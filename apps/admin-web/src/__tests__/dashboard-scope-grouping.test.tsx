@@ -176,7 +176,19 @@ describe('DashboardPage — P2-1 指标口径分离', () => {
     expect(screen.getAllByTestId('scope-badge-global')).toHaveLength(1);
   });
 
-  it('选中具体项目：随项目请求带 projectId，全局请求不带 projectId', async () => {
+  /**
+   * F7-d：**全局 summary 仅在未按项目筛选时启用**。
+   *
+   * 这是契约，不是遗漏：`DashboardPage` 的 `useMetricsSummary(undefined, {
+   * enabled: !backendProjectId })`。scoped 时它与随项目那一路打的是同一个
+   * `/metrics/summary`（只差 queryKey），SSE 断流后两条 30s 轮询同刻齐发 —— 等于
+   * 同一端点恒双发。执行器计数改由常挂的全局端点 `GET /metrics/executors` 派生，
+   * 所以关掉这一路不丢指标（见下一条用例）。
+   *
+   * 旧断言 `some(([p]) => !p?.projectId) === true` 编码的正是被移除的重复请求，
+   * 已反转为「零发」的正向断言。
+   */
+  it('选中具体项目：随项目请求带 projectId；F7-d 全局 summary 零请求（仅在未筛选时启用）', async () => {
     mockWiring();
     renderPage(`/dashboard?project=${PROJECT_UUID}`);
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
@@ -184,8 +196,13 @@ describe('DashboardPage — P2-1 指标口径分离', () => {
     const summaryCalls = mockedMetrics.getSummary.mock.calls;
     // 随项目 summary：带 projectId
     expect(summaryCalls.some(([params]) => params?.projectId === PROJECT_UUID)).toBe(true);
-    // 全局 summary（执行器计数）：不带 projectId
-    expect(summaryCalls.some(([params]) => !params?.projectId)).toBe(true);
+    // F7-d：每一条 summary 请求都必须带 projectId（等价于「全局那一路一条都没有」）
+    expect(summaryCalls.every(([params]) => params?.projectId === PROJECT_UUID)).toBe(true);
+    // 同一事实的显式基数断言：不带 projectId 的请求数 = 0
+    expect(
+      summaryCalls.filter(([params]) => !params?.projectId).length,
+      'F7-d：scoped 时不得再发全局 summary（同端点双发已去除）',
+    ).toBe(0);
 
     // 趋势 / 失败明细：随项目（trend 签名为 getDailyTrend(days, params, signal)）
     expect(mockedMetrics.getDailyTrend.mock.calls[0]?.[1]).toMatchObject({ projectId: PROJECT_UUID });
@@ -199,14 +216,27 @@ describe('DashboardPage — P2-1 指标口径分离', () => {
     for (const call of mockedMetrics.getSchedulerMetrics.mock.calls) expect(call[0]).toBeInstanceOf(AbortSignal);
   });
 
-  it('在线执行器卡读取全局 summary 数值（不随项目 summary 漂移）', async () => {
+  /**
+   * F7-d：执行器数从 `useExecutorStats()` 派生，不靠全局 summary、也不显示 `—`。
+   *
+   * 后端 `metrics.service.getSummary` 的 `totalExecutors/onlineExecutors` 本就是
+   * **机队全局口径**（`executorRepo.count()` 不带 projectId），与
+   * `GET /metrics/executors` 读同一张表、同一 `status` 判定 ⇒ 两个数字同源可信。
+   *
+   * 夹具：executorsFixture 共 2 行，1 行 `status='online'`、1 行 `busy`
+   * （无 SSE 快照、无全局 summary）⇒ 必须是 `1 / 2`，且**不得**是随项目 summary
+   * 的 `2 / 4`，也**不得**是 `0 / 0`。
+   */
+  it('在线执行器卡口径：由全局执行器清单派生（scoped 下也不漂移、不为空）', async () => {
     mockWiring();
     renderPage(`/dashboard?project=${PROJECT_UUID}`);
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
 
-    // 全局夹具 onlineExecutors/totalExecutors = 9 / 12；随项目夹具是 2 / 4。
-    expect(screen.getByText(/9 \/ 12/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/1 \/ 2/)).toBeTruthy());
+    // 不得取随项目 summary 的机队字段（2 / 4）
     expect(screen.queryByText(/2 \/ 4/)).toBeNull();
+    // 不得用 0 冒充（无数据时才是 —，这里明确有数据）
+    expect(screen.queryByText(/0 \/ 0/)).toBeNull();
   });
 
   it('全局徽章 hover 说明口径：机队/调度全局统计，不随当前项目过滤', async () => {

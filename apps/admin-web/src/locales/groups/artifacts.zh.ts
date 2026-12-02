@@ -1,0 +1,36 @@
+// i18n 分组词条（zh）——单元 `artifacts`。
+// 由 i18n 分包生成：键与值原样搬运自拆分前的 locales/zh.ts 合并字典，
+// 未改写任何用户可见文案。新增词条请直接写进对应单元文件（勿再写回 zh.ts/en.ts）。
+
+export default {
+  'artifactLibrary.action.copyLink': '复制来源链接',
+  'artifactLibrary.action.download': '下载',
+  'artifactLibrary.action.gotoExecution': '查看执行',
+  'artifactLibrary.action.preview': '预览',
+  'artifactLibrary.clearFilters': '清除筛选',
+  'artifactLibrary.col.action': '操作',
+  'artifactLibrary.col.name': '文件名',
+  'artifactLibrary.col.taskApp': '任务 / 应用',
+  'artifactLibrary.col.time': '产出时间',
+  'artifactLibrary.col.typeSize': '类型 / 大小',
+  'artifactLibrary.description': '跨执行的产物索引：按应用 / 任务回看历史产物，并跳回来源执行。',
+  'artifactLibrary.empty.desc': '还没有任何执行产物；产物由任务执行终态回调上报。',
+  'artifactLibrary.empty.noMatch': '该筛选条件下没有产物，试试调整关键字、时间范围、类型、应用或任务。',
+  'artifactLibrary.error.title': '产物索引加载失败',
+  'artifactLibrary.filter.allApplication': '全部应用',
+  'artifactLibrary.filter.allTask': '全部任务',
+  'artifactLibrary.filter.allType': '全部类型',
+  'artifactLibrary.filter.keywordPlaceholder': '搜索文件名',
+  'artifactLibrary.filter.note': '支持按应用、任务、文件名关键字、产出时间范围与扩展名筛选；条件随地址栏同步，可深链分享。',
+  'artifactLibrary.preview.downloadOk': '已开始下载',
+  'artifactLibrary.preview.imageDesc': '图片产物预览',
+  'artifactLibrary.preview.loadFailed': '预览加载失败',
+  'artifactLibrary.preview.meta': '类型：{{mimeType}} · 大小：{{size}}',
+  'artifactLibrary.preview.sha256': 'SHA-256',
+  'artifactLibrary.preview.title': '产物预览',
+  'artifactLibrary.preview.truncatedTitle': '预览内容已被截断',
+  'artifactLibrary.preview.unsupportedDesc': '可下载后在本地查看。',
+  'artifactLibrary.preview.unsupportedTitle': '该类型暂不支持内联预览',
+  'artifactLibrary.title': '产物库',
+  'artifactLibrary.total': '共 {{count}} 条',
+} as const;

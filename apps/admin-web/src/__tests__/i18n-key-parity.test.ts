@@ -31,8 +31,8 @@
  * 信息自带定位与规模感（只列前 N 条是因为真实漂移可能上百条，刷屏反而难读）。
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import ts from 'typescript';
 import zh from '../locales/zh';
 import en from '../locales/en';
@@ -106,23 +106,58 @@ export function shapeMismatches(
  * 同一个键写两遍"这种真重复也会被整行正则漏掉。AST 里每个 PropertyAssignment
  * 都是独立节点，这类形态天然覆盖。
  */
-export function duplicateLiteralKeys(source: string, fileLabel = 'locale.ts'): string[] {
+export function literalKeyList(source: string, fileLabel = 'locale.ts'): string[] {
   const sf = ts.createSourceFile(fileLabel, source, ts.ScriptTarget.Latest, true);
-  const counts = new Map<string, number>();
+  const keys: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAssignment(node)) {
       const name = node.name;
       if (ts.isStringLiteral(name) || ts.isIdentifier(name)) {
-        counts.set(name.text, (counts.get(name.text) ?? 0) + 1);
+        keys.push(name.text);
       }
     }
     node.forEachChild(visit);
   };
   visit(sf);
+  return keys;
+}
+
+export function duplicateLiteralKeys(source: string, fileLabel = 'locale.ts'): string[] {
+  const counts = new Map<string, number>();
+  for (const key of literalKeyList(source, fileLabel)) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   return [...counts.entries()]
     .filter(([, n]) => n > 1)
     .map(([k, n]) => `${k} ×${n}`)
     .sort();
+}
+
+/**
+ * 字典**源文件**清单（相对 `src/locales`）。键已搬进 `groups/**`（F1 按路由分包），
+ * 扫描面必须跟着搬：只扫 `zh.ts|en.ts` 这种 barrel 是空的（它们现在只有 spread，
+ * AST 里抠不出任何字面量键 ⇒ 守卫假绿）。
+ */
+function localeSourceFiles(localesDir: string): string[] {
+  const out: string[] = ['zh.ts', 'en.ts'];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir)) {
+      const abs = resolve(dir, entry);
+      if (statSync(abs).isDirectory()) {
+        walk(abs);
+      } else if (entry.endsWith('.ts')) {
+        out.push(relative(localesDir, abs));
+      }
+    }
+  };
+  for (const sub of ['groups', 'generated']) {
+    try {
+      walk(resolve(localesDir, sub));
+    } catch {
+      // 目录不存在（历史/裁剪分支）⇒ 跳过，不把"没有目录"当失败
+    }
+  }
+  return out.sort();
 }
 
 describe('i18n 键集双向守卫：zh ↔ en 键集合严格相等', () => {
@@ -170,12 +205,37 @@ describe('i18n 键集双向守卫：zh ↔ en 键集合严格相等', () => {
 
   it('④ 字典源文件里没有"同一键写两次"（后者静默覆盖前者，键集比对看不见）', () => {
     const localesDir = resolve(__dirname, '../locales');
-    for (const file of ['zh.ts', 'en.ts']) {
+    const files = localeSourceFiles(localesDir);
+    // 扫描面非空（反永真：目录遍历本身没坏时，groups/** 至少几十个文件）
+    expect(files.length, '未扫到字典源文件').toBeGreaterThan(10);
+
+    // ④-a 文件内重复（原有判据；扫描面跟着键一起搬进 groups/**）
+    const inFile: string[] = [];
+    for (const file of files) {
       const src = readFileSync(resolve(localesDir, file), 'utf-8');
-      expect(reportDiff(`${file} 重复键`, duplicateLiteralKeys(src))).toBe(
-        `${file} 重复键：共 0 条`,
-      );
+      inFile.push(...duplicateLiteralKeys(src, file).map((d) => `${file}: ${d}`));
     }
+    expect(reportDiff('字典内重复键', inFile)).toBe('字典内重复键：共 0 条');
+
+    // ④-b 跨文件重复（拆包后新增的风险面：两个单元写了同一个键 ⇒ 谁后 merge 谁赢，
+    // 而 zh/en 键集比对看不见——因为两边都以同样的顺序覆盖成了同一份）
+    const owners = new Map<string, string[]>();
+    for (const file of files) {
+      // 只统计带点的 i18n 键名：`{ zh }` 这类嵌套标识符不算键，避免假红
+      for (const key of literalKeyList(readFileSync(resolve(localesDir, file), 'utf-8'), file)) {
+        if (!key.includes('.')) continue;
+        const locale = file.endsWith('.en.ts') || file === 'en.ts' ? 'en' : 'zh';
+        const slot = `${locale}:${key}`;
+        const list = owners.get(slot) ?? [];
+        list.push(file);
+        owners.set(slot, list);
+      }
+    }
+    const cross = [...owners.entries()]
+      .filter(([, fs]) => fs.length > 1)
+      .map(([k, fs]) => `${k} (${fs.join(' + ')})`)
+      .sort();
+    expect(reportDiff('跨文件重复键', cross)).toBe('跨文件重复键：共 0 条');
   });
 });
 

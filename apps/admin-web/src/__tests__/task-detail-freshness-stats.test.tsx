@@ -62,8 +62,13 @@ function renderPage() {
   );
 }
 
+function setVisibility(state: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+}
+
 beforeEach(() => {
   cleanup();
+  setVisibility('visible');
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   vi.mocked(tasksApi.get).mockReset().mockResolvedValue(TASK as never);
   vi.mocked(tasksApi.executions).mockReset().mockResolvedValue(RUNNING as never);
@@ -73,7 +78,12 @@ beforeEach(() => {
   } as never);
   vi.mocked(taskTemplatesApi.create).mockReset().mockResolvedValue({ id: 'tpl-1' } as never);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  // 还原实例上的 visibilityState 覆写（jsdom 原型 getter 仍在）
+  delete (document as unknown as Record<string, unknown>).visibilityState;
+});
 
 describe('任务详情执行新鲜度（不点依赖 Tab）', () => {
   it('running 行存在时挂 15s 定时器并重取执行列表', async () => {
@@ -89,6 +99,26 @@ describe('任务详情执行新鲜度（不点依赖 Tab）', () => {
       expect(vi.mocked(tasksApi.executions).mock.calls.length).toBeGreaterThanOrEqual(2),
     );
     intervalSpy.mockRestore();
+  });
+
+  it('R3：失焦（visibilityState=hidden）时 15s 拍跳过 refetch；回前台下一拍恢复', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderPage();
+    await waitFor(() => expect(tasksApi.executions).toHaveBeenCalledTimes(1));
+
+    setVisibility('hidden');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(tasksApi.executions, '后台标签页不得 refetch（修前必红）').toHaveBeenCalledTimes(1);
+
+    setVisibility('visible');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitFor(() =>
+      expect(tasksApi.executions, '回前台下一拍必须恢复').toHaveBeenCalledTimes(2),
+    );
   });
 });
 

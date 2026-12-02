@@ -215,13 +215,91 @@ export interface AppDeploymentEventsPage {
   pageSize: number;
 }
 
+/**
+ * 与后端 `ApplicationService.APPLICATION_LIST_LIMIT` 同值（2026-12-02 = 500）。
+ *
+ * 只在「触顶但 `X-Result-Limit` 头缺失/不可解析」时兜底——正常路径一律用头里
+ * 的值，所以后端调上限后本提示不会撒谎（常量只影响降级文案）。
+ */
+const APPLICATION_LIST_LIMIT_FALLBACK = 500;
+
+/**
+ * 响应头读取：兼容 `AxiosHeaders`（`.get()`）与普通对象两种形态
+ * （与 api/tasks.ts 的同名工具同源——共享 `client` 的响应拦截器把
+ * `AxiosResponse` 拆成 `res.data`，响应头只有 per-request 的
+ * `transformResponse` 还能看到）。
+ */
+function readResponseHeader(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & { get?: (n: string) => unknown };
+  const value = typeof rec.get === 'function' ? rec.get(name) : rec[name];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 export const applicationsApi = {
   // P1-2：后端 /applications 已支持 projectId 查询（实体 projectId 列）；
   // 第二参可选，旧调用方（任务表单下拉等）只传 signal，行为不变。
+  // R1-2：行数组与 `listWithTruncation` 同源，**不**变形状——20+ 调用点按数组
+  // 消费；需要截断事实的调用方（应用列表页）走下面那个方法。
   list: (signal?: AbortSignal, params?: { projectId?: string }) =>
     signal
       ? client.get<Application[]>('/applications', { signal, params })
       : client.get<Application[]>('/applications', { params }),
+  /**
+   * R1-2：与 `list` 同一个端点，额外把**截断信号**带回来。
+   *
+   * 返回形状（**刻意内联，不新开顶层类型**：本仓 `check-web-type-field-drift.mjs`
+   * 把 api 目录里新增的、配不上生成 schema 的顶层手写类型算作「未配对增长」并判
+   * 红——而这里三个字段本来就是**后端不存在的元数据**（截断事实走响应头，不落在
+   * 响应体契约里），配不上任何 schema，故不声明成具名类型）：
+   *   · `rows`      — 与 `list` 逐字一致的应用行数组；
+   *   · `truncated` — 后端回了 `X-Result-Truncated: 1`；缺头（旧后端 / 跨域未
+   *                   expose）一律 false，即「不显示提示」而不是假报警；
+   *   · `limit`     — 生效上限，取自 `X-Result-Limit`，缺失才回落
+   *                   APPLICATION_LIST_LIMIT_FALLBACK（后端调上限后 UI 不撒谎）。
+   *
+   * 为什么用 `transformResponse` 偷头：共享 `client` 的响应拦截器把
+   * `AxiosResponse` 拆成 `data` 返回，头在那一层就丢了；per-request 的
+   * `transformResponse` 是拦截器**之前**唯一还能看到响应头的钩子
+   * （api/tasks.ts 的 `exportDefinition` 用同一招取 Content-Disposition）。
+   * 代价是默认的 JSON 解析被替换——故这里自己 `JSON.parse`，解析失败原样返回
+   * 交给上层按错误处理。
+   */
+  listWithTruncation: async (
+    signal?: AbortSignal,
+    params?: { projectId?: string },
+  ): Promise<{ rows: Application[]; truncated: boolean; limit: number }> => {
+    let truncatedHeader: string | undefined;
+    let limitHeader: string | undefined;
+    const rows = await client.get<Application[]>('/applications', {
+      ...(signal ? { signal } : {}),
+      ...(params ? { params } : {}),
+      transformResponse: [
+        (data: unknown, headers: unknown) => {
+          truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+          limitHeader = readResponseHeader(headers, 'x-result-limit');
+          if (typeof data === 'string' && data.length > 0) {
+            try {
+              return JSON.parse(data);
+            } catch {
+              return data;
+            }
+          }
+          return data;
+        },
+      ],
+    });
+    const parsedLimit = Number.parseInt(limitHeader ?? '', 10);
+    return {
+      rows: Array.isArray(rows) ? rows : [],
+      // 严格 `=== '1'`：缺失/畸形头一律按「未截断」——宁可少提示，不可假警报。
+      truncated: truncatedHeader === '1',
+      limit:
+        Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? parsedLimit
+          : APPLICATION_LIST_LIMIT_FALLBACK,
+    };
+  },
   get: (id: string) => client.get<Application>(`/applications/${id}`),
   create: (data: Partial<Application>) => client.post<Application>('/applications', data),
   update: (id: string, data: Partial<Application>) =>

@@ -12,10 +12,13 @@
  *     全页仅一处实例（仍在 boss-cockpit 容器内，所有模块默认可见）。
  *
  * task-13 切片 C1 驾驶舱瘦身 + Round4-P1 业务定位重述：首屏常驻审批卡；
- * 北极星（admin）与 KPI/趋势/失败榜按 12 栏栅格默认铺开。CostPostureCard /
- * TtfvCard 不再由驾驶舱渲染——suite 保留成本卡标缺用例
- * （组件文件仍在，供用量页复用同一 dualBasis 语义），但新增 boss-cockpit 内
- * cost/ttfv 锚缺席断言；boss-ttfv-* 锚随 TtfvCard 删除而整体缺席。
+ * 北极星（admin）与 KPI/趋势/失败榜按 12 栏栅格默认铺开。成本卡 / TtfvCard
+ * 不再由驾驶舱渲染——suite 新增 boss-cockpit 内 cost/ttfv 锚缺席断言；
+ * boss-ttfv-* 锚随 TtfvCard 删除而整体缺席。
+ *
+ * 死代码清理（audit 2026-12-01 B-9）：成本卡组件 `CostPostureCard` 本身已删（生产零 importer），
+ * 「成本标缺 + 原因码本地化」语义改由 `__tests__/cost-reason-i18n.test.tsx` 在真实消费方
+ * ActivationStatsPage 上钉住；本文件只保留驾驶舱内的锚缺席断言。
  *
  * 边界声明：本套件 mock 的是 API 层（agentApi / metricsApi / getActivationStats），
  * 只证明「组件在该数据形状下的分支行为」，不证明后端真跑、不证明传输层已接通。

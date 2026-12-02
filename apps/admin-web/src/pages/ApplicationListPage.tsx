@@ -59,6 +59,35 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
 }
 
 /**
+ * R1-2：读应用列表，并把**截断信号**（后端响应头 `X-Result-Truncated`）带回。
+ *
+ * 为什么带存在性守卫：截断信号是**附加观测通道**，不是主链依赖。通道缺席时
+ * （旧构建里的 api 模块、被局部替身的模块、方法未部署）退化成纯行数组读法，
+ * 页面照常渲染、且按「没有信号」处理——不显示截断提示，绝不因为观测不到而
+ * 崩掉整页或假报截断。
+ */
+async function loadApplicationList(projectId?: string): Promise<{
+  rows: Application[];
+  truncated: boolean;
+  limit: number;
+}> {
+  const params = projectId ? { projectId } : undefined;
+  const withTruncation = (
+    applicationsApi as {
+      listWithTruncation?: typeof applicationsApi.listWithTruncation;
+    }
+  ).listWithTruncation;
+  if (typeof withTruncation === 'function') {
+    return withTruncation(undefined, params);
+  }
+  return {
+    rows: await applicationsApi.list(undefined, params),
+    truncated: false, // mutation-residue-ok: 观测通道缺席时的降级值，非变异体
+    limit: 0,
+  };
+}
+
+/**
  * W3 RBAC（对齐 settings 页先例）：应用写面（创建/上传/编辑/删除/快速部署）
  * 后端已全链 @Roles(ADMIN)，读面（列表/详情）登录即可。
  * 普通用户：写按钮禁用并给出提示（读面保持可见），不发起会 403 的请求。
@@ -101,6 +130,12 @@ export default function ApplicationListPage() {
   // 拖垮主列表——statsRows 置 null，合并结果的 statsAvailable=false，统计列显示
   // 「暂不可用 + 重试」；主列表自身失败才进入整页错误态（loadError）。
   const [rawApps, setRawApps] = useState<Application[]>([]);
+  // R1-2：列表截断信号（后端响应头 X-Result-Truncated: 1）。后端对
+  // GET /applications 有 500 行硬上限且**不改变响应体形状**，截断只能靠头观测：
+  // 触顶时本页必须如实说明「仅显示前 N 条」，否则用户会把「较少的几条应用」
+  // 当成全部——尤其在做「删这个应用安全吗」的判断时，看不见的行等于不存在。
+  // null = 无信号（全量 / 旧后端 / 跨域未 expose），此时**不显示**任何提示。
+  const [listTruncation, setListTruncation] = useState<{ limit: number } | null>(null);
   const [loading, setLoading] = useState(false);
   // UI-08：首屏加载失败不再只弹一次性 toast——记录错误并原位呈现「重试+复制」错误块
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -192,13 +227,16 @@ export default function ApplicationListPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await applicationsApi.list(
-        undefined,
-        projectId ? { projectId } : undefined,
-      );
-      setRawApps(data);
+      // R1-2：走带截断信号的读法（响应头 X-Result-Truncated / X-Result-Limit）。
+      // 行数组形状与 applicationsApi.list 逐字一致，只是多带回元数据——
+      // 任务表单下拉等其它调用方仍用 list，不受影响。
+      const { rows, truncated, limit } = await loadApplicationList(projectId);
+      setRawApps(rows);
+      setListTruncation(truncated ? { limit } : null);
     } catch (err: unknown) {
       setLoadError(err);
+      // 失败态没有可信的截断信号：清掉旧提示，绝不用上一拍的状态描述这一拍。
+      setListTruncation(null);
       showApiError(err, t('appList.loadFail'));
     } finally {
       setLoading(false);
@@ -688,6 +726,17 @@ export default function ApplicationListPage() {
       {/* UI-08：首屏错误态（重试+复制错误信息） */}
       {loadError !== null && !loading && (
         <StateError error={loadError} onRetry={() => fetchApps(backendProjectId)} style={{ marginBottom: 16 }} />
+      )}
+
+      {/* R1-2：列表截断提示——只在后端回了 X-Result-Truncated: 1 时出现。
+          文案带上服务端给的 limit（不硬编码 500），后端调上限后不会撒谎。 */}
+      {listTruncation !== null && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={t('appList.truncated.hint', { limit: listTruncation.limit })}
+        />
       )}
 
       {/* P1-8 / P3-06：辅助统计失败的原位 Warning——主列表照常渲染。

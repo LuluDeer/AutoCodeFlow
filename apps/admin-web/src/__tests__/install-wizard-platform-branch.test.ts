@@ -20,6 +20,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import * as path from 'node:path';
+// 词条已搬进 locales/groups/** ⇒ 断言合并后的真实字典对象，不读源码文本
+import { zh as ZH_DICT, en as EN_DICT } from '../locales/merged';
 import {
   classifyOneClickPlatform,
 } from '../pages/ExecutorInstallWizardPage';
@@ -39,8 +41,9 @@ const ROOT = findRepoRoot(__dirname);
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), 'utf-8');
 const WIZARD = 'apps/admin-web/src/pages/ExecutorInstallWizardPage.tsx';
 const INSTALL_SH = 'scripts/install.sh';
-const ZH = 'apps/admin-web/src/locales/zh.ts';
-const EN = 'apps/admin-web/src/locales/en.ts';
+/** 字典全部词条值拼一串：只用于"文案里必须出现某句"这类断言 */
+const dictValues = (dict: unknown) => Object.values(dict as Record<string, string>).join('\n');
+
 
 describe('B·1.2: classifyOneClickPlatform 平台归类', () => {
   it('windows_* → windows（手动部署面板）', () => {
@@ -103,11 +106,10 @@ describe('B·1.2: 第 4 步渲染分支（源码契约）', () => {
       'install.manualPlatform.step3Win',
       'install.manualPlatform.step3Mac',
     ];
-    const zh = read(ZH);
-    const en = read(EN);
     for (const k of keys) {
-      expect(zh).toContain(`'${k}':`);
-      expect(en).toContain(`'${k}':`);
+      // 真实字典对象断言（词条已搬进 locales/groups/**，源码文本不再是依据）
+      expect(ZH_DICT, `${k} 缺中文词条`).toHaveProperty(k);
+      expect(EN_DICT, `${k} 缺英文词条`).toHaveProperty(k);
     }
   });
 });
@@ -119,7 +121,8 @@ describe('B·1.4: 检测超时窗口 60s → 300s', () => {
   });
 
   it('第 5 步文案同步为「最长等待 5 分钟」', () => {
-    expect(read(ZH)).toMatch(/最长等待 5 分钟/);
-    expect(read(EN)).toMatch(/waiting up to 5 minutes/);
+    // 文案本身仍是判据，只是取值面从"文件文本"换成"字典里所有词条值"
+    expect(dictValues(ZH_DICT)).toMatch(/最长等待 5 分钟/);
+    expect(dictValues(EN_DICT)).toMatch(/waiting up to 5 minutes/);
   });
 });

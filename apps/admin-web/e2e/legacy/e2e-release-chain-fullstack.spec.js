@@ -21,9 +21,10 @@
  *  · audit_logs 有 action='sop_publish.release_succeeded' 且 resourceId=approvalKey
  */
 const { test, expect } = require('@playwright/test');
-// openLegacyFlow：WorkbenchPage 的 LegacyFlow 默认折叠，goal/频率等控件都在展开区。
-// helper 实际位于 apps/admin-web/e2e/workbench-legacy.helper.ts（相对本文件 ../）。
-import { openLegacyFlow } from '../workbench-legacy.helper';
+// 2026-12-01 单流程收口：LegacyFlow 已删除（apps/admin-web/src/pages/LegacyFlow.tsx，
+// 审计 A-1），页面不再有「预览方案 / 确认方案 / 提交成功面板」，
+// 因此浏览器侧改走现行唯一主路径 Composer（helper 位于 ../workbench-legacy.helper.ts）。
+import { sendWorkbenchGoal, waitForWorkbench } from '../workbench-legacy.helper';
 const { createRequire } = require('module');
 const path = require('path');
 
@@ -238,31 +239,62 @@ test('R5 真栈发布审批链：业务提交 → 主管批准 → 真库副作�
       `H3 多余字段应被 forbidNonWhitelisted 拒绝，实际 ${extra.status()} ${(await extra.text()).slice(0, 200)}`,
     ).toBe(400);
 
-    // ── 业务人员真登录 → /workbench 预览提交（真 axios client）────────────
+    // ── 业务人员真登录 → /workbench 走现行单流程主路径（真 axios client）────
     await loginAs(page, BIZ_USER, BIZ_PASS, net);
     await page.goto(`${BASE}/workbench`);
-    await expect(page.getByTestId('workbench-page')).toBeVisible();
+    await waitForWorkbench(page);
 
-    // LegacyFlow 默认折叠：先展开 Advanced，再填 goal / 选执行频率。
-    await openLegacyFlow(page);
-    await page.getByPlaceholder('例如：每周汇总项目状态并生成报告').fill(GOAL);
-    // 左侧会话栏也有 .ant-select；按标签锁定方案草稿区的频率 combobox。
-    await page.getByText('执行频率').locator('..').getByRole('combobox').click();
-    await page
-      .locator('.ant-select-item-option-content')
-      .getByText('每月', { exact: true })
-      .click();
-    await page.getByRole('button', { name: '预览方案' }).click();
-    await expect(page.getByRole('button', { name: '确认方案' })).toBeEnabled();
-    await page.getByRole('button', { name: '确认方案' }).click();
-    await expect(page.getByTestId('workbench-commit-success')).toBeVisible();
+    // 2026-12-01：LegacyFlow 下线后，页面不再有「预览方案 → 确认方案 → 提交成功
+    // 面板」。浏览器侧真正能做的只剩 Composer 一句话建会话（真 axios client，
+    // 仍可证 H1 baseURL/前缀与 H2 信封解包）；commit 只剩 API 面。
+    const workbenchSession = await sendWorkbenchGoal(page, GOAL);
+    expect(
+      workbenchSession.sessionId,
+      'Composer 必须真的建出会话（H2：UI 拿到解包后的 sessionId）',
+    ).toBeTruthy();
+    // 被删掉的 legacy 提交面板必须确实不在 DOM 里（不是静默错过）。
+    await expect(page.getByTestId('workbench-commit-success')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '确认方案' })).toHaveCount(0);
+    console.log(`  ✓ 真栈 Composer 建会话成功，sessionId=${workbenchSession.sessionId}`);
 
-    // H2：UI 必须真正拿到解包后的数据（approvalKey 不是空/占位）
-    const approvalKey = (
-      (await page.getByTestId('workbench-approval-key').textContent()) || ''
-    ).trim();
-    expect(approvalKey, 'H2 信封解包后 UI 应显示真 approvalKey').toMatch(/^apr-/);
-    console.log(`  ✓ 真栈提交成功，approvalKey=${approvalKey}`);
+    // ── 发布审批链的提交段只能走 API（UI 入口已下线）──────────────────────
+    // 显式标注覆盖缺口，杜绝「以为浏览器点过」的误读。
+    test.info().annotations.push({
+      type: 'coverage-gap',
+      description:
+        'LegacyFlow 删除后 /workbench 无 preview→commit UI 入口，本 spec 的提交段改由真实 API（biz token）发起；H2 的「UI 显示 approvalKey」断言随之不可达，已降级为 API 解包 + /inbox 卡渲染取证。',
+    });
+    const previewResp = await request.post(`${API}/api/workbench/preview`, {
+      headers: { Authorization: `Bearer ${bizTok}` },
+      data: { goal: GOAL, cadence: 'monthly' },
+    });
+    // Nest POST 默认 201（见 admin-api/test/workbench-fullchain.e2e-spec.ts 的 .expect(201)）。
+    expect(
+      previewResp.status(),
+      `preview 应 201，实际 ${previewResp.status()} ${(await previewResp.text()).slice(0, 200)}`,
+    ).toBe(201);
+    const previewData = (await previewResp.json())?.data ?? {};
+    expect(previewData.cardHash, 'preview 必须回带 cardHash').toMatch(/^[0-9a-f]{16}$/);
+    expect(previewData.policyGeneration, 'preview 必须回带 policyGeneration').toMatch(/^[0-9a-f]{16}$/);
+
+    const commitResp = await request.post(`${API}/api/workbench/commit`, {
+      headers: { Authorization: `Bearer ${bizTok}` },
+      data: {
+        goal: GOAL,
+        cadence: 'monthly',
+        expectedCardHash: previewData.cardHash,
+        expectedPolicyGeneration: previewData.policyGeneration,
+      },
+    });
+    expect(
+      commitResp.status(),
+      `commit 应 201，实际 ${commitResp.status()} ${(await commitResp.text()).slice(0, 200)}`,
+    ).toBe(201);
+    const commitData = (await commitResp.json())?.data ?? {};
+    expect(commitData.approvalStatus, 'H2 信封解包后 approvalStatus 应为 submitted').toBe('submitted');
+    const approvalKey = String(commitData.approvalKey || '').trim();
+    expect(approvalKey, 'H2 信封解包后应拿到真 approvalKey').toMatch(/^apr-/);
+    console.log(`  ✓ 真栈提交成功（API），approvalKey=${approvalKey}`);
 
     // ── H3②：commit 必带 expectedCardHash / expectedPolicyGeneration ────
     const tampered = await request.post(`${API}/api/workbench/commit`, {

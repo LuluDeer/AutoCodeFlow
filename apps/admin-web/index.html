@@ -16,7 +16,10 @@
          这不是误报：客户端渲染确实推迟了 LCP 的发现时刻。
          在初始 HTML 里 preload 同一 URL 即可让请求提前开始（浏览器随后命中缓存复用），
          两条审计的判据因此被真正满足，而不是把断言关掉。
-         `fetchpriority="high"` 对应 `lcp-discovery-insight` 的 `priorityHinted` 检查项。 -->
+         `fetchpriority="high"` 对应 `lcp-discovery-insight` 的 `priorityHinted` 检查项。
+         F4（2026-12-01）：图片本身从 227KB raw / 54.7KB gz 瘦身到 34KB raw /
+         25.8KB gz（−53%），LCP 候选体积已不再是首屏大头；preload 保留是因为
+         它解决的是「可发现性」而非「体积」，去掉会让两条 LHCI 审计回退。 -->
     <link
       rel="preload"
       as="image"

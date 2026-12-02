@@ -22,8 +22,9 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import zh from '../locales/zh';
-import en from '../locales/en';
+// 字典来源：合并后的**真实字典对象**（键已搬到 locales/groups/**，源码文本
+// 不再是"字典里有什么"的依据）。扫描源码 `t('字面量')` 的那部分保持不变。
+import { zh, en } from '../locales/merged';
 
 const SRC_ROOT = resolve(__dirname, '..');
 

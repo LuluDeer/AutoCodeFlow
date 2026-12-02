@@ -386,7 +386,12 @@ export default function TaskDetailPage() {
   const hasOpenExecution = executions.some((e) => e.status === 'running' || e.status === 'waiting' || e.status === 'pending');
   useEffect(() => {
     if (!id || !(task?.status === 'active' || hasOpenExecution)) return;
-    const timer = window.setInterval(() => { void refetchExecs(); }, 15_000);
+    const timer = window.setInterval(() => {
+      // R3（web-runtime-round2 P2）：失焦暂停——后台标签页不刷新（对齐
+      // ExecutorPackagesPage/AgentSessionsPage 先例），定时器保留，回前台下一拍自然恢复。
+      if (document.visibilityState !== 'visible') return;
+      void refetchExecs();
+    }, 15_000);
     return () => window.clearInterval(timer);
   }, [id, task?.status, hasOpenExecution, refetchExecs]);
 

@@ -46,6 +46,62 @@ import '../styles/console-v5.css';
 import '../styles/dashboard-panels-v5.css';
 import '../styles/dashboard-v5.css';
 
+/**
+ * F7-d（web-perf.md，P1）：Dashboard 同端点双份轮询的收敛。原状是 9 个 useQuery
+ * 里有两组「同端点、只差参数/queryKey」的观测者，SSE 断流后各自 30s 轮询同刻齐发。
+ *
+ * ① 全局 summary（`/metrics/summary`，裸键）与随项目 summary（同端点 + projectId）
+ *    改成「仅在未按项目筛选时启用」：`enabled: !backendProjectId`。用 `enabled` 而
+ *    不是 `refetchInterval: false`——后者只停轮询，**首取照发**，同一端点照旧双发。
+ *    未筛选时两个 key 本就是同一个 queryKey，天然合并为 1 发。
+ * ② sparkline（`/metrics/trend?days=7`）与主趋势在 `trendDays===7`（默认视图）时
+ *    同窗同 key，此时关掉独立的 sparkline 观测者并为 7 天档直接复用 `trend`；
+ *    只有切到 14/30 天，两窗不同才各发一路（合法，不是重复）。
+ * ③ 关掉①不丢指标：后端 `getSummary` 的 `totalExecutors/onlineExecutors` 本就是
+ *    **机队全局口径**（`executorRepo.count()` 不带 projectId），与常挂的
+ *    `GET /metrics/executors` 读同一张表、同一 `status` 判定 ⇒ 从后者派生同口径的
+ *    两个数字，零新增请求（见 `deriveFleetCounts`）。
+ * ④ `refetch()` **绕过** `enabled`（实测仍打网络），所以页头「刷新」必须在同一
+ *    门控下跳过全局 summary，否则 scoped 用户每点一次就复活一次重复请求。
+ */
+
+
+/** 与 `GET /metrics/executors` 的行形状的最小交集（只取判定所需两字段）。 */
+interface FleetRow {
+  status?: string | null;
+}
+
+/**
+ * F7-d：从常挂的全局执行器清单派生「在线执行器 / 执行器总数」。
+ *
+ * 口径与后端 `metrics.service.getSummary` 严格一致——那边就是
+ * `executorRepo.count()` 与 `executorRepo.count({ where: { status: ONLINE } })`，
+ * 即「全部行数」与「status === 'online' 的行数」（`ExecutorStatus.ONLINE = 'online'`）。
+ * 这里对同一端点返回的同一批行做等价计数，所以两个数字同源可信。
+ *
+ * 返回 `null` 表示**无从判断**（既没有清单也没有全局 summary）：调用方据此保留
+ * `undefined`，让 KpiRow 走既有 `—` 空态——不是读失败，而是没有数据源。
+ */
+function deriveFleetCounts(
+  rows: FleetRow[] | undefined,
+  fallback: { onlineExecutors?: number; totalExecutors?: number } | undefined,
+): { onlineExecutors?: number; totalExecutors?: number } | null {
+  if (Array.isArray(rows)) {
+    return {
+      totalExecutors: rows.length,
+      onlineExecutors: rows.filter(r => r?.status === 'online').length,
+    };
+  }
+  // 清单尚未到达（首次加载中/读失败）：回落到全局 summary 的既有字段。
+  if (fallback?.onlineExecutors != null || fallback?.totalExecutors != null) {
+    return {
+      onlineExecutors: fallback.onlineExecutors,
+      totalExecutors: fallback.totalExecutors,
+    };
+  }
+  return null;
+}
+
 /** 页头项目口径 chip：只读，不作为筛选器本体（筛选在项目切换器里完成）。 */
 function ScopeChip({ isScoped }: { isScoped: boolean }) {
   const { t } = useTranslation();
@@ -134,9 +190,16 @@ export default function DashboardPage() {
   const streamDegraded = useMetricsStreamDegraded();
 
   const { data: summary, isLoading: summaryLoading, refetch: refetchSummary, error: summaryError } = useMetricsSummary(backendProjectId);
-  const { data: globalSummary, refetch: refetchGlobalSummary } = useMetricsSummary();
+  const { data: globalSummary, refetch: refetchGlobalSummary } = useMetricsSummary(
+    undefined,
+    { enabled: !backendProjectId }, // F7-d①：仅在未按项目筛选时启用（理由见文件头 F7-d 注）
+  );
   const { data: trend, isLoading: trendLoading, refetch: refetchTrend, error: trendError } = useMetricsTrend(trendDays, backendProjectId);
-  const { data: sparkTrend } = useMetricsTrend(7, backendProjectId);
+  const sparkWindowIsMain = trendDays === 7; // F7-d②：7 天档主图与 sparkline 同 key
+  const { data: independentSparkTrend } = useMetricsTrend(7, backendProjectId, {
+    enabled: !sparkWindowIsMain,
+  });
+  const sparkTrend = sparkWindowIsMain ? trend : independentSparkTrend;
   const { data: executorStats, isLoading: execLoading, refetch: refetchExecutors, error: execError } = useExecutorStats();
   const { data: failures, isLoading: failLoading, refetch: refetchFailures, error: failError } = useRecentFailures(backendProjectId);
   const { data: schedulerMetrics, error: schedMetricsError, refetch: refetchSchedMetrics } = useSchedulerMetrics();
@@ -160,11 +223,17 @@ export default function DashboardPage() {
   const s = summary as unknown as DashboardSummary | undefined;
   const g = globalSummary as unknown as DashboardSummary | undefined;
 
+  const fleetCounts = deriveFleetCounts(executorStats, g); // F7-d③：理由见 deriveFleetCounts 头注
+  const gForKpi = fleetCounts ? { ...g, ...fleetCounts } as DashboardSummary : g;
+
   // 最近执行读失败只在自己的分区显示「状态暂不可用」，不伪造 0，也不整页盖错误块。
   const dashboardError = [summaryError, trendError, execError, failError, schedMetricsError, schedStatsError].find(Boolean);
 
   const refetchAll = () => {
-    void refetchSummary(); void refetchGlobalSummary(); void refetchTrend(); void refetchExecutors();
+    void refetchSummary();
+    // F7-d④：refetch() 绕过 enabled（实测仍打网络），故刷新按钮须在同一门控下跳过。
+    if (!backendProjectId) void refetchGlobalSummary();
+    void refetchTrend(); void refetchExecutors();
     void refetchFailures(); void refetchSchedMetrics(); void refetchSchedStats(); void refetchRecent();
   };
 
@@ -200,7 +269,7 @@ export default function DashboardPage() {
       summaryError={summaryError}
       schedulerStats={schedulerStats}
       sparkTrend={sparkTrend}
-      globalSummary={g}
+      globalSummary={gForKpi}
     />
   );
 

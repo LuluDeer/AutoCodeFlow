@@ -24,6 +24,11 @@ import { useTranslation } from 'react-i18next';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
 import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
+// 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
+// C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
+// 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
+// statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
+import { sessionStatusLabel } from './statusLabel';
 
 interface Starter {
   key: string;
@@ -44,23 +49,6 @@ const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan'] as const;
 type KindFilter = (typeof KIND_FILTERS)[number];
-
-function statusLabel(t: (k: string) => string, status: string): string {
-  switch (status) {
-    case 'pending':
-    case 'queued': return t('workbench.session.status.pending');
-    case 'running': return t('workbench.session.status.running');
-    case 'succeeded':
-    case 'completed': return t('workbench.session.status.succeeded');
-    case 'failed':
-    case 'error': return t('workbench.session.status.failed');
-    case 'waiting_input': return t('workbench.session.status.waiting_input');
-    case 'waiting_approval': return t('workbench.approval.status.pending');
-    case 'cancelled':
-    case 'canceled': return t('workbench.session.status.cancelled');
-    default: return status;
-  }
-}
 
 function kindLabel(t: (k: string) => string, kind: string): string {
   switch (kind) {
@@ -148,7 +136,7 @@ export default function WorkbenchSessionRail({
               {kindLabel(t, item.kind ?? 'chat')}
             </span>
             {awaiting ? null : (
-              <span className="cxwb-session-status">{statusLabel(t, item.status)}</span>
+              <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>
             )}
             <span className="cxwb-session-time" title={formatDateTime(item.createdAt)}>
               {formatRelativeTime(item.createdAt, t)}
@@ -226,7 +214,7 @@ export default function WorkbenchSessionRail({
                   aria-label={t('workbench.session.filter.status')}
                   options={STATUS_FILTERS.map((value) => ({
                     value,
-                    label: value === 'all' ? t('workbench.filter.allStatus') : statusLabel(t, value),
+                    label: value === 'all' ? t('workbench.filter.allStatus') : sessionStatusLabel(t, value),
                   }))}
                 />
                 <Select<KindFilter>

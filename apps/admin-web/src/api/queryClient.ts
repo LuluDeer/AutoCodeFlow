@@ -20,6 +20,64 @@ import { QueryClient } from '@tanstack/react-query';
  *  3) 单层后请求放大收敛为最多 2 发、toast 恒 1 条。
  * 因此 Query 层显式 retry:false —— 重试能力仍在（传输层），不会双重叠加。
  */
+
+/**
+ * R8（web-runtime-round2，P3）：轮询查询的 `meta.polling` 标记。
+ *
+ * 为什么需要它：R8 要求「轮询请求跳过传输层重试，一次性请求保留重试」。
+ * 判定面因此分成两层，且两层必须**同源**标记，不能各判各的：
+ *  - 传输层（client.ts）：看本次请求有没有登记「免传输层重试」的 signal；
+ *  - Query 层（本文件）：看 query.meta.polling —— 轮询查询显式 `retry: false`，
+ *    将来若有人把全局 retry 改回数值（历史上真发生过），轮询也不会被 Query 层
+ *    复活成 2 发。
+ *
+ * **为什么 meta 判定放在 `pollingQueryOptions()` 而不是 `defaultOptions.queries.retry`**：
+ * 本仓 @tanstack/query-core 5.107 的 `ShouldRetryFunction` 签名是
+ * `(failureCount, error) => boolean`——**拿不到 query/meta**（v4 曾是
+ * `(failureCount, error, query)`）。所以「在默认 retry 判定里读 meta.polling」在
+ * 这个版本上做不到；能表达同一契约的唯一位置是每条查询自己的 options。
+ * `pollingQueryOptions()` 就是那个唯一入口：所有轮询 hook 都 spread 它，
+ * 改一处即改全部，不会出现「一半 hook 记得写、一半忘了」。
+ */
+export const POLLING_QUERY_META: Record<string, unknown> = { polling: true };
+
+/** R8：轮询查询统一 options（Query 层不重试 + 打 polling 标记）。 */
+export function pollingQueryOptions(): { retry: false; meta: Record<string, unknown> } {
+  return { retry: false, meta: POLLING_QUERY_META };
+}
+
+/**
+ * R8：跨层「本次 fetch 免传输层重试」登记表。
+ *
+ * 为什么键是 AbortSignal 而不是 URL/config 字段：
+ *  - api 层（api/metrics.ts 等）只把 `signal` 透传给 axios，`queries.ts` 没有
+ *    config 注入口——想在轮询 hook 上挂 `config.skipRetry` 就得改 10+ 个 api
+ *    模块签名，超出本轮修法的最小面；
+ *  - 同一个 URL 的并发放射里既有轮询也有一次性动作（Dashboard「刷新」按钮触发的
+ *    refetch 与下一拍轮询同 key 同 URL），按 URL 标记会把一次性请求的重试一起
+ *    砍掉；按「这一次 fetch」才能区分。TanStack 每次 fetch 传一个新的 AbortSignal，
+ *    api 层原样透传（axios 浅拷贝 config 时 signal 是同一对象引用），
+ *    响应拦截器的 `err.config.signal` 因此能精确对上；
+ *  - WeakSet 不会泄漏：signal 被 GC 时条目自动消失，无需清理逻辑。
+ *
+ * 为什么登记表住在本文件而不是 client.ts：若住在 client.ts、由 queries.ts 反向
+ * import，任何 `vi.mock('../api/client', () => ({ client: {...} }))`（本仓 34 个
+ * 测试这样写）都会因为 mock 工厂没列这个新导出而在访问时抛
+ * 「No export defined on mock」。本文件只依赖 @tanstack/react-query，是
+ * Query 层（queries.ts 写入）与传输层（client.ts 读取）之间无环的共同落点。
+ */
+const noTransportRetrySignals = new WeakSet<object>();
+
+/** R8：把本次 fetch 的 signal 登记为「失败直接抛，不重放」。 */
+export function markNoTransportRetry(signal: unknown): void {
+  if (typeof signal === 'object' && signal !== null) noTransportRetrySignals.add(signal);
+}
+
+/** R8：传输层查询用——本次请求是否已登记免重试。 */
+export function isNoTransportRetrySignal(signal: unknown): boolean {
+  return typeof signal === 'object' && signal !== null && noTransportRetrySignals.has(signal);
+}
+
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {

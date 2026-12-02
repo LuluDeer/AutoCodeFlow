@@ -243,7 +243,7 @@ describe('AuditLogPage 筛选链路（QA-03）', () => {
 
     await waitFor(() => {
       const qs = lastAuditQuery();
-      expect(qs).toContain('action=task');
+      expect(qs).toContain('actionLike=task');
       expect(qs).toContain('username=root');
       expect(qs).toContain('page=1');
     });
@@ -256,7 +256,7 @@ describe('AuditLogPage 筛选链路（QA-03）', () => {
     typeActionKeyword('task');
     fireEvent.click(findBtn(document.body, '搜索')!);
     await waitFor(() => {
-      expect(lastAuditQuery()).toContain('action=task');
+      expect(lastAuditQuery()).toContain('actionLike=task');
     });
 
     fireEvent.click(findBtn(document.body, '重置')!);
@@ -443,7 +443,7 @@ describe('AUTH-05 资源ID 筛选', () => {
     typeActionKeyword('task');
     fireEvent.click(findBtn(document.body, '搜索')!);
     await waitFor(() => {
-      expect(lastAuditQuery()).toContain('action=task');
+      expect(lastAuditQuery()).toContain('actionLike=task');
     });
 
     // 把草稿里的 tag 清掉但**不**点搜索：列表仍是筛选态，按钮必须还在
@@ -498,11 +498,11 @@ describe('A-12 审计 CSV 导出', () => {
     renderPage();
     await screen.findByText('创建任务');
 
-    // 应用一个筛选（action=task），导出应携带同一筛选
+    // 应用一个筛选（自由输入 task ⇒ actionLike=task），导出应携带同一筛选
     typeActionKeyword('task');
     fireEvent.click(findBtn(document.body, '搜索')!);
     await waitFor(() => {
-      expect(lastAuditQuery()).toContain('action=task');
+      expect(lastAuditQuery()).toContain('actionLike=task');
     });
 
     mockedClient.get.mockImplementation((async (url: unknown) => {
@@ -515,7 +515,7 @@ describe('A-12 审计 CSV 导出', () => {
     fireEvent.click(findBtn(document.body, '导出CSV')!);
 
     await waitFor(() => {
-      expect(lastExportQuery()).toContain('/audit/export?action=task');
+      expect(lastExportQuery()).toContain('/audit/export?actionLike=task');
     });
     // 列表请求参数（page/pageSize）不应混进导出请求
     expect(lastExportQuery()).not.toContain('page=');
@@ -638,11 +638,11 @@ describe('R67-A1 动作下拉（可发现）', () => {
     // 没有页内错误块：那是**列表**查询失败的形态，下拉失败不该冒充它
     expect(screen.queryByText('审计日志加载失败')).toBeNull();
 
-    // 自由输入这条既有路径仍然生效（后端是 ILIKE 子串匹配，片段即可）
+    // 自由输入这条既有路径仍然生效（R6 起走 actionLike 子串匹配，片段即可）
     typeActionKeyword('task');
     fireEvent.click(findBtn(document.body, '搜索')!);
     await waitFor(() => {
-      expect(lastAuditQuery()).toContain('action=task');
+      expect(lastAuditQuery()).toContain('actionLike=task');
     });
   });
 

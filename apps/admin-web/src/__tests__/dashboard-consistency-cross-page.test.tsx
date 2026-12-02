@@ -71,18 +71,6 @@ vi.mock('recharts', async (importOriginal) => {
   };
 });
 
-// 快捷区真实组件依赖 onboarding 引导状态；这里只锚 DashboardPage 传入的导航回调。
-vi.mock('../components/onboarding/DashboardOnboardingSection', () => ({
-  default: ({
-    onOpenTasks, onOpenExecutions,
-  }: { onOpenTasks: () => void; onOpenExecutions: () => void }) => (
-    <div>
-      <button type="button" data-testid="quick-tasks" onClick={onOpenTasks}>tasks</button>
-      <button type="button" data-testid="quick-executions" onClick={onOpenExecutions}>executions</button>
-    </div>
-  ),
-}));
-
 const g = globalThis as Record<string, unknown>;
 class NoopEventSource {
   onopen: (() => void) | null = null;

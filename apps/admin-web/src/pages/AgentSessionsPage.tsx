@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useTranslation } from 'react-i18next';
@@ -68,7 +68,15 @@ import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
 // 工具调用表列定义已外提（本文件 size-caps 顶格）；结果列见该文件的诚实口径说明。
 import { buildToolColumns } from './agent-sessions/ToolColumns';
-import { useAttentionBacklog, fetchBacklogRows, projectBacklogPage } from './agent-sessions/backlog';
+import {
+  useAttentionBacklog,
+  fetchBacklogRows,
+  projectBacklogPage,
+  type BacklogSnapshot,
+} from './agent-sessions/backlog';
+// R4：积压视图行对象缓存（ids 未变 ⇒ 整拍零请求）；R5：轮询行浅比较（无变化不 setItems）；
+// R6：60s 低频 count 探测（ids 未变时行状态变化的补位，见 startBacklogProbe 注释）
+import { commitNumber, createBacklogRowCache, startBacklogProbe, useRowsState } from '../api/backlog';
 import { usePendingApprovalSessionIds } from './agent-sessions/pendingApprovals';
 import { AgentSessionLiveBanner } from './agent-sessions/liveBannerModel';
 import type {
@@ -271,7 +279,7 @@ export default function AgentSessionsPage() {
   const drawerA11y = useDrawerA11y();
   const { page, pageSize, kindFilter, statusFilter, stalledOnly, sessionId, tab, approvalKey, paginate,
     filterKind, filterStatus, showStalled, clearStalled, clearFilters, selectSession, selectTab } = useAgentListUrlState();
-  const [items, setItems] = useState<AgentSession[]>([]);
+  const [items, commitItems] = useRowsState<AgentSession>();
   const [total, setTotal] = useState(0);
   const [backlogLoaded, setBacklogLoaded] = useState(0); // 积压端点实际补齐到行的条数
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0); // R198：待接管徽标的刷新信号
@@ -298,6 +306,28 @@ export default function AgentSessionsPage() {
   const backlog = useAttentionBacklog(attentionKind);
   const pendingApprovalIds = usePendingApprovalSessionIds(pendingRefreshToken);
 
+  // R4：积压视图的行对象缓存（组件实例级）。ids 集合（+ kind 筛选）未变
+  // ⇒ 静默拍零请求；出现新 id 时只补拉一次，未变行复用旧对象引用。
+  const backlogRowCache = useRef(createBacklogRowCache<AgentSession>());
+  // R6：60s 低频探测拿到的新快照（含新 ids）。非 null 时**覆盖**首屏
+  // `useAttentionBacklog` 的快照——探测本身就是最新读数，无需再打一次
+  // `/backlogged`（否则 count 变化会额外多一发全量请求）。
+  const [probeBacklog, setProbeBacklog] = useState<BacklogSnapshot | null>(null);
+  // 生效快照：探测结果优先。不必再判 attention——离开积压视图时下面的 effect
+  // 会把探测快照置回 null（`setState(null)` 同值直接 bail out），非积压分支
+  // 也根本不读这个值（`/agent/sessions/backlogged` 的读法只在积压视图生效）。
+  const effectiveBacklog = probeBacklog ?? backlog.snapshot;
+  // 探测 effect 的依赖要的是「count 变了才重启定时器」；先取成原始值，
+  // 避免 exhaustive-deps 对 `?.` 复杂表达式告警。
+  const effectiveBacklogCount = effectiveBacklog?.count ?? null;
+  // R5：轮询提交前的浅比较基准（useRowsState 内部 ref；load 的 deps 不能加 items）。
+  const totalRef = useRef(0);
+  const backlogLoadedRef = useRef(0);
+  // 列数组 useMemo 的依赖不能含 useAgentListUrlState 每次渲染新建的 selectSession
+  // （否则 memo 形同虚设）；用 ref 转发，列内点击始终走最新实现。
+  const selectSessionRef = useRef(selectSession);
+  selectSessionRef.current = selectSession;
+
   // B-14：silent 轮询不闪 loading（对齐 SopsPage 同款处理）
   //
   // RACE-POLL（审计 P2，2026-10-17）：请求序列号守卫。
@@ -322,10 +352,22 @@ export default function AgentSessionsPage() {
       if (attentionKind === 'backlog') {
         // 积压端点只返回 id；读出失败时保持未知，绝不用普通 pending 列表冒充积压。
         if (backlog.status === 'error') throw backlog.error ?? new Error('backlog load failed');
-        if (backlog.status !== 'ready' || backlog.snapshot === null) return;
-        const rows = await fetchBacklogRows(backlog.snapshot, kindFilter);
+        // R6：探测拿到的新快照优先（count/ids 都是最新读数）。
+        if (backlog.status !== 'ready' || effectiveBacklog === null) return;
+        const snapshot = effectiveBacklog;
+        // R4：按 id 缓存行对象。ids 集合未变 ⇒ resolve 不发请求、不产生新数组；
+        // 出现新 id 才补拉（后端 `/agent/sessions` 无 ids 过滤参数，仍按页拉取
+        // 后按 id 合并，未变行丢弃服务端新对象、复用旧引用）。
+        const resolved = await backlogRowCache.current.resolve(
+          { ids: snapshot.ids, scope: kindFilter ?? '' },
+          (input) => fetchBacklogRows({ ...snapshot, ids: [...input.ids] }, kindFilter),
+          // 非静默（首屏/手动刷新/筛选变化）强制重拉；15s 静默轮询走缓存。
+          { force: !opts?.silent },
+        );
         if (!raceGuard.isLatest(seq)) return;
-        const projected = projectBacklogPage(rows, backlog.snapshot, page, pageSize);
+        // 整拍零请求且 ids 未变 ⇒ 连 setState 都不做：0 请求 / 0 提交（R4 验收 a）。
+        if (resolved.unchanged) return;
+        const projected = projectBacklogPage(resolved.rows, snapshot, page, pageSize);
         nextItems = projected.items;
         nextTotal = projected.total;
         nextLoaded = projected.loaded;
@@ -336,11 +378,13 @@ export default function AgentSessionsPage() {
         nextItems = res.items;
         nextTotal = res.total;
       }
-      setItems(nextItems);
-      setLoadError(null);
-      setTotal(nextTotal);
-      setBacklogLoaded(nextLoaded);
+      // R5：整表替换前做行浅比较（useRowsState）；无变化不 set，antd Table 不重渲染。
+      // 徽标刷新信号保持每拍递增（待接管/卡住是跨筛选口径，不能因本页行未变而停更）。
+      commitItems(nextItems);
+      commitNumber(totalRef, setTotal, nextTotal);
+      commitNumber(backlogLoadedRef, setBacklogLoaded, nextLoaded);
       setPendingRefreshToken(n => n + 1);
+      setLoadError(null);
     } catch (err: unknown) {
       if (!raceGuard.isLatest(seq)) return;
       // B-14：后台轮询失败静默——连续弹 message 是噪音，列表保留旧数据。
@@ -349,7 +393,7 @@ export default function AgentSessionsPage() {
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard, attentionKind, backlog.status, backlog.snapshot, backlog.error]);
+  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard, commitItems, attentionKind, backlog.status, effectiveBacklog, backlog.error]);
 
   useEffect(() => {
     void load();
@@ -364,6 +408,39 @@ export default function AgentSessionsPage() {
     }, 15_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  /**
+   * R6：积压视图的低频 ids 探测（15s 拍零请求之后的产品化补位）。
+   *
+   * R4 的取舍是「ids 未变 ⇒ 整拍零请求」，代价是行**状态**变化（pending →
+   * running/succeeded、用量/开始时间）在 ids 不变时不会出现。这里每 60s
+   * 打一次轻量 `backloggedCount()`（只回 count/ids，不回四个大 JSON 列）：
+   *
+   *   · count 变化 ⇒ 换成探测到的新快照。`load` 的身份随 `effectiveBacklog`
+   *     变化而重建，下面的首屏 effect 立刻以**非静默**方式（force）重跑一次
+   *     ⇒ 行加载 1 次、表格按新行更新；
+   *   · count 未变 ⇒ 不 setState、不请求（探测函数内部短路，见
+   *     `startBacklogProbe` 的 gate 顺序）；
+   *   · 页面 hidden ⇒ 本拍跳过（守卫在 `startBacklogProbe` 内部，读之前）；
+   *   · 探测失败 ⇒ 静默（不弹错、不写错误态），下拍再试。
+   *
+   * 清理：切换 attention（离开积压视图）⇒ 清空探测快照并 clearInterval；
+   * 切筛选（kindFilter）⇒ 重新起拍（旧定时器先 clean）；组件卸载 ⇒ 同上。
+   */
+  useEffect(() => {
+    if (attentionKind !== 'backlog') {
+      // 离开积压视图：丢弃探测快照，避免下次进入时用旧 count 覆盖首屏快照。
+      // 同值（null）时 React 直接 bail out，不会多一次重渲染。
+      setProbeBacklog(null);
+      return;
+    }
+    return startBacklogProbe({
+      read: () => agentApi.backloggedCount(),
+      currentCount: () => effectiveBacklogCount,
+      isHidden: () => document.visibilityState === 'hidden',
+      onCountChanged: (snapshot) => setProbeBacklog(snapshot),
+    });
+  }, [attentionKind, kindFilter, effectiveBacklogCount]);
 
   useEffect(() => {
     agentApi
@@ -521,7 +598,11 @@ export default function AgentSessionsPage() {
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 
-  const sessionColumns: ColumnsType<AgentSession> = [
+  // R5：热点列数组 useMemo——否则每次渲染（含 15s 轮询的每拍）都新建列定义，
+  // antd Table 要做整列归一化与 column 引用比较。依赖只放真正影响渲染的
+  // t / pendingApprovalIds；selectSession 走 selectSessionRef 转发（URL state
+  // 每次渲染新建函数，直接进依赖会让 memo 失效）。
+  const sessionColumns = useMemo<ColumnsType<AgentSession>>(() => [
     /*
      * QUEUE-PAGES-V5：状态从标题格里拆出来独立成列。
      *
@@ -568,12 +649,12 @@ export default function AgentSessionsPage() {
       title: t('sops.col.actions'),
       width: 90,
       render: (_, s) => (
-        <Button size="small" onClick={() => selectSession(s.id)}>
+        <Button size="small" onClick={() => selectSessionRef.current(s.id)}>
           {t('sops.view')}
         </Button>
       ),
     },
-  ];
+  ], [t, pendingApprovalIds]);
 
   const stepColumns: ColumnsType<AgentStep> = [
     { title: '#', dataIndex: 'seq', width: 56 },
@@ -849,11 +930,13 @@ export default function AgentSessionsPage() {
   // 必须显式说明，避免 pageSize=20 的页面把 35 条积压说成 20 条。
   const backlogNotice = attentionKind !== 'backlog' ? null :
     backlog.status === 'error' ? t('agents.backlog.readFailed') :
-    backlog.snapshot && (backlog.snapshot.truncated || backlogLoaded < backlog.snapshot.count)
+    // R6：提示口径跟生效快照（探测到的新 count），否则探测后「已补齐条数」
+    // 会拿旧 count 比较，把「已经全看到」误报成「只看到这些」。
+    effectiveBacklog && (effectiveBacklog.truncated || backlogLoaded < effectiveBacklog.count)
       ? t('agents.backlog.limited', {
           loaded: backlogLoaded,
-          found: backlog.snapshot.count,
-          probed: backlog.snapshot.probed,
+          found: effectiveBacklog.count,
+          probed: effectiveBacklog.probed,
         })
       : null;
 

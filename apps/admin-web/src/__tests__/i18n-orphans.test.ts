@@ -89,9 +89,13 @@ const BASELINE_PATH = resolve(__dirname, 'i18n-orphans-baseline.json');
  * 文案从「字面量可证」变成「静态不可判」——本轮 42 → 61 属后者：
  * 侧栏/命令面板改成 route-registry 单一事实源后，20 条旧导航/通知/工作台
  * 文案不再有字面量消费者；同时 aiProviders.legacyHint 已被源码引用并出基线。
+ * 本轮 62 → 65 属同一类（2026-12-01 死代码 A 档）：AvgDurationCard / ExecutiveCockpitSection
+ * 删除后 dashboard.avgDuration / dashboard.avgHint / dashboard.monitor.title 变成静态不可判——
+ * 前两条按产品可能回滚保留（同批已删掉 16 条真死键 feedback.empty.* / feedback.error.retry），
+ * 后一条被 dashboard-positioning.test.tsx 的 zh/en 对齐断言钉住，不能随组件一起删。
  * 后续仍只准下调，新增孤儿必须先改字典消费方再收紧基线。
  */
-const ORPHAN_BASELINE_MAX = 62; // 由生成器跑出真实值后填定（只准下调）
+const ORPHAN_BASELINE_MAX = 65; // 由生成器跑出真实值后填定（只准下调）
 
 // ── 采集面 ──────────────────────────────────────────────────────────────
 

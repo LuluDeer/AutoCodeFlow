@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useRouteError, isRouteErrorResponse } from 'react-router-dom';
-import { Button, Collapse, Result, Space, Typography } from 'antd';
+import { Button, Collapse, Space, Typography } from 'antd';
 import { message } from '../utils/toast';
 import { ReloadOutlined, CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../utils/clipboard';
 import { routeErrorLabel } from './workbench/statusLabel';
+import { ResultStatusPage, type ResultStatus } from './feedback/ErrorState';
 import '../i18n';
 
 const { Text } = Typography;
@@ -48,6 +49,17 @@ export function isOfflineNow(): boolean {
  * - 离线 → 「网络连接已断开」提示 + 重试按钮（网络恢复后重试生效）；
  * - 其它错误 → 复用 ErrorFallback 的形态与 i18n 键（错误信息 + 重载 + 复制）。
  */
+/**
+ * F3：路由状态码 → 整页面板插画类别。只认 403/404/500 三个有专属插画的状态码，
+ * 其余（0 / 字符串 statusText / 非 HTTP 抛出物）回落通用 error。
+ */
+function routeResultStatus(status: number | string): ResultStatus {
+  if (status === 403) return '403';
+  if (status === 404) return '404';
+  if (status === 500) return '500';
+  return 'error';
+}
+
 export default function RouteErrorBoundary() {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -59,16 +71,17 @@ export default function RouteErrorBoundary() {
     // navigator.onLine=false 时改报「网络连接已断开」，恢复网络后点重试重载。
     const offline = isOfflineNow();
     return (
-      <Result
+      <ResultStatusPage
         status="warning"
+        testId="route-error-boundary"
         // 键保持静态字面量三元（i18n 静态键守卫可判），不做 t(变量) 动态取键
         title={offline ? t('routerError.offlineTitle') : t('routerError.chunkTitle')}
-        subTitle={
+        description={
           <Text type="secondary" style={{ fontSize: 12 }}>
             {offline ? t('routerError.offlineDesc') : t('routerError.chunkDesc')}
           </Text>
         }
-        extra={
+        actions={
           <Button
             type="primary"
             icon={<ReloadOutlined />}
@@ -109,10 +122,13 @@ export default function RouteErrorBoundary() {
   };
 
   return (
-    <Result
-      status="error"
+    <ResultStatusPage
+      // 路由级状态码直接映射到对应插画（403 锁 / 404 放大镜 / 500 机架）；
+      // 非 HTTP 形态的故障回落通用 error 插画。标题与说明文案不随插画改口径。
+      status={routeResultStatus(routeStatus)}
+      testId="route-error-boundary"
       title={t('errorFallback.title')}
-      subTitle={
+      description={
         <Space orientation="vertical" size={8} style={{ width: '100%', maxWidth: 640 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
             {routeErrorLabel(t, routeStatus)}
@@ -128,7 +144,7 @@ export default function RouteErrorBoundary() {
           />
         </Space>
       }
-      extra={
+      actions={
         <Space wrap>
           <Button
             type="primary"

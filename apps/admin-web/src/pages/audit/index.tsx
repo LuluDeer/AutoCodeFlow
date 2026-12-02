@@ -13,6 +13,25 @@ import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit
 import type { AuditLog } from '../../api/audit';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
+
+/**
+ * R6：把「动作过滤器」拆成两种语义。
+ *
+ * 审计页的下拉是 tags 模式（可选枚举值、也可敲任意片段），而后端 R6 起
+ * `action` 是**等值**（索引快路径）、子串只能走 `actionLike`。判定依据是
+ * `ACTION_LABEL_KEYS`——这份表就是后端写入点的枚举全集，选中的值必在其中。
+ */
+function splitActionFilter(filters: { action?: string }): {
+  action?: string;
+  actionLike?: string;
+} {
+  const action = filters.action;
+  if (!action) return {};
+  return Object.prototype.hasOwnProperty.call(ACTION_LABEL_KEYS, action)
+    ? { action }
+    : { actionLike: action };
+}
+
 // 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
 import { formatDateTime } from '../../utils/timeFormat';
 // 时间范围换算的唯一事实源（与 ApplicationDetailPage events 筛选同口径，
@@ -345,7 +364,18 @@ export default function AuditLogPage() {
     // in-flight 请求被取消，失败 toast 不再打在已离开的页面。
     queryFn: ({ signal }) =>
       listAuditLogs(
-        { page, pageSize: AUDIT_PAGE_SIZE, ...filters, cursor: activeCursor },
+        {
+          page,
+          pageSize: AUDIT_PAGE_SIZE,
+          // R6：动作过滤器拆语义（枚举值走等值、自由输入走 actionLike）。
+          ...(() => {
+            const rest = Object.fromEntries(
+              Object.entries(filters).filter(([key]) => key !== 'action'),
+            ) as typeof filters;
+            return { ...rest, ...splitActionFilter(filters) };
+          })(),
+          cursor: activeCursor,
+        },
         signal,
       ),
   });
@@ -425,7 +455,10 @@ export default function AuditLogPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      await exportAuditCsv(filters);
+      const exportRest = Object.fromEntries(
+        Object.entries(filters).filter(([key]) => key !== 'action'),
+      ) as typeof filters;
+      await exportAuditCsv({ ...exportRest, ...splitActionFilter(filters) } as typeof filters);
       message.success(t('audit.export.ok'));
     } catch {
       /* client 拦截器已弹错误 toast */

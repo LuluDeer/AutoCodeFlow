@@ -535,6 +535,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/trigger-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取定时环境巡检开关（中台优先 / env 兜底） */
+        get: operations["AgentController_getTriggerConfig"];
+        /** 设置定时环境巡检开关（写入中台系统配置） */
+        put: operations["AgentController_putTriggerConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/config": {
         parameters: {
             query?: never;
@@ -5755,6 +5773,26 @@ export interface components {
             tier: "read" | "write" | "dangerous";
             toolName: string;
         };
+        AgentTriggerConfigDto: {
+            /** @description 定时环境巡检开关 */
+            cronEnabled: boolean;
+        };
+        AgentTriggerConfigResponseDto: {
+            /** @description 巡检 cron 表达式 */
+            cron: string;
+            /** @description 当前生效的巡检开关 */
+            cronEnabled: boolean;
+            /**
+             * @description database=中台系统配置覆盖；environment=回落 .env
+             * @enum {string}
+             */
+            source: "database" | "environment";
+        };
+        AgentTriggerConfigUpdateResponseDto: {
+            /** @description 已持久化的巡检开关 */
+            cronEnabled: boolean;
+            ok: boolean;
+        };
         AiConfigResponseDto: {
             /** @description 当前 provider 是否已配置 API key（key 的**值**永不返回） */
             hasApiKey: boolean;
@@ -7664,6 +7702,8 @@ export interface components {
             }[] | null;
             /** @description 尝试世代：本执行行被 claim（认领并开始运行）过的次数，0 = 第一回合（存量行）。同一个执行可因重试/唤醒被重新 claim 成运行中；终态写入按本值做世代校验，迟到回合的结果不会覆盖新回合。 */
             attemptSeq: number;
+            /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
+            broadcastTargetIds?: string[] | null;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -10352,6 +10392,8 @@ export interface components {
             }[] | null;
             /** @description 尝试世代：本执行行被 claim（认领并开始运行）过的次数，0 = 第一回合（存量行）。同一个执行可因重试/唤醒被重新 claim 成运行中；终态写入按本值做世代校验，迟到回合的结果不会覆盖新回合。 */
             attemptSeq: number;
+            /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
+            broadcastTargetIds?: string[] | null;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -12295,6 +12337,48 @@ export interface operations {
             };
         };
     };
+    AgentController_getTriggerConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTriggerConfigResponseDto"];
+                };
+            };
+        };
+    };
+    AgentController_putTriggerConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentTriggerConfigDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTriggerConfigUpdateResponseDto"];
+                };
+            };
+        };
+    };
     AiController_getConfig: {
         parameters: {
             query?: never;
@@ -13596,8 +13680,10 @@ export interface operations {
                 status?: string;
                 /** @description 按 runtime 过滤（python/node/shell） */
                 runtime?: string;
-                /** @description 按操作动作过滤（模糊匹配） */
+                /** @description 按操作动作精确过滤（枚举值，走索引快路径） */
                 action?: string;
+                /** @description 按操作动作子串过滤（走全表扫描，仅自由输入时使用） */
+                actionLike?: string;
                 /** @description 按资源类型精确过滤 */
                 resource?: string;
                 /** @description 按资源标识精确过滤（与 resource 组合使用） */
@@ -13661,8 +13747,10 @@ export interface operations {
                 status?: string;
                 /** @description 按 runtime 过滤（python/node/shell） */
                 runtime?: string;
-                /** @description 按操作动作过滤（模糊匹配） */
+                /** @description 按操作动作精确过滤（枚举值，走索引快路径） */
                 action?: string;
+                /** @description 按操作动作子串过滤（走全表扫描，仅自由输入时使用） */
+                actionLike?: string;
                 /** @description 按资源类型精确过滤 */
                 resource?: string;
                 /** @description 按资源标识精确过滤（与 resource 组合使用） */
