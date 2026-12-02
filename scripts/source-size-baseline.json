@@ -1651,14 +1651,14 @@
     "apps/executor-node/src/routes/deploy.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1399,
-      "why": "2026-11-04 实测 nonCommentLines=1026 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[1026,1046],\"branchDensity\":[21.9,21.5]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[19,20]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-BACKEND 新增 POST /api/app-start 全套（内存 spec 优先 + 磁盘 release 重建 + 路径 containment + env 白名单 + 幂等），resolveAppStartSpec/startDeployedApp 等导出供真进程 selftest 直驱；分支密度随安全校验上升。",
+      "maxLines": 1441,
+      "why": "2026-11-04 实测 nonCommentLines=1026 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（幻影（本次剥注释状态机修正后揭出真值））：{\"nonCommentLines\":[1026,1046],\"branchDensity\":[21.9,21.5]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[19,20]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-BACKEND 新增 POST /api/app-start 全套（内存 spec 优先 + 磁盘 release 重建 + 路径 containment + env 白名单 + 幂等），resolveAppStartSpec/startDeployedApp 等导出供真进程 selftest 直驱；分支密度随安全校验上升。 | 【2026-12-03 Round 5 重签 1399→1441 / exports 29→33】provisioning 中断收口：新增 cleanupDeployTmpArtifacts（逐个 best-effort + 只 warn）、describeDeployFailure（叠加不替换）、throwIfDeployAborted、resetDeployAbortForTest，3 处中止检查点，prewarm 两条探测链透传 signal；反证：还原 clearWatchers 无条件摘监听 ⇒ 整组回收用例 8.4s 超时红；回滚值 1399/29。",
       "ceiling": {
-        "nonCommentLines": 1399,
+        "nonCommentLines": 1441,
         "functionLines": 212,
         "ctorParams": 0,
-        "exports": 29,
-        "branchDensity": 25.9
+        "exports": 33,
+        "branchDensity": 26
       },
       "firstRun": {
         "bad": [

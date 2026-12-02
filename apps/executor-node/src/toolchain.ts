@@ -133,6 +133,21 @@ export interface ToolchainProbeDeps {
   nodeVersion?: string;
   /** 命令探测实现；缺省用真实 spawn。 */
   runProbe?: (cmd: string, args: string[], timeoutMs: number) => Promise<ProbeResult>;
+  /**
+   * R5（task-25）：探测子进程的**中止信号**。
+   *
+   * 为什么必须有：`probeToolchain()` 在部署 provisioning 的 prewarm 阶段被调用
+   * （`deploy.ts::prewarmRuntimeResolution`），它 spawn 4 个 `--version` 探测
+   * （python/node/npm/git），每个最多 `PROBE_TIMEOUT_MS`（5s）。旧实现**不接受
+   * 任何 signal**，于是执行器停机时这 4 个 detached 子进程无人回收——要么挂满
+   * 5s 才被自己的 timeout 杀掉（拖住停机 drain），要么在探测命令本身卡死
+   * （网络盘上的 `git --version`、被 AV 拦下的 `python.exe`）时**永久成为孤儿**。
+   *
+   * 与 `interpreters.discoverInstalled({ signal })` 的既有语义对齐：signal 只
+   * 影响探测子进程的存活，**不改变探测结论**——abort 后该工具记为
+   * `verified:false`，绝不抛（"探测绝不抛"是本模块的硬纪律）。
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -173,6 +188,7 @@ async function probeExecutableReal(
   cmd: string,
   args: string[],
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<ProbeResult> {
   try {
     const useShell = /\.(cmd|bat)$/i.test(cmd);
@@ -180,6 +196,8 @@ async function probeExecutableReal(
       timeout: timeoutMs,
       env: buildChildEnv(),
       ...(useShell ? { shell: true } : {}),
+      // R5（task-25）：停机中止必须能掐断探测子进程（否则孤儿 / 拖住 drain）。
+      ...(signal ? { signal } : {}),
     });
     if (r.status !== 0) return { ok: false, version: null };
     const version = extractVersion(`${r.stdout}\n${r.stderr}`);
@@ -298,7 +316,10 @@ async function resolveNode(
 function pickProbe(
   deps: ToolchainProbeDeps,
 ): (cmd: string, args: string[], timeoutMs: number) => Promise<ProbeResult> {
-  return deps.runProbe ?? probeExecutableReal;
+  if (deps.runProbe) return deps.runProbe;
+  // R5（task-25）：注入桩保持既有两参形态（自检不必关心 signal），默认实现
+  // 额外接上 abort。
+  return (cmd, args, timeoutMs) => probeExecutableReal(cmd, args, timeoutMs, deps.signal);
 }
 
 async function probeAll(
@@ -307,6 +328,18 @@ async function probeAll(
 ): Promise<Toolchain> {
   const platform = deps.platform ?? process.platform;
   const probe = pickProbe(deps);
+
+  // R5（task-25）：已中止 ⇒ 立即给出"全都不可用"的结论，不再 spawn 任何探测。
+  // 与 `probeFirstAvailable` 的"探测绝不抛"契约一致（结论降级而非抛错），
+  // 只是把 4 个 5s 的等待窗口直接跳过——停机 drain 不能被探测拖住。
+  if (deps.signal?.aborted) {
+    return {
+      python: unavailable('python', 'toolchain probe skipped: executor is shutting down'),
+      node: unavailable('node', 'toolchain probe skipped: executor is shutting down'),
+      npm: unavailable('npm', 'toolchain probe skipped: executor is shutting down'),
+      git: unavailable('git', 'toolchain probe skipped: executor is shutting down'),
+    };
+  }
 
   // 并行探测：串行会让注册路径的等待时间线性累加（4 个工具 × 最多 timeout）。
   const [python, node, npm, git] = await Promise.all([
@@ -342,7 +375,13 @@ let inflight: Promise<Toolchain> | null = null;
  * 缓存串扰"是最难查的一类假绿。
  */
 export async function probeToolchain(
-  opts: { timeoutMs?: number; force?: boolean; deps?: ToolchainProbeDeps } = {},
+  opts: {
+    timeoutMs?: number;
+    force?: boolean;
+    deps?: ToolchainProbeDeps;
+    /** R5（task-25）：停机中止信号——掐断 4 个探测子进程，见 ToolchainProbeDeps.signal。 */
+    signal?: AbortSignal;
+  } = {},
 ): Promise<Toolchain> {
   const timeoutMs = opts.timeoutMs ?? PROBE_TIMEOUT_MS;
   const injected = opts.deps !== undefined;
@@ -353,7 +392,11 @@ export async function probeToolchain(
     if (inflight) return inflight;
   }
 
-  const run = probeAll(timeoutMs, opts.deps ?? {});
+  // R5（task-25）：注入桩的 deps 原样传（signal 走顶层参数，避免注入方还要
+  // 自己复制 deps 才能带 abort）。
+  const deps: ToolchainProbeDeps = { ...(opts.deps ?? {}) };
+  if (opts.signal) deps.signal = opts.signal;
+  const run = probeAll(timeoutMs, deps);
   if (injected) return run;
 
   inflight = run;

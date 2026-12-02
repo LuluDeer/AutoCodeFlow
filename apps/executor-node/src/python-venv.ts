@@ -608,18 +608,22 @@ export function resolveStartPython(opts: {
  */
 export async function prewarmPythonInterpreterCache(
   deps: PythonVenvDeps = {},
+  signal?: AbortSignal,
 ): Promise<void> {
   await Promise.all([
     (async () => {
       try {
-        await (deps.discoverInstalled ?? discoverInstalled)();
+        // R5（task-25）：`uv python list` 有 30s 预算——停机时必须能掐断，
+        // 否则 drain 会卡在这一次探测上（与 resolveDeployInterpreter 同一条）。
+        await (deps.discoverInstalled ?? discoverInstalled)({ signal });
       } catch (err) {
         logger.warn(`[python-venv] interpreter pool prewarm failed: ${errText(err)}`);
       }
     })(),
     (async () => {
       try {
-        await (deps.probeToolchain ?? probeToolchain)();
+        // R5（task-25）：工具链探测同样受约束（4 个 `--version` 子进程）。
+        await (deps.probeToolchain ?? probeToolchain)({ signal });
       } catch (err) {
         logger.warn(`[python-venv] toolchain prewarm failed: ${errText(err)}`);
       }

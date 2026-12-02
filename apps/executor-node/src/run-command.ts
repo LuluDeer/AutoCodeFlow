@@ -124,16 +124,39 @@ export function runCommand(
     // Abort support (execution kill during prepare): killing the tree makes
     // the child exit, the close handler below resolves — callers treat the
     // non-zero status as the failure signal and re-check the abort flag.
+    //
+    // R5（task-25）：**整组回收此前在 abort 时整体失效**（实测，见
+    // deploy-abort.spec.ts）。
+    //
+    // 机制：`spawn(..., { ...opts })` 把调用方的 AbortSignal 一并交给 Node，
+    // Node 在内部注册了自己的 abort 监听。abort 触发时监听按注册顺序执行：
+    //   1. Node 的监听先跑 → `abortChildProcess()` 杀掉**只有组长这一个 pid** 的
+    //      子进程，并 emit `error`(AbortError)；
+    //   2. 我们的 `child.on('error')` 立刻 `clearWatchers()`；
+    //   3. `clearWatchers` 里 `removeEventListener('abort', onAbort)` —— 此刻
+    //      abort 事件**仍在派发中**，按 DOM/Node 语义移除尚未调用的监听会让它
+    //      **不再被调用** ⇒ `killProcessTree(child, 'SIGKILL')` 从未执行。
+    //
+    // 后果：`git clone` 的 sh 组长被 Node 杀掉，但它 `&` 起的孙进程（npm/pip 的
+    // 真实工作进程）留在原进程组里继续跑——执行器退出后就是孤儿（`ps` 实测
+    // abort 后父与孙都仍存活）。
+    //
+    // 修法（**保持 spawn 收到 signal 的既有契约**，execute.spec.ts 有断言）：
+    // `clearWatchers` 只在**信号尚未触发**时摘监听。已触发时监听要么已经跑过
+    // （`once: true` 自动摘除），要么正处在派发中（此时绝不能摘——那正是缺陷）。
+    // 这样正常收尾（未 abort 的 close/error）仍会摘掉监听，不留泄漏。
+    const abortSignal = opts.signal;
     const onAbort = () => {
       killProcessTree(child, 'SIGKILL');
     };
-    if (opts.signal) {
-      if (opts.signal.aborted) onAbort();
-      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    if (abortSignal) {
+      if (abortSignal.aborted) onAbort();
+      else abortSignal.addEventListener('abort', onAbort, { once: true });
     }
     const clearWatchers = () => {
       if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener('abort', onAbort);
+      // ⚠️ 已 abort ⇒ **不得**摘监听（见上）。这条判断就是本缺陷的修复点。
+      if (!abortSignal?.aborted) abortSignal?.removeEventListener('abort', onAbort);
     };
     child.stdout?.on('data', (d: Buffer) => {
       if (stdout.length < CAP) {

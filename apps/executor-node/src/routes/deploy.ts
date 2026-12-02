@@ -65,11 +65,28 @@ const runningApps = new Map<string, ChildProcess>();
  * 已启动的 daemon（runningApps）不在本集合内——应用进程的生命周期独立于执行器
  * （执行器升级/维护不应杀掉用户部署的生产服务），停机日志会提示存活 daemon 数。
  */
-const deployAbort = new AbortController();
+// R5（task-25）：`let` 而非 `const`——`resetDeployAbortForTest()` 需要换新实例
+// （模块级单例在一次进程生命周期内只会 abort 一次，生产语义不变）。
+let deployAbort = new AbortController();
 
 /** NETOPT-E P2-2: 停机入口调用——中止全部 in-flight 部署 provisioning。 */
 export function abortDeployInFlight(): void {
   if (!deployAbort.signal.aborted) deployAbort.abort();
+}
+
+/**
+ * R5（task-25）：测试专用——把模块级 AbortController 复位成"未中止"。
+ *
+ * `deployAbort` 是**模块级单例**（一次进程生命周期内只会 abort 一次，语义正确），
+ * 但 jest 在同一进程内复用模块实例，于是第一个 abort 用例会让后续所有用例都
+ * 看到"执行器已停机"。没有这个复位口，中断路径根本没法写成**可重复**的用例
+ * （旧 `deploy.spec.ts` 因此完全没覆盖 abort 分支）。
+ *
+ * 只换 controller 对象、不碰任何业务状态：与 `toolchain.invalidateToolchain()`
+ * 的既有测试口同风格（名字带 ForTest，生产代码一眼可见）。
+ */
+export function resetDeployAbortForTest(): void {
+  deployAbort = new AbortController();
 }
 
 /**
@@ -946,7 +963,11 @@ async function prewarmRuntimeResolution(
   runtimeVersion?: string | null,
 ): Promise<void> {
   if (runtime === 'python') {
-    await prewarmPythonInterpreterCache();
+    // R5（task-25）：预热同样受停机信号约束——`discoverInstalled` 的
+    // `uv python list` 有 30s 预算，`probeToolchain` 有 4×5s，不受约束就会把
+    // 停机 drain 拖过 main.ts 的硬杀窗口（与 `resolveDeployInterpreter` 的
+    // 既有 signal 透传同一条纪律）。
+    await prewarmPythonInterpreterCache({}, deployAbort.signal);
     // 光"探测池 + 探测工具链"还不够：一个**没有 requirements.txt** 的 python 应用
     // 不会走 `ensurePythonVenv`，于是此前**没有任何一步去获取解释器**——干净机器上
     // 池是空的，`startApp` 的同步解析只能看到空池并失败（而它其实只要一个 3.12）。
@@ -973,7 +994,10 @@ async function prewarmRuntimeResolution(
   }
   if (runtime === 'node' || runtime === 'nodejs') {
     try {
-      await probeToolchain();
+      // R5（task-25）：把 deploy 的中止信号带进探测——否则停机时这 4 个
+      // detached 探测子进程无人回收（实测：abort 后它们仍存活到自身 5s 超时，
+      // 卡死时则永久成孤儿）。
+      await probeToolchain({ signal: deployAbort.signal });
     } catch (err: any) {
       logger.warn(`[deploy] toolchain prewarm failed: ${err?.message ?? err}`);
     }
@@ -1399,6 +1423,89 @@ function removePathIfExists(target: string): void {
   }
 }
 
+/**
+ * R5（task-25）：provisioning 的临时产物清理——**必须只 warn、绝不抛**。
+ *
+ * 为什么单独抽成导出函数：旧实现把清理内联在 catch 里（`removePathIfExists(
+ * paths.extractDir)`），而 `removePathIfExists` 直接 `fs.rmSync`。Windows 上
+ * 刚被 kill 的子进程仍持有句柄，`rmSync` 抛 `EBUSY`/`EPERM` ⇒ 这个异常在
+ * catch 块里**再抛出一次**，于是：
+ *   ① 原始失败原因（git/pip 的真实 stderr）被清理异常**替换掉**，`reportStatus`
+ *      根本不会被调用（它在清理之后）——admin 永远等不到终态，执行器槽位卡死；
+ *   ② 异常逃出 `setImmediate` 回调，变成 unhandledRejection，被 main.ts 的
+ *      `fatalShutdown` 接住后**整个执行器退出**（一次部署失败 → 全机任务中断）。
+ *
+ * 语义：按产物**逐个** best-effort 清理（解压目录 + 压缩包），单个失败只 warn，
+ * 不影响其它产物，也绝不向调用方抛。`tmpDir` 只在清理后为空时删除——有并发
+ * 部署共享同一 `apps/<appId>/tmp` 时，别人的压缩包不能被我们连目录一起删掉。
+ */
+export function cleanupDeployTmpArtifacts(
+  paths: Pick<DeploymentPaths, 'tmpDir' | 'extractDir'>,
+  zipPath?: string | null,
+): void {
+  const targets: string[] = [paths.extractDir];
+  if (zipPath) targets.push(zipPath);
+  for (const target of targets) {
+    try {
+      removePathIfExists(target);
+    } catch (err: any) {
+      logger.warn(
+        `[deploy] Failed to clean temporary artifact ${target}: ${err?.message ?? err}`,
+      );
+    }
+  }
+  // 目录本身只在**空了**才删：同 app 的并发部署共用 tmp/，非空说明还有别人的
+  // 在飞产物（或上面某一条清理失败），此时保留目录比误删更安全。
+  try {
+    if (fs.existsSync(paths.tmpDir) && fs.readdirSync(paths.tmpDir).length === 0) {
+      fs.rmdirSync(paths.tmpDir);
+    }
+  } catch (err: any) {
+    logger.warn(`[deploy] Failed to remove empty tmp dir ${paths.tmpDir}: ${err?.message ?? err}`);
+  }
+}
+
+/**
+ * R5（task-25）：把「执行器停机导致的中止」与**原始失败原因**拼成一条可归因的
+ * 上报文案。
+ *
+ * 为什么不能只报 `The operation was aborted`：那是 Node 内建 AbortError 的
+ * 文案（`signal.reason`），完全没有信息量——运维看到它无法区分"执行器在停机"
+ * 与"部署逻辑自己取消了"。而**替换**成一句"执行器正在停机"又会丢掉真正的根因
+ * （例如 abort 恰好发生在 `pip install` 已经报了 ENOENT 之后）。
+ *
+ * 故语义是**叠加**：原始原因在前，中止说明在后；若原始原因本身已经是中止说明
+ * （重入/二次包装），则不重复叠加。
+ */
+export function describeDeployFailure(err: unknown, aborted: boolean): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (!aborted) return raw;
+  const note = '部署已中止：执行器正在停机';
+  // 已经带中止说明（二次包装 / 上层已加过）→ 不重复。
+  if (raw.includes(note)) return raw;
+  return raw ? `${raw}；${note}（阶段：provisioning）` : `${note}（阶段：provisioning）`;
+}
+
+/**
+ * R5（task-25）：**中止检查点**——provisioning 的每个长等待之后都要问一句
+ * "执行器是不是已经在停机了"。
+ *
+ * 为什么必须有：`abortDeployInFlight()` 只负责把 in-flight 子进程杀掉，它
+ * **不会**让部署流程停下。旧实现的 abort 只体现为"某条命令被信号杀掉"，
+ * 于是只要 abort 恰好落在两条命令之间（git clone 刚成功、installDeps 还没
+ * spawn 的窗口；或 runtime 是 shell/无依赖、根本没有下一条命令），流程就会
+ * 一路走完：发布 release、切 current、启动 daemon——**在一个正在退出的执行器上
+ * 完成部署**，且对外报 `running` 而不是 `failed`。实测（本机）abort 后
+ * `Current release ... now points to ...` 照常打印。
+ *
+ * 语义：中止是**失败**，不是成功；抛出的错误带上阶段名，交给 catch 的
+ * `describeDeployFailure` 叠加停机归因（原始原因不被替换）。
+ */
+export function throwIfDeployAborted(stage: string): void {
+  if (!deployAbort.signal.aborted) return;
+  throw new Error(`部署已中止：执行器正在停机（阶段：${stage}）`);
+}
+
 // E-12（DEEP_REVIEW 0ef3bbe）: 应用部署的 releases 历史与 app.log 永不回收。
 // 每次升级都新增 apps/<appId>/releases/<version>/<deploymentId>/（含完整
 // node_modules/venv），工作目录清理又把 'apps' 整体列入保护名单，旧 release 与
@@ -1790,6 +1897,10 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
     // 运行（或已被 stop 显式停机）的 app 重新拉起来。
     let stoppedExistingApp = false;
     let previousAppSpec: StartedAppSpec | undefined;
+    // R5（task-25）：本次 provisioning 在 tmp/ 下产生的压缩包路径。必须在 try
+    // **之外**声明——catch 块要用它清理（旧实现只清 extractDir，下载成功的
+    // zip 永久留在 apps/<appId>/tmp 里，解压失败/abort 时尤其明显）。
+    let zipPath: string | null = null;
     try {
       // Stop existing process if upgrading — wait for actual exit instead of fixed sleep
       if (upgrade && runningApps.has(deploymentId)) {
@@ -1820,6 +1931,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         logger.info(`[deploy] Stopped existing process for ${deploymentId}`);
       }
 
+      // R5（task-25）：进入 provisioning 的第一处中止检查点——停机已经开始时
+      // 连目录都不该建（旧实现会留下 tmp/ 与空的 extracting 目录）。
+      throwIfDeployAborted('准备临时目录');
       fs.mkdirSync(paths.releasesDir, { recursive: true });
       fs.mkdirSync(paths.tmpDir, { recursive: true });
       removePathIfExists(paths.extractDir);
@@ -1868,7 +1982,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         // path.join(tmpDir, "1.0.0/<id>.zip") 是两段路径，tmp/<version>/ 目录
         // 从未创建，downloadFile 的 open 直接 ENOENT（E2E selftest 实测第三处
         // 漏改；extractDir 同款拍扁见 buildDeploymentPaths/resolveReleasePaths）。
-        const zipPath = path.join(
+        // R5（task-25）：赋值给**外层** zipPath（见 try 之前的声明）——catch
+        // 块要靠它清掉压缩包。下载中途 abort 时文件可能只写了一半，同样要清。
+        zipPath = path.join(
           paths.tmpDir,
           `${paths.releaseKey.split('/').join('-')}.zip`,
         );
@@ -1938,6 +2054,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
           const coR = await runCommand('git', ['checkout', gitCommit], { cwd: paths.extractDir, timeout: 30_000, signal: deployAbort.signal });
           if (coR.status !== 0) throw new Error(coR.stderr?.toString() || 'git checkout 执行失败');
         }
+        // R5（task-25）：clone 刚成功、installDeps 还没 spawn 的窗口——abort 落在
+        // 这里时旧实现会一路发布 release 并报 running（实测）。
+        throwIfDeployAborted('git 检出');
       }
 
       // Install dependencies before publishing the release.
@@ -1950,6 +2069,11 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       // "新机器没有 node、只能复用 Electron"这条路径）。
       await prewarmRuntimeResolution(runtime, runtimeVersion);
       await installDeps(paths.extractDir, runtime, envVars, runtimeVersion);
+
+      // R5（task-25）：**发布前最后一道闸**。这是最关键的一处——越过它就会
+      // rename 成 release、切 current、启动 daemon。abort 落在此前任何位置时
+      // 都必须在这里收住，否则"执行器正在退出"会变成"部署成功"。
+      throwIfDeployAborted('依赖安装');
 
       // Write .env file for the app before publishing the release.
       if (Object.keys(envVars).length > 0) {
@@ -2023,6 +2147,13 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       // 部署主链（对齐上方 app.json 的 best-effort 姿态）。
       invalidateDeployedAppsCache();
 
+      // R5（task-25）：**这里刻意不再加检查点**。从上面的 `throwIfDeployAborted
+      // ('依赖安装')` 到 `startApp` 之间全是同步代码（.env 写、mkdir、rename、
+      // switchCurrentRelease、spawn），JS 单线程下 abort 无法在同步段里插进来——
+      // 一旦越过那道闸，本次部署就是**原子完成**的：要么整体发布并启动，要么
+      // 整体失败回滚。若在这里再加一道检查，反而会制造"release 已切、进程没起、
+      // 却报 failed"的不一致状态。
+
       // Start app if runMode is daemon or once
       // Pick a sensible default entrypoint based on runtime when none was specified
       const defaultEntry = (runtime === 'python') ? 'main.py'
@@ -2039,7 +2170,11 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       if (switchedCurrent) {
         restoreCurrentRelease(paths.currentLink, previousCurrentTarget);
       }
-      removePathIfExists(paths.extractDir);
+      // R5（task-25）：清理必须是**不抛**的，且要覆盖压缩包（旧实现只清
+      // extractDir ⇒ 下载成功的 zip 永久留在 tmp/）。清理抛错会把原始失败原因
+      // 替换掉、让 reportStatus 永不执行、并冒泡成 unhandledRejection 触发
+      // main.ts 的 fatalShutdown（一次部署失败 → 整个执行器退出）。
+      cleanupDeployTmpArtifacts(paths, zipPath);
       // EN-01：**软链回滚不等于回滚**。上方升级路径已经把旧进程停掉、daemon
       // 登记也摘了；只把 current 指回旧 release 会留下「文件完好 + 进程已死」
       // 的停服状态，客户只能人工重新部署。用停之前记下的旧描述（旧 deployDir）
@@ -2049,12 +2184,15 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         stoppedExistingApp,
         previousAppSpec,
       );
-      logger.error(`[deploy] Deployment ${deploymentId} failed: ${err.message}${rollbackNote}`);
+      // R5：abort 时把「执行器正在停机」**叠加**在原始原因上（不替换）——
+      // 只有 AbortError 的 "The operation was aborted" 无法归因。
+      const failureReason = describeDeployFailure(err, deployAbort.signal.aborted);
+      logger.error(`[deploy] Deployment ${deploymentId} failed: ${failureReason}${rollbackNote}`);
       await reportStatus(
         deploymentId,
         'failed',
         undefined,
-        truncateStatusMessage(`${err.message}${rollbackNote}`),
+        truncateStatusMessage(`${failureReason}${rollbackNote}`),
       );
     }
   });
