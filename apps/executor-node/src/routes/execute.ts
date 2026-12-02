@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { spawn, spawnSync, ChildProcess } from 'child_process';
-import * as crypto from 'crypto';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -111,18 +110,12 @@ import {
   type Toolchain,
 } from '../toolchain';
 
-/** Convert git URL to a safe cache directory name */
-function repoDirName(repoUrl: string): string {
-  const base = repoUrl.replace(/\/$/, '').split('/').pop() ?? 'repo';
-  const cleaned = base.replace(/\.git$/, '').replace(/[^a-zA-Z0-9_.-]/g, '_');
-  // Salt with a URL hash — sanitization alone maps distinct repos like
-  // a/b and a_b onto the same cache directory (cross-repo contamination).
-  const hash = crypto.createHash('sha256').update(repoUrl).digest('hex').slice(0, 12);
-  return `${cleaned}-${hash}`;
-}
-
 // redactUrl 已收敛到 src/redact-url.ts（单一事实源；update-package.ts 同批接入）。
 import { redactUrl } from '../redact-url';
+// 发现 2（P1）：同仓 git 缓存的 single-flight + fetch 新鲜度窗口（见 git-cache.ts）。
+// 发现 7（P2）：`repoDirName` 是 `.git_cache` 分片目录名的**唯一事实源**——本文件
+// 用它派生「活跃分片保护集」（listActiveGitCacheDirNames），清扫侧只比对不反推。
+import { createGitCache, repoDirName } from '../git-cache';
 
 /**
  * E-26（DEEP_REVIEW 0ef3bbe）：cmd.exe 下的参数引号。
@@ -144,122 +137,27 @@ export function quoteShellArgForPlatform(
   return /[\s"&^|<>()]/.test(arg) ? `"${arg}"` : arg;
 }
 
-const gitCacheQueues = new Map<string, Promise<unknown>>();
-
-/** Serialize first-time clones per repo — concurrent executions of the same
- *  repo would race `git clone --bare` into the same cache directory and the
- *  losing side fails the whole execution (npm installs already queue via
- *  queueTaskInstall; git had no equivalent). */
-function queueGitCheckout<T>(cacheKey: string, job: () => Promise<T>): Promise<T> {
-  const prev = gitCacheQueues.get(cacheKey) ?? Promise.resolve();
-  const run = prev.then(job, job);
-  const tail = run.then(() => undefined, () => undefined);
-  gitCacheQueues.set(cacheKey, tail);
-  tail.finally(() => {
-    if (gitCacheQueues.get(cacheKey) === tail) gitCacheQueues.delete(cacheKey);
-  });
-  return run;
-}
-
-/** Clone (with bare cache) and checkout the specified ref to dest directory */
-/** W-23 (windows-findings, parity with executor-python): the clone cache was
- *  probed by `exists(HEAD)` only — a directory left half-written by a killed
- *  clone (taskkill /F mid-clone) then either failed `git clone` forever
- *  ("destination exists") or, worse on the python side, was treated as warm
- *  cache and failed `fetch` forever. Validate with git itself and quarantine
- *  (rename, not delete — forensics + Windows may still see file locks) so the
- *  next checkout self-heals by re-cloning. */
-async function isBareGitRepo(cacheDir: string, signal?: AbortSignal): Promise<boolean> {
-  if (!fs.existsSync(path.join(cacheDir, 'HEAD'))) return false;
-  // NETOPT-D P3-1: 停机时 abort 15s 探针（gitCheckoutTo 已在 :145 传 signal），
-  // 否则槽位释放延后、waitForRunningCountZero(5s) 等不到归零。
-  const probe = await runCommand('git', ['-C', cacheDir, 'rev-parse', '--is-bare-repository'], { timeout: 15_000, signal });
-  return probe.status === 0 && probe.stdout.trim() === 'true';
-}
-
-function quarantineBrokenCache(cacheDir: string): void {
-  const broken = `${cacheDir}-broken-${Date.now()}`;
-  try {
-    fs.renameSync(cacheDir, broken);
-  } catch (err) {
-    logger.warn(`[git] could not quarantine cache dir ${cacheDir} (${err instanceof Error ? err.message : String(err)}); removing`);
-    fs.rmSync(cacheDir, { recursive: true, force: true });
-  }
-}
-
-/** O-13 parity（executor-python）: `git clone --bare --depth 1` 会在 bare
- *  git-dir 里留下 `shallow` 哨兵文件——这是「该缓存可能不含任意 ref」的廉价
- *  探针（冷缓存首跑 checkout 非 tip ref 时据此触发 unshallow 重试）。 */
-function isShallowBareRepo(cacheDir: string): boolean {
-  return fs.existsSync(path.join(cacheDir, 'shallow'));
-}
+// 发现 2（P1，executor-runtime.md 2026-12-01 第 3 节）：同仓 git 缓存的**准备**
+// 阶段（探针 + clone/加深/刷新）已收敛到 git-cache.ts —— 那里实现按 cacheDir 的
+// single-flight（同仓并发只跑一轮，其余等待者复用同一结果/错误）与 fetch 结果的
+// 短窗口新鲜度（TTL 内同 revision 跳过 fetch）。本文件只做装配：把 workDir 现值与
+// 取消错误工厂注入进去。git 子进程实现留在 git-cache.ts 里，也避免本路由继续膨胀。
+// 装配点用惰性取值（() => config.workDir），/config/reload 改 workDir 后立刻生效。
+const gitCache = createGitCache({
+  workDir: () => config.workDir,
+  cancelledError: (dest) => new ExecutionCancelledError(dest),
+});
 
 /**
  * Clone/fetch/checkout the specified ref to dest directory.
- * `signal` lets the execution kill endpoint abort a prepare-phase checkout
- * (改动2): the in-flight git process tree is hard-killed and the queued job
- * chain rejects with ExecutionCancelledError.
+ * `signal` lets the execution kill endpoint abort a prepare-phase checkout: the
+ * in-flight git process tree is hard-killed and the queued job chain rejects
+ * with ExecutionCancelledError.
+ *
+ * 同仓 N 并发 ⇒ 只跑 1 次 probe + fetch（其余复用飞行结果）；每个执行仍各自
+ * checkout 到自己的 dest（不共享工作区）。详见 git-cache.ts 头注。
  */
-export async function gitCheckoutTo(
-  repoUrl: string,
-  ref: string,
-  dest: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  const cacheDir = path.join(config.workDir, '.git_cache', repoDirName(repoUrl));
-  await queueGitCheckout(cacheDir, async () => {
-    if (signal?.aborted) throw new ExecutionCancelledError(dest);
-    if (fs.existsSync(cacheDir) && !(await isBareGitRepo(cacheDir, signal))) {
-      logger.warn(`[git] cache ${cacheDir} is not a valid bare repo (killed clone?) — quarantining and re-cloning`);
-      quarantineBrokenCache(cacheDir);
-    }
-    if (!fs.existsSync(path.join(cacheDir, 'HEAD'))) {
-      fs.mkdirSync(cacheDir, { recursive: true });
-      const r = await runCommand('git', ['clone', '--bare', '--depth', '1', repoUrl, cacheDir], { timeout: 120_000, signal });
-      if (signal?.aborted) throw new ExecutionCancelledError(dest);
-      if (r.status !== 0) {
-        fs.rmSync(cacheDir, { recursive: true, force: true });
-        // P2-2（防御纵深）：stderr 里的 URL 可能带内嵌凭据（git 失败时回显
-        // 完整 URL）——对齐 logPrepare 的 redactUrl 脱敏后才进错误消息
-        //（accept 已前置拒绝 userinfo，这里覆盖 ssh/畸形形态与历史缓存的直连载荷）。
-        throw new Error(`git clone 执行失败：${redactUrl(r.stderr.trim())}`);
-      }
-    } else {
-      const r = await runCommand('git', ['-C', cacheDir, 'fetch', '--all', '--unshallow'], { timeout: 60_000, signal });
-      if (signal?.aborted) throw new ExecutionCancelledError(dest);
-      if (r.status !== 0) {
-        // Continuing with a stale cache made tasks silently run old code.
-        // P2-2（防御纵深）：同上，stderr 经 redactUrl 再拼接。
-        throw new Error(`git fetch 执行失败：${redactUrl(r.stderr.trim())}`);
-      }
-    }
-    fs.mkdirSync(dest, { recursive: true });
-    // --work-tree + checkout exports files at the given ref to dest.
-    const checkoutArgs = [`--git-dir=${cacheDir}`, `--work-tree=${dest}`, 'checkout', ref, '--', '.'];
-    let r = await runCommand('git', checkoutArgs, { timeout: 30_000, signal });
-    if (signal?.aborted) throw new ExecutionCancelledError(dest);
-    if (r.status !== 0) {
-      // O-13 parity（executor-python execute.py 的 checkout miss 处理）：冷缓存
-      // 是 `--depth 1` 浅克隆，只含默认分支 tip——checkout 一个 tag/非默认分支/
-      // 深提交会 miss。此前 node 侧直接抛错 → 非 tip ref 冷缓存首跑必失败，
-      // 要等下一次部署把缓存暖热（走 fetch --all --unshallow 分支）才恢复。
-      // 与 python 侧同语义：缓存仍是 shallow 时 fetch --unshallow 加深一次
-      // （best-effort，失败也继续重试 checkout），重试仍失败才抛（错误信息含
-      // ref，便于区分「ref 真不存在」与「网络/缓存问题」）；缓存已是全量时
-      // 不重试——ref 缺失是真实错误，重试只会白等。
-      if (isShallowBareRepo(cacheDir)) {
-        logger.warn(
-          `[git] checkout ${ref} missed the shallow cache — fetching full history into ${cacheDir} and retrying once`,
-        );
-        await runCommand('git', ['-C', cacheDir, 'fetch', '--unshallow'], { timeout: 120_000, signal });
-        if (signal?.aborted) throw new ExecutionCancelledError(dest);
-        r = await runCommand('git', checkoutArgs, { timeout: 60_000, signal });
-        if (signal?.aborted) throw new ExecutionCancelledError(dest);
-      }
-    }
-    if (r.status !== 0) throw new Error(`git checkout 执行失败（ref: ${ref}）：${redactUrl(r.stderr.trim())}`);
-  });
-}
+export const gitCheckoutTo = gitCache.gitCheckoutTo;
 
 const taskInstallQueues = new Map<string, Promise<unknown>>();
 
@@ -376,6 +274,13 @@ interface ExecutionEntry {
    * `ActiveWorkdirSet.venvDirNames` 注释）。
    */
   venvDirName?: string;
+  /**
+   * 发现 7（P2）：本执行要 checkout 的 git 仓库地址（accept 时读取，派生口径与
+   * prepare 阶段的 `readTaskAlias(..., 'gitRepo', 'git_repo')` **同一来源同一值**）。
+   * 由它派生 `.git_cache` 的分片目录名（`repoDirName`），供 cleanupWorkDir 保护
+   * 正在被 checkout 的 bare 缓存。无 git 任务时缺席。
+   */
+  gitRepo?: string;
   release(): void;
 }
 
@@ -404,13 +309,16 @@ function pushKilledCallbackOnce(executionId: string, entry: ExecutionEntry): voi
   });
 }
 
-function createExecutionEntry(executionId: string, taskId: string): ExecutionEntry {
+function createExecutionEntry(executionId: string, taskId: string, gitRepo?: string): ExecutionEntry {
   // NETOPT-9-4: pin the log shard at accept so a cross-midnight run keeps one
   // log file (unpinned at release; the reject path below unpins too).
   pinLogFilePath(executionId);
   const entry: ExecutionEntry = {
     executionId,
     taskId,
+    // 发现 7：登记本执行会用的 git 缓存分片（accept 期就知道，早于 prepare），
+    // 使 TTL 清扫从 accept 起就能保护这个分片（prepare 期间 mtime 可能早已超期）。
+    ...(gitRepo ? { gitRepo } : {}),
     aborted: false,
     abortController: new AbortController(),
     killedByRequest: false,
@@ -459,16 +367,41 @@ export function listActiveVenvDirNames(): string[] {
   ];
 }
 
+/** 发现 7（P2）：当前运行表中活跃执行会用的 `.git_cache` **分片目录名**。
+ *
+ *  派生链路（单一事实源，清扫侧绝不自行反推）：
+ *  `liveExecutions[].gitRepo`（accept 时读到的同一个 gitRepo）
+ *    → `git-cache.ts::repoDirName(gitRepo)`（`<repoBase>-<sha12>`）
+ *    → `Set<string>` → `ActiveWorkdirSet.gitCacheDirNames`
+ *    → `cleanupWorkDir` 遍历 `.git_cache/<分片名>` 时命中即跳过。
+ *
+ *  exec 运行期间 git 缓存的 mtime 可能早已超期（fetch 失败/短窗口命中都不写
+ *  mtime），所以必须按「谁还在跑」判活，而不是按「目录多新」。
+ */
+function listActiveGitCacheDirNames(): string[] {
+  return [
+    ...new Set(
+      [...liveExecutions.values()]
+        .map((e) => e.gitRepo)
+        .filter((repo): repo is string => typeof repo === 'string' && repo.length > 0)
+        .map((repo) => repoDirName(repo)),
+    ),
+  ];
+}
+
 // STALE-01: 心跳上报本机运行中的 executionId 与死信积压。scheduler 不能反向
 // import routes（会成环），故由数据属主在此注册 provider。
 registerRunningExecutionIdsProvider(listActiveExecutionIds);
 registerDeadLetterCountProvider(getDeadLetterCount);
 // E-08: 注册活跃工作目录快照，cleanupWorkDir 据此跳过活跃 execution 目录及其
-// .node_modules/.git_cache 分片（liveness 未知时 provider 抛错 → 删 Nothing）。
+// 缓存分片（liveness 未知时 provider 抛错 → 删 Nothing）。
+// 发现 7：`.node_modules` 的分片名是 taskId、`.git_cache` 的分片名是 repoDirName
+// ⇒ 两套派生集分别注入（此前只有 taskIds，导致 .git_cache 的保护恒不命中）。
 registerActiveWorkdirProvider(() => ({
   executionIds: new Set(listActiveExecutionIds()),
   taskIds: new Set(listActiveTaskIds()),
   venvDirNames: new Set(listActiveVenvDirNames()),
+  gitCacheDirNames: new Set(listActiveGitCacheDirNames()),
 }));
 
 // ---------------------------------------------------------------------------
@@ -900,7 +833,7 @@ export function acceptExecution(
 
     // 登记 + 立即 accepted。prepare（clone/checkout、依赖安装）与 spawn
     // 在后台执行（经 worker 按 taskId 串行，见 dispatch）。
-    entry = createExecutionEntry(executionId, String(body.task.id || executionId));
+    entry = createExecutionEntry(executionId, String(body.task.id || executionId), gitRepo);
     liveExecutions.set(executionId, entry);
     // 派发世代：顶层 attemptSeq 是可选整数（协议闸门已验形状）；登记成功后
     // 记入回调盖章表，终态回调原样回传，旧中台不派该键则什么都不做。
@@ -3275,7 +3208,14 @@ export function killRunningTaskProcesses(signal: NodeJS.Signals = 'SIGKILL'): nu
   return killed;
 }
 
-/** FEAT-05: 终态回调前收集/上传产物清单，best-effort——任何异常只记日志返回 undefined。 */
+/**
+ * FEAT-05: 终态回调前收集/上传产物清单，best-effort——任何异常只记日志返回 undefined。
+ *
+ * 发现 3（executor-runtime.md 2026-12-01 第 4 节）修复后的调用契约，**刻意不变**：
+ * 这里仍然 `await` 到清单算完，才由调用方 `pushCallback`（回调载荷要带 artifacts）。
+ * 改的只是产物阶段自身的实现（异步流式哈希 + 有界并发 4，见 artifacts.ts 头注）——
+ * 「先回调、后补产物」会改变 admin 侧 DB/清单契约，不在本次范围。
+ */
 async function collectTerminalArtifacts(
   executionId: string,
   workDir: string,

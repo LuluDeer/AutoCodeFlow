@@ -25,9 +25,31 @@ jest.mock('../logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), debug: jest.fn() },
 }));
 
-import { artifactsDirFor, gatherArtifacts, isSafeExecutionId, SAFE_EXECUTION_ID_RE } from '../artifacts';
+import {
+  artifactsDirFor,
+  artifactRetryHooks,
+  gatherArtifacts,
+  isSafeExecutionId,
+  SAFE_EXECUTION_ID_RE,
+} from '../artifacts';
 import { failover } from '../admin-client';
 import { forceTokenRefresh } from '../middleware/auth';
+
+// ARTIFACT-RETRY（2026-12-02）：429/503 现在会重试 3 次、退避 0.2s + 0.6s。
+// 本 suite 的 b.txt 走「主地址连续 503」⇒ 会真等 0.8s（实测该用例从 ~0ms 变成
+// 1579ms）。这里只替换模块级可注入钩子（sleep/random/now）消除真实等待，
+// **断言一条都不改**：延迟仍按退避表发生，只是不再占用墙钟。
+const origRetryHooks = { ...artifactRetryHooks };
+
+beforeEach(() => {
+  artifactRetryHooks.sleep = jest.fn(async () => {});
+  artifactRetryHooks.random = () => 0.5; // jitter factor = 1 ⇒ 退避逐字等于表值
+  artifactRetryHooks.now = () => 1_700_000_000_000; // 冻结时钟：预算远未耗尽
+});
+
+afterEach(() => {
+  Object.assign(artifactRetryHooks, origRetryHooks);
+});
 
 function writeArt(dir: string, name: string, data: Buffer): void {
   const a = artifactsDirFor(dir);
@@ -122,6 +144,31 @@ describe('artifacts 流式上传', () => {
     const manifest = await gatherArtifacts('exec-1', tmp, 'http://primary:3105', 'tok');
     expect(manifest).toHaveLength(1);
     expect(urls.some((u) => u.includes('backup'))).toBe(true);
+    expect(failover).toHaveBeenCalled();
+  });
+
+  it('d) 单文件失败不影响其它文件；5xx 仍 failover 到备用地址（并发下逐文件 best-effort）', async () => {
+    for (const n of ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt']) writeArt(tmp, n, Buffer.from('x'));
+    const urls: string[] = [];
+    (global as any).fetch = jest.fn(async (url: string) => {
+      urls.push(url);
+      const name = /\/artifacts\/([^?]+)/.exec(url)?.[1];
+      // b.txt：主/备地址都 503 ⇒ 该文件失败，但不得牵连其余文件
+      if (name === 'b.txt') return { ok: false, status: 503 };
+      // c.txt：确定性 4xx ⇒ 直接跳过（failover 无意义）
+      if (name === 'c.txt') return { ok: false, status: 400 };
+      return { ok: true, status: 200 };
+    });
+    (forceTokenRefresh as jest.Mock).mockResolvedValue(null);
+
+    const manifest = await gatherArtifacts('exec-1', tmp, 'http://primary:3105', 'tok');
+    expect(manifest.map((m) => m.name)).toEqual(['a.txt', 'd.txt', 'e.txt']);
+    // 其余 4 个文件都达过主地址（失败项没有中断整批）
+    for (const n of ['a.txt', 'd.txt', 'e.txt']) {
+      expect(urls.some((u) => u.includes('primary') && u.includes(n))).toBe(true);
+    }
+    // failover 语义保持：b.txt 在主地址 503 后仍试了备用地址
+    expect(urls.some((u) => u.includes('backup') && u.includes('b.txt'))).toBe(true);
     expect(failover).toHaveBeenCalled();
   });
 

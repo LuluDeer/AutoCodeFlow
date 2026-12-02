@@ -22,15 +22,47 @@ function getLogsDir(): string {
   return dir;
 }
 
-function formatDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+/**
+ * 日键（日志分片目录名 `YYYY-MM-DD`）——**显式 UTC 存储口径**。
+ *
+ * 为什么是 UTC（审计 `dead-code.md` C-12-D4 / `executor-runtime.md` 发现 9）：
+ * admin 侧 `modules/task/log-retention/log-partition.util.ts::partitionDayLiteral`
+ * 是 `execution_log_lines` 日分区的唯一日键来源，取的是 `toISOString().slice(0,10)`
+ * ＝ **UTC 日历日**；本文件此前用 `getFullYear/getMonth/getDate`＝**本机时区**。
+ * 于是东八区 00:30 的同一瞬间：node 日志分片落在 D+1、admin 的日分区与保留清理
+ * 落在 D —— 两侧的保留边界与分片切换整整差一天。
+ *
+ * 统一到 UTC 后：同一瞬间两侧日键恒等，且与进程 TZ 无关（改 TZ 不会把新日志写进
+ * 另一个目录）。**展示层不动**——给人看的日期（admin-web / CLI）仍按本地时区
+ * 渲染；本函数只服务「落盘目录名」这一个用途。
+ *
+ * ## 历史分区/分片名兼容（只改「今天起」的生成，旧目录按原名清理）
+ * 已落盘的 `logs/<YYYY-MM-DD>/` 目录名由旧实现按**本机时区**生成（东八区下与本机
+ * 日历日一致）。这些目录**不重命名、不迁移、不回填**——改名会让读路径与保留清理
+ * 同时错过旧目录（等于丢历史日志）：
+ *  - 读：`routes/logs.ts` 把 `logs/` 下全部条目按名字倒序扫描后逐个找目标文件，
+ *    不依赖「当前日键」（两种命名都在扫描面内，天然兼容）；
+ *  - 清理：`deleteOldLogs` 按目录名解析日期——已同步改成 `Date.UTC` 解析
+ *    （见该函数），使「UTC 键目录」的年龄按 UTC 零点计（此前用
+ *    `new Date(y, m-1, d)`＝本机零点，东八区会把 UTC 键目录算老 8h、提前一天删）；
+ *    旧的本机键目录在 UTC 口径下最多偏一天，仍按保留期正常回收，不会漏删也不会
+ *    越界早删。
+ * 即：**命名口径只向前生效**，历史目录沿用原名被读、被清理。
+ */
+export function logDateKey(date: Date = new Date()): string {
+  // C-12-D4：非法 Date 直接拒绝——旧实现会让 `NaN-NaN-NaN` 变成一个真实的目录名，
+  // 清理侧 /^(\d{4})-(\d{2})-(\d{2})$/ 不匹配 ⇒ 该目录永远不被回收。
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError(`日志日键：无效日期（${String(date)}）`);
+  }
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
 export function getLogFilePath(executionId: string, date?: Date): string {
-  const dateStr = date ? formatDate(date) : formatDate(new Date());
+  const dateStr = logDateKey(date ?? new Date());
   const dateDir = path.join(getLogsDir(), dateStr);
   fs.mkdirSync(dateDir, { recursive: true });
   return path.join(dateDir, `${executionId}.log`);
@@ -246,12 +278,16 @@ export async function deleteOldLogs(retentionDays: number): Promise<number> {
       [...pinnedLogPaths.values()].map((p) => path.resolve(path.dirname(p))),
     );
     for (const dateDir of dateDirs) {
-      // Directory names are YYYY-MM-DD (see formatDate) — stat.birthtime is
+      // Directory names are YYYY-MM-DD (see logDateKey) — stat.birthtime is
       // unreliable on Linux (often falls back to mtime/epoch), so derive the
       // age from the directory name instead.
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateDir);
       if (!m) continue;
-      const dirTime = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+      // C-12-D4：日键是 **UTC** 口径（logDateKey），年龄也必须按 UTC 零点计。
+      // 旧实现 `new Date(y, m-1, d)` 取的是本机零点：东八区下把一个 UTC 键目录
+      // 算老 8h，跨零点前后会**提前一天**把它删掉（保留期少一天）。历史目录
+      // （旧实现按本机时区命名）在 UTC 口径下最多偏一天，仍在保留期内正常回收。
+      const dirTime = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
       if (Number.isNaN(dirTime) || dirTime >= cutoff) continue;
       const dirPath = path.resolve(path.join(logsDir, dateDir));
       if (pinnedDirs.has(dirPath)) {
@@ -413,6 +449,25 @@ export interface ActiveWorkdirSet {
    * 也不删活 venv）。
    */
   venvDirNames?: Set<string>;
+  /**
+   * 发现 7（P2）：活跃执行用到的 `.git_cache` **分片目录名**（`repoDirName(repoUrl)`
+   * ＝ `<repoBaseName>-<sha256(repoUrl).slice(0,12)>`，例 `src1-121fa4020eb1`）。
+   *
+   * 为什么必须单独一套（不能复用 `taskIds`）：`.git_cache` 的子目录名由仓库 URL
+   * 派生，与 taskId **结构上不可能相等**。旧实现让两组缓存共用 `taskIds`，于是
+   * 注释声明的 E-08 保护对 `.git_cache` **完全失效**：TTL 清扫会把「mtime 超期
+   * 但此刻正在被 checkout 使用」的 bare 缓存删掉（叠加失败路径不刷新 mtime，
+   * 这种形态是常态），在飞的 `git --work-tree=... checkout` 随之失败或产出残缺
+   * 文件树。
+   *
+   * 与 `venvDirNames` 完全同款的「单一派生点」纪律：目录名的派生只在
+   * `routes/execute.ts` 用 `git-cache.ts::repoDirName`（唯一事实源）做一处，清扫
+   * 侧只比对、绝不自行反推 URL/哈希。
+   *
+   * 可选 + fail-safe：缺席（旧注册方）⇒ `.git_cache` 分片**一律不删**（liveness
+   * 未知，宁可留垃圾也不删正在 checkout 的缓存），与 `venvDirNames` 同语义。
+   */
+  gitCacheDirNames?: Set<string>;
 }
 let activeWorkdirProvider: () => ActiveWorkdirSet = () => ({ executionIds: new Set(), taskIds: new Set() });
 export function registerActiveWorkdirProvider(fn: () => ActiveWorkdirSet): void {
@@ -591,10 +646,11 @@ async function removeOrphanCallbackMetaFiles(callbackDir: string, nowMs: number)
  *  让路；语义（保护集、keepNewest、TTL）逐字节不变。 */
 export async function cleanupWorkDir(
   ttlDays: number = CLEANUP_TTL_DAYS,
-): Promise<{ workDirs: number; caches: number; packages: number; deadLetters: number; orphanMetaFiles: number; metaFiles: number }> {
+): Promise<{ workDirs: number; caches: number; cachesProtected: number; packages: number; deadLetters: number; orphanMetaFiles: number; metaFiles: number }> {
   const cutoff = Date.now() - ttlDays * 24 * 60 * 60 * 1000;
   let workDirs = 0;
   let caches = 0;
+  let cachesProtected = 0;
   let packages = 0;
   let deadLetters = 0;
   let orphanMetaFiles = 0;
@@ -602,7 +658,8 @@ export async function cleanupWorkDir(
 
   // E-08: 活跃执行保护——liveness 未知（provider 抛错/返回空）时删 Nothing
   // （fail-safe，对齐 python maintenance._live_workdir_names）；否则跳过活跃
-  // executionId 的工作目录及其关联的 .node_modules/.git_cache 分片（按 taskId）。
+  // executionId 的工作目录及其关联的缓存分片（`.node_modules` 按 taskId、
+  // `.git_cache` 按 repoDirName——两组口径不同，见下方第 2 段）。
   let active: ActiveWorkdirSet | null = null;
   try {
     const probe = activeWorkdirProvider();
@@ -617,10 +674,14 @@ export async function cleanupWorkDir(
       'cleanupWorkDir: active execution probe unavailable (liveness unknown) — ' +
       'skipping all deletions (fail-safe)',
     );
-    return { workDirs: 0, caches: 0, packages: 0, deadLetters: 0, orphanMetaFiles: 0, metaFiles: 0 };
+    return { workDirs: 0, caches: 0, cachesProtected: 0, packages: 0, deadLetters: 0, orphanMetaFiles: 0, metaFiles: 0 };
   }
   const activeExecIds = active.executionIds;
   const activeTaskIds = active.taskIds;
+  // 发现 7（P2）：`.git_cache` 的分片名是 `repoDirName(repoUrl)`，与 taskId 结构上
+  // 不可能相等——必须用 provider 单独派生的一套目录名。缺席 ⇒ 该目录一个都不删
+  // （fail-safe：liveness 未知，宁可留垃圾也不删正在 checkout 的 bare 缓存）。
+  const activeGitCacheDirNames = active.gitCacheDirNames;
 
   try {
     // 1. Task workdirs: any top-level entry that is not infrastructure.
@@ -643,20 +704,43 @@ export async function cleanupWorkDir(
     }
 
     // 2. Shared caches (.git_cache, .node_modules): drop entries unused past TTL
-    //    —但永远不删活跃 task 的分片（活跃任务正在用，删了会让它在下次依赖安装
+    //    —但永远不删活跃执行的分片（活跃任务正在用，删了会让它在下次依赖安装
     //    时全量重装或失败；liveness 未知已被上面的 fail-safe 拦下）。
-    for (const cacheDirName of ['.git_cache', '.node_modules']) {
+    //
+    //    发现 7：**两组缓存的目录名派生源不同，保护集必须分开取**。
+    //    `.node_modules/<taskId>` 的目录名就是 taskId；`.git_cache/<repoDirName>`
+    //    的目录名是 `<repoBase>-<sha12>`。旧实现让两者共用 activeTaskIds，
+    //    于是 `.git_cache` 的「相等判断」恒假 ⇒ E-08 保护对该目录**完全失效**，
+    //    正在被 checkout 的 bare 缓存会被 TTL 删掉。
+    //    「因为活跃保护而跳过」与「正常按 TTL 删除」分开计数/告警：前者不是回收
+    //    成果，把它算进 caches 会让「缓存一直涨、清理却在报成功」这种形态看不出来。
+    for (const cacheDirName of ['.git_cache', '.node_modules'] as const) {
       const cacheBase = path.join(config.workDir, cacheDirName);
+      // 口径同源纪律：`.git_cache` → repoDirName()（execute.ts 单一派生点），
+      // `.node_modules` → taskId。undefined 表示派生源缺席 ⇒ 该目录 fail-safe 不删。
+      const protectNames: Set<string> | undefined =
+        cacheDirName === '.git_cache' ? activeGitCacheDirNames : activeTaskIds;
+      if (!protectNames) {
+        logger.warn(
+          `cleanupWorkDir: no active-shard protection set for ${cacheDirName} (liveness unknown) — skipping its TTL sweep (fail-safe)`,
+        );
+        continue;
+      }
       let subEntries: fs.Dirent[];
       try {
         subEntries = await fs.promises.readdir(cacheBase, { withFileTypes: true });
       } catch {
         continue;
       }
+      const protectedNames: string[] = [];
       for (const sub of subEntries) {
         const subTarget = path.join(cacheBase, sub.name);
-        // E-08: 活跃分片保护——taskId 命中的 .git_cache/.node_modules 子目录保留。
-        if (sub.isDirectory() && activeTaskIds.has(sub.name)) continue;
+        // E-08: 活跃分片保护——命中该目录对应派生口径的保护集即保留。
+        if (sub.isDirectory() && protectNames.has(sub.name)) {
+          cachesProtected++;
+          protectedNames.push(sub.name);
+          continue;
+        }
         try {
           const stat = await fs.promises.stat(subTarget);
           if (stat.mtimeMs < cutoff) {
@@ -666,6 +750,11 @@ export async function cleanupWorkDir(
             }
           }
         } catch { /* raced — skip */ }
+      }
+      if (protectedNames.length > 0) {
+        logger.info(
+          `cleanupWorkDir: kept ${protectedNames.length} live ${cacheDirName} shard(s) from the TTL sweep: ${protectedNames.join(', ')}`,
+        );
       }
     }
 
@@ -770,7 +859,7 @@ export async function cleanupWorkDir(
     );
   }
 
-  return { workDirs, caches, packages, deadLetters, orphanMetaFiles, metaFiles };
+  return { workDirs, caches, cachesProtected, packages, deadLetters, orphanMetaFiles, metaFiles };
 }
 
 const MAX_PKG_UPDATES = 3;
@@ -832,6 +921,14 @@ export function startWorkDirCleanup(ttlDays: number = CLEANUP_TTL_DAYS): void {
           `Workdir cleanup removed ${total} item(s): ${r.workDirs} workdir(s), ${r.caches} cache entr(ies), ${r.packages} package(s), ${r.deadLetters} dead-letter file(s), ${r.orphanMetaFiles} orphan meta file(s), ${r.metaFiles} meta file(s)`,
         );
       }
+      // 发现 7：把「活跃保护跳过」单独记账——它不计入上面的回收总数（那会让
+      // 「缓存只增不减、清理却一路报成功」看不出来），但必须可见：持续 >0 意味着
+      // TTL 清扫对这个仓库/任务已经失效（例如 TTL 短于一次长 checkout）。
+      if (r.cachesProtected > 0) {
+        logger.info(
+          `Workdir cleanup skipped ${r.cachesProtected} cache shard(s) protected by active executions (not counted as removed)`,
+        );
+      }
       // P2：磁盘水位（TTL 基于 mtime，磁盘在 TTL 窗口内被撑满时无主动应对）。
       // 告警水位 → 减半 TTL 立即再跑一轮紧急清理（回收刚生成的过期垃圾）；
       // 临界水位 → 除紧急清理外，accept 阶段会拒新任务（execute.ts 同源读取）。
@@ -845,7 +942,14 @@ export function startWorkDirCleanup(ttlDays: number = CLEANUP_TTL_DAYS): void {
           emergency.workDirs + emergency.caches + emergency.packages +
           emergency.deadLetters + emergency.orphanMetaFiles + emergency.metaFiles;
         if (eTotal > 0) {
-          logger.warn(`Emergency cleanup removed ${eTotal} item(s)`);
+          // 发现 7：紧急轮同样区分「删除」与「活跃保护跳过」——磁盘临界时
+          // 「扫了但没删」是最该被看见的信号（缓存被活跃执行钉住，需要人工介入）。
+          logger.warn(
+            `Emergency cleanup removed ${eTotal} item(s)` +
+            (emergency.cachesProtected > 0
+              ? `; kept ${emergency.cachesProtected} cache shard(s) protected by active executions`
+              : ''),
+          );
         }
       } else if (usage >= DISK_WARN_PERCENT) {
         logger.warn(

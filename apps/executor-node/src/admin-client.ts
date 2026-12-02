@@ -92,7 +92,25 @@ export async function checkAdminApiConnectivity(
 
 type TokenMode = 'current' | 'static';
 
-function buildAuthHeaders(token: string | null): Record<string, string> {
+/**
+ * 构造一次 admin-api 出站请求的鉴权头。
+ *
+ * `address`（SEC-THROTTLE-BUCKET pull 切片）：非空时附 `x-executor-address`，
+ * 这是 admin 侧 `ExecutorAwareThrottlerGuard.getTracker` 的**桶键来源**——
+ * 机器面路由（白名单见 `EXECUTOR_MACHINE_PATH_PATTERNS`）见到该头才按执行器
+ * 维度计桶，否则退回按出口 IP 计桶。多执行器共享一个 NAT 出口时，IP 桶会把
+ * 各自的额度叠在一起，互相挤掉（pull 长轮询首当其冲）。
+ *
+ * 为什么是**可选参数**而不是在这里读全局 config：
+ *   ① 本函数是纯函数（现有单测直接断言其输出形状），读全局配置会把
+ *      `./config` 的加载副作用拖进来，破坏可测性；
+ *   ② 是否发这个头**必须由调用点显式决定**——头只允许发往本仓 admin-api。
+ *      默认不发（`address === undefined`）让「新增加一个 admin 调用点」的
+ *      默认行为是零头的分发面扩大，而不是悄悄多带一个自报身份。
+ * 取值必须与同一请求**载荷**里的 `address` 同源（调用点算一次、两处共用），
+ * 否则会出现「桶键是一个地址、服务端按另一个地址定位行」的漂移。
+ */
+function buildAuthHeaders(token: string | null, address?: string): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -101,6 +119,9 @@ function buildAuthHeaders(token: string | null): Record<string, string> {
     // Use X-Executor-Token for admin-api heartbeat/callback endpoints
     headers['X-Executor-Token'] = token;
     headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (address) {
+    headers['x-executor-address'] = address;
   }
   return headers;
 }
@@ -126,10 +147,13 @@ async function performRequest<T = any>(
   extraHeaders?: Record<string, string>,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   signal?: AbortSignal,
+  // SEC-THROTTLE-BUCKET pull 切片：机器面自报地址（桶键）。只有显式传入的
+  // 调用点（当前仅 pull 长轮询）才会带上 `x-executor-address` 头。
+  address?: string,
 ): Promise<AxiosResponse<T>> {
   const headers = extraHeaders
-    ? { ...buildAuthHeaders(token), ...extraHeaders }
-    : buildAuthHeaders(token);
+    ? { ...buildAuthHeaders(token, address), ...extraHeaders }
+    : buildAuthHeaders(token, address);
 
   // NETOPT-G P1-2（单 admin 场景的重试下限）：retryCount 默认取
   // adminUrls.length——HA 部署（≥2 台）下 failover 本身即重试；但**单台
@@ -230,6 +254,8 @@ export async function request<T = any>(
   extraHeaders?: Record<string, string>,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   signal?: AbortSignal,
+  /** SEC-THROTTLE-BUCKET pull 切片：机器面自报地址（见 buildAuthHeaders）。 */
+  address?: string,
 ): Promise<AxiosResponse<T>> {
   const token = tokenMode === 'static' ? getStaticToken() : await getCurrentToken();
   try {
@@ -242,6 +268,7 @@ export async function request<T = any>(
       extraHeaders,
       timeoutMs,
       signal,
+      address,
     );
   } catch (error) {
     // R10 (round-10 gap #3): stale-credential self-heal. A 401 on a
@@ -273,6 +300,9 @@ export async function request<T = any>(
           extraHeaders,
           timeoutMs,
           signal,
+          // 自愈重试是**同一个**请求的重发：桶键必须逐字保留，否则 401 自愈后
+          // 的那次请求会退回 IP 桶（多执行器 NAT 下等于把修复绕回去）。
+          address,
         );
       }
     }
@@ -310,14 +340,32 @@ export async function post<T = any>(
  *
  * E-07: 可选 `signal` —— 停机时调用方 abort 在飞长轮询，使服务端阻塞窗口
  * 立即结束，而不是「已 clearInterval 但窗口内的任务仍会被领取」。
+ *
+ * SEC-THROTTLE-BUCKET（pull 切片）：可选 `address` —— 非空时本请求附
+ * `x-executor-address`（admin 侧 ExecutorAwareThrottlerGuard 据此按**执行器**
+ * 而不是出口 IP 建桶）。只有 pull 走这个入口（`grep postLong` 唯一调用点是
+ * `pull.ts` 的长轮询），故加在这里的 blast radius 恰好是一条出站链路：
+ * register / heartbeat / config-reload / 回调 / 日志上报各自的构造点都不经过
+ * postLong，行为逐字节不变。
  */
 export async function postLong<T = any>(
   path: string,
   data?: Record<string, any>,
   timeoutMs = 40_000,
   signal?: AbortSignal,
+  address?: string,
 ): Promise<AxiosResponse<T>> {
-  return request('post', path, data, adminUrls.length, 'current', undefined, timeoutMs, signal);
+  return request(
+    'post',
+    path,
+    data,
+    adminUrls.length,
+    'current',
+    undefined,
+    timeoutMs,
+    signal,
+    address,
+  );
 }
 
 export async function postWithStaticToken<T = any>(path: string, data?: Record<string, any>): Promise<AxiosResponse<T>> {

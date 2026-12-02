@@ -387,6 +387,12 @@ export async function pullOnce(): Promise<void> {
       }
     }
 
+    // SEC-THROTTLE-BUCKET（pull 切片）：本轮的机器面自报地址——与请求体
+    // `address`、以及 admin 侧 ExecutorAwareThrottlerGuard 的桶键同源。
+    // 取值口径与 register / heartbeat / callback 完全一致
+    // （`executorAddressPublic || executorAddress`），public 为空时回落私有地址。
+    const pullAddress = config.executorAddressPublic || config.executorAddress;
+
     controller = new AbortController();
     pullAbortController = controller;
     // 1-3: 预留成立后才挂看门狗——只保护持有预留的本轮。
@@ -397,7 +403,12 @@ export async function pullOnce(): Promise<void> {
     const resp = await postLong(
       '/api/executors/pull',
       {
-        address: config.executorAddressPublic || config.executorAddress,
+        // SEC-THROTTLE-BUCKET（pull 切片）：本轮的**自报地址**只在这里算一次，
+        // 同时进「载荷 address」与「x-executor-address 头」（postLong 的第 5 参）。
+        // 单一来源是硬要求：桶键取自头、服务端按载荷定位执行器行，两处各自求值
+        // 一旦漂移（例如 public 在两次读之间被热更新改掉），就会出现「按 A 计桶、
+        // 按 B 定位行」的错配。
+        address: pullAddress,
         // ADR-017 阶段 3：指纹随长轮询上报 —— 服务端据此唯一定位本行
         // （pull 模式允许同地址多行并存，否则会拉到别人的队列）。
         deviceFingerprint: getDeviceFingerprint() ?? undefined,
@@ -424,6 +435,9 @@ export async function pullOnce(): Promise<void> {
       },
       40_000,
       controller.signal,
+      // 头 = 载荷同源的 pullAddress（见上方声明）：admin 侧 getTracker 据此
+      // 建 `executor:{address}` 桶，多执行器共享出口 IP 时不再互相挤掉。
+      pullAddress,
     );
     const payload = unwrapAdminResponseData(resp?.data);
 

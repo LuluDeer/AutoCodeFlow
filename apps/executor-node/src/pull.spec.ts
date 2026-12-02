@@ -1,3 +1,12 @@
+/**
+ * pull 派发循环单测（ARCH-32 取件 / E-01 预留槽位 / SEC-THROTTLE-BUCKET 出站头）。
+ *
+ * ALLOW: 本文件在 HEAD 已是 871 条非注释行（数值阈值 900），pull 切片必须新增
+ * 「x-executor-address 出站头」的 7 条用例（调用点同源、头层、反证、源码级单一
+ * 构造点），无法压进剩余的 29 行预算；把它们拆到独立 spec 文件属于独立重构，
+ * 不在本次写域（写域仅限 pull.spec.ts 单文件）。后续应把「pull 控制面命令」与
+ * 「账本并发正确性」两组用例拆出去，随后回收本豁免（基线/豁免只减不增）。
+ */
 jest.mock('./config', () => ({
   EXECUTOR_VERSION: '1.0.0',
   config: {
@@ -7,6 +16,30 @@ jest.mock('./config', () => ({
   },
 }));
 jest.mock('./logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+
+// SEC-THROTTLE-BUCKET（pull 切片）：本文件既 mock 掉 ./admin-client（pull 循环
+// 的形状断言），又用 `jest.requireActual` 取**真实** admin-client 做**头层**
+// 断言（头到底有没有进 axios 请求）。为此把真实 admin-client 之下两处出站依赖
+// 打桩，避免单测建 keepAlive agent / 向 admin 发 POST /token：
+//   · ./admin-http-agent —— 共享 axios 实例（真实 create() 会建连接池）；
+//   · ./middleware/auth —— 真实 getCurrentToken() 会尝试取 per-executor 令牌。
+jest.mock('./admin-http-agent', () => {
+  const sharedAxios = { request: jest.fn(), get: jest.fn() };
+  return {
+    __sharedAxios: sharedAxios,
+    sharedAxios,
+    MIN_ATTEMPTS: 3,
+    RETRY_BACKOFF_MS: 1,
+    DEFAULT_TIMEOUT_MS: 20_000,
+    httpStatusOf: () => undefined,
+    isTransientServerError: () => false,
+  };
+});
+jest.mock('./middleware/auth', () => ({
+  getCurrentToken: jest.fn(async () => 'dynamic-token'),
+  getStaticToken: jest.fn(() => 'static-token'),
+  forceTokenRefresh: jest.fn(async () => null),
+}));
 
 // E-01: 与 pull.ts / acceptExecution 共享的并发账本替身——预留/释放语义
 // 直接对真实 Int32Array 计数断言，而不是只看调用关系。
@@ -107,6 +140,9 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
       40_000,
       // E-07: 每轮长轮询带自己的中止句柄（停机时 abort 在飞窗口）
       expect.any(AbortSignal),
+      // SEC-THROTTLE-BUCKET（pull 切片）：机器面自报地址，admin-client 据此
+      // 附 `x-executor-address` 头（见本文件 x-executor-address 用例组）。
+      'localhost:8002',
     );
     // 预留即占位：pull 请求在账本 +1 的状态下发出（心跳 runningTaskCount
     // 同源，长轮询窗口内 admin 不会再往最后一个空槽 push 派发）。
@@ -356,6 +392,7 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
       expect.objectContaining({ freeSlots: 0 }),
       40_000,
       expect.any(AbortSignal),
+      'localhost:8002',
     );
     // 未凭空预留/释放——账本保持原值
     expect(Atomics.load(ledger, 0)).toBe(2);
@@ -399,6 +436,7 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
       expect.objectContaining({ freeSlots: 2 }),
       40_000,
       expect.any(AbortSignal),
+      'localhost:8002',
     );
   });
 
@@ -1119,4 +1157,186 @@ describe('R62: pull 账本并发正确性（track/untrack 与 ±1 同落点）',
     await pullOnce();
     expect(sample()).toEqual({ running: 0, reserved: 0 });
   });
+
+  // ─── SEC-THROTTLE-BUCKET（pull 切片）：x-executor-address 出站头 ──────────
+  //
+  // 缺陷形态：admin-api 的 ExecutorAwareThrottlerGuard.getTracker 对机器面路由
+  // 用 `executor:{x-executor-address}` 作桶键（claimMachineAddressSlot），而
+  // pull 出站此前只带 Content-Type / X-Executor-Token / Authorization ⇒ 全部
+  // 落进**出口 IP 桶**，per-executor 桶形同虚设；单出口多执行器共享 600/min
+  // 额度互相挤掉。这里从两层钉住修复：
+  //   ① 调用点（pullOnce）：自报地址**只算一次**，同时进载荷 address 与
+  //      postLong 的 address 参数（头值的唯一来源）；
+  //   ② 头层（真实 admin-client + 打桩 axios）：该参数确实变成
+  //      `x-executor-address` 请求头，且**不**扩散到别的出站（心跳/注册/
+  //      本地 config-reload）。
+  describe('x-executor-address（admin 侧 per-executor 桶键）', () => {
+    const pullPath = '/api/executors/pull';
+
+    afterEach(() => {
+      // 用例会改写 mock 的 config 对象：复位成本文件默认形态（public 为空）。
+      const { config } = require('./config');
+      config.executorAddress = 'localhost:8002';
+      config.executorAddressPublic = '';
+    });
+
+    it('public 为空：回落到 executorAddress，且与载荷 address 同源', async () => {
+      postMock.mockResolvedValueOnce({ data: { code: 0, message: 'ok', data: {} } });
+
+      await pullOnce();
+
+      const [, body, , , address] = postMock.mock.calls.at(-1) as [
+        string,
+        { address: string },
+        number,
+        AbortSignal,
+        string,
+      ];
+      expect(body.address).toBe('localhost:8002');
+      // 同一轮里两处必须逐字相等：桶键取自头、服务端按载荷定位执行器行。
+      expect(address).toBe(body.address);
+    });
+
+    it('public 非空：优先用 executorAddressPublic（与 register/heartbeat 同口径）', async () => {
+      const { config } = require('./config');
+      config.executorAddressPublic = 'exec.example.com:9002';
+      postMock.mockResolvedValueOnce({ data: { code: 0, message: 'ok', data: {} } });
+
+      await pullOnce();
+
+      const [, body, , , address] = postMock.mock.calls.at(-1) as [
+        string,
+        { address: string },
+        number,
+        AbortSignal,
+        string,
+      ];
+      expect(address).toBe('exec.example.com:9002');
+      expect(body.address).toBe(address);
+    });
+
+    it('头层：postLong(address) 把该头写进真实出站请求（url = 本仓 admin-api）', async () => {
+      const client = sharedAxiosMock();
+      client.request.mockResolvedValue({ data: { code: 0, data: {} } });
+      const admin = requireRealAdminClient();
+      admin.initAdminClients(['http://admin-a:3105']);
+
+      await admin.postLong(
+        pullPath,
+        { address: 'exec.example.com:9002' },
+        40_000,
+        undefined,
+        'exec.example.com:9002',
+      );
+
+      const cfg = client.request.mock.calls.at(-1)?.[0] as {
+        url: string;
+        headers: Record<string, string>;
+      };
+      expect(cfg.url).toBe('http://admin-a:3105/api/executors/pull');
+      expect(cfg.headers['x-executor-address']).toBe('exec.example.com:9002');
+      // 既有鉴权头逐字不变（只**新增**一个头，不改既有契约）。
+      expect(cfg.headers['Authorization']).toBe('Bearer dynamic-token');
+      expect(cfg.headers['X-Executor-Token']).toBe('dynamic-token');
+    });
+
+    it('头层：不传 address 的机器面调用（heartbeat / register）不带该头', async () => {
+      const client = sharedAxiosMock();
+      client.request.mockResolvedValue({ data: {} });
+      const admin = requireRealAdminClient();
+      admin.initAdminClients(['http://admin-a:3105']);
+
+      await admin.post('/api/executors/heartbeat', { address: 'localhost:8002' });
+      await admin.postWithStaticToken('/api/executors/register', { address: 'localhost:8002' });
+
+      expect(client.request).toHaveBeenCalledTimes(2);
+      for (const call of client.request.mock.calls) {
+        expect(call[0].headers).not.toHaveProperty('x-executor-address');
+      }
+    });
+
+    it('非 admin-api 出站（本地 /config/reload）不带该头', async () => {
+      const axios = require('axios');
+      const postSpy = jest
+        .spyOn(axios, 'post')
+        .mockResolvedValue({ status: 200, data: { updated_fields: [] } });
+      try {
+        postMock.mockResolvedValueOnce({
+          data: { code: 0, message: 'ok', data: { configVersion: 'cfg-hdr' } },
+        });
+        requestMock.mockResolvedValueOnce({ data: { data: { maxConcurrentTasks: 3 } } });
+
+        await pullOnce();
+
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        const [url, , cfg] = postSpy.mock.calls[0] as [
+          string,
+          unknown,
+          { headers: Record<string, string> },
+        ];
+        // 本地回环（执行器自己的 /config/reload），不是 admin-api。
+        expect(url).toContain('127.0.0.1');
+        expect(cfg.headers).not.toHaveProperty('x-executor-address');
+        expect(cfg.headers['Authorization']).toMatch(/^Bearer /);
+      } finally {
+        postSpy.mockRestore();
+      }
+    });
+
+    it('该头不会进被管应用的 env：转发白名单不含地址变量，值也不会被转发', () => {
+      const { buildChildEnv } = require('./env-whitelist');
+      const saved = process.env.EXECUTOR_ADDRESS_PUBLIC;
+      process.env.EXECUTOR_ADDRESS_PUBLIC = 'leak-canary:9003';
+      try {
+        const childEnv = buildChildEnv();
+        expect(Object.keys(childEnv).some((k) => /EXECUTOR_ADDRESS/i.test(k))).toBe(false);
+        expect(Object.values(childEnv)).not.toContain('leak-canary:9003');
+      } finally {
+        if (saved === undefined) delete process.env.EXECUTOR_ADDRESS_PUBLIC;
+        else process.env.EXECUTOR_ADDRESS_PUBLIC = saved;
+      }
+    });
+
+    it('源码级：该头只有两个机器面出站构造点，且从不写进 process.env', () => {
+      const fs = require('node:fs');
+      const nodePath = require('node:path');
+      const here = __dirname;
+      const files = (fs.readdirSync(here, { recursive: true }) as string[])
+        .map((rel) => nodePath.join(here, rel))
+        .filter((abs: string) => abs.endsWith('.ts') && !abs.endsWith('.spec.ts'));
+
+      const constructors: string[] = [];
+      for (const abs of files) {
+        const text = fs.readFileSync(abs, 'utf8');
+        const lines = text.split('\n');
+        const hits = lines.filter((line: string) => line.includes("'x-executor-address'"));
+        if (hits.length === 0) continue;
+        constructors.push(nodePath.basename(abs));
+        // 头是**请求级**元数据：任何一处把它写进 process.env 都等于让它随
+        // 转发白名单漏进被管应用（env-whitelist 之外的变量本就不转发，但
+        // 一旦有人把地址塞进某个被转发的宿主变量，这条路就通了）。
+        for (const line of hits) {
+          expect(line).not.toContain('process.env');
+        }
+      }
+
+      // 2026-12-02：第三个构造点 = 产物上传（artifacts.ts）。它同样只从
+      // executorAddressHeaderFor() 取值、绝不读 process.env —— 上面那条
+      // 「该字面量所在行不含 process.env」的循环已把新点一并覆盖。
+      expect(constructors.sort()).toEqual([
+        'admin-client.ts',
+        'artifacts.ts',
+        'callback.ts',
+      ]);
+    });
+  });
 });
+
+function sharedAxiosMock(): { request: jest.Mock; get: jest.Mock } {
+  return (require('./admin-http-agent') as { __sharedAxios: { request: jest.Mock; get: jest.Mock } })
+    .__sharedAxios;
+}
+
+function requireRealAdminClient(): typeof import('./admin-client') {
+  return jest.requireActual('./admin-client') as typeof import('./admin-client');
+}

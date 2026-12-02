@@ -487,8 +487,12 @@ export const config = {
     if (!Number.isFinite(raw) || raw < 0) return 1024;
     return raw;
   },
-  // CPU 秒数上限（ulimit -t，RLIMIT_CPU）。0 = 回落为「任务超时 + 60s 宽限」
-  // （任务超时本身会 kill，这里是防 timeout 未生效的第二道保险）。
+  // CPU 秒数上限（ulimit -t，RLIMIT_CPU）。0 = 回落为
+  // `ceil(墙钟) × CPU_CONCURRENCY_ALLOWANCE + CPU_LIMIT_MARGIN_SECONDS`（默认
+  // ×4 + 60s，见 process-rlimits.ts 的 deriveCpuLimitSeconds；任务超时本身会
+  // kill，这里是防 timeout 未生效的第二道保险）。口径：RLIMIT_CPU 计本进程含其
+  // 全部线程累计的 CPU 秒、**不含**已 wait 的子进程 CPU——旧口径「超时 + 60s」
+  // 会让 4 路线程并行的任务在墙钟超时前被 SIGKILL（审计 2026-12-01 发现 6）。
   get taskCpuLimitSeconds(): number {
     const raw = parseInt(process.env.TASK_CPU_LIMIT_SECONDS || '0', 10);
     if (!Number.isFinite(raw) || raw < 0) return 0;
