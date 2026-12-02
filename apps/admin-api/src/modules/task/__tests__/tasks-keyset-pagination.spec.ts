@@ -59,341 +59,13 @@ import { decodeKeysetCursor } from "../../../common/utils/keyset-cursor.util";
  * 时，下方「同毫秒不同微秒」与「游标行被删除」两条用例会红。
  */
 
-/** 表里的行：只保留列表端点会读到的列（其余列对分页语义无影响）。 */
-interface Row {
-  id: string;
-  name: string;
-  status: TaskStatus;
-  runtime: TaskRuntime;
-  applicationId: string | null;
-  projectId: string | null;
-  description: string | null;
-  secrets: Record<string, unknown> | null;
-  createdAt: Date;
-  /**
-   * 微秒分量（0–999）。真实列是 `timestamp(6)`，实体读出来才截成毫秒；本 spec
-   * 显式建模微秒，才能复现"同毫秒但微秒不同"的漏行条件（见 compareDesc 注释）。
-   */
-  micro?: number;
-}
-
-const SAME_INSTANT = new Date("2026-03-04T05:06:07.123Z");
-
-/**
- * 造一批行：5 条**完全相同**的 createdAt（专打决胜键）+ 4 条不同时刻的。
- *
- * id 的字典序与插入序**刻意相反**（真实 uuid 随机，若按插入序递增，决胜键写反
- * 了也看不出来）。
- */
-function makeRows(): Row[] {
-  const rows: Row[] = [];
-  for (let i = 0; i < 5; i++) {
-    rows.push({
-      id: `ffffffff-ffff-4fff-8fff-${String(i).padStart(12, "0")}`,
-      name: `same-instant-${i}`,
-      status: TaskStatus.ACTIVE,
-      runtime: TaskRuntime.PYTHON,
-      applicationId: null,
-      projectId: null,
-      description: null,
-      secrets: { token: `plain-${i}` },
-      createdAt: SAME_INSTANT,
-    });
-  }
-  for (let i = 0; i < 4; i++) {
-    rows.push({
-      id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
-      name: `older-${i}`,
-      status: TaskStatus.PAUSED,
-      runtime: TaskRuntime.SHELL,
-      applicationId: null,
-      projectId: null,
-      description: null,
-      secrets: null,
-      createdAt: new Date(SAME_INSTANT.getTime() - (i + 1) * 1000),
-    });
-  }
-  return rows;
-}
-
-/**
- * 字典序比较 `(createdAt, id)`：DESC 用正数表示 a 排在 b 前面。
- *
- * 时间比较用**微秒**（`preciseMicros`），因为真实列就是微秒精度——这是本 spec
- * 能识别"毫秒半开区间"缺陷的前提（毫秒级比较会把同毫秒不同微秒的行视为相等）。
- */
-const compareDesc = (a: Row, b: Row): number => {
-  const t = preciseMicros(b) - preciseMicros(a);
-  if (t !== 0) return t;
-  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
-};
-
-/** 行的精确时间（毫秒 * 1000 + 微秒），用于有序比较。 */
-const preciseMicros = (r: Row): number =>
-  r.createdAt.getTime() * 1000 + (r.micro ?? 0);
-
-/**
- * 行值比较 `(createdAt, id) < (cursor.createdAt, cursor.id)`——生产谓词的语义。
- */
-const tupleLess = (a: Row, cursor: Row): boolean => {
-  const ta = preciseMicros(a);
-  const tc = preciseMicros(cursor);
-  if (ta !== tc) return ta < tc;
-  return a.id < cursor.id;
-};
-
-/**
- * 假仓库：真的排序 + 真的执行游标过滤 + 真的分页。
- *
- * 同时记录最后一次 `findAndCount` / keyset 的入参，供"旧路径逐字节等价"与
- * "时间参数必须绑 Date"的断言使用。
- */
-function makeTaskRepo(rowset: Row[]) {
-  const state = {
-    lastFindAndCount: null as unknown,
-    lastKeysetParams: null as Record<string, unknown> | null,
-    lastKeysetPredicate: null as string | null,
-    lastKeysetSelect: null as unknown,
-    lastKeysetOrder: [] as Array<[string, string]>,
-  };
-
-  /** 从 where 对象/数组里取出与分页相关的过滤条件（模拟 PG 的 AND/OR 语义）。 */
-  const matchesWhere = (
-    row: Row,
-    where: Record<string, unknown> | Record<string, unknown>[],
-  ): boolean => {
-    const one = (w: Record<string, unknown>): boolean => {
-      for (const [key, raw] of Object.entries(w)) {
-        const op = raw as { type?: string; value?: unknown } | undefined;
-        const type = op && typeof op === "object" ? op.type : undefined;
-        const value = op && typeof op === "object" ? op.value : raw;
-        switch (key) {
-          case "status":
-            if (type === "not") {
-              if (row.status === value) return false;
-            } else if (row.status !== value) return false;
-            break;
-          case "runtime":
-            if (row.runtime !== value) return false;
-            break;
-          case "applicationId":
-            if (row.applicationId !== value) return false;
-            break;
-          case "name":
-            // ILIKE '%x%'：只做大小写不敏感的子串包含
-            if (
-              !row.name
-                .toLowerCase()
-                .includes(String(value).replace(/%/g, "").toLowerCase())
-            ) {
-              return false;
-            }
-            break;
-          case "description": {
-            if (!row.description) return false;
-            const needle = String(value).replace(/%/g, "").toLowerCase();
-            if (!row.description.toLowerCase().includes(needle)) return false;
-            break;
-          }
-          case "projectId": {
-            if (type === "or") {
-              // Or(IsNull(), In([DEFAULT_PROJECT_ID]))："未分配"或"默认项目"
-              const items =
-                (value as Array<{ type?: string; value?: unknown }>) ?? [];
-              const ok = items.some((it) =>
-                it.type === "isNull"
-                  ? row.projectId === null
-                  : it.value === row.projectId,
-              );
-              if (!ok) return false;
-            } else if (row.projectId !== value) return false;
-            break;
-          }
-          default:
-            break;
-        }
-      }
-      return true;
-    };
-    // TypeORM 数组语义：元素间 OR、元素内 AND（qb.where(array) 同样如此）。
-    return Array.isArray(where) ? where.some(one) : one(where);
-  };
-
-  // db-8：OFFSET 路径的 `order` 必须**被忠实执行**，而且并列行的顺序要像 PG 那样
-  // 是"未定义的"。
-  //
-  // 旧桩直接 `rows.sort(compareDesc)`——那是 (createdAt DESC, id DESC) 的**全序**，
-  // 比生产"更正确"：生产若只按单键排序（`{createdAt:'DESC'}`），翻页重复/遗漏的
-  // 缺陷在这个桩里永远看不见（ADR-008 记过的老坑）。故这里按 `opts.order` 里
-  // **列出的键**排序；键全等时按调用序号轮转，模拟"同刻行顺序随计划/并行度漂移"。
-  let findAndCountSeq = 0;
-  const sortByOrder = (
-    rows: Row[],
-    order: Record<string, "ASC" | "DESC"> | undefined,
-    callIndex: number,
-  ): Row[] => {
-    const keys = Object.entries(order ?? {});
-    if (keys.length === 0) return [...rows].sort(compareDesc);
-    const cmp = (a: Row, b: Row): number => {
-      for (const [field, dir] of keys) {
-        const av = (a as any)[field];
-        const bv = (b as any)[field];
-        if (av === bv) continue;
-        const base = av < bv ? -1 : 1;
-        return dir === "DESC" ? -base : base;
-      }
-      return 0;
-    };
-    const sorted = [...rows].sort(cmp);
-    // 并列组轮转：只影响"排序键无法区分"的行——正是生产里顺序未定义的那部分。
-    const out: Row[] = [];
-    let i = 0;
-    while (i < sorted.length) {
-      let j = i + 1;
-      while (j < sorted.length && cmp(sorted[i], sorted[j]) === 0) j++;
-      const group = sorted.slice(i, j);
-      const shift = group.length > 1 ? callIndex % group.length : 0;
-      out.push(...group.slice(shift), ...group.slice(0, shift));
-      i = j;
-    }
-    return out;
-  };
-
-  const repo: any = {
-    findAndCount: jest.fn(async (opts: any) => {
-      state.lastFindAndCount = opts;
-      const rows = rowset.filter((r) => matchesWhere(r, opts.where ?? {}));
-      // 与生产同源：按调用方传入的 order 排序（含并列顺序未定义）。
-      const ordered = sortByOrder(rows, opts.order, findAndCountSeq++);
-      const skip = opts.skip ?? 0;
-      const take = opts.take ?? ordered.length;
-      return [ordered.slice(skip, skip + take), ordered.length];
-    }),
-    count: jest.fn(async (opts: any) => {
-      return rowset.filter((r) => matchesWhere(r, opts?.where ?? {})).length;
-    }),
-    createQueryBuilder: jest.fn(() => {
-      let where: Record<string, unknown> | Record<string, unknown>[] = {};
-      let cursorParams: Record<string, unknown> | null = null;
-      let predicate: string | null = null;
-      let order: Array<[string, string]> = [];
-      let take = 20;
-      let selected: unknown = null;
-
-      const qb: any = {
-        select: jest.fn((sel: unknown) => {
-          selected = sel;
-          return qb;
-        }),
-        orderBy: jest.fn((col: string, dir: string) => {
-          order = [[col, dir]];
-          return qb;
-        }),
-        addOrderBy: jest.fn((col: string, dir: string) => {
-          order = [...order, [col, dir]];
-          return qb;
-        }),
-        where: jest.fn(
-          (w: Record<string, unknown> | Record<string, unknown>[]) => {
-            where = w;
-            return qb;
-          },
-        ),
-        andWhere: jest.fn((sql: string, params: Record<string, unknown>) => {
-          // 游标谓词识别：行值比较只带 cursorId；毫秒区间会带 at/atNext。
-          // 两者都记录下来，让断言能**区分形态**（这是反证的前提）。
-          if (params && "cursorId" in params) {
-            predicate = sql;
-            cursorParams = params;
-          }
-          return qb;
-        }),
-        take: jest.fn((n: number) => {
-          take = n;
-          return qb;
-        }),
-        skip: jest.fn(() => qb),
-        /**
-         * 把**当前这一刻 qb 上已装配的全部 WHERE** 落到内存表上：过滤项（对象
-         * `where`）+ 游标谓词（若它已经被 `andWhere` 挂上）。
-         *
-         * 这是 `getMany` 与 `getCount` 的**共用**执行体，因为真实 typeorm 里两者
-         * 的差别只有"剥不剥排序/分页"：`executeCountQuery` 只清
-         * orderBy/groupBy/offset/limit/skip/take，**WHERE 原样保留**
-         * （typeorm 1.1.3 `SelectQueryBuilder.js:1863-1876` 实读）。
-         *
-         * ⚠️ 本轮修的 mock 保真（第二处，比下面 `getManyAndCount` 那条更隐蔽）：
-         * 旧 `countRows` 只按对象 `where` 计数、**恒不看游标谓词**，注释还写着
-         * 「生产实现是在加游标谓词之前调 getCount」——那是拿**当前实现**当语义。
-         * 后果：生产若改回「先 `andWhere(游标)` 再 `getCount`」（total 退化为
-         * 剩余条数、逐页递减），`total` 断言照样全绿——mock 比生产"更正确"
-         * （ADR-008 老坑）。现在两条查询共用同一份"按当前谓词求行集"的执行体，
-         * 计数器看到的谓词集合 = 调用那一刻 qb 上真实挂着的那一组，谁错谁红。
-         */
-        applyAttachedWheres: (): Row[] => {
-          let rows = rowset.filter((r) => matchesWhere(r, where));
-          if (cursorParams) {
-            // ⚠️ 关键：按**生产实际发出的 SQL 形态**执行对应语义，而不是永远用
-            // 正确的那一种。否则"把生产改回毫秒半开区间"时数据断言照样绿——
-            // mock 又会比生产"更正确"（ADR-008 的老坑）。
-            const sql = predicate ?? "";
-            if (sql.includes(":atNext")) {
-              // 毫秒半开区间形态（旧实现）：按毫秒桶比较，微秒被忽略
-              const at = new Date(cursorParams.at as string | Date).getTime();
-              const atNext = new Date(
-                cursorParams.atNext as string | Date,
-              ).getTime();
-              const cursorId = String(cursorParams.cursorId);
-              rows = rows.filter((r) => {
-                const t = r.createdAt.getTime();
-                if (t < at) return true;
-                if (t < atNext) return r.id < cursorId;
-                return false;
-              });
-            } else {
-              // 行值比较形态（现实现）：游标行按 id 从内存表取**精确**值
-              // （等价于生产按主键的子查询）。**不替生产做任何转换**。
-              const cursorRow = rowset.find(
-                (r) => r.id === String(cursorParams!.cursorId),
-              );
-              // 游标行已被删除 → 行值比较得 NULL → WHERE 为假 → 空页
-              rows = cursorRow
-                ? rows.filter((r) => tupleLess(r, cursorRow))
-                : [];
-            }
-          }
-          return rows;
-        },
-        countRows: () => qb.applyAttachedWheres().length,
-        materializeRows: () => {
-          state.lastKeysetParams = cursorParams;
-          state.lastKeysetPredicate = predicate;
-          state.lastKeysetSelect = selected;
-          state.lastKeysetOrder = order;
-          const rows = qb.applyAttachedWheres();
-          // 排序只影响行序（真实 SQL 的 ORDER BY 在 COUNT 里被剥掉，行序对
-          // total 无关），故只有取数这一支需要它。
-          rows.sort(compareDesc);
-          return rows;
-        },
-        getCount: jest.fn(async () => qb.countRows()),
-        getMany: jest.fn(async () => qb.materializeRows().slice(0, take)),
-        /**
-         * `getManyAndCount` **不是**「行套游标、计数不套」——它两次都用当前 WHERE
-         * （typeorm 的 COUNT 保留 WHERE）。这里如实建模：两者都套游标。
-         * 只有这样，「用 getManyAndCount 算 keyset 的 total」才会红。
-         */
-        getManyAndCount: jest.fn(async () => {
-          const rows = qb.materializeRows();
-          return [rows.slice(0, take), rows.length];
-        }),
-      };
-      return qb;
-    }),
-  };
-
-  return { repo, state };
-}
+import {
+  Row,
+  SAME_INSTANT,
+  compareDesc,
+  makeRows,
+  makeTaskRepo,
+} from "./helpers-task-keyset-fake-repo";
 
 describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
   let service: TaskService;
@@ -714,6 +386,55 @@ describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
       // 9 条全量，与第一页一致——不是"剩余条数"、也不是 -1
       expect(second.total).toBe(9);
       expect(second.total).toBe(first.total);
+    });
+
+    it("C2：count 与页查询 **clone 分体**（count 在独立 builder 上定格，两条查询同拍下发）", async () => {
+      const first: any = await service.findAll({
+        page: 1,
+        pageSize: 2,
+        cursor: "",
+      });
+      const clonesAfterFirstPage = state.cloneCalls;
+      // 先翻到第二页：此时页查询**带游标**，而 count 必须仍看全量。
+      const second: any = await service.findAll({
+        page: 1,
+        pageSize: 2,
+        cursor: first.nextCursor,
+      });
+
+      // ① 结构：每个 keyset 请求恰好 clone 一次；count 跑在**克隆体**上，
+      //    页查询跑在原件上（两次请求 → 两次 clone）。
+      expect(clonesAfterFirstPage).toBe(1);
+      expect(state.cloneCalls).toBe(2);
+      expect(state.countExecutedOn).toBe(state.clonedBuilderId);
+      expect(state.pageExecutedOn).not.toBe(state.countExecutedOn);
+
+      // ② 定格点：clone 发生在加游标 / 加 take **之前**——快照里只有过滤条件
+      //    与排序，没有游标谓词、也没有多取一行的 take。
+      const snapshot = state.cloneSnapshot!;
+      expect(snapshot.wheres.join("\n")).not.toContain("cursor:");
+      expect(snapshot.takeApplied).toBe(false);
+      expect(snapshot.order).toEqual([
+        ["task.createdAt", "DESC"],
+        ["task.id", "DESC"],
+      ]);
+
+      // ③ count 执行时它自己那份 builder 上同样没有游标谓词 ⇒ total 是全量。
+      //    （若退化成"同一个 qb 先加游标再 count"，这里会看到 cursor:…，
+      //      且 second.total 会退化成"剩余条数"。）
+      expect(state.countWheres.join("\n")).not.toContain("cursor:");
+      expect(second.total).toBe(9);
+      expect(second.total).toBe(first.total);
+
+      // ④ 页查询确实带了游标（否则翻页原地打转）。
+      expect(state.lastKeysetParams).not.toBeNull();
+
+      // ⑤ 并行：页查询在 count 还没落地时就已发出（串行实现这里是 false）。
+      expect(state.pageIssuedWhileCountInFlight).toBe(true);
+
+      // ⑥ 返回行不变：第二页就是全量序里 skip(2) 的接下来两条。
+      const expected = [...rowset].sort(compareDesc).map((r) => r.id);
+      expect(second.items.map((r: Row) => r.id)).toEqual(expected.slice(2, 4));
     });
 
     it("keyset 分支 page 回显 1（不与 OFFSET 的页码坐标系混用）", async () => {

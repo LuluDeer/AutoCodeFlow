@@ -170,6 +170,14 @@ function makeExecRepo(rowset: Row[]) {
     countCalls: 0,
     getManyCalls: 0,
     getManyAndCountCalls: 0,
+    // ── C2（count 与页查询 clone 分体）的观测点 ─────────────────────────
+    builderSeq: 0,
+    cloneCalls: 0,
+    clonedBuilderId: 0,
+    countExecutedOn: 0,
+    pageExecutedOn: 0,
+    /** count 执行时它自己那份 builder 上的游标参数（必须为 null = 全量）。 */
+    countCursorParams: undefined as Record<string, unknown> | null | undefined,
   };
 
   /**
@@ -308,89 +316,114 @@ function makeExecRepo(rowset: Row[]) {
 
   const repo: any = {
     findAndCount: jest.fn(),
-    createQueryBuilder: jest.fn(() => {
-      let cursorParams: Record<string, unknown> | null = null;
-      let take: number | null = null;
-      const qb: any = {
-        select: jest.fn((sel: unknown) => {
-          state.lastKeysetSelect = sel;
+    createQueryBuilder: jest.fn(() => makeBuilder()),
+  };
+
+  /**
+   * 单个 QueryBuilder 实例工厂（C2：count 与页查询 clone 分体后需要两个独立实例）。
+   * `snapshot` 由 `clone()` 传入，复制克隆那一刻的 expressionMap 状态
+   * （游标参数 / take）——真实 typeorm 的 `QueryExpressionMap.clone()` 同样是
+   * 逐项拷贝，克隆体与原件此后互不影响。
+   */
+  const makeBuilder = (snapshot?: {
+    cursorParams?: Record<string, unknown> | null;
+    take?: number | null;
+  }) => {
+    let cursorParams = snapshot?.cursorParams ?? null;
+    let take = snapshot?.take ?? null;
+    const qb: any = {
+      select: jest.fn((sel: unknown) => {
+        state.lastKeysetSelect = sel;
+        return qb;
+      }),
+      orderBy: jest.fn((col: string, dir: string) => {
+        state.lastKeysetOrder = [[col, dir]];
+        return qb;
+      }),
+      addOrderBy: jest.fn((col: string, dir: string) => {
+        state.lastKeysetOrder = [...state.lastKeysetOrder, [col, dir]];
+        return qb;
+      }),
+      leftJoin: jest.fn(() => qb),
+      skip: jest.fn(() => qb),
+      take: jest.fn((n: number) => {
+        take = n;
+        state.lastTake = n;
+        return qb;
+      }),
+      where: jest.fn((sql: string, params: Record<string, unknown>) => {
+        absorbFilter(sql, params);
+        return qb;
+      }),
+      andWhere: jest.fn((sql: string, params: Record<string, unknown>) => {
+        // 游标谓词识别：行值比较只带 cursorId；毫秒区间会带 at/atNext。
+        if (params && "cursorId" in params) {
+          cursorParams = params;
+          state.lastKeysetPredicate = sql;
+          state.lastKeysetParams = params;
           return qb;
-        }),
-        orderBy: jest.fn((col: string, dir: string) => {
-          state.lastKeysetOrder = [[col, dir]];
-          return qb;
-        }),
-        addOrderBy: jest.fn((col: string, dir: string) => {
-          state.lastKeysetOrder = [...state.lastKeysetOrder, [col, dir]];
-          return qb;
-        }),
-        leftJoin: jest.fn(() => qb),
-        skip: jest.fn(() => qb),
-        take: jest.fn((n: number) => {
-          take = n;
-          state.lastTake = n;
-          return qb;
-        }),
-        where: jest.fn((sql: string, params: Record<string, unknown>) => {
-          absorbFilter(sql, params);
-          return qb;
-        }),
-        andWhere: jest.fn((sql: string, params: Record<string, unknown>) => {
-          // 游标谓词识别：行值比较只带 cursorId；毫秒区间会带 at/atNext。
-          if (params && "cursorId" in params) {
-            cursorParams = params;
-            state.lastKeysetPredicate = sql;
-            state.lastKeysetParams = params;
-            return qb;
-          }
-          absorbFilter(sql, params);
-          return qb;
-        }),
-        getMany: jest.fn(async () => {
-          state.getManyCalls += 1;
-          return runQuery(filters, cursorParams, take);
-        }),
-        /**
-         * total 语义：**当前 WHERE 下的行数**——与真实 typeorm 一致
-         * （`executeCountQuery` 只清 orderBy/limit，WHERE 原样保留）。
-         * 因此这里必须用**调用时刻已加的** cursorParams，而不是恒为 null：
-         * 恒为 null 会让「先加游标再 COUNT」这种真实缺陷在 mock 里变成绿
-         * （mock 比生产更正确的老坑）。生产现在是在加游标之前调它。
-         */
-        getCount: jest.fn(async () => {
-          state.countCalls += 1;
-          return runQuery(filters, cursorParams, null).length;
-        }),
-        // OFFSET 分支的取数入口（keyset 分支不得用它——由 getManyAndCountCalls
-        // 计数断言，而不是抛错：抛错会让"顺手在 OFFSET 路径也换成 getMany"
-        // 之类的改动以异常形式暴露，掩盖真正的断言失败位置）。
-        getManyAndCount: jest.fn(async () => {
-          state.getManyAndCountCalls += 1;
-          return [
-            runQuery(filters, null, take),
-            runQuery(filters, null, null).length,
-          ];
-        }),
-      };
-      return qb;
-    }),
-    metadata: {
-      columns: [
-        "id",
-        "taskId",
-        "taskName",
-        "status",
-        "executorAddress",
-        "startTime",
-        "endTime",
-        "duration",
-        "errorMessage",
-        "result",
-        "logs",
-        "aiAnalysis",
-        "createdAt",
-      ].map((propertyName) => ({ propertyName })),
-    },
+        }
+        absorbFilter(sql, params);
+        return qb;
+      }),
+      getMany: jest.fn(async () => {
+        state.getManyCalls += 1;
+        state.pageExecutedOn = qb.__builderId;
+        return runQuery(filters, cursorParams, take);
+      }),
+      /**
+       * total 语义：**当前 WHERE 下的行数**——与真实 typeorm 一致
+       * （`executeCountQuery` 只清 orderBy/limit，WHERE 原样保留）。
+       * 因此这里必须用**调用时刻已加的** cursorParams，而不是恒为 null：
+       * 恒为 null 会让「先加游标再 COUNT」这种真实缺陷在 mock 里变成绿
+       * （mock 比生产更正确的老坑）。生产现在是在加游标之前调它。
+       */
+      getCount: jest.fn(async () => {
+        state.countCalls += 1;
+        state.countExecutedOn = qb.__builderId;
+        // count 此刻**自己那份** builder 上的游标参数：克隆体必须仍为 null
+        // （= 全量口径）。若退化成"同一个 qb 先加游标再 count"，这里会拿到
+        // 游标参数 → total 退化成"剩余条数"。
+        state.countCursorParams = cursorParams;
+        return runQuery(filters, cursorParams, null).length;
+      }),
+      // OFFSET 分支的取数入口（keyset 分支不得用它——由 getManyAndCountCalls
+      // 计数断言，而不是抛错：抛错会让"顺手在 OFFSET 路径也换成 getMany"
+      // 之类的改动以异常形式暴露，掩盖真正的断言失败位置）。
+      getManyAndCount: jest.fn(async () => {
+        state.getManyAndCountCalls += 1;
+        return [
+          runQuery(filters, null, take),
+          runQuery(filters, null, null).length,
+        ];
+      }),
+    };
+    qb.__builderId = ++state.builderSeq;
+    qb.clone = jest.fn(() => {
+      state.cloneCalls += 1;
+      const cloned = makeBuilder({ cursorParams, take });
+      state.clonedBuilderId = cloned.__builderId;
+      return cloned;
+    });
+    return qb;
+  };
+
+  repo.metadata = {
+    columns: [
+      "id",
+      "taskId",
+      "taskName",
+      "status",
+      "executorAddress",
+      "startTime",
+      "endTime",
+      "duration",
+      "errorMessage",
+      "result",
+      "logs",
+      "aiAnalysis",
+      "createdAt",
+    ].map((propertyName) => ({ propertyName })),
   };
 
   return { repo, state };
@@ -744,6 +777,41 @@ describe("§2.1 TaskService.getAllExecutions — OFFSET / keyset 双路径", () 
       expect(state.countCalls).toBe(1);
       // 页查询真的多取了一行（hasMore 判定）
       expect(state.lastTake).toBe(3);
+    });
+
+    it("C2：count 与页查询 **clone 分体**（count 在独立 builder 上定格，不含游标）", async () => {
+      const first: any = await service.getAllExecutions({
+        page: 1,
+        pageSize: 2,
+        cursor: "",
+      });
+      expect(first.total).toBe(11);
+      const clonesAfterFirstPage = state.cloneCalls;
+      const second: any = await service.getAllExecutions({
+        page: 1,
+        pageSize: 2,
+        cursor: first.nextCursor,
+      });
+
+      // ① 每个 keyset 请求 clone 恰好一次（两次请求 → 2 次）；count 跑在克隆体
+      //    上、页查询跑在原件上（两个实例）。
+      expect(clonesAfterFirstPage).toBe(1);
+      expect(state.cloneCalls).toBe(2);
+      expect(state.countExecutedOn).toBe(state.clonedBuilderId);
+      expect(state.pageExecutedOn).not.toBe(state.countExecutedOn);
+
+      // ② count 执行时它那份 builder 里**没有**游标参数 ⇒ total 仍是全量。
+      expect(state.countCursorParams).toBeNull();
+      expect(second.total).toBe(11);
+      expect(second.total).toBe(first.total);
+      // 页查询确实带了游标（否则翻页原地打转）。
+      expect(state.lastKeysetParams).not.toBeNull();
+
+      // ③ 返回行不变：第二页 = 全量序里 skip(2) 的接下来两条，且与第一页不重叠。
+      const firstIds = first.items.map((r: Row) => r.id);
+      const secondIds = second.items.map((r: Row) => r.id);
+      expect(secondIds).toHaveLength(2);
+      expect(secondIds.some((id: string) => firstIds.includes(id))).toBe(false);
     });
 
     it("PERF-03 投影在 keyset 分支也生效（logs/aiAnalysis 仍被排除）", async () => {

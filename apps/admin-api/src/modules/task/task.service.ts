@@ -2148,11 +2148,20 @@ export class TaskService implements OnModuleInit {
     // findAndCount 的数组 where 语义完全一致——故两条路径不会漂移。
     qb.where(this.buildTaskListWhere(p, readFilter) as never);
 
-    // total 必须在加游标谓词之前取（理由同 getExecutionsByKeyset：typeorm 的
-    // COUNT 保留 WHERE，getManyAndCount 会把「共 N 条」算成「剩余 N 条」）。
+    // total 必须在加游标谓词**之前**定格（理由同 getExecutionsByKeyset：typeorm
+    // 的 COUNT 保留 WHERE，getManyAndCount 会把「共 N 条」算成「剩余 N 条」）。
     // 旧实现在加了游标之后调 getManyAndCount，缺陷被 mock 掩盖——那个 mock
     // 的注释写着「真实的 COUNT 也不含游标」（错的），比生产"更正确"。
-    const total = await qb.getCount();
+    //
+    // 这里 clone 出一份**独立的** count builder（快照 = 过滤装配 + 排序，不含
+    // 游标、不含 take），页查询继续用原 qb；两条查询在 Promise.all 里同拍下发。
+    // 分体的意义：count 与页查询各持一份可变 expressionMap，total 的语义不再
+    // 依赖 typeorm「getCount() 在第一个 await 之前同步拼好 count SQL」这一内部
+    // 时序（`QueryExpressionMap.clone()` 逐项拷贝 wheres/parameters/orderBys/take，
+    // 见 node_modules/typeorm/query-builder/QueryExpressionMap.js:263）。并行化
+    // 本身不改变语义：count 仍是「同过滤条件下、不含游标的全量行数」。
+    const countQb = qb.clone();
+    const totalPromise = countQb.getCount();
 
     if (cursor) {
       // 元组游标——**行值比较**，游标那一行的精确 (createdAt, id) 由子查询按
@@ -2182,7 +2191,8 @@ export class TaskService implements OnModuleInit {
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
     qb.take(p.pageSize + 1);
 
-    const rows = await qb.getMany();
+    // 两条查询同拍下发：count 在克隆体上、页查询在原件上，互不共享可变状态。
+    const [total, rows] = await Promise.all([totalPromise, qb.getMany()]);
 
     const hasMore = rows.length > p.pageSize;
     const list = hasMore ? rows.slice(0, p.pageSize) : rows;

@@ -138,6 +138,13 @@ describe("Round16 tasks 读面按创建者 ∪ 绑定设备过滤", () => {
       },
       getCount: async () =>
         TASKS.filter((t) => matchWhere(t as never, captured)).length,
+      // C2：keyset 分支的 count 走 `qb.clone()` 分体（count 与页查询各持一份
+      // builder）。克隆体只需要能回答「过滤后的全量行数」；游标是空串（起点），
+      // 克隆发生时还没有游标谓词。
+      clone: () => ({
+        getCount: async () =>
+          TASKS.filter((t) => matchWhere(t as never, captured)).length,
+      }),
       take: chain,
       getMany: async () =>
         TASKS.filter((t) => matchWhere(t as never, captured)),

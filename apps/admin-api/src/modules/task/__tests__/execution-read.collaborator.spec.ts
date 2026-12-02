@@ -320,6 +320,8 @@ describe("R281 · status 多值过滤（parseExecutionStatusFilter + SQL 形状�
       getCount: jest.fn().mockResolvedValue(0),
       getRawAndEntities: jest.fn().mockResolvedValue({ entities: [] }),
     };
+    // C2：keyset 分支的 count 走 `qb.clone()` 分体——克隆体独立，只需能返回 total。
+    builder.clone = jest.fn(() => makeQb());
     return builder;
   };
 
@@ -582,6 +584,9 @@ describe("R281 · 四条 status 路径的多值覆盖", () => {
       getMany: jest.fn().mockResolvedValue([]),
       getCount: jest.fn().mockResolvedValue(0),
     };
+    // C2：keyset 分支的 count 走 `qb.clone()` 分体（count 与页查询各持一份
+    // builder）。克隆体只需要能回答 total；过滤谓词的断言仍打在原件上。
+    builder.clone = jest.fn(() => makeQb());
     return builder;
   };
 
@@ -827,13 +832,19 @@ describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引"
   const UUID_CURSOR_ROW = "11111111-1111-4111-8111-111111111111";
 
   const makeQb = () => {
-    /** 调用时刻的 where 形态快照（count 必须**不含**游标谓词）。 */
-    const live: string[] = [];
     const state = {
+      /** count 那份 builder 执行时的 WHERE 快照（必须**不含**游标谓词）。 */
       countWhere: [] as string[],
       manyWhere: [] as string[],
-      /** 调用顺序：用于断言 count 在 take 之前、且先于页查询。 */
+      /** clone 定格瞬间的快照（此时还没加游标、没加 take）。 */
+      cloneWhere: [] as string[],
+      cloneTakeApplied: false,
+      /** 调用顺序：clone → count → take → many。 */
       order: [] as string[],
+      cloneCalls: 0,
+      clonedBuilder: null as unknown,
+      countExecutedOn: null as unknown,
+      pageExecutedOn: null as unknown,
     };
     let releaseCount: (v: number) => void = () => undefined;
     let releaseMany: (v: unknown[]) => void = () => undefined;
@@ -844,38 +855,62 @@ describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引"
       releaseMany = resolve;
     });
 
-    const builder = {
-      select: jest.fn().mockReturnThis(),
-      where: jest.fn((sql: string) => {
-        live.push(sql);
-        return builder;
-      }),
-      andWhere: jest.fn((sql: string) => {
-        live.push(sql);
-        return builder;
-      }),
-      leftJoin: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      addOrderBy: jest.fn().mockReturnThis(),
-      skip: jest.fn().mockReturnThis(),
-      take: jest.fn(() => {
-        state.order.push("take");
-        return builder;
-      }),
-      getCount: jest.fn(() => {
-        state.order.push("count");
-        // 同步凝固「此刻」的 where：并行的正确性就建立在这上面
-        // （生产里 getCount() 在第一个 await 之前就把 count SQL 拼好了）。
-        state.countWhere = [...live];
-        return countGate;
-      }),
-      getMany: jest.fn(() => {
-        state.order.push("many");
-        state.manyWhere = [...live];
-        return manyGate;
-      }),
-      getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    /** 每个 builder 各持一份 live where（clone 之后两份互不影响）。 */
+    const makeBuilder = (seed: string[] = [], takeApplied = false) => {
+      const live: string[] = [...seed];
+      const builder: any = {
+        select: jest.fn(() => builder),
+        where: jest.fn((sql: string) => {
+          live.push(sql);
+          return builder;
+        }),
+        andWhere: jest.fn((sql: string) => {
+          live.push(sql);
+          return builder;
+        }),
+        leftJoin: jest.fn(() => builder),
+        orderBy: jest.fn(() => builder),
+        addOrderBy: jest.fn(() => builder),
+        skip: jest.fn(() => builder),
+        take: jest.fn(() => {
+          takeApplied = true;
+          state.order.push("take");
+          return builder;
+        }),
+        /**
+         * clone：复制当前 expressionMap（where 列表 + take 标志）。真实 typeorm
+         * 的 `QueryExpressionMap.clone()` 同样逐项拷贝，克隆体与原件此后互不影响
+         * ——这是 count 看不到页 builder 后来加的游标谓词的实现基础。
+         */
+        clone: jest.fn(() => {
+          state.cloneCalls += 1;
+          state.order.push("clone");
+          state.cloneWhere = [...live];
+          state.cloneTakeApplied = takeApplied;
+          const cloned = makeBuilder(live, takeApplied);
+          state.clonedBuilder = cloned;
+          return cloned;
+        }),
+        getCount: jest.fn(() => {
+          state.order.push("count");
+          state.countExecutedOn = builder;
+          // 定格「**这份** builder」此刻的 WHERE：clone 分体后，页 builder 后来
+          // 加的游标谓词不会出现在这里（不再依赖 getCount 的同步定格时序）。
+          state.countWhere = [...live];
+          return countGate;
+        }),
+        getMany: jest.fn(() => {
+          state.order.push("many");
+          state.pageExecutedOn = builder;
+          state.manyWhere = [...live];
+          return manyGate;
+        }),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+      };
+      return builder;
     };
+
+    const builder = makeBuilder();
     return { builder, state, releaseCount, releaseMany, countGate, manyGate };
   };
 
@@ -925,7 +960,7 @@ describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引"
     return module.get(TaskService);
   };
 
-  it("C2：keyset 分支的 count 与页查询**同一拍**下发（Promise.all），且 count 的 where 不含游标谓词", async () => {
+  it("C2：keyset 分支 count 与页查询 **clone 分体**（count 定格在加游标之前，两条查询同拍下发）", async () => {
     const execRepo = makeRepo();
     const harness = makeQb();
     execRepo.createQueryBuilder.mockReturnValue(harness.builder);
@@ -947,23 +982,34 @@ describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引"
 
     // 让出一次微任务：若实现是「先 await count、再发页查询」，此刻 getMany 还没被调用。
     await Promise.resolve();
-    const manyIssuedBeforeCountSettled =
-      harness.builder.getMany.mock.calls.length === 1;
+    const manyIssuedBeforeCountSettled = harness.state.order.includes("many");
 
     // 收尾（无论断言结果如何都让 promise 落地，避免挂起掩盖真正的断言）。
     harness.releaseCount(7);
-    harness.releaseMany([]);
+    // 两行（= pageSize）→ 末页：行与 total 一并断言，证明 clone 分体不改变返回。
+    harness.releaseMany([
+      { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001", taskId: "task-1" },
+      { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002", taskId: "task-1" },
+    ]);
     const res: any = await pending;
 
     expect(manyIssuedBeforeCountSettled).toBe(true);
-    expect(harness.builder.getCount).toHaveBeenCalledTimes(1);
+
+    // ── 结构：count 与页查询各持一份独立 builder（clone 分体） ──
+    expect(harness.state.cloneCalls).toBe(1);
+    expect(harness.state.countExecutedOn).toBe(harness.state.clonedBuilder);
+    expect(harness.state.pageExecutedOn).not.toBe(
+      harness.state.countExecutedOn,
+    );
     expect(harness.builder.getMany).toHaveBeenCalledTimes(1);
+
+    // ── 定格点：clone 发生在加游标 / take **之前** ──
+    expect(harness.state.cloneWhere.join("\n")).not.toContain("cursorId");
+    expect(harness.state.cloneTakeApplied).toBe(false);
     // count 在 take 之前就发出了（take 是页查询形态的一部分：多取一行判 hasMore）
     expect(harness.state.order.indexOf("count")).toBeLessThan(
       harness.state.order.indexOf("take"),
     );
-    // total 来自 count（不是本页行数）
-    expect(res.total).toBe(7);
 
     // ── total 的语义：count 的 WHERE **不含**游标谓词 ──
     // 带上它得到的是「剩余条数」：第 1 页「共 11 条」、第 2 页「共 9 条」。
@@ -975,6 +1021,14 @@ describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引"
     expect(harness.state.manyWhere.join("\n")).toContain(
       "(e.createdAt, e.id) <",
     );
+
+    // ── 返回值不变：total 来自 count、行来自页查询（分体不改变返回） ──
+    expect(res.total).toBe(7);
+    expect(res.items.map((r: { id: string }) => r.id)).toEqual([
+      "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+      "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+    ]);
+    expect(res.nextCursor).toBeNull(); // 2 行 == pageSize → 末页
   });
 
   it("C7：TaskExecution 声明了 idx_task_executions_task_start（列序 taskId → startTime）", () => {
