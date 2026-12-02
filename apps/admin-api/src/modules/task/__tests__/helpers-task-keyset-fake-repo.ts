@@ -237,7 +237,6 @@ export function makeTaskRepo(rowset: Row[]) {
     pageIssuedWhileCountInFlight: false,
   };
 
-
   const repo: any = {
     findAndCount: jest.fn(async (opts: any) => {
       state.lastFindAndCount = opts;
