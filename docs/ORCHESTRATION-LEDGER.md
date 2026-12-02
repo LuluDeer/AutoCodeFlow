@@ -48,6 +48,9 @@
 | task-21 | python 任务日志 0600 对齐 + 日志分页读放大治理（两端） | owner-executor-2 | ✅ 2e31bf2d |
 | task-22 | waiting 详情页冻结 + polling 判据按生效值 + 死代码 | owner-web-2 | ✅ b88520e7 |
 | task-23 | health-snapshot 的 segments 度量自 W2 起恒为 1 | owner-platform-3 | ✅ 1aaadb00 |
+| task-24 | web 三缺陷：执行页页码残留 / 装向导卸载后轮询 / AI 报告跨 app | owner-web-3 | ✅ d593824d |
+| task-25 | 部署中断收口（孤儿进程/临时产物/归因）+ 两端 pusher 断线补传核验 | owner-executor-3 | ✅ b42b0e42 |
+| task-26 | 守卫的守卫：--update 幂等 + 盲区抽样 + 未 import 判据 | owner-platform-4 | ✅ fdf76f6c |
 
 ### Round 1 任务板（已收口）
 
@@ -148,6 +151,23 @@
   - web：`TaskDetailPage` 的 `execPage` 在同路由换 id 时不复位（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）；`ExecutorInstallWizardPage` 的 tick 在卸载后仍每 5s 打全量 `/executors`；`AiAnalysisTab` 报告跨 appId 存活。
   - 平台：`--update` 幂等性守卫；判据 ④ 的三条盲区（拆三行比较 / `Object.is` / `localeCompare`）抽样扫描；「用了 `isMainEntry` 但没 import」应在判据里红。
   - 控制面：棘轮守卫是否有同款「字符串内 throw」误报。
+
+### Round 5 — 2026-12-03（中断路径 + 守卫的守卫）
+
+- 输入：Round 4 留下的 executor 中断路径、web 三缺陷、平台守卫结构性缺口。
+- 结果（Round 5 收口）：
+  - **守卫链 136/136**；四端：admin-api **642 suites / 10,280 passed**、admin-web **456 files / 3,590 passed**、executor-node **75 suites / 2,154 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **部署中断三个真实缺陷**（审计定位后实测确认，不是「已正确」）：
+    - **孤儿进程**：`run-command.ts` 的 `clearWatchers()` 无条件摘 abort 监听 ⇒ abort 派发过程中我们的组杀监听被摘掉，`killProcessTree` 从未执行（实测父子都存活）。改为仅在信号未触发时摘。
+    - **临时产物残留**：catch 只清 `extractDir`，下载成功的 zip 永久留在 `apps/<appId>/tmp/`；且清理异常会**替换**原始失败原因、甚至逃出 `setImmediate` 变成 unhandledRejection 让执行器整体退出。抽出 `cleanupDeployTmpArtifacts`（逐个 best-effort、只 warn、tmp 目录只在空了才删）。
+    - **归因丢失 + 流程续跑**：abort 只报 `The operation was aborted`，且落在两条命令之间时仍跑完并上报 `running`；`probeToolchain` 4×5s 与 `uv python list` 30s 两条 prewarm 链完全不收 signal。新增 `describeDeployFailure`（叠加不替换）+ 3 处检查点 + signal 透传。
+  - **log-stream-pusher 断线补传**：两端真 socket 断连实测语义已一致且正确（失败分支 `requeue=chunks[i:]+break`、续传起点=未确认最小行号、marker 清记账不重复），未改生产代码，只补 13 例回归锁。
+  - **web 三缺陷**：执行页 `execPage` 跨任务残留（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）、装向导 `tick` 卸载后仍每 5s 打全量（最长 300s）、AI 报告跨 `appId`（现状靠骨架屏副作用兜住，加 `key` 变成显式契约）。
+  - **守卫的守卫**：`--update` 幂等（写后复读、不一致回滚，selftest 端到端 + 时间戳变异反证）、判据 ⑤ 盲区抽样（262 文件 / 0.25s，三形态命中必须与 known 一致，新基线分文件防「一键写成 known」）、判据 ⑥ 用了 `isMainEntry` 但没 import（来自上一轮 `w4-retention` 的 `ReferenceError`）。selftest 17 → 25。
+- 本轮未收口（进 Round 6）：
+  - executor：`startApp` 的 abort 竞态（发布后、spawn 前的窗口）；`execute.ts` 的 `runProcess` 与 `run-command.ts` 是两份实现，其 abort 路径是否同款依赖 `clearWatchers` 顺序未核。
+  - web：执行记录分页越界自愈（深链 `?page=5` 而实际 2 页仍落空页）；AI 子域提到页面级 hook（顺带把本轮省下的序号守卫落地并腾出体量余量）；装向导三条 return 路径的逐路径用例。
+  - 平台：④ 基线 20 处已知裸比较按 owner 分批迁移；判据 ⑤ 三形态推广成「入口判定等价写法族」；盲区表 `review_by` 到期前升为 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）
 

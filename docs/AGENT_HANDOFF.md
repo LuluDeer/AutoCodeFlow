@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 5 收口：部署中断三个真实缺陷 + 守卫的守卫）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 5 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **456 files / 3,590 passed / 23 skipped**；executor-node **75 suites / 2,154 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+- **部署中断三个真实缺陷**（审计定位 → 实测确认，均非「已正确」）：
+  - **孤儿进程**：`run-command.ts` 的 `clearWatchers()` 无条件 `removeEventListener('abort')`；abort 派发时 Node 内置监听先只杀进程组组长，随后 `child.on('error')` 触发 `clearWatchers` 在派发过程中摘掉我们的组杀监听 ⇒ `killProcessTree` 从未执行（实测父子都存活）。改为**仅在信号未触发时**摘监听。
+  - **临时产物残留**：catch 只清 `extractDir`，下载成功的 zip 永久留在 `apps/<appId>/tmp/`；且清理异常会**替换**原始失败原因（`reportStatus` 根本不会调用）、甚至逃出 `setImmediate` 变成 unhandledRejection 让执行器整体退出。抽出 `cleanupDeployTmpArtifacts`：逐个 best-effort、单条失败只 warn、`tmp` 目录只在空了才删（并发部署共享）。
+  - **归因丢失 + 流程续跑**：abort 只报 `The operation was aborted`，落在两条命令之间时仍跑完并上报 `running`；`probeToolchain`（4×5s）与 `uv python list`（30s）两条 prewarm 链完全不收 signal。新增 `describeDeployFailure`（叠加不替换）+ 3 处 `throwIfDeployAborted` 检查点 + signal 透传。
+- **log-stream-pusher 断线补传**：两端真 socket 断连实测**语义已一致且正确**（失败分支 `requeue=chunks[i:]+break`、续传起点=未确认最小行号、marker 清记账不重复），未改生产代码，只补 13 例回归锁（含 marker 不放大、同片重发幂等）。
+- **web 三缺陷**：① 执行页 `execPage` 跨任务 id 残留（A 停在第 3 页 → 跳到只有 1 页的 B ⇒ 谎报「暂无执行记录」），改为**渲染期**比对 id 复位（渲染期 setState 会丢弃本次渲染，连 `?page=3` 请求都不发；effect 会多发一轮）；② 装向导 `tick` 在 `await` 后无条件续期，卸载后仍每 5s 打全量 `/executors`（最长 300s），改为 `aliveRef` + `scheduleNext()` 统一收口并保留 PERF-10 字面量契约；③ AI 报告跨 `appId`——现状靠骨架屏卸载兜住（副作用而非契约），加 `key={app.id}` 变成显式契约（竞态实测不可达，序号守卫留到 R6 子域提级时随迁）。
+- **守卫的守卫（selftest 17 → 25）**：⑦ `--update` 幂等（写后复读、不一致回滚，端到端 + 时间戳变异反证）；⑤ 盲区抽样（262 文件 / 0.25s，三种等价写法命中必须与 known 一致，新基线**分文件**防「一键写成 known」）；⑥ 用了 `isMainEntry(` 但没 import（来自上一轮 `w4-retention` 的 `ReferenceError`——`node --check` 抓不到）。
+
+**Round 5 未收口（Round 6 任务板）**
+- **executor**：`startApp` 的 abort 竞态（发布后、`spawn` 前的窗口）；`execute.ts` 的 `runProcess` 与 `run-command.ts` 是两份实现，其 abort 路径是否同款依赖 `clearWatchers` 顺序未核。
+- **web**：执行记录分页越界自愈（深链 `?page=5` 而实际 2 页仍落空页，应钳到 `ceil(total/20)` 并给可见提示）；AI 子域提到页面级 hook（顺带落地序号守卫并腾出体量余量）；装向导三条 `return` 路径的逐路径用例。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；判据 ⑤ 三形态推广成「入口判定等价写法族」；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 4 收口：日志读放大治理 + 度量说谎修复 + 运维脚本一族）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
