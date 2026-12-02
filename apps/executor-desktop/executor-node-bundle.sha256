@@ -806,3 +806,23 @@ f40561c3c7086f8ed7fe6802c7ffa40a2c56ef06c516f2e8ee0dee0274c4a532  index.js
 # 2026-12-02（第六轮：429 退避 + 私有 API 指标/色板/产物重试）
 source-digest: a6b7bfcbc3e0ed79a496a67dc4a37ce1501d330809884035b3485a7047b9632b
 621ecbf2c8e97c1fc2dacf0f134f596951af5a72f8325cc49785ff8bebd23177  index.js
+
+# 2026-12-03（Round 2 / task-11：macOS/Node 26 守卫自检修复轮）
+#   本轮回填的原因是 Round 1 改了 apps/executor-node/src/**（bundle 输入源码）但
+#   未按 ADR-005 同 commit 重打 —— CI 的 desktop-bundle-drift 语义闸如实报红
+#   （actual=35c8c81743f5… ≠ expected=a6b7bfcbc3e0…）。本次按纪律补打补账。
+#   ① source-digest 由 `node scripts/check-desktop-bundle-drift.mjs --print` 取值
+#      （66 个输入文件；与构建路径/OS/ncc 版本无关，本地即可复现）。
+#   ② 字节哈希由本机 **macOS arm64 / node 26.14.0 / ncc 0.45.0** 真实重打后
+#      `shasum -a 256 resources/executor-node/index.js` 取值（bundle 4619kB）。
+#      与 2026-09-26 起的多处实测结论一致：ncc 0.45 产物无绝对路径依赖，
+#      本地重打可作为 CI 的佐证；CI 仍权威复验。
+# 2026-12-03（同日二次回填：并入 owner-executor 的 file-logger / path-safety 改动）
+#   本轮回填时 `apps/executor-node/src` 还有并发 owner 的**未提交**改动
+#   （file-logger.ts 的日志加固、path-safety.ts 新增 realpathAllowMissing 软链闸），
+#   两者都是 bundle 输入 ⇒ 摘要必然再变。等其 mtime 稳定（4 分钟无变化）后
+#   按当前源码重打并回填，避免把半途状态固化进清单。
+#   ① = `--print`（66 个输入文件）；② = 本机 macOS arm64 / node 26.14.0 / ncc 0.45.0
+#   真实重打（bundle 4622kB）后 `shasum -a 256`。
+source-digest: f4f2c5ff074f6a0010fac2f4a2f73fb53f8e4b19769c70cfadd8745a25082e96
+ee84b8278a92855280d2818b8b2b32a3d9aa99e35848752aaecfeaf4c5e9d350  index.js

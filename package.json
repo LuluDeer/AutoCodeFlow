@@ -43,6 +43,8 @@
     "//test:deploy-rollback": "S6-6-2（OSS 对照调研）：验证失败**自动回滚**链的自检。测的是「verify_phase 健康门失败 → 记 .deploy-manifest.failed.json → 用**同一次运行的 MODE** 调 cmd_rollback → 回滚后再验 health → 两支都非零退出且不静默」。用假 curl/systemctl 注入失败，不真部署。37 条断言；把 deploy.sh 里 auto_rollback_on_verify_failure 的调用注释掉即 14 条转红（反证过）。",
     "test:deploy-rollback": "bash scripts/deploy-rollback.selftest.sh",
     "test:pg-restore": "bash scripts/pg-restore.selftest.sh",
+    "//test:dev-supervisor": "`make dev` 的多服务监工此前零自动化覆盖（只在人工 make dev 时执行，bash 3.2 的 `wait -n` 类回归只能靠人肉发现）。15 条断言：无参数/坏描述/缺字段的用法红、exit 0 归一为 1、非 0 透传、一个服务退出后整组回收无残留、SIGTERM 143 / SIGINT 130、就绪横幅含 PID+bash 版本、bash -n 且代码行无 `wait -n`、轮询间隔可注入。反证：去掉 0→1 归一 → 3 条转红；把 INT 的 130 改成 0 → 该条转红。",
+    "test:dev-supervisor": "bash scripts/dev-supervisor.selftest.sh",
     "verify:capability-migration": "bash scripts/verify-capability-migration.sh",
     "verify:im-identity-migration": "bash scripts/verify-im-identity-migration.sh",
     "verify:agent-realtime": "bash scripts/verify-agent-realtime.sh",

@@ -20,6 +20,27 @@ const serverEntry =
   positional[0] || path.resolve(__dirname, '../packages/mcp-server/dist/index.js');
 
 /**
+ * 构建产物缺失的前置检查。
+ *
+ * `--check` 驱动的是**真实** `dist/index.js`（stdio 握手 initialize + tools/list），
+ * 而 `dist/` 是 gitignored 的构建产物——本地 fresh clone 必然没有它。旧行为是
+ * 直接 spawn，子进程以 `MODULE_NOT_FOUND` 崩掉，探针只看到 `timeout waiting for
+ * initialize`，于是失败信息指向"握手超时"这个**错误的方向**（真实原因是"没 build"）。
+ *
+ * 这里在 spawn **之前**判一次存在性，给出可复跑的处置命令；退出码仍是 1
+ * （缺产物 = 守卫无法判定，绝不静默跳过——那是把闸关掉换绿）。
+ */
+if (!require('node:fs').existsSync(serverEntry)) {
+  console.error(
+    `PROBE FAILED: MCP server 构建产物不存在：${serverEntry}\n` +
+      `  这是「需要先 build」，不是「路径解析坏了」——dist/ 是 gitignored 产物。\n` +
+      `  处置：cd packages/mcp-server && npm run build   # 然后重跑本命令\n` +
+      `  CI 侧同款前置：.github/workflows/ci.yml 的 mcp-server-test job 在探针之前跑 npm run build。`,
+  );
+  process.exit(1);
+}
+
+/**
  * 规则（6）：**required** 参数必须有非空 description。
  *
  * 抽成纯函数是为了让它能被 --selftest 喂夹具——守卫本身也要有牙：把规则写成

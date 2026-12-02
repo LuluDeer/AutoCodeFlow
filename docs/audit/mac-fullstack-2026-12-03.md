@@ -49,7 +49,7 @@ export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
 
 ### 3.2 docker / 端口
 
-```
+```text
 infra-postgres-1   Up (healthy)   127.0.0.1:5432->5432
 infra-redis-1      Up (healthy)   127.0.0.1:6379->6379
 验收时：3105 node(LISTEN) / 5176 node(LISTEN) / 5432、6379 docker(LISTEN)
@@ -70,7 +70,7 @@ make dev        # exit code 2
 
 日志（完整日志 `/tmp/acf-verify/make-dev.log`，关键行）：
 
-```
+```text
 ==> 启动基础设施（Postgres + Redis）...           # 通过
 ==> 等待基础设施就绪（pg_isready，最多 60s）...    # 通过
 ==> 校验依赖已安装...                             # 通过（apps/*/node_modules、executor-python/.venv 齐全）

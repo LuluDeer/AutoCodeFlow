@@ -98,7 +98,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expectExit, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
+import { expectExit, isMainEntry, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 /**
@@ -1032,6 +1032,6 @@ function main() {
   console.log(`✔ npm-audit 通过：${results.length} 个审计面全部为已裁决豁免，下次复查 ${REVIEW_BY}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

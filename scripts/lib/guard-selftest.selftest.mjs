@@ -9,15 +9,19 @@
  *
  * 用法：node scripts/lib/guard-selftest.selftest.mjs
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import {
   expectExit,
+  isMainEntry,
   makeFixtureRepo,
+  realpathOrSelf,
   reportCases,
   REPO_ROOT,
   runGuard,
+  samePath,
 } from "./guard-selftest.mjs";
 // R04（2026-11-05）：自检 hermeticity 的注入面与本文件的接线判据。
 import {
@@ -334,6 +338,77 @@ cases.push({
     if (m[1] !== SELFTEST_SKIP_ENV_FILE_KEY) {
       throw new Error(`键名漂移：app=${m[1]} helper=${SELFTEST_SKIP_ENV_FILE_KEY}`);
     }
+  },
+});
+
+// ── ⑪ 路径归一 / 入口判定：macOS `TMPDIR` 的 `/var` → `/private/var` ────────
+// 这一族断言钉的是 Node 26 + macOS 的实测形态：ESM loader 把 `import.meta.url`
+// 解析成 realpath，而 `process.argv[1]` 保持字面路径。旧写法
+// `fileURLToPath(import.meta.url) === resolve(argv[1])` 在「脚本位于 tmpdir」
+// 时恒为假 ⇒ `main()` 不执行 ⇒ 子进程 exit 0 + 输出全空。
+// 反证方式：把 `isMainEntry` 临时改回裸 `===`，⑪-a 立刻转红。
+cases.push({
+  name: "⑪-a isMainEntry：同一文件的「经符号链接的字面路径」与「realpath URL」必须判为入口",
+  fn: () => {
+    // **用真符号链接构造**，不依赖本机恰好有 `/var` → `/private/var`：
+    // Linux CI 上 tmpdir 没有符号链接，若只拿 fixture 自己的路径比，
+    // 这条断言会「恒真」——即测不出任何东西（假保护）。这里显式造一条
+    // `link -> scripts` 的链，让 `argv[1]`（经 link）与 `import.meta.url`
+    // （ESM loader 已 realpath）**必然不同字面量**，从而真正钉住归一逻辑。
+    const link = fixture.pathOf("linked-scripts");
+    try {
+      symlinkSync(fixture.pathOf("scripts"), link, "dir");
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
+    }
+    const literal = join(link, "behave.mjs");
+    const realUrl = pathToFileURL(realpathOrSelf(fixture.pathOf("scripts/behave.mjs"))).href;
+    if (literal === realpathOrSelf(literal)) {
+      throw new Error("【夹具失效】符号链接没生效，这条断言测不出东西");
+    }
+    if (!isMainEntry(realUrl, ["node", literal])) {
+      throw new Error(
+        `【入口判定失效】isMainEntry 认不出同一文件的两种写法：\n  字面=${literal}\n  URL =${realUrl}`,
+      );
+    }
+  },
+});
+
+cases.push({
+  name: "⑪-b isMainEntry：指向**别的文件**必须判否（不能变成恒真）",
+  fn: () => {
+    const other = fixture.pathOf("nested/a/b/keep.txt");
+    if (isMainEntry(pathToFileURL(fixture.pathOf("scripts/behave.mjs")).href, ["node", other])) {
+      throw new Error("【判据被改宽】isMainEntry 把不同文件判成了入口");
+    }
+    if (isMainEntry(pathToFileURL(fixture.pathOf("scripts/behave.mjs")).href, ["node"])) {
+      throw new Error("【判据被改宽】argv[1] 缺失时必须判否，实际判真");
+    }
+  },
+});
+
+cases.push({
+  name: "⑪-c realpathOrSelf：不存在的尾部路径也能归一（`--root <dir>/sub` 用例）",
+  fn: () => {
+    const missing = fixture.pathOf("scripts/does-not-exist-yet/sub");
+    const normalized = realpathOrSelf(missing);
+    if (!normalized.endsWith("/does-not-exist-yet/sub")) {
+      throw new Error(`尾部被吞掉了：${normalized}`);
+    }
+    // 已存在部分必须已归一：父目录的 realpath 前缀必须是结果的前缀。
+    const parentReal = realpathOrSelf(fixture.pathOf("scripts"));
+    if (!normalized.startsWith(parentReal)) {
+      throw new Error(`存在部分未归一：\n  ${normalized}\n  ${parentReal}`);
+    }
+  },
+});
+
+cases.push({
+  name: "⑪-d samePath：同一目录的两种写法相等，不同文件不等（正例 + 负例）",
+  fn: () => {
+    const a = fixture.pathOf("scripts/behave.mjs");
+    if (!samePath(a, realpathOrSelf(a))) throw new Error("同一文件的两种写法被判不等");
+    if (samePath(a, fixture.pathOf("package.json"))) throw new Error("不同文件被判相等");
   },
 });
 

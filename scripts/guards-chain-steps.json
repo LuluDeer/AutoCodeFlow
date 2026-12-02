@@ -140,6 +140,7 @@
     "npm run check:executor-shell-runtime",
     "npm run check:e2e-migration-readiness",
     "npm run test:agent",
-    "npm run test:sop"
+    "npm run test:sop",
+    "npm run test:dev-supervisor"
   ]
 }

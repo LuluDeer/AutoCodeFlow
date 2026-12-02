@@ -14,6 +14,16 @@
 #   - 清理：先向服务进程组发 TERM，最多等 DEV_SUPERVISOR_STOP_TIMEOUT 秒
 #     （默认 10），仍有存活则 KILL 整个进程组，最后 wait 回收。
 #
+# ⚠ SIGINT 的**边界**（F4，2026-12-03）：
+#   只有**前台 pty**（`make dev` + 用户 Ctrl-C）才保证 INT ⇒ exit 130。
+#   以**后台作业**方式启动时（`make dev &`、CI 包装脚本、非交互 shell 的 `&`），
+#   POSIX 要求父 shell 先把 SIGINT/SIGQUIT 设为 SIG_IGN 再 exec，而
+#   「exec 时已被忽略的信号进入 shell 后不可再 trap」——于是 `kill -INT` 静默
+#   无效（TERM 不受影响）。不引入 setsid/pty 依赖无法恢复（那要在**父进程**
+#   一侧改起法）。故：**后台作业请用 SIGTERM 回收**（exit 143）；脚本检测到该
+#   形态时会在启动横幅旁打印一行说明，不静默。用例见
+#   `scripts/dev-supervisor.selftest.sh` ⑪（含「INT 确实无效」的边界事实断言）。
+#
 # 为什么不用 `wait -n`：macOS 自带 /bin/bash 3.2.57 不支持（wait -n 需
 # bash >= 4.3），解析期即报 "wait: -n: invalid option"，四个服务都起不来。
 # 背景：docs/audit/mac-fullstack-2026-12-03.md §4 / §8-B1。
@@ -84,6 +94,26 @@ on_signal() {
 
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
+
+# ── F4：后台作业形态下 SIGINT 会被继承为「忽略」，`trap INT` 静默失效 ────────
+#
+# POSIX：进程 exec 时**已被设为 SIG_IGN 的信号**，进入 shell 后无法再被 trap
+# （`trap` 命令会成功返回，但信号永远不投递）。而非交互 shell 用 `&` 起后台
+# 作业时，正是先把 SIGINT/SIGQUIT 设为 SIG_IGN 再 exec —— 于是
+# `make dev &` / CI 包装脚本里 `kill -INT <pid>` 毫无反应，**而 TERM 正常**
+# （TERM 不被这条规则影响）。owner-quality 已实测复现。
+#
+# 不引入 setsid/pty 依赖就无法真正恢复 INT（那需要在**父进程**一侧改起法，
+# 不是本脚本能决定的）。所以这里**如实声明边界**而不是假装能处理：
+#   · 前台 pty（`make dev` + 用户 Ctrl-C）⇒ INT ⇒ exit 130，语义完整；
+#   · 后台作业（`&` / CI 包装）⇒ INT 被忽略 ⇒ **用 TERM 回收**，exit 143。
+# 检测手段是 `trap -p INT`：trap 装上了才会有输出，没装上就是被继承了忽略。
+# 这样后台形态会在启动时就打印一行可操作提示，而不是等人 kill -INT 才发现没反应。
+if [ -z "$(trap -p INT)" ]; then
+  echo "==> 注意：本进程的 SIGINT 在启动时已被忽略（后台作业/非交互 shell 的 & 形态），" >&2
+  echo "    trap INT 无法恢复（POSIX：exec 时已忽略的信号不可再 trap）。" >&2
+  echo "    停止请用 SIGTERM：kill -TERM $$   （exit 143；前台 Ctrl-C 仍是 130）" >&2
+fi
 
 # 启用作业控制：每个后台服务成为独立进程组组长，清理时可整组回收孙进程
 # （npm -> node/nest、uvicorn --reload -> reloader/worker 等）。

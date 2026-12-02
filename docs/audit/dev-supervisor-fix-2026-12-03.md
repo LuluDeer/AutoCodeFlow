@@ -76,7 +76,7 @@
 
 A 用例关键日志：
 
-```
+```text
 ==> 监工已启动（PID 31858，bash 3.2.57(1)-release）：共 4 个服务，任一退出将整体清理。
 
 !! 服务 fast 已退出（exit=7），正在清理其余服务...
@@ -137,7 +137,25 @@ Ctrl-C 等价信号发给 make 进程组）。最终日志：`/tmp/acf-dev-super
 5. **端口仍硬编码**：`make dev` 固定 3105/5176/8001/8002；多 agent/多栈并行开发会端口冲突（本轮已
    按 Lead 要求先 `lsof` 检查再实测；期间 owner-web 在 3105/5176 的验证完成后才跑，未 kill 他人进程）。
 6. **make 退出码约定**：GNU make 对 recipe 失败统一返回 2（日志里保留子进程 `Error 7`），调用方按非零判断。
-7. **无自动化回归**：本次桩验证是临时脚本；CI 尚未固化 macOS bash 3.2 守护，建议按 §7 补。
+7. **~~无自动化回归~~（已收口）**：本次桩验证曾是临时脚本；现固化为
+   `scripts/dev-supervisor.selftest.sh`（15 条断言，`npm run test:dev-supervisor`），
+   覆盖用法红 / exit 0→1 归一 / 非 0 透传 / 整组回收无残留 / SIGTERM 143 /
+   SIGINT 130 / 就绪横幅 / `bash -n` 且代码行无 `wait -n` / 轮询可注入 / **F4 边界**。
+   仍未做的只有 `.github/workflows/*.yml` 的 `macos-latest` job 接线（见 §7 P2）。
+8. **F4：后台作业形态下 SIGINT 被继承为忽略（已知边界，非缺陷）**：
+   以 `make dev &`、CI 包装脚本或任何非交互 shell 的 `&` 启动时，父 shell 会先
+   把 SIGINT/SIGQUIT 设为 `SIG_IGN` 再 exec；POSIX 规定「exec 时已被忽略的信号
+   进入 shell 后不可再 trap」⇒ 脚本里的 `trap ... INT` 静默失效，
+   `kill -INT <pid>` 毫无反应（**TERM 不受影响，正常工作**）。owner-quality 已实测。
+   **不引入 `setsid`/pty 依赖无法修复**（恢复 INT 需要在**父进程**一侧改起法，
+   不是本脚本能决定的），故按「如实声明边界」收口：
+   · 脚本用 `trap -p INT` 检测该形态，启动时打印一行「请用 `kill -TERM`」的提示（不静默）；
+   · 语义约定：**前台 pty（Ctrl-C）⇒ 130；后台作业 ⇒ 用 TERM ⇒ 143**；
+   · 用例 `scripts/dev-supervisor.selftest.sh` ⑪ 钉三件事：① 必须打印该提示、
+     ② 该形态下 `kill -INT` **确实无效**（把边界事实固定住，防止有人误以为已修好）、
+     ③ `kill -TERM` 能回收且**孙进程全灭**（真三级进程树 `bash -c 'sleep N & wait'`；
+     单层 `sleep` 会被 bash exec 优化掉中间层，导致残留断言变成空断言——已实测踩过）。
+   反证：删掉检测块 ⇒ ① 转红；把 `cleanup` 的整组回收改成只杀直接子进程 ⇒ ③ 转红。
 
 ## 7. 平台模块后续切片建议（优先级 / 文件边界）
 
@@ -146,7 +164,7 @@ Ctrl-C 等价信号发给 make 进程组）。最终日志：`/tmp/acf-dev-super
 | P1 | **dev 端口/环境可配置 + 端口占用 fail-fast**：支持 `DEV_PORT_*` 覆盖并在启动前探测占用，避免多 agent 并行开发抢占 3105/5176/8001/8002；同时为 admin-web 提供与 `VITE_API_PROXY_ORIGIN_REWRITE` 联动的默认注入点（与 task-9/B2 对齐） | `Makefile`、`scripts/dev-supervisor.sh`、`docs/audit/**` |
 | P1 | **启动就绪门禁**：`make dev` 在宣布“启动完成”前轮询四个健康端点（带超时、失败非零并打印哪个服务未就绪），当前仅由人工看端口 | `scripts/dev-supervisor.sh`、`Makefile` |
 | P2 | **`make dev-stop` / `make dev-status`**：写 `runtime/dev-supervisor.pid`、支持从另一终端优雅停止与状态查询（当前只有 Ctrl-C；报告口径里的 `make dev-stop` 实际不存在） | `Makefile`、`scripts/dev-supervisor.sh`、`scripts/dev-*.sh` |
-| P2 | **macOS CI 回归守护**：`macos-latest` 上跑 `bash -n` + 桩 selftest（A/B/F 最小集），把 `wait -n` 类回归挡在合并前 | `.github/workflows/*.yml`、`scripts/dev-supervisor.selftest.sh`（新增） |
+| P2 | **macOS CI 回归守护**：`macos-latest` 上跑 `bash -n` + 桩 selftest（A/B/F 最小集），把 `wait -n` 类回归挡在合并前 —— **本项已落地**：`scripts/dev-supervisor.selftest.sh`（15 条断言，`npm run test:dev-supervisor`）覆盖用法红 / exit 0→1 归一 / 非 0 透传 / 整组回收无残留 / SIGTERM 143 / SIGINT 130 / 横幅 / `bash -n` 且代码行无 `wait -n` / 轮询可注入 / 后台形态 SIGINT 边界三条；**尚缺**的是 `.github/workflows/*.yml` 上的 `macos-latest` job 接线 | `.github/workflows/*.yml`、`scripts/dev-supervisor.selftest.sh`（已新增） |
 | P3 | **`start-dev.sh` 收敛**：改为 `exec ./dev.sh start` 或直接删除（历史弃用脚本，仍只起两个服务，易与官方入口漂移） | `start-dev.sh` |
 
 > 另：按 AGENTS.md §4.5，本轮 `docs/AGENT_HANDOFF.md` 的「本次交接」段需由 Lead 统一汇总（本任务文件边界不含该文件）。

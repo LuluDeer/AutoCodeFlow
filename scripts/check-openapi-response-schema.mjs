@@ -87,7 +87,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expectExit, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
+import { expectExit, isMainEntry, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
 import {
   compareEntry,
   readRatchetBaseline,
@@ -1274,6 +1274,6 @@ async function main() {
   console.log(`\n响应 schema 覆盖率守卫通过（覆盖 ${summary.covered}/${summary.total}，无倒退）。`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

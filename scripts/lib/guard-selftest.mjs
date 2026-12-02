@@ -65,11 +65,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, resolve, sep } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -81,6 +82,74 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const OUTPUT_TAIL = 2_000;
 
 const toArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
+
+/**
+ * 路径归一：把**已存在的最长祖先**做 `realpath`，再把尚不存在的尾部拼回去。
+ *
+ * **为什么需要**：macOS 的 `TMPDIR` 是 `/var/folders/…`，而 `/var` 是指向
+ * `/private/var` 的符号链接。Node 的 ESM loader 会把 `import.meta.url` 与
+ * `process.cwd()` 都解析成 **realpath**（`/private/var/…`），但
+ * `process.argv[1]` 保持调用方传入的字面路径（`/var/…`）。于是
+ * `fileURLToPath(import.meta.url) === resolve(process.argv[1])` 这类入口判定
+ * 在「脚本位于 tmpdir」时**恒为假** ⇒ `main()` 根本不执行 ⇒ 子进程
+ * **exit 0 且 stdout/stderr 全空**。这是最贵的假绿形态：闸没关，也没人喊。
+ *
+ * 该差异在 Node 26 + macOS 上稳定复现；Linux 的 `/tmp` 不是符号链接，故 CI
+ * 从未暴露。凡是要把两条不同来源的路径**当同一个文件比较**，都应先过这里。
+ *
+ * 尾部可能不存在（selftest 会拿 `--root <dir>/sub` 这种还没建的路径比较），
+ * 所以不能直接 `realpathSync` 整条路径——逐级回溯到存在的那一层再拼回去。
+ *
+ * @param {string} p 待归一的路径（相对路径按当前 cwd 解析）
+ * @returns {string} 绝对路径；归一失败时退回 `resolve(p)`
+ */
+export function realpathOrSelf(p) {
+  const original = resolve(String(p));
+  let abs = original;
+  const tail = [];
+  for (;;) {
+    try {
+      return resolve(realpathSync(abs), ...tail);
+    } catch {
+      const parent = dirname(abs);
+      if (parent === abs) return original;
+      tail.unshift(basename(abs));
+      abs = parent;
+    }
+  }
+}
+
+/** 两条路径是否指向同一个文件/目录（两侧都做 `realpathOrSelf` 归一）。 */
+export function samePath(a, b) {
+  return realpathOrSelf(a) === realpathOrSelf(b);
+}
+
+/**
+ * 入口判定：本进程是否**直接运行**了这个模块（而不是 `import` 它）。
+ *
+ * 用法（保持 `process.argv[1]` 与 `import.meta.url` 同现，`check-script-main-guard`
+ * 的 GUARD_PATTERNS 认这个形态）：
+ *
+ *     if (process.argv[1] && isMainEntry(import.meta.url)) main();
+ *
+ * **不要**退回 `fileURLToPath(import.meta.url) === resolve(process.argv[1])`：
+ * 前者是 ESM loader 的 realpath，后者是调用方给的字面路径，在 macOS 的
+ * `TMPDIR`（`/var` → `/private/var`）下永不相等 ⇒ 入口静默不执行 ⇒ 子进程
+ * exit 0 且输出全空。`check-openapi-response-schema` / `check-npm-audit-exemptions`
+ * 的「把守卫复制进 tmpdir 再跑」自检用例就是被这个差异打红的（9/38 + 1/31）。
+ *
+ * @param {string} moduleUrl `import.meta.url`
+ * @param {string[]} [argv] 缺省 `process.argv`
+ */
+export function isMainEntry(moduleUrl, argv = process.argv) {
+  const entry = argv[1];
+  if (!entry) return false;
+  try {
+    return samePath(fileURLToPath(moduleUrl), entry);
+  } catch {
+    return false;
+  }
+}
 
 function tail(text) {
   const s = String(text ?? "");
@@ -235,7 +304,14 @@ export function expectExit(result, expectations = {}) {
  */
 export function makeFixtureRepo(files = {}, options = {}) {
   const { prefix = "guard-fixture-" } = options;
-  const dir = mkdtempSync(resolve(tmpdir(), prefix));
+  // `dir` 取 **realpath**：夹具路径会被直接拼进 `--root <dir>` 与
+  // `runGuard(script, { cwd })`，而 Node 的 ESM loader 把 `import.meta.url` 与
+  // `process.cwd()` 都解析成 realpath（macOS 的 `TMPDIR` 是 `/var/folders/…`，
+  // 而 `/var` → `/private/var`）。若这里保留字面 tmpdir，被测守卫从
+  // `import.meta.url` 推出的根是 `/private/…`，调用方却拿 `/var/…` 去比
+  // ——两边指向同一目录却永不相等（见 `realpathOrSelf` 的注释）。
+  // 归一后两侧在比较中自然一致；断言本身一条没放宽。
+  const dir = realpathOrSelf(mkdtempSync(resolve(tmpdir(), prefix)));
   let cleaned = false;
 
   const pathOf = (rel) => {

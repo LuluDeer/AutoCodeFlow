@@ -214,7 +214,7 @@
 
 **验收定级**（见下方收口）：单测/内存替身（RTL+vi.mock API）+ 静态守卫 + 真 Chrome 走查为最高级；未做真后端端到端。集成期主控修复 10 个跨切面遗留：9 个 agent 只跑定向测试未跑 tsc/全量导致的类型错误与测试脆弱断言，外加 1 个体积阈值上调（首屏 1,905,355 B，按实测抬到 1,950,000 保留 recharts 排除有牙）。基线重签诚实：6 文件 ceiling 按实测功能性增长上调（why 写明本轮原因），i18n 动态 ETA 文案登记 accepted、3 动态键文件登记 dynamicCallFiles，均非放宽判据。
 
-**验收实测（2026-11-30 本轮）**：`tsc -b` 0 错；`eslint .` 0 error / 27 既有 warning；`lint:i18n` 全绿（4090 静态键、zh/en 各 4632 成对、10 处 accepted 无陈旧）；**全量 vitest 440 files / 3509 passed / 1 skipped exit 0**；`git diff --check` 0；守卫 `check-size-caps`（0 违规）/`check-mutation-residue`（155 文件配对、1 行带理由豁免）/`check-guards-wired`（114 守卫全接线）/`check-source-text-contracts`（135 spec + 48 守卫全登记）全绿。真 Chrome 走查 37 页 × 3 视口改造后复跑见 `apps/admin-web/test-results/ux-walkthrough/report.md`。
+**验收实测（2026-11-30 本轮）**：`tsc -b` 0 错；`eslint .` 0 error / 27 既有 warning；`lint:i18n` 全绿（4090 静态键、zh/en 各 4632 成对、10 处 accepted 无陈旧）；**全量 vitest 440 files / 3509 passed / 1 skipped exit 0**；`git diff --check` 0；守卫 `check-size-caps`（0 违规）/`check-mutation-residue`（155 文件配对、1 行带理由豁免）/`check-guards-wired`（114 守卫全接线）/`check-source-text-contracts`（135 spec + 48 守卫全登记）全绿。真 Chrome 走查 37 页 × 3 视口改造后复跑见 `apps/admin-web/scripts/ux-walkthrough.mjs`（报告写在本机 `test-results/ux-walkthrough/report.md`，该目录被根 `.gitignore` 的 `test-results/` 覆盖、不入库，故此处只指向可复跑的脚本）。
 
 **未达/后续**：① 跨页口径两处需后端/Inbox 配合——`/agent/inbox/counts` 补 `stalledTotal` 与 Inbox 审批小节同源；Dashboard 审批卡已在字段到位时显示、未到位显示「待后端提供」。② 日界时区全站 UTC vs 本地未统一（审计 P1，跨前后端，需产品拍板时区策略）。③ 禁用原因可访问化 P1 涉及 InboxPage/ApplicationListPage（无障碍 agent 写域外）未做。④ 本轮未 commit / push。
 

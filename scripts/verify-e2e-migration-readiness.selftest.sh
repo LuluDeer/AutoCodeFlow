@@ -50,14 +50,31 @@ bad() { printf '  ✗ %s\n' "$*"; FAIL=$((FAIL+1)); }
 step(){ printf '\n=== %s ===\n' "$*"; }
 
 # $1 = 日志路径；其余由调用方的 FAKE_COUNT / CODE / DBNAME / FAKE_FAIL 注入。
+# `DB_HOST` 仅在调用方显式设置（EXPLICIT_HOST 非空）时透传——未设置时守卫走
+# 自己的「解析不到则回落 127.0.0.1」路径，正是 ⑤ 要测的那条。
 run_guard() {
   ACF_E2E_MIG_PG_STUB="${STUB}" \
   ACF_FAKE_PG_COUNT="${FAKE_COUNT}" \
   ACF_FAKE_PG_FAIL="${FAKE_FAIL:-0}" \
   ACF_E2E_MIG_CODE_COUNT="${CODE}" \
   DB_DATABASE="${DBNAME}" \
+  DB_HOST="${EXPLICIT_HOST:-}" \
+  ACF_E2E_MIG_ENV_FILE="${ENV_FILE:-}" \
     bash "${GUARD}" >"$1" 2>&1
 }
+
+# 夹具 .env：只含 compose 服务名，用来钉「宿主机解析不到 ⇒ 回落」这条路径。
+# 不依赖真仓库 .env（内容因人/因 CI 而异），故用例自足。
+FAKE_ENV="${TMP}/fake.env"
+cat > "${FAKE_ENV}" <<'ENVEOF'
+DB_HOST=postgres
+DB_PORT=5432
+DB_USERNAME=autoflow
+DB_PASSWORD=fixture-only
+ENVEOF
+
+# 生产路径（用例 ①~④、⑦）仍读真仓库 .env：不设 ACF_E2E_MIG_ENV_FILE。
+ENV_FILE=""
 
 # ── ① 相等 ⇒ 0 ─────────────────────────────────────────────────────────────
 step "1. 台账数 == 代码数 ⇒ exit 0 + 就绪文案"
@@ -112,6 +129,55 @@ if [[ "${rc}" -ne 0 ]] \
   ok "DB 连不上 ⇒ exit=${rc}，报错可读且无栈帧"
 else
   bad "DB 连不上用例失败：rc=${rc}"
+  sed 's/^/    | /' "${LOG}"
+fi
+
+# ── ⑤ .env 的 compose 服务名在宿主机解析不到 ⇒ 回落 127.0.0.1（不改判据）────
+# 反证：若把回落写成「无条件替换 DB_HOST」，⑥ 会红；若把连不上吞成绿，① 会红。
+step "5. .env 里 DB_HOST=postgres（compose 服务名）在宿主机 ⇒ 回落 127.0.0.1，仍按台账判绿/红"
+FAKE_COUNT=3; CODE=3; DBNAME="autoflow_test"; FAKE_FAIL=0
+EXPLICIT_HOST=""
+ENV_FILE="${FAKE_ENV}"
+LOG="${TMP}/case-host-fallback.log"
+if run_guard "${LOG}"; then rc=0; else rc=$?; fi
+if [[ "${rc}" -eq 0 ]] \
+  && grep -q '两数一致，可安全跑 e2e' "${LOG}" \
+  && grep -q '回落' "${LOG}" \
+  && grep -q 'autoflow_test@127.0.0.1' "${LOG}"; then
+  ok "宿主机 + .env 服务名 ⇒ 回落 127.0.0.1，判据照旧 exit 0"
+else
+  bad "宿主机回落用例失败：rc=${rc}"
+  sed 's/^/    | /' "${LOG}"
+fi
+
+# ── ⑥ 显式 DB_HOST 永不被改写（回落只对「未显式设置」生效）─────────────────
+step "6. 显式 DB_HOST=some-compose-host ⇒ 不被回落改写，且连不上仍非 0"
+FAKE_COUNT=3; CODE=3; DBNAME="autoflow_test"; FAKE_FAIL=1
+EXPLICIT_HOST="some-compose-host.invalid"
+ENV_FILE="${FAKE_ENV}"
+LOG="${TMP}/case-explicit-host.log"
+if run_guard "${LOG}"; then rc=0; else rc=$?; fi
+if [[ "${rc}" -eq 2 ]] \
+  && grep -q 'some-compose-host.invalid' "${LOG}" \
+  && ! grep -q '回落' "${LOG}" \
+  && grep -q 'DB_QUERY_ERROR' "${LOG}"; then
+  ok "显式 DB_HOST 未被改写，连不上 ⇒ exit 2（语义未削弱）"
+else
+  bad "显式 DB_HOST 用例失败：rc=${rc}"
+  sed 's/^/    | /' "${LOG}"
+fi
+
+# ⑦ 回落目标也连不上 ⇒ 必须非 0（回落不是「换个名字就放行」）
+step "7. 回落到 127.0.0.1 后仍连不上 ⇒ 非 0（回落不等于放行）"
+FAKE_COUNT=0; CODE=3; DBNAME="autoflow_test"; FAKE_FAIL=1
+EXPLICIT_HOST=""
+ENV_FILE="${FAKE_ENV}"
+LOG="${TMP}/case-fallback-unreachable.log"
+if run_guard "${LOG}"; then rc=0; else rc=$?; fi
+if [[ "${rc}" -ne 0 ]] && grep -q 'DB_QUERY_ERROR' "${LOG}" && ! grep -q '两数一致' "${LOG}"; then
+  ok "回落目标不可达 ⇒ exit=${rc}（判据强度未削弱）"
+else
+  bad "回落不可达用例失败：rc=${rc}"
   sed 's/^/    | /' "${LOG}"
 fi
 
