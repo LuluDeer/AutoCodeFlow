@@ -2765,6 +2765,42 @@ def _remove_quietly(path: Path) -> None:
         pass
 
 
+# 任务日志**文件**的创建/收敛权限，与 executor-node `file-logger.ts` 的
+# `LOG_FILE_MODE = 0o600` 同值同语义（node 侧见 LOG_DIR_MODE/LOG_FILE_MODE 注释）。
+# python 侧日志直接落在 `<work_dir>/<executionId>/<executionId>.log`，目录由
+# `run_task` 的 `os.chmod(work_dir, 0o700)` 收紧；文件此前一直是 `open(..., 'a')`
+# ——按 `0o666 & ~umask`（通常 0644）创建，同机其它用户/被复制出去的备份可读。
+LOG_FILE_MODE = 0o600
+
+
+def _open_task_log_append(log_file: Path):
+    """以 0600 打开任务日志（追加写），**既有旧文件也在首次写时收紧**。
+
+    为什么不能只给 `open(..., 'a')` 传 mode：POSIX `open(2)` 的 mode 只在**创建**
+    时生效，升级前已落盘的 0644 旧文件不会被改动；`os.open` 的 mode 还受 umask
+    削减（umask 077 之外都还好，但 0777 这种极端值会把它抹成 000）。因此：
+      1. `os.open(..., O_CREAT|O_APPEND, 0o600)` 负责新建；
+      2. `os.fchmod(fd, 0o600)` 在**每个 fd** 上收敛一次——对旧文件生效、不受
+         umask 影响，且作用在已打开的 inode 上（没有「chmod 路径 → 被换掉」的
+         TOCTOU 窗口）。
+    与 node `ensureLogFileMode`（首次写 chmod 0600）同语义；这里每次 open 做一次
+    而非进程内记忆，是因为每个执行只 open 一两次（prepare note + 流式落盘），
+    一次 fchmod 的开销可忽略，却顺带覆盖「文件被外部替换/重建」的边角。
+
+    Windows：`os.fchmod` 不存在（POSIX-only），跳过收紧但照常打开——与 node
+    `process.platform === 'win32'` 跳过 chmod 的守卫一致（NTFS 的 ACL 才是权限
+    事实源，POSIX mode 无意义）。
+    """
+    fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, LOG_FILE_MODE)
+    try:
+        os.fchmod(fd, LOG_FILE_MODE)
+    except AttributeError:  # pragma: no cover - win32 无 fchmod：跳过收紧，不刷日志
+        pass
+    except OSError as chmod_err:  # pragma: no cover - 受限 FS（FAT/exFAT 等）
+        logger.warning('chmod task log failed (non-critical): %s', chmod_err)
+    return os.fdopen(fd, 'a', encoding='utf-8')
+
+
 def _emit_prepare_note(work_dir: Path, execution_id: str, message: str) -> None:
     """把 prepare 阶段的一句话同时写进**执行日志文件**与模块 logger。
 
@@ -2781,7 +2817,7 @@ def _emit_prepare_note(work_dir: Path, execution_id: str, message: str) -> None:
     """
     logger.info('%s', message)
     try:
-        with open(work_dir / f'{execution_id}.log', 'a', encoding='utf-8') as handle:
+        with _open_task_log_append(work_dir / f'{execution_id}.log') as handle:
             handle.write(f'[prepare] {message}\n')
     except OSError:
         pass  # best-effort：日志落盘失败不改变任务语义
@@ -5073,7 +5109,10 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     resolved = work_dir.resolve()
     if not str(resolved).startswith(str(base) + os.sep) and resolved != base:
         raise HTTPException(status_code=400, detail='无效的 executionId：检测到路径穿越')
-    work_dir.mkdir(parents=True, exist_ok=True)
+    # 与 node `ensureLogDir`（mkdirSync(..., {mode: LOG_DIR_MODE}) + chmod）同款：
+    # mkdir 的 mode 受 umask 削减，故仍在其后补一次 chmod——既覆盖 umask 极端值，
+    # 也覆盖「升级前已存在的 0755 旧目录」。日志文件就落在这个目录里。
+    work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     # S6/Q11: 0o700 权限收紧。NETOPT-6⑩ 注释如实化：同 UID 下 chmod **挡不住
     # 兄弟任务读本目录**（执行器进程与所有任务进程同一属主，DAC 对同 UID
     # 无隔离意义）；bwrap profile 的 `--ro-bind / /` 更是把其余任务目录只读
@@ -5802,7 +5841,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # - file buffer is flushed in batches, not per line.
             nonlocal streamed_bytes
             nonlocal file_truncated, file_disabled, lines_since_flush
-            with open(log_file, 'a', encoding='utf-8') as lf:
+            with _open_task_log_append(log_file) as lf:
                 async for raw_line in proc.stdout:  # type: ignore[union-attr]
                     line = raw_line.decode('utf-8', errors='replace')
                     streamed_bytes += len(raw_line)

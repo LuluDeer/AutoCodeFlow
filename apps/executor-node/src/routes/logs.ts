@@ -1,50 +1,31 @@
 import { Router, Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createInterface } from 'readline';
 import { config } from '../config';
 import { logger } from '../logger';
 import { getPinnedLogFilePath } from '../file-logger';
+import { pageLogLines as pageLogLinesIndexed } from '../log-page-index';
 // A3（kill/logs 契约化）：出参契约（由 protocol.json 生成，勿手改产物）
 import { LogsResponseSchema } from '../generated/protocol.schemas';
 
 export const logsRouter = Router();
 
-/** LOG-02: stream `logFile` line by line and return the requested page plus
- *  totals. Response semantics match the previous readFileSync implementation
- *  exactly (lines split on '\n', trailing empty piece dropped, `totalLines`
- *  counts every line, `hasMore` flags a further page) — but the file is never
- *  held in memory: admin backfill and the UI page through here repeatedly and
- *  a long-running task's log can reach hundreds of MB, which used to spike
- *  memory per request and block the event loop (heartbeats and /health share
- *  it). The whole file is always walked so `totalLines` stays correct for
- *  backfill paging. */
+/** LOG-02 / Round 4 task-21: return the requested page plus totals.
+ *  Response semantics are unchanged (lines split on '\n' / '\r\n' / lone '\r',
+ *  trailing empty piece dropped, `totalLines` counts every line, `hasMore`
+ *  flags a further page) — but the read is no longer O(file) per request.
+ *
+ *  `log-page-index.ts` keeps a per-file line index: the first request pays one
+ *  sequential scan, later pages seek to the nearest checkpoint (≤500 lines
+ *  back) and appended bytes are the only thing re-scanned. Previously every
+ *  page of a 64MB log re-read all 64MB, and admin LOG-01 backfill pages at
+ *  2000 lines/page. */
 export async function pageLogLines(
   logFile: string,
   fromLine: number,
   limit: number,
 ): Promise<{ lines: string[]; totalLines: number; hasMore: boolean }> {
-  return new Promise((resolve, reject) => {
-    const input = fs.createReadStream(logFile, { encoding: 'utf-8' });
-    const rl = createInterface({ input });
-    const lines: string[] = [];
-    let index = 0;
-    rl.on('line', (line: string) => {
-      if (index >= fromLine && lines.length < limit) {
-        lines.push(line);
-      }
-      index++;
-    });
-    rl.on('close', () => {
-      resolve({
-        lines,
-        totalLines: index,
-        hasMore: fromLine + lines.length < index,
-      });
-    });
-    rl.on('error', reject);
-    input.on('error', reject);
-  });
+  return pageLogLinesIndexed(logFile, fromLine, limit);
 }
 
 /** Resolve the executor's shared token from env/config. Env priority mirrors
