@@ -21,7 +21,7 @@
 1. **L4 e2e 已经与工作区源码脱节**：`workbench-session-fullstack.spec.ts` / `hardening-browser.spec.ts` / `workbench-preview.spec.ts` 全部依赖 `workbench-legacy-toggle` → `LegacyFlow`，而工作区 `WorkbenchPage.tsx` 已下线 LegacyFlow（`diagwb` 与 `bizcard` 单测正是断言该 testid **为 null**）。最后一次通过记录是 `artifacts/verification/fullstack-workbench-20261127-232928`（重构前）。**现在跑必红**，不是重构引入的。
 2. **12 个测试文件 `vi.mock` 了 5 条具体模块路径**（`../hooks/workbench-form`、`../hooks/useWorkbenchSession`、`../api/workbench`、`../api/sse-client`、`../hooks/workbench/useWorkbenchLiveSession`；另有 `webux-turnaround-chat-input` mock `../api/client`）：改文件名/移动目录 = 整批连锁失败。
 3. **3 个测试按路径读源码文本**：`pages/WorkbenchPage.tsx`（`webux-turnaround-chat-input.test.ts:39`、`i18n-migration-verify.test.tsx:97`）、`styles/workbench-v2.css`（`primary-button-contrast.ux.test.ts:64`）。改名/移动即红。
-4. **`components/workbench/WorkbenchSessionRail.tsx` 登记在 `scripts/i18n-key-baseline.json` 的 `dynamicCallFiles`**，`pages/WorkbenchPage.tsx` 亦然；改名不更新基线 → `npm run lint:i18n` exit 1。
+4. **`components/workbench/WorkbenchSessionRail.tsx` 登记在 `apps/admin-web/scripts/i18n-key-baseline.json` 的 `dynamicCallFiles`**，`pages/WorkbenchPage.tsx` 亦然；改名不更新基线 → `npm run lint:i18n` exit 1。
 5. **`LegacyFlow` 派系（6 文件 / 27 个 testid）已无生产引用，但仍有 3 个整文件单测（`workbench-approval-status`、`workbench-approval-status-honest`、`workbench-resume-panel`）+ `positioning-ux-overhaul` 的 WORK-BUSINESS 段 + 3 个 e2e 直接依赖**。删它必须同步退役这些测试，否则"删代码=删测试"会被误判成回归。
 
 ---
@@ -30,7 +30,7 @@
 
 ### 1.1 当前生产渲染树（唯一可达路径）
 
-```
+```text
 router.tsx:113  lazy → pages/WorkbenchPage.tsx
   └ PageCanvas testId="workbench-page"
       ├ workbench-history-truncated (Alert，条件)
@@ -277,14 +277,14 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 
 | 守卫 | 对工作台的具体约束 |
 |---|---|
-| `scripts/i18n-scan.mjs --check`（+ `--selftest`，`npm run lint:i18n` 第一段） | AST 扫 `src/**` 的 `JsxText`/`StringLiteral`/模板串里的 CJK，**`i18n-baseline.json` 中 workbench 相关条目数 = 0** ⇒ 工作台 17 个文件里出现**任何新的硬编码中文界面串即 exit 1**。排除面仅 `__tests__/`、`locales/`、`node_modules/`、`SKIP_FILES`(2 个 test-setup)。 |
-| `scripts/i18n-key-check.mjs`（+ `i18n-key-baseline.json`） | 静态 `t('key')` 必须在 `zh.ts`/`en.ts` **双侧存在**；动态键文件必须登记。**`dynamicCallFiles` 已登记 `pages/WorkbenchPage.tsx` 与 `components/workbench/WorkbenchSessionRail.tsx`** ⇒ 这两个文件改名/移动必须同步基线，否则"未登记动态键文件"exit 1；同时 `allowedMissing` 必须保持空（新增缺键即红）。 |
+| `apps/admin-web/scripts/i18n-scan.mjs --check`（+ `--selftest`，`npm run lint:i18n` 第一段） | AST 扫 `src/**` 的 `JsxText`/`StringLiteral`/模板串里的 CJK，**`i18n-baseline.json` 中 workbench 相关条目数 = 0** ⇒ 工作台 17 个文件里出现**任何新的硬编码中文界面串即 exit 1**。排除面仅 `__tests__/`、`locales/`、`node_modules/`、`SKIP_FILES`(2 个 test-setup)。 |
+| `apps/admin-web/scripts/i18n-key-check.mjs`（+ `i18n-key-baseline.json`） | 静态 `t('key')` 必须在 `zh.ts`/`en.ts` **双侧存在**；动态键文件必须登记。**`dynamicCallFiles` 已登记 `pages/WorkbenchPage.tsx` 与 `components/workbench/WorkbenchSessionRail.tsx`** ⇒ 这两个文件改名/移动必须同步基线，否则"未登记动态键文件"exit 1；同时 `allowedMissing` 必须保持空（新增缺键即红）。 |
 | `i18n-migration-verify.test.tsx` | 独立口径（不信任 baseline）：`pages/WorkbenchPage.tsx` **必须存在**且零 CJK；其 `t(key)` 的 en 值零 CJK；en 词条值零全角标点（`workbench.` 前缀零容忍）；`npm run lint:i18n` 必须 exit 0。 |
 | `webux-turnaround-i18n.test.ts` | `Object.keys(en) === Object.keys(zh)` 完全 parity（新增键必须双写）；`statusLabel` 三个映射函数的**中英逐字值**不可改。 |
 | `primary-button-contrast.ux.test.ts` | `styles/workbench-v2.css` 必须存在，且 `.wb2-primary` / `.wb2-cta-token.ant-btn-primary` 必须用 `--color-cta*`，不得回到 `--wb2-green*`。 |
 | `design-audit-shard-a.ux.test.ts` | **不覆盖工作台**（grep 零命中；它守 TaskList/TaskDetail/DAG/Dashboard/Login/MainLayout 源码形态）。 |
 | `a11y-focus.test.tsx` | 间接：`/workbench` 是各角色首页落点（`homePathForRole`），Logo/Enter 回到 `/workbench`。 |
-| `scripts/check-e2e-wiring.mjs` | 只管 `e2e/ux-*.spec.ts`，**不覆盖** workbench spec（所以 `workbench-preview.spec.ts` 的孤儿状态不会被拦）。 |
+| `apps/admin-web/scripts/check-e2e-wiring.mjs` | 只管 `e2e/ux-*.spec.ts`，**不覆盖** workbench spec（所以 `workbench-preview.spec.ts` 的孤儿状态不会被拦）。 |
 
 ---
 
@@ -295,7 +295,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 1. **可达 testid 59 个字面量 + 3 组动态族**（§3.1）——尤其 `workbench-page` / `workbench-shell` / `workbench-center-timeline` / `workbench-composer-input` / `workbench-send` / `workbench-stop` / `workbench-approval-card` / `workbench-approval-command` / `workbench-rail-session` / `workbench-rail-toggle` / `workbench-inspector-toggle`。
 2. **250 个 i18n key 与其语义映射**（§4），`statusLabel.*` 的**值**尤其不能改（有逐字断言）。
 3. **行为语义 12 条**（§2.4），其中不可妥协的：`ok:false` 不得 refresh 成假成功；`fromSeq=lastSeq`；`rescan/resync_required` 必须重建流；`grant-session` 只降级成一次 grant；终态本地 + 后端双拦截；Popconfirm 确认态不得直连 onCancel；`seedToken` 变化必清 draft；`parseArtifactUrl` 失败不渲染产物按钮。
-4. **文件路径 17 处**（改名=连锁）：`pages/WorkbenchPage.tsx`、`hooks/workbench-form.ts`、`hooks/useWorkbenchSession.ts`、`hooks/workbench/useWorkbenchLiveSession.ts`、`api/workbench.ts`、`api/sse-client.ts`、`components/workbench/{WorkbenchComposer,WorkbenchInspector,WorkbenchTimeline,WorkbenchSessionRail,DesktopAgentStrip}.tsx`（5）、`pages/workbench/types-public.ts`、`pages/workbench/stream.ts`、`pages/workbench/session-status.ts`、`styles/workbench-v2.css`、`locales/{zh,en}.ts`（2）。**另加 2 处"只被基线记录"的路径**：`scripts/i18n-key-baseline.json` 的 `dynamicCallFiles` 指向 `pages/WorkbenchPage.tsx` 与 `components/workbench/WorkbenchSessionRail.tsx`。
+4. **文件路径 17 处**（改名=连锁）：`pages/WorkbenchPage.tsx`、`hooks/workbench-form.ts`、`hooks/useWorkbenchSession.ts`、`hooks/workbench/useWorkbenchLiveSession.ts`、`api/workbench.ts`、`api/sse-client.ts`、`components/workbench/{WorkbenchComposer,WorkbenchInspector,WorkbenchTimeline,WorkbenchSessionRail,DesktopAgentStrip}.tsx`（5）、`pages/workbench/types-public.ts`、`pages/workbench/stream.ts`、`pages/workbench/session-status.ts`、`styles/workbench-v2.css`、`locales/{zh,en}.ts`（2）。**另加 2 处"只被基线记录"的路径**：`apps/admin-web/scripts/i18n-key-baseline.json` 的 `dynamicCallFiles` 指向 `pages/WorkbenchPage.tsx` 与 `components/workbench/WorkbenchSessionRail.tsx`。
 5. **导出的公共符号**：`workbenchDraftPath`、`readStagedWorkbenchAttachments` / `clearStagedWorkbenchAttachments`（Composer）、`ComposerDraft` / `ComposerCadence`、`WorkbenchApprovalAction`、`WorkbenchShellProps`、`WorkbenchSessionView`、`sessionAnchor` / `readWorkbenchAnchor` / `persistWorkbenchAnchor`、`workbenchStreamQuery`、`isTerminalStatus` / `isRecoverableStatus`、`formatBytes` / `sessionFallbackTitle` / `statusTone`、`parseWorkbenchFrame` / `applyWorkbenchFrame` / `maxObservedSeq`。
 
 ### 9.2 可删结构（先退役其测试，再删代码）

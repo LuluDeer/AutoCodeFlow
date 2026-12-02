@@ -1,6 +1,6 @@
 # API 参考
 
-> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-12-01
 
 所有接口基础路径：`http://localhost:3105/api`
 
@@ -56,7 +56,7 @@
 - 需要认证的接口须在请求头携带：`Authorization: Bearer <access_token>`（用户 JWT）或 `Authorization: Bearer acf_<64 hex>`（AUTH-03 限权 API Key，CI/CD 机器场景，scope 矩阵与限制见下文「API Keys」节）
 - Access Token 通过登录接口获取，有效期默认 15 分钟（`JWT_EXPIRES_IN`）
 - Token 过期后使用 Refresh Token 接口刷新，无需重新登录
-- 全局限流默认 60 次/分钟（`THROTTLE_LIMIT` / `THROTTLE_TTL`），超限返回 429；登录、刷新接口有更严格的独立限流；executor callback 端点限流 60 次/分钟（第四轮起不再豁免）
+- 全局限流默认 60 次/分钟（`THROTTLE_LIMIT` / `THROTTLE_TTL`），超限返回 429；登录、刷新接口有更严格的独立限流；executor callback 端点限流 60 次/分钟（第四轮起不再豁免）；**`POST /executors/pull` 走机器面独立档 600 次/分钟**（`EXECUTOR_PULL_THROTTLE_LIMIT` / `EXECUTOR_PULL_THROTTLE_TTL`，按 `x-executor-address` 分桶，默认值 = `max_concurrent_tasks(10) × 60 / 最短任务秒数(1)`；NAT 多执行器调参见「Executors」节该端点条目）
 - 每个响应都携带 `X-Trace-Id` 响应头，排查问题时提供给运维
 - **RBAC（第四轮起全局生效）**：标注「Admin」的端点要求 JWT `role=ADMIN`，普通用户返回 403。收紧范围：`/config` 全部写端点与共享 token 读写/回滚、`/executor-packages` 全部端点（`push-result` 机器回调仍走 executor token）。executor 的 heartbeat/register 等机器端点仍走 per-address token，不受用户角色影响
 
@@ -781,6 +781,7 @@ probing 探测通过前的已升级台，批次失败时 → rolled_back（自�
 | POST | `/executors/heartbeat` | 否* | 执行器心跳上报（携带 `restartedAt`/`startupId` 用于重启收敛）。可选指标字段：`cpuUsage` / `memUsage` / `diskUsage` / `networkLatency` / `runningTaskCount`（**已占槽位**，含 E-01 取件预留）/ `totalTaskCount` / `failedTaskCount` / `runningExecutionIds`（≤10000，`null`=旧版未上报；**在跑执行**的 id 清单，与 `runningTaskCount` 是两个账本）/ `reservedSlots`（**E-01-RPT，协议 v4 起**：pull 长轮询「已预留但尚未认领」的槽位数，非负整数且必须 `≤ runningTaskCount`（预留是已占槽位的子集，越界即拒绝采纳、库内原值不动）；**始终发送含 `0`**，`null`=旧版执行器未上报。**只用于展示与告警换算**：详情页据此显示「实际运行 = runningTaskCount − reservedSlots」并与 `runningExecutionIds.length` 比对，派发闸门仍只读 `runningTaskCount`——否则会重开 E-01 要关闭的超卖竞态）/ `deadLetterCount`（回调死信积压数，**0..100000** 非负整数，`null`=旧版执行器未上报该字段（区别于 `0`：已上报且无积压），`>0` 表示回调持续失败、载荷已落盘执行器本地 dead-letter）/ `maxConcurrentTasks`（1..10000 容量热更新）/ `deviceFingerprint`（**ARCH-36 / ADR-017 阶段 2/3，协议 v3 起**：稳定安装身份 `sha256(deviceId + ":" + installSalt)` 的 **64 位小写十六进制**。**阶段 3 起是 register/heartbeat 的行定位键**——命中即复用原行并更新 `address`（换 IP 不再产生幽灵行），`address` 降级为可达性元数据；未上报指纹的存量执行器由中台落 `legacy:{address}` 兜底键、仍按地址定位。缺省或形态非法一律**保留库内原值**——旧执行器或采集失败的执行器绝不会把已存指纹擦成 `null`）/ `deployedApps`（**R3-A，部署模型评审 §4.3 / 协议 v7 起**：设备级应用版本事实，见下节「设备级版本事实」）/ `installedPackages`（**R3-A/P10**：设备已安装的执行器包清单 `[{name,type,version}]`，≤100 项；三态语义与 `interpreters` 同款——缺省 → 保留 DB 旧值，`[]` → 已上报且无安装包，结构非法 → 整字段拒绝采纳；落 `executors.installedPackages` jsonb 列）。服务端对白名单外字段静默丢弃（防 mass-assignment），非法取值不落库 |
 | POST | `/executors/token` | 否* | 执行器以注册凭证换取专属 Token。**副作用（register-on-token）**：若该 `address` 尚无执行器行（典型场景：compose 启动竞态下 register 失败——register 不会自动重试，heartbeat 对未知地址返回 404 也不建行），本端点会补建仅含 `address`/`appName` 的瘦行：`type`/`capabilities`/`maxConcurrentTasks`/`executorVersion` 等富元数据缺失（runtime 过滤对空 capabilities 全放行，故竞态窗口内该执行器可能被选中执行任意 runtime 任务），直到执行器进程重启重新 register 才补齐 |
 | POST | `/executors/offline` | 否* | 执行器主动下线 |
+| POST | `/executors/pull` | 否* | **PULL-THROTTLE（2026-12-01）**：pull 模式执行器的长轮询取件端点，走**机器面独立限流档** 600 次/分钟（按 `x-executor-address` 分桶，每台执行器独立计；`EXECUTOR_PULL_THROTTLE_LIMIT` / `EXECUTOR_PULL_THROTTLE_TTL` 可调）。旧行为是落全局默认 60/min——executor-python 的 pull 循环删掉顶部固定 `sleep(1)` 后，请求速率正比于任务完成速率（`max_concurrent_tasks(10) × 60 / 最短任务秒数(1) = 600`），60 会把高峰期打成 429 并使吞吐回落。**NAT 部署**：不带该头的旧执行器会退回出口 IP 桶并叠加，按「执行器数 × 600」上调 |
 | GET | `/executors/:address/terminal-states` | 否* | **A6 死信对账（只读）**：返回该执行器上**已终态**的执行清单（`items[].{executionId,status,endedAt}` + `hasMore` + `serverTime`），按终态时间升序，供执行器核对本地回调死信目录。query：`since`（ISO-8601 水印，只回终态时间 `COALESCE(endTime, createdAt) >= since` 的行；缺省/非法回退 24h，最老钳到 30 天）、`limit`（1..2000，默认 500）。执行器据此分三层处置：命中清单→删死信；未命中且死信原因是重发预算耗尽→重新入队重发；未命中且是毒丸（超大/坏 JSON）或救回次数用尽→保留待人工。**严格只读**：不改执行行、不释放槽位、不写审计 |
 | GET | `/executors` | 是 | 查询执行器列表（含在线状态） |
 | GET | `/executors/picker` | 是 | **执行器选择器（轻量读面）**：部署模态/快速部署两个执行器下拉的专用数据源。只回下拉实际消费的 6 列（`items[].{id,appName,address,status,runningTaskCount,maxConcurrentTasks}`）+ `total`（全量行数，独立 COUNT）+ `truncated` + `limit`（`EXECUTOR_PICKER_LIMIT`=2000）。与 `GET /executors` 的区别：后者回全列实体投影（含 `runningExecutionIds`/`interpreters` 等重列）且 `take=500`（`EXECUTOR_LIST_LIMIT`）**静默截断**；picker 按 `createdAt DESC` 取前 2000 行，`total > items.length` 时 `truncated=true`——前端必须渲染「共 total 台，仅显示前 limit 台」显式告警（`execList.truncated`），**绝不静默截断**。RBAC 与 `GET /executors` 对齐（登录即可，无 `@Roles` 收紧；读面是 list 的严格子集） |
@@ -1443,7 +1444,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 321 个操作，覆盖 278 个路径。
+共 323 个操作，覆盖 279 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1479,6 +1480,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
+| GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
+| PUT | `/agent/trigger-config` | 设置定时环境巡检开关（写入中台系统配置） |
 | GET | `/ai/config` | 获取当前 AI 配置 |
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |

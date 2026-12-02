@@ -1307,9 +1307,7 @@
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/AppDeploymentPage.tsx",
-        "apps/admin-web/src/components/ExecutionInfoCard.tsx",
-        "apps/admin-web/src/locales/zh.ts",
-        "apps/admin-web/src/locales/en.ts"
+        "apps/admin-web/src/components/ExecutionInfoCard.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1378,9 +1376,7 @@
         "apps/admin-web/src/pages/settings/index.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
-        "apps/admin-web/src/index.css",
-        "apps/admin-web/src/locales/zh.ts",
-        "apps/admin-web/src/locales/en.ts"
+        "apps/admin-web/src/index.css"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1409,10 +1405,11 @@
       "id": "STC-081",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/first-paint-no-unused-vendor.test.ts",
-      "specLine": 164,
+      "specLine": 272,
       "needle": "const cfg = readFileSync(join(__dirname, '..', '..', 'vite.config.ts'), 'utf-8');",
       "reads": [
-        "apps/admin-web/vite.config.ts"
+        "apps/admin-web/vite.config.ts",
+        "apps/admin-web/src/components/feedback/ErrorState.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1458,11 +1455,12 @@
       "id": "STC-084",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/i18n-key-parity.test.ts",
-      "specLine": 174,
+      "specLine": 215,
       "needle": "const src = readFileSync(resolve(localesDir, file), 'utf-8');",
       "reads": [
         "locales/zh.ts",
-        "locales/en.ts"
+        "locales/en.ts",
+        "apps/admin-web/src/locales/groups/**/*.ts"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1783,8 +1781,8 @@
       "id": "STC-103",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/task/__tests__/execution-callback.collaborator.spec.ts",
-      "specLine": 199,
-      "needle": "readFileSync(",
+      "specLine": 288,
+      "needle": "const facadeSrc = readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/task/task.service.ts",
         "apps/admin-api/src/modules/task/execution-callback.collaborator.ts"
@@ -2335,6 +2333,56 @@
       "reviewBy": "2027-01-31",
       "triageStatus": "not-a-source-text-contract",
       "reason": "扫描器把 `readFileSync(resolve(__dirname, '../../../.env'))` 误判为实现源码读取；实际读的是连接配置数据文件，用于避免 postgres/postgres 死默认值，显式登记豁免但不从表里消失。"
+    },
+    {
+      "id": "STC-136",
+      "tier": "P2",
+      "spec": "apps/executor-node/src/artifacts.spec.ts",
+      "specLine": 345,
+      "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
+      "reads": [
+        "apps/executor-node/src/artifacts.ts"
+      ],
+      "asserts": "读 artifacts.ts 源码文本，断言「机器面地址头只从 executorAddressHeaderFor() 取值，不得另写 executorAddressPublic / EXECUTOR_ADDRESS 分支」——这是防第三份构造点的静态不变量，属代码形态断言，运行时无法替代。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-137",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/scheduler/__tests__/scheduler.service.spec.ts",
+      "specLine": 4229,
+      "needle": "const schedulerSrc = fs.readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/scheduler/scheduler.service.ts",
+        "apps/admin-api/src/modules/task/execution-callback.collaborator.ts",
+        "apps/admin-api/src/modules/task/task.processor.ts"
+      ],
+      "asserts": "读源文本钉两处跨文件契约：① sweep 与回调共用同一 SETNX 释放键模板 slot-release:<execId>:<addr>；② claim 的原子 UPDATE 与 ownedPatch 必须同时重置并持久化 broadcastTargetIds（漏一处就静默退回止血语义）。类型系统无法表达，故显式签字。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 correctness #3 根治时新增。反证：把回调侧键模板改成 slot-release:<execId> 或删 claim 的 broadcastTargetIds:null ⇒ 对应用例红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-138",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/audit/__tests__/audit-list-fast-path.spec.ts",
+      "specLine": 412,
+      "needle": "const rawSrc = readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/audit/audit.service.ts"
+      ],
+      "asserts": "读 audit.service.ts 源文本，钉住 action 过滤的两种形态：`log.action = :action` 必须存在、旧 `log.action ILIKE :action` 必须不存在（模糊只允许 actionLike）。防止回退到全 ILIKE 而用例仍绿（ADR-008 同款坑）。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 R6 落地时新增。反证：把等值改回 ILIKE ⇒ 该 spec 的 grep 守卫红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
     }
   ],
   "discipline": [

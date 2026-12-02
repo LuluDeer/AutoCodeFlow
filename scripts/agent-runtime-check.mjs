@@ -746,6 +746,34 @@ function makeSessionService() {
     },
     async listSteps(sessionId) { return steps.get(sessionId) ?? []; },
     async listToolCalls() { return toolCalls; },
+    /**
+     * 生产契约（agent-session.service.ts:2005）：按 (sessionId, toolCallId) 就地
+     * 更新已存在的台账行，命中返回 true、无此行返回 false。
+     *
+     * 为什么替身必须有它：2026-12-01 的审批重放修复（correctness-security 发现 1）
+     * 在「原始参数不可复原」时用本方法把该行收敛为 error。替身缺这个方法时
+     * check-agent-stub-fidelity 会红——而真跑时就是
+     * `this.sessionService.updateToolCallByToolCallId is not a function`
+     * （2026-11-01 tryAppendEvent 的同款事故形态）。
+     *
+     * 语义照生产：只在**命中**时写 status/errorMessage；errorMessage 经脱敏由
+     * 生产侧负责，替身按原值存（替身不做脱敏，避免与生产口径分叉出第二份实现）。
+     */
+    async updateToolCallByToolCallId(sessionId, toolCallId, patch) {
+      const row = toolCalls.find(
+        (r) =>
+          (r.sessionId === undefined || r.sessionId === sessionId) &&
+          r.toolCallId === toolCallId,
+      );
+      if (!row) return false;
+      if (patch.result !== undefined) row.result = patch.result ?? null;
+      if (patch.resultTruncated !== undefined) row.resultTruncated = patch.resultTruncated;
+      row.status = patch.status;
+      row.errorMessage = patch.errorMessage ?? null;
+      row.durationMs = patch.durationMs ?? 0;
+      row.stateChangedAt = patch.stateChangedAt ?? new Date();
+      return true;
+    },
     async findChildren() { return []; },
     async getUsage(session) {
       const s = sessions.get(session.id);

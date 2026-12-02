@@ -734,6 +734,36 @@
       "reason": "方案卡节奏的纯前端联合字面量，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
       "review_by": "2026-12-15"
+    },
+    {
+      "key": "apps/admin-web/src/api/backlog.ts\tBacklogCacheInput",
+      "reason": "R4（2026-12-02）客户端行缓存视图模型：按 id 复用轮询结果的纯前端结构（cache input/result/row），后端无同名 schema，也无消费面需要合同。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/backlog.ts\tBacklogRowCacheResult",
+      "reason": "R4（2026-12-02）客户端行缓存视图模型：按 id 复用轮询结果的纯前端结构（cache input/result/row），后端无同名 schema，也无消费面需要合同。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/backlog.ts\tBacklogRowCache",
+      "reason": "R4（2026-12-02）客户端行缓存视图模型：按 id 复用轮询结果的纯前端结构（cache input/result/row），后端无同名 schema，也无消费面需要合同。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/backlog.ts\tBacklogProbeSnapshot",
+      "reason": "R4（2026-12-02）backlog 低频探测的前端视图/回调类型，后端无同名 schema。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/backlog.ts\tBacklogProbeOptions",
+      "reason": "R4（2026-12-02）backlog 低频探测的前端视图/回调类型，后端无同名 schema。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
     }
   ]
 }

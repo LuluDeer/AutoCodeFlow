@@ -16,11 +16,28 @@
  * · 名字以 `test:` 开头的全部 + 已知子进程类（`check:failure-classifiers`（含
  *   `:reverse-proof`）、`check:protocol-three-way`、`check:response-schema`、
  *   `check:api-reference`、`check:sdk-docs-truthfulness`；另保守追加
- *   `check:typecheck-covers-specs`（名字含 typecheck ⇒ 大概率 tsc）、
- *   `check:guard-liveness`（会为数十个守卫拉起 V8 coverage 子进程））
+ *   `check:typecheck-covers-specs`（名字含 typecheck ⇒ 大概率 tsc））
  *   → 串行批：vitest/jest/tsc/子进程类，并发互踩与内存风险太高；
  * · 其余 `check:*` → **并发批，上限 4**（默认零依赖亚秒级静态扫描类）。
  * 调不上限的口子：`RUN_GUARDS_CHAIN_CONCURRENCY`（1–8，默认 4）。
+ *
+ * ## P3（2026-12-01）：`check:guard-liveness` 从串行批移到并发批
+ * 背景：`docs/audit/optimization-2026-12-01/test-suite.md` P3 —— 该段实测 158 s，
+ * 是 `check:*` 总耗时的 44%，却独占一个串行批，等于**白占 158 s 墙钟**。
+ *
+ * 为什么可以并发（隔离事实，逐条可复核）：
+ * · **临时目录**：唯一落点是 `mkdtempSync(<ACF_COVERAGE_TMPDIR 或 /dev/shm>/**acf-live-**)`，
+ *   每次调用一个全新的随机名字，`finally` 删；子进程的 `NODE_V8_COVERAGE` 是**逐子进程
+ *   显式覆盖**的，不是往全局环境写 ⇒ 并行兄弟段看不到也用不到（`acf-live-` 前缀全仓只有
+ *   这一个消费者，已 grep 复核：`grep -rn "acf-live\\|ACF_COVERAGE_TMPDIR" scripts`）。
+ * · **端口**：它 99 个被覆盖脚本全是离线静态扫描，静态扫描确认**没有任何**
+ *   `createServer` / `.listen(` / `net.connect` / `createConnection` ⇒ 不占端口。
+ * · **仓库内固定路径写入**：`check-atlas-counts` / `check-protocol-breaking` 的写盘都在
+ *   `--update` / `--update-baseline` 分支，本 runner 只传 `--selftest` 与空参数 ⇒ 不会写；
+ *   `check-jest-cli-flags` / `check-runner-labels` 写的是自己的 `mkdtemp` 夹具树。
+ * · **它自己的子进程仍逐个串行**（内部不并发，行为未改）⇒ 最坏并发面 = 并发批的 ≤4 个 node 进程。
+ * 另加内容哈希缓存（见 `check-guard-liveness.mjs` 头部）：输入未变时该段 ~1 s，
+ * 本 runner 不需要为它保留串行批。
  *
  * ## 失败语义
  * **收集式**（有意区别于旧 && 链的 fail-fast）：任一段失败不中断后续调度，跑完全链后
@@ -28,8 +45,9 @@
  * SIGINT/SIGTERM ⇒ 杀掉整个子进程树（detached 进程组 kill），`exit 130`。
  *
  * ## 用法
- *   node scripts/run-guards-chain.mjs          # 全链分批执行
- *   node scripts/run-guards-chain.mjs --list   # 只解析并打印段清单与分批（不执行，秒级）
+ *   node scripts/run-guards-chain.mjs                       # 全链分批执行
+ *   node scripts/run-guards-chain.mjs --list                # 只解析并打印段清单与分批（不执行，秒级）
+ *   node scripts/run-guards-chain.mjs --only=<name[,name]>  # 只跑指定段（同样的分批/失败语义；定向验证用）
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -51,8 +69,15 @@ const SERIAL_CHECK_EXPLICIT = new Set([
   "check:api-reference",
   "check:sdk-docs-truthfulness",
   "check:typecheck-covers-specs",
-  "check:guard-liveness",
 ]);
+
+/**
+ * 曾经在串行批、2026-12-01（P3）挪进并发批的段 —— 留着这条注释是为了让"为什么它不在
+ * 串行名单里"有据可查，而不是被下一个人当成漏登记又搬回去。
+ * 判据：临时目录用 `mkdtemp` 唯一化、不起子进程端口、不在共享路径上写盘（见文件头）。
+ * 一旦这些前提被打破（例如给它加了共享临时目录/固定端口），必须搬回串行批。
+ */
+const PARALLEL_HEAVY = new Set(["check:guard-liveness"]);
 
 /**
  * 读链段事实源 + 交叉校验（指针必须指向本 runner、每段必须是真实 npm script）。
@@ -89,6 +114,11 @@ export function loadChainSteps(root = ROOT) {
  * parallel 类：其余 check:*（零依赖静态扫描，并发 ≤4）。
  */
 export function planBatches(steps, concurrency = 4) {
+  for (const name of PARALLEL_HEAVY) {
+    if (SERIAL_CHECK_EXPLICIT.has(name)) {
+      throw new Error(`段 "${name}" 同时列在 PARALLEL_HEAVY 与 SERIAL_CHECK_EXPLICIT —— 分类冲突，拒绝执行（fail-closed）`);
+    }
+  }
   const batchOf = (seg) => {
     const name = STEP_RE.exec(seg)[1];
     if (name.startsWith("lint:")) return "serial";
@@ -106,6 +136,32 @@ export function planBatches(steps, concurrency = 4) {
 }
 
 const fmtS = (ms) => `${(ms / 1000).toFixed(1)}s`;
+
+/**
+ * `--only=<name[,name]>` 定向跑：解析后仍走同一套分批/失败语义。
+ * 未知段名 **fail-closed**（打错一个字就少跑一段，比红更危险）。
+ */
+export function filterSteps(steps, argv = []) {
+  const raw = argv.find((a) => typeof a === "string" && a.startsWith("--only="));
+  if (!raw) return steps;
+  const wanted = raw
+    .slice("--only=".length)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const m = STEP_RE.exec(s);
+      return m ? m[1] : s;
+    });
+  if (wanted.length === 0) throw new Error("--only= 需要至少一个段名（例：--only=check:guard-liveness）");
+  const known = new Set(steps.map((seg) => STEP_RE.exec(seg)[1]));
+  const unknown = wanted.filter((n) => !known.has(n));
+  if (unknown.length > 0) {
+    throw new Error(`--only 指定了链里不存在的段：${unknown.join(", ")} —— 拒绝执行（fail-closed，不静默少跑）`);
+  }
+  const keep = new Set(wanted);
+  return steps.filter((seg) => keep.has(STEP_RE.exec(seg)[1]));
+}
 
 /** 环形缓冲：只留最近 N 行（失败回放用）。 */
 function makeTail(n) {
@@ -231,13 +287,18 @@ function replayFailures(failures) {
 
 async function main(argv) {
   const t0 = Date.now();
-  const steps = loadChainSteps();
+  const allSteps = loadChainSteps();
+  const steps = filterSteps(allSteps, argv);
   const concurrency = Number(process.env.RUN_GUARDS_CHAIN_CONCURRENCY ?? 4);
   const batches = planBatches(steps, concurrency);
+  if (steps.length !== allSteps.length) console.log(`（--only 定向：${steps.length}/${allSteps.length} 段）`);
   if (argv.includes("--list")) {
     steps.forEach((seg, i) => console.log(`[${i + 1}/${steps.length}] ${seg}`));
     const p = batches.filter((b) => b.mode === "parallel");
     const s = batches.filter((b) => b.mode === "serial");
+    for (const b of batches) {
+      console.log(`  批 ${b.mode === "parallel" ? `并发≤${b.concurrency}` : "串行"}｜${b.steps.length} 段：${b.steps.map((x) => x.replace("npm run ", "")).join(" ")}`);
+    }
     console.log(
       `\n解析 ${steps.length} 段 / ${batches.length} 批（并发 ${p.length} 批共 ${p.reduce((n, b) => n + b.steps.length, 0)} 段 ≤${concurrency} 并发；` +
         `串行 ${s.length} 批共 ${s.reduce((n, b) => n + b.steps.length, 0)} 段）—— 指针交叉校验通过`,

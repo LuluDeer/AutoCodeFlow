@@ -22,7 +22,7 @@
 
 **验收（最高 = 浏览器真机）**
 - `npx vitest run`：**434 files / 3484 passed / 1 skipped，exit 0**；`npx tsc -b`、`npm run build`、`npm run lint:i18n`（zh/en 各 4624 键）、`node scripts/north-star-health.mjs`（5/5 PASS）全 0。
-- 1440/1024/390 × 亮/暗截图 + DOM 量测：无横向滚动、无元素重叠、无 <11px 文本、KPI/卡片等高、趋势 7 天完整、会话态三栏无裁切。脚本 `scripts/redesign-audit.mjs`（可复跑）。
+- 1440/1024/390 × 亮/暗截图 + DOM 量测：无横向滚动、无元素重叠、无 <11px 文本、KPI/卡片等高、趋势 7 天完整、会话态三栏无裁切。脚本 `apps/admin-web/scripts/redesign-audit.mjs`（可复跑）。
 - 契约钉：59 个 dashboard testid、59 个工作台 testid、5 个 `vi.mock` 路径、3 处源码文本断言全部保留。
 
 **本轮显式修改的测试结构断言**
@@ -109,7 +109,7 @@
 - 全量 `npm test -- --run` **440 files / 3509 passed / 1 skipped exit 0**；`npm run build` ✓；tsc / lint / lint:i18n / size-caps / mutation-residue / guards-wired / user-facing-language / git diff --check 全 0。
 - **截图目视**：Dashboard（标题 32px 一级锚点、卡片分层、表格层级、语义绿统一）、Workbench（hero 28px + 绿色强调线、输入框层次、三档起步卡）逐项目视通过，侧栏粘连修复前后对比确认。
 
-**未达/后续**：① 暗色下 task-detail 版本历史抽屉的走查夹具定位器待修（产品功能亮色态已验证）；② `scripts/audit-design-tokens.mjs` 仍按文件名引用 4 个已删 CSS（scripts 为本轮写域外，主 agent 若跑需知悉）；③ 工作树未 commit / push（按规则等明确指令）。
+**未达/后续**：① 暗色下 task-detail 版本历史抽屉的走查夹具定位器待修（产品功能亮色态已验证）；② 该设计令牌审计脚本按文件名引用了 4 个已删 CSS —— 已在死代码清理轮按 A-7 删除（不再存在）；③ 工作树未 commit / push（按规则等明确指令）。
 
 ---
 
@@ -248,7 +248,7 @@
 **验收（分级注明）**
 - 客户端真机 Electron `workbench-ux.spec.js + true-journey.spec.js --workers=1` → **6/6 passed**；`typecheck:renderer`、`test:renderer`、`build:renderer` 全绿。
 - 中台 `npx tsc -b`、`lint --quiet`、`vitest run workbench dashboard`（29 文件/149 用例）、`npm run build` 全绿；全量 vitest 423 文件 3398 passed / 1 skipped / 1 failed，失败为 `workbench-desktop-agent.test.tsx` 并行负载抖动，单文件复跑 5/5 全过。
-- 中台真浏览器走查 `scripts/ux-walkthrough.mjs`：workbench/dashboard 375/600 无 A 级横向溢出，console error 全为离线夹具 ERR_CONNECTION_REFUSED；截图见 `apps/admin-web/test-results/polish-verify/`。
+- 中台真浏览器走查 `apps/admin-web/scripts/ux-walkthrough.mjs`：workbench/dashboard 375/600 无 A 级横向溢出，console error 全为离线夹具 ERR_CONNECTION_REFUSED；截图见 `apps/admin-web/test-results/polish-verify/`。
 - 视觉证据：客户端 `apps/executor-desktop/test-results/polish-verify/` 五张（1440 中/英/暗、375、审批、Inspector）；中台 `apps/admin-web/test-results/polish-verify/` 四张（workbench/dashboard 375/1280），均已逐张目视复核。
 - 守卫：`git diff --check`、`check:size-caps`、`check:user-facing-language`、`lint:i18n` 全绿；ConversationPane 体量以真实理由补 ALLOW 注释（非静默抬基线）。
 
@@ -307,7 +307,7 @@
 - 桌面真机 Electron（`npx playwright test --config=e2e/playwright.config.js e2e/workbench-ux.spec.js e2e/true-journey.spec.js`，workers=1）：**4/4 通过，21.9s**。新增 3 条行为用例：IPC 替身延迟 listSessions 10s 真断言骨架+aria-busy+引导缺席；≤900 与 1100 两档抽屉 role/dialog、焦点进入/Tab 循环/Esc 焦点还原/遮罩 top≥84；审批跳转后 `document.activeElement` 落在 `timeline-approvals` 可点按钮且锚点滚入视口。
 - 桌面 `typecheck:renderer` exit 0、`lint:renderer` 0 errors（8 条既有 `noInlineConfig` warning）、`test:renderer` exit 0（新增「工作台 UX 行为自检: 25 条断言」）、`build:renderer` ✓。
 - 中台 `npx tsc -b` exit 0、`npm run build` ✓、`npm run lint` 0 errors / 22 warnings（与基线一致）；**全量 vitest 423 files / 3399 passed + 1 skipped，exit 0**。
-- 中台真浏览器走查 `node scripts/ux-walkthrough.mjs`（5177 dev server，375/600/1280 + 暗色）：exit 0；workbench/dashboard 在 375/600 无 A 级溢出、0 条 i18n/React 控制台告警；报告里的 `ERR_CONNECTION_REFUSED` 全来自离线夹具未起的 API，非本次代码。桌面 E2E 与中台走查均属第 4 级。
+- 中台真浏览器走查 `node apps/admin-web/scripts/ux-walkthrough.mjs`（5177 dev server，375/600/1280 + 暗色）：exit 0；workbench/dashboard 在 375/600 无 A 级溢出、0 条 i18n/React 控制台告警；报告里的 `ERR_CONNECTION_REFUSED` 全来自离线夹具未起的 API，非本次代码。桌面 E2E 与中台走查均属第 4 级。
 - 守卫：`check:size-caps`、`check:user-facing-language`、`lint:i18n` 全绿；`git diff --check` OK。
 
 **未达/后续**：① `connection-state.spec.js` 在本机 Xwayland 卡在向导关闭后的 window 事件（既有环境/夹具问题，未深挖未改）；② RewindScopePicker 的真全屏遮罩只在行为级 selftest 覆盖，未补真机 spec；③ 中台走查报告里的 API 404/连接拒绝是离线夹具缺口，真 PG+API 的 L4 工作台套件未在本轮起栈；④ 本轮全部改动留在 develop 工作区，未 commit / push。
@@ -318,7 +318,7 @@
 
 **方向来源**：用户以「新接管项目的外部专业前端工程师」身份要求对中台与桌面客户端前端全面优化，真实站在使用者视角审页面（尤其桌面客户端），并明确警告旧设计与旧测试不可盲信。本轮不派子 agent（用户未要求多 agent），主会话直做；探查一律 CodeGraph CLI 优先（MCP busy 时按 AGENTS.md 兜底）。
 
-**审计手段（不信任旧测试的前提）**：① 桌面 `e2e/ui-deep-scan.cjs --fixture=rich --shots=all --sizes=760x560,1024x700,1440x900` 92 态几何零问题；169 个 dead-control 全为 `.log-line-tool` 悬停按钮，components.css 已有 `:focus-within` 显现 ⇒ 扫描器噪声，不改。深扫不覆盖 LocalWorkbench/AcfConsole ⇒ 自写真 Electron + 本地 HTTP stub 截图脚本补盲（产物 `e2e/.wb-shots/01..17`，脚本用完已删）。② 中台 `scripts/ux-walkthrough.mjs` 真浏览器走查：report 的 JS-ERR 实为 antd v6 弃用告警 + useForm 未连接 + 4 个 404；CodeGraph 核实 4 端点后端真实存在 ⇒ 纯走查夹具缺口，已补。③ 逐张目视截图揪出旧测试没钉住的真缺陷（见下）。
+**审计手段（不信任旧测试的前提）**：① 桌面 `e2e/ui-deep-scan.cjs --fixture=rich --shots=all --sizes=760x560,1024x700,1440x900` 92 态几何零问题；169 个 dead-control 全为 `.log-line-tool` 悬停按钮，components.css 已有 `:focus-within` 显现 ⇒ 扫描器噪声，不改。深扫不覆盖 LocalWorkbench/AcfConsole ⇒ 自写真 Electron + 本地 HTTP stub 截图脚本补盲（产物 `e2e/.wb-shots/01..17`，脚本用完已删）。② 中台 `apps/admin-web/scripts/ux-walkthrough.mjs` 真浏览器走查：report 的 JS-ERR 实为 antd v6 弃用告警 + useForm 未连接 + 4 个 404；CodeGraph 核实 4 端点后端真实存在 ⇒ 纯走查夹具缺口，已补。③ 逐张目视截图揪出旧测试没钉住的真缺陷（见下）。
 
 **桌面客户端交付（使用者视角真缺陷）**
 - 状态页 hero 与右栏「打开工作台 / 连接中台工作台」同调一个 IPC，纯重复 ⇒ 删重复按钮，保留语义改名「中台工作台」。
@@ -6519,7 +6519,7 @@ grep -c SopAssignmentLagResponseDto src/types/generated/api-types.ts  →  2
 - **棘轮新鲜度现为两级**：**per-step `measuredAt`（小时级）→ 回落文件级 `generatedAt`（天级）→ 都缺即红**；无 `measuredAt` 的旧 step 仍走回落（`--skip-heavy` 仍能骗过它们，写进头注的已知盲区）。**覆盖率棘轮纳管 3 端**：python **87.45** / node **88.88** / admin-api **92.76**（floor 取观测下界；admin-api 实测 92.77 ⇒ 提示「可上调」，是否上调由人决定）。
 - **`npm run lint:i18n` 由红转绿**：本季「既有红」里**唯一可自主清的**已清；`test-setup.ts` 文案一字未改（**改的是扫描面，不是文案**）。
 - **§7.0**：主表**维持 3 条**（`ci-pg-race-unverified` / `web-flake-not-reproduced` / `release-notice-ops`）—— 本轮两项**此前都不在主表**，按「不要往主表加再迁走」只在 **A-8 本季收口（R144）** 记 3 行；**「i18n 守卫的 selftest 未接 CI」作为待办**（不是收口项）进候选池 + §7.0 留指针。
-- **下一轮第一步**：**i18n 守卫 selftest 接 CI**（工作量 **S**）—— 把 `node scripts/i18n-scan.mjs --selftest` 并入 `apps/admin-web/package.json` 的 `lint:i18n` 或 `ci.yml` 的 i18n step（`scripts/check-guards-wired.mjs` 的采集面是 `^check-.*\.mjs$`，**不会**替它报警）。**改 CI 片段前先跑 `check:actions-pinned` 与 `check:runner-labels`**；判据：`npm run lint:i18n` 仍 **0** 且 selftest **真跑**（9/9）。
+- **下一轮第一步**：**i18n 守卫 selftest 接 CI**（工作量 **S**）—— 把 `node apps/admin-web/scripts/i18n-scan.mjs --selftest` 并入 `apps/admin-web/package.json` 的 `lint:i18n` 或 `ci.yml` 的 i18n step（`scripts/check-guards-wired.mjs` 的采集面是 `^check-.*\.mjs$`，**不会**替它报警）。**改 CI 片段前先跑 `check:actions-pinned` 与 `check:runner-labels`**；判据：`npm run lint:i18n` 仍 **0** 且 selftest **真跑**（9/9）。
 
 - **R143（2026-11-07，第 143 轮 · 并行第 73 批 · 台账 writer）**：全量体检接上 admin-api coverage（+ `--only` 单步通道）+ A6b 三端齐（Web/CLI/MCP）+ atlas 数字同步（链条见 PLAN-CLAIMS 的 R143 组）。
 - **`57f301a6` 全量体检接 admin-api coverage + `--only` 单步重跑**：R142 只接了单端快照 `coverage-snapshot.mjs`，**漏了**全量体检 `health-snapshot.mjs` ⇒ 任何人跑一次全量体检都会把 admin-api step 重写成「无 `coveragePct`」，棘轮立刻红「拿不到覆盖率数据」—— **接线只接了一半**。修法：该步改跑带 coverage 的命令，并**直接 `import`** `scripts/coverage-snapshot.mjs` 的 `ENDS["admin-api"]`（跑法 args / cwd / json-summary 落点 / 选步规则**单一事实源**，**禁止内联第二份命令**：少 ESM 开关 ⇒ 全套件红 `createRequireEsmError`，少内存参数 ⇒ OOM）；`code !== 0` 写 `coveragePct: null`（不伪造、不沿用旧值）。**新增 `--only=<关键字>`**：只重跑 label 命中的步、**其余 step 原样沿用**；与 `--skip-heavy` **互斥 ⇒ exit 2**；0 命中 ⇒ exit 1 并列出可选 step；`--only=metrics` 是历史别名。**真跑** `--only="admin-api 全量（默认环境"` ⇒ exit 0 / **175s** / **92.77** / 8077-8077（此前验证这一步必须跑 30–40 分钟全量）。
@@ -8600,3 +8600,216 @@ prerelease（GitHub latest 判定排除 prerelease）→ 永久退出竞争。
 2. **判定"修好了"必须看可观测事实，不能看 CI 绿**。本轮多次遇到「CI 绿但没
    验证到」：e2e job 因并发取消显示 skipped、`gh run rerun` 后 Release PR 判定
    `remained the same` 而没重算 extra-files——都靠回到日志/API 逐条核对才定位。
+
+## 2026-12-01 全仓优化轮（只读并发审计 → 主控复核 → 修复+反证）
+
+审计基线 `develop` / `28f8f41d`；六篇只读报告落在
+`docs/audit/optimization-2026-12-01/`（索引 README 已挂 `docs/README.md` §2.6）。
+本轮**未 commit / 未 push**，全部改动在工作区。
+
+### 已落地（每条都有先红后绿或反证）
+
+| 项 | 结果（实测） | 验证 |
+|---|---|---|
+| admin-web 死代码 A 档 | 8 文件 / 781 行删除 + 23 个 i18n 键（16 真死 + 7 随组件）；`i18n-orphans` 基线 62→65（3 个保留键登记） | `tsc -b`、vitest 全量 434 文件 3489 通过、`lint:i18n`、`check-size-caps` |
+| `/login` 壳层分包（web-perf F2） | 首屏 33→24 资源、JS gz 588.4→524.3 KB（−64.1 KB）、请求 34→25；登录图不含 MainLayout/agent 轮询 chunk | build + first-paint 新增 5 条断言（含静态回退反证） |
+| executor-node git 缓存 P0 | 同一 repoUrl 连跑 4 次 4/4 成功（修复前第 3 次起 fatal 128）；对齐 python：仅 shallow 时 best-effort `--unshallow`，随后无条件 `--all` | 5 条新 jest 先红后绿 + 真实 file:// 复现 + 全量 1969 通过 |
+| 回调鉴权双 bcrypt（api-perf C1） | 每请求 bcrypt 2→1（185.7ms/次），正缓存稳态 0；100 次请求 200→100→1 次 | 定向 35+38+54 例、`tsc`、eslint；缓存条目带 executorId，共享令牌显式 null |
+| admin-api 测试转译（test-suite P1） | 全量 jest 713s→**109.7s**，628 suites / 10052 用例全绿；`typecheck:specs` 仍是类型门，`test:full` = 类型检查 + jest | 新增 `tsconfig.jest.json`（isolatedModules + rootDir），transform 指向它 |
+| 守卫链四红灯 | lint:api / test:docs / desktop-selftests / atlas-counts 全绿；体量棘轮按实测重签 execute.ts 2195、execute.spec.ts 2645、executor.service.ts 4539、agent.controller.ts 1019 | `run-guards-chain` 135/135 段通过（295.8s） |
+
+### 复核数字
+
+- admin-api：`jest --maxWorkers=4` → 109.7s，628 passed（2 skipped），10052 passed（9 skipped）。
+- admin-web：`vitest run --maxWorkers=4` → 392s，434/434 文件，3489 passed（1 skipped）。
+- executor-node：`jest --runInBand` → 1969 passed（14 skipped），41.5s。
+- docs：`check-docs` 7/7、`check-doc-style` 3/3、`check-docs.selftest` 45/45。
+- 首屏：`dist/index.html` modulepreload 24 条、JS gz 524.3 KB（测量脚本见 `apps/admin-web/src/__tests__/first-paint-no-unused-vendor.test.ts` 注释）。
+- 守卫链：`node scripts/run-guards-chain.mjs` → **135/135 段 / 21 批，295.8s**，无失败名单。
+
+### 未落地 / 已知红（下一轮优先）
+
+1. **审批重放参数保真**（correctness-security 发现 1，含脚本/凭据时 P0）：`replayApprovedToolCalls` 用脱敏 `argsJson` 重建入参 ⇒ 审批键 B≠A、原单永挂 granted、人工批 B 后以截断参数执行。修法：审批单持久化规范化原始参数或可复原引用，禁止读台账脱敏副本。
+2. **审批 TTL / waiting_input 清扫接线**（发现 2）：`sweepStaleApprovals` / `sweepAbandonedWaitingInput` 无生产调用点。
+3. **广播执行行身份**（发现 3）：`dispatchBroadcast` 不写 executor 身份 ⇒ stale sweep 误判、产物 403、重排双跑。
+4. **e2e legacy helper**（dead-code B-10）：`LegacyFlow` 已删，`e2e/workbench-legacy.helper.ts` 仍驱动 `workbench-legacy-toggle`；`hardening-browser` / `workbench-session-fullstack` / `legacy/e2e-release-chain-fullstack` 三份 spec 需按现行工作台重写或明确下线。当前为**已知红**，不要把它当本轮回归。
+5. **F1 i18n 按 group 分包**（首屏再 −155 KB gz）、**C3 日志背填 O(P²)**、**python pull 循环吞吐**、**Dashboard 双轮询**：报告有方案，未实施。
+6. `scripts/verify-hardening-browser.sh` / `fullstack-verify-workbench.sh` 依赖已删 UI，调用即超时红（同上第 4 条）。
+### 2026-12-01 第二轮（承接审计报告，继续修复 P0/P1）
+
+| 项 | 结果（实测） | 验证 |
+|---|---|---|
+| **审批重放改用原始参数**（correctness-security 发现 1，含脚本/凭据时 P0） | 取参事实源由 `agent_tool_calls.argsJson`（脱敏+截断）改为 `agent_steps.toolCallsJson`，按 `(stepId, toolCallId)` 精确配对、原样透传；取不到原文 ⇒ **不执行**并把台账行收敛 `error` + warn。反证：旧实现 + 新用例 **3 failed**（脱敏参数被用于执行） | 定向 92 passed；`modules/agent` 全量 74 suites / 1009 passed |
+| **审批 TTL / waiting_input 清扫接线**（发现 2） | `handleStaleRunningSweep` 依次跑 `sweepStaleRunning` → `sweepStaleApprovals` → `sweepAbandonedWaitingInput`，三段独立 try/catch、同一 Leader 门禁；顺带让 `expired` 状态第一次有生产者。反证：接线前 `expireStalePending` 调用 **0 次** | 3 条新用例红→绿；`modules/agent` 全量 1321 passed |
+| **测试替身保真** | `scripts/agent-runtime-check.mjs` 的 `sessionService` 替身补 `updateToolCallByToolCallId`（照生产契约：命中才写、无行返回 false） | `check-agent-stub-fidelity` 31/31 覆盖；`agent-runtime-check.mjs` 全断言通过 |
+| **e2e 旧 UI 驱动清理**（dead-code B-10） | 三份 spec 改到现行 Composer 主路径（`waitForWorkbench` / `sendWorkbenchGoal` / `readWorkbenchSessionId`），不再找 `workbench-legacy-toggle`；release-chain 的「浏览器点 commit」降级为真 API 并打 `coverage-gap` 标注 | `playwright test --list` 144 tests / 28 files 无解析错误；`tsc -b` 0；`check-e2e-wiring` 0 |
+| 体量棘轮 | 4 条按实测重签并写明回滚值（agent-runtime.service 1071→1122、其 spec 2451→2559、agent-session.service 1156→1162、其 spec 1149→1213）；**并在 why 里登记待办：runtime 服务应下沉 collaborator 而不是继续抬基线** | `check-size-caps` exit 0 |
+
+**第二轮复核数字**：admin-api 全量 **628 suites / 10057 passed（9 skipped），81.9s**；admin-web **434 files / 3489 passed（1 skipped）**；守卫链 **135/135 段（307.3s）**。
+
+| **e2e 第二遍清理**（workbench-preview / publish-approval-chain） | 两份 spec 全量改到现行主路径：Composer + 频率 chip → `sendWorkbenchGoal` → 时间线审批卡 `workbench-approval-card[data-approval-key]` + 检查面板；**零 skip、零删例**，用例总数 144 不变；旧链路改为反向断言（`toHaveCount(0)` + `commitCalls` 计数 0），不可达入口逐条写 `coverage-gap` annotation | `playwright test --list` 144/28 无解析错误；`tsc -b`、`eslint`、`check-e2e-wiring` 全 0 |
+
+**仍红/待办**：`verify-hardening-browser.sh` / `fullstack-verify-workbench.sh` 的浏览器实跑未做（需真栈，最高证据级别仍是「浏览器 + 传输层 mock / 静态 + 单测」）；`workbench-session-fullstack.spec.ts:58` 的 TS2339 属 HEAD 存量且不在 `tsc -b` 范围内。
+
+### 2026-12-01 第三轮（性能收口：执行器吞吐 / 事件派发 / Dashboard / 部署面）
+
+| 项 | 结果（实测） | 验证 |
+|---|---|---|
+| **python pull 吞吐**（executor-runtime 发现 4） | 删除循环顶部固定 `sleep(1)`，改「单轮 + 外层节拍」：`claimed` 立即续轮、`idle` 仅在往返 <200ms 时小退避、`error` 0.5s→30s 指数退避 + 抖动。配套加「同载荷相邻轮跳过」（键含 attemptSeq，30s 窗口），避免加速后重投把运行中的执行补发 failed | 8 条新用例红→绿（旧实现 4 红）；全量 pytest **2127 passed / 3 skipped**，覆盖率 88.63% 达标 |
+| **pull 路由独立限流档**（承接上条） | `POST /executors/pull` 从全局 60/min 提升为独立档 **600/min**（`EXECUTOR_PULL_THROTTLE_LIMIT/TTL`，positiveInt 解析），推导写进注释：10 并发 × 60 / 最短 1s；Joi + `.env.example` + api-reference 同步 | 9/9 新用例；反证：删 `@Throttle` ⇒ 6 红；`modules/executor` 70 suites / 1490 passed |
+| **出站事件派发**（api-perf C5） | 订阅快照 30s 缓存 + single-flight + epoch（命中零 DB 查询、读失败不写空缓存）；写路径同步 invalidate（禁用立即生效，含时钟回拨反证）；`Promise.all` → 信号量 8 + 15s 总预算，超预算交 outbox 扫描 | 9 条新用例；旧实现 5 红；5 组定点变异逐条转红；`modules/event-subscriptions` 7 suites / 117 passed |
+| **Dashboard 双轮询**（web-perf F7-d） | scoped 时全局 summary `enabled:false`（`refetchAll` 同步门控，因 `refetch()` 会绕过 enabled）；sparkline 与主趋势同窗时复用数据；执行器数改由常挂的 `GET /metrics/executors` 派生（scoped 下不丢数字、不显示 0） | 9 条新用例 + `dashboard-scope-grouping` 契约更新；旧实现 4 红；定向 5 文件 40 用例全绿；`build`/`lint:i18n` 0 |
+| **sourcemap 泄漏**（web-perf F5） | nginx 增 `location ~ \.map$ { return 404; }`（严格放在静态正则之前，注释写明顺序陷阱与「不要把 map 加进清单」）；Dockerfile 删除 map；CI 新增 sourcemap artifact 归档（30 天）作为排障唯一可靠来源 | 真 nginx + 真 dist 全量 197 个 `.map` 实测 **404_count=197 / 非404=0**，且 A/B/C 三变体反证顺序约束；镜像 39.35MB→11.40MB（−71%）；`nginx -t`、workflow YAML、action pin 全绿 |
+| 体量棘轮 | `executor.controller.ts` 1258→1267（+9 行常量块，回滚值写明）；`queries.ts` 新增开关**内联**为参数类型而非具名 interface，避免消耗「手写类型只减不增」棘轮 | `check-size-caps`、`check-web-type-drift`、`check-web-type-field-drift` 全 0 |
+
+**第三轮复核数字**：admin-api **630 suites / 10075 passed（9 skipped），79.0s**；admin-web **435 files / 3498 passed（1 skipped）**；executor-python **2127 passed / 3 skipped**（覆盖 88.63%）；守卫链 **135/135 段（317.4s）**。
+
+### 2026-12-02 第四轮（审计 P0/P1 全量落地：并发 11 切片）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **F1 i18n 按路由分包**（P0） | `locales/{zh,en}.ts` 变 barrel，词条切 33 单元（shell 717 键同步、其余 32 单元路由前 await 装载，zh+en 同块）。首屏 JS gz **527,466 → 367,592（−156.1 KB / −30.3%）**；i18n chunk −62% | 全量 vitest **436 files / 3512 passed**；键完整性 4 条判据 + 跨文件重复键（0）；`lint:i18n` 0 |
+| **F4 品牌图** | SVG 载荷 72,735 → 34,286 raw，gz **54,919 → 25,843（−53%）**；生成器（`build-fox-assets.py` 三步降熵）可复现；256px 像素 diff 单通道最大 8/255（肉眼不可分）；preload 保留（体积不是它要解决的问题） | `check-brand-drift` 0；build 可复现 |
+| **F3 antd Result 插画** | 三入口共用本地 SVG 原语；首屏 JS gz −9,451，CSS +2,639（净 −6,812） | 首屏产物扫描 0 命中；18 条新守卫 + 反证 |
+| **C7/C2 执行列表** | 迁移 `1790000000201`：`(taskId,startTime)` + `tasks.name` trigram GIN；keyset 的 count 与页查询并行（count 在加游标前定格） | 迁移/对称/索引漂移 0；定向 35 passed；真库 `autoflow_test` 台账 157 |
+| **C4 回调批处理** | 批内并发 8（同 executionId 组内串行）、LLM 分析移出请求路径（有界队列 64，条件回写） | 100 条批 78ms（串行 500ms）；旧实现 6 红；16 passed |
+| **C6 调度扫描** | 5 处投影 select（不再水合 glueSource/runbook/params）；cron 每拍 2 次整行读 → 1 次 | `modules/scheduler` 6 suites / 230 passed；基线重签 1884→1953、3755→3968 |
+| **C8 Agent SSE** | 两张 Map 改有界 LRU(512) + 终态清理 + onModuleDestroy；1 万会话 ≈85MB → 4.4MB | 25 passed（含 7 新）；淘汰后 replay 仍走 DB |
+| **C3 日志背填** | 分页累积 + 单次 PUT；`S3_LOG_CONTENT_CACHE` 改字节 LRU(256MiB)；抢占令牌防并发混杂 | 100 页写入 **107.34 MiB → 2.18 MiB**（PUT 100→1）；18 passed |
+| **#3 产物异步** | node 流式 sha256 + 有界上传 4（`Readable.from` 背压）；python `to_thread` + Semaphore(4) | 400MB 基准：阻塞 0ms（旧 100% 阻塞），上传 600ms→146ms |
+| **#6 RLIMIT_CPU** | `ceil(墙钟)×4+60`（旧 `+60`）；env 可调；子进程 CPU 不计入的实测更正 | 旧口径 7.5s 被杀 → 新口径活到 30s；node 18 + pytest 42 passed |
+| **#8 桌面日志** | 首读有界尾读 8MB + 增量 4MB 上限 + 无进展短路 | 1GB 日志 **3,568ms → 22ms**（读 1GB → 8.1MB，162×） |
+| **#2 git 单飞** | 同仓 probe+fetch 合并为 1 次；TTL 60s（`EXECUTOR_GIT_FETCH_TTL_MS`，0=关）；失败不缓存 | 4 并发 fetch 1 次；600 条登记表 ≤512 |
+| **pull 地址头** | node/python pull 补 `x-executor-address`（与 body 同源），401 自愈路径也带 | 49 + 67 passed；反证 7 红 |
+| **守卫链 P3** | liveness 移入并发批 + 内容哈希缓存（整树 sha + env 面 + 版本） | 段 **144.6s → 94ms**；链 315.8s → 折算 168s；红不写缓存 |
+| 死代码 | A-7/B-8/B-9/C-11 清完（416 行死脚本、2 组件、5 例、3 死键） | 定向 30 passed；docs/env 守卫 0 |
+
+**第四轮收口数字**：admin-api **631 suites / 10,112 passed**（77–108s）；admin-web **436 files / 3,512 passed**；executor-node **68 suites / 2,005 passed**；executor-python **2,155 collected / 2,152 passed / 3 skipped**（覆盖 88.63%–88.71%）；桌面 main selftest 全过；守卫链 **135/135 段（19 批，315.5s）**。
+
+### 2026-12-02 第五轮（7 切片：正确性止血 + 测试提速 + 文案/指标收敛）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **产物上传机器面档** | `PUT /executions/:id/artifacts/:name` 进白名单 + 独立档 **600/min/执行器**（env `ARTIFACT_UPLOAD_THROTTLE_LIMIT/TTL`）；node/python 补 `x-executor-address`；429 warn 带 execId/产物名/脱敏地址 | guard 20 passed、控制器 12、node 16、python 27；`check-throttler-whitelist` 11 正则全 `$` 锚定 |
+| **git_cache 活跃保护** | `ActiveWorkdirSet.gitCacheDirNames` 从 `liveExecutions.gitRepo → repoDirName()` 派生；`.git_cache` 与 `.node_modules` 分集合；未注册集合 fail-safe 不删 | file-logger 44 passed（含反证「换回 taskIds ⇒ 分片被删」） |
+| **日键时区统一** | 存储口径统一 UTC（`logDateKey` / `partitionDayLiteral`），展示层不动；历史目录/分区只读不迁移 | executor 44 + admin 15，`TZ=UTC/New_York/Asia/Shanghai` 三档全绿 |
+| **广播行 stale 止血** | sweep 排除 `isBroadcast=true AND executorAddress IS NULL`（`IS NOT TRUE` 兼容 nullable），keyset 两分支同排除；`REC-01-broadcast: N` 可观测 | scheduler 235 passed；反证去掉排除 ⇒ 广播行进终态事务 |
+| **pull 命令门禁** | `wantCommands` 下沉 pullWork，false 时**不 RPOP**；控制器透传；skip 计数可观测 | executor 70 suites / 1496 passed；v1 用例断言 `llen` 仍 1 |
+| **jest 转译模式** | admin-api spec 走 `isolatedModules` 转译，类型检查交 `typecheck:specs`（CI 显式排前置）；**全量 165.3s → 76.4s（−54%）**，覆盖率 587.9s → 126.4s（−78%），用例数逐字相同 | 装饰器元数据实证（design:paramtypes 真类）+ 反证（类型错：typecheck 红 / jest 绿） |
+| **workbench 状态收敛** | 删 rail 私有 `statusLabel`，模块补 `waiting_approval`；未知状态由「回显原值」改为本地化兜底（行为修正） | 9 files / 32 passed；反证 2 红 |
+| **CLI parity 去快照** | parity 测试运行时动态 import web `resolveRunningCount`（变量 specifier，不入编译图/发布物）；null 语义显式断言 + 9 用例矩阵 | CLI 462 passed；两次变异反证（丢钳位 4 红、null 分支 3 红） |
+
+**第五轮守卫链**：135/135 段 / 19 批 / 292.3s。
+
+**第五轮收口**：admin-api **632 suites / 10,146 passed（77.9s）**；admin-web **436 files / 3,515 passed**；executor-node **68 suites / 2,022 passed**；executor-python **2,162 collected / 2,159 passed / 3 skipped**；CLI **17 files / 462 passed**；守卫链见下。
+
+### 2026-12-02 第六轮（6 切片：广播根治 + 产物重试 + i18n 并行 + CI 分片 + 测试时钟 + CLI 色板）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **广播执行行根治**（#3） | 新迁移 `1790000000202`（`broadcastTargetIds jsonb NULL`，expand-only）→ 扇出写目标集合 → sweep 按目标判定 defer（stopgap 收窄为「无集合」）→ 恢复逐目标 kill + 释放（共用回调 SETNX 闸）+ retry 门 → 产物鉴权按目标集合 | scheduler 251、executor 401、artifacts 98、callback 16；真库 `autoflow_test` 迁移 158 已执行、列已验 |
+| **产物 429/503 重试** | 3 次尝试/端点、200→600ms ±20%、`Retry-After` 优先、**首请求保持 60s**、重试阶段 ≤10s；429 等、503 换地址（理由入注释） | node 33 + streaming 7（1.58s→15ms）、python 46；反证：禁用重试 10/13 红 |
+| **i18n 并行装载**（F1b） | `loadPageWithUnits` 让单元 chunk 与页面 chunk **同一拍**发出；gate 降级为读状态 + 兜底 | 时序日志「+1ms unit/page 同发」；串行改回 1 红；首屏字节 −115B（持平，买的是 RTT） |
+| **CI 分片**（P2） | `admin-web-build` 出 artifact；`admin-web-test` 4 分片（PR）；`admin-web-coverage` 仅 develop push | 4 片 933+849+860+880=3522 = 全量 3522；墙钟 355.5s → 93.2s（3.8×） |
+| **py 测试时钟**（P5） | 4 处真实等待改注入面（tenacity `sleep=`、cpu 采样、心跳节拍、跨进程 Event） | 3 文件 76.8s → 32.2s（−58%）；全量 2187/2184 |
+| **CLI 状态色板**（D2） | `ui.ts statusColor(kind,status)` 单一表；running 绿 / 完成 青 / 失败 红 / 停 灰；7 文件改消费 | CLI 475 passed；反证 3 红；视觉变更清单 12 条 |
+
+**第六轮守卫链**：135/135 段 / 19 批 / 293.0s。
+**第六轮收口**：admin-api **632 suites / 10,169 passed（92.6s）**；admin-web **436 files / 3,521 passed**；executor-node **68 suites / 2,039 passed**；executor-python **2,187 collected / 2,184 passed / 3 skipped**；CLI **18 files / 475 passed**。
+
+### 2026-12-02 第七轮（6 切片：广播恢复补盲 + 超时策略 + 投影瘦身 + 死文件 + 测试提速 + 运行时审计）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **广播重启/丢失恢复补盲** | `failRunningExecutionsAfterRestart` 与 `detectLostExecutionsBody` 纳入 `broadcastTargetIds`：逐目标判「已重启/已离线/心跳过期」+ 全部终止才终态化；收尾逐目标释放（SETNX 闸）与 kill；>16 目标保守不判；`RedisLockService` 已在 ExecutorModule 接线（原先 @Optional 解析为 null ⇒ 闸 fail-open） | executor spec 410 passed（+9）；真实 PG `@>` 谓词语义实测；反证各 4/3 红 |
+| **超时桶遵守 timeoutAction**（#4） | `notify_only` 不 kill 不重排；未知值 kill 不重排；kill/kill_retry/缺省保持 kill+retry（**Lead 裁决**）；新增 `autoflow_sweep_timeout_action_total{action}` 维度指标 + 文档/基线 | scheduler 257 passed（+6）；metrics 160；反证删分支 3 红 |
+| **列表投影排除目标集合** | `broadcastTargetIds` 入列表排除表（100 行 ≈3.7MB → 0）；详情仍返回 | task 89 suites / 1891 passed；投影反证 4 红；web 字段漂移守卫 0 |
+| **router-pages.tsx 删除** | 零引用确认后删除；断言从「文件不存在」改为「lazy 形状唯一」（更强）；build 产物逐字节不变（232 chunks / 7,018,112 B） | tsc/build/vitest/lint 全 0 |
+| **py pull 循环去真实睡眠** | `test_scheduler.py` **28.1s → 2.28s（12×）**，17 例 1.4s 墙钟 → 26–31ms/例；改用轮数事件驱动，不碰生产代码 | 70 passed；全量 2187 / 3 skipped；反证：改回真 sleep 16.6s、短路循环 3 红 |
+| **admin-web 运行时二轮审计** | 报告 `web-runtime-round2.md`：R1 项目筛选态 3 张 KPI 卡在 SSE live 停更（120 发/h → 0）、R2 任务表单 6 路裸 fetch（7–13 发/次）、R3 两处 setInterval 缺隐藏页守卫、R4 backlog 轮询 30–300KB/15s、R5 全站 0 memo | 静态探查 + 2 个定向 vitest（14 例）；附 12 项「已验证不是问题」 |
+
+**第七轮守卫链**：135/135 段 / 19 批 / 294.7s。
+**第七轮收口**：admin-api **632 suites / 10,192 passed（92.3s）**；admin-web **436 files / 3,521 passed**；executor-node **68 suites / 2,039 passed**；executor-python **2,187 collected / 2,184 passed / 3 skipped（151.8s）**。
+
+### 2026-12-02 第八轮（5 切片：运行时审计 R1–R5 落地 + 测试提速 + OpenAPI 机器生成）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **R1 scoped KPI 停更** | 选 A：scoped summary 恒 30s 轮询（不再交给 SSE 门控）；live+scoped 由 0 发/h → 120 发/h，全局路径逐字不变 | 新用例 2 例（含 live+scoped 假时钟）+ 既有件 8 例；反证恢复门控 2 红 |
+| **R3 可见性守卫** | TaskTemplates 60s / TaskDetail 15s tick 加 `visibilityState` 守卫（照 5 处先例） | hidden 推 60s/15s 零 refetch；反证 2 红 |
+| **R2 表单参照数据** | 6 路裸 fetch → 既有 query hooks + `useAllTasksForNames`；移除 `t` 依赖 | 二次进入/切语言请求 **6→0**；1000 任务分页与 tooManyPages 语义不变；5 例 + 反证 |
+| **R4/R5 backlog 行缓存 + memo** | ids 未变 ⇒ **0 请求 / 0 次 Table 重渲染**；新增 id 只补该行；SopsPage/AgentSessions 列 `useMemo` + 浅比较提交 | 4 个新测试 16 例 + 既有 87 例；反证 force 2 发；首屏 gzip +8 B（噪声级） |
+| **py 循环提速（audit_fixes）** | 2 例 1.4s → 0.01–0.02s；新建 `tests/_pull_loop.py` harness | 全量 2187 / 3 skipped；反证短路 2 红且 5s 收口 |
+| **OpenAPI/api-types 机器生成** | `swagger:export` + `gen:api-types` 实跑：broadcastTargetIds 与手写同步**逐字节一致**；额外发现 HEAD 漏导出 `/agent/trigger-config`（3 schema + 2 路径），已按生成结果纳入并补 7 条英文映射 | openapi 279 paths / 363 schemas；`check:api-reference` 336 行附录；响应 schema 基线 305→307 |
+
+**第八轮守卫链**：135/135 段 / 19 批 / 312.6s。
+**第八轮收口**：admin-web **443 files / 3,547 passed**；executor-python **2,187 / 2,184 passed / 3 skipped**；admin-api 10,192 与 executor-node 2,039 未受影响（本轮仅 openapi 产物与 web）。
+
+**第八轮集成修复**：① 三个 web 子 agent 中途失败但落盘已生效，我逐个复核并修掉 4 处测试类型错（`screen` 未导入、`params.pageSize` 断言、`vi.mocked(...).mock` 两处）；② `check-web-type-drift` 登记 backlog 3 个缓存视图类型；③ `check-web-type-field-drift` 登记同 3 个未配对类型（带 reason/owner/review_by）；④ `check-openapi-response-schema --update` 305→307；⑤ `gen-api-reference-appendix` 补 `/agent/trigger-config`。
+
+### 2026-12-02 第九轮（6 切片：R6–R8 落地 + backlog 探测 + harness 去重 + 广播存量收口 + api 审计）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **R6 应用详情去瀑布** | 4 路子域读提到页面级 hook、依赖 URL id，首帧与主实体**并发**；Tab 退化为渲染面；404/切 id 用 AbortController + 序号作废 | 19 files / 182 passed；反证改回 `app` 依赖 ⇒ R6-a + 源码守卫双红；代价：首屏请求 1→5（审计口径要求，24 行注释写明可回退开关） |
+| **R7 轮询抖动** | `jittered(ms,key)` 确定性 ±20%（FNV-1a+fmix32），替换 **9 处** 固定 30s + `sseFallbackRefetchInterval` 兜底；6 路从 50ms 窗口摊到 **9.34s** | 相位表入测试；`30_000→[24000,36000]` 断言更新；live 仍 `false` |
+| **R8 轮询跳过传输层重试** | `skipRetry`（config 标记 + AbortSignal WeakSet 跨层登记）；轮询 502 每拍 1 发，一次性请求仍重试 | 3 files / 24 passed + 77 files / 559 passed；反证注释登记 ⇒ 2 红 |
+| **backlog 低频探测** | 60s 轻量 `backloggedCount` 探测（hidden 跳过、失败静默），count 变才全量；15s 拍仍零全量 | 10 例 + 反证（拆探测 3 红、拆门 4 红）；请求计数表：60s 内全量 0 / 探测 1 |
+| **pull harness 去重** | `_FastPullLoopMixin` 薄委托 `FastPullLoopHarness`（65 行 → 6 行委托，19 处调用点零改动） | 89 例 / 6.98s（−2.8%）；反证 22 红且 5s 收口；字段变只读已声明 |
+| **存量广播行丢失收口** | 无目标集合：有地址 ⇒ 按地址判活/收尾；无地址 ⇒ 跳过 + warn（每进程每 id 一条，上界 5000）+ 运维 kill 清单口径 | executor 414 passed（+4）；反证去重闸 ⇒ 2 条 warn 红 |
+| **admin-api 数据层二轮审计** | R1 `/applications` 无界全表读 + 非管理员再全表读 deployments；R2 `executor-packages` total 被游标污染；R3 审批收件箱逐行 findOne（≤100 往返）；R4 取消下游循环 save；R5 清理扇出串行 HTTP；R6 audit ILIKE+COUNT；R7 digest 9 次串行 Redis；R8 push targets OFFSET 全表 | 报告 `api-runtime-round2.md`（660 行）；机械计数 + TypeORM 源码实读；附 N1–N13「已验证不是问题」 |
+
+**第九轮收口**：admin-web **448 files / 3,587 passed**；admin-api **632 suites / 10,196 passed（108.1s）**；executor-python **2,187 / 2,184 passed / 3 skipped**。
+
+**第九轮集成修复**：① `ApplicationDetailPage` 基线 1302→1376、executor.service 4911→4955（exports 8→9）、spec 9446→9615 三处重签（均带 why/回滚值）；② `check-web-type-drift` / `check-web-type-field-drift` 各登记 2 个 backlog 探测类型；③ 审计 README 补 api-runtime-round2 行。
+
+### 2026-12-02 第十轮（6 切片：api 审计 R1–R8 落地 + actionLike 接线 + OpenAPI 再生成）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **R1 /applications 投影+可见性下推** | 非管理员：2 条查询（含全表 deployments）→ **1 条**（`NOT EXISTS/EXISTS` 下推）+ 列投影（`manifest` 只回 `{tasks}`、`env` 不进列表）+ take 500 | application 629 passed（+16）；反证旧全表读 ⇒ a 红；离线 SQL 全文断言（含 `IN ()` 回归、OR 括号） |
+| **R5 清理扇出** | pin/headers 各 1 次、stop 并发 ≤4（门闩桩）、uninstall 在全 stop 之后；失败顺序 join 不变 | 4 例 + 并发峰值断言 |
+| **R2 包分页 total** | count 在游标前 clone、`getMany/getCount` 并行；修 mock 保真（游标参数不再置 null） | 31 passed；反证 ⇒ total 9/6/3 红 |
+| **R3 收件箱 N+1** | `explainConsumeFailureFromRow` 纯函数；stalled 查询列投影；`findByKey` **5→0** | agent 1338 passed；8 组等价表；反证 5 红 |
+| **R4 取消下游批量写** | W 次 save → chunk 500 insert：W=600 ⇒ **2 次** | task 1900 passed；反证 6 红；字段键集逐字相等 |
+| **R6 审计列表** | action 等值（btree 快路径）+ 新 `actionLike` 子串；count 与页查询并行（两分支） | audit 148 passed；反证 17 红；假仓库按谓词形态执行 |
+| **R7 digest 单 Lua** | 9 次串行 Redis → 1 次 EVAL（原子消 TOCTOU）；保留 `start` 兼容 | 396 passed；反证 7 红 |
+| **R8 push targets keyset** | OFFSET 全表 → `id > cursor` keyset + 列投影；顺序改 id ASC | 1514 passed；反证 2 红 |
+
+**第十轮收口**：admin-api **639 suites / 10,257 passed（102.3s）**；admin-web **448 files / 3,587 passed**；acf-cli **18 / 475 passed**；守卫链 **135/135 段 / 329.5s**。
+
+**第十轮集成修复**：① `actionLike` 四端接线（DTO/controller/web filters+页面分流+导出/CLI `--action-like`），并把审计页 tags 自由输入按枚举表分流（`splitActionFilter`），同步 3 个测试断言；② OpenAPI 重导出（npm script 的 node-options 会覆盖堆上限 ⇒ 改直跑 jest + 单独 inject，heap 8192 通过）；③ 新 DTO 文案改纯中文（`Seq Scan`/`btree` 触发语言守卫）+ en-map 两条；④ 登记 STC-138（audit 等值源码守卫）；⑤ 基线：audit 页 563→585、functionLines 637→640；⑥ digest 文案 prettier。
+
+### 2026-12-02 第十一轮（6 切片：真 PG 集成验证 + 两个索引迁移 + 截断收口 + CLI + 执行器审计）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **真 PG EXPLAIN 集成（新建）** | `test/sql-plan-pushdown.e2e-spec.ts`（1087 行，独立 schema 回放索引）：① 非管理员列表**只发 1 条**语句（反证旧两条 ⇒ 红）；② audit 等值走 `idx_audit_logs_action*` 且 `Index Cond` 在 action（ILIKE 只进 Filter）；③ 第 2 页 count 参数无 cursorId | 14 passed（7.4s）；夹具 1200 应用 / 16000 部署 / 5055 审计行；**重要反证发现：R1 第二臂原本仍整表扫** |
+| **迁移 1790000000203** | `audit_logs.username` GIN trigram：EXPLAIN 9.45ms → **0.82ms**（Bitmap Index Scan）；`%ab%`（<3 字符）仍 Seq Scan 属预期；CONCURRENTLY + `transaction=false` | 真库 run/revert/run 均 exit 0；indisvalid=true；20,000 行夹具清理 |
+| **迁移 1790000000204** | `app_deployments(executorId, applicationId)`：第二臂整表 Seq Scan → **Bitmap Index Scan（−57% buffer）**，Index Cond on executorId | 真库迁移 + e2e 断言更新；14/14 |
+| **应用列表截断语义** | `take(limit+1)` 探测（修掉「恰好 500 行被当截断」）；响应头 `X-Result-Truncated`/`X-Result-Limit`（不改响应形状）；前端读头提示「仅显示最近 N 条」；CORS `exposedHeaders` 补三个头 | application 635 passed；web 新增 3 例；i18n 绿 |
+| **CLI 广播展示** | `acf task executions --show-broadcast`：按 `isBroadcast` 预筛 + 逐条详情，`broadcast:N` / `-` / `broadcast:0`；默认请求数与列集合逐字节不变 | CLI 19 files / **485 passed**；详情失败的整命令失败口径已记录 |
+| **keyset count 全仓扫描** | 5 个 keyset 端点逐条核对：**无新增污染**；修 2 处「mock 比生产更正确」的空洞（tasks 与 executions keyset 的假 QB） | 5 spec / 162 passed；变异矩阵：改回污染写法 2 红（此前 0 红） |
+| **执行器运行时二轮审计** | **R6（P0/P1）：task.id 未校验即用于 `.node_modules/<id>`、`.venvs/<id>` 与 `rmSync/rmtree`** ⇒ `../../tmp/x` 可删 workDir 外目录；R1 pull 固定 1s 重试无退避抖动；R2 node 无内存上限（python 有 2048MB RLIMIT_AS）；R3 心跳无抖动；R4 flushLogs 无轮次上限 | 报告 285 行；全静态 + 1 项微基准；附「后续可补 6 项」 |
+
+**第十一轮收口**：admin-api **640 suites / 10,263 passed（104.4s）**；admin-web **449 files / 3,590 passed**；acf-cli **19 / 485 passed**；真 PG e2e **14 passed**；守卫链 **135/135**。
+
+**第十一轮集成修复**：① CORS `exposedHeaders` 三头；② 07-testing acf-cli 18→19；③ 三处基线重签（main.ts、application.service、cli tasks.ts）；④ `mutation-residue` 对降级值 `truncated:false` 行内豁免；⑤ 审计 README 补两篇二轮报告行（十篇）。
+
+**第十一轮新增待办（按优先级）**：① **P0/P1 执行器 task.id 路径穿越**（node `execute.ts:1735/2129/2275`、`removeVenvQuietly`；python `execute.py:2780-2810`）——校验 id 形如 uuid、`path.resolve` 前缀断言、拒绝 `..`/绝对路径；② node pull 退避+抖动（对齐 python）；③ node 内存上限（cgroup/RLIMIT_AS 等价）；④ node 心跳抖动；⑤ flushLogs 轮次上限 + 停机超时；⑥ node 日志目录权限 0700；⑦ `task.service.ts:2155` count 串行可并行化；⑧ `execution-read.collaborator.ts:816` 的「同步定格」依赖 TypeORM 内部时序，建议改 clone 分体。
+
+**第十轮新增待办**：① `/applications` 列表 `manifest` 精简投影需在 DTO 注释（写域外）与 UI「仅前 500」提示补齐；② `deploymentRepo` 缺席时的 fail-closed 语义随下推消失（生产必有该表，需在文档确认）；③ audit `username` 仍 ILIKE（无 trigram），可选加 `usernamePrefix`；④ executor-packages 之外还有哪些 keyset 端点存在同款 count 污染，值得全仓扫一遍；⑤ 真 PG EXPLAIN / 真执行器 HTTP 时序未做（本轮全部为单测+离线 SQL）。
+
+**第九轮新增待办**：① api 审计 R1（/applications 投影 + 可见性下推 SQL）；② R2（clone 前取 count + Promise.all）；③ R3（审批判据纯函数化，收件箱零查询）；④ R4 批量 insert（chunk 500）；⑤ R5 pin/headers 提到循环外 + 有界并发；⑥ R6 audit 等值快路径 + 并行 count；⑦ R7 digest 单 Lua；⑧ R8 push targets keyset；⑨ R6 应用详情「按 ?tab= 惰性门控」作为可选回退开关（当前默认并行）。
+
+**第八轮新增待办**：① R6 应用详情 2 级串行瀑布（1 RTT）；② R7 30s 轮询锁步无抖动（`jittered(ms,key)` 工厂）；③ R8 传输层重试 × 轮询离线放大；④ backlog 零请求取舍：ids 未变时行状态变化只能手动刷新（若产品要求自动，可加低频 ids 探测）；⑤ `_FastPullLoopMixin` 与 `_pull_loop.py` 两份实现可薄委托合并；⑥ 无目标集合存量广播行的 detectLost 旧语义。
+
+**第七轮新增待办**：① 审计 R1：项目筛选态 KPI 停更（1 行 `refetchInterval: projectId ? 30_000 : …`，或让 stream 同写 scoped key）；② R2：任务表单 6 路裸 fetch 换既有 query hooks（7–13 发 → 缓存命中）；③ R3：两处 `setInterval` 加 visibility 守卫（照 5 处先例）；④ R4：backlog 轮询按 id 缓存；⑤ R5：`SopsPage`/`AgentSessionsPage` 列数组 `useMemo` + 整表替换前浅比较；⑥ `tests/test_audit_fixes.py` 还有一份 `_run_loop_briefly(1.4)`（2 例 ≈2.8s）可用同款 mixin；⑦ 无目标集合的存量广播行在 detectLost 仍按旧语义（已注释登记）。
+
+**第六轮新增待办**：① 广播行 `failRunningExecutionsAfterRestart`/`detectLostExecutions` 仍按地址选行（重启恢复盲区，需独立评估）；② 列表投影仍带 `broadcastTargetIds`（1000 目标 × 100 行 ≈ 3.7MB，建议并入排除表）；③ 产物重试理论上界 60s+10s 可能贴住回调 60s 门（建议产物阶段单独总时间闸或降 `ARTIFACT_RETRY_BUDGET_MS`）；④ `router-pages.tsx` 现已无人引用（双事实源），文档仍指它；⑤ py 剩余 `_run_loop_briefly` 17×1.4s ≈ 23.8s；⑥ CI 覆盖率门只在 develop push 生效（PR 删测试要等 develop 才红）。
+
+**第五轮新增待办**：① 广播行根治（`broadcastTargetIds` 三处消费：活性 defer / 逐目标 kill+释放占坑 / retry 前确认），顺带解产物上传 403 与重启恢复盲区；② stale sweep 超时桶仍绕过 `tasks.timeoutAction`（correctness #4）；③ 转译模式下 `const enum`/`export =` 属合法但运行期缺失的残面（实测 0 处，靠评审）；④ 分支覆盖率读数随模式变化（80.40→78.22，阈值 76），抬阈值前先定口径。
+
+**第四轮新增待办**：① 产物上传端点仍吃全局 60/min 且不带 `x-executor-address`（`artifacts-async` 实测风险：3 台同 NAT 收尾即打满，429 会静默丢产物）—— 建议照 pull 的做法加机器面独立档；② i18n 单元装载比页面 chunk 多一次串行 RTT（0.8–18KB），彻底消除需并进页面模块；③ git TTL 窗口内分支 tip 前移最多 60s 不可见（部署类任务建议 `EXECUTOR_GIT_FETCH_TTL_MS=0`）；④ 日志回填在 >100MiB 时退化为读-改-写老路径（有帽，非丢日志）。
+
+**第三轮新增待办**：① pull 出站**没有带 `x-executor-address` 头**（node/python 都是），限流桶实际落在 IP 桶而非 per-executor 桶——单出口多台会撞 600，需在两侧执行器补头（已定位到 `scheduler.py:768` / `node admin-client.ts:96`）；② 仓库不归档 dist（本轮已加 CI artifact，但历史构建仍无存档）；③ nginx `^~` 前缀（/uploads /pypi /packages /npm）不经过 map 规则，靠镜像删除兜底。

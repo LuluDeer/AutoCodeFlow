@@ -20,11 +20,40 @@
  *   这些正是"判据函数"；`main`/钩子等基础设施**不在面内**，不需要豁免条；
  * · 额外豁免：函数体首行含 `// liveness-exempt: <≥12 字理由>`（极少用）。
  *
+ * ## 内容哈希缓存（2026-12-01，P3）
+ * 本段是全链最慢的一段（实测 158 s，占 check:* 44%），而它的结论只由**输入**决定：
+ * 99 个 `check-*.mjs` 的源码 + 它们 import 的本地模块 + 仓库数据文件。所以把
+ * 「绿」的结论按输入哈希缓存，输入未变则**不重复跑 198 次 V8 覆盖率子进程**。
+ *
+ * · **输入键 = 整个工作树的状态**：`git rev-parse HEAD` + `git status --porcelain -z`
+ *   里每个改动/新增/删除项的**内容 sha256**，再叠加本守卫自身源码哈希、判据库哈希、
+ *   `CACHE_SCHEMA`/`CACHE_VERSION`、node 版本与平台、覆盖清单（`LIVENESS_COVERED` 也在内）、
+ *   **被覆盖脚本实际读到的环境变量取值**、UTC 日期。任何文件的**内容或存在性**变化、
+ *   任何会改变判据路径的旋钮变化（`CI`/`NODE_ENV`/`HEALTH_TZ`/…）都换键 ⇒ 不可能
+ *   「代码/环境改了还吃旧结论」。刻意选这个粗粒度键：守卫的判据函数是否被执行，取决于
+ *   它们读的全部输入（含 docs/ 与 apps/ 的数据文件），而逐脚本依赖清单并不存在，
+ *   细粒度键会开出「输入变了但键没变」的假绿口子。环境变量这一面是**动态**抽的
+ *   （`envSurface`：从被覆盖脚本源码里抓 `process.env.X`），不是手写清单。
+ * · **只缓存绿**：`errors.length > 0` 一律不写盘（缓存里永远只有「当时确实全绿」的记录）。
+ * · **结构/覆盖面盘点永远现算**：`inventoryProblems()` 在查缓存**之前**跑，登记腐烂、
+ *   review_by 过期、覆盖面跌破 60% 一律即时红，缓存管不着这些判据。
+ * · **缺字段/版本不符/键不符/JSON 损坏 ⇒ miss**（不是「读不出来就当绿」）；
+ *   git 不可用/非仓库 ⇒ 不缓存（按 miss 跑，绝不假装命中）。
+ * · **可关闭**：`--no-cache` 或 `ACF_GUARDS_LIVENESS_CACHE=0`；`--selftest` 路径
+ *   **既不读也不写**缓存。缓存目录默认 `node_modules/.cache/acf-guards/`（可被
+ *   `ACF_GUARDS_CACHE_DIR` 覆盖，node_modules 不存在时回落 `artifacts/.cache/acf-guards/`）。
+ * · **扩面前置条件**：键只看得见 git 里的东西（含未跟踪文件），**看不见 gitignored 产物**。
+ *   所以若将来把"读 gitignored 产物字节"的守卫（如 `check-desktop-bundle-drift`）纳入覆盖清单，
+ *   必须先把那些产物路径并入键材料 —— 否则就是「产物变了、结论复用了」的假绿。
+ *   同理，新增的判据若通过**动态名**读环境变量（`process.env[name]`），`envSurface` 抓不到，
+ *   必须显式 `CACHE_VERSION + 1` 并把它加进底线集合。
+ *
  * ## 用法
- *   node scripts/check-guard-liveness.mjs [--selftest] [--root=<dir>]
+ *   node scripts/check-guard-liveness.mjs [--selftest] [--no-cache] [--cache-status]
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -47,6 +76,15 @@ export const REPO_ROOT = resolve(dirname(HERE), "..");
 /** 可用 `LIVENESS_COVERED=a.mjs,b.mjs` 覆盖（扩面探路用；CI 不设置该变量）。 */
 export const MIN_COVERAGE_RATIO = 0.6;
 export const SELF_SCRIPT = "check-guard-liveness.mjs";
+
+/** 缓存记录的结构版本：字段语义变了必须 +1（旧记录随即被判 miss，不是被 reinterpret）。 */
+export const CACHE_SCHEMA = 1;
+/** 判据口径版本：改判据函数、改覆盖面口径、改子进程入口（如"两种入口都要跑"）必须 +1。 */
+export const CACHE_VERSION = 1;
+export const CACHE_FILE = "check-guard-liveness.json";
+export const CACHE_DIR_REL = "node_modules/.cache/acf-guards";
+export const CACHE_DIR_ENV = "ACF_GUARDS_CACHE_DIR";
+export const CACHE_DISABLE_ENV = "ACF_GUARDS_LIVENESS_CACHE";
 
 /**
  * 本仓能零依赖、离线、秒级跑完 `--selftest` + 主跑的脚本（2026-11-27 实测候选面）。
@@ -400,6 +438,307 @@ export function check(root = REPO_ROOT, options = {}) {
   return errors;
 }
 
+/* ─────────────────────────── 内容哈希缓存（P3） ─────────────────────────── */
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+/** 文件内容哈希；读不到 ⇒ null（调用方按"输入不可知"处理，不猜）。 */
+function fileDigest(abs) {
+  try {
+    return sha256(readFileSync(abs));
+  } catch {
+    return null;
+  }
+}
+
+function gitOut(args, root) {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (r.error || r.status !== 0 || typeof r.stdout !== "string") return null;
+  return r.stdout;
+}
+
+/** `git status --porcelain=v1 -z` 的解析（rename 多带一个原始路径字段）。 */
+export function parsePorcelainZ(text) {
+  const fields = String(text ?? "").split("\0");
+  const out = [];
+  for (let i = 0; i < fields.length; i += 1) {
+    const rec = fields[i];
+    if (!rec) continue;
+    const code = rec.slice(0, 2);
+    const path = rec.slice(3);
+    if (!path) continue;
+    const entry = { code, path };
+    if (/[RC]/.test(code)) {
+      const orig = fields[i + 1];
+      i += 1;
+      if (orig) entry.origPath = orig;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * 行为面环境变量：**数据驱动**地从被覆盖脚本源码里抽出它们实际读到的 `process.env.X`，
+ * 再加上几条底线（CI/NODE_ENV/NODE_OPTIONS/TZ/本守卫自己的两个口子）。
+ *
+ * 为什么必须进键：被覆盖守卫里有 `HEALTH_TZ` / `STC_TODAY` / `TASK_MEMORY_LIMIT_MB` /
+ * `EXECUTOR_ALLOW_PRIVATE_NETWORK` 这类**会改变判据执行路径**的旋钮 —— 同一棵树、换一个
+ * 环境变量就可能让某个判据函数不再被执行。只哈希文件内容会漏掉这一面。
+ */
+export function envSurface(root = REPO_ROOT, covered = coveredList(root)) {
+  const names = new Set([
+    "CI",
+    "NODE_ENV",
+    "NODE_OPTIONS",
+    "TZ",
+    "LIVENESS_COVERED",
+    CACHE_DISABLE_ENV,
+    CACHE_DIR_ENV,
+  ]);
+  for (const script of covered) {
+    let body;
+    try {
+      body = readFileSync(join(root, "scripts", script), "utf8");
+    } catch {
+      continue;
+    }
+    for (const m of body.matchAll(/process\.env\.([A-Za-z_][A-Za-z0-9_]*)/g)) names.add(m[1]);
+    for (const m of body.matchAll(/process\.env\[["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\]/g)) names.add(m[1]);
+  }
+  return [...names].sort().map((name) => [name, process.env[name] ?? null]);
+}
+
+/**
+ * 输入键：工作树状态的全量指纹。返回 `{ key, head, manifest }`；不可得 ⇒ `null`。
+ *
+ * 为什么不是"被覆盖脚本的哈希"就够：判据函数是否被执行，取决于它们运行期**读到的一切**
+ * （`docs/` 与 `apps/` 的数据、`scripts/*.json` 契约、目录里有哪些文件）。逐脚本的依赖清单
+ * 在这套守卫里不存在 ⇒ 只哈希脚本本身会漏掉"数据改了、判据不再执行"。整树状态是这套
+ * 判据可证的**充分**输入面，代价是任何改动都换键（粗粒度、但不会假绿）。
+ *
+ * 键材料（缺一项就是一个假绿口子，改这个列表必须想清楚）：
+ *   ① `HEAD` + 每个改动/新增/删除项的**内容 sha256**（整树状态）；
+ *   ② 本守卫自身源码 + selftest 判据库（判据本体变了，旧结论就不算数）；
+ *   ③ `CACHE_SCHEMA` / `CACHE_VERSION`（口径版本，人工 +1 的显式动作）；
+ *   ④ node 版本 + 平台（V8 覆盖率语义随引擎变）；
+ *   ⑤ 覆盖清单（`LIVENESS_COVERED` / `COVERED_DEFAULT`）；
+ *   ⑥ 被覆盖脚本实际读到的环境变量取值（见 `envSurface`）；
+ *   ⑦ UTC 日期（判据里有按 `new Date()` 比较的 review_by 期限，跨日必须失效）。
+ */
+export function computeInputKey(root = REPO_ROOT, env = process.env) {
+  const head = String(gitOut(["rev-parse", "HEAD"], root) ?? "").trim();
+  if (!head) return null; // 非 git 仓库 / 无提交 / git 不可用 ⇒ 不缓存（绝不假装命中）
+  const status = gitOut(["status", "--porcelain=v1", "-z", "--untracked-files=all"], root);
+  if (status === null) return null;
+  const covered = coveredList(root);
+  const manifest = parsePorcelainZ(status)
+    .map((e) => ({ code: e.code, path: e.path, sha256: fileDigest(join(root, e.path)) ?? "absent" }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const material = {
+    schema: CACHE_SCHEMA,
+    version: CACHE_VERSION,
+    guardSha256: fileDigest(HERE) ?? "absent",
+    selftestLibSha256: fileDigest(join(REPO_ROOT, "scripts", "lib", "guard-selftest.mjs")) ?? "absent",
+    node: process.version,
+    platform: `${process.platform}-${process.arch}`,
+    today: new Date().toISOString().slice(0, 10),
+    head,
+    covered,
+    env: envSurface(root, covered),
+    manifest,
+  };
+  return { key: sha256(JSON.stringify(material)), head, manifest };
+}
+
+/** 缓存目录：默认 node_modules/.cache/acf-guards（git 忽略），可 env 覆盖。 */
+export function cacheDir(root = REPO_ROOT, env = process.env) {
+  const override = String(env[CACHE_DIR_ENV] ?? "").trim();
+  if (override) return resolve(root, override);
+  if (existsSync(join(root, "node_modules"))) return join(root, CACHE_DIR_REL);
+  if (existsSync(join(root, "artifacts"))) return join(root, "artifacts", ".cache", "acf-guards");
+  return null; // 无处安放 ⇒ 不缓存（按 miss 跑）
+}
+
+export function cacheDisabledByEnv(env = process.env) {
+  const raw = String(env[CACHE_DISABLE_ENV] ?? "").trim();
+  if (raw === "") return false;
+  return /^(0|false|off|no)$/i.test(raw);
+}
+
+/** 缓存开关决策（纯函数）：`--selftest` 一律不读写缓存。 */
+export function cacheDecision(argv = [], env = process.env) {
+  const args = Array.isArray(argv) ? argv : [];
+  if (args.includes("--selftest")) return { enabled: false, reason: "--selftest 路径既不读也不写缓存" };
+  if (args.includes("--no-cache")) return { enabled: false, reason: "--no-cache" };
+  if (cacheDisabledByEnv(env)) return { enabled: false, reason: `${CACHE_DISABLE_ENV}=${env[CACHE_DISABLE_ENV]}` };
+  return { enabled: true, reason: "" };
+}
+
+/** 记录结构校验：任何一项不合 ⇒ 视为 miss（"读不懂"绝不当绿）。 */
+export function validCacheRecord(rec, key) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return false;
+  if (rec.schema !== CACHE_SCHEMA) return false;
+  if (rec.version !== CACHE_VERSION) return false;
+  if (typeof rec.key !== "string" || rec.key.length === 0 || rec.key !== key) return false;
+  if (typeof rec.node !== "string" || rec.node.length === 0) return false;
+  if (typeof rec.platform !== "string" || rec.platform.length === 0) return false;
+  if (rec.head !== null && (typeof rec.head !== "string" || rec.head.length !== 40)) return false;
+  if (typeof rec.createdAt !== "string" || Number.isNaN(Date.parse(rec.createdAt))) return false;
+  if (!Number.isFinite(rec.elapsedMs) || rec.elapsedMs < 0) return false;
+  if (!Array.isArray(rec.manifest)) return false;
+  const meta = rec.meta;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
+  if (!Number.isFinite(meta.covered) || meta.covered < 1) return false; // 绿 = 至少真跑过一个脚本
+  if (!Number.isFinite(meta.universe) || meta.universe < meta.covered) return false;
+  if (typeof meta.ratio !== "number" || meta.ratio < MIN_COVERAGE_RATIO) return false;
+  if (!Number.isFinite(meta.registered) || meta.registered < 0) return false;
+  return true;
+}
+
+/** 原样读记录（不校验；`--cache-status` 用它做键差异对照）。 */
+export function readCacheRecord(dir) {
+  if (!dir) return null;
+  let raw;
+  try {
+    raw = readFileSync(join(dir, CACHE_FILE), "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const rec = JSON.parse(raw);
+    return rec && typeof rec === "object" && !Array.isArray(rec) ? rec : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 命中判定：文件缺失/JSON 损坏/结构不合/键不符 ⇒ null（miss）。 */
+export function readCache(dir, key) {
+  const rec = readCacheRecord(dir);
+  return validCacheRecord(rec, key) ? rec : null;
+}
+
+function pickMeta(meta = {}) {
+  return {
+    covered: Number(meta.covered ?? 0),
+    universe: Number(meta.universe ?? 0),
+    ratio: Number(meta.ratio ?? 0),
+    registered: Number(meta.registered ?? 0),
+  };
+}
+
+/** 原子写（tmp + rename）：并发写入不会留半截 JSON。失败只是少一次复用，不是红。 */
+export function writeCache(dir, record) {
+  if (!dir) return false;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, CACHE_FILE);
+    const tmp = `${target}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", "utf8");
+    renameSync(tmp, target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 判据 + 缓存：盘点现算（缓存不参与结构判据）→ 命中复用 → 否则真跑。
+ * `cache` = `{ dir, key, head?, manifest? }` 或 `null`（禁用/不可用）。
+ */
+export function runCheck(root = REPO_ROOT, options = {}, cache = null) {
+  const inventory = inventoryProblems(root, options);
+  if (inventory.length > 0) {
+    inventory.meta = inventory.meta ?? {};
+    inventory.meta.registered = Object.keys(options.registry ?? UNCOVERED_REGISTRY).length;
+    return { errors: inventory, meta: inventory.meta, cache: { state: "skipped-red", reason: "盘点即红：缓存不参与结构/覆盖面判据" } };
+  }
+  if (cache) {
+    const hit = readCache(cache.dir, cache.key);
+    if (hit) return { errors: [], meta: pickMeta(hit.meta), cache: { state: "hit", record: hit } };
+  }
+  const t0 = Date.now();
+  const errors = check(root, options);
+  return { errors, meta: errors.meta ?? {}, cache: { state: cache ? "miss" : "off", elapsedMs: Date.now() - t0 } };
+}
+
+/** runCheck + 只在**全绿**时落盘（失败结果绝不进缓存）。 */
+export function runCheckAndCache(root = REPO_ROOT, options = {}, cache = null) {
+  const res = runCheck(root, options, cache);
+  if (cache && res.errors.length === 0 && res.cache.state === "miss") {
+    const record = {
+      schema: CACHE_SCHEMA,
+      version: CACHE_VERSION,
+      key: cache.key,
+      node: process.version,
+      platform: `${process.platform}-${process.arch}`,
+      head: cache.head ?? null,
+      createdAt: new Date().toISOString(),
+      elapsedMs: res.cache.elapsedMs,
+      manifest: Array.isArray(cache.manifest) ? cache.manifest : [],
+      meta: pickMeta(res.meta),
+    };
+    res.cache = { ...res.cache, written: writeCache(cache.dir, record), record };
+  }
+  return res;
+}
+
+const fmtS = (ms) => `${(Number(ms) / 1000).toFixed(1)}s`;
+
+/** `--cache-status`：打印目录/输入键/命中状态与"键为何变"（差异输入逐条列出）。 */
+export function cacheStatusReport(root = REPO_ROOT, env = process.env) {
+  const lines = [];
+  const decision = cacheDecision([], env);
+  const dir = cacheDir(root, env);
+  lines.push(`缓存开关：${decision.enabled ? "开" : `关（${decision.reason}）`}`);
+  lines.push(`缓存目录：${dir ?? "（不可用：node_modules/ 与 artifacts/ 都不存在）"}`);
+  lines.push(`${CACHE_DISABLE_ENV}=${env[CACHE_DISABLE_ENV] ?? "（未设置）"}`);
+  const info = dir ? computeInputKey(root, env) : null;
+  if (!info) {
+    lines.push("输入键：不可用（git 不可用 / 非仓库 / 无提交）⇒ 永不命中");
+    return lines;
+  }
+  lines.push(`输入键：${info.key}`);
+  lines.push(`基线提交：${info.head}；改动输入 ${info.manifest.length} 个`);
+  const strict = readCache(dir, info.key);
+  if (strict) {
+    lines.push(`状态：HIT（${strict.createdAt} 生成，上次耗时 ${fmtS(strict.elapsedMs)}，记录版本 schema/${strict.schema} v${strict.version}）`);
+    return lines;
+  }
+  const prev = readCacheRecord(dir);
+  lines.push("状态：MISS");
+  if (!prev) {
+    lines.push("  · 没有可复用的记录（首次/已删除/JSON 损坏）");
+    return lines;
+  }
+  if (prev.schema !== CACHE_SCHEMA || prev.version !== CACHE_VERSION) {
+    lines.push(`  · 记录版本不符：记录 schema/${prev.schema} v${prev.version} ≠ 当前 schema/${CACHE_SCHEMA} v${CACHE_VERSION}`);
+  }
+  if (prev.key !== info.key) {
+    const before = new Map((Array.isArray(prev.manifest) ? prev.manifest : []).map((e) => [e?.path, e?.sha256]));
+    const after = new Map(info.manifest.map((e) => [e.path, e.sha256]));
+    const changed = [];
+    for (const [path, sha] of after) {
+      if (!before.has(path)) changed.push(`新增 ${path}`);
+      else if (before.get(path) !== sha) changed.push(`改动 ${path}`);
+    }
+    for (const path of before.keys()) if (!after.has(path)) changed.push(`回退/消失 ${path}`);
+    // 被覆盖脚本优先展示：守卫的判据函数就在 scripts/ 下，诊断先看这一批
+    const rank = (line) => (/\sscripts\//.test(line) ? 0 : 1);
+    changed.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    lines.push(`  · 输入键变了：${changed.length} 个；基线提交 ${prev.head ?? "?"} → ${info.head}`);
+    for (const line of changed.slice(0, 20)) lines.push(`      ${line}`);
+    if (changed.length > 20) lines.push(`      …共 ${changed.length} 个`);
+  }
+  if (!validCacheRecord({ ...prev, key: info.key }, info.key)) {
+    lines.push("  · 记录结构不合（缺字段/越界）⇒ 按 miss 处理（读不懂绝不当绿）");
+  }
+  return lines;
+}
+
 function withEnv(name, value, fn) {
   const prev = process.env[name];
   if (value === undefined) delete process.env[name];
@@ -515,22 +854,229 @@ function runSelftest() {
     });
   });
 
+  // ── P3（2026-12-01）：内容哈希缓存 ──────────────────────────────────────
+  /** 缓存夹具：两个覆盖脚本，每次执行都往 runs.log 追加一行（用来数"到底起了几次子进程"）。 */
+  const cacheFixture = (deadAt = -1) => {
+    const names = ["check-cache-probe-0.mjs", "check-cache-probe-1.mjs"];
+    const body = (i) =>
+      i === deadAt
+        ? `import { appendFileSync } from "node:fs";\nfunction checkDeadCacheProbe() { return 1; }\nappendFileSync(new URL("./runs.log", import.meta.url), "x\\n");\nconsole.log("COVERAGE_CASES: 1");\n`
+        : `import { appendFileSync } from "node:fs";\nfunction checkCacheProbe() { return ${i}; }\ncheckCacheProbe();\nappendFileSync(new URL("./runs.log", import.meta.url), "x\\n");\nconsole.log("COVERAGE_CASES: 1");\n`;
+    return {
+      names,
+      files: {
+        "package.json": { scripts: {} },
+        ...Object.fromEntries(names.map((n, i) => [`scripts/${n}`, body(i)])),
+      },
+      options: { registry: {}, minUniverse: 2, covered: names },
+    };
+  };
+  const runCount = (dir) => {
+    try {
+      return readFileSync(join(dir, "scripts", "runs.log"), "utf8").split("\n").filter(Boolean).length;
+    } catch {
+      return 0;
+    }
+  };
+  const goodRecord = (key) => ({
+    schema: CACHE_SCHEMA,
+    version: CACHE_VERSION,
+    key,
+    node: process.version,
+    platform: "linux-x64",
+    head: null,
+    createdAt: new Date().toISOString(),
+    elapsedMs: 1234,
+    manifest: [],
+    meta: { covered: 90, universe: 100, ratio: 0.9, registered: 8 },
+  });
+
+  push("缓存：绿跑写盘 ⇒ 第二次命中，且覆盖率子进程一次都不再起", () => {
+    const fx = cacheFixture();
+    const repo = makeFixtureRepo(fx.files, { prefix: "liveness-cache-" });
+    const cacheTmp = mkdtempSync(join(tmpdir(), "acf-guards-cache-"));
+    try {
+      const cache = { dir: cacheTmp, key: "fixture-key", head: null, manifest: [] };
+      const first = runCheckAndCache(repo.dir, fx.options, cache);
+      must(first.errors.length === 0, `首次跑应绿，实得：${first.errors.slice(0, 2).join("；")}`);
+      must(first.cache.state === "miss" && first.cache.written === true, `首次应 miss 且写盘：${first.cache.state}/written=${first.cache.written}`);
+      const afterFirst = runCount(repo.dir);
+      must(afterFirst === 4, `2 个脚本 × 2 个入口 ⇒ 期望 4 次执行，实得 ${afterFirst}`);
+      const second = runCheckAndCache(repo.dir, fx.options, cache);
+      must(second.errors.length === 0, "命中路径也应绿");
+      must(second.cache.state === "hit", `第二次应命中，实得 ${second.cache.state}`);
+      must(runCount(repo.dir) === afterFirst, `命中后不许再起子进程：执行计数 ${afterFirst} → ${runCount(repo.dir)}`);
+      must(second.meta.covered === 2, `命中记录必须带回真数字：${JSON.stringify(second.meta)}`);
+    } finally {
+      rmSync(cacheTmp, { recursive: true, force: true });
+      repo.cleanup();
+    }
+  });
+
+  push("缓存：红跑不写盘 —— 死判据仍点名，旧绿记录原样保留（不被红覆盖）", () => {
+    const green = cacheFixture();
+    const repo = makeFixtureRepo(green.files, { prefix: "liveness-cache-red-" });
+    const cacheTmp = mkdtempSync(join(tmpdir(), "acf-guards-cache-"));
+    try {
+      const ok = runCheckAndCache(repo.dir, green.options, { dir: cacheTmp, key: "key-green", head: null, manifest: [] });
+      must(ok.cache.written === true, "预置绿记录应写盘");
+      const before = readFileSync(join(cacheTmp, CACHE_FILE), "utf8");
+      // 输入变了（= 真实场景里键本来就换了）⇒ 必须重新执行，且红结果绝不落盘
+      writeFileSync(
+        join(repo.dir, "scripts", green.names[0]),
+        `import { appendFileSync } from "node:fs";\nfunction checkNowDeadProbe() { return 1; }\nappendFileSync(new URL("./runs.log", import.meta.url), "x\\n");\nconsole.log("COVERAGE_CASES: 1");\n`,
+        "utf8",
+      );
+      const red = runCheckAndCache(repo.dir, green.options, { dir: cacheTmp, key: "key-red", head: null, manifest: [] });
+      must(red.errors.some((e) => e.includes("从未被调用")), `应点名死判据，实得：${red.errors.slice(0, 2).join("；")}`);
+      must(!red.cache.written, "红结果不许写缓存");
+      must(readFileSync(join(cacheTmp, CACHE_FILE), "utf8") === before, "旧绿记录必须原样保留");
+    } finally {
+      rmSync(cacheTmp, { recursive: true, force: true });
+      repo.cleanup();
+    }
+  });
+
+  push("缓存校验：缺字段/版本不符/键不符/JSON 损坏/结构异常 ⇒ 一律 miss", () => {
+    const dir = mkdtempSync(join(tmpdir(), "acf-guards-cache-"));
+    try {
+      const good = goodRecord("k1");
+      must(validCacheRecord(good, "k1") === true, "合法记录应通过校验");
+      must(readCache(dir, "k1") === null, "文件不存在 ⇒ miss");
+      const mutants = [
+        [{ ...good, schema: CACHE_SCHEMA + 1 }, "schema 版本不符"],
+        [{ ...good, version: CACHE_VERSION + 1 }, "判据版本不符"],
+        [{ ...good, key: "other" }, "输入键不符"],
+        [{ ...good, createdAt: "不是时间" }, "createdAt 非法"],
+        [{ ...good, elapsedMs: -1 }, "耗时非法"],
+        [{ ...good, meta: { covered: 0, universe: 100, ratio: 0.9, registered: 8 } }, "覆盖数 0（等于没跑）"],
+        [{ ...good, meta: { covered: 10, universe: 100, ratio: 0.1, registered: 8 } }, "ratio 跌破门槛"],
+        [{ ...good, meta: undefined }, "meta 缺失"],
+        [{ ...good, manifest: "oops" }, "manifest 结构异常"],
+        [{ ...good, head: "short" }, "head 结构异常"],
+        [[], "数组不是记录"],
+        [null, "null 不是记录"],
+      ];
+      for (const [mutant, why] of mutants) must(validCacheRecord(mutant, "k1") === false, `${why} ⇒ 必须判 miss`);
+      writeCache(dir, good);
+      must(readCache(dir, "k1")?.key === "k1", "合法记录应命中");
+      writeFileSync(join(dir, CACHE_FILE), '{"schema":1,"version":1,', "utf8");
+      must(readCache(dir, "k1") === null, "半截 JSON ⇒ miss");
+      writeFileSync(join(dir, CACHE_FILE), JSON.stringify({ ...good, meta: { covered: 1 } }), "utf8");
+      must(readCache(dir, "k1") === null, "缺字段 ⇒ miss");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  push("输入键：工作树内容/新增变化都换键；非 git 目录 ⇒ null（不缓存）", () => {
+    const dir = mkdtempSync(join(tmpdir(), "liveness-key-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: {} }), "utf8");
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(join(dir, "scripts", "a.mjs"), "console.log('a');\n", "utf8");
+      must(computeInputKey(dir) === null, "非 git 目录必须返回 null（按 miss 跑，绝不假装命中）");
+      const git = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      if (git("--version").status !== 0) {
+        console.log("      （本机无 git：只断言了 null 回落，未断言换键）");
+        return;
+      }
+      must(git("init", "-q").status === 0, "git init 失败");
+      git("add", "-A");
+      git("-c", "user.email=a@b.c", "-c", "user.name=acf", "commit", "-q", "-m", "init");
+      const k1 = computeInputKey(dir);
+      must(k1 && typeof k1.key === "string" && k1.key.length === 64, `键应是 64 位 sha256：${JSON.stringify(k1?.key)}`);
+      must(computeInputKey(dir).key === k1.key, "同一棵树两次求键必须相同");
+      writeFileSync(join(dir, "scripts", "a.mjs"), "console.log('a');\n// changed\n", "utf8");
+      const k2 = computeInputKey(dir);
+      must(k2.key !== k1.key, "改了被跟踪文件内容 ⇒ 键必须变（否则就是假绿口子）");
+      writeFileSync(join(dir, "scripts", "b.mjs"), "console.log('b');\n", "utf8");
+      const k3 = computeInputKey(dir);
+      must(k3.key !== k2.key, "新增未跟踪文件（输入面变了）⇒ 键必须变");
+      must(k3.manifest.some((e) => e.path === "scripts/b.mjs"), `未跟踪新增必须进 manifest：${JSON.stringify(k3.manifest)}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  push("缓存开关：--no-cache / env / --selftest 三条关闭路径；目录可 env 覆盖", () => {
+    must(cacheDecision([]).enabled === true, "默认应启用");
+    must(cacheDecision(["--no-cache"]).enabled === false, "--no-cache 必须关闭");
+    must(cacheDecision(["--selftest"]).enabled === false, "--selftest 不许碰缓存");
+    must(cacheDecision([], { [CACHE_DISABLE_ENV]: "0" }).enabled === false, "env=0 必须关闭");
+    must(cacheDecision([], { [CACHE_DISABLE_ENV]: "0" }).reason.includes(CACHE_DISABLE_ENV), "关闭原因必须可读");
+    must(cacheDecision([], { [CACHE_DISABLE_ENV]: "1" }).enabled === true, "env=1 不应关闭");
+    must(cacheDecision(["--no-cache", "--selftest"]).enabled === false, "组合也必须关闭");
+    const overridden = cacheDir(REPO_ROOT, { [CACHE_DIR_ENV]: "artifacts/.cache/probe" });
+    must(overridden === resolve(REPO_ROOT, "artifacts/.cache/probe"), `env 覆盖未生效：${overridden}`);
+    const bare = mkdtempSync(join(tmpdir(), "acf-no-dirs-"));
+    try {
+      must(cacheDir(bare, {}) === null, "既无 node_modules 又无 artifacts ⇒ null（不缓存）");
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  push("CLI：--cache-status 只读诊断（exit 0，打印目录/输入键，不跑判据）", () => {
+    const r = runGuard(HERE, { args: ["--cache-status"], env: { [CACHE_DISABLE_ENV]: "" }, timeoutMs: 30_000 });
+    expectExit(r, {
+      code: 0,
+      contains: ["缓存目录", "输入键", CACHE_DISABLE_ENV],
+      absent: ["死判据守卫通过"],
+      withinMs: 30_000,
+      label: "CLI --cache-status",
+    });
+  });
+
   const failed = reportCases(cases, { title: "check-guard-liveness selftest" });
   process.exit(failed === 0 ? 0 : 1);
 }
 
-function main() {
-  const errors = check(REPO_ROOT);
-  const meta = errors.meta ?? {};
-  if (errors.length === 0) {
+function main(argv = process.argv.slice(2)) {
+  if (argv.includes("--cache-status")) {
+    for (const line of cacheStatusReport(REPO_ROOT)) console.log(line);
+    return 0;
+  }
+  const decision = cacheDecision(argv);
+  let cache = null;
+  let skipReason = decision.reason;
+  if (decision.enabled) {
+    const dir = cacheDir(REPO_ROOT);
+    if (!dir) {
+      skipReason = "没有可写的缓存目录（node_modules/ 与 artifacts/ 都不存在）";
+    } else {
+      const info = computeInputKey(REPO_ROOT);
+      if (!info) skipReason = "取不到输入键（git 不可用 / 非仓库 / 无提交）";
+      else cache = { dir, key: info.key, head: info.head, manifest: info.manifest };
+    }
+  }
+  const res = runCheckAndCache(REPO_ROOT, {}, cache);
+  const meta = res.meta ?? {};
+  if (res.errors.length === 0) {
     console.log(
       `✔ 死判据守卫通过：${meta.covered}/${meta.universe} 个脚本（${((meta.ratio ?? 0) * 100).toFixed(1)}% ≥ 60%）` +
         `的判据函数在执行期间全部被调用（V8 覆盖率 count>0）；未覆盖登记 ${meta.registered ?? 0} 条。`,
     );
+    if (res.cache.state === "hit") {
+      const rec = res.cache.record;
+      console.log(
+        `   ↩ 内容哈希缓存命中（输入键 ${cache.key.slice(0, 12)}，复用 ${rec.createdAt} 的结论，省 ~${fmtS(rec.elapsedMs)}；` +
+          `--no-cache 或 ${CACHE_DISABLE_ENV}=0 可强制重跑）`,
+      );
+    } else if (res.cache.state === "miss" && res.cache.written) {
+      console.log(`   ⤓ 内容哈希缓存已写入（输入键 ${cache.key.slice(0, 12)}；${cache.manifest.length} 个改动输入；本段 ${fmtS(res.cache.elapsedMs)}）`);
+    } else if (res.cache.state === "miss") {
+      console.log(`   ℹ 结果未能写入缓存（目录不可写：${cache.dir}）—— 不影响判据`);
+    } else {
+      console.log(`   ⊘ 内容哈希缓存未启用（${skipReason || "未启用"}）`);
+    }
     return 0;
   }
-  console.error(`✘ 死判据守卫：${errors.length} 项（覆盖 ${meta.covered ?? 0}/${meta.universe ?? "?"}）`);
-  for (const e of errors) console.error(`   · ${e}`);
+  console.error(`✘ 死判据守卫：${res.errors.length} 项（覆盖 ${meta.covered ?? 0}/${meta.universe ?? "?"}）`);
+  for (const e of res.errors) console.error(`   · ${e}`);
+  if (cache && res.cache.state !== "skipped-red") {
+    console.error(`   ✘ 本次红结果不写缓存（缓存里只保存"全绿"的结论），旧记录原样保留`);
+  }
   return 1;
 }
 

@@ -923,6 +923,41 @@
       "reason": "方案卡执行节奏的联合字面量（once/hourly/daily/weekly/monthly），后端 openapi 无同名 schema，纯前端入参视图模型。",
       "owner": "arch-core",
       "review_by": "2026-12-15"
+    },
+    {
+      "file": "apps/admin-web/src/api/backlog.ts",
+      "name": "BacklogRowCache",
+      "reason": "R4（web-runtime-round2）客户端行缓存：按 id 复用轮询结果，纯前端状态，后端无对应 DTO。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/backlog.ts",
+      "name": "BacklogCacheInput",
+      "reason": "R4 缓存入参视图模型（rows + ids），仅前端使用。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/backlog.ts",
+      "name": "BacklogRowCacheResult",
+      "reason": "R4 缓存出参（hit/miss 与新请求的行集合），仅前端使用。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/backlog.ts",
+      "name": "BacklogProbeSnapshot",
+      "reason": "R4 探测快照视图模型（count/ids/truncated），纯前端，后端无同名 schema。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/backlog.ts",
+      "name": "BacklogProbeOptions",
+      "reason": "R4 探测函数入参（read/currentCount/isHidden/onCountChanged），纯前端回调契约。",
+      "owner": "lead",
+      "review_by": "2027-01-31"
     }
   ]
 }

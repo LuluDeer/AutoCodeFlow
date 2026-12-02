@@ -604,7 +604,14 @@ export function analyzeReadLines(text) {
     ) {
       continue;
     }
-    const isTemp = tempNames.size > 0 && lineMentionsAnyName(line, tempNames);
+    // `__dirname`/`__filename` 派生的路径永远是**本仓内**文件：出现它们就
+    // 不可能读临时产物（典型：spec 读同目录实现源码 artifacts.ts）。不加这条
+    // 时，`derivedNames` 的变量名传播会把同名字符串误判成 temp 产物。
+    const isTemp =
+      !line.includes("__dirname") &&
+      !line.includes("__filename") &&
+      tempNames.size > 0 &&
+      lineMentionsAnyName(line, tempNames);
     const isDep = depNames.size > 0 && lineMentionsAnyName(line, depNames);
     for (const q of line.match(/['"`]([^'"`\n]+)['"`]/g) ?? []) {
       const lit = q.slice(1, -1).trim();

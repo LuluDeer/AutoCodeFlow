@@ -67,6 +67,9 @@
 | [design/agent-and-deployment/](design/agent-and-deployment/README.md) | Agent 与部署设计（14 篇，含执行器 GUI 跨平台） |
 | [design/desktop-self-contained-runtime/](design/desktop-self-contained-runtime/DESIGN.md) | 桌面端自包含运行时 |
 | [design/python-task-upload-and-multiversion/](design/python-task-upload-and-multiversion/) | Python 任务上传与多版本 |
+| [design/console-redesign-2026-11.md](design/console-redesign-2026-11.md) | **中台「执行总览 / 工作台」全面重构设计稿（2026-11）**：重构前取证、版式与组件/样式裁决（已定稿，实现中）——`/dashboard` 与 `/workbench` 两页及其子组件，实现与本文冲突时改实现 |
+| [design/dashboard-contract.md](design/dashboard-contract.md) | **执行总览（/dashboard）行为契约与测试钉子清单**：只读探查产出的「可删 / 必留 / 会连锁红」基线，含路由注册、页面根、样式入口与实测测试数字 |
+| [design/workbench-contract.md](design/workbench-contract.md) | **工作台（/workbench）行为契约与测试钉子清单**：UI 重构期间「不许碰坏」的清单（文件路径、i18n 动态键登记、e2e 与守卫覆盖口径） |
 | [requirements/](requirements/python-task-upload-and-multiversion/REQUIREMENTS.md) | 需求文档（Python 任务上传与多版本） |
 | [../design-system/brand/](../design-system/brand/README.md) | 品牌视觉资产：标志 / README 首图 / 架构图 / 桌面图标的生成方式与色板约束 |
 
@@ -107,6 +110,9 @@
 | [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | 跨会话交接与状态快照 |
 | [feature-dev-workflow.md](feature-dev-workflow.md) | 新功能开发 checklist |
 | [audit-playbook.md](audit-playbook.md) | **常态化审计/优化编排手册**（每轮按同一条流水线推进：体检 → 选题 → 只读并发审计 → 主控复核 → 修复+反证 → 全量门禁） |
+| [audit/optimization-2026-12-01/README.md](audit/optimization-2026-12-01/README.md) | **2026-12-01 全仓优化审计索引**：api/web/executor 性能、死代码、正确性安全、测试体系 6 篇报告 + 本轮已落地修复与复查命令 |
+| [ui-audit/FINAL.md](ui-audit/FINAL.md) | **全中台 UI 审计 · 收口报告（2026-12-01）**：最终验收数字（296/296 浏览器审计行、前端单测、tsc、i18n、体量棘轮）与未达标项 |
+| [ui-audit/summary.md](ui-audit/summary.md) | 全中台 UI 审计 · 浏览器审计摘要（37 页 × 4 视口 × 2 主题 = 296 次访问；逐判定项失败行计数与明细） |
 | [VERIFY-MATRIX.md](VERIFY-MATRIX.md) | 真机验证矩阵（按变更类型必跑） |
 | [arch-28-workspace-evaluation.md](arch-28-workspace-evaluation.md) | **ARCH-28 评估报告**（内部参考）：monorepo 独立 lockfile / no-hoisting 现状量化与 workspace / turbo 二期评估 |
 | [ARCH-28b-turbo-adoption.md](ARCH-28b-turbo-adoption.md) | **ARCH-28b 实测报告**（内部参考）：turbo 多包模式与 no-hoisting 冲突实测结论 + `check:no-hoisting` 守卫由来 |

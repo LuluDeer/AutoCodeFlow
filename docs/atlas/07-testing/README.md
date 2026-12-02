@@ -1,5 +1,5 @@
 # 测试体系总览
-> 所属: docs/atlas/07-testing · 最后核对: 2026-11-25 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-02 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
 
 > **本页数字由 `node scripts/check-atlas-counts.mjs --update` 机械维护**（它只改数字、不动文字）。
 > 判据带 **±5% 容差**（`--tolerance`，默认 5%；`--tolerance 0` 恢复旧的精确相等）：偏差超容差才红。
@@ -23,12 +23,12 @@
 
 | 层 | 位置 | 规模（2026-11-25 静态核实） | 运行命令 |
 |---|---|---|---|
-| admin-api 单测 | `apps/admin-api/src/**/__tests__`（589 个 `*.spec.ts`） | jest，`it/test` 8830 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
+| admin-api 单测 | `apps/admin-api/src/**/__tests__`（607 个 `*.spec.ts`） | jest，`it/test` 9106 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（6 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
-| executor-node | `apps/executor-node/src`（68 个 `*.spec.ts`） | jest，`it/test` 1233 处（静态） | `npm run test:node` |
-| executor-python | `apps/executor-python/tests/`（74 个 `test_*.py`） | pytest，`def test_` 1099 个（静态；另有 142 处 `async def test_` 未计入此列） | `npm run test:python` |
-| admin-web | `apps/admin-web/src/__tests__/`（392 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
-| packages（JS） | acf-cli 17 文件 / mcp-server 12 文件 / node-sdk 6 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
+| executor-node | `apps/executor-node/src`（69 个 `*.spec.ts`） | jest，`it/test` 1303 处（静态） | `npm run test:node` |
+| executor-python | `apps/executor-python/tests/`（75 个 `test_*.py`） | pytest，`def test_` 1139 个（静态；另有 142 处 `async def test_` 未计入此列） | `npm run test:python` |
+| admin-web | `apps/admin-web/src/__tests__/`（423 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
+| packages（JS） | acf-cli 19 文件 / mcp-server 12 文件 / node-sdk 6 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
 | registry-pypi | `apps/registry-pypi/tests/` | pytest，164 个 `def test_` | `npm run test:pypi` |
 | 契约测试 | [contract-and-selftest.md](contract-and-selftest.md) | 四端共享 `contract.json` | 随各包测试运行 |
@@ -44,14 +44,14 @@
 采样时点 2026-11-25，工作区在动，数字会跟着变，请以命令输出为准）：
 
 ```bash
-find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 589
-grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 8830
-find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 68
-grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1233
-ls apps/executor-python/tests/test_*.py | wc -l                                             # 74
-grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1099（async def 另 142）
-find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 392
-find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 17
+find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 607
+grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9106
+find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 69
+grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1303
+ls apps/executor-python/tests/test_*.py | wc -l                                             # 75
+grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1139（async def 另 142）
+find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 423
+find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 19
 find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 12
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 6
 grep -rhoE '^\s*def test_' apps/registry-pypi/tests | wc -l                                 # 164
@@ -79,14 +79,16 @@ ls scripts/*selftest* | wc -l                                                   
 | `npm run typecheck:all` / `lint:all` | 类型 / 规范（executor-node 的 `lint:node` 显式跳过，ARCH-20） |
 | `bash scripts/e2e-full.sh` | 全链 e2e 编排（`SKIP_DOCKER=1` 复用外部 PG/Redis），见 [e2e-testing.md](e2e-testing.md) |
 
-## CI 里的测试相关 job（ci.yml 实测 38 个 job）
+## CI 里的测试相关 job（ci.yml 实测 44 个 job）
 
 | job | 内容 |
 |---|---|
-| `admin-api-test` | typecheck + lint + `npm test -- --coverage` + 迁移 + e2e（`--runInBand`） |
+| `admin-api-test` | `typecheck` → `typecheck:specs`（**spec 唯一类型门**，见下节）→ lint → jest 四分片（转译模式）+ 迁移 + e2e（`--runInBand`） |
 | `admin-api-migrations` | 空库全迁移链 + 二跑幂等守卫；月度（schedule）追加实体/迁移漂移检查与 revert 演练 |
 | `executor-node-test` / `acf-cli-test` / `mcp-server-test` / `autocodeflow-node-sdk-test` | 各包 build/typecheck + 测试（node-sdk 带 coverage） |
-| `admin-web-build` / `windows-admin-web` | lint + build（admin-web 的 vitest 不在 CI） |
+| `admin-web-build` / `windows-admin-web` | `admin-web-build`：lint + i18n 守卫 + `tsc -b` + `vite build`，把 `dist/` 上传成 `admin-web-dist` artifact（**不再跑 vitest**）；`windows-admin-web`：同一份 lint + build 的 Windows 侧口径 |
+| `admin-web-test` | **PR 门**：vitest 四分片（`--shard=N/4`，matrix `shard: [1,2,3,4]`），下载 `admin-web-dist` 后 `npx vitest run --shard=N/4 --maxWorkers=4`；不带 coverage（见下节「admin-web 分片」） |
+| `admin-web-coverage` | **develop push / 手动门**：下载 `admin-web-dist` → `npm test -- --coverage`（全量一遍，唯一致覆盖率门 `72/68/62/74` 的 job） |
 | `executor-python-test` / `autoflow-sdk-python-test` / `python-packages-test` / `registry-pypi-test` | pytest（python 3.12；python-packages-test 为 http/notify/db/ai 四包矩阵） |
 | `windows-node-tests` | windows-latest 上 executor-node / acf-cli / mcp-server 单测（Windows 兼容基线，R15-3.5） |
 | `e2e-full` | ubuntu 全链（legacy 三份 spec：`e2e-full.spec.js` 48 例 + `e2e-python-executor` 1 例 + `e2e-ui09-mobile` 2 例 = 51 例；PG/Redis 由 services 提供，`SKIP_DOCKER=1`）。⚠️ step 名仍写 `Run 48-case full-chain e2e`——48 只是首份 spec 的数，三份合计 51；同 job 头注释在 Windows 侧又写「29 例」，读 CI 文案请以本表为准 |
@@ -101,10 +103,143 @@ ls scripts/*selftest* | wc -l                                                   
 
 schedule（每月 1 日 03:20 UTC）触发时主套件旁路，仅跑迁移演练与冒烟（QA-08）；同分支旧跑自动取消（concurrency）。
 
+## admin-api 单测：转译模式与类型门分工（2026-12-02 起）
+
+`apps/admin-api` 的 630+ 个 spec 曾走 ts-jest **逐文件完整类型检查**——这是本仓 `check:*` 之外最大的单笔测试成本（[审计 §3.1](../../audit/optimization-2026-12-01/test-suite.md)）。现改为**只转译**，类型检查由 `npm run typecheck:specs` 独立承担。
+
+| 位置 | 最终形态 | 为什么这么定 |
+|---|---|---|
+| `apps/admin-api/package.json` 的 `jest` 段 | 仍是**唯一** jest 配置（本工程**没有** `jest.config.js`）：`transform` = `["ts-jest", { "tsconfig": "tsconfig.jest.json" }]` | 同一个 ts-jest，只换编译入口；`rootDir: src`、`roots`、`testRegex`、`transformIgnorePatterns`、`collectCoverageFrom`、`coverageThreshold`、`setupFiles`、`maxWorkers: 4` 全部一字未动 |
+| `apps/admin-api/tsconfig.jest.json`（新） | `extends: ./tsconfig.json` + `isolatedModules: true` + **`rootDir: "."`** + `declaration: false` + `incremental: false` | ts-jest 对 `isolatedModules` 只认 **tsconfig**（写在 transform 里会告警）；独立文件避免污染 `tsconfig.json`（构建）与 `tsconfig.spec.json`（类型检查）。`module: commonjs` / `target` / `emitDecoratorMetadata` / `experimentalDecorators` / `esModuleInterop` / `sourceMap` 全部继承 ⇒ 模块解析与改造前逐字相同（本工程无 `baseUrl`/`paths`） |
+| `npm run typecheck:specs` | 不变：`tsc -p tsconfig.spec.json --noEmit`（`include: src/**/*.ts`，含全部 spec） | jest 不再查类型，这条就成了 spec 层唯一的类型判据 |
+| `npm run test:full`（新） | `typecheck:specs && test` | 「本地一键全绿」必须把类型门也跑掉，否则 jest 绿 ≠ 类型正确 |
+| `.github/workflows/ci.yml` 的 `admin-api-test` | `typecheck:specs` 有显式 step name，**排在 jest 分片之前**，并注明「不得降级为 continue-on-error」 | 类型错要在分片开跑前就点名 `file:line`，而不是等分片跑完从「某片有个 suite 没运行」里猜（R117 记录的假绿形态） |
+
+> **`rootDir: "."` 是承重项，不要「清理」掉**：TypeScript 6 起，`extends` 带 `declaration`/`outDir` 而本文件只覆盖单文件编译面时，ts-jest 读配置会直接
+> `error TS5011: The common source directory of 'tsconfig.jest.json' is './test'. The 'rootDir' setting must be explicitly set…`
+> ⇒ 634 个 suite **全部**「Test suite failed to run」，一条用例都不跑（2026-12-02 实测踩到并修复）。写 `"."` 即 `apps/admin-api` 根。
+
+**实测**（本机 16 核 / 12 GB，`--maxWorkers=4`；两种模式**背靠背**跑在同一棵树上，634 个 suite 文件 / 10,155 个用例）
+
+| 口径 | 类型检查模式（改造前等价配置） | 转译模式（现状） | 差 |
+|---|---|---|---|
+| 全量墙钟 | **165.3 s** | **76.4 s** | −54%（2.16×） |
+| 各 suite 耗时之和 | **615.3 s** | **292.3 s** | −52%（2.10×） |
+| 峰值 RSS | 1.63 GB | 1.35 GB | −17% |
+| suite / 用例 | 632 passed + 2 skipped（634）/ 10,146 passed + 9 skipped（10,155） | **逐字相同** | 0 |
+| 覆盖率门（`jest --coverage`） | **587.9 s** | **126.4 s** | −78%（4.65×） |
+| 覆盖率 stmts / branch / funcs / lines | 91.24 / 80.40 / 86.36 / 92.43 | 91.25 / 78.22 / 86.36 / 92.44 | 见「两个副作用」 |
+
+> 基线口径怎么来的：工作区里的改造**没有回退**（改造已落地）。「改造前」用一个写在 `/tmp`、只把 `transform` 指回 `tsconfig.json` 的等价 config 复现（其余字段逐字照抄 package.json 的 jest 段）。
+> 墙钟对并行会话敏感：同一份「类型检查模式」全量在外部有其它切片同时跑全量时测到过 466 s / 232 s，**只有背靠背那一对可比**（比值稳定在 2.1–2.2×）。
+
+### 两个必须盯着的副作用
+
+1. **装饰器元数据没退化（这曾是最大风险项）**：`emitDecoratorMetadata` 在单文件转译下照旧产出。
+   `src/modules/task/__tests__/execution-query.dto.spec.ts` 断言 `Reflect.getMetadata("design:paramtypes", TaskController.prototype, "executions")[1] === TaskExecutionsQueryDto`；
+   `src/common/interceptors/timeout.interceptor.spec.ts` 断言 `Reflect.getMetadata(SKIP_TIMEOUT_KEY, FixtureController.prototype.exempted)` 命中。
+   两者在转译模式下通过，全仓 210 处 `Test.createTestingModule`（2026-12-02 实测）也全绿（Nest 的构造器注入正是读 `design:paramtypes`）。
+2. **分支覆盖率读数变了（80.40 → 78.22，−2.18 pt）**：istanbul 插的是**转译后**的 JS，单文件转译与整体 program 在 helper 生成/导入省略上不完全一致，计到的分支数因此不同。
+   用例与断言一条没少（10,146 passed 逐字相同），仍高于阈值 `branches 76`（余量 2.22 pt）——**若哪天要抬阈值，先确认按哪种模式的读数抬**。
+
+### 类型错的发现点变了（分工的代价，别误判成 flake）
+
+- jest 绿 ≠ 类型正确：只跑 `npm test` 会漏掉 `typecheck:specs` 才抓得到的错，故有 `npm run test:full`。
+- CI 顺序固定为 `typecheck → typecheck:specs → lint → jest 分片`：类型错在**分片开跑前**红，且直接点名 `file:line`——比改造前「某片里有个 suite failed to run、用例按 0 计」更早更准。
+- `typecheck:specs` 抓不到、jest 也不再报的残余面：`const enum` / `export =` / 命名空间合并这类**合法 TS、但转译期语义有差**的写法（实测 `apps/admin-api/src` 下 0 处 `const enum`，唯一命中是变量名 `enumValues`）。新增这类语法只能靠评审 + 运行时用例兜住。
+- **语法**错仍在 jest 里红（`Test suite failed to run`），不会静默。
+
+### 反证（分工真的生效）
+
+临时在 `apps/admin-api/src/common/interceptors/timeout.interceptor.spec.ts` 写 `const __TC_PROBE: number = "not-a-number";`：
+
+| 命令 | 结果 |
+|---|---|
+| `npm run typecheck:specs` | **exit 2**，`timeout.interceptor.spec.ts(26,7): error TS2322: Type 'string' is not assignable to type 'number'.` |
+| `jest --runTestsByPath src/common/interceptors/timeout.interceptor.spec.ts` | **exit 0，8 passed**（suite 绿——jest 已不查类型） |
+| 同一份代码 + 类型检查模式等价 config | **exit 1**，`Test suite failed to run` + TS2322 |
+
+随后还原（`git diff` 为空）。
+
+### 复现命令
+
+```bash
+cd apps/admin-api
+# 转译模式（当前仓库形态）
+npx --node-options="--experimental-vm-modules --max-old-space-size=4096" jest --maxWorkers=4
+# 类型检查模式（改造前等价；配置只写 /tmp，不动仓库）
+cat > /tmp/jest.tc.config.js <<'JS'
+const pkg = require('/data/project/AutoCodeFlow/apps/admin-api/package.json');
+const root = '/data/project/AutoCodeFlow/apps/admin-api';
+const abs = (v) => (typeof v === 'string' ? v.replace('<rootDir>', root + '/src') : v);
+module.exports = {
+  ...pkg.jest,
+  rootDir: root + '/src',
+  roots: pkg.jest.roots.map(abs),
+  setupFiles: pkg.jest.setupFiles.map(abs),
+  transform: { '^.+\\.(t|j)s$': ['ts-jest', { tsconfig: root + '/tsconfig.json' }] },
+};
+JS
+npx --node-options="--experimental-vm-modules --max-old-space-size=4096" jest --config /tmp/jest.tc.config.js --maxWorkers=4
+# 类型门
+npm run typecheck:specs
+```
+
+## admin-web：构建与测试拆开 + 四分片（2026-12-02 起）
+
+改造前 `admin-web-build` 是 `lint → i18n → build → npm test -- --coverage` 一条龙串行（[审计 P2](../../audit/optimization-2026-12-01/test-suite.md)：vitest 段实测 360 s，CI 墙钟约 20 min）。现拆成三个 job，**判据一条不少、测试内容与 vitest 配置一字未改**：
+
+| job | 触发 | 做什么 |
+|---|---|---|
+| `admin-web-build` | 非 schedule（原样） | lint / i18n 守卫 / `tsc -b` + `vite build`；上传 `admin-web-dist`（整包 dist，`if-no-files-found: error`）+ 保留原有 `admin-web-sourcemaps`（30 天）归档 |
+| `admin-web-test` | **`pull_request`** | matrix `shard: [1,2,3,4]`，下载 `admin-web-dist` 到 `apps/admin-web/dist` 后跑 `npx vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=4`。**不跑 coverage** |
+| `admin-web-coverage` | **`push`(develop) / `workflow_dispatch`** | 下载同一份 artifact → `npm test -- --coverage`（全量一遍），唯一执行 `coverage.thresholds` 的 job |
+
+口径与改造前一致的两点：`concurrency`（同分支旧跑自动取消）与 npm 缓存（`setup-node` 的 `cache: npm` + `apps/admin-web/package-lock.json`）都沿用；`schedule` 仍由 QA-08 旁路（build 不跑 ⇒ 两个测试 job 也不跑）。
+
+### 分片实测（本机 16 核 / 12 GB，`--maxWorkers=4`，dist 已就位）
+
+| 分片 | 文件 | 用例 | 墙钟 |
+|---|---|---|---|
+| 1/4 | 109 | **933**（全绿） | 88.8 s |
+| 2/4 | 109 | **849**（848 passed + 1 skipped） | 87.1 s |
+| 3/4 | 109 | **860**（全绿） | 90.5 s |
+| 4/4 | 109 | **880**（全绿） | 93.2 s |
+| **合计/并集** | **436** | **3522**（3521 + 1 skipped） | 最大片 93.2 s |
+| 对照：同树全量一次 | **436** | **3522**（3521 + 1 skipped） | **355.5 s** |
+
+- **并集 = 全量的证据**：4 片各自 `--reporter=json` 落盘后，`testResults[].name` 求并集 = **436 个文件**、「落在两片以上」的文件 **0 个**、全量里有而分片里没有的文件 **0 个**；用例数之和 933+849+860+880 = **3522**，与全量一次的 3522 **逐字相等**。片数内文件数 109×4 = 436 也正好铺满。
+- **为什么它天然是划分**：`vitest` 的 `BaseSequencer.shard()` 把 spec 路径的 sha1 排序后按 `calculateShardRange` 切片（`node_modules/vitest/dist` 实测源码），是按**文件**均分，不按用例数、不按耗时 ⇒ 唯一风险是不均衡，不是漏跑。
+- **不均衡度**：用例数极差 1.10×（933/849）、墙钟极差 1.07×（87–93 s）。远好于 admin-api 那组（1.67× / 1.24×），因为前端 spec 体量分布比后端均匀。
+- **墙钟收益**：单机口径 355.5 s → 93.2 s（3.8×）；CI 侧 4 核 runner 的折算值见 ci.yml 的 `timeout-minutes` 注释（本页不写没测过的 CI 数字）。
+
+### coverage 为什么不在分片里跑（实测，不是取舍偏好）
+
+`vitest run --shard=1/4 --coverage` 实测：**933 个用例全绿、109 个文件全过，但 exit 1**——
+
+```text
+ERROR: Coverage for statements (50.16%) does not meet global threshold (72%)
+ERROR: Coverage for branches   (43.89%) does not meet global threshold (68%)
+ERROR: Coverage for functions  (43.41%) does not meet global threshold (62%)
+ERROR: Coverage for lines      (52.16%) does not meet global threshold (74%)
+```
+
+原因不是抖动：`coverage.include` 是 `src/**/*.{ts,tsx}`，分片只 import 1/4 的文件，其余按 0% 进**全局分母**。所以「只在 shard 1 跑 coverage」在数学上不成立；「各片产 json 再合并」要新增 devDependency（`istanbul-merge`）并自己实现阈值比较（合并后的语义与本地单跑不同源）。**取第三条**：分片不跑 coverage，`admin-web-coverage` 在 develop push 跑一次全量 + coverage —— 零新依赖、阈值语义与改造前逐字相同，且 PR 侧的覆盖率门让位给「develop push 必跑」，与同文件 `admin-api-coverage`（`if: github.event_name == 'schedule' || github.ref == 'refs/heads/develop'`）的既有口径同源。
+
+### 复现命令
+
+```bash
+cd apps/admin-web
+npx vitest run --maxWorkers=4                                      # 全量（对照口径）
+for n in 1 2 3 4; do npx vitest run --shard=$n/4 --maxWorkers=4; done   # 四片
+npx vitest run --shard=1/4 --coverage --maxWorkers=4                # 复现上面的 exit 1
+```
+
 ## coverage 门槛（以 apps/admin-api/package.json jest 配置为准）
 
-- `coverageThreshold.global`：**branches 75 / functions 69 / lines 84 / statements 84**（%）。
+- `coverageThreshold.global`：**branches 76 / functions 81 / lines 88 / statements 87**（%）。
 - 注意：ci.yml 内注释写的是"stmts 68 / branch 58 / funcs 56 / lines 69"，**已滞后于配置**，以 package.json 为准。
+- 2026-12-02 实测（转译模式，`jest --coverage --maxWorkers=4`）：`All files 91.25 / 78.22 / 86.36 / 92.44`，四项均高于阈值。
 - 工作区最近一次本地运行的 `apps/admin-api/coverage/lcov.info` 汇总：lines 91.45%、functions 82.17%、branches 78.32%（残留产物，仅作水位参考）。
 
 ## 各文档导航

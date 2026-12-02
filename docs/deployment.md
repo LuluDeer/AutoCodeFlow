@@ -28,6 +28,7 @@
   - [/uploads/ 必须单独代理（APP-002 生产故障）](#uploads-必须单独代理app-002-生产故障)
   - [应用部署的 release 目录与 Windows 注意事项（APP-002 后续）](#应用部署的-release-目录与-windows-注意事项app-002-后续)
   - [反代 SSE/长流验证（部署前必跑，BUG-17）](#反代-sse长流验证部署前必跑bug-17)
+  - [sourcemap 排障取用与 .map 不可下载（F5）](#sourcemap-排障取用与-map-不可下载f5)
 - [裸机执行器安装（artifact 通道，第八轮 N24 根治）](#裸机执行器安装artifact-通道第八轮-n24-根治)
 - [常用运维命令](#常用运维命令)
   - [查看日志](#查看日志)
@@ -607,6 +608,70 @@ RUNNING，从而让"专用 SSE 位置的长流"有真实载体。断言 **24 项
 > 条 upstream ≈ 1000 连接）。默认镜像 `worker_connections 1024` 在 500 档可通过，
 > **更高并发（>1000 长连接）需显式调大 `worker_connections`/`worker_processes`**，
 > 否则表现为连接被拒而非应用报错。
+
+### sourcemap 排障取用与 `.map` 不可下载（F5）
+
+**结论先说**：部署形态里**没有任何一条路径能通过 HTTP 取到 `.map`**——镜像里没有这些文件，nginx 也把它们一律判 404。线上故障要还原堆栈，从**构建产物**（CI artifact 或本地 `npm run build`）里取，而不是从线上站点拉。
+
+背景：`apps/admin-web/vite.config.ts` 刻意保留 `sourcemap: 'hidden'`（产出 `.map` 但不往 bundle 里注入 `sourceMappingURL`，浏览器不会自动加载，专供排障）。代价是 `dist` 里会多出近 200 个 `.map`、合计约 26 MB（占 `dist` 的七成；实测 2026-12-01 本地产物：197 个 / 26.66 MiB / dist 37.53 MiB），而 `.map` 内容是**逐行可读的 TypeScript 源码**。此前它们被 `Dockerfile` 的 `COPY --from=builder /app/dist …` 一并打进镜像，且 nginx 的静态资产正则扩展名清单不含 `map`，于是 `/assets/index-<hash>.js.map` 落到 SPA 回退 `location / { try_files … }`，磁盘有文件即 **200** ⇒ 源码可被直接下载。
+
+现在有**两层**，任一层单独生效都够：
+
+| 层 | 位置 | 作用 |
+|---|---|---|
+| 镜像层 | `apps/admin-web/Dockerfile`：`RUN find /usr/share/nginx/html -name '*.map' -type f -delete` | 镜像内不再有 `.map`（同时也省掉约 26 MB 镜像体积） |
+| 代理层 | `apps/admin-web/nginx.conf`：`location ~ \.map$ { return 404; }` | 任何路径以 `.map` 结尾直接 404，防误挂 `dist`、防手工 `docker cp` 进运行中的容器 |
+
+> 代理层那条 location **必须写在静态资产正则之前**。nginx 的正则 location 在同一个「正则层」里按**配置出现顺序**逐个尝试、第一个匹配即胜出（不是"更具体者优先"）；一旦它被排到静态资产正则后面、而有人把 `map` 加进了那份扩展名清单，`.map` 会先被正则抢走并 `try_files $uri` 命中 → 200，防护变成死代码。`apps/admin-web/nginx.conf` 里该块带完整注释说明这条顺序约束。
+
+**验证（两条都要过）**：
+
+```bash
+# ① 线上/容器入口：任意 .map 都必须 404（把 hash 换成实际资产名）
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  http://<域名或宿主机>/assets/index-<hash>.js.map          # 期望 404
+
+# ② 镜像内不再有 map（期望输出 0）
+docker compose run --rm --entrypoint sh admin-web \
+  -c "find /usr/share/nginx/html -name '*.map' | wc -l"
+```
+
+**排障取用**（拿到 `.map` 后本地还原堆栈 / 上传到错误追踪平台）：
+
+```bash
+# 路线 A（最快）：本地或构建机全量构建。产物在 dist 里，镜像外不受上面两层影响
+cd apps/admin-web && npm run build
+ls dist/assets/*.map | wc -l                  # 与 .js chunk 数量同量级（实测 197）
+
+# 路线 B：CI artifact。本仓 admin-web-build / admin-web-lighthouse job 会执行
+# 全量 `npm run build`，但**当前没有把 dist 归档成 artifact 的步骤**——需要
+# 长期留存 sourcemap 时，在该 job 的 build 之后补一段（.github/** 不在本节
+# 改动面，按需自行添加，artifact 名与 retention 按团队口径定）：
+```
+
+```yaml
+      - name: Upload admin-web sourcemaps
+        if: always()
+        uses: actions/upload-artifact@<固定到 commit sha 的版本>
+        with:
+          name: admin-web-sourcemaps-${{ github.sha }}
+          path: apps/admin-web/dist/assets/*.map
+          retention-days: 30
+```
+
+```bash
+# 从 artifact 取回后按资产 URL 前缀上传到错误追踪平台（sentry-cli 为例，
+# 不是本仓依赖，用容器或全局安装；<...> 全部替换为实际值）
+sentry-cli sourcemaps upload \
+  --url-prefix '~/assets' \
+  --release '<release>' --dist '<dist>' \
+  apps/admin-web/dist/assets
+
+# 本地手工还原某一帧（不走平台）：页面里 .js 的相对位置 + 该 .js 同名 .map
+node -e "const fs=require('fs');console.log(fs.readFileSync('apps/admin-web/dist/assets/index-<hash>.js.map','utf8').slice(0,200))"
+```
+
+> 为什么不再"线上直接拉"：`sourcemap: 'hidden'` 的语义本来就是"产出但不公开"，靠 nginx 的路径策略来保护是拿配置当权限用——任何一次反代改写、任何一次把 `dist` 挂到别的 server 块都会重新泄漏。改成"线上根本没有文件"，这条路径就不再依赖配置正确性。代价是排障必须走构建产物：**发版时把 `.map` 一起归档**（路线 B）比事后重建更重要——`.js` 的 contenthash 只有本次构建那一份，重建出的 hash 不同，旧线上堆栈对不上新 map。
 
 ## 裸机执行器安装（artifact 通道，第八轮 N24 根治）
 

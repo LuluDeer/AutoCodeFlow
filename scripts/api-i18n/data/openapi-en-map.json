@@ -2193,5 +2193,15 @@
   "批准时刻（ISO）；旧单无记录时为 null": "Time of approval (ISO); null for legacy rows without a record",
   "consume 失败的可断言三态之一": "One of the three assertable consume-failure states",
   "已批准但未消费的卡点单；缺席/空数组不改变 pending 语义。读失败为空数组 + degraded": "Approved-but-unconsumed stalled approval; absence/empty array does not change pending semantics. Read failure yields an empty array + degraded",
-  "卡点单总数（独立 count）；读不到 ⇒ null，绝不 0": "Total stalled approvals (independent count); null when unavailable, never 0"
+  "卡点单总数（独立 count）；读不到 ⇒ null，绝不 0": "Total stalled approvals (independent count); null when unavailable, never 0",
+  "database=中台系统配置覆盖；environment=回落 .env": "database = overridden by platform system config; environment = falls back to .env",
+  "定时环境巡检开关": "Scheduled environment inspection toggle",
+  "巡检 cron 表达式": "Inspection cron expression",
+  "已持久化的巡检开关": "Persisted inspection toggle",
+  "当前生效的巡检开关": "Currently effective inspection toggle",
+  "本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization.",
+  "设置定时环境巡检开关（写入中台系统配置）": "Set the scheduled environment inspection toggle (writes to the platform system config)",
+  "读取定时环境巡检开关（中台优先 / env 兜底）": "Read the scheduled environment inspection toggle (platform config first / env fallback)",
+  "按操作动作精确过滤（枚举值，走索引快路径）": "Filter by exact action (enum value; uses the index fast path)",
+  "按操作动作子串过滤（走全表扫描，仅自由输入时使用）": "Filter by action substring (full-table scan; only for free-text input)"
 }

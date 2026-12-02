@@ -200,7 +200,7 @@
 
 ## 5. 执行总览布局
 
-```
+```text
 ┌ cx-page ───────────────────────────────────────────────────────────────────┐
 │ eyebrow 执行总览 · 数据实时           [项目范围] [7天|14天|30天] [刷新] [● 实时]│
 │ h1 执行中心                                                                │
@@ -234,7 +234,7 @@
 
 ## 6. 工作台布局
 
-```
+```text
 ┌ cxwb ──────────────────────────────────────────────────────────────────────┐
 │ 顶条：h1 工作台 + 「12 个会话 · 3 进行中」      [● 实时] [新建会话 primary] │
 │ ┌ rail 264 ────┐ ┌ center ──────────────────────┐ ┌ inspector 320 ───────┐ │
@@ -286,4 +286,4 @@
 | lead | `styles/acf-tokens.css`、`styles/console-v5.css`、`docs/design/*`、locale 两个文件 |
 | dashboard agent | `pages/DashboardPage.tsx`、`components/dashboard/*`、`components/PageHeader.tsx`（仅当必要）、`styles/dashboard-v5.css` |
 | workbench agent | `pages/WorkbenchPage.tsx`、`pages/workbench/*`、`components/workbench/*`、`styles/workbench-v5.css` |
-| verify agent | 只读 + `scripts/redesign-shots.mjs`、报告文件 |
+| verify agent | 只读 + `apps/admin-web/scripts/redesign-shots.mjs`、报告文件 |

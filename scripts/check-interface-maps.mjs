@@ -49,6 +49,7 @@
  *   --root    ：只给 selftest 用：把 fixture 树当仓库根（默认 process.cwd()）。
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join as joinPath } from "node:path";
 import { toolSourceText as sharedToolSourceText } from "./lib/mcp-tool-sources.mjs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -171,12 +172,46 @@ export function stripComments(src) {
   return out;
 }
 
-function readText(abs) {
+function readTextPlain(abs) {
   try {
     return readFileSync(abs, "utf8");
   } catch {
     return null;
   }
+}
+
+/**
+ * F1（2026-12-01）i18n 按路由分包：`locales/{zh,en}.ts` 已是 barrel，词条在
+ * `groups/*.<lang>.ts` 与 `generated/error-codes.<lang>.ts`。本守卫按文本找键，
+ * 故读取面必须跟随拆分（否则「键都在 barrel 里」会假红）。
+ */
+function readLocaleText(abs, lang) {
+  const base = readTextPlain(abs);
+  if (base === null) return null;
+  const localesDir = dirname(abs);
+  const parts = [base];
+  const pushDir = (dir, suffix) => {
+    let entries;
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of entries.sort()) {
+      if (!name.endsWith(suffix)) continue;
+      const text = readTextPlain(joinPath(dir, name));
+      if (text !== null) parts.push(text);
+    }
+  };
+  pushDir(joinPath(localesDir, "groups"), `.${lang}.ts`);
+  pushDir(joinPath(localesDir, "generated"), `.${lang}.ts`);
+  return parts.join("\n");
+}
+
+function readText(abs) {
+  if (abs.endsWith("/locales/zh.ts")) return readLocaleText(abs, "zh");
+  if (abs.endsWith("/locales/en.ts")) return readLocaleText(abs, "en");
+  return readTextPlain(abs);
 }
 
 /** 目录遍历；读不到目录时把结构错误推进 `structure`（而不是抛栈）。 */
