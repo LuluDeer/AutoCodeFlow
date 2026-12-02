@@ -305,6 +305,40 @@ function paramValue(name) {
 }
 
 const demoRoot = path.resolve(os.tmpdir(), 'acf-demo-logs');
+
+// 演示目录自身的完整性校验。**这是删除判定的根**：下面的删除分支用
+// realpath(demoRoot) 做前缀根，若 demoRoot 本身是指向别处的符号链接，realpath 会
+// 直接变成软链目标 ⇒ isInside 恒真 ⇒ 演示目录之外的文件被当成「演示文件」删掉
+// （而且 seedDemoFiles 会先往目标目录写两个 demo 文件）。
+// 双判据（缺一不可）：
+//   ① 存在时 lstat 必须不是软链——直接拒绝，报错信息最直白；
+//   ② realpath(demoRoot) 必须等于 join(realpath(tmpdir), 'acf-demo-logs')——
+//      这条连「tmpdir 自身是软链」的形态一起覆盖；同时它正是 macOS 上
+//      /var → /private/var 的放行依据（两侧都 realpath 后自然相等）。
+// 不存在则放行：随后由 mkdirSync 以**真目录**建立。
+// 这里选择**抛错**而不是 delete skipped：seedDemoFiles 的写面不受 dryRun 约束，
+// 只跳过删除仍然会污染目标目录，必须整体拒绝。
+function assertDemoRootIsReal() {
+  let stat;
+  try {
+    stat = fs.lstatSync(demoRoot);
+  } catch (err) {
+    return; // 尚不存在：后面 mkdirSync 建出来的是真目录。
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error('拒绝使用被符号链接的演示目录：' + demoRoot + ' -> ' + realpathOr(demoRoot));
+  }
+  if (!stat.isDirectory()) {
+    throw new Error('演示目录路径被非目录占用：' + demoRoot);
+  }
+  const expected = path.join(realpathOr(os.tmpdir()), 'acf-demo-logs');
+  const actual = realpathOr(demoRoot);
+  if (actual !== expected) {
+    throw new Error('演示目录解析后不是 tmpdir 下的 acf-demo-logs：' + demoRoot + ' -> ' + actual + '（期望 ' + expected + '）');
+  }
+}
+assertDemoRootIsReal();
+
 const dirParam = paramValue('dir');
 const dirValue = typeof dirParam === 'string' ? dirParam.trim() : '';
 const targetDir = path.resolve(dirValue || demoRoot);
