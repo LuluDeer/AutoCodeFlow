@@ -31,6 +31,9 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
+// C3：探测周期走 R7 的确定性抖动工厂（与 9 处轮询同源）。
+// 依赖方向：queries.ts **不** import backlog.ts，故此处反向 import 不成环。
+import { jittered } from './queries';
 
 /** `resolve` 的输入：ids 集合 + 影响行内容的额外维度。 */
 export interface BacklogCacheInput {
@@ -153,14 +156,27 @@ export function rowsUnchanged<T extends { id: string }>(
  */
 
 /**
- * 探测周期：60s。
+ * 探测周期的**基准值**：60s。
  *
- * ⚠️ 与并行切片 task-2 的 `jittered(ms, key)` 工厂（`api/queries.ts`）关系：
- * 该工厂本轮尚未落盘（`grep -r jittered apps/admin-web/src` 为空），所以这里
- * 用本地常量；合并后应改为 `jittered(60_000, 'backlog-probe')`，让多标签页/
- * 多页面的探测相位散开（当前相位与页面挂载时刻对齐，同源标签页会锁步）。
+ * C3（Round 3 收口）：实际排程周期改为 R7 的确定性抖动
+ * `backlogProbeIntervalMs()`（见下）。旧实现直接把这个常量交给
+ * `setInterval`，而它的注释自承「jittered 工厂本轮尚未落盘，合并后应改」——
+ * 工厂早已落盘，注释失效而代码没跟：多标签页/多页面的探针相位都与**挂载时刻**
+ * 对齐 ⇒ 同源标签页锁步，后端在同一个瞬间收到 N 发 `backloggedCount()`。
+ * 与 R7 修过的 9 处轮询同款口径：`base ± 20%`（48–72s），同一 key 恒定。
  */
 export const BACKLOG_PROBE_INTERVAL_MS = 60_000;
+
+/**
+ * C3：探针实际周期 = `jittered(60_000, 'backlog-probe')`，落在 [48_000, 72_000]。
+ *
+ * 为什么是函数而不是模块级常量：`jittered` 是纯确定性哈希（同一 key 恒同值），
+ * 两种写法结果一致；但用函数可以把「相位键」和「基准值」放在一处，且测试可以
+ * 直接断言而不依赖模块求值时机。每次调用同值 ⇒ 不会让定时器周期抖动重排。
+ */
+export function backlogProbeIntervalMs(): number {
+  return jittered(BACKLOG_PROBE_INTERVAL_MS, 'backlog-probe');
+}
 
 /** 探测端点返回的快照（`sessionIds` 已归一为字符串数组）。 */
 export interface BacklogProbeSnapshot {
@@ -243,7 +259,7 @@ export function startBacklogProbe(opts: BacklogProbeOptions): () => void {
 
   const timer = setInterval(() => {
     void tick();
-  }, opts.intervalMs ?? BACKLOG_PROBE_INTERVAL_MS);
+  }, opts.intervalMs ?? backlogProbeIntervalMs());
   return () => {
     stopped = true;
     clearInterval(timer);

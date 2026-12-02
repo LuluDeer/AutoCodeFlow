@@ -15,11 +15,9 @@
  *
  * 判据（卡住）见 `docs/observability/agent-stalled-criterion.md`。
  */
-import { useEffect, useState } from "react";
 import { Tag } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { agentApi } from "../api/agent";
 import PendingTakeoverBadge from "./PendingTakeoverBadge";
 import StalledBadge from "./StalledBadge";
 import BacklogBadge from "./BacklogBadge";
@@ -42,25 +40,6 @@ export function agentAttentionPath(kind: AgentAttentionKind): string {
 export function parseAgentAttention(raw: string | null): AgentAttentionKind | null {
   if (raw === "backlog" || raw === "queue-stall" || raw === "queue-idle") return raw;
   return null;
-}
-
-/** 积压 id 集合的读取（读不到 ⇒ null，不是空集合）。 */
-export function useAttentionBacklogIds(attention: AgentAttentionKind | null): string[] | null {
-  const [ids, setIds] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (attention !== "backlog" || typeof agentApi.backloggedCount !== "function") {
-      setIds(null);
-      return;
-    }
-    let alive = true;
-    setIds(null);
-    void agentApi.backloggedCount().then((r) => {
-      if (!alive) return;
-      setIds(Array.isArray(r?.sessionIds) ? r.sessionIds : []);
-    }).catch(() => { if (alive) setIds([]); });
-    return () => { alive = false; };
-  }, [attention]);
-  return ids;
 }
 
 /** 列表投影：只有积压能按 id 收窄；其余两类由 status=pending 服务端筛选。 */

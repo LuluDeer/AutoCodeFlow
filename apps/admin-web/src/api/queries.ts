@@ -476,7 +476,11 @@ export function useSchedulerStats() {
 export function useNorthStarReport(): UseQueryResult<NorthStarReport> {
   return useQuery({
     queryKey: queryKeys.northStar.report,
-    queryFn: ({ signal }) => metricsApi.getNorthStar(undefined, signal),
+    // R8（C2 补漏）：本 hook 是 5min 轮询，必须走免传输层重试通道——否则 502
+    // 期间每拍 2 发（1 次尝试 + 1 次注定再失败的 1s 重放）。与其余 11 个轮询
+    // hook 同款形态（pollingQueryOptions + pollingQueryFn），不自创第三套。
+    ...pollingQueryOptions(),
+    queryFn: pollingQueryFn((signal) => metricsApi.getNorthStar(undefined, signal)),
     refetchInterval: 5 * 60_000,
     gcTime: 10 * 60_000,
   });
@@ -563,9 +567,19 @@ export function useExecutionsList(
     refetchInterval?: number | false | (() => number | false);
   },
 ): UseQueryResult<{ items: TaskExecution[]; total: number; nextCursor?: string | null }> {
+  // R8（C2 补漏）：ExecutionsPage 传的是断流 30s 兜底周期 ⇒ 这是**轮询**查询，
+  // 必须走免传输层重试通道，否则 502 期间每拍 2 发。
+  //
+  // 判据与 `useExecutorsList` 同款：只有**确实在轮询**的观察者才登记。不传
+  // `refetchInterval`（undefined，如把本 hook 当一次性读面用的调用方）或显式
+  // `false` 时，保留用户动作的 1 次重试语义——否则首屏遇 502 就白屏。
+  const polling = options?.refetchInterval !== undefined && options.refetchInterval !== false;
   return useQuery({
     queryKey: queryKeys.executions.list(params),
-    queryFn: ({ signal }) => tasksApi.allExecutions(params, signal),
+    ...(polling ? pollingQueryOptions() : null),
+    queryFn: polling
+      ? pollingQueryFn((signal) => tasksApi.allExecutions(params, signal))
+      : ({ signal }) => tasksApi.allExecutions(params, signal),
     refetchInterval: options?.refetchInterval,
     // 列表页用户主动翻页/筛选，参数变化即视为新数据——全局 staleTime 足够
   });
@@ -665,7 +679,9 @@ export function useTaskDetail(id: string | undefined): UseQueryResult<Task> {
 export function useTaskStats(id: string | undefined): UseQueryResult<TaskStats> {
   return useQuery({
     queryKey: queryKeys.tasks.stats(id ?? ''),
-    queryFn: ({ signal }) => tasksApi.stats(id!, signal),
+    // R8（C2 补漏）：60s 轮询 ⇒ 免传输层重试（与其余 11 个轮询 hook 同款）。
+    ...pollingQueryOptions(),
+    queryFn: pollingQueryFn((signal) => tasksApi.stats(id!, signal)),
     enabled: !!id,
     refetchInterval: 60_000,
   });

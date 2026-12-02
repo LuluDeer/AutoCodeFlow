@@ -20,7 +20,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import i18n from '../i18n';
 import AgentSessionsPage from '../pages/AgentSessionsPage';
-import { BACKLOG_PROBE_INTERVAL_MS, startBacklogProbe } from '../api/backlog';
+import { backlogProbeIntervalMs, startBacklogProbe } from '../api/backlog';
 import { agentApi } from '../api/agent';
 import type { AgentSession } from '../api/agent';
 
@@ -75,13 +75,21 @@ const realSetInterval = globalThis.setInterval;
 const probeFn = agentApi.backloggedCount as unknown as ReturnType<typeof vi.fn>;
 const listFn = agentApi.list as unknown as ReturnType<typeof vi.fn>;
 
-/** 捕获页面注册的两档定时器：15s 静默拍 与 60s 探测（其余延迟走真实实现）。 */
+/**
+ * 捕获页面注册的两档定时器：15s 静默拍 与 60s 探测（其余延迟走真实实现）。
+ *
+ * C3：探测周期自 R7 抖动落地后**不再是**裸的 `BACKLOG_PROBE_INTERVAL_MS`
+ * （60_000），而是 `backlogProbeIntervalMs()` = jittered(60_000,'backlog-probe')
+ * ∈ [48_000, 72_000]。旧判据 `delay === BACKLOG_PROBE_INTERVAL_MS` 会漏掉它，
+ * 于是探针根本不被捕获（测试红）。按区间识别，并断言它确实是抖动值。
+ */
 function capturePollers(): { ticks: Array<() => void>; probes: Array<() => void> } {
   const ticks: Array<() => void> = [];
   const probes: Array<() => void> = [];
+  const probeDelay = backlogProbeIntervalMs();
   vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, delay?: number) => {
     if (delay === 15_000) { ticks.push(fn); return 0 as never; }
-    if (delay === BACKLOG_PROBE_INTERVAL_MS) { probes.push(fn); return 0 as never; }
+    if (delay === probeDelay) { probes.push(fn); return 0 as never; }
     return realSetInterval(fn as never, delay as never) as never;
   }) as never);
   return { ticks, probes };
