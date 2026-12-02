@@ -7,8 +7,11 @@
  * - 错误分类在 client 层做一次（classifyApiError），这里只负责映射退出码；
  * - 人读文案沿用 formatApiError（含后端 message 与「下一步动作」提示）；
  * - spinner 的 scope 文案由调用方传入，保持各命令既有的失败措辞。
+ *
+ * 本文件同时是**状态着色**的唯一事实源：`statusColor(kind, status)` + 一张
+ * kind→status→color 表（见下方 STATUS_COLORS）。7 个命令文件不再各写一份。
  */
-import chalk from 'chalk';
+import chalk, { type ChalkInstance } from 'chalk';
 import { writeSync } from 'node:fs';
 import { classifyApiError, formatApiError } from './client.js';
 import { classifyErrorCode, extractApiErrorInfo } from './error-code.js';
@@ -39,6 +42,231 @@ export const EXIT_CODES = {
  * exitCodeFor 统一识别，不需要每个 catch 各自判断。
  */
 export class UsageError extends Error {}
+
+/**
+ * 颜色函数类型。chalk 6 把实例类型导出为 `ChalkInstance`（同模块的 `Chalk`
+ * 是**构造器**，不能直接当类型用），这里对外统一叫 `Chalk`，调用方写
+ * `statusColor(...): Chalk` 即可。
+ */
+export type Chalk = ChalkInstance;
+
+/**
+ * 被着色的**状态域**。一个 kind = 一个后端实体的一种状态枚举，而不是一个命令：
+ * `tasks.ts` 同时渲染任务定义态（task）与执行态（execution），所以它消费两个
+ * kind；`apps.ts` 的应用行、部署行、发布行是三个不同域，也各用一个 kind。
+ * 这样「同一字符串在不同域里语义不同」就有地方表达（例：`pending` 对部署行是
+ * 「等执行器」，对审批行是「等人」——同色，但表里各有一行，可以各自改）。
+ */
+export type StatusKind =
+  | 'task'
+  | 'execution'
+  | 'deployment'
+  | 'approval'
+  | 'application'
+  | 'release'
+  | 'executor'
+  | 'agent_session'
+  | 'sop';
+
+/**
+ * 状态着色的**唯一事实源**（dead-code C-12 D2）。
+ *
+ * 背景：7 个命令文件（tasks/approval/apps/deploy/executors/agent/sop）此前各写
+ * 一份 `statusColor(s: string)`，同一状态在不同命令里颜色不同——审计实测：
+ * `running` 在 `tasks.ts` 是 cyan、在 `approval.ts` 是 green；`stopped` 在
+ * `approval.ts` 判 red、在 `apps.ts` 判 gray。同一个词两种颜色，「颜色=语义」
+ * 就不再成立，用户只能记住「哪个命令着哪个色」。
+ *
+ * ## 色板决定（PR 可评审；改色 = 改这张表，别在命令里就地改）
+ *
+ * 判据是**语义桶**，不是字符：
+ * - 进行中且健康（running / active）⇒ green
+ * - 未开始 / 排队（pending / waiting / waiting_*）⇒ yellow
+ * - 已完成（success / succeeded / released）⇒ **cyan**
+ *   为什么不绿：running 已经占了 green，「完成」也绿的话，终端里「在跑」与
+ *   「跑完了」是同一个颜色——而这两者的处置完全不同（一个要等，一个要读结果）。
+ *   cyan 保留「已完成」的确定感，又和「正在跑」一眼可分。
+ * - 失败（failed / error / timeout）⇒ red
+ * - 人主动停 / 已下线（stopped / cancelled / killed / aborted / offline）⇒ gray
+ *   为什么不红：admin-api 在 `ExecutionStatus` 注释里已钉同一口径——「KILLED /
+ *   CANCELLED **不算失败**：那是人主动停的」（task-execution.entity.ts）。gray
+ *   表达「没在跑、也没出事」，不抢 red 的注意力。
+ *
+ * 逐 kind 覆写（不为了统一而丢语义）：
+ * - `deployment.stopped` = gray：旧 `approval.ts` 判 red 是本条要修的漂移之一；
+ * - `executor.offline` = gray：旧实现判 red。离线 ≠ 故障——心跳超时只说明该
+ *   进程不在，任务是否炸由执行行自己的 failed 说；
+ * - `approval.rejected` = red：审批被拒是**业务终态失败**，与「撤回」
+ *   （`approval.cancelled` = gray）必须分开；混成一个灰，就等于把「被否」读成
+ *   「自己撤的」；
+ * - `execution.killed/cancelled` = gray，但 `execution.timeout` = red：同一个
+ *   失败/非失败分界，与后端 `FAILED_EXECUTION_STATUSES` 同源；
+ * - `agent_session.budget_exceeded` = red：预算闸门触达（轮次/令牌/墙钟/工具数）
+ *   属于「没做完就撞墙」，与 timeout 同类；
+ * - `deploying` / `upgrading` 全 CLI 统一 cyan：既不是「排队等」（yellow），也
+ *   还不到「健康在跑」（green）——3 个命令既有语义，本次不因统一而改；
+ * - `application.active` = green（旧实现走 `default → yellow`，把健康应用涂成
+ *   了「等待」色）；
+ * - `sop.draft` = yellow（旧实现**不着色**，草稿与已发布在终端里不可分）。
+ *
+ * 未列出的状态一律 gray：不再各命令各自 `default → yellow`。黄色是「等」，
+ * 不是「不认识」——不认识还涂黄，等于让新状态顶着一张「排队」的脸混进队列。
+ *
+ * 表里的状态集**逐条对齐后端枚举**（不是凭 switch 反推），对照表与来源：
+ * - task: `TaskStatus`（apps/admin-api/src/modules/task/entities/task.entity.ts）
+ * - execution: `ExecutionStatus`（…/task/entities/task-execution.entity.ts）
+ * - deployment: `DeploymentStatus`（…/application/entities/app-deployment.entity.ts）
+ * - approval: `DeploymentApprovalStatus`（同上文件）
+ * - application: `ApplicationStatus`（…/application/entities/application.entity.ts）
+ * - release: `application_versions.status`（默认 `released`，DTO 注释：released /
+ *   deploying / failed）+ 部署态（`acf app releases` 的 `deploymentStatus ?? status`）
+ * - executor: `ExecutorStatus`（…/executor/entities/executor.entity.ts）
+ * - agent_session: `AGENT_SESSION_STATUSES`（…/agent/entities/agent-session.entity.ts）
+ * - sop: `SOP_STATUSES`（…/sop/entities/sop.entity.ts）
+ * 后端枚举扩值时，`__tests__/status-color.test.ts` 的对照表断言会先红：先定色，
+ * 再改表。
+ */
+export const STATUS_COLORS = {
+  /** `acf task list/get/…` 的任务定义态（TaskStatus）。 */
+  task: {
+    active: chalk.green,
+    paused: chalk.yellow,
+    deleted: chalk.gray,
+  },
+
+  /** `acf task executions` / `--wait` 的执行行态（ExecutionStatus）。 */
+  execution: {
+    pending: chalk.yellow,
+    running: chalk.green,
+    waiting: chalk.yellow,
+    success: chalk.cyan,
+    failed: chalk.red,
+    timeout: chalk.red,
+    killed: chalk.gray,
+    cancelled: chalk.gray,
+  },
+
+  /** 部署行（`acf deploy list`、`acf app deployments`、`acf approval list` 的 Status 列）。 */
+  deployment: {
+    pending: chalk.yellow,
+    deploying: chalk.cyan,
+    upgrading: chalk.cyan,
+    running: chalk.green,
+    stopped: chalk.gray,
+    failed: chalk.red,
+    /** 历史防御值：早期服务端/网关曾把失败部署写成 `error`（旧 switch 判 red）。 */
+    error: chalk.red,
+  },
+
+  /** 审批推进态（DeploymentApprovalStatus）——`acf approval approve|reject|cancel` 的回包行。 */
+  approval: {
+    pending_approval: chalk.yellow,
+    approved: chalk.green,
+    rejected: chalk.red,
+    cancelled: chalk.gray,
+  },
+
+  /** `acf app list/get/create/update/upload` 的应用行态（ApplicationStatus）。 */
+  application: {
+    active: chalk.green,
+    deploying: chalk.cyan,
+    failed: chalk.red,
+    /** 同 deployment.error：历史防御值。 */
+    error: chalk.red,
+  },
+
+  /**
+   * `acf app releases` 的 Status 列：值是 `deploymentStatus ?? status`，即可能落
+   * 在**版本态**（released / deploying / failed）也可能落在**部署态**——故本
+   * kind 是两者的并集，不是把 deployment 抄一遍。
+   */
+  release: {
+    released: chalk.cyan,
+    deploying: chalk.cyan,
+    pending: chalk.yellow,
+    upgrading: chalk.cyan,
+    running: chalk.green,
+    stopped: chalk.gray,
+    failed: chalk.red,
+    error: chalk.red,
+  },
+
+  /** 执行器在线态（ExecutorStatus）。 */
+  executor: {
+    online: chalk.green,
+    offline: chalk.gray,
+  },
+
+  /** agent 会话态（AGENT_SESSION_STATUSES）。 */
+  agent_session: {
+    pending: chalk.yellow,
+    running: chalk.green,
+    waiting_input: chalk.yellow,
+    succeeded: chalk.cyan,
+    failed: chalk.red,
+    aborted: chalk.gray,
+    budget_exceeded: chalk.red,
+  },
+
+  /** SOP 定义态（SOP_STATUSES）。 */
+  sop: {
+    draft: chalk.yellow,
+    published: chalk.green,
+    deprecated: chalk.red,
+  },
+} as const satisfies Record<StatusKind, Record<string, Chalk>>;
+
+/**
+ * 取某个状态域下某个状态的着色函数。
+ *
+ * 语义契约（测试逐条钉住，`__tests__/status-color.test.ts`）：
+ * - 返回值**恒为**一个 chalk 着色函数（可直接 `statusColor(kind, s)(s)` 出串）；
+ * - 已知状态返回表里那一项（同一个函数引用，不是包装）；
+ * - 未知状态 / 表里没有的 status 串 ⇒ `chalk.gray`（含 `constructor` 这类
+ *   原型链键——用 `Object.hasOwn` 判，不做 `in` 判断）；
+ * - 只映射颜色，**不改文本**：调用方永远 `statusColor(k, s)(s)` 或直接
+ *   `statusColor(k, s)`（后者交给 chalk 转义），输出串与旧实现逐字相同。
+ */
+export function statusColor(kind: StatusKind, status: string): Chalk {
+  const table: Record<string, Chalk> = STATUS_COLORS[kind];
+  return Object.hasOwn(table, status) ? table[status] : chalk.gray;
+}
+
+/**
+ * 广播目标集合（`TaskExecution.broadcastTargetIds`）的终端标签。
+ *
+ * 为什么需要它：`broadcastTargetIds` 是 correctness #3 的根治列（广播一次扇出
+ * N 台执行器，身份列只能写一个值），而它**已被列表投影排除**
+ * （apps/admin-api/src/modules/task/execution-list-projection.ts：最多 1000 个
+ * uuid ≈ 37 KB/行），所以 `acf task executions` 的行内数据源要么缺列、要么得
+ * 逐条取详情（见 `--show-broadcast`）。两种情况的呈现口径必须**只有一处**，
+ * 否则「有的行 broadcast:3、有的行 3 targets、有的行空白」——同一个事实三种
+ * 写法是上一轮色板漂移（STATUS_COLORS 头注）的同型缺陷。
+ *
+ * 语义契约：
+ * - `targetCount` 是 **number（含 0）** ⇒ `broadcast:N`：
+ *   · `broadcast:3` 本次广播有 3 台执行器接单；
+ *   · `broadcast:0` **是有效信息而不是缺失**——`isBroadcast=true` 却
+ *     `broadcastTargetIds` 为空/`NULL` 的广播行真实存在（存量行、扇出无执行器
+ *     接单、超过扇出上限），它们按「没有目标集合」参与 stale sweep 的收窄判定
+ *     （scheduler.service.ts 的 `broadcastRowExclusion()`）。把它显示成 `-`
+ *     就等于让「广播了但没人接」和「这条根本不是广播」在终端里长得一样。
+ * - `null` / `undefined` / 非法数（NaN、负数、Infinity）⇒ `-`：非广播行，或
+ *   未打开开关而没有取详情——「不知道」不冒充 `broadcast:0`。
+ *
+ * 只产字符串，不着色：列宽是固定 `colWidths`（`acf task executions` 的表格
+ * 布局），把 ANSI 转义塞进单元格会让 `cli-table3` 按转义字节算宽度、整表错位。
+ */
+export function broadcastLabel(targetCount: number | null | undefined): string {
+  if (
+    typeof targetCount !== 'number' ||
+    !Number.isFinite(targetCount) ||
+    targetCount < 0
+  ) {
+    return '-';
+  }
+  return `broadcast:${targetCount}`;
+}
 
 /** spinner 的最小结构面（ora 实例天然满足），避免 ui 层反向依赖 ora。 */
 interface Failable {

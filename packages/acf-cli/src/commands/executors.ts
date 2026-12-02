@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
-import { emitError, confirmDestructive } from '../ui.js';
+import { emitError, statusColor, confirmDestructive } from '../ui.js';
 
 // Field names aligned with the Executor entity
 // (apps/admin-api/src/modules/executor/entities/executor.entity.ts)
@@ -42,12 +42,6 @@ interface Executor {
   runningExecutionIds?: string[] | null;
 }
 
-function statusColor(s: string): string {
-  if (s === 'online') return chalk.green(s);
-  if (s === 'offline') return chalk.red(s);
-  return chalk.yellow(s);
-}
-
 function heartbeatAge(ts?: string): string {
   if (!ts) return '-';
   const diff = Date.now() - new Date(ts).getTime();
@@ -75,7 +69,8 @@ function pct(v?: number | null): string {
  * · **唯一刻意的差异**：`reservedSlots` 未知时，web 回落到「已占槽位」（显示层
  *   另有 `hasInconsistentMetrics` 判据兜底），而 CLI 返回 `null` —— 因为 CLI 必须
  *   区分「算得出」与「无从算起」，否则会打印出误导性的「Running Tasks」。
- *   这条差异由 `src/__tests__/executors-metric-parity.test.ts` 的期望表钉住。
+ *   这条差异由 `src/__tests__/executors-metric-parity.test.ts` 钉住（C-12 D3 后该测试
+ *   运行时动态 import web 侧真实实现现算期望值，不再有手工冻结的快照表）。
  */
 export function actualRunningCount(
   e: Pick<Executor, 'runningTaskCount' | 'reservedSlots'>,
@@ -126,7 +121,7 @@ export function executorsCommand(): Command {
           table.push([
             e.id.slice(0, 12),
             e.appName ?? '-',
-            statusColor(e.status),
+            statusColor('executor', e.status)(e.status),
             e.address ?? '-',
             heartbeatAge(e.lastHeartbeat),
             pct(e.cpuUsage),
@@ -157,7 +152,7 @@ export function executorsCommand(): Command {
         console.log('  ID                :', e.id);
         console.log('  App Name          :', e.appName ?? '-');
         console.log('  Address           :', e.address ?? '-');
-        console.log('  Status            :', statusColor(e.status));
+        console.log('  Status            :', statusColor('executor', e.status)(e.status));
         console.log('  Type              :', e.type ?? '-');
         console.log('  Version           :', e.executorVersion ?? '-');
         console.log('  Group             :', e.groupName ?? '-');

@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { get, post, put, patch, del, ANALYZE_TIMEOUT_MS } from '../client.js';
-import { emitError, emitUsageError, UsageError, confirmDestructive } from '../ui.js';
+import { emitError, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
 
 interface Task {
   id: string;
@@ -37,6 +37,14 @@ interface Execution {
   exitCode?: number | null;
   failureReason?: string | null;
   errorMessage?: string | null;
+  // correctness #3：本次执行是不是广播快照（claim 时由 executeMode 推导）。
+  // **列表里有**（不在 EXECUTION_LIST_EXCLUDED_COLUMNS 里），是「要不要为这行
+  // 补一次详情去拿目标集合」的廉价判据。
+  isBroadcast?: boolean | null;
+  // 广播扇出目标集合（executors.id 数组）。**列表投影排除**，只有
+  // `GET /tasks/:id/executions/:execId`（详情，`findExecution` 无 select）返回；
+  // 故只有 `--show-broadcast` 下按 execId 补取时才有值。
+  broadcastTargetIds?: string[] | null;
 }
 
 interface PaginatedTasks {
@@ -122,15 +130,6 @@ export function readStdin(stream: NodeJS.ReadableStream = process.stdin): Promis
   });
 }
 
-function statusColor(s: string): string {
-  if (s === 'success') return chalk.green(s);
-  if (s === 'failed' || s === 'timeout' || s === 'killed') return chalk.red(s);
-  if (s === 'running') return chalk.cyan(s);
-  if (s === 'active') return chalk.green(s);
-  if (s === 'paused') return chalk.yellow(s);
-  return chalk.gray(s);
-}
-
 /**
  * R192-A1：数值旗标的**严格**解析器。
  *
@@ -187,7 +186,7 @@ export function tasksCommand(): Command {
           style: { head: ['cyan'] },
         });
         for (const t of data.list ?? []) {
-          table.push([t.id.slice(0, 12), t.name, t.runtime, statusColor(t.status), t.cronExpression ?? '-']);
+          table.push([t.id.slice(0, 12), t.name, t.runtime, statusColor('task', t.status)(t.status), t.cronExpression ?? '-']);
         }
         console.log(table.toString());
         console.log(chalk.gray(`Total: ${data.total}  page ${data.page}/${Math.ceil(data.total / data.pageSize)}`));
@@ -215,7 +214,7 @@ export function tasksCommand(): Command {
         console.log('  ID          :', t.id);
         console.log('  Name        :', t.name);
         console.log('  Runtime     :', t.runtime);
-        console.log('  Status      :', statusColor(t.status));
+        console.log('  Status      :', statusColor('task', t.status)(t.status));
         console.log('  Trigger     :', t.triggerType ?? '-');
         console.log('  Cron        :', t.cronExpression ?? '-');
         console.log('  Description :', t.description ?? '-');
@@ -314,7 +313,20 @@ export function tasksCommand(): Command {
     .option('-n, --limit <n>', 'Number of results', '10')
     // --json 补面（本轮 UX 统一）：对齐 task list 的 ECO-02 CI 消费面
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (id, opts: { limit?: string; json?: boolean }) => {
+    // correctness #3：广播扇出目标集合（`broadcastTargetIds`）已从**列表投影**
+    // 排除（execution-list-projection.ts：最多 1000 个 uuid ≈ 37 KB/行，一页
+    // 100 行 ≈ 3.7 MB 纯体积税），只有详情端点带它。因此有二选一：
+    //   A) 行内恒不显示（列表就是没有这个字段）、`--json` 原样 —— 零成本，
+    //      但「这条广播打了几台」只能逐条 `acf task get` 手工查；
+    //   B) 显式开关下按 execId 逐条取详情 —— 有 N+1 成本，但只在你主动要时付。
+    // 取 B：默认路径的请求数/表格布局逐字节不变（A 的全部优点保留），而「要看的
+    // 时候有一条命令能看到」。N+1 还进一步收窄成「本页 **广播** 行数」——用列表
+    // 里就有的 `isBroadcast` 判据跳过非广播行（非广播行恒为 `-`，无需详情）。
+    .option(
+      '--show-broadcast',
+      'Show the broadcast fan-out target count (broadcast:N) — costs one detail request per broadcast row',
+    )
+    .action(async (id, opts: { limit?: string; json?: boolean; showBroadcast?: boolean }) => {
       const spinner = ora('Fetching executions…').start();
       try {
         // 后端 PaginationDto 只认 page/pageSize——不发送 `limit`，
@@ -323,11 +335,38 @@ export function tasksCommand(): Command {
           pageSize: opts.limit,
           page: 1,
         });
+        // 广播目标数：只在开关打开、且非 --json 时补取（--json 的契约是「列表
+        // 响应的原样透出」，不该被本开关的额外请求改变语义或成本）。
+        const broadcastCounts = new Map<string, number>();
+        if (opts.showBroadcast && !opts.json) {
+          for (const e of data.list ?? []) {
+            if (e.isBroadcast !== true) continue;
+            const detail = await get<Execution>(`/tasks/${id}/executions/${e.id}`);
+            const ids = detail.broadcastTargetIds;
+            // 详情里 `broadcastTargetIds` 为 NULL = 广播行「没有目标集合」
+            // （存量行 / 扇出无执行器接单 / 超过扇出上限）⇒ 0，不是缺失。
+            broadcastCounts.set(e.id, Array.isArray(ids) ? ids.length : 0);
+          }
+        }
         spinner.stop();
         if (opts.json) {
           // ECO-02 同款：列表/信封形态 → 单行紧凑 JSON（与 task list --json 一致）
           console.log(JSON.stringify(data));
           return;
+        }
+        // 列宽/对齐沿用本文件既有的固定 `colWidths` + 表头 cyan：广播列**只在
+        // 开关打开时追加**，默认表格的列集合、宽度、对齐与引入本列前逐字符相同。
+        const showBroadcast = !!opts.showBroadcast;
+        const head = ['Exec ID', 'Status', 'Duration', 'Exit', 'Reason', 'Started'];
+        const colWidths = [14, 12, 12, 6, 30, 25];
+        if (showBroadcast) {
+          // 插在 Started 之前（时间保持末列）。宽度 16：`broadcast:1000` 是最长
+          // 形态（`BROADCAST_TARGET_IDS_MAX = 1_000`，executor.service.ts 的落库
+          // 封顶——超限不写、保持 NULL，故不存在 >1000 的集合），14 字符 +
+          // cli-table3 左右 padding 各 1；直接取 15 会被截成 `broadcast:10…`
+          // （真库实测，回归护栏见同批测试用例）。
+          head.splice(5, 0, 'Broadcast');
+          colWidths.splice(5, 0, 16);
         }
         const table = new Table({
           // U11: exitCode column — distinguishes "failed by callback
@@ -335,19 +374,27 @@ export function tasksCommand(): Command {
           // 2026-10 补 failureReason 列：interpreter_unavailable 这类结构化
           // 失败此前只在 --json 可见（executions 表格无原因），值班扫一眼
           // 即可分流。
-          head: ['Exec ID', 'Status', 'Duration', 'Exit', 'Reason', 'Started'],
-          colWidths: [14, 12, 12, 6, 30, 25],
+          head,
+          colWidths,
           style: { head: ['cyan'] },
         });
         for (const e of data.list ?? []) {
-          table.push([
+          const row: Array<string | number> = [
             e.id.slice(0, 12),
-            statusColor(e.status),
+            statusColor('execution', e.status)(e.status),
             e.duration ? `${e.duration}ms` : '-',
             e.exitCode ?? '-',
             e.failureReason ?? '-',
-            new Date(e.createdAt).toLocaleString(),
-          ]);
+          ];
+          if (showBroadcast) {
+            // 非广播行 / 未取到详情 ⇒ null ⇒ `-`（见 ui.broadcastLabel：
+            // 「不知道」不冒充 broadcast:0）。
+            row.push(
+              broadcastLabel(e.isBroadcast === true ? (broadcastCounts.get(e.id) ?? 0) : null),
+            );
+          }
+          row.push(new Date(e.createdAt).toLocaleString());
+          table.push(row);
         }
         console.log(table.toString());
       } catch (e: unknown) {
@@ -522,7 +569,7 @@ export function tasksCommand(): Command {
       try {
         const t = await post<Task>(`/tasks/${id}/versions/${opts.version}/rollback`);
         spinner.succeed(`Task rolled back: ${t.id}`);
-        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor(t.status)}`));
+        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
         emitError('Failed to roll back', e, { spinner });
       }
@@ -613,7 +660,7 @@ export function tasksCommand(): Command {
         if (opts.executor) body.executorId = opts.executor;
         const t = await post<Task>('/tasks', body);
         spinner.succeed(`Task created: ${t.id}`);
-        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor(t.status)}`));
+        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
         emitError('Failed to create task', e, { spinner });
       }
@@ -660,7 +707,7 @@ export function tasksCommand(): Command {
         if (opts.executor) body.executorId = opts.executor;
         const t = await patch<Task>(`/tasks/${id}`, body);
         spinner.succeed(`Task updated: ${t.id}`);
-        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor(t.status)}`));
+        console.log(chalk.gray(`  name: ${t.name}  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
         emitError('Failed to update task', e, { spinner });
       }
@@ -697,7 +744,7 @@ export function tasksCommand(): Command {
       try {
         const t = await post<Task>(`/tasks/${id}/pause`);
         spinner.succeed(`Task ${id} paused`);
-        console.log(chalk.gray(`  status: ${statusColor(t.status)}`));
+        console.log(chalk.gray(`  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
         emitError('Failed to pause task', e, { spinner });
       }
@@ -711,7 +758,7 @@ export function tasksCommand(): Command {
       try {
         const t = await post<Task>(`/tasks/${id}/resume`);
         spinner.succeed(`Task ${id} resumed`);
-        console.log(chalk.gray(`  status: ${statusColor(t.status)}`));
+        console.log(chalk.gray(`  status: ${statusColor('task', t.status)(t.status)}`));
       } catch (e: unknown) {
         emitError('Failed to resume task', e, { spinner });
       }

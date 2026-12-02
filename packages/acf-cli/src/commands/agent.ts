@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
-import { emitError } from '../ui.js';
+import { emitError, statusColor } from '../ui.js';
 
 // Field names aligned with the AgentSession entity
 // (apps/admin-api/src/modules/agent/entities/agent-session.entity.ts).
@@ -55,7 +55,7 @@ export function agentCommand(): Command {
           table.push([
             s.createdAt ? new Date(s.createdAt).toLocaleString() : '-',
             s.kind,
-            statusColor(s.status),
+            statusColor('agent_session', s.status)(s.status),
             s.title ?? '-',
             s.id,
           ]);
@@ -70,11 +70,4 @@ export function agentCommand(): Command {
     });
 
   return cmd;
-}
-
-function statusColor(s: string): string {
-  if (s === 'succeeded') return chalk.green(s);
-  if (s === 'failed' || s === 'aborted') return chalk.red(s);
-  if (s === 'waiting_input') return chalk.yellow(s);
-  return s;
 }

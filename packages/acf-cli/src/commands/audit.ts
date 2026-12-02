@@ -32,7 +32,8 @@ export function auditCommand(): Command {
   // acf audit list
   cmd.command('list')
     .description('List audit log entries (newest first)')
-    .option('--action <action>', 'Filter by action, fuzzy match (e.g. task.trigger)')
+    .option('--action <action>', 'Filter by exact action (e.g. task.trigger)')
+    .option('--action-like <pattern>', 'Filter by action substring (e.g. task)')
     .option('--resource <resource>', 'Filter by exact resource type (e.g. task)')
     .option('--user-id <n>', 'Filter by operator user id')
     .option('--username <username>', 'Filter by operator username (fuzzy match)')
@@ -47,6 +48,7 @@ export function auditCommand(): Command {
       page?: string;
       pageSize?: string;
       action?: string;
+      actionLike?: string;
       resource?: string;
       userId?: string;
       username?: string;
@@ -62,6 +64,7 @@ export function auditCommand(): Command {
           page: opts.page,
           pageSize: opts.pageSize,
           action: opts.action,
+          actionLike: opts.actionLike,
           resource: opts.resource,
           userId: opts.userId,
           username: opts.username,

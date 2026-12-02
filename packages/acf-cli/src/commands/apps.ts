@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import * as path from 'path';
 import { get, post, put, del, ANALYZE_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../client.js';
-import { emitError, emitUsageError, UsageError, confirmDestructive } from '../ui.js';
+import { emitError, emitUsageError, statusColor, UsageError, confirmDestructive } from '../ui.js';
 
 interface Application {
   id: string;
@@ -132,14 +132,6 @@ interface DeployVersionResult {
   updatedApp: UpdatedApp;
 }
 
-function statusColor(s: string): string {
-  if (s === 'running') return chalk.green(s);
-  if (s === 'stopped') return chalk.gray(s);
-  if (s === 'error' || s === 'failed') return chalk.red(s);
-  if (s === 'deploying') return chalk.cyan(s);
-  return chalk.yellow(s);
-}
-
 /** Load a JSON payload from --file (preferred) or --json. */
 async function loadJsonBody(json?: string, file?: string): Promise<unknown> {
   const fs = await import('fs/promises');
@@ -188,7 +180,7 @@ export function appsCommand(): Command {
           table.push([
             a.id.slice(0, 12),
             a.name,
-            statusColor(a.status),
+            statusColor('application', a.status)(a.status),
             a.version ?? '-',
             a.gitRepo ?? '-',
             a.gitBranch ?? '-',
@@ -217,7 +209,7 @@ export function appsCommand(): Command {
         console.log(chalk.bold('Application Details'));
         console.log('  ID          :', a.id);
         console.log('  Name        :', a.name);
-        console.log('  Status      :', statusColor(a.status));
+        console.log('  Status      :', statusColor('application', a.status)(a.status));
         console.log('  Version     :', a.version ?? '-');
         console.log('  Runtime     :', a.runtime ?? '-');
         console.log('  Git Repo    :', a.gitRepo ?? '-');
@@ -260,7 +252,7 @@ export function appsCommand(): Command {
         const body = await loadJsonBody(opts.json ?? opts.body, opts.file);
         const a = await post<Application>('/applications', body);
         spinner.succeed(`Application created: ${a.id}`);
-        console.log(chalk.gray(`  name: ${a.name}  version: ${a.version ?? '-'}  status: ${statusColor(a.status)}`));
+        console.log(chalk.gray(`  name: ${a.name}  version: ${a.version ?? '-'}  status: ${statusColor('application', a.status)(a.status)}`));
       } catch (e: unknown) {
         emitError('Failed to create application', e, { spinner });
       }
@@ -324,7 +316,7 @@ export function appsCommand(): Command {
         spinner.succeed(`Package uploaded: ${a.name}`);
         console.log(
           chalk.gray(
-            `  id: ${a.id}  version: ${a.version ?? '-'}  status: ${statusColor(a.status)}  packageUrl: ${a.packageUrl ?? '-'}`,
+            `  id: ${a.id}  version: ${a.version ?? '-'}  status: ${statusColor('application', a.status)(a.status)}  packageUrl: ${a.packageUrl ?? '-'}`,
           ),
         );
       } catch (e: unknown) {
@@ -371,7 +363,7 @@ export function appsCommand(): Command {
         }
         const a = await put<Application>(`/applications/${id}`, body);
         spinner.succeed(`Application updated: ${a.id}`);
-        console.log(chalk.gray(`  name: ${a.name}  version: ${a.version ?? '-'}  status: ${statusColor(a.status)}`));
+        console.log(chalk.gray(`  name: ${a.name}  version: ${a.version ?? '-'}  status: ${statusColor('application', a.status)(a.status)}`));
       } catch (e: unknown) {
         emitError('Failed to update application', e, { spinner });
       }
@@ -815,7 +807,7 @@ export function appsCommand(): Command {
             d.id.slice(0, 12),
             d.applicationId?.slice(0, 12) ?? '-',
             d.executorId?.slice(0, 12) ?? '-',
-            statusColor(d.status),
+            statusColor('deployment', d.status)(d.status),
             d.runMode ?? '-',
           ]);
         }
@@ -924,10 +916,12 @@ export function appsCommand(): Command {
           style: { head: ['cyan'] },
         });
         for (const r of list) {
+          // 版本态与部署态共用一个 Status 列（后端: deploymentStatus ?? status）。
+          const releaseStatus = r.deploymentStatus ?? r.status;
           table.push([
             r.version ?? '-',
             r.deployedAt ? new Date(r.deployedAt).toLocaleString() : '-',
-            statusColor(r.deploymentStatus ?? r.status),
+            statusColor('release', releaseStatus)(releaseStatus),
             String(r.deploymentCount),
             r.executorAddress ?? '-',
             r.runMode ?? '-',
