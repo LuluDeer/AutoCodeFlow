@@ -5,6 +5,58 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 1 收口 + Round 2 开工：多模块负责人编排）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。编排台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 1 收口（已提交，本机真跑）**
+- 安全 P0：执行器 `task.id` 路径穿越双端加固（`1468d77e`）——node 新增 `path-safety` 单一派生点（slug 白名单 + `.node_modules`/`.venvs` 直接子目录断言 + 删除前再断言），python 对齐同一判据；19 + 129 定向用例，含 `..`/绝对路径/分隔符反证。
+- 正确性：`log_cleanup` 官方模板 macOS realpath 前缀缺陷（`04c2df7c`）——新增 data-only 迁移 `1790000000205` 覆盖模板 config（0060 是冻结快照），删除前对候选文件 realpath 复核；33 passed。
+- 性能：tasks / all-executions keyset 的 count 与页查询并行，改 clone 分体（`fa577a28`），不再依赖 typeorm 内部同步定格时序；115 passed。
+- 运行时：executor-node pull 退避/抖动、心跳单侧抖动、flushLogs 轮次预算 + 停机超时、日志目录 0700（`ba9b4407`）。
+- 前端：SOP 会话恢复空响应收敛为可重试错误态、同 id 不回读（`2457bc36`）；dev proxy Origin 默认值改本 dev server origin，默认 `make dev` 登录不再 403。
+- 平台：`make dev` 在 stock macOS bash 3.2 下真进程修复（`81384a29`，`scripts/dev-supervisor.sh`）。
+
+**全量基线（本机，2026-12-03 03:0x）**
+- admin-api：**641 suites / 10,277 passed（2 skipped，41.3s）**，exit 0。
+- admin-web：**3,570 passed / 23 skipped（143.8s）**，exit 0。
+- executor-node：**68 suites / 2,092 passed**，3 failed（download 重定向 token / TMPDIR 断言 / interpreters 本地扫描，待归因）。
+- executor-python：**2,206 collected / 2,200 passed / 4 skipped / 2 failed**（RLIMIT_AS 在 macOS 不生效，属平台能力差异）。
+- 守卫链：**123/135 段**。12 段红已逐条归因：205 号迁移引入 4 段（迁移注册表、down() 理由、infra 文档计数、atlas 计数），macOS/Node 26 适配 4 段（conditional-writes 的 `/private/var`、response-schema / npm-audit / mcp-tool-surface 自检），文档裸路径 2 段，桌面 bundle 漂移 1 段，e2e-migration-readiness 的 `DB_HOST=postgres` 主机名 1 段。
+
+**Round 2 开工（并发预算：≤4 写 agent + 1 质量复核；全量测试串行）**
+- owner-control：迁移治理三连（PLAN-CLAIMS 注册、down() 不可逆理由、infra 计数）+ 下一控制面切片。
+- owner-platform：守卫自检 macOS/Node 26 适配（conditional-writes / response-schema / npm-audit / mcp-tool-surface / e2e-readiness）+ 文档裸路径 + 桌面 bundle 漂移。
+- owner-executor：3 个 node 失败与 python RLIMIT_AS 的归因（环境 or 真缺陷），真缺陷修、环境差异改成显式 skip 口径并留注释。
+- owner-web：新一轮运行时审计取一个真实缺陷修复（带反证）。
+- owner-quality：独立复核 + 全量基线 + 反证抽查（收口前启用）。
+
+**边界与注意**
+- 本地密钥/密码从仓库根 `.env` 读取，不向用户追问；`.env` 不入库。
+- 本轮改动**未 push**；`develop` 上 6 个提交为 Round 1 收口。
+- 守卫链里的 `check:e2e-migration-readiness` 在宿主机需要 `DB_HOST=127.0.0.1`（compose 内才是 `postgres`），Round 2 由 owner-platform 收口默认值。
+
+---
+
+## 本次交接（2026-12-03 · 开发主战场迁移到 Mac Mini：本地全栈环境搭建）
+
+**方向来源**：用户决定把开发主战场从 16 GB Ubuntu（跑测试常 OOM）迁到 32 GB Mac Mini；数据库/Docker 原在局域网 Ubuntu，本轮改为本机容器，开发期不再依赖远端。
+
+**本机环境（只写位置/版本，不写密钥值）**
+- Node 26.14.0 + npm 11.21.3（用户选择保持最新，**未降到 CI 的 11.19.0**）；Python 3.12.16（Homebrew keg-only，`~/.zshrc` 已加 `libexec/bin`）；uv 0.13.10；Docker Desktop 4.101.0（brew cask 最后一步因 sudo 密码失败，改从缓存 DMG 手动装 `/Applications/Docker.app`，CLI 路径已进 `~/.zshrc`）；CodeGraph 1.6.7 索引已建（3512 文件 / 72130 节点）。
+- **本地密钥/密码一律从仓库根 `.env` 读取**（`INITIAL_ADMIN_PASSWORD` / `JWT_SECRET` / `POSTGRES_PASSWORD` 等），`.env` 被 `.gitignore` 忽略、不入库；新会话 agent 不要向用户追问密码，直接读文件。`infra/.env` 是指向根 `.env` 的软链，让 `make infra-up` / `make dev` 能加载密码。
+- 8 个 npm 子项目已 `npm ci`，`apps/executor-python/.venv` 已用 uv 建好；环境搭建阶段无 lockfile 变更（本轮仅新增本交接段）。
+
+**验收（最高 = 真实进程内集成）**
+- `make doctor` 结论可部署（5 条 macOS 预期警告）；`npm run typecheck:all` 通过；infra PG/Redis healthy，`apps/admin-api` 迁移已跑完。
+- `npm run test:api`：639/640 套件通过；2 个 `log_cleanup` glueSource 用例失败——模板里 `fs.realpathSync(demoRoot)` 与词法 `path.resolve` 在 macOS `/var → /private/var` 下前缀不一致，属既有 macOS 特有缺陷，非环境安装问题。
+- `npm run test:web`：447/449 文件通过；`sop-from-video.test.tsx` 一条确定性失败（页面卡在"正在恢复上次会话…"），已排除本地 `.env` 影响，原因待查。
+- 未跑 `make dev` 全栈，未做浏览器真机验收。
+
+**后续**：① 待用户决定修 3 个失败用例 / 直接开发 / 全栈真机验证；② npm 11.21 的 `allowScripts` 默认跳过部分包的 install scripts，若遇原生模块报错先 `npm install-scripts approve --all` 再 `npm ci`；③ 本地 Node/npm 比 CI 新，勿提交因版本差异产生的 lockfile 变更。
+
+---
+
 ## 本次交接（2026-11-30 · V5：工作台 / 执行总览推翻重写，统一 cx 设计系统）
 
 **方向来源**：用户「中台的工作台和执行总览需要你全面推翻重构，太丑，而且信息排版布局和 UI 都不符合要求；现在换你新模型」。本轮不修旧模块，直接重写两页的**页面骨架 + 信息层级 + 视觉语言**，并先写死契约再动代码。

@@ -1,0 +1,199 @@
+{
+  "generatedAt": "2026-12-02T16:53:30.483Z",
+  "environment": "== system ==\nProductName:\t\tmacOS\nProductVersion:\t\t27.2.1\nBuildVersion:\t\t26B131\narm64\n\n== versions ==\nv26.14.0\n11.21.3\nDocker version 29.10.1, build c48360f\nDocker Compose version v5.8.1\nVersion 1.65.1\nGoogle Chrome 158.0.8127.108 \nPython 3.9.6\n\n== docker ps ==\nNAMES              STATUS                    PORTS\ninfra-postgres-1   Up 41 minutes (healthy)   127.0.0.1:5432->5432/tcp\ninfra-redis-1      Up 41 minutes (healthy)   127.0.0.1:6379->6379/tcp\n\n== ports (验收时) ==\nCOMMAND     PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME\ncom.docke 13634  zou  104u  IPv4 0x629109605bd32e5d      0t0  TCP 127.0.0.1:6379 (LISTEN)\ncom.docke 13634  zou  108u  IPv4 0xaf47144fb57a5240      0t0  TCP 127.0.0.1:5432 (LISTEN)\nnode      23051  zou   14u  IPv4 0xaa1f3e1ac8dd61d0      0t0  TCP *:5176 (LISTEN)\nnode      23711  zou   29u  IPv6 0xe2920246e8ea821f      0t0  TCP *:3105 (LISTEN)\n",
+  "doctor": {
+    "exit": 0,
+    "warningsTail": [
+      "  ✔ 磁盘可用               177 GB",
+      "  ⚠ 平台                     macOS（源码模式的 systemd 不可用——将改用 launchd/手动）",
+      "  ✔ Docker                     Docker version 29.10.1",
+      "  ⚠ 端口 5432 (postgres)     被占用（13634）——若为既有实例则复用",
+      "  ⚠ 端口 6379 (redis)        被占用（13634）——若为既有实例则复用",
+      "  ✔ 磁盘可用               177 GB",
+      "  ✔ admin-api 服务           运行中（HTTP 200）",
+      "  ✔ 依赖连通性            DB + Redis 正常",
+      "  ✔ .env 文件                已存在",
+      "  ✔ .env 必填项             全部已设置（5/5）",
+      "  ✔ JWT_SECRET 强度          64 字符",
+      "⚠ 结论：可部署，但有 3 项警告"
+    ]
+  },
+  "makeDev": {
+    "command": "make dev",
+    "exitCode": 2,
+    "failureLine": "bash: line 0: wait: -n: invalid option",
+    "tail": [
+      "[migration-lock] No migrations are pending",
+      "==> 启动所有开发服务...",
+      "# /bin/sh，旧写法里的裸 `@wait` 在那个 shell 里没有子进程可等，立即返回 0",
+      "# 孤儿化、Ctrl-C 只杀 make（端口残留）。这里用 `wait -n` 拿到第一个退出",
+      "bash: line 0: wait: -n: invalid option",
+      "wait: usage: wait [n]",
+      "make: *** [dev] Error 2"
+    ]
+  },
+  "fallbackStartup": {
+    "admin-api": "cd apps/admin-api && npm run start:dev (nest start --watch) → :3105",
+    "admin-web": "cd apps/admin-web && VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:5176 npm run dev → :5176",
+    "migrations": "[migration-lock] No migrations are pending"
+  },
+  "httpChecks": {
+    "steps": [
+      {
+        "name": "vite proxy /api/auth/login 2xx",
+        "pass": true,
+        "detail": {
+          "status": 201
+        }
+      },
+      {
+        "name": "响应含 accessToken",
+        "pass": true,
+        "detail": {
+          "tokenLen": 256
+        }
+      },
+      {
+        "name": "响应含 refreshToken",
+        "pass": true,
+        "detail": {
+          "refreshTokenLen": 257
+        }
+      },
+      {
+        "name": "/api/auth/profile 200 且身份一致",
+        "pass": true,
+        "detail": {
+          "status": 200,
+          "username": "admin",
+          "email": "admin@autoflow.local",
+          "role": "admin"
+        }
+      },
+      {
+        "name": "/api/tasks 200 且返回列表结构",
+        "pass": true,
+        "detail": {
+          "status": 200,
+          "total": 0,
+          "itemCount": 0
+        }
+      },
+      {
+        "name": "错误口令被拒 401",
+        "pass": true,
+        "detail": {
+          "status": 401
+        }
+      }
+    ]
+  },
+  "browserChecks": {
+    "base": "http://localhost:5176",
+    "startedAt": "2026-12-02T16:44:30.166Z",
+    "steps": [
+      {
+        "name": "登录页可达且渲染登录表单",
+        "pass": true,
+        "detail": {
+          "http": 200,
+          "url": "http://localhost:5176/login",
+          "title": "AutoCodeFlow 控制台 · 任务编排与执行器管理"
+        }
+      },
+      {
+        "name": "登录表单含用户名/密码/提交按钮",
+        "pass": true
+      },
+      {
+        "name": "错误口令在页面显示错误提示且仍在 /login",
+        "pass": true,
+        "detail": {
+          "alert": "用户名或密码错误",
+          "url": "http://localhost:5176/login"
+        }
+      },
+      {
+        "name": "登录后离开 /login（真实跳转）",
+        "pass": true,
+        "detail": {
+          "url": "http://localhost:5176/"
+        }
+      },
+      {
+        "name": "localStorage(autoflow-auth) 存有 accessToken",
+        "pass": true,
+        "detail": {
+          "tokenLen": 256
+        }
+      },
+      {
+        "name": "工作台页面真实渲染（workbench-page 可见 + 中文内容）",
+        "pass": true,
+        "detail": {
+          "url": "http://localhost:5176/workbench",
+          "hasHeading": true,
+          "textSample": "跳到主要内容 AutoCodeFlow 工作台 执行中心 执行总览 待办收件箱 执行记录 任务 产物库 Agent 会话 SOP 与模板 资源 系统 全部项目 A admin 管理员 AI Agent 工作台 0 个会话 · 0 个进行中 离线 发起任务 会话 0 还没有会话，先发起一句指令吧。 描述目标，Agent "
+        }
+      },
+      {
+        "name": "刷新后仍停留工作台（会话持久化）",
+        "pass": true,
+        "detail": {
+          "url": "http://localhost:5176/workbench"
+        }
+      },
+      {
+        "name": "任务列表页面可达且渲染（标题/表格或空态，无错误页）",
+        "pass": true,
+        "detail": {
+          "url": "http://localhost:5176/tasks",
+          "hasTable": true,
+          "hasEmpty": true,
+          "textSample": "跳到主要内容 AutoCodeFlow 工作台 执行中心 执行总览 待办收件箱 执行记录 任务 产物库 Agent 会话 SOP 与模板 资源 系统 全部项目 A admin 管理员 任务调度 共 0 个任务 任务模板 导入 创建任务 任务 列设置 全部状态 触发方式 最近执行 当前（未保存） 保存视图 稳定翻页 任务名称 状态 上次执行 下次执行 启用 操作 暂无任务 创建第一个任务 共 0 条"
+        }
+      },
+      {
+        "name": "浏览器控制台无未捕获异常",
+        "pass": true,
+        "detail": {
+          "consoleErrors": 1,
+          "pageErrors": 0
+        }
+      }
+    ],
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "pageErrors": [],
+    "failedRequests": [
+      "GET http://localhost:5176/api/agent/inbox/counts :: net::ERR_ABORTED",
+      "GET http://localhost:5176/api/projects :: net::ERR_ABORTED"
+    ],
+    "screenshots": [
+      "docs/audit/assets/mac-fullstack-login-2026-12-03.png",
+      "docs/audit/assets/mac-fullstack-workbench-2026-12-03.png",
+      "docs/audit/assets/mac-fullstack-tasks-2026-12-03.png"
+    ],
+    "finishedAt": "2026-12-02T16:44:33.982Z",
+    "passed": true
+  },
+  "dbSideEffects": {
+    "users": [
+      {
+        "username": "admin",
+        "email": "admin@autoflow.local",
+        "role": "admin",
+        "loginFailCount": 0
+      }
+    ],
+    "refreshTokens": 9,
+    "auditAuthLogin": 19,
+    "note": "本机 Docker infra 内 autoflow 开发库；仅种子管理员 + 登录会话/审计行，无业务数据"
+  },
+  "screenshots": [
+    "docs/audit/assets/mac-fullstack-login-2026-12-03.png",
+    "docs/audit/assets/mac-fullstack-workbench-2026-12-03.png",
+    "docs/audit/assets/mac-fullstack-tasks-2026-12-03.png"
+  ]
+}
