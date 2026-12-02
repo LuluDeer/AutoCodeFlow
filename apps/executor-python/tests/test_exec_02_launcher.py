@@ -24,6 +24,8 @@ import sandbox
 from routers import execute as execute_module
 from routers.execute import ExecuteRequest, run_task
 
+from .rlimit_platform import assert_address_space_limit  # noqa: E402  (见 tests/rlimit_platform.py)
+
 # POSIX-only 用例（真跑 rlimit/setsid、launcher 包装）：win32 无 RLIMIT 原语，
 # 也不包 launcher。win32 的 spawn kwargs 由 test_win32_spawn_kwargs_unchanged
 # 在本类宿主上直接断言（不依赖平台跳过）。
@@ -123,7 +125,12 @@ def test_task_child_gets_rlimits_and_own_session(tmp_path, monkeypatch):
     probe = json.loads(probe_lines[0][len('@PROBE@'):])
 
     assert probe['nofile'] == [256, 256]
-    assert probe['as'] == [512 * 1024 * 1024, 512 * 1024 * 1024]
+    # 平台口径（见 tests/rlimit_platform.py）：Linux 严格 512MB；macOS 内核不实现
+    # RLIMIT_AS（setrlimit 恒失败、读回 RLIM_INFINITY），此时断言「降级为无限 **且**
+    # launcher 打了 AUTOCF_LAUNCHER_WARN」——上限没生效必须留痕，不许静默。
+    assert_address_space_limit(
+        probe['as'], 512 * 1024 * 1024, launcher_output=result['logs'],
+    )
     assert probe['fsize'] == [64 * 1024 * 1024, 64 * 1024 * 1024]
     # 独立会话/进程组：pgid == sid == 自己的 pid（与执行器进程组不同）
     assert probe['pgrp'] == probe['pid']

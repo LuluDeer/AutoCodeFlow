@@ -172,3 +172,65 @@ describe('日志目录 0700 权限（第十一轮⑤）', () => {
     ).toBe('x\n');
   });
 });
+
+// ---------------------------------------------------------------------------
+// 日志**文件** 0600（Round 2 task-12 补口）
+//
+// 第十一轮⑤ 的提交说明写的是「日志目录 0700、文件 0600」，但代码里只有
+// `LOG_DIR_MODE`：三处写盘（flushLogs 的 promises.appendFile、appendLogSync、
+// 以及唯一的同步落盘入口）都没有传 mode。实测（umask 022）日志文件落成 0644
+// —— 目录 0700 挡住了「遍历进来」，但**同 UID 的另一进程/另一个执行器实例**
+// 仍可读，且把日志文件复制到别处/备份卷时 0644 会一路带出去。补口前这条断言
+// 必红（见本轮反证记录）。
+// ---------------------------------------------------------------------------
+describe('日志文件 0600 权限（Round 2 task-12）', () => {
+  const posixIt = process.platform === 'win32' ? it.skip : it;
+  let dir: string;
+  let fl: FileLoggerModule;
+
+  beforeEach(() => {
+    jest.useRealTimers();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-fl-fileperm-'));
+    fl = loadModule(dir);
+  });
+
+  afterEach(() => {
+    fl.stopLogCleanup();
+    fl.stopWorkDirCleanup();
+    fl.stopLogWriter();
+    jest.restoreAllMocks();
+  });
+
+  function fileModeOf(target: string): number {
+    return fs.statSync(target).mode & 0o777;
+  }
+
+  posixIt('appendLogSync 落盘的日志文件为 0600', () => {
+    fl.appendLogSync('exec-fperm-sync', 'x');
+    const file = path.join(dir, 'logs', fl.logDateKey(), 'exec-fperm-sync.log');
+    expect(fileModeOf(file)).toBe(0o600);
+  });
+
+  posixIt('异步 flush 路径（appendLog → flushLogs）落盘的日志文件为 0600', async () => {
+    fl.appendLog('exec-fperm-async', 'y');
+    await fl.flushLogs({ maxRounds: 10, timeBudgetMs: 5_000 });
+    const file = path.join(dir, 'logs', fl.logDateKey(), 'exec-fperm-async.log');
+    expect(fs.readFileSync(file, 'utf-8')).toBe('y\n');
+    expect(fileModeOf(file)).toBe(0o600);
+  });
+
+  posixIt('升级前已存在的 0644 日志文件在下次写入时被收紧为 0600', () => {
+    // 与目录加固同款承诺：历史文件也要收紧（否则升级只保护新文件）。
+    const dateDir = path.join(dir, 'logs', fl.logDateKey());
+    fs.mkdirSync(dateDir, { recursive: true });
+    const file = path.join(dateDir, 'exec-fperm-legacy.log');
+    fs.writeFileSync(file, 'old\n');
+    fs.chmodSync(file, 0o644);
+
+    fl.appendLogSync('exec-fperm-legacy', 'new');
+
+    expect(fileModeOf(file)).toBe(0o600);
+    // 加固不破坏内容。
+    expect(fs.readFileSync(file, 'utf-8')).toBe('old\nnew\n');
+  });
+});

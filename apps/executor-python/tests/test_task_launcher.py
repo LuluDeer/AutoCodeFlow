@@ -29,6 +29,8 @@ if sys.platform == 'win32':  # pragma: no cover - 见文件头：launcher 仅 PO
 
 import task_launcher
 
+from .rlimit_platform import assert_address_space_limit  # noqa: E402  (tests 是包，与 test_audit_fixes 的 ._pull_loop 同款相对导入)
+
 LAUNCHER = Path(task_launcher.__file__).resolve()
 
 # 子进程探针：一次性把 rlimit、会话/进程组、SIGPIPE 处置打成一行 JSON。
@@ -71,15 +73,18 @@ def test_launcher_applies_limits_and_opens_new_session():
     nofile = 256
     address_space = 512 * 1024 * 1024
     fsize = 64 * 1024 * 1024
-    probe = _probe(
-        spec={
-            'RLIMIT_NOFILE': [nofile, nofile],
-            'RLIMIT_AS': [address_space, address_space],
-            'RLIMIT_FSIZE': [fsize, fsize],
-        },
-    )
+    raw_spec = json.dumps({
+        'RLIMIT_NOFILE': [nofile, nofile],
+        'RLIMIT_AS': [address_space, address_space],
+        'RLIMIT_FSIZE': [fsize, fsize],
+    })
+    proc = _launch(raw_spec, [sys.executable, '-c', _PROBE])
+    assert proc.returncode == 0, proc.stderr
+    probe = json.loads(proc.stdout)
     assert probe['nofile'] == [nofile, nofile]
-    assert probe['as'] == [address_space, address_space]
+    # 平台口径（见 tests/rlimit_platform.py）：Linux 严格 512MB；macOS 内核不实现
+    # RLIMIT_AS，断言降级为 RLIM_INFINITY **且** launcher 打出 WARN 留痕。
+    assert_address_space_limit(probe['as'], address_space, launcher_output=proc.stderr)
     assert probe['fsize'] == [fsize, fsize]
     # setsid 生效：进程组 == 会话 == 自己的 pid（与父进程的完全不同）
     assert probe['pgrp'] == probe['pid']

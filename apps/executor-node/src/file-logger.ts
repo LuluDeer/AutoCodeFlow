@@ -18,6 +18,14 @@ import { enforceInterpreterPoolLimits } from './interpreters';
 // 导致写旧目录、读新目录的分裂。
 /** 2026-12-03（第十一轮⑤）：日志目录（含按日期子目录）的创建权限。 */
 export const LOG_DIR_MODE = 0o700;
+/** 2026-12-03（Round 2 task-12）：日志**文件**的创建权限。
+ *
+ *  第十一轮⑤ 的提交说明写的是「目录 0700、文件 0600」，但代码里只有目录那一半：
+ *  三处写盘都没传 mode，实测（umask 022）日志文件落成 **0644**。目录 0700 挡住了
+ *  「遍历进来」，但同 UID 的另一进程（另一个执行器实例 / 同机运维脚本）与任何
+ *  被复制出去的备份仍可读任务日志——而任务日志正是最可能含业务数据与凭据输出的
+ *  文件。这里补齐文件侧，语义与 python 侧 `os.chmod(..., 0o600)` 同款。 */
+export const LOG_FILE_MODE = 0o600;
 
 /** 已在本进程内加固过的目录（避免每次 append 都 chmod；热更 workDir 后新目录
  *  自然不在集合里，会重新加固）。 */
@@ -53,6 +61,38 @@ function getLogsDir(): string {
   const dir = path.join(config.workDir, 'logs');
   ensureLogDir(dir);
   return dir;
+}
+
+/**
+ * 已加固为 0600 的日志文件（进程内集合，避免每次 append 都 chmod）。
+ * 与 `hardenedLogDirs` 同构：热更 workDir 后的新文件自然不在集合里。
+ */
+const hardenedLogFiles = new Set<string>();
+
+/**
+ * 把一个**已存在**的日志文件收紧到 0600（仅属主可读写）。
+ *
+ * 为什么需要单独一步：`appendFile`/`appendFileSync` 的 `mode` 只在**文件被创建**
+ * 时生效（POSIX open(2) 语义），对升级前已落盘的 0644 旧文件完全无效。故首次
+ * 写入每个文件时补一次 chmod——与目录侧「旧 0755 目录同样收紧」的承诺对齐。
+ *
+ * 平台差异与失败姿态同 `ensureLogDir`：win32 跳过（chmod 只映射只读位），
+ * 失败只 warn 一次且不阻断写入（日志可写性优先于权限收紧）。
+ */
+function ensureLogFileMode(filePath: string): void {
+  if (process.platform === 'win32' || hardenedLogFiles.has(filePath)) return;
+  hardenedLogFiles.add(filePath);
+  try {
+    fs.chmodSync(filePath, LOG_FILE_MODE);
+  } catch (error: unknown) {
+    // 文件尚未创建（首次写入前）：不 warn——创建时的 mode 会生效。
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    logger.warn(
+      `Failed to set 0600 on log file ${filePath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
 }
 
 /**
@@ -201,7 +241,9 @@ export async function flushLogs(options: FlushLogsOptions = {}): Promise<void> {
       for (const [filePath, content] of batch) {
         try {
           await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: LOG_DIR_MODE });
-          await fs.promises.appendFile(filePath, content);
+          // mode 只在**创建**时生效（POSIX open(2)），旧文件靠 ensureLogFileMode 收紧。
+          await fs.promises.appendFile(filePath, content, { mode: LOG_FILE_MODE });
+          ensureLogFileMode(filePath);
         } catch (error: unknown) {
           logger.error(
             `Failed to append log ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
@@ -350,7 +392,9 @@ export function appendLog(executionId: string, content: string): void {
  *  content on disk immediately (tests, read-back helpers). */
 export function appendLogSync(executionId: string, content: string): void {
   const filePath = pinnedLogPaths.get(executionId) ?? getLogFilePath(executionId);
-  fs.appendFileSync(filePath, content + '\n');
+  // 第十一轮⑤ 承诺的「文件 0600」：mode 管新建，ensureLogFileMode 管既有文件。
+  ensureLogFileMode(filePath);
+  fs.appendFileSync(filePath, content + '\n', { mode: LOG_FILE_MODE });
   // A-4: 同步写绕过缓冲——作废缓存尺寸，让下一次 appendLog 重新 stat。
   trackedLogSizes.delete(filePath);
 }

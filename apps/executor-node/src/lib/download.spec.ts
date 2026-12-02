@@ -19,6 +19,7 @@ jest.mock('./ssrf-guard', () => ({
   assertSafeDnsResolution: jest.fn(async () => []),
 }));
 
+import { assertSafeDnsResolution } from './ssrf-guard';
 import { downloadFile } from './download';
 
 function listen(server: http.Server, host: string = '127.0.0.1'): Promise<number> {
@@ -105,23 +106,41 @@ describe('downloadFile (shared Bearer downloader)', () => {
   });
 
   it('keeps the token for same-host redirects and strips it on cross-host redirects', async () => {
+    // 确定性夹具（2026-12-03，Round 2 task-12）——旧夹具的根因与 token 逻辑无关：
+    // 它把「另一台主机」写成 127.0.0.2，并假设整个 127/8 都路由到 loopback。
+    // 该假设在 macOS 27 上不成立：`ifconfig lo0` 只有 127.0.0.1/32，没有 127/8
+    // 别名，发往 127.0.0.2 的 SYN 被静默丢弃（不 RST、不 ICMP），于是 connect
+    // 一直挂到 120s 整体 deadline，用例只能撞 jest 5s 超时。
+    //
+    // 跨主机判定在**生产代码里只取决于 URL 主机名**（download.ts 比
+    // `nextUrl.hostname === new URL(url).hostname`），与两个名字解析到哪个 IP 无关。
+    // 所以夹具改成：两个**不同主机名**经钉扎 lookup（R74-A1 的既有能力）都落到
+    // 同一个 127.0.0.1 夹具端口——同主机/跨主机仍由主机名决定，连接却完全确定，
+    // 零 DNS、零外网、零 127/8 依赖。
+    const pinnedHosts: Record<string, string> = {
+      'dl.test.invalid': '127.0.0.1',
+      'cdn.test.invalid': '127.0.0.1',
+    };
+    (assertSafeDnsResolution as jest.Mock).mockImplementation(async (raw: string) => {
+      const host = new URL(raw).hostname;
+      const address = pinnedHosts[host];
+      if (!address) throw new Error(`fixture: unexpected host ${host}`);
+      return [{ address, family: 4 }];
+    });
+
     const seen: Array<string | undefined> = [];
-    // Bound on 0.0.0.0 so both loopback literals below (127.0.0.1 and 127.0.0.2)
-    // reach it: the whole 127/8 range routes to loopback on Linux/macOS/Windows,
-    // so the redirect hops involve no DNS at all (a "localhost" target could
-    // resolve to ::1 and hit nothing on IPv6-preferring CI machines).
     const serverB = http.createServer((req, res) => {
       seen.push(req.headers.authorization);
       res.writeHead(200);
       res.end('final');
     });
-    const portB = await listen(serverB, '0.0.0.0');
-    // same-host target for the first hop (hostname 127.0.0.1 -> 127.0.0.1)
+    const portB = await listen(serverB);
     const serverA = http.createServer((req, res) => {
       seen.push(req.headers.authorization);
+      // /same → 同一主机名（仅端口不同）；/cross → 不同主机名。
       const target = req.url?.startsWith('/same')
-        ? `http://127.0.0.1:${portB}/final`
-        : `http://127.0.0.2:${portB}/final`;
+        ? `http://dl.test.invalid:${portB}/final`
+        : `http://cdn.test.invalid:${portB}/final`;
       res.writeHead(302, { location: target });
       res.end();
     });
@@ -130,14 +149,15 @@ describe('downloadFile (shared Bearer downloader)', () => {
     const dest1 = tempDest();
     const dest2 = tempDest();
     try {
-      await downloadFile(`http://127.0.0.1:${portA}/same`, dest1);
+      await downloadFile(`http://dl.test.invalid:${portA}/same`, dest1);
       expect(seen).toEqual(['Bearer test-shared-token', 'Bearer test-shared-token']);
 
       seen.length = 0;
-      await downloadFile(`http://127.0.0.1:${portA}/cross`, dest2);
-      // 127.0.0.1 → 127.0.0.2 is a cross-host redirect: token stripped
+      await downloadFile(`http://dl.test.invalid:${portA}/cross`, dest2);
+      // 主机名不同 ⇒ Bearer 必须剥掉（共享令牌绝不发给非 admin 目标）。
       expect(seen).toEqual(['Bearer test-shared-token', undefined]);
     } finally {
+      (assertSafeDnsResolution as jest.Mock).mockImplementation(async () => []);
       await closeServer(serverA);
       await closeServer(serverB);
     }

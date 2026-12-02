@@ -216,3 +216,53 @@ def test_ensure_venv_refuses_venv_dir_outside_venvs_root(monkeypatch, tmp_path):
 
     asyncio.run(scenario())
     _assert_sentinel(keep)
+
+
+# ---------------------------------------------------------------------------
+# 6. 软链穿透（F2，Round 2 task-12）——node 侧对齐本文件的强度
+# ---------------------------------------------------------------------------
+
+def test_venv_dir_symlink_escape_is_rejected_before_any_fs_write(monkeypatch, tmp_path):
+    """`.venvs/<key>` 被预置为指向 workDir 之外的软链 ⇒ 必须拒绝且目标零写入。
+
+    `run_task` 的 `venv_dir.resolve()`（routers/execute.py:5558-5563）跟随软链，
+    解析后父目录不是 `.venvs` 的真实路径 ⇒ 抛 UnsafeTaskKeyError。这条用例把
+    python 侧的强度钉死（node 侧 `assertDirectChildPath` 此前只做词法判定，
+    F2 漏洞；本轮已对齐）。
+    """
+    work, _sentinel, keep = _fixture(tmp_path, monkeypatch)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    venvs_root = work / '.venvs'
+    venvs_root.mkdir(parents=True)
+    (venvs_root / 'task-evil').symlink_to(outside, target_is_directory=True)
+
+    req = _req(
+        {'id': 'task-evil', 'runtime': 'python', 'requirements': ['requests']},
+        execution_id='exec-symlink',
+    )
+    with pytest.raises(UnsafeTaskKeyError, match='不安全的 venv 目录'):
+        asyncio.run(execute_module.run_task(req))
+
+    # 拒绝发生在 uv / mkdir / rmtree 之前：软链目标仍为空，哨兵未动。
+    assert list(outside.iterdir()) == []
+    _assert_sentinel(keep)
+
+
+def test_ensure_venv_refuses_symlinked_venv_dir(monkeypatch, tmp_path):
+    """ensure_venv 的根断言同样跟随软链（rmtree 前的最后一道）。"""
+    work, _sentinel, keep = _fixture(tmp_path, monkeypatch)
+    outside = tmp_path / 'outside-venv'
+    outside.mkdir()
+    venvs_root = work / '.venvs'
+    venvs_root.mkdir(parents=True)
+    link = venvs_root / 'task-link'
+    link.symlink_to(outside, target_is_directory=True)
+
+    async def scenario():
+        with pytest.raises(UnsafeTaskKeyError):
+            await execute_module.ensure_venv(link, [], venvs_root=venvs_root)
+
+    asyncio.run(scenario())
+    assert list(outside.iterdir()) == []
+    _assert_sentinel(keep)

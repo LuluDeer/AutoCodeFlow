@@ -352,6 +352,69 @@ describe('目录边界断言', () => {
 });
 
 // ---------------------------------------------------------------------------
+// 2b. 软链穿透（F2，Round 2 task-12）
+//
+// 词法 `path.resolve` 只能证明「字符串形态是直接子目录」。若 `.venvs/<key>`
+// 或 `.node_modules/<key>` 被**预置为软链**指向 workDir 之外，词法判定会放行，
+// 随后 mkdirSync / uv / npm --prefix 就写到软链目标（复核者实测写出
+// `outside/bin/python3`）。python 侧用 `Path.resolve()`（跟随软链）本来就拒绝，
+// node 必须对齐到同一强度。
+//
+// 反证（本轮实测）：去掉 assertDirectChildPath 里的 realpath 比对 → 本组用例红。
+// ---------------------------------------------------------------------------
+describe('软链穿透：直接子目录必须是**真实**子目录', () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+
+  it('safeVenvDir / safeNodeModulesDir / 删除前断言拒绝指向 workDir 外的软链，且目标零写入', () => {
+    const fx = makeFixture();
+    const outside = path.join(fx.root, 'outside');
+    fs.mkdirSync(outside);
+    const venvsRoot = path.join(fx.workDir, '.venvs');
+    const nodeModulesRoot = path.join(fx.workDir, '.node_modules');
+    fs.mkdirSync(venvsRoot, { recursive: true });
+    fs.mkdirSync(nodeModulesRoot, { recursive: true });
+    fs.symlinkSync(outside, path.join(venvsRoot, 'task-evil'), linkType);
+    fs.symlinkSync(outside, path.join(nodeModulesRoot, 'task-evil'), linkType);
+
+    expect(() => safeVenvDir(fx.workDir, 'task-evil')).toThrow(UnsafeTaskKeyError);
+    expect(() => safeNodeModulesDir(fx.workDir, 'task-evil')).toThrow(UnsafeTaskKeyError);
+    expect(() =>
+      assertSafeVenvDirForRemoval(fx.workDir, path.join(venvsRoot, 'task-evil')),
+    ).toThrow(UnsafeTaskKeyError);
+
+    // 关键：拒绝必须发生在任何写/删之前——软链目标仍为空。
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expectSentinelIntact(fx);
+  });
+
+  it('venv 内部的软链不受影响（只校验 `.venvs/<name>` 这一层，不递归）', () => {
+    // venv 内部（bin/python → python3、lib64 → lib）本来就有大量软链；递归
+    // realpath 会把正常 venv 全部误杀。这里钉住「不误杀」这一侧。
+    const fx = makeFixture();
+    const venv = path.join(fx.workDir, '.venvs', 'task-ok');
+    fs.mkdirSync(path.join(venv, 'bin'), { recursive: true });
+    fs.symlinkSync(path.join(venv, 'bin', 'python3'), path.join(venv, 'bin', 'python'));
+
+    expect(safeVenvDir(fx.workDir, 'task-ok')).toBe(venv);
+  });
+
+  it('ensurePythonVenv 在软链 venvDir 上零副作用拒绝（uv/rmSync 之前）', async () => {
+    const fx = makeFixture();
+    const outside = path.join(fx.root, 'outside-venv');
+    fs.mkdirSync(outside);
+    const venvsRoot = path.join(fx.workDir, '.venvs');
+    fs.mkdirSync(venvsRoot, { recursive: true });
+    const link = path.join(venvsRoot, 'task-link');
+    fs.symlinkSync(outside, link, linkType);
+
+    await expect(
+      ensurePythonVenv({ venvDir: link, allowedParentDir: venvsRoot, deps: {} }),
+    ).rejects.toThrow(UnsafeTaskKeyError);
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 3. 真实 HTTP + 真实 fs：恶意 task.id 走 failStart，不进入 worker
 // ---------------------------------------------------------------------------
 

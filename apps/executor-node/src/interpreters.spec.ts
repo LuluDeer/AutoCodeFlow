@@ -83,6 +83,7 @@ import {
   reclaimUvCache,
   resolvePythonBin,
   resolveUvBin,
+  uvPlatformTriple,
 } from './interpreters';
 
 const POOL = path.resolve('/pool-interpreters');
@@ -106,10 +107,20 @@ function entry(version: string, p: string, key?: string) {
 
 /** 池内某版本解释器的规范路径。 */
 function poolBin(version: string): string {
-  // 平台三元组：Windows 的 libc 槽位是 `none`，Linux 是 `gnu`（不带 `-none` 后缀）。
-  const platform = process.platform === 'win32' ? 'windows-x86_64-none' : 'linux-x86_64-gnu';
+  // 平台三元组：必须用**被测实现同一份**判定（interpreters.uvPlatformTriple）。
+  // 2026-12-03（Round 2 task-12）：旧实现在非 win32 上一律写死
+  // `linux-x86_64-gnu`，于是 macOS/arm64 宿主机上的池夹具目录名是
+  // `cpython-3.12.11-linux-x86_64-gnu`，而 fallbackDiscovery 的本机三元组是
+  // `macos-arm64-none` ⇒ 健康夹具被判为「外来平台」剔除，D-15 兜底用例必红。
+  // 夹具的平台口径必须与生产同源，否则测的是「夹具平台写错」而非兜底能力。
+  const platform = uvPlatformTriple();
   const exe = process.platform === 'win32' ? 'python.exe' : 'bin/python3';
   return path.join(POOL, `cpython-${version}-${platform}`, ...exe.split('/'));
+}
+
+/** 与本机**不同**的平台三元组（用于「外来平台必须剔除」的用例）。 */
+function foreignPlatformTriple(): string {
+  return process.platform === 'win32' ? 'linux-x86_64-gnu' : 'windows-x86_64-none';
 }
 
 /** 从 poolBin 路径提取池目录名（平台无关）。 */
@@ -460,7 +471,7 @@ describe('interpreters: discoverInstalled', () => {
     // 共享卷里 coexists 着 glibc/musl/Windows 产物；外来平台的 python3 在 POSIX 上
     // 带 +x 位、isExecutable 会放行，但它在这台机器上**跑不起来**。
     // 用与本机**不同**的平台三元组作为外来平台（平台无关断言）。
-    const foreignPlatform = process.platform === 'win32' ? 'linux-x86_64-gnu' : 'windows-x86_64-none';
+    const foreignPlatform = foreignPlatformTriple();
     const foreign = path.join(POOL, `cpython-3.12.11-${foreignPlatform}`, 'bin', 'python3');
     mockExecutableFiles([foreign]);
     mockPoolDirs([`cpython-3.12.11-${foreignPlatform}`], {

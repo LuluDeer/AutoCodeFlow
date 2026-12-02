@@ -25,6 +25,7 @@
  *   违反即抛错，由既有 prepare 失败路径（failed 回调 + 日志）收口。
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
 
 /** 任务 id 的安全 slug 白名单（uuid 与既有 slug 全通过；点号/分隔符一律拒绝）。 */
@@ -81,10 +82,50 @@ export function deriveExecutionTaskId(executionId: string, rawTaskId: unknown): 
 }
 
 /**
+ * 取一个**可能尚不存在**的路径的真实绝对路径：对最长已存在祖先做
+ * `realpathSync`（跟随软链），再把不存在的尾部原样拼回。
+ *
+ * 为什么不能只对存在的路径取 realpath：`safeVenvDir`/`safeNodeModulesDir` 在
+ * `mkdirSync` **之前**调用，候选目录通常还不存在；而 `.venvs` / `.node_modules`
+ * 根也可能首次运行时不存在。只用 `path.resolve` 则软链完全不参与判定（F2 漏洞：
+ * 预置 `.venvs/<key> -> workDir 外` 后，`mkdirSync`/uv 写入会穿透到软链目标）。
+ *
+ * 只解析到候选路径本身，**不递归进入**其内部：venv 内部（bin/python3、
+ * lib64 → lib 等）本来就有大量软链，递归校验会把正常 venv 全部误杀。
+ */
+function realpathAllowMissing(target: string): string {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...tail);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      // ENOENT/ENOTDIR = 这一段还不存在，继续向父目录找；其它错误（EACCES…）
+      // 无法证明路径安全 → 交给调用方 fail-closed。
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target); // 已到文件系统根
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
  * 解析并断言 `candidatePath` 是 `rootDir` 的直接子目录。
  *
  * 同时要求 `path.basename` 与候选末段一致——`a/../b` 这种"解析后恰好落回"
  * 的形态也不放行（路径里出现分隔符本身就不是合法目录名）。
+ *
+ * F2（Round 2 task-12）：词法判定之外再做**真实路径**判定（跟随软链），与
+ * python 侧 `venv_dir.resolve()`（`routers/execute.py:5558-5563`）同强度：
+ * 预置 `.venvs/<taskKey>` / `.node_modules/<taskKey>` 为指向 workDir 之外的
+ * 软链时，词法上它是直接子目录，`mkdirSync` / uv / npm --prefix 却会写到软链
+ * 目标。realpath 后父目录不再是（realpath 后的）根 ⇒ 拒绝。
+ *
+ * 根同样取 realpath：`workDir/.venvs` 自身若是软链（部署把池挂到别处），
+ * 与 python 的 `(work_dir/'.venvs').resolve()` 口径一致——以解析后的根为准。
  */
 export function assertDirectChildPath(
   rootDir: string,
@@ -106,6 +147,25 @@ export function assertDirectChildPath(
     throw new UnsafeTaskKeyError(
       `不安全的${label}目录：${JSON.stringify(candidatePath)} 解析为 ${resolved}，` +
         `不是 ${root} 的直接子目录`,
+    );
+  }
+  // F2：词法通过不代表真实落点通过——软链可以把「直接子目录」指到任意位置。
+  let realRoot: string;
+  let realResolved: string;
+  try {
+    realRoot = realpathAllowMissing(root);
+    realResolved = realpathAllowMissing(resolved);
+  } catch (error) {
+    // 无法解析真实路径（权限/竞态）⇒ 不能证明安全 ⇒ fail-closed。
+    throw new UnsafeTaskKeyError(
+      `无法解析${label}目录的真实路径：${JSON.stringify(candidatePath)}（` +
+        `${error instanceof Error ? error.message : String(error)}）`,
+    );
+  }
+  if (path.dirname(realResolved) !== realRoot || path.basename(realResolved) !== rawName) {
+    throw new UnsafeTaskKeyError(
+      `不安全的${label}目录：${JSON.stringify(candidatePath)} 的真实路径为 ` +
+        `${realResolved}，不是 ${realRoot} 的直接子目录（疑似软链逃逸）`,
     );
   }
   return resolved;

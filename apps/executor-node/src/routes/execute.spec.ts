@@ -815,9 +815,21 @@ describe('本轮审计修复回归锁', () => {
     });
     expect(res.status).toBe(200);
     await flushAsync();
-    // 失败降级：不注入三键（沿用继承值），任务照常跑（与 python non-critical 同款）。
+    // 失败降级：不注入任务私有目录，任务照常跑（与 python non-critical 同款）。
+    //
+    // 平台口径（2026-12-03，Round 2 task-12）：旧断言写的是
+    // `expect(env.TMPDIR).toBeUndefined()`——它把「没有注入」错误地等同于
+    // 「env 里没有 TMPDIR」。buildChildEnv 是**白名单透传**，宿主 TMPDIR 本来
+    // 就会被转发：Linux CI 通常不设 TMPDIR ⇒ undefined 侥幸成立；macOS 由系统
+    // 注入 TMPDIR=/var/folders/.../T/ ⇒ 断言必红，但被测语义（降级为继承值）
+    // 其实是对的。正确的判据是「**没有指向任务私有 .tmp**，且值等于宿主继承值」，
+    // 平台无关且比原来的 undefined 更严（Linux 上同样钉住透传语义）。
     expect(envFromExecute).toBeTruthy();
-    expect(envFromExecute!['TMPDIR']).toBeUndefined();
+    expect(envFromExecute!['TMPDIR']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    expect(envFromExecute!['TEMP']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    expect(envFromExecute!['TMP']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    // 降级后只能是宿主继承值（buildChildEnv 的白名单透传结果），不得是别的目录。
+    expect(envFromExecute!['TMPDIR']).toBe(process.env['TMPDIR']);
   });
 
   // P2-11: 运行期 bwrap 启动失败（bwrap 二进制在、宿主禁非特权 userns →
