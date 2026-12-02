@@ -428,3 +428,52 @@ def test_finding6_explicit_args_beat_env(monkeypatch):
     assert derive_cpu_limit_seconds(100, allowance=16, margin_seconds=0) == 1600
     # 非法显式值（0 / 负数）按「串行 + 零余量」兜底，绝不产出低于墙钟的上限
     assert derive_cpu_limit_seconds(100, allowance=0, margin_seconds=-1) == 100
+
+
+# ---------------------------------------------------------------------------
+# task-18：darwin 的 RLIMIT_AS 一次性记录
+#
+# darwin 内核不实现 RLIMIT_AS（setrlimit 恒失败、读回 RLIM_INFINITY）。旧实现
+# 每个任务都在 launcher 里刷一行 AUTOCF_LAUNCHER_WARN，日志被同一句淹掉。
+# 现在在父进程侧**首次 warn，其后静默**；规格本身不变（Linux 语义一字不改）。
+# ---------------------------------------------------------------------------
+
+def _force_platform(monkeypatch, platform: str):
+    """把 sandbox 模块看到的 sys.platform 固定成给定值。"""
+    monkeypatch.setattr(sandbox, 'sys', type('_Sys', (), {'platform': platform})())
+
+
+def test_darwin_rlimit_as_is_reported_once_not_per_task(monkeypatch, caplog):
+    _force_platform(monkeypatch, 'darwin')
+    monkeypatch.setattr(sandbox, '_darwin_rlimit_as_noted', False)
+    settings = _Settings()
+
+    with caplog.at_level('WARNING', logger=sandbox.logger.name):
+        first = build_rlimit_limits(settings, timeout_seconds=30)
+        second = build_rlimit_limits(settings, timeout_seconds=30)
+        third = build_rlimit_limits(settings, timeout_seconds=30)
+
+    # 语义不变：三次都照常产出 RLIMIT_AS（launcher 会试、失败后留痕）。
+    expected = (2048 * 1024 * 1024, 2048 * 1024 * 1024)
+    for limits in (first, second, third):
+        assert limits is not None
+        assert limits['RLIMIT_AS'] == expected
+
+    # 连续多次构造只产生**一条** RLIMIT_AS 说明。
+    notices = [r for r in caplog.records if 'RLIMIT_AS is not enforceable' in r.message]
+    assert len(notices) == 1, [r.message for r in caplog.records]
+
+
+def test_linux_path_never_emits_the_darwin_notice(monkeypatch, caplog):
+    """Linux（生产路径）语义一字不改：不产生 darwin 说明，规格照常。"""
+    _force_platform(monkeypatch, 'linux')
+    monkeypatch.setattr(sandbox, '_darwin_rlimit_as_noted', False)
+
+    with caplog.at_level('WARNING', logger=sandbox.logger.name):
+        limits = build_rlimit_limits(_Settings(), timeout_seconds=30)
+
+    assert limits is not None
+    assert limits['RLIMIT_AS'] == (2048 * 1024 * 1024, 2048 * 1024 * 1024)
+    assert not [r for r in caplog.records if 'RLIMIT_AS is not enforceable' in r.message]
+    # Linux 上不应把一次性标记置位（否则真跑到 darwin 会漏掉那条说明）。
+    assert sandbox._darwin_rlimit_as_noted is False

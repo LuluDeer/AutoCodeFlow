@@ -1,13 +1,15 @@
 /** Bearer-authenticated download shared by the deploy and update-package
- *  paths. Carries the executor shared token to the first host, strips it on
- *  cross-host redirects (token must not leak to third-party domains), enforces
+ *  paths. Carries the executor shared token to the first host and strips it on
+ *  **cross-origin** redirects (token must not leak to third-party domains, to
+ *  another port on the same host, or across an https→http downgrade), enforces
  *  an overall deadline (a slow-drip server cannot stall the caller forever)
  *  and a max size cap (a huge file cannot fill the disk).
  *
  *  E-04（DEEP_REVIEW 0ef3bbe）：首跳 Bearer token 是有意设计——packageUrl/
  *  downloadUrl 由 admin-api 下发，首跳指向 admin-api 本机（内网拉包），
- *  携带 EXECUTOR_SHARED_TOKEN 完成 admin-api 的 Bearer 校验。跨跳（redirect）
- *  已在下方 strip。SSRF 闸在入口处 fail-closed（assertSafeHttpUrl），
+ *  携带 EXECUTOR_SHARED_TOKEN 完成 admin-api 的 Bearer 校验。跨 **origin** 的
+ *  跳转已在下方 strip（task-18：scheme+host+port，不再只比 hostname）。SSRF 闸
+ *  在入口处 fail-closed（assertSafeHttpUrl），
  *  EXECUTOR_ALLOW_PRIVATE_NETWORK=true（`1` 亦兼容）可显式逃生。 */
 
 import * as fs from 'fs';
@@ -202,6 +204,42 @@ function createPinnedLookup(pinned: SsrfResolvedAddress[]): (
 }
 
 /**
+ * 一个 URL 的 **origin**（scheme + host + port，端口按 scheme 补默认值）。
+ *
+ * task-18（Round 3，安全收口）：重定向是否保留 `Authorization: Bearer` 的判据
+ * 从 **hostname** 升级为 **origin**。旧判据的两个真实缺口：
+ *
+ *   1. **同主机换端口**：`https://a:443` → `http://a:8080` 的 hostname 相同，
+ *      旧判据保留 token —— 而 8080 上可能是同机另一个租户/进程；
+ *   2. **https → http 降级**：hostname 相同即保留 token，凭据以**明文**回传
+ *      （任何中间设备都能读到共享令牌）。
+ *
+ * 新语义只有一条规则：**同 origin 才保留，跨 origin 一律剥离**。http→https
+ * 的「升级」同样剥离（不引入特例）——升级本身不证明目标可信（同主机的另一
+ * 端口/另一虚拟主机仍可能是攻击面），而多剥一个 token 的代价只是目标回 401。
+ *
+ * 与 python 侧 `routers/execute.py::_download_package` 的 `_url_origin` 逐字节
+ * 同语义（跨端契约，两处必须同批改）。
+ */
+export function urlOrigin(raw: string): string {
+  const u = new URL(raw);
+  // URL 的 `origin` 对 http/https 已是 `scheme://host[:port]` 且会补默认端口
+  // （https=443 / http=80）；这里显式落成字符串再比，避免依赖 URL 对象的
+  // 隐式序列化差异（例如 `http://a` 与 `http://a:80` 在 origin 上已归一）。
+  return u.origin;
+}
+
+/** 两个 URL 是否同 origin（scheme + host + port）。 */
+export function isSameOrigin(a: string, b: string): boolean {
+  try {
+    return urlOrigin(a) === urlOrigin(b);
+  } catch {
+    // 解析失败：无法证明同 origin ⇒ 按跨 origin 处理（fail-closed，剥 token）。
+    return false;
+  }
+}
+
+/**
  * 带重试的下载入口（对外导出的仍是 downloadFile 这个名字，调用方零改动）。
  *
  * 只对**连接期**失败重试（见 isRetryableDownloadError）：这类失败发生在响应体
@@ -360,7 +398,10 @@ function downloadFileOnce(url: string, dest: string, options: DownloadFileOption
             reject(new Error('下载失败：重定向地址不合法'));
             return;
           }
-          const nextSendAuth = sendAuth && nextUrl.hostname === new URL(url).hostname;
+          // task-18：**同 origin 才保留**（scheme+host+port）。旧判据只比
+          // hostname，会让「同主机换端口」与「https→http 降级」两条路径把共享
+          // 令牌带过去（后者是明文回传凭据）。见 urlOrigin 头注。
+          const nextSendAuth = sendAuth && isSameOrigin(nextUrl.href, url);
           // W-26: destroy (NOT close): res.pipe(file) is still attached at
           // this point and close() would emit data-after-end → an 'error' that
           // re-enters fail() and double-follows the redirect. destroy() drops

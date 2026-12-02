@@ -2508,6 +2508,51 @@ def _package_download_headers(url: str) -> dict[str, str]:
 # 同值同语义（初始请求 + 至多 5 跳，第 6 个重定向响应即报 too many redirects）。
 _DOWNLOAD_MAX_REDIRECTS = 5
 
+#: scheme → 默认端口（origin 归一用）。
+_DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
+def _url_origin(url: str) -> Optional[tuple[str, str, int]]:
+    """URL 的 origin = (scheme, host, port)，端口按 scheme 补默认值。
+
+    task-18（Round 3，安全收口）：重定向是否保留 ``Authorization: Bearer`` 的
+    判据从 **hostname** 升级为 **origin**，与 node ``lib/download.ts::urlOrigin``
+    逐字节同语义（跨端契约，两处必须同批改）。旧判据的两个真实缺口：
+
+      1. **同主机换端口**：``https://a:443`` → ``http://a:8080`` 的 hostname
+         相同，旧判据保留 token —— 而 8080 上可能是同机另一个租户/进程；
+      2. **https → http 降级**：hostname 相同即保留 token，凭据以**明文**回传。
+
+    新语义只有一条规则：**同 origin 才保留，跨 origin 一律剥离**。http→https
+    的「升级」同样剥离（不设特例）：升级本身不证明目标可信，而多剥一个 token
+    的代价只是目标回 401。
+
+    返回 None 表示无法解析（缺 scheme/host 或非法端口）——调用方按**跨 origin**
+    处理（fail-closed，剥 token）。
+    """
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or '').lower()
+    if scheme not in _DEFAULT_PORTS:
+        return None
+    host = parsed.hostname
+    if not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:  # 非法端口（如 :abc）——不猜，按不可解析处理
+        return None
+    return scheme, host.lower(), port if port is not None else _DEFAULT_PORTS[scheme]
+
+
+def _same_origin(a: str, b: str) -> bool:
+    """两个 URL 是否同 origin（scheme + host + port）；任一不可解析 ⇒ False。"""
+    origin_a = _url_origin(a)
+    origin_b = _url_origin(b)
+    return origin_a is not None and origin_a == origin_b
+
 
 class _DownloadTargetDenied(Exception):
     """R85：下载目标被拒（承载 host，供调用方拼各自语境的文案）。"""
@@ -2640,7 +2685,6 @@ async def _download_package(url: str, dest: Path, *,
                             try:
                                 next_url = urljoin(current_url, location)
                                 _hostname = urlsplit(next_url).hostname
-                                _prev_hostname = urlsplit(current_url).hostname
                             except ValueError:
                                 raise RuntimeError(
                                     '包下载失败：重定向地址不合法'
@@ -2675,10 +2719,12 @@ async def _download_package(url: str, dest: Path, *,
                                     '包下载失败：重定向地址指向受限网络'
                                     f'（{_denied.host}）'
                                 ) from None
-                            # node lib/download.ts 同语义：跨 host 剥离 Authorization
-                            # （共享令牌绝不泄漏给非 admin 目标），同 host 保留续传。
-                            if current_headers.get('Authorization') and (
-                                _hostname != _prev_hostname
+                            # task-18：node lib/download.ts 同语义——**同 origin
+                            # 才保留**（scheme+host+port），跨 origin 一律剥离。
+                            # 旧判据只比 hostname：同主机换端口、https→http 降级
+                            # 都会把共享令牌带过去（后者明文回传凭据）。
+                            if current_headers.get('Authorization') and not _same_origin(
+                                next_url, current_url
                             ):
                                 current_headers = {
                                     k: v for k, v in current_headers.items()

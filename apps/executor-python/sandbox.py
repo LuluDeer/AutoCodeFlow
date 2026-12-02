@@ -90,6 +90,10 @@ SANDBOX_BWRAP = 'bwrap'
 # win32 无 RLIMIT_* 原语：每个任务都打一行会刷屏，只在首个任务子进程上记一次。
 _win32_rlimit_noted = False
 
+#: darwin 不实现 RLIMIT_AS（见 build_rlimit_limits 的注释）：同样每个任务都会
+#: 失败一次，故与 win32 同款——首次 warn，其后静默（避免每任务刷一行）。
+_darwin_rlimit_as_noted = False
+
 #: B-1 认的资源白名单。这份名单是**父进程与 task_launcher 的唯一契约**：
 #: 父进程只产出名字（JSON 可序列化，不含平台数值常量），launcher 侧再按同一
 #: 名单做一次校验（不信任 argv）。
@@ -261,7 +265,7 @@ def build_rlimit_limits(
     RLIMIT_NPROC is charged per *real UID*, and uv legitimately spawns helper
     processes of its own, so prepare keeps the historical "no NPROC" shape.
     """
-    global _win32_rlimit_noted
+    global _win32_rlimit_noted, _darwin_rlimit_as_noted
     if sys.platform == 'win32':
         # Windows 宿主开发路径：无 RLIMIT_* 原语（Job Object 需额外工程），
         # 跳过但记一行说明——生产跑在 Linux 容器，这里只是开发机不崩。
@@ -279,6 +283,23 @@ def build_rlimit_limits(
     mb = settings.task_memory_limit_mb
     if mb and mb > 0:
         value = mb * 1024 * 1024
+        # task-18：darwin **不实现** RLIMIT_AS——内核把该资源恒报 RLIM_INFINITY，
+        # setrlimit 任何有限值都以 ValueError('current limit exceeds maximum
+        # limit') 失败。仍照常产出该项（语义不变：launcher 会试、失败后打
+        # AUTOCF_LAUNCHER_WARN，Linux 上则真正生效），但**进程内只记一次**说明，
+        # 否则每个任务都会在 launcher 里再刷一行 WARN（Round 2 实测）。
+        #
+        # 为什么不直接在 darwin 上删掉这一项：删掉会让"任务声明了内存上限"这件事
+        # 在本地开发机上彻底消失，测试也无法观察到"降级可见"这条纪律；保留 +
+        # 一次性说明，Linux 生产路径的语义一字不改。
+        if sys.platform == 'darwin' and not _darwin_rlimit_as_noted:
+            logger.warning(
+                'RLIMIT_AS is not enforceable on darwin (the kernel does not '
+                'implement it); task children will report RLIM_INFINITY and the '
+                'launcher will warn once per task. Linux containers are the '
+                'production path, where the cap applies.'
+            )
+            _darwin_rlimit_as_noted = True
         limits['RLIMIT_AS'] = (value, value)
 
     cpu = settings.task_cpu_limit_seconds or 0
