@@ -54,6 +54,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { config } from './config';
 import { logger } from './logger';
+import { assertDirectChildPath } from './path-safety';
 import { runCommand } from './run-command';
 import type { RunCommandOptions, RunCommandResult } from './run-command';
 import { buildChildEnv } from './env-whitelist';
@@ -639,6 +640,13 @@ export interface EnsurePythonVenvOptions {
   envVars?: Record<string, string>;
   /** `runCommand` 的工作目录（deploy 侧为 release 目录）。 */
   cwd?: string;
+  /**
+   * 防路径穿越（第十一轮审计 R6）：设置时 `venvDir` 必须是该目录的**直接
+   * 子目录**，否则在解析解释器/任何文件操作（含失败时的递归删除）之前拒绝。
+   * 任务执行链的 `.venvs/<key>` 调用方应传 `<workDir>/.venvs`；deploy 的
+   * `<releaseDir>/.venv` 形态不传（其目录名固定、不经任务载荷）。
+   */
+  allowedParentDir?: string;
   signal?: AbortSignal;
   deps?: PythonVenvDeps;
 }
@@ -671,6 +679,10 @@ export interface PythonVenvResult {
 export async function ensurePythonVenv(
   opts: EnsurePythonVenvOptions,
 ): Promise<PythonVenvResult> {
+  // 防路径穿越：必须在任何 fs 操作（existsSync / rmSync）与 uv 解析之前。
+  if (opts.allowedParentDir) {
+    assertDirectChildPath(opts.allowedParentDir, opts.venvDir, 'venv');
+  }
   const deps = opts.deps ?? {};
   const platform = deps.platform ?? process.platform;
   const exists = deps.exists ?? fs.existsSync;

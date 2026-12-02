@@ -5,6 +5,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { StringDecoder } from 'string_decoder';
 import { config } from '../config';
+import {
+  SAFE_EXECUTION_ID_KEY_PATTERN,
+  assertSafeVenvDirForRemoval,
+  deriveExecutionTaskId,
+  safeNodeModulesDir,
+  safeVenvDir,
+} from '../path-safety';
 import { logger, runWithTrace } from '../logger';
 import {
   getRunningCountArray,
@@ -200,7 +207,7 @@ export type { ExecuteRequest };
 // ExecuteRequest.executionId pattern 做**逐字符**一致性断言——两处正则各改一处
 // 就会让「协议说的」与「执行器实际拦的」分叉（正是本契约要消灭的漂移）。
 export function isSafeExecutionIdSegment(id: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
+  return SAFE_EXECUTION_ID_KEY_PATTERN.test(id);
 }
 
 /** S6/Q11 + SEC-04: path traversal / symlink guard for workDir.
@@ -1505,6 +1512,7 @@ interface EnsureVenvOptions {
  */
 async function ensurePythonVenv(opts: EnsureVenvOptions): Promise<string> {
   const { venvDir, venvPython, requirements, declaredVersion, logPrepare, signal, isAborted } = opts;
+  assertSafeVenvDirForRemoval(config.workDir, venvDir); // 防御纵深：本函数的 fs 操作只许落在 `.venvs` 直接子目录
 
   // 私有 PyPI 源：config 层已过凭据自由校验（无 userinfo/query/fragment）。
   // 校验失败在 config getter 里降级为 ''（官方源）并 warn，绝不把畸形 URL
@@ -1648,6 +1656,9 @@ async function ensurePythonVenv(opts: EnsureVenvOptions): Promise<string> {
 
 function removeVenvQuietly(venvDir: string): void {
   try {
+    // 防御纵深：调用点在 ensurePythonVenv 之前已有同样断言；这里再兜一次，
+    // 保证任何未来绕过调用点断言的递归删除也绝不可能触达 `.venvs` 之外。
+    assertSafeVenvDirForRemoval(config.workDir, venvDir);
     fs.rmSync(venvDir, { recursive: true, force: true });
   } catch {
     /* best effort — 清理失败不掩盖原始失败 */
@@ -1732,7 +1743,7 @@ export async function dispatchExecutionToWorker(
   workDir: string,
   entry: ExecutionEntry,
 ): Promise<void> {
-  const taskId = String((body.task as Record<string, unknown>).id || executionId);
+  const taskId = deriveExecutionTaskId(executionId, (body.task as Record<string, unknown>).id);
   entry.taskId = taskId;
   const placeholder = {
     ...body.task,
@@ -2126,7 +2137,7 @@ async function prepareExecution(
   // node runtime: install dependencies on demand to task-isolated directory
   let sharedNodeModulesDir: string | null = null;
   if (actualRuntime === 'node' && actualRequirements.length > 0) {
-    const nodeModulesDir = path.join(config.workDir, '.node_modules', taskId);
+    const nodeModulesDir = safeNodeModulesDir(config.workDir, taskId);
     sharedNodeModulesDir = nodeModulesDir;
     fs.mkdirSync(nodeModulesDir, { recursive: true });
     const pkgJson = path.join(nodeModulesDir, 'package.json');
@@ -2274,7 +2285,7 @@ async function prepareExecution(
       // 于是"写哪个目录"与"保护哪个目录"永不漂移（DESIGN §1.2.2）。
       const venvName = venvDirName(taskId, declaredVersion);
       entry.venvDirName = venvName;
-      const venvDir = path.join(config.workDir, '.venvs', venvName);
+      const venvDir = safeVenvDir(config.workDir, venvName);
       const venvPython = venvPythonBin(venvDir);
       try {
         pythonBinFromVenv = await ensurePythonVenv({

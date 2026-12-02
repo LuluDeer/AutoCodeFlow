@@ -43,7 +43,11 @@ from config import settings
 from device_identity import get_device_fingerprint
 from execution_callback_token import CALLBACK_TOKEN_GRACE_SECONDS, create_execution_callback_token
 from manifest import load_manifest, merge_task_with_manifest
-from artifacts import gather_artifacts_for_callback, artifacts_dir_for
+from artifacts import (
+    gather_artifacts_for_callback,
+    artifacts_dir_for,
+    SAFE_EXECUTION_ID_RE,
+)
 # R5b（部署模型评审 2026-10-23 §九 9.4-5b）：zip 包字节缓存——同 URL 的包
 # 第二次执行零下载（审查/解压照常每次执行，缓存只省下载）。_download_package
 # 经参数传入 pkg_cache.download_with_cache（未命中时逐字节沿用既有下载链）。
@@ -1664,6 +1668,19 @@ _task_locks_guard = threading.Lock()
 # 合法声明值——匹配语义是前缀匹配，声明粒度就是主.次。
 RUNTIME_VERSION_PATTERN = re.compile(r'^\d+\.\d+$')
 
+# 第十一轮审计 R6（P0/P1）：task.id（以及空 id 时的 executionId 回退值）会拼进
+# `.venvs/<key>` 与 per-task 锁键。task.id 只允许安全 slug——生产 uuid 全通过，
+# 既有直连/测试 slug（task-a / t1 / task-timeout / t- / x / probe-task）全通过；
+# 点号、路径分隔符、盘符、NUL、空白、`.`/`..` 一律拒绝。executionId 回退值沿用
+# 请求协议闸的字符集（允许点号，保持既有语义）——复用 artifacts.py 的
+# `SAFE_EXECUTION_ID_RE`（与 generated/protocol_schemas.py 的 pattern 同字面），
+# 不再各写一份正则。
+TASK_KEY_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$')
+
+
+class UnsafeTaskKeyError(ValueError):
+    """task.id / executionId 不能安全用作 `.venvs/<key>` 目录名。"""
+
 # AC-03a / NFR-04：zip 下载体积上限（与 admin 上传侧 200MB 限制同值，CON-03）
 # 已收口为 Settings.package_download_max_bytes（env PACKAGE_DOWNLOAD_MAX_BYTES
 # 与 node executor 同名同源；默认 200MB 不变，无效值回落默认并 warn——解析
@@ -2793,7 +2810,24 @@ def _derive_task_key(req: ExecuteRequest) -> str:
     校验在 run_task 里显式拒绝，绝不让任务提供的字符串以任何形式进入路径。
     """
     task = req.task if isinstance(req.task, dict) else {}
-    key = str(task.get('id') or req.executionId)
+    raw_id = task.get('id')
+    used_fallback = not raw_id
+    key = str(raw_id or req.executionId)
+    # 第十一轮审计 R6（P0/P1）：key 是 `.venvs/<key>` 目录名与锁键，必须在这里
+    # **唯一一处**校验。task.id 走安全 slug 白名单；空 id 回落 executionId 是既有
+    # 语义，沿用协议闸允许的字符集（含点号）。非法 id 抛 UnsafeTaskKeyError，由
+    # _run_and_callback 的既有失败通道转 failed 回调——绝不进入 run_task/建目录。
+    if used_fallback:
+        if not SAFE_EXECUTION_ID_RE.fullmatch(key):
+            raise UnsafeTaskKeyError(
+                f'无效的 executionId（不能安全用作 .venvs 目录名）：{key!r}'
+            )
+    elif not TASK_KEY_PATTERN.fullmatch(key):
+        raise UnsafeTaskKeyError(
+            f'无效的 task.id（期望 1-128 位字母/数字/下划线/连字符，'
+            f'且必须字母或数字开头；不允许路径分隔符、点号、盘符、NUL、'
+            f'空白或 ..）：{key!r}'
+        )
     # VENY-KEY-ALIAS（本轮审计）：snake_case 别名必须与 run_task 的
     # `runtimeVersion ?? runtime_version` 同读（executor-node 的
     # `venvDirName(taskId, declaredVersion)` 同样吃两个别名）。
@@ -4414,12 +4448,23 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
     # only — the terminal callback POSTs after release, mirroring node where
     # the worker slot is freed by onComplete before the callback thread
     # delivers.
-    task_id = _derive_task_key(req)
-    if entry is not None:
+    # 第十一轮审计 R6（P0/P1）：非法 task.id 必须在进入 per-task 锁 / run_task
+    # 之前就被截住。用 executionId 作为占位锁键（只是 dict 键，不进路径），把异常
+    # 交给下方既有 `except Exception` 失败通道 → failed 回调；绝不抛未捕获 500，
+    # 也不留下 live 注册条目（finally 的 unregister 照常执行）。
+    task_key_error: Exception | None = None
+    try:
+        task_id = _derive_task_key(req)
+    except UnsafeTaskKeyError as exc:
+        task_id = req.executionId
+        task_key_error = exc
+    if entry is not None and task_key_error is None:
         entry.task_id = task_id
     try:
         async with _get_task_lock(task_id):
             try:
+                if task_key_error is not None:
+                    raise task_key_error
                 result = await run_task(req, entry)
                 payload = {
                     'executionId': req.executionId,
@@ -4787,6 +4832,7 @@ async def ensure_venv(
     *,
     python_version: str | None = None,
     should_cancel: Optional[Callable[[], bool]] = None,
+    venvs_root: Path | None = None,
 ) -> Path:
     """Create/reuse a virtual environment with uv and install dependencies. Returns python executable path.
 
@@ -4816,6 +4862,18 @@ async def ensure_venv(
     """
     # Validate before spawning even the venv phase. This keeps malformed or
     # credential-bearing registry configuration out of every uv subprocess.
+    # 第十一轮审计 R6（P0/P1）：在任何 fs 操作（existsSync/rmtree）之前断言
+    # venv_dir 是 `.venvs` 的直接子目录——run_task 已断言一次，这里保证
+    # ensure_venv 未来被其它调用方复用时失败清理也不会递归删到外部目录。
+    if venvs_root is not None:
+        _resolved_venvs_root = Path(venvs_root).resolve()
+        _resolved_venv_dir = venv_dir.resolve()
+        if _resolved_venv_dir.parent != _resolved_venvs_root \
+                or _resolved_venv_dir.name != venv_dir.name:
+            raise UnsafeTaskKeyError(
+                f'不安全的 venv 目录：{venv_dir} 解析为 {_resolved_venv_dir}，'
+                f'不是 {_resolved_venvs_root} 的直接子目录'
+            )
     registry_url = _validate_registry_url(settings.pypi_registry_url)
     # DEEP-AUDIT B·2.2：可选附加索引（PYPI_EXTRA_INDEX_URL）——设置时以
     # --extra-index-url 追加，让「私有源 + 官方源」同时可见（缓解私有源
@@ -5493,6 +5551,17 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
             # declared-version change can never reuse the old venv (AC-16a).
             venv_dir = Path(settings.work_dir) / '.venvs' / task_id
+            # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
+            # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
+            # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
+            # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
+            venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
+            resolved_venv_dir = venv_dir.resolve()
+            if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
+                raise UnsafeTaskKeyError(
+                    f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
+                    f'不是 {venvs_root} 的直接子目录'
+                )
             # E6: ensure_venv mutates .venvs/<task_id> — its only production
             # call site is here inside run_task, which only runs under the
             # per-task lock from _run_and_callback, so venv creation/install
@@ -5503,6 +5572,8 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                     venv_dir, requirements, python_version=runtime_version,
                     # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
                     should_cancel=lambda: _prepare_cancelled(entry),
+                    # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
+                    venvs_root=Path(settings.work_dir) / '.venvs',
                 )
             except _PrepareCancelled:
                 # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
