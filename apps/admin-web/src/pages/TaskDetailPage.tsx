@@ -260,6 +260,23 @@ export default function TaskDetailPage() {
   // A11Y-DRAWER-01：版本抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
   const [execPage, setExecPage] = useState(1);
+  // R5/task-24①：`/tasks/:id` 是**同一条路由**——从一个任务跳到另一个任务（依赖图
+  // 点击 / 深链 / 面包屑回来）时本页不重挂载，`execPage` 会跟着人走：在任务 A 停
+  // 第 3 页，切到只有 1 页的任务 B ⇒ `?page=3` ⇒ `items=[]` ⇒ 渲染「暂无执行记录」，
+  // 把「你在第 3 页」谎报成「这任务从没跑过」（与 R151/F3 同一类假事实）。
+  //
+  // 修法**刻意不用 effect**：照 React 官方「props 变化时调整 state」的渲染期形态，
+  // 在本轮渲染里比对上一轮的 id 并复位。`setState` 发生在渲染期 ⇒ React 丢弃本次
+  // 渲染结果并**立即重跑**本组件（不提交 DOM、不排队 effect）；因此 `useTaskExecutions`
+  // 用旧页码发起的那次「渲染」不会 commit ⇒ 不会发出 `?page=3` 请求，也就不存在
+  // 「effect 里 setState ⇒ 多一轮渲染瀑布」的问题。ExecutorDetailPage 的 B-6 先例
+  // 用的是 effect（它要复位 6 个互不相关的 state，且无请求参数耦合）；本页
+  // `execPage` 直接是 query 入参，用渲染期形态才能连那一次多余请求一并省掉。
+  const [execPageTaskId, setExecPageTaskId] = useState(id);
+  if (execPageTaskId !== id) {
+    setExecPageTaskId(id);
+    setExecPage(1);
+  }
 
   // R6 子域切法 (a)：AI 建议 / webhook 两个零共享 state 子域的 state + handler
   // 已迁到 pages/task-detail/ 下（纯搬移，页面只做解构）。另两刀（手动触发 /

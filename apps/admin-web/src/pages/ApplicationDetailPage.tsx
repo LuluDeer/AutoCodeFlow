@@ -1704,7 +1704,11 @@ export default function ApplicationDetailPage() {
           {
             key: 'ai',
             label: <span><RobotOutlined /> {t('appDetail.ai.title')}</span>,
-            children: <AiAnalysisTab appId={app.id} />,
+            // R5/task-24③：按 app.id 加 key ⇒ 换应用时 AI 页签的 report/loading/error
+            // 三个局部 state 必然重置（当前跨应用泄漏**已**被 :1602 的 PageSkeleton
+            // 门间接挡住——主实体取数期间整棵 Tab 子树卸载；但那是**副作用**而非
+            // 契约：谁把骨架屏门去掉，泄漏立刻回来）。key 让不变量显式且零成本。
+            children: <AiAnalysisTab key={app.id} appId={app.id} />,
           },
         ]}
       />

@@ -213,6 +213,19 @@ export default function ExecutorInstallWizardPage() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /**
+   * R5/task-24②：本组件是否仍挂载。轮询 `tick` 末尾**无条件**续期
+   * `setTimeout(tick, POLL_INTERVAL_MS)`，而 `await executorsApi.list()` 落地时
+   * 组件可能早已卸载（用户点「去执行器列表」离开向导 / 点「重新安装」回第 1 步）。
+   * 卸载时的 `stopPolling()` 只能清掉**当时挂着的那一个** timer：正在飞行的那一拍
+   * 在 await 之后又把下一拍排上 ⇒ 定时器链在页面消失后继续每 5s 打一次**全量**
+   * `GET /executors`，最长持续到 300s 超时窗口，且界面上没有任何东西能解释这批
+   * 请求（比 PERF-10 的隐藏态白打更糟：那个至少还有页面在轮询）。
+   *
+   * 判据贯穿 `tick` 的**全部三条 return**（超时 / 不可见 / 已找到）与末尾续期——
+   * 统一收口在 `scheduleNext()` 里，避免"加了一条路径忘了加守卫"。
+   */
+  const aliveRef = useRef(true);
 
   // UI-16：安装包列表是向导的读入口，失败需页内可见并可重试（此前只有一闪而过的 toast，
   // 步骤 2 的类型/平台选择会静默为空，用户以为「没有可用包」）。
@@ -307,6 +320,30 @@ export default function ExecutorInstallWizardPage() {
     setPolling(false);
   }, []);
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
+  /**
+   * PERF-10（本轮体验审查）：标签页不可见时**跳过本次请求**，只续期下一次定时器。
+   * 安装向导第 5 步在等执行器上线，用户的标准动作正是**切到另一台机器去装执行器**
+   * ——即这台浏览器标签长时间处于隐藏态。原实现不管可见性一直每 5s 打一次
+   * `executorsApi.list()`（全量执行器列表），白白消耗后端与网络；回前台后下一拍
+   * 照常继续，**不丢任何一次检测机会**。
+   *   · 计时**不暂停**（startTime 是绝对时间戳，超时判定照旧按真实时间走）——否则
+   *     用户装到一半切回来会发现"60s 还没到"，与倒计时显示矛盾；
+   *   · 与 ExecutionsPage:105 / ExecutionDetailPage:393 / AppDeploymentPage:155
+   *     三处既有可见性守卫同款。
+   *
+   * 「已上线」判据必须是**本次新出现的执行器**（id 不在进入本步骤前的基线集合里）：
+   * 此前判据只有「status === 'online' 且 lastHeartbeat 比开始时间早不超过 5s」——
+   * 它没有把这个执行器和用户正在装的那台关联起来。任何一台**已经**在心跳的执行器
+   * 都会满足它（心跳 30s 一次、轮询每 5s 一次，而 startTime 是固定值，匹配窗口只增
+   * 不减），于是在已有健康执行器的环境里，第 5 步会在几秒内翻成「执行器已上线」并
+   * **报出另一台执行器的名字**——而用户真正要装的那台可能根本没起来。这一步的全部
+   * 意义就是验证，误报成功比 60s 超时更糟：超时至少给出排查指引。
+   */
   const startPolling = useCallback(
     (startTime: number, knownIds: ReadonlySet<string>) => {
       stopPolling();
@@ -321,36 +358,27 @@ export default function ExecutorInstallWizardPage() {
       }, 1000);
 
       const tick = async () => {
+        // R5/task-24②：唯一的续期出口。卸载后一律不排下一拍——本组件所有 return
+        // 路径（超时 / 不可见 / 已找到 / 正常续期）都必须过这里，避免漏一条。
+        const scheduleNext = () => {
+          if (!aliveRef.current) return;
+          pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+        };
         const elapsed = Date.now() - startTime;
         if (elapsed >= POLL_TIMEOUT_MS) {
           stopPolling();
           setPollTimedOut(true);
           return;
         }
-        // PERF-10（本轮体验审查）：标签页不可见时**跳过本次请求**，只续期下一次
-        // 定时器。安装向导第 5 步在等执行器上线，用户的标准动作正是**切到另一台
-        // 机器去装执行器**——即这台浏览器标签长时间处于隐藏态。原实现不管可见性
-        // 一直每 5s 打一次 `executorsApi.list()`（全量执行器列表），白白消耗后端
-        // 与网络；回前台后下一拍照常继续，**不丢任何一次检测机会**。
-        //   · 计时**不暂停**（startTime 是绝对时间戳，超时判定照旧按真实时间走）
-        //     ——否则用户装到一半切回来会发现"60s 还没到"，与倒计时显示矛盾；
-        //   · 与 ExecutionsPage:105 / ExecutionDetailPage:393 /
-        //     AppDeploymentPage:155 三处既有可见性守卫同款。
         if (document.visibilityState !== 'visible') {
-          pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+          if (aliveRef.current) pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
           return;
         }
         try {
           const executors = await executorsApi.list();
-          // **必须是本次新出现的执行器**（id 不在进入本步骤前的基线集合里）。
-          //
-          // 此前判据只有「status === 'online' 且 lastHeartbeat 比开始时间早不超过
-          // 5s」——它没有把这个执行器和用户正在装的那台关联起来。任何一台**已经**
-          // 在心跳的执行器都会满足它（心跳 30s 一次、轮询每 5s 一次，而 startTime
-          // 是固定值，匹配窗口只增不减），于是在已有健康执行器的环境里，第 5 步会
-          // 在几秒内翻成「执行器已上线」并**报出另一台执行器的名字**——而用户真正
-          // 要装的那台可能根本没起来。这一步的全部意义就是验证，误报成功比 60s
-          // 超时更糟：超时至少给出排查指引。
+          // R5/task-24②：await 期间可能已卸载 —— 落地后先判活再碰 state/定时器
+          // （卸载后 setState 是 React 的无操作警告路径，续期才是真缺陷）。
+          if (!aliveRef.current) return;
           const recent = findNewlyOnlineExecutor(executors, knownIds);
           if (recent) {
             stopPolling();
@@ -360,6 +388,7 @@ export default function ExecutorInstallWizardPage() {
           // UIAUD-B1-P1-2：单次轮询成功 ≠ 网络健康恢复，成功即清零错误态。
           setPollError(null);
         } catch (err: unknown) {
+          if (!aliveRef.current) return;
           // UIAUD-B1-P1-2：轮询失败不再静默——旧实现 `catch { // ignore }` 会把
           // 「中台连不上 / 会话过期」吞成「继续等」，用户守着转圈直到 300s 超时
           // 才知道出问题。改为：错误态可见（StateError 展示）+「重试检测」按钮
@@ -368,7 +397,7 @@ export default function ExecutorInstallWizardPage() {
           // 「正在等待执行器上线」。
           setPollError(err);
         }
-        pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+        scheduleNext();
       };
 
       pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
