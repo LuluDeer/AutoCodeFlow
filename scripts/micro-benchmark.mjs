@@ -12,9 +12,10 @@
  * 这是可选的本机微基准，不连接数据库/Redis/HTTP，也不替代 E2E 压测。
  * 默认只打印耗时分位数；如需 CI 防退化，可传 --threshold-ms name=value。
  */
-import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const DEFAULT_ITERATIONS = 20;
 const DEFAULT_WARMUP = 3;
@@ -421,7 +422,9 @@ async function main() {
   if (failures.length > 0) process.exit(1);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// isMainEntry 两侧 realpath 归一：裸的 `import.meta.url === pathToFileURL(argv[1]).href`
+// 在 tmpdir/软链调用下恒假 ⇒ 压测静默 exit 0 且无任何分位数输出。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().catch((err) => {
     console.error(`[micro-benchmark] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);

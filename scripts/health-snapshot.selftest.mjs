@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { classifyStep, localDateString, vitestSummary } from "./health-snapshot.mjs";
+import { classifyStep, localDateString, parseChainSegments, vitestSummary } from "./health-snapshot.mjs";
 
 let passed = 0;
 const failures = [];
@@ -82,6 +82,87 @@ t("接线：runPython 必须用 detectPython 探测解释器（venv 优先，不
   assert.match(body, /const py = detectPython\("apps\/executor-python"\)/, "python 步未接入统一探测");
   assert.doesNotMatch(body, /run\("executor-python 全量", "python3"/, "解释器仍硬编码 python3");
   assert.match(body, /run\("executor-python 全量", py\.python/, "探测结果未传给 run()");
+});
+
+// ── R4/task-23：守卫链段数的**度量正确性**（这条度量从 W2 重构起一直在说谎）──────────
+// 缺陷现场：`test:guards:chain` 变成指针（`node scripts/run-guards-chain.mjs`）后，
+// 旧的 `chain.split("&&")` 恒得 1 ⇒ `docs/health-baseline.json` 的 metrics.segments
+// 从 123 掉到 1，md 写成 −122，而链一段都没少。以下四条把「两种形态都对」和
+// 「解析不出来必须结构红」钉住 —— 特别是最后一条：**不许静默回退成 1**。
+const STEPS_136 = { $comment: ["x"], steps: Array.from({ length: 136 }, (_, i) => `npm run step-${i}`) };
+
+t("parseChainSegments：指针形态 ⇒ 读 guards-chain-steps.json 的 steps.length（136，不是 1）", () => {
+  const r = parseChainSegments("node scripts/run-guards-chain.mjs", () => JSON.stringify(STEPS_136));
+  assert.equal(r.segments, 136, `指针形态被算成了 ${r.segments}（旧实现恒为 1）`);
+  assert.equal(r.form, "pointer");
+  assert.equal(r.source, "scripts/guards-chain-steps.json");
+  assert.equal(r.error, null);
+});
+
+t("parseChainSegments：指针带参数（--from/--only）仍按指针解析", () => {
+  const r = parseChainSegments("node scripts/run-guards-chain.mjs --from 3", () => JSON.stringify(STEPS_136));
+  assert.equal(r.segments, 136);
+  assert.equal(r.form, "pointer");
+});
+
+t("parseChainSegments：内联 `&&` 形态 ⇒ 按 && 计数（保留对旧形态/自定义链的兼容）", () => {
+  const chain = "node a.mjs && node b.mjs && node c.mjs";
+  const r = parseChainSegments(chain, () => {
+    throw new Error("内联形态不该去读 steps.json");
+  });
+  assert.equal(r.segments, 3);
+  assert.equal(r.form, "inline");
+  assert.equal(r.error, null);
+});
+
+t("parseChainSegments：内联形态容忍多余空白/空段", () => {
+  const r = parseChainSegments("  node a.mjs  &&  && node b.mjs  ", () => "");
+  assert.equal(r.segments, 2);
+});
+
+t("parseChainSegments【反证】steps.json 缺失 ⇒ 结构红（error 非空），**不回退成 1**", () => {
+  const r = parseChainSegments("node scripts/run-guards-chain.mjs", () => {
+    throw new Error("ENOENT: no such file or directory");
+  });
+  assert.equal(r.segments, null, "解析失败时绝不能给出一个数字 —— 那正是「静默回退成 1」的失败模式");
+  assert.ok(r.error, "缺失必须结构红");
+  assert.match(r.error, /guards-chain-steps\.json/);
+  assert.match(r.error, /不回退/);
+});
+
+t("parseChainSegments【反证】steps.json 不可解析 ⇒ 结构红（不是 1）", () => {
+  const r = parseChainSegments("node scripts/run-guards-chain.mjs", () => "{ not json");
+  assert.equal(r.segments, null);
+  assert.match(r.error, /不可解析/);
+});
+
+t("parseChainSegments【反证】steps 为空数组/非数组 ⇒ 结构红（链不可能 0 段）", () => {
+  for (const bad of [{ steps: [] }, { steps: "nope" }, {}]) {
+    const r = parseChainSegments("node scripts/run-guards-chain.mjs", () => JSON.stringify(bad));
+    assert.equal(r.segments, null, `steps=${JSON.stringify(bad)} 时不该给出数字`);
+    assert.ok(r.error, `steps=${JSON.stringify(bad)} 时必须是结构红`);
+  }
+});
+
+t("parseChainSegments【反证】链为空/缺失 ⇒ 结构红（「判据没了」不能伪装成「链很短」）", () => {
+  for (const bad of ["", "   ", null, undefined]) {
+    const r = parseChainSegments(bad, () => "");
+    assert.equal(r.segments, null);
+    assert.ok(r.error);
+  }
+});
+
+t("接线：真实 package.json 的 test:guards:chain 与真实 steps.json 必须解析出真实段数（不是 1）", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const r = parseChainSegments(pkg.scripts["test:guards:chain"], (rel) =>
+    readFileSync(new URL(`../${rel}`, import.meta.url), "utf8"),
+  );
+  assert.equal(r.error, null, `真实仓库的链解析失败：${r.error}`);
+  const realSteps = JSON.parse(
+    readFileSync(new URL("../scripts/guards-chain-steps.json", import.meta.url), "utf8"),
+  ).steps.length;
+  assert.equal(r.segments, realSteps, "解析结果必须等于 steps.json 的真实段数");
+  assert.ok(r.segments > 50, `真实段数 ${r.segments} 明显偏小 —— 度量又退化了`);
 });
 
 console.log(`\n自检结果：${passed} 通过，${failures.length} 失败`);

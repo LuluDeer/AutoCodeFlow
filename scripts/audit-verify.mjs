@@ -18,8 +18,9 @@
 //   node scripts/audit-verify.mjs --report-only   # 只跑第 1/3 项（不写试）
 //
 // 退出码：0=全部通过；1=发现可篡改面/结构缺失/校验失败。
-import { pathToFileURL } from "node:url";
 import process from "node:process";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // ── 纯函数（selftest 覆盖面，不触 DB）────────────────────────────────────
 
@@ -230,4 +231,6 @@ function main() {
   });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
+// 入口判定走 isMainEntry（两侧 realpath 归一）：`import.meta.url === pathToFileURL(argv[1]).href`
+// 在 Node 26 下会把 realpath 的 URL 与字面路径的 URL 直接比 ⇒ tmpdir/软链调用恒假 ⇒ 静默空转。
+if (process.argv[1] && isMainEntry(import.meta.url)) main();

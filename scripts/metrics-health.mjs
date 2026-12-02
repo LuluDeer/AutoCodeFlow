@@ -16,6 +16,8 @@
  *
  * 纯函数 evaluateHealth，零依赖、无副作用。CLI --selftest / --report --input。
  */
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const TARGETS = {
   w4_retention: { comparator: ">=", target: 0.4, label: "W4 实例留存率" },
   sop_success: { comparator: ">=", target: 0.9, label: "SOP 成功率" },
@@ -151,7 +153,9 @@ async function main() {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+// isMainEntry 两侧 realpath 归一：手拼 `file://${argv[1]}` 既漏 Windows 三斜杠，
+// 也不认 Node 26 把 import.meta.url 解析成 realpath 后的差异（tmpdir/软链下恒假）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().then((c) => process.exit(c)).catch((err) => {
     console.error("metrics-health 失败:", err.message);
     process.exit(2);

@@ -47,6 +47,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // R22：链定义搬进内部键 `test:guards:chain`（`test:guards:repo` 现在指向本脚本，不能再当链读）。
 // 兼容：若 `test:guards:chain` 不存在（旧提交/分支），回落到 `test:guards:repo` 且**要求它含 `&&`**，
@@ -272,7 +274,8 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 矩阵静默空转）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (err) {

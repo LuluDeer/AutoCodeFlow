@@ -10,8 +10,9 @@
  * 必须连同 compose、账号、在线 executor、限流配置和监控水位一并记录，见
  * scripts/load-test.README.md 与 docs/QA-05-capacity-boundaries.md。
  */
-import { pathToFileURL } from "node:url";
 import process from "node:process";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // ---------------------------------------------------------------------------
 // 纯函数区（scripts/load-test.selftest.mjs 用 node:assert 覆盖）
@@ -1172,9 +1173,9 @@ async function main() {
   return pass ? 0 : 1;
 }
 
-const invokedDirectly =
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+// isMainEntry 两侧 realpath 归一：裸的 `import.meta.url === pathToFileURL(argv[1]).href`
+// 在 tmpdir/软链调用下恒假 ⇒ 压测静默 exit 0 且无任何统计输出。
+const invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   main()
     .then((code) => {

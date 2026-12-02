@@ -43,6 +43,8 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DOC_PATH = process.env.NORTH_STAR_DOC_PATH
   ? resolve(process.env.NORTH_STAR_DOC_PATH)
@@ -807,8 +809,9 @@ export async function main() {
   return 0;
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+// isMainEntry 两侧 realpath 归一：`resolve(argv[1]) === resolve(fileURLToPath(import.meta.url))`
+// 拿的是 loader 的 realpath 与调用方字面路径，tmpdir/软链调用下恒假 ⇒ cron 里静默空转。
+const invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   main()
     .then((code) => process.exit(code))

@@ -18,9 +18,10 @@
 //   node scripts/gen-vscode-launch.mjs           # 生成 .vscode/launch.json
 //   node scripts/gen-vscode-launch.mjs --check   # 只校验模板与真实脚本是否同步
 
-import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const TEMPLATE = join(ROOT, "docs", "vscode-launch.template.json");
@@ -160,6 +161,7 @@ function main() {
   return 0;
 }
 
-const _invokedDirectly =
-  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+// isMainEntry 两侧 realpath 归一：裸的 `pathToFileURL(argv[1]).href === import.meta.url`
+// 在 tmpdir/软链调用下恒假 ⇒ 生成器静默 exit 0 且一个字节都不写。
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) process.exit(main());

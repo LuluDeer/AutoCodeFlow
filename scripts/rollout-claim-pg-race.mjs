@@ -26,6 +26,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const HERE = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(HERE, "../..");
 const require = createRequire(`${REPO_ROOT}/apps/admin-api/package.json`);
@@ -200,7 +202,8 @@ async function main() {
   return pass ? 0 : 1;
 }
 
-const _invokedDirectly = process.argv[1] && resolve(process.argv[1]) === HERE;
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 真机验证静默空转）。
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) {
   process.exit(await main());
 }

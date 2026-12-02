@@ -78,6 +78,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R143：admin-api 的跑法 / json-summary 落点 / 选步规则**单一事实源** = 单端快照脚本的 ENDS。
 // 这里 import 而不是内联第二份命令：两份副本必然各自漂移（ESM 开关 / 内存参数一漏就红或 OOM），
 // 且「全量体检」与「单端快照」必须给出同一口径的数字。被 import 的脚本有 main-guard，无副作用。
@@ -243,11 +245,113 @@ export function classifyStep({ code, signal }) {
   return code === 0 ? "ok" : "failed";
 }
 
-/** 度量（不跑测试，纯静态）。 */
-function collectMetrics() {
+/**
+ * 守卫链段数的**解析器**（R4/task-23 修度量：这条度量从 W2 重构起一直在说谎）。
+ *
+ * ## 缺陷（真实发生过，不是理论风险）
+ *
+ * 旧实现只有一句 `chain.split("&&").filter(Boolean).length`。W2 把 134 段外置到
+ * `scripts/guards-chain-steps.json` 之后，`package.json` 的 `test:guards:chain`
+ * 变成**指针**（`node scripts/run-guards-chain.mjs`，没有一个 `&&`）⇒ 度量恒为 1。
+ * 于是 `docs/health-baseline.json` 的 `metrics.segments` 从 123 掉到 1，
+ * md 的对比列写成 `−122` —— 而**链一段都没少**。这条度量自重构起就一直在说谎，
+ * 只是没人重跑 snapshot 才没暴露（度量类缺陷的典型存活方式：没人看 = 不会红）。
+ *
+ * ## 两种形态，都要对
+ *
+ *   · **指针形态**（现行）：链是 `node scripts/run-guards-chain.mjs` ⇒ 段数的
+ *     事实源是 `scripts/guards-chain-steps.json` 的 `steps.length`；
+ *   · **内联形态**（历史 / 自定义链）：真的按 `&&` 切分计数。保留它是因为
+ *     「链可以写成内联的」这件事本身没被禁止，而且 selftest 夹具用的是内联形态。
+ *
+ * ## 为什么解析失败必须**结构红**，而不是静默回退
+ *
+ * 「指针解析不出来 ⇒ 回退成按 `&&` 切分」这条「兼容」写法会把指针形态**静默**
+ * 算成 1 —— 那正是这次缺陷的失败模式（`fallback` 让错误看起来像正常值）。
+ * 所以指针形态下一旦 `steps.json` 缺失 / 不可解析 / `steps` 不是非空数组，
+ * 就返回 `error`，由 `collectMetrics()` 升级成结构红（exit 非 0、**不写基线**）：
+ * 「量不出来」和「量出来是 1」必须能分开。
+ *
+ * @param {string} chain `package.json` 里 `test:guards:chain` 的值
+ * @param {(rel: string) => string} readText 读仓库相对路径文本（抛错即视为缺失）
+ * @returns {{segments: number|null, form: "pointer"|"inline"|null, source: string, error: string|null}}
+ */
+export function parseChainSegments(chain, readText) {
+  const text = String(chain ?? "").trim();
+  const empty = { segments: null, form: null, source: "", error: null };
+  if (text === "") {
+    return {
+      ...empty,
+      error:
+        "package.json 里没有 `test:guards:chain`（或为空）—— 守卫链段数无从量起。" +
+        "「量不出来」不能记成 0/1：那会把「判据没了」伪装成「链很短」。",
+    };
+  }
+  // 指针形态：命令里出现 run-guards-chain.mjs。判据用「命令里含该脚本名」而不是整串相等 ——
+  // 指针可以带参数（`--from 3` / `--only check:x`），那仍然是同一个指针。
+  if (/run-guards-chain\.mjs\b/.test(text)) {
+    const rel = "scripts/guards-chain-steps.json";
+    let raw;
+    try {
+      raw = readText(rel);
+    } catch (error) {
+      return {
+        ...empty,
+        form: "pointer",
+        source: rel,
+        error:
+          `链是指针形态（${text}），但读不到 ${rel}（${String(error?.message ?? error).split("\n")[0]}）` +
+          " —— 段数的事实源缺失 ⇒ 结构红，**不回退**成按 `&&` 切分（那会把指针算成 1，正是本缺陷的形态）。",
+      };
+    }
+    let doc;
+    try {
+      doc = JSON.parse(raw);
+    } catch (error) {
+      return {
+        ...empty,
+        form: "pointer",
+        source: rel,
+        error: `${rel} 不可解析（${String(error?.message ?? error).split("\n")[0]}）—— 结构红，不回退。`,
+      };
+    }
+    const steps = doc?.steps;
+    if (!Array.isArray(steps) || steps.length === 0) {
+      return {
+        ...empty,
+        form: "pointer",
+        source: rel,
+        error:
+          `${rel} 的 steps 不是非空数组（收到 ${Array.isArray(steps) ? "空数组" : typeof steps}）` +
+          " —— 链不可能有 0 段；结构红，不回退。",
+      };
+    }
+    return { segments: steps.length, form: "pointer", source: rel, error: null };
+  }
+  const segments = text.split("&&").map((s) => s.trim()).filter(Boolean).length;
+  if (segments === 0) {
+    return {
+      ...empty,
+      form: "inline",
+      source: "package.json",
+      error: `链既不是 run-guards-chain.mjs 指针，按 \`&&\` 切分又是 0 段（收到 ${JSON.stringify(text)}）—— 结构红。`,
+    };
+  }
+  return { segments, form: "inline", source: "package.json", error: null };
+}
+
+/**
+ * 度量（不跑测试，纯静态）。
+ *
+ * @returns {{metrics: object, errors: string[]}} `errors` 非空 ⇒ 调用方必须结构红（exit 非 0 且**不写基线**）
+ */
+export function collectMetrics() {
+  const errors = [];
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const chain = pkg.scripts["test:guards:chain"] ?? "";
-  const segments = chain.split("&&").map((s) => s.trim()).filter(Boolean).length;
+  const parsed = parseChainSegments(chain, (rel) => readFileSync(join(ROOT, rel), "utf8"));
+  if (parsed.error) errors.push(parsed.error);
+  const segments = parsed.segments;
 
   const gapsPath = join(ROOT, "scripts/env-switch-known-gaps.json");
   const gaps = existsSync(gapsPath)
@@ -259,15 +363,31 @@ function collectMetrics() {
 
   const sizePath = join(ROOT, "scripts/source-size-baseline.json");
   const sizeBase = JSON.parse(readFileSync(sizePath, "utf8"));
-  // 体量棘轮的实际条目 = `files`/`entries` 里的条目数（顶层还有 version/why 之类的元键，不能拿顶层键数冒充）
-  const sizeEntries = Object.keys(sizeBase.files ?? sizeBase.entries ?? {}).length;
+  // 体量棘轮的实际条目 = `entries` 里的条目数（R4/task-23 核验：`check-size-caps.mjs`
+  // 读的就是 `baseline.entries`，本仓该文件的顶层键是 `$comment / entries / knownGaps /
+  // $ratchet` —— **没有 `files` 键**）。原先写的是 `sizeBase.files ?? sizeBase.entries`：
+  // `files` 恒 undefined 所以碰巧读对了 `entries`，但那个 `??` 会让人以为存在两种形态；
+  // 现在改成与 `check-size-caps` **同一个键**并显式列出兜底顺序（两份口径必须一致，
+  // 否则 md 里的 99 与守卫报的 99 是「碰巧相等」而不是「同一件事」）。
+  const sizeEntries = Object.keys(sizeBase.entries ?? sizeBase.files ?? {}).length;
 
   const migDir = join(ROOT, "apps/admin-api/src/migrations");
   const migrations = readdirSync(migDir).filter(
     (f) => f.endsWith(".ts") && !f.endsWith(".spec.ts") && !f.endsWith(".d.ts"),
   ).length;
 
-  return { segments, gaps, blocked, sizeEntries, migrations };
+  return {
+    metrics: {
+      segments,
+      segmentsForm: parsed.form,
+      segmentsSource: parsed.source,
+      gaps,
+      blocked,
+      sizeEntries,
+      migrations,
+    },
+    errors,
+  };
 }
 
 /** 读上次基线（不存在 ⇒ null = 首份）。 */
@@ -544,7 +664,15 @@ function main() {
   }
   if (ONLY) process.stderr.write(`[health] --only「${ONLY}」⇒ 只重跑 ${selected.length} 步，其余沿用上次基线\n`);
 
-  const metrics = collectMetrics();
+  // R4/task-23：**度量结构红**必须在跑任何 step 之前就短路 —— 否则会先花 30 分钟跑完四端，
+  // 最后才因为一个解析不出来而 exit 非 0（更糟的是旧实现根本不红，直接写个 1 进基线）。
+  // 「量不出来」和「量出来是 1」必须能分开，且不能写进基线（写进去就成了下一份基线的「上次」）。
+  const { metrics, errors: metricErrors } = collectMetrics();
+  if (metricErrors.length > 0) {
+    process.stderr.write("[health] ✘ 度量结构错误（判据本身不可信）⇒ 拒绝写基线：\n");
+    for (const e of metricErrors) process.stderr.write(`   · ${e}\n`);
+    return 1;
+  }
   // R144：每个**本次真跑**的 step 追加 `measuredAt` = 该 step 跑完的真实时刻。
   // 对象字面量按书写顺序求值：`...s.run()` 先把子进程跑完，`[MEASURED_AT]` 后求值 ⇒ 取的是**完成**时刻
   // （不是开始时刻，也不是写文件时刻）。失败步也记 —— 「这一步在何时测过」与「测得成不成立」是两件事，
@@ -658,10 +786,18 @@ function writeBaseline({ steps, metrics, prev, reused = false, rerunOnly = null 
   lines.push("");
   lines.push("| 指标 | 值 | 说明 |");
   lines.push("|---|---|---|");
-  lines.push(`| 守卫链段数（\`test:guards:chain\` 按 \`&&\` 切分） | **${metrics.segments}** | 链的每一段都会被执行，矩阵入口逐条报告 |`);
+  lines.push(
+    `| 守卫链段数（\`test:guards:chain\`：${
+      metrics.segmentsForm === "pointer"
+        ? `指针 \`scripts/run-guards-chain.mjs\` ⇒ 读 \`${metrics.segmentsSource}\` 的 \`steps.length\``
+        : `内联形态，按 \`&&\` 切分`
+    }） | **${metrics.segments}** | 链的每一段都会被执行，矩阵入口逐条报告；**不要手改这个数**（它由链的事实源机械得出） |`,
+  );
   lines.push(`| \`scripts/env-switch-known-gaps.json\` 条目数 | **${metrics.gaps}** | 约定缺口；**应为 0**（非 0 即有登记的技术债） |`);
   lines.push(`| blocked 条目数（PLAYBOOK 内「记 blocked」） | **${metrics.blocked}** | 已正式登记为阻塞的立项数 |`);
-  lines.push(`| \`source-size-baseline.json\` 登记条目 | **${metrics.sizeEntries}** | 体量棘轮逐文件登记数（\`files\` 键下的条目） |`);
+  lines.push(
+    `| \`source-size-baseline.json\` 登记条目 | **${metrics.sizeEntries}** | 体量棘轮逐文件登记数（\`entries\` 键下的条目，与 \`check-size-caps.mjs\` 同一个键） |`,
+  );
   lines.push(`| 迁移文件数（\`apps/admin-api/src/migrations/*.ts\`，不含 spec） | **${metrics.migrations}** | 由 \`check:migrations\` 守着注册表 |`);
   lines.push("");
   lines.push("## 与上次基线对比");
@@ -690,7 +826,14 @@ function writeBaseline({ steps, metrics, prev, reused = false, rerunOnly = null 
     }
     const pm = prev.metrics ?? {};
     for (const key of ["segments", "gaps", "blocked", "sizeEntries", "migrations"]) {
-      lines.push(`| 度量 · ${key} | ${pm[key] ?? "（无）"} | ${metrics[key]} | ${delta(metrics[key], pm[key])} |`);
+      // R4/task-23：`segments` 的**口径变过**（旧版按 `&&` 切分 ⇒ 指针形态恒为 1）。
+      // 与一份「旧口径」的基线相比，那个 −122 不是退步、是旧度量在说谎。差值列照算，
+      // 但必须在同一行里说明口径，否则下一个人会把「修复度量」读成「链少了 122 段」。
+      const caveat =
+        key === "segments" && pm.segmentsForm !== metrics.segmentsForm
+          ? `（⚠️ 口径不同：上次 ${pm.segmentsForm ?? "旧版按 && 切分"} / 本次 ${metrics.segmentsForm}；差值不代表链变短）`
+          : "";
+      lines.push(`| 度量 · ${key} | ${pm[key] ?? "（无）"} | ${metrics[key]} | ${delta(metrics[key], pm[key])}${caveat} |`);
     }
   }
   lines.push("");
@@ -729,7 +872,6 @@ function verifyOutputs({ hadPrev }) {
 }
 
 // 只有**直接执行**时才跑 main —— 否则 `import { readJunit }` 会连带跑一次全量体检（R45 实测踩到两次）。
-const _invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) process.exit(main());
 

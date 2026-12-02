@@ -95,6 +95,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const HERE = fileURLToPath(import.meta.url);
 export const REPO_ROOT = resolve(dirname(HERE), "..");
 export const HEALTH_REL = "docs/health-baseline.json";
@@ -376,5 +378,6 @@ export function main(argv) {
 }
 
 // 只有**直接执行**时才跑 main —— 否则 `import { readLinesPct }` 会连带真跑一次测试（R45 教训）。
-const _invokedDirectly = process.argv[1] && resolve(process.argv[1]) === HERE;
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 快照静默空转）。
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) process.exit(main(process.argv.slice(2)));
