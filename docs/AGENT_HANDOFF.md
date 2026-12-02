@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 3 收口：P2 清零 + 重定向 origin 收口 + 入口判定整族收敛）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 3 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**（新增判据 ④ 后仍全绿）。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **451 files / 3,577 passed / 23 skipped**；executor-node **71 suites / 2,115 passed / 14 skipped**；executor-python **2,223 collected / 2,219 passed / 4 skipped**。
+- **安全 ①**：`log_cleanup` 演示目录**自身**是软链时可越界删除（`deleteRoot = realpath(demoRoot)` 直接变成 victim）——`assertDemoRootIsReal()` 双判据（`lstat` 拒绝软链 + `realpath(demoRoot) === join(realpath(tmpdir),'acf-demo-logs')`），选 throw 而非 skip，因为 `seedDemoFiles` 的写面不受 `dryRun` 约束。迁移 205 的 up 字面量同步重生成，down 保持 0060 旧快照。
+- **安全 ②**：重定向鉴权判据从 **hostname** 升级为 **origin**（scheme+host+port，端口按 scheme 补默认），跨 origin 一律剥离，URL 不可解析 fail-closed；node/python 同批同语义，7 类用例矩阵。**发布说明需点明**：同主机换端口 / https→http 降级且依赖 Bearer 的既有链路会收到 401/403，这是有意的安全收口。
+- **性能**：`useNorthStarReport` / `useExecutionsList` / `useTaskStats` 补 `pollingQueryOptions` + `pollingQueryFn`（502 时每拍 2 发 → 1 发）；backlog 60s 探针接 `jittered(60_000,'backlog-probe')` 消除多标签页锁步。
+- **治理**：`useAttentionBacklogIds` 零引用取证后删除；`darwin` 的 `RLIMIT_AS` WARN 改为进程内一次性。
+- **平台（整族收敛）**：普查 94 处裸入口比较；新增中性共用件 `scripts/lib/script-entry.mjs`（`realpathOrSelf`/`samePath`/`isMainEntry`，`guard-selftest.mjs` re-export 保持 101 个 import 方零改动）；迁移 51 个有 `--selftest` 的守卫脚本；42 个登记进 `scripts/script-main-guard-baseline.json`（带 owner/review_by/why）；`check-script-main-guard` 加判据 ④ + 8 条新 selftest（含符号链接行为级反证）；3 个「把 harness 拷进夹具」的守卫同步拷新模块。
+- 桌面 bundle 按当前源码重打并回填（source-digest 用 `--regen`、字节行用真实 ncc 产物哈希）。
+
+**Round 3 未收口（Round 4 任务板）**
+- **平台**：25 个运维脚本（`metrics-health` / `north-star-*` / `ttfv-*` / `w4-retention`）仍是裸入口判定——「cron 里跑、没人看输出」的一族，风险高于守卫脚本；判据 ④ 扫描面未扩到 `apps/*/scripts/**` 与 `examples/**`；基线缺 `--update` 生成器。
+- **executor**：python 任务日志文件仍受 umask 落 0644（node 已 0600），两端未对齐。
+- **web**：`projectAttentionList` 同为零消费方死代码；`useExecutionsList` 的 polling 判断依赖调用方显式传 `refetchInterval`。
+- **控制面**：`check-index-drift` / `check-conditional-writes` 等棘轮守卫是否有同款「字符串内 throw」误报，待扫。
+
+---
+
 ## 本次交接（2026-12-03 · Round 2 收口：守卫链 136/136、软链逃逸与一类守卫假绿）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。

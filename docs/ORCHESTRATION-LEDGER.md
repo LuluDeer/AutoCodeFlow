@@ -40,9 +40,10 @@
 | task-13 | admin-web 运行时审计 R9：项目切换竞态 + SOP 深链自动重打 | owner-web | ✅ 285aa1e0 |
 | task-14 | Round 1 六提交独立复核 + 变异反证（M1–M4） | owner-quality | ✅ 复核报告 |
 | task-15 | 文档裸路径 / 桌面 bundle 漂移 / infra+atlas 计数收口 | owner-platform | ✅ 13d7717b |
-| task-16 | F1：log_cleanup 模板 demoRoot 软链可越界删除（P2） | owner-control | 待 Round 3 |
-| task-17 | web 审计 C2/C3：轮询免重试补齐 + backlog 探针抖动 | owner-web | 待 Round 3 |
-| task-18 | 重定向鉴权按 origin 比较（node/python/protocol 同批） | owner-executor | 待 Round 3 |
+| task-16 | F1：log_cleanup 模板 demoRoot 软链可越界删除（P2） | owner-control | ✅ e2d4b59e |
+| task-17 | web 审计 C2/C3/C4：轮询免重试 + 探针抖动 + 死代码 | owner-web | ✅ 1f529744 |
+| task-18 | 重定向鉴权按 origin 比较（node/python 同批） | owner-executor | ✅ 407ae32a |
+| task-19 | 入口判定裸比较全仓收敛 + 结构守卫判据 ④ | owner-platform-2 | ✅ db16e88d |
 
 ### Round 1 任务板（已收口）
 
@@ -108,6 +109,23 @@
   - executor 后续：重定向鉴权按 origin（scheme+host+port）而非 hostname 比较（node/python/protocol 同批）；darwin 跳过 RLIMIT_AS 并一次性记录，避免每任务刷 WARN；python 任务日志文件补 0600。
   - 平台后续：`resolve(argv[1]) === SELF` 裸形态全仓还有约 130 处，建议批量迁到 `isMainEntry` 并加源码守卫；`macos-latest` CI job 接线；`make dev` 端口可配置 + 就绪门禁。
   - 控制面后续：同类「字符串内 throw」误报扫其余棘轮守卫；`check-migration-symmetry` 补「数据迁移 down 与 up 字面量可逆」的结构断言。
+
+### Round 3 — 2026-12-03（P2 缺陷清零 + 安全收口 + 一类假绿收敛）
+
+- 输入：Round 2 收口留下的 5 项（F1 软链越界删除、C2/C3/C4 web 审计、重定向 origin、平台入口判定整族）。
+- 策略：3 个写 owner 并行（control / web / executor），平台另起一个 owner 做脚本族收敛；quality 不重复启动（Round 2 已给出变异反证与验收建议）。
+- 结果（Round 3 收口）：
+  - **守卫链 136/136**（新增判据 ④ 后仍全绿）；四端全量：admin-api **642 suites / 10,280 passed**、admin-web **451 files / 3,577 passed**、executor-node **71 suites / 2,115 passed**、executor-python **2,223 collected / 2,219 passed / 4 skipped**。
+  - 安全：① `log_cleanup` 演示目录自身是软链时可越界删除（F1）——双判据（lstat 拒绝软链 + realpath 必须等于 `join(realpath(tmpdir),'acf-demo-logs')`），选 throw 而非 skip（写面不受 dryRun 约束）；② 重定向鉴权从 hostname 升级为 **origin**（scheme+host+port），跨 origin 一律剥离，node/python 同批，含 7 类用例矩阵。
+  - 性能：3 个轮询 hook 补 `pollingQueryOptions`（502 时每拍 2 发 → 1 发）；backlog 探针接 `jittered` 消除多标签页锁步。
+  - 治理：`useAttentionBacklogIds` 死代码删除（零引用取证）。
+  - 平台：把「入口判定裸比较」这一**族**收敛——普查 94 处，迁移 51 个有 selftest 的守卫脚本到 `isMainEntry`，42 个登记进基线（带 owner/review_by/why），并给 `check-script-main-guard` 加判据 ④ + 8 条新 selftest（含符号链接行为级反证）。
+  - 注意（发布说明）：重定向 origin 收口会让「同主机换端口 / https→http 降级」且依赖 Bearer 的既有链路收到 401/403，属有意的安全收口。
+- 本轮未收口（进 Round 4）：
+  - 平台：25 个运维脚本（`metrics-health` / `north-star-*` / `ttfv-*` / `w4-retention`）仍用裸入口判定——它们正是「cron 里跑、没人看输出」的一族，风险比守卫脚本更高；判据 ④ 的扫描面尚未扩到 `apps/*/scripts/**` 与 `examples/**`；基线缺 `--update` 生成器。
+  - web：`projectAttentionList` 同为零消费方死代码；`useExecutionsList` 的 polling 判断依赖调用方显式传 `refetchInterval`。
+  - executor：python 任务日志文件仍受 umask 落 0644（node 已 0600），两端未对齐。
+  - 控制面：`check-index-drift` / `check-conditional-writes` 等棘轮守卫是否有同款「字符串内 throw」误报，待扫。
 
 ## 5. 模块后续队列（滚动维护）
 
