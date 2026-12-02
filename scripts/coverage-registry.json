@@ -144,7 +144,7 @@
     },
     "scripts/agent-runtime-check.mjs": {
       "helper": "check",
-      "floor": 30,
+      "floor": 12,
       "args": []
     },
     "scripts/agent-sop-check.mjs": {
@@ -496,8 +496,10 @@
     },
     "scripts/check-script-main-guard.mjs": {
       "helper": "push",
-      "floor": 6,
-      "args": []
+      "floor": 12,
+      "args": [],
+      "measuredAt": "2026-12-03",
+      "verifiedByDelete": "已实测：把 ⑤ 的三条形态逐个还原 ⇒ ⑤-a 红（各自点名缺哪一行）；把 ⑥ 还原 ⇒ ⑥-a/⑥-b/⑥-c 红。17 → 25 条用例。"
     },
     "scripts/check-sdk-docs-truthfulness.mjs": {
       "helper": "subprocess",

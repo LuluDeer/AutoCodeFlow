@@ -63,16 +63,37 @@
  * 那是把「有主有期限」变成「有主有期限但永远对不上」。按文件记 `max` 只钉
  * 「这个文件还剩几处裸比较」，迁移一处就要同步下调 `max`（棘轮只会变瘦）。
  *
- * ### 判据 ④ 的已知盲区（如实写在这里，别当成全覆盖）
+ * ### 判据 ④ 的已知盲区 —— **不再只是「如实写在这里」，判据 ⑤ 会抽样真扫**
  *
- * · **只认单行（及 `===` 断行到下一行 / 以运算符起首的上文一行）**：把比较拆成
- *   `const a = …` / `const b = …` / `a === b` 三行的写法，本判据**看不见**
+ * 旧版把三条盲区写进头注就算「交代过了」。问题是：**头注不会变红**。盲区一旦
+ * 从 0 处变成 3 处，没人会去改一行散文。R5/task-26 起，这三条由判据 ⑤
+ * （`collectBlindSpotHits`）逐条真扫，命中非 0 且未登记 ⇒ 红并点名 `文件:行`：
+ *
+ * · **拆行比较**：`const a = …` / `const b = process.argv[1]` / `a === b` 三行
  *   （本仓实测 0 处，且这种写法在入口判定里极不自然）；
- * · **只认 `===` / `!==`**：`Object.is(a, b)` / `a.localeCompare(b) === 0`
- *   这类等价写法不在面内（实测 0 处）；
+ * · **`Object.is(a, b)`**：与 `===` 等价，同样恒假（实测 0 处）；
+ * · **`a.localeCompare(b)`**：路径的字典序比较不是同文件判定（实测 0 处）；
  * · **`pathToFileURL(process.argv[1]).href` 与 `import.meta.url` 的比较同样恒假**
- *   （URL 字面量 vs loader 的 realpath URL），本判据把它归入同一类（实测 14 处，
- *   全部登记在基线里）。
+ *   （URL 字面量 vs loader 的 realpath URL），本判据 ④ 已把它归入同一类
+ *   （实测 14 处，全部登记在 ④ 的基线里；判据 ⑤ 不重复计）。
+ *
+ * 判据 ⑤ 的 known 基线是**独立文件** `scripts/script-main-guard-blindspots.json`：
+ * ④ 的 `--update` 只重算 `entries`，不能顺手把盲区也「一键登记成绿」—— 盲区是
+ * 判据面本身，新增一条必须人工签字（owner + review_by + why）。
+ *
+ * ### 判据 ⑥（R5/task-26）：**用了 `isMainEntry(` 但既没 import 也没定义**
+ *
+ * R4 实测 `w4-retention.mjs` 出现过 `ReferenceError: isMainEntry is not defined`：
+ * 迁移时把裸比较换成了 `isMainEntry(...)`，却漏了 import。`node --check` **抓不到
+ * 未定义标识符**（那是运行期错误），而这类脚本恰恰是「cron 里跑、没人看输出」的
+ * 一族 —— 错误发生在入口判定那一行，进程直接崩，闸没关也没人喊。
+ *
+ * 判据：源码（剥注释/字符串后）出现**裸调用** `isMainEntry(`（`x.isMainEntry(` 不算，
+ * 那是命名空间成员），且同一文件里既没有 `import … isMainEntry … from`（**含多行
+ * import**）也没有同文件定义（`function isMainEntry` / `const isMainEntry =` /
+ * 解构 `const { isMainEntry } = …`）⇒ 红，点名 `文件:行`。
+ * 两个豁免口与 ④ 同款：行内 `ALLOW: <≥12 字理由>`、known 基线
+ * （`script-main-guard-blindspots.json` 的 `unimported` 表，带 owner/review_by/why）。
  *
  * ### `--update`（R4/task-20）：基线的机械重算，**棘轮不被绕过**
  *
@@ -100,6 +121,26 @@
  *
  * 注意 ①②③ 合起来的性质：**`--update` 不可能让「实测命中总数」变大而不留痕**。
  * 它要么删/降（自动），要么新增/上调（显式签字 + 理由进文件）。
+ *
+ * ### 判据 ⑦（R5/task-26）：`--update` 的**幂等性**
+ *
+ * 「跑一次 `--update` 后基线字节不变」此前只是人工验证过 —— 而人工验证只覆盖
+ * 验证的那一天。生成器一旦引入任何**随运行变化**的字段（时间戳、随机 id、
+ * 按 cwd 变的绝对路径、非稳定排序），每一次 `--update` 都会产生 diff ⇒ 复核的人
+ * 学会「基线 diff 不用看」⇒ 棘轮上唯一的可见信号被噪声淹没。
+ *
+ * 判据分两层，缺一不可：
+ *   ① **运行期自证**（`runUpdate`）：落盘后用同一批函数**重算一次**，断言
+ *      `plan2.text === 刚写出的字节`；不等 ⇒ exit 1，明说「生成器不幂等」。
+ *      它抓的是**真的写进文件**的漂移，不依赖 selftest 是否被跑到。
+ *   ② **selftest 端到端**（⑦-a）：在**临时 fixture 树**（绝不碰仓库真基线）上连跑
+ *      两次 `--update`，断言第二次 **exit 0 且字节相等**，并且**第一次确实写了东西**
+ *      （否则「两次都不写」也能让断言恒真 —— 那正是本仓最贵的假绿形态）。
+ *   ③ **反证**（⑦-b）：把生成器副本改造成「每次多写一个 `generatedAt` 时间戳」，
+ *      同一断言必须**红**。这证明 ① 的检查有牙，而不是一句注释。
+ *
+ * 为什么用 fixture 树：`--selftest` 若在仓库根上跑 `--update`，一次失败的实验就会
+ * 把真基线写成半张表 —— 自检不能有「跑失败就改坏仓库」的副作用。
  *
  * ## 用法
  *   node scripts/check-script-main-guard.mjs [--selftest] [--root=<dir>]
@@ -131,6 +172,22 @@ export const GUARD_SELF = "scripts/check-script-main-guard.mjs";
 
 /** 判据 ④ 的 known 基线（本轮未迁移站点，带 owner + review_by，只减不增）。 */
 export const BARE_BASELINE_FILE = "scripts/script-main-guard-baseline.json";
+
+/**
+ * 判据 ⑤（盲区抽样）/ ⑥（用了 `isMainEntry(` 却没 import）的 known 基线。
+ *
+ * **为什么与 ④ 的基线分文件**：④ 的 `--update` 会整表重算 `entries`。若盲区表
+ * 也在同一文件里，`--update` 就能把「判据面本身的漏洞」一键写成 known ——
+ * 那不是机械同步，是关灯。盲区表只接受人工签字（owner + review_by + why）。
+ */
+export const BLIND_BASELINE_FILE = "scripts/script-main-guard-blindspots.json";
+
+/** ⑤ 的三种形态 id（报错文案与基线共用；改 id = 改契约）。 */
+export const BLIND_FORMS = {
+  "split-compare": "拆成多行的比较（别名 × 别名）",
+  "object-is": "Object.is(自身身份, argv[1])",
+  "locale-compare": "localeCompare 比较自身身份与 argv[1]",
+};
 
 /** `--update` 生成器的落盘哨兵：它必须**跨 update 存活**（写明这份文件是谁写的）。 */
 export const BASELINE_GENERATED_MARK = "由 `--update` 重算";
@@ -536,6 +593,26 @@ export function scanFileList(root) {
 }
 
 /**
+ * 源文本缓存：判据 ④/⑤/⑥ 扫的是**同一批文件**，每个判据各读一遍、各跑一遍
+ * `codeOnly` 是纯重复劳动（262 个文件约 100ms × 3）。键是绝对路径，值 =
+ * `{ source, code }`。
+ *
+ * ⚠️ **只缓存源码，不缓存基线 JSON**：`--update` 会在同一个进程里「写基线 →
+ * 立刻复读」，缓存基线会把刚写出去的表读成旧的 —— 那正是本仓最贵的假绿形态。
+ * 源码在一次进程生命周期内不会变（`--update` 只写基线），所以缓存是安全的。
+ */
+const SOURCE_CACHE = new Map();
+
+function readSourceCached(abs) {
+  const hit = SOURCE_CACHE.get(abs);
+  if (hit) return hit;
+  const source = readFileSync(abs, "utf8");
+  const value = { source, code: codeOnly(source) };
+  SOURCE_CACHE.set(abs, value);
+  return value;
+}
+
+/**
  * 收集一棵树里的全部裸入口比较。
  *
  * @param {string} root 仓库根
@@ -546,11 +623,10 @@ export function collectBareEntryComparisons(root) {
   const { all: files } = scanFileList(root);
   for (const abs of files) {
     const rel = relative(root, abs).split("\\").join("/");
-    const source = readFileSync(abs, "utf8");
     // 先剥注释：注释里写的「A === B」是文档，不是判据对象。
     // **保留字符串**：`import.meta.url === \`file://${process.argv[1]}\`` 的
     // argv[1] 就在模板字面量里，剥掉字符串会把这一族整族漏掉（实测 6 处）。
-    const code = codeOnly(source);
+    const { source, code } = readSourceCached(abs);
     const codeLines = code.split("\n");
     const rawLines = source.split("\n");
     const aliases = selfAliases(code);
@@ -573,6 +649,201 @@ export function collectBareEntryComparisons(root) {
         line: lineNo,
         op: hits[0].op,
         text: rawLines[lineNo - 1]?.trim().slice(0, 160) ?? "",
+      });
+    }
+  }
+  return found;
+}
+
+/**
+ * 文件内「指向 `process.argv[1]`」的常量名（判据 ⑤ 的 argv 侧别名）。
+ *
+ * 只认**直接赋值**（`const ENTRY = process.argv[1]` / `resolve(process.argv[1])`）。
+ * 刻意**不做别名闭包**：实测闭包会把 `const root = resolve(HERE, "..")` 一类普通
+ * 路径变量也算成「本文件身份」，于是 `root === other` 这种正常比较会被误判成盲区
+ * —— 误报会把判据逼成一堆 `ALLOW` 噪声，最后没人再看它。而头注登记的「拆成三行」
+ * 形态两侧都是**直接别名**（`const a = fileURLToPath(import.meta.url)` /
+ * `const b = process.argv[1]` / `a === b`），直接别名就够覆盖它。
+ */
+export function argvAliases(code) {
+  const names = new Set();
+  const decl = /(?:^|\n)[ \t]*(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*=[ \t]*([^\n;]+)/g;
+  for (const m of code.matchAll(decl)) if (ARGV_RE.test(m[2])) names.add(m[1]);
+  return names;
+}
+
+/** 源码里第 `idx` 个字符所在的行号（1-based）。 */
+function lineAt(code, idx) {
+  let line = 1;
+  for (let i = 0; i < idx && i < code.length; i += 1) if (code[i] === "\n") line += 1;
+  return line;
+}
+
+/**
+ * 取 `open`（一个 `(` 的下标）起的**顶层实参**（按顶层逗号切；深度 0 遇换行就停）。
+ * `codeOnly` 已把字符串/正则抹成空格，所以这里只要数括号。
+ */
+function callArgsAt(code, open) {
+  const args = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open + 1; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth === 0) {
+        args.push(code.slice(start, i));
+        return args;
+      }
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      args.push(code.slice(start, i));
+      start = i + 1;
+    } else if (ch === "\n" && depth === 0) {
+      args.push(code.slice(start, i));
+      return args;
+    }
+  }
+  return args;
+}
+
+/**
+ * 判据 ⑤：**盲区抽样** —— 真扫 ④ 看不见的三类等价写法。
+ *
+ * 头注登记的三条盲区（拆行比较 / `Object.is` / `localeCompare`）此前只是散文；
+ * 本函数把它们变成可判定的扫描面：命中非 0 且未登记 ⇒ 红并点名 `文件:行`。
+ *
+ * 判据口径与 ④ 对齐：只在**代码**上扫（`codeOnly` 抹掉注释/字符串/正则），
+ * 只看「本文件身份 × `process.argv[1]`」这一对操作数（含文件内直接别名），
+ * 支持行内 `ALLOW: <≥12 字理由>`。
+ *
+ * @param {string} root 仓库根
+ * @returns {{file: string, line: number, kind: string, text: string}[]}
+ */
+export function collectBlindSpotHits(root) {
+  const found = [];
+  const { all: files } = scanFileList(root);
+  for (const abs of files) {
+    const rel = relative(root, abs).split("\\").join("/");
+    const { source, code } = readSourceCached(abs);
+    const rawLines = source.split("\n");
+    const self = selfAliases(code);
+    const argv = argvAliases(code);
+    const selfRe = self.size
+      ? new RegExp(`(?:${SELF_LITERAL_RE.source})|(?:\\b(?:${[...self].join("|")})\\b)`)
+      : SELF_LITERAL_RE;
+    const argvRe = argv.size
+      ? new RegExp(`(?:${ARGV_RE.source})|(?:\\b(?:${[...argv].join("|")})\\b)`)
+      : ARGV_RE;
+    const seen = new Set();
+    const addAt = (kind, line) => {
+      if (seen.has(line)) return;
+      seen.add(line);
+      if (hasAllowWithReason(rawLines, line)) return;
+      found.push({
+        file: rel,
+        line,
+        kind,
+        text: rawLines[line - 1]?.trim().slice(0, 160) ?? "",
+      });
+    };
+    const add = (kind, index) => addAt(kind, lineAt(code, index));
+
+    // 形态一：Object.is(自身身份, argv[1])（任一侧、含别名）
+    for (const m of code.matchAll(/Object\s*\.\s*is\s*\(/g)) {
+      const args = callArgsAt(code, m.index + m[0].length - 1);
+      if (args.length !== 2) continue;
+      const [a, b] = args;
+      if ((selfRe.test(a) && argvRe.test(b)) || (argvRe.test(a) && selfRe.test(b))) {
+        add("object-is", m.index);
+      }
+    }
+
+    // 形态二：<自身身份>.localeCompare(<argv[1]>)（任一侧、含别名）
+    for (const m of code.matchAll(/\.\s*localeCompare\s*\(/g)) {
+      const args = callArgsAt(code, m.index + m[0].length - 1);
+      if (args.length < 1) continue;
+      const before = code.slice(Math.max(0, m.index - 200), m.index);
+      const recv = leftOperand(before, before.length);
+      if ((selfRe.test(recv) && argvRe.test(args[0])) || (argvRe.test(recv) && selfRe.test(args[0]))) {
+        add("locale-compare", m.index);
+      }
+    }
+
+    // 形态三：拆行比较 —— 两侧都是**直接别名**的 === / !==。
+    // 含字面量的比较是 ④ 的面，这里跳过（避免同一处报两遍）。
+    if (self.size > 0 && argv.size > 0) {
+      const lines = code.split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (SELF_LITERAL_RE.test(line) || ARGV_RE.test(line)) continue;
+        for (const m of line.matchAll(/===|!==/g)) {
+          const left = line.slice(0, m.index).match(/(?:^|[^.\w$])([A-Za-z_$][\w$]*)\s*$/);
+          const right = line.slice(m.index + 3).match(/^\s*([A-Za-z_$][\w$]*)(?![.\w$])/);
+          if (!left || !right) continue;
+          const a = left[1];
+          const b = right[1];
+          if ((self.has(a) && argv.has(b)) || (argv.has(a) && self.has(b))) {
+            addAt("split-compare", i + 1);
+          }
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** `import … isMainEntry … from`（**含多行 import**；`[^;]*?` 不会跨过语句分号）。 */
+const IS_MAIN_ENTRY_IMPORT_RE = /import\s+([^;]*?)\bfrom\b/g;
+
+/** 同文件定义 `isMainEntry` 的四种形态（含解构 require / 动态 import）。 */
+const IS_MAIN_ENTRY_DEF_RES = [
+  /\bfunction\s+isMainEntry\b/,
+  /\bclass\s+isMainEntry\b/,
+  /\b(?:const|let|var)\s+isMainEntry\b/,
+  /\b(?:const|let|var)\s*\{[^}]*\bisMainEntry\b[^}]*\}\s*=/,
+];
+
+/** 裸调用 `isMainEntry(`：`x.isMainEntry(` 是命名空间成员，不算（它需要的是 import * as x）。 */
+const IS_MAIN_ENTRY_CALL_RE = /(^|[^.\w$])isMainEntry\s*\(/g;
+
+/**
+ * 判据 ⑥：**用了 `isMainEntry(` 但既没 import 也没同文件定义**。
+ *
+ * 这类错误 `node --check` 抓不到（语法合法、标识符未定义），只在运行到那一行时
+ * 抛 `ReferenceError` —— 而入口判定恰好是脚本的第一行逻辑，等于整个脚本静默崩掉。
+ *
+ * 判据口径：`codeOnly` 后找**裸调用**；若文件里有 `import … isMainEntry … from`
+ * （**多行 import 也算**，`scripts/lib/guard-selftest.selftest.mjs` 就是这种形态，
+ * 用单行 grep 会误报）或同文件定义，则通过。行内 `ALLOW: <≥12 字理由>` 可豁免。
+ *
+ * @param {string} root 仓库根
+ * @returns {{file: string, line: number, text: string}[]}
+ */
+export function collectUnimportedIsMainEntry(root) {
+  const found = [];
+  const { all: files } = scanFileList(root);
+  for (const abs of files) {
+    const rel = relative(root, abs).split("\\").join("/");
+    const { source, code } = readSourceCached(abs);
+    const calls = [...code.matchAll(IS_MAIN_ENTRY_CALL_RE)];
+    if (calls.length === 0) continue;
+    const imported = [...code.matchAll(IS_MAIN_ENTRY_IMPORT_RE)].some((m) =>
+      /\bisMainEntry\b/.test(m[1]),
+    );
+    if (imported) continue;
+    if (IS_MAIN_ENTRY_DEF_RES.some((re) => re.test(code))) continue;
+    const rawLines = source.split("\n");
+    const seen = new Set();
+    for (const m of calls) {
+      const line = lineAt(code, m.index + m[1].length);
+      if (seen.has(line)) continue;
+      seen.add(line);
+      if (hasAllowWithReason(rawLines, line)) continue;
+      found.push({
+        file: rel,
+        line,
+        text: rawLines[line - 1]?.trim().slice(0, 160) ?? "",
       });
     }
   }
@@ -681,6 +952,148 @@ function checkBareEntryComparisons(root, today = utcDay()) {
     errors,
     stats: { hits: hits.length, files: perFile.size, registered: Object.keys(entries).length },
   };
+}
+
+/**
+ * 判据 ⑤/⑥ 共用的「期望为 0」棘轮：`<文件>` → 允许的命中处数 `max`。
+ *
+ * 与 ④ 的 `entries` 同一套语义（未登记 ⇒ 红并点名 `文件:行`；实测 < max ⇒ 红，
+ * 要求下调；文件没了/不再命中 ⇒ 红，该删条目；缺 owner/review_by/why、
+ * why < 12 字、review_by 非法或过期 ⇒ 红）。差别只在**基线文件与表名**。
+ *
+ * @returns {{errors: string[], stats: {hits: number, files: number, registered: number}}}
+ */
+function checkKnownPerFile({ root, entriesKey, label, noun, hits, today, fix, tag = "" }) {
+  const errors = [];
+  const perFile = new Map();
+  for (const hit of hits) perFile.set(hit.file, (perFile.get(hit.file) ?? 0) + 1);
+  const baseline = readRatchetBaseline({
+    root,
+    rel: BLIND_BASELINE_FILE,
+    kind: "map",
+    entriesKey,
+    label,
+    maxEntries: 200,
+  });
+  if (baseline.error) {
+    return {
+      errors: [baseline.error],
+      stats: { hits: hits.length, files: perFile.size, registered: 0 },
+    };
+  }
+  const entries = baseline.map ?? {};
+  const live = new Set(perFile.keys());
+
+  for (const [file, count] of perFile) {
+    const sample = hits.find((h) => h.file === file);
+    const kindNote = sample.kind ? `，形态 ${sample.kind}（${BLIND_FORMS[sample.kind] ?? sample.kind}）` : "";
+    const detail = `${tag}有 ${count} 处（首处 ${file}:${sample.line}${kindNote}：${sample.text}）`;
+    const entry = entries[file];
+    if (!entry) {
+      errors.push(renderOverLimit({ key: file, detail, rel: BLIND_BASELINE_FILE, fix }));
+      continue;
+    }
+    const cmp = compareEntry({
+      at: file,
+      noun,
+      entry,
+      rel: BLIND_BASELINE_FILE,
+      label,
+      requiredFields: ["owner", "review_by", "why"],
+      minLength: { why: MIN_ALLOW_REASON },
+      today,
+      live: true,
+      value: count,
+      ceiling: Number(entry.max),
+    });
+    if (cmp.incomplete) errors.push(cmp.incomplete);
+    if (cmp.badDate) errors.push(cmp.badDate);
+    for (const f of cmp.findings) if (f !== cmp.incomplete && f !== cmp.badDate) errors.push(f);
+    if (!Number.isInteger(entry.max) || entry.max < 1) {
+      errors.push(`${file} 的 max 非法：${JSON.stringify(entry.max)}（必须是 ≥1 的整数）。`);
+    } else if (count > entry.max) {
+      errors.push(
+        renderOverLimit({
+          key: file,
+          detail: `${detail}，超过登记上限 max=${entry.max}`,
+          rel: BLIND_BASELINE_FILE,
+          fix,
+        }),
+      );
+    } else if (count < entry.max) {
+      errors.push(
+        `${file} 的命中已降到 ${count} 处，但基线仍写 max=${entry.max} —— 棘轮只减不增：` +
+          `请把 max 改成 ${count}（或删掉条目），否则这条登记会变成永久豁免。`,
+      );
+    }
+    if (cmp.expired) errors.push(renderExpired({ at: file, entry, today }));
+  }
+
+  // 反向清扫：登记了但已经不再命中（或文件没了）⇒ 该删条目 / 基线腐烂。
+  for (const file of Object.keys(entries)) {
+    if (live.has(file)) continue;
+    if (!existsSync(join(root, file))) {
+      errors.push(
+        renderRot({ rel: BLIND_BASELINE_FILE, key: file, detail: "但那个文件已经不存在了" }),
+      );
+    } else {
+      errors.push(
+        renderStale({
+          rel: BLIND_BASELINE_FILE,
+          key: file,
+          detail: "但该文件已经没有这类命中了",
+          fix: "修法：删掉这一条（棘轮只减不增）。",
+        }),
+      );
+    }
+  }
+
+  return {
+    errors,
+    stats: { hits: hits.length, files: perFile.size, registered: Object.keys(entries).length },
+  };
+}
+
+/**
+ * 判据 ⑤：盲区抽样（拆行比较 / `Object.is` / `localeCompare`）必须仍为 0，
+ * 或与 `script-main-guard-blindspots.json` 的 `blindSpots` 表登记一致。
+ */
+export function checkBlindSpots(root, today = utcDay()) {
+  const hits = collectBlindSpotHits(root);
+  return checkKnownPerFile({
+    root,
+    entriesKey: "blindSpots",
+    label: "盲区抽样 known 基线",
+    noun: "登记",
+    hits,
+    today,
+    tag: "盲区抽样 ",
+    fix:
+      "改法：入口判定统一走 `if (process.argv[1] && isMainEntry(import.meta.url))`。" +
+      `\n      确属文档里的反例就写行内 \`ALLOW: <≥${MIN_ALLOW_REASON} 字理由>\`；` +
+      `确需保留就**人工**登记进 ${BLIND_BASELINE_FILE} 的 blindSpots（owner + review_by + why）。`,
+  });
+}
+
+/**
+ * 判据 ⑥：用了 `isMainEntry(` 但既没 import 也没同文件定义 ⇒ 红
+ * （`node --check` 抓不到，运行到那一行就是 `ReferenceError`）。
+ */
+export function checkUnimportedIsMainEntry(root, today = utcDay()) {
+  const hits = collectUnimportedIsMainEntry(root);
+  return checkKnownPerFile({
+    root,
+    entriesKey: "unimported",
+    label: "isMainEntry 未 import 的 known 基线",
+    noun: "登记",
+    hits,
+    today,
+    tag: "isMainEntry 未 import ",
+    fix:
+      `改法：\`import { isMainEntry } from "<相对路径>/lib/script-entry.mjs";\`（按文件位置调整）。` +
+      `\n      确属反例就写行内 \`ALLOW: <≥${MIN_ALLOW_REASON} 字理由>\`；` +
+      `确需保留就**人工**登记进 ${BLIND_BASELINE_FILE} 的 unimported（owner + review_by + why）。`,
+  });
 }
 
 /**
@@ -859,6 +1272,16 @@ export function planBaselineUpdate({
     if (cmp.expired) problems.push(renderExpired({ at: file, entry, today }));
   }
 
+  // ⑤/⑥ 是「期望为 0」的判据：它们红的时候，`--update` 不能照写 ④ 的表 ——
+  // 否则「结构红 ⇒ 拒绝写」只覆盖了 ④ 自己，而判据面已经有洞时 `--update` 仍会
+  // 把 ④ 的表刷成绿的，给人「已经同步好了」的错觉。方向只会更红，不会放宽。
+  for (const err of [
+    ...checkBlindSpots(root, today).errors,
+    ...checkUnimportedIsMainEntry(root, today).errors,
+  ]) {
+    problems.push(`（判据 ⑤/⑥ 未过）${err}`);
+  }
+
   if (problems.length > 0) {
     return {
       ok: false,
@@ -882,7 +1305,9 @@ export function planBaselineUpdate({
   // 扫描面自证行：**每次 `--update` 都重算并替换**（而不是手写一次就腐烂）。
   // 它存在的唯一目的，是让「apps/examples 零命中」与「apps/examples 根本没扫」
   // 在文件里长得不一样 —— 逐根给文件数与命中数，两者不可互相冒充。
-  const surfaceLine = renderScanSurface(perRoot, perFile);
+  const blindHits = collectBlindSpotHits(root);
+  const unimportedHits = collectUnimportedIsMainEntry(root);
+  const surfaceLine = renderScanSurface(perRoot, perFile, { blindHits, unimportedHits });
   const surfaceIdx = nextComment.findIndex(
     (line) => typeof line === "string" && line.includes(SCAN_SURFACE_TAG),
   );
@@ -894,7 +1319,10 @@ export function planBaselineUpdate({
     );
   }
 
-  const payload = { $comment: nextComment, entries: sortKeys(nextEntries) };
+  // ⚠️ 保留 `entries` 之外的顶层键：盲区表在**另一个文件**里，但若将来有人往
+  // 本文件加第二张表（knownGaps 之类），`--update` 不能把它洗掉 —— 那是本仓
+  // 反复踩过的「生成器把第二张表写没」。这里显式保留，只覆盖自己拥有的两个键。
+  const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries) };
   return {
     ok: true,
     text: `${JSON.stringify(payload, null, 2)}\n`,
@@ -926,7 +1354,7 @@ function sortKeys(map) {
  * 所以每根都写出文件数：文件数 > 0 而命中 0 ⇒ 已扫、零命中；某根整个缺席 ⇒
  * 那一行不会出现，读者立刻能看出扫描面少了谁。
  */
-function renderScanSurface(perRoot, perFile) {
+function renderScanSurface(perRoot, perFile, { blindHits = [], unimportedHits = [] } = {}) {
   const hitByRoot = new Map(perRoot.map((r) => [r.label, 0]));
   for (const [file, count] of perFile) {
     const owner = perRoot.find((r) => file === r.label || file.startsWith(`${r.label}/`));
@@ -938,7 +1366,9 @@ function renderScanSurface(perRoot, perFile) {
   return (
     `${SCAN_SURFACE_TAG}）：` +
     `${parts.join("、")}。` +
-    `apps/*/scripts 与 examples/** 已扫：文件数 > 0 且命中 0 即「已扫、零命中」；命中项一律登记在下方 entries（不改别人的文件）。`
+    `apps/*/scripts 与 examples/** 已扫：文件数 > 0 且命中 0 即「已扫、零命中」；命中项一律登记在下方 entries（不改别人的文件）。` +
+    `盲区抽样（拆行 / Object.is / localeCompare）与 isMainEntry 未 import 在同一扫描面上真扫：` +
+    `前者 ${blindHits.length} 处、后者 ${unimportedHits.length} 处（登记表 ${BLIND_BASELINE_FILE}）。`
   );
 }
 
@@ -1021,6 +1451,10 @@ export function check(root = REPO_ROOT, today = utcDay()) {
 
   const bare = checkBareEntryComparisons(root, today);
   errors.push(...bare.errors);
+  const blind = checkBlindSpots(root, today);
+  errors.push(...blind.errors);
+  const unimported = checkUnimportedIsMainEntry(root, today);
+  errors.push(...unimported.errors);
   errors.meta = {
     guarded,
     needGuard,
@@ -1028,6 +1462,10 @@ export function check(root = REPO_ROOT, today = utcDay()) {
     bareHits: bare.stats.hits,
     bareFiles: bare.stats.files,
     bareRegistered: bare.stats.registered,
+    blindHits: blind.stats.hits,
+    blindRegistered: blind.stats.registered,
+    unimportedHits: unimported.stats.hits,
+    unimportedRegistered: unimported.stats.registered,
   };
   return errors;
 }
@@ -1046,6 +1484,11 @@ function runSelftest() {
     }
     t["scripts/script-main-guard-exempt.json"] = JSON.stringify({ files: [] });
     t["scripts/script-main-guard-baseline.json"] = JSON.stringify({ entries: {} });
+    // 判据 ⑤/⑥ 的 known 基线：**文件必须存在**（缺了是结构红，不是「0 处」）。
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {},
+      unimported: {},
+    });
     return t;
   };
 
@@ -1587,6 +2030,355 @@ function runSelftest() {
     }
   });
 
+  // ── 判据 ⑦：`--update` 幂等（R5/task-26）──────────────────────────────
+  // ⑦-a 是「两次字节相等」的正例；⑦-b 是**反证**：把生成器副本改造成每次多写
+  // 一个 `generatedAt`，同一断言必须红 —— 否则「两次都不写」也能让断言恒真。
+  push("④-o 【--update·幂等】同一棵合规树连跑两次 ⇒ 第二次一个字节都不改", () => {
+    const t = baseTree();
+    t["scripts/legacy-idem.mjs"] = bareFileSrc();
+    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
+      $comment: ["旧注释：剩下 9 个登记在此。"],
+      entries: {
+        "scripts/legacy-idem.mjs": {
+          max: 1,
+          owner: "platform",
+          review_by: "2999-12-31",
+          why: "幂等用例的登记条目，实测与 max 一致（合规树）",
+        },
+      },
+    });
+    const repo = makeFixtureRepo(t);
+    const baselineAbs = join(repo.dir, "scripts", "script-main-guard-baseline.json");
+    try {
+      const before = readFileSync(baselineAbs, "utf8");
+      // 第一次：条目不动，但 `$comment` 的旧计数与扫描面自证行要写进去 ⇒ 必须真改字节。
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir, "--update"] }), {
+        code: 0,
+        contains: ["已按实测重算"],
+        withinMs: 20000,
+        label: "--update 第一次",
+      });
+      const first = readFileSync(baselineAbs, "utf8");
+      if (first === before) {
+        throw new Error("【夹具失效】第一次 --update 没写盘 —— 幂等断言会退化成恒真");
+      }
+      // 第二次：exit 0 + 一个字节都不改 + 明说「无需写回」。
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir, "--update"] }), {
+        code: 0,
+        contains: ["无需写回"],
+        withinMs: 20000,
+        label: "--update 第二次",
+      });
+      const second = readFileSync(baselineAbs, "utf8");
+      if (second !== first) {
+        throw new Error(
+          "【生成器不幂等】第二次 --update 改写了基线 —— 每次同步都会产生无意义 diff，复核的人会学会不看基线 diff",
+        );
+      }
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("④-p 【反证】生成器每次多写一个时间戳 ⇒ 幂等判据必须红（变异副本）", () => {
+    const t = baseTree();
+    t["scripts/legacy-idem.mjs"] = bareFileSrc();
+    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
+      entries: {
+        "scripts/legacy-idem.mjs": {
+          max: 1,
+          owner: "platform",
+          review_by: "2999-12-31",
+          why: "变异副本的幂等反证夹具，登记后只减不增",
+        },
+      },
+    });
+    const src = readFileSync(SELF, "utf8");
+    const anchor =
+      "const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries) };";
+    if (!src.includes(anchor)) {
+      throw new Error("【夹具失效】找不到 payload 锚点，时间戳注入失败（生成器改了就同步改这里）");
+    }
+    const mutant = src.replace(
+      anchor,
+      "const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries), generatedAt: new Date().toISOString() };",
+    );
+    if (mutant === src) throw new Error("【夹具失效】时间戳没有注入成功");
+    t["scripts/check-script-main-guard-mutant.mjs"] = mutant;
+    const libDir = join(dirname(HERE), "lib");
+    for (const f of ["guard-selftest.mjs", "script-entry.mjs", "ratchet-baseline.mjs", "agent-coverage.mjs"]) {
+      t[`scripts/lib/${f}`] = readFileSync(join(libDir, f), "utf8");
+    }
+    const repo = makeFixtureRepo(t);
+    const baselineAbs = join(repo.dir, "scripts", "script-main-guard-baseline.json");
+    try {
+      const before = readFileSync(baselineAbs, "utf8");
+      expectExit(
+        runGuard(join(repo.dir, "scripts", "check-script-main-guard-mutant.mjs"), {
+          args: ["--root", repo.dir, "--update"],
+        }),
+        {
+          code: 1,
+          contains: ["生成器不幂等", "回滚"],
+          withinMs: 20000,
+          label: "变异生成器必须红",
+        },
+      );
+      const after = readFileSync(baselineAbs, "utf8");
+      if (after !== before) {
+        throw new Error("【回滚失效】非幂等写入没有被回滚 —— 一次失败的 --update 改坏了基线");
+      }
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  // ── 判据 ⑤：盲区抽样（R5/task-26）──────────────────────────────────────
+  push("⑤-a 【盲区抽样】拆行比较 / Object.is / localeCompare ⇒ 红并点名文件:行", () => {
+    const t = baseTree();
+    t["scripts/blind-split.mjs"] = [
+      'import { fileURLToPath } from "node:url";',
+      "const SELF_PATH = fileURLToPath(import.meta.url);",
+      "const ENTRY_PATH = process.argv[1];",
+      "function main() { return 0; }",
+      "if (SELF_PATH === ENTRY_PATH) main();",
+      "",
+    ].join("\n");
+    t["scripts/blind-object-is.mjs"] = [
+      'import { fileURLToPath } from "node:url";',
+      "const HERE = fileURLToPath(import.meta.url);",
+      "function main() { return 0; }",
+      "if (Object.is(process.argv[1], HERE)) main();",
+      "",
+    ].join("\n");
+    t["scripts/blind-locale.mjs"] = [
+      'import { fileURLToPath } from "node:url";',
+      "const HERE = fileURLToPath(import.meta.url);",
+      "function main() { return 0; }",
+      "if (HERE.localeCompare(process.argv[1]) === 0) main();",
+      "",
+    ].join("\n");
+    // 扫描面扩到 apps/*/scripts：盲区抽样必须与 ④ 用**同一张扫描面**，
+    // 否则「apps 下的盲区」是一块没人量过的地（与 R4 扩面同一个理由）。
+    t["apps/admin-web/scripts/blind-apps.mjs"] = [
+      'import { fileURLToPath } from "node:url";',
+      "const HERE = fileURLToPath(import.meta.url);",
+      "function main() { return 0; }",
+      "if (Object.is(HERE, process.argv[1])) main();",
+      "",
+    ].join("\n");
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: [
+          "blind-split.mjs:5",
+          "blind-object-is.mjs:4",
+          "blind-locale.mjs:4",
+          "apps/admin-web/scripts/blind-apps.mjs:4",
+          "盲区抽样",
+        ],
+        withinMs: 20000,
+        label: "盲区三形态",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("⑤-b 【盲区抽样·known】登记（owner/review_by/why）后绿；已无命中仍赖着 ⇒ 红", () => {
+    const t = baseTree();
+    t["scripts/blind-object-is.mjs"] = [
+      'import { fileURLToPath } from "node:url";',
+      "const HERE = fileURLToPath(import.meta.url);",
+      "function main() { return 0; }",
+      "if (Object.is(HERE, process.argv[1])) main();",
+      "",
+    ].join("\n");
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {
+        "scripts/blind-object-is.mjs": {
+          max: 1,
+          owner: "owner-platform",
+          review_by: "2999-12-31",
+          why: "已确认是文档里的反例，登记后只减不增",
+        },
+      },
+      unimported: {},
+    });
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 0,
+        absent: ["blind-object-is.mjs"],
+        withinMs: 20000,
+        label: "盲区 known 绿",
+      });
+    } finally {
+      repo.cleanup();
+    }
+    // 反向：登记了但文件里已经没有该形态 ⇒ 红（该删条目了）。
+    const t2 = baseTree();
+    t2["scripts/clean.mjs"] = "export function f() { return 1; }\n";
+    t2["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {
+        "scripts/clean.mjs": {
+          max: 1,
+          owner: "owner-platform",
+          review_by: "2999-12-31",
+          why: "该条目已经不需要了，应该删掉而不是留着",
+        },
+      },
+      unimported: {},
+    });
+    const repo2 = makeFixtureRepo(t2);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo2.dir] }), {
+        code: 1,
+        contains: ["clean.mjs", "该删条目了"],
+        withinMs: 20000,
+        label: "盲区 known 腐烂",
+      });
+    } finally {
+      repo2.cleanup();
+    }
+  });
+
+  push("⑤-c 盲区 known 基线缺失 ⇒ 结构红（「0 处命中」与「没有判据」必须能分开）", () => {
+    const t = baseTree();
+    delete t["scripts/script-main-guard-blindspots.json"];
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["script-main-guard-blindspots.json"],
+        withinMs: 20000,
+        label: "盲区基线缺失",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  // ── 判据 ⑥：用了 isMainEntry 但没 import（R5/task-26）────────────────────
+  push("⑥-a 【未 import】裸调用 isMainEntry( 但无 import/定义 ⇒ 红点名；补 import 后绿", () => {
+    const t = baseTree();
+    const fileAbs = "scripts/no-import.mjs";
+    t[fileAbs] = [
+      "function main() { return 0; }",
+      "if (process.argv[1] && isMainEntry(import.meta.url)) main();",
+      "",
+    ].join("\n");
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["no-import.mjs:2", "isMainEntry"],
+        withinMs: 20000,
+        label: "未 import 红",
+      });
+      // 补上 import（多行 import 形态）后必须绿 —— 证明判据不是「见到 isMainEntry 就红」。
+      writeFileSync(
+        join(repo.dir, fileAbs),
+        [
+          "import {",
+          "  isMainEntry,",
+          '} from "./lib/script-entry.mjs";',
+          "function main() { return 0; }",
+          "if (process.argv[1] && isMainEntry(import.meta.url)) main();",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 0,
+        absent: ["no-import.mjs"],
+        withinMs: 20000,
+        label: "多行 import 绿",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("⑥-b 【未 import·ALLOW】带理由 ⇒ 绿；光秃秃 `ALLOW:` ⇒ 仍红（关灯键不算豁免）", () => {
+    const t = baseTree();
+    t["scripts/allowed-unimported.mjs"] = [
+      "function main() { return 0; }",
+      "// ALLOW: 文档示例，演示漏 import 会在运行期抛 ReferenceError",
+      "if (process.argv[1] && isMainEntry(import.meta.url)) main();",
+      "",
+    ].join("\n");
+    t["scripts/allowed-unimported-empty.mjs"] = [
+      "function main() { return 0; }",
+      "// ALLOW:",
+      "if (process.argv[1] && isMainEntry(import.meta.url)) main();",
+      "",
+    ].join("\n");
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["allowed-unimported-empty.mjs"],
+        absent: ["allowed-unimported.mjs"],
+        withinMs: 20000,
+        label: "未 import ALLOW",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("⑥-c 【未 import·known】登记后绿；缺 why（<12 字）⇒ 红（人工签字才算数）", () => {
+    const t = baseTree();
+    t["scripts/no-import.mjs"] = [
+      "function main() { return 0; }",
+      "if (process.argv[1] && isMainEntry(import.meta.url)) main();",
+      "",
+    ].join("\n");
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {},
+      unimported: {
+        "scripts/no-import.mjs": {
+          max: 1,
+          owner: "owner-platform",
+          review_by: "2999-12-31",
+          why: "历史脚本，本轮先登记后补 import（有主有期限）",
+        },
+      },
+    });
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 0,
+        absent: ["no-import.mjs"],
+        withinMs: 20000,
+        label: "未 import known 绿",
+      });
+    } finally {
+      repo.cleanup();
+    }
+    const t2 = baseTree();
+    t2["scripts/no-import.mjs"] = t["scripts/no-import.mjs"];
+    t2["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {},
+      unimported: {
+        "scripts/no-import.mjs": { max: 1, owner: "owner-platform", review_by: "2999-12-31", why: "短" },
+      },
+    });
+    const repo2 = makeFixtureRepo(t2);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo2.dir] }), {
+        code: 1,
+        contains: ["no-import.mjs", "why 太短"],
+        withinMs: 20000,
+        label: "未 import known 缺理由",
+      });
+    } finally {
+      repo2.cleanup();
+    }
+  });
+
   const failed = reportCases(cases, { title: "check-script-main-guard selftest" });
   process.exit(failed === 0 ? 0 : 1);
 }
@@ -1608,15 +2400,17 @@ function argValue(argv, flag) {
 function runUpdate(argv) {
   const root = resolve(argValue(argv, "--root") ?? REPO_ROOT);
   const raiseReason = argValue(argv, "--allow-raise") ?? "";
+  const allowRaise = argv.some((a) => a === "--allow-raise" || a.startsWith("--allow-raise="));
+  const newEntry = {
+    owner: argValue(argv, "--update-owner") ?? "",
+    review_by: argValue(argv, "--update-review-by") ?? "",
+    why: argValue(argv, "--update-why") ?? "",
+  };
   const plan = planBaselineUpdate({
     root,
-    allowRaise: argv.some((a) => a === "--allow-raise" || a.startsWith("--allow-raise=")),
+    allowRaise,
     raiseReason,
-    newEntry: {
-      owner: argValue(argv, "--update-owner") ?? "",
-      review_by: argValue(argv, "--update-review-by") ?? "",
-      why: argValue(argv, "--update-why") ?? "",
-    },
+    newEntry,
   });
   if (!plan.ok) {
     for (const line of plan.out) console.error(line);
@@ -1631,6 +2425,21 @@ function runUpdate(argv) {
     return 0;
   }
   writeFileSync(abs, plan.text, "utf8");
+  // 判据 ⑦①（运行期自证）：落盘后**重算一次**，断言「同一棵树 ⇒ 同一串字节」。
+  // 抓的是真的写进文件的漂移（时间戳 / 随机 id / 不稳定排序），不依赖 selftest
+  // 是否被跑到 —— 生成器一旦不幂等，每次 `--update` 都是一次无意义 diff。
+  const replan = planBaselineUpdate({ root, allowRaise, raiseReason, newEntry });
+  if (!replan.ok || replan.text !== plan.text) {
+    writeFileSync(abs, prevText, "utf8"); // 回滚：不让一次非幂等写入留下半张表
+    console.error(
+      "✘ 生成器不幂等：落盘后重算的字节与刚写出的不一致 —— 已回滚到写入前的基线（一个字节都没留下）。",
+    );
+    console.error(
+      "  这通常意味着 `--update` 引入了随运行变化的字段（时间戳 / 随机 id / 不稳定排序）。",
+    );
+    if (!replan.ok) for (const line of replan.out) console.error(`  ${line}`);
+    return 1;
+  }
   // 落盘后自洽：用同一批函数复读，断言「写出去的表 = 实测」。
   const verifyErrors = checkBareEntryComparisons(root, utcDay());
   if (verifyErrors.errors.length > 0) {
@@ -1661,7 +2470,9 @@ function main(argv) {
     console.log(
       `✔ main-guard 守卫通过：扫描 ${meta.total} 个脚本，${meta.guarded} 个已有 guard；` +
         `「有 export 且顶层有动作」的脚本全部带 guard；无 export 的可执行脚本均已登记豁免；` +
-        `裸入口比较 ${meta.bareHits} 处 / ${meta.bareFiles} 个文件，全部已迁移或在基线登记（${meta.bareRegistered} 条）。`,
+        `裸入口比较 ${meta.bareHits} 处 / ${meta.bareFiles} 个文件，全部已迁移或在基线登记（${meta.bareRegistered} 条）；` +
+        `盲区抽样（拆行 / Object.is / localeCompare）${meta.blindHits} 处（登记 ${meta.blindRegistered} 条）；` +
+        `isMainEntry 未 import ${meta.unimportedHits} 处（登记 ${meta.unimportedRegistered} 条）。`,
     );
     return 0;
   }
