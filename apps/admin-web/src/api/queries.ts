@@ -543,6 +543,9 @@ export function useActivationStatsBrief(): UseQueryResult<ActivationStats> {
  * 停轮询（终态事件 invalidate 即新鲜度来源），断线恢复 30s 兜底轮询。此前
  * 页面自管 setInterval + 手动 refetch：手动刷新**不受 staleTime 节流**，SSE
  * live 期间也每 15s 空打一发全量列表请求。
+ *
+ * 「是否轮询」的判定见函数体（R4/task-22）：按**生效值**判，而不是按调用方
+ * 有没有显式传参——全局/按 key 默认的轮询同样登记免传输层重试。
  */
 export function useExecutionsList(
   params: {
@@ -570,17 +573,41 @@ export function useExecutionsList(
   // R8（C2 补漏）：ExecutionsPage 传的是断流 30s 兜底周期 ⇒ 这是**轮询**查询，
   // 必须走免传输层重试通道，否则 502 期间每拍 2 发。
   //
-  // 判据与 `useExecutorsList` 同款：只有**确实在轮询**的观察者才登记。不传
-  // `refetchInterval`（undefined，如把本 hook 当一次性读面用的调用方）或显式
-  // `false` 时，保留用户动作的 1 次重试语义——否则首屏遇 502 就白屏。
-  const polling = options?.refetchInterval !== undefined && options.refetchInterval !== false;
+  // R4（task-22）：判据不再只看「调用方有没有显式传 `refetchInterval`」。旧写法
+  // `options?.refetchInterval !== undefined` 把「本 hook 是否轮询」这个事实**寄生
+  // 在调用方的书写习惯上**：任何人给 QueryClient 配上 `defaultOptions.queries
+  // .refetchInterval`（或 `setQueryDefaults(['executions'], …)`）让本 hook 走全局
+  // 默认轮询时，它照样每拍 2 发，而代码里没有任何地方会报错——隐式契约。
+  //
+  // 顺带修掉的**同一处**第二个缺陷：旧代码无条件写 `refetchInterval: options?
+  // .refetchInterval`。`defaultQueryOptions()` 的合并是
+  // `{...defaultOptions.queries, ...getQueryDefaults(key), ...options}`（query-core
+  // 5.107 queryClient.js），**显式的 undefined 键也会覆盖默认值** ⇒ 这一行把全局
+  // /按 key 默认的轮询周期静默清成 undefined。所以「全局默认轮询」这个场景在本
+  // hook 上此前根本不成立，判据再准也没用——两处必须一起改，否则判据（轮询）与
+  // TanStack 实际行为（不轮询）会打架。
+  //
+  // 现在的判据 = **TanStack 实际会用的那个值**，按优先级逐层回退：
+  //   调用方显式 options → setQueryDefaults 命中项 → QueryClient 全局默认。
+  // 与 `defaultQueryOptions()` 的合并顺序同源，所以「这里判成轮询」≙「TanStack
+  // 真的会排程轮询」。三态语义不变：`false` = 调用方明确要一次性读面 ⇒ 不登记、
+  // 保留 1 次重试；`undefined`（且无默认）= 同样是一次性读面 ⇒ 不登记。
+  const queryClient = useQueryClient();
+  const refetchInterval = options?.refetchInterval;
+  const effectiveRefetchInterval =
+    refetchInterval ??
+    queryClient.getQueryDefaults(queryKeys.executions.list(params)).refetchInterval ??
+    queryClient.getDefaultOptions().queries?.refetchInterval;
+  const polling =
+    effectiveRefetchInterval !== undefined && effectiveRefetchInterval !== false;
   return useQuery({
     queryKey: queryKeys.executions.list(params),
     ...(polling ? pollingQueryOptions() : null),
     queryFn: polling
       ? pollingQueryFn((signal) => tasksApi.allExecutions(params, signal))
       : ({ signal }) => tasksApi.allExecutions(params, signal),
-    refetchInterval: options?.refetchInterval,
+    // 只在调用方**显式**给值时写这个键：写 `undefined` 会覆盖掉全局/按 key 默认。
+    ...(refetchInterval === undefined ? null : { refetchInterval }),
     // 列表页用户主动翻页/筛选，参数变化即视为新数据——全局 staleTime 足够
   });
 }
@@ -1137,8 +1164,28 @@ export async function invalidateExecutorData(client: QueryClient): Promise<void>
 
 // 单执行详情面 ────────────────────────────────────────────────────────────
 
+/** 执行详情页的「打开态」——与后端 `OPEN_EXECUTION_STATUSES`
+ * （`admin-api/src/modules/task/execution-terminal.ts`）同口径：
+ * pending / running / **waiting**（互斥排队）。 */
+const OPEN_EXECUTION_STATUSES: readonly string[] = ['pending', 'running', 'waiting'];
+
 /** GET /tasks/:taskId/executions/:execId 单执行详情（ExecutionDetailPage 主
- * 数据源；SSE 断流轮询兜底经 refetch 消费）。 */
+ * 数据源；SSE 断流轮询兜底经 refetch 消费）。
+ *
+ * R4（task-22）：**打开态必须有轮询**。此前本 hook 没有 `refetchInterval`，
+ * 于是「谁负责刷新这条执行」全靠别处：SSE 日志流（`ExecutionLogSection` 只在
+ * running/pending 建流）+ 它的断流兜底（要先建过流）。`waiting`（互斥排队）
+ * 两条都不覆盖 ⇒ 一条排队中的执行被调度器推进成 running、或被人 kill 成终态后，
+ * 打开着的详情页**永远停在「排队中」**，唯一自愈路径是用户自己想到点「刷新」。
+ * 后端把 WAITING 明确算作打开态（它会被推进、也能被人工终结），前端判据必须同源
+ * ——`TaskDetailPage.tsx` 的执行列表轮询早就是 `running|waiting|pending`。
+ *
+ * 为什么 15s：与 ExecutionsPage 兜底轮询、ExecutionLogSection 的 SSE 降级拍
+ * 同一节奏；为什么 jittered：按本查询的 key 散相，避免多标签页/多详情锁步。
+ * 为什么由 `data.status` 决定而非无条件轮询：终态后继续打接口就是纯浪费
+ * （每条看完的执行都会永久自旋）。函数式 `refetchInterval` 在每次数据更新后
+ * 被 TanStack 重估，因此 waiting→running→终态 会自动停。
+ */
 export function useExecutionDetail(
   taskId: string | undefined,
   execId: string | undefined,
@@ -1147,6 +1194,10 @@ export function useExecutionDetail(
     queryKey: queryKeys.executions.detail(taskId ?? '', execId ?? ''),
     queryFn: ({ signal }) => tasksApi.execution(taskId!, execId!, signal),
     enabled: !!taskId && !!execId,
+    refetchInterval: (query) =>
+      OPEN_EXECUTION_STATUSES.includes(query.state.data?.status ?? '')
+        ? jittered(15_000, queryKeys.executions.detail(taskId ?? '', execId ?? ''))
+        : false,
   });
 }
 

@@ -42,18 +42,6 @@ export function parseAgentAttention(raw: string | null): AgentAttentionKind | nu
   return null;
 }
 
-/** 列表投影：只有积压能按 id 收窄；其余两类由 status=pending 服务端筛选。 */
-export function projectAttentionList<T extends { id: string }>(
-  items: readonly T[],
-  total: number,
-  attention: AgentAttentionKind | null,
-  backlogIds: readonly string[] | null,
-): { items: T[]; total: number } {
-  if (attention !== "backlog" || backlogIds === null) return { items: [...items], total };
-  const filtered = items.filter((item) => backlogIds.includes(item.id));
-  return { items: filtered, total: filtered.length };
-}
-
 /** 可清除的来源标签，URL 参数由组件自己收口。 */
 export function AttentionFilterTag({ attention }: { attention: AgentAttentionKind | null }) {
   const { t } = useTranslation();
