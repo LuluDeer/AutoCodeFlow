@@ -13,6 +13,7 @@
 * ``with_task_tmpdir`` —— 私有 tmpdir + TMPDIR/TEMP/TMP 指向。
 """
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -20,11 +21,16 @@ import pytest
 
 import sandbox
 from sandbox import (
+    CPU_CONCURRENCY_ALLOWANCE,
+    CPU_LIMIT_MARGIN_SECONDS,
     RLIMIT_NAMES,
     SandboxUnavailable,
     build_launcher_cmd,
     build_rlimit_limits,
     build_sandbox_cmd,
+    derive_cpu_limit_seconds,
+    resolve_cpu_concurrency_allowance,
+    resolve_cpu_limit_margin_seconds,
     with_task_tmpdir,
 )
 
@@ -47,12 +53,15 @@ class _Settings:
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
-def test_build_rlimit_limits_builds_expected_spec():
+def test_build_rlimit_limits_builds_expected_spec(monkeypatch):
+    monkeypatch.delenv('TASK_CPU_CONCURRENCY_ALLOWANCE', raising=False)
+    monkeypatch.delenv('TASK_CPU_LIMIT_MARGIN_SECONDS', raising=False)
     settings = _Settings()
     limits = build_rlimit_limits(settings, timeout_seconds=120)
     assert limits == {
         'RLIMIT_AS': (2048 * 1024 * 1024, 2048 * 1024 * 1024),
-        'RLIMIT_CPU': (180, 190),  # timeout 120 + 60，硬限 +10
+        # 发现 6：120 × 4 + 60 = 540（旧口径 180），硬限 +10
+        'RLIMIT_CPU': (540, 550),
         'RLIMIT_FSIZE': (4096 * 1024 * 1024, 4096 * 1024 * 1024),
         'RLIMIT_NOFILE': (1024, 1024),
     }
@@ -61,11 +70,37 @@ def test_build_rlimit_limits_builds_expected_spec():
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
-def test_build_rlimit_limits_cpu_falls_back_to_timeout_plus_grace():
+def test_build_rlimit_limits_cpu_falls_back_to_wall_times_allowance(monkeypatch):
+    monkeypatch.delenv('TASK_CPU_CONCURRENCY_ALLOWANCE', raising=False)
+    monkeypatch.delenv('TASK_CPU_LIMIT_MARGIN_SECONDS', raising=False)
     settings = _Settings(task_cpu_limit_seconds=0)
     limits = build_rlimit_limits(settings, timeout_seconds=30)
     assert limits is not None
-    assert limits['RLIMIT_CPU'] == (90, 100)  # 30 + 60，硬限 +10
+    # 发现 6：30 × 4 + 60 = 180（旧口径 90 = 4 路并行第 22s 就被杀）
+    assert limits['RLIMIT_CPU'] == (180, 190)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+def test_build_rlimit_limits_explicit_cpu_config_still_wins(monkeypatch):
+    """显式配置仍然优先（运维收紧上限的逃生舱）——发现 6 不改这条语义。"""
+    monkeypatch.delenv('TASK_CPU_CONCURRENCY_ALLOWANCE', raising=False)
+    monkeypatch.delenv('TASK_CPU_LIMIT_MARGIN_SECONDS', raising=False)
+    settings = _Settings(task_cpu_limit_seconds=120)
+    limits = build_rlimit_limits(settings, timeout_seconds=300)
+    assert limits is not None
+    assert limits['RLIMIT_CPU'] == (120, 130)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+def test_build_rlimit_limits_unlimited_wall_keeps_cpu_unset(monkeypatch):
+    """不限时任务（timeout 0）不派生 CPU 上限——既有语义「没有墙钟预算就没有
+    CPU 预算」，否则会把 0 推成 60s 的隐性上限。"""
+    monkeypatch.delenv('TASK_CPU_CONCURRENCY_ALLOWANCE', raising=False)
+    monkeypatch.delenv('TASK_CPU_LIMIT_MARGIN_SECONDS', raising=False)
+    settings = _Settings(task_cpu_limit_seconds=0)
+    limits = build_rlimit_limits(settings, timeout_seconds=0)
+    assert limits is not None
+    assert 'RLIMIT_CPU' not in limits
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
@@ -240,3 +275,156 @@ def test_with_task_tmpdir_does_not_clobber_other_env(tmp_path):
     with_task_tmpdir(env, work_dir)
     assert env['PATH'] == '/usr/bin'
     assert env['TMPDIR'] == str(work_dir / '.tmp')
+
+
+# ---------------------------------------------------------------------------
+# 审计 2026-12-01 / executor-runtime 发现 6：RLIMIT_CPU 不得早于墙钟超时
+#
+# 旧口径 `cpu = int(timeout) + 60` 把「本进程（含其全部线程）累计的 CPU 秒」当成
+# 「墙钟秒」：一个进程在 P 核上真并行跑 1 秒墙钟 = P 秒 CPU，4 路线程并行的
+# CPU-bound 任务在 (300+60)/4 ≈ 90s 墙钟就烧完 360 CPU 秒被内核 SIGKILL（硬限
+# +10s），而墙钟预算还有 210s。与 node 侧 process-rlimits.ts 同一口径、同一组 env
+# 旋钮。【实测】node worker_threads ×4、墙钟 30s：旧口径 ulimit -t 30 → 7.5s 被杀，
+# 新口径 180 → 活到 30s 墙钟。RLIMIT_CPU **不**含已 wait 的子进程 CPU（4 路
+# fork/exec 子进程烧到 78 CPU 秒时，父进程 ulimit -t 40 仍活到墙钟）。
+#
+# 本块钉住三条契约：
+#   a) 并行 4 路：CPU 上限 >= 4 × 墙钟；
+#   b) 单进程：仍是有上界的有限值（RLIMIT_CPU 作为「墙钟定时器失效」的第二道
+#      保险必须保留，不能退化成不设限）；
+#   c) 反证：旧公式在同一条不变量下必须为红。
+# ---------------------------------------------------------------------------
+
+#: 并行度上限：与实现里的默认并发系数同名同值（发现 6 的推导参数）
+PARALLEL_WORKERS = 4
+
+#: 跨端契约：两个旋钮的 env 名与 node 侧完全一致（运维只记一套名字）
+ALLOWANCE_ENV = sandbox.CPU_CONCURRENCY_ALLOWANCE_ENV
+MARGIN_ENV = sandbox.CPU_LIMIT_MARGIN_ENV
+
+
+def _clear_cpu_env(monkeypatch):
+    """默认口径测试：先摘掉两个旋钮，避免开发机/CI 上的真实 env 影响断言。"""
+    monkeypatch.delenv(ALLOWANCE_ENV, raising=False)
+    monkeypatch.delenv(MARGIN_ENV, raising=False)
+
+
+def _cpu_limit_soft(settings, timeout_seconds):
+    limits = build_rlimit_limits(settings, timeout_seconds=timeout_seconds)
+    assert limits is not None
+    return limits['RLIMIT_CPU'][0]
+
+
+def _assert_cpu_budget_covers_parallelism(cpu, wall, parallel):
+    """不变量（发现 6 的核心断言）：CPU 上限 >= 墙钟窗口内 P 路并行能烧掉的 CPU 秒。"""
+    assert cpu >= wall * parallel, (
+        f'RLIMIT_CPU soft={cpu}s 早于墙钟 {wall}s × {parallel} 路并行'
+        f'（窗口内累计 CPU 上限 {wall * parallel}s）——任务会在墙钟超时前被 SIGKILL'
+    )
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+def test_finding6_parallel_workers_cpu_cap_covers_wall_clock(monkeypatch):
+    _clear_cpu_env(monkeypatch)
+    wall = 300
+    cpu = _cpu_limit_soft(_Settings(task_cpu_limit_seconds=0), wall)
+    _assert_cpu_budget_covers_parallelism(cpu, wall, PARALLEL_WORKERS)
+    assert cpu > wall
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+@pytest.mark.parametrize('wall', [30, 60, 120, 600, 3600])
+def test_finding6_parallel_workers_cpu_cap_covers_wall_clock_all_scales(monkeypatch, wall):
+    _clear_cpu_env(monkeypatch)
+    cpu = _cpu_limit_soft(_Settings(task_cpu_limit_seconds=0), wall)
+    _assert_cpu_budget_covers_parallelism(cpu, wall, PARALLEL_WORKERS)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+def test_finding6_single_process_still_has_a_finite_upper_bound(monkeypatch):
+    """b) 放宽 CPU 上限不能退化成「不设限」：单进程也必须撞得到有限上界。"""
+    _clear_cpu_env(monkeypatch)
+    cpu = _cpu_limit_soft(_Settings(task_cpu_limit_seconds=0), 300)
+    assert isinstance(cpu, int) and cpu > 0
+    # 有界：与墙钟线性相关（系数 = 并发系数），不是无穷也不是任意大
+    assert cpu == _cpu_limit_soft(_Settings(task_cpu_limit_seconds=0), 300)
+    assert cpu < 300 * 100
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='RLIMIT_* 仅 POSIX 语义')
+def test_finding6_legacy_formula_would_fail_the_same_invariant(monkeypatch):
+    """c) 反证：旧公式 int(wall)+60 在同一条不变量下为红。"""
+    legacy_cpu = lambda wall: int(wall) + 60  # noqa: E731 — 旧口径，仅作反证
+    with pytest.raises(AssertionError, match='早于墙钟'):
+        _assert_cpu_budget_covers_parallelism(legacy_cpu(300), 300, 4)
+    # 旧公式在单路串行下恰好通过——这正是它「看起来没问题」的原因
+    _assert_cpu_budget_covers_parallelism(legacy_cpu(300), 300, 1)
+    # 新口径两种并行度都通过
+    new_cpu = _cpu_limit_soft(_Settings(task_cpu_limit_seconds=0), 300)
+    _assert_cpu_budget_covers_parallelism(new_cpu, 300, 4)
+    _assert_cpu_budget_covers_parallelism(new_cpu, 300, 1)
+
+
+# ---------------------------------------------------------------------------
+# 发现 6：公式、常量与 env 旋钮（与 node process-rlimits.ts 同一套名字/默认值）
+# ---------------------------------------------------------------------------
+
+def test_finding6_env_names_are_the_cross_side_contract():
+    """env 名是跨端契约：node 与 python 必须逐字相同，运维只记一套名字。"""
+    assert ALLOWANCE_ENV == 'TASK_CPU_CONCURRENCY_ALLOWANCE'
+    assert MARGIN_ENV == 'TASK_CPU_LIMIT_MARGIN_SECONDS'
+    assert CPU_CONCURRENCY_ALLOWANCE == 4
+    assert CPU_LIMIT_MARGIN_SECONDS == 60
+
+
+def test_finding6_default_formula_values(monkeypatch):
+    _clear_cpu_env(monkeypatch)
+    assert derive_cpu_limit_seconds(300) == 1260      # 旧口径 360
+    assert derive_cpu_limit_seconds(120) == 540
+    assert derive_cpu_limit_seconds(30) == 180
+    assert derive_cpu_limit_seconds(3600) == 14460
+
+
+def test_finding6_fractional_wall_rounds_up_before_scaling(monkeypatch):
+    _clear_cpu_env(monkeypatch)
+    assert derive_cpu_limit_seconds(0.5) == 1 * 4 + 60
+    assert derive_cpu_limit_seconds(60.2) == 61 * 4 + 60
+    for wall in (0.5, 1, 7.3, 30, 120.9, 300, 3600, 86400):
+        assert derive_cpu_limit_seconds(wall) >= math.ceil(wall)
+
+
+def test_finding6_unlimited_wall_yields_zero(monkeypatch):
+    _clear_cpu_env(monkeypatch)
+    assert derive_cpu_limit_seconds(0) == 0
+    assert derive_cpu_limit_seconds(-5) == 0
+    assert derive_cpu_limit_seconds(float('nan')) == 0
+    assert derive_cpu_limit_seconds(float('inf')) == 0
+    assert derive_cpu_limit_seconds(None) == 0
+
+
+def test_finding6_env_knobs_override_defaults(monkeypatch):
+    monkeypatch.setenv(ALLOWANCE_ENV, '8')
+    monkeypatch.setenv(MARGIN_ENV, '0')
+    assert resolve_cpu_concurrency_allowance() == 8
+    assert resolve_cpu_limit_margin_seconds() == 0
+    assert derive_cpu_limit_seconds(300) == 2400
+    # 经 build_rlimit_limits 的真实口径同样生效
+    limits = build_rlimit_limits(_Settings(task_cpu_limit_seconds=0), timeout_seconds=300)
+    assert limits is not None
+    assert limits['RLIMIT_CPU'] == (2400, 2410)
+
+
+def test_finding6_invalid_env_falls_back_to_defaults(monkeypatch):
+    monkeypatch.setenv(ALLOWANCE_ENV, '0')     # 0 会立即打死任务 → 必须回落
+    monkeypatch.setenv(MARGIN_ENV, 'abc')
+    assert resolve_cpu_concurrency_allowance() == CPU_CONCURRENCY_ALLOWANCE
+    assert resolve_cpu_limit_margin_seconds() == CPU_LIMIT_MARGIN_SECONDS
+
+
+def test_finding6_explicit_args_beat_env(monkeypatch):
+    monkeypatch.setenv(ALLOWANCE_ENV, '2')
+    monkeypatch.setenv(MARGIN_ENV, '5')
+    assert derive_cpu_limit_seconds(100) == 2 * 100 + 5
+    assert derive_cpu_limit_seconds(100, allowance=16, margin_seconds=0) == 1600
+    # 非法显式值（0 / 负数）按「串行 + 零余量」兜底，绝不产出低于墙钟的上限
+    assert derive_cpu_limit_seconds(100, allowance=0, margin_seconds=-1) == 100

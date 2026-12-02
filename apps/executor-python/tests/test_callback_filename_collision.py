@@ -43,14 +43,52 @@ if str(_APP_DIR) not in sys.path:
 
 
 # ---------------------------------------------------------------------------
+# 时钟注入面（TEST-CLOCK，审计 optimization-2026-12-01 test-suite.md P5）
+#
+# 旧实现的跨进程同步是**固定 sleep 轮询**：子进程 `while not barrier.exists() and
+# now() < deadline: time.sleep(0.001)`，父进程同样轮询 —— 而 barrier 文件恰恰要由
+# 一个子进程**等满 15s 超时之后**才写出来（没有任何一方先写它），于是这条用例的
+# 墙钟恒为 15.01s，且「谁先写」取决于调度 ⇒ 天然 flake。
+#
+# 现在：
+#   * 跨进程同步改用 `multiprocessing` 的 **Event**（阻塞等待：不轮询、不 sleep），
+#     两个子进程都就位后由父进程同时放行 ⇒ 写盘时刻仍在同一毫秒量级；
+#   * 「等不到就失败」的有界语义收敛到 `_wait_until()` 一个函数，`now` / `sleep`
+#     都是**显式参数**（默认即真实时钟/真实 sleep，生产路径零变化），测试用假时钟
+#     推进 deadline，0 实秒。
+# ---------------------------------------------------------------------------
+
+_DEFAULT_POLL_INTERVAL_SECONDS = 0.005
+_SYNC_DEADLINE_SECONDS = 30.0
+
+
+def _wait_until(predicate, timeout_seconds, *, now=time.monotonic, sleep=time.sleep,
+                interval=_DEFAULT_POLL_INTERVAL_SECONDS):
+    """有界等待：``predicate()`` 为真 → True；**注入时钟**判定超过 deadline → False。
+
+    超时判定完全由 ``now()`` 决定：冻结时钟时永远等不到超时（见
+    ``test_wait_until_frozen_clock_never_times_out`` 的反证）。``sleep`` 只被用来
+    「跳到下一次检查」，本身不参与判定。
+    """
+    deadline = now() + timeout_seconds
+    while True:
+        if predicate():
+            return True
+        if now() >= deadline:
+            return False
+        sleep(min(interval, max(0.0, deadline - now())))
+
+
+# ---------------------------------------------------------------------------
 # 子进程体（模块级 ⇒ 可 pickle，Windows 的 spawn 起点也能跑）
 # ---------------------------------------------------------------------------
 
-def _persist_once(work_dir_str: str, execution_id: str, barrier_path: str) -> None:
-    """子进程体：在**同一毫秒**落一份回调载荷。
+def _persist_once(work_dir_str: str, execution_id: str, ready_event, go_event) -> None:
+    """子进程体：就位 → 等父进程放行 → **同一时刻**落一份回调载荷。
 
-    用 ``barrier_path`` 让两个子进程在同一时刻动手 ⇒ 最大化「同毫秒」的
-    概率（缺陷的必要条件）。
+    ``ready_event`` 告诉父进程「已导入模块、WORK_DIR 已配好」；父进程在两个子进程
+    都就位后 ``go_event.set()`` ⇒ 两边几乎同时动手，最大化「同毫秒」概率（缺陷的
+    必要条件）。两个等待都是阻塞语义（``Event.wait``），**没有任何 sleep 轮询**。
     """
     os.environ['WORK_DIR'] = work_dir_str
     sys.path.insert(0, str(_APP_DIR))
@@ -60,11 +98,10 @@ def _persist_once(work_dir_str: str, execution_id: str, barrier_path: str) -> No
     # monkeypatch 不了（子进程），直接改 settings。
     settings.work_dir = work_dir_str
 
-    # 等另一个进程就位 ⇒ 两边同一毫秒动手。
-    deadline = time.monotonic() + 15
-    while not Path(barrier_path).exists() and time.monotonic() < deadline:
-        time.sleep(0.001)
-    Path(barrier_path).write_text(execution_id, encoding='utf-8')
+    ready_event.set()
+    if not go_event.wait(timeout=_SYNC_DEADLINE_SECONDS):
+        raise AssertionError(
+            f'父进程未在 {_SYNC_DEADLINE_SECONDS:.0f}s 内放行（跨进程同步失败）')
 
     execute_module._persist_failed_callback(
         {'executionId': execution_id, 'status': 'success'}, 'http://admin.local/cb')
@@ -121,26 +158,30 @@ def test_cross_process_persists_do_not_collide(tmp_path):
     """**真跨进程**：两个实例在同一毫秒落盘 ⇒ 两个不同文件、两个载荷都在。
 
     这是缺陷的原始形态：两个进程的计数器都从 0 开始 ⇒ 旧格式下会撞名 ⇒
-    前者载荷丢失。
+    前者载荷丢失。同步靠 Event（就位 → 同时放行），不靠 sleep 轮询——旧实现的
+    15.01s 全部浪费在「等一个没人写的 barrier 文件直到 15s 超时」上。
     """
     work_dir = tmp_path / 'work'
     work_dir.mkdir()
-    barrier = tmp_path / 'barrier'
 
     ctx = _mp_context()
+    ready_one, ready_two, go = ctx.Event(), ctx.Event(), ctx.Event()
     p1 = ctx.Process(target=_persist_once,
-                     args=(str(work_dir), 'exec-one', str(barrier)))
+                     args=(str(work_dir), 'exec-one', ready_one, go))
     p2 = ctx.Process(target=_persist_once,
-                     args=(str(work_dir), 'exec-two', str(barrier)))
+                     args=(str(work_dir), 'exec-two', ready_two, go))
     p1.start()
-    # 让 p1 先就位，再放行 p2 ⇒ 两边尽量落在同一毫秒。
-    deadline = time.monotonic() + 10
-    while not barrier.exists() and time.monotonic() < deadline:
-        time.sleep(0.001)
     p2.start()
-    p1.join(timeout=60)
-    p2.join(timeout=60)
+    # 两边都就位才放行 ⇒ 写盘落在同一毫秒量级（这一步在旧实现里要等满 15s）
+    assert _wait_until(ready_one.is_set, _SYNC_DEADLINE_SECONDS), '子进程 1 未就位'
+    assert _wait_until(ready_two.is_set, _SYNC_DEADLINE_SECONDS), '子进程 2 未就位'
+    go.set()
+
+    p1.join(timeout=_SYNC_DEADLINE_SECONDS)
+    p2.join(timeout=_SYNC_DEADLINE_SECONDS)
     assert not p1.is_alive() and not p2.is_alive()
+    # 子进程里「等放行超时/落盘异常」都会让退出码非 0 —— 不能只看文件数
+    assert p1.exitcode == 0 and p2.exitcode == 0, (p1.exitcode, p2.exitcode)
 
     files = sorted((work_dir / 'callbacks').glob('callback-*.json'))
     assert len(files) == 2, (
@@ -280,3 +321,70 @@ def test_no_parser_extracts_sequence_from_filename():
         encoding='utf-8')
     assert "file.startsWith('callback-')" in node_src, (
         'node 侧重发循环的前缀判定形态变了 —— 本用例的前提需要重核')
+
+
+# ---------------------------------------------------------------------------
+# `_wait_until` 的时钟语义（TEST-CLOCK 的**反证**半边）
+#
+# 这几条是「跨进程同步不会退化成偶发通过」的守门人：超时必须由**注入时钟**的
+# 推进量决定，而不是「轮询了几次」「真实过去了多久」。
+# ---------------------------------------------------------------------------
+
+class _FakeClock:
+    """假时钟：``now()`` 返回虚拟时间，``sleep`` 只在测试指定时推进它。"""
+
+    def __init__(self, advance):
+        self.now = 0.0
+        self.advance = advance
+        self.sleeps = []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += self.advance
+
+
+class _StopPolling(Exception):
+    """冻结时钟时的跳出信号（外层没有真实时间可等）。"""
+
+
+def test_wait_until_returns_true_without_sleeping_when_signalled():
+    """已经就位 ⇒ 立即返回 True，**一次 sleep 都不该发生**（不是「睡得少」）。"""
+    clock = _FakeClock(advance=0.0)
+    assert _wait_until(lambda: True, 1.0, now=clock, sleep=clock.sleep) is True
+    assert clock.sleeps == []
+
+
+def test_wait_until_times_out_when_clock_advances():
+    """推进假时钟 ⇒ 在 deadline 处返回 False，且最后一跳被 deadline 夹紧。"""
+    clock = _FakeClock(advance=0.25)
+    assert _wait_until(lambda: False, 1.0, now=clock,
+                       sleep=clock.sleep, interval=0.25) is False
+    assert clock.sleeps == [0.25, 0.25, 0.25, 0.25], clock.sleeps
+    assert clock.now == pytest.approx(1.0)
+
+
+def test_wait_until_frozen_clock_never_times_out():
+    """**反证**：时钟不推进 ⇒ 超时永不触发（证明超时判定真的依赖时钟推进）。
+
+    冻结 ``now()`` 时 ``now() >= deadline`` 永远不成立，循环只能被外部打断；
+    同时断言虚拟时间仍是 0、真实耗时也是 0 —— 这条用例本身不花任何真实等待。
+    """
+    clock = _FakeClock(advance=0.0)
+
+    def counting_sleep(seconds):
+        clock.sleep(seconds)
+        if len(clock.sleeps) >= 5:
+            raise _StopPolling
+
+    started = time.monotonic()
+    with pytest.raises(_StopPolling):
+        _wait_until(lambda: False, 1.0, now=clock,
+                    sleep=counting_sleep, interval=0.1)
+    elapsed = time.monotonic() - started
+
+    assert len(clock.sleeps) == 5, clock.sleeps
+    assert clock.now == 0.0, '冻结时钟下虚拟时间必须仍为 0'
+    assert elapsed < 0.1, f'反证用例自己真等了 {elapsed:.3f}s'

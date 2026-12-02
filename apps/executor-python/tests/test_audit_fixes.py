@@ -19,6 +19,8 @@ import pytest
 from routers import execute as execute_module
 from routers.execute import ExecuteRequest
 
+from ._pull_loop import FastPullLoopHarness
+
 
 # ---------------------------------------------------------------------------
 # 共享小工具
@@ -136,22 +138,29 @@ def test_run_task_timeout_unregisters_entry_via_run_and_callback(tmp_path, monke
 # ---------------------------------------------------------------------------
 
 class TestPullPayloadValidation:
-    async def _run_loop_briefly(self, seconds=1.4):
-        import scheduler as scheduler_module
-        task = asyncio.create_task(scheduler_module.pull_task())
-        await asyncio.sleep(seconds)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    async def _run_loop_until_effect(self):
+        """LOOP-TICK：第 1 轮 pull 发出且 failed 回调落地即停（0 墙钟秒）。
+
+        旧写法 `_run_loop_briefly(1.4)` 是「猜 1.4s 够不够」——实测这 1.4s 全部
+        是循环自己的空轮小退避（200ms–1s），轮次本身是微秒级。现在等**事件**：
+        `count_round()`（pull 真的发了一轮）+ `signal_effect()`（本条用例关心的
+        副作用 —— failed 回调已发）。两者缺一即红，见 tests/_pull_loop.py。
+        """
+        await self._loop.run(rounds=1, wait_effect=True)
 
     async def _setup_common(self, monkeypatch, resp):
         import scheduler as scheduler_module
+        # 跨用例隔离：重复投递护栏是模块级单条记录（A-3 的载荷已被终结）。
+        scheduler_module.reset_pull_dedup_state_for_test()
+        self._loop = FastPullLoopHarness(monkeypatch)
         token_mock = AsyncMock(return_value='static-token')
         monkeypatch.setattr(scheduler_module, 'get_current_token', token_mock)
 
         async def fake_heal(client, method, url, **kwargs):
+            # 一轮 pull 真的发出去了（`_pull_loop_sleep` 已被 harness 换成不真等）。
+            self._loop.count_round()
+            # 真长轮询会 await 网络 IO；内存替身必须自己让出一次事件循环。
+            await asyncio.sleep(0)
             return resp
 
         monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
@@ -175,12 +184,14 @@ class TestPullPayloadValidation:
 
         async def fake_reject(eid, reason, tp=None):
             rejections.append((eid, reason, tp))
+            # 副作用落地：failed 回调已发（驱动 harness 收车）。
+            self._loop.signal_effect()
 
         monkeypatch.setattr(execute_module, 'reject_pulled_execution', fake_reject)
         monkeypatch.setattr(execute_module, 'accept_execution',
                             lambda *a, **k: pytest.fail('accept must not be reached'))
 
-        await self._run_loop_briefly()
+        await self._run_loop_until_effect()
 
         assert len(rejections) == 1
         eid, reason, tp = rejections[0]
@@ -205,11 +216,14 @@ class TestPullPayloadValidation:
         rejections = []
 
         async def fake_reject(eid, reason, tp=None):
+            # 第 3 位入参就是 traceparent（第 2 位是 reason）——本用例只断言两者透传。
             rejections.append((eid, tp))
+            # 副作用落地：failed 回调已发（驱动 harness 收车）。
+            self._loop.signal_effect()
 
         monkeypatch.setattr(execute_module, 'reject_pulled_execution', fake_reject)
 
-        await self._run_loop_briefly()
+        await self._run_loop_until_effect()
 
         assert rejections == [
             ('exec-a3-tp',

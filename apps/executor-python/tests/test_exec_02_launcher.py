@@ -249,7 +249,9 @@ def test_prepare_limits_exclude_nproc_and_fall_back_to_stage_timeout(monkeypatch
     limits = execute_module._prepare_rlimit_limits(30)
     assert limits is not None
     assert 'RLIMIT_NPROC' not in limits
-    assert limits['RLIMIT_CPU'] == (90, 100)
+    # 发现 6（2026-12-01）：CPU 上限 = 墙钟 30 × 4 + 60 = 180（硬限 +10），
+    # 旧口径 30+60=90 会让 4 路真并行任务在墙钟前被 SIGKILL。
+    assert limits['RLIMIT_CPU'] == (180, 190)
 
     # 全部关闭 + 无阶段超时 → None（不包 launcher，spawn 参数零变化）
     for name in ('task_memory_limit_mb', 'task_fsize_limit_mb', 'task_nofile_limit'):
@@ -283,7 +285,7 @@ def test_run_uv_spawns_through_launcher(monkeypatch):
     assert args[0] == sys.executable and args[1] == '-I'
     assert args[2] == str(sandbox.LAUNCHER_SCRIPT)
     spec = json.loads(args[3])
-    assert spec['RLIMIT_CPU'] == [90, 100]
+    assert spec['RLIMIT_CPU'] == [180, 190]
     assert 'RLIMIT_NPROC' not in spec
     assert args[4] == '--'
     assert args[5:] == ('uv', 'venv', '/tmp/x')

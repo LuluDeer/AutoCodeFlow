@@ -485,8 +485,11 @@ class Settings(BaseSettings):
     # memory 用 RLIMIT_AS（地址空间字节数）：`a=[0]*10**10` 类任务在**子进程**
     # 内 OOM，而不是拖垮执行器上所有并发任务。0 = 不设该限。
     task_memory_limit_mb: int = 2048
-    # CPU 秒数上限；0 = 回落为「任务超时 + 60s 宽限」（任务超时本身会 kill，
-    # 这里是防 timeout 未生效的第二道保险）。
+    # CPU 秒数上限；0 = 回落为「墙钟 × 4 + 60s」（sandbox.derive_cpu_limit_seconds，
+    # 与 node 侧 process-rlimits.ts 同源同默认值；任务超时本身会 kill，这里是防
+    # timeout 未生效的第二道保险）。口径：RLIMIT_CPU 计本进程含其全部线程累计的
+    # CPU 秒、**不含**已 wait 的子进程 CPU——旧口径「超时 + 60s」会让 4 路线程并行
+    # 的任务在墙钟超时前被 SIGKILL（审计 2026-12-01 / executor-runtime 发现 6）。
     task_cpu_limit_seconds: int = 0
     # 单文件写上限（MB）；0 = 不设。防止任务把磁盘写爆（日志另有独立上限）。
     task_fsize_limit_mb: int = 4096

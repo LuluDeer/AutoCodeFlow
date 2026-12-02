@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import shutil
 import time
 import uuid
@@ -521,6 +522,40 @@ def _heartbeat_payload(cpu: float, mem: float) -> dict:
     return payload
 
 
+# ───────────────────────────────────────────────────────────────────────────
+# 心跳的**两个真实等待点**（TEST-CLOCK，审计 optimization-2026-12-01
+# test-suite.md P5：把真实等待改成可注入时钟）
+#
+# 心跳路径上有两处「不等待就没有意义」的阻塞，两处都收成**模块级单点**，
+# 默认实现与改造前逐字等价，因此生产行为一字不变：
+#
+#   1. `_heartbeat_cpu_percent`：`psutil.cpu_percent(interval=1)` 的 1s 采样
+#      窗口（R4-C P3 只是把它挪进线程，没有、也不该取消这个窗口——interval=0
+#      读到的是「上次调用至今」的增量，跨心跳不可比）。测试把**这个函数**换成
+#      立即返回的替身即可省掉每次尝试的 1s，而 `interval=1` 的生产契约由
+#      `tests/test_scheduler.py::TestHeartbeatCpuSampling` 单独钉住。
+#   2. `_heartbeat_retry_sleep`：tenacity 退避的**唯一** sleep 点（生产默认
+#      `await asyncio.sleep(seconds)`，与 tenacity 自己的默认实现 `_portable_async_sleep`
+#      等价）。它通过 `@retry(sleep=...)` 这个**公开构造参数**接进去，测试用
+#      `_send_heartbeat.retry.sleep`（tenacity 解析并持有的同一个对象）换成
+#      推进虚拟时间的假时钟。
+#
+# 两处都是**显式注入面**：不 patch `asyncio.sleep` 这种全局模块属性（那会把
+# 同一个事件循环里测试自己的等待也变成空转，见 tests/test_scheduler.py 里
+# 「不要 monkeypatch asyncio.sleep 本身」的注释），也不引入隐式全局依赖。
+_HEARTBEAT_CPU_SAMPLE_INTERVAL_SECONDS = 1
+
+
+def _heartbeat_cpu_percent(interval: float = _HEARTBEAT_CPU_SAMPLE_INTERVAL_SECONDS) -> float:
+    """心跳 CPU 采样单点（在 `asyncio.to_thread` 里跑，不阻塞事件循环）。"""
+    return psutil.cpu_percent(interval)
+
+
+async def _heartbeat_retry_sleep(seconds: float) -> None:
+    """tenacity 心跳退避的唯一等待点——单点可注入（测试用假时钟，不真等）。"""
+    await asyncio.sleep(seconds)
+
+
 @retry(
     stop=stop_after_attempt(3),
     # E-44: 心跳重试叠加随机抖动（0~2s），避免多 executor 在相同 admin 恢复
@@ -530,6 +565,8 @@ def _heartbeat_payload(cpu: float, mem: float) -> dict:
         wait_random(min=0, max=2),
     ),
     retry=retry_if_exception_type((httpx.HTTPError, httpx.TimeoutException, httpx.TransportError, OSError)),
+    # TEST-CLOCK：退避的 sleep 收成单点（默认仍是 asyncio.sleep，行为逐字不变）。
+    sleep=_heartbeat_retry_sleep,
     before_sleep=before_sleep_log(logger, logging.WARNING),
     # 不要 retry_error_callback：tenacity 耗尽重试时若不抛异常，调用方拿到的
     # 是**正常返回**。历史实现让它返回 None，于是 heartbeat_task 里
@@ -554,7 +591,8 @@ async def _send_heartbeat(client: httpx.AsyncClient, token: str, trace_id: str =
     """
     # OPS-03: propagate trace ID for cross-service tracing
     headers = {'X-Trace-Id': trace_id} if trace_id else {}
-    cpu = await asyncio.to_thread(psutil.cpu_percent, 1)
+    cpu = await asyncio.to_thread(
+        _heartbeat_cpu_percent, _HEARTBEAT_CPU_SAMPLE_INTERVAL_SECONDS)
     mem = psutil.virtual_memory().percent
     response = await request_with_self_heal(
         client,
@@ -580,6 +618,344 @@ async def _send_heartbeat(client: httpx.AsyncClient, token: str, trace_id: str =
         pass
 
 
+# ───────────────────────────────────────────────────────────────────────────
+# PULL-CADENCE（审计 2026-12-01 发现 4，P1）：pull 循环节拍
+#
+# ## 为什么不再有固定 sleep
+#
+# 旧实现在循环体**首行** `await asyncio.sleep(1)`，于是「刚领到任务」的那一
+# 轮也要睡满 1s 才进入下一轮：派发速率上限 = 1/(1s + RTT) ≈ 0.9 exec/s，与
+# `max_concurrent_tasks`（默认 10）彻底脱钩。短任务（<1s）场景下 10 并发实际
+# 跑成 1 并发，槽位是空的、sleep 却照睡。这个固定 sleep 从来不是「限速」的
+# 正确位置——真正的限速在**服务端**：`/executors/pull` 是 waitMs=25000 的长
+# 轮询，队列空时请求本身就会在服务端阻塞 25s。客户端再叠 1s 只会让「有任务
+# 的那一轮」也白等，不提供任何保护。
+#
+# ## 谁负责阻塞
+#
+#   * **空轮**（服务端长轮询超时、无任务返回）：服务端已阻塞 ~25s → 客户端
+#     **不额外 sleep**，立即进下一轮。
+#   * **满载轮**（freeSlots=0，只发命令）：语义不变，**仍然始终长轮询**——
+#     满载执行器必须能收到 deploy/stop/config-reload（ARCH-33）；这轮同样是
+#     服务端阻塞的，同样不额外 sleep。
+#   * **领到任务**（accept 成功）：槽位在该轮已从「预留」转为「正式占用」，
+#     循环必须**立刻**转下一轮，才能在还有空槽时连续领取（这里正是旧实现的
+#     吞吐瓶颈）。
+#
+# ## 什么情况才退避
+#
+#   1. **异常路径**（请求抛错 / raise_for_status 非 2xx / 响应解析失败）：
+#      指数退避，见 _pull_error_backoff_seconds。这类失败通常是 admin 不可达
+#      或认证故障——此时长轮询**没有**在服务端阻塞（请求几毫秒就返回），若不
+#      退避会形成每秒数百次的热循环（旧 sleep(1) 顺带承担的正是这个职责，
+#      挪走后必须由这里接手）。
+#   2. **立即返回的空轮**（本轮耗时 < 200ms 且无任务）：说明服务端**没有**
+#      阻塞（限流档返回 200 空体、反代提前断流、旧中台不做长轮询等）——同样
+#      会退化成本地热循环，故补一次 200ms–1s 的**小**退避。判据用「本轮往返
+#      耗时」而不是「无条件 sleep」，因此真长轮询（阻塞 25s）永远不会触发它。
+#
+# ## 上限与复位
+#
+#   * 错误退避：0.5s 起、×2 增长、**上限 30s**（+0–20% 抖动防多执行器同步
+#     重试形成惊群）。上限刻意压在长轮询窗口（25s）量级而不是更大：退避只在
+#     **失败**轮生效，不会与 25s 正常阻塞叠加成「固定空转」；30s 也保证 admin
+#     恢复后最迟半分钟内重新接上派发，而单执行器的失败重试速率上限是 2/min，
+#     远低于任何限流档。
+#   * 复位：**成功一次即复位**——领到任务、或任何一次正常 HTTP 往返（哪怕
+#     task=null）都把连续失败计数清零；只有连续失败才让退避继续增长。
+# ───────────────────────────────────────────────────────────────────────────
+
+_PULL_OUTCOME_CLAIMED = 'claimed'
+_PULL_OUTCOME_IDLE = 'idle'
+_PULL_OUTCOME_ERROR = 'error'
+
+# 错误退避：0.5s → 1s → 2s … 封顶 30s（+0–20% 抖动）。
+_PULL_ERROR_BACKOFF_BASE_SECONDS = 0.5
+_PULL_ERROR_BACKOFF_MAX_SECONDS = 30.0
+_PULL_ERROR_BACKOFF_JITTER_RATIO = 0.2
+
+# 空轮小退避：仅当整轮往返 < 阈值（= 服务端没阻塞）时生效，200ms–1s。
+_PULL_EMPTY_ROUND_FAST_SECONDS = 0.2
+_PULL_EMPTY_BACKOFF_MIN_SECONDS = 0.2
+_PULL_EMPTY_BACKOFF_MAX_SECONDS = 1.0
+
+
+def _pull_rand() -> float:
+    """[0,1) 均匀随机——单点可注入，测试把抖动钉成确定值。"""
+    return random.random()
+
+
+def _pull_loop_now() -> float:
+    """单调时钟——单点可注入（pytest 用假时钟，不真等）。"""
+    return time.monotonic()
+
+
+async def _pull_loop_sleep(seconds: float) -> None:
+    """pull 循环唯一的 sleep 点——单点可注入（测试用替身记录退避序列）。
+
+    只被退避路径调用；成功/空轮（真长轮询）/满载轮都不经过这里。"""
+    await asyncio.sleep(seconds)
+
+
+def _pull_error_backoff_seconds(consecutive_failures: int) -> float:
+    """连续失败 n 次的退避时长：0.5/1/2/4/8/16/30(cap)，再叠 0–20% 抖动。"""
+    exponent = min(max(0, int(consecutive_failures) - 1), 16)
+    base = min(
+        _PULL_ERROR_BACKOFF_MAX_SECONDS,
+        _PULL_ERROR_BACKOFF_BASE_SECONDS * (2 ** exponent),
+    )
+    jittered = base * (1.0 + _PULL_ERROR_BACKOFF_JITTER_RATIO * _pull_rand())
+    return min(_PULL_ERROR_BACKOFF_MAX_SECONDS, jittered)
+
+
+def _pull_empty_backoff_seconds() -> float:
+    """立即返回的空轮用的小退避：200ms + rand × (1s − 200ms)。"""
+    span = _PULL_EMPTY_BACKOFF_MAX_SECONDS - _PULL_EMPTY_BACKOFF_MIN_SECONDS
+    return _PULL_EMPTY_BACKOFF_MIN_SECONDS + span * _pull_rand()
+
+
+# 重复投递护栏（只记**一条**：上一条已终结的载荷；无集合、无增长）：
+#
+# pull 通道是「至少一次」语义——admin 的重试链、反代重放、队列被重复 RPOP 都
+# 可能把**同一条**载荷再递一次。旧实现每轮固定睡 1s，把相邻重复的频率压得很
+# 低；去掉 sleep 后，相邻重复立刻变成真问题：
+#   * 已 accept 的（executionId, attemptSeq）再来一次 → accept 的重复领取守卫
+#     抛 400 → 本循环会为一条**正在跑**的执行补发 failed 回调（把运行中转成
+#     失败，正是 E-01 要消灭的那类固化）；
+#   * 已在上一轮因校验失败被拒的载荷再来一次 → 同一执行收到第二条 failed 回调。
+#
+# 键含 attemptSeq：admin 的重派会**递增** attemptSeq（task.processor.ts 的
+# `SET attemptSeq = attemptSeq + 1`），那是新的一次派发，必须照常领取——所以
+# 护栏只挡「同 executionId + 同 attemptSeq」的相邻重投。
+#
+# 只在**载荷已被终结**（领取成功 / 已发 failed 回调）时记录：一轮在中途抛错
+# （预留释放、什么都没做）不得把该载荷记成「已处理」，否则下一次真投递会被
+# 白跳过。窗口 30s 只是保险，相邻轮本身已经保证了它只挡即时重投。
+_PULL_DUPLICATE_WINDOW_SECONDS = 30.0
+_last_handled_pull_payload: "tuple[tuple[str, Any], float] | None" = None
+
+
+def reset_pull_dedup_state_for_test() -> None:
+    """测试出口：清空重复投递护栏（模块级单条记录，跨用例需要复位）。"""
+    global _last_handled_pull_payload
+    _last_handled_pull_payload = None
+
+
+def _is_repeated_pull_payload(execution_id: str, attempt_seq: Any) -> bool:
+    """上一轮是否已终结过同一条载荷（同 executionId + 同 attemptSeq）。
+
+    只读不写——记录由 _remember_handled_pull_payload 在终结点做。"""
+    previous = _last_handled_pull_payload
+    if previous is None:
+        return False
+    previous_key, previous_at = previous
+    if previous_key != (str(execution_id), attempt_seq):
+        return False
+    return (_pull_loop_now() - previous_at) <= _PULL_DUPLICATE_WINDOW_SECONDS
+
+
+def _remember_handled_pull_payload(execution_id: str, attempt_seq: Any) -> None:
+    """登记一条**已终结**的载荷（领取成功或已发 failed 回调）。"""
+    global _last_handled_pull_payload
+    _last_handled_pull_payload = ((str(execution_id), attempt_seq), _pull_loop_now())
+
+
+async def _pull_once() -> str:
+    """pull 循环的**一轮**：发一次长轮询，按结果返回一个 outcome 标签。
+
+    返回值只影响外层循环的**节拍**（是否退避），不影响领取/释放语义：
+      * ``_PULL_OUTCOME_CLAIMED`` — accept 成功，槽位所有权已移交完成路径；
+      * ``_PULL_OUTCOME_IDLE``    — 本轮没有认领任何执行（空轮/满载轮/
+        载荷被拒/到达时无预留槽位）；
+      * ``_PULL_OUTCOME_ERROR``   — 本轮抛错（请求失败、非 2xx、解析失败等）。
+
+    预留槽位的所有权语义（E-01）逐字保留：``reserved`` 标记 + 唯一释放点
+    ``finally``，本轮之内完成，跨轮次不带任何状态。"""
+    # 函数内延迟导入：routers.execute 模块级 import sched，模块级反向引入
+    # 会成环（import 顺序敏感）；ExecuteRequest 一并在延迟段导入。
+    from routers.execute import (
+        accept_execution,
+        reject_pulled_execution,
+        ExecutionRejected,
+        ExecuteRequest,
+    )
+    # A-3：载荷校验失败（ValidationError）必须与 ExecutionRejected 同语义
+    # 收敛（补发 failed 回调），故与 ExecuteRequest 一起在延迟段导入。
+    from pydantic import ValidationError
+
+    # E-01: 预留标记——True 期间本协程持有且仅持有一个账本槽位；
+    # finally 是唯一释放点，杜绝双释放。
+    reserved = False
+    claimed = False
+    try:
+        # ARCH-33（ADR-016）：**不再**在满载时 continue。旧实现在满载时
+        # 连 pull 都不发，若沿用则执行器满载时控制命令永远送不到——部署/
+        # 停止/热更新全部静默失效。现在始终长轮询：满载时上报
+        # freeSlots=0，服务端只发命令、不派任务。
+        #
+        # 成本：满载执行器多出与空闲执行器相同的长轮询流量（1 请求/25s，
+        # 服务端阻塞窗口内不占 CPU）。这个代价换「满载时仍可运维」。
+        if try_reserve_running_slot():
+            reserved = True
+            # E-01-RPT: 预留成立——与账本 +1 同点上报，使中台能区分
+            # 「已占槽位」与「在跑执行」。
+            _track_pull_reservation()
+        token = await get_current_token()
+        client = get_http_client()  # O-24: shared per-loop pool
+        # SEC-THROTTLE-BUCKET（pull 切片，与 node pull.ts 同修法）：admin 侧
+        # ExecutorAwareThrottlerGuard.getTracker 对机器面路由用
+        # `executor:{x-executor-address}` 作桶键。不带该头 ⇒ 全部落进**出口 IP
+        # 桶**，per-executor 桶形同虚设：单出口多台执行器会共享同一份额度而
+        # 互相挤掉（pull 长轮询首当其冲）。
+        #
+        # 取值口径与请求体 `address` **单一来源**（同一个 pull_address 变量）：
+        # 桶键取自头、服务端按载荷定位执行器行，两处各自求值一旦漂移（例如
+        # public 在两次读之间被热更新改掉），就会出现「按 A 计桶、按 B 定位行」
+        # 的错配。与 register/heartbeat/callback 的取值表达式逐字一致。
+        pull_address = settings.executor_address_public or settings.executor_address
+        pull_headers = {'x-executor-address': pull_address} if pull_address else None
+        response = await request_with_self_heal(
+            client,
+            'post',
+            build_admin_api_url('/executors/pull'),
+            token=token,
+            headers=pull_headers,
+            json={
+                'address': pull_address,
+                # ADR-017 阶段 3：指纹随长轮询上报——服务端据此唯一定位本行
+                # （pull 允许同地址多行并存，否则会拉到别人的队列）。
+                'deviceFingerprint': get_device_fingerprint() or None,
+                # 工单 11 / ADR-017 §3：本地持久化的行 id，与指纹共同构成
+                # 行定位线索；服务端仅在 per-executor 令牌校验通过时采信。
+                **({'executorId': instance_id} if (instance_id := get_executor_instance_id()) else {}),
+                'waitMs': 25000,
+                # ARCH-33: 服务端据此决定是否出队任务（>0 才出队）。
+                # E-01-STARVE（审计 P1-5）：预留已计入账本，故必须按
+                # 「除本次预留之外」的空槽数上报——见 pull_free_slots
+                # 头注（max=1 时旧公式恒 0，执行器永久饥饿）。
+                'freeSlots': pull_free_slots(
+                    settings.max_concurrent_tasks,
+                    get_running_count(),
+                    reserved,
+                ),
+            },
+            timeout=35,
+        )
+        response.raise_for_status()
+        try:
+            data = _unwrap_envelope(response.json()) or {}
+        except Exception as e:  # pragma: no cover - non-JSON / empty admin bodies
+            # 解析失败按**异常**处理（200 但体不对 = 通道病态，要退避），
+            # 不再静默 continue 后立刻重发下一轮。
+            logger.warning('Pull failed: %s', e)
+            return _PULL_OUTCOME_ERROR
+        # ARCH-33（ADR-016）：先执行控制面命令。**在任何 continue 之前**——
+        # 命令与任务在同一次响应里下发，若先处理任务，下面的早退路径会把
+        # 这批命令连同响应一起丢掉（而中台已经认为它们投递成功了）。
+        await run_control_commands(data.get('commands'))
+        # E-1: 配置指纹比对 + 主动拉取（非阻塞：后台任务 + 60s 节流）。
+        maybe_pull_config(data.get('configVersion'))
+        task = data.get('task')
+        if not isinstance(task, dict) or not task.get('executionId'):
+            return _PULL_OUTCOME_IDLE  # 无任务：finally 释放预留
+
+        # ARCH-33: 满载轮不该带回任务（服务端已按 freeSlots=0 跳过出队）。
+        # 防御路径——若仍带回（旧中台不认识 freeSlots），**不领取**并释放
+        # 预留：没有槽位就执行会把「暂时没容量」固化成执行失败（E-01 关闭
+        # 的那类问题）。载荷留给 admin 侧 stale sweep 收敛，与既有「执行器
+        # 长期不拉取」同一路径。
+        if not reserved:
+            logger.warning(
+                'Pull returned execution %s while at capacity — not claiming it '
+                '(admin stale sweep converges the orphan RUNNING row)',
+                task.get('executionId'),
+            )
+            return _PULL_OUTCOME_IDLE
+
+        execution_id = str(task['executionId'])
+        traceparent = task.get('traceparent')
+        if _is_repeated_pull_payload(execution_id, task.get('attemptSeq')):
+            # 相邻两轮里的同一载荷（至少一次通道的重投）：不重复领取、不重复
+            # 回调，释放预留后立即下一轮。判据与窗口见 _is_repeated_pull_payload。
+            logger.info(
+                'Pulled execution %s repeats the previous round — skipping duplicate delivery',
+                execution_id,
+            )
+            return _PULL_OUTCOME_IDLE
+        logger.info('Pulled execution %s from admin pull queue', execution_id)
+        body = {k: v for k, v in task.items() if k != 'traceparent'}
+        # A-3（P2）：ExecuteRequest 构造必须纳入自身的 try——此前它悬在
+        # 内层 try 之外，载荷漂移/畸形抛出的 ValidationError 被外层
+        # except 吞成 'Pull failed' warn，failed 回调不发，admin 侧留
+        # 僵尸 RUNNING 行。现与 node pull.ts 的 schema 400 → pushCallback
+        # failed 同语义：补发 failed 回调收敛（预留由 finally 释放）。
+        try:
+            req = ExecuteRequest(**body)
+        except ValidationError as e:
+            logger.warning(
+                'Pulled execution %s rejected: payload validation failed: %s',
+                execution_id, e,
+            )
+            await reject_pulled_execution(
+                execution_id, f'载荷校验失败：{e}',
+                traceparent if isinstance(traceparent, str) else None,
+                *( (task.get('attemptSeq'),) if task.get('attemptSeq') is not None else () ),
+            )
+            # 已终结（failed 回调已发）：登记，避免同一畸形载荷的即时重投再发一条。
+            _remember_handled_pull_payload(execution_id, task.get('attemptSeq'))
+            return _PULL_OUTCOME_IDLE
+        try:
+            # E-01: 预留即正式占用——slot_pre_reserved 模式下 accept 不
+            # 再重复计数（详见 accept_execution 注释）。
+            _pulled_attempt_seq = task.get('attemptSeq')
+            if _pulled_attempt_seq is not None:
+                accept_execution(req, traceparent if isinstance(traceparent, str) else None,
+                                 slot_pre_reserved=True, attempt_seq=_pulled_attempt_seq)
+            else:
+                accept_execution(req, traceparent if isinstance(traceparent, str) else None,
+                                 slot_pre_reserved=True)
+            reserved = False  # 所有权移交：完成路径归还该槽位
+            # E-01-RPT: 预留已转为正式占用（该 executionId 随之出现在
+            # runningExecutionIds 里）——此刻起它不再是「预留」，故撤销预留
+            # 上报，避免中台把它从「实际运行」里又减一次（重复扣减会让显示
+            # 比真值少 1）。
+            _untrack_pull_reservation()
+            claimed = True
+            # 已终结（领取成功）：登记，避免同一载荷的即时重投触发 accept 的
+            # 重复领取守卫 → 400 → 给正在跑的执行补发 failed 回调。
+            _remember_handled_pull_payload(execution_id, task.get('attemptSeq'))
+        except ExecutionRejected as e:
+            if e.status_code == 429:
+                # 防御路径（正常流程不可达）：释放预留（finally）、warn、
+                # 绝不回调 failed——让 admin 侧 stale sweep 兜底收敛。
+                logger.warning(
+                    'Pulled execution %s rejected with 429 despite pre-reserved slot '
+                    '(capacity ledger drift) — releasing reservation, no failed callback '
+                    '(admin stale sweep converges the orphan RUNNING row)',
+                    execution_id,
+                )
+            else:
+                # 真失败（校验被拒）：维持既有语义，补发 failed 回调。
+                await reject_pulled_execution(
+                    execution_id, e.detail,
+                    traceparent if isinstance(traceparent, str) else None,
+                    *( (task.get('attemptSeq'),) if task.get('attemptSeq') is not None else () ),
+                )
+                # 已终结（failed 回调已发）：登记，避免即时重投再发一条。
+                _remember_handled_pull_payload(execution_id, task.get('attemptSeq'))
+    except Exception as e:
+        logger.warning('Pull failed: %s', e)
+        return _PULL_OUTCOME_ERROR
+    finally:
+        if reserved:
+            release_running_slot()
+            reserved = False
+            # E-01-RPT: 与账本 -1 同点撤销预留上报（含 accept 429/400 路径
+            # ——那些路径 reserved 仍为 True，由本 finally 统一归还）。
+            _untrack_pull_reservation()
+    return _PULL_OUTCOME_CLAIMED if claimed else _PULL_OUTCOME_IDLE
+
+
 async def pull_task() -> None:
     """ARCH-32（ADR-015）: pull 派发循环——EXECUTOR_PULL_MODE=true 时由 main
     启动。E-01（P1）预留槽位方案：先经 try_reserve_running_slot() 原子预留
@@ -598,157 +974,33 @@ async def pull_task() -> None:
         释放预留 + warning，但【不回调 failed】——429 是「暂时没容量」的
         瞬态，补发 failed 恰是把瞬态固化成 admin 侧永久失败的行为（评审
         E-01 要关闭的正是它）；admin 侧 stale sweep 对无人认领的 RUNNING
-        行兜底收敛。"""
-    # 函数内延迟导入：routers.execute 模块级 import sched，模块级反向引入
-    # 会成环（import 顺序敏感）；ExecuteRequest 一并在延迟段导入。
-    from routers.execute import (
-        accept_execution,
-        reject_pulled_execution,
-        ExecutionRejected,
-        ExecuteRequest,
-    )
-    # A-3：载荷校验失败（ValidationError）必须与 ExecutionRejected 同语义
-    # 收敛（补发 failed 回调），故与 ExecuteRequest 一起在延迟段导入。
-    from pydantic import ValidationError
+        行兜底收敛。
 
+    本轮（PULL-CADENCE，审计发现 4）只把**节拍**从 `_pull_once()` 里拿出来：
+    单轮的全部领取/释放语义逐字不动，外层只决定「下一轮立刻开始」还是「退
+    避多久」。节拍理由、退避上限与复位口径见上方 PULL-CADENCE 段注释。"""
+    consecutive_failures = 0
     while True:
-        await asyncio.sleep(1)
-        # E-01: 预留标记——True 期间本协程持有且仅持有一个账本槽位；
-        # finally 是唯一释放点，杜绝双释放。
-        reserved = False
-        try:
-            # ARCH-33（ADR-016）：**不再**在满载时 continue。旧实现在满载时
-            # 连 pull 都不发，若沿用则执行器满载时控制命令永远送不到——部署/
-            # 停止/热更新全部静默失效。现在始终长轮询：满载时上报
-            # freeSlots=0，服务端只发命令、不派任务。
-            #
-            # 成本：满载执行器多出与空闲执行器相同的长轮询流量（1 请求/25s，
-            # 服务端阻塞窗口内不占 CPU）。这个代价换「满载时仍可运维」。
-            if try_reserve_running_slot():
-                reserved = True
-                # E-01-RPT: 预留成立——与账本 +1 同点上报，使中台能区分
-                # 「已占槽位」与「在跑执行」。
-                _track_pull_reservation()
-            token = await get_current_token()
-            client = get_http_client()  # O-24: shared per-loop pool
-            response = await request_with_self_heal(
-                client,
-                'post',
-                build_admin_api_url('/executors/pull'),
-                token=token,
-                json={
-                    'address': settings.executor_address_public or settings.executor_address,
-                    # ADR-017 阶段 3：指纹随长轮询上报——服务端据此唯一定位本行
-                    # （pull 允许同地址多行并存，否则会拉到别人的队列）。
-                    'deviceFingerprint': get_device_fingerprint() or None,
-                    # 工单 11 / ADR-017 §3：本地持久化的行 id，与指纹共同构成
-                    # 行定位线索；服务端仅在 per-executor 令牌校验通过时采信。
-                    **({'executorId': instance_id} if (instance_id := get_executor_instance_id()) else {}),
-                    'waitMs': 25000,
-                    # ARCH-33: 服务端据此决定是否出队任务（>0 才出队）。
-                    # E-01-STARVE（审计 P1-5）：预留已计入账本，故必须按
-                    # 「除本次预留之外」的空槽数上报——见 pull_free_slots
-                    # 头注（max=1 时旧公式恒 0，执行器永久饥饿）。
-                    'freeSlots': pull_free_slots(
-                        settings.max_concurrent_tasks,
-                        get_running_count(),
-                        reserved,
-                    ),
-                },
-                timeout=35,
-            )
-            response.raise_for_status()
-            try:
-                data = _unwrap_envelope(response.json()) or {}
-            except Exception:  # pragma: no cover - non-JSON / empty admin bodies
-                continue  # finally 释放预留
-            # ARCH-33（ADR-016）：先执行控制面命令。**在任何 continue 之前**——
-            # 命令与任务在同一次响应里下发，若先处理任务，下面的早退路径会把
-            # 这批命令连同响应一起丢掉（而中台已经认为它们投递成功了）。
-            await run_control_commands(data.get('commands'))
-            # E-1: 配置指纹比对 + 主动拉取（非阻塞：后台任务 + 60s 节流）。
-            maybe_pull_config(data.get('configVersion'))
-            task = data.get('task')
-            if not isinstance(task, dict) or not task.get('executionId'):
-                continue  # 无任务：finally 释放预留
-
-            # ARCH-33: 满载轮不该带回任务（服务端已按 freeSlots=0 跳过出队）。
-            # 防御路径——若仍带回（旧中台不认识 freeSlots），**不领取**并释放
-            # 预留：没有槽位就执行会把「暂时没容量」固化成执行失败（E-01 关闭
-            # 的那类问题）。载荷留给 admin 侧 stale sweep 收敛，与既有「执行器
-            # 长期不拉取」同一路径。
-            if not reserved:
-                logger.warning(
-                    'Pull returned execution %s while at capacity — not claiming it '
-                    '(admin stale sweep converges the orphan RUNNING row)',
-                    task.get('executionId'),
-                )
-                continue
-
-            execution_id = str(task['executionId'])
-            traceparent = task.get('traceparent')
-            logger.info('Pulled execution %s from admin pull queue', execution_id)
-            body = {k: v for k, v in task.items() if k != 'traceparent'}
-            # A-3（P2）：ExecuteRequest 构造必须纳入自身的 try——此前它悬在
-            # 内层 try 之外，载荷漂移/畸形抛出的 ValidationError 被外层
-            # except 吞成 'Pull failed' warn，failed 回调不发，admin 侧留
-            # 僵尸 RUNNING 行。现与 node pull.ts 的 schema 400 → pushCallback
-            # failed 同语义：补发 failed 回调收敛（预留由 finally 释放）。
-            try:
-                req = ExecuteRequest(**body)
-            except ValidationError as e:
-                logger.warning(
-                    'Pulled execution %s rejected: payload validation failed: %s',
-                    execution_id, e,
-                )
-                await reject_pulled_execution(
-                    execution_id, f'载荷校验失败：{e}',
-                    traceparent if isinstance(traceparent, str) else None,
-                    *( (task.get('attemptSeq'),) if task.get('attemptSeq') is not None else () ),
-                )
-                continue
-            try:
-                # E-01: 预留即正式占用——slot_pre_reserved 模式下 accept 不
-                # 再重复计数（详见 accept_execution 注释）。
-                _pulled_attempt_seq = task.get('attemptSeq')
-                if _pulled_attempt_seq is not None:
-                    accept_execution(req, traceparent if isinstance(traceparent, str) else None,
-                                     slot_pre_reserved=True, attempt_seq=_pulled_attempt_seq)
-                else:
-                    accept_execution(req, traceparent if isinstance(traceparent, str) else None,
-                                     slot_pre_reserved=True)
-                reserved = False  # 所有权移交：完成路径归还该槽位
-                # E-01-RPT: 预留已转为正式占用（该 executionId 随之出现在
-                # runningExecutionIds 里）——此刻起它不再是「预留」，故撤销预留
-                # 上报，避免中台把它从「实际运行」里又减一次（重复扣减会让显示
-                # 比真值少 1）。
-                _untrack_pull_reservation()
-            except ExecutionRejected as e:
-                if e.status_code == 429:
-                    # 防御路径（正常流程不可达）：释放预留（finally）、warn、
-                    # 绝不回调 failed——让 admin 侧 stale sweep 兜底收敛。
-                    logger.warning(
-                        'Pulled execution %s rejected with 429 despite pre-reserved slot '
-                        '(capacity ledger drift) — releasing reservation, no failed callback '
-                        '(admin stale sweep converges the orphan RUNNING row)',
-                        execution_id,
-                    )
-                else:
-                    # 真失败（校验被拒）：维持既有语义，补发 failed 回调。
-                    await reject_pulled_execution(
-                        execution_id, e.detail,
-                        traceparent if isinstance(traceparent, str) else None,
-                        *( (task.get('attemptSeq'),) if task.get('attemptSeq') is not None else () ),
-                    )
-        except Exception as e:
-            logger.warning('Pull failed: %s', e)
-        finally:
-            if reserved:
-                release_running_slot()
-                reserved = False
-                # E-01-RPT: 与账本 -1 同点撤销预留上报（含 accept 429/400 路径
-                # ——那些路径 reserved 仍为 True，由本 finally 统一归还）。
-                _untrack_pull_reservation()
+        round_started_at = _pull_loop_now()
+        outcome = await _pull_once()
+        round_elapsed = _pull_loop_now() - round_started_at
+        if outcome == _PULL_OUTCOME_ERROR:
+            # 异常：指数退避（0.5s → 30s 封顶，+0–20% 抖动）；连续失败才涨，
+            # 成功一次即复位（见下方两个分支）。
+            consecutive_failures += 1
+            await _pull_loop_sleep(_pull_error_backoff_seconds(consecutive_failures))
+            continue
+        consecutive_failures = 0  # 正常往返（领取成功或空轮）即复位退避
+        if outcome == _PULL_OUTCOME_CLAIMED:
+            # 领到任务：槽位已转为正式占用，立即进入下一轮——还有空槽时连续
+            # 领取，这正是旧实现被固定 sleep(1) 钉死的那段吞吐。
+            continue
+        # 空轮/满载轮：服务端长轮询已阻塞（waitMs=25s），客户端不再补 sleep。
+        # 只有「整轮往返快得不像长轮询」（<200ms）才说明服务端没阻塞（限流档
+        # 返回 200 空体、反代提前断流、旧中台不认 waitMs），此时补 200ms–1s
+        # 小退避，避免退化成本地热循环。
+        if round_elapsed < _PULL_EMPTY_ROUND_FAST_SECONDS:
+            await _pull_loop_sleep(_pull_empty_backoff_seconds())
 
 
 async def _heartbeat_once() -> None:
@@ -788,9 +1040,20 @@ async def _heartbeat_once() -> None:
         record_heartbeat(False)
 
 
+async def _heartbeat_interval_sleep(seconds: float) -> None:
+    """心跳**节拍**的唯一等待点（`settings.heartbeat_interval_seconds`）。
+
+    TEST-CLOCK：与 `_heartbeat_retry_sleep` 分开命名——两者语义不同（节拍 vs
+    重试退避），合成一个会让「把间隔压到 0」的测试连退避也一起变成空转。默认
+    实现逐字等价 `await asyncio.sleep(seconds)`，生产行为不变；测试把本模块属性
+    换掉即可在**不真等**的前提下断言节拍（`assert_awaited_once_with(7)` 这类）。
+    """
+    await asyncio.sleep(seconds)
+
+
 async def heartbeat_task() -> None:
     while True:
-        await asyncio.sleep(settings.heartbeat_interval_seconds)
+        await _heartbeat_interval_sleep(settings.heartbeat_interval_seconds)
         # 心跳失败不得让循环退出（执行中的任务还在跑）；异常已在
         # _heartbeat_once 内收敛（健康面记 False）。
         await _heartbeat_once()

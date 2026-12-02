@@ -598,8 +598,11 @@ def _git_checkout_to_locked(repo_url: str, cache_dir: Path, ref: str, dest: Path
         _quarantine_broken_cache(cache_dir)
     # P2-6：prepare 阶段的 git 子进程此前完全在资源上限之外——给 clone/fetch/
     # checkout 统一套与任务同款的 RLIMIT（POSIX；win32 返回 None 原样 spawn）。
-    # 预算按最长的单阶段超时取（clone 120s > fetch 60s > checkout 30/60s），
-    # CPU 兜底 = 预算 + 60s。
+    # 预算按最长的单阶段超时取（clone 120s > fetch 60s > checkout 30/60s）。
+    # CPU 兜底 = 预算 × 4 + 60s（发现 6 口径，见 sandbox.derive_cpu_limit_seconds）：
+    # RLIMIT_CPU 计的是**本进程含其全部线程**累计的 CPU 秒、不含已 wait 的子进程
+    # CPU，故按可并行度放宽，绝不早于墙钟触发。clone 120s → 540s（旧口径 180s）——
+    # 真正的天花板仍是各阶段自己的墙钟 timeout=，rlimit 只是第二道保险。
     _prep_limits = _prepare_rlimit_limits(_git_clone_timeout())
     if not cache_dir.exists():
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -1162,9 +1165,13 @@ def _validate_requirements(requirements: list[str]) -> None:
 # 沙箱范围决策（prepare 是否也进 bwrap）另行登记，不在本修复内实施。
 #
 # 这里给 prepare 子进程套与任务同款的 RLIMIT：RLIMIT_AS/CPU/FSIZE/NOFILE 沿
-# settings 全量复用；RLIMIT_CPU 未配置时按「阶段超时 + 60s」兜底（与任务进程
-# 的 fallback 口径一致）。RLIMIT_NPROC 刻意不套（include_nproc=False，逐字节
-# 沿用本修之前的形状：uv 自身会 spawn 辅助进程）。
+# settings 全量复用；RLIMIT_CPU 未配置时按「墙钟 × 4 + 60s」兜底（与任务进程的
+# fallback 同源，见 sandbox.derive_cpu_limit_seconds 与审计 2026-12-01
+# executor-runtime 发现 6）。口径澄清：RLIMIT_CPU 计的是**本进程含其全部线程**
+# 累计的 CPU 秒、**不含**已 wait 的子进程 CPU；因此 git clone（120s）→ 540s 是
+# 「不早于墙钟」的必然结果，各阶段仍由自己的墙钟 timeout= 收尾。
+# RLIMIT_NPROC 刻意不套（include_nproc=False，逐字节沿用本修之前的形状：uv 自身
+# 会 spawn 辅助进程）。
 # 仅 POSIX 生效（win32 无 resource 原语，与任务侧 build_rlimit_limits 的平台
 # 守卫同源）；limits 为空（全部 0）时返回 None → 不包 launcher，spawn 参数
 # 保持既有形状。
