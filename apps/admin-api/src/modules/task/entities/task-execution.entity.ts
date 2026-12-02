@@ -72,6 +72,40 @@ export const FAILED_EXECUTION_STATUSES = [
   ExecutionStatus.TIMEOUT,
 ] as const;
 
+/**
+ * correctness #3 根治（迁移 1790000000202）：读出执行行的**广播扇出目标集合**。
+ *
+ * 唯一事实源（scheduler 的活性探测 / 恢复扇出、artifacts 的上传鉴权都用它），
+ * 语义刻意**窄**——只有「非空数组且元素是非空字符串」才算有目标集合：
+ *   - `NULL` / 非数组 / 空数组 ⇒ `[]` = 「没有目标集合」= 本列引入前的广播行，
+ *     消费侧一律退回**安全侧**行为（sweep 不自动恢复该行、产物上传 fail-closed）；
+ *   - 非字符串元素被丢弃（脏数据：uuid 列写不成 jsonb 字符串的形态）；
+ *   - **按 `executors.id` 去重**（保持首次出现顺序）：同一目标重复出现不会让
+ *     「所有目标都已 kill / 已回调 / 已离线」的判据多算一个目标，也不会让产物
+ *     鉴权多扫一次 bcrypt。
+ *
+ * 为什么不是 `JSON.parse`：TypeORM 的 jsonb 列已经是解析后的 JS 值；再次 parse
+ * 会把 `'["a"]'` 这种被上游 double-encode 的脏数据救回来，但也会把「未解析」
+ * 这个真实的不一致掩盖掉——本仓的读面一律按「已解析」处理（见 `result` /
+ * `artifacts` 的既有用法）。
+ */
+export function readBroadcastTargetIds(
+  row: Pick<TaskExecution, "broadcastTargetIds"> | null | undefined,
+): string[] {
+  const raw = row?.broadcastTargetIds;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const id = value.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 export enum ExecutionFailureReason {
   PACKAGE_FETCH_FAILED = "package_fetch_failed",
   SCRIPT_ERROR = "script_error",
@@ -256,6 +290,19 @@ export type ExecutionRetryKind = (typeof EXECUTION_RETRY_KINDS)[number];
   "createdAt",
   "id",
 ])
+// 审计 C7（迁移 1790000000201）：漏跑补偿 `hasExecutionInWindow` 的计数形态是
+// `WHERE "taskId" = $1 AND "startTime" > $2`。此前**没有**任何索引以
+// `(taskId, startTime)` 开头，计划器只能走 `("taskId")` 前缀把该任务**全部历史**
+// 扫一遍再回表过滤 startTime——而候选画像恰是「很久没跑的周期任务」，历史最多。
+//
+// 列序不可交换：等值列（taskId）在前、范围列（startTime）在后，`> $2` 才能落成
+// 索引内的范围扫描。**不加** `WHERE "startTime" IS NOT NULL` 收窄：第二支计数
+// （startTime IS NULL AND createdAt > …）由 `(taskId, createdAt DESC, id DESC)`
+// 覆盖，收窄省不掉任何查询，只会让第一支的语义与索引不再一一对应。
+//
+// ⚠️ 与迁移 DDL 逐字对齐（名/列序），理由同上方 NETOPT-3① 注释：生产
+// synchronize=false，未命名或不对齐的 @Index 永远不会落库，纯属误导。
+@Index("idx_task_executions_task_start", ["taskId", "startTime"])
 export class TaskExecution {
   @PrimaryGeneratedColumn("uuid") id: string;
   @Column() taskId: string;
@@ -393,6 +440,44 @@ export class TaskExecution {
    */
   @Column({ type: "boolean", nullable: true })
   isBroadcast: boolean | null;
+
+  /**
+   * 广播扇出**目标集合**（迁移 1790000000202）：本次广播实际接单的执行器
+   * `executors.id` 数组。correctness-security #3 的根治面。
+   *
+   * ## 为什么必须落这一列（而不是继续用 `executorId` / `executorAddress`）
+   *
+   * 一个执行行的「执行器身份」列只能写**一个**值，而广播按定义扇出 N 台。
+   * 此前 `dispatchBroadcast` 干脆两列都不写 ⇒ 下游三处全部瞎：
+   *   1. `collectRunningLiveness` 在「两者皆空」处 `continue` ⇒ 机队还在跑也
+   *      判不出活着 ⇒ 超阈值被置 TIMEOUT/FAILED + kill 空转 + 再广播一次
+   *      （**真双跑**）；
+   *   2. `notifyExecutorKill(exec.id, null, null)` 恒 no-op ⇒ 想杀也杀不到；
+   *   3. 产物上传鉴权因 `executorAddress` 为空恒 403 ⇒ 广播任务永远传不了产物。
+   *
+   * ## 值的形状与去重键
+   *
+   * `string[]`（jsonb 数组），元素是 `executors.id`（**稳定主键**）。地址**不**
+   * 作为集合元素：ADR-017 阶段 3 起 pull 模式允许同址多行并存
+   * （`uq_executors_address` 已收窄为 partial），地址不再唯一指代一台执行器；
+   * 地址只在消费侧作为「读出来做寻路」用，**去重键恒为 id**。
+   *
+   * ## NULL 语义（为什么不回填）
+   *
+   * `NULL` = 「未知 / 非广播目标」：存量行（本迁移之前派发的广播）与单播行都
+   * 是 NULL。存量广播行**不回填**——扇出目标在派发当时就没落库，事后无从可靠
+   * 还原，编一个出来就是假装知道。消费侧对 NULL 一律按「没有目标集合」处理，
+   * 行为与引入本列前**逐字节一致**（sweep 侧仍走 `broadcastRowExclusion()` 的
+   * 收窄形态：没有目标集合的广播行不参与 stale 自动恢复）。
+   *
+   * ## 写入时机
+   *
+   * `dispatchBroadcast` 在**扇出结果确定后**赋值（只含真正接单的目标），由
+   * `task.processor` 的 ownedPatch 与派发结果同批落库；`claim` 时重置为 NULL
+   * （新回合的目标集合必须由本回合重新写，绝不沿用上一回合的）。
+   */
+  @Column({ type: "jsonb", nullable: true })
+  broadcastTargetIds: string[] | null;
 
   /**
    * RT-BUDGET-01：**本行为什么被重试**（`user` / `internal`）。

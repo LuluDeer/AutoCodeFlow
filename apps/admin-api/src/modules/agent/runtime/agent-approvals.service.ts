@@ -106,6 +106,41 @@ export function computeApprovalPolicyFingerprint(
 }
 
 /**
+ * 审批领取失败的**三态可断言理由**（`explainConsumeFailure` 的返回闭集）。
+ *
+ *   · `policy_changed` —— 行存在且仍 granted，但记录的指纹与当前不一致/缺失；
+ *   · `not_granted`    —— 行不是 granted（已被别处领取 / 被拒 / 过期）；
+ *   · `missing`        —— 行不存在。
+ */
+export type ConsumeFailureReason = "policy_changed" | "not_granted" | "missing";
+
+/**
+ * 领取失败判据的**纯函数**形态（R3）：只吃判定所需的两列，不碰仓储。
+ *
+ * 与 `AgentApprovalsService.explainConsumeFailure()` **逐字同口径**——后者是
+ * 「查行 → 调本函数」的薄壳（保留给外部调用方，`missing` 语义不变）；收件箱
+ * `pending()` 的卡点行已在内存，直接喂本函数即**零额外查询**。
+ *
+ * `row` 允许 null：只有查库路径会产生「行不存在」，内存路径恒有行
+ * （`missing` 分支在收件箱路径不可达，见 `pending()` 的调用点）。
+ */
+export function explainConsumeFailureFromRow(
+  row: Pick<AgentApproval, "status" | "policyFingerprint"> | null,
+  currentPolicyFingerprint: string | null,
+): ConsumeFailureReason {
+  if (!row) return "missing";
+  if (row.status !== "granted") return "not_granted";
+  if (
+    !currentPolicyFingerprint ||
+    !row.policyFingerprint ||
+    row.policyFingerprint !== currentPolicyFingerprint
+  ) {
+    return "policy_changed";
+  }
+  return "not_granted";
+}
+
+/**
  * **会话级同参免审的准入门槛**（S1-C2 / R9）：只有这 3 个「收敛操作」可进。
  *
  * 共同点：**效果收敛、可再操作收口**——
@@ -970,6 +1005,10 @@ export class AgentApprovalsService {
    * 是既有调用方（含既有单测）的稳定面；而"失败原因"只在**失败之后**才需要，
    * 多一次只在异常路径上发生的只读查询，比改契约便宜。
    *
+   * R3：判据已提成纯函数 `explainConsumeFailureFromRow()`；本方法保留为
+   * 「查行 → 调纯函数」的薄壳，**签名与三态语义逐字不变**（`missing` 仍只在
+   * 查库路径产生）。
+   *
    * 返回值：
    *   · `policy_changed` —— 行存在且仍 granted，但记录的指纹与当前不一致/缺失
    *   · `not_granted`    —— 行不是 granted（已被别处领取 / 被拒 / 过期）
@@ -978,18 +1017,11 @@ export class AgentApprovalsService {
   async explainConsumeFailure(
     approvalKey: string,
     currentPolicyFingerprint: string | null,
-  ): Promise<"policy_changed" | "not_granted" | "missing"> {
-    const row = await this.findByKey(approvalKey);
-    if (!row) return "missing";
-    if (row.status !== "granted") return "not_granted";
-    if (
-      !currentPolicyFingerprint ||
-      !row.policyFingerprint ||
-      row.policyFingerprint !== currentPolicyFingerprint
-    ) {
-      return "policy_changed";
-    }
-    return "not_granted";
+  ): Promise<ConsumeFailureReason> {
+    return explainConsumeFailureFromRow(
+      await this.findByKey(approvalKey),
+      currentPolicyFingerprint,
+    );
   }
 }
 

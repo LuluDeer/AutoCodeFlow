@@ -45,6 +45,7 @@ export class AuditController {
       page: query.page,
       pageSize: query.pageSize,
       action: query.action,
+      actionLike: query.actionLike,
       resource: query.resource,
       // AUTH-05: (resource, resourceId) pair filter — the scoped-down
       // replacement for the planned per-Project dimension (no Project entity
@@ -102,6 +103,7 @@ export class AuditController {
   async exportCsv(@Query() query: AuditQueryDto, @Res() res?: Response) {
     const csv = await this.svc.exportCsv({
       action: query.action,
+      actionLike: query.actionLike,
       resource: query.resource,
       resourceId: query.resourceId,
       username: query.username,

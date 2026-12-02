@@ -32,6 +32,7 @@ describe("ExecutionCallbackController", () => {
   let executorService: {
     validateTokenByAddress: jest.Mock;
     validateTokenByAddressAnyRow: jest.Mock;
+    authenticateAnyRowCredential: jest.Mock;
     getCallbackSecretByAddress: jest.Mock;
     getCallbackSecretCandidatesByAddress: jest.Mock;
     resolveCredentialExecutorId: jest.Mock;
@@ -64,6 +65,20 @@ describe("ExecutionCallbackController", () => {
       // 语义逐字节保留（改的是实现走哪个方法，不是判定强度）。
       validateTokenByAddressAnyRow: jest.fn((addr: string, token: string) =>
         executorService.validateTokenByAddress(addr, token),
+      ),
+      // C1（api-perf 审计 P0）：控制器改成**一次**调用
+      // `authenticateAnyRowCredential`（原本是 validate + resolve 两次，各跑
+      // 一遍 bcrypt）。测试侧把它接到既有的两个开关上，从而：
+      // ① 既有用例「改写 validateTokenByAddress 开关鉴权」的语义逐字节保留；
+      // ② 归属行仍由 `resolveCredentialExecutorId` 的默认 null 控制。
+      authenticateAnyRowCredential: jest.fn(
+        async (addr: string, token: string) => ({
+          valid: await executorService.validateTokenByAddress(addr, token),
+          executorId: await executorService.resolveCredentialExecutorId(
+            addr,
+            token,
+          ),
+        }),
       ),
       // N26: per-executor tokenHash candidate — default "unknown address".
       getCallbackSecretByAddress: jest.fn().mockResolvedValue(null),
@@ -116,10 +131,15 @@ describe("ExecutionCallbackController", () => {
         controller.callback("Bearer dynamic-token", undefined, [item]),
       ).resolves.toBeDefined();
 
-      expect(executorService.validateTokenByAddressAnyRow).toHaveBeenCalledWith(
+      // C1：控制器只调用**一次**合并后的解析（validate + resolve 两投影）。
+      expect(executorService.authenticateAnyRowCredential).toHaveBeenCalledWith(
         "executor-python:8001",
         "dynamic-token",
       );
+      // 反证：旧的两次调用形态不得复活（复活即每请求多付一遍 bcrypt）。
+      expect(
+        executorService.validateTokenByAddressAnyRow,
+      ).not.toHaveBeenCalled();
       expect(taskService.handleCallback).toHaveBeenCalledWith(
         [item],
         // ADR-017 阶段 3（复查补口）：控制器附带**服务端推导**的
@@ -350,7 +370,7 @@ describe("ExecutionCallbackController", () => {
       expect(taskService.handleCallback).toHaveBeenCalledWith([item]);
       // Per-execution tokens bypass the per-address shared-token dance.
       expect(
-        executorService.validateTokenByAddressAnyRow,
+        executorService.authenticateAnyRowCredential,
       ).not.toHaveBeenCalled();
     });
 
@@ -435,7 +455,10 @@ describe("ExecutionCallbackController", () => {
       // per-address check + shared-token fallback exactly as before.
       const item = makeCallbackItem();
       await controller.callback(`Bearer ${VALID_TOKEN}`, undefined, [item]);
-      expect(executorService.validateTokenByAddressAnyRow).toHaveBeenCalled();
+      // C1：per-address 凭据解析仍是**一次**调用（合并后不再是 validate+resolve 两次）。
+      expect(
+        executorService.authenticateAnyRowCredential,
+      ).toHaveBeenCalledTimes(1);
       expect(taskService.handleCallback).toHaveBeenCalledWith(
         [item],
         // ADR-017 阶段 3（复查补口）：控制器附带**服务端推导**的
@@ -445,6 +468,39 @@ describe("ExecutionCallbackController", () => {
         // ADR-017 阶段 3（协议 v6）：指纹解析出的行映射（按 executionId 分键）。
         expect.any(Map),
       );
+    });
+
+    // C1（api-perf 审计 P0）：批量回调里**同一地址**只解析一次，且解析只走
+    // `authenticateAnyRowCredential` 一条路径 —— 这条用例就是「不再各跑一遍
+    // bcrypt」的控制器级反证（bcrypt 计数在
+    // `executor/__tests__/executor-credentials.collaborator.spec.ts` 里钉）。
+    it("C1: resolves each unique address exactly once via the merged call", async () => {
+      executorService.resolveCredentialExecutorId.mockResolvedValue("row-1");
+      const items = [
+        makeCallbackItem({ executorAddress: "executor-a:8001" }),
+        makeCallbackItem({ executorAddress: "executor-a:8001" }),
+        makeCallbackItem({ executorAddress: "executor-a:8001" }),
+      ];
+
+      await controller.callback(`Bearer ${VALID_TOKEN}`, undefined, items);
+
+      // 3 条 item、1 个唯一地址 ⇒ 1 次合并解析（修复前是 validate+resolve 共 2 次，
+      // 每次都是一整遍 bcrypt 循环）。
+      expect(
+        executorService.authenticateAnyRowCredential,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        executorService.validateTokenByAddressAnyRow,
+      ).not.toHaveBeenCalled();
+      // 归属行来自**同一次**解析的结果，而不是又跑一遍。
+      const [passedItems, byAddress] = taskService.handleCallback.mock
+        .calls[0] as [
+        unknown[],
+        Map<string, string | null>,
+        Map<string, unknown>,
+      ];
+      expect(passedItems).toHaveLength(3);
+      expect(byAddress.get("executor-a:8001")).toBe("row-1");
     });
 
     // N26 (round-8, 方案A): when every fleet-global candidate fails, the

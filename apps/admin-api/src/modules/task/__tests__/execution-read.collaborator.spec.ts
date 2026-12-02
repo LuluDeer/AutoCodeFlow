@@ -1,7 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { getQueueToken } from "@nestjs/bullmq";
-import { DataSource } from "typeorm";
+import { DataSource, getMetadataArgsStorage } from "typeorm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,6 +26,7 @@ import { ConfigService } from "@nestjs/config";
 import { AuditService } from "../../audit/audit.service";
 import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
 import { SecretsCryptoService } from "../../../common/utils/secret-crypto.util.service";
+import { nextExecutionCursor } from "../../../common/utils/keyset-cursor.util";
 
 /**
  * T2-B4 第一刀（执行记录读面与导出）的**结构契约**。
@@ -803,5 +804,248 @@ describe("R281 · 四条 status 路径的多值覆盖", () => {
       "e.status IN (:...statuses)",
       { statuses: ["failed", "timeout"] },
     ]);
+  });
+});
+
+/**
+ * 审计 `docs/audit/optimization-2026-12-01/api-perf.md` 的 **C2**（keyset 分支
+ * page + count 串行）与 **C7**（`hasExecutionInWindow` 缺 `(taskId, startTime)`
+ * 索引）——本切片的**反向断言**（先红后绿的「红」在这里被钉成不变量）。
+ *
+ * 这两条各自防的是一种「静默失效」：
+ *
+ * · C2：把并行改回串行**不会**让任何数据断言变红（结果集逐字节相同，只是首字节
+ *   延迟变成 COUNT + 页查询之和），只有「同一拍两个查询都已下发」这种**时序断言**
+ *   能看见它。同一份断言还钉住 count 的 WHERE **不含游标谓词**——那是 `total`
+ *   语义的正确性（带游标 count = 「剩余条数」，第 2 页总数会凭空变少）。
+ * · C7：索引缺失**不会**让任何一条单测变红（mock 里没有查询计划），但它让
+ *   `checkMisfires` 每个候选扫该任务全历史。这里用「实体声明 ↔ 迁移 DDL」逐字比对
+ *   把索引的存在性钉住（生产 `synchronize=false`，迁移是 schema 唯一来源，所以两者
+ *   必须同形；`check-index-drift` 是全仓守卫，本用例是随手可跑的那一份）。
+ */
+describe("C2 / C7 · 执行列表的 count 并行与 (taskId, startTime) 索引", () => {
+  const UUID_CURSOR_ROW = "11111111-1111-4111-8111-111111111111";
+
+  const makeQb = () => {
+    /** 调用时刻的 where 形态快照（count 必须**不含**游标谓词）。 */
+    const live: string[] = [];
+    const state = {
+      countWhere: [] as string[],
+      manyWhere: [] as string[],
+      /** 调用顺序：用于断言 count 在 take 之前、且先于页查询。 */
+      order: [] as string[],
+    };
+    let releaseCount: (v: number) => void = () => undefined;
+    let releaseMany: (v: unknown[]) => void = () => undefined;
+    const countGate = new Promise<number>((resolve) => {
+      releaseCount = resolve;
+    });
+    const manyGate = new Promise<unknown[]>((resolve) => {
+      releaseMany = resolve;
+    });
+
+    const builder = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn((sql: string) => {
+        live.push(sql);
+        return builder;
+      }),
+      andWhere: jest.fn((sql: string) => {
+        live.push(sql);
+        return builder;
+      }),
+      leftJoin: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn(() => {
+        state.order.push("take");
+        return builder;
+      }),
+      getCount: jest.fn(() => {
+        state.order.push("count");
+        // 同步凝固「此刻」的 where：并行的正确性就建立在这上面
+        // （生产里 getCount() 在第一个 await 之前就把 count SQL 拼好了）。
+        state.countWhere = [...live];
+        return countGate;
+      }),
+      getMany: jest.fn(() => {
+        state.order.push("many");
+        state.manyWhere = [...live];
+        return manyGate;
+      }),
+      getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    };
+    return { builder, state, releaseCount, releaseMany, countGate, manyGate };
+  };
+
+  const buildService = async (execRepo: ReturnType<typeof makeRepo>) => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TaskService,
+        { provide: getRepositoryToken(Task), useValue: makeRepo() },
+        { provide: getRepositoryToken(TaskExecution), useValue: execRepo },
+        { provide: getRepositoryToken(ExecutionLogLine), useValue: makeRepo() },
+        { provide: getRepositoryToken(TaskVersion), useValue: makeRepo() },
+        { provide: getRepositoryToken(ExecutionReport), useValue: makeRepo() },
+        { provide: getQueueToken("task-queue"), useValue: { add: jest.fn() } },
+        { provide: DataSource, useValue: { transaction: jest.fn() } },
+        {
+          provide: SchedulerService,
+          useValue: {
+            stop: jest.fn(),
+            scheduleOne: jest.fn(),
+            getStats: jest.fn(),
+          },
+        },
+        { provide: AiService, useValue: { analyzeFailure: jest.fn() } },
+        { provide: AiAnalysisService, useValue: { analyzeFailure: jest.fn() } },
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn().mockReturnValue("") },
+        },
+        {
+          provide: ExecutorService,
+          useValue: {
+            getExecutorUrl: jest.fn(),
+            getSharedToken: jest.fn().mockResolvedValue(""),
+            notifyExecutorKill: jest.fn(),
+            scheduleRetryAfterRecovery: jest.fn(),
+            hasRetryBudget: jest.fn().mockReturnValue(true),
+          },
+        },
+        { provide: AuditService, useValue: { log: jest.fn() } },
+        { provide: DomainEventBus, useValue: { emit: jest.fn() } },
+        {
+          provide: SecretsCryptoService,
+          useValue: new SecretsCryptoService({ get: () => "" } as never),
+        },
+      ],
+    }).compile();
+    return module.get(TaskService);
+  };
+
+  it("C2：keyset 分支的 count 与页查询**同一拍**下发（Promise.all），且 count 的 where 不含游标谓词", async () => {
+    const execRepo = makeRepo();
+    const harness = makeQb();
+    execRepo.createQueryBuilder.mockReturnValue(harness.builder);
+    (execRepo as unknown as { metadata: { columns: unknown[] } }).metadata = {
+      columns: [{ propertyName: "id" }, { propertyName: "createdAt" }],
+    };
+    const service = await buildService(execRepo);
+
+    const cursor = nextExecutionCursor([
+      { createdAt: "2026-01-02T03:03:00.000Z", id: UUID_CURSOR_ROW },
+    ]);
+    expect(typeof cursor).toBe("string");
+
+    const pending = service.getAllExecutions({
+      page: 1,
+      pageSize: 2,
+      cursor: cursor as string,
+    });
+
+    // 让出一次微任务：若实现是「先 await count、再发页查询」，此刻 getMany 还没被调用。
+    await Promise.resolve();
+    const manyIssuedBeforeCountSettled =
+      harness.builder.getMany.mock.calls.length === 1;
+
+    // 收尾（无论断言结果如何都让 promise 落地，避免挂起掩盖真正的断言）。
+    harness.releaseCount(7);
+    harness.releaseMany([]);
+    const res: any = await pending;
+
+    expect(manyIssuedBeforeCountSettled).toBe(true);
+    expect(harness.builder.getCount).toHaveBeenCalledTimes(1);
+    expect(harness.builder.getMany).toHaveBeenCalledTimes(1);
+    // count 在 take 之前就发出了（take 是页查询形态的一部分：多取一行判 hasMore）
+    expect(harness.state.order.indexOf("count")).toBeLessThan(
+      harness.state.order.indexOf("take"),
+    );
+    // total 来自 count（不是本页行数）
+    expect(res.total).toBe(7);
+
+    // ── total 的语义：count 的 WHERE **不含**游标谓词 ──
+    // 带上它得到的是「剩余条数」：第 1 页「共 11 条」、第 2 页「共 9 条」。
+    expect(harness.state.countWhere.join("\n")).not.toContain("cursorId");
+    expect(harness.state.countWhere.join("\n")).not.toContain(
+      "(e.createdAt, e.id) <",
+    );
+    // 页查询**必须**含游标谓词（否则翻页原地打转）
+    expect(harness.state.manyWhere.join("\n")).toContain(
+      "(e.createdAt, e.id) <",
+    );
+  });
+
+  it("C7：TaskExecution 声明了 idx_task_executions_task_start（列序 taskId → startTime）", () => {
+    const declared = getMetadataArgsStorage()
+      .indices.filter((i) => i.target === TaskExecution)
+      .find((i) => i.name === "idx_task_executions_task_start");
+    expect(declared).toBeDefined();
+    // 列序不可交换：等值列（taskId）在前、范围列（startTime）在后，`startTime > $`
+    // 才能落成索引内的范围扫描；反过来只能用到第一列的范围边界。
+    expect(declared?.columns).toEqual(["taskId", "startTime"]);
+    expect(declared?.unique).toBe(false);
+  });
+
+  it("C7：迁移 1790000000201 的 DDL 与实体声明逐字一致，down 对称且**不** DROP EXTENSION", () => {
+    const src = readFileSync(
+      join(
+        __dirname,
+        "../../../migrations/1790000000201-AddExecutionListIndexes.ts",
+      ),
+      "utf8",
+    );
+
+    // ── up：两条索引 + pg_trgm 幂等创建 ──
+    const taskStartDdl =
+      /CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_task_executions_task_start"\s+ON "task_executions" \(([^)]*)\)/.exec(
+        src,
+      );
+    expect(taskStartDdl).not.toBeNull();
+    // 列集/列序必须与实体 @Index 声明一致（生产 synchronize=false，迁移是唯一
+    // schema 来源 —— 两者不同形时，实体那段声明就是误导）。
+    expect(
+      (taskStartDdl as RegExpExecArray)[1].split(",").map((c) =>
+        c
+          .trim()
+          .replace(/^"|"$/g, "")
+          .replace(/\s+(DESC|ASC)$/i, ""),
+      ),
+    ).toEqual(["taskId", "startTime"]);
+    // **不收窄**：加 `WHERE startTime IS NOT NULL` 会把「startTime 为 NULL 的
+    // 未开始行」整类排除在索引外，而第二支计数已由 (taskId, createdAt DESC, id DESC)
+    // 覆盖 —— 收窄省不掉任何查询，只让第一支的语义与索引不再一一对应。
+    expect((taskStartDdl as RegExpExecArray)[0]).not.toMatch(/\bWHERE\b/i);
+
+    expect(src).toContain("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+    expect(src).toContain(
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_tasks_name_trgm"',
+    );
+    expect(src).toContain('USING gin ("name" gin_trgm_ops)');
+    // CONCURRENTLY 不能在事务块内执行 ⇒ 必须声明 transaction = false
+    expect(src).toContain("transaction = false");
+    // 会话级超时豁免 + 复位（CONCURRENTLY 是单条语句，池里 30s 会留下 invalid 索引）
+    expect(src).toContain("SET statement_timeout = 0");
+    expect(src).toContain("RESET statement_timeout");
+
+    // ── down：逆序、同款 CONCURRENTLY（回滚不锁写）──
+    const downStart = src.indexOf("async down(");
+    expect(downStart).toBeGreaterThan(0);
+    const down = src.slice(downStart);
+    expect(down).toContain(
+      'DROP INDEX CONCURRENTLY IF EXISTS "idx_tasks_name_trgm"',
+    );
+    expect(down).toContain(
+      'DROP INDEX CONCURRENTLY IF EXISTS "idx_task_executions_task_start"',
+    );
+    // **不** DROP EXTENSION：别的 trigram 索引 / similarity() 可能依赖它
+    // （扩展是 IF NOT EXISTS 幂等创建的，留着零副作用）。
+    // ⚠️ 先剥注释再断言：down 的注释里**正解释着**「刻意不 DROP EXTENSION」，
+    // 直接对原文 toContain 会把那句解释判成违规（本用例第一版就这样红了一次）。
+    const downSql = down
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
+    expect(downSql).not.toContain("DROP EXTENSION");
   });
 });

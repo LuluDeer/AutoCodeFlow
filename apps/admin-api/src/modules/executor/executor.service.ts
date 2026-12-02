@@ -18,12 +18,16 @@ import { InjectRepository } from "@nestjs/typeorm";
 import {
   Repository,
   LessThan,
+  MoreThan,
   In,
   Brackets,
   QueryFailedError,
   // ADR-017 阶段 3：存量执行行没有 executorId，回落地址匹配时需限定
   // `executorId IS NULL`，避免把新派发（已有行身份）的行也按地址卷进来。
   IsNull,
+  // correctness #3 阶段 ⑤：重启恢复的候选查询要按 jsonb **包含**（`@>`）选行
+  // ——「本执行器是这条广播行的目标之一」，即 `broadcastTargetIds @> '["<id>"]'`。
+  Raw,
   // R3-B：applyReportedAppVersions 整替事务用（dataSource.transaction）。
   DataSource,
 } from "typeorm";
@@ -50,6 +54,10 @@ import {
   TaskExecution,
   ExecutionFailureReason,
   ExecutionStatus,
+  // correctness #3 阶段 ⑤：`broadcastTargetIds` 的**唯一**读法（去重 / 脏数据
+  // 过滤 / NULL 语义都在这个访问器里）——重启恢复与丢失检测都只经它读，
+  // 不再各自 `Array.isArray(row.broadcastTargetIds)`。
+  readBroadcastTargetIds,
   type ExecutionRetryKind,
 } from "../task/entities/task-execution.entity";
 // A1: 终态跃迁的单一入口（纯函数，零 DI，不引入 task↔executor 模块耦合）。
@@ -189,6 +197,11 @@ import {
   type ExecutorRegisteredEventPayload,
 } from "../../common/events/domain-events";
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
+// correctness #3 阶段 ⑤：广播占坑释放的 SETNX 闸（与回调侧
+// `execution-callback.collaborator.ts` 的 `releaseBroadcastSlotOnce`、scheduler
+// 的 `releaseBroadcastSlotOnceById` 共用同一个键模板）。@Optional 注入：
+// 装配缺失时闸降级为 fail-open（见 releaseBroadcastSlotOnce 头注）。
+import { RedisLockService } from "../../common/services/redis-lock.service";
 import { Optional } from "@nestjs/common";
 // ARCH-31 §5: cron 维护任务统一 Leader 门禁（@Optional 同 eventBus 先例——
 // 既有单测直接 new 装配时 gate 缺席 → null → 门禁不生效）。
@@ -232,7 +245,10 @@ import {
 // R3-ADMIN-WIRE · A3：派发响应状态码 → 是否值得重试（契约 errorStatusCodes）。
 import { annotateDispatchRejection } from "./dispatch-rejection.util";
 // T1-B1b：凭据面（令牌校验 / 行归属解析 / 回调密钥 / 派生缓存）协作者。
-import { ExecutorCredentials } from "./executor-credentials.collaborator";
+import {
+  ExecutorCredentials,
+  type AnyRowCredentialResult,
+} from "./executor-credentials.collaborator";
 // T1-B2-X5：维护（retention）纯逻辑协作者（@Cron 与 leaderGate 仍在 Facade）。
 import { ExecutorMaintenance } from "./executor-maintenance.collaborator";
 // T1-B3a：派发载荷与候选过滤的纯计算协作者。
@@ -309,6 +325,60 @@ export * from "./executor-constants";
  */
 const MAX_RUNNING_EXECUTION_IDS = 10_000; // NETOPT-C P2-1: 与 E9 maxConcurrentTasks 采纳上界一致
 
+/**
+ * correctness #3 根治（阶段 ②）：执行行 `broadcastTargetIds` 的**落库封顶**。
+ *
+ * 为什么需要封顶：广播的扇出面本身已由 `take: 5000` 与 `maxConcurrentTasks`
+ * 约束，但把 5000 个 uuid 塞进一行 jsonb（≈ 185KB，TOAST 外置）对**读行**的
+ * 每一条路径都是纯负担——而消费面（sweep 活性探测 / 产物鉴权）对超大集合本就
+ * 只能按上限扫描（见 artifacts.service 的广播鉴权上限）。取 1000：覆盖真实
+ * 机队规模（>1000 台的广播属病态部署），同时保证单行 jsonb 可控。
+ *
+ * 超限时**不写**（保持 NULL）+ warn：NULL 语义 = 「未知/非广播目标」，消费侧
+ * 一律按「没有目标集合」处理 ⇒ 退回本列引入前的**安全侧**行为（sweep 不自动
+ * 恢复该行、产物上传 fail-closed）。宁可退回旧行为，也不落一个被截断的假集合
+ * ——截断后的集合会让「所有目标都已 kill」的判据**错误成立**，那才是双跑的入口。
+ */
+const BROADCAST_TARGET_IDS_MAX = 1_000;
+
+/**
+ * correctness #3 根治（阶段 ⑤）：**重启恢复 / 丢失检测**对广播行做**逐目标**
+ * 判定时的目标数上限。
+ *
+ * 取 16 —— 与 `ArtifactsService.BROADCAST_UPLOAD_AUTH_MAX_TARGETS`（产物上传
+ * 鉴权的广播扫描上限）**同一口径**。两处的成本结构相同：每多一个目标就是一次
+ * 独立的行读/判定（产物面是每目标一次 bcrypt 候选比对），而这**两条路径都在
+ * 高频链路上**——重启恢复跑在 register / heartbeat 里（NETOPT-D 的教训：一次
+ * 请求里上千次往返会把注册/心跳推到全局 30s 超时之外，触发 408 重复恢复），
+ * 丢失检测是 5 分钟一拍的全表扫描。两侧用同一个数，才不会出现「产物面愿扫
+ * 16 台、恢复面愿判 1000 台」的口径分裂。
+ *
+ * 超过上限走**保守路径**：不自动终态化、不判丢失、只 warn（见调用点）。理由与
+ * {@link BROADCAST_TARGET_IDS_MAX} 头注同一条失败方向：判据无法证明整行已死
+ * 时，就不能替用户写死终态——宁可留一条僵尸行给 sweep / 人工，也不要误杀还在
+ * 目标上跑的副本（双跑会同时写两套副作用且事后无法分辨哪一套有效）。
+ * 注意这不等于「不处理」：sweep（scheduler）仍按目标集合完整判定这类行；本上限
+ * 只封顶**重启恢复**与**丢失检测**这两个新增判定面。
+ */
+const BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS = 16;
+
+/**
+ * 广播目标行快照（重启恢复 / 丢失检测共用的**唯一**读取面）。
+ *
+ * 只需要判定与收尾要用的五列：`id`（成员判定 + 槽位释放的键）、`address`
+ * （kill 寻路 + SETNX 闸键）、`status`（离线）/ `executorStartedAt`（重启）/
+ * `lastHeartbeat`（心跳超阈值）。**不要**整行：被选中的行最多 16 条/执行行，
+ * 但读取面是批量的（一条 `IN` 查询），整行会把 tags/capabilities/tokenHash
+ * 之类无关列一起搬进内存。
+ */
+interface BroadcastTargetRow {
+  id: string;
+  address: string;
+  status: ExecutorStatus;
+  executorStartedAt: Date | null;
+  lastHeartbeat: Date | null;
+}
+
 // NETOPT-D P3-3: 截断 warn 节流状态——模块级而非实例字段（sanitize 是实例
 // 方法，节流跨心跳共享；多实例无状态部署下不重复刷日志）。
 const lastTruncationWarn = new Map<string, { dropped: number; at: number }>();
@@ -318,6 +388,39 @@ export function __resetTruncationWarnStateForTest(): void {
   lastTruncationWarn.clear();
 }
 const TRUNCATION_WARN_THROTTLE_MS = 60_000;
+
+/**
+ * REC-01-broadcast-undecidable：**判不了的存量广播行**（`isBroadcast = true` 且
+ * `broadcastTargetIds` / `executorAddress` 皆为空）的 per-row warn 记忆表。
+ *
+ * ## 为什么必须按 id 去重「每进程只 warn 一次」
+ *
+ * 这类行**不会自愈**——丢失扫描跳过它们、scheduler 的 `broadcastRowExclusion()`
+ * 也排除它们，只有人工 kill 才会消失。而扫描是 5 分钟一拍：不节流的话，同一行
+ * 会在无人处理期间按 288 行/天/行 的速率永远刷下去（一批存量行就足以把 warn
+ * 通道淹掉，真正的告警反而被埋）。这里与 {@link TRUNCATION_WARN_THROTTLE_MS}
+ * 那张表（按时间窗节流、周期性重复）刻意不同：**每进程每 id 一条**才是运维
+ * 需要的口径——清单语义（「这些行还没人处理」），不是度量语义。
+ *
+ * ## 聚合行不受影响
+ *
+ * 去重只作用于 per-row 那一条；`detectLostExecutionsBody` 的聚合 warn（
+ * `REC-01-broadcast-undecidable: N row(s)…`）与 deferred/undecidable 计数
+ * **每拍照常**输出，故「当前有多少行判不了」始终是精确值，不因去重而失真。
+ *
+ * ## 打满即清空（有界记忆）
+ *
+ * id 是 uuid，一页扫描最多 1000 行、总量上限 20000 行，故 5000 条的界足够覆盖
+ * 任何现实存量；真打满就整体清空重新记——宁可再吵一轮，也不让新出现的行因为
+ * 「表满了」而永远静默（静默是比噪声更坏的失败方向）。
+ */
+const undecidableBroadcastWarned = new Set<string>();
+const UNDECIDABLE_BROADCAST_WARNED_MAX = 5_000;
+/** 测试出口：清空 REC-01 的 warn 记忆表（模块级 Set 跨用例残留会形成隐性顺序
+ *  依赖——第一个用例 warn 过的 id 会让后面的「warn 一次」断言假绿）。 */
+export function __resetUndecidableBroadcastWarnForTest(): void {
+  undecidableBroadcastWarned.clear();
+}
 
 /**
  * P1（生产报告 2026-10-22 §4.6 / 结论 H）：**「哪台执行器没带可解析指纹」的
@@ -820,6 +923,17 @@ export class ExecutorService implements OnModuleInit {
     // R3-B（服务层质量巡查）：applyReportedAppVersions 的整替事务
     // （dataSource.transaction；同 task.service storeLogLines 先例）。
     private readonly dataSource: DataSource,
+    // correctness #3 根治（阶段 ⑤）：广播占坑释放的 **SETNX 闸**（键模板
+    // `slot-release:<executionId>:<address>`，与回调侧 `releaseBroadcastSlotOnce`
+    // 和 scheduler 的 `releaseBroadcastSlotOnceById` 共用同一份键）。
+    //
+    // @Optional 同 eventBus / pullService 先例——**装配缺失时闸降级为 fail-open**，
+    // 语义与回调侧「Redis 不可用照常释放」逐字一致（宁可少防一次重复减格，
+    // 也不让槽位永久泄漏）。⚠️ 接线位置在 `ExecutorModule.providers`（本轮写域
+    // 只含本文件）：未接线前本闸不生效，重复减格退化为 `releaseBroadcastSlotById`
+    // 头注已登记的既有残差（方向是安全侧的「少计 ⇒ 少派」）。
+    @Optional()
+    private readonly redisLockService: RedisLockService | null = null,
   ) {
     this.protocol = this.configService.get<string>("app.protocol") || "http";
     // R-26（DEEP_REVIEW 0ef3bbe）: 关键 @Optional（事件总线 / 高危审计）缺失时
@@ -1754,11 +1868,307 @@ export class ExecutorService implements OnModuleInit {
     return this.heartbeatRestart.releaseExecutorSlot(address);
   }
 
+  /**
+   * correctness #3 根治（阶段 ④）：按 `executors.id` 释放**广播占坑**
+   * （减 `broadcastReservedCount`）——供 stale sweep 逐目标收尾。
+   *
+   * ## 为什么不能直接用 `releaseBroadcastSlotByAddress`
+   *
+   * 共享 util 的 `where("address = :address")` 在**同址多行**（ADR-017 阶段 3
+   * 起 pull 模式合法）时会命中兄弟行：广播占坑当初是按 `id` 加的
+   * （`dispatchBroadcast` 的占坑 UPDATE 是 `where("id = :id")`），按地址减就会
+   * 「减别人的坑」⇒ 兄弟行容量虚高。sweep 手上恰好**有目标 id**（
+   * `broadcastTargetIds` 就是 id 数组），所以走无歧义的那条路径，与
+   * `releaseExecutorSlotById` 对 `releaseExecutorSlotByAddress` 的分工同构。
+   *
+   * ## 幂等性边界（如实登记）
+   *
+   * `GREATEST(..., 0)` 只保证不出现负数；它**不**去重。若某个目标随后仍回调一次
+   * （重复回调分支的 `releaseBroadcastSlotOnce` 用的是另一套 Redis SETNX 闸，
+   * 键按「执行 + 地址」），会再减一次 ⇒ 最坏少计 1。方向是**安全侧**（少计 ⇒
+   * 少派，不会超发），且广播占坑本身在派发侧就允许"未计"（O-2 的跳过占坑），
+   * 故按可接受残差登记；彻底消除需要让 sweep 复用回调侧那套 SETNX 键（跨模块
+   * 耦合 Redis 键命名，收益不抵风险）。
+   *
+   * 绝不抛出：sweep 收尾是 best-effort 链的一环，单目标释放失败只 warn。
+   */
+  async releaseBroadcastSlotById(executorId?: string | null): Promise<void> {
+    if (!executorId) return;
+    try {
+      await this.repo
+        .createQueryBuilder()
+        .update(Executor)
+        .set({
+          broadcastReservedCount: () =>
+            'GREATEST(COALESCE("broadcastReservedCount", 0) - 1, 0)',
+        })
+        .where("id = :id", { id: executorId })
+        .execute();
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to release broadcast slot for executor ${executorId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
   // NETOPT-F P3: releaseExecutorSlotBatch 已删除——批次 D 后重启恢复的计数
   // 权威改为"调用方 e.runningTaskCount=0 + save"（didRestart / missing-baseline
   // 两分支均清零），批量减槽不再有任何生产调用点。死代码若保留会诱导后人
   // 重新引入"恢复后再减槽"的双减 bug（恢复已清零、再减一次即虚低）。若未来
   // 确需批量减槽，须回到单计数权威语义重新设计。
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：广播占坑的**逐目标一次性释放**——重启恢复
+   * 与丢失检测共用的收尾闸。
+   *
+   * ## 为什么不直接调 releaseBroadcastSlotById
+   *
+   * 那条只管「减一格」，不管「这一格是不是已经减过」。重启恢复/丢失检测终态化
+   * 之后，那个目标**仍可能**迟到一个回调（它也许根本还在跑，或者回调在途），
+   * 而回调侧（`execution-callback.collaborator.ts` 的 `releaseBroadcastSlotOnce`）
+   * 也会释放一次 ⇒ 同一个占坑减两次 = 该执行器 `broadcastReservedCount` 少计，
+   * 容量闸门虚高 ⇒ 超派。
+   *
+   * 所以闸与回调侧**共用同一个键**：`slot-release:<executionId>:<address>`
+   * （TTL 10min，覆盖执行器的重试窗）。先写键成功者才减；另一侧被拦。
+   *
+   * ## Redis 不可用 / 装配缺失 ⇒ fail-open 照常释放
+   *
+   * 与回调侧 `releaseBroadcastSlotOnce` 的既有取舍**逐字一致**：宁可少防一次，
+   * 也不让槽位永久泄漏（泄漏会让该目标永久少派，方向是静默欠载且无自愈）。
+   * 因此 `redisLockService` 为 null（ExecutorModule 未装该 provider 的装配形态）
+   * 或 `setIfAbsent` 抛错时，都按「未声明过」处理并 warn。
+   *
+   * ⚠️ 如实登记：闸键模板在本仓有**三份字面量**（回调侧 / scheduler / 这里），
+   * 因为 scheduler 与 callback 的两处实现都是模块私有，而本文件不能反向
+   * import（会形成 executor → scheduler 的模块环）。spec 里有一条**源码级契约
+   * 断言**钉住三处模板逐字一致（与 `protocol-version-consistency.spec.ts` 读源
+   * 文本钉三端常量同一手法），防止其中一处被改而另外两处静默漂移。
+   */
+  private async releaseBroadcastSlotOnce(
+    executionId: string,
+    targetId: string,
+    address: string,
+  ): Promise<void> {
+    let shouldRelease = true;
+    if (this.redisLockService) {
+      try {
+        shouldRelease = await this.redisLockService.setIfAbsent(
+          `slot-release:${executionId}:${address}`,
+          10 * 60_000,
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Broadcast slot-release claim unavailable for ${executionId}/${targetId} (releasing anyway): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        shouldRelease = true;
+      }
+    }
+    if (!shouldRelease) {
+      this.logger.debug(
+        `Broadcast slot-release for ${executionId}/${targetId} already claimed (callback or an earlier scan) — skipping`,
+      );
+      return;
+    }
+    await this.releaseBroadcastSlotById(targetId);
+  }
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：广播行终态化后的**逐目标收尾**——先释放该
+   * 目标上的占坑（走 {@link releaseBroadcastSlotOnce} 的 SETNX 闸），再向该目标
+   * 下发 `kill-execution`（防「回调通道坏了但进程还在跑」的幽灵副本继续写副作用）。
+   *
+   * 目标行已被删除（快照为 null）的目标**跳过**：没有地址可 kill，也没有行可减
+   * 计数（行没了，占坑随行消失）。
+   *
+   * 两个动作都是 best-effort：`releaseBroadcastSlotById` 与 `notifyExecutorKill`
+   * 内部都把异常收敛为 warn（后者绝不抛出），本方法不再额外包一层——单目标失败
+   * 不能阻断其余目标，这是 sweep 侧 `killAndGateBroadcastTargets` 的同一条纪律。
+   *
+   * 返回计数只供日志/观测（`released` = 实际减过的目标数，`killed` = 发过 kill
+   * 的目标数），不参与任何判定。
+   */
+  private async settleBroadcastTargets(
+    executionId: string,
+    targets: Map<string, BroadcastTargetRow | null>,
+  ): Promise<{ released: number; killed: number }> {
+    let released = 0;
+    let killed = 0;
+    for (const [targetId, row] of targets) {
+      if (!row) continue;
+      await this.releaseBroadcastSlotOnce(executionId, targetId, row.address);
+      released++;
+      await this.notifyExecutorKill(executionId, row.address, targetId);
+      killed++;
+    }
+    return { released, killed };
+  }
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：**批量**读取广播执行行声明的目标行快照。
+   *
+   * 一次 `IN` 查询覆盖全部候选行（重启恢复一次最多 10000 行、丢失检测一页
+   * 1000 行），避免「每个目标一次 findOne」的 N+1——那正是 1000 目标 × 高频
+   * 扫描不能做的事（见 {@link BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS}）。
+   *
+   * 返回的结构是「执行行 id → (目标 id → 行快照 | null)」：**键一定在**，值为
+   * `null` 表示「声明了这个目标，但执行器行已被删除」——调用方据此区分
+   * 「行被删 ⇒ 无处可跑 ⇒ 视为已终止」与「读不到 ⇒ 判不了」。
+   *
+   * 读取失败（DB 抖动）返回 `null`：调用方必须按「无法证明整行已死」处理
+   * （不终态化 / 不判丢失 + warn）。这个方向与「少恢复一次」的代价对齐——反方向
+   * （读失败就当成目标都没了）会直接制造双跑。
+   */
+  private async loadBroadcastTargetRows(
+    executions: TaskExecution[],
+  ): Promise<Map<string, Map<string, BroadcastTargetRow | null>> | null> {
+    const declared = new Map<string, string[]>();
+    const allTargetIds = new Set<string>();
+    for (const execution of executions) {
+      const targetIds = readBroadcastTargetIds(execution);
+      if (targetIds.length === 0) continue;
+      declared.set(execution.id, targetIds);
+      for (const id of targetIds) allTargetIds.add(id);
+    }
+    if (allTargetIds.size === 0) return new Map();
+    let rows: BroadcastTargetRow[];
+    try {
+      rows = (await this.repo.find({
+        where: { id: In([...allTargetIds]) },
+        select: {
+          id: true,
+          address: true,
+          status: true,
+          executorStartedAt: true,
+          lastHeartbeat: true,
+        },
+      })) as BroadcastTargetRow[];
+    } catch (err: unknown) {
+      this.logger.warn(
+        `correctness #3-⑤: broadcast target rows could not be read (${
+          err instanceof Error ? err.message : String(err)
+        }) — no broadcast execution row is judged dead from target state this round`,
+      );
+      return null;
+    }
+    const byId = new Map(rows.map((row) => [row.id, row] as const));
+    const resolved = new Map<string, Map<string, BroadcastTargetRow | null>>();
+    for (const [executionId, targetIds] of declared) {
+      resolved.set(
+        executionId,
+        new Map(targetIds.map((id) => [id, byId.get(id) ?? null] as const)),
+      );
+    }
+    return resolved;
+  }
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：重启恢复的**逐目标**判定——返回「这台目标上的
+   * 副本仍可能产出结果」的目标 id 列表；**空数组**才意味着整行可以终态化。
+   *
+   * 语义按「目标执行器本次重启 ⇒ 该目标上的执行作废」展开，四类目标：
+   *
+   * | 目标状态 | 判定 | 为什么 |
+   * |---|---|---|
+   * | 本次重启的那台（`executorId`） | 沿用既有 `shouldFailAfterRestart` | 基线之后才派发的行**不算**作废（NETOPT-F 的窗口语义，一字不改） |
+   * | 行已被删除 | 作废 | 没有进程可跑，也没有回调会再来 |
+   * | `status !== ONLINE` | 作废 | 进程不在（离线表 `markStaleOffline` 的判据已含心跳迟滞） |
+   * | ONLINE 且 `executorStartedAt > 执行 startTime` | 作废 | 这台在**执行开始之后**重启过 ⇒ 它上面的副本随旧进程一起死了 |
+   * | ONLINE 且（未重启 / 无启动时刻 / 无 startTime） | **仍在跑** | 证明不了它死了 ⇒ 不能终态化整行 |
+   *
+   * 「证明不了就不动」是刻意方向：整行终态化会让一个**还在跑**的副本变成孤儿
+   * （结果照写、行已 FAILED，事后无法分辨哪套副作用有效），而推迟的代价只是
+   * 交给 sweep 下一拍继续收敛。
+   */
+  private static broadcastTargetsStillRunningAfterRestart(
+    execution: TaskExecution,
+    targets: Map<string, BroadcastTargetRow | null>,
+    restartingExecutorId: string | null | undefined,
+    restartInvalidatesThisRow: boolean,
+  ): string[] {
+    const stillRunning: string[] = [];
+    const startTime = execution.startTime ?? null;
+    for (const [targetId, row] of targets) {
+      if (restartingExecutorId && targetId === restartingExecutorId) {
+        if (!restartInvalidatesThisRow) stillRunning.push(targetId);
+        continue;
+      }
+      if (!row) continue; // 行已删除 ⇒ 无处可跑
+      if (row.status !== ExecutorStatus.ONLINE) continue; // 离线 ⇒ 进程不在
+      const rowStartedAt = row.executorStartedAt
+        ? new Date(row.executorStartedAt)
+        : null;
+      const restartedAfterStart = Boolean(
+        rowStartedAt &&
+        startTime &&
+        rowStartedAt.getTime() > startTime.getTime(),
+      );
+      if (!restartedAfterStart) stillRunning.push(targetId);
+    }
+    return stillRunning;
+  }
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：丢失检测的**逐目标**判定——返回「这台目标
+   * 仍在线且心跳新鲜」的目标 id 列表；**空数组**才意味着可以判丢失。
+   *
+   * 判据（与 `markStaleOffline` 的有效判死窗口同源：`heartbeatInterval ×
+   * heartbeatTimeoutMultiplier`，默认 30s × 3 = 90s）：
+   *   · 行已删除              ⇒ 已终止；
+   *   · `status !== ONLINE`   ⇒ 已离线（表内状态已是判死结果）；
+   *   · ONLINE 但心跳早于 cutoff / 从未心跳 ⇒ 视为「心跳超阈值」，已终止；
+   *   · ONLINE 且心跳新鲜     ⇒ **仍活着** ⇒ 跳过本行（任一目标成立即足够）。
+   *
+   * 「任一目标在线就跳过」而不是「全部在线才跳过」：扇出目标是**独立**副本，只要
+   * 还有一台在跑，这行就没死；「全部在线」会把「一半机器还在跑」误判成已死。
+   * 与 scheduler `collectRunningLiveness` 的广播分支同一方向（那边还额外要求
+   * `runningExecutionIds` 含本执行 id，因为那边要证明「确在跑这一行」；这里的
+   * 语义是「仍可能产出结果」，故只按行级在线度判）。
+   */
+  private static broadcastTargetsStillAliveByHeartbeat(
+    targets: Map<string, BroadcastTargetRow | null>,
+    heartbeatCutoff: Date,
+  ): string[] {
+    const stillAlive: string[] = [];
+    for (const [targetId, row] of targets) {
+      if (!row) continue; // 行已删除 ⇒ 已无进程
+      if (row.status !== ExecutorStatus.ONLINE) continue; // OFFLINE / 其它 ⇒ 已离线
+      const beat = row.lastHeartbeat ? new Date(row.lastHeartbeat) : null;
+      if (beat && beat.getTime() >= heartbeatCutoff.getTime()) {
+        stillAlive.push(targetId);
+      }
+    }
+    return stillAlive;
+  }
+
+  /**
+   * 日志用目标列表（最多点名 3 个 + 余量计数）：广播行可能有十几个目标，
+   * 全量点名会把一条 warn 撑成几 KB。
+   */
+  private static describeTargetIds(ids: string[]): string {
+    if (ids.length <= 3) return ids.join(", ");
+    return `${ids.slice(0, 3).join(", ")},…(+${ids.length - 3})`;
+  }
+
+  /**
+   * REC-01-broadcast-undecidable：per-row warn 的「每进程每 id 一次」闸。
+   *
+   * 返回 `true` = 本进程第一次见到这一行 ⇒ 调用方应当 warn；`false` = 已经
+   * warn 过（该行仍照常计入扫描级聚合计数，只是不再重复刷同一行日志）。
+   * 记忆表的上界与清空策略见 {@link undecidableBroadcastWarned} 头注。
+   */
+  private static markUndecidableBroadcastWarned(executionId: string): boolean {
+    if (undecidableBroadcastWarned.has(executionId)) return false;
+    if (undecidableBroadcastWarned.size >= UNDECIDABLE_BROADCAST_WARNED_MAX) {
+      undecidableBroadcastWarned.clear();
+    }
+    undecidableBroadcastWarned.add(executionId);
+    return true;
+  }
 
   private parseExecutorStartedAt(value?: string | Date | null): Date | null {
     return this.heartbeatRestart.parseExecutorStartedAt(value);
@@ -2111,22 +2521,156 @@ export class ExecutorService implements OnModuleInit {
    * 而 partial 索引恰好把这个状态合法化了。存量执行行没有 executorId（可空），
    * 那些行只能按地址匹配 —— 与引入前逐字节一致。
    *
+   * correctness #3 阶段 ⑤：广播行（有 `broadcastTargetIds`）**不在**这条身份
+   * 判定里，而是走 {@link judgeBroadcastRowsAfterRestart} 的逐目标判定——广播行
+   * 的身份列恒为空，按身份/地址选行对它们是结构性盲区。终态化仍是一次批量
+   * `transitionToTerminal`（单播/广播同一入口、同一 winner 语义），差别只在
+   * **收尾**：广播行按目标逐个释放占坑 + 逐个 kill（单播维持原样：不收尾，
+   * 计数权威归调用方的 `runningTaskCount = 0`）。
+   *
    * @param executorId 行身份（新派发一律有）；null 时回落 address 匹配
    * @param executorAddress 派发当时的地址（存量行/恢复基准）
    */
+  /**
+   * correctness #3 根治（阶段 ⑤）：重启恢复对**广播行**的逐目标判定。
+   *
+   * 返回**可以终态化**的行（`toFail`）与它们各自的目标行快照
+   * （`targetsByExecution`，终态化后的逐目标收尾要用）。判定规则见
+   * {@link ExecutorService.broadcastTargetsStillRunningAfterRestart}：**任一**
+   * 目标仍可能产出结果 ⇒ 不终态化整行，只记可观测并留给 sweep。
+   *
+   * 为什么「不终态化」而不是「只终态化这一台目标上的部分」：终态化是**行级**
+   * 事实（一行一个 status）。行级 FAILED 之后，仍在跑的目标即便回调成功也只会
+   * 落进回调侧的重复分支（affected=0，结果被丢弃）——那等于把还在正常收尾的
+   * 副本静默作废。反之推迟的代价只是「等 sweep 下一拍」，且那条路径带完整的
+   * kill 扇出与重试准入（`killAndGateBroadcastTargets`）。
+   *
+   * 目标数超上限（{@link BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS}）⇒ 保守路径：
+   * 不终态化 + warn，**连目标行都不读**（这正是上限要防的成本）。
+   */
+  private async judgeBroadcastRowsAfterRestart(
+    rows: TaskExecution[],
+    onlyStartedBefore: Date | null | undefined,
+    executorId: string | null | undefined,
+  ): Promise<{
+    toFail: TaskExecution[];
+    targetsByExecution: Map<string, Map<string, BroadcastTargetRow | null>>;
+  }> {
+    const toFail: TaskExecution[] = [];
+    const targetsByExecution = new Map<
+      string,
+      Map<string, BroadcastTargetRow | null>
+    >();
+    if (rows.length === 0) return { toFail, targetsByExecution };
+
+    const withinCap: TaskExecution[] = [];
+    for (const execution of rows) {
+      const targetIds = readBroadcastTargetIds(execution);
+      if (targetIds.length > BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS) {
+        this.logger.warn(
+          `correctness #3-⑤: broadcast execution ${execution.id} declares ${targetIds.length} target(s) — ` +
+            `above the ${BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS}-target restart-judgement ceiling; ` +
+            `NOT terminalized automatically (conservative path: one of them may still be running this row). ` +
+            `The stale sweep still judges it target-by-target.`,
+        );
+        continue;
+      }
+      withinCap.push(execution);
+    }
+    if (withinCap.length === 0) return { toFail, targetsByExecution };
+
+    const resolved = await this.loadBroadcastTargetRows(withinCap);
+    for (const execution of withinCap) {
+      const targets = resolved?.get(execution.id) ?? null;
+      if (!targets) {
+        // 目标行读不到（DB 抖动 / 批量读失败）⇒ 判不了 ⇒ 不终态化。
+        this.logger.warn(
+          `correctness #3-⑤: restart recovery deferred for broadcast execution ${execution.id} — ` +
+            `its target rows could not be read, so the row is NOT terminalized ` +
+            `(cannot prove every target restarted; the stale sweep will settle it)`,
+        );
+        continue;
+      }
+      const stillRunning =
+        ExecutorService.broadcastTargetsStillRunningAfterRestart(
+          execution,
+          targets,
+          executorId,
+          this.shouldFailAfterRestart(execution, onlyStartedBefore),
+        );
+      if (stillRunning.length > 0) {
+        this.logger.warn(
+          `correctness #3-⑤: restart recovery deferred for broadcast execution ${execution.id} — ` +
+            `${stillRunning.length}/${targets.size} target(s) may still be running this row ` +
+            `(${ExecutorService.describeTargetIds(stillRunning)}); the row is NOT terminalized ` +
+            `(other targets may still be running) and is left to the stale sweep`,
+        );
+        continue;
+      }
+      toFail.push(execution);
+      targetsByExecution.set(execution.id, targets);
+    }
+    return { toFail, targetsByExecution };
+  }
+
   private async failRunningExecutionsAfterRestart(
     executorAddress: string,
     onlyStartedBefore?: Date | null,
     executorId?: string | null,
   ): Promise<number> {
+    // correctness #3 根治（阶段 ⑤）：候选集**两个维度取并**。
+    //
+    // ① 单播：行身份（无行身份时回落地址 + `executorId IS NULL`，存量语义逐字节
+    //    不变）；
+    // ② 广播：`broadcastTargetIds @> '["<本执行器 id>"]'`——「本执行器是这条广播
+    //    行的目标之一」。
+    //
+    // 为什么必须加 ②：广播行的两个身份列**恒为空**（扇出 N 台，一个执行行只能
+    // 落一个身份），旧谓词永远选不中它们 ⇒ 本执行器重启时它的广播行是恢复盲区：
+    // 目标上的执行作废了却没人终态化、`broadcastReservedCount` 也没人逐目标释放
+    // （容量永久虚高、该目标被保守少派）。
+    //
+    // 用 jsonb 包含（`@>`）而不是 `jsonb_array_length` 一类函数：标量/脏数据上
+    // `@>` 恒为 false，不会像 `jsonb_array_length` 那样对非数组直接报错（那会让
+    // 整条恢复查询红掉）；对 `NULL` 列 `@>` 亦为 NULL（不命中），与「没有目标
+    // 集合」的安全侧语义一致。
+    //
+    // `executorId` 为空时只走单播维度：没有行身份就无从表达「我是哪一台」的
+    // 包含判定（那是迁移前存量调用方的形态；生产的 4 个调用点恒传 `e.id`）。
+    const unicastWhere = executorId
+      ? { executorId, status: ExecutionStatus.RUNNING }
+      : {
+          executorAddress,
+          executorId: IsNull(),
+          status: ExecutionStatus.RUNNING,
+        };
     const runningExecutions = await this.execRepo.find({
-      where: {
-        // 有行身份 → 精确限定那一行；否则回落地址（存量行语义不变）。
-        ...(executorId
-          ? { executorId }
-          : { executorAddress, executorId: IsNull() }),
-        status: ExecutionStatus.RUNNING,
-      },
+      where: executorId
+        ? [
+            unicastWhere,
+            {
+              status: ExecutionStatus.RUNNING,
+              broadcastTargetIds: Raw(
+                (aliasPath: string) => {
+                  // TypeORM 交给 Raw 的 aliasPath 形如
+                  // `TaskExecution.broadcastTargetIds`（**未加引号**）。PG 会把
+                  // 未加引号的 camelCase 标识符折叠成小写 ⇒ 列名找不到、整条
+                  // 恢复查询报 `column taskexecution.broadcasttargetids does not
+                  // exist`（而单测里 find 是替身，谓词根本不执行 ⇒ 这条错在
+                  // 单测面永远看不到）。故按段重建带引号的形式。
+                  const lastDot = aliasPath.lastIndexOf(".");
+                  const tableAlias = aliasPath.slice(0, lastDot);
+                  const column = aliasPath.slice(lastDot + 1);
+                  // `:broadcastTarget` 由 TypeORM 绑定成 `$n`，紧跟的 `::jsonb`
+                  // 不是参数（escapeQueryWithParameters 只替换真实存在的键），
+                  // 原样保留为 PG 的类型转换。
+                  return `"${tableAlias}"."${column}" @> :broadcastTarget::jsonb`;
+                },
+                { broadcastTarget: JSON.stringify([executorId]) },
+              ),
+            },
+          ]
+        : unicastWhere,
       // NETOPT-C P3: take 与 E9 采纳域（maxConcurrentTasks ≤10000）对齐——旧 1000
       // 在并发 >1000 时第 1001+ 行不立即标 EXECUTOR_RESTART，滞留 RUNNING 直到
       // stale 兜底（分类降级为 STALE_RECOVERED）。ORDER BY 让重启恢复按启动时间
@@ -2134,9 +2678,23 @@ export class ExecutorService implements OnModuleInit {
       take: 10_000,
       order: { startTime: "ASC" },
     });
-    const executionsToFail = runningExecutions.filter((execution) =>
-      this.shouldFailAfterRestart(execution, onlyStartedBefore),
+    // 有目标集合的行 = 广播行 ⇒ 走**逐目标**判定（阶段 ⑤）；没有目标集合的行
+    // = 单播行 / 迁移前的广播行 ⇒ 判定与改动前**逐字节一致**（只多一次
+    // `readBroadcastTargetIds` 的数组判断）。
+    const broadcastRows = runningExecutions.filter(
+      (execution) => readBroadcastTargetIds(execution).length > 0,
     );
+    const executionsToFail = runningExecutions.filter(
+      (execution) =>
+        readBroadcastTargetIds(execution).length === 0 &&
+        this.shouldFailAfterRestart(execution, onlyStartedBefore),
+    );
+    const broadcastJudgement = await this.judgeBroadcastRowsAfterRestart(
+      broadcastRows,
+      onlyStartedBefore,
+      executorId,
+    );
+    executionsToFail.push(...broadcastJudgement.toFail);
     // Batch-fetch tasks once instead of one query per execution (avoids N+1)
     const taskIds = [...new Set(executionsToFail.map((e) => e.taskId))];
     const tasks =
@@ -2190,6 +2748,29 @@ export class ExecutorService implements OnModuleInit {
       const winnerIds = new Set(terminal.rows.map((r) => r.id));
       for (const execution of executionsToFail) {
         if (!winnerIds.has(execution.id)) continue;
+        // correctness #3 阶段 ⑤：广播行的收尾是**逐目标**的——每台目标上各减
+        // 一格 `broadcastReservedCount`（那台目标在派发时各加过一格；不释放就
+        // 永久虚高、该目标被保守少派）+ 各下发一条 kill（防「回调通道坏了但
+        // 进程还在跑」的幽灵副本继续写副作用）。
+        //
+        // 只在**本函数赢下终态写**的行上做（winner 语义）：另一条路径（回调 /
+        // sweep）若先终态化，它自己负责它那份收尾，重复减格由
+        // releaseBroadcastSlotOnce 的 SETNX 闸挡。
+        const broadcastTargets = broadcastJudgement.targetsByExecution.get(
+          execution.id,
+        );
+        if (broadcastTargets) {
+          const settled = await this.settleBroadcastTargets(
+            execution.id,
+            broadcastTargets,
+          );
+          this.logger.warn(
+            `correctness #3-⑤: broadcast execution ${execution.id} terminalized after restart — ` +
+              `all ${broadcastTargets.size} declared target(s) restarted / went offline / were removed; ` +
+              `released the broadcast slot on ${settled.released} target(s) and fanned out ` +
+              `${settled.killed} kill command(s)`,
+          );
+        }
         const task = execution.taskId
           ? (taskMap.get(execution.taskId) ?? null)
           : null;
@@ -4282,26 +4863,26 @@ export class ExecutorService implements OnModuleInit {
    * 原先直接拿 findAll() 的行当目标——在线机队 > 500 时列表投影只回最新
    * 500 行（老机器静默漏推），且包含离线行（对离线机产生一整片连接失败）。
    *
-   *   - 空/缺省 executorIds → status=ONLINE **全量**分页扫描（每页
-   *     EXECUTOR_LIST_LIMIT，翻页到取尽为止）；
+   *   - 空/缺省 executorIds → status=ONLINE **keyset** 扫描（`id > cursor
+   *     ORDER BY id LIMIT 500`，翻页到取尽为止）；只投影推送消费的
+   *     id/address/status 三列，避免 capabilities/metadata 等 jsonb 整行水合；
    *   - 显式 executorIds → 按 id 直查（≤ PushExecutorPackageDto 的 100 上限），
    *     不做状态过滤——操作者明确点名，离线机的连接失败会在逐台结果里呈现。
    */
   async findPushTargets(executorIds?: string[]): Promise<Executor[]> {
-    if (executorIds && executorIds.length > 0) {
-      return this.repo.find({ where: { id: In(executorIds) } });
-    }
-    const pageSize = EXECUTOR_LIST_LIMIT;
-    const all: Executor[] = [];
-    for (let skip = 0; ; skip += pageSize) {
+    if (executorIds?.length) return this.repo.findBy({ id: In(executorIds) });
+    for (const all: Executor[] = []; ;) {
       const page = await this.repo.find({
-        where: { status: ExecutorStatus.ONLINE },
-        order: { createdAt: "DESC" },
-        skip,
-        take: pageSize,
+        where: {
+          status: ExecutorStatus.ONLINE,
+          ...(all.length ? { id: MoreThan(all[all.length - 1].id) } : {}),
+        },
+        select: { id: true, address: true, status: true },
+        order: { id: "ASC" },
+        take: EXECUTOR_LIST_LIMIT,
       });
       all.push(...page);
-      if (page.length < pageSize) return all;
+      if (page.length < EXECUTOR_LIST_LIMIT) return all;
     }
   }
 
@@ -6142,6 +6723,54 @@ export class ExecutorService implements OnModuleInit {
       });
     }
 
+    // correctness-security #3 **根治（阶段 ②）**：把本次扇出的**目标集合**写到
+    // 执行行上（`task_executions."broadcastTargetIds"`，迁移 1790000000202）。
+    //
+    // ## 为什么是这里、只写一次
+    //
+    // 位置：所有可能抛错的点都在上方（`NO_BROADCAST_EXECUTOR` /
+    // `NO_EXECUTOR_MATCHING_FILTERS` / `BROADCAST_DISPATCH_ALL_FAILED` / 占坑
+    // UPDATE 抛错）——放在 return 之前 ⇒ 抛错路径上本字段保持 `undefined`，
+    // 即「失败即清理」：派发失败的行不会留下一个骗人的目标集合（否则 sweep 会
+    // 拿它当活性判据、产物面会拿它当鉴权白名单）。
+    //
+    // 写法：赋值到入参 `execution`（与 `dispatch()` 把 `executorId` /
+    // `executorAddress` 写回同一引用是同一条既有契约），落库由
+    // `task.processor` 的 ownedPatch **与派发结果同批、同事务**完成——本方法
+    // 自己再 UPDATE 一次会制造「目标集合已落库但 result 未落库」的半截态。
+    //
+    // ## 集合内容：只含**接单**的目标
+    //
+    // `acceptedExecutors` = `Promise.allSettled` 里 fulfilled 的那些（与广播
+    // 占坑 `broadcastReservedCount` 的 +1 面**同一个集合**，回调侧按每个接单目标
+    // 各回调一次 ⇒ 集合与占坑计数天然同宽）。派发失败的目标没接到任务，写进去
+    // 只会让「所有目标已 kill/已回调/已离线」的判据永远等一个不会回调的目标。
+    //
+    // ## 去重键：`executors.id`（稳定主键），绝不用地址
+    //
+    // ADR-017 阶段 3 起 pull 模式允许**同址多行并存**（`uq_executors_address`
+    // 已收窄为 partial），地址不再唯一指代一台执行器。地址在这里只作为
+    // 「怎么找到这台机器去 kill / 释放占坑」的寻路信息（消费侧从 id 反查），
+    // **去重与成员判定恒按 id**。
+    //
+    // 超上限（{@link BROADCAST_TARGET_IDS_MAX}）时不写 + warn：见该常量头注
+    // （宁可退回「没有目标集合」的安全侧行为，也不落一个被截断的集合）。
+    const acceptedTargetIds = [
+      ...new Set(acceptedExecutors.map((a) => a.executor.id)),
+    ];
+    if (acceptedTargetIds.length > BROADCAST_TARGET_IDS_MAX) {
+      this.logger.warn(
+        `correctness #3: broadcast of task "${task.name}" (execution ${execution.id}) accepted by ` +
+          `${acceptedTargetIds.length} executors — above the ${BROADCAST_TARGET_IDS_MAX} ceiling, ` +
+          `so "broadcastTargetIds" is left NULL. Consequence: this execution row is treated as "no target set" ` +
+          `(stale sweep will not auto-recover it; artifact upload stays fail-closed; the lost-execution scan ` +
+          `cannot judge it either — it carries no address, so that scan skips it with a warning instead of ` +
+          `timing it out to FAILED; close it out with a manual execution kill) — the pre-migration behaviour.`,
+      );
+    } else if (acceptedTargetIds.length > 0) {
+      execution.broadcastTargetIds = acceptedTargetIds;
+    }
+
     return successes;
   }
 
@@ -6199,6 +6828,16 @@ export class ExecutorService implements OnModuleInit {
           "exec.executorAddress",
           "exec.startTime",
           "exec.status",
+          // correctness #3 阶段 ⑤：广播行的**唯一**身份线索。广播行的
+          // executorId/executorAddress 恒为空（扇出 N 台），不投影这一列就
+          // 根本无从按目标判活性——旧实现因此在超时窗口一到就把它判成丢失。
+          "exec.broadcastTargetIds",
+          // correctness #3 阶段 ⑤（存量收口）：区分「**没有目标集合**的广播行」
+          // 与同形的单播行（两者的 targetIds 都是空、address 都可能为空）。
+          // 不投影这一列就只能二者同判：要么存量广播行按单播超时语义被静默判死
+          //（丢结果），要么单播行被广播的保守分支吃掉（永久滞留）。列语义见
+          // TaskExecution.isBroadcast（NULL = 迁移前存量 / 非广播快照）。
+          "exec.isBroadcast",
         ])
         .where("exec.status = :status", { status: ExecutionStatus.RUNNING })
         .andWhere("exec.startTime < :threshold", { threshold: broadThreshold })
@@ -6237,6 +6876,113 @@ export class ExecutorService implements OnModuleInit {
         : [],
     );
 
+    // ── correctness #3 阶段 ⑤：广播行按**目标集合**判定 ────────────────────
+    //
+    // 广播行的两个身份列恒为空 ⇒ 上面那条 `executorMap.get(executorAddress)` 对
+    // 它们**恒定 miss**，于是「执行器仍在线」这条唯一保命判据对广播行从未生效：
+    // 只要越过 `timeout + 5min`，机队明明还在跑也照判丢失（随后 kill 扇出
+    // no-op、结果被丢）。
+    //
+    // 现在：有目标集合的行改走目标维度（{@link
+    // ExecutorService.broadcastTargetsStillAliveByHeartbeat}），目标行一次 `IN`
+    // 批量读、与单播的地址查询分开（维度不同：目标按 `executors.id`，单播按
+    // address），互不干扰。
+    //
+    // ── 存量广播行（`broadcastTargetIds` 为 NULL）的三分法 ────────────────
+    //
+    // 迁移 1790000000202 **不回填**存量广播行（扇出目标在派发当时就没落库，
+    // 事后编一个出来就是假装知道），故线上仍存在一批「无目标集合」的广播行。
+    // 它们的 `isBroadcast = true`、`broadcastTargetIds = NULL`，与同形的单播行
+    // 只能靠 `isBroadcast` 区分。旧语义（本文件改造前 + 上一轮只修了有目标集合
+    // 的那条路径）对它们是「超时即判丢失、无扇出」——**静默判死**：既没有过
+    // 任何活性判据，收尾也只有一格按地址冲销、没有 kill。
+    //
+    // | 存量广播行的形态 | 判定 | 收尾 |
+    // |---|---|---|
+    // | 有 `executorAddress` | 按该地址判活（与单播**同一套** `executors` 行在线判定） | 死则终态 + 按地址释放 + kill（尽力） |
+    // | 无目标集合、无地址 | **判不了** ⇒ 跳过 + warn（不终态） | 不动，计 deferred 交运维 |
+    //
+    // 为什么「无目标集合 + 无地址」必须跳过而不是照旧判死：那种行**零**判活线索
+    // （既没有目标 id 可查在线、也没有地址可查执行器行），任何「超时即死」的
+    // 推断都只是把「证明不了」伪装成「已证明」。判死的代价是单方向的——机队也许
+    // 还在跑，结果被丢且回调只会撞上「已终态」的重复分支；跳过的代价只是该行
+    // 留在 RUNNING，等运维从既有入口收口（运维入口：`POST /api/tasks/:id/
+    // executions/:execId/kill` ⇒ `TaskService.killExecution`；这些行同样被
+    // scheduler 的 `broadcastRowExclusion()` 排除，故**没有任何自动路径**会替
+    // 它们收口，warn 里的行 id 就是运维要处理的清单），且**两个方向都不会**
+    // 制造双跑。与重启恢复侧「证明不了就不终态化」同一条纪律（{@link
+    // ExecutorService.judgeBroadcastRowsAfterRestart}）。
+    //
+    // 有地址的那一支刻意**不**新增第二套心跳判据：单播路径同样只读
+    // `executors.status`，「心跳超阈值 ⇒ OFFLINE」由 markStaleOffline 独占完成。
+    // 这里复用同一条判据，避免出现「广播按心跳、单播按状态」两份事实源。
+    //
+    // ── 运维清单口径：REC-01-broadcast-undecidable ────────────────────────
+    //
+    // 「既无目标集合、也无地址」的存量广播行是**唯一**没有自动收口路径的形态
+    // （本扫描跳过 + scheduler 的 `broadcastRowExclusion()` 排除），所以必须让
+    // 运维能从日志里直接拿到待处理清单：
+    //   · 扫描级聚合行（每拍一条，**只有计数**）：
+    //       `correctness #3-⑤: N broadcast execution(s) deferred this scan (… —
+    //        REC-01-broadcast-undecidable: M row(s) of that undecidable kind,
+    //        ids in the per-row REC-01 warnings)`
+    //     一页最多 1000 行，把 id 全塞进聚合行会把日志撑爆 ⇒ 聚合行只给量。
+    //   · **待处理清单 = per-row warn 里的 exec id**（同一行每进程只出一次，
+    //     见 {@link undecidableBroadcastWarned}）：一行一条，自带 taskId，
+    //     原样可执行：
+    //       grep REC-01-broadcast-undecidable <log>   # 逐一读出 taskId / execId
+    //       POST /api/tasks/<taskId>/executions/<execId>/kill
+    //     （`TaskController.killExecution` → `TaskService.killExecution`：写
+    //     KILLED + 释放 + 审计 `task.killExecution`，是这类行的唯一权威收口。）
+    //   · 正向消失判据：聚合行里的 `M row(s)` 是**当前残留量**（每拍重算，
+    //     不受 per-row 去重影响）⇒ M 归零即清空；单行是否已收口看该行变成终态、
+    //     不再进扫描候选集（per-row warn 每进程只出一次，所以「日志不再出现」
+    //     不是判据——那正是去重想要的效果）。
+    const declaredTargets = new Map<string, string[]>();
+    for (const exec of lostExecs) {
+      const targetIds = readBroadcastTargetIds(exec);
+      if (targetIds.length > 0) declaredTargets.set(exec.id, targetIds);
+    }
+    let broadcastTargetRows: Map<
+      string,
+      Map<string, BroadcastTargetRow | null>
+    > | null = null;
+    let heartbeatCutoff: Date | null = null;
+    if (declaredTargets.size > 0) {
+      // 超上限的行不参与目标读取（上限的**用意**就是不做这批成本），判定循环
+      // 里对它们单独走保守分支 + warn。
+      broadcastTargetRows = await this.loadBroadcastTargetRows(
+        lostExecs.filter(
+          (exec) =>
+            (declaredTargets.get(exec.id)?.length ?? 0) <=
+            BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS,
+        ),
+      );
+      // 「心跳超阈值」的阈值与 markStaleOffline 的判死窗口**同源**
+      // （`heartbeatInterval × heartbeatTimeoutMultiplier`，默认 30s × 3 = 90s）。
+      // 必须 `Number()` 强制：降级装配/部分单测里 configService 可能返回非数值，
+      // 直接相乘得 NaN ⇒ cutoff 退化成 Invalid Date ⇒ 所有比较恒 false，
+      // 「目标是否还活着」会静默倒向某一侧（这正是判据最不该有的形态）。
+      const heartbeatIntervalMs =
+        Number(this.configService.get<number>("executor.heartbeatInterval")) ||
+        30_000;
+      const heartbeatTimeoutMultiplier =
+        Number(
+          this.configService.get<number>("executor.heartbeatTimeoutMultiplier"),
+        ) || 3;
+      heartbeatCutoff = new Date(
+        Date.now() - heartbeatIntervalMs * heartbeatTimeoutMultiplier,
+      );
+    }
+    // 观测计数：被目标活性挡下的广播行数（0 时不刷日志）。
+    let deferredBroadcast = 0;
+    // 观测计数：**既无目标集合也无地址**、本轮判不了因而跳过的存量广播行数
+    // （deferredBroadcast 的子集，单独计数是为了让运维一眼分辨「被活性挡住」
+    // 与「压根没有判活线索」这两种完全不同的滞留原因）。
+    let undecidableBroadcast = 0;
+    // 观测计数：超过判定上限、本轮刻意不动的广播行数。
+    let overCapBroadcast = 0;
+
     for (const exec of lostExecs) {
       const task = exec.taskId ? (taskMap.get(exec.taskId) ?? null) : null;
       const taskTimeoutMs = task?.timeout ? task.timeout * 1000 : 5 * 60 * 1000;
@@ -6247,10 +6993,79 @@ export class ExecutorService implements OnModuleInit {
         // Not yet past this task's timeout+buffer — skip
         continue;
       }
-      if (exec.executorAddress) {
+      // 有目标集合 ⇒ 广播行：按目标判；无目标集合的存量广播行按下表判（见
+      // 上方「存量广播行的三分法」）；其余（单播）维持原语义：地址维度。
+      const targetIds = declaredTargets.get(exec.id);
+      let broadcastTargets: Map<string, BroadcastTargetRow | null> | null =
+        null;
+      if (targetIds) {
+        if (targetIds.length > BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS) {
+          overCapBroadcast++;
+          this.logger.warn(
+            `correctness #3-⑤: lost-execution scan skipped broadcast execution ${exec.id} — ` +
+              `it declares ${targetIds.length} target(s), above the ` +
+              `${BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS}-target liveness-judgement ceiling; ` +
+              `NOT marked lost automatically (conservative path — the stale sweep judges it target-by-target)`,
+          );
+          continue;
+        }
+        broadcastTargets = broadcastTargetRows?.get(exec.id) ?? null;
+        if (!broadcastTargets || !heartbeatCutoff) {
+          // 目标行读不到 ⇒ 证明不了扇出已停 ⇒ 不判丢失（反方向会丢结果）。
+          deferredBroadcast++;
+          this.logger.warn(
+            `correctness #3-⑤: lost-execution scan skipped broadcast execution ${exec.id} — ` +
+              `its target rows could not be read, so the scan cannot prove the fan-out stopped`,
+          );
+          continue;
+        }
+        const stillAlive =
+          ExecutorService.broadcastTargetsStillAliveByHeartbeat(
+            broadcastTargets,
+            heartbeatCutoff,
+          );
+        if (stillAlive.length > 0) {
+          // 「任一目标在线」就足够：扇出目标是**独立**副本，还有一台在跑这行
+          // 就没死。「全部在线」会把「一半机器仍在跑」误判成已死 ⇒ 丢结果。
+          deferredBroadcast++;
+          this.logger.warn(
+            `correctness #3-⑤: lost-execution scan skipped broadcast execution ${exec.id} — ` +
+              `still reported running by ${ExecutorService.describeTargetIds(stillAlive)} ` +
+              `(${stillAlive.length}/${broadcastTargets.size} target(s) ONLINE with a fresh heartbeat)`,
+          );
+          continue;
+        }
+      } else if (exec.isBroadcast === true && !exec.executorAddress) {
+        // 存量广播行，**既无目标集合也无地址** ⇒ 零判活线索 ⇒ 判不了就不动。
+        // 旧语义在这里「超时即判丢失」（无扇出、无 kill）：那是把「证明不了」
+        // 当成「已证明」，而代价是单方向的（机队也许还在跑，结果被丢且回调只会
+        // 撞上重复分支）。跳过只是让该行多留一拍，下一拍仍会重新评估。
+        //
+        // 计数每拍照常累加（聚合行是精确值）；**per-row 日志每进程每 id 只打
+        // 一次**：这类行不会自愈，不节流就是永远刷（见 undecidableBroadcastWarned
+        // 头注）。warn 里带 taskId + execId，可原样抄成运维 kill 命令。
+        deferredBroadcast++;
+        undecidableBroadcast++;
+        if (ExecutorService.markUndecidableBroadcastWarned(exec.id)) {
+          this.logger.warn(
+            `REC-01-broadcast-undecidable: lost-execution scan skipped broadcast execution ${exec.id} ` +
+              `(task ${exec.taskId ?? "unknown"}) — ` +
+              `it declares no broadcast target set (pre-migration row) and carries no executorAddress, ` +
+              `so the scan has no liveness signal at all; NOT marked lost ` +
+              `(manual close-out: POST /api/tasks/${exec.taskId ?? "<taskId>"}/executions/${exec.id}/kill)`,
+          );
+        }
+        continue;
+      } else if (exec.executorAddress) {
         const executor = executorMap.get(exec.executorAddress);
         if (executor && executor.status === ExecutorStatus.ONLINE) continue;
       }
+      // 无目标集合的广播行走到这里只剩「有地址、而该地址已不在线 / 行已不存在」
+      // 这一种形态（无地址那支上面已跳过）⇒ 同单播一样已可判死，区别只在收尾：
+      // 单播按地址冲销一格即可，存量广播行还要补一条 kill（尽力）——它的
+      // 扇出副本可能只是回调通道坏了，进程仍在写副作用。
+      const legacyBroadcastJudgedByAddress =
+        targetIds === undefined && exec.isBroadcast === true;
       // DR-03: only the terminal-transition winner may release the slot;
       // a callback or another scanner may have finished this stale candidate.
       //
@@ -6278,11 +7093,51 @@ export class ExecutorService implements OnModuleInit {
         addressSnapshot: { [exec.id]: exec.executorAddress ?? null },
       });
       for (const row of rows) {
+        if (broadcastTargets) {
+          // correctness #3 阶段 ⑤：广播行的收尾是**逐目标**的——逐目标释放占坑
+          // （SETNX 闸与回调侧共用键）+ 逐目标 kill。单播维持原样（按 RETURNING
+          // 地址冲销一格 `runningTaskCount`）。
+          const settled = await this.settleBroadcastTargets(
+            row.id,
+            broadcastTargets,
+          );
+          this.logger.warn(
+            `Lost execution marked FAILED: execId=${row.id}, taskId=${exec.taskId}` +
+              ` (broadcast: ${broadcastTargets.size} target(s) all offline / removed / heartbeat-stale; ` +
+              `${settled.released} slot(s) released, ${settled.killed} kill command(s))`,
+          );
+          continue;
+        }
+        if (legacyBroadcastJudgedByAddress) {
+          // 存量广播行（无目标集合、有地址）：按地址释放 + kill（尽力）。
+          // 地址取 RETURNING 的库中实际值（理由同下方 A1 注），快照仅兜底；
+          // `notifyExecutorKill` 对空地址/任何失败都只 warn，绝不抛出。
+          await this.releaseExecutorSlot(row.executorAddress);
+          await this.notifyExecutorKill(row.id, row.executorAddress);
+          this.logger.warn(
+            `Lost execution marked FAILED: execId=${row.id}, taskId=${exec.taskId}` +
+              ` (broadcast row without a target set: judged by executor address ` +
+              `${row.executorAddress ?? "unknown"}; slot released by address, kill sent best-effort)`,
+          );
+          continue;
+        }
         await this.releaseExecutorSlot(row.executorAddress);
         this.logger.warn(
           `Lost execution marked FAILED: execId=${row.id}, taskId=${exec.taskId}`,
         );
       }
+    }
+    if (deferredBroadcast > 0 || overCapBroadcast > 0) {
+      this.logger.warn(
+        `correctness #3-⑤: ${deferredBroadcast} broadcast execution(s) deferred this scan ` +
+          `(a declared target is still ONLINE with a fresh heartbeat, or the row has neither a target set ` +
+          `nor an executor address — REC-01-broadcast-undecidable: ${undecidableBroadcast} row(s) of that ` +
+          `undecidable kind, ids in the per-row REC-01 warnings)` +
+          (overCapBroadcast > 0
+            ? `, ${overCapBroadcast} left untouched above the ` +
+              `${BROADCAST_TERMINAL_JUDGEMENT_MAX_TARGETS}-target liveness-judgement ceiling`
+            : ""),
+      );
     }
   }
 
@@ -7410,6 +8265,33 @@ export class ExecutorService implements OnModuleInit {
   ): Promise<boolean> {
     // T1-B1b：实现已迁至 `ExecutorCredentials`（转发层，行为逐字节不变）。
     return this.credentials.validateTokenByAddressAnyRow(address, presented);
+  }
+
+  /**
+   * C1（api-perf 审计 P0）：**同址任一行**凭据的「一次解析、两个答案」。
+   *
+   * 存在理由：回调批处理原本对每个唯一地址先 `validateTokenByAddressAnyRow`
+   * 再 `resolveCredentialExecutorId`，两次调用各自查库 + 各自跑一遍完整
+   * bcrypt 循环（cost 12 实测 ≈187 ms/次）⇒ 同一请求付两遍线程池成本，
+   * ≈10 req/s 即打满 libuv 线程池（全进程 fs/dns/zlib 一起排队）。
+   *
+   * 二者本就是**同一次命中**的两个投影：命中行同时回答「有效吗」与「属于
+   * 哪一行」。合并后每请求 1 次 bcrypt；正缓存命中时 0 次。
+   *
+   * 语义与两个旧方法逐字节一致（实现与判据见
+   * `ExecutorCredentials.authenticateAnyRowCredential` 的方法注释）：
+   * - 空地址/空凭据 → `{valid:false, executorId:null}`；
+   * - per-executor 行令牌命中 → `{valid:true, executorId:首个命中行 id}`；
+   * - 共享/机队级令牌命中 → `{valid:true, executorId:null}`（不绑定行）；
+   * - 其余 → `{valid:false, executorId:null}`。
+   *
+   * 调用方**不要**再分别调那两个方法：那会把成本加回两倍。
+   */
+  async authenticateAnyRowCredential(
+    address: string,
+    presented: string,
+  ): Promise<AnyRowCredentialResult> {
+    return this.credentials.authenticateAnyRowCredential(address, presented);
   }
 
   /**

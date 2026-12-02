@@ -610,6 +610,98 @@ describe("AgentSessionService · 陈旧 running 清扫（GAP-2）", () => {
     (h3.sessions.find as jest.Mock).mockRejectedValueOnce(new Error("db down"));
     await expect(h3.svc.handleStaleRunningSweep()).resolves.toBeUndefined();
   });
+
+  /**
+   * PK-19 / 发现 2（P1）：三段清扫必须由**同一个** cron、**同一道** Leader 门禁驱动。
+   *
+   * 三段各自的**收敛判据**已在「审批超时收口（PK-19）」「等待输入超时收口
+   * （PK-19 续）」逐条覆盖；这一组钉的是**接线**——修复前的现场是「两段实现完好、
+   * 生产零调用点」（`expireStalePending` 的唯一调用者是 `sweepStaleApprovals`，
+   * 而它没有调用点）⇒ 审批单超 7 天仍 pending、会话永久 waiting_input、`resume`
+   * 被 controller 永久挡成 `AGENT_SESSION_PENDING_APPROVAL`。**单独调用**那三个
+   * 方法永远抓不到这一点（既有 cron 入口用例只断言 `sessions.find` 被调，只证明
+   * 第一段跑过），断言面必须落在「cron 入口是否真的驱动了后两段」。
+   *
+   * 装配沿用本文件既有形态（`harness()` + 直接 new 注入 leaderGate / approvals）。
+   */
+  const wiredCron = (leader: boolean) => {
+    const h = harness();
+    (h.sessions.find as jest.Mock).mockResolvedValue([]);
+    const expireStalePending = jest.fn(async () => ({
+      expired: 0,
+      sessionIds: [] as string[],
+    }));
+    const svc = new AgentSessionService(
+      h.sessions as never,
+      h.svc["steps"] as never,
+      h.svc["toolCalls"] as never,
+      h.svc["budgetService"] as never,
+      h.svc["notify"] as never,
+      { isLeader: leader } as never,
+      {
+        expireStalePending,
+        hasPendingForSession: jest.fn(async () => false),
+        hasPendingOrGrantedForSession: jest.fn(async () => false),
+      } as never,
+    );
+    // 后两段 stub 掉实现：断言只落在接线事实（真实收敛由各自用例覆盖）。
+    const running = jest.spyOn(svc, "sweepStaleRunning").mockResolvedValue([]);
+    const abandoned = jest
+      .spyOn(svc, "sweepAbandonedWaitingInput")
+      .mockResolvedValue(0);
+    return { h, svc, expireStalePending, running, abandoned };
+  };
+
+  it("Leader 命中：一次 cron 依次驱动三段清扫（running → approvals → waiting_input）", async () => {
+    const { svc, expireStalePending, running, abandoned } = wiredCron(true);
+
+    await svc.handleStaleRunningSweep();
+
+    expect(expireStalePending).toHaveBeenCalledTimes(1);
+    expect(running).toHaveBeenCalledTimes(1);
+    expect(abandoned).toHaveBeenCalledTimes(1);
+    // 「依次」不是措辞：第三段对「waitingFor 是审批且仍挂 pending/granted 单」的
+    // 会话显式跳过；审批段先跑，本拍刚 expired 的会话才能在同一拍被收口。
+    expect(running.mock.invocationCallOrder[0]).toBeLessThan(
+      expireStalePending.mock.invocationCallOrder[0],
+    );
+    expect(expireStalePending.mock.invocationCallOrder[0]).toBeLessThan(
+      abandoned.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("Leader 未命中：三段全部 0 次（同一道门禁，不放过任何一段）", async () => {
+    const { h, svc, expireStalePending, running, abandoned } = wiredCron(false);
+
+    await svc.handleStaleRunningSweep();
+
+    expect(expireStalePending).not.toHaveBeenCalled();
+    expect(running).not.toHaveBeenCalled();
+    expect(abandoned).not.toHaveBeenCalled();
+    expect(h.sessions.find).not.toHaveBeenCalled();
+  });
+
+  it("隔离：审批段抛错只 log.error（带方法名）并继续下一段，不让 cron 整体 reject", async () => {
+    const { svc, abandoned } = wiredCron(true);
+    const errorSpy = jest
+      .spyOn(
+        (svc as unknown as { logger: { error: (m: string) => void } }).logger,
+        "error",
+      )
+      .mockImplementation(() => {});
+    jest
+      .spyOn(svc, "sweepStaleApprovals")
+      .mockRejectedValueOnce(new Error("approvals table gone"));
+
+    await expect(svc.handleStaleRunningSweep()).resolves.toBeUndefined();
+
+    // 一条失败不阻断其余（「维护扫描不互相拖挂」）——第三段仍然跑
+    expect(abandoned).toHaveBeenCalledTimes(1);
+    // 且失败**不静默**：日志里点得到是哪一段（否则「cron 在跑但某段死了」不可查）
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(String(errorSpy.mock.calls[0][0])).toContain("sweepStaleApprovals");
+    expect(String(errorSpy.mock.calls[0][0])).toContain("approvals table gone");
+  });
 });
 
 /**

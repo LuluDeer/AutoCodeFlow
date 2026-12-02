@@ -25,10 +25,12 @@
  * 订阅死信（运维面，可重放）与独立 outbox 死信（归档）都写齐。
  */
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -49,7 +51,11 @@ import {
 } from "../../common/utils/safe-http.util";
 import { EventSubscription } from "./entities/event-subscription.entity";
 import { EventSubscriptionDeadLetter } from "./entities/event-subscription-dead-letter.entity";
-import { EventSubscriptionService } from "./event-subscription.service";
+import {
+  EventSubscriptionService,
+  registerSubscriptionSnapshotInvalidator,
+  unregisterSubscriptionSnapshotInvalidator,
+} from "./event-subscription.service";
 import {
   buildEventPayload,
   OUTBOUND_TIMEOUT_MS,
@@ -73,6 +79,15 @@ import { ErrorCode } from "../../common/errors/error-codes";
  * 首次用到 enqueue 才解析；令牌缺席按 null 降级（FEAT-07 原行为）。
  */
 export const OUTBOX_DISPATCHER_TOKEN = Symbol("OUTBOX_DISPATCHER_TOKEN");
+
+/**
+ * C5: 时钟注入令牌（`@Optional`）。缺席 ⇒ `Date.now`。
+ *
+ * 存在的唯一理由是可测性：TTL 判定要能「把时间往前推 30s」而不真睡 30s，
+ * 且不能让假定时器与 axios/DB 桩的微任务交互变成时序脆测。生产装配**不**
+ * 提供该 provider。
+ */
+export const OUTBOUND_DISPATCHER_CLOCK = Symbol("OUTBOUND_DISPATCHER_CLOCK");
 
 /** OutboxDispatcher 的结构最小面（本类消费的入口），避免 import 其模块。 */
 export interface OutboxDispatcherLike {
@@ -108,6 +123,52 @@ export interface DeliveryAggregate {
   deadLetteredCount: number;
 }
 
+// ─── C5（P1，api-perf.md）: 订阅快照缓存 / 有界并发 / 单次派发预算 ──────────────
+
+/**
+ * 订阅快照缓存 TTL（毫秒）。
+ *
+ * 缓存值 =「**全部 enabled 订阅**的快照」。为什么这个键是安全的：`enabled`
+ * 的每一次翻转都发生在 `EventSubscriptionService` 的写路径里（create /
+ * update / remove），而那条路径现在就显式调 `invalidateCache()`（见
+ * `event-subscription.service.ts` 的 `invalidateSubscriptionSnapshot()` 调用
+ * 点）——TTL 只是「别的进程改了表」这种跨实例场景的兜底上界，不是正确性
+ * 的唯一保证。单实例内禁用订阅后**下一次派发立刻不命中**（不需要等 TTL）。
+ */
+export const SUBSCRIPTION_SNAPSHOT_TTL_MS = 30_000;
+
+/**
+ * 单个事件的出站投递并发上限（信号量）。
+ *
+ * 扇出维度是「一个事件 × N 订阅」——订阅之间天然无序依赖，故并行正确；
+ * 限的是**同时在飞的 POST 数**，防事件风暴时进程内并发 HTTP 无界膨胀
+ * （api-perf.md C5 的原问题）。
+ */
+export const OUTBOUND_DELIVERY_CONCURRENCY = 8;
+
+/**
+ * 单次派发（一个事件 → N 订阅）的**墙钟总预算**（毫秒）。
+ *
+ * 超预算还没投完的订阅按失败处理——不重试、不进程内补偿，直接留给 outbox
+ * 扫描器（保持 ARCH-31 #8 的「部分失败交扫描重试」语义）。单请求超时仍是
+ * `OUTBOUND_TIMEOUT_MS`(10s)；总预算比它宽，只约束「订阅数 × 慢下游」的
+ * 长尾，不替代单请求超时。
+ */
+export const OUTBOUND_DISPATCH_BUDGET_MS = 15_000;
+
+/**
+ * 可注入时钟（C5 测试用：TTL 到期不靠真 `setTimeout` 睡觉）。
+ *
+ * 生产路径恒用 `Date.now`；spec 提供 `{ now: () => fakeNow }` 即可精确推进
+ * 缓存年龄，避免「等 30s 才过期」的慢测试或假定时器与网络桩的交互。
+ */
+export interface DispatcherClock {
+  now(): number;
+}
+
+/** 生产默认时钟（`Date.now`）。 */
+const SYSTEM_CLOCK: DispatcherClock = { now: () => Date.now() };
+
 @Injectable()
 export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OutboundEventDispatcher.name);
@@ -118,6 +179,22 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
   /** outbox 兜底面懒解析缓存：undefined=未解析，null=缺席。 */
   private resolvedOutbox: OutboxDispatcherLike | null | undefined;
 
+  // ─── C5: 订阅快照缓存（键固定为「enabled 订阅快照」，见 SUBSCRIPTION_SNAPSHOT_TTL_MS）──
+  /** 缓存值：逐字等价于原 `createQueryBuilder("sub").addSelect("sub.secret")` 的行数组。 */
+  private snapshot: EventSubscription[] | null = null;
+  /** 快照写入时刻（clock.now()，毫秒）。 */
+  private snapshotAt = 0;
+  /** 在途读（single-flight）：并发事件共用同一次 DB 读，避免缓存击穿时 N 次全表读。 */
+  private snapshotInFlight: Promise<EventSubscription[]> | null = null;
+  /**
+   * 失效代数：`invalidateCache()` 自增。在途读返回时若代数已变 ⇒ 丢弃结果
+   * 不写缓存（否则一次早于失效发起的慢查询会把刚失效的旧快照又装回去，
+   * 「禁用后立即生效」就被破坏）。
+   */
+  private snapshotEpoch = 0;
+  /** 时钟（spec 可注入；构造器第 7 参数，`@Optional` 缺席即 Date.now）。 */
+  private readonly clock: DispatcherClock;
+
   constructor(
     private readonly bus: DomainEventBus,
     private readonly subService: EventSubscriptionService,
@@ -127,7 +204,96 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     private readonly subRepo: Repository<EventSubscription>,
     @InjectRepository(EventSubscriptionDeadLetter)
     private readonly deadLetterRepo: Repository<EventSubscriptionDeadLetter>,
-  ) {}
+    @Optional()
+    @Inject(OUTBOUND_DISPATCHER_CLOCK)
+    clock?: DispatcherClock | null,
+  ) {
+    this.clock = clock ?? SYSTEM_CLOCK;
+  }
+
+  // ─── C5: 订阅快照缓存（命中零 DB 查询）─────────────────────────────────────
+
+  /**
+   * 取「全部 enabled 订阅」的快照：命中缓存零 DB 查询；未命中才整表读一次。
+   *
+   * 返回**原样**的 `EventSubscription[]`（id/url/eventTypes/consecutiveFailures
+   * + 明文 `secret`）——调用方（dispatch / deliverToSubscribers /
+   * deadLetterToSubscribers）的既有语义一字不变。
+   *
+   * ⚠️ 返回的数组与其中的对象**是缓存里的同一份引用**：调用方必须只读。
+   * 现状三处调用方都只做 `filter` + 读字段（`deliverOnce` 只读 url/secret，
+   * `recordDeliverySuccess` 只读 id/consecutiveFailures），没有一处回写。
+   *
+   * ## 为什么参数是「取数函数」而不是把查询搬进来
+   *
+   * 三处订阅查询的**取数列契约**（`addSelect("sub.secret")`）被
+   * `event-subscription.credential-column.spec.ts` ② 按源码处数钉住
+   * （`createQueryBuilder("sub")` 的处数 == `addSelect("sub.secret")` 的处数）。
+   * 把三条查询合并成一条会让那条不变式失去对象——"这个文件里每条订阅快照
+   * 查询都带明文 secret" 就不再能被静态检查看见。所以缓存只负责**去重执行**，
+   * 不负责改写取列：每处调用点保留自己那条完整、可被审计的查询文本。
+   *
+   * ## 读失败
+   * **不上抛**（由调用方维持各自原有语义：dispatch 记日志后 return；
+   * deliverToSubscribers 抛 AppError 让 outbox 退避）。失败时**不写空缓存**
+   * ——否则一次 DB 抖动会被缓存成「30s 内没有任何订阅」。
+   *
+   * 方法刻意**非 async**：未命中时直接把仓储的 Promise 交回调用方，await 的
+   * 微任务拍数与改动前「直接 await getMany()」完全一致（既有用例按拍数断言，
+   * 多余的一层 async 帧会让它们变成时序脆测）。
+   */
+  private loadEnabledSubscriptions(
+    fetch: () => Promise<EventSubscription[]>,
+  ): Promise<EventSubscription[]> {
+    if (
+      this.snapshot &&
+      this.clock.now() - this.snapshotAt < SUBSCRIPTION_SNAPSHOT_TTL_MS
+    ) {
+      return Promise.resolve(this.snapshot);
+    }
+    // single-flight：缓存空窗期内的并发事件共用同一次读（否则事件风暴时
+    // 「缓存未命中」本身又变成 N 次全表读——正是本次要消掉的那件事）。
+    if (this.snapshotInFlight) return this.snapshotInFlight;
+    const epoch = this.snapshotEpoch;
+    const pending = fetch();
+    this.snapshotInFlight = pending;
+    // 缓存写入挂在**旁路**（不 await、不改返回值）：调用方 await 的仍是原始
+    // 那条查询，拍数不变。`.then` 在本函数返回前注册 ⇒ 一定先于调用方的 await
+    // 续体执行 ⇒ 调用方恢复时快照已就位。
+    pending
+      .then((rows) => {
+        // 失效发生在本次读发起之后 ⇒ 结果可能已陈旧，丢弃不缓存（否则一次
+        // 早于失效发起的慢查询会把刚失效的旧快照又装回去）。
+        if (epoch === this.snapshotEpoch) {
+          this.snapshot = rows;
+          this.snapshotAt = this.clock.now();
+        }
+      })
+      .catch(() => {
+        // 失败不缓存；错误由调用方 await 的那个 promise 自行呈现。
+      })
+      .finally(() => {
+        if (this.snapshotInFlight === pending) this.snapshotInFlight = null;
+      });
+    return pending;
+  }
+
+  /**
+   * 作废订阅快照：下一次派发**重新读表**（不等 TTL）。
+   *
+   * 由 `EventSubscriptionService` 的写路径（create / update / remove）在落库
+   * **之后**调用（经 {@link registerSubscriptionSnapshotInvalidator} 注册进来，
+   * 见 event-subscription.service.ts 的注释：两服务同模块，service 单向 import
+   * 本文件会成环，故走「service 侧模块级注册表 + dispatcher 注册回调」）。
+   */
+  invalidateCache(): void {
+    this.snapshotEpoch += 1;
+    this.snapshot = null;
+    this.snapshotAt = 0;
+    // 在途读不取消（它自己会看到 epoch 变化并丢弃结果），但不再复用它——
+    // 下一次调用要发起**新**的读，否则「刚失效」会被旧的在途读填回旧值。
+    this.snapshotInFlight = null;
+  }
 
   /**
    * 运行时懒取 outbox 兜底面（见类头注释：构造器注入令牌会成解析期环）。
@@ -155,6 +321,11 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     // （后果：每个出站事件被派发两次、outbox 行双写，test:arch31-outbox-dup
     // 真机实证）。二次 init 在此短路。
     if (this.busListeners.length > 0) return;
+    // C5: 把 `invalidateCache` 注册进 service 侧注册表（写路径落库后调用）。
+    // 方向是 service → dispatcher 的**回调**，不是 import：service 单向 import
+    // 本文件会在模块求值期成环（TS design:paramtypes 在不利侧拿到 undefined，
+    // 先例见本文件头 FEAT-19 注释）。注册表是模块级 Set ⇒ 多实例安全。
+    registerSubscriptionSnapshotInvalidator(this);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_COMPLETED);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_FAILED);
     // FEAT-07 补的发布点：executor.service 三路 OFFLINE 翻转 /
@@ -165,6 +336,8 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    unregisterSubscriptionSnapshotInvalidator(this);
+    this.invalidateCache();
     for (const [event, listener] of this.busListeners) {
       this.bus.off(event, listener);
     }
@@ -238,6 +411,8 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     }
     let subs: EventSubscription[];
     try {
+      // C5: 走「enabled 订阅快照」缓存（命中零 DB 查询；未命中才整表读一次）。
+      //
       // `secret` 是 `select: false` 列（entity:57）⇒ **必须显式 addSelect**。
       //
       // 漏了会怎样（**实测**，不是推测）：`sub.secret` 是 `undefined`
@@ -251,13 +426,16 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       // 额外带出这一列**，而 `find({select})` 是**只选列里写的那几个**——这里
       // 需要 id/url/eventTypes/consecutiveFailures 同时在场（recordDeliverySuccess
       // 要 consecutiveFailures），逐列列举反而更易漏。
-      subs = await this.subRepo
-        .createQueryBuilder("sub")
-        .addSelect("sub.secret")
-        .where("sub.enabled = true")
-        .getMany();
+      subs = await this.loadEnabledSubscriptions(() =>
+        this.subRepo
+          .createQueryBuilder("sub")
+          .addSelect("sub.secret")
+          .where("sub.enabled = true")
+          .getMany(),
+      );
     } catch (err: unknown) {
       // 订阅表读失败：出站是旁路，fail-open 吞掉（总线已是 fail-open，双保险）。
+      // ⚠️ 失败**不写缓存**（loadEnabledSubscriptions 里保证），下一次事件重试读表。
       this.logger.error(
         `Outbound dispatch "${eventName}": failed to load subscriptions (skip): ${
           err instanceof Error ? err.message : String(err)
@@ -274,10 +452,12 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     );
     // ARCH-31 #8：首投一次，不进程内重试——失败即交棒 outbox 扫描器
     // （重试/退避/死信的单一事实源，跨进程崩溃安全）。
-    const outcomes = await Promise.all(
-      targets.map((sub) => this.deliverOnceAndRecord(sub, eventName, payload)),
+    // C5: Promise.all 全量并行 → 有界并发（信号量上限 8）+ 单次派发总预算。
+    const { deliveredCount } = await this.deliverToTargets(
+      targets,
+      eventName,
+      payload,
     );
-    const deliveredCount = outcomes.filter(Boolean).length;
     // 全部订阅都投递成功才收口 outbox 行（部分失败必须留给扫描重试）
     if (outboxRowId && deliveredCount === targets.length) {
       try {
@@ -296,6 +476,88 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
         } delivery failed on fast path — outbox scanner owns retries`,
       );
     }
+  }
+
+  /**
+   * C5: 一个事件 → N 订阅的**有界并发**投递（信号量上限
+   * {@link OUTBOUND_DELIVERY_CONCURRENCY}）+ 单次派发**总预算**
+   * {@link OUTBOUND_DISPATCH_BUDGET_MS}。
+   *
+   * ## 为什么扇出维度可以并行
+   * 并发单元是「一个事件 × 一个订阅」——订阅之间没有任何次序依赖（各自独立
+   * 的 url/secret/失败统计），所以并行是天然正确的。这一点与「同一订阅内的
+   * 事件顺序」无关：该顺序由调用时序决定（一个事件一次 dispatch，事件之间
+   * 本就并发），本次改动**没有**引入「同一订阅的多次投递被重排」的新语义。
+   *
+   * ## 预算语义
+   * 超过总预算仍未完成的订阅：**不再等待**，按失败计入（`delivered=false`）
+   * ⇒ 该 outbox 行不收口 ⇒ 由扫描器重试（ARCH-31 #8 的「部分失败留给扫描
+   * 重试」原语义，逐字保留）。在飞请求不主动 abort：单请求自身有
+   * `OUTBOUND_TIMEOUT_MS`(10s) 上限，让它自然结束即可；abort 会把
+   * 「已发出、可能已被订阅方处理」的请求变成不确定态，反而更难对账。
+   */
+  private async deliverToTargets(
+    targets: EventSubscription[],
+    eventName: string,
+    payload: ReturnType<typeof buildEventPayload>,
+  ): Promise<{ deliveredCount: number; budgetExceeded: number }> {
+    const outcomes = new Array<boolean>(targets.length).fill(false);
+    const settled = new Array<boolean>(targets.length).fill(false);
+    let cursor = 0;
+    let completed = 0;
+    let budgetExceeded = 0;
+    let resolveAll: () => void = () => undefined;
+    const allDone = new Promise<void>((resolve) => {
+      resolveAll = resolve;
+    });
+    const workerCount = Math.min(OUTBOUND_DELIVERY_CONCURRENCY, targets.length);
+    for (let i = 0; i < workerCount; i += 1) {
+      void (async () => {
+        while (cursor < targets.length) {
+          const idx = cursor;
+          cursor += 1;
+          const ok = await this.deliverOnceAndRecord(
+            targets[idx],
+            eventName,
+            payload,
+          );
+          outcomes[idx] = ok;
+          settled[idx] = true;
+          completed += 1;
+          if (completed === targets.length) resolveAll();
+        }
+      })();
+    }
+    // 预算计时器 unref：不因一个待判定的派发预算而拖住进程退出（优雅关闭
+    // 由 onModuleDestroy 负责；这里只是「谁先到」的竞速闸）。
+    let budgetTimer: NodeJS.Timeout | null = null;
+    const budgetHit = new Promise<"budget">((resolve) => {
+      budgetTimer = setTimeout(
+        () => resolve("budget"),
+        OUTBOUND_DISPATCH_BUDGET_MS,
+      );
+      budgetTimer.unref?.();
+    });
+    try {
+      await Promise.race([allDone, budgetHit]);
+    } finally {
+      if (budgetTimer) clearTimeout(budgetTimer);
+    }
+    // 预算耗尽时把**未落定**的订阅记为失败：它们的 outcomes 保持 false，
+    // 于是「全部成功才收口 outbox 行」的既有判断自然不成立 ⇒ 该行留给扫描器重试。
+    for (let i = 0; i < targets.length; i += 1) {
+      if (!settled[i]) budgetExceeded += 1;
+    }
+    if (budgetExceeded > 0) {
+      this.logger.warn(
+        `Outbound event "${eventName}": dispatch budget ${OUTBOUND_DISPATCH_BUDGET_MS}ms exceeded — ` +
+          `${budgetExceeded}/${targets.length} subscription(s) unresolved, leaving them to the outbox scanner`,
+      );
+    }
+    return {
+      deliveredCount: outcomes.filter(Boolean).length,
+      budgetExceeded,
+    };
   }
 
   /** 首投一次 + 成功统计。失败上抛（调用方聚合；重试归 outbox 扫描器）。 */
@@ -416,13 +678,16 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
   ): Promise<DeliveryAggregate> {
     let subs: EventSubscription[];
     try {
-      // 同 dispatch()：secret 是 `select: false` 列，必须显式 addSelect，
-      // 否则补投路径的签名全失效（详见该处注释）。
-      subs = await this.subRepo
-        .createQueryBuilder("sub")
-        .addSelect("sub.secret")
-        .where("sub.enabled = true")
-        .getMany();
+      // 同 dispatch()：走「enabled 订阅快照」缓存（命中零 DB 查询）。secret 是
+      // `select: false` 列，必须显式 addSelect，否则补投路径的签名全失效
+      // （详见 dispatch() 处逐字注释）。
+      subs = await this.loadEnabledSubscriptions(() =>
+        this.subRepo
+          .createQueryBuilder("sub")
+          .addSelect("sub.secret")
+          .where("sub.enabled = true")
+          .getMany(),
+      );
     } catch (err: unknown) {
       throw new AppError(ErrorCode.EVENT_OUTBOUND_SUBSCRIPTIONS_LOAD_FAILED, {
         eventName,
@@ -435,12 +700,15 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     if (targets.length === 0) {
       return { targetCount: 0, deliveredCount: 0, deadLetteredCount: 0 };
     }
-    const outcomes = await Promise.all(
-      targets.map((sub) => this.deliverOnceAndRecord(sub, eventName, payload)),
+    // C5: 与快速路径同款有界并发 + 总预算（补投不再一次性打满下游）。
+    const { deliveredCount } = await this.deliverToTargets(
+      targets,
+      eventName,
+      payload,
     );
     return {
       targetCount: targets.length,
-      deliveredCount: outcomes.filter(Boolean).length,
+      deliveredCount,
       deadLetteredCount: 0,
     };
   }
@@ -460,15 +728,17 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
   ): Promise<{ targetCount: number; deadLetteredCount: number }> {
     let subs: EventSubscription[];
     try {
-      // 同 dispatch()：secret 是 `select: false` 列，必须显式 addSelect。
+      // 同 dispatch()：走「enabled 订阅快照」缓存（命中零 DB 查询）。
       // 这条路径**不签名**（只落死信 + 累计失败统计），但 secret 仍被显式带出：
       // 保持三处订阅查询的取数列**完全一致**，避免「哪条路径带 secret、哪条不带」
       // 这种靠记忆的差异——将来若有人给本路径加上重签名，secret 已在手上。
-      subs = await this.subRepo
-        .createQueryBuilder("sub")
-        .addSelect("sub.secret")
-        .where("sub.enabled = true")
-        .getMany();
+      subs = await this.loadEnabledSubscriptions(() =>
+        this.subRepo
+          .createQueryBuilder("sub")
+          .addSelect("sub.secret")
+          .where("sub.enabled = true")
+          .getMany(),
+      );
     } catch (err: unknown) {
       this.logger.error(
         `Terminal dead-letter "${eventName}": failed to load subscriptions (operator surface missed): ${

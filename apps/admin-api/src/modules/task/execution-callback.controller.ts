@@ -240,10 +240,16 @@ export class ExecutionCallbackController {
       // ADR-017 阶段 3：回调 DTO 不带指纹（执行行只记地址），故用「同址任一行
       // 匹配即通过」——同址多行并存时按第一行取会误拒合法执行器（401 → 执行
       // 卡在 RUNNING 直到 stale sweep）。判定强度不变：每个候选都走完整比对。
-      const isValid = await this.executorService.validateTokenByAddressAnyRow(
-        addr,
-        token,
-      );
+      //
+      // C1（api-perf 审计 P0）：这里原本是**两次**独立调用
+      // （`validateTokenByAddressAnyRow` + `resolveCredentialExecutorId`），
+      // 各自查库并各自跑一遍完整 bcrypt 循环（cost 12 实测 ≈187 ms）⇒ 同一
+      // (address, token) 在一请求里被算两遍，≈10 req/s 即打满 libuv 线程池。
+      // 二者本就是同一次命中的两个投影，合并成一次解析：1 次 bcrypt，
+      // 正缓存命中时 0 次（见 `authenticateAnyRowCredential` 注释）。
+      const credential =
+        await this.executorService.authenticateAnyRowCredential(addr, token);
+      const isValid = credential.valid;
       if (!isValid) {
         // Fall back to the shared/legacy token sources only when there is
         // exactly ONE unique executor in the batch. Multi-executor batches
@@ -269,10 +275,8 @@ export class ExecutionCallbackController {
       }
       // ADR-017 阶段 3：凭据归属行 = 该地址上 tokenHash 匹配的那一行。
       // 共享令牌路径返回 null（共享令牌不绑定任何行）→ service 回落地址判据。
-      credentialExecutorIdByAddress.set(
-        addr,
-        await this.executorService.resolveCredentialExecutorId(addr, token),
-      );
+      // C1：行 id 直接取自上面**同一次**解析的结果（不再二次 bcrypt）。
+      credentialExecutorIdByAddress.set(addr, credential.executorId);
     }
     // N32: legacy 路径认证通过。
     this.callbackMetrics.recordAuthResult("ok");

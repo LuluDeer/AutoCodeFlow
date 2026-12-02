@@ -235,6 +235,22 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
         THROTTLE_WEBHOOK_LIMIT: Joi.number().integer().min(1).default(60),
         THROTTLE_WEBHOOK_TTL: Joi.number().integer().min(1000).default(60000),
 
+        // PULL-THROTTLE（2026-12-01）：pull 路由机器面独立档（与
+        // executor.controller.ts 的 EXECUTOR_PULL_THROTTLE 同值双轨——ARCH-27
+        // 豁免下的文档化注册）。默认 600 的推导：max_concurrent_tasks(10) ×
+        // 60 / 最短任务秒数(1)；pull 循环删掉固定 sleep(1) 后请求速率正比于
+        // 任务完成速率，全局默认 60/min 会把高峰期打成 429 并让吞吐回落。
+        // NAT/同出口多执行器不共享本档（桶键是 executor:{address}，B-2），
+        // 仅**不带** x-executor-address 的旧执行器退回 IP 桶时需按台数上调。
+        EXECUTOR_PULL_THROTTLE_LIMIT: Joi.number()
+          .integer()
+          .min(1)
+          .default(600),
+        EXECUTOR_PULL_THROTTLE_TTL: Joi.number()
+          .integer()
+          .min(1000)
+          .default(60000),
+
         // F-6: opt-in — set true ONLY behind a trusted reverse proxy that
         // overwrites X-Forwarded-For. Default false keeps req.ip equal to the
         // socket address so the throttler tracker cannot be spoofed via XFF.

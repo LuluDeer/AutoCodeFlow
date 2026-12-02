@@ -598,19 +598,66 @@ export class AgentSessionService {
   }
 
   /**
-   * cron 入口（每 10 分钟）：Leader 门禁 + sweepStaleRunning。
+   * cron 入口（每 10 分钟）：Leader 门禁 + 三段维护清扫
+   * （`sweepStaleRunning` → `sweepStaleApprovals` → `sweepAbandonedWaitingInput`）。
    * 与 AgentSessionRetentionService.handleDailyCleanup / detectStuckDeployments
    * 同一门禁纪律——多副本下只有 Leader 做维护扫描。
+   *
+   * ## 为什么这三段共用**同一个** cron 与**同一道** Leader 门禁
+   *
+   * 三者收的是同一类现象：**会话在某个中间态上永久挂起**——
+   *   ① running 30 分钟无任何落库步进（持有者进程已死，`STALE_RUNNING_TIMEOUT_MS`）；
+   *   ② pending 审批单超过 7 天没人处置（`AGENT_APPROVAL_TTL_MS`），会话被
+   *      `resume` 永久挡成 `AGENT_SESSION_PENDING_APPROVAL`；
+   *   ③ waiting_input 超过 30 天（连澄清都没人回，`STALE_WAITING_INPUT_TIMEOUT_MS`）。
+   * 三段的判定维度都只有「过了多久」，10 分钟的扫描周期相对这三个阈值（30min /
+   * 7d / 30d，最小的一档也是扫描周期的 3 倍）都小得多 ⇒ 再拆 cron 只是多一份
+   * 调度与一份门禁，不改变任何语义。尤其 approvals：TTL 判定在
+   * `sweepStaleApprovals` **内部**按 `AGENT_APPROVAL_TTL_MS` 与实际创建时刻比对，
+   * **cron 频率不参与判定**——跑得再勤也不会提前过期，跑得再疏也只是最多晚一个
+   * 扫描周期收口，不会把已过期的单漏掉（谓词是 `createdAt < cutoff`，不是等值）。
+   *
+   * ## 顺序不可随意换：running → approvals → waiting_input
+   *
+   * `sweepAbandonedWaitingInput` 对「waitingFor 是审批且仍挂 pending / granted 单」的
+   * 会话显式跳过（交给审批 TTL 流程，避免两套规则互抢）。审批段先跑，本拍刚被判
+   * expired 的会话就已经没有 pending 单 ⇒ 能在**同一拍**被第三段收口；顺序反了则
+   * 这些会话要再等一轮 10 分钟。
+   *
+   * ## 三段各自独立 try/catch（「维护扫描不互相拖挂」）
+   *
+   * 任一段抛错只 `log.error`（**带方法名**，否则「cron 在跑但某一段静默死了」不可查）
+   * 后继续下一段：三段各扫各的状态、各有各的谓词，一段的 DB 抖动不该让另外两段的
+   * 兜底一起停摆。这也让 cron 体永不 reject——`@nestjs/schedule` 不 await 回调，
+   * 逃出的 rejection 会走 `unhandledRejection` → `gracefulFatalShutdown`（整实例
+   * 退出），一次瞬态抖动不该杀死进程。
+   *
+   * ## 接线本身就修掉了一条死代码
+   *
+   * `agent_approvals` 的 `expired` 状态此前**没有任何生产者**（`expireStalePending`
+   * 的唯一调用者就是 `sweepStaleApprovals`，而它没有调用点）⇒
+   * `AgentApprovalsService` 里「expired 单可复活」那条分支在生产不可达。接上之后
+   * 它才第一次真正可达。
    */
   @Cron("0 */10 * * * *")
   async handleStaleRunningSweep(): Promise<void> {
     if (this.leaderGate && !this.leaderGate.isLeader) return;
-    try {
-      await this.sweepStaleRunning();
-    } catch (err) {
-      this.logger.error(
-        `Agent stale-running sweep failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    // 顺序即语义（见上）：审批段必须先于 waiting_input 兜底。名字写死成字面量键
+    // （不取 `fn.name`：`jest.spyOn` 换掉的是属性本身，取到的是 mock 的名字 ⇒
+    // 日志与断言都失去定位力）；名字必须进日志，否则「cron 在跑但某一段静默失效」
+    // （另两段正常，唯独审批单永远 pending）无从查起。
+    const sweeps: Record<string, () => Promise<unknown>> = {
+      sweepStaleRunning: () => this.sweepStaleRunning(),
+      sweepStaleApprovals: () => this.sweepStaleApprovals(),
+      sweepAbandonedWaitingInput: () => this.sweepAbandonedWaitingInput(),
+    };
+    for (const [name, sweep] of Object.entries(sweeps)) {
+      try {
+        await sweep();
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.error(`Agent sweep "${name}" failed: ${reason}`);
+      }
     }
   }
 

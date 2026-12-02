@@ -26,6 +26,7 @@ import * as path from "path";
 import {
   TaskExecution,
   ExecutionArtifact,
+  readBroadcastTargetIds,
 } from "../task/entities/task-execution.entity";
 // ARTIFACTS-INDEX-46: 产物元数据索引表（GET /artifacts 查询面）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
@@ -590,6 +591,25 @@ export class ArtifactsService {
   }
 
   /**
+   * correctness #3 根治（阶段 ⑤）：广播上传鉴权**最多试几个目标**。
+   *
+   * 为什么必须有上限：广播执行行没有 `executorAddress`（扇出 N 台，地址只能落
+   * 一个），唯一还能证明「这台执行器属于本次广播」的办法是拿它带来的令牌逐个
+   * 目标行比对（`validateExecutorToken` = 一次查库 + 一次 bcrypt，实测
+   * `bcrypt.compare(cost 12)` ≈ 187ms）。不设上限就会有两条真实故障：
+   *   ① **请求路径被拖死**：一次"令牌不对"的上传会放大成 N×187ms 的 CPU/线程池
+   *      占用（见 api-perf 审计 C1 的同款论证），而 `MAX_RUNNING_EXECUTION_IDS`
+   *      允许的单次广播扇出上限是 10000；
+   *   ② 攻击面：任何人拿一个**错**令牌打上传端点即可让服务端做满 N 次 bcrypt。
+   *
+   * 取 16 —— 与 `ExecutorService.MAX_CALLBACK_SECRET_CANDIDATES` 同一个量级
+   * （那处也是「按候选行逐个 bcrypt，靠候选数上限控成本」）。超限时**不猜**：
+   * fail-closed 403 + 明确的 `reason`，行为与修复前一致（此前广播行一律 403），
+   * 所以不是回归，而是"闸门开了一部分 + 剩余部分如实报错"。
+   */
+  private static readonly BROADCAST_UPLOAD_AUTH_MAX_TARGETS = 16;
+
+  /**
    * SEC-1 迁移开关：`EXECUTOR_ARTIFACT_ALLOW_SHARED_TOKEN`（默认 **false**）。
    *
    * 为什么需要它：共享令牌是**全机队单一密钥**、不携带"我是哪台执行器"的身份，
@@ -703,10 +723,75 @@ export class ArtifactsService {
       throw new AppError(ErrorCode.EXECUTOR_CREDENTIAL_INVALID);
     }
     if (!exec.executorAddress) {
+      // ── 渠道 2-b：**广播执行行**按目标集合鉴权（correctness #3 根治阶段 ⑤）──
+      //
+      // 广播行的 `executorAddress` 恒为空（一个执行行的地址只能落一个值，而
+      // 扇出目标是 N 台）⇒ 修复前它落到下面的 `executor_address_unbound`
+      // 分支，**恒 403**：广播任务永远无法上传产物（执行器侧静默失败，产物
+      // 丢失）。迁移 1790000000202 起扇出目标落在 `broadcastTargetIds`
+      // （`executors.id` 数组），于是可以回答「这台执行器的令牌是不是本次广播
+      // 的目标之一」：
+      //
+      //   逐个目标调 `validateExecutorToken(targetId, token)`（per-executor
+      //   哈希比对，命中即**这台执行器就是目标**）⇒ 放行；一个都不命中 ⇒ 403。
+      //
+      // 为什么不是"按地址校验任一行"（渠道 2 的 `validateTokenByAddressAnyRow`）：
+      // 广播行没有地址可给，而且**给了也不安全**——地址是执行器自报的，同址多行
+      // 并存（ADR-017 §5）时按地址校验只能证明"某台在该地址的机器"，不能证明
+      // "它是本次广播的目标"。目标集合是**服务端落库的事实**，判定强度更高。
+      //
+      // 为什么命中就直接 `return exec`（不做额外的 sha 校验前置）：
+      // `saveArtifact(execId, …)` 的其余校验（文件名白名单、大小、sha 一致性、
+      // 计数上限）与身份判定正交，调用方拿到 `exec` 后照旧执行。
+      const broadcastTargets = readBroadcastTargetIds(exec);
+      if (broadcastTargets.length > 0) {
+        if (
+          broadcastTargets.length >
+          ArtifactsService.BROADCAST_UPLOAD_AUTH_MAX_TARGETS
+        ) {
+          // 超上限**不猜**（成本闸，见该常量的头注）：fail-closed，且与修复前
+          // 的可观测行为一致（此前恒 403），只是多了一个可区分的 reason。
+          this.logger.warn(
+            `correctness #3: broadcast execution ${execId} declares ${broadcastTargets.length} targets — ` +
+              `above the ${ArtifactsService.BROADCAST_UPLOAD_AUTH_MAX_TARGETS} artifact-auth ceiling; ` +
+              `artifact upload stays fail-closed for this execution`,
+          );
+          throw new AppError(
+            ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN,
+            {
+              execId,
+              reason: "broadcast_target_scan_exceeded",
+              nextStep:
+                "该执行是广播执行且扇出目标数超过产物上传鉴权的候选上限，无法把令牌绑定到目标集合：请改由中台代传产物，或把广播扇出面收敛到上限以内",
+            },
+          );
+        }
+        for (const targetId of broadcastTargets) {
+          if (
+            await this.executorService.validateExecutorToken(targetId, token)
+          ) {
+            this.logger.debug(
+              `correctness #3: artifact upload for broadcast execution ${execId} authenticated as target executor ${targetId}`,
+            );
+            return exec;
+          }
+        }
+        // 令牌合法但不是本次广播的目标（或根本不是任何目标的令牌）⇒ 403。
+        // 刻意不复用 `executor_address_unbound` 的文案：那个文案让执行器去
+        // "重新注册回填地址"，而广播行**永远**不会有地址——照它排查是死路。
+        throw new AppError(ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN, {
+          execId,
+          reason: "broadcast_target_mismatch",
+          nextStep:
+            "该执行是广播执行（没有单个 executorAddress），且上传令牌不对应本次广播的任何目标执行器：请确认上传来自本次广播实际接单的执行器，或由中台代传产物",
+        });
+      }
       // SEC-1：没有 executorAddress 就无法把 per-executor 令牌绑定到具体执行器
       // 行——此时唯一还能通过的凭据是共享令牌，而它已被渠道 1 拒绝。fail-closed
       // 用 403 而非 401：令牌**形态**可能是合法的 per-executor 令牌，失败原因是
       // 执行行缺身份锚点（服务端状态 / 迁移面），调用方无从"改参重试"。
+      // 走到这里的是**没有目标集合**的执行行：单播但地址未回填（执行器还没再次
+      // 注册/心跳），或迁移前的存量广播行（`broadcastTargetIds` 为 NULL）。
       throw new AppError(ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN, {
         execId,
         reason: "executor_address_unbound",

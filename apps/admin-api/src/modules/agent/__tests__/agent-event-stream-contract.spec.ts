@@ -3,7 +3,10 @@
  * 级别：单测 + 真内存状态机 + 假 DB/Redis/res。断言实际写出的 SSE 帧与 accumulator 内容。
  */
 import type { Response } from "express";
-import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
+import {
+  AGENT_STREAM_SESSION_CACHE_LIMIT,
+  AgentEventStreamService,
+} from "../runtime/agent-event-stream.service";
 
 type Any = Record<string, any>;
 
@@ -472,5 +475,183 @@ describe("requestAbort winner semantics", () => {
     const result = await svc.requestAbort(SESSION_ID, "admin");
     expect(sessions.finish).not.toHaveBeenCalled();
     expect(result.aborted).toBe(false);
+  });
+});
+
+/**
+ * C8 回归：两张进程内会话表必须**有界**（accumulator / terminalKinds）。
+ *
+ * 断言的量级口径：按会话数上限（默认 512）+ 最近写入序淘汰；终态会话在 stream 收尾
+ * 时主动释放；模块销毁清空。淘汰只允许影响「内存快照」（token/reasoning 尾巴与
+ * active 提示这一层非持久状态），事件重放必须仍然 100% 走 agent_events 表。
+ */
+describe("AgentEventStreamService 进程内会话缓存有界（C8）", () => {
+  function sid(n: number): string {
+    return `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`;
+  }
+
+  function stubRelay(svc: AgentEventStreamService): Any[] {
+    const relayed: Any[] = [];
+    (svc as Any).relay = (payload: Any) => relayed.push(payload);
+    return relayed;
+  }
+
+  it("默认上限是导出的 512，便于测试与运维口径对齐", () => {
+    expect(AGENT_STREAM_SESSION_CACHE_LIMIT).toBe(512);
+  });
+
+  it("写 600 个会话后 accumulator 不超过 512，最旧被淘汰、最新保留", () => {
+    const { svc } = makeService([]);
+    for (let i = 0; i < 600; i += 1) {
+      svc.accumulator.append(sid(i), { type: "token_delta", text: `t${i}` });
+    }
+    expect(svc.accumulator.size).toBe(AGENT_STREAM_SESSION_CACHE_LIMIT);
+    // 插入序最早的 88 个会话被淘汰，尾部仍可续传。
+    expect(svc.accumulator.snapshot(sid(0))).toBeNull();
+    expect(svc.accumulator.snapshot(sid(87))).toBeNull();
+    expect(svc.accumulator.snapshot(sid(88))).toMatchObject({ content: "t88" });
+    expect(svc.accumulator.snapshot(sid(599))).toMatchObject({
+      content: "t599",
+    });
+  });
+
+  it("有本地订阅者的直播会话不被淘汰（淘汰只打已收尾的会话）", () => {
+    const { svc } = makeService([]);
+    (svc as Any).subscribers.add({
+      sessionId: SESSION_ID,
+      queue: [],
+      overflowed: false,
+      wake: jest.fn(),
+    });
+    svc.accumulator.append(
+      SESSION_ID,
+      { type: "token_delta", text: "直播" },
+      7,
+    );
+    for (let i = 0; i < 600; i += 1) {
+      svc.accumulator.append(sid(i), { type: "token_delta", text: `t${i}` });
+    }
+    expect(svc.accumulator.size).toBe(AGENT_STREAM_SESSION_CACHE_LIMIT);
+    expect(svc.accumulator.snapshot(SESSION_ID)).toMatchObject({
+      content: "直播",
+      lastSeq: 7,
+      active: true,
+    });
+  });
+
+  it("终态会话 stream 收尾时主动删除两张表里的 key", async () => {
+    const { svc } = makeService([]);
+    stubRelay(svc);
+    (svc as Any).sessions.findById = jest.fn(async () => ({
+      id: SESSION_ID,
+      status: "succeeded",
+    }));
+    svc.accumulator.append(SESSION_ID, { type: "token_delta", text: "尾" }, 9);
+    svc.publishDurableEvent(SESSION_ID, {
+      seq: 9,
+      kind: "session_finished",
+      payload: { status: "succeeded" },
+    });
+    expect(svc.hasTerminalEvent(SESSION_ID)).toBe(true);
+
+    const { res } = makeRes();
+    const ac = new AbortController();
+    ac.abort();
+    await svc.streamSession(SESSION_ID, { res, signal: ac.signal, fromSeq: 0 });
+
+    expect(svc.accumulator.snapshot(SESSION_ID)).toBeNull();
+    expect(svc.hasTerminalEvent(SESSION_ID)).toBe(false);
+    expect((svc as Any).terminalKinds.size).toBe(0);
+  });
+
+  it("运行中的会话收尾（客户端断开）不丢快照，mid-stream 刷新仍可续传", async () => {
+    const { svc } = makeService([]);
+    stubRelay(svc);
+    svc.accumulator.append(
+      SESSION_ID,
+      { type: "token_delta", text: "半句" },
+      2,
+    );
+    const { res } = makeRes();
+    const ac = new AbortController();
+    ac.abort();
+    await svc.streamSession(SESSION_ID, { res, signal: ac.signal, fromSeq: 0 });
+    expect(svc.accumulator.snapshot(SESSION_ID)).toMatchObject({
+      content: "半句",
+      lastSeq: 2,
+      active: true,
+    });
+  });
+
+  it("被淘汰会话的 replay 仍从 agent_events 表重建，内存未命中不伪造快照", async () => {
+    const rows = [
+      {
+        seq: 1,
+        kind: "step_appended",
+        payload: { role: "assistant", stepSeq: 1 },
+        createdAt: new Date(0).toISOString(),
+      },
+      {
+        seq: 2,
+        kind: "step_appended",
+        payload: { role: "assistant", stepSeq: 2 },
+        createdAt: new Date(0).toISOString(),
+      },
+    ];
+    const { svc, dataSource } = makeService(rows);
+    stubRelay(svc);
+    svc.accumulator.append(
+      SESSION_ID,
+      { type: "token_delta", text: "被淘汰" },
+      1,
+    );
+    for (let i = 0; i < 600; i += 1) {
+      svc.accumulator.append(sid(i), { type: "token_delta", text: "x" });
+    }
+    // 前提成立：该会话的内存快照确实已被淘汰。
+    expect(svc.accumulator.snapshot(SESSION_ID)).toBeNull();
+
+    const { res, writes } = makeRes();
+    const ac = new AbortController();
+    ac.abort();
+    await svc.streamSession(SESSION_ID, { res, signal: ac.signal, fromSeq: 0 });
+
+    expect(dataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "agent_events"'),
+      [SESSION_ID, 0, 5001],
+    );
+    const frames = parseFrames(writes);
+    expect(
+      frames.filter((f) => f.event === "event").map((f) => f.data.seq),
+    ).toEqual([1, 2]);
+    const synced = frames.find((f) => f.event === "synced");
+    expect(synced?.data).toMatchObject({
+      sessionId: SESSION_ID,
+      lastSeq: 2,
+      status: "running",
+      activeStream: false,
+    });
+    // 未命中内存时**不发** snapshot 字段：伪造空内容会把前端已显示的内容清空。
+    expect(synced?.data.snapshot).toBeUndefined();
+  });
+
+  it("onModuleDestroy 清空两张进程内表（含未终态的会话）", () => {
+    const { svc } = makeService([]);
+    stubRelay(svc);
+    svc.accumulator.append(SESSION_ID, { type: "token_delta", text: "x" });
+    svc.publishDurableEvent(SESSION_ID, {
+      seq: 3,
+      kind: "status_changed",
+      payload: { status: "failed" },
+    });
+    expect(svc.accumulator.size).toBe(1);
+    expect(svc.hasTerminalEvent(SESSION_ID)).toBe(true);
+
+    svc.onModuleDestroy();
+
+    expect(svc.accumulator.size).toBe(0);
+    expect(svc.hasTerminalEvent(SESSION_ID)).toBe(false);
+    expect((svc as Any).terminalKinds.size).toBe(0);
+    expect((svc as Any).steers.size).toBe(0);
   });
 });

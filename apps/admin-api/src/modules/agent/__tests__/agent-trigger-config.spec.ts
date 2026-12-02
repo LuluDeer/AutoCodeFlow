@@ -100,11 +100,7 @@ describe("AgentController · 定时巡检开关写面", () => {
 
   it("PUT cronEnabled=false → upsert 正确 payload + 审计 options，回 {ok:true}", async () => {
     const h = harness({ dbValue: "true" });
-    const out = await h.ctl.putTriggerConfig(
-      { cronEnabled: false },
-      user,
-      req,
-    );
+    const out = await h.ctl.putTriggerConfig({ cronEnabled: false }, user, req);
     expect(out).toEqual({ ok: true, cronEnabled: false });
     expect(h.systemConfig!.upsert).toHaveBeenCalledWith(
       {

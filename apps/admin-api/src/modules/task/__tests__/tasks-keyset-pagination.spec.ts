@@ -314,22 +314,23 @@ function makeTaskRepo(rowset: Row[]) {
         }),
         skip: jest.fn(() => qb),
         /**
-         * 取数（`getMany`）：**套游标过滤**。计数（`getCount`）：**不套游标**
-         * ——生产实现是在加游标谓词**之前**调 getCount。
+         * 把**当前这一刻 qb 上已装配的全部 WHERE** 落到内存表上：过滤项（对象
+         * `where`）+ 游标谓词（若它已经被 `andWhere` 挂上）。
          *
-         * ⚠️ 历史坑（本轮修）：旧 mock 只有 `getManyAndCount`，并在注释里写下
-         * 「真实的 COUNT 也不含游标谓词」。实测 typeorm 1.1.2 的
-         * `executeCountQuery` 只清 orderBy/groupBy/offset/limit/skip/take，
-         * **WHERE 原样保留**（SelectQueryBuilder.js:1856）——真实 COUNT 带着
-         * 游标条件，于是「共 N 条」越翻越小。mock 比生产"更正确"，把真缺陷
-         * 盖了整整一轮。现在两条语义分开实现，谁错谁红。
+         * 这是 `getMany` 与 `getCount` 的**共用**执行体，因为真实 typeorm 里两者
+         * 的差别只有"剥不剥排序/分页"：`executeCountQuery` 只清
+         * orderBy/groupBy/offset/limit/skip/take，**WHERE 原样保留**
+         * （typeorm 1.1.3 `SelectQueryBuilder.js:1863-1876` 实读）。
+         *
+         * ⚠️ 本轮修的 mock 保真（第二处，比下面 `getManyAndCount` 那条更隐蔽）：
+         * 旧 `countRows` 只按对象 `where` 计数、**恒不看游标谓词**，注释还写着
+         * 「生产实现是在加游标谓词之前调 getCount」——那是拿**当前实现**当语义。
+         * 后果：生产若改回「先 `andWhere(游标)` 再 `getCount`」（total 退化为
+         * 剩余条数、逐页递减），`total` 断言照样全绿——mock 比生产"更正确"
+         * （ADR-008 老坑）。现在两条查询共用同一份"按当前谓词求行集"的执行体，
+         * 计数器看到的谓词集合 = 调用那一刻 qb 上真实挂着的那一组，谁错谁红。
          */
-        countRows: () => rowset.filter((r) => matchesWhere(r, where)).length,
-        materializeRows: () => {
-          state.lastKeysetParams = cursorParams;
-          state.lastKeysetPredicate = predicate;
-          state.lastKeysetSelect = selected;
-          state.lastKeysetOrder = order;
+        applyAttachedWheres: (): Row[] => {
           let rows = rowset.filter((r) => matchesWhere(r, where));
           if (cursorParams) {
             // ⚠️ 关键：按**生产实际发出的 SQL 形态**执行对应语义，而不是永远用
@@ -361,6 +362,17 @@ function makeTaskRepo(rowset: Row[]) {
                 : [];
             }
           }
+          return rows;
+        },
+        countRows: () => qb.applyAttachedWheres().length,
+        materializeRows: () => {
+          state.lastKeysetParams = cursorParams;
+          state.lastKeysetPredicate = predicate;
+          state.lastKeysetSelect = selected;
+          state.lastKeysetOrder = order;
+          const rows = qb.applyAttachedWheres();
+          // 排序只影响行序（真实 SQL 的 ORDER BY 在 COUNT 里被剥掉，行序对
+          // total 无关），故只有取数这一支需要它。
           rows.sort(compareDesc);
           return rows;
         },

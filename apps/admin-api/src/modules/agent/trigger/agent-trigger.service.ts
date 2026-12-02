@@ -39,10 +39,7 @@ export const AGENT_TRIGGER_CRON_CONFIG_KEY = "agent.trigger.cronEnabled";
  * DB value → boolean 的唯一口径（service 的 tick 与 controller 的读面共用）。
  * 只认字面量 'false'/'true'（大小写/空白容错），其余一律回落 fallback。
  */
-export function parseCronEnabled(
-  raw: unknown,
-  fallback: boolean,
-): boolean {
+export function parseCronEnabled(raw: unknown, fallback: boolean): boolean {
   if (typeof raw === "string") {
     const s = raw.trim().toLowerCase();
     if (s === "false") return false;
@@ -438,7 +435,9 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
       this.config.get<boolean>(AGENT_TRIGGER_CRON_CONFIG_KEY) !== false;
     if (!this.systemConfig) return fallback;
     try {
-      const row = await this.systemConfig.findOne(AGENT_TRIGGER_CRON_CONFIG_KEY);
+      const row = await this.systemConfig.findOne(
+        AGENT_TRIGGER_CRON_CONFIG_KEY,
+      );
       return parseCronEnabled(row?.value, fallback);
     } catch {
       return fallback;

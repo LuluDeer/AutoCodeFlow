@@ -231,6 +231,18 @@ export class TaskProcessor extends WorkerHost {
         // 回调按非广播处理（与引入本列前逐字节一致）。
         executeMode: task.executeMode ?? null,
         isBroadcast: task.executeMode === "broadcast",
+        // correctness #3 根治（阶段 ②）：**新回合的目标集合必须由本回合重新写**。
+        //
+        // 为什么必须在这里重置：`FAILED` 是可 claim 态（BullMQ 重试 / 唤醒 sweep
+        // 都会把同一行重新 claim 成 RUNNING，见上方 claimable 注释）。上一回合
+        // 落下的 `broadcastTargetIds` 是**上一回合**的扇出目标——若沿用，sweep
+        // 会拿旧目标判「还活着」（旧执行器可能早就在跑别的任务，也可能已经被
+        // 回收），产物面会把旧目标当成合法的上传者。重置与 `attemptSeq` 自增在
+        // **同一条原子 UPDATE** 里，故不存在「世代已推进但目标集合还是旧的」的
+        // 中间态。
+        //
+        // 单播/未派发的行恒为 NULL（本列只承载广播目标集合）。
+        broadcastTargetIds: null,
       })
       .where("id = :id", { id: executionId })
       .andWhere("status IN (:...claimable)", {
@@ -256,6 +268,9 @@ export class TaskProcessor extends WorkerHost {
     // 与派发载荷都用得到，且与落库列逐值一致。
     exec.executeMode = task.executeMode ?? null;
     exec.isBroadcast = task.executeMode === "broadcast";
+    // 与 DB 的同一次 claim 同源：内存视图也清空（派发前它为 NULL；真正的目标集合
+    // 由 `dispatchBroadcast` 在扇出结果确定后赋值，见该方法的阶段 ② 注释）。
+    exec.broadcastTargetIds = null;
     // G3：本次 claim 的尝试世代。消费面（当前）＝结构化日志 + 内存视图；
     // 「随派发下传 / 回调回传」已闭合：派发载荷顶层 attemptSeq 由
     // executor.service 从本对象的 attemptSeq 读取，执行器原样回传后由
@@ -698,6 +713,17 @@ export class TaskProcessor extends WorkerHost {
           // 存量/广播行保持 NULL，回落地址匹配（与引入前逐字节一致）。
           ...(exec.executorId !== undefined
             ? { executorId: exec.executorId }
+            : {}),
+          // correctness #3 根治（阶段 ②）：**广播扇出目标集合**与派发结果同批
+          // 落库（`dispatchBroadcast` 通过入参引用赋值，只有真正接单的目标）。
+          //
+          // 条件写法与上面两列同款（`!== undefined`）：
+          //   · 单播行 / 派发失败行 / 超上限的广播行 → 字段未被赋值 → 不进 patch
+          //     → 保持 claim 时写入的 NULL（语义 = 未知/非广播目标）；
+          //   · 广播成功行 → 一次写入，且与 `result`（acceptedResults 快照）在同一
+          //     条 UPDATE 里 ⇒ 不会出现「目标集合已落库、result 未落库」的半截态。
+          ...(exec.broadcastTargetIds !== undefined
+            ? { broadcastTargetIds: exec.broadcastTargetIds }
             : {}),
           // FEAT-22 配套观测：dispatch 阶段解析的应用包/版本留痕（仅 zip 渠道
           // 会赋值；未赋值 = 字段 undefined = 不进 patch，存量列保持 NULL）。

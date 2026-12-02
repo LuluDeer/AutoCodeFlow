@@ -20,6 +20,8 @@ import { AuditService } from "../../audit/audit.service";
 import { NotificationService } from "../../notification/notification.service";
 // ARCH-33（ADR-016）：控制面 pull 通道的测试替身（默认 push）
 import { controlPlaneMocks } from "../../../common/testing/control-plane-mocks";
+// R1：findAll 走 QueryBuilder（列投影 + 可见性下推）——替身与对拍夹具见该文件。
+import { makeListRepository } from "./list-query-fixture";
 
 // R4/R1: deployFromGit spawns git and resolves the repo host — pin both so
 // the specs never touch the network or a real binary.
@@ -137,12 +139,10 @@ describe("ApplicationService", () => {
   describe("findAll", () => {
     it("should return applications ordered by createdAt DESC", async () => {
       const apps = [{ id: "1", name: "app1" }];
-      appRepo.find.mockResolvedValue(apps);
+      const fake = Object.assign(appRepo, makeListRepository(apps)).fake;
       const result = await service.findAll();
-      expect(result).toEqual(apps);
-      expect(appRepo.find).toHaveBeenCalledWith({
-        order: { createdAt: "DESC" },
-      });
+      expect(result.map((r) => r.id)).toEqual(["1"]);
+      expect(fake.lastQuery().orderBy).toEqual(["app.createdAt:DESC"]);
     });
   });
 
@@ -196,16 +196,15 @@ describe("ApplicationService", () => {
       expect(result.env.API_KEY).toBe("sk-very-secret");
     });
 
-    it("findAll applies the mask to every row", async () => {
+    it("findAll 的投影不含 env（列表不再搬 secret 列）", async () => {
       const rows = [
         { id: "1", name: "a", env: { SECRET_TOKEN: "abc" } },
         { id: "2", name: "b", env: { password: "hunter2", OTHER: "x" } },
       ];
-      appRepo.find.mockResolvedValue(rows);
+      const fake = Object.assign(appRepo, makeListRepository(rows)).fake;
       const result = await service.findAll();
-      expect(result[0].env.SECRET_TOKEN).toBe("***");
-      expect(result[1].env.password).toBe("***");
-      expect(result[1].env.OTHER).toBe("x");
+      expect(result[0].env).toBeUndefined();
+      expect(fake.lastQuery().projected).not.toContain("env");
     });
 
     it("apps with no env map are returned unchanged", async () => {

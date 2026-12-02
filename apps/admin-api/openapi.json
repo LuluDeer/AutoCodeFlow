@@ -1770,6 +1770,65 @@
         ],
         "type": "object"
       },
+      "AgentTriggerConfigDto": {
+        "properties": {
+          "cronEnabled": {
+            "description": "定时环境巡检开关",
+            "type": "boolean",
+            "x-i18n-en": "Scheduled environment inspection toggle"
+          }
+        },
+        "required": [
+          "cronEnabled"
+        ],
+        "type": "object"
+      },
+      "AgentTriggerConfigResponseDto": {
+        "properties": {
+          "cron": {
+            "description": "巡检 cron 表达式",
+            "type": "string",
+            "x-i18n-en": "Inspection cron expression"
+          },
+          "cronEnabled": {
+            "description": "当前生效的巡检开关",
+            "type": "boolean",
+            "x-i18n-en": "Currently effective inspection toggle"
+          },
+          "source": {
+            "description": "database=中台系统配置覆盖；environment=回落 .env",
+            "enum": [
+              "database",
+              "environment"
+            ],
+            "type": "string",
+            "x-i18n-en": "database = overridden by platform system config; environment = falls back to .env"
+          }
+        },
+        "required": [
+          "cronEnabled",
+          "source",
+          "cron"
+        ],
+        "type": "object"
+      },
+      "AgentTriggerConfigUpdateResponseDto": {
+        "properties": {
+          "cronEnabled": {
+            "description": "已持久化的巡检开关",
+            "type": "boolean",
+            "x-i18n-en": "Persisted inspection toggle"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "cronEnabled"
+        ],
+        "type": "object"
+      },
       "AiConfigResponseDto": {
         "properties": {
           "hasApiKey": {
@@ -6686,6 +6745,15 @@
             "description": "尝试世代：本执行行被 claim（认领并开始运行）过的次数，0 = 第一回合（存量行）。同一个执行可因重试/唤醒被重新 claim 成运行中；终态写入按本值做世代校验，迟到回合的结果不会覆盖新回合。",
             "type": "number",
             "x-i18n-en": "Attempt generation: how many times this execution row has been claimed (claimed and started). 0 = the first round (rows created before this column existed). The same execution may be claimed into running again by a retry or a wake-up; terminal writes are generation-checked against this value, so a result from a late round never overwrites a newer round."
+          },
+          "broadcastTargetIds": {
+            "description": "本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
           "createdAt": {
             "format": "date-time",
@@ -14019,6 +14087,15 @@
             "type": "number",
             "x-i18n-en": "Attempt generation: how many times this execution row has been claimed (claimed and started). 0 = the first round (rows created before this column existed). The same execution may be claimed into running again by a retry or a wake-up; terminal writes are generation-checked against this value, so a result from a late round never overwrites a newer round."
           },
+          "broadcastTargetIds": {
+            "description": "本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -18487,6 +18564,74 @@
         }
       }
     },
+    "/agent/trigger-config": {
+      "get": {
+        "operationId": "AgentController_getTriggerConfig",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTriggerConfigResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取定时环境巡检开关（中台优先 / env 兜底）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the scheduled environment inspection toggle (platform config first / env fallback)"
+        }
+      },
+      "put": {
+        "operationId": "AgentController_putTriggerConfig",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTriggerConfigDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTriggerConfigUpdateResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "设置定时环境巡检开关（写入中台系统配置）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Set the scheduled environment inspection toggle (writes to the platform system config)"
+        }
+      }
+    },
     "/ai/config": {
       "get": {
         "operationId": "AiController_getConfig",
@@ -21161,14 +21306,24 @@
             "x-i18n-en": "Filter by runtime (python/node/shell)"
           },
           {
-            "description": "按操作动作过滤（模糊匹配）",
+            "description": "按操作动作精确过滤（枚举值，走索引快路径）",
             "in": "query",
             "name": "action",
             "required": false,
             "schema": {
               "type": "string"
             },
-            "x-i18n-en": "Filter by action (fuzzy match)"
+            "x-i18n-en": "Filter by exact action (enum value; uses the index fast path)"
+          },
+          {
+            "description": "按操作动作子串过滤（走全表扫描，仅自由输入时使用）",
+            "in": "query",
+            "name": "actionLike",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by action substring (full-table scan; only for free-text input)"
           },
           {
             "description": "按资源类型精确过滤",
@@ -21370,14 +21525,24 @@
             "x-i18n-en": "Filter by runtime (python/node/shell)"
           },
           {
-            "description": "按操作动作过滤（模糊匹配）",
+            "description": "按操作动作精确过滤（枚举值，走索引快路径）",
             "in": "query",
             "name": "action",
             "required": false,
             "schema": {
               "type": "string"
             },
-            "x-i18n-en": "Filter by action (fuzzy match)"
+            "x-i18n-en": "Filter by exact action (enum value; uses the index fast path)"
+          },
+          {
+            "description": "按操作动作子串过滤（走全表扫描，仅自由输入时使用）",
+            "in": "query",
+            "name": "actionLike",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by action substring (full-table scan; only for free-text input)"
           },
           {
             "description": "按资源类型精确过滤",

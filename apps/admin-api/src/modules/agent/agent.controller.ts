@@ -324,7 +324,9 @@ export class AgentController {
       return { cronEnabled: fallback, source: "environment", cron };
     }
     try {
-      const row = await this.systemConfig.findOne(AGENT_TRIGGER_CRON_CONFIG_KEY);
+      const row = await this.systemConfig.findOne(
+        AGENT_TRIGGER_CRON_CONFIG_KEY,
+      );
       // 有键 → 以 DB 为准（value 非法时 parseCronEnabled 回落 fallback，但 source
       // 仍记 database——键确实存在，便于运维识别「中台写了个坏值」）。
       return {

@@ -221,14 +221,17 @@ describe("G2-风险 1 · 可见性没丢：list_executions 照旧显示 syntheti
       .columns.filter((c) => c.target === TaskExecution)
       .map((c) => c.propertyName);
 
-  it("④ 列表读投影包含 synthetic（排除表只排重型文本列，新列自动入选）", () => {
-    // 执行列表的列投影 = 实体列全集 − 重型文本排除表（execution-list-projection.ts）。
+  it("④ 列表读投影包含 synthetic（排除表只排重型列，新列自动入选）", () => {
+    // 执行列表的列投影 = 实体列全集 − 重型列排除表（execution-list-projection.ts）。
     // 若哪天有人把 synthetic 塞进排除表，用例红——那正是「为了修依赖判定而顺手
     // 把可见性也砍掉」的形态。
     const projected = projectExecutionListColumns(entityColumnNames());
     expect(projected).toContain("synthetic");
-    // 对照：重型文本列仍被排除（判据不是「恒真全集」）
+    // 对照：重型列仍被排除（判据不是「恒真全集」）。broadcastTargetIds 是
+    // correctness #3 新收的同档排除项（jsonb 最多 1000 个 id ≈ 37 KB/行）：
+    // 排除是**逐列**判定的，synthetic 这种小标量列照样入选。
     expect(projected).not.toContain("logs");
+    expect(projected).not.toContain("broadcastTargetIds");
   });
 
   it("④ getExecutions 的行集与 where 都不按 synthetic 过滤（合成行照旧返回）", async () => {

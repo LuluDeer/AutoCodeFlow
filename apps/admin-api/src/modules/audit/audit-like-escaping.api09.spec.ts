@@ -99,13 +99,17 @@ describe("API-09 契约：两个过滤共用同一转义（避免只修一处）
     expect(!fixed.includes("escapeLikePattern(")).toBe(false);
   });
 
-  it("action 与 username 两处都调用了 escapeLikePattern", () => {
-    // 1 处定义 + 2 处调用（action / username）
+  it("ILIKE 只留在两条真正的模糊路径上：actionLike 与 username", () => {
+    // 1 处定义 + 2 处调用（actionLike / username）——R6 之后 `action` 走等值，
+    // 等值比较里 `%`/`_` 本来就是字面量，故它**不再**经过转义。
     const calls = [...src.matchAll(/escapeLikePattern\(/g)].length;
     expect(calls).toBeGreaterThanOrEqual(3);
-    // 且两处调用分别在 action 与 username 的 ILIKE 上
-    expect(src).toMatch(/log\.action ILIKE :action/);
+    expect(src).toMatch(/log\.action ILIKE :actionLike/);
     expect(src).toMatch(/log\.username ILIKE :username/);
+    // R6：action 的等值快速路径（能吃 btree）必须存在……
+    expect(src).toMatch(/log\.action = :action/);
+    // ……且不能再有"不带 Like 的 :action ILIKE"（那就是回退到全表扫描）
+    expect(src).not.toMatch(/log\.action ILIKE :action(?!Like)/);
   });
 
   it("action 的旧白名单已移除（不再让中文/冒号吃 400）", () => {

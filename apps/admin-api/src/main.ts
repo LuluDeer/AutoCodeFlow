@@ -357,6 +357,10 @@ async function bootstrap() {
     origin: corsOriginValidator(allowedOrigins, isDevelopment),
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
     credentials: true,
+    // R1-2（2026-12-02）：跨域（VITE_API_URL_EXTERNAL 场景）下浏览器默认隐藏
+    // 自定义响应头，前端读不到列表截断信号 ⇒ 提示静默消失。显式 expose 后
+    // 同源/跨域两条路径行为一致；X-Trace-Id 同批补上（排障一直在用它）。
+    exposedHeaders: ["X-Result-Truncated", "X-Result-Limit", "X-Trace-Id"],
   });
 
   // OPS-03 / OBS3-07：Trace-Id 中间件在 AppModule 装配——它只做「生成/回显

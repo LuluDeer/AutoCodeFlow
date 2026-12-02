@@ -474,12 +474,27 @@ export class ExecutorPullService {
    *    探针**（控制器以 res 'close'/destroyed 实现）。断连后继续每 500ms RPOP
    *    到 waitMs 耗尽纯属浪费，且窗口末端弹出的任务投给死 socket 必然丢失、
    *    还把队列里本来能活到下一轮的载荷提前吞掉——每轮等待前探活，断连即退出。
+   *  - CORRECTNESS-5（2026-12-02 审计 P2）：`opts.wantCommands === false` 时
+   *    **整段跳过命令出队**——一次 RPOP 都不发，队列条数原样留给将来支持控制面
+   *    的版本。旧实现是「先 RPOP 命令、后由控制器判 wantCommands」，而控制器在
+   *    `wantCommands=false` 时整段不放进响应 ⇒ 协议降级（执行器版本回滚，protocol
+   *    < 2）后残留的 app-stop / app-uninstall / kill-execution 被**静默销毁**，
+   *    中台侧仍按「入队成功」记账（app_deployments 停在 DEPLOYING，Docker/目录
+   *    继续跑）。出队必须在门禁之后：这里用「不出队」实现，同 wantTask 的纪律。
+   *    跳过的条数用 **LLEN** 探测后落一条 `pull_commands_skipped` 日志（读长度
+   *    不消费），让「有命令送不出去」从静默变成可查。
    */
   async pullWork(
     executorId: string,
     waitMs: number,
     opts: {
       wantTask: boolean;
+      /**
+       * ARCH-33 协议门禁（CORRECTNESS-5）：false = 执行器不认 commands 字段，
+       * 命令队列一条都不许消费。**缺省 true**——既有调用方（`pull()`、控制器
+       * 之外的未来调用方、单测基线）语义逐字节不变。
+       */
+      wantCommands?: boolean;
       /** P3-1：连接存活探针。缺省（undefined）= 不感知断连（既有语义基线）。 */
       isConnected?: () => boolean;
     },
@@ -498,26 +513,33 @@ export class ExecutorPullService {
     const deadline = Date.now() + effectiveWaitMs;
     const taskKey = this.queueKey(executorId);
     const cmdKey = this.commandQueueKey(executorId);
+    // CORRECTNESS-5：门禁在**任何** RPOP 之前定型（见方法头注）。
+    const wantCommands = opts.wantCommands !== false;
+    // 两个通道都不允许时，本窗口内不可能取到任何东西——不挂连接空等到窗口
+    // 耗尽（执行器满载 + 协议不认命令的最旧组合，等待只会白占连接与 Redis）。
+    const nothingFetchable = !wantCommands && !opts.wantTask;
 
     let task: Record<string, unknown> | null = null;
     const commands: Record<string, unknown>[] = [];
 
     // 至少尝试取件一次，再判窗口耗尽（waitMs=0 = 立即取一次即返回）。
     while (true) {
-      while (commands.length < ExecutorPullService.MAX_COMMANDS_PER_PULL) {
-        // P1-3：Redis 瞬时故障（命令超时/连接重置）在本轮等价于"没有命令"，
-        // 不再让整个 pull 请求 500（那样这一轮连任务也拿不到）。
-        let raw: string | null;
-        try {
-          raw = await client.rpop(cmdKey);
-        } catch (err) {
-          if (!this.isTransientRedisError(err)) throw err;
-          this.warnTransient(`executor=${executorId} command pop`, err);
-          break;
+      if (wantCommands) {
+        while (commands.length < ExecutorPullService.MAX_COMMANDS_PER_PULL) {
+          // P1-3：Redis 瞬时故障（命令超时/连接重置）在本轮等价于"没有命令"，
+          // 不再让整个 pull 请求 500（那样这一轮连任务也拿不到）。
+          let raw: string | null;
+          try {
+            raw = await client.rpop(cmdKey);
+          } catch (err) {
+            if (!this.isTransientRedisError(err)) throw err;
+            this.warnTransient(`executor=${executorId} command pop`, err);
+            break;
+          }
+          if (!raw) break;
+          const parsed = await this.parseCommand(client, raw, executorId);
+          if (parsed) commands.push(parsed);
         }
-        if (!raw) break;
-        const parsed = await this.parseCommand(client, raw, executorId);
-        if (parsed) commands.push(parsed);
       }
 
       if (!task && opts.wantTask) {
@@ -531,6 +553,10 @@ export class ExecutorPullService {
       }
 
       if (task || commands.length > 0) break;
+      // CORRECTNESS-5：无可取内容（不取任务 + 不取命令）⇒ 立即返回，不进
+      // 500ms 等待。**只**在两个通道都关掉时成立：wantTask=true 时仍要长轮询
+      // 等任务（waitMs 空转语义不变），否则窗口形同虚设。
+      if (nothingFetchable) break;
       // P3-1：断连即停——不再 RPOP（弹出即丢），也不再进入 500ms 等待。
       // 探针异常按「连接还在」处理（fail-open：探针是优化，不该吞掉取件）。
       if (opts.isConnected && opts.isConnected() === false) break;
@@ -555,6 +581,25 @@ export class ExecutorPullService {
         if (depth > 0) {
           this.logger.warn(
             `Pull: executor ${executorId} reports no free slots but queue has ${depth} pending task(s) — possible executor capacity/ledger mismatch`,
+          );
+        }
+      } catch {
+        /* 纯观测路径，探测失败不影响取件 */
+      }
+    }
+
+    // CORRECTNESS-5（可观测性）：协议不支持控制面（wantCommands=false）却还有
+    // 残留命令时落一条 `pull_commands_skipped`——这不是"没有命令"，而是"有命令
+    // 但这一版执行器收不到"，是排查「stop/uninstall/kill 明明入队成功却从未
+    // 执行」的唯一线索（此前该状态完全静默：响应里连 commands 字段都没有）。
+    // 用 LLEN 只读长度，**绝不消费**（消费即销毁，见方法头注）。探测失败静默
+    // ——纯观测，不应影响取件结果。
+    if (!wantCommands) {
+      try {
+        const skipped = await client.llen(cmdKey);
+        if (skipped > 0) {
+          this.logger.warn(
+            `Pull: executor ${executorId} cannot receive control-plane commands (protocol does not support the commands field) — pull_commands_skipped=${skipped} command(s) left in ${cmdKey}, not consumed (they stay until the command TTL expires and are deliverable by a later protocol-compatible pull)`,
           );
         }
       } catch {

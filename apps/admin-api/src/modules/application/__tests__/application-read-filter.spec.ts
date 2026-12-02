@@ -3,7 +3,13 @@ import { ApplicationController } from "../application.controller";
 import { ExecutorBindingService } from "../../executor/executor-binding.service";
 import { UserRole } from "../../users/entities/user.entity";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { DEFAULT_PROJECT_ID } from "../../project/project.entity";
+import {
+  AppRow,
+  DeploymentRow,
+  appEntityMetadata,
+  makeQueryBuilderFake,
+  newRecorder,
+} from "./list-query-fixture";
 
 /**
  * Round6：applications 读面按绑定设备收口的内存替身测试（不连真 PG）。
@@ -15,9 +21,6 @@ import { DEFAULT_PROJECT_ID } from "../../project/project.entity";
  */
 const ADMIN = { id: 1, role: UserRole.ADMIN } as any;
 const USER = { id: 7, role: UserRole.USER } as any;
-
-type AppRow = { id: string; name: string; projectId?: string | null };
-type DeploymentRow = { applicationId: string; executorId: string | null };
 
 const APPS: AppRow[] = [
   { id: "own", name: "own-app", projectId: "P1" },
@@ -33,26 +36,27 @@ const DEPLOYMENTS: DeploymentRow[] = [
   { applicationId: "orphan", executorId: null },
 ];
 
-const makeAppRepo = (apps: AppRow[]) => ({
-  find: jest.fn(async (opts?: { where?: Record<string, unknown> }) => {
-    let rows = apps.map((a) => ({ ...a }));
-    const w = opts?.where;
-    if (w?.projectId) {
-      if (typeof w.projectId === "string") {
-        rows = rows.filter((a) => a.projectId === w.projectId);
-      } else if ((w.projectId as { type?: string }).type === "or") {
-        // "default" ⇒ Or(IsNull(), In([DEFAULT_PROJECT_ID]))
-        rows = rows.filter(
-          (a) => a.projectId == null || a.projectId === DEFAULT_PROJECT_ID,
-        );
-      }
-    }
-    return rows;
-  }),
-  findOne: jest.fn(async ({ where }: { where: { id: string } }) => {
-    return apps.find((a) => a.id === where.id) ?? null;
-  }),
-});
+/**
+ * R1 之后的读面实现是「一条查询 + 可见性下推 SQL」，替身因此改为 QB 形态：
+ * `list-query-fixture` 会逐条核对生产代码发出的谓词形态再按同一语义求值
+ * （未识别的 SQL 直接抛错，不会静默放行）。deploymentRepo.find 保留 jest.fn
+ * 专门用来钉「部署表**不再**被整表读」。
+ */
+const makeAppRepo = (apps: AppRow[], deployments: DeploymentRow[]) => {
+  const fake = makeQueryBuilderFake({
+    apps,
+    deployments,
+    recorder: newRecorder(),
+  });
+  return {
+    metadata: appEntityMetadata,
+    createQueryBuilder: jest.fn(() => fake.createQueryBuilder()),
+    find: jest.fn(async () => apps.map((a) => ({ ...a }))),
+    findOne: jest.fn(async ({ where }: { where: { id: string } }) => {
+      return apps.find((a) => a.id === where.id) ?? null;
+    }),
+  };
+};
 
 const makeDeploymentRepo = (rows: DeploymentRow[]) => ({
   find: jest.fn(async () => rows.map((r) => ({ ...r }))),
@@ -66,7 +70,7 @@ function build(opts?: {
   const apps = opts?.apps ?? APPS;
   const deployments = opts?.deployments ?? DEPLOYMENTS;
   const bound = opts?.bound ?? ["dev-me"];
-  const appRepo = makeAppRepo(apps);
+  const appRepo = makeAppRepo(apps, deployments);
   const deploymentRepo = makeDeploymentRepo(deployments);
   const bindings = {
     // 两个方法都给：listBoundExecutorIds 在生产复用 listUserExecutors，
@@ -196,7 +200,7 @@ describe("Round6 applications 读面按绑定设备过滤", () => {
   it("⑪ 绑定服务缺席时退化为空绑定：普通用户只看见无部署公共应用，ADMIN 不受影响", async () => {
     // 用一个没有 bindings 的新实例模拟存量装配（构造尾参省略）
     const noBindings = new ApplicationService(
-      makeAppRepo(APPS) as any,
+      makeAppRepo(APPS, DEPLOYMENTS) as any,
       { get: jest.fn() } as any,
       { analyzeAppHealth: jest.fn() } as any,
       makeDeploymentRepo(DEPLOYMENTS) as any,
@@ -213,8 +217,14 @@ describe("Round6 applications 读面按绑定设备过滤", () => {
   });
 
   it("⑫ controller 现有调用方签名兼容：不传 user 时透传 undefined，传 user 时原样透传", async () => {
+    // R1-2：controller 改调 findAllWithTruncation（把截断事实写进响应头，
+    // 响应体仍是裸数组）。签名兼容断言随之锚定到该方法：无 user ⇒ 只传
+    // projectId，有 user ⇒ (projectId, user) 原样透传。
     const svcStub = {
       findAll: jest.fn().mockResolvedValue([]),
+      findAllWithTruncation: jest
+        .fn()
+        .mockResolvedValue({ rows: [], truncated: false, limit: 500 }),
       findById: jest.fn().mockResolvedValue({ id: "x" }),
     };
     const controller = new ApplicationController(
@@ -223,9 +233,9 @@ describe("Round6 applications 读面按绑定设备过滤", () => {
       { get: jest.fn() } as any,
     );
     await controller.findAll("P1");
-    expect(svcStub.findAll).toHaveBeenCalledWith("P1");
+    expect(svcStub.findAllWithTruncation).toHaveBeenCalledWith("P1");
     await controller.findAll("P1", ADMIN);
-    expect(svcStub.findAll).toHaveBeenCalledWith("P1", ADMIN);
+    expect(svcStub.findAllWithTruncation).toHaveBeenCalledWith("P1", ADMIN);
     await controller.findById("id-1");
     expect(svcStub.findById).toHaveBeenCalledWith("id-1");
     await controller.findById("id-1", USER);

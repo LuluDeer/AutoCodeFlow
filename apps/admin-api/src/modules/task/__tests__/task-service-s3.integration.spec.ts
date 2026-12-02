@@ -437,13 +437,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["m2", "m3"], totalLines: 4, hasMore: false },
       });
-    // The append path reads back the page-0 object before uploading page 1.
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(
-        Readable.from([gzipSync(Buffer.from("m0\nm1", "utf-8"))]),
-      ),
-    );
-
     await service.handleCallback([
       {
         executionId: "e-s3-multi",
@@ -453,12 +446,13 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       },
     ]);
 
-    // Two uploads; the second must contain pages 0+1 concatenated.
-    expect(minioClient.putObject).toHaveBeenCalledTimes(2);
-    const firstBody = minioClient.putObject.mock.calls[0][2] as Buffer;
-    const secondBody = minioClient.putObject.mock.calls[1][2] as Buffer;
-    expect(gunzipSync(firstBody).toString("utf-8")).toBe("m0\nm1");
-    expect(gunzipSync(secondBody).toString("utf-8")).toBe("m0\nm1\nm2\nm3");
+    // C3：两页在进程内累积，落盘只有**一次** PUT，内容是两页拼接。改前是
+    // 两次 PUT（第 2 页要「读回整对象 → 拼接 → 整段重压」⇒ O(P²) 写放大）；
+    // 累积路径不读回既有对象，故这里也不该出现 getObject。
+    expect(minioClient.putObject).toHaveBeenCalledTimes(1);
+    expect(minioClient.getObject).not.toHaveBeenCalled();
+    const onlyBody = minioClient.putObject.mock.calls[0][2] as Buffer;
+    expect(gunzipSync(onlyBody).toString("utf-8")).toBe("m0\nm1\nm2\nm3");
     // Page 0 replaced; pages 1+ must not clear anything mid-backfill.
     expect(logLineRepo.delete).toHaveBeenCalledTimes(1);
     expect(execRepo.update).toHaveBeenLastCalledWith("e-s3-multi", {
@@ -473,8 +467,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
   // 但事件循环不再被占死。反证：把 put() 改回 gzipSync，本例立刻红。
   it("rt-2: multi-page backfill compresses asynchronously (gzipSync never called)", async () => {
     const zlib = jest.requireActual<typeof import("node:zlib")>("node:zlib");
-    // fixture 必须在装 spy 之前压好，否则会把自己算进「同步调用」。
-    const page0Gz = zlib.gzipSync(Buffer.from("p0-0\np0-1", "utf-8"));
 
     const exec = {
       id: "e-s3-async",
@@ -491,10 +483,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["p1-0", "p1-1"], totalLines: 4, hasMore: false },
       });
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(Readable.from([page0Gz])),
-    );
-
     const syncSpy = jest.spyOn(zlib, "gzipSync");
     try {
       await service.handleCallback([
@@ -505,13 +493,14 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
           logs: "...[truncated, total 50000 chars]...",
         },
       ]);
-      // 两页 = 两次上传（第 2 页是「读回整对象 + 拼接 + 整段重压」的 append）
-      expect(minioClient.putObject).toHaveBeenCalledTimes(2);
-      // 两次压缩都走异步版：同步 API 一次都没被触碰。
+      // C3：两页累积后只压缩一次、只上传一次（改前每页各一次，且第 2 页要
+      // 先读回整对象 ⇒ 两次压缩 + 两次 PUT）。
+      expect(minioClient.putObject).toHaveBeenCalledTimes(1);
+      // 这次压缩走异步版：同步 API 一次都没被触碰。
       expect(syncSpy).not.toHaveBeenCalled();
       // 内容语义不变（异步压缩的字节与同步版一致）。
-      const secondBody = minioClient.putObject.mock.calls[1][2] as Buffer;
-      expect(gunzipSync(secondBody).toString("utf-8")).toBe(
+      const onlyBody = minioClient.putObject.mock.calls[0][2] as Buffer;
+      expect(gunzipSync(onlyBody).toString("utf-8")).toBe(
         "p0-0\np0-1\np1-0\np1-1",
       );
     } finally {
@@ -563,15 +552,10 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["m2", "m3"], totalLines: 4, hasMore: false },
       });
-    // page-1 的 append 先读回 page-0 对象，随后 put 失败
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(
-        Readable.from([gzipSync(Buffer.from("m0\nm1", "utf-8"))]),
-      ),
-    );
-    minioClient.putObject
-      .mockResolvedValueOnce(undefined) // page-0 成功上 S3
-      .mockRejectedValueOnce(new Error("ECONNREFUSED")); // page-1 失败
+    // C3：两页都在内存里，唯一的 PUT 失败 ⇒ 整段（前页 + 本页）回退 DB。
+    // 改前是 page-0 上 S3 成功、page-1 的读-改-写失败 ⇒ 回退时要把读回的
+    // 既有内容并入；现在内容本来就在内存里，并集语义相同（m0..m3 全量）。
+    minioClient.putObject.mockRejectedValueOnce(new Error("ECONNREFUSED"));
 
     await service.handleCallback([
       {

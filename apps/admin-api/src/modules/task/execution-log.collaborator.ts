@@ -7,7 +7,7 @@ import { ExecutionLogLine } from "./entities/execution-log-line.entity";
 import { TaskExecution } from "./entities/task-execution.entity";
 import { levelOfLine } from "./log-level.util";
 import { AppError } from "../../common/errors/app-error";
-import { S3LogStorage } from "./log-storage/s3-log-storage";
+import { MAX_LOG_BYTES, S3LogStorage } from "./log-storage/s3-log-storage";
 
 /**
  * T2-B4 第三刀：**执行日志读面与写入**协作者。
@@ -58,24 +58,183 @@ import { S3LogStorage } from "./log-storage/s3-log-storage";
  */
 
 /**
+ * 按**字节**封顶的 LRU（命中刷新顺序）。
+ *
+ * C3（`docs/audit/optimization-2026-12-01/api-perf.md`）：进程内日志缓存此前
+ * 按**条数**封顶（64 条），病态上限 = 64 × 单对象最大体积（≈6.4 GB）——条数
+ * 不是体积，等于没有帽。改成按字节封顶后，病态峰值就是 `maxBytes` 本身。
+ */
+export class ByteBoundedLruCache<V> {
+  private readonly entries = new Map<string, { value: V; bytes: number }>();
+  private totalBytes = 0;
+
+  constructor(
+    private readonly maxBytes: number,
+    private readonly measure: (value: V) => number,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** 当前占用字节（与 `maxBytes` 同单位）。 */
+  get bytes(): number {
+    return this.totalBytes;
+  }
+
+  get(key: string): V | undefined {
+    const hit = this.entries.get(key);
+    if (!hit) return undefined;
+    // LRU：读命刷新顺序（Map 的插入序即淘汰序）⇒ 删后重插
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    return hit.value;
+  }
+
+  /** `bytes` 可显式给出，避免调用方已经算过体积时再扫一遍大字符串。 */
+  set(key: string, value: V, bytes?: number): void {
+    const prev = this.entries.get(key);
+    if (prev) {
+      this.entries.delete(key);
+      this.totalBytes -= prev.bytes;
+    }
+    const size = bytes ?? this.measure(value);
+    this.entries.set(key, { value, bytes: size });
+    this.totalBytes += size;
+    while (this.totalBytes > this.maxBytes) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done) break;
+      const victim = this.entries.get(oldest.value);
+      this.entries.delete(oldest.value);
+      if (victim) this.totalBytes -= victim.bytes;
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.totalBytes = 0;
+  }
+}
+
+/**
  * LOG-HARDEN：S3 append 的「已知前页内容」进程内兜底缓存。
  *
  * 多页回填的 append 路径是「读旧对象 → 拼新页 → put」：一旦 s3GetExistingLog
  * 瞬时失败返回 null，旧实现会把 content 退化成本页并 put ⇒ 前几页被整页覆盖
  * 且零痕迹。缓存只记住本进程上一次成功 put/replace 的完整内容，作为读失败时
- * 的第二事实源；有帽，避免长跑进程按 executionId 无界增长。
+ * 的第二事实源。
+ *
+ * C3：封顶从「64 条」改为**按字节 LRU**（`S3_LOG_CONTENT_CACHE_MAX_BYTES`，
+ * 默认 256 MiB）。单条内容本身 ≤ `MAX_LOG_BYTES`（100 MiB，背填循环的帽），
+ * 所以正常路径不会被自己的条目挤掉；只有并发背填很多 execution 时才淘汰。
  */
-const S3_LOG_CONTENT_CACHE = new Map<string, string>();
-const S3_LOG_CACHE_MAX_ENTRIES = 64;
+export const S3_LOG_CONTENT_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 
-function rememberS3Content(executionId: string, content: string): void {
-  S3_LOG_CONTENT_CACHE.delete(executionId);
-  S3_LOG_CONTENT_CACHE.set(executionId, content);
-  while (S3_LOG_CONTENT_CACHE.size > S3_LOG_CACHE_MAX_ENTRIES) {
-    const oldest = S3_LOG_CONTENT_CACHE.keys().next();
-    if (oldest.done) break;
-    S3_LOG_CONTENT_CACHE.delete(oldest.value);
-  }
+const S3_LOG_CONTENT_CACHE = new ByteBoundedLruCache<string>(
+  S3_LOG_CONTENT_CACHE_MAX_BYTES,
+  (content) => Buffer.byteLength(content, "utf8"),
+);
+
+function rememberS3Content(
+  executionId: string,
+  content: string,
+  bytes?: number,
+): void {
+  S3_LOG_CONTENT_CACHE.set(executionId, content, bytes);
+}
+
+/**
+ * C3：一次背填的**进程内累积器**。
+ *
+ * ## 为什么需要它
+ *
+ * 全量背填按页追加（`MAX_PAGES=200` / `PAGE_LIMIT=2000`）。改前每页都
+ * `storeLogLines(..., {append:true})`，而 S3 模式的 append 是
+ * 「GET 同一对象 → 内存拼接 → gzip → PUT 同一 key」⇒ 第 P 页要重传前 P 页
+ * 全部内容，累计写入量 ∝ P²/2（100 页 ≈ 100× 放大，作者注释已自陈 O(P²)）。
+ *
+ * 过渡解（审计报告方案 2）：本次背填的累计字节留在内存（单 execution 受
+ * `MAX_LOG_BYTES` 帽约束），**最后一次 PUT 全量** ⇒ 写入量 O(P)、PUT 次数 1。
+ * 结构性解（每页独立对象 + manifest）不在本轮：它会改对象键语义，进而要改
+ * 读面、保留期清理与既有集成用例（见下方兼容矩阵）。
+ *
+ * ## 兼容矩阵（对象布局**未变**，这是本解的取舍核心）
+ *
+ * | 面 | 是否需要改 | 说明 |
+ * |---|---|---|
+ * | 写面 `storeLogLines` | 改（本文件） | `session` 令牌存在时只累积，不 PUT |
+ * | 背填循环 `backfillLogPages` | 改（本文件） | begin → 逐页 append → flush 一次 PUT |
+ * | 读面 `execution-log-read.collaborator.ts`（REST/SSE 两处 S3 分支） | **零改动** | 仍按 `exec.logObjectKey` 单对象 `getStream()` 顺序解压 → 分页/续传 |
+ * | 保留期清理 `s3-log-object-retention.service.ts` | **零改动** | 仍按 `logObjectKey` 单值 `remove()` + 守卫清指针 |
+ * | 旧对象（改前写入的单对象） | **仍可读** | 键、gzip 格式、明文按 `\n` 分行三者均未变 |
+ * | 日志行格式 / 分页契约 | **零改动** | 行号仍是 0-based 绝对行号，`fromLine`/`nextCursor` 语义不变 |
+ *
+ * 若将来真要做「每页独立对象 + manifest」，必须同时改：读面（按 manifest
+ * 顺序拼接多对象）、保留期清理（删 manifest 及其全部 shard）、以及
+ * `logObjectKey` 的取值语义（单值列改为 manifest 键）——三者缺一即产生
+ * 「读不全」或「删不净」。
+ *
+ * ## 并发竞态（同一 execution 的两次背填）
+ *
+ * 累积器按 `executionId` 唯一，`beginLogBackfill` 用**单调令牌**抢占：新会话
+ * 递增令牌并替换累积器，旧会话此后每一页都拿到 `superseded` ⇒ **整页丢弃**
+ * （不写 S3、不写 DB），`flushLogBackfill` 也返回 `superseded`。
+ * ⇒ 同一对象永远只被一个会话写过，**不会出现两页交错拼接的混杂对象**；
+ * 代价是旧会话的已累计内容被丢弃——两次背填抓的是执行器上同一份全量日志，
+ * 后者是前者的超集，故最终内容正确（幂等）。
+ */
+export interface LogBackfillAccumulator {
+  executionId: string;
+  /** 会话令牌（单调递增，用于抢占与「旧会话作废」判定）。 */
+  token: number;
+  lines: string[];
+  bytes: number;
+  /** 已被单 execution 帽或进程预算挤出 ⇒ 后续页走老路径（读 S3 续写）。 */
+  released: boolean;
+}
+
+/** 背填累积器的**进程级**总字节预算，默认 256 MiB（跨 execution 求和）。 */
+export const LOG_BACKFILL_ACCUMULATOR_BUDGET_BYTES = 256 * 1024 * 1024;
+/** 单次背填最多翻多少页（40 万行上限，与改前 `MAX_PAGES` 一致）。 */
+export const LOG_BACKFILL_MAX_PAGES = 200;
+/** 每页请求行数（与改前 `PAGE_LIMIT` 一致；执行器可返回更小的页）。 */
+export const LOG_BACKFILL_PAGE_LINES = 2000;
+
+const BACKFILL_ACCUMULATORS = new Map<string, LogBackfillAccumulator>();
+let backfillEpoch = 0;
+let accumulatorBytes = 0;
+
+/** 背填一页的取数回调（出站 HTTP 留在 Facade：token/SSRF 属执行器调用面）。 */
+export interface LogBackfillPage {
+  lines: string[];
+  /** 执行器自报的总行数；缺失/非正 ⇒ 以「本页不足一页」收口。 */
+  totalLines: number | null;
+}
+
+/** 一次背填的结局（供 Facade 打日志/判定成败）。 */
+export interface LogBackfillOutcome {
+  /** 已持久化（或已累积待 flush）的行数。 */
+  persisted: number;
+  /** 收口原因：页耗尽 / 页数上限 / 字节上限 / 首页为空。 */
+  stop: "exhausted" | "page-cap" | "byte-cap" | "empty";
+}
+
+/** `flushLogBackfill` 的落盘结局。 */
+export type LogBackfillFlushResult = "s3" | "db" | "empty" | "superseded";
+
+/** 一页明文（含行间 `\n`）的字节数，用于帽与预算记账。 */
+function linesBytes(lines: string[]): number {
+  let bytes = 0;
+  for (const line of lines) bytes += Buffer.byteLength(line, "utf8") + 1;
+  return bytes;
+}
+
+/** 测试隔离：清空两个进程内缓存（模块级状态跨用例共享）。 */
+export function __resetLogStorageCachesForTest(): void {
+  S3_LOG_CONTENT_CACHE.clear();
+  BACKFILL_ACCUMULATORS.clear();
+  accumulatorBytes = 0;
+  backfillEpoch = 0;
 }
 
 /** 注入回调面（**窄签名**）。 */
@@ -117,7 +276,7 @@ export interface ExecutionLogDeps {
     executionId: string,
     logs: string | string[],
     startLineNumber?: number,
-    opts?: { append?: boolean },
+    opts?: { append?: boolean; session?: number },
   ) => Promise<void>;
   /** 是否已有实时流式日志行（**Facade 的同名转发方法**——同样被赋值式覆写）。 */
   hasStreamedLogLines: (executionId: string) => Promise<boolean>;
@@ -161,11 +320,23 @@ export class ExecutionLog {
     executionId: string,
     logs: string | string[],
     startLineNumber = 0,
-    opts: { append?: boolean } = {},
+    opts: { append?: boolean; session?: number } = {},
   ): Promise<void> {
     const lines = typeof logs === "string" ? logs.split("\n") : logs;
     const append = opts.append === true;
     const s3 = this.deps.resolveS3Storage();
+    // C3：背填会话存在时**只累积、不落盘**（本次背填的最后一次 flush 全量 PUT）。
+    // 累积器已被挤出/超帽 ⇒ `legacy`，本页照旧走下面的读-改-写路径（内容完整，
+    // 只是这一页多一次 GET），因此降级不会丢行。
+    if (s3 && opts.session !== undefined) {
+      const deferred = await this.deferBackfillPage(
+        s3,
+        executionId,
+        opts.session,
+        lines,
+      );
+      if (deferred !== "legacy") return;
+    }
     // BUG-06 修复：S3 失败回退时的内容并集与指针收回。
     // existing 在 try 外声明——append 模式在 put 前读取的既有内容是回退
     // 路径唯一能拿到的"此前页面"，put 失败后必须并入 DB 回退，否则：
@@ -225,10 +396,40 @@ export class ExecutionLog {
         : lines;
     const fallbackReplace = !append || mergeExisting;
     const fallbackStart = mergeExisting ? 0 : startLineNumber;
-    const entities = fallbackLines.map((content, i) =>
+    await this.writeDbLogLines(
+      executionId,
+      fallbackLines,
+      fallbackStart,
+      fallbackReplace,
+    );
+    if (s3Failed) {
+      // 事务成功后收回指针（顺序不可换：先改指针再写行会闪出"无行可读"窗口）
+      await this.deps.execRepo.update(executionId, {
+        logStorage: "db",
+        logObjectKey: null,
+      });
+    }
+  }
+
+  /**
+   * DB 侧落行（唯一的事务体）：replace 先删后插，append 只插；每 500 行一批。
+   *
+   * 抽成私有方法而不是在调用点各写一份：C3 之后有**三个**调用方
+   * （`storeLogLines` 的回退、`flushAccumulator` 的回退、`flushLogBackfill`
+   * 的「配置中途关掉 S3」分支），三份复制会漂移；同时保证
+   * `dataSource.transaction` 的调用点仍只有 **2 处**（本方法 + `appendLogChunk`），
+   * 既有结构断言（`execution-log.collaborator.spec.ts` ⑤）仍然成立。
+   */
+  private async writeDbLogLines(
+    executionId: string,
+    lines: string[],
+    startLineNumber: number,
+    replace: boolean,
+  ): Promise<void> {
+    const entities = lines.map((content, i) =>
       this.deps.logLineRepo.create({
         executionId,
-        lineNumber: fallbackStart + i,
+        lineNumber: startLineNumber + i,
         content,
         // OBS-03: 每行推断级别落库（levelOfLine 纯文本推断——执行器侧
         // stdout/stderr 已合流，回调不带流来源，无更强信号可用）；
@@ -238,19 +439,294 @@ export class ExecutionLog {
     );
     const CHUNK = 500;
     await this.deps.dataSource.transaction(async (manager) => {
-      if (fallbackReplace) {
+      if (replace) {
         await manager.delete(ExecutionLogLine, { executionId });
       }
       for (let i = 0; i < entities.length; i += CHUNK) {
         await manager.save(ExecutionLogLine, entities.slice(i, i + CHUNK));
       }
     });
-    if (s3Failed) {
-      // 事务成功后收回指针（顺序不可换：先改指针再写行会闪出"无行可读"窗口）
+  }
+
+  /**
+   * C3：背填累积器的进程级总字节预算（按 `ExecutionLog` 类覆盖，测试可注入
+   * 小预算以验证淘汰路径）。
+   */
+  static backfillAccumulatorBudgetBytes = LOG_BACKFILL_ACCUMULATOR_BUDGET_BYTES;
+
+  /**
+   * C3：开启一次全量背填会话。
+   *
+   * 返回**会话令牌**；`null` = S3 未启用 ⇒ 调用方不要传 `session`，逐页
+   * `storeLogLines` 直接落 DB（DB 路径本来就是 O(P) 的批量插入，无写放大）。
+   *
+   * 同一 execution 已有在途会话时**抢占**：旧令牌即刻作废（其后续页
+   * 全部 `superseded` 丢弃），避免两个背填交错拼进同一对象。
+   */
+  beginLogBackfill(executionId: string): number | null {
+    if (!this.deps.resolveS3Storage()) return null;
+    const prev = BACKFILL_ACCUMULATORS.get(executionId);
+    if (prev) {
+      accumulatorBytes = Math.max(0, accumulatorBytes - prev.bytes);
+      prev.lines = [];
+      prev.released = true;
+    }
+    const token = ++backfillEpoch;
+    BACKFILL_ACCUMULATORS.set(executionId, {
+      executionId,
+      token,
+      lines: [],
+      bytes: 0,
+      released: false,
+    });
+    return token;
+  }
+
+  /**
+   * C3：**背填分页循环**（从 Facade 的 `backfillFullLogsFromExecutor` 搬来）。
+   *
+   * 搬进来的理由：一页一页写对象的写放大只在「S3 是否启用 / 对象键 / 读取面
+   * 帽」这组事实上才有意义，而这组事实的唯一 owner 是本协作者；出站 HTTP
+   * （执行器 token / SSRF 守卫 / axios 配置）仍留在 Facade，用 `fetchPage`
+   * 回调注入。Facade 的 private 方法名不变 ⇒ 既有 `jest.spyOn` 覆盖不变。
+   *
+   * 语义与改前逐条对齐：
+   *   · 页 0 replace、后续页 append（`storeLogLines` 的行号重编号不变）；
+   *   · 页数帽 200、每页 2000 行、累计明文超 `MAX_LOG_BYTES` 即停（改前同帽）；
+   *   · 首次取到空页 / `totalLines` 缺失 / 已取满 ⇒ 正常收口；
+   *   · 任一步抛错 ⇒ 释放累积器（不留半截内存）后**原样抛出**（Facade 的
+   *     catch 决定「保留截断回调日志」的旧语义）。
+   */
+  async backfillLogPages(
+    executionId: string,
+    fetchPage: (fromLine: number, limit: number) => Promise<LogBackfillPage>,
+  ): Promise<LogBackfillOutcome> {
+    // ALLOW: 背填令牌只在本协作者内流转，Facade 不持有该状态，故直接调用
+    const token = this.beginLogBackfill(executionId);
+    let fromLine = 0;
+    let persisted = 0;
+    let totalBytes = 0;
+    let stop: LogBackfillOutcome["stop"] = "exhausted";
+    try {
+      for (let page = 0; page < LOG_BACKFILL_MAX_PAGES; page++) {
+        const { lines, totalLines } = await fetchPage(
+          fromLine,
+          LOG_BACKFILL_PAGE_LINES,
+        );
+        if (lines.length === 0) break;
+        // R4-P1：页 0 replace、后续页 append（replace 会删掉前几页）。行号由
+        // storeLogLines 按全局偏移重编号，DB 行号 = 绝对位置。
+        await this.deps.storeLogLines(executionId, lines, fromLine, {
+          append: page > 0,
+          ...(token !== null ? { session: token } : {}),
+        });
+        persisted += lines.length;
+        fromLine += lines.length;
+        totalBytes += linesBytes(lines);
+        // rt-2 残差（字节帽）：页数有帽但累计字节此前无帽——累计超帽时停止
+        // 背填，宁可少背一段可诊断的日志，也不写一个读取面（getStream 的
+        // MAX_LOG_BYTES cap）拒读的「黑洞对象」。
+        if (totalBytes > MAX_LOG_BYTES) {
+          this.deps.logger.warn(
+            `Backfill for execution ${executionId} exceeded MAX_LOG_BYTES ` +
+              `(${MAX_LOG_BYTES}); stopping at ${persisted} line(s) instead of ` +
+              `writing an object the read path refuses (rt-2)`,
+          );
+          stop = "byte-cap";
+          break;
+        }
+        if (
+          typeof totalLines !== "number" ||
+          totalLines <= 0 ||
+          fromLine >= totalLines
+        ) {
+          break;
+        }
+        if (page === LOG_BACKFILL_MAX_PAGES - 1) stop = "page-cap";
+      }
+      if (persisted === 0) {
+        stop = "empty";
+        // ALLOW: 抢占/失败路径的收口点在同一协作者内，避免 Facade 反调
+        this.abortLogBackfill(executionId, token);
+        return { persisted, stop };
+      }
+    } catch (err) {
+      // ALLOW: 异常收口与正常收口同属本协作者，跨 Facade 反而要复制令牌
+      this.abortLogBackfill(executionId, token);
+      throw err;
+    }
+    // 一次 PUT 收口：S3 落对象 + 指针；失败则整段回退 DB（内容还在内存里）
+    // ALLOW: 收口 PUT 依赖本协作者独占的令牌，Facade 层无法拦截该调用
+    await this.flushLogBackfill(executionId, token);
+    return { persisted, stop };
+  }
+
+  /**
+   * C3：把本次背填累计的内容**一次性**写成一个 S3 对象（或整段回退 DB）。
+   *
+   * 返回值：`s3` = 单对象写入成功；`db` = PUT 失败/配置中途关掉 S3，全量回退；
+   * `empty` = 没有待落盘内容（会话已被 flush 或本就没走累积路径）；
+   * `superseded` = 本会话已被同 execution 的更新会话抢占（它的内容由后者负责）。
+   */
+  async flushLogBackfill(
+    executionId: string,
+    token: number | null,
+  ): Promise<LogBackfillFlushResult> {
+    if (token === null) return "empty";
+    const acc = BACKFILL_ACCUMULATORS.get(executionId);
+    if (!acc) return "empty";
+    if (acc.token !== token) return "superseded";
+    if (acc.lines.length === 0) {
+      BACKFILL_ACCUMULATORS.delete(executionId);
+      accumulatorBytes = Math.max(0, accumulatorBytes - acc.bytes);
+      return "empty";
+    }
+    const s3 = this.deps.resolveS3Storage();
+    if (!s3) {
+      // 背填期间被切成非 s3 驱动：内存里的全量内容不能丢 ⇒ 整段回退 DB。
+      const lines = this.detachAccumulator(executionId, acc);
+      await this.writeDbLogLines(executionId, lines, 0, true);
       await this.deps.execRepo.update(executionId, {
         logStorage: "db",
         logObjectKey: null,
       });
+      return "db";
+    }
+    return this.flushAccumulator(executionId, acc, s3);
+  }
+
+  /** 放弃一次背填（取到空页 / 抛错）：释放内存，不落盘、不动指针。 */
+  abortLogBackfill(executionId: string, token: number | null): void {
+    if (token === null) return;
+    const acc = BACKFILL_ACCUMULATORS.get(executionId);
+    if (!acc || acc.token !== token) return;
+    BACKFILL_ACCUMULATORS.delete(executionId);
+    accumulatorBytes = Math.max(0, accumulatorBytes - acc.bytes);
+    acc.lines = [];
+  }
+
+  /**
+   * 累积本页（不落盘）。返回 `legacy` 表示「本页请按老路径处理」：累积器已被
+   * 单 execution 帽挤出或进程预算淘汰，此时本页走读-改-写仍能保证内容完整。
+   */
+  private async deferBackfillPage(
+    s3: S3LogStorage,
+    executionId: string,
+    token: number,
+    lines: string[],
+  ): Promise<"deferred" | "superseded" | "legacy"> {
+    const acc = BACKFILL_ACCUMULATORS.get(executionId);
+    if (!acc || acc.released) return "legacy";
+    if (acc.token !== token) return "superseded";
+    const bytes = linesBytes(lines);
+    acc.lines.push(...lines);
+    acc.bytes += bytes;
+    accumulatorBytes += bytes;
+    if (acc.bytes > MAX_LOG_BYTES) {
+      // 单 execution 的累积越过读侧硬帽：先把已累计内容整体落盘（仍是一次
+      // PUT），随后释放累积器 ⇒ 后续页回老路径继续追加，内容不丢。
+      this.deps.logger.warn(
+        `Backfill accumulator for execution ${executionId} exceeded MAX_LOG_BYTES ` +
+          `(${MAX_LOG_BYTES}); flushing ${acc.lines.length} line(s) now and ` +
+          `falling back to read-modify-write for the remaining pages (C3)`,
+      );
+      await this.flushAccumulator(executionId, acc, s3);
+      return "deferred";
+    }
+    await this.enforceAccumulatorBudget(s3, executionId);
+    return "deferred";
+  }
+
+  /**
+   * 把累积器整体写成一个对象（ok）或整段回退 DB（fail）——两条路径都**先摘除
+   * 累积器**再写，保证并发 flush/淘汰对同一 execution 只会发生一次。
+   */
+  private async flushAccumulator(
+    executionId: string,
+    acc: LogBackfillAccumulator,
+    s3: S3LogStorage,
+  ): Promise<"s3" | "db"> {
+    const bytes = acc.bytes;
+    const lines = this.detachAccumulator(executionId, acc);
+    const content = lines.join("\n");
+    try {
+      const key = await s3.put(executionId, content);
+      rememberS3Content(executionId, content, bytes);
+      // replace 语义：背填是权威全量 ⇒ 陈旧 DB 行清掉（改前由 page 0 的
+      // replace 承担，现在推迟到唯一的这次 PUT 之后）。
+      await this.deps.logLineRepo.delete({ executionId });
+      await this.deps.execRepo.update(executionId, {
+        logStorage: "s3",
+        logObjectKey: key,
+      });
+      return "s3";
+    } catch (err: unknown) {
+      this.deps.logger.warn(
+        `S3 log upload failed for execution ${executionId} (${err instanceof Error ? err.message : String(err)}) — falling back to DB log lines (full backfill)`,
+      );
+      // BUG-06 同款：全量回退（内容并集已在内存里，不需要再读对象）
+      await this.writeDbLogLines(executionId, lines, 0, true);
+      await this.deps.execRepo.update(executionId, {
+        logStorage: "db",
+        logObjectKey: null,
+      });
+      return "db";
+    }
+  }
+
+  /** 摘除累积器并归还预算（返回它的行数组，调用方负责落盘）。 */
+  private detachAccumulator(
+    executionId: string,
+    acc: LogBackfillAccumulator,
+  ): string[] {
+    BACKFILL_ACCUMULATORS.delete(executionId);
+    accumulatorBytes = Math.max(0, accumulatorBytes - acc.bytes);
+    const lines = acc.lines;
+    acc.lines = [];
+    acc.bytes = 0;
+    return lines;
+  }
+
+  /**
+   * 进程预算淘汰：总累积字节超过 `backfillAccumulatorBudgetBytes` 时，把
+   * **最老**的其它会话先落盘并释放（`released=true` ⇒ 它的后续页回老路径，
+   * 内容仍完整，只是那一页多一次 GET）。
+   *
+   * 为什么不直接丢内存：丢内存会让该 execution 的 S3 对象停在半截（甚至
+   * 一页都没落），后续页的读-改-写会读到 null 而拒绝写 —— 那就成了丢日志。
+   */
+  private async enforceAccumulatorBudget(
+    s3: S3LogStorage,
+    currentExecutionId: string,
+  ): Promise<void> {
+    const budget = ExecutionLog.backfillAccumulatorBudgetBytes;
+    while (accumulatorBytes > budget) {
+      let victim: LogBackfillAccumulator | null = null;
+      for (const entry of BACKFILL_ACCUMULATORS.values()) {
+        if (entry.executionId === currentExecutionId) continue;
+        if (!victim || entry.token < victim.token) victim = entry;
+      }
+      // 只剩自己：不淘汰自己（自己的增长受单 execution 帽约束，见 deferBackfillPage）
+      if (!victim) return;
+      victim.released = true;
+      this.deps.logger.warn(
+        `Backfill accumulator budget (${budget} bytes) exceeded: flushing ` +
+          `execution ${victim.executionId} (${victim.lines.length} line(s)) ` +
+          `early; its remaining pages fall back to read-modify-write (C3)`,
+      );
+      try {
+        await this.flushAccumulator(victim.executionId, victim, s3);
+      } catch (err: unknown) {
+        // flushAccumulator 已尽力回退 DB；这里只保证预算记账不悬挂
+        if (BACKFILL_ACCUMULATORS.get(victim.executionId) === victim) {
+          this.detachAccumulator(victim.executionId, victim);
+        }
+        this.deps.logger.warn(
+          `Backfill accumulator eviction failed for execution ${victim.executionId} (${
+            err instanceof Error ? err.message : String(err)
+          })`,
+        );
+      }
     }
   }
 

@@ -14,6 +14,9 @@ import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { ExecutorTokenCacheSyncService } from "./token-cache-sync.service";
 // ARCH-32: pull 模式派发队列（Redis per-executor List，ADR-015）
 import { ExecutorPullService } from "./executor-pull.service";
+// correctness #3 收口（2026-12-02）：广播释放闸的 SETNX 依赖；本仓惯例是
+// 「每个模块各提供一份 RedisLockService」（无共享状态，见 task.module.ts:32 注释）。
+import { RedisLockService } from "../../common/services/redis-lock.service";
 import { Executor } from "./entities/executor.entity";
 // FEAT-04: metrics history read side for GET /executors/:id/metrics `history`
 import { ExecutorMetricsHistory } from "./entities/executor-metrics-history.entity";
@@ -103,6 +106,7 @@ import { ProjectsModule } from "../project/projects.module";
     ExecutorBindingService,
     AgentApprovalsService,
     ExecutorOwnershipGuard,
+    RedisLockService,
   ],
   // Round4 O1：ApplicationModule 的 4 个设备侧写端点以 @UseGuards(Class) 复用
   // 同一 guard 实例；显式导出避免 enhancer 在宿主模块被二次实例化。

@@ -1,16 +1,18 @@
 /**
  * 已批准但未消费（granted 未 consumed）的审批卡点读面。
  *
- * 这里用内存替身钉住四件事：卡点行与 pending 分列、三态原因、viewer scope、
- * consumed 反证。所有原因文案均为固定短句，不拼审计细节。
+ * 这里用内存替身钉住四件事：卡点行与 pending 分列、原因两态（`missing` 在
+ * 收件箱路径不可达——行来自本次查询；该分支由纯函数等价表单独覆盖）、
+ * viewer scope、consumed 反证。所有原因文案均为固定短句，不拼审计细节。
  */
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import type { AgentApproval } from "../entities/agent-approval.entity";
-import { computeApprovalPolicyFingerprint } from "../runtime/agent-approvals.service";
+import {
+  AgentApprovalsService,
+  computeApprovalPolicyFingerprint,
+} from "../runtime/agent-approvals.service";
 import { AgentInboxService } from "../runtime/agent-inbox.service";
-
-type Failure = "policy_changed" | "not_granted" | "missing";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
@@ -68,7 +70,6 @@ function idsOf(value: unknown): string[] | null {
 
 function harness(opts: {
   rows: AgentApproval[];
-  explain?: Record<string, Failure>;
   sessionRows?: Array<{ id: string; title: string | null; createdBy: string }>;
   failStalledCount?: boolean;
 }) {
@@ -147,6 +148,12 @@ function harness(opts: {
       };
       return qb;
     }),
+    /** R3：真服务的 `findByKey` 会把查行落到这里；收件箱不应再触发它。 */
+    findOne: jest.fn(async (args: { where?: { approvalKey?: string } }) => {
+      return (
+        rows.find((r) => r.approvalKey === args?.where?.approvalKey) ?? null
+      );
+    }),
   };
 
   const sessionRepo = {
@@ -184,10 +191,8 @@ function harness(opts: {
     findAll: jest.fn(async () => ({ data: [], total: 0 })),
   };
   const config = { get: jest.fn(() => undefined) };
-  const explainConsumeFailure = jest.fn(
-    async (approvalKey: string, _fp: string | null): Promise<Failure> =>
-      opts.explain?.[approvalKey] ?? "policy_changed",
-  );
+  const approvalsService = new AgentApprovalsService(approvals as never);
+  const findByKeySpy = jest.spyOn(approvalsService, "findByKey");
 
   const svc = new AgentInboxService(
     approvals as never,
@@ -197,14 +202,14 @@ function harness(opts: {
     queueStall as never,
     deployments as never,
     config as never,
-    { explainConsumeFailure } as never,
+    approvalsService,
   );
-  return { svc, explainConsumeFailure };
+  return { svc, approvals, approvalsService, findByKeySpy };
 }
 
 describe("stalled approvals · pending 响应卡点行", () => {
-  it("granted 未 consumed 进 stalled；pending 口径不变；三态原因正确", async () => {
-    const { svc, explainConsumeFailure } = harness({
+  it("granted 未 consumed 进 stalled；pending 口径不变；原因两态正确", async () => {
+    const { svc, findByKeySpy } = harness({
       rows: [
         approval({ approvalKey: "apr-pending", status: "pending" }),
         approval({
@@ -213,18 +218,17 @@ describe("stalled approvals · pending 响应卡点行", () => {
           policyFingerprint: "stale-fingerprint",
         }),
         approval({ approvalKey: "apr-not-granted", status: "granted" }),
-        approval({ approvalKey: "apr-missing", status: "granted" }),
+        approval({
+          approvalKey: "apr-null-fingerprint",
+          status: "granted",
+          policyFingerprint: null,
+        }),
         approval({
           approvalKey: "apr-consumed",
           status: "consumed",
           consumedAt: new Date("2026-11-29T01:00:00.000Z"),
         }),
       ],
-      explain: {
-        "apr-policy": "policy_changed",
-        "apr-not-granted": "not_granted",
-        "apr-missing": "missing",
-      },
     });
 
     const res = await svc.pending({ limit: 100, viewer: ADMIN });
@@ -234,8 +238,8 @@ describe("stalled approvals · pending 响应卡点行", () => {
     expect(res.returned).toBe(1);
     expect(res.truncated).toBe(false);
     expect(res.stalled.map((r) => r.approvalKey).sort()).toEqual([
-      "apr-missing",
       "apr-not-granted",
+      "apr-null-fingerprint",
       "apr-policy",
     ]);
     expect(res.stalledTotal).toBe(3);
@@ -250,7 +254,9 @@ describe("stalled approvals · pending 响应卡点行", () => {
       decidedAt: "2026-11-29T00:00:00.000Z",
     });
     expect(byKey.get("apr-not-granted")?.consumeFailure).toBe("not_granted");
-    expect(byKey.get("apr-missing")?.consumeFailure).toBe("missing");
+    expect(byKey.get("apr-null-fingerprint")?.consumeFailure).toBe(
+      "policy_changed",
+    );
     expect(
       res.stalled.every(
         (r) => !!r.reason && !/token|secret|\/|\\/.test(r.reason),
@@ -262,9 +268,8 @@ describe("stalled approvals · pending 响应卡点行", () => {
       ),
     ).toBe(false);
 
-    for (const key of ["apr-policy", "apr-not-granted", "apr-missing"]) {
-      expect(explainConsumeFailure).toHaveBeenCalledWith(key, FP);
-    }
+    // R3：卡点原因不再逐行查库（详见 agent-inbox-stalled-zero-query.spec.ts）。
+    expect(findByKeySpy).not.toHaveBeenCalled();
   });
 
   it("viewer scope 生效：普通用户只见本人会话的卡点单，ADMIN 见全部", async () => {
@@ -273,7 +278,6 @@ describe("stalled approvals · pending 响应卡点行", () => {
         approval({ approvalKey: "apr-u1", status: "granted", sessionId: S1 }),
         approval({ approvalKey: "apr-u2", status: "granted", sessionId: S2 }),
       ],
-      explain: { "apr-u1": "policy_changed", "apr-u2": "policy_changed" },
     });
 
     const userRes = await svc.pending({ viewer: USER });

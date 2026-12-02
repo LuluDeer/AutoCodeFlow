@@ -63,6 +63,7 @@ import type {
 import {
   AgentApprovalsService,
   computeApprovalPolicyFingerprint,
+  explainConsumeFailureFromRow,
 } from "./agent-approvals.service";
 import { AgentBacklogService } from "./agent-backlog.service";
 import { AgentQueueStallService } from "./agent-queue-stall.service";
@@ -243,8 +244,9 @@ export class AgentInboxService {
     @Optional()
     private readonly config?: ConfigService | null,
     /**
-     * 卡点原因的读面：复用 `explainConsumeFailure()` 的三态判定，不在收件箱里
-     * 另抄一份指纹比较。末位可选 ⇒ 既有定位参数装配保持错位不变。
+     * 兼容位：R3 起卡点原因由纯函数 `explainConsumeFailureFromRow()` 直接计算
+     * （行已在内存，零额外查询），本依赖不再参与判定。保留末位可选参数只为
+     * 维持既有**定位参数**装配的构造签名（生产由 Nest 注入，测试可传 null）。
      */
     @Optional()
     private readonly approvalsService?: AgentApprovalsService | null,
@@ -331,6 +333,17 @@ export class AgentInboxService {
             where: stalledWhere(scope),
             order: { decidedAt: "ASC" },
             take: limit,
+            // R3：只投影「判定列 + 展示列」，不取整实体（理由/预览等大字段与
+            // 卡点判定无关）。status 是判定输入也是二次拦截的过滤条件；
+            // decidedAt 用于排序与展示；其余三列用于组装响应。
+            select: {
+              approvalKey: true,
+              sessionId: true,
+              toolName: true,
+              decidedAt: true,
+              status: true,
+              policyFingerprint: true,
+            },
           }),
         ),
         this.read("pending.stalledTotal", () =>
@@ -368,17 +381,14 @@ export class AgentInboxService {
     }));
 
     const currentPolicyFingerprint = this.currentPolicyFingerprint();
+    // R3：行已在内存（且已按判定列投影）⇒ 纯函数就地判定，**零额外查询**。
+    // `missing` 分支在此路径不可达（行来自本次 `find`）；读失败语义仍由
+    // `read()` 兜底为 degraded（与其它子查询一致）。
     const stalledReasons = await Promise.all(
       stalledRows.map((row) =>
-        this.read("pending.stalledConsumeFailure", () => {
-          if (!this.approvalsService) {
-            throw new Error("approvals-service-unavailable");
-          }
-          return this.approvalsService.explainConsumeFailure(
-            row.approvalKey,
-            currentPolicyFingerprint,
-          );
-        }),
+        this.read("pending.stalledConsumeFailure", async () =>
+          explainConsumeFailureFromRow(row, currentPolicyFingerprint),
+        ),
       ),
     );
     const stalled = stalledRows.map((row, i) => {

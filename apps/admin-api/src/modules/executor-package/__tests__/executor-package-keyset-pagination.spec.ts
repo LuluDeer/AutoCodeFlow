@@ -149,6 +149,20 @@ function makePkgRepo(rowset: () => Row[]) {
     countCalls: 0,
     getManyCalls: 0,
     findAndCountCalls: 0,
+    /**
+     * 每次 `getCount()` 调用时该 QueryBuilder（含 clone）**实际携带**的游标
+     * 参数快照。这是本 spec 的保真关键：真实 typeorm 的 COUNT 会保留 WHERE，
+     * 游标若在这个 qb 上，就必须真的参与计数——mock 不能再替生产"修正"成
+     * 无游标（ADR-008：mock 比生产更正确 = 缺陷被掩盖）。
+     */
+    countQueries: [] as Array<{
+      cursorParams: Record<string, unknown> | null;
+      cursorPredicate: string | null;
+    }>,
+    /** 每次 `getMany()` 调用时该 QueryBuilder 上的游标参数快照（证明请求真的翻页）。 */
+    pageQueries: [] as Array<{
+      cursorParams: Record<string, unknown> | null;
+    }>,
   };
 
   /**
@@ -162,6 +176,7 @@ function makePkgRepo(rowset: () => Row[]) {
     filters: Record<string, unknown>,
     cursorParams: Record<string, unknown> | null,
     take: number | null,
+    cursorPredicate: string | null,
   ): Row[] => {
     const rows0 = rowset();
     let rows = rows0.filter((r) => {
@@ -180,7 +195,7 @@ function makePkgRepo(rowset: () => Row[]) {
     });
 
     if (cursorParams) {
-      const sql = state.lastKeysetPredicate ?? "";
+      const sql = cursorPredicate ?? "";
       if (sql.includes(":atNext")) {
         // 毫秒半开区间形态（已证伪的旧写法）：按毫秒桶比较，微秒被忽略
         const at = new Date(cursorParams.at as string | Date).getTime();
@@ -207,22 +222,36 @@ function makePkgRepo(rowset: () => Row[]) {
     return take == null ? rows : rows.slice(0, take);
   };
 
-  const filters: Record<string, unknown> = {};
+  /**
+   * 单个 QueryBuilder 的可变状态。`clone()` 在**调用瞬间**把这份状态快照给新
+   * 对象（与真 typeorm 一致），之后父子互不影响。
+   */
+  interface QbState {
+    filters: Record<string, unknown>;
+    cursorParams: Record<string, unknown> | null;
+    cursorPredicate: string | null;
+    take: number | null;
+  }
 
   const absorbFilter = (
+    target: Record<string, unknown>,
     sql: string,
     params: Record<string, unknown> | undefined,
   ): void => {
     state.lastFilterCalls.push({ sql, params });
     if (!params) return;
     for (const key of ["name", "type", "status", "platform"]) {
-      if (key in params) filters[key] = params[key];
+      if (key in params) target[key] = params[key];
     }
   };
 
-  const makeQb = () => {
-    let cursorParams: Record<string, unknown> | null = null;
-    let take: number | null = null;
+  const makeQb = (initial?: QbState) => {
+    const qbState: QbState = {
+      filters: { ...(initial?.filters ?? {}) },
+      cursorParams: initial?.cursorParams ? { ...initial.cursorParams } : null,
+      cursorPredicate: initial?.cursorPredicate ?? null,
+      take: initial?.take ?? null,
+    };
     const qb: any = {
       orderBy: jest.fn((col: string, dir: string) => {
         state.lastOrder = [[col, dir]];
@@ -233,33 +262,67 @@ function makePkgRepo(rowset: () => Row[]) {
         return qb;
       }),
       take: jest.fn((n: number) => {
-        take = n;
+        qbState.take = n;
         state.lastTake = n;
         return qb;
       }),
       where: jest.fn((sql: string, params: Record<string, unknown>) => {
-        absorbFilter(sql, params);
+        absorbFilter(qbState.filters, sql, params);
         return qb;
       }),
       andWhere: jest.fn((sql: string, params: Record<string, unknown>) => {
-        // 游标谓词识别：行值比较只带 cursorId；毫秒区间会带 at/atNext。
-        if (params && "cursorId" in params) {
-          cursorParams = params;
+        // 游标谓词识别：行值比较带 cursorId；毫秒区间带 at/atNext。
+        // 关键：游标参数**留在本 qb 自己的 state 里**——`getCount()` 时这个 qb
+        // 若带着游标，计数就真的按游标过滤。绝不在此处或 getCount 里替生产
+        // 置 null（那正是旧 mock 掩盖缺陷的做法）。
+        if (
+          params &&
+          ("cursorId" in params || "at" in params || "atNext" in params)
+        ) {
+          qbState.cursorParams = params;
+          qbState.cursorPredicate = sql;
           state.lastKeysetPredicate = sql;
           state.lastKeysetParams = params;
           return qb;
         }
-        absorbFilter(sql, params);
+        absorbFilter(qbState.filters, sql, params);
         return qb;
       }),
+      // 与真 typeorm `SelectQueryBuilder.clone()` 同语义：复制**当前**的
+      // WHERE/参数/分页状态。生产必须在 `andWhere(游标)` 之前调用，clone 出来
+      // 的 count 查询才不带游标谓词。
+      clone: jest.fn(() => makeQb(qbState)),
       getMany: jest.fn(async () => {
         state.getManyCalls += 1;
-        return runQuery(filters, cursorParams, take);
+        state.pageQueries.push({
+          cursorParams: qbState.cursorParams
+            ? { ...qbState.cursorParams }
+            : null,
+        });
+        return runQuery(
+          qbState.filters,
+          qbState.cursorParams,
+          qbState.take,
+          qbState.cursorPredicate,
+        );
       }),
-      // total 语义：同过滤条件下的**全量**行数（不含游标下界、不含 take）
+      // 与真 typeorm `executeCountQuery()` 同语义：**WHERE 原样保留**（游标若
+      // 在这个 qb 上就参与过滤），只剥排序与分页。这是保真的核心：把生产改回
+      // "加游标之后 getCount" 时，本桩会如实算出逐页递减的"剩余条数"。
       getCount: jest.fn(async () => {
         state.countCalls += 1;
-        return runQuery(filters, null, null).length;
+        state.countQueries.push({
+          cursorParams: qbState.cursorParams
+            ? { ...qbState.cursorParams }
+            : null,
+          cursorPredicate: qbState.cursorPredicate,
+        });
+        return runQuery(
+          qbState.filters,
+          qbState.cursorParams,
+          null,
+          qbState.cursorPredicate,
+        ).length;
       }),
     };
     return qb;
@@ -301,7 +364,6 @@ function makePkgRepo(rowset: () => Row[]) {
   };
 
   const reset = () => {
-    for (const k of Object.keys(filters)) delete filters[k];
     state.lastKeysetPredicate = null;
     state.lastKeysetParams = null;
     state.lastOrder = [];
@@ -311,6 +373,8 @@ function makePkgRepo(rowset: () => Row[]) {
     state.countCalls = 0;
     state.getManyCalls = 0;
     state.findAndCountCalls = 0;
+    state.countQueries = [];
+    state.pageQueries = [];
     repo.createQueryBuilder.mockClear();
     repo.findAndCount.mockClear();
   };
@@ -511,19 +575,59 @@ describe("§2.1 ExecutorPackageService.findAll — OFFSET / keyset 双路径", (
       expect("nextCursor" in last).toBe(true);
     });
 
-    it("keyset 分支的 total 仍是**真实总数**（同过滤条件，不受游标影响）", async () => {
+    it("keyset 分支的 total 恒为**过滤后全集**：3 页翻完逐页都是 9（不随游标递减）", async () => {
+      const totals: number[] = [];
+      const pageSizes: number[] = [];
+      let cursor: string | null = "";
+      let pages = 0;
+      for (;;) {
+        const res: any = await service.findAll({
+          page: 1,
+          pageSize: 3,
+          cursor: cursor as string,
+        });
+        pages++;
+        totals.push(res.total);
+        pageSizes.push(res.items.length);
+        cursor = res.nextCursor;
+        if (cursor === null) break;
+        expect(pages).toBeLessThan(50); // 死循环保险
+      }
+      // 9 行 / 每页 3 行 = 恰好 3 页；末页 nextCursor=null。
+      expect(pages).toBe(3);
+      expect(pageSizes).toEqual([3, 3, 3]);
+      // 反证目标：若 count 在加游标之后取，这里会是 [9, 6, 3]（逐页递减）。
+      expect(totals).toEqual([9, 9, 9]);
+    });
+
+    it("第 2 页请求：count 查询参数**不含**游标键（clone 发生在加游标之前）", async () => {
       const first: any = await service.findAll({
         page: 1,
         pageSize: 2,
         cursor: "",
       });
-      const second: any = await service.findAll({
+      const pageBefore = state.pageQueries.length;
+      const countBefore = state.countQueries.length;
+
+      await service.findAll({
         page: 1,
         pageSize: 2,
         cursor: first.nextCursor,
       });
-      expect(second.total).toBe(9);
-      expect(second.total).toBe(first.total);
+
+      // 证明这确实是第 2 页请求：页查询带上了上一页末行的游标。
+      expect(state.pageQueries.length).toBe(pageBefore + 1);
+      const pageQuery = state.pageQueries[state.pageQueries.length - 1];
+      expect(pageQuery.cursorParams?.cursorId).toBe(first.items[1].id);
+
+      // 而 count 查询的 WHERE 参数里绝不能出现任何游标键。
+      expect(state.countQueries.length).toBe(countBefore + 1);
+      const countQuery = state.countQueries[state.countQueries.length - 1];
+      expect(countQuery.cursorParams).toBeNull();
+      expect(countQuery.cursorPredicate).toBeNull();
+      expect(Object.keys(countQuery.cursorParams ?? {})).not.toContain(
+        "cursorId",
+      );
     });
 
     it("keyset 分支也**保持** `{items,total,nextCursor}` 形状（绝不变成 paginate 信封）", async () => {

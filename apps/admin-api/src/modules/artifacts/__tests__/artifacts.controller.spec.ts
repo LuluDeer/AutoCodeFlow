@@ -161,3 +161,112 @@ describe("ArtifactsController（GCO §5 归属读面 + 下载审计）", () => {
     expect(svc.openArtifact).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * ARTIFACT-THROTTLE（2026-12-02，executor-runtime 审计发现 3 的限流面）：
+ * `PUT /api/executions/:execId/artifacts/:name` 此前没有独立档位 ⇒ 落全局
+ * 60/min 且桶键是出口 IP。同 NAT 后 3 台执行器同时收尾（3×20 个产物）即打满，
+ * 429 又落在执行器「确定性 4xx ⇒ 跳过」分支 ⇒ **产物静默丢弃**。
+ *
+ * 本组用例钉住三件事：
+ *   (a) 上传路由**有**机器面独立档且默认 600（> 全局 60，否则等于没加）；
+ *   (b) 读/预览路由**没有**该档 —— 只加在 PUT，人操作面继续走全局兜底；
+ *   (c) env 覆盖生效（重新求值模块体，与 PULL-THROTTLE 同款隔离手法）。
+ *
+ * 反证：删掉 `@Throttle(ARTIFACT_UPLOAD_THROTTLE)` ⇒ (a) 的 limit 变 undefined
+ * ⇒ 立刻红（这正是修复前「落全局 60」的形态）。
+ */
+describe("ArtifactsController.upload —— ARTIFACT-THROTTLE 机器面独立档", () => {
+  const LIMIT_KEY = "THROTTLER:LIMITdefault";
+  const TTL_KEY = "THROTTLER:TTLdefault";
+  const SKIP_KEY = "THROTTLER:SKIPdefault";
+
+  const handlerOf = (proto: object, prop: string): object =>
+    Object.getOwnPropertyDescriptor(proto, prop)?.value as object;
+
+  const readThrottle = (handler: object) => ({
+    limit: Reflect.getMetadata(LIMIT_KEY, handler),
+    ttl: Reflect.getMetadata(TTL_KEY, handler),
+    skip: Reflect.getMetadata(SKIP_KEY, handler),
+  });
+
+  const uploadThrottle = () =>
+    readThrottle(handlerOf(ArtifactsController.prototype, "upload"));
+
+  /** 重求值 controller 模块体（positiveInt 重新读 env），并手工恢复 env。 */
+  const uploadThrottleWithEnv = (
+    limit?: string,
+    ttl?: string,
+  ): ReturnType<typeof uploadThrottle> => {
+    const prevLimit = process.env.ARTIFACT_UPLOAD_THROTTLE_LIMIT;
+    const prevTtl = process.env.ARTIFACT_UPLOAD_THROTTLE_TTL;
+    if (limit === undefined) delete process.env.ARTIFACT_UPLOAD_THROTTLE_LIMIT;
+    else process.env.ARTIFACT_UPLOAD_THROTTLE_LIMIT = limit;
+    if (ttl === undefined) delete process.env.ARTIFACT_UPLOAD_THROTTLE_TTL;
+    else process.env.ARTIFACT_UPLOAD_THROTTLE_TTL = ttl;
+
+    try {
+      let value: ReturnType<typeof uploadThrottle> | undefined;
+      jest.resetModules();
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mod = require("../artifacts.controller");
+        value = readThrottle(
+          Object.getOwnPropertyDescriptor(
+            mod.ArtifactsController.prototype,
+            "upload",
+          )?.value as object,
+        );
+      });
+      return value as ReturnType<typeof uploadThrottle>;
+    } finally {
+      if (prevLimit === undefined)
+        delete process.env.ARTIFACT_UPLOAD_THROTTLE_LIMIT;
+      else process.env.ARTIFACT_UPLOAD_THROTTLE_LIMIT = prevLimit;
+      if (prevTtl === undefined)
+        delete process.env.ARTIFACT_UPLOAD_THROTTLE_TTL;
+      else process.env.ARTIFACT_UPLOAD_THROTTLE_TTL = prevTtl;
+      jest.resetModules();
+    }
+  };
+
+  it("(a) PUT upload 带独立档位元数据，默认 limit=600 / ttl=60000", () => {
+    const { limit, ttl } = uploadThrottle();
+    // undefined = 没有 @Throttle ⇒ 回落到全局 60（修复前的形态）。
+    expect(limit).toBe(600);
+    expect(ttl).toBe(60_000);
+  });
+
+  it("(a') 独立档必须高于全局默认 60——否则等同于没加", () => {
+    expect(uploadThrottle().limit).toBeGreaterThan(60);
+  });
+
+  it("(a'') 不 skip throttler（有限档，不是无限放行）", () => {
+    expect(uploadThrottle().skip).toBeUndefined();
+  });
+
+  it("(b) 读/预览路由没有机器面档 —— 只加在 PUT，人操作面走全局兜底", () => {
+    for (const name of ["list", "listArtifactRows", "download"] as const) {
+      expect({
+        name,
+        throttle: readThrottle(handlerOf(ArtifactsController.prototype, name)),
+      }).toEqual({
+        name,
+        throttle: { limit: undefined, ttl: undefined, skip: undefined },
+      });
+    }
+  });
+
+  it("(c) ARTIFACT_UPLOAD_THROTTLE_LIMIT/TTL 可覆盖；非法值回退默认", () => {
+    expect(uploadThrottleWithEnv("1200", "30000")).toEqual({
+      limit: 1200,
+      ttl: 30_000,
+      skip: undefined,
+    });
+    expect(uploadThrottleWithEnv("not-a-number", "")).toEqual({
+      limit: 600,
+      ttl: 60_000,
+      skip: undefined,
+    });
+  });
+});

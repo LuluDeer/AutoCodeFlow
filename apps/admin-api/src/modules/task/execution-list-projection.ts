@@ -17,20 +17,42 @@
  * **为什么用「排除表」而不是「包含表」**：包含表（白名单）在实体新增列时会把
  * 新列**静默丢掉**——读面少一个字段不会报错，只会显示空白，正是本轮反复在修的
  * 那类"静默损坏"。排除表的方向相反：新列默认被选中，只有明确列入本表的重型
- * 文本列才会被排除，且排除项有测试钉住。
+ * 列才会被排除，且排除项有测试钉住。
+ *
+ * **排除项不限于 text**：判据是「整列体积大 且 列表消费方不读」，不是列类型。
+ * 首个非 text 排除项是 `broadcastTargetIds`（jsonb，最多 1000 个 uuid ≈ 37 KB/行）
+ * ——单行体积与 `logs` 同量级，`type=text` 从来不是危害的成因。
  */
 
 /**
- * 列表端点**排除**的重型文本列。
+ * 列表端点**排除**的重型列（text 长文本 + 大体积 jsonb）。
  *
  * - `logs`：单条上限 512_000 字符的任务输出，列表不消费。
  * - `aiAnalysis`：AI 故障分析全文（同为 text），仅详情页/报告端点消费。
+ * - `broadcastTargetIds`（correctness #3，2026-12-02）：广播扇出目标集合，jsonb
+ *   数组，最多 1000 个 uuid（`executors.id`）。单个 uuid 36 字节 + 引号逗号 ⇒
+ *   单行约 37 KB；列表一页 100 行 ⇒ **≈ 3.7 MB** 响应，纯粹是整列带出的体积税
+ *   （与 `logs` 满载一页 20 行 ≈ 10 MB 同一个缺陷形态，只是列类型不同）。
  *
- * 新增排除项必须同时满足：① 是 text/长文本列；② 全部列表消费方都不读它。
+ *   为什么列表消费方**都不读**它（这是能排除它的前提，写在这里便于复核）：
+ *   · 真实消费方只有三处，全在**服务端按单行**处理——stale sweep 活性探测、
+ *     恢复期逐目标 kill 与占坑释放、产物上传鉴权；三者都走实体读
+ *     （`readBroadcastTargetIds`），不经列表投影；
+ *   · admin-web 从不渲染它（`TaskExecution.broadcastTargetIds` 无任何读点，
+ *     列表页执行历史表只渲染 status/executorAddress/时间/耗时/错误）。
+ *
+ *   **详情仍返回**：`GET /tasks/:id/executions/:execId`（`ExecutionRead.findExecution`
+ *   的 `findOne` **不带 select**）与报告端点照旧带出该列，DTO 声明也照旧保留
+ *   （`TaskExecutionResponseDto.broadcastTargetIds`，「实体列 ⊆ 详情 DTO」不变量
+ *   不受本排除影响）。排除只作用于**列表/统计/CSV 三条投影路径**。
+ *
+ * 新增排除项必须同时满足：① 单行体积大（text/长文本，或大体积 jsonb 数组）；
+ * ② 全部列表消费方都不读它；③ **详情面仍返回**（只从投影排除，不改 DTO、不删列）。
  */
 export const EXECUTION_LIST_EXCLUDED_COLUMNS: readonly string[] = [
   "logs",
   "aiAnalysis",
+  "broadcastTargetIds",
 ];
 
 /**

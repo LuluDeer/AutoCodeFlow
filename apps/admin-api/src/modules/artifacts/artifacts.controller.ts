@@ -27,6 +27,8 @@ import {
   ApiCreatedResponse,
 } from "@nestjs/swagger";
 import { Public } from "../../common/decorators/public.decorator";
+import { Throttle } from "@nestjs/throttler";
+import { positiveInt } from "../../config/throttle-profiles";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { buildContentDisposition } from "../executor-package/executor-package.controller";
@@ -67,6 +69,44 @@ import {
  * 路由基路径刻意不同：下载挂在 `tasks/executions/...` 对齐计划书；上传挂在
  * `executions/...` 对齐执行器回调所用的 `executions/callback` 机器通道命名。
  */
+/**
+ * ARTIFACT-THROTTLE（2026-12-02，executor-runtime 审计发现：产物阶段限流打满
+ * ⇒ 429 静默丢产物）：产物**上传**路由的机器面独立限流档。
+ *
+ * ## 为什么需要它
+ *
+ * 上传是唯一一条「执行器 → 中台」的**按文件**通道：一次收尾最多 PUT
+ * `MAX_ARTIFACT_COUNT=20` 个文件（node/python 均为有界并发 4）。而本路由此前
+ * 没有任何独立档位，落全局 `THROTTLE_LIMIT=60/min`，且桶键是**出口 IP**
+ * （白名单未登记 + 执行器不带 `x-executor-address`）。⇒ 同 NAT 后的 3 台执行器
+ * 同时收尾 = 60 个 PUT / 分钟，正好打满；第 4 台往后全部 429。
+ *
+ * 致命的是**429 的处置**：执行器侧把确定性 4xx 当「无意义 failover，跳过」，
+ * 于是产物**静默丢弃**——DB 清单里没有、磁盘上没有，任务本身却成功。它比
+ * 回调被限流更糟：回调有文件级重试与死信对账，产物两者都没有。
+ *
+ * ## 默认值与调参
+ *
+ * 600/min 是**单执行器**的上界，不是平均值：
+ *   · 单次收尾 ≤ 20 个文件（`MAX_ARTIFACT_COUNT`），4 路并发 ⇒ 一次收尾的
+ *     请求数就是 20，不是 20/并发；
+ *   · 10 并发任务（默认 `max_concurrent_tasks`）同刻收尾 ⇒ 200 个 PUT；
+ *   · 短任务（几十秒级）连续收尾 ⇒ 600 留有 3× 余量。
+ *
+ * 桶键是 `executor:{x-executor-address}`（B-2），因此同 NAT 的多台执行器
+ * **各算各的**——这正是本条修复的核心收益。反过来说，不带该头的旧执行器仍
+ * 退回 IP 桶，部署方按「执行器数 × 600」上调 `ARTIFACT_UPLOAD_THROTTLE_LIMIT`。
+ *
+ * 全局档仍然兜底：本档位只对 `PUT .../artifacts/:name` 生效，未登记的路由与
+ * 人操作面读路由（清单/下载/跨执行索引）继续走全局 `THROTTLE_LIMIT`。
+ */
+const ARTIFACT_UPLOAD_THROTTLE = {
+  default: {
+    limit: positiveInt("ARTIFACT_UPLOAD_THROTTLE_LIMIT", 600),
+    ttl: positiveInt("ARTIFACT_UPLOAD_THROTTLE_TTL", 60_000),
+  },
+};
+
 @ApiTags("Execution Artifacts")
 @Controller()
 export class ArtifactsController {
@@ -86,6 +126,9 @@ export class ArtifactsController {
     reason: "执行器持 per-execution 回调令牌上传产物",
   })
   @Put("executions/:execId/artifacts/:name")
+  // ARTIFACT-THROTTLE：机器面独立档（默认 600/min/执行器，见常量注释）。
+  // **只**挂在上传路由：读/预览是 JWT 人操作面，走全局档兜底。
+  @Throttle(ARTIFACT_UPLOAD_THROTTLE)
   @ApiOperation({
     description:
       "必须使用**该执行器的 per-executor 动态令牌**（与执行器上报终态回调所用凭据一致）——共享令牌默认拒绝（SEC-1：共享令牌不携带执行器身份，放行等于允许向任意 execId 的产物目录写入）。接受 multipart/form-data，字段名为 'file'（与执行器包上传通道同形态）。可选的 ?sha256= 会与上传的字节做交叉校验。过渡期如需允许共享令牌，置 EXECUTOR_ARTIFACT_ALLOW_SHARED_TOKEN=true（每次命中都会 warn，属安全欠账）。",

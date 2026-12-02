@@ -1,4 +1,6 @@
 import { Logger } from "@nestjs/common";
+import bcrypt from "bcrypt";
+import { createHash } from "crypto";
 import {
   ExecutorCredentials,
   type ExecutorCredentialsDeps,
@@ -25,7 +27,10 @@ import {
 /** 造一个最小 deps（可覆盖任意项）。 */
 function makeDeps(over: Partial<ExecutorCredentialsDeps> = {}): {
   deps: ExecutorCredentialsDeps;
-  tokenValidationCache: Map<string, { address: string; cachedAt: number }>;
+  tokenValidationCache: Map<
+    string,
+    { address: string; cachedAt: number; executorId?: string | null }
+  >;
   issuedTokenCache: Map<
     string,
     {
@@ -43,7 +48,7 @@ function makeDeps(over: Partial<ExecutorCredentialsDeps> = {}): {
 } {
   const tokenValidationCache = new Map<
     string,
-    { address: string; cachedAt: number }
+    { address: string; cachedAt: number; executorId?: string | null }
   >();
   const issuedTokenCache = new Map<
     string,
@@ -391,6 +396,291 @@ describe("ExecutorCredentials — 凭据面判据（独立构造）", () => {
       await c.getCallbackSecretByAddress("10.0.0.1");
       c.evictCallbackSecretsFor("10.0.0.1");
       expect(callbackSecretCache.has("key:10.0.0.1")).toBe(false);
+    });
+  });
+
+  /**
+   * C1（api-perf 审计 P0，`docs/audit/optimization-2026-12-01/api-perf.md`）。
+   *
+   * 缺陷：回调/日志分片鉴权每请求跑**两次** `bcrypt.compare(cost 12)`（≈187 ms/次，
+   * 实测见报告），单次回调请求占线程池 374 ms ⇒ ≈10 req/s 就把 libuv 线程池
+   * （默认 4）打满，全进程的 fs/dns/zlib/S3 一起排队。
+   *
+   * 这里钉四件"错了会静默"的事：
+   * 1. 同一 (address, token) 一次解析 ⇒ **1 次 bcrypt**，TTL 内再问 ⇒ **0 次**；
+   * 2. 负结果**不缓存**（失败态缓存会掩盖"管理员刚修好凭据"的场景）；
+   * 3. 共享令牌 ⇒ `executorId: null`（不绑定行），且不跑 bcrypt；
+   * 4. 驱逐/轮换后立刻重新 bcrypt（撤销窗口不因正缓存而变长）。
+   *
+   * 计数手段：`jest.spyOn` 打的是**真实 bcrypt 模块对象**——本类经
+   * `import * as bcrypt` 编译出的命名空间副本是 getter 代理，调用时仍读到被
+   * 替换后的函数，故计数是真实调用次数（成本用 rounds=4 的哈希压到 ~1 ms）。
+   */
+  describe("authenticateAnyRowCredential — C1：一次解析、两个答案（P0 双 bcrypt）", () => {
+    const ADDRESS = "10.0.0.1";
+
+    /** 同址候选行替身：`getMany` 返回给定行，`limit` 可断言上限。 */
+    function rowsRepo(rows: Array<{ id: string; tokenHash: string | null }>) {
+      const getMany = jest.fn().mockResolvedValue(rows);
+      const limit = jest.fn().mockReturnThis();
+      const createQueryBuilder = jest.fn(() => ({
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        limit,
+        getMany,
+      }));
+      return {
+        repo: { createQueryBuilder } as never,
+        getMany,
+        limit,
+        createQueryBuilder,
+      };
+    }
+
+    /** 键形态：sha256(address|token)。原始令牌绝不进键（也不进任何字段）。 */
+    const expectedKey = (address: string, token: string) =>
+      createHash("sha256").update(`${address}|${token}`).digest("hex");
+
+    it("同一 (address, token) 连续两次：bcrypt 1 次 → 0 次（TTL 内），返回值带正确行 id", async () => {
+      const raw = "row-token-a";
+      const hash = await bcrypt.hash(raw, 4);
+      const { repo, getMany } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        const first = await c.authenticateAnyRowCredential(ADDRESS, raw);
+        expect(spy).toHaveBeenCalledTimes(1);
+        const second = await c.authenticateAnyRowCredential(ADDRESS, raw);
+        // 缓存命中：**不再** bcrypt，也**不再**查库
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(getMany).toHaveBeenCalledTimes(1);
+        expect(first).toEqual({ valid: true, executorId: "row-1" });
+        expect(second).toEqual({ valid: true, executorId: "row-1" });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("无效 token ⇒ {valid:false, executorId:null}，且**不写正缓存**（第二次仍走 bcrypt）", async () => {
+      const hash = await bcrypt.hash("the-real-token", 4);
+      const { repo } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps, tokenValidationCache } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        expect(await c.authenticateAnyRowCredential(ADDRESS, "wrong")).toEqual({
+          valid: false,
+          executorId: null,
+        });
+        expect(await c.authenticateAnyRowCredential(ADDRESS, "wrong")).toEqual({
+          valid: false,
+          executorId: null,
+        });
+        // positive-only：每次失败都重算（每请求 1 次），绝不写缓存
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(tokenValidationCache.size).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("共享令牌 ⇒ {valid:true, executorId:null}（不绑定行；不跑 bcrypt）", async () => {
+      const { repo, getMany } = rowsRepo([]);
+      const { deps } = makeDeps({
+        repo,
+        getSharedToken: async () => "fleet-secret",
+      });
+      const c = new ExecutorCredentials(deps);
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        expect(
+          await c.authenticateAnyRowCredential(ADDRESS, "fleet-secret"),
+        ).toEqual({ valid: true, executorId: null });
+        expect(spy).not.toHaveBeenCalled();
+        // 显式 null 也是「已知答案」⇒ TTL 内第二次直接命中（不再查库）
+        expect(
+          await c.authenticateAnyRowCredential(ADDRESS, "fleet-secret"),
+        ).toEqual({ valid: true, executorId: null });
+        expect(getMany).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("空地址/空凭据 ⇒ {valid:false, executorId:null}，不查库", async () => {
+      const { repo, getMany } = rowsRepo([]);
+      const { deps } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      expect(await c.authenticateAnyRowCredential("", "tok")).toEqual({
+        valid: false,
+        executorId: null,
+      });
+      expect(await c.authenticateAnyRowCredential(ADDRESS, "")).toEqual({
+        valid: false,
+        executorId: null,
+      });
+      expect(getMany).not.toHaveBeenCalled();
+    });
+
+    it("同址多行：返回**首个命中行**的 id（判定强度不变：逐行完整 bcrypt）", async () => {
+      const raw = "row-token-b";
+      const hashA = await bcrypt.hash("other-token", 4);
+      const hashB = await bcrypt.hash(raw, 4);
+      const { repo } = rowsRepo([
+        { id: "row-a", tokenHash: hashA },
+        { id: "row-b", tokenHash: null }, // 空 hash 必须跳过（不算比对）
+        { id: "row-c", tokenHash: hashB },
+      ]);
+      const { deps } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      expect(await c.authenticateAnyRowCredential(ADDRESS, raw)).toEqual({
+        valid: true,
+        executorId: "row-c",
+      });
+    });
+
+    it("evictTokenValidationsFor 之后同一 token 重新走 bcrypt（撤销窗口语义不回退）", async () => {
+      const raw = "row-token-a";
+      const hash = await bcrypt.hash(raw, 4);
+      const { repo } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps, tokenValidationCache } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        await c.authenticateAnyRowCredential(ADDRESS, raw);
+        expect(spy).toHaveBeenCalledTimes(1);
+        // rotateToken / removeById 的驱逐路径
+        c.evictTokenValidationsFor(ADDRESS);
+        expect(tokenValidationCache.size).toBe(0);
+        expect(await c.authenticateAnyRowCredential(ADDRESS, raw)).toEqual({
+          valid: true,
+          executorId: "row-1",
+        });
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("轮换 + 驱逐后旧 token 立即失效（正缓存不掩盖撤销）", async () => {
+      const oldHash = await bcrypt.hash("old-token", 4);
+      const newHash = await bcrypt.hash("new-token", 4);
+      const rows: Array<{ id: string; tokenHash: string | null }> = [
+        { id: "row-1", tokenHash: oldHash },
+      ];
+      const { repo } = rowsRepo(rows);
+      const { deps } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      expect(
+        await c.authenticateAnyRowCredential(ADDRESS, "old-token"),
+      ).toEqual({ valid: true, executorId: "row-1" });
+      rows[0].tokenHash = newHash; // rotateToken 改库
+      c.evictTokenValidationsFor(ADDRESS); // 并广播驱逐
+      expect(
+        await c.authenticateAnyRowCredential(ADDRESS, "old-token"),
+      ).toEqual({ valid: false, executorId: null });
+      expect(
+        await c.authenticateAnyRowCredential(ADDRESS, "new-token"),
+      ).toEqual({ valid: true, executorId: "row-1" });
+    });
+
+    it("缓存键 = sha256(address|token)，原始令牌不落地", async () => {
+      const raw = "row-token-a";
+      const hash = await bcrypt.hash(raw, 4);
+      const { repo } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps, tokenValidationCache } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      await c.authenticateAnyRowCredential(ADDRESS, raw);
+      const keys = [...tokenValidationCache.keys()];
+      expect(keys).toEqual([expectedKey(ADDRESS, raw)]);
+      expect(keys.some((k) => k.includes(raw))).toBe(false);
+      expect(tokenValidationCache.get(keys[0])?.executorId).toBe("row-1");
+      expect(tokenValidationCache.get(keys[0])?.address).toBe(ADDRESS);
+    });
+
+    // 跨面共存护栏（同一 (address, token) 与 authenticateMachineRequest 共用
+    // 缓存键）：机器面只算「有效吗」，条目里没有行 id。若把这种条目当命中，
+    // 回调面会拿到 executorId:null 并把「凭据归属行」静默降级成地址判据。
+    it("机器面写入的条目（无行 id）⇒ 按 miss 重算并**回填**行 id，不降级成 null", async () => {
+      const raw = "row-token-a";
+      const hash = await bcrypt.hash(raw, 4);
+      const { repo, getMany } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps, tokenValidationCache } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      const key = expectedKey(ADDRESS, raw);
+      // authenticateMachineRequest 的三参写法：只证明有效，不算归属行
+      c.rememberTokenValidation(key, ADDRESS, Date.now());
+      expect(tokenValidationCache.get(key)?.executorId).toBeUndefined();
+
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        expect(await c.authenticateAnyRowCredential(ADDRESS, raw)).toEqual({
+          valid: true,
+          executorId: "row-1",
+        });
+        expect(spy).toHaveBeenCalledTimes(1); // 重算一次，而不是返回 null
+      } finally {
+        spy.mockRestore();
+      }
+      expect(tokenValidationCache.get(key)?.executorId).toBe("row-1"); // 回填
+      // 回填之后再问就不用重算了（护栏只付一次成本）
+      expect(await c.authenticateAnyRowCredential(ADDRESS, raw)).toEqual({
+        valid: true,
+        executorId: "row-1",
+      });
+      expect(getMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("rememberTokenValidation：缺省 executorId **保留**已有行 id（心跳重写不冲掉），显式 null 才覆盖", () => {
+      const { deps, tokenValidationCache } = makeDeps();
+      const c = new ExecutorCredentials(deps);
+      c.rememberTokenValidation("k", ADDRESS, 1, "row-1");
+      expect(tokenValidationCache.get("k")?.executorId).toBe("row-1");
+      // 心跳（机器面三参调用）刷新 cachedAt，但不得把行 id 冲成 undefined
+      c.rememberTokenValidation("k", ADDRESS, 2);
+      expect(tokenValidationCache.get("k")).toEqual({
+        address: ADDRESS,
+        cachedAt: 2,
+        executorId: "row-1",
+      });
+      // 共享令牌：已知「没有行身份」⇒ 显式覆盖为 null
+      c.rememberTokenValidation("k", ADDRESS, 3, null);
+      expect(tokenValidationCache.get("k")?.executorId).toBeNull();
+    });
+
+    it("两个旧入口委托同一次解析：3 次调用共 **1 次** bcrypt（修复前每个方法各 1 次）", async () => {
+      const raw = "row-token-a";
+      const hash = await bcrypt.hash(raw, 4);
+      const { repo, getMany } = rowsRepo([{ id: "row-1", tokenHash: hash }]);
+      const { deps } = makeDeps({ repo });
+      const c = new ExecutorCredentials(deps);
+      const spy = jest.spyOn(bcrypt, "compare");
+      try {
+        expect(await c.validateTokenByAddressAnyRow(ADDRESS, raw)).toBe(true);
+        expect(await c.resolveCredentialExecutorId(ADDRESS, raw)).toBe("row-1");
+        // 顺序反过来也一样（键相同，谁先谁后都只算一次）
+        expect(await c.resolveCredentialExecutorId(ADDRESS, raw)).toBe("row-1");
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(getMany).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("委托后共享令牌路径的 resolveCredentialExecutorId 仍返回 null（语义不变）", async () => {
+      const { repo } = rowsRepo([]);
+      const { deps } = makeDeps({
+        repo,
+        getSharedToken: async () => "fleet-secret",
+      });
+      const c = new ExecutorCredentials(deps);
+      expect(
+        await c.validateTokenByAddressAnyRow(ADDRESS, "fleet-secret"),
+      ).toBe(true);
+      expect(
+        await c.resolveCredentialExecutorId(ADDRESS, "fleet-secret"),
+      ).toBeNull();
     });
   });
 });

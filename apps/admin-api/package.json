@@ -15,6 +15,7 @@
     "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\"",
     "test": "npx --node-options=\"--experimental-vm-modules --max-old-space-size=4096\" jest",
+    "test:full": "npm run typecheck:specs && npm test",
     "test:watch": "npx --node-options=\"--experimental-vm-modules --max-old-space-size=4096\" jest --watch",
     "test:cov": "npx --node-options=\"--experimental-vm-modules --max-old-space-size=4096\" jest --coverage",
     "test:e2e": "npx --node-options=\"--experimental-vm-modules --max-old-space-size=4096\" jest --config ./test/jest-e2e.json",
@@ -123,7 +124,12 @@
     ],
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.(t|j)s$": [
+        "ts-jest",
+        {
+          "tsconfig": "tsconfig.jest.json"
+        }
+      ]
     },
     "transformIgnorePatterns": [
       "node_modules/(?!@faker-js)"

@@ -1,6 +1,6 @@
 import { Logger } from "@nestjs/common";
 import * as bcrypt from "bcrypt";
-import { timingSafeEqual } from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 import type { Repository } from "typeorm";
 import { normalizeDeviceFingerprint } from "./executor-fingerprint.util";
 import type { Executor } from "./entities/executor.entity";
@@ -57,6 +57,21 @@ import type { Executor } from "./entities/executor.entity";
 interface TokenValidationEntry {
   address: string;
   cachedAt: number;
+  /**
+   * 该凭据**归属的行 id**（C1，api-perf 审计 P0）。
+   *
+   * 为什么这条也能缓：`authenticateAnyRowCredential` 与
+   * `resolveCredentialExecutorId` 回答的是同一件事的两个投影（「有效吗」/
+   * 「属于哪一行」），而 bcrypt 命中行本身就是**唯一**能回答后者的信息。
+   * 不缓它就等于把已被丢掉的行 id 丢掉后再花一次 187ms 重新算一遍——
+   * 正是本次 P0 要消除的重复计算。
+   *
+   * 可选：`authenticateMachineRequest`（能带指纹的面）走的是
+   * `rememberTokenValidation(cacheKey, address, now)` 三参调用，不传该字段
+   * （它只消费「有效吗」）。缺省 = **未知**，不等于 null：
+   * `null` 表示「已知没有行身份」（共享令牌），`undefined` 表示「没算过」。
+   */
+  executorId?: string | null;
 }
 
 /** 缓存条目：已签发令牌（键 = 定位身份，即指纹优先）。 */
@@ -65,6 +80,24 @@ interface IssuedTokenEntry {
   startupId: string | null;
   issuedAt: number;
   address: string;
+}
+
+/**
+ * 「同址任一行凭据」的认证结果（C1，api-perf 审计 P0）。
+ *
+ * 两个字段是**同一次** bcrypt 命中的两个投影，刻意合并返回：
+ * 回调面原本先 `validateTokenByAddressAnyRow` 再
+ * `resolveCredentialExecutorId`，两次调用各自查库 + 各自跑一遍完整 bcrypt
+ * 循环（cost 12 ≈ 187 ms，实测见 api-perf.md C1）⇒ 同一请求付两遍成本。
+ *
+ * `executorId` 的语义与 `resolveCredentialExecutorId` **逐字节一致**：
+ * - per-executor 行令牌命中 → 首个命中行的 id；
+ * - 共享/机队级令牌命中 → `null`（共享令牌不绑定任何行）；
+ * - 无效 → `null`（且 `valid:false`）。
+ */
+export interface AnyRowCredentialResult {
+  valid: boolean;
+  executorId: string | null;
 }
 
 /** 协作者依赖（全部最小面；不含整个 service）。 */
@@ -226,13 +259,86 @@ export class ExecutorCredentials {
    * **定位到具体一行**去做副作用。本方法用于**只做凭据校验、不需要定位行**的
    * 面（回调上报）。逐个试全部候选既不会误拒合法执行器，也不放宽任何判定
    * （每个候选都走完整 bcrypt/共享 token 比对）。
+   *
+   * C1（api-perf 审计 P0）：实现已收敛到 `authenticateAnyRowCredential`，
+   * 本方法退化为它的**布尔投影**（不再自己跑 bcrypt）。
    */
   async validateTokenByAddressAnyRow(
     address: string,
     presented: string,
   ): Promise<boolean> {
-    if (!presented) return false;
-    if (!address) return false;
+    // ALLOW: 同协作类的两个投影复用同一次解析；Facade 转发同名方法，实现级 spy 仍打在 service 层，语义逐字不变。
+    const result = await this.authenticateAnyRowCredential(address, presented);
+    return result.valid;
+  }
+
+  /**
+   * C1（api-perf 审计 P0）：**同址任一行**凭据的「一次解析、两个答案」。
+   *
+   * ## 为什么必须合并
+   *
+   * 回调批处理（`execution-callback.controller`）原本对每个唯一地址先调
+   * `validateTokenByAddressAnyRow`（1 次查库 + 逐候选 bcrypt），紧接着调
+   * `resolveCredentialExecutorId`（**同样的**查库 + **同样的** bcrypt 循环）。
+   * 单次 `bcrypt.compare(cost 12)` 实测 ≈187 ms，libuv 线程池默认 4 ⇒ 单请求
+   * 374 ms 线程池占用，≈10 req/s 就把全进程的 fs/dns/zlib/S3 一起堵住
+   * （详见 `docs/audit/optimization-2026-12-01/api-perf.md` C1）。
+   *
+   * 两件事其实是**同一次命中**的两个投影：命中行同时回答了「有效吗」和
+   * 「属于哪一行」。合并后每请求 1 次 bcrypt；正缓存命中时 0 次。
+   *
+   * ## 语义（与两个旧方法逐字节一致）
+   *
+   * 1. 空地址/空凭据 → `{valid:false, executorId:null}`（不查库、不比 bcrypt）；
+   * 2. 正缓存命中且未超 `tokenCacheTtlMs` → 直接返回（`executorId` 取自条目）；
+   * 3. 未命中 → **一次**查库（同址候选，`addSelect tokenHash`，限
+   *    `maxCallbackSecretCandidates` 条）→ 逐行 bcrypt；首个命中 →
+   *    `{valid:true, executorId:row.id}`；
+   * 4. 无行命中 → 回退共享令牌（`timingSafeEqual`；空配置即不可用）→
+   *    成功 `{valid:true, executorId:null}`（共享令牌不绑定任何行）；
+   * 5. 只有**成功**才写 `tokenValidationCache`（positive-only，与
+   *    `validateTokenByAddress` 的既有先例一致：失败态缓存会掩盖「管理员刚
+   *    修好凭据」的场景）。
+   *
+   * ## 缓存键与跨面共存（必须看懂，否则会引入静默的行身份降级）
+   *
+   * 键 = `sha256(`${address}|${presented}`)`——与 `authenticateMachineRequest`
+   * 无指纹时的键**同形**（那里是 `sha256(identityKey|token)`，而
+   * `identityKey` 无指纹时就等于 address），故两张面共用同一条缓存条目。
+   * 这是**有意的**：同一份凭据的有效性不因「哪个面问的」而不同，共享可让
+   * 心跳写入的正结果直接省掉回调侧那 187 ms。
+   *
+   * 代价是两面对 `executorId` 的**知识量不同**（机器面只算「有效吗」），
+   * 于是有两条护栏：
+   * - 命中但条目里 `executorId === undefined`（= 只知道有效、没算过归属行）
+   *   → 视为 **miss**，重新解析一次并回填行 id。否则回调面会拿这个条目返回
+   *   `executorId:null`，把「凭据归属行」静默降级成地址判据。
+   * - `rememberTokenValidation` 的 `executorId` 缺省（undefined）时**保留**
+   *   已有条目的行 id（见该方法注释），避免心跳把回调回填的行 id 冲掉。
+   */
+  async authenticateAnyRowCredential(
+    address: string,
+    presented: string,
+  ): Promise<AnyRowCredentialResult> {
+    if (!address || !presented) {
+      return { valid: false, executorId: null };
+    }
+    // 键口径 = sha256(address|token)：原始令牌绝不落地（与 tokenValidationCache
+    // 的既有约定一致——见 executor.service.ts 里 TOKEN_CACHE 的类注释）。
+    const cacheKey = createHash("sha256")
+      .update(`${address}|${presented}`)
+      .digest("hex");
+    const entry = this.tokenValidationCache.get(cacheKey);
+    // `executorId === undefined` ⇒ 该条目只证明了「有效」，没算过归属行
+    //（机器面写入）⇒ 不能拿它回答本方法的第二个问题，按 miss 处理。
+    if (
+      entry !== undefined &&
+      entry.executorId !== undefined &&
+      Date.now() - entry.cachedAt < this.tokenCacheTtlMs
+    ) {
+      return { valid: true, executorId: entry.executorId };
+    }
+
     const rows = await this.repo
       .createQueryBuilder("e")
       .addSelect("e.tokenHash")
@@ -243,16 +349,30 @@ export class ExecutorCredentials {
       if (!row.tokenHash) continue;
       // 每个候选都走完整比对；任一命中即持有该地址上某台的凭据。
       if (await bcrypt.compare(presented, row.tokenHash)) {
-        return true;
+        // ALLOW: F-5 正缓存写入复用本类既有方法；调用方是内部解析路径，Facade spy 拦不到但不改变缓存语义。
+        this.rememberTokenValidation(cacheKey, address, Date.now(), row.id);
+        return { valid: true, executorId: row.id };
       }
     }
+
     // 回退共享 token（与原实现同序：per-executor 优先，共享兜底）。
     const shared = await this.getSharedToken();
-    if (shared.length === 0) return false;
-    const sharedBuf = Buffer.from(shared, "utf8");
-    const presentedBuf = Buffer.from(presented, "utf8");
-    if (sharedBuf.length !== presentedBuf.length) return false;
-    return timingSafeEqual(sharedBuf, presentedBuf);
+    if (shared.length > 0) {
+      const sharedBuf = Buffer.from(shared, "utf8");
+      const presentedBuf = Buffer.from(presented, "utf8");
+      // timingSafeEqual 对长度不等会抛错，故先比长度（长度本身不是秘密）。
+      if (
+        sharedBuf.length === presentedBuf.length &&
+        timingSafeEqual(sharedBuf, presentedBuf)
+      ) {
+        // 显式 null：共享令牌**证明**了「没有行身份可判」，与 undefined
+        //（没算过）必须区分，否则上面那条护栏会把它误判成 miss。
+        // ALLOW: 同上：共享令牌成功写入显式 null 行身份，复用本类既有正缓存方法。
+        this.rememberTokenValidation(cacheKey, address, Date.now(), null);
+        return { valid: true, executorId: null };
+      }
+    }
+    return { valid: false, executorId: null };
   }
 
   /**
@@ -280,23 +400,18 @@ export class ExecutorCredentials {
    * 与 `validateTokenByAddressAnyRow` 的分工：后者只回答「能不能通过」，本方法
    * 回答「属于哪一行」。无任何行使 per-executor 令牌匹配（共享令牌、或已轮换/
    * 无效）→ 返回 `null`，语义是「没有行身份可判」而非「校验失败」。
+   *
+   * C1（api-perf 审计 P0）：实现已收敛到 `authenticateAnyRowCredential`，
+   * 本方法退化为它的 `executorId` 投影（**不再**自己查库/跑 bcrypt）。
+   * 注意：共享令牌路径仍返回 `null`（语义不变）。
    */
   async resolveCredentialExecutorId(
     address: string,
     presented: string,
   ): Promise<string | null> {
-    if (!address || !presented) return null;
-    const rows = await this.repo
-      .createQueryBuilder("e")
-      .addSelect("e.tokenHash")
-      .where("e.address = :address", { address })
-      .limit(this.maxCallbackSecretCandidates)
-      .getMany();
-    for (const row of rows) {
-      if (!row.tokenHash) continue;
-      if (await bcrypt.compare(presented, row.tokenHash)) return row.id;
-    }
-    return null;
+    // ALLOW: resolveCredentialExecutorId 与 validate 共用一次解析；Facade 转发同名方法，语义逐字不变。
+    const result = await this.authenticateAnyRowCredential(address, presented);
+    return result.executorId;
   }
 
   /**
@@ -387,11 +502,26 @@ export class ExecutorCredentials {
     }
   }
 
-  /** F-5: store a successful validation, evicting expired/oldest entries. */
+  /**
+   * F-5: store a successful validation, evicting expired/oldest entries.
+   *
+   * C1（api-perf 审计 P0）：新增可选第 4 参 `executorId`，把「这份凭据属于
+   * 哪一行」一并存进条目，回调面据此省掉第二次 bcrypt。
+   *
+   * 缺省语义（**这条是有意设计的，别改成三元里的 `?? null`**）：
+   * - `executorId === undefined`（缺省，如 `authenticateMachineRequest` 的三参
+   *   调用）⇒ **保留**已有条目的行 id。机器面每次心跳成功都会重写本键
+   *   （`cachedAt` 刷新），若把行 id 冲成 undefined/ null，回调面下一步就会被
+   *   迫重新跑 bcrypt 且可能把行身份降级成地址判据——同一 (address, token)
+   *   被两个面交替写，谁后写谁说了算会变成竞态。
+   * - `executorId === null`（共享令牌：**已知**没有行身份）⇒ 显式覆盖为 null。
+   * - `executorId === "<row id>"` ⇒ 覆盖为该行。
+   */
   rememberTokenValidation(
     cacheKey: string,
     address: string,
     now: number,
+    executorId?: string | null,
   ): void {
     if (this.tokenValidationCache.size >= this.tokenCacheMax) {
       for (const [k, entry] of this.tokenValidationCache) {
@@ -405,7 +535,15 @@ export class ExecutorCredentials {
         this.tokenValidationCache.delete(oldest);
       }
     }
-    this.tokenValidationCache.set(cacheKey, { address, cachedAt: now });
+    const entry: TokenValidationEntry = { address, cachedAt: now };
+    const resolvedExecutorId =
+      executorId !== undefined
+        ? executorId
+        : this.tokenValidationCache.get(cacheKey)?.executorId;
+    // 只在**有值**时写入字段：既有 spec 用 `toEqual({address, cachedAt})`
+    // 断言条目形态，多一个 `executorId: undefined` 会让严格断言变脆。
+    if (resolvedExecutorId !== undefined) entry.executorId = resolvedExecutorId;
+    this.tokenValidationCache.set(cacheKey, entry);
   }
 
   /**

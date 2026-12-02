@@ -173,7 +173,7 @@ import {
   ExecutionTerminalEventPayload,
 } from "../../common/events/domain-events";
 // ARCH-21: AuditService import 随注入移除（唯一消费方 notifyCallbackFailure 已迁监听器）。
-import { MAX_LOG_BYTES, S3LogStorage } from "./log-storage/s3-log-storage";
+import { S3LogStorage } from "./log-storage/s3-log-storage";
 // SEC-02: 任务级 secrets 落库加密 / 读脱敏 / 派发解密的统一入口
 import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
 // AUTH-01: 默认项目 uuid（"default" 过滤映射目标，与迁移 1790000000008
@@ -4417,7 +4417,7 @@ export class TaskService implements OnModuleInit {
    *   眼里是「在途」，`insert → UPDATE` 之间的崩溃会留下一条**假在途行**，反过来
    *   压住该任务下一次正常触发（比漏一行更糟）。本行从诞生起就没有旧值可被覆盖，
    *   故也不适用 ADR-026 的「状态写必须条件 UPDATE」——该规则约束的是**改写**，
-   *   而这里是 `save(create(...))` 的创建形态（不是整行回写快照）。
+   *   而这里是 `create(...)` 之后批量 `insert` 的创建形态（不是整行回写快照）。
    * - 因为不触发，**它自己的下游不会被它引爆**：下游的触发只可能来自真正的终态
    *   回调扇出（`handleCallback` 的 winner 分支）或调度/人工，本行不产生任何回调。
    */
@@ -4467,16 +4467,34 @@ export class TaskService implements OnModuleInit {
       input.upstreamContext ??
       (await this.loadUpstreamContext(upstreamExecutionId));
 
-    for (const task of tasks) {
-      if (inFlightTaskIds.has(task.id)) continue;
+    // ③ 批量建行（审计 R4）：旧实现逐行 `save(create(...))`，往返次数 = 扇出宽度
+    //    W，而这段整条链都在**终态回调**上（C4 已指出该路径本来就很长）——W=100
+    //    就是 100 次串行 INSERT。现在先在内存里把每一行算好，再按 chunk 一次
+    //    `insert()`（PG 单语句多值）：W ≤ 500 一次往返，W=600 两次。
+    //
+    //    为什么字段可以逐字不动：`save(e)` 与 `insert(rows)` 最终都走同一条
+    //    InsertQueryBuilder，`@PrimaryGeneratedColumn("uuid")` 的 id 都在**客户端**
+    //    由 TypeORM 生成（PG 的 `isUUIDGenerationSupported() === false`，两条路径
+    //    同用 `RandomGenerator.uuidv4()`），`@CreateDateColumn` 在两条路径上都靠
+    //    库端 DEFAULT 填充（builder 里那一支是显式注释掉的）。故 id 生成方式与
+    //    「谁填 createdAt」都不变，无需显式 uuid。
+    //
+    //    顺序：本循环内**没有任何逐行副作用**（不发事件、不写日志、不触发依赖 —
+    //    只建行、绝不调 `trigger()`，见上方边界说明），因此不存在「逐行写 + 逐行
+    //    发事件」需要拆开的情况；建行仍是本方法唯一写点，且发生在同一位置（在途
+    //    判定与上游上下文读取之后）。
+    //
+    //    CHUNK=500 与 `execution-log.collaborator.ts` 的既有先例同口径。
+    const CHUNK = 500;
+    const rows = tasks
+      .filter((task) => !inFlightTaskIds.has(task.id))
+      .map((task) => {
+        // 多上游时定位「是哪条边坏了我」：dependencies 里 value === 上游 id 的键。
+        const dependencyKeys = Object.entries(task.dependencies ?? {})
+          .filter(([, depId]) => depId === upstreamTaskId)
+          .map(([alias]) => alias);
 
-      // 多上游时定位「是哪条边坏了我」：dependencies 里 value === 上游 id 的键。
-      const dependencyKeys = Object.entries(task.dependencies ?? {})
-        .filter(([, depId]) => depId === upstreamTaskId)
-        .map(([alias]) => alias);
-
-      await this.execRepo.save(
-        this.execRepo.create({
+        return this.execRepo.create({
           taskId: task.id,
           // 扫描时已投影 `t.name`（见 candidateTasks 的 select）——执行列表按
           // taskName 显示，缺失会让行在列表里没有名字。
@@ -4506,8 +4524,11 @@ export class TaskService implements OnModuleInit {
             failureReason: ctx?.failureReason ?? null,
             exitCode: ctx?.exitCode ?? null,
           }),
-        }),
-      );
+        });
+      });
+
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      await this.execRepo.insert(rows.slice(i, i + CHUNK));
     }
   }
 
@@ -4626,12 +4647,16 @@ export class TaskService implements OnModuleInit {
    *
    * 若协作者直调自己的实现 ⇒ 覆写打不到 ⇒ 隔离性**静默丢失**（测试仍绿但断言
    * 变弱——比变红危险）。
+   *
+   * C3：`opts` 新增可选的背填会话令牌 `session`（由
+   * `executionLog.backfillLogPages` 开启）：带令牌时协作者只**累积**不落盘，
+   * 背填末尾一次 PUT。令牌透传即可，本层不解释它的语义。
    */
   private async storeLogLines(
     executionId: string,
     logs: string | string[],
     startLineNumber = 0,
-    opts: { append?: boolean } = {},
+    opts: { append?: boolean; session?: number } = {},
   ): Promise<void> {
     await this.executionLog.storeLogLines(
       executionId,
@@ -4708,7 +4733,10 @@ export class TaskService implements OnModuleInit {
 
   /**
    * Fetch full logs from the executor (backed by its local log files) via
-   * GET /api/logs/{executionId} and persist them as ExecutionLogLine rows.
+   * GET /api/logs/{executionId} and persist them.
+   *
+   * C3：持久化的**写策略**（DB 批量插入 / S3 单对象一次 PUT）全部由
+   * `ExecutionLog.backfillLogPages` 决定；本方法只提供「第 N 页」的出站取数。
    * Returns true on success; any failure is non-fatal (returns false).
    */
   private async backfillFullLogsFromExecutor(
@@ -4742,67 +4770,38 @@ export class TaskService implements OnModuleInit {
       // (Node executor previously could return the entire log in one chunk —
       // we now refuse anything above 64 MB to protect admin-api memory).
       const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
-      const PAGE_LIMIT = 2000;
-      // rt-2 残差（第 3 轮 runtime-perf，止血轮不改分页逻辑）：页数有帽
-      // （200 页 = 40 万行），但**累计字节数无帽**——单页 64MB × 200 页，
-      // 累计读回/拼接/压缩预算无上界；且 S3 写面 put() 不校验 MAX_LOG_BYTES，
-      // 超过 100MB 的对象会写成一个读取面（getStream 的 cap）拒读的「黑洞
-      // 对象」，只能靠下一次成功写入覆盖。真正的解是 rt-2 结构性另一半
-      // （每页独立对象 + manifest），不在本轮范围。
-      const MAX_PAGES = 200; // 400k-line backfill ceiling
-      let fromLine = 0;
-      let totalPersisted = 0;
-      // rt-2 残差（字节帽）：页数有帽（200×2000 行）但**累计字节数**此前无帽，
-      // 单页 64MB × 200 页可以写出超过 MAX_LOG_BYTES 的对象——读取面（getStream
-      // 的 100MB cap）会拒读，形成只能靠下一次成功写入覆盖的「黑洞对象」。
-      // 这里在累计超帽时停止背填并 warn：宁可少背一段可诊断的日志，不写入
-      // 一个读不出来的对象。O(P²) 的读回/重压仍在（异步 gzip 已止血同步阻塞），
-      // 结构性解法（每页独立对象 + manifest）留待后续。
-      let totalBytes = 0;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const resp = await axios.get(url, {
-          headers,
-          timeout: 10_000,
-          maxContentLength: MAX_DOWNLOAD_BYTES,
-          maxBodyLength: MAX_DOWNLOAD_BYTES,
-          params: { fromLine, limit: PAGE_LIMIT },
-          ...pinCfg,
-        });
-        const chunk: string[] = Array.isArray(resp.data?.lines)
-          ? resp.data.lines.filter((l: unknown) => typeof l === "string")
-          : [];
-        if (chunk.length === 0) break;
-        // Persist each page as it arrives — never accumulate the entire log
-        // in memory. R4-P1: page 0 replaces any stale rows; later pages must
-        // APPEND (storeLogLines' replace semantics would delete the previous
-        // pages, leaving only the final page for any log > PAGE_LIMIT lines).
-        // storeLogLines re-numbers lineNumber to start at the global offset
-        // so the DB row numbers reflect absolute positions.
-        await this.storeLogLines(execution.id, chunk, fromLine, {
-          append: page > 0,
-        });
-        totalPersisted += chunk.length;
-        fromLine += chunk.length;
-        totalBytes += chunk.reduce(
-          (n, line) => n + Buffer.byteLength(line, "utf8") + 1,
-          0,
-        );
-        if (totalBytes > MAX_LOG_BYTES) {
-          this.logger.warn(
-            `Backfill for execution ${execution.id} exceeded MAX_LOG_BYTES ` +
-              `(${MAX_LOG_BYTES}); stopping at ${totalPersisted} line(s) instead of ` +
-              `writing an object the read path refuses (rt-2)`,
-          );
-          break;
-        }
-        const total: unknown = resp.data?.totalLines;
-        if (typeof total !== "number" || total <= 0 || fromLine >= total) {
-          break;
-        }
-      }
-      if (totalPersisted === 0) return false;
+      // C3（optimization-2026-12-01/api-perf.md）：**分页循环搬进**
+      // `ExecutionLog.backfillLogPages`。出站面（执行器 token / SSRF 钉住 /
+      // 超时 / 单页体积帽）留在本类——那是执行器调用面的职责；而「逐页
+      // append 是读-改-写还是累计后一次 PUT」取决于 S3 是否启用、对象键与
+      // 读取面帽，唯一 owner 是 S3 写面协作者。改前每页都
+      // GET→拼接→gzip→PUT 同一对象（O(P²)，100 页 ≈100× 写入放大），
+      // 现在一次背填只 PUT 一次（兼容矩阵见协作者头注）。
+      const { persisted } = await this.executionLog.backfillLogPages(
+        execution.id,
+        async (fromLine, limit) => {
+          const resp = await axios.get(url, {
+            headers,
+            timeout: 10_000,
+            maxContentLength: MAX_DOWNLOAD_BYTES,
+            maxBodyLength: MAX_DOWNLOAD_BYTES,
+            params: { fromLine, limit },
+            ...pinCfg,
+          });
+          return {
+            lines: Array.isArray(resp.data?.lines)
+              ? resp.data.lines.filter((l: unknown) => typeof l === "string")
+              : [],
+            totalLines:
+              typeof resp.data?.totalLines === "number"
+                ? resp.data.totalLines
+                : null,
+          };
+        },
+      );
+      if (persisted === 0) return false;
       this.logger.log(
-        `Backfilled ${totalPersisted} full log lines for execution ${execution.id}`,
+        `Backfilled ${persisted} full log lines for execution ${execution.id}`,
       );
       return true;
     } catch (err: unknown) {

@@ -135,18 +135,96 @@ const TERMINAL_STATUSES: readonly string[] = [
   "budget_exceeded",
 ];
 
+/**
+ * 进程内会话级缓存的默认会话数上限（accumulator / terminalKinds 共用默认值）。
+ *
+ * 512 与订阅者队列上限（DEFAULT_QUEUE_LIMIT）同量级：一个进程同时照看的会话不可能
+ * 长期显著超过这个数量级，而历史会话又必须能被回收（审计 C8：裸 Map 无淘汰点
+ * ⇒ 5.8 KB/会话永久滞留，1 万会话 ≈ 57 MB）。
+ */
+export const AGENT_STREAM_SESSION_CACHE_LIMIT = 512;
+
+/** 超过该窗口未再写入的会话，快照的 `active` 判定为 false。 */
+const SNAPSHOT_ACTIVE_WINDOW_MS = 60_000;
+
+/**
+ * 有界会话表：按**最近写入序**淘汰最旧的键。
+ *
+ * 为什么不用裸 Map：会话键只增不减 ⇒ 进程内内存随历史会话数线性增长，且没有任何
+ * 淘汰点（C8 的根因）。为什么淘汰「最久未写入」而不是「最早插入」：活跃会话每一帧
+ * 都会 `set` 一次，位置随之移到队尾，这样真正在跑的会话不会被一批新会话按首次
+ * 插入顺序挤掉——Map 对已存在键的 `set` 不改顺序，所以先 `delete` 再 `set`。
+ *
+ * `protect` 是给调用方的否决权（本服务用它保住有本地 SSE 订阅者的直播会话）：
+ * 被保护的键不参与淘汰，宁可暂时超出上限，也不让 mid-stream 刷新断内容。
+ */
+export class BoundedSessionMap<V> {
+  private readonly entries = new Map<string, V>();
+
+  constructor(
+    private readonly limit: number = AGENT_STREAM_SESSION_CACHE_LIMIT,
+    private readonly protect: (key: string) => boolean = () => false,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  has(key: string): boolean {
+    return this.entries.has(key);
+  }
+
+  get(key: string): V | undefined {
+    return this.entries.get(key);
+  }
+
+  set(key: string, value: V): void {
+    // delete + set：Map 对已存在键的 set 不改变遍历顺序，先删再插才能把键移到队尾。
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    this.evictOverflow();
+  }
+
+  delete(key: string): boolean {
+    return this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  /** 从最旧的键开始淘汰到上限；全被 protect 拦下时自然停在表尾（不空转）。 */
+  private evictOverflow(): void {
+    if (this.entries.size <= this.limit) return;
+    for (const key of this.entries.keys()) {
+      if (this.entries.size <= this.limit) return;
+      if (this.protect(key)) continue;
+      this.entries.delete(key);
+    }
+  }
+}
+
 /** 活跃流快照：token/reasoning/phase 按会话聚合，供 mid-stream 刷新续传。 */
 export class ActiveStreamAccumulator {
-  private readonly entries = new Map<
-    string,
-    {
-      tokens: string[];
-      reasoning: string[];
-      phase: string | null;
-      lastSeq: number;
-      updatedAt: number;
-    }
-  >();
+  private readonly entries: BoundedSessionMap<{
+    tokens: string[];
+    reasoning: string[];
+    phase: string | null;
+    lastSeq: number;
+    updatedAt: number;
+  }>;
+
+  constructor(
+    limit: number = AGENT_STREAM_SESSION_CACHE_LIMIT,
+    protect: (key: string) => boolean = () => false,
+  ) {
+    this.entries = new BoundedSessionMap(limit, protect);
+  }
+
+  /** 当前滞留的会话数（有界性的对外可观测口径）。 */
+  get size(): number {
+    return this.entries.size;
+  }
 
   /** 记录一帧；token/reasoning 片段有上限，防止长会话把内存吃光。 */
   append(sessionId: string, frame: AgentDeltaFrame, seq?: number): void {
@@ -186,12 +264,17 @@ export class ActiveStreamAccumulator {
       reasoning: entry.reasoning.join(""),
       phase: entry.phase,
       lastSeq: entry.lastSeq,
-      active: Date.now() - entry.updatedAt < 60_000,
+      active: Date.now() - entry.updatedAt < SNAPSHOT_ACTIVE_WINDOW_MS,
     };
   }
 
   clear(sessionId: string): void {
     this.entries.delete(sessionId);
+  }
+
+  /** 模块销毁用：一次性丢掉所有会话的内存快照。 */
+  clearAll(): void {
+    this.entries.clear();
   }
 }
 
@@ -208,13 +291,17 @@ export class AgentEventStreamService implements OnModuleDestroy {
    * 用 seq 而非单纯 Set 是为了支持新世代：failed → reopenForResume → running
    * 后，运行帧的 seq 必然大于终态 seq，应当放行；单纯 Set 只增不减会永久吞帧。
    * DB 重放只发历史帧，**不写这里**，避免历史终态污染当前世代。
+   *
+   * 有界（C8）：一个进程见过的历史会话数随运行时长增长，裸 Map 会永久滞留；
+   * 这里按最近写入序淘汰，淘汰只可能让「已收尾会话的迟到 running 帧」少挡一次，
+   * 不会吞掉合法帧（恢复路径另有显式 clearTerminalForResume）。
    */
-  private readonly terminalKinds = new Map<string, number>();
+  private readonly terminalKinds: BoundedSessionMap<number>;
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
   private destroyed = false;
   /** 活跃流快照（供 mid-stream 刷新；与 Pub/Sub 是两个正交的通道）。 */
-  readonly accumulator = new ActiveStreamAccumulator();
+  readonly accumulator: ActiveStreamAccumulator;
 
   /**
    * 同步终态询问：本进程是否已从本地发布或跨副本 relay 中见过终态。
@@ -261,6 +348,30 @@ export class AgentEventStreamService implements OnModuleDestroy {
   ) {
     // 本进程内事件不经过 Redis（避免回声环）；远端帧由订阅端走同一条派发链。
     this.emitter.setMaxListeners(0);
+    // 两张会话级进程内表都必须有界（审计 C8）。上限读法与同文件的 queueLimit()
+    // 一致：`agent.streamSessionCacheLimit` 登记进 configuration.ts 后才生效，
+    // 未登记/非法值一律回落到导出常量 512（接入配置是独立改动，不在本次写域内）。
+    const limit = this.sessionCacheLimit();
+    this.accumulator = new ActiveStreamAccumulator(limit, (sessionId) =>
+      this.hasLocalSubscriber(sessionId),
+    );
+    this.terminalKinds = new BoundedSessionMap<number>(limit);
+  }
+
+  /** 会话级进程内缓存上限（正整数，非法/缺省回落到默认常量）。 */
+  private sessionCacheLimit(): number {
+    const configured = this.config.get<number>("agent.streamSessionCacheLimit");
+    return Number.isFinite(configured) && Number(configured) > 0
+      ? Math.trunc(Number(configured))
+      : AGENT_STREAM_SESSION_CACHE_LIMIT;
+  }
+
+  /** 本实例上是否有该会话的在线 SSE 订阅者（用于否决淘汰，保护 mid-stream 续传）。 */
+  private hasLocalSubscriber(sessionId: string): boolean {
+    for (const sub of this.subscribers) {
+      if (sub.sessionId === sessionId) return true;
+    }
+    return false;
   }
 
   // ── 生命周期 ────────────────────────────────────────────────────────────
@@ -322,6 +433,10 @@ export class AgentEventStreamService implements OnModuleDestroy {
     this.destroyed = true;
     for (const sub of this.subscribers) sub.wake();
     this.subscribers.clear();
+    // 进程内会话级状态显式清空：模块销毁后不再持有任何会话内容（审计 C8）。
+    this.accumulator.clearAll();
+    this.terminalKinds.clear();
+    this.steers.clear();
     for (const client of [this.publisher, this.subscriber]) {
       if (!client) continue;
       try {
@@ -519,6 +634,8 @@ export class AgentEventStreamService implements OnModuleDestroy {
     this.subscribers.add(sub);
     let timer: ReturnType<typeof setInterval> | null = null;
     const onAbort = (): void => wake();
+    // 本流的最终状态：收尾时据此判定「终态会话可以立刻释放进程内快照」。
+    let latestStatus: string | undefined;
 
     try {
       // 先重放持久事件，再发 synced 边界；重放期间的实时帧进有界队列。
@@ -565,10 +682,11 @@ export class AgentEventStreamService implements OnModuleDestroy {
       // status 必须取重放之后的最新快照：重放前的 session 可能仍是 running，
       // 而 REST/终态写入已在重放期间完成，旧快照会盖掉真实终态。
       const fresh = await this.sessions.findById(sessionId).catch(() => null);
+      latestStatus = fresh?.status ?? session.status;
       sendEvent("synced", {
         sessionId,
         lastSeq: replayed,
-        status: fresh?.status ?? session.status,
+        status: latestStatus,
         activeStream,
         ...(snapshot ? { snapshot } : {}),
         hasMore: replayMeta.hasMore,
@@ -607,6 +725,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
             TERMINAL_STATUSES.includes(status)
           ) {
             this.terminalKinds.set(sessionId, Number(ev?.seq ?? 0));
+            if (TERMINAL_STATUSES.includes(status)) latestStatus = status;
           }
         }
         sendEvent(frame.event, frame.payload);
@@ -623,8 +742,34 @@ export class AgentEventStreamService implements OnModuleDestroy {
       this.subscribers.delete(sub);
       if (timer) clearInterval(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
+      // 终态会话的流已经收尾：进程内快照与终态标记不再有任何读者（重放走 DB）。
+      this.retireTerminalSession(sessionId, latestStatus);
       if (!res.writableEnded) res.end();
     }
+  }
+
+  /**
+   * 终态会话收尾时清账（审计 C8）：`accumulator` 与 `terminalKinds` 两处都不再需要，
+   * 关掉这条流就立刻删，不等进程重启。
+   *
+   * 两条边界：
+   * - **只清终态**。running 会话的流结束（客户端断线/换页）时快照必须留着，它是
+   *   mid-stream 刷新的续传来源；清早了前端重连会看不到正在生成的尾巴。
+   * - **清 terminalKinds 不吞合法帧**。它的作用是挡「终态已到、后到的 running 帧」
+   *   这类同一次收尾内的乱序；恢复路径另有 `clearTerminalForResume` 显式放行，
+   *   与这里的删除互不依赖。删掉之后若仍有迟到的 running 帧被派发，前端以
+   *   `synced.status`（取自重放后的 DB 状态）为准，不会永久卡在运行中。
+   */
+  private retireTerminalSession(
+    sessionId: string,
+    status: string | undefined,
+  ): void {
+    const terminal =
+      this.terminalKinds.has(sessionId) ||
+      TERMINAL_STATUSES.includes(String(status ?? ""));
+    if (!terminal) return;
+    this.accumulator.clear(sessionId);
+    this.terminalKinds.delete(sessionId);
   }
 
   /**

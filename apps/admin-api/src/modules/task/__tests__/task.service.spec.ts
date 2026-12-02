@@ -160,6 +160,11 @@ const makeRepo = (overrides: Record<string, jest.Mock> = {}) => {
   const repo: Record<string, jest.Mock> = {
     create: jest.fn((d) => d),
     save: jest.fn((e) => Promise.resolve(e)),
+    // R4（api-runtime-round2 §R4）：取消下游的建行改为**批量 insert**（一次多值
+    // INSERT，>500 按 chunk）。替身必须建模这一面，否则
+    // `recordCancelledDependentExecutions` 会以 TypeError 落进 best-effort 的
+    // catch，用例只会看到「一行都没有」——那会把「写面缺失」伪装成「判定没命中」。
+    insert: jest.fn(),
     findOne: jest.fn(),
     findAndCount: jest.fn().mockResolvedValue([[], 0]),
     find: jest.fn().mockResolvedValue([]),
@@ -4110,12 +4115,13 @@ describe("TaskService (__tests__)", () => {
       // 里查不到「它因为这个原因没跑」，运维只能靠推断。现在补一条**终态 cancelled**
       // 行：只落行、不触发，并把「哪个上游的什么失败」写进 errorMessage。
       describe("G2: 上游失败为未声明失败边的下游落 CANCELLED 行", () => {
+        // R4：取消下游的建行走**批量 insert**（不再逐行 save）。替身从 insert 的
+        // chunk 参数展开读行，且**只认 insert**——若哪天退回逐行 save，本组用例
+        // 立刻红（这正是 R4 的反证面：旧实现 W 次 save，现 ≤ceil(W/500) 次 insert）。
         const cancelledRows = () =>
-          execRepo.save.mock.calls
-            .map((call) => call[0])
-            .filter(
-              (row: any) => row && row.status === ExecutionStatus.CANCELLED,
-            );
+          execRepo.insert.mock.calls
+            .flatMap((call) => (call[0] as any[]) ?? [])
+            .filter((row: any) => row?.status === ExecutionStatus.CANCELLED);
 
         it("G2-①: 未声明失败边的下游在上游 FAILED 时建一条 cancelled 行（errorMessage 含上游 id 与原因）", async () => {
           const exec = {
@@ -4156,6 +4162,8 @@ describe("TaskService (__tests__)", () => {
 
           const rows = cancelledRows();
           expect(rows).toHaveLength(1);
+          // R4：单个下游 = 一次 insert、零次逐行 save（往返数 = 1，不是 W）。
+          expect(execRepo.insert).toHaveBeenCalledTimes(1);
           expect(rows[0]).toMatchObject({
             taskId: "t-plain",
             taskName: "report",
