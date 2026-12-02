@@ -5,6 +5,26 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 4 收口：日志读放大治理 + 度量说谎修复 + 运维脚本一族）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 4 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **453 files / 3,585 passed / 23 skipped**；executor-node **73 suites / 2,141 passed / 14 skipped**；executor-python **2,251 collected / 2,247 passed / 4 skipped**。
+- **读放大（两端同款）**：分页读日志要精确 `totalLines`（admin 按 2000 行/页回填靠 `hasMore` 终止），旧实现每页走完整个文件。新增 `log-page-index`（node/python 同结构）：500 行检查点 + 只扫追加字节 + inode 变化/文件变短重建 + `stat` 失败回落旧路径 + node 侧 64 条 LRU。实测 9MB 翻 2 页 **9.36MB → <468KB**、15MB 3 页 **<256KB/页**（与文件大小无关）。
+- **权限对齐**：python 两处日志写入点（`_emit_prepare_note` / `_stream_to_file`）收口到 `_open_task_log_append`——`os.open(...,0o600)` + `fchmod(fd,0o600)`（对已打开 fd 收紧，无 TOCTOU、不受 umask），既有旧文件首次写一并收紧；Windows 跳过（对齐 node）。
+- **前端两个真实缺陷**：① `useExecutionDetail` 没有轮询，而 SSE 建流判据只认 `running|pending` ⇒ `waiting`（互斥排队）执行被推进或 kill 后，详情页**永久停在「排队中」**；后端 `OPEN_EXECUTION_STATUSES` 明确把 WAITING 算打开态。改为函数式 `refetchInterval`（打开态 `jittered(15s)`、终态 `false`）。② `useExecutionsList` 的 polling 判据寄生在「调用方有没有显式传参」上，且无条件写 `refetchInterval: undefined` 会覆盖全局/按 key 默认 ⇒ 「全局默认轮询」在该 hook 上此前根本不成立；改为按**生效值**逐层回退（调用方 → `setQueryDefaults` → 全局默认），与 TanStack 合并顺序同源。
+- **度量说谎**：`health-snapshot` 的 `segments` 自 W2（链外置到 `guards-chain-steps.json`）起恒为 **1**，只因没人重跑 snapshot 才没暴露（本次重跑把它写进基线才现形）。改为识别指针形态读 `steps.length`，解析失败**结构红**（不再静默回退成 1）；`sizeEntries` 读取键改为 `entries ?? files`（与 `check-size-caps` 同键）。
+- **平台**：迁移 25 个运维/演示脚本到 `isMainEntry`（「cron 里跑、没人看输出」的一族，恒假入口 = 定时任务静默空转），基线 42→20；`check-script-main-guard` 加 `--update`（下调自动、上调默认拒绝且须签字、理由入 `why`，selftest 11→17）；扫描面扩到 `apps/*/scripts` 与 `examples`（命中 3 处全部登记、0 改动），`$comment` 自动写扫描面自证行。顺带修掉 `w4-retention.mjs` 漏 import 的 `ReferenceError`——`node --check` 抓不到，只有逐个跑入口才暴露。
+
+**Round 4 未收口（Round 5 任务板）**
+- **executor**：`routes/deploy.ts` 的 SIGTERM/abort 覆盖与 `tmp/` 清理（需 mock 整条 provisioning 链）；两端 `log-stream-pusher` 断线补传顺序；python `wait_for_tasks(30)` 与 uvicorn graceful shutdown 真机观测；node 无 `RLIMIT_AS` 属设计取舍，需拍板。
+- **web**：`TaskDetailPage` 的 `execPage` 在同路由换 id 时不复位（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）；`ExecutorInstallWizardPage` 的 tick 在卸载后仍每 5s 打全量 `/executors`（最长 300s）；`AiAnalysisTab` 报告跨 `appId` 存活。
+- **平台**：`--update` 幂等性守卫；判据 ④ 三条盲区（拆三行比较 / `Object.is` / `localeCompare`）抽样扫描；「用了 `isMainEntry` 但没 import」应在判据里红。
+- **控制面**：棘轮守卫（`check-index-drift` / `check-conditional-writes`）是否有同款「字符串内 throw」误报。
+
+---
+
 ## 本次交接（2026-12-03 · Round 3 收口：P2 清零 + 重定向 origin 收口 + 入口判定整族收敛）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。

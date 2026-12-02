@@ -44,6 +44,10 @@
 | task-17 | web 审计 C2/C3/C4：轮询免重试 + 探针抖动 + 死代码 | owner-web | ✅ 1f529744 |
 | task-18 | 重定向鉴权按 origin 比较（node/python 同批） | owner-executor | ✅ 407ae32a |
 | task-19 | 入口判定裸比较全仓收敛 + 结构守卫判据 ④ | owner-platform-2 | ✅ db16e88d |
+| task-20 | 25 个运维脚本入口判定迁移 + 基线 --update + 扫描面扩展 | owner-platform-3 | ✅ 1aaadb00 |
+| task-21 | python 任务日志 0600 对齐 + 日志分页读放大治理（两端） | owner-executor-2 | ✅ 2e31bf2d |
+| task-22 | waiting 详情页冻结 + polling 判据按生效值 + 死代码 | owner-web-2 | ✅ b88520e7 |
+| task-23 | health-snapshot 的 segments 度量自 W2 起恒为 1 | owner-platform-3 | ✅ 1aaadb00 |
 
 ### Round 1 任务板（已收口）
 
@@ -126,6 +130,24 @@
   - web：`projectAttentionList` 同为零消费方死代码；`useExecutionsList` 的 polling 判断依赖调用方显式传 `refetchInterval`。
   - executor：python 任务日志文件仍受 umask 落 0644（node 已 0600），两端未对齐。
   - 控制面：`check-index-drift` / `check-conditional-writes` 等棘轮守卫是否有同款「字符串内 throw」误报，待扫。
+
+### Round 4 — 2026-12-03（运行时读放大 + 度量说谎 + 运维脚本一族）
+
+- 输入：Round 3 留下的 4 项（运维脚本入口判定、python 日志权限、web 剩余项、控制面误报扫描）。
+- 策略：3 个写 owner 并行（platform-3 / executor-2 / web-2），文件边界互斥；全量测试串行。
+- 结果（Round 4 收口）：
+  - **守卫链 136/136**；四端全量：admin-api **642 suites / 10,280 passed**、admin-web **453 files / 3,585 passed**、executor-node **73 suites / 2,141 passed**、executor-python **2,251 collected / 2,247 passed / 4 skipped**。
+  - **读放大治理（两端同款）**：日志分页为拿精确 `totalLines` 每页走完整个文件（64MiB 上限 × 每页一次）。新增 `log-page-index`（node/python 同结构，500 行检查点 + 增量追加 + inode/截断重建 + stat 失败回落 + node 侧 LRU 64）：9MB 翻 2 页 **9.36MB → <468KB**，15MB 3 页 **<256KB/页**。
+  - **权限对齐**：python 两处日志写入点收口到 `_open_task_log_append`（`os.open(...,0o600)` + `fchmod`，既有旧文件首次写收紧），与 node 的 0700/0600 同口径。
+  - **前端两个真实缺陷**：① `useExecutionDetail` 无轮询 + SSE 建流判据不含 `waiting` ⇒ 排队中的执行详情页**永久冻结**（后端明确把 WAITING 算打开态）；② `useExecutionsList` 的 polling 判据寄生在调用方书写习惯上，且无条件写 `refetchInterval: undefined` 会覆盖全局默认 ⇒ 「全局默认轮询」在该 hook 上此前根本不成立。
+  - **度量说谎**：`health-snapshot` 的 `segments` 自 W2（链外置）起恒为 1，只因没人重跑 snapshot 才没暴露；改为识别指针形态读 `guards-chain-steps.json`，解析失败结构红（不再静默回退）。
+  - **平台**：迁移 25 个运维/演示脚本到 `isMainEntry`（这批是「cron 里跑、没人看输出」的一族），基线 42→20；`check-script-main-guard` 加 `--update`（上调默认拒绝 + 签字 + 理由入文件，selftest 11→17）；扫描面扩到 `apps/*/scripts` 与 `examples`（命中 3 处全登记）。
+  - 顺带修掉 `w4-retention.mjs` 漏 import 的 `ReferenceError`——`node --check` 抓不到，只有逐个跑入口才暴露。
+- 本轮未收口（进 Round 5）：
+  - executor：`routes/deploy.ts` 的 SIGTERM/abort 覆盖与 `tmp/` 清理（需 mock 整条 provisioning 链）；两端 `log-stream-pusher` 断线补传顺序；python `wait_for_tasks(30)` 与 uvicorn graceful shutdown 真机观测；node 无 `RLIMIT_AS` 属设计取舍需拍板。
+  - web：`TaskDetailPage` 的 `execPage` 在同路由换 id 时不复位（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）；`ExecutorInstallWizardPage` 的 tick 在卸载后仍每 5s 打全量 `/executors`；`AiAnalysisTab` 报告跨 appId 存活。
+  - 平台：`--update` 幂等性守卫；判据 ④ 的三条盲区（拆三行比较 / `Object.is` / `localeCompare`）抽样扫描；「用了 `isMainEntry` 但没 import」应在判据里红。
+  - 控制面：棘轮守卫是否有同款「字符串内 throw」误报。
 
 ## 5. 模块后续队列（滚动维护）
 
