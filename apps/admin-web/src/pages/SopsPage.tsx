@@ -111,6 +111,22 @@ function assignmentStatusTag(status: SopAssignment['status'], t: (key: string) =
 }
 
 /**
+ * DEEPLINK-NORETRY（运行时审计）：深链单取失败后**不得**自动重试。
+ *
+ * 旧实现 catch 里复位 `deepLinkApplied.current = null`（本意是「让重试按钮能
+ * 重新走到这条拉取路径」）。但去重键一旦清空，深链 effect 的**任何**依赖变化都
+ * 会重跑——而依赖里有 `items`（列表行）与 `openDetail`（`useCallback([t])`）。
+ * 真实时序必然命中：深链 effect 与列表 `load()` 同时起跑，单取先失败（列表还在
+ * 飞），随后 `load()` 落地 ⇒ `items` 变化 ⇒ **用户没点任何东西却自动重打一发
+ * 单取**。若第二发成功，抽屉自动打开、StateError 一闪而过，重试入口消失——
+ * 正是这条错误态要解决的问题本身；若第二发也失败，只是白打一发。
+ *
+ * 现在去重键 = `${deepLink.key}::${deepLinkAttempt}`：只有用户点「重试」
+ * （`setDeepLinkAttempt(n => n + 1)`）或换另一条深链才换键，catch 不再复位 ref。
+ * 反证见 `__tests__/sops-deeplink-failure-auto-retry.test.tsx`。
+ */
+
+/**
  * 机器验收状态 Tag（切片 D1）：unverified=灰/passed=绿/failed=红/unclear=橙；
  * null（迁移前存量行）走中性 default + 「无验收」文案。
  */
@@ -354,8 +370,10 @@ export default function SopsPage() {
   const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
   useEffect(() => {
     if (!deepLink.sopId || !deepLink.key) return;
-    if (deepLinkApplied.current === deepLink.key) return;
-    deepLinkApplied.current = deepLink.key;
+    // DEEPLINK-NORETRY：见模块头注。
+    const appliedKey = `${deepLink.key}::${deepLinkAttempt}`;
+    if (deepLinkApplied.current === appliedKey) return;
+    deepLinkApplied.current = appliedKey;
     if (detail?.id === deepLink.sopId) {
       void openDetail(detail, deepLink.initialTab, deepLink.assignmentId);
       return;
@@ -372,8 +390,6 @@ export default function SopsPage() {
         return openDetail(sop, deepLink.initialTab, deepLink.assignmentId);
       })
       .catch((err: unknown) => {
-        // ref 复位让重试（页内 StateError）能重新走到这条拉取路径。
-        deepLinkApplied.current = null;
         setDeepLinkError(err);
         showApiError(err, t('sops.deepLinkLoadFailed'));
       });

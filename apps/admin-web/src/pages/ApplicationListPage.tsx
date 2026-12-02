@@ -38,6 +38,9 @@ import { copyText } from '../utils/clipboard';
 // （与筛选下拉同源；未知值回退原始 token）。
 import { runtimeLabel } from '../utils/runtime-label';
 import { useAuthStore, isAdminUser } from '../store/auth';
+// RACE-PROJ：项目切换/写后刷新的请求乱序守卫（与 AgentSessionsPage / SopsPage
+// / AppDeploymentPage 同款判据，纯逻辑收在 utils/raceGuard）。
+import { useRaceGuard } from '../utils/raceGuard';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
@@ -223,7 +226,25 @@ export default function ApplicationListPage() {
   // 真过滤（含 "default" = 未分配 + 默认项目）。
   const { backendProjectId } = useProjectFilter();
 
+  // RACE-PROJ（运行时审计）：`fetchApps` 此前**没有**「谁是最新一发」的判据。
+  //
+  // 缺陷现场：页头项目切换器每切一次项目就触发 `useEffect → fetchApps(project)`，
+  // 而切换是并发的——切到项目 B 时项目 A 的请求可能还在飞。旧实现落地后无条件
+  // `setRawApps(rows)`，于是 A 的慢响应晚到会把 B 的行覆盖回 A：页头显示项目 B、
+  // 表格里却是项目 A 的应用，且不会有任何报错（用户会以为 A 的应用"跑到" B 里，
+  // 进而对着错误的行点编辑/删除）。
+  //
+  // 同仓 `AppDeploymentPage`（W7）、`ApplicationDetailPage`（NETOPT-7④）、
+  // `AgentSessionsPage`（RACE-POLL）、`SopsPage`（SOPS-RACE-01）都已用同一道序号
+  // 守卫修过同形缺陷；判据统一收在 `utils/raceGuard`（纯逻辑、可单测）。本页是
+  // 最后一个缺这道守卫的列表页。
+  //
+  // 守卫同时覆盖 loading 的归属：过期响应既不得写行，也不得把新请求的 spinner
+  // 提前关掉（否则切项目时表格会"闪一下空白再变"）。
+  // 反证见 `__tests__/application-list-project-switch-race.test.tsx`。
+  const raceGuard = useRaceGuard();
   const fetchApps = useCallback(async (projectId?: string) => {
+    const seq = raceGuard.next();
     setLoading(true);
     setLoadError(null);
     try {
@@ -231,21 +252,24 @@ export default function ApplicationListPage() {
       // 行数组形状与 applicationsApi.list 逐字一致，只是多带回元数据——
       // 任务表单下拉等其它调用方仍用 list，不受影响。
       const { rows, truncated, limit } = await loadApplicationList(projectId);
+      if (!raceGuard.isLatest(seq)) return; // 过期响应（已切到别的项目/已卸载）：丢弃
       setRawApps(rows);
       setListTruncation(truncated ? { limit } : null);
     } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return; // 过期失败同样不得覆盖当前项目的事实
       setLoadError(err);
       // 失败态没有可信的截断信号：清掉旧提示，绝不用上一拍的状态描述这一拍。
       setListTruncation(null);
       showApiError(err, t('appList.loadFail'));
     } finally {
-      setLoading(false);
+      // 只由"最后一次 fetchApps"收 loading（见上方注释）。
+      if (raceGuard.isLatest(seq)) setLoading(false);
     }
     // 「缺 t」是伪问题：i18next 的 t() 在调用期经模块级 i18n 实例动态解析
     // 当前语言（R8 轮已实证语言切换无需重建回调），把 t 加进依赖只会无谓
     // 重建 fetchApps 并触发整页重拉；本回调无真实外部依赖。刻意不列，勿补。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [raceGuard]);
 
   // P1-8：两条链路独立触发——stats reject 不再把已取到的主列表拖进错误态。
   // P1-2：项目上下文变化后主列表按新项目重取（stats 聚合端点无项目维度，见下）。
