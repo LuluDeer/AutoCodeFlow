@@ -14,6 +14,13 @@ import { THEME_INIT_SCRIPT } from './src/theme/tokens.ts';
 dotenv.config();
 
 /**
+ * dev server 端口（单一事实源）：`server.port` 与 dev-proxy 的 Origin 默认改写
+ * 共用它。两者必须是**同一个** origin，否则浏览器同源写请求会带着另一个 Origin
+ * 出现在 admin-api 的 CORS 白名单面前（本地登录 POST 403 / §8-B2 的成因）。
+ */
+const WEB_PORT = Number(process.env.VITE_PORT || 5176);
+
+/**
  * F-30（DEEP_REVIEW 0ef3bbe）：index.html 曾内联一份手写的首帧主题脚本，与
  * src/theme/tokens.ts 的 THEME_INIT_SCRIPT 构成双事实源（改一处漏一处即 FOUC
  * 回归）。现收敛为单一来源：脚本正文只存在于 tokens.ts，构建/开发期由本插件
@@ -148,30 +155,32 @@ export default defineConfig({
   },
   server: {
     host: '0.0.0.0',
-    port: Number(process.env.VITE_PORT || 5176),
+    port: WEB_PORT,
     proxy: {
       '/api': {
         // e2e-full 类编排（或任何把 admin-api 起在别的端口的场景）用
         // VITE_API_PROXY_TARGET 覆盖；默认指向 demo/dev 常规的 3105。
         target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:3105',
         changeOrigin: true,
-        // F-40（UIUX 审计 P1-1）：demo 栈 admin-api 的 CORS 白名单钉死在
-        // 8088（docker-compose.demo.yml：CORS_ALLOWED_ORIGINS=
-        // http://localhost:8088,http://127.0.0.1:8088）。浏览器对**同源**
-        // POST/PUT/PATCH/DELETE 也会携带 Origin 头（此处即 http://127.0.0.1:5176），
-        // 该头被代理原样透传 → 命中白名单外的 origin → 后端整链 500
-        // （连登录 POST 都失败，dev 端口下全站写链路不可用）。
-        // 改写为白名单值后，同源请求对后端而言与 8088 部署形态一致；
-        // 不带 Origin 的请求（同源 GET / curl）原样透传，不受影响。
-        // 仅 dev server 生效（server.proxy 不参与构建产物）。
-        // 改写目标可覆盖：e2e-full 等编排把 admin-api 起在别处时，其后端
-        // 白名单也不同（e2e admin-api 放行的是自身放行表），用
-        // VITE_API_PROXY_ORIGIN_REWRITE 指向该栈白名单内的值；默认仍是
-        // demo 栈的 8088。
+        // F-40（UIUX 审计 P1-1）：浏览器对**同源** POST/PUT/PATCH/DELETE 也会
+        // 携带 Origin，dev proxy 原样透传 ⇒ 由 admin-api 的 CORS 白名单裁决。
+        // 旧默认把 Origin 改写成 demo 栈的 http://127.0.0.1:8088，而本地
+        // admin-api 白名单是 CORS_ORIGINS=http://localhost:5176,
+        // http://localhost:3105（apps/admin-api/.env）⇒ 默认 `make dev` 下
+        // 浏览器登录 POST 直接 403（2026-12-03 §8-B2）；curl 不带 Origin 所以
+        // 看不出问题（分层陷阱）。
+        // 现默认改写为**本 dev server 自身的 origin**（localhost:WEB_PORT，与
+        // server.port 同源）：既命中默认本地白名单，也把 127.0.0.1:5176 /
+        // 局域网 IP 访问统一收敛成白名单里的 localhost:5176。
+        // 白名单不同的栈（demo 8088、e2e、playwright）仍显式覆盖：
+        // VITE_API_PROXY_ORIGIN_REWRITE（scripts/* 与 playwright config 已设置）。
+        // 不带 Origin 的请求（GET / curl）原样透传，不受影响；仅 dev server
+        // 生效，server.proxy 不参与构建产物，部署（nginx 反代）不受影响。
         configure: (proxy) => {
+          const defaultOrigin = `http://localhost:${WEB_PORT}`;
           proxy.on('proxyReq', (proxyReq) => {
             if (proxyReq.getHeader('origin')) {
-              proxyReq.setHeader('Origin', process.env.VITE_API_PROXY_ORIGIN_REWRITE || 'http://127.0.0.1:8088');
+              proxyReq.setHeader('Origin', process.env.VITE_API_PROXY_ORIGIN_REWRITE || defaultOrigin);
             }
           });
         },

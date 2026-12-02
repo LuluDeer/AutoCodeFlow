@@ -100,14 +100,25 @@ export default function SopFromVideoPage() {
   // 失败保留 error 态（成功前禁止新会话上传区），重试 = 再次拉取。
   useEffect(() => {
     if (!sessionId) { setSessionError(null); return; }
+    // 同一 id 的会话已在内存里（刚建 / 刚续聊）：**不得回读**。回读会用一个
+    // 空体或旧响应覆盖刚拿到的事实，空体更会让页面永久停在「正在恢复…」。
+    if (session?.id === sessionId) { setSessionError(null); return; }
     let alive = true;
     setSessionError(null);
+    // 切到另一个会话：先撤下旧内容，否则失败时会拿 A 的正文配 B 的 URL。
+    setSession(null);
     (async () => {
       try {
         const s = await aiApi.getSopSession(sessionId);
         if (!alive) return;
+        // 契约是「有主键且 id 与请求一致的会话」：空响应（204/网关空体）或串号
+        // 都必须收敛成可重试的失败——`setSession(空)` 会让 pendingResume 永真，
+        // 页面永久转圈且没有重试入口。
+        if (!s || s.id !== sessionId) {
+          setSessionError(new Error(t('stateError.requestFailed')));
+          return;
+        }
         setSession(s);
-        setSessionError(null);
       } catch (err) {
         if (!alive) return;
         setSessionError(err);
@@ -117,6 +128,9 @@ export default function SopFromVideoPage() {
     return () => {
       alive = false;
     };
+    // 依赖刻意不含 session?.id：加进去会让「切会话时 setSession(null)」再触发一次
+    // 请求（A→B 拉两遍）。本 effect 只由 URL 的 sessionId / 重试序号驱动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, sessionRetry]);
 
   // 表单回填的唯一事实源 = session 本身，且只在**切换会话**（session.id 变化）
@@ -368,10 +382,15 @@ export default function SopFromVideoPage() {
         <div className="cdp-sop-panel">
           <Card title={t('sopFromVideo.step.upload')}>
             {pendingResume ? (
-              <Space orientation="vertical" align="center" style={{ width: '100%', padding: 24 }} data-testid="sop-session-resuming-upload">
-                <Spin />
-                <Typography.Text type="secondary">{t('sops.sessionResuming')}</Typography.Text>
-              </Space>
+              sessionError === null ? (
+                <Space orientation="vertical" align="center" style={{ width: '100%', padding: 24 }} data-testid="sop-session-resuming-upload">
+                  <Spin />
+                  <Typography.Text type="secondary">{t('sops.sessionResuming')}</Typography.Text>
+                </Space>
+              ) : (
+                // 失败后左栏不得继续转圈（右侧错误块才是重试入口）。
+                <Typography.Text type="secondary">{t('sops.sessionResumeFailed')}</Typography.Text>
+              )
             ) : !session ? (
               <Space orientation="vertical" style={{ width: '100%' }} size={12}>
                 <Select
