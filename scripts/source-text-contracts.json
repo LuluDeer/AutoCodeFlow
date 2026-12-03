@@ -1715,10 +1715,10 @@
       "id": "STC-099",
       "tier": "P1",
       "spec": "apps/executor-node/src/routes/exp02-uv-interpreter-order.spec.ts",
-      "specLine": 32,
-      "needle": "const SRC = readFileSync(join(__dirname, 'execute.ts'), 'utf-8');",
+      "specLine": 36,
+      "needle": "const SRC = readFileSync(join(__dirname, 'execute-interpreter.ts'), 'utf-8');",
       "reads": [
-        "apps/executor-node/src/routes/execute.ts"
+        "apps/executor-node/src/routes/execute-interpreter.ts"
       ],
       "asserts": "源文本断言 uv 解释器处理的语句顺序",
       "disposition": "defer",

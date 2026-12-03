@@ -30,7 +30,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareFailureReason } from './execute';
 
-const SRC = readFileSync(join(__dirname, 'execute.ts'), 'utf-8');
+// R8 · task-35（切片 1）：`ensurePythonVenv` 已逐字搬到 `execute-interpreter.ts`，
+// 本组源码守卫的被测对象随之迁移——**断言一字未改**，只是把读取目标换成新文件
+// （守卫的语义仍是「建 venv 时必须先解析解释器、再解析 uv」，换了宿主文件也一样守）。
+const SRC = readFileSync(join(__dirname, 'execute-interpreter.ts'), 'utf-8');
 const normalize = (s: string) => s.replace(/\s+/g, ' ');
 
 describe('EXP-02 前提：uv 缺失的文案确实**不会**被归到解释器分类', () => {
