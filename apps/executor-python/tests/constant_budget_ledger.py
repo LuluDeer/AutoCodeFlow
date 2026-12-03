@@ -117,6 +117,9 @@ TIER_A: dict[str, tuple[object, str]] = {
         '本地推送缓冲上限；×10 使单执行器可占 100MB 堆（OOM），与 node 同值 10MB'),
     'log_stream_pusher.py::MAX_BYTES_PER_CHUNK': (1000000,
         '单次 push 的字节上限；×10 会超出 admin appendLogChunk 体量并丢日志（node 同值 1MB）'),
+    'log_stream_pusher.py::ADMIN_LOG_LINE_MAX_CHARS': (512000,
+        '实时日志单行字符上限（R18/task-74）；必须等于 admin AppendLogChunkDto.lines 的 '
+        '@MaxLength(LOG_LINE_MAX_LENGTH) 与 node 同值，超出会让整片推送 400、同片其它行一起丢'),
     'log_stream_pusher.py::_push_chunk::request_with_self_heal::timeout': ((5.0,),
         '日志分片推送超时；0.5s 会让所有推送失败并丢日志'),
     'main.py::register_executor::post::timeout': ((10,),
@@ -175,6 +178,9 @@ TIER_A: dict[str, tuple[object, str]] = {
         'requirements 解析只按第一个版本符切分；0 会让 key 退化为整串、包级覆盖失效'),
     'sandbox.py::CPU_HARD_LIMIT_GRACE_SECONDS': (10,
         '软限到硬限的收尾窗口；过小任务来不及 flush 终态、过大让 CPU 限失效'),
+    'scheduler.py::PULL_REQUEST_DEADLINE_SECONDS': (45.0,
+        'pull 单轮总截止线（R18/task-71）；R17 的 50s 上界与 node PULL_STALL_TIMEOUT_MS '
+        '45s 对齐：必须 > 单次 httpx read 35s 且 < 50s，否则慢 connect+read 可到 55–70s'),
     'scheduler.py::_PULL_DUPLICATE_WINDOW_SECONDS': (30.0,
         'pull 载荷去重窗；过小会让同一载荷被重复执行、过大让合法重投被跳过'),
     'scheduler.py::_pull_once::request_with_self_heal::timeout': ((35,),

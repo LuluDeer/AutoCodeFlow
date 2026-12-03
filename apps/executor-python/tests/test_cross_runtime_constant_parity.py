@@ -54,6 +54,17 @@ _ADMIN_UPLOAD_TIMEOUT_UTIL = (
 _ADMIN_ARTIFACT_CONSTANTS = 'apps/admin-api/src/modules/artifacts/artifacts.constants.ts'
 _ADMIN_CALLBACK_DTO = 'apps/admin-api/src/modules/task/dto/execution-callback.dto.ts'
 _ADMIN_CALLBACK_CONTROLLER = 'apps/admin-api/src/modules/task/execution-callback.controller.ts'
+# R18/task-71：R17 的 pull 等待窗口契约源（admin 只读）。
+_ADMIN_PULL_WAIT_UTIL = (
+    'apps/admin-api/src/common/utils/executor-pull-wait-contract.util.ts'
+)
+# R18/task-74：实时日志单行上限的唯一事实源 + DTO 使用点（admin 只读）。
+_ADMIN_NUMERIC_CONTRACT_UTIL = (
+    'apps/admin-api/src/common/utils/executor-numeric-contract.util.ts'
+)
+_ADMIN_APPEND_LOG_DTO = (
+    'apps/admin-api/src/modules/task/dto/append-log-chunk.dto.ts'
+)
 
 
 def _parse_numeric_expr(raw: str, label: str) -> float:
@@ -165,6 +176,49 @@ def test_config_retry_throttle_matches_node() -> None:
     assert config_pull.CONFIG_RETRY_THROTTLE_MS == node_ms
 
 
+def test_pull_request_deadline_matches_node_watchdog_and_r17_window() -> None:
+    """R18/task-71：python 的外层总 deadline 与 node 停摆看门狗同值，且同落 R17 区间。
+
+    为什么需要这条：R17/task-67 只钉了**单次请求超时**（node 40s / python
+    per-op 35s）落在区间内，但 python 的 httpx per-operation 语义允许
+    「connect 35s + read 35s」串行叠加（最坏 70s），而 node 另有
+    `PULL_STALL_TIMEOUT_MS=45s` 的总截止线。R18 给 python 补上
+    `PULL_REQUEST_DEADLINE_SECONDS` 后，两侧**总截止线**必须一致——否则同一个
+    慢连接在两种执行器上表现不同（一侧 45s 放弃、另一侧拖到 55s+）。
+
+    R17 的关系式（不是相等）：
+        下界 = min(客户端 waitMs, admin 默认 hold, 硬帽) + 轮询粒度 + 网络余量
+             = 25s + 0.5s + 2s = 27.5s
+        上界 = min(实际 hold × 2, 硬帽) = min(50s, 55s) = 50s
+    """
+    import scheduler
+
+    node_ms = _read_node_constant('src/pull.ts', 'PULL_STALL_TIMEOUT_MS')
+    default_hold_ms = _read_admin_constant(
+        _ADMIN_PULL_WAIT_UTIL, 'EXECUTOR_PULL_WAIT_DEFAULT_MS'
+    )
+    hard_cap_ms = _read_admin_constant(
+        _ADMIN_PULL_WAIT_UTIL, 'EXECUTOR_PULL_WAIT_HARD_CAP_MS'
+    )
+    poll_ms = _read_admin_constant(
+        _ADMIN_PULL_WAIT_UTIL, 'EXECUTOR_PULL_POLL_INTERVAL_MS'
+    )
+
+    python_ms = scheduler.PULL_REQUEST_DEADLINE_SECONDS * 1000
+    # 两侧的「总截止线」必须同值：都是整轮 pull 的硬上限。
+    assert python_ms == node_ms == 45_000
+
+    # R17 的区间关系：客户端请求 waitMs 固定 25s（两端源码均如此）。
+    client_wait_ms = 25_000
+    server_max_hold_ms = min(client_wait_ms, default_hold_ms, hard_cap_ms)
+    lower_exclusive = server_max_hold_ms + poll_ms + 2_000  # 网络余量 2s
+    upper_inclusive = min(server_max_hold_ms * 2, hard_cap_ms)
+    assert lower_exclusive == 27_500
+    assert upper_inclusive == 50_000
+    assert lower_exclusive < python_ms <= upper_inclusive
+    assert lower_exclusive < node_ms <= upper_inclusive
+
+
 def test_callback_replay_backoff_base_matches_node() -> None:
     """回调重放退避基准：同一 POST /executions/callback、同一 150 轮/600s 预算。
 
@@ -208,6 +262,7 @@ def test_callback_replay_budget_derivation_still_holds() -> None:
 @pytest.mark.parametrize('rel,name', [
     ('src/artifacts.ts', 'ARTIFACT_UPLOAD_TIMEOUT_MS'),
     ('src/pull.ts', 'CONFIG_RETRY_THROTTLE_MS'),
+    ('src/pull.ts', 'PULL_STALL_TIMEOUT_MS'),
     ('src/callback.ts', 'CALLBACK_REPLAY_BACKOFF_BASE_MS'),
 ])
 def test_node_constant_is_still_present_and_numeric(rel: str, name: str) -> None:
@@ -266,4 +321,27 @@ def test_admin_hard_caps_match_executors() -> None:
         '回调批大小三方漂移：'
         f'node={node_batch} python={execute_module.CALLBACK_LIVE_BATCH_SIZE} '
         f'admin={admin_batch}'
+    )
+
+
+def test_realtime_log_line_cap_matches_admin_and_node() -> None:
+    """R18/task-74：实时日志单行上限——python === node === admin（读源码文本）。
+
+    admin 的 `AppendLogChunkDto.lines` 用 `@MaxLength(LOG_LINE_MAX_LENGTH)`
+    （validator.js `isLength()` 按 Unicode 码点计数）；执行器两侧 pusher 必须用
+    同一单位（字符，不是字节）截断。任一端漂移 ⇒ 超长单行让整片推送 400，
+    同片最多 99 行正常日志一起丢实时视图。
+    """
+    import log_stream_pusher
+
+    admin_cap = _read_admin_constant(_ADMIN_NUMERIC_CONTRACT_UTIL, 'LOG_LINE_MAX_LENGTH')
+    node_cap = _read_node_constant('src/log-stream-pusher.ts', 'ADMIN_LOG_LINE_MAX_CHARS')
+    dto_source = (_REPO_ROOT / _ADMIN_APPEND_LOG_DTO).read_text(encoding='utf-8')
+    assert '@MaxLength(LOG_LINE_MAX_LENGTH, { each: true })' in dto_source, (
+        'admin AppendLogChunkDto 不再用 LOG_LINE_MAX_LENGTH 逐行约束'
+    )
+    assert log_stream_pusher.ADMIN_LOG_LINE_MAX_CHARS == node_cap == admin_cap, (
+        '实时日志单行上限三方漂移：'
+        f'python={log_stream_pusher.ADMIN_LOG_LINE_MAX_CHARS} '
+        f'node={node_cap} admin={admin_cap}'
     )

@@ -612,3 +612,116 @@ async def test_success_path_emits_no_marker(pusher_env):
     assert all('dropped' not in b['lines'][0] for b in bodies), bodies
     assert sum(len(b['lines']) for b in bodies) == 150
 
+
+
+# ---------------------------------------------------------------------------
+# R18/task-74：单行必须按**字符**（Unicode 码点）截到 admin 的 512k 上限。
+#
+# 改前实测：512001 / 900000 字符的单行原样进入 lines[]（长度 512001 / 900000），
+# admin `AppendLogChunkDto.lines` 的 `@MaxLength(512_000)` 会让**整片** 400
+# （同片最多 99 行正常日志一起丢）。截断 marker 也必须在 512k 预算内。
+# ---------------------------------------------------------------------------
+
+
+def test_admin_log_line_max_chars_constant_is_admin_cap() -> None:
+    """哨兵：常量必须是 admin `LOG_LINE_MAX_LENGTH` 的 512000（跨端闸见 parity 文件）。"""
+    assert lsp.ADMIN_LOG_LINE_MAX_CHARS == 512_000
+
+
+@pytest.mark.asyncio
+async def test_r18_exact_512000_passes_through(pusher_env) -> None:
+    """512000 字符的单行原样通过（不截断、无 marker）。"""
+    pusher = LogStreamPusher('exec-r18-exact')
+    line = 'x' * lsp.ADMIN_LOG_LINE_MAX_CHARS
+    await pusher.add_line(line)
+    await pusher.final_flush()
+
+    assert pusher_env.calls[0]['json'] == {'fromLine': 0, 'lines': [line]}
+
+
+@pytest.mark.asyncio
+async def test_r18_512001_is_clipped_with_marker_and_original_length(pusher_env) -> None:
+    """512001 字符截到 ≤512000，且含 clipped marker 与被截断的原长度。"""
+    pusher = LogStreamPusher('exec-r18-512001')
+    await pusher.add_line('x' * 512_001)
+    await pusher.final_flush()
+
+    sent = pusher_env.calls[0]['json']['lines'][0]
+    assert len(sent) == lsp.ADMIN_LOG_LINE_MAX_CHARS, 'marker 必须已从 512k 预算里预留'
+    assert 'clipped' in sent
+    assert 'original 512001' in sent
+
+
+@pytest.mark.asyncio
+async def test_r18_900000_is_clipped(pusher_env) -> None:
+    """900000 字符同样截到 ≤512000 且保留原长度。"""
+    pusher = LogStreamPusher('exec-r18-900000')
+    await pusher.add_line('y' * 900_000)
+    await pusher.final_flush()
+
+    sent = pusher_env.calls[0]['json']['lines'][0]
+    assert len(sent) <= lsp.ADMIN_LOG_LINE_MAX_CHARS
+    assert 'clipped' in sent
+    assert 'original 900000' in sent
+
+
+@pytest.mark.asyncio
+async def test_r18_mixed_lines_still_pack(pusher_env) -> None:
+    """一行超长 + 多行正常仍能装片，所有出站行都不超限。"""
+    pusher = LogStreamPusher('exec-r18-mixed')
+    heads = [f'head-{i}' for i in range(5)]
+    tails = [f'tail-{i}' for i in range(5)]
+    for line in heads:
+        await pusher.add_line(line)
+    await pusher.add_line('z' * 900_000)
+    for line in tails:
+        await pusher.add_line(line)
+    await pusher.final_flush()
+
+    bodies = [c['json'] for c in pusher_env.calls]
+    all_lines = [line for body in bodies for line in body['lines']]
+    assert len(all_lines) == len(heads) + 1 + len(tails)
+    assert all_lines[:5] == heads
+    assert len(all_lines[5]) <= lsp.ADMIN_LOG_LINE_MAX_CHARS
+    assert 'original 900000' in all_lines[5]
+    assert all_lines[6:] == tails
+    assert bodies[0]['fromLine'] == 0
+
+
+@pytest.mark.asyncio
+async def test_r18_byte_budget_uses_clipped_length(pusher_env) -> None:
+    """字节预算按**截断后**长度算：900k→512k 后仍可与 200k 行同片。"""
+    pusher = LogStreamPusher('exec-r18-budget')
+    pusher._schedule_flush = lambda: None
+    await pusher.add_line('z' * 900_000)
+    await pusher.add_line('w' * 200_000)
+
+    assert len(pusher.chunks) == 1, '旧逻辑按 900000 记账会把第二行挤到新片'
+    assert pusher.chunks[0]['bytes'] == 712_000
+    assert len(pusher.chunks[0]['lines'][0]) == lsp.ADMIN_LOG_LINE_MAX_CHARS
+
+
+@pytest.mark.asyncio
+async def test_r18_clip_counts_unicode_code_points(pusher_env) -> None:
+    """按码点截断：512001 个 emoji 不切裂 surrogate（python len 即码点）。"""
+    pusher = LogStreamPusher('exec-r18-codepoints')
+    await pusher.add_line('😀' * 512_001)
+    await pusher.final_flush()
+
+    sent = pusher_env.calls[0]['json']['lines'][0]
+    assert len(sent) == lsp.ADMIN_LOG_LINE_MAX_CHARS
+    assert 'original 512001' in sent
+    sent.encode('utf-8')  # 若切裂 surrogate 会抛 UnicodeEncodeError
+
+
+@pytest.mark.asyncio
+async def test_r18_marker_longer_than_tiny_cap_is_truncated(monkeypatch) -> None:
+    """边界：max_chars 比 marker 还短时只返回 marker 前缀，绝不超长。"""
+    monkeypatch.setattr(lsp, 'ADMIN_LOG_LINE_MAX_CHARS', 10)
+    pusher = LogStreamPusher('exec-r18-tiny-cap')
+    pusher._schedule_flush = lambda: None
+    await pusher.add_line('x' * 100)
+
+    line = pusher.chunks[0]['lines'][0]
+    assert len(line) <= 10
+    assert line.startswith('... [')

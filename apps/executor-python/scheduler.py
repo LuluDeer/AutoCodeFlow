@@ -59,6 +59,29 @@ _VERSION_DRIFT_WARN_INTERVAL_SECONDS = 10 * 60
 _last_version_drift_warn_at = 0.0
 
 
+# R18/task-71：pull 单轮**总截止线**（秒）。
+#
+# R17/task-67 实测并登记的关键事实：`httpx timeout=35` 是 **per-operation**
+# （connect/read/write/pool 各自 35s），不是整请求总时限。一次「connect
+# 阶段慢 30s 再建立 + 服务端正常 hold 25s」的合法慢链路实测总耗时 ≈55s，
+# 已超出 R17 定的 50s 上界；极端情况 connect 35s + read 35s 可到 70s。
+# node 侧用 `PULL_STALL_TIMEOUT_MS = 45_000` 的外层看门狗兜住**整轮**
+# （含 40s 请求超时与其重试），python 此前没有对应物。
+#
+# 取值 45s，与 node 的看门狗逐字对齐：
+#   * R17 区间：下界 = 25s(hold) + 0.5s(服务端轮询粒度) + 2s(网络余量)
+#     = 27.5s；上界 = min(2×25s, 55s 硬帽) = 50s。45s 在区间内且距上界 5s。
+#   * 必须 > 单次 httpx read 35s（否则健康长轮询会在服务端返回前被自己
+#     掐断），同时把「connect + read」两段相加的最坏情况从 70s 压到 45s。
+#
+# 超时语义**对齐 node**：node 的看门狗 abort 在飞请求后，`pullOnceWithOutcome`
+# 的 catch 把本轮记成 `error`（warn + 指数退避），不是「本轮没任务」的 idle
+# 节拍。这里同样返回 `_PULL_OUTCOME_ERROR`，交给 `pull_task` 既有的错误退避
+# 路径；预留槽位由 `_pull_once` 的 finally 唯一释放。
+# 测试 / 反证可用 `asyncio.timeout(None)` 的语义把该常量 patch 成 None 关闭。
+PULL_REQUEST_DEADLINE_SECONDS: float | None = 45.0
+
+
 def _warn_version_drift_if_noncompliant(payload: Any) -> None:
     """中心端 EXECUTOR_MIN_VERSION 门禁开启且本执行器版本低于下限时，心跳响应
     回显 ``versionCompliant: false`` —— 据此打漂移告警日志；升级执行器（重装
@@ -800,7 +823,6 @@ async def _pull_once() -> str:
             # E-01-RPT: 预留成立——与账本 +1 同点上报，使中台能区分
             # 「已占槽位」与「在跑执行」。
             _track_pull_reservation()
-        token = await get_current_token()
         client = get_http_client()  # O-24: shared per-loop pool
         # SEC-THROTTLE-BUCKET（pull 切片，与 node pull.ts 同修法）：admin 侧
         # ExecutorAwareThrottlerGuard.getTracker 对机器面路由用
@@ -814,33 +836,54 @@ async def _pull_once() -> str:
         # 的错配。与 register/heartbeat/callback 的取值表达式逐字一致。
         pull_address = settings.executor_address_public or settings.executor_address
         pull_headers = {'x-executor-address': pull_address} if pull_address else None
-        response = await request_with_self_heal(
-            client,
-            'post',
-            build_admin_api_url('/executors/pull'),
-            token=token,
-            headers=pull_headers,
-            json={
-                'address': pull_address,
-                # ADR-017 阶段 3：指纹随长轮询上报——服务端据此唯一定位本行
-                # （pull 允许同地址多行并存，否则会拉到别人的队列）。
-                'deviceFingerprint': get_device_fingerprint() or None,
-                # 工单 11 / ADR-017 §3：本地持久化的行 id，与指纹共同构成
-                # 行定位线索；服务端仅在 per-executor 令牌校验通过时采信。
-                **({'executorId': instance_id} if (instance_id := get_executor_instance_id()) else {}),
-                'waitMs': 25000,
-                # ARCH-33: 服务端据此决定是否出队任务（>0 才出队）。
-                # E-01-STARVE（审计 P1-5）：预留已计入账本，故必须按
-                # 「除本次预留之外」的空槽数上报——见 pull_free_slots
-                # 头注（max=1 时旧公式恒 0，执行器永久饥饿）。
-                'freeSlots': pull_free_slots(
-                    settings.max_concurrent_tasks,
-                    get_running_count(),
-                    reserved,
-                ),
-            },
-            timeout=35,
-        )
+        try:
+            # R18/task-71：外层总 deadline 包住**整次 pull 请求**（含取 token、
+            # SDK 内的 connect/TLS/写请求/等响应/401 自愈重试）。内层 timeout=35
+            # 只约束单次操作；没有这层时 30s 慢 connect + 25s hold 实测可到
+            # ≈55s，超过 R17 的 50s 上界（node 侧由 PULL_STALL_TIMEOUT_MS=45s
+            # 封顶，其计时器同样从 postLong 的 token 获取之前开始）。
+            async with asyncio.timeout(PULL_REQUEST_DEADLINE_SECONDS):
+                token = await get_current_token()
+                response = await request_with_self_heal(
+                    client,
+                    'post',
+                    build_admin_api_url('/executors/pull'),
+                    token=token,
+                    headers=pull_headers,
+                    json={
+                        'address': pull_address,
+                        # ADR-017 阶段 3：指纹随长轮询上报——服务端据此唯一定位本行
+                        # （pull 允许同地址多行并存，否则会拉到别人的队列）。
+                        'deviceFingerprint': get_device_fingerprint() or None,
+                        # 工单 11 / ADR-017 §3：本地持久化的行 id，与指纹共同构成
+                        # 行定位线索；服务端仅在 per-executor 令牌校验通过时采信。
+                        **({'executorId': instance_id} if (instance_id := get_executor_instance_id()) else {}),
+                        'waitMs': 25000,
+                        # ARCH-33: 服务端据此决定是否出队任务（>0 才出队）。
+                        # E-01-STARVE（审计 P1-5）：预留已计入账本，故必须按
+                        # 「除本次预留之外」的空槽数上报——见 pull_free_slots
+                        # 头注（max=1 时旧公式恒 0，执行器永久饥饿）。
+                        'freeSlots': pull_free_slots(
+                            settings.max_concurrent_tasks,
+                            get_running_count(),
+                            reserved,
+                        ),
+                    },
+                    timeout=35,
+                )
+        except TimeoutError:
+            # 语义对齐 node 的 PULL_STALL_TIMEOUT_MS 看门狗：abort 在飞请求后
+            # 本轮记为 error（warn + 指数退避），不是「本轮没任务」的 idle
+            # 快节拍。注意不能用 `asyncio.TimeoutError` 区分——3.11+ 它就是
+            # 内建 TimeoutError；httpx 的 ReadTimeout 是 TransportError 子类，
+            # 不会误入本分支。
+            logger.warning(
+                'Pull deadline exceeded after %ss — aborting the in-flight '
+                'long-poll and treating this round as error (node '
+                'PULL_STALL_TIMEOUT_MS parity)',
+                PULL_REQUEST_DEADLINE_SECONDS,
+            )
+            return _PULL_OUTCOME_ERROR
         response.raise_for_status()
         try:
             data = _unwrap_envelope(response.json()) or {}

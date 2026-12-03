@@ -25,6 +25,48 @@ MAX_BUFFERED_BYTES = 10_000_000
 # 单次 push 的字节上限：按 admin `appendLogChunk` 的体量取 1 MB/片。
 MAX_BYTES_PER_CHUNK = 1_000_000
 
+# R18/task-74：单行**字符**上限，必须等于 admin `AppendLogChunkDto.lines` 的
+# `@MaxLength(LOG_LINE_MAX_LENGTH)`（apps/admin-api/src/common/utils/
+# executor-numeric-contract.util.ts，512_000）。
+# 为什么按**字符（Unicode 码点）**而不是按字节：admin 的 `@MaxLength` 走
+# class-validator → validator.js `isLength()`，按 Unicode 码点计数（surrogate
+# pair 计 1；既不是 UTF-16 code unit，也不是 UTF-8 字节）；python `len()` 同样
+# 是码点。按字节截会让中文（1 字符 = 3 字节）只剩约 1/3 字符；而不截则 1MB
+# 字节片能装 1,000,000 个 ASCII 字符的单行，超过 admin 的 512k 字符上限 ⇒
+# 整片 400（同片其余行一起丢实时视图）。
+# 三方一致性（node / python / admin）由 test_cross_runtime_constant_parity.py
+# 与 node 的 cross-runtime-constants.spec.ts 直接读源码文本断言。
+ADMIN_LOG_LINE_MAX_CHARS = 512_000
+
+
+def _log_line_clip_marker(original_chars: int) -> str:
+    """R18/task-74：单行截断的**行内文本** marker（不是 chunk 字段）。
+
+    刻意不设置 `truncated` 字段、也不复用 admin 的 `LOG_TRUNCATION_MARKER`：
+    那个标记参与 admin「终态回调是否覆盖实时流」的判定，执行器本地的单行截断
+    不应改变那个决策。marker 长度从 512_000 预算里扣除，保证总长 ≤ 上限。
+    """
+    return (
+        f'... [log line clipped at {ADMIN_LOG_LINE_MAX_CHARS} chars, '
+        f'original {original_chars}] ...'
+    )
+
+
+def _clip_log_line(content: str) -> str:
+    """按 Unicode 码点把单行截到 ≤ ADMIN_LOG_LINE_MAX_CHARS（含 marker）。
+
+    未超限原样返回；超限时保留前缀，并在 512k 预算内追加 marker。
+    """
+    if len(content) <= ADMIN_LOG_LINE_MAX_CHARS:
+        return content
+    marker = _log_line_clip_marker(len(content))
+    keep = ADMIN_LOG_LINE_MAX_CHARS - len(marker)
+    if keep <= 0:
+        # 防御：marker 自身比上限还长时只返回 marker 前缀，保证 ≤ 上限。
+        return marker[:ADMIN_LOG_LINE_MAX_CHARS]
+    return content[:keep] + marker
+
+
 # R125：丢行必须在**流里留下可见的一行**。
 #
 # 此前丢行只在执行器本地日志里 warn 一次，而**实时视图里行号会直接从 1 跳到 900** ——
@@ -163,6 +205,10 @@ class LogStreamPusher:
             line_num = self.current_line
             self.current_line += 1
 
+            # R18/task-74：**先**截断再算字节/切片。若先按未截断长度算
+            # line_bytes，字节预算会按 900k 而不是截断后的 ~512k 计算——切片
+            # 决策建立在虚假长度上，且「单行就超预算」的背压判断会提前触发。
+            content = _clip_log_line(content)
             line_bytes = _utf8_len(content)
 
             # Find the most recent chunk or create a new one.

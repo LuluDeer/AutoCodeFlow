@@ -18,6 +18,7 @@
  *    修复：pusher 自持半行缓冲（addOutput），只在遇到 `\n` 时成行。
  */
 import {
+  ADMIN_LOG_LINE_MAX_CHARS,
   LogStreamPusher,
   MAX_BYTES_PER_CHUNK,
   MAX_BUFFERED_BYTES,
@@ -659,5 +660,103 @@ describe('NOTOKEN 无令牌：回填补发 / final marker / 重试预算隔离',
     const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
     expect(bodies.every((b) => b.fromLine === 0 && b.lines[0] === 'x')).toBe(true);
     expect(bodies.some(isNoTokenMarker)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R18/task-74：单行必须按**字符**（Unicode 码点）截到 admin 的 512k 上限。
+//
+// 改前实测：512001 / 900000 字符的单行原样进入 lines[]（长度 512001 / 900000），
+// admin `AppendLogChunkDto.lines` 的 `@MaxLength(512_000)` 会让**整片** 400
+// （同片最多 99 行正常日志一起丢）。截断 marker 也必须在 512k 预算内。
+// ---------------------------------------------------------------------------
+
+describe('R18/task-74：单行按字符截断（admin 512k 上限）', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedPost.mockResolvedValue({ status: 200 } as never);
+  });
+
+  it('512000 字符原样通过（不截断、无 marker）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-exact');
+    const line = 'x'.repeat(ADMIN_LOG_LINE_MAX_CHARS);
+    pusher.addLine(line);
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines;
+    expect(sent).toEqual([line]);
+    expect(sent[0].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+  });
+
+  it('512001 字符截到 ≤512000 且含 clipped marker 与原长度（marker 已预留）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-512001');
+    pusher.addLine('x'.repeat(512_001));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    // ASCII 下字符 = code unit：marker 预留后总长应正好填满 512000。
+    expect(sent.length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('clipped');
+    expect(sent).toContain('original 512001');
+  });
+
+  it('900000 字符截到 ≤512000 且含 clipped marker 与原长度', async () => {
+    const pusher = new LogStreamPusher('exec-r18-900000');
+    pusher.addLine('y'.repeat(900_000));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    expect(sent.length).toBeLessThanOrEqual(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('clipped');
+    expect(sent).toContain('original 900000');
+  });
+
+  it('多行混合（一行超长 + 多行正常）仍能装片，所有行都不超限', async () => {
+    const pusher = new LogStreamPusher('exec-r18-mixed');
+    const heads = Array.from({ length: 5 }, (_, i) => `head-${i}`);
+    const tails = Array.from({ length: 5 }, (_, i) => `tail-${i}`);
+    for (const line of heads) pusher.addLine(line);
+    pusher.addLine('z'.repeat(900_000));
+    for (const line of tails) pusher.addLine(line);
+    await pusher.finalFlush();
+
+    const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
+    const all = bodies.flatMap((b) => b.lines);
+    expect(all).toHaveLength(heads.length + 1 + tails.length);
+    expect(all.slice(0, 5)).toEqual(heads);
+    expect(all[5].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(all[5]).toContain('original 900000');
+    expect(all.slice(6)).toEqual(tails);
+    expect(bodies[0].fromLine).toBe(0);
+  });
+
+  it('字节预算按**截断后**长度算（900k→512k 后仍可与 200k 行同片）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-budget');
+    pusher.addLine('z'.repeat(900_000));
+    pusher.addLine('w'.repeat(200_000));
+    await pusher.finalFlush();
+
+    const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
+    // 旧逻辑按 900000 记账：512000 的截断结果不存在，第二行会被挤到新片。
+    expect(bodies).toHaveLength(1);
+    const bytes = bodies[0].lines.reduce(
+      (n, line) => n + Buffer.byteLength(line, 'utf8'),
+      0,
+    );
+    expect(bytes).toBeLessThanOrEqual(MAX_BYTES_PER_CHUNK);
+    expect(bodies[0].lines[0].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+  });
+
+  it('按 Unicode 码点截断：512001 个 emoji（1024002 code unit）不切裂 surrogate', async () => {
+    const pusher = new LogStreamPusher('exec-r18-codepoints');
+    pusher.addLine('😀'.repeat(512_001));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    // 码点数（不是 UTF-16 code unit 数）≤ 512000。
+    expect(Array.from(sent).length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('original 512001');
+    // 若按 code unit 截断，会出现孤立 surrogate —— encodeURIComponent 会抛 URIError。
+    expect(() => encodeURIComponent(sent)).not.toThrow();
   });
 });

@@ -43,6 +43,34 @@ export const MAX_BYTES_PER_CHUNK = 1_000_000;
 export const MAX_BUFFERED_BYTES = 10_000_000;
 
 /**
+ * R18/task-74：单行**字符**上限，必须等于 admin `AppendLogChunkDto.lines` 的
+ * `@MaxLength(LOG_LINE_MAX_LENGTH)`（`apps/admin-api/src/common/utils/
+ * executor-numeric-contract.util.ts`，512_000）。
+ *
+ * 为什么按**字符（Unicode 码点）**而不是按字节：admin 的 `@MaxLength` 走
+ * class-validator → validator.js `isLength()`，按 Unicode 码点计数（surrogate
+ * pair 计 1；既不是 UTF-16 code unit，也不是 UTF-8 字节）。按字节截会两头错：
+ * ① 中文 1 字符 = 3 字节，按 512k 字节截只剩约 170k 字符（正常日志被过度截断）；
+ * ② 反过来 1MB 字节片能装 1,000,000 个 ASCII 字符的单行，超过 admin 的
+ * 512k 字符上限 ⇒ 整片 400（同片其余行一起丢实时视图）。
+ *
+ * 三方一致性（node / python / admin）由 `cross-runtime-constants.spec.ts` 直接
+ * 读三份源码文本断言；本常量只能随 admin 的 `LOG_LINE_MAX_LENGTH` 一起改。
+ */
+export const ADMIN_LOG_LINE_MAX_CHARS = 512_000;
+
+/**
+ * R18/task-74：单行截断的**行内文本** marker。
+ *
+ * 刻意**不**设置 `LogChunk.truncated` 字段、也不复用 admin 的
+ * `LOG_TRUNCATION_MARKER`：那个字段/正则参与 admin「终态回调是否覆盖实时流」的
+ * 判定（task.service.ts:5105/5122），执行器本地的单行截断不应改变那个决策。
+ * marker 长度从 512_000 预算里扣除，保证「截断后内容 + marker」总长 ≤ 上限。
+ */
+export const LOG_LINE_CLIP_MARKER = (originalChars: number): string =>
+  `... [log line clipped at ${ADMIN_LOG_LINE_MAX_CHARS} chars, original ${originalChars}] ...`;
+
+/**
  * 单片推送超时，**故意不再用 admin-client 的 20s 默认值**。
  *
  * 与 python 侧 `_push_chunk` 的 `timeout=5.0` 对齐：flush 已串行化，
@@ -96,6 +124,27 @@ class NoTokenError extends Error {}
 /** `text` 的 UTF-8 字节数（记账必须是字节：中文 1 字符 = 3 字节）。 */
 function utf8Len(text: string): number {
   return Buffer.byteLength(text, 'utf8');
+}
+
+/**
+ * R18/task-74：按**Unicode 码点**把单行截到 ≤ `ADMIN_LOG_LINE_MAX_CHARS`
+ * （含 marker 长度）。返回值的码点数必 ≤ 上限；未超限原样返回。
+ *
+ * 不能直接用 `content.length` / `slice()`：JS 字符串按 UTF-16 code unit 计长，
+ * 一个 emoji 占 2 个 unit；按 unit 截可能切裂 surrogate pair，也会把
+ * 「256k 个 emoji = 512k unit」误判成超限。`Array.from` 按码点切分，与
+ * validator.js `isLength()` 的计数口径一致。
+ */
+export function clipLogLine(content: string): string {
+  // 快路径：UTF-16 code unit 数 ≤ 上限 ⇒ 码点数必然 ≤ 上限。
+  if (content.length <= ADMIN_LOG_LINE_MAX_CHARS) return content;
+  const chars = Array.from(content); // 码点数组（surrogate pair 算 1 个）
+  if (chars.length <= ADMIN_LOG_LINE_MAX_CHARS) return content;
+  const marker = LOG_LINE_CLIP_MARKER(chars.length);
+  const keep = ADMIN_LOG_LINE_MAX_CHARS - marker.length;
+  // 防御：marker 自身超过上限（当前 512k 远大于 marker 的 60 余字符）。
+  if (keep <= 0) return marker.slice(0, ADMIN_LOG_LINE_MAX_CHARS);
+  return chars.slice(0, keep).join('') + marker;
 }
 
 /**
@@ -197,7 +246,11 @@ export class LogStreamPusher {
   addLine(content: string): number {
     const lineNum = this.currentLine;
     this.currentLine++;
-    const lineBytes = utf8Len(content);
+    // R18/task-74：**先**截断再算字节/切片。若先按未截断长度算 lineBytes，
+    // 字节预算会按 900k 而不是截断后的 ~512k 计算——切片决策建立在虚假长度上，
+    // 且「单行就超预算」的背压判断也会提前触发。
+    const line = clipLogLine(content);
+    const lineBytes = utf8Len(line);
 
     // Find the most recent chunk or create a new one.
     // R164-A1：除条数外**还按字节**切片——100 行 × 512KB 的单个 POST 既超出
@@ -212,7 +265,7 @@ export class LogStreamPusher {
       this.chunks.push(chunk);
     }
 
-    chunk.lines.push(content);
+    chunk.lines.push(line);
     chunk.bytes += lineBytes;
     this.bufferedBytes += lineBytes;
 

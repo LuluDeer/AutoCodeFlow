@@ -47,6 +47,7 @@ import {
 } from './artifacts';
 import { CALLBACK_REPLAY_BACKOFF_BASE_MS, CALLBACK_REPLAY_BACKOFF_MAX_MS } from './callback';
 import { CONFIG_RETRY_THROTTLE_MS } from './pull';
+import { ADMIN_LOG_LINE_MAX_CHARS } from './log-stream-pusher';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const PY_ROOT = path.join(REPO_ROOT, 'apps', 'executor-python');
@@ -60,6 +61,12 @@ const ADMIN_CALLBACK_DTO =
   'apps/admin-api/src/modules/task/dto/execution-callback.dto.ts';
 const ADMIN_CALLBACK_CONTROLLER =
   'apps/admin-api/src/modules/task/execution-callback.controller.ts';
+/** R18/task-71：R17 的 pull 等待窗口契约源（admin 只读）。 */
+const ADMIN_PULL_WAIT_UTIL =
+  'apps/admin-api/src/common/utils/executor-pull-wait-contract.util.ts';
+/** R18/task-74：实时日志单行上限的唯一事实源（admin 只读）。 */
+const ADMIN_NUMERIC_CONTRACT_UTIL =
+  'apps/admin-api/src/common/utils/executor-numeric-contract.util.ts';
 
 /** 从 python 源码里读 `NAME = <数值>`，求值成 number。
  *
@@ -68,7 +75,9 @@ const ADMIN_CALLBACK_CONTROLLER =
  *  「解析而非执行」的姿态。 */
 function readPyConstant(relPath: string, name: string): number {
   const source = readFileSync(path.join(PY_ROOT, relPath), 'utf-8');
-  const match = new RegExp(`^${name}\\s*=\\s*([^\\n#]+)`, 'm').exec(source);
+  // 允许 `NAME: type = value` 形态（R18 的 PULL_REQUEST_DEADLINE_SECONDS 带注
+  // 解名；此前常量都是裸 `NAME = value`）。只解析等号右侧的字面量。
+  const match = new RegExp(`^${name}\\s*(?::[^=\\n]+)?=\\s*([^\\n#]+)`, 'm').exec(source);
   if (!match) throw new Error(`${relPath} 里找不到 python 常量 ${name}`);
   return parseNumericExpr(match[1]!, `${relPath}::${name}`);
 }
@@ -148,6 +157,36 @@ describe('跨端常量一致性（R14/task-53）', () => {
     // 条件（configVersion 指纹不一致）⇒ 冷却窗语义等价。
     const pyMs = readPyConstant('config_pull.py', 'CONFIG_RETRY_THROTTLE_MS');
     expect(CONFIG_RETRY_THROTTLE_MS).toBe(pyMs);
+  });
+
+  it('pull 总截止线：node PULL_STALL_TIMEOUT_MS 与 python PULL_REQUEST_DEADLINE_SECONDS 同值且在 R17 区间内', () => {
+    // R18/task-71：R17 只钉了**单次请求超时**（node postLong 40s / python
+    // httpx per-op 35s）落在区间内，但 python 的 per-operation 语义允许
+    // connect 35s + read 35s 串行叠加（最坏 70s）；node 另有
+    // PULL_STALL_TIMEOUT_MS=45s 的整轮看门狗。python 补上外层 deadline 后，
+    // 两侧的**总截止线**必须同值——否则同一慢连接一侧 45s 放弃、另一侧拖到 55s+。
+    const nodeMs = readTsConstant('apps/executor-node/src/pull.ts', 'PULL_STALL_TIMEOUT_MS');
+    const pySeconds = readPyConstant('scheduler.py', 'PULL_REQUEST_DEADLINE_SECONDS');
+    expect(pySeconds * 1000).toBe(nodeMs);
+    expect(nodeMs).toBe(45_000);
+
+    // R17 的关系式（区间，不是相等）：实际 hold 取 min(请求 waitMs 25s,
+    // admin 默认 hold, 硬帽)；下界 = hold + 轮询粒度 + 2s 网络余量，上界 =
+    // min(2×hold, 硬帽)。
+    const defaultHoldMs = readTsConstant(
+      ADMIN_PULL_WAIT_UTIL,
+      'EXECUTOR_PULL_WAIT_DEFAULT_MS',
+    );
+    const hardCapMs = readTsConstant(ADMIN_PULL_WAIT_UTIL, 'EXECUTOR_PULL_WAIT_HARD_CAP_MS');
+    const pollMs = readTsConstant(ADMIN_PULL_WAIT_UTIL, 'EXECUTOR_PULL_POLL_INTERVAL_MS');
+    const clientWaitMs = 25_000;
+    const serverMaxHoldMs = Math.min(clientWaitMs, defaultHoldMs, hardCapMs);
+    const lowerExclusive = serverMaxHoldMs + pollMs + 2_000;
+    const upperInclusive = Math.min(serverMaxHoldMs * 2, hardCapMs);
+    expect(lowerExclusive).toBe(27_500);
+    expect(upperInclusive).toBe(50_000);
+    expect(nodeMs).toBeGreaterThan(lowerExclusive);
+    expect(nodeMs).toBeLessThanOrEqual(upperInclusive);
   });
 
   it('回调重放退避基准：与 python CALLBACK_REPLAY_BACKOFF_BASE_SECONDS 同值', () => {
@@ -242,5 +281,34 @@ describe('R16/task-63：admin 硬校验数值契约（三方同值）', () => {
     expect(MAX_ARTIFACT_COUNT).toBe(
       readTsConstant('apps/executor-node/src/artifacts.ts', 'MAX_ARTIFACT_COUNT'),
     );
+  });
+});
+
+describe('R18/task-74：实时日志单行上限（pusher ≤ admin）', () => {
+  it('node/python ADMIN_LOG_LINE_MAX_CHARS 与 admin LOG_LINE_MAX_LENGTH 三方同值', () => {
+    // 读三份源码文本（不 import / 不执行 admin）：admin 的 `@MaxLength` 走
+    // validator.js `isLength()`，按 Unicode 码点计数；pusher 必须按同一单位截断。
+    const admin = readTsConstant(ADMIN_NUMERIC_CONTRACT_UTIL, 'LOG_LINE_MAX_LENGTH');
+    const node = readTsConstant(
+      'apps/executor-node/src/log-stream-pusher.ts',
+      'ADMIN_LOG_LINE_MAX_CHARS',
+    );
+    const python = readPyConstant('log_stream_pusher.py', 'ADMIN_LOG_LINE_MAX_CHARS');
+    expect({ label: '实时日志单行上限', node, python, admin }).toEqual({
+      label: '实时日志单行上限',
+      node: admin,
+      python: admin,
+      admin,
+    });
+    // 运行时值也必须等于源码值（防 import 与源码两套）。
+    expect(ADMIN_LOG_LINE_MAX_CHARS).toBe(admin);
+  });
+
+  it('admin DTO 确实用 LOG_LINE_MAX_LENGTH 约束每一行', () => {
+    const dto = readFileSync(
+      path.join(REPO_ROOT, 'apps/admin-api/src/modules/task/dto/append-log-chunk.dto.ts'),
+      'utf-8',
+    );
+    expect(dto).toContain('@MaxLength(LOG_LINE_MAX_LENGTH, { each: true })');
   });
 });

@@ -1297,12 +1297,26 @@ def _truncate_error_message(message: Any, limit: int = MAX_ERROR_MESSAGE_CHARS) 
 
 
 def _truncate_logs(text: str) -> str:
-    """Truncate logs to the callback payload size, keeping head and tail."""
+    """Truncate logs to the callback payload size, keeping head and tail.
+
+    R18/task-74：marker 也必须占长度——旧实现 ``half = max_length // 2`` 把
+    marker 的 ~39 字符加在 max_length 之外，配到 512k 时实测输出 512039 字符，
+    admin 的 ``CallbackItemDto.logs`` ``@MaxLength(512_000)`` 会让整批 400。
+    现在先从预算里扣掉 marker 长度再对半，保证返回值 ``len() ≤ max_length``。
+    边界：max_length 很小（marker 比 max 还长）时返回 marker 的前缀（仍能提示
+    发生了截断，且绝不超长）；max_length ≤ 0 时返回空串（配置读取处实际不会
+    产生 ≤0，这里只是防御）。
+    """
     max_length = _callback_logs_max_chars()
+    if max_length <= 0:
+        return ''
     if len(text) <= max_length:
         return text
-    half = max_length // 2
-    return f'{text[:half]}\n...[truncated, total {len(text)} chars]...\n{text[-half:]}'
+    marker = f'\n...[truncated, total {len(text)} chars]...\n'
+    half = (max_length - len(marker)) // 2
+    if half <= 0:
+        return marker[:max_length]
+    return f'{text[:half]}{marker}{text[-half:]}'
 
 
 # R2-1/P1b·A6：回调日志的**内存保留策略**——头 + 尾各 500KB（契约
