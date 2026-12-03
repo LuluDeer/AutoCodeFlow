@@ -202,6 +202,14 @@ export const UNCOVERED_REGISTRY = {
     owner: "guard-smith",
     review_by: "2099-12-31",
   },
+  "check-admin-web-e2e-wired.mjs": {
+    reason:
+      "主跑要读真实仓库的全部 admin-web e2e spec 与 ci.yml；自检是 7 条真子进程夹具" +
+      "（父进程只执行 selftest()，V8 顶层判据函数统计会把 check() 误判为死判据）。" +
+      "主跑已双面接线：test:guards:chain + ci.yml 的 admin-web-browser-e2e。",
+    owner: "owner-platform-10",
+    review_by: "2027-06-30",
+  },
   "check-guards-wired.mjs": {
     reason:
       "互指递归（2026-11-28 事故根因）：wired 的 coverage-registry 也登记了本守卫" +

@@ -1,0 +1,28 @@
+{
+  "$comment": [
+    "ADMIN-WEB-E2E-WIRED 的显式登记表：只收**存量**里确实不在 CI 跑的 admin-web 顶层 e2e spec。",
+    "每条必须写清 why（≥12 字）：为什么不在 CI 跑 / 由哪个手动 runner 承担。",
+    "新 spec 默认必须接 CI（admin-web-browser-e2e 或既有 job）；要登记到这里，必须在 review 里说明理由。",
+    "登记项若已接 CI、或文件已不存在，守卫会判红（棘轮：这张表只能变短）。"
+  ],
+  "specs": {
+    "activation-stats.spec.ts": "人工真机取证 spec（route mock），无独立 Playwright 配置；保留手动验收，不在 CI 跑。",
+    "application-versions.spec.ts": "独立 playwright.appversions.config.ts 的 build+preview 手动验收入口，尚无 CI job。",
+    "auth.spec.ts": "早期登录页冒烟 spec，已被 pages/navigation 与新登录流程覆盖；保留手动运行。",
+    "b2-efficiency.spec.ts": "独立 playwright.b2.config.ts 的手动真机取证入口（离线 stub），不在 CI 跑。",
+    "b3-timeline-trend.spec.ts": "独立 playwright.b3.config.ts 的手动真机取证入口（vite dev），不在 CI 跑。",
+    "b4-motion-skeleton.spec.ts": "独立 playwright.b4.config.ts 的手动真机取证入口（离线 stub），不在 CI 跑。",
+    "boss-cockpit.spec.ts": "老板驾驶舱真机取证 spec（route mock），无独立配置与 CI job，保留手动验收。",
+    "dark-parity.spec.ts": "独立 playwright.dark.config.ts 的暗色 parity 人工目检入口，不在 CI 跑。",
+    "deploy-locator-deeplink.spec.ts": "独立 playwright.deeplink.config.ts 的手动验收入口，尚无 CI job。",
+    "functional.spec.ts": "需要真 admin-api + PG 的全链手工 spec；CI 真栈由 e2e-full 覆盖。",
+    "hardening-browser.spec.ts": "由 scripts/verify-hardening-browser.sh 起完整 PG+Redis+admin-api+vite 栈手动执行；CI 真栈由 e2e-full 覆盖。",
+    "login_real.spec.ts": "真实登录手工 spec，需要真 admin-api + PG；CI 真栈由 e2e-full 覆盖。",
+    "navigation.spec.ts": "playwright.smoke.config.ts 的手动冒烟入口，不在 CI 跑。",
+    "onboarding-guide.spec.ts": "独立 playwright.onboarding.config.ts 的手动真机取证入口，不在 CI 跑。",
+    "pages.spec.ts": "playwright.smoke.config.ts 的手动冒烟入口，不在 CI 跑。",
+    "publish-approval-chain.spec.ts": "发布审批全链真机取证 spec（route mock），保留手动验收，不在 CI 跑。",
+    "workbench-preview.spec.ts": "工作台预览手工真机取证 spec，无独立 CI 配置，不在 CI 跑。",
+    "workbench-session-fullstack.spec.ts": "由 scripts/fullstack-verify-workbench.sh 起完整栈手动执行；不在 CI 跑。"
+  }
+}
