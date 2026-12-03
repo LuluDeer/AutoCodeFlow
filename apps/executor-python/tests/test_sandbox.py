@@ -477,3 +477,52 @@ def test_linux_path_never_emits_the_darwin_notice(monkeypatch, caplog):
     assert not [r for r in caplog.records if 'RLIMIT_AS is not enforceable' in r.message]
     # Linux 上不应把一次性标记置位（否则真跑到 darwin 会漏掉那条说明）。
     assert sandbox._darwin_rlimit_as_noted is False
+
+
+# ---------------------------------------------------------------------------
+# R12 · task-48：bwrap argv 的**顺序即语义**（此前只断言"包含"，不钉位置）
+#
+# 变异反证（R12 变异普查）：把 `build_sandbox_cmd` 里任意相邻两项对调
+# （`--die-with-parent`/`--unshare-all`、`--unshare-all`/`--share-net`、
+# `--ro-bind`/`--bind` …），整套 pytest **全绿**——`test_sandbox_bwrap_wraps_
+# command` 只做 `in` 成员判断，而 bwrap 的参数是**位置敏感**的：
+#
+#   * `--ro-bind / /` 之后的 `--bind <wd> <wd>` 才是"先把全盘只读挂上、再把
+#     本任务目录单独覆盖成可写"。两行对调 ⇒ 工作目录先可写、随后被只读挂载
+#     覆盖 ⇒ 任务**一个字节都写不进去**（且失败发生在任务内部，执行器只能
+#     报"任务失败"，看不出是挂载顺序错了）。
+#   * `--unshare-all` 之后的 `--share-net` 才表示"其余命名空间全隔离、唯独
+#     共享网络"。对调 ⇒ 网络也被 unshare ⇒ 所有要出网的任务（pip/npm/API）
+#     静默断网。
+#   * `--die-with-parent` 必须在内层命令之前，否则 bwrap 退出后任务进程成孤儿。
+#
+# 这三条都是"跑得下去但跑错"族：没有异常、没有错误码，只有行为不同。
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='bwrap 仅 Linux')
+def test_sandbox_bwrap_argv_order_is_semantic(monkeypatch):
+    """钉住 bwrap argv 的**相对顺序**（成员判断抓不到的语义）。"""
+    settings = _Settings(task_sandbox='bwrap')
+    monkeypatch.setattr('sandbox._get_settings', lambda: settings)
+    monkeypatch.setattr('sandbox.shutil.which', lambda _name: '/usr/bin/bwrap')
+    cmd = build_sandbox_cmd(['python', 'main.py'], Path('/tmp/work'))
+
+    def idx(flag):
+        assert flag in cmd, f'bwrap argv 缺少 {flag}'
+        return cmd.index(flag)
+
+    # ① 全盘只读挂载必须在工作目录可写挂载**之前**：后挂的覆盖先挂的。
+    assert idx('--ro-bind') < idx('--bind'), (
+        '--ro-bind 必须在 --bind 之前：对调后工作目录被只读挂载覆盖，任务无法写盘')
+
+    # ② 命名空间全隔离必须在共享网络之前：后置的 --share-net 才把网络放回来。
+    assert idx('--unshare-all') < idx('--share-net'), (
+        '--share-net 必须在 --unshare-all 之后：对调后网络也被 unshare，任务静默断网')
+
+    # ③ die-with-parent 必须早于任何挂载/命令（否则任务进程成孤儿）。
+    assert idx('--die-with-parent') < idx('--ro-bind')
+
+    # ④ `--` 分隔符必须**恰好**在真实命令之前（最后一个选项之后）。
+    sep = cmd.index('--')
+    assert cmd[sep + 1:] == ['python', 'main.py']
+    assert sep == len(cmd) - 3

@@ -3646,3 +3646,98 @@ def test_package_redirect_gate_specific_values(host, expected_denied, why, monke
     assert execute_module._package_url_host_denied(host) is expected_denied, (
         f'{host} 的闸门结论应为 denied={expected_denied}（{why}）'
     )
+
+
+# ---------------------------------------------------------------------------
+# R12 · task-48：prepare 超时的**结构化归因码**（此前零守卫）
+#
+# 变异反证（R12 变异普查，整套 pytest 全绿）：把 `_run_prepare_cmd` 超时分支里
+# `_StructuredPrepareTimeout(cmd, timeout, 'git_fetch_failed', _hint)` 的第三个
+# 参数换成 `'package_fetch_failed'`，无一例转红。
+#
+# 为什么既有用例拦不住：`test_git_prepare_timeout_keeps_both_classification_paths`
+# 是**手工构造** `_StructuredPrepareTimeout(..., 'git_fetch_failed', ...)` 再断言
+# 它自己的属性——那是在测构造函数，不是在测**生产代码传了什么码**。
+# `test_prepare_timeout_via_launcher_kills_tree_and_keeps_real_cmd` 走的是真实
+# 生产路径，但只用 `_refine_failure_reason(str(exc))`（文本二次猜测）断言——
+# 文本里带 `git clone timed out`，与结构化码是否漂移**无关**。于是「结构化码」
+# 这条出口完全没有守卫：改错了，回调仍按文本猜回 git_fetch_failed，测试照绿，
+# 而任何**直接用 `exc.failure_reason`** 的消费方（回调构造点优先采用它）归因漂移。
+#
+# 这就是「两路出口同码」这条设计承诺最容易被破坏的地方：只守其中一路，
+# 另一路漂移了也没人发现。
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX 进程组/整树杀语义')
+def test_prepare_timeout_structured_reason_is_git_fetch_failed(tmp_path, monkeypatch):
+    """真实超时路径产出的**结构化码**必须是 git_fetch_failed（不是文本猜出来的）。"""
+    from routers import execute as execute_module
+
+    # 绝不能让本用例跑到真 git 上（cwd 是仓库内的 executor-python，`git fetch`
+    # 会真连远端、且结果随环境变化——首次写这条时就在 scratch 树里以 128 失败）。
+    # 与同文件既有用例同款：PATH 前置一个只会睡死的假 git。
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    fake_git = fake_bin / 'git'
+    fake_git.write_text('#!/bin/sh\nsleep 60\n')
+    fake_git.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{fake_bin}{os.pathsep}{os.environ.get("PATH", "")}')
+
+    # cmd 里带 git 动词：`_run_prepare_cmd` 用「cmd 里有没有 clone/fetch/checkout」
+    # 决定是否附上生成物可识别的 `git <verb> timed out` 骨架。用 git 形态的 argv
+    # （而不是 `sh -c sleep`）才能同时驱动**两路**出口——本用例的判据正是
+    # 「两路同码」，cmd 不具 git 形态时第二路本来就无话可说。
+    cmd = ['git', 'fetch', 'origin']
+
+    with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+        execute_module._run_prepare_cmd(cmd, None, timeout=0.5)
+
+    # ① 结构化码（回调构造点优先采用的正是这个属性）
+    assert excinfo.value.failure_reason == 'git_fetch_failed', (
+        f'prepare 超时的结构化码漂移为 {excinfo.value.failure_reason!r}；'
+        '回调会据此归因，改错后 git 超时被报成包拉取失败')
+
+    # ② 两路出口必须同码（这条是设计承诺本身，不是附带断言）
+    assert execute_module._refine_failure_reason(str(excinfo.value)) == (
+        excinfo.value.failure_reason), (
+        '结构化码与文本二次猜测给出了不同归因——两路出口已分叉')
+
+
+def test_build_cancel_terminal_payload_classifies_by_request():
+    """停机取消的终态载荷按「是否 admin 主动 kill」分流 killed / executor_restart。
+
+    变异反证（R12）：把 `'failureReason': 'killed' if failed_by_request else
+    'executor_restart'` 里的 `'killed'` 改成别的分类码，整套 pytest 全绿——
+    `_build_cancel_terminal_payload` **没有任何直接用例**（既有 killed 断言走的
+    是 `_push_killed_callback` 另一条路径，停机断言走的是
+    `fail_prepare_stage_executions_on_shutdown`）。这条函数只在
+    「执行/产物上传阶段被取消」时被调用，正是最少被跑到的那条路径。
+
+    归因错了的后果不是崩溃，而是中台把「用户点了终止」记成「执行器停机」，
+    或反过来——两者的运维处置完全不同（前者无需干预，后者要查执行器）。
+    """
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest, _LiveExecution
+
+    req = ExecuteRequest(
+        executionId='exec-cancel-payload',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+
+    # ① admin 主动 kill → killed
+    killed_entry = _LiveExecution('exec-cancel-payload')
+    killed_entry.killed_by_request = True
+    payload = execute_module._build_cancel_terminal_payload(req, killed_entry)
+    assert payload['failureReason'] == 'killed'
+    assert payload['status'] == 'failed'
+    assert payload['executionId'] == 'exec-cancel-payload'
+
+    # ② 执行器自身停机（未收到 kill）→ executor_restart
+    shutdown_entry = _LiveExecution('exec-cancel-payload')
+    payload = execute_module._build_cancel_terminal_payload(req, shutdown_entry)
+    assert payload['failureReason'] == 'executor_restart'
+
+    # ③ 两个分支的文案必须不同（同码不同文会让中台按文本二次猜测时分叉）
+    assert execute_module._build_cancel_terminal_payload(
+        req, killed_entry)['errorMessage'] != execute_module._build_cancel_terminal_payload(
+        req, shutdown_entry)['errorMessage']

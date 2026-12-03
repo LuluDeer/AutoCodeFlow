@@ -486,3 +486,53 @@ def _ok_client():
             return SimpleNamespace(status_code=200)
 
     return FakeAsyncClient
+
+
+# ---------------------------------------------------------------------------
+# R12 · task-48：`uv pip install` 的 **argv 形状**（此前零守卫）
+#
+# 变异反证（R12 变异普查，整套 pytest 全绿）：`install_args` 里
+#   * `UV_BIN, 'pip'` → `'pip', UV_BIN`
+#   * `'pip', 'install'` → `'install', 'pip'`
+#   * `'install', '--python'` → `'--python', 'install'`
+#   * `'--python'` → `'--unshallow'`
+# 四类改法全部不被发现。原因：既有用例只对 **venv** 阶段的 argv 做逐项断言
+# （`test_ensure_venv_no_version_argv_is_byte_identical_to_legacy` 等），
+# 而 **pip install** 阶段只断言 env / 失败文案，从不看 argv。
+#
+# 为什么必须守：`uv` 的二级子命令位置是**语法**，不是选项——
+#   * `['pip', 'uv', 'install']` → uv 把 `pip` 当**子命令**、`uv` 当参数，
+#     报 "unrecognized subcommand" 或去装一个叫 `uv` 的包；
+#   * `['uv', 'install', 'pip']` → uv 无顶层 `install`，直接失败；
+#   * `--python` 是 **uv 的全局选项**，必须紧贴 `uv` 之后（`uv --python X pip
+#     install`）或在子命令允许的位置；把 `install` 挪到它后面会让 uv 把
+#     `install` 当 `--python` 的取值 → 装到名为 `install` 的解释器路径上。
+# 三种都是"跑得下去但装错/装不上"，错误文案还都是 `uv pip install 执行失败`。
+# ---------------------------------------------------------------------------
+
+def test_pip_install_argv_shape_is_pinned(monkeypatch, tmp_path, real_cmd):
+    """`uv pip install` 的子命令链与 `--python` 位置必须逐项钉住。"""
+    calls = _capture_uv(monkeypatch)
+    venv_dir = _make_reusable_venv(tmp_path / '.venvs' / 'task-argv')
+
+    asyncio.run(execute_module.ensure_venv(venv_dir, ['requests>=2']))
+
+    assert len(calls) == 1, '复用路径应只有一次 uv 调用（pip install）'
+    # EXEC-02：spawn 的是 task_launcher 包装，先剥到真正被执行的 argv。
+    argv = list(real_cmd(calls[0][0]))
+
+    # ① 可执行文件在最前，二级子命令链 `pip install` 紧随其后、顺序不可换。
+    assert argv[0] == execute_module.UV_BIN, f'argv[0] 必须是 uv，实得 {argv[0]!r}'
+    assert argv[1] == 'pip', f'argv[1] 必须是子命令 pip，实得 {argv[1]!r}'
+    assert argv[2] == 'install', f'argv[2] 必须是 install，实得 {argv[2]!r}'
+
+    # ② `--python` 必须紧接在 `install` 之后，且取值是 venv 内的解释器路径
+    #    （不是裸版本号——uv 会把裸版本当成要下载的目标）。
+    assert argv[3] == '--python', f'argv[3] 必须是 --python，实得 {argv[3]!r}'
+    assert argv[4] == str(execute_module._venv_python_bin(venv_dir))
+
+    # ③ requirements 在末尾，且原样透传（不得被选项吞掉）。
+    assert argv[-1] == 'requests>=2'
+
+    # ④ 整体不得出现 venv 阶段的选项（`--unshallow`/`--no-project` 串味）。
+    assert '--unshallow' not in argv and '--no-project' not in argv
