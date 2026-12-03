@@ -847,24 +847,66 @@ export class AgentApprovalsService {
     cutoff: Date,
     now: Date = new Date(),
   ): Promise<{ expired: number; sessionIds: string[] }> {
+    // R6：**一条语句**收口整批，而不是「先 find 再逐行 update」。
+    //
+    // 旧实现是教科书式的 N+1：`find` 出 W 张陈旧单，然后**串行**发 W 条
+    // `UPDATE … WHERE id = $1 AND status = 'pending'`。这条路径挂在每 5 分钟一次的
+    // cron 上（`sweepStaleApprovals`），而陈旧单的宽度由**没人处置的审批**决定——
+    // 一次事故里待批单积压到几百张，就是几百次串行往返，且全部发生在 cron 拍上。
+    //
+    // 现在：`WHERE id IN (…) AND status = 'pending'` 一次 UPDATE + `RETURNING`
+    // 直接拿回**真正命中**的行（`id` + `sessionId`）。语句数从 W 降到 1，而
+    // 语义**一字未改**：
+    //   · 条件写仍然钉住 `status='pending'` —— 与人工 grant/deny 并发时先到者赢，
+    //     `RETURNING` 只会回被本次改成 expired 的行，没抢到的不会出现在结果里
+    //     （等价于旧实现的 `res.affected` 判断）；
+    //   · 返回的 `sessionIds` 仍是**命中行**的去重集合，不是「扫描到的」集合——
+    //     这点很关键：把没抢到的会话也算进去，会让调用方去收敛一个刚刚被人批准的
+    //     会话（正是 PK-19 三要素里第 ③ 条要防的误杀）。
+    //
+    // 为什么用 QueryBuilder 而不是 `repo.update(...).returning(...)`：
+    // Repository.update 的返回值没有 returning 通道（TypeORM 1.x 的
+    // `UpdateResult.raw` 只在 QueryBuilder 链上被填充）。同款先例见
+    // `task/execution-terminal.ts` 的终态条件写。
     const stale = await this.approvals.find({
       where: { status: "pending", createdAt: LessThan(cutoff) },
       select: { id: true, sessionId: true },
     });
+    if (stale.length === 0) return { expired: 0, sessionIds: [] };
+
+    const result = await this.approvals
+      .createQueryBuilder()
+      .update(AgentApproval)
+      .set({
+        status: "expired",
+        decidedBy: "system:approval-ttl",
+        decidedAt: now,
+      })
+      .where('"id" IN (:...ids)', { ids: stale.map((row) => row.id) })
+      .andWhere('"status" = :pending', { pending: "pending" })
+      .returning(["id", "sessionId"])
+      .execute();
+
+    const rows = (result.raw ?? []) as Array<{
+      id?: string;
+      sessionId?: string;
+    }>;
     const sessionIds = new Set<string>();
-    let expired = 0;
-    for (const row of stale) {
-      const res = await this.approvals.update(
-        { id: row.id, status: "pending" },
-        {
-          status: "expired",
-          decidedBy: "system:approval-ttl",
-          decidedAt: now,
-        },
-      );
-      if (res.affected) {
-        expired += 1;
-        sessionIds.add(row.sessionId);
+    for (const row of rows) {
+      if (typeof row.sessionId === "string") sessionIds.add(row.sessionId);
+    }
+    // `affected` 与 RETURNING 行数应当一致；驱动不返回 raw 时以 affected 为准。
+    const expired = rows.length > 0 ? rows.length : (result.affected ?? 0);
+    if (rows.length === 0 && expired > 0) {
+      // **降级路径**：驱动没回 RETURNING 行（PG 之外的驱动 / 替身只建模 affected）。
+      // 此时退回「扫描到的会话集合」——方向是**宁可多收敛一个、不可漏收敛**：
+      // 漏收敛的后果是会话永久 waiting_input，而审批单已经被本次改成 expired，
+      // 下一拍再也扫不到它（PK-19 要消灭的正是这个死状态）。
+      // 多收敛的代价被调用方兜住：`sweepStaleApprovals` 对每个 sessionId 重新读行，
+      // 逐条要求「仍 waiting_input + waitingFor 是审批 + 已无 pending 单」三要素，
+      // 任何一条不成立就跳过——所以这里放宽不会误杀刚被人工批准/澄清中的会话。
+      for (const row of stale) {
+        if (typeof row.sessionId === "string") sessionIds.add(row.sessionId);
       }
     }
     return { expired, sessionIds: [...sessionIds] };

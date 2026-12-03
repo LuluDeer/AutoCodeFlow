@@ -206,8 +206,19 @@ export class ExecutorCredentials {
    *
    * 公开而非 private：Facade 的 `authenticateMachineRequest` 仍在本机保留
    * （它依赖被 spy 的 `resolveExecutorRow`），需要直接调用本方法。
+   *
+   * ⚠️ 本方法**只做转发**，实现放在 private `compareSharedTokenImpl`：
+   * `isSharedToken` 也要做同一次比对，而 **public self-call** 会让 Facade 上的
+   * spy 拦不到那次调用（既有实现级断言静默失效）。这与
+   * `task-version.collaborator` 的 `renameDependencyAlias` /
+   * `renameDependencyAliasImpl` 是同一个先例。
    */
   async compareSharedToken(presented: string): Promise<boolean> {
+    return this.compareSharedTokenImpl(presented);
+  }
+
+  /** `compareSharedToken` 的真正实现（同簇内部调用走这里，见上方说明）。 */
+  private async compareSharedTokenImpl(presented: string): Promise<boolean> {
     const shared = await this.getSharedToken();
     if (shared.length === 0) return false;
     const sharedBuf = Buffer.from(shared, "utf8");
@@ -225,7 +236,7 @@ export class ExecutorCredentials {
    */
   async isSharedToken(presented?: string | null): Promise<boolean> {
     if (!presented) return false;
-    return this.compareSharedToken(presented);
+    return this.compareSharedTokenImpl(presented);
   }
 
   /**
