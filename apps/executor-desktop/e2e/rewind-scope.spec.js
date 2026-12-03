@@ -161,9 +161,10 @@ test.describe('回退 scope 真机验收', () => {
       expect(changeSteps[0].toolPart.change.after).toBe(AFTER.replace(/\n$/, ''));
       expect(fs.readFileSync(path.join(workspace, EDIT_PATH), 'utf8')).toBe(AFTER);
 
-      // ⑥ 真 UI：有 change 的那一行才有可用的「回退到此处」按钮。
+      // ⑥ 真 UI：展开执行过程，有 change 的那一行才有可用的「回退到此处」按钮。
+      await panel.locator('[data-testid="wb-execution-details"] > summary').click();
       const rewindRow = panel.locator(
-        '.localwb-step-item:has([data-testid="step-action-rewind"]:not([aria-disabled="true"]))',
+        '.localwb-step:has([data-testid="step-action-rewind"]:not([aria-disabled="true"]))',
       ).first();
       await expect(rewindRow).toBeVisible({ timeout: 15_000 });
       await rewindRow.locator('[data-testid="step-action-menu"]').click();
@@ -172,13 +173,13 @@ test.describe('回退 scope 真机验收', () => {
       await rewindBtn.click();
 
       // ⑦ scope 弹层：默认「对话+文件」，真点「仅文件」后确认。
-      const workspaceScope = panel.locator('[data-testid="rewind-scope-workspace"]');
+      const workspaceScope = win.locator('[data-testid="rewind-scope-workspace"]');
       await expect(workspaceScope).toBeVisible({ timeout: 10_000 });
-      await expect(panel.locator('[data-testid="rewind-scope-both"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(win.locator('[data-testid="rewind-scope-both"]')).toHaveAttribute('aria-pressed', 'true');
       await workspaceScope.click();
       await expect(workspaceScope).toHaveAttribute('aria-pressed', 'true');
-      await expect(panel.locator('[data-testid="rewind-scope-both"]')).toHaveAttribute('aria-pressed', 'false');
-      await panel.locator('[data-testid="rewind-scope-confirm"]').click();
+      await expect(win.locator('[data-testid="rewind-scope-both"]')).toHaveAttribute('aria-pressed', 'false');
+      await win.locator('[data-testid="rewind-scope-confirm"]').click();
 
       // ⑧ 副作用 + 反馈上屏（断言真实文件，不只信 IPC 返回）。
       const feedback = panel.locator('[data-testid="rewind-feedback"]');

@@ -71,8 +71,9 @@ test.describe('中台连接状态真机链路', () => {
       }), { c: curCfg, url: adminUrl, token: SECRET_TOKEN });
       expect(saved.ok).toBe(true);
 
-      // ② 切到工作台 tab（ConnectionPanel 在 LocalWorkbench 内常驻）
+      // ② 切到工作台 tab，打开连接与设备弹层（ConnectionPanel 在弹层内渲染）
       await win.locator('#workbench-tab').click();
+      await win.locator('[data-testid="wb-connection-status"]').click();
       const conn = win.locator('.localwb-connection');
       await expect(conn).toBeVisible({ timeout: 10_000 });
       const stateEl = conn.locator('[data-testid="connection-state"]');

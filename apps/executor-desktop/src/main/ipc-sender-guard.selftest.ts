@@ -189,8 +189,14 @@ const PACKAGED = { devServerUrl: null, rendererIndexPath: RENDERER_INDEX };
   ipc2.on('some:event', () => {
     onCalls += 1;
   });
-  onRegistered.get('some:event')!({ senderFrame: { url: 'https://evil.tld/', parent: null } });
+  const rejectedEvent: { senderFrame: { url: string; parent: null }; returnValue?: unknown } = {
+    senderFrame: { url: 'https://evil.tld/', parent: null },
+  };
+  onRegistered.get('some:event')!(rejectedEvent);
   assert.strictEqual(onCalls, 0, '不可信 sender 的单向通道必须静默丢弃');
+  // SYNC-IPC-R22：sendSync 的发送方会阻塞等待 returnValue；拒绝路径必须显式解除
+  // （旧实现不写 → 新窗口 preload 的 theme 快照永久挂起 → 关窗后重开白屏）。
+  assert.strictEqual(rejectedEvent.returnValue, null, '拒绝路径必须写 returnValue=null 解除 sendSync 阻塞');
   onRegistered.get('some:event')!({ senderFrame: { url: fileUrl(RENDERER_INDEX), parent: null } });
   assert.strictEqual(onCalls, 1, '可信 sender 的单向通道必须正常触发');
 }

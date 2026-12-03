@@ -282,7 +282,10 @@ app.whenReady().then(async () => {
     heartbeat.stop();
     await executorProcess.stop();
   };
-  trayManager.onOpenStatus = () => windowManager.focusOrOpenStatus();
+  // R22：托盘「查看状态」必须把页签切回状态页（旧实现只 focus，用户停在
+  // 历史/应用页时点它看不出任何变化；窗口关闭后新建又按 localStorage 恢复到
+  // 旧页签）。走 openStatusTab 与其余三个托盘页签入口同形态。
+  trayManager.onOpenStatus = () => windowManager.openStatusTab();
   // B-14：未完成向导时，「打开配置」此前会拉起主窗口的状态页——页面上只有
   // 空状态与「未配置」的执行器，配置入口和用户意图错位。改为打开/聚焦向导，
   // 与首次启动行为一致；已完成配置时保持原语义。

@@ -6,6 +6,7 @@ const {
   isStaleRunning,
   historyDeepLinkFromDetail,
   resolveHistoryDeepLink,
+  nextDrawerFocusIndex,
 } = await import('./history-nav.ts');
 const { normalizeTabSwitchDetail } = await import('../../tab-switch.ts');
 
@@ -23,6 +24,15 @@ eq(nextHistoryIndex('Home', 3, 5), 0, 'Home 跳转首行');
 eq(nextHistoryIndex('End', 1, 5), 4, 'End 跳转末行');
 eq(nextHistoryIndex('Enter', 1, 5), null, '非方向键不拦截');
 eq(nextHistoryIndex('ArrowDown', 0, 0), null, '空列表返回 null');
+
+// 窄窗详情抽屉焦点环：末项 Tab→首项、首项 Shift+Tab→末项、焦点丢失到 body 回收。
+eq(nextDrawerFocusIndex(4, 5, false), 0, '抽屉末项 Tab 回到首项');
+eq(nextDrawerFocusIndex(0, 5, true), 4, '抽屉首项 Shift+Tab 回到末项');
+eq(nextDrawerFocusIndex(-1, 5, false), 0, '焦点丢失到 body 时 Tab 回收到首项');
+eq(nextDrawerFocusIndex(-1, 5, true), 4, '焦点丢失到 body 时 Shift+Tab 回收到末项');
+eq(nextDrawerFocusIndex(2, 5, false), null, '抽屉中间项不拦截默认顺序');
+eq(nextDrawerFocusIndex(2, 5, true), null, '抽屉中间项 Shift+Tab 不拦截');
+eq(nextDrawerFocusIndex(0, 0, false), null, '空抽屉不拦截');
 
 eq(formatDuration(undefined), '—', '缺失时长显示 —');
 eq(formatDuration(500), '500ms', '毫秒档位');

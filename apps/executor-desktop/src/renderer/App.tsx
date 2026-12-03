@@ -104,6 +104,15 @@ function TabIcon({ kind }: { kind: Tab }) {
  * 老用户已有的 localStorage 值照旧生效，零迁移。
  */
 function readInitialTab(): Tab {
+  // R22：托盘新建主窗时主进程用 hash 指定初始页签（switch-tab 会早于本组件
+  // 的 onSwitchTab 订阅而丢失）。只认 TAB_ORDER 白名单；`#main`（常规重开）
+  // 不在白名单 → 继续走 localStorage，保持"记住上次页签"的既有行为。
+  try {
+    const hashTab = window.location.hash.replace('#', '');
+    if ((TAB_ORDER as string[]).includes(hashTab)) return hashTab as Tab;
+  } catch {
+    /* location 不可用：回落 localStorage */
+  }
   try {
     const v = window.localStorage.getItem(TAB_STORAGE_KEY);
     if (v && (TAB_ORDER as string[]).includes(v)) return v as Tab;

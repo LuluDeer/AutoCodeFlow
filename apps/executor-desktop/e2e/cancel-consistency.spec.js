@@ -124,8 +124,9 @@ test.describe('取消后落盘一致性', () => {
       const sessionId = created.data.id;
       expect(sessionId).toBeTruthy();
 
-      await expect(win.locator('.localwb-session[aria-current="true"]')).toHaveCount(1, { timeout: 15_000 });
+      await expect(win.locator('.wb-session-row.is-active')).toHaveCount(1, { timeout: 15_000 });
       const active = await waitForActiveSession(win, sessionId);
+      await panel.locator('[data-testid="wb-execution-details"] > summary').click();
 
       // 必须等规划请求真正到达 stub 后再取消，才能制造「在途 LLM 响应」竞态；
       // 只等 running 会在 runner arm epoch 前取消，stub 零调用，覆盖不到目标分支。
@@ -133,9 +134,9 @@ test.describe('取消后落盘一致性', () => {
       while (Date.now() < planDeadline && !stub.calls.includes('plan')) await sleep(100);
       expect(stub.calls, '规划请求应已到达 stub').toContain('plan');
 
-      // 选择器来源：SessionTimeline.tsx 的 .localwb-composer-actions button.btn-outline
+      // 选择器来源：SessionTimeline.tsx 的 .wb-composer-actions button.btn-outline
       // 即「取消」按钮；canCancel = running/waiting_approval && !busy。
-      const cancelButton = panel.locator('.localwb-composer-actions button.btn-outline');
+      const cancelButton = panel.locator('.wb-composer-actions button.btn-outline');
       await expect(cancelButton).toContainText('取消');
       await expect(cancelButton).toBeEnabled({ timeout: 15_000 });
       await cancelButton.click();
@@ -161,7 +162,7 @@ test.describe('取消后落盘一致性', () => {
         // 状态 chip 来源：SessionTimeline.tsx 头部 StatusChip（shared.tsx 用
         // statusTone，cancelled -> is-muted）；限定在时间线内避免命中侧栏/详情镜像。
         await expect(
-          win.locator('#workbench-panel .localwb-center .localwb-status.is-muted'),
+          win.locator('#workbench-panel .wb-conversation-wrap .localwb-status.is-muted'),
         ).toHaveCount(1, { timeout: 3_000 });
 
         // 结论来源：shared.tsx StepRow -> .localwb-step.is-conclusion .localwb-step-summary。

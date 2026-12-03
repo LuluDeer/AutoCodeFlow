@@ -2535,4 +2535,31 @@ await import('./local-agent/workbench-ux.selftest.mjs');
   if (!logViewerFocus.includes('returnFocusRef') || !logViewerFocus.includes('queueMicrotask') || !logViewerFocus.includes('.focus()')) throw new Error('P1-1b: LogViewer 关闭焦点归还逻辑缺失');
 }
 
+// ── A11Y-R22：窄窗历史详情抽屉的模态语义与焦点环 ─────────────────────
+// 真机实测（760×560）：抽屉无 role/aria-modal，从最后一个按钮 Tab 焦点落到
+// 背景 tab 条。判定锚点钉住「dialog 语义 + document 捕获层 + 纯函数首尾循环」，
+// 行为面由 history-nav.selftest.mjs（所有分支）与真 Electron e2e 双覆盖。
+{
+  const historyPageSrc = pages[2];
+  const detailPanelSrc = readFileSync(resolve(root, 'pages', 'history', 'HistoryDetailPanel.tsx'), 'utf8');
+  if (!detailPanelSrc.includes("role={selected && isNarrow ? 'dialog' : undefined}")) {
+    throw new Error('A11Y-R22: 窄窗历史详情抽屉缺 role=dialog');
+  }
+  if (!detailPanelSrc.includes("aria-modal={selected && isNarrow ? true : undefined}")) {
+    throw new Error('A11Y-R22: 窄窗历史详情抽屉缺 aria-modal=true');
+  }
+  if (!historyPageSrc.includes('nextDrawerFocusIndex') || !historyPageSrc.includes("document.addEventListener('keydown', handler, true)")) {
+    throw new Error('A11Y-R22: 历史详情抽屉焦点环缺失（document 捕获层/首尾循环）');
+  }
+  const navSrc = readFileSync(resolve(root, 'pages', 'history', 'history-nav.ts'), 'utf8');
+  if (!navSrc.includes('export function nextDrawerFocusIndex')) {
+    throw new Error('A11Y-R22: nextDrawerFocusIndex 纯函数缺失（selftest 失去被测对象）');
+  }
+  const appSrc = readFileSync(resolve(root, 'App.tsx'), 'utf8');
+  if (!/const hashTab = window\.location\.hash\.replace\('#', ''\);/.test(appSrc)
+    || !appSrc.includes('if ((TAB_ORDER as string[]).includes(hashTab)) return hashTab as Tab;')) {
+    throw new Error('R22: App.readInitialTab 必须支持主进程 hash 指定初始页签（新窗 switch-tab 会早于订阅丢失）');
+  }
+}
+
 console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload four-axis audit (theme sync sendSync whitelist), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');

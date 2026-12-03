@@ -25,6 +25,22 @@ export function nextHistoryIndex(key: string, currentIndex: number, total: numbe
   return null;
 }
 
+/**
+ * 窄窗详情抽屉的焦点环判定（与 SessionRail / SessionInspector 的首尾循环同口径）。
+ *
+ * 参数 activeIndex 是「当前焦点在抽屉可聚焦列表里的下标」；-1 表示焦点已经
+ * 丢失到 `document.body`（真实浏览器里从末尾 Tab 出去时 focusin 不触发，正是
+ * admin-web `ModalFocusTrap` 修过的同类漏网形态）。返回需要显式移动到的下标，
+ * null 表示保持浏览器默认 Tab 顺序。纯函数便于 renderer selftest 覆盖所有分支。
+ */
+export function nextDrawerFocusIndex(activeIndex: number, total: number, shift: boolean): number | null {
+  if (total <= 0) return null;
+  if (activeIndex < 0 || activeIndex >= total) return shift ? total - 1 : 0;
+  if (shift && activeIndex === 0) return total - 1;
+  if (!shift && activeIndex === total - 1) return 0;
+  return null;
+}
+
 /** 开始时间缺省值（避免 NaN 参与排序导致台账顺序抖动）。 */
 export function startOf(r: HistoryRecordLike): number {
   return typeof r.startTime === 'number' && Number.isFinite(r.startTime) ? r.startTime : 0;

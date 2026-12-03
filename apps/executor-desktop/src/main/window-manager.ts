@@ -156,6 +156,16 @@ function loadPage(win: BrowserWindow, page: string): void {
 }
 
 /**
+ * R22：已有主窗的 switch-tab 立即发（App 早已挂载）。新建窗不走这里——真机
+ * 实测 ready-to-show / dom-ready / did-finish-load 都可能早于 React useEffect
+ * 注册 onSwitchTab，消息被丢弃（托盘重开窗停在默认页签）；新建路径改用入口
+ * 页 hash（pendingInitialTab → loadPage → App.readInitialTab）。
+ */
+function sendTabWhenReady(win: BrowserWindow, payload: unknown): void {
+  if (!win.isDestroyed()) win.webContents.send('switch-tab', payload);
+}
+
+/**
  * UIAUD-B1-P1-1：渲染进程崩溃自动恢复。
  *
  * 四页窗口只有一份本地入口页（dev = VITE_DEV_SERVER_URL+hash，prod =
@@ -311,6 +321,9 @@ export class WindowManager {
   // 取消）都在 wizardWindow 的 closed 钩子里唤回主窗；finish 路径的
   // focusOrOpenStatus 与此幂等（已 show 的窗口只聚焦，不新建）。
   private statusHiddenByWizard = false;
+  /** R22：新建主窗时 App 尚未挂载，switch-tab 会早于 onSwitchTab 丢失；新建路径
+   * 改用入口页 hash 作为初始页签（App.readInitialTab 读取），已有窗仍走 IPC。 */
+  private pendingInitialTab: string | null = null;
   // F-29 收尾让路：向导完成路径是 closeWizard()（异步 close）→ 紧接
   // focusOrOpenStatus() 开/聚焦状态窗。close() 返回时窗口对象尚在（'closed'
   // 事件还没发），若 F-29 的「向导在开」守卫照常命中，完成路径的状态窗就
@@ -406,6 +419,7 @@ export class WindowManager {
     // 例外：完成路径（closeWizard 已置 wizardClosing）——此刻向导窗口对象
     // 还在但正在关闭，这里必须放行去开状态窗（见 wizardClosing 注释）。
     if (!this.wizardClosing && this.wizardWindow && !this.wizardWindow.isDestroyed()) {
+      this.pendingInitialTab = null; // 目标页签随本次打开作废，避免向导关闭后被误用
       this.wizardWindow.show();
       this.wizardWindow.focus();
       return;
@@ -416,6 +430,24 @@ export class WindowManager {
       return;
     }
     this.openStatus();
+  }
+
+  /**
+   * 托盘「查看状态...」：不仅聚焦/新建主窗，还必须把**页签**切回状态页。
+   *
+   * 旧实现只调 focusOrOpenStatus()——窗口已开时仅 show/focus，停留在用户上次
+   * 的 tab（真机实测：在「历史」页点托盘查看状态，active tab 仍是「历史」）；
+   * 窗口已关时新建窗走 loadPage('status')，但渲染层只按 localStorage 恢复上次
+   * tab（App.tsx readInitialTab），同样落回历史页。新建窗用 pendingInitialTab
+   * 走入口 hash（App.readInitialTab 读取），已有窗立即补发 switch-tab。
+   */
+  openStatusTab(): void {
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) this.pendingInitialTab = 'status';
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, 'status');
   }
 
   openStatus(): void {
@@ -491,24 +523,23 @@ export class WindowManager {
     });
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.statusWindow);
-    loadPage(this.statusWindow, 'status');
+    const initialTab = this.pendingInitialTab ?? 'main';
+    this.pendingInitialTab = null;
+    loadPage(this.statusWindow, initialTab);
     // UIAUD-B1-P1-1：崩溃恢复——status/config/history/apps 四页共享本窗口，
     // 重载入口页后由渲染层 localStorage 恢复上次停留的 Tab。
-    installRendererCrashRecovery(this.statusWindow, 'status', 'status');
+    installRendererCrashRecovery(this.statusWindow, 'status', initialTab);
     this.statusWindow.on('closed', () => { this.statusWindow = null; });
     log.info('Status window opened');
   }
 
   openConfig(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) this.pendingInitialTab = 'config';
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', 'config'));
-    } else {
-      win.webContents.send('switch-tab', 'config');
-    }
+    if (!isNew) sendTabWhenReady(win, 'config');
   }
 
   /** T1：无载荷时保持旧行为（纯字符串 'history'）；任务通知点击时带白名单
@@ -517,27 +548,21 @@ export class WindowManager {
     const normalized = deepLink ? normalizeHistoryNotificationLink(deepLink) : null;
     const payload: unknown = normalized ?? 'history';
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) this.pendingInitialTab = 'history';
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', payload));
-    } else {
-      win.webContents.send('switch-tab', payload);
-    }
+    if (!isNew) sendTabWhenReady(win, payload);
   }
 
   /** V4-4：托盘菜单补齐第四 Tab（与 openConfig/openHistory 同形态）。 */
   openApps(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) this.pendingInitialTab = 'apps';
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', 'apps'));
-    } else {
-      win.webContents.send('switch-tab', 'apps');
-    }
+    if (!isNew) sendTabWhenReady(win, 'apps');
   }
 
   closeWizard(): void {

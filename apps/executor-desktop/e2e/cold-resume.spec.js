@@ -207,7 +207,7 @@ test.describe('冷恢复一致性', () => {
       await expect(win.locator('#workbench-panel')).toBeVisible();
       const providers = await win.evaluate(() => window.electronAPI.getProviders());
       expect(providers.data.some((p) => p.id === 'cold-stub')).toBe(true);
-      await expect(win.locator('.localwb-session[aria-current="true"]')).toHaveCount(1, { timeout: 15_000 });
+      await expect(win.locator('.wb-session-row.is-active')).toHaveCount(1, { timeout: 15_000 });
 
       // ④ 恢复结果：不 failed；原 steps 保留；有 provider 时新 steps 或显式 queued。
       const { final, recovered, statuses } = await waitForRecovery(win, sessionId, originalSteps.length);

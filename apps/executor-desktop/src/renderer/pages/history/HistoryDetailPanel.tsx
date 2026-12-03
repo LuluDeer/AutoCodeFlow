@@ -68,11 +68,16 @@ export default function HistoryDetailPanel({
       {selected && isNarrow && (
         <div className="historyx-drawer-backdrop" aria-hidden="true" onClick={onClose} />
       )}
+      {/* A11Y-R22：<1400px 的带遮罩抽屉是模态对话框；宽屏并排面板是页面内
+          区域，不能冒充 dialog（否则读屏会以为整页被模态遮住）。 */}
       <aside
         id={selected ? `history-runs-${selected.executionId}` : undefined}
         ref={detailRef}
         className={`historyx-detail${selected ? ' has-selection' : ' is-empty'}${isNarrow ? ' is-drawer' : ''}`}
         aria-label={t('historyx.detail.title')}
+        role={selected && isNarrow ? 'dialog' : undefined}
+        aria-modal={selected && isNarrow ? true : undefined}
+        tabIndex={selected && isNarrow ? -1 : undefined}
       >
         <div className="historyx-detail-head">
           <h2 className="historyx-detail-title" title={selected ? titleText : undefined}>

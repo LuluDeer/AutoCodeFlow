@@ -17,6 +17,7 @@ import {
   formatDuration,
   historyDeepLinkFromDetail,
   isStaleRunning,
+  nextDrawerFocusIndex,
   nextHistoryIndex,
   resolveHistoryDeepLink,
   rowErrorSummary,
@@ -67,6 +68,16 @@ function formatTime(ts?: number): string {
     month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit',
   });
+}
+
+/**
+ * 窄窗详情抽屉的可聚焦元素（与 SessionRail/SessionInspector 的 selector 同源）。
+ * 只收真实可见元素：隐藏行（display:none / 折叠内容）不得进入 Tab 环。
+ */
+function focusableIn(root: HTMLElement): HTMLElement[] {
+  const selector = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+  return Array.from(root.querySelectorAll<HTMLElement>(selector))
+    .filter((el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
 }
 
 function statusBadge(status?: string) {
@@ -812,6 +823,36 @@ export default function HistoryPage({ active }: { active: boolean }) {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [active, selectedId, viewingLog, confirmingClear, closeDetail]);
+
+  // A11Y-R22：窄窗详情是带遮罩的模态抽屉（<1400px），但此前既无 dialog 语义也
+  // 无焦点环——真机实测从抽屉最后一个按钮 Tab 会落到背景 tab 条（焦点跑到遮罩
+  // 后面）。对齐 admin-web 8092825d 的 ModalFocusTrap：document 捕获层只在首/尾
+  // 循环，并把已经掉到 body 的焦点回收；中间项不拦截，避免破坏抽屉内子浮层。
+  useEffect(() => {
+    if (!active || !selectedId || !isNarrow || viewingLog || confirmingClear) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.defaultPrevented) return;
+      const panel = detailRef.current;
+      if (!panel) return;
+      const items = focusableIn(panel);
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const activeEl = document.activeElement as HTMLElement | null;
+      const inside = activeEl instanceof HTMLElement && panel.contains(activeEl);
+      // 只接管「焦点在抽屉内」或「已丢失到 body」；背景元素不抢回（用户可能
+      // 刚用鼠标点了别处，强行拉回反而打断）。
+      if (!inside && activeEl !== document.body && activeEl !== null) return;
+      const idx = nextDrawerFocusIndex(inside ? items.indexOf(activeEl as HTMLElement) : -1, items.length, e.shiftKey);
+      if (idx === null) return;
+      e.preventDefault();
+      items[idx]?.focus();
+    };
+    document.addEventListener('keydown', handler, true);
+    return () => document.removeEventListener('keydown', handler, true);
+  }, [active, selectedId, isNarrow, viewingLog, confirmingClear]);
 
   const selectRun = (run: ExecRecord, trigger?: HTMLElement | null) => {
     if (trigger) lastRowRef.current = trigger;
