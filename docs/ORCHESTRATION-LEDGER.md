@@ -68,6 +68,9 @@
 | task-41 | execute.ts 切片 3（依赖安装面，1686→1457） | owner-executor-8 | ✅ 496cd6b7 |
 | task-42 | 部署徽标口径 + AgentTrigger 去乐观更新 | owner-web-8 | ✅ 6d5cc5c9 |
 | task-43 | retryable 升真机级 + 桌面端独立 i18n 守卫 | owner-desktop-2 | ✅ 5fa26a90 |
+| task-44 | scrubForDensity 不识别正则字面量（守卫自身缺陷） | owner-platform-5 | ✅ 2793bc8b |
+| task-45 | 跨拍并发/兄弟边界逐条判定 + 时钟口径实测 | owner-control-7 | ✅ 04a18b2c |
+| task-46 | execute.ts 切片 4（进程执行面）+ Python 侧 3 处无守卫 | owner-executor-9 | ✅ 7c26d653 |
 
 ### Round 1 任务板（已收口）
 
@@ -267,6 +270,23 @@
   - **executor**：`execute.ts` 仍有 1457 行、`prepareExecution` 639 行；`scrubForDensity` 的正则字面量缺陷**仍在守卫里**（本次只是把触发它的代码搬走了，测量脚本显示 99 条基线里 8 条读数受同一缺陷影响）。
   - **桌面端**：`local-agent/rewind.selftest` 有既有偶发失败（约 1/5，`service.persist` 抛「会话不存在」，`git stash` 在未改动树上复现过，与本轮无关）。
   - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 11 — 2026-12-03（守卫自身缺陷 + 用实测推翻自己的修法）
+
+- 输入：Round 10 揭出的 `scrubForDensity` 缺陷、控制面三条残余风险、`execute.ts` 第四刀。
+- 结果（Round 11 收口）：
+  - **守卫链 137/137**；四端：admin-api **650 suites / 10,347 passed**、admin-web **463 files / 3,613 passed**、executor-node **83 suites / 2,213 passed**、executor-python **2,261 collected / 2,257 passed / 4 skipped**。
+  - **修掉体量守卫的测量缺陷**：`scrubForDensity` 不识别正则字面量 ⇒ 正则里的裸引号让状态机误入字符串态、把其后上百行当字符串吞掉 ⇒ 分支密度**静默低估**（数字变小 = 看起来更干净，红/绿都看不出来，所以漏了一轮又一轮）。铁证：`git show 3085316d:…/execute.ts` 不替换任何字符直读 = **445** 个判定点（旧实现 288）。修法是复用同文件已有的 `regexEnd`/`isRegexStart`（正确处理字符类里的 `/` 与转义 `\/`），正则体不置空（与 445 对照口径一致）。重签 9 条基线（**只动 `branchDensity`**，上调 8 / 下调 1，每条 `why` 写明「纠错不是放宽」），并用 **TypeScript 真解析器**做金标准交叉验证（ExecutionsPage Δ=0）。新增 6 条直接 selftest（41→47）+ 反证。
+  - **控制面：用实测推翻自己的修法**。原定修「跨拍并发读到在途旧 SUCCESS」的方案是「比较 `tasks.lastTriggerTime`（claim 时刻）与依赖最新执行行 `createdAt`」，真 PG 实测发现两列**都是 naive timestamp，但 claim 走 TypeORM 参数绑定写成本地墙钟、执行行走 `DEFAULT now()` 写成会话 UTC** ⇒ 同一瞬间读回相差 **28,800,000 ms（8 小时）**，该判据在非 UTC 主机上方向随机器时区翻转、会把「刚 claim」判成「8 小时后」、依赖被永久压住。**已回退全部生产代码改动**，改为把缺陷的中间态与时钟口径**钉成可判定事实**（真 PG，确定性不靠概率）。
+  - 三条残余风险逐条判定：① 跨拍并发 = **真缺陷**；② sibling 本轮闸未通过 ⇒ 下游按历史 SUCCESS = **可接受边界**（若改成「没跑即不满足」，B 长期不跑时下游**永久卡死**，漏跑严格更差）；③ `orderedIds` 只在本进程有序 = 与 ① 同根因。批次号方案的完整代价评估（迁移/4 处建行路径/3 个读方/历史回落/灰度）已备，**前置依赖是先统一时间戳写入口径**。
+  - **`execute.ts` 切片 4**：进程执行面搬到 `execute-process-run.ts`（**1457 → 1161 行**，密度 25.9→25.2，exports 34→29）。切面选择是**基于实测指标**而非直觉——任务书给的三个候选全不可行：env 注入段密度 22.7 低于文件均值（切出后文件密度升到 26.2 触发棘轮）、日志段 23.0 同样、结果上报段 32.1 虽能过守卫但会搬走 `check-failure-classifiers` 要求的 2 处条件展开。反证 4 处注入，**第 3 处原本不红**：删掉定时器条件里的 `timeoutSec &&` 后 `timeout=0` 会立刻挂 `setTimeout(…,0)`，任务在 spawn 后第一个 tick 被杀——既有用例只断言 `timeout === Infinity`，从不观察是否真的挂了定时器，`execute-abort-tree` 里的 `timeout: 0` 只是让进程活得久一点、属**偶然**变红。已补 `execute-timeout-unbounded.spec.ts`。
+  - **Python 侧首次做变异普查**：5 处注入中 **3 处原本无守卫**——`UV_PIP_TIMEOUT_SECONDS` 300→30 不红（现有用例只 monkeypatch 成 5 驱动超时分支，从不钉住真实预算）、`_prepare_cancelled` 改 `return False` 不红（入口与 spawn 前的**内联** `entry.cancelled` 判断兜住了，而 `should_cancel` 的两处调用点完全没有守卫）、git cache 锁 key 改 `'shared'` 不红（进程内 `_get_git_cache_lock` 有单测，但真正串行化 clone/fetch 的是 `git_checkout_to` 里按 `cache_dir` 派生的那把锁）。已补测试，未改生产代码。
+- 本轮未收口（进 Round 12）：
+  - **时间戳写入口径不统一**（naive `timestamp` + 两种写入方式：TypeORM 参数绑定写本地墙钟、`DEFAULT now()` 写会话 UTC）——这是批次号方案的**前置依赖**，也是一个独立的 P2 级隐患（任何跨列时间比较都可能踩）。
+  - **控制面**：批次号方案待立项决策（代价评估已备）。
+  - **executor**：`execute.ts` 仍有 1161 行、`prepareExecution` 639 行。
+  - **Python 侧**：本轮只做了 5 处注入普查，未做系统性的「无守卫热点」扫描。
+  - **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）
 
