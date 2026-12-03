@@ -615,11 +615,11 @@
 #   execute.ts 的脱敏纪律；三处 redactUrl 收敛为新模块 src/redact-url.ts（单一事实源）。
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件。
 source-digest: 99796e33e2290f16913f89b8ce617bb355fc85f80b7d2514f29d28fd8980dd0f
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 #   - 99796e33…（2026-10-25）：P1 凭据通道——python-venv.ts（writePypiNetrc/pypiNetrcHosts 挂进 defaultUvEnv）+ config.ts（pypi 凭据 getter 三件）。
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），50 个输入文件。
 source-digest: 99796e33e2290f16913f89b8ce617bb355fc85f80b7d2514f29d28fd8980dd0f
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 # 2026-10-26（深度审计打磨轮）：executor-node 审计修复 C 批 + 接管自愈方案 b——
 #   middleware/auth.ts（409 指数退避+双时钟单源化）/heartbeat-state.ts（registrationConflict 态）/
 #   routes/health.ts（暴露冲突态）/routes/execute.ts（gitRepo userinfo 拒绝+per-task .tmp 0700+
@@ -629,7 +629,7 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   generated/protocol.schemas.ts（v8 HeartbeatPayload）。
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件。
 source-digest: 29fc62370b565e8228f98e1ff6ec1791767ab3c2b910a5433b8ef128569c0fae
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 # 2026-10-28（CI drift 修复）：executor-node 源码零改动，但 810c8b3a（Dependabot
 #   executor-node-minor-and-patch 组）bump 了 dotenv 18.0.8→18.0.9 / js-yaml
 #   5.4.3→5.5.0——两者都进 ncc bundle ⇒ 产物哈希必变，而该 commit 漏回填本清单
@@ -641,20 +641,20 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   环境是跑这个闸的 CI runner 本身。semantics 闸（source-digest 29fc6237…）
 #   不变——源码没动，动的只是依赖树。
 source-digest: 29fc62370b565e8228f98e1ff6ec1791767ab3c2b910a5433b8ef128569c0fae
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-10-29（第 3 轮审计并流，EXEC-03/04）：executor-node 跨端一致性修复改了 bundle 输入
 #   —— zip 条目名 Windows 归一化两端一致、未知控制命令如实上报（此前静默吞掉）。
 #   按 ADR-005 同 commit 重打回填 ①②。回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件。
 source-digest: 04bc21f3fc6e8c88a8ba5b3e7c60956bf5cd341edf82ad79f0838b57e2e0cb42
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-10-29（第 3 轮审计并流，EXEC-01/05/07 收编）：执行器参数 env 通道与协议契约对齐
 #   （param-env / env-whitelist / routes/execute 与 python 侧同形）改了 bundle 输入，
 #   并发会话提交 4fb115ef 未重打。按 ADR-005 补打回填 ①②。
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件。
 source-digest: a44aaf8ce155838fc76015ace51da9e2879b7303dd511843fe07504a27387335
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-10-29（T5 恒定时间比较守卫放宽）：middleware/auth.ts 只**加了一行声明注释**
 #   （`attempt === TOKEN_FETCH_ATTEMPTS - 1` 是重试次数与循环上界比较，标识符带 TOKEN 只因
@@ -663,7 +663,7 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   可复现性反证：把这一行注释临时撤掉重打，产物逐字节回到 770abccb…，即本机重打与上一条
 #   回填同环境、本次 delta 只有该注释（不是依赖树漂移）。
 source-digest: 16aa9188fe2726b0b6665df6a28962bc8904c036d00123e3f400284f6d6cf127
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-10-30（八域审计第 6 轮 · 执行器域 P3-2：zip 驱动器相对条目两端同结论）：
 #   · zip-safety.ts 的盘符判据由 `/^[A-Za-z]:[\\/]/` 收紧为 `/^[A-Za-z]:/`：
@@ -686,7 +686,7 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   盘符判据（`/^[A-Za-z]:/.test(entryName)`），与既有先例同环境结论一致。
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件。
 source-digest: 912d060a6dbf8b17944097804be18c50956fece0d697d6852637850ea52640f2
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-10-30（生产故障：package_fetch_failed / TLS 握手中断）：
 #   ① `lib/download.ts` 挂 keepAlive agent（http/https 各一）+ 连接期错误有界重试
@@ -712,7 +712,7 @@ source-digest: 66cdb15551b9a4c6ae32449a3eea9708287413aa6d20129a110b5ecd04b10b45
 #   路径/OS/ncc 版本全都无关的 source-digest 作语义闸。
 #   流程：改 executor-node/src → 本地重打（只为让 source-digest 可算）→
 #   推 CI → 从 desktop-bundle-drift 日志读 actual= → 回填本行 → 再推。
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 # 2026-11-02 回填（PR #147：axios 1.20.0 → 1.21.0）：依赖树变了，ncc 会把
 #   node_modules 内联进产物 ⇒ **字节行必变**，而 source-digest 不变（源码零改动）。
 #   这与本文件 2026-10-19「DEP-AUDIT」条目同型：不是源码漂移，是打包输入变了。
@@ -720,7 +720,7 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   回填环境：本机 Linux（node 24.21 / ncc 0.45.0），51 个输入文件；
 #   本地重打 21c89572… 与 CI Ubuntu 重打 actual=21c89572… 逐字节一致
 #   （ncc 0.45 的产物无绝对路径依赖，跨平台确定——见 2026-09-26 起的实测记录）。
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 # 2026-11-01 回填：OSS 对照调研第五批改了 executor-node 源码（协议 v8→v9）⇒
 #   按本文件既有流程「本地重打算 source-digest → 推 CI → 从 desktop-bundle-drift
 #   日志读 actual= → 回填本行 → 再推」执行。本次 actual=2c2485cb…（CI Ubuntu
@@ -733,7 +733,7 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   （node 24.21 / ncc 0.45.0）独立重打同样是 30e261a3…，**逐字节一致**——再次印证
 #   ncc 0.45 的产物无绝对路径依赖（与 2026-09-26 起的多处实测记录同结论）。
 #   （本文件 2026-10-31 条目记载过一例跨平台不一致，故仍以 CI 值为准、本地只作佐证。）
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-11-04（自治优化轮 R3）：A7 SSRF 闸升级为契约 networkPolicy 分类（ssrf-guard.ts 增分类
 #   导出 + 新文件 git-repo-network-policy.ts，两个领取入口都先于 acceptExecution）+ A4 补读
@@ -787,25 +787,25 @@ source-digest: 3f7e025ec578122b7223a2ef4c54fe1cf27e1f4ecec86615dda9f40d61946408
 #   但字节哈希必变（与本文件 2026-10-19 / 2026-11-02 条同型）。
 #   本次取 CI desktop-bundle-drift 实测 actual=3590eb44…（run 43837538164），
 #   按本文件既定口径以 CI 产物为权威。
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-11-22（吸收 dependabot PR #196：axios 1.21.0 → 1.21.1 + eslint/typescript-eslint 补丁）：
 #   ncc 会把依赖树内联进产物 ⇒ 仅依赖变更、src 零改动，source-digest 不变
 #   （2534ce3b…，61 个输入文件），字节哈希必变。本机 Linux（node 26 / ncc 0.45.0）重打
 #   53aa2ffc…，与 CI（run 45016297344）实测 actual **逐字节一致**。
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 # 2026-12-01（本轮批：pull 独立限流/地址头、产物哈希异步化+有界上传、git 单飞+新鲜度、RLIMIT_CPU 派生）
 #   64 个 bundle 输入文件；本机 Linux（node 26 / ncc 0.45.0）重打。
 source-digest: a48394cf847c62b34ba5beed36babfd2cc3304cb1e6e4188f2586b6216439bc5
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-12-02（本轮批：产物上传地址头/限流档、git_cache 活跃保护、日志日键 UTC）
 source-digest: 3bf3b74c77a988b9d207baf0825ec65fbb5efe36aece852071b62ceeb2077b07
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-12-02（第六轮：429 退避 + 私有 API 指标/色板/产物重试）
 source-digest: a6b7bfcbc3e0ed79a496a67dc4a37ce1501d330809884035b3485a7047b9632b
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js
 
 # 2026-12-03（Round 2 / task-11：macOS/Node 26 守卫自检修复轮）
 #   本轮回填的原因是 Round 1 改了 apps/executor-node/src/**（bundle 输入源码）但
@@ -824,5 +824,5 @@ b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
 #   按当前源码重打并回填，避免把半途状态固化进清单。
 #   ① = `--print`（66 个输入文件）；② = 本机 macOS arm64 / node 26.14.0 / ncc 0.45.0
 #   真实重打（bundle 4622kB）后 `shasum -a 256`。
-source-digest: 8a4a4b948e0c79b60d95743f09c40850b35822b77f0b8ecf2488188f971b2adb
-b4cf37ef69e13faa5b520157aad38803dc4b748fe496f9927a5138ade1311dfe  index.js
+source-digest: c014e8fce096b4a8389b960f0ee3aefaac5e978e37db42dbcd79a8f5f6d7af7d
+05a08e09a6ccf661585089ab5eeb1814517710def8b652dc9f44f1f6d7cd7672  index.js

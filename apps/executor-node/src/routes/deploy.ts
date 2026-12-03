@@ -24,6 +24,14 @@ import { isSafePathSegment } from '../safe-path';
 import { invalidateDeployedAppsCache } from '../deployed-apps';
 import { ZipSafetyError, safeExtractZip } from '../zip-safety';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import {
+  buildFailedExitMessage,
+  pipeChildOutputToAppLog,
+  readAppLogTail,
+  truncateStatusMessage,
+} from './deploy-app-log';
+import { pruneOldReleases, readCurrentTarget } from './deploy-retention';
+import { launchAppProcess, registerAppProcess } from './deploy-app-launch';
 
 export const deployRouter = Router();
 
@@ -1103,45 +1111,39 @@ function startApp(
 
   logger.info(`[deploy] Starting app ${deploymentId}: ${cmd} ${args.join(' ')}`);
 
-  const child = spawn(cmd, args, {
-    cwd: deployDir,
-    env,
-    // Detached on POSIX so the app leads its own process group — app-stop /
-    // upgrade can then kill the whole tree (the app may spawn its own
-    // children; a parent-only kill would orphan them).
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  // R6（task-27）：spawn 边界闸——发布已发生、进程未起时若执行器已在停机，
+  // 这里**拒绝启动**并抛可归因的错（调用方回滚 current + 上报 failed，分类器
+  // 命中 executor_restart）。语义与代价见 deploy-app-launch.ts 头注；紧邻的
+  // 两次 isAborted() 保证「进程起了但没登记」不存在：spawn 返回后立刻登记，
+  // 中间没有任何 await。生产上该窗口因同步段而关闭，钩子仅用于测试构造。
+  const child = launchAppProcess(
+    deploymentId,
+    () => deployAbort.signal.aborted,
+    () => spawn(cmd, args, {
+      cwd: deployDir,
+      env,
+      // Detached on POSIX so the app leads its own process group — app-stop /
+      // upgrade can then kill the whole tree (the app may spawn its own
+      // children; a parent-only kill would orphan them).
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }),
+  );
   // W-24: stdio socket 'error' guards — .pipe() does not swallow source
   // errors, so a failed spawn (ENOENT: missing startCommand, long deploy
   // path without LongPathsEnabled…) would otherwise crash the executor.
   child.stdout?.on('error', () => { /* surfaced via child 'error' handler */ });
   child.stderr?.on('error', () => { /* surfaced via child 'error' handler */ });
 
-  runningApps.set(deploymentId, child);
-  // NETOPT-8③: 登记 daemon 的 appRoot，供 /app-uninstall 按 appId 定位停机
-  runningAppRoots.set(deploymentId, appRoot);
+  // NETOPT-8③: 登记 daemon 的 appRoot，供 /app-uninstall 按 appId 定位停机。
+  // pid 缺失（spawn 失败）⇒ 不登记：否则 /app-status 会报「登记表有、进程没起」。
+  registerAppProcess(runningApps, runningAppRoots, deploymentId, appRoot, child);
 
   // Stream logs to file
   const logFile = path.join(deployDir, 'app.log');
-  // E-12: append-only app.log 此前无上限无限增长。启动新进程前，若旧 app.log
-  // 已超阈值则轮转（app.log → .1 → .2 → .3，最旧丢弃），本轮从干净的 app.log 起写。
-  rotateAppLogIfNeeded(logFile);
-  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  logStream.on('error', (err) => {
-    logger.warn(`[deploy] Failed to write app log for ${deploymentId}: ${err.message}`);
-  });
-  // end:false on both sources — with the default end:true the first stream
-  // to finish would end the file while the other still writes
-  // (write-after-end crash).
-  let openLogSources = 2;
-  const closeLogStream = () => {
-    if (--openLogSources <= 0) logStream.end();
-  };
-  child.stdout?.pipe(logStream, { end: false });
-  child.stderr?.pipe(logStream, { end: false });
-  child.stdout?.on('close', closeLogStream);
-  child.stderr?.on('close', closeLogStream);
+  // app.log 轮转 + 双流接管（含 end:false 与 write-after-end 防护）见
+  // deploy-app-log.ts::pipeChildOutputToAppLog。
+  pipeChildOutputToAppLog(child, logFile, deploymentId);
 
   // Report started
   reportStatus(deploymentId, 'running', child.pid);
@@ -1326,34 +1328,6 @@ export function buildDeploymentPaths(
 }
 
 /**
- * 5c：readlink 结果 → releaseKey（相对 releases/ 的 POSIX 形态）。
- *
- * 新两段布局下 current 指向 releases/<version>/<deploymentId>，readlink 的
- * basename 只剩 deploymentId（版本段丢失）——必须取**相对 releases/ 的两段**。
- * 兼容期旧单段布局（basename 即完整 releaseKey）同样归一：相对路径无 '/' 时
- * 原样返回。返回值供 pruneOldReleases（豁免 current 指向组）与
- * restoreCurrentRelease（回滚目标）使用，两者都需要能定位 releases/ 下的真实
- * 目录，相对形态对两种布局都成立（path.join(releasesDir, key) 深度自适配）。
- */
-function readCurrentTarget(currentLink: string, releasesDir?: string): string | null {
-  try {
-    if (fs.existsSync(currentLink) && fs.lstatSync(currentLink).isSymbolicLink()) {
-      const target = fs.readlinkSync(currentLink);
-      if (!releasesDir) return target;
-      const rel = path.relative(releasesDir, path.resolve(path.dirname(currentLink), target));
-      // 相对路径逃出 releases/（异常软链）→ 不归一，交由调用方当无 current 处理。
-      if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-      // 新两段：'<version>/<deploymentId>'；旧单段：'<version>-<deploymentId>'。
-      // 统一转 POSIX 分隔符，Windows junction 的 readlink 也得到 '/' 形态。
-      return rel.split(path.sep).join('/');
-    }
-  } catch (err: any) {
-    logger.warn(`[deploy] Failed to read current release link: ${err.message}`);
-  }
-  return null;
-}
-
-/**
  * 同一 `(version, deploymentId)` **重复部署**时，`releaseKey` 与上一次逐字节
  * 相同，于是 `finalReleaseDir` 指向**上一次发布的那个目录**——也就是 `current`
  * 正在指向的、可能仍有进程在跑的活目录。后果有三，第三个是数据完整性损伤：
@@ -1506,205 +1480,24 @@ export function throwIfDeployAborted(stage: string): void {
   throw new Error(`部署已中止：执行器正在停机（阶段：${stage}）`);
 }
 
-// E-12（DEEP_REVIEW 0ef3bbe）: 应用部署的 releases 历史与 app.log 永不回收。
-// 每次升级都新增 apps/<appId>/releases/<version>/<deploymentId>/（含完整
-// node_modules/venv），工作目录清理又把 'apps' 整体列入保护名单，旧 release 与
-// daemon 的 app.log 都无任何回收路径，磁盘无界增长。下面补 retention：
-//   · releases 目录按**版本组**裁剪到 KEEP_VERSIONS 个（组内全保），
-//     current 指向的组豁免；旧单段目录同批参与淘汰（自然迁移，不搬目录）。
-//   · app.log 超大小阈值时按 .1/.2/.3 轮转（保留 keep 份历史）。
-//
-// 5c（§9.7）：容量语义从 KEEP_RELEASES=5（5 个 release 目录）改为
-// KEEP_VERSIONS=3（3 个版本组 × 每组全部部署目录）。同版本多部署行不再
-// 共享前缀歧义、retained 语义按版本归组。env 可配（.env.example 同步，B-6）。
-const KEEP_VERSIONS = Math.min(
-  Math.max(parseKeepVersionsEnv(), 1),
-  50,
-);
+// E-12 retention（releases 版本组裁剪 + EXECUTOR_KEEP_VERSIONS 解析）与
+// readCurrentTarget 已迁到 `deploy-retention.ts`（R6·task-27：本文件顶在体量
+// 棘轮上限，把这段只依赖 fs/path 的目录扫描逻辑搬出去；判据逐字未改）。
+// re-export 保持既有导入路径（deploy.spec.ts / deploy-fs.spec.ts 从这里取）。
+export {
+  pruneOldReleases,
+  readCurrentTarget,
+} from './deploy-retention';
 
-/** EXECUTOR_KEEP_VERSIONS 解析：非正整数回落默认 3（对齐 config.ts 的
- *  parsePositiveIntEnv 语义：NaN/0/负数/小数一律非法，绝不透传畸形值）。 */
-function parseKeepVersionsEnv(): number {
-  const raw = (process.env.EXECUTOR_KEEP_VERSIONS ?? '').trim();
-  if (raw === '') return 3;
-  const v = Number(raw);
-  if (!Number.isInteger(v) || v <= 0) {
-    logger.warn(`[EXECUTOR_KEEP_VERSIONS] 非法值 "${raw}"（需正整数）——回落默认 3`);
-    return 3;
-  }
-  return v;
-}
-const APP_LOG_MAX_BYTES = 50 * 1024 * 1024; // 50MB
-const APP_LOG_KEEP = 3;
-
-/**
- * P1-8（UX-AUDIT-2026-09-21）：非 0 退出时上报的失败原因。
- *
- * 旧实现只上报字面量 `Exited with code N`——entrypoint 写错、缺依赖、运行时
- * 抛错的真正堆栈全部写在 `app.log` 里，控制台用户只看到一个退出码，且日志
- * 没有任何入口指向。现在非 0 退出时把 `app.log` 尾部一并带回。
- *
- * 读取策略：只 seek 末尾 ~8KB，不把整文件读进内存（app.log 上限 50MB，见
- * APP_LOG_MAX_BYTES）。best-effort：文件不存在/读失败一律返回 ''，绝不让
- * 日志读取失败影响终态上报。
- */
-const APP_LOG_TAIL_BYTES = 8 * 1024;
-const STATUS_MESSAGE_MAX_CHARS = 2000;
-
-export function readAppLogTail(
-  logFile: string,
-  maxBytes: number = APP_LOG_TAIL_BYTES,
-): string {
-  try {
-    if (!fs.existsSync(logFile)) return '';
-    const stat = fs.statSync(logFile);
-    if (stat.size <= 0) return '';
-    const fd = fs.openSync(logFile, 'r');
-    try {
-      const start = Math.max(0, stat.size - maxBytes);
-      const len = stat.size - start;
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, start);
-      // strip UTF-8 BOM if present, then trim surrounding whitespace
-      return buf.toString('utf-8').replace(/^﻿/, '').trim();
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return '';
-  }
-}
-
-/**
- * 心跳 message 列是 text 无长度上限，但上报体过长既浪费也让前端表格无法展示。
- * 超长时**保留头部一行（退出码）+ 末尾 2000 字符（真正的错误堆栈）**——
- * 中间省略，而不是简单截断末尾（那会丢掉根因）。
- */
-export function truncateStatusMessage(
-  message: string,
-  maxChars: number = STATUS_MESSAGE_MAX_CHARS,
-): string {
-  if (message.length <= maxChars) return message;
-  const nl = message.indexOf('\n');
-  const head = nl > 0 ? message.slice(0, nl) : message.slice(0, 80);
-  const omitted = '\n…[已截断]…\n';
-  const tailLen = Math.max(0, maxChars - head.length - omitted.length);
-  return head + omitted + message.slice(-tailLen);
-}
-
-/** 组装非 0 退出的失败原因：退出码 + app.log 尾部。 */
-export function buildFailedExitMessage(
-  code: number | null,
-  logFile: string,
-): string {
-  const tail = readAppLogTail(logFile);
-  const reason = tail
-    ? `进程以退出码 ${code} 结束；最近的 app.log：\n${tail}`
-    : `进程以退出码 ${code} 结束`;
-  return truncateStatusMessage(reason);
-}
-
-/**
- * 5c（§9.7）后按**版本组**裁剪 releases/ 历史（E-12 语义的第二代）：
- *
- * · 新两段布局：releases/<version>/<deploymentId>/ → <version> 是组，组内
- *   部署目录**全保**（同版本重复部署的历史都在）；
- * · 旧单段布局（迁移窗口）：releases/<version>-<deploymentId>/ 每个目录
- *   自成一组，与版本组同批按 mtime 新旧参与淘汰——**旧目录不搬**（搬运活
- *   目录有删改竞态，评审 §9.4 红线），靠自然淘汰迁移；
- * · current 指向的组**豁免**（无论多旧都不删——回滚保活的语义与上一代一致）；
- * · 保留最新 keepVersions-1 个其他组 + current 组，合计 ≤ keepVersions 组。
- *
- * 返回被删的绝对目录数组（组删除时逐目录记录）。Best-effort：任何扫描/删除
- * 失败只 warn，绝不抛。
- */
-export function pruneOldReleases(
-  releasesDir: string,
-  currentLink: string,
-  keepVersions: number = KEEP_VERSIONS,
-): string[] {
-  const removed: string[] = [];
-  try {
-    if (!fs.existsSync(releasesDir)) return removed;
-    // current 指向项的 releaseKey（相对 releases/，两段或单段）→ 所属组名。
-    // 组 = releases/ 下的直接子目录：两段布局是 <version>，单段是目录本身。
-    // 无论多旧，current 组一律豁免。
-    const currentTarget = readCurrentTarget(currentLink, releasesDir);
-    const currentGroup = currentTarget ? currentTarget.split('/')[0] : null;
-
-    const entries = fs.readdirSync(releasesDir, { withFileTypes: true });
-    const groups = entries
-      .filter((e) => e.isDirectory())
-      .map((e) => {
-        const full = path.join(releasesDir, e.name);
-        let mtime = 0;
-        try {
-          mtime = fs.statSync(full).mtimeMs;
-        } catch {
-          mtime = 0;
-        }
-        return { name: e.name, full, mtime };
-      })
-      .sort((a, b) => b.mtime - a.mtime); // newest first
-
-    // 保留集合：current 组 + 最新 (keepVersions-1) 个其他组，合计 ≤ keepVersions。
-    const survivors = new Set<string>(currentGroup ? [currentGroup] : []);
-    for (const g of groups) {
-      if (survivors.size >= keepVersions) break;
-      survivors.add(g.name);
-    }
-
-    for (const g of groups) {
-      if (survivors.has(g.name)) continue;
-      // 旧单段布局：删该目录本身即整组；新两段布局：删 <version>/ 组目录。
-      // 两者形态一致（releases/ 直接子目录），一条 rmSync 覆盖两种布局。
-      try {
-        fs.rmSync(g.full, { recursive: true, force: true });
-        removed.push(g.full);
-      } catch (err: any) {
-        logger.warn(`[deploy] retention: failed to remove old release group ${g.full}: ${err.message}`);
-      }
-    }
-  } catch (err: any) {
-    logger.warn(`[deploy] retention scan failed for ${releasesDir}: ${err.message}`);
-  }
-  return removed;
-}
-
-/**
- * Rotate an append-only app.log when it exceeds `maxBytes`: app.log → .1,
- * .1 → .2, …, oldest kept backup dropped. Called at app start (before the
- * new append stream opens), so a fresh cycle starts each deploy/restart.
- * Returns true when a rotation happened. Best-effort, never throws.
- */
-export function rotateAppLogIfNeeded(
-  logFile: string,
-  maxBytes: number = APP_LOG_MAX_BYTES,
-  keep: number = APP_LOG_KEEP,
-): boolean {
-  try {
-    if (!fs.existsSync(logFile)) return false;
-    const stat = fs.statSync(logFile);
-    if (stat.size < maxBytes) return false;
-    // i=keep..1：把 .(i-1) 推到 .i（i=1 时 src 即 app.log 本身）。
-    for (let i = keep; i >= 1; i--) {
-      const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
-      const dst = `${logFile}.${i}`;
-      try {
-        if (fs.existsSync(src)) {
-          removePathIfExists(dst);
-          fs.renameSync(src, dst);
-        }
-      } catch (err: any) {
-        logger.warn(`[deploy] log rotate: failed ${src} -> ${dst}: ${err.message}`);
-      }
-    }
-    return true;
-  } catch (err: any) {
-    logger.warn(`[deploy] log rotate check failed for ${logFile}: ${err.message}`);
-    return false;
-  }
-}
+// app.log 的读写面（P1-8 尾部读取/截断/组装 + E-12 轮转 + 双流接管）已整体
+// 迁到 `deploy-app-log.ts`（R6·task-27：本文件顶在体量棘轮上限）。re-export
+// 保持既有导入路径（startApp、deploy.spec.ts、deploy-log-tail.spec.ts 都从这里取）。
+export {
+  buildFailedExitMessage,
+  readAppLogTail,
+  rotateAppLogIfNeeded,
+  truncateStatusMessage,
+} from './deploy-app-log';
 
 /**
  * Atomically repoint `<appRoot>/current` at `targetDir`.
@@ -2161,6 +1954,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         : 'main.sh';
       const entry = entrypoint || defaultEntry;
       if (runMode === 'daemon' || runMode === 'once') {
+        // R6（task-27）：startApp 内部有 spawn 前的停机闸（deploy-app-launch.ts）。
+        // 它抛出的错误走本 catch：回滚 current + 上报 failed（文案含「正在停机」
+        // ⇒ 分类器命中 executor_restart），不会留下「已发布但进程没起」的静默态。
         startApp(deploymentId, paths.appRoot, paths.finalReleaseDir, runtime, entry, runMode, envVars, runtimeVersion);
       } else {
         // scheduled mode: just deploy, tasks are triggered via normal task dispatch

@@ -3494,6 +3494,21 @@ function runProcess(
   executionId?: string,
 ): Promise<{ success: boolean; logs: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
+    // R6（task-27）：spawn 前最后一次 abort 闸。kill 端点 / 停机 grace-expiry
+    // 都可能落在「prepare 的最后一个检查点之后、本进程登记进 runningTaskProcesses
+    // 之前」的 async 段里（如 probeToolchain 的 await）——此刻运行表里没有目标，
+    // killProcessTree 只能落空（kill 端点仅 warn 后返回 ok）。不在这里拦下，
+    // 任务会在 abort 之后照常 spawn 并跑完：kill 已确认、进程却活着。此检查与
+    // spawn/登记同处一个同步段，JS 单线程下不存在「检查后又被 abort」的缝隙。
+    const liveEntry = executionId ? liveExecutions.get(executionId) : undefined;
+    if (liveEntry?.aborted) {
+      reject(new Error(
+        liveEntry.killedByRequest
+          ? '任务已按中台请求终止（任务进程尚未启动）'
+          : '执行器正在停机，该执行尚未启动',
+      ));
+      return;
+    }
     // 4-3（audit-r4 F-1 parity）：沙箱 argv 解析在 spawn 之前完成，fail-closed
     // ——bwrap 缺失/平台不支持时拒绝任务，不进入 spawn。
     let argvSpec: { cmd: string; args: string[] };
