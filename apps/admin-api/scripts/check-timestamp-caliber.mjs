@@ -52,6 +52,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry as isMainEntryShared } from "../../../scripts/lib/script-entry.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../../..");
@@ -473,9 +474,11 @@ export async function f(ds: any, d: Date) {
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
-const invokedDirectly =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+// 走仓库共用件而不是裸比较：Node 26 的 ESM loader 把 import.meta.url 解析成
+// realpath，而 process.argv[1] 保留调用方字面路径，macOS 的 /var → /private/var
+// 下二者永不相等 ⇒ 入口静默不执行、exit 0 且输出全空（最贵的假绿形态）。
+// 从 apps/admin-api/scripts 上溯 3 级到仓库根。
+const invokedDirectly = isMainEntryShared(import.meta.url);
 const args = process.argv.slice(2);
 if (!invokedDirectly) {
   // 被 import（selftest / 别的守卫复用 scanTree）时不跑 CLI 分支。
