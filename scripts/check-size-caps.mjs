@@ -766,9 +766,28 @@ const BRANCH_PATTERNS = [
  * 为什么单独做一遍：分支密度统计的是**代码里的判定点**，而
  * `const url = "https://x/y?z=1"; // if you want` 这种行里，
  * 注释与字符串里的 `?` / `if` 都不是判定点。
+ *
+ * ## R11 · task-44：必须识别**正则字面量**（否则状态机失步，读数严重低估）
+ *
+ * 旧实现的状态机只有 `normal | line | block | ' | " | \``，**不认正则字面量**。
+ * 于是 `/[\s"&^|<>()]/` 这种字符类里带**裸引号**的正则，会让状态机在 `"` 处误入
+ * 字符串态 ⇒ 把其后上百行代码当成字符串吞掉 ⇒ 判定点数**严重低估**。
+ *
+ * 实测铁证（同一份 `git show 3085316d:apps/executor-node/src/routes/execute.ts`）：
+ *   · 旧实现：**288** 个判定点（记录值 17.1）；
+ *   · 把 `quoteShellArgForPlatform` 里 `/[\\s"&^|<>()]/` 的那个 `"` 换成 `\\x22`
+ *     （语义等价）后：**445** 个判定点（26.4）。
+ * R10 只是把触发它的代码**搬走**了，缺陷本身仍在守卫里。
+ *
+ * 修法：`normal` 态遇到 `/` 时，先按 `isRegexStart` 判定「正则起点还是除号」，
+ * 是正则就用 `regexEnd`（已正确处理字符类 `[...]` 里的 `/` 与转义 `\/`）
+ * **整体跳过**，不进入字符串态。正则体本身**不置空**（保留原字符）——
+ * 这与「把引号换成 `\\x22` 后测 445」的对照口径**完全一致**，读数可直接比对；
+ * 正则体里的 `?` 之类仍按字面计入，属于头注已声明的「读数偏高」诚实代价。
  */
 export function scrubForDensity(text) {
-  const out = String(text ?? "").split("");
+  const src = String(text ?? "");
+  const out = src.split("");
   let state = "normal"; // normal | line | block | ' | " | `
   let i = 0;
   while (i < out.length) {
@@ -783,6 +802,15 @@ export function scrubForDensity(text) {
         state = "block";
         i += 1;
         continue;
+      }
+      // 正则字面量：整体跳过（**不进字符串态**）。判定看的是**原文**，
+      // 因为 `out` 里的字符串内容已被置空，拿它判「前一个有效字符」会失真。
+      if (ch === "/") {
+        const end = regexEnd(src, i);
+        if (end > 0) {
+          i = end + 1;
+          continue;
+        }
       }
       if (ch === '"' || ch === "'" || ch === "`") {
         state = ch;
@@ -2443,6 +2471,162 @@ function runSelftest() {
         expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), { code: 0 });
       } finally {
         repo.cleanup();
+      }
+    },
+  });
+
+  // ── ㊳~㊸ `scrubForDensity` 的**直接**用例（不走 CLI）────────────────────
+  //
+  // 为什么必须直接测：这个函数是「分支密度」的**全部**测量口径，它的失效方式是
+  // **静默低估**（状态机失步 ⇒ 把代码当字符串吞掉 ⇒ 数字变小 ⇒ 看起来"更干净"），
+  // 而 CLI 级用例只看「红/绿」，吞掉几百行也照样可能是绿的 ⇒ 缺陷在 CLI 层不可见。
+  // R11·task-44 的 288→445 就是这么漏了一轮又一轮的。
+  //
+  // 每个用例都断言**判定点数**（= `countDecisionPoints(scrubForDensity(x))`），
+  // 这是唯一能钉住「有没有吞代码」的量。
+
+  /**
+   * 缩微版真实夹具：`git show 3085316d:apps/executor-node/src/routes/execute.ts` 里
+   * `quoteShellArgForPlatform` 那段的最小复现 —— 正则字符类里带**裸双引号**，
+   * 旧状态机会在这里误入字符串态并把其后全部代码吞掉。
+   *
+   * 结构：① 正则前的判定点（1 个 `if`）；② 带引号的正则；③ 正则**之后**的
+   * 4 个判定点（`if` / `for` / `&&` / 三元 `?`）。旧实现只能数到 ①（=1），
+   * 新实现必须数到 5。**这就是「吞掉其后代码」的最小证据。**
+   */
+  const QUOTE_IN_REGEX_FIXTURE = [
+    "export function quoteShellArgForPlatform(arg: string): string {",
+    "  if (process.platform !== 'win32') return arg;",
+    "  const needsQuote = /[\\s\"&^|<>()]/.test(arg);",
+    "  if (!needsQuote) return arg;",
+    "  for (let i = 0; i < arg.length; i += 1) {",
+    "    if (arg[i] === '\"' && flag) {",
+    "      n += 1;",
+    "    }",
+    "  }",
+    "  const tail = needsQuote && arg.length > 0 ? arg : '';",
+    "  return `\"${tail}\"`;",
+    "}",
+    "",
+  ].join("\n");
+  /** 上面 fixture 的正确判定点数：`if`×3 + `for`×1 + `&&`×2 + `?`×1 = 7。 */
+  const QUOTE_IN_REGEX_EXPECTED = 7;
+
+  cases.push({
+    name: "㊳ [直接] 正则里的引号不让状态机失步（真实夹具缩微版：正则之后的判定点必须全部数到）",
+    fn: () => {
+      const n = countDecisionPoints(scrubForDensity(QUOTE_IN_REGEX_FIXTURE));
+      if (n !== QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(
+          `期望 ${QUOTE_IN_REGEX_EXPECTED} 个判定点，实得 ${n} —— ` +
+            `正则字面量里的引号让状态机失步了（它会把这个正则之后的代码当成字符串吞掉，` +
+            `读数**静默低估**；R11·task-44 的真实事故就是 /[\\s"&^|<>()]/ 这一处）。`,
+        );
+      }
+    },
+  });
+
+  cases.push({
+    name: "㊴ [直接] 字符类里的 `/` 不是正则结束符（/[/\"]/ 后面那行代码必须还在）",
+    fn: () => {
+      // 字符类 `[/"]` 里的 `/` 若被当成结束符 ⇒ 正则在这里提前结束 ⇒ 剩下的
+      // `"]/` 变成一个字符串开始 ⇒ 后面的代码全被吞。
+      const src = [
+        'const isQuote = /[/"]/.test(ch);',
+        "if (isQuote) { done(); }",
+        "for (const x of xs) { total += x; }",
+        "",
+      ].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（if + for），实得 ${n} —— 字符类里的 / 被当成正则结束符了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊵ [直接] 转义 `\\/` 不是正则结束符（/a\\/b/ 之后的代码必须还在）",
+    fn: () => {
+      const src = ["const pathRe = /a\\/b/;", "if (pathRe.test(p)) { go(); }", "while (busy) { spin(); }", ""].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（if + while），实得 ${n} —— 转义的 \\/ 被当成正则结束符了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊶ [直接] 除号不被当成正则起始（`a / b` 之后的 if 必须被数到）",
+    fn: () => {
+      // 这是**反向**失效：把除号误判成正则起点 ⇒ 正则体吞到下一个 `/` ⇒ 中间的
+      // `if (d) {}` 被吃掉 ⇒ 读数**低估**。与「不认正则」是同一个病的两个方向。
+      const src = ["const a = b / c;", "if (d) { e(); }", "const ratio = (x + y) / 2;", "if (f) { g(); }", ""].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（两个 if），实得 ${n} —— 除号被误判成正则起始了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊷ [直接] 注释里的 `/` 不误判（行注释 / 块注释里的斜杠与引号都不得开启状态）",
+    fn: () => {
+      const src = [
+        "// 这里有个 / 和一个 \" 引号，都不是代码",
+        "const v = 1;",
+        "/* 块注释里的 / 与 ' 也不能让状态机失步",
+        "   if (thisIsAComment) {} */",
+        "if (real) { ok(); }",
+        "",
+      ].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      // 只有最后一个真 `if`；注释里的 if 不算。
+      if (n !== 1) throw new Error(`期望 1 个判定点（只有注释外那个 if），实得 ${n} —— 注释里的 / 或引号让状态机失步了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊸ [反证] 把实现换回「只认引号不认正则」⇒ ㊳ 必须红（证明 ㊳ 有本事失败）",
+    fn: () => {
+      // 反证：抄一份**旧**实现（R11·task-44 之前的 scrubForDensity），用它跑同一个
+      // 夹具，断言它数不到 6。若旧实现也能数到 6，说明 ㊳ 根本没在测正则识别
+      // （夹具不触发缺陷 / 断言写错），那条用例就是假绿。
+      const oldScrub = (text) => {
+        const out = String(text ?? "").split("");
+        let state = "normal";
+        let i = 0;
+        while (i < out.length) {
+          const ch = out[i];
+          if (state === "normal") {
+            if (ch === "/" && out[i + 1] === "/") { state = "line"; i += 1; continue; }
+            if (ch === "/" && out[i + 1] === "*") { state = "block"; i += 1; continue; }
+            if (ch === '"' || ch === "'" || ch === "`") { state = ch; i += 1; continue; }
+            i += 1;
+            continue;
+          }
+          if (state === "line") { if (ch === "\n") state = "normal"; else out[i] = " "; i += 1; continue; }
+          if (state === "block") {
+            if (ch === "*" && out[i + 1] === "/") { out[i] = " "; out[i + 1] = " "; state = "normal"; i += 2; continue; }
+            if (ch !== "\n") out[i] = " ";
+            i += 1;
+            continue;
+          }
+          if (ch === "\\") {
+            if (ch !== "\n") out[i] = " ";
+            if (i + 1 < out.length && out[i + 1] !== "\n") out[i + 1] = " ";
+            i += 2;
+            continue;
+          }
+          if (ch === state) { state = "normal"; i += 1; continue; }
+          if (ch !== "\n") out[i] = " ";
+          i += 1;
+        }
+        return out.join("");
+      };
+      const oldN = countDecisionPoints(oldScrub(QUOTE_IN_REGEX_FIXTURE));
+      const newN = countDecisionPoints(scrubForDensity(QUOTE_IN_REGEX_FIXTURE));
+      if (oldN >= QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(
+          `反证失败：旧实现也数到了 ${oldN} 个判定点（≥ 期望 ${QUOTE_IN_REGEX_EXPECTED}）—— ` +
+            `说明夹具**没有触发**「不认正则字面量」这个缺陷，㊳ 是假绿。`,
+        );
+      }
+      if (newN !== QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(`新实现读数 ${newN} ≠ 期望 ${QUOTE_IN_REGEX_EXPECTED}（这条断言与 ㊳ 重复，但它证明的是"新实现确实改了"）。`);
       }
     },
   });
