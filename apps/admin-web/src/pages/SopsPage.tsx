@@ -364,14 +364,20 @@ export default function SopsPage() {
   }, [t]);
 
   // R65 / R289：深链 /sops?sop=<id>[&assignment=<aid>]，携带 assignment 自动切指派 Tab 并高亮定位。
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const deepLink = resolveSopDeepLink(searchParams);
   const deepLinkApplied = useRef<string | null>(null);
   // 深链单取失败此前只重置 ref 就静默吞掉：用户点了链接却停在列表，没有错误也没有重试。
   const [deepLinkError, setDeepLinkError] = useState<unknown>(null);
   const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
   useEffect(() => {
-    if (!deepLink.sopId || !deepLink.key) return;
+    if (!deepLink.sopId || !deepLink.key) {
+      // R19/task-75：关闭抽屉清掉 sop 后（URL 已无深链）重置去重键，同会话再次
+      // 打开同一深链仍能生效；这里不能放在 closeDetail 里同步清，否则那一次
+      // render 仍是「detail=null + 旧 sop 参数」，effect 会立刻把抽屉重新拉开。
+      deepLinkApplied.current = null;
+      return;
+    }
     // DEEPLINK-NORETRY：见模块头注。
     const appliedKey = `${deepLink.key}::${deepLinkAttempt}`;
     if (deepLinkApplied.current === appliedKey) return;
@@ -396,6 +402,23 @@ export default function SopsPage() {
         showApiError(err, t('sops.deepLinkLoadFailed'));
       });
   }, [deepLink.sopId, deepLink.assignmentId, deepLink.key, deepLink.initialTab, items, detail, openDetail, t, deepLinkAttempt]);
+
+  // R19/task-75：关闭抽屉必须同时清掉深链参数（sop / assignment），否则 URL 一直
+  // 保留深链，reload 后上面的 effect 会把抽屉重新拉起。函数式更新只删这两个键：
+  // project（全局项目上下文）等其它查询参数原样保留。antd Drawer 的三条关闭路径
+  // （关闭按钮 / 遮罩 / ESC）全部汇入 onClose；全页 detail→null 也只有本函数这一处。
+  const closeDetail = useCallback(() => {
+    setDetail(null);
+    setHighlightedAssignmentId(null);
+    if (!searchParams.has('sop') && !searchParams.has('assignment')) return;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('sop');
+      next.delete('assignment');
+      return next;
+    }, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   // 打开指派对话框：拉当前租约内可接单的执行器。
   // P3-1：取数段外提成 useAssignableExecutors（reloadAssignable）——三态
   // （loading / ready / error）由 hook 持有，取数失败**不再**用一条会消失的
@@ -934,7 +957,7 @@ export default function SopsPage() {
         // 窄屏 '100%' 满宽，桌面 860px 固定宽
         size={isMobile ? '100%' : 860}
         open={detail !== null}
-        onClose={() => { setDetail(null); setHighlightedAssignmentId(null); }}
+        onClose={closeDetail}
         afterOpenChange={drawerA11y.afterOpenChange}
         destroyOnHidden
       >

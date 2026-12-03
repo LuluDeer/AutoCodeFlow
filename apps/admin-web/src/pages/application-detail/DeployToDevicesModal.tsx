@@ -175,7 +175,13 @@ export default function DeployToDevicesModal({
                   // 先关弹窗再切页签：弹窗是遮罩层，不关掉的话用户看不到切过去的页
                   onClick={() => {
                     onCancel();
-                    setSearchParams({ tab: 'deployments' });
+                    // R19/task-75：函数式更新只写 tab，保留 ?project= 等其它查询键
+                    // （与 ApplicationDetailPage 的切 Tab 同口径）。
+                    setSearchParams((prev) => {
+                      const next = new URLSearchParams(prev);
+                      next.set('tab', 'deployments');
+                      return next;
+                    });
                   }}
                 >
                   {t('appDetail.history.deployTruncated.gotoDeployments')}

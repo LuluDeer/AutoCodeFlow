@@ -1,13 +1,21 @@
 /**
- * B1 首体验引导真机取证（离线 stub + vite dev，真浏览器渲染）。
+ * B1 首体验引导真机取证（R19 重写，对齐 DashboardQuickLinks 版本）。
+ *
+ * 当前实现：引导状态机仍由 hooks/useOnboardingGuide 按项目摘要派生
+ *   welcome（无任务）→ taskCreated（有任务无执行）→ firstRun（有执行无成功）→ completed；
+ * 但 DashboardPage 已用 DashboardQuickLinks 内的紧凑 CTA 行（`dash5-guide`）取代旧
+ * OnboardingGuideCard 大卡：DOM 只有 `dashboard-empty-guide` + 一个 CTA，没有
+ * `onboarding-step-1..3` 步骤点，也没有 `onboarding-complete-banner` 收口横幅。
+ * 因此本 spec 只断言仍挂载在产品上的显隐 / 文案 / CTA 导航，以及 completed 的
+ * localStorage 收口语义；不把已删除的视觉件改写成新的假断言。
  *
  * 覆盖用户路径：
- *   ① dashboard welcome 空态 → 引导卡步骤 1，CTA 跳 /tasks/new；
- *   ② taskCreated（有任务无执行）→ 引导卡步骤 2，CTA 跳 /tasks；
- *   ③ firstRun（有执行无成功）→ 引导卡步骤 3，CTA 跳 /executions；
- *   ④ completed 老用户（已有成功执行 + 信封 completedAt）→ 不渲染引导卡与横幅；
+ *   ① dashboard welcome 空态 → 紧凑引导 CTA「创建第一个任务」跳 /tasks/new；
+ *   ② taskCreated（有任务无执行）→ CTA「前往任务列表」跳 /tasks；
+ *   ③ firstRun（有执行无成功）→ CTA「查看执行记录」跳 /executions；
+ *   ④ completed 老用户（已有成功执行）→ 不再渲染引导 CTA，且 completedAt 静默补写；
  *   ⑤ 执行记录真空态 → 「前往任务列表」CTA 跳 /tasks；
- *   ⑥ 会话内由 welcome 迁入 completed → 一次性收口横幅出现。
+ *   ⑥ 会话内由 welcome 迁入 completed → 引导 CTA 消失、completedAt 落盘（不再有横幅）。
  *
  * 离线口径（同 dark-parity.spec.ts 范式）：
  *   · storageState 种子 localStorage：autoflow-lang=zh、autoflow-auth（token 非空过
@@ -15,14 +23,12 @@
  *   · context.route 仅拦截同源 /api/ 前缀（pathname 前缀匹配，不误截 /src/api/ 源码）；
  *     非 API 静态资源直通。
  *
- * 取证边界（如实标注）：创建任务走 /tasks/new TaskFormPage，表单引用数据（执行器/应用/
- * 模板）stub 面过重，本套件不覆盖「填表提交 → 触发 → 成功执行」全链路写路径；该链路
- * 复用既有创建流，其契约由单元测试与既有 e2e 守护。本套件只取证引导卡显隐、步骤文案、
- * CTA 导航与横幅收口。
+ * CI 归属：本 spec 只用 context.route 供数，不需要真后端；应加入
+ * `scripts/playwright.stub-suite.config.cjs` 的 testMatch（当前由 platform 维护）。
  *
  * 产物：test-results/onboarding-guide/<case>.png + 同名 .json 审计记录。
  */
-import { test as base, expect, type Route } from '@playwright/test';
+import { test as base, expect, type Page, type Route } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -141,12 +147,7 @@ function seedInitScript(extra?: Record<string, string>) {
   })();`;
 }
 
-async function settle(page: import('@playwright/test').Page) {
-  // 等懒加载 chunk 与首屏查询落地（SSE/长轮询已被 stub 截断，不会挂住 networkidle）。
-  await page.waitForTimeout(900);
-}
-
-async function recordShot(page: import('@playwright/test').Page, caseKey: string, stubs: OnboardingStubs, extra: Record<string, unknown> = {}) {
+async function recordShot(page: Page, caseKey: string, stubs: OnboardingStubs, extra: Record<string, unknown> = {}) {
   fs.mkdirSync(OUT, { recursive: true });
   const shotPath = path.join(OUT, `${caseKey}.png`);
   await page.screenshot({ path: shotPath, fullPage: true });
@@ -158,51 +159,81 @@ async function recordShot(page: import('@playwright/test').Page, caseKey: string
   expect(fatal, `fatal page errors on ${caseKey}`).toEqual([]);
 }
 
-test.describe('B1 首体验引导取证', () => {
-  test('welcome：dashboard 引导卡步骤 1，CTA 跳 /tasks/new', async ({ page, onboarding }) => {
+/** 读 localStorage 收口信封（坏值返回 null，不向测试抛解析错误）。 */
+async function readEnvelope(page: Page): Promise<{ version?: number; completedAt?: number | null } | null> {
+  return page.evaluate(() => {
+    try {
+      const raw = localStorage.getItem('autoflow-onboarding:v1');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
+test.describe('B1 首体验引导取证（DashboardQuickLinks）', () => {
+  test('welcome：紧凑引导 CTA「创建第一个任务」跳 /tasks/new', async ({ page, onboarding }) => {
     onboarding.stage = 'welcome';
     await page.context().addInitScript(seedInitScript());
     await page.goto('/dashboard');
-    await settle(page);
-    await expect(page.getByTestId('dashboard-empty-guide')).toBeVisible();
-    await expect(page.getByTestId('onboarding-step-1')).toBeVisible();
-    await page.getByTestId('dashboard-empty-guide-create').click();
+    await expect(page.getByTestId('dashboard-page-canvas')).toBeVisible();
+    // 先证明快捷入口区真的渲染（否则下面「guide 可见」可能是别的残影）。
+    await expect(page.getByTestId('quick-tasks')).toBeVisible();
+    const guide = page.getByTestId('dashboard-empty-guide');
+    await expect(guide).toBeVisible();
+    await expect(guide).toContainText('创建第一个任务后，这里将展示执行量、成功率与调度健康度总览');
+    const cta = page.getByTestId('dashboard-empty-guide-create');
+    await expect(cta).toHaveText('创建第一个任务');
+    await cta.click();
     await expect(page).toHaveURL(/\/tasks\/new$/);
     await recordShot(page, '01-welcome-create', onboarding);
   });
 
-  test('taskCreated：引导卡步骤 2，CTA 跳 /tasks', async ({ page, onboarding }) => {
+  test('taskCreated：CTA「前往任务列表」跳 /tasks', async ({ page, onboarding }) => {
     onboarding.stage = 'taskCreated';
     await page.context().addInitScript(seedInitScript());
     await page.goto('/dashboard');
-    await settle(page);
-    await expect(page.getByTestId('dashboard-empty-guide')).toBeVisible();
-    await expect(page.getByTestId('onboarding-step-2')).toBeVisible();
-    await page.getByTestId('onboarding-guide-cta').click();
+    await expect(page.getByTestId('dashboard-page-canvas')).toBeVisible();
+    await expect(page.getByTestId('quick-executions')).toBeVisible();
+    const guide = page.getByTestId('dashboard-empty-guide');
+    await expect(guide).toBeVisible();
+    await expect(guide).toContainText('回到任务列表，手动触发一次，或等待调度自动触发');
+    const cta = page.getByTestId('onboarding-guide-cta');
+    await expect(cta).toHaveText('前往任务列表');
+    await cta.click();
     await expect(page).toHaveURL(/\/tasks$/);
+    await expect(page.getByTestId('tasklist-panel')).toBeVisible();
     await recordShot(page, '02-taskCreated-tasks', onboarding);
   });
 
-  test('firstRun：引导卡步骤 3，CTA 跳 /executions', async ({ page, onboarding }) => {
+  test('firstRun：CTA「查看执行记录」跳 /executions', async ({ page, onboarding }) => {
     onboarding.stage = 'firstRun';
     await page.context().addInitScript(seedInitScript());
     await page.goto('/dashboard');
-    await settle(page);
-    await expect(page.getByTestId('dashboard-empty-guide')).toBeVisible();
-    await expect(page.getByTestId('onboarding-step-3')).toBeVisible();
-    await page.getByTestId('onboarding-guide-cta').click();
+    await expect(page.getByTestId('dashboard-page-canvas')).toBeVisible();
+    await expect(page.getByTestId('quick-workbench')).toBeVisible();
+    const guide = page.getByTestId('dashboard-empty-guide');
+    await expect(guide).toBeVisible();
+    await expect(guide).toContainText('在执行记录中查看本次运行的状态与产物');
+    const cta = page.getByTestId('onboarding-guide-cta');
+    await expect(cta).toHaveText('查看执行记录');
+    await cta.click();
     await expect(page).toHaveURL(/\/executions$/);
+    await expect(page.getByTestId('executions-panel')).toBeVisible();
     await recordShot(page, '03-firstRun-executions', onboarding);
   });
 
-  test('completed 老用户：不渲染引导卡与收口横幅', async ({ page, onboarding }) => {
+  test('completed 老用户：不渲染引导 CTA，且 completedAt 静默补写', async ({ page, onboarding }) => {
     onboarding.stage = 'completed';
-    const envelope = JSON.stringify({ version: 1, dismissedStep: null, completedAt: Date.now() });
+    // completedAt: null 模拟「已有成功执行但尚未收口」的老用户：hook 应挂载即补写，
+    // 这条 poll 同时是「摘要已加载并派生到 completed」的非空证明，absent 断言不再永真。
+    const envelope = JSON.stringify({ version: 1, dismissedStep: null, completedAt: null });
     await page.context().addInitScript(seedInitScript({ 'autoflow-onboarding:v1': envelope }));
     await page.goto('/dashboard');
-    await settle(page);
+    await expect(page.getByTestId('dashboard-page-canvas')).toBeVisible();
+    await expect(page.getByTestId('quick-workbench')).toBeVisible();
+    await expect.poll(async () => (await readEnvelope(page))?.completedAt != null).toBe(true);
     expect(await page.getByTestId('dashboard-empty-guide').count()).toBe(0);
-    expect(await page.getByTestId('onboarding-complete-banner').count()).toBe(0);
     await recordShot(page, '04-completed-legacy', onboarding);
   });
 
@@ -210,25 +241,26 @@ test.describe('B1 首体验引导取证', () => {
     onboarding.stage = 'welcome';
     await page.context().addInitScript(seedInitScript());
     await page.goto('/executions');
-    await settle(page);
+    await expect(page.getByTestId('executions-panel')).toBeVisible();
+    await expect(page.getByText('暂无执行记录', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '前往任务列表' }).click();
     await expect(page).toHaveURL(/\/tasks$/);
-    // 等任务列表懒加载 chunk 落地，避免截图停留在上一跳转帧。
-    await page.waitForTimeout(600);
+    await expect(page.getByTestId('tasklist-panel')).toBeVisible();
     await recordShot(page, '05-executions-vacuum-tasks', onboarding);
   });
 
-  test('会话内迁入 completed：一次性收口横幅出现', async ({ page, onboarding }) => {
+  test('会话内迁入 completed：引导 CTA 消失且 completedAt 落盘（无横幅）', async ({ page, onboarding }) => {
     onboarding.stage = 'welcome';
     await page.context().addInitScript(seedInitScript());
     await page.goto('/dashboard');
-    await settle(page);
     await expect(page.getByTestId('dashboard-empty-guide')).toBeVisible();
 
-    // 摘要第二次拉取回到 completed：点页头刷新触发 refetchSummary，迁入 completed 后弹一次横幅。
+    // 摘要第二次拉取回到 completed：点页头刷新触发 refetchSummary。
     onboarding.stage = 'completed';
-    await page.getByRole('button', { name: '刷新' }).click();
-    await expect(page.getByTestId('onboarding-complete-banner')).toBeVisible({ timeout: 10_000 });
-    await recordShot(page, '06-complete-banner', onboarding);
+    // PageHeader 的刷新按钮可访问名是「reload 刷新」（图标 alt 参与命名），不能 exact。
+    await page.getByRole('button', { name: /刷新/ }).click();
+    await expect(page.getByTestId('dashboard-empty-guide')).toHaveCount(0);
+    await expect.poll(async () => (await readEnvelope(page))?.completedAt != null).toBe(true);
+    await recordShot(page, '06-session-complete-closeout', onboarding);
   });
 });

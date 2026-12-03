@@ -24,7 +24,7 @@ const outDir = 'node_modules/.cache/stub-suite-dist';
 
 module.exports = {
   testDir: path.join(webDir, 'e2e'),
-  testMatch: /e2e\/(?:application-versions|b2-efficiency|b3-timeline-trend|b4-motion-skeleton|boss-cockpit|dark-parity|deploy-locator-deeplink|navigation|pages|publish-approval-chain|ux-r16-browser-findings|workbench-preview)\.spec\.ts$/,
+  testMatch: /e2e\/(?:application-versions|b2-efficiency|b3-timeline-trend|b4-motion-skeleton|boss-cockpit|dark-parity|deploy-locator-deeplink|navigation|pages|publish-approval-chain|ux-r16-browser-findings|workbench-preview|activation-stats|onboarding-guide|ux-r19-browser-findings)\.spec\.ts$/,
   testIgnore: ['**/legacy/**'],
   timeout: 120_000,
   expect: { timeout: 15_000 },

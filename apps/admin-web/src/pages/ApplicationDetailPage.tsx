@@ -1531,6 +1531,19 @@ export default function ApplicationDetailPage() {
   const activeTab = normalizeTabKey(searchParams.get('tab'));
   const deployLocator = resolveDeployLocator(searchParams);
 
+  // R19/task-75：切 Tab 只写 `tab`，不得用对象字面量整体替换查询串。`project` 是
+  // MainLayout「当前项目切换器」直接消费的**全局项目上下文**（useProjectFilter），
+  // 不是本页私有筛选：应用详情不按 project 过滤实体，但切 Tab 丢掉它会让顶部选择器
+  // 从项目 UUID 回落为「全部项目」，刷新/分享也丢上下文。其余键（deploymentId /
+  // version 部署定位、外部 keep 等）同理保留。
+  const setActiveTab = useCallback((key: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', key);
+      return next;
+    });
+  }, [setSearchParams]);
+
   // NETOPT-7④（2026-09-20）：两个应用详情间导航（同路由 :id 组件不重挂）时新旧
   // fetchApp 并发——旧 id 的响应晚到会 setApp(旧应用)；旧 id 的 404 晚到会
   // setNotFound(true)+nav('/applications') 把用户从正在看的新页面踢走。序号守卫：
@@ -1622,7 +1635,7 @@ export default function ApplicationDetailPage() {
               {t('appDetail.viewAllArtifacts')}
             </Button>
             {activeTab !== 'deployments' && (
-              <Button type="primary" icon={<RocketOutlined />} onClick={() => setSearchParams({ tab: 'deployments' })}>
+              <Button type="primary" icon={<RocketOutlined />} onClick={() => setActiveTab('deployments')}>
                 {t('appDetail.newDeploy')}
               </Button>
             )}
@@ -1656,7 +1669,7 @@ export default function ApplicationDetailPage() {
       <Tabs
         className="cx-res-tabs"
         activeKey={activeTab}
-        onChange={(key) => setSearchParams({ tab: key })}
+        onChange={(key) => setActiveTab(key)}
         destroyOnHidden={false}
         items={[
           { key: 'overview', label: t('appDetail.tab.overview'), children: <OverviewTab app={app} /> },
