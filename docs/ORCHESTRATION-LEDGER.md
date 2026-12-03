@@ -514,6 +514,23 @@
   - **`check-timestamp-caliber` 的 ALLOW 理由只校验长度与邻近性**；**`check-shared-lib-declarations` 的复杂 `export *` 不做递归解析**。
   - **examples** 的 browser/desktop GUI 路径只有语法 + payload 校验，未真跑（缺 selenium/pyautogui/robotjs/puppeteer）。
 
+### Round 22 — 2026-12-04（web 假空态/超时 + 对账扩维 + 桌面第二轮真机 + 103 提交交付计划）
+
+- 输入：R21 的四项 web/守卫残余（tasks 假空态、61s 错误态、MCP 只对上限、e2e `if:` 只判常量）+ 桌面第二轮真机审计 + 用户「103 个本地提交怎么交出去」的问题。
+- 结果（Round 22 收口，4 个提交 f4dd72f1 / 94e63af3 / 25333c86 / b0f940b9）：
+  - **守卫链 143/143 段，exit 0（344.2s）**；admin-web **477 files / 3,682 passed（1 skipped）**；`packages/mcp-server` **14 files / 397 passed**；executor-desktop `test:main` + `test:renderer` 全绿、真机 e2e **28 passed**。admin-api / executor-node / executor-python 本轮零改动，数字沿用 R21。
+  - **task-89 web 假空态（真错，P2）**：`GET /tasks` 的 `200+{}` / `null` / 非 JSON 被 `data?.items ?? []` 静默翻译成「共 0 个任务」；三例在真 Chromium route-mock 下均 `stateError=false`、rows=0、显示「暂无任务」，与 R21 修的项目切换器炸壳是同一族的相反方向。新增单页信封运行时形状校验（items 数组 + total 非负整数），list/executions/allExecutions 全接入；错误态不再渲染空态文案。另一条：任务列表 500 悬挂原为 30s+1s+30s≈61s，改为仅列表请求 10s（保留重试）⇒ 实测 **61,000ms → 21,000ms**；快速 500 仍只 1 发不重试。反证：shape 校验改 no-op ⇒ 7 条畸形用例全红、正例仍绿。
+  - **task-90 对账扩维（守卫能力）**：新增 @Min（28 对）/ 枚举集合（30 对）/ 正则（9 对）三维度；首跑真不一致 1 处——`update_application.status` 的 DTO `@IsEnum(ApplicationStatus)` 只收 active/deploying/failed，而 MCP schema 是 `z.string()`（旧测试还用 "INACTIVE" 钉住了错误行为），已收窄并改测试；另补 6 处 `page @Max(10000)`。`check-admin-web-e2e-wired` 能识别 `github.event_name == 'workflow_dispatch'` / `!= 'push'` 等非 push 执行点并新增 `CI-SKIP-NONPUSH` 豁免，selftest **19→23**；对账 selftest **18/18**。
+  - **task-91 桌面第二轮真机（3 个真缺陷）**：① 关窗进托盘后重开白屏——根因是 `sendSync` 被 IPC sender 闸拒绝时未写 `event.returnValue`，preload 的 theme 首帧同步阻塞；拒绝路径补 `returnValue=null`（不调业务 listener）。② 托盘「查看状态...」旧实现只 focus 不切页签；新增 `openStatusTab`，新窗改用入口 hash 指定初始页签（`App.readInitialTab` 白名单），preload 顶层缓冲早到的 `switch-tab`（真机实测 ready-to-show/dom-ready/did-finish-load 都可能早于 React effect）。③ <1400px 历史详情抽屉无 dialog 语义、Tab 从末项逃到背景 tab 条；补 `role=dialog`/`aria-modal` + document 捕获层焦点首尾闭环（含 body 回收）。新增 `round22-desktop-findings.spec.js` 2 例 + 五份存量 spec 跟进新工作台 IA，全量 **28 passed**（此前这五份因旧 `.localwb-*` 选择器已真实过期）。
+  - **task-92 交付计划（只文档，未 push）**：`docs/delivery/commit-split-plan.md` 把 `25f54384..36387072` 的 103 个提交（21 个 Round 收口、19 个跨模块提交）切成 **8 个分层 PR（方案 C′）**；给出每 PR 的 SHA/行数/验证命令、逐 PR `git worktree` 验证脚本、风险清单与 push checklist。关键结论：R1 单拆 123/135 必红，PR-1 必须包含 R2 的 5 个提交；8 段逐段相加 +53,014/−5,680，相对基线 469 files/+52,143/−4,809。
+- 本轮未收口（进 Round 23）：
+  - **同型假空态** `items ?? []` / `data?.items` 全仓 **32 处 / 16 文件**（inbox 7、executor-packages/agent/sops/executors/artifacts/applications/users 等），本轮只修 tasks 模块；建议做统一分页解析器。
+  - **10s 任务列表超时**会在极慢后端/超大列表上更早失败（有 1 次重试、21s 封顶），先观察。
+  - **MCP 对账仍不覆盖** UTF-8 字节上限（自定义 `@Validate`/`Buffer.byteLength`）、自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性、`query` 类幽灵参数、`passthrough` 2 个。
+  - **e2e 守卫的 `if:` 是受限静态求值**，不是完整 GitHub Actions 表达式解析器。
+  - **桌面新窗通知深链**：`openHistory` 新窗只设初始页签 history，`historyExecutionId` 未随新窗投递（旧窗正常）；需补 did-finish-load 投递 + 用例。
+  - **交付计划未执行**且范围止于 `36387072`；R22 的 4 个提交需在 push 前追加评估。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

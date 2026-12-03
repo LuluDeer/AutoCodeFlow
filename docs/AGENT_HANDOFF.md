@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 22 收口：web 假空态/61s 错误态、MCP 对账扩下限与枚举、桌面托盘重开白屏、103 提交交付计划）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 22 收口（已提交，本机真跑，串行）**
+- 守卫链 **143/143 段**（exit 0，344.2s）。本轮只触 web / packages / desktop / docs：admin-web **477 files / 3,682 passed（1 skipped）**；`packages/mcp-server` **14 files / 397 passed**；executor-desktop `test:main` + `test:renderer` 全绿、真机 e2e **28 passed**；admin-api / executor-node / executor-python 本轮零改动，沿用 R21 基线（657 suites/10,417、87 suites/2,244、2,474 collected/2,469 passed）。
+- **task-89 web（f4dd72f1）**：`GET /tasks` 返回 `200+{}` / `null` / 非 JSON 时，`tasksApi.list` 原先 `data?.items ?? []` 静默显示「共 0 个任务」。新增 `assertTaskPageShape`（items 必须数组、total 必须非负整数），`list` / `executions` / `allExecutions` 全部接入；`TaskListPage` 错误态不再渲染空态文案。真浏览器 route-mock：修复前三例 `taskCalls=1/rows=0/stateError=false`，修复后三例均 `stateError=true` 且显示「第 1 页 items 不是数组」，真空控制组 `{items:[],total:0}` 仍正常空态。任务列表请求超时 30s→**10s**（保留 1 次重试）⇒ 无响应场景 **61s→21s** 出错误态；不改全局 30s。
+- **task-90 守卫（94e63af3）**：MCP↔DTO 对账从「上限」扩到 **@Min / 枚举集合 / 正则** 三个维度（63 工具 / 239 参数）；首跑抓出 `update_application.status` 的 `@IsEnum(ApplicationStatus)` vs `z.string()` 漂移，并按「DTO 有上限 ⇒ schema 必须有」补 6 处 `page @Max(10000)` 缺口。`check-admin-web-e2e-wired` 新增非 push 条件静态求值（`== workflow_dispatch` 等）与 `CI-SKIP-NONPUSH` 显式豁免，selftest 19→23；MCP 对账 selftest 18/18。
+- **task-91 桌面真机（25333c86）**：① `sendSync` 被 sender 闸拒绝时未写 `event.returnValue` ⇒ preload theme 首帧永久阻塞、关窗进托盘后重开白屏；拒绝路径显式回 `null`（不调业务 handler）。② 托盘「查看状态...」只 focus 不切页签；新增 `openStatusTab`，新窗用入口 hash 指定初始页签、预载层缓冲早到的 `switch-tab`（React effect 晚于 IPC）。③ <1400px 历史详情抽屉补 `role=dialog`/`aria-modal` + document 捕获层焦点首尾闭环（含 body 回收）。新增 `round22-desktop-findings.spec.js` 2 例，五份存量 spec 选择器跟进新工作台 IA；全量 **28 passed**。
+- **task-92 交付计划（b0f940b9）**：`docs/delivery/commit-split-plan.md` 给出 `25f54384..36387072` 的 **103 个提交 → 8 个分层 PR** 方案（方案 C′，逐段 +53,014/−5,680；相对基线 469 files/+52,143/−4,809）、逐 PR SHA/验证命令与 push checklist；仅文档，**未执行 push / 未建分支**。
+
+**Round 22 未收口（Round 23 任务板）**
+- **同型假空态仍面广**：`items ?? []` / `data?.items` 全仓 **32 处 / 16 文件**，本轮只修 tasks 模块；建议下轮做统一分页解析器（inbox 7 处、executor-packages/agent/sops/executors/artifacts/applications/users 各若干）。
+- **TASK_LIST_TIMEOUT_MS=10s 的代价**：极慢后端/超大列表首屏会比原 30s 更早失败（有 1 次重试，21s 封顶）；先观察真用户反馈再定是否只对首屏放宽。
+- **MCP 对账仍不覆盖**：UTF-8 字节上限（自定义 `@Validate` / `Buffer.byteLength`）、自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性、`query` 类幽灵参数与 `passthrough` 2 个。
+- **e2e 守卫的 `if:` 仍是受限静态求值**（只识别已枚举的字面量形态，不是完整 GitHub Actions 表达式解析器）。
+- **桌面通知深链**：新窗路径只把初始页签设为 history，通知载荷里的 `historyExecutionId` 尚未随新窗投递（旧窗路径正常）；需要补「新窗 did-finish-load 后投递 + preload 缓冲」的用例。
+- **交付计划尚未执行**：`commit-split-plan.md` 只覆盖到 `36387072`，R22 新增 4 个提交（`f4dd72f1`/`94e63af3`/`25333c86`/`b0f940b9`）需在真正 push 前追加评估。
+
+---
+
 ## 本次交接（2026-12-04 · Round 21 收口：第二次复核仍判「有 1 条 P1 阻塞」，MCP↔DTO 自动对账）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
