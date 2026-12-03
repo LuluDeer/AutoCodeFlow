@@ -75,8 +75,13 @@ a:hover {
  * rc-trigger 的二次测量读到被缩放中的几何，把提示框算到
  * `inset: 80331.2px auto auto 30801.1px`（documentElement.scrollWidth
  * 从 1280 撑到 80375，视口外不可见）。reduced-motion 下正常。
- * 只对 Tooltip 根节点收窄属性白名单，保留 background/color/阴影过渡；
- * Select/Dropdown/Modal/Drawer 实测无此二次测量问题，不动它们的动效。 */
+ * 只对 Tooltip 根节点收窄属性白名单，保留 background/color/阴影过渡。
+ *
+ * R17 task-68 真机矩阵（2026-12-04，1280×800，built preview）：Popover /
+ * Dropdown / Select 下拉 / Modal / Drawer / Notification 六类 rc-motion 根节点
+ * 都仍带 transform 过渡（全局规则命中），但动画结束后的 boundingBox 均在视口内、
+ * document.scrollWidth 恒为 1280、transform 归位 none——没有二次测量被钉出去的
+ * 同型缺陷。按要求「实测正常的不改」，不把 `.ant-tooltip` 的豁免对称扩散。 */
 .ant-tooltip {
   transition-property: background-color, border-color, color, box-shadow, opacity !important;
 }

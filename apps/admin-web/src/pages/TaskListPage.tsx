@@ -36,6 +36,8 @@ import { useProjectFilter } from '../hooks/useProjectFilter';
 import { useAuthStore, isAdminUser } from '../store/auth';
 // 列定义外提（纯搬移）：表格列声明独立成模块，依赖全部显式传入。
 import { buildTaskListColumns } from './task-list-columns';
+// R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
+import { computeTaskListScrollX, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级）
 import { useIsMobile } from '../hooks/useIsMobile';
 // COLSET-01：列显隐 + 顺序偏好（localStorage 信封持久化；列定义/列宽不动）
@@ -403,7 +405,7 @@ export default function TaskListPage() {
   // 名称列同为无宽度列，在 table-layout:fixed 下平分剩余空间，名称列吃不满下限 220。
   const rowSelection = {
     selectedRowKeys,
-    columnWidth: 32,
+    columnWidth: TASK_LIST_SELECTION_COLUMN_WIDTH,
     onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
   };
 
@@ -657,6 +659,10 @@ export default function TaskListPage() {
     .map((k) => columns.find((c) => String(c.key) === k))
     .filter((c): c is (typeof columns)[number] => Boolean(c));
 
+  // R17 task-68：scroll.x 随可见列宽推导（名称列无 width，由 NAME_MIN_WIDTH 兜底）。
+  // 缺省六列 = 112+190+170+80+160 = 712，+ 名称 196 + 勾选 32 = 940px。
+  const taskListScrollX = computeTaskListScrollX(visibleColumns);
+
   /** 应用已保存视图：回填筛选 / 分页并重置游标栈 */
   const applyTaskView = (view: SavedView<TaskListViewFilters>) => {
     const f = view.filters;
@@ -896,15 +902,16 @@ export default function TaskListPage() {
             columns={visibleColumns}
             dataSource={tasks}
             loading={loading}
-            // R16 真机（1024×800）修复：此前无 scroll.x，六列固有宽 956px 而内容容器
-            // 只有 762px，`.ant-table-content` overflow-x=visible ⇒ 表格右溢、主内容区被
-            // 迫横向滚动（977 > 804），右固定操作列 sticky 在 844..1004 直接盖住
+            // R16 真机（1024×800）修复：此前无 scroll.x，六列固有宽超出内容容器，
+            // `.ant-table-content` overflow-x=visible ⇒ 表格右溢、主内容区被迫横向
+            // 滚动（977 > 804），右固定操作列 sticky 在 844..1004 直接盖住
             // 「上次执行/下次执行/启用」三列。antd v6 的 fixed-right 只有在 scroll.x
             // 存在时才由表格自己接管横滚与列固定。
-            // 用 956（缺省六列固定宽合计 760 + 名称列 196）而非 1428px 的旧硬编码：
-            // 1280 内容区（1010px）仍无横滚；1024 及以下由表格内部横滚；用户恢复
-            // 辅助列时列宽合计会驱动表格继续变宽，不会被一条 1428px 截断。
-            scroll={{ x: 956 }}
+            // R17 task-68：x 由 computeTaskListScrollX(visibleColumns) 现算，不再
+            // 写死 956——缺省六列（112+190+170+80+160=712）+ 名称列最小 196 +
+            // 勾选列 32 = 940px；1280 内容区（1010px）仍无横滚，1024 及以下由表格
+            // 内部横滚；列宽/列显隐变化会自动反映到 x，不会留下一个漂移的旧快照。
+            scroll={{ x: taskListScrollX }}
             /* §2.1 / 版式：表格自身**不渲染**页码器（`pagination={false}`），页码器
                统一住在底栏 `cx-panel-foot`（见下方）。两个理由：
 

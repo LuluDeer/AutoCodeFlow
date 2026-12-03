@@ -433,8 +433,12 @@ export default function UserManagementPage() {
       title: t('users.col.actions'),
       key: 'actions',
       // UI 打磨：编辑/重置密码/删除三个带文字按钮合计 ~230px，原无宽度与
-      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对
-      width: 240,
+      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对。
+      // R17 task-68：真机实测三个按钮的 Space 实际 245px，240px 的列宽让
+      // 行内内容溢出 5px，表格 scrollWidth=1065 > width=1060——滚到最右时
+      // fixed-end 与容器右缘正好差这 5px。列宽改 250（留 5px 余量），
+      // scroll.x 同步 1060→1070（六列固定宽合计 1070）。
+      width: 250,
       fixed: 'right' as const,
       render: (_: unknown, record: User) => (
         <Space size="small">
@@ -591,8 +595,9 @@ export default function UserManagementPage() {
             // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
             // emptyText 首屏骨架保留（UI-08 语义不变）
             loading={isLoading}
-            // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50
-            scroll={{ x: 1060 }}
+            // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
+            // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
+            scroll={{ x: 1070 }}
             pagination={{
               current: page,
               pageSize,

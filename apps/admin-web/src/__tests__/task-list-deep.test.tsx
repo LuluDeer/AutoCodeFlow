@@ -19,6 +19,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskListPage from '../pages/TaskListPage';
 import { tasksApi, type Task } from '../api/tasks';
+import { TASK_LIST_NAME_MIN_WIDTH } from '../pages/task-list/scrollX';
 // UX-WALK 列宽契约：列题断言走 i18n 唯一事实源（TaskListPage 已副作用初始化）
 import i18n from '../i18n';
 
@@ -535,9 +536,10 @@ describe('TaskListPage 删除后空页钳制（UX 边界）', () => {
 //    触发方式/优先级/调度/运行时由列设置收起（DEFAULT_HIDDEN_COLUMNS）；
 //  · 除「任务名称」外每列必须声明 width——antd v6 对无 width 列在 fixed 布局下平分
 //    剩余空间，声明缺失会挤扁名称列；
-//  · R16：必须保留 scroll.x=956 让 antd 自己接管 1024 及以下的内部横滚与
+//  · R16：必须保留 scroll.x 让 antd 自己接管 1024 及以下的内部横滚与
 //    fixed-right 操作列（此前无 scroll.x 时操作列 sticky 会盖住「启用」列）。
-//    956 = 缺省六列固定宽合计 760 + 名称列最小 196；旧 1428px 硬编码不恢复。
+//    R17 task-68：scroll.x 改为从列定义推导——Σ(colgroup 固定宽) + 名称列最小
+//    196；不再钉字面 956（列宽变化时断言自动跟随，写死快照才会红）。
 // 布局级验证（1280 无横滚 / 1024 内部横滚 / 结果+耗时可见）由
 // e2e/ux-r16-browser-findings.spec.ts 真 Chromium 复测。
 describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
@@ -575,7 +577,7 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(cols.indexOf(widthless[0])).toBe(nameThIndex);
   });
 
-  it('操作列 fixed right 常驻；表格挂 scroll.x=956 由 antd 接管内部横滚', async () => {
+  it('操作列 fixed right 常驻；表格 scroll.x 等于列宽合计 + 名称列下限', async () => {
     renderPage();
     await screen.findByText('备份任务');
     const table = document.querySelector('.ant-table table') as HTMLTableElement;
@@ -585,8 +587,12 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(actionTh).toBeTruthy();
     // antd v6 右固定列类名为 ant-table-cell-fix-end（旧版 -right 已更名）
     expect(actionTh.className).toContain('ant-table-cell-fix-end');
-    // R16：fixed-right 只有配置 scroll.x 才由 antd 接管；956 是缺省六列的固有宽。
-    expect(parsePx(table.style.width)).toBe(956);
+    // R16：fixed-right 只有配置 scroll.x 才由 antd 接管。R17 task-68：x 必须等于
+    // 当前渲染列的固定宽合计（含勾选列）+ 唯一无宽度的名称列下限——列宽一改，
+    // 这里的期望值跟着 colgroup 走，不会留下 956 的旧快照。
+    const cols = Array.from(table.querySelectorAll('colgroup col')) as HTMLElement[];
+    const fixedWidthSum = cols.reduce((sum, col) => sum + (parsePx(col.style.width) ?? 0), 0);
+    expect(parsePx(table.style.width)).toBe(fixedWidthSum + TASK_LIST_NAME_MIN_WIDTH);
     const content = table.closest('.ant-table-content') as HTMLElement | null;
     expect(content).toBeTruthy();
     expect(content!.style.overflowX).toBe('auto');

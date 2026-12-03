@@ -13,6 +13,10 @@
  *    右固定操作列 sticky 在 844..1004，直接盖住「上次执行/下次执行/启用」三列，
  *    主内容区被迫 scrollWidth 977 > clientWidth 804。
  *
+ * R17 task-68 追加：A3 固化 users 表 fixed-end 5px 缝隙的列宽修复；末尾 describe
+ * 把 R16 临时脚本测得的 1280/375 数字固化为断言（无页面级横滚 / 名称列 ≥196 /
+ * 375 辅助列不在 DOM / doc 宽度等于视口）。
+ *
  * 前置：真实 dev server（PLAYWRIGHT_BASE_URL）或 scripts/playwright.ux-stub.config.ts
  * 的 build+preview（route-mock 离线夹具，不连后端）。
  */
@@ -142,5 +146,97 @@ test.describe('R16 真浏览器缺陷验收', () => {
     expect(m.box!.y).toBeGreaterThanOrEqual(0);
     expect(m.box!.right).toBeLessThanOrEqual(m.vw + 1);
     expect(m.box!.bottom).toBeLessThanOrEqual(m.vh + 1);
+  });
+
+  test('A3 · users 表滚到最右时 fixed-end 与容器右缘差 ≤1px（R17 列宽修复）', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await prepare(page);
+    await page.goto('/users');
+    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const content = document.querySelector('.ant-table-content') as HTMLElement;
+      const container = document.querySelector('.ant-table-container') as HTMLElement;
+      content.scrollLeft = content.scrollWidth;
+      const maxScrollLeft = content.scrollLeft;
+      const fixedCells = [...content.querySelectorAll('td.ant-table-cell-fix-end')] as HTMLElement[];
+      const fixed = fixedCells[fixedCells.length - 1];
+      const cr = container.getBoundingClientRect();
+      const fr = fixed?.getBoundingClientRect();
+      return {
+        scrollWidth: content.scrollWidth,
+        clientWidth: content.clientWidth,
+        maxScrollLeft,
+        containerRight: Math.round(cr.right * 10) / 10,
+        fixedRight: fr ? Math.round(fr.right * 10) / 10 : null,
+        gap: fr ? Math.round((cr.right - fr.right) * 10) / 10 : null,
+      };
+    });
+    test.info().annotations.push({ type: 'R17-A3-measured', description: JSON.stringify(m) });
+    expect(m.maxScrollLeft, 'users 表应可内部横滚').toBeGreaterThan(0);
+    expect(m.fixedRight).not.toBeNull();
+    // R17 实测：修复前操作列 Space 245px > 列宽 240px，内容溢出使 scrollWidth
+    // 1065 > table width 1060，最右时 fixed-end 右缘比容器右缘少 5px。
+    expect(Math.abs(m.gap!), `fixed-end 与容器右缘差 ${m.gap}px（容器 ${m.containerRight} / 固定列 ${m.fixedRight}）`).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe('R16 布局数字固化（R17 task-68：1280/375）', () => {
+  test('1280 · 无页面级横滚，任务名称列 ≥196px', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await prepare(page);
+    await page.goto('/tasks');
+    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const content = document.querySelector('.ant-table-content') as HTMLElement;
+      const table = content.querySelector('table') as HTMLTableElement;
+      const main = document.querySelector('main') as HTMLElement;
+      const ths = [...content.querySelectorAll('thead th')] as HTMLElement[];
+      const nameTh = ths[1]; // 0 = 勾选列，1 = 名称列（缺省六列顺序）
+      const nr = nameTh.getBoundingClientRect();
+      return {
+        vw: innerWidth,
+        docSW: document.documentElement.scrollWidth,
+        docCW: document.documentElement.clientWidth,
+        mainSW: main.scrollWidth,
+        mainCW: main.clientWidth,
+        contentSW: content.scrollWidth,
+        contentCW: content.clientWidth,
+        tableWidth: Math.round(table.getBoundingClientRect().width),
+        nameWidth: Math.round(nr.width),
+        nameText: (nameTh.textContent ?? '').trim(),
+      };
+    });
+    test.info().annotations.push({ type: 'R17-D-1280-measured', description: JSON.stringify(m) });
+    expect(m.docSW, `document.scrollWidth=${m.docSW} 不得大于视口 ${m.vw}`).toBeLessThanOrEqual(m.vw + 1);
+    expect(m.mainSW, `主内容区 ${m.mainSW} > ${m.mainCW} 说明有页面级横滚`).toBeLessThanOrEqual(m.mainCW + 1);
+    expect(m.contentSW, `1280 下表格不应内部横滚（${m.contentSW} > ${m.contentCW}）`).toBeLessThanOrEqual(m.contentCW + 1);
+    expect(m.nameWidth, `名称列 ${m.nameWidth}px 低于 196px 下限`).toBeGreaterThanOrEqual(196);
+  });
+
+  test('375 · 辅助列不在 DOM，document 宽度等于视口', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await prepare(page);
+    await page.goto('/tasks');
+    await expect(page.locator('.lpx-card-stack')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const aux = ['触发方式', '优先级', '调度', '运行时'];
+      const columnTexts = [...document.querySelectorAll('thead th, .ant-table-tbody td')].map((cell) => (cell.textContent ?? '').trim());
+      return {
+        vw: innerWidth,
+        docSW: document.documentElement.scrollWidth,
+        bodySW: document.body.scrollWidth,
+        tableCount: document.querySelectorAll('.ant-table').length,
+        thTexts: [...document.querySelectorAll('thead th')].map((th) => (th.textContent ?? '').trim()),
+        auxInDom: aux.filter((label) => columnTexts.some((text) => text.includes(label))),
+      };
+    });
+    test.info().annotations.push({ type: 'R17-D-375-measured', description: JSON.stringify(m) });
+    expect(m.docSW, `document.scrollWidth=${m.docSW} 必须等于视口 ${m.vw}`).toBe(m.vw);
+    expect(m.bodySW, `body.scrollWidth=${m.bodySW} 不得大于视口 ${m.vw}`).toBeLessThanOrEqual(m.vw + 1);
+    expect(m.tableCount, '375 下应渲染移动卡片而非表格').toBe(0);
+    expect(m.auxInDom, `辅助列不应出现在 DOM：${m.auxInDom.join(' / ')}`).toEqual([]);
   });
 });
