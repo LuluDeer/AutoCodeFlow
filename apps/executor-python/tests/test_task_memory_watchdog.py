@@ -305,10 +305,14 @@ def test_message_skeleton_matches_node_executor():
     ``apps/executor-node/**``，故把断言放在 python 侧、直接读 node 源码里的
     模板字面量：任一端改字/改措辞都会让这条断言转红，跨端一致因此仍被钉住
     （比"两边各写一份硬编码字符串"更难悄悄漂移）。
+
+    R11 · task-46（切片 4）：这句模板随「进程执行面」整体搬到
+    ``routes/execute-process-run.ts``（内存看门狗的超限回调就在那里）。
+    读取目标同步改为**搬迁后的文件**——断言的文字（正则与骨架）一字未改。
     """
     node_source = (
         Path(__file__).resolve().parents[2]
-        / 'executor-node' / 'src' / 'routes' / 'execute.ts'
+        / 'executor-node' / 'src' / 'routes' / 'execute-process-run.ts'
     )
     text = node_source.read_text(encoding='utf-8')
     match = re.search(r'任务超出了 \$\{[^}]*\}MB 的内存上限', text)

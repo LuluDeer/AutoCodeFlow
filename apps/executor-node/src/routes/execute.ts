@@ -1,9 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { spawn, spawnSync } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as os from 'os';
-import { StringDecoder } from 'string_decoder';
 import { config } from '../config';
 import {
   SAFE_EXECUTION_ID_KEY_PATTERN,
@@ -28,20 +25,15 @@ import { resolveAdminApiBaseUrl, rewritePackageUrlToAdminBase } from '../admin-a
 // 直接回调时携带行身份（见下方 AUTOFLOW_DEVICE_FINGERPRINT 注入点）。
 import { getDeviceFingerprint } from '../device-identity';
 import { appendLog, getDeadLetterCount, registerActiveWorkdirProvider, diskUsagePercent, DISK_CRITICAL_PERCENT, pinLogFilePath, unpinLogFilePath } from '../file-logger';
-import { LogStreamPusher, type LogStream } from '../log-stream-pusher';
 import { isExecutorShuttingDown } from '../shutdown-state';
 import { taskWorkerManager, ExecutionCancelledError } from '../task-worker';
-import { killProcessTree } from '../run-command';
 // R7 · task-30：终止语义（拒绝启动 / 树杀 / 归因）的唯一出口。执行侧只负责
 // 传递 reason 与读取结论，不再各自判断；behavior table 见模块头注。
 import {
   abortExecution,
   abortFailureReason,
-  abortRefusalError,
   abortTerminalMessage,
   readAbortReason,
-  registerRunningTaskProcess,
-  unregisterRunningTaskProcess,
   killRunningTaskProcesses,
 } from './execution-abort';
 import { buildChildEnv } from '../env-whitelist';
@@ -63,13 +55,7 @@ import {
 import { injectSecretEnv } from '../secret-env';
 // L-3：任务子进程 POSIX ulimit（NOFILE/CPU）——node 无 preexec_fn，生产路径
 // 包一层 sh+ulimit；win32 原样返回。
-import { applyTaskRlimits } from '../process-rlimits';
 // 4-2（audit-r4）：任务进程内存看门狗（RSS 采样，node 侧无 RLIMIT 等价物）。
-import {
-  startMemoryWatchdog,
-  winTasklistSampler,
-  linuxProcTreeSampler,
-} from '../memory-watchdog';
 // A3-C：协议闸门（由 packages/executor-protocol/protocol.json 生成，勿手改产物）
 import {
   ExecuteRequestSchema,
@@ -126,6 +112,15 @@ import {
 // 发现 7（P2）：`repoDirName` 是 `.git_cache` 分片目录名的**唯一事实源**——本文件
 // 用它派生「活跃分片保护集」（listActiveGitCacheDirNames），清扫侧只比对不反推。
 import { repoDirName } from '../git-cache';
+// R11 · task-46（切片 4）：进程执行面的**内部消费点**（终态回调的日志/错误
+// 截断 + runProcess 调用）。搬迁出去的其余符号（BoundedLogBuffer /
+// buildTaskSandboxArgv / describeProcessExit / resolveBwrapPath）在本文件下方
+// re-export，见「进程执行面」那一段。
+import {
+  runProcess,
+  truncateCallbackLogs,
+  truncateCallbackErrorMessage,
+} from './execute-process-run';
 // R8 · task-35（切片 1）：python 解释器 / venv / 依赖解析已整体搬到
 // `execute-interpreter.ts`（逐字搬迁，见该模块头注的边界说明）。这里只做
 // **原样 re-export**，既有调用方（各 spec、file-logger 的活跃保护集）的导入
@@ -2035,74 +2030,6 @@ export async function __drainExecMetaWritesForTest(): Promise<void> {
   if (pending.length > 0) await Promise.all(pending);
 }
 
-const CALLBACK_LOG_MAX_LENGTH = 10_000;
-const CALLBACK_LOG_HEAD_LENGTH = 5_000;
-// admin CallbackItemDto caps errorMessage at 4096 — a longer value makes the
-// DTO validation reject the WHOLE batch (now ≤100 items), so clamp it here.
-const CALLBACK_ERROR_MESSAGE_MAX_LENGTH = 4000;
-
-function truncateCallbackLogs(logs?: string): string | undefined {
-  if (typeof logs !== 'string' || logs.length <= CALLBACK_LOG_MAX_LENGTH) {
-    return logs;
-  }
-
-  const marker = `\n... [logs truncated, original length ${logs.length} chars] ...\n`;
-  const tailLength = Math.max(CALLBACK_LOG_MAX_LENGTH - CALLBACK_LOG_HEAD_LENGTH - marker.length, 0);
-  return `${logs.slice(0, CALLBACK_LOG_HEAD_LENGTH)}${marker}${tailLength > 0 ? logs.slice(-tailLength) : ''}`;
-}
-
-export function truncateCallbackErrorMessage(message?: string): string | undefined {
-  if (typeof message !== 'string' || message.length <= CALLBACK_ERROR_MESSAGE_MAX_LENGTH) {
-    return message;
-  }
-  return `${message.slice(0, CALLBACK_ERROR_MESSAGE_MAX_LENGTH)}... [error message truncated]`;
-}
-
-const LOG_HEAD_LIMIT = 500_000;
-const LOG_TAIL_LIMIT = 500_000;
-
-/** Bounded in-memory log accumulator: keeps the first and last ~500KB of
- *  output. Without a cap a single `while(true) console.log(...)` task grows
- *  the string unbounded and OOMs the whole executor (all concurrent tasks
- *  die with it). The full output is already on disk for LOG-01 backfill. */
-export class BoundedLogBuffer {
-  private head = '';
-  private tail = '';
-  private truncated = false;
-  private total = 0;
-
-  append(chunk: string): void {
-    this.total += chunk.length;
-    if (this.head.length < LOG_HEAD_LIMIT) {
-      const space = LOG_HEAD_LIMIT - this.head.length;
-      this.head += chunk.slice(0, space);
-      const rest = chunk.slice(space);
-      if (rest) this.pushTail(rest);
-    } else {
-      this.pushTail(chunk);
-    }
-  }
-
-  private pushTail(chunk: string): void {
-    this.tail += chunk;
-    if (this.tail.length > LOG_TAIL_LIMIT) {
-      this.tail = this.tail.slice(this.tail.length - LOG_TAIL_LIMIT);
-      this.truncated = true;
-    }
-  }
-
-  toString(): string {
-    if (this.tail.length === 0) return this.head;
-    if (!this.truncated) return this.head + this.tail;
-    // P3（双端一致性）：marker 文案必须能被 admin 的 LOG_TRUNCATION_MARKER
-    // （/\[\s*(?:logs\s+)?truncated\b/i，task.service.ts）命中——旧文案
-    // "[log output truncated ...]" 以 "log output" 开头，正则不匹配，导致
-    // 同一份截断日志在 admin 侧 node 执行器不被识别为截断（python 侧
-    // "[logs truncated in memory ...]" 命中）。信息量保持不变，仅词序对齐。
-    const marker = `\n... [logs truncated in memory, ${this.total} chars total, full output on disk] ...\n`;
-    return `${this.head}${marker}${this.tail}`;
-  }
-}
 
 /** NETOPT-C P3: 宽限到期时对运行表中所有执行补一次 abort。prepare 阶段的
  *  git/npm/uv 子进程走 runCommand（detached、不登记进 runningTaskProcesses），
@@ -2123,6 +2050,20 @@ export function abortAllLiveExecutions(): number {
 // 停机 grace 到期的登记表级树杀：实现与 kill 端点的单执行树杀同住
 // execution-abort.ts（见模块头注的 reason 行为表）。
 export { killRunningTaskProcesses };
+
+// R11 · task-46（切片 4）：进程执行面（输出封顶 / 沙箱 argv / 退出归因 / 进程
+// 生命周期）已整体搬到 `execute-process-run.ts`。下面逐个 re-export 搬迁出去的
+// 符号——既有 import 点（`main.ts` 不涉及；`execute.spec.ts` 一族）与全部 spec
+// **一行都不用改**，与 R8/R9/R10 三刀同一纪律（搬迁不改调用面）。
+export {
+  BoundedLogBuffer,
+  describeProcessExit,
+  buildTaskSandboxArgv,
+  resolveBwrapPath,
+  __resetBwrapPathCacheForTest,
+  truncateCallbackErrorMessage,
+  runProcess,
+} from './execute-process-run';
 
 /**
  * FEAT-05: 终态回调前收集/上传产物清单，best-effort——任何异常只记日志返回 undefined。
@@ -2177,7 +2118,18 @@ async function runTaskInner(task: any, params: Record<string, any>, executionId:
   });
 
   try {
-    const result = await runProcess(cmd, args, workDir, env, timeout, executionId);
+    // R11 · task-46：abort 闸的**查询缝**——`runProcess` 已搬到
+    // `execute-process-run.ts`，不能 import 本文件的 `liveExecutions`（会成环）。
+    // 传入一个只读两个字段的窄查询：语义与搬迁前 `liveExecutions.get(id)` 逐字相同。
+    const result = await runProcess(
+      cmd,
+      args,
+      workDir,
+      env,
+      timeout,
+      executionId,
+      (id) => liveExecutions.get(id),
+    );
 
     writeExecMeta(executionId, {
       status: 'success',
@@ -2253,401 +2205,3 @@ async function runTaskInner(task: any, params: Record<string, any>, executionId:
   }
 }
 
-/**
- * 4-3（audit-r4 F-1 parity）：TASK_SANDBOX=bwrap 时把任务 argv 包进
- * bubblewrap——`--die-with-parent --unshare-all --share-net --ro-bind / /
- * --bind <cwd> <cwd> --tmpfs /tmp --proc /proc --dev /dev --chdir <cwd>`，
- * 与 executor-python sandbox.py::build_sandbox_cmd 逐字同构：宿主根文件系统
- * 只读（任务无法篡改解释器池/执行器文件）、user ns 隔离、仅工作目录可写、
- * `--share-net` 保持外网（任务本质是自动化脚本，断网即废——网络隔离语义与
- * python 侧一致）。**fail-closed 纪律**：配置了 bwrap 但 bwrap 二进制缺失或
- * 平台非 Linux → 抛错拒绝任务，绝不静默降级为直跑（python 侧 SandboxUnavailable
- * 同语义）。仅检查二进制存在性（同 python）；user namespace 被内核禁用属
- * 运行时失败，由 bwrap 非零退出 → 任务失败（fail-closed 自然达成）。
- */
-// NETOPT-F P3-1: `which bwrap` 每任务同步探测未缓存——该 spawnSync 在任务进程
-// 登记进 runningTaskProcesses 之前执行（:2391），bwrap 部署下每个任务阻塞事件
-// 循环最长 3s，且 kill 端点若落在这 3s 窗口则 killProcessTree 落空（进程树尚
-// 未登记）。仿 resolveUvBin 的模块级缓存：探测一次、失败按结果缓存（bwrap 可
-// 能在任务运行期间被安装，但执行器进程存活期内 PATH 通常不变；失败缓存避免
-// 每任务重复 3s 阻塞，代价是需重启执行器才能重新探测——与 fail-closed 语义
-// 一致，不降级沙箱）。
-let cachedBwrapPath: string | undefined;
-/** 测试出口：清空 bwrap 探测缓存（缓存状态机无 reset 钩子会导致行为零回归
- *  锁——NETOPT-F P3 补测试的配套）。 */
-export function __resetBwrapPathCacheForTest(): void {
-  cachedBwrapPath = undefined;
-}
-export function resolveBwrapPath(): string {
-  if (cachedBwrapPath !== undefined) return cachedBwrapPath;
-  try {
-    const which = spawnSync('which', ['bwrap'], { encoding: 'utf8', timeout: 3000 });
-    if (which.status === 0 && which.stdout) {
-      const path = which.stdout.trim().split(/\r?\n/)[0] || '';
-      cachedBwrapPath = path;
-      return path;
-    }
-    // NETOPT-F P3: 仅"确定"结论写缓存——status===0（找到）上方已写；
-    // status===1 是 clean not-found（bwrap 真不在 PATH）→ 写空缓存。
-    // status===null（超时/信号中断）与异常是"本次没探到"，不代表 bwrap
-    // 不在 PATH——写空缓存会把启动期一次撞车（CPU 争抢导致 3s 超时）变成
-    // 执行器存活期内所有 bwrap 任务永久 fail-closed。不写、留待下一任务
-    // 重试；本任务仍按无 bwrap 拒绝（fail-closed 不降级）。
-    if (which.status === 1) {
-      cachedBwrapPath = '';
-    }
-  } catch {
-    // 异常：不写缓存，留待重试
-  }
-  return '';
-}
-
-// NETOPT-G P2-2: 测试出口——buildTaskSandboxArgv 的 win32 守卫 / fail-closed
-// 拒绝 / argv 构造分支此前零测试（5 个状态机用例只测 resolveBwrapPath 缓存，
-// 从不经过本函数，"配置了 bwrap 而二进制缺失/平台不符时绝不静默降级直跑"的
-// 安全承诺无回归保护）。导出后可在 spec 中钉拒绝与成功路径。
-export function buildTaskSandboxArgv(
-  cmd: string,
-  args: string[],
-  cwd: string,
-): { cmd: string; args: string[] } {
-  if (config.taskSandbox !== 'bwrap') {
-    return { cmd, args };
-  }
-  if (process.platform === 'win32') {
-    throw new Error(
-      'TASK_SANDBOX=bwrap 在 Windows 上不受支持；请取消 TASK_SANDBOX 以在无沙箱模式下运行任务',
-    );
-  }
-  const bwrapPath = resolveBwrapPath();
-  if (!bwrapPath) {
-    throw new Error(
-      'TASK_SANDBOX=bwrap 已配置，但 PATH 上没有 bwrap 二进制；'
-        + '请安装 bubblewrap 或取消 TASK_SANDBOX（fail-closed，不降级沙箱）',
-    );
-  }
-  return {
-    cmd: bwrapPath,
-    args: [
-      '--die-with-parent',
-      '--unshare-all',
-      '--share-net',
-      '--ro-bind', '/', '/',
-      '--bind', cwd, cwd,
-      '--tmpfs', '/tmp',
-      '--proc', '/proc',
-      '--dev', '/dev',
-      '--chdir', cwd,
-      '--',
-      cmd,
-      ...args,
-    ],
-  };
-}
-
-/**
- * EN-04：子进程退出原因的可读化（signal 不再被丢弃）。
- *
- * 旧实现在 `proc.on('close', (code) => { const exitCode = code ?? 1; ... })` 里
- * **完全忽略 signal 形参**：被 SIGKILL（OOM killer）/ SIGSEGV / SIGTERM 杀死的
- * 进程与「用户代码 return 1」在 message 里逐字同形，都是「进程以退出码 1 结束」。
- * 运维只能靠猜——而同一文件的内存看门狗有专属文案（「任务超出了 N MB 的内存
- * 上限」），说明「失败原因必须可归因」是本文件的既定要求。
- *
- * 语义：
- *   · signal 为空 → 逐字节保持旧行为（`code ?? 1` + 原有文案），存量断言语义不变；
- *   · signal 非空 → 文案含**信号名**（SIGKILL 额外提示可能 OOM/树杀）；
- *     exitCode 取 `128 + signo`（POSIX shell 惯例，admin 侧按数字分类可用）。
- *     本平台映射不到编号时 exitCode 保留 **null** 语义（绝不伪造成 1），
- *     signal 另以独立字段挂在错误对象上。
- */
-export function describeProcessExit(
-  code: number | null,
-  signal: string | null,
-): { exitCode: number | null; message: string } {
-  if (!signal) {
-    const exitCode = code ?? 1;
-    return { exitCode, message: `进程以退出码 ${exitCode} 结束` };
-  }
-  const signalNumbers = os.constants.signals as Record<string, number | undefined>;
-  const signo = signalNumbers[signal];
-  const exitCode = typeof signo === 'number' ? 128 + signo : null;
-  // SIGKILL 不可能由进程自身发起——列出真实来源，否则「信号 9」仍然等于没说。
-  const oomHint =
-    signal === 'SIGKILL'
-      ? '（SIGKILL 只能由外部发出：常见原因是内核 OOM killer、执行器超时/停机树杀，或手动 kill -9）'
-      : '';
-  const codeHint =
-    exitCode === null
-      ? `（本平台无法把 ${signal} 映射为编号，故不填 exitCode）`
-      : `，等效退出码 ${exitCode}`;
-  const rawCodeHint = typeof code === 'number' ? `（Node 同时报告的 exit code=${code}）` : '';
-  return {
-    exitCode,
-    message: `进程被信号 ${signal} 终止${rawCodeHint}${oomHint}${codeHint}`,
-  };
-}
-
-function runProcess(
-  cmd: string,
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  timeoutSec: number,
-  executionId?: string,
-): Promise<{ success: boolean; logs: string; exitCode: number }> {
-  return new Promise((resolve, reject) => {
-    // R6（task-27）：spawn 前最后一次 abort 闸。kill 端点 / 停机 grace-expiry
-    // 都可能落在「prepare 的最后一个检查点之后、本进程登记进 runningTaskProcesses
-    // 之前」的 async 段里（如 probeToolchain 的 await）——此刻运行表里没有目标，
-    // killProcessTree 只能落空（kill 端点仅 warn 后返回 ok）。不在这里拦下，
-    // 任务会在 abort 之后照常 spawn 并跑完：kill 已确认、进程却活着。此检查与
-    // spawn/登记同处一个同步段，JS 单线程下不存在「检查后又被 abort」的缝隙。
-    // R7 · task-30：拒绝文案由 execution-abort 的 reason 表决定（kill / 停机），
-    // 本处只把结论转成 reject。
-    const abortRefusal = abortRefusalError(executionId ? liveExecutions.get(executionId) : undefined);
-    if (abortRefusal) {
-      reject(abortRefusal);
-      return;
-    }
-    // 4-3（audit-r4 F-1 parity）：沙箱 argv 解析在 spawn 之前完成，fail-closed
-    // ——bwrap 缺失/平台不支持时拒绝任务，不进入 spawn。
-    let argvSpec: { cmd: string; args: string[] };
-    try {
-      argvSpec = buildTaskSandboxArgv(cmd, args, cwd);
-    } catch (sandboxErr) {
-      reject(sandboxErr instanceof Error ? sandboxErr : new Error(String(sandboxErr)));
-      return;
-    }
-    // W-14 (windows-findings R-08/2.9): on win32 the child must NOT share the
-    // executor's console — a console Ctrl+C/CTRL_BREAK event is delivered to
-    // every attached process, hard-killing running tasks instantly (0xC000013A)
-    // and bypassing gracefulShutdown's drain + killRunningTaskProcesses tree
-    // kill entirely, which orphaned the tasks' own detached grandchildren.
-    // windowsHide gives the child its own hidden console (CREATE_NO_WINDOW);
-    // reaping stays with the executor (timeout taskkill /T /F, P-7).
-    // L-3：POSIX 下把最终 argv 包一层 sh+ulimit（NOFILE/CPU）；win32 原样返回。
-    // 必须在 bwrap 包装之后再包——ulimit 沿 sh → bwrap → 任务树继承。
-    const rlimitArgv = applyTaskRlimits(argvSpec.cmd, argvSpec.args, timeoutSec);
-    const proc = spawn(rlimitArgv.cmd, rlimitArgv.args, {
-      cwd,
-      env,
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-      // NETOPT-9-2: no stdin pipe (the default would hold an open write end in
-      // the executor forever). Tasks that read stdin (python input(), shell
-      // read, CLIs that detect a pipe) previously hung until timeout — or, with
-      // timeout=0 (unbounded), occupied a capacity slot permanently until the
-      // kill endpoint. Mirrors run-command.ts stdio: ['ignore','pipe','pipe'].
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    // W-24 (windows-findings): when spawn fails on Windows (ENOENT — bad
-    // executable, unreadable/oversized cwd e.g. >260-char WORK_DIR without
-    // LongPathsEnabled), node fires 'error' on the half-open stdio SOCKETS in
-    // addition to the ChildProcess 'error' handler below. An unhandled socket
-    // error is an uncaughtException that KILLS THE WHOLE EXECUTOR (observed:
-    // one task crash took down every running task). No-op guards here route
-    // the failure into the proc-level handler; the task fails, the executor
-    // lives.
-    proc.stdout?.on('error', () => { /* surfaced via proc 'error' event */ });
-    proc.stderr?.on('error', () => { /* surfaced via proc 'error' event */ });
-    // Bounded accumulator — an unbounded `logs += output` OOMs the executor
-    // on chatty tasks (memory peaks before the 10k callback truncation).
-    const logBuffer = new BoundedLogBuffer();
-    // RT-LOG: Real-time log stream pusher for incremental log streaming
-    const logStreamPusher = executionId ? new LogStreamPusher(executionId) : null;
-    // Guard against close firing after timeout has already rejected the promise
-    let settled = false;
-
-    registerRunningTaskProcess(executionId ?? `pid-${proc.pid}`, proc);
-
-    // NETOPT-9-8: decode with StringDecoder so a multi-byte UTF-8 sequence
-    // split across chunk boundaries is not corrupted into U+FFFD (CJK output
-    // from python/node tasks previously got mojibake'd in both the in-memory
-    // callback logs and the on-disk log backfill).
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
-
-    // RT-LOG: Helper to process output into lines and stream them
-    // R164-A1: `stream` 参与 pusher 的残行缓冲归属。stdout/stderr 是两条独立
-    // 管道，各自按任意字节边界到达——把两路的半行放进同一个缓冲，stdout 的
-    // 残行就会被拼到 stderr 的下一行前面（一行内容张冠李戴）。行号空间仍只有
-    // 一个（按到达顺序），只有**残行**按流隔离。
-    const processOutput = (output: string, stream: LogStream) => {
-      if (!output) return;
-      logBuffer.append(output);
-      if (executionId) {
-        appendLog(executionId, output);
-        // RT-LOG: 交给 pusher 自己按行切分——它保留跨 chunk 的半行缓冲，
-        // 行号才能与回调日志逐行对齐（此处再切一次会把一行劈成两行、
-        // 并丢掉空行）。
-        logStreamPusher?.addOutput(output, stream);
-      }
-    };
-
-    proc.stdout.on('data', (d: Buffer) => {
-      const output = stdoutDecoder.write(d);
-      processOutput(output, 'stdout');
-    });
-    proc.stderr.on('data', (d: Buffer) => {
-      const output = stderrDecoder.write(d);
-      processOutput(output, 'stderr');
-    });
-
-    const unregister = () => {
-      unregisterRunningTaskProcess(executionId ?? `pid-${proc.pid}`);
-    };
-
-    // 改动4：timeoutSec=0/Infinity → 不限时，不挂 kill 定时器（setTimeout
-    // 传 Infinity 会溢出为立即触发）。
-    const timer = timeoutSec && Number.isFinite(timeoutSec)
-      ? setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          if (stopMemoryWatchdog) {
-            stopMemoryWatchdog();
-            stopMemoryWatchdog = null;
-          }
-          // RT-LOG: Fire-and-forget final flush of log stream pusher before timeout
-          if (logStreamPusher) {
-            logStreamPusher.finalFlush().catch(err => {
-              logger.debug(`[runProcess] Timeout log stream flush failed for execution ${executionId}: ${err}`);
-            });
-          }
-          // B-06: kill the entire process group so child processes spawned by the task are also terminated
-          killProcessTree(proc, 'SIGKILL');
-          // Attach collected logs like the close path does — otherwise the
-          // failure callback carries no logs and the admin-side full-log
-          // backfill (LOG-01) never triggers.
-          const timeoutErr = new Error(`任务执行超时（${timeoutSec}s）`) as Error & { logs: string };
-          timeoutErr.logs = logBuffer.toString();
-          reject(timeoutErr);
-        }, timeoutSec * 1000)
-      : null;
-
-    // 4-2（audit-r4）：任务内存看门狗（默认 2048MB；TASK_MEMORY_LIMIT_MB=0
-    // 关闭）。node 侧无 RLIMIT 等价物，用 RSS 周期采样 + 超限树杀达成
-    // 「失控任务不能 OOM 宿主」的防护（python 侧 RLIMIT_AS 同量级）。采样
-    // 器按平台选：Linux /proc 进程树求和（含孙进程），Windows tasklist 直系
-    // 子进程（best-effort，模块注释已文档化）。超限回调与 close/timeout 共用
-    // settled 守卫：先 settle + 停看门狗 + 树杀 + 附日志 reject，绝不双发。
-    let stopMemoryWatchdog: (() => void) | null = null;
-    if (proc.pid !== undefined && config.taskMemoryLimitMb > 0) {
-      stopMemoryWatchdog = startMemoryWatchdog({
-        pid: proc.pid,
-        limitMb: config.taskMemoryLimitMb,
-        sampler: process.platform === 'win32' ? winTasklistSampler : linuxProcTreeSampler,
-        intervalMs: config.taskMemoryWatchdogIntervalMs,
-        onExceed: () => {
-          if (settled) return;
-          settled = true;
-          if (timer) clearTimeout(timer);
-          if (stopMemoryWatchdog) {
-            stopMemoryWatchdog();
-            stopMemoryWatchdog = null;
-          }
-          // RT-LOG: Fire-and-forget final flush of log stream pusher before memory limit kill
-          if (logStreamPusher) {
-            logStreamPusher.finalFlush().catch(err => {
-              logger.debug(`[runProcess] Memory watchdog log stream flush failed for execution ${executionId}: ${err}`);
-            });
-          }
-          killProcessTree(proc, 'SIGKILL');
-          unregister();
-          const memErr = new Error(
-            `任务超出了 ${config.taskMemoryLimitMb}MB 的内存上限`,
-          ) as Error & { logs: string };
-          memErr.logs = logBuffer.toString();
-          reject(memErr);
-        },
-      });
-    }
-
-    proc.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      if (timer) clearTimeout(timer);
-      if (stopMemoryWatchdog) {
-        stopMemoryWatchdog();
-        stopMemoryWatchdog = null;
-      }
-      unregister();
-      // NETOPT-9-8: flush any trailing partial multi-byte sequence buffered
-      // in the decoders so the terminal callback/logs carry the complete
-      // output (end() is a no-op when nothing is buffered).
-      const stdoutTail = stdoutDecoder.end();
-      if (stdoutTail) {
-        logBuffer.append(stdoutTail);
-        if (executionId) appendLog(executionId, stdoutTail);
-        // R176：**第三路 sink 也必须收到这段尾巴**。
-        //
-        // 此前这里只喂 logBuffer / appendLog（回调日志与落盘），漏了实时流的 pusher ⇒
-        // 若进程在多字节字符中间被切断，末行末尾 1-3 字节只出现在终态回调里，
-        // **实时视图那一行是残缺的**（且没有任何标记说明它残缺）。
-        // 三个 sink 必须吃同一份字节，否则「实时流」与「最终日志」在尾部对不上。
-        logStreamPusher?.addOutput(stdoutTail, 'stdout');
-      }
-      const stderrTail = stderrDecoder.end();
-      if (stderrTail) {
-        logBuffer.append(stderrTail);
-        if (executionId) appendLog(executionId, stderrTail);
-        logStreamPusher?.addOutput(stderrTail, 'stderr');
-      }
-      // RT-LOG: Fire-and-forget final flush of log stream pusher before resolving
-      if (logStreamPusher) {
-        logStreamPusher.finalFlush().catch(err => {
-          logger.debug(`[runProcess] Final log stream flush failed for execution ${executionId}: ${err}`);
-        });
-      }
-      if (settled) return;
-      settled = true;
-      // EN-04：signal 形参此前被整个丢弃，SIGKILL(OOM)/SIGSEGV/SIGTERM 与
-      // 「用户代码 return 1」逐字同形。可归因的退出原因见 describeProcessExit。
-      const outcome = describeProcessExit(code, signal ?? null);
-      const exitCode = outcome.exitCode;
-      if (exitCode !== 0) {
-        // Attach logs and exitCode as properties so callers can surface them independently
-        const err = new Error(outcome.message) as Error & {
-          logs: string;
-          exitCode: number | null;
-          signal?: string | null;
-        };
-        (err as any).logs = logBuffer.toString();
-        // 映射不到信号编号时保留 null 语义（runTask 侧 typeof==='number' 判定会
-        // 省略回调里的 exitCode），绝不用 1 冒充。
-        (err as any).exitCode = exitCode;
-        if (signal) (err as any).signal = signal;
-        reject(err);
-      } else {
-        resolve({ success: true, logs: logBuffer.toString(), exitCode });
-      }
-    });
-
-    proc.on('error', (err: Error) => {
-      if (timer) clearTimeout(timer);
-      if (stopMemoryWatchdog) {
-        stopMemoryWatchdog();
-        stopMemoryWatchdog = null;
-      }
-      unregister();
-      // RT-LOG: Fire-and-forget final flush of log stream pusher on error
-      if (logStreamPusher) {
-        logStreamPusher.finalFlush().catch(e => {
-          logger.debug(`[runProcess] Error handler log stream flush failed for execution ${executionId}: ${e}`);
-        });
-      }
-      if (settled) return;
-      settled = true;
-      // W-24: surface spawn failures (ENOENT on Windows from an unreachable
-      // cwd, incl. >260-char WORK_DIR without LongPathsEnabled) with a hint
-      // pointing at the most likely cause + the OS toggle, instead of a bare
-      // code.
-      const hint =
-        err && (err as NodeJS.ErrnoException).code === 'ENOENT' && cwd && cwd.length > 259
-          ? '（cwd 路径超过 Windows MAX_PATH（260）——请启用 LongPathsEnabled '
-            + '或缩短 WORK_DIR）'
-          : '';
-      (err as Error & { logs?: string; exitCode?: number }).logs = logBuffer.toString();
-      (err as Error & { exitCode?: number }).exitCode = -1;
-      reject(new Error(`${err.message}${hint}`));
-    });
-  });
-}
