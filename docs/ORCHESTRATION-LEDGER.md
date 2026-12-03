@@ -64,6 +64,10 @@
 | task-37 | execute.ts 切片 2（git+包渠道，1790→1686） | owner-executor-7 | ✅ 671bfefe |
 | task-38 | retryable 端到端贯通（桌面端 5 跳） | owner-desktop | ✅ 3786c911 |
 | task-39 | web 新审计：假空态 + 拒绝按钮无在途保护 | owner-web-7 | ✅ a2e1c90a |
+| task-40 | 同拍兄弟依赖拓扑序派发 + logger 必填 | owner-control-6 | ✅ 3085316d |
+| task-41 | execute.ts 切片 3（依赖安装面，1686→1457） | owner-executor-8 | ✅ 496cd6b7 |
+| task-42 | 部署徽标口径 + AgentTrigger 去乐观更新 | owner-web-8 | ✅ 6d5cc5c9 |
+| task-43 | retryable 升真机级 + 桌面端独立 i18n 守卫 | owner-desktop-2 | ✅ 5fa26a90 |
 
 ### Round 1 任务板（已收口）
 
@@ -245,6 +249,23 @@
   - **executor**：`execute.ts` 仍有 1686 行、`prepareExecution` 785 行；依赖安装切面（要连 `taskInstallQueues` 单飞表一起搬）。
   - **桌面端**：UI 只验到纯函数 + 源码锚点，未跑真机点击（`react-dom` 无 jsdom，静态渲染触不到异步 handler）——真机路径仍待 e2e 补；桌面端**没有独立 i18n 守卫**（`admin-web/scripts/i18n-key-check.mjs` 的 `ROOT` 钉死在自己 `src/`，复用不可行），口径靠 `texts-connect.ts` 键位成对 + selftest 断言。
   - **web**：`AppDeploymentPage` 徽标用「仅当前页 20 行」的 `filter(running).length` 当全量（部署超 20 行时页头把子集当全量）；`settings/index.tsx` AgentTrigger 失败后只回滚 `cronEnabled`，`source`/`cron` 文案仍显旧值。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 10 — 2026-12-03（真机级验收 + 桌面端守卫从 0 到 1）
+
+- 输入：Round 9 留下的四项（同拍兄弟依赖、`logger` 可选、`execute.ts` 下一刀、桌面端两个缺口），加上 web 上轮「未选」的两条候选。
+- 结果（Round 10 收口）：
+  - **守卫链 137/137 段**（新增桌面 i18n 守卫一段）；四端：admin-api **650 suites / 10,345 passed**、admin-web **463 files / 3,613 passed**、executor-node **82 suites / 2,211 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**；桌面端 `test:main`（91 个 selftest）+ `test:renderer` + **真机 e2e** 全绿。
+  - **同拍兄弟依赖按拓扑序派发**（P2 根治）：方案对比后选「同拍内二次判定」而不是「批次号进判定」（后者要加列+迁移，还要改全部建行路径与全部「最新执行」读方，代价远超一个 P2）。**关键发现：二次判定本来就有**（`resolveDependencyClaimForTask` 对 sibling 已按单任务重读），缺的不是再查一条而是**查的时机**——`orderDependencyDispatch`（Kahn 拓扑序）返回 `orderedIds`，按它派发 ⇒ 每个 sibling 的判定一定发生在同批依赖 trigger 之后。**零新增语句**，未退化成 N+1。两序结论现在一致，反证从 R9 的「1/6 概率红」变成「5/5 稳定红」。
+  - **`execute.ts` 切片 3**：依赖安装面（含 `taskInstallQueues` 单飞表）搬到 `execute-dependency-install.ts`（**1686 → 1457 行**，最长函数 **785 → 639**）。R9 放弃它的两个障碍逐个解决：单飞表**只有一份**（全仓 1 处绑定，补了此前**完全不存在**的并发安装用例）；取消语义另立窄面 `DependencyInstallContext` 而非塞进 `PrepareContext`（后者有字段准入约定）。**反证点名四块原本完全没有守卫**：单飞 key、npm argv 子命令位置、npm 超时预算、队列取消转换的恒真方向。
+  - **体量守卫的一处「假值」被揭出**：`execute.ts` 的 `branchDensity` 记录值 17.1 是**假的**——`scrubForDensity` 不识别正则字面量，`quoteShellArgForPlatform` 里的 `/[\s"&^|<>()]/` 含一个双引号，让状态机误入字符串态并吞掉其后上百行代码。同一份 HEAD 文件把该正则里的 `"` 换成 `"`（语义等价）后实测 **445 判定点 / 26.4**，而非 288 / 17.1。本次搬迁把该正则移出该文件、失步消失，读出真实值 25.9 ⇒ **同口径下 26.4 → 25.9（下降）**。已按「纠错不是放宽」重签并在 `why` 里写清。
+  - **桌面端首次达到第 4 级（真机）**：`retryable` 路径用真 Electron + 真向导 + 真 IPC + 本地 HTTP stub 验收，**当场发现一个真实缺陷**——`handleControl` 先 `setAppsNotice(文案)` 再 `await refreshLocalApps()`，而后者开头就 `setAppsNotice(null)` ⇒ 提示条在真机上**一次都没渲染出来**（MutationObserver 实测 `seen: []`）。这条缺陷纯函数级与源码锚点级都发现不了。
+  - **桌面端守卫从 0 到 1**：新增 `check-i18n-keys.mjs`（zh/en 键集合相等 / 静态引用键存在 / 占位符下标一致 / 跨文件不重复 / 反永真下界），7 条自检含「判据自身反证」，真实扫描当前无漏键（395 键全成对）。接线三面（`package.json`、守卫链第 137 段、`ci.yml` 独立 step），并加 `i18n-keys-wiring.selftest.ts`——因为实测 `check-desktop-selftests-wired.mjs` **看不见裸脚本**（从 `test:main` 摘掉仍 exit 0）。
+  - **web 两条**：① 部署徽标把「当前页 20 行」当全量 ⇒ 改文案标「本页」+ 分母用服务端 `total`（**不采信** `/app-deployments/stats`——它不接 R5 读过滤，非管理员会看到越权口径）；② AgentTrigger 失败只回滚 `cronEnabled` ⇒ 改为「不做乐观更新，等成功再改」（`source` 是服务端事实，写前无法诚实预判）。
+- 本轮未收口（进 Round 11）：
+  - **控制面**：跨拍并发仍可能读到别人在途的旧 SUCCESS（无批次号）；sibling 本轮闸未通过时下游仍按其历史 SUCCESS 判定；`orderedIds` 只在本进程内有序，多实例并发扇出不受约束。
+  - **executor**：`execute.ts` 仍有 1457 行、`prepareExecution` 639 行；`scrubForDensity` 的正则字面量缺陷**仍在守卫里**（本次只是把触发它的代码搬走了，测量脚本显示 99 条基线里 8 条读数受同一缺陷影响）。
+  - **桌面端**：`local-agent/rewind.selftest` 有既有偶发失败（约 1/5，`service.persist` 抛「会话不存在」，`git stash` 在未改动树上复现过，与本轮无关）。
   - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）

@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 10 收口：真机级验收 + 桌面端守卫从 0 到 1）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 10 收口（已提交，本机真跑，串行）**
+- 守卫链 **137/137 段**（新增桌面 i18n 守卫一段）。四端：admin-api **650 suites / 10,345 passed（9 skipped）**；admin-web **463 files / 3,613 passed / 23 skipped**；executor-node **82 suites / 2,211 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。桌面端 `test:main`（91 个 selftest）+ `test:renderer` + **真机 e2e** 全绿。
+- **同拍兄弟依赖按拓扑序派发（P2 根治）**：方案对比后选「同拍内二次判定」而不是「批次号进判定」——后者要加列 + 迁移，还要改**全部建行路径**（依赖扇出/scheduler/手动/API）打戳、全部「最新执行」读方改口径，代价远超一个 P2；历史行无批次号只能回落旧语义。**关键发现：二次判定本来就有**（`resolveDependencyClaimForTask` 对 sibling 已按单任务重读），缺的不是再查一条而是**查的时机**——`orderDependencyDispatch`（Kahn 拓扑序）返回 `orderedIds`，按它派发 ⇒ 每个 sibling 的判定一定发生在同批依赖 trigger 之后。**零新增语句**，未退化成 N+1。反证从 Round 9 的「1/6 概率红」变成「**5/5 稳定红**」。
+- **`execute.ts` 切片 3**：依赖安装面（含 `taskInstallQueues` 单飞表）搬到 `execute-dependency-install.ts`（**1686 → 1457 行**，最长函数 **785 → 639**）。Round 9 放弃它的两个障碍逐个解决：① 单飞表**只有一份**（全仓 1 处绑定），并补了此前**完全不存在**的并发安装用例；② 取消语义另立窄面 `DependencyInstallContext` 而非塞进 `PrepareContext`（后者有「删掉这个字段本阶段还能不能完成」的字段准入约定）。**反证点名四块原本完全没有守卫**：单飞 key `taskId→executionId`、npm argv 子命令位置、npm 超时预算、队列取消转换的恒真方向——加守卫前**全部全绿**。
+- **体量守卫的一处「假值」被揭出**：`execute.ts` 的 `branchDensity` 记录值 17.1 是**假的**——`scrubForDensity` 不识别正则字面量，`quoteShellArgForPlatform` 里的 `/[\s"&^|<>()]/` 含一个双引号，让状态机误入字符串态并吞掉其后上百行代码。同一份 HEAD 文件把该正则里的 `"` 换成 `"`（语义等价）后实测 **445 判定点 / 26.4**，而非 288 / 17.1。本次搬迁把该正则移出该文件、失步消失，读出真实值 25.9 ⇒ **同口径下 26.4 → 25.9（下降）**。已按「纠错不是放宽」重签并在 `why` 里写清回滚值。
+- **桌面端首次达到第 4 级（真机）**：`retryable` 路径用真 Electron + 真向导 + 真 IPC + 本地 HTTP stub 验收。**当场发现一个真实缺陷**——`handleControl` 先 `setAppsNotice(文案)` 再 `await refreshLocalApps()`，而后者开头就 `setAppsNotice(null)` ⇒ 提示条在真机上**一次都没渲染出来**（MutationObserver 实测 `seen: []`）。这条缺陷纯函数级与源码锚点级都发现不了，正是 4.4 分级的意义。
+- **桌面端守卫从 0 到 1**：新增 `check-i18n-keys.mjs`（zh/en 键集合相等 / 9 个取值函数的静态引用键存在 / 占位符下标一致 / 跨文件不重复 / 反永真下界），**7 条自检含「判据自身反证」**（把判据① 源码注入删除后，同一棵漏 en 的树必须转绿），真实扫描当前无漏键（395 键全成对、313 个静态引用全存在）。接线三面（`package.json`、守卫链第 137 段、`ci.yml` 独立 step），并加 `i18n-keys-wiring.selftest.ts`——因为实测 `check-desktop-selftests-wired.mjs` **看不见裸脚本**（从 `test:main` 摘掉仍 exit 0）。
+- **web 两条**：① 部署徽标把「当前页 20 行」当全量 ⇒ 改文案标「本页」+ 分母用服务端 `total`；**不采信** `/app-deployments/stats`——它不接 R5 读过滤（`findAll` 对非管理员按绑定设备过滤，`findStats()` 无 user 参数、恒全应用口径），采信它会让非管理员看到越权口径。② AgentTrigger 失败只回滚 `cronEnabled` ⇒ 改为「不做乐观更新，等成功再改」（`source` 是服务端事实，写前无法诚实预判）。
+
+**Round 10 未收口（Round 11 任务板）**
+- **控制面**：跨拍并发仍可能读到别人在途的旧 SUCCESS（无批次号）；sibling 本轮闸未通过时下游仍按其历史 SUCCESS 判定；`orderedIds` 只在本进程内有序，多实例并发扇出不受约束。
+- **executor**：`execute.ts` 仍有 1457 行、`prepareExecution` 639 行；**`scrubForDensity` 的正则字面量缺陷仍在守卫里**——本轮只是把触发它的代码搬走了，测量显示 99 条基线里 **8 条读数受同一缺陷影响**（`task.service.ts` 记录 21.5 而修正后 735 个判定点、`renderer.selftest.mjs` 记录 16.5 而修正后 655）。这是一条待修的守卫缺陷。
+- **桌面端**：`local-agent/rewind.selftest` 有既有偶发失败（约 1/5，`service.persist` 抛「会话不存在」；`git stash` 在未改动树上复现过，与本轮无关）。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 9 收口：真库验证补完 + 桌面端首次纳入编排）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
