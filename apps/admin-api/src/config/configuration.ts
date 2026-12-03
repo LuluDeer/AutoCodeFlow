@@ -1,4 +1,5 @@
 import { parseAllowedOrigins } from "../common/utils/cors-origin.util";
+import { buildPgSessionTimezoneOption } from "../common/utils/pg-session-timezone.util";
 
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
@@ -960,6 +961,15 @@ export const buildTypeOrmDataSourceOptions = (config: {
       // L-4: per-statement hard timeout (30s) via pg connection option — fails
       // slow/blocked queries instead of pinning a pooled connection forever.
       statement_timeout: 30000,
+      // R12 · task-47：把 PG **会话时区钉成进程时区**。
+      //
+      // 56 个 naive `timestamp` 列上并存两种写入口径：`DEFAULT now()` 写**会话**
+      // 墙钟、pg 驱动的 `Date` 参数绑定写**进程**墙钟。会话与进程不同区时
+      // （本机实测 UTC 会话 vs Asia/Shanghai 进程），同一瞬间写进两列读回相差
+      // **28,800,000 ms** ⇒ 任何跨列/跨口径的时间比较方向随机器时区翻转。
+      // 钉成进程时区后 A/B 两口径合一，且**不改任何业务语义**（`setHours(0,0,0,0)`
+      // 的日界、`@Cron` 的服务端默认时区都仍按进程时区）。详见该 util 头注。
+      options: buildPgSessionTimezoneOption(),
     },
   };
 

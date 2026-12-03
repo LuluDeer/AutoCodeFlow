@@ -75,19 +75,26 @@ import { DataSource } from "typeorm";
             // ⚠ ORDER BY 必须用聚合表达式：PG 在表达式里把 "in"/"out" 当输入列名，
             //   用 SELECT 输出别名会报 column "in" does not exist（真 PG 实测）。
             selectTokenByProviderModel: async (from?: Date, to?: Date) => {
-              const params: string[] = [];
+              const params: (string | Date)[] = [];
               const window: string[] = [];
               if (from) {
                 // agent_steps."createdAt" 是 @CreateDateColumn() 默认的
                 // timestamp WITHOUT time zone（与 activation_log 显式 timestamptz 不同）。
-                // ⚠ 不能加 ::timestamptz：PG 会把 naive 列值按会话 TZ 解释为 timestamptz
-                //   再比较，闭区间端点整体漂移（真 PG 实测边界行漏算）。这里与
-                //   applyWindow 一致传 ISO 字符串、无强转，由 PG 按列类型解析。
-                params.push(from.toISOString());
+                //
+                // R12 · task-47（口径实测后改写）：这里**必须传 `Date` 而不是 ISO 串**。
+                // PG 把带 `Z` 的**文本**强转成 naive timestamp 时**丢弃时区**、按字面量
+                // 原样存/比 ⇒ 那是**第三种**口径（UTC 墙钟），与列里 `DEFAULT now()`
+                // 写的**会话墙钟**不同。连接现在把会话时区钉成进程时区
+                // （`common/utils/pg-session-timezone.util.ts`），故 `Date` 参数
+                // （pg 按进程墙钟序列化）与列值同口径；ISO 串则会在非 UTC 主机上
+                // 整体偏移一个时区（真 PG 实测：3 小时前的行被「最近 1 小时」窗口命中）。
+                // ⚠ 也不加 `::timestamptz`：那会把 naive 列值按会话 TZ 解释再比较，
+                //   闭区间端点同样漂移（真 PG 实测边界行漏算）。
+                params.push(from);
                 window.push(`"createdAt" >= $${params.length}`);
               }
               if (to) {
-                params.push(to.toISOString());
+                params.push(to);
                 window.push(`"createdAt" <= $${params.length}`);
               }
               const where = [
