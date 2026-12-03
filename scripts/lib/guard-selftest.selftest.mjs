@@ -412,6 +412,63 @@ cases.push({
   },
 });
 
+// ⑪-e/⑪-f（R14/task-56）：把 `isMainEntry` 的三种边界输入**逐条钉住**。
+// ⑪-b 只钉了「argv[1] 缺失」与「指向别的文件」；剩下两种是真实调用形态：
+//   · `node ./scripts/x.mjs` / `node scripts/x.mjs`（argv[1] 是**相对路径**）；
+//   · `node <软链指向的文件本身>`（argv[1] 是文件级软链，不是目录级）。
+// 这两条此前没有用例 —— 而它们恰好是「入口判定恒假」最容易复发的地方。
+cases.push({
+  name: "⑪-e isMainEntry：argv[1] 是**相对路径**时必须判真（cwd 相对解析）",
+  fn: () => {
+    const rel = "scripts/behave.mjs";
+    const abs = fixture.pathOf(rel);
+    const url = pathToFileURL(realpathOrSelf(abs)).href;
+    // 控制组：相对路径必须**不等于**绝对路径字面量，否则这条断言是恒真的。
+    if (rel === abs) throw new Error("【夹具失效】相对路径与绝对路径字面相同");
+    const cwd = process.cwd();
+    try {
+      process.chdir(fixture.dir);
+      if (!isMainEntry(url, ["node", rel])) {
+        throw new Error(
+          `【入口判定失效】argv[1] 是相对路径时被判假（cwd=${fixture.dir}，argv[1]=${rel}）—— ` +
+            `\`node ./scripts/x.mjs\` 会让脚本静默 exit 0 且零输出`,
+        );
+      }
+      // 负例：相对路径指向**别的文件**仍必须判假（证明不是「相对路径一律放行」）。
+      if (isMainEntry(url, ["node", "scripts/other.mjs"])) {
+        throw new Error("【判据被改宽】相对路径指向别的文件也判真");
+      }
+    } finally {
+      process.chdir(cwd);
+    }
+  },
+});
+
+cases.push({
+  name: "⑪-f isMainEntry：argv[1] 是**文件级软链**时必须判真（不只是目录软链）",
+  fn: () => {
+    const real = fixture.pathOf("scripts/behave.mjs");
+    const link = fixture.pathOf("behave-link.mjs");
+    try {
+      symlinkSync(real, link, "file");
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
+    }
+    // 控制组：文件软链的字面路径必须与真身不同，否则测不出归一。
+    if (link === realpathOrSelf(link)) throw new Error("【夹具失效】文件软链没生效");
+    const url = pathToFileURL(realpathOrSelf(real)).href;
+    if (!isMainEntry(url, ["node", link])) {
+      throw new Error(
+        `【入口判定失效】argv[1] 是文件软链时被判假：\n  软链=${link}\n  真身=${realpathOrSelf(link)}`,
+      );
+    }
+    // 负例：软链**指向别的文件**时仍必须判假。
+    if (isMainEntry(url, ["node", fixture.pathOf("nested/a/b/keep.txt")])) {
+      throw new Error("【判据被改宽】指向别的文件的软链判真");
+    }
+  },
+});
+
 let failed;
 try {
   failed = reportCases(cases, { title: "guard-selftest harness" });

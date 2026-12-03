@@ -38,6 +38,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "../../scripts/lib/script-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // examples/scripts/ → 仓库根是两级向上
@@ -491,7 +492,7 @@ function main() {
 }
 
 const invokedDirectly =
-  Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 
 if (invokedDirectly) {
   if (process.argv.includes("--selftest")) runSelftest();

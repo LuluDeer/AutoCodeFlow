@@ -36,6 +36,7 @@
     "npm run check:desktop-selftests-wired",
     "npm run check:desktop-i18n-keys",
     "npm run check:timestamp-caliber",
+    "npm run check:pg-session-timezone-wiring",
     "npm run check:error-i18n",
     "npm run check:error-i18n-drift",
     "npm run check:error-migration",

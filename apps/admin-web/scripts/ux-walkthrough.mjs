@@ -41,8 +41,9 @@
 
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../../../scripts/lib/script-entry.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -1708,8 +1709,7 @@ async function main() {
 }
 
 // 直接执行时跑完整走查;被截图探针等脚本 import 时只复用 apiHandler / USER,不触发 main。
-const isDirectEntry =
-  process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const isDirectEntry = process.argv[1] && isMainEntry(import.meta.url);
 
 if (isDirectEntry) {
   main().catch((err) => {

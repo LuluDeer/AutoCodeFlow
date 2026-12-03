@@ -151,7 +151,7 @@ import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } fro
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
-import { isMainEntry, realpathOrSelf } from "./lib/script-entry.mjs";
+import { isMainEntry, realpathOrSelf, samePath } from "./lib/script-entry.mjs";
 import {
   compareEntry,
   readRatchetBaseline,
@@ -174,6 +174,35 @@ export const GUARD_SELF = "scripts/check-script-main-guard.mjs";
 export const BARE_BASELINE_FILE = "scripts/script-main-guard-baseline.json";
 
 /**
+ * 这次检查的是不是**本仓库**（而不是 selftest 的夹具树）。
+ *
+ * 用途只有一个：判据 ④ 的**归零地板**（`BARE_BASELINE_MAX_ENTRIES = 0`）只对
+ * 真仓库施加。夹具树必须能在 `entries` 里有条目 —— ④-e/④-f/④-i… 测的正是
+ * 「max 怎么比、过期怎么判、`--update` 怎么删」，把地板也压到夹具上，那些用例
+ * 会全部变成「反正一定红」，等于把机制测试换成地板测试。
+ *
+ * ## 判法为什么是「根下有没有本守卫本体」，而不是「root == REPO_ROOT」
+ *
+ * 第一版写的是 `samePath(root, REPO_ROOT)`，**被 ④-p 当场证伪**：那条用例会把
+ * 本守卫的**变异副本**放进夹具树再跑，副本的 `REPO_ROOT` 由 `import.meta.url`
+ * 推出 ⇒ 指向夹具自己 ⇒ 「夹具 == REPO_ROOT」成立，地板被误施加，用例撞上
+ * 地板而不是它要测的幂等回滚（假红）。
+ *
+ * 判据改成**结构事实**：真仓库的 `scripts/` 下一定有本守卫本体
+ * （`GUARD_SELF`）。夹具树是「只含被测定部分的最小骨架」，它不含守卫本体 ——
+ * 这也正是「夹具」与「真仓库」在语义上的差别：前者没有判据，后者有。
+ * 代价：拿 `--root` 指一个**不含本守卫**的子树时地板不施加；那种调用本来就会
+ * 先撞上「扫描面塌方」（scripts/ 下 .mjs < 50）而拒绝写。
+ */
+export function isSelfRepo(root) {
+  try {
+    return existsSync(join(resolve(String(root)), GUARD_SELF));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 判据 ⑤（盲区抽样）/ ⑥（用了 `isMainEntry(` 却没 import）的 known 基线。
  *
  * **为什么与 ④ 的基线分文件**：④ 的 `--update` 会整表重算 `entries`。若盲区表
@@ -194,6 +223,91 @@ export const BASELINE_GENERATED_MARK = "由 `--update` 重算";
 
 /** 扫描面自证行的标记（`--update` 用它定位并整行替换，见 `renderScanSurface`）。 */
 export const SCAN_SURFACE_TAG = "扫描面自证（判据 ④";
+
+/**
+ * 判据 ④ 的**条目上限 = 记录式棘轮**（R14/task-56）：基线条目数必须 ≤ 这个数，
+ * 且这个数就写在基线文件里（`$ratchet.maxEntries`），与实际条目数**严格相等**。
+ *
+ * ## 为什么归零之后还要这道判据
+ *
+ * R14 把最后 4 条跨 owner 登记迁完后 `entries` 变成 `{}`。但「空」这件事本身
+ * **没有任何判据在守**：`--update` 是允许**新增条目**的（带 owner/review_by/why
+ * 三件套即可），`maxEntries: 400` 又是个静态常量 ⇒ 下一个人只要跑一次
+ *
+ *     node scripts/check-script-main-guard.mjs --update \
+ *       --update-owner=... --update-review-by=... --update-why=...
+ *
+ * 就能把一条裸比较**合法地**登记回去，基线从 0 变回 1，而**没有任何东西会红**。
+ * 归零于是只是一次性事件，不是状态。这与 R12 给盲区表加「整表期限」是同型问题：
+ * 空表让「没有违规」与「判据被关掉」长得一样。
+ *
+ * ## 为什么不是「把 maxEntries 设成 0 常量」
+ *
+ * 常量同样可以被下一个人改成 1，而且改常量**不产生任何 diff 里的语义信号**
+ * （只是数字变了）。记录式棘轮把上限写进**基线文件本体**：想加条目就必须同批
+ * 修改 `$ratchet.maxEntries`，那是一次**可见的、必须在 review 里解释的**动作
+ * （照抄 `check-size-caps.mjs` 的 `$ratchet.maxEntries` 先例，理由逐字同型）。
+ *
+ * ## 与「新增条目必须带三件套」的关系
+ *
+ * 三件套管的是**新增条目有没有主**；本条管的是**这张表还许不许长**。两者不重复：
+ * 前者是「谁负责」，后者是「闸门开度」。归零之后闸门开度必须是 0。
+ */
+export const BARE_BASELINE_MAX_ENTRIES = 0;
+
+/**
+ * `$ratchet` 校验（主判据与 `--update` 共用）。
+ *
+ * @param {Record<string, object>} entries 基线条目表
+ * @param {object|null} raw 基线文件的整个文档（用来读 `$ratchet`）
+ * @param {{maxEntries?: number}} [options] 本次生效的**条目上界**。缺省 =
+ *   `BARE_BASELINE_MAX_ENTRIES`（0）。传 `Infinity` 表示只做「记录式棘轮」
+ *   （上限必须与实测条目数严格相等），**不**施加归零地板 —— 自检夹具树用它：
+ *   夹具不是交付物，`entries` 里有条目是**被允许的**（那是在测 max/下调机制）；
+ *   而「真仓库基线必须为空」这件事由 `checkBareEntryComparisons` 按 `root`
+ *   是否为本仓库来施加，并另有一条**只读**自检用例直接断言真仓库那份文件。
+ */
+export function bareRatchetErrors(entries, raw, { maxEntries = BARE_BASELINE_MAX_ENTRIES } = {}) {
+  const errors = [];
+  const count = Object.keys(entries).length;
+  const ratchet = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.$ratchet : null;
+  const declared = ratchet && typeof ratchet === "object" && !Array.isArray(ratchet)
+    ? ratchet.maxEntries
+    : undefined;
+  if (!Number.isInteger(declared)) {
+    errors.push(
+      `${BARE_BASELINE_FILE} 的 \`$ratchet.maxEntries\` 缺失或不是整数 —— ` +
+        `条目上限必须是**记录式棘轮**（与实际条目数严格相等，当前应为 ${count}）：` +
+        `静态常量会让「删一条 + 加一条」免费通过，归零后随时被重新填满。`,
+    );
+    return errors;
+  }
+  if (declared > maxEntries) {
+    errors.push(
+      `${BARE_BASELINE_FILE} 的 \`$ratchet.maxEntries\` = ${declared} 超过条目上界 ` +
+        `${maxEntries} —— R14/task-56 已把基线迁空，**不许再开闸**。` +
+        `\n      处置：真需要新登记，先证明它不是「换成 isMainEntry 就能修」的裸比较；` +
+        `确属保留则同批上调本值并在 review 里写明理由（这是一次显式的放宽动作，不是顺手改数字）。`,
+    );
+  }
+  if (count !== declared) {
+    errors.push(
+      `${BARE_BASELINE_FILE} 条目数 ${count} 与 \`$ratchet.maxEntries\` = ${declared} **不相等** —— ` +
+        (count < declared
+          ? `删掉了条目 ⇒ **必须同批把 \`$ratchet.maxEntries\` 下调到 ${count}**（否则「删一条 + 加一条」免费通过）。`
+          : `加了条目 ⇒ **必须显式上调 \`$ratchet.maxEntries\` 到 ${count}**（可见的、需要理由的动作）。`),
+    );
+  }
+  if (count > maxEntries) {
+    // 点名具体条目：只说「超了 N 条」时，读的人还得自己去 diff 才知道是谁被塞回来了。
+    errors.push(
+      `${BARE_BASELINE_FILE} 有 ${count} 条登记，超过条目上界 ${maxEntries} —— ` +
+        `裸入口比较必须走 isMainEntry，不允许重新登记成 known。` +
+        `\n      当前条目：${Object.keys(entries).join("、")}`,
+    );
+  }
+  return errors;
+}
 
 /** `ALLOW:` 理由的最小长度（照抄 check-size-caps.mjs）。 */
 const MIN_ALLOW_REASON = 12;
@@ -876,6 +990,20 @@ function checkBareEntryComparisons(root, today = utcDay()) {
   const entries = baseline.map ?? {};
   const live = new Set(perFile.keys());
 
+  // 判据 ④ 的**记录式棘轮**（R14/task-56）：归零不是一次性事件，是状态。
+  // 没有这几行，「--update + 三件套」就能把一条裸比较合法地登记回去，而基线
+  // 从 0 变回 1 时**没有任何东西会红**。
+  //
+  // 地板（`BARE_BASELINE_MAX_ENTRIES = 0`）**只对真仓库施加**：自检的夹具树
+  // 必须能在 `entries` 里有条目的情况下测 max/下调/过期这些机制（夹具不是交付物）。
+  // 「真仓库那份基线必须为空」由 selftest 的 ④-q 直接断言真实文件兜底 —— 那里
+  // 才是「归零是状态」这句话的证据。
+  errors.push(
+    ...bareRatchetErrors(entries, baseline.raw, {
+      maxEntries: isSelfRepo(root) ? BARE_BASELINE_MAX_ENTRIES : Number.POSITIVE_INFINITY,
+    }),
+  );
+
   for (const [file, count] of perFile) {
     const entry = entries[file];
     const sample = hits.find((h) => h.file === file);
@@ -1393,6 +1521,23 @@ export function planBaselineUpdate({
     problems.push(`（判据 ⑤/⑥ 未过）${err}`);
   }
 
+  // 判据 ④ 的记录式棘轮（R14/task-56）：`--update` **也**不许把闸门开大。
+  // 没有这一条，归零只是「今天恰好是 0」—— 一次带三件套的 `--update` 就能把
+  // 一条裸比较合法登记回去，而基线从 0 变回 1 时没有任何东西会红。
+  // 地板同主判据：只对真仓库施加（夹具树要测「带主新增」这条合法路径）。
+  const nextCount = Object.keys(nextEntries).length;
+  if (isSelfRepo(root) && nextCount > BARE_BASELINE_MAX_ENTRIES) {
+    problems.push(
+      `（记录式棘轮）本次 --update 会把 ${BARE_BASELINE_FILE} 写成 ${nextCount} 条，` +
+        `超过归零后的上界 ${BARE_BASELINE_MAX_ENTRIES} —— 拒绝写。\n` +
+        `    裸入口比较必须走 isMainEntry；真需要登记成 known，请人工同批上调 ` +
+        `BARE_BASELINE_MAX_ENTRIES 与 $ratchet.maxEntries（那是一次显式的放宽动作）。`,
+    );
+  }
+  // 记录式棘轮本体（`$ratchet.maxEntries` 必须与条目数严格相等）由生成器**自己**
+  // 重写（见下方 payload），所以这里不需要再判 —— 判的是「它能不能长」这道地板。
+  // 落盘后 runUpdate 会用 `checkBareEntryComparisons` 复读，棘轮口径在那里被再验一次。
+
   if (problems.length > 0) {
     return {
       ok: false,
@@ -1432,8 +1577,14 @@ export function planBaselineUpdate({
 
   // ⚠️ 保留 `entries` 之外的顶层键：盲区表在**另一个文件**里，但若将来有人往
   // 本文件加第二张表（knownGaps 之类），`--update` 不能把它洗掉 —— 那是本仓
-  // 反复踩过的「生成器把第二张表写没」。这里显式保留，只覆盖自己拥有的两个键。
-  const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries) };
+  // 反复踩过的「生成器把第二张表写没」。这里显式保留，只覆盖自己拥有的三个键
+  // （`$ratchet` 是 R14/task-56 的记录式棘轮：上限必须与条目数严格相等）。
+  const payload = {
+    ...prev,
+    $comment: nextComment,
+    $ratchet: { maxEntries: Object.keys(nextEntries).length },
+    entries: sortKeys(nextEntries),
+  };
   return {
     ok: true,
     text: `${JSON.stringify(payload, null, 2)}\n`,
@@ -1593,6 +1744,15 @@ const SELF = fileURLToPath(import.meta.url);
 function runSelftest() {
   const cases = [];
   const push = (name, fn) => cases.push({ name, fn });
+  /**
+   * 夹具用的基线文档：**必须带 `$ratchet`**（R14/task-56 的记录式棘轮）。
+   *
+   * `maxEntries` 由调用方给（缺省 = 条目数），因为夹具树**允许**有条目 ——
+   * 归零地板只对真仓库施加（`isSelfRepo`）。不写 `$ratchet` 的夹具会让
+   * 「缺 $ratchet ⇒ 红」这条判据把每个用例都染红，那等于把机制测试换掉了。
+   */
+  const baselineDoc = (entries = {}, extra = {}) =>
+    JSON.stringify({ $ratchet: { maxEntries: Object.keys(entries).length }, entries, ...extra });
   const baseTree = () => {
     const t = {};
     // 60 个合规文件满足下界
@@ -1600,7 +1760,7 @@ function runSelftest() {
       t[`scripts/ok-${i}.mjs`] = 'export function f() { return 1; }\n';
     }
     t["scripts/script-main-guard-exempt.json"] = JSON.stringify({ files: [] });
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({ entries: {} });
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc();
     // 判据 ⑤/⑥ 的 known 基线：**文件必须存在**（缺了是结构红，不是「0 处」）。
     // 顶层的 owner / review_by / reviewWhy 是 R12/task-49 的**整表**期限：缺了也是红
     // （见 ⑧-a），所以夹具里必须带上，否则正例控制组自己就先红了。
@@ -1763,14 +1923,12 @@ function runSelftest() {
       "",
     ].join("\n");
     t["scripts/legacy-entry.mjs"] = bareFile;
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      entries: {
-        "scripts/legacy-entry.mjs": {
-          max: 1,
-          owner: "platform",
-          review_by: "2999-12-31",
-          why: "本轮未迁移的运维脚本，登记后只减不增",
-        },
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-entry.mjs": {
+        max: 1,
+        owner: "platform",
+        review_by: "2999-12-31",
+        why: "本轮未迁移的运维脚本，登记后只减不增",
       },
     });
     const repo = makeFixtureRepo(t);
@@ -1787,14 +1945,12 @@ function runSelftest() {
     // 反向：max 收紧到 0 ⇒ 必须红（证明 max 不是装饰）
     const t2 = baseTree();
     t2["scripts/legacy-entry.mjs"] = bareFile;
-    t2["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      entries: {
-        "scripts/legacy-entry.mjs": {
-          max: 0,
-          owner: "platform",
-          review_by: "2999-12-31",
-          why: "本轮未迁移的运维脚本，登记后只减不增",
-        },
+    t2["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-entry.mjs": {
+        max: 0,
+        owner: "platform",
+        review_by: "2999-12-31",
+        why: "本轮未迁移的运维脚本，登记后只减不增",
       },
     });
     const repo2 = makeFixtureRepo(t2);
@@ -1819,10 +1975,8 @@ function runSelftest() {
       "function main() { return 0; }",
       "",
     ].join("\n");
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      entries: {
-        "scripts/legacy-entry.mjs": { max: 1, owner: "platform", review_by: "2020-01-01", why: "过期演示" },
-      },
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-entry.mjs": { max: 1, owner: "platform", review_by: "2020-01-01", why: "过期演示" },
     });
     const repo = makeFixtureRepo(t);
     try {
@@ -1843,8 +1997,8 @@ function runSelftest() {
       "function main() { return 0; }",
       "",
     ].join("\n");
-    t2["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      entries: { "scripts/legacy-entry.mjs": { max: 1 } },
+    t2["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-entry.mjs": { max: 1 },
     });
     const repo2 = makeFixtureRepo(t2);
     try {
@@ -1931,13 +2085,10 @@ function runSelftest() {
     // 两个文件都登记了 max=1，但只有 legacy-keep 真的还有裸比较。
     t["scripts/legacy-keep.mjs"] = bareFileSrc();
     t["scripts/legacy-gone.mjs"] = "export function f() { return 1; }\n";
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      $comment: ["剩下 2 个登记在此。"],
-      entries: {
-        "scripts/legacy-keep.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "未迁移的运维脚本，登记后只减不增" },
-        "scripts/legacy-gone.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "该文件已经迁移完毕但基线条目没有删掉" },
-      },
-    });
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-keep.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "未迁移的运维脚本，登记后只减不增" },
+      "scripts/legacy-gone.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "该文件已经迁移完毕但基线条目没有删掉" },
+    }, { $comment: ["剩下 2 个登记在此。"] });
     const repo = makeFixtureRepo(t);
     try {
       expectExit(runGuard(SELF, { args: ["--root", repo.dir, "--update"] }), {
@@ -1979,10 +2130,8 @@ function runSelftest() {
       "function main() { return 0; }",
       "",
     ].join("\n");
-    const before = JSON.stringify({
-      entries: {
-        "scripts/legacy-grew.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "登记时只有一处裸比较" },
-      },
+    const before = baselineDoc({
+      "scripts/legacy-grew.mjs": { max: 1, owner: "platform", review_by: "2999-12-31", why: "登记时只有一处裸比较" },
     });
     t["scripts/script-main-guard-baseline.json"] = before;
     const repo = makeFixtureRepo(t);
@@ -2018,7 +2167,7 @@ function runSelftest() {
   push("④-k 【--update·反证】新增裸比较但没给 owner/review_by/why ⇒ 拒绝写（不许一键登记成绿）", () => {
     const t = baseTree();
     t["scripts/new-bare.mjs"] = bareFileSrc();
-    const before = JSON.stringify({ entries: {} });
+    const before = baselineDoc();
     t["scripts/script-main-guard-baseline.json"] = before;
     const repo = makeFixtureRepo(t);
     try {
@@ -2055,7 +2204,7 @@ function runSelftest() {
   push("④-l 【--update·反证】扫描面塌方（scripts/ 下 .mjs < 50）⇒ 拒绝写，字节不变", () => {
     const t = {};
     t["scripts/only-one.mjs"] = bareFileSrc();
-    const before = JSON.stringify({ entries: {} });
+    const before = baselineDoc();
     t["scripts/script-main-guard-baseline.json"] = before;
     const repo = makeFixtureRepo(t);
     try {
@@ -2100,6 +2249,9 @@ function runSelftest() {
       baseline.entries["examples/scripts/check-example.mjs"] = {
         max: 1, owner: "owner-platform", review_by: "2999-12-31", why: "examples 属其它 owner 的树，只读扫描后登记",
       };
+      // 记录式棘轮（R14/task-56）：手改 entries 必须同批改 $ratchet.maxEntries，
+      // 否则这条用例会撞上「条目数与 $ratchet 不相等」而不是它要测的东西。
+      baseline.$ratchet = { maxEntries: Object.keys(baseline.entries).length };
       writeFileSync(
         join(repo.dir, "scripts", "script-main-guard-baseline.json"),
         JSON.stringify(baseline),
@@ -2120,9 +2272,8 @@ function runSelftest() {
     const t = baseTree();
     t["apps/admin-web/scripts/clean.mjs"] = "export function f() { return 1; }\n";
     t["examples/scripts/clean.mjs"] = "export function f() { return 1; }\n";
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({}, {
       $comment: ["旧注释：剩下 7 个登记在此。"],
-      entries: {},
     });
     const repo = makeFixtureRepo(t);
     try {
@@ -2158,17 +2309,14 @@ function runSelftest() {
   push("④-o 【--update·幂等】同一棵合规树连跑两次 ⇒ 第二次一个字节都不改", () => {
     const t = baseTree();
     t["scripts/legacy-idem.mjs"] = bareFileSrc();
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      $comment: ["旧注释：剩下 9 个登记在此。"],
-      entries: {
-        "scripts/legacy-idem.mjs": {
-          max: 1,
-          owner: "platform",
-          review_by: "2999-12-31",
-          why: "幂等用例的登记条目，实测与 max 一致（合规树）",
-        },
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-idem.mjs": {
+        max: 1,
+        owner: "platform",
+        review_by: "2999-12-31",
+        why: "幂等用例的登记条目，实测与 max 一致（合规树）",
       },
-    });
+    }, { $comment: ["旧注释：剩下 9 个登记在此。"] });
     const repo = makeFixtureRepo(t);
     const baselineAbs = join(repo.dir, "scripts", "script-main-guard-baseline.json");
     try {
@@ -2205,25 +2353,23 @@ function runSelftest() {
   push("④-p 【反证】生成器每次多写一个时间戳 ⇒ 幂等判据必须红（变异副本）", () => {
     const t = baseTree();
     t["scripts/legacy-idem.mjs"] = bareFileSrc();
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
-      entries: {
-        "scripts/legacy-idem.mjs": {
-          max: 1,
-          owner: "platform",
-          review_by: "2999-12-31",
-          why: "变异副本的幂等反证夹具，登记后只减不增",
-        },
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc({
+      "scripts/legacy-idem.mjs": {
+        max: 1,
+        owner: "platform",
+        review_by: "2999-12-31",
+        why: "变异副本的幂等反证夹具，登记后只减不增",
       },
     });
     const src = readFileSync(SELF, "utf8");
     const anchor =
-      "const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries) };";
+      "    entries: sortKeys(nextEntries),\n  };";
     if (!src.includes(anchor)) {
       throw new Error("【夹具失效】找不到 payload 锚点，时间戳注入失败（生成器改了就同步改这里）");
     }
     const mutant = src.replace(
       anchor,
-      "const payload = { ...prev, $comment: nextComment, entries: sortKeys(nextEntries), generatedAt: new Date().toISOString() };",
+      "    entries: sortKeys(nextEntries),\n    generatedAt: new Date().toISOString(),\n  };",
     );
     if (mutant === src) throw new Error("【夹具失效】时间戳没有注入成功");
     t["scripts/check-script-main-guard-mutant.mjs"] = mutant;
@@ -2617,7 +2763,7 @@ function runSelftest() {
   push("⑧-d 【整表期限·阻断 --update】表过期时 `--update` 必须拒绝写（不许顺手续期）", () => {
     const t = baseTree();
     t["scripts/legacy-exp.mjs"] = bareFileSrc();
-    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({ entries: {} });
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc();
     t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
       owner: "owner-platform",
       review_by: "2020-01-01",
@@ -2647,6 +2793,108 @@ function runSelftest() {
       );
       if (readFileSync(baselineAbs, "utf8") !== before) {
         throw new Error("【拒绝写失效】整表过期时 --update 仍然改写了 ④ 的基线");
+      }
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  // ── 判据 ④ 的**记录式棘轮**（R14/task-56）：归零是状态，不是一次性事件 ──
+  // ④-q 是「真仓库基线必须为空」的直接断言（只读，不改任何文件）；
+  // ④-r/④-s 是反证：把「闸门开回去」的两种走法各撞一次，必须都红。
+  // 没有这三条，「基线归零」在测试面里没有任何证据 —— 它只体现在一个 `{}` 上。
+  push("④-q 真仓库基线必须为空：entries = {} 且 $ratchet.maxEntries = 0（归零是状态）", () => {
+    const abs = join(REPO_ROOT, BARE_BASELINE_FILE);
+    if (!existsSync(abs)) {
+      throw new Error(`【归零不可证】读不到 ${BARE_BASELINE_FILE} —— 缺失时「0 条」与「没有判据」分不开`);
+    }
+    const doc = JSON.parse(readFileSync(abs, "utf8"));
+    const count = Object.keys(doc.entries ?? {}).length;
+    if (count !== 0) {
+      throw new Error(
+        `【归零回退】真仓库基线又有 ${count} 条登记：${Object.keys(doc.entries).join("、")}\n` +
+          `  R14/task-56 已把裸入口比较全部迁移到 isMainEntry；新条目必须走 isMainEntry，` +
+          `不允许再登记成 known。`,
+      );
+    }
+    if (doc.$ratchet?.maxEntries !== 0) {
+      throw new Error(
+        `【棘轮没锁死】$ratchet.maxEntries = ${JSON.stringify(doc.$ratchet?.maxEntries)}，应为 0 —— ` +
+          `缺了它，一次带三件套的 --update 就能把条目合法写回。`,
+      );
+    }
+    // 控制组：**真的**跑一遍主判据，确认它读到的也是空表（而不是这条断言自说自话）。
+    const res = checkBareEntryComparisons(REPO_ROOT, utcDay());
+    if (res.errors.length > 0) {
+      throw new Error(`【主判据与断言不一致】主判据在真仓库上仍有 ${res.errors.length} 项：\n  ${res.errors[0]}`);
+    }
+    if (res.stats.registered !== 0 || res.stats.hits !== 0) {
+      throw new Error(`【统计口径不一致】registered=${res.stats.registered}、hits=${res.stats.hits}，都应为 0`);
+    }
+  });
+
+  push("④-r 【反证】把真仓库基线改回「1 条 + $ratchet=1」⇒ 主判据必须红（闸门关不上）", () => {
+    // 不碰真仓库文件：把基线原文复制进夹具树，再用 `--root` 指向它。
+    // 但夹具树**不含守卫本体** ⇒ 地板不施加（`isSelfRepo` 为假）⇒ 这条用例
+    // 必须显式模拟「真仓库」：把守卫本体也复制进去，让地板生效。
+    const t = baseTree();
+    t["scripts/check-script-main-guard.mjs"] = readFileSync(SELF, "utf8");
+    t["scripts/legacy-back.mjs"] = bareFileSrc();
+    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({
+      $ratchet: { maxEntries: 1 },
+      entries: {
+        "scripts/legacy-back.mjs": {
+          max: 1, owner: "owner-platform", review_by: "2999-12-31",
+          why: "反证：把一条裸比较重新登记回基线，闸门必须立刻关上",
+        },
+      },
+    });
+    for (const f of ["guard-selftest.mjs", "script-entry.mjs", "ratchet-baseline.mjs", "agent-coverage.mjs"]) {
+      t[`scripts/lib/${f}`] = readFileSync(join(dirname(HERE), "lib", f), "utf8");
+    }
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(join(repo.dir, GUARD_SELF), { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["超过条目上界 0", "legacy-back.mjs"],
+        withinMs: 20000,
+        label: "回填 1 条必须红",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("④-s 【反证】`--update` 想把条目写回 ⇒ 拒绝写且字节不变（归零不可被机械重算填回）", () => {
+    const t = baseTree();
+    t["scripts/check-script-main-guard.mjs"] = readFileSync(SELF, "utf8");
+    t["scripts/legacy-fill.mjs"] = bareFileSrc();
+    t["scripts/script-main-guard-baseline.json"] = baselineDoc();
+    for (const f of ["guard-selftest.mjs", "script-entry.mjs", "ratchet-baseline.mjs", "agent-coverage.mjs"]) {
+      t[`scripts/lib/${f}`] = readFileSync(join(dirname(HERE), "lib", f), "utf8");
+    }
+    const repo = makeFixtureRepo(t);
+    const baselineAbs = join(repo.dir, "scripts", "script-main-guard-baseline.json");
+    try {
+      const before = readFileSync(baselineAbs, "utf8");
+      expectExit(
+        runGuard(join(repo.dir, GUARD_SELF), {
+          args: [
+            "--root", repo.dir, "--update",
+            "--update-owner", "owner-platform",
+            "--update-review-by", "2999-12-31",
+            "--update-why", "反证：三件套齐全也不许把归零的基线重新填满",
+          ],
+        }),
+        {
+          code: 1,
+          contains: ["一个字节都没写", "超过归零后的上界 0"],
+          withinMs: 20000,
+          label: "--update 回填被拒",
+        },
+      );
+      if (readFileSync(baselineAbs, "utf8") !== before) {
+        throw new Error("【拒绝写失效】--update 被拒时仍然改写了基线");
       }
     } finally {
       repo.cleanup();

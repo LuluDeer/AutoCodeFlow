@@ -1463,6 +1463,13 @@ jobs:
       # 真 PG 实测 3 小时前的行被「最近 1 小时」命中。这条守卫把它变成红灯。
       - name: Timestamp caliber guard (no ISO string binding on naive columns)
         run: npm run check:timestamp-caliber
+      # R14 · task-54（P2）：R12 修「naive timestamp 两种写入口径差整时区」的**唯一机制**
+      # 是「把 PG 会话时区钉成进程时区」这条连接参数，而此前它没有守卫——删掉接线 /
+      # 新加 DataSource 忘了接都静默（UTC 的 CI 机器上缺陷恒不显形）。本守卫全仓测绘
+      # DataSource 创建点：生产路径必须直连 util 或委托唯一 builder；测试/脚本夹具走
+      # 显式豁免清单（每条必须写理由）。--selftest 含判据自身反证。
+      - name: PG session timezone wiring guard (DataSource creation points)
+        run: npm run check:pg-session-timezone-wiring
       # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
       # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
       # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测
