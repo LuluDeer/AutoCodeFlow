@@ -270,6 +270,32 @@ function needsApprovalBadge(s: AgentSession, pendingIds: ReadonlySet<string> | n
   return s.status === 'waiting_input' && pendingIds !== null && pendingIds.has(s.id);
 }
 
+/*
+ * R9（运行时审计，task-39）· 审批单处置的**在途重入闸**为什么必须存在。
+ *
+ * `decidingKey` 既是渲染量也是互斥量，但两个动作此前的保护强度**不同**：
+ *
+ *   · 「批准」走 antd Button 的 `loading`，其 `handleClick` 在 `innerLoading` 时
+ *     `e.preventDefault(); return;`（`node_modules/antd/es/button/button.js`）⇒ 连点被吞；
+ *   · 「拒绝」只有 `disabled={decidingKey !== null && decidingKey !== a.approvalKey}`，
+ *     而**本行**在途时 `decidingKey === a.approvalKey` ⇒ 判据恒为 `false`
+ *     ⇒ 按钮**全程可点**。
+ *
+ * 后果不是「多发一次请求」这么轻：第二次 deny 必然 409（单据已被自己处置），
+ * 走 `catch` 分支弹一条**虚假的失败提示**「审批单处置失败（…）」——而用户的
+ * 操作其实成功了——并额外多打两轮 refresh。这正是本仓反复记录的「静默失败 /
+ * 假事实」同族（成功一次却报错一次）。
+ *
+ * 同仓其它写面都有这道闸（`TaskDetailPage.handleKill` 的 `if (killingId) return`、
+ * `AppDeploymentPage.handleUpgrade` 的 `if (actingId) return`、`SopsPage.createDraft`
+ * 的 `if (creatingDraft) return`），唯独这里没有。
+ *
+ * 闸放在 `setDecidingKey` **之前**：靠渲染态判据挡不住同一拍内的第二次点击
+ * （两次点击读到的 `decidingKey` 都还是旧值），只有同步 ref 才可靠。
+ * 两层保护（ref 闸 + 按钮 `loading`）是**刻意冗余**：任一层单独回退，双击仍只发
+ * 一发（反证已逐层验过）；按钮 `loading` 同时给出可见的在途态。
+ * 回归用例：`__tests__/agent-sessions-deny-double-submit.r9.test.tsx`。
+ */
 export default function AgentSessionsPage() {
   const { t } = useTranslation();
   const { token } = theme.useToken();
@@ -475,8 +501,13 @@ export default function AgentSessionsPage() {
   //     err.* 词条弹过具体提示；这里只刷新，让状态如实回到 granted/denied。
   //     __toastedByClient 缺失（老后端/非拦截器路径）时兜底补一条。
   //   · 其余失败 → 兜底提示；页面状态保持可重试（单据仍在列表里）。
+  //
+  // R9：在途重入闸 —— 论证见文件顶部「R9 · 审批单处置的在途重入闸」块注释。
+  const decidingRef = useRef(false);
   const decideApproval = useCallback(async (approvalKey: string, decision: 'grant' | 'deny') => {
     if (!detail) return;
+    if (decidingRef.current) return; // R9：在途重入闸（见文件顶部块注释）
+    decidingRef.current = true;
     setDecidingKey(approvalKey);
     try {
       const r = decision === 'grant'
@@ -505,6 +536,9 @@ export default function AgentSessionsPage() {
         await load({ silent: true });
       }
     } finally {
+      // R9：必须与置位成对复位——否则一次失败后「拒绝」永久不可用
+      // （控制组 ③ 钉住「失败必须能重试」）。
+      decidingRef.current = false;
       setDecidingKey(null);
     }
   }, [detail, refreshDetail, load, t]);
@@ -789,6 +823,10 @@ export default function AgentSessionsPage() {
             <Button
               size="small"
               danger
+              // R9：与「批准」对齐——本行在途时进入 loading（既给出可见在途态，
+              // 也让 antd Button 的 handleClick 吞掉后续点击）。此前缺这一项，
+              // 双击会发两次 deny（见 decideApproval 的 R9 注释）。
+              loading={decidingKey === a.approvalKey}
               disabled={decidingKey !== null && decidingKey !== a.approvalKey}
               onClick={() => void decideApproval(a.approvalKey, 'deny')}
             >

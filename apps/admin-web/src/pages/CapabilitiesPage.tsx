@@ -123,7 +123,14 @@ function CapabilityTableCard({
             dataSource={capabilities}
             pagination={false}
             scroll={{ x: 1080 }}
-            locale={{ emptyText: t('capabilities.empty') }}
+            // R9（运行时审计）：**读失败不得渲染成「一个能力都没有」**。
+            // 旧实现无条件给 `capabilities.empty`，于是 GET /capabilities reject 时
+            // 表体说「暂无已登记的能力」、上方 Alert 说「加载失败」——同一屏两句
+            // 互相矛盾的话，而「没有」与「没读到」方向相反（前者该去登记，后者该
+            // 重试）。与 SopsPage 的 `locale={loadError ? { emptyText: null } : ...}`、
+            // ApplicationListPage 的 `shouldShowSkeleton(loading, loadError, ...)` 同口径：
+            // 错误态由上方 Alert 唯一承担，表体不再补一句假事实。
+            locale={{ emptyText: error ? null : t('capabilities.empty') }}
             columns={[
               {
                 title: t('capabilities.col.key'),
@@ -334,7 +341,14 @@ function CapabilityFormModal({
 }
 
 /** 配置解析（resolve）区：三层配置 → 生效值与策略结论；状态自治。 */
-function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] }) {
+function CapabilityResolveCard({
+  capabilities,
+  listUnavailable,
+}: {
+  capabilities: Capability[];
+  /** R9：列表读失败（下拉里没有可选项）——「请先选择」会是错误指引。 */
+  listUnavailable: boolean;
+}) {
   const { t } = useTranslation();
   const [resolveKey, setResolveKey] = useDefaultCapabilityKey(capabilities);
   const [managedText, setManagedText] = useState('{}');
@@ -351,7 +365,13 @@ function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] })
 
   async function runResolve() {
     if (!resolveKey) {
-      setResolveError(t('capabilities.resolve.selectFirst'));
+      // R9：读失败时 key 被 useDefaultCapabilityKey 清空，下拉里没有任何可选项
+      // ⇒ 说「请先选择一个能力标识」等于让用户去做一件做不到的事。分开说。
+      setResolveError(
+        listUnavailable
+          ? t('capabilities.keyUnavailable')
+          : t('capabilities.resolve.selectFirst'),
+      );
       return;
     }
     const managed = parseOptionalObject(managedText, t('capabilities.layer.managed'));
@@ -468,7 +488,14 @@ function CapabilityResolveCard({ capabilities }: { capabilities: Capability[] })
 }
 
 /** 配置审计（dump）区：三栏表格；状态自治。 */
-function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
+function CapabilityDumpCard({
+  capabilities,
+  listUnavailable,
+}: {
+  capabilities: Capability[];
+  /** R9：同 CapabilityResolveCard——读失败时「请先选择」是错误指引。 */
+  listUnavailable: boolean;
+}) {
   const { t } = useTranslation();
   const [dumpKey, setDumpKey] = useDefaultCapabilityKey(capabilities);
   const [dumpProjectText, setDumpProjectText] = useState('');
@@ -484,7 +511,12 @@ function CapabilityDumpCard({ capabilities }: { capabilities: Capability[] }) {
 
   async function runDump() {
     if (!dumpKey) {
-      setDumpError(t('capabilities.resolve.selectFirst'));
+      // R9：同 CapabilityResolveCard——读失败时下拉无可选项，不能说「请先选择」。
+      setDumpError(
+        listUnavailable
+          ? t('capabilities.keyUnavailable')
+          : t('capabilities.resolve.selectFirst'),
+      );
       return;
     }
     const project = parseOptionalObject(dumpProjectText, t('capabilities.layer.project'));
@@ -853,8 +885,8 @@ export default function CapabilitiesPage() {
         </Form>
       </Modal>
 
-      <CapabilityResolveCard capabilities={capabilities} />
-      <CapabilityDumpCard capabilities={capabilities} />
+      <CapabilityResolveCard capabilities={capabilities} listUnavailable={!!error} />
+      <CapabilityDumpCard capabilities={capabilities} listUnavailable={!!error} />
     </div>
   );
 }

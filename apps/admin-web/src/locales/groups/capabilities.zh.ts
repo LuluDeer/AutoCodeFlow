@@ -86,6 +86,9 @@ export default {
   'capabilities.resolve.failedToast': '配置解析失败。',
   'capabilities.resolve.run': '解析',
   'capabilities.resolve.selectFirst': '请先选择一个能力标识。',
+  // R9：列表**读失败**时下拉里一个可选项都没有——此时说「请先选择」是把
+  // 「我们没读到」说成「你还没选」，指错了下一步。读失败与真空必须分开说。
+  'capabilities.keyUnavailable': '能力列表未加载成功，请先重试加载后再操作。',
   'capabilities.resolve.title': '配置解析（resolve）',
   'capabilities.save.failed': '保存能力失败，请稍后重试。',
   'capabilities.scope.managed': '强监管（managed）',

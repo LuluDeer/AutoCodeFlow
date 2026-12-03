@@ -86,6 +86,9 @@ export default {
   'capabilities.resolve.failedToast': 'Failed to resolve configuration.',
   'capabilities.resolve.run': 'Resolve',
   'capabilities.resolve.selectFirst': 'Please select a capability key first.',
+  // R9: when the list read failed there is no option to select at all — telling
+  // the user to "select one first" names the wrong next step.
+  'capabilities.keyUnavailable': 'The capability list did not load. Retry loading before using this.',
   'capabilities.resolve.title': 'Configuration resolution',
   'capabilities.save.failed': 'Failed to save capability — please try again later.',
   'capabilities.scope.managed': 'Managed',
