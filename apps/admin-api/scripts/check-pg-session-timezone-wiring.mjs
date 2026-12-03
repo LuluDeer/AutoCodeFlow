@@ -428,7 +428,9 @@ function printReport(result, { json } = {}) {
   } else if (result.errors.length === 0) {
     console.log(
       `✓ 会话时区接线完整：${result.stats.creationPoints} 个 DataSource 创建点` +
-        `（生产 ${result.stats.productionPoints} / 豁免 ${result.stats.exemptFiles} 个文件）`,
+        // 口径分开写：创建点是**点**数，豁免既有**点**数也有**文件**数（一个文件可能多个创建点）。
+        // R20 复核 P2：早先只印「豁免 16 个文件」，与 24 个创建点混排，读起来像 3+16≠24。
+        `（生产 ${result.stats.productionPoints} 点 / 豁免 ${result.stats.exemptPoints} 点，分布在 ${result.stats.exemptFiles} 个文件）`,
     );
     for (const point of result.points.filter((p) => isProductionPath(p.rel))) {
       console.log(`  · ${point.rel}:${point.line}  ${point.kind}`);

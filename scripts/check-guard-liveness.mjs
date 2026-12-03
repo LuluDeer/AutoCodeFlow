@@ -204,7 +204,7 @@ export const UNCOVERED_REGISTRY = {
   },
   "check-admin-web-e2e-wired.mjs": {
     reason:
-      "主跑要读真实仓库的全部 admin-web e2e spec 与 ci.yml；自检是 7 条真子进程夹具" +
+      "主跑要读真实仓库的全部 admin-web e2e spec 与 ci.yml；自检是 12 条真子进程夹具" +
       "（父进程只执行 selftest()，V8 顶层判据函数统计会把 check() 误判为死判据）。" +
       "主跑已双面接线：test:guards:chain + ci.yml 的 admin-web-browser-e2e。",
     owner: "owner-platform-10",

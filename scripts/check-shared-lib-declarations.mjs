@@ -25,6 +25,10 @@
  *     `stringLiteralRanges` 判定匹配起点不在字符串内）；
  *   · **结构红**：`scripts/lib` 不存在、解析不出任何 `.mjs`、扫描不到任何 TS 文件
  *     ⇒ 直接红（防扫描面塌方，绝不把“扫不到”当“没问题”）；
+ *   · **引用数下界**：解析出的 TS→`scripts/lib/*.mjs` 引用少于 `MIN_TS_CONSUMERS`
+ *     ⇒ 结构红。R20 复核实测：全仓只有 **2 处**引用且都在测试里，把这两个测试
+ *     引用删掉后守卫仍 exit 0——「0 处引用」被当成了「0 处缺声明」。引用面塌方
+ *     与扫描面塌方是同一类失明，必须红；
  *   · 没有豁免机制：只被 `.mjs` 脚本引用、不被 TS 引用的 `.mjs` 本来就不进判据，
  *     不需要白名单。
  *
@@ -55,6 +59,18 @@ const SELF = fileURLToPath(import.meta.url);
 export const SCAN_ROOTS = ["apps", "packages", "examples"];
 /** TS 源文件扩展名。 */
 const TS_EXT = new Set([".ts", ".tsx", ".mts", ".cts"]);
+/**
+ * TS→`scripts/lib/*.mjs` 引用数下界（**冻结棘轮**）。
+ *
+ * 2026-12-04 实测：2 处（`apps/admin-web/src/__tests__/i18n-source-guard.test.ts`、
+ * `packages/mcp-server/src/__tests__/admin-hints.test.ts`）。下界就取实测值——
+ * 这不是「宽松阈值」，而是**引用面**本身：低于它就说明消费端被删/搬家了，
+ * 此时「全部有声明」是空话（0 处引用当然 0 处缺声明）。
+ *
+ * 为什么不能写成「扫到的引用数 × 比例」：删掉引用会让分子分母一起降，
+ * 删到 0 也满足「100% 有声明」——下界必须与本次扫描结果无关。
+ */
+export const MIN_TS_CONSUMERS = 2;
 /** 目录剪枝（生成物/依赖不是源码）。 */
 const SKIP_DIRS = new Set([
   "node_modules",
@@ -223,6 +239,18 @@ export function checkSharedLibDeclarations(root = DEFAULT_ROOT) {
     }
   }
 
+  /*
+   * 引用面塌方（R20 复核 P1）：`references < 下界` 时，「N 处引用全部有声明」是
+   * 空话——0 处引用当然 0 处缺声明。这里必须红，且要说清「塌了」而不是「干净」。
+   */
+  if (stats.references < MIN_TS_CONSUMERS) {
+    errors.push(
+      `结构错误：只解析出 ${stats.references} 处 TS→scripts/lib/*.mjs 引用（下界 ${MIN_TS_CONSUMERS}）` +
+        ` —— 引用面塌方，判据没有对象（「没有引用」≠「没有缺声明」）。` +
+        ` 若确属有意下线消费端，同步下调 MIN_TS_CONSUMERS 并写明理由。`,
+    );
+  }
+
   return { errors, violations, stats };
 }
 
@@ -258,7 +286,7 @@ export function main(root = DEFAULT_ROOT) {
   }
   console.log(
     `✔ 跨 root 共用件类型声明守卫通过：扫描 ${result.stats.tsFiles} 个 TS 文件、` +
-      `${result.stats.libMjs} 个 scripts/lib/*.mjs，${result.stats.references} 处引用全部有 .d.mts/.d.ts`,
+      `${result.stats.libMjs} 个 scripts/lib/*.mjs，${result.stats.references} 处引用（下界 ${MIN_TS_CONSUMERS}）全部有 .d.mts/.d.ts`,
   );
   return 0;
 }
@@ -273,10 +301,16 @@ export function runSelftest() {
   const run = (repo, extraArgs = []) =>
     runGuard(SELF, { args: ["--root", repo.dir, ...extraArgs], timeoutMs: 20_000 });
 
+  /** 两处引用（apps + packages 各一）：`MIN_TS_CONSUMERS` 的下界就是 2。 */
+  const twoRefs = (fileName) => ({
+    "apps/demo/src/a.ts": `import { x } from '../../../scripts/lib/${fileName}';\nvoid x;\n`,
+    "packages/pkg/src/b.ts": `import { x } from '../../../scripts/lib/${fileName}';\nvoid x;\n`,
+  });
+
   const GREEN_TREE = {
     "scripts/lib/shared.mjs": "export const shared = 1;\n",
     "scripts/lib/shared.d.mts": "export const shared: number;\n",
-    "apps/demo/src/use.ts": "import { shared } from '../../../scripts/lib/shared.mjs';\nvoid shared;\n",
+    ...twoRefs("shared.mjs"),
   };
 
   cases.push({
@@ -284,7 +318,10 @@ export function runSelftest() {
     fn: () => {
       const repo = fixture(GREEN_TREE);
       try {
-        expectExit(run(repo), { code: 0, contains: ["跨 root 共用件类型声明守卫通过", "1 处引用"] });
+        expectExit(run(repo), {
+          code: 0,
+          contains: ["跨 root 共用件类型声明守卫通过", "2 处引用（下界 2）"],
+        });
       } finally {
         repo.cleanup();
       }
@@ -296,12 +333,12 @@ export function runSelftest() {
     fn: () => {
       const repo = fixture({
         "scripts/lib/shared.mjs": "export const shared = 1;\n",
-        "apps/demo/src/use.ts": "import { shared } from '../../../scripts/lib/shared.mjs';\n",
+        ...twoRefs("shared.mjs"),
       });
       try {
         expectExit(run(repo), {
           code: 1,
-          contains: ["缺类型声明", "apps/demo/src/use.ts:1", "scripts/lib/shared.d.mts"],
+          contains: ["2 处 TS 引用缺声明", "apps/demo/src/a.ts:1", "scripts/lib/shared.d.mts"],
         });
       } finally {
         repo.cleanup();
@@ -315,6 +352,7 @@ export function runSelftest() {
       const repo = fixture({
         "scripts/lib/types-only.mjs": "export const x = 1;\n",
         "packages/pkg/src/type-use.ts": "import type { X } from '../../../scripts/lib/types-only.mjs';\n",
+        "apps/demo/src/type-use2.ts": "import type { X } from '../../../scripts/lib/types-only.mjs';\n",
       });
       try {
         expectExit(run(repo), {
@@ -328,15 +366,16 @@ export function runSelftest() {
   });
 
   cases.push({
-    name: "④ 只被 .mjs 脚本引用、不被 TS 引用 ⇒ 不误报（无需声明）",
+    name: "④ 只被 .mjs 脚本引用、不被 TS 引用 ⇒ 不误报（且不计入引用数）",
     fn: () => {
       const repo = fixture({
         "scripts/lib/helper.mjs": "export const helper = 1;\n",
+        "scripts/lib/helper.d.mts": "export const helper: number;\n",
         "scripts/use-helper.mjs": "import { helper } from './lib/helper.mjs';\nvoid helper;\n",
-        "apps/demo/src/plain.ts": "export const n = 1;\n",
+        ...twoRefs("helper.mjs"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["0 处引用"] });
+        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"], absent: ["结构错误"] });
       } finally {
         repo.cleanup();
       }
@@ -349,6 +388,7 @@ export function runSelftest() {
       const repo = fixture({
         "scripts/lib/lazy.mjs": "export default 1;\n",
         "apps/demo/src/lazy.ts": "export async function load() { return import('../../../scripts/lib/lazy.mjs'); }\n",
+        "packages/pkg/src/lazy2.ts": "export async function load2() { return import('../../../scripts/lib/lazy.mjs'); }\n",
       });
       try {
         expectExit(run(repo), { code: 1, contains: ["缺类型声明", "apps/demo/src/lazy.ts:1", "lazy.mjs"] });
@@ -364,10 +404,10 @@ export function runSelftest() {
       const repo = fixture({
         "scripts/lib/legacy.mjs": "export const legacy = 1;\n",
         "scripts/lib/legacy.d.ts": "export const legacy: number;\n",
-        "apps/demo/src/legacy.ts": "import { legacy } from '../../../scripts/lib/legacy.mjs';\n",
+        ...twoRefs("legacy.mjs"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["1 处引用"] });
+        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
       } finally {
         repo.cleanup();
       }
@@ -381,9 +421,10 @@ export function runSelftest() {
         "scripts/lib/deep.mjs": "export const deep = 1;\n",
         "scripts/lib/deep.d.mts": "export const deep: number;\n",
         "packages/pkg/src/deep/dir/use.ts": "import { deep } from '../../../../../scripts/lib/deep.mjs';\n",
+        "apps/demo/src/use.ts": "import { deep } from '../../../scripts/lib/deep.mjs';\n",
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["1 处引用"] });
+        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
       } finally {
         repo.cleanup();
       }
@@ -418,19 +459,65 @@ export function runSelftest() {
   });
 
   cases.push({
-    name: "⑩ 字符串里的路径示例不是 import ⇒ 不误报",
+    name: "⑩ 字符串里的路径示例不是 import ⇒ 不误报（且不计入引用数）",
     fn: () => {
       const repo = fixture({
         "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export const shared: number;\n",
         "apps/demo/src/text.ts": "export const example = '../../../scripts/lib/shared.mjs';\n",
+        ...twoRefs("shared.mjs"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["0 处引用"] });
+        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
       } finally {
         repo.cleanup();
       }
     },
   });
+
+  /*
+   * ⑪ 是 **R20 复核 P1 的主回归用例**：把两个测试引用删掉（= 0 处引用）后，
+   * 修前是 `✔ … 0 处引用全部有 .d.mts/.d.ts` + exit 0；修后必须结构红。
+   */
+  cases.push({
+    name: "⑪ 结构红：0 处引用（引用面塌方，R20 前为绿）",
+    fn: () => {
+      const repo = fixture({
+        "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export const shared: number;\n",
+        "apps/demo/src/a.ts": "export const a = 1;\n",
+      });
+      try {
+        expectExit(run(repo), {
+          code: 1,
+          contains: ["结构错误", "只解析出 0 处", "引用面塌方"],
+          absent: ["守卫通过"],
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
+  cases.push({
+    name: "⑫ 结构红：只剩 1 处引用（低于下界 2）",
+    fn: () => {
+      const repo = fixture({
+        "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export const shared: number;\n",
+        "apps/demo/src/a.ts": "import { shared } from '../../../scripts/lib/shared.mjs';\n",
+      });
+      try {
+        expectExit(run(repo), {
+          code: 1,
+          contains: ["只解析出 1 处", "下界 2", "引用面塌方"],
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
 
   return reportCases(cases, { title: "check-shared-lib-declarations selftest" });
 }

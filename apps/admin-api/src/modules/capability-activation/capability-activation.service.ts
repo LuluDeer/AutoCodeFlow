@@ -498,7 +498,7 @@ export class CapabilityActivationService {
     from?: string,
     to?: string,
   ): void {
-    // ALLOW: 本方法打的是 activation_log."createdAt"，该列是显式 timestamptz（information_schema 实测），ISO-8601 串在此是正确写法；naive 列不得这么绑（见 pg-session-timezone.util.ts）。
+    // ALLOW(timestamp-caliber): 本方法打的是 activation_log."createdAt"，该列是显式 timestamptz（information_schema 实测），ISO-8601 串在此是正确写法；naive 列不得这么绑（见 pg-session-timezone.util.ts）。
     if (from) {
       qb.andWhere('log."createdAt" >= :from', {
         from: toDate(from).toISOString(),
