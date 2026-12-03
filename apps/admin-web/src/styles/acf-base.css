@@ -57,10 +57,14 @@ a:hover {
 }
 
 /* One timing base for every animated property. Components that need the slow
-   step (drawers, siders, overlays) narrow it further in acf-components.css. */
+   step (drawers, siders, overlays) narrow it further in acf-components.css.
+   Keep the property whitelist explicit: an omitted transition-property defaults
+   to `all`, which animates left/top/inset and makes rc-trigger measure popups
+   mid-transition (they then stick at inset:-8000px, offscreen). */
 *,
 *::before,
 *::after {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
   transition-duration: var(--acf-dur-normal) !important;
   transition-timing-function: var(--acf-ease) !important;
 }
@@ -86,6 +90,7 @@ a:hover {
 .ant-pagination-item,
 .ant-tabs-tab,
 .ant-collapse-header {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
   transition-duration: var(--acf-dur-fast) !important;
   transition-timing-function: var(--acf-ease) !important;
 }
@@ -100,6 +105,7 @@ a:hover {
 .ant-dropdown-menu,
 .ant-image-preview-mask,
 .ant-upload-list-item {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
   transition-duration: var(--acf-dur-slow) !important;
   transition-timing-function: var(--acf-ease) !important;
 }
@@ -111,6 +117,7 @@ a:hover {
 [class*='Motion'] {
   animation-duration: var(--acf-dur-normal) !important;
   animation-timing-function: var(--acf-ease) !important;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
   transition-duration: var(--acf-dur-normal) !important;
   transition-timing-function: var(--acf-ease) !important;
 }
