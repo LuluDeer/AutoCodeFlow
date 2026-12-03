@@ -54,6 +54,9 @@
 | task-27 | runProcess abort 闸 + startApp spawn 窗口/登记不一致 | owner-executor-4 | ✅ 574ddb33 |
 | task-28 | 执行页越界自愈 + 装向导三路径用例 | owner-web-5a/5b | ✅ bea7ab8a |
 | task-29 | 六个源码文本守卫的误报/假绿清扫 + 审批过期批量写 | owner-control-2 | ✅ 2e22697a / 80435086 |
+| task-30 | 停机语义收敛到 abortExecution 单出口 + /app-start 503 | owner-executor-5 | ✅ 07dd6518 |
+| task-31 | 依赖扇出与死信投递批量化（W=300：602→4 / 600→2） | owner-control-3 | ✅ 490a9989 |
+| task-32 | AI 子域提到页面级 hook + 序号守卫 | owner-web-6 | ✅ 150bb9a8 |
 
 ### Round 1 任务板（已收口）
 
@@ -185,6 +188,21 @@
   - executor：`execute.ts` 拆分（2142 非注释行、`prepareExecution` 953 行）；停机语义收敛到 `abortExecution(entry, reason)` 单出口；`/app-start` 遇停机应返回 503 而非 500。
   - 控制面：`triggerDependentTasks` 扇出循环内两处逐任务查询；`deadLetterToSubscribers` 逐订阅 save + 失败计数；`AuditService.log` 无批量入口（会撞 append-only 公开方法面白名单，需单独评审）。
   - web：AI 子域提到页面级 hook（顺带落地序号守卫并腾出体量余量）；`?page` 不回写 URL 的既有语义未动。
+  - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 7 — 2026-12-03（批量写治理 + 停机语义单出口 + 子域提级）
+
+- 输入：Round 6 留下的控制面 N+1、executor 停机语义、web AI 子域提级。
+- 结果（Round 7 收口）：
+  - **守卫链 136/136**；四端：admin-api **645 suites / 10,302 passed**、admin-web **459 files / 3,603 passed**、executor-node **79 suites / 2,177 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **控制面批量写**：① `triggerDependentTasks` 的「闸门 find + 逐依赖兜底 findOne + 逐任务 claim UPDATE」改为 `DISTINCT ON` 批读 + 单条 `UPDATE ... IN (...) RETURNING`，**W=300 时 602 → 4 条语句**；② `deadLetterToSubscribers` 的逐订阅 `save` + 失败计数改为批量 insert + 一次聚合 UPDATE，**W=300 时 600 → 2**。如实登记三处不等价：批量 UPDATE 的理论死锁（PG 40P01 整批中止 vs 逐行 autocommit）、claim 提前量变化导致崩溃时最多 W 个 claim 等 10s 窗口过期（可重放）、死信 `createdAt` 同批相同。
+  - **executor 停机语义单出口**：新建 `execution-abort.ts` 承接「标记/树杀/归因」三件事，`execute.ts` 只传 reason 与读结论；两种 reason 的行为表（`killed_by_request` vs `executor_shutdown` 各自标记什么、杀什么、上报什么）固化进模块头注。`/app-start` 遇停机返回 **503 + retryable**，其它失败仍 500，按错误类型分叉而非字符串匹配（桌面端目前丢弃 `retryable`，本轮收益是文案语义）。
+  - **web**：`AiAnalysisTab` 的 report/loading/error 提到 `pages/application-detail/useAppHealthAnalysis.ts`（依赖路由 id），序号守卫落地；`ApplicationDetailPage` **1376 → 1363 行**（未重签基线，避免收紧吃掉腾出的余量）。
+  - 集成修复：`lint:api` 21 处（prettier 20 + 一个未使用导入）、`check:atlas-counts` 测试数字、桌面 bundle 摘要三处，均由 lead 在收口时修掉。
+- 本轮未收口（进 Round 8）：
+  - 控制面：`AuditService.log` 无批量入口（69 调用点里 3 处在循环里逐条 `save`；加 `logBatch` 会撞 `audit-append-only.spec` 的公开方法面白名单，需单独评审）。
+  - 控制面：批读闸看不到「同批兄弟刚落的 PENDING 行」⇒ 菱形依赖的下游已改回逐任务旧路径（仍 2W 条，只影响批内互依赖子集）。
+  - executor：`execute.ts` 拆分（2124 非注释行、`prepareExecution` 953 行）。
   - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）

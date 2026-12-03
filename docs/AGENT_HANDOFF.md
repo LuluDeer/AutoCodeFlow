@@ -5,6 +5,25 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 7 收口：批量写治理 + 停机语义单出口 + 子域提级）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 7 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **645 suites / 10,302 passed（9 skipped）**；admin-web **459 files / 3,603 passed / 23 skipped**；executor-node **79 suites / 2,177 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+- **控制面批量写（可量化）**：① `triggerDependentTasks` 的「闸门 `find` + 逐依赖兜底 `findOne` + 逐任务 claim `UPDATE`」改为 `DISTINCT ON (taskId)` 批读 + 单条 `UPDATE ... IN (...) RETURNING id`，**W=300 时 602 → 4 条语句**；② `deadLetterToSubscribers` 的逐订阅 `save` + `recordDeliveryFailure` 改为批量 insert + 一次聚合 `UPDATE`，**W=300 时 600 → 2**。三处不等价如实登记：批量 `UPDATE` 的理论死锁（PG 40P01 整批中止，旧实现逐行 autocommit 不会）、claim 提前量变化导致崩溃时最多 W 个 claim 等 10s 窗口过期（可重放）、死信 `createdAt` 同批相同。
+- **executor 停机语义单出口**：新建 `routes/execution-abort.ts` 承接「标记 / 树杀 / 归因」三件事（`abortExecution(entry, reason)` + 登记表 + 归因纯函数），`execute.ts` 只传 reason 与读结论；两种 reason 的行为表（`killed_by_request` 与 `executor_shutdown` 各自标记什么、杀什么、上报什么）固化进模块头注，行为逐条对齐、未发现不一致。`/app-start` 遇停机返回 **503 + `retryable:true`**（「执行器正在停机，应用未启动，请稍后重试」），其它失败仍 500，按错误类型分叉而非字符串匹配；桌面端 `normalizeControlResult` 目前只保留 `ok`/`error`、丢弃 `retryable`，本轮收益是文案语义，字段留给 UI 后续消费。
+- **web**：`AiAnalysisTab` 的 report/loading/error 提到 `pages/application-detail/useAppHealthAnalysis.ts`（依赖路由 `id`，`enabled = !!id && !notFound` 与 R6 四个子域读同一门控），序号守卫用既有 `utils/raceGuard` 落地；`AiAnalysisTab` 退化为纯渲染面。`ApplicationDetailPage` **1376 → 1363 行**（未重签基线——收紧 `maxLines` 会吃掉本轮腾出的余量，与目标相反）。
+- **集成修复（lead 亲自）**：`lint:api` 21 处（prettier 20 + 一个未使用导入 `MAX_DEPENDENCY_EXECUTION_SCAN`）、`check:atlas-counts` 的 executor-node/admin-web 测试文件数、桌面 bundle 摘要重打回填——三处均为并发 owner 产出在收口时的集成面，不改变各切片语义。
+
+**Round 7 未收口（Round 8 任务板）**
+- **控制面**：`AuditService.log` 无批量入口（69 个调用点里 3 处在循环里逐条 `save`；加 `logBatch` 会撞 `audit-append-only.spec` 的公开方法面白名单，需单独评审契约变更）。
+- **控制面**：批读闸看不到「同批兄弟刚落的 PENDING 行」⇒ 菱形依赖的下游已改回逐任务旧路径（仍 2W 条，只影响批内互依赖子集）。
+- **executor**：`execute.ts` 拆分（2124 非注释行、`prepareExecution` 953 行）。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 6 收口：中断路径收尾 + 守卫「把数据当代码」整族）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
