@@ -78,6 +78,8 @@ const VALUE_TYPE_T_KEYS: Record<string, string> = {
 
 // 常量化 queryKey：设置区 QueryKey 契约表只登记字面量根，这里避免新增无关契约面。
 const AGENT_TRIGGER_QUERY_KEY = ['agent-trigger-config'] as const;
+/** task-42：开关整块（cronEnabled/source/cron）的唯一真源是这份查询缓存。 */
+type AgentTriggerConfig = Awaited<ReturnType<typeof agentApi.getTriggerConfig>>;
 
 function valueTypeLabel(v: string, t: (k: string) => string): string {
   const key = VALUE_TYPE_T_KEYS[v];
@@ -950,8 +952,15 @@ function AiConfigTab() {
 
 // ─── Agent Trigger Section ────────────────────────────────────────────────────
 /**
- * 「定时环境巡检」开关。仅作为 ADMIN 的 `agent-trigger` Tab 挂载；
- * 写操作失败时把乐观更新回滚到点击前的值，避免视觉状态与后端不一致。
+ * 「定时环境巡检」开关。仅作为 ADMIN 的 `agent-trigger` Tab 挂载。
+ *
+ * task-42：改为**不做乐观更新，等 PUT 成功再改**，且整块只认一份真源（查询缓存）。
+ * `source`（中台配置 / 环境变量默认值）是**服务端事实**，写入前无法诚实预判；旧实现
+ * 的 onMutate 只翻本地 `cronEnabled`，在途窗口就成了「开关已动、来源仍是旧口径」的
+ * 半新半旧态，失败时也只能回滚这一个字段。现在 `cronEnabled` 也直接读缓存：失败零
+ * 写入（整块保持服务端旧值）；成功时先把 PUT 已确认的 `{cronEnabled, source:'database'}`
+ * 写回缓存（写成功即落库，来源必为中台配置），再由 invalidate 校正其余字段——一次
+ * 缓存写入同时更新开关/来源，不再有第二个本地副本。在途反馈由 Switch loading 承担。
  */
 export function AgentTriggerSection() {
   const { t } = useTranslation();
@@ -966,27 +975,22 @@ export function AgentTriggerSection() {
     queryFn: ({ signal }) => agentApi.getTriggerConfig(signal),
   });
 
-  const [cronEnabled, setCronEnabled] = useState<boolean | null>(null);
-  const configEnabled = config?.cronEnabled;
-  useEffect(() => {
-    if (typeof configEnabled === 'boolean') setCronEnabled(configEnabled);
-  }, [configEnabled]);
+  // 开关状态直接派生自查询缓存（唯一真源），不再维护本地副本。
+  const cronEnabled = config?.cronEnabled ?? null;
 
   const saveMut = useMutation({
     mutationFn: (next: boolean) => agentApi.saveTriggerConfig(next),
-    onMutate: (next: boolean) => {
-      const previous = cronEnabled;
-      setCronEnabled(next);
-      return { previous };
-    },
     onSuccess: (result) => {
-      setCronEnabled(result.cronEnabled);
+      // 写成功即已落库 ⇒ 来源必为「中台配置」；与 cronEnabled 同一笔缓存写入，
+      // 开关与来源文案不会出现半新半旧（其余字段由下面的 invalidate 校正）。
+      qc.setQueryData(AGENT_TRIGGER_QUERY_KEY, (prev: AgentTriggerConfig | undefined) =>
+        prev ? { ...prev, cronEnabled: result.cronEnabled, source: 'database' as const } : prev,
+      );
       message.success(t('sysSettings.agentTrigger.saved'));
       void qc.invalidateQueries({ queryKey: AGENT_TRIGGER_QUERY_KEY });
     },
-    onError: (err: unknown, _next: boolean, context: { previous: boolean | null } | undefined) => {
-      if (typeof context?.previous === 'boolean') setCronEnabled(context.previous);
-      else if (typeof configEnabled === 'boolean') setCronEnabled(configEnabled);
+    onError: (err: unknown) => {
+      // 无乐观写入 ⇒ 无需回滚：整块（开关/来源/cron 文案）保持服务端旧值。
       showApiError(err, t('sysSettings.agentTrigger.saveFail'));
     },
   });

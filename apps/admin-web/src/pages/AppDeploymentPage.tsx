@@ -14,6 +14,8 @@ import { Table,
   Input,
   theme } from 'antd';
 import RolloutModal, { InstallExecutorButton } from './app-deployments/RolloutModal';
+// task-42：页头运行数只统计当前页——徽标显式标注「本页」，分母用服务端 total。
+import DeploymentCountBadge from './app-deployments/DeploymentCountBadge';
 import { message } from '../utils/toast';
 import {
   RocketOutlined, StopOutlined, ReloadOutlined, PlusOutlined,
@@ -820,11 +822,7 @@ export default function AppDeploymentPage({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
         <Space>
           <Text strong>{t('appDeploy.title')}</Text>
-          {deployments.length > 0 && (
-            <Tag color="blue">
-              {t('appDeploy.metric.runningTotal', { running: deployments.filter(d => d.status === 'running').length, total: deployments.length })}
-            </Tag>
-          )}
+          {total > 0 && <DeploymentCountBadge running={deployments.filter((d) => d.status === 'running').length} total={total} />}
         </Space>
         <Space>
           <Button icon={<ReloadOutlined />} onClick={fetchAll}>{t('appDeploy.action.refresh')}</Button>

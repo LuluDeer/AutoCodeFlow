@@ -45,7 +45,7 @@ export default {
   'appDeploy.field.applyExecutorIdHint': '可在上方列表选择，或直接输入设备属主提供的执行器 ID。',
   'appDeploy.field.selectExecutor': '选择执行器',
   'appDeploy.loadError': '部署列表加载失败',
-  'appDeploy.metric.runningTotal': '{{running}} 运行中 / {{total}} 共计',
+  'appDeploy.metric.runningTotal': '本页 {{running}} 运行中 / 共 {{total}} 条部署',
   'appDeploy.modal.applyTitle': '申请部署到他人设备',
   'appDeploy.modal.create': '新建部署',
   'appDeploy.modal.smartScheduling': '智能调度：留空则自动选择负载最低的执行器',

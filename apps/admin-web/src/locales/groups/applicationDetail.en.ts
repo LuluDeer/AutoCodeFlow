@@ -45,7 +45,7 @@ export default {
   'appDeploy.field.applyExecutorIdHint': 'Pick from the list above, or paste the executor ID provided by the device owner.',
   'appDeploy.field.selectExecutor': 'Select executor',
   'appDeploy.loadError': 'Failed to load the deployment list',
-  'appDeploy.metric.runningTotal': '{{running}} running / {{total}} total',
+  'appDeploy.metric.runningTotal': '{{running}} running on this page / {{total}} deployments total',
   'appDeploy.modal.applyTitle': 'Request deploy to another device',
   'appDeploy.modal.create': 'New deployment',
   'appDeploy.modal.smartScheduling': 'Smart scheduling: leave blank to auto-select the least-loaded executor',
