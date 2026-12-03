@@ -2399,6 +2399,23 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R13 新增。为什么必须读源码：这条守卫守的是「extract(epoch from <naive>) 与会话时区无关」这一**隐式契约**——真 PG 实测已把它钉成事实（三种会话时区结果相同，而 ::timestamptz 强转会差 ±8h/±5h），但契约一旦被改写成 timestamptz，行为会**静默**错位（UTC 主机上偏移为 0，缺陷隐形）。运行时断言只能证明「当前行为对」，证明不了「写法还是那个写法」，所以需要源码面。脆弱度已实测：prettier 折行、表达式拆多行都不会误报；等价改写 date_part('epoch', …) 会误报（有意取舍，已在 spec 头注登记）。"
+    },
+    {
+      "id": "STC-140",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/transition-property-guard.test.ts",
+      "specLine": 123,
+      "needle": "const baseRuleCount = countRules(readFileSync(BASE_CSS, 'utf-8'), BASE_CSS);",
+      "reads": [
+        "apps/admin-web/src/styles/acf-base.css",
+        "apps/admin-web/src/styles/"
+      ],
+      "asserts": "用 postcss 扫 src/styles/*.css 断言「设了 transition-duration/timing-function/delay 的规则必须同时设 transition-property」；结构红：acf-base 缺失 / 规则数 ≤10 / 总规则数 ≤1000",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R15 新增，对应真机 P0：acf-base.css 的 * 规则只设 transition-duration 不设 transition-property ⇒ 默认 all 把 left/top/inset 也过渡 ⇒ rc-trigger 同帧读到旧位置、所有 antd 弹层被钉在 inset:-8000px（1280 与 375 各 8/8 复现）。为什么必须读 CSS 源码文本：这是一条**静态样式契约**，运行时计算样式只能证明「当前这几条规则对」，证明不了「有没有新规则又只写 duration」——而新增一条裸 duration 的规则正是最可能的回归形态。判据用 postcss 真解析（不是正则），支持多行规则与 @media；豁免仅限 0/0.001ms 的关动效规则（prefers-reduced-motion）。"
     }
   ],
   "discipline": [
