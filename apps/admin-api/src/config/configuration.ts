@@ -1,6 +1,7 @@
 import { parseAllowedOrigins } from "../common/utils/cors-origin.util";
 import { buildPgSessionTimezoneOption } from "../common/utils/pg-session-timezone.util";
 import { resolveRequestTimeoutMs } from "../common/utils/artifact-upload-timeout-contract.util";
+import { EXECUTOR_PULL_WAIT_DEFAULT_MS } from "../common/utils/executor-pull-wait-contract.util";
 
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
@@ -437,7 +438,13 @@ export default () => ({
     // ARCH-32（ADR-015）：pull 派发长轮询参数。wait = /executors/pull 服务端
     // 等待窗口（须 < 反代 60s 读超时）；ttl = 队列载荷过期丢弃阈值（执行器
     // 长期不拉取时由既有 stale sweep 收敛执行行，队列只负责卫生丢弃）。
-    pullWaitMs: parseInt(process.env.EXECUTOR_PULL_WAIT_MS || "25000", 10),
+    // R17/task-67：默认值收敛到 executor-pull-wait-contract.util 的唯一来源，
+    // 与 Joi default 不再各写一份字面量（跨端关系断言读同一常量）。
+    pullWaitMs: parseInt(
+      process.env.EXECUTOR_PULL_WAIT_MS ||
+        String(EXECUTOR_PULL_WAIT_DEFAULT_MS),
+      10,
+    ),
     pullTtlMs: parseInt(process.env.EXECUTOR_PULL_TTL_MS || "900000", 10),
     // ARCH-33（ADR-016）：控制面命令队列的载荷过期阈值。默认 30min，**刻意
     // 长于任务载荷**（15min）：丢任务的后果是执行行卡住、由既有 stale sweep

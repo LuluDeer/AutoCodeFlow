@@ -24,6 +24,7 @@ import { Repository } from "typeorm";
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
 import { AppError } from "../../common/errors/app-error";
+import { EXECUTOR_PULL_WAIT_HARD_CAP_MS } from "../../common/utils/executor-pull-wait-contract.util";
 import { Request, Response } from "express";
 import { existsSync, readFileSync } from "fs";
 import { createHash } from "crypto";
@@ -170,8 +171,12 @@ import {
  * 55s 与 dto/executor-pull.dto.ts `waitMs` 的 Swagger 承诺（「上限 55s」）及
  * sop-collab 控制器的 POLL_MAX_WAIT_MS=25s 同一纪律：服务端阻塞窗口必须 <
  * 反代读超时。Math.min 三钳：min(请求值, 配置值, 55s)。
+ *
+ * R17/task-67：硬帽本体收敛到 `executor-pull-wait-contract.util` 的唯一来源
+ * `EXECUTOR_PULL_WAIT_HARD_CAP_MS`（Joi max / 控制器钳位 / 跨端断言同一常量）；
+ * 这里保留别名只为不改变本文件既有读法。
  */
-const PULL_WAIT_HARD_CAP_MS = 55_000;
+const PULL_WAIT_HARD_CAP_MS = EXECUTOR_PULL_WAIT_HARD_CAP_MS;
 
 /**
  * PULL-THROTTLE（2026-12-01，承接 executor-python pull 吞吐优化）：pull 路由的

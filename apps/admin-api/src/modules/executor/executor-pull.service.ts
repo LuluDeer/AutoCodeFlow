@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
 import { randomUUID } from "node:crypto";
 import { EVENT_SCHEMA_VERSION } from "../../common/events/domain-events";
+import { EXECUTOR_PULL_POLL_INTERVAL_MS } from "../../common/utils/executor-pull-wait-contract.util";
 
 /**
  * ARCH-32（ADR-015）：pull 模式派发队列。
@@ -42,8 +43,10 @@ export class ExecutorPullService {
   private readonly logger = new Logger(ExecutorPullService.name);
   private client: Redis | null = null;
 
-  /** 拉取循环的轮询间隔（RPOP 无 Blocking 语义，避免占用长连接）。 */
-  private static readonly POLL_INTERVAL_MS = 500;
+  /** 拉取循环的轮询间隔（RPOP 无 Blocking 语义，避免占用长连接）。
+   *  R17/task-67：值收敛到 `executor-pull-wait-contract.util` 的唯一来源——
+   *  它同时是客户端超时下界的组成部分（hold + 500ms + 网络余量）。 */
+  private static readonly POLL_INTERVAL_MS = EXECUTOR_PULL_POLL_INTERVAL_MS;
 
   /**
    * 单次长轮询最多带回的命令数。app-uninstall 的扇出（stop×N + uninstall）

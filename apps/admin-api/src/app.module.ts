@@ -16,6 +16,10 @@ import * as Joi from "joi";
 import configuration, {
   buildTypeOrmDataSourceOptions,
 } from "./config/configuration";
+import {
+  EXECUTOR_PULL_WAIT_DEFAULT_MS,
+  EXECUTOR_PULL_WAIT_HARD_CAP_MS,
+} from "./common/utils/executor-pull-wait-contract.util";
 // R04（2026-11-05）：自检 hermeticity 开关——`SELFTEST_SKIP_ENV_FILE=1` 时不读 `.env`。
 // 默认关闭 ⇒ 生产 / CI / compose 行为逐字节不变（详见该文件头注与 PLAYBOOK §7.4）。
 import {
@@ -131,11 +135,13 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
           .pattern(/^\d{1,9}(\.\d{1,9}){0,3}$/),
         // ARCH-32: pull 派发长轮询参数（configuration.ts executor 节消费）。
         // wait 上限 55s —— 须低于反代/网关通用 60s 读超时（SSE 专用位置除外）。
+        // R17/task-67：默认值与硬帽取自 executor-pull-wait-contract.util 的
+        // 唯一来源，避免 Joi/configuration/controller 三处字面量各自漂移。
         EXECUTOR_PULL_WAIT_MS: Joi.number()
           .integer()
           .min(0)
-          .max(55000)
-          .default(25000),
+          .max(EXECUTOR_PULL_WAIT_HARD_CAP_MS)
+          .default(EXECUTOR_PULL_WAIT_DEFAULT_MS),
         EXECUTOR_PULL_TTL_MS: Joi.number().integer().min(1000).default(900000),
         // ARCH-33（ADR-016）：控制面命令队列的载荷过期阈值
         // （configuration.ts executor.cmdTtlMs 消费）。默认 30min，**长于**
