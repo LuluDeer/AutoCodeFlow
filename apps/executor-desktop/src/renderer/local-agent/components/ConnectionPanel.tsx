@@ -311,10 +311,15 @@ export default function ConnectionPanel({
       // 文案键由 controlNoticeKey 统一裁决（纯函数，selftest 直接驱动）：
       // retryable = 执行器正在停机（503）⇒「稍后重试」，刻意**不做自动重试**。
       const noticeKey = controlNoticeKey(action, result);
-      setAppsNotice(noticeKey === 'connection.localApps.controlRetryLater'
+      const noticeText = noticeKey === 'connection.localApps.controlRetryLater'
         ? tConn(noticeKey)
-        : tConn(noticeKey, result.ok ? (app.appName ?? app.appId) : (result.error ?? 'unknown')));
+        : tConn(noticeKey, result.ok ? (app.appName ?? app.appId) : (result.error ?? 'unknown'));
+      // 顺序不可换：refreshLocalApps() 开头就 setAppsNotice(null)（刷新按钮的
+      // 语义是「清掉旧提示」）。先设提示再刷新会在同一 tick 里被清成 null——
+      // 真机实测「执行器正在停机，请稍后重试」一次都没渲染出来（Round 10
+      // local-app-retryable e2e 发现）。所以必须**先刷新列表，再落提示**。
       await refreshLocalApps();
+      setAppsNotice(noticeText);
     } catch (err) {
       setAppsNotice(tConn('connection.localApps.controlFailed', errText(err, 'unknown')));
     } finally {

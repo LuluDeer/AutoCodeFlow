@@ -1447,6 +1447,14 @@ jobs:
         run: |
           node scripts/check-desktop-selftests-wired.mjs --selftest
           node scripts/check-desktop-selftests-wired.mjs
+      # R10 · task-43：桌面端此前**没有独立 i18n 守卫**——admin-web 的
+      # scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行；口径只靠
+      # texts-connect.ts 键位成对 + 手写 selftest 断言，漏 en 不会被发现（9 张表 395 键
+      # 全靠人眼）。判据：zh/en 键集合相等 / 9 个取值函数的静态引用键都存在 /
+      # 占位符下标两侧同集合 / 跨文件不重复 / 反永真下界。自检含「判据自身反证」。
+      # 单独一步而不是塞进 test:main：它要能独立红、独立归因。
+      - name: Desktop i18n key parity guard
+        run: npm run check:desktop-i18n-keys
       # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
       # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
       # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测
