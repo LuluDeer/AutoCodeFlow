@@ -115,6 +115,7 @@
 | [audit/dev-supervisor-fix-2026-12-03.md](audit/dev-supervisor-fix-2026-12-03.md) | **`make dev` 监工修复（2026-12-03）**：`wait -n` → bash 3.2 兼容的 `kill -0` 轮询 + 进程组回收；含 12 条 selftest（`npm run test:dev-supervisor`）与残留后续项 |
 | [audit/dev-proxy-origin-fix-2026-12-03.md](audit/dev-proxy-origin-fix-2026-12-03.md) | **dev 代理 Origin 改写 / 本地 CORS 漂移修复（2026-12-03）**：默认配置下浏览器登录 POST 403 的根因与修复实测 |
 | [audit/executor-abort-r6-task-27.md](audit/executor-abort-r6-task-27.md) | **执行器中断路径收口（R6 / task-27）**：`runProcess` 的 abort 闸、`startApp` 的 spawn 窗口与「登记表有、进程没起」不一致，含真实子进程反证与语义取舍 |
+| [audit/round8-real-pg-verification.md](audit/round8-real-pg-verification.md) | **真 PG 集成验证（R8 / task-34）**：三处批量写的语句数、并发 claim 的行锁语义、`DISTINCT ON` 与逐行实现的等价、PG 绑定参数上限 65536 的实测（独立 schema + 行触发器计数） |
 | [ui-audit/FINAL.md](ui-audit/FINAL.md) | **全中台 UI 审计 · 收口报告（2026-12-01）**：最终验收数字（296/296 浏览器审计行、前端单测、tsc、i18n、体量棘轮）与未达标项 |
 | [ui-audit/summary.md](ui-audit/summary.md) | 全中台 UI 审计 · 浏览器审计摘要（37 页 × 4 视口 × 2 主题 = 296 次访问；逐判定项失败行计数与明细） |
 | [VERIFY-MATRIX.md](VERIFY-MATRIX.md) | 真机验证矩阵（按变更类型必跑） |
