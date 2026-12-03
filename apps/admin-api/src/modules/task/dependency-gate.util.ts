@@ -96,6 +96,23 @@ export interface DependencyGateLogger {
   warn(message: string): void;
 }
 
+/**
+ * R10 · task-36②：**兜底**日志面——分批永不静默。
+ *
+ * 背景：R9 把 `allDepIds` 改成 2 万/条的分批，并约定「每次分批打一条 warn」。
+ * 但类型上 `options.logger` 是**可选**的，新调用方漏传就退化成「静默分批」：
+ * 语义恒等（分片结果合并 = 整批一次查），日志面上却与「静默截断」不可区分，
+ * 违反仓库「不许静默降级」的纪律。
+ *
+ * 本默认实现把「漏传」从「静默」变成「console 可见」；生产入口
+ * `resolveDependencyFanoutBatch` 的 `logger` 字段已改为**必填**（Nest Logger），
+ * 类型层直接拦住新调用方。两者叠加：类型上漏传编译不过，运行期即使绕过类型
+ * （纯 JS 调用方 / `as any`）也仍有一行 warn 落到 console。
+ */
+export const DEFAULT_DEPENDENCY_GATE_LOGGER: DependencyGateLogger = {
+  warn: (message: string): void => console.warn(message),
+};
+
 export interface DependencySatisfactionOptions {
   /**
    * G6 失败边：true 时，依赖的最新执行若是**失败终态**
@@ -109,7 +126,11 @@ export interface DependencySatisfactionOptions {
   /**
    * R9 · task-36：分批日志面。**只有批读路径**（`areDependenciesSatisfiedBatch`）
    * 在触发分批时用它 warn；单任务路径恒不分批（它按依赖逐个兜底，没有大数组）。
-   * 不传 = 不记日志（单测/内存替身路径），行为与引入分批前一致。
+   *
+   * R10 · task-36②：不传不再是「不记日志」——回落
+   * `DEFAULT_DEPENDENCY_GATE_LOGGER`（console.warn）。生产入口
+   * `resolveDependencyFanoutBatch` 的 `logger` 已是**必填**，正常装配不会走到兜底；
+   * 兜底只为「绕过类型的调用方 / 内存替身单测」保留可见性。
    */
   logger?: DependencyGateLogger;
 
@@ -237,7 +258,8 @@ export async function areDependenciesSatisfiedBatch(
     chunks.push(ids.slice(i, i + chunkSize));
   }
   if (chunks.length > 1) {
-    options.logger?.warn(
+    // R10 · task-36②：`logger` 可缺省，但缺省时走 console 兜底（永不静默）。
+    (options.logger ?? DEFAULT_DEPENDENCY_GATE_LOGGER).warn(
       `R9 dependency gate: ${ids.length} distinct dependency ids across ${tasks.length} downstream task(s) exceed ${chunkSize} per statement — issuing ${chunks.length} batched DISTINCT ON queries (semantics unchanged, per-chunk results merged)`,
     );
   }

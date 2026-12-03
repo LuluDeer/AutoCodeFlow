@@ -243,104 +243,186 @@ describe("Round 9 ② 菱形 A → (B, C) → D：同批次 B、C 都完成才�
     expect(dRows[0].status).toBe(ExecutionStatus.PENDING);
   });
 
-  it("实测 Round 7 已知限制：批读闸的快照看不到同批兄弟刚落的 PENDING 行", async () => {
-    // 形态：A → (B, C)，且 **C 也依赖 B**（C 是同批里的「兄弟依赖」下游）。
-    // 这正是 Round 7 登记的「菱形兄弟依赖」：实现用 `siblingIds` 把 C 排除在
-    // **批量闸/批量 claim** 之外，交给调用方逐任务处理。但「排除」只解决了
-    // 「批读闸用一个触发前快照判 C」这一半——逐任务分支读的是**当时的**新快照，
-    // 于是 C 的结论取决于「B 的 PENDING 行是否已经落地」，即取决于遍历顺序。
-    //
-    // 本用例把两件事分开测：
-    //   ① **确定性**：同一份数据，B 的 PENDING 行落地前后，闸对 C 的结论翻转
-    //      （这就是「快照看不到刚落的行」的直接证据）；
-    //   ② **实际行为**：端到端重复 K 次，测出「同一拍里 C 被触发」的次数——
-    //      这是该限制**未被 sibling 排除消除**的那一半，如实登记为残余风险。
-    const { a, b, c } = await seedUpstreamWithTwoDownstreams("sibling");
-    // B 有一条**旧的成功执行**（快照里会读到它）。
-    const oldB = await seedExecution({
+  it("批读闸快照证据（Round 9 保留）：B 本轮 PENDING 行落地前后，同一份数据判 C 的结论翻转", async () => {
+    // 为什么 sibling 不能直接进批读闸：批读只有一个「触发前」快照，看不到本拍
+    // 刚落的行为。本用例保留这条证据——Round 10 的修法不是改闸，而是把二次判定
+    // 的**时机**钉在「该兄弟已经 trigger 之后」。
+    const { a, b, c } = await seedUpstreamWithTwoDownstreams("snapshot");
+    await seedExecution({
       taskId: b,
       status: ExecutionStatus.SUCCESS,
       ageSeconds: 3600,
     });
-    // C 依赖 A 和 B。
     await setDependencies(c, { A: a, B: b });
-
     const execRepo = db.getRepository(TaskExecution);
-    const taskRepo = db.getRepository(Task);
-    // ①-a：B 还没有「这一轮」的行 ⇒ 闸看到的是 1 小时前那条 SUCCESS ⇒ 判满足。
+    // ①-a：B 没有「这一轮」的行 ⇒ 闸看到 1 小时前那条 SUCCESS ⇒ 判满足。
     const before = await areDependenciesSatisfiedBatch(execRepo, [
       { id: c, dependencies: { A: a, B: b }, acceptFailure: false },
     ]);
     expect(before.get(c)).toBe(true);
-
     // ①-b：B 这一轮的 PENDING 行落地后 ⇒ 同一份数据，闸判不满足。
-    const pendingB = await seedExecution({
+    await seedExecution({
       taskId: b,
       status: ExecutionStatus.PENDING,
-      ageSeconds: -1, // 比旧 SUCCESS 新
+      ageSeconds: -1,
     });
     const after = await areDependenciesSatisfiedBatch(execRepo, [
       { id: c, dependencies: { A: a, B: b }, acceptFailure: false },
     ]);
     expect(after.get(c)).toBe(false);
+  });
 
-    // ② sibling 分类本身是正确的（C 被排除在批量路径之外，零语句）。
-    const classification = await resolveDependencyFanoutBatch({
-      taskRepo,
-      execRepo,
-      tasks: [
+  it("R10 两序一致：同一份数据，B 先 / C 先 ⇒ 都只派 B（C 等 B 完成），结论不随行序变化", async () => {
+    // Round 9 的确定性对照表在这里升级成「两序都必须正确」：
+    // 同一份数据（A 完成、B 有上一轮 SUCCESS、C 依赖 A 与 B），分别把候选行序
+    // 排成 [B, C] 与 [C, B]（= 修复前「B 先 / C 先」两种行序），断言：
+    //   · `orderedIds` 两序都是 [B, C]（拓扑序与行序无关）；
+    //   · 实际派发集合两序都是 {B}（C 必须等 B 完成，不能拿 B 上一轮 SUCCESS）。
+    // Round 9 里「C 先」会派 C —— 这正是本轮修掉的「提前一拍」。
+    const results: Array<{ inputOrder: string[]; dispatched: string[] }> = [];
+    for (const variant of ["bFirst", "cFirst"] as const) {
+      const { a, b, c } = await seedUpstreamWithTwoDownstreams(
+        `two-${variant}`,
+      );
+      await seedExecution({
+        taskId: b,
+        status: ExecutionStatus.SUCCESS,
+        ageSeconds: 3600,
+      });
+      await setDependencies(c, { A: a, B: b });
+      const execRepo = db.getRepository(TaskExecution);
+      const taskRepo = db.getRepository(Task);
+      const baseTasks = [
         { id: b, dependencies: { A: a }, acceptFailure: false },
         { id: c, dependencies: { A: a, B: b }, acceptFailure: false },
-      ],
-      windowMs: 10_000,
-    });
-    expect([...classification.siblingIds]).toEqual([c]);
-    // 批量路径只判 B（C 由调用方逐任务处理）。
-    expect([...classification.gatePassed.keys()]).toEqual([b]);
-    expect(classification.claims.claimedIds.has(c)).toBe(false);
-    // 清理上面分类调用留下的 claim（它把 B 的 lastTriggerTime 写掉了，
-    // 会挡住下面端到端用例在 10s 窗口内的 claim）。
-    await db.query(
-      `UPDATE tasks SET "lastTriggerTime" = NULL WHERE id = ANY($1::uuid[])`,
-      [[b, c]],
-    );
-    // 同时清掉刚为 ①-b 造的 PENDING 行，让端到端从干净状态开始。
-    await db.query(`DELETE FROM task_executions WHERE id = $1`, [pendingB]);
-    expect(oldB).toBeTruthy();
+      ];
+      // `cFirst` 刻意把 C 放在候选数组前面（= 修复前 candidateTasks 行序不利的那一序）。
+      const input =
+        variant === "bFirst" ? baseTasks : [baseTasks[1], baseTasks[0]];
+      const batch = await resolveDependencyFanoutBatch({
+        taskRepo,
+        execRepo,
+        tasks: input,
+        windowMs: 10_000,
+        logger: { warn: () => undefined },
+      });
+      // ① 派发序与行序无关（这就是修复本体）。
+      expect(batch.orderedIds).toEqual([b, c]);
+      // ② 按真实出口逐任务派发；被派发者用**生产 trigger** 落 PENDING 行
+      //    （与 triggerDependentTasks 循环体同义）。
+      const harness = buildService();
+      const byId = new Map(input.map((task) => [task.id, task]));
+      const dispatched: string[] = [];
+      for (const taskId of batch.orderedIds) {
+        const claimedAt = await resolveDependencyClaimForTask({
+          task: byId.get(taskId),
+          batch,
+          taskRepo,
+          execRepo,
+          windowMs: 10_000,
+        });
+        if (!claimedAt) continue;
+        dispatched.push(taskId === b ? "B" : "C");
+        await harness.service.trigger(taskId, {}, undefined, "dependency");
+      }
+      results.push({
+        inputOrder: input.map((t) => (t.id === b ? "B" : "C")),
+        dispatched,
+      });
+    }
+    // 两序结论**逐字相同**：都只派 B；C 在两序里都不派。
+    expect(results).toEqual([
+      { inputOrder: ["B", "C"], dispatched: ["B"] },
+      { inputOrder: ["C", "B"], dispatched: ["B"] },
+    ]);
+  });
 
-    // ② 端到端实测（**确定性**，不靠遍历顺序）：同一份数据，按两种处理顺序各跑一次。
-    //    `resolveDependencyClaimForTask` 是扇出循环里逐任务分支的**唯一出口**
-    //    （sibling 走它），所以直接驱动它就是驱动真实代码路径。
-    const claimCtx = {
-      taskRepo,
-      execRepo,
-      windowMs: 10_000,
-      task: { id: c, dependencies: { A: a, B: b }, acceptFailure: false },
-      batch: classification,
+  it("两个都完成后才派：A 完成那一拍 C 不派；B 完成后的回调才派 C", async () => {
+    const { a, execA, b, c } =
+      await seedUpstreamWithTwoDownstreams("diamond10");
+    await seedExecution({
+      taskId: b,
+      status: ExecutionStatus.SUCCESS,
+      ageSeconds: 3600,
+    });
+    await setDependencies(c, { A: a, B: b });
+
+    // ── 第一拍：A 完成 ⇒ 只派 B（C 等 B 本轮完成，不拿上一轮 SUCCESS）──
+    const h1 = buildService();
+    await fanout(h1.service, a, execA);
+    expect(h1.triggerCalls.map((x) => x.taskId)).toEqual([b]);
+    expect(await executionsOf(c)).toEqual([]);
+
+    // ── 第二拍：B 完成 ⇒ C 由 B 的完成回调派发 ──
+    // 注意取**最后一行**：B 在本用例里刻意带着一条 1 小时前的旧 SUCCESS（上一轮），
+    // `executionsOf` 按 createdAt 升序返回，[0] 是那条旧行。
+    const bRows = await executionsOf(b);
+    const execB = bRows[bRows.length - 1].id;
+    await db.query(
+      `UPDATE task_executions SET status='success', "endTime"=now() WHERE id=$1`,
+      [execB],
+    );
+    const h2 = buildService();
+    await fanout(h2.service, b, execB);
+    expect(h2.triggerCalls.map((x) => x.taskId)).toEqual([c]);
+    const cRows = await executionsOf(c);
+    expect(cRows).toHaveLength(1);
+    expect(cRows[0].status).toBe(ExecutionStatus.PENDING);
+  });
+
+  it("反证：还原修复（按传入行序派发，不用 orderedIds）⇒ 「两序一致」用例红，且稳定红", async () => {
+    // 这一条证明上一条不是空断言。它把派发循环换回**修复前的形态**——直接遍历
+    // `tasks`（= `candidateTasks` 的行序），完全确定性，不靠 1/6 概率。
+    const runPreFix = async (variant: "bFirst" | "cFirst") => {
+      const { a, b, c } = await seedUpstreamWithTwoDownstreams(
+        `revert-${variant}`,
+      );
+      await seedExecution({
+        taskId: b,
+        status: ExecutionStatus.SUCCESS,
+        ageSeconds: 3600,
+      });
+      await setDependencies(c, { A: a, B: b });
+      const execRepo = db.getRepository(TaskExecution);
+      const taskRepo = db.getRepository(Task);
+      const bTask = { id: b, dependencies: { A: a }, acceptFailure: false };
+      const cTask = {
+        id: c,
+        dependencies: { A: a, B: b },
+        acceptFailure: false,
+      };
+      const input = variant === "bFirst" ? [bTask, cTask] : [cTask, bTask];
+      const batch = await resolveDependencyFanoutBatch({
+        taskRepo,
+        execRepo,
+        tasks: input,
+        windowMs: 10_000,
+        logger: { warn: () => undefined },
+      });
+      const harness = buildService();
+      const dispatched: string[] = [];
+      // ⚠️ 修复前的循环：`for (const task of dependentTasks)`。
+      for (const task of input) {
+        const claimedAt = await resolveDependencyClaimForTask({
+          task,
+          batch,
+          taskRepo,
+          execRepo,
+          windowMs: 10_000,
+        });
+        if (!claimedAt) continue;
+        dispatched.push(task.id === b ? "B" : "C");
+        await harness.service.trigger(task.id, {}, undefined, "dependency");
+      }
+      return dispatched;
     };
 
-    // ②-a「B 先」：先让 B 这一轮落 PENDING 行（= 生产 trigger 的效果），再判 C。
-    const pendingRowId = await seedExecution({
-      taskId: b,
-      status: ExecutionStatus.PENDING,
-      ageSeconds: -1,
-    });
-    const bFirst = await resolveDependencyClaimForTask(claimCtx);
-    expect(bFirst).toBeNull(); // C 被挡住 —— 正确的 DAG 语义
-
-    // ②-b「C 先」：只删掉**这一轮**那条 PENDING 行（B 的旧 SUCCESS 必须留着，
-    // 那正是「上一轮的成功」），再判 C。
-    await db.query(`DELETE FROM task_executions WHERE id = $1`, [pendingRowId]);
-    const cFirst = await resolveDependencyClaimForTask(claimCtx);
-    // C 被判可派 —— 这就是限制：它看到的是 B **上一轮**的 SUCCESS，
-    // 而不是「本轮 B 还没跑」。两种顺序的结论相反 ⇒ 结果取决于候选扫描的
-    // 行序（`candidateTasks` 查询无 ORDER BY）。如实登记为残余风险。
-    expect(cFirst).not.toBeNull();
-    // 清理 claim，避免影响后续用例的 10s 窗口。
-    await db.query(
-      `UPDATE tasks SET "lastTriggerTime" = NULL WHERE id = ANY($1::uuid[])`,
-      [[b, c]],
-    );
+    const bFirst = await runPreFix("bFirst");
+    const cFirst = await runPreFix("cFirst");
+    // 修复前：两序结论**相反**——「B 先」只派 B（正确），「C 先」把 C 提前一拍派发。
+    expect(bFirst).toEqual(["B"]);
+    expect(cFirst[0]).toBe("C");
+    expect(bFirst).not.toEqual(cFirst);
   });
 
   it("反证：去掉 sibling 排除（把 C 直接丢给批量闸）⇒ 旧 SUCCESS 快照判它可触发", async () => {
@@ -568,8 +650,12 @@ describe("Round 9 ④ allDepIds 无上限：规模实测 + 分批（2 万/条）
         dependencies: { p: pendingDep },
       },
     ];
+    // R10 · task-36②：这里显式传 logger——`logger` 缺省时的 console 兜底由
+    // `batch-write-param-cap.spec.ts` 的「分批不可静默」describe 单测钉住；
+    // e2e 输出保持干净（否则每次 9 万 id 的分批都会打一行 console.warn）。
     const chunked = await areDependenciesSatisfiedBatch(execRepo, mixed, {
       chunkSize: 20_000,
+      logger: { warn: () => undefined },
     });
     const unchunked = await areDependenciesSatisfiedBatch(execRepo, mixed, {
       chunkSize: 90_000,

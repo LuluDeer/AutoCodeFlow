@@ -317,3 +317,120 @@ describe("Round 7 · task-31 ① claim 竞争：两批并发，每行只允许�
     expect(triggers).toHaveLength(3);
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════════
+/**
+ * R10 · task-36①：**修复「同拍兄弟提前一拍」没有新增任何语句**。
+ *
+ * 修法不是「再加一条复查查询」，而是把已有的二次判定**挪到正确时机**：派发序改成
+ * `orderedIds`（批内拓扑序，依赖先于被依赖者）。排序是纯内存操作（Kahn），
+ * 因此语句数与 R9 **逐项相同**：
+ *
+ * | 形态 | R6（逐任务） | R9（批读+批 claim） | R10（本修） |
+ * |---|---|---|---|
+ * | W=0（无下游） | 1 | 1 | **1** |
+ * | W=1 | 4 | 4 | **4** |
+ * | W=2 | 6 | 4 | **4** |
+ * | W=300 | 602 | 4 | **4** |
+ * | W=2 且含 1 个批内兄弟 | 6 | 6 | **6**（兄弟仍 2 条：闸 + claim） |
+ *
+ * 关键点：**没有**退化成 Round 7 之前的逐任务 N+1——非兄弟任务恒走批量路径
+ * （1 闸 + 1 claim），只有「依赖了本批另一个下游」的那一小撮才逐条二次判定，
+ * 且它们的条数由 sibling 数决定、与总宽度 W 无关。
+ */
+describe("R10 · task-36① 兄弟修复的语句数：与 R9 逐项相同（零新增查询）", () => {
+  /** 造「W 个下游，其中 1 个是兄弟（依赖本批另一个下游）」的候选集。 */
+  const makeSiblingShape = (w: number): Task[] => {
+    const list: Task[] = [];
+    for (let i = 0; i < w; i += 1) {
+      list.push({
+        id: `t-down-${i}`,
+        name: `down-${i}`,
+        // 最后一个额外依赖 t-down-0 ⇒ 它是兄弟；其余只依赖批外上游。
+        dependencies:
+          i === w - 1 && w >= 2
+            ? { up: "up-1", peer: "t-down-0" }
+            : { up: "up-1" },
+        params: {},
+        runOnUpstreamFailure: false,
+      } as unknown as Task);
+    }
+    return list;
+  };
+
+  const cases: Array<{
+    w: number;
+    statements: number;
+    gate: number;
+    claim: number;
+  }> = [
+    // W=0 无下游：只有候选扫描（本用例最小宽度取 1，W=0 见上一个 describe）。
+    { w: 1, statements: 4, gate: 1, claim: 1 },
+    // W=2 且含 1 个兄弟：固定 2 + 批闸 1 + 批 claim 1 + 兄弟 2 = 6（与 R9 相同）。
+    { w: 2, statements: 6, gate: 2, claim: 2 },
+    // W=300 且含 1 个兄弟：固定 2 + 1 + 1 + 2 = 6（**不随宽度增长**）。
+    // 反证：退化成逐任务 ⇒ 2 + 300 + 300 = 602。
+    { w: 300, statements: 6, gate: 2, claim: 2 },
+  ];
+
+  for (const c of cases) {
+    it(`W=${c.w}（含 1 个批内兄弟）⇒ ${c.statements} 条语句（R9 相同；R6 逐任务是 ${c.w === 1 ? 4 : c.w === 2 ? 6 : 602}）`, async () => {
+      const counters: Counters = { statements: 0, gate: 0, claim: 0 };
+      const { service } = makeService({
+        candidates: makeSiblingShape(c.w),
+        // 所有依赖（含批内兄弟）都有 SUCCESS ⇒ 兄弟的二次判定也会通过并 claim。
+        latestRows: [
+          { taskId: "up-1", status: ExecutionStatus.SUCCESS },
+          { taskId: "t-down-0", status: ExecutionStatus.SUCCESS },
+        ],
+        counters,
+      });
+      await run(service);
+      expect(counters).toEqual({
+        statements: c.statements,
+        gate: c.gate,
+        claim: c.claim,
+      });
+    });
+  }
+
+  it("派发序是纯内存计算：`orderedIds` 在 W=300 上不产生任何语句", async () => {
+    const counters: Counters = { statements: 0, gate: 0, claim: 0 };
+    const { service } = makeService({
+      candidates: makeSiblingShape(300),
+      latestRows: [
+        { taskId: "up-1", status: ExecutionStatus.SUCCESS },
+        { taskId: "t-down-0", status: ExecutionStatus.SUCCESS },
+      ],
+      counters,
+    });
+    await run(service);
+    // 与上一条用例逐字相同 ⇒ 排序零成本。
+    expect(counters).toEqual({ statements: 6, gate: 2, claim: 2 });
+    // 且确实派发了（不是「因为都没通过所以语句少」）：300 个下游全触发。
+    expect((service.trigger as jest.Mock).mock.calls).toHaveLength(300);
+  });
+
+  it("反证：兄弟不排除（丢给批量闸）⇒ 4 条语句但**结论错**（用上一轮 SUCCESS 判可派）", async () => {
+    // 「语句更少」不等于「更对」。把兄弟直接丢进批量闸只有 4 条语句，但批读快照
+    // 看到的是兄弟的**上一轮** SUCCESS ⇒ 判它可派（Round 9 登记的错误方向）。
+    // 所以本修法**保留** sibling 排除 + 二次判定（6 条），不为省 2 条语句牺牲正确性。
+    const counters: Counters = { statements: 0, gate: 0, claim: 0 };
+    const execRepo = makeExecRepo(counters, [
+      { taskId: "up-1", status: ExecutionStatus.SUCCESS },
+      { taskId: "t-down-0", status: ExecutionStatus.SUCCESS },
+    ]);
+    const sibling = {
+      id: "t-down-1",
+      dependencies: { up: "up-1", peer: "t-down-0" },
+    };
+    // 直接问批读闸（= 不排除 sibling 时它会给出的结论）。
+    const { areDependenciesSatisfiedBatch } =
+      await import("../dependency-gate.util");
+    const verdict = await areDependenciesSatisfiedBatch(execRepo as never, [
+      sibling,
+    ]);
+    // 批读快照判「满足」——这正是必须排除 sibling 的理由。
+    expect(verdict.get(sibling.id)).toBe(true);
+  });
+});

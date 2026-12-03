@@ -10,7 +10,10 @@ import * as path from "path";
 import { randomUUID } from "crypto";
 import { DomainEventBus } from "../src/common/services/domain-event-bus.service";
 import { Task } from "../src/modules/task/entities/task.entity";
-import { ExecutionStatus, TaskExecution } from "../src/modules/task/entities/task-execution.entity";
+import {
+  ExecutionStatus,
+  TaskExecution,
+} from "../src/modules/task/entities/task-execution.entity";
 import {
   areDependenciesSatisfied,
   areDependenciesSatisfiedBatch,
@@ -833,6 +836,9 @@ describe("Round 8 ⑤ 扇出整体：W=300 时闸+claim 的语句数（旧实现
       }),
     );
 
+    // R10 · task-36②：`logger` 已改为**必填**（分批必须可见）。本用例 W=300 远低于
+    // 2 万/条的阈值 ⇒ 不该产生任何 warn；用捕获数组把这个「零 warn」也断言掉。
+    const gateWarns: string[] = [];
     // ── 批量路径（被测实现）──
     const { result: batch, statements } = await capture(() =>
       resolveDependencyFanoutBatch({
@@ -840,8 +846,10 @@ describe("Round 8 ⑤ 扇出整体：W=300 时闸+claim 的语句数（旧实现
         execRepo,
         tasks: fanTasks,
         windowMs: CLAIM_WINDOW_MS,
+        logger: { warn: (message) => gateWarns.push(message) },
       }),
     );
+    expect(gateWarns).toEqual([]);
 
     // ① 结论：300 个下游全部通过闸、全部抢到。
     expect(batch.siblingIds.size).toBe(0);

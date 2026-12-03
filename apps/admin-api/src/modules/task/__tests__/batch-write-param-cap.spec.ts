@@ -3,7 +3,10 @@ import { Application } from "../../application/entities/application.entity";
 import { Project } from "../../project/project.entity";
 import { Task } from "../entities/task.entity";
 import { TaskExecution } from "../entities/task-execution.entity";
-import { claimDependencyTriggers } from "../dependency-claim.util";
+import {
+  claimDependencyTriggers,
+  resolveDependencyFanoutBatch,
+} from "../dependency-claim.util";
 import { areDependenciesSatisfiedBatch } from "../dependency-gate.util";
 
 /**
@@ -221,5 +224,111 @@ describe("R9-FIX · areDependenciesSatisfiedBatch：参数个数 = 1（不是 �
     expect(maxPlaceholder(captured[0].sql)).toBe(1);
     expect(maxPlaceholder(captured[1].sql)).toBe(2);
     expect(captured[1].params).toEqual([expect.any(Array), "run-A"]);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+/**
+ * R10 · task-36②：**分批永不静默**。
+ *
+ * R9 加了 `MAX_DEP_IDS_PER_STATEMENT=20000` 分批 + 每批一条 warn，但 `logger` 在
+ * 类型上是**可选**的：新调用方漏传就退化成「静默分批」——语义恒等（分片合并 =
+ * 整批一次查），日志面上却与「静默截断」不可区分，违反「不许静默降级」的纪律。
+ *
+ * 修法两层：
+ *   ① `resolveDependencyFanoutBatch` 的 `logger` 改为**必填**（类型层拦截，见
+ *      本文件末尾的编译期断言）；
+ *   ② `areDependenciesSatisfiedBatch` 的 `logger` 缺省时回落
+ *      `DEFAULT_DEPENDENCY_GATE_LOGGER`（console.warn）——绕过类型（纯 JS 调用方 /
+ *      `as any` / 内存替身）也仍有一行可见 warn。
+ *
+ * 反证：把回落改回 `options.logger?.warn(...)` ⇒ 本 describe 的第一条用例红
+ * （console.warn 零调用）。
+ */
+describe("R10 · task-36② 分批不可静默：不传 logger 也看得见 warn", () => {
+  /** 造 n 个互不相同的依赖 id 的下游（只为触发分批，不关心行是否存在）。 */
+  const manyDeps = (n: number, downstreamId: string) => ({
+    id: downstreamId,
+    dependencies: Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [`d${i}`, UUID(i + 1)]),
+    ),
+  });
+
+  it("**不传** logger + 触发分批 ⇒ console.warn 仍被调用一次（含总数与批数）", async () => {
+    const ds = await offlineDataSource();
+    const { repo } = capturingRepo(ds, TaskExecution, "dep", "getMany");
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // chunkSize=10 + 25 个 id ⇒ 3 批（分批确实发生）。
+      await areDependenciesSatisfiedBatch(
+        repo as never,
+        [manyDeps(25, UUID(950_000))],
+        { chunkSize: 10 },
+      );
+      const messages = spy.mock.calls.map((c) => String(c[0]));
+      // 反证：`options.logger?.warn(...)` 形态下这里是 []。
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatch(/25 distinct dependency ids/);
+      expect(messages[0]).toMatch(/3 batched DISTINCT ON queries/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("不传 logger + **未**分批 ⇒ 零 warn（兜底不制造噪音）", async () => {
+    const ds = await offlineDataSource();
+    const { repo } = capturingRepo(ds, TaskExecution, "dep", "getMany");
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await areDependenciesSatisfiedBatch(
+        repo as never,
+        [manyDeps(5, UUID(960_000))],
+        { chunkSize: 10 },
+      );
+      expect(spy.mock.calls).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("显式传 logger ⇒ 走调用方的 logger，**不**再打到 console（无重复日志）", async () => {
+    const ds = await offlineDataSource();
+    const { repo } = capturingRepo(ds, TaskExecution, "dep", "getMany");
+    const consoleSpy = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    const warns: string[] = [];
+    try {
+      await areDependenciesSatisfiedBatch(
+        repo as never,
+        [manyDeps(25, UUID(970_000))],
+        { chunkSize: 10, logger: { warn: (m) => warns.push(m) } },
+      );
+      expect(warns).toHaveLength(1);
+      // 显式 logger 在 ⇒ 兜底不接管（否则每条 warn 会打两遍）。
+      expect(consoleSpy.mock.calls).toEqual([]);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it("类型层：resolveDependencyFanoutBatch 的 logger **必填**（漏传 = TS2345，编译不过）", () => {
+    // 编译期断言：去掉 `logger` 的调用形态必须**不可赋值**给参数类型。
+    type FanoutInput = Parameters<typeof resolveDependencyFanoutBatch>[0];
+    type WithoutLogger = Omit<FanoutInput, "logger">;
+    // 若 `logger` 回到可选，`WithoutLogger` 仍可赋给 `FanoutInput` ⇒ 这个
+    // `false` 会变成 `true`，下面的 `@ts-expect-error` 反而报「未使用」⇒ 红。
+    type LoggerIsRequired = WithoutLogger extends FanoutInput ? false : true;
+    const required: LoggerIsRequired = true;
+    expect(required).toBe(true);
+    // 运行期再钉一次：字段确实是必填（`?` 已去掉）。
+    // @ts-expect-error —— 漏传 logger 必须编译失败（若变回可选，本行会「未使用」而报错）
+    const missing: FanoutInput = {
+      taskRepo: {} as never,
+      execRepo: {} as never,
+      tasks: [],
+      windowMs: 10_000,
+    };
+    expect(missing).toBeDefined();
   });
 });

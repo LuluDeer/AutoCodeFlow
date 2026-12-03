@@ -4296,7 +4296,13 @@ export class TaskService implements OnModuleInit {
         // 就与「静默截断」在日志面无法区分）。传本服务的 logger 实例。
         logger: this.logger,
       });
-      for (const task of dependentTasks) {
+      // R10 · task-36①：按 `orderedIds`（同拍内「依赖先于被依赖者」拓扑序）派发。
+      // 兄弟任务的二次判定只能看见**已落地**的执行行——若下游排在它同批依赖之前被
+      // 判定，读到的会是上一轮的 SUCCESS（Round 9 实测两序相反）。顺序钉死后，
+      // candidateTasks 的行序不再影响结论（零新增语句，见 dependency-claim.util）。
+      const taskById = new Map(dependentTasks.map((t) => [t.id, t]));
+      for (const taskId of fanoutBatch.orderedIds) {
+        const task = taskById.get(taskId) as Task;
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它
         // 回滚（CAS 保护见 rollbackDependencyClaim）——原值已循环外批读
         //（NETOPT-4②）；行已删除时 get 不到 → 按 NULL 回滚（与旧 findOne

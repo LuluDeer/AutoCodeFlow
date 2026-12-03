@@ -6,7 +6,6 @@ import {
   type DependencyGateRepo,
 } from "./dependency-gate.util";
 import { Task } from "./entities/task.entity";
-
 /**
  * R7 · task-31①：依赖扇出的**批量 claim**（短窗去重写）。
  *
@@ -69,6 +68,36 @@ import { Task } from "./entities/task.entity";
  *   无法从结果里认出是哪几行赢了。此时**降级为逐任务旧路径**（见下方
  *   `claimDependencyTriggerOne`），绝不「猜」赢家（猜错的代价是把没抢到的任务也
  *   派发出去，正是 claim 要防的重复触发）。
+ *
+ * ## R10 · task-36①：同拍兄弟依赖的「提前一拍」（Round 9 P2）与修法
+ *
+ * Round 9 用真实出口 `resolveDependencyClaimForTask` 做了确定性对照：
+ * A → (B, C) 且 C 也依赖 B，同一拍内 B、C 同批触发。若 B 先被处理，B 落的 PENDING
+ * 行会让 C 的二次判定读不到「B 本轮未完成」⇒ C 不派（正确）；若 C 先被处理，C 读到
+ * B **上一轮**的 SUCCESS ⇒ C 被提前一拍派发（错误）。两序相反，而 `candidateTasks`
+ * 查询没有 ORDER BY ⇒ 结果取决于行序（首版 6 次重复测到 1/6 次提前触发）。
+ *
+ * 为什么不选「批次号（epoch）进入全部下游判定」：那需要给 `task_executions` 加列 +
+ * 迁移 + 给**所有**建行路径（依赖扇出 / scheduler / 手动 / API）打戳，并让全部
+ * 「最新执行」读方（依赖闸、misfire 闸、列表摘要）改口径；历史行没有批次号只能
+ * 回落旧语义 ⇒ 上线瞬间在途 DAG 要么整批卡死、要么退回旧行为。代价与风险都远超
+ * 一个 P2。
+ *
+ * 选「同拍内二次判定」：二次判定**本来就有**（`resolveDependencyClaimForTask` 对
+ * sibling 会按单任务重读一次）——缺的不是再查一条，而是**查的时机**。所以修法
+ * 不是加查询，而是把派发序钉成 `orderDependencyDispatch` 的拓扑序（依赖先于被
+ * 依赖者）：这样每个 sibling 的二次判定一定发生在它所有同批依赖的 trigger **之后**，
+ * 读到的必然是本轮刚落的状态。**零新增语句**（语句数与 R9 完全相同），并且一次性
+ * 覆盖两序——不再依赖 1/6 的概率。
+ *
+ * 没有解决什么（如实登记）：
+ *   · 没有批次号 ⇒ **跨拍并发**仍可能读到别人在途的旧 SUCCESS：两个不同上游的
+ *     fanout 同时判同一个下游时，各自看不到对方「正在派发」这件事（10s claim 窗口
+ *     只能压掉重复派发，压不掉这一次判定）。要根治这条仍需 epoch 进判定。
+ *   · 「同批兄弟本轮**闸未通过**」时，下游仍按该兄弟的历史 SUCCESS 判定（与 Round 6
+ *     逐任务实现逐字一致）——即「兄弟本轮没跑」不会被当成不满足。
+ *   · 只覆盖同一 `triggerDependentTasks` 调用内的兄弟；scheduler misfire 闸
+ *     （`areDependenciesSatisfied` 单任务路径）没有批的概念，不在本修复范围内。
  */
 
 export interface DependencyClaimBatch {
@@ -216,12 +245,78 @@ export function toFanoutTask(task: {
 }
 
 export interface DependencyFanoutBatch {
-  /** 批内兄弟依赖的下游 id：**不进**批读闸/批 claim，由调用方逐任务处理。 */
-  siblingIds: Set<string>;
   /** 批量路径的依赖闸结论（不含 siblingIds 里的任务）。 */
   gatePassed: Map<string, boolean>;
   /** 批量路径的 claim 结果（只含「闸通过」的那些 id）。 */
   claims: DependencyClaimBatch;
+  /**
+   * 批内兄弟依赖的下游 id：**依赖了本批另一个下游**（观测/日志口径）。
+   *
+   * R10 · task-36① 起它**不再决定判定路径**：这些任务仍在批量路径之外（批读快照
+   * 看不到本拍刚落的行为由二次判定负责），但本拍的派发序由 `orderedIds` 钉死。
+   */
+  siblingIds: Set<string>;
+  /**
+   * 本拍的**确定性派发序**（R10 · task-36①，`resolveDependencyClaimForTask` 的唯一
+   * 合法消费顺序）：若 X 的依赖包含本批里的 Y，则 Y 必在 X 之前。
+   *
+   * 为什么它是修复的一部分：兄弟任务走的是「派发前按单任务重读一次」的二次判定
+   * （`areDependenciesSatisfied`），它只能看见**已经落地**的执行行。若 X 排在 Y 之前
+   * 被判定，Y 这一拍的 PENDING 行还没写 ⇒ X 读到的是 Y **上一轮**的 SUCCESS ⇒
+   * 提前一拍触发（Round 9 实测两序结论相反，而 `candidateTasks` 没有 ORDER BY）。
+   * 按依赖先于被依赖者派发后，X 的判定一定发生在 Y 的 trigger 之后，两种行序同结论。
+   */
+  orderedIds: readonly string[];
+}
+
+/**
+ * R10 · task-36①：计算本拍的**确定性派发序**（Kahn 拓扑排序，批内依赖先于下游）。
+ *
+ * 只有「依赖了本批另一个下游」边才参与排序；与批外依赖无关（它们不随本拍变化）。
+ * 同一层（互不依赖）的任务保持传入顺序——它们的判定互不影响，换序不改变任何结论。
+ *
+ * 环在结构上不可达（`checkCircularDependency` 在写入面拦截），但历史脏数据不能假设：
+ * 环上的任务按传入序追加到末尾，由调用方 `logger.warn`（**不静默**），且它们仍按
+ * 单任务二次判定逐条执行——不会死循环。
+ */
+export function orderDependencyDispatch(
+  tasks: readonly DependencyFanoutTask[],
+): { ordered: string[]; cyclicIds: string[] } {
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const indegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const task of tasks) {
+    const inBatchDeps = new Set(
+      Object.values(task.dependencies ?? {}).filter(
+        (value): value is string =>
+          typeof value === "string" && taskIds.has(value),
+      ),
+    );
+    indegree.set(task.id, inBatchDeps.size);
+    for (const depId of inBatchDeps) {
+      const list = dependents.get(depId);
+      if (list) list.push(task.id);
+      else dependents.set(depId, [task.id]);
+    }
+  }
+  const ordered: string[] = [];
+  const ready = tasks
+    .filter((task) => (indegree.get(task.id) ?? 0) === 0)
+    .map((task) => task.id);
+  while (ready.length > 0) {
+    const id = ready.shift() as string;
+    ordered.push(id);
+    for (const dependentId of dependents.get(id) ?? []) {
+      const next = (indegree.get(dependentId) ?? 0) - 1;
+      indegree.set(dependentId, next);
+      if (next === 0) ready.push(dependentId);
+    }
+  }
+  const placed = new Set(ordered);
+  const cyclicIds = tasks
+    .filter((task) => !placed.has(task.id))
+    .map((task) => task.id);
+  return { ordered: [...ordered, ...cyclicIds], cyclicIds };
 }
 
 /**
@@ -231,10 +326,14 @@ export interface DependencyFanoutBatch {
  * 已经在体量基线上，再加 40 行会把最长函数体顶穿；② 「先闸后 claim」这两步的
  * 语义与等价性论证都在本模块头注里，与调度路径的循环体分开更不容易被误改。
  *
- * **批内兄弟依赖**（下游 B 也依赖同批另一个下游 A）必须排除在批量路径之外：
- * 旧实现里 A 的 trigger 会先落一条 PENDING 执行行，B 的闸随后读到它（PENDING 不算
- * 满足）⇒ B 被跳过、等 A 完成后再由 A 的回调触发。批读只有一个快照，看不到这条
- * 新行 ⇒ 这类任务交回调用方逐任务处理，逐字节保留旧语义。
+ * **批内兄弟依赖**（下游 B 也依赖同批另一个下游 A）不进批量闸：批读只有一个快照，
+ * 看不到 A 这一拍刚落的 PENDING 行。它们改走 `resolveDependencyClaimForTask` 的
+ * **同拍内二次判定**（派发前按单任务重读一次）——前提是调用方按 `orderedIds`
+ * （依赖先于被依赖者）派发，否则二次判定读到的仍是 A 上一轮的 SUCCESS（R10 修复）。
+ *
+ * R10 · task-36②：`logger` 改为**必填**。分批（`MAX_DEP_IDS_PER_STATEMENT`）是可见的
+ * 降级路径，新调用方漏传就静默分批——类型层直接拦（漏传 = TS2345，与「广播释放
+ * 依赖改为必填」同款纪律）。运行期另有 console 兜底（见 dependency-gate.util）。
  */
 export async function resolveDependencyFanoutBatch(input: {
   taskRepo: Pick<Repository<Task>, "createQueryBuilder">;
@@ -243,11 +342,10 @@ export async function resolveDependencyFanoutBatch(input: {
   windowMs: number;
   dagRunId?: string;
   /**
-   * R9 · task-36：批读闸分批时的日志面（`areDependenciesSatisfiedBatch` 的
-   * `options.logger`）。**必须由生产调用方传入**——分批是可见的降级路径，
-   * 静默分批与静默截断在日志面上无法区分，等于没有兜底。
+   * R9 · task-36 / R10 · task-36②：批读闸分批时的日志面（**必填**）。
+   * 生产调用方传 Nest Logger（`task.service.ts` 已传 `this.logger`）。
    */
-  logger?: DependencyGateLogger;
+  logger: DependencyGateLogger;
 }): Promise<DependencyFanoutBatch> {
   const { taskRepo, execRepo, tasks, windowMs, dagRunId, logger } = input;
   const taskIds = new Set(tasks.map((task) => task.id));
@@ -260,6 +358,12 @@ export async function resolveDependencyFanoutBatch(input: {
       )
       .map((task) => task.id),
   );
+  const { ordered, cyclicIds } = orderDependencyDispatch(tasks);
+  if (cyclicIds.length > 0) {
+    logger.warn(
+      `R10 dependency fanout: ${cyclicIds.length} task(s) form an intra-batch dependency cycle (${cyclicIds.join(",")}) — dispatching them in input order; check checkCircularDependency`,
+    );
+  }
   const batchTasks = tasks.filter((task) => !siblingIds.has(task.id));
   const gatePassed = await areDependenciesSatisfiedBatch(
     execRepo,
@@ -273,7 +377,7 @@ export async function resolveDependencyFanoutBatch(input: {
       .map((task) => task.id),
     windowMs,
   );
-  return { siblingIds, gatePassed, claims };
+  return { gatePassed, claims, siblingIds, orderedIds: ordered };
 }
 
 /**
@@ -281,8 +385,17 @@ export async function resolveDependencyFanoutBatch(input: {
  *
  * · 批量路径（绝大多数）：结论已经在 `batch.gatePassed` / `batch.claims` 里，
  *   这里只做一次 Map 查询——**零语句**。
- * · 批内兄弟依赖：退回逐任务「闸 → claim」（2 条语句），与旧实现逐字节一致
- *   （理由见 `resolveDependencyFanoutBatch`）。
+ * · 批内兄弟依赖（`batch.siblingIds`）：**同拍内二次判定**——派发前按单任务重读
+ *   一次依赖状态（2 条语句），语义与 Round 6 之前的逐任务实现逐字节一致。
+ *
+ * ## R10 · task-36①：二次判定必须按 `batch.orderedIds` 调用
+ *
+ * 二次判定读的是**当时的**库状态：同批兄弟若还没 trigger，它的 PENDING 行就不存在，
+ * 这里读到的会是它上一轮的 SUCCESS ⇒ 提前一拍派发。所以调用方必须按
+ * `orderedIds`（依赖先于被依赖者）派发——这样每次二次判定都发生在它所有同批
+ * 依赖的 trigger 之后，无论 `candidateTasks` 的行序如何。顺序错了不会报错，只会
+ * 退化成 Round 9 的「两序相反」；钉住这一点的用例见 `dependency-fanout-real-pg`
+ * 的「B 先 / C 先」对照。
  *
  * 返回本次 claim 的时间戳（trigger 失败时回滚 CAS 用它做锚点）；null = 不派。
  */
