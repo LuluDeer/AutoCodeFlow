@@ -38,6 +38,7 @@ import { useAuthStore, isAdminUser } from '../store/auth';
 import { buildTaskListColumns } from './task-list-columns';
 // R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
 import { computeTaskListScrollX, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
+import { useTaskListPageRecovery } from './task-list/useTaskListPageRecovery';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级）
 import { useIsMobile } from '../hooks/useIsMobile';
 // COLSET-01：列显隐 + 顺序偏好（localStorage 信封持久化；列定义/列宽不动）
@@ -354,6 +355,10 @@ export default function TaskListPage() {
   const tasks: Task[] = data?.items ?? [];
   const total: number = data?.total ?? 0;
 
+  useTaskListPageRecovery({
+    page, pageSize, total, loading, error, stablePaging, cursorIndex: cursorState.index, setPage,
+  });
+
   const hasFilters = !!(search || statusFilter || triggerFilter || lastStatusFilter);
 
   /**
@@ -469,8 +474,9 @@ export default function TaskListPage() {
     setBatchAction('delete');
     try {
       const results = await tasksApi.batchDelete(selectedRowKeys);
-      // 空页钳制：选中集恒为本页行（翻页/筛选即清空），整页行全部删除成功后
-      // 当前页会变空——与单删同口径回退一页；部分失败时页面仍有剩余行，不钳制。
+      // 空页钳制：选中集恒为本页行（翻页/筛选即清空），整页行全部删除成功后当前页
+      // 会变空——与单删同口径回退一页；部分失败时页面仍有剩余行，不钳制。
+      // （理由同上：useTaskListPageRecovery 依赖新 total 落地，不能替代即时钳制。）
       clampPageAfterRemoval(summarizeBatchSelection(results).succeeded);
       reportBatch(results, 'taskList.batchDeleted');
     }
@@ -540,11 +546,12 @@ export default function TaskListPage() {
     }
   };
 
-  // 空页钳制（一致性）：服务端分页下删除当前页最后一条后，total 减小但本页的
-  // page 状态不变，请求仍打在第 N 页——antd 只在渲染层钳制分页器显示，表格主体
-  // 仍是第 N 页拉回的空列表，用户停在"看不见数据也不知道该翻回去"的空页。
-  // 本页只剩一条且不在第 1 页时，删除成功后回退一页（page-1 必然是满页，
-  // 因为服务端分页是稠密填充）。
+  // 空页钳制（删除路径）：useTaskListPageRecovery 只在「服务端返回的新 total 已经
+  // 缩小」后才把 page 收进末页。但删除成功后 list 的刷新**不保证**同一发就带回新
+  // total（缓存/最终一致/后端分页统计延迟），此时 page 仍指向一个按旧 total 合法的
+  // 页，恢复钩子不会动它 —— 用户会停在空表上。所以删除路径保留这条**基于本页剩余
+  // 行数**的即时钳制：本页只剩被删的这一条且不在第 1 页 ⇒ 立刻回退一页
+  // （服务端分页是稠密填充，page-1 必然有数据）。两条互补，不互相替代。
   const clampPageAfterRemoval = (removedCount: number) => {
     if (removedCount >= tasks.length && page > 1) setPage(page - 1);
   };

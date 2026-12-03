@@ -275,7 +275,7 @@ export default function MainLayout() {
   useEffect(() => {
     let alive = true;
     projectsApi.list()
-      .then((rows) => { if (alive) setProjectOptions(rows); })
+      .then((rows) => { if (alive) setProjectOptions(Array.isArray(rows) ? rows : []); })
       .catch(() => { /* 降级：见上注 */ });
     return () => { alive = false; };
   }, []);

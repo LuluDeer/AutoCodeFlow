@@ -32,24 +32,27 @@
  * （谓词串与参数在同一个 `if` 块里相邻），共现已能抓住全部真实形态，而数据流
  * 分析会把守卫本身变成需要维护的编译器。
  *
- * ## 豁免（**必须命名空间化**）
+ * ## 豁免（**必须命名空间化 + 行级**）
  *
- * 在违规**那一行**或**文件头部注释块**写 `ALLOW(timestamp-caliber): <理由>`（理由 ≥ 12 字符）。
- * 已知合法豁免：绑到 **timestamptz** 列（`capability-activation.service.ts` 的
- * `applyWindow` 打的是 `activation_log."createdAt"`，那是显式 timestamptz，
- * ISO 串在那里是**正确**写法）。光秃秃的 `ALLOW(...)` 仍然红。
+ * 在违规**那一行**上下各 `STMT_WINDOW`（8）行内写 `ALLOW(timestamp-caliber): <理由>`
+ * （理由 ≥ 12 字符），且该标记**必须位于注释里**。已知合法豁免：绑到
+ * **timestamptz** 列（`capability-activation.service.ts` 的 `applyWindow` 打的是
+ * `activation_log."createdAt"`，那是显式 timestamptz，ISO 串在那里是**正确**写法）。
+ * 光秃秃的 `ALLOW(...)` 仍然红。
  *
- * ⚠️ **为什么必须带守卫名**（R20 复核实测的 P1）：本仓每个文件头上都可能有**别的**
- * 守卫的 `ALLOW:`（size-caps / self-call / …）。早先只认 `ALLOW:` 时，给文件加一句
- * `ALLOW: <别的守卫的理由>` 就会把**整文件**从本守卫的扫描面里摘掉——一条与本守卫
- * 毫无关系的注释成了永久关灯键。命名空间化之后，只有写明 `timestamp-caliber` 的
- * 豁免才算数；别的守卫的标记对本守卫**完全无效**。
+ * ⚠️ **R21 复核实测的两个整文件关灯键已删除**：
+ *   ① 前 60 行任意 `ALLOW(timestamp-caliber):` 曾整文件豁免——文件头一句无意义理由
+ *      就能跳过所有违规；现在只作用于它附近的违规行（±8）。
+ *   ② 字符串字面量里的标记也算——`const NOTE = "ALLOW(timestamp-caliber): …"` 曾
+ *      让附近的违规变绿；现在用 `stringLiteralRanges`/`stripStringsKeepComments`
+ *      判定，只有**注释**里的标记才算。
  *
  * ## 结构红（扫描面塌方 ≠ 没有违规）
  *
- * 源码根缺失、或扫到的 `.ts` 文件数低于 `MIN_SCANNED_TS` ⇒ **exit 1 并打印实际
- * 查找路径**（照 STC-034 的形态）。删掉 `apps/admin-api/src`、改目录名、把后缀
- * 改掉，都会让判据从「扫了 608 个文件」变成「扫了 0 个文件」——那不是干净，是瞎了。
+ * 源码根缺失、或扫到的**非空** `.ts` 文件数低于 `MIN_SCANNED_TS` ⇒ **exit 1 并打印
+ * 实际查找路径**（照 STC-034 的形态）。空文件（典型：540 个空 `.d.ts` 桩）不计入
+ * 扫描面：删掉 `apps/admin-api/src`、改目录名、把后缀改掉，都会让判据从「扫了 608
+ * 个文件」变成「扫了 0 个文件」——那不是干净，是瞎了。
  *
  * ## 用法
  *
@@ -67,6 +70,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainEntry as isMainEntryShared } from "../../../scripts/lib/script-entry.mjs";
+import {
+  isInsideString,
+  stringLiteralRanges,
+  stripComments,
+  stripStringsKeepComments,
+} from "../../../scripts/lib/strip-comments.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../../..");
@@ -110,13 +119,13 @@ const ALLOW_MARKER = /ALLOW\(\s*timestamp-caliber\s*\)\s*[:：]\s*(.*)$/;
 /**
  * 扫描面下界（**冻结棘轮**，不是「扫到的数量 × 比例」）。
  *
- * 当前实测：**608** 个 `.ts`（2026-12-04，`apps/admin-api/src` 递归、按下面两条
- * EXCLUDE 剪枝后）。下界取 ~89% = 540：正常增删不动它，塌到「目录改名/只剩几个
- * 文件」立刻红。比例式下界是**自毁**的：删文件会让分子分母一起降，删到 0 个也
- * 满足「100% 通过」——所以下界必须是一个与本次扫描结果无关的常量。确属有意
- * 搬迁/裁剪时，同步下调本常量并在此写明理由。
+ * 当前实测：**608** 个**非空** `.ts`（2026-12-04，`apps/admin-api/src` 递归、按下面
+ * 两条 EXCLUDE 剪枝后）。下界直接取实测值——R21 复核实测旧的 540 允许静默删/桩掉
+ * 68 个文件（11%）仍绿；冻结在 608 后，删 1 个都会红。比例式下界是**自毁**的：删
+ * 文件会让分子分母一起降，删到 0 个也满足「100% 通过」。确属有意搬迁/裁剪时，
+ * 同步下调本常量并在此写明理由。
  */
-export const MIN_SCANNED_TS = 540;
+export const MIN_SCANNED_TS = 608;
 
 /** 只剥行注释，保留字符串内容（`//` 出现在字符串里不算注释）。 */
 function stripLineComments(src) {
@@ -241,35 +250,45 @@ function maskTemplateLiterals(src) {
 }
 
 /**
- * 收集一个文件里所有 `ALLOW(timestamp-caliber): <理由>` 的行号与理由。
+ * 收集一个文件里所有**注释中的** `ALLOW(timestamp-caliber): <理由>` 行号与理由。
  *
- * **只认带守卫名的形式**：别的守卫的 `ALLOW:`（size-caps / self-call / …）不进来。
+ * R21 复核修正：
+ *   · **不是**文件头整文件豁免——调用方只按行级 ±STMT_WINDOW 使用；
+ *   · 标记必须在注释里：先 `stripStringsKeepComments` 抹掉字符串/模板（保留注释），
+ *     再用 `stringLiteralRanges` 交叉确认匹配起点不在字符串字面量内；代码里的
+ *     同形文本（语法上不可能，但正则扫描可能误认）同样被 `stripComments` 挡掉。
+ *   · 别的守卫的 `ALLOW:`（size-caps / self-call / …）不进来。
  */
-function collectAllows(lines) {
+function collectAllows(source) {
+  const text = String(source);
+  const noStrings = stripStringsKeepComments(text);
+  const codeOnly = stripComments(noStrings);
+  const ranges = stringLiteralRanges(text);
   const allows = new Map();
+  const lines = noStrings.split("\n");
+  let offset = 0;
   for (let i = 0; i < lines.length; i += 1) {
-    const m = ALLOW_MARKER.exec(lines[i]);
-    if (!m) continue;
-    allows.set(i + 1, m[1].trim());
+    const line = lines[i];
+    const m = ALLOW_MARKER.exec(line);
+    if (m) {
+      const abs = offset + m.index;
+      const inString = isInsideString(ranges, abs);
+      // `codeOnly` 里同一位置被抹成空格 ⇒ 标记确实来自注释，不是代码。
+      const inComment = codeOnly.slice(abs, abs + m[0].length).trim() === "";
+      if (!inString && inComment) allows.set(i + 1, m[1].trim());
+    }
+    offset += line.length + 1;
   }
   return allows;
 }
 
 /** 文件里是否存在**未命名空间化**的 `ALLOW:`（只用于报错时给迁移提示，不构成豁免）。 */
-function hasLegacyAllow(lines) {
-  return lines.some((line) => /\bALLOW\s*:/.test(line) && !ALLOW_MARKER.test(line));
-}
-
-/** 头部注释块（文件前 60 行里的注释行）的 `ALLOW(timestamp-caliber):` 作用于整个文件。 */
-function hasFileLevelAllow(lines, allows) {
-  for (const [line, reason] of allows) {
-    if (line > 60) continue;
-    const text = lines[line - 1] ?? "";
-    if (/^\s*(\*|\/\/|\/\*)/.test(text) && reason.length >= MIN_ALLOW_REASON) {
-      return true;
-    }
-  }
-  return false;
+function hasLegacyAllow(source) {
+  const noStrings = stripStringsKeepComments(source);
+  return noStrings.split("\n").some((line) => {
+    if (!/\bALLOW\s*:/.test(line)) return false;
+    return !ALLOW_MARKER.test(line);
+  });
 }
 
 /** 粗分函数体：按顶层 `}` 归零 + `function`/`=>` 起始，够本判据用。 */
@@ -305,17 +324,15 @@ const NAIVE_COL_PREDICATE = new RegExp(
 );
 
 /**
- * 行级 `ALLOW:` 的作用域：**它自己那一行起、往下 `STMT_WINDOW` 行**。
+ * 行级 `ALLOW:` 的作用域：**违规行 ±`STMT_WINDOW`（8）行内**。
  *
- * 为什么不是「只认违规那一行」：一个 `ALLOW` 注释通常写在**一个块/一个方法的
- * 开头**，而违规落在块内某一行（本仓实测：`applyWindow` 的两条谓词共用一句
- * 说明）。只认精确行会逼人给每行抄一遍同样的理由，抄到第三遍就会有人图省事
- * 把守卫关掉。向下有界（不是「整个文件」）是为了不让一句 ALLOW 变成永久免检。
+ * R21 复核把旧行为「ALLOW 自己那一行起、往下 8 行」改成对称窗口：注释写在违规
+ * 上方或下方都算，但只要离得远（文件头那种）就完全无效。仍然有界，不是整文件。
  */
 function hasScopedAllow(allows, line) {
   for (const [allowLine, reason] of allows) {
     if (reason.length < MIN_ALLOW_REASON) continue;
-    if (allowLine <= line && line <= allowLine + STMT_WINDOW) return true;
+    if (Math.abs(allowLine - line) <= STMT_WINDOW) return true;
   }
   return false;
 }
@@ -330,14 +347,20 @@ function findIsoParamLine(maskedLines, block) {
 
 /**
  * 扫一棵源码树，返回违规列表 + 扫描面统计。
+ *
+ * `scanned` 只计**非空** `.ts` 文件：空文件（典型是成批的空 `.d.ts` 桩）不构成
+ * 判据对象，不能拿来把扫描面「撑」到 608。R21 复核实测旧实现 540 个空 `.d.ts`
+ * 即 `structureErrors=[]` 全绿。
+ *
  * @param {string} root 源码根目录
  * @param {string} [label] 报告里的显示名（selftest 用来区分夹具树）
- * @returns {{violations: Array<{file: string, line: number, text: string, tree: string}>, scanned: number, legacyAllowFiles: string[]}}
+ * @returns {{violations: Array<{file: string, line: number, text: string, tree: string}>, scanned: number, emptyFiles: number, legacyAllowFiles: string[]}}
  */
 export function scanTreeDetailed(root, label = root) {
   const violations = [];
   const legacyAllowFiles = [];
   let scanned = 0;
+  let emptyFiles = 0;
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -348,12 +371,14 @@ export function scanTreeDetailed(root, label = root) {
         continue;
       }
       if (!entry.name.endsWith(".ts") || EXCLUDE_FILE.test(entry.name)) continue;
-      scanned += 1;
       const raw = fs.readFileSync(full, "utf8");
-      const lines = raw.split("\n");
-      const allows = collectAllows(lines);
-      if (hasLegacyAllow(lines)) legacyAllowFiles.push(rel);
-      if (hasFileLevelAllow(lines, allows)) continue;
+      if (!raw.trim()) {
+        emptyFiles += 1;
+        continue;
+      }
+      scanned += 1;
+      const allows = collectAllows(raw);
+      if (hasLegacyAllow(raw)) legacyAllowFiles.push(rel);
       const clean = stripLineComments(raw);
       const masked = maskTemplateLiterals(clean);
       if (!ISO_AS_PARAM.test(masked)) continue;
@@ -389,7 +414,7 @@ export function scanTreeDetailed(root, label = root) {
     }
   };
   if (fs.existsSync(root)) walk(root);
-  return { violations, scanned, legacyAllowFiles };
+  return { violations, scanned, emptyFiles, legacyAllowFiles };
 }
 
 /** 只要违规列表的薄封装（既有调用方/夹具用）。 */
@@ -418,9 +443,9 @@ export function structureErrors(root, scanned) {
   }
   if (scanned < MIN_SCANNED_TS) {
     return [
-      `结构红：只扫到 ${scanned} 个 .ts 文件（下界 ${MIN_SCANNED_TS}）—— 扫描面塌方，判据不可信`,
+      `结构红：只扫到 ${scanned} 个**非空** .ts 文件（下界 ${MIN_SCANNED_TS}）—— 扫描面塌方，判据不可信`,
       `  查找路径：${root}`,
-      `  处置：确认目录/后缀没变；确属有意裁剪时同步下调 MIN_SCANNED_TS 并写明理由。`,
+      `  处置：确认目录/后缀没变；空文件不计扫描面。确属有意裁剪时同步下调 MIN_SCANNED_TS 并写明理由。`,
     ];
   }
   return [];
@@ -546,6 +571,45 @@ export async function f(ds: any, d: Date) {
     false,
   );
 
+  /*
+   * 用例 8-b（R21 复核主回归）：文件头 `ALLOW(timestamp-caliber)` 曾整文件豁免。
+   * 现在只按违规行 ±8 行生效；这里理由写在 L1、违规在 L30 ⇒ 必须红。
+   */
+  check(
+    "文件头 ALLOW(timestamp-caliber) 不再整文件豁免（仅行级 ±8）",
+    `// ALLOW(timestamp-caliber): 这段理由虽然够长，但离违规行超过八行，不能构成整文件豁免。
+${"\n".repeat(25)}export async function f(ds: any, d: Date) {
+  return ds.query(\`SELECT 1 FROM t WHERE "createdAt" >= $1\`, [d.toISOString()]);
+}
+`,
+    true,
+  );
+
+  /*
+   * 用例 8-c（R21 复核主回归）：字符串字面量里的标记曾算作 ALLOW。
+   * 现在 `stringLiteralRanges` / `stripStringsKeepComments` 只认注释 ⇒ 必须红。
+   */
+  check(
+    "字符串字面量里的 ALLOW 不算注释豁免",
+    `const NOTE = "ALLOW(timestamp-caliber): 这是字符串字面量里的理由，不是注释，不能豁免";
+export async function f(ds: any, d: Date) {
+  return ds.query(\`SELECT 1 FROM t WHERE "createdAt" >= $1\`, [d.toISOString()]);
+}
+`,
+    true,
+  );
+
+  // 用例 8-d：行级窗口是**对称** ±8（ALLOW 写在违规行下方也有效）的控制组
+  check(
+    "ALLOW 写在违规行下方 ±8 行内仍然豁免（控制组）",
+    `export async function f(ds: any, d: Date) {
+  return ds.query(\`SELECT 1 FROM t WHERE "createdAt" >= $1\`, [d.toISOString()]);
+  // ALLOW(timestamp-caliber): 该列在 migration 里是显式 timestamptz，ISO 串写法正确。
+}
+`,
+    false,
+  );
+
   // 用例 9：spec 文件豁免（spec 里造这种形态是合法的反证）
   (() => {
     caseIdx += 1;
@@ -575,13 +639,17 @@ export async function f(ds: any, d: Date) {
    * 修后必须「✗ 结构红 + 打印实际查找路径 + exit 1」。
    */
   const SELF = fileURLToPath(import.meta.url);
-  const ENTRY = path.resolve(HERE, "../../../scripts/lib/script-entry.mjs");
+  const LIB_DIR = path.resolve(HERE, "../../../scripts/lib");
+  const LIB_FILES = ["script-entry.mjs", "strip-comments.mjs", "regex-literal.mjs"];
   const runCopied = (buildTree) => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "tz-guard-struct-"));
     fs.mkdirSync(path.join(repo, "apps/admin-api/scripts"), { recursive: true });
     fs.mkdirSync(path.join(repo, "scripts/lib"), { recursive: true });
     fs.copyFileSync(SELF, path.join(repo, "apps/admin-api/scripts/check-timestamp-caliber.mjs"));
-    fs.copyFileSync(ENTRY, path.join(repo, "scripts/lib/script-entry.mjs"));
+    for (const name of LIB_FILES) {
+      const src = path.join(LIB_DIR, name);
+      if (fs.existsSync(src)) fs.copyFileSync(src, path.join(repo, "scripts/lib", name));
+    }
     buildTree(repo);
     const r = spawnSync(
       process.execPath,
@@ -607,6 +675,20 @@ export async function f(ds: any, d: Date) {
   structureCase(
     "结构红：src 存在但扫不到 .ts ⇒ 扫描面塌方",
     (repo) => fs.mkdirSync(path.join(repo, "apps/admin-api/src"), { recursive: true }),
+    ["结构红", `下界 ${MIN_SCANNED_TS}`, "扫描面塌方"],
+  );
+  /*
+   * R21 复核主回归：540 个空 `.d.ts` 曾把旧 `scanned` 撑到 540 并让 structureErrors=[]。
+   * 下界抬到 608 后，桩必须正好 608 个才能证明「空文件不计」而不是被下界顺手挡住：
+   * 608 个空文件若被计数会 `scanned=608` 全绿；只计非空则 `scanned=0` 结构红。
+   */
+  structureCase(
+    "结构红：608 个空 .d.ts 不计扫描面（R21 前为绿）",
+    (repo) => {
+      const dir = path.join(repo, "apps/admin-api/src");
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < 608; i += 1) fs.writeFileSync(path.join(dir, `stub-${i}.d.ts`), "");
+    },
     ["结构红", `下界 ${MIN_SCANNED_TS}`, "扫描面塌方"],
   );
 

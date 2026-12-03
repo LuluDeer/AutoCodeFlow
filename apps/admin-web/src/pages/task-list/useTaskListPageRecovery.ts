@@ -1,0 +1,53 @@
+import { useEffect, useRef } from 'react';
+
+/**
+ * TaskListPage 的分页状态回收（服务端 OFFSET 分页）。
+ *
+ * 1) 越界页自愈：`?page=999`、分享链接过期、删除/筛选后 total 缩小，都会让
+ *    `page` 指向一个超出 `ceil(total / pageSize)` 的页。antd 的 Pagination 只在
+ *    渲染层钳制显示（还是显示第 1 页），表格主体却按 `page=999` 拉回空列表——
+ *    用户看到「暂无任务」与「共 N 条」并存。这里在数据落地后用真实 total 把
+ *    page 收敛到末页（最多再发一发请求，有限步收敛）。
+ * 2) 换页滚动复位：页码器在列表底部，用户必须先滚到底才能点；换页后浏览器
+ *    保持 scrollY，第一行被顶在视口上方。page / pageSize / 游标页变化时把
+ *    列表面板滚回顶部（初始挂载不动，避免深链进场被抢滚动）。
+ *
+ * 两条都只在浏览器布局引擎下才有意义（JSDOM 无滚动/无真实高度），故用真浏览器
+ * spec 守护；纯逻辑不依赖路由，可被任意列表页复用。
+ */
+export interface TaskListPageRecoveryArgs {
+  page: number;
+  pageSize: number;
+  total: number;
+  loading: boolean;
+  error: unknown;
+  /** keyset（游标）模式没有页码坐标系，不做越界钳制。 */
+  stablePaging: boolean;
+  /** 游标栈下标：keyset 模式换页时 page 不变，但滚动仍需复位。 */
+  cursorIndex: number;
+  setPage: (page: number) => void;
+}
+
+export function useTaskListPageRecovery({
+  page,
+  pageSize,
+  total,
+  loading,
+  error,
+  stablePaging,
+  cursorIndex,
+  setPage,
+}: TaskListPageRecoveryArgs): void {
+  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (!stablePaging && !loading && !error && total > 0 && page > maxPage) setPage(maxPage);
+  }, [stablePaging, loading, error, total, page, maxPage, setPage]);
+
+  const navKey = `${page}:${pageSize}:${cursorIndex}`;
+  const prevNavKeyRef = useRef(navKey);
+  useEffect(() => {
+    if (prevNavKeyRef.current === navKey) return;
+    prevNavKeyRef.current = navKey;
+    document.querySelector<HTMLElement>('[data-testid="tasklist-panel"]')?.scrollIntoView?.({ block: 'start' });
+  }, [navKey]);
+}
