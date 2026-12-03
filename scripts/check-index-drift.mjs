@@ -248,8 +248,9 @@ export function check({ srcDir = SRC_DIR, migrationsDir = MIGRATIONS_DIR, read =
 // ── 工具 ───────────────────────────────────────────────────────────────────
 // R263：改用共用件 —— 原实现 `.replace(/^\\s*\\/\\/.*$/gm, "")` **只剥行首注释**，
 // 行尾注释完全漏剥（`const a = 1; // 提到 .command(` 里的内容会被当成真实代码）。
-// 共用件 `scripts/lib/strip-comments.mjs` 是逐字符状态机：正确处理行尾/块注释与字符串字面量，
-// 且**等长替换**（换行保留）⇒ 行号列号不变，调用方按位置断言不会错位。
+// 共用件 `scripts/lib/strip-comments.mjs` 是逐字符状态机：正确处理行尾/块注释、字符串字面量与
+// **正则字面量**（R15 · task-57：正则里的裸引号曾让状态机误入字符串态，其后的注释漏剥、
+// 其后的代码被当字符串），且**等长替换**（换行保留）⇒ 行号列号不变，调用方按位置断言不会错位。
 
 function listEntityFiles(srcDir) {
   const out = [];
