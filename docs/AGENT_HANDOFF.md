@@ -5,6 +5,30 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 21 收口：第二次复核仍判「有 1 条 P1 阻塞」，MCP↔DTO 自动对账）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 21 收口（已提交，本机真跑，串行）**
+- 守卫链 **143/143 段**（新增 `check:mcp-admin-dto-reconcile`）。四端：admin-api **657 suites / 10,417 passed**；admin-web **475 files / 3,672 passed**；executor-node **87 suites / 2,244 passed**；executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
+- **第二次独立复核（本轮最重要）**：复核人逐条**构造绕过尝试**（不是跑自带 selftest），结论是 R20 的三条 P1 修复**都只是「部分堵住」**，判**仍有 1 条 P1 阻塞 push**。最硬的一条：`check-admin-web-e2e-wired` 只解析 job 级 `if:`，**step 级 `- if: false` 不解析**（实测 GREEN），而**真实 `ci.yml` 的 e2e 步骤已有 step 级 `if`**（`:2894`/`:2898`）——不是假想形态。另发现 `if :`（冒号空格）、`"if":`（引号键）、`if: &anchor false`（YAML 锚点）全部漏过。
+- **三条 P1 残留全部收口**：① e2e 守卫新增 step 拆块与 if 解析（引号键/冒号空格/锚点别名/块标量）、disabled 只登记真正跑 admin-web Playwright 的 job/step（无关 job 不再误红）、删除比例下界改**精确归属等式** + `MAX_MANUAL_SPECS=5` + `MIN_SPECS=30`（selftest 12/12→**19/19**）；② 时间戳守卫的 ALLOW **只按违规行 ±8 行生效且必须来自注释**（字符串字面量里的标记不算）、`scanned` 只计**非空** `.ts`、下界 540→**608**（selftest 11/11→**15/15**）；③ 共用件声明守卫改为**解析导出名并与 import 子句比对**、下界改**不同引用文件数**（selftest 12/12→**15/15**）。
+- **MCP schema ↔ admin DTO 自动对账（本轮最大的新增能力）**：63 工具 / 239 参数对 108 个 DTO / 377 类，建**显式映射表**（tool → controller:method → dtoFile:DtoClass，kind 五类，local 必须写 why），三个维度（参数存在性 / 上限逐字相等 / 计数口径）。**反向「DTO 有上限而 schema 没有」也红**——顺带修掉 **15 处真缺口**（`create_application`/`update_application` 的 7 个参数与 `update_task.fixedRate` 原本**完全无上限**）。
+- **一处 R20 的「残余风险」被实测证伪**：R20 说 `textWithin` 数码点而 `@MaxLength` 数 UTF-16 单元。实测 `@MaxLength` 走 `validator/lib/isLength` = `str.length - presentationSequences - surrogatePairs` ⇒ **后端也数码点**（`isLength('😀'.repeat(4000), {max:4000}) === true`）。所以**不做换算**——改 UTF-16 反而会误拒后端接受的载荷。守卫用 `assertCountUnit` 把这个前提钉在实现上。
+- **docs-site 与 examples**：`sdk-*.md` 确实**不在**真实性扫描面（漏配非有意排除），纳入后实跑出 **9 处不符**并全部修到 0（**未改判据**）；`docs-site` 其实有东西可测（sync-check 自检 + 九面 drift 主跑早已存在），缺的只是 npm 入口；`desktop-automation` 缺 fixture 的真正后果是**没有可直接 POST 的 payload**，真跑后发现 `compress_files` 把 list 传给 `shutil.make_archive` **必抛** `_path_normpath`（README 的示例正带它）——已修。
+- **web 第四轮（换维度）**：`/tasks?page=999` 出现 **0 行 +「暂无任务」+「共 5 条」并存**；`GET /api/projects` 返回 `200 + {}` 时 `projectOptions.filter` 抛 TypeError ⇒ **整页白屏**。两个都已修 + 真机断言。
+- **一个兼容性回归当场被抓（值得记）**：新分页恢复 hook 曾把删除路径的「空页钳制」也接管，但 hook 只在**新 total 已缩小**后收敛，而删除后的 list 刷新**不保证**同发带回新 total ⇒ 用户停在空表。`task-list-deep.test.tsx` 的「单删第 2 页最后一条 → page 回退 1」**当场红（expected 2 to be 1）**，已恢复基于本页剩余行数的即时钳制——**两条互补不互相替代**。
+
+**Round 21 未收口（Round 22 任务板）**
+- **`GET /api/tasks` 返回 `200 + {}` / 坏 JSON 时静默「共 0 个任务」未修**（约 4 行 `Array.isArray`，与 R21 修的项目切换器同型）。
+- **500 时 30s×2 次重试要 ~61s 才出错误态**（候选）。
+- **`if:` 仍不静态求值非字面量条件**（`if: github.event_name == 'workflow_dispatch'` 视为可能执行）。
+- **MCP 对账只覆盖上限**：`@Min`/正则/枚举/UTF-8 字节上限不在判据内；`query` 类不判幽灵参数；`passthrough` 2 个无法属性级对账；嵌套 DTO 不展开。
+- **`check-timestamp-caliber` 的 ALLOW 理由只校验长度与邻近性**；**`check-shared-lib-declarations` 的复杂 `export *` 不做递归解析**。
+- **examples** 的 browser/desktop GUI 路径只有语法 + payload 校验，未真跑。
+
+---
+
 ## 本次交接（2026-12-04 · Round 20 收口：独立复核判「暂不 push」，3 条 P1 当场修掉）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。

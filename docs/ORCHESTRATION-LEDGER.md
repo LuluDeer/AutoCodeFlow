@@ -108,6 +108,11 @@
 | task-81 | 95 个提交的独立复核（判「暂不 push」） | owner-quality-4 | ✅ a7ee2328 |
 | task-82 | web 收尾三项 + 删两处死代码 | owner-web-18 | ✅ 72c7a111 |
 | task-83 | 三条 P1「守卫自身可被绕过」收口 | owner-platform-13 | ✅ 3991ad9b |
+| task-84 | MCP schema ↔ admin DTO 自动对账（+15 处缺上限） | owner-platform-14 | ✅ 136288e5 |
+| task-85 | docs-site 扫描面 + examples fixture 与真跑 | owner-platform-15 | ✅ 136288e5 |
+| task-86 | web 第四轮：分页越界自愈 + 项目切换器炸壳 | owner-web-19 | ✅ 62a03d1c |
+| task-87 | 第二轮独立复核（判「仍有 1 条 P1 阻塞」） | owner-quality-5 | ✅ 136288e5 |
+| task-88 | 三条 P1 残留绕过形态收口 | owner-platform-16 | ✅ 62a03d1c |
 
 ### Round 1 任务板（已收口）
 
@@ -488,6 +493,26 @@
   - **`if:` 只识别常量假值**——`if: github.event_name == 'workflow_dispatch'` 这类「实际不跑」仍算覆盖。
   - **四个下界都是冻结棘轮**（有意删 spec/源文件/消费端需同步改常量）。
   - **`docs/atlas` 组件清单存在文档漂移**。
+
+### Round 21 — 2026-12-04（第二次独立复核 + MCP↔DTO 自动对账）
+
+- 输入：R20 复核的 3 条 P1 与 5 条 P2、`packages` 审计的 MCP↔DTO 缺口、web 第四轮。
+- 结果（Round 21 收口）：
+  - **守卫链 143/143**（新增 `check:mcp-admin-dto-reconcile`）；四端：admin-api **657 suites / 10,417 passed**、admin-web **475 files / 3,672 passed**、executor-node **87 suites / 2,244 passed**、executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
+  - **第二轮独立复核（关键）**：复核人逐条构造绕过尝试，结论是**三条 P1 修复都只是「部分堵住」**，判**仍有 1 条 P1 阻塞 push**。最硬的一条：`check-admin-web-e2e-wired` 只解析 job 级 `if:`，**step 级 `- if: false` 不解析**（实测 GREEN），而**真实 `ci.yml` 的 e2e 步骤已有 step 级 `if`**（`:2894`/`:2898`）——不是假想形态。另发现 `if :`（冒号空格）、`"if":`（引号键）、`if: &anchor false`（YAML 锚点）全部漏过。
+  - **三条 P1 残留全部收口**：① e2e 守卫新增 step 拆块与 if 解析（引号键/冒号空格/锚点别名/块标量）、disabled 只登记真正跑 admin-web Playwright 的 job/step（无关 job 不再误红）、删除比例下界改**精确归属等式**（specs == CI + 头注 + 手工）+ `MAX_MANUAL_SPECS=5` + `MIN_SPECS=30`，selftest 12/12→**19/19**；② 时间戳守卫的 ALLOW **只按违规行 ±8 行生效且必须来自注释**（字符串字面量里的标记不算）、`scanned` 只计**非空** `.ts`、下界 540→**608**，selftest 11/11→**15/15**；③ 共用件声明守卫改为**解析导出名并与 import 子句比对**、下界改**不同引用文件数**，selftest 12/12→**15/15**。
+  - **MCP schema ↔ admin DTO 自动对账（本轮最大的新增能力）**：63 工具 / 239 参数对 108 个 DTO / 377 类，建显式**映射表**（tool → controller:method → dtoFile:DtoClass，kind 五类，local 必须写 why），三个维度（参数存在性 / 上限逐字相等 / 计数口径）。**反向「DTO 有上限而 schema 没有」也红**——顺带修掉 **15 处真缺口**（`create_application`/`update_application` 的 7 个参数与 `update_task.fixedRate` 原本**完全无上限**）。
+  - **一处 R20 的「残余风险」被实测证伪**：R20 说 `textWithin` 数码点而 `@MaxLength` 数 UTF-16 单元。实测 `@MaxLength` 走 `validator/lib/isLength` = `str.length - presentationSequences - surrogatePairs` ⇒ **后端也数码点**（`isLength('😀'.repeat(4000), {max:4000}) === true`）。所以**不做换算**——改 UTF-16 反而会误拒后端接受的载荷。守卫用 `assertCountUnit` 把这个前提钉在实现上。
+  - **docs-site 与 examples 治理**：`sdk-*.md` 确实**不在**真实性扫描面（漏配非有意排除），纳入后实跑出 **9 处不符**（sdk-node 4+1、sdk-python 3+1）并全部修到 0，**未改判据**；`docs-site` 其实有东西可测（sync-check 自检 + 九面 drift 主跑早已存在），缺的只是 npm 入口；`desktop-automation` 缺 fixture 的真正后果是**没有可直接 POST 的 payload**，真跑后发现 `compress_files` 把 list 传给 `shutil.make_archive` **必抛** `_path_normpath`（README 的示例正带它）——已修（zip/tar 按文件写入），另修 macOS 上 `monitor_system` 的 `cpu_freq()` SystemError 与 `check_port` 的 AccessDenied 兜底。
+  - **web 第四轮（换维度）**：`/tasks?page=999` 出现 **0 行 +「暂无任务」+「共 5 条」并存**（antd 只在渲染层钳制分页器、表格主体仍按 page=999 拉空列表）；`GET /api/projects` 返回 `200 + {}` 时 `projectOptions.filter` 抛 TypeError ⇒ **整页白屏**（route-error-boundary=1、0 行）。两个都已修 + 真机断言。
+  - **一个兼容性回归当场被抓（值得记）**：新分页恢复 hook 曾把删除路径的「空页钳制」也接管，但 hook 只在**新 total 已缩小**后收敛，而删除后的 list 刷新**不保证**同发带回新 total ⇒ 用户停在空表。`task-list-deep.test.tsx` 的「单删第 2 页最后一条 → page 回退 1」**当场红（expected 2 to be 1）**，已恢复基于本页剩余行数的即时钳制——**两条互补不互相替代**。
+- 本轮未收口（进 Round 22）：
+  - **`GET /api/tasks` 返回 `200 + {}` / 坏 JSON 时静默「共 0 个任务」未修**（约 4 行 `Array.isArray` 即可，与 R21 修的项目切换器同型）。
+  - **500 时 30s×2 次重试要 ~61s 才出错误态**（候选）。
+  - **`if:` 仍不静态求值非字面量条件**（`if: github.event_name == 'workflow_dispatch'` 视为可能执行）。
+  - **MCP 对账只覆盖上限**：`@Min`/正则/枚举/UTF-8 字节上限不在判据内；`query` 类不判幽灵参数；`passthrough` 2 个无法属性级对账；嵌套 DTO 不展开。
+  - **`check-timestamp-caliber` 的 ALLOW 理由只校验长度与邻近性**；**`check-shared-lib-declarations` 的复杂 `export *` 不做递归解析**。
+  - **examples** 的 browser/desktop GUI 路径只有语法 + payload 校验，未真跑（缺 selenium/pyautogui/robotjs/puppeteer）。
 
 ## 5. 模块后续队列（滚动维护）
 
