@@ -2383,6 +2383,22 @@
       "owner": "lead",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-139",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/executor/__tests__/metrics-history-bucket-source-contract.spec.ts",
+      "specLine": 43,
+      "needle": "readFileSync(join(__dirname, \"..\", \"..\", \"..\", \"..\", SERVICE_REL), \"utf8\");",
+      "reads": [
+        "apps/admin-api/src/modules/executor/executor.service.ts"
+      ],
+      "asserts": "读 executor.service.ts 源码文本断言桶计算仍是 `EXTRACT(EPOCH FROM h.createdAt)` 裸形态（不含 ::timestamptz / AT TIME ZONE / to_timestamp），并用 TypeORM 元数据断言列类型仍是 naive timestamp",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R13 新增。为什么必须读源码：这条守卫守的是「extract(epoch from <naive>) 与会话时区无关」这一**隐式契约**——真 PG 实测已把它钉成事实（三种会话时区结果相同，而 ::timestamptz 强转会差 ±8h/±5h），但契约一旦被改写成 timestamptz，行为会**静默**错位（UTC 主机上偏移为 0，缺陷隐形）。运行时断言只能证明「当前行为对」，证明不了「写法还是那个写法」，所以需要源码面。脆弱度已实测：prettier 折行、表达式拆多行都不会误报；等价改写 date_part('epoch', …) 会误报（有意取舍，已在 spec 头注登记）。"
     }
   ],
   "discipline": [
