@@ -5,6 +5,28 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 19 收口：证明「不该切」也是一种结论）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 19 收口（已提交，本机真跑，串行）**
+- 守卫链 **142/142 段**。四端：admin-api **657 suites / 10,417 passed（9 skipped）**；admin-web **472 files / 3,671 passed**；executor-node **87 suites / 2,244 passed / 14 skipped**；executor-python **2,474 collected / 2,469 passed / 5 skipped**，真实门禁覆盖率 **89.25%**。
+- **`execute.ts` 第六刀：密度重算后证明「不该切」**。env 注入段（密度 22.7）切出后文件升到 **25.2**、执行记录段（23.7）升到 **25.0**——两刀都会触发密度棘轮。改做**函数内提取**（不新增生产文件）：`prepareExecution` **639 → 163 行**，最长函数 **639 → 240**（−62.4%，已 <300 硬阈值），密度 24.9→24.8。**「算完发现不该做」比硬做更有价值。**
+- **死信 TTL 上界与对账窗口同源**：实查 node `parseInt(LOG_RETENTION_DAYS || '7')` **无上限**、python 无 validator ⇒ 31d/999d 原样生效，而 admin 的 `since` 有 30d 硬钳 ⇒ 死信**永远对不上账**。三方案对比后选「各端一行 clamp + 文档」——B 方案「让回看跟随 TTL」最容易出错：客户端单改会被 admin 硬钳挡死，三端联动则滚动升级混跑必漏。31d 定案 **clamp + warn，不拒绝启动**。
+- **512k 跨语言端到端**：选「python 真跑 → fixture → admin e2e」而不是「node 复刻 python 逻辑」——后者根本没验证 python。generator **真实 import** python 的 `_truncate_logs` + `add_line`：600,000 字符 → callback **511,999**、push line **512,000**；gzip fixture 2.3KB，两次生成 sha256 相同。e2e 真 PG + 真 Nest：双 DTO 0 errors、两个 POST 均 **401（非 400）**。反证：用旧公式生成的夹具 **512,039** ⇒ DTO reject + HTTP 400。
+- **两条持久化真缺陷**：① Sops 深链关闭后 URL 仍带 `?sop=` ⇒ **reload 后抽屉又打开**；修法是函数式 `setSearchParams` **只删 sop/assignment**、`replace: true`，并把深链去重键改成「URL 清空后重置」（否则 `detail→null` 的中间 render 会被深链 effect 二次拉起）。② `setSearchParams({tab:key})` **整体替换查询串** ⇒ `project`（**全局当前项目上下文**，不是本页筛选）丢失、选择器从 UUID 变「全部项目」。全仓 `setSearchParams({` 对象字面量 3 处全部改函数式。
+- **两份过时 e2e 重写**：`activation-stats` 是选择器变了（`.ant-statistic` → `cx-stat`/`stat-total`）⇒ 改写并**强化**「数字来自真实接口」；`onboarding-guide` 的 `onboarding-step-1..3` 与 `onboarding-complete-banner` 对应组件**已不在 Dashboard 挂载** ⇒ **删除**这两组断言（保留只会测空气），保留并强化 `dashboard-empty-guide` 与 `completedAt` 落盘 poll。两份都不需要后端 ⇒ 接进 stub-suite，**CI 覆盖 20 → 21、手工登记 7 → 5**。
+
+**Round 19 未收口（Round 20 任务板）**
+- **`ProjectsPage:383` 仍用 `new URLSearchParams()` 重建 `q/page`**（非对象字面量口径，若未来要求 `/projects` 保留 `project` 需另评）。
+- **Sops 深链加载失败时 URL 仍保留参数**（R3 既有失败态）。
+- **`DashboardEmptyGuide` / `OnboardingGuideCard` 仍在源码里但不再挂载**——浏览器层已不守护它们；若产品仍要用，需另加挂载点或补对应 e2e。
+- **executor 未升级前仍可配 >30d**（admin 只能契约约束、无法钳其 env）。
+- **fixture 是 python 快照**，python 改动后需重生成。
+- **pull deadline 的 e2e 用自签 TLS 慢握手模拟**（非完整 admin-api 栈）。
+
+---
+
 ## 本次交接（2026-12-04 · Round 18 收口：并发冲突处置 + 一个「整片丢失」真缺陷）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
