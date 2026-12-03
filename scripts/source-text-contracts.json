@@ -2433,6 +2433,28 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R16 新增，两条都对应真浏览器（第 4 级）发现的缺陷。为什么必须读源码文本：这两条都是**静态样式/配置契约**——运行时只能证明「当前渲染对」，证明不了「有没有人把 scroll.x 删掉」或「有没有人把 transform 加回 tooltip 的 transition-property 白名单」。而这两种回归都不会被 JSDOM 单测发现（jsdom 不做布局）。守卫能守住的：源码里这两处契约存在且形态正确。**守不住的**（已在 spec 头注登记）：antd 升级新增的 motion-root 类、运行时 JS transform、其他浏览器的 rc-trigger 行为、真实像素布局、956 这个常量随列宽漂移。真机断言在 apps/admin-web/e2e/ux-r16-browser-findings.spec.ts（Playwright，不进单测套件）。"
+    },
+    {
+      "id": "STC-142",
+      "tier": "P1",
+      "spec": "apps/executor-node/src/cross-runtime-constants.spec.ts",
+      "specLine": 91,
+      "needle": "const source = readFileSync(path.join(REPO_ROOT, repoRelativePath), 'utf-8');",
+      "reads": [
+        "apps/executor-python/",
+        "apps/admin-api/src/common/utils/artifact-upload-timeout-contract.util.ts",
+        "apps/admin-api/src/modules/artifacts/artifacts.constants.ts",
+        "apps/admin-api/src/modules/task/dto/execution-callback.dto.ts",
+        "apps/admin-api/src/modules/task/execution-callback.controller.ts",
+        "apps/admin-api/src/common/utils/executor-pull-wait-contract.util.ts",
+        "apps/admin-api/src/common/utils/executor-numeric-contract.util.ts"
+      ],
+      "asserts": "跨端常量一致性闸：node / python / admin 三方同值或关系区间（上传超时、DEFAULT_REQUEST_TIMEOUT_MS、产物大小与数量、回调结果上限、回调批大小硬拒线、pull 等待窗口、实时日志单行上限）",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R14 起逐步建立、R16/R18 扩到多组三方契约。为什么必须读源码文本而不是 import：执行器与 admin-api 是**两个独立的 npm 项目 / 两个进程**，执行器侧无法 import admin 的 TS 常量（会拖入 Nest/TypeORM 整条依赖链）；而这类数值契约的失效形态是**静默的**——R14 实测 python 上传超时 30s 恰好等于 admin 的 REQUEST_TIMEOUT_MS，服务端正要回 201 时客户端先 abort。文本解析是这里唯一零依赖、可跨项目的方式。脆弱度已实测：文件改名或常量改计算式时断言会以「找不到 / 不可解析」红（有意为之，需同步维护）；`readPythonConstant` 只做正则 + 纯乘法求值、不 eval。"
     }
   ],
   "discipline": [
