@@ -5,6 +5,29 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 13 收口：把「补断言」换成「建元守卫」）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 13 收口（已提交，本机真跑，串行）**
+- 守卫链 **138/138 段**。四端：admin-api **652 suites / 10,360 passed（9 skipped）**；admin-web **465 files / 3,619 passed / 23 skipped**；executor-node **83 suites / 2,213 passed / 14 skipped**；executor-python **2,421 collected / 2,417 passed / 4 skipped**。
+- **Python 常量预算存活率 66.1% → 0.0%**（本轮核心指标）。做法不是补 70 条断言（那会产出大批脆弱测试，改一个常量要改一条），而是：① 146 个站点**三档分类**（A 76 会致错执行/安全、B 53 会退化性能/资源、C 17 纯调优无行为后果）；② A 档**表驱动** `TIER_A`（键 → 期望值 → 依据），改常量必须改表且必须同时改依据；③ B 档钉**不变量**（区间 / ≤ 另一登记项 / 与 node 同名常量一致），跨端项直接读 node 源码求值、绝不 `eval`；④ **元守卫**用 AST 扫全仓模块级数值常量 + dataclass/pydantic 默认值 + 调用点预算实参，断言每条都在 A/B/C 里——新增常量未登记即红。元守卫**当场抓住了自己新增的** `_FLUSH_ON_EXIT_TIMEOUT_SECONDS`（未登记 ⇒ 红），证明判据是活的。
+  结果：194 个变异体 **194 red / 0 GREEN**；R12 的 127 个存活体中 77 个由新守卫杀死、50 个由既有用例杀死、**0 个仍存活**。
+- **顺带修掉两个既有 flake**（在**未改动的 R12 基线**上同样复现，曾使门禁 4/5 红）：`run_task` 的 `shield(gather(...))` 内层 future 无人取回 ⇒ teardown ERROR；收尾日志 flush 用 fire-and-forget `create_task` ⇒ 事件循环关闭时留下未 await 的 `connect_tcp` 协程。改为显式取回 + 有界 await（2s 上限）。
+- **桶计算时区契约（R12 遗留）**：真 PG 三种会话时区实测，**修正了一个错误假设**——最初以为已存 `timestamptz` 列读回也随会话变，实测**不是**（存的是绝对瞬间）；真正会错的是 **`naive → timestamptz` 的强制转换**（±8h/±5h）。守卫三层：真 PG e2e（契约本体 + 对照组 + 真实 `getExecutorMetrics` 三会话分桶逐字节相同 + 反证）、源码级 unit（固定裸形态 + TypeORM 元数据断言列类型仍是 naive）、生产注释写明「改成 timestamptz 时必须同步改成 `AT TIME ZONE 'UTC'`」。脆弱度实测：prettier 折行 / 多行拼接都不会误报；等价改写 `date_part('epoch', …)` 会误报（有意取舍，已在 spec 头注登记）。
+- **批次号：建议先做缓解，不立项**（有数据支撑）。真实 PG 量化了「跨拍多跑」的代价：claim 窗口外 ⇒ D 落 **2 条** PENDING、真实跑两遍；**级联放大**（D 多跑 ⇒ 下游 E 也 2 条，深度 h 放大 h 次）；**零幂等兜住**（`IdempotencyService` 全仓唯一接线面是 `task.controller.ts` 的 `idempotency-key` 头且 `@Optional`，依赖扇出走 `TaskService.trigger()` 直连、请求里根本没有幂等键；任务默认 `blockStrategy=serial` 而 serial 在 `applyBlockStrategyGate` 第一行就 `return "proceed"`）；**竞态窗口随批宽增长**（claim 整批先做、INSERT 逐个后做，W=1→4ms、W=10→20.7ms、W=50→77.5ms）。
+  结论：代价**没被幂等兜住**，但触发条件是「兄弟执行耗时 > 10s 且恰好与另一上游扇出交错」而绝大多数任务都 > 10s ⇒ 长期**必然偶发**，10s 窗口挡不住；代价评估远超一个 P2 ⇒ **不立项，先做两条不改判定语义的缓解**：① 对「本拍刚 claim 但执行行未落」的兄弟加显式 warn（约 10 行、零新增语句），让多跑可观测；② **不建议调窗口**——调小（1s）让同拍并发去重失效（更多重复），调大（60s）把「上一轮真跑完后 60s 内的正常扇出」压掉（方向变**漏跑**，比多跑更差）。最小可行范围也**不能**只在一个路径打戳：判定读的是「依赖的最新执行行」，任何一条建行路径不打戳都会让读方回落旧语义，等于没修。
+- **web 两条**：① 项目详情跨页 stale cache（`ProjectsPage` 写后只失效 `projects.list`，而 `projects.detail(id)`/`summary(id)` 是**兄弟键**，失效是纯前缀匹配）⇒ 新增工厂键 `projects.detailAll`/`summaryAll` 显式失效，**没有**恢复 `projects.all`（那会把所有项目相关缓存全刷）；② SOP 答复的「必填」只活在 placeholder 文案里（后端必抛 `SOP_CLARIFICATION_AMENDMENT_MISSING` 400）⇒ 新增纯函数 `planClarificationReply` 按 trim 判「至少其一」并同时产出载荷，含「只填正文 / 只填 YAML 均放行」的防拦过头控制组。
+
+**Round 13 未收口（Round 14 任务板）**
+- **三处真实跨端漂移**（python vs node）：`ARTIFACT_UPLOAD_TIMEOUT_SECONDS` 30s vs 60s、`CONFIG_RETRY_THROTTLE_MS` 60s vs 30s、`CALLBACK_REPLAY_BACKOFF_BASE_SECONDS` 1s vs 5s。已按当前真实值钉住并在依据里注明，**未擅自改值**——需要先决定哪边是对的（这是行为差异，不是笔误）。
+- **web 未选候选**：`InboxPage` 审批处置后只派发 `INBOX_REFRESH_EVENT` 刷徽标，Dashboard 的 `useInboxCounts`/`usePendingApprovals` 不动；`AppDeploymentPage` 审批写后 `fetchAll()` 只刷本页不联动 `/inbox` 计数；错误可操作性方向 `execPkg.pushFail`/`batchAction.rotateFail` 仍是裸「失败」。
+- **Python**：C 档 17 条只登记不钉；元守卫按 `_?[A-Z][A-Z0-9_]*` 扫常量、故意不收小写可变状态；变异体抽样是 per-file round-robin，194 个不是全部候选。
+- **控制面**：批次号缓解未实施（方案已备）；`executor.service.ts:9153` 的桶计算现在有守卫，但**「钉会话时区」这条连接参数本身没有守卫**——有人删掉接线不会被发现。
+- **平台**：4 条跨 owner 的入口迁移待办。
+
+---
+
 ## 本次交接（2026-12-03 · Round 12 收口：口径统一 + 自动变异普查）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
