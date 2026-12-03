@@ -5,6 +5,28 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 18 收口：并发冲突处置 + 一个「整片丢失」真缺陷）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 18 收口（已提交，本机真跑，串行）**
+- 守卫链 **142/142 段**。四端：admin-api **657 suites / 10,415 passed（9 skipped）**；admin-web **471 files / 3,669 passed**；executor-node **85 suites / 2,232 passed / 14 skipped**；executor-python **2,452 collected / 2,447 passed / 5 skipped**，真实门禁覆盖率 **89.21%**（≥86）。
+- **实测出一个「整片丢失」真缺陷**：admin 的 `AppendLogChunkDto.lines` 有 `@MaxLength=512000`，而 node/python pusher 的 `MAX_BYTES_PER_CHUNK=1,000,000` 且 `addLine`/`add_line` **无单行截断**——实测修复前 512001→512001、900000→900000（**原样发出**）⇒ 一个 ASCII 512001–1,000,000 字符的单行让**整片推送 400、整批日志丢失**。修法两端同型：`ADMIN_LOG_LINE_MAX_CHARS = 512000` + 行内 marker（刻意**不用** `truncated` 字段，那会影响 admin 回填判定）+ 按 Unicode 码点截断 + **截断置前于字节记账**（否则字节预算算的是未截断长度，片会被算小但实际发得更大）。python 的 `_truncate_logs` 另有 marker overshoot（@512k 输出 **512039**）⇒ `half = (max_length - len(marker)) // 2`，修复后 511999。
+- **三处 P2 契约逐条判定「该不该相等」**（比「统一成一个数」有价值）：① `CALLBACK_LOGS_ADMIN_MAX_CHARS` **不应相等**——上传裁剪预算 ≤ 接收上限（10k 是默认诊断预算、512k 是接收余量）；② `DEAD_LETTER_MAX_LOOKBACK_MS` **不应相等**——有效窗口 = `min(三端)`，契约是三端都 ≥ 死信最大存活期；③ **`LOG_LINE_MAX_LENGTH` 是真缺陷不是缺闸**（见上）。
+- **python pull 的外层总 deadline**：R17 只查清「35s 是 per-op」，本轮实测最坏情况——30s 慢 connect + 25s hold = **55.096s**（超 R17 的 50s 上界）；connect 34s + read 40s = **69.054s**。修法 `PULL_REQUEST_DEADLINE_SECONDS = 45.0` 用 `asyncio.timeout(...)` 包住整条链（含 401 自愈重试），与 node 的 `PULL_STALL_TIMEOUT_MS=45s` 同值；修复后实测 **45.030s**。超时语义对齐 node（非 idle、warn 后走指数退避、`finally` 释放槽位）。
+- **并发冲突处置（本轮最值得记的一件事）**：两个 executor owner 同时在 `apps/executor-python` 上跑 pytest，共用 `.coverage` 且一个改了 `routers/execute.py`，导致覆盖率门禁读出 **77% 假红** + `inspect.getsource` 行号错位假红。lead 裁决：立即停手 16 的 python 侧、由 15 独占串行复跑，串行后假红**全部消失**。**教训：同一解释器/覆盖率文件不能两个 agent 同时跑——派任务时要按「会写同一个 .gitignore 产物」来串行化，而不是只按目录。**
+- **e2e spec 甄别：CI 覆盖 9 → 20（手工 18 → 7）**。逐条读 manual 表 + 头注 + 依赖：**11 条其实不需要后端**（`page.route`/stub）⇒ 接轻量 CI；**0 条**能接权威 job（核实后那 4 份真栈 spec 不在任何 `testMatch`，本机无 Docker/PG 故未实跑，**不假装覆盖**）；7 条永久手工（其中 `activation-stats`/`onboarding-guide` 是页面已改、断言过时，实测红）。新增 `playwright.stub-suite.config.cjs`（一次 build+preview，12 文件/96 例），本地 **96 passed**。
+- **真浏览器第三轮两个缺陷**：① **批量操作在途时行级写操作不锁**——单行删除与批量删除**同时发出**（`requests=[batch-delete, single-delete:/api/tasks/t-1001]`），且批量暂停的确认按钮 `okText=「删除」`（复用删除专用键）；② **Modal 焦点陷阱漏掉 body**——`rc-dialog` 的 `useLockFocus` 只在 `focusin` 回拉，Tab 从最后一个可聚焦元素落到 `<body>` **不触发 focusin**，实测 `document.activeElement=BODY`；修复后 `BUTTON[aria-label=关闭]`、`inModal=true`。
+
+**Round 18 未收口（Round 19 任务板）**
+- **web 方向 1 的两条真实缺陷未修**（名额给了 2/3）：Sops 深链关闭后 URL 仍带 `?sop=`（reload 会重新打开抽屉）；ApplicationDetail 的 `setSearchParams({tab:key})` **整体替换查询串**导致 `project` 丢失。
+- **4 份真栈 e2e spec 仍无归属**（本机无 Docker/PG，未实跑）。
+- **`activation-stats` / `onboarding-guide` 断言已过时**（页面改版）——需重写断言才能接 CI。
+- **DEAD_LETTER** 若运维把 TTL 配到 >30d 仍有窗口缺口；**CALLBACK_LOGS** 的 python marker overshoot 已修但未做「配到 512k 时」的端到端验证。
+- **pull deadline 的 e2e 用自签 TLS 慢握手模拟**（非完整 admin-api 栈）；45s 取消后共享 httpx 连接池回收未加探针。
+
+---
+
 ## 本次交接（2026-12-04 · Round 17 收口：把真机验收接进 CI + 派生值替掉魔法数）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
