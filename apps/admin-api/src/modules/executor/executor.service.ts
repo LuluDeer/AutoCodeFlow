@@ -9150,6 +9150,25 @@ export class ExecutorService implements OnModuleInit {
     );
     // Bucket start as epoch-seconds aligned to bucketSeconds; kept numeric
     // (no to_timestamp) so the raw driver value parses identically everywhere.
+    //
+    // ── R13 · task-51：这里依赖一条**隐式契约**，别再让它只活在注释外 ──────
+    //
+    // `EXTRACT(EPOCH FROM <timestamp WITHOUT time zone>)` **恒按 UTC 解释**，与
+    // 会话 `TimeZone` 无关（真 PG 16 实测：同一字面量在 UTC / Asia/Shanghai /
+    // America/New_York 三种会话下给出**同一个** epoch；而 `timestamptz` 列在同一
+    // 三种会话下给出**三个不同**的 epoch —— 那是对照组，证明前者不是「时区设置
+    // 没生效」）。R12 把会话时区钉成进程时区（`pg-session-timezone.util.ts`）后
+    // 本行**行为不变**，正因为 naive 的这一性质与会话时区无关。
+    //
+    // ⚠️ **改成 `timestamptz` 时必须同步改这里**：那时 `EXTRACT(EPOCH ...)` 会
+    // 变成「按会话时区解释」，桶边界随部署机时区漂移（UTC 机器与 Asia/Shanghai
+    // 机器给出不同的 15 分钟边界，同一份数据画出的曲线错位 15 分钟格）。届时的
+    // 写法是 `EXTRACT(EPOCH FROM h.createdAt AT TIME ZONE 'UTC')` 把口径钉死。
+    // 同样地：若把列改成 `date`/`time`、或换成 `to_timestamp(...)` 往返，都要重算
+    // 这条契约。守卫两条：`test/metrics-bucket-timezone-contract.e2e-spec.ts`（真 PG
+    // 钉三种会话下分桶一致 + 反证）与
+    // `__tests__/metrics-history-bucket-source-contract.spec.ts`（源码级钉住本行仍是
+    // naive 形态，且实体列仍是 `timestamp`）。
     const bucketExpr = `FLOOR(EXTRACT(EPOCH FROM h.createdAt) / ${bucketSeconds}) * ${bucketSeconds}`;
     const rows: Array<Record<string, unknown>> = await this.metricsHistoryRepo
       .createQueryBuilder("h")
