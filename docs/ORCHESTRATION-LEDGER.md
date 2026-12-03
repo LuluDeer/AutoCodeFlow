@@ -529,7 +529,7 @@
   - **MCP 对账仍不覆盖** UTF-8 字节上限（自定义 `@Validate`/`Buffer.byteLength`）、自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性、`query` 类幽灵参数、`passthrough` 2 个。
   - **e2e 守卫的 `if:` 是受限静态求值**，不是完整 GitHub Actions 表达式解析器。
   - **桌面新窗通知深链**：`openHistory` 新窗只设初始页签 history，`historyExecutionId` 未随新窗投递（旧窗正常）；需补 did-finish-load 投递 + 用例。
-  - **交付计划未执行**且范围止于 `36387072`；R22 的 4 个提交需在 push 前追加评估。
+  - **交付计划未执行**且范围止于 `36387072`；R22 之后的交付与收口文档提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前追加评估。
 
 ## 5. 模块后续队列（滚动维护）
 

@@ -22,7 +22,7 @@
 - **MCP 对账仍不覆盖**：UTF-8 字节上限（自定义 `@Validate` / `Buffer.byteLength`）、自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性、`query` 类幽灵参数与 `passthrough` 2 个。
 - **e2e 守卫的 `if:` 仍是受限静态求值**（只识别已枚举的字面量形态，不是完整 GitHub Actions 表达式解析器）。
 - **桌面通知深链**：新窗路径只把初始页签设为 history，通知载荷里的 `historyExecutionId` 尚未随新窗投递（旧窗路径正常）；需要补「新窗 did-finish-load 后投递 + preload 缓冲」的用例。
-- **交付计划尚未执行**：`commit-split-plan.md` 只覆盖到 `36387072`，R22 新增 4 个提交（`f4dd72f1`/`94e63af3`/`25333c86`/`b0f940b9`）需在真正 push 前追加评估。
+- **交付计划尚未执行**：`commit-split-plan.md` 只覆盖到 `36387072`，R22 之后新增的交付与收口文档提交（以 `git log --oneline 36387072..HEAD` 为准）需在真正 push 前追加评估。
 
 ---
 
