@@ -288,6 +288,7 @@ import {
   resolveDependencyFanoutBatch,
   toFanoutTask,
 } from "./dependency-claim.util";
+import { ClaimExecutionWatch } from "./dependency-fanout-observability.util";
 import { triggerClaimedDependent } from "./dependency-fanout-exec.util";
 export { MAX_DEPENDENCY_EXECUTION_SCAN };
 
@@ -4301,6 +4302,9 @@ export class TaskService implements OnModuleInit {
       // 判定，读到的会是上一轮的 SUCCESS（Round 9 实测两序相反）。顺序钉死后，
       // candidateTasks 的行序不再影响结论（零新增语句，见 dependency-claim.util）。
       const taskById = new Map(dependentTasks.map((t) => [t.id, t]));
+      // R14 · task-54（批次号缓解 ①）：本拍「claim 了兄弟但执行行未落」的观测器。
+      // **零新增语句**（只用循环里已有的 claim 返回值 / outcome / 遍历位置）。
+      const claimWatch = new ClaimExecutionWatch();
       for (const taskId of fanoutBatch.orderedIds) {
         const task = taskById.get(taskId) as Task;
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它
@@ -4323,6 +4327,9 @@ export class TaskService implements OnModuleInit {
         this.logger.log(
           `All dependencies satisfied for task ${task.id}, triggering`,
         );
+        // R14 · task-54：派发前记下「本拍 claim 成功」与「它的兄弟此刻的执行行状态」。
+        claimWatch.claim(task.id, claimedAt);
+        claimWatch.inspect(task);
         // R7 task-31①: payload 组装（哨兵注入 + 别名上下文 + DAG 标记）抽成
         // 私有助手——**逐字节搬迁**，只为不让本函数顶穿 source-size-baseline 的
         // 函数体上限。注释随实现一起搬走。
@@ -4351,8 +4358,11 @@ export class TaskService implements OnModuleInit {
           auditLog: (entry) => this.audit?.log(entry) ?? Promise.resolve(),
           logger: this.logger,
         });
+        claimWatch.settle(task.id, outcome);
         if (outcome === "failed") fanoutFailed = true;
       }
+      // R14 · task-54：一拍结束**只 warn 一次**（汇总条数，不是每兄弟一条）。
+      claimWatch.warn(this.logger, completedTaskId);
     } catch (err) {
       // NETOPT-3②: 扫描/判定层失败同样视为扇出未完成——不落标记，留给
       // 重复回调重放。
