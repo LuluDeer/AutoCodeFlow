@@ -17,7 +17,8 @@
  * queryKey 工厂（queryKeyFactory 模式）：层级常量前缀，避免散落字符串
  * 导致 invalidate 时前后缀对不上。
  */
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useContext } from 'react';
+import { QueryClientContext, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult, type QueryClient } from '@tanstack/react-query';
 import { getSSEStatus, SSE_STATUS_KEYS } from './sse-client';
 import { metricsApi, type MetricsSummary, type DailyTrend, type NorthStarReport } from './metrics';
 import { tasksApi, type Task, type TaskExecution, type TaskStats, type PageResult } from './tasks';
@@ -30,7 +31,7 @@ import { projectsApi, type ProjectViewRow } from './projects';
 import { agentApi, type AgentInboxCountsResponse, type AgentPendingApprovalsResponse } from './agent';
 import { getActivationStats, type ActivationStats } from './capability-activation';
 // R8：轮询 queryFn 登记「本次 fetch 免传输层重试」；R8：轮询 query 统一 retry/meta。
-import { markNoTransportRetry, pollingQueryOptions } from './queryClient';
+import { markNoTransportRetry, pollingQueryOptions, queryClient } from './queryClient';
 
 // ── queryKey 工厂 ────────────────────────────────────────────────────────
 
@@ -62,6 +63,16 @@ export const queryKeys = {
   inbox: {
     counts: ['inbox-counts'] as const,
     pendingApprovals: (limit = 5) => ['inbox-pending-approvals', limit] as const,
+    /**
+     * Round14-A：`pendingApprovals` 的**函数式前缀**（不含 limit）。
+     *
+     * 为什么必须单独存在：`pendingApprovals(limit)` 是带参键，写方（收件箱处置、
+     * 部署审批页）并不知道 Dashboard 当前挂的是哪个 limit（`ApprovalQueueCard`
+     * 用 5，别处可能不同），更不可能枚举。TanStack 的失效是纯前缀匹配 ⇒
+     * `['inbox-pending-approvals']` 命中所有 `['inbox-pending-approvals', *]`。
+     * 与 R13 修 `projects.detailAll` 是同一个坑、同一种修法。
+     */
+    pendingApprovalsAll: ['inbox-pending-approvals'] as const,
   },
   activation: {
     statsBrief: (from: string, to: string) =>
@@ -1180,6 +1191,68 @@ export function useExecutorExecutions(
 export async function invalidateExecutorData(client: QueryClient): Promise<void> {
   await client.invalidateQueries({ queryKey: queryKeys.executors.all });
   await client.invalidateQueries({ queryKey: queryKeys.metrics.all });
+}
+
+/**
+ * Round14-A/B：**审批处置后**失效驾驶舱的收件箱面 —— 唯一实现，两处消费。
+ *
+ * ## 缺陷形态（R13 审计列出、本轮收口）
+ *
+ * 处置动作发生在 `/inbox`（`useInboxWriteActions`）与 `/app-deployments`
+ * （`AppDeploymentPage` 的 approve/reject）。两处此前只做**各自的**局部刷新：
+ * 前者派发 `INBOX_REFRESH_EVENT` 刷顶栏徽标（`InboxBadge` 是手写 useEffect +
+ * 事件监听，**不走 react-query**），后者只 `fetchAll()` 刷本页表格。而
+ * Dashboard 的 `useInboxCounts` / `usePendingApprovals` 是 **react-query 缓存**，
+ * 既不听那个窗口事件、也不在别人的写路径上被失效 ⇒ 用户在收件箱处置完 10 条，
+ * 切到 Dashboard 仍看到 10（30s staleTime 内不重取，且 Dashboard 这两个 hook
+ * 本身没有 refetchInterval）。
+ *
+ * ## 为什么两个键要分别失效（不能只失效一个）
+ *
+ * `counts` 是 `['inbox-counts']`、`pendingApprovals` 是
+ * `['inbox-pending-approvals', limit]` —— **兄弟键**，第二段就不同，失效是纯前缀
+ * 匹配 ⇒ 失效一个**不会**命中另一个。这正是 R13 修 `projects.detail` 时踩过的坑，
+ * 这里显式写两次而不是靠一个宽前缀。
+ *
+ * 刻意**不**用 `['inbox']` 这类更宽的前缀：那会把未来任何 `inbox.*` 键（比如
+ * 成本折算态）一起刷掉，代价大于收益。
+ *
+ * ## 与徽标事件的关系
+ *
+ * 本函数**不**替代 `INBOX_REFRESH_EVENT`（徽标不是 query）。调用点两者都要做：
+ * 事件刷顶栏，本函数刷 Dashboard 缓存。
+ */
+export async function invalidateInboxData(client: QueryClient): Promise<void> {
+  await client.invalidateQueries({ queryKey: queryKeys.inbox.counts });
+  await client.invalidateQueries({ queryKey: queryKeys.inbox.pendingApprovalsAll });
+}
+
+/**
+ * Round14-A/B：页面侧取「失效收件箱面」的回调 —— 写动作后的**唯一**接线点。
+ *
+ * ## 为什么不用 `useQueryClient()`
+ *
+ * 本仓大量页面用例**裸渲染**页面（不包 `QueryClientProvider`，见
+ * `__tests__/app-deployment-approval.test.tsx`）。`useQueryClient()` 在无 Provider
+ * 时**抛错**，加一行就会让那些用例从「渲染失败」变成「必须包 Provider」——
+ * 把一次缓存修复扩散成一片测试改造。既有纪律（F-09，`hooks/useExecutionsStream.ts`）
+ * 就是为此改用 `useContext(QueryClientContext)` 并容忍 undefined。
+ *
+ * ## 为什么回落单例而不是「没有就跳过」
+ *
+ * 生产里 Provider 的 client **就是** `api/queryClient.ts` 的单例（main.tsx），
+ * 两者恒等；回落只在「无 Provider 的裸渲染 / 非 React 调用点」发生，此时
+ * 单例上没人订阅 ⇒ 失效只是打 stale 标记，零副作用。反之若在无 Provider 时
+ * 静默跳过，就等于「测试环境永远测不到这条失效」——正是本轮要消灭的形态。
+ *
+ * 回调用 `useCallback` 稳定引用：调用点是 effect/回调依赖数组的常客。
+ */
+export function useInboxInvalidation(): () => void {
+  const client = useContext(QueryClientContext) ?? queryClient;
+  return useCallback(() => {
+    // 不等重取完成：写动作的成功提示不该被 Dashboard 的取数阻塞。
+    void invalidateInboxData(client);
+  }, [client]);
 }
 
 // 单执行详情面 ────────────────────────────────────────────────────────────

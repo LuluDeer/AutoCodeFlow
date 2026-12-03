@@ -36,6 +36,10 @@ export default {
   'http.error.503': 'Service temporarily unavailable — please try again later',
   'http.error.network': 'Network error — check your connection and try again',
   'http.error.unknown': 'Request failed ({{status}})',
+  // Round14-C: actionability suffix for write-action failures (same family as
+  // the http.error.* entries above: short verdict + next step).
+  'http.error.retryable': 'Retryable — please try again shortly',
+  'http.error.needsFix': 'Retrying will not help — resolve the cause above first',
   'inbox.backlog.capped': 'Showing the first {{returned}} — {{probed}} pending sessions probed (probe cap); the {{found}} backlogged found are a lower bound, the real backlog may be larger',
   'inbox.backlog.cappedNoProbe': 'Showing the first {{returned}} — the probe is capped and the probed count is unknown; the {{found}} backlogged found are a lower bound',
   'inbox.backlog.truncatedHint': 'Reconciliation only covered the first {{probed}} pending sessions (probe cap): the {{found}} backlogged found are a LOWER BOUND, not the total backlog — the real number may be larger. Check the session list filtered by pending for the full picture.',

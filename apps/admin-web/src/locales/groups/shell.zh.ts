@@ -36,6 +36,11 @@ export default {
   'http.error.503': '服务暂时不可用，请稍后重试',
   'http.error.network': '网络连接失败，请检查网络或稍后重试',
   'http.error.unknown': '请求失败（{{status}}）',
+  // Round14-C：写动作失败的**可操作性**后缀（与上面 http.error.* 同一族：
+  // 「短判断 + 下一步」）。判据见 utils/failure-action.ts，与 api/client.ts
+  // 的瞬时可重试集（网络 / 502 / 503 / 504）同口径，不自创第二套。
+  'http.error.retryable': '可重试，请稍后再试',
+  'http.error.needsFix': '重试无效，请先按上述原因处理',
   'inbox.backlog.capped': '显示前 {{returned}} 条（本次共对账 {{probed}} 条已达上限 · 已探到 {{found}} 条是下限，实际可能更多）',
   'inbox.backlog.cappedNoProbe': '显示前 {{returned}} 条（本次共对账已达上限 · 已探到 {{found}} 条是下限，实际可能更多）',
   'inbox.backlog.truncatedHint': '本次对账只覆盖了前 {{probed}} 条 pending 会话（对账上限）：已探到的 {{found}} 条积压是「下限」，不是积压总数，实际可能更多。要看全量请到会话列表按 pending 复查。',

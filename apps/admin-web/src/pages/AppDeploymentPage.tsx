@@ -14,6 +14,7 @@ import { Table,
   Input,
   theme } from 'antd';
 import RolloutModal, { InstallExecutorButton } from './app-deployments/RolloutModal';
+import RejectDeploymentModal from './app-deployments/RejectDeploymentModal';
 // task-42：页头运行数只统计当前页——徽标显式标注「本页」，分母用服务端 total。
 import DeploymentCountBadge from './app-deployments/DeploymentCountBadge';
 import { message } from '../utils/toast';
@@ -32,6 +33,7 @@ import { useExecutorNames } from '../hooks/useExecutorNames';
 import { shortExecutorRowId } from '../utils/executorRowId';
 import { isStopNotDelivered } from '../utils/backend-contracts';
 import { isFormValidationError, showApiError } from '../utils/error';
+import { useInboxInvalidation } from '../api/queries';
 // D-P1-2（设计审计 2026-09-22）：失败详情复制改走统一剪贴板封装（非安全上下文
 // 降级 execCommand，并按返回值如实提示——此前 navigator.clipboard 静默 catch，
 // 失败零反馈，排障者点了复制却粘出空串）。
@@ -162,10 +164,12 @@ export default function AppDeploymentPage({
   // R5 RBAC：安装向导为 ADMIN-only，普通用户隐藏入口
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin'); // W3：部署写面（deploy/stop/upgrade/upgrade-all）后端已 @Roles(ADMIN)，按钮级禁用
   const me = useAuthStore((s) => s.user);
-  const [rejectTarget, setRejectTarget] = useState<AppDeployment | null>(null); // DEP-04: 拒绝理由 Modal（拒绝建议留痕；approve/cancel 无需理由）
-  const [rejectForm] = Form.useForm();
-  const [rejecting, setRejecting] = useState(false);
+  // DEP-04: 拒绝理由 Modal（拒绝建议留痕；approve/cancel 无需理由）。
+  // Round14-B：弹窗本体与其表单/提交态外提到 pages/app-deployments/，页面只持有 target。
+  const [rejectTarget, setRejectTarget] = useState<AppDeployment | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
+  // Round14-B：审批写后联动 /inbox 计数面（与收件箱处置共用同一失效入口）。
+  const invalidateInbox = useInboxInvalidation();
   // Round5 DF：属主判定读面 + 跨用户申请弹窗状态。
   const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
   const [applyMode, setApplyMode] = useState(false);
@@ -348,29 +352,14 @@ export default function AppDeploymentPage({
     try {
       await deploymentsApi.approve(id);
       message.success(t('appDeploy.msg.approveSuccess'));
+      // Round14-B：fetchAll() 只刷本页；Dashboard 计数是 react-query 缓存
+      // （兄弟键）⇒ 必须另失效，否则「本页批完 → 切 Dashboard 仍显示待批」。
+      invalidateInbox();
       fetchAll();
     } catch (err: unknown) {
       showApiError(err, t('appDeploy.msg.approveFail'));
     } finally {
       setActingId(null);
-    }
-  };
-
-  const handleReject = async () => {
-    if (!rejectTarget) return;
-    setRejecting(true);
-    try {
-      const values = await rejectForm.validateFields();
-      await deploymentsApi.reject(rejectTarget.id, values.reason || undefined);
-      message.success(t('appDeploy.msg.rejectSuccess'));
-      setRejectTarget(null);
-      rejectForm.resetFields();
-      fetchAll();
-    } catch (err: unknown) {
-      if (isFormValidationError(err)) return;
-      showApiError(err, t('appDeploy.msg.rejectFail'));
-    } finally {
-      setRejecting(false);
     }
   };
 
@@ -719,7 +708,7 @@ export default function AppDeploymentPage({
                   danger
                   icon={<CloseOutlined />}
                   disabled={approvalDisabled}
-                  onClick={() => { rejectForm.resetFields(); setRejectTarget(r); }}
+                  onClick={() => setRejectTarget(r)}
                 >
                   {t('appDeploy.action.reject')}
                 </Button>
@@ -1018,32 +1007,14 @@ export default function AppDeploymentPage({
         )}
       </Modal>
 
-      {/* DEP-04: 拒绝理由 Modal（reason 可选 ≤200，随审批留痕与审计落库） */}
-      <Modal
-        title={t('appDeploy.reject.title')}
-        open={!!rejectTarget}
-        onOk={handleReject}
-        onCancel={() => setRejectTarget(null)}
-        confirmLoading={rejecting}
-        okText={t('appDeploy.reject.confirm')}
-        okButtonProps={{ danger: true, icon: <CloseOutlined /> }}
-        width={540}
-      >
-        {rejectTarget && (
-          <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            {t('appDeploy.reject.description', { executor: rejectTarget.executorAddress })}
-          </Text>
-        )}
-        <Form form={rejectForm} layout="vertical">
-          <Form.Item
-            name="reason"
-            label={t('appDeploy.reject.reasonLabel')}
-            rules={[{ max: 200, message: t('appDeploy.reject.reasonMax') }]}
-          >
-            <Input.TextArea rows={3} maxLength={200} showCount placeholder={t('appDeploy.reject.reasonPlaceholder')} />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {/* DEP-04: 拒绝理由 Modal（reason 可选 ≤200，随审批留痕与审计落库）。
+          Round14-B：本体外提（页面体量棘轮），写成功后由 onWritten 成对完成
+          「刷本页 + 失效 /inbox 计数面」。 */}
+      <RejectDeploymentModal
+        target={rejectTarget}
+        onClose={() => setRejectTarget(null)}
+        onWritten={() => { invalidateInbox(); fetchAll(); }}
+      />
 
       {/* P1-9：全部升级策略 Modal（全量 / 灰度 20%），外提至 pages/app-deployments/RolloutModal.tsx */}
       <RolloutModal

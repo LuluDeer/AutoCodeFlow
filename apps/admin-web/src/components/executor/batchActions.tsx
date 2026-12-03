@@ -17,6 +17,8 @@ import { message } from '../../utils/toast';
 import type { Executor } from '../../api/executors';
 import { executorsApi } from '../../api/executors';
 import { getErrMsg, showApiError } from '../../utils/error';
+// Round14-C：失败可操作性判据（与 api/client.ts 的瞬时可重试集同口径）。
+import { withFailureAction } from '../../utils/failure-action';
 // ARCH-33（ADR-016）：pull 控制面可用性判据（UI-18 判据的修订版）
 import { isControlPlaneUnavailable } from '../../utils/control-plane';
 import '../../i18n';
@@ -24,6 +26,7 @@ import '../../i18n';
 const { Text } = Typography;
 
 type TFunc = import('i18next').TFunction;
+
 
 export interface BatchOutcome {
   executor: Executor;
@@ -44,11 +47,22 @@ export interface BatchSummary {
   outcomes: BatchOutcome[];
 }
 
-/** 并行执行单台操作并收集逐台结果（allSettled：单台失败不中断其余） */
+/**
+ * 并行执行单台操作并收集逐台结果（allSettled：单台失败不中断其余）。
+ *
+ * `fallbackFor`（Round14-C，可选）：把「这一台的兜底文案」从**静态串**升级为
+ * **按失败形态求值**的函数。为什么需要它：`fallbackMsg` 只在 getErrMsg 取不到
+ * 后端文案时生效，而那种情形恰恰是「用户只看到裸『操作失败』」——他既不知道
+ * 是网络抖动（可以再点一次）还是权限/状态问题（再点多少次都一样）。传了它，
+ * 兜底就能带上「可重试 / 需先处理根因」的下一步。
+ *
+ * 保持向后兼容：不传 ⇒ 行为与之前逐位一致（既有 6 个调用点与全部用例不动）。
+ */
 export async function runBatch(
   executors: Executor[],
   action: (ex: Executor) => Promise<{ token?: string; queued?: boolean } | null | undefined>,
   fallbackMsg?: string,
+  fallbackFor?: (err: unknown) => string,
 ): Promise<BatchSummary> {
   const settled = await Promise.allSettled(
     executors.map(async (ex) => {
@@ -62,7 +76,7 @@ export async function runBatch(
       : {
           executor: executors[i],
           ok: false,
-          error: getErrMsg(r.reason, fallbackMsg),
+          error: getErrMsg(r.reason, fallbackFor ? fallbackFor(r.reason) : fallbackMsg),
         },
   );
   return {
@@ -216,7 +230,13 @@ export function confirmBatchRotateToken(params: BatchConfirmParams): void {
     onOk: async () => {
       onStart?.();
       try {
-        const summary = await runBatch(executors, (ex) => executorsApi.rotateToken(ex.id), t('batchAction.operateFail'));
+        const summary = await runBatch(
+          executors,
+          (ex) => executorsApi.rotateToken(ex.id),
+          t('batchAction.operateFail'),
+          // Round14-C：兜底按失败形态给下一步（与 execPkg 推送共用同一判据）。
+          (err) => withFailureAction(err, t('batchAction.operateFail')),
+        );
         if (summary.succeeded > 0) {
           // 新 token 一次性展示（关闭后不再显示——与单台轮换同语义）
           onTokenSummary?.(summary);
@@ -224,7 +244,10 @@ export function confirmBatchRotateToken(params: BatchConfirmParams): void {
         reportBatchSummary(summary, t('batchAction.batchRotate'), t);
         onDone?.();
       } catch (err) {
-        showApiError(err, t('batchAction.rotateFail'));
+        // Round14-C：此前是裸「批量 Token 轮换失败」。这条路只在汇总/回调自身
+        // 抛错时可达（runBatch 用 allSettled，逐台失败不进异常），但兜底文案
+        // 同样要给下一步——否则用户面对的就是一句没有动作的「失败」。
+        showApiError(err, withFailureAction(err, t('batchAction.rotateFail')));
       } finally {
         onSettle?.();
       }

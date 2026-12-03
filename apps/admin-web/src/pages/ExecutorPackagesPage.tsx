@@ -29,6 +29,7 @@ import {
 import type { ExecutorPackage } from '../api/executor-packages';
 import { executorsApi } from '../api/executors';
 import { getErrMsg, showApiError } from '../utils/error';
+import { withFailureAction } from '../utils/failure-action';
 // UI 打磨：时间列统一走 timeFormat 工具（对齐 ProjectsPage/ApplicationListPage 用法）
 import { formatDateTime } from '../utils/timeFormat';
 // D-P2-02b（设计审计 2026-09-22）：包类型读面走唯一事实源 runtimeLabel
@@ -443,10 +444,16 @@ export default function ExecutorPackagesPage() {
       const results = await pushPackage(pushTarget.id, ids);
       setPushResults(results);
     } catch (e: unknown) {
-      // D-P2-12（设计审计 2026-09-22）：裸 `(e as Error).message` 对 HTTPError
-      // 拿到的是 "Request failed with 500" 之类壳，不读后端 message；走 getErrMsg
-      // 统一解析后端错误体/校验错误/网络错误，兜底文案给可执行提示。
-      setPushResults([{ executorId: '', address: '', success: false, error: getErrMsg(e, t('execPkg.pushFail')) }]);
+      // D-P2-12：裸 `(e as Error).message` 是 "Request failed with 500" 之类壳，
+      // 走 getErrMsg 统一解析后端错误体/校验错误/网络错误。
+      // Round14-C：兜底补「下一步」（可重试 / 需先处理根因）——真实失败形态与
+      // 判据见 utils/failure-action.ts 头注（本接口只抛 503 与网络层失败）。
+      setPushResults([{
+        executorId: '',
+        address: '',
+        success: false,
+        error: withFailureAction(e, getErrMsg(e, t('execPkg.pushFail'))),
+      }]);
     } finally { setPushing(false); }
   };
 
