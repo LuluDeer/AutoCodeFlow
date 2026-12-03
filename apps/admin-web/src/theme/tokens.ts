@@ -91,9 +91,8 @@ export const LAYOUT_TOKENS = {
  * （约 18 处、多为 DashboardPage）——两者并存造成"同页面两种圆角"。
  * 现已在 buildAntdTheme 的 `components.Card.borderRadius` 统一声明（值取自
  * 本常量），各页覆写已删除；调用点无需再写 style。
- * 注：LoginPage 的提交按钮、DashboardEmptyGuide 的虚线引导块也用 10，但那是
- * **按钮/自绘容器**而非 Card，语义不同，故不走本令牌（若将来要统一，应各自
- * 走 Button 组件令牌与容器令牌）。
+ * 注：LoginPage 的提交按钮也用 10，但那是**按钮**而非 Card，语义不同，故不走本
+ * 令牌（若将来要统一，应各自走 Button 组件令牌与容器令牌）。
  */
 export const CARD_RADIUS = 10;
 

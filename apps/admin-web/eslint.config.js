@@ -75,8 +75,6 @@ export default tseslint.config(
             'isValidWebhookUrl',
             // SecuritySettings（security-settings.test 锚定）
             'summarizeUserAgent',
-            // DashboardEmptyGuide（显隐纯函数与组件天然同文件）
-            'shouldShowEmptyGuide',
             // GroupFilterBar（executor-ui07.test 锚定）
             'groupBuckets',
             // BatchActionBar 向后兼容 re-export（executor-ui07.test 锚定）

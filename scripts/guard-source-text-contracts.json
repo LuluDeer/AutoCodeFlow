@@ -820,7 +820,6 @@
       "needle": "`Buffer.from([0x89,0x50,…])` 校验 PNG 魔数 + 逐字节比对品牌资产（源 SVG → 生成物 → 落地副本），并检查 `data:image/png;base64,` 内联",
       "reads": [
         "apps/admin-web/public/acf-fox.svg",
-        "apps/admin-web/src/components/dashboard/DashboardEmptyGuide.tsx",
         "apps/admin-web/src/layouts/MainLayout.tsx",
         "scripts/brand/build-brand-assets.py"
       ],

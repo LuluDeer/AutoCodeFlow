@@ -78,6 +78,7 @@ import {
   dispatchInboxRefresh,
   extractApiErrorCode,
   resolveSopDeepLink,
+  type SopDeepLinkTarget,
 } from './sops/sop-deeplink';
 // SOPS-TIME-01：时间列统一走 formatDateTime（locale 感知 + 空值回退 '—'）
 import { formatDateTime } from '../utils/timeFormat';
@@ -125,9 +126,11 @@ function assignmentStatusTag(status: SopAssignment['status'], t: (key: string) =
  * 单取**。若第二发成功，抽屉自动打开、StateError 一闪而过，重试入口消失——
  * 正是这条错误态要解决的问题本身；若第二发也失败，只是白打一发。
  *
- * 现在去重键 = `${deepLink.key}::${deepLinkAttempt}`：只有用户点「重试」
- * （`setDeepLinkAttempt(n => n + 1)`）或换另一条深链才换键，catch 不再复位 ref。
- * 反证见 `__tests__/sops-deeplink-failure-auto-retry.test.tsx`。
+ * 现在去重键 = `deepLink.key`：只有换另一条深链才换键，catch 不再复位 ref。
+ * R20/task-82 B 起失败会清掉 URL 里的 sop/assignment（见 loadDeepLinkTarget），
+ * effect 随后走「无深链」分支复位 ref；用户点「重试」由 failedDeepLink 记住的
+ * 目标重放，不依赖 URL、也不经过本 effect。反证见
+ * `__tests__/sops-deeplink-failure-auto-retry.test.tsx`。
  */
 
 /**
@@ -369,7 +372,37 @@ export default function SopsPage() {
   const deepLinkApplied = useRef<string | null>(null);
   // 深链单取失败此前只重置 ref 就静默吞掉：用户点了链接却停在列表，没有错误也没有重试。
   const [deepLinkError, setDeepLinkError] = useState<unknown>(null);
-  const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
+  // R20/task-82 B：失败后 URL 会清掉 sop/assignment，重试不能再从 URL 取 id；
+  // 记住失败目标，重试按钮用它重放同一发请求。
+  const failedDeepLink = useRef<SopDeepLinkTarget | null>(null);
+
+  const loadDeepLinkTarget = useCallback(async (target: SopDeepLinkTarget) => {
+    if (!target.sopId) return;
+    try {
+      const sop = await sopsApi.get(target.sopId);
+      failedDeepLink.current = null;
+      setDeepLinkError(null);
+      await openDetail(sop, target.initialTab, target.assignmentId);
+    } catch (err: unknown) {
+      failedDeepLink.current = target;
+      setDeepLinkError(err);
+      showApiError(err, t('sops.deepLinkLoadFailed'));
+      // R20/task-82 B：加载失败 ⇒ 抽屉没有打开，URL 不能继续声称 `?sop=<id>`。
+      // 旧行为保留参数，刷新会重复打同一发失败请求（404 等永久失败尤甚），且与
+      // R19 closeDetail「URL 必须反映抽屉状态」的口径矛盾——判定为无意遗留，不是
+      // 「刷新重试」的有意设计：页内 StateError 已有显式重试入口，不需要整页刷新。
+      // 函数式更新只删这两个键，project（全局项目上下文）等其它参数原样保留；
+      // 错误提示由上方 StateError 继续呈现。
+      setSearchParams((prev) => {
+        if (!prev.has('sop') && !prev.has('assignment')) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete('sop');
+        next.delete('assignment');
+        return next;
+      }, { replace: true });
+    }
+  }, [openDetail, setSearchParams, t]);
+
   useEffect(() => {
     if (!deepLink.sopId || !deepLink.key) {
       // R19/task-75：关闭抽屉清掉 sop 后（URL 已无深链）重置去重键，同会话再次
@@ -379,7 +412,7 @@ export default function SopsPage() {
       return;
     }
     // DEEPLINK-NORETRY：见模块头注。
-    const appliedKey = `${deepLink.key}::${deepLinkAttempt}`;
+    const appliedKey = deepLink.key;
     if (deepLinkApplied.current === appliedKey) return;
     deepLinkApplied.current = appliedKey;
     if (detail?.id === deepLink.sopId) {
@@ -391,17 +424,13 @@ export default function SopsPage() {
       void openDetail(fromList, deepLink.initialTab, deepLink.assignmentId);
       return;
     }
-    void sopsApi
-      .get(deepLink.sopId)
-      .then((sop) => {
-        setDeepLinkError(null);
-        return openDetail(sop, deepLink.initialTab, deepLink.assignmentId);
-      })
-      .catch((err: unknown) => {
-        setDeepLinkError(err);
-        showApiError(err, t('sops.deepLinkLoadFailed'));
-      });
-  }, [deepLink.sopId, deepLink.assignmentId, deepLink.key, deepLink.initialTab, items, detail, openDetail, t, deepLinkAttempt]);
+    void loadDeepLinkTarget({
+      sopId: deepLink.sopId,
+      assignmentId: deepLink.assignmentId,
+      key: deepLink.key,
+      initialTab: deepLink.initialTab,
+    });
+  }, [deepLink.sopId, deepLink.assignmentId, deepLink.key, deepLink.initialTab, items, detail, openDetail, loadDeepLinkTarget]);
 
   // R19/task-75：关闭抽屉必须同时清掉深链参数（sop / assignment），否则 URL 一直
   // 保留深链，reload 后上面的 effect 会把抽屉重新拉起。函数式更新只删这两个键：
@@ -861,7 +890,12 @@ export default function SopsPage() {
         <StateError
           error={deepLinkError}
           title={t('sops.deepLinkLoadFailed')}
-          onRetry={() => { setDeepLinkError(null); setDeepLinkAttempt((n) => n + 1); }}
+          onRetry={() => {
+            const target = failedDeepLink.current;
+            if (!target) return;
+            setDeepLinkError(null);
+            void loadDeepLinkTarget(target);
+          }}
           style={{ marginBottom: 16 }}
         />
       )}

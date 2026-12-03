@@ -315,6 +315,29 @@ function DeleteProjectButton({
   );
 }
 
+/**
+ * R20/task-82 A：ProjectsPage 的 q/page/pageSize → URL 回写。
+ *
+ * 必须用函数式更新：`new URLSearchParams()` 整体重建会把 `project`（MainLayout
+ * 「当前项目切换器」消费的**全局项目上下文**，不是本页私有筛选）与 `keep` 等
+ * 其它查询键一起抹掉——首帧回写就让选择器从「默认项目 / 具体项目」回落为
+ * 「全部项目」，与 R19 对 ApplicationDetail 的判定口径一致。受控键自身保持旧
+ * 语义：偏离默认值才写入，回到默认即删除。
+ */
+function useProjectsUrlSync(q: string, page: number, pageSize: number): void {
+  const [, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      const write = (key: string, value: string) => (value ? next.set(key, value) : next.delete(key));
+      write('q', q);
+      write('page', page !== 1 ? String(page) : '');
+      write('pageSize', pageSize !== 20 ? String(pageSize) : '');
+      return next;
+    }, { replace: true });
+  }, [q, page, pageSize, setSearchParams]);
+}
+
 export default function ProjectsPage() {
   const { t } = useTranslation();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片）
@@ -333,7 +356,7 @@ export default function ProjectsPage() {
   // URL-SYNC-01：page/pageSize 以 URL 为初始源并回写（对齐 UserManagementPage/
   // AgentSessionsPage 先例）；非法深链值（?page=abc、负数、浮点、pageSize>100）
   // 回落默认值，不空屏不报错。上限 100 与后端钳制纪律一致。
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [page, setPage] = useState(() => {
     const p = Number(searchParams.get('page'));
@@ -374,14 +397,9 @@ export default function ProjectsPage() {
     setPage(1);
   }, [debouncedSearch]);
 
-  // URL-SYNC-01：状态→URL 回写（replace 不制造历史记录；默认值不写入保持 URL 干净）
-  useEffect(() => {
-    const next = new URLSearchParams();
-    if (debouncedSearch) next.set('q', debouncedSearch);
-    if (page !== 1) next.set('page', String(page));
-    if (pageSize !== 20) next.set('pageSize', String(pageSize));
-    setSearchParams(next, { replace: true });
-  }, [debouncedSearch, page, pageSize, setSearchParams]);
+  // URL-SYNC-01：状态→URL 回写（replace 不制造历史记录；默认值不写入保持 URL 干净）。
+  // R20/task-82 A：函数式更新只动 q/page/pageSize，保留 project 等其它键（见 hook 头注）。
+  useProjectsUrlSync(debouncedSearch, page, pageSize);
 
   // ── PROJECT-CRUD-01：新建 / 编辑 / 删除 ──────────────────────────────
   /**

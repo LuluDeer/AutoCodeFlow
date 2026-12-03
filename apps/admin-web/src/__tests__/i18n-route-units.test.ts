@@ -145,6 +145,25 @@ const REMOVED_BY_SIBLING_SLICE = [
   'workbench.preview.action',
 ] as const;
 
+/**
+ * R20/task-82 C：DashboardEmptyGuide / OnboardingGuideCard 零引用删除后，仅它们
+ * 消费的 6 条词条随组件一起从 zh/en 删除（死代码清理，不是拆包丢键）。这里与
+ * 既有死键许可清单同口径登记，下面的反向断言会钉住「它们确实不在单元里」。
+ */
+const REMOVED_BY_R20_DEAD_GUIDE = [
+  'dashGuide.title',
+  'onboarding.firstRun.title',
+  'onboarding.steps.1',
+  'onboarding.steps.2',
+  'onboarding.steps.3',
+  'onboarding.taskCreated.title',
+] as const;
+
+const REMOVED_KEYS = new Set<string>([
+  ...REMOVED_BY_SIBLING_SLICE,
+  ...REMOVED_BY_R20_DEAD_GUIDE,
+]);
+
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */
 function gitKeysAt(rel: string, seen = new Set<string>()): Set<string> {
   if (seen.has(rel)) return new Set();
@@ -409,13 +428,13 @@ describe('F1 i18n 分包：键完整性（zh/en 逐字对齐、拆分不丢键�
       expect([...headZh].filter((k) => !zh.has(k)).length).toBeGreaterThanOrEqual(0);
     }
     expect(headZh.size, '读不到 HEAD:locales/zh.ts（git 不可用？）').toBeGreaterThan(1000);
-    const removed = new Set<string>(REMOVED_BY_SIBLING_SLICE);
+    const removed = REMOVED_KEYS;
     const lostZh = [...headZh].filter((k) => !zh.has(k) && !removed.has(k)).sort();
     const lostEn = [...headEn].filter((k) => !en.has(k) && !removed.has(k)).sort();
     expect(lostZh, `拆分丢了 zh 键：${lostZh.slice(0, 5).join(',')}`).toEqual([]);
     expect(lostEn, `拆分丢了 en 键：${lostEn.slice(0, 5).join(',')}`).toEqual([]);
     // 反向：许可清单里已重新出现的键必须从清单删掉（防清单只增不减）。
-    const stale = REMOVED_BY_SIBLING_SLICE.filter((k) => zh.has(k) || en.has(k));
+    const stale = [...REMOVED_KEYS].filter((k) => zh.has(k) || en.has(k));
     expect(stale, `许可清单陈旧（这些键已回到单元里）：${stale.join(',')}`).toEqual([]);
   });
 
