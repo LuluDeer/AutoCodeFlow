@@ -77,6 +77,10 @@
 | task-50 | 常量预算存活率 66.1% → 0%（表驱动 + 元守卫） | owner-executor-11 | ✅ 05e67a30 |
 | task-51 | 桶计算时区契约 + 跨拍多跑代价量化与立项建议 | owner-control-9 | ✅ 18f75910 |
 | task-52 | 项目详情 stale cache + SOP 答复必填判据 | owner-web-9 | ✅ 7a4011cf |
+| task-53 | 三处跨端超时漂移定夺（全部统一到 node 值） | owner-executor-12 | ✅ 9cf91af3 |
+| task-54 | 时区接线守卫 + 扇出多跑可观测 warn | owner-control-10 | ✅ 69920887 |
+| task-55 | 收件箱跨页计数 + 失败提示可操作化 | owner-web-10 | ✅ c0c1ffdd |
+| task-56 | 裸入口判定基线 4 → 0 并锁死 | owner-platform-7 | ✅ 6bbf906f |
 
 ### Round 1 任务板（已收口）
 
@@ -330,6 +334,24 @@
   - **Python**：C 档 17 条只登记不钉；元守卫按 `_?[A-Z][A-Z0-9_]*` 扫常量、故意不收小写可变状态；变异体抽样是 per-file round-robin，194 个不是全部候选。
   - **控制面**：批次号缓解未实施（方案已备）；`executor.service.ts:9153` 的桶计算现在有守卫，但「钉会话时区」这条连接参数本身没有守卫（有人删掉接线不会被发现）。
   - **平台**：4 条跨 owner 的入口迁移待办。
+
+### Round 14 — 2026-12-03（基线归零 + 用实测定夺跨端漂移）
+
+- 输入：Round 13 留下的三处跨端漂移、时区接线无守卫、web 三个未选候选、平台 4 条跨 owner 待办。
+- 结果（Round 14 收口）：
+  - **守卫链 139/139**（新增时区接线守卫一段）；四端：admin-api **653 suites / 10,370 passed**、admin-web **467 files / 3,635 passed**、executor-node **84 suites / 2,218 passed**、executor-python **2,429 collected / 2,425 passed / 4 skipped**。
+  - **三处跨端漂移全部定夺为「统一到 node 值」**，理由不是「看起来整齐」，而是查清用途后确认三处**语义等价**（同一端点、同一预算、同一后端死线）。关键证据是**实测**而非读代码：本机起 admin-api 后慢速 PUT 到产物路由在 **30.01s** 收到 HTTP 408——`TimeoutInterceptor` 默认 `REQUEST_TIMEOUT_MS=30000` 且覆盖 multer 解析，而 python 旧值 30.0 与该死线**相等**，属竞态（服务端正要回 201/408 时客户端先 abort）；旧注释自己写「100MB 在 20Mbps ≈ 40s」，40 > 30，**旧值连自身需求都不满足**。另实测 httpx `timeout=` 是 per-op 而 node `AbortSignal.timeout` 是整请求硬死线，这也是必须看服务端死线而非只看客户端的原因。两侧各一道闸、互相读对方源码文本（只解析不执行），附带不变量（上传超时 > admin 死线且 ≤ 4×、base ≤ cap、150 轮推导仍 ≈24h）。
+  - **「钉会话时区」这条接线终于有守卫了**：R12 用它修掉 P2，但接线本身没人守——删掉、或新加 DataSource 忘了接，都不会被发现。测绘全仓 **24 个 DataSource 创建点，生产仅 3 个**（`app.module.ts:633`、`main.ts:178`、`data-source.ts:149`），其余 21 点逐个给豁免理由（其中两个 e2e **刻意**逐会话设 TimeZone 做对照，钉死会毁掉实验）。判据要求生产点必须委托唯一 builder 且 builder 体内仍有接线（删接线即红），豁免须登记且生产路径禁止豁免。**顺带发现 `scripts/lib/strip-comments.mjs` 不识别正则字面量**，实测会把 `data-source.ts` 的接线误抹成假红——该守卫改用私有 `maskSource` 规避（lib 的缺陷仍在，platform 写域）。
+  - **批次号缓解 ① 落地（零新增语句）**：新增 `dependency-fanout-observability.util.ts`，判据只用循环里**已有**的三份内存事实，`W=1 → 4 条`、`W=300 → 4 条`（R7 的成果没被日志吃掉）。warn 汇总成一条（带 downstream id / 兄弟 id / claim 时间），超 5 条只报 `+N more`。**如实说明**：R11 的**跨实例**形态拿不到——已读数据里只有「下游自己」的 `lastTriggerTime`，没有「下游的依赖」的 claim 时刻；补它需一次额外查询，与「扇出不涨语句数」硬冲突，故不做并登记。
+  - **裸入口判定基线 4 → 0 并锁死**：四个脚本迁移后**输出逐字节 diff 一致**（26/10/1/1 行 IDENTICAL），反证「入口改恒 false ⇒ 0 字节 exit 0」四次全中。归零用**记录式棘轮** `$ratchet.maxEntries=0` 锁死（`--update` 也拒绝回填），理由与 `check-size-caps` 同型：静态常量会被随手改数字，把上限写进基线本体才能让「加一条」变成可见的 review 动作。
+  - **web 三条**：①/② 收件箱与部署审批处置后 Dashboard 计数不刷新——根因是 `['inbox-counts']` 与 `['inbox-pending-approvals', n]` 是**兄弟键**（前缀失效打不到对方），新增函数式前缀 `pendingApprovalsAll` + 单一共享 helper（**没有第二套实现**）；③ 失败提示可操作化——先确认真实失败形态（push 只有 503 与网络错误进 catch、rotateToken 是 404/403/500），再复用既有的 `http.error.retryable`/`needsFix` 键，不自创第三套。
+  - **顺带修掉 i18n 源码守卫的一个假红**（R6「把数据当代码」同族）：该守卫把**注释里**的示例 `t('字面量')` 当成真引用，于是头注里写个反例就被判成漏定义。改为先剥注释再抽 key（等长替换、行号不漂移），**zh 与 en 两处都要改**（只改一处会让 en 用例继续红）。
+- 本轮未收口（进 Round 15）：
+  - **`scripts/lib/strip-comments.mjs` 不识别正则字面量**——本轮两个地方踩到（时区守卫假红、i18n 守卫需要剥注释），都是绕开而非修复。
+  - **跨实例多跑仍不可观测**（需一次额外查询，已评估不做）；`REQUEST_TIMEOUT_MS` 与客户端上传超时的耦合只有注释没有运行时校验。
+  - **真浏览器级验收仍缺**：`docs-screenshots` / `ux-walkthrough` 本机缺 Chromium，只到「反证入口生效 + dry-run 一致」。
+  - **web**：失效只重取已挂载 observer，另一个标签页仍靠 staleTime 下次挂载刷新。
+  - **控制面**：批次号缓解只覆盖同一次扇出调用内的兄弟。
 
 ## 5. 模块后续队列（滚动维护）
 
