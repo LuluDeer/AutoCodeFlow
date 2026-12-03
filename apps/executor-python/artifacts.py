@@ -116,6 +116,8 @@ ARTIFACT_RETRY_BUDGET_SECONDS = 10.0
 #:      写下的需求都满足不了，属遗留值而非有意差异。
 #: 60s 让服务端始终先裁决，客户端只在端点真挂死（连接已建立、永不回包）时兜底；
 #: 代价是那种情形下多占槽 30s，但此时同样注定失败，只影响 failover 的启动时刻。
+#: R16/task-63：admin 的镜像常量 ``ARTIFACT_UPLOAD_TIMEOUT_MS``（R15 启动校验
+#: 阈值）也由两侧 cross-runtime spec 一并读取断言，node/python/admin 三方同值。
 ARTIFACT_UPLOAD_TIMEOUT_SECONDS = 60.0
 #: 可重试状态码：只有这两档是「等一会儿可能就好」的。
 ARTIFACT_RETRYABLE_STATUSES = frozenset({429, 503})

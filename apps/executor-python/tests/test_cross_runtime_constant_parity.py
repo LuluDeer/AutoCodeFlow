@@ -16,7 +16,25 @@ R14 逐处追调用链 + 实测后端死线后的结论是**三处语义等价**
 `apps/executor-node/src/cross-runtime-constants.spec.ts` 承担（读本仓 python
 源码）。两侧各有一道闸 ⇒ 改任意一侧都会在那一侧红。
 
-判据自证（反证）：把任意一侧的值改回旧值 ⇒ 本文件的对应用例红。
+## R16/task-63：双向闸 → 三方闸
+
+R15 在 admin-api 加了 `ARTIFACT_UPLOAD_TIMEOUT_MS = 60_000` 的**镜像常量**
+（`apps/admin-api/src/common/utils/artifact-upload-timeout-contract.util.ts`），
+并用它做启动期 fail-fast 阈值。于是这个数有**三个持有者**：node 60s、python
+60s、admin 60000ms。R14 的双向闸只覆盖 node↔python ⇒ 改执行器而忘了改 admin
+时，admin 的阈值会静默过期。本文件现在**同时读 admin 源码文本**，断言
+python === node === admin；反向由 node 的 `cross-runtime-constants.spec.ts`
+承担（它同样读 admin）。
+
+## CI 可读性（核对过 `.github/workflows/ci.yml`）
+
+`executor-python-test` 的 `actions/checkout` 在**仓库根全量 checkout**（无
+`path:` / `sparse-checkout` / 子目录），`working-directory: apps/executor-python`
+只作用于后续命令；`_REPO_ROOT = _APP_DIR.parents[1]` 在 CI 的
+`apps/executor-python/tests/` 下仍指向仓库根 ⇒ 跨 app 读文本成立。
+
+判据自证（反证）：把任意一侧的值改掉 ⇒ 本文件的对应用例红（R16/task-63
+对 node / python / admin 三方各做了一次真跑，记录见交付说明）。
 """
 from __future__ import annotations
 
@@ -29,37 +47,83 @@ _APP_DIR = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _APP_DIR.parents[1]
 _NODE_ROOT = _REPO_ROOT / 'apps' / 'executor-node'
 
-#: admin 的请求死线（`apps/admin-api/src/config/configuration.ts` 的默认值）。
-#: 客户端上传超时必须**严格大于**它，见下方用例。
-_ADMIN_REQUEST_TIMEOUT_MS = 30_000
+#: admin 侧契约源文件（只读；R16/task-63 的三方闸读它们，绝不改）。
+_ADMIN_UPLOAD_TIMEOUT_UTIL = (
+    'apps/admin-api/src/common/utils/artifact-upload-timeout-contract.util.ts'
+)
+_ADMIN_ARTIFACT_CONSTANTS = 'apps/admin-api/src/modules/artifacts/artifacts.constants.ts'
+_ADMIN_CALLBACK_DTO = 'apps/admin-api/src/modules/task/dto/execution-callback.dto.ts'
+_ADMIN_CALLBACK_CONTROLLER = 'apps/admin-api/src/modules/task/execution-callback.controller.ts'
+
+
+def _parse_numeric_expr(raw: str, label: str) -> float:
+    """只解析不执行：数字字面量或 `a * b * c` 纯乘法表达式。"""
+    expr = raw.replace('_', '').strip()
+    factors = [part.strip() for part in expr.split('*')]
+    assert all(re.fullmatch(r'\d+(\.\d+)?', factor) for factor in factors), (
+        f'{label} 不是可解析的数值字面量：{raw!r}'
+    )
+    value = 1.0
+    for factor in factors:
+        value *= float(factor)
+    return value
+
+
+def _read_ts_constant(rel: str, name: str) -> float:
+    """读 TS 源码里的 `const NAME = <数值表达式>;`（repo 相对路径，只读不执行）。
+
+    与 `env-whitelist.spec.ts` 读 python 源码、`test_constant_budget_ledger.py`
+    的 `_node_const` 同款手法——解析正则取值，绝不 import / eval。
+    """
+    source = (_REPO_ROOT / rel).read_text(encoding='utf-8')
+    match = re.search(
+        rf'(?:export\s+)?(?:const|let)\s+{re.escape(name)}\s*=\s*([^;\n]+);',
+        source,
+    )
+    assert match, f'{rel} 里找不到 TS 常量 {name}'
+    return _parse_numeric_expr(match.group(1), f'{rel}::{name}')
 
 
 def _read_node_constant(rel: str, name: str) -> float:
-    """读 executor-node 源码里的 `const NAME = <数值表达式>;`（只读，不执行）。
-
-    与 `test_constant_budget_ledger.py::_node_const` 同款手法——`env-whitelist.spec.ts`
-    读 python 源码、本仓读 node 源码，是既有先例，不是新发明。
-    """
-    source = (_NODE_ROOT / rel).read_text(encoding='utf-8')
-    match = re.search(rf'(?:export\s+)?const\s+{re.escape(name)}\s*=\s*([^;]+);', source)
-    assert match, f'{rel} 里找不到 node 常量 {name}'
-    expr = match.group(1).replace('_', '').strip()
-    assert re.fullmatch(r'[0-9.]+', expr), f'{rel} 的 {name} 不是数值字面量：{match.group(1)!r}'
-    return float(expr)
+    """读 executor-node 源码里的常量（兼容 R14 既有调用点）。"""
+    return _read_ts_constant(f'apps/executor-node/{rel}', name)
 
 
-def test_artifact_upload_timeout_matches_node() -> None:
-    """产物上传超时：两端打同一个 PUT /executions/:id/artifacts/:name，必须同值。
+def _read_admin_constant(rel: str, name: str) -> float:
+    """读 admin-api 源码里的常量——admin 是只读 app，只做文本解析。"""
+    return _read_ts_constant(rel, name)
+
+
+def _read_admin_callback_batch_limit() -> int:
+    """admin 回调控制器的硬拒线：源码形态 `if (callbacks.length > 100)`。"""
+    source = (_REPO_ROOT / _ADMIN_CALLBACK_CONTROLLER).read_text(encoding='utf-8')
+    match = re.search(r'callbacks\.length\s*>\s*(\d+)', source)
+    assert match, (
+        f'{_ADMIN_CALLBACK_CONTROLLER} 里找不到回调批大小硬拒线（callbacks.length > N）'
+    )
+    return int(match.group(1))
+
+
+def test_artifact_upload_timeout_matches_node_and_admin() -> None:
+    """产物上传超时：python === node === admin，三方必须同值。
 
     R14 定夺依据：两端是**同一后端接口**（admin `artifacts.controller.ts` 的
     `upload`）、同一个 100MB `MAX_ARTIFACT_SIZE`、同一个 20 件上限、同一套
     3 次尝试 / 10s 重试预算。不存在「python 传更小的产物」或「走另一个
     endpoint」这类可解释差异 ⇒ 旧值 30 vs 60 是遗留漂移，不是设计。
+
+    R16/task-63：admin 的 `ARTIFACT_UPLOAD_TIMEOUT_MS` 是 R15 加的镜像阈值
+    （启动期 fail-fast 要求 `REQUEST_TIMEOUT_MS` 严格小于它），必须与执行器
+    两侧同值——否则执行器单改后 admin 的阈值静默过期，R14 的竞态会以镜像
+    形态复现。
     """
     import artifacts
 
     node_ms = _read_node_constant('src/artifacts.ts', 'ARTIFACT_UPLOAD_TIMEOUT_MS')
-    assert artifacts.ARTIFACT_UPLOAD_TIMEOUT_SECONDS * 1000 == node_ms
+    admin_ms = _read_admin_constant(
+        _ADMIN_UPLOAD_TIMEOUT_UTIL, 'ARTIFACT_UPLOAD_TIMEOUT_MS'
+    )
+    assert artifacts.ARTIFACT_UPLOAD_TIMEOUT_SECONDS * 1000 == node_ms == admin_ms
 
 
 def test_artifact_upload_timeout_exceeds_admin_request_deadline() -> None:
@@ -70,13 +134,19 @@ def test_artifact_upload_timeout_exceeds_admin_request_deadline() -> None:
     服务端在 **30.01s** 回 HTTP 408「Request timed out」。旧值 30.0 与该死线
     **相等**——服务端正要写 201/408 的那一刻客户端先 abort，把「本可成功」的
     上传变成丢产物。60s 让服务端始终先裁决。
+
+    R16/task-63：默认死线从 admin 源码读取（此前本文件手抄 30_000），admin
+    调整默认值也会被这条关系断言看到。
     """
     import artifacts
 
+    admin_default_ms = _read_admin_constant(
+        _ADMIN_UPLOAD_TIMEOUT_UTIL, 'DEFAULT_REQUEST_TIMEOUT_MS'
+    )
     timeout_ms = artifacts.ARTIFACT_UPLOAD_TIMEOUT_SECONDS * 1000
-    assert timeout_ms > _ADMIN_REQUEST_TIMEOUT_MS
+    assert timeout_ms > admin_default_ms
     # 上界：它决定 admin 不可达时单个产物占槽多久，且必须在终态回调之前完成。
-    assert timeout_ms <= _ADMIN_REQUEST_TIMEOUT_MS * 4
+    assert timeout_ms <= admin_default_ms * 4
     # 重试预算不含首请求（首请求拿完整超时），二者是两段独立预算。
     assert artifacts.ARTIFACT_RETRY_BUDGET_SECONDS * 1000 < timeout_ms
 
@@ -146,3 +216,54 @@ def test_node_constant_is_still_present_and_numeric(rel: str, name: str) -> None
     单独一条用例给出可读的失败信息（「找不到常量」而不是「值不相等」）。
     """
     assert _read_node_constant(rel, name) > 0
+
+
+def test_admin_hard_caps_match_executors() -> None:
+    """R16/task-63：admin 硬校验数值契约——三方同值（只收会致错的常量）。
+
+    漂移后果不是「慢一点」而是「整批 400 / 静默丢产物」：
+      · `MAX_ARTIFACT_SIZE`：执行器本地先跳过 >100MB，admin PUT 也拒绝；
+        任一侧收紧都会让本可成功的大产物被静默丢弃（清单 best-effort）。
+      · `MAX_ARTIFACT_COUNT`：回调 DTO `@ArrayMaxSize(20)`，超过则**整条回调**
+        400，同批其它执行的终态一起陪葬。
+      · `CALLBACK_RESULT_MAX_BYTES`：admin `IsBoundedJsonObjectConstraint` 校验
+        4096B，超限整批 400；node/python 都做了同值预钳。
+      · `CALLBACK_BATCH_SIZE`：admin 控制器对 `callbacks.length > 100` 直接 400；
+        两端都按 100 切片，改大即整批丢失。
+    只钉这 4 个「改大改小会改变判定结果」的镜像；纯调优量仍由
+    `constant_budget_ledger.py` 管，不给每个常量都写一条。
+    """
+    import artifacts
+    from routers import execute as execute_module
+
+    cases = [
+        # (label, node_rel, node_name, python_value, admin_rel, admin_name)
+        ('单产物字节上限 MAX_ARTIFACT_SIZE',
+         'src/artifacts.ts', 'MAX_ARTIFACT_SIZE',
+         artifacts.MAX_ARTIFACT_SIZE,
+         _ADMIN_ARTIFACT_CONSTANTS, 'MAX_ARTIFACT_SIZE_BYTES'),
+        ('单执行产物件数 MAX_ARTIFACT_COUNT',
+         'src/artifacts.ts', 'MAX_ARTIFACT_COUNT',
+         artifacts.MAX_ARTIFACT_COUNT,
+         _ADMIN_ARTIFACT_CONSTANTS, 'MAX_ARTIFACT_COUNT'),
+        ('回调 result 字节上限 CALLBACK_RESULT_MAX_BYTES',
+         'src/routes/execute-interpreter.ts', 'CALLBACK_RESULT_MAX_BYTES',
+         execute_module.CALLBACK_RESULT_MAX_BYTES,
+         _ADMIN_CALLBACK_DTO, 'CALLBACK_RESULT_MAX_BYTES'),
+    ]
+    for label, node_rel, node_name, python_value, admin_rel, admin_name in cases:
+        node_value = _read_node_constant(node_rel, node_name)
+        admin_value = _read_admin_constant(admin_rel, admin_name)
+        assert node_value == python_value == admin_value, (
+            f'{label} 三方漂移：node={node_value} python={python_value} '
+            f'admin={admin_value}'
+        )
+
+    # 批大小在 admin 侧不是具名常量，而是控制器里的硬拒分支 `> 100`。
+    node_batch = _read_node_constant('src/callback.ts', 'CALLBACK_BATCH_SIZE')
+    admin_batch = _read_admin_callback_batch_limit()
+    assert node_batch == execute_module.CALLBACK_LIVE_BATCH_SIZE == admin_batch, (
+        '回调批大小三方漂移：'
+        f'node={node_batch} python={execute_module.CALLBACK_LIVE_BATCH_SIZE} '
+        f'admin={admin_batch}'
+    )

@@ -124,7 +124,9 @@ export const ARTIFACT_RETRY_BUDGET_MS = 10_000;
  *  的正确答案（不是「为了整齐」）。这个值必须**严格大于** admin 侧的请求死线
  *  `REQUEST_TIMEOUT_MS`（默认 30s，TimeoutInterceptor 含 multer 解析）：服务端
  *  先裁决、客户端后兜底，才不会在服务端正要回 201/408 的同一刻把请求 abort 掉。
- *  守卫见 `apps/executor-python/tests/test_cross_runtime_constant_parity.py`。 */
+ *  守卫见 `apps/executor-python/tests/test_cross_runtime_constant_parity.py` 与
+ *  本包 `cross-runtime-constants.spec.ts`；R16/task-63 起两者同时读 admin 的
+ *  `artifact-upload-timeout-contract.util.ts`，把 node/python/admin 钉成三方同值。 */
 export const ARTIFACT_UPLOAD_TIMEOUT_MS = 60_000;
 /** 可重试状态码：只有这两档是「等一会儿可能就好」的。 */
 export const ARTIFACT_RETRYABLE_STATUSES: readonly number[] = [429, 503];
