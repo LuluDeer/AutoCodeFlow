@@ -60,6 +60,10 @@
 | task-33 | 审计 logBatch（契约评审）+ 3 处循环聚合 | owner-control-4 | ✅ 1dfc1b7f |
 | task-34 | 三处批量写的**真 PG** 集成验证 + 参数上限缺陷 | owner-quality-2 | ✅ 1dfc1b7f / dd511814 |
 | task-35 | execute.ts 切出解释器面（2124→1790） | owner-executor-6 | ✅ f10ebe27 |
+| task-36 | 扇出整函数真库验证 + 菱形/dagRunId 实测 + allDepIds 分批 | owner-control-5 | ✅ a4c53290 |
+| task-37 | execute.ts 切片 2（git+包渠道，1790→1686） | owner-executor-7 | ✅ 671bfefe |
+| task-38 | retryable 端到端贯通（桌面端 5 跳） | owner-desktop | ✅ 3786c911 |
+| task-39 | web 新审计：假空态 + 拒绝按钮无在途保护 | owner-web-7 | ✅ a2e1c90a |
 
 ### Round 1 任务板（已收口）
 
@@ -222,6 +226,25 @@
   - **平台/质量**：`= ANY` 把「参数个数」上限换成了「单参数体积」（9 万 uuid ≈ 3.2 MB，远低于 1 GB 消息上限），但**依赖去重数本身仍无上限**（`allDepIds` 没有 cap）；超大 DAG 会退化成一次大数组扫描。
   - **控制面**：`triggerDependentTasks` 整函数（含 `trigger` 失败回滚 CAS）未在真库验证；菱形兄弟依赖分支、`dagRunId` 同批次优先分支未覆盖。
   - **executor**：`execute.ts` 仍有 1790 行、`prepareExecution` 953 行，需继续按 git+包渠道 / 依赖安装切；`/app-start` 的 `retryable` 桌面端尚未消费。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 9 — 2026-12-03（真库验证补完 + 桌面端首次纳入编排）
+
+- 输入：Round 8 报告明确列出的三项未覆盖、`execute.ts` 继续拆分、以及 lead 自己发现的跨端契约缺口（`retryable` 五跳全丢）。
+- 结果（Round 9 收口）：
+  - **守卫链 136/136**；四端：admin-api **649 suites / 10,332 passed**、admin-web **461 files / 3,609 passed**、executor-node **81 suites / 2,199 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**；**桌面端首次纳入**：`test:main`（90 个 selftest）与 `test:renderer` 全绿；新增真 PG e2e 29 例。
+  - **`triggerDependentTasks` 整函数真库验证**（R8 §6-③ 补齐）：`trigger` 抛错后 `lastTriggerTime` 被 CAS **精确回滚到原值**（不是 NULL）、下游零执行行、不上抛、`depsFiredAt` 留 NULL，**下一拍能重新 claim 并真正落 PENDING 行**（回滚没把行锁死）。
+  - **菱形依赖的已知限制实测为两半**：sibling 排除本身正确（反证：不排除则旧 SUCCESS 快照误判可派），但**没有消除**该限制——用真实出口做确定性对照，「B 先」不派、「C 先」派（用 B 上一轮 SUCCESS），两序结论相反而 `candidateTasks` 无 `ORDER BY` ⇒ 结果取决于行序。首版 6 次重复测到 1/6 次提前触发，因不稳定改为确定性对照表（方向是**多跑不是漏跑**）。
+  - **`dagRunId` 同批次优先**：同一份数据仅改「上游执行带不带标记」，两行结论相反 ⇒ 是真优先级。
+  - **`allDepIds` 无上限（实测后决策）**：1 万 34ms/0.37MB、5 万 83ms、9 万 128ms/3.35MB/堆+31.7MB、40 万 517ms/堆+176MB。**不加硬 cap**（cap 会把「不满足」静默判成「满足」），改 `MAX_DEP_IDS_PER_STATEMENT=20000` 分批 + 每批一条 warn（带总数/下游数/批数）；分批语义恒等，代价 9 万 128ms→~550ms。
+  - **`execute.ts` 切片 2**：git+包渠道搬到 `execute-code-source.ts`（**1790 → 1686 行**，最长函数 953→785）。R8 放弃它是因为 4 个参数里 3 个是回调，本轮用 `PrepareContext` 上下文对象解决（构造点仅入口一处、消费者仅一个、不进 Map 不被闭包捕获）。**最有价值的发现**：前三次改坏后全仓 588 条 routes 用例无一转红——`gitBranch` 默认值、`gitCheckoutTo` 的 **ref/dest 对调**（最危险，对调后 git 把工作目录当 ref）、`removeArchive: true→false` 三处**完全没有守卫**，已补 13 条用例。
+  - **桌面端首次纳入编排（`owner-desktop`）**：`retryable` 端到端贯通，实测是 **5 跳不是 4 跳**——preload 的 `invokeLocalAppBridge` 在 `ok:false` 时整包丢弃 `raw`，是字段真正的第一处死亡点（补了后面四跳也拿不到值）。字段契约 `retryable?: true`，仅 `status===503 && body.retryable===true`；`'false'`/`1`/`{}` 一律不带（无 `Boolean()`）。UI 新键「执行器正在停机，请稍后重试」，不做自动重试。
+  - **web 新审计两条**：① 读失败被渲染成假空态（`CapabilitiesPage` 的 `emptyText` 无条件，与上方「加载失败」同屏矛盾，且下拉零可选项却提示「请先选择」）；② 「拒绝」按钮无在途保护（`loading` 只挂在「批准」上，`disabled` 判据在本行在途时恒 false）⇒ 双击发两次 deny，第二发 409 弹**虚假失败**。
+- 本轮未收口（进 Round 10）：
+  - **控制面**：同拍兄弟依赖可能提前一拍触发（方向是多跑不是漏跑，根治需批次号进入全部下游判定）；`resolveDependencyFanoutBatch.logger` 类型上可选，新调用方漏传会静默分批；超大 W 的批量 claim 锁持有时间未测。
+  - **executor**：`execute.ts` 仍有 1686 行、`prepareExecution` 785 行；依赖安装切面（要连 `taskInstallQueues` 单飞表一起搬）。
+  - **桌面端**：UI 只验到纯函数 + 源码锚点，未跑真机点击（`react-dom` 无 jsdom，静态渲染触不到异步 handler）——真机路径仍待 e2e 补；桌面端**没有独立 i18n 守卫**（`admin-web/scripts/i18n-key-check.mjs` 的 `ROOT` 钉死在自己 `src/`，复用不可行），口径靠 `texts-connect.ts` 键位成对 + selftest 断言。
+  - **web**：`AppDeploymentPage` 徽标用「仅当前页 20 行」的 `filter(running).length` 当全量（部署超 20 行时页头把子集当全量）；`settings/index.tsx` AgentTrigger 失败后只回滚 `cronEnabled`，`source`/`cron` 文案仍显旧值。
   - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）

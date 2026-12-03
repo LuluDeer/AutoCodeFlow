@@ -5,6 +5,30 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 9 收口：真库验证补完 + 桌面端首次纳入编排）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 9 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **649 suites / 10,332 passed（9 skipped）**；admin-web **461 files / 3,609 passed / 23 skipped**；executor-node **81 suites / 2,199 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。**桌面端首次纳入**：`test:main`（90 个 selftest）+ `test:renderer` 全绿。新增真 PG e2e **29 例**。
+- **`triggerDependentTasks` 整函数真库验证**（Round 8 报告点名的缺口）：`trigger` 抛错后 `lastTriggerTime` 被 CAS **精确回滚到原值**（不是 NULL）、下游零执行行、失败写入错误日志且**不上抛**、`depsFiredAt` 留 NULL，**下一拍在同一窗口内能重新 claim 并真正落 PENDING 行**（回滚没把行锁死）；并发写者推进后回滚 no-op；入队失败时 PENDING 补偿为 FAILED、claim 仍回滚可重试。
+- **菱形依赖的已知限制实测为两半**：sibling 排除本身**正确**（反证：不排除则旧 SUCCESS 快照误判可派），但**没有消除**该限制——用真实出口 `resolveDependencyClaimForTask` 做确定性对照：「B 先」不派、「C 先」派（用 B 上一轮 SUCCESS），两序结论相反而 `candidateTasks` 无 `ORDER BY` ⇒ 结果取决于行序。首版 6 次重复测到 **1/6 次提前触发**，因不稳定改为确定性对照表。方向是**多跑不是漏跑**。
+- **`dagRunId` 同批次优先**：同一份数据仅改「上游执行带不带标记」，两行结论相反 ⇒ 是真优先级，不是「挑最好的」。
+- **`allDepIds` 无上限（实测后决策）**：1 万 34ms/0.37MB、5 万 83ms/1.86MB、9 万 **128ms/3.35MB/堆+31.7MB**、20 万 267ms、40 万 517ms/14.9MB/堆+176MB。**不加硬 cap**——cap 会把「不满足」静默判成「满足」；改 `MAX_DEP_IDS_PER_STATEMENT=20000` 分批 + **每批一条 warn**（带总数/下游数/批数），分批语义恒等（分片互不相交），代价 9 万 128ms→~550ms。
+- **`execute.ts` 切片 2**：git+包渠道搬到 `execute-code-source.ts`（**1790 → 1686 行**，最长函数 **953 → 785**）。Round 8 放弃它是因为 4 个参数里 3 个是回调；本轮用 `PrepareContext` 上下文对象解决（构造点仅入口一处、消费者仅一个、不进 Map 不被闭包捕获，字段准入标准写进注释）。
+  **本轮最有价值的发现**：前三次改坏后**全仓 588 条 routes 用例无一转红**——`gitBranch` 默认值 `'main'→'master'`、`gitCheckoutTo` 的 **ref/dest 对调**（最危险，对调后 git 把工作目录当 ref）、`removeArchive: true→false` 三处**完全没有守卫**，已补 13 条用例（`execute-code-source.spec.ts`）。
+- **桌面端首次纳入编排（新模块负责人 `owner-desktop`）**：`retryable` 端到端贯通，实测是 **5 跳不是 4 跳**——preload 的 `invokeLocalAppBridge` 在 `ok:false` 时**整包丢弃 `raw`**（只留 `error`），是字段真正的第一处死亡点，补了后面四跳也拿不到值。字段契约 `retryable?: true`，仅 `status===503 && body.retryable===true`；`'false'`/`1`/`{}` 一律不带（无 `Boolean()`）。UI 新键 `connection.localApps.controlRetryLater`（zh/en），**刻意不带占位符**（executor 的 error 原文就是同一句话，带 `{0}` 会渲染成重复句）；不做自动重试。
+- **web 新审计两条**：① **读失败被渲染成假空态**——`CapabilitiesPage` 的 `emptyText` 无条件，与上方「加载失败」同屏矛盾，且下拉零可选项却提示「请先选择一个能力标识」；② **「拒绝」按钮无在途保护**——`loading` 只挂在「批准」上（antd `handleClick` 在 `innerLoading` 时 `preventDefault`），`disabled` 判据在本行在途时恒 `false`，双击发两次 deny、第二发 409 弹**虚假失败**（操作其实成功）。
+
+**Round 9 未收口（Round 10 任务板）**
+- **控制面**：同拍兄弟依赖可能提前一拍触发（根治需批次号进入全部下游判定）；`resolveDependencyFanoutBatch.logger` 类型上**可选**，新调用方漏传会静默分批；超大 W 的批量 claim 锁持有时间未测。
+- **executor**：`execute.ts` 仍有 1686 行、`prepareExecution` 785 行；下一个切面是依赖安装（要连 `taskInstallQueues` 单飞表一起搬）。
+- **桌面端**：UI 只验到纯函数 + 源码锚点，**未跑真机点击**（`react-dom` 无 jsdom，静态渲染触不到异步 handler），真机路径仍待 e2e 补；桌面端**没有独立 i18n 守卫**（`admin-web/scripts/i18n-key-check.mjs` 的 `ROOT` 钉死在自己 `src/`，复用不可行），口径靠 `texts-connect.ts` 键位成对 + selftest 断言。
+- **web**：`AppDeploymentPage` 徽标用「**仅当前页 20 行**」的 `filter(running).length` 当全量（部署超 20 行时页头把子集当全量）；`settings/index.tsx` 的 AgentTrigger 失败后只回滚 `cronEnabled`，`source`/`cron` 文案仍显旧值。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 8 收口：验收升到真 PG、批量写的参数上限 P1、execute.ts 首拆）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
