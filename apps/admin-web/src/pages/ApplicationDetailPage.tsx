@@ -43,19 +43,21 @@ import {
   AppDeploymentEventRow,
   DeployVersionResult,
 } from '../api/applications';
-import { aiApi, AppHealthReport } from '../api/ai';
+// R7/task-32：AI 子域的 api 与类型随数据面一起搬到页面级 hook（本页不再直连）。
 import { tasksApi, Task } from '../api/tasks';
 import AppDeploymentPage from './AppDeploymentPage';
 // R150(F1)：「下发到设备」弹窗外提（本页体量顶格，零余量）——截断告警与
 // 真空态/截断态的区分都在新文件里，页面只留调用与状态。
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
 import { useDeployModalData } from './application-detail/useDeployModalData';
+// R7/task-32：AI 子域提到页面级（依赖路由 id + 序号守卫），Tab 退化为渲染面。
+import { useAppHealthAnalysis, type AppHealthAnalysisResource } from './application-detail/useAppHealthAnalysis';
 import { resolveDeployLocator, findDeployLocatorMatch, getVersionKey, deployRowProps, deploymentRowDomId, type DeployLocatorTarget } from './application-detail/deploy-deeplink';
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
-import { getErrMsg, isFormValidationError, isNotFoundError, showApiError } from '../utils/error';
+import { isFormValidationError, isNotFoundError, showApiError } from '../utils/error';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 // UX-06：触发方式 / 版本状态的展示标签唯一事实源（此前直接渲染裸枚举）。
 import { triggerLabel, releaseStatusLabel, TRIGGER_COLOR } from '../utils/trigger-label';
@@ -382,31 +384,17 @@ function useDeploymentEvents(appId: string | undefined, enabled: boolean): Deplo
 }
 
 // ─── AI Analysis Tab ────────────────────────────────────────────────────────────
-function AiAnalysisTab({ appId }: { appId: string }) {
+/**
+ * R7/task-32：本组件已退化为**纯渲染面**——report/loading/error/runAnalysis 全部
+ * 搬到 `pages/application-detail/useAppHealthAnalysis.ts`（页面级持有，依赖路由
+ * `id`，序号守卫在 hook 里）。这里不再持有任何跨应用可存活的状态。
+ */
+function AiAnalysisTab({ resource }: { resource: AppHealthAnalysisResource }) {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：主色/成功率语义色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
-  const [loading, setLoading] = useState(false);
-  const [report, setReport] = useState<AppHealthReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { report, loading, error, runAnalysis } = resource;
   const isAdmin = useIsAdmin();
-
-  const runAnalysis = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await aiApi.analyzeApp(appId);
-      setReport(result);
-    } catch (err: unknown) {
-      setError(getErrMsg(err, t('appDetail.ai.analyzeFail')));
-    } finally {
-      setLoading(false);
-    }
-    // 「缺 t」是伪问题：i18next 的 t() 在调用期经模块级 i18n 实例动态解析
-    // 当前语言（R8 轮已实证语言切换无需重建回调），把 t 加进依赖只会无谓
-    // 重建 runAnalysis；appId 才是真正的数据依赖。刻意不列，勿补。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appId]);
 
   return (
     <Card
@@ -1587,6 +1575,9 @@ export default function ApplicationDetailPage() {
   const versionsResource = useVersionHistory(id, subresourceEnabled);
   const releasesResource = useReleases(id, subresourceEnabled);
   const eventsResource = useDeploymentEvents(id, subresourceEnabled);
+  // R7/task-32：AI 分析同属子域读面（依赖路由 id）；不自动发起——分析是用户
+  // 显式动作，`enabled` 只负责「判据失效时不许再发 / 在飞响应作废」。
+  const aiResource = useAppHealthAnalysis(id, subresourceEnabled);
 
   const handleSyncTasks = async () => {
     if (!id) return;
@@ -1704,11 +1695,11 @@ export default function ApplicationDetailPage() {
           {
             key: 'ai',
             label: <span><RobotOutlined /> {t('appDetail.ai.title')}</span>,
-            // R5/task-24③：按 app.id 加 key ⇒ 换应用时 AI 页签的 report/loading/error
-            // 三个局部 state 必然重置（当前跨应用泄漏**已**被 :1602 的 PageSkeleton
-            // 门间接挡住——主实体取数期间整棵 Tab 子树卸载；但那是**副作用**而非
-            // 契约：谁把骨架屏门去掉，泄漏立刻回来）。key 让不变量显式且零成本。
-            children: <AiAnalysisTab key={app.id} appId={app.id} />,
+            // R5/task-24③ + R7/task-32：key 契约**保留**（不变量从「重挂」升级为
+            // 「hook 复位 + 序号守卫」之后，key 仍是零成本的第二道锁：换应用时
+            // 页签 DOM 与被键控的渲染面一起重建，不依赖 hook 的 effect 时序）。
+            // 数据面已搬到 useAppHealthAnalysis（依赖路由 id），本组件不再持有状态。
+            children: <AiAnalysisTab key={app.id} resource={aiResource} />,
           },
         ]}
       />
