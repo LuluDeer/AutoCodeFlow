@@ -267,6 +267,16 @@ export interface DependencyFanoutBatch {
    * 按依赖先于被依赖者派发后，X 的判定一定发生在 Y 的 trigger 之后，两种行序同结论。
    */
   orderedIds: readonly string[];
+  /**
+   * R16 · task-62：依赖闸那条 `DISTINCT ON` 已经取回的「每个依赖的最新执行」
+   * （`status` / `endTime`，仅批量路径有；内存替身路径为空）。扇出观测用它
+   * 排除「极快依赖已跑完」的 R15 跨实例误报——**零新增语句**（同一查询多取
+   * 一列），调用方不得据此改变派发判定。
+   */
+  latestByDependency: ReadonlyMap<
+    string,
+    { status: string; endTime: Date | null }
+  >;
 }
 
 /**
@@ -365,11 +375,15 @@ export async function resolveDependencyFanoutBatch(input: {
     );
   }
   const batchTasks = tasks.filter((task) => !siblingIds.has(task.id));
-  const gatePassed = await areDependenciesSatisfiedBatch(
-    execRepo,
-    batchTasks,
-    dagRunId ? { dagRunId, logger } : { logger },
-  );
+  // R16 · task-62：承载闸查询已取回的最新执行行（不新增查询，见 latestOut 头注）。
+  const latestByDependency = new Map<
+    string,
+    { status: string; endTime: Date | null }
+  >();
+  const gatePassed = await areDependenciesSatisfiedBatch(execRepo, batchTasks, {
+    ...(dagRunId ? { dagRunId, logger } : { logger }),
+    latestOut: latestByDependency,
+  });
   const claims = await claimDependencyTriggers(
     taskRepo,
     batchTasks
@@ -377,7 +391,13 @@ export async function resolveDependencyFanoutBatch(input: {
       .map((task) => task.id),
     windowMs,
   );
-  return { gatePassed, claims, siblingIds, orderedIds: ordered };
+  return {
+    gatePassed,
+    claims,
+    siblingIds,
+    orderedIds: ordered,
+    latestByDependency,
+  };
 }
 
 /**

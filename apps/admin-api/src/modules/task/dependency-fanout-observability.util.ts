@@ -39,7 +39,9 @@
  * 与「它的最新执行行 createdAt」——那是**两条写入口径**（JS `Date` 绑定 vs
  * `DEFAULT now()`），R11 ② 实测在非 UTC 主机上相差整个时区偏移；R12 把**生产**
  * 会话时区钉成进程时区后两者同钟，但这是一条脆弱的隐式依赖，P2 观测不该建立在
- * 它上面。所以本判据只回答「该依赖在本拍 claim 窗口内被**别人**claim 过，而下游
+ * 它上面。R16 的误报收窄改看 **`endTime`**（终态写入方也是 JS `Date` 参数，与
+ * `lastTriggerTime` 同口径），且数据来自依赖闸本来就要跑的 `DISTINCT ON`，不新增
+ * 语句。除此之外本判据只回答「该依赖在本拍 claim 窗口内被**别人**claim 过，而下游
  * 正被派发」这一事实（`lastTriggerTime` 与 `now` 同为 JS `Date` 口径；跨实例时
  * 还隐含一条 NTP 级时钟假设 —— 主机间秒级漂移不会翻转 10s 窗口的结论），不做
  * 「行一定没落」的强断言，文案因此写「possible」。
@@ -50,6 +52,9 @@
  *   · 兄弟**已完成并落行**（`triggered`）⇒ 下游的二次判定读到的是本拍的真实状态，
  *     不存在多跑。
  */
+
+import { isTerminalStatus } from "./execution-terminal";
+import type { ExecutionStatus } from "./entities/task-execution.entity";
 
 /** 兄弟此刻的状态（决定「执行行落了没有」）。 */
 export type ClaimedSiblingState =
@@ -140,21 +145,26 @@ export const CLAIM_WITHOUT_EXECUTION_PREFIX = "R14 claim/exec gap";
  * 所以 R14 的「硬冲突」只在「新增一条 SELECT」这个实现下成立；**复用已有的 prev
  * 批读**（R7 称之为「不涨语句数」的那条）就把冲突消掉了。
  *
- * ## 为什么只用 `lastTriggerTime` 判窗口，不比较执行行的 `createdAt`
+ * ## 为什么只比较 `lastTriggerTime` 与 `now`（以及 R16 的 `endTime` 收窄）
  *
- * 两者是**不同的写入口径**（claim 走 JS `Date` 参数绑定 = 进程墙钟；执行行
- * `createdAt` 走 `DEFAULT now()` = 会话时区墙钟），R11 ② 在本机实测同一瞬间相差
- * **28,800,004ms**（整时区偏移）。R12 把**生产**会话时区钉成进程时区后两者同钟，
- * 但那是连接参数级的隐式依赖（有 `check:pg-session-timezone-wiring` 守卫），
- * P2 观测不该把正确性压在上面。所以本判据只比较**同类时钟**的值
- * （`lastTriggerTime` ↔ 本进程的 `now`），并在文案里写「possible」而非断言
- * 「行一定没落」。
+ * 执行行的 **`createdAt`** 是 `DEFAULT now()` 口径（会话墙钟），`lastTriggerTime`
+ * 是 JS `Date` 参数口径（进程墙钟），两者在非 UTC 主机上相差整个时区偏移（R11 ②
+ * 实测 28,800,004ms）。R12 把**生产**会话时区钉成进程时区后两者同钟，但那是连接
+ * 参数级的隐式依赖（有 `check:pg-session-timezone-wiring` 守卫），P2 观测不该把
+ * 正确性压在上面。所以本判据**从不比较 `createdAt`**。
  *
- * ## 已知误报（如实登记）
+ * R16 · task-62 的误报收窄只用 **`endTime`**：它由终态写入方用 JS `Date` 参数
+ * 落库（`new Date()`），与 `lastTriggerTime` **同属进程墙钟口径**，比较是安全的；
+ * 且这份 `{ status, endTime }` 来自依赖闸那条 `DISTINCT ON` **本来就要查**的行集
+ * （只多 select 一列），**零新增语句**。见 `collectCrossInstanceClaims`。
+ *
+ * ## 已知误报（R15 登记，R16 已收窄）
  *
  * 依赖 B 在窗口内被 claim、但它是一个**极快任务**且已经跑完：此时 D 的派发是
- * 合法的（gate 读到的是 B 本轮的 SUCCESS）。这种情形只能靠「执行行 createdAt」
- * 排除，而按上一节的理由不采用。误报是**一条 warn**，不改变任何派发判定。
+ * 合法的（gate 读到的是 B 本轮的 SUCCESS）。R16 用上述 `endTime >= claimedAt`
+ * 排除「最新执行已在 claim 之后结束」的形态；仍无法排除的只剩「B 的终态行
+ * endTime 缺失」或「B 正在跑（PENDING/RUNNING）」——前者保守保留 warn。
+ * 误报是**一条 warn**，不改变任何派发判定。
  */
 export interface CrossInstanceClaimFinding {
   /** 被派发的下游。 */
@@ -171,7 +181,14 @@ export const CROSS_INSTANCE_CLAIM_PREFIX = "R15 cross-instance claim gap";
 /**
  * 纯函数、零 I/O：从**已读**数据里挑出「依赖在窗口内被别人 claim」的事实。
  *
+ * R16 · task-62：额外传入依赖闸**已查回**的最新执行行（`status` / `endTime`）。
+ * 若该行是终态且 `endTime >= claimedAt`，说明这次 claim 对应的执行已在 claim
+ * 之后跑完（极快任务的常见形态）⇒ 下游读到的是它本轮的终态，不是「在途」，
+ * 不再报跨实例缺口。只收窄误报，不改变任何派发判定；没有这份数据（内存替身
+ * / sibling 任务）时退回 R15 口径。
+ *
  * @param lastTriggerTimeByTaskId `prevLastTriggerTimeById`（已扩宽到含依赖 id）
+ * @param latestExecutionByTaskId 依赖闸同一次 `DISTINCT ON` 取回的最新执行
  * @param claimedByThisFanout     本拍 claim 成功的任务集（`ClaimExecutionWatch.entries`）
  * @param completedTaskId         刚完成的上游 —— 它自己的 `lastTriggerTime` 在窗口内
  *                                是正常的（它刚被触发过），不算缺口，必须排除
@@ -183,6 +200,10 @@ export function collectCrossInstanceClaims(input: {
     string,
     { lastTriggerTime: Date | null }
   >;
+  latestExecutionByTaskId?: ReadonlyMap<
+    string,
+    { status: string; endTime: Date | null }
+  >;
   claimedByThisFanout: ReadonlySet<string>;
   completedTaskId: string;
   windowStart: Date;
@@ -191,6 +212,7 @@ export function collectCrossInstanceClaims(input: {
     downstreamTaskId,
     dependencies,
     lastTriggerTimeByTaskId,
+    latestExecutionByTaskId,
     claimedByThisFanout,
     completedTaskId,
     windowStart,
@@ -208,6 +230,16 @@ export function collectCrossInstanceClaims(input: {
     const row = lastTriggerTimeByTaskId.get(depId);
     const claimedAt = row?.lastTriggerTime ?? null;
     if (!claimedAt || claimedAt.getTime() < windowStart.getTime()) continue;
+    const latestExecution = latestExecutionByTaskId?.get(depId);
+    if (
+      latestExecution &&
+      latestExecution.endTime &&
+      isTerminalStatus(latestExecution.status as ExecutionStatus) &&
+      latestExecution.endTime.getTime() >= claimedAt.getTime()
+    ) {
+      // R16 · task-62：最新执行已在 claim 之后结束 ⇒ 不是「在途」。
+      continue;
+    }
     out.push({ downstreamTaskId, dependencyTaskId: depId, claimedAt });
   }
   return out;
@@ -324,6 +356,14 @@ export interface ClaimExecutionWatchContext {
     string,
     { lastTriggerTime: Date | null }
   >;
+  /**
+   * R16 · task-62：依赖闸同一条 `DISTINCT ON` 已取回的最新执行（可选；内存替身
+   * / sibling 路径没有时退回 R15 口径）。用于排除「极快依赖已跑完」的误报。
+   */
+  latestExecutionByTaskId?: ReadonlyMap<
+    string,
+    { status: string; endTime: Date | null }
+  >;
   /** 刚完成的上游（其 lastTriggerTime 在窗口内是正常的，必须排除）。 */
   completedTaskId: string;
   /** claim 去重窗口（毫秒）。 */
@@ -366,6 +406,9 @@ export class ClaimExecutionWatch {
         downstreamTaskId: task.id,
         dependencies: task.dependencies,
         lastTriggerTimeByTaskId: this.context.lastTriggerTimeByTaskId,
+        ...(this.context.latestExecutionByTaskId
+          ? { latestExecutionByTaskId: this.context.latestExecutionByTaskId }
+          : {}),
         claimedByThisFanout: new Set(this.entries.keys()),
         completedTaskId: this.context.completedTaskId,
         windowStart: new Date(now.getTime() - this.context.windowMs),

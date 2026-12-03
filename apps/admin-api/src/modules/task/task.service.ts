@@ -4309,6 +4309,9 @@ export class TaskService implements OnModuleInit {
       // ——数据全部来自上面那条已扩宽的 prev 批读，**仍然零新增语句**。
       const claimWatch = new ClaimExecutionWatch({
         lastTriggerTimeByTaskId: prevLastTriggerTimeById,
+        // R16 · task-62：依赖闸同一条 DISTINCT ON 已取回的最新执行（status/endTime），
+        // 用于排除「极快依赖已跑完」的跨实例误报；零新增语句。
+        latestExecutionByTaskId: fanoutBatch.latestByDependency,
         completedTaskId,
         windowMs: DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
       });

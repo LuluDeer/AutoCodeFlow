@@ -488,6 +488,64 @@ describe("R15 · task-58 跨实例 claim 缺口：纯判定 collectCrossInstance
     ]);
   });
 
+  it("R16 · task-62：最新执行 SUCCESS 且 endTime 在 claim 之后 ⇒ 零 finding（极快依赖已跑完）", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        lastTriggerTimeByTaskId: new Map([["b", { lastTriggerTime: recent }]]),
+        latestExecutionByTaskId: new Map([
+          [
+            "b",
+            {
+              status: ExecutionStatus.SUCCESS,
+              endTime: new Date(recent.getTime() + 300),
+            },
+          ],
+        ]),
+        claimedByThisFanout: new Set(),
+      }),
+    ).toEqual([]);
+  });
+
+  it("R16 · task-62 控制组：终态但 endTime 早于 claim ⇒ 仍 finding（不能证明本次 claim 后跑完）", () => {
+    const findings = collectCrossInstanceClaims({
+      ...base,
+      lastTriggerTimeByTaskId: new Map([["b", { lastTriggerTime: recent }]]),
+      latestExecutionByTaskId: new Map([
+        [
+          "b",
+          {
+            status: ExecutionStatus.SUCCESS,
+            endTime: new Date(recent.getTime() - 300),
+          },
+        ],
+      ]),
+      claimedByThisFanout: new Set(),
+    });
+    expect(findings).toEqual([
+      { downstreamTaskId: "d", dependencyTaskId: "b", claimedAt: recent },
+    ]);
+  });
+
+  it("R16 · task-62 控制组：最新执行在途（PENDING / RUNNING）或 endTime 缺失 ⇒ 仍 finding", () => {
+    for (const [status, endTime] of [
+      [ExecutionStatus.PENDING, null],
+      [ExecutionStatus.RUNNING, null],
+      [ExecutionStatus.SUCCESS, null],
+    ] as const) {
+      expect(
+        collectCrossInstanceClaims({
+          ...base,
+          lastTriggerTimeByTaskId: new Map([
+            ["b", { lastTriggerTime: recent }],
+          ]),
+          latestExecutionByTaskId: new Map([["b", { status, endTime }]]),
+          claimedByThisFanout: new Set(),
+        }),
+      ).toHaveLength(1);
+    }
+  });
+
   it("控制组：依赖的 lastTriggerTime 在窗口外 ⇒ 零 finding（那是一次早已结束的触发）", () => {
     expect(
       collectCrossInstanceClaims({
@@ -601,5 +659,29 @@ describe("R15 · task-58 跨实例：ClaimExecutionWatch 集成（零新增语�
     legacy.claim("d", now);
     legacy.inspect({ id: "d", dependencies: { U: "u", B: "b" } });
     expect(legacy.snapshot().crossInstanceFindings).toEqual([]);
+  });
+
+  it("R16 · task-62：context 带 latestExecutionByTaskId ⇒ 极快依赖已跑完不产出 finding", () => {
+    const ctx = {
+      lastTriggerTimeByTaskId: new Map([
+        ["b", { lastTriggerTime: new Date(now.getTime() - 2_000) }],
+      ]),
+      latestExecutionByTaskId: new Map([
+        [
+          "b",
+          {
+            status: ExecutionStatus.SUCCESS,
+            endTime: new Date(now.getTime() - 1_000),
+          },
+        ],
+      ]),
+      completedTaskId: "u",
+      windowMs: 10_000,
+      now: () => now,
+    };
+    const watch = new ClaimExecutionWatch(ctx);
+    watch.claim("d", now);
+    watch.inspect({ id: "d", dependencies: { U: "u", B: "b" } });
+    expect(watch.snapshot().crossInstanceFindings).toEqual([]);
   });
 });

@@ -64,6 +64,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainEntry } from "../../../scripts/lib/script-entry.mjs";
+import {
+  stripComments,
+  stripStringsKeepComments,
+} from "../../../scripts/lib/strip-comments.mjs";
 import { makeFixtureRepo, runGuard } from "../../../scripts/lib/guard-selftest.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -128,88 +132,24 @@ const TEST_PATH_RE = /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|e2e-spec|test)\./;
 /**
  * 把**注释 / 字符串 / 模板串 / 正则字面量**的内容抹成空格（等长，换行保留）。
  *
- * ## 为什么不直接用 `scripts/lib/strip-comments.mjs`
+ * ## R16 · task-62：撤掉私有扫描器，改用共用件组合
  *
- * 实测（本守卫第一版）：`stripComments` 不识别**正则字面量**。`data-source.ts:140`
- * 的 `expression.matchAll(/"([^"]+)"/g)` 里那对 `"` 会被当成字符串起点，之后整段
- * 源码的字符串状态错位 —— entities 的 glob 串里的块注释起点被误认，**把
- * `extra: { options: buildPgSessionTimezoneOption() }` 一起抹掉** ⇒
- * 接线明明在、守卫却判「未接线」（假红）。该 helper 是 `scripts/**` 的共用件
- * （platform 写域），本切片不改它；这里用一份**只在守卫内部使用**的扫描器，
- * 多认一条正则字面量规则。
+ * R14 这里曾有一份 70 行的私有 `maskSource`：当时 `scripts/lib/strip-comments.mjs`
+ * 不识别正则字面量，`data-source.ts` 的 `matchAll(/"([^"]+)"/g)` 会把字符串状态
+ * 带错位，**把真实的接线一并抹掉**（假红）。R15 · task-57 已修好共用件；本守卫
+ * 不再保留第二份「口径可能漂移」的拷贝。
  *
- * 正则起点判据：`/` 的前一个非空白字符 ∈ `(=:[,!&|?{};` 或位于行首（`return /…/` 也
- * 落在 `n`，故额外认 `return`/`case` 前的空白）。误判的方向是**多抹一段**（假红），
- * 不是把注释当代码（假绿）——本守卫宁可红。
+ * 组合语义：`stripComments` 先剥注释（保留字符串/正则原样），
+ * `stripStringsKeepComments` 再抹字符串/正则（注释已变成空格）——两者都是等长
+ * 替换、换行保留。与旧私有实现相比的字节差异有且只有两类：① 字符串两侧的引号
+ * 也抹成空格（旧实现保留引号）；② 正则字面量整体抹空（旧实现只抹内部、保留 `/`
+ * 定界符，且 `return`/`case` 后的正则起点判定更弱）。判据只找 `fn(` 记号，
+ * 两类差异都不影响：字符串内部两种实现都抹空，`"buildPgSessionTimezoneOption("`
+ * 都不可能成为接线；正则定界符不是标识符。全仓实测 24/24 创建点的接线结论与
+ * 旧实现一致。
  */
 export function maskSource(src) {
-  const out = src.split("");
-  const n = src.length;
-  let i = 0;
-  let prevSignificant = "";
-  const blank = (from, to) => {
-    for (let k = from; k < to && k < n; k += 1) if (out[k] !== "\n") out[k] = " ";
-  };
-  while (i < n) {
-    const ch = src[i];
-    const next = src[i + 1];
-    if (ch === "/" && next === "/") {
-      const start = i;
-      while (i < n && src[i] !== "\n") i += 1;
-      blank(start, i);
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const start = i;
-      i += 2;
-      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i += 1;
-      i += 2;
-      blank(start, i);
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      const start = i;
-      i += 1;
-      while (i < n) {
-        const c = src[i];
-        if (c === "\\") {
-          i += 2;
-          continue;
-        }
-        i += 1;
-        if (c === quote) break;
-      }
-      blank(start + 1, i - 1);
-      prevSignificant = '"';
-      continue;
-    }
-    if (ch === "/" && /[=(:[,!&|?{};]|^$/.test(prevSignificant)) {
-      const start = i;
-      i += 1;
-      let inClass = false;
-      while (i < n) {
-        const c = src[i];
-        if (c === "\\") {
-          i += 2;
-          continue;
-        }
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) {
-          i += 1;
-          break;
-        } else if (c === "\n") break;
-        i += 1;
-      }
-      blank(start + 1, i - 1);
-      prevSignificant = "/";
-      continue;
-    }
-    if (!/\s/.test(ch)) prevSignificant = ch;
-    i += 1;
-  }
-  return out.join("");
+  return stripStringsKeepComments(stripComments(src));
 }
 
 /** 递归列代码文件（相对 root 的 posix 风格路径）。 */
@@ -780,11 +720,55 @@ function runSelftest() {
     }
   });
 
+  // 用例 8（R16 · task-62）：字符串里的假匹配不算接线。
+  // 判据是「生产 DataSource 实参里出现 util 函数调用」；字符串内容必须整体抹空，
+  // 否则 `note: "buildPgSessionTimezoneOption()"` 这种数据会被误当成真接线（假绿）。
+  caseRun("字符串里的假匹配不算接线 ⇒ 红", () => {
+    const files = baseFiles();
+    files["apps/admin-api/src/modules/new/string-only.repo.ts"] =
+      'export const ds = new DataSource({ type: "postgres", note: "buildPgSessionTimezoneOption()" });\n';
+    const repo = makeFixtureRepo({ ...files, [EXEMPTIONS_REL]: exemptionsFixture() });
+    try {
+      const r = runGuard(SELF, { args: [`--root=${repo.dir}`] });
+      expect(r.code === 1, `期望 exit 1，实际 ${r.code}\n${r.stdout}`);
+      expect(
+        /string-only\.repo\.ts:\d+.*未钉会话时区/.test(r.stderr),
+        `字符串假匹配被当成接线：${r.stderr}`,
+      );
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  // 用例 9（R16 · task-62）：共享件必须识别正则字面量。
+  // 这是 R14 私有 maskSource 存在的唯一原因：创建调用实参里的 `/"([^"]+)"/g`
+  // 若被当成字符串起点，会把同一实参里后面的真实接线一起抹掉（假红）。
+  // 创建关键字放在正则之前，确保对照改写后仍能定位到这个创建点（否则是「扫描面
+  // 少一个点」而不是「未接线」，两种失败方向都必须被这条用例抓住）。
+  caseRun("正则字面量在接线之前 ⇒ 接线仍可见（共享件不识别正则即红）", () => {
+    const files = baseFiles();
+    files["apps/admin-api/src/modules/new/regex-before-wiring.repo.ts"] = [
+      "export const ds = new DataSource({",
+      '  type: "postgres",',
+      '  names: ["a"].map((x) => x.matchAll(/"([^"]+)"/g)),',
+      "  extra: { options: buildPgSessionTimezoneOption() },",
+      "});",
+      "",
+    ].join("\n");
+    const repo = makeFixtureRepo({ ...files, [EXEMPTIONS_REL]: exemptionsFixture() });
+    try {
+      const r = runGuard(SELF, { args: [`--root=${repo.dir}`] });
+      expect(r.code === 0, `正则字面量后的接线被误抹（共享件回归）：${r.stderr}`);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
   if (failures.length > 0) {
     console.error(`\n✖ selftest 失败：${failures.length} 条用例未按预期`);
     process.exit(1);
   }
-  console.log("\n✔ selftest 通过：7/7 条用例");
+  console.log("\n✔ selftest 通过：9/9 条用例");
 }
 
 // 反证锚点：selftest 把本文件复制成 mutant 并把它改成 false，验证「漏接用例」

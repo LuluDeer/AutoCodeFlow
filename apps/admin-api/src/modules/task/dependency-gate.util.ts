@@ -148,6 +148,17 @@ export interface DependencySatisfactionOptions {
    * 不传该字段时判定路径与改动前逐字节一致。
    */
   dagRunId?: string;
+
+  /**
+   * R16 · task-62：把本函数**已经取回**的「每个依赖的最新执行行」交给调用方
+   * （只写不读，供扇出观测复用）。行的列集只含本查询本来就 select 的字段
+   * （R16 只多取一列 `endTime`），**不新增任何语句**。
+   *
+   * 为什么要暴露：`triggerDependentTasks` 的 R15 跨实例 warn 需要「依赖的
+   * 最新执行是否已在 claim 之后结束」来排除「极快依赖已跑完」的误报；这份行集
+   * 在依赖闸的 `DISTINCT ON` 里已经查过，再查一次就违反 R7 的语句数预算。
+   */
+  latestOut?: Map<string, { status: string; endTime: Date | null }>;
 }
 
 /** 状态判定（单任务与批量两条路径共用的唯一谓词）。 */
@@ -269,6 +280,11 @@ export async function areDependenciesSatisfiedBatch(
     "dep.status",
     "dep.params",
     "dep.createdAt",
+    // R16 · task-62：只多取这一列（不新增语句）——扇出观测用它判「最新执行
+    // 是否已在 claim 之后结束」。endTime 由终态写入方用 JS `Date` 参数落库
+    // （与 `lastTriggerTime` 同属进程墙钟口径），**不是** `DEFAULT now()` 的
+    // `createdAt` 口径，因此两者可以直接比较（见 R11 ② / R12 的时钟结论）。
+    "dep.endTime",
   ];
   /**
    * 对每个 id 分片跑同一条 `DISTINCT ON (taskId)`，把各片结果合并成
@@ -326,6 +342,16 @@ export async function areDependenciesSatisfiedBatch(
       sql: "(dep.params ->> '_dagRunId') = :dagRunId",
       params: { dagRunId: options.dagRunId },
     });
+  }
+
+  // R16 · task-62：把上面的行集（判定实际使用的「同批次优先 / 否则最新」那一行）
+  // 交给调用方复用。内存替身路径没有 QueryBuilder、拿不到行集 ⇒ 不写；
+  // 观测侧会退化为 R15 的旧口径（宁可多报，不假绿）。
+  if (options.latestOut) {
+    for (const depId of allDepIds) {
+      const latestExec = taggedByDep?.get(depId) ?? latestByDep.get(depId);
+      if (latestExec) options.latestOut.set(depId, latestExec);
+    }
   }
 
   for (const task of tasks) {
