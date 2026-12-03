@@ -110,6 +110,7 @@ import { buildVersionColumns, buildDiffRows } from './task-detail/version-view-m
 // 只剩 2 行余量 ⇒ 错误分支无处可放）。整块逐字搬移 + **新增错误态**（读取失败 ⇒
 // 错误块 + 重试，绝不说「暂无执行记录」）；props 全显式，本模块不持有 state、不发请求。
 import ExecutionsTab from './task-detail/ExecutionsTab';
+import { EXEC_PAGE_SIZE, clampExecPage, parseExecPage } from './task-detail/exec-page-clamp';
 import TaskAgentDiagnosis from './task-detail/TaskAgentDiagnosis';
 import '../i18n';
 // PERF（第四轮审计）：GlueEditor 拖带 monaco（约 2.5MB raw 的 lazy chunk）。
@@ -247,6 +248,13 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
 // （TASK_FIRE_POINT_NOT_CRON）条件对齐；非 cron **隐藏而非禁用**——没有可消耗的
 // 计划点，禁用态会被读成「暂时不满足，等一等就好」。勾选状态每次开弹窗重置为
 // false（见 `pages/task-detail/useTaskTrigger.ts` 的 handleTrigger）。
+// R6/task-28a：执行记录分页越界自愈。`execPage` 是用户/深链请求的页码，`total` 是
+// 任务级总数（与请求的是第几页无关）。total 落地后若页码越过末页（深链 `?page=5`
+// 而实际只有 2 页、或保留期清理后 total 变小），在本轮渲染里把页码纠正到末页并留
+// 一条可见提示——同 R5 的渲染期复位形态，不用 effect：被丢弃的渲染不会提交，也不会
+// 再发一次越界请求；纠正把页码严格改小且以 1 为下界 ⇒ 有限步收敛，不存在「钳位 →
+// 重取 → 再越界」的循环。换任务时提示与页码一起清零（A 的钳位不污染 B）。
+// 纯判断/常量见 pages/task-detail/exec-page-clamp.ts。
 export default function TaskDetailPage() {
   const { t } = useTranslation();
   // P1-5：任务写操作仅管理员可用。
@@ -259,7 +267,9 @@ export default function TaskDetailPage() {
   const isMobile = useIsMobile();
   // A11Y-DRAWER-01：版本抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
-  const [execPage, setExecPage] = useState(1);
+  const [execPage, setExecPage] = useState(() => parseExecPage(window.location.search));
+  // 钳位提示：非 null = 本轮把 `from` 页纠正到了合法页；只在用户切页/换任务时清除。
+  const [execClampNotice, setExecClampNotice] = useState<{ from: number; total: number } | null>(null);
   // R5/task-24①：`/tasks/:id` 是**同一条路由**——从一个任务跳到另一个任务（依赖图
   // 点击 / 深链 / 面包屑回来）时本页不重挂载，`execPage` 会跟着人走：在任务 A 停
   // 第 3 页，切到只有 1 页的任务 B ⇒ `?page=3` ⇒ `items=[]` ⇒ 渲染「暂无执行记录」，
@@ -276,6 +286,7 @@ export default function TaskDetailPage() {
   if (execPageTaskId !== id) {
     setExecPageTaskId(id);
     setExecPage(1);
+    setExecClampNotice(null);
   }
 
   // R6 子域切法 (a)：AI 建议 / webhook 两个零共享 state 子域的 state + handler
@@ -388,7 +399,7 @@ export default function TaskDetailPage() {
 
   const { data: execData, isLoading: execLoading, error: execError, refetch: refetchExecs } = useTaskExecutions(id, {
     page: execPage,
-    pageSize: 20,
+    pageSize: EXEC_PAGE_SIZE,
   });
 
   const { data: taskStats, error: statsError, refetch: refetchStats } = useTaskStats(id);
@@ -396,7 +407,12 @@ export default function TaskDetailPage() {
   const { exporting: exportingDefinition, exportTask: exportDefinition } = useTaskDefinitionExport(id, task?.name);
 
   const executions: TaskExecution[] = execData?.items ?? [];
-  const execTotal: number = execData?.total ?? 0;
+  const execTotal: number = execData?.total ?? execClampNotice?.total ?? 0;
+  const execPageTarget = execData ? clampExecPage(execPage, execData.total) : null;
+  if (execData && execPageTarget !== null && execPageTarget !== execPage) {
+    setExecClampNotice({ from: execPage, total: execData.total });
+    setExecPage(execPageTarget);
+  }
 
   // P1：本页不再依赖「依赖」Tab 里的 SSE hook 才能看到终态。只要任务 active
   // 或本页有未终态执行行，就按 15s 轮询执行列表（SSE 终态 invalidate 仍并行生效）。
@@ -954,7 +970,8 @@ export default function TaskDetailPage() {
                 executions={executions}
                 execTotal={execTotal}
                 execPage={execPage}
-                onExecPageChange={setExecPage}
+                execPageClampedFrom={execClampNotice?.from ?? null}
+                onExecPageChange={(page) => { setExecClampNotice(null); setExecPage(page); }}
                 execLoading={execLoading}
                 execError={execError}
                 onRetry={() => void refetchExecs()}

@@ -46,6 +46,7 @@
  */
 import { useEffect, useState } from 'react';
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -69,6 +70,7 @@ import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/
 import { EXECUTION_BADGE_STATUS } from '../../utils/status-color';
 import ArtifactsList from '../../components/ArtifactsList';
 import StateError from '../../components/StateError';
+import { EXEC_PAGE_SIZE } from './exec-page-clamp';
 
 const { Text } = Typography;
 
@@ -90,6 +92,8 @@ export interface ExecutionsTabProps {
   execTotal: number;
   /** 当前页码（1 起）。 */
   execPage: number;
+  /** 越界自愈：被钳之前的请求页码（null/undefined = 未发生钳位、不显示提示）。 */
+  execPageClampedFrom?: number | null;
   /** 切页。 */
   onExecPageChange: (page: number) => void;
   /** 取数中（表格自带 loading 指示）。 */
@@ -121,6 +125,7 @@ export default function ExecutionsTab({
   executions,
   execTotal,
   execPage,
+  execPageClampedFrom,
   onExecPageChange,
   execLoading,
   execError,
@@ -235,6 +240,16 @@ export default function ExecutionsTab({
         />
       ) : (
         <>
+          {/* R6/task-28a：钳位必须可见（同 ExecutionsPage F-48「当前页无数据（共 N 条）」
+              的不撒谎先例：跳页若无声，用户会误以为看到的就是原页码的内容）。 */}
+          {execPageClampedFrom != null && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title={t('taskDetail.execPageClamped', { from: execPageClampedFrom, page: execPage, total: execTotal })}
+            />
+          )}
           {/* P1：产物块标注所属执行（id + 开始时间），与 radio 选中行绑定；
               翻页时 selectedExecId 重置，归属自动落到当前页首行而非旧页缓存。 */}
           {artifactExecution && (
@@ -263,7 +278,7 @@ export default function ExecutionsTab({
             scroll={{ x: 960 }}
             pagination={{
               total: execTotal,
-              pageSize: 20,
+              pageSize: EXEC_PAGE_SIZE,
               current: execPage,
               onChange: onExecPageChange,
               showTotal: (count) => t('taskDetail.countTotal', { count }),

@@ -61,6 +61,7 @@ export default {
   'taskDetail.deleted': '已删除',
   'taskDetail.detail': '详情',
   'taskDetail.edit': '编辑',
+  'taskDetail.execPageClamped': '第 {{from}} 页超出范围（共 {{total}} 条执行记录），已自动跳到第 {{page}} 页',
   'taskDetail.execLoadFail': '执行记录加载失败',
   'taskDetail.executeMode.auto': '自动',
   'taskDetail.executeMode.broadcast': '广播（所有节点）',

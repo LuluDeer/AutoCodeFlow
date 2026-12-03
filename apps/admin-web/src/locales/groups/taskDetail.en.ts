@@ -61,6 +61,7 @@ export default {
   'taskDetail.deleted': 'Deleted',
   'taskDetail.detail': 'Detail',
   'taskDetail.edit': 'Edit',
+  'taskDetail.execPageClamped': 'Page {{from}} is out of range ({{total}} execution records in total) — jumped to page {{page}}',
   'taskDetail.execLoadFail': 'Failed to load execution records',
   'taskDetail.executeMode.auto': 'Auto',
   'taskDetail.executeMode.broadcast': 'Broadcast (all nodes)',
