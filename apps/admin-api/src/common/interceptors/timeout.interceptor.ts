@@ -10,6 +10,7 @@ import { ConfigService } from "@nestjs/config";
 import { Observable, throwError, TimeoutError } from "rxjs";
 import { catchError, timeout } from "rxjs/operators";
 import { SKIP_TIMEOUT_KEY } from "../decorators/skip-timeout.decorator";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "../utils/artifact-upload-timeout-contract.util";
 
 /**
  * OPS-07: Global request timeout — returns 408 instead of hanging forever.
@@ -31,7 +32,8 @@ export class TimeoutInterceptor implements NestInterceptor {
     configService?: ConfigService,
   ) {
     this.requestTimeoutMs =
-      configService?.get<number>("app.requestTimeoutMs") ?? 30000;
+      configService?.get<number>("app.requestTimeoutMs") ??
+      DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {

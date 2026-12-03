@@ -1,5 +1,6 @@
 import { parseAllowedOrigins } from "../common/utils/cors-origin.util";
 import { buildPgSessionTimezoneOption } from "../common/utils/pg-session-timezone.util";
+import { resolveRequestTimeoutMs } from "../common/utils/artifact-upload-timeout-contract.util";
 
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
@@ -59,7 +60,9 @@ export default () => ({
     // ARCH-27: 全局请求超时（REQUEST_TIMEOUT_MS）—— 此前由
     // timeout.interceptor 在模块求值期直读 process.env（W-22 风险模式），
     // 现注册后由拦截器经 ConfigService 读取，默认 30s。
-    requestTimeoutMs: parseInt(process.env.REQUEST_TIMEOUT_MS || "30000", 10),
+    // R15 · task-58：解析改走 resolveRequestTimeoutMs()——它额外强制
+    // 「严格小于客户端上传超时」，配错即拒绝启动（见该函数头注）。
+    requestTimeoutMs: resolveRequestTimeoutMs(process.env.REQUEST_TIMEOUT_MS),
     // ARCH-27: 对外可达的基础 URL —— application.controller 生成 executor
     // 可拉取的 packageUrl 时 fail-fast 校验所需，此前未注册（审计缺口）。
     apiBaseUrl: process.env.API_BASE_URL || "",

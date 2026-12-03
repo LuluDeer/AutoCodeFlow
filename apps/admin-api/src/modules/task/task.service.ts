@@ -289,6 +289,7 @@ import {
   toFanoutTask,
 } from "./dependency-claim.util";
 import { ClaimExecutionWatch } from "./dependency-fanout-observability.util";
+import { loadPrevLastTriggerTimes } from "./dependency-fanout-prev-read.util";
 import { triggerClaimedDependent } from "./dependency-fanout-exec.util";
 export { MAX_DEPENDENCY_EXECUTION_SCAN };
 
@@ -4261,15 +4262,15 @@ export class TaskService implements OnModuleInit {
       // 了 lastTriggerTime，本侧 claim 的 recency 条件（IS NULL OR < 窗口起点）
       // 必然失败（跳过、不走回滚）；claim 成功后 trigger 失败时若又有人推进，
       // 回滚 CAS 不命中自然 no-op。陈旧 prev 任何情形下都写不回去。
-      const prevLastTriggerTimeById = new Map(
-        dependentTasks.length
-          ? (
-              await this.taskRepo.find({
-                where: { id: In(dependentTasks.map((t) => t.id)) },
-                select: { id: true, lastTriggerTime: true },
-              })
-            ).map((row) => [row.id, row])
-          : [],
+      //
+      // R15 · task-58：id 集从「下游自己」扩成「下游 ∪ 它们的依赖」——**同一条
+      // 语句**，只是多回 D 行。这是跨实例观测的全部数据来源（R14 以为要新增一条
+      // SELECT，实际复用本条即可；判据见 dependency-fanout-observability.util 的
+      // `collectCrossInstanceClaims` 头注）。语句数不变。
+      const prevLastTriggerTimeById = await loadPrevLastTriggerTimes(
+        this.taskRepo,
+        dependentTasks,
+        this.logger,
       );
 
       // 主控接线：DAG 标记批次内扇出时，依赖闸只认同批 `_dagRunId` 的执行，
@@ -4304,7 +4305,13 @@ export class TaskService implements OnModuleInit {
       const taskById = new Map(dependentTasks.map((t) => [t.id, t]));
       // R14 · task-54（批次号缓解 ①）：本拍「claim 了兄弟但执行行未落」的观测器。
       // **零新增语句**（只用循环里已有的 claim 返回值 / outcome / 遍历位置）。
-      const claimWatch = new ClaimExecutionWatch();
+      // R15 · task-58：同一个观测器还判「依赖在窗口内被别的 fan-out/实例 claim」
+      // ——数据全部来自上面那条已扩宽的 prev 批读，**仍然零新增语句**。
+      const claimWatch = new ClaimExecutionWatch({
+        lastTriggerTimeByTaskId: prevLastTriggerTimeById,
+        completedTaskId,
+        windowMs: DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
+      });
       for (const taskId of fanoutBatch.orderedIds) {
         const task = taskById.get(taskId) as Task;
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它

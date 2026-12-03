@@ -28,14 +28,21 @@
  *
  * ## 覆盖边界（**如实登记，不要读成「多跑全被看见」**）
  *
- * 本判据只覆盖**同一次 `triggerDependentTasks` 调用内**的兄弟。R11 实测的
- * **跨实例**形态（另一个实例 claim 了 B、B 的 PENDING 行还没 INSERT，本实例按 B
- * 上一轮的 SUCCESS 派发了 D）**不在本判据内**：那个事实（「B 的 `lastTriggerTime`
- * 在 claim 窗口内，但 B 的最新执行行很旧」）只能靠一次**额外查询**得到——
- * `tasks.lastTriggerTime` 只在 `prevLastTriggerTimeById` 里为**下游自己**批读过，
- * 没有任何已读数据包含「下游的**依赖**的 claim 时刻」。代价与取舍见
- * `docs` 侧登记（约 1 条 `SELECT id, "lastTriggerTime" FROM tasks WHERE id = ANY(...)`
- * 的额外往返，与 R7「扇出宽度不涨语句数」的硬约束直接冲突，故**不做**）。
+ * R15 · task-58 起，本文件同时覆盖**跨实例**形态（R14 曾登记为「需一次额外查询，
+ * 与 R7 硬冲突，故不做」）。R15 的复核推翻了那个判断的**代价前提**，但不是靠
+ * 新查询 —— 见下方 `CrossInstanceClaimFinding` 的头注：`prevLastTriggerTimeById`
+ * 那条 `tasks` 批读**本来每拍就发**，把它取 id 的集合从「下游自己」扩到「下游
+ * ∪ 下游的依赖」即可，**语句数一条不涨**（真 PG 实测 W=1/10/300 均仍 4 条）。
+ * 代价只有**行数**：多回 D 行（D = 去重依赖数），W=300 时实测 p50 0.57→0.80ms。
+ *
+ * **仍然不做**的部分（与 R14 相同结论，原因不同）：不比较「依赖的 lastTriggerTime」
+ * 与「它的最新执行行 createdAt」——那是**两条写入口径**（JS `Date` 绑定 vs
+ * `DEFAULT now()`），R11 ② 实测在非 UTC 主机上相差整个时区偏移；R12 把**生产**
+ * 会话时区钉成进程时区后两者同钟，但这是一条脆弱的隐式依赖，P2 观测不该建立在
+ * 它上面。所以本判据只回答「该依赖在本拍 claim 窗口内被**别人**claim 过，而下游
+ * 正被派发」这一事实（`lastTriggerTime` 与 `now` 同为 JS `Date` 口径；跨实例时
+ * 还隐含一条 NTP 级时钟假设 —— 主机间秒级漂移不会翻转 10s 窗口的结论），不做
+ * 「行一定没落」的强断言，文案因此写「possible」。
  *
  * 另外两个**有意不报**的形态（报了就是刷屏，且都已有结论）：
  *   · 兄弟**闸未通过**（本拍根本没 claim 它）⇒ 不是本条要抓的中间态，且
@@ -100,6 +107,135 @@ export function collectClaimWithoutExecution(input: {
 /** warn 文案的稳定前缀（用例与运维 grep 都按它筛）。 */
 export const CLAIM_WITHOUT_EXECUTION_PREFIX = "R14 claim/exec gap";
 
+/**
+ * R15 · task-58：**跨实例** claim 缺口的观测事实。
+ *
+ * ## 它回答什么
+ *
+ * 一个下游 D 即将被派发，而它的某个依赖 B 在**本拍的 claim 窗口内**被别人
+ * claim 过（`B.lastTriggerTime >= now - windowMs`），且 B 不是本次扇出 claim 的
+ * —— 那么 D 的这一拍判定读到的很可能是 B **上一轮**的 SUCCESS，而 B 本轮的执行
+ * 行尚未落地（R11 ① 实测的中间态）。这正是 R14 登记为「跨实例多跑仍不可观测」
+ * 的形态：另一实例 claim 了 B、B 的 PENDING 行还没 INSERT，本实例按 B 旧 SUCCESS
+ * 派发 D，随后 B 完成又扇出 D ⇒ D 多跑一次。
+ *
+ * ## 为什么这条判据**不需要任何新查询**（推翻 R14 的代价前提）
+ *
+ * R14 的结论是「补它需要一次 `SELECT id, "lastTriggerTime" FROM tasks WHERE id =
+ * ANY(...)`，与 R7 硬冲突，故不做」。R15 逐条核实：
+ *
+ *   ① `resolveDependencyFanoutBatch` 的 `DISTINCT ON` 查的是 **`task_executions`**
+ *      （`dep.id/taskId/status/params/createdAt`），确实**不带** `tasks.lastTriggerTime`
+ *      —— R14 这一半是对的，不能从它复用；
+ *   ② 但**另一条语句本来就存在**：`triggerDependentTasks` 的
+ *      `prevLastTriggerTimeById`（NETOPT-4② 的 prev 批读）就是
+ *      `SELECT id, lastTriggerTime FROM tasks WHERE id IN (...)`，**每拍都发**，
+ *      R7 的 4 条语句预算里已经算过它；
+ *   ③ 它的 `id` 集原先只含「下游自己」。把它扩成「下游 ∪ 下游的依赖」
+ *      （`collectFanoutWatchIds`），仍是**同一条** `find` ⇒ **语句数一条不涨**
+ *      （真 PG 实测 W=1/10/300 均仍为 4 条）。代价只有**返回行数**：
+ *      多回 D 行（D = 去重依赖数）。实测 W=300（300 下游 × 1 依赖 ⇒ 600 id）
+ *      p50 0.566 → 0.797ms（+0.23ms，4% 量级）。
+ *
+ * 所以 R14 的「硬冲突」只在「新增一条 SELECT」这个实现下成立；**复用已有的 prev
+ * 批读**（R7 称之为「不涨语句数」的那条）就把冲突消掉了。
+ *
+ * ## 为什么只用 `lastTriggerTime` 判窗口，不比较执行行的 `createdAt`
+ *
+ * 两者是**不同的写入口径**（claim 走 JS `Date` 参数绑定 = 进程墙钟；执行行
+ * `createdAt` 走 `DEFAULT now()` = 会话时区墙钟），R11 ② 在本机实测同一瞬间相差
+ * **28,800,004ms**（整时区偏移）。R12 把**生产**会话时区钉成进程时区后两者同钟，
+ * 但那是连接参数级的隐式依赖（有 `check:pg-session-timezone-wiring` 守卫），
+ * P2 观测不该把正确性压在上面。所以本判据只比较**同类时钟**的值
+ * （`lastTriggerTime` ↔ 本进程的 `now`），并在文案里写「possible」而非断言
+ * 「行一定没落」。
+ *
+ * ## 已知误报（如实登记）
+ *
+ * 依赖 B 在窗口内被 claim、但它是一个**极快任务**且已经跑完：此时 D 的派发是
+ * 合法的（gate 读到的是 B 本轮的 SUCCESS）。这种情形只能靠「执行行 createdAt」
+ * 排除，而按上一节的理由不采用。误报是**一条 warn**，不改变任何派发判定。
+ */
+export interface CrossInstanceClaimFinding {
+  /** 被派发的下游。 */
+  downstreamTaskId: string;
+  /** 在窗口内被别人 claim 过的依赖。 */
+  dependencyTaskId: string;
+  /** 该依赖最近一次 claim 的时刻（来自 `tasks.lastTriggerTime`）。 */
+  claimedAt: Date;
+}
+
+/** 跨实例预警文案的稳定前缀（用例与运维 grep 都按它筛）。 */
+export const CROSS_INSTANCE_CLAIM_PREFIX = "R15 cross-instance claim gap";
+
+/**
+ * 纯函数、零 I/O：从**已读**数据里挑出「依赖在窗口内被别人 claim」的事实。
+ *
+ * @param lastTriggerTimeByTaskId `prevLastTriggerTimeById`（已扩宽到含依赖 id）
+ * @param claimedByThisFanout     本拍 claim 成功的任务集（`ClaimExecutionWatch.entries`）
+ * @param completedTaskId         刚完成的上游 —— 它自己的 `lastTriggerTime` 在窗口内
+ *                                是正常的（它刚被触发过），不算缺口，必须排除
+ */
+export function collectCrossInstanceClaims(input: {
+  downstreamTaskId: string;
+  dependencies: Record<string, unknown> | null | undefined;
+  lastTriggerTimeByTaskId: ReadonlyMap<
+    string,
+    { lastTriggerTime: Date | null }
+  >;
+  claimedByThisFanout: ReadonlySet<string>;
+  completedTaskId: string;
+  windowStart: Date;
+}): CrossInstanceClaimFinding[] {
+  const {
+    downstreamTaskId,
+    dependencies,
+    lastTriggerTimeByTaskId,
+    claimedByThisFanout,
+    completedTaskId,
+    windowStart,
+  } = input;
+  if (!dependencies) return [];
+  const out: CrossInstanceClaimFinding[] = [];
+  for (const depId of new Set(Object.values(dependencies))) {
+    if (typeof depId !== "string") continue;
+    // 自依赖（历史脏数据）不是缺口。
+    if (depId === downstreamTaskId) continue;
+    // 刚完成的上游被触发过是正常的，不是「别人 claim」。
+    if (depId === completedTaskId) continue;
+    // 本拍自己 claim 的依赖由 R14 缓解①覆盖，这里不重复报。
+    if (claimedByThisFanout.has(depId)) continue;
+    const row = lastTriggerTimeByTaskId.get(depId);
+    const claimedAt = row?.lastTriggerTime ?? null;
+    if (!claimedAt || claimedAt.getTime() < windowStart.getTime()) continue;
+    out.push({ downstreamTaskId, dependencyTaskId: depId, claimedAt });
+  }
+  return out;
+}
+
+/**
+ * 摊宽 prev 批读的 id 集：`下游自己 ∪ 它们的依赖`。
+ *
+ * 这是「复用已有语句」的唯一接线点 —— 结果直接喂给**本来就会执行**的那条
+ * `taskRepo.find({ where: { id: In(...) } })`，因此语句数不变（R7）。
+ * 去重、跳过非字符串（历史脏 dependencies），空输入返回空数组。
+ */
+export function collectFanoutWatchIds(
+  tasks: readonly {
+    id: string;
+    dependencies?: Record<string, unknown> | null;
+  }[],
+): string[] {
+  const ids = new Set<string>();
+  for (const task of tasks) {
+    ids.add(task.id);
+    for (const depId of Object.values(task.dependencies ?? {})) {
+      if (typeof depId === "string") ids.add(depId);
+    }
+  }
+  return [...ids];
+}
+
 /** 单条 warn 里最多列几个下游（超过只报条数，防一条日志几 KB）。 */
 export const MAX_LISTED_FINDINGS = 5;
 
@@ -137,6 +273,40 @@ export function formatClaimWithoutExecutionWarning(input: {
 }
 
 /**
+ * R15 · task-58：跨实例预警的汇总文案（无事实 ⇒ null）。
+ *
+ * 与 R14 的文案分属两个前缀：两者的**判据不同**（① 本拍 claim 但行未落；
+ * ② 依赖在窗口内被别人 claim），混在一条里会让运维无法区分该查哪一侧。
+ * 仍然是「一拍每类最多一条」，不随 W 增长。
+ */
+export function formatCrossInstanceClaimWarning(input: {
+  upstreamTaskId: string;
+  findings: readonly CrossInstanceClaimFinding[];
+}): string | null {
+  const { upstreamTaskId, findings } = input;
+  if (findings.length === 0) return null;
+  const downstreams = [...new Set(findings.map((f) => f.downstreamTaskId))];
+  const dependencies = [...new Set(findings.map((f) => f.dependencyTaskId))];
+  const listed = findings
+    .slice(0, MAX_LISTED_FINDINGS)
+    .map(
+      (f) =>
+        `${f.downstreamTaskId}<-${f.dependencyTaskId}@${f.claimedAt.toISOString()}`,
+    )
+    .join(",");
+  const more =
+    findings.length > MAX_LISTED_FINDINGS
+      ? ` +${findings.length - MAX_LISTED_FINDINGS} more`
+      : "";
+  return (
+    `${CROSS_INSTANCE_CLAIM_PREFIX}: upstream ${upstreamTaskId} dispatched ` +
+    `${downstreams.length} downstream(s) whose ${dependencies.length} dependency(ies) were ` +
+    `claimed within the dedup window by another fan-out/instance (possible duplicate run): ` +
+    `${listed}${more}`
+  );
+}
+
+/**
  * 一拍扇出的**观测器**：把「claim → 派发 → 结算」的中间态攒在内存里，
  * 结束时产出一条 warn。
  *
@@ -145,9 +315,32 @@ export function formatClaimWithoutExecutionWarning(input: {
  * 都要重新签字。把所有判定（含 `outcome → state` 的三元）收进这里，调用点只剩
  * 三条无分支语句 ⇒ **零新增判定点**、零新增语句。
  */
+export interface ClaimExecutionWatchContext {
+  /**
+   * `prevLastTriggerTimeById` —— 已由 `collectFanoutWatchIds` 扩宽到含依赖 id，
+   * 因此本类**不需要**任何额外查询就能判「依赖在窗口内被别人 claim」。
+   */
+  lastTriggerTimeByTaskId: ReadonlyMap<
+    string,
+    { lastTriggerTime: Date | null }
+  >;
+  /** 刚完成的上游（其 lastTriggerTime 在窗口内是正常的，必须排除）。 */
+  completedTaskId: string;
+  /** claim 去重窗口（毫秒）。 */
+  windowMs: number;
+  /** 时钟注入（测试用；生产缺省 `() => new Date()`）。 */
+  now?: () => Date;
+}
+
 export class ClaimExecutionWatch {
   private readonly entries = new Map<string, ClaimWatchEntry>();
   private readonly findings: ClaimWithoutExecutionFinding[] = [];
+  private readonly crossInstanceFindings: CrossInstanceClaimFinding[] = [];
+  private readonly context: ClaimExecutionWatchContext | null;
+
+  constructor(context?: ClaimExecutionWatchContext) {
+    this.context = context ?? null;
+  }
 
   /** 本拍抢到了 `taskId`（`claimedAt` 来自 `resolveDependencyClaimForTask`）。 */
   claim(taskId: string, claimedAt: Date): void {
@@ -164,6 +357,18 @@ export class ClaimExecutionWatch {
         downstreamTaskId: task.id,
         dependencies: task.dependencies,
         watch: this.entries,
+      }),
+    );
+    if (!this.context) return;
+    const now = (this.context.now ?? (() => new Date()))();
+    this.crossInstanceFindings.push(
+      ...collectCrossInstanceClaims({
+        downstreamTaskId: task.id,
+        dependencies: task.dependencies,
+        lastTriggerTimeByTaskId: this.context.lastTriggerTimeByTaskId,
+        claimedByThisFanout: new Set(this.entries.keys()),
+        completedTaskId: this.context.completedTaskId,
+        windowStart: new Date(now.getTime() - this.context.windowMs),
       }),
     );
   }
@@ -193,17 +398,30 @@ export class ClaimExecutionWatch {
    *
    * 收进本类而不是留在调用点，是为了让 `triggerDependentTasks` 的派发循环
    * **零新增判定点**（那个函数已签在 `source-size-baseline` 的分支密度上）。
+   *
+   * R15 · task-58：两类事实分两条 warn（前缀不同、判据不同），**每类一拍最多一条**；
+   * 无事实的那类静默。仍然零新增语句（全部来自内存）。
    */
   warn(logger: { warn(message: string): void }, upstreamTaskId: string): void {
     const message = this.formatWarning(upstreamTaskId);
     if (message) logger.warn(message);
+    const crossInstance = formatCrossInstanceClaimWarning({
+      upstreamTaskId,
+      findings: this.crossInstanceFindings,
+    });
+    if (crossInstance) logger.warn(crossInstance);
   }
 
   /** 供用例断言（只读快照）。 */
   snapshot(): {
     entries: ReadonlyMap<string, ClaimWatchEntry>;
     findings: readonly ClaimWithoutExecutionFinding[];
+    crossInstanceFindings: readonly CrossInstanceClaimFinding[];
   } {
-    return { entries: this.entries, findings: this.findings };
+    return {
+      entries: this.entries,
+      findings: this.findings,
+      crossInstanceFindings: this.crossInstanceFindings,
+    };
   }
 }

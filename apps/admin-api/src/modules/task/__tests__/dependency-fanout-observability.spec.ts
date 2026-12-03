@@ -4,9 +4,13 @@ import { ExecutionStatus } from "../entities/task-execution.entity";
 import {
   ClaimExecutionWatch,
   CLAIM_WITHOUT_EXECUTION_PREFIX,
+  CROSS_INSTANCE_CLAIM_PREFIX,
   MAX_LISTED_FINDINGS,
   collectClaimWithoutExecution,
+  collectCrossInstanceClaims,
+  collectFanoutWatchIds,
   formatClaimWithoutExecutionWarning,
+  formatCrossInstanceClaimWarning,
 } from "../dependency-fanout-observability.util";
 
 /**
@@ -434,5 +438,168 @@ describe("R14 · task-54 缓解①：纯判定（collectClaimWithoutExecution / 
     expect(
       formatClaimWithoutExecutionWarning({ upstreamTaskId: "u", findings: [] }),
     ).toBeNull();
+  });
+});
+
+/**
+ * R15 · task-58（P2）—— **跨实例** claim 缺口的观测（R14 登记为「需一次额外查询，
+ * 与 R7 硬冲突，故不做」；R15 核实后推翻的是**代价前提**，不是判据本身）。
+ *
+ * ## 核实结论（写成用例，防止后来者重新踩）
+ *
+ * `resolveDependencyFanoutBatch` 的 `DISTINCT ON` 查的是 **`task_executions`**，
+ * 确实不带 `tasks.lastTriggerTime` —— 那一半 R14 说得对。但 `triggerDependentTasks`
+ * **本来每拍就发**一条 `prevLastTriggerTimeById`（`SELECT id,lastTriggerTime FROM
+ * tasks WHERE id IN (...)`，R7 的 4 条语句预算里已包含它）。把它的 id 集从
+ * 「下游自己」扩成「下游 ∪ 依赖」（`collectFanoutWatchIds`）仍是**同一条**语句
+ * ⇒ **零新增语句**，只多回 D 行。所以「补它必须新增一条 SELECT」是错的。
+ *
+ * ## 本文件钉住
+ *
+ * ① 判据本源：依赖的 `lastTriggerTime` 落在窗口内且不是本拍 claim 的 ⇒ finding；
+ * ② 四个控制组：窗口外、上游自己（刚完成）、本拍 claim 的兄弟、自依赖 ⇒ 零 finding；
+ * ③ 汇总文案：W 个下游命中仍只有一条 warn，含 downstream/dependency/claim 时间；
+ * ④ **空上下文（R14 既有用法）⇒ 零 cross-instance finding**（不回归）。
+ */
+describe("R15 · task-58 跨实例 claim 缺口：纯判定 collectCrossInstanceClaims", () => {
+  const now = new Date("2026-12-03T10:00:00.000Z");
+  const windowStart = new Date(now.getTime() - 10_000);
+  const recent = new Date(now.getTime() - 2_000);
+  const stale = new Date(now.getTime() - 60_000);
+
+  const base = {
+    downstreamTaskId: "d",
+    dependencies: { U: "u", B: "b" },
+    completedTaskId: "u",
+    windowStart,
+  };
+
+  it("依赖 B 在窗口内被别人 claim（不是本拍 claim、也不是刚完成的上游）⇒ 一条 finding", () => {
+    const findings = collectCrossInstanceClaims({
+      ...base,
+      lastTriggerTimeByTaskId: new Map([
+        ["u", { lastTriggerTime: recent }], // 上游自己：窗口内是正常的，必须排除
+        ["b", { lastTriggerTime: recent }], // 另一实例刚 claim 的依赖
+      ]),
+      claimedByThisFanout: new Set(["d"]),
+    });
+    expect(findings).toEqual([
+      { downstreamTaskId: "d", dependencyTaskId: "b", claimedAt: recent },
+    ]);
+  });
+
+  it("控制组：依赖的 lastTriggerTime 在窗口外 ⇒ 零 finding（那是一次早已结束的触发）", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        lastTriggerTimeByTaskId: new Map([["b", { lastTriggerTime: stale }]]),
+        claimedByThisFanout: new Set(),
+      }),
+    ).toEqual([]);
+  });
+
+  it("控制组：依赖的 lastTriggerTime 为 NULL ⇒ 零 finding（从未触发过）", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        lastTriggerTimeByTaskId: new Map([["b", { lastTriggerTime: null }]]),
+        claimedByThisFanout: new Set(),
+      }),
+    ).toEqual([]);
+  });
+
+  it("控制组：依赖是本拍自己 claim 的兄弟 ⇒ 零 finding（R14 缓解①已覆盖，不重复报）", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        lastTriggerTimeByTaskId: new Map([["b", { lastTriggerTime: recent }]]),
+        claimedByThisFanout: new Set(["b"]),
+      }),
+    ).toEqual([]);
+  });
+
+  it("控制组：刚完成的上游 U 自己在窗口内 ⇒ 零 finding（它刚被触发过是正常的）", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        dependencies: { U: "u" },
+        lastTriggerTimeByTaskId: new Map([["u", { lastTriggerTime: recent }]]),
+        claimedByThisFanout: new Set(),
+      }),
+    ).toEqual([]);
+  });
+
+  it("历史脏数据：自依赖 + 非字符串 value ⇒ 跳过，不崩", () => {
+    expect(
+      collectCrossInstanceClaims({
+        ...base,
+        dependencies: { SELF: "d", JUNK: 42 as never },
+        lastTriggerTimeByTaskId: new Map([["d", { lastTriggerTime: recent }]]),
+        claimedByThisFanout: new Set(),
+      }),
+    ).toEqual([]);
+  });
+
+  it("汇总文案：多条 finding ⇒ 一条 warn，含 downstream / dependency / ISO claim 时间", () => {
+    const msg = formatCrossInstanceClaimWarning({
+      upstreamTaskId: "u",
+      findings: [
+        { downstreamTaskId: "d1", dependencyTaskId: "b", claimedAt: recent },
+        { downstreamTaskId: "d1", dependencyTaskId: "c", claimedAt: recent },
+        { downstreamTaskId: "d2", dependencyTaskId: "b", claimedAt: recent },
+      ],
+    });
+    expect(msg).not.toBeNull();
+    expect(msg!.startsWith(CROSS_INSTANCE_CLAIM_PREFIX)).toBe(true);
+    expect(msg!).toContain("2 downstream(s)");
+    expect(msg!).toContain("2 dependency(ies)");
+    expect(msg!).toMatch(/@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
+  });
+
+  it("无事实 ⇒ format 返回 null（绝不空打）", () => {
+    expect(
+      formatCrossInstanceClaimWarning({ upstreamTaskId: "u", findings: [] }),
+    ).toBeNull();
+  });
+});
+
+describe("R15 · task-58 跨实例：collectFanoutWatchIds（扩宽 prev 批读的 id 集）", () => {
+  it("下游 ∪ 依赖，去重；非字符串 value 跳过；空输入 ⇒ 空数组", () => {
+    expect(
+      collectFanoutWatchIds([
+        { id: "d1", dependencies: { U: "u", B: "b" } },
+        { id: "d2", dependencies: { B: "b", X: 1 as never } },
+        { id: "d3", dependencies: null },
+      ]),
+    ).toEqual(["d1", "u", "b", "d2", "d3"]);
+    expect(collectFanoutWatchIds([])).toEqual([]);
+  });
+});
+
+describe("R15 · task-58 跨实例：ClaimExecutionWatch 集成（零新增语句）", () => {
+  const now = new Date("2026-12-03T10:00:00.000Z");
+
+  it("注入 context ⇒ 派发时产出 cross-instance finding；**不传 context（R14 用法）⇒ 零**", () => {
+    const ctx = {
+      lastTriggerTimeByTaskId: new Map([
+        ["b", { lastTriggerTime: new Date(now.getTime() - 2_000) }],
+      ]),
+      completedTaskId: "u",
+      windowMs: 10_000,
+      now: () => now,
+    };
+    const withCtx = new ClaimExecutionWatch(ctx);
+    withCtx.claim("d", now);
+    withCtx.inspect({ id: "d", dependencies: { U: "u", B: "b" } });
+    expect(withCtx.snapshot().crossInstanceFindings).toHaveLength(1);
+    expect(withCtx.snapshot().crossInstanceFindings[0].dependencyTaskId).toBe(
+      "b",
+    );
+
+    // 不传 context：R14 的既有调用形态必须**完全不变**（不产生新事实）。
+    const legacy = new ClaimExecutionWatch();
+    legacy.claim("d", now);
+    legacy.inspect({ id: "d", dependencies: { U: "u", B: "b" } });
+    expect(legacy.snapshot().crossInstanceFindings).toEqual([]);
   });
 });

@@ -452,9 +452,22 @@ describe("configuration (ARCH-27) newly registered config sections", () => {
   });
 
   it("registers app.requestTimeoutMs from REQUEST_TIMEOUT_MS (default 30000)", () => {
+    delete process.env.REQUEST_TIMEOUT_MS;
     expect(loadConfig().app.requestTimeoutMs).toBe(30000);
     process.env.REQUEST_TIMEOUT_MS = "45000";
     expect(loadConfig().app.requestTimeoutMs).toBe(45000);
+  });
+
+  // R15 · task-58：**接线**用例（判据本身在 common/utils 的独立 spec）。
+  // 这里只证明「配置层真的调用了校验」——删掉 configuration.ts 里的
+  // `resolveRequestTimeoutMs(...)` 接线，本用例立刻红（反证）。
+  it("R15: REQUEST_TIMEOUT_MS ≥ 客户端上传超时（60000）⇒ 配置加载即抛错（fail-fast）", () => {
+    process.env.REQUEST_TIMEOUT_MS = "60000";
+    expect(() => loadConfig()).toThrow(/REQUEST_TIMEOUT_MS/);
+    // 边界值也必须拒绝（相等 = 同刻到期 = 竞态）。
+    expect(() => loadConfig()).toThrow(/严格小于/);
+    process.env.REQUEST_TIMEOUT_MS = "59999";
+    expect(loadConfig().app.requestTimeoutMs).toBe(59999);
   });
 
   it("registers app.apiBaseUrl from API_BASE_URL (default empty = unset)", () => {
