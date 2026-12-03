@@ -31,7 +31,12 @@ import {
   truncateStatusMessage,
 } from './deploy-app-log';
 import { pruneOldReleases, readCurrentTarget } from './deploy-retention';
-import { launchAppProcess, registerAppProcess } from './deploy-app-launch';
+import {
+  appStartErrorBody,
+  appStartFailureResult,
+  launchAppProcess,
+  registerAppProcess,
+} from './deploy-app-launch';
 
 export const deployRouter = Router();
 
@@ -224,7 +229,7 @@ export type AppStartResult =
       appId?: string;
       releaseKey?: string;
     }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; retryable?: true };
 export type AppStartSpecResolution =
   | {
       ok: true;
@@ -551,8 +556,9 @@ export function startDeployedApp(
       resolved.spec.runtimeVersion,
     );
   } catch (err: unknown) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return { ok: false, status: 500, error: `启动应用失败：${reason}` };
+    // R7 · task-30：停机拒绝 503（可重试）与真启动失败 500 分开归类；
+    // 判定/文案统一在 deploy-app-launch.ts（与 spawn 前闸同一事实源）。
+    return appStartFailureResult(err);
   }
   const child = state.runningApps.get(id);
   return {
@@ -2022,7 +2028,7 @@ function stopRunningApp(deploymentId: string): boolean {
 deployRouter.post('/app-start', (req: Request, res: Response) => {
   const result = startDeployedApp(req.body?.deploymentId);
   if (!result.ok) {
-    return res.status(result.status).json({ ok: false, error: result.error });
+    return res.status(result.status).json(appStartErrorBody(result));
   }
   return res.json(result);
 });

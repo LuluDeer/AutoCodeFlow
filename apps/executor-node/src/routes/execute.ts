@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { spawn, spawnSync, ChildProcess } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -36,6 +36,18 @@ import { LogStreamPusher, type LogStream } from '../log-stream-pusher';
 import { isExecutorShuttingDown } from '../shutdown-state';
 import { taskWorkerManager, ExecutionCancelledError } from '../task-worker';
 import { runCommand, killProcessTree } from '../run-command';
+// R7 · task-30：终止语义（拒绝启动 / 树杀 / 归因）的唯一出口。执行侧只负责
+// 传递 reason 与读取结论，不再各自判断；behavior table 见模块头注。
+import {
+  abortExecution,
+  abortFailureReason,
+  abortRefusalError,
+  abortTerminalMessage,
+  readAbortReason,
+  registerRunningTaskProcess,
+  unregisterRunningTaskProcess,
+  killRunningTaskProcesses,
+} from './execution-abort';
 import { buildChildEnv } from '../env-whitelist';
 // A-11R：params→env 注入口径（字符串裸值 + 类型化 AUTOFLOW_PARAMS_JSON），
 // 见 param-env.ts 的模块头注释（含 A-11 生产回归的完整背景）。
@@ -299,17 +311,19 @@ const liveExecutions = new Map<string, ExecutionEntry>();
 function pushKilledCallbackOnce(executionId: string, entry: ExecutionEntry): void {
   if (entry.killedCallbackPushed) return;
   entry.killedCallbackPushed = true;
+  // R7 · task-30：文案/归因不再在本函数里写死，统一由 execution-abort 的 reason 表决定。
+  const message = abortTerminalMessage('killed_by_request', 'prepare');
   appendLog(executionId, 'Execution killed by admin request');
   writeExecMeta(executionId, {
     status: 'failed',
     endTime: Date.now(),
-    errorMessage: '已按中台请求终止该执行',
+    errorMessage: message,
   });
   pushCallback({
     executionId,
     status: 'failed',
-    errorMessage: '已按中台请求终止该执行',
-    failureReason: 'killed',
+    errorMessage: message,
+    failureReason: abortFailureReason('killed_by_request', { phase: 'prepare', signaled: false }),
     ...(liveExecutions.get(executionId)?.traceparent
       ? { traceparent: liveExecutions.get(executionId)!.traceparent }
       : {}),
@@ -1760,9 +1774,12 @@ export async function dispatchExecutionToWorker(
         // 划分——未开始/排队中被摘除的路径由 kill 端点收尾；已被 worker 取出
         // （不在队列，kill 端点找不到可杀的进程）时由这里补推。容量释放统一
         // 走 worker onComplete（未取消标记时），幂等防双释放。
-        if (entry.killedByRequest && !entry.cancelled) {
+        // R7 · task-30：取消归因（killed / 停机 executor_restart）只由 execution-abort
+        // 的 reason 表决定；本处仅负责「按归因推送哪一种终态回调」。
+        const abortReason = readAbortReason(entry);
+        if (abortReason === 'killed_by_request' && !entry.cancelled) {
           pushKilledCallbackOnce(executionId, entry);
-        } else if (entry.aborted && !entry.killedByRequest) {
+        } else if (abortReason === 'executor_shutdown') {
           // NETOPT-D P3-4: 停机 drain 的 abort（abortAllLiveExecutions，非 kill
           // 端点）——killedByRequest 未置位，无 killed 回调可推，worker 的
           // catch 只 log 不补推。这里补一条 status=failed 无 failureReason 的
@@ -1771,19 +1788,20 @@ export async function dispatchExecutionToWorker(
           // NETOPT-E P3-3: 与回调同写 execMeta——桌面 history/通知以 meta 为
           // 观测面，只推回调不落 meta 会让这类停机 abort 的任务在历史里
           // 看不到结束原因（观测层与 dispatch 失败分支不一致）。
+          const shutdownMessage = abortTerminalMessage('executor_shutdown', 'prepare');
           writeExecMeta(executionId, {
             status: 'failed',
             endTime: Date.now(),
-            errorMessage: '执行器正在停机，该执行尚未开始',
+            errorMessage: shutdownMessage,
           });
           pushCallback({
             executionId,
             status: 'failed',
-            errorMessage: '执行器正在停机，该执行尚未开始',
+            errorMessage: shutdownMessage,
             // NETOPT-D P3-4：停机 abort 是已知场景——显式上报既有枚举值，避免
             // admin 的 inferFailureReason 对「正在停机」文案落 UNKNOWN，使分因、
             // 重试与 runbook 分叉都能命中 executor_restart（与 worker.stop 同口径）。
-            failureReason: 'executor_restart',
+            failureReason: abortFailureReason('executor_shutdown', { phase: 'prepare', signaled: false }),
             ...(entry.traceparent ? { traceparent: entry.traceparent } : {}),
           });
         }
@@ -3003,9 +3021,9 @@ executeRouter.post('/executions/:executionId/kill', (req: Request<{ executionId:
     return;
   }
 
-  entry.killedByRequest = true;
-  entry.aborted = true;
-  entry.abortController.abort();
+  // R7 · task-30：标记 + 树杀（若已 spawn）都由唯一出口决定；本路由只负责
+  // 队列/回调/容量这些 HTTP 侧收尾。
+  const abortOutcome = abortExecution(entry, 'killed_by_request');
 
   const finalizeKilled = () => {
     pushKilledCallbackOnce(executionId, entry);
@@ -3032,13 +3050,10 @@ executeRouter.post('/executions/:executionId/kill', (req: Request<{ executionId:
     return;
   }
 
-  // 已 spawn：终止整个进程树（复用 killProcessTree），close 事件走 runTask
-  // 失败路径（据 killedByRequest 标记 failureReason=killed），容量由 worker
-  // onComplete 释放（幂等）。
-  const proc = runningTaskProcesses.get(executionId);
-  if (proc) {
-    killProcessTree(proc, 'SIGKILL');
-  } else {
+  // 已 spawn：进程组已由 abortExecution 树杀；close 事件走 runTask 失败路径
+  // （据 entry.killedByRequest 标记 failureReason=killed），容量由 worker
+  // onComplete 释放（幂等）。没有登记进程时这里只留诊断日志（旧行为）。
+  if (!abortOutcome.killedProcess) {
     logger.warn(`[kill] ${executionId} enqueued but no live process registered — waiting for natural end`);
   }
   res.json(killBody(true));
@@ -3176,48 +3191,25 @@ export class BoundedLogBuffer {
   }
 }
 
-/** Live task child processes keyed by executionId — lets graceful shutdown
- *  kill detached process groups instead of orphaning them on exit, and lets
- *  the kill endpoint (改动1) find the process tree of one execution. */
-const runningTaskProcesses = new Map<string, ChildProcess>();
-
 /** NETOPT-C P3: 宽限到期时对运行表中所有执行补一次 abort。prepare 阶段的
  *  git/npm/uv 子进程走 runCommand（detached、不登记进 runningTaskProcesses），
  *  killRunningTaskProcesses 够不到它们；abort 经 runCommand 的 signal 接线
  *  （run-command.ts onAbort）立即树杀，检查点随后因 entry.aborted 静默退出并
  *  释放槽位。不推 killed 回调——终态回调仍由 worker 失败路径产出（停机语义
- *  status=failed 无 failureReason，与 E-07 一致）。 */
+ *  status=failed 无 failureReason，与 E-07 一致）。
+ *  R7 · task-30：标记与归因统一走 execution-abort 的唯一出口，本函数只是
+ *  「对所有 live entry 施加 executor_shutdown reason」的循环。 */
 export function abortAllLiveExecutions(): number {
   let aborted = 0;
   for (const entry of liveExecutions.values()) {
-    if (entry.aborted) continue;
-    entry.aborted = true;
-    entry.abortController.abort();
-    aborted++;
+    if (abortExecution(entry, 'executor_shutdown').firstAbort) aborted++;
   }
   return aborted;
 }
 
-/** Kill every running task's process group (POSIX) / process (win32).
- *  Called when the executor's graceful-shutdown grace period expires so
- *  detached children don't outlive the executor as unmanaged orphans. */
-export function killRunningTaskProcesses(signal: NodeJS.Signals = 'SIGKILL'): number {
-  let killed = 0;
-  for (const [key, proc] of runningTaskProcesses) {
-    runningTaskProcesses.delete(key);
-    if (!proc.pid) continue;
-    try {
-      // W-03: delegate to killProcessTree for parity — on win32 it uses
-      // taskkill /T /F so a timed-out task's grandchildren are reaped too,
-      // matching the POSIX negative-pid group kill.
-      killProcessTree(proc, signal);
-      killed++;
-    } catch (_) {
-      /* already dead */
-    }
-  }
-  return killed;
-}
+// 停机 grace 到期的登记表级树杀：实现与 kill 端点的单执行树杀同住
+// execution-abort.ts（见模块头注的 reason 行为表）。
+export { killRunningTaskProcesses };
 
 /**
  * FEAT-05: 终态回调前收集/上传产物清单，best-effort——任何异常只记日志返回 undefined。
@@ -3301,14 +3293,17 @@ async function runTaskInner(task: any, params: Record<string, any>, executionId:
     const message = err instanceof Error ? err.message : String(err);
     const logs: string | undefined = typeof processErr?.logs === 'string' ? processErr.logs : undefined;
     const exitCode: number | undefined = typeof processErr?.exitCode === 'number' ? processErr.exitCode : undefined;
-    // 改动1：kill 端点已下达终止指令——失败回调标记 failureReason=killed
-    // （与 admin 侧 ExecutionFailureReason.KILLED 对齐）。
-    const killed = liveExecutions.get(executionId)?.killedByRequest === true;
+    // R7 · task-30：killed / signaled-unknown / 文本分类三段归因统一由
+    // execution-abort 的 reason 表决定；这里只读 entry 上已落下的 reason。
+    const abortReason = readAbortReason(liveExecutions.get(executionId));
+    const killed = abortReason === 'killed_by_request';
     // 信号退出（describeProcessExit 的 SIGKILL 文案含「执行器超时/停机树杀」）：
     // 节点侧窄正则不命中 → 不设 failureReason ⇒ admin 的 TIMEOUT_PATTERN 会把
     // 外部 SIGKILL（OOM / kill -9）误标 timeout。显式带中性值 unknown，文案的证据
     // 价值照旧保留（cb.failureReason ?? infer 不再走兜底）。
     const signaled = typeof processErr?.signal === 'string';
+    const abortReported = abortFailureReason(abortReason, { phase: 'running', signaled });
+    const killedMessage = abortTerminalMessage('killed_by_request', 'running') ?? message;
 
     writeExecMeta(executionId, {
       status: 'failed',
@@ -3322,8 +3317,7 @@ async function runTaskInner(task: any, params: Record<string, any>, executionId:
       status: 'failed',
       exitCode,
       logs: truncateCallbackLogs(logs),
-      errorMessage: truncateCallbackErrorMessage(killed ? '任务进程树已按中台请求终止' : message),
-      ...(killed ? { failureReason: 'killed' as CallbackFailureReason } : {}),
+      errorMessage: truncateCallbackErrorMessage(killed ? killedMessage : message),
       // P2（双端一致性）：运行期失败细分类。python `_run_and_callback` 对
       // run_task 的失败结果调 `_refine_failure_reason`（BUG-10 运行期分支），
       // node 此前只在 prepare 阶段分类——bwrap fail-closed（buildTaskSandboxArgv
@@ -3334,11 +3328,7 @@ async function runTaskInner(task: any, params: Record<string, any>, executionId:
       // P2-11: 传入 logs——运行期 bwrap 启动失败（bwrap 非零退出）的证据只在
       // 任务输出里，message-only 分类器接不住（python
       // `_sandbox_startup_failure_reason` 同款扫描对象）。
-      ...(!killed
-        ? signaled
-          ? ({ failureReason: 'unknown' as CallbackFailureReason })
-          : withClassifiedFailureReason(message, logs)
-        : {}),
+      ...(abortReported ? { failureReason: abortReported } : withClassifiedFailureReason(message, logs)),
       durationMs: Date.now() - startTime,
       // NETOPT-D P3-3: 同成功路径——停机时跳过 artifacts 收集，防 flush 窗口
       // 被 gather 消耗导致终态回调丢失。
@@ -3500,13 +3490,11 @@ function runProcess(
     // killProcessTree 只能落空（kill 端点仅 warn 后返回 ok）。不在这里拦下，
     // 任务会在 abort 之后照常 spawn 并跑完：kill 已确认、进程却活着。此检查与
     // spawn/登记同处一个同步段，JS 单线程下不存在「检查后又被 abort」的缝隙。
-    const liveEntry = executionId ? liveExecutions.get(executionId) : undefined;
-    if (liveEntry?.aborted) {
-      reject(new Error(
-        liveEntry.killedByRequest
-          ? '任务已按中台请求终止（任务进程尚未启动）'
-          : '执行器正在停机，该执行尚未启动',
-      ));
+    // R7 · task-30：拒绝文案由 execution-abort 的 reason 表决定（kill / 停机），
+    // 本处只把结论转成 reject。
+    const abortRefusal = abortRefusalError(executionId ? liveExecutions.get(executionId) : undefined);
+    if (abortRefusal) {
+      reject(abortRefusal);
       return;
     }
     // 4-3（audit-r4 F-1 parity）：沙箱 argv 解析在 spawn 之前完成，fail-closed
@@ -3558,9 +3546,7 @@ function runProcess(
     // Guard against close firing after timeout has already rejected the promise
     let settled = false;
 
-    if (proc.pid !== undefined) {
-      runningTaskProcesses.set(executionId ?? `pid-${proc.pid}`, proc);
-    }
+    registerRunningTaskProcess(executionId ?? `pid-${proc.pid}`, proc);
 
     // NETOPT-9-8: decode with StringDecoder so a multi-byte UTF-8 sequence
     // split across chunk boundaries is not corrupted into U+FFFD (CJK output
@@ -3596,9 +3582,7 @@ function runProcess(
     });
 
     const unregister = () => {
-      if (proc.pid !== undefined) {
-        runningTaskProcesses.delete(executionId ?? `pid-${proc.pid}`);
-      }
+      unregisterRunningTaskProcess(executionId ?? `pid-${proc.pid}`);
     };
 
     // 改动4：timeoutSec=0/Infinity → 不限时，不挂 kill 定时器（setTimeout

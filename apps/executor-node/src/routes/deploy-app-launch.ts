@@ -75,9 +75,31 @@ export function resetAppLaunchHooksForTest(): void {
 }
 
 /** 停机中拒绝启动的失败文案：含「正在停机」，使分类器命中 `executor_restart`。 */
-export function appLaunchAbortedError(deploymentId: string): Error {
-  return new Error(
-    `部署已中止：执行器正在停机（阶段：启动应用 ${deploymentId}）`,
+export const APP_LAUNCH_ABORTED_CODE = 'executor_shutting_down';
+
+/**
+ * R7 · task-30：可识别的停机拒绝错误。`/app-start` 需要把它映射成 **503 +
+ * 可重试语义**（而不是 500「真启动失败」），所以错误必须可判别；文案与 R6
+ * 逐字保持一致（分类器/既有用例都依赖「部署已中止：执行器正在停机（阶段：启动应用 X）」）。
+ */
+export class AppLaunchAbortedError extends Error {
+  readonly code = APP_LAUNCH_ABORTED_CODE;
+  constructor(deploymentId: string) {
+    super(`部署已中止：执行器正在停机（阶段：启动应用 ${deploymentId}）`);
+    this.name = 'AppLaunchAbortedError';
+  }
+}
+
+export function appLaunchAbortedError(deploymentId: string): AppLaunchAbortedError {
+  return new AppLaunchAbortedError(deploymentId);
+}
+
+/** 判定「停机拒绝」：instanceof 失效（跨模块副本）时回退 code 判定。 */
+export function isAppLaunchAbortedError(err: unknown): err is AppLaunchAbortedError {
+  if (err instanceof AppLaunchAbortedError) return true;
+  return (
+    err instanceof Error &&
+    (err as { code?: unknown }).code === APP_LAUNCH_ABORTED_CODE
   );
 }
 
@@ -129,4 +151,44 @@ export function registerAppProcess(
   runningApps.set(deploymentId, child);
   runningAppRoots.set(deploymentId, appRoot);
   return true;
+}
+
+/** `/app-start` 的失败结果（结构兼容 deploy.ts 的 AppStartResult 失败支）。 */
+export interface AppStartFailureResult {
+  ok: false;
+  status: number;
+  error: string;
+  retryable?: true;
+}
+
+/**
+ * R7 · task-30：把 `startApp` 的抛错归类成 HTTP 语义：
+ *  - 停机拒绝（AppLaunchAbortedError）⇒ **503** + `retryable: true`：控制台按
+ *    「稍后重试」呈现，而不是「启动失败」；
+ *  - 其它任何启动异常 ⇒ **500**（真启动失败，保持既有文案前缀与行为）。
+ *
+ * 判定**只认类型化错误**，不按状态码一刀切：真失败（runtime 缺失 / entrypoint
+ * 非法 / spawn 异常）在任何时候都必须是 500；也不把「执行器正在停机」当作
+ * 所有异常的兜底（否则停机窗口内的真失败会被误报成可重试）。
+ */
+export function appStartFailureResult(err: unknown): AppStartFailureResult {
+  if (isAppLaunchAbortedError(err)) {
+    return {
+      ok: false,
+      status: 503,
+      error: '执行器正在停机，应用未启动，请稍后重试',
+      retryable: true,
+    };
+  }
+  const reason = err instanceof Error ? err.message : String(err);
+  return { ok: false, status: 500, error: `启动应用失败：${reason}` };
+}
+
+/** `/app-start` 失败响应 body——503 时显式携带 retryable（可重试语义）。 */
+export function appStartErrorBody(result: AppStartFailureResult): Record<string, unknown> {
+  return {
+    ok: false,
+    error: result.error,
+    ...(result.retryable === true ? { retryable: true } : {}),
+  };
 }
