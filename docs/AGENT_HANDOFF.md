@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 16 收口：真机继续产出 + 共享件收口）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 16 收口（已提交，本机真跑，串行）**
+- 守卫链 **141/141 段**（新增 `check:shared-lib-declarations`）。四端：admin-api **655 suites / 10,396 passed（9 skipped）**；admin-web **470 files / 3,665 passed**；executor-node **84 suites / 2,220 passed / 14 skipped**；executor-python **2,430 collected / 2,426 passed / 4 skipped**。
+- **两份 `isRegexStart` 合并为共享件**：逐行比对找出 **5 处差异**，全部取 R15 的更严版本——① `regexEnd` 契约（end-exclusive）；② 闭合 `/` 后紧跟 `//` 或 `/*`（R11 会让 `a++ / b; //` 吞掉 `b;`）；③ 字符串/模板/正则之后（R11 判 true，`"a" / b` 会被当正则）；④ 行注释（R11 的后向扫描不跳行注释、`indexOf("//")` 会把字符串里的 `//` 误伤）；⑤ context（R11 无 `prevChar`/`prevWord`）。抽成 `scripts/lib/regex-literal.mjs`（纯函数零副作用，故可被有顶层副作用的 `check-size-caps` import）。**445 对照仍通过**。
+- **跨 root 共用件声明守卫**：全仓 TS 引用共用件只有 2 处，补了 `mcp-tool-sources.d.mts`；新守卫扫 `apps/packages/examples` 的 TS 文件、识别 import/`import type`/export from/动态 import/require，要求同名 `.d.mts`/`.d.ts`，**无豁免机制**。selftest 10/10。
+- **跨实例 warn 误报 100% → 0%**：真 PG 量化 20 次正常高频扇出（依赖 <1s 正常完成），修改前 **20/20 条 warn**、修改后 **0/20**。修法是复用依赖闸已查回的 `DISTINCT ON` 最新执行（只新增 `endTime` 一列，**零新增查询/语句**）。W=1/W=300 语句数仍均 4 条。
+- **上传超时从双向闸扩成三方闸**：node 与 python 的跨端断言同时读 admin 的 `ARTIFACT_UPLOAD_TIMEOUT_MS`，断言三方一致；`DEFAULT_REQUEST_TIMEOUT_MS` 也不再手抄。CI 可读性已核实（两个 executor job 都是全量 checkout、无 sparse-checkout）。顺带补了 4 个会导致真实错误的三方闸（`MAX_ARTIFACT_SIZE` / `MAX_ARTIFACT_COUNT` / `CALLBACK_RESULT_MAX_BYTES` / `CALLBACK_BATCH_SIZE`），并登记 6 处仍无闸的。
+- **真浏览器又抓到两个缺陷（第 4 级）**：① **所有 Tooltip 定位失效**——R15 给 `*` 补的 `transition-property` 白名单里含 `transform`，antd Tooltip 的 `ant-zoom-big-fast` 动画结束后 `rc-trigger` 二次测量被 220ms 过渡干扰，弹层被钉到 **`x=80331`**（`doc.scrollWidth=80375 > vw=1280`）；修复是只对 `.ant-tooltip` 摘掉 `transform`（不动全局白名单）。② **1024 下任务宽表操作列遮住三列**——`<Table>` 无 `scroll.x` 而 antd v6 的 fixed-right 只有配置 `scroll.x` 才接管内部横滚，实测 `table=956 > container=762`、主区 `977/804`、操作列 `844..1004` 遮住「上次执行/下次执行/启用」；修法 `scroll={{ x: 956 }}`。
+- **`scroll.x` 与 P1-1 旧约束的调和（值得记）**：旧测试断言「TaskListPage 不挂固定 `scroll.x`」（`width === ''`），与 R16 的 `scroll={{ x: 956 }}` 冲突。真浏览器实测 1280 下表格实际宽 = **1010**（antd 语义是 `width: 956px; min-width: 100%` ⇒ `width = max(956, 容器)`），名称列 266px > 196 下限 ⇒ P1-1 的**意图**（不被 1428 硬塞、名称列弹性）没被破坏，只是断言写法过严。因此**改测试不改产品**，并把三条新断言与实测证据写进注释。
+
+**Round 16 未收口（Round 17 任务板）**
+- **正则判定仍是启发式**：`return /* c */ /re/`、控制语句 `) /re/`、模板 `${}` 未专门处理（旧实现同样漏）。
+- **跨 root 声明守卫只检查存在性**、不校验声明内容；文本扫描覆盖不了计算式动态 import / 路径别名。
+- **仍无三方闸的 6 处数值契约**（pull 等待窗口 py 35s / node 40s vs admin `EXECUTOR_PULL_WAIT_MS` 默认 25s / 硬帽 55s 最可疑）。
+- **web 残余**：`users` 表全滚到最右时 fixed-end 与容器右缘差 5px（阴影级）；Tooltip 修复只覆盖 `.ant-tooltip` 而非所有 rc-motion 根节点；956 随列宽漂移；1280/375 的 ad-hoc 测量未固化为 spec。
+
+---
+
 ## 本次交接（2026-12-04 · Round 15 收口：真机验收补课，发现并修掉一个 P0）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
