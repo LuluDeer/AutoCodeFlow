@@ -4438,6 +4438,37 @@ async def _push_killed_callback(executionId: str,
     await _flush_live_callbacks()
 
 
+#: 收尾 flush 的等待上限（秒）。RT-LOG 的 5 处收尾原本是
+#: `asyncio.create_task(final_flush())` —— fire-and-forget，事件循环一关
+#: （`asyncio.run` 返回 / 进程退出）这个任务就被取消在 connect_tcp 里，
+#: httpx 的协程没人 await ⇒ RuntimeWarning 被 pytest 的 `filterwarnings=error`
+#: 升级成 teardown ERROR，随机归罪到无关用例（R13 实测整套 5 次红 4 次；
+#: R12 pristine 基线同样复现）。收尾 flush 本来就有 5s 的推送超时，
+#: 这里给 2s 上限：正常路径毫秒级完成，异常路径最多多等 2s 也不会丢日志
+#: （未发完的片由 pusher 自己的丢弃记账留 marker）。
+_FLUSH_ON_EXIT_TIMEOUT_SECONDS = 2.0
+
+
+async def _flush_log_stream_bounded(pusher) -> None:
+    """有界地等待收尾 flush；失败/超时只记 debug，绝不向上抛。
+
+    语义与原来的 fire-and-forget **一致**（都不影响任务的终态返回），区别只在
+    于「把协程跑完再返回」而不是「扔给事件循环后不管」——后者在事件循环关闭时
+    会留下未 await 的 connect_tcp 协程，被 warnings-as-errors 抓成 flake。
+    """
+    try:
+        # 用 `asyncio.timeout`（3.11+）而不是 `wait_for`：后者是本仓多个用例的
+        # 观测点（`captured['wait_for_timeouts']` 记录任务执行等待的预算），
+        # 收尾 flush 的等待不该混进那个序列里。
+        async with asyncio.timeout(_FLUSH_ON_EXIT_TIMEOUT_SECONDS):
+            await pusher.final_flush()
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        logger.debug('[execute] final log-stream flush timed out after %.1fs',
+                     _FLUSH_ON_EXIT_TIMEOUT_SECONDS)
+    except Exception as err:  # noqa: BLE001 - 收尾尽力而为
+        logger.debug('[execute] final log-stream flush failed: %s', err)
+
+
 def _spawn_background(coro) -> None:
     """Keep a strong reference to a fire-and-forget task (R4-C P2)."""
     task = asyncio.create_task(coro)
@@ -5896,11 +5927,20 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         # 进程挂住仍会触发既有的 TimeoutError → 杀树分支。node 侧同场景由
         # routes/execute.ts 的 setTimeout 兜底树杀覆盖，本修即两端对齐。
         proc_wait_task = asyncio.ensure_future(proc.wait())
+        # R13（flake 修复）：`shield(gather(...))` 里的 gather future 必须留引用。
+        # 超时分支 cancel 了被 gather 的两个子任务 ⇒ 这个 gather future 以
+        # CancelledError 结束，但**没有任何人 await 它**（外层等的是 shield 的
+        # 包装 future）⇒ asyncio 在 GC 时打 "_GatheringFuture exception was never
+        # retrieved" 并抛未取回的 connect_tcp 协程警告，被 pytest 的
+        # `filterwarnings = error` 升级成 teardown ERROR，随机归罪到无关用例
+        # （实测整套 5 次里 4 次红，R12 pristine 基线同样复现）。这里在超时/取消
+        # 分支显式取回它的结果，把悬挂引用消灭在源头。
+        inner_gather = asyncio.gather(stream_task, proc_wait_task)
         try:
             # E-02: timeout=0（不限时）→ wait_for(None) 即无限等待——不设执
             # 行等待超时，TimeoutError 杀树分支对不限时任务不可达。
             await asyncio.wait_for(
-                asyncio.shield(asyncio.gather(stream_task, proc_wait_task)),
+                asyncio.shield(inner_gather),
                 timeout=None if timeout == 0 else timeout,
             )
         except asyncio.TimeoutError:
@@ -5912,9 +5952,14 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await asyncio.gather(stream_task, proc_wait_task, return_exceptions=True)
             except BaseException:
                 pass
+            # R13：取回被 shield 包住的 gather 的结局，避免悬挂 future 警告。
+            try:
+                await inner_gather
+            except BaseException:
+                pass
             # RT-LOG: Fire-and-forget final flush of log stream pusher on timeout
             if log_stream_pusher:
-                asyncio.create_task(log_stream_pusher.final_flush())
+                await _flush_log_stream_bounded(log_stream_pusher)
             raise
         except BaseException:
             # 流/等待其一抛出（如日志文件打不开、外层取消）——回收兄弟 waiter，
@@ -5926,7 +5971,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
 
         # RT-LOG: Fire-and-forget final flush of log stream pusher before building callback logs
         if log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
 
         # S4-C2：内存超限 → 树已被杀，必须按**内存文案**终态化。若放任走到下面
         # 的 `returncode != 0` 分支，用户看到的是「进程以退出码 -9 结束」——内存
@@ -5975,7 +6020,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         await _kill_process_tree(proc)
         # RT-LOG: Fire-and-forget final flush of log stream pusher on timeout exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         try:
             # Reap the killed child so its transport is finalized on a live
             # loop (otherwise it lingers until GC after the loop closed).
@@ -5997,7 +6042,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         logging.exception('HTTP error during task execution')
         # RT-LOG: Fire-and-forget final flush of log stream pusher on HTTP exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         return {
             'success': False,
             'logs': '',
@@ -6009,7 +6054,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         logging.exception('Unexpected error during task execution')
         # RT-LOG: Fire-and-forget final flush of log stream pusher on general exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         # P1（executor 一致性审计）：意外异常路径的进程树收尸。典型场景——
         # 单行 stdout 超过 StreamReader limit 抛 ValueError：旧实现只返回失败
         # 载荷，子进程仍活着且占着 live 槽位（心跳持续上报、admin 留僵尸

@@ -3346,6 +3346,16 @@ def _pid_is_dead(pid: int) -> bool:
     return bool(state) and state[0] == 'Z'
 
 
+def _wait_for_file(path, timeout: float = 5.0) -> bool:
+    """等文件出现（R13：launcher 冷启动 + sh 落盘 pidfile 的延迟可达数秒）。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
+
 def _wait_for_pid_dead(pid: int, timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -3405,10 +3415,17 @@ def test_prepare_timeout_via_launcher_kills_tree_and_keeps_real_cmd(tmp_path, mo
 
     cmd = ['git', 'clone', '--bare', 'https://example.com/org/repo.git', str(tmp_path / 'cache')]
 
+    # R13：超时 1.0s 太紧——本用例要先经 launcher（python 解释器）execvpe 到假
+    # git，再由 sh 起孙进程并**写 pidfile**。实测该冷启动链在本机高负载下
+    # 可达 3.0s（10 次采样：0.02/0.03/0.03/0.39/0.41/0.42/1.07/2.13/3.04/3.04s），
+    # 于是 1.0s 时约 2/10~3/10 概率在 pidfile 落盘前就超时（`FileNotFoundError`；
+    # 同一 flake 在 R12 pristine 基线上同样复现 3/10，与本次改动无关）。
+    # 放宽到 8.0s 只改变「等多久才杀」，不改变被验证的语义（组杀 + 文案 + 分类）。
     with pytest.raises(subprocess.TimeoutExpired) as excinfo:
-        execute_module._run_prepare_cmd(cmd, {'RLIMIT_NOFILE': (256, 256)}, timeout=1.0)
+        execute_module._run_prepare_cmd(cmd, {'RLIMIT_NOFILE': (256, 256)}, timeout=8.0)
 
     # ① 树杀（**先断**，还原修复时红在这条上）：假 git 起的孙进程必须死
+    assert _wait_for_file(pidfile), '假 git 没有写出孙进程 pidfile（launcher 链没跑起来）'
     grandchild = int(pidfile.read_text().strip())
     assert _wait_for_pid_dead(grandchild), (
         f'孙进程 pid={grandchild} 在 prepare 超时后仍然活着（孤儿进程未被组杀）'
