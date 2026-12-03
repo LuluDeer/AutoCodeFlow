@@ -17,6 +17,7 @@ import {
   programKey,
   readLocalAppLog,
   runningStateOf,
+  controlNoticeKey,
   startLocalApp,
   stopLocalApp,
   type ConnectionApi,
@@ -307,9 +308,12 @@ export default function ConnectionPanel({
       const result = action === 'start'
         ? await startLocalApp(bridge, app.appId, app.releaseKey)
         : await stopLocalApp(bridge, app.appId, app.releaseKey);
-      setAppsNotice(result.ok
-        ? tConn(action === 'start' ? 'connection.localApps.started' : 'connection.localApps.stoppedDone', app.appName ?? app.appId)
-        : tConn('connection.localApps.controlFailed', result.error ?? 'unknown'));
+      // 文案键由 controlNoticeKey 统一裁决（纯函数，selftest 直接驱动）：
+      // retryable = 执行器正在停机（503）⇒「稍后重试」，刻意**不做自动重试**。
+      const noticeKey = controlNoticeKey(action, result);
+      setAppsNotice(noticeKey === 'connection.localApps.controlRetryLater'
+        ? tConn(noticeKey)
+        : tConn(noticeKey, result.ok ? (app.appName ?? app.appId) : (result.error ?? 'unknown')));
       await refreshLocalApps();
     } catch (err) {
       setAppsNotice(tConn('connection.localApps.controlFailed', errText(err, 'unknown')));

@@ -62,6 +62,8 @@ export interface LocalAppLog {
 export interface LocalAppControlResult {
   ok: boolean;
   error?: string;
+  /** 仅 503「执行器正在停机」时出现（严格 true）：语义是「稍后可以再点一次」。 */
+  retryable?: true;
 }
 
 export type LocalRunningState = 'running' | 'stopped' | 'unknown';
@@ -327,7 +329,50 @@ function normalizeControlResult(raw: unknown): LocalAppControlResult {
   return {
     ok: rec.ok === true,
     ...(typeof rec.error === 'string' ? { error: boundedText(rec.error, 240) } : {}),
+    // 严格真值：`"false"` 字符串不得被真值化（Boolean() 会把它变成 true）。
+    ...(rec.retryable === true ? { retryable: true } : {}),
   };
+}
+
+/**
+ * 解 preload 的 `LocalAgentResult` 信封并归一成启停结果。
+ *
+ * **刻意不用 `call()`**：`call()` 在 `ok:false` 时直接抛 Error（错误文本仍是
+ * 好用的），但那样会**丢掉失败支上的 `retryable`** —— 而 retryable 恰恰只在
+ * 失败支出现。所以这里只拆信封、把失败原样交给 normalizeControlResult。
+ * 形状非法（非对象/数组）仍抛错，与 call() 的既有失败语义一致。
+ */
+function controlResultOf(raw: unknown, fallback: string): LocalAppControlResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('本机程序启停响应非法');
+  }
+  const env = raw as { ok?: unknown; data?: unknown; error?: unknown; retryable?: unknown };
+  if (env.ok === false) {
+    return normalizeControlResult({
+      ok: false,
+      ...(env.error !== undefined ? { error: errorMessage(env.error, fallback) } : {}),
+      ...(env.retryable === true ? { retryable: true } : {}),
+    });
+  }
+  if (env.ok === true && env.data !== undefined) return normalizeControlResult(env.data);
+  return normalizeControlResult(raw);
+}
+
+/**
+ * 启停结果 → 提示文案的**键**（不含插值）：纯函数，UI 与 selftest 同源。
+ *
+ * retryable（503 停机拒绝）走「稍后重试」而不是「失败」——语义是让用户知道
+ * **可以再点一次**，不是无限自动重试（本仓刻意不做自动重试）。
+ */
+export function controlNoticeKey(
+  action: 'start' | 'stop',
+  result: LocalAppControlResult,
+): 'connection.localApps.started' | 'connection.localApps.stoppedDone'
+  | 'connection.localApps.controlRetryLater' | 'connection.localApps.controlFailed' {
+  if (result.ok) return action === 'start' ? 'connection.localApps.started' : 'connection.localApps.stoppedDone';
+  return result.retryable === true
+    ? 'connection.localApps.controlRetryLater'
+    : 'connection.localApps.controlFailed';
 }
 
 export async function startLocalApp(
@@ -337,7 +382,7 @@ export async function startLocalApp(
 ): Promise<LocalAppControlResult> {
   const fn = api.localAgentStartApp;
   if (typeof fn !== 'function') throw new Error('本机程序启动桥不可用');
-  return normalizeControlResult(await call<unknown>(() => fn.call(api, appId, releaseKey), '启动失败'));
+  return controlResultOf(await fn.call(api, appId, releaseKey), '启动失败');
 }
 
 export async function stopLocalApp(
@@ -347,7 +392,7 @@ export async function stopLocalApp(
 ): Promise<LocalAppControlResult> {
   const fn = api.localAgentStopApp;
   if (typeof fn !== 'function') throw new Error('本机程序停止桥不可用');
-  return normalizeControlResult(await call<unknown>(() => fn.call(api, appId, releaseKey), '停止失败'));
+  return controlResultOf(await fn.call(api, appId, releaseKey), '停止失败');
 }
 
 export async function copyText(text: string): Promise<{ ok: boolean; error?: string }> {

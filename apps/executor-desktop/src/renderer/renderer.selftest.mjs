@@ -2335,6 +2335,8 @@ await import('./local-agent/revert-ui.selftest.mjs');
 await import('./local-agent/bridge-console.selftest.mjs');
 await import('./local-agent/rewind-ui.selftest.mjs');
 await import('./local-agent/connection-state.selftest.mjs');
+// B-BRIDGE retryable 贯通（Round 9 · task-38）：preload→renderer→UI 三跳逐跳驱动真实现。
+await import('./local-agent/retryable-chain.selftest.mjs');
 await import('./local-agent/wb-ia.selftest.mjs');
 await import('./local-agent/first-run-workbench.selftest.mjs');
 await import('./local-agent/result-util.selftest.mjs');

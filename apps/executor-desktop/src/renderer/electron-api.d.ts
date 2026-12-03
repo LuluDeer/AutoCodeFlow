@@ -72,7 +72,10 @@ type _Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 
 // ── L-BRIDGE：本地 Agent 工作台跨 IPC 契约 ──────────────────────────────────
 // 这里刻意**不 import type** `./local-agent/types`（renderer 独立 tsconfig；L-UI
 // 会建同形类型），preload 与 d.ts 两份同形投影由编译期断言钉住关键形状。
-export type LocalAgentResult<T> = { ok: true; data: T } | { ok: false; error: string };
+// retryable 只在失败支出现，且只由 503 停机拒绝置 true（与 preload/local-app-control-view.ts 同形）。
+export type LocalAgentResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; retryable?: true };
 export type LocalSessionStatus =
   | 'idle' | 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
 export type LocalStepKind =
@@ -113,7 +116,7 @@ export interface LocalAppLogView {
   error?: string;
   truncated?: boolean;
 }
-export interface LocalAppControlResultView { ok: boolean; error?: string }
+export interface LocalAppControlResultView { ok: boolean; error?: string; retryable?: true }
 export interface LocalExecutorStatusView { running: boolean }
 
 export interface LocalSessionSummary {

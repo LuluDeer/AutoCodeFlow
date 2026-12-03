@@ -4,6 +4,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 // ——主进程的 sender 闸只校验 frame，不校验参数，所以这里先收成
 // string / number / boolean 再投递（理由见 bridge-args.ts 文件头）。
 import { asBool, asLineNumber, asString, MAX_CLIPBOARD_ARG, MAX_STRING_ARG } from './bridge-args';
+// 启停结果投影外提（零依赖，裸 node 可驱动真分支）：retryable 只认严格 true。
+import { localAppFailureEnvelope, projectLocalAppControl } from './local-app-control-view';
 
 /**
  * P3 首帧主题防闪：页面脚本（theme-init）执行前，在 preload 阶段**同步**取一次
@@ -64,7 +66,10 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
 // 主进程即便被污染，多出来的键（apiKey/baseUrl 原文/toolArgs/凭据字段）也不会
 // 进入 renderer。这里只放同形投影，不 import renderer 类型（独立 tsconfig）。
 // ─────────────────────────────────────────────────────────────────────────────
-type LocalAgentResult<T> = { ok: true; data: T } | { ok: false; error: string };
+// retryable 只出现在失败支，且只由 503 停机拒绝置 true（见 local-app-control-view.ts）。
+type LocalAgentResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; retryable?: true };
 type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
 type LocalStepKind = 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
 type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
@@ -572,7 +577,8 @@ interface LocalAppLogView {
   error?: string;
   truncated?: boolean;
 }
-interface LocalAppControlResultView { ok: boolean; error?: string }
+// 与 local-app-control-view.ts 的同名接口同形；retryable 只在 503 停机拒绝时出现。
+interface LocalAppControlResultView { ok: boolean; error?: string; retryable?: true }
 
 function projectLocalDeployedApps(raw: unknown): LocalDeployedAppView[] {
   if (!Array.isArray(raw)) return [];
@@ -632,13 +638,11 @@ function projectLocalAppLog(raw: unknown): LocalAppLogView {
   };
 }
 
-function projectLocalAppControl(raw: unknown): LocalAppControlResultView {
-  const rec = isLocalRecord(raw) ? raw : {};
-  return {
-    ok: rec.ok === true,
-    ...(typeof rec.error === 'string' ? { error: safeLocalText(rec.error, 240) } : {}),
-  };
-}
+// retryable 投影外提：投影逻辑零依赖（消毒函数注入），裸 node 可驱动真分支——
+// 「字段在中途被吃掉」这类缺陷靠源码文本锚点抓不到（源码里字还在、值没透出去）。
+// 字段契约（只认严格 true，`"false"` 不得真值化）见该文件头注。
+const projectLocalAppControlView = (raw: unknown): LocalAppControlResultView =>
+  projectLocalAppControl(raw, safeLocalText, 240);
 
 /** apps:* 是裸返回值（非 localAgent 信封）：这里统一补信封，错误码不泄漏原文。 */
 async function invokeLocalAppBridge<T>(
@@ -647,8 +651,10 @@ async function invokeLocalAppBridge<T>(
 ): Promise<LocalAgentResult<T>> {
   try {
     const raw = await invoke();
+    // 失败面同样要透 retryable（503 停机拒绝）：这一层此前把整个 raw 丢掉，
+    // 只剩 error ⇒ 后面三跳再怎么投影都拿不到字段。形状在 view 模块里，可裸 node 驱动。
     if (isLocalRecord(raw) && raw.ok === false) {
-      return { ok: false, error: safeLocalText(raw.error, 240) || 'local_app_failed' };
+      return localAppFailureEnvelope(raw, safeLocalText, 240);
     }
     return { ok: true, data: project(raw) };
   } catch {
@@ -1150,7 +1156,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     if (!id || !key) return Promise.resolve({ ok: false, error: 'invalid_input' });
     return invokeLocalAppBridge(
       () => ipcRenderer.invoke('apps:start', id, key),
-      (data) => projectLocalAppControl(data),
+      (data) => projectLocalAppControlView(data),
     );
   },
   localAgentStopApp: (appId: string, releaseKey: string) => {
@@ -1159,7 +1165,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     if (!id || !key) return Promise.resolve({ ok: false, error: 'invalid_input' });
     return invokeLocalAppBridge(
       () => ipcRenderer.invoke('apps:stop', id, key),
-      (data) => projectLocalAppControl(data),
+      (data) => projectLocalAppControlView(data),
     );
   },
   /** 只回 executor 进程是否运行；executor:status 的 config 字段绝不进入此通道。 */

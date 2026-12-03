@@ -113,6 +113,12 @@ import type { UiLocale } from './ui-language';
 import { uiText } from './ui-texts';
 // SEC-IPC-TYPE（R86-A1 轴 1）：config:check-port 的参数闸 + 探测实现（纯 Node）。
 import { checkPortAvailable } from './port-check';
+// B-BRIDGE retryable 贯通（Round 9 · task-38）：启停编排抽到 local-app-control.ts
+// ——该文件顶在 size-caps 基线上限，且本模块 import electron 无法裸 node 驱动。
+// 字段契约（503 停机拒绝才带 `retryable: true`）在该模块头注，行为由
+// local-app-control.selftest.ts 用真分支驱动。
+import { controlDeployedApp as controlApp } from './local-app-control';
+import type { AppControlResult } from './local-app-control';
 // sender 白名单的 file: 锚点必须与 loadFile 的入口页同源（window-manager 唯一真值源）。
 import { resolveRendererIndex } from './window-manager';
 /**
@@ -1688,33 +1694,15 @@ async function controlDeployedApp(
   routePath: '/api/app-start' | '/api/app-stop',
   appId: unknown,
   releaseKey: unknown,
-): Promise<{ ok: boolean; error?: string }> {
-  const action = routePath === '/api/app-start' ? 'start' : 'stop';
-  const workDir = configStore.get('workDir') as string | undefined;
-  const resolved = resolveReleaseDir(workDir, appId, releaseKey);
-  if (!resolved.ok) {
-    log.warn(`apps:${action} rejected: ${resolved.error}`);
-    return { ok: false, error: resolved.error };
-  }
-  let deployedApps: Awaited<ReturnType<typeof listDeployedApps>>;
-  try {
-    deployedApps = await listDeployedApps(workDir);
-  } catch (err) {
-    log.warn(`apps:${action}: listDeployedApps failed (${String(err)}) — refusing to control`);
-    return { ok: false, error: '无法读取已部署应用清单，已拒绝操作' };
-  }
-  const deploymentId = resolveDeploymentIdForRelease(deployedApps, appId, releaseKey);
-  if (!deploymentId) {
-    log.warn(`apps:${action}: 权威清单中找不到 ${String(appId)}/${String(releaseKey)} — refusing`);
-    return { ok: false, error: '应用清单里找不到该版本，已拒绝操作' };
-  }
-  const res = await postToLocalExecutor(routePath, { deploymentId }, 15_000);
-  if (!res.ok) {
-    log.warn(`apps:${action} ${deploymentId}: ${res.error ?? `HTTP ${res.status ?? 0}`}`);
-    return { ok: false, error: res.error ?? `执行器返回 HTTP ${res.status ?? 0}` };
-  }
-  log.info(`apps:${action} ${deploymentId} ok`);
-  return { ok: true };
+): Promise<AppControlResult> {
+  return controlApp({
+    workDir: configStore.get('workDir') as string | undefined,
+    listDeployedApps,
+    resolveReleaseDir,
+    resolveDeploymentIdForRelease,
+    post: postToLocalExecutor,
+    log,
+  }, routePath, appId, releaseKey);
 }
 
 function postToLocalExecutor(

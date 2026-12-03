@@ -168,7 +168,9 @@
     "src/main/local-agent/connect-main.selftest.ts",
     "src/main/local-agent/ctx-usage.selftest.ts",
     "src/main/local-agent/session-lifecycle.selftest.ts",
-    "src/main/acf-console/acf-live.selftest.ts"
+    "src/main/acf-console/acf-live.selftest.ts",
+    "src/main/local-app-control.ts",
+    "src/main/local-app-control.selftest.ts"
   ],
   "exclude": []
 }
