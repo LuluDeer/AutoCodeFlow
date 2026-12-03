@@ -470,6 +470,7 @@ const deps: TaskListColumnsDeps = {
   isAdmin: false,
   togglingId: null,
   cloningId: null,
+  batchLoading: false,
   colorPrimary: '#1677ff',
   onPause: async () => {},
   onResume: async () => {},

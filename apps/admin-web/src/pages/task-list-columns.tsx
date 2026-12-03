@@ -83,6 +83,8 @@ export type TaskListColumnsDeps = {
   togglingId: string | null;
   /** 正在克隆的任务 id（`null` = 无）。 */
   cloningId: string | null;
+  /** 批量操作在途：行级写操作一律禁用，防止批量/单行对同一行重复提交。 */
+  batchLoading: boolean;
   /** antd 主色（`theme.useToken().token.colorPrimary`）。 */
   colorPrimary: string;
   /** 暂停任务。 */
@@ -187,6 +189,7 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
     isAdmin,
     togglingId,
     cloningId,
+    batchLoading,
     colorPrimary,
     onPause,
     onResume,
@@ -275,7 +278,7 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
             checked={r.status === 'active'}
             loading={togglingId === r.id}
             onChange={checked => checked ? onResume(r.id) : onPause(r.id)}
-            disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id) || !isAdmin}
+            disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id) || !isAdmin || batchLoading}
           />
         </Tooltip>
       ),
@@ -296,14 +299,14 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
             <Button type="text" size="small" icon={<EyeOutlined />} aria-label={t('taskList.action.detail')} onClick={() => nav(`/tasks/${r.id}`)} />
           </Tooltip>
           <Tooltip title={isAdmin ? t('taskList.action.edit') : t('taskList.adminOnly')}>
-            <Button type="text" size="small" icon={<EditOutlined />} aria-label={isAdmin ? t('taskList.action.edit') : t('taskList.adminOnly')} disabled={!isAdmin} onClick={() => nav(`/tasks/${r.id}/edit`)} />
+            <Button type="text" size="small" icon={<EditOutlined />} aria-label={isAdmin ? t('taskList.action.edit') : t('taskList.adminOnly')} disabled={!isAdmin || batchLoading} onClick={() => nav(`/tasks/${r.id}/edit`)} />
           </Tooltip>
           <Tooltip title={isAdmin ? t('taskList.action.clone') : t('taskList.adminOnly')}>
             <Button
               type="text" size="small" icon={<CopyOutlined />}
               aria-label={isAdmin ? t('taskList.action.clone') : t('taskList.adminOnly')}
               loading={cloningId === r.id}
-              disabled={!isAdmin}
+              disabled={!isAdmin || batchLoading}
               onClick={() => onClone(r)}
             />
           </Tooltip>
@@ -311,7 +314,7 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
             <Button
               type="text" size="small" icon={<ThunderboltOutlined />}
               aria-label={isAdmin ? t('taskList.action.trigger') : t('taskList.adminOnly')}
-              disabled={!isAdmin}
+              disabled={!isAdmin || batchLoading}
               onClick={() => onTrigger(r.id, r.name, r.params)}
               style={{ color: colorPrimary }}
             />
@@ -323,7 +326,7 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
             okText={t('taskList.ok')} okButtonProps={{ danger: true }}
           >
             <Tooltip title={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} placement="bottom">
-              <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} disabled={!isAdmin} />
+              <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} disabled={!isAdmin || batchLoading} />
             </Tooltip>
           </Popconfirm>
         </Space>

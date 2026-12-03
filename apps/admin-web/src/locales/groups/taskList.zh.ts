@@ -97,6 +97,7 @@ export default {
   'taskList.lastRun.neverTooltip': '该任务自创建以来从未被触发过。若它是定时任务且已启用，说明调度没有生效——请检查触发配置。',
   'taskList.nextRun.cronTooltip': '下次 Cron 触发时间',
   'taskList.nextRun.manual': '手动触发',
+  'taskList.confirm': '确认',
   'taskList.nextRun.none': '-',
   'taskList.nextRun.skippedByWindow': '跳过（维护窗口 {{start}}–{{end}}）',
   'taskList.nextRun.skippedTooltip': '下一次计划触发落在该任务的维护窗口内：调度器会跳过它，不建执行记录、不补跑。窗口关闭后的下一个调度点恢复正常。原计划时刻 {{time}}。',

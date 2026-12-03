@@ -201,6 +201,25 @@ describe('P1 ⑤ 批量操作二次确认', () => {
   });
 });
 
+describe('P1 ⑤b 批量在途：只当前批量按钮 loading，行级写操作锁死', () => {
+  it('批量删除在途时，同页单行删除按钮禁用且只有一个批量按钮转圈', async () => {
+    api.batchDelete.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    await screen.findByText('备份任务');
+    fireEvent.click(boxes()[0]);
+    await waitFor(() => expect(barText()).toContain('已选 1 项'));
+    fireEvent.click(findBtn('批量删除')!);
+    await batchPopconfirm('taskList.batchDelete.confirm', 1, true);
+    await waitFor(() => expect(document.querySelectorAll('.lpx-bulkbar button.ant-btn-loading').length).toBe(1));
+
+    const loadingTexts = Array.from(document.querySelectorAll('.lpx-bulkbar button.ant-btn-loading'))
+      .map((el) => (el.textContent ?? '').replace(/\s+/g, ''));
+    expect(loadingTexts).toEqual(['批量删除']);
+    const rowDelete = document.querySelector('.ant-table-tbody .ant-table-row button[aria-label="删除"]') as HTMLButtonElement;
+    expect(rowDelete.disabled).toBe(true);
+  });
+});
+
 describe('P1 ⑥ 状态筛选与后端 TaskStatus 对齐', () => {
   it('状态下拉只含后端可过滤值 active/paused；不出现不支持的 failed/inactive', async () => {
     renderPage();

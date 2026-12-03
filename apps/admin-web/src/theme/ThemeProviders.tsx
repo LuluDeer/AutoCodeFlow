@@ -34,6 +34,7 @@ import { registerMessageApi } from '../utils/toast';
 // MODAL-01：同理把 App 上下文的 modal 实例注册给 utils/modal（静态
 // Modal.confirm 不吃主题/locale，见 modal.ts 头注释）
 import { registerModalApi } from '../utils/modal';
+import ModalFocusTrap from '../components/ui/ModalFocusTrap';
 
 /**
  * UI-01：设计系统 antd token 映射。
@@ -243,6 +244,7 @@ export function ThemedProviders({ children }: { children: React.ReactNode }) {
       <App message={messageConfig}>
         <MessageApiBridge />
         <ModalApiBridge />
+        <ModalFocusTrap />
         {children}
       </App>
     </ConfigProvider>

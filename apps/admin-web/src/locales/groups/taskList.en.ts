@@ -97,6 +97,7 @@ export default {
   'taskList.lastRun.neverTooltip': 'This task has never been triggered since it was created. If it is an enabled scheduled task, scheduling is not taking effect — check its trigger configuration.',
   'taskList.nextRun.cronTooltip': 'Next cron trigger time',
   'taskList.nextRun.manual': 'Manual trigger',
+  'taskList.confirm': 'Confirm',
   'taskList.nextRun.none': '-',
   'taskList.nextRun.skippedByWindow': 'Skipped (maintenance window {{start}}–{{end}})',
   'taskList.nextRun.skippedTooltip': 'The next scheduled trigger falls inside this task\'s maintenance window: the scheduler skips it without creating an execution record and without catching up. Normal firing resumes at the next schedule point after the window closes. Originally planned for {{time}}.',

@@ -185,7 +185,7 @@ export default function TaskListPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
   const [importOpen, setImportOpen] = useState(false);
-  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchAction, setBatchAction] = useState<'trigger' | 'pause' | 'resume' | 'delete' | null>(null);
   // RACE-01：触发成功后的延时刷新必须可取消（卸载后空跑）；单条删除同步去重。
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deletingIdRef = useRef<string | null>(null);
@@ -444,29 +444,29 @@ export default function TaskListPage() {
   };
 
   const handleBatchTrigger = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('trigger');
     try { reportBatch(await tasksApi.batchTrigger(selectedRowKeys), 'taskList.batchTriggered'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchTriggerFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchPause = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('pause');
     try { reportBatch(await tasksApi.batchPause(selectedRowKeys), 'taskList.batchPaused'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchResume = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('resume');
     try { reportBatch(await tasksApi.batchResume(selectedRowKeys), 'taskList.batchResumed'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchResumeFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchDelete = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('delete');
     try {
       const results = await tasksApi.batchDelete(selectedRowKeys);
       // 空页钳制：选中集恒为本页行（翻页/筛选即清空），整页行全部删除成功后
@@ -475,7 +475,7 @@ export default function TaskListPage() {
       reportBatch(results, 'taskList.batchDeleted');
     }
     catch (err: unknown) { showApiError(err, t('taskList.batchDeleteFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
 
   const handleTrigger = (id: string, name: string, defaultParams?: Record<string, unknown>) => {
@@ -510,7 +510,7 @@ export default function TaskListPage() {
   };
 
   const handlePause = async (id: string) => {
-    if (togglingId) return;
+    if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：pause 走带 onMutate 的 mutation——Switch 在**请求发出前**
     // 就翻到目标态（乐观值写进 tasks 缓存），失败由 onError 精确回滚，
@@ -527,7 +527,7 @@ export default function TaskListPage() {
   };
 
   const handleResume = async (id: string) => {
-    if (togglingId) return;
+    if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：与 handlePause 对称（目标态 active）。
     try {
@@ -550,7 +550,7 @@ export default function TaskListPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (deletingIdRef.current) return;
+    if (deletingIdRef.current || batchAction) return;
     deletingIdRef.current = id;
     try { await tasksApi.delete(id); message.success(t('taskList.deleted')); clampPageAfterRemoval(1); refresh(); }
     catch (err: unknown) { showApiError(err, t('taskList.deleteFail')); }
@@ -564,7 +564,7 @@ export default function TaskListPage() {
   // executorAffinityTags/executorAntiAffinityTags），undefined 由下方统一剔除。
   const [cloningId, setCloningId] = useState<string | null>(null);
   const handleClone = async (r: Task) => {
-    if (cloningId) return;
+    if (cloningId || batchAction) return;
     setCloningId(r.id);
     try {
       const src = await tasksApi.get(r.id);
@@ -646,6 +646,7 @@ export default function TaskListPage() {
     isAdmin,
     togglingId,
     cloningId,
+    batchLoading: batchAction !== null,
     colorPrimary: token.colorPrimary,
     onPause: handlePause,
     onResume: handleResume,
@@ -848,20 +849,20 @@ export default function TaskListPage() {
               <CheckSquareOutlined />
               <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
             </span>
-            <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.ok')}>
-              <Button size="small" icon={<ThunderboltOutlined />} loading={batchLoading} disabled={batchLoading || !isAdmin}>{t('taskList.batchTrigger')}</Button>
+            <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
+              <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
             </Popconfirm>
-            <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.ok')}>
-              <Button size="small" loading={batchLoading} disabled={batchLoading || !isAdmin}>{t('taskList.batchPause')}</Button>
+            <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
+              <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
             </Popconfirm>
-            <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.ok')}>
-              <Button size="small" loading={batchLoading} disabled={batchLoading || !isAdmin}>{t('taskList.batchResume')}</Button>
+            <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
+              <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
             </Popconfirm>
             <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
-              <Button size="small" danger icon={<DeleteOutlined />} loading={batchLoading} disabled={batchLoading || !isAdmin}>{t('taskList.batchDelete')}</Button>
+              <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
             </Popconfirm>
             <span className="lpx-bulkbar-spacer" />
-            <Button size="small" disabled={batchLoading} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
+            <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
           </div>
         )}
 
