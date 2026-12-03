@@ -104,6 +104,10 @@
 | task-77 | 死信 TTL 上界与对账窗口同源 + 512k 跨语言端到端 | owner-control-15 | ✅ 72f380fc |
 | task-78 | 不切第六刀改函数内提取（最长函数 639→240） | owner-executor-17 | ✅ 41700f40 |
 | task-79 | python TTL 钳制（与 node/admin 三方同源） | owner-executor-18 | ✅ 41700f40 |
+| task-80 | packages/examples 首次审计（MCP↔DTO 两处真错） | owner-platform-12 | ✅ bbb2ff79 |
+| task-81 | 95 个提交的独立复核（判「暂不 push」） | owner-quality-4 | ✅ a7ee2328 |
+| task-82 | web 收尾三项 + 删两处死代码 | owner-web-18 | ✅ 72c7a111 |
+| task-83 | 三条 P1「守卫自身可被绕过」收口 | owner-platform-13 | ✅ 3991ad9b |
 
 ### Round 1 任务板（已收口）
 
@@ -465,6 +469,25 @@
   - **executor 未升级前仍可配 >30d**（admin 只能契约约束、无法钳其 env）。
   - **fixture 是 python 快照**，python 改动后需重生成。
   - **pull deadline 的 e2e 用自签 TLS 慢握手模拟**（非完整 admin-api 栈）。
+
+### Round 20 — 2026-12-04（独立复核 + 首次审计 packages 域）
+
+- 输入：R19 的 web 三项收尾、`packages/*` 与 `examples/*` 从未被审计、以及「95 个提交能不能 push」这个问题。
+- 结果（Round 20 收口）：
+  - **守卫链 142/142**；四端：admin-api **657 suites / 10,417 passed**、admin-web **474 files / 3,669 passed**、executor-node **87 suites / 2,244 passed**、executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
+  - **独立复核（本轮最有价值的一件事）**：一个只读复核人对着代码读断言、不相信提交自述，抽查 8 条反证 / 3 处重构 / 4 条守卫 / 3 处基线重签 / 6 组「同时改测试与实现」。结论 **P0 0 条、P1 3 条、P2 5 条**，并明确判「**暂不 push**」——理由不是产品代码有问题，而是**本批的核心价值主张就是「守卫把风险变红」，而 3 条 P1 全是「守卫自身可被静默绕过」**。
+  - **3 条 P1 当场修掉**（复核人的价值在于它们都是「绿着但没用」的形态）：① `check-timestamp-caliber` 的 `ALLOW:` 可被**别的守卫的理由**整文件豁免、`src` 缺失还 exit 0 ⇒ 命名空间化 + `MIN_SCANNED_TS=540` + 结构红；② `check-admin-web-e2e-wired` 的 `MIN_SPECS=5` 对 29 个 spec 形同虚设、**`if: false` 的 job 仍算覆盖** ⇒ `MIN_SPECS=27` + `MIN_CI_RATIO=0.8` + job `if:` 常量假值解析；③ `check-shared-lib-declarations` 的「0 引用即绿」⇒ `MIN_TS_CONSUMERS=2` + 引用面塌方红。三条 selftest 7/7→11/11、7/7→12/12、10/10→12/12。
+  - **复核还揪出一处「跨提交签字」**：`96b0a6ec` 的两条基线在提交内实测是 1110/2683，而签的目标值 1114/2686 到 `7fb5f7c6` 才出现。核实**属实**——当前实测=基线值、下调即红，故在 `why` 里追加「跨提交签字，已知瑕疵」而不动值。
+  - **`packages/*` 与 `examples/*` 首次审计，取到两个真错**：① `send_agent_message.content` 的 MCP schema 写 **8000** 而后端 DTO 是 **`@MaxLength(4000)`** ⇒ **4001–8000 字的消息必 400**；根因是工具 schema 是**手抄的第二事实源**，没有任何判据对后端 DTO。② `decide_agent_approval.note` 是**幽灵参数**——schema 收 `note` 而 admin 的 approve/deny 端点**没有 `@Body`**（生成类型 `requestBody?: never`）⇒ 用户填的理由**静默丢弃**。另修了 examples 的 6 个 `.py` **从未被解析**（`check-examples-code.mjs` 只 walk `.js`）。
+  - **web 三项收尾**：① `ProjectsPage` 用 `new URLSearchParams()` 重建 `q/page` ⇒ 清掉 `project`（**全局项目上下文**）；② Sops 深链**加载失败**时 URL 仍带 `?sop=` ⇒ 判定为**无意遗留**（与 R19「URL 必须反映抽屉状态」矛盾，且页内已有重试），失败时清参数；③ 删两处**死代码** `DashboardEmptyGuide` / `OnboardingGuideCard`（codegraph callers + grep + lazy 扫描三重确认零引用）。
+  - **一处集成修正（lead）**：删组件后 `check-brand-drift` 的 `FOX_PAGES` 仍登记 `DashboardEmptyGuide.tsx` ⇒ 报「缺少狐狸形象位」。那是**登记表过期**不是品牌资产缺失，已删该行并同步 GSTC-043 的 `reads`。
+- 本轮未收口（进 Round 21）：
+  - **MCP↔DTO 仍无自动对账**：`mcp-tools-probe` 只判 annotations/enum/required 描述，本轮两处漂移它**全绿通过**——这是「守卫覆盖不到真错」的又一种形态。
+  - **`textWithin` 数码点而 class-validator 数 UTF-16 单元**（emoji 仍可超 2×）。
+  - **docs-site**：`sdk-*.md` 不在 SDK 文档真实性扫描面、无 `test` 脚本；desktop-automation 4 脚本无 `task.example.json` 不进任何 payload 校验。
+  - **`if:` 只识别常量假值**——`if: github.event_name == 'workflow_dispatch'` 这类「实际不跑」仍算覆盖。
+  - **四个下界都是冻结棘轮**（有意删 spec/源文件/消费端需同步改常量）。
+  - **`docs/atlas` 组件清单存在文档漂移**。
 
 ## 5. 模块后续队列（滚动维护）
 
