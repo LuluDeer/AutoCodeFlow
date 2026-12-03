@@ -361,6 +361,16 @@ export default function TaskListPage() {
 
   const hasFilters = !!(search || statusFilter || triggerFilter || lastStatusFilter);
 
+  // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
+  // 错误态不渲染空态文案——否则「加载失败」会同时显示「暂无任务 / 共 0 条」，
+  // 让人误以为数据真的没了（R22 用 route mock 实测过这个组合）。
+  let tableEmptyText: React.ReactNode = null;
+  if (shouldShowSkeleton(loading, error, tasks.length)) {
+    tableEmptyText = <LoadingTable rows={10} />;
+  } else if (!error) {
+    tableEmptyText = <TaskListVacuumEmpty filtered={hasFilters} onCreate={() => nav('/tasks/new')} />;
+  }
+
   /**
    * keyset 模式下本页是否还有下一页。
    *
@@ -879,7 +889,7 @@ export default function TaskListPage() {
                表头逐字竖排。卡片视觉已收敛到 .lpx-card（主标题+状态 / 次要行 /
                操作行），一屏 3 行信息。批量操作依赖行选择，移动端不提供（桌面保留）。 */
             <div className="lpx-card-stack" style={{ padding: 12 }}>
-              {shouldShowSkeleton(loading, error, tasks.length) ? <LoadingList count={5} /> : tasks.length === 0 ? (
+              {shouldShowSkeleton(loading, error, tasks.length) ? <LoadingList count={5} /> : error ? null : tasks.length === 0 ? (
                 <TaskListVacuumEmpty filtered={hasFilters} onCreate={() => nav('/tasks/new')} hint />
               ) : (
                 tasks.map((r) => (
@@ -932,12 +942,7 @@ export default function TaskListPage() {
                   "点第 5 页其实在第 2 页"式静默错乱）。关掉后两种模式都由底栏
                   同一个位置承担，行为不变、少一处歧义。 */
             pagination={false}
-            locale={{
-              // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading
-              emptyText: shouldShowSkeleton(loading, error, tasks.length)
-                ? <LoadingTable rows={10} />
-                : <TaskListVacuumEmpty filtered={hasFilters} onCreate={() => nav('/tasks/new')} />,
-            }}
+            locale={{ emptyText: tableEmptyText }}
           />
           )}
         </div>

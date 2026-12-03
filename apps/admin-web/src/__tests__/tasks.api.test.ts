@@ -13,6 +13,7 @@ import {
   TASK_LIST_MAX_PAGES,
   TASK_LIST_PAGE_CONCURRENCY,
   TASK_LIST_PAGE_SIZE,
+  TASK_LIST_TIMEOUT_MS,
   tasksApi,
   type Task,
   type TaskExecution,
@@ -57,8 +58,8 @@ describe('tasksApi.listAll — GET /tasks pageSize 上限与全量聚合', () =>
 
     const result = await tasksApi.listAll();
 
-    expect(mockGet).toHaveBeenNthCalledWith(1, '/tasks', { params: { fields: 'id,name', page: 1, pageSize: 100 } });
-    expect(mockGet).toHaveBeenNthCalledWith(2, '/tasks', { params: { fields: 'id,name', page: 2, pageSize: 100 } });
+    expect(mockGet).toHaveBeenNthCalledWith(1, '/tasks', { params: { fields: 'id,name', page: 1, pageSize: 100 }, timeout: TASK_LIST_TIMEOUT_MS });
+    expect(mockGet).toHaveBeenNthCalledWith(2, '/tasks', { params: { fields: 'id,name', page: 2, pageSize: 100 }, timeout: TASK_LIST_TIMEOUT_MS });
     expect(result.items).toHaveLength(102);
     expect(result.items.map((item) => item.id)).toEqual([
       ...firstItems.map((item) => item.id),
@@ -89,10 +90,12 @@ describe('tasksApi.listAll — GET /tasks pageSize 上限与全量聚合', () =>
 
     expect(mockGet).toHaveBeenNthCalledWith(1, '/tasks', {
       params: { status: 'active', fields: 'id,name', page: 1, pageSize: 100 },
+      timeout: TASK_LIST_TIMEOUT_MS,
       signal,
     });
     expect(mockGet).toHaveBeenNthCalledWith(2, '/tasks', {
       params: { status: 'active', fields: 'id,name', page: 2, pageSize: 100 },
+      timeout: TASK_LIST_TIMEOUT_MS,
       signal,
     });
   });

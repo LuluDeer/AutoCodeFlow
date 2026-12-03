@@ -510,6 +510,16 @@ export type TaskListParams = {
 export const TASK_LIST_PAGE_SIZE = 100;
 
 /**
+ * R22/task-89（P3）：任务列表的单次请求超时。
+ *
+ * 全局 `client` 的 30s 超时 + 传输层「网络层失败重试 1 次」⇒ 无响应场景最坏
+ * 30s + 1s + 30s ≈ 61s 骨架屏。列表读面是首屏关键路径，用户会把「等 61s」
+ * 误读成页面卡死。10s 对一页 ≤100 条的任务摘要足够；保留传输层重试，弱网
+ * 下的成功率不降（最坏 10s + 1s + 10s ≈ 21s）。
+ */
+export const TASK_LIST_TIMEOUT_MS = 10_000;
+
+/**
  * R-10/F-10（DEEP_REVIEW 0ef3bbe）: listAll 分页并发度。从 6 降到 3——
  * 千级任务时 6 并发 = 请求风暴；3 并发在 DAG/依赖下拉场景下仍可接受，
  * 且配合 React Query staleTime=60s 会话内只拉一次。后续如后端增加
@@ -582,7 +592,8 @@ function taskListRequestConfig(params: TaskListParams | undefined, signal?: Abor
   const normalized: TaskListParams | undefined = params
     ? withExplicitCursor(params)
     : params;
-  return signal ? { params: normalized, signal } : { params: normalized };
+  const config = { params: normalized, timeout: TASK_LIST_TIMEOUT_MS };
+  return signal ? { ...config, signal } : config;
 }
 
 /**
@@ -602,6 +613,32 @@ function invalidTaskListResponse(reason: string): Error {
   return new Error(
     i18n.t('taskList.invalidResponse', { reason }),
   );
+}
+
+/**
+ * R22/task-89（P2）：单页分页信封的运行时形状校验。
+ *
+ * `client` 只把 JSON body 原样返回，TS 的 `as Promise<PageResult<T>>` 是纯
+ * 编译期断言——后端契约漂移/网关改包成 `{}`、`null` 或非 JSON 时，读侧
+ * `data?.items ?? []` 会把「读坏了」误读成「真的没有任务」。这里在 API 层
+ * 就抛错，页面走既有 StateError，绝不返回假空列表。
+ *
+ * 只校验不变量（items 数组、total 非负整数）；page/pageSize 的严格一致性
+ * 仍由 `listAllTasks` 的 `validateTaskListPage` 负责。
+ */
+function assertTaskPageShape<T>(result: unknown, page: number): asserts result is PageResult<T> {
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    Array.isArray(result) ||
+    !Array.isArray((result as { items?: unknown }).items)
+  ) {
+    throw invalidTaskListResponse(i18n.t('taskList.itemsNotArray', { page }));
+  }
+  const total = (result as { total?: unknown }).total;
+  if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) {
+    throw invalidTaskListResponse(i18n.t('taskList.totalNotNumber', { page }));
+  }
 }
 
 function throwIfTaskListAborted(signal?: AbortSignal): void {
@@ -868,8 +905,11 @@ export function resolveExportFilename(
 }
 
 export const tasksApi = {
-  list: (params?: TaskListParams, signal?: AbortSignal) =>
-    client.get('/tasks', taskListRequestConfig(params, signal)) as Promise<PageResult<Task>>,
+  list: async (params?: TaskListParams, signal?: AbortSignal): Promise<PageResult<Task>> => {
+    const result: unknown = await client.get('/tasks', taskListRequestConfig(params, signal));
+    assertTaskPageShape<Task>(result, params?.page ?? 1);
+    return result;
+  },
   listAll: listAllTasks,
   get: (id: string, signal?: AbortSignal) =>
     signal
@@ -959,14 +999,17 @@ export const tasksApi = {
     if (options?.consumeNextFirePoint === true) body.consumeNextFirePoint = true;
     return client.post(`/tasks/${id}/trigger`, body);
   },
-  executions: (
+  executions: async (
     id: string,
     p?: { page?: number; pageSize?: number; status?: string },
     signal?: AbortSignal,
-  ) =>
-    signal
-      ? client.get(`/tasks/${id}/executions`, { params: p, signal }) as Promise<PageResult<TaskExecution>>
-      : client.get(`/tasks/${id}/executions`, { params: p }) as Promise<PageResult<TaskExecution>>,
+  ): Promise<PageResult<TaskExecution>> => {
+    const result: unknown = await (signal
+      ? client.get(`/tasks/${id}/executions`, { params: p, signal })
+      : client.get(`/tasks/${id}/executions`, { params: p }));
+    assertTaskPageShape<TaskExecution>(result, p?.page ?? 1);
+    return result;
+  },
   // F-29（DEEP_REVIEW 0ef3bbe）：原 executionsWithStatus 与上方 executions 逐字节相同
   // （同 GET /tasks/:id/executions），已删除；唯一调用方 queries.ts useExecutionRetryChain
   // 改用 executions 传 status/page/pageSize。
@@ -1038,10 +1081,10 @@ export const tasksApi = {
    * （并断言删除可用），使"不带参数"成为本函数自己的保证，而非某个库版本的
    * 未成文行为——旧路径逐字节不变是硬要求，不该押在别人身上。
    */
-  allExecutions: (
+  allExecutions: async (
     params?: { page?: number; pageSize?: number; status?: string; taskId?: string; taskName?: string; startTime?: string; endTime?: string; executorAddress?: string; projectId?: string; runtime?: string; triggerType?: string; cursor?: string },
     signal?: AbortSignal,
-  ) => {
+  ): Promise<PageResult<TaskExecution>> => {
     // 显式归一：三态里的第 ① 态落在这里，二/三态（含空串）原样透传。
     // 注意判据是 `=== undefined` 而不是 `!params.cursor`——后者会把空串一起删掉。
     let query = params;
@@ -1050,9 +1093,11 @@ export const tasksApi = {
       void _omit;
       query = rest;
     }
-    return signal
-      ? client.get('/tasks/executions/all', { params: query, signal }) as Promise<PageResult<TaskExecution>>
-      : client.get('/tasks/executions/all', { params: query }) as Promise<PageResult<TaskExecution>>;
+    const result: unknown = await (signal
+      ? client.get('/tasks/executions/all', { params: query, signal })
+      : client.get('/tasks/executions/all', { params: query }));
+    assertTaskPageShape<TaskExecution>(result, query?.page ?? 1);
+    return result;
   },
   /**
    * GET /tasks/executions/export —— **全量**执行记录 CSV（后端 4cc26327，真流式）。
