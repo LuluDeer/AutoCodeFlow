@@ -401,11 +401,16 @@ export function registerTurnaroundTools(
     "ADMIN only. Send a user message to an agent session (POST /agent/sessions/:id/messages). Mode followup (default) queues the next user turn; mode steer injects at the next step boundary. Appends the message and drives/resumes execution according to the session state.",
     {
       sessionId: UUID_PATH_ID.describe("Agent session ID (UUID)"),
-      content: textWithin(8000)
+      // R20/task-80：上限取后端 `AgentMessageDto.content` 的 @MaxLength(4000)
+      // （apps/admin-api/src/modules/agent/dto/agent-interaction.dto.ts:56）。
+      // 此前写 8000 ⇒ 4001–8000 字符的消息 MCP 侧放行、后端必 400，白跑一次往返。
+      content: textWithin(4000)
         .refine((v) => v.trim().length > 0, {
           message: "content must not be empty",
         })
-        .describe("Non-empty message content to send to the agent session (max 8000 chars)"),
+        .describe(
+          "Non-empty message content to send to the agent session (max 4000 chars — backend AgentMessageDto @MaxLength)",
+        ),
       mode: z
         .enum(["followup", "steer"])
         .optional()
@@ -445,9 +450,14 @@ export function registerTurnaroundTools(
   );
 
   // ---- decide_agent_approval ------------------------------------------------
+  // R20/task-80：**没有 note 参数**。admin-api 的 `/grant` 与 `/deny`
+  // （apps/admin-api/src/modules/agent/agent.controller.ts:969 / :983）都**没有
+  // `@Body()`**，请求体被 NestJS 直接忽略 ⇒ 旧实现声明的 note 会被静默丢弃
+  // （审计里只剩 decidedBy，管理员以为写下了理由）。工具 schema 必须与真实
+  // API 一致：不发 body。旧客户端继续传 note 时由 zod strip，不报错。
   server.tool(
     "decide_agent_approval",
-    "ADMIN only. Grant or deny a pending agent tool approval (POST /agent/sessions/:id/approvals/:approvalKey/grant or /deny). Granting resumes a waiting_input session once no other approvals remain pending; four-eyes rules may block self-approval.",
+    "ADMIN only. Grant or deny a pending agent tool approval (POST /agent/sessions/:id/approvals/:approvalKey/grant or /deny). Granting resumes a waiting_input session once no other approvals remain pending; four-eyes rules may block self-approval. These endpoints accept no request body (the decision is recorded with the deciding admin's username; a rationale cannot be attached).",
     {
       sessionId: UUID_PATH_ID.describe("Agent session ID (UUID)"),
       approvalKey: SAFE_APPROVAL_KEY.describe(
@@ -456,25 +466,18 @@ export function registerTurnaroundTools(
       decision: z
         .enum(["grant", "deny"])
         .describe("Approval decision: grant | deny"),
-      note: textWithin(1000)
-        .optional()
-        .describe("Optional decision note or rationale (max 1000 chars)"),
     },
     { destructiveHint: true },
-    async ({ sessionId, approvalKey, decision, note }) => {
-      const trimmedNote = note?.trim();
-      const body = trimmedNote ? { note: trimmedNote } : undefined;
+    async ({ sessionId, approvalKey, decision }) => {
       const data =
         decision === "grant"
           ? await call<unknown>(
               "POST",
               `/agent/sessions/${sessionId}/approvals/${approvalKey}/grant`,
-              body,
             )
           : await call<unknown>(
               "POST",
               `/agent/sessions/${sessionId}/approvals/${approvalKey}/deny`,
-              body,
             );
       return JSON_CONTENT(data);
     },

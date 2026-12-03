@@ -116,7 +116,7 @@ The server registers **63 tools** (see `src/tools.ts` and `src/tools/`), grouped
 | `sop_clarification_reply` | Answer an escalated clarification (`answered` text reply, or `sop_amended` with amended front-matter/body the executor continues against) |
 | `send_agent_message` | Append a user message to an agent session (followup / steer) |
 | `cancel_agent_session` | Cancel a running agent session (destructive) |
-| `decide_agent_approval` | Decide an agent tool-call approval (`grant` / `deny`, optional note) |
+| `decide_agent_approval` | Decide an agent tool-call approval (`grant` / `deny`; no request body — the API records only the deciding admin) |
 
 ### Tool discovery
 

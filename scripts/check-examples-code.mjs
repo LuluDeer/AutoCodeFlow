@@ -10,9 +10,14 @@
  * 判据（只判确定能判的）：
  *   A. 每个示例目录的 task.example.json 的 entrypoint 指向的文件真实存在；
  *   B. runtime 与 entrypoint 扩展名匹配（node→.js、python→.py）；
- *   C. 每个示例的 .js 任务代码通过 node --check。
+ *   C. 每个示例的 .js 任务代码通过 node --check；
+ *   D. 每个示例的 .py 任务代码通过 python3 `ast.parse`（R20/task-80 补）——
+ *      此前只跑 `node --check`，6 个 Python 示例（含 2 个 task.example.json 的
+ *      entrypoint）**从未被任何判据解析过**：实测往 callback_report.py 末尾塞
+ *      `def broken_syntax(:`，本守卫仍 exit 0。用户照抄 Python 示例时才会炸。
  *
- * 反假绿：json 数 / .js 数 / entrypoint 检查数有下界；任一事实源读不到即结构红。
+ * 反假绿：json 数 / .js 数 / .py 数 / entrypoint 检查数有下界；任一事实源读不到即结构红。
+ * python3 不可用时**报结构红**（不是静默跳过）——示例里确实有 .py 要判。
  * 退出码：0 通过 / 1 判据失败或结构错 / 2 未捕获异常。import 不实扫、不 exit。
  *
  * 用法：node scripts/check-examples-code.mjs [--selftest] [--root <dir>]
@@ -33,7 +38,11 @@ const SELF = fileURLToPath(import.meta.url);
 export const EXAMPLES_REL = "examples";
 export const MIN_JSON = 7;
 export const MIN_JS = 7;
+/** R20/task-80：实测仓库有 6 个 .py（4 个在 desktop-automation，2 个是 task entrypoint）。 */
+export const MIN_PY = 6;
 const RUNTIME_EXT = { node: ".js", python: ".py" };
+/** Python 解释器（可用 PYTHON 覆盖，仅供自检/特殊环境）。 */
+const PYTHON_BIN = process.env.PYTHON || "python3";
 
 function listJsonFiles(examplesDir) {
   const out = [];
@@ -44,18 +53,20 @@ function listJsonFiles(examplesDir) {
   return out.sort();
 }
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "coverage", ".git"]);
-function walkJs(dir, out = []) {
+const SKIP_DIRS = new Set(["node_modules", "dist", "coverage", ".git", "__pycache__", ".venv"]);
+function walkByExt(dir, ext, out = []) {
   for (const ent of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, ent.name);
     // R472 review：开发者在 examples/ 里 npm install 后 node_modules 有海量 .js，
     // 逐个 node --check 会误报（浏览器/方言语法）+ 分钟级子进程负担。显式跳过。
     if (ent.isDirectory()) {
-      if (!SKIP_DIRS.has(ent.name)) walkJs(p, out);
-    } else if (ent.name.endsWith(".js")) out.push(p);
+      if (!SKIP_DIRS.has(ent.name)) walkByExt(p, ext, out);
+    } else if (ent.name.endsWith(ext)) out.push(p);
   }
   return out;
 }
+const walkJs = (dir) => walkByExt(dir, ".js");
+const walkPy = (dir) => walkByExt(dir, ".py");
 
 /** 从 JSON 文本里抽顶层字符串字段（避免引入 JSON5/注释解析依赖；示例是标准 JSON）。 */
 function field(jsonText, key) {
@@ -65,16 +76,21 @@ function field(jsonText, key) {
 
 /**
  * 纯判据函数（保留导出；selftest 已改为真子进程 CLI 黑盒，不再进程内直调）。
- * inputs = { jsonFiles:[{rel,text}], jsFiles:[rel], fileExists:(rel)=>bool, syntaxOk:(rel)=>bool, root }
+ * inputs = { jsonFiles:[{rel,text}], jsFiles:[rel], pyFiles:[rel], fileExists:(rel)=>bool,
+ *            syntaxOk:(rel)=>bool, pySyntaxOk:(rel)=>bool }
  */
 export function evaluate(inputs) {
   const problems = [];
-  const { jsonFiles, jsFiles, fileExists, syntaxOk } = inputs;
+  const { jsonFiles, jsFiles, pyFiles = [], fileExists, syntaxOk, pySyntaxOk = () => true } = inputs;
   if (jsonFiles.length < MIN_JSON) {
     problems.push(`结构红：task.example.json 只扫到 ${jsonFiles.length} 份（下界 ${MIN_JSON}）——扫描面退化`);
   }
   if (jsFiles.length < MIN_JS) {
     problems.push(`结构红：示例 .js 只扫到 ${jsFiles.length} 个（下界 ${MIN_JS}）——扫描面退化`);
+  }
+  // R20/task-80：.py 此前**完全不在扫描面**——6 个 Python 示例连语法都没人解析。
+  if (pyFiles.length < MIN_PY) {
+    problems.push(`结构红：示例 .py 只扫到 ${pyFiles.length} 个（下界 ${MIN_PY}）——扫描面退化`);
   }
   let entryChecks = 0;
   for (const jf of jsonFiles) {
@@ -103,7 +119,14 @@ export function evaluate(inputs) {
   for (const js of jsFiles) {
     if (!syntaxOk(js)) problems.push(`${js}: node --check 语法失败`);
   }
-  return { ok: problems.length === 0, problems, stats: { json: jsonFiles.length, js: jsFiles.length, entryChecks } };
+  for (const py of pyFiles) {
+    if (!pySyntaxOk(py)) problems.push(`${py}: python 语法解析失败（python3 ast.parse）`);
+  }
+  return {
+    ok: problems.length === 0,
+    problems,
+    stats: { json: jsonFiles.length, js: jsFiles.length, py: pyFiles.length, entryChecks },
+  };
 }
 
 /** 实扫仓库。 */
@@ -117,15 +140,34 @@ export function check({ root = process.cwd() } = {}) {
     text: readFileSync(p, "utf8"),
   }));
   const jsFiles = walkJs(examplesDir).map((p) => p.slice(root.length + 1));
-  return evaluate({
+  const pyFiles = walkPy(examplesDir).map((p) => p.slice(root.length + 1));
+  let pythonMissing = false;
+  const result = evaluate({
     jsonFiles,
     jsFiles,
+    pyFiles,
     fileExists: (rel) => existsSync(join(root, rel)),
     syntaxOk: (rel) => {
       try { execFileSync(process.execPath, ["--check", join(root, rel)], { stdio: "ignore" }); return true; }
       catch { return false; }
     },
+    pySyntaxOk: (rel) => {
+      try {
+        // ast.parse 只做语法解析：不执行代码、不生成 __pycache__（py_compile 会写盘）。
+        execFileSync(PYTHON_BIN, ["-c", "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())", join(root, rel)], { stdio: "ignore" });
+        return true;
+      } catch (e) {
+        if (e && e.code === "ENOENT") pythonMissing = true;
+        return false;
+      }
+    },
   });
+  if (pythonMissing) {
+    // 不静默跳过：示例里确实有 .py，解释器缺失 = 判据无法成立。
+    result.problems.push(`结构红：找不到 ${PYTHON_BIN}，无法解析 ${pyFiles.length} 个示例 .py（可用 PYTHON=<path> 指定）`);
+    result.ok = false;
+  }
+  return result;
 }
 
 /**
@@ -140,8 +182,9 @@ export function check({ root = process.cwd() } = {}) {
  * ⚠️ 本守卫 main 的 `--root` 是**空格分离形态**（`argValue(argv, "--root")` →
  * `argv[i+1]`），不是 `--root=<dir>`，夹具一律用 `args: ["--root", dir]`。
  *
- * 六个夹具场景与旧版逐条对应（正常 / entrypoint 缺失 / runtime 不符 /
- * js 语法错 / json 数归零 / js 数归零），语义不变，只改「怎么调」。
+ * 八个夹具场景：原有六个（正常 / entrypoint 缺失 / runtime 不符 / js 语法错 /
+ * json 数归零 / js 数归零）与旧版逐条对应；R20/task-80 新增 python 语法错与
+ * py 数归零两条（后者是「扫描面塌了也判红」的反假绿控制组）。
  */
 export function selftest() {
   const cases = [];
@@ -149,7 +192,8 @@ export function selftest() {
 
   const N = Math.max(MIN_JSON, MIN_JS);
   const GOOD_JS = "module.exports = 1;\n";
-  /** 健康夹具：N 个示例目录，每个都有 task.example.json + 真实 .js，runtime=node。 */
+  const GOOD_PY = "print('ok')\n";
+  /** 健康夹具：N 个示例目录，每个都有 task.example.json + 真实 .js + 真实 .py。 */
   const healthy = () => {
     const files = {};
     for (let i = 0; i < N; i++) {
@@ -158,6 +202,7 @@ export function selftest() {
         runtime: "node",
       });
       files[`examples/ex${i}/main.js`] = GOOD_JS;
+      files[`examples/ex${i}/helper.py`] = GOOD_PY;
     }
     return files;
   };
@@ -219,6 +264,16 @@ export function selftest() {
     },
   );
 
+  subprocess(
+    "python 语法错转红 ⇒ CLI exit 1 + 点名 .py",
+    { ...healthy(), "examples/ex0/helper.py": "def broken_syntax(:\n    pass\n" },
+    {
+      code: 1,
+      contains: ["✗ examples 代码/配置一致性失败", "examples/ex0/helper.py", "python 语法解析失败"],
+      absent: ["✔ examples 代码/配置一致"],
+    },
+  );
+
   // 反假绿①：没有 task.example.json（.js 仍在）⇒ 扫到 0 份配置必须结构红。
   const noJson = {};
   for (let i = 0; i < N; i++) noJson[`examples/ex${i}/main.js`] = GOOD_JS;
@@ -243,6 +298,21 @@ export function selftest() {
     absent: ["✔ examples 代码/配置一致"],
   });
 
+  // 反假绿③：没有任何 .py（.js / 配置都在）⇒ 扫到 0 个 .py 必须结构红。
+  const noPy = {};
+  for (let i = 0; i < N; i++) {
+    noPy[`examples/ex${i}/task.example.json`] = JSON.stringify({
+      entrypoint: `examples/ex${i}/main.js`,
+      runtime: "node",
+    });
+    noPy[`examples/ex${i}/main.js`] = GOOD_JS;
+  }
+  subprocess("反假绿：py 数归零转红 ⇒ CLI exit 1", noPy, {
+    code: 1,
+    contains: ["✗ examples 代码/配置一致性失败", "示例 .py 只扫到 0 个", "结构红"],
+    absent: ["✔ examples 代码/配置一致"],
+  });
+
   const failed = reportCases(cases, { title: "check-examples-code selftest" });
   return failed === 0;
 }
@@ -258,11 +328,11 @@ function main() {
   const root = resolve(argValue(argv, "--root") ?? process.cwd());
   const r = check({ root });
   if (!r.ok) {
-    console.error(`✗ examples 代码/配置一致性失败（json=${r.stats.json} js=${r.stats.js} entryChecks=${r.stats.entryChecks}）：`);
+    console.error(`✗ examples 代码/配置一致性失败（json=${r.stats.json} js=${r.stats.js} py=${r.stats.py} entryChecks=${r.stats.entryChecks}）：`);
     for (const p of r.problems) console.error(`  · ${p}`);
     return 1;
   }
-  console.log(`✔ examples 代码/配置一致：${r.stats.json} 份配置 entrypoint 全存在且 runtime 匹配，${r.stats.js} 个 .js 语法通过`);
+  console.log(`✔ examples 代码/配置一致：${r.stats.json} 份配置 entrypoint 全存在且 runtime 匹配，${r.stats.js} 个 .js + ${r.stats.py} 个 .py 语法通过`);
   return 0;
 }
 

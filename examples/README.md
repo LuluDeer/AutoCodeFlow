@@ -21,5 +21,5 @@
 
 ```bash
 npm run check:task-examples   # 校验 task.example.json 键集与必填项对齐 CreateTaskDto
-npm run check:examples-code   # 校验 entrypoint 存在、runtime 匹配且 .js 语法通过
+npm run check:examples-code   # 校验 entrypoint 存在、runtime 匹配，且 .js（node --check）/ .py（python3 ast.parse）语法通过
 ```

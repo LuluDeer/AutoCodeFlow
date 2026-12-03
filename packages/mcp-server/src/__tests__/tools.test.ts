@@ -2843,18 +2843,16 @@ describe("turnaround tools", () => {
     );
   });
 
-  it("decide_agent_approval POSTs /grant or /deny with optional note", async () => {
+  it("decide_agent_approval POSTs /grant or /deny without a body (no note — API has no @Body)", async () => {
     expect(annotations.get("decide_agent_approval")?.destructiveHint).toBe(true);
     await tools.get("decide_agent_approval")!.handler({
       sessionId: SESSION_ID,
       approvalKey: "apr-key-1",
       decision: "grant",
-      note: "Approved in change window",
     });
     expect(call).toHaveBeenCalledWith(
       "POST",
       `/agent/sessions/${SESSION_ID}/approvals/apr-key-1/grant`,
-      { note: "Approved in change window" },
     );
 
     call.mockClear();
@@ -2863,10 +2861,9 @@ describe("turnaround tools", () => {
       approvalKey: "apr-key-2",
       decision: "deny",
     });
-    expect(call).toHaveBeenCalledWith(
+    expect(call.mock.calls[0]).toEqual([
       "POST",
       `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/deny`,
-      undefined,
-    );
+    ]);
   });
 });
