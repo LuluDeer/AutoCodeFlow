@@ -150,3 +150,53 @@ describe("areDependenciesSatisfied · G6 失败边", () => {
     ).resolves.toBe(false);
   });
 });
+
+/**
+ * R11 · task-45：**「本轮闸未通过」的兄弟仍按历史 SUCCESS 判定**——这是边界，不是缺陷。
+ *
+ * ## 为什么它是边界而不是缺陷
+ *
+ * R6 契约的字面语义是「**每个依赖的最新一次执行**为 SUCCESS 即满足」（见
+ * dependency-gate.util 头注与迁移 1790000000048 的 FIX-1.1）。「本轮没跑」在这条
+ * 契约里不是一个可观测状态：`task_executions` 里根本没有代表「这一拍」的行。
+ *
+ * 触发条件：A → (B, C)，C 也依赖 B；A 这一拍完成时，**B 自己的依赖闸没通过**
+ * （例如 B 依赖的某个上游尚未完成）⇒ B 本拍不派、不落行 ⇒ C 的二次判定读到 B
+ * 上一拍的 SUCCESS ⇒ C 被派发。
+ *
+ * 影响面与「为什么不能按缺陷修」：
+ *  · 方向是**多跑一次**（C 提前跑了），不是漏跑；且 B 迟早会跑完并再次扇出到 C
+ *    （重复派发由 10s claim 窗口 + 下游自身的 blockStrategy 收口）。
+ *  · 若把语义改成「依赖本轮没跑 ⇒ 不满足」，那么 B **长期**不跑（依赖链上游挂了、
+ *    被禁用、或依赖了永不满足的条件）时，C 会**永久卡死**——那是把「多跑一次」
+ *    换成「永远不跑」，严格更差。
+ *  · 真要做到「B 本轮没跑就不算满足」，必须能区分「B 这一轮」与「B 上一轮」，
+ *    也就是批次号（见 Round 11 报告的代价评估），不属于本判定的局部改动。
+ *
+ * 所以本用例**钉住现状**：将来若有人改了这条语义，这里会红，改动者必须显式
+ * 面对上面这份取舍，而不是静默改变 DAG 触发语义。
+ */
+describe("R11 · 已知边界：依赖本轮未通过闸时，仍按其历史 SUCCESS 判定", () => {
+  it("依赖的最新执行是历史 SUCCESS ⇒ 判满足（即便它「这一轮」根本没被派发）", async () => {
+    const repo = makeRepo();
+    // 只有 B 上一拍的那条 SUCCESS；没有任何「B 本轮」的行。
+    repo.find.mockResolvedValue([
+      { taskId: "task-b", status: ExecutionStatus.SUCCESS },
+    ]);
+    await expect(areDependenciesSatisfied(repo, { B: "task-b" })).resolves.toBe(
+      true,
+    );
+    // 单条查询即得结论：没有「本轮」这个概念可查（这就是边界的根）。
+    expect(repo.findOne).not.toHaveBeenCalled();
+  });
+
+  it("反证：把那条历史 SUCCESS 换成非 SUCCESS ⇒ 判不满足（证明上一条的绿来自 SUCCESS 本身）", async () => {
+    const repo = makeRepo();
+    repo.find.mockResolvedValue([
+      { taskId: "task-b", status: ExecutionStatus.FAILED },
+    ]);
+    await expect(areDependenciesSatisfied(repo, { B: "task-b" })).resolves.toBe(
+      false,
+    );
+  });
+});

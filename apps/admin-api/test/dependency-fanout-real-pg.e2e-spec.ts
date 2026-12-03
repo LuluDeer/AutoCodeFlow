@@ -39,6 +39,7 @@ import {
   seedExecution,
   setDependencies,
   lastTriggerTime,
+  setLastTriggerTime,
   depsFiredAt,
   executionsOf,
   buildService,
@@ -691,5 +692,118 @@ describe("Round 9 ④ allDepIds 无上限：规模实测 + 分批（2 万/条）
       }),
     );
     expect(dflt.statements).toHaveLength(2);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+/**
+ * R11 · task-45：Round 10 登记的三条残余风险，**逐条判定 + 钉住现状**。
+ *
+ * 判定结论（判据见各用例注释）：
+ *  · 风险 1（跨拍并发读到在途旧 SUCCESS）＝ **真缺陷**，但它不是本模块能单独修的：
+ *    根治需要「本轮批次号」进入依赖判定（见 spec 末尾的代价评估）。本轮**不改代码**，
+ *    改为把它变成**可判定**的用例（本 describe ①②）。
+ *  · 风险 2（sibling 本轮闸未通过时下游按其历史 SUCCESS 判定）＝ **可接受的已知边界**：
+ *    它是 R6 契约「每个依赖的最新一次执行为 SUCCESS」的**字面语义**，且触发条件是
+ *    「B 本轮闸未通过」⇒ B 本轮根本没跑 ⇒ 不存在「这一拍 B 会完成并重新扇出」的
+ *    兜底路径。改成「未跑即不满足」会让下游在 B 长期不跑时**永久卡死**（漏跑）。
+ *    钉住语义：本 describe ③。
+ *  · 风险 3（`orderedIds` 只在本进程内有序）＝ **真缺陷**，与风险 1 同一根因
+ *    （缺跨进程的「在途」事实），同一份代价评估覆盖。
+ */
+describe("R11 ① 跨拍并发：两拍同时判同一下游 ⇒ 用「在途」兄弟的旧 SUCCESS 判可派（真缺陷，钉住现状）", () => {
+  /**
+   * 确定性复现（不靠概率）：两拍**串行**构造出并发窗口的关键中间态——
+   * 第二拍的扇出开始时，兄弟 B 已被另一实例 claim（`lastTriggerTime` 已推进）、
+   * 但 B 这一拍的执行行**还没落地**。这正是两个 fanout 交错时必然出现的一瞬，
+   * 也是「无批次号」下判定唯一可能读错的状态。
+   */
+  it("B 已 claim 但执行行未落 ⇒ 下游 D 仍按 B 的旧 SUCCESS 判满足（现状，真缺陷）", async () => {
+    const [u] = await seedTasks(`${TAG}-r11-u`, 1);
+    const [b] = await seedTasks(`${TAG}-r11-b`, 1);
+    const [d] = await seedTasks(`${TAG}-r11-d`, 1);
+    await setDependencies(d, { U: u, B: b });
+    // B 上一拍的 SUCCESS（旧行），以及 U 这一拍的完成行。
+    await seedExecution({
+      taskId: b,
+      status: ExecutionStatus.SUCCESS,
+      ageSeconds: 3600,
+    });
+    const execU = await seedExecution({
+      taskId: u,
+      status: ExecutionStatus.SUCCESS,
+    });
+    // 「另一实例」刚 claim 了 B：lastTriggerTime 已推进（DB 共享、跨进程可见），
+    // 但 B 的 PENDING 行还没 INSERT。
+    await setLastTriggerTime(b, new Date());
+
+    const harness = buildService();
+    await fanout(harness.service, u, execU);
+
+    // ⚠️ 现状：D 被派发——用的是 B **上一拍**的 SUCCESS，而 B 本拍正在派发中。
+    // 正确语义应是「D 等 B 本拍完成」（B 完成时会再次扇出到 D）。
+    expect(harness.triggerCalls.map((x) => x.taskId)).toContain(d);
+    // 而 B 本拍此刻确实还没有任何执行行落地（上面的 claim 是唯一的「在途」证据）。
+    expect(await executionsOf(b)).toHaveLength(1);
+  });
+
+  it("反证：若 B 本拍的 PENDING 行**已落地** ⇒ 同一份数据 D 不被派（证明上一条不是空断言）", async () => {
+    const [u] = await seedTasks(`${TAG}-r11neg-u`, 1);
+    const [b] = await seedTasks(`${TAG}-r11neg-b`, 1);
+    const [d] = await seedTasks(`${TAG}-r11neg-d`, 1);
+    await setDependencies(d, { U: u, B: b });
+    await seedExecution({
+      taskId: b,
+      status: ExecutionStatus.SUCCESS,
+      ageSeconds: 3600,
+    });
+    const execU = await seedExecution({
+      taskId: u,
+      status: ExecutionStatus.SUCCESS,
+    });
+    await setLastTriggerTime(b, new Date());
+    // 唯一差异：B 这一拍的 PENDING 行已落地。
+    await seedExecution({ taskId: b, status: ExecutionStatus.PENDING });
+
+    const harness = buildService();
+    await fanout(harness.service, u, execU);
+
+    // D 不派：B 的最新执行是 PENDING ⇒ 不满足。⇒ 上一条的「派了」确实来自
+    // 「行未落地 + 无批次号」，不是用例构造失误。
+    expect(harness.triggerCalls.map((x) => x.taskId)).not.toContain(d);
+    expect(await executionsOf(d)).toEqual([]);
+  });
+});
+
+describe("R11 ② 时钟口径实测：claim 与执行行**不是同一时钟**（任何跨列比较都不可靠）", () => {
+  /**
+   * 这条用例钉的是一个**比残余风险更基础的事实**，它决定了风险 1/3 能不能用
+   * 「比较 lastTriggerTime 与执行行 createdAt」这类廉价方案修掉。
+   *
+   * 实测：`tasks.lastTriggerTime` 与 `task_executions."createdAt"` 都是 naive
+   * `timestamp without time zone`，但写入口径不同——
+   *  · claim 走 TypeORM 参数绑定，JS `Date` 被 pg 序列化成**本地墙钟**；
+   *  · 执行行走 `DEFAULT now()`，写入的是**会话时区（UTC）**。
+   * 在非 UTC 主机上（本机 Asia/Shanghai）两者相差整个时区偏移 ⇒ 拿它们比大小
+   * 会把「刚 claim」误判成「8 小时后」或「8 小时前」，方向随机器时区翻转。
+   */
+  it("同一瞬间写入两列 ⇒ 读回的时间戳相差整时区偏移（非 UTC 主机）", async () => {
+    const [t] = await seedTasks(`${TAG}-clock`, 1);
+    const jsNow = new Date();
+    await setLastTriggerTime(t, jsNow);
+    await seedExecution({ taskId: t, status: ExecutionStatus.SUCCESS });
+    const rows = (await db.query(
+      `SELECT (SELECT EXTRACT(EPOCH FROM "lastTriggerTime") FROM tasks WHERE id=$1) AS claim_epoch,
+              (SELECT EXTRACT(EPOCH FROM "createdAt") FROM task_executions
+                WHERE "taskId"=$1 ORDER BY "createdAt" DESC LIMIT 1) AS exec_epoch`,
+      [t],
+    )) as { claim_epoch: string; exec_epoch: string }[];
+    const skewMs =
+      (Number(rows[0].claim_epoch) - Number(rows[0].exec_epoch)) * 1000;
+    const offsetMs = -new Date().getTimezoneOffset() * 60_000;
+    // 同一瞬间、同一张库，两列读回却相差一个时区偏移（UTC 主机上为 0）。
+    expect(Math.abs(skewMs - offsetMs)).toBeLessThan(2_000);
+    // ⇒ 「比较两列时间戳」不构成可移植的在途判据；要修风险 1/3 必须引入
+    //   与时钟无关的标记（批次号）或统一写入口径（独立立项）。
   });
 });

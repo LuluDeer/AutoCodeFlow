@@ -314,3 +314,21 @@ export async function fanout(
     completedStatus,
   );
 }
+
+/**
+ * R11 · task-45：把任务的 `lastTriggerTime` 设成给定时刻（模拟「另一实例刚 claim」）。
+ *
+ * 注意写入口径：生产 claim（`claimDependencyTriggers`）写的是 **JS `Date`**，
+ * 而 pg 驱动把它序列化成**本地墙钟**写进 naive `timestamp` 列；执行行的
+ * `createdAt` 则由 `DEFAULT now()`（会话 UTC）写入。两者**不是同一时钟**，
+ * 详见 spec 里 `R11 时钟口径` 的实测断言——本 helper 刻意沿用生产写法。
+ */
+export async function setLastTriggerTime(
+  taskId: string,
+  at: Date,
+): Promise<void> {
+  await db.query(`UPDATE tasks SET "lastTriggerTime" = $2 WHERE id = $1`, [
+    taskId,
+    at,
+  ]);
+}
