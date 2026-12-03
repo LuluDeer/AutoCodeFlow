@@ -71,6 +71,9 @@
 | task-44 | scrubForDensity 不识别正则字面量（守卫自身缺陷） | owner-platform-5 | ✅ 2793bc8b |
 | task-45 | 跨拍并发/兄弟边界逐条判定 + 时钟口径实测 | owner-control-7 | ✅ 04a18b2c |
 | task-46 | execute.ts 切片 4（进程执行面）+ Python 侧 3 处无守卫 | owner-executor-9 | ✅ 7c26d653 |
+| task-47 | 统一时间戳写入口径（PG 会话时区钉进程时区）+ 口径守卫 | owner-control-8 | ✅ 13720aef / de871a75 |
+| task-48 | Python 侧 350 个自动变异普查（补 7 条守卫，含真越权写） | owner-executor-10 | ✅ 4e8ade6f |
+| task-49 | 16 处裸入口迁移 + 盲区表会过期 | owner-platform-6 | ✅ 2b47d21a |
 
 ### Round 1 任务板（已收口）
 
@@ -287,6 +290,25 @@
   - **executor**：`execute.ts` 仍有 1161 行、`prepareExecution` 639 行。
   - **Python 侧**：本轮只做了 5 处注入普查，未做系统性的「无守卫热点」扫描。
   - **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表升 CI 独立 job。
+
+### Round 12 — 2026-12-03（口径统一 + 自动变异普查）
+
+- 输入：Round 11 实测暴露的时间戳口径隐患、Python 侧系统性无守卫、平台两条积压治理项。
+- 结果（Round 12 收口）：
+  - **守卫链 138/138 段**；四端：admin-api **651 suites / 10,356 passed**、admin-web **463 files / 3,613 passed**、executor-node **83 suites / 2,213 passed**、executor-python **2,268 collected / 2,264 passed / 4 skipped**。
+  - **统一时间戳写入口径（P2）**：先测绘再动手——56 个 naive `timestamp` 列分三类口径：**A 会话墙钟**（31 张表的 `createdAt`/`updatedAt`，走 `DEFAULT now()`，实测 −28,800,001 ms）、**B 进程墙钟**（`tasks.lastTriggerTime`、`task_executions.startTime/endTime` 等，走 pg `Date` 参数绑定，实测 0 ms）、**C UTC 墙钟**（4 处 ISO-Z **字符串**绑定到 naive 列）。实测危害面：misfire 判据方向翻转、**活会话被判 stalled**（1 秒前写过 step 的会话被判停滞）、今日报表 10 行 vs 真值 18 行、「最近 1 小时」命中 3 小时前的行。**没有跨口径比较的地方一处未动**。
+    方案选了「把 **PG 会话时区钉成进程时区**」（一个连接参数，A/B 合一），**否决了「钉 UTC」**——实测会把 `date_trunc('day')` 与 `setHours(0,0,0,0)` 的日界同时偏移（01:00 本地执行行被分到前一天，今日报表命中 0 行），并改变 29 个 `@Cron` 的服务端默认时区语义。**零 DDL、零存量改写**。配守卫 `check-timestamp-caliber.mjs`（7 条 selftest 含判据自身反证）钉住「不许再往 naive 列绑 ISO 串」。
+  - **Python 侧 350 个自动变异普查**（不再手挑）：AST 枚举 6 类共 350 个变异体，每个复制到临时目录、改、跑相关 pytest、立刻还原；测试选择用 **coverage context**（`--cov-context=test` 得 line→test 映射，median fan-out 2 文件）而不是按模块猜。**存活率 52.6%**（red 164 / GREEN 184），按类：常量预算 **66.1%**、路径穿越 **46.9%**、argv 位置 **43.0%**、失败分类 42.9%、单飞 key 16.7%、取消方向 9.1%。
+    **方法学修正**：子集跑出的 GREEN **不等于**无守卫——对 27 个存活点重跑**全量**，2 个转红（由不 import 该行的用例守着），所以清单只保留全量仍绿的。
+    **最高价值发现**：`zip_safety.py` 的 `_resolve_within_dest`/`_cleanup_partial` 的 `is_relative_to` 改成恒真后**全量仍绿**——既有用例拦不住是因为 `../` 与 zip 内 symlink 条目被**更早的两道闸门**先拒，这条闸门从未被真正驱动；实测禁用后把 dest 之外的 `outside/passwd` 从 `ORIGINAL` 覆盖成 `PWNED`（**真越权写**）。共补 7 条守卫，生产代码零改动。
+  - **平台两条**：① ④ 基线 **20 → 4**（迁移 16 条恒假入口形态），保留的 4 条**不是形态例外、也不是文档反例**，而是跨 owner 写权限面，`why` 里写明「这是真缺陷、修法固定、移交给谁、移交后删条」——判据标准没有放宽任何一处，4 条都是**待办**。迁移后三层反证：`isMainEntry` 改恒 `false` ⇒ 4 个脚本 stdout+stderr **0 字节且 exit 0**（这就是假绿的形态）；经 `$TMPDIR` 软链调用 ⇒ 迁移版 ✔ 而旧形态副本 0 字节 exit 0。② 盲区表「会过期」：独立 job 评估后**不做**（守卫 0.297s、零依赖、已在 `check-migrations` job 里跑，独立 job 只多得到红绿归因），真问题是两张表**都是空表** ⇒ 条目级 `review_by` 没有对象可判；改加顶层 `owner`/`review_by`/`reviewWhy` 硬判据，`--update` 过期即拒绝写（禁止顺手续期）。
+  - **新代码又踩同一个坑**：本轮新写的 `check-timestamp-caliber.mjs` 入口判定用了裸 `path.resolve(argv[1]) === path.resolve(fileURLToPath(import.meta.url))`——正是判据④ 要禁的形态。平台 owner 刚迁移完 16 处同类，新代码立刻又写了一遍，**说明「迁移完就没人再写错」是错觉**，判据④ 确有必要。已改走共用件。
+- 本轮未收口（进 Round 13）：
+  - **Python 常量预算 66% 存活**是系统性的——70 个独立站点（`DEFAULT_LOCK_TIMEOUT`、`MAX_BUFFERED_BYTES`、`ZIP_DOWNLOAD_TIMEOUT_SECONDS`、auth 退避三件套…）大多只被 monkeypatch 驱动分支、从不钉真实值；本轮只补了会致错执行的部分。
+  - **Python** `interpreters.py:1133` 的 `interpreter_lock_key` 换 `'shared'` 仍全绿（进程内单测存在，但真正串行化下载的调用点无守卫，与 R11 git cache 同型）。
+  - **控制面**：批次号方案待立项决策；`extract(epoch from <naive>)` 恒按 UTC 解释这条**隐式契约无守卫**（`executor.service.ts:9153` 的桶计算依赖它）。
+  - **平台**：4 条跨 owner 的入口迁移待办；时间戳守卫是**共现判据**不是数据流分析（跨函数的「拼串在 A、绑定在 B」抓不到）。
+  - **executor**：`execute.ts` 仍有 1161 行。
 
 ## 5. 模块后续队列（滚动维护）
 
