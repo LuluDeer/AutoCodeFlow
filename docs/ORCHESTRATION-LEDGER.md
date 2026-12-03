@@ -81,6 +81,10 @@
 | task-54 | 时区接线守卫 + 扇出多跑可观测 warn | owner-control-10 | ✅ 69920887 |
 | task-55 | 收件箱跨页计数 + 失败提示可操作化 | owner-web-10 | ✅ c0c1ffdd |
 | task-56 | 裸入口判定基线 4 → 0 并锁死 | owner-platform-7 | ✅ 6bbf906f |
+| task-57 | strip-comments 正则缺陷（同族第三次，238 文件被误伤） | owner-platform-8 | ✅ e2b5d76a |
+| task-58 | 上传超时 fail-fast 校验 + 跨实例 claim 差集可见 | owner-control-11 | ✅ 6c2304fa |
+| task-59 | 真浏览器级验收（补 Chromium，发现 P0） | owner-quality-3 | ✅ 195ca682 |
+| task-60 | 修 P0：transition-property 缺省导致弹层全坏 | owner-web-11 | ✅ cee8e825 |
 
 ### Round 1 任务板（已收口）
 
@@ -352,6 +356,24 @@
   - **真浏览器级验收仍缺**：`docs-screenshots` / `ux-walkthrough` 本机缺 Chromium，只到「反证入口生效 + dry-run 一致」。
   - **web**：失效只重取已挂载 observer，另一个标签页仍靠 staleTime 下次挂载刷新。
   - **控制面**：批次号缓解只覆盖同一次扇出调用内的兄弟。
+
+### Round 15 — 2026-12-04（真机验收补课，发现并修掉一个 P0）
+
+- 输入：Round 14 留下的 `strip-comments` 缺陷、`REQUEST_TIMEOUT_MS` 耦合、跨实例多跑、以及首次尝试真浏览器级验收。
+- 结果（Round 15 收口）：
+  - **守卫链 140/140**（新增 `check:strip-comments` 一段）；四端：admin-api **655 suites / 10,392 passed**、admin-web **469 files / 3,661 passed**（23 skipped → 1 skipped，因为真机补了 Chromium 后部分跳过用例能跑了）、executor-node **84 suites / 2,218 passed**、executor-python **2,429 collected / 2,425 passed / 4 skipped**。
+  - **真浏览器级验收补齐（第 4 级）**：本机装上了 Chromium 159（377M+206M+ffmpeg 2.9M）。`docs-screenshots` 真跑出 **26 张 1760×1100**（92–229KB/张，vite dev + 真 admin-api + 真 PG + demo-seed）；`ux-walkthrough` 真跑出 **212 张 PNG + report.md**（37 页 × 3 视口 + 12 交互 × 2 + 暗色），≤600px 溢出页 0、疑似空白页 0。四个服务全部 kill（`lsof` 与 `ps` 均空）。
+  - **真机发现一个 P0（低级别完全发现不了）**：`acf-base.css` 的 `*, *::before, *::after { transition-duration: ... }` **只设了 duration、没限定 transition-property** ⇒ 默认 `all` 让 `left`/`top`/`inset` 也被 220ms 过渡 ⇒ `rc-trigger`（antd Dropdown/Select/Popover/Tooltip 的定位引擎）**在同一帧里读到过渡中的旧位置**，把弹层永久钉在 `inset: -8000px`（视口外）⇒ **所有 antd 弹层全坏**。1280 与 375 各 8/8 复现；`prefers-reduced-motion: reduce` 下正常（旁证锁定根因）。修复后 1280 `y=189`、375 `y=239`，可点。**没**用 `transition: none` 一刀切。
+    回归守卫用 postcss 真解析扫 `src/styles/*.css`（支持多行与 @media），豁免仅限 0/0.001ms 关动效规则。
+  - **`strip-comments` 的正则字面量缺陷收口（同族第三次）**：旧实现让 `stringLiteralRanges` 返回 `[[13,64]]`（正则里的 `"` 让状态机误入字符串态，把其后代码与注释全算成字符串）。用 **TS AST 对全仓 3383 文件对照**：旧实现 **238 个文件被误伤**（含抹掉非注释代码），新实现 **0 处误抹、仅 3 处漏剥**（模板 `${}` 旧限制，旧实现同样漏）。三个扫描器（`stripComments`/`stringLiteralRanges`/`stripStringsKeepComments`）全部带上 `prevChar/prevWord` 上下文判定，`stripSqlLineComments` 经 ranges 间接复用。新建 10 条自检（0→10），反证：退回旧实现 ⇒ exit 1、①/② 红。
+  - **上传超时耦合改成启动期 fail-fast**：`REQUEST_TIMEOUT_MS` 是环境变量且 Joi **没有上限**——部署方可调到 ≥60s 而服务静默启动，客户端就会先于服务端到期。选「启动时校验」而非「从配置推导」（推导要跨进程跨语言下发配置、且会让客户端硬超时变成运行时可变量，破坏 R14 的单一事实源）。判据是**严格小于**——60000 恰好相等也拒绝（同刻到期 = 竞态）。
+  - **跨实例多跑从「不可观测」变成「可观测」，且零新增查询**：R14 说「需一次额外查询、与 R7 硬冲突」——**这个前提是错的**。`triggerDependentTasks` 每拍本来就有 `prevLastTriggerTimeById`（R7 的 4 条预算已含它），把 id 集从「下游」扩到「下游 ∪ 依赖」仍是**同一条语句**。真 PG 量化：W=1/10/300 的 p50 0.280/0.327/0.969ms（旧形态 0.287/0.330/0.715ms），**语句数增量 0**；若真新增一条 SELECT 则 +1 语句（不采用）。
+- 本轮未收口（进 Round 16）：
+  - **`check-size-caps` 与 `strip-comments` 各有一份 `isRegexStart`**（口径一致但可能再漂移）；判定是启发式非解析器（`)` 后接正则、模板 `${}` 不解析）。
+  - **`apps/admin-api/scripts/check-pg-session-timezone-wiring.mjs` 的私有 `maskSource` 仍可撤**（换成 `stripStringsKeepComments(stripComments(src))`，同源副本实测主跑 exit 0、selftest 7/7，逐字节差异仅「保留引号 vs 抹引号」）。
+  - **`ARTIFACT_UPLOAD_TIMEOUT_MS` 是镜像常量**，执行器侧单改须同步 admin 侧（R14 的双向闸只覆盖 node↔python）。
+  - **跨实例 warn 有已知误报**（极快依赖已跑完），且依赖 NTP 级时钟假设。
+  - **`npm run build` 在 HEAD 曾有 TS7016**（跨 root import `.mjs`）——本轮已补 `scripts/lib/strip-comments.d.mts` 声明修掉，但同类「跨 root 引共用件」的形态没有守卫。
 
 ## 5. 模块后续队列（滚动维护）
 
