@@ -260,6 +260,7 @@
     "check:error-i18n-drift": "node scripts/gen-error-i18n.mjs --check",
     "check:error-migration": "node scripts/check-error-migration.mjs --selftest && node scripts/check-error-migration.mjs",
     "check:mcp-error-hints": "node scripts/check-mcp-error-hints.mjs --selftest && node scripts/check-mcp-error-hints.mjs",
+    "check:mcp-admin-dto-reconcile": "node scripts/check-mcp-admin-dto-reconcile.mjs --selftest && node scripts/check-mcp-admin-dto-reconcile.mjs",
     "check:conditional-writes": "node scripts/check-conditional-writes.mjs --selftest && node scripts/check-conditional-writes.mjs",
     "check:conditional-writes:report": "node scripts/check-conditional-writes.mjs --report",
     "check:conditional-writes:saves": "node scripts/check-conditional-writes.mjs --report-saves",

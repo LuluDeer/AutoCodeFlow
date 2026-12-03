@@ -1,0 +1,24 @@
+{
+  "name": "桌面自动化 · GUI 动作序列（Python）",
+  "description": "pyautogui 执行移动/点击/输入/快捷键/截图，截图写入 AUTOFLOW_ARTIFACTS_DIR；对应 examples/desktop-automation/desktop_gui_automation.py",
+  "triggerType": "manual",
+  "runtime": "python",
+  "entrypoint": "examples/desktop-automation/desktop_gui_automation.py",
+  "executorTags": ["desktop"],
+  "timeoutSeconds": 600,
+  "maxRetry": 1,
+  "retryDelay": 30,
+  "params": {
+    "screenshotInterval": 2,
+    "actions": [
+      { "type": "move", "x": 640, "y": 360, "duration": 0.3 },
+      { "type": "click", "x": 640, "y": 360, "button": "left" },
+      { "type": "type", "text": "AutoCodeFlow" },
+      { "type": "hotkey", "keys": ["ctrl", "s"] },
+      { "type": "screenshot" }
+    ]
+  },
+  "requirements": ["pyautogui", "pillow", "autoflow-sdk"],
+  "alarmEmail": "ops@example.com",
+  "alarmChannels": ["email"]
+}

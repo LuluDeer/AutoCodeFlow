@@ -1837,6 +1837,16 @@ jobs:
           node scripts/check-mcp-error-hints.mjs --selftest
           node scripts/check-mcp-error-hints.mjs
 
+      # ── R21/task-84：MCP 工具 schema ↔ admin DTO 的自动对账（第四个维度）
+      # 前三面（mcp-tools-probe 的 annotations/工具数、admin-hints 的 ADMIN only 前缀、
+      # check-mcp-error-hints 的错误码表）都不判「数值上限」与「参数在不在后端」——
+      # R20 的两个真错（content 8000 vs @MaxLength(4000)、note 幽灵参数）就是这样全绿通过的。
+      # 本步按 scripts/mcp-admin-dto-map.json 的显式映射逐条回读 controller/DTO 源码核对。
+      - name: MCP tool schema vs admin DTO reconcile (R21)
+        run: |
+          node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
+          node scripts/check-mcp-admin-dto-reconcile.mjs
+
       - name: Cross-end posture consistency guard (R83)
         run: npm run check:cross-end-consistency
 

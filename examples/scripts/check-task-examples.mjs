@@ -30,15 +30,22 @@
  *   · --root <临时仓库> 里放坏 fixture，main 必须 exit 1 并点名该 task.example.json；
  *     这条直接覆盖 main 末尾的 process.exit(1)——把它改成 exit(0) 会让 selftest 红。
  * --root DIR 仅供自检夹具覆盖事实源/示例根目录；不传时默认行为逐字不变。
+ *
+ * R21/task-85：扫描面从「每个示例目录的 `task.example.json`」扩到命名契约
+ * `task.example.json` ∪ `task.<slug>.example.json`（单一事实源：
+ * scripts/lib/example-fixtures.mjs）。原因：`examples/desktop-automation/` 一个
+ * 目录有 6 个可独立执行的脚本，旧契约表达不了「同目录多入口」，于是这 6 个脚本
+ * 的 payload 一份都进不了 DTO 对账。
  */
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainEntry } from "../../scripts/lib/script-entry.mjs";
+import { listTaskExampleFiles } from "../../scripts/lib/example-fixtures.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // examples/scripts/ → 仓库根是两级向上
@@ -267,16 +274,20 @@ export function checkRepo(root = REPO_ROOT) {
   const results = [];
   for (const entry of readdirSync(examplesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const rel = `examples/${entry.name}/task.example.json`;
-    if (!existsSync(join(root, rel))) continue;
-    let config;
-    try {
-      config = JSON.parse(readRepo(rel, root));
-    } catch (e) {
-      results.push({ file: rel, problems: [`JSON 解析失败：${e.message}`] });
-      continue;
+    // R21/task-85：同目录可有多入口（desktop-automation 的 6 个脚本），命名契约
+    // 见 scripts/lib/example-fixtures.mjs；只认 `task.example.json` 会让其余
+    // 脚本的 payload 静默漏检。
+    for (const abs of listTaskExampleFiles(join(examplesDir, entry.name))) {
+      const rel = `examples/${entry.name}/${basename(abs)}`;
+      let config;
+      try {
+        config = JSON.parse(readRepo(rel, root));
+      } catch (e) {
+        results.push({ file: rel, problems: [`JSON 解析失败：${e.message}`] });
+        continue;
+      }
+      results.push({ file: rel, problems: checkTaskConfig(config, dtoFields, enums) });
     }
-    results.push({ file: rel, problems: checkTaskConfig(config, dtoFields, enums) });
   }
   return { results, dtoFields, enums };
 }
@@ -375,7 +386,10 @@ function makeBrokenRepoFixture() {
   for (const rel of [DTO_PATH, ENTITY_PATH]) {
     write(rel, readFileSync(join(REPO_ROOT, rel), "utf8"));
   }
-  const rel = "examples/broken-fixture/task.example.json";
+  // R21/task-85：夹具刻意用**命名形态**（task.<slug>.example.json），让 CLI
+  // 黑盒用例同时证明「同目录多入口」的命名契约真的进了 main 的扫描面；历史
+  // 字面量 `task.example.json` 仍由真仓库基线与进程内用例覆盖。
+  const rel = "examples/broken-fixture/task.browser.example.json";
   write(
     rel,
     JSON.stringify(

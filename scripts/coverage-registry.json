@@ -601,6 +601,11 @@
       "args": [
         "--selftest"
       ]
+    },
+    "scripts/check-mcp-admin-dto-reconcile.mjs": {
+      "helper": "expectExit",
+      "floor": 5,
+      "args": []
     }
   }
 }

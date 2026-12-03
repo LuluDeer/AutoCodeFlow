@@ -30,21 +30,34 @@
  *
  * ## 自检（`--selftest`，全部真子进程）
  *
- * 12 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
- * 登记表陈旧红、扫描面塌方红（R20 前的绿）、事实源缺失红、`if: false` 红、
- * `if: ${{ false }}` 红、CI 覆盖率低于下界红。每条断言退出码 + 关键文本。
+ * 19 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
+ * 登记表陈旧红、扫描面塌方红、事实源缺失红、job/step 级 `if:` 常量假值红、
+ * YAML 等价写法（`if :` / `"if":` / 锚点 / 块标量）红、无关 job 误红控制组、
+ * 精确归属等式与 4 类绕过回归。每条断言退出码 + 关键文本。
  *
- * ## 扫描面下界（R20 复核 P1 的修法）
+ * ## 扫描面与归属等式（R21 复核 P1 的修法）
  *
  * 早先 `MIN_SPECS = 5` 对 29 个 spec 形同虚设：删掉 23 个已接 CI 的 spec、只留 6 个
  * 全接线的，仍然 exit 0。修法是把下界做成**冻结棘轮**（按当前实测数定，不随扫描
- * 结果联动——联动就是「删文件自动降下界」= 静默塌方），并加一条 **CI 实跑覆盖率**
- * 下界：文件都还在、但 job 被拆掉/跳过时，`ci / specs` 会掉下去。
+ * 结果联动——联动就是「删文件自动降下界」= 静默塌方）。
+ *
+ * 比例下界（`ci / specs >= 0.8`）本身仍有 20% 的漏网：新增 1 个未接线 spec 或
+ * 停掉 1 个 step，比例仍可能 ≥ 0.8。R21 复核因此改成**精确等式**：
+ *
+ *   实际 spec 数 == CI 实跑数 + 头注 CI-SKIP 数 + 手工登记数
+ *
+ * 并冻结手工登记表上限 `MAX_MANUAL_SPECS = 5`（只许减不许增）：新增 spec 要么真接
+ * CI，要么只能从存量登记表里挪名额，不能靠「再往 JSON 里加一条」变绿。`MIN_SPECS`
+ * 继续兜住「删 spec 后分子分母一起降」的塌方。
  *
  * ## `if:` 解析（同一个 P1 的另一半）
  *
- * job 级 `if:` 是**常量假值**（`false` / `0` / `''` / `null` / `${{ false }}` /
- * `false && …`）时，该 job 永不执行 ⇒ 它执行的 spec **不算覆盖**，并且结构红。
+ * **job 级与 step 级** `if:` 都解析。常量假值（`false` / `0` / `''` / `null` /
+ * `${{ false }}` / `false && …`）⇒ 该执行点永不跑，它执行的 spec **不算覆盖**，
+ * 并且结构红。解析面覆盖 YAML 等价写法：`if :`（冒号前空格）、`"if":` / `'if':`
+ * （引号键）、`if: &anchor false`（锚点）与 `if: *anchor`（别名）、`if: >-` / `if: |`
+ * （块标量）。作用域严格按「它所在的那个 job/step」：无关 job 的 `if: false`
+ * 不误红；同一个 job 里其他 step 的 `if: true` 也不受牵连。
  * 非恒假的表达式（`github.event_name != 'schedule'` 之类）照旧算覆盖：静态判据
  * 不替 CI 求值，只拒绝「明写着永不跑」。
  *
@@ -69,21 +82,22 @@ export const PKG_REL = "apps/admin-web/package.json";
 export const CI_REL = ".github/workflows/ci.yml";
 export const MANUAL_REL = "scripts/admin-web-e2e-manual.json";
 /**
- * 扫描面下界（**冻结棘轮**）：2026-12-04 实测 29 份（干净 HEAD），下界 = ⌈29 × 0.9⌉ = 27。
+ * 扫描面下界（**冻结棘轮**）：2026-12-04 实测 30 份（干净 HEAD；当前工作树 +1 个
+ * 未提交 R21 spec 时为 31），下界 = 冻结实测值 30。
  *
  * 为什么不写成「扫到的数量 × 0.9」：那是**自毁**的——删掉 23 个 spec 后
  * 「6 ≥ 6 × 0.9」依然成立，塌方照样绿（R20 复核实测的正是这个形态）。下界必须
  * 与本次扫描结果无关；确属有意删除 spec 时，同步下调本常量并在提交说明里写明。
  */
-export const MIN_SPECS = 27;
+export const MIN_SPECS = 30;
 /**
- * CI 实跑覆盖率下界：已接 CI 的 spec 数 / 扫描到的 spec 数。
+ * 手工登记表上限（**冻结棘轮**）：当前 `scripts/admin-web-e2e-manual.json` 实测 5 条。
  *
- * 实测 24/29 ≈ 0.83（干净 HEAD）、25/30 ≈ 0.83（含 R20 新增 spec）。取 0.8 是
- * 「比实测低一档」的棘轮：文件都还在、只是把某个 job 拆掉/跳过时，比例会掉下来。
- * 注意它**不能**单独承担防塌方职责（分子分母一起降），必须与 MIN_SPECS 并用。
+ * R21 复核实测：比例下界允许「新增 1 个已登记未接线 spec」仍绿（30→31，25/31=0.806）。
+ * 精确等式若用**实时**登记数，同样会被「顺便往 JSON 加一条」重装下界。故把存量
+ * 手工豁免冻结成上限：只许随着真接线而减少，不允许新增。新增 spec 必须接 CI。
  */
-export const MIN_CI_RATIO = 0.8;
+export const MAX_MANUAL_SPECS = 5;
 const HEADER_LINES = 40;
 const MIN_REASON = 8;
 const MIN_MANUAL_REASON = 12;
@@ -110,11 +124,90 @@ export function jobBlocks(ciText) {
   }));
 }
 
-/** 取 job 块里 job 级 `if:` 的原始表达式（job 属性缩进 = 4 空格；无则 null）。 */
-export function jobCondition(jobLines) {
-  for (const line of jobLines.slice(1)) {
-    const m = /^ {4}if:\s*(.*)$/.exec(line);
-    if (m) return m[1].trim();
+/**
+ * 匹配 YAML 的 `if` 键：`if:` / `if :` / `"if":` / `'if':`，也允许列表项前缀 `- `。
+ *
+ * `keyIndent` 是 **`if` 键本身的缩进**（`      - if:` 的键缩进是 8，不是 6），
+ * 这样 job 属性（4）与 step 属性（8）可以用同一个解析器且不会串层。
+ */
+const IF_KEY_RE = /^(\s*)(?:-\s+)?(?:"if"|'if'|if)\s*:\s*(.*)$/;
+
+function lineIndent(line) {
+  return (line.match(/^ */) ?? [""])[0].length;
+}
+
+function parseIfKeyLine(line) {
+  const m = IF_KEY_RE.exec(line);
+  if (!m) return null;
+  const leading = m[1].length;
+  const keyIndent = leading + (line.trimStart().startsWith("- ") ? 2 : 0);
+  return { keyIndent, value: m[2].trim() };
+}
+
+/**
+ * 收集块标量 / 锚点后续缩进块（`if: >-` 的 `false`、`if: &x` 的下一行值）。
+ * 只做判据需要的最小子集：按缩进收行，`>` 折叠成空格、`|` 保留换行。
+ */
+function collectIndentedScalar(lines, startIdx, keyIndent, indicator = "") {
+  const parts = [];
+  for (let j = startIdx + 1; j < lines.length; j += 1) {
+    const line = lines[j];
+    if (!line.trim()) {
+      parts.push("");
+      continue;
+    }
+    if (lineIndent(line) <= keyIndent) break;
+    parts.push(line.trim());
+  }
+  while (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
+  return parts.join(indicator.startsWith("|") ? "\n" : " ").trim();
+}
+
+/** 收集整份 YAML 的锚点 `&name <value>`（`if: *name` 别名解析用）。 */
+export function collectYamlAnchors(text) {
+  const anchors = new Map();
+  const lines = stripYamlComments(text).split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /&([A-Za-z0-9_-]+)(?:\s+(.*))?$/.exec(lines[i]);
+    if (!m) continue;
+    let value = (m[2] ?? "").trim();
+    if (!value || /^[|>][+-]?\d*$/.test(value)) {
+      value = collectIndentedScalar(lines, i, lineIndent(lines[i]), value);
+    }
+    anchors.set(m[1], value);
+  }
+  return anchors;
+}
+
+/**
+ * 解析一条 `if:` 的 YAML 值：支持 `false` / 引号 / `${{ … }}` / 锚点 / 别名 /
+ * `>` `|` 块标量。返回值统一是字符串，交给 {@link isConstantFalsyCondition}。
+ */
+export function parseIfValue(lines, index, keyIndent, anchors = new Map()) {
+  const parsed = parseIfKeyLine(lines[index]);
+  let value = parsed?.value ?? "";
+  const block = /^([|>][+-]?\d*)(?:\s+.*)?$/.exec(value);
+  if (block) return collectIndentedScalar(lines, index, keyIndent, block[1]);
+  const anchored = /^&([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(value);
+  if (anchored) {
+    value = (anchored[2] ?? "").trim();
+    if (!value) value = collectIndentedScalar(lines, index, keyIndent, "");
+    anchors.set(anchored[1], value);
+    return value;
+  }
+  const alias = /^\*([A-Za-z0-9_-]+)$/.exec(value);
+  if (alias) return anchors.get(alias[1]) ?? value;
+  // YAML 显式 tag：`!!bool false` / `!!str "false"`。
+  value = value.replace(/^!![A-Za-z0-9_-]+\s+/, "").trim();
+  return value;
+}
+
+/** 取 job 块里 job 级 `if:` 的值（job 属性缩进 = 4 空格；无则 null）。 */
+export function jobCondition(jobLines, anchors = new Map()) {
+  for (let i = 1; i < jobLines.length; i += 1) {
+    const parsed = parseIfKeyLine(jobLines[i]);
+    if (!parsed || parsed.keyIndent !== 4) continue;
+    return parseIfValue(jobLines, i, parsed.keyIndent, anchors);
   }
   return null;
 }
@@ -123,11 +216,11 @@ export function jobCondition(jobLines) {
 const FALSY_LITERALS = new Set(["false", "0", "null", "~"]);
 
 /**
- * `if:` 是否**恒假**（该 job 永不执行）。
+ * `if:` 是否**恒假**（该 job/step 永不执行）。
  *
  * 只认常量假值，不做表达式求值：`false` / `0` / `''` / `null` / `${{ false }}` /
  * `false && …` / `!true`。像 `github.event_name != 'schedule'` 这种条件式照旧
- * 算「可能执行」——静态判据不替 CI 求值，只拒绝**明写着永不跑**的 job。
+ * 算「可能执行」——静态判据不替 CI 求值，只拒绝**明写着永不跑**的执行点。
  */
 export function isConstantFalsyCondition(raw) {
   if (typeof raw !== "string") return false;
@@ -149,24 +242,100 @@ export function isConstantFalsyCondition(raw) {
   return false;
 }
 
-/** 取 job 块里 `run:` 的命令（含 `run: |` 的后续缩进块），返回原始命令行数组。 */
+/** 取一个 job 块里所有 `run:` 命令（含 `run: |` 的后续缩进块）——扁平兜底。 */
 export function runCommands(jobLines) {
   const out = [];
   for (let i = 0; i < jobLines.length; i += 1) {
     const m = /^\s*(?:-\s*)?run:\s*(.*)$/.exec(jobLines[i]);
     if (!m) continue;
     const value = m[1].trim();
-    if (value !== "|" && value !== ">") {
+    const block = /^([|>][+-]?\d*)(?:\s+.*)?$/.exec(value);
+    if (!block) {
       if (value) out.push(value);
       continue;
     }
-    const baseIndent = jobLines[i].match(/^\s*/)[0].length;
+    const baseIndent = lineIndent(jobLines[i]);
     for (let j = i + 1; j < jobLines.length; j += 1) {
-      const indent = jobLines[j].match(/^\s*/)[0].length;
+      const indent = lineIndent(jobLines[j]);
       if (jobLines[j].trim() && indent <= baseIndent) break;
       if (jobLines[j].trim()) out.push(jobLines[j].trim());
       i = j;
     }
+  }
+  return out;
+}
+
+/**
+ * 把 job 块拆成 step，保留每个 step 自己的 `if:`。
+ *
+ * 关键点（R21 复核）：step 的 `if: false` 只影响**这个 step**，不能因为某个无关
+ * step/job 关了就把整个 job（或别的 job）判红。`steps:` 必须是 job 属性缩进 4，
+ * step 列表项必须在 6，step 属性在 8。
+ */
+export function parseStepBlocks(jobLines, anchors = new Map()) {
+  const stepsIdx = jobLines.findIndex((line) => /^ {4}steps:\s*$/.test(line));
+  if (stepsIdx < 0) return null;
+  const raw = [];
+  let current = null;
+  for (let i = stepsIdx + 1; i < jobLines.length; i += 1) {
+    const line = jobLines[i];
+    if (!line.trim()) continue;
+    const indent = lineIndent(line);
+    if (indent <= 4) break;
+    if (/^ {6}-(?:\s|$)/.test(line)) {
+      if (current) raw.push(current);
+      current = [line];
+    } else if (current) {
+      current.push(line);
+    }
+  }
+  if (current) raw.push(current);
+  return raw.map((stepLines) => parseStepBlock(stepLines, anchors));
+}
+
+function parseStepBlock(stepLines, anchors) {
+  let name = null;
+  for (const line of stepLines) {
+    const m = /^\s*(?:-\s+)?name\s*:\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const keyIndent = lineIndent(line) + (line.trimStart().startsWith("- ") ? 2 : 0);
+    if (keyIndent === 8) {
+      name = m[1].trim();
+      break;
+    }
+  }
+  let condition = null;
+  for (let i = 0; i < stepLines.length; i += 1) {
+    const parsed = parseIfKeyLine(stepLines[i]);
+    if (!parsed || parsed.keyIndent !== 8) continue;
+    condition = parseIfValue(stepLines, i, parsed.keyIndent, anchors);
+    break;
+  }
+  const commands = [];
+  for (let i = 0; i < stepLines.length; i += 1) {
+    const m = /^(\s*)(?:-\s+)?run\s*:\s*(.*)$/.exec(stepLines[i]);
+    if (!m) continue;
+    const keyIndent = m[1].length + (stepLines[i].trimStart().startsWith("- ") ? 2 : 0);
+    if (keyIndent !== 8) continue;
+    const value = m[2].trim();
+    const block = /^([|>][+-]?\d*)(?:\s+.*)?$/.exec(value);
+    if (block) commands.push(collectIndentedScalar(stepLines, i, keyIndent, block[1]));
+    else if (value) commands.push(value);
+  }
+  return { name, condition, commands };
+}
+
+/** 一个 `run:` 命令会执行的 Playwright config（npm script 间接调用 + 直接调用）。 */
+function commandPlaywrightConfigs(cmd, pkg) {
+  const out = [];
+  for (const m of cmd.matchAll(/npm run ([\w:-]+)/g)) {
+    const body = pkg.scripts?.[m[1]];
+    const cfg = typeof body === "string" ? configFromScript(body) : null;
+    if (cfg) out.push(cfg);
+  }
+  if (/playwright\s+test\b/.test(cmd)) {
+    const m = /--config(?:=|\s+)([^\s'"]+)/.exec(cmd);
+    if (m) out.push(m[1]);
   }
   return out;
 }
@@ -263,35 +432,46 @@ function readManual(root) {
 /**
  * 扫 CI 里真正会执行的 admin-web Playwright config。
  *
- * 返回 `{ configs, disabledJobs }`：`configs` = `[{job, config}]`（只含**可能执行**
- * 的 job）；`disabledJobs` = `[{job, condition}]`（`if:` 恒假 ⇒ 永不执行，调用方
- * 必须判红且**不得**把这些 job 算作覆盖）。
+ * 返回 `{ configs, disabled }`：`configs` = `[{job, config}]`（只含**可能执行**的
+ * job/step）；`disabled` = `[{scope, job, step?, condition}]`（`if:` 恒假 ⇒ 永不
+ * 执行，调用方必须判红且**不得**把这些执行点算作覆盖）。
+ *
+ * R21 复核修正：只登记**真的跑 admin-web Playwright** 的禁用执行点。无关 job
+ * （docs/lint）写 `if: false` 不误红；同一个 job 里某个无关 step 写 `if: false`
+ * 也不影响其他 step 的覆盖率。
  */
 export function collectCiConfigs(root, pkg) {
   const ciAbs = join(root, CI_REL);
   if (!existsSync(ciAbs)) throw new Error(`找不到 ${CI_REL}`);
+  const text = readFileSync(ciAbs, "utf8");
+  const anchors = collectYamlAnchors(text);
   const configs = [];
-  const disabledJobs = [];
-  for (const job of jobBlocks(readFileSync(ciAbs, "utf8"))) {
-    const condition = jobCondition(job.lines);
-    if (isConstantFalsyCondition(condition)) {
-      disabledJobs.push({ job: job.name, condition });
-      continue;
-    }
-    for (const cmd of runCommands(job.lines)) {
-      const names = [...cmd.matchAll(/npm run ([\w:-]+)/g)].map((m) => m[1]);
-      for (const name of names) {
-        const body = pkg.scripts?.[name];
-        const cfg = typeof body === "string" ? configFromScript(body) : null;
-        if (cfg) configs.push({ job: job.name, config: cfg });
-      }
-      if (/playwright\s+test\b/.test(cmd)) {
-        const m = /--config(?:=|\s+)([^\s'"]+)/.exec(cmd);
-        if (m) configs.push({ job: job.name, config: m[1] });
+  const disabled = [];
+  const addDisabled = (entry) => {
+    if (disabled.some((d) => d.scope === entry.scope && d.job === entry.job && d.step === entry.step)) return;
+    disabled.push(entry);
+  };
+  for (const job of jobBlocks(text)) {
+    const condition = jobCondition(job.lines, anchors);
+    const jobDisabled = isConstantFalsyCondition(condition);
+    const steps = parseStepBlocks(job.lines, anchors);
+    const entries = steps ?? [{ name: null, condition: null, commands: runCommands(job.lines) }];
+    for (const step of entries) {
+      const stepDisabled = !jobDisabled && isConstantFalsyCondition(step.condition);
+      for (const cmd of step.commands) {
+        const cfgs = commandPlaywrightConfigs(cmd, pkg);
+        if (cfgs.length === 0) continue;
+        if (jobDisabled) {
+          addDisabled({ scope: "job", job: job.name, condition });
+        } else if (stepDisabled) {
+          addDisabled({ scope: "step", job: job.name, step: step.name, condition: step.condition });
+        } else {
+          for (const config of cfgs) configs.push({ job: job.name, config });
+        }
       }
     }
   }
-  return { configs, disabledJobs };
+  return { configs, disabled };
 }
 
 function resolveConfig(root, cfg) {
@@ -323,6 +503,13 @@ export function check({ root = process.cwd() } = {}) {
     structure.push(`读不到/解析不了 ${MANUAL_REL}（${error.code ?? error.message}）—— 存量 skip 登记面失效。`);
     return { structure, problems, counts, manual: manualRows };
   }
+  const manualRegistered = Object.keys(manual).length;
+  if (manualRegistered > MAX_MANUAL_SPECS) {
+    structure.push(
+      `手工登记表 ${MANUAL_REL} 有 ${manualRegistered} 条，超过冻结上限 ${MAX_MANUAL_SPECS} ` +
+        `—— 棘轮只允许存量手工取证，不允许新增 spec 靠登记表变绿（新增必须接 CI）。`,
+    );
+  }
 
   const e2eAbs = join(root, E2E_REL);
   let specs;
@@ -337,22 +524,31 @@ export function check({ root = process.cwd() } = {}) {
   else if (specs.length < MIN_SPECS) structure.push(`只扫到 ${specs.length} 个 *.spec.ts（下界 ${MIN_SPECS}）—— 扫描面塌方，判据不可信。`);
 
   let ciConfigs;
-  let disabledJobs;
+  let disabled;
   try {
-    ({ configs: ciConfigs, disabledJobs } = collectCiConfigs(root, pkg));
+    ({ configs: ciConfigs, disabled } = collectCiConfigs(root, pkg));
   } catch (error) {
     structure.push(`${error.message} —— 无法验证是否被 CI 执行。`);
     return { structure, problems, counts, manual: manualRows };
   }
   /*
-   * `if: false` 的 job 是**明写着永不跑**：它执行的 spec 一个都不算接线。
-   * R20 复核实测：给 `admin-web-browser-e2e` 加 `if: false` 后守卫仍报 `ci:6` 全绿。
+   * `if: false` 的 job/step 是**明写着永不跑**：它执行的 spec 一个都不算接线。
+   * R20 复核实测 job 级；R21 复核实测 step 级（真实 ci.yml 本来就有 step 级 if）。
+   * 只有真的包含 admin-web Playwright 执行点的禁用项才登记（无关 job 不误红）。
    */
-  for (const { job, condition } of disabledJobs) {
-    structure.push(
-      `CI job "${job}" 的 if: ${condition} 是常量假值 —— 该 job 永不执行，` +
-        `它跑的 spec 不算「已接线」（删掉 job 或改成真实条件，别用 if: false 关灯）。`,
-    );
+  for (const entry of disabled) {
+    if (entry.scope === "job") {
+      structure.push(
+        `CI job "${entry.job}" 的 if: ${entry.condition} 是常量假值 —— 该 job 永不执行，` +
+          `它跑的 spec 不算「已接线」（删掉 job 或改成真实条件，别用 if: false 关灯）。`,
+      );
+    } else {
+      const label = entry.step ? `step "${entry.step}"` : "step（未命名）";
+      structure.push(
+        `CI job "${entry.job}" 的 ${label} 的 if: ${entry.condition} 是常量假值 —— 该 step 永不执行，` +
+          `它跑的 spec 不算「已接线」（删掉 step 的 if 或改成真实条件，别用 if: false 关灯）。`,
+      );
+    }
   }
   if (ciConfigs.length === 0) {
     structure.push(`${CI_REL} 里解析不到任何 admin-web Playwright 执行点 —— 「0 个未接线」不代表接好了。`);
@@ -373,17 +569,6 @@ export function check({ root = process.cwd() } = {}) {
     }
   }
   counts.ci = coverage.size;
-  /*
-   * CI 实跑覆盖率下界（R20 复核 P1）：文件都还在、只是 job 被拆掉/跳过时，
-   * 分子会掉而分母不变 ⇒ 这条能抓住「接线面塌方」，MIN_SPECS 抓不住。
-   */
-  const ciFloor = Math.ceil(counts.specs * MIN_CI_RATIO);
-  if (counts.specs >= MIN_SPECS && counts.ci < ciFloor) {
-    structure.push(
-      `CI 实跑覆盖只有 ${counts.ci}/${counts.specs} 个 spec，低于下界 ${ciFloor}` +
-        `（${Math.round(MIN_CI_RATIO * 100)}%）—— 文件还在但 job 被拆/跳过，接线面塌了。`,
-    );
-  }
 
   const specSet = new Set(specs);
   for (const spec of specs) {
@@ -412,6 +597,19 @@ export function check({ root = process.cwd() } = {}) {
     else if (coverage.has(spec)) problems.push({ kind: "manual-redundant", items: [spec] });
   }
 
+  /*
+   * 精确归属等式（R21 复核 P1）：不允许 20% 的比例容差。每个 spec 必须能且只能
+   * 落到 CI 实跑 / 头注 CI-SKIP / 手工登记三类之一。新增 1 个未接线 spec、或停掉
+   * 1 个 job/step（哪怕它只覆盖 1 个 spec），等式立刻对不上。
+   */
+  const accounted = counts.ci + counts.headerSkip + counts.manual;
+  if (counts.specs !== accounted) {
+    structure.push(
+      `归属计数对不上：实际扫到 ${counts.specs} 个 spec，但 CI 实跑 ${counts.ci} + 头注 CI-SKIP ${counts.headerSkip} + 手工登记 ${counts.manual} = ${accounted}（差 ${counts.specs - accounted}）` +
+        ` —— 不允许按比例漏网：新增 spec 必须接 CI，被跳过的 job/step 也不得算覆盖。`,
+    );
+  }
+
   return { structure, problems, counts, manual: manualRows };
 }
 
@@ -426,7 +624,6 @@ function render({ structure, problems, counts, manual }) {
   if (structure.length > 0) {
     console.error("✖ admin-web e2e 接线：结构错误（判据不可信，不是「全绿」）");
     for (const row of structure) console.error(`  · ${row}`);
-    return 1;
   }
   if (problems.length > 0) {
     console.error(`✖ admin-web e2e 接线：${counts.specs} 个 spec 里有未接线/登记腐烂项`);
@@ -443,8 +640,8 @@ function render({ structure, problems, counts, manual }) {
         console.error(`  · ${p.items[0]} —— CI 调用的 Playwright config 不存在`);
       }
     }
-    return 1;
   }
+  if (structure.length > 0 || problems.length > 0) return 1;
   console.log(
     `✔ admin-web e2e 接线：${counts.specs} 个 spec 全部有归属` +
       `（CI job ${counts.ci} / 头注 CI-SKIP ${counts.headerSkip} / 显式登记 ${counts.manual}）`,
@@ -456,17 +653,18 @@ function render({ structure, problems, counts, manual }) {
   return 0;
 }
 
-// ── 自检：全部跑真脚本子进程（12 条）───────────────────────────────────────
+// ── 自检：全部跑真脚本子进程（19 条）───────────────────────────────────────
 /**
  * 夹具的扫描面必须**不低于** `MIN_SPECS`，否则「绿」是被下界挡出来的假象：
- * 一个 5 个 spec 的夹具在 27 的下界下永远结构红，测不到接线判据本身。
+ * 一个 5 个 spec 的夹具在 30 的下界下永远结构红，测不到接线判据本身。
  */
-const BULK_SPECS = Array.from({ length: 25 }, (_, i) => `bulk-${String(i).padStart(2, "0")}.spec.ts`);
-const BASE_SPECS = ["foo.spec.ts", "bar.spec.ts", ...BULK_SPECS]; // 27 = MIN_SPECS
+const BULK_SPECS = Array.from({ length: 29 }, (_, i) => `bulk-${String(i).padStart(2, "0")}.spec.ts`);
+const BASE_SPECS = ["foo.spec.ts", "bar.spec.ts", ...BULK_SPECS]; // 31 = MIN_SPECS(30) + 当前工作树 1
 
 const FIXTURE_CI = (
   runs = ["npm run test:e2e:foo", "npm run test:e2e:bar", "npm run test:e2e:bulk"],
   jobLines = [],
+  extraJobs = "",
 ) =>
   [
     "name: fixture",
@@ -479,7 +677,12 @@ const FIXTURE_CI = (
     "    runs-on: ubuntu-24.04",
     "    steps:",
     "      - run: npm ci",
-    ...runs.map((r) => `      - run: ${r}`),
+    ...runs.flatMap((r) =>
+      typeof r === "string"
+        ? [`      - run: ${r}`]
+        : [`      - if: ${r.condition}`, `        run: ${r.command}`],
+    ),
+    extraJobs,
     "",
   ].join("\n");
 
@@ -555,7 +758,7 @@ export function selftest() {
   };
 
   subprocess(
-    "① 干净夹具：27 个 CI spec + 1 头注 CI-SKIP + 1 登记 → 绿",
+    "① 干净夹具：31 个 CI spec + 1 头注 CI-SKIP + 1 登记 → 绿",
     fixtureTree({
       specs: [...BASE_SPECS, "skip-db.spec.ts", "manual-legacy.spec.ts"],
       manual: {
@@ -566,17 +769,17 @@ export function selftest() {
     }),
     {
       code: 0,
-      contains: ["29 个 spec 全部有归属", "CI job 27", "头注 CI-SKIP 1", "显式登记 1"],
+      contains: ["33 个 spec 全部有归属", "CI job 31", "头注 CI-SKIP 1", "显式登记 1"],
       absent: ["未接线", "结构错误"],
     },
   );
 
   subprocess(
-    "② 新增一个未接线 spec → 红并点名",
+    "② 新增一个未接线 spec → 红并点名 + 归属等式对不上",
     fixtureTree({ specs: [...BASE_SPECS, "orphan.spec.ts"] }),
     {
       code: 1,
-      contains: ["orphan.spec.ts", "既没有被任何 CI job 执行"],
+      contains: ["orphan.spec.ts", "既没有被任何 CI job 执行", "归属计数对不上"],
       absent: ["全部有归属"],
     },
   );
@@ -616,16 +819,16 @@ export function selftest() {
 
   /*
    * ⑥ 是 **R20 复核 P1 的主回归用例**：修前 `MIN_SPECS = 5`，把 29 个 spec 删到 6 个
-   * （且 6 个都接线）⇒ exit 0 全绿。修后下界是冻结棘轮 27 ⇒ 结构红。
+   * （且 6 个都接线）⇒ exit 0 全绿。修后下界是冻结棘轮 30 ⇒ 结构红。
    */
   subprocess(
-    "⑥ 扫描面塌方（6 个 spec 全接线，原 29）→ 结构红（R20 前为绿）",
+    "⑥ 扫描面塌方（6 个 spec 全接线，原 30+）→ 结构红（R20 前为绿）",
     fixtureTree({
       specs: ["foo.spec.ts", "bar.spec.ts", ...BULK_SPECS.slice(0, 4)],
     }),
     {
       code: 1,
-      contains: ["结构错误", "只扫到 6 个 *.spec.ts", "下界 27"],
+      contains: ["结构错误", "只扫到 6 个 *.spec.ts", "下界 30"],
       absent: ["全部有归属"],
     },
   );
@@ -663,20 +866,21 @@ export function selftest() {
   );
 
   /*
-   * ⑩ 只测**覆盖率**判据：29 个 spec 全部有归属（2 个接 CI、27 个头注跳过），
-   * 扫描面下界满足，但 ci/specs = 2/29 远低于 0.8 ⇒ 结构红。
+   * ⑩ 精确等式的**控制组**：33 个 spec 全部有归属（2 个接 CI、31 个头注跳过），
+   * `33 == 2 + 31 + 0` 成立 ⇒ 必须绿。没有这条，把等式写成「ci 必须等于 specs」
+   * 也能让 ② 通过。
    */
   subprocess(
-    "⑩ 文件都在、CI 覆盖掉到 2/29 → 结构红（覆盖率下界）",
+    "⑩ 33 个 spec = 2 CI + 31 头注 → 绿（精确等式控制组）",
     fixtureTree({
       specs: [...BASE_SPECS, "skip-a.spec.ts", "skip-b.spec.ts"],
       skipSpecs: [...BULK_SPECS, "skip-a.spec.ts", "skip-b.spec.ts"],
       ci: FIXTURE_CI(["npm run test:e2e:foo", "npm run test:e2e:bar"]),
     }),
     {
-      code: 1,
-      contains: ["CI 实跑覆盖只有 2/29", "低于下界 24"],
-      absent: ["全部有归属"],
+      code: 0,
+      contains: ["33 个 spec 全部有归属", "CI job 2", "头注 CI-SKIP 31"],
+      absent: ["结构错误", "归属计数对不上"],
     },
   );
 
@@ -687,7 +891,89 @@ export function selftest() {
   subprocess(
     "⑪ job 写真实条件 `if: github.event_name != 'schedule'` → 仍绿（控制组）",
     fixtureTree({ ci: FIXTURE_CI(undefined, ["    if: github.event_name != 'schedule'"]) }),
-    { code: 0, contains: ["CI job 27", "全部有归属"], absent: ["结构错误", "常量假值"] },
+    { code: 0, contains: ["CI job 31", "全部有归属"], absent: ["结构错误", "常量假值"] },
+  );
+
+  /*
+   * ⑫~⑯ 是 R21 复核的二轮绕过形态：step 级 `if:` 与 YAML 等价写法。
+   * 每一条修前都是 GREEN（见复核报告 §1.2），必须逐条变红。
+   */
+  subprocess(
+    "⑫ step 级 `- if: false` → 结构红（R21 复核主回归）",
+    fixtureTree({
+      ci: FIXTURE_CI([
+        { condition: "false", command: "npm run test:e2e:foo" },
+        "npm run test:e2e:bar",
+        "npm run test:e2e:bulk",
+      ]),
+    }),
+    {
+      code: 1,
+      contains: ["结构错误", "step", "常量假值", "if: false", "永不执行", "归属计数对不上"],
+      absent: ["全部有归属"],
+    },
+  );
+
+  subprocess(
+    "⑬ job 写 `if : false`（冒号前空格）→ 结构红",
+    fixtureTree({ ci: FIXTURE_CI(undefined, ["    if : false"]) }),
+    { code: 1, contains: ["常量假值", "if: false", "永不执行"], absent: ["全部有归属"] },
+  );
+
+  subprocess(
+    '⑭ job 写 `"if": false`（引号键）→ 结构红',
+    fixtureTree({ ci: FIXTURE_CI(undefined, ['    "if": false']) }),
+    { code: 1, contains: ["常量假值", "if: false", "永不执行"], absent: ["全部有归属"] },
+  );
+
+  subprocess(
+    "⑮ job 写 `if: &never false`（锚点）→ 结构红",
+    fixtureTree({ ci: FIXTURE_CI(undefined, ["    if: &never false"]) }),
+    { code: 1, contains: ["常量假值", "if: false", "永不执行"], absent: ["全部有归属"] },
+  );
+
+  subprocess(
+    "⑯ job 写 `if: >-` 块标量 false → 结构红",
+    fixtureTree({ ci: FIXTURE_CI(undefined, ["    if: >-", "      false"]) }),
+    { code: 1, contains: ["常量假值", "if: false", "永不执行"], absent: ["全部有归属"] },
+  );
+
+  /*
+   * ⑰ 引用/分组修正的控制组：无关 job 的 `if: false` 不许误红。
+   * 修前 `collectCiConfigs` 把所有 disabled job 都当结构红（R21 复核实测 docs job 误红）。
+   */
+  subprocess(
+    "⑰ 无关 docs job 写 `if: false` → 仍绿（作用域控制组）",
+    fixtureTree({
+      ci: FIXTURE_CI(
+        undefined,
+        [],
+        "\n  docs:\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm run docs\n",
+      ),
+    }),
+    { code: 0, contains: ["CI job 31", "全部有归属"], absent: ["结构错误", "常量假值"] },
+  );
+
+  /*
+   * ⑱ 手工登记表冻结上限：37 个 spec = 31 CI + 6 手工，等式本身成立，
+   * 但超过了存量上限 5 ⇒ 必须结构红（否则「加 spec + 加登记」可无限重装下界）。
+   */
+  subprocess(
+    "⑱ 手工登记表从 5 涨到 6 → 结构红（棘轮不允许新增登记）",
+    fixtureTree({
+      specs: [...BASE_SPECS, ...["manual-a", "manual-b", "manual-c", "manual-d", "manual-e", "manual-f"].map((n) => `${n}.spec.ts`)],
+      manual: {
+        specs: {
+          "manual-a.spec.ts": "存量手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+          "manual-b.spec.ts": "存量手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+          "manual-c.spec.ts": "存量手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+          "manual-d.spec.ts": "存量手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+          "manual-e.spec.ts": "存量手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+          "manual-f.spec.ts": "新增手工取证 spec，需要真实 PostgreSQL 与 admin-api，CI 夹具不提供",
+        },
+      },
+    }),
+    { code: 1, contains: ["结构错误", "超过冻结上限 5", "手工登记表"], absent: ["全部有归属"] },
   );
 
   return reportCases(cases, { title: "check-admin-web-e2e-wired selftest" });

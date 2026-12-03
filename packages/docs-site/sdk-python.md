@@ -19,6 +19,10 @@ pip install --index-url http://<registry-pypi-host>/simple autoflow-sdk
 <!-- x-release-please-version -->
 当前 2.3.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
 
+> **Glue 脚本口径**：Glue 脚本走系统运行时、**不安装** `requirements`；需要 SDK
+> 时必须在脚本里显式引入 `from autoflow_sdk import ...`。下面每段用到 `ctx.*` 的
+> 示例都在围栏内写全了引入（占位变量按上下文替换），避免复制后 `NameError`。
+
 运行时依赖 `httpx`、`pyyaml`、`pydantic>=2`（`autoflow_sdk.models` 的协议模型）。
 
 ## TaskContext
@@ -55,11 +59,19 @@ ctx = TaskContext.from_env()
 | 重试 | **回调通道有界重试**：`ctx.callback.report()` / `report_success` / `report_failure` 对 5xx、429 与 `httpx.TransportError` 退避重试，`CALLBACK_MAX_ATTEMPTS=3`（**总 3 次尝试**、即重试 2 次），退避 0.5 s 起封顶 2 s（带抖动），尊重 `Retry-After` 但单次等待封顶 5 s；**4xx 单发即抛**（含 408——契约错误重试无收益） |
 
 ```python
+from autoflow_sdk import TaskContext
+
+ctx = TaskContext.from_env()
+
 if ctx.callback.enabled:
     ctx.report_success(summary=f"{rows} rows written", duration_ms=1200)
 ```
 
 ```python
+from autoflow_sdk import TaskContext
+
+ctx = TaskContext.from_env()
+
 try:
     rows = do_work(source_url)
 except Exception as e:
@@ -71,6 +83,10 @@ except Exception as e:
 批量/自定义字段：
 
 ```python
+from autoflow_sdk import TaskContext
+
+ctx = TaskContext.from_env()
+
 ctx.callback.report([
     {"status": "success", "durationMs": 800},
     {"status": "success", "durationMs": 900, "logs": "checkpoint 2"},

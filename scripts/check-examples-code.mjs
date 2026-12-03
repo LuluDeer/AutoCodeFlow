@@ -15,6 +15,10 @@
  *      此前只跑 `node --check`，6 个 Python 示例（含 2 个 task.example.json 的
  *      entrypoint）**从未被任何判据解析过**：实测往 callback_report.py 末尾塞
  *      `def broken_syntax(:`，本守卫仍 exit 0。用户照抄 Python 示例时才会炸。
+ *   E. 每个示例目录的**全部** payload 夹具都进判据（R21/task-85）——命名契约
+ *      见 scripts/lib/example-fixtures.mjs：`task.example.json` 或
+ *      `task.<slug>.example.json`。此前只认前者，`examples/desktop-automation/`
+ *      的 6 个脚本因此一份 payload 都不在校验面。
  *
  * 反假绿：json 数 / .js 数 / .py 数 / entrypoint 检查数有下界；任一事实源读不到即结构红。
  * python3 不可用时**报结构红**（不是静默跳过）——示例里确实有 .py 要判。
@@ -28,6 +32,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { listTaskExampleFiles } from "./lib/example-fixtures.mjs";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 printCoverageBanner(import.meta.url, "subprocess");
@@ -46,9 +51,12 @@ const PYTHON_BIN = process.env.PYTHON || "python3";
 
 function listJsonFiles(examplesDir) {
   const out = [];
-  for (const name of readdirSync(examplesDir)) {
-    const p = join(examplesDir, name, "task.example.json");
-    if (existsSync(p)) out.push(p);
+  for (const ent of readdirSync(examplesDir, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    // R21/task-85：命名契约见 scripts/lib/example-fixtures.mjs。一个示例目录
+    // 可以有多个入口（desktop-automation 的 6 个脚本），只找字面量
+    // `task.example.json` 会让同目录其余脚本的 payload 永远不被校验。
+    out.push(...listTaskExampleFiles(join(examplesDir, ent.name)));
   }
   return out.sort();
 }
@@ -184,7 +192,8 @@ export function check({ root = process.cwd() } = {}) {
  *
  * 八个夹具场景：原有六个（正常 / entrypoint 缺失 / runtime 不符 / js 语法错 /
  * json 数归零 / js 数归零）与旧版逐条对应；R20/task-80 新增 python 语法错与
- * py 数归零两条（后者是「扫描面塌了也判红」的反假绿控制组）。
+ * py 数归零两条（后者是「扫描面塌了也判红」的反假绿控制组）；R21/task-85 新增
+ * 命名夹具 `task.<slug>.example.json` 被扫描的用例。
  */
 export function selftest() {
   const cases = [];
@@ -250,6 +259,28 @@ export function selftest() {
     {
       code: 1,
       contains: ["✗ examples 代码/配置一致性失败", "runtime=python 要求 .py"],
+      absent: ["✔ examples 代码/配置一致"],
+    },
+  );
+
+  // R21/task-85：证明 `task.<slug>.example.json` 与历史 `task.example.json`
+  // 同属扫描面——同目录多入口时只认字面量会让新增 payload 静默漏检。
+  subprocess(
+    "命名夹具 task.<slug>.example.json 也进扫描面 ⇒ 坏 entrypoint 转红",
+    {
+      ...healthy(),
+      "examples/ex0/task.browser.example.json": JSON.stringify({
+        entrypoint: "examples/ex0/missing.js",
+        runtime: "node",
+      }),
+    },
+    {
+      code: 1,
+      contains: [
+        "✗ examples 代码/配置一致性失败",
+        "examples/ex0/task.browser.example.json",
+        "entrypoint 指向的文件不存在",
+      ],
       absent: ["✔ examples 代码/配置一致"],
     },
   );

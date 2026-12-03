@@ -15,7 +15,7 @@
  * 扫 `apps/**`、`packages/**`、`examples/**` 下所有 `.ts/.tsx/.mts/.cts`，按
  * `import` / `import type` / `export … from` / `import(…)` / `require(…)` 提取
  * 模块说明符；对每个解析后落在 `<root>/scripts/lib/*.mjs` 的引用，断言同目录存在
- * `同名 .d.mts`（或 `同名 .d.ts`）。缺一个 ⇒ 红，点名 `文件:行` 与期望声明路径。
+ * `同名 .d.mts`（或 `同名 .d.ts`）**且声明真的导出了 import 子句要求的名字**。
  *
  * 关键判据细节：
  *   · **`import type` 也算**：TS 仍要走模块解析，仍会 TS7016；
@@ -23,12 +23,16 @@
  *   · 相对路径按**引用文件所在目录**解析（`../` 层级不同不影响），也接受绝对路径；
  *   · 注释里的“import”不算（先剥注释）；字符串/模板里的示例不算（用
  *     `stringLiteralRanges` 判定匹配起点不在字符串内）；
+ *   · **声明内容**（R21 复核）：`export {};` 空壳、导出名全错不再算「有声明」。
+ *     至少识别 `export function X` / `export const X` / `export class X`，并覆盖
+ *     `interface/type/let/var/enum`、`export { X as Y }`、`export default`；
  *   · **结构红**：`scripts/lib` 不存在、解析不出任何 `.mjs`、扫描不到任何 TS 文件
  *     ⇒ 直接红（防扫描面塌方，绝不把“扫不到”当“没问题”）；
- *   · **引用数下界**：解析出的 TS→`scripts/lib/*.mjs` 引用少于 `MIN_TS_CONSUMERS`
- *     ⇒ 结构红。R20 复核实测：全仓只有 **2 处**引用且都在测试里，把这两个测试
- *     引用删掉后守卫仍 exit 0——「0 处引用」被当成了「0 处缺声明」。引用面塌方
- *     与扫描面塌方是同一类失明，必须红；
+ *   · **引用文件数下界**：解析出的**不同 TS 引用文件数**少于 `MIN_TS_CONSUMERS`
+ *     ⇒ 结构红。注意是「文件数」不是「引用次数」：同一个文件 import 两次只算 1，
+ *     不能靠重复 import 重装下界。R20 复核实测：全仓只有 **2 个文件**引用且都在
+ *     测试里，把这两个测试引用删掉后守卫仍 exit 0——「0 处引用」被当成了「0 处
+ *     缺声明」。引用面塌方与扫描面塌方是同一类失明，必须红；
  *   · 没有豁免机制：只被 `.mjs` 脚本引用、不被 TS 引用的 `.mjs` 本来就不进判据，
  *     不需要白名单。
  *
@@ -60,12 +64,15 @@ export const SCAN_ROOTS = ["apps", "packages", "examples"];
 /** TS 源文件扩展名。 */
 const TS_EXT = new Set([".ts", ".tsx", ".mts", ".cts"]);
 /**
- * TS→`scripts/lib/*.mjs` 引用数下界（**冻结棘轮**）。
+ * TS→`scripts/lib/*.mjs` 的**不同引用文件数**下界（**冻结棘轮**）。
  *
- * 2026-12-04 实测：2 处（`apps/admin-web/src/__tests__/i18n-source-guard.test.ts`、
+ * 2026-12-04 实测：2 个文件（`apps/admin-web/src/__tests__/i18n-source-guard.test.ts`、
  * `packages/mcp-server/src/__tests__/admin-hints.test.ts`）。下界就取实测值——
  * 这不是「宽松阈值」，而是**引用面**本身：低于它就说明消费端被删/搬家了，
- * 此时「全部有声明」是空话（0 处引用当然 0 处缺声明）。
+ * 此时「全部有声明」是空话（0 个引用文件当然 0 处缺声明）。
+ *
+ * R21 复核修正：口径必须是**不同文件数**，不是引用次数。旧实现数 `references`，
+ * 同一个 TS 文件 import 同一 `.mjs` 两次就能把 1 个消费端装成 2、重装下界。
  *
  * 为什么不能写成「扫到的引用数 × 比例」：删掉引用会让分子分母一起降，
  * 删到 0 也满足「100% 有声明」——下界必须与本次扫描结果无关。
@@ -88,14 +95,21 @@ const SKIP_DIRS = new Set([
 /**
  * 模块说明符的匹配面。统一要求说明符以 `.mjs` 结尾（本守卫只管 `.mjs` 共用件）。
  *
- * 静态 import 用 `^` + `[\s\S]{0,500}?` 支持多行/`import type`/`export … from`；
- * 捕获组 2 是路径。动态与 require 单独匹配。
+ * 静态 import/export 捕获 `clause`（`{ x }` / `default, { y as z }` / `* as ns`），
+ * 后面用于和声明文件的 `export` 名单逐一比对。动态与 require 没有静态名字面，
+ * 只能要求声明文件至少有一个导出。
  */
 const IMPORT_PATTERNS = [
-  { kind: "static", re: /^[ \t]*(?:import|export)\b[^;]{0,500}?\bfrom\s*(["'])([^"'\n]+\.mjs)\1/gm },
-  { kind: "side-effect", re: /^[ \t]*import\s*(["'])([^"'\n]+\.mjs)\1/gm },
-  { kind: "dynamic", re: /\bimport\s*\(\s*(["'])([^"'\n]+\.mjs)\1\s*\)/g },
-  { kind: "require", re: /\brequire\s*\(\s*(["'])([^"'\n]+\.mjs)\1\s*\)/g },
+  {
+    kind: "static",
+    re: /^[ \t]*(?:import|export)\b(?<clause>[^;]{0,500}?)\bfrom\s*(?<quote>["'])(?<path>[^"'\n]+\.mjs)\k<quote>/gm,
+  },
+  {
+    kind: "side-effect",
+    re: /^[ \t]*import\s*(?<quote>["'])(?<path>[^"'\n]+\.mjs)\k<quote>/gm,
+  },
+  { kind: "dynamic", re: /\bimport\s*\(\s*(?<quote>["'])(?<path>[^"'\n]+\.mjs)\k<quote>\s*\)/g },
+  { kind: "require", re: /\brequire\s*\(\s*(?<quote>["'])(?<path>[^"'\n]+\.mjs)\k<quote>\s*\)/g },
 ];
 
 /** 递归收集 TS 文件（跳过 SKIP_DIRS）。 */
@@ -135,6 +149,47 @@ function listLibMjs(root) {
     .sort();
 }
 
+/**
+ * 解析 import/export 子句里的**必填导出名**。
+ *
+ * · `import { a, type B as C }` ⇒ 目标模块必须导出 `a` 与 `B`（`C` 是本地别名）；
+ * · `import D from` / `import type D from` ⇒ 必须 `export default`；
+ * · `import * as ns from` / `export * from` ⇒ 声明至少有一个导出（无法静态列名）；
+ * · 副作用 import / `import()` / `require()` ⇒ 至少有一个导出（空壳 `export {}` 不算）。
+ */
+function parseImportClause(kind, clause) {
+  if (kind !== "static" || typeof clause !== "string") {
+    return { names: [], default: false, namespace: false, any: true };
+  }
+  let text = clause.trim();
+  text = text.replace(/^type\s+/, "").trim();
+  if (!text) return { names: [], default: false, namespace: false, any: true };
+  if (/^\*/.test(text)) return { names: [], default: false, namespace: true, any: false };
+  let defaultImport = false;
+  let rest = text;
+  if (/^[A-Za-z_$][\w$]*\s*(?:,|$)/.test(rest)) {
+    defaultImport = true;
+    rest = rest.replace(/^[A-Za-z_$][\w$]*\s*,?/, "").trim();
+  }
+  const brace = /\{([\s\S]*)\}/.exec(rest);
+  const names = [];
+  if (brace) {
+    for (const part of brace[1].split(",")) {
+      let item = part.trim().replace(/^type\s+/, "").trim();
+      if (!item) continue;
+      item = item.replace(/\s+as\s+[\s\S]+$/, "").trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(item)) names.push(item);
+    }
+  }
+  const namespace = /\*\s+as\s+[A-Za-z_$][\w$]*/.test(text);
+  return {
+    names,
+    default: defaultImport,
+    namespace,
+    any: !defaultImport && names.length === 0 && !namespace,
+  };
+}
+
 /** 从一段 TS 源码提取疑似跨 root 的 `.mjs` 说明符（尚未按路径过滤）。 */
 function extractMjsSpecifiers(source) {
   const code = stripComments(source);
@@ -148,7 +203,8 @@ function extractMjsSpecifiers(source) {
       if (isInsideString(ranges, match.index)) continue;
       found.push({
         kind,
-        specifier: match[2],
+        specifier: match.groups.path,
+        required: parseImportClause(kind, match.groups.clause),
         index: match.index,
         line: code.slice(0, match.index).split("\n").length,
       });
@@ -174,6 +230,65 @@ function declarationCandidates(mjsAbs) {
 }
 
 /**
+ * 解析 `.d.mts` / `.d.ts` 实际导出的名字。
+ *
+ * R21 复核：旧判据只看 `existsSync`，`export {};` 空壳或导出名全错都算「有声明」。
+ * 这里至少识别 `export function X` / `export const X` / `export class X`，以及
+ * `export interface/type/let/var/enum/namespace`、`export { X as Y }`、
+ * `export default`。由于 `stringLiteralRanges` 不适用（声明文件不是调用点），
+ * 这里用共用 `stripComments` 先剥注释，避免注释里的示例被当成真实导出。
+ *
+ * @returns {{names: Set<string>, hasDefault: boolean, hasAny: boolean}}
+ */
+export function parseDeclarationExports(source) {
+  const code = stripComments(String(source));
+  const names = new Set();
+  let hasDefault = false;
+  let hasAny = false;
+  const declRe =
+    /\bexport\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|const|let|var|class|enum|interface|type|namespace|module)\s+([A-Za-z_$][\w$]*)/g;
+  for (const m of code.matchAll(declRe)) {
+    names.add(m[1]);
+    hasAny = true;
+  }
+  if (/\bexport\s+default\b/.test(code)) {
+    hasDefault = true;
+    hasAny = true;
+  }
+  const braceRe = /\bexport\s*\{([^}]*)\}/g;
+  for (const m of code.matchAll(braceRe)) {
+    for (const part of m[1].split(",")) {
+      let item = part.trim().replace(/^type\s+/, "").trim();
+      if (!item) continue;
+      const asMatch = /\bas\s+([A-Za-z_$][\w$]*)/.exec(item);
+      const exported = asMatch ? asMatch[1] : item;
+      if (/^[A-Za-z_$][\w$]*$/.test(exported)) {
+        names.add(exported);
+        hasAny = true;
+      }
+    }
+  }
+  if (/\bexport\s*=/.test(code)) hasAny = true;
+  return { names, hasDefault, hasAny };
+}
+
+/** 声明缺了哪些要求（空数组 = 满足）。 */
+function missingRequirements(exports, required) {
+  const missing = [];
+  if (required.default && !exports.hasDefault) missing.push("default");
+  if ((required.namespace || required.any) && !exports.hasAny) missing.push("至少一个导出");
+  for (const name of required.names) {
+    if (!exports.names.has(name)) missing.push(name);
+  }
+  return missing;
+}
+
+/** 声明是否满足一个 import/export 子句的导出要求。 */
+function declarationSatisfies(exports, required) {
+  return missingRequirements(exports, required).length === 0;
+}
+
+/**
  * 判据本体。
  *
  * @param {string} root 仓库根
@@ -182,7 +297,8 @@ function declarationCandidates(mjsAbs) {
 export function checkSharedLibDeclarations(root = DEFAULT_ROOT) {
   const errors = [];
   const violations = [];
-  const stats = { tsFiles: 0, libMjs: 0, references: 0 };
+  const stats = { tsFiles: 0, libMjs: 0, references: 0, referenceFiles: 0 };
+  const referenceFiles = new Set();
 
   const libMjs = listLibMjs(root);
   if (libMjs === null) {
@@ -228,24 +344,63 @@ export function checkSharedLibDeclarations(root = DEFAULT_ROOT) {
       const target = resolveLibMjs(root, absFile, ref.specifier);
       if (!target) continue;
       stats.references += 1;
+      referenceFiles.add(relFile);
+      /*
+       * R21 复核：不能只判 `existsSync`。声明文件必须真的导出 import 子句要求的
+       * 名字（`export function X` / `export const X` / `export class X` …）。
+       * 覆盖 `export {}` 空壳与「导出名全错」两种假声明。
+       */
       const declarations = declarationCandidates(target);
-      if (declarations.some((p) => existsSync(p))) continue;
-      violations.push({
-        file: relFile,
-        line: ref.line,
-        specifier: ref.specifier,
-        expected: relative(root, declarations[0]).split(sep).join("/"),
-      });
+      let firstExisting = null;
+      let matched = false;
+      let missing = [];
+      for (const p of declarations) {
+        if (!existsSync(p)) continue;
+        const relDeclaration = relative(root, p).split(sep).join("/");
+        if (firstExisting === null) firstExisting = relDeclaration;
+        let parsed;
+        try {
+          parsed = parseDeclarationExports(readFileSync(p, "utf8"));
+        } catch {
+          continue;
+        }
+        if (declarationSatisfies(parsed, ref.required)) {
+          matched = true;
+          break;
+        }
+        missing = missingRequirements(parsed, ref.required);
+      }
+      if (matched) continue;
+      if (firstExisting !== null) {
+        violations.push({
+          kind: "weak",
+          file: relFile,
+          line: ref.line,
+          specifier: ref.specifier,
+          declaration: firstExisting,
+          missingNames: missing.length > 0 ? missing : ["至少一个导出"],
+        });
+      } else {
+        violations.push({
+          kind: "missing",
+          file: relFile,
+          line: ref.line,
+          specifier: ref.specifier,
+          expected: relative(root, declarations[0]).split(sep).join("/"),
+        });
+      }
     }
   }
+  stats.referenceFiles = referenceFiles.size;
 
   /*
-   * 引用面塌方（R20 复核 P1）：`references < 下界` 时，「N 处引用全部有声明」是
-   * 空话——0 处引用当然 0 处缺声明。这里必须红，且要说清「塌了」而不是「干净」。
+   * 引用面塌方（R20/R21 复核）：下界用**不同引用文件数**，不是引用次数——
+   * 同一个 TS 文件 import 两次同一 `.mjs` 只算 1 个消费端，不能重装下界。
+   * `references` 仍保留用于输出，让人看见「2 处引用来自 1 个文件」这类形态。
    */
-  if (stats.references < MIN_TS_CONSUMERS) {
+  if (stats.referenceFiles < MIN_TS_CONSUMERS) {
     errors.push(
-      `结构错误：只解析出 ${stats.references} 处 TS→scripts/lib/*.mjs 引用（下界 ${MIN_TS_CONSUMERS}）` +
+      `结构错误：只解析出 ${stats.referenceFiles} 个 TS 引用文件（下界 ${MIN_TS_CONSUMERS}；总引用 ${stats.references} 处）` +
         ` —— 引用面塌方，判据没有对象（「没有引用」≠「没有缺声明」）。` +
         ` 若确属有意下线消费端，同步下调 MIN_TS_CONSUMERS 并写明理由。`,
     );
@@ -270,9 +425,15 @@ function printFailure(result) {
   if (result.violations.length > 0) {
     console.error(`✖ 跨 root 共用件类型声明守卫：${result.violations.length} 处 TS 引用缺声明`);
     for (const v of result.violations) {
-      console.error(
-        `  · ${v.file}:${v.line} → ${v.specifier}：缺类型声明（期望 ${v.expected} 或同名 .d.ts）`,
-      );
+      if (v.kind === "weak") {
+        console.error(
+          `  · ${v.file}:${v.line} → ${v.specifier}：声明 ${v.declaration} 未导出 ${v.missingNames.join(", ")}`,
+        );
+      } else {
+        console.error(
+          `  · ${v.file}:${v.line} → ${v.specifier}：缺类型声明（期望 ${v.expected} 或同名 .d.ts）`,
+        );
+      }
     }
   }
 }
@@ -286,7 +447,7 @@ export function main(root = DEFAULT_ROOT) {
   }
   console.log(
     `✔ 跨 root 共用件类型声明守卫通过：扫描 ${result.stats.tsFiles} 个 TS 文件、` +
-      `${result.stats.libMjs} 个 scripts/lib/*.mjs，${result.stats.references} 处引用（下界 ${MIN_TS_CONSUMERS}）全部有 .d.mts/.d.ts`,
+      `${result.stats.libMjs} 个 scripts/lib/*.mjs，${result.stats.referenceFiles} 个引用文件（${result.stats.references} 处引用，下界 ${MIN_TS_CONSUMERS}）全部有匹配的 .d.mts/.d.ts 导出`,
   );
   return 0;
 }
@@ -302,9 +463,9 @@ export function runSelftest() {
     runGuard(SELF, { args: ["--root", repo.dir, ...extraArgs], timeoutMs: 20_000 });
 
   /** 两处引用（apps + packages 各一）：`MIN_TS_CONSUMERS` 的下界就是 2。 */
-  const twoRefs = (fileName) => ({
-    "apps/demo/src/a.ts": `import { x } from '../../../scripts/lib/${fileName}';\nvoid x;\n`,
-    "packages/pkg/src/b.ts": `import { x } from '../../../scripts/lib/${fileName}';\nvoid x;\n`,
+  const twoRefs = (fileName, exportName = "shared") => ({
+    "apps/demo/src/a.ts": `import { ${exportName} } from '../../../scripts/lib/${fileName}';\nvoid ${exportName};\n`,
+    "packages/pkg/src/b.ts": `import { ${exportName} } from '../../../scripts/lib/${fileName}';\nvoid ${exportName};\n`,
   });
 
   const GREEN_TREE = {
@@ -320,7 +481,7 @@ export function runSelftest() {
       try {
         expectExit(run(repo), {
           code: 0,
-          contains: ["跨 root 共用件类型声明守卫通过", "2 处引用（下界 2）"],
+          contains: ["跨 root 共用件类型声明守卫通过", "2 个引用文件（2 处引用，下界 2）"],
         });
       } finally {
         repo.cleanup();
@@ -372,10 +533,10 @@ export function runSelftest() {
         "scripts/lib/helper.mjs": "export const helper = 1;\n",
         "scripts/lib/helper.d.mts": "export const helper: number;\n",
         "scripts/use-helper.mjs": "import { helper } from './lib/helper.mjs';\nvoid helper;\n",
-        ...twoRefs("helper.mjs"),
+        ...twoRefs("helper.mjs", "helper"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"], absent: ["结构错误"] });
+        expectExit(run(repo), { code: 0, contains: ["2 个引用文件（2 处引用，下界 2）"], absent: ["结构错误"] });
       } finally {
         repo.cleanup();
       }
@@ -404,10 +565,10 @@ export function runSelftest() {
       const repo = fixture({
         "scripts/lib/legacy.mjs": "export const legacy = 1;\n",
         "scripts/lib/legacy.d.ts": "export const legacy: number;\n",
-        ...twoRefs("legacy.mjs"),
+        ...twoRefs("legacy.mjs", "legacy"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
+        expectExit(run(repo), { code: 0, contains: ["2 个引用文件（2 处引用，下界 2）"] });
       } finally {
         repo.cleanup();
       }
@@ -424,7 +585,7 @@ export function runSelftest() {
         "apps/demo/src/use.ts": "import { deep } from '../../../scripts/lib/deep.mjs';\n",
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
+        expectExit(run(repo), { code: 0, contains: ["2 个引用文件（2 处引用，下界 2）"] });
       } finally {
         repo.cleanup();
       }
@@ -468,7 +629,7 @@ export function runSelftest() {
         ...twoRefs("shared.mjs"),
       });
       try {
-        expectExit(run(repo), { code: 0, contains: ["2 处引用（下界 2）"] });
+        expectExit(run(repo), { code: 0, contains: ["2 个引用文件（2 处引用，下界 2）"] });
       } finally {
         repo.cleanup();
       }
@@ -490,7 +651,7 @@ export function runSelftest() {
       try {
         expectExit(run(repo), {
           code: 1,
-          contains: ["结构错误", "只解析出 0 处", "引用面塌方"],
+          contains: ["结构错误", "只解析出 0 个 TS 引用文件", "引用面塌方"],
           absent: ["守卫通过"],
         });
       } finally {
@@ -510,7 +671,73 @@ export function runSelftest() {
       try {
         expectExit(run(repo), {
           code: 1,
-          contains: ["只解析出 1 处", "下界 2", "引用面塌方"],
+          contains: ["只解析出 1 个 TS 引用文件", "下界 2", "引用面塌方"],
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
+
+  /*
+   * ⑬~⑮ 是 R21 复核的第二轮绕过形态：声明只判存在、下界可被同文件重复 import 重装。
+   */
+  cases.push({
+    name: "⑬ 空声明 `export {};` ⇒ 红（不再只看 existsSync）",
+    fn: () => {
+      const repo = fixture({
+        "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export {};\n",
+        ...twoRefs("shared.mjs"),
+      });
+      try {
+        expectExit(run(repo), {
+          code: 1,
+          contains: ["未导出 shared", "shared.d.mts"],
+          absent: ["守卫通过"],
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
+  cases.push({
+    name: "⑭ 声明导出名全错（`other`）⇒ 红",
+    fn: () => {
+      const repo = fixture({
+        "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export const other: number;\n",
+        ...twoRefs("shared.mjs"),
+      });
+      try {
+        expectExit(run(repo), {
+          code: 1,
+          contains: ["未导出 shared", "shared.d.mts"],
+          absent: ["守卫通过"],
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
+  cases.push({
+    name: "⑮ 同一文件 import 两次只算 1 个引用文件 ⇒ 结构红",
+    fn: () => {
+      const repo = fixture({
+        "scripts/lib/shared.mjs": "export const shared = 1;\n",
+        "scripts/lib/shared.d.mts": "export const shared: number;\n",
+        "apps/demo/src/twice.ts":
+          "import { shared } from '../../../scripts/lib/shared.mjs';\n" +
+          "import { shared as s2 } from '../../../scripts/lib/shared.mjs';\n" +
+          "void shared; void s2;\n",
+      });
+      try {
+        expectExit(run(repo), {
+          code: 1,
+          contains: ["只解析出 1 个 TS 引用文件", "总引用 2 处", "引用面塌方"],
         });
       } finally {
         repo.cleanup();

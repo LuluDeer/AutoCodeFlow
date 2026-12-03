@@ -1,0 +1,606 @@
+{
+  "$comment": [
+    "R21/task-84：**MCP 工具 ↔ admin-api DTO 的显式映射表**（对账守卫的事实源）。",
+    "工具名 ↔ admin 路由/DTO 之间**没有**可推导的命名约定（send_agent_message → POST /agent/sessions/:id/messages），",
+    "所以对账**不猜**：63 个工具逐个登记。新增工具必须在这里加一条，否则 check-mcp-admin-dto-reconcile 会红（TOOL_UNREGISTERED）。",
+    "字段：kind=body（POST/PUT/PATCH 带 @Body() DTO）| noBody（端点不收请求体）| passthrough（单参数整体就是请求体 / @Body() 无类型）| query（参数走 query string）| local（纯本地工具，必须写 why）。",
+    "controller/method/dto/dtoFile 会被**回读源码核对**（方法存在？@Body() 类型等于 dto？class 在 dtoFile 里？）—— 表过期会红，不会静默失效。",
+    "pathParams = 走 URL 路径的 tool 参数（不是 DTO 属性）；localParams = MCP 侧自己消费、不发给后端的参数；queryParams = 走 query string 的参数。后两者必须写 why。"
+  ],
+  "tools": [
+    {
+      "tool": "create_application",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "create",
+      "dto": "CreateApplicationDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/application.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "update_application",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "update",
+      "dto": "UpdateApplicationDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/application.dto.ts",
+      "pathParams": [
+        "applicationId"
+      ]
+    },
+    {
+      "tool": "create_mutex_group",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/mutex-group.controller.ts",
+      "method": "create",
+      "dto": "CreateMutexGroupDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/mutex-group.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "update_mutex_group",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/mutex-group.controller.ts",
+      "method": "update",
+      "dto": "UpdateMutexGroupDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/mutex-group.dto.ts",
+      "pathParams": [
+        "groupId"
+      ]
+    },
+    {
+      "tool": "sop_clarification_reply",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/sop/sop.controller.ts",
+      "method": "humanReply",
+      "dto": "HumanReplyDto",
+      "dtoFile": "apps/admin-api/src/modules/sop/sop.controller.ts",
+      "pathParams": [
+        "assignmentId",
+        "clarificationId"
+      ]
+    },
+    {
+      "tool": "approve_deployment",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "approve",
+      "dto": "ApprovalActionDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/app-deployment.dto.ts",
+      "pathParams": [
+        "deploymentId"
+      ]
+    },
+    {
+      "tool": "reject_deployment",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "reject",
+      "dto": "ApprovalActionDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/app-deployment.dto.ts",
+      "pathParams": [
+        "deploymentId"
+      ]
+    },
+    {
+      "tool": "trigger_task",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "trigger",
+      "dto": "TriggerTaskDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/trigger-task.dto.ts",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "import_task",
+      "kind": "passthrough",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "importDefinition",
+      "dto": "ImportTaskDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/task-definition-import.dto.ts",
+      "pathParams": [],
+      "why": "payload 这一个参数**整体就是请求体**（JSON.parse 后原样 POST /tasks/import，见 task-operations.ts:88-121），参数名不对应任何 DTO 属性 —— 属性级对账无从下手。DTO 仍登记，用于核对 @Body() 类型没有漂移"
+    },
+    {
+      "tool": "create_task",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "create",
+      "dto": "CreateTaskDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/create-task.dto.ts",
+      "pathParams": []
+    },
+    {
+      "tool": "update_task",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "update",
+      "dto": "UpdateTaskDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/update-task.dto.ts",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "send_agent_message",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/agent/agent-interaction.controller.ts",
+      "method": "postMessage",
+      "dto": "AgentMessageDto",
+      "dtoFile": "apps/admin-api/src/modules/agent/dto/agent-interaction.dto.ts",
+      "pathParams": [
+        "sessionId"
+      ]
+    },
+    {
+      "tool": "deploy_application",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "deploy",
+      "dto": "CreateDeploymentDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/app-deployment.dto.ts",
+      "pathParams": [
+        "applicationId"
+      ]
+    },
+    {
+      "tool": "deploy_app",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "deploy",
+      "dto": "CreateDeploymentDto",
+      "dtoFile": "apps/admin-api/src/modules/application/dto/app-deployment.dto.ts",
+      "pathParams": [],
+      "localParams": [
+        "appName"
+      ],
+      "why": "appName 只在 MCP 侧用来 GET /applications 解析成 applicationId，不进请求体"
+    },
+    {
+      "tool": "create_task_from_template",
+      "kind": "passthrough",
+      "controller": "apps/admin-api/src/modules/task-template/task-template.controller.ts",
+      "method": "instantiate",
+      "dto": null,
+      "dtoFile": null,
+      "pathParams": [
+        "templateId"
+      ],
+      "why": "POST /task-templates/:id/instantiate 的运行期 @Body() 是 Record<string, unknown>（见 task-template.controller.ts:24 头注：InstantiateTaskOverlayDto 只做 Swagger 文档），没有 DTO 约束可对账；参数存在性也无从判断（后端照单全收）"
+    },
+    {
+      "tool": "list_applications",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "findAll",
+      "pathParams": []
+    },
+    {
+      "tool": "get_application",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "findById",
+      "pathParams": [
+        "applicationId"
+      ]
+    },
+    {
+      "tool": "delete_application",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "remove",
+      "pathParams": [
+        "applicationId"
+      ]
+    },
+    {
+      "tool": "analyze_application",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/application.controller.ts",
+      "method": "analyzeHealth",
+      "pathParams": [
+        "applicationId"
+      ]
+    },
+    {
+      "tool": "list_mutex_groups",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/mutex-group.controller.ts",
+      "method": "findAll",
+      "pathParams": []
+    },
+    {
+      "tool": "delete_mutex_group",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/mutex-group.controller.ts",
+      "method": "remove",
+      "pathParams": [
+        "groupId"
+      ],
+      "queryParams": [
+        "force"
+      ],
+      "why": "force 是 query 参数（DELETE /mutex-groups/:id?force=true），不是请求体"
+    },
+    {
+      "tool": "get_execution_timeline",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "executionByExecId",
+      "pathParams": [
+        "executionId"
+      ]
+    },
+    {
+      "tool": "list_dead_letters",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/executor/executor.controller.ts",
+      "method": "getRuntimeConfig",
+      "pathParams": []
+    },
+    {
+      "tool": "get_scheduler_health",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/metrics/metrics.controller.ts",
+      "method": "getSchedulerMetrics",
+      "pathParams": []
+    },
+    {
+      "tool": "sop_get",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/sop/sop.controller.ts",
+      "method": [
+        "detail",
+        "detailBySlug"
+      ],
+      "pathParams": [
+        "sopId",
+        "slug"
+      ]
+    },
+    {
+      "tool": "agent_session_get",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/agent/agent.controller.ts",
+      "method": "detail",
+      "pathParams": [
+        "sessionId"
+      ]
+    },
+    {
+      "tool": "cancel_deployment",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "cancel",
+      "pathParams": [
+        "deploymentId"
+      ]
+    },
+    {
+      "tool": "upgrade_deployment",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "upgrade",
+      "pathParams": [
+        "deploymentId"
+      ]
+    },
+    {
+      "tool": "stop_deployment",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "stop",
+      "pathParams": [
+        "deploymentId"
+      ]
+    },
+    {
+      "tool": "list_executors",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/executor/executor.controller.ts",
+      "method": "findAll",
+      "pathParams": []
+    },
+    {
+      "tool": "get_executor",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/executor/executor.controller.ts",
+      "method": "findOne",
+      "pathParams": [
+        "executorId"
+      ]
+    },
+    {
+      "tool": "get_executor_metrics",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/executor/executor.controller.ts",
+      "method": "getExecutorMetrics",
+      "pathParams": [
+        "executorId"
+      ]
+    },
+    {
+      "tool": "list_projects",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/project/projects.controller.ts",
+      "method": "findAll",
+      "pathParams": []
+    },
+    {
+      "tool": "get_project_members",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/project/projects.controller.ts",
+      "method": "listMembers",
+      "pathParams": [
+        "projectId"
+      ]
+    },
+    {
+      "tool": "get_my_project_roles",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/project/projects.controller.ts",
+      "method": "myRoles",
+      "pathParams": []
+    },
+    {
+      "tool": "get_task",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "findOne",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "get_execution",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "executionByExecId",
+      "pathParams": [
+        "executionId"
+      ]
+    },
+    {
+      "tool": "analyze_execution",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "analyzeExecution",
+      "pathParams": [
+        "taskId",
+        "executionId"
+      ]
+    },
+    {
+      "tool": "get_execution_stats",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "getStats",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "suggest_schedule",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "suggestSchedule",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "kill_execution",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "killExecution",
+      "pathParams": [
+        "taskId",
+        "executionId"
+      ]
+    },
+    {
+      "tool": "retry_execution",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "trigger",
+      "dto": "TriggerTaskDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/trigger-task.dto.ts",
+      "pathParams": [
+        "taskId"
+      ],
+      "localParams": [
+        "executionId"
+      ],
+      "why": "executionId 只在 MCP 侧用来 GET 原执行的 params 做回放，不进 POST /tasks/:id/trigger 的体"
+    },
+    {
+      "tool": "pause_task",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "pause",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "resume_task",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "resume",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "export_task",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "exportDefinition",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "list_task_templates",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task-template/task-template.controller.ts",
+      "method": "list",
+      "pathParams": []
+    },
+    {
+      "tool": "list_task_versions",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "getVersions",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "rollback_task_version",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "rollbackToVersion",
+      "pathParams": [
+        "taskId",
+        "versionId"
+      ]
+    },
+    {
+      "tool": "compare_task_versions",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "compareVersions",
+      "pathParams": [
+        "taskId",
+        "versionId1",
+        "versionId2"
+      ]
+    },
+    {
+      "tool": "delete_task",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "remove",
+      "pathParams": [
+        "taskId"
+      ]
+    },
+    {
+      "tool": "cancel_agent_session",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/agent/agent-interaction.controller.ts",
+      "method": "cancel",
+      "pathParams": [
+        "sessionId"
+      ]
+    },
+    {
+      "tool": "decide_agent_approval",
+      "kind": "noBody",
+      "controller": "apps/admin-api/src/modules/agent/agent.controller.ts",
+      "method": [
+        "grantApproval",
+        "denyApproval"
+      ],
+      "pathParams": [
+        "sessionId",
+        "approvalKey"
+      ],
+      "localParams": [
+        "decision"
+      ],
+      "why": "decision 是 MCP 侧用来选 /grant 还是 /deny 两个端点，本身不进请求体（两个端点都没有 @Body）"
+    },
+    {
+      "tool": "sop_list",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/sop/sop.controller.ts",
+      "method": "list",
+      "dto": null,
+      "dtoFile": null,
+      "why": "controller 用裸 @Query(\"page\")/@Query(\"pageSize\") 字符串参数（sop.controller.ts:388-390），没有 query DTO 类可对账"
+    },
+    {
+      "tool": "agent_session_list",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/agent/agent.controller.ts",
+      "method": "list",
+      "dto": null,
+      "dtoFile": null,
+      "why": "controller 用裸 @Query(\"page\")/@Query(\"pageSize\") 字符串参数（agent.controller.ts:389-392），没有 query DTO 类"
+    },
+    {
+      "tool": "sop_assignments_pending",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/sop/sop.controller.ts",
+      "method": "assignment",
+      "dto": null,
+      "dtoFile": null,
+      "why": "controller 用裸 @Query(\"limit\")/@Query(\"offset\") 字符串参数（sop.controller.ts:701-702），没有 query DTO 类"
+    },
+    {
+      "tool": "list_audit_logs",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/audit/audit.controller.ts",
+      "method": "findAll",
+      "dto": "AuditQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/audit/dto/audit-query.dto.ts"
+    },
+    {
+      "tool": "list_pending_approvals",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "listPendingApprovals",
+      "dto": "ListDeploymentsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/application/app-deployment.controller.ts"
+    },
+    {
+      "tool": "list_deployments",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/application/app-deployment.controller.ts",
+      "method": "findAll",
+      "dto": "ListDeploymentsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/application/app-deployment.controller.ts"
+    },
+    {
+      "tool": "list_tasks",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "findAll",
+      "dto": "ListTasksQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/list-tasks-query.dto.ts"
+    },
+    {
+      "tool": "list_executions",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "allExecutions",
+      "dto": "AllExecutionsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/execution-query.dto.ts"
+    },
+    {
+      "tool": "get_execution_logs",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/task/task.controller.ts",
+      "method": "executionLogsByExecId",
+      "dto": "ExecutionLogsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/task/dto/execution-query.dto.ts"
+    },
+    {
+      "tool": "list_artifacts",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/artifacts/artifacts.controller.ts",
+      "method": "listArtifactRows",
+      "dto": "ListArtifactRowsDto",
+      "dtoFile": "apps/admin-api/src/modules/artifacts/dto/artifact-index.dto.ts"
+    },
+    {
+      "tool": "tool_search",
+      "kind": "local",
+      "why": "纯本地工具：它只读 MCP server 内存里的 _registeredTools 做检索，不发任何 HTTP 请求，没有后端 DTO"
+    }
+  ]
+}

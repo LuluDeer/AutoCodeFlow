@@ -42,6 +42,14 @@
  *   node scripts/check-sdk-docs-truthfulness.mjs --selftest     # 验证判据本身（有齿）
  *   node scripts/check-sdk-docs-truthfulness.mjs --root <dir>   # 把该目录当仓库根（selftest 专用）
  *
+ * ## R21/task-85：扫描面补上 docs-site 的 `sdk-*.md`
+ *
+ * 审计登记「`sdk-*.md` 不在扫描面」后核实：两页是 README 的镜像视图，用户实际
+ * 照着抄的就是它们；历史已发生一次 `TaskResult.ok(output=...)` 的签名漂移
+ * （修在 R44），当时本守卫全程绿。现在两页进 `TARGETS`，判据 A/B/C 原样适用
+ * —— 为了让守卫变绿，本轮给每段 `ctx.*` 围栏补了显式引入，并在两页写明
+ * 「Glue 脚本不安装 requirements」，**没有新增豁免、没有放宽判据**。
+ *
  * 退出码：0 = 文档与实现口径一致；1 = 存在漂移，**或判据本身不可信**（结构错）。
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -60,8 +68,25 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** 默认仓库根：脚本位于 `<repo>/scripts/`，由脚本位置推出，不依赖调用方 cwd。 */
 export const DEFAULT_ROOT = resolve(HERE, "..");
 
-/** 目标文档：README.md 是事实源（README.en/zh 由 readme-sync 从它拆出）。 */
-export const TARGETS = ["README.md", "docs/sdk-guide.md"];
+/**
+ * 目标文档：README.md 是事实源（README.en/zh 由 readme-sync 从它拆出）。
+ *
+ * R21/task-85：`packages/docs-site/sdk-{node,python}.md` 此前**不在**扫描面。
+ * 这两页是用户实际打开的 SDK 参考（README 的镜像视图），却只靠人工「逐行核对」
+ * ——历史上已经漏过一次：docs-site/sdk-python.md 的 TaskResult 示例写成
+ * `ok(output=...)` / `fail(message=...)`，与真实签名 `ok(message,data)` /
+ * `fail(error,exit_code)` 不符，用户照抄 100% TypeError，而本守卫当时报绿。
+ * 现在把两页并入同一组判据（不新建豁免面、不放宽 A/B/C）：
+ *   · 每段用 `ctx.*` 的 js/ts/python 围栏必须在围栏内显式引入 SDK（A）；
+ *   · 页面必须写出 Glue 脚本不安装 requirements 的口径（B）；
+ *   · 不得出现「ctx 无需引入 / 全局可用」的错误口径（C）。
+ */
+export const TARGETS = [
+  "README.md",
+  "docs/sdk-guide.md",
+  "packages/docs-site/sdk-node.md",
+  "packages/docs-site/sdk-python.md",
+];
 
 /**
  * 每篇文档里「带 `ctx.*` 的代码围栏」的下界。
@@ -305,11 +330,21 @@ const WRONG_CLAIM_DOC =
   "Glue 脚本不安装 requirements。\n\nctx 无需引入，框架会自动注入全局 ctx。\n\n" +
   "```js\nconst { TaskContext } = require('@autocodeflow/sdk');\nconst ctx = TaskContext.fromEnv();\nctx.logger.info('hi');\n```\n";
 
-/** fixture 树：两篇目标文档默认都合规，`omit` 用于造「事实源缺失」。 */
-function tree({ readme = GOOD_DOC, guide = GOOD_DOC, omit = [] } = {}) {
+/** fixture 树：四篇目标文档默认都合规，`omit` 用于造「事实源缺失」。 */
+function tree({
+  readme = GOOD_DOC,
+  guide = GOOD_DOC,
+  sdkNode = GOOD_DOC,
+  sdkPython = GOOD_DOC,
+  omit = [],
+} = {}) {
   const files = { "package.json": { name: "fixture", private: true } };
   if (readme !== null) files["README.md"] = readme;
   if (guide !== null) files["docs/sdk-guide.md"] = guide;
+  // R21/task-85：docs-site 两页已是目标文档，夹具必须同口径落盘；否则每个用例
+  // 都会先撞「事实源缺失」结构红，测不到本来要测的判据。
+  if (sdkNode !== null) files["packages/docs-site/sdk-node.md"] = sdkNode;
+  if (sdkPython !== null) files["packages/docs-site/sdk-python.md"] = sdkPython;
   for (const key of omit) delete files[key];
   return files;
 }
@@ -335,9 +370,9 @@ export function selftest() {
     });
   };
 
-  subprocess("① 合规树（两篇都显式引入 + 有 Glue 口径）→ 绿", tree(), {
+  subprocess("① 合规树（四篇都显式引入 + 有 Glue 口径）→ 绿", tree(), {
     code: 0,
-    contains: ["SDK 文档真实性守卫通过", "2 篇", "含 ctx.*"],
+    contains: ["SDK 文档真实性守卫通过", "4 篇", "含 ctx.*"],
     absent: ["结构错误", "✖"],
   });
 
@@ -409,6 +444,30 @@ export function selftest() {
     contains: ["代码围栏未闭合", "判据 A 的分块不可信"],
     absent: ["SDK 文档真实性守卫通过"],
   });
+
+  // R21/task-85：证明 docs-site 两页**真的进了扫描面**，而不是只在 TARGETS 里
+  // 挂了个名字。夹具只坏 sdk-node.md，期望报错精确点名该路径（README/guide 仍绿）。
+  subprocess(
+    "⑪ 【反证·docs-site 扫描面】sdk-node.md 用 ctx.* 未引入 → 红并点名站点文件",
+    tree({ sdkNode: NO_IMPORT_DOC }),
+    {
+      code: 1,
+      contains: [
+        "packages/docs-site/sdk-node.md:3 js 代码块用了 ctx.* 却未显式引入 SDK（@autocodeflow/sdk）",
+      ],
+      absent: ["SDK 文档真实性守卫通过", "README.md:3", "docs/sdk-guide.md:3"],
+    },
+  );
+
+  subprocess(
+    "⑫ 【反证·事实源】docs-site 页面缺失 → 结构红并点名路径（不是「站点文档都合规」）",
+    tree({ omit: ["packages/docs-site/sdk-python.md"] }),
+    {
+      code: 1,
+      contains: ["结构错误", "事实源缺失：packages/docs-site/sdk-python.md"],
+      absent: ["SDK 文档真实性守卫通过"],
+    },
+  );
 
   const failed = reportCases(cases, { title: "check-sdk-docs-truthfulness selftest" });
   if (failed > 0) process.exit(1);

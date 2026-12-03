@@ -251,24 +251,27 @@ export function registerApplicationTools(
     "ADMIN only. Register a new application (POST /applications is @Roles(ADMIN)). Required fields: name (unique, max 100 chars), version (e.g. 1.0.0), runtime (e.g. node/python).",
     {
       name: z.string().max(100).describe("Unique application name"),
-      version: z.string().describe("Application version number, e.g. 1.0.0"),
-      runtime: z.string().describe("Runtime type, e.g. node or python"),
+      // R21/task-84：以下 7 个上限逐字对齐 CreateApplicationDto 的 @MaxLength
+      // （apps/admin-api/src/modules/application/dto/application.dto.ts:72/82/92/97/102/119/124）。
+      // 此前只声明了 z.string() ⇒ MCP 放行、后端 400，与 R20 的 content 同形。
+      version: textWithin(50).describe("Application version number, e.g. 1.0.0"),
+      runtime: textWithin(50).describe("Runtime type, e.g. node or python"),
       // R111-A1 上限出处：CreateApplicationDto.description 的 @MaxLength(500)
       // （apps/admin-api/src/modules/application/dto/application.dto.ts:27）。
       description: textWithin(500)
         .optional()
         .describe("Application description (max 500 chars)"),
-      gitRepo: z.string().optional().describe("Git repository URL"),
-      gitBranch: z.string().optional().describe("Git branch"),
-      gitCommit: z.string().optional().describe("Git commit SHA"),
+      gitRepo: textWithin(2048).optional().describe("Git repository URL"),
+      gitBranch: textWithin(255).optional().describe("Git branch"),
+      gitCommit: textWithin(128).optional().describe("Git commit SHA"),
       manifest: z
         .record(z.string(), z.unknown())
         .optional()
         .describe("Application manifest object"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
-      entrypoint: z.string().optional().describe("Entry point command"),
-      packageUrl: z.string().optional().describe("Package download URL"),
+      entrypoint: textWithin(2000).optional().describe("Entry point command"),
+      packageUrl: textWithin(2048).optional().describe("Package download URL"),
       // F1（本轮审计）：漏字段 = 静默丢弃。MCP SDK 把工具的原始 shape 归一成
       // z.object(shape) 再 parse，zod 默认**剥掉未声明的键**——所以
       // `create_application{approvalRequired:true}` 曾经发出去的是
@@ -306,25 +309,27 @@ export function registerApplicationTools(
       description: textWithin(500)
         .optional()
         .describe("Application description (max 500 chars)"),
-      version: z.string().optional().describe("Application version number"),
-      runtime: z.string().optional().describe("Runtime type"),
+      // R21/task-84：UpdateApplicationDto 是 PartialType(CreateApplicationDto)，
+      // 同样继承 @MaxLength(50)/(50)/(2048)/(255)/(128)/(2000)/(2048)。
+      version: textWithin(50).optional().describe("Application version number"),
+      runtime: textWithin(50).optional().describe("Runtime type"),
       status: z
         .string()
         .optional()
         .describe(
           "Application status: active | deploying | failed (ApplicationStatus enum)",
         ),
-      gitRepo: z.string().optional().describe("Git repository URL"),
-      gitBranch: z.string().optional().describe("Git branch"),
-      gitCommit: z.string().optional().describe("Git commit SHA"),
+      gitRepo: textWithin(2048).optional().describe("Git repository URL"),
+      gitBranch: textWithin(255).optional().describe("Git branch"),
+      gitCommit: textWithin(128).optional().describe("Git commit SHA"),
       manifest: z
         .record(z.string(), z.unknown())
         .optional()
         .describe("Application manifest object"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
-      entrypoint: z.string().optional().describe("Entry point command"),
-      packageUrl: z.string().optional().describe("Package download URL"),
+      entrypoint: textWithin(2000).optional().describe("Entry point command"),
+      packageUrl: textWithin(2048).optional().describe("Package download URL"),
       // R111-A1 上限出处：UpdateApplicationDto.webhookSecret 的 @MaxLength(256)
       // （application.dto.ts:102）。
       webhookSecret: textWithin(256)

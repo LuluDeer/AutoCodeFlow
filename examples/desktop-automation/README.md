@@ -1,6 +1,6 @@
 # 桌面自动化示例任务集合
 
-> **受众**：要做桌面自动化的开发者 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：要做桌面自动化的开发者 · **状态**：稳定 · **最后核对**：2026-12-03
 
 这个目录包含了使用 AutoCodeFlow 实现桌面自动化的示例任务，类似于影刀（RPA）的功能。
 
@@ -344,9 +344,28 @@ export TASK_NAME="浏览器自动化演示"
 
 # 运行任务
 python browser_automation.py
+
+# 文件系统示例的离线冒烟（无需浏览器/桌面依赖；仅需 autoflow-sdk + 标准库）
+export AUTOFLOW_PARAMS_JSON='{"sourcedir":"/tmp/acf-fs/src","targetdir":"/tmp/acf-fs/dst","createtestfiles":true,"operations":[{"type":"compress_files","pattern":"*.txt","archiveName":"bundle.zip","format":"zip"}]}'
+PYTHONPATH=../../packages/autoflow-sdk python3 file_system_automation.py
 ```
 
 ## 📋 任务配置示例
+
+### 本目录的 payload 配置（可直接提交）
+
+| 文件 | 入口脚本 | runtime |
+|------|----------|---------|
+| `task.browser.example.json` | `browser_automation.py` | python |
+| `task.browser-node.example.json` | `browser_automation.js` | node |
+| `task.desktop-gui.example.json` | `desktop_gui_automation.py` | python |
+| `task.desktop-gui-node.example.json` | `desktop_gui_automation.js` | node |
+| `task.file-system.example.json` | `file_system_automation.py` | python |
+| `task.system-integration.example.json` | `system_integration_automation.py` | python |
+
+> 同一目录有多个入口时用 `task.<slug>.example.json` 命名（历史单入口仍用
+> `task.example.json`）；两份守卫（`check:task-examples` / `check:examples-code`）
+> 都会逐份校验 DTO 字段与 entrypoint。下面三份是更贴近业务场景的完整示例。
 
 ### 定时浏览器监控任务
 

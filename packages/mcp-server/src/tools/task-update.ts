@@ -16,6 +16,7 @@ import {
   JSON_ERROR,
   MAINTENANCE_WINDOW_ITEM,
   MISFIRE_STRATEGY,
+  TASK_FIXED_RATE_MAX_SECONDS,
   TASK_NAME_MAX_LENGTH,
   TASK_PRIORITY,
   TASK_RUNTIME,
@@ -59,10 +60,14 @@ const UPDATE_TASK_SCHEMA = {
         .string()
         .optional()
         .describe("IANA timezone for cron schedules, e.g. Asia/Shanghai"),
+      // R21/task-84：上限对齐 CreateTaskDto.fixedRate 的 @Max(TASK_FIXED_RATE_MAX_SECONDS)
+      // （apps/admin-api/src/modules/task/dto/create-task.dto.ts:61/123 → 2_147_483；
+      // UpdateTaskDto 是 PartialType(CreateTaskDto)，同样继承）。
       fixedRate: z
         .number()
         .int()
         .min(1)
+        .max(TASK_FIXED_RATE_MAX_SECONDS)
         .optional()
         .describe("Fixed interval in seconds for fixed_rate triggers"),
       runtime: TASK_RUNTIME.optional().describe(

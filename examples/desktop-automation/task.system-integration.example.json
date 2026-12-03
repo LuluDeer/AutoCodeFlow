@@ -1,0 +1,22 @@
+{
+  "name": "桌面自动化 · 系统集成巡检（Python）",
+  "description": "进程列表/系统监控/端口检查，报告写入 AUTOFLOW_ARTIFACTS_DIR；对应 examples/desktop-automation/system_integration_automation.py",
+  "triggerType": "manual",
+  "runtime": "python",
+  "entrypoint": "examples/desktop-automation/system_integration_automation.py",
+  "executorTags": ["desktop"],
+  "timeoutSeconds": 600,
+  "maxRetry": 1,
+  "retryDelay": 30,
+  "params": {
+    "outputdir": "/tmp/acf-desktop-automation/system",
+    "operations": [
+      { "type": "list_processes", "limit": 20 },
+      { "type": "monitor_system", "duration": 5, "interval": 1 },
+      { "type": "check_port", "port": 3105 }
+    ]
+  },
+  "requirements": ["psutil", "autoflow-sdk"],
+  "alarmEmail": "ops@example.com",
+  "alarmChannels": ["email"]
+}

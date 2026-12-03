@@ -129,6 +129,7 @@
     "npm run check:optional-dep-silent-noop",
     "npm run check:coverage-floor",
     "npm run check:mcp-error-hints",
+    "npm run check:mcp-admin-dto-reconcile",
     "npm run lint:api",
     "npm run lint:node",
     "npm run lint:web",

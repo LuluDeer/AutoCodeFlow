@@ -149,6 +149,7 @@ export const COVERED_DEFAULT = [
   "check-live-probes-intact.mjs",
   "check-live-probes-intact.selftest.mjs",
   "check-live-specs-wired.mjs",
+  "check-mcp-admin-dto-reconcile.mjs",
   "check-mcp-error-hints.mjs",
   "check-metric-docs.mjs",
   "check-migration-symmetry.mjs",

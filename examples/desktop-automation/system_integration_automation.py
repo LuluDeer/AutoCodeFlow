@@ -6,6 +6,7 @@
 import subprocess
 import time
 import signal
+import socket
 import platform
 import tempfile
 import psutil
@@ -253,7 +254,13 @@ def main():
                     # CPU信息
                     cpu_percent = psutil.cpu_percent(interval=0.1)
                     cpu_count = psutil.cpu_count()
-                    cpu_freq = psutil.cpu_freq()
+                    # R21/task-85：macOS 上 psutil.cpu_freq() 可能直接抛
+                    # SystemError（底层 C 扩展返回异常），旧实现不兜底会让
+                    # 「系统监控」整个操作失败。频率只是可选指标，降级为 None。
+                    try:
+                        cpu_freq = psutil.cpu_freq()
+                    except (SystemError, NotImplementedError, OSError, RuntimeError):
+                        cpu_freq = None
                     
                     # 内存信息
                     memory = psutil.virtual_memory()
@@ -357,16 +364,31 @@ def main():
                 
                 port_in_use = False
                 process_info = None
-                
-                for conn in psutil.net_connections():
-                    if conn.laddr.port == port and conn.status == 'LISTEN':
-                        port_in_use = True
-                        try:
-                            process = psutil.Process(conn.pid)
-                            process_info = get_process_info(process)
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            process_info = {"pid": conn.pid}
-                        break
+
+                # R21/task-85：macOS 非 root 下 psutil.net_connections() 会整体
+                # 抛 AccessDenied（不是单条连接），旧实现没兜住，check_port 直接
+                # 以 `(pid=...)` 失败。退化为本机 connect 探测：仍能回答「端口是否
+                # 在听」，只是拿不到占用进程。
+                try:
+                    connections = psutil.net_connections()
+                except (psutil.AccessDenied, PermissionError):
+                    connections = None
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                        probe.settimeout(0.2)
+                        port_in_use = probe.connect_ex(("127.0.0.1", port)) == 0
+
+                if connections is not None:
+                    for conn in connections:
+                        local = getattr(conn, "laddr", None)
+                        if local and local.port == port and conn.status == 'LISTEN':
+                            port_in_use = True
+                            if conn.pid is not None:
+                                try:
+                                    process = psutil.Process(conn.pid)
+                                    process_info = get_process_info(process)
+                                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                                    process_info = {"pid": conn.pid}
+                            break
                 
                 result["port"] = port
                 result["in_use"] = port_in_use
