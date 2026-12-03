@@ -69,6 +69,18 @@ a:hover {
   transition-timing-function: var(--acf-ease) !important;
 }
 
+/* R16 真机 P1：`transform` 也必须从 antd Tooltip 根节点的过渡里摘掉。
+ * 上面那条全局规则让每个元素都过渡 transform；Tooltip 的 `ant-zoom-big-fast`
+ * 动画结束时会把 transform 从 scale 恢复为 none，于是 220ms 过渡期内
+ * rc-trigger 的二次测量读到被缩放中的几何，把提示框算到
+ * `inset: 80331.2px auto auto 30801.1px`（documentElement.scrollWidth
+ * 从 1280 撑到 80375，视口外不可见）。reduced-motion 下正常。
+ * 只对 Tooltip 根节点收窄属性白名单，保留 background/color/阴影过渡；
+ * Select/Dropdown/Modal/Drawer 实测无此二次测量问题，不动它们的动效。 */
+.ant-tooltip {
+  transition-property: background-color, border-color, color, box-shadow, opacity !important;
+}
+
 /* antd cssinjs injects many inline-looking durations (0.06s / 0.15s / 0.2s /
    0.3s) on interaction classes. Pin the common controls to the fast step. */
 .ant-btn,

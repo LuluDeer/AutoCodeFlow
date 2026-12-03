@@ -896,11 +896,15 @@ export default function TaskListPage() {
             columns={visibleColumns}
             dataSource={tasks}
             loading={loading}
-            // P1-1（UX 评审 2026-11-15）：不再用固定 scroll.x=1428 硬塞全部列。
-            // 缺省只渲染核心六列（名称/状态/上次执行/下次执行/启用/操作），低频辅助列
-            // 收进列设置（DEFAULT_HIDDEN_COLUMNS）；固定列宽合计在 1280 内容区内即可放下，
-            // 名称列弹性吸收剩余宽度。操作列 fixed right 常驻。若用户在列设置里恢复辅助列
-            // 导致超宽，由表格自身布局压缩/省略号承担，不再靠一条 1428px 的横滚兜底。
+            // R16 真机（1024×800）修复：此前无 scroll.x，六列固有宽 956px 而内容容器
+            // 只有 762px，`.ant-table-content` overflow-x=visible ⇒ 表格右溢、主内容区被
+            // 迫横向滚动（977 > 804），右固定操作列 sticky 在 844..1004 直接盖住
+            // 「上次执行/下次执行/启用」三列。antd v6 的 fixed-right 只有在 scroll.x
+            // 存在时才由表格自己接管横滚与列固定。
+            // 用 956（缺省六列固定宽合计 760 + 名称列 196）而非 1428px 的旧硬编码：
+            // 1280 内容区（1010px）仍无横滚；1024 及以下由表格内部横滚；用户恢复
+            // 辅助列时列宽合计会驱动表格继续变宽，不会被一条 1428px 截断。
+            scroll={{ x: 956 }}
             /* §2.1 / 版式：表格自身**不渲染**页码器（`pagination={false}`），页码器
                统一住在底栏 `cx-panel-foot`（见下方）。两个理由：
 

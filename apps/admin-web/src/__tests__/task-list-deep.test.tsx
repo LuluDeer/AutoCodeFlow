@@ -529,14 +529,17 @@ describe('TaskListPage 删除后空页钳制（UX 边界）', () => {
   });
 });
 
-// ─── P1-1（UX 评审 2026-11-15）：1280 首屏列契约防回归 ──────────────────────
+// ─── P1-1（UX 评审 2026-11-15）/ R16（1024 真机横滚）列契约防回归 ─────────
 // jsdom 无布局引擎，钉「列配置声明」而非像素布局：
 //  · 缺省只渲染核心六列（名称/状态/上次执行/下次执行/启用/操作）+ 勾选列；
 //    触发方式/优先级/调度/运行时由列设置收起（DEFAULT_HIDDEN_COLUMNS）；
 //  · 除「任务名称」外每列必须声明 width——antd v6 对无 width 列在 fixed 布局下平分
 //    剩余空间，声明缺失会挤扁名称列；
-//  · 不再设固定 scroll.x 硬塞全部列；操作列 fixed right 常驻右侧。
-// 布局级验证（1280 无横滚 / 六列同屏 / 结果+耗时可见）由真 Chromium 走查复测。
+//  · R16：必须保留 scroll.x=956 让 antd 自己接管 1024 及以下的内部横滚与
+//    fixed-right 操作列（此前无 scroll.x 时操作列 sticky 会盖住「启用」列）。
+//    956 = 缺省六列固定宽合计 760 + 名称列最小 196；旧 1428px 硬编码不恢复。
+// 布局级验证（1280 无横滚 / 1024 内部横滚 / 结果+耗时可见）由
+// e2e/ux-r16-browser-findings.spec.ts 真 Chromium 复测。
 describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
   const parsePx = (v: string): number | null => {
     const m = /^(\d+(?:\.\d+)?)px$/.exec(v.trim());
@@ -572,7 +575,7 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(cols.indexOf(widthless[0])).toBe(nameThIndex);
   });
 
-  it('操作列 fixed right 常驻；表格不再挂固定像素 scroll.x', async () => {
+  it('操作列 fixed right 常驻；表格挂 scroll.x=956 由 antd 接管内部横滚', async () => {
     renderPage();
     await screen.findByText('备份任务');
     const table = document.querySelector('.ant-table table') as HTMLTableElement;
@@ -582,7 +585,10 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(actionTh).toBeTruthy();
     // antd v6 右固定列类名为 ant-table-cell-fix-end（旧版 -right 已更名）
     expect(actionTh.className).toContain('ant-table-cell-fix-end');
-    // 无 scroll.x → <table> 不挂像素宽（1280 内容区内由列宽 + 名称弹性吸收）
-    expect(parsePx(table.style.width)).toBeNull();
+    // R16：fixed-right 只有配置 scroll.x 才由 antd 接管；956 是缺省六列的固有宽。
+    expect(parsePx(table.style.width)).toBe(956);
+    const content = table.closest('.ant-table-content') as HTMLElement | null;
+    expect(content).toBeTruthy();
+    expect(content!.style.overflowX).toBe('auto');
   });
 });
