@@ -67,7 +67,11 @@ import AssignmentClarificationsList from './sops/AssignmentClarificationsList';
 import CancelAssignmentModal from './sops/CancelAssignmentModal';
 import EditDraftModal from './sops/EditDraftModal';
 import { useCancelAssignment } from './sops/useCancelAssignment';
+// Round13-B：澄清答复的提交前判据（sop_amended 必须有修订内容，与后端同口径）
+import { planClarificationReply } from './sops/reply-plan';
+import ReplyClarificationModal from './sops/ReplyClarificationModal';
 import { ASSIGN_SOP_FIELD_ID } from './sops/assign-field-ids';
+import { REPLY_SOP_FIELD_ID } from './sops/reply-field-ids';
 import {
   REASSIGNABLE_ASSIGNMENT_STATUSES,
   assignmentRowDomId,
@@ -158,13 +162,11 @@ const SOPS_FIELD_ID = {
   draftTitle: 'sops-draft-title',
   draftFrontMatter: 'sops-draft-front-matter',
   draftBody: 'sops-draft-body',
-  replyResolution: 'sops-reply-resolution',
-  replyAnswer: 'sops-reply-answer',
-  replyAmendedYaml: 'sops-reply-amended-yaml',
-  replyAmendedBody: 'sops-reply-amended-body',
-  // 指派弹窗的两个 id 的**消费点**已随弹窗外提到 pages/sops/AssignSopModal.tsx，
-  // 但 id 值仍是同一份事实源（pages/sops/assign-field-ids.ts）——此处保留引用
-  // 以便「四个弹窗 12 个字段 id」的清单仍在一处可读。
+  // 答复弹窗的四个 id 与指派弹窗的两个 id 的**消费点**已随弹窗外提到
+  // pages/sops/（ReplyClarificationModal.tsx / AssignSopModal.tsx），
+  // 但 id 值仍是同一份事实源（reply-field-ids.ts / assign-field-ids.ts）——
+  // 此处保留引用，以便「四个弹窗 12 个字段 id」的清单仍在一处可读。
+  ...REPLY_SOP_FIELD_ID,
   ...ASSIGN_SOP_FIELD_ID,
   publishBump: 'sops-publish-bump',
   publishChangelog: 'sops-publish-changelog',
@@ -468,16 +470,24 @@ export default function SopsPage() {
   // 提交人工答复——置于 load/openDetail 之后（依赖它们刷新详情与列表）
   const submitReply = useCallback(async () => {
     if (!replyTarget) return;
+    // Round13-B：**提交前判据**（`sop_amended` 必须有修订内容）。
+    // 判据与载荷组装外提到 pages/sops/reply-plan.ts（纯函数、可单测）——这里只做
+    // 分支与提示。此前该路径零校验：弹窗 placeholder 写着「与 front-matter 至少
+    // 提供其一」，但后端 `replyClarification` 对两个空字段直接抛
+    // `SOP_CLARIFICATION_AMENDMENT_MISSING`（HTTP 400）⇒ 用户白填一遍。
+    const plan = planClarificationReply(reply);
+    if (!plan.ok) {
+      // 只提示、不关弹窗、不清草稿——用户可以就地补填后重试。
+      message.warning(t('sops.replyAmendmentRequired'));
+      return;
+    }
     setReplying(true);
     try {
-      await sopsApi.replyClarification(replyTarget.assignmentId, replyTarget.clarificationId, {
-        resolution: reply.resolution,
-        answer: reply.answer,
-        // B-14：修订正文（API 已支持 amendedBodyMarkdown——修订可以只改正文
-        // 不动 front-matter，此前表单只给了 YAML 入口）
-        ...(reply.resolution === 'sop_amended' && reply.amendedYaml ? { amendedFrontMatterYaml: reply.amendedYaml } : {}),
-        ...(reply.resolution === 'sop_amended' && reply.amendedBody ? { amendedBodyMarkdown: reply.amendedBody } : {}),
-      });
+      await sopsApi.replyClarification(
+        replyTarget.assignmentId,
+        replyTarget.clarificationId,
+        plan.payload,
+      );
       message.success(t('sops.replyOk'));
       // 接管未送达（9.13 残差）：执行器已按升级收尾的指派不再消费答复——
       // 接管只更新澄清行，恢复路径是重派。不提示会让运维误以为已送达。
@@ -1076,86 +1086,16 @@ export default function SopsPage() {
           </Space>
         </Form>
       </Modal>
-      <Modal
-        title={t('sops.replyTitle')}
+      {/* Round13-B：答复弹窗外提至 pages/sops/ReplyClarificationModal.tsx
+          （本页棘轮顶格；状态与提交仍由本页编排，见该文件头注） */}
+      <ReplyClarificationModal
         open={replyTarget !== null}
-        onOk={() => void submitReply()}
+        draft={reply}
+        onDraftChange={setReply}
+        submitting={replying}
+        onSubmit={() => void submitReply()}
         onCancel={() => setReplyTarget(null)}
-        confirmLoading={replying}
-        width={560}
-        okText={t('sops.replySubmit')}
-      >
-        {/* A11Y-SOPS-01：三个（sop_amended 时四个）控件补可见标签 */}
-        <Form layout="vertical" component={false}>
-          <Space orientation="vertical" style={{ width: '100%' }} size="small">
-            {/* SOPS-UI-01：原生 <select className="ant-input"> 换 antd Select——
-                原生控件不吃暗色主题，下拉是白底黑字，与其余表单控件割裂 */}
-            <Form.Item
-              label={t('sops.field.replyResolution')}
-              htmlFor={SOPS_FIELD_ID.replyResolution}
-              style={FIELD_ITEM_STYLE}
-            >
-              <Select
-                id={SOPS_FIELD_ID.replyResolution}
-                style={{ width: '100%' }}
-                value={reply.resolution}
-                onChange={(v) => setReply({ ...reply, resolution: v as 'answered' | 'sop_amended' })}
-                options={[
-                  { value: 'answered', label: t('sops.replyAnswered') },
-                  { value: 'sop_amended', label: t('sops.replyAmended') },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              label={t('sops.field.replyAnswer')}
-              htmlFor={SOPS_FIELD_ID.replyAnswer}
-              style={FIELD_ITEM_STYLE}
-            >
-              <Input.TextArea
-                id={SOPS_FIELD_ID.replyAnswer}
-                rows={5}
-                placeholder={t('sops.replyPlaceholder')}
-                value={reply.answer}
-                // maxLength 对齐 HumanReplyDto @MaxLength(8000)：答复正文在后端是
-                // 硬校验，超长提交只剩一条泛化失败 toast，用户长文当场丢失。
-                maxLength={8000}
-                onChange={(e) => setReply({ ...reply, answer: e.target.value })}
-              />
-            </Form.Item>
-            {reply.resolution === 'sop_amended' && (
-              <>
-                <Form.Item
-                  label={t('sops.field.replyAmendedYaml')}
-                  htmlFor={SOPS_FIELD_ID.replyAmendedYaml}
-                  style={FIELD_ITEM_STYLE}
-                >
-                  <Input.TextArea
-                    id={SOPS_FIELD_ID.replyAmendedYaml}
-                    rows={8}
-                    placeholder={t('sops.replyAmendedPlaceholder')}
-                    value={reply.amendedYaml}
-                    onChange={(e) => setReply({ ...reply, amendedYaml: e.target.value })}
-                  />
-                </Form.Item>
-                {/* B-14：修订正文入口——API 支持 amendedBodyMarkdown，修订可只改正文 */}
-                <Form.Item
-                  label={t('sops.field.replyAmendedBody')}
-                  htmlFor={SOPS_FIELD_ID.replyAmendedBody}
-                  style={FIELD_ITEM_STYLE}
-                >
-                  <Input.TextArea
-                    id={SOPS_FIELD_ID.replyAmendedBody}
-                    rows={6}
-                    placeholder={t('sops.replyBodyPlaceholder')}
-                    value={reply.amendedBody}
-                    onChange={(e) => setReply({ ...reply, amendedBody: e.target.value })}
-                  />
-                </Form.Item>
-              </>
-            )}
-          </Space>
-        </Form>
-      </Modal>
+      />
       {/* P3-1：指派对话框外提（页面体量棘轮顶格；且「可接指派执行器的三态
           渲染」在 pages/sops/ 下有唯一实现点——读取失败 ≠ 数据为空） */}
       <AssignSopModal

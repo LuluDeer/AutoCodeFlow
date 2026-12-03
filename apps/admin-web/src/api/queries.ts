@@ -169,8 +169,28 @@ export const queryKeys = {
     members: (id: string) => ['projects', 'members', id] as const,
     /** 单个项目实体（GET /projects/:id）：详情页标题/描述。 */
     detail: (id: string) => ['projects', 'detail', id] as const,
+    /**
+     * Round13-A：`projects.detail` 的**函数式前缀**（不含 id）。
+     *
+     * 为什么必须存在：`detail(id)` 是带参键，写方（ProjectsPage 的改名/删除）
+     * 并不知道详情页当前打开的是哪个 id，甚至可能没打开。TanStack 的失效是纯
+     * 前缀匹配，`['projects','detail']` 恰好命中所有 `['projects','detail',*]`，
+     * 而 `['projects','list']` **不是**它的前缀（第二段就不同）。
+     *
+     * 缺陷实证：修此键之前，「列表里改名 → 点详情」读到写前快照（标题/描述/成员数
+     * 全旧），30s staleTime 内重新挂载不重取，无任何报错。见
+     * `__tests__/projects-detail-cache-invalidation.test.tsx`。
+     */
+    detailAll: ['projects', 'detail'] as const,
     /** P1-2：项目详情统计（GET /projects/:id/summary）。 */
     summary: (id: string) => ['projects', 'summary', id] as const,
+    /**
+     * Round13-A：`projects.summary` 的函数式前缀（不含 id）。
+     *
+     * 成员增删/项目改名都会改变 summary 里的 `memberCount`/`projectName`；
+     * 只失效 `detail` 不够——详情页的六个计数格读的是 summary。
+     */
+    summaryAll: ['projects', 'summary'] as const,
     candidateUsers: ['projects', 'candidate-users'] as const,
     /**
      * 当前用户在各项目里的角色（`GET /projects/me/roles`）。

@@ -123,6 +123,7 @@ export default {
   'sops.replyAmended': 'Amend SOP and publish a new version',
   'sops.replyAmendedPlaceholder': 'Amended front-matter YAML (published as a patch version)',
   'sops.replyAnswered': 'Answer directly (SOP unchanged)',
+  'sops.replyAmendmentRequired': 'Amending the SOP requires revised content: fill in either the front-matter or the body — otherwise the server rejects it as "missing revised content"',
   'sops.replyAwaitingAck': 'Awaiting executor ack',
   'sops.replyBodyPlaceholder': 'Amended body Markdown (provide this or the front-matter; published as a patch version)',
   'sops.replyFailed': 'Failed to submit reply',

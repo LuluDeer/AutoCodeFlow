@@ -384,9 +384,32 @@ export default function ProjectsPage() {
   }, [debouncedSearch, page, pageSize, setSearchParams]);
 
   // ── PROJECT-CRUD-01：新建 / 编辑 / 删除 ──────────────────────────────
+  /**
+   * 写后失效：列表 + **项目详情面**（Round13-A）。
+   *
+   * 缺陷形态（本轮实测复现，见 __tests__/projects-detail-cache-invalidation.test.tsx）：
+   * 写面在本页（改名/改描述/删项目/增删成员），读面却有两个——
+   *   · 列表 `queryKeys.projects.list`（此处一直失效 ✅）
+   *   · 详情 `projects.detail(id)` + `projects.summary(id)`（`ProjectDetailPage`
+   *     的两个数据源，**写后从不失效** ❌）
+   * TanStack 的失效是**纯前缀匹配**：`['projects','list']` 与
+   * `['projects','detail',id]` 第二段就不同 ⇒ 兄弟，不是父子。于是「列表里改名 →
+   * 点详情」读到的是写前快照：全局 `staleTime: 30_000` 且
+   * `refetchOnWindowFocus: false`，详情页自己也没有轮询 ⇒ 30s 内重新挂载不重取，
+   * 标题/描述/成员数停在旧值，**全程无报错**。
+   *
+   * 与 D-24（`projects.myRoles`）同型、同一根因：**只能显式列出兄弟键**，不能靠
+   * 恢复 `projects.all` 级联（该键已按 NETOPT-F P3 移除，且会静默级联刷新
+   * members/candidate-users）。这里用 `projects.detail`/`projects.summary` 的
+   * **函数式前缀**：传 `['projects','detail']` 会命中所有 id 的详情缓存——
+   * 改名只影响一行，但多失效几条详情缓存的代价是一次 GET，远比读到旧标题便宜。
+   */
   const invalidateList = useCallback(() => {
     // 前缀失效：覆盖全部分页键（v5 前缀语义）
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.list });
+    // Round13-A：项目实体/统计的详情面（见上方注释）。函数式键去掉 id 段 ⇒ 前缀。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
     // D-24 hotfix 补充（2026-11-03）：**删除项目**也会让「当前用户在各项目的角色」
     // 变陈旧——`project_members` 的外键是 `ON DELETE CASCADE`
     // （apps/admin-api/src/migrations/1790000000015-CreateProjectMembers.ts:32），
@@ -882,6 +905,12 @@ function MembersDrawer({ project, isAdmin, onClose }: MembersDrawerProps) {
     // （第二段不同）⇒ 非 admin 的入口可见性停在旧快照，需整页刷新。
     // 必须**显式**列出本键，不能靠恢复 `projects.all` 级联（见 queries.ts 注释）。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.myRoles });
+    // Round13-A：成员增删直接改变 `projects.summary(id).memberCount` 与详情页的
+    // 成员数格——而 summary 是 `['projects','summary',id]`，上面的 list/members
+    // 都不是它的前缀（第二段不同）⇒ 不显式失效则详情页成员数停在增删前。
+    // 用函数式前缀（无 id）覆盖所有已缓存的 summary/detail 条目。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
   };
 
   const addMutation = useMutation({

@@ -123,6 +123,7 @@ export default {
   'sops.replyAmended': '修订 SOP 并发新版本',
   'sops.replyAmendedPlaceholder': '修订后的 front-matter YAML（发布为 patch 新版本）',
   'sops.replyAnswered': '直接答复（SOP 不变）',
+  'sops.replyAmendmentRequired': '选了「修订 SOP」就必须填修订内容：front-matter 或正文至少填一项，否则后端会以「缺少修订内容」拒绝',
   'sops.replyAwaitingAck': '待执行器确认',
   'sops.replyBodyPlaceholder': '修订后的正文 Markdown（与 front-matter 至少提供其一，发布为 patch 新版本）',
   'sops.replyFailed': '答复提交失败',
