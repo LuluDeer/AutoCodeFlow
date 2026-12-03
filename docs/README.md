@@ -116,6 +116,7 @@
 | [audit/dev-proxy-origin-fix-2026-12-03.md](audit/dev-proxy-origin-fix-2026-12-03.md) | **dev 代理 Origin 改写 / 本地 CORS 漂移修复（2026-12-03）**：默认配置下浏览器登录 POST 403 的根因与修复实测 |
 | [audit/executor-abort-r6-task-27.md](audit/executor-abort-r6-task-27.md) | **执行器中断路径收口（R6 / task-27）**：`runProcess` 的 abort 闸、`startApp` 的 spawn 窗口与「登记表有、进程没起」不一致，含真实子进程反证与语义取舍 |
 | [audit/round8-real-pg-verification.md](audit/round8-real-pg-verification.md) | **真 PG 集成验证（R8 / task-34）**：三处批量写的语句数、并发 claim 的行锁语义、`DISTINCT ON` 与逐行实现的等价、PG 绑定参数上限 65536 的实测（独立 schema + 行触发器计数） |
+| [audit/round15-browser-acceptance.md](audit/round15-browser-acceptance.md) | **真浏览器级验收（R15 / task-59）**：补齐 Chromium 后真跑 `docs-screenshots`（26 张 1760×1100）与 `ux-walkthrough`（212 张 PNG + report.md）；**真机发现 P0**——`transition-duration` 未限定 `transition-property` 导致所有 antd 弹层被钉在 `inset:-8000px` |
 | [audit/round9-dependency-fanout-verification.md](audit/round9-dependency-fanout-verification.md) | **依赖扇出整函数真库验证（R9 / task-36）**：`triggerDependentTasks` 的 trigger 失败回滚 CAS / 可重试性 / 不上抛，菱形兄弟依赖的实际行为与残余风险，`dagRunId` 同批次优先的对照实测，`allDepIds` 1 万–40 万的耗时内存数据与「分批 + 可见 warn」治理 |
 | [ui-audit/FINAL.md](ui-audit/FINAL.md) | **全中台 UI 审计 · 收口报告（2026-12-01）**：最终验收数字（296/296 浏览器审计行、前端单测、tsc、i18n、体量棘轮）与未达标项 |
 | [ui-audit/summary.md](ui-audit/summary.md) | 全中台 UI 审计 · 浏览器审计摘要（37 页 × 4 视口 × 2 主题 = 296 次访问；逐判定项失败行计数与明细） |
