@@ -17,7 +17,6 @@ import {
   registerRunningExecutionIdsProvider,
   registerDeadLetterCountProvider,
 } from '../scheduler';
-import { loadManifest, mergeTaskWithManifest } from '../manifest';
 import {
   pushCallback,
   CallbackFailureReason,
@@ -108,11 +107,9 @@ import {
   normalizeRuntimeVersion,
 } from '../interpreters';
 import { DEFAULT_PYTHON_VERSION } from '../python-defaults';
-import { ZipSafetyError, safeExtractZip } from '../zip-safety';
 // R5b（部署模型评审 2026-10-23 §九 9.4-5b）：zip 包字节缓存——同 URL 的包
 // 第二次执行零下载（审查/解压照常每次执行，缓存只省下载）。downloadFile 由
 // pkg-cache 内部调用（未命中时逐字节沿用既有下载链）。
-import { downloadZipWithCache, purgePkgCacheEntry } from '../pkg-cache';
 // 桌面自包含改造（生产故障）：运行时工具链的**单一真值源**（见 toolchain.ts
 // 模块头注释）。任务执行侧此前各自硬编码裸命令名（`node.exe` / `python3`），
 // 与能力上报（runtime-detection.ts）是两套代码、两个真值源——于是"上报的"与
@@ -133,7 +130,7 @@ import { redactUrl } from '../redact-url';
 // 发现 2（P1）：同仓 git 缓存的 single-flight + fetch 新鲜度窗口（见 git-cache.ts）。
 // 发现 7（P2）：`repoDirName` 是 `.git_cache` 分片目录名的**唯一事实源**——本文件
 // 用它派生「活跃分片保护集」（listActiveGitCacheDirNames），清扫侧只比对不反推。
-import { createGitCache, repoDirName } from '../git-cache';
+import { repoDirName } from '../git-cache';
 // R8 · task-35（切片 1）：python 解释器 / venv / 依赖解析已整体搬到
 // `execute-interpreter.ts`（逐字搬迁，见该模块头注的边界说明）。这里只做
 // **原样 re-export**，既有调用方（各 spec、file-logger 的活跃保护集）的导入
@@ -169,6 +166,17 @@ export {
   venvPythonBin,
 };
 
+// R9 · task-37（切片 2）：代码来源获取（git 检出 → manifest 合并 → zip 整包渠道）。
+// 该模块不 import 本文件（否则成环）；取消/日志/工作目录经 PrepareContext 传入。
+import { acquireCodeSource, type PrepareContext } from './execute-code-source';
+// R9 · task-37：**打标侧**（withExplicitFailureReason）抽到独立接缝——切片 2 也要给
+// 自抛错误打 package_fetch_failed 标签，而它不能反向 import 本文件。
+//
+// **读取侧**（asCallbackFailureReason / readExplicitFailureReason）刻意留在这里：
+// `scripts/check-failure-classifiers.mjs` 的 wrapper 接线判据按源码文本断言
+// 「null 让位」两个片段出现在本文件里（见该守卫的 node null/非白名单码让位）。
+import { withExplicitFailureReason } from './prepare-failure-tag';
+
 /**
  * E-26（DEEP_REVIEW 0ef3bbe）：cmd.exe 下的参数引号。
  *
@@ -189,27 +197,13 @@ export function quoteShellArgForPlatform(
   return /[\s"&^|<>()]/.test(arg) ? `"${arg}"` : arg;
 }
 
-// 发现 2（P1，executor-runtime.md 2026-12-01 第 3 节）：同仓 git 缓存的**准备**
-// 阶段（探针 + clone/加深/刷新）已收敛到 git-cache.ts —— 那里实现按 cacheDir 的
-// single-flight（同仓并发只跑一轮，其余等待者复用同一结果/错误）与 fetch 结果的
-// 短窗口新鲜度（TTL 内同 revision 跳过 fetch）。本文件只做装配：把 workDir 现值与
-// 取消错误工厂注入进去。git 子进程实现留在 git-cache.ts 里，也避免本路由继续膨胀。
-// 装配点用惰性取值（() => config.workDir），/config/reload 改 workDir 后立刻生效。
-const gitCache = createGitCache({
-  workDir: () => config.workDir,
-  cancelledError: (dest) => new ExecutionCancelledError(dest),
-});
-
-/**
- * Clone/fetch/checkout the specified ref to dest directory.
- * `signal` lets the execution kill endpoint abort a prepare-phase checkout: the
- * in-flight git process tree is hard-killed and the queued job chain rejects
- * with ExecutionCancelledError.
- *
- * 同仓 N 并发 ⇒ 只跑 1 次 probe + fetch（其余复用飞行结果）；每个执行仍各自
- * checkout 到自己的 dest（不共享工作区）。详见 git-cache.ts 头注。
- */
-export const gitCheckoutTo = gitCache.gitCheckoutTo;
+// 发现 2（P1，executor-runtime.md 2026-12-01 第 3 节）：同仓 git 缓存的装配点
+// （createGitCache + gitCheckoutTo）已随 R9 · task-37 的切片 2 搬到
+// `execute-code-source.ts`——git 检出现在是那里的一部分，装配留在本文件会让
+// 两个模块各持一份 cache 实例（single-flight 立刻失效：同仓并发会各自 clone）。
+//
+// 原样 re-export：既有调用方（各 spec）的导入路径零变化，与 R8 切片 1 的纪律一致。
+export { gitCheckoutTo } from './execute-code-source';
 
 const taskInstallQueues = new Map<string, Promise<unknown>>();
 
@@ -1058,6 +1052,12 @@ function asCallbackFailureReason(code: unknown): CallbackFailureReason | null {
   return parsed.success ? (parsed.data as CallbackFailureReason) : null;
 }
 
+function readExplicitFailureReason(err: unknown): CallbackFailureReason | null {
+  return asCallbackFailureReason(
+    (err as { executorFailureReason?: unknown } | null)?.executorFailureReason,
+  );
+}
+
 export function prepareFailureReason(
   message: string,
   explicitReason?: unknown,
@@ -1067,24 +1067,6 @@ export function prepareFailureReason(
   return asCallbackFailureReason(classify([message], 'executor'));
 }
 
-/** 给已知产品错误打上稳定的结构化归因；不改文案，也不碰生成物规则。 */
-function withExplicitFailureReason<E extends Error>(
-  error: E,
-  reason: CallbackFailureReason,
-): E & { readonly executorFailureReason: CallbackFailureReason } {
-  Object.defineProperty(error, 'executorFailureReason', {
-    value: reason,
-    enumerable: false,
-    configurable: true,
-  });
-  return error as E & { readonly executorFailureReason: CallbackFailureReason };
-}
-
-function readExplicitFailureReason(err: unknown): CallbackFailureReason | null {
-  return asCallbackFailureReason(
-    (err as { executorFailureReason?: unknown } | null)?.executorFailureReason,
-  );
-}
 
 /**
  * P2（双端一致性）：运行期失败回调的 failureReason 附件——分类命中才携带，
@@ -1168,8 +1150,6 @@ const HOST_PYTHON_MISSING_DIAGNOSTIC =
   '真正的解释器（该 stub 以文件形式存在，但一执行就失败）；请从 python.org 安装 Python 3.8+，' +
   '或声明 runtimeVersion 让执行器用 uv 获取解释器';
 
-/** zip 整包下载预算（与 python 侧 ZIP_DOWNLOAD_TIMEOUT_SECONDS 对齐）。 */
-const ZIP_DOWNLOAD_TIMEOUT_MS = 120_000;
 
 
 
@@ -1313,196 +1293,28 @@ async function prepareExecution(
     appendLog(executionId, message);
   };
 
-  // --- Git version binding: if task specifies gitRepo, clone/checkout to work dir ---
-  // R2-1/P1b·A4：与 accept 段**同一份别名规则**（readTaskAlias）——两条路径
-  // 若各写一份，改一处忘另一处就是新的漂移面。
-  const gitRepo = readTaskAlias(
-    body.task as Record<string, unknown>,
-    'gitRepo',
-    'git_repo',
-  ) as string | undefined;
-  const gitCommit = readTaskAlias(
-    body.task as Record<string, unknown>,
-    'gitCommit',
-    'git_commit',
-  ) as string | undefined;
-  const gitBranch = (readTaskAlias(
-    body.task as Record<string, unknown>,
-    'gitBranch',
-    'git_branch',
-  ) ?? 'main') as string;
-  if (gitRepo) {
-    const ref = gitCommit || gitBranch;
-    logPrepare(`Checking out ${redactUrl(gitRepo)}@${ref} to ${workDir}`);
-    try {
-      await gitCheckoutTo(gitRepo, ref, workDir, signal);
-    } catch (err) {
-      if (err instanceof ExecutionCancelledError || entry.aborted) throw err;
-      const message = err instanceof Error ? err.message : 'Git 检出失败';
-      logPrepare(`Git checkout failed: ${message}`);
-      throw new Error(message);
-    }
-  }
-  checkAbort();
-
-  // Load manifest.yaml and merge with task (task fields take priority).
+  // R9 · task-37（切片 2）：代码来源获取（git 检出 → manifest 合并 → zip 整包
+  // 渠道）已整体搬到 `execute-code-source.ts`。R8 的切面报告把这块列为候选但
+  // 放弃，理由是它需要透传 entry/workDir/logPrepare/checkAbort 四样东西，逐个
+  // 当位置参数就是参数隧道。本轮先用一个**窄上下文对象**替代隧道（所有权、
+  // 生命周期与字段准入标准见该模块 PrepareContext 的注释），再搬。
   //
-  // 位置纪律（与 executor-python 的 load_manifest 逐字对齐）：**git clone 之后、
-  // zip 解压之前**。
+  // 构造点在这里且只在这里：ctx 的全部字段在本行之前都已有值，没有「先建空
+  // 对象再逐字段补」的写法——那会让「谁负责填」失去唯一答案。ctx 只活到
+  // acquireCodeSource 返回为止，不进任何 Map、不被闭包捕获、不跨执行复用。
   //
-  //   * 放在 git 之后 —— manifest 是仓库自己声明的入口，git 渠道必须读得到；
-  //   * 放在 zip 解压**之前** —— 此刻 workDir 还是空的，于是 zip 渠道读不到
-  //     任何 manifest，包内自带的 manifest.yaml 无法把"包内数据"提权成
-  //     "任务配置"（劫持 entrypoint / runtime / requirements / timeout）。
-  //
-  // 这正是 python 侧 `execute.py` 的次序：git checkout(2686) → load_manifest(2691)
-  // → zip 解压(2810)。此前 node 把 loadManifest 放在解压**之后**（原 1307 行），
-  // 于是上传者只要在包里塞一份 manifest.yaml 就能改掉任务的 entrypoint——
-  // 而 admin 在 upload 时就已按 manifest 注册过任务并把 entrypoint 写进了派发
-  // 载荷，执行器再读一次包内的纯属冗余，且是 zip 渠道独有的攻击面。
-  // CONTRACT §3.3 要求两侧"全对等"，此处即对等修复。
-  const manifest = loadManifest(workDir);
-  const task = mergeTaskWithManifest(body.task as Record<string, unknown>, manifest);
-
-  // ---------------------------------------------------------------------
-  // WS5（python_task_upload_and_multiversion, CONTRACT.md §3.3-1 / D3）：
-  // zip 整包渠道。
-  //
-  // 触发条件必须尊重文档化优先级 **git > glue > application_zip**，否则会
-  // 踩中存量数据的兼容红线 §4.4：历史行可以同时带 `gitRepo` 与
-  // `applicationId`（后者当年只是一个弱引用，**不**表示"代码来自上传的
-  // 包"）。若简单地按 `applicationId` 触发，就会先 git clone 再用 zip 内容
-  // 覆盖同一个目录，还叠加包内 requirements —— 既静默改变了存量任务的结果，
-  // 也是"包内容覆盖已克隆源码"的安全意外。
-  //
-  //   1. `codeSource === 'application_zip'` —— 写面校验过的**显式信号**；
-  //   2. 无 `codeSource` 但 `applicationId` + **`packageUrl` 同时存在** ——
-  //      历史行/迁移置 NULL 的歧义场景。这里刻意改看 `packageUrl` 这个
-  //      **admin 生产出来的正向信号**（admin 只为它认定的 zip 任务附
-  //      packageUrl），而不是继续依赖 applicationId 这个歧义列：admin 不当作
-  //      zip 任务的行自然没有 packageUrl，于是原样落回既有行为。
-  //
-  // 位置纪律：本区块必须保持在上方 `loadManifest` **之后**（即 manifest 读取
-  // 发生在 zip 下载/解压**之前**）。manifest 从 workDir 读取，而走到这里时
-  // zip 渠道的 workDir 仍为空，包内自带的 manifest.yaml 因此永远不会被合并——
-  // 否则它就能劫持 entrypoint/runtime/requirements（把"包内数据"提权成"任务
-  // 配置"），那是 zip 渠道独有的攻击面（P0-3，与 executor-python 同序）。
-  // 调整本区块位置时，切勿把它挪回 loadManifest 之前。
-  // ---------------------------------------------------------------------
-  const taskRec = body.task as Record<string, unknown>;
-  const applicationId = (taskRec.applicationId as string | undefined) || (taskRec.application_id as string | undefined);
-  const packageUrl = (taskRec.packageUrl as string | undefined) || (taskRec.package_url as string | undefined);
-
-  // R75：渠道判定走**唯一事实源**（`task-channel.isZipChannelEnabled`，与 python
-  // `_zip_channel_enabled` 逐条对齐）；此前这里的内联写法虽等价，但 accept 闸用的是
-  // 另一套谓词 ⇒ 两期结论分叉。
-  const { enabled: isZipChannel, precedenceOverride } = isZipChannelEnabled(taskRec);
-  if (precedenceOverride) {
-    // 写面互斥（CONTRACT.md §2.1）保证不可达；真出现了就按文档优先级让位，
-    // 并留下 ERROR 级日志——静默按其中一个跑才是真正危险的。
-    logger.error(
-      `Task ${taskName} declares codeSource=${String(taskRec.codeSource || taskRec.code_source)}/applicationId=${String(applicationId)} ` +
-        `together with ${precedenceOverride} — applying the documented precedence ` +
-        'git > glue > application_zip and ignoring the zip channel',
-    );
-  }
-
-  let packageRequirements: string[] = [];
-  if (isZipChannel) {
-    if (!packageUrl) {
-      // 绝不静默跑一个空工作目录（那会把"配置缺失"伪装成"脚本报错"）。
-      // 只有**确实是** zip 任务（codeSource 显式声明）才会走到这里：歧义分支
-      // 本就要求 packageUrl 存在，所以存量 git+applicationId 行不受影响。
-      throw withExplicitFailureReason(
-        new Error(
-          `application_zip 任务的派发载荷中没有 packageUrl `
-            + `（中台必须附带已解析的 applications.packageUrl）；`
-            + `applicationId=${String(applicationId)}`,
-        ),
-        'package_fetch_failed',
-      );
-    }
-    const zipPath = path.join(workDir, 'package.zip');
-    // 2026-10-30：把 admin 下发的 packageUrl 同源改写成本执行器自己配置的
-    // admin 地址（见 admin-api-url.ts::rewritePackageUrlToAdminBase 头注）。
-    // 局域网执行器因此直连中台，不再绕公网域名 + frp 隧道下包；跨网执行器的
-    // ADMIN_API_URL 本就是公网域名，改写是恒等操作。
-    const effectivePackageUrl = rewritePackageUrlToAdminBase(packageUrl, config);
-    if (effectivePackageUrl !== packageUrl) {
-      logPrepare(
-        `Package URL rewritten to local admin base: ${redactUrl(packageUrl)} -> ${redactUrl(effectivePackageUrl)}`,
-      );
-    }
-    logPrepare(`Fetching package from ${redactUrl(effectivePackageUrl)} (local byte cache enabled)`);
-    try {
-      // 复用既有下载链：SSRF 闸（fail-closed）+ Bearer 首跳 + 跨跳剥离 +
-      // 绝对超时 + 体积上限。size cap 与 python 侧 200MB 对齐。
-      // NETOPT-E P3-2: 透传 abort signal——停机/杀端点时 stalled 的包下载
-      // 立即断连，prepare 槽位即刻释放（否则要等 ZIP_DOWNLOAD_TIMEOUT_MS
-      // 自身超时，跨过停机 5s 硬杀窗口）。
-      //
-      // R5b（部署模型评审 §九 9.4-5b）：外层换成带字节缓存的取件入口。
-      // 未命中路径对 downloadFile 的调用参数与无缓存时代**逐字节一致**
-      // （上述 SSRF/Bearer/超时/体积/abort 语义全保留）；命中路径零网络
-      // 往返。缓存侧一切故障 fail-open 回网络，绝不 fail 任务。
-      const fetched = await downloadZipWithCache(effectivePackageUrl, zipPath, {
-        timeoutMs: ZIP_DOWNLOAD_TIMEOUT_MS,
-        maxBytes: config.packageDownloadMaxBytes,
-        signal: entry.abortController.signal,
-      });
-      // 2026-10-31：把**取件来源**写进执行日志。此前只有容器 stdout 里的
-      // `[pkg-cache] hit`，执行日志恒为上面那行取件提示，命中缓存在中台完全
-      // 不可见——被反复误读成"每次执行都重新下载"（用户原始反馈即由此而来）。
-      // 只增一行，不改变任何下载/安全语义。
-      if (fetched.source === 'cache') {
-        logPrepare('Package served from local byte cache (zero network round-trip)');
-      } else if (fetched.source === 'cache-disabled') {
-        logPrepare('Local byte cache disabled (PKG_CACHE_MAX_BYTES=0) — downloaded from network');
-      } else {
-        logPrepare('Package downloaded from network and stored in local byte cache');
-      }
-    } catch (err) {
-      if (err instanceof ExecutionCancelledError || entry.aborted) throw err;
-      throw new Error(
-        `压缩包下载失败：${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    checkAbort();
-
-    // zip-guard 炸弹审查 + zip-slip/绝对路径/符号链接拒绝，逐条目断言落盘
-    // 目标仍在 workDir 之内。失败会自行清理本次写出的内容。
-    //
-    // 红线（评审 §六 4）：**缓存命中路径也每次执行照常执行本审查**——缓存
-    // 只省下载，不做任何安全决策。审查拒绝时顺带清除缓存条目（首次下载的
-    // 恶意包与缓存条目被事后替换两种来源一并覆盖），否则坏字节会被反复
-    // 命中、反复在这里失败。
-    logPrepare('Extracting package (zip-safety vetting enabled)');
-    try {
-      safeExtractZip(zipPath, workDir, { removeArchive: true });
-    } catch (err) {
-      if (err instanceof ZipSafetyError) {
-        // 2026-10-31：purge 必须用**缓存实际键控的那个 URL**。
-        // 缓存条目由 `downloadZipWithCache(effectivePackageUrl, …)` 写入并被
-        // 命中（键 = sha256(effectivePackageUrl)），此处曾传改写前的
-        // `packageUrl`：一旦发生同源改写（API_BASE_URL 是公网域名、执行器
-        // ADMIN_API_URL 指向局域网中台），两者 sha256 不同 → purge 清的是一个
-        // **从不存在的条目**，真正的坏字节原地保留，下次执行继续命中、继续被
-        // 拒、继续失败。跨网执行器（改写为恒等）两条 URL 相同，故该缺陷只在
-        // 局域网执行器上显现——也正是它最不容易被回归测到的形态（既有 spec 的
-        // mock config 未触发改写）。
-        purgePkgCacheEntry(effectivePackageUrl);
-        throw new Error(`压缩包不安全或不合法：${err.message}`);
-      }
-      throw err;
-    }
-    checkAbort();
-
-    // D4/AC-04a/b：包内 requirements.txt ∪ 任务级 requirements（任务级同名覆盖）。
-    packageRequirements = readPackageRequirements(workDir);
-    if (packageRequirements.length > 0) {
-      logPrepare(`Package declares ${packageRequirements.length} requirement(s)`);
-    }
-  }
+  // 返回值语义（与搬迁前逐字一致）：`task` 是 manifest 合并后的任务（任务字段
+  // 优先）；`packageRequirements` 只在 zip 渠道非空，由下方 D4 合并步骤消费。
+  const ctx: PrepareContext = {
+    task: body.task as Record<string, unknown>,
+    workDir,
+    taskName,
+    logPrepare,
+    signal,
+    isAborted: () => entry.aborted,
+    checkAbort,
+  };
+  const { task, packageRequirements } = await acquireCodeSource(ctx);
 
   const runtime = (task.runtime as string) || 'node';
   const entrypoint = (task.entrypoint as string) || 'index.js';
