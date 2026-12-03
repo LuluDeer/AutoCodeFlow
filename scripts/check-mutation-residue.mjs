@@ -82,6 +82,11 @@ import { fileURLToPath } from "node:url";
 import { expectExit, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
+import {
+  stripCommentsAndStrings,
+  stripCommentsKeepStrings,
+} from "./lib/agent-coverage.mjs";
+import { stripStringsKeepComments } from "./lib/strip-comments.mjs";
 
 printCoverageBanner(import.meta.url, "push");
 
@@ -281,9 +286,49 @@ export function collectAddedLines(gitRoot, tracked, untracked) {
   return map;
 }
 
-/** 单行判定：先看豁免标记，再逐个标记。返回 `{ status, hits, exemptReason }`。 */
+/**
+ * 判据的**代码面**：剥掉注释与字符串后的同一行。
+ *
+ * 五个「代码形态」标记（`if-constant` / `null-as` / `zero-to-null` /
+ * `derived-to-constant` / `comparison-flip`）描述的是**语法形态**，只能出现在代码里。
+ * 旧实现在**原始行**上跑它们，于是**文档与字符串**全被当成变异体——实测真仓库里
+ * 有 117 行生产代码只要被编辑（哪怕只改一个标点）就会红，且报错文案是
+ * 「反证做的记号没清」，与事实相反。典型两例：
+ *
+ * ```ts
+ * /** 失败 ⇒ `{ value: null, degraded: true }` *\/     ← derived-to-constant 假红
+ *  * ② **`truncated = returned < total`**；              ← comparison-flip 假红
+ * ```
+ *
+ * 抹掉后：字符串里的例子、JSDoc 里的公式都不再命中；真代码形态（`truncated: false,`）
+ * 一字不差地保留 —— 判据的**检出范围没有变**，变的是「在哪儿找」。
+ */
+const CODE_MARKER_IDS = new Set([
+  "if-constant",
+  "null-as",
+  "zero-to-null",
+  "derived-to-constant",
+  "comparison-flip",
+]);
+
+/**
+ * 单行判定：先看豁免标记，再逐个标记。返回 `{ status, hits, exemptReason }`。
+ *
+ * ## 两处「载体」修正（R6）
+ *
+ * ① **豁免标记只在注释里生效**。旧实现在原始行上匹配 `mutation-residue-ok:`，
+ *    于是一行**普通字符串**（错误文案里恰好写了这个词）就能把下一行的真变异体
+ *    豁免掉 —— 实测：`const note = "mutation-residue-ok: 这是一段普通错误文案";`
+ *    让 `const total = null as number | null;` 判成 exempt（假绿）。
+ *    现在豁免在 `stripStringsKeepComments(text)` 上匹配：字符串被抹成空格，
+ *    注释原样保留 ⇒ 真注释豁免照旧生效，字符串伪装不再生效。
+ *
+ * ② **代码形态标记只看代码面**（见 {@link CODE_MARKER_IDS} 上方说明）。
+ *    `mutation-word` **保持扫原文**：它抓的本来就是「注释/字符串里的残留记号」，
+ *    换成代码面就自废武功。
+ */
 export function judgeLine(text, { allowMarkers }) {
-  const exempt = EXEMPT_RE.exec(text);
+  const exempt = EXEMPT_RE.exec(stripStringsKeepComments(text));
   if (exempt) {
     const reason = (exempt[1] ?? "").trim();
     if ([...reason].length >= MIN_EXEMPT_REASON) {
@@ -301,9 +346,11 @@ export function judgeLine(text, { allowMarkers }) {
     };
   }
   if (!allowMarkers) return { status: "clean", hits: [], exemptReason: null };
+  const codeFace = stripCommentsAndStrings(text);
   const hits = [];
   for (const marker of MARKERS) {
-    if (marker.re.test(text)) hits.push({ id: marker.id, why: marker.why });
+    const haystack = CODE_MARKER_IDS.has(marker.id) ? codeFace : text;
+    if (marker.re.test(haystack)) hits.push({ id: marker.id, why: marker.why });
   }
   return { status: hits.length > 0 ? "red" : "clean", hits, exemptReason: null };
 }
@@ -763,6 +810,58 @@ function runSelftest() {
     } finally {
       plain.cleanup();
     }
+  });
+
+  // ⑫【R6·假红】文档/字符串里的「代码形态」不是变异体。真仓库实测 117 行生产代码
+  //   属于这个形态：只要被编辑（哪怕只改标点）就会红，而报错文案说的是「反证做的
+  //   记号没清」——与事实相反。抹掉注释/字符串后这些行必须干净。
+  push("⑫【R6·假红】JSDoc/字符串里的代码形态示例 ⇒ exit 0（文档不是变异体）", () => {
+    withRepo(
+      (repo) =>
+        repo.write(
+          "apps/fixture/src/panel.service.ts",
+          [
+            "export const load = () => 1;",
+            "/** 失败 ⇒ `{ value: null, degraded: true }`（文档里的例子） */",
+            " * ② **`truncated = returned < total`**；",
+            "const hint = \"if (false) 会短路整段\";",
+            "",
+          ].join("\n"),
+        ),
+      (repo) => {
+        expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+          code: 0,
+          contains: ["未命中高危标记"],
+          absent: ["derived-to-constant", "comparison-flip", "if-constant", "变异体残留："],
+          label: "文档形态不判红",
+        });
+      },
+    );
+  });
+
+  // ⑬【R6·假绿】字符串里的 `mutation-residue-ok:` 不能豁免真变异体。
+  //    旧实现在原始行上匹配豁免 ⇒ 一行普通错误文案就能把下一行的真变异体放过去。
+  push("⑬【R6·假绿】字符串里的豁免标记不算豁免 ⇒ 真变异体仍然 exit 1", () => {
+    withRepo(
+      (repo) =>
+        repo.write(
+          "apps/fixture/src/panel.service.ts",
+          [
+            "export const load = () => 1;",
+            // 同一行：字符串里的「豁免」+ 真变异体（豁免必须写在注释里才算数）
+            'const total = null as number | null; const note = "mutation-residue-ok: 普通错误文案";',
+            "",
+          ].join("\n"),
+        ),
+      (repo) => {
+        expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+          code: 1,
+          contains: ["panel.service.ts", "[null-as]"],
+          absent: ["已豁免"],
+          label: "字符串豁免不生效",
+        });
+      },
+    );
   });
 
   return reportCases(cases, { title: "check-mutation-residue selftest" }) === 0 ? 0 : 1;

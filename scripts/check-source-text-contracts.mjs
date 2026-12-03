@@ -85,7 +85,10 @@ import { fileURLToPath } from "node:url";
 // **连判据都跑不起来**（不是「报告里少一条」）。CI 上 `scripts/lib/` 必定存在，
 // 但本地单文件拷贝/裁剪目录时会踩。下面这条断言把它变成**可读的失败**而不是栈。
 import { expectExit, makeFixtureRepo, runGuard } from "./lib/guard-selftest.mjs";
-import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import {
+  printCoverageBanner,
+  stripCommentsKeepStrings,
+} from "./lib/agent-coverage.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名
@@ -384,11 +387,19 @@ export function looksLikeImplementationRead(lines, idx) {
   // 多行正向：只在调用未在本行闭合时，把后续行纳入同一窗口（A9-①）
   const multiline = !closesOnSameLine(lines[idx] ?? "");
   const forwardEnd = multiline ? Math.min(lines.length, idx + 1 + LOOKAHEAD) : idx + 1;
-  const window = lines
-    .slice(Math.max(0, idx - LOOKBACK), forwardEnd)
-    .join("\n");
-  // 明确排除：读 json / 日志 / 产出目录
-  if (/readFileSync\([^)]*\.json/i.test(lines[idx] ?? "")) return false;
+  // ⚠️ R6：窗口必须在**剥掉注释**的文本上拼。旧实现直接拼原始行，于是
+  // 「注释里引用了一句别的 spec 的读法」会把一次**只读 json** 的调用判成
+  // 「读了实现源码」：
+  //   // 与 readFileSync(join(__dirname, "executor.service.ts")) 同形的夹具
+  //   const raw = readFileSync(join(__dirname, "fixtures/payload.json"), "utf8");
+  // 实测：加那行注释 ⇒ true（假红）；删掉那行注释 ⇒ false。也就是说判据④ 的
+  // 棘轮结果**由注释决定**——这正是 Round 2 `check-migration-symmetry` 的同一形态。
+  // 只剥注释、**保留字符串**：这里的证据（`.ts"` / `.json`）本身就是字符串字面量。
+  const window = stripCommentsKeepStrings(
+    lines.slice(Math.max(0, idx - LOOKBACK), forwardEnd).join("\n"),
+  );
+  // 明确排除：读 json / 日志 / 产出目录（同样在剥注释的面上判）
+  if (/readFileSync\([^)]*\.json/i.test(stripCommentsKeepStrings(lines[idx] ?? ""))) return false;
   const implLiteral = /\.(ts|tsx|css|py)['"]/.test(window);
   const hasMigration = /MIGRATION|\.sql['"]/.test(window);
   const hasSrcRoot =
@@ -597,11 +608,19 @@ export function analyzeReadLines(text) {
   const literals = new Set();
   const tempProducts = new Set();
   const thirdParty = new Set();
-  for (const line of src.split("\n")) {
+  const rawLines = src.split("\n");
+  // R6：选行与抽字面量都必须在**剥掉注释**的同一行上做。
+  // 旧实现用 `line.includes("read(")` 选行、在原始行上抽引号字面量，四种形态全错：
+  //   · 行尾注释 `// 与 "impl.ts" 同形`         ⇒ 抽出 impl.ts（假红：反向核报未登记）
+  //   · 纯注释行 `// 旧写法：readFileSync(...)` ⇒ 整行被选中并抽出实现文件名
+  //   · `spread("impl.ts")`                     ⇒ `read(` 是子串，误命中
+  //   · `` readFileSync(`${dir}/impl.ts`) ``    ⇒ 抽出 `${dir}/impl.ts`，永远配不上
+  // 保留字符串（抽的就是字符串字面量），只抹注释；等长替换 ⇒ 行号不漂。
+  const codeLines = stripCommentsKeepStrings(src).split("\n");
+  for (let lineNo = 0; lineNo < rawLines.length; lineNo += 1) {
+    const line = codeLines[lineNo] ?? "";
     if (
-      !line.includes("read(") &&
-      !line.includes("readFileSync(") &&
-      !line.includes("readFile(")
+      !/\bread(?:File|FileSync)?\s*\(/.test(line)
     ) {
       continue;
     }
@@ -2205,6 +2224,43 @@ function selftest() {
   ok("⑰ 启发式：__dirname + .ts 字面量算读实现源码", () => {
     const lines = ['const src = readFileSync(path.join(__dirname, "auth.ts"), "utf-8");'];
     assert(looksLikeImplementationRead(lines, 0) === true, "读 auth.ts 应算实现源码");
+  });
+  // ── R6：注释/字符串冒充代码（与 Round 2 的 check-migration-symmetry 同族）──
+  //
+  // ⑰b 假红：注释里引用别的 spec 的读法，把一次**只读 json** 的调用判成读实现源码。
+  //     实测修复前 true / 修复后 false —— 判据④ 的棘轮结果不该由注释决定。
+  ok("⑰b 注释里的 `readFileSync(…impl.ts)` 不算读实现源码（多行 json 读）", () => {
+    const lines = [
+      '// 与 readFileSync(join(__dirname, "executor.service.ts")) 同形的夹具说明',
+      "const raw = readFileSync(",
+      '  join(__dirname, "fixtures/payload.json"),',
+      '  "utf8",',
+      ");",
+    ];
+    assert(
+      looksLikeImplementationRead(lines, 1) === false,
+      "注释里的实现文件名不该把 json 读判成实现源码",
+    );
+  });
+
+  // ⑰c 假红：`spread("x.ts")` 里 `read(` 是**子串**，旧实现按 includes 选行。
+  //     同一条也覆盖「注释行被整行选中并抽出实现文件名」。
+  ok("⑰c `spread(...)` 子串 / 注释行都不进读取面（判据⑥⑧ 反向核）", () => {
+    const src = [
+      'const a = readFileSync(join(__dirname, "impl.ts"), "utf8");',
+      'const b = spread("notaread.ts");',
+      '// 旧写法：readFileSync(join(__dirname, "ghost.ts"))',
+    ].join("\n");
+    const lits = [...analyzeReadLines(src).literals];
+    assert(lits.includes("impl.ts"), `真读的 impl.ts 必须在面内，实得 ${JSON.stringify(lits)}`);
+    assert(
+      !lits.includes("notaread.ts"),
+      `spread(...) 不是读调用，不该抽字面量，实得 ${JSON.stringify(lits)}`,
+    );
+    assert(
+      !lits.includes("ghost.ts"),
+      `注释里的路径不该进读取面，实得 ${JSON.stringify(lits)}`,
+    );
   });
 
   // ── A9-①：多行**正向**写法（2026-11-04 补的盲区）──────────────────

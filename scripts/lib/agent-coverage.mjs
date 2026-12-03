@@ -366,6 +366,96 @@ export function stripCommentsKeepStrings(src) {
 }
 
 /**
+ * 只抹掉**注释**、保留字符串 —— **按语言选注释语法**的版本（R6）。
+ *
+ * ## 为什么不能直接用 {@link stripCommentsKeepStrings}
+ *
+ * 那个函数只认 JS/TS 的 `//` 与块注释。用在 Python 上会出两种事故，实测都发生过：
+ *   · Python 的 `#` 注释根本没被抹掉 ⇒ 注释里的旧值照样被锚点抽到（等于没修）；
+ *   · 注释里的英文撇号（don't / isn't）被当成字符串起点 ⇒ 从那里一路吞到
+ *     下一个撇号，中间的**真实声明**被当成字符串内容而「消失」——
+ *     `apps/executor-python/config.py` 的 `PROTOCOL_VERSION = 9` 就这么被吞掉过，
+ *     守卫报「抽不到锚点」（假红，且指错了方向）。
+ *
+ * ## 语义
+ *
+ * - `.py` / `.pyi`：`#` 到行尾是注释；三引号字符串按**字符串**处理
+ *   （Python 里 docstring 是字符串不是注释；保留它是保守方向——宁可多抽到，
+ *   也不要把真实声明当成注释抹掉）；
+ * - 其余（`.ts`/`.tsx`/`.js`/`.mjs`/`.cjs`/未知）：与 {@link stripCommentsKeepStrings} 同款。
+ *
+ * 两种分支都是**等长替换**（换行保留），调用方按偏移取行号不会漂。
+ *
+ * @param {string} src 源码全文
+ * @param {string} [file] 文件名（用来判语言；只认扩展名）
+ */
+export function stripCommentsKeepStringsFor(src, file = "") {
+  const ext = String(file).toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? "";
+  if (ext !== ".py" && ext !== ".pyi") {
+    return stripCommentsKeepStrings(src);
+  }
+  const s = String(src ?? "");
+  const n = s.length;
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const c = s[i];
+    // `#` 行注释（Python 没有块注释）
+    if (c === "#") {
+      while (i < n && s[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    // 三引号字符串：整段原样保留（docstring 是字符串，不是注释）
+    if ((c === '"' || c === "'") && s[i + 1] === c && s[i + 2] === c) {
+      const q3 = c + c + c;
+      out += q3;
+      i += 3;
+      while (i < n) {
+        if (s[i] === "\\") {
+          out += s[i] + (s[i + 1] ?? "");
+          i += 2;
+          continue;
+        }
+        if (s[i] === q3[0] && s[i + 1] === q3[0] && s[i + 2] === q3[0]) {
+          out += q3;
+          i += 3;
+          break;
+        }
+        out += s[i];
+        i += 1;
+      }
+      continue;
+    }
+    // 普通字符串：原样保留（含转义）
+    if (c === '"' || c === "'") {
+      const q = c;
+      out += c;
+      i += 1;
+      while (i < n) {
+        if (s[i] === "\\") {
+          out += s[i] + (s[i + 1] ?? "");
+          i += 2;
+          continue;
+        }
+        out += s[i];
+        if (s[i] === q) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * 数一张**数据驱动用例表**的条目数（R168）。
  *
  * ## 为什么需要它（判据④ 的一等形态）

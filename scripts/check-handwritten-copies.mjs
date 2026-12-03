@@ -85,6 +85,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { compareEntry, renderExpired } from "./lib/ratchet-baseline.mjs";
+import { stripCommentsKeepStringsFor } from "./lib/agent-coverage.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 // R163：覆盖计数出口。**必须在任何 require/依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
@@ -548,7 +549,7 @@ export function check({ root = process.cwd() } = {}) {
         continue;
       }
 
-      // ② 范围界定
+      // ② 范围界定（在**原文**上定位：范围标记本身可能紧邻注释，抹掉就找不到了）
       const scoped = sliceByScope(text, target.scope);
       if (scoped.error) {
         row.note = "范围标记失效";
@@ -556,9 +557,26 @@ export function check({ root = process.cwd() } = {}) {
         continue;
       }
 
-      // ③ 抽取
+      // ③ 抽取 —— 在**剥掉注释、保留字符串**的同一段上跑锚点正则。
+      //
+      // 为什么必须剥注释（R6）：锚点抓的是「实现文件里的字面量」，而注释不是实现。
+      // 旧实现在原文上抽，两种方向都会错，且都实测复现过：
+      //   · 假红：真代码 `PROTOCOL_VERSION = 9`，块注释里留一句旧写法
+      //     `/* PROTOCOL_VERSION = 8 *\/` ⇒ 抽到 {8, 9} 两个值 ⇒ 「抽到互相冲突的值」
+      //     结构红，而真代码其实是对的；
+      //   · 假绿：真声明被删成 re-export，但注释里还留着 `PROTOCOL_VERSION = 9`
+      //     ⇒ 锚点照样命中且相等 ⇒ 「抽不到锚点」这条最重要的结构红永远不触发。
+      //
+      // 为什么**保留字符串**：这里的锚点值本身就是字符串字面量（`status: 'ready'`、
+      // `getEnvVar("ACF_X")`），连字符串一起抹会让所有 set/literal 锚点全部抽不到。
+      // `stripCommentsKeepStrings` 是等长替换 ⇒ `lineAt` 的行号不受影响。
+      const codeText = stripCommentsKeepStringsFor(text, target.file);
+      const scopedCode = codeText.slice(
+        scoped.offset,
+        scoped.offset + scoped.text.length,
+      );
       const re = new RegExp(target.pattern, "m");
-      const hits = execAll(re, scoped.text);
+      const hits = execAll(re, scopedCode);
       if (hits.length === 0) {
         row.note = "抽不到锚点";
         structure.push(
@@ -1105,6 +1123,55 @@ export function selftest() {
     {
       code: 1,
       contains: ["✖ 结构", "不完整", "缺 owner"],
+      absent: ["✔ 手抄常量一致"],
+    },
+  );
+
+  // ⑯ 注释里的**旧值**不算抽到的值（R6 假红）。真代码是 9，块注释里留一句旧写法
+  //    `/* PROTOCOL_VERSION = 8 */` ⇒ 旧实现在原文上抽，得到 {8, 9} 两个值，
+  //    判「抽到互相冲突的值」结构红——而真代码其实完全正确。
+  subprocess(
+    "⑯ 【R6·假红】块注释里的旧值不算冲突（真代码正确）→ 退出 0",
+    tree({
+      overrides: {
+        "apps/executor-node/src/config.ts":
+          "/*\nexport const PROTOCOL_VERSION = 8; // 旧写法，保留作参考\n*/\nexport const PROTOCOL_VERSION = 9;\n",
+      },
+    }),
+    { code: 0, contains: ["✔ 手抄常量一致", "3 条登记"], absent: ["互相冲突", "✖"] },
+  );
+
+  // ⑰ 注释里的**正确值**不能顶替被删掉的真实声明（R6 假绿）。真声明被删成 re-export，
+  //    只剩注释里那行 ⇒ 旧实现照样命中且相等 ⇒ 「抽不到锚点」这条最重要的结构红
+  //    永远不触发。修复后必须红，并点名「抽不到锚点」。
+  subprocess(
+    "⑰ 【R6·假绿】只剩注释里的旧声明 ⇒ 必须红（抽不到锚点）",
+    tree({
+      overrides: {
+        "apps/executor-node/src/config.ts":
+          "/*\nexport const PROTOCOL_VERSION = 9;\n*/\nexport { PROTOCOL_VERSION } from \"@acf/protocol\";\n",
+      },
+    }),
+    {
+      code: 1,
+      contains: ["抽不到锚点", "apps/executor-node/src/config.ts"],
+      absent: ["✔ 手抄常量一致"],
+    },
+  );
+
+  // ⑱ Python 的 `#` 注释同样不算值（R6）。这条单独立案：`#` 与 JS 的 `//` 不是
+  //    同一套语法，只修 JS 侧的清洗器会让 .py 目标「看起来修了、其实没修」。
+  subprocess(
+    "⑱ 【R6·假绿】Python 的 `#` 注释里的旧声明 ⇒ 必须红（抽不到锚点）",
+    tree({
+      overrides: {
+        "apps/executor-python/config.py":
+          "# PROTOCOL_VERSION = 9  # 旧写法\nfrom config_shared import PROTOCOL_VERSION\n",
+      },
+    }),
+    {
+      code: 1,
+      contains: ["抽不到锚点", "apps/executor-python/config.py"],
       absent: ["✔ 手抄常量一致"],
     },
   );

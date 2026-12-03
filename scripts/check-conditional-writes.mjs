@@ -525,8 +525,14 @@ export function iterStringLiterals(src) {
 function analyzeSql(sql) {
   const upd = RAW_UPDATE_RE.exec(sql);
   if (!upd) return null;
-  const setIdx = sql.indexOf("SET", upd.index);
-  if (setIdx < 0) return null;
+  // ⚠️ `RAW_UPDATE_RE` 是 `/i`，但这里若用 `indexOf("SET")`（**大小写敏感**），
+  // 小写 SQL 就永远找不到 SET ⇒ `analyzeSql` 返回 null ⇒ 判据 C 对
+  // `update tasks set status = 'failed' where id = $1` **整体失明**（假绿）。
+  // 实测复现：大写 1 命中 / 小写 0 命中 —— 一条 SQL 的大小写不该决定它是否被审。
+  // 正则以 `SET\b` 结尾（`\b` 零宽），故最后一个匹配字符就是 SET 的尾字符，
+  // 位置可精确算出，不再二次搜索（也就不会误中列名里的 `set` 子串）。
+  const setIdx = upd.index + upd[0].length - 3;
+  if (setIdx < upd.index) return null;
   const afterSet = sql.slice(setIdx + 3);
   const stopRe = /\b(WHERE|RETURNING|FROM)\b/i;
   const stop = stopRe.exec(afterSet);
@@ -1271,6 +1277,27 @@ function selftest() {
     expectEq(findRawSqlWrites('logger.log("UPDATE tasks returned nothing");').length, 0, "命中数"));
   unit("注释里的 UPDATE … SET → 不算", () =>
     expectEq(findRawSqlWrites('// `UPDATE "tasks" SET "status" = 1 WHERE "id" = 2`').length, 0, "命中数"));
+  // R6：SQL 关键字大小写不该决定「是否被审」。旧实现用 `indexOf("SET")`（大小写敏感）
+  // 定位 SET 子句，而 `RAW_UPDATE_RE` 是 `/i` —— 小写 SQL 因此整体失明（假绿）。
+  // 这三条把「大小写无关」钉成契约：真写成小写的人不会被判据放过。
+  unit("裸 SQL 小写 `update … set …` 同样命中（SET 定位不区分大小写）", () =>
+    expectEq(
+      findRawSqlWrites('await q("update tasks set status = \'failed\' where id = $1");').length,
+      1,
+      "命中数",
+    ));
+  unit("裸 SQL 混合大小写 `Set` 同样命中", () =>
+    expectEq(
+      findRawSqlWrites('await q("UPDATE tasks Set status = \'failed\' WHERE id = $1");').length,
+      1,
+      "命中数",
+    ));
+  unit("小写 + 带状态谓词 → 仍放行（没有收紧判据）", () =>
+    expectEq(
+      findRawSqlWrites('await q("update tasks set status = $1 where id = $2 and status = $3");').length,
+      0,
+      "命中数",
+    ));
 
   const saveCases = [
     ["save(裸标识符) → 计入候选", "await this.repos.save(sop);", 1],

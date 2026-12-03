@@ -94,3 +94,186 @@ export function stripComments(src) {
   }
   return out;
 }
+
+
+/**
+ * 扫出源码里**字符串/模板字面量**所占的区间（`[start, end)`，含两侧引号）。
+ *
+ * ## 为什么需要它（而不是再写一份 `stripStrings`）
+ *
+ * 有些判据的**目标就在字符串里**——例如 `@Index("name", ["col"])` 的索引名与列名
+ * 必须逐字保留，把字符串整体抹空会让判据失明。真正要挡的是另一种形态：
+ *
+ * ```ts
+ * const DOC = '@Index("idx_ghost", ["a"]) 是旧写法';   // 字符串里的「假声明」
+ * ```
+ *
+ * 也就是说：判据的正则**起点**若落在某个字符串区间内，那次命中就是「数据冒充代码」，
+ * 应当丢弃；而正则内部捕获的引号字符串照常读取。所以这里只给区间，不替调用方做决定。
+ *
+ * 边界：`\` 转义按两字符跳过（`"\""` 不会提前闭合）；模板串的 `${…}` 整段算在区间内
+ * （模板里的表达式不属于「字符串数据」的语义，但对「起点是否在字符串里」这个判定而言，
+ * 把插值算进去是**保守**的：插值里真写了 `@Index(` 也是运行期拼字符串，不是声明）。
+ */
+export function stringLiteralRanges(src) {
+  const ranges = [];
+  const n = src.length;
+  let i = 0;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) {
+      // 注释先跳过（注释里的引号不是字符串起点）——与 stripComments 同一套状态机。
+      if (src[i + 1] === "/") {
+        while (i < n && src[i] !== "\n") i += 1;
+      } else {
+        i += 2;
+        while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i += 1;
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      const start = i;
+      i += 1;
+      while (i < n) {
+        const c = src[i];
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (c === quote) break;
+      }
+      ranges.push([start, i]);
+      continue;
+    }
+    i += 1;
+  }
+  return ranges;
+}
+
+/** `idx` 是否落在某个字符串字面量区间内（区间由 {@link stringLiteralRanges} 给出）。 */
+export function isInsideString(ranges, idx) {
+  for (const [start, end] of ranges) {
+    if (idx >= start && idx < end) return true;
+  }
+  return false;
+}
+
+/**
+ * 抹掉**字符串/模板字面量内部**的 SQL 行注释（`-- …` 到行尾），其余字节原样保留（等长）。
+ *
+ * ## 为什么需要它（与 Round 2 的 `check-migration-symmetry` 同族）
+ *
+ * 迁移把 DDL 写在模板串里，而模板串里可以合法地出现 **SQL 注释**：
+ *
+ * ```ts
+ * await q.query(`
+ *   -- 历史上这里有过 CREATE INDEX "idx_ghost" ON "t" ("a")
+ *   SELECT 1;
+ * `);
+ * ```
+ *
+ * 判据若直接对模板内容跑 `CREATE INDEX` 正则，就会把**注释里的历史说明**当成真实
+ * DDL 登记进「索引已存在」的集合——一条真正缺失的索引因此**假绿**（死声明通过）。
+ * 这正是「把数据/字符串当代码」的镜像形态：这里必须把字符串**当 SQL** 读，于是
+ * SQL 自己的注释语法必须被识别。
+ *
+ * 只处理 `--`：`/* *\/` 在模板串里同样可能，但迁移里没有先例，且块注释跨行会与
+ * 「等长替换」互相纠缠（跨行块注释里的换行必须保留）。判据只对 `--` 负责，写在这里
+ * 是为了让下一位读者知道边界在哪儿，而不是以为「注释都洗过了」。
+ */
+export function stripSqlLineComments(src) {
+  const ranges = stringLiteralRanges(src);
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  let inString = -1; // 当前所在区间的下标（-1 = 不在字符串里）
+  let rangeIdx = 0;
+  while (i < n) {
+    while (rangeIdx < ranges.length && i >= ranges[rangeIdx][1]) rangeIdx += 1;
+    inString =
+      rangeIdx < ranges.length && i >= ranges[rangeIdx][0] && i < ranges[rangeIdx][1]
+        ? rangeIdx
+        : -1;
+    // 只在字符串内部认 `--`：代码里的 `a--b` 是自减，绝不能当注释。
+    if (inString >= 0 && src[i] === "-" && src[i + 1] === "-") {
+      while (i < n && src[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    out += src[i];
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * 抹掉**字符串/模板字面量**、保留注释（等长替换，换行保留）。
+ *
+ * 与 {@link stripComments} 恰好互补：那个保留字符串、抹注释；这个保留注释、抹字符串。
+ * 用途是「判定某个记号是不是**注释里**写的」——最典型的是 `mutation-residue-ok:`
+ * 这类行内豁免：它必须写在注释里才算数。旧实现在**原始行**上匹配，于是
+ *
+ * ```ts
+ * const note = "mutation-residue-ok: 这是一段普通错误文案";
+ * const total = null as number | null;   // ← 真变异体，却被上面那行字符串「豁免」了
+ * ```
+ *
+ * 会**假绿**（实测复现）。抹掉字符串后，字符串里的记号变成空格，豁免不再成立。
+ */
+export function stripStringsKeepComments(src) {
+  const s = String(src ?? "");
+  const n = s.length;
+  let out = "";
+  let i = 0;
+  const blank = (ch) => (ch === "\n" ? "\n" : " ");
+  while (i < n) {
+    const c = s[i];
+    if (c === "/" && (s[i + 1] === "/" || s[i + 1] === "*")) {
+      // 注释整段原样带出（注释里出现引号不是字符串起点）。
+      if (s[i + 1] === "/") {
+        while (i < n && s[i] !== "\n") {
+          out += s[i];
+          i += 1;
+        }
+      } else {
+        out += "/*";
+        i += 2;
+        while (i < n && !(s[i] === "*" && s[i + 1] === "/")) {
+          out += s[i];
+          i += 1;
+        }
+        out += "*/";
+        i += 2;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      const quote = c;
+      out += " ";
+      i += 1;
+      while (i < n) {
+        if (s[i] === "\\") {
+          out += blank(s[i]) + blank(s[i + 1] ?? "");
+          i += 2;
+          continue;
+        }
+        if (s[i] === quote) {
+          out += " ";
+          i += 1;
+          break;
+        }
+        out += blank(s[i]);
+        i += 1;
+      }
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
