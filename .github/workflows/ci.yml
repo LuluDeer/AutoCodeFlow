@@ -2743,17 +2743,19 @@ jobs:
         run: npx playwright test --config playwright.telemetry.config.ts
         working-directory: apps/admin-web
 
-  # ── admin-web 浏览器验收（无后端，快）：R17 · task-66 ──────────────────
+  # ── admin-web 浏览器验收（无后端，快）：R17 · task-66 / R18 · task-72 ──
   # R15/R16 的 P0/P1（antd 弹层钉在 inset:-8000px、Tooltip 钉到 x=80331、1024
   # 宽表操作列遮三列）**全部**只在真浏览器里暴露，而同轮 JSDOM/单测全绿。
-  # 本 job 把「不需要后端」的那一层独立接线：只在 `page.route` 夹具下跑
-  # `ux-r16-browser-findings.spec.ts`（真构建产物 + 真 Chromium），不拉 admin-api/PG；
-  # 需要真后端的 docs-screenshots 与 browser-real 仍由既有权威 job 承担，不在这里重复起栈。
+  # 本 job 把「不需要后端」的那一层独立接线：`scripts/playwright.stub-suite.config.cjs`
+  # 一次 build+preview 跑 12 份无后端 spec（96 例：page.route 夹具 + 纯静态冒烟），
+  # 不拉 admin-api/PG；需要真后端的 authoritative/e2e-full 仍由既有权威 job 承担。
+  # R17 起家时只跑 ux-r16 一份；R18 把 11 份「其实不需要后端」的存量 spec 一并接入
+  # （另 2 份离线 spec 的断言已被页面改版打穿，仍留 manual 登记表待重写）。
   admin-web-browser-e2e:
     runs-on: ubuntu-24.04
-    # 超时依据（R15 实测）：冷装 Chromium 约 6 min（586MB，0.55MB/s）+ npm ci/build/
-    # spec（本机 6 例实测 17s）≈ 3 min；缓存命中后整 job <2 min。取 20 min 覆盖冷启动并留 2× 余量。
-    timeout-minutes: 20
+    # 超时依据：冷装 Chromium 约 6 min（586MB）+ npm ci ≈ 2 min + 一次 build/preview ≈ 2 min
+    # + 96 例（其中 dark-parity 52 例为截图/样式取证）在 2 vCPU 上实测口径的 2× 余量。
+    timeout-minutes: 35
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -2788,16 +2790,12 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
                      /etc/apt/sources.list.d/google-chrome.sources
           npx playwright install --with-deps chromium
-      - name: Build admin-web (clean production build)
+      # stub-suite 配置自带 build+preview（node_modules/.cache/stub-suite-dist），
+      # 跑的是**真实构建产物**而不是 dev server；一次起服跑完全部无后端 spec。
+      # 配置在仓库根 scripts/（平台写域），testDir/webServer 都按自身位置锚定 app 目录。
+      - name: Run no-backend stub suite (12 specs; page.route fixtures)
         working-directory: apps/admin-web
-        run: npm run build
-        env:
-          VITE_API_URL: http://localhost:3105
-      # ux-stub 配置自带 build+preview（node_modules/.cache/ux-stub-dist），
-      # 跑的是**真实构建产物**而不是 dev server；只过滤这一份 spec。
-      - name: Run R16 browser findings (no backend; page.route fixtures)
-        working-directory: apps/admin-web
-        run: npm run test:e2e:ux:stub -- e2e/ux-r16-browser-findings.spec.ts
+        run: npx playwright test --config=../../scripts/playwright.stub-suite.config.cjs
       # 失败必须能定位：Playwright 的 screenshot/trace（assertion failure 截图）都在这里。
       - name: Upload Playwright test-results (always)
         if: always()

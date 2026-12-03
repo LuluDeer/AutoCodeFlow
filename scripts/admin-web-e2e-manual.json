@@ -6,23 +6,12 @@
     "登记项若已接 CI、或文件已不存在，守卫会判红（棘轮：这张表只能变短）。"
   ],
   "specs": {
-    "activation-stats.spec.ts": "人工真机取证 spec（route mock），无独立 Playwright 配置；保留手动验收，不在 CI 跑。",
-    "application-versions.spec.ts": "独立 playwright.appversions.config.ts 的 build+preview 手动验收入口，尚无 CI job。",
-    "auth.spec.ts": "早期登录页冒烟 spec，已被 pages/navigation 与新登录流程覆盖；保留手动运行。",
-    "b2-efficiency.spec.ts": "独立 playwright.b2.config.ts 的手动真机取证入口（离线 stub），不在 CI 跑。",
-    "b3-timeline-trend.spec.ts": "独立 playwright.b3.config.ts 的手动真机取证入口（vite dev），不在 CI 跑。",
-    "b4-motion-skeleton.spec.ts": "独立 playwright.b4.config.ts 的手动真机取证入口（离线 stub），不在 CI 跑。",
-    "boss-cockpit.spec.ts": "老板驾驶舱真机取证 spec（route mock），无独立配置与 CI job，保留手动验收。",
-    "dark-parity.spec.ts": "独立 playwright.dark.config.ts 的暗色 parity 人工目检入口，不在 CI 跑。",
-    "deploy-locator-deeplink.spec.ts": "独立 playwright.deeplink.config.ts 的手动验收入口，尚无 CI job。",
-    "functional.spec.ts": "需要真 admin-api + PG 的全链手工 spec；CI 真栈由 e2e-full 覆盖。",
-    "hardening-browser.spec.ts": "由 scripts/verify-hardening-browser.sh 起完整 PG+Redis+admin-api+vite 栈手动执行；CI 真栈由 e2e-full 覆盖。",
-    "login_real.spec.ts": "真实登录手工 spec，需要真 admin-api + PG；CI 真栈由 e2e-full 覆盖。",
-    "navigation.spec.ts": "playwright.smoke.config.ts 的手动冒烟入口，不在 CI 跑。",
-    "onboarding-guide.spec.ts": "独立 playwright.onboarding.config.ts 的手动真机取证入口，不在 CI 跑。",
-    "pages.spec.ts": "playwright.smoke.config.ts 的手动冒烟入口，不在 CI 跑。",
-    "publish-approval-chain.spec.ts": "发布审批全链真机取证 spec（route mock），保留手动验收，不在 CI 跑。",
-    "workbench-preview.spec.ts": "工作台预览手工真机取证 spec，无独立 CI 配置，不在 CI 跑。",
-    "workbench-session-fullstack.spec.ts": "由 scripts/fullstack-verify-workbench.sh 起完整栈手动执行；不在 CI 跑。"
+    "activation-stats.spec.ts": "页面已改版：ActivationStatsPage 现为 cx-stat / data-testid=stat-total，spec 仍断言 .ant-statistic 与旧文案 DOM，真跑即红（本轮实测 1 例失败）；未授权改测试逻辑，重写前永久手工、不接 CI。",
+    "auth.spec.ts": "永久退役的早期登录冒烟：有效凭据用例只断言 url 为 truthy（API 404 也绿，属假绿），登录页渲染/跳转已由 navigation + pages 在轻量 CI 覆盖，接 CI 只会固化假绿。",
+    "functional.spec.ts": "真栈调试脚本而非回归门禁：硬编码 localhost:5176/3105，8 例只断言「URL 不是 /login」「body 非空」并大量 waitForTimeout；同栈覆盖由 e2e-full 的 legacy 48 例真库真执行器承担，塞进任何现有 job 只会增加 flake，永久手工。",
+    "hardening-browser.spec.ts": "Level-4 取证专用栈：scripts/verify-hardening-browser.sh 自建 PG/Redis、直连 PG 造 fixture、写 RUN_DIR/artifact 审计并要求 google-chrome 与 ≥2GB 内存；现有 authoritative/e2e-full 的固定端口与库不兼容，且产物是取证报告而非门禁结论，永久保留手工取证。",
+    "login_real.spec.ts": "零断言诊断脚本：整个 test 只 console.log 登录网络与 localStorage，没有任何 expect；它永远不该当 CI 门禁（红绿都没有判据），保留手工排障。",
+    "onboarding-guide.spec.ts": "页面已改版：DashboardQuickLinks 的 dash5-guide 取代 DashboardEmptyGuide/OnboardingGuideCard，spec 断言的 onboarding-step-1..3 已不在 DOM（本轮实测 4/6 例失败）；未授权改测试逻辑，重写前永久手工、不接 CI。",
+    "workbench-session-fullstack.spec.ts": "Level-4 真栈取证：scripts/fullstack-verify-workbench.sh 自建一次性 PG/Redis、跑迁移、起 admin-api+vite 并自动漂移端口；现有 authoritative 固定 3107/5179 与 e2e-full 的 legacy 端口均无法直接承载，报告/证据目录也由脚本编排，维持永久手工。"
   }
 }
