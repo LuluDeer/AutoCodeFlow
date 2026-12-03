@@ -278,7 +278,7 @@ export type { EstimatedDurationsIndex } from "./executor-scoring.util";
 // OBS-01: 派发链路追踪——dispatch span + traceparent 头透传执行器
 import { TracingService } from "../../common/tracing/tracing.service";
 // AUTH-05: 高危操作（rotate-token / 删除执行器）审计留痕
-import { AuditService } from "../audit/audit.service";
+import { AuditLogPayload, AuditService } from "../audit/audit.service";
 // NETOPT-8①: task_executions retention 删行前回收 S3 日志对象——S3 GC 候选
 // 只能来自存活行，行删指针消失即成永久孤儿（详见 deleteExpiredExecutionRowsBatch）
 import { S3LogStorage } from "../task/log-storage/s3-log-storage";
@@ -7505,6 +7505,14 @@ export class ExecutorService implements OnModuleInit {
   @Cron("0 0 * * * *")
   async cleanupOfflineExecutors() {
     if (this.leaderGate && !this.leaderGate.isLeader) return;
+    // rt-6（CRON-GUARD）：顶层异常闸（同 detectLostExecutions / cleanupOldRecords）。
+    await guardedCron("executor.cleanupOfflineExecutors", this.logger, () =>
+      this.cleanupOfflineExecutorsBody(),
+    );
+  }
+
+  /** cleanupOfflineExecutors 的清理体（异常由 guardedCron 统一兜住）。 */
+  private async cleanupOfflineExecutorsBody(): Promise<void> {
     // 2026-10-23：保留天数从硬编码 7 天提为**运行期可配**
     // （system_configs 的 `executor.retentionDays`，回落常量 7）。
     // 理由：7 天对演示/测试环境太长（实测积了 21 台离线残留，界面上要清理
@@ -7575,33 +7583,33 @@ export class ExecutorService implements OnModuleInit {
     const deletable = stale.filter((e) => boundRefCounts(e) === 0);
     const skipped = stale.filter((e) => boundRefCounts(e) > 0);
 
-    // 跳过面必须可见：warn 日志 + 审计（fail-open，绝不影响主链）。
-    for (const exec of skipped) {
-      const pinnedCount = pinnedCounts.get(exec.id) ?? 0;
-      const appNameBound = appNameBoundCounts.get(exec.appName) ?? 0;
+    // 跳过面必须可见：warn + 审计（fail-open）。task-33：聚合后一次 logBatch。
+    const skipAudits: AuditLogPayload[] = skipped.map((e) => {
+      const p = pinnedCounts.get(e.id) ?? 0;
+      const a = appNameBoundCounts.get(e.appName) ?? 0;
       this.logger.warn(
-        `Skipped auto-cleanup of executor ${exec.id} (${exec.address}): ` +
-          `${pinnedCount} task(s) still pin it via task.executorId and ` +
-          `${appNameBound} task(s) bind it via task.executorAppName — unpin/retarget ` +
-          `them first, otherwise they would fail dispatch after deletion`,
+        `Skipped auto-cleanup of ${e.id} (${e.address}): ${p} pinned, ${a} bound by ` +
+          `appName — unpin/retarget first, else dispatch fails`,
       );
-      try {
-        await this.audit?.log({
-          action: "executor.cleanup_skipped",
-          resource: "executor",
-          resourceId: exec.id,
-          detail: {
-            address: exec.address,
-            appName: exec.appName,
-            pinnedTasks: pinnedCount,
-            appNameBoundTasks: appNameBound,
-          },
-        });
-      } catch (err) {
+      return {
+        action: "executor.cleanup_skipped",
+        resource: "executor",
+        resourceId: e.id,
+        detail: {
+          address: e.address,
+          appName: e.appName,
+          pinnedTasks: p,
+          appNameBoundTasks: a,
+        },
+      };
+    });
+    // 逐条失败由 logBatch 自己 error 留痕；这里只兜「替身不合约、reject」。
+    if (skipAudits.length > 0) {
+      await this.audit?.logBatch(skipAudits).catch((err) => {
         this.logger.warn(
-          `audit write failed for executor.cleanup_skipped on ${exec.id}: ${err instanceof Error ? err.message : String(err)}`,
+          `audit failed for executor.cleanup_skipped (n=${skipAudits.length}): ${err}`,
         );
-      }
+      });
     }
 
     if (deletable.length === 0) return;

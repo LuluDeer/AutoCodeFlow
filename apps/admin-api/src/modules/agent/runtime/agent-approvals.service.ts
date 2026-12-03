@@ -35,6 +35,12 @@ import {
 export const AGENT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * R9-FIX：`expireStalePending` 单拍扫描上限（见该方法内的取值理由）。
+ * 与 `sweepStaleRunning` 的 `take: 1000` 同款纪律：扫描类操作必须有界。
+ */
+export const EXPIRE_STALE_PENDING_SCAN_CAP = 1000;
+
+/**
  * **N3（R8 缩窄版）：进入「策略指纹」的策略项**。
  *
  * 只收「决定这次调用要不要人点头、以及点头是否仍然成立」的四项：
@@ -868,12 +874,38 @@ export class AgentApprovalsService {
     // Repository.update 的返回值没有 returning 通道（TypeORM 1.x 的
     // `UpdateResult.raw` 只在 QueryBuilder 链上被填充）。同款先例见
     // `task/execution-terminal.ts` 的终态条件写。
+    // R9-FIX（P2）：扫描必须有上限。此前 `find` 无 `take` ⇒ 陈旧单宽度由事故
+    // 宽度决定，且整批 id 会一次性灌进下面的 UPDATE。
+    //
+    // 取 1000 的理由（与 `sweepStaleRunning` 的 `take: 1000`、
+    // `agent-backlog.service.ts` 的同款纪律对齐）：cron 每 5 分钟一拍，1000 张/
+    // 拍 = 12 万张/天，远超任何真实积压；单拍工作量有界（一次 UPDATE + 至多
+    // 1000 次会话收敛读），不会把 cron 拍拖成分钟级。剩下的陈旧单**不会丢**：
+    // 下一拍继续扫（`createdAt` 是单调的，先扫到的必是最老的，不会饿死新单）。
     const stale = await this.approvals.find({
       where: { status: "pending", createdAt: LessThan(cutoff) },
       select: { id: true, sessionId: true },
+      order: { createdAt: "ASC" },
+      take: EXPIRE_STALE_PENDING_SCAN_CAP,
     });
     if (stale.length === 0) return { expired: 0, sessionIds: [] };
 
+    // R9-FIX（P2）：`IN (:...ids)` 会把 W 张单展开成 W 个绑定参数，PG 扩展协议的
+    // 上限是 65535（实测 65535 OK / 65536 FAIL）⇒ 积压超过 6.5 万张时整批 UPDATE
+    // 被拒，**陈旧单永不过期**，会话永久 `waiting_input`（正是 PK-19 要消灭的
+    // 死状态）。改 `= ANY(:ids::uuid[])`：整批 id 是**一个**数组参数，参数个数
+    // 恒为 5（status/decidedBy/decidedAt + ids 数组 + pending 谓词），与 W 无关。
+    // 配合上面的 `take`，这里的宽度已被 1000 钉死——两道防线都留着：`take` 限
+    // 单拍工作量，`ANY` 保证「即便有人调大 cap 也不会踩 PG 的参数上限」。
+    //
+    // 语义等价（NULL 处理逐项核对）：
+    //   · `"id"` 是 NOT NULL 主键 ⇒ 「列值为 NULL」分支不可达；
+    //   · ids 里混入 NULL：`IN (a,NULL)` 与 `= ANY(ARRAY[a,NULL])` 都是「命中 a
+    //     时 TRUE，否则 NULL」⇒ WHERE 只认 TRUE，过滤结果一致；
+    //   · 空数组：`IN ()` 语法错误、`= ANY(ARRAY[]::uuid[])` 为 FALSE——上方
+    //     `stale.length === 0` 已提前返回，此差异不可达。
+    //   · 条件写语义不变：仍钉住 `"status" = 'pending'`，与人工 grant/deny 并发时
+    //     先到者赢，`RETURNING` 只回本次真正改掉的行。
     const result = await this.approvals
       .createQueryBuilder()
       .update(AgentApproval)
@@ -882,7 +914,7 @@ export class AgentApprovalsService {
         decidedBy: "system:approval-ttl",
         decidedAt: now,
       })
-      .where('"id" IN (:...ids)', { ids: stale.map((row) => row.id) })
+      .where('"id" = ANY(:ids::uuid[])', { ids: stale.map((row) => row.id) })
       .andWhere('"status" = :pending', { pending: "pending" })
       .returning(["id", "sessionId"])
       .execute();

@@ -96,7 +96,11 @@ describe("AgentApprovalsService.expireStalePending（PK-19）", () => {
       decidedAt: now,
     });
     // 条件写：WHERE 必须同时钉 id 集合与 status='pending'。
-    expect(String(argAt(builder.where, 0))).toContain("IN (:...ids)");
+    // R9-FIX：id 集合改成**单个数组参数** `= ANY(:ids::uuid[])`（PG 绑定参数上限
+    // 65535；`IN (:...ids)` 在积压 6.5 万张时会整批被拒 ⇒ 陈旧单永不过期）。
+    expect(String(argAt(builder.where, 0))).toContain(
+      '"id" = ANY(:ids::uuid[])',
+    );
     expect(argAt(builder.where, 0, 1)).toEqual({ ids: ["a1", "a2"] });
     expect(String(argAt(builder.andWhere, 0))).toContain('"status" = :pending');
     expect(argAt(builder.andWhere, 0, 1)).toEqual({ pending: "pending" });

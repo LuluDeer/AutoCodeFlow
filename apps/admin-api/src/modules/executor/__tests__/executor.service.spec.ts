@@ -10383,7 +10383,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
   let taskQueue: { add: jest.Mock };
   let configService: jest.Mocked<Pick<ConfigService, "get">>;
   let pullService: { clear: jest.Mock; depth: jest.Mock };
-  let audit: { log: jest.Mock };
+  let audit: { log: jest.Mock; logBatch: jest.Mock };
 
   beforeEach(async () => {
     executorRepo = makeRepo();
@@ -10392,7 +10392,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
       clear: jest.fn().mockResolvedValue(undefined),
       depth: jest.fn().mockResolvedValue(0),
     };
-    audit = { log: jest.fn().mockResolvedValue(undefined) };
+    audit = { log: jest.fn(), logBatch: jest.fn(async () => ({ written: 0 })) };
     taskQueue = { add: jest.fn().mockResolvedValue(undefined) };
     configService = { get: jest.fn().mockReturnValue("http") };
     metricsHistoryRepo = makeRepo();
@@ -10628,23 +10628,20 @@ describe("ExecutorService removal impact (B·1.1)", () => {
 
     await service.cleanupOfflineExecutors();
 
-    // 只删无引用行——delete 入参是 { id: In([...]) }；本 TypeORM 版本的
-    // FindOperator 无 getValue()，集合在 _value。
+    // 只删无引用行——delete 入参 { id: In([...]) }（集合在 _value）。
     const deleteMock = (executorRepo as unknown as { delete: jest.Mock })
       .delete;
     const deleteArg = deleteMock.mock.calls[0][0] as {
       id: { _value: string[] };
     };
     expect(deleteArg.id._value).toEqual(["exec-free"]);
-    // 被跳过的行 warn + 审计留痕
-    expect(audit.log).toHaveBeenCalledWith(
+    expect(audit.logBatch).toHaveBeenCalledWith([
       expect.objectContaining({
         action: "executor.cleanup_skipped",
         resourceId: "exec-pinned",
         detail: expect.objectContaining({ pinnedTasks: 2 }),
       }),
-    );
-    // 被删行的 pull 队列顺手清理
+    ]);
     expect(pullService.clear).toHaveBeenCalledWith("exec-free");
     expect(pullService.clear).not.toHaveBeenCalledWith("exec-pinned");
   });
@@ -10694,7 +10691,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
       .mock.calls[0][0] as { id: { _value: string[] } };
     // appName 绑定的行被跳过，仅无引用行被删。
     expect(deleteArg.id._value).toEqual(["exec-free2"]);
-    expect(audit.log).toHaveBeenCalledWith(
+    expect(audit.logBatch).toHaveBeenCalledWith([
       expect.objectContaining({
         action: "executor.cleanup_skipped",
         resourceId: "exec-appbound",
@@ -10703,7 +10700,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
           pinnedTasks: 0,
         }),
       }),
-    );
+    ]);
   });
 });
 

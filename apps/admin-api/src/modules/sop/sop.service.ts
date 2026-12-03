@@ -14,7 +14,7 @@ import { Repository, In, IsNull, LessThan, Not, Or } from "typeorm";
 import { SchedulerService } from "../scheduler/scheduler.service";
 import { ExecutorService } from "../executor/executor.service";
 // R41-A1（R34-A1 遗留②）：关键写动作的审计落库（唯一可事后追溯的操作记录）。
-import { AuditService } from "../audit/audit.service";
+import { AuditLogPayload, AuditService } from "../audit/audit.service";
 import {
   evaluateAssignmentTimeouts,
   evaluateStuckClarifications,
@@ -1670,6 +1670,8 @@ export class SopService {
       ttls,
     );
 
+    // task-33：循环内只聚合，循环后一次 logBatch（W=300：300 条 INSERT → 1 条）。
+    const timeoutAudits: AuditLogPayload[] = [];
     for (const a of unclaimed) {
       // R33-A2 前置状态条件：扫描读到的 assigned 是**快照**——它与落库之间，
       // 执行器可能已回报完成（或并发 poll 已领取）。无条件的 update({id})
@@ -1693,7 +1695,7 @@ export class SopService {
       // + 5 分钟一次会刷量」。刷量问题只存在于「每次扫描都记」；这里只记**真正发生了状态迁移**
       // 的那几次（affected===1 之后），量级由业务事件决定而不是由 cron 频率决定 ⇒ 无需去重。
       // 操作人记 null，主体用 detail.actor（与执行器面的 actor 同一约定）。
-      await this.safeAudit({
+      timeoutAudits.push({
         userId: null,
         ip: null,
         action: "sop.timeout.unclaimed",
@@ -1725,7 +1727,7 @@ export class SopService {
       );
       if (markedStalled.affected !== 1) continue;
       this.logger.warn(`SOP assignment progress stalled: id=${a.id}`);
-      await this.safeAudit({
+      timeoutAudits.push({
         userId: null,
         ip: null,
         action: "sop.timeout.stalled",
@@ -1742,6 +1744,9 @@ export class SopService {
       });
       this.notifyTimeout(a, "进度心跳停滞（卡死嫌疑）").catch(() => undefined);
     }
+
+    // 两类超时合并成一次批量写入（各自失败互不牵连：logBatch 逐条回退）。
+    await this.safeAudit(timeoutAudits);
 
     await this.sweepStuckClarifications();
   }
@@ -1823,6 +1828,7 @@ export class SopService {
     const assignmentById = new Map(
       stuckAssignments.map((row) => [row.id, row]),
     );
+    const stuckAudits: AuditLogPayload[] = [];
     for (const s of stuck) {
       const row = pending.find((c) => c.id === s.clarificationId);
       if (!row) continue;
@@ -1839,7 +1845,7 @@ export class SopService {
       );
       if (escalated.affected !== 1) continue;
       // R56：兜底升级同样只记**真的发生了**的那一次（affected!==1 已在上面 continue）。
-      await this.safeAudit({
+      stuckAudits.push({
         userId: null,
         ip: null,
         action: "sop.clarification.escalated",
@@ -1879,19 +1885,7 @@ export class SopService {
         "复核会话未产出答复（失败或超时）",
       ).catch(() => undefined);
     }
-  }
-
-  /** 复核会话状态只读投影；读不到（已清理等）按 null 处理——立即兜底。 */
-  private async reviewSessionStatus(
-    reviewSessionId: string | null,
-  ): Promise<ReviewSessionStatus | null> {
-    if (!reviewSessionId) return null;
-    try {
-      const session = await this.agentSessions.requireById(reviewSessionId);
-      return session.status as ReviewSessionStatus;
-    } catch {
-      return null;
-    }
+    await this.safeAudit(stuckAudits);
   }
 
   private isSchedulerLeader(): boolean {
@@ -2465,21 +2459,24 @@ export class SopService {
    * 整体旁路——业务语义不变，不抛错也不刷日志。
    */
   private async safeAudit(
-    payload: Parameters<AuditService["log"]>[0],
+    payload: AuditLogPayload | AuditLogPayload[],
   ): Promise<void> {
     if (!this.auditService) return;
+    // task-33：数组形态走一次 logBatch（W=300：300 条 INSERT → 1 条）；失败语义
+    // （不 reject / 逐条回退 / failures 带下标）见 AuditService.logBatch 头注。
+    const batch = Array.isArray(payload);
+    if (batch && payload.length === 0) return;
     try {
-      await this.auditService.log(payload);
+      if (!batch) return await this.auditService.log(payload);
+      const r = await this.auditService.logBatch(payload);
+      if (r.failures.length)
+        this.logger.error(
+          `sop audit batch partial: n=${payload.length} ok=${r.written} fail=${r.failures.length}`,
+        );
     } catch (err) {
+      const p = (batch ? payload[0] : payload) ?? ({} as AuditLogPayload);
       this.logger.error(
-        "sop audit write failed: action=" +
-          payload.action +
-          " resource=" +
-          (payload.resource ?? "-") +
-          " resourceId=" +
-          (payload.resourceId ?? "-") +
-          " err=" +
-          (err instanceof Error ? err.message : String(err)),
+        `sop audit write failed: action=${batch ? `batch(n=${(payload as AuditLogPayload[]).length})` : p.action} resource=${p.resource ?? "-"} resourceId=${p.resourceId ?? "-"} err=${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

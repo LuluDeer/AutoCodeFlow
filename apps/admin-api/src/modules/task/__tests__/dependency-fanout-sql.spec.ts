@@ -87,7 +87,7 @@ function capturingTaskRepo(
 }
 
 describe("R7 task-31① · 批量 claim 的 SQL 形态（离线元数据）", () => {
-  it("一条 UPDATE：id IN (...) + 窗口谓词 + SET lastTriggerTime + RETURNING id", async () => {
+  it("一条 UPDATE：id = ANY(array) + 窗口谓词 + SET lastTriggerTime + RETURNING id", async () => {
     const ds = await offlineDataSource();
     const { repo, captured } = capturingTaskRepo(ds, "execute");
 
@@ -104,15 +104,20 @@ describe("R7 task-31① · 批量 claim 的 SQL 形态（离线元数据）", ()
     expect(flat).toContain('UPDATE "tasks"');
     expect(flat).toContain('SET "lastTriggerTime" = $1');
     // 批量谓词：一条语句覆盖整批 id（不是逐行 id = $n）
-    expect(flat).toContain('"id" IN ($2, $3, $4)');
+    // R9-FIX：单数组参数（不是 N 个占位符）——参数个数与 W 无关。
+    expect(flat).toContain('"id" = ANY($2::uuid[])');
     // 去重窗口判据原样保留（谁抢到谁派的核心）
     expect(flat).toContain(
-      '("lastTriggerTime" IS NULL OR "lastTriggerTime" < $5)',
+      '("lastTriggerTime" IS NULL OR "lastTriggerTime" < $3)',
     );
     // RETURNING：批量 claim 靠它认出赢家集
     expect(flat).toContain('RETURNING "id"');
-    // 一个 claimedAt 值（整批共享），窗口起点一个
-    expect(captured[0].params).toHaveLength(5);
+    // R9-FIX 的**参数个数**断言（不需要真库就能挡住回退）：
+    // SET 值 + ids 数组 + windowStart = 3 个参数，**与批宽 W 无关**。
+    // 旧实现 `IN (:...ids)` 在 W=3 时是 5 个（SET + 3 个 id + windowStart）。
+    expect(captured[0].params).toHaveLength(3);
+    // 且 ids 是**一个**数组参数（不是 3 个标量）——这条挡住「改回展开」。
+    expect(captured[0].params[1]).toEqual(["t-1", "t-2", "t-3"]);
     expect(result.claimedIds).toEqual(new Set(["t-1"]));
   });
 
@@ -143,7 +148,8 @@ describe("R7 task-31① · 批量依赖闸的 SQL 形态（离线元数据）", 
     const flat = captured[0].sql.replace(/\s+/g, " ");
     expect(flat).toContain('DISTINCT ON ("dep"."taskId")');
     expect(flat).toContain('"dep"."synthetic" = false');
-    expect(flat).toContain('"dep"."taskId" IN ($1, $2)');
+    // R9-FIX：单数组参数
+    expect(flat).toContain('"dep"."taskId" = ANY($1::uuid[])');
     // 决胜键：createdAt DESC 之后必须有 id DESC（并列时行为确定）。
     // ORDER BY 里用的是投影别名（TypeORM 对显式 select 列加 `<alias>_<col>` 别名）。
     expect(flat).toContain('"dep_createdAt" DESC');
@@ -176,7 +182,8 @@ describe("R7 task-31① · 批量依赖闸的 SQL 形态（离线元数据）", 
     const flat = captured[1].sql.replace(/\s+/g, " ");
     expect(flat).toContain("->> '_dagRunId'");
     expect(flat).toContain("= $2");
-    expect(captured[1].params).toEqual(["up-1", "run-A"]);
+    // R9-FIX：ids 仍是**一个**数组参数，dagRunId 一个 ⇒ 参数恒为 2 个。
+    expect(captured[1].params).toEqual([["up-1"], "run-A"]);
   });
 });
 
@@ -290,7 +297,7 @@ describe("R7 task-31① · 闸门是一条 DISTINCT ON 批读（不再有 500 �
     expect(captured).toHaveLength(1);
     const flat = captured[0].sql.replace(/\s+/g, " ");
     expect(flat).toContain('DISTINCT ON ("dep"."taskId")');
-    expect(flat).toContain('"dep"."taskId" IN ($1)');
+    expect(flat).toContain('"dep"."taskId" = ANY($1::uuid[])');
     expect(flat).not.toContain("LIMIT");
   });
 });

@@ -65,8 +65,25 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
     // 只 createQueryBuilder().select().distinct(true).orderBy().getRawMany()，不写不删
     // （下面第二个用例把这一点从注释承诺变成断言）。它是审计页 action 下拉的数据源，
     // 与 findAll/exportCsv 同级，不属于"新的写删入口"。
+    // task-33（Round 8）：新增**批量 INSERT 入口** logBatch。这是本 spec 建立以来
+    // 第一次扩白名单，故把「为什么这次扩白名单不是放松守卫」写在这里：
+    //
+    //   白名单守的是「**有没有第二个写/删入口**」，不是"方法个数越少越好"。
+    //   logBatch 通过这条判据的依据是它**没有引入新的可写面**：
+    //     · 只 `repo.insert`（INSERT）——无 update/delete/softRemove/restore；
+    //     · 不碰 `app.bypass_audit_guard`（bypass 仍只属于 retentionDelete）；
+    //     · 写入行与 log **逐列同构**（同一 AuditLogPayload、同一 result 默认值），
+    //       不新增任何可写列 ⇒ 不扩大可篡改面。
+    //   这三条都不靠注释承诺：下面 `logBatch 只有 INSERT 能力` 那条用例把
+    //   ①②③ 从源码逐条断言成可判定的判据（含反证：给它加 UPDATE 能力即红）。
+    //
+    //   createEntries 是 log/logBatch **共用**的建行助手（纯 `repo.create`，
+    //   不落库、不发语句）——抽出来是为了让两个入口的 `result` 默认值只有一份，
+    //   否则"逐条与批量结果不一致"会成为下一个静默漂移源。
     const allowed = [
       "log",
+      "logBatch",
+      "createEntries",
       "findAll",
       "exportCsv",
       "cleanupOldAuditLogs",
@@ -277,5 +294,198 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
     expect(serviceProtoSrc.match(/\.delete\(/g) ?? []).toHaveLength(1); // 仅 retentionDelete 的 em.getRepository(...).delete
     expect(serviceProtoSrc).not.toContain(".softRemove(");
     expect(serviceProtoSrc).not.toContain(".restore(");
+  });
+
+  /**
+   * task-33：`logBatch` 的**能力边界**——把上面白名单注释里的三条承诺
+   * 变成可判定的断言。这条是本 spec 的**反证位**：给 logBatch 加一条 UPDATE
+   * 能力（或让它碰 bypass），下面立即红。
+   */
+  it("task-33: logBatch 只有 INSERT 能力（无 UPDATE/DELETE、不碰 bypass、不新增可写列）", () => {
+    const src = SRC(join(__dirname, "../audit.service.ts"));
+    const sliceFrom = (marker: string): string => {
+      const start = src.indexOf(marker);
+      expect(start).toBeGreaterThan(-1);
+      const rest = src.slice(start + marker.length);
+      const end = rest.search(/\n {2}(?:private |async |public |@)/);
+      return end === -1 ? rest : rest.slice(0, end);
+    };
+    for (const marker of ["async logBatch", "private createEntries"]) {
+      const body = sliceFrom(marker);
+      // ① 不含任何写删动词（update/delete/softRemove/restore/save）
+      expect(body).not.toMatch(/\.(update|delete|softRemove|restore|save)\(/);
+      // ② 不碰 append-only bypass（唯一放行点仍属 retentionDelete）
+      expect(body).not.toContain("AUDIT_GUARD_BYPASS_SQL");
+      expect(body).not.toContain("app.bypass_audit_guard");
+      // ③ 落库只经 repo.insert
+      if (marker === "async logBatch") {
+        expect(body).toContain("this.repo.insert(");
+      }
+    }
+  });
+
+  /**
+   * task-33：批量入口的**行为契约**。W=0/1/300 三档 + 部分失败。
+   *
+   * 假 repo 只提供 `create`（数组直通）与 `insert`，并**计数 insert 的调用次数**
+   * ——这是"批量真的批量了"的唯一证据（逐条 save 也能把行写进去，语句数才是差别）。
+   */
+  describe("task-33 · logBatch 批量契约", () => {
+    const makeBatchRepo = () => {
+      const inserted: any[][] = [];
+      return {
+        inserted,
+        create: jest.fn((d: unknown) =>
+          Array.isArray(d) ? d.map((x) => ({ ...(x as object) })) : d,
+        ),
+        insert: jest.fn(async (rows: any[]) => {
+          inserted.push(rows);
+          return { identifiers: rows.map((_, i) => ({ id: i + 1 })) };
+        }),
+        save: jest.fn(),
+      };
+    };
+
+    const makeService = async (repo: ReturnType<typeof makeBatchRepo>) => {
+      const module = await Test.createTestingModule({
+        providers: [
+          AuditService,
+          { provide: getRepositoryToken(AuditLog), useValue: repo },
+          { provide: DataSource, useValue: { transaction: jest.fn() } },
+        ],
+      }).compile();
+      return module.get(AuditService);
+    };
+
+    const payloads = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        action: "sop.timeout.unclaimed",
+        resource: "sop_assignment",
+        resourceId: `as-${i}`,
+      }));
+
+    it("W=0：不发任何语句，返回 { written: 0, failures: [] }", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      await expect(service.logBatch([])).resolves.toEqual({
+        written: 0,
+        failures: [],
+      });
+      expect(repo.insert).not.toHaveBeenCalled();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("W=1：一条多行 INSERT，result 默认 success（与 log 逐列同构）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      const result = await service.logBatch(payloads(1));
+      expect(result).toEqual({ written: 1, failures: [] });
+      expect(repo.insert).toHaveBeenCalledTimes(1);
+      const rows = repo.insert.mock.calls[0][0];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action: "sop.timeout.unclaimed",
+        resourceId: "as-0",
+        result: "success",
+      });
+    });
+
+    it("W=300：仍是 1 条语句（< 500 分块上限），300 行同批落库", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      const result = await service.logBatch(payloads(300));
+      expect(result.written).toBe(300);
+      expect(result.failures).toEqual([]);
+      // 关键量化断言：300 条 = 1 次 insert（逐条 save 是 300 次）
+      expect(repo.insert).toHaveBeenCalledTimes(1);
+      expect(repo.insert.mock.calls[0][0]).toHaveLength(300);
+    });
+
+    it("W=1200：按 500 分块 = 3 条语句（500/500/200）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      const result = await service.logBatch(payloads(1200));
+      expect(result.written).toBe(1200);
+      expect(repo.insert).toHaveBeenCalledTimes(3);
+      expect(repo.insert.mock.calls.map((c: any[]) => c[0].length)).toEqual([
+        500, 500, 200,
+      ]);
+    });
+
+    it("部分失败：整块失败 → 逐条回退，坏行不吞掉同块好行（下标精确回指）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      // 第 1 次调用（整块 3 行）失败；随后逐条：第 2 条坏，另两条成功
+      let call = 0;
+      repo.insert.mockImplementation(async (rows: any[]) => {
+        call += 1;
+        if (call === 1) throw new Error("batch insert failed");
+        if (rows.length === 1 && rows[0].resourceId === "as-1") {
+          throw new Error("row 1 is bad");
+        }
+        repo.inserted.push(rows);
+        return { identifiers: [] };
+      });
+
+      const result = await service.logBatch(payloads(3));
+
+      expect(result.written).toBe(2);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].index).toBe(1);
+      expect(result.failures[0].payload.resourceId).toBe("as-1");
+      // 恒等式：written + failures === 入参条数（不许静默丢行）
+      expect(result.written + result.failures.length).toBe(3);
+      // 落库集合 = 除坏行外的全部（逐条回退真的补上了）
+      expect(repo.inserted.flat().map((r) => r.resourceId)).toEqual([
+        "as-0",
+        "as-2",
+      ]);
+    });
+
+    it("部分失败不 reject（契约：批量用返回值表达失败，不用异常）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      repo.insert.mockRejectedValue(new Error("db down"));
+      await expect(service.logBatch(payloads(2))).resolves.toMatchObject({
+        written: 0,
+      });
+    });
+
+    it("失败条目必须 logger.error 留痕（静默吞掉 = 审计形同虚设）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      repo.insert.mockRejectedValue(new Error("db down"));
+      const spy = jest
+        .spyOn((service as any).logger, "error")
+        .mockImplementation(() => undefined);
+      const result = await service.logBatch(payloads(2));
+      expect(result.failures).toHaveLength(2);
+      // 1 条块级失败（"批量路径坏了"）+ 2 条逐条失败（"这两行没落库"）
+      expect(spy).toHaveBeenCalledTimes(3);
+      const lines = spy.mock.calls.map((c: any[]) => String(c[0]));
+      expect(lines.filter((l) => l.includes("chunk failed"))).toHaveLength(1);
+      const perRow = lines.filter((l) =>
+        l.includes("audit batch write failed"),
+      );
+      expect(perRow).toHaveLength(2);
+      expect(perRow[0]).toContain("action=sop.timeout.unclaimed");
+      spy.mockRestore();
+    });
+
+    it("log 与 logBatch 的行**逐列同构**（同一 payload → 同一 result 默认值）", async () => {
+      const repo = makeBatchRepo();
+      const service = await makeService(repo);
+      const one = {
+        action: "executor.cleanup_skipped",
+        resource: "executor",
+        resourceId: "exec-1",
+        detail: { pinnedTasks: 2 },
+      };
+      await service.logBatch([one]);
+      await service.log({ ...one });
+      const viaBatch = repo.insert.mock.calls[0][0][0];
+      const viaLog = repo.create.mock.calls[1][0];
+      expect(viaBatch).toEqual(viaLog);
+    });
   });
 });

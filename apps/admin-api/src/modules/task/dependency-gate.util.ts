@@ -185,7 +185,25 @@ export async function areDependenciesSatisfiedBatch(
     .createQueryBuilder("dep")
     .select(selectColumns)
     .distinctOn(["dep.taskId"])
-    .where("dep.taskId IN (:...ids)", { ids })
+    // R9-FIX（P1，真 PG 暴露）：`IN (:...ids)` 把每个依赖展开成**一个绑定参数**，
+    // 而 PG 扩展协议的绑定参数上限是 **65535**（实测 65535 OK / 65536 FAIL）。
+    // 参数总量 = 所有下游 × 所有依赖的去重数：300 下游 × 300 依赖 = 9 万 ⇒ 整批
+    // `bind message ... requires 65536` 抛错，**一行都不返回**（不是变慢，是闸整批
+    // 判定失败）。
+    // 改 `= ANY(:ids::uuid[])`：整个 id 集是**一个**数组参数，参数个数恒为 1
+    // （+dagRunId 那条的 1 个），与 W 无关；PG 的 ScalarArrayOp 仍走
+    // `(taskId, createdAt DESC, id DESC)` 索引（等价于 `IN (…)` 的索引路径）。
+    //
+    // 语义等价（NULL 处理逐项核对）：
+    //   · 列值 NULL：`x IN (a,b)` 与 `x = ANY(ARRAY[a,b])` 都是 NULL ⇒ 同样不命中；
+    //   · 数组里含 NULL：`x IN (a,NULL)` 与 `x = ANY(ARRAY[a,NULL])` 都是「x=a 时
+    //     TRUE，否则 NULL」⇒ 同样不命中；WHERE 只认 TRUE，两者过滤结果一致；
+    //   · 空集：`IN ()` 是语法错误，`= ANY(ARRAY[]::uuid[])` 是 FALSE——本函数在
+    //     `allDepIds.size === 0` 处已提前返回，两条路径都不会走到空数组，此差异
+    //     不可达；即便走到，新行为（判不满足）也正是空集应有的结论。
+    //   · 非 uuid 字符串：两者都会因 `uuid` 比较/转型报错（旧版按参数、新版按数组
+    //     整体报错），差异只在错误文案与时机，都是「本批次失败」而非静默错判。
+    .where("dep.taskId = ANY(:ids::uuid[])", { ids })
     .andWhere("dep.synthetic = false")
     .orderBy("dep.taskId", "ASC")
     .addOrderBy("dep.createdAt", "DESC")
@@ -202,7 +220,8 @@ export async function areDependenciesSatisfiedBatch(
       .createQueryBuilder("dep")
       .select(selectColumns)
       .distinctOn(["dep.taskId"])
-      .where("dep.taskId IN (:...ids)", { ids })
+      // 同上：单数组参数，参数个数恒为 2（ids 数组 + dagRunId），与 W 无关。
+      .where("dep.taskId = ANY(:ids::uuid[])", { ids })
       .andWhere("dep.synthetic = false")
       .andWhere("(dep.params ->> '_dagRunId') = :dagRunId", {
         dagRunId: options.dagRunId,

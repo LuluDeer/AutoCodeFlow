@@ -34,6 +34,9 @@ const AUDIT_RETENTION_BATCH_SIZE = 5000;
 /** A-9: CSV 导出行上限（达上限即追加截断注释行，保持「有痕截断」）。 */
 const AUDIT_EXPORT_ROW_CAP = 10_000;
 
+/** task-33：批量入口每 500 行一条多行 INSERT（对齐 outbound 死信批量的分块）。 */
+const AUDIT_BATCH_CHUNK = 500;
+
 /**
  * API-09（本轮体验审查）：把用户输入安全地放进 **ILIKE 模式串**。
  *
@@ -79,6 +82,26 @@ export interface AuditLogPayload {
  * `findAllByKeyset` 的入参必须**结构完全一致**，否则"CSV 与列表同滤"这条
  * 承诺在类型层面就无法被 `tsc` 守住（少一个字段只会静默不过滤）。
  */
+/**
+ * task-33：批量入口的**逐条失败**记录。
+ *
+ * `index` 是该项在**入参数组**里的下标（不是分块内的下标）——调用方据此把
+ * 失败精确对回自己的业务对象（哪张工单 / 哪台执行器），而不是只知道"批里错了几条"。
+ */
+export interface AuditBatchFailure {
+  index: number;
+  payload: AuditLogPayload;
+  error: unknown;
+}
+
+/** task-33：`logBatch` 的返回契约。`written + failures.length === entries.length` 恒成立。 */
+export interface AuditLogBatchResult {
+  /** 真正落库的条数。 */
+  written: number;
+  /** 未落库的条目（已逐条 logger.error 留痕，见 logBatch 头注）。 */
+  failures: AuditBatchFailure[];
+}
+
 export interface AuditFilterOptions {
   /**
    * 动作的**等值**过滤（`log.action = :action`，走 btree 快路径）。
@@ -164,6 +187,84 @@ export class AuditService {
       result: payload.result ?? "success",
     });
     await this.repo.save(entry);
+  }
+
+  /**
+   * task-33：审计的**批量 INSERT 入口**（append-only 语义与 `log` 逐条等价）。
+   *
+   * ## 为什么需要它
+   * 69 个 `log` 调用点里有 3 处在循环里逐条写（`sop.service` 的 unclaimed /
+   * stalled / stuck 扫描、`executor.service` 的 cleanup_skipped）。W=300 时那是
+   * 300 条串行 `INSERT`，一次 cron 扫描就是 300 个往返。
+   *
+   * ## 为什么这个公开方法是安全的（SEC-10 契约评审结论）
+   * 白名单断言守的是**「有没有第二个写/删入口」**，不是"方法个数"：
+   *   · 本方法只 `repo.insert`（INSERT），**不含** update/delete/softRemove/
+   *     restore，也不碰 `app.bypass_audit_guard`（bypass 仍只属于 retentionDelete）；
+   *   · 它写入的行与 `log` **逐列同构**（同一 `AuditLogPayload`、同一
+   *     `result ?? "success"` 默认），不新增可写列 ⇒ 不扩大可篡改面。
+   * 上述两点由 `audit-append-only.spec.ts` 的**源码级断言**逐条钉住（不是注释承诺）。
+   *
+   * ## 为什么用 `insert` 而不是 `save`
+   * ① `save` 是「整行回写」形态，会命中 ADR-026 判据 D 的基线（审计是纯创建路径，
+   *    本不该占那个额度）；② 与 `outbound-event-dispatcher` 的死信批量同款，
+   *    保持全仓「批量创建走 insert」的一致写法。
+   *
+   * ## 时间戳 / id 生成规则**不变**
+   * `createdAt` 与 `id` 都由**数据库**填充（`DEFAULT now()` / `SERIAL`），与 `log`
+   * 完全一致——两者都不在入参里，也都不由客户端生成。
+   * 唯一如实登记的差异：同一条多行 `INSERT` 里的行共享同一个 `now()`
+   * （语句/事务时间），而逐条 `log` 的 `now()` 相差微秒级。审计列表按
+   * `createdAt DESC, id DESC` 排序，`id` 仍是确定的次级键 ⇒ 展示顺序不变。
+   *
+   * ## 失败语义：**部分失败**的明确契约
+   * · 本方法**从不 reject**（与 `log` 的"抛出、由调用方 fail-open"是两套契约：
+   *   批量的失败信息必须能按条回指，用返回值而不是异常表达）；
+   * · 每 500 行一条多行 INSERT；某块失败 ⇒ **逐条回退重试**，一条坏行绝不
+   *   吞掉同块其余行（同 outbound 死信批量）；
+   * · 最终仍未落库的条目进 `failures`（带**入参下标**，调用方可精确对回业务
+   *   对象），并逐条 `logger.error` 留痕——静默吞掉等于审计形同虚设；
+   * · 恒有 `written + failures.length === payloads.length`。
+   */
+  async logBatch(
+    payloads: readonly AuditLogPayload[],
+  ): Promise<AuditLogBatchResult> {
+    const failures: AuditBatchFailure[] = [];
+    if (payloads.length === 0) return { written: 0, failures };
+    let written = 0;
+    for (let i = 0; i < payloads.length; i += AUDIT_BATCH_CHUNK) {
+      const chunk = payloads.slice(i, i + AUDIT_BATCH_CHUNK);
+      try {
+        await this.repo.insert(this.createEntries(chunk));
+        written += chunk.length;
+      } catch (err) {
+        // 整块失败 → 逐条回退：一条坏行不得吞掉同块其余行。
+        // 块级失败本身也要留痕：它说明"批量路径坏了"，与"某一行数据坏"是两件事。
+        this.logger.error(
+          `audit batch chunk failed (n=${chunk.length}, offset=${i}), falling back to per-row: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        for (let j = 0; j < chunk.length; j += 1) {
+          const payload = chunk[j];
+          try {
+            await this.repo.insert(this.createEntries([payload]));
+            written += 1;
+          } catch (rowErr) {
+            failures.push({ index: i + j, payload, error: rowErr });
+            this.logger.error(
+              `audit batch write failed: action=${payload.action} resource=${payload.resource ?? "-"} resourceId=${payload.resourceId ?? "-"} index=${i + j} err=${rowErr instanceof Error ? rowErr.message : String(rowErr)}`,
+            );
+          }
+        }
+      }
+    }
+    return { written, failures };
+  }
+
+  /** `log` / `logBatch` 共用的建行逻辑（`result` 缺省 success——唯一一处默认值）。 */
+  private createEntries(payloads: readonly AuditLogPayload[]): AuditLog[] {
+    return this.repo.create(
+      payloads.map((p) => ({ ...p, result: p.result ?? "success" })),
+    );
   }
 
   /**

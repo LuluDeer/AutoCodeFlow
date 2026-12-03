@@ -107,12 +107,28 @@ export async function claimDependencyTriggers(
   }
   const ids = [...taskIds];
 
+  // R9-FIX（P2，真 PG 暴露）：`IN (:...ids)` 会把 W 个 id 展开成 W 个绑定参数，
+  // 而 PG 扩展协议的绑定参数上限是 **65535**（实测 65535 OK / 65536 FAIL）。
+  // W ≥ 65535 时（W + windowStart = 65536）**整批 UPDATE 被拒**
+  // （`bind message has N parameter formats`）——扇出永久卡死，重放仍越界，因为
+  // 宽度由数据决定而不是代码。改 `= ANY(:ids::uuid[])`：整批 id 是**一个**数组
+  // 参数，参数个数恒为 3（SET 值 + ids 数组 + windowStart），与 W 无关。
+  //
+  // 语义等价（逐项核对 NULL 处理）：
+  //   · `"id"` 是 NOT NULL 主键 ⇒ 「列值为 NULL」这一分支不可达；
+  //   · ids 数组里若混入 NULL：`"id" IN (a, NULL)` 与 `"id" = ANY(ARRAY[a,NULL])`
+  //     都是「命中 a 时 TRUE，否则 NULL」⇒ WHERE 只认 TRUE，结果一致；
+  //   · 空数组：`IN ()` 语法错误、`= ANY(ARRAY[]::uuid[])` 为 FALSE——本函数在
+  //     `taskIds.length === 0` 处已提前返回零语句，此差异不可达；
+  //   · 并发语义不变：仍是**一条**多行条件 UPDATE，READ COMMITTED 下逐行求值 +
+  //     行锁重求值（EvalPlanQual）⇒ 「谁抢到谁派」与 `IN (…)` 版本逐字相同，
+  //     `RETURNING` 行集仍是本次真正的赢家集。
   const result = await taskRepo
     .createQueryBuilder()
     .update(Task)
     .set({ lastTriggerTime: claimedAt })
     .where(
-      '"id" IN (:...ids) AND ("lastTriggerTime" IS NULL OR "lastTriggerTime" < :windowStart)',
+      '"id" = ANY(:ids::uuid[]) AND ("lastTriggerTime" IS NULL OR "lastTriggerTime" < :windowStart)',
       { ids, windowStart },
     )
     .returning(["id"])
@@ -166,6 +182,7 @@ async function claimDependencyTriggerOne(
     .createQueryBuilder()
     .update(Task)
     .set({ lastTriggerTime: claimedAt })
+    // 单行降级路径本就只有一个 id（无参数上限问题），保持 `=` 形态。
     .where(
       '"id" = :id AND ("lastTriggerTime" IS NULL OR "lastTriggerTime" < :windowStart)',
       { id: taskId, windowStart },
