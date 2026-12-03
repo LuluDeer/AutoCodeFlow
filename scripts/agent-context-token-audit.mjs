@@ -77,6 +77,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // 覆盖哨兵（S6-6-4）的计数出口：报告模式要连 DB（本机没库时退出码 3），自检模式
 // 完全离线 —— 两种模式都必须在**碰数据库之前**先把计数行打出去，否则「连不上库」
@@ -1326,10 +1327,7 @@ async function main(argv = process.argv.slice(2)) {
 }
 
 // 仅在被直接执行时跑 main（被 import 时只导出纯函数，便于别处复用与测试）
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === resolve(import.meta.filename)
-) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().then(
     (code) => process.exit(code),
     (err) => {

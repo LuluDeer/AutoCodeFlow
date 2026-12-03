@@ -1455,6 +1455,14 @@ jobs:
       # 单独一步而不是塞进 test:main：它要能独立红、独立归因。
       - name: Desktop i18n key parity guard
         run: npm run check:desktop-i18n-keys
+      # R12 · task-47：naive timestamp 列上禁止 ISO-8601 字符串绑定。
+      # 背景：R11 真 PG 实测发现同一瞬间 claim 时刻与执行行 createdAt 相差 8 小时——
+      # 两列都是 naive timestamp，但一个走 TypeORM 参数绑定写本地墙钟、一个走
+      # DEFAULT now() 写会话时区。修法把会话时区钉成进程时区让两者合一，但还有
+      # 第三种口径（toISOString() 当参数绑到 naive 列，PG 强转丢弃时区）——
+      # 真 PG 实测 3 小时前的行被「最近 1 小时」命中。这条守卫把它变成红灯。
+      - name: Timestamp caliber guard (no ISO string binding on naive columns)
+        run: npm run check:timestamp-caliber
       # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
       # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
       # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测

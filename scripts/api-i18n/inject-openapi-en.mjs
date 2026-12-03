@@ -53,6 +53,7 @@ import { pathToFileURL } from "node:url";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "../lib/script-entry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
@@ -507,6 +508,5 @@ function selftest() {
 }
 
 const argv = process.argv.slice(2);
-const _invokedDirectly =
-  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) process.exit(argv.includes("--selftest") ? selftest() : run());

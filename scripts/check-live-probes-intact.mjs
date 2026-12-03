@@ -38,6 +38,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // R160 覆盖计数出口：必须在任何依赖之前打印（崩了与零用例要能分开看）。
 printCoverageBanner(import.meta.url, "checkCase");
@@ -228,7 +229,7 @@ async function main() {
   process.exit(1);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().catch((err) => {
     console.error("check-live-probes-intact 异常终止：", err?.message ?? err);
     process.exit(2);

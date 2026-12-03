@@ -53,6 +53,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const CHAIN_STEPS_REL = "scripts/guards-chain-steps.json";
@@ -324,7 +325,7 @@ async function main(argv) {
 
 // main-guard：本文件既有 export（loadChainSteps/planBatches）又有顶层动作，必须有守卫
 // （check-script-main-guard 判据①；同 guards-repo-matrix.mjs 的写法）。
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (err) {

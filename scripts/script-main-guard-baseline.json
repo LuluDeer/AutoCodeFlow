@@ -4,132 +4,37 @@
     "登记对象 = 仍然把「本文件身份」（import.meta.url / import.meta.filename / fileURLToPath(import.meta.url) / 指向它们的文件内常量）与 process.argv[1] 做 === / !== 直接比较的站点。",
     "为什么这是缺陷：Node 26 的 ESM loader 把 import.meta.url 解析成 realpath，argv[1] 保留调用方字面路径 ⇒ 在 tmpdir / 软链调用下恒为假 ⇒ main() 静默不执行 ⇒ 子进程 exit 0 且输出全空（最贵的假绿形态）。",
     "棘轮语义（lib/ratchet-baseline.mjs）：max 是该文件允许的裸比较处数，只减不增；实测低于 max ⇒ 红（要求下调）；文件已不违规 ⇒ 红（该删条目）；review_by 过期 ⇒ 红；缺 owner/review_by/why ⇒ 红。",
-    "迁移进度：R3/task-19 迁移 51 个会 spawn 自身的守卫；R4/task-20 迁移 25 个运维/演示脚本（metrics-health / north-star-* / ttfv-* / w4-retention / demo-* / load-test 等 —— 它们在 cron 里跑、没人看输出，恒假入口 = 定时任务静默空转）。剩下 20 个登记在此，按 owner 排期。",
+    "迁移进度：R3/task-19 迁移 51 个会 spawn 自身的守卫；R4/task-20 迁移 25 个运维/演示脚本（metrics-health / north-star-* / ttfv-* / w4-retention / demo-* / load-test 等 —— 它们在 cron 里跑、没人看输出，恒假入口 = 定时任务静默空转）。剩下 4 个登记在此，按 owner 排期。",
     "R4/task-20 扫描面：scripts/** + packages/*/scripts/** + apps/*/scripts/** + examples/**。apps/examples 属其它 owner 的目录树 ⇒ 只读扫描，命中项一律登记（owner=owner-platform，review_by 为近期），不改别人的文件。",
     "本文件的计数与「扫描面自证」行由 `node scripts/check-script-main-guard.mjs --update` 机械重算：它只允许**下调 max / 删除已无命中的条目 / 新增带 owner+review_by+why 的条目**；上调 max 必须显式 `--allow-raise=<理由>` 且理由写进该条 why。",
     "维护约定：**迁移一处就同步下调该文件的 max**（或整条删掉）；新增裸比较 ⇒ 判据 ④ 立刻红并点名文件:行。",
-    "扫描面自证（判据 ④）：scripts（233 个文件 / 16 处命中）、packages/docs-site/scripts（2 个文件 / 1 处命中）、apps/admin-api/scripts（2 个文件 / 0 处命中）、apps/admin-web/scripts（15 个文件 / 2 处命中）、apps/executor-desktop/scripts（2 个文件 / 0 处命中）、examples（8 个文件 / 1 处命中）。apps/*/scripts 与 examples/** 已扫：文件数 > 0 且命中 0 即「已扫、零命中」；命中项一律登记在下方 entries（不改别人的文件）。盲区抽样（拆行 / Object.is / localeCompare）与 isMainEntry 未 import 在同一扫描面上真扫：前者 0 处、后者 0 处（登记表 scripts/script-main-guard-blindspots.json）。"
+    "扫描面自证（判据 ④）：scripts（233 个文件 / 0 处命中）、packages/docs-site/scripts（2 个文件 / 1 处命中）、apps/admin-api/scripts（2 个文件 / 0 处命中）、apps/admin-web/scripts（15 个文件 / 2 处命中）、apps/executor-desktop/scripts（3 个文件 / 0 处命中）、examples（8 个文件 / 1 处命中）。apps/*/scripts 与 examples/** 已扫：文件数 > 0 且命中 0 即「已扫、零命中」；命中项一律登记在下方 entries（不改别人的文件）。盲区抽样（拆行 / Object.is / localeCompare）与 isMainEntry 未 import 在同一扫描面上真扫：前者 0 处、后者 0 处（登记表 scripts/script-main-guard-blindspots.json）。",
+    "R12/task-49（2026-12-03）分类结论：20 条 = **16 条真该迁移（已迁，基线已删）+ 4 条该迁移但不在本 owner 写权限面（保留，why 已写明「是真缺陷、修法固定、移交给谁」）**。本轮**没有**任何一条是「文档反例」或「形态本就不同因而必须例外」—— 4 条保留全部是跨 owner 边界的暂缓，不是判据上的例外。判据口径因此没有放宽一个字节：剩下的每一条都是待办，不是豁免。"
   ],
   "entries": {
     "apps/admin-web/scripts/docs-screenshots.mjs": {
       "max": 1,
-      "owner": "owner-platform",
+      "owner": "owner-platform-6",
       "review_by": "2027-03-31",
-      "why": "apps/*/scripts 与 examples/** 属其它 owner 的目录树：本轮只读扫描 + 登记，不在本守卫里改别人的文件（R4/task-20 扩面）"
+      "why": "【该迁移，但不是本 owner 的写权限面】apps/** 属 apps owner，本轮按纪律只读扫描。这处是真缺陷不是形态例外：`resolve(argv[1]) === resolve(fileURLToPath(import.meta.url))` 在 macOS TMPDIR(/var→/private/var) 或软链调用下恒假 ⇒ 截图脚本静默 exit 0、零张图产出，而调用方（CI/本地）看到的是绿。修法固定：`if (process.argv[1] && isMainEntry(import.meta.url))`，import 自 ../../../scripts/lib/script-entry.mjs。移交 apps owner 后本条即可删除。"
     },
     "apps/admin-web/scripts/ux-walkthrough.mjs": {
       "max": 1,
-      "owner": "owner-platform",
+      "owner": "owner-platform-6",
       "review_by": "2027-03-31",
-      "why": "apps/*/scripts 与 examples/** 属其它 owner 的目录树：本轮只读扫描 + 登记，不在本守卫里改别人的文件（R4/task-20 扩面）"
+      "why": "【该迁移，但不是本 owner 的写权限面】同上：`fileURLToPath(import.meta.url) === resolve(argv[1])` 是同一类恒假入口。它是 `npm run ux:walkthrough` 的唯一入口，恒假 ⇒ 走查报告不产出、进程 exit 0。注意它下面还有一处 `isDirectEntry` 被 export 给截图探针复用，迁移时只换判定式、不动 export 契约。移交 apps owner。"
     },
     "examples/scripts/check-task-examples.mjs": {
       "max": 1,
-      "owner": "owner-platform",
+      "owner": "owner-platform-6",
       "review_by": "2027-03-31",
-      "why": "apps/*/scripts 与 examples/** 属其它 owner 的目录树：本轮只读扫描 + 登记，不在本守卫里改别人的文件（R4/task-20 扩面）"
+      "why": "【该迁移，但不是本 owner 的写权限面】examples/** 不属 scripts/** 写权限面。这处是真缺陷：`Boolean(argv[1]) && resolve(argv[1]) === fileURLToPath(import.meta.url)` 恒假时 `--selftest` 与主跑**一起**静默跳过 ⇒ check:task-examples 变成永远绿的空气闸。修法同上（isMainEntry），移交 examples owner。"
     },
     "packages/docs-site/scripts/sync-check.mjs": {
       "max": 1,
-      "owner": "owner-platform-2",
+      "owner": "owner-platform-6",
       "review_by": "2027-03-31",
-      "why": "packages/*/scripts 不在本轮 scripts/** 迁移面内（跨 owner 边界，需包 owner 复核）"
-    },
-    "scripts/agent-context-token-audit.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/agent-event-projection-audit.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/api-i18n/inject-openapi-en.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-brand-drift.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-callback-contract-drift.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-jest-cli-flags.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-live-probes-intact.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-mcp-error-hints.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-posture-matrix-tables.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-runner-labels.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/check-spec-coupling-surfaces.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/docs/check-doc-style.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/docs/check-docs.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/py.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/run-guards-chain.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
-    },
-    "scripts/ssrf-category-matrix.mjs": {
-      "max": 1,
-      "owner": "owner-platform-2",
-      "review_by": "2027-03-31",
-      "why": "守卫脚本，但自检不 spawn 自身副本（夹具里不会触发 tmpdir 差异）；本轮优先迁移了会自证入口的 51 个"
+      "why": "【该迁移，但不是本 owner 的写权限面】packages/*/scripts 属包 owner。形态是 `import.meta.url === pathToFileURL(argv[1]).href` —— pathToFileURL **不做 realpath**，所以软链/相对路径调用时同样恒假，与裸 === 是同一个 bug 的 URL 外壳。该脚本已在 docs-site-build 与 docs-site-deploy 两个 workflow 里跑，恒假 ⇒ 文档站同步校验静默通过。移交 packages/docs-site owner。"
     }
   }
 }

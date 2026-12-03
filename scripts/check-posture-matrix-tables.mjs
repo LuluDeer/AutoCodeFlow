@@ -46,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { probeWebhookVerdicts } from "./lib/posture-webhook-probe.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, "push");
 
@@ -399,6 +400,6 @@ function main(argv) {
   return 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(process.argv.includes("--selftest") ? runSelftest() : main(process.argv.slice(2)));
 }

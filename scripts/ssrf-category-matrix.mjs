@@ -42,6 +42,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..");
@@ -250,7 +251,7 @@ export function collectMatrix({ root = ROOT, sides = ["admin", "node", "python"]
   return { addresses, matrix };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   const sideArg = process.argv.find((a) => a.startsWith("--side="));
   const sides = sideArg ? [sideArg.slice("--side=".length)] : ["admin", "node", "python"];
   const { addresses, matrix } = collectMatrix({ sides });

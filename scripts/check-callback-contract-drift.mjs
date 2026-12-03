@@ -15,6 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROTOCOL_RELATIVE = join(
@@ -204,6 +205,6 @@ function main() {
 }
 
 // 直接执行时才跑 main；被 spec import 做纯函数对账时不产生副作用。
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

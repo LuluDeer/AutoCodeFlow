@@ -40,6 +40,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -430,6 +431,6 @@ function main() {
 }
 
 // R45/main-guard：本文件导出可测函数，import 时绝不许连带跑主判据（否则 import 就 exit）。
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main());
 }

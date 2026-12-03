@@ -1097,6 +1097,114 @@ export function checkUnimportedIsMainEntry(root, today = utcDay()) {
 }
 
 /**
+ * 盲区表的**到期检查**（R12/task-49）。
+ *
+ * ## 为什么这条判据必须存在
+ *
+ * ⑤/⑥ 的 known 表是**空表**：两张表里一条登记都没有。空表 + 「条目级 review_by
+ * 过期即红」= 一个永远不会红的不变量 —— 表里没有条目，就没有任何 review_by 可以
+ * 过期。于是「盲区判据面本身要不要复核」这件事，在表为空时**完全没人守**：
+ * 判据 ⑤ 只抽样 3 种等价形态，第 4 种形态（比如 `[a, b].includes(argv[1])`、
+ * `argv[1].endsWith(基名)`、`new URL(argv[1], "file:").pathname === HERE`）出现时
+ * 它不是「过期」，是**从来没人写过判据**。这两件事在文件里长得一样（都绿）。
+ *
+ * 所以到期检查的对象不是**条目**，是**表本身**：文件顶层写
+ * `"review_by": "YYYY-MM-DD"` + `"owner"` + `"reviewWhy"`，过了那天就红，
+ * 逼人重新审视「⑤ 的形态清单还够不够」。它与条目级 `review_by` 是两条独立的
+ * 不变量（条目级管「这条例外还成立吗」，表级管「这张判据面还看得见吗」）。
+ *
+ * ## 为什么不是「升成 CI 独立 job」
+ *
+ * 独立 job 的**唯一**真实收益是「独立红/绿归因 + 独立超时」，代价是一个 job 的
+ * 启动开销（checkout + setup-node ≈ 20s）和一条新的接线面。而本判据的实测耗时是
+ * **0.3 秒**、零依赖、纯静态，且已经作为 `Script main-guard guard (R46)` step 在
+ * `check-migrations` job 里跑。独立 job 能多得到的只有「红的时候一眼看出是它」——
+ * 而 step 名字已经是 `Script main-guard guard (R46)`，红的时候 GitHub UI 直接
+ * 指出是哪个 step 挂的。收益 ≈ 0，成本 = 一条新的 CI 接线（而
+ * `check:guards-wired` 判据①② 对「同一脚本被两个 workflow 调用」不做去重，
+ * 多接一次只是让接线面变宽）。**所以本轮不升 job，只加硬判据** —— 这也是任务书
+ * 里「如果收益不明确，就不要做」的那条。
+ *
+ * @param {string} root 仓库根
+ * @param {number} [today] 今天的 UTC 日序号
+ * @returns {{errors: string[], stats: {reviewBy: string|null, owner: string|null, daysLeft: number|null}}}
+ */
+export function checkBlindTableExpiry(root, today = utcDay()) {
+  const errors = [];
+  const stats = { reviewBy: null, owner: null, daysLeft: null };
+  const abs = join(root, BLIND_BASELINE_FILE);
+  if (!existsSync(abs)) {
+    // 文件缺失已由 ⑤-c 判结构红（同一条毛病不报两遍）。
+    return { errors, stats };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(abs, "utf8"));
+  } catch {
+    // 不可解析同样由 ⑤-c 判结构红。
+    return { errors, stats };
+  }
+  const owner = typeof parsed?.owner === "string" ? parsed.owner.trim() : "";
+  const reviewBy = typeof parsed?.review_by === "string" ? parsed.review_by.trim() : "";
+  const reviewWhy = typeof parsed?.reviewWhy === "string" ? parsed.reviewWhy.trim() : "";
+  stats.owner = owner || null;
+  stats.reviewBy = reviewBy || null;
+
+  // 缺字段 ⇒ 红：一张没有期限的表 = 无限期豁免，与「条目缺 owner」同一条纪律。
+  const missing = [];
+  if (owner === "") missing.push("owner");
+  if (reviewBy === "") missing.push("review_by");
+  if (reviewWhy.length < MIN_ALLOW_REASON) missing.push(`reviewWhy（≥${MIN_ALLOW_REASON} 字）`);
+  if (missing.length > 0) {
+    errors.push(
+      `${BLIND_BASELINE_FILE} 顶层缺少 ${missing.join("、")} —— 盲区表必须有主、有期限、` +
+        `并写清「这次复核要重新审视什么」。缺了它就是一张**永不过期**的表：` +
+        `表为空时条目级 review_by 永远没有对象可判，判据面本身从此没人再看一眼。`,
+    );
+  }
+
+  const day = parseDayStrict(reviewBy);
+  if (reviewBy !== "" && day === null) {
+    errors.push(
+      `${BLIND_BASELINE_FILE} 顶层的 review_by 不是合法 YYYY-MM-DD（收到 ${JSON.stringify(reviewBy)}）` +
+        ` —— 没有可判定的复核期限，就等于无限期豁免。`,
+    );
+  } else if (day !== null) {
+    stats.daysLeft = day - today;
+    if (day < today) {
+      errors.push(
+        `${BLIND_BASELINE_FILE} 的**整表复核期限已过**（review_by = ${reviewBy}，今天 ${isoDayOf(today)}，` +
+          `owner = ${owner || "（未写）"}）—— 过期不代表判据错了，代表当初答应复核的人没有复核。\n` +
+        `      这张表管的是**判据面本身**（⑤ 只抽样 split-compare / object-is / locale-compare 三种等价形态）：` +
+        `复核时要回答的是「还有没有第 4 种形态我们看不见」，而不是「表里的条目还成不成立」。\n` +
+        `      修法：重新审视 ⑤ 的形态清单（必要时扩 collectBlindSpotHits），然后把 review_by 续期到下一个复核点；` +
+        `不要只改日期不动判据 —— 那是把「过期」改成「还没过期」。`,
+      );
+    }
+  }
+  return { errors, stats };
+}
+
+/** 严格日历校验（同 ratchet-baseline 的 parseDay；本地留一份避免导出面变化）。 */
+function parseDayStrict(value) {
+  if (typeof value !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const ms = Date.UTC(y, mo - 1, d);
+  const back = new Date(ms);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) {
+    return null;
+  }
+  return Math.floor(ms / 86_400_000);
+}
+
+/** 日序号 → `YYYY-MM-DD`（报错文案里点名「今天」用）。 */
+function isoDayOf(day) {
+  return new Date(day * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
  * `--update` 的**唯一**改写计划：按当前实测重算基线。
  *
  * ## 为什么需要它
@@ -1278,6 +1386,9 @@ export function planBaselineUpdate({
   for (const err of [
     ...checkBlindSpots(root, today).errors,
     ...checkUnimportedIsMainEntry(root, today).errors,
+    // 盲区表**整表**过期同样拦住 `--update`：`--update` 只拥有 ④ 的 entries，
+    // 它没有能力（也不该有能力）替盲区表续期 —— 那是人工签字的事。
+    ...checkBlindTableExpiry(root, today).errors,
   ]) {
     problems.push(`（判据 ⑤/⑥ 未过）${err}`);
   }
@@ -1455,6 +1566,10 @@ export function check(root = REPO_ROOT, today = utcDay()) {
   errors.push(...blind.errors);
   const unimported = checkUnimportedIsMainEntry(root, today);
   errors.push(...unimported.errors);
+  // 盲区表**本身**的到期检查（R12/task-49）：条目级 review_by 在空表上没有对象可判，
+  // 所以「这张判据面还看不看得见」必须由表级 review_by 单独守。
+  const blindExpiry = checkBlindTableExpiry(root, today);
+  errors.push(...blindExpiry.errors);
   errors.meta = {
     guarded,
     needGuard,
@@ -1466,6 +1581,8 @@ export function check(root = REPO_ROOT, today = utcDay()) {
     blindRegistered: blind.stats.registered,
     unimportedHits: unimported.stats.hits,
     unimportedRegistered: unimported.stats.registered,
+    blindReviewBy: blindExpiry.stats.reviewBy,
+    blindDaysLeft: blindExpiry.stats.daysLeft,
   };
   return errors;
 }
@@ -1485,7 +1602,12 @@ function runSelftest() {
     t["scripts/script-main-guard-exempt.json"] = JSON.stringify({ files: [] });
     t["scripts/script-main-guard-baseline.json"] = JSON.stringify({ entries: {} });
     // 判据 ⑤/⑥ 的 known 基线：**文件必须存在**（缺了是结构红，不是「0 处」）。
+    // 顶层的 owner / review_by / reviewWhy 是 R12/task-49 的**整表**期限：缺了也是红
+    // （见 ⑧-a），所以夹具里必须带上，否则正例控制组自己就先红了。
     t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2999-12-31",
+      reviewWhy: "夹具用整表期限：复核 ⑤ 的形态清单是否仍然够用",
       blindSpots: {},
       unimported: {},
     });
@@ -2196,6 +2318,9 @@ function runSelftest() {
       "",
     ].join("\n");
     t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2999-12-31",
+      reviewWhy: "夹具用整表期限：复核 ⑤ 的形态清单是否仍然够用",
       blindSpots: {
         "scripts/blind-object-is.mjs": {
           max: 1,
@@ -2337,6 +2462,9 @@ function runSelftest() {
       "",
     ].join("\n");
     t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2999-12-31",
+      reviewWhy: "夹具用整表期限：复核 ⑤ 的形态清单是否仍然够用",
       blindSpots: {},
       unimported: {
         "scripts/no-import.mjs": {
@@ -2376,6 +2504,152 @@ function runSelftest() {
       });
     } finally {
       repo2.cleanup();
+    }
+  });
+
+  // ── 判据 ⑧：盲区表**整表**期限（R12/task-49）────────────────────────────
+  // 这一组用例守的是一条**空表也成立**的不变量：⑤/⑥ 两张表当前 0 条登记 ⇒ 条目级
+  // review_by 没有对象可判 ⇒ 判据面本身（⑤ 只抽样 3 种形态）没人复核这件事，
+  // 没有任何判据能变红。⑧ 把「表本身」也变成有期限的东西。
+  push("⑧-a 【整表期限】盲区表带 owner/review_by/reviewWhy ⇒ 绿；缺任一 ⇒ 红（空表也要有主有期）", () => {
+    const t = baseTree();
+    // 故意只写两张空表、**不写**顶层 owner/review_by/reviewWhy：这就是本仓当前的
+    // 真实形态（R5 建立时空表），⑧-a 要证明的正是「空表也逃不过期限」。
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      blindSpots: {},
+      unimported: {},
+    });
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["script-main-guard-blindspots.json", "owner", "review_by", "reviewWhy"],
+        withinMs: 20000,
+        label: "整表期限缺失",
+      });
+    } finally {
+      repo.cleanup();
+    }
+    // reviewWhy 太短（<12 字）同样红：短理由等于没有理由。
+    const t2 = baseTree();
+    t2["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2999-12-31",
+      reviewWhy: "短",
+      blindSpots: {},
+      unimported: {},
+    });
+    const repo2 = makeFixtureRepo(t2);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo2.dir] }), {
+        code: 1,
+        contains: ["reviewWhy"],
+        withinMs: 20000,
+        label: "整表理由太短",
+      });
+    } finally {
+      repo2.cleanup();
+    }
+  });
+
+  push("⑧-b 【整表期限·过期】review_by 已过 ⇒ 红（点名「判据面本身」而不是条目）", () => {
+    const t = baseTree();
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2999-12-31",
+      reviewWhy: "夹具用整表期限：复核 ⑤ 的形态清单是否仍然够用",
+      owner: "owner-platform",
+      review_by: "2020-01-01",
+      reviewWhy: "这张表已经过期了：复核时该重新审视 ⑤ 的形态清单够不够用",
+      blindSpots: {},
+      unimported: {},
+    });
+    const repo = makeFixtureRepo(t);
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["整表复核期限已过", "2020-01-01", "第 4 种形态"],
+        withinMs: 20000,
+        label: "整表期限过期",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("⑧-c 【整表期限·反证】把日期改成「昨天」⇒ 必须红；改成「明天」⇒ 必须绿（证明它真的按今天判）", () => {
+    // 反证的意义：⑧-b 只证明「2020-01-01 会红」，那用一句 `review_by !== ""` 也能过。
+    // 这里用**相对今天**的两个日期夹住它：昨天必红、明天必绿 ⇒ 判据真的读了
+    // today 并与 review_by 比较，而不是恒红或恒绿。
+    const dayMs = 86_400_000;
+    const today = utcDay();
+    const iso = (d) => new Date(d * dayMs).toISOString().slice(0, 10);
+    const run = (reviewBy, label) => {
+      const t = baseTree();
+      t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+        owner: "owner-platform",
+        review_by: reviewBy,
+        reviewWhy: "相对今天构造的期限夹具：用来证明判据按今天的 UTC 日序号判定",
+        blindSpots: {},
+        unimported: {},
+      });
+      const repo = makeFixtureRepo(t);
+      try {
+        expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), { code: 0, withinMs: 20000, label });
+      } finally {
+        repo.cleanup();
+      }
+    };
+    // 昨天：必须红（这里故意用「期望绿」的 run 去撞，撞不动就说明判据没牙）。
+    let redAsExpected = false;
+    try {
+      run(iso(today - 1), "昨天应当红");
+    } catch {
+      redAsExpected = true;
+    }
+    if (!redAsExpected) {
+      throw new Error("【判据没牙】review_by = 昨天 仍然绿 —— 整表期限判据没有真的比较日期");
+    }
+    // 明天：必须绿（否则判据是恒红，等于把所有人都挡在门外）。
+    run(iso(today + 1), "明天应当绿");
+  });
+
+  push("⑧-d 【整表期限·阻断 --update】表过期时 `--update` 必须拒绝写（不许顺手续期）", () => {
+    const t = baseTree();
+    t["scripts/legacy-exp.mjs"] = bareFileSrc();
+    t["scripts/script-main-guard-baseline.json"] = JSON.stringify({ entries: {} });
+    t["scripts/script-main-guard-blindspots.json"] = JSON.stringify({
+      owner: "owner-platform",
+      review_by: "2020-01-01",
+      reviewWhy: "过期夹具：--update 不该有权替盲区表续期（那是人工签字的事）",
+      blindSpots: {},
+      unimported: {},
+    });
+    const repo = makeFixtureRepo(t);
+    const baselineAbs = join(repo.dir, "scripts", "script-main-guard-baseline.json");
+    try {
+      const before = readFileSync(baselineAbs, "utf8");
+      expectExit(
+        runGuard(SELF, {
+          args: [
+            "--root", repo.dir, "--update",
+            "--update-owner", "platform",
+            "--update-review-by", "2999-12-31",
+            "--update-why", "新增条目所需的三件套，用来撞 --update 的拒绝路径",
+          ],
+        }),
+        {
+          code: 1,
+          contains: ["一个字节都没写", "整表复核期限已过"],
+          withinMs: 20000,
+          label: "--update 被整表过期拦住",
+        },
+      );
+      if (readFileSync(baselineAbs, "utf8") !== before) {
+        throw new Error("【拒绝写失效】整表过期时 --update 仍然改写了 ④ 的基线");
+      }
+    } finally {
+      repo.cleanup();
     }
   });
 
@@ -2472,7 +2746,10 @@ function main(argv) {
         `「有 export 且顶层有动作」的脚本全部带 guard；无 export 的可执行脚本均已登记豁免；` +
         `裸入口比较 ${meta.bareHits} 处 / ${meta.bareFiles} 个文件，全部已迁移或在基线登记（${meta.bareRegistered} 条）；` +
         `盲区抽样（拆行 / Object.is / localeCompare）${meta.blindHits} 处（登记 ${meta.blindRegistered} 条）；` +
-        `isMainEntry 未 import ${meta.unimportedHits} 处（登记 ${meta.unimportedRegistered} 条）。`,
+        `isMainEntry 未 import ${meta.unimportedHits} 处（登记 ${meta.unimportedRegistered} 条）；` +
+        // 盲区表的**整表**期限也印出来：绿的时候就得看得见「还有几天要复核」，
+        // 否则到期那天只会看到一条突然冒出来的红，没人知道它在说什么。
+        `盲区表整表复核 ${meta.blindReviewBy ?? "（未写）"}（还剩 ${meta.blindDaysLeft ?? "?"} 天）。`,
     );
     return 0;
   }
