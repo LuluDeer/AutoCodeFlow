@@ -26,6 +26,14 @@
  *    相等**。真正会漏对账的是最小窗口小于死信年龄——那时终态行落在查询窗口
  *    之外，执行器会把「已终态」误判成「未终态」并反复重投。
  *
+ *    R19/task-77：TTL 是**可配的**（node `LOG_RETENTION_DAYS` / python
+ *    `DISK_CLEANUP_TTL_DAYS`，两侧都只有下界、无上界），配到 >30d 时死信可
+ *    存活到窗口之外。裁定为**方案 C：TTL 钳到 30d + 文档写明**——
+ *    为什么不选 B（lookback 跟随 TTL）：admin 的 `since` 是硬钳，执行器单改
+ *    突破不了；若连 admin 一起放宽，就多出「admin 窗口 / node TTL / python
+ *    TTL」三个必须同步的旋钮，任一漏配即静默回到缺口。方案 C 把不变式收敛
+ *    成单值：**死信最大存活期 ≤ DEAD_LETTER_LOOKBACK_FLOOR_MS**。
+ *
  * ③ **实时日志单行长度**：admin 的 `AppendLogChunkDto.lines` 的 `@MaxLength`
  *    是**单行接收上限**；执行器 pusher 的 `MAX_BYTES_PER_CHUNK` 是**整片
  *    UTF-8 字节预算**（不是单行上限，也不可与字符上限直接比较）。正确关系是
@@ -59,21 +67,56 @@ export const CALLBACK_LOGS_ADMIN_MAX_CHARS = 512_000;
 export const CALLBACK_LOGS_DEFAULT_MAX_CHARS = 10_000;
 
 /**
+ * 死信文件在盘上的**最大存活天数**（30 天）。
+ *
+ * R19/task-77 的方案 C 把「TTL 上限」与「对账窗口下界」钉成同一个数：
+ * node `LOG_RETENTION_DAYS` / python `DISK_CLEANUP_TTL_DAYS` 配到 31d 时
+ * 必须**钳到 30d + warn**（拒绝启动也可以，但两侧现状都是「钳制而不是让
+ * 执行器起不来」的活性优先口径）。这样默认 7d 仍有 23d 余量，而任意配置
+ * 都无法让死信活过 30d 查询窗口。
+ *
+ * 注意：admin 本身不消费执行器 TTL（admin 的 `LOG_RETENTION_DAYS` 是 DB
+ * `execution_log_lines` 保留期，与死信文件无关）；本常量是**跨端契约的
+ * admin 侧事实源**，由 `clampDeadLetterTtlDays` 给出可执行口径。
+ */
+export const DEAD_LETTER_TTL_MAX_DAYS = 30;
+
+/**
  * 死信对账窗口的**覆盖下界**（30 天）。
  *
- * 取 30 天是既有设计口径：admin 侧 `TERMINAL_STATES_MAX_LOOKBACK_MS` 的注释
- * 明确「30 天足够覆盖最长场景——死信文件本身会被执行器侧 TTL 清理」；node /
- * python 的 `DEAD_LETTER_MAX_LOOKBACK_MS` 也各自按 30 天实现。实际默认
+ * 由 `DEAD_LETTER_TTL_MAX_DAYS` 派生——两侧必须同时改才可能漂移。取 30 天是
+ * 既有设计口径：admin 侧 `TERMINAL_STATES_MAX_LOOKBACK_MS` 的注释明确「30 天
+ * 足够覆盖最长场景——死信文件本身会被执行器侧 TTL 清理」；node / python 的
+ * `DEAD_LETTER_MAX_LOOKBACK_MS` 也各自按 30 天实现。实际默认
  * node `LOG_RETENTION_DAYS=7` / python `DISK_CLEANUP_TTL_DAYS=7` 会把死信文件
- * 清得更早，30 天留 23 天余量。⚠️ 若部署把 TTL 配到 >30 天，死信可存活到
- * 窗口之外——这是本契约的残余边界（见给执行器 owner 的指令：TTL 应钳到 ≤30d
- * 或让 `DEAD_LETTER_MAX_LOOKBACK` 跟随 TTL）。
+ * 清得更早，30 天留 23 天余量。
  *
  * 注意这是**多个上界的下限**，不是三端共享的同一个值：任何一端调到 45 天都
  * 仍然正确（服务端会钳住，执行器只是多请求一段），低于 30 天才可能让「死信
  * 最大存活期」超出有效查询窗口。
  */
-export const DEAD_LETTER_LOOKBACK_FLOOR_MS = 30 * 24 * 60 * 60 * 1000;
+export const DEAD_LETTER_LOOKBACK_FLOOR_MS =
+  DEAD_LETTER_TTL_MAX_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * 死信 TTL 的跨端可执行口径（node/python 必须镜像同一算法）。
+ *
+ * 语义（与两侧现有「活性优先」风格一致）：
+ *   - 空/非数字 → 默认 7d（与 node `parseInt(... || '7')`、python 默认一致）；
+ *   - ≤0 → 钳到 1d（0/负值不能让清理停摆或删未来文件）；
+ *   - >30 → 钳到 `DEAD_LETTER_TTL_MAX_DAYS` 并须 warn（R19 方案 C）。
+ *
+ * admin 生产代码不消费该值（执行器 TTL 是执行器进程的环境变量）；它是
+ * 契约测试的 oracle，也是给 node/python owner 的逐字实现规格。
+ */
+export function clampDeadLetterTtlDays(raw: unknown, fallbackDays = 7): number {
+  const parsed =
+    typeof raw === "number"
+      ? raw
+      : Number.parseInt(String(raw ?? "").trim(), 10);
+  if (!Number.isFinite(parsed)) return fallbackDays;
+  return Math.min(Math.max(Math.trunc(parsed), 1), DEAD_LETTER_TTL_MAX_DAYS);
+}
 
 /**
  * `GET /executors/:address/terminal-states` 对 `since` 的钳位上界。

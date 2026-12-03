@@ -27,7 +27,9 @@ import { join } from "node:path";
 import {
   CALLBACK_LOGS_ADMIN_MAX_CHARS,
   CALLBACK_LOGS_DEFAULT_MAX_CHARS,
+  clampDeadLetterTtlDays,
   DEAD_LETTER_LOOKBACK_FLOOR_MS,
+  DEAD_LETTER_TTL_MAX_DAYS,
   LOG_LINE_MAX_LENGTH,
   TERMINAL_STATES_MAX_LOOKBACK_MS,
 } from "../executor-numeric-contract.util";
@@ -274,13 +276,18 @@ describe("R18/task-70：执行器数值契约（admin 侧源码断言）", () =>
     });
 
     it("死信 TTL 默认 7d 低于 30d floor（30d 窗口有 23d 余量）", () => {
-      // node：`logRetentionDays: parseInt(process.env.LOG_RETENTION_DAYS || '7', 10)`
+      // node：R19 起不再是裸 `parseInt(... || '7')`，而是
+      // `envInt('LOG_RETENTION_DAYS', 7)` 再钳到 [1, DEAD_LETTER_TTL_MAX_DAYS]。
+      // 这里断言的是**默认值仍是 7**（不是断言实现形态）——默认值才是契约。
       const nodeConfig = readSource("apps/executor-node/src/config.ts");
-      const nodeTtl =
-        /logRetentionDays:\s*parseInt\(process\.env\.LOG_RETENTION_DAYS\s*\|\|\s*'(\d+)'/.exec(
-          nodeConfig,
-        );
+      const nodeTtl = /envInt\('LOG_RETENTION_DAYS',\s*(\d+)\)/.exec(
+        nodeConfig,
+      );
       expect(nodeTtl?.[1]).toBe("7");
+      // 且必须真的被钳到上界（否则「默认 7d」这条断言与「31d 会被钳」会各说各话）。
+      expect(nodeConfig).toContain(
+        "Math.min(Math.max(parsed, 1), DEAD_LETTER_TTL_MAX_DAYS)",
+      );
       // python：`disk_cleanup_ttl_days: int = 7`（env `DISK_CLEANUP_TTL_DAYS`）
       expect(
         readPythonSettingDefault(
@@ -290,6 +297,42 @@ describe("R18/task-70：执行器数值契约（admin 侧源码断言）", () =>
       ).toBe(7);
       const weekMs = 7 * 24 * 60 * 60 * 1000;
       expect(weekMs).toBeLessThanOrEqual(DEAD_LETTER_LOOKBACK_FLOOR_MS);
+    });
+
+    it("R19/task-77：TTL 配到 31d 必须被钳到 30d（clamp + warn，不是原样放行）", () => {
+      // 文档化的不可变式：TTL 上界与对账窗口下界是同一个数。
+      expect(DEAD_LETTER_TTL_MAX_DAYS).toBe(30);
+      expect(DEAD_LETTER_LOOKBACK_FLOOR_MS).toBe(
+        DEAD_LETTER_TTL_MAX_DAYS * 24 * 60 * 60 * 1000,
+      );
+      // 31d 明确行为：钳到 30d（两侧配置层用同一口径；拒绝启动是另一种
+      // 可接受行为，但当前 node/python 的既有风格都是活性优先的 clamp+warn）。
+      expect(clampDeadLetterTtlDays(31)).toBe(30);
+      expect(clampDeadLetterTtlDays("31")).toBe(30);
+      expect(clampDeadLetterTtlDays(30)).toBe(30);
+      // 默认/边界不误伤。
+      expect(clampDeadLetterTtlDays(7)).toBe(7);
+      expect(clampDeadLetterTtlDays(undefined)).toBe(7);
+      expect(clampDeadLetterTtlDays("not-a-number")).toBe(7);
+      expect(clampDeadLetterTtlDays(0)).toBe(1);
+      expect(clampDeadLetterTtlDays(-5)).toBe(1);
+    });
+
+    it("反证：31d 原样进入 TTL ⇒ 死信存活期超过 30d 覆盖下界，断言必须抛红", () => {
+      const assertTtlWithinLookback = (ttlDays: number): void => {
+        if (!Number.isFinite(ttlDays) || ttlDays > DEAD_LETTER_TTL_MAX_DAYS) {
+          throw new Error(
+            `dead-letter TTL ${ttlDays}d exceeds lookback floor ${DEAD_LETTER_TTL_MAX_DAYS}d`,
+          );
+        }
+      };
+      expect(() => assertTtlWithinLookback(31)).toThrow(/exceeds/);
+      expect(() => assertTtlWithinLookback(30)).not.toThrow();
+      expect(() => assertTtlWithinLookback(7)).not.toThrow();
+      // 用钳制结果反推：31d 若被钳到 30d，有效窗口恰好覆盖。
+      expect(
+        clampDeadLetterTtlDays(31) * 24 * 60 * 60 * 1000,
+      ).toBeLessThanOrEqual(DEAD_LETTER_LOOKBACK_FLOOR_MS);
     });
 
     it("反证：任一端掉到 29d ⇒ min 低于 30d floor，断言抛红", () => {
