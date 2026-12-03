@@ -5,6 +5,30 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 17 收口：把真机验收接进 CI + 派生值替掉魔法数）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 17 收口（已提交，本机真跑，串行）**
+- 守卫链 **142/142 段**（新增 `check:admin-web-e2e-wired`）。四端：admin-api **656 suites / 10,401 passed（9 skipped）**；admin-web **470 files / 3,666 passed**；executor-node **85 suites / 2,223 passed / 14 skipped**；executor-python **2,430 collected / 2,426 passed / 4 skipped**。
+- **真机验收接进 CI（本轮最重要）**：R14/R15/R16 **连续三轮**真机都产出真实缺陷，而三轮的单测/JSDOM 全绿。核实后发现 CI **并非零 Playwright**（已有 `admin-web-e2e-authoritative` 40min、`e2e-full`、`north-star`），缺的是**独立轻量、只跑无后端 spec** 的那一层。新增 `admin-web-browser-e2e` job（ubuntu / 20min / Playwright 版本绑定的 `actions/cache` / 失败 `always()` 上传 `test-results`），只跑 `ux-r16-browser-findings.spec.ts`；`docs-screenshots` 的真栈不接（要真 admin-api + PG + demo-seed，成本过高）。新增 `check-admin-web-e2e-wired.mjs`：27 个 spec 中 **9 个接 CI、18 个逐条登记 why**，棘轮保证不再新增孤儿。
+  **如实标注**：本地逐步骤模拟全 0，但**本地模拟 ≠ CI 真跑**（ubuntu 的 `--with-deps`、cache 命中、artifact 上传三项未验证，需首跑观察）。
+- **pull 等待窗口：从「三个数各说各话」变成「一条关系式」**。先查清三方语义：admin 默认 25s / 硬帽 55s / 空队列到点返回 **HTTP 200 + `{task:null}`**（不是 204）；node 的 40s 是 axios socket 超时、外层 `PULL_STALL_TIMEOUT_MS=45s` 才是总截止线；python 的 35s 是 **httpx per-operation**、不是整请求。实测：空队列两端都在 25.1–25.4s 收到 200；对黑洞 node 40.008s `ECONNABORTED`、python 35.021s `ReadTimeout`。
+  **正确关系是区间不是相等**：下界 = 25s + 0.5s 轮询 + 2s 余量 = **27.5s**，上界 = min(2×25s, 55s) = **50s** ⇒ node 40s / 45s、python 35s **全部在区间内，不改值**。断言显式**拒绝相等**——相等会让服务端正要返回时客户端先断，正是 R14 修的那个 bug 的镜像。
+- **`scroll.x: 956` 是魔法数，而且已经漂了 16px**：改成从列定义推导（`Σ(visibleColumns.width) + 196 + 32` = **940**），守卫改为断言 `scroll={{ x: taskListScrollX }}` 且**拒绝字面 956/1428**。这是本轮最有代表性的一处——**写死数字的守卫会随上游变化静默失效**（守卫本身绿着，值已经错了）。
+- **`users` 表的 5px 是单表问题不是全局问题**：真浏览器实测 8 张 fixed-end 表只有 `/users` gap=5px（操作列 Space 实际 245px > width 240），其余 7 张均 0——修列宽而非「统一加 5px」。
+- **rc-motion 六类浮层实测全部正常**（Popover / Dropdown / Select / Modal / Drawer / Notification 都在视口内、`doc.scrollWidth` 恒 1280）⇒ **只有 Tooltip 有二次测量缺陷，不为「对称」而扩改**。
+- **`execute.ts` 切片 5**：结果上报面搬到 `execute-task-report.ts`（**1161 → 1079 行**）。密度重算后三个候选里只有它切出后会让文件密度下降（env 注入段 22.7、执行记录段 23.7 都会让文件升到 25.5/25.3）。R11 当年说它「会搬走 `check-failure-classifiers` 要求的 2 处条件展开」——**实测那 2 处在别处**，本段 0 处。反证 4 处注入，**3 处原本全绿**：running 阶段被 kill 的终态文案、停机 drain 跳过终态 artifacts 收集、`durationMs` 字段——这三块原本完全没有守卫。
+
+**Round 17 未收口（Round 18 任务板）**
+- **CI 真跑未验证**：本地模拟 ≠ CI 真跑（ubuntu `--with-deps`、cache 命中、artifact 上传）。
+- **18 份存量 e2e spec 仍不在 CI**（已逐条登记 why，guard 只保证不再新增孤儿）。
+- **5 处仍无三方闸的数值契约**：P2 `CALLBACK_LOGS_ADMIN_MAX_CHARS`（整条回调 400、终态静默丢）、`DEAD_LETTER_MAX_LOOKBACK_MS`（30d 对账窗漂移）、`LOG_LINE_MAX_LENGTH`（pusher 无单行截断）；P3 `commands` error 1000/type64 vs admin 2000/64、`MAX_ERROR_MESSAGE_CHARS` 4000 vs 4096。
+- **python 侧 pull 的 connect 另有独立 35s**，极端慢连接可能超出区间总时长，建议后续用外层总 deadline。
+- **正则判定仍是启发式**（`return /* c */ /re/`、`) /re/`、模板 `${}` 未处理）。
+
+---
+
 ## 本次交接（2026-12-04 · Round 16 收口：真机继续产出 + 共享件收口）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
