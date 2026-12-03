@@ -853,7 +853,7 @@ async def _pull_once() -> str:
         # 命令与任务在同一次响应里下发，若先处理任务，下面的早退路径会把
         # 这批命令连同响应一起丢掉（而中台已经认为它们投递成功了）。
         await run_control_commands(data.get('commands'))
-        # E-1: 配置指纹比对 + 主动拉取（非阻塞：后台任务 + 60s 节流）。
+        # E-1: 配置指纹比对 + 主动拉取（非阻塞：后台任务 + 30s 节流，与 node 同值）。
         maybe_pull_config(data.get('configVersion'))
         task = data.get('task')
         if not isinstance(task, dict) or not task.get('executionId'):

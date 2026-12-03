@@ -48,8 +48,11 @@ from __future__ import annotations
 TIER_A: dict[str, tuple[object, str]] = {
     'artifacts.py::ARTIFACT_RETRY_BUDGET_SECONDS': (10.0,
         '重试阶段总预算；÷10 让 429/503 重试形同虚设，×10 让单产物占槽 100s（node 10_000ms）'),
-    'artifacts.py::ARTIFACT_UPLOAD_TIMEOUT_SECONDS': (30.0,
-        '单次 PUT 硬超时；过小会截断大产物、过大挂住上传槽（注：node 为 60s，见残余风险）'),
+    'artifacts.py::ARTIFACT_UPLOAD_TIMEOUT_SECONDS': (60.0,
+        '单次 PUT 硬超时；过小会截断大产物、过大挂住上传槽。R14/task-53 定夺：与 node '
+        'ARTIFACT_UPLOAD_TIMEOUT_MS（60s）统一——两端打同一个 PUT /executions/:id/artifacts/:name、'
+        '同一套 100MB 上限与重试预算，语义等价；且必须严格大于 admin 的 REQUEST_TIMEOUT_MS（默认 '
+        '30s，实测慢速 PUT 在 30.01s 收到 408），旧值 30.0 与服务端死线相等属竞态'),
     'artifacts.py::MAX_ARTIFACT_COUNT': (20,
         '产物收集上限；降到 2 会静默丢弃后续产物（数据丢失），升到 200 无意义（node 同值 20）'),
     'artifacts.py::MAX_ARTIFACT_SIZE': (104857600,
@@ -236,8 +239,10 @@ TIER_B: dict[str, tuple[tuple, str]] = {
         '内存看门狗采样间隔；与 node 默认一致（2000ms），过小会忙轮询'),
     'config.py::Settings.uv_cache_ttl_days': (('range', 0, 365),
         'uv 缓存条目 TTL；0=关闭是合法哨兵，>365 近似不回收'),
-    'config_pull.py::CONFIG_RETRY_THROTTLE_MS': (('range', 1000, 300000),
-        '配置拉取失败冷却窗；过小会打爆 admin、过大拖慢配置生效（注：node 为 30s，见残余风险）'),
+    'config_pull.py::CONFIG_RETRY_THROTTLE_MS': (('node', 'src/pull.ts', 'CONFIG_RETRY_THROTTLE_MS', 1),
+        '配置拉取失败冷却窗；R14/task-53 定夺：两端同一对端点（GET /executors/config + 本地 '
+        '/config/reload）、同一触发条件（configVersion 不一致）⇒ 语义等价，与 node 同值 30s。'
+        '过小会打爆 admin、过大拖慢配置生效'),
     'interpreters.py::DISCOVERY_CACHE_TTL_SECONDS': (('range', 30, 600),
         '探测缓存 TTL；必须覆盖一个心跳周期（30s），否则每次心跳都 spawn uv'),
     'interpreters.py::_kill_process_tree::run::timeout': (('range', 1, 60),
@@ -256,8 +261,10 @@ TIER_B: dict[str, tuple[tuple, str]] = {
         '半成品 .part 清理门龄；必须大于最长下载耗时且小于一周'),
     'routers/execute.py::CALLBACK_FILE_MAX_RETRIES': (('node', 'src/callback.ts', 'CALLBACK_FILE_MAX_RETRIES', 1),
         '回调文件重放轮次；只影响重放时长，与 node 同值 150'),
-    'routers/execute.py::CALLBACK_REPLAY_BACKOFF_BASE_SECONDS': (('range', 0.1, 60),
-        '重放退避基准；过小打爆 admin、过大拖长恢复（注：node 为 5s，见残余风险）'),
+    'routers/execute.py::CALLBACK_REPLAY_BACKOFF_BASE_SECONDS': (('node', 'src/callback.ts', 'CALLBACK_REPLAY_BACKOFF_BASE_MS', 1000),
+        '重放退避基准；R14/task-53 定夺：两端重放同一个 POST /executions/callback、同一 150 轮 / '
+        'cap 600s 预算 ⇒ 语义等价，与 node 同值 5s（旧注释「node 无门控、每秒重发」是 E-05 之前的'
+        '过期描述）。过小会持续顶住恢复中的 admin 回调桶、过大拖长恢复'),
     'routers/execute.py::CALLBACK_REPLAY_BACKOFF_MAX_SECONDS': (('node', 'src/callback.ts', 'CALLBACK_REPLAY_BACKOFF_MAX_MS', 1000),
         '重放退避上限；与 node 同值 600s'),
     'routers/execute.py::CALLBACK_RETRY_ATTEMPTS': (('range', 1, 10),

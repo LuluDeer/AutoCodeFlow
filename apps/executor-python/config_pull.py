@@ -26,10 +26,16 @@ from device_identity import get_device_fingerprint
 
 logger = logging.getLogger(__name__)
 
-# 拉取失败后的冷却窗口（ms）。与 node pull.ts 的 CONFIG_RETRY_THROTTLE_MS 对齐：
+# 拉取失败后的冷却窗口（ms），与 node pull.ts 的 CONFIG_RETRY_THROTTLE_MS 逐字一致：
 # 同一版本在窗口内不重复拉取，避免 admin 暂时不可用时每轮长轮询都发一次
 # 注定失败的请求。
-CONFIG_RETRY_THROTTLE_MS = 60_000
+# R14/task-53：60_000 → 30_000 与 node 统一（旧注释自称「与 node 对齐」但值是
+# 2×，属笔误级漂移）。两端打的是同一对端点（GET /executors/config +
+# 本地 POST /config/reload）、同一个触发条件（configVersion 指纹不一致）。
+# python 侧还是**后台任务**（不阻塞长轮询），单次尝试比 node 的内联 await 更便宜，
+# 没有任何结构性理由让窗口比 node 更长——旧值只把配置生效推迟一倍。
+# 该窗口只在「拉取失败后重试」时生效：成功即写入 _applied_config_version。
+CONFIG_RETRY_THROTTLE_MS = 30_000
 
 _applied_config_version: str | None = None
 _last_attempt_mono: float = 0.0

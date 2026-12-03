@@ -69,8 +69,8 @@ ARTIFACT_UPLOAD_CONCURRENCY = 4
 #   - **预算耗尽 ⇒ 不再发任何请求**（任何状态）：剩下的是终态回调的时间。
 #   - 尝试次数按**端点**计：重试 = 同一请求打同一端点（3 次上限落在同一地址），
 #     failover 不是重试（不消耗主地址额度）；真正的墙钟上界是
-#     「首请求 30s + 重试阶段 10s」。
-#   - **重试预算只覆盖退避 + 重试请求**，首请求保留原本 30s 超时（大产物不被误杀）。
+#     「首请求 60s + 重试阶段 10s」。
+#   - **重试预算只覆盖退避 + 重试请求**，首请求保留原本 60s 超时（大产物不被误杀）。
 #
 # ## 为什么 429 与 503 不对称（评审要点）
 #
@@ -100,7 +100,23 @@ ARTIFACT_RETRY_JITTER_RATIO = 0.2
 #: 单文件总预算（秒），**含**请求时间。
 ARTIFACT_RETRY_BUDGET_SECONDS = 10.0
 #: 单次 PUT 的硬超时（秒）；实际生效值再被剩余预算夹小。
-ARTIFACT_UPLOAD_TIMEOUT_SECONDS = 30.0
+#:
+#: R14/task-53：30.0 → 60.0，与 node ``ARTIFACT_UPLOAD_TIMEOUT_MS`` 统一。
+#: 定夺依据（不是「为了整齐」）：
+#:   ① 两端上传的是**同一个后端接口**——``PUT /api/executions/:id/artifacts/:name``
+#:      （admin ``artifacts.controller.ts`` 的 ``upload``），同一个 100MB
+#:      ``MAX_ARTIFACT_SIZE``、同一个 20 件上限、同一套 3 次尝试 / 10s 重试预算。
+#:      不存在「python 传的是更小的产物」或「走另一个 endpoint」这类可解释差异。
+#:   ② 客户端超时**必须严格大于服务端死线**，否则两侧同刻到期：服务端正要
+#:      返回 201/408，客户端先 abort，把「本可成功」的上传变成丢产物。
+#:      admin 的 ``REQUEST_TIMEOUT_MS`` 默认 30000（TimeoutInterceptor 覆盖整个
+#:      handler，**含** multer 解析；本机慢速 PUT 实测 30.01s 收到 HTTP 408）。
+#:      旧值 30.0 与该死线**相等**，正是这种竞态。
+#:   ③ 旧注释自己写明「100MB 产物在 20Mbps 链路约 40s」——40 > 30，旧值连自己
+#:      写下的需求都满足不了，属遗留值而非有意差异。
+#: 60s 让服务端始终先裁决，客户端只在端点真挂死（连接已建立、永不回包）时兜底；
+#: 代价是那种情形下多占槽 30s，但此时同样注定失败，只影响 failover 的启动时刻。
+ARTIFACT_UPLOAD_TIMEOUT_SECONDS = 60.0
 #: 可重试状态码：只有这两档是「等一会儿可能就好」的。
 ARTIFACT_RETRYABLE_STATUSES = frozenset({429, 503})
 
@@ -379,10 +395,10 @@ async def _upload_one(
     if token:
         headers["Authorization"] = f"Bearer {token}"
     # ARTIFACT-RETRY：重试预算**不在文件开头启动** —— 首个请求保留它原本的
-    # 30s（100MB 产物在 20Mbps 链路约 40s，node 侧是 60s；把首请求也夹进 10s
-    # 会把「原本传得完的大产物」变成必丢，那是回归）。预算只在「第一次因
-    # 429/503 决定重试」那一刻开始计时，故单文件墙钟上界 =
-    # **首请求 30s + 重试阶段 10s**，且只有撞上 429/503 才进入重试阶段。
+    # 60s（100MB 产物在 20Mbps 链路约 40s；把首请求也夹进 10s 会把「原本传得
+    # 完的大产物」变成必丢，那是回归）。预算只在「第一次因 429/503 决定重试」
+    # 那一刻开始计时，故单文件墙钟上界 =
+    # **首请求 60s + 重试阶段 10s**，且只有撞上 429/503 才进入重试阶段。
     retry_deadline: float | None = None
     last_status = 0
     last_attempts = 0

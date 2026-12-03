@@ -116,7 +116,15 @@ export const ARTIFACT_RETRY_BASE_DELAY_MS = ARTIFACT_RETRY_DELAYS_MS[0];
 export const ARTIFACT_RETRY_JITTER_RATIO = 0.2;
 /** 单文件总预算（ms），**含**请求时间；超出即放弃该产物。 */
 export const ARTIFACT_RETRY_BUDGET_MS = 10_000;
-/** 单次 PUT 的硬超时（ms）；实际生效值再被剩余预算夹小。 */
+/** 单次 PUT 的硬超时（ms）；实际生效值再被剩余预算夹小。
+ *
+ *  R14/task-53：与 executor-python 的 `ARTIFACT_UPLOAD_TIMEOUT_SECONDS`（60.0）
+ *  统一——两端打的是**同一个** `PUT /api/executions/:id/artifacts/:name`，
+ *  同一套 100MB 上限 / 3 次尝试 / 10s 重试预算，语义逐字等价，60s 是两侧共同
+ *  的正确答案（不是「为了整齐」）。这个值必须**严格大于** admin 侧的请求死线
+ *  `REQUEST_TIMEOUT_MS`（默认 30s，TimeoutInterceptor 含 multer 解析）：服务端
+ *  先裁决、客户端后兜底，才不会在服务端正要回 201/408 的同一刻把请求 abort 掉。
+ *  守卫见 `apps/executor-python/tests/test_cross_runtime_constant_parity.py`。 */
 export const ARTIFACT_UPLOAD_TIMEOUT_MS = 60_000;
 /** 可重试状态码：只有这两档是「等一会儿可能就好」的。 */
 export const ARTIFACT_RETRYABLE_STATUSES: readonly number[] = [429, 503];

@@ -54,7 +54,9 @@ def test_config_pull_throttle_and_nonblocking(monkeypatch):
         config_pull.maybe_pull_config('v1')
         config_pull.maybe_pull_config('v1')
     assert len(started) == 1
-    assert config_pull.CONFIG_RETRY_THROTTLE_MS == 60_000
+    # R14/task-53：与 node pull.ts 的 CONFIG_RETRY_THROTTLE_MS 统一为 30s
+    # （跨端一致性由 test_cross_runtime_constant_parity.py 另行钉住）。
+    assert config_pull.CONFIG_RETRY_THROTTLE_MS == 30_000
 
 
 @pytest.mark.asyncio

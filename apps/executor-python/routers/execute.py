@@ -3736,21 +3736,29 @@ async def _flush_live_callbacks() -> int:
 # ---------------------------------------------------------------------------
 
 # E-05 (P2): replay rounds before dead-lettering. 轮数上限只防毒丸文件（永不可达
-# 的回调被无限重发占满磁盘），真正的保护是"时长型预算"——下方指数退避（base 1s，
+# 的回调被无限重发占满磁盘），真正的保护是"时长型预算"——下方指数退避（base 5s，
 # cap 600s）配 150 轮上限，实算时长预算：
-#   Σ_{k=0..149} min(1s·2^k, 600s) = 1023s + 140×600s = 85023s ≈ 23.6h
+#   Σ_{k=0..149} min(5s·2^k, 600s) = 635s + 143×600s = 86435s ≈ 24.0h
 # 足以覆盖 admin 的滚动升级窗口（期间 admin 完全不可达、回调只能排队）。
-# node 侧 base 5s/cap 600s/150 轮 ≈ 24.0h，两侧同量级。
+# node 侧 base 5s/cap 600s/150 轮同值 ⇒ 两侧逐字同量级（R14/task-53 前 python 是
+# base 1s ≈ 23.6h，与本注释自称的「与 node 对齐」不符）。
 CALLBACK_FILE_MAX_RETRIES = 150           # replay rounds before dead-lettering
 CALLBACK_FILE_MAX_SIZE_BYTES = 64 * 1024 * 1024   # oversized payload guard
 CALLBACK_RETRY_SWEEP_INTERVAL_SECONDS = 1.0
 CALLBACK_DRAIN_TIMEOUT_SECONDS = 10.0    # node stopCallbackThread drain cap
 # E2/E-05: per-file exponential backoff between replay rounds (base * 2**retries,
-# capped at 600s). Base 1s matches node's fresh-failure cadence; later rounds
-# back off instead of hammering a down admin-api every second. cap 60→600 (node
-# parity) 覆盖 admin 滚动升级窗口；dead-letter 轮数上限只防毒丸文件，时长预算
-# 约 24h 量级。
-CALLBACK_REPLAY_BACKOFF_BASE_SECONDS = 1.0
+# capped at 600s). cap 60→600 (node parity) 覆盖 admin 滚动升级窗口；
+# dead-letter 轮数上限只防毒丸文件，时长预算约 24h 量级。
+#
+# R14/task-53：base 1.0 → 5.0，与 node ``CALLBACK_REPLAY_BACKOFF_BASE_MS`` 统一。
+# 定夺依据（不是「为了整齐」）：两端重放的是**同一个** POST /executions/callback、
+# 同一个 150 轮 / cap 600s 预算、同样 1s 一轮的扫描周期 ⇒ 语义逐字等价，没有
+# 任何「python 的重放更便宜/更急」的理由。旧注释写「Base 1s matches node's
+# fresh-failure cadence」是**过期的**：node 在 E-05 里已把 1s 改 5s（原固定 1s
+# 间隔被判定为对 down admin 的无效猛打）。1s 的问题在多文件积压时最明显——
+# admin 侧回调桶是 60/min/执行器，1s 一轮 × N 个文件会持续顶住恢复中的中台。
+# 5s 只推迟前几轮（5/10/20/40/80/160/320s），尾部由同一个 600s cap 兜住。
+CALLBACK_REPLAY_BACKOFF_BASE_SECONDS = 5.0
 CALLBACK_REPLAY_BACKOFF_MAX_SECONDS = 600.0
 DEAD_LETTER_COUNT_CACHE_TTL_SECONDS = 60.0
 
@@ -3984,8 +3992,9 @@ def _replay_backoff_elapsed(filepath: Path, meta: dict, retries: int) -> bool:
     expired. The last-attempt timestamp is the .meta ``updatedAt`` (or the
     original ``persistedAt``, or the file mtime as a last resort); base*2**n
     grows with the failure count and is capped so a long backlog still
-    cycles (node has no gate — it resends every second; the base is chosen
-    so a fresh failure keeps that cadence while exhausted files slow down)."""
+    cycles. node 侧 ``retryFailedCallbacks`` 有同一道门控（base 5s/cap 600s），
+    R14/task-53 起两侧 base 同值 5s（旧注释「node has no gate — it resends
+    every second」是 E-05 之前的描述，已过期）。"""
     now_ms = time.time() * 1000
     last_attempt_ms = None
     for key in ('updatedAt', 'persistedAt'):

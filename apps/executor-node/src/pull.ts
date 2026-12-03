@@ -163,7 +163,11 @@ let appliedConfigVersion: string | null = null;
 // 1s 一轮的 pull 循环此前每轮都发一次 GET /api/executors/config +
 // POST /api/config/reload（无尝试间隔），既是无谓的 admin 压力，也占着
 // 这一轮的领取时序。节流到 ≥30s 一次尝试。
-const CONFIG_RETRY_THROTTLE_MS = 30_000;
+//
+// R14/task-53：executor-python 的 CONFIG_RETRY_THROTTLE_MS 已从 60s 改为 30s
+// 与本值统一（同一对端点、同一触发条件，语义等价）。**不要再单方面改这一侧**：
+// 两侧值由 src/cross-runtime-constants.spec.ts 钉住。导出仅为让该断言读真值。
+export const CONFIG_RETRY_THROTTLE_MS = 30_000;
 let lastConfigAttemptAt = 0;
 
 /** Test hook: the retry throttle is module-level sticky state — jest's module
