@@ -60,6 +60,42 @@ const FAILED_TERMINAL_STATUSES: readonly string[] = [
   "cancelled",
 ];
 
+/**
+ * R9 · task-36：**单条语句**的依赖 id 上限（分批阈值）。
+ *
+ * Round 8 的 P1 修法把 `IN (:...ids)` 换成 `= ANY(:ids::uuid[])`——绑定参数个数
+ * 从 W 变成 1，于是 PG 的 65535 参数上限不再是天花板。代价是**上限换了个维度**：
+ * 不再是「参数个数」而是「单参数体积」+「一次 DISTINCT ON 扫描的去重依赖数」。
+ * 实测（真 PG 16.15，单条语句；数据由 `dependency-fanout-real-pg.e2e-spec.ts` ④ 复核）：
+ *
+ * | 去重依赖数 | 单语句耗时 | 数组参数 | JS 堆增量 |
+ * |---|---|---|---|
+ * | 10,000 | 34 ms | 0.37 MB | 12.8 MB |
+ * | 50,000 | 83 ms | 1.86 MB | 18.7 MB |
+ * | 90,000 | 128 ms | 3.35 MB | 31.7 MB |
+ * | 400,000 | 517 ms | 14.9 MB | 176 MB |
+ *
+ * 结论与决策（**不静默**）：
+ * - 现实上界不高：单任务的依赖数被 `checkCircularDependency` 的
+ *   `TASK_DEPENDENCY_TOO_DEEP`（`MAX_DEPENDENCY_DEPTH = 64`）卡住，故
+ *   `allDepIds` ≈ 扇出宽度 W × 64；90,000 去重 id 需要 ≥1,400 个下游同时依赖
+ *   同一个上游。
+ * - 因此**不设硬 cap**（硬 cap 只能丢依赖 ⇒ 把「不满足」静默判成「满足」，
+ *   方向错误）。改为**分批**：把一次大数组拆成若干条语句，单条语句的去重
+ *   依赖数 ≤ 本常量，且**每次分批都打一条 warn**（带总数/批数/下游数），
+ *   让「超大 DAG 正在走分批路径」在日志面可见。
+ * - 分批**语义恒等**：DISTINCT ON 按 `taskId` 分区，各批的 id 集互不相交 ⇒
+ *   合并各批结果与整批一次查询逐行相同（由 ④ 的「分批 vs 单条」对拍断言钉住）。
+ * - 分批的代价是**总耗时**：9 万 id 由 1 条语句 128 ms 变为 5 条语句合计约 550 ms
+ *   （真库实测）。换来的是单语句内存与参数体积有界（32 MB → 每批 ≤ 8 MB 量级）。
+ */
+export const MAX_DEP_IDS_PER_STATEMENT = 20_000;
+
+/** R9 · task-36：分批时使用的日志面（窄签名，便于调用方直接传 Nest Logger）。 */
+export interface DependencyGateLogger {
+  warn(message: string): void;
+}
+
 export interface DependencySatisfactionOptions {
   /**
    * G6 失败边：true 时，依赖的最新执行若是**失败终态**
@@ -69,6 +105,20 @@ export interface DependencySatisfactionOptions {
    * 不能全局开启：那会让所有依赖任务在上游失败时被误触发。
    */
   acceptFailure?: boolean;
+
+  /**
+   * R9 · task-36：分批日志面。**只有批读路径**（`areDependenciesSatisfiedBatch`）
+   * 在触发分批时用它 warn；单任务路径恒不分批（它按依赖逐个兜底，没有大数组）。
+   * 不传 = 不记日志（单测/内存替身路径），行为与引入分批前一致。
+   */
+  logger?: DependencyGateLogger;
+
+  /**
+   * R9 · task-36：分批阈值覆盖（**只给测试用**——生产恒取
+   * `MAX_DEP_IDS_PER_STATEMENT`）。允许用很小的值在少量数据上验证「分批 ⇒
+   * 多条语句 + 一条 warn + 结论与单条一致」，不必造 2 万行夹具。
+   */
+  chunkSize?: number;
 
   /**
    * DAG 批次标记（加性可选）：传入时，依赖的「最新执行」优先在同一批次内
@@ -174,6 +224,23 @@ export async function areDependenciesSatisfiedBatch(
   }
 
   const ids = [...allDepIds];
+  // R9 · task-36：分批（见 MAX_DEP_IDS_PER_STATEMENT 头注的数据与决策）。
+  // 单条语句的 id 数 ≤ chunkSize；分片之间**不相交**，故合并结果与整批一次
+  // 查询逐行相同。超阈值时**必须** warn——分批是可见的降级路径，不是静默截断。
+  const chunkSize = Math.max(
+    1,
+    Math.trunc(options.chunkSize ?? MAX_DEP_IDS_PER_STATEMENT) ||
+      MAX_DEP_IDS_PER_STATEMENT,
+  );
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    chunks.push(ids.slice(i, i + chunkSize));
+  }
+  if (chunks.length > 1) {
+    options.logger?.warn(
+      `R9 dependency gate: ${ids.length} distinct dependency ids across ${tasks.length} downstream task(s) exceed ${chunkSize} per statement — issuing ${chunks.length} batched DISTINCT ON queries (semantics unchanged, per-chunk results merged)`,
+    );
+  }
   const selectColumns = [
     "dep.id",
     "dep.taskId",
@@ -181,59 +248,62 @@ export async function areDependenciesSatisfiedBatch(
     "dep.params",
     "dep.createdAt",
   ];
-  const latestRows: TaskExecution[] = await execRepo
-    .createQueryBuilder("dep")
-    .select(selectColumns)
-    .distinctOn(["dep.taskId"])
-    // R9-FIX（P1，真 PG 暴露）：`IN (:...ids)` 把每个依赖展开成**一个绑定参数**，
-    // 而 PG 扩展协议的绑定参数上限是 **65535**（实测 65535 OK / 65536 FAIL）。
-    // 参数总量 = 所有下游 × 所有依赖的去重数：300 下游 × 300 依赖 = 9 万 ⇒ 整批
-    // `bind message ... requires 65536` 抛错，**一行都不返回**（不是变慢，是闸整批
-    // 判定失败）。
-    // 改 `= ANY(:ids::uuid[])`：整个 id 集是**一个**数组参数，参数个数恒为 1
-    // （+dagRunId 那条的 1 个），与 W 无关；PG 的 ScalarArrayOp 仍走
-    // `(taskId, createdAt DESC, id DESC)` 索引（等价于 `IN (…)` 的索引路径）。
-    //
-    // 语义等价（NULL 处理逐项核对）：
-    //   · 列值 NULL：`x IN (a,b)` 与 `x = ANY(ARRAY[a,b])` 都是 NULL ⇒ 同样不命中；
-    //   · 数组里含 NULL：`x IN (a,NULL)` 与 `x = ANY(ARRAY[a,NULL])` 都是「x=a 时
-    //     TRUE，否则 NULL」⇒ 同样不命中；WHERE 只认 TRUE，两者过滤结果一致；
-    //   · 空集：`IN ()` 是语法错误，`= ANY(ARRAY[]::uuid[])` 是 FALSE——本函数在
-    //     `allDepIds.size === 0` 处已提前返回，两条路径都不会走到空数组，此差异
-    //     不可达；即便走到，新行为（判不满足）也正是空集应有的结论。
-    //   · 非 uuid 字符串：两者都会因 `uuid` 比较/转型报错（旧版按参数、新版按数组
-    //     整体报错），差异只在错误文案与时机，都是「本批次失败」而非静默错判。
-    .where("dep.taskId = ANY(:ids::uuid[])", { ids })
-    .andWhere("dep.synthetic = false")
-    .orderBy("dep.taskId", "ASC")
-    .addOrderBy("dep.createdAt", "DESC")
-    .addOrderBy("dep.id", "DESC")
-    .getMany();
-  const latestByDep = new Map<string, TaskExecution>();
-  for (const row of latestRows) {
-    if (!latestByDep.has(row.taskId)) latestByDep.set(row.taskId, row);
-  }
+  /**
+   * 对每个 id 分片跑同一条 `DISTINCT ON (taskId)`，把各片结果合并成
+   * taskId → 行 的 Map。分片互不相交 ⇒ 不存在同名键冲突。
+   */
+  const selectLatestByChunk = async (extraWhere?: {
+    sql: string;
+    params: Record<string, unknown>;
+  }): Promise<Map<string, TaskExecution>> => {
+    const out = new Map<string, TaskExecution>();
+    for (const chunk of chunks) {
+      // R9-FIX（P1，真 PG 暴露）：`IN (:...ids)` 把每个依赖展开成**一个**绑定
+      // 参数，而 PG 扩展协议的绑定参数上限是 **65535**（实测 65535 OK /
+      // 65536 FAIL）。参数总量 = 所有下游 × 所有依赖的去重数：300 下游 × 300
+      // 依赖 = 9 万 ⇒ 整批 `bind message ... requires 65536` 抛错，**一行都不
+      // 返回**（不是变慢，是闸整批判定失败）。
+      // 改 `= ANY(:ids::uuid[])`：整个 id 集是**一个**数组参数，参数个数恒为 1
+      // （+dagRunId 那条的 1 个），与 W 无关；PG 的 ScalarArrayOp 仍走
+      // `(taskId, createdAt DESC, id DESC)` 索引（等价于 `IN (…)` 的索引路径）。
+      //
+      // 语义等价（NULL 处理逐项核对）：
+      //   · 列值 NULL：`x IN (a,b)` 与 `x = ANY(ARRAY[a,b])` 都是 NULL ⇒ 同样不命中；
+      //   · 数组里含 NULL：`x IN (a,NULL)` 与 `x = ANY(ARRAY[a,NULL])` 都是「x=a 时
+      //     TRUE，否则 NULL」⇒ 同样不命中；WHERE 只认 TRUE，两者过滤结果一致；
+      //   · 空集：`IN ()` 是语法错误、`= ANY(ARRAY[]::uuid[])` 为 FALSE——本函数在
+      //     `allDepIds.size === 0` 处已提前返回，两条路径都不会走到空数组，此差异
+      //     不可达；即便走到，新行为（判不满足）也正是空集应有的结论。
+      //   · 非 uuid 字符串：两者都会因 `uuid` 比较/转型报错（旧版按参数、新版按数组
+      //     整体报错），差异只在错误文案与时机，都是「本批次失败」而非静默错判。
+      let qb = execRepo
+        .createQueryBuilder("dep")
+        .select(selectColumns)
+        .distinctOn(["dep.taskId"])
+        .where("dep.taskId = ANY(:ids::uuid[])", { ids: chunk })
+        .andWhere("dep.synthetic = false");
+      if (extraWhere) qb = qb.andWhere(extraWhere.sql, extraWhere.params);
+      const rows: TaskExecution[] = await qb
+        .orderBy("dep.taskId", "ASC")
+        .addOrderBy("dep.createdAt", "DESC")
+        .addOrderBy("dep.id", "DESC")
+        .getMany();
+      for (const row of rows) {
+        if (!out.has(row.taskId)) out.set(row.taskId, row);
+      }
+    }
+    return out;
+  };
+
+  const latestByDep = await selectLatestByChunk();
 
   let taggedByDep: Map<string, TaskExecution> | null = null;
   if (typeof options.dagRunId === "string" && options.dagRunId.length > 0) {
-    const taggedRows: TaskExecution[] = await execRepo
-      .createQueryBuilder("dep")
-      .select(selectColumns)
-      .distinctOn(["dep.taskId"])
-      // 同上：单数组参数，参数个数恒为 2（ids 数组 + dagRunId），与 W 无关。
-      .where("dep.taskId = ANY(:ids::uuid[])", { ids })
-      .andWhere("dep.synthetic = false")
-      .andWhere("(dep.params ->> '_dagRunId') = :dagRunId", {
-        dagRunId: options.dagRunId,
-      })
-      .orderBy("dep.taskId", "ASC")
-      .addOrderBy("dep.createdAt", "DESC")
-      .addOrderBy("dep.id", "DESC")
-      .getMany();
-    taggedByDep = new Map<string, TaskExecution>();
-    for (const row of taggedRows) {
-      if (!taggedByDep.has(row.taskId)) taggedByDep.set(row.taskId, row);
-    }
+    // 同上：单数组参数，参数个数恒为 2（ids 数组 + dagRunId），与 W 无关。
+    taggedByDep = await selectLatestByChunk({
+      sql: "(dep.params ->> '_dagRunId') = :dagRunId",
+      params: { dagRunId: options.dagRunId },
+    });
   }
 
   for (const task of tasks) {

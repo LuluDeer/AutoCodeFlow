@@ -2,6 +2,7 @@ import { Repository } from "typeorm";
 import {
   areDependenciesSatisfied,
   areDependenciesSatisfiedBatch,
+  type DependencyGateLogger,
   type DependencyGateRepo,
 } from "./dependency-gate.util";
 import { Task } from "./entities/task.entity";
@@ -241,8 +242,14 @@ export async function resolveDependencyFanoutBatch(input: {
   tasks: readonly DependencyFanoutTask[];
   windowMs: number;
   dagRunId?: string;
+  /**
+   * R9 · task-36：批读闸分批时的日志面（`areDependenciesSatisfiedBatch` 的
+   * `options.logger`）。**必须由生产调用方传入**——分批是可见的降级路径，
+   * 静默分批与静默截断在日志面上无法区分，等于没有兜底。
+   */
+  logger?: DependencyGateLogger;
 }): Promise<DependencyFanoutBatch> {
-  const { taskRepo, execRepo, tasks, windowMs, dagRunId } = input;
+  const { taskRepo, execRepo, tasks, windowMs, dagRunId, logger } = input;
   const taskIds = new Set(tasks.map((task) => task.id));
   const siblingIds = new Set(
     tasks
@@ -257,7 +264,7 @@ export async function resolveDependencyFanoutBatch(input: {
   const gatePassed = await areDependenciesSatisfiedBatch(
     execRepo,
     batchTasks,
-    dagRunId ? { dagRunId } : {},
+    dagRunId ? { dagRunId, logger } : { logger },
   );
   const claims = await claimDependencyTriggers(
     taskRepo,

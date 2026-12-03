@@ -140,7 +140,7 @@ describe("R9-FIX · claimDependencyTriggers：参数个数与扇出宽度无关"
 });
 
 describe("R9-FIX · areDependenciesSatisfiedBatch：参数个数 = 1（不是 下游×依赖）", () => {
-  it("W=300 × 300 依赖 = 9 万个 id ⇒ 仍然只有 1 个数组参数", async () => {
+  it("W=300 × 300 依赖 = 9 万个 id ⇒ 每条语句仍只有 1 个数组参数（R9 起按 2 万分批）", async () => {
     const ds = await offlineDataSource();
     const { repo, captured } = capturingRepo(
       ds,
@@ -155,18 +155,53 @@ describe("R9-FIX · areDependenciesSatisfiedBatch：参数个数 = 1（不是 �
         Array.from({ length: 300 }, (_, j) => [`d${j}`, UUID(i * 300 + j + 1)]),
       ),
     }));
-    await areDependenciesSatisfiedBatch(repo as never, tasks);
+    const warns: string[] = [];
+    await areDependenciesSatisfiedBatch(repo as never, tasks, {
+      logger: { warn: (m) => warns.push(m) },
+    });
 
-    expect(captured).toHaveLength(1);
-    // 旧实现：9 万个占位符 ⇒ 依赖闸整批判失败（P1）。
-    expect(maxPlaceholder(captured[0].sql)).toBe(1);
-    expect(captured[0].params).toHaveLength(1);
-    expect((captured[0].params[0] as string[]).length).toBe(90_000);
-    expect(captured[0].sql).toContain("= ANY($1::uuid[])");
-    expect(captured[0].sql).not.toMatch(/"taskId"\s+IN\s*\(/);
+    // R9 · task-36：9 万 > MAX_DEP_IDS_PER_STATEMENT(2 万) ⇒ 5 条语句（不再是一条）。
+    // 关键不变量**逐条不变**：每条语句的参数个数仍是 1（单数组），与 id 数无关。
+    expect(captured).toHaveLength(5);
+    for (const c of captured) {
+      // 旧实现：每个 id 一个占位符 ⇒ 单条语句 2 万个占位符 / 整批 9 万个 ⇒ PG 拒绝。
+      expect(maxPlaceholder(c.sql)).toBe(1);
+      expect(c.params).toHaveLength(1);
+      expect(c.sql).toContain("= ANY($1::uuid[])");
+      expect(c.sql).not.toMatch(/"taskId"\s+IN\s*\(/);
+      expect((c.params[0] as string[]).length).toBeLessThanOrEqual(20_000);
+    }
+    // 分片互不相交且并集 = 全部 9 万个 id（没有截断、没有重复）。
+    const flat = captured.flatMap((c) => c.params[0] as string[]);
+    expect(flat).toHaveLength(90_000);
+    expect(new Set(flat).size).toBe(90_000);
+    // **分批必须可见**：恰好一条 warn，且带总数 / 批数（静默分批 = 静默截断）。
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toMatch(/90000 distinct dependency ids/);
+    expect(warns[0]).toMatch(/5 batched DISTINCT ON queries/);
   });
 
-  it("dagRunId 分支 ⇒ 2 个参数（ids 数组 + dagRunId），与 W 无关", async () => {
+  it("R9 · 未超阈值时**零** warn、单条语句（分批不改变小 DAG 的行为）", async () => {
+    const ds = await offlineDataSource();
+    const { repo, captured } = capturingRepo(
+      ds,
+      TaskExecution,
+      "dep",
+      "getMany",
+    );
+    const tasks = Array.from({ length: 30 }, (_, i) => ({
+      id: UUID(700_000 + i),
+      dependencies: { up: UUID(i + 1) },
+    }));
+    const warns: string[] = [];
+    await areDependenciesSatisfiedBatch(repo as never, tasks, {
+      logger: { warn: (m) => warns.push(m) },
+    });
+    expect(captured).toHaveLength(1);
+    expect(warns).toEqual([]);
+  });
+
+  it("dagRunId 分支 ⇒ 每条语句 2 个参数（ids 数组 + dagRunId），与 W 无关", async () => {
     const ds = await offlineDataSource();
     const { repo, captured } = capturingRepo(
       ds,

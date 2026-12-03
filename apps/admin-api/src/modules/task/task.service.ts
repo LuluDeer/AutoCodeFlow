@@ -4292,6 +4292,9 @@ export class TaskService implements OnModuleInit {
       const fanoutBatch = await resolveDependencyFanoutBatch({
         ...fanoutCtx,
         tasks: dependentTasks.map(toFanoutTask),
+        // R9 · task-36：批读闸分批时的 warn 出口（**接线必需**——分批若不可见，
+        // 就与「静默截断」在日志面无法区分）。传本服务的 logger 实例。
+        logger: this.logger,
       });
       for (const task of dependentTasks) {
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它
