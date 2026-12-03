@@ -5,6 +5,26 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 8 收口：验收升到真 PG、批量写的参数上限 P1、execute.ts 首拆）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 8 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **649 suites / 10,331 passed（9 skipped）**；admin-web **459 files / 3,603 passed / 23 skipped**；executor-node **80 suites / 2,186 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。新增**真 PG e2e 16 例**。
+- **验收级别升级（本轮最重要的一件事）**：Round 7 的三处批量写只有单测/假 repo 证据（AGENTS §4.4 第 2 级）。本轮用真 `DataSource` + 独立 schema + PG 行触发器 + 语句 logger 升到**真实进程内集成**（第 3 级）：实测语句数与单测**完全一致**（2 / 1 / 2 / 4），并发 claim 行集不相交、`DISTINCT ON` 与逐行实现选出**同一行 id**、批量 insert 落库列值与逐行 `save` 逐字相同。
+- **真库才暴露的 P1/P2（单测永远看不到）**：三条批量写都用 `IN (:...ids)` 展开绑定参数，而 **PG 单语句参数上限 65535**（实测 65535 OK / 65536 FAIL），越界时**整批静默失败——一行都不写**。`dependency-gate` 的参数总量是「所有下游 × 所有依赖去重数」（300×300 = 9 万），大 DAG 汇合点现实可达。三处改 `= ANY(:ids::uuid[])`（单数组参数，个数恒为 1/3/5），并给 `expireStalePending` 的前置 `find` 补 `take=1000 + order createdAt ASC`（5 分钟一拍 ≈ 每天 12 万张，远超真实积压；`createdAt` 单调故不会饿死）。
+- **审计批量入口（契约评审后落地）**：`AuditService.logBatch` 选方案 A（显式具名方法 + 同步扩 `audit-append-only.spec` 白名单），理由是方案 B「公开面不变」是假象——它把批量语义塞进 `log`，白名单反而看不出写面变化。并**新增源码级断言「logBatch 只有 INSERT 能力」**，把「为什么安全」从注释承诺变成可判定判据。3 处循环聚合后 W=300 时 **900 → 3 条语句**。
+- **`execute.ts` 第一次拆分**：切出解释器/venv/依赖解析到 `execute-interpreter.ts`（**2124 → 1790 行**，新文件 369 行）。选它是因为边界最干净（零模块级可变状态，进度走 `logPrepare` 回调、取消走 `AbortSignal`）；git+包渠道与依赖安装两个候选都因参数隧道被否。搬迁前先补零覆盖符号的用例，搬迁后 17 个函数体逐字比对 **16 个 IDENTICAL**、导出面 **43 → 43**（AST 逐名一致）。4 次反证中**发现 pip leading-`-` 闸是死代码**——它守的是不可信 zip 包/`manifest.yaml` 注入 `--index-url` 的唯一向量，已补 2 条用例后注入即红。
+- **集成修复（lead 亲自）**：`check:cron-guard` 实测 `cleanupOfflineExecutors` 的 `@Cron` 方法体裸奔（一次瞬态 DB 错误 = 整实例 `exit(1)`）→ 补 `guardedCron` + 抽 body；`check:source-text-contracts` 的 STC-099 因文件搬迁漂移 → 同步 `specLine` 32→36、`needle`、`reads`；`test:docs` 孤儿文档 + 围栏语言、桌面 bundle 摘要重打、`lint:api`、两处体量重签（`executor.service.ts` 4955→4959 含回滚值；真 PG e2e 拆成 `.helpers.ts` 以避免顶格，未上调 `$ratchet.maxEntries`）。
+
+**Round 8 未收口（Round 9 任务板）**
+- **质量/平台**：`= ANY` 把「参数个数」上限换成了「单参数体积」（9 万 uuid ≈ 3.2 MB，远低于 1 GB 消息上限），但**依赖去重数本身仍无上限**（`allDepIds` 没有 cap）——超大 DAG 会退化成一次大数组扫描。
+- **控制面**：`triggerDependentTasks` **整函数**（含 `trigger` 失败回滚 CAS）未在真库验证；菱形兄弟依赖分支、`dagRunId` 同批次优先分支未覆盖。
+- **executor**：`execute.ts` 仍有 1790 行、`prepareExecution` 953 行，需继续按 git+包渠道 / 依赖安装切；`/app-start` 的 `retryable` 桌面端尚未消费。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 7 收口：批量写治理 + 停机语义单出口 + 子域提级）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。

@@ -57,6 +57,9 @@
 | task-30 | 停机语义收敛到 abortExecution 单出口 + /app-start 503 | owner-executor-5 | ✅ 07dd6518 |
 | task-31 | 依赖扇出与死信投递批量化（W=300：602→4 / 600→2） | owner-control-3 | ✅ 490a9989 |
 | task-32 | AI 子域提到页面级 hook + 序号守卫 | owner-web-6 | ✅ 150bb9a8 |
+| task-33 | 审计 logBatch（契约评审）+ 3 处循环聚合 | owner-control-4 | ✅ 1dfc1b7f |
+| task-34 | 三处批量写的**真 PG** 集成验证 + 参数上限缺陷 | owner-quality-2 | ✅ 1dfc1b7f / dd511814 |
+| task-35 | execute.ts 切出解释器面（2124→1790） | owner-executor-6 | ✅ f10ebe27 |
 
 ### Round 1 任务板（已收口）
 
@@ -204,6 +207,22 @@
   - 控制面：批读闸看不到「同批兄弟刚落的 PENDING 行」⇒ 菱形依赖的下游已改回逐任务旧路径（仍 2W 条，只影响批内互依赖子集）。
   - executor：`execute.ts` 拆分（2124 非注释行、`prepareExecution` 953 行）。
   - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 8 — 2026-12-03（验收升级到真 PG + execute.ts 第一次拆分）
+
+- 输入：Round 7 留下的控制面批量写的**验证级别缺口**（只到单测/假 repo）、审计无批量入口、`execute.ts` 拆分。
+- 结果（Round 8 收口）：
+  - **守卫链 136/136**；四端：admin-api **649 suites / 10,331 passed**、admin-web **459 files / 3,603 passed**、executor-node **80 suites / 2,186 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。新增真 PG e2e 16 例。
+  - **验收级别升级（关键）**：Round 7 的三处批量写只有单测/假 repo 证据（AGENTS §4.4 第 2 级）。本轮用真 `DataSource` + 独立 schema + PG 行触发器 + 语句 logger 升到**真实进程内集成**，实测语句数与单测完全一致（2 / 1 / 2 / 4），并发 claim 行集不相交、`DISTINCT ON` 与逐行实现选出**同一行 id**。
+  - **真库才暴露的 P1/P2**：三条批量写都用 `IN (:...ids)` 展开绑定参数，而 PG 单语句上限 65535（实测 65535 OK / 65536 FAIL），越界时**整批静默失败、一行都不写**——`dependency-gate` 的参数总量是「所有下游 × 所有依赖去重数」（300×300=9 万），大 DAG 汇合点现实可达。三处改 `= ANY(:ids::uuid[])`（单数组参数，个数恒为 1/3/5），并给 `expireStalePending` 的前置 `find` 补 `take=1000`。
+  - **审计批量入口（契约评审）**：`AuditService.logBatch` 走方案 A（显式具名方法 + 同步扩 `audit-append-only.spec` 白名单），并**新增源码级断言「logBatch 只有 INSERT 能力」**，把「为什么安全」从注释承诺变成可判定判据；3 处循环聚合后 W=300 时 **900 → 3 条语句**。
+  - **`execute.ts` 第一次拆分**：切出解释器/venv/依赖解析到 `execute-interpreter.ts`（**2124 → 1790 行**，新文件 369 行）；搬迁前先补零覆盖符号的用例，搬迁后 17 个函数体逐字比对 16 个 IDENTICAL、导出面 43→43 AST 逐名一致；4 次反证中**发现 pip leading-'-' 闸是死代码**（守的是不可信 zip 包注入 `--index-url` 的唯一向量），已补用例。
+  - **集成修复（lead）**：`check:cron-guard` 实测 `cleanupOfflineExecutors` 的 `@Cron` 方法体裸奔（一次瞬态 DB 错误 = 整实例 `exit(1)`）→ 补 `guardedCron` + 抽 body；`check:source-text-contracts` 的 STC-099 因文件搬迁漂移 → 同步 `specLine`/`needle`/`reads`；`test:docs` 孤儿文档与围栏语言、桌面 bundle 摘要、`lint:api` 与两处体量重签。
+- 本轮未收口（进 Round 9）：
+  - **平台/质量**：`= ANY` 把「参数个数」上限换成了「单参数体积」（9 万 uuid ≈ 3.2 MB，远低于 1 GB 消息上限），但**依赖去重数本身仍无上限**（`allDepIds` 没有 cap）；超大 DAG 会退化成一次大数组扫描。
+  - **控制面**：`triggerDependentTasks` 整函数（含 `trigger` 失败回滚 CAS）未在真库验证；菱形兄弟依赖分支、`dagRunId` 同批次优先分支未覆盖。
+  - **executor**：`execute.ts` 仍有 1790 行、`prepareExecution` 953 行，需继续按 git+包渠道 / 依赖安装切；`/app-start` 的 `retryable` 桌面端尚未消费。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）
 
