@@ -8,8 +8,6 @@ import { config } from '../config';
 import {
   SAFE_EXECUTION_ID_KEY_PATTERN,
   deriveExecutionTaskId,
-  safeNodeModulesDir,
-  safeVenvDir,
 } from '../path-safety';
 import { logger, runWithTrace } from '../logger';
 import {
@@ -33,7 +31,7 @@ import { appendLog, getDeadLetterCount, registerActiveWorkdirProvider, diskUsage
 import { LogStreamPusher, type LogStream } from '../log-stream-pusher';
 import { isExecutorShuttingDown } from '../shutdown-state';
 import { taskWorkerManager, ExecutionCancelledError } from '../task-worker';
-import { runCommand, killProcessTree } from '../run-command';
+import { killProcessTree } from '../run-command';
 // R7 · task-30：终止语义（拒绝启动 / 树杀 / 归因）的唯一出口。执行侧只负责
 // 传递 reason 与读取结论，不再各自判断；behavior table 见模块头注。
 import {
@@ -103,7 +101,6 @@ import {
 // assertSafeVenvDirForRemoval）已随 R8·task-35 的切片 1 搬到
 // execute-interpreter.ts；本文件只剩「用哪一种解释器」的判定与 cmd 组装。
 import {
-  InterpreterUnavailableError,
   normalizeRuntimeVersion,
 } from '../interpreters';
 import { DEFAULT_PYTHON_VERSION } from '../python-defaults';
@@ -125,8 +122,6 @@ import {
   type Toolchain,
 } from '../toolchain';
 
-// redactUrl 已收敛到 src/redact-url.ts（单一事实源；update-package.ts 同批接入）。
-import { redactUrl } from '../redact-url';
 // 发现 2（P1）：同仓 git 缓存的 single-flight + fetch 新鲜度窗口（见 git-cache.ts）。
 // 发现 7（P2）：`repoDirName` 是 `.git_cache` 分片目录名的**唯一事实源**——本文件
 // 用它派生「活跃分片保护集」（listActiveGitCacheDirNames），清扫侧只比对不反推。
@@ -138,9 +133,6 @@ import { repoDirName } from '../git-cache';
 import {
   clampCallbackResult,
   ensureInterpreter,
-  ensurePythonVenv,
-  interpreterFailureMessage,
-  interpreterFailureSnapshot,
   InterpreterUnavailablePrepareError,
   mergeRequirements,
   parsePackageRequirements,
@@ -169,6 +161,16 @@ export {
 // R9 · task-37（切片 2）：代码来源获取（git 检出 → manifest 合并 → zip 整包渠道）。
 // 该模块不 import 本文件（否则成环）；取消/日志/工作目录经 PrepareContext 传入。
 import { acquireCodeSource, type PrepareContext } from './execute-code-source';
+// R10 · task-41：依赖安装面（npm 安装 / python venv+pip 安装）已整体搬到
+// `execute-dependency-install.ts`。该模块同样**不** import 本文件（否则成环）；
+// 取消/日志/工作目录/venv 目录名回写经 `DependencyInstallContext` 传入。
+// 两个障碍（模块级单飞 Map 的所有权、`entry.aborted` 的共用语义）的解法见
+// 该模块头注。
+import {
+  installNodeDependencies,
+  resolvePythonRuntime,
+  type DependencyInstallContext,
+} from './execute-dependency-install';
 // R9 · task-37：**打标侧**（withExplicitFailureReason）抽到独立接缝——切片 2 也要给
 // 自抛错误打 package_fetch_failed 标签，而它不能反向 import 本文件。
 //
@@ -177,25 +179,8 @@ import { acquireCodeSource, type PrepareContext } from './execute-code-source';
 // 「null 让位」两个片段出现在本文件里（见该守卫的 node null/非白名单码让位）。
 import { withExplicitFailureReason } from './prepare-failure-tag';
 
-/**
- * E-26（DEEP_REVIEW 0ef3bbe）：cmd.exe 下的参数引号。
- *
- * `runCommand` 在 win32 用 `spawn(cmd, args, { shell: true })`，Node 会把
- * argv 按 `join(' ')` 拼成一条命令行交给 cmd.exe——**不会**替参数加引号。
- * 于是 `--prefix C:\My Tasks\nm` 被拆成两个 token：npm 读到 `--prefix C:\My`
- * 并把 `Tasks\nm` 当成要安装的包名（安装错位，任务随后 MODULE_NOT_FOUND）。
- *
- * 只在 win32 且参数含空白/shell 元字符时用双引号包裹（cmd.exe 会还原成一个
- * token）；POSIX 侧 shell:false，参数原样传给 execve，加引号反而会变成路径的
- * 一部分。平台作为参数传入以便单测覆盖两种形态。
- */
-export function quoteShellArgForPlatform(
-  arg: string,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  if (platform !== 'win32') return arg;
-  return /[\s"&^|<>()]/.test(arg) ? `"${arg}"` : arg;
-}
+// E-26 的 `quoteShellArgForPlatform`（win32 cmd.exe 参数引号）随 R10 · task-41
+// 搬到 `execute-dependency-install.ts`，这里只做原样 re-export（见下）。
 
 // 发现 2（P1，executor-runtime.md 2026-12-01 第 3 节）：同仓 git 缓存的装配点
 // （createGitCache + gitCheckoutTo）已随 R9 · task-37 的切片 2 搬到
@@ -205,30 +190,16 @@ export function quoteShellArgForPlatform(
 // 原样 re-export：既有调用方（各 spec）的导入路径零变化，与 R8 切片 1 的纪律一致。
 export { gitCheckoutTo } from './execute-code-source';
 
-const taskInstallQueues = new Map<string, Promise<unknown>>();
+// R10 · task-41：依赖安装面的三个公开符号**原样 re-export**——既有调用方
+// （`execute.spec.ts` 的 `buildNpmRcContent` / `quoteShellArgForPlatform`
+// 单测）导入路径零变化，与 R8/R9 的搬迁纪律一致。新代码请直接 import
+// `./execute-dependency-install`。
+export {
+  buildNpmRcContent,
+  isPrivateNpmRegistry,
+  quoteShellArgForPlatform,
+} from './execute-dependency-install';
 
-/** Serialize dependency installs per task id — concurrent requests for the
- *  same task would race on the shared .node_modules/<taskId> directory.
- *  A rejected job propagates the rejection to every chained follower (改动2:
- *  a kill-aborted install must reach ALL queued executions, not just the
- *  first one — each of their git/npm processes has already been hard-killed
- *  via its own abort signal, so they must not proceed as if the install
- *  succeeded). An aborted follower converts the shared rejection into an
- *  ExecutionCancelledError so the ownership chain (worker skip, no double
- *  release) kicks in. */
-function queueTaskInstall<T>(taskId: string, job: () => Promise<T>, isAborted: () => boolean): Promise<T> {
-  const prev = taskInstallQueues.get(taskId) ?? Promise.resolve();
-  const run = prev.then(job, job);
-  const tail = run.then(() => undefined, () => undefined);
-  taskInstallQueues.set(taskId, tail);
-  tail.finally(() => {
-    if (taskInstallQueues.get(taskId) === tail) taskInstallQueues.delete(taskId);
-  });
-  return run.catch((err) => {
-    if (isAborted()) throw new ExecutionCancelledError(taskId);
-    throw err;
-  });
-}
 
 export const executeRouter = Router();
 
@@ -1393,126 +1364,25 @@ async function prepareExecution(
   }
 
   // node runtime: install dependencies on demand to task-isolated directory
-  let sharedNodeModulesDir: string | null = null;
-  if (actualRuntime === 'node' && actualRequirements.length > 0) {
-    const nodeModulesDir = safeNodeModulesDir(config.workDir, taskId);
-    sharedNodeModulesDir = nodeModulesDir;
-    fs.mkdirSync(nodeModulesDir, { recursive: true });
-    const pkgJson = path.join(nodeModulesDir, 'package.json');
-    if (!fs.existsSync(pkgJson)) {
-      fs.writeFileSync(pkgJson, JSON.stringify({ name: `task-${taskId}`, version: '1.0.0' }));
-    }
-    // S16: names were validated synchronously at /execute; re-check here in
-    // case requirements arrived only via manifest.yaml.
-    const npmNameRe = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(@[\w.^~-]+)?$/i;
-    for (const pkg of actualRequirements) {
-      if (!npmNameRe.test(pkg)) {
-        throw new Error(`无效的 npm 包名：${pkg}`);
-      }
-    }
-    logPrepare(`Installing ${actualRequirements.length} packages for task ${taskId}`);
-    // 改动3: .npmrc 指向私服（@autoflow / @autocodeflow 双 scope 行）；
-    // 配置了 NPM_REGISTRY_TOKEN 时追加 _authToken 行，否则配置了
-    // NPM_REGISTRY_USER/PASS 时追加 _auth（Basic）行（N-1，2026-10-26）——
-    // registry-npm 对 '**' 的 access 是 $authenticated，匿名安装必 401。
-    // 凭据不打日志。
-    //
-    // The config is deliberately created in a fresh, mode-700 system temp
-    // directory rather than in the task cwd or the persistent node_modules
-    // cache. It exists only for the lifetime of the npm child and is removed
-    // in the callback's finally block after npm has exited. In particular,
-    // npm_config_userconfig must remain valid until runCommand observes the
-    // child's close event; deleting it before then races npm's config reads.
-    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    // E-26（DEEP_REVIEW 0ef3bbe）：win32 下 runCommand 用 spawn(cmd, args,
-    // {shell:true})——Node 按 join(' ') 拼 cmd 命令行且不对 args 加引号。当
-    // WORK_DIR 含空格（如 C:\My Tasks\...）时，`--prefix C:\My Tasks\...` 被
-    // cmd.exe 拆成 `--prefix C:\My` + 把 `Tasks\...` 当成要安装的包名，安装错位。
-    // 对含空格/shell 元字符的路径参数显式包裹双引号（cmd.exe 还原为一个 token）。
-    // 包名已由 npmNameRe 校验（不含空格），无需加引号。
-    const npmArgs = ['install', '--prefix', quoteShellArgForPlatform(nodeModulesDir)];
-    // N-1: 认证形态从「仅 token」扩展为「token 或 Basic USER/PASS」——
-    // 只要有任一凭据，安装走 --ignore-scripts（见下方原始边界说明）。
-    const hasNpmCredentials = Boolean(
-      config.npmRegistryToken ||
-        (config.npmRegistryUser && config.npmRegistryPass),
-    );
-    if (hasNpmCredentials) {
-      // Keep the existing boundary: authenticated installs disable lifecycle
-      // scripts, so an install script cannot read npm_config_userconfig while
-      // the token-bearing file exists. This intentionally does not enable
-      // native/lifecycle dependencies; callers needing those must use a
-      // trusted package path rather than weakening this executor policy.
-      npmArgs.push('--ignore-scripts');
-    }
-    npmArgs.push(...actualRequirements);
-    const installResult = await queueTaskInstall(
-      taskId,
-      async () => {
-        if (entry.aborted) throw new ExecutionCancelledError(executionId);
-
-        const npmConfig = createTemporaryNpmConfig(
-          config.npmRegistryUrl,
-          config.npmRegistryToken,
-          actualRequirements,
-          config.npmRegistryUser && config.npmRegistryPass
-            ? { user: config.npmRegistryUser, pass: config.npmRegistryPass }
-            : undefined,
-        );
-        try {
-          if (config.npmRegistryUrl) {
-            logger.info(`Using npm registry: ${redactUrl(config.npmRegistryUrl)} for task ${taskId}`);
-          }
-          // npm itself must not reconstruct the executor's environment (or
-          // discover credentials via npm_config_*); only the runtime paths and
-          // the two temporary config paths are provided. The token remains in
-          // the config file, never in an environment variable.
-          const npmInstallEnv = buildChildEnv({
-            npm_config_userconfig: npmConfig.userconfig,
-            npm_config_globalconfig: npmConfig.globalconfig,
-            npm_config_registry: config.npmRegistryUrl || undefined,
-            npm_config_cache: path.join(nodeModulesDir, '.npm-cache'),
-            npm_config_prefix: nodeModulesDir,
-          });
-          return await runCommand(
-            npmCmd,
-            npmArgs,
-            {
-              cwd: workDir,
-              env: npmInstallEnv,
-              timeout: 300_000,
-              shell: process.platform === 'win32',
-              signal,
-            },
-          );
-        } finally {
-          // This runs after success, non-zero exit, timeout, abort, and a
-          // thrown spawn/config exception. A cleanup error is surfaced to the
-          // caller (and therefore the task callback) rather than silently
-          // leaving a credential behind.
-          removeTemporaryNpmConfig(npmConfig);
-        }
-      },
-      () => entry.aborted,
-    );
-    if (entry.aborted) throw new ExecutionCancelledError(executionId);
-    if (installResult.status !== 0) {
-      const errMsg = installResult.stderr.trim() || 'npm install 执行失败';
-      let message = `依赖安装失败：${errMsg}`;
-      // 私服且未配任何凭据时，失败大概率是 401（registry-npm
-      // access=$authenticated）——把修复指引直接带到任务可见的失败信息里，
-      // 而不是只留在执行器日志。
-      if (
-        !hasNpmCredentials &&
-        config.npmRegistryUrl &&
-        isPrivateNpmRegistry(config.npmRegistryUrl)
-      ) {
-        message += '（提示：私有 npm 源需要 NPM_REGISTRY_TOKEN 或 NPM_REGISTRY_USER/PASS，否则依赖安装将 401）';
-      }
-      logPrepare(message);
-      throw new Error(message);
-    }
-  }
+  // R10 · task-41：node 依赖安装（npm --prefix + 单飞队列 + 临时 npm 配置）已整体
+  // 搬到 `execute-dependency-install.ts`。`sharedNodeModulesDir` 的消费者（NODE_PATH
+  // 注入）留在本文件，故这里只取返回值。
+  const installCtx: DependencyInstallContext = {
+    executionId,
+    taskId,
+    workDir,
+    runtime: actualRuntime,
+    requirements: actualRequirements,
+    isGlueScript: Boolean(glueSource),
+    declaredVersion,
+    logPrepare,
+    signal,
+    isAborted: () => entry.aborted,
+    setVenvDirName: (venvName: string) => {
+      entry.venvDirName = venvName;
+    },
+  };
+  const sharedNodeModulesDir = await installNodeDependencies(installCtx);
   checkAbort();
 
   // ---------------------------------------------------------------------
@@ -1533,55 +1403,10 @@ async function prepareExecution(
   //     **绝不**传裸版本号（那会触发 uv 的"缺则自动下载"语义，绕过 D13 的全局
   //     单下载队列）。D8 硬约束：venv 阶段绝不触发下载。
   // ---------------------------------------------------------------------
-  let pythonBinFromVenv: string | null = null;
-  let resolvedInterpreter: string | null = null;
-
-  if (actualRuntime === 'python') {
-    const needsVenv = !glueSource && (actualRequirements.length > 0 || declaredVersion !== null);
-    if (needsVenv) {
-      // 唯一派生点：目录名同时写入 entry（供 TTL 清扫的活跃保护集读取），
-      // 于是"写哪个目录"与"保护哪个目录"永不漂移（DESIGN §1.2.2）。
-      const venvName = venvDirName(taskId, declaredVersion);
-      entry.venvDirName = venvName;
-      const venvDir = safeVenvDir(config.workDir, venvName);
-      const venvPython = venvPythonBin(venvDir);
-      try {
-        pythonBinFromVenv = await ensurePythonVenv({
-          venvDir,
-          venvPython,
-          requirements: actualRequirements,
-          declaredVersion,
-          logPrepare,
-          signal,
-          isAborted: () => entry.aborted,
-        });
-      } catch (err) {
-        if (err instanceof ExecutionCancelledError || entry.aborted) throw err;
-        if (err instanceof InterpreterUnavailableError) {
-          // 解释器取不到：必须归类为 interpreter_unavailable，且消息要能被人
-          // 读懂（FR-12 留痕）。池快照一并带上——"池里有什么"是判断"该下载还是
-          // 该离线预填"的第一手信息。
-          const message = interpreterFailureMessage(
-            err.version,
-            err,
-          );
-          logPrepare(message);
-          // 与 ensureInterpreter 同款：带上结构化快照（FR-12/AC-12a 对等）。
-          throw new InterpreterUnavailablePrepareError(
-            message,
-            interpreterFailureSnapshot(err.version, err),
-          );
-        }
-        throw err;
-      }
-      resolvedInterpreter = pythonBinFromVenv;
-      logPrepare(`Using venv interpreter: ${pythonBinFromVenv}`);
-    } else if (declaredVersion) {
-      // glue 渠道 + 声明版本（AC-11a）：不建 venv、不装依赖，但要用声明的
-      // 解释器执行——否则"声明了版本"在 glue 任务上会被静默忽略。
-      resolvedInterpreter = await ensureInterpreter(declaredVersion, logPrepare, entry.abortController.signal);
-    }
-  }
+  // R10 · task-41：python venv + 依赖安装 + 解释器解析（含 InterpreterUnavailableError
+  // → interpreter_unavailable 的归因）已整体搬到 `execute-dependency-install.ts`。
+  // 两个返回值在下方 cmd 组装处被消费（D14 兜底断言 / 解释器优先级）。
+  const { pythonBinFromVenv, resolvedInterpreter } = await resolvePythonRuntime(installCtx);
   checkAbort();
 
   // SEC-01: only pass a whitelist of env vars to child process — never expose executor secrets
@@ -2075,159 +1900,6 @@ const TOKEN_TTL_UNBOUNDED_SECONDS = 315_360_000;
 // 导出以便测试与后续复用（python 侧同为模块级常量）。
 export const SHELL_ENTRYPOINT_SAFE_RE = /^[A-Za-z0-9._/ :\\-]+$/;
 
-/**
- * 任务 .npmrc 内容（改动3）：
- * - 仅内部 scope 依赖 → 只写 scoped registry 行（保持既有行为：公共包走默认
- *   registry，匿名可用）；
- * - 含公共包 → 写全局 registry 行（私服作为缓存代理加速）；
- * - 两种 scope（@autoflow / @autocodeflow，命名三处漂移）都写 scoped 行；
- * - 配置了 token → 追加 `//<host:port>/:_authToken=`（http/https 均支持）。
- * - 私服且无 token → logger.warn 一条明确指引（registry-npm 对 '**' 与
- *   '@autoflow/*' 的 access 是 $authenticated，匿名装私包必 401），只提示、
- *   不阻断（无法从 URL 可靠区分 Verdaccio 与其他 registry，误报的代价只是
- *   一条日志）。token 绝不出现在返回值之外的任何地方（不打日志）。
- */
-export function buildNpmRcContent(
-  registryUrl: string,
-  token: string | undefined,
-  requirements: string[],
-  basic?: { user: string; pass: string },
-): string {
-  const lines: string[] = [];
-  for (const scope of ['@autoflow', '@autocodeflow']) {
-    lines.push(`${scope}:registry=${registryUrl}`);
-  }
-  const scopedOnly =
-    requirements.length > 0 &&
-    requirements.every(pkg => pkg.startsWith('@autoflow/') || pkg.startsWith('@autocodeflow/'));
-  if (!scopedOnly) {
-    lines.push(`registry=${registryUrl}`);
-  }
-  // N-1（2026-10-26）：两种凭据形态并存——token（Bearer/JWT）优先，
-  // Basic user:pass 兜底（`_auth` 行，npm 会发 Authorization: Basic）。
-  // 两者互斥写入： Verdaccio 对同一 host 键先到先得，叠加两行只会制造
-  // 「到底哪行生效」的调试泥潭。 Verdaccio 5.31.1 实测 Basic 200/404 通过、
-  // `Bearer <base64(basic)>` 401（Basic 密码不能塞进 _authToken）。
-  if (token) {
-    const authLine = npmAuthUrlLine(registryUrl);
-    if (authLine) lines.push(`${authLine}:_authToken=${token}`);
-  } else if (basic && basic.user && basic.pass) {
-    const authLine = npmAuthUrlLine(registryUrl);
-    if (authLine) {
-      // npm 认可的 Basic 行格式：_auth = base64(user:pass)。
-      lines.push(`${authLine}:_auth=${Buffer.from(`${basic.user}:${basic.pass}`).toString('base64')}`);
-    }
-  } else if (registryUrl && isPrivateNpmRegistry(registryUrl)) {
-    logger.warn(
-      '私有 npm 源未配置任何凭据（NPM_REGISTRY_TOKEN 或 NPM_REGISTRY_USER/PASS），' +
-        `依赖安装将 401 (registry=${redactUrl(registryUrl)}，registry-npm 的 access 策略为 $authenticated)。` +
-        '请在执行器环境配置 NPM_REGISTRY_TOKEN 或 NPM_REGISTRY_USER/NPM_REGISTRY_PASS 后重试。',
-    );
-  }
-  return lines.join('\n') + '\n';
-}
-
-/**
- * 启发式判定 registry 是否为私有 npm 源（Verdaccio）：compose 内 registry-npm
- * 固定 4873 端口（服务名 registry-npm），同源自定义域名部署也约定沿用 4873。
- * 解析失败按非私服处理（不误报）。
- */
-export function isPrivateNpmRegistry(registryUrl: string): boolean {
-  try {
-    const u = new URL(registryUrl);
-    return u.port === '4873' || u.hostname.startsWith('registry-npm');
-  } catch {
-    return false;
-  }
-}
-
-/** `https://host:port/base/` → `//host:port/base/`（npm auth 行键格式）。 */
-function npmAuthUrlLine(registryUrl: string): string | null {
-  const m = /^https?:\/\/(.+)$/i.exec(registryUrl.trim());
-  return m ? `//${m[1]}` : null;
-}
-
-interface TemporaryNpmConfig {
-  directory: string;
-  userconfig: string;
-  globalconfig: string;
-}
-
-/**
- * Create npm's config files outside the task tree. The userconfig can contain
- * NPM_REGISTRY_TOKEN or Basic NPM_REGISTRY_USER/PASS (N-1), so the directory
- * and files are private and short-lived; callers must invoke
- * removeTemporaryNpmConfig only after npm has exited.
- */
-function createTemporaryNpmConfig(
-  registryUrl: string,
-  token: string | undefined,
-  requirements: string[],
-  basic?: { user: string; pass: string },
-): TemporaryNpmConfig {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'autocodeflow-npm-'));
-  const npmConfig: TemporaryNpmConfig = {
-    directory,
-    userconfig: path.join(directory, '.npmrc'),
-    globalconfig: path.join(directory, '.npm-globalrc'),
-  };
-  try {
-    // Do not tolerate a permissive temp directory/file mode: a token must not
-    // become readable by another local user while npm is installing.
-    fs.chmodSync(directory, 0o700);
-    fs.writeFileSync(
-      npmConfig.userconfig,
-      registryUrl ? buildNpmRcContent(registryUrl, token, requirements, basic) : '',
-      { encoding: 'utf8', mode: 0o600 },
-    );
-    fs.chmodSync(npmConfig.userconfig, 0o600);
-    // Pin npm's global config too, even when it is empty, so a user's global
-    // .npmrc cannot introduce another credential or override registry policy.
-    fs.writeFileSync(npmConfig.globalconfig, '', { encoding: 'utf8', mode: 0o600 });
-    fs.chmodSync(npmConfig.globalconfig, 0o600);
-    return npmConfig;
-  } catch (err) {
-    try {
-      removeTemporaryNpmConfig(npmConfig);
-    } catch (cleanupErr) {
-      throw new Error(
-        `创建 npm 配置失败，且清理也失败：${
-          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
-        }`,
-      );
-    }
-    throw err;
-  }
-}
-
-/**
- * Remove every temporary npm config artifact. Cleanup errors are deliberately
- * fatal: silently continuing could leave a registry credential readable on a
- * shared executor. The caller's finally block invokes this only after the npm
- * child has emitted close, so no active child can still need the files.
- */
-function removeTemporaryNpmConfig(npmConfig: TemporaryNpmConfig): void {
-  const errors: string[] = [];
-  for (const file of [npmConfig.userconfig, npmConfig.globalconfig]) {
-    try {
-      fs.unlinkSync(file);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code !== 'ENOENT') errors.push(`${file}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  try {
-    fs.rmSync(npmConfig.directory, { recursive: true, force: false });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== 'ENOENT') errors.push(`${npmConfig.directory}: ${err instanceof Error ? err.message : String(err)}`);
-  }
-  if (errors.length > 0) {
-    const message = `Unable to remove temporary npm config: ${errors.join('; ')}`;
-    logger.error(message);
-    throw new Error(message);
-  }
-}
 
 // ---------------------------------------------------------------------------
 // POST /executions/:executionId/kill — 改动1：admin 的 killExecution 此前只
@@ -2339,7 +2011,8 @@ function writeExecMeta(executionId: string, data: Record<string, unknown>): void
     } catch (_) { /* best effort */ }
   });
   // 队列尾部清理：写完后若本项仍是队尾，摘除条目防 Map 无界增长
-  //（与 execute.ts 既有 gitCacheQueues/taskInstallQueues 的 tail 模式同形）。
+  //（与 execute-dependency-install.ts 的 taskInstallQueues tail 模式同形；
+  //  后者随 R10 · task-41 从本文件搬出）。
   const tail = run.catch(() => undefined);
   tail.finally(() => {
     if (execMetaWriteQueues.get(executionId) === tail) {
