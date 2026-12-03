@@ -17,11 +17,14 @@
 // `ADMIN only.` 前缀，`check-mcp-tool-surface`（= 同一个 probe 的 npm 别名）判的是
 // 工具数与 annotations。三者的交集之外，正是这两个真错待的地方。
 //
-// ## 判据的三个维度（本文件实现 ① ②）
+// ## 判据（本文件实现 ①~⑤）
 //
 //   ① **存在性**：schema 有 → DTO 有（不许幽灵参数）；DTO 必填 → schema 有。
 //   ② **数值上限一致**：schema 的上限必须**逐字等于** DTO 的上限。
-//   ③ **计数口径**：`textWithin` 数**码点**，后端 `@MaxLength` 走 validator.js
+//   ③ **数值下限一致**（R22）：`@Min` ↔ 数值参数 `.min`。
+//   ④ **枚举集合完全相等**（R22）：`@IsIn` / `@IsEnum` / TS enum ↔ `z.enum`。
+//   ⑤ **正则**（R22）：双方都有正则时 pattern+flags 逐字相等（只做交集，不强制存在性）。
+//   ⑥ **计数口径**：`textWithin` 数**码点**，后端 `@MaxLength` 走 validator.js
 //      `isLength`（同样减掉代理对 ⇒ 也是码点）。见 `COUNT_UNIT` 与守卫里的
 //      `assertCountUnit`。两个数字因此可以**直接比大小**，不需要换算。
 //
@@ -108,6 +111,45 @@ export function numericLiteral(token) {
   const t = String(token ?? "").trim();
   if (!/^[0-9][0-9_]*$/.test(t)) return null;
   return Number(t.replace(/_/g, ""));
+}
+
+/**
+ * 取**顶层链**上某个方法的第一个参数源码（`z.array(z.string().min(1)).min(2)` 只取
+ * 外层 `.min(2)`，不会把元素里的 `.min(1)` 误当成数组下限）。
+ *
+ * 为什么需要：zod 的 `.min()` 在 string/number/array 上语义不同——`z.array(z.string().min(1))`
+ * 的 `.min(1)` 是**元素**最短长度，不是数组 `minItems`。直接正则会把两者混为一谈，
+ * 于是「数组元素至少要 1 个字符」被当成「数组至少 1 项」，判据静默错位。
+ */
+export function topLevelCallArg(text, method) {
+  const src = String(text ?? "");
+  const needle = `.${method}(`;
+  let depth = 0;
+  for (let i = 0; i < src.length; i += 1) {
+    const c = src[i];
+    if (c === "(") {
+      depth += 1;
+      continue;
+    }
+    if (c === ")") {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth === 0 && src.startsWith(needle, i)) {
+      const open = i + needle.length - 1;
+      const end = findBalanced(src, open);
+      if (end > open) return src.slice(open + 1, end);
+    }
+  }
+  return null;
+}
+
+/** 解析 `"x"` / `'x'` / `\`x\`` 三种字符串字面量；其他形态返回 null。 */
+export function stringLiteral(token) {
+  const t = String(token ?? "").trim();
+  const m = /^(["'`])((?:\\.|(?!\1)[^\\])*)\1$/.exec(t);
+  if (!m) return null;
+  return m[2].replace(/\\(.)/g, "$1");
 }
 
 /**
@@ -205,7 +247,7 @@ export function zodBaseKind(propText) {
 }
 
 /**
- * 抽一个 MCP 参数片段上的**上限**（本守卫只对账上限；下限不判）。
+ * 抽一个 MCP 参数片段上的**上限**（下限见 {@link extractSchemaMin}，枚举见 {@link extractSchemaEnum}）。
  *
  * 认三种写法：
  *   · `textWithin(N)` —— 码点上限，落在字符串 `maxLength`；
@@ -223,17 +265,177 @@ export function extractSchemaBound(propText, sources) {
     const value = numericLiteral(tw[1]) ?? resolveNumericConst(sources, tw[1]);
     return { keyword: "maxLength", value, expr: `textWithin(${tw[1]})` };
   }
-  const mx = /\.max\(\s*([0-9][0-9_]*|[A-Za-z_$][A-Za-z0-9_$]*)\s*\)/.exec(text);
-  if (mx) {
-    const value = numericLiteral(mx[1]) ?? resolveNumericConst(sources, mx[1]);
-    return { keyword, value, expr: `.max(${mx[1]})` };
+  const maxArg = topLevelCallArg(text, "max");
+  if (maxArg !== null && /^\s*([0-9][0-9_]*|[A-Za-z_$][A-Za-z0-9_$]*)\s*$/.test(maxArg)) {
+    const token = maxArg.trim();
+    const value = numericLiteral(token) ?? resolveNumericConst(sources, token);
+    return { keyword, value, expr: `.max(${token})` };
   }
-  const ln = /\.length\(\s*([0-9][0-9_]*|[A-Za-z_$][A-Za-z0-9_$]*)\s*\)/.exec(text);
-  if (ln) {
-    const value = numericLiteral(ln[1]) ?? resolveNumericConst(sources, ln[1]);
-    return { keyword, value, expr: `.length(${ln[1]})` };
+  const lenArg = topLevelCallArg(text, "length");
+  if (lenArg !== null && /^\s*([0-9][0-9_]*|[A-Za-z_$][A-Za-z0-9_$]*)\s*$/.test(lenArg)) {
+    const token = lenArg.trim();
+    const value = numericLiteral(token) ?? resolveNumericConst(sources, token);
+    return { keyword, value, expr: `.length(${token})` };
   }
   return null;
+}
+
+/**
+ * 抽一个 MCP 参数片段上的**数值下限**（`@Min` 对账用）。
+ *
+ * 只认 `.min(N)`；`z.string().min(N)` / `z.array(...).min(N)` 也会返回对应关键字，
+ * 由调用方只在 `minimum ↔ @Min` 时比较（类型不同不硬比）。
+ *
+ * @returns {{keyword: "minLength"|"minimum"|"minItems", value: number|null, expr: string}|null}
+ */
+export function extractSchemaMin(propText, sources) {
+  const text = String(propText ?? "");
+  const kind = zodBaseKind(text);
+  const keyword = kind === "array" ? "minItems" : kind === "number" ? "minimum" : "minLength";
+  const arg = topLevelCallArg(text, "min");
+  if (arg === null || !/^\s*([0-9][0-9_]*|[A-Za-z_$][A-Za-z0-9_$]*)\s*$/.test(arg)) return null;
+  const token = arg.trim();
+  const value = numericLiteral(token) ?? resolveNumericConst(sources, token);
+  return { keyword, value, expr: `.min(${token})` };
+}
+
+/** 解析 zod `z.enum([...])` 的数组字面量（只认全字符串字面量，其他形态返回 null）。 */
+function parseZodEnumArray(inner) {
+  const s = String(inner ?? "").trim();
+  if (!s.startsWith("[") || !s.endsWith("]")) return null;
+  const values = [];
+  for (const part of splitTopLevel(s.slice(1, -1))) {
+    const v = stringLiteral(part);
+    if (v === null) return null;
+    values.push(v);
+  }
+  return values.length > 0 ? values : null;
+}
+
+/** 解析 `z.union([z.enum([...]), z.int().min(1).max(4)])` 这种「枚举 + 小整数区间」值域。 */
+function parseZodEnumUnion(inner) {
+  const s = String(inner ?? "").trim();
+  if (!s.startsWith("[") || !s.endsWith("]")) return null;
+  const values = [];
+  for (const part of splitTopLevel(s.slice(1, -1))) {
+    const p = part.trim();
+    const enumMatch = /z\s*\.\s*enum\s*\(/.exec(p);
+    if (enumMatch) {
+      const open = p.indexOf("(", enumMatch.index + enumMatch[0].length - 1);
+      const end = findBalanced(p, open);
+      const vals = end > open ? parseZodEnumArray(p.slice(open + 1, end)) : null;
+      if (!vals) return null;
+      values.push(...vals);
+      continue;
+    }
+    if (/z\s*\.\s*(?:int|number)\s*\(/.test(p)) {
+      const minArg = topLevelCallArg(p, "min");
+      const maxArg = topLevelCallArg(p, "max");
+      const min = minArg === null ? null : numericLiteral(minArg);
+      const max = maxArg === null ? null : numericLiteral(maxArg);
+      if (min === null || max === null || max - min > 1000 || !/\.int\s*\(/.test(p)) return null;
+      for (let n = min; n <= max; n += 1) values.push(String(n));
+      continue;
+    }
+    return null;
+  }
+  return values.length > 0 ? [...new Set(values)] : null;
+}
+
+/** 在 sources 里解析 `const NAME = z.enum([...])`（兼容 `z.union([enum, int-range])`）。 */
+export function resolveZodEnumConst(sources, name) {
+  const ident = String(name ?? "").trim();
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident)) return null;
+  const enumRe = new RegExp(`(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*z\\.enum\\s*\\(`);
+  const unionRe = new RegExp(`(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*z\\.union\\s*\\(`);
+  for (const src of sources) {
+    const text = stripComments(String(src ?? ""));
+    const em = enumRe.exec(text);
+    if (em) {
+      const open = text.indexOf("(", em.index + em[0].length - 1);
+      const end = findBalanced(text, open);
+      const values = end > open ? parseZodEnumArray(text.slice(open + 1, end)) : null;
+      if (values) return values;
+    }
+    const um = unionRe.exec(text);
+    if (um) {
+      const open = text.indexOf("(", um.index + um[0].length - 1);
+      const end = findBalanced(text, open);
+      const values = end > open ? parseZodEnumUnion(text.slice(open + 1, end)) : null;
+      if (values) return values;
+    }
+  }
+  return null;
+}
+
+/**
+ * 抽一个 MCP 参数片段上的**枚举值域**：`z.enum([...])` 或指向 `const X = z.enum([...])`
+ * 的标识符（本仓 shared.ts 里的 TASK_STATUS / TASK_RUNTIME 等都是后者）。
+ *
+ * @returns {{values: string[], expr: string}|{unsupported: string, expr: string}|null}
+ */
+export function extractSchemaEnum(propText, sources) {
+  const text = String(propText ?? "");
+  const inline = /z\s*\.\s*enum\s*\(/.exec(text);
+  if (inline) {
+    const open = text.indexOf("(", inline.index + inline[0].length - 1);
+    const end = findBalanced(text, open);
+    if (end < 0) return { unsupported: "z.enum 括号不配平", expr: "z.enum(...)" };
+    const values = parseZodEnumArray(text.slice(open + 1, end));
+    return values ? { values, expr: `z.enum([${values.join(", ")}])` } : { unsupported: "z.enum 不是全字符串数组字面量", expr: "z.enum(...)" };
+  }
+  const colon = text.indexOf(":");
+  const rest = (colon >= 0 ? text.slice(colon + 1) : text).trim();
+  const ref = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\.|$)/.exec(rest);
+  if (!ref || ref[1] === "z") return null;
+  const values = resolveZodEnumConst(sources, ref[1]);
+  if (values) return { values, expr: ref[1] };
+  return null;
+}
+
+/** 解析正则字面量 `/body/flags`。 */
+export function parseRegexLiteral(raw) {
+  const text = String(raw ?? "").trim();
+  const m = /^\/((?:\\\/|\\[^/]|[^/\\\n])+)\/([a-z]*)$/.exec(text);
+  if (!m) return null;
+  return { body: m[1], flags: m[2] };
+}
+
+/** 在 sources 里解析 `const NAME: RegExp = /body/flags`。 */
+export function resolveRegexConst(sources, name) {
+  const ident = String(name ?? "").trim();
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident)) return null;
+  const re = new RegExp(`(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::\\s*(?:RegExp|any))?\\s*=\\s*(/(?:\\\\/|[^/\\n])+/[a-z]*)`);
+  for (const src of sources) {
+    const m = re.exec(stripComments(String(src ?? "")));
+    if (m) {
+      const lit = parseRegexLiteral(m[1]);
+      if (lit) return lit;
+    }
+  }
+  return null;
+}
+
+/**
+ * 抽一个 MCP 参数片段上的 `.regex(/.../)`（数组元素里的 `.regex` 也算——`@Matches(..., {each:true})`
+ * 对应的正是元素级正则）。
+ */
+export function extractSchemaRegex(propText, sources) {
+  const text = String(propText ?? "");
+  const m = /\.regex\s*\(/.exec(text);
+  if (!m) return null;
+  const open = text.indexOf("(", m.index);
+  const end = findBalanced(text, open);
+  if (end < 0) return { unsupported: ".regex 括号不配平", expr: ".regex(...)" };
+  const arg = splitTopLevel(text.slice(open + 1, end))[0] ?? "";
+  const lit = parseRegexLiteral(arg);
+  if (lit) return { ...lit, expr: arg.trim() };
+  const ident = /^[A-Za-z_$][A-Za-z0-9_$]*$/.exec(arg.trim());
+  if (ident) {
+    const resolved = resolveRegexConst(sources, ident[0]);
+    if (resolved) return { ...resolved, expr: ident[0] };
+  }
+  return { unsupported: ".regex 首参不是可解析的正则字面量/常量", expr: arg.trim().slice(0, 80) };
 }
 
 // ---------------------------------------------------------------------------
@@ -299,12 +501,17 @@ export function parseDtoClass(rawText, className) {
       j += 1;
     }
     const declText = body.slice(i, j);
-    const pm = /^\s*([A-Za-z0-9_$]+)\s*(\?)?\s*:/.exec(declText);
+    const pm = /^\s*([A-Za-z0-9_$]+)\s*(\?)?\s*(?::\s*([^;=]+))?/.exec(declText);
     if (pm) {
+      const type = pm[3] ? pm[3].trim() : null;
       props.push({
         name: pm[1],
         optional: pm[2] === "?",
+        type,
         bound: pickDtoBound(decorators),
+        min: pickDtoMin(decorators),
+        enumSpec: pickDtoEnum(decorators, type),
+        regexSpec: pickDtoRegex(decorators),
       });
     }
     decorators = [];
@@ -359,9 +566,223 @@ function pickDtoBound(decorators) {
   return null;
 }
 
+/** `@Min(N)`（数值下限）。解析不到数值时保留 `arg` 让对账层再按常量表解析。 */
+function pickDtoMin(decorators) {
+  for (const d of decorators) {
+    if (d.name !== "Min") continue;
+    const arg = String(d.args ?? "").trim();
+    return { decorator: "Min", keyword: "minimum", value: numericLiteral(arg), arg, expr: `@Min(${arg})` };
+  }
+  return null;
+}
+
+/**
+ * DTO 的枚举值域来源（优先级）：`@IsIn(...)` > `@IsEnum(...)` > 属性类型本身。
+ *
+ * 属性类型只有在能解析成 TS `enum` 时才成立（解析失败按「没有枚举」处理，
+ * 因为 `Record<string, any>` / 嵌套 DTO 类也长得像标识符，不能一律当枚举）。
+ */
+function pickDtoEnum(decorators, type) {
+  const isIn = decorators.find((d) => d.name === "IsIn");
+  if (isIn) return { kind: "isIn", arg: String(isIn.args ?? "").trim(), expr: `@IsIn(${String(isIn.args ?? "").trim()})` };
+  const isEnum = decorators.find((d) => d.name === "IsEnum");
+  if (isEnum) return { kind: "isEnum", arg: String(isEnum.args ?? "").trim(), expr: `@IsEnum(${String(isEnum.args ?? "").trim()})` };
+  const base = String(type ?? "").replace(/\s*\|\s*null\s*$/, "").trim();
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(base)) return { kind: "type", arg: base, expr: base };
+  return null;
+}
+
+/** `@Matches(/.../)`（元素级用 `{ each: true }`，正则仍取首参）。 */
+function pickDtoRegex(decorators) {
+  for (const d of decorators) {
+    if (d.name !== "Matches") continue;
+    const args = String(d.args ?? "").trim();
+    return { arg: splitTopLevel(args)[0]?.trim() ?? args, expr: `@Matches(${args})` };
+  }
+  return null;
+}
+
 /** DTO 类里出现的数值常量（用于 `@Max(SOME_CONST)` 的解析）。 */
 export function dtoConstSources(rawText) {
   return [String(rawText ?? "")];
+}
+
+/**
+ * 从 admin-api 源码里抽所有 TS `enum` 的值域。
+ *
+ * 字符串枚举取成员值（`ACTIVE="active"` ⇒ active）；数字枚举按 class-validator /
+ * `Object.values` 的实际行为同时收录**数值与成员名**（`LOW=1` ⇒ 1 + "LOW"）。
+ * 后者只在 `@IsEnum(TaskPriority)` 这类数字枚举上出现，属于已知特殊形态。
+ */
+export function parseEnumDeclarations(sources) {
+  const out = new Map();
+  for (const src of sources) {
+    const text = stripComments(String(src ?? ""));
+    const re = /(?:export\s+)?enum\s+([A-Za-z0-9_$]+)\s*\{/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const open = text.indexOf("{", m.index + m[0].length - 1);
+      const end = findBalanced(text, open);
+      if (end < 0) continue;
+      const parts = splitTopLevel(text.slice(open + 1, end)).map((p) => p.trim()).filter(Boolean);
+      const values = [];
+      let numeric = false;
+      for (const part of parts) {
+        const mm = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|(-?\d+)))?/.exec(part);
+        if (!mm) continue;
+        if (mm[2] !== undefined) values.push(mm[2]);
+        else if (mm[3] !== undefined) values.push(mm[3]);
+        else if (mm[4] !== undefined) {
+          numeric = true;
+          values.push(String(Number(mm[4])));
+        } else values.push(mm[1]);
+      }
+      if (numeric) {
+        for (const part of parts) {
+          const mm = /^([A-Za-z_$][A-Za-z0-9_$]*)/.exec(part);
+          if (mm) values.push(mm[1]);
+        }
+      }
+      if (values.length > 0 && !out.has(m[1])) out.set(m[1], [...new Set(values)]);
+    }
+  }
+  return out;
+}
+
+/** 解析 `const NAME = "x"` / `export const NAME = "x"` 的字符串常量。 */
+export function resolveStringConst(sources, name) {
+  const ident = String(name ?? "").trim();
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident)) return null;
+  const re = new RegExp(`(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*(["'])([^"']*)\\1`);
+  for (const src of sources) {
+    const m = re.exec(stripComments(String(src ?? "")));
+    if (m) return m[2];
+  }
+  return null;
+}
+
+/**
+ * 解析 `const NAME = ["a", ...OTHER] as const` 这类字符串数组常量。
+ * 解析不到返回 null（调用方决定是结构红还是跳过）。
+ */
+export function resolveConstArray(sources, name, seen = new Set()) {
+  const ident = String(name ?? "").trim();
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident) || seen.has(ident)) return null;
+  seen.add(ident);
+  const re = new RegExp(`(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*\\[`);
+  for (const src of sources) {
+    const text = stripComments(String(src ?? ""));
+    const m = re.exec(text);
+    if (!m) continue;
+    const open = text.indexOf("[", m.index + m[0].length - 1);
+    const end = findBalanced(text, open);
+    if (end < 0) continue;
+    const values = [];
+    let ok = true;
+    for (const part of splitTopLevel(text.slice(open + 1, end))) {
+      const p = part.trim();
+      if (!p) continue;
+      if (p.startsWith("...")) {
+        const sub = resolveConstArray(sources, p.slice(3).trim(), seen);
+        if (!sub) {
+          ok = false;
+          break;
+        }
+        values.push(...sub);
+        continue;
+      }
+      const s = stringLiteral(p);
+      if (s !== null) {
+        values.push(s);
+        continue;
+      }
+      const n = numericLiteral(p);
+      if (n !== null) {
+        values.push(String(n));
+        continue;
+      }
+      const c = resolveStringConst(sources, p);
+      if (c !== null) values.push(c);
+      else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok && values.length > 0) return values;
+  }
+  return null;
+}
+
+/**
+ * 把 `parseDtoClass` 抽出的枚举来源解析成**字符串集合**。
+ *
+ * @returns {{values: string[], expr: string}|{error: string}|null} null = 该属性不是枚举
+ */
+export function resolveDtoEnum(spec, sources, enums) {
+  if (!spec) return null;
+  if (spec.kind === "isEnum" || spec.kind === "type") {
+    const name = /^[A-Za-z_$][A-Za-z0-9_$]*$/.exec(String(spec.arg ?? "").trim());
+    if (!name) return spec.kind === "isEnum" ? { error: `@IsEnum(${spec.arg}) 不是枚举标识符` } : null;
+    const values = enums.get(name[0]);
+    if (values) return { values: [...values], expr: spec.expr };
+    return spec.kind === "isEnum" ? { error: `@IsEnum(${name[0]}) 在 admin-api 源码里找不到对应 enum` } : null;
+  }
+  let expr = String(spec.arg ?? "")
+    .replace(/\s+as\s+unknown\s+as\s+string\[\]\s*$/, "")
+    .replace(/\s+as\s+string\[\]\s*$/, "")
+    .trim();
+  const obj = /^Object\.values\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)$/.exec(expr);
+  if (obj) {
+    const values = enums.get(obj[1]);
+    return values ? { values: [...values], expr: spec.expr } : { error: `@IsIn(Object.values(${obj[1]})) 的 enum 找不到` };
+  }
+  if (expr.startsWith("[") && expr.endsWith("]")) {
+    const values = [];
+    for (const part of splitTopLevel(expr.slice(1, -1))) {
+      const p = part.trim();
+      if (!p) continue;
+      if (p.startsWith("...")) {
+        const sub = resolveConstArray(sources, p.slice(3).trim());
+        if (!sub) return { error: `@IsIn 展开常量 ${p.slice(3).trim()} 解析不到` };
+        values.push(...sub);
+        continue;
+      }
+      const s = stringLiteral(p);
+      if (s !== null) {
+        values.push(s);
+        continue;
+      }
+      const n = numericLiteral(p);
+      if (n !== null) {
+        values.push(String(n));
+        continue;
+      }
+      const c = resolveStringConst(sources, p);
+      if (c !== null) values.push(c);
+      else return { error: `@IsIn 数组元素 ${p} 解析不到` };
+    }
+    return values.length > 0 ? { values, expr: spec.expr } : { error: `@IsIn(${expr}) 是空数组` };
+  }
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr)) {
+    const arr = resolveConstArray(sources, expr);
+    if (arr) return { values: arr, expr: spec.expr };
+    const single = resolveStringConst(sources, expr);
+    if (single !== null) return { values: [single], expr: spec.expr };
+  }
+  return { error: `@IsIn(${spec.arg}) 无法解析成字符串集合` };
+}
+
+/** 把 DTO `@Matches` 首参解析成 `{body, flags}`（字面量或 RegExp 常量）。 */
+export function resolveDtoRegex(spec, sources) {
+  if (!spec) return null;
+  const raw = String(spec.arg ?? "").trim();
+  const lit = parseRegexLiteral(raw);
+  if (lit) return { ...lit, expr: spec.expr };
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw)) {
+    const resolved = resolveRegexConst(sources, raw);
+    if (resolved) return { ...resolved, expr: raw };
+  }
+  return { error: `@Matches(${raw}) 不是可解析的正则字面量/常量` };
 }
 
 // ---------------------------------------------------------------------------
@@ -449,6 +870,7 @@ const BOUND_LABEL = {
  */
 export function reconcile(input) {
   const { tools, map, readFile, controllerMethods, lookupDto, constSources = [] } = input;
+  const enums = input.enums ?? parseEnumDeclarations(constSources);
   const findings = [];
   const add = (code, tool, detail) => findings.push({ code, tool, detail });
 
@@ -474,16 +896,20 @@ export function reconcile(input) {
       add("SCHEMA_UNPARSEABLE", e.tool, `schema 既不是对象字面量也不是可解析的 const（看到的是 \`${tool.schemaRef}\`）—— 读不到参数面就查不出漂移，按结构错处理`);
       continue;
     }
+    const schemaSources = [tool.source, ...constSources];
     const params = parseSchemaProps(tool.schemaText).map((p) => ({
       ...p,
-      bound: extractSchemaBound(p.text, [tool.source, ...constSources]),
+      bound: extractSchemaBound(p.text, schemaSources),
+      min: extractSchemaMin(p.text, schemaSources),
+      enumSpec: extractSchemaEnum(p.text, schemaSources),
+      regexSpec: extractSchemaRegex(p.text, schemaSources),
     }));
     if (e.kind === "local") {
       if (!e.why) add("MAP_KIND_INVALID", e.tool, `kind:"local" 必须写 why（说明为什么这个工具没有后端 DTO 约束）`);
       continue;
     }
     if (e.kind === "query") {
-      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto });
+      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums });
       continue;
     }
     if (e.kind === "passthrough") {
@@ -494,7 +920,7 @@ export function reconcile(input) {
       add("MAP_KIND_INVALID", e.tool, `未知 kind:${JSON.stringify(e.kind)}（只认 body / noBody / query / local）`);
       continue;
     }
-    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources });
+    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums });
   }
   return findings;
 }
@@ -538,7 +964,7 @@ function reconcilePassthrough({ e, add, readFile, controllerMethods, lookupDto }
 }
 
 /** `body` / `noBody`：先回读 controller 验证映射本身，再对参数面。 */
-function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources }) {
+function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums }) {
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
@@ -606,36 +1032,118 @@ function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto,
       add("DTO_REQUIRED_MISSING", e.tool, `${e.dto}.${dp.name} 是必填，但 schema 里没有这个参数 —— agent 永远填不了它，调用必 400`);
     }
   }
-  // ② 数值上限一致
-  for (const p of bodyParams) {
+  reconcileValueConstraints({ e, params: bodyParams, dtoProps, add, constSources: localConsts, enums, enforceDtoToSchema: true });
+}
+
+/**
+ * 参数级约束对账（上限 / 下限 / 枚举 / 正则），body 与 query 共用。
+ *
+ * 方向性沿用 R21 的威胁模型：**DTO 有约束而 schema 没有 ⇒ 红**（MCP 放行、后端 400）；
+ * schema 有而 DTO 没有不红（更严只会误拒，不会放过非法值）。两边都有但不等 ⇒ 红。
+ */
+function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enums, enforceDtoToSchema }) {
+  for (const p of params) {
     const dp = dtoProps.get(p.name);
     if (!dp) continue;
+    // ② 数值上限一致
     if (p.bound && p.bound.value === null) {
       add("BOUND_UNRESOLVED", e.tool, `参数 ${p.name} 的上限 \`${p.bound.expr}\` 里的常量解析不到 —— 解析不了就不许当成「没上限」放过`);
       continue;
     }
-    if (!dp.bound) continue;
-    if (dp.bound.value === null) {
-      const resolved = resolveNumericConst(localConsts, String(dp.bound.expr).replace(/^@\w+\(|\)$/g, ""));
+    if (dp.bound) {
+      if (dp.bound.value === null) {
+        const resolved = resolveNumericConst(constSources, dp.bound.arg ?? String(dp.bound.expr).replace(/^@\w+\(|\)$/g, ""));
+        if (resolved === null) {
+          add("BOUND_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.bound.expr} 解析不到数值`);
+        } else dp.bound.value = resolved;
+      }
+      if (dp.bound.value !== null) {
+        if (!p.bound) {
+          if (enforceDtoToSchema) {
+            add("BOUND_MISSING_IN_SCHEMA", e.tool, `后端 ${e.dto}.${p.name} 有 ${dp.bound.expr}（${BOUND_LABEL[dp.bound.keyword]}），而 schema 没有上限 —— 超长值会在 MCP 侧放行、后端 400`);
+          }
+        } else if (p.bound.keyword === dp.bound.keyword && p.bound.value !== dp.bound.value) {
+          add("BOUND_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.bound.expr}\` = ${p.bound.value}，后端 ${e.dto}.${p.name} \`${dp.bound.expr}\` = ${dp.bound.value}（${BOUND_LABEL[p.bound.keyword]}）—— 两边必须逐字相等`);
+        }
+      }
+    }
+    // ②b 数值下限一致（@Min ↔ .min，仅数值参数）
+    if (!dp.min) continue;
+    if (dp.min.value === null) {
+      const resolved = resolveNumericConst(constSources, dp.min.arg);
       if (resolved === null) {
-        add("BOUND_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.bound.expr} 解析不到数值`);
+        add("MIN_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.min.expr} 解析不到数值`);
         continue;
       }
-      dp.bound.value = resolved;
+      dp.min.value = resolved;
     }
-    if (!p.bound) {
-      add("BOUND_MISSING_IN_SCHEMA", e.tool, `后端 ${e.dto}.${p.name} 有 ${dp.bound.expr}（${BOUND_LABEL[dp.bound.keyword]}），而 schema 没有上限 —— 超长值会在 MCP 侧放行、后端 400`);
+    if (p.min && p.min.value === null) {
+      add("MIN_UNRESOLVED", e.tool, `参数 ${p.name} 的下限 \`${p.min.expr}\` 里的常量解析不到 —— 解析不了就不许当成「没下限」放过`);
       continue;
     }
-    if (p.bound.keyword !== dp.bound.keyword) continue; // 类型不同（如 string vs array）不硬比
-    if (p.bound.value !== dp.bound.value) {
-      add("BOUND_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.bound.expr}\` = ${p.bound.value}，后端 ${e.dto}.${p.name} \`${dp.bound.expr}\` = ${dp.bound.value}（${BOUND_LABEL[p.bound.keyword]}）—— 两边必须逐字相等`);
+    if (!p.min) {
+      if (enforceDtoToSchema) {
+        add("MIN_MISSING_IN_SCHEMA", e.tool, `后端 ${e.dto}.${p.name} 有 ${dp.min.expr}（数值下限），而 schema 没有 .min —— 传更小值会在 MCP 侧放行、后端 400`);
+      }
+      continue;
+    }
+    if (p.min.keyword !== "minimum" || dp.min.keyword !== "minimum") continue;
+    if (p.min.value !== dp.min.value) {
+      add("MIN_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.min.expr}\` = ${p.min.value}，后端 ${e.dto}.${p.name} \`${dp.min.expr}\` = ${dp.min.value}（数值下限）—— 两边必须逐字相等`);
+    }
+  }
+
+  for (const p of params) {
+    const dp = dtoProps.get(p.name);
+    if (!dp?.enumSpec) continue;
+    const dtoEnum = resolveDtoEnum(dp.enumSpec, constSources, enums);
+    if (dtoEnum?.error) {
+      add("ENUM_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.enumSpec.expr} 解析不到枚举集合：${dtoEnum.error}`);
+      continue;
+    }
+    if (!dtoEnum?.values) continue;
+    if (p.enumSpec?.unsupported) {
+      add("ENUM_UNRESOLVED", e.tool, `参数 ${p.name} 的 schema 枚举无法解析（${p.enumSpec.unsupported}）—— 读不到值域就不许放过`);
+      continue;
+    }
+    if (!p.enumSpec?.values) {
+      if (enforceDtoToSchema) {
+        add("ENUM_MISSING_IN_SCHEMA", e.tool, `后端 ${e.dto}.${p.name} 是枚举 ${dp.enumSpec.expr}，而 schema 没有 z.enum —— 客户端可以传任意值，后端必 400`);
+      }
+      continue;
+    }
+    const left = [...new Set(dtoEnum.values)].sort();
+    const right = [...new Set(p.enumSpec.values)].sort();
+    if (left.join("\u0000") !== right.join("\u0000")) {
+      add("ENUM_DRIFT", e.tool, `参数 ${p.name}：schema z.enum = [${right.join(", ")}]，后端 ${e.dto}.${p.name} ${dp.enumSpec.expr} = [${left.join(", ")}] —— 集合必须完全相等（不是包含）`);
+    }
+  }
+
+  for (const p of params) {
+    const dp = dtoProps.get(p.name);
+    if (!dp?.regexSpec) continue;
+    const dtoRe = resolveDtoRegex(dp.regexSpec, constSources);
+    if (dtoRe?.error) {
+      add("REGEX_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.regexSpec.expr} 解析不到正则：${dtoRe.error}`);
+      continue;
+    }
+    if (!dtoRe) continue;
+    // 双方都有正则才比对：MCP 用 z.number().int() 表达 DTO 的 @Matches(/^\d+$/) 是
+    // 合法等价形态（query string），强行要求 .regex 会大量误报。
+    if (!p.regexSpec) continue;
+    if (p.regexSpec.unsupported) {
+      add("REGEX_UNRESOLVED", e.tool, `参数 ${p.name} 的 schema 正则无法解析（${p.regexSpec.unsupported}）`);
+      continue;
+    }
+    const normalize = (r) => `/${r.body}/${(r.flags ?? "").toLowerCase()}`;
+    if (normalize(dtoRe) !== normalize(p.regexSpec)) {
+      add("REGEX_DRIFT", e.tool, `参数 ${p.name}：schema ${normalize(p.regexSpec)}，后端 ${e.dto}.${p.name} ${normalize(dtoRe)} —— 正则字面量（含 flags）必须逐字相等`);
     }
   }
 }
 
-/** `query`：参数走 query string，只对账「schema 有上限」的那些，且不判幽灵参数。 */
-function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto }) {
+/** `query`：参数走 query string，只对账约束（不判幽灵参数）。 */
+function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums }) {
   if (!e.dto) {
     if (!e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
     return;
@@ -657,12 +1165,5 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
     }
   }
   const dtoProps = new Map(dto.props.map((p) => [p.name, p]));
-  for (const p of params) {
-    const dp = dtoProps.get(p.name);
-    if (!p.bound || !dp?.bound || p.bound.value === null || dp.bound.value === null) continue;
-    if (p.bound.keyword !== dp.bound.keyword) continue;
-    if (p.bound.value !== dp.bound.value) {
-      add("BOUND_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.bound.expr}\` = ${p.bound.value}，后端 ${e.dto}.${p.name} \`${dp.bound.expr}\` = ${dp.bound.value}（${BOUND_LABEL[p.bound.keyword]}）`);
-    }
-  }
+  reconcileValueConstraints({ e, params, dtoProps, add, constSources: [readFile(e.dtoFile) ?? "", ...constSources], enums, enforceDtoToSchema: true });
 }

@@ -256,11 +256,14 @@ export const UUID_PATH_ID = z.string().uuid();
  * 校验侧：list-tasks-query.dto.ts:120/135/143；create-task.dto.ts:71/72/114/269
  * （UpdateTaskDto = PartialType(CreateTaskDto)，继承同一批 @IsEnum）。
  *
- * 刻意**不**收紧的两处（收紧即造缺陷）：
+ * 刻意**不**收紧的一处（收紧即造缺陷）：
  *  - `sop_list.status`：后端是裸 `@Query("status") status?: string`
- *    （apps/admin-api/src/modules/sop/sop.controller.ts:224），没有枚举可对齐；
- *  - `update_application.status`：PUT 透传语义已由 tools.test.ts 钉死
- *    （"INACTIVE" 原样转发）。
+ *    （apps/admin-api/src/modules/sop/sop.controller.ts:224），没有枚举可对齐。
+ *
+ * R22/task-90 修正：`update_application.status` 原先也被列在这里（理由只是
+ * `tools.test.ts` 把 "INACTIVE" 原样转发钉死了）——但对账核实后端
+ * `UpdateApplicationDto.status` 是 `@IsEnum(ApplicationStatus)`，只收
+ * active/deploying/failed；"INACTIVE" 必 400。已收窄为 z.enum，旧断言同步改掉。
  */
 export const TASK_STATUS = z.enum(["active", "paused", "deleted"]);
 export const EXECUTION_STATUS = z.enum([

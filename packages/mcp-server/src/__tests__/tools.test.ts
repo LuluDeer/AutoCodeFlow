@@ -766,10 +766,10 @@ describe("update_application", () => {
   it("PUTs the patch to /applications/:id", async () => {
     await tools
       .get("update_application")!
-      .handler({ applicationId: "a1", version: "2.0.0", status: "INACTIVE" });
+      .handler({ applicationId: "a1", version: "2.0.0", status: "active" });
     expect(call).toHaveBeenCalledWith("PUT", "/applications/a1", {
       version: "2.0.0",
-      status: "INACTIVE",
+      status: "active",
     });
   });
 

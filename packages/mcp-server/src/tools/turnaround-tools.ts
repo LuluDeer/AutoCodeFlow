@@ -349,6 +349,7 @@ export function registerTurnaroundTools(
         .number()
         .int()
         .min(1)
+        .max(10000)
         .default(1)
         .describe("Page number for index queries (default 1)"),
       pageSize: z

@@ -280,7 +280,7 @@
     "bench:micro": "node scripts/micro-benchmark.mjs",
     "bench:micro:selftest": "node scripts/micro-benchmark.selftest.mjs",
     "check:desktop-selftests-wired": "node scripts/check-desktop-selftests-wired.mjs --selftest && node scripts/check-desktop-selftests-wired.mjs",
-    "//check:admin-web-e2e-wired": "ADMIN-WEB-E2E-WIRED：apps/admin-web/e2e/*.spec.ts 的孤儿 spec 守卫。每个顶层 spec 必须被某个 CI job 真执行的 Playwright 配置拾取，或头注有 CI-SKIP 理由，或登记在 scripts/admin-web-e2e-manual.json（存量清单，逐条 why，棘轮只减不增）。7 条真子进程自检；补上既有 check:e2e-wiring 只覆盖 ux-* 一族的盲区。",
+    "//check:admin-web-e2e-wired": "ADMIN-WEB-E2E-WIRED：apps/admin-web/e2e/*.spec.ts 的孤儿 spec 守卫。每个顶层 spec 必须被某个 CI job 真执行的 Playwright 配置拾取，或头注有 CI-SKIP/CI-SKIP-NONPUSH 理由，或登记在 scripts/admin-web-e2e-manual.json（存量清单，逐条 why，棘轮只减不增）。23 条真子进程自检；补上既有 check:e2e-wiring 只覆盖 ux-* 一族的盲区。",
     "check:admin-web-e2e-wired": "node scripts/check-admin-web-e2e-wired.mjs --selftest && node scripts/check-admin-web-e2e-wired.mjs",
     "//check:desktop-i18n-keys": "桌面端文案表（9 张 texts-*.ts）的 zh/en 键位一致性守卫。此前桌面端**没有独立 i18n 守卫**（admin-web 的 scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行），口径只靠 texts-connect.ts 键位成对 + 手写 selftest 断言——漏 en 不会被发现。判据：① zh/en 键集合完全相等；② 9 个取值函数（lt/tConn/tSession/tDiag/tResult/tRevert/tWs/tCtx/tGate）的静态引用键必须存在于两侧；③ 带占位符的键两侧 {n} 集合一致；④ 跨文件重复键；⑤ 反永真下界（MIN_TEXTS_FILES=8 / MIN_KEYS=300 / 零引用即结构红）。7 条自检含「判据自身反证」（把判据① 源码注入删除后，同一棵漏 en 的树必须转绿）。已知边界：3 个动态键引用（tConn(`connection.state.${...}`)）不做存在性断言，由 ConnectionState/ConnectionReason 联合类型 + tsc 兜底。",
     "check:desktop-i18n-keys": "node apps/executor-desktop/scripts/check-i18n-keys.mjs --selftest && node apps/executor-desktop/scripts/check-i18n-keys.mjs",

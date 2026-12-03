@@ -20,14 +20,38 @@
  *
  * 三者交集之外正是那两个真错待的地方 —— 所以本守卫补的是**第四个维度**。
  *
- * ## 判据（三个维度）
+ * ## 判据（五个对账维度 + 计数口径）
  *
  *   ① **存在性**：schema 有的参数，后端必须真的接收（body 工具：DTO 属性；
  *      noBody 工具：只允许 URL 路径参数）；DTO 必填属性必须在 schema 里。
  *   ② **数值上限一致**：schema 的上限（`textWithin(N)` / `.max(N)` / `.length(N)`）
  *      必须**逐字等于**后端 DTO 的 `@MaxLength` / `@Max` / `@ArrayMaxSize`；
  *      反过来，DTO 有上限而 schema 没有 ⇒ 也红（那是同一个失效方向：MCP 放行、后端 400）。
- *   ③ **计数口径**：见下节。两个数字能直接比大小，不需要换算。
+ *   ③ **数值下限一致（R22/task-90）**：`@Min(N)` ↔ 数值参数上的 `.min(N)`，两边逐字相等；
+ *      DTO 有 `@Min` 而 schema 没有 `.min` ⇒ 红（传更小值 MCP 放行、后端 400）。
+ *   ④ **枚举集合完全相等（R22/task-90）**：DTO 的 `@IsIn([...])` / `@IsEnum(TS enum)` / 属性
+ *      类型是 `enum` ↔ schema 的 `z.enum([...])`（含 shared.ts 常量与 `z.union([enum, int-range])`），
+ *      **集合必须完全相等，不是包含**；DTO 是枚举而 schema 仍是 `z.string()` ⇒ 红。
+ *   ⑤ **正则（R22/task-90，可行性受限）**：`@Matches(/.../)` ↔ `.regex(/.../)` **只在对双方
+ *      都解析成正则字面量时比对**（pattern + flags 逐字相等）。不做「DTO 有正则 ⇒ schema 必须
+ *      有 `.regex`」的存在性强制：`get_execution_logs.fromLine/limit` 的 DTO 是 `@Matches(/^\d+$/)`
+ *      而 MCP 用 `z.number().int().min(0)`，二者语义等价、写法不同；强行要求 `.regex` 会大量误报。
+ *      MCP 的 `.regex` 全部落在 9 个参数上，与 DTO 实际形成 9 对可比对，当前 0 漂移。
+ *   ⑥ **计数口径**：见下节。两个数字能直接比大小，不需要换算。
+ *
+ * ## R22 实测量化（2026-12-04，剥注释后的真实 decorator 数）
+ *
+ *   · `*.dto.ts`：`@Min` 44 / `@Max` 27 / `@IsIn` 41 / `@Matches` 25（裸 grep 45/29 含注释提及）。
+ *   · 全 admin-api（含 controller 内联 DTO）：`@Min` 52 / `@Max` 34 / `@IsIn` 50 / `@Matches` 30。
+ *   · MCP tools schema：`.min` 38 个参数 / `.max` 48 / `z.enum` 13 / `.regex` 9。
+ *   · 真正进入对账的配对：min 28 / enum 30 / regex 9 / max 64。扩展首跑真不一致 1 处
+ *     （`update_application.status` DTO `@IsEnum(ApplicationStatus)` vs schema `z.string()`），
+ *     另把 query 分支按同一「DTO 有上限 ⇒ schema 必须有」方向收紧后，补出 6 处
+ *     `page @Max(10000)` 缺口（list_audit_logs / list_pending_approvals / list_deployments /
+ *     list_tasks / list_executions / list_artifacts）；均修 MCP 侧后 0。
+ *     `@Min` 历史数量 45 是 `grep` 把注释也数进去的旧口径。
+ *   · **仍不在判据内**：UTF-8 字节上限（`@Validate` 自定义 constraint / `Buffer.byteLength`）、
+ *     自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性（只对顶层 schema 参数）。
  *
  * ## 计数口径的**实测结论**（R20 留下的残余风险是伪命题）
  *
@@ -66,9 +90,11 @@
  *
  * ## 反证（`--selftest` 逐条真跑子进程）
  *
- * 见 `runSelftest()`（12 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
+ * 见 `runSelftest()`（18 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
  * 幽灵参数红·body（R20 ②）/ 幽灵参数红·noBody / 缺登记红 / 扫描面塌方红（tools.ts 缺失、
- * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红。
+ * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红 /
+ * R22 新增 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
+ * 枚举缺 schema 红 / 正则漂移红。
  *
  * 用法：`node scripts/check-mcp-admin-dto-reconcile.mjs [--check|--report] [--selftest] [--root=<dir>]`
  */
@@ -90,6 +116,7 @@ import {
   mergeInheritedProps,
   parseControllerMethods,
   parseDtoClass,
+  parseEnumDeclarations,
   parseSchemaProps,
   parseToolBlocks,
   reconcile,
@@ -228,6 +255,7 @@ export function runCheck(root, { verbose = false } = {}) {
     return methods;
   };
   const constSources = collectConstSources(root);
+  const enums = parseEnumDeclarations(constSources);
   const classIndex = buildClassIndex(root);
   const lookupDto = (cls) => {
     const hit = classIndex.get(cls);
@@ -240,7 +268,7 @@ export function runCheck(root, { verbose = false } = {}) {
       }),
     };
   };
-  const findings = [...problems, ...reconcile({ tools, map, readFile, controllerMethods, lookupDto, constSources })];
+  const findings = [...problems, ...reconcile({ tools, map, readFile, controllerMethods, lookupDto, constSources, enums })];
 
   const stats = {
     tools: tools.size,
@@ -293,19 +321,35 @@ function buildClassIndex(root) {
   return index;
 }
 
-/** 解析 `@Max(SOME_CONST)` 这类间接引用时，允许在哪些源码里找常量。 */
+/**
+ * 解析 `@Max(SOME_CONST)` / `@Min(...)` / `@IsIn(...)` / `@Matches(...)` 这类间接引用时，
+ * 允许在哪些源码里找常量。
+ *
+ * R22 起扩到**整个 admin-api src**：枚举/数组常量散落在 `artifacts.constants.ts`、
+ * `runtime-version.util.ts`、`log-level.util.ts`、`task-definition.util.ts` 等非 DTO 文件里，
+ * 只读 dto 目录会让这些枚举对账**静默跳过**（查不到 = 通过）。同时保留 MCP shared.ts
+ * （zod 枚举常量 TASK_STATUS 等的声明处）。
+ */
 function collectConstSources(root) {
   const out = [];
-  const addDir = (rel) => {
-    const abs = join(root, rel);
-    if (!existsSync(abs)) return;
-    for (const f of readdirSync(abs)) {
-      if (f.endsWith(".ts") && !f.endsWith(".d.ts")) out.push(readFileSync(join(abs, f), "utf8"));
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const abs = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === "node_modules" || ent.name === "__tests__" || ent.name === "dist") continue;
+        walk(abs);
+      } else if (ent.name.endsWith(".ts") && !ent.name.endsWith(".d.ts") && !ent.name.includes(".spec.")) {
+        out.push(readFileSync(abs, "utf8"));
+      }
     }
   };
-  addDir("apps/admin-api/src/modules/application/dto");
-  addDir("apps/admin-api/src/modules/task/dto");
-  addDir("apps/admin-api/src/modules/agent/dto");
+  walk(join(root, "apps/admin-api/src"));
   const shared = join(root, SHARED_REL);
   if (existsSync(shared)) out.push(readFileSync(shared, "utf8"));
   return out;
@@ -343,7 +387,7 @@ export function register(server: McpServer, call: unknown) {
   );
 }
 `;
-  const dto = (cls, body) => `import { IsString, MaxLength } from "class-validator";
+  const dto = (cls, body) => `import { IsString, IsInt, IsIn, Matches, MaxLength, Min } from "class-validator";
 export class ${cls} {
 ${body}
 }
@@ -514,6 +558,102 @@ export function register2(server: McpServer, call: unknown) {
       },
     },
     {
+      name: "R22 ①：@Min 漂移红 —— schema .min(2) vs DTO @Min(1) ⇒ exit 1 且点名 MIN_DRIFT",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), count: z.number().int().min(2) }"),
+            dto: dto("ThingDto", "  @MaxLength(4000)\n  content: string;\n  @IsInt()\n  @Min(1)\n  count: number;"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["MIN_DRIFT", "count", "2", "1"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R22 ②：枚举集合不等红 —— schema z.enum([a,b]) vs DTO @IsIn([a,c]) ⇒ exit 1 且点名 ENUM_DRIFT",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc('{ id: z.string(), content: textWithin(4000), mode: z.enum(["a", "b"]) }'),
+            dto: dto("ThingDto", '  @MaxLength(4000)\n  content: string;\n  @IsIn(["a", "c"])\n  mode: string;'),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["ENUM_DRIFT", "mode", "a", "b", "c"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R22 ③：一致绿 —— @Min(1)↔.min(1) 且 @IsIn([a,b])↔z.enum([a,b]) ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc('{ id: z.string(), content: textWithin(4000), count: z.number().int().min(1), mode: z.enum(["a", "b"]) }'),
+            dto: dto("ThingDto", '  @MaxLength(4000)\n  content: string;\n  @IsInt()\n  @Min(1)\n  count: number;\n  @IsIn(["a", "b"])\n  mode: string;'),
+          }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["MIN_DRIFT", "ENUM_DRIFT", "MIN_UNRESOLVED", "ENUM_UNRESOLVED"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R22 ④：结构红 —— schema .min(MIN_COUNT) 常量解析不到 ⇒ exit 1 且点名 MIN_UNRESOLVED（不许当成没下限）",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), count: z.number().int().min(MIN_COUNT) }"),
+            dto: dto("ThingDto", "  @MaxLength(4000)\n  content: string;\n  @IsInt()\n  @Min(1)\n  count: number;"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["MIN_UNRESOLVED", "MIN_COUNT"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R22 ⑤：枚举缺 schema 红 —— DTO @IsIn 而 schema z.string() ⇒ exit 1 且点名 ENUM_MISSING_IN_SCHEMA",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc('{ id: z.string(), content: textWithin(4000), mode: z.string() }'),
+            dto: dto("ThingDto", '  @MaxLength(4000)\n  content: string;\n  @IsIn(["a", "b"])\n  mode: string;'),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["ENUM_MISSING_IN_SCHEMA", "mode"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R22 ⑥：正则漂移红 —— schema .regex(/^[a-z]+$/) vs DTO @Matches(/^[0-9]+$/) ⇒ exit 1 且点名 REGEX_DRIFT",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), code: z.string().regex(/^[a-z]+$/) }"),
+            dto: dto("ThingDto", "  @MaxLength(4000)\n  content: string;\n  @Matches(/^[0-9]+$/)\n  code: string;"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["REGEX_DRIFT", "code"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
       name: "local 工具必须写 why：不写 ⇒ exit 1",
       fn: () => {
         const { result, repo } = run(
@@ -556,12 +696,15 @@ function main() {
     console.error(`\nMCP ↔ admin DTO 对账 FAILED：${findings.length} 处不一致`);
     for (const f of findings) console.error("  ✘ " + formatFinding(f));
     console.error(
-      `\n处置：数值上限必须与后端 DTO 的 @MaxLength/@Max/@ArrayMaxSize 逐字相等；` +
-        `schema 里的参数必须真的被后端接收（noBody 端点不许有非路径参数）。`,
+      `\n处置：数值上限/下限必须与后端 DTO 的 @MaxLength/@Max/@ArrayMaxSize/@Min 逐字相等；` +
+        `枚举集合（@IsIn/@IsEnum/TS enum）必须与 z.enum 完全相等；` +
+        `双方都有正则时 pattern+flags 必须逐字相等；schema 里的参数必须真的被后端接收（noBody 端点不许有非路径参数）。`,
     );
     process.exit(1);
   }
-  console.log(`MCP ↔ admin DTO 对账 OK：${stats.registered} 个工具的参数存在性与数值上限全部对齐后端 DTO（计数口径 ${COUNT_UNIT}）。`);
+  console.log(
+    `MCP ↔ admin DTO 对账 OK：${stats.registered} 个工具的参数存在性、数值上下限、枚举集合与正则全部对齐后端 DTO（计数口径 ${COUNT_UNIT}）。`,
+  );
   process.exit(0);
 }
 

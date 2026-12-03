@@ -314,7 +314,7 @@ export function registerApplicationTools(
       version: textWithin(50).optional().describe("Application version number"),
       runtime: textWithin(50).optional().describe("Runtime type"),
       status: z
-        .string()
+        .enum(["active", "deploying", "failed"])
         .optional()
         .describe(
           "Application status: active | deploying | failed (ApplicationStatus enum)",

@@ -30,10 +30,11 @@
  *
  * ## 自检（`--selftest`，全部真子进程）
  *
- * 19 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
+ * 23 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
  * 登记表陈旧红、扫描面塌方红、事实源缺失红、job/step 级 `if:` 常量假值红、
  * YAML 等价写法（`if :` / `"if":` / 锚点 / 块标量）红、无关 job 误红控制组、
- * 精确归属等式与 4 类绕过回归。每条断言退出码 + 关键文本。
+ * 精确归属等式与 4 类绕过回归、非 push-only 红灯与 `CI-SKIP-NONPUSH` 豁免、
+ * `schedule || github.ref==develop` 的 push 可执行控制组。每条断言退出码 + 关键文本。
  *
  * ## 扫描面与归属等式（R21 复核 P1 的修法）
  *
@@ -44,7 +45,7 @@
  * 比例下界（`ci / specs >= 0.8`）本身仍有 20% 的漏网：新增 1 个未接线 spec 或
  * 停掉 1 个 step，比例仍可能 ≥ 0.8。R21 复核因此改成**精确等式**：
  *
- *   实际 spec 数 == CI 实跑数 + 头注 CI-SKIP 数 + 手工登记数
+ *   实际 spec 数 == CI 实跑数 + 头注 CI-SKIP 数 + 非 push 跳过数 + 手工登记数
  *
  * 并冻结手工登记表上限 `MAX_MANUAL_SPECS = 5`（只许减不许增）：新增 spec 要么真接
  * CI，要么只能从存量登记表里挪名额，不能靠「再往 JSON 里加一条」变绿。`MIN_SPECS`
@@ -60,6 +61,24 @@
  * 不误红；同一个 job 里其他 step 的 `if: true` 也不受牵连。
  * 非恒假的表达式（`github.event_name != 'schedule'` 之类）照旧算覆盖：静态判据
  * 不替 CI 求值，只拒绝「明写着永不跑」。
+ *
+ * ## 非 push 条件（R22/task-90：R21 登记的残余）
+ *
+ * R21 把 `if: github.event_name == 'workflow_dispatch'` 也当「可能执行」⇒ 算覆盖，
+ * 但这种 job **push 时一定不跑**，等于「写了但平时不跑」。R22 实测真实 `ci.yml`
+ * （2026-12-04）：`if:` 共 54 处；job 级「非 push-only」7 个（`!= 'push'` 1、
+ * `== 'pull_request'` 1、PR+dispatch 4、schedule+dispatch 1），但它们都**不执行
+ * admin-web Playwright**；真正跑 admin-web Playwright 的 4 个 job（`e2e-full` /
+ * `north-star-real-e2e` / `admin-web-browser-e2e` / `admin-web-e2e-authoritative`）
+ * 全部是 `!= 'schedule'` ⇒ **push 会跑**。所以收紧后当前受影响 spec = **0 条**，
+ * 不会误红任何合法接线；仍值得修，因为这是未来新增手动 job 的静默盲区。
+ *
+ * 保守判定 {@link isNonPushCondition}：只解析**完整**的布尔式，且表达式中只允许
+ * `github.event_name` 比较 + `&&` / `||` / `!` / 括号；代入 `event_name='push'`
+ * 求值为 false 才算非 push。出现 `github.ref` / `matrix.*` / `always()` 等任何
+ * 其它变量 ⇒ 一律当「可能 push」（宁漏判不误红，控制组 ㉑ 钉住）。
+ * 被非 push 执行点覆盖的 spec 必须写头注 `CI-SKIP-NONPUSH: <≥8 字理由>` 才计入
+ * 归属；守卫还会核对该 spec **真的**被某个非 push job/step 执行，防止用它绕过接线。
  *
  * 入口判定用 `scripts/lib/script-entry.mjs` 的 `isMainEntry`（禁止裸比较 argv[1]）。
  *
@@ -242,6 +261,120 @@ export function isConstantFalsyCondition(raw) {
   return false;
 }
 
+/**
+ * `if:` 是否**只在非 push 事件**上执行（push 时一定不跑）。
+ *
+ * 只做**保守的静态判定**：把表达式完整解析成只由 `github.event_name` 比较、
+ * `&&` / `||` / `!` / 括号组成的布尔式，然后代入 `github.event_name = 'push'`
+ * 求值；只有求值为 false 才认定「非 push」。任何包含其它变量（`github.ref`、
+ * `matrix.*`、`always()` 等）的表达式一律返回 false（视为可能在 push 跑），
+ * 宁可漏判也不误红——这是本守卫的保守边界。
+ *
+ * 能识别的典型形态：`github.event_name == 'workflow_dispatch'`、
+ * `== 'schedule'`、`== 'pull_request'`、`!= 'push'` 及其 `||` 组合。
+ */
+export function isNonPushCondition(raw) {
+  if (typeof raw !== "string") return false;
+  let v = raw.trim();
+  if (!v) return false;
+  const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(v);
+  if (wrapped) v = wrapped[1].trim();
+  const quoted = /^(['"])([\s\S]*)\1$/.exec(v);
+  if (quoted) v = quoted[2].trim();
+  if (!v) return false;
+
+  const tokens = [];
+  let i = 0;
+  while (i < v.length) {
+    const c = v[i];
+    if (/\s/.test(c)) {
+      i += 1;
+      continue;
+    }
+    if (v.startsWith("&&", i) || v.startsWith("||", i) || v.startsWith("==", i) || v.startsWith("!=", i)) {
+      tokens.push(v.slice(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (c === "(" || c === ")" || c === "!") {
+      tokens.push(c);
+      i += 1;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < v.length && v[j] !== c) j += 1;
+      if (j >= v.length) return false;
+      tokens.push({ string: v.slice(i + 1, j) });
+      i = j + 1;
+      continue;
+    }
+    const ident = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(v.slice(i));
+    if (ident) {
+      tokens.push({ ident: ident[0] });
+      i += ident[0].length;
+      continue;
+    }
+    return false; // 出现不认识的字符 ⇒ 不替 CI 猜
+  }
+
+  let pos = 0;
+  const fail = () => {
+    throw new Error("unsupported");
+  };
+  const parseOr = () => {
+    let left = parseAnd();
+    while (tokens[pos] === "||") {
+      pos += 1;
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseUnary();
+    while (tokens[pos] === "&&") {
+      pos += 1;
+      const right = parseUnary();
+      left = left && right;
+    }
+    return left;
+  };
+  const parseUnary = () => {
+    if (tokens[pos] === "!") {
+      pos += 1;
+      return !parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parsePrimary = () => {
+    if (tokens[pos] === "(") {
+      pos += 1;
+      const value = parseOr();
+      if (tokens[pos] !== ")") fail();
+      pos += 1;
+      return value;
+    }
+    const left = tokens[pos];
+    if (!left || typeof left !== "object" || left.ident !== "github.event_name") fail();
+    pos += 1;
+    const op = tokens[pos];
+    if (op !== "==" && op !== "!=") fail();
+    pos += 1;
+    const right = tokens[pos];
+    if (!right || typeof right !== "object" || typeof right.string !== "string") fail();
+    pos += 1;
+    return op === "==" ? "push" === right.string : "push" !== right.string;
+  };
+
+  try {
+    const result = parseOr();
+    return pos === tokens.length && result === false;
+  } catch {
+    return false;
+  }
+}
+
 /** 取一个 job 块里所有 `run:` 命令（含 `run: |` 的后续缩进块）——扁平兜底。 */
 export function runCommands(jobLines) {
   const out = [];
@@ -419,6 +552,21 @@ export function headerSkipReason(src) {
   return null;
 }
 
+/**
+ * 非 push-only 的显式豁免：`CI-SKIP-NONPUSH: <≥8 字理由>`。
+ *
+ * 语义与 `CI-SKIP` 不同：spec **确实会被某个 CI job 执行**，只是那个 job 的
+ * `if:` 决定了 push 时永远不跑（手动/定时/PR-only）。只有守卫确认该 spec 真被
+ * 非 push 执行点覆盖时才承认这条头注——防止把「完全没接线」伪装成「只是非 push」。
+ */
+export function headerNonPushReason(src) {
+  const header = String(src).split("\n").slice(0, HEADER_LINES).join("\n");
+  const marked = /CI-SKIP-NONPUSH\s*[:：]\s*([^\n]+)/.exec(header);
+  if (!marked) return null;
+  const reason = marked[1].replace(/\*\/\s*$/, "").replace(/^\s*[*/-]+\s*/, "").trim();
+  return reason.length >= MIN_REASON ? reason : null;
+}
+
 function readManual(root) {
   const abs = join(root, MANUAL_REL);
   const doc = JSON.parse(readFileSync(abs, "utf8"));
@@ -432,9 +580,11 @@ function readManual(root) {
 /**
  * 扫 CI 里真正会执行的 admin-web Playwright config。
  *
- * 返回 `{ configs, disabled }`：`configs` = `[{job, config}]`（只含**可能执行**的
- * job/step）；`disabled` = `[{scope, job, step?, condition}]`（`if:` 恒假 ⇒ 永不
- * 执行，调用方必须判红且**不得**把这些执行点算作覆盖）。
+ * 返回 `{ configs, disabled, nonPush }`：`configs` = `[{job, config}]`（只含**push
+ * 可执行**的 job/step）；`disabled` = `[{scope, job, step?, condition}]`（`if:` 恒假 ⇒
+ * 永不执行，调用方必须判红且**不得**把这些执行点算作覆盖）；`nonPush` = 结构相同的
+ * 条目（额外带 `configs`）——只在非 push 事件执行，不算 push 覆盖，由调用方交给
+ * `CI-SKIP-NONPUSH` 豁免通道或判红。
  *
  * R21 复核修正：只登记**真的跑 admin-web Playwright** 的禁用执行点。无关 job
  * （docs/lint）写 `if: false` 不误红；同一个 job 里某个无关 step 写 `if: false`
@@ -447,17 +597,24 @@ export function collectCiConfigs(root, pkg) {
   const anchors = collectYamlAnchors(text);
   const configs = [];
   const disabled = [];
+  const nonPush = [];
   const addDisabled = (entry) => {
     if (disabled.some((d) => d.scope === entry.scope && d.job === entry.job && d.step === entry.step)) return;
     disabled.push(entry);
   };
+  const addNonPush = (entry) => {
+    if (nonPush.some((d) => d.scope === entry.scope && d.job === entry.job && d.step === entry.step)) return;
+    nonPush.push(entry);
+  };
   for (const job of jobBlocks(text)) {
     const condition = jobCondition(job.lines, anchors);
     const jobDisabled = isConstantFalsyCondition(condition);
+    const jobNonPush = !jobDisabled && isNonPushCondition(condition);
     const steps = parseStepBlocks(job.lines, anchors);
     const entries = steps ?? [{ name: null, condition: null, commands: runCommands(job.lines) }];
     for (const step of entries) {
       const stepDisabled = !jobDisabled && isConstantFalsyCondition(step.condition);
+      const stepNonPush = !jobDisabled && !stepDisabled && !jobNonPush && isNonPushCondition(step.condition);
       for (const cmd of step.commands) {
         const cfgs = commandPlaywrightConfigs(cmd, pkg);
         if (cfgs.length === 0) continue;
@@ -465,13 +622,17 @@ export function collectCiConfigs(root, pkg) {
           addDisabled({ scope: "job", job: job.name, condition });
         } else if (stepDisabled) {
           addDisabled({ scope: "step", job: job.name, step: step.name, condition: step.condition });
+        } else if (jobNonPush) {
+          addNonPush({ scope: "job", job: job.name, condition, configs: cfgs });
+        } else if (stepNonPush) {
+          addNonPush({ scope: "step", job: job.name, step: step.name, condition: step.condition, configs: cfgs });
         } else {
           for (const config of cfgs) configs.push({ job: job.name, config });
         }
       }
     }
   }
-  return { configs, disabled };
+  return { configs, disabled, nonPush };
 }
 
 function resolveConfig(root, cfg) {
@@ -485,7 +646,7 @@ function resolveConfig(root, cfg) {
 export function check({ root = process.cwd() } = {}) {
   const structure = [];
   const problems = [];
-  const counts = { specs: 0, ci: 0, headerSkip: 0, manual: 0 };
+  const counts = { specs: 0, ci: 0, headerSkip: 0, nonPushSkip: 0, manual: 0 };
   const manualRows = [];
 
   let pkg;
@@ -525,8 +686,9 @@ export function check({ root = process.cwd() } = {}) {
 
   let ciConfigs;
   let disabled;
+  let nonPush;
   try {
-    ({ configs: ciConfigs, disabled } = collectCiConfigs(root, pkg));
+    ({ configs: ciConfigs, disabled, nonPush } = collectCiConfigs(root, pkg));
   } catch (error) {
     structure.push(`${error.message} —— 无法验证是否被 CI 执行。`);
     return { structure, problems, counts, manual: manualRows };
@@ -556,24 +718,47 @@ export function check({ root = process.cwd() } = {}) {
 
   const configCache = new Map();
   const coverage = new Map();
-  for (const { job, config } of ciConfigs) {
+  const nonPushCoverage = new Map();
+  const addCoverage = (bucket, job, config, condition = null) => {
     const abs = resolveConfig(root, config);
     if (!existsSync(abs)) {
       problems.push({ kind: "missing-config", items: [`${job} → ${config}`] });
-      continue;
+      return;
     }
     if (!configCache.has(abs)) configCache.set(abs, readConfig(abs));
     const parsed = configCache.get(abs);
+    const label = `${job} (${config})${condition ? ` — if: ${condition}` : ""}`;
     for (const spec of specs) {
-      if (configCovers(parsed, spec) && !coverage.has(spec)) coverage.set(spec, `${job} (${config})`);
+      if (configCovers(parsed, spec) && !bucket.has(spec)) bucket.set(spec, label);
+    }
+  };
+  for (const { job, config } of ciConfigs) addCoverage(coverage, job, config);
+  counts.ci = coverage.size;
+  for (const entry of nonPush ?? []) {
+    for (const config of entry.configs ?? []) {
+      addCoverage(nonPushCoverage, entry.job, config, entry.condition);
     }
   }
-  counts.ci = coverage.size;
 
   const specSet = new Set(specs);
   for (const spec of specs) {
-    const reason = headerSkipReason(readFileSync(join(e2eAbs, spec), "utf8"));
+    const src = readFileSync(join(e2eAbs, spec), "utf8");
     if (coverage.has(spec)) continue;
+    /*
+     * 非 push-only 执行点：spec 确实被 CI 配置拾取，但 push 时一定不跑。
+     * 只有在**该 spec 真的被某个非 push job/step 执行**时才承认
+     * `CI-SKIP-NONPUSH:` 豁免（否则一行头注就能绕过全部接线判据）。
+     */
+    if (nonPushCoverage.has(spec)) {
+      const nonPushReason = headerNonPushReason(src);
+      if (nonPushReason) {
+        counts.nonPushSkip += 1;
+        continue;
+      }
+      problems.push({ kind: "non-push-only", items: [`${spec} — ${nonPushCoverage.get(spec)}`] });
+      continue;
+    }
+    const reason = headerSkipReason(src);
     if (reason) {
       counts.headerSkip += 1;
       continue;
@@ -602,11 +787,11 @@ export function check({ root = process.cwd() } = {}) {
    * 落到 CI 实跑 / 头注 CI-SKIP / 手工登记三类之一。新增 1 个未接线 spec、或停掉
    * 1 个 job/step（哪怕它只覆盖 1 个 spec），等式立刻对不上。
    */
-  const accounted = counts.ci + counts.headerSkip + counts.manual;
+  const accounted = counts.ci + counts.headerSkip + counts.nonPushSkip + counts.manual;
   if (counts.specs !== accounted) {
     structure.push(
-      `归属计数对不上：实际扫到 ${counts.specs} 个 spec，但 CI 实跑 ${counts.ci} + 头注 CI-SKIP ${counts.headerSkip} + 手工登记 ${counts.manual} = ${accounted}（差 ${counts.specs - accounted}）` +
-        ` —— 不允许按比例漏网：新增 spec 必须接 CI，被跳过的 job/step 也不得算覆盖。`,
+      `归属计数对不上：实际扫到 ${counts.specs} 个 spec，但 CI 实跑 ${counts.ci} + 头注 CI-SKIP ${counts.headerSkip} + 非 push 跳过 ${counts.nonPushSkip} + 手工登记 ${counts.manual} = ${accounted}（差 ${counts.specs - accounted}）` +
+        ` —— 不允许按比例漏网：新增 spec 必须接 CI，非 push-only 的 job/step 也不得算覆盖。`,
     );
   }
 
@@ -630,6 +815,11 @@ function render({ structure, problems, counts, manual }) {
     for (const p of problems) {
       if (p.kind === "not-wired") {
         console.error(`  · ${p.items[0]} —— 既没有被任何 CI job 执行，也没有 CI-SKIP 头注/登记理由`);
+      } else if (p.kind === "non-push-only") {
+        console.error(
+          `  · ${p.items[0]} —— 只被非 push 的 job/step 执行（push 时一定不跑）；` +
+            `若这是有意为之，在该 spec 头注写 CI-SKIP-NONPUSH: <≥${MIN_REASON} 字理由>，否则改为 push 可执行`,
+        );
       } else if (p.kind === "manual-stale") {
         console.error(`  · ${p.items[0]} —— 登记在 ${MANUAL_REL}，但文件不存在（陈旧登记，必须删除）`);
       } else if (p.kind === "manual-redundant") {
@@ -644,7 +834,7 @@ function render({ structure, problems, counts, manual }) {
   if (structure.length > 0 || problems.length > 0) return 1;
   console.log(
     `✔ admin-web e2e 接线：${counts.specs} 个 spec 全部有归属` +
-      `（CI job ${counts.ci} / 头注 CI-SKIP ${counts.headerSkip} / 显式登记 ${counts.manual}）`,
+      `（CI job ${counts.ci} / 头注 CI-SKIP ${counts.headerSkip} / 非 push 跳过 ${counts.nonPushSkip} / 显式登记 ${counts.manual}）`,
   );
   if (manual.length > 0) {
     console.log(`⚠ 不在 CI 跑的存量 spec ${manual.length} 份（每条都有 why，新增必须接 CI）：`);
@@ -653,7 +843,7 @@ function render({ structure, problems, counts, manual }) {
   return 0;
 }
 
-// ── 自检：全部跑真脚本子进程（19 条）───────────────────────────────────────
+// ── 自检：全部跑真脚本子进程（23 条）───────────────────────────────────────
 /**
  * 夹具的扫描面必须**不低于** `MIN_SPECS`，否则「绿」是被下界挡出来的假象：
  * 一个 5 个 spec 的夹具在 30 的下界下永远结构红，测不到接线判据本身。
@@ -709,10 +899,13 @@ const fixtureConfig = (body, extra = "") =>
   ].join("\n");
 
 const SKIP = "// CI-SKIP: 需要真实 PostgreSQL 与 admin-api，CI 夹具不提供";
+const NONPUSH_SKIP =
+  "// CI-SKIP-NONPUSH: 只在手动 workflow_dispatch 取证 job 跑，push 时按设计不执行";
 
 const fixtureTree = ({
   specs = BASE_SPECS,
   skipSpecs = [],
+  nonPushSkipSpecs = [],
   fooConfig = fixtureConfig(String.raw`e2e\/foo\.spec\.ts$`),
   bulkConfig = fixtureConfig(String.raw`e2e\/bulk-\d+\.spec\.ts$`),
   ci = FIXTURE_CI(),
@@ -731,7 +924,9 @@ const fixtureTree = ({
     files[`${E2E_REL}/${spec}`] =
       skipSpecs.includes(spec) || spec.startsWith("skip-")
         ? `${SKIP}\n`
-        : "import { test } from '@playwright/test';\n";
+        : nonPushSkipSpecs.includes(spec)
+          ? `${NONPUSH_SKIP}\n`
+          : "import { test } from '@playwright/test';\n";
   }
   for (const f of drop) delete files[f];
   return files;
@@ -974,6 +1169,56 @@ export function selftest() {
       },
     }),
     { code: 1, contains: ["结构错误", "超过冻结上限 5", "手工登记表"], absent: ["全部有归属"] },
+  );
+
+  /*
+   * ⑲~㉑ 是 R22/task-90 的「非 push 条件」扩展：`== workflow_dispatch` 这类
+   * 条件在 push 时一定不跑，不能算「已接线」；给真正只在手动 job 跑的 spec
+   * 一个显式豁免通道（且只有它真的被非 push 执行点覆盖时才承认）。
+   */
+  subprocess(
+    "⑲ job 写 `if: github.event_name == 'workflow_dispatch'` → 非 push 不算覆盖，红",
+    fixtureTree({
+      ci: FIXTURE_CI(undefined, ["    if: github.event_name == 'workflow_dispatch'"]),
+    }),
+    {
+      code: 1,
+      contains: ["非 push", "workflow_dispatch", "归属计数对不上"],
+      absent: ["全部有归属"],
+    },
+  );
+
+  subprocess(
+    "⑳ 同一非 push job + spec 头注 `CI-SKIP-NONPUSH: <理由>` → 绿（显式豁免通道）",
+    fixtureTree({
+      ci: FIXTURE_CI([
+        { condition: "github.event_name == 'workflow_dispatch'", command: "npm run test:e2e:foo" },
+        "npm run test:e2e:bar",
+        "npm run test:e2e:bulk",
+      ]),
+      nonPushSkipSpecs: ["foo.spec.ts"],
+    }),
+    {
+      code: 0,
+      contains: ["31 个 spec 全部有归属", "CI job 30", "非 push 跳过 1"],
+      absent: ["结构错误", "非 push-only"],
+    },
+  );
+
+  subprocess(
+    "㉑ 控制组：`== 'schedule' || github.ref == 'refs/heads/develop'` 在 push develop 会跑 ⇒ 仍绿",
+    fixtureTree({
+      ci: FIXTURE_CI(undefined, ["    if: github.event_name == 'schedule' || github.ref == 'refs/heads/develop'"]),
+    }),
+    { code: 0, contains: ["CI job 31", "全部有归属"], absent: ["结构错误", "非 push-only"] },
+  );
+
+  subprocess(
+    "㉒ job 写 `if: github.event_name != 'push'`（取反形态）→ 非 push 不算覆盖，红",
+    fixtureTree({
+      ci: FIXTURE_CI(undefined, ["    if: github.event_name != 'push'"]),
+    }),
+    { code: 1, contains: ["非 push", "!= 'push'", "归属计数对不上"], absent: ["全部有归属"] },
   );
 
   return reportCases(cases, { title: "check-admin-web-e2e-wired selftest" });

@@ -24,6 +24,7 @@ export function registerAuditTools(server: McpServer, call: ApiCall): void {
         .number()
         .int()
         .min(1)
+        .max(10000)
         .default(1)
         .describe("Page number (default 1)"),
       pageSize: z
