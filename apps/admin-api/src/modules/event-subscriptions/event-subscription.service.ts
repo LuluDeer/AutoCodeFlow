@@ -476,6 +476,41 @@ export class EventSubscriptionService {
     );
   }
 
+  /**
+   * R7 · task-31②：**批量**失败计数——一条 `UPDATE … WHERE id IN (…)` 聚合
+   * W 个订阅的 `consecutiveFailures + 1`。
+   *
+   * 与单订阅 `recordDeliveryFailure` 逐条对齐：
+   * · 每行仍是 **DB 内原子自增**（`"consecutiveFailures" + 1`），并发事件不丢更新
+   *   （与 NETOPT-1⑨ 修复同一形态，见上方注释）；
+   * · `lastFailureAt` / `lastFailureError`（截 512）逐行写入同一值——终败事件对
+   *   同批订阅使用的本就是同一个 error 串；时间戳由「每个订阅各自 new Date()」
+   *   变成「整批一个时刻」（相差 ≤ 数 ms，不构成语义差别）；
+   * · `@UpdateDateColumn` 由 TypeORM 的 UpdateQueryBuilder 自动补
+   *   `updatedAt = CURRENT_TIMESTAMP`，与 `Repository.update()` 同一条构造路径。
+   *
+   * 失败粒度：单语句整批原子。调用方（dispatcher）捕获后降级到逐订阅
+   * `recordDeliveryFailure`，保留旧的「单条失败不影响其他订阅」语义。
+   */
+  async recordDeliveryFailures(
+    subscriptionIds: readonly string[],
+    error: string,
+  ): Promise<void> {
+    if (subscriptionIds.length === 0) return;
+    // adr-026-exempt: 计数器列（consecutiveFailures 用 DB 内原子自增 + lastFailure* 两列），
+    // 不是状态/凭据/生命周期字段；批量版与单订阅版写同一组列。
+    await this.subRepo
+      .createQueryBuilder()
+      .update(EventSubscription)
+      .set({
+        consecutiveFailures: () => '"consecutiveFailures" + 1',
+        lastFailureAt: new Date(),
+        lastFailureError: error.slice(0, 512),
+      })
+      .where('"id" IN (:...ids)', { ids: [...subscriptionIds] })
+      .execute();
+  }
+
   async recordDeliverySuccess(sub: EventSubscription): Promise<void> {
     if (sub.consecutiveFailures === 0) return;
     // NETOPT-1⑨: 快照 save 同样有丢更新窗口（快照 2 与 DB 3 并发时写回 2，

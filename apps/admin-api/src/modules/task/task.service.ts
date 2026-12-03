@@ -270,16 +270,25 @@ type TaskSortKey = (typeof TASK_SORT_WHITELIST)[number];
  * R4-P3: 依赖扇出短窗 DB claim 的窗口（毫秒）。只需覆盖"两个上游回调
  * 并发完成、双方 checkDependencies 都判满足"的竞态窗口；10s 足够，
  * 同时把对 tasks.lastTriggerTime 共享语义的影响压到最小（见
- * claimDependencyTrigger 的权衡注释）。
+ * dependency-claim.util.ts 头注的权衡说明）。
  */
 export const DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS = 10_000;
 
 // B-6: 依赖满足判定/扫描上限迁至 dependency-gate.util（scheduler misfire
 // 补偿闸共用）；此处保留 re-export 维持既有 import 面（task.service.spec 等）。
+// R7 task-31①: 扇出路径改用 批读闸（areDependenciesSatisfiedBatch）+ 批量 claim
+// （dependency-claim.util）——单任务版 areDependenciesSatisfied 仍是 scheduler
+// misfire 闸的唯一实现，两条路径共用 isDependencyStatusSatisfied 判定谓词。
 import {
   areDependenciesSatisfied,
   MAX_DEPENDENCY_EXECUTION_SCAN,
 } from "./dependency-gate.util";
+import {
+  resolveDependencyClaimForTask,
+  resolveDependencyFanoutBatch,
+  toFanoutTask,
+} from "./dependency-claim.util";
+import { triggerClaimedDependent } from "./dependency-fanout-exec.util";
 export { MAX_DEPENDENCY_EXECUTION_SCAN };
 
 /**
@@ -4268,21 +4277,34 @@ export class TaskService implements OnModuleInit {
         completedExecutionId && typeof completedExecutionId === "string"
           ? await this.loadDagRunId(completedExecutionId)
           : null;
+      // ── R7 · task-31①：整批闸 + 整批 claim（2 条语句，与扇出宽度 W 无关）──
+      // 旧实现每个下游 2 条语句（`checkDependencies` 的 find + 定向兜底 findOne、
+      // 以及 `claimDependencyTrigger` 的条件 UPDATE）⇒ W 个下游 = 2W 条串行往返。
+      // 语义逐条对齐与**已知不等价点**（锁顺序 / claim 提前量 / 驱动无 RETURNING 时
+      // 降级）见 dependency-gate.util.ts 与 dependency-claim.util.ts 的头注；批内
+      // 兄弟依赖（菱形）不进批量路径，理由见 resolveDependencyFanoutBatch 注释。
+      const fanoutCtx = {
+        taskRepo: this.taskRepo,
+        execRepo: this.execRepo,
+        windowMs: DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
+        ...(completedDagRunId ? { dagRunId: completedDagRunId } : {}),
+      };
+      const fanoutBatch = await resolveDependencyFanoutBatch({
+        ...fanoutCtx,
+        tasks: dependentTasks.map(toFanoutTask),
+      });
       for (const task of dependentTasks) {
-        // Check if all dependencies are satisfied
-        const canTrigger = await this.checkDependencies(
-          task,
-          completedDagRunId ?? undefined,
-        );
-        if (!canTrigger) continue;
-
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它
         // 回滚（CAS 保护见 rollbackDependencyClaim）——原值已循环外批读
         //（NETOPT-4②）；行已删除时 get 不到 → 按 NULL 回滚（与旧 findOne
         // 返回 undefined 的行为一致）。
         const prevLastTriggerTime = prevLastTriggerTimeById.get(task.id);
-        // R4-P3: short-window DB claim — exactly one concurrent fan-out wins.
-        const claimedAt = await this.claimDependencyTrigger(task.id);
+        // 批量路径零语句；批内兄弟依赖退回逐任务「闸 → claim」（旧语义）。
+        const claimedAt = await resolveDependencyClaimForTask({
+          ...fanoutCtx,
+          task: toFanoutTask(task),
+          batch: fanoutBatch,
+        });
         if (!claimedAt) {
           this.logger.log(
             `Dependency trigger for task ${task.id} claimed by a concurrent fan-out within the dedup window, skip`,
@@ -4292,114 +4314,35 @@ export class TaskService implements OnModuleInit {
         this.logger.log(
           `All dependencies satisfied for task ${task.id}, triggering`,
         );
-        // R-28（DEEP_REVIEW 0ef3bbe）: 依赖触发链路补审计日志，triggerType 记为
-        // "dependency" 而非 "manual"——旧实现 this.trigger(task.id, {}) 使下游执行
-        // 行 triggerType 错记 manual、且因无 user 主体绕过控制器审计。这里：
-        // ① 透传 triggerType="dependency"；② best-effort 写一条系统审计（无 user
-        // 主体，username 标 system:dependency；审计自身抛错绝不影响主链触发）。
-        // FEAT-21: 哨兵命中才注入（走 dto.params 覆盖语义）；未声明哨兵的
-        // 下游保持 this.trigger(id, {}) 逐字节不变。注入后总体积超
-        // TASK_PARAMS_MAX_BYTES 时放弃注入（warn + 默认 params 触发）——
-        // 上游 result 过大不该阻断扇出。
-        let triggerPayload: { params?: Record<string, unknown> } = {};
-        // 别名上下文：本任务 dependencies 的每个别名 → 最新执行（本次触发的
-        // 上游直接用刚完成的执行行，避免与 latest 查询结果不一致）。
-        const aliasCtxs: Record<string, UpstreamExecutionContext | null> = {};
-        if (aliasDeclared && task.dependencies) {
-          for (const [alias, depId] of Object.entries(task.dependencies)) {
-            if (typeof depId !== "string" || depId.length === 0) continue;
-            if (depId === completedTaskId && upstreamCtx) {
-              aliasCtxs[alias] = upstreamCtx;
-            } else {
-              const row = latestByDependency.get(depId);
-              aliasCtxs[alias] = row ? buildUpstreamContext(row) : null;
-            }
-          }
-        }
-        const injected = injectUpstreamContext(
-          task.params,
+        // R7 task-31①: payload 组装（哨兵注入 + 别名上下文 + DAG 标记）抽成
+        // 私有助手——**逐字节搬迁**，只为不让本函数顶穿 source-size-baseline 的
+        // 函数体上限。注释随实现一起搬走。
+        const triggerPayload = this.buildDependencyTriggerPayload({
+          task,
           upstreamCtx,
-          aliasCtxs,
-        );
-        if (injected !== null && injected !== task.params) {
-          let injectedSize = 0;
-          try {
-            injectedSize = Buffer.byteLength(
-              JSON.stringify(injected) ?? "",
-              "utf8",
-            );
-          } catch {
-            injectedSize = TASK_PARAMS_MAX_BYTES + 1;
-          }
-          if (injectedSize > TASK_PARAMS_MAX_BYTES) {
-            this.logger.warn(
-              `FEAT-21: upstream context injection for task ${task.id} exceeds ${TASK_PARAMS_MAX_BYTES} bytes — falling back to default params`,
-            );
-          } else {
-            triggerPayload = { params: injected };
-          }
-        }
-        if (completedDagRunId) {
-          triggerPayload.params = {
-            ...(triggerPayload.params ?? {}),
-            _dagRunId: completedDagRunId,
-          };
-        }
-        try {
-          await this.trigger(task.id, triggerPayload, null, "dependency");
-        } catch (triggerErr) {
-          // N-14：discard 闸门命中（同参在跑）= 有意的抑制而非链路故障——
-          // 与一般失败同走 claim 回滚（depsFiredAt 留 NULL 供重放，活跃执行
-          // 完成前的下一次完成会再扇出），但降级为 warn 且不计 fanoutFailed
-          // （扇出主链没有故障）。
-          if (triggerErr instanceof ConflictException) {
-            await this.rollbackDependencyClaim(
-              task.id,
-              claimedAt,
-              prevLastTriggerTime?.lastTriggerTime ?? null,
-            );
-            this.logger.warn(
-              `Dependency trigger for task ${task.id} rejected by blockStrategy=discard (same-params active run) — claim rolled back for replay`,
-            );
-            continue;
-          }
-          // NETOPT-3②: trigger 失败 → 回滚 claim（缩小不可重试窗口）+ 部分
-          // 失败标记（不落 depsFiredAt），并继续扇出其余下游（不改变回调
-          // item 的 success 语义——终态已落定，扇出是旁路 best-effort）。
-          fanoutFailed = true;
-          await this.rollbackDependencyClaim(
-            task.id,
-            claimedAt,
-            prevLastTriggerTime?.lastTriggerTime ?? null,
-          );
-          this.logger.error(
-            `NETOPT-3②: dependency trigger failed for task ${task.id}; claim rolled back, depsFiredAt left NULL for replay: ${
-              triggerErr instanceof Error
-                ? triggerErr.message
-                : String(triggerErr)
-            }`,
-          );
-          continue;
-        }
-        try {
-          await this.audit?.log({
-            username: "system:dependency",
-            action: "task.trigger_dependency",
-            resource: "task",
-            resourceId: task.id,
-            detail: {
-              triggerType: "dependency",
-              upstreamTaskId: completedTaskId,
-              dependencyTaskIds: Object.values(task.dependencies ?? {}),
-            },
-          });
-        } catch (auditErr) {
-          this.logger.warn(
-            `R-28: dependency-trigger audit write failed for task ${task.id} (best-effort, ignored): ${
-              auditErr instanceof Error ? auditErr.message : String(auditErr)
-            }`,
-          );
-        }
+          aliasDeclared,
+          latestByDependency,
+          completedTaskId,
+          completedDagRunId,
+        });
+        // R7 task-31①: 「触发 + 失败回滚 + 审计」整段搬到私有助手（**逐字节
+        // 搬迁**，含 N-14 / NETOPT-3② / R-28 的原注释与日志文案）。返回
+        // "failed" 时本批不落 depsFiredAt（部分失败 ⇒ 留给重复回调重放）。
+        const outcome = await triggerClaimedDependent({
+          task,
+          triggerPayload,
+          claimedAt,
+          prevLastTriggerTime: prevLastTriggerTime?.lastTriggerTime ?? null,
+          completedTaskId,
+          // 回调都指向搬迁前调用的同一个方法 ⇒ 行为零变化（见 util 头注）。
+          trigger: (taskId, payload, user, triggerType) =>
+            this.trigger(taskId, payload, user, triggerType),
+          rollbackClaim: (taskId, claimed, prev) =>
+            this.rollbackDependencyClaim(taskId, claimed, prev),
+          auditLog: (entry) => this.audit?.log(entry) ?? Promise.resolve(),
+          logger: this.logger,
+        });
+        if (outcome === "failed") fanoutFailed = true;
       }
     } catch (err) {
       // NETOPT-3②: 扫描/判定层失败同样视为扇出未完成——不落标记，留给
@@ -4565,6 +4508,83 @@ export class TaskService implements OnModuleInit {
   }
 
   /**
+   * R7 · task-31①：依赖扇出的 trigger payload 组装（**逐字节搬迁**自
+   * `triggerDependentTasks`，含原注释）。
+   *
+   * 搬迁的唯一动机是体量：`triggerDependentTasks` 已签在 source-size-baseline 的
+   * 函数体上限上，而本轮只该把「记账」从 W 条语句压成 2 条，不该顺手把它撑大。
+   * 行为零变化：返回 `{}`（未声明哨兵）或 `{ params }`（注入成功 / 带 `_dagRunId`）。
+   */
+  private buildDependencyTriggerPayload(input: {
+    task: Task;
+    upstreamCtx: UpstreamExecutionContext | null;
+    aliasDeclared: boolean;
+    latestByDependency: Map<string, TaskExecution>;
+    completedTaskId: string;
+    completedDagRunId: string | null;
+  }): { params?: Record<string, unknown> } {
+    const {
+      task,
+      upstreamCtx,
+      aliasDeclared,
+      latestByDependency,
+      completedTaskId,
+      completedDagRunId,
+    } = input;
+    // R-28（DEEP_REVIEW 0ef3bbe）: 依赖触发链路补审计日志，triggerType 记为
+    // "dependency" 而非 "manual"——旧实现 this.trigger(task.id, {}) 使下游执行
+    // 行 triggerType 错记 manual、且因无 user 主体绕过控制器审计。这里：
+    // ① 透传 triggerType="dependency"；② best-effort 写一条系统审计（无 user
+    // 主体，username 标 system:dependency；审计自身抛错绝不影响主链触发）。
+    // FEAT-21: 哨兵命中才注入（走 dto.params 覆盖语义）；未声明哨兵的
+    // 下游保持 this.trigger(id, {}) 逐字节不变。注入后总体积超
+    // TASK_PARAMS_MAX_BYTES 时放弃注入（warn + 默认 params 触发）——
+    // 上游 result 过大不该阻断扇出。
+
+    let triggerPayload: { params?: Record<string, unknown> } = {};
+    // 别名上下文：本任务 dependencies 的每个别名 → 最新执行（本次触发的
+    // 上游直接用刚完成的执行行，避免与 latest 查询结果不一致）。
+    const aliasCtxs: Record<string, UpstreamExecutionContext | null> = {};
+    if (aliasDeclared && task.dependencies) {
+      for (const [alias, depId] of Object.entries(task.dependencies)) {
+        if (typeof depId !== "string" || depId.length === 0) continue;
+        if (depId === completedTaskId && upstreamCtx) {
+          aliasCtxs[alias] = upstreamCtx;
+        } else {
+          const row = latestByDependency.get(depId);
+          aliasCtxs[alias] = row ? buildUpstreamContext(row) : null;
+        }
+      }
+    }
+    const injected = injectUpstreamContext(task.params, upstreamCtx, aliasCtxs);
+    if (injected !== null && injected !== task.params) {
+      let injectedSize = 0;
+      try {
+        injectedSize = Buffer.byteLength(
+          JSON.stringify(injected) ?? "",
+          "utf8",
+        );
+      } catch {
+        injectedSize = TASK_PARAMS_MAX_BYTES + 1;
+      }
+      if (injectedSize > TASK_PARAMS_MAX_BYTES) {
+        this.logger.warn(
+          `FEAT-21: upstream context injection for task ${task.id} exceeds ${TASK_PARAMS_MAX_BYTES} bytes — falling back to default params`,
+        );
+      } else {
+        triggerPayload = { params: injected };
+      }
+    }
+    if (completedDagRunId) {
+      triggerPayload.params = {
+        ...(triggerPayload.params ?? {}),
+        _dagRunId: completedDagRunId,
+      };
+    }
+    return triggerPayload;
+  }
+
+  /**
    * NETOPT-3②: claimDependencyTrigger 的失败补偿——把 lastTriggerTime 回滚
    * 到 claim 前的原值（prev 为 NULL 时恢复 NULL）。CAS 保护：WHERE 钉住
    * 本次的 claimedAt，若期间又有并发写（另一个扇出/调度触发）推进了
@@ -4592,43 +4612,6 @@ export class TaskService implements OnModuleInit {
         }`,
       );
     }
-  }
-
-  /**
-   * R4-P3: 依赖扇出的短窗 DB claim（参考 scheduler.service claimTaskTrigger
-   * 的条件 UPDATE 思路）：仅当 tasks.lastTriggerTime 在去重窗口之外（或为
-   * NULL）时才允许本调用推进它并获得触发权；affected=0 表示窗口内已有
-   * 并发赢家（另一个 fan-out、或紧邻的一次调度触发），本次跳过。
-   *
-   * NETOPT-3②: 返回值从 boolean 改为本次 claim 写入的时间戳（失败返回
-   * null）——trigger() 失败时 rollbackDependencyClaim 需要它做 CAS 回滚。
-   *
-   * 权衡（选 lastTriggerTime 而非新增列的最小侵入方案）：
-   * - 免去新列 + 迁移；复用 scheduler 已在写的列。
-   * - 副作用 1：调度成功触发也会写 lastTriggerTime（scheduler.enqueue），
-   *   因此"依赖满足"前的 DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS 内若有调度
-   *   触发，本次依赖触发会被吸收（视作合并去重）。窗口只有 10s，且语义
-   *   上等价于"下游刚跑过就不重复跑"，可接受。
-   * - 副作用 2：依赖触发会推进 lastTriggerTime，使 checkMisfires 的缺口
-   *   从最近一次依赖触发起算——方向安全（更不容易误报 misfire）。
-   * - 不加 status 门：与既有行为一致（PAUSED 下游当前也会被依赖触发），
-   *   本方法只负责去重，不改变可触发性。
-   */
-  private async claimDependencyTrigger(taskId: string): Promise<Date | null> {
-    const windowStart = new Date(
-      Date.now() - DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
-    );
-    const claimedAt = new Date();
-    const result = await this.taskRepo
-      .createQueryBuilder()
-      .update(Task)
-      .set({ lastTriggerTime: claimedAt })
-      .where(
-        '"id" = :id AND ("lastTriggerTime" IS NULL OR "lastTriggerTime" < :windowStart)',
-        { id: taskId, windowStart },
-      )
-      .execute();
-    return (result?.affected ?? 0) > 0 ? claimedAt : null;
   }
 
   /**

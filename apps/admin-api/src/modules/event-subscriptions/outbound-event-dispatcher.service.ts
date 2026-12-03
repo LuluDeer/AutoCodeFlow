@@ -750,34 +750,93 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     const targets = subs.filter((s) =>
       subscriptionMatches(s.eventTypes, eventName),
     );
+    if (targets.length === 0) {
+      return { targetCount: 0, deadLetteredCount: 0 };
+    }
+    // ── R7 · task-31②：批量 insert + 一条聚合失败计数 ──────────────────────
+    //
+    // 旧实现逐订阅 `save(create(...))` + `recordDeliveryFailure(...)` ⇒ W 个订阅
+    // 2W 条语句（终败路径上的扇出放大）。现改为：
+    //   ① 整批 `insert(rows)`（单条多值 INSERT；>500 按 chunk，先例
+    //      `recordCancelledDependentExecutions`）；`save(create())` 与 `insert()`
+    //      都走同一条 InsertQueryBuilder：`@PrimaryGeneratedColumn("uuid")` 的 id
+    //      都在客户端生成、`@CreateDateColumn` 都靠库端 DEFAULT now() ⇒ 落库行逐字
+    //      相同（该等价性已有同仓先例注释，见 task.service.ts 的 G2 批量建行）。
+    //   ② 一次 `recordDeliveryFailures(ids, error)`（单条 UPDATE，逐行原子 +1）。
+    //
+    // 逐订阅 fail-open 的保留：任何 chunk 失败都**降级回逐行 insert**（失败路径才付
+    // W 条语句，成功路径恒为 1 条）；计数更新失败也降级回逐订阅
+    // `recordDeliveryFailure`，单条失败只记日志、不影响其他订阅。
+    //
+    // 如实登记的不等价点：
+    // · 成功路径的原子性从「逐行」变成「逐 chunk」——一条坏行会让该 chunk 的其余
+    //   死信一起失败（随后逐行回退把它们逐条补上，最终落库集合与旧实现相同，
+    //   只是多了一轮失败日志）；`deadLetteredCount` 仍按「真正落库的行数」计。
+    // · 同批死信的 `createdAt` 由库端 now() 在同一语句里填充 ⇒ 时间戳相同（旧实现
+    //   逐行 now() 相差微秒级）。死信列表按 createdAt DESC 展示同一事件的多条记录，
+    //   并列顺序无业务含义。
+    const CHUNK = 500;
+    const rows = targets.map((sub) =>
+      this.deadLetterRepo.create({
+        subscriptionId: sub.id,
+        eventType: eventName,
+        payload: payload as unknown as Record<string, unknown>,
+        error: error.slice(0, 1024),
+        attempts,
+      }),
+    );
     let deadLettered = 0;
-    for (const sub of targets) {
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK);
       try {
-        await this.deadLetterRepo.save(
-          this.deadLetterRepo.create({
-            subscriptionId: sub.id,
-            eventType: eventName,
-            payload: payload as unknown as Record<string, unknown>,
-            error: error.slice(0, 1024),
-            attempts,
-          }),
-        );
-        deadLettered += 1;
+        await this.deadLetterRepo.insert(chunk);
+        deadLettered += chunk.length;
       } catch (err: unknown) {
         this.logger.error(
-          `Failed to persist dead letter for subscription ${sub.id}: ${
+          `Failed to persist ${chunk.length} dead letter row(s) for "${eventName}" as one batch; falling back to per-subscription writes: ${
             err instanceof Error ? err.message : String(err)
           }`,
         );
+        for (const row of chunk) {
+          try {
+            // 单行 insert（不是 save）：创建路径、无前置状态可覆盖，且
+            // `save(<整行变量>)` 会命中 ADR-026 判据 D（整行回写基线）。
+            await this.deadLetterRepo.insert([row]);
+            deadLettered += 1;
+          } catch (rowErr: unknown) {
+            this.logger.error(
+              `Failed to persist dead letter for subscription ${row.subscriptionId}: ${
+                rowErr instanceof Error ? rowErr.message : String(rowErr)
+              }`,
+            );
+          }
+        }
       }
-      try {
-        await this.subService.recordDeliveryFailure(sub, error.slice(0, 1024));
-      } catch (err: unknown) {
-        this.logger.warn(
-          `Failed to update failure stats for subscription ${sub.id}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
+    }
+    try {
+      await this.subService.recordDeliveryFailures(
+        targets.map((sub) => sub.id),
+        error.slice(0, 1024),
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to update failure stats for ${targets.length} subscription(s) as one batch; falling back to per-subscription updates: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      for (const sub of targets) {
+        try {
+          await this.subService.recordDeliveryFailure(
+            sub,
+            error.slice(0, 1024),
+          );
+        } catch (rowErr: unknown) {
+          this.logger.warn(
+            `Failed to update failure stats for subscription ${sub.id}: ${
+              rowErr instanceof Error ? rowErr.message : String(rowErr)
+            }`,
+          );
+        }
       }
     }
     return { targetCount: targets.length, deadLetteredCount: deadLettered };

@@ -79,6 +79,169 @@ export interface DependencySatisfactionOptions {
   dagRunId?: string;
 }
 
+/** 状态判定（单任务与批量两条路径共用的唯一谓词）。 */
+export function isDependencyStatusSatisfied(
+  status: string,
+  acceptFailure: boolean,
+): boolean {
+  if (status === ExecutionStatus.SUCCESS) return true;
+  return acceptFailure && FAILED_TERMINAL_STATUSES.includes(status);
+}
+
+/** 批量依赖闸的输入项（一个下游任务一条）。 */
+export interface DependencyGateTask {
+  id: string;
+  dependencies: Record<string, unknown> | null | undefined;
+  acceptFailure?: boolean;
+}
+
+/** 批量依赖闸的仓储面：真实装配是 Repository；内存替身可以只给 find/findOne。 */
+export type DependencyGateRepo = Pick<
+  Repository<TaskExecution>,
+  "find" | "findOne"
+> & {
+  createQueryBuilder?: Repository<TaskExecution>["createQueryBuilder"];
+};
+
+/**
+ * R7 · task-31①：**整批**依赖闸（扇出路径专用）。
+ *
+ * ## 为什么可以批读（与 `areDependenciesSatisfied` 的逐条等价）
+ *
+ * 单任务版本由两段查询组成：主扫描（`taskId IN (该任务的依赖)`、`synthetic=false`、
+ * `createdAt DESC`、`take=MAX_DEPENDENCY_EXECUTION_SCAN`）+ 每个「窗口里缺席」的
+ * 依赖一次定向 `findOne`（`ORDER BY createdAt DESC LIMIT 1`）。两段合起来的**净语义
+ * 恒等于「每个依赖的最新一条真实执行」**：
+ *   · 依赖的最新行落在 500 行窗口内 → 主扫描取到的就是它（窗口按 createdAt DESC 排序，
+ *     同一依赖的首行即最新行）；
+ *   · 不在窗口内 → 定向 findOne 取到的就是它。
+ * 所以本函数用一条 `DISTINCT ON ("taskId") … ORDER BY "taskId", "createdAt" DESC,
+ * "id" DESC` 直接把「每个依赖一条最新行」下推到 SQL：返回行数 ≤ 去重依赖数（不再有
+ * 500 行窗口，也就不再需要定向兜底 findOne）。
+ *
+ * 逐条差异（如实登记，方向均为「更确定」而非「更宽松」）：
+ *   ① createdAt 完全相同的两行：旧实现的主扫描/兜底都没有 id 决胜键 ⇒ PG 返回哪行
+ *      是未定义的；新实现用 `id DESC` 固定决胜（与 attachLastExecutionSummary 同口径，
+ *      并命中迁移 1790000000049 的 (taskId, createdAt DESC, id DESC) 索引）。只有
+ *      毫秒级并列时才可能选到不同行，且旧实现本就不可复现。
+ *   ② `dagRunId`：旧实现只在**该任务的 500 行窗口内**找 `params._dagRunId` 命中行，
+ *      找不到才回落到「最新行」。新实现直接取该依赖**全历史最新的一条同批次行**
+ *      （第二条 DISTINCT ON）。差异只在「同批次行被 >500 条更新的执行挤出窗口」时
+ *      出现：旧实现会误用别的批次的最新行判定，新实现用同批次行——即 dagRunId
+ *      选项的文档化意图（同批次优先）。该场景要求单个 DAG 批次的依赖累计 >500 条
+ *      执行，实践不可达。
+ *
+ * ## 为什么保留 `find` 兜底分支
+ *
+ * 单测里的内存替身没有 QueryBuilder（`createQueryBuilder` 不存在），此时逐任务复用
+ * `areDependenciesSatisfied`（逐字节旧语义）。真实装配（Repository）恒走批量分支；
+ * 与 `attachLastExecutionSummary` 的「内存替身单测兜底」同款纪律。
+ */
+export async function areDependenciesSatisfiedBatch(
+  execRepo: DependencyGateRepo,
+  tasks: readonly DependencyGateTask[],
+  options: DependencySatisfactionOptions = {},
+): Promise<Map<string, boolean>> {
+  const satisfied = new Map<string, boolean>();
+  if (tasks.length === 0) return satisfied;
+
+  const depsByTask = new Map<string, string[]>();
+  const allDepIds = new Set<string>();
+  for (const task of tasks) {
+    const ids = Object.values(task.dependencies ?? {}).filter(
+      (value): value is string => typeof value === "string",
+    );
+    depsByTask.set(task.id, ids);
+    for (const id of ids) allDepIds.add(id);
+  }
+  // 无依赖（null / {} / 空值集）恒满足且零查询——与单任务版本逐字一致。
+  if (allDepIds.size === 0) {
+    for (const task of tasks) satisfied.set(task.id, true);
+    return satisfied;
+  }
+
+  if (typeof execRepo.createQueryBuilder !== "function") {
+    for (const task of tasks) {
+      satisfied.set(
+        task.id,
+        await areDependenciesSatisfied(execRepo, task.dependencies, {
+          ...(task.acceptFailure ? { acceptFailure: true } : {}),
+          ...(options.dagRunId ? { dagRunId: options.dagRunId } : {}),
+        }),
+      );
+    }
+    return satisfied;
+  }
+
+  const ids = [...allDepIds];
+  const selectColumns = [
+    "dep.id",
+    "dep.taskId",
+    "dep.status",
+    "dep.params",
+    "dep.createdAt",
+  ];
+  const latestRows: TaskExecution[] = await execRepo
+    .createQueryBuilder("dep")
+    .select(selectColumns)
+    .distinctOn(["dep.taskId"])
+    .where("dep.taskId IN (:...ids)", { ids })
+    .andWhere("dep.synthetic = false")
+    .orderBy("dep.taskId", "ASC")
+    .addOrderBy("dep.createdAt", "DESC")
+    .addOrderBy("dep.id", "DESC")
+    .getMany();
+  const latestByDep = new Map<string, TaskExecution>();
+  for (const row of latestRows) {
+    if (!latestByDep.has(row.taskId)) latestByDep.set(row.taskId, row);
+  }
+
+  let taggedByDep: Map<string, TaskExecution> | null = null;
+  if (typeof options.dagRunId === "string" && options.dagRunId.length > 0) {
+    const taggedRows: TaskExecution[] = await execRepo
+      .createQueryBuilder("dep")
+      .select(selectColumns)
+      .distinctOn(["dep.taskId"])
+      .where("dep.taskId IN (:...ids)", { ids })
+      .andWhere("dep.synthetic = false")
+      .andWhere("(dep.params ->> '_dagRunId') = :dagRunId", {
+        dagRunId: options.dagRunId,
+      })
+      .orderBy("dep.taskId", "ASC")
+      .addOrderBy("dep.createdAt", "DESC")
+      .addOrderBy("dep.id", "DESC")
+      .getMany();
+    taggedByDep = new Map<string, TaskExecution>();
+    for (const row of taggedRows) {
+      if (!taggedByDep.has(row.taskId)) taggedByDep.set(row.taskId, row);
+    }
+  }
+
+  for (const task of tasks) {
+    const depIds = depsByTask.get(task.id) ?? [];
+    let ok = true;
+    for (const depId of depIds) {
+      // dagRunId：同批次行优先；没有则回落最新行（与单任务分支的 chosen 逻辑同义）。
+      const latestExec = taggedByDep?.get(depId) ?? latestByDep.get(depId);
+      if (!latestExec) {
+        ok = false;
+        break;
+      }
+      if (
+        !isDependencyStatusSatisfied(
+          latestExec.status as string,
+          task.acceptFailure === true,
+        )
+      ) {
+        ok = false;
+        break;
+      }
+    }
+    satisfied.set(task.id, ok);
+  }
+  return satisfied;
+}
+
 export async function areDependenciesSatisfied(
   execRepo: Pick<Repository<TaskExecution>, "find" | "findOne">,
   dependencies: Record<string, unknown> | null | undefined,
@@ -153,14 +316,14 @@ export async function areDependenciesSatisfied(
       if (chosen) latestExec = chosen;
     }
 
-    if (latestExec.status === ExecutionStatus.SUCCESS) continue;
     if (
-      options.acceptFailure === true &&
-      FAILED_TERMINAL_STATUSES.includes(latestExec.status as string)
+      !isDependencyStatusSatisfied(
+        latestExec.status as string,
+        options.acceptFailure === true,
+      )
     ) {
-      continue;
+      return false;
     }
-    return false;
   }
 
   return true;

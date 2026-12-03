@@ -13,7 +13,6 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { TaskService } from "../task.service";
-import { MAX_DEPENDENCY_EXECUTION_SCAN } from "../task.service";
 // AUTH-02: R-03 接线矩阵需要 ProjectAccessService 在场（项目角色维度）
 import { ProjectAccessService } from "../../project/project-access.service";
 // TASK-PROJ-01: 归属项目校验需 projects 仓储在场
@@ -3978,47 +3977,67 @@ describe("TaskService (__tests__)", () => {
     });
 
     describe("dependency fan-out (R4-P0: moved from TaskProcessor to handleCallback)", () => {
-      // makeRepo's QB mock: getMany defaults to []. taskRepo.dependencies QB
-      // drives triggerDependentTasks' scan AND claimDependencyTrigger's
-      // conditional UPDATE; execRepo.find drives checkDependencies;
-      // execRepo.createQueryBuilder drives handleCallback's own UPDATE.
-      // Also wires the manual-trigger path (this.trigger) used by fan-out.
+      // R7 task-31①: taskRepo QB 服务「依赖扫描 + 批量 claim」两处；
+      // execRepo.createQueryBuilder("dep") 服务批读依赖闸，其余别名回落默认 QB。
       const setupDownstream = (
-        downstreamTask: Record<string, unknown> | null,
+        downstream: Record<string, unknown> | Record<string, unknown>[] | null,
         depExecutions: Array<Record<string, unknown>>,
         claimAffected: number[] = [1],
       ) => {
-        // One QB mock serves both the dependencies scan (getMany) and the
-        // claim (update/set/where/execute). claimAffected is consumed in
-        // order: e.g. [1, 0] models "first concurrent fan-out wins, second
-        // loses the short-window DB claim".
+        const downstreamTasks = Array.isArray(downstream)
+          ? downstream
+          : downstream
+            ? [downstream]
+            : [];
+        const downstreamTask = downstreamTasks[0] ?? null;
+        // claimAffected 按序消费：[1, 0] = 先到的扇出赢、后到的输。
         let claimCalls = 0;
+        let claimIds: string[] = [];
         const depQb = {
-          // NETOPT-1③: 依赖扫描投影最小化（只取 id+dependencies，避免把
-          // glueSource/runbook/secrets 全实体物化进内存）
           select: jest.fn().mockReturnThis(),
-          where: jest.fn().mockReturnThis(),
-          // B-3: containment 下推——扫描谓词带 andWhere 链（jsonb_typeof
-          // 守卫 + 值投影数组包含）
+          where: jest.fn((_sql?: string, params?: Record<string, unknown>) => {
+            // 一条语句抢一批 id：从 where 参数取本批 ids，供 execute 模拟 RETURNING。
+            if (Array.isArray(params?.ids)) {
+              claimIds = [...(params.ids as string[])];
+            }
+            return depQb;
+          }),
           andWhere: jest.fn().mockReturnThis(),
-          getMany: jest
-            .fn()
-            .mockResolvedValue(downstreamTask ? [downstreamTask] : []),
+          getMany: jest.fn().mockResolvedValue(downstreamTasks),
           update: jest.fn().mockReturnThis(),
           set: jest.fn().mockReturnThis(),
+          returning: jest.fn().mockReturnThis(),
           execute: jest.fn().mockImplementation(async () => {
             const affected =
               claimCalls < claimAffected.length
                 ? claimAffected[claimCalls]
                 : (claimAffected[claimAffected.length - 1] ?? 0);
             claimCalls += 1;
-            return { affected };
+            const winners = claimIds.slice(0, affected);
+            claimIds = [];
+            return { affected, raw: winners.map((id) => ({ id })) };
           }),
         };
         taskRepo.createQueryBuilder.mockImplementation(() => depQb as any);
-        // F-11：find 同时服务 handleCallback（where.id 批量查，桥接 findOne 装配
-        // 的回调 execution）与 checkDependencies（where.taskId 历史扫描 →
-        // depExecutions）。按 where 形状分发，避免两条路径互相污染。
+        const defaultExecQbFactory =
+          execRepo.createQueryBuilder.getMockImplementation();
+        const gateQb = {
+          select: jest.fn().mockReturnThis(),
+          distinctOn: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          orderBy: jest.fn().mockReturnThis(),
+          addOrderBy: jest.fn().mockReturnThis(),
+          getMany: jest.fn(async () => depExecutions),
+        };
+        execRepo.createQueryBuilder.mockImplementation(((alias?: string) =>
+          alias === "dep"
+            ? (gateQb as any)
+            : defaultExecQbFactory
+              ? defaultExecQbFactory(alias)
+              : ({} as any)) as never);
+        // find：handleCallback 的 where.id 批量查（桥接 findOne 装配）走默认；
+        // where.taskId 的旧历史扫描仅剩批内兄弟依赖路径使用。
         execRepo.find.mockImplementation(async (opts?: any) => {
           if (opts?.where?.taskId) return depExecutions as any;
           const impl = (execRepo.findOne as jest.Mock).getMockImplementation();
@@ -4358,14 +4377,24 @@ describe("TaskService (__tests__)", () => {
           { executionId: "e-g2-risk1", status: "success" },
         ]);
 
-        // 只挑「按依赖 id 集合取执行行」的查询（where.taskId）；handleCallback
-        // 自身按 where.id 取回调行，不在判据内。
-        const depQueries = execRepo.find.mock.calls
+        // R7 task-31①：闸门已从逐任务 execRepo.find 改为一条 DISTINCT ON 批读
+        // （execRepo.createQueryBuilder("dep")），synthetic 谓词落在 andWhere 上；
+        // 别名哨兵那条仍是 execRepo.find（按依赖 id 集合取行）。
+        const gateCall = execRepo.createQueryBuilder.mock.calls
+          .map((args, i) => ({
+            alias: args[0],
+            qb: execRepo.createQueryBuilder.mock.results[i]?.value,
+          }))
+          .find((entry) => entry.alias === "dep");
+        expect(gateCall).toBeTruthy();
+        expect(gateCall!.qb.andWhere).toHaveBeenCalledWith(
+          "dep.synthetic = false",
+        );
+        const aliasQueries = execRepo.find.mock.calls
           .map((call) => call[0] as any)
           .filter((opts) => opts?.where?.taskId !== undefined);
-        // 闸门 + 别名 = 至少两条（闸门本身不含别名声明时也发；这里两条都发）
-        expect(depQueries.length).toBeGreaterThanOrEqual(2);
-        for (const opts of depQueries) {
+        expect(aliasQueries.length).toBeGreaterThanOrEqual(1);
+        for (const opts of aliasQueries) {
           expect(opts.where.synthetic).toBe(false);
         }
         // 方向性：确实触发了下游（否则「查询发了」这件事本身没有意义）
@@ -4553,27 +4582,12 @@ describe("TaskService (__tests__)", () => {
           id: "t-down-b",
           dependencies: { up: "t-upstream" },
         };
-        const depQb = {
-          select: jest.fn().mockReturnThis(),
-          where: jest.fn().mockReturnThis(),
-          // B-3: containment 下推——扫描谓词带 andWhere 链
-          andWhere: jest.fn().mockReturnThis(),
-          getMany: jest.fn().mockResolvedValue([downstreamA, downstreamB]),
-          update: jest.fn().mockReturnThis(),
-          set: jest.fn().mockReturnThis(),
-          execute: jest.fn().mockResolvedValue({ affected: 1 }),
-        };
-        taskRepo.createQueryBuilder.mockImplementation(() => depQb as any);
-        // F-11 同款 find 分发：where.taskId → checkDependencies 历史扫描；
-        // 其余回落 findOne 装配（handleCallback 的 where.id 批量查）。
-        execRepo.find.mockImplementation(async (opts?: any) => {
-          if (opts?.where?.taskId) {
-            return [{ taskId: "t-upstream", status: ExecutionStatus.SUCCESS }];
-          }
-          const impl = (execRepo.findOne as jest.Mock).getMockImplementation();
-          const one = impl ? await impl(opts ?? {}) : null;
-          return one == null ? [] : [one];
-        });
+        // 两个下游都过闸、都赢得 claim（claimAffected=[2] ⇒ 整批 2 个赢家）。
+        setupDownstream(
+          [downstreamA, downstreamB],
+          [{ taskId: "t-upstream", status: ExecutionStatus.SUCCESS }],
+          [2],
+        );
         taskRepo.findOne.mockResolvedValue(downstreamA as any);
         // trigger() 经 dataSource.transaction 落 PENDING 行——默认事务 manager
         // 只服务 logLineRepo（无 create），需按 setupDownstream 同款覆盖。
@@ -4753,70 +4767,6 @@ describe("TaskService (__tests__)", () => {
         ]);
 
         expect(result[0].success).toBe(true);
-        expect(taskQueue.add).not.toHaveBeenCalled();
-      });
-
-      it("R4-P3: checkDependencies caps the history scan with take and falls back per-dependency when truncated", async () => {
-        const downstream = {
-          id: "t-downstream",
-          dependencies: { up: "t-upstream" },
-        };
-        // Main scan returns empty (simulating truncation pushing the latest
-        // execution out of the capped window); the per-dependency fallback
-        // findOne must rescue the SUCCESS row so the trigger still fires.
-        setupDownstream(downstream, []);
-        // 按 where 形状分发而不是按调用顺序：协作者在终态写入后还会额外
-        // findOne（补写日志/依赖重放探针），顺序桩会把「依赖兜底查询」错配到
-        // 上游执行行，导致扇出静默丢失（假红）。
-        const upstreamExec = {
-          id: "e-dep",
-          status: ExecutionStatus.RUNNING,
-          taskId: "t-upstream",
-          logs: "",
-        };
-        const satisfiedDepExec = {
-          taskId: "t-upstream",
-          status: ExecutionStatus.SUCCESS,
-        };
-        execRepo.findOne.mockImplementation(async (opts?: any) =>
-          opts?.where?.id !== undefined ? upstreamExec : satisfiedDepExec,
-        );
-        taskQueue.add.mockResolvedValue({});
-
-        await service.handleCallback([
-          { executionId: "e-dep", status: "success" },
-        ]);
-
-        expect(execRepo.find).toHaveBeenCalledWith(
-          expect.objectContaining({
-            order: { createdAt: "DESC" },
-            take: MAX_DEPENDENCY_EXECUTION_SCAN,
-          }),
-        );
-        expect(taskQueue.add).toHaveBeenCalledTimes(1);
-      });
-
-      it("R4-P3: fallback keeps unmet-dep semantics when the truncated dependency is not satisfied", async () => {
-        setupDownstream(
-          { id: "t-downstream", dependencies: { up: "t-upstream" } },
-          [],
-        );
-        execRepo.findOne
-          .mockResolvedValueOnce({
-            id: "e-dep",
-            status: ExecutionStatus.RUNNING,
-            taskId: "t-upstream",
-            logs: "",
-          })
-          .mockResolvedValueOnce({
-            taskId: "t-upstream",
-            status: ExecutionStatus.FAILED,
-          });
-
-        await service.handleCallback([
-          { executionId: "e-dep", status: "success" },
-        ]);
-
         expect(taskQueue.add).not.toHaveBeenCalled();
       });
 
