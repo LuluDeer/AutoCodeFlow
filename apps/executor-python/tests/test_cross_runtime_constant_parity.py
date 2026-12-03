@@ -324,6 +324,51 @@ def test_admin_hard_caps_match_executors() -> None:
     )
 
 
+def test_dead_letter_ttl_max_days_matches_node_and_admin() -> None:
+    """R19/task-79：死信 TTL 上限——python === node === admin（读源码文本）。
+
+    背景：admin 的 `terminal-states` 只回查 30 天（`TERMINAL_STATES_MAX_LOOKBACK_MS`
+    由 `DEAD_LETTER_TTL_MAX_DAYS` 派生），而死信文件由执行器的磁盘 TTL 清扫。
+    这个数有**三个持有者**：admin（契约事实源 + `clampDeadLetterTtlDays` 规格）、
+    node（`LOG_RETENTION_DAYS` 的钳位）、python（`DISK_CLEANUP_TTL_DAYS` 的钳位）。
+    只改一侧 ⇒ 另一种执行器上的死信会活过查询窗口、永远对不上账，而该侧的
+    单测仍全绿。所以这里直接读两侧源码文本逐字比对（R16/R18 同款三方闸）。
+
+    附带钉住两条**同源关系**（不是重复断言）：
+      * 本端死信对账回看窗 `routers/execute.py::DEAD_LETTER_MAX_LOOKBACK_SECONDS`
+        必须同样等于 30 天——否则「本端扫描窗」与「admin 查询窗」错位，同一个
+        账目问题换个形态复现；
+      * 本端 `disk_cleanup_ttl_days` 的**字段默认值**必须 ≤ 该上限（默认值本身
+        不得踩线；>30 的 env 由 validator 钳制，见 test_disk_cleanup_ttl_clamp.py）。
+    """
+    import config
+    from routers import execute as execute_module
+
+    admin_days = _read_admin_constant(
+        _ADMIN_NUMERIC_CONTRACT_UTIL, 'DEAD_LETTER_TTL_MAX_DAYS'
+    )
+    node_days = _read_node_constant('src/config.ts', 'DEAD_LETTER_TTL_MAX_DAYS')
+
+    assert config.DEAD_LETTER_TTL_MAX_DAYS == node_days == admin_days == 30, (
+        '死信 TTL 上限三方漂移：'
+        f'python={config.DEAD_LETTER_TTL_MAX_DAYS} node={node_days} admin={admin_days}'
+    )
+
+    # 本端死信对账回看窗必须与 admin 的查询窗同宽（30 天）。
+    assert (
+        execute_module.DEAD_LETTER_MAX_LOOKBACK_SECONDS
+        == config.DEAD_LETTER_TTL_MAX_DAYS * 24 * 3600
+    ), (
+        'python 死信回看窗与 admin terminal-states 窗口不再同宽：'
+        f'{execute_module.DEAD_LETTER_MAX_LOOKBACK_SECONDS}s vs '
+        f'{config.DEAD_LETTER_TTL_MAX_DAYS}d'
+    )
+
+    # 字段默认值不得踩线（钳制只处理「配出来的」越界值）。
+    field_default = config.Settings.model_fields['disk_cleanup_ttl_days'].default
+    assert 1 <= field_default <= config.DEAD_LETTER_TTL_MAX_DAYS
+
+
 def test_realtime_log_line_cap_matches_admin_and_node() -> None:
     """R18/task-74：实时日志单行上限——python === node === admin（读源码文本）。
 

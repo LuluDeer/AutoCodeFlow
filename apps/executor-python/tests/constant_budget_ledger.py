@@ -63,6 +63,9 @@ TIER_A: dict[str, tuple[object, str]] = {
         '上报 type 截断长度；admin ExecutorCommandResultDto.type 是 @MaxLength(64)，超出整条 400 丢失'),
     'commands.py::report_command_result::request_with_self_heal::timeout': ((10,),
         '命令结果上报 HTTP 超时；1s 会在慢 admin 上丢结果，100s 会阻塞命令循环'),
+    'config.py::DEAD_LETTER_TTL_MAX_DAYS': (30,
+        '死信文件最大存活天数（R19/task-79）；与 admin executor-numeric-contract.util.ts 和 '
+        'node config.ts 同名同值，改大即死信活过 admin terminal-states 的 30d 查询窗、永远对不上账'),
     'config.py::MAX_RUNNING_EXECUTION_IDS': (10000,
         '心跳体 runningExecutionIds 封顶；与 node config.ts 的 10_000 同值，改小会让容量账本与申报脱节'),
     'config.py::PACKAGE_DOWNLOAD_MAX_BYTES_DEFAULT': (209715200,
@@ -229,8 +232,10 @@ TIER_B: dict[str, tuple[tuple, str]] = {
         '首次清扫延迟必须 < 清扫周期，否则首轮永远排在下一轮之后'),
     'config.py::Settings.disk_cleanup_interval_seconds': (('range', 3600, 86400),
         '磁盘清扫周期；过小造成 IO 抖动、过大使回收滞后'),
-    'config.py::Settings.disk_cleanup_ttl_days': (('range', 1, 365),
-        '工作目录保留天数；<1 会被 max(1,·) 兜底但语义失真，>365 会让磁盘只增不减'),
+    'config.py::Settings.disk_cleanup_ttl_days': (('lte_key', 'config.py::DEAD_LETTER_TTL_MAX_DAYS'),
+        '工作目录保留天数；R19/task-79 起上界不再是「365 天以内随你配」而是**死信对账窗口**'
+        '（admin terminal-states 只回查 30d）——必须 ≤ DEAD_LETTER_TTL_MAX_DAYS，'
+        '否则死信活过查询窗、永远对不上账；下界 1 由 config.py 的 validator 钳制（0/负值→1）'),
     'config.py::Settings.disk_critical_percent': (('range', 51, 100),
         '磁盘临界水位；必须 > warn 且 ≤100'),
     'config.py::Settings.disk_warn_percent': (('range', 50, 99),

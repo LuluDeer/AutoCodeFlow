@@ -3,6 +3,18 @@ import pkg from '../package.json';
 import { logger } from './logger';
 
 /**
+ * 死信文件在盘上的**最大存活天数**（30 天）——与 admin
+ * `apps/admin-api/src/common/utils/executor-numeric-contract.util.ts` 的
+ * `DEAD_LETTER_TTL_MAX_DAYS` 同名同值，是跨端契约的 node 侧镜像。
+ *
+ * 为什么日志保留期必须受它约束：admin 的 `GET /executors/:address/terminal-states`
+ * 只回查 30 天（`TERMINAL_STATES_MAX_LOOKBACK_MS`），而死信文件由本执行器的
+ * `LOG_RETENTION_DAYS` 清扫。配置 >30d 会让死信活过查询窗口、永远对不上账。
+ * R19/task-77 方案 C：超限钳制并 warn（不拒绝启动——两侧都是「活性优先」）。
+ */
+export const DEAD_LETTER_TTL_MAX_DAYS = 30;
+
+/**
  * WS5（python_task_upload_and_multiversion）：凭据自由 URL 校验。
  *
  * 与 `apps/executor-python/config.py::_validate_credential_free_http_url`
@@ -228,7 +240,19 @@ export const config = {
   // （deploy.ts 调 invalidateDeployedAppsCache），上报时效不受 TTL 拖延。env 钳
   // 5..600（同 envInt/上下界钳制的家族语义）。
   deployedAppsScanTtlSeconds: Math.min(Math.max(envInt('DEPLOYED_APPS_SCAN_TTL_SECONDS', 60), 5), 600),
-  logRetentionDays: parseInt(process.env.LOG_RETENTION_DAYS || '7', 10),
+  // R19/task-77 方案 C：与 python `disk_cleanup_ttl_days` 同口径——空/非数字
+  // 回落 7、≤0 钳到 1、>30 钳到 `DEAD_LETTER_TTL_MAX_DAYS` 并 warn。旧实现
+  // `parseInt(... || '7')` 对 31/999 原样放行，死信会活过 admin 的 30d 对账窗口。
+  logRetentionDays: (() => {
+    const parsed = envInt('LOG_RETENTION_DAYS', 7);
+    if (parsed > DEAD_LETTER_TTL_MAX_DAYS) {
+      logger.warn(
+        `[LOG_RETENTION_DAYS] ${parsed}d 超过死信对账窗口上限 ${DEAD_LETTER_TTL_MAX_DAYS}d` +
+          `（admin terminal-states 只回查 ${DEAD_LETTER_TTL_MAX_DAYS}d）——已钳到 ${DEAD_LETTER_TTL_MAX_DAYS}d`,
+      );
+    }
+    return Math.min(Math.max(parsed, 1), DEAD_LETTER_TTL_MAX_DAYS);
+  })(),
   // 2026-12-03（第十一轮④）：buffered log flush 的单次预算。轮次上限防「生产者
   // 持续 append → 单次 flush 永不返回」；时间预算防单轮写盘过慢拖死定时器。
   // 未排空的内容留在 pendingWrites，由 200ms 定时器下一轮继续（不丢数据）。

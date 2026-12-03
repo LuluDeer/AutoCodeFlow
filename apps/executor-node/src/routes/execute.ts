@@ -1407,6 +1407,24 @@ async function prepareExecution(
   const { pythonBinFromVenv, resolvedInterpreter } = await resolvePythonRuntime(installCtx);
   checkAbort();
 
+  const env = buildExecutionEnv({ executionId, task, params, secrets: body.secrets, entry, actualRuntime, timeout, workDir, sharedNodeModulesDir, logPrepare });
+
+  return buildPreparedExecution({ task, actualRuntime, actualEntrypoint, declaredVersion, pythonBinFromVenv, resolvedInterpreter, signal, entry, executionId, taskName, workDir, env, timeout, params, logPrepare });
+}
+
+/**
+ * R19 · task-78：从 `prepareExecution` 做函数内提取的 env 注入段（不新增文件）。
+ *
+ * 只把闭包捕获改为 `ctx` 字段，注入顺序与全部注释**一字未改**——顺序本身是语义：
+ * params → 类型化通道 → secrets → 平台变量 → 编码开关，用户参数绝不能覆盖平台变量。
+ * 提取目的：把 `prepareExecution` 的物理行长压回 300 行阈值内（见 task-78 密度报告）。
+ */
+function buildExecutionEnv(ctx: {
+  executionId: string; task: Record<string, unknown>; params: Record<string, unknown> | undefined;
+  secrets: Record<string, unknown> | null | undefined; entry: ExecutionEntry;
+  actualRuntime: string; timeout: number; workDir: string; sharedNodeModulesDir: string | null; logPrepare: (message: string) => void;
+}): NodeJS.ProcessEnv {
+  const { executionId, task, params, secrets, entry, actualRuntime, timeout, workDir, sharedNodeModulesDir, logPrepare } = ctx;
   // SEC-01: only pass a whitelist of env vars to child process — never expose executor secrets
   const env: NodeJS.ProcessEnv = buildChildEnv();
   // P2-8（本轮审计，对齐 executor-python sandbox.py `with_task_tmpdir`
@@ -1441,9 +1459,7 @@ async function prepareExecution(
   // MODULE_NOT_FOUND (verified reproduction — see review round 4).
   if (sharedNodeModulesDir) {
     const taskNodeModules = path.join(sharedNodeModulesDir, 'node_modules');
-    env['NODE_PATH'] = env['NODE_PATH']
-      ? `${taskNodeModules}${path.delimiter}${env['NODE_PATH']}`
-      : taskNodeModules;
+    env['NODE_PATH'] = [taskNodeModules, env['NODE_PATH']].filter(Boolean).join(path.delimiter);
   }
   // inject task-scoped context
   env['EXECUTION_ID'] = executionId;
@@ -1483,27 +1499,15 @@ async function prepareExecution(
       env[paramEnvKey(k)] = serializeParamEnvValue(v);
     }
     if (skippedParamKeys.length > 0) {
-      logger.warn(
-        `Ignored ${skippedParamKeys.length} task param(s) whose names are not ` +
-          `injectable (must match ^[A-Za-z0-9_]{1,64}$ to become AUTOFLOW_<KEY> ` +
-          `env names; equals/space/dash keys would break the child env): ` +
-          `${skippedParamKeys.slice(0, 10).join(', ')}` +
-          (skippedParamKeys.length > 10
-            ? ` … (+${skippedParamKeys.length - 10} more)`
-            : '') +
-          ` [execution ${executionId}]`,
-      );
+      const preview = `${skippedParamKeys.slice(0, 10).join(', ')}` + (skippedParamKeys.length > 10 ? ` … (+${skippedParamKeys.length - 10} more)` : '');
+      logger.warn(`Ignored ${skippedParamKeys.length} task param(s) whose names are not injectable (must match ^[A-Za-z0-9_]{1,64}$ to become AUTOFLOW_<KEY> env names; equals/space/dash keys would break the child env): ${preview} [execution ${executionId}]`);
     }
     // EXEC-07 防御纵深：accept 阶段已 400 拒绝折叠冲突，但 runTask 可被进程内
     // 直调（不经 accept——测试与后续复用都会走这条路）。真到这里就必须留痕，
     // 否则「后者静默覆盖前者」又变回零信号的静默错参。
     const collisions = findParamEnvKeyCollisions(params);
     if (collisions.length > 0) {
-      logger.warn(
-        `params key case-fold collision at injection (the later key silently ` +
-          `overrides the earlier one): ${describeParamEnvKeyCollisions(collisions)}` +
-          ` [execution ${executionId}]`,
-      );
+      logger.warn(`params key case-fold collision at injection (the later key silently overrides the earlier one): ${describeParamEnvKeyCollisions(collisions)} [execution ${executionId}]`);
     }
   }
 
@@ -1541,15 +1545,12 @@ async function prepareExecution(
   // 在 CALLBACK_TOKEN 之前注入：那些是执行器自己的变量，优先级最高（用户
   // 凭据不得覆盖回调 token，否则任务无法回传终态）。
   // ---------------------------------------------------------------------
-  const skippedSecretNames = injectSecretEnv(env, body.secrets);
+  const skippedSecretNames = injectSecretEnv(env, secrets);
   if (skippedSecretNames.length > 0) {
     // 静默丢弃凭据是最难排查的失败形态（脚本报"缺凭据"，用户在平台看配置
     // 明明存在）——必须留痕。键名本身不是密值，可以安全记入日志。
-    logPrepare(
-      `Ignored ${skippedSecretNames.length} task secret(s) whose names are reserved or invalid ` +
-        `(must match [A-Za-z_][A-Za-z0-9_]* and must not shadow PATH/AUTOFLOW_*/PYTHON*): ` +
-        skippedSecretNames.join(', '),
-    );
+    const secretWarning = `Ignored ${skippedSecretNames.length} task secret(s) whose names are reserved or invalid (must match [A-Za-z_][A-Za-z0-9_]* and must not shadow PATH/AUTOFLOW_*/PYTHON*): ${skippedSecretNames.join(', ')}`;
+    logPrepare(secretWarning);
   }
 
   // N23: per-execution callback credentials — injected AFTER the params loop
@@ -1560,10 +1561,8 @@ async function prepareExecution(
   // (SEC-01 whitelist untouched — this is the explicit extra channel).
   // AUTOFLOW_ADMIN_API_URL is non-secret routing info, same value the
   // executor itself uses to reach admin-api.
-  const callbackToken = createExecutionCallbackToken(
-    executionId,
-    (timeout === 0 ? TOKEN_TTL_UNBOUNDED_SECONDS : timeout) + CALLBACK_TOKEN_GRACE_SECONDS,
-  );
+  const callbackTokenTtl = (timeout === 0 ? TOKEN_TTL_UNBOUNDED_SECONDS : timeout) + CALLBACK_TOKEN_GRACE_SECONDS;
+  const callbackToken = createExecutionCallbackToken(executionId, callbackTokenTtl);
   if (callbackToken) {
     env['AUTOFLOW_CALLBACK_TOKEN'] = callbackToken;
   }
@@ -1662,7 +1661,23 @@ async function prepareExecution(
     // 解释器级默认编码。
     env['PYTHONUTF8'] = '1';
   }
+  return env;
+}
 
+/**
+ * R19 · task-78：从 `prepareExecution` 做函数内提取的 cmd 组装段（不新增文件）。
+ *
+ * 工具链解析 / runtime 分支 / shell entrypoint 白名单 / 逃逸检查与 `timeout->Infinity`
+ * 的收尾全部逐字搬出，只把闭包捕获改为 `ctx` 字段；返回结构原样。
+ */
+async function buildPreparedExecution(ctx: {
+  task: Record<string, unknown>; actualRuntime: string; actualEntrypoint: string;
+  declaredVersion: string | null; pythonBinFromVenv: string | null; resolvedInterpreter: string | null;
+  signal: AbortSignal; entry: ExecutionEntry; executionId: string; taskName: string;
+  workDir: string; env: NodeJS.ProcessEnv; timeout: number;
+  params: Record<string, unknown> | undefined; logPrepare: (message: string) => void;
+}): Promise<{ task: any; params: Record<string, any> }> {
+  const { task, actualRuntime, actualEntrypoint, declaredVersion, pythonBinFromVenv, resolvedInterpreter, signal, entry, executionId, taskName, workDir, env, timeout, params, logPrepare } = ctx;
   // ---------------------------------------------------------------------
   // 桌面自包含改造（生产故障）：cmd 一律来自工具链的**实跑结论**。
   //
@@ -1887,6 +1902,7 @@ async function prepareExecution(
     params: { ...(params || {}), executionId },
   };
 }
+
 
 // timeout=0（不限时）任务的回调 token 必须有数字 TTL——取 10 年上限
 // （86400s/天 × 3650）。admin 侧僵尸回收对该类任务本就有 1h 兜底窗口。
