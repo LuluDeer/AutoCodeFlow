@@ -2416,6 +2416,23 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R15 新增，对应真机 P0：acf-base.css 的 * 规则只设 transition-duration 不设 transition-property ⇒ 默认 all 把 left/top/inset 也过渡 ⇒ rc-trigger 同帧读到旧位置、所有 antd 弹层被钉在 inset:-8000px（1280 与 375 各 8/8 复现）。为什么必须读 CSS 源码文本：这是一条**静态样式契约**，运行时计算样式只能证明「当前这几条规则对」，证明不了「有没有新规则又只写 duration」——而新增一条裸 duration 的规则正是最可能的回归形态。判据用 postcss 真解析（不是正则），支持多行规则与 @media；豁免仅限 0/0.001ms 的关动效规则（prefers-reduced-motion）。"
+    },
+    {
+      "id": "STC-141",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/r16-browser-finding-guards.test.ts",
+      "specLine": 71,
+      "needle": "const css = readFileSync(BASE_CSS, 'utf8');",
+      "reads": [
+        "apps/admin-web/src/styles/acf-base.css",
+        "apps/admin-web/src/pages/TaskListPage.tsx"
+      ],
+      "asserts": "读 acf-base.css 断言 .ant-tooltip 的 transition-property 覆盖去掉 transform 且带 !important（R16 真机发现 Tooltip 被钉在 x=80331）；读 TaskListPage.tsx 断言 <Table> 上有 scroll={{ x: 956 }}（R16 真机发现 1024 下操作列遮住三列）",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R16 新增，两条都对应真浏览器（第 4 级）发现的缺陷。为什么必须读源码文本：这两条都是**静态样式/配置契约**——运行时只能证明「当前渲染对」，证明不了「有没有人把 scroll.x 删掉」或「有没有人把 transform 加回 tooltip 的 transition-property 白名单」。而这两种回归都不会被 JSDOM 单测发现（jsdom 不做布局）。守卫能守住的：源码里这两处契约存在且形态正确。**守不住的**（已在 spec 头注登记）：antd 升级新增的 motion-root 类、运行时 JS transform、其他浏览器的 rc-trigger 行为、真实像素布局、956 这个常量随列宽漂移。真机断言在 apps/admin-web/e2e/ux-r16-browser-findings.spec.ts（Playwright，不进单测套件）。"
     }
   ],
   "discipline": [

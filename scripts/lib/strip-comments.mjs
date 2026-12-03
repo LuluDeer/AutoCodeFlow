@@ -51,27 +51,20 @@
  *
  * `stripComments` 在 `normal` 态遇到 `/` 时，先判**注释**（`//`、`/*`），再判
  * **正则起点**（{@link isRegexStart}），是正则就整体跳过（原文照抄，长度不变）。
- * 判定沿用 R11 已在 `check-size-caps.mjs` 验证过的口径（445 判定点对照）：
+ * 判定沿用 R11 在 `check-size-caps.mjs` 验证过的口径（445 判定点对照）：
  * **表达式位置 ⇒ 正则；操作数位置 ⇒ 除号**（`a / b` 是除法，`= /re/` 是正则）。
  *
- * ### 为什么判定逻辑写在本文件里，而不是新建一个 `lib/regex-literal.mjs`
+ * ### R16 · task-61：判定逻辑已抽到 `lib/regex-literal.mjs`（共用件）
  *
- * ① `check-size-caps.mjs` **不能被 import**（顶层 `printCoverageBanner()` 有副作用，
- *    任务书也明确禁止）；
- * ② 若新建共享 lib 并让 `check-size-caps.mjs` 也改用，就要动一个 2600 行、有 40+ 条
- *    自检的守卫：它的夹具会按文件名镜像 `scripts/lib/*`（㊲ 只列了 4 份）、
- *    `guard-source-text-contracts.json` 的 GSTC-010 还登记了它的 `reads` 面 ——
- *    为一段 40 行的纯函数改这三处，风险与收益倒挂（它的那份已用 445 对照验证过，
- *    本轮保持原样）；
- * ③ 本文件已经是「注释剥离」这件事的**唯一共用件**，正则字面量是它语义的一部分
- *    （「哪些字节不是注释」），放在这里与各个扫描器**同生共死**：谁改判定，四个导出
- *    一起变，不会出现「stripComments 认正则、stringLiteralRanges 不认」的分裂。
+ * R11 在 `check-size-caps.mjs`、R15 在本文件各写了一份 `isRegexStart`/`regexEnd`。
+ * R16 把两份合并成 `scripts/lib/regex-literal.mjs`（纯函数、零副作用），并让
+ * `check-size-caps.mjs` 也 import 它——后者顶层有 `printCoverageBanner()` 副作用，
+ * **不能**被 import，所以共享件必须是独立模块，不能从它导出。
  *
- * 于是这里导出 {@link isRegexStart} / {@link regexEnd}，供 `stripComments`、
- * `stringLiteralRanges`、`stripStringsKeepComments` 直接复用（`stripSqlLineComments`
- * 经 `stringLiteralRanges` 间接复用）。`check-size-caps.mjs` 保留它自己那份。
- * 两处口径一致但**没有**互相 import —— 这是本轮刻意留下的残余风险，已写进交接：
- * 两边若再次分裂，只能靠 `check-size-caps --selftest` 的 ㊳ 与本文件自检各自发现。
+ * 本文件只保留 re-export（`isRegexStart` / `regexEnd`）以维持既有 import 面；
+ * 实现与**两份旧实现的逐条差异/取舍**见 `regex-literal.mjs` 头注。这样
+ * `stripComments`、`stringLiteralRanges`、`stripStringsKeepComments` 与
+ * `check-size-caps` 的量法永远同源，不会再出现「一边认正则、一边不认」。
  *
  * ## 用法
  *
@@ -81,110 +74,16 @@
  * ```
  */
 
-/**
- * 正则字面量之前允许出现的**关键字**（它们之后是表达式位置，不是除号）。
- *
- * 与 `check-size-caps.mjs` 的 `KEYWORDS` 同集合：两边口径必须一致，否则
- * `return /re/` 在一边是正则、在另一边是除号。
- */
-const REGEX_PRECEDING_KEYWORDS = new Set([
-  "return",
-  "typeof",
-  "case",
-  "in",
-  "of",
-  "new",
-  "delete",
-  "void",
-  "do",
-  "else",
-  "yield",
-  "await",
-  "throw",
-]);
+import { isRegexStart, regexEnd } from "./regex-literal.mjs";
 
-/**
- * 上一处**有意义的**字符（跳过空白与注释），用来判断「这个 `/` 是正则还是除号」。
- *
- * 返回 "" 表示前面什么都没有（文件开头）。
- *
- * ⚠️ 这是给**独立调用**（没有扫描上下文）用的兜底：它只向后看，无法区分
- * 「`//` 在注释里」与「`//` 在正则/字符串里」。真正的扫描器（本文件的三个逐字符扫描器）
- * 都自己维护 `prevChar`/`prevWord` 并作为 `context` 传入 {@link isRegexStart}，
- * 不走这条兜底——那条路是 O(1) 且状态准确的。
- */
-function prevSignificantChar(text, index) {
-  let i = index - 1;
-  while (i >= 0) {
-    const ch = text[i];
-    if (/\s/.test(ch)) {
-      i -= 1;
-      continue;
-    }
-    // 块注释结尾 `*/` ⇒ 跳到 `/*` 之前
-    if (ch === "/" && text[i - 1] === "*") {
-      const start = text.lastIndexOf("/*", i - 2);
-      if (start >= 0) {
-        i = start - 1;
-        continue;
-      }
-    }
-    // 整行都是 `//` 注释 ⇒ 跳到上一行（只认「行首到 i 之间以 // 开头」，避免把
-    // 正则里的 `//` 当注释 —— 那正是本文件要修的同族缺陷）
-    const lineStart = text.lastIndexOf("\n", i - 1) + 1;
-    if (/^\s*\/\//.test(text.slice(lineStart, i + 1))) {
-      i = lineStart - 1;
-      continue;
-    }
-    return ch;
-  }
-  return "";
-}
-
-/** 上一处有意义的**词**（标识符/关键字），用于 `return /re/` 这类形态。 */
-function prevSignificantWord(text, index) {
-  let i = index - 1;
-  while (i >= 0) {
-    const ch = text[i];
-    if (/\s/.test(ch)) {
-      i -= 1;
-      continue;
-    }
-    if (/[A-Za-z0-9_$]/.test(ch)) {
-      let j = i;
-      while (j >= 0 && /[A-Za-z0-9_$]/.test(text[j])) j -= 1;
-      return text.slice(j + 1, i + 1);
-    }
-    return "";
-  }
-  return "";
-}
-
-/**
- * 「前一个有意义 token 是表达式位置还是操作数位置」的**唯一判定**。
- *
- * @param {string} prevChar 上一个有意义字符（`""` = 文件开头）
- * @param {string} prevWord 上一个有意义词（仅当 prevChar 是标识符字符时有用）
- * @returns {boolean} true = 表达式位置（`/` 是正则起点）
- */
-function isExpressionPosition(prevChar, prevWord) {
-  if (prevChar === "") return true; // 文件开头
-  if ("(,=:[!&|?{};".includes(prevChar)) return true;
-  if (/[A-Za-z0-9_$)\]]/.test(prevChar)) {
-    return REGEX_PRECEDING_KEYWORDS.has(prevWord);
-  }
-  // 字符串/模板串之后是操作数 ⇒ 除号
-  if (prevChar === '"' || prevChar === "'" || prevChar === "`") return false;
-  // 正则字面量之后也是操作数 ⇒ 除号（`/a/ / 2`）
-  if (prevChar === "/") return false;
-  return true;
-}
+// R16 · task-61：判定实现已抽到 `regex-literal.mjs`；这里 re-export 保持既有 import 面。
+export { isRegexStart, regexEnd };
 
 /**
  * 把 `ch` 记进「上一个有意义 token」状态（注释/空白不调用它 ⇒ 不改变状态）。
  *
- * 只给本文件四个扫描器用：它们逐字符前进，因此能**准确**维护 `prevChar`/`prevWord`，
- * 不需要 {@link isRegexStart} 的向后扫描兜底（那条路分不清正则里的 `//`）。
+ * 只给本文件的逐字符扫描器用：它们前进时维护 `prevChar`/`prevWord`，作为
+ * `isRegexStart` 的 `context` 传入（比向后扫描更准确，见 regex-literal.mjs 头注）。
  */
 function noteCodeToken(state, ch) {
   if (/\s/.test(ch)) return;
@@ -194,79 +93,6 @@ function noteCodeToken(state, ch) {
     state.prevWord = "";
   }
   state.prevChar = ch;
-}
-
-/**
- * 判断 `text[index]` 处的 `/` 是**正则字面量的起点**还是**除号**。
- *
- * 口径（与 `check-size-caps.mjs` 的 R11 实现一致，那里用 445 判定点做过对照）：
- *   · 前一个有意义 token 在表达式位置 ⇒ 正则；在操作数位置 ⇒ **除号**。
- *   · 表达式位置：文件开头、`( , = : [ ! & | ? { } ;` 之后、运算符之后。
- *   · 操作数位置：标识符/数字/`)`/`]`/字符串/正则之后；除非那个词是
- *     {@link REGEX_PRECEDING_KEYWORDS} 之一（`return /re/`）。
- *
- * ## `context` 参数（本文件四个扫描器必须用）
- *
- * 扫描器本来就逐字符前进，因此可以**准确**维护「上一个有意义 token」：
- * 注释不改变它，字符串/正则结束后把它置成对应的定界符。传进来比从原文
- * 向后扫描可靠得多（向后扫描分不清 `//` 是注释还是正则内容 —— R15 实际踩到）。
- *
- * @param {string} text 源码全文
- * @param {number} index `/` 的下标
- * @param {{prevChar?: string, prevWord?: string}} [context] 扫描器维护的上一个有意义 token
- * @returns {boolean} true = 这是正则字面量的起点
- */
-export function isRegexStart(text, index, context) {
-  if (text[index] !== "/") return false;
-  const next = text[index + 1];
-  // `//` 是注释、`/*` 是块注释 —— 都不是正则
-  if (next === "/" || next === "*") return false;
-  if (context) {
-    return isExpressionPosition(context.prevChar ?? "", context.prevWord ?? "");
-  }
-  return isExpressionPosition(prevSignificantChar(text, index), prevSignificantWord(text, index));
-}
-
-/**
- * 若 `text[index]` 处是正则字面量起点 ⇒ 返回它的**结束下标**（闭合 `/` 之后一位）；
- * 不是正则 ⇒ 返回 -1。
- *
- * 正则内部的处理：
- *   · `\` 转义下一个字符（含 `\/`）；
- *   · `[...]` 字符类内，`/` **不是**结束符（`/[/"']/` 合法），`\]` 是转义的 `]`；
- *   · 跨行 ⇒ -1（正则不能跨行）；
- *   · 闭合 `/` 之后**紧跟** `/` 或 `*` ⇒ -1：那只可能是把 `a++ / b; // 注释` 里的
- *     除号误判成了正则起点（否则正则会「以注释开头」结束），此时退回除号才安全。
- */
-export function regexEnd(text, index, context) {
-  if (!isRegexStart(text, index, context)) return -1;
-  let i = index + 1;
-  let inClass = false;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === "[") {
-      inClass = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "]") {
-      inClass = false;
-      i += 1;
-      continue;
-    }
-    if (ch === "/" && !inClass) {
-      const after = text[i + 1];
-      if (after === "/" || after === "*") return -1;
-      return i + 1;
-    }
-    if (ch === "\n" || ch === "\r") return -1; // 跨行 ⇒ 不是正则
-    i += 1;
-  }
-  return -1;
 }
 
 /**

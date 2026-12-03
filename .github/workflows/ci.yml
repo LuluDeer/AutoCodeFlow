@@ -1860,6 +1860,15 @@ jobs:
           node scripts/check-script-main-guard.mjs --selftest
           node scripts/check-script-main-guard.mjs
 
+      # R16 · task-61：跨 root 引共用件缺类型声明（R15 遗留形态）。apps/** / packages/**
+      # / examples/** 的 TS（含 import type / 动态 import / require）引用 scripts/lib/*.mjs
+      # 时，tsc -b 要求同目录 .d.mts/.d.ts；否则只有跑到那个 app 的 build 才红，极易漏。
+      # --selftest：有声明绿 / 缺声明红 / import type 也算 / 只被 .mjs 引用不误报 / 结构红。
+      - name: Shared lib type declarations across roots (R16)
+        run: |
+          node scripts/check-shared-lib-declarations.mjs --selftest
+          node scripts/check-shared-lib-declarations.mjs
+
       - name: Env switch default policy guard (R25)
         run: |
           node scripts/check-env-switch-default-policy.mjs --selftest

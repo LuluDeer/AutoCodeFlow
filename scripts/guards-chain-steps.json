@@ -20,6 +20,7 @@
     "npm run check:guard-harness",
     "npm run check:private-ip",
     "npm run check:strip-comments",
+    "npm run check:shared-lib-declarations",
     "npm run check:actions-pinned",
     "npm run check:runner-labels",
     "npm run check:workflow-yaml",

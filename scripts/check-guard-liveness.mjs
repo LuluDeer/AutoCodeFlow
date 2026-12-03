@@ -174,6 +174,7 @@ export const COVERED_DEFAULT = [
   "check-sdk-docs-truthfulness.mjs",
   "check-selftests-wired.mjs",
   "check-shared-cache-lock.mjs",
+  "check-shared-lib-declarations.mjs",
   "check-shell-multibyte-var.mjs",
   "check-size-caps.mjs",
   "check-source-text-contracts.mjs",

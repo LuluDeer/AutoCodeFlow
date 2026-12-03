@@ -10,3 +10,12 @@ export function stringLiteralRanges(src: string): Array<[number, number]>;
 export function isInsideString(ranges: Array<[number, number]>, idx: number): boolean;
 export function stripSqlLineComments(src: string): string;
 export function stripStringsKeepComments(src: string): string;
+
+/** R16 · task-61：正则/除号判定的实现已抽到 `regex-literal.mjs`，此处保持 re-export 面。 */
+export interface RegexContext {
+  prevChar?: string;
+  prevWord?: string;
+}
+export function isRegexStart(text: string, index: number, context?: RegexContext): boolean;
+/** 返回闭合 `/` 之后的下标（end-exclusive）；不是正则 ⇒ -1。 */
+export function regexEnd(text: string, index: number, context?: RegexContext): number;
