@@ -23,6 +23,7 @@ import {
   // A3: 执行器可上报子集（全集 − admin 内部专用），见 protocol.json。
   EXECUTOR_REPORTABLE_FAILURE_REASONS,
 } from "../entities/task-execution.entity";
+import { CALLBACK_LOGS_ADMIN_MAX_CHARS } from "../../../common/utils/executor-numeric-contract.util";
 
 /**
  * `result` 的体积红线（序列化后的 UTF-8 字节数）。
@@ -169,12 +170,12 @@ export class CallbackItemDto {
   exitCode?: number;
 
   @ApiPropertyOptional({
-    maxLength: 512_000,
+    maxLength: CALLBACK_LOGS_ADMIN_MAX_CHARS,
     description: "原始日志输出（最大 500 KB）",
   })
   @IsOptional()
   @IsString()
-  @MaxLength(512_000)
+  @MaxLength(CALLBACK_LOGS_ADMIN_MAX_CHARS)
   logs?: string;
 
   @ApiPropertyOptional({

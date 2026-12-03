@@ -7,6 +7,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiProperty } from "@nestjs/swagger";
+import { LOG_LINE_MAX_LENGTH } from "../../../common/utils/executor-numeric-contract.util";
 
 /**
  * RT-LOG 实时日志片（POST /executions/:id/logs）。
@@ -24,8 +25,16 @@ import { ApiProperty } from "@nestjs/swagger";
  * 压缩 JSON dump）是合法输入；且 400 会拒绝**整片**（同片其余 99 行一并
  * 丢失实时视图）——对齐回调日志 512KB 的既有量级，既封住滥用面，又不给
  * 正常执行器流量新增 400 拒绝。
+ *
+ * R18/task-70 实测更正：pusher 当前确实**没有单行截断**，而单片字节预算
+ * 1MB 在 ASCII 下可装 1,000,000 字符的单行 ⇒ 512,001 字符单行会让整片 400。
+ * 这是**执行器侧真缺陷**（修复应落在 pusher：逐行截到 ≤512k 并留可见 marker），
+ * admin 的 512k 不能靠放大来消除——无界行会把阈值推到任何有限值之外。
+ *
+ * R18/task-70：常量已上移到 `common/utils/executor-numeric-contract.util.ts`
+ * 作 admin 侧唯一事实源；此处 re-export 保持既有 import 兼容。
  */
-export const LOG_LINE_MAX_LENGTH = 512_000;
+export { LOG_LINE_MAX_LENGTH };
 
 export class AppendLogChunkDto {
   @ApiProperty({
