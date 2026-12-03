@@ -51,6 +51,9 @@
 | task-24 | web 三缺陷：执行页页码残留 / 装向导卸载后轮询 / AI 报告跨 app | owner-web-3 | ✅ d593824d |
 | task-25 | 部署中断收口（孤儿进程/临时产物/归因）+ 两端 pusher 断线补传核验 | owner-executor-3 | ✅ b42b0e42 |
 | task-26 | 守卫的守卫：--update 幂等 + 盲区抽样 + 未 import 判据 | owner-platform-4 | ✅ fdf76f6c |
+| task-27 | runProcess abort 闸 + startApp spawn 窗口/登记不一致 | owner-executor-4 | ✅ 574ddb33 |
+| task-28 | 执行页越界自愈 + 装向导三路径用例 | owner-web-5a/5b | ✅ bea7ab8a |
+| task-29 | 六个源码文本守卫的误报/假绿清扫 + 审批过期批量写 | owner-control-2 | ✅ 2e22697a / 80435086 |
 
 ### Round 1 任务板（已收口）
 
@@ -168,6 +171,21 @@
   - executor：`startApp` 的 abort 竞态（发布后、spawn 前的窗口）；`execute.ts` 的 `runProcess` 与 `run-command.ts` 是两份实现，其 abort 路径是否同款依赖 `clearWatchers` 顺序未核。
   - web：执行记录分页越界自愈（深链 `?page=5` 而实际 2 页仍落空页）；AI 子域提到页面级 hook（顺带把本轮省下的序号守卫落地并腾出体量余量）；装向导三条 return 路径的逐路径用例。
   - 平台：④ 基线 20 处已知裸比较按 owner 分批迁移；判据 ⑤ 三形态推广成「入口判定等价写法族」；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+### Round 6 — 2026-12-03（中断路径收尾 + 守卫「把数据当代码」整族）
+
+- 输入：Round 5 留下的 executor abort 两处、web 分页/向导路径、控制面守卫误报清扫。
+- 结果（Round 6 收口）：
+  - **守卫链 136/136**；四端：admin-api **642 suites / 10,283 passed**、admin-web **458 files / 3,597 passed**、executor-node **77 suites / 2,161 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **executor**：`runProcess` 经复核**不是** `run-command` 的同款缺陷（不传 signal、无 `clearWatchers` 链），但有同族缺口——pid 在 spawn **之后**才登记、prepare 末尾仍有 `await`，abort 落在这段里 kill 端点找不到目标、只 warn 后返回 200，任务照常跑完；已在 spawn 前同一同步段加闸。`startApp` 修掉「spawn 失败仍无条件登记」的真实不一致，并把「停机中启动」的语义定为**拒绝并上报可归因失败**（另一选项是照常登记，代价是执行器退出后进程成孤儿且 `daemonSpecs` 是内存态）。顺带把 `deploy.ts` 的日志/retention 面迁到两个新文件（1441→1305 行，未调基线）。
+  - **web**：执行记录深链 `?page=5` 而实际 2 页仍落空页（与 R5 同类假事实）→ 纯函数 `clampExecPage` 渲染期钳位 + 可见提示 + 换任务清空提示；装向导三条退出路径（超时/已找到/不可见）经复核**语义正确**，只补 4 例行为锁（含控制组）。
+  - **控制面**：`expireStalePending` 的逐行 UPDATE（W 张单 = W 条语句，挂在 5 分钟 cron）改为单条 `UPDATE ... WHERE id IN (...) AND status='pending' RETURNING`，W=300 时 **300 → 1**，并补「驱动不回 RETURNING」的降级路径。
+  - **守卫「把数据当代码」整族**：六个源码文本守卫逐个构造夹具复现——`check-index-drift`（字符串里的 `@Index` 假红、SQL 注释里的 `CREATE INDEX` 假绿）、`check-conditional-writes`（小写 `set` 整体失明）、`check-source-text-contracts`（注释里的 `readFileSync` 改变判定、`spread(` 子串误命中）、`check-mutation-residue`（生产代码 117 行 JSDoc 一编辑就红；字符串里写豁免词即可放行真变异体）、`check-handwritten-copies`（注释抄旧值假红/注释留正确值假绿、不认 `.py` 的 `#`）、`check-collaborator-self-call`（行尾注释/字符串假红；JSDoc 里的 `private` 让 public 方法被排除出判据，并暴露一条真实漏报）。共用件新增等长替换的字符串/注释剥离工具，检出中性验证：真仓库仍是 138 条已登记 / 扫描发现 134 个，与修复前逐字相同。
+- 本轮未收口（进 Round 7）：
+  - executor：`execute.ts` 拆分（2142 非注释行、`prepareExecution` 953 行）；停机语义收敛到 `abortExecution(entry, reason)` 单出口；`/app-start` 遇停机应返回 503 而非 500。
+  - 控制面：`triggerDependentTasks` 扇出循环内两处逐任务查询；`deadLetterToSubscribers` 逐订阅 save + 失败计数；`AuditService.log` 无批量入口（会撞 append-only 公开方法面白名单，需单独评审）。
+  - web：AI 子域提到页面级 hook（顺带落地序号守卫并腾出体量余量）；`?page` 不回写 URL 的既有语义未动。
+  - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
 
 ## 5. 模块后续队列（滚动维护）
 

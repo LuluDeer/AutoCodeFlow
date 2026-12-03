@@ -5,6 +5,27 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-03 · Round 6 收口：中断路径收尾 + 守卫「把数据当代码」整族）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 6 收口（已提交，本机真跑，串行）**
+- 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,283 passed（9 skipped）**；admin-web **458 files / 3,597 passed / 23 skipped**；executor-node **77 suites / 2,161 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+- **executor 中断路径收尾**：
+  - `runProcess` 经复核**不是** `run-command` 的同款缺陷（不传 `signal`、没有 `addEventListener`/`clearWatchers` 链），但有同族缺口——pid 在 spawn **之后**才登记进 `runningTaskProcesses`，而 prepare 末尾仍有 `await`；abort 落在这段里时 kill 端点找不到目标、只 warn 后返回 200，任务照常 spawn 并跑完。已在 `runProcess` 入口（spawn 前、同一同步段）加 abort 闸。
+  - `startApp`：最后一道闸到 spawn 之间当前全同步（窗口关闭），但一次 `await` 就会静默重开；另修掉「spawn 失败时 pid 为 undefined 仍无条件登记 ⇒ `/app-status` 报『登记表有、进程没起』」。语义定为**拒绝并上报可归因失败**（另一选项是照常登记，代价是执行器退出后进程成孤儿、且 `daemonSpecs` 是内存态、重启后 `/app-stop` 定位不到）。抽出 `deploy-app-launch.ts`，并把 `deploy.ts` 的日志/retention 面迁到两个新文件（**1441 → 1305 行**，未调基线）。
+- **web**：① 执行记录深链 `?page=5` 而实际只有 2 页仍落空页（与 R5 同类的假事实）→ 纯函数 `clampExecPage` 渲染期钳位 + 可见提示 + 换任务清空提示；② 装向导 tick 的三条退出路径（超时/已找到/不可见）经复核**语义正确**（超时与已找到终止、不可见暂停请求但续期），只补 4 例行为锁，含「正常 tick 仍按周期」的控制组。
+- **控制面**：`expireStalePending` 逐行 UPDATE（W 张陈旧单 = W 条语句，挂在每 5 分钟 cron）改为单条 `UPDATE ... WHERE id IN (...) AND status='pending' RETURNING [id, sessionId]`，**W=300 时 300 → 1**；语义未变（条件写仍钉 pending、`sessionIds` 仍只取真正命中的行），并补「驱动不回 `RETURNING`」的降级路径（宁可多收敛不可漏收敛，因为单子已置 expired、下一拍再也扫不到）。
+- **守卫「把数据当代码」整族（六个）**：`check-index-drift`（字符串里的 `@Index` 假红、SQL 模板串里 `--` 注释的 `CREATE INDEX` 假绿）、`check-conditional-writes`（`RAW_UPDATE_RE` 带 `/i` 但 `indexOf('SET')` 大小写敏感 ⇒ 小写 `update ... set` 整体失明）、`check-source-text-contracts`（注释里引一句 `readFileSync(...'executor.service.ts')` 就把只读 json 判成读实现源码；`spread(` 子串误命中）、`check-mutation-residue`（生产代码 117 行 JSDoc 一编辑就红；字符串里写豁免词即可放行真变异体）、`check-handwritten-copies`（注释抄旧值假红 / 注释留正确值假绿；不认 `.py` 的 `#`）、`check-collaborator-self-call`（行尾注释与字符串里的 `this.x()` 假红；JSDoc 里的 `private` 让 public 方法被排除出判据，并暴露一条真实漏报）。共用件新增等长替换的字符串/注释剥离工具（行号不漂）；检出中性验证：真仓库仍是 **138 条已登记 / 扫描发现 134 个**，与修复前逐字相同。
+
+**Round 6 未收口（Round 7 任务板）**
+- **executor**：`execute.ts` 拆分（2142 非注释行、`prepareExecution` 953 行）；停机语义收敛到 `abortExecution(entry, reason)` 单出口；`/app-start` 遇停机应返回 503 而非 500（控制台会显示成「启动失败」而非「稍后重试」）。
+- **控制面**：`triggerDependentTasks` 扇出循环内两处逐任务查询（W 个下游 = W 组串行往返）；`deadLetterToSubscribers` 逐订阅 `save` + 失败计数（2W 条语句）；`AuditService.log` 无批量入口（69 个调用点里 3 处在循环里逐条 `save`，加 `logBatch` 会撞 `audit-append-only.spec` 的公开方法面白名单，需单独评审）。
+- **web**：AI 子域提到页面级 hook（顺带落地序号守卫并腾出体量余量）；`?page` 只在挂载时读一次、不回写 URL 属既有语义未动。
+- **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+---
+
 ## 本次交接（2026-12-03 · Round 5 收口：部署中断三个真实缺陷 + 守卫的守卫）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
