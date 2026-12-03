@@ -45,11 +45,11 @@ WALKTHROUGH_BASE_URL=http://localhost:5176 node scripts/ux-walkthrough.mjs
 
 | 路径 | 数量 | 体积 | 说明 |
 |---|---|---|---|
-| `apps/admin-web/test-results/ux-walkthrough/*.png` | **212** | **17.3MB** | 375px 静止 37 + 600px 37 + 1280px 37 + 交互 `*-open` 24 + 暗色 `*-dark` 77（含 3 张 `*-open-dark`） |
-| `apps/admin-web/test-results/ux-walkthrough/report.md` | 1 | 50KB | 逐页明细 + 交互态表 + 暗色表 |
-| `apps/admin-web/test-results/round15-docs-screenshots/{zh,en}/*.png` | **26**（13+13） | **3.7MB** | 全部 1760×1100，92–229KB/张 |
-| `apps/admin-web/test-results/round15-evidence/dropdown-broken.png` | 1 | — | §4 缺陷证据（点「更多」无菜单） |
-| `apps/admin-web/test-results/round15-evidence/dropdown-with-transition-property-fix.png` | 1 | — | 同一操作 + 候选修复后的对照（菜单正常出现） |
+| `apps/admin-web/test-results/…/ux-walkthrough/*.png` | **212** | **17.3MB** | 375px 静止 37 + 600px 37 + 1280px 37 + 交互 `*-open` 24 + 暗色 `*-dark` 77（含 3 张 `*-open-dark`） |
+| `apps/admin-web/test-results/…/ux-walkthrough/report.md` | 1 | 50KB | 逐页明细 + 交互态表 + 暗色表 |
+| `apps/admin-web/test-results/…/round15-docs-screenshots/*.png` | **26**（13+13） | **3.7MB** | 全部 1760×1100，92–229KB/张 |
+| `apps/admin-web/test-results/…/round15-evidence/dropdown-broken.png` | 1 | — | §4 缺陷证据（点「更多」无菜单） |
+| `apps/admin-web/test-results/…/round15-evidence/dropdown-with-transition-property-fix.png` | 1 | — | 同一操作 + 候选修复后的对照（菜单正常出现） |
 
 `ls -la` 节选（zh 目录 13 张，全部 1760×1100）：
 ```text
