@@ -121,6 +121,19 @@ const initialCursorStack = (
   firstPageCursor: string | undefined,
 ): CursorStack => ({ stack: [firstPageCursor ?? null], index: 0 });
 
+/** 包列表空态：筛选无匹配 ≠ 从未上传，后者才引导上传，前者只提供清除筛选。 */
+function PackageListEmpty({ hasFilters, onClear }: { hasFilters: boolean; onClear: () => void }) {
+  const { t } = useTranslation();
+  if (!hasFilters) {
+    return <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty')} />;
+  }
+  return (
+    <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty.noMatch')}>
+      <Button type="link" size="small" onClick={onClear}>{t('execPkg.clearFilters')}</Button>
+    </AntEmpty>
+  );
+}
+
 export default function ExecutorPackagesPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充走 antd token，暗色主题自适应。
@@ -861,7 +874,7 @@ export default function ExecutorPackagesPage() {
             ? <PageSkeleton variant="table" rows={4} />
             : loadError
               ? null
-              : <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty')} />,
+              : <PackageListEmpty hasFilters={Boolean(search || typeFilter || statusFilter)} onClear={() => { setSearch(''); setTypeFilter(''); setStatusFilter(''); setPage(1); resetCursorStack(stablePaging); }} />,
         }}
       />
 
