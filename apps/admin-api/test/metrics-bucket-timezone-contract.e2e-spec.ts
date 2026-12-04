@@ -143,18 +143,48 @@ function buildService(ds: DataSource): ExecutorService {
   );
 }
 
+/**
+ * 时间基准：**全部相对 `Date.now()` 生成**，杜绝硬编码墙钟的「时间炸弹」。
+ *
+ * `getExecutorMetricsHistory` 只查最近 `METRICS_HISTORY_WINDOW_MS = 24h`
+ * （`h.createdAt > :since`，`since = new Date(Date.now() - 24h)`）。旧夹具写死
+ * 2026-12-03 09:xx，CI 跑到 2026-12-04T09:24Z 时已经过去 24h23m → 滑出窗口 →
+ * history 为空 → ③ 必然红。改成相对时间后，无论 CI 何时跑，快照恒在窗口内。
+ *
+ * 取「3 小时前并向下对齐到 15 分钟边界」：距 24h 边界有 21h 余量；三种会话下
+ * 窗口谓词（naive 列隐式 cast 到 timestamptz，按会话时区解释）分别解读为
+ * UTC=3h 前 / Asia/Shanghai(+8)=11h 前 / America/New_York(-5)=2h 后，
+ * 三者都严格 `> since`。而分桶表达式 `EXTRACT(EPOCH FROM naive)` 恒按 UTC，
+ * 与会话时区无关，所以三组桶逐字节相同。
+ */
+const BUCKET_MS = 15 * 60 * 1000;
+const BASE_MS = Math.floor((Date.now() - 3 * 60 * 60 * 1000) / BUCKET_MS) * BUCKET_MS;
+
+/** epoch 毫秒 → naive 墙钟字面量（UTC 口径、无时区后缀），喂给 `$n::timestamp`。 */
+function naiveUtcWallClock(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+}
+
+/** 与 getExecutorMetricsHistory 输出同口径的桶起始 ISO 串（`.000Z`）。 */
+function bucketIso(ms: number): string {
+  return new Date(Math.floor(ms / BUCKET_MS) * BUCKET_MS).toISOString();
+}
+
+/** 两条快照落在 BASE 桶（+1/+14 分钟），一条落在下一桶（+16 分钟）。 */
+const EXPECTED_BUCKETS = [bucketIso(BASE_MS), bucketIso(BASE_MS + BUCKET_MS)];
+
 /** 夹具：一台执行器 + 3 条历史快照（createdAt 用**显式 naive 字面量**，三会话同值）。 */
 const FIXTURE = {
   address: `r13bkt-${RUN}:3002`,
   executorId: randomUUID(),
   /**
-   * 三条快照的 naive 墙钟。刻意落在**同一个 15 分钟桶内**的两条 + 跨桶一条：
-   * 分桶若按会话时区漂移，跨桶那条的归属会变，桶数也会变。
+   * 三条快照的 naive 墙钟（相对 BASE_MS 生成）。刻意落在**同一个 15 分钟桶内**
+   * 的两条 + 跨桶一条：分桶若按会话时区漂移，跨桶那条的归属会变，桶数也会变。
    */
   rows: [
-    { naive: "2026-12-03 09:01:00", cpu: 10, mem: 20, running: 1 },
-    { naive: "2026-12-03 09:14:00", cpu: 30, mem: 40, running: 2 },
-    { naive: "2026-12-03 09:16:00", cpu: 50, mem: 60, running: 3 },
+    { naive: naiveUtcWallClock(BASE_MS + 1 * 60 * 1000), cpu: 10, mem: 20, running: 1 },
+    { naive: naiveUtcWallClock(BASE_MS + 14 * 60 * 1000), cpu: 30, mem: 40, running: 2 },
+    { naive: naiveUtcWallClock(BASE_MS + 16 * 60 * 1000), cpu: 50, mem: 60, running: 3 },
   ],
 };
 
@@ -338,11 +368,8 @@ describe("R13 桶计算时区契约：naive timestamp 的 extract(epoch) 与会�
   it("③ 桶计算：真 getExecutorMetrics 在三种会话下产出逐字节相同的 15 分钟分桶", async () => {
     const byZone = await historyTimestampsByZone();
     const utc = byZone.get("UTC") as string[];
-    // 3 条快照落在 2 个桶（09:00 与 09:15，UTC 口径）。
-    expect(utc).toEqual([
-      "2026-12-03T09:00:00.000Z",
-      "2026-12-03T09:15:00.000Z",
-    ]);
+    // 3 条快照落在 2 个桶（BASE 桶与下一桶，UTC 口径）；期望值随 seed 动态计算。
+    expect(utc).toEqual(EXPECTED_BUCKETS);
     for (const tz of SESSION_ZONES) {
       const got = byZone.get(tz) as string[];
       expect(got).toEqual(utc);
@@ -353,7 +380,7 @@ describe("R13 桶计算时区契约：naive timestamp 的 extract(epoch) 与会�
       FIXTURE.executorId,
     );
     expect(metrics.history[0]).toEqual({
-      timestamp: "2026-12-03T09:00:00.000Z",
+      timestamp: EXPECTED_BUCKETS[0],
       cpuUsage: 20,
       memUsage: 30,
       runningTaskCount: 2,
