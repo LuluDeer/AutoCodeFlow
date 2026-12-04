@@ -1034,8 +1034,10 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
     let gitSpawnCall = 0;
     const pendingGit: Array<Function> = [];
     const spawnSignals: Array<AbortSignal | undefined> = [];
-    (mockCp.spawn as jest.Mock).mockImplementation((_cmd: string, _args: string[], opts?: any) => {
+    const killPids: string[] = [];
+    (mockCp.spawn as jest.Mock).mockImplementation((cmd: string, args: string[], opts?: any) => {
       gitSpawnCall++;
+      if (cmd === 'taskkill') killPids.push(String(args[3]));
       if (opts?.signal) spawnSignals.push(opts.signal);
       return {
         stdout: { on: jest.fn() },
@@ -1078,9 +1080,14 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
     // 停机 drain：abort 所有 live execution → git clone 的 runCommand signal 触发
     const n = abortAllLiveExecutions();
     expect(n).toBe(1);
-    expect(spawnSignals.length).toBeGreaterThan(0);
-    for (const sig of spawnSignals) {
-      expect(sig!.aborted).toBe(true);
+    // win32 已按 W-25 摘掉 spawn 的 signal（Node 内置 abort 会先 TerminateProcess
+    // 直接子进程、让孙进程成孤儿），改为断言我们自己的 onAbort → taskkill /T /F
+    // 打到 clone 子进程 pid——同样证明「abort 真的整树回收」；POSIX 保留原契约。
+    if (process.platform === 'win32') {
+      expect(killPids).toContain('33333');
+    } else {
+      expect(spawnSignals.length).toBeGreaterThan(0);
+      for (const sig of spawnSignals) expect(sig!.aborted).toBe(true);
     }
 
     // 树杀后的 git 子进程退出 → prepare 转 ExecutionCancelledError

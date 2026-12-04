@@ -174,6 +174,8 @@ describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
   });
 
   afterEach(() => {
+    spawnShimRestore?.();
+    spawnShimRestore = null;
     process.env.PATH = savedPath;
     for (const fn of cleanups.splice(0)) {
       try {
@@ -210,37 +212,50 @@ while :; do sleep 1; done
   }
 
   /**
-   * win32 等价夹具：cmd.exe 启动器 + node 脚本（jest 自己就是 node，故 node 必在）。
-   * 直接子进程是 cmd.exe，node 脚本和它 `spawn` 的孙进程都在同一 Windows 进程树里，
-   * `killProcessTree` 的 taskkill /T /F 才能整树回收；POSIX 仍走上面的 /bin/sh 脚本，
-   * 一个字节都不改。
+   * win32 等价夹具（真机）：cmd.exe 启动器 + node 脚本。
    *
-   * 之所以不能沿用 `hangScript`：无扩展名的 `#!/bin/sh` 文件在 Windows 不可执行，
-   * 且 `/bin/sh` / `sh -c` 在 Windows 不存在（CI 前置 waitFor 等不到 pid 文件）。
+   * 注意 `.cmd` 文件**必须**经 `shell:true` 调用：CreateProcess 只会给无扩展名
+   * 命令补 `.exe`，PATH 里的 `.cmd` 对 `spawn('git')` 完全不可见（真机反而命中
+   * runner 自带的 git.exe），这就是上一轮夹具在真 Windows 上造不出 pid 文件的
+   * 根因。installWinSpawnShim 只把这两个命令的执行解析改成 `shell:true`，
+   * 子进程本身仍是真进程、真父子进程树、真 taskkill /T /F。
+   * POSIX 仍走上面的 /bin/sh 脚本，一个字节都不改。
    */
-  function winHangStubs(
+  function winCmdStubs(
     name: string,
-    pidFile: string,
-    childPidFile?: string,
+    opts: { pidFile?: string; childPidFile?: string; version?: string; hang?: boolean } = {},
   ): Record<string, string> {
-    const grandchild = childPidFile
-      ? `const g = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });\n` +
-        `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(g.pid));\n`
-      : '';
     const js =
-      `const fs = require('fs');\n` +
-      `const cp = require('child_process');\n` +
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n` +
-      grandchild +
-      `setInterval(() => {}, 1000);\n`;
+      `const fs=require('fs');\n` +
+      `const cp=require('child_process');\n` +
+      (opts.pidFile ? `fs.writeFileSync(${JSON.stringify(opts.pidFile)},String(process.pid));\n` : '') +
+      (opts.childPidFile
+        ? `const g=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});\n` +
+          `fs.writeFileSync(${JSON.stringify(opts.childPidFile)},String(g.pid));\n`
+        : '') +
+      (opts.version ? `console.log(${JSON.stringify(opts.version)});\n` : '') +
+      (opts.hang ? `setInterval(()=>{},1000);\n` : `process.exit(0);\n`);
     return {
       [`${name}.cmd`]: `@echo off\r\n"${process.execPath}" "%~dp0${name}-tree.js" %*\r\n`,
       [`${name}-tree.js`]: js,
     };
   }
 
-  /** win32 版「立刻成功」的 git stub（prewarm 用例要把流程推进到探测阶段）。 */
-  const WIN_GIT_OK = '@echo off\r\nexit /b 0\r\n';
+  const realCp: typeof import('child_process') = require('child_process');
+  let spawnShimRestore: (() => void) | null = null;
+
+  /** 只在真 Windows 安装：把 `git`/`python3` 的 spawn 解析改到 `.cmd` + shell。 */
+  function installWinSpawnShim(dir: string): void {
+    if (path.sep !== '\\') return; // POSIX / 强制 platform 模拟：无 CreateProcess，无需 shim
+    const actual = realCp.spawn;
+    const spy = jest.spyOn(realCp, 'spawn').mockImplementation(((cmd: any, args: any, opts: any) => {
+      if ((cmd === 'git' || cmd === 'python3') && realFs.existsSync(path.join(dir, `${cmd}.cmd`))) {
+        return (actual as any)(path.join(dir, `${cmd}.cmd`), args, { ...(opts ?? {}), shell: true });
+      }
+      return (actual as any)(cmd, args, opts);
+    }) as any);
+    spawnShimRestore = () => spy.mockRestore();
+  }
 
   it('① ② ③ abort：整组回收子进程、tmp 无残留、失败原因可归因', async () => {
     const pidFile = path.join(os.tmpdir(), `acf-git-${process.pid}-${Date.now()}.pid`);
@@ -258,17 +273,17 @@ while :; do sleep 1; done
       }
     });
 
-    fakeBin(
-      process.platform === 'win32'
-        ? winHangStubs('git', pidFile, childPidFile)
-        : {
-            // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
-            git: hangScript(
-              pidFile,
-              `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
-            ),
-          },
-    );
+    if (process.platform === 'win32' && path.sep === '\\') {
+      installWinSpawnShim(fakeBin(winCmdStubs('git', { pidFile, childPidFile, hang: true })));
+    } else {
+      // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
+      fakeBin({
+        git: hangScript(
+          pidFile,
+          `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
+        ),
+      });
+    }
 
     const payload = {
       deploymentId: 'dep-abort-1',
@@ -427,17 +442,24 @@ while :; do sleep 1; done
       }
     });
 
-    fakeBin(
-      process.platform === 'win32'
-        ? { ...winHangStubs('python3', probePidFile), 'git.cmd': WIN_GIT_OK }
-        : {
-            // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
-            git: '#!/bin/sh\nexit 0\n',
-            // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
-            // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
-            python3: hangScript(probePidFile),
-          },
-    );
+    if (process.platform === 'win32' && path.sep === '\\') {
+      // git clone 立刻成功（且能应答 --version 探测），把流程推进到 prewarm；
+      // python3 探测子进程永不退出：abort 若覆盖不到它，drain 要等自身 5s 超时。
+      installWinSpawnShim(
+        fakeBin({
+          ...winCmdStubs('git', { version: 'git version 2.43.0' }),
+          ...winCmdStubs('python3', { pidFile: probePidFile, hang: true }),
+        }),
+      );
+    } else {
+      fakeBin({
+        // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
+        git: '#!/bin/sh\nexit 0\n',
+        // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
+        // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
+        python3: hangScript(probePidFile),
+      });
+    }
 
     const payload = {
       deploymentId: 'dep-probe-1',

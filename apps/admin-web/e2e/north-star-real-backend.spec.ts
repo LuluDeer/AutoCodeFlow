@@ -302,7 +302,21 @@ test('真浏览器渲染真后端数据：严格值 1 / 近似值 / 警告 / 全
   await expect(page.getByTestId('north-star-confirmed')).toHaveText('1');
   await expect(page.getByTestId('north-star-proxy-executions')).toHaveText('1');
   await expect(page.getByTestId('north-star-global-tag')).toBeVisible();
+  // 警告常驻渲染，但位于默认折叠的 <details class="dash5-ns-guard"> 内
+  // （NorthStarCard.tsx:314，summary 在 :315）。先点开该 details 的 summary 再断言可见，
+  // 不能把折叠态误判成「警告缺失」。以 warnings testid 的父节点锚定：页面上有两个
+  // .dash5-ns-guard（promotion-reasons 与 warnings），裸 class 选择器会 strict-mode 冲突；
+  // 也不依赖 locale 文案定位 summary。
+  const warningsSummary = page
+    .getByTestId('north-star-warnings')
+    .locator('xpath=..')
+    .locator('summary');
+  await expect(warningsSummary).toBeVisible();
+  await warningsSummary.click();
   await expect(page.getByTestId('north-star-warnings')).toBeVisible();
+  await expect(page.getByTestId('north-star-warnings')).toContainText(
+    '有产物/有证据 ≠ 被业务确认',
+  );
   await expect(
     page
       .getByTestId('north-star-warning')

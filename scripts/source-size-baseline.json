@@ -1687,10 +1687,10 @@
     "apps/executor-node/src/routes/execute.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 2686,
-      "why": "R49 重签：2481→2515（+34）停机 abort failureReason=executor_restart 与 SIGKILL 显式 unknown 两条回归用例（反证：去 failureReason → 4 failed，删则失去分因/重试一致性证据），另 2 条存量断言同步更新；回滚值 2481。 | R74-W5 判值口径的 4 条验收用例（原文公网+admin基址→元数据 / 原文linkLocal+基址公网 / 非uploads路径 / 全安全）；回滚值 2414 | 【2026-12-01 集成重签：executor-runtime P0「完整缓存 --unshallow 硬失败」回归用例】新增 5 例（完整缓存不跑 --unshallow、浅缓存先加深、best-effort 失败继续、abort 仍抛、fetch --all 失败才抛），含 gitChild/recordGit 夹具，非注释行 2515→2645、最长函数 22→28；反证：实现前 5 例全红。回滚值 2515/22。 | 【2026-12-01 发现 3 / task-9 既有增长】产物异步化新增契约用例与既有用例 await 化，非注释行 2645→2683（+38）。回滚值 2645。 | 【2026-12-03 Round 2 重签 2683→2686】P2-8 降级断言由平台相关 toBeUndefined 改为「三键均非任务 .tmp 且 TMPDIR 等于宿主继承值」；回滚值 2683。 | 【R20 复核 P2 标注 2026-12-04】本条是**跨提交签字**：在 96b0a6ec 内实测 nonCommentLines=2683，2686 要到后续提交 7fb5f7c6 才成立。值不改（当前实测=2686，下调会立刻红），瑕疵如实留痕：下次重签必须附「本提交内实测」输出。",
+      "maxLines": 2693,
+      "why": "R49 重签：2481→2515（+34）停机 abort failureReason=executor_restart 与 SIGKILL 显式 unknown 两条回归用例（反证：去 failureReason → 4 failed，删则失去分因/重试一致性证据），另 2 条存量断言同步更新；回滚值 2481。 | R74-W5 判值口径的 4 条验收用例（原文公网+admin基址→元数据 / 原文linkLocal+基址公网 / 非uploads路径 / 全安全）；回滚值 2414 | 【2026-12-01 集成重签：executor-runtime P0「完整缓存 --unshallow 硬失败」回归用例】新增 5 例（完整缓存不跑 --unshallow、浅缓存先加深、best-effort 失败继续、abort 仍抛、fetch --all 失败才抛），含 gitChild/recordGit 夹具，非注释行 2515→2645、最长函数 22→28；反证：实现前 5 例全红。回滚值 2515/22。 | 【2026-12-01 发现 3 / task-9 既有增长】产物异步化新增契约用例与既有用例 await 化，非注释行 2645→2683（+38）。回滚值 2645。 | 【2026-12-03 Round 2 重签 2683→2686】P2-8 降级断言由平台相关 toBeUndefined 改为「三键均非任务 .tmp 且 TMPDIR 等于宿主继承值」；回滚值 2683。 | 【R20 复核 P2 标注 2026-12-04】本条是**跨提交签字**：在 96b0a6ec 内实测 nonCommentLines=2683，2686 要到后续提交 7fb5f7c6 才成立。值不改（当前实测=2686，下调会立刻红），瑕疵如实留痕：下次重签必须附「本提交内实测」输出。 | 【2026-12-04 W-25 win32 abort 竞态回归修复重签 2686→2693】CI run 47282680246 真 Windows 上 execute.spec.ts:1081 对「spawn 收到 signal」的实现细节断言失败，且该断言失败卡住 gitOps 队列级联 11 条 git-cache/kill 用例；修复为平台感知断言（POSIX 保留 signal 传递，win32 断言 onAbort→taskkill /T /F 打到 clone pid），仅 +7 非注释行。本轮无法拆分，下轮重构时回收。回滚值 2686。",
       "ceiling": {
-        "nonCommentLines": 2686,
+        "nonCommentLines": 2693,
         "functionLines": 28,
         "ctorParams": 0,
         "exports": 0,

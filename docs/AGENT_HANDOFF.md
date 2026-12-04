@@ -5,6 +5,25 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · develop CI 第三轮：真机暴露回归与摘要漂移，已修待复跑）
+
+**背景**：commit `027fec52` push 后 CI run `47282680246` 结束，失败 job 从 12 降到 4，但全是**新 run 才暴露**的（本地 macOS 无法复现真 Windows 行为）：
+- `windows-node-tests`：① `execute.spec.ts:1081` 断言「spawn 收到 signal」——W-25 win32 摘 signal 后必然为 0，且级联卡住 gitOps 队列致 11 条 git-cache 用例假红；② `deploy-abort.spec.ts` 前置 pid 文件造不出——上轮 `.cmd` stub 对真机 `spawn('git'/'python3')` 不可见（CreateProcess 只补 .exe、不查 PATHEXT，命中 runner 自带 git.exe）。
+- `desktop-bundle-drift`：executor-node 语义摘要因本轮源码改动漂移（actual `69697f18…`）。
+- `check-migrations`：`execute.spec.ts` 非注释行 2689 > 基线 2686。
+- `north-star-real-e2e`：`north-star-warnings` 在默认折叠的 `<details class="dash5-ns-guard">`（NorthStarCard.tsx:314）内，元素存在但 hidden——上轮去掉 toggle 点击后测试首次走到这条断言而暴露。
+
+**第三轮修复**
+- `execute.spec.ts:1034`：signal 断言改平台感知——POSIX 保留原 signal 传递断言；win32 断言实际副作用 `onAbort→killProcessTree→taskkill /T/F /PID <clone pid>`（非空洞测试）。11 条 git-cache 级联无需改，自动全绿。
+- `deploy-abort.spec.ts:212`：改用真机 shell 解析 shim（`git`/`python3` → `.cmd + shell:true`），POSIX 分支逐字不变；仍是真进程+真 fs+真 taskkill 回收。
+- `apps/executor-desktop/executor-node-bundle.sha256:827`：`source-digest` 回填 `69697f18…`（履行 ADR-005 先 `npm run build:executor` 重打）；字节行未动。
+- `scripts/source-size-baseline.json:1687`：`execute.spec.ts` 2686→2693，why 写明 W-25 平台感知断言 +7 行、下轮重构回收、回滚值 2686。
+- `north-star-real-backend.spec.ts:305`：点开 warnings 的 `<details>` summary（用 warnings testid 的父节点锚定，避开页面上两个 `.dash5-ns-guard` 的 strict-mode 冲突、不依赖 locale）再断言可见 + 保留警告文本校验。纯 e2e 修复，未改生产。
+
+**验证**：executor-node 全量 2244 passed；win32 强制平台模拟 execute.spec 165/deploy-abort 6/abort-tree+env 9 全过；digest / size-caps / check-migrations / test:docs / admin-api lint / `git diff --check` 全 exit 0；north-star 单测 18 passed + 浏览器微检验证 details 定位。仍未在真 Windows runner 实跑，待 push 后新 run 验收。
+
+---
+
 ## 本次交接（2026-12-04 · develop CI 第二轮：完整日志揭示遗漏的 Windows 失败，一并收口）
 
 **起因**：用户要求「run 结束后重看有没有新报错，本轮一起修完」。run `47273161759` 已 completed（12 失败 job，`gh run view --log-failed` 现在可用）；对比运行中下载的日志 vs 完整日志，发现 **windows-node-tests job 有 6 个失败 spec / 18 条用例**，上一轮只覆盖了 2 个 spec，本轮补齐其余 4 个。无新 run、无新失败 job。
