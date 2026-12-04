@@ -27,6 +27,7 @@ import { useExecutionsList, invalidateExecutionData, sseFallbackRefetchInterval 
 import { SSE_STATUS_KEYS } from '../api/sse-client';
 import { useExecutionsStream } from '../hooks/useExecutionsStream';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -94,21 +95,9 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
 
 /**
  * P2-3：pageSize 合法区间与后端契约（PageQueryDto @Min(1) @Max(100)）对齐。
- *
- * 深链 `?pageSize=999` 原样进请求会被后端 400 拒绝（「参数校验失败：pageSize
- * must not be greater than 100」），整页落入错误态。任何来源（URL 首帧 /
- * URL 二次同步 / 保存视图 / Pagination onChange）都必须先过这里：非法值
- * （非整数 / ≤0 / >100）回落默认 20——与 ProjectsPage 的
- * `ps > 0 && ps <= 100 ? ps : 20` 同一口径，不把校验错误交给用户去看。
+ * 深链 `?pageSize=999` 原样进请求会被后端 400 拒绝，整页落入错误态。
+ * 解析统一走 utils/pageSize 的 parsePageSize（R25/R26 曾因各页各写一套而漂移）。
  */
-function normalizePageSize(value: unknown): number {
-  const ps = Number(value);
-  const isInteger = Number.isInteger(ps);
-  const isPositive = ps > 0;
-  const withinMax = ps <= 100;
-  const valid = isInteger && isPositive && withinMax;
-  return valid ? ps : 20;
-}
 
 type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string }> => ({
@@ -255,7 +244,7 @@ export default function ExecutionsPage() {
     const p = Number(searchParams.get('page'));
     return Number.isInteger(p) && p > 0 ? p : 1;
   });
-  const [pageSize, setPageSize] = useState(() => normalizePageSize(searchParams.get('pageSize')));
+  const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
   const [statuses, setStatuses] = useState<string[]>(() => parseStatusFilter(searchParams.get('status') ?? undefined));
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [executorFilter, setExecutorFilter] = useState(() => searchParams.get('executor') || '');
@@ -404,7 +393,7 @@ export default function ExecutionsPage() {
         setTimeRange,
         setPage,
         // 保存视图可能来自旧版本/被篡改的 localStorage：同样过 pageSize 闸门
-        setPageSize: (v) => setPageSize(normalizePageSize(v)),
+        setPageSize: (v) => setPageSize(parsePageSize(v)),
       },
       view.filters,
     );
@@ -471,12 +460,12 @@ export default function ExecutionsPage() {
       startTime: timeRange?.[0]?.toISOString(),
       endTime: timeRange?.[1]?.toISOString(),
     },
-    { page: 1, pageSize: 20, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
+    { page: 1, pageSize: DEFAULT_PAGE_SIZE, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
     {
       page: (v) => { setPage(v); resetCursorStack(stablePaging); },
       // 外部深链可能带 ?pageSize=999（parseUrlState 只挡非正整数，不挡上限），
       // 这里是 URL→state 的唯一入口，必须再钳制一次，否则首帧的归一化会被覆盖。
-      pageSize: (v) => { setPageSize(normalizePageSize(v)); resetCursorStack(stablePaging); },
+      pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
       status: (v) => { setStatuses(parseStatusFilter(v)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
       executor: (v) => { setExecutorFilter(v); resetCursorStack(stablePaging); },
@@ -1152,7 +1141,7 @@ export default function ExecutionsPage() {
                 setPage(p);
                 // antd 的 pageSize 选项本就 ≤100；此处仍统一过闸门，防止受控值
                 // 被异常输入（测试/未来自定义选项）带出契约区间。
-                setPageSize(normalizePageSize(ps));
+                setPageSize(parsePageSize(ps));
                 resetCursorStack(stablePaging);
               }}
             />

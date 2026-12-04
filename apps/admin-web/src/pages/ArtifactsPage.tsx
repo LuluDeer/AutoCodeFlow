@@ -44,6 +44,7 @@ import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import { copyText } from '../utils/clipboard';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 import { message } from '../utils/toast';
 import {
   ARTIFACT_EXTENSION_FILTERS,
@@ -57,15 +58,6 @@ import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
 import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
-
-const DEFAULT_PAGE_SIZE = 20;
-const MAX_PAGE_SIZE = 100;
-
-/** URL 深链的 pageSize 只接受 1..100；越界/非法回落默认 20（与 ProjectsPage 同口径）。 */
-function clampPageSize(raw: string | number): number {
-  const n = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isInteger(n) && n > 0 && n <= MAX_PAGE_SIZE ? n : DEFAULT_PAGE_SIZE;
-}
 
 /** 页面初始值同步读 URL（合法正整数），避免首帧把深链参数误删。 */
 function initialPage(raw: string | null): number {
@@ -367,7 +359,7 @@ export default function ArtifactsPage() {
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(() => initialPage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() =>
-    clampPageSize(searchParams.get('pageSize') ?? DEFAULT_PAGE_SIZE),
+    parsePageSize(searchParams.get('pageSize')),
   );
   const [applicationId, setApplicationId] = useState<string | undefined>();
   const [taskId, setTaskId] = useState<string | undefined>();
@@ -390,7 +382,7 @@ export default function ArtifactsPage() {
     },
     {
       page: (v) => setPage(Number(v)),
-      pageSize: (v) => setPageSize(clampPageSize(v)),
+      pageSize: (v) => setPageSize(parsePageSize(v)),
       applicationId: (v) => setApplicationId(v || undefined),
       taskId: (v) => setTaskId(v || undefined),
       q: (v) => setQ(v || undefined),
@@ -645,7 +637,7 @@ export default function ArtifactsPage() {
               showTotal={undefined}
               onChange={(nextPage, nextPageSize) => {
                 setPage(nextPage);
-                setPageSize(nextPageSize);
+                setPageSize(parsePageSize(nextPageSize));
               }}
             />
           ) : null}

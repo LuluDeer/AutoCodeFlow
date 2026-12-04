@@ -28,6 +28,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, type User, type CreateUserDto, type UpdateUserDto } from '../api/users';
 import { isFormValidationError, showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 // P1-1：读当前登录用户——自己那行的启用开关置灰（后端 400 兜底）
 import { useAuthStore } from '../store/auth';
 // 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
@@ -68,14 +69,6 @@ const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
   admin: t('users.role.admin'),
   user: t('users.role.user'),
 });
-
-/** 每页条数口径：后端 @Max(100)；非法/越界回落默认 20（与 ProjectsPage 同口径）。 */
-const DEFAULT_PAGE_SIZE = 20;
-function clampPageSize(value: number): number {
-  return Number.isInteger(value) && value > 0 && value <= 100
-    ? value
-    : DEFAULT_PAGE_SIZE;
-}
 
 /**
  * P1-1（对齐后端 ad5bdef4 isActive 写面）：行内启用/禁用开关（桌面状态列与
@@ -136,7 +129,7 @@ export default function UserManagementPage() {
   const [pageSize, setPageSize] = useState(() =>
     // URL-SYNC-01：pageSize 钳制 1..100（后端 @Max(100)）——越界回落默认 20，
     // 否则 UI 显示「999 条/页」而 API 层悄悄钳到 100/20，口径不一致。
-    clampPageSize(Number(searchParams.get('pageSize'))),
+    parsePageSize(searchParams.get('pageSize')),
   );
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
@@ -188,7 +181,7 @@ export default function UserManagementPage() {
   useUrlStateSync(
     { page, pageSize, q: debouncedSearch },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, q: '' },
-    { page: setPage, pageSize: (v) => setPageSize(clampPageSize(v)), q: setSearchText },
+    { page: setPage, pageSize: (v) => setPageSize(parsePageSize(v)), q: setSearchText },
   );
 
   // Reset to page 1 when search text changes（后端按新 search 重新分页）
@@ -625,7 +618,7 @@ export default function UserManagementPage() {
                   与 ProjectsPage 同款「至少一个入口」口径；与桌面共用 page 状态。 */}
               {users.length > 0 && (
                 <Pagination size="small" current={displayPage} pageSize={pageSize} total={total} showSizeChanger={false}
-                  onChange={(p, ps) => { setPage(p); setPageSize(clampPageSize(ps)); }}
+                  onChange={(p, ps) => { setPage(p); setPageSize(parsePageSize(ps)); }}
                   style={{ alignSelf: 'flex-end' }} />
               )}
             </div>
@@ -651,7 +644,7 @@ export default function UserManagementPage() {
                 setPage(p);
                 // pageSize 与初始 state/URL 同步同一口径：antd 的 size changer
                 // 只给合法值，但这里仍走 clamp，杜绝任何入口绕过 1..100。
-                setPageSize(clampPageSize(ps));
+                setPageSize(parsePageSize(ps));
               },
             }}
             locale={{

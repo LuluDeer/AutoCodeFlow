@@ -29,6 +29,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tasksApi, Task, type BatchItemResult } from '../api/tasks';
 import { useTasksList, invalidateTaskData, usePauseTask, useResumeTask } from '../api/queries';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -82,16 +83,9 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
 }
 
 /**
- * P2-3（C 组真栈审计）：pageSize 合法域 1..100，与后端 PageQueryDto @Max(100) 对齐。
- * 旧实现只校验正整数，`/tasks?pageSize=999` 会把 999 原样发给 GET /tasks，后端
- * 400「参数校验失败：pageSize must not be greater than 100」被铺到页面错误态。
- * 越界/非法深链一律回落默认 20（与 ProjectsPage 同口径）。
+ * P2-3（C 组真栈审计）：pageSize 合法域 1..100 与后端 PageQueryDto @Max(100) 对齐。
+ * 解析统一走 utils/pageSize 的 parsePageSize（R25/R26 曾因各页各写一套而漂移）。
  */
-function clampPageSize(raw: unknown): number {
-  const ps = Number(raw);
-  return Number.isInteger(ps) && ps > 0 && ps <= 100 ? ps : 20;
-}
-
 type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string; color: string }> => ({
   active: { badge: 'success', label: t('taskList.status.active'), color: 'green' },
@@ -213,7 +207,7 @@ export default function TaskListPage() {
     const p = Number(searchParams.get('page'));
     return Number.isInteger(p) && p > 0 ? p : 1;
   });
-  const [pageSize, setPageSize] = useState(() => clampPageSize(searchParams.get('pageSize')));
+  const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
 
   // 搜索防抖：输入框即时回显 search，列表查询跟随 debounced 值，避免每击键发请求
   const debouncedSearch = useDebounce(search);
@@ -297,7 +291,7 @@ export default function TaskListPage() {
     },
     {
       page: 1,
-      pageSize: 20,
+      pageSize: DEFAULT_PAGE_SIZE,
       status: undefined,
       q: '',
       trigger: undefined,
@@ -307,7 +301,7 @@ export default function TaskListPage() {
       page: (v) => { setPage(v); resetCursorStack(stablePaging); },
       // P2-3：URL→state 方向也必须钳制——parseUrlState 只校验正整数，会把 999 回写进
       // state 并触发第二次请求；此处 clamp 后非法深链在请求层不可能出现。
-      pageSize: (v) => { setPageSize(clampPageSize(v)); resetCursorStack(stablePaging); },
+      pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
       status: (v) => { setStatusFilter(v); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
       trigger: (v) => { setTriggerFilter(v); resetCursorStack(stablePaging); },
@@ -322,7 +316,7 @@ export default function TaskListPage() {
     page,
     // P2-3：请求边界再兜一层——无论 state 从哪条路径被写入，GET /tasks 只可能收到
     // 1..100 的 pageSize，杜绝把后端英文校验错误暴露到页面错误态。
-    pageSize: clampPageSize(pageSize),
+    pageSize: parsePageSize(pageSize),
     // 搜索框承诺「搜索任务名、描述」→ 必须发 q（name OR description）。
     // 此前错发 name（只搜任务名），按描述搜索恒为空且不报错。
     q: debouncedSearch || undefined,
@@ -701,7 +695,7 @@ export default function TaskListPage() {
     setTriggerFilter(f.trigger);
     setLastStatusFilter(f.lastStatus);
     setPage(f.page);
-    setPageSize(clampPageSize(f.pageSize));
+    setPageSize(parsePageSize(f.pageSize));
     resetCursorStack(stablePaging);
     taskViews.activate(view.id);
   };
@@ -1005,7 +999,7 @@ export default function TaskListPage() {
               onChange={(p, ps) => {
                 setPage(p);
                 // P2-3 防御：antd 选项通常 ≤100，但 onChange 的 ps 不能假设来源可信。
-                setPageSize(clampPageSize(ps));
+                setPageSize(parsePageSize(ps));
                 if (ps !== undefined && ps !== pageSize) resetCursorStack(stablePaging);
               }}
             />

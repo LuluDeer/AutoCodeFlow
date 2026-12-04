@@ -34,6 +34,7 @@ import { isAdminUser, useAuthStore } from '../store/auth';
 // 直接导入 message，与本仓约定不符。
 import { message } from '../utils/toast';
 import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
 // 新建/编辑弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
@@ -332,7 +333,7 @@ function useProjectsUrlSync(q: string, page: number, pageSize: number): void {
       const write = (key: string, value: string) => (value ? next.set(key, value) : next.delete(key));
       write('q', q);
       write('page', page !== 1 ? String(page) : '');
-      write('pageSize', pageSize !== 20 ? String(pageSize) : '');
+      write('pageSize', pageSize !== DEFAULT_PAGE_SIZE ? String(pageSize) : '');
       return next;
     }, { replace: true });
   }, [q, page, pageSize, setSearchParams]);
@@ -372,10 +373,9 @@ export default function ProjectsPage() {
     const p = Number(searchParams.get('page'));
     return Number.isInteger(p) && p > 0 ? p : 1;
   });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 && ps <= 100 ? ps : 20;
-  });
+  const [pageSize, setPageSize] = useState(() =>
+    parsePageSize(searchParams.get('pageSize')),
+  );
   // P1-2：关键字搜索（后端按名称/描述字面量模糊匹配）。输入框绑定即时值
   // `search` 保证回显，列表查询跟随防抖后的 `debouncedSearch`；q 进 URL 可分享。
   const [search, setSearch] = useState(() => searchParams.get('q')?.trim() ?? '');
@@ -839,7 +839,7 @@ export default function ProjectsPage() {
               showSizeChanger={false}
               onChange={(p, ps) => {
                 setPage(p);
-                setPageSize(ps);
+                setPageSize(parsePageSize(ps));
               }}
               style={{ alignSelf: 'flex-end' }}
             />
@@ -875,7 +875,7 @@ export default function ProjectsPage() {
             showTotal: (count) => t('projects.count', { count }),
             onChange: (p, ps) => {
               setPage(p);
-              setPageSize(ps);
+              setPageSize(parsePageSize(ps));
             },
           }}
         />
