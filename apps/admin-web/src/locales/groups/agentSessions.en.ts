@@ -128,6 +128,7 @@ export default {
   'agents.resumeConfirm.cancel': 'Cancel',
   'agents.resumeConfirm.description': 'This re-runs the session and may perform writes and consume tokens.',
   'agents.resumeConfirm.ok': 'Resume',
+  'agents.rowCause': 'Cause: {{message}}',
   'agents.resumeConfirm.title': 'Resume session?',
   'agents.resumeFailed': 'Resume failed (terminal sessions cannot be resumed; create a new session instead)',
   'agents.resumeOk': 'Re-enqueued (same re-entrant path as the first run)',

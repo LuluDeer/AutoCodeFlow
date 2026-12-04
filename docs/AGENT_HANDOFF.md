@@ -24,7 +24,7 @@
 - 新增 `utils/model-route-error.ts`，`workbench/error-guidance.ts` 改为复用，避免两处正则漂移。
 - `InboxPage`：行标题去 taskId；副标题优先「事件原因」，再附注「AI 复盘未运行 / 复盘失败」。
 - `AgentSessionOutcome`：incident 详情新增「事件原因」区（原因 + 聚合条数 + 复盘未运行注）；标签文案由调用方渲染，**不在工具里写死某一 i18n 单元的 key**——收件箱与 Agent 会话分属两个路由单元，写死会让另一条路由显示裸 key（`i18n-route-units` 会红）。
-- `AgentSessionsPage`：桌面行、移动卡片、详情抽屉标题都走 `incidentTitleWithTaskName`；incident 且 `errorMessage` 是模型路由错误时不再当红色错误展示。
+- `AgentSessionsPage`：桌面行、移动卡片、详情抽屉标题都走 `incidentTitleWithTaskName`；桌面「会话」列第二行与移动卡片标题下显示 `AgentIncidentCause`（「原因：…」，单行截断）；incident 且 `errorMessage` 是模型路由错误时不再当红色错误展示。
 - 新增 `agents.executorOffline[WithApp]` 两条词条；`inbox.*` 同义文案保留（两单元不能互相引用）。
 
 **验证分级（最高一级：真栈浏览器）**
@@ -37,7 +37,7 @@
 
 **没做/留给下一轮**
 - `InboxPage` 与 `AgentSessionsPage` 各有一份「AI 复盘未运行」文案（`inbox.failed.analysisSkipped` / `agents.analysisSkipped`）。这是路由单元隔离的必然重复，暂不合并；若要做单一事实源，应放进 shell 单元。
-- incident 行仍没有独立「原因」列，原因只在副标题/详情；列表信息密度是否再加一列需结合窄屏评估。
+- incident 原因已进入列表：桌面「会话」列第二行、移动卡片标题下均显示「原因：…」（单行截断，完整内容见详情）；未新增独立「原因」列，避免 1440 下挤压其他列。
 
 ## 本次交接（2026-12-05 第 2 轮 · 工作台会话可读性：连通状态 / 归因前缀 / 失败指引）
 

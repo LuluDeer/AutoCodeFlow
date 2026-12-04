@@ -1,11 +1,8 @@
 import { Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { AgentSession } from '../api/agent';
-import {
-  formatIncidentCause,
-  incidentCause,
-  incidentSamples,
-} from '../utils/incident';
+import { incidentCause, incidentSamples } from '../utils/incident';
+import AgentIncidentCause from './AgentIncidentCause';
 import { isModelRouteBlockedError } from '../utils/model-route-error';
 
 /** Present the persisted question and final answer as text, not as JSON or a
@@ -22,9 +19,7 @@ export default function AgentSessionOutcome({ session }: { session: AgentSession
     {cause && <section aria-label={t('agents.incidentCauseHeading')}>
       <Typography.Title level={5}>{t('agents.incidentCauseHeading')}</Typography.Title>
       <Typography.Paragraph style={style}>
-        {formatIncidentCause(cause, (address, appName) => (appName
-          ? t('agents.executorOfflineWithApp', { address, app: appName })
-          : t('agents.executorOffline', { address })))}
+        <AgentIncidentCause session={session} />
       </Typography.Paragraph>
       {samples.length > 1 && (
         <Typography.Text type="secondary">

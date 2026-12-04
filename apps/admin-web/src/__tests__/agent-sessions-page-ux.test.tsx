@@ -177,6 +177,7 @@ describe('AgentSessionsPage incident 标题', () => {
 
     renderPage();
     expect(await screen.findByText('执行失败 × 3（demo-hello-fixed，近 5 分钟）')).toBeTruthy();
+    expect(screen.getByText('原因：SSRF 拒绝')).toBeTruthy();
     expect(screen.queryByText(/task-1/)).toBeNull();
   });
 });

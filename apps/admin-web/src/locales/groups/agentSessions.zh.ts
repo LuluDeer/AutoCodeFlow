@@ -128,6 +128,7 @@ export default {
   'agents.resumeConfirm.cancel': '取消',
   'agents.resumeConfirm.description': '将重新执行该会话，可能产生写操作与 token 成本。',
   'agents.resumeConfirm.ok': '确认恢复',
+  'agents.rowCause': '原因：{{message}}',
   'agents.resumeConfirm.title': '恢复会话？',
   'agents.resumeFailed': '恢复失败（终态会话不可恢复，请新建会话重跑）',
   'agents.resumeOk': '已重新入队（走与首次运行同一条可重入链路）',

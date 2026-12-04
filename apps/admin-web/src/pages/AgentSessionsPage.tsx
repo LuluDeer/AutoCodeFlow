@@ -43,10 +43,11 @@ import '../styles/queue-pages-v5.css';
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import AgentSessionCreateModal from '../components/AgentSessionCreateModal';
 import AgentSessionOutcome from '../components/AgentSessionOutcome';
+import AgentIncidentCause from '../components/AgentIncidentCause';
 import AgentStepProgress from '../components/AgentStepProgress';
 import { useAgentSessionDetail } from '../hooks/useAgentSessionDetail';
 import { isSessionPathSegment } from '../utils/agentSessionUrl';
-import { incidentTitleWithTaskName, isIncident } from '../utils/incident';
+import { incidentCause, incidentTitleWithTaskName, isIncident } from '../utils/incident';
 import { isModelRouteBlockedError } from '../utils/model-route-error';
 import { agentApi } from '../api/agent';
 // SOPS-TIME-01：startedAt 列与 SopsPage 同走 formatDateTime（locale 感知 + 空值 '—'）
@@ -665,7 +666,16 @@ export default function AgentSessionsPage() {
     {
       title: t('agents.col.title'),
       ellipsis: true,
-      render: (_, s) => <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>,
+      render: (_, s) => (
+        <div style={{ minWidth: 0 }}>
+          <Text strong ellipsis={{ tooltip: s.title }} style={{ display: 'block' }}>
+            {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
+          </Text>
+          {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+            <AgentIncidentCause session={s} prefix />
+          </Text>}
+        </div>
+      ),
     },
     {
       title: t('agents.col.kind'),
@@ -1068,9 +1078,14 @@ export default function AgentSessionsPage() {
             items.map((s) => (
               <Card key={s.id} size="small">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                  <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>
-                    {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
-                  </Text>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Text strong ellipsis style={{ display: 'block' }}>
+                      {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
+                    </Text>
+                    {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+                      <AgentIncidentCause session={s} prefix />
+                    </Text>}
+                  </div>
                 </div>
                 {/* QUEUE-PAGES-V5：状态与审批提醒在同一行、标题之下——此前它们
                     夹在标题右侧，窄屏下把标题挤成两行。状态走 `cx-pill`，与桌面
