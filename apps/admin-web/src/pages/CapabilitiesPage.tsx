@@ -189,6 +189,7 @@ function CapabilityTableCard({
                       title: t('capabilities.col.actions'),
                       key: 'actions',
                       width: 250,
+                      fixed: 'right' as const,
                       render: (_: unknown, row: Capability) => (
                         <Space size={4} wrap>
                           <Button

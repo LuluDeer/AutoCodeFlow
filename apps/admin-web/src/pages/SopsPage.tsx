@@ -770,6 +770,7 @@ export default function SopsPage() {
     {
       title: t('sops.col.actions'),
       width: 200,
+      fixed: 'right' as const,
       render: (_, record) => renderSopActions(record),
     },
   ], [t, renderSopActions]);

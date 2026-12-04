@@ -778,6 +778,7 @@ export default function AgentSessionsPage() {
     {
       title: t('sops.col.actions'),
       width: 90,
+      fixed: 'right' as const,
       render: (_, s) => (
         <Button size="small" onClick={() => selectSessionRef.current(s.id)}>
           {t('sops.view')}

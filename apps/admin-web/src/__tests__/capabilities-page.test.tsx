@@ -215,6 +215,18 @@ describe('能力注册表页面', () => {
     expect(screen.getByRole('button', { name: '删除能力 browser' })).toBeTruthy();
   });
 
+  it('ADMIN 操作列 fixed=right：横向滚动时仍贴右', async () => {
+    authState.user = { id: 7, username: 'tester', role: 'admin' };
+    renderPage();
+    await screen.findByText('browser');
+
+    const actionTh = (Array.from(document.querySelectorAll('.ant-table-thead th')) as HTMLElement[])
+      .find((th) => (th.textContent ?? '').trim() === '操作');
+    expect(actionTh).toBeTruthy();
+    // antd v6 右固定列的类名（旧版 -right 已更名为 -end）。
+    expect(actionTh!.className).toContain('ant-table-cell-fix-end');
+  });
+
   it('创建 Modal 提交正确 DTO（含 scope 组合与 JSON manifest）', async () => {
     authState.user = { id: 7, username: 'tester', role: 'admin' };
     renderPage();
