@@ -47,16 +47,18 @@
 - 依赖：`executorPackagesApi` 全套 + `executorsApi`（推送目标执行器列表）
 - 测试：executor-packages-error-state
 
-## AppDeploymentPage.tsx（1035 行，路由内跳转页，无独立顶层路由）
+## AppDeploymentPage.tsx（1035 行，应用详情的「部署实例」页签）
 
-- 职责：应用部署工作台
+- 挂载点：`/applications/:id` → `ApplicationDetailPage` 的 `deployments` Tab（`ApplicationDetailPage.tsx:48` import、`:1679` 渲染，`TAB_KEYS` 含 `deployments`）；**没有** `/app-deployments` 顶层路由，但不是孤儿（2026-12-04 纠错，见 [pages-governance.md](pages-governance.md)）
+- 子组件（`pages/app-deployments/`）：`DeploymentCountBadge`（页签计数徽标）、`RejectDeploymentModal`（拒绝理由）、`RolloutModal`（全量 / 灰度 20% + 安装执行器入口）
+- 职责：应用部署工作台（列表 / 部署 / 停止 / 升级 / 全部升级 / 删除终态记录 / 审批处置）
 - 操作（deploymentsApi）：
   - `list(applicationId?, page, pageSize, approvalStatus?)`：部署单列表
   - `deploy(appId, dto)`：发起部署；`upgrade` / `stop`：升级/停止
   - `approve / reject / cancel`：DEP-04 审批三动作（后端 @Roles(ADMIN) + 第二人规则）
 - 状态映射：STATUS_CONFIG 覆盖 running / stopped / deploying / failed / pending / upgrading 六态（中文 label + antd badge）
 - 权限：审批按钮按 `useAuthStore` 角色显隐
-- 测试：app-deployment-approval / app-deployment-race
+- 测试：`app-deployment-*.test.tsx` 一组（审批 / 灰度 / 停止后果 / 删除记录 / 轮询 / 加载归属 / startCommand 重置等；全仓 42 个测试文件引用本组件，约 250 例）
 
 ## ApplicationListPage.tsx（1209 行，路由 /applications）
 

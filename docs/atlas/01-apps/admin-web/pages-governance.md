@@ -34,11 +34,31 @@
 - 会话详情里的工具调用列用 `ToolColumns.tsx`，实时横幅用 `liveBannerModel.tsx`，都在 `pages/agent-sessions/` 下。
 - 「stalled」判定看**最后一步的时间**而不是 `updatedAt`（与后端 `agent-session.service.ts` 一致），否则心跳会把卡死会话刷成健康。
 
-## ⚠️ 孤立页面：AppDeploymentPage（1035 行，未挂路由）
+## 归属澄清：AppDeploymentPage 不是孤立页（2026-12-04 纠错）
 
-`pages/AppDeploymentPage.tsx` 接收 `applicationId` prop，`pages/app-deployments/` 下还有 `DeploymentCountBadge` / `RejectDeploymentModal` / `RolloutModal` 三个子组件。**但在 `src/router.tsx` 里没有任何 `/app-deployments` 路由，生产代码也没有 import 它们**——只有 `__tests__/app-deployment-approval.test.tsx` 直接 import 组件在测。
+`pages/AppDeploymentPage.tsx`（1035 行）曾被本页记为「孤立页面、生产代码无 import」——**那是错的**，本轮按调用链核实并纠正：
 
-这意味着：部署审批/灰度 UI 目前**不可达**（页面存在、断言在跑、用户点不到），相关接口仍在（`api/applications.ts` 的 `appDeployments.*`、`/app-deployments/applications/:id/events`）。在补齐入口或删除这段代码之前，读到这里的人应当知道它不是「活页面」。若要做入口，按 IA-v2 应挂在「资源」域的 `/applications/:id` 详情内，而不是新开一级菜单。
+- 生产 import：`pages/ApplicationDetailPage.tsx:48`（`import AppDeploymentPage from './AppDeploymentPage'`）；
+- 渲染点：同文件 `:1679`，作为 Tabs 的 `deployments` 页签内容（`TAB_KEYS` 含 `deployments`，label 走 `appDetail.tab.deployments`）；
+- 入口链：路由 `/applications/:id`（`router.tsx:150`）→ 应用详情 → 「部署实例」页签 → 本组件，**用户点得到**；
+- 时间线：`git log -S "import AppDeploymentPage" -- apps/admin-web/src/pages/ApplicationDetailPage.tsx` 只有一条命中 `3bc57255`（2026-06-12），即它**从一开始**就是详情页的子组件，不存在「先挂空、后来才补入口」的空窗；
+- 运行时证据：`application-detail-deploy-truncation.test.tsx` 的「点『查看部署实例』→ 切到部署实例页签」用例 9/9 通过（本轮实跑）。
+
+**当初为什么会误判**：只在 `router.tsx` 里找 `/app-deployments` 路由、只在页面目录里找直接 import，漏掉了 `pages/ApplicationDetailPage.tsx` 这种**同目录相对 import**。教训：判「页面是否可达」要从入口路由正向走一遍，而不是从文件名反向 grep。
+
+子组件三个都在用，不是残留：`app-deployments/DeploymentCountBadge.tsx`（:814 页签计数徽标）、`RejectDeploymentModal.tsx`（拒绝理由）、`RolloutModal.tsx`（全量/灰度 20% 升级策略 + 安装执行器入口）。
+
+**若将来真要下线这块 UI**，影响面（实测统计，供评估而非建议）：
+
+| 面 | 规模 | 说明 |
+|---|---|---|
+| 页面本体 + 子组件 | 1,317 行（1035 + 33 + 91 + 158） | 含停止/升级/全部升级/删除记录/审批通过拒绝撤回 |
+| 测试 | 42 个测试文件引用，约 250 个 `it/test` | 含本次证明可达的 `application-detail-deploy-truncation.test.tsx` |
+| i18n | `appDeploy.*` 151 条键 × zh/en | 固化在 `locales/groups/applicationDetail.{zh,en}.ts`，删页面会留僵尸键并触发 key baseline |
+| API 封装 | `api/applications.ts` 的 `deploymentsApi`（14 个方法） | 另有 5 处消费方：应用列表页统计、inbox 写动作、`useDeployModalData`、`DeployToDevicesModal`、`RejectDeploymentModal` |
+| 后端 | `app-deployments` controller 全组端点 | 前端下线不等于后端可删：执行器心跳走 `/app-deployments/heartbeat` |
+
+结论：**这块不能按「孤立页」处理**；它的管理面（停止 / 升级 / 灰度 / 删除记录 / 审批处置）目前**只有这一个入口**，应用列表页只有「快速部署 + 统计徽标」。
 
 ## 相关文档
 

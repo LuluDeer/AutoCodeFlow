@@ -27,7 +27,7 @@ const gatedPage = (units, pageImporter) => {
 - `/` 分支整体包 `<PrivateRoute><MainLayout /></PrivateRoute>`，三条顶层路由都挂 `errorElement: <RouteErrorBoundary />`
 - `index` → `RoleHomeRedirect` → **`/workbench`**（两种角色同落工作台，不是 `/dashboard`）；`*` 通配 404，也挂在守卫内——未登录访问任意路径先落登录页
 - 路由级 ADMIN 门控 **10 条**：`/executors/install`、`/users`、`/notifications`、`/audit`、`/capabilities`、`/activation-stats`、`/executor-packages`、`/sops`、`/sops/from-video`、`/agent-sessions`
-- 未挂路由的页面级组件只有一个：`/app-deployments` 不存在，但 `pages/AppDeploymentPage.tsx` 仍在（见 [pages-governance.md](pages-governance.md) 的孤立页面说明）
+- 没有 `/app-deployments` 这条顶层路由，但 `pages/AppDeploymentPage.tsx` **不是孤儿**：它作为 `/applications/:id` 详情页的「部署实例」页签渲染（`ApplicationDetailPage.tsx:48` import、`:1679` 挂 Tabs；2026-12-04 纠错，详见 [pages-governance.md](pages-governance.md))
 - future flag `v7_relativeSplatPath: true`
 - 路由内联注释标注演进编号（CORE-03 模板、R5/R6 RBAC、NETOPT-4 错误边界），可作为改动时的历史线索
 
