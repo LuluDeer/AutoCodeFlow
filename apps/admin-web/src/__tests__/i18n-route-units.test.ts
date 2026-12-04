@@ -13,8 +13,9 @@
 // 走查。产物字节断言覆盖「首屏到底下了多少词条」，路由覆盖断言覆盖「进页面时词条
 // 是否已就绪」的静态可达性；真机（慢网冷缓存、切语言、SSO 回调）仍属浏览器级验证。
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
 import ts from 'typescript';
 import { PASSWORD_RULE_LABEL_KEYS } from '../utils/passwordPolicy';
@@ -307,6 +308,36 @@ function resolveModule(fromFile: string, spec: string): string | null {
 }
 
 /**
+ * 深收集（2026-12-05）：从给定文件递归收集 `parseSource(file).literals`，
+ * 沿 `statics` 里可解析的相对 import/export 递归（`export * from './keys'` 同样
+ * 记在 statics）。barrel（index.ts 再导出）会把常量表藏在第二层，旧实现只跟
+ * 直接 import 一层时整表漏键。
+ *
+ * `visited`/`files` 防环，`literalClosureCache` 按入口缓存字面量并集——同一张
+ * 常量表被多个动态键文件复用时只解析一次。
+ */
+const literalClosureCache = new Map<string, Set<string>>();
+
+function collectLiteralsDeep(entry: string): Set<string> {
+  const cached = literalClosureCache.get(entry);
+  if (cached) return cached;
+  const files = new Set<string>();
+  const visit = (file: string) => {
+    if (files.has(file)) return;
+    files.add(file);
+    for (const spec of parseSource(file).statics) {
+      const dep = resolveModule(file, spec);
+      if (dep) visit(dep);
+    }
+  };
+  visit(entry);
+  const literals = new Set<string>();
+  for (const file of files) for (const literal of parseSource(file).literals) literals.add(literal);
+  literalClosureCache.set(entry, literals);
+  return literals;
+}
+
+/**
  * 静态可达图。词条文件本身不算「归属」——`locales/**` 是被查对象，不是消费方。
  *
  * F1b（2026-12-02）起页面本身就是**图入口**：router.tsx 的 `gatedPage` 直接持有
@@ -350,6 +381,9 @@ function graphNeeds(entry: string, dictKeys: Set<string>): Set<string> {
       // 在本地还有静态键命中（hit>0），旧逻辑因此不会回退全图，导致 passwordPolicy.ts /
       // retry-policy.ts 这类 labelKey 常量表整表漏掉（已造成 users 密码规则、taskForm
       // 重试词表两条 P1）。只收 dictKeys 里存在的字符串，普通 dotted 字面量不会误报。
+      //
+      // 深收集（2026-12-05）：常量表可能经 barrel（index.ts `export * from './keys'`）
+      // 再暴露——只跟直接 import 一层会漏，因此这里用递归闭包而不是单层 literals。
       let hit = 0;
       for (const l of p.literals) {
         if (dictKeys.has(l)) {
@@ -360,7 +394,7 @@ function graphNeeds(entry: string, dictKeys: Set<string>): Set<string> {
       for (const s of p.statics) {
         const t = resolveModule(f, s);
         if (!t) continue;
-        for (const l of parseSource(t).literals) add(l);
+        for (const l of collectLiteralsDeep(t)) add(l);
       }
       if (hit === 0) {
         allLiterals ??= [...seen].flatMap((g) => parseSource(g).literals);
@@ -641,6 +675,47 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
         needs.has(key),
         `旧 graphNeeds 在此返回 false（盲点）；taskForm 路由必须通过 auth shell 拿到这些键：${key}`,
       ).toBe(true);
+    }
+  });
+
+  // 深收集守卫（2026-12-05）：上一轮只补了「动态键文件直接 import 的 literals」，已知
+  // 边界是只跟一层；常量表经 barrel（`export * from './keys'`）再暴露时仍会整表漏掉。
+  // 这里用合成夹具钉住深收集：entry -> barrel -> keys。entry 本地还有静态键命中
+  // （hit>0），旧实现不会退回全图字面量，因此只有真正递归才能把 keys.ts 的键收进来。
+  it('深收集穿透 barrel：常量表经 re-export 后 graphNeeds 仍能抽到 labelKey', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'i18n-graph-'));
+    try {
+      writeFileSync(
+        join(tmp, 'keys.ts'),
+        "export const LABELS = { k: 'fixture.retryable.packageFetch' };\n",
+        'utf-8',
+      );
+      writeFileSync(join(tmp, 'barrel.ts'), "export * from './keys';\n", 'utf-8');
+      writeFileSync(
+        join(tmp, 'entry.ts'),
+        [
+          "import { LABELS } from './barrel';",
+          'const labelKey = LABELS.k;',
+          't(labelKey);',
+          "t('fixture.local.key');",
+          '',
+        ].join('\n'),
+        'utf-8',
+      );
+      const needs = graphNeeds(
+        join(tmp, 'entry.ts'),
+        new Set(['fixture.retryable.packageFetch', 'fixture.local.key']),
+      );
+      // 本地静态键命中：旧实现的 hit>0，确认不会走「全图字面量」回退掩盖问题。
+      expect(needs.has('fixture.local.key'), '本地静态键都没抽到（夹具失效）').toBe(true);
+      // barrel 第二层的常量表键：旧实现只跟直接 import 一层（barrel.ts 自身没有 dotted
+      // 字面量）时必红——这正是本用例的变异反证点。
+      expect(
+        needs.has('fixture.retryable.packageFetch'),
+        '深收集没有穿透 barrel：常量表经 re-export 后仍漏键',
+      ).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
   });
 
