@@ -1,6 +1,6 @@
 # sop 模块 — SOP 协议（P5 起草发布指派 + P6 澄清循环）
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后更新: 2026-10-19（按 git 最后提交日；未重新逐段核对，原文的核对停在 2026-09 P5/P6） · 对应代码: apps/admin-api/src/modules/sop
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04（补核心文件表；P5/P6 正文段仍为 2026-09 口径） · 对应代码: apps/admin-api/src/modules/sop
 > 设计文档: [docs/design/agent-and-deployment/](../../../../design/agent-and-deployment)（04 / 11）
 
 ## 职责
@@ -120,6 +120,18 @@ context 的 `untrustedQuestion` 字段）→ 脱敏 → 长度钳位 → 修订/
   不要用裸 `authenticate`（那是 capability 上报专用——它必须在能力声明前可用）。
 - **加 SOP 工具**：`AGENT_INTERNAL_TOOL_SPECS`（tool-registry.ts）+ ToolBinder 绑定
   + 白名单映射；不要动 `AGENT_TOOL_SPECS`（43 parity 镜像，多一个都红）。
+
+## 核心文件（2026-12-04 核对，行数为当时）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `sop.service.ts` | 2548 | 起草/发布/指派的主服务（发布前的契约校验与不可变快照都在这） |
+| `sop-collab.controller.ts` | 1163 | 协作面路由（`@Public()` + 执行器 token）：poll / 澄清 / 进度 / 完成 |
+| `sop.controller.ts` | 810 | 管理面路由（全 `@Roles(ADMIN)`） |
+| `sop-frontmatter.ts` | 355 | frontMatter 解析与 schema 归一（target / capabilities / acceptance / constraints） |
+| `sop-media.service.ts` | 203 | SOP 附件与媒体资源的落盘/引用 |
+| `sop-timeout.ts` | 114 | 指派超时判定与回收 |
+| `sop.module.ts` | 85 | 装配（含 agent-media-retention 的 cron 挂载点） |
 
 ## 近期新增文件（2026-11 ~ 12，本次核对补记）
 

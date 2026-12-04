@@ -1,6 +1,6 @@
 # autoflow-sdk — Python SDK
 
-> 所属: docs/atlas/02-packages · 最后核对: 2026-09-13 · 对应代码: packages/autoflow-sdk
+> 所属: docs/atlas/02-packages · 最后核对: 2026-12-04 · 对应代码: packages/autoflow-sdk
 
 ## 职责
 

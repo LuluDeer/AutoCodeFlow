@@ -9,20 +9,40 @@
 ## 目录结构与关键文件
 
 ```text
-modules/executor/
-├── executor.module.ts              装配；export ExecutorService（task/scheduler/artifacts 共用）
-├── executor.controller.ts          @Controller("executors") 全部路由
-├── executor.service.ts             核心服务（约 4200 行：register/heartbeat/dispatch/token）
-├── executor-score.util.ts          computeExecutorLoadScore（CORE-05 加权评分）
-├── executor-address-conflict.util.ts    ARCH-34 P0：address 冲突跟踪器（进程生命时序判据）
-├── executor-deployment-affinity.util.ts ARCH-35 P1：部署归属偏好分区（partitionByDeploymentAffinity）
-├── executor-fingerprint.util.ts         ARCH-36：deviceFingerprint 校验 + 冲突/漂移观测
-├── install-script.content.ts       install.sh 单一事实源（与仓库根 scripts/install.sh 互为拷贝）
-├── entities/executor.entity.ts     executors 表（address 唯一索引）
-└── entities/executor-metrics-history.entity.ts  心跳指标历史
+modules/executor/                      39 个 .ts（不含 dto/entities 内的文件）
+├── executor.module.ts (115)           装配；export ExecutorService（task/scheduler/artifacts 共用）
+├── executor.controller.ts (1905)      @Controller("executors") 全部路由
+├── executor.service.ts (9221)         核心服务（register / heartbeat / dispatch / token / 维护）
+├── executor-pull.service.ts (773)     ARCH-32 pull 模式派发队列（NAT 内执行器主动取件）
+├── token-cache-sync.service.ts (170)  ARCH-31 §3.7 令牌缓存的跨实例驱逐广播
+├── executor-binding.service.ts (132)  执行器-用户绑定
+├── executor-binding.guard.ts (445)    绑定关系守卫
+├── install-script.content.ts          install.sh 单一事实源（与仓库根 scripts/install.sh 互为拷贝）
+├── entities/                          executor / executor-user-binding / executor-metrics-history
+└── dto/                               注册、心跳、派发的入参出参
 ```
 
-三个 util 均为**纯内存、零 IO、有界**的观测/决策辅助，状态放在 `ExecutorService` 的**实例字段**
+### 按面拆出的协作者（2026-12-04 核对）
+
+`executor.service.ts` 九千行里，有六块被拆成**同一个 owner** 的协作者——边界是「一件事的判定与执行不许跨文件」，不是按行数切的：
+
+| 文件 | 行数 | 面 |
+|---|---|---|
+| `executor-credentials.collaborator.ts` | 606 | 凭据：签发 / 轮换 / epoch / 校验（T1-B1b） |
+| `executor-heartbeat-report.collaborator.ts` | 466 | 心跳上报值的校验、采纳与 patch 投影（T1-B3c） |
+| `executor-register-report.collaborator.ts` | 303 | 注册上报的身份字段与能力采纳 |
+| `executor-dispatch-ranking.collaborator.ts` | 261 | 派发候选排序（负载分 + 部署归属分区） |
+| `executor-dispatch-slot.collaborator.ts` | 265 | 占坑与补偿（派发槽位面的唯一 owner，T1-B3b） |
+| `executor-dispatch-payload.collaborator.ts` | 222 | 派发载荷组装与参数键裁剪 |
+| `executor-heartbeat-restart.collaborator.ts` | 166 | 心跳判活与重启判定（只判，不做） |
+| `executor-maintenance.collaborator.ts` | 173 | 保留期清理的纯逻辑（`@Cron` 与 leaderGate 不在此） |
+| `executor-maintenance.types.ts` | 17 | 维护协作者的最小依赖类型（避免循环 import） |
+
+### 纯 util 索引（零 IO、有界）
+
+`executor-score.util.ts`（CORE-05 加权评分）、`executor-scoring.util.ts`（预计时长索引）、`executor-address-conflict.util.ts`（ARCH-34 地址冲突时序）、`executor-deployment-affinity.util.ts`（ARCH-35 部署归属分区）、`deployed-apps.util.ts`、`executor-fingerprint.util.ts`（ARCH-36 指纹校验与漂移）、`executor-config-fingerprint.util.ts`、`executor-register-validate.util.ts`、`executor-runtime-config.util.ts`、`executor-removal-impact.util.ts`、`executor-filters.util.ts`、`heartbeat-count.util.ts`、`interpreter-match.util.ts`（402 行，解释器/运行时匹配）、`protocol-compat.util.ts`、`version-compare.util.ts`、`token-epoch-derivation.util.ts`、`token-issue-serializer.util.ts`、`dispatch-task-payload.util.ts`、`dispatch-params-keys.util.ts`、`dispatch-rejection.util.ts`、`dispatch-decision-log.schema.ts`、`executor-constants.ts`。
+
+上述 util 均为**纯内存、零 IO、有界**的观测/决策辅助，状态放在 `ExecutorService` 的**实例字段**
 （Nest provider 单例）而非模块级单例——模块级可变状态会跨测试文件泄漏（仓库已有
 `__resetTruncationWarnStateForTest` 的前科）。
 

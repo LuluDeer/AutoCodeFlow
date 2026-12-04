@@ -1,7 +1,7 @@
 # mcp-server — AI Agent 的 MCP 入口
 
 <!-- PK-25（DEEP_REVIEW 0ef3bbe）：版本号不写死，以 package.json 为准；工具组数/工具数以 src/tools.ts 实际 server.tool() 为准 -->
-> 所属: docs/atlas/02-packages · 最后核对: 2026-09-14 · 对应代码: packages/mcp-server
+> 所属: docs/atlas/02-packages · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server
 
 ## 职责
 
