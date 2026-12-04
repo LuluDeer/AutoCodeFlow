@@ -666,16 +666,17 @@ export default function AgentSessionsPage() {
     {
       title: t('agents.col.title'),
       ellipsis: true,
-      render: (_, s) => (
-        <div style={{ minWidth: 0 }}>
-          <Text strong ellipsis={{ tooltip: s.title }} style={{ display: 'block' }}>
-            {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
-          </Text>
-          {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
-            <AgentIncidentCause session={s} prefix />
-          </Text>}
-        </div>
-      ),
+      render: (_, s) => {
+        const title = s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t);
+        return (
+          <div style={{ minWidth: 0 }}>
+            <Text strong ellipsis={{ tooltip: title }} style={{ display: 'block' }}>{title}</Text>
+            {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+              <AgentIncidentCause session={s} prefix />
+            </Text>}
+          </div>
+        );
+      },
     },
     {
       title: t('agents.col.kind'),
