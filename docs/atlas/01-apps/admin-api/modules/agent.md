@@ -363,6 +363,13 @@ API Key 根本碰不到 `system_configs`。这与 mcp-server 的设计同构（h
   `RUNTIME_COUNTERS` 注册（labelValueSets 要列全，否则 series 集合不稳定），
   再埋点。
 
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `agent-interaction.controller.ts` | 138 | Agent 会话实时交互 HTTP 面：SSE 流 / 追加消息 / 中断 |
+| `agent-session-retention.service.ts` | 375 | Agent 会话保留期清理（cron，Leader 门禁） |
+
 ## 相关文档
 
 - [设计文档 02 · Agent 架构](../../../../design/agent-and-deployment/02-agent-architecture.md)

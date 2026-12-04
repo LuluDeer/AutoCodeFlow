@@ -1,6 +1,6 @@
 # application 模块 — 应用、版本与部署
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/application
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/application
 
 ## 职责
 
@@ -96,6 +96,19 @@ version 快照在发版/部署链路写入 application_versions，rollback 由�
 - **排查"上传成功但执行器拉不到包"**：查 `applications.packageUrl` 的 host 是否是执行器可达的 `API_BASE_URL`（上传时 fail-fast 要求已配置）；`/uploads` 静态面需要 JWT 或执行器 token，匿名 401 是预期行为。
 - **排查"部署卡在 pending"**：`approvalRequired=true` 的应用部署行 `approvalStatus=pending_approval`，需要第二人走 `POST /app-deployments/:id/approval/approve`；批次类失败（canary 中断）重启 admin-api 后行级 `rolloutState=failed`，不会自动续跑。
 - **排查"页面弹一堆 ThrottlerException: Too Many Requests"**：先看 nginx access log 里 429 的**路径是否集中**（`awk '$9==429 {print $7}' | sort | uniq -c`）。若集中在某个列表端点，几乎都是**前端对同一路由的 N+1 扇出**——限流桶键是「路由 handler + IP」，同路由的 N 个请求共享一个预算，与"是不是同一次用户操作"无关。修法是**把扇出合并成一个聚合端点**（本模块 `stats` 即此模式的样板），而不是调高 `THROTTLE_LIMIT`（那只是把撞墙时间推后）。另注意 block 语义：一旦超限，`blockDuration` 未配置时回落 ttl，block 期内**连第 1 个请求也 429**，所以"刷新页面"只会持续看到报错。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `app-deployment-rollout.collaborator.ts` | 1760 | 灰度发布编排（rollout 状态机），application 模块内最大文件 |
+| `app-deployment-release-view.collaborator.ts` | 617 | 发布记录读面（事件流组装） |
+| `application-approval.collaborator.ts` | 474 | 部署审批（DEP-04 第二人规则）的模块内实现 |
+| `mutex-group.service.ts` | 176 | 互斥组 CRUD（挂载中删除 409，force 才解组） |
+| `mutex-group.controller.ts` | 90 | 互斥组 HTTP 面 |
+| `webhook-delivery.service.ts` | 208 | 应用 webhook 投递（签名/重试/保留期可配） |
+| `webhook-delivery-retention.service.ts` | 88 | webhook 投递账本的保留期清理（分批删除） |
+| `task-already-exists.util.ts` | 94 | 按错误码判定「任务已存在」的稳定判据（文本匹配仅兜底） |
 
 ## 相关文档
 

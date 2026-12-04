@@ -1,6 +1,6 @@
 # notification 模块 — 通知渠道与静默期
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/notification
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/notification
 
 ## 职责
 
@@ -74,6 +74,14 @@ payload {title, content, level, vars?}
 - 新增渠道：继承 `BaseChannel`（实现 `name` + `send(payload, override?)`），module providers 注册，`sendAll` 扇出与 `testChannel` switch 各加一路，`AlertChannel` 枚举加值（注意保持测试与 DTO 同步）。
 - 调整重试节奏：`BaseChannel.withRetry` 默认 `{maxRetries: 3, delayMs: 1000, backoffMultiplier: 2}`。
 - 静默不生效排查：确认实例间时钟、`SILENCE_REFRESH_MS`、以及规则 scope 是否命中（task 级静默需要 taskId 精确匹配）。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `notification-digest.service.ts` | 509 | 失败通知聚合窗（digest，避免刷屏） |
+| `sanitize-notification-text.util.ts` | 21 | 出站通知正文脱敏的薄封装（规则本体在公共层） |
+| `channel-config-override.pipe.ts` | 71 | 渠道测试端点的临时配置覆盖管道（F-53） |
 
 ## 相关文档
 

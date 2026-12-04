@@ -44,6 +44,17 @@ modules/capability/
 - **代际切换**：`generation-swap.ts` 保证新代际整体生效，不做半套替换。
 - **SLA**：`sla-meter` 采集、`sla-assessment` 评估、`sla-alert.consumer` 消费告警；对应实体见 [capability](../../../03-data/entities/capability.md)。
 
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `inprocess-gate.service.ts` | 487 | N24 进程内能力权限层的生产接线（P1/P2） |
+| `reachability-probe.service.ts` | 100 | N9 能力可达性探测信号生产者 |
+| `reachability-probe.adapter.ts` | 48 | 把 safe-http 的 SSRF 校验结果映射成探测信号 |
+| `sla-alert.consumer.ts` | 319 | N22 SLA 告警消费：纯判定产物 → 受策略约束的告警 |
+| `sla-alert.sink.ts` | 31 | SLA 告警的生产 sink 适配器（ADR-044） |
+| `external-agent-bypass.service.ts` | 117 | N1 外部 agent 旁路配置的唯一 I/O 层 |
+
 ## 相关文档
 
 - 实体：[capability](../../../03-data/entities/capability.md)

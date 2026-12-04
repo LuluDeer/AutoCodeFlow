@@ -1,5 +1,5 @@
 # registry-pypi 内部实现
-> 所属: docs/atlas/01-apps/registry-pypi · 最后核对: 2026-09-13 · 对应代码: apps/registry-pypi/main.py
+> 所属: docs/atlas/01-apps/registry-pypi · 最后核对: 2026-12-04 · 对应代码: apps/registry-pypi/main.py
 
 ## 存储布局
 

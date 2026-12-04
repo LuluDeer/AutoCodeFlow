@@ -1,6 +1,6 @@
 # task 模块 — 任务与执行核心
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/task
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/task
 
 ## 职责
 
@@ -9,26 +9,43 @@
 ## 目录结构与关键文件
 
 ```text
-modules/task/
+modules/task/                       40 个 ts 文件（不含 entities/、log-storage/、log-retention/ 子目录）
 ├── task.module.ts                  装配：BullMQ "task-queue" + forwardRef 双环
-├── task.controller.ts              @Controller("tasks") 任务 CRUD/触发/干预/版本/SSE
-├── task-batch.controller.ts        @Controller("tasks-batch") 批量 trigger/pause/resume/delete
-├── execution-callback.controller.ts @Controller("executions") POST /callback 机器回调入口
-├── task.service.ts                 核心业务（约 2400 行：trigger/handleCallback/日志/依赖扇出）
-├── task.processor.ts               @Processor("task-queue", concurrency 5) 派发消费
-├── execution-callback-metrics.service.ts  回调 401 分类 / autoflow_callback_business_total
-├── execution-callback-token.util.ts  "v1." per-execution HMAC 回调令牌（N23）
-├── retry-backoff.util.ts           jitteredRetryDelayMs（±20% 抖动指数退避，CORE-02）
-├── timeout-policy.util.ts          kill / kill_retry / notify_only + 预警比例（CORE-04）
-├── maintenance-window.util.ts      任务级维护窗口半开区间判定（FEAT-06）
-├── log-level.util.ts               levelOfLine 文本推断 ERROR/WARN/INFO/DEBUG（OBS-03）
-├── entities/
-│   ├── task.entity.ts              tasks 表（triggerType/runtime/blockStrategy/secrets/亲和标签…）
-│   ├── task-execution.entity.ts    task_executions 表（状态机/failureReason/artifacts/traceId）
-│   ├── execution-log-line.entity.ts execution_log_lines 表（lineNumber + level 复合索引）
-│   └── task-version.entity.ts      task_versions 表（config 快照）
-├── log-storage/s3-log-storage.ts   MinIO/S3 gzip 日志对象（LOG_STORAGE_DRIVER=s3 时启用）
-└── log-retention/                  保留期清理：03:30 DB 行（分区 DETACH 主/DELETE 兜底）
+├── 入口控制器
+│   ├── task.controller.ts               @Controller("tasks") CRUD/触发/干预/版本/SSE
+│   ├── task-batch.controller.ts         @Controller("tasks-batch") 批量 trigger/pause/resume/delete
+│   ├── task-dag-chain.controller.ts     链式/DAG 触发入口
+│   ├── task-webhook.controller.ts       任务级 webhook 入站（FEAT-21，HMAC 签名）
+│   └── execution-callback.controller.ts @Controller("executions") POST /callback 机器回调入口
+├── 核心服务
+│   ├── task.service.ts                 核心业务（**5377 行**：trigger/handleCallback/日志/依赖扇出）
+│   ├── task.processor.ts               @Processor("task-queue", concurrency 5) 派发消费
+│   ├── task-webhook.service.ts         任务 webhook 密钥生成/校验/同步等待（498 行）
+│   ├── execution-wake.service.ts       执行终态唤醒（Redis pub/sub，webhook ?wait=1 的事件化）
+│   ├── execution-callback-metrics.service.ts  回调 401 分类 / autoflow_callback_business_total
+│   └── execution-callback.collaborator.ts     回调落库协作（1331 行）
+├── 执行读面协作者
+│   ├── execution-read.collaborator.ts  详情/列表读取（988 行）
+│   ├── execution-list-projection.ts    列表投影（只取列表需要的列）
+│   ├── execution-csv.ts                导出 CSV
+│   ├── execution-timeline.util.ts      时间线（created→started→finished）
+│   └── execution-log.collaborator.ts / execution-log-read.collaborator.ts  日志写入与分页读取
+├── 状态机与闸门
+│   ├── execution-terminal.ts           终态跃迁单一入口（A1，380 行）
+│   ├── execution-mutex.ts              MUTEX-01 互斥组常量与判定工具
+│   ├── execution-deployment-wait.ts    等待部署就绪
+│   ├── block-strategy-gate.ts          阻塞策略判定（299 行）
+│   ├── dependency-gate.util.ts / dependency-claim.util.ts / dependency-fanout-*.util.ts  依赖扇出全家（门/认领/执行/观测/前序读取）
+│   └── execution-callback-token.util.ts  "v1." per-execution HMAC 回调令牌（N23）
+├── 时间与参数
+│   ├── cron-normalize.util.ts / fire-point.util.ts / maintenance-window.util.ts  调度时刻与维护窗口
+│   ├── retry-backoff.util.ts           jitteredRetryDelayMs（±20% 抖动，CORE-02）
+│   ├── timeout-policy.util.ts          kill / kill_retry / notify_only + 预警比例（CORE-04）
+│   ├── params-size.util.ts / log-truncation-marker.util.ts / log-level.util.ts / runtime-version.util.ts
+│   └── task-definition.util.ts / task-version.collaborator.ts  定义归一与版本快照
+├── entities/                        task / task_execution / execution_log_line / task_version
+├── log-storage/s3-log-storage.ts    S3 gzip 日志对象（LOG_STORAGE_DRIVER=s3 时启用）
+└── log-retention/                   保留期清理：03:30 DB 行（分区 DETACH 主/DELETE 兜底）
                                     + 03:35 S3 日志对象回收（LOG_RETENTION_DAYS，默认 30）
 ```
 

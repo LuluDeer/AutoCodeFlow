@@ -1,6 +1,6 @@
 # task-template 模块 — 任务模板
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/task-template
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/task-template
 
 ## 职责
 
@@ -79,6 +79,12 @@ POST /api/task-templates/:id/instantiate  {name: "每晚备份", cronExpression:
 - 新增官方模板：改 `OFFICIAL_TASK_TEMPLATES`（自动派生 seed SQL）；同步 `packages/mcp-server/src/tools.ts` 的 `TASK_TEMPLATES`；跑一次迁移即可幂等补种。
 - 调整 config 字段集：以 `CreateTaskDto` 白名单为准，`assertValidTaskTemplateConfig` 会拒绝 DTO 不认识的字段。
 - 模板支持更新（PATCH）：当前 controller 未提供 update 路由，需新增端点并在 service 放开官方模板保护策略。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `task-template.manifest.ts` | 423 | 模板清单定义与校验（官方模板的运行时元数据） |
 
 ## 相关文档
 

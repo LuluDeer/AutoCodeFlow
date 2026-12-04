@@ -131,6 +131,15 @@ modules/workbench/
 - **改 kind 推导**：`inferWorkbenchSessionKind` 纯函数（有单测）；新增意图正则前先确认目标 kind 在 `SESSION_TOOL_ALLOWLIST` 已登记（未登记 = 空集拒绝一切）。
 - **给 rewind 加前端入口**：先确认 ADR-044 治理链验收口径；端点已就绪（rewindRunner 缺席报 `DEPENDENCY_UNAVAILABLE`），前端加调用点即可，无需改后端。
 
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `workbench.module.ts` | 579 | 工作台模块装配（队列/端口/控制器接线） |
+| `convert-to-sop.service.ts` | 392 | 工作台会话 → SOP 管线直连（「审批 → SOP 化执行」最后一跳，E1） |
+| `workbench-session-interaction.adapter.ts` | 296 | Workbench 交互端口的生产适配器 |
+| `workbench-convert.port.ts` | 40 | SOP 化端口的抽象定义 |
+
 ## 相关文档
 
 - [ADR-042 · 三端职责划分与纵向切片优先](../../../../adr/adr-042-workbench-vertical-slice.md) · [ADR-044 · 治理边界](../../../../adr/adr-044-enterprise-control-client-autonomy.md) · [ADR-045 · 四眼审批与系统代理发布](../../../../adr/adr-045-sop-release-four-eyes.md)

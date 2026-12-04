@@ -1,5 +1,5 @@
 # 双 SDK 能力对照（autoflow-sdk vs @autocodeflow/sdk）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-10-20 · 对应代码: packages/autoflow-sdk/autoflow_sdk、packages/autocodeflow-node-sdk/src
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/autoflow-sdk/autoflow_sdk、packages/autocodeflow-node-sdk/src
 >
 > 版本声明由 `scripts/check-interface-maps.mjs` 守护：本页写的「当前 X.Y.Z」必须等于 `packages/mcp-server/package.json` 的 version（lockstep 单一版本线）。
 

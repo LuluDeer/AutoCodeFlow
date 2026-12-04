@@ -121,6 +121,19 @@ context 的 `untrustedQuestion` 字段）→ 脱敏 → 长度钳位 → 修订/
 - **加 SOP 工具**：`AGENT_INTERNAL_TOOL_SPECS`（tool-registry.ts）+ ToolBinder 绑定
   + 白名单映射；不要动 `AGENT_TOOL_SPECS`（43 parity 镜像，多一个都红）。
 
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `sop-body-scan.ts` | 582 | SOP 正文供应链扫描：发布前的内容层闸门（S6） |
+| `sop-clarification-inbox.service.ts` | 405 | 「升级到人工」澄清的跨 SOP 聚合读面（R280/S1） |
+| `sop-assignment-lag.service.ts` | 403 | 滞后的 blocked 工单只读观测面（R286） |
+| `sop-assignment-actions.service.ts` | 194 | 指派动作（重派/取消/转人工） |
+| `sop-assignment-lag.dto.ts` | 129 | 滞后观测的 DTO |
+| `sop-clarification-inbox.dto.ts` | 107 | 澄清收件箱 DTO |
+| `sop-assignment-actions.dto.ts` | 51 | 指派动作 DTO |
+| `agent-media-retention.service.ts` | 122 | Agent 媒体保留期清理（cron，Leader 门禁） |
+
 ## 相关文档
 
 - [设计文档 04 · SOP 协议](../../../../design/agent-and-deployment/04-sop-protocol.md)

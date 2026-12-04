@@ -1,6 +1,6 @@
 # metrics 模块 — 指标查询、Prometheus 抓取与 SSE 流
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/metrics
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/metrics
 
 ## 职责
 
@@ -77,6 +77,13 @@ modules/metrics/
 - **加查询接口**：放 `metrics.controller`（类级 JwtAuthGuard 已兜底）；大数据量聚合记得像 trend 一样做参数上限。
 - **加 SSE 流**：抄 executions-stream 的 `@Res()` 直写 + `?ticket=` 短效票据兜底 + 并发槽位三板斧；不要用 `@Sse()` 装饰器（会破全局 ResponseInterceptor）。
 - **多实例部署**：每个实例暴露自己的进程内计数，Prometheus 按 per-target 抓取区分；不想重复暴露可 `METRICS_PROMETHEUS_ENABLED=false` 关掉部分实例。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `metrics-scraper-auth.guard.ts` | 165 | Prometheus 抓取口的鉴权守卫 |
+| `metrics-snapshot.service.ts` | 99 | Dashboard 快照的跨连接复用（rt-4） |
 
 ## 相关文档
 

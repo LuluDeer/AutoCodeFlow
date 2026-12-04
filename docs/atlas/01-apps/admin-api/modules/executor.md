@@ -1,6 +1,6 @@
 # executor 模块 — 执行器注册 / 心跳 / 派发 / 身份
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-23 · 对应代码: apps/admin-api/src/modules/executor
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/executor
 
 ## 职责
 
@@ -132,6 +132,18 @@ task.executorId 非空 ──► pinning：只投该执行器（离线/满载即
 - 新增心跳字段：entity 加列 + 迁移 + heartbeat 白名单采纳函数（范围校验模式照抄 `isAdoptableMaxConcurrentTasks`）。
 - 新增执行器自报**身份**类字段（非指标列）：除上面三步外还要定「三态采纳」——**缺省/非法一律不动 DB**（照抄 `interpreters`/`deviceFingerprint`），并想清楚观测点是否必须在 DB 写入**之前**。
 - 安装脚本改动：`install-script.content.ts` 与仓库根 `scripts/install.sh` 必须两处同步（有测试守卫做逐字节比对）。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `executor-binding.guard.ts` | 445 | 设备-用户归属守卫（ADMIN 绕过、非属主统一 404） |
+| `executor-binding.service.ts` | 132 | executor_user_bindings 读写（source=login|direct） |
+| `dispatch-decision-log.schema.ts` | 215 | 调度决策日志 schema（单一事实源） |
+| `dispatch-task-payload.util.ts` | 119 | 派发体 task 字段白名单（A4，防越界字段外泄） |
+| `dispatch-rejection.util.ts` | 142 | 派发响应的确定性拒绝判据（R3-ADMIN-WIRE · A3） |
+| `dispatch-params-keys.util.ts` | 120 | 派发参数键归一 |
+| `executor-config-fingerprint.util.ts` | 56 | 执行器配置指纹（配置漂移检测） |
 
 ## 相关文档
 

@@ -1,6 +1,6 @@
 # auth 模块 — 认证（登录 / JWT / refresh token / TOTP）
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/auth
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/auth
 
 ## 职责
 
@@ -84,6 +84,13 @@ access JWT 在有效期内本无法撤销（logout 只吊销 refresh token，在
 - **调整 token 有效期**：access 走 `JWT_EXPIRES_IN`（env，Joi 默认 15m）；refresh 的 30d 硬编码在 `generateTokens`（两处：JWT `expiresIn` 与 `expiresAt` 落库），改时两处同步。
 - **加新的 auth 路由**：敏感写面挂 `@Throttle({ default: AUTH_THROTTLE })`（`src/config/throttle-profiles.ts`），新 scope/档位先看该文件分域矩阵；同时更新 [../../05-interfaces/README.md](../../../05-interfaces/README.md)（规划中）。
 - **给 user 实体加字段**：注意 [users.md](users.md) 的 User 实体 + 迁移（`npm run migration:generate`），`@Exclude()` 字段不会出现在任何响应。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `oidc.service.ts` | 644 | OIDC SSO：授权码流程、IdP 发现、sub 绑定（AUTH-04）、错误码化 |
+| `oidc.controller.ts` | 214 | OIDC 回调/落地页（按稳定错误码分派错误标识） |
 
 ## 相关文档
 

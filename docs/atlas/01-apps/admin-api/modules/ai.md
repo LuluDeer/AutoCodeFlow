@@ -276,6 +276,18 @@ defaultValue（如 provider 默认 "disabled"）
 - 关闭 AI：`ai.provider=disabled`（DB 或 env `AI_PROVIDER`）——所有入口零副作用，无需改代码。
 - API key 轮换：`POST /api/ai/config` 传新值即覆盖；GET 永不回显。
 
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `ai-egress.util.ts` | 51 | ADR-044 / provider.use 出域硬开关的纯逻辑层（零 Nest / DB 依赖） |
+| `ai-sop-session.service.ts` | 637 | SOP 化推理会话（视频转 SOP 的会话编排） |
+| `ai-sop-session.controller.ts` | 253 | 上面服务的 HTTP 面 |
+| `ai-media-retention.service.ts` | 138 | 视频转 SOP 的媒体保留期清理 |
+| `ai-stream.util.ts` | 238 | SSE 帧解析与流式输出工具（parseSseFrames） |
+| `ai-provider-test.util.ts` | 211 | provider 连通性测试的纯逻辑（可注入 fetch） |
+| `provider-ref.ts` | 69 | provider 引用与凭据占位的纯解析层（N13 续） |
+
 ## 相关文档
 
 - [task](task.md)（三个消费端点）· [notification](notification.md)（aiAnalysis 透传）

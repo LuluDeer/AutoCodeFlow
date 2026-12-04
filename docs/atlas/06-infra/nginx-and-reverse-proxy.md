@@ -1,5 +1,5 @@
 # nginx 与反向代理（SSE 专用位置）
-> 所属: docs/atlas/06-infra · 最后核对: 2026-09-13 · 对应代码: infra/nginx/default.conf、apps/admin-web/nginx.conf、scripts/nginx-sse-selftest.mjs、package.json（test:nginx-sse）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: infra/nginx/default.conf、apps/admin-web/nginx.conf、scripts/nginx-sse-selftest.mjs、package.json（test:nginx-sse）
 
 ## 两份配置的关系
 

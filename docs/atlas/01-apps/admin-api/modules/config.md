@@ -1,6 +1,6 @@
 # config 模块 — 系统配置与配置历史
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/config
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/config
 
 ## 职责
 
@@ -78,6 +78,12 @@ batchUpsert(items) → **单数据库事务**承载整批（每条的配置写�
 - **加值类型**：改 `validateConfig` 的类型分支 + `UpsertConfigDto.valueType` 校验。
 - **排查"secret 被改成 \*\*\*"**：新版已防（sentinel 语义），老数据被污染时用 `rollback` 或重新生成（如 `executor.sharedToken` 有专用 generate 端点）。
 - **新增静态路由**：必须放在 `@Get(":key")` 之前（NestJS 路由匹配顺序）。
+
+## 近期新增文件（2026-11 ~ 12，本次核对补记）
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `config-cache-sync.service.ts` | 200 | SystemConfig 读缓存的跨实例失效广播（多副本一致性） |
 
 ## 相关文档
 

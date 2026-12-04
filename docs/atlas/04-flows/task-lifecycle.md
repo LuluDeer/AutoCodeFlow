@@ -1,6 +1,6 @@
 # 任务全生命周期（创建 → 调度/触发 → 派发 → 执行 → 回调 → 终态 → 事件/通知）
 
-> 所属: docs/atlas/04-flows · 最后核对: 2026-10-30 · 对应代码: apps/admin-api/src/modules/task、apps/admin-api/src/modules/scheduler、apps/admin-api/src/modules/executor、apps/executor-node/src
+> 所属: docs/atlas/04-flows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/task、apps/admin-api/src/modules/scheduler、apps/admin-api/src/modules/executor、apps/executor-node/src
 
 ## 全链路时序图
 
@@ -53,6 +53,15 @@
 | 终态落库 | `handleCallback` winner 条件 UPDATE（`status IN (pending,running)`，RETURNING executorAddress） | SUCCESS 只能由回调写入；worker finally 用同款守卫写派发失败终态 |
 | 事件发布 | `task.service.ts:1698` `publishTerminalEventForDispatch` / `emitTerminalEvent` | 常量 `src/common/events/domain-events.ts`：`execution.completed` / `execution.failed` / `execution.killed` |
 | 通知 | `notification/execution-events.listener.ts:46` 订阅 failed/killed | 详见 [notification-flow](notification-flow.md) |
+
+## 互斥排队态 waiting（MUTEX-01，迁移 1790000000044）
+
+任务所属应用挂了**互斥组**、且候选设备上的组占用已达 `maxConcurrentPerDevice` 时，执行不进 RUNNING，而是落到 `waiting`：
+
+- **不是终态**，也不进任何 stale sweep 回收桶（PENDING/RUNNING 两桶按 status 精确过滤）——排队多久都不会被误杀；无排队超时，人工 kill/取消经 A1 终态门照常可用（waiting 在 `OPEN_EXECUTION_STATUSES` 内）。
+- **不烧 BullMQ 重试预算**：processor 命中互斥阻塞时把执行置 `waiting` 并正常结束 job（不 rethrow）；15s leader cron 扫描待唤醒执行，作为**全新 job** 重新入队。
+- `task.timeout` 从真正开跑（`startTime`）起算，排队时间不计。
+- 占用从执行行推导（`status='running'` + `executorAddress` + `mutexGroupId`），占坑事务内用 executors 行锁串行化，终态跃迁自动释放——没有第二计数器可泄露。
 
 ## 依赖扇出与上游数据契约（G6）
 

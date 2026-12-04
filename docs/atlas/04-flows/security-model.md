@@ -1,6 +1,6 @@
 # 认证与信任链全景
 
-> 所属: docs/atlas/04-flows · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/common/guards/jwt-auth.guard.ts、modules/auth、modules/api-keys、modules/executor/executor.service.ts、common/utils/（secret-crypto、verify-executor-token）、modules/audit
+> 所属: docs/atlas/04-flows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/common/guards/jwt-auth.guard.ts、modules/auth、modules/api-keys、modules/executor/executor.service.ts、common/utils/（secret-crypto、verify-executor-token）、modules/audit
 
 ## 凭据矩阵（谁在调谁，用什么凭证）
 
