@@ -13,6 +13,30 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 8 轮 · 中间断点真栈审计 E + 折行 Tabs/操作列 P2 收口）
+
+**为什么是这一轮**：1440 与 390 已多轮审计，但 1024×768 平板横屏与 768×1024 竖屏是空白区；同时 `useIsMobile` 以 768 为界，769–819 的「桌面壳层 + 窄内容区」最容易出现折行/操作列不可见。E 组只读审计覆盖 19 静态路由 + `/settings` 9 Tab = 28 页 × 2 视口 = **56 组合**（报告 `artifacts/ux-audit-r6-2026-12-05/report-e.md`）。
+
+**审计结论**
+- **P0 0 / P1 0 / P2 1**：`/settings` 与 `/notifications` 在 ≤819px 折行后，antd `.ant-tabs-ink-bar` 仍按单行导航条测量，绿线落到第二/三行（768 下 settings active `执行器 Token` y=139、ink y=230；769 下更明显），视觉上像选中别的 Tab。
+- 干净复跑：56 组合 pageerror / console error / API 4xx-5xx 均为 0；裸 i18n key/undefined/NaN/Invalid Date 为 0；页面级横向溢出 0。429 为脚本快速导航打满 `THROTTLE_LIMIT=60` 的噪声；右下角 `tsqd` 为 dev-only TanStack Query DevTools SVG 裁切误报。
+
+**修复（2 个业务提交）**
+- `3bca865d` **窄屏折行 Tabs 激活下划线跟随 active tab**：≤819px 隐藏 antd ink-bar，改在 `.ant-tabs-tab-active` 自身底部画 `inset 0 -2px 0 var(--cx-accent)`，覆盖 settings/notifications；`mobile-controls-css.test.ts` 新增 2 条 postcss 结构守卫（旧 CSS 2 failed），STC-143 登记范围扩到 `system-pages-v5.css`。真栈 768/769 复验 ink display:none、active shadow 正确、绿线回到 active tab。
+- `6216fe47` **SOP/能力/会话表操作列右侧固定**：769–1024 内容区仅 549px 时三页操作列在视口外；为 `sopColumns`/Capabilities ADMIN actions/`sessionColumns` 加 `fixed:'right' as const`（列宽不变）。769 真栈：操作列首屏可见、横向滚动后 x 不变、不遮挡前一列；768/390 卡片布局不回归；3 测试文件 20 例通过，反证移除 fixed 后 3 条新断言全红。
+
+**验证**
+- E 组最高级别：真栈浏览器（Vite 5177 + admin-api 3105 + Chromium），56 组合/81 张截图；修复截图 `fix-tabs-768-*`、`fix-tabs-769-*`、`fix-sticky-*-769.png`。
+- 定向：`mobile-controls-css.test.ts` 6 passed（新增 2 条变异红）；3 个操作列测试 20 passed（新增 3 条变异红）。
+- admin-web 全量 vitest：**488 files / 3,803 passed / 1 skipped（全绿，build 后）**；`tsc -b`、eslint、`check-size-caps`（3084 文件）exit 0。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–1024 中宽壳层：内容区仅 549px（sider 220 + 折叠阈值 768），可评估自动折叠成 64px 图标栏或把移动/桌面阈值与 819/1024 对齐（E 组建议 2）。
+- Capabilities 在 ≤768 无卡片布局（现有设计），390 下固定操作列宽 250 会占大部分可视宽度；若移动化需另开任务。
+- `useAgentListUrlState` 仍有自己的 `positiveInt(max 100)`，与 `parsePageSize` 未合并（当前行为一致、无缺陷）。
+- 本地 `develop` 领先 `origin/develop` **42 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 7 轮 · 运行时段基线复核 + pageSize 单一工具收敛）
 
 **为什么是这一轮**：R27 全链守卫 143/143 后，补一轮**运行时测试基线**（admin-api / executor-node / executor-python / desktop），并把 R25/R26 期间五个列表页各自复制的 pageSize 1..100 校验收敛成单一事实源，避免同类漂移再次发生。

@@ -627,6 +627,20 @@
   - SopsPage / audit / ExecutorPackagesPage 使用固定页大小，不读 URL pageSize，未纳入工具。
   - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
 
+### Round 29 — 2026-12-05（中间断点真栈审计 E：56 组合 + 折行 Tabs/操作列 P2）
+
+- 输入：1440/390 已覆盖，补 1024×768 平板横屏与 768×1024 竖屏；E 组 19 静态路由 + 9 settings Tab × 2 视口 = 56 组合、81 张截图（`artifacts/ux-audit-r6-2026-12-05/report-e.md`）。
+- 结果（Round 29 收口，2 个代码提交 `3bca865d` / `6216fe47`）：
+  - **P0 0 / P1 0 / P2 1**：`/settings`、`/notifications` ≤819px 折行后 antd ink-bar 不跟随 active tab（768 active y=139 vs ink y=230；769 更明显）。
+  - `3bca865d`：窄屏隐藏 ink-bar，active tab 自身 box-shadow 画 2px 下划线；mobile-controls-css 2 条结构守卫（旧 CSS 2 failed），STC-143 扩到 system-pages-v5.css。
+  - `6216fe47`：Sops/Capabilities/AgentSessions 操作列 `fixed:'right'`，769–1024 首屏可见、滚动不遮挡；3 测试文件 20 例，反证 3 条新断言全红。
+- **验证**：E 组 56 组合干净复跑 pageerror/console/API 0；全量 admin-web **488 files / 3,803 passed / 1 skipped（build 后，全绿）**；`tsc`/eslint/size-caps 通过；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 30）：
+  - 769–1024 中宽壳层内容区仅 549px（sider 220），可评估自动折叠为 64px 图标栏。
+  - Capabilities ≤768 无卡片布局，390 固定操作列 250 占宽大；移动化另开任务。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 未与 `parsePageSize` 合并。
+  - 本地 develop 未 push；本轮 2 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
