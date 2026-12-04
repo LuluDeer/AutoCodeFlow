@@ -151,6 +151,8 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 <details>
 <summary>Expand all screenshots (console + desktop executor)</summary>
 
+> Captured on 2026-11-23 (v2.4.0 console). The console navigation was reorganised afterwards, so the sidebar in these shots differs from a current build; page content and features are unchanged.
+
 ### Admin console
 
 > **The fox is the product mascot** — it marks the console itself (sidebar mark, sign-in page, 404, empty states) and the banner above.
@@ -717,6 +719,8 @@ cd AutoCodeFlow
 
 <details>
 <summary>展开全部截图（中台 + 执行器）</summary>
+
+> 截图拍摄于 2026-11-23（v2.4.0 中台）。此后中台导航做过重组，图中的侧边栏与当前版本不同；页面内容与功能未变。
 
 ### 中台（admin-web）
 

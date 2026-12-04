@@ -1,0 +1,46 @@
+# Capability 实体（`capabilities` 表）
+
+> 所属: docs/atlas/03-data · 最后核对: 2026-12-04 · 对应代码: `apps/admin-api/src/modules/capability/entities/capability.entity.ts`
+
+## 所属模块与源文件
+
+- 模块：capability（`apps/admin-api/src/modules/capability/entities/`）
+- 源文件：`apps/admin-api/src/modules/capability/entities/capability.entity.ts`
+
+## 表名
+
+`capabilities`
+
+## 字段表
+
+| 列名 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | uuid (generated) | PK | — |
+| `key` | varchar(128) | unique | 稳定标识：`browser` / `filesystem` / 能力域 |
+| `kind` | varchar(24) | — | skill | mcp | agent | provider | template |
+| `label` | varchar(128) | — | — |
+| `description` | text | nullable | — |
+| `version` | varchar(32) | default "1.0.0" | — |
+| `source` | jsonb | default { type: "builtin" | N25 八源闭包：{ type: builtin|registry|git|folder|npm|github|server|mcp:, r… |
+| `visibility` | varchar(16) | default "private" | global | project | private |
+| `type` | inferred | — | { mode: managed|supervised|self_service, guidance: L1|L2|L3 } |
+| `manifest` | jsonb | — | 能力声明（封闭键集合 |
+| `enabled` | boolean | default true | — |
+| `createdBy` | varchar(64) | nullable | 创建人身份键（`user:<id>|<username>`） |
+| `owner` | varchar(128) | nullable | N16：发布者身份键 |
+| `backer` | varchar(128) | nullable | N16：部门/角色背书（非个人） |
+| `versionPin` | varchar(64) | nullable | N16：钉死版本（语义化版本或 hash） |
+| `attestation` | jsonb | nullable | N16：发布背书声明 `{signer, at?, scope?}` |
+| `createdAt` | timestamptz | — | — |
+| `updatedAt` | timestamptz | — | — |
+
+## 索引与约束
+
+类级 `@Index`（以源码为准）：
+
+- `idx_capabilities_kind`
+- `idx_capabilities_visibility`
+
+## 相关文档
+
+- 数据层总览：[03-data/README](../../README.md)

@@ -120,6 +120,8 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 <details>
 <summary>Expand all screenshots (console + desktop executor)</summary>
 
+> Captured on 2026-11-23 (v2.4.0 console). The console navigation was reorganised afterwards, so the sidebar in these shots differs from a current build; page content and features are unchanged.
+
 ### Admin console
 
 > **The fox is the product mascot** — it marks the console itself (sidebar mark, sign-in page, 404, empty states) and the banner above.

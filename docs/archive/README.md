@@ -38,6 +38,11 @@
 同期迁入的还有：`docs/audit/` 全部 22 篇按日期审计、`docs/ui-audit/` 2 篇、`docs/delivery/` 交付计划，
 以及根目录 6 篇一次性报告（`QA-05-*`、`COMMIT-PLAN-*`、`ARCH-28*`、`PROJECT-STATUS`、`ORCHESTRATION-LEDGER`）。
 
+2026-12-04 补迁：`PLAN-CLAIMS.md` 尾部「分轮记录」的 2026-11-04 两条轮次长文
+（原段落标题写着"已迁出"但内容仍在），已追加到
+[`plans/plan-claims-changelog-2026-11.md`](plans/plan-claims-changelog-2026-11.md) 末尾，
+主文件只留指针。
+
 ## 使用约定
 
 1. **引用归档文档时**，在链接文字里写明「历史快照」与日期，避免被当成当前契约。

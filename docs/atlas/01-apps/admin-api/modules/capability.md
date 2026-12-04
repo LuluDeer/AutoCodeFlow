@@ -1,0 +1,51 @@
+# capability 模块 — 能力注册、解析与治理
+
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/capability
+
+## 职责
+
+维护「能力（capability）」的定义、作用域与来源策略，并在执行前把多方配置合并成一次可解释的解析结果（`POST /capabilities/resolve`）。同目录下还承载 SLA 计量与评估、可达性探测、背压保护、外部 Agent 旁路控制。
+
+## 目录结构与关键文件
+
+```text
+modules/capability/
+├── capability.module.ts               装配（含可选 SLA / 探测消费者）
+├── capability.controller.ts           @Controller("capabilities")
+├── capability.service.ts              CRUD / resolve / transfer / dump
+├── source-policy.ts                   来源类型白名单、自动更新与市场上架判定
+├── scope/scope-engine.ts              作用域求值与多层配置合并
+├── scope/merge-rules.ts               合并规则
+├── capability-generation.registry.ts  能力代际注册（generation 切换）
+├── generation-swap.ts                 代际切换的原子替换
+├── inprocess-gate.ts / .service.ts    进程内调用闸
+├── external-agent-bypass.ts / .service.ts  外部 Agent 旁路（含写面）
+├── reachability.ts / reachability-probe.*  可达性判定与探测适配器
+├── backpressure.ts                    背压
+├── sla-meter.ts / sla-assessment.ts / sla-alert.*  SLA 计量、评估与告警消费
+├── dto/                               create / resolve / transfer / view
+└── entities/capability.entity.ts      capabilities 表
+```
+
+## HTTP 面
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| `POST` | `/capabilities/resolve` | 解析能力的最终生效配置（多层合并 + 策略裁决） |
+| `GET` | `/capabilities/:key/dump` | 导出某能力的配置视图 |
+| `PATCH` | `/capabilities/:id` | 更新能力 |
+| `POST` | `/capabilities/:id/transfer` | 转移归属 |
+| `DELETE` | `/capabilities/:id` | 删除 |
+
+## 关键机制
+
+- **多层合并**：`scope-engine.ts` + `merge-rules.ts` 把 managed 层与上层配置按键合并，`dumpConfig` 输出每层的来源，解析结果可解释。
+- **来源策略**：`source-policy.ts` 决定某来源类型能否自动更新、能否上架市场；不受支持的来源在写入时即拒绝。
+- **代际切换**：`generation-swap.ts` 保证新代际整体生效，不做半套替换。
+- **SLA**：`sla-meter` 采集、`sla-assessment` 评估、`sla-alert.consumer` 消费告警；对应实体见 [capability](../../../03-data/entities/capability.md)。
+
+## 相关文档
+
+- 实体：[capability](../../../03-data/entities/capability.md)
+- 相邻模块：[capability-activation](capability-activation.md)（配额与计量）、[sop](sop.md)（能力要求声明方）
+- 应用总览：[admin-api](../README.md)

@@ -8,6 +8,10 @@
 > **滚动归档规则**：本文件只保留近 30 天的交接段（新的加在最上面）。更早的段落按
 > 月份切到 `docs/archive/handoffs/agent-handoff-<YYYY-MM>.md`，原文逐字保留、只重写相对链接。
 > 不要删除历史段——归档，不是丢弃。
+>
+> **方向来源（各段通用）**：用户要求以项目负责人身份持续编排「模块负责人 → worker agent」，
+> 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
+> 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
 ## 本次交接（2026-12-04 · develop CI 第四轮：真机暴露的 digest 字节行 / deploy fixture / 新解锁 telemetry）
 
@@ -77,8 +81,6 @@
 
 ## 本次交接（2026-12-04 · Round 23 收口：统一分页解析器 + 第三次复核仍在守卫上找到两条 P1）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 23 收口（已提交，本机真跑）**
 - 守卫链 **143/143 段**。admin-web **479 files / 3,701 passed**；`packages/mcp-server` **14 files / 399 passed**；executor-desktop `test:main` / `test:renderer` 0、真机 e2e **30 passed**。admin-api / executor-node / executor-python 本轮零改动，沿用 R21 基线（657 suites/10,417、87 suites/2,244、2,474 collected/2,469 passed）。
 - **统一分页响应解析器（结构性收口）**：R22 只在 tasks 修了「`200 + {}` 被当空列表」；R23 确认全仓 **32 处 / 16 文件**同型缺口，建 `src/api/pagination.ts` 三个解析器（page / cursor / collection），**32 处逐处归类**（13 处分页读取、14 处加载兜底、2 处本地数组、3 处注释），27 个分页读取点全部兜住。错误信息带模块名 + 字段 + 期望 + 实际类型。
@@ -100,8 +102,6 @@
 
 ## 本次交接（2026-12-04 · Round 22 收口：web 假空态/61s 错误态、MCP 对账扩下限与枚举、桌面托盘重开白屏、103 提交交付计划）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 22 收口（已提交，本机真跑，串行）**
 - 守卫链 **143/143 段**（exit 0，344.2s）。本轮只触 web / packages / desktop / docs：admin-web **477 files / 3,682 passed（1 skipped）**；`packages/mcp-server` **14 files / 397 passed**；executor-desktop `test:main` + `test:renderer` 全绿、真机 e2e **28 passed**；admin-api / executor-node / executor-python 本轮零改动，沿用 R21 基线（657 suites/10,417、87 suites/2,244、2,474 collected/2,469 passed）。
 - **task-89 web（f4dd72f1）**：`GET /tasks` 返回 `200+{}` / `null` / 非 JSON 时，`tasksApi.list` 原先 `data?.items ?? []` 静默显示「共 0 个任务」。新增 `assertTaskPageShape`（items 必须数组、total 必须非负整数），`list` / `executions` / `allExecutions` 全部接入；`TaskListPage` 错误态不再渲染空态文案。真浏览器 route-mock：修复前三例 `taskCalls=1/rows=0/stateError=false`，修复后三例均 `stateError=true` 且显示「第 1 页 items 不是数组」，真空控制组 `{items:[],total:0}` 仍正常空态。任务列表请求超时 30s→**10s**（保留 1 次重试）⇒ 无响应场景 **61s→21s** 出错误态；不改全局 30s。
@@ -120,8 +120,6 @@
 ---
 
 ## 本次交接（2026-12-04 · Round 21 收口：第二次复核仍判「有 1 条 P1 阻塞」，MCP↔DTO 自动对账）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 21 收口（已提交，本机真跑，串行）**
 - 守卫链 **143/143 段**（新增 `check:mcp-admin-dto-reconcile`）。四端：admin-api **657 suites / 10,417 passed**；admin-web **475 files / 3,672 passed**；executor-node **87 suites / 2,244 passed**；executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
@@ -144,8 +142,6 @@
 ---
 
 ## 本次交接（2026-12-04 · Round 20 收口：独立复核判「暂不 push」，3 条 P1 当场修掉）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 20 收口（已提交，本机真跑，串行）**
 - 守卫链 **142/142 段**。四端：admin-api **657 suites / 10,417 passed**；admin-web **474 files / 3,669 passed**；executor-node **87 suites / 2,244 passed**；executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
@@ -173,8 +169,6 @@
 
 ## 本次交接（2026-12-04 · Round 19 收口：证明「不该切」也是一种结论）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 19 收口（已提交，本机真跑，串行）**
 - 守卫链 **142/142 段**。四端：admin-api **657 suites / 10,417 passed（9 skipped）**；admin-web **472 files / 3,671 passed**；executor-node **87 suites / 2,244 passed / 14 skipped**；executor-python **2,474 collected / 2,469 passed / 5 skipped**，真实门禁覆盖率 **89.25%**。
 - **`execute.ts` 第六刀：密度重算后证明「不该切」**。env 注入段（密度 22.7）切出后文件升到 **25.2**、执行记录段（23.7）升到 **25.0**——两刀都会触发密度棘轮。改做**函数内提取**（不新增生产文件）：`prepareExecution` **639 → 163 行**，最长函数 **639 → 240**（−62.4%，已 <300 硬阈值），密度 24.9→24.8。**「算完发现不该做」比硬做更有价值。**
@@ -195,8 +189,6 @@
 
 ## 本次交接（2026-12-04 · Round 18 收口：并发冲突处置 + 一个「整片丢失」真缺陷）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 18 收口（已提交，本机真跑，串行）**
 - 守卫链 **142/142 段**。四端：admin-api **657 suites / 10,415 passed（9 skipped）**；admin-web **471 files / 3,669 passed**；executor-node **85 suites / 2,232 passed / 14 skipped**；executor-python **2,452 collected / 2,447 passed / 5 skipped**，真实门禁覆盖率 **89.21%**（≥86）。
 - **实测出一个「整片丢失」真缺陷**：admin 的 `AppendLogChunkDto.lines` 有 `@MaxLength=512000`，而 node/python pusher 的 `MAX_BYTES_PER_CHUNK=1,000,000` 且 `addLine`/`add_line` **无单行截断**——实测修复前 512001→512001、900000→900000（**原样发出**）⇒ 一个 ASCII 512001–1,000,000 字符的单行让**整片推送 400、整批日志丢失**。修法两端同型：`ADMIN_LOG_LINE_MAX_CHARS = 512000` + 行内 marker（刻意**不用** `truncated` 字段，那会影响 admin 回填判定）+ 按 Unicode 码点截断 + **截断置前于字节记账**（否则字节预算算的是未截断长度，片会被算小但实际发得更大）。python 的 `_truncate_logs` 另有 marker overshoot（@512k 输出 **512039**）⇒ `half = (max_length - len(marker)) // 2`，修复后 511999。
@@ -216,8 +208,6 @@
 ---
 
 ## 本次交接（2026-12-04 · Round 17 收口：把真机验收接进 CI + 派生值替掉魔法数）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 17 收口（已提交，本机真跑，串行）**
 - 守卫链 **142/142 段**（新增 `check:admin-web-e2e-wired`）。四端：admin-api **656 suites / 10,401 passed（9 skipped）**；admin-web **470 files / 3,666 passed**；executor-node **85 suites / 2,223 passed / 14 skipped**；executor-python **2,430 collected / 2,426 passed / 4 skipped**。
@@ -241,8 +231,6 @@
 
 ## 本次交接（2026-12-04 · Round 16 收口：真机继续产出 + 共享件收口）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 16 收口（已提交，本机真跑，串行）**
 - 守卫链 **141/141 段**（新增 `check:shared-lib-declarations`）。四端：admin-api **655 suites / 10,396 passed（9 skipped）**；admin-web **470 files / 3,665 passed**；executor-node **84 suites / 2,220 passed / 14 skipped**；executor-python **2,430 collected / 2,426 passed / 4 skipped**。
 - **两份 `isRegexStart` 合并为共享件**：逐行比对找出 **5 处差异**，全部取 R15 的更严版本——① `regexEnd` 契约（end-exclusive）；② 闭合 `/` 后紧跟 `//` 或 `/*`（R11 会让 `a++ / b; //` 吞掉 `b;`）；③ 字符串/模板/正则之后（R11 判 true，`"a" / b` 会被当正则）；④ 行注释（R11 的后向扫描不跳行注释、`indexOf("//")` 会把字符串里的 `//` 误伤）；⑤ context（R11 无 `prevChar`/`prevWord`）。抽成 `scripts/lib/regex-literal.mjs`（纯函数零副作用，故可被有顶层副作用的 `check-size-caps` import）。**445 对照仍通过**。
@@ -262,8 +250,6 @@
 
 ## 本次交接（2026-12-04 · Round 15 收口：真机验收补课，发现并修掉一个 P0）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 15 收口（已提交，本机真跑，串行）**
 - 守卫链 **140/140 段**（新增 `check:strip-comments`）。四端：admin-api **655 suites / 10,392 passed（9 skipped）**；admin-web **469 files / 3,661 passed**；executor-node **84 suites / 2,218 passed / 14 skipped**；executor-python **2,429 collected / 2,425 passed / 4 skipped**。
 - **真浏览器级验收补齐（第 4 级）**：本机装上 Chromium 159（377M + 206M + ffmpeg 2.9M）。`docs-screenshots` 真跑出 **26 张 1760×1100**（92–229KB/张，vite dev + 真 admin-api + 真 PG + demo-seed）；`ux-walkthrough` 真跑出 **212 张 PNG + report.md**（37 页 × 3 视口 + 12 交互 × 2 + 暗色），≤600px 溢出页 0、疑似空白页 0、console error 仅 app-detail 404（**夹具缺口，非产品缺陷**）。四个服务全部 kill（`lsof` 与 `ps` 均空）。报告在 [round15-browser-acceptance.md](archive/audits/2026-11-round15-browser.md)。
@@ -282,8 +268,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 14 收口：基线归零 + 用实测定夺跨端漂移）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 14 收口（已提交，本机真跑，串行）**
 - 守卫链 **139/139 段**（新增时区接线守卫一段）。四端：admin-api **653 suites / 10,370 passed（9 skipped）**；admin-web **467 files / 3,635 passed / 23 skipped**；executor-node **84 suites / 2,218 passed / 14 skipped**；executor-python **2,429 collected / 2,425 passed / 4 skipped**。
@@ -306,8 +290,6 @@
 
 ## 本次交接（2026-12-03 · Round 13 收口：把「补断言」换成「建元守卫」）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 13 收口（已提交，本机真跑，串行）**
 - 守卫链 **138/138 段**。四端：admin-api **652 suites / 10,360 passed（9 skipped）**；admin-web **465 files / 3,619 passed / 23 skipped**；executor-node **83 suites / 2,213 passed / 14 skipped**；executor-python **2,421 collected / 2,417 passed / 4 skipped**。
 - **Python 常量预算存活率 66.1% → 0.0%**（本轮核心指标）。做法不是补 70 条断言（那会产出大批脆弱测试，改一个常量要改一条），而是：① 146 个站点**三档分类**（A 76 会致错执行/安全、B 53 会退化性能/资源、C 17 纯调优无行为后果）；② A 档**表驱动** `TIER_A`（键 → 期望值 → 依据），改常量必须改表且必须同时改依据；③ B 档钉**不变量**（区间 / ≤ 另一登记项 / 与 node 同名常量一致），跨端项直接读 node 源码求值、绝不 `eval`；④ **元守卫**用 AST 扫全仓模块级数值常量 + dataclass/pydantic 默认值 + 调用点预算实参，断言每条都在 A/B/C 里——新增常量未登记即红。元守卫**当场抓住了自己新增的** `_FLUSH_ON_EXIT_TIMEOUT_SECONDS`（未登记 ⇒ 红），证明判据是活的。
@@ -328,8 +310,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 12 收口：口径统一 + 自动变异普查）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 12 收口（已提交，本机真跑，串行）**
 - 守卫链 **138/138 段**。四端：admin-api **651 suites / 10,356 passed（9 skipped）**；admin-web **463 files / 3,613 passed / 23 skipped**；executor-node **83 suites / 2,213 passed / 14 skipped**；executor-python **2,268 collected / 2,264 passed / 4 skipped**。
@@ -353,8 +333,6 @@
 
 ## 本次交接（2026-12-03 · Round 11 收口：守卫自身缺陷 + 用实测推翻自己的修法）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 11 收口（已提交，本机真跑，串行）**
 - 守卫链 **137/137 段**。四端：admin-api **650 suites / 10,347 passed（9 skipped）**；admin-web **463 files / 3,613 passed / 23 skipped**；executor-node **83 suites / 2,213 passed / 14 skipped**；executor-python **2,261 collected / 2,257 passed / 4 skipped**。
 - **修掉体量守卫的测量缺陷**：`scrubForDensity` 不识别正则字面量 ⇒ 正则里的裸引号让状态机误入字符串态、把其后上百行当字符串吞掉 ⇒ 分支密度**静默低估**。这类缺陷最阴的地方是「数字变小 = 看起来更干净」，红/绿都看不出来，所以漏了一轮又一轮。铁证：`git show 3085316d:…/execute.ts` **不替换任何字符**直读 = **445** 个判定点（旧实现 288）。修法复用同文件已有的 `regexEnd`/`isRegexStart`（正确处理字符类里的 `/` 与转义 `\/`），正则体不置空（与 445 对照口径一致）。重签 9 条基线（**只动 `branchDensity`**，上调 8 / 下调 1，每条 `why` 写明「纠错不是放宽」），并用 **TypeScript 真解析器**（AST 取 `RegularExpressionLiteral` + 注释/字符串节点）做金标准交叉验证（ExecutionsPage Δ=0）。新增 6 条直接 selftest（41→47）+ 反证。
@@ -374,8 +352,6 @@
 
 ## 本次交接（2026-12-03 · Round 10 收口：真机级验收 + 桌面端守卫从 0 到 1）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 10 收口（已提交，本机真跑，串行）**
 - 守卫链 **137/137 段**（新增桌面 i18n 守卫一段）。四端：admin-api **650 suites / 10,345 passed（9 skipped）**；admin-web **463 files / 3,613 passed / 23 skipped**；executor-node **82 suites / 2,211 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。桌面端 `test:main`（91 个 selftest）+ `test:renderer` + **真机 e2e** 全绿。
 - **同拍兄弟依赖按拓扑序派发（P2 根治）**：方案对比后选「同拍内二次判定」而不是「批次号进判定」——后者要加列 + 迁移，还要改**全部建行路径**（依赖扇出/scheduler/手动/API）打戳、全部「最新执行」读方改口径，代价远超一个 P2；历史行无批次号只能回落旧语义。**关键发现：二次判定本来就有**（`resolveDependencyClaimForTask` 对 sibling 已按单任务重读），缺的不是再查一条而是**查的时机**——`orderDependencyDispatch`（Kahn 拓扑序）返回 `orderedIds`，按它派发 ⇒ 每个 sibling 的判定一定发生在同批依赖 trigger 之后。**零新增语句**，未退化成 N+1。反证从 Round 9 的「1/6 概率红」变成「**5/5 稳定红**」。
@@ -394,8 +370,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 9 收口：真库验证补完 + 桌面端首次纳入编排）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 9 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **649 suites / 10,332 passed（9 skipped）**；admin-web **461 files / 3,609 passed / 23 skipped**；executor-node **81 suites / 2,199 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。**桌面端首次纳入**：`test:main`（90 个 selftest）+ `test:renderer` 全绿。新增真 PG e2e **29 例**。
@@ -419,8 +393,6 @@
 
 ## 本次交接（2026-12-03 · Round 8 收口：验收升到真 PG、批量写的参数上限 P1、execute.ts 首拆）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 8 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **649 suites / 10,331 passed（9 skipped）**；admin-web **459 files / 3,603 passed / 23 skipped**；executor-node **80 suites / 2,186 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。新增**真 PG e2e 16 例**。
 - **验收级别升级（本轮最重要的一件事）**：Round 7 的三处批量写只有单测/假 repo 证据（AGENTS §4.4 第 2 级）。本轮用真 `DataSource` + 独立 schema + PG 行触发器 + 语句 logger 升到**真实进程内集成**（第 3 级）：实测语句数与单测**完全一致**（2 / 1 / 2 / 4），并发 claim 行集不相交、`DISTINCT ON` 与逐行实现选出**同一行 id**、批量 insert 落库列值与逐行 `save` 逐字相同。
@@ -439,8 +411,6 @@
 
 ## 本次交接（2026-12-03 · Round 7 收口：批量写治理 + 停机语义单出口 + 子域提级）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 7 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **645 suites / 10,302 passed（9 skipped）**；admin-web **459 files / 3,603 passed / 23 skipped**；executor-node **79 suites / 2,177 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
 - **控制面批量写（可量化）**：① `triggerDependentTasks` 的「闸门 `find` + 逐依赖兜底 `findOne` + 逐任务 claim `UPDATE`」改为 `DISTINCT ON (taskId)` 批读 + 单条 `UPDATE ... IN (...) RETURNING id`，**W=300 时 602 → 4 条语句**；② `deadLetterToSubscribers` 的逐订阅 `save` + `recordDeliveryFailure` 改为批量 insert + 一次聚合 `UPDATE`，**W=300 时 600 → 2**。三处不等价如实登记：批量 `UPDATE` 的理论死锁（PG 40P01 整批中止，旧实现逐行 autocommit 不会）、claim 提前量变化导致崩溃时最多 W 个 claim 等 10s 窗口过期（可重放）、死信 `createdAt` 同批相同。
@@ -457,8 +427,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 6 收口：中断路径收尾 + 守卫「把数据当代码」整族）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 6 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,283 passed（9 skipped）**；admin-web **458 files / 3,597 passed / 23 skipped**；executor-node **77 suites / 2,161 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
@@ -479,8 +447,6 @@
 
 ## 本次交接（2026-12-03 · Round 5 收口：部署中断三个真实缺陷 + 守卫的守卫）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 5 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **456 files / 3,590 passed / 23 skipped**；executor-node **75 suites / 2,154 passed / 14 skipped**；executor-python **2,257 collected / 2,253 passed / 4 skipped**。
 - **部署中断三个真实缺陷**（审计定位 → 实测确认，均非「已正确」）：
@@ -500,8 +466,6 @@
 
 ## 本次交接（2026-12-03 · Round 4 收口：日志读放大治理 + 度量说谎修复 + 运维脚本一族）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 4 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **453 files / 3,585 passed / 23 skipped**；executor-node **73 suites / 2,141 passed / 14 skipped**；executor-python **2,251 collected / 2,247 passed / 4 skipped**。
 - **读放大（两端同款）**：分页读日志要精确 `totalLines`（admin 按 2000 行/页回填靠 `hasMore` 终止），旧实现每页走完整个文件。新增 `log-page-index`（node/python 同结构）：500 行检查点 + 只扫追加字节 + inode 变化/文件变短重建 + `stat` 失败回落旧路径 + node 侧 64 条 LRU。实测 9MB 翻 2 页 **9.36MB → <468KB**、15MB 3 页 **<256KB/页**（与文件大小无关）。
@@ -519,8 +483,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 3 收口：P2 清零 + 重定向 origin 收口 + 入口判定整族收敛）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 3 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段**（新增判据 ④ 后仍全绿）。四端：admin-api **642 suites / 10,280 passed（9 skipped）**；admin-web **451 files / 3,577 passed / 23 skipped**；executor-node **71 suites / 2,115 passed / 14 skipped**；executor-python **2,223 collected / 2,219 passed / 4 skipped**。
@@ -541,8 +503,6 @@
 
 ## 本次交接（2026-12-03 · Round 2 收口：守卫链 136/136、软链逃逸与一类守卫假绿）
 
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
-
 **Round 2 收口（已提交，本机真跑，串行）**
 - 守卫链 **136/136 段全绿**（Round 1 收口时 123/135；新增第 136 段 `test:dev-supervisor`）。
 - admin-api **641 suites / 10,277 passed（2 skipped）**；admin-web **450 files / 3,572 passed / 23 skipped**；executor-node **71 suites / 2,101 passed / 14 skipped**；executor-python **2,208 collected / 2,204 passed / 4 skipped**。
@@ -562,8 +522,6 @@
 ---
 
 ## 本次交接（2026-12-03 · Round 1 收口 + Round 2 开工：多模块负责人编排）
-
-**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。编排台账见 [ORCHESTRATION-LEDGER.md](archive/reports/orchestration-ledger.md)。
 
 **Round 1 收口（已提交，本机真跑）**
 - 安全 P0：执行器 `task.id` 路径穿越双端加固（`1468d77e`）——node 新增 `path-safety` 单一派生点（slug 白名单 + `.node_modules`/`.venvs` 直接子目录断言 + 删除前再断言），python 对齐同一判据；19 + 129 定向用例，含 `..`/绝对路径/分隔符反证。

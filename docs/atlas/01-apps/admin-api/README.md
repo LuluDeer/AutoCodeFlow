@@ -92,10 +92,10 @@ main.ts
 | runtime | 任务 runtime 注册表（@Global，python/node/shell 描述层） | [runtime 模块](modules/runtime.md) |
 | sop | SOP 声明式契约、版本快照、发布/指派/复核 | [SOP 模块](modules/sop.md) |
 | agent | 中心 agent 会话与预算（ADR-019；`/agent`）+ 执行器侧协作入口（`/agent-collab`，独立 controller 文件挂在同目录） | [agent 模块](modules/agent.md) |
-| capability | 能力注册表 CRUD/解析/dump（`/capabilities`） | — |
+| capability | 能力注册表 CRUD/解析/dump（`/capabilities`） | [capability 模块](modules/capability.md) |
 | workbench | 业务工作台方案卡预览/提交（`/workbench`） | [workbench 模块](modules/workbench.md) |
-| im-identity | IM sender→平台 user+ProjectRole 绑定、Gateway sender 验签、群聊注入防护（`/im-identity`） | — |
-| capability-activation | 运行时能力审计日志（append-only、参数摘要、用量统计，`/capability-activation`） | — |
+| im-identity | IM sender→平台 user+ProjectRole 绑定、Gateway sender 验签、群聊注入防护（`/im-identity`） | [im-identity 模块](modules/im-identity.md) |
+| capability-activation | 运行时能力审计日志（append-only、参数摘要、用量统计，`/capability-activation`） | [capability-activation 模块](modules/capability-activation.md) |
 
 ## 运行要素
 
