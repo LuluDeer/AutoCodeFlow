@@ -280,12 +280,21 @@ describe("FINDING-6: 公式、常量与 env 旋钮", () => {
     withEnv(
       { [CPU_CONCURRENCY_ALLOWANCE_ENV]: "8", [CPU_LIMIT_MARGIN_ENV]: "0" },
       () => {
+        // 纯函数跨平台可用：旋钮读取与派生公式本身不依赖 POSIX ulimit
         expect(resolveCpuConcurrencyAllowance()).toBe(8);
         expect(resolveCpuLimitMarginSeconds()).toBe(0);
         expect(deriveCpuLimitSeconds(300)).toBe(2400);
-        // 经真实包装路径同样生效
         const r = wrap("node", ["glue.js"], 300);
-        expect(cpuLimitOf(r.args[1] as string)).toBe(2400);
+        if (platform === "win32") {
+          // win32 上 applyTaskRlimits 有意直接返回未包装 argv。断言「未包装」本身，
+          // 而不是 skip 掉用例：生产若误在 win32 拼了 sh/ulimit 就会红。
+          expect(r.cmd).toBe("node");
+          expect(r.args).toEqual(["glue.js"]);
+          expect(r.args.join(" ")).not.toContain("ulimit");
+        } else {
+          // POSIX：仍走真实包装路径，精确断言 ulimit -t 数值（不放宽）
+          expect(cpuLimitOf(r.args[1] as string)).toBe(2400);
+        }
       },
     );
   });
@@ -313,8 +322,19 @@ describe("FINDING-6: 公式、常量与 env 旋钮", () => {
   it("派生上限与包装输出的 ulimit -t 完全一致（单一口径，无第二处计算）", () => {
     withEnv({ [CPU_CONCURRENCY_ALLOWANCE_ENV]: undefined, [CPU_LIMIT_MARGIN_ENV]: undefined }, () => {
       for (const wall of [30, 120, 300, 3600]) {
+        const derived = deriveCpuLimitSeconds(wall);
+        // win32 没有 ulimit，但纯函数口径照样校验：默认 4×ceil(wall)+60
+        expect(derived).toBe(Math.ceil(wall) * CPU_CONCURRENCY_ALLOWANCE + CPU_LIMIT_MARGIN_SECONDS);
         const r = wrap("node", ["glue.js"], wall);
-        expect(cpuLimitOf(r.args[1] as string)).toBe(deriveCpuLimitSeconds(wall));
+        if (platform === "win32") {
+          // 断言生产在 win32 跳过包装：原样返回 cmd/args，无 sh、无 ulimit
+          expect(r.cmd).toBe("node");
+          expect(r.args).toEqual(["glue.js"]);
+          expect(r.args.join(" ")).not.toContain("ulimit");
+        } else {
+          // POSIX：包装输出与纯函数派生值逐字一致（原有精确断言保留）
+          expect(cpuLimitOf(r.args[1] as string)).toBe(derived);
+        }
       }
     });
   });

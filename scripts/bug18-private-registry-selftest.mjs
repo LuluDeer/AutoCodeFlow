@@ -253,6 +253,11 @@ function staticContractChecks() {
   const npmSelftest = read('scripts/registry-npm-config.selftest.mjs');
   const compose = read('docker-compose.yml');
   const nodeExecute = read('apps/executor-node/src/routes/execute.ts');
+  // R10 · task-41：npmrc 构造、临时凭据文件生命周期与 registry URL 脱敏
+  // 已从 execute.ts 搬到 execute-dependency-install.ts（execute.ts 只为兼容
+  // 测试 re-export buildNpmRcContent）。契约必须盯真正的实现文件，否则
+  // `_authToken` / `redactUrl` 这些只在实现文件里出现的标识符会假红。
+  const nodeDependencyInstall = read('apps/executor-node/src/routes/execute-dependency-install.ts');
   const nodeConfig = read('apps/executor-node/src/config.ts');
   const nodeEnv = read('apps/executor-node/src/env-whitelist.ts');
   const pyRequirements = read('apps/executor-python/requirements.txt');
@@ -314,17 +319,21 @@ function staticContractChecks() {
     compose.includes("- '127.0.0.1:4873:4873'") && npmSelftest.includes('127.0.0.1:4873:4873'));
   ok('npm config selftest forbids anonymous package access',
     npmSelftest.includes("$anonymous") && npmReadme.includes('Anonymous | package metadata / tarball download | ❌ Denied'));
+  // 凭据安全判据盯 npmrc 的真正归属文件（execute-dependency-install.ts）：
+  // buildNpmRcContent 仅在 token 配置时写 `_authToken` 行，且日志侧用
+  // redactUrl() 脱敏 registry URL（可能内嵌 userinfo）——两条都必须在同一实现
+  // 文件里共存，缺一即视为凭据面回归。
   ok('executor writes npmrc token only for registry installation',
-    nodeExecute.includes('buildNpmRcContent') && nodeConfig.includes('NPM_REGISTRY_TOKEN') && nodeExecute.includes('_authToken') && nodeExecute.includes('redactUrl'));
+    nodeDependencyInstall.includes('buildNpmRcContent') && nodeConfig.includes('NPM_REGISTRY_TOKEN') && nodeDependencyInstall.includes('_authToken') && nodeDependencyInstall.includes('redactUrl'));
   ok('executor-node keeps the npm credential file private and short-lived',
-    nodeExecute.includes('createTemporaryNpmConfig') &&
-    nodeExecute.includes('removeTemporaryNpmConfig') &&
-    nodeExecute.includes('0o600') &&
-    nodeExecute.includes('npm_config_userconfig'));
+    nodeDependencyInstall.includes('createTemporaryNpmConfig') &&
+    nodeDependencyInstall.includes('removeTemporaryNpmConfig') &&
+    nodeDependencyInstall.includes('0o600') &&
+    nodeDependencyInstall.includes('npm_config_userconfig'));
   ok('executor-node no longer writes .npmrc into the persistent task tree',
-    !nodeExecute.includes("path.join(nodeModulesDir, '.npmrc')"));
+    !nodeDependencyInstall.includes("path.join(nodeModulesDir, '.npmrc')"));
   ok('npmrc builder emits @autoflow/@autocodeflow scoped and global registry rules plus auth token line',
-    nodeExecute.includes("['@autoflow', '@autocodeflow']") && nodeExecute.includes('scope}:registry=${registryUrl}') && nodeExecute.includes(':_authToken=${token}') && nodeExecute.includes('npmAuthUrlLine'));
+    nodeDependencyInstall.includes("['@autoflow', '@autocodeflow']") && nodeDependencyInstall.includes('scope}:registry=${registryUrl}') && nodeDependencyInstall.includes(':_authToken=${token}') && nodeDependencyInstall.includes('npmAuthUrlLine'));
   ok('npm registry token is excluded from task child environment',
     !nodeEnv.includes("'NPM_REGISTRY_TOKEN'") && nodeConfig.includes('deliberately NOT in the env whitelist'));
   ok('Python example declares private package requirements',

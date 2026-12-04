@@ -93,8 +93,18 @@ export function runCommand(
     // runCommand 调用至少带其一）。
     const isLongRunning = opts.timeout !== undefined || opts.signal !== undefined;
     const argvSpec = isLongRunning ? wrapWithRlimits(cmd, args) : { cmd, args };
+    // W-25（win32 abort 竞态）：不要把 signal 交给 Node 的 spawn。
+    // spawn 内部先注册自己的 abort 监听（node v24 lib/child_process.js:903-915），
+    // abort 时 `abortChildProcess()` → `child.kill(SIGTERM)` → libuv 在 win32 上
+    // 对 SIGTERM 无条件 TerminateProcess（src/win/process.c），只杀**直接子进程**；
+    // 它跑在本函数下方的 onAbort 之前，等我们发起 taskkill /T /F 时根进程已死，
+    // 孙进程成为孤儿。摘掉后仍由本函数自己的 onAbort → killProcessTree 收整树。
+    // POSIX 必须逐字保持原行为：负 pid 组杀在组长先死后仍能回收整组，且既有
+    // 用例依赖 Node 侧的 AbortError 时序。
+    const spawnOpts: RunCommandOptions = { ...opts };
+    if (process.platform === 'win32') delete spawnOpts.signal;
     const child = spawn(argvSpec.cmd, argvSpec.args, {
-      ...opts,
+      ...spawnOpts,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });

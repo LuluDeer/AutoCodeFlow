@@ -15,7 +15,7 @@
 | 补装后浏览器 | Chromium **159.0.8154.6**（`chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app`） |
 | 磁盘占用 | chromium-1255 **377M** + chromium_headless_shell-1255 **206M** + ffmpeg-1013 2.9M = **586M** |
 | 网络事实 | `cdn.playwright.dev` 可达但慢（约 0.55MB/s，192MB 主包约 6 分钟）；`storage.googleapis.com` 可达。首次安装因上次残留 `.dirlock` 挂在 0 字节，`rm -rf ~/Library/Caches/ms-playwright/__dirlock` 后正常 |
-| 后端 | 本机 Docker `infra-postgres-1`(5432 healthy) + `infra-redis-1`(6379 healthy)；`apps/admin-api/dist/main.js` 起在 **:3105**（`DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1` 覆盖 .env 的容器主机名） |
+| 后端 | 本机 Docker `infra-postgres-1`(5432 healthy) + `infra-redis-1`(6379 healthy)；admin-api 的**构建产物服务**（编译后的 bundle 直接运行，非源码直跑）起在 **:3105**（`DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1` 覆盖 .env 的容器主机名） |
 
 ## 2. 跑了什么
 

@@ -193,7 +193,8 @@ describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
       const file = path.join(dir, name);
       realFs.writeFileSync(file, body, { mode: 0o755 });
     }
-    process.env.PATH = `${dir}:${savedPath}`;
+    // win32 的 PATH 分隔符是 `;`；path.delimiter 在 POSIX 上仍是 `:`，原行为不变。
+    process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
     cleanups.push(() => realFs.rmSync(dir, { recursive: true, force: true }));
     return dir;
   }
@@ -207,6 +208,39 @@ trap "" TERM
 while :; do sleep 1; done
 `;
   }
+
+  /**
+   * win32 等价夹具：cmd.exe 启动器 + node 脚本（jest 自己就是 node，故 node 必在）。
+   * 直接子进程是 cmd.exe，node 脚本和它 `spawn` 的孙进程都在同一 Windows 进程树里，
+   * `killProcessTree` 的 taskkill /T /F 才能整树回收；POSIX 仍走上面的 /bin/sh 脚本，
+   * 一个字节都不改。
+   *
+   * 之所以不能沿用 `hangScript`：无扩展名的 `#!/bin/sh` 文件在 Windows 不可执行，
+   * 且 `/bin/sh` / `sh -c` 在 Windows 不存在（CI 前置 waitFor 等不到 pid 文件）。
+   */
+  function winHangStubs(
+    name: string,
+    pidFile: string,
+    childPidFile?: string,
+  ): Record<string, string> {
+    const grandchild = childPidFile
+      ? `const g = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });\n` +
+        `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(g.pid));\n`
+      : '';
+    const js =
+      `const fs = require('fs');\n` +
+      `const cp = require('child_process');\n` +
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n` +
+      grandchild +
+      `setInterval(() => {}, 1000);\n`;
+    return {
+      [`${name}.cmd`]: `@echo off\r\n"${process.execPath}" "%~dp0${name}-tree.js" %*\r\n`,
+      [`${name}-tree.js`]: js,
+    };
+  }
+
+  /** win32 版「立刻成功」的 git stub（prewarm 用例要把流程推进到探测阶段）。 */
+  const WIN_GIT_OK = '@echo off\r\nexit /b 0\r\n';
 
   it('① ② ③ abort：整组回收子进程、tmp 无残留、失败原因可归因', async () => {
     const pidFile = path.join(os.tmpdir(), `acf-git-${process.pid}-${Date.now()}.pid`);
@@ -224,13 +258,17 @@ while :; do sleep 1; done
       }
     });
 
-    fakeBin({
-      // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
-      git: hangScript(
-        pidFile,
-        `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
-      ),
-    });
+    fakeBin(
+      process.platform === 'win32'
+        ? winHangStubs('git', pidFile, childPidFile)
+        : {
+            // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
+            git: hangScript(
+              pidFile,
+              `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
+            ),
+          },
+    );
 
     const payload = {
       deploymentId: 'dep-abort-1',
@@ -389,13 +427,17 @@ while :; do sleep 1; done
       }
     });
 
-    fakeBin({
-      // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
-      git: '#!/bin/sh\nexit 0\n',
-      // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
-      // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
-      python3: hangScript(probePidFile),
-    });
+    fakeBin(
+      process.platform === 'win32'
+        ? { ...winHangStubs('python3', probePidFile), 'git.cmd': WIN_GIT_OK }
+        : {
+            // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
+            git: '#!/bin/sh\nexit 0\n',
+            // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
+            // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
+            python3: hangScript(probePidFile),
+          },
+    );
 
     const payload = {
       deploymentId: 'dep-probe-1',

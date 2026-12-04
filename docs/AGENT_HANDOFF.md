@@ -5,6 +5,40 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · develop CI 第二轮：完整日志揭示遗漏的 Windows 失败，一并收口）
+
+**起因**：用户要求「run 结束后重看有没有新报错，本轮一起修完」。run `47273161759` 已 completed（12 失败 job，`gh run view --log-failed` 现在可用）；对比运行中下载的日志 vs 完整日志，发现 **windows-node-tests job 有 6 个失败 spec / 18 条用例**，上一轮只覆盖了 2 个 spec，本轮补齐其余 4 个。无新 run、无新失败 job。
+
+**第二轮修复**
+- `execute-env-injection-guards.spec.ts`：NODE_PATH 期望改 `path.resolve`；artifacts 期望按生产 `path.join(workDir,'artifacts')` 派生（CodeGraph 确认 `artifactsDirFor` 用 join，CI 实收 `\tmp\...` 无盘符印证），mkdir 注入改全等匹配（win32 下 `endsWith('/artifacts')` 永不触发）。
+- `process-rlimits.spec.ts`：win32 上 `applyTaskRlimits` 有意不包装 ulimit，测试改平台感知——win32 断言「未包装」+ 纯函数旋钮派生值，POSIX 原精确断言不动（非 skip）。
+- `deploy-abort.spec.ts` / `execute-abort-tree.spec.ts`：CI 堆栈证实失败在**前置 pid 文件 waitFor**（非 abort 后判活）；win32 fixture 用 `:` 拼 PATH、写 `#!/bin/sh` 无扩展名脚本、`cmd:'/bin/sh'` 全不可用。新增 win32 等价真进程 fixture（.cmd + node 孙进程），POSIX 分支不动。
+- **生产竞态修复**（`run-command.ts:96-109`）：Node v24 spawn 内部 abort 监听先于自定义 onAbort 执行，win32 SIGTERM 走 TerminateProcess 只杀直接子进程 → taskkill /T/F 启动时根已死、孙进程孤儿。**仅 win32** 摘掉 spawn 的 `signal`，让 taskkill 在活根进程上收整树；POSIX 传参逐字不变。
+- 集成验证：`git diff --check`、admin-api lint、bug18 selftest、test:docs、audit selftest、ci.yml YAML parse 全 exit 0；executor-node 全量 **87 suites / 2244 passed**；win32 用 `path.win32` + 强制 `process.platform='win32'` + taskkill shim 模拟验证两轮全部 Windows 用例通过（含 `rootAliveAtKill=true`）。
+
+**最高验收级别**：静态 + Linux 真跑 + win32 模拟；**真实 Windows runner 未在本次本地验证**，最终以 push 后新 CI run 为准。改动仍未 commit/push。
+
+---
+
+## 本次交接（2026-12-04 · develop CI 全红一次性收口：12 个失败 job → 本地全绿，待 push 触发新 run 复验）
+
+**方向来源**：用户要求「gh 看 action，一次性全部解决报错；run 还没跑完先把已报的错解决，最后再重看有没有新报错」。4 个并行子 agent 按用户可验收路径切片，主 agent 集成 + 验收。
+
+**验收口径（最高一级：进程内真跑 + 真浏览器，尚未 push 到 CI）**
+- 目标 run `47273161759`（commit `0085e0f`，develop）结束时共 **12 个失败 job**，重查无新增失败；全部在本轮修掉（改动均在工作区，**未 commit / 未 push**）。
+- admin-api：清掉 `test/batch-write-real-pg.helpers.ts` 18 个未用 import + prettier；QA-08 revert guard 放宽为「记账 DELETE 之外至少一条真实反向 SQL」（数据型 down() 的 UPDATE 不再假红），真 revert 日志回放 PASS。`cd apps/admin-api && npm run lint` exit 0。
+- executor-node：Windows 路径期望改 `path.resolve` 对齐 `safeNodeModulesDir/safeVenvDir`；消除 bwrap `taskSandbox` 跨用例泄漏导致的回调假红；BUG-18 selftest 改盯 `execute-dependency-install.ts`（凭据构造真正归属文件）。Jest 2 suites / 235 passed；`bug18 --dry-run` 22 断言通过；win32 语义用 `path.win32` + 强制 `process.platform` 复现/反证。
+- admin-web：3 个 e2e 去掉已移除的 `dashboard-monitor-toggle`（监控面板默认可见）；`ux-user-paths` 补 8 个未覆盖 stub + 等真实壳层再断言正文（阈值不放宽）。真浏览器 **8 passed**；UI-09 / north-star 因本机无真栈，只做语法 + `--list` + 生产 UI 静态确认。
+- docs/audit：8 条截图死链根因是 PNG 被 `*.png` 忽略、CI 干净克隆里不存在 ⇒ `.gitignore` 增 `!docs/audit/assets/*.png` 反白并 git add 4 张真图（保留取证证据，不改链接）；round15 去掉 gitignored `dist/main.js` 裸路径。`npm run test:docs` exit 0。
+- npm-audit：mcp-server `cross-spawn` 7.0.6 → 7.1.2（真实修复版，非豁免），5 个 audit 面全绿，豁免 selftest 31/31。
+- 集成校验：`git diff --check` / ci.yml YAML parse / lint / bug18 / test:docs / 5× audit / Jest 235 / Playwright 8 全 exit 0。
+
+**发布前置**：改动尚未提交推送；push 后须等新 CI run 全绿才算真收口。UI-09 / north-star / 真 Windows runner 三项本轮未能在最高级别实跑（本机缺真栈 / 缺 Windows runner），需在 CI 新 run 里确认。
+
+**明确的后续项**：① 子 agent 报的非阻塞生产缺陷 `apps/admin-web/src/store/auth.ts:87-89`（Zustand rehydrate 失败回调把 `_hasHydrated` 永久留 false ⇒ PrivateRoute 骨架不退出），本轮未改，另立任务；② 本次 revert guard 仍是日志文本判据，未来若改成结构化事件可去掉该脆弱面；③ round24 对账文档 `docs/audit/round24-commit-reconciliation.md` 的计数口径按用户最新要求「以命令为准」，已写死的数字需复核。
+
+---
+
 ## 本次交接（2026-12-04 · Round 23 收口：统一分页解析器 + 第三次复核仍在守卫上找到两条 P1）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。

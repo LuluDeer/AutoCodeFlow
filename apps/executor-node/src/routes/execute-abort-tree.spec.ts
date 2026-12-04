@@ -16,6 +16,7 @@
 import express from 'express';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 import request from 'supertest';
 
 // 真实 fs：配置里的 workDir 指向临时目录，本文件不 mock fs。
@@ -157,10 +158,35 @@ function readPid(file: string): number | null {
   }
 }
 
-/** 起一个真实任务：sh 组长 + 一个孙进程（孙进程忽略 SIGTERM，只有组杀能收掉）。 */
+/** 起一个真实任务：组长 + 一个孙进程（孙进程忽略 SIGTERM，只有组杀能收掉）。
+ *  POSIX 用 /bin/sh + sh -c；win32 没有 /bin/sh，改用等价的 node.exe 组长 +
+ *  node.exe 孙进程——同样是「真父子进程」，killProcessTree 的 taskkill /T /F
+ *  照样必须整树回收，断言强度不变（POSIX 代码路径保持原样）。 */
 function spawnRealTree(executionId: string, workDirForTask: string, pidDir: string): Promise<void> {
   const childPidFile = path.join(pidDir, 'child.pid');
   const grandPidFile = path.join(pidDir, 'grand.pid');
+  if (process.platform === 'win32') {
+    const script =
+      `const fs = require('fs');\n` +
+      `const cp = require('child_process');\n` +
+      `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));\n` +
+      `const g = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });\n` +
+      `fs.writeFileSync(${JSON.stringify(grandPidFile)}, String(g.pid));\n` +
+      `setInterval(() => {}, 1000);\n`;
+    return runTask(
+      {
+        id: 'task-real-tree',
+        name: 'real-tree',
+        cmd: process.execPath,
+        args: ['-e', script],
+        workDir: workDirForTask,
+        env: { ...process.env },
+        timeout: 0,
+      },
+      {},
+      executionId,
+    );
+  }
   const script =
     `echo "$$" > '${childPidFile}'\n` +
     `sh -c 'trap "" TERM; while :; do sleep 1; done' &\n` +
@@ -208,10 +234,20 @@ describe('runProcess abort 路径（真实进程组）', () => {
         const file = path.join(dir, name);
         const pid = readPid(file);
         if (pid) {
-          try {
-            process.kill(-pid, 'SIGKILL');
-          } catch {
-            try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+          if (process.platform === 'win32') {
+            // win32 不支持负 pid 组杀（Node 文档明确会抛错）；按进程树回收，
+            // 避免夹具自身在 Windows 上留下孤儿进程污染后续用例。
+            try {
+              spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+            } catch {
+              /* gone */
+            }
+          } else {
+            try {
+              process.kill(-pid, 'SIGKILL');
+            } catch {
+              try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+            }
           }
         }
       }

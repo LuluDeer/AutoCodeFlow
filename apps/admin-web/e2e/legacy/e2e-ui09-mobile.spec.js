@@ -105,10 +105,8 @@ test.describe('UI-09 移动端真机走查（375×812）', () => {
   test('45. Dashboard 在 375px 无横向溢出且 KPI 区可见', async ({ page }) => {
     await login(page);
     await page.goto(`${BASE}/dashboard`);
-    // 首页已重定向 /workbench；Dashboard 的 KPI 归在默认收起的运行监控面板内。
-    // 展开后按稳定类名（ui09-kpi-stat，zh/en 通用）断言 KPI 区可见，不再依赖中文词条。
-    await page.getByTestId('dashboard-monitor-toggle').click();
-    await expect(page.getByTestId('dashboard-monitor-toggle')).toHaveAttribute('aria-expanded', 'true');
+    // 首页已重定向 /workbench；运行监控/KPI 区现默认挂载可见（折叠 Toggle 已移除）。
+    // 直接按稳定类名（ui09-kpi-stat，zh/en 通用）断言 KPI 区可见，不再依赖中文词条或折叠钩子。
     await expect(page.locator('.ui09-kpi-stat').first()).toBeVisible({ timeout: 20000 });
     await page.waitForTimeout(1200);
     await assertNoHorizontalOverflow(page, 'Dashboard 375px');

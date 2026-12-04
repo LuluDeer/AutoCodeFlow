@@ -7,6 +7,23 @@ function json(body: unknown, status = 200) {
   return { status, contentType: 'application/json', body: JSON.stringify(body) };
 }
 
+/**
+ * 断言当前页已经越过「路由级 i18n 单元 + 页面 chunk」的 Suspense 骨架，渲染出真实内容。
+ *
+ * F1b 后每个路由页都由 `loadPageWithUnits` 并行装载词条单元和页面 chunk，两者都就绪
+ * 才提交首帧。DOMContentLoaded 早于这一拍完成，此时 body 只有 PageFallback 骨架
+ * （固定 10 个字符），立即读一次 body.textContent 会误判成「页面空白」。
+ * 这里等到已登录壳层出现，再轮询正文长度（阈值保持原值，不放宽），
+ * 仍然是「真实渲染内容」的断言，而不是把阈值降到骨架长度。
+ */
+async function expectRenderedContent(page: Page, minLength: number, label: string) {
+  await expect(page.getByTestId('logo-home-button')).toBeVisible({ timeout: 20_000 });
+  await expect.poll(
+    async () => (await page.locator('body').textContent())?.length ?? 0,
+    { timeout: 20_000, message: `${label}：正文应超过 ${minLength} 字符（真实内容，非加载骨架）` },
+  ).toBeGreaterThan(minLength);
+}
+
 /** 与 ux-walkthrough.mjs 的 fixture 同源口径，但保持 spec 自包含、CI 可复现。 */
 async function stubApi(page: Page) {
   const writes: string[] = [];
@@ -51,6 +68,12 @@ async function stubApi(page: Page) {
       return route.fulfill(json({ cmd: 'echo install-fixture', token: 'stub-token', adminApiUrl: 'http://127.0.0.1' }));
     }
     if (path === '/config/executor-shared-token') return route.fulfill(json({ token: null, hasToken: false }));
+    if (path === '/config/runtime-version') {
+      return route.fulfill(json({
+        min: '3.7', max: '3.14', onlineMin: '3.8', legacyDefaultInterpreter: '3.12',
+        tier1: ['3.14', '3.13', '3.12', '3.11', '3.10'], tier2: ['3.9', '3.8'], tier3: ['3.7'],
+      }));
+    }
     if (path === '/ai/providers') {
       return route.fulfill(json({ providers: [], errors: [], routes: {} }));
     }
@@ -66,6 +89,17 @@ async function stubApi(page: Page) {
     if (path === '/sop/assignments/lagging') return route.fulfill(json({ items: [], total: 0, truncated: false, degraded: false }));
     if (path === '/app-deployments/approvals/pending') return route.fulfill(json({ data: [], total: 0 }));
     if (path === '/app-deployments') return route.fulfill(json({ data: [], total: 0 }));
+    // 以下端点由壳层/页面在 chunk 装载后并发请求；旧 stub 未覆盖会以 404 落到
+    // 可见错误态（如「获取工作台会话列表失败」），按生产响应形状补齐。
+    // 注意 /executors、/projects、/applications 的 list() 消费方吃**裸数组**，
+    // /workbench/sessions、/executor-packages 走统一分页解析器吃 {items,total} 信封。
+    if (path === '/projects') return route.fulfill(json([]));
+    if (path === '/executors') return route.fulfill(json([]));
+    if (path === '/executors/groups') return route.fulfill(json([]));
+    if (path === '/executors/tags') return route.fulfill(json([]));
+    if (path === '/applications') return route.fulfill(json([]));
+    if (path === '/workbench/sessions') return route.fulfill(json({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 }));
+    if (path === '/executor-packages') return route.fulfill(json({ items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }));
     return route.fulfill(json([], 404));
   });
   return writes;
@@ -92,7 +126,7 @@ test.describe('UX authoritative browser-stub walkthrough', () => {
     await page.waitForURL(/\/workbench(?:\?|$)/, { timeout: 10_000 });
     expect(writes).toContain('POST /auth/login');
     expect(await page.evaluate(() => !!localStorage.getItem('autoflow-auth'))).toBe(true);
-    expect((await page.locator('body').textContent())?.length ?? 0).toBeGreaterThan(20);
+    await expectRenderedContent(page, 20, '登录后落地页');
     expect(errors).toEqual([]);
   });
 
@@ -114,7 +148,7 @@ test.describe('UX authoritative browser-stub walkthrough', () => {
       page.on('pageerror', (err) => errors.push(err.message));
       await page.goto(path);
       await page.waitForLoadState('domcontentloaded');
-      expect((await page.locator('body').textContent())?.length ?? 0).toBeGreaterThan(10);
+      await expectRenderedContent(page, 10, path);
       expect(errors).toEqual([]);
     });
   }

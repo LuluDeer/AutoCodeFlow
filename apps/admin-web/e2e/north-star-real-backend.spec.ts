@@ -285,11 +285,9 @@ test('真浏览器渲染真后端数据：严格值 1 / 近似值 / 警告 / 全
     warnings: ns.warnings,
   });
 
-  // 首页现已重定向到 /workbench；北极星卡真实渲染在 /dashboard 的
-  // dashboard-monitor-panel（默认收起），需先展开折叠区再做可见性断言。
+  // 首页现已重定向到 /workbench；北极星卡真实渲染在 /dashboard，且运行监控
+  // 面板默认挂载可见（折叠 Toggle 已移除），进入页面后直接做可见性断言。
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('dashboard-monitor-toggle').click();
-  await expect(page.getByTestId('dashboard-monitor-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByTestId('north-star-card')).toBeVisible({
     timeout: 30_000,
   });
@@ -344,8 +342,6 @@ test('真浏览器渲染真后端数据：严格值 1 / 近似值 / 警告 / 全
   await pg.query(`DELETE FROM funnel_events WHERE dedupe_key = $1`, [dedupeKey]);
   await expect.poll(funnelCount, { timeout: 10_000 }).toBe(0);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  // reload 会重置折叠状态，重新展开才能继续做真浏览器可见/文本断言。
-  await page.getByTestId('dashboard-monitor-toggle').click();
   await expect(page.getByTestId('north-star-confirmed')).toHaveText('0', {
     timeout: 30_000,
   });
@@ -364,7 +360,6 @@ test('真浏览器渲染真后端数据：严格值 1 / 近似值 / 警告 / 全
   expect([200, 201]).toContain(reconfirm.status);
   await expect.poll(funnelCount, { timeout: 10_000 }).toBe(1);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByTestId('dashboard-monitor-toggle').click();
   await expect(page.getByTestId('north-star-confirmed')).toHaveText('1', {
     timeout: 30_000,
   });

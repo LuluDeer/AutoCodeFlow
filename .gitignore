@@ -104,6 +104,10 @@ e2e/.screenshots/
 # README / 文档展示图必须入库：架构图与中台、执行器截图画廊（docs/assets/）
 # 无这些反白规则，GitHub 上的 README 图片会全部 404。
 !docs/assets/**/*.png
+# 审计报告里的取证截图同样必须入库：docs/audit/*.md 以 doc 相对路径
+# (assets/xxx.png) 引用它们，docs governance guard 在 CI 干净克隆里解析链接；
+# 漏掉这条反白会让四张 Mac 全栈走查截图变成死链（本地有文件、CI 必红）。
+!docs/audit/assets/*.png
 # 品牌位图必须入库：狐狸形象的源图与生成物（2026-11-02）。
 #   源图（source/）是**唯一事实源**——狐狸是 AI 出的图，没有矢量稿，
 #   源不进库 = 这个形象不可复现，下次改图只能重出一张全新的；

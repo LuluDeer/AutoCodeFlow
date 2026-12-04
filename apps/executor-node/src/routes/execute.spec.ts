@@ -244,6 +244,12 @@ beforeEach(() => {
   testConfig.executionCallbackSecret = '';
   testConfig.maxConcurrentTasks = 10;
   testConfig.taskTimeoutSeconds = 300;
+  // R-Windows（GH Actions windows-node-tests 收口）：NETOPT-G 那组 bwrap
+  // fail-closed 用例会把 taskSandbox 留成 'bwrap'。POSIX 上后续任务借残留的
+  // spawnSync 桩仍能拿到 bwrap 路径、照常跑完；win32 上 buildTaskSandboxArgv
+  // 直接抛「不支持 Windows」，让与其无关的终态回调用例拿到 status=failed
+  // （表现成产物阶段顺序假红）。每个用例从「沙箱关闭」起步，消除跨用例串扰。
+  (testConfig as { taskSandbox: string }).taskSandbox = '';
   // 桌面自包含改造：seed 一份"本机常规形态"的工具链（POSIX python3/node、
   // Windows python.exe/node.exe——与改动前硬编码的名字逐字相同，故这些用例
   // 断言的 cmd 语义零变化）。工具链缓存是模块级的，跨用例必须重置，否则
@@ -1525,7 +1531,9 @@ describe('task hardening', () => {
     // But the mockImplementationOnce approach: envFromExecute captured by mock impl
     expect(envFromExecute).toBeTruthy();
     expect(envFromExecute!.NODE_PATH).toBe(
-      path.join('/tmp/test-workdir', '.node_modules', 'taskA', 'node_modules'),
+      // safeNodeModulesDir() 经 assertDirectChildPath() 用 path.resolve() 派生绝对路径；
+      // 期望值必须用同一个 path API，win32 上才会一致带上盘符（D:\tmp\...）。
+      path.resolve('/tmp/test-workdir', '.node_modules', 'taskA', 'node_modules'),
     );
     expect(envFromExecute!.EXECUTOR_SHARED_TOKEN).toBeUndefined();
     expect(envFromExecute!.EXECUTOR_SECRET).toBeUndefined();
@@ -2807,7 +2815,8 @@ describe('E-26 npm --prefix quoting under shell:true', () => {
       const prefixIdx = args.indexOf('--prefix');
       expect(prefixIdx).toBeGreaterThanOrEqual(0);
 
-      const rawPrefix = path.join('/tmp/My Tasks', '.node_modules', 'taskSp');
+      // 与 safeNodeModulesDir() 的 path.resolve() 派生保持同一平台语义（win32 带盘符）。
+      const rawPrefix = path.resolve('/tmp/My Tasks', '.node_modules', 'taskSp');
       expect(args[prefixIdx + 1]).toBe(quoteShellArgForPlatform(rawPrefix));
       // 回归护栏：win32 下不得再把含空格的路径裸传（旧行为）
       if (process.platform === 'win32') {
@@ -2938,6 +2947,7 @@ describe('NETOPT-G P2-2: bwrap argv construction fail-closed branches', () => {
   const cp = require('child_process');
   const spawnSyncMock = cp.spawnSync as jest.Mock;
   const originalPlatform = process.platform;
+  const originalSandbox = (testConfig as { taskSandbox: string }).taskSandbox;
 
   beforeEach(() => {
     __resetBwrapPathCacheForTest();
@@ -2946,6 +2956,7 @@ describe('NETOPT-G P2-2: bwrap argv construction fail-closed branches', () => {
   });
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+    (testConfig as { taskSandbox: string }).taskSandbox = originalSandbox;
     __resetBwrapPathCacheForTest();
   });
 

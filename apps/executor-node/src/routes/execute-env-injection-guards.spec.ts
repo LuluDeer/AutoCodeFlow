@@ -200,7 +200,10 @@ describe('R19 · 平台 env 的边界分支', () => {
       executionId: 'exec-env-node-path',
       task: { id: 'env-node-path', runtime: 'node', entrypoint: 'index.js', requirements: ['left-pad'] },
     });
-    const taskNodeModules = path.join('/tmp/test-workdir', '.node_modules', 'env-node-path', 'node_modules');
+    // safeNodeModulesDir() 经 assertDirectChildPath() 用 path.resolve() 派生绝对路径；
+    // 期望值必须走同一个 API，win32 上才会一致带上盘符（D:\tmp\...）。
+    const taskNodeModules = path.resolve('/tmp/test-workdir', '.node_modules', 'env-node-path', 'node_modules');
+    // 精确校验顺序（任务 node_modules 在前、宿主在后）与平台分隔符
     expect(env.NODE_PATH).toBe(`${taskNodeModules}${path.delimiter}/host/node_modules`);
   });
 
@@ -214,15 +217,21 @@ describe('R19 · 平台 env 的边界分支', () => {
   });
 
   it('artifacts 目录创建失败是 non-critical：任务照常 prepare，env 仍指向该目录', async () => {
+    // 生产 workDir = path.join(config.workDir, executionId)，artifactsDirFor() 再
+    // path.join(workDir, 'artifacts')——与 NODE_PATH 不同，这里不经过 path.resolve，
+    // win32 上不带盘符（\tmp\...），故期望值必须用 join 派生，用 resolve 反而会
+    // 多出 D: 前缀而与生产逐字不等。
+    const artifactsDir = path.join('/tmp/test-workdir', 'exec-env-artifacts-fail', 'artifacts');
     (mockFs.mkdirSync as jest.Mock).mockImplementation((p: fs.PathLike) => {
-      if (String(p).endsWith('/artifacts')) throw new Error('EACCES');
+      if (String(p) === artifactsDir) throw new Error('EACCES');
       return undefined;
     });
     const env = await prepareEnv({
       executionId: 'exec-env-artifacts-fail',
       task: { id: 'env-artifacts-fail', runtime: 'node', entrypoint: 'index.js' },
     });
-    expect(env.AUTOFLOW_ARTIFACTS_DIR).toBe('/tmp/test-workdir/exec-env-artifacts-fail/artifacts');
+    expect(env.AUTOFLOW_ARTIFACTS_DIR).toBe(artifactsDir);
+    // 失败不阻断：prepare 照常返回，env 仍指向该目录，且 warn 留痕
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('create artifacts dir failed'));
   });
 });

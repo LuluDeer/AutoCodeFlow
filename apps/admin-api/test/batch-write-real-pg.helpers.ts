@@ -44,30 +44,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as dotenv from "dotenv";
-import { DataSource, LessThan } from "typeorm";
-import type { ConfigService } from "@nestjs/config";
-import type { ModuleRef } from "@nestjs/core";
-import { DomainEventBus } from "../src/common/services/domain-event-bus.service";
-import { Task } from "../src/modules/task/entities/task.entity";
-import {
-  ExecutionStatus,
-  TaskExecution,
-} from "../src/modules/task/entities/task-execution.entity";
-import {
-  areDependenciesSatisfied,
-  areDependenciesSatisfiedBatch,
-} from "../src/modules/task/dependency-gate.util";
-import {
-  claimDependencyTriggers,
-  resolveDependencyFanoutBatch,
-  toFanoutTask,
-} from "../src/modules/task/dependency-claim.util";
-import { EventSubscription } from "../src/modules/event-subscriptions/entities/event-subscription.entity";
-import { EventSubscriptionDeadLetter } from "../src/modules/event-subscriptions/entities/event-subscription-dead-letter.entity";
-import { EventSubscriptionService } from "../src/modules/event-subscriptions/event-subscription.service";
-import { OutboundEventDispatcher } from "../src/modules/event-subscriptions/outbound-event-dispatcher.service";
-import { AgentApproval } from "../src/modules/agent/entities/agent-approval.entity";
-import { AgentApprovalsService } from "../src/modules/agent/runtime/agent-approvals.service";
+import { DataSource } from "typeorm";
 
 // ── 连接参数（与 sql-plan-pushdown.e2e-spec.ts 同口径：只取 4 个键，绝不把整份
 //    `.env` 灌进 process.env——那是同一 jest worker 里所有 e2e 共享的进程环境）──
@@ -192,7 +169,10 @@ export async function createFixtureSchema(): Promise<void> {
 // ── 夹具构造工具 ────────────────────────────────────────────────────────────
 
 /** 批量造任务行（走原生 SQL：夹具不该被被测代码的写入路径影响）。 */
-export async function seedTasks(prefix: string, count: number): Promise<string[]> {
+export async function seedTasks(
+  prefix: string,
+  count: number,
+): Promise<string[]> {
   const res = (await db.query(
     `INSERT INTO tasks (id, name, status, "triggerType", runtime)
      SELECT gen_random_uuid(), $1 || '-t-' || i, 'active', 'api', 'python'
@@ -267,7 +247,6 @@ export async function teardownFixtureDb(): Promise<void> {
     if (admin?.isInitialized) await admin.destroy();
   }
 }
-
 
 /** SQL 捕获 logger 单例（`capture()` 用它；spec 只需 `setupFixtureDb()`）。 */
 export { logger };
