@@ -666,6 +666,18 @@
   - 窄桌面折叠后图标无文字标签，依赖 tooltip；产品若要常驻图标栏需另设计。
   - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
 
+### Round 32 — 2026-12-05（MainLayout size 回收 + 配置审计移动端卡片）
+
+- 输入：Round 31 的自动折叠让 MainLayout 非注释 707>706、函数体 650>624（size-caps 红）；同时 `/capabilities` dump 结果仍为 5 列桌面 Table。
+- 结果（Round 32 收口，2 个代码提交）：
+  - `2879fa66`：`useAutoCollapseSider` 外提到模块级 hook、footer 样式外提 `mainLayoutStyles.ts`，行为不变；`check-size-caps` 3087 文件全绿。
+  - `41274e6a`：新增 `CapabilitiesDumpMobileList`（字段/layers/生效值/来源/规则只读卡片），`CapabilityDumpCard` ≤768 卡片、桌面保留 Table。
+- **验证**：main-layout-sider 12 passed；capabilities 17 + read-failure 3 = 20 passed；真栈 dump 390/768/1440 截图、页面溢出 0；CapabilitiesPage 865/238≤900/300；全量 admin-web **488 files / 3,807 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 33）：
+  - Capabilities 配置解析表单的独立移动卡片化（当前自然堆叠、无溢出）。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
+  - 窄桌面图标栏 tooltip 依赖；本地 develop 未 push，2 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

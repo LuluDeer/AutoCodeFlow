@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 11 轮 · MainLayout size 回收 + 配置审计移动端卡片）
+
+**为什么是这一轮**：Round 10 的自动折叠改了 MainLayout，但在 dump 移动化切片收尾时发现 `check-size-caps` 红：MainLayout 非注释 707>706、最长函数 650>624（`1cf85641` 未同步回收）。先修 size 预算，再把 `/capabilities` 的「配置审计」dump 结果 5 列表格在 ≤768 卡片化，补齐上一轮移动化的遗漏。
+
+**修复/功能（2 个代码提交）**
+- `2879fa66` **MainLayout size 回收**：将 `useAutoCollapseSider` 从 MainLayout 函数体外提到模块级 hook；底部折叠按钮样式外提到 `mainLayoutStyles.ts`（行为不变）。`check-size-caps` 恢复全绿（3087 文件；MainLayout 不再超 706/624）。
+- `41274e6a` **Capabilities dump 移动端卡片**：新增 `CapabilitiesDumpMobileList.tsx`，按字段展示 layers/effective/source/rule（只读卡片，保留 `dump-layer-${name}` testid）；`CapabilityDumpCard` 按 `useIsMobile()` 在 ≤768 用卡片、桌面保留原 Table。表单/请求/错误态未动。
+
+**验证**
+- `main-layout-sider.test.tsx` **12 passed**（含 769–991 自动折叠用例）；`capabilities-page.test.tsx` **17 passed** + `capabilities-read-failure.r9` 3 passed，共 20 passed；旧代码无 mobile dump branch 时新增断言必红。
+- 真栈浏览器：dump 390×844 / 768×1024 `cap-dump-mobile-list` 存在、dump 区 `.ant-table` 0、字段/layers 可读、页面溢出 0；1440×900 `dump-table` 正常、mobile list 不存在；截图 `fix-cap-dump-390.png` / `-768.png` / `-1440.png`。
+- 体量：CapabilitiesPage nonComment 865 ≤900、函数 238 ≤300；新 dump 组件 80 行；`check-size-caps` 3087 文件 exit 0。
+- `tsc -b`、eslint、diff-check 通过；admin-web 全量 vitest：**488 files / 3,807 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- `Capabilities` 的「配置解析」表单在 390 已能自然堆叠，但未有独立移动卡片化（当前无溢出；如产品要求再评估）。
+- `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
+- 窄桌面折叠后图标依赖 tooltip；如产品要求常驻图标栏需另设计。
+- 本地 `develop` 领先 `origin/develop` **49 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 10 轮 · 769–991px 窄桌面侧栏自动折叠）
 
 **为什么是这一轮**：E 组中间断点审计指出，769–991 仍是桌面壳层（`useIsMobile` 只到 768），220px 侧栏把内容区压到 549px；SOP/能力/会话表操作列虽然已 fixed right，但主内容仍过窄。目标是在这一区间自动折叠为 80px 图标栏，同时不污染用户持久化偏好、不影响 ≤768 的移动抽屉和 ≥992 的桌面展开态。
