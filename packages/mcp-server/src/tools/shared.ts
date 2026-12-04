@@ -241,7 +241,7 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
  * 逐字同口径：只校验 8-4-4-4-12 十六进制形状，不限定 version/variant 位；
  * `../`、斜杠、`urn:uuid:`、花括号、空串等仍全部拒绝——防路径穿越的边界没有放松。
  */
-const UUID_SHAPE =
+export const UUID_SHAPE =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 export const UUID_PATH_ID = z
   .string()

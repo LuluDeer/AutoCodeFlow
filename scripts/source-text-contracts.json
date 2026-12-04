@@ -2472,6 +2472,22 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "2026-12-04 真栈 390 审查新增：通用 button 触控最小高度误伤 antd Switch（28×16 变 28×44），通用图表 min-height:200px 误伤 34px KPI sparkline（跨卡重叠 166px）。为什么必须读 CSS 源码文本：jsdom 不跑媒体查询与布局，运行时单测看不见；而这两条是静态样式契约，只改计算样式无法证明「新增一条通用规则又误伤组件」。用 postcss 真解析而非正则，豁免仅限上述三个显式例外；像素级 390×844 复验由真栈 Playwright 承担。"
+    },
+    {
+      "id": "STC-144",
+      "tier": "P2",
+      "spec": "packages/mcp-server/src/__tests__/uuid-shape-contract.test.ts",
+      "specLine": 25,
+      "needle": "const source = readFileSync(BACKEND_DECORATOR, \"utf8\");",
+      "reads": [
+        "apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts"
+      ],
+      "asserts": "读后端 is-uuid-shape.decorator.ts 的 UUID_SHAPE 正则字面量，逐字比较 MCP UUID_SHAPE；对默认项目/nil/v4/v7/variant 非 8-9ab 与 ../、urn、花括号、空串探针断言两处行为一致",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R14/R15 后续：默认项目 version=0 曾被 MCP z.string().uuid() 拒绝；两包的正则无法互相 import，源码文本契约是唯一零依赖的跨包同口径手段。脆弱度已实测：正则字面量格式改动会按 needle/解析失败红，需与后端同步维护。"
     }
   ],
   "discipline": [
