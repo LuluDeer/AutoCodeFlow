@@ -162,6 +162,19 @@ describe('AgentSessionsPage URL 同步（URL-SYNC-01）', () => {
       });
     });
   });
+
+  it('非法深链 pageSize=999 → 回落 pageSize=20（共享 parsePageSize 口径）', async () => {
+    // 反证：旧实现 positiveInt(...,max 100) 会把它 clamp 成 100，而不是回落默认 20。
+    renderPage('/agent-sessions?pageSize=999');
+    await waitFor(() => {
+      expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({
+        kind: undefined,
+        status: undefined,
+        page: 1,
+        pageSize: 20,
+      });
+    });
+  });
 });
 
 describe('AgentSessionsPage incident 标题', () => {
