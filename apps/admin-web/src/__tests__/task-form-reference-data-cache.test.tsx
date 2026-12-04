@@ -1,5 +1,5 @@
 /**
- * R2（docs/audit/optimization-2026-12-01/web-runtime-round2.md）回归：
+ * R2（docs/archive/audits/2026-12-01-optimization/web-runtime-round2.md）回归：
  * 任务表单参照数据必须走 Query 缓存，而不是每次挂载/切语言都裸拉。
  *
  * ## 计数口径

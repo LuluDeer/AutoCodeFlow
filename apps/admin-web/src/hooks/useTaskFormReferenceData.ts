@@ -7,7 +7,7 @@
  * 上游依赖候选（NF-02，含名称快照 depNameSnapshotRef 供提交时重建映射；
  * 该快照的 key 同时是 G6 `$upstream("别名")` 的别名来源，不是纯展示数据）。
  *
- * ## R2（docs/audit/optimization-2026-12-01/web-runtime-round2.md）
+ * ## R2（docs/archive/audits/2026-12-01-optimization/web-runtime-round2.md）
  *
  * 本 hook 原是 6 路**裸 fetch**（`useEffect` + `run()` ×5 + `tasksApi.listAll`），
  * 全部绕开 Query 缓存：每次进 `/tasks/new`（含模板/克隆/编辑态返回）7–13 发，

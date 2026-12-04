@@ -1,7 +1,7 @@
 /**
  * R4 行对象缓存 / R5 行浅比较 —— 纯逻辑定向回归。
  *
- * 对应审计：docs/audit/optimization-2026-12-01/web-runtime-round2.md R4/R5。
+ * 对应审计：docs/archive/audits/2026-12-01-optimization/web-runtime-round2.md R4/R5。
  * 验收口径：
  *  a) ids 未变 ⇒ 拍内 0 请求（loader 0 调用）、行对象引用全部复用；
  *  b) 新增 1 行 ⇒ 只补该行：旧行对象引用不变、只有新行换引用、仅 1 次加载；

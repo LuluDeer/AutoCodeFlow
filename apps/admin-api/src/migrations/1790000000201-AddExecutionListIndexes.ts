@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
 
 /**
- * 审计 `docs/audit/optimization-2026-12-01/api-perf.md` 的 C7 + C2：执行域两条
+ * 审计 `docs/archive/audits/2026-12-01-optimization/api-perf.md` 的 C7 + C2：执行域两条
  * 缺索引的读路径。
  *
  * ## C7：`hasExecutionInWindow` 的 `(taskId, startTime)` 计数

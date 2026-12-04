@@ -7,7 +7,7 @@ import {
 } from "../task.service";
 
 /**
- * 审计 R4（`docs/audit/optimization-2026-12-01/api-runtime-round2.md` §R4）：
+ * 审计 R4（`docs/archive/audits/2026-12-01-optimization/api-runtime-round2.md` §R4）：
  * `recordCancelledDependentExecutions` 的建行从「扇出宽度 W 次串行
  * `save(create(...))`」改为「先在内存里构造行数组，再按 chunk `insert()`」。
  *

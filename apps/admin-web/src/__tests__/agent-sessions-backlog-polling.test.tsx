@@ -1,7 +1,7 @@
 /**
  * R4 页面级回归：积压视图 15s 轮询在 ids 集合未变时必须是「整拍零请求 + 整表零重渲染」。
  *
- * 对应审计 R4（docs/audit/optimization-2026-12-01/web-runtime-round2.md）：
+ * 对应审计 R4（docs/archive/audits/2026-12-01-optimization/web-runtime-round2.md）：
  * 改造前每拍都会 `fetchBacklogRows` 重拉 ≤200 行全字段会话（1–2 发 pageSize=100）。
  * 这里用 agentApi.list 调用数统计请求数，用 antd Table 的渲染次数与 dataSource
  * 引用统计「整表重渲染」（Table 未包 React.memo，父组件一旦 setItems 它必然重渲染，

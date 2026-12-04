@@ -231,7 +231,7 @@ describe("T2-B4 第三刀 · ExecutionLog 协作者的转发契约", () => {
 });
 
 /**
- * C3（`docs/audit/optimization-2026-12-01/api-perf.md`）：背填累积器与字节 LRU。
+ * C3（`docs/archive/audits/2026-12-01-optimization/api-perf.md`）：背填累积器与字节 LRU。
  *
  * 本组用例只钉**协作者内部的写面契约**：
  *   · 不带 `session` 的 append 保持改前的「读-改-写」语义（老路径不能动）；

@@ -813,7 +813,7 @@ describe("R281 · 四条 status 路径的多值覆盖", () => {
 });
 
 /**
- * 审计 `docs/audit/optimization-2026-12-01/api-perf.md` 的 **C2**（keyset 分支
+ * 审计 `docs/archive/audits/2026-12-01-optimization/api-perf.md` 的 **C2**（keyset 分支
  * page + count 串行）与 **C7**（`hasExecutionInWindow` 缺 `(taskId, startTime)`
  * 索引）——本切片的**反向断言**（先红后绿的「红」在这里被钉成不变量）。
  *

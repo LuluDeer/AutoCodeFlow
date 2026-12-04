@@ -293,7 +293,7 @@ export class ExecutorCredentials {
    * `resolveCredentialExecutorId`（**同样的**查库 + **同样的** bcrypt 循环）。
    * 单次 `bcrypt.compare(cost 12)` 实测 ≈187 ms，libuv 线程池默认 4 ⇒ 单请求
    * 374 ms 线程池占用，≈10 req/s 就把全进程的 fs/dns/zlib/S3 一起堵住
-   * （详见 `docs/audit/optimization-2026-12-01/api-perf.md` C1）。
+   * （详见 `docs/archive/audits/2026-12-01-optimization/api-perf.md` C1）。
    *
    * 两件事其实是**同一次命中**的两个投影：命中行同时回答了「有效吗」和
    * 「属于哪一行」。合并后每请求 1 次 bcrypt；正缓存命中时 0 次。

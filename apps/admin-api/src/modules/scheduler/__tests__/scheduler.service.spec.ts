@@ -3433,7 +3433,7 @@ describe("SchedulerService", () => {
     });
   });
 
-  // correctness #4（docs/audit/optimization-2026-12-01/correctness-security.md §4，P2）：
+  // correctness #4（docs/archive/audits/2026-12-01-optimization/correctness-security.md §4，P2）：
   // stale sweep 的**超时桶**（task 级超时判定 ⇒ 终态 TIMEOUT）绕过
   // `tasks.timeoutAction` —— `notify_only`（"宁可跑完也别杀"）也被下发 kill，
   // 缺省 `kill`（"绝不重试"）也被重排一次。
@@ -6024,7 +6024,7 @@ describe("SchedulerService", () => {
   });
 
   // ══════════════════════════════════════════════════════════════════════
-  // C6（docs/audit/optimization-2026-12-01/api-perf.md）：调度侧周期扫描把
+  // C6（docs/archive/audits/2026-12-01-optimization/api-perf.md）：调度侧周期扫描把
   // **整行 Task**（`glueSource` 脚本正文 / `runbook` / jsonb 载荷）读进内存
   // ——misfire 两支每 5 分钟各扫一遍 ACTIVE 任务、互斥唤醒每 10 s 扫一遍积压
   // 执行的任务行、每次 cron 触发还把同一行读两次。这些列在判定链上一次都没

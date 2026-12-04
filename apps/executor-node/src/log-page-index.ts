@@ -2,7 +2,7 @@
  * Round 4 task-21：日志分页的**字节索引**——把「每翻一页都整文件扫一遍」降到
  * 「首次建索引 O(文件)，之后每页只读窗口附近」。
  *
- * ## 问题（`docs/audit/optimization-2026-12-01/executor-runtime-round2.md` 后续可补）
+ * ## 问题（`docs/archive/audits/2026-12-01-optimization/executor-runtime-round2.md` 后续可补）
  *
  * `routes/logs.ts` 的 `pageLogLines` 用 readline 走完**整个文件**才返回，
  * 因为 `totalLines` 必须精确（admin LOG-01 回填按 2000 行/页翻页，用 `hasMore`

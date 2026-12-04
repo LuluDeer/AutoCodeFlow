@@ -22,7 +22,7 @@ import {
  *     （QueryBuilder 替身按生产代码真实发出的 SQL 形态求值，未识别形态直接抛错）；
  *   · 「TypeORM 真正会发的 SQL 全文」= 离线元数据生成（`buildMetadatas`，
  *     **不连 PG**）。SQL 在真 PG 上的执行计划/语义**未在本环境验证**——本机无库，
- *     与审计报告同一披露口径（见 docs/audit/.../api-runtime-round2.md）。
+ *     与审计报告同一披露口径（见 docs/archive/audits/2026-12-01-optimization/api-runtime-round2.md）。
  */
 
 const ADMIN = { id: 1, role: UserRole.ADMIN } as any;

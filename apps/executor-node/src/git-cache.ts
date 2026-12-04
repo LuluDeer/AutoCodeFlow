@@ -1,7 +1,7 @@
 /**
  * 同仓 git 缓存的 **single-flight** + **短窗口新鲜度**（executor-runtime 发现 2 / P1）。
  *
- * 审计结论（`docs/audit/optimization-2026-12-01/executor-runtime.md` 第 3 节）：
+ * 审计结论（`docs/archive/audits/2026-12-01-optimization/executor-runtime.md` 第 3 节）：
  * 旧实现里的 `queueGitCheckout` 只做**互斥**、不做**结果复用**——同仓 N 并发时
  * 每个执行都要各自付 1 次 `git rev-parse --is-bare-repository` 探针 + 1 次
  * `git fetch --all`（真实远端 = DNS + TLS + ref 协商 + pack），prepare 阶段

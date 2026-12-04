@@ -177,14 +177,11 @@ export const FRESHNESS_EXEMPT = new Set([
   "docs/feature-dev-workflow.md",
   "docs/AGENT-SWARM-PLAYBOOK.md",
   "docs/ARCH-MULTI-INSTANCE-MATRIX.md",
-  "docs/ARCH-28b-turbo-adoption.md",
-  "docs/arch-28-workspace-evaluation.md",
   "docs/autoapp-skill.md",
   "docs/VERIFY-MATRIX.md",
   "docs/SECURITY-REDLINE-CHECKLIST.md",
   "docs/DEPENDENCY-REVIEW-LOG.md",
   "docs/CAPACITY-WHITEPAPER.md",
-  "docs/QA-05-capacity-boundaries.md",
   "docs/DB-LEAST-PRIVILEGE.md",
 ]);
 

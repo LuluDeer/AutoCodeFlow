@@ -173,7 +173,7 @@ export type RuntimeCounterName =
   // 或 failure（= 传输故障）都是伪造事实：前者会让「渠道没配」的看板骗人，
   // 后者会触发一条不该响的投递故障告警。语义既不同，就不能合流。
   | "autoflow_notification_silenced_total"
-  // correctness #4（docs/audit/optimization-2026-12-01/correctness-security.md §4）：
+  // correctness #4（docs/archive/audits/2026-12-01-optimization/correctness-security.md §4）：
   // stale sweep **超时桶**按 `tasks.timeoutAction` 分流后的动作分布。
   //
   // 为什么必须有维度而不是只留日志：这条指标的运维价值是「**有一条超时执行被

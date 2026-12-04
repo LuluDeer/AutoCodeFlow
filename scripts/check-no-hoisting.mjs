@@ -2,7 +2,7 @@
 /**
  * ARCH-28b 守卫：no-hoisting 安装模型不得回退（2026-09-27，N-01 实测产物）。
  *
- * 为什么需要这道守卫 —— 它是本次 turbo 接入实测（docs/ARCH-28b-turbo-adoption.md）
+ * 为什么需要这道守卫 —— 它是本次 turbo 接入实测（docs/archive/reports/arch-28b-turbo-adoption.md）
  * 最有价值的发现，而不是一次「顺手加的检查」：
  *
  * turbo 的多包模式**要求**根 manifest 提供 workspace 发现面（`workspaces` 字段，
@@ -12,7 +12,7 @@
  * §1.5 实测的 161 处版本分裂（express 4/5、eslint 8/9、vitest 3/4 跨大版本共存）。
  *
  * 实测（2026-09-27，本机 Node 24.21 / npm 11.19，见
- * docs/ARCH-28b-turbo-adoption.md §3）：8 个子项目 `npm ci` **全部 exit 1**。
+ * docs/archive/reports/arch-28b-turbo-adoption.md §3）：8 个子项目 `npm ci` **全部 exit 1**。
  * 两个后果让这个回退极难归因：
  *   ① **报错文本与被跑的项目无关**。在 `apps/executor-node` 里跑 `npm ci`，报的
  *      是 `While resolving: admin-api@0.0.1 / Found: ioredis@6.0.0 / peerOptional
@@ -154,7 +154,7 @@ export function check(repoRoot) {
       failures.push(
         `根 package.json 声明了非空 workspaces（${wsList.length} 项）——npm 的安装根会从子项目上移到仓库根，` +
           `子项目 \`npm ci\` 将 ERESOLVE 失败（ARCH-28 §1.5 的 161 处版本分裂）。` +
-          `turbo 多包模式需要它，这正是 docs/ARCH-28b-turbo-adoption.md 裁定不予接入的原因。`,
+          `turbo 多包模式需要它，这正是 docs/archive/reports/arch-28b-turbo-adoption.md 裁定不予接入的原因。`,
       );
     } else {
       checks.push('根 package.json 未声明非空 workspaces（npm prefix 仍在子项目）');
@@ -463,7 +463,7 @@ if (isMain) {
     if (failures.length > 0) {
       console.error('');
       for (const f of failures) console.error(`  ✘ ${f}`);
-      console.error(`\nno-hoisting 守卫失败（${failures.length} 项）。裁定依据见 docs/ARCH-28b-turbo-adoption.md。`);
+      console.error(`\nno-hoisting 守卫失败（${failures.length} 项）。裁定依据见 docs/archive/reports/arch-28b-turbo-adoption.md。`);
       process.exit(1);
     }
     console.log('\nno-hoisting 安装模型完整（ARCH-20 / ARCH-28b）。');

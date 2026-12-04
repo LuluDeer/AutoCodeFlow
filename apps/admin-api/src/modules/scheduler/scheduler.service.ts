@@ -404,7 +404,7 @@ interface DeferredFinalizationDiagnosis {
 export const ACTIVE_TASK_PAGE_SIZE = 1000;
 
 /**
- * C6 调度扫描投影（`docs/audit/optimization-2026-12-01/api-perf.md` C6）。
+ * C6 调度扫描投影（`docs/archive/audits/2026-12-01-optimization/api-perf.md` C6）。
  *
  * ## 修的是什么
  *

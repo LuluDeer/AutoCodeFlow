@@ -60,7 +60,7 @@ import { MAX_LOG_BYTES, S3LogStorage } from "./log-storage/s3-log-storage";
 /**
  * 按**字节**封顶的 LRU（命中刷新顺序）。
  *
- * C3（`docs/audit/optimization-2026-12-01/api-perf.md`）：进程内日志缓存此前
+ * C3（`docs/archive/audits/2026-12-01-optimization/api-perf.md`）：进程内日志缓存此前
  * 按**条数**封顶（64 条），病态上限 = 64 × 单对象最大体积（≈6.4 GB）——条数
  * 不是体积，等于没有帽。改成按字节封顶后，病态峰值就是 `maxBytes` 本身。
  */

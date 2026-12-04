@@ -1,6 +1,6 @@
 /**
  * R4 / R5 —— 积压视图行对象缓存 + 列表行浅比较（见
- * `docs/audit/optimization-2026-12-01/web-runtime-round2.md`）。
+ * `docs/archive/audits/2026-12-01-optimization/web-runtime-round2.md`）。
  *
  * ## R4：为什么需要这一层
  *

@@ -400,7 +400,7 @@ describe("ExecutorCredentials — 凭据面判据（独立构造）", () => {
   });
 
   /**
-   * C1（api-perf 审计 P0，`docs/audit/optimization-2026-12-01/api-perf.md`）。
+   * C1（api-perf 审计 P0，`docs/archive/audits/2026-12-01-optimization/api-perf.md`）。
    *
    * 缺陷：回调/日志分片鉴权每请求跑**两次** `bcrypt.compare(cost 12)`（≈187 ms/次，
    * 实测见报告），单次回调请求占线程池 374 ms ⇒ ≈10 req/s 就把 libuv 线程池

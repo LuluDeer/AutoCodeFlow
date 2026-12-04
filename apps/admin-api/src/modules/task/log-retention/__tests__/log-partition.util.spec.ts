@@ -1,5 +1,5 @@
 /**
- * C-12-D4（`docs/audit/optimization-2026-12-01/dead-code.md` D4）/
+ * C-12-D4（`docs/archive/audits/2026-12-01-optimization/dead-code.md` D4）/
  * 发现 9（同目录 `executor-runtime.md`）：日键 `YYYY-MM-DD` 的**显式 UTC 存储口径**。
  *
  * 本文件只钉「日键口径契约」，不重复 `modules/task/__tests__/log-partition.util.spec.ts`

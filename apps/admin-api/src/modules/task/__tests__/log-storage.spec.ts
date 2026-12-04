@@ -1,5 +1,5 @@
 /**
- * C3（`docs/audit/optimization-2026-12-01/api-perf.md`）：**全量日志背填的写放大**。
+ * C3（`docs/archive/audits/2026-12-01-optimization/api-perf.md`）：**全量日志背填的写放大**。
  *
  * ## 被钉住的事实
  *
