@@ -109,6 +109,7 @@ apps/executor-node/src/
 │                                 DNS rebinding/私网出网策略（284，与 python 侧同判据）
 ├── pkg-cache.ts / shared-cache-lock.ts
 │                                 执行器包与依赖缓存（297）、跨进程缓存锁（132）
+├── task-channel.ts               R75：任务走哪条下载通道的判定（此前 node 侧散落成三份，现为唯一事实源）
 ├── log-page-index.ts / callback-attemptseq.ts / pull-schedule.ts
 │                                 日志行号分页索引（392）、回调 attempt 序号单调（32）、pull 轮询节流（120）
 ├── capabilities.ts / shutdown-state.ts / logger.ts

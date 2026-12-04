@@ -70,6 +70,28 @@ apps/executor-python/
 └── tests/                        pytest：registration / kill / concurrency / callback_persistence ...
 ```
 
+### 其余模块（2026-12-04 逐个核对，行数为当时）
+
+主树之外还有 15 个非测试模块，各有单一职责：
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `log_stream_pusher.py` | 529 | RT-LOG：执行日志的实时流式推送（异步批） |
+| `sandbox.py` | 472 | 任务沙箱与资源限制（SEC-NEW F-1 / B-1） |
+| `device_identity.py` | 405 | ARCH-36：稳定设备指纹 `deviceFingerprint`（与 node 侧同判据） |
+| `pkg_cache.py` | 381 | 任务执行链 zip 包的字节缓存（R5b 部署模型） |
+| `commands.py` | 364 | ARCH-33：pull 控制面命令的本地分派（`commands.ts` 的 python 同构） |
+| `lib/log_page_index.py` | 316 | 日志分页的字节行索引（与 node `log-page-index.ts` 同语义） |
+| `task_memory_watchdog.py` | 289 | 任务**进程树** RSS 周期采样与超限回调 |
+| `js_json.py` | 237 | 与 JS `JSON.stringify` 逐字节一致的序列化器（回调体） |
+| `task_launcher.py` | 187 | POSIX 任务启动器：exec 前的资源上限 |
+| `secret_env.py` | 133 | 任务级 secrets 的按原名注入规则 |
+| `config_pull.py` | 128 | pull 模式配置热更新（异步排队 + 节流，不吃任务领取热路径） |
+| `request_size_limit.py` | 104 | 请求体大小上限中间件 |
+| `executor_instance_id.py` | 94 | 执行器行 id 的本地持久化（ADR-017 §3） |
+| `config_env_file.py` | 46 | `.env` 读入的自检开关（R24） |
+| `capabilities.py` | 36 | 能力声明的单一事实源（注册/心跳共用同一组键名） |
+
 ## 执行管线（routers/execute.py 摘要）
 
 ```text
