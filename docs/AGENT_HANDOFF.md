@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 18 轮 · 能力用量页移动端卡片）
+
+**为什么是这一轮**：390×844 真栈实测 `/activation-stats` 的「按能力分布」表宽 **497 > 内容 364**，横向藏住「拦截/用量占比」两列，「激活次数」表头被挤成竖排。Sops/Capabilities/ExecutorPackages 已有移动卡片范式，这里补同款。
+
+**功能（`f92845bf`）**
+- 新增 `pages/activation-stats/ActivationStatsMobileCards.tsx`：
+  - `activation-mobile-capabilities`：每个能力一张卡，capabilityKey + 激活次数 + 成功/失败/拦截 Tag + `Progress` 占比；
+  - `activation-mobile-projects`：项目/未归属 + 次数；
+  - 两区块空数组各自复用 `activation.empty`。
+- `ActivationStatsPage` 用 `useIsMobile()`：≤768 渲卡片，桌面保留原 `cx-grid` 两个 Table；时间窗、KPI、错误/空态、QuotaStatusPanel 未动。
+
+**验证**
+- `activation-stats-page.test.tsx` **8 passed**（新增移动用例，旧代码无 mobile branch 必红）。
+- 真栈浏览器 390×844 / 768×1024：mobile cards 存在、`用量占比` 不出现、`.ant-table` 0、页面溢出 0；1440×900：桌面 2 个 `.ant-table`、`用量占比` 可见、mobile cards 不存在。截图 `fix-activation-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：ActivationStatsPage 非注释 **410**（warn 600/error 900）、最长函数 **230**（<300）、分支密度 **17.6**（<20）；新组件非注释 135；`check-size-caps` 3090 文件 exit 0。
+- `tsc` / eslint / diff-check 通过；admin-web 全量 vitest：**488 files / 3,811 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测 19×2：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- `QuotaStatusPanel` 按本轮范围未改：若配额返回非空行，其桌面 Table 在移动端仍可能横向溢出（本轮 quota 为空，未覆盖）。
+- 769–819 仍走桌面双表，未逐档验证中间宽度。
+- 本地 `develop` 领先 `origin/develop` **63 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 16 轮 · UUID 形状跨包契约守卫）
 
 **为什么是这一轮**：R35 已把 MCP 的 UUID 校验统一到形状正则，但该正则与后端 `apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts` 的 `UUID_SHAPE` 是两份独立维护的文本。默认项目 ID 的 version=0 缺陷正是这种双份维护漏出来的；本轮用源码文本契约把两者逐字钉死，防止任意一侧放宽/收紧后再次产生「MCP 放行、后端拒绝」或反向漂移。

@@ -733,6 +733,17 @@
   - 若未来改为共享包导入，需删除 STC-144 并重签守卫；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 38 — 2026-12-05（能力用量页移动端卡片）
+
+- 输入：390 真栈 `/activation-stats` 按能力表 497>364 横向藏列、「激活次数」表头竖排。
+- 结果（Round 38 收口，1 个代码提交 `f92845bf`）：
+  - 新增 `ActivationStatsMobileCards`（能力/项目两区块；成功/失败/拦截 Tag + Progress 占比），`ActivationStatsPage` ≤768 卡片、桌面双 Table 保留。
+- **验证**：activation-stats-page 8 passed；真栈 390/768/1440 截图、页面溢出 0；ActivationStatsPage 410/230/17.6 全低于阈值；`check-size-caps` 3090 文件 exit 0；全量 admin-web **488 files / 3,811 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 39）：
+  - QuotaStatusPanel 非空行时移动端表格仍可能横向溢出；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
