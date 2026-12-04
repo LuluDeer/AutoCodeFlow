@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder，
 // 对齐 projects-page.test.tsx 的双重保险口径）
 import { Modal } from 'antd';
@@ -85,6 +85,23 @@ function renderPage(initialEntry = '/users') {
   );
 }
 
+/**
+ * useIsMobile 的 matchMedia 桩：仅 `(max-width: 768px)` 命中移动端分支，
+ * 其余 antd 内部查询不命中（对齐 ui09-mobile-round3-content.test.tsx 先例）。
+ */
+function stubMatchMedia(isMobile: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: isMobile && q.includes('max-width: 768px'),
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
   (Array.from(root.querySelectorAll('button')) as HTMLButtonElement[]).find(
     (b) => (b.textContent ?? '').replace(/\s/g, '') === text,
@@ -127,6 +144,8 @@ async function cancelModalByTitle(titleText: string) {
 }
 
 beforeEach(() => {
+  // 移动端用例会改写 matchMedia：每个用例先恢复桌面默认，避免顺序串味
+  stubMatchMedia(false);
   mockedUsers.list.mockReset().mockResolvedValue({ items: usersFixture, list: usersFixture, total: 3, page: 1, pageSize: 20 });
   mockedUsers.create.mockReset();
   mockedUsers.update.mockReset();
@@ -513,5 +532,113 @@ describe('UserManagementPage 启用/禁用开关（P1-1）', () => {
       expect(mockedUsers.update).toHaveBeenCalled();
     });
     expect(mockedUsers.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── 页码越界 / pageSize 钳制（R5 真栈缺陷回归）──────────────────────────
+//
+// 反证口径（修复前的旧代码上本组必红）：
+//   · 旧代码 page/pageSize 只校验「正整数」，`?page=999` 原样进 state 并请求
+//     999；后端如实返回 items=[] / total=1。移动端空态只看 debouncedSearch，
+//     于是渲染「暂无用户」且没有任何分页入口；桌面分页 current 直接传 page，
+//     antd 只做视觉夹取、不触发 onChange ⇒「暂无用户 + 共 1 条」同屏矛盾。
+//   · 旧代码 `?pageSize=999` 原样进 state：UI 分页器显示「999 条/页」，请求虽被
+//     API 层夹到 100，但页面口径与真实请求不一致。
+// 故以下用例在旧代码上分别红在「越界文案/回到第一页/自动钳制/请求 pageSize=20」。
+describe('UserManagementPage 页码越界 / pageSize 钳制（R5 真栈缺陷）', () => {
+  /** 独立 router：可断言「回到第一页」/自动钳制后的最终 URL。 */
+  function renderUserRouter(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/users', element: <UserManagementPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return router;
+  }
+
+  it('390：?page=999 有数据但当前页无行 → 越界文案 + 回到第一页，不谎报空库', async () => {
+    stubMatchMedia(true);
+    const admin = makeUser({ id: 1, username: 'admin', role: 'admin' });
+    mockedUsers.list.mockReset().mockImplementation((p) =>
+      Promise.resolve(
+        p === 999
+          ? { items: [], list: [], total: 1, page: 999, pageSize: 20, totalPages: 1 }
+          : { items: [admin], list: [admin], total: 1, page: 1, pageSize: 20, totalPages: 1 },
+      ),
+    );
+    const router = renderUserRouter('/users?page=999');
+
+    expect(await screen.findByText('当前页无数据（共 1 名用户）')).toBeTruthy();
+    expect(screen.queryByText('暂无用户')).toBeNull();
+    // 确实是移动端卡片分支（不是桌面表格在兜底）
+    expect(document.querySelector('.ant-table')).toBeNull();
+    expect(mockedUsers.list).toHaveBeenLastCalledWith(999, 20, expect.anything(), undefined);
+
+    fireEvent.click(screen.getByRole('button', { name: '回到第一页' }));
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(await screen.findByText('admin')).toBeTruthy();
+    // URL-SYNC 既有语义：回到默认值即从 URL 删除 page，而不是写 page=1
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('真·空库（total=0）仍显示「暂无用户」，不误判为越界', async () => {
+    stubMatchMedia(true);
+    mockedUsers.list.mockReset().mockResolvedValue({
+      items: [], list: [], total: 0, page: 1, pageSize: 20, totalPages: 0,
+    });
+    renderUserRouter('/users');
+
+    expect(await screen.findByText('暂无用户')).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
+  });
+
+  it('搜索无匹配优先「没有匹配的用户」，不误判为越界', async () => {
+    stubMatchMedia(true);
+    mockedUsers.list.mockReset().mockResolvedValue({
+      items: [], list: [], total: 0, page: 1, pageSize: 20, totalPages: 0,
+    });
+    renderUserRouter('/users?q=zzz');
+
+    expect(await screen.findByText('没有匹配的用户')).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
+  });
+
+  it('1440：?page=999 数据到达后按 totalPages 钳制到末页，最终显示用户行', async () => {
+    stubMatchMedia(false);
+    const admin = makeUser({ id: 1, username: 'admin', role: 'admin' });
+    mockedUsers.list.mockReset().mockImplementation((p) =>
+      Promise.resolve(
+        p === 999
+          ? { items: [], list: [], total: 1, page: 999, pageSize: 20, totalPages: 1 }
+          : { items: [admin], list: [admin], total: 1, page: 1, pageSize: 20, totalPages: 1 },
+      ),
+    );
+    const router = renderUserRouter('/users?page=999');
+
+    expect(await screen.findByText('admin')).toBeTruthy();
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(screen.queryByText('暂无用户')).toBeNull();
+    // 回到默认页即删除 URL 中的 page 参数
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('?pageSize=999：回落 20（请求与分页器口径一致，不显示 999）', async () => {
+    stubMatchMedia(false);
+    renderUserRouter('/users?pageSize=999');
+
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(screen.queryByText(/999/)).toBeNull();
   });
 });

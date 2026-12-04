@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { Table,
   Button,
   Space,
@@ -13,6 +13,7 @@ import { Table,
   Typography,
   Switch,
   Tooltip,
+  Pagination,
   theme } from 'antd';
 import { message } from '../utils/toast';
 // MODAL-01：命令式确认弹窗走主题化出口（暗色主题/locale 语境，与 toast 同源动机）
@@ -67,6 +68,14 @@ const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
   admin: t('users.role.admin'),
   user: t('users.role.user'),
 });
+
+/** 每页条数口径：后端 @Max(100)；非法/越界回落默认 20（与 ProjectsPage 同口径）。 */
+const DEFAULT_PAGE_SIZE = 20;
+function clampPageSize(value: number): number {
+  return Number.isInteger(value) && value > 0 && value <= 100
+    ? value
+    : DEFAULT_PAGE_SIZE;
+}
 
 /**
  * P1-1（对齐后端 ad5bdef4 isActive 写面）：行内启用/禁用开关（桌面状态列与
@@ -124,10 +133,11 @@ export default function UserManagementPage() {
     const p = Number(searchParams.get('page'));
     return Number.isInteger(p) && p > 0 ? p : 1;
   });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 ? ps : 20;
-  });
+  const [pageSize, setPageSize] = useState(() =>
+    // URL-SYNC-01：pageSize 钳制 1..100（后端 @Max(100)）——越界回落默认 20，
+    // 否则 UI 显示「999 条/页」而 API 层悄悄钳到 100/20，口径不一致。
+    clampPageSize(Number(searchParams.get('pageSize'))),
+  );
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [createForm] = Form.useForm();
@@ -162,13 +172,23 @@ export default function UserManagementPage() {
 
   const users: User[] = data?.items ?? [];
   const total: number = data?.total ?? 0;
+  // usersApi.list 返回 PageEnvelope（标准分页信封，含可选 totalPages）。
+  const totalPages: number | undefined = data?.totalPages;
+  // 越界（有数据但当前页无行）不是「空库」：空态文案必须区分（见移动端分支）。
+  const outOfRange = page > 1 && total > 0 && users.length === 0;
+  // 分页器 current 不直接吐越界 page：antd 只做视觉夹取、不触发 onChange，
+  // 数据到达后由下方 effect 真正钳到末页（出口兜底仍是 totalPages 不可用时保持原值）。
+  const displayPage =
+    totalPages !== undefined && totalPages >= 1 && page > totalPages ? totalPages : page;
 
   // URL-SYNC-02（审计 P2）：双向同步——外部深链/前进后退现在会真正生效。
   // 此前只有「初始值读 URL + 单向回写」，组件已挂载时改 URL 会被回写抹掉。
+  // pageSize 的 URL→state setter 同样钳制：挂载后外部改 `?pageSize=999` 也不能
+  // 绕过 1..100 口径。
   useUrlStateSync(
     { page, pageSize, q: debouncedSearch },
-    { page: 1, pageSize: 20, q: '' },
-    { page: setPage, pageSize: setPageSize, q: setSearchText },
+    { page: 1, pageSize: DEFAULT_PAGE_SIZE, q: '' },
+    { page: setPage, pageSize: (v) => setPageSize(clampPageSize(v)), q: setSearchText },
   );
 
   // Reset to page 1 when search text changes（后端按新 search 重新分页）
@@ -364,6 +384,16 @@ export default function UserManagementPage() {
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+
+  // 桌面端：数据到达后把越界 page 真正钳到末页（antd 分页器只做视觉夹取，
+  // 不会触发 onChange，不主动 setPage 就会停在「暂无用户 + 共 1 条」的矛盾态）。
+  // 移动端不自动跳：保留「当前页无数据 + 回到第一页」的显式出口。
+  useEffect(() => {
+    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isMobile, page, totalPages]);
+
   const columns = [
     {
       title: t('users.col.username'),
@@ -531,7 +561,12 @@ export default function UserManagementPage() {
               {users.length === 0 ? (
                 error ? null : isLoading
                   ? <PageSkeleton variant="table" rows={4} />
-                  : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')} />
+                  : <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={debouncedSearch ? t('users.empty.noMatch') : outOfRange ? t('users.empty.outOfRange', { count: total }) : t('users.empty.none')}
+                    >
+                      {outOfRange ? <Button type="primary" onClick={() => setPage(1)}>{t('users.backToFirstPage')}</Button> : null}
+                    </Empty>
               ) : (
                 users.map((record: User) => (
                   <Card key={record.id} size="small">
@@ -586,6 +621,13 @@ export default function UserManagementPage() {
                   </Card>
                 ))
               )}
+              {/* 移动端分页入口：此前卡片列表无任何翻页入口（深链越界后无法离开）。
+                  与 ProjectsPage 同款「至少一个入口」口径；与桌面共用 page 状态。 */}
+              {users.length > 0 && (
+                <Pagination size="small" current={displayPage} pageSize={pageSize} total={total} showSizeChanger={false}
+                  onChange={(p, ps) => { setPage(p); setPageSize(clampPageSize(ps)); }}
+                  style={{ alignSelf: 'flex-end' }} />
+              )}
             </div>
           ) : (
           <Table
@@ -599,7 +641,7 @@ export default function UserManagementPage() {
             // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
             scroll={{ x: 1070 }}
             pagination={error ? false : {
-              current: page,
+              current: displayPage,
               pageSize,
               total,
               showSizeChanger: true,
@@ -607,15 +649,22 @@ export default function UserManagementPage() {
                 t('users.count', { count: totalCount }),
               onChange: (p, ps) => {
                 setPage(p);
-                setPageSize(ps);
+                // pageSize 与初始 state/URL 同步同一口径：antd 的 size changer
+                // 只给合法值，但这里仍走 clamp，杜绝任何入口绕过 1..100。
+                setPageSize(clampPageSize(ps));
               },
             }}
             locale={{
               // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin；读失败时
               // 由上方 StateError 说明，不再同时渲染「暂无用户」制造假空态。
+              // 越界（有数据但当前页无行）单独文案：不能与「共 N 条」同屏矛盾。
               emptyText: error ? null : isLoading
                 ? <PageSkeleton variant="table" rows={4} />
-                : (debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')),
+                : (debouncedSearch
+                  ? t('users.empty.noMatch')
+                  : outOfRange
+                    ? t('users.empty.outOfRange', { count: total })
+                    : t('users.empty.none')),
             }}
           />
           )}
