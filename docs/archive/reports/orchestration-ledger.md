@@ -776,6 +776,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 42 — 2026-12-05（执行器包展示工具单一来源）
+
+- 输入：执行器包桌面 Table 与移动卡片各自维护 `fmtBytes` / `shortUploader`。
+- 结果（Round 42 收口，1 个代码提交 `a83db16a`）：
+  - 收敛到 `package-meta.ts` 的 `formatPackageBytes` / `shortUploader`；页面与卡片统一 import；新增 2 例工具测试。
+- **验证**：定向 25 passed；size 3091 文件；全量 admin-web **489 files / 3,816 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 43）：
+  - `statusTag` 仍有两份；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

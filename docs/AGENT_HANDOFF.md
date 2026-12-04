@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 22 轮 · 执行器包展示工具单一来源）
+
+**为什么是这一轮**：R21 的移动卡片与桌面表格各自维护 `fmtBytes` / `shortUploader` 两份实现，未来字节格式或 agent 上传者规则一旦调整就会漂移。把展示工具收敛到 `package-meta.ts`，同时给纯函数补单测。
+
+**重构（`a83db16a`）**
+- `package-meta.ts` 新增 `formatPackageBytes` / `shortUploader`（与桌面原规则逐字一致：B/KB/MB、`agent:sop:<uuid8>`）。
+- `ExecutorPackagesPage.tsx` 与 `ExecutorPackagesMobileList.tsx` 删除各自副本，统一 import；页面非注释行进一步下降。
+- 新增 `package-meta.test.ts` 2 例：字节边界与空值、agent/普通用户名截断。
+
+**验证**
+- 定向 3 文件：`package-meta` + executor packages error/keyset = **25 passed**。
+- `check-size-caps` 3091 文件 exit 0。
+- admin-web 全量 vitest：**489 files / 3,816 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- `statusTag` 仍在页面与移动组件各有一份（依赖 i18n 与状态枚举），后续可抽 `packageStatusTag(t, status)`。
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **71 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 21 轮 · 执行器包移动列表全选）
 
 **为什么是这一轮**：R20 的移动批量选择已有单卡 checkbox，但缺少桌面表头 checkbox 的对等物「全选当前页」；补上后批量场景不再逐个点选。
