@@ -1,40 +1,43 @@
-# 103 个本地提交的分批交付计划（Round 22 · task-92）
+# 117 个本地提交的分批交付计划（Round 24 · task-98）
 
 > **受众**：准备把这批本地提交推向远端并开 PR 的 lead / 平台模块 owner。
 > **状态**：内部 · **最后核对**：2026-12-04
-> 只回答「怎么把 `25f54384..36387072` 的 103 个提交分批交出去」；不改代码、不 push、不建分支。复核结论见 [Round 20 复核](../audit/round20-commit-review.md) 与 [Round 21 复核](../audit/round21-review-2.md)。
+> 只回答「怎么把 `25f54384..f6a258e0` 的 117 个提交分批交出去」；不改代码、不 push、不建分支。复核结论见 [Round 20 复核](../audit/round20-commit-review.md) 与 [Round 21 复核](../audit/round21-review-2.md)。
 
 ## 0. 结论先行
 
-- 103 个提交是**单链线性历史**（`--merges` = 0），R1–R21 共 21 个 Round 收口点；跨 app/package 的提交 **19 个**，跨 7 个交付模块中 2 个以上的提交 **29 个**。
-- **推荐方案 C′「分层分批」：8 个 PR**，每个 PR 的 tip 都落在某个 Round 收口点（历史上是绿的）。
-- 硬约束的可执行定义：**PR tip（含其前置 PR）单独 `git worktree` 检出后全链绿**；退化成「把增量 patch 单独应用回基线」则无解——线性历史里 PR-2 至 PR-8 都依赖前序状态。
-- 8 个 PR 逐段相加 **+53,014 / −5,680 行**（601 个文件改动，含同一行被后续提交再改的重复计）；相对基线一次性 `git diff --shortstat` 为 **469 files / +52,143 / −4,809**。
+- 117 个提交是**单链线性历史**（`--merges` = 0），R1–R23 共 23 个 Round 收口点；跨 2 个以上 app/packages/examples 的提交 **22 个**，跨 9 个模块（含 scripts/docs）中 2 个以上的提交 **35 个**。
+- **推荐方案 C′「分层分批」：9 个 PR**，每个 PR 的 tip 都落在某个 Round 收口点（历史上是绿的）。
+- 硬约束的可执行定义：**PR tip（含其前置 PR）单独 `git worktree` 检出后全链绿**；退化成「把增量 patch 单独应用回基线」则无解——线性历史里 PR-2 至 PR-9 都依赖前序状态。
+- 9 个 PR 逐段相加 **+57,974 / −5,999 行**（679 个文件改动，含同一行被后续提交再改的重复计）；相对基线一次性 `git diff --shortstat` 为 **526 files / +56,992 / −5,017**。
 
 ## 1. 拓扑分析
 
 ### 1.1 总量与口径
 
-- `git log --oneline 25f54384..HEAD`：**103 个提交**，HEAD `36387072`，无 merge commit。
+- `git log --oneline 25f54384..HEAD`：**117 个提交**，HEAD `f6a258e0`，无 merge commit、无空提交（逐提交比对 `^{tree}` 与父提交，0 命中）。
 - 逐提交用 `git diff --name-only <sha>^ <sha>` 归模块；行数为 `git show --numstat` 的添加/删除行。
-- 下表的「提交数」按提交归属累计：一个提交改两个模块会在两行各计一次，7 模块口径合计 147 > 103（不是互斥计数）。
+- 下表的「提交数」按提交归属累计：一个提交改两个模块会在两行各计一次，9 模块口径合计 **177 > 117**（不是互斥计数）。
 
 ### 1.2 每模块提交数与净增删行数
 
 | 模块 | 提交数 | +行 | −行 | 净 |
 |---|---:|---:|---:|---:|
 | admin-api | 21 | 14,993 | 972 | +14,021 |
-| admin-web | 19 | 7,011 | 780 | +6,231 |
+| admin-web | 22 | 8,126 | 920 | +7,206 |
 | executor-node | 17 | 10,217 | 2,248 | +7,969 |
 | executor-python | 12 | 4,583 | 100 | +4,483 |
-| executor-desktop | 17 | 1,737 | 64 | +1,673 |
-| packages | 3 | 245 | 37 | +208 |
-| scripts+docs（并集） | 58 | 12,948 | 546 | +12,402 |
-| ci / root（附注） | 7 / 10 | 105 / 304 | 0 / 62 | +105 / +242 |
+| executor-desktop | 19 | 2,565 | 102 | +2,463 |
+| packages | 5 | 317 | 54 | +263 |
+| examples | 3 | 258 | 49 | +209 |
+| scripts | 33 | 12,544 | 529 | +12,015 |
+| docs | 45 | 3,238 | 30 | +3,208 |
+| .github | 7 | 105 | 0 | +105 |
+| （root 文件） | — | 46 | 13 | +33 |
 
-> 行数按目录最终 diff（`git diff --numstat 25f54384..HEAD -- <dir>`）；scripts 单独 29 个提交（+10,147/−516）、docs 单独 39 个（+2,801/−30）；并集 58（两者重叠 10 个提交）。7 模块分桶按提交归属合计 147，加上 ci/root 17 次归属 = 164，不等于 103（一个提交可属多模块）。
+> 行数按目录**最终** diff（`git diff --numstat 25f54384..HEAD -- <dir>`，同一行被后续提交再改只按最终状态计一次）；「提交数」按提交归属累计（`git rev-list --count <base>..HEAD -- <dir>`），一个提交可属多模块，合计 **177 > 117**，非互斥。
 
-### 1.3 跨模块提交（2 个以上 app/package，共 19 个）
+### 1.3 跨模块提交（22 个跨 2+ app/packages/examples；35 个跨 9 模块中 2+）
 
 | SHA | 模块 | 提交主题（截断） | +/− |
 |---|---|---|---|
@@ -57,8 +60,11 @@
 | `72f380fc` | api/desktop | 死信 TTL 上界 + 512k 跨语言端到端 | +481/−38 |
 | `41700f40` | node/python | 函数内提取（最长函数 639→240）+ TTL 钳制 | +733/−31 |
 | `62a03d1c` | api/web | 分页越界自愈 + 项目切换器炸壳 + P1 残留 | +397/−64 |
+| `bbb2ff79` | examples/packages | MCP agent 工具 ↔ admin DTO 契约漂移（两处真错） | +232/−37 |
+| `136288e5` | examples/packages | MCP↔DTO 自动对账（+15 处缺上限） | +3,081/−203 |
+| `41a45c86` | desktop/packages | MCP 对账扩字节上限/嵌套/query + 桌面深链 | +1,340/−77 |
 
-> 这 19 个提交没有一个能按「一个提交只属于一个模块」放进 7 个模块 PR；`e12c50ad`/`671bfefe`/`496cd6b7`/`e268027e` 四个提交同时改 `apps/executor-node/src/**` 与 `apps/executor-desktop/executor-node-bundle.sha256`，`7c26d653`→`7fda75c4` 是第五组跨提交重签，强行拆文件即触发 `check:desktop-bundle-drift`。
+> 这 22 个提交没有一个能按「一个提交只属于一个模块」放进 7 个模块 PR；`e12c50ad`/`671bfefe`/`496cd6b7`/`e268027e` 四个提交同时改 `apps/executor-node/src/**` 与 `apps/executor-desktop/executor-node-bundle.sha256`，`7c26d653`→`7fda75c4` 是第五组跨提交重签，强行拆文件即触发 `check:desktop-bundle-drift`。
 
 ### 1.4 关键依赖（按提交证据）
 
@@ -70,19 +76,21 @@
 6. **MCP 对账守卫与被对账代码同批**：`136288e5` 新建 `scripts/check-mcp-admin-dto-reconcile.mjs` + `scripts/mcp-admin-dto-map.json`，同提交修 `packages/mcp-server/src/tools.ts` 的 15 处缺上限；只合 scripts 侧，守卫会对旧 tools.ts 报 15 条 `BOUND_DRIFT`。
 7. **CI e2e 接线三面同一事实源**：`91ec0fd7` 新增 `admin-web-browser-e2e` job、`check-admin-web-e2e-wired.mjs`、`scripts/admin-web-e2e-manual.json`；`fc596d68` 把 11 份 spec 接进 `scripts/playwright.stub-suite.config.cjs` 并同步 manual 表。守卫按「specs == CI + 头注 + 手工登记」精确对账，任何一面单独变更都会红。
 8. **Round 收口文档跟在代码后**：每轮 `docs: Round N 收口` 是事实快照，不入代码 PR 的同一提交；本计划把每轮文档与当轮代码放在同一 PR，保证 `check:atlas-counts` 等文档计数守卫有对应状态。
+9. **web-type-drift 的两个基线必须与新增手写类型同批**（R23 新增）：`7127b8cc` 新建 `apps/admin-web/src/api/pagination.ts` 的 6 个前端包络类型，同提交把 `scripts/web-type-drift-baseline.json` 的 allowlist 与 `scripts/web-type-field-drift-baseline.json` 的 notPairs 各加 6 条（并删已消失的 `PendingDeploymentsResponse` 死豁免）。把基线放 scripts PR、类型放 admin-web PR ⇒ 两侧各红一次（`WEB-TYPE-DRIFT`「新增手写类型 6 处」/ `WEB-TYPE-FIELD-DRIFT`「未配对手写类型增长 6 处」）。
+10. **守卫判据与它要抓的代码必须同批**（R22/R23 两例）：`94e63af3` 给 `check-admin-web-e2e-wired.mjs` 加非 push 条件识别，同提交改 `scripts/admin-web-e2e-manual.json`；`10c1b59f` 给 `check-mcp-admin-dto-reconcile.mjs` 加 local 豁免四判据，同提交要求 `scripts/mcp-admin-dto-map.json` 的 `why` 达 24 字——只合守卫侧会对旧映射表报 `MAP_KIND_INVALID`。
 
 ## 2. 三种切分方案与对比
 
-### 方案 A：按 Round 切（21 个 PR）
+### 方案 A：按 Round 切（23 个 PR）
 
-- 每个 Round 一个 PR（3–7 个提交，单 PR 约 1,902–5,139 行改动）。
+- 每个 Round 一个 PR（3–7 个提交，单 PR 约 1,900–5,139 行改动）。
 - **致命点**：R1 收口实测守卫链 **123/135 段（12 段红）**，到 R2 才 **136/136**（见 [ORCHESTRATION-LEDGER](../ORCHESTRATION-LEDGER.md) Round 1/2）。R1 单独 PR 必红，实际只能从 R2 起切。
-- 优点：边界天然、每 PR 历史状态真实；缺点：21 次全链 CI 与 21 次 review 上下文切换，reviewer 负担最高。
+- 优点：边界天然、每 PR 历史状态真实；缺点：23 次全链 CI 与 23 次 review 上下文切换，reviewer 负担最高。
 
 ### 方案 B：按模块切（7 个 PR）
 
 - 名义 7 个：admin-api / admin-web / executor-node / executor-python / executor-desktop / packages / scripts+docs。
-- **结构上不可行**：29/103 个提交跨 2 个以上交付模块、19 个跨 2 个以上 app/package；不存在「按提交完整分配」的 7 桶方案，必须拆提交或把混合提交硬塞进某个模块。
+- **结构上不可行**：35/117 个提交跨 9 模块中 2 个以上、22 个跨 2 个以上 app/packages/examples；不存在「按提交完整分配」的 7 桶方案，必须拆提交或把混合提交硬塞进某个模块。
 - **具体红点（已用 git 验证）**：
   - `e12c50ad`/`671bfefe`/`496cd6b7`/`e268027e` 的 node 源码与 desktop `executor-node-bundle.sha256` 同提交：node PR 单检 `check:desktop-bundle-drift` 摘要不符；desktop PR 单检清单指向不存在的源码。
   - `6bbf906f` 把 `packages/docs-site/scripts/sync-check.mjs` 从 `max:1` 降到 0：packages PR 单检时旧基线仍写 `max:1` ⇒ ratchet「低于 max」红；scripts PR 单检时基线已归零但 packages 脚本仍有裸比较 ⇒ 红。
@@ -98,21 +106,21 @@
 
 ### 2.4 对比与推荐
 
-| 维度 | A 按 Round（21） | B 按模块（7） | C 纯分层（3） | **C′ 分层分批（8，推荐）** |
+| 维度 | A 按 Round（23） | B 按模块（7） | C 纯分层（3） | **C′ 分层分批（9，推荐）** |
 |---|---|---|---|---|
 | 提交完整性 | 完整 | 必须拆提交 | 需重排/挑拣 | **完整、连续** |
-| 单 PR tip 绿 | R2–R21 绿；R1 红 | 多数红 | 不成立 | **8/8 有收口绿证据** |
-| reviewer 负担 | 高（21 次） | 低次数、高返工 | 极高（巨型 PR） | **中（8 次，单 PR 4–11k 行）** |
-| CI 成本 | 21×全链 | 7×但多数白跑 | 3×巨型 | **8×全链** |
+| 单 PR tip 绿 | R2–R23 绿；R1 红 | 多数红 | 不成立 | **9/9 有收口绿证据** |
+| reviewer 负担 | 高（23 次） | 低次数、高返工 | 极高（巨型 PR） | **中（9 次，单 PR 3.7–11k 行）** |
+| CI 成本 | 23×全链 | 7×但多数白跑 | 3×巨型 | **9×全链** |
 | 结论 | 可用但重 | 否决 | 否决 | **推荐** |
 
-**推荐 C′**：以 21 个 Round 收口点为不可拆边界，按依赖阶段合并为 8 个连续区间；每个 PR 的 tip 都是历史收口状态（R2 136/136、R3–R20 136→142/142、R21 143/143），review 量从 21 次降到 8 次，且不牺牲提交原子性。硬约束不是「每个 patch 从基线独立可绿」（无解），而是「按序合并时每个 PR tip 全链绿」——这也是 merge queue 能验证的口径。
+**推荐 C′**：以 23 个 Round 收口点为不可拆边界，按依赖阶段合并为 9 个连续区间；每个 PR 的 tip 都是历史收口状态（R2 136/136、R3–R20 136→142/142、R21–R23 143/143），review 量从 23 次降到 9 次，且不牺牲提交原子性。硬约束不是「每个 patch 从基线独立可绿」（无解），而是「按序合并时每个 PR tip 全链绿」——这也是 merge queue 能验证的口径。
 
 ## 3. 推荐方案 C′ 落地清单
 
-### 3.1 8 个 PR（标题 / 提交 SHA / 行数 / 测试）
+### 3.1 9 个 PR（标题 / 提交 SHA / 行数 / 测试）
 
-> 每行都先跑 `node scripts/run-guards-chain.mjs`；各 tip 的段数按该提交的 `scripts/guards-chain-steps.json`（PR-1→PR-8 依次 136/136/136/137/139/142/142/143 段），均含 `test:docs`。下表「追加测试」为对应 app 单测。
+> 每行都先跑 `node scripts/run-guards-chain.mjs`；各 tip 的段数按该提交的 `scripts/guards-chain-steps.json`（PR-1→PR-9 依次 136/136/136/137/139/142/142/143/143 段），均含 `test:docs`。下表「追加测试」为对应 app 单测。
 
 | PR | 标题（Round） | 包含提交（按序，8 位） | diff（相对上一 PR） | 追加测试 |
 |---|---|---|---|---|
@@ -124,6 +132,7 @@
 | PR-6 | 共享守卫件 + Web P0 + CI 真机验收 + 切片 5（R15–R17） | `e2b5d76a 6c2304fa cee8e825 195ca682 2cb1c169 3eeddec3 f4f7fafc 531a68e4 c28ea173 236009fe 3443e144 1fb6f652 91ec0fd7 37dd51e6 e268027e ec748501 4ca028d1` | 62 文件 +5,591/−460 | `test:api` `test:web` `test:node` `test:python` |
 | PR-7 | 日志截断/死信 TTL + e2e 扩面 + Web 深链（R18–R19） | `a65b5c2f 838202bd fc596d68 8092825d 64a555b2 dd07a734 72f380fc 41700f40 263cfebb 36b54920` | 54 文件 +3,720/−241 | `test:api` `test:web` `test:node` `test:python` |
 | PR-8 | P1 守卫收口 + MCP↔DTO 对账 + 最终复核（R20–R21） | `3991ad9b 72c7a111 bbb2ff79 a7ee2328 cca7d78c 136288e5 62a03d1c 36387072` | 66 文件 +4,739/−610 | `test:api` `test:web` `test:mcp` |
+| PR-9 | 统一分页解析器 + 第三次复核 + 数据量/错误态桌面真机（R22–R23） | `f4dd72f1 94e63af3 25333c86 b0f940b9 1ea0a07e d281f3f6 9ec303a8 7127b8cc 41a45c86 91ad6341 a2783185 f7277c3d 10c1b59f f6a258e0` | 78 文件 +4,960/−319 | `test:api` `test:web` `test:mcp` `test:desktop` |
 
 ### 3.2 交付命令模板（按序；上一 PR 合并后再取下一条 tip）
 
@@ -134,7 +143,8 @@ git switch -c delivery/pr-1 c608659b && git push -u origin delivery/pr-1
 # PR-1 合并后重复：
 # git switch develop && git pull --ff-only
 # git switch -c delivery/pr-2 f56f4d77 && git push -u origin delivery/pr-2
-# 其余 PR-3..PR-8 同型，tip 见上表
+# 其余 PR-3..PR-9 同型，tip 见上表
+# PR-9：git switch -c delivery/pr-9 f6a258e0 && git push -u origin delivery/pr-9
 ```
 
 ### 3.3 逐 PR 单独 checkout 验证脚本（**只写，不执行**）
@@ -154,6 +164,7 @@ PRS=(
   "PR-6|4ca028d1|test:api test:web test:node test:python"
   "PR-7|36b54920|test:api test:web test:node test:python"
   "PR-8|36387072|test:api test:web test:mcp"
+  "PR-9|f6a258e0|test:api test:web test:mcp test:desktop"
 )
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/acf-pr-verify.XXXXXX")"
 CUR=""
@@ -191,7 +202,8 @@ echo "all ${#PRS[@]} PR tips green"
 | PR-5 | 否 | `6bbf906f` 的 `maxEntries=0` 与四脚本迁移跨 apps/packages/examples/scripts；依赖 PR-1 的 `96b0a6ec`/`7fb5f7c6` 基线状态 | 按序；禁止单拆 `6bbf906f` |
 | PR-6 | 否 | `91ec0fd7` e2e 守卫依赖 R16 spec；`e268027e` 是切片 5，依赖 PR-3/4 的切片链 | 按序；首跑 CI 时盯 `admin-web-browser-e2e` |
 | PR-7 | 否 | `fc596d68`/`263cfebb` 依赖 PR-6 的 e2e 守卫与 manual 计数；`72f380fc` 死信 TTL 与 executor 常量同源 | 按序 |
-| PR-8 | 否 | `136288e5` 扩展 PR-6 的 `check-shared-lib-declarations` 并依赖同 PR 的 packages 修复；`62a03d1c` 的 timestamp 守卫依赖同 PR 的 `3991ad9b` | 按序；最后合入 |
+| PR-8 | 否 | `136288e5` 扩展 PR-6 的 `check-shared-lib-declarations` 并依赖同 PR 的 packages 修复；`62a03d1c` 的 timestamp 守卫依赖同 PR 的 `3991ad9b` | 按序 |
+| PR-9 | 否 | `7127b8cc` 的 6 个新前端类型必须与 `web-type-drift` / `web-type-field-drift` 两个基线同批；`a2783185` 是 `7127b8cc` 的**契约回滚**（`lenientItems` 例外），两者不可拆、且必须保持「先加严后恢复」的顺序；`10c1b59f` 的 local 判据要求同提交的映射表 `why` 达 24 字 | 按序；最后合入 |
 
 **已知风险**：R1 的 12 段红是**历史事实**（Round 1 收口 123/135），不是本计划引入；PR-1 必须包含 R2 的 5 个提交（`6890a176`/`96b0a6ec`/`7fb5f7c6`/`7f7c9ba0`/`c608659b`）才能达到 136/136。上表「否」指把该 PR 的增量 patch 单独应用回基线；按本计划**按序合并**时，每个 PR tip 都绿（见 §0 的硬约束口径）。冻结棘轮（`MIN_SPECS=30`、`MIN_SCANNED_TS=608`、`MAX_MANUAL_SPECS=5`）若在合并期间有人改动 spec/源码，需同批更新常量，否则 PR 会红。
 
@@ -201,15 +213,15 @@ echo "all ${#PRS[@]} PR tips green"
 
 - [ ] `develop` 与 `main` 均：禁止直接 push / force push / 删除；要求 PR、1–2 名 module owner 审批、stale approval dismiss、conversation resolution。
 - [ ] Required checks：`branch-topology-guard`、`selftests`、`admin-api-test`、`admin-web-test`、`admin-web-browser-e2e`、`executor-node-test`、`executor-python-test`、`desktop-bundle-drift`、`desktop-selftests`、`docs-site-build`、`lockfile-integrity`。
-- [ ] 开启 merge queue；**只允许 merge commit，禁止 squash/rebase**（保留 103 个审计 SHA）；若仓库强制 linear history，需先关闭，否则 queue 会重写 SHA。
+- [ ] 开启 merge queue；**只允许 merge commit，禁止 squash/rebase**（保留 117 个审计 SHA）；若仓库强制 linear history，需先关闭，否则 queue 会重写 SHA。
 - [ ] 确认 `develop` 的 `delete_branch_on_merge` 已被 `branch-topology-guard` 覆盖（该 job 会防 develop 被误删）。
 
 ### 5.2 CI 首跑要盯什么
 
 - [ ] **R17 新增 job（任务书称两个；实际 `.github` diff 只有 1 个）**：`admin-web-browser-e2e`（`91ec0fd7`，job 数 51→52）；R18 `fc596d68` 把它扩到 12 spec/96 例、timeout 35min。首次 ubuntu 跑要盯 `npx playwright install --with-deps chromium`（apt 源/`google-chrome.list` 清理）、cache key `runner.os-playwright-<version>` 命中、96 例（尤其 dark-parity 52 例截图）、`test-results` artifact 上传。
 - [ ] `desktop-bundle-drift`：6 个 bundle 清单变更（`96b0a6ec` + `e12c50ad`/`671bfefe`/`496cd6b7`/`e268027e`/`7fda75c4`）首次在 ubuntu 真跑；语义闸看 `source-digest`，字节闸看 `index.js`（ncc 路径相关，本地不可复算）。
-- [ ] `selftests` job：R21 新增 `check:mcp-admin-dto-reconcile` step（`136288e5`），检查 63 工具/239 参数映射与 DTO 上限；失败先看 `BOUND_DRIFT` 还是映射表过期。
-- [ ] 四端基线：R21 记录 admin-api 657 suites/10,417、admin-web 475 files/3,672、executor-node 87/2,244、executor-python 2,469 passed；ubuntu 首跑若少/多几个多为平台 skip，需逐项对账而非直接放宽。
+- [ ] `selftests` job：R21 新增 `check:mcp-admin-dto-reconcile` step（`136288e5`），R22/R23 又扩到 `@Min`/枚举/正则/UTF-8 字节/嵌套/query 幽灵参数与 local 四判据（`94e63af3`/`41a45c86`/`10c1b59f`）；失败先看 `BOUND_DRIFT`、`ENUM_DRIFT`、`PAIR_FLOOR` 还是映射表过期。
+- [ ] 四端基线：R23 记录 admin-api 657 suites/10,417、admin-web 479 files/3,701、executor-node 87 suites/2,244、executor-python 2,474 collected/2,469 passed、mcp-server 14 files/399；ubuntu 首跑若少/多几个多为平台 skip，需逐项对账而非直接放宽。
 - [ ] `branch-topology-guard`：确认 origin/develop 存在且未被删；CI 的 push 触发只监听 develop。
 
 ### 5.3 回滚方案
@@ -221,6 +233,6 @@ echo "all ${#PRS[@]} PR tips green"
 
 ## 6. 本文核对
 
-- 提交总数 103：`git log --oneline 25f54384..HEAD | wc -l` = 103；跨模块 19/29 由逐提交 `git diff --name-only` 统计。
-- 每 PR 行数：`git diff --shortstat <上一 tip>..<本 tip>`；逐 PR 相加 +53,014/−5,680，最终 `git diff --shortstat 25f54384..36387072` = 469 files/+52,143/−4,809。
+- 提交总数 117：`git log --oneline 25f54384..HEAD | wc -l` = 117（HEAD `f6a258e0`）；跨模块 22 / 35 由逐提交 `git diff --name-only` 统计。
+- 每 PR 行数：`git diff --shortstat <上一 tip>..<本 tip>`；逐 PR 相加 +57,974/−5,999，最终 `git diff --shortstat 25f54384..f6a258e0` = 526 files/+56,992/−5,017。
 - 验证脚本仅做 `bash -n` 语法检查，未执行；`npm run test:docs` 本机实测 **exit 0**（6 项文档守卫 + 各自 selftest 全过）。
