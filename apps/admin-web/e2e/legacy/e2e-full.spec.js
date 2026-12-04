@@ -29,17 +29,66 @@ async function injectApi(page) {
   await page.addInitScript(([api]) => { window.__E2E_API__ = api; }, [API]);
 }
 
+// ── 登录辅助（真栈强断言 + 平台无关的等待）──────────────────────────────────
+// Windows runner 实测：登录 API 2xx 且后端健康，但 `page.waitForFunction` 的默认
+// rAF 轮询在 headless 下不触发 → 15s 假超时（52 例全卡在登录）。这里改为：
+//   ① 显式等登录响应并断言 2xx + 双 token（不放宽、不跳过登录）；
+//   ② 用 Node 侧 expect.poll + page.evaluate 轮询真实 URL/localStorage，
+//      绕开浏览器 rAF 节流；③ 失败时打印页面/存储快照便于下次 CI 定位。
+async function assertLoginResponse(resp, who) {
+  expect([200, 201], `${who}: /api/auth/login 必须 2xx，实际 ${resp.status()}`).toContain(resp.status());
+  const body = await resp.json();
+  const tokens = body && typeof body === 'object' && body.data ? body.data : body;
+  expect(tokens?.accessToken, `${who}: 登录响应必须含 accessToken`).toBeTruthy();
+  expect(tokens?.refreshToken, `${who}: 登录响应必须含 refreshToken`).toBeTruthy();
+}
+
+async function waitForLoginSession(page, who) {
+  try {
+    await expect.poll(async () => {
+      const state = await page.evaluate(() => {
+        let tokenLen = 0;
+        try {
+          const token = JSON.parse(localStorage.getItem('autoflow-auth') || '{}')?.state?.token;
+          tokenLen = typeof token === 'string' ? token.length : 0;
+        } catch { /* persisted 载荷损坏按未登录处理，不放行 */ }
+        return { leftLogin: !location.pathname.includes('/login'), tokenLen };
+      });
+      return state.leftLogin && state.tokenLen > 20;
+    }, {
+      timeout: 20000,
+      intervals: [100, 250, 500, 1000],
+      message: `${who}: 登录后必须离开 /login 且 localStorage(autoflow-auth) 落盘 accessToken`,
+    }).toBe(true);
+  } catch (err) {
+    const snapshot = await page.evaluate(() => ({
+      url: location.href,
+      alerts: Array.from(document.querySelectorAll('[role="alert"]'))
+        .map((n) => (n.textContent || '').trim()).filter(Boolean).slice(0, 3),
+      body: (document.body.innerText || '').slice(0, 400),
+      persisted: (localStorage.getItem('autoflow-auth') || '').slice(0, 100),
+    })).catch(() => ({ error: 'page.evaluate 失败' }));
+    throw new Error(
+      `${who}: 登录态未建立（URL/token 未同时满足）\n  snapshot=${JSON.stringify(snapshot)}\n  cause=${String(err)}`,
+    );
+  }
+}
+
 async function login(page) {
   await injectApi(page);
   await page.goto(`${BASE}/login`);
   // Ant Design form — try multiple selector strategies
   const userInput = page.locator('input[id*="username"], input[placeholder*="用户名"], input[placeholder*="username"], input[name="username"]').first();
   const passInput = page.locator('input[type="password"]').first();
+  const loginResp = page.waitForResponse(
+    (r) => /\/api\/auth\/login(?:[?#]|$)/.test(r.url()) && r.request().method() === 'POST',
+    { timeout: 20000 },
+  );
   await userInput.fill(USER);
   await passInput.fill(PASS);
   await page.locator('button[type="submit"]').click();
-  // Wait for redirect away from /login
-  await page.waitForFunction(() => !location.pathname.includes('/login'), { timeout: 15000 });
+  await assertLoginResponse(await loginResp, 'login');
+  await waitForLoginSession(page, 'login');
   console.log('  ✓ 登录成功');
 }
 
@@ -726,10 +775,16 @@ async function loginAs(page, username, password) {
   await page.goto(`${BASE}/login`);
   const userInput = page.locator('input[id*="username"], input[placeholder*="用户名"], input[placeholder*="username"], input[name="username"]').first();
   const passInput = page.locator('input[type="password"]').first();
+  const loginResp = page.waitForResponse(
+    (r) => /\/api\/auth\/login(?:[?#]|$)/.test(r.url()) && r.request().method() === 'POST',
+    { timeout: 20000 },
+  );
   await userInput.fill(username);
   await passInput.fill(password);
   await page.locator('button[type="submit"]').click();
-  await page.waitForFunction(() => !location.pathname.includes('/login'), { timeout: 15000 });
+  const who = `loginAs(${username})`;
+  await assertLoginResponse(await loginResp, who);
+  await waitForLoginSession(page, who);
   console.log(`  ✓ 以 ${username} 登录成功`);
 }
 

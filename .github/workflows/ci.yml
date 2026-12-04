@@ -3043,8 +3043,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-windows-artifacts
+          # 原先还列了 C:/tmp/acf-e2e-tasks/：它在 workspace (D:\a\...) 之外，
+          # upload-artifact 报 "rootDirectory is not a parent directory" 并让整个
+          # step failure ⇒ 连 workspace 内的失败截图/error-context 也一并丢失。
+          # 执行器任务目录对登录诊断无用，移除它保住截图（下一次失败可直接看 DOM）。
           path: |
-            C:/tmp/acf-e2e-tasks/
             test-results/
             apps/admin-web/test-results/
           if-no-files-found: ignore

@@ -168,29 +168,71 @@ async function injectApi(page) {
   }, [API]);
 }
 
+// ── 登录辅助（与 e2e-full.spec.js 同口径：真栈强断言 + 平台无关等待）────────
+// 原实现只等 `waitForFunction` 离开 /login——Windows runner 实测 rAF 轮询可能被
+// 节流而假超时。现改为显式断言登录响应 2xx + 双 token（H2 信封解包证据），
+// 并用 Node 侧 expect.poll 轮询真实 URL/localStorage；H1/H2 网络失败证据保留。
+async function assertLoginResponse(resp, who) {
+  expect([200, 201], `${who}: /api/auth/login 必须 2xx，实际 ${resp.status()}`).toContain(resp.status());
+  const body = await resp.json();
+  const tokens = body && typeof body === 'object' && body.data ? body.data : body;
+  expect(tokens?.accessToken, `${who}: 登录响应必须含 accessToken（H2 信封解包）`).toBeTruthy();
+  expect(tokens?.refreshToken, `${who}: 登录响应必须含 refreshToken（H2 信封解包）`).toBeTruthy();
+}
+
+async function waitForLoginSession(page, who) {
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => {
+      let tokenLen = 0;
+      try {
+        const token = JSON.parse(localStorage.getItem('autoflow-auth') || '{}')?.state?.token;
+        tokenLen = typeof token === 'string' ? token.length : 0;
+      } catch { /* persisted 载荷损坏按未登录处理，不放行 */ }
+      return { leftLogin: !location.pathname.includes('/login'), tokenLen };
+    });
+    return state.leftLogin && state.tokenLen > 20;
+  }, {
+    timeout: 20000,
+    intervals: [100, 250, 500, 1000],
+    message: `${who}: 登录后必须离开 /login 且 localStorage(autoflow-auth) 落盘 accessToken`,
+  }).toBe(true);
+}
+
 async function loginAs(page, username, password, net) {
   await injectApi(page);
   await page.goto(`${BASE}/login`);
   const userInput = page
     .locator('input[id*="username"], input[placeholder*="用户名"], input[placeholder*="username"], input[name="username"]')
     .first();
+  const loginResp = page.waitForResponse(
+    (r) => /\/api\/auth\/login(?:[?#]|$)/.test(r.url()) && r.request().method() === 'POST',
+    { timeout: 20000 },
+  );
   await userInput.fill(username);
   await page.locator('input[type="password"]').first().fill(password);
   await page.locator('button[type="submit"]').click();
+  const who = `loginAs(${username})`;
   try {
-    await page.waitForFunction(() => !location.pathname.includes('/login'), {
-      timeout: 15000,
-    });
+    await assertLoginResponse(await loginResp, who);
+    await waitForLoginSession(page, who);
   } catch (err) {
+    // H1/H2 证据口径不变：浏览器侧 auth/login 真失败时优先报网络证据。
     const bad = net.filter(
       (e) => /auth\/login/.test(e.url) && (e.status >= 400 || e.dir === 'failed'),
     );
     if (bad.length) {
       throw new Error(
-        `登录未跳转——真栈浏览器 API 请求失败（H1/H2 证据）：${JSON.stringify(bad.slice(-4))}`,
+        `登录未跳转——真栈浏览器 API 请求失败（H1/H2 证据）：${JSON.stringify(bad.slice(-4))}\n  cause=${String(err)}`,
       );
     }
-    throw err;
+    const snapshot = await page.evaluate(() => ({
+      url: location.href,
+      alerts: Array.from(document.querySelectorAll('[role="alert"]'))
+        .map((n) => (n.textContent || '').trim()).filter(Boolean).slice(0, 3),
+      body: (document.body.innerText || '').slice(0, 400),
+      persisted: (localStorage.getItem('autoflow-auth') || '').slice(0, 100),
+    })).catch(() => ({ error: 'page.evaluate 失败' }));
+    throw new Error(`${who}: 登录态未建立\n  snapshot=${JSON.stringify(snapshot)}\n  cause=${String(err)}`);
   }
   console.log(`  ✓ 真栈 UI 登录：${username}`);
 }

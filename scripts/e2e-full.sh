@@ -69,6 +69,11 @@ PORT_EXECUTOR=8002
 # apps/admin-web/e2e/legacy/e2e-python-executor.spec.js 覆盖注册→派发→执行→
 # 回调基本链路（NETOPT-DEBT 收编自仓库根，内容零变更）。
 PORT_EXECUTOR_PYTHON=8003
+# Windows runner 上 `localhost` 可能先解析到 ::1，而 vite 只监听 0.0.0.0（IPv4）、
+# 暴露给 Playwright 的 BASE 也走浏览器自己的解析顺序。显式钉 127.0.0.1 消除
+# 这层平台差异；spec 侧 BASE/API 本就可用 E2E_BASE_URL/E2E_API_BASE 覆盖。
+export E2E_BASE_URL="${E2E_BASE_URL:-http://127.0.0.1:$PORT_WEB}"
+export E2E_API_BASE="${E2E_API_BASE:-http://127.0.0.1:$PORT_API}"
 # Executor 任务工作目录：默认 POSIX /tmp；Windows runner 传 E2E_WORK_DIR=
 # C:/tmp/... （node 在 win32 把 "/tmp" 解析为当前盘根，故须给绝对盘符路径）。
 EXEC_WORK_DIR="${E2E_WORK_DIR:-/tmp/acf-e2e-tasks}"
@@ -466,7 +471,7 @@ echo "══ [5/6] 启动 admin-web vite(:$PORT_WEB) ══"
   # dotenv，故本机 .env 形态无论如何都不影响真栈口径；CI 无 .env 时同样生效。
   exec env VITE_PORT=$PORT_WEB \
   VITE_API_URL_INTERNAL=/api VITE_API_URL_EXTERNAL= \
-  VITE_API_PROXY_TARGET=http://localhost:$PORT_API \
+  VITE_API_PROXY_TARGET=http://127.0.0.1:$PORT_API \
   VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:$PORT_WEB \
   node_modules/.bin/vite --port $PORT_WEB --strictPort
 ) >"$LOG_DIR/admin-web.log" 2>&1 &
