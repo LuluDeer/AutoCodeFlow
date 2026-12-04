@@ -1,4 +1,8 @@
 /**
+ * 状态：未挂载（Console V5 收敛单一流程后无生产渲染路径）。
+ * 生产 0 import、测试 0 引用；内容被 inspector/InspectorFacts 的 plan 摘要取代。
+ * 保留原因与清理清单见 docs/design/workbench-contract.md「V5 收敛后的现状」；
+ * 删除须连带退役上述测试与 50 个孤儿词条，勿单独删本文件。
  * 工作台方案卡 / 检查结果 / 确认按钮。文案与回调逐字保留，仅替换原生 p 与裸 px。
  */
 import { Alert, Button, Card, Tag, Typography, theme } from 'antd';

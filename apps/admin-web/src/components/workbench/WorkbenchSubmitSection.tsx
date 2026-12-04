@@ -1,4 +1,8 @@
 /**
+ * 状态：未挂载（Console V5 收敛单一流程后无生产渲染路径）。
+ * 生产 0 import；被 positioning-ux-overhaul / workbench-approval-status / workbench-approval-status-honest 三个测试直接挂载。
+ * 保留原因与清理清单见 docs/design/workbench-contract.md「V5 收敛后的现状」；
+ * 删除须连带退役上述测试与 50 个孤儿词条，勿单独删本文件。
  * 工作台提交结果 / 审批三态 / 草稿深链。从 WorkbenchPage 外提以守住 300 行天花板。
  * 纯展示 + 回调；会话动作由页面以 sessionAction 渲染槽接线，JSX 与文案逐字保留。
  */

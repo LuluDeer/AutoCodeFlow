@@ -3,6 +3,10 @@
  * WorkbenchSessionView 供 WorkbenchPage 编排轮询与持状态；契约同源，
  * 拆文件只会制造一次无意义的间接层（对齐 MainLayout.tsx 的同款取舍）。 */
 /**
+ * 状态：未挂载（Console V5 收敛单一流程后无生产渲染路径）。
+ * 生产仅被本目录 WorkbenchSessionAction 与 hooks 的 type-only import 引用，而两者本身未挂载；被 positioning-ux-overhaul / workbench-resume-panel 测试直接挂载。
+ * 保留原因与清理清单见 docs/design/workbench-contract.md「V5 收敛后的现状」；
+ * 删除须连带退役上述测试与 50 个孤儿词条，勿单独删本文件。
  * UX-AUDIT / Writer B：工作台「运行我的草稿」结果的实时会话面板。
  *
  * 职责边界：

@@ -114,7 +114,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 | **重试** | `handleRetry(text)` | `terminal` 时先本地拦截（`rejectIfTerminal` → `workbench.session.terminalReject`）；`detail.errorMessage && lastUserPrompt` 才给重试出口；自动允许失败时重试出口换成 `retryAutoGrant` |
 | **终态守卫** | `rejectIfTerminal()` + hook 内 `isTerminalRejection()`（`ok:false` + `rejected_terminal/closed`） | 双保险：页面本地挡 + 后端 `ok:false` 也要显式报错，不允许静默 |
 | **产物下载** | Inspector `workbench-artifact-download` → `artifactsApi.downloadArtifact(execId, name)`；`workbench-artifact-preview` → Modal | `parseArtifactUrl` 解析失败的产物**两颗按钮都不渲染**（不是 disabled）；图片走 blob+objectURL，文本截断走 `workbench.artifact.truncated` |
-| **提交通报** | `WorkbenchSubmitSection` 三态（`submitted` / `failed` / `not_requested`） | `submitted` 才渲染审批卡 + `/inbox` + `/sops?sop=…`；`failed` 用 warning 且**不出 /sops 链接**；`not_requested` 用 info；USER 端一律"已提交审阅、草稿未运行" |
+| **提交通报** | `WorkbenchSubmitSection` 三态（`submitted` / `failed` / `not_requested`） | `submitted` 才渲染审批卡 + `/inbox` + `/sops?sop=…`；`failed` 用 warning 且**不出 /sops 链接**；`not_requested` 用 info；USER 端一律"已提交审阅、草稿未运行"。**现状（2026-12-04 核）：该组件生产无 import，V5 收敛后"确认方案 → commit → 提交审阅"整条 UI 链无入口，三态只剩测试守卫（见 §9.4）** |
 
 ---
 
@@ -315,7 +315,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 | 目标 | 现状 | 删除前必须处理 |
 |---|---|---|
 | `pages/workbench/LegacyFlow.tsx`（151 行，零生产引用） | 死代码 | 无单测直接挂它；但 3 个 e2e 通过 `openLegacyFlow` 依赖它 |
-| `WorkbenchPlanSection.tsx`（89） / `WorkbenchRecordsSection.tsx`（41） / `WorkbenchSessionAction.tsx`（53） / `WorkbenchSubmitSection.tsx`（98） / `WorkbenchSessionPanel.tsx`（296） | 仅被 LegacyFlow 引用（SessionPanel 另被 hook 做**类型**引用） | `workbench-approval-status*.test.tsx`(2)、`workbench-resume-panel.test.tsx`、`positioning-ux-overhaul` 的 WORK-BUSINESS 段、以及 e2e 的 `workbench-commit-*`/`workbench-session-*`/`workbench-run-draft` 断言 |
+| `WorkbenchPlanSection.tsx`（89） / `WorkbenchRecordsSection.tsx`（41） / `WorkbenchSessionAction.tsx`（53） / `WorkbenchSubmitSection.tsx`（98） / `WorkbenchSessionPanel.tsx`（296） | **LegacyFlow 已删（`373a5a60`），这 5 个仍在**：生产 0 import；SubmitSection 被 3 个测试、SessionPanel 被 2 个测试直接挂载；Plan/Records 连测试都没有。完整证据与两条出路见 §9.4 | `workbench-approval-status*.test.tsx`(2)、`workbench-resume-panel.test.tsx`、`positioning-ux-overhaul` 的 WORK-BUSINESS 段；50 个孤儿词条（`workbench.card.*` / `workbench.history.*` / `workbench.approval.{alert,keyLabel,link,status,submittedNext}` / `workbench.confirm.*` / `workbench.{sopId,slug,sopLink*}`）；`i18n-key-check` 只查"用→有定义"，删键后需跑 `lint:i18n` 确认基线无反向依赖 |
 | 27 个 legacy-only testid（§3.2） | 不可达 | 同上 |
 | `acf-page-overrides.css` 14 个无标记类（含 `.wb-ux-lower` `.wb2-lower` `.wb2-message-bubble` `.wb-ux-shell-compact`） | 死 CSS | 无引用，可直接删 |
 | `e2e/workbench-preview.spec.ts` + `e2e/workbench-legacy.helper.ts` | 孤儿/已脱节 | 若保留 helper，`hardening-browser.spec.ts` 三处会连带失败 |
@@ -333,6 +333,44 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 8. **`workbench-composer-file` 有两个同名隐藏 input**（Composer:492 桌面桥、:519 浏览器）：测试用 `getByTestId` 单数取值，重构若把两个都常驻渲染会变成 "multiple elements" 红。
 9. **`WorkbenchComposer` 的 ref 语义**：`seedToken`/`lastSeedTokenRef`（:155-174）是"新建任务清空 draft"的唯一机制，改成受控组件或 `key` 重挂会同时打破 `workbench-composer-draft-reset` 两条。
 10. **e2e 现状红 vs CI 绿**：`workbench-*` spec 未被任何 CI job 引用，`fullstack-verify-workbench.sh` 是手动编排 ⇒ 重构期间**没有任何 L4 保护网**；只能靠 §5 的 157 条单测（第 2 级）。
+
+---
+
+### 9.4 V5 收敛后的现状与「这 5 个组件删不删」（2026-12-04 评估）
+
+**结论：暂不删，先把它变成"看得见的未挂载"。** 理由不是"删了会编译失败"——删了不会；而是删掉会让一条**已断的功能链**从"可见残留"变成"不可见"，后人既看不出这里曾经有什么，也看不出它是断的。
+
+#### 证据（4 项机械核对，均可复跑）
+
+| 核对项 | 方法 | 结果 |
+|---|---|---|
+| 生产 import | `grep -rn <组件名> apps/admin-web/src --include=*.ts{,x}` 排除 `__tests__` 与自身 | 5 个组件**全部 0 处**生产 import（`WorkbenchSessionActionResult*` 是同名前缀类型，出自 `pages/workbench/types.ts` 与 `types/generated/api-types.ts`，与组件无关） |
+| 测试依赖 | 同上，查 `src/__tests__` | `SubmitSection`：`positioning-ux-overhaul`(108) / `workbench-approval-status`(26) / `workbench-approval-status-honest`(23)；`SessionPanel`：`positioning-ux-overhaul`(206) / `workbench-resume-panel`(53,62,73)；`Plan/Records/Action`：**0 处** |
+| 词条存活 | 抽 56 个 `t()` 键，查 `src`（排除 `locales/`、`__tests__`、这 5 个文件） | **50 个孤儿**（只有词条表 + 这 5 个文件在用）；仍活的 6 个属别的语义：`workbench.session.id`→`WorkbenchCenter`、`workbench.session.status`→`useWorkbenchLiveSession`、`workbench.session.terminal`→`useWorkbenchSession`、`security.session.refresh`/`sopFromVideo.sessions.pick`/`i18next` 是跨模块顺带命中。V5 的 Inspector 用的是另一套键（`workbench.inspector.*` / `workbench.v2.*`） |
+| 上游入口 | `useWorkbenchForm` 的 `handleConfirm` / `handleConvertToSop`、`api/workbench.commitPlan` / `convertSessionToSop` | **全仓零调用方**。页面只消费 `form.result` / `form.submittedInput` / `form.previewFromDraft` / `form.commitResult`（后者只用于算会话锚点）。`handleSend` 只做 preview + 起会话，**不 commit** |
+
+#### 这意味着什么（不是"冗余代码"，是"断链"）
+
+V5 的 `/workbench` 只剩两件事：**提问出方案卡（preview）** 与 **跑会话**。原双轨里的「确认方案 → `commitPlan` 落库 → 出审批单（ADR-045）→ `convertSessionToSop` 生成 SOP 草稿」整条链：
+
+- 后端 API 在、hook 逻辑在（连 `approvalStatus = commitResult?.approvalStatus ?? (approvalKey ? 'submitted' : 'not_requested')` 的判断都在）、
+- **UI 入口不在**——`workbench-submitted-for-review` 这个 testid 全仓只出现在 `WorkbenchSubmitSection.tsx:65`。
+
+所以这三个测试不是"测废代码"，而是**在给一段没有用户可达路径的行为守文案口径**。它们的存在是前一轮有意识的选择（`workbench-approval-status.test.tsx` 头注释原话：「单一流程下线了旧版 commit UI；这些断言改为直接渲染展示组件」）。
+
+#### 两条出路（选一条，别停在中间）
+
+**A. 恢复入口**（若产品仍要"对话产出 SOP 草稿"）：把 `SubmitSection`+`SessionPanel` 接回 V5，锚点是 `commitResult` → 一个"确认并提交审阅"动作位；同时 `WorkbenchRecordsSection` 可作为 Inspector 说明页的历史段。
+
+**B. 彻底移除**（若确认只走 SOP 页手工/模板创建）：按此顺序，缺一即红：
+
+1. 退役测试：`workbench-approval-status.test.tsx`、`workbench-approval-status-honest.test.tsx`、`workbench-resume-panel.test.tsx` 整文件；`positioning-ux-overhaul.test.tsx` 只删 WORK-BUSINESS 段（108-206 区间的 SubmitSection/SessionPanel 挂载），保留其余 6 例；
+2. 删 5 个组件文件；
+3. 删 50 个孤儿词条（zh/en 成对），跑 `npm run lint:i18n` 确认基线无反向依赖；
+4. 删 `useWorkbenchForm` 的 committing/commitError/commitResult/records/hasFail/canConfirm/approvalKey/approvalStatus/handleConfirm/handleConvertToSop 与 `api/workbench` 的 `commitPlan`/`convertSessionToSop`——**注意 `commitResult` 还参与 `sessionAnchor` 换算与 localStorage 恢复（`workbench.commitResult` 键），这条要单独评估，不能顺手删**；
+5. 改本文 §2.4 提交通报行、§5.2、§9.1/§9.2，以及 §3.2 legacy testid 表。
+
+本轮已做的最小动作（不进 B 也不进 A）：5 个组件文件头加「状态：未挂载」标注，含各自的引用面与删除前置，避免下一个人再从零 grep 一遍。
 
 ---
 
