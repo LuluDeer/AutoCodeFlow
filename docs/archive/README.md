@@ -16,14 +16,27 @@
 
 | 目录 | 内容 | 典型来源 |
 |---|---|---|
-| [`plans/`](plans/) | 已完成的优化计划与历史开发计划 | 根目录 `PLAN-*.md`、`PLANS-INDEX.md`、`docs/DEVELOPMENT-PLAN-2026-{09*,10}.md` |
-| [`reports/`](reports/) | 一次性实施报告、审计结论、排查记录 | 根目录 `AUDIT-*.md`、`FINAL-SUMMARY.md`、`NEXT-ACTIONS.md`、`docs/CI_*` |
-| [`audits/`](audits/) | 全栈 / 前端 / UX / 安全专项审计 | `docs/*-AUDIT-*.md`、`docs/SEC-01-*` |
-| [`reviews/`](reviews/) | 深度评审、逐轮复核与独立验收报告 | `docs/DEEP_REVIEW_*`、`docs/review_*`、`docs/reviews/*`、`docs/plan/*-review.md` |
-| [`progress/`](progress/) | 轮次进度快照 | `docs/PROGRESS-round*` |
-| [`handoffs/`](handoffs/) | 已过期的会话交接 | `docs/HANDOFF-*` |
-| [`verifies/`](verifies/) | 真机验证与复演记录 | `docs/VERIFY-<日期>-*.md`、`docs/plan/{ci-replay-verification,migration-roundtrip-review,prod-migration-replay}.md` |
-| [`incidents/`](incidents/) | 事故复盘与演练报告 | `docs/INCIDENT-*`、`docs/CHAOS-DRILL-*` |
+| [`plans/`](plans) | 已完成的优化计划、历史开发计划、变更日志快照 | `docs/COMMIT-PLAN-*`、`docs/delivery/*`、`docs/PLAN-CLAIMS.md` 的旧变更日志 |
+| [`reports/`](reports) | 一次性实施报告、审计结论、排查记录、状态快照 | `docs/QA-*`、`docs/PROJECT-STATUS.md`、`docs/ARCH-28*`、`docs/ORCHESTRATION-LEDGER.md` |
+| [`audits/`](audits) | 全栈 / 前端 / UX / 安全 / 性能专项审计（按 `YYYY-MM-DD-*` 归集） | `docs/audit/*`、`docs/*-AUDIT-*.md` |
+| [`reviews/`](reviews) | 深度评审、逐轮复核与独立验收报告 | `docs/ui-audit/*`、`docs/DEEP_REVIEW_*`、`docs/reviews/*` |
+| [`progress/`](progress) | 轮次进度快照 | `docs/PROGRESS-round*` |
+| [`handoffs/`](handoffs) | 已过期的会话交接与滚动归档的日志段 | `docs/HANDOFF-*`、`docs/AGENT_HANDOFF.md` 的旧段落 |
+| [`verifies/`](verifies) | 真机验证与复演记录 | `docs/VERIFY-<日期>-*.md`、`docs/plan/{ci-replay-verification,migration-roundtrip-review,prod-migration-replay}.md` |
+| [`incidents/`](incidents) | 事故复盘与演练报告 | `docs/INCIDENT-*`、`docs/CHAOS-DRILL-*` |
+
+### 2026-12 滚动归档
+
+两个 append-only 日志长期增长到接近 2MB，拖慢 GitHub 渲染与全文检索，因此做了一次滚动切分
+（原文逐字保留、只重写相对链接）：
+
+| 归档文件 | 来源 | 保留在主文档面的部分 |
+|---|---|---|
+| [`handoffs/agent-handoff-2026-11.md`](handoffs/agent-handoff-2026-11.md) | `docs/AGENT_HANDOFF.md` 中 2026-11-30 及更早的 134 段 | 近 30 天的交接段仍然在主文件 |
+| [`plans/plan-claims-changelog-2026-11.md`](plans/plan-claims-changelog-2026-11.md) | `docs/PLAN-CLAIMS.md`「变更日志」中 2026-11-20 及更早的 322 条 | 认领总表、任务池、**迁移时间戳分配表**留在主文件（脚本必读） |
+
+同期迁入的还有：`docs/audit/` 全部 22 篇按日期审计、`docs/ui-audit/` 2 篇、`docs/delivery/` 交付计划，
+以及根目录 6 篇一次性报告（`QA-05-*`、`COMMIT-PLAN-*`、`ARCH-28*`、`PROJECT-STATUS`、`ORCHESTRATION-LEDGER`）。
 
 ## 使用约定
 

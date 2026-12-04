@@ -35,8 +35,6 @@ AutoCodeFlow is a **self-hosted automation runtime** that puts scheduled scripts
 - **Agent execution** — an MCP server lets Claude / Cursor create, trigger and debug jobs; SOPs let an agent execute a "goal + acceptance" contract on a real machine and leave evidence behind.
 - **Inside your network** — executors pull work (no inbound ports exposed), and private npm / PyPI dependencies install out of the box.
 
-> Stable work to scripts, long-tail work to agents, every action auditable.
-
 ## 🔍 Find your entry point
 
 | Your goal | Start here |
@@ -119,6 +117,9 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 
 ## 🖼️ Screenshots
 
+<details>
+<summary>Expand all screenshots (console + desktop executor)</summary>
+
 ### Admin console
 
 > **The fox is the product mascot** — it marks the console itself (sidebar mark, sign-in page, 404, empty states) and the banner above.
@@ -186,6 +187,8 @@ An Electron executor that installs on any machine, stays in the system tray, reg
 ![Desktop executor local applications panel showing deployed versions, status and uninstall controls](docs/assets/screenshots/en/executor-desktop/apps-detail.png)
 
 > Chinese UI screenshots live in `docs/assets/screenshots/zh/`.
+
+</details>
 
 ## 🏗️ Architecture
 
@@ -281,6 +284,9 @@ create task
 
 ## ✨ Features
 
+<details>
+<summary>Expand the full capability matrix</summary>
+
 | Area | Highlights |
 |---|---|
 | **Scheduling** | Cron (5-field + timezone), fixed rate, manual, inbound webhook, dependency DAG, maintenance windows |
@@ -292,6 +298,8 @@ create task
 | **Security** | Project-scoped RBAC, scoped API keys, TOTP 2FA, OIDC SSO, audit logs, two-person deploy approval, optional bubblewrap sandbox for Python tasks (secure overlay) |
 | **AI** | OpenAI / Ollama / Qwen for failure root-cause analysis, schedule suggestions and app health checks; MCP server for agents |
 | **Tooling** | `acf` CLI (74 subcommands), Node/Python SDKs, MCP server (63 tools), VitePress docs site |
+
+</details>
 
 ## 🚀 Quick start
 

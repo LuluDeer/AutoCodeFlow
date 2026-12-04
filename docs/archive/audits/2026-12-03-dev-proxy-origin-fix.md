@@ -1,7 +1,7 @@
 # dev proxy Origin 改写与本地 CORS 白名单漂移 —— 修复与实测（2026-12-03）
 
 - **任务**：共享任务板 `task-9`（P1，owner：owner-web）
-- **来源**：`docs/audit/mac-fullstack-2026-12-03.md` §8 **B2**（默认配置下浏览器登录 POST 403，靠 `VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:5176` workaround 才通过）
+- **来源**：`docs/archive/audits/2026-12-03-mac-fullstack.md` §8 **B2**（默认配置下浏览器登录 POST 403，靠 `VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:5176` workaround 才通过）
 - **改动文件**：`apps/admin-web/vite.config.ts`、`apps/admin-web/.env.example`、本报告
 - **未改动**：`Makefile` / `dev.sh`（另一任务 owner 正在改）、`apps/admin-api/.env`（本地密钥文件）、任何 `apps/admin-api` 源码
 - **最高证据级别**：**真实进程内集成**（真 vite dev server + 真 admin-api + 真 PG/Redis，HTTP 层带浏览器同款 `Origin` 头；**未**跑浏览器/Playwright）
@@ -122,7 +122,7 @@ curl -i -X POST http://localhost:5176/api/auth/login \
 
 ## 8. 遗留风险 / 后续建议
 
-1. **未浏览器级验证**（见 §7）：建议 owner-verify 用默认配置复跑 `docs/audit/scripts/mac-fullstack-2026-12-03-browser-check.mjs`，把结论从「真实进程内集成」升格到浏览器级。
+1. **未浏览器级验证**（见 §7）：建议 owner-verify 用默认配置复跑 `docs/archive/audits/2026-12-03-mac-fullstack-scripts/mac-fullstack-2026-12-03-browser-check.mjs`，把结论从「真实进程内集成」升格到浏览器级。
 2. `apps/admin-api/.env` 的白名单仍是 `localhost:5176,localhost:3105`（**127.0.0.1 形态靠代理收敛**才可用）；若将来 dev proxy 被移除或换用直连 API（`VITE_API_URL_EXTERNAL`），`http://127.0.0.1:5176` 仍会被拒。建议在本地 `.env` 示例（仓库根 `.env.example`）同时列 `127.0.0.1` 形态，或在 admin-api 侧把「本机回环任意端口」的开发默认再讨论一次（涉及安全口径，另任务）。
 3. demo 栈「用 vite dev 直连 demo admin-api」的用法现在需要显式 env（已写进 `.env.example`）；若该用法有文档入口（quickstart/demo 文档），应补一行说明——本轮文件边界不含 docs/deployment 等文档，留给文档 owner。
 4. `VITE_PORT` 与后端白名单的联动仍靠人工：若 `VITE_PORT` 被改而白名单未同步，仍会 403；现在错误体里的 `params.origin` 会显示真实 dev origin，排障成本已降。

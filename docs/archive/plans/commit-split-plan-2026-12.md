@@ -7,7 +7,7 @@
 
 > **受众**：准备把这批本地提交推向远端并开 PR 的 lead / 平台模块 owner。
 > **状态**：内部 · **最后核对**：2026-12-04
-> 只回答「怎么把 `25f54384..f6a258e0` 的 117 个提交分批交出去」；不改代码、不 push、不建分支。复核结论见 [Round 20 复核](../audit/round20-commit-review.md) 与 [Round 21 复核](../audit/round21-review-2.md)。
+> 只回答「怎么把 `25f54384..f6a258e0` 的 117 个提交分批交出去」；不改代码、不 push、不建分支。复核结论见 [Round 20 复核](../audits/2026-11-round20-commit-review.md) 与 [Round 21 复核](../audits/2026-11-round21-review-2.md)。
 
 ## 0. 结论先行
 
@@ -89,7 +89,7 @@
 ### 方案 A：按 Round 切（23 个 PR）
 
 - 每个 Round 一个 PR（3–7 个提交，单 PR 约 1,900–5,139 行改动）。
-- **致命点**：R1 收口实测守卫链 **123/135 段（12 段红）**，到 R2 才 **136/136**（见 [ORCHESTRATION-LEDGER](../ORCHESTRATION-LEDGER.md) Round 1/2）。R1 单独 PR 必红，实际只能从 R2 起切。
+- **致命点**：R1 收口实测守卫链 **123/135 段（12 段红）**，到 R2 才 **136/136**（见 [ORCHESTRATION-LEDGER](../reports/orchestration-ledger.md) Round 1/2）。R1 单独 PR 必红，实际只能从 R2 起切。
 - 优点：边界天然、每 PR 历史状态真实；缺点：23 次全链 CI 与 23 次 review 上下文切换，reviewer 负担最高。
 
 ### 方案 B：按模块切（7 个 PR）

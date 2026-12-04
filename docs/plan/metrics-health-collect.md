@@ -41,4 +41,4 @@
 ## 6. 证据索引
 
 - 脚本：`scripts/metrics-health-collect.mjs` · 判定：[metrics-health.md](metrics-health.md)
-- 状态总览：[PROJECT-STATUS.md](../PROJECT-STATUS.md)
+- 状态总览：[PROJECT-STATUS.md](../archive/reports/project-status-r290-r475.md)

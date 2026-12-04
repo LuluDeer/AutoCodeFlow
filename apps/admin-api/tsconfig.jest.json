@@ -1,5 +1,5 @@
 {
-  // 2026-12-02 测试提速（docs/audit/optimization-2026-12-01/test-suite.md §3.1 + P1）：
+  // 2026-12-02 测试提速（docs/archive/audits/2026-12-01-optimization/test-suite.md §3.1 + P1）：
   // jest **只转译、不逐文件类型检查**。
   //
   // 病：ts-jest 默认把每个 spec 当独立编译单元做完整 TS 语义检查。admin-api 有 630+ 个

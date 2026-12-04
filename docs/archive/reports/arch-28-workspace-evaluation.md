@@ -213,7 +213,7 @@ run、`gh run view --json jobs` 步骤级时长）回填对比表。
 
 ARCH-28b 已执行，**结论=不接入 turbo 多包模式**（turbo 的启用前提与本仓
 ARCH-20 no-hoisting 裁定互斥：根一旦声明 `workspaces`，8 个子项目 `npm ci`
-全部 ERESOLVE 失败）。完整实测见 **[ARCH-28b-turbo-adoption.md](ARCH-28b-turbo-adoption.md)**。
+全部 ERESOLVE 失败）。完整实测见 **[ARCH-28b-turbo-adoption.md](arch-28b-turbo-adoption.md)**。
 
 同口径基线（run 36300739454，develop，全绿，2026-09-27）：
 
@@ -235,7 +235,7 @@ ARCH-20 no-hoisting 裁定互斥：根一旦声明 `workspaces`，8 个子项目
 
 | 文件 | 变更 |
 |---|---|
-| `docs/arch-28-workspace-evaluation.md` | 新增（本报告） |
+| `docs/archive/reports/arch-28-workspace-evaluation.md` | 新增（本报告） |
 | `docs/development.md` | 「测试命令」节顶部加一行报告链接（最小侵入） |
 
 仓库其余文件（含 8 套 lockfile、ci.yml、根 package.json）**零改动**；

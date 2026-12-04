@@ -13,9 +13,9 @@
 |---|---|---|
 | [api-perf.md](api-perf.md) | admin-api 热路径、回调、分页、日志、SSE、通知 | C1 回调鉴权每请求两次 bcrypt（cost 12）打满线程池 |
 | [web-perf.md](web-perf.md) | admin-web 首屏/运行时、构建产物、部署面 | F1 i18n 全量进首屏 195.3 KB gz；F2 `/login` 下载整壳层 |
-| [web-runtime-round2.md](./web-runtime-round2.md) | admin-web 运行时数据获取与渲染（二轮） | R1 项目筛选态 KPI 停更 / R2 任务表单 6 路裸 fetch |
-| [api-runtime-round2.md](./api-runtime-round2.md) | admin-api 运行时数据层（二轮） | R1 /applications 无界全表读 / R2 executor-packages total 被游标污染 / R3 审批收件箱逐行 findOne |
-| [executor-runtime-round2.md](./executor-runtime-round2.md) | executor-node/python 运行时（二轮） | R6 task.id 路径穿越进删除路径（P0/P1） / R1 pull 无退避 / R2 node 无内存上限 |
+| [web-runtime-round2.md](web-runtime-round2.md) | admin-web 运行时数据获取与渲染（二轮） | R1 项目筛选态 KPI 停更 / R2 任务表单 6 路裸 fetch |
+| [api-runtime-round2.md](api-runtime-round2.md) | admin-api 运行时数据层（二轮） | R1 /applications 无界全表读 / R2 executor-packages total 被游标污染 / R3 审批收件箱逐行 findOne |
+| [executor-runtime-round2.md](executor-runtime-round2.md) | executor-node/python 运行时（二轮） | R6 task.id 路径穿越进删除路径（P0/P1） / R1 pull 无退避 / R2 node 无内存上限 |
 | [executor-runtime.md](executor-runtime.md) | executor-node / python / desktop | P0 完整 git 缓存上 `--unshallow` 硬失败，同仓后续执行全挂 |
 | [dead-code.md](dead-code.md) | 死文件、重复实现、死配置 | A 档 7 项可安全删除；e2e 仍在驱动已下线 UI |
 | [correctness-security.md](correctness-security.md) | 认证/RBAC、审批四眼、回调、产物、SSRF | 审批重放用脱敏台账参数重建入参，四眼对账失效 |

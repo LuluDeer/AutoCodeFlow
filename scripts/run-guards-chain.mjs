@@ -22,7 +22,7 @@
  * 调不上限的口子：`RUN_GUARDS_CHAIN_CONCURRENCY`（1–8，默认 4）。
  *
  * ## P3（2026-12-01）：`check:guard-liveness` 从串行批移到并发批
- * 背景：`docs/audit/optimization-2026-12-01/test-suite.md` P3 —— 该段实测 158 s，
+ * 背景：`docs/archive/audits/2026-12-01-optimization/test-suite.md` P3 —— 该段实测 158 s，
  * 是 `check:*` 总耗时的 44%，却独占一个串行批，等于**白占 158 s 墙钟**。
  *
  * 为什么可以并发（隔离事实，逐条可复核）：

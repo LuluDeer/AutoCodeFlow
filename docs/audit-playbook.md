@@ -97,7 +97,7 @@
 | SEC-2 | P2 | 执行器 artifact 下载仍接受 `?token=` 查询串（`executor.controller.ts:1109-1150`，openapi 还把它文档化成推荐替代方式）：fleet 级凭据会进 nginx/ALB access log、shell history、`ps`；仓库自己在 SSE 面已因同一理由撤销了同类通道（`apps/admin-web/src/api/sse.ts:9-17`） | 需同步改 `scripts/install.sh`（改 `-H`）与已发布文档，并给存量部署升级说明；属破坏性变更 |
 | API-05 | P3 | 13 条 AI 端点缺响应 schema（`check:response-schema:report` 缺口全在 AI tag 下），生成类型退化为 `content?: never`，admin-web 只能手写 `AiProviderAdminView`——后端改字段前端零编译期告警 | M 级工作量（逐端点补具名 DTO 并上探基线），收益在类型面而非运行时 |
 | D-02b | P3 | Electron 权限闸门目前装在窗口创建路径（`openWizard`/`openStatus`，幂等）——行为等价但不够正统；更清晰的落点是 `app.whenReady` 里显式调用一次 `installSessionPermissionPolicy()` | `index.ts` 当时不在该 writer 的写域，需单独一行改动 |
-| OPS-DX-04b | P3 | `docs/ARCH-28b-turbo-adoption.md` 仍称 turbo「以弱形态接入落地」，而根 `package.json` 没有任何 `turbo run` 调用（turbo 依赖也未安装）——配置是死配置，env 面本轮已修并加守卫 | 属历史报告口径，改它要连带 README / PLAN-CLAIMS 的表述，单独一轮 |
+| OPS-DX-04b | P3 | `docs/archive/reports/arch-28b-turbo-adoption.md` 仍称 turbo「以弱形态接入落地」，而根 `package.json` 没有任何 `turbo run` 调用（turbo 依赖也未安装）——配置是死配置，env 面本轮已修并加守卫 | 属历史报告口径，改它要连带 README / PLAN-CLAIMS 的表述，单独一轮 |
 | G4 | P3 | `/api/config/reload` 在 400 之前已部分赋值（并发上限 / admin_api_url）→ 调用方以为整批未生效；pull 模式每 25s 重复同一半应用 | 先全量校验再统一赋值 |
 
 > 记录口径：**修完就删行**，并在下面「已收口」留一行可追溯的结论（含提交号与反证方式），

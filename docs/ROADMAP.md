@@ -16,7 +16,7 @@
 
 ## 当前阶段：2.0 已发布，2.x 稳定化（2026-12）
 
-> 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](PROJECT-STATUS.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
+> 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 
 **v2.0.0（2026-10-30）交付了第一批「平台级」能力**：
 
@@ -103,7 +103,7 @@ N5 实测本机 139 行 `tokensIn` 全为 0，零样本上建「模型→窗口�
 
 ## P1（可运营 / 可分发）
 
-- [x] ✅ **首次成功漏斗（已交付）**：记录 opt-in 的 TTFV（安装 → 首个成功执行），目标中位数 ≤10 分钟；demo 完成率。已落地迁移 0101/0102、opt-in 双闸 + HMAC 匿名 ID、三类 listener、真实口径脚本、北极星判据、数据 API、双口径看板、生产启用 runbook、四级验收（真浏览器 + 真后端）与 CI 防复发；证据见 [TTFV 埋点方案](plan/ttfv-funnel-instrumentation.md)、[北极星判据](plan/north-star-business-confirmed.md)、[生产启用 runbook](plan/north-star-enablement.md)、[PROJECT-STATUS.md](PROJECT-STATUS.md)。
+- [x] ✅ **首次成功漏斗（已交付）**：记录 opt-in 的 TTFV（安装 → 首个成功执行），目标中位数 ≤10 分钟；demo 完成率。已落地迁移 0101/0102、opt-in 双闸 + HMAC 匿名 ID、三类 listener、真实口径脚本、北极星判据、数据 API、双口径看板、生产启用 runbook、四级验收（真浏览器 + 真后端）与 CI 防复发；证据见 [TTFV 埋点方案](plan/ttfv-funnel-instrumentation.md)、[北极星判据](plan/north-star-business-confirmed.md)、[生产启用 runbook](plan/north-star-enablement.md)、[PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。
 - [x] ✅ **3 个真实场景示例（已交付）**：每日报表导出、内网巡检、桌面数据填报；每个含代码、依赖、凭据占位、告警。已落地 [daily-report](../examples/daily-report/README.md)、[intranet-inspection](../examples/intranet-inspection/README.md)、[desktop-data-entry](../examples/desktop-data-entry/README.md)（各含代码 / `task.example.json` / README），有 `check:task-examples` 守卫 + 真跑验收。
 - [x] ✅ **CLI / MCP 一行接入（已交付）**：`acf` 与 MCP 配置的复制即用片段；MCP 工具面保持 56 工具全量覆盖并在上手入口聚焦高频集合，减少 LLM 选择成本。已落地 [quickstart「一行接入」](quickstart.md)（展示 8 个高频工具）+ [sdk-guide](sdk-guide.md) 对齐 + `mcpServers.autocodeflow` JSON 片段 + `test:mcp-tool-surface` 守卫（56 工具面全量校验）。
 - [x] ✅ **异常接管台（已落地）**：stalled / escalated 统一队列，运营视角一键接管，而不是只看 Agent 会话日志。已落地 [AgentSessionsPage](../apps/admin-web/src/pages/AgentSessionsPage.tsx) / [InboxPage](../apps/admin-web/src/pages/InboxPage.tsx) 的 stalled / escalated 徽标 + 判据。

@@ -108,7 +108,7 @@ export const FOX_PAGES = [
   "apps/admin-web/src/pages/LoginPage.tsx",
   "apps/admin-web/src/pages/NotFoundPage.tsx",
   // R20：DashboardEmptyGuide.tsx 已删除（零引用死代码，见
-  // docs/audit/round20 与 r20-dead-onboarding-components-removed.test.ts）。
+  // docs/archive/audits/2026-11-round20-commit-review.md 与 r20-dead-onboarding-components-removed.test.ts）。
   // 该文件原本是第三处狐狸形象位；删组件时把这条一起删掉，否则守卫会报
   // 「缺少狐狸形象位」——那是**登记表过期**，不是品牌资产缺失。
 ];

@@ -47,4 +47,4 @@ ROADMAP「先行指标」列 `W4 实例留存 ≥40%`（`docs/ROADMAP.md` 指标
 
 - 脚本：`scripts/w4-retention.mjs`
 - 漏斗方案：[TTFV 埋点方案](ttfv-funnel-instrumentation.md) · [北极星判据](north-star-business-confirmed.md)
-- 状态总览：[PROJECT-STATUS.md](../PROJECT-STATUS.md)
+- 状态总览：[PROJECT-STATUS.md](../archive/reports/project-status-r290-r475.md)

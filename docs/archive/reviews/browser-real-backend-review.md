@@ -12,7 +12,7 @@
 
 ## 1. 环境复核（硬结论：环境完全具备）
 
-与 `docs/PROJECT-STATUS.md` §4 旧快照（「3080=401、3105 不通、不具备」）相反：
+与 `docs/archive/reports/project-status-r290-r475.md` §4 旧快照（「3080=401、3105 不通、不具备」）相反：
 - 真 PG：node `pg.Client` 连 .env（只 SELECT）→ autoflow_ttfv_e2e 真存在，funnel_events/telemetry_optin/task_executions/migrations 四表齐全，复跑前全空（0/0/0/0/0）。DB_USER=autoflow（无 createdb/super）。 <!-- metric-docs:ignore-unknown 这是 PostgreSQL 测试数据库名，不是指标名 -->
 - Redis：ioredis PING → PONG。系统 Chrome：158.0.8127.36。
 - 后端 dist：`dist/.../north-star-metrics.service.js` mtime 23:19 > 源码 21:30，非 stale。

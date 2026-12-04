@@ -12,7 +12,7 @@
 - **没有丢任何东西**：38 条被改写的历史提交，按 `(subject, authorDate)` **全部 38 条匹配到新版**，且**逐条树（`^{tree}`）完全一致**；0 条丢失、0 条内容差异。
 - **没有空提交**（逐提交比对 `^{tree}` 与父提交，0 命中）。
 - **没有「提交后被完全回退」的文件改动**（逐提交×逐文件比对 HEAD 与父提交内容，0 命中）。
-- **四端 + 守卫链全绿**，可以 push（前提：按 [交付计划](../delivery/commit-split-plan.md) 的 9 个 PR 按序合，且不做 squash/rebase）。
+- **四端 + 守卫链全绿**，可以 push（前提：按 [交付计划](../plans/commit-split-plan-2026-12.md) 的 9 个 PR 按序合，且不做 squash/rebase）。
 
 ## 1. 那些「不是我提交的 commit」是什么
 
@@ -66,7 +66,7 @@ git merge-base backup/pre-author-fix develop          → 25f54384（基线）
 
 ## 4. 文档一致性
 
-- Round 编号：`docs/ORCHESTRATION-LEDGER.md` 有 **23 个** Round 结果段（R1–R23，各一次）；`Round 1` 出现 3 次是「任务板 / 附加集成修复 / 结果」三段结构，**不是重复轮次**。
+- Round 编号：`docs/archive/reports/orchestration-ledger.md` 有 **23 个** Round 结果段（R1–R23，各一次）；`Round 1` 出现 3 次是「任务板 / 附加集成修复 / 结果」三段结构，**不是重复轮次**。
 - `docs/AGENT_HANDOFF.md` 顶部为 R23，其后 R22→R1 依次排列，无重复无断号。
 - 「交付计划滞后」这类会过期的硬编码计数已被两次 amend 换成相对表述；本轮又把计划本体更新到 117 提交（见下一条提交）。
 

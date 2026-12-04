@@ -25,7 +25,7 @@
    TOOLS-06 / desktop-resend / doc-guard）、`docs/audit-playbook.md`（B1–B4 / C1 / C3 / E1 /
    E3 / E5 / **G4**）及其「已收口」滚动清单、`docs/OPEN-DECISIONS.md`（D7 / D7-2 /
    `ConfigReloadRequest.adminApiUrls` 缺口 / v7-v8 python 只报部分键）、
-   `docs/PLAN-CLAIMS.md`、`docs/QA-05-capacity-boundaries.md`、`docs/CAPACITY-WHITEPAPER.md`、
+   `docs/PLAN-CLAIMS.md`、`docs/archive/reports/capacity-boundaries-2026-12.md`、`docs/CAPACITY-WHITEPAPER.md`、
    `docs/archive/audits/*.md`。下列 finding 均**未**在这些条目中出现；凡与既有条目同源者
    在证据段写明关系。
 4. 只读：未修改任何源码；未跑全量测试；未做 git 写操作（仅 `git log/status --porcelain`）。

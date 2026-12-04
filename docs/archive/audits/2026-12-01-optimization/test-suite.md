@@ -3,7 +3,7 @@
 > **日期**：2026-12-01 · **仓库**：`/data/project/AutoCodeFlow` · **HEAD**：`28f8f41d`（develop）
 > **机器**：16 核 / 12 GB 内存（审计开始时另有约 8 GB 被桌面会话占用，可用约 3–4 GB）
 > **性质**：只读审计。**没有修改任何测试或业务代码、没有执行 git 写操作**；本文是本轮唯一写出的文件。
-> **口径**：所有数字均为本机实测，命令逐条写在各表下方。凡是"基线"数字，均指 `docs/PROJECT-STATUS.md` §3 的 2026-11-27 快照。
+> **口径**：所有数字均为本机实测，命令逐条写在各表下方。凡是"基线"数字，均指 `docs/archive/reports/project-status-r290-r475.md` §3 的 2026-11-27 快照。
 > **同批审计产物**：[api-perf.md](api-perf.md) · [correctness-security.md](correctness-security.md) · [dead-code.md](dead-code.md) · [executor-runtime.md](executor-runtime.md) · [web-perf.md](web-perf.md)。
 > **docs 门现状（如实）**：`docs/audit/optimization-2026-12-01/` 目录目前**没有任何入口文档链接**，因此 `scripts/docs/check-docs.mjs` 的判据②（孤儿文档）会把本目录 6 篇全部判红——这是本次审计批次的收口项（在 `docs/README.md` 或 `docs/atlas` 加一行索引即可），与本文件内容无关。
 
@@ -30,7 +30,7 @@
 | executor-desktop | 自建 selftest | 未实测（见 §8） | — | — | — | — |
 | 守卫链（全 135 段） | `run-guards-chain.mjs` | `node scripts/run-guards-chain.mjs` | 135 段 / 21 批 | 133 段 ok / **2 段 FAIL** | **336.2 s**（各段耗时之和 434.4 s） | 2.12 GB |
 
-### 1.1 与 `docs/PROJECT-STATUS.md` 基线的漂移（基线已过期，需更新）
+### 1.1 与 `docs/archive/reports/project-status-r290-r475.md` 基线的漂移（基线已过期，需更新）
 
 | 端 | 基线（2026-11-27） | 实测（2026-12-01） | 差 |
 |---|---|---|---|

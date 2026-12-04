@@ -50,7 +50,7 @@ export const COUNT_UNIT = "codepoint";
 /**
  * `kind:"local"` 豁免的**冻结棘轮**（R23/task-95，P1-B）。
  *
- * 背景（`docs/audit/round23-review-3.md` §1.2 实测）：`why` 原判据只有 truthy，
+ * 背景（`docs/archive/audits/2026-11-round23-review-3.md` §1.2 实测）：`why` 原判据只有 truthy，
  * `local` 也没有数量/身份约束 ⇒ 把任意一条映射改成
  * `{"kind":"local","why":"x"}`（1 个字符）就能关掉该工具的全属性对账，
  * 与 R21 删掉的「文件级自豁免」是同一族，只是粒度换成工具。

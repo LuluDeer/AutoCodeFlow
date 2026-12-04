@@ -46,7 +46,7 @@
   `docs/OPEN-DECISIONS.md`、`docs/archive/plans/observability.md`（§「仍然待办」四条：
   OTLP exporter / Alertmanager 接收端 / APM·Profiling / TraceMiddleware 死代码——均已落地或
   已驳回，本文不重复）。
-- `docs/CAPACITY-WHITEPAPER.md`、`docs/QA-05-capacity-boundaries.md`：**容量结论不复述**。
+- `docs/CAPACITY-WHITEPAPER.md`、`docs/archive/reports/capacity-boundaries-2026-12.md`：**容量结论不复述**。
   本文 OBS3-03 只谈「容量**告警**的分母算法与其文档承诺不一致」，不谈容量本身。
 - `scripts/check-alerts-rules.mjs` / `scripts/check-metric-docs.mjs` 的既有静态一致性面
   （指标名存在性、for/severity/expr 对账、看板指标名）**已被守卫覆盖，本文不重复**；
@@ -367,7 +367,7 @@ expr: sum(autoflow_sse_streams_active) / sum(autoflow_sse_streams_limit) > 0.8
   真实 0.27~0.4 —— 头部告警噪声（warning 级），同时把「真的到 80%」掩盖在后面。
 - 修法成本极低（见下），收益是让 `AUTOFLOW_SSE_STREAM_CAPACITY_HIGH` 与
   `AUTOFLOW_SSE_STREAMS_REJECTED` 的因果链重新可信。
-- 与既有条目关系：`docs/CAPACITY-WHITEPAPER.md:123`、`docs/QA-05-capacity-boundaries.md`
+- 与既有条目关系：`docs/CAPACITY-WHITEPAPER.md:123`、`docs/archive/reports/capacity-boundaries-2026-12.md`
   讨论的是**容量数值**（不重复）；本条只谈**告警分母算法与文档承诺不一致**。
 
 **最小修法**

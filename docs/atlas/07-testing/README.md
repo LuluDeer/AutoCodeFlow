@@ -105,7 +105,7 @@ schedule（每月 1 日 03:20 UTC）触发时主套件旁路，仅跑迁移演�
 
 ## admin-api 单测：转译模式与类型门分工（2026-12-02 起）
 
-`apps/admin-api` 的 630+ 个 spec 曾走 ts-jest **逐文件完整类型检查**——这是本仓 `check:*` 之外最大的单笔测试成本（[审计 §3.1](../../audit/optimization-2026-12-01/test-suite.md)）。现改为**只转译**，类型检查由 `npm run typecheck:specs` 独立承担。
+`apps/admin-api` 的 630+ 个 spec 曾走 ts-jest **逐文件完整类型检查**——这是本仓 `check:*` 之外最大的单笔测试成本（[审计 §3.1](../../archive/audits/2026-12-01-optimization/test-suite.md)）。现改为**只转译**，类型检查由 `npm run typecheck:specs` 独立承担。
 
 | 位置 | 最终形态 | 为什么这么定 |
 |---|---|---|
@@ -187,7 +187,7 @@ npm run typecheck:specs
 
 ## admin-web：构建与测试拆开 + 四分片（2026-12-02 起）
 
-改造前 `admin-web-build` 是 `lint → i18n → build → npm test -- --coverage` 一条龙串行（[审计 P2](../../audit/optimization-2026-12-01/test-suite.md)：vitest 段实测 360 s，CI 墙钟约 20 min）。现拆成三个 job，**判据一条不少、测试内容与 vitest 配置一字未改**：
+改造前 `admin-web-build` 是 `lint → i18n → build → npm test -- --coverage` 一条龙串行（[审计 P2](../../archive/audits/2026-12-01-optimization/test-suite.md)：vitest 段实测 360 s，CI 墙钟约 20 min）。现拆成三个 job，**判据一条不少、测试内容与 vitest 配置一字未改**：
 
 | job | 触发 | 做什么 |
 |---|---|---|

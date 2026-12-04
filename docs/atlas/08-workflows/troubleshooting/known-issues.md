@@ -57,4 +57,4 @@ grep -n "blocked" docs/PLAN-CLAIMS.md          # blocked 与 documented/blocked 
 - [../task-board/README.md](../task-board/README.md)（如何认领上表任务）
 - [../add-new-api-module.md](../add-new-api-module.md) / [../add-new-web-page.md](../add-new-web-page.md)（常见任务类型的操作手册）
 - `docs/PLAN-CLAIMS.md`、`docs/archive/plans/development-plan-2026-09h2.md`（任务详情与验收口径）
-- `docs/CAPACITY-WHITEPAPER.md`、`docs/QA-05-capacity-boundaries.md`、`docs/ARCH-MULTI-INSTANCE-MATRIX.md`（上表两行遗留的技术底稿）
+- `docs/CAPACITY-WHITEPAPER.md`、`docs/archive/reports/capacity-boundaries-2026-12.md`、`docs/ARCH-MULTI-INSTANCE-MATRIX.md`（上表两行遗留的技术底稿）

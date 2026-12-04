@@ -46,4 +46,4 @@ ROADMAP 先行指标都有目标数字（TTFV≤10min、24h激活≥60%、W4留�
 
 - 脚本：`scripts/metrics-health.mjs`
 - 指标方案：[W4 留存](w4-retention.md) · [SOP 成功率](sop-success-rate.md) · [北极星判据](north-star-business-confirmed.md)
-- 状态总览：[PROJECT-STATUS.md](../PROJECT-STATUS.md)
+- 状态总览：[PROJECT-STATUS.md](../archive/reports/project-status-r290-r475.md)

@@ -483,5 +483,5 @@ cd apps/admin-web && npx vitest run src/__tests__/queries-sse-refetch-interval.t
 - **最高验收级别：静态探查 + 既有单测复跑（14 例）**。未做真实浏览器网络瀑布、未做 React Profiler 实测、未跑全量 vitest（按任务书禁止）。
 - **字节/毫秒类数字全部标了口径**：R4 的 30–300 KB/拍按 `AgentSession` 类型里的 4 个 JSON 列估算（无运行中的 admin-api 可取样，属**估算**）；R6 的 +100–200 ms 按公网 RTT 常规区间推算（**估算**）；其余请求数、单元格数均为**静态可判定**的机械计数。
 - **R1 的浏览器侧未被证实**：结论由「三处机制叠加」静态推出，并用两条既有测试区分了「测试为何覆盖不到」。要在真机上闭环，需要 scoped 账号 + live 流，命令已给在 R1「验证命令」。
-- **文档守卫副作用（本机口径）**：整个 `docs/audit/` 目录当前处于未跟踪状态（`git status` 显示 `?? docs/audit/`，含首轮六篇），因此 CI 的 docs 守卫看不到这批文件；但**本地**跑 `npm run test:docs` 时 `--only=orphans` 会把本文件报成孤儿（`docs/audit/optimization-2026-12-01/README.md` 未入链，且该 README 不在本任务写域）。其余判据实测全绿：`check-doc-style`（结构/新鲜度/围栏语言）、`check-docs --only=links|bare-paths`。提交本批报告时需在审计 README 的「六篇报告」表补一行链接。
+- **文档守卫副作用（本机口径）**：整个 `docs/audit/` 目录当前处于未跟踪状态（`git status` 显示 `?? docs/audit/`，含首轮六篇），因此 CI 的 docs 守卫看不到这批文件；但**本地**跑 `npm run test:docs` 时 `--only=orphans` 会把本文件报成孤儿（`docs/archive/audits/2026-12-01-optimization/README.md` 未入链，且该 README 不在本任务写域）。其余判据实测全绿：`check-doc-style`（结构/新鲜度/围栏语言）、`check-docs --only=links|bare-paths`。提交本批报告时需在审计 README 的「六篇报告」表补一行链接。
 - 本轮**未提出任何代码修复**，也未创建分支/提交。

@@ -108,4 +108,4 @@
 | SEC_SECRETS_KEY 四处字面量脚本比对 | `ALL EQUAL: true`（各 64 字符） |
 | `git diff .github/workflows/ci.yml` | 2 hunk：hunk1=R434 遗留，hunk2=R439 新 job（+90），无越界 |
 
-挂链（由 lead 在自有写域完成，避免 `test:docs` 孤儿判红）：在 `docs/README.md` 报告表与 `docs/PROJECT-STATUS.md` CI 防线行各补一条指向本报告的链接。本报告自身不放跨目录相对链接，以免触发死链守卫。
+挂链（由 lead 在自有写域完成，避免 `test:docs` 孤儿判红）：在 `docs/README.md` 报告表与 `docs/archive/reports/project-status-r290-r475.md` CI 防线行各补一条指向本报告的链接。本报告自身不放跨目录相对链接，以免触发死链守卫。

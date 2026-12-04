@@ -23,7 +23,7 @@ BullMQ worker、SSE 长连接、outbox 派发、连接池/缓存、进程日志�
      440-600, 649-705)、`main.ts`(360-420, 580-615)、`ip-ceiling.middleware.ts`、
      `executor-aware-throttler.guard.ts`、`http-metrics.interceptor.ts`、`domain-event-bus.service.ts`。
 3. 去重面先读：`docs/AGENT-SWARM-PLAYBOOK.md` §7、`docs/CAPACITY-WHITEPAPER.md`、
-   `docs/QA-05-capacity-boundaries.md`、`docs/ARCH-MULTI-INSTANCE-MATRIX.md`、
+   `docs/archive/reports/capacity-boundaries-2026-12.md`、`docs/ARCH-MULTI-INSTANCE-MATRIX.md`、
    `docs/archive/audits/audit-ledger-2026-10.md`、`docs/PLAN-CLAIMS.md`、`docs/AGENT_HANDOFF.md`。
    每条 finding 在 §4 末尾写明与既有条目的关系。
 

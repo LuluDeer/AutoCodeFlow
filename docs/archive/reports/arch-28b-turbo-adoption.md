@@ -5,7 +5,7 @@
 > 状态：**实测完成，结论=不接入多包模式；以「no-hoisting 守卫 + 缓存度量」交付。**
 > （2026-10-01 二轮更新：turbo 以「弱形态」接入落地——单包模式编排根脚本任务，
 > 根 manifest 不承载 turbo 依赖，附 Windows A/B 实测，见附录 A。）
-> 上游：`docs/arch-28-workspace-evaluation.md`（ARCH-28 评估报告，2026-09-10；§2 裁定
+> 上游：`docs/archive/reports/arch-28-workspace-evaluation.md`（ARCH-28 评估报告，2026-09-10；§2 裁定
 > 「采纳 ③ turbo」，并明确「本轮不落 turbo 配置……应独立任务（建议 ARCH-28b）带 A/B 对比轮验证」）。
 > 本报告即该任务（N-01）的执行结果，§5 回填 ARCH-28 的时长对比基线。
 > 全部数字为本机实测，可复现；命令与输出逐条记录，无臆造。

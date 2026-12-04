@@ -43,4 +43,4 @@ ROADMAP「先行指标」列「桌面 SOP 成功率 ≥90%，人工接管率 ≤
 
 - 脚本：`scripts/sop-success-rate.mjs`
 - 相关：[W4 留存](w4-retention.md) · [TTFV 埋点方案](ttfv-funnel-instrumentation.md) · [北极星判据](north-star-business-confirmed.md)
-- 状态总览：[PROJECT-STATUS.md](../PROJECT-STATUS.md)
+- 状态总览：[PROJECT-STATUS.md](../archive/reports/project-status-r290-r475.md)

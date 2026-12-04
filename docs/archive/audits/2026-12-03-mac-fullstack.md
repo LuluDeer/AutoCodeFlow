@@ -122,7 +122,7 @@ cd apps/admin-web && \
 
 ## 6. 真实进程内集成（HTTP + DB 副作用）
 
-脚本：`docs/audit/scripts/mac-fullstack-2026-12-03-http-check.mjs`（原始结果 `docs/audit/assets/mac-fullstack-2026-12-03-evidence.json` 的 `httpChecks` 字段）
+脚本：`docs/archive/audits/2026-12-03-mac-fullstack-scripts/mac-fullstack-2026-12-03-http-check.mjs`（原始结果 `docs/archive/audits/assets/mac-fullstack-2026-12-03/mac-fullstack-2026-12-03-evidence.json` 的 `httpChecks` 字段）
 入口走**浏览器实际路径**：`http://localhost:5176/api/...`（vite dev proxy）→ admin-api:3105 → PG/Redis。
 
 | # | 断言 | 结果 | 证据 |
@@ -147,7 +147,7 @@ cd apps/admin-web && \
 ## 7. 真实浏览器验收（最高证据级别）
 
 - 工具：Playwright 1.65.1 + **系统 Google Chrome 158.0.8127.108**，`headless`，viewport 1440×900，`locale: zh-CN`
-- 脚本：`docs/audit/scripts/mac-fullstack-2026-12-03-browser-check.mjs`（结果 `docs/audit/assets/mac-fullstack-2026-12-03-evidence.json` 的 `browserChecks` 字段）
+- 脚本：`docs/archive/audits/2026-12-03-mac-fullstack-scripts/mac-fullstack-2026-12-03-browser-check.mjs`（结果 `docs/archive/audits/assets/mac-fullstack-2026-12-03/mac-fullstack-2026-12-03-evidence.json` 的 `browserChecks` 字段）
 - 结果：**9/9 通过**（00:44 最终运行；早前 00:38 的一次运行因 §8 B2 的 CORS 403 失败，失败截图保留为证据）
 
 | # | 浏览器断言 | 结果 | 关键值 |
@@ -166,10 +166,10 @@ cd apps/admin-web && \
 
 | 截图 | 内容 |
 |---|---|
-| [mac-fullstack-login-2026-12-03.png](assets/mac-fullstack-login-2026-12-03.png) | 登录页（1440×900，中文界面，账号 admin） |
-| [mac-fullstack-workbench-2026-12-03.png](assets/mac-fullstack-workbench-2026-12-03.png) | 登录后工作台（顶栏 admin/管理员，侧栏完整，空态 Composer） |
-| [mac-fullstack-tasks-2026-12-03.png](assets/mac-fullstack-tasks-2026-12-03.png) | 任务列表（任务调度、表格、空态、分页） |
-| [mac-fullstack-cors-blocked-2026-12-03.png](assets/mac-fullstack-cors-blocked-2026-12-03.png) | **失败证据**：默认配置下登录 POST 被 CORS 白名单拒绝（§8 B2） |
+| [mac-fullstack-login-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-login-2026-12-03.png) | 登录页（1440×900，中文界面，账号 admin） |
+| [mac-fullstack-workbench-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-workbench-2026-12-03.png) | 登录后工作台（顶栏 admin/管理员，侧栏完整，空态 Composer） |
+| [mac-fullstack-tasks-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-tasks-2026-12-03.png) | 任务列表（任务调度、表格、空态、分页） |
+| [mac-fullstack-cors-blocked-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-cors-blocked-2026-12-03.png) | **失败证据**：默认配置下登录 POST 被 CORS 白名单拒绝（§8 B2） |
 
 ---
 
@@ -257,13 +257,13 @@ node docs/audit/scripts/mac-fullstack-2026-12-03-browser-check.mjs
 
 | 文件 | 说明 |
 |---|---|
-| [assets/mac-fullstack-2026-12-03-evidence.json](assets/mac-fullstack-2026-12-03-evidence.json) | 汇总证据：环境/doctor/make dev 失败/HTTP 检查/浏览器检查/DB 副作用/截图列表 |
-| [assets/mac-fullstack-login-2026-12-03.png](assets/mac-fullstack-login-2026-12-03.png) | 登录页截图 |
-| [assets/mac-fullstack-workbench-2026-12-03.png](assets/mac-fullstack-workbench-2026-12-03.png) | 工作台截图（已登录） |
-| [assets/mac-fullstack-tasks-2026-12-03.png](assets/mac-fullstack-tasks-2026-12-03.png) | 任务列表截图 |
-| [assets/mac-fullstack-cors-blocked-2026-12-03.png](assets/mac-fullstack-cors-blocked-2026-12-03.png) | 默认配置 CORS 403 失败截图 |
-| [scripts/mac-fullstack-2026-12-03-http-check.mjs](scripts/mac-fullstack-2026-12-03-http-check.mjs) | 真实进程内集成检查脚本（6 断言） |
-| [scripts/mac-fullstack-2026-12-03-browser-check.mjs](scripts/mac-fullstack-2026-12-03-browser-check.mjs) | 真实浏览器检查脚本（9 断言，输出截图） |
+| [assets/mac-fullstack-2026-12-03-evidence.json](assets/mac-fullstack-2026-12-03/mac-fullstack-2026-12-03-evidence.json) | 汇总证据：环境/doctor/make dev 失败/HTTP 检查/浏览器检查/DB 副作用/截图列表 |
+| [assets/mac-fullstack-login-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-login-2026-12-03.png) | 登录页截图 |
+| [assets/mac-fullstack-workbench-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-workbench-2026-12-03.png) | 工作台截图（已登录） |
+| [assets/mac-fullstack-tasks-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-tasks-2026-12-03.png) | 任务列表截图 |
+| [assets/mac-fullstack-cors-blocked-2026-12-03.png](assets/mac-fullstack-2026-12-03/mac-fullstack-cors-blocked-2026-12-03.png) | 默认配置 CORS 403 失败截图 |
+| [scripts/mac-fullstack-2026-12-03-http-check.mjs](2026-12-03-mac-fullstack-scripts/mac-fullstack-2026-12-03-http-check.mjs) | 真实进程内集成检查脚本（6 断言） |
+| [scripts/mac-fullstack-2026-12-03-browser-check.mjs](2026-12-03-mac-fullstack-scripts/mac-fullstack-2026-12-03-browser-check.mjs) | 真实浏览器检查脚本（9 断言，输出截图） |
 
 原始运行日志（本机临时目录，未入库）：`/tmp/acf-verify/{make-dev,admin-api,admin-web,admin-web-override}.log`、`doctor.txt`、`environment.txt`。
 

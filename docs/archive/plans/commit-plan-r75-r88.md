@@ -63,7 +63,7 @@
 
 ## 3. 可独立提交组（无硬依赖，收尾）
 
-- **G-DOCS**：`docs/AGENT_HANDOFF.md`、`docs/PROJECT-STATUS.md`（汇总 14 轮，最后提交）。`docs/api-reference.md` 已在 U1（不可移出）。
+- **G-DOCS**：`docs/AGENT_HANDOFF.md`、`docs/archive/reports/project-status-r290-r475.md`（汇总 14 轮，最后提交）。`docs/api-reference.md` 已在 U1（不可移出）。
 - **G-SCHEMA-BASELINE**：`scripts/openapi-response-schema-baseline.json`——源码实证「不提交也不红」（只在倒退时红，覆盖提升只写 note）；棘轮卫生建议跟 U1，但不强制。
 - **G-CROSS-REVIEW**：`apps/admin-api/test/release-cross-instance.review.md` 纯 md 审查报告，随 U3 或独立均可。
 

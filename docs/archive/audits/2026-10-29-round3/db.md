@@ -24,7 +24,7 @@
 已读并作为"不重复登记"基线：`docs/AGENT-SWARM-PLAYBOOK.md` §7（data-3 / desktop-budget / TOOLS-04 / TOOLS-06 /
 desktop-resend / doc-guard）、`docs/archive/audits/audit-ledger-2026-10.md`（R1–R6 全部条目、含
 "暂缓记录"）、`docs/PLAN-CLAIMS.md`（迁移逐条主张）、`docs/OPEN-DECISIONS.md`、`docs/CAPACITY-WHITEPAPER.md`、
-`docs/QA-05-capacity-boundaries.md`、`docs/archive/audits/*.md`。
+`docs/archive/reports/capacity-boundaries-2026-12.md`、`docs/archive/audits/*.md`。
 
 已确认**不重复**的既有条目（本报告刻意避开）：R2-B-13 keyset 重构、R4-A-12 applications 分页、
 R6-B-1 死信 retention、R6-B-10 config_history 保留、R1-A-11 采样上限、NETOPT-3 系列索引补齐、

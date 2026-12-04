@@ -26,7 +26,7 @@
 #
 # 为什么不用 `wait -n`：macOS 自带 /bin/bash 3.2.57 不支持（wait -n 需
 # bash >= 4.3），解析期即报 "wait: -n: invalid option"，四个服务都起不来。
-# 背景：docs/audit/mac-fullstack-2026-12-03.md §4 / §8-B1。
+# 背景：docs/archive/audits/2026-12-03-mac-fullstack.md §4 / §8-B1。
 
 set -uo pipefail
 

@@ -25,7 +25,7 @@
 
 ### 1.1 已经做对的（不能推倒重来）
 
-本仓已交付 73 轮改动 / v2.3.0，是一套**成熟的可审计自动化执行底座**（[PROJECT-STATUS.md](../PROJECT-STATUS.md)）：
+本仓已交付 73 轮改动 / v2.3.0，是一套**成熟的可审计自动化执行底座**（[PROJECT-STATUS.md](../archive/reports/project-status-r290-r475.md)）：
 
 - **调度与执行**：cron / 固定频率 / webhook / DAG，JS/Python/Shell；日志、重试、超时、并发闸、告警；执行器 Pull 模式（无需入站端口）。
 - **桌面执行器**：Electron 客户端，配置向导 / 状态 / 历史 / 应用台账四页 + X11 GUI 驱动 + 应用白名单 + 配置热同步 + IPC sender 守卫（[ipc-sender-guard.ts](../../apps/executor-desktop/src/main/ipc-sender-guard.ts)）。
@@ -354,7 +354,7 @@ P1≈中、P2≈高（前端+会话模型，是主投入）、P3≈中、P4≈�
 - 审批策略：`apps/admin-api/src/modules/agent/runtime/agent-approvals.service.ts:52-63`
 - 项目角色：`apps/admin-api/src/modules/project/project-access.service.ts`
 - skill/template：`docs/skills/README.md`、`scripts/check-template-manifest.mjs:105-119`
-- 状态/路线图：`docs/PROJECT-STATUS.md`、`docs/ROADMAP.md`
+- 状态/路线图：`docs/archive/reports/project-status-r290-r475.md`、`docs/ROADMAP.md`
 
 **参考项目**（4 路子 agent 深挖，CodeGraph + README/DESIGN 双证）
 - Octop：`README_CN.md`、`dashboard/src/pages/Control/Workbench/index.tsx`、`infra/gateway/hitl/`

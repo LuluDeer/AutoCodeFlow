@@ -66,8 +66,6 @@ AutoCodeFlow is a **self-hosted automation runtime** that puts scheduled scripts
 - **Agent execution** — an MCP server lets Claude / Cursor create, trigger and debug jobs; SOPs let an agent execute a "goal + acceptance" contract on a real machine and leave evidence behind.
 - **Inside your network** — executors pull work (no inbound ports exposed), and private npm / PyPI dependencies install out of the box.
 
-> Stable work to scripts, long-tail work to agents, every action auditable.
-
 ## 🔍 Find your entry point
 
 | Your goal | Start here |
@@ -150,6 +148,9 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 
 ## 🖼️ Screenshots
 
+<details>
+<summary>Expand all screenshots (console + desktop executor)</summary>
+
 ### Admin console
 
 > **The fox is the product mascot** — it marks the console itself (sidebar mark, sign-in page, 404, empty states) and the banner above.
@@ -217,6 +218,8 @@ An Electron executor that installs on any machine, stays in the system tray, reg
 ![Desktop executor local applications panel showing deployed versions, status and uninstall controls](docs/assets/screenshots/en/executor-desktop/apps-detail.png)
 
 > Chinese UI screenshots live in `docs/assets/screenshots/zh/`.
+
+</details>
 
 ## 🏗️ Architecture
 
@@ -312,6 +315,9 @@ create task
 
 ## ✨ Features
 
+<details>
+<summary>Expand the full capability matrix</summary>
+
 | Area | Highlights |
 |---|---|
 | **Scheduling** | Cron (5-field + timezone), fixed rate, manual, inbound webhook, dependency DAG, maintenance windows |
@@ -323,6 +329,8 @@ create task
 | **Security** | Project-scoped RBAC, scoped API keys, TOTP 2FA, OIDC SSO, audit logs, two-person deploy approval, optional bubblewrap sandbox for Python tasks (secure overlay) |
 | **AI** | OpenAI / Ollama / Qwen for failure root-cause analysis, schedule suggestions and app health checks; MCP server for agents |
 | **Tooling** | `acf` CLI (74 subcommands), Node/Python SDKs, MCP server (63 tools), VitePress docs site |
+
+</details>
 
 ## 🚀 Quick start
 
@@ -625,8 +633,6 @@ AutoCodeFlow 是一个**自托管的自动化执行运行时**，把「散落在
 - **Agent 执行面** — MCP Server 让 Claude / Cursor 直接创建、触发、排查任务；SOP 把「目标 + 验收」交给真实机器上的 Agent 执行，并留下证据。
 - **跑在你的网里** — 执行器主动拉取任务（Pull），不需要对公网暴露入站端口；私有 npm / PyPI 依赖也能装。
 
-> 稳定的交给脚本，长尾的交给 Agent，所有动作可审计。
-
 ## 🔍 先找到你要的入口
 
 | 你要做的事 | 从这几篇开始 |
@@ -709,6 +715,9 @@ cd AutoCodeFlow
 
 ## 🖼️ 界面一览
 
+<details>
+<summary>展开全部截图（中台 + 执行器）</summary>
+
 ### 中台（admin-web）
 
 > **狐狸是产品吉祥物**：它标记「这就是我们的产品」——侧边栏标志位、登录页、404、空态，以及上面的首图。
@@ -776,6 +785,8 @@ Electron 桌面执行器：装在任何一台机器上，常驻系统托盘，�
 ![桌面执行器本地应用管理界面，展示已部署应用版本、运行状态与卸载入口](docs/assets/screenshots/zh/executor-desktop/apps-detail.png)
 
 > 英文界面截图见 [English](README.md#english) 章节（`docs/assets/screenshots/en/`）。
+
+</details>
 
 ## 🏗️ 系统架构
 
@@ -871,6 +882,9 @@ flowchart LR
 
 ## ✨ 核心能力
 
+<details>
+<summary>展开完整能力矩阵</summary>
+
 | 能力 | 说明 |
 |---|---|
 | **调度** | Cron（5 段表达式 + 时区）、固定频率、手动触发、Webhook 入站、任务依赖 DAG、维护窗口 |
@@ -882,6 +896,8 @@ flowchart LR
 | **安全** | RBAC（项目级角色）、作用域 API Key、TOTP 双因子、OIDC SSO、审计日志、部署第二人审批、Python 任务可选 bubblewrap 沙箱（secure overlay） |
 | **AI** | OpenAI / Ollama / Qwen：失败根因分析、调度建议、应用健康分析；MCP Server 让 Agent 直接管理任务 |
 | **交付** | `acf` CLI（74 个子命令）、Node/Python 双 SDK、MCP Server（63 个工具）、VitePress 文档站 |
+
+</details>
 
 ## 🚀 快速开始
 

@@ -67,7 +67,7 @@ executor-desktop / CLI / MCP / SDK / scripts / 部署）
 - **BREAKER-MASK** node-sdk 重试途中把熔断器推到 open 时，下一次循环头抛 `CircuitBreakerOpenError` 掩盖真实 503/超时。记住最后一次真实传输错误并优先抛出；纯熔断仍抛熔断错误。
 - **VERSION-DRIFT** 根 `package.json` 停在 1.0.1，而 `version.txt` / manifest / CHANGELOG 均为 1.11.0（release-please 只写 version.txt）。对齐到 1.11.0。
 - **P3-DEADCODE** `deploy.sh` 的 `write_manifest_artifacts()` 写的 `artifacts.txt` 全仓无读者，且 `>>` 追加导致无界增长。删除（部署指纹已在 manifest 且被 rollback 消费）。
-- **turbo.json 孤立配置**：核实为**有意保留**——README §turbo 明确记载它是「N-01 弱形态」的本机并行编排入口（CI 不用），文档与 `docs/ARCH-28b-turbo-adoption.md` 双向交叉引用。**非缺陷**，审计原判有误，此处更正。
+- **turbo.json 孤立配置**：核实为**有意保留**——README §turbo 明确记载它是「N-01 弱形态」的本机并行编排入口（CI 不用），文档与 `docs/archive/reports/arch-28b-turbo-adoption.md` 双向交叉引用。**非缺陷**，审计原判有误，此处更正。
 
 ### 测试 / 门禁（前序 + 本轮补充）
 
@@ -140,7 +140,7 @@ executor-desktop / CLI / MCP / SDK / scripts / 部署）
 ## 残差与建议
 
 1. **`xdist` 未列入本地开发依赖**：CI 装了、本地没装，导致本地跑批耗时是 CI 的 2 倍且易被误判超时。建议在 `apps/executor-python/requirements-dev.txt`（或等价文件）里登记 `pytest-xdist`、`pytest-rerunfailures`，与 CI 对齐。
-2. **`turbo.json` 保留**（非缺陷，见上）；若未来确定不再使用本机并行编排，可连同 README 该节与 `docs/ARCH-28b-turbo-adoption.md` 一并删除。
+2. **`turbo.json` 保留**（非缺陷，见上）；若未来确定不再使用本机并行编排，可连同 README 该节与 `docs/archive/reports/arch-28b-turbo-adoption.md` 一并删除。
 3. **staging 堆上限**已按容器比例下调，但 staging 长期跑 debug 日志仍建议观察 RSS 曲线（debug 下日志缓冲与字符串驻留会显著抬高非堆占用）。
 4. **`EXECUTOR_MACHINE_PATH_PATTERNS` 是白名单**：新增执行器入站端点时必须同步登记，否则该端点静默退回按 IP 计数（多执行器同出口 NAT 下会误杀）。已在代码注释中写明。
 

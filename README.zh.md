@@ -35,8 +35,6 @@ AutoCodeFlow 是一个**自托管的自动化执行运行时**，把「散落在
 - **Agent 执行面** — MCP Server 让 Claude / Cursor 直接创建、触发、排查任务；SOP 把「目标 + 验收」交给真实机器上的 Agent 执行，并留下证据。
 - **跑在你的网里** — 执行器主动拉取任务（Pull），不需要对公网暴露入站端口；私有 npm / PyPI 依赖也能装。
 
-> 稳定的交给脚本，长尾的交给 Agent，所有动作可审计。
-
 ## 🔍 先找到你要的入口
 
 | 你要做的事 | 从这几篇开始 |
@@ -119,6 +117,9 @@ cd AutoCodeFlow
 
 ## 🖼️ 界面一览
 
+<details>
+<summary>展开全部截图（中台 + 执行器）</summary>
+
 ### 中台（admin-web）
 
 > **狐狸是产品吉祥物**：它标记「这就是我们的产品」——侧边栏标志位、登录页、404、空态，以及上面的首图。
@@ -186,6 +187,8 @@ Electron 桌面执行器：装在任何一台机器上，常驻系统托盘，�
 ![桌面执行器本地应用管理界面，展示已部署应用版本、运行状态与卸载入口](docs/assets/screenshots/zh/executor-desktop/apps-detail.png)
 
 > 英文界面截图见 [English](README.md#english) 章节（`docs/assets/screenshots/en/`）。
+
+</details>
 
 ## 🏗️ 系统架构
 
@@ -281,6 +284,9 @@ flowchart LR
 
 ## ✨ 核心能力
 
+<details>
+<summary>展开完整能力矩阵</summary>
+
 | 能力 | 说明 |
 |---|---|
 | **调度** | Cron（5 段表达式 + 时区）、固定频率、手动触发、Webhook 入站、任务依赖 DAG、维护窗口 |
@@ -292,6 +298,8 @@ flowchart LR
 | **安全** | RBAC（项目级角色）、作用域 API Key、TOTP 双因子、OIDC SSO、审计日志、部署第二人审批、Python 任务可选 bubblewrap 沙箱（secure overlay） |
 | **AI** | OpenAI / Ollama / Qwen：失败根因分析、调度建议、应用健康分析；MCP Server 让 Agent 直接管理任务 |
 | **交付** | `acf` CLI（74 个子命令）、Node/Python 双 SDK、MCP Server（63 个工具）、VitePress 文档站 |
+
+</details>
 
 ## 🚀 快速开始
 

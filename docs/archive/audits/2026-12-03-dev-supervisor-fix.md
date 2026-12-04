@@ -13,7 +13,7 @@
 - 旧实现位于 `Makefile:61`（`dev` target 内联 `bash -c '...'`）：用 `wait -n` 等待第一个退出的子进程。
 - `wait -n` 需要 **bash ≥ 4.3**；stock macOS `/bin/bash` 是 **3.2.57**，在解析期直接报
   `bash: line 0: wait: -n: invalid option` / `wait: usage: wait [n]`，四个服务**一个都没起**（复现见
-  [mac-fullstack-2026-12-03.md §4](mac-fullstack-2026-12-03.md)）。
+  [mac-fullstack-2026-12-03.md §4](2026-12-03-mac-fullstack.md)）。
 - `./dev.sh start` 是 `exec make dev` 的薄转发（`dev.sh:9`），因此同一路径 100% 失败，不是独立问题。
 - 本机事实：`/bin/bash --version` → `GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)`；
   PATH 中的 `bash` 也是 `/bin/bash`（没有 Homebrew bash ≥4.3）。

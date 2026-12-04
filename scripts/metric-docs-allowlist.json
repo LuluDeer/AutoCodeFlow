@@ -16,13 +16,6 @@
       "review_by": "2026-12-15"
     },
     {
-      "name": "autoflow_arch31o_",
-      "kind": "non-metric",
-      "reason": "ARCH-31 selftest 的临时数据库名前缀（autoflow_arch31o_…），带省略号出现在事故复盘里",
-      "owner": "guard-smith",
-      "review_by": "2026-12-15"
-    },
-    {
       "name": "autoflow_admin_uploads",
       "kind": "non-metric",
       "reason": "docker-compose 命名卷名（admin_uploads 的卷容器内挂载名），出现在备份命令里",
