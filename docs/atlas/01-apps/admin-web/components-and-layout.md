@@ -70,15 +70,20 @@
   - 语言优先级：localStorage `autoflow-lang` > 默认 `zh`（默认中文是产品基线——未迁移页全硬编码中文）
   - 不引 browser-languagedetector（零新增依赖，行为可测——测试环境 navigator 为 en-US 时仍保持 zh）
   - fallbackLng `zh`（清净回退，避免「英文环境看到 key 名」）；`useSuspense: false`
-- `locales/zh.ts`（2089 行）与 `locales/en.ts`（2079 行）扁平 key；`setLanguage(lng)` 切换并持久化；`availableLanguages` 供切换器
-- 组件内 `import '../i18n'`（模块副作用初始化）+ `useTranslation()` 读 key；key 按页面前缀分组（taskList.* / sysSettings.* / appDeploy.* / eventSub.* / nav.* 等）
-- 渐进迁移：未迁移页仍硬编码中文，逐页把文案搬进 locales 并对齐测试（UI-10）
+- **i18n 按路由分包（F1）**：词条不再堆在两个大文件里。`locales/` 共 **114 个 .ts**（zh + en 各 57），结构为：
+  - `locales/zh.ts` / `en.ts`（各 83 行）= barrel，只 re-export；
+  - `locales/groups/`（**33 个页面组** × zh/en，共 67 个文件）= 每页一组词条（taskList / capabilities / agentSessions / artifacts / audit / activationStats …），另有 `groups/bundle/` 下每组的类型化 barrel；
+  - `locales/generated/error-codes.{zh,en}.ts` = 由后端稳定错误码生成的文案；
+  - `locales/resourcepages.*`、`diag*.*` = 资源页与诊断页的独立组。
+- **生产只加载当前路由需要的单元**：首屏吃 `i18n/shell-unit.ts`，其余走 `i18n/units.ts` 的动态 import，`RouteI18nGate` + `gatedPage(units, importer)` 保证首帧不闪 key（见 [routing-and-auth](routing-and-auth.md)）。
+- **`locales/merged.ts` 只给测试用**：导出 zh/en 完整字典对象，守卫断言 `Object.keys(dict)` 而不是读源码文本（F1 之前 `readFileSync('locales/zh.ts')` + `toContain` 的写法在分包后会产生假红/假绿）。
+- `setLanguage(lng)` 切换并持久化（localStorage `autoflow-lang`）；`availableLanguages` 供切换器。
 
 ## 常见改动场景（接入公共设施）
 
 - 新页面：`PageHeader`（面包屑 + extra）+ `PageSkeleton`（loading）+ `StateError`（错误）；lazy 路由自动获得 PageFallback
 - 新全局入口：挂 MainLayout 头部，或 CommandPalette 的导航/搜索项（注意其数据契约是四路并行匹配）
-- 加文案：中文先入 locales/zh.ts，对齐 en.ts，key 用页面前缀
+- 加文案：中文先入 **对应页面组** `locales/groups/<page>.zh.ts`，再对齐 `.en.ts`；只改 `locales/zh.ts` 是无效的（它只是 barrel）
 
 ## 与其他文档的关系
 
