@@ -243,6 +243,29 @@ export default function MainLayout() {
   const isMobile = useIsMobile();
   // UI-03：折叠态持久化到 localStorage（跨会话记忆用户偏好）
   const [collapsed, setCollapsedState] = useState<boolean>(() => readCollapsedPreference());
+  const autoCollapsedRef = useRef(false);
+  // E 组 769–1024 审计：769–991 仍是桌面壳层，但 220px 侧栏把内容区压到
+  // 549px（表格操作列只能横向滚）。用独立 matchMedia 在窄桌面自动折叠为
+  // 80px 图标栏（内容区约 689px），只改运行态、不写用户持久化偏好；离开
+  // 窄桌面时再恢复原偏好。移动抽屉（isMobile）不参与，保持 220px。
+  useEffect(() => {
+    if (isMobile) return;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 991px)');
+    const apply = (matches: boolean) => {
+      if (matches) {
+        autoCollapsedRef.current = true;
+        setCollapsedState(true);
+      } else if (autoCollapsedRef.current) {
+        autoCollapsedRef.current = false;
+        setCollapsedState(readCollapsedPreference());
+      }
+    };
+    apply(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [isMobile]);
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
     try {
@@ -531,6 +554,9 @@ export default function MainLayout() {
         onCollapse={setCollapsed}
         trigger={null}
         width={LAYOUT_TOKENS.siderWidth}
+        // 窄桌面（769–991）由上方 matchMedia 自动折叠；80px 图标栏正好容纳
+        // 32px 品牌图标 + 两侧各 24px padding，不挤成 64px 的贴边态。
+        collapsedWidth={80}
         style={{
           background: token.colorBgContainer,
           borderRight: `1px solid ${token.colorBorderSecondary}`,
