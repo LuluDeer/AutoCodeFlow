@@ -41,6 +41,18 @@
   },
   "overrides": {
     "argparse": "2.0.1",
+    "@jest/reporters": {
+      "glob": "14.0.6"
+    },
+    "jest-config": {
+      "glob": "14.0.6"
+    },
+    "jest-runtime": {
+      "glob": "14.0.6"
+    },
+    "test-exclude": {
+      "glob": "^10.5.0"
+    },
     "esbuild": "^0.28.2",
     "minimatch": "^11.0.4"
   }

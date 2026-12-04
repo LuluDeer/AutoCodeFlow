@@ -188,11 +188,15 @@ def test_log_line_splitting_contract_vectors(auth_client, tmp_path, monkeypatch)
     assert len(vectors) >= 5
     assert any(v['input'] == '' for v in vectors), '空输出样本缺失（反永真守卫）'
 
-    for vec in vectors:
+    for index, vec in enumerate(vectors):
         from config import settings
 
         monkeypatch.setattr(settings, 'work_dir', str(tmp_path))
-        execution_id = f"exec-log-{abs(hash(vec['name'])) % 100000}"
+        # 用 enumerate 下标保证唯一：旧写法 abs(hash(name)) % 100000 会随进程
+        # salt 变化且不同向量可能撞到同一个桶（实测两条向量都落到 6472），
+        # 第二次 mkdir(parents=True) 即 FileExistsError —— 纯 clock/salt 依赖的
+        # 假红，与被测的日志切行契约无关。
+        execution_id = f"exec-log-{index}"
         execution_dir = tmp_path / execution_id
         execution_dir.mkdir(parents=True)
         (execution_dir / f'{execution_id}.log').write_bytes(
