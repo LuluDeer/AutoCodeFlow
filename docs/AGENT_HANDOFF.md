@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 19 轮 · 配额状态面板移动端卡片）
+
+**为什么是这一轮**：R38 的移动化只覆盖「按能力/按项目」，`QuotaStatusPanel` 在配额返回非空行时仍是 5 列桌面 Table；390 下会再次出现横向藏列。本轮补配额面板的移动卡片，闭环 R38 的遗留项。
+
+**功能（`a3c5cec0`）**
+- `ActivationStatsPage.tsx` 的 `QuotaStatusPanel` 增加 `useIsMobile()`：≤768 渲染 `quota-mobile-list`（scope/target、状态 Tag、用量、单位、门槛），桌面 Table 原样保留。
+- 状态/用量/门槛文案从原列 render 抽成 `statusOf` / `usageText` / `gateNode`，桌面与卡片共用同一套口径（金额不可得仍走「硬闸已跳过」）。
+- 新增 `activation-quota-status.test.tsx` 移动用例：`useIsMobile=true` + 一行 invocations，断言 `quota-mobile-list`、`7 / 10`、无 `.ant-table`。
+
+**验证**
+- `activation-quota-status.test.tsx` 8 passed + `activation-stats-page.test.tsx` 8 passed = **16 passed**。
+- 真栈 390/844、768/1024：`quota-mobile-list` 存在、`.ant-table` 0、`7 / 10` 可见、页面溢出 0；1440：桌面 3 个 `.ant-table`、mobile list 不存在。截图 `fix-quota-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：ActivationStatsPage 当前 410+ 行仍低于 warn 600；`check-size-caps` 3090 文件 exit 0。
+- admin-web 全量 vitest：**488 files / 3,812 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证（>768 仍桌面表，符合现有断点）。
+- QuotaStatusPanel 的金额异常详情在卡片内为长文本，未做折叠；如需可后续加详情 Popover。
+- 本地 `develop` 领先 `origin/develop` **65 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 18 轮 · 能力用量页移动端卡片）
 
 **为什么是这一轮**：390×844 真栈实测 `/activation-stats` 的「按能力分布」表宽 **497 > 内容 364**，横向藏住「拦截/用量占比」两列，「激活次数」表头被挤成竖排。Sops/Capabilities/ExecutorPackages 已有移动卡片范式，这里补同款。

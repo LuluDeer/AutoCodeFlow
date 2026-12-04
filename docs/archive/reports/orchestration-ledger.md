@@ -744,6 +744,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 39 — 2026-12-05（配额状态面板移动端卡片）
+
+- 输入：R38 遗留 QuotaStatusPanel 非空行仍用 5 列桌面 Table，390 下横向藏列。
+- 结果（Round 39 收口，1 个代码提交 `a3c5cec0`）：
+  - `QuotaStatusPanel` ≤768 卡片（scope/target、状态、用量、单位、门槛），桌面 Table 原样；状态/用量/门槛文案抽函数共用。
+  - 新增移动 quota 用例；activation-stats 8 + quota 8 = 16 passed。
+- **验证**：真栈 390/768 quota-mobile-list 存在、`.ant-table` 0、`7 / 10` 可见、溢出 0；1440 桌面 3 表；size 3090 文件；全量 admin-web **488 files / 3,812 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 40）：
+  - 769–819 中间宽度未逐档验证；金额异常详情长文本未折叠；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
