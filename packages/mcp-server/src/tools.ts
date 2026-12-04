@@ -285,9 +285,7 @@ export function registerApplicationTools(
         .describe(
           "DEP-04: require a second-person approval before each deploy (default false). Omit to keep the schema default.",
         ),
-      mutexGroupId: z
-        .string()
-        .uuid()
+      mutexGroupId: UUID_PATH_ID
         .nullable()
         .optional()
         .describe(
@@ -343,9 +341,7 @@ export function registerApplicationTools(
       // F1：`list_mutex_groups` 的描述逐字写着「用返回的 id 作为
       // update_application 的 mutexGroupId」，但本 shape 里没有这个键 ——
       // 照着工具描述操作必然空转（zod 剥键 → PUT body {} → 后端 200）。
-      mutexGroupId: z
-        .string()
-        .uuid()
+      mutexGroupId: UUID_PATH_ID
         .nullable()
         .optional()
         .describe(
