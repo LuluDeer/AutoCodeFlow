@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 10 轮 · 769–991px 窄桌面侧栏自动折叠）
+
+**为什么是这一轮**：E 组中间断点审计指出，769–991 仍是桌面壳层（`useIsMobile` 只到 768），220px 侧栏把内容区压到 549px；SOP/能力/会话表操作列虽然已 fixed right，但主内容仍过窄。目标是在这一区间自动折叠为 80px 图标栏，同时不污染用户持久化偏好、不影响 ≤768 的移动抽屉和 ≥992 的桌面展开态。
+
+**实现（`1cf85641`）**
+- `MainLayout` 新增独立 `matchMedia('(max-width: 991px)')` 监听：
+  - 命中且非 mobile → `setCollapsedState(true)`（只改运行态，不写 localStorage）；
+  - 离开区间 → 恢复 `readCollapsedPreference()` 的用户原偏好；
+  - `isMobile`（≤768）直接 return，移动抽屉保持 220px。
+- Sider 增加 `collapsedWidth={80}`：32px 品牌图标 + 两侧 24px padding 恰好容纳，避免 64px 贴边。
+- 真栈实测：768 隐藏抽屉 220、769 内容区 **549→689**、900 内容区 820、991 内容区 911、992+ 恢复 220 侧栏；页面级横向溢出 0。
+
+**验证**
+- `main-layout-sider.test.tsx` **12 passed**，新增「769–991px 自动折叠为 80px 图标栏且不写用户偏好」用例。
+- 真栈浏览器 768/769/900/991/992/1024/1440 七档截图 `sider3-*.png`（`artifacts/ux-audit-r6-2026-12-05/`）。
+- `tsc -b`、eslint、`check-size-caps`、diff-check 通过。
+- admin-web 全量 vitest：**488 files / 3,806 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- Capabilities 的「配置解析 / 配置审计」两个区块移动端仍为桌面表单/表格（若完整移动化另开）。
+- `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并（当前行为一致）。
+- 769–991 自动折叠后侧栏图标没有文字标签，依赖 tooltip/选中态；如产品要求常驻图标栏需另行设计。
+- 本地 `develop` 领先 `origin/develop` **46 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 9 轮 · 能力治理页移动端卡片化）
 
 **为什么是这一轮**：E 组 390/768 审计发现 `/capabilities` 仍渲染桌面 8 列表格；固定操作列宽 250px 在 390 下几乎占满屏，key/kind/version/scope 等字段不可读。Sops/AgentSessions 已有移动卡片范式，能力治理页缺少同款降级。

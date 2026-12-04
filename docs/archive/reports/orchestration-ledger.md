@@ -653,6 +653,19 @@
   - 769–1024 中宽壳层与 `useAgentListUrlState` 的 `positiveInt(max 100)` 合并待办。
   - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
 
+### Round 31 — 2026-12-05（769–991px 窄桌面侧栏自动折叠）
+
+- 输入：E 组审计 769–1024 边界观察——769–991 仍走桌面壳层，220px 侧栏把内容区压到 549px。
+- 结果（Round 31 收口，1 个代码提交 `1cf85641`）：
+  - `MainLayout` 用独立 `matchMedia('(max-width:991px)')` 在窄桌面自动折叠为 80px 图标栏，只改运行态不写用户偏好；离开区间恢复原偏好；≤768 移动抽屉保持 220px。
+  - 真栈：769 内容区 549→689、900 820、991 911、992+ 恢复 220；页面溢出 0。
+- **验证**：main-layout-sider **12 passed**（新增 769–991 用例）；七档截图 `sider3-*.png`；`tsc`/eslint/size-caps 通过；全量 admin-web **488 files / 3,806 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 32）：
+  - Capabilities 配置解析/配置审计移动端未卡片化。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
+  - 窄桌面折叠后图标无文字标签，依赖 tooltip；产品若要常驻图标栏需另设计。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
