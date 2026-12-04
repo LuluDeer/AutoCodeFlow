@@ -700,6 +700,17 @@
   - `UUID_SHAPE` 与后端正则双份维护的漂移风险；
   - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
 
+### Round 35 — 2026-12-05（MCP 剩余 UUID 字段统一形状白名单）
+
+- 输入：R34 只修 `UUID_PATH_ID`，`mutexGroupId` / deployment `executorId` 仍有裸 `z.string().uuid()`（RFC 版本位）。
+- 结果（Round 35 收口，1 个代码提交 `a2fd85d0`）：
+  - `create_application` / `update_application` 的 `mutexGroupId`、`deploy_application` / `deploy_app` 的 `executorId` 全部改用 `UUID_PATH_ID` 形状白名单；字段语义不变。
+- **验证**：MCP 402 passed / 14 文件；`check:mcp-admin-dto-reconcile` 63 工具/239 参数全对齐；`test:mcp-tool-surface` 63 工具通过；typecheck/size/diff-check 绿。
+- 本轮未收口（进 Round 36）：
+  - `UUID_SHAPE` 与后端 `isUuidShape` 双份维护的自动比对未做；
+  - MCP 字段的后端存在性/授权仍依赖后端；
+  - 本地 develop 未 push；本轮 1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

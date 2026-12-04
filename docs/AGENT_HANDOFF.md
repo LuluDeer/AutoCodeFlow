@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 14 轮 · MCP 剩余 UUID 字段统一形状白名单）
+
+**为什么是这一轮**：Round 34 修了 `UUID_PATH_ID`，但审计残留显示 `tools.ts` 的 `mutexGroupId`、`deployment-deploy.ts` 的 `deploy_application` / `deploy_app` `executorId` 仍是裸 `z.string().uuid()`（RFC 版本位校验）。虽然当前这些 id 都是 v4，但同类未来固定 ID（version 位非 1–5）会再次在 MCP 入站层被误拒；统一到形状白名单，消除这一类口径分裂。
+
+**修复（`a2fd85d0`）**
+- `packages/mcp-server/src/tools.ts`：`create_application` / `update_application` 的 `mutexGroupId` 改用 `UUID_PATH_ID`。
+- `packages/mcp-server/src/tools/deployment-deploy.ts`：`deploy_application` / `deploy_app` 的 `executorId` 改用 `UUID_PATH_ID`。
+- 仅替换校验器，字段描述/可选性/回滚语义未变；`.uuid()` 在 MCP 生产源码中已清零（唯一残留是 shared.ts 注释里的反例说明）。
+
+**验证**
+- `packages/mcp-server` 全量：**402 passed / 14 test files**；`npm run typecheck` exit 0。
+- `npm run check:mcp-admin-dto-reconcile` exit 0：63 工具、239 参数、75 数值上限、11 字节上限全部对齐后端 DTO。
+- `npm run test:mcp-tool-surface` exit 0：63 工具、annotations 完整、runMode enums 未变。
+- `check-size-caps` 3087 文件 exit 0；`git diff --check` exit 0。
+- 本轮为单测/静态契约级别，未连真实 admin-api 集成。
+
+**没做/留给下一轮**
+- `UUID_SHAPE` 与后端 `isUuidShape` 仍是两处维护的同口径正则，跨包共享/自动比对尚未做。
+- MCP 的其他字段（如 `executorId` 的语义校验）仍依赖后端存在性/授权检查。
+- 本地 `develop` 领先 `origin/develop` **55 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 13 轮 · MCP 默认项目 UUID 形状修复）
 
 **为什么是这一轮**：MCP 侧 `UUID_PATH_ID = z.string().uuid()` 与后端 `@IsUuidShape` 口径不一致：默认项目 `00000000-0000-0000-0000-000000000001` 的 version 位是 0，会被 MCP SDK 入站直接拒绝。普通用户的默认项目恰好是 `get_project_members` / `update_task.projectId` 最常见值；这是真实功能阻断，不是边界噪声。
