@@ -20,7 +20,7 @@
  *
  * 三者交集之外正是那两个真错待的地方 —— 所以本守卫补的是**第四个维度**。
  *
- * ## 判据（五个对账维度 + 计数口径）
+ * ## 判据（八个对账维度 + 计数口径）
  *
  *   ① **存在性**：schema 有的参数，后端必须真的接收（body 工具：DTO 属性；
  *      noBody 工具：只允许 URL 路径参数）；DTO 必填属性必须在 schema 里。
@@ -37,7 +37,23 @@
  *      有 `.regex`」的存在性强制：`get_execution_logs.fromLine/limit` 的 DTO 是 `@Matches(/^\d+$/)`
  *      而 MCP 用 `z.number().int().min(0)`，二者语义等价、写法不同；强行要求 `.regex` 会大量误报。
  *      MCP 的 `.regex` 全部落在 9 个参数上，与 DTO 实际形成 9 对可比对，当前 0 漂移。
- *   ⑥ **计数口径**：见下节。两个数字能直接比大小，不需要换算。
+ *   ⑥ **UTF-8 字节上限（R23/task-94）**：DTO 的 `@Validate(...)` / 自定义装饰器里的
+ *      `Buffer.byteLength`（登记于 `DTO_BYTE_CONSTRAINTS`：TaskParamsMaxBytes /
+ *      ApplicationManifestSizeConstraint / DeploymentEnvSizeConstraint）↔ MCP 的
+ *      `taskParamsWithinLimits()` / `applicationManifestWithinLimits()` /
+ *      `deploymentEnvWithinLimits()`；逐项比 maxBytes / maxKeys / maxKeyBytes / maxValueBytes。
+ *      DTO 有字节约束而 schema 没有 ⇒ 红；MCP helper 的实现会被回读（必须仍有
+ *      `jsonByteLength` / `utf8ByteLength` 调用）；`@Validate` 类含 `Buffer.byteLength`
+ *      但未登记 ⇒ 结构红，新字节约束不能静默漏过。
+ *   ⑦ **嵌套 DTO 一级属性上限（R23/task-94）**：DTO 属性类型解析成已知 class
+ *      （如 `MaintenanceWindowDto[]`）且 schema 是 `z.array(z.object(...))` /
+ *      `z.array(CONST)` 时，比嵌套 DTO 一级属性的 `@MaxLength` / `@Max` / `@ArrayMaxSize`。
+ *      只做一层；嵌套 DTO 的枚举/正则/必填不在本轮。
+ *   ⑧ **query 参数存在性（R23/task-94）**：从 controller 方法签名解析 `@Query("x")`
+ *      名称集合（**不是** `@ApiQuery` 文档），schema 的 query 参数必须 ⊆ DTO 属性 ∪
+ *      具名 `@Query` ∪ 显式 `pathParams`。`dto:null` 的 3 个工具由此真正纳入判据；
+ *      方法没有任何具名 `@Query` 且无 `@Query() DTO` ⇒ 结构红，不许静默通过。
+ *   ⑨ **计数口径**：见下节。两个数字能直接比大小，不需要换算。
  *
  * ## R22 实测量化（2026-12-04，剥注释后的真实 decorator 数）
  *
@@ -50,8 +66,30 @@
  *     `page @Max(10000)` 缺口（list_audit_logs / list_pending_approvals / list_deployments /
  *     list_tasks / list_executions / list_artifacts）；均修 MCP 侧后 0。
  *     `@Min` 历史数量 45 是 `grep` 把注释也数进去的旧口径。
- *   · **仍不在判据内**：UTF-8 字节上限（`@Validate` 自定义 constraint / `Buffer.byteLength`）、
- *     自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性（只对顶层 schema 参数）。
+ *
+ * ## R23 实测量化（2026-12-04）
+ *
+ *   · **字节**：admin-api DTO 层 3 个字节约束实现覆盖 6 个 DTO 属性；MCP schema 中
+ *     11 个参数带 byte helper（10 个进入属性级对账；`create_task_from_template.overrides`
+ *     是 passthrough，不做属性级对账）。扩展首跑真不一致 **2 处**：`create_application.manifest` /
+ *     `update_application.manifest` 缺 65536 字节闸；MCP 侧修后 0。
+ *   · **嵌套**：全 admin-api 只有 1 个 MCP 可达嵌套 DTO（`MaintenanceWindowDto`，
+ *     2 个工具），一级上限 1 个（description @MaxLength(200)），当前 0 漂移；
+ *     通用机制已就位，后续新增嵌套 DTO 会被自动纳入。
+ *   · **query**：10 个 query 工具 / 3 个 `dto:null`。扩展首跑抓出映射表 **3 处元数据缺口**
+ *     （`sop_assignments_pending` 方法登记成详情 `assignment` 且漏 `pathParams`；
+ *     `list_artifacts` / `get_execution_logs` 漏路径参数）—— 修表后 0。
+ *   · **自定义 validator（不做自动对账）**：MCP 可达 DTO 里 2 个类 / 9 个属性 / 7 种校验器
+ *     （@IsTaskName、@IsCron5Field、@IsIanaTimezone、@IsUuidShape、
+ *     @TaskParamsNoKeyCaseCollision、IsSecretKeyMapConstraint、IsDependencyValueMapConstraint）。
+ *     语义是任意 JS（IsTaskName 四条规则、IsCron5Field 调 node-cron、IsUuidShape 刻意放宽
+ *     版本位），静态解析只能靠手写映射，比漏报更容易制造假绿/误报 ⇒ 明确不做，登记为残余风险。
+ *     人工抽查已知未镜像：name 的 trim/控制符、cronExpression/timezone 语义、params 键大小写
+ *     冲突、dependencies 空串；以及 `projectId` 用 `.uuid()` 比后端 `@IsUuidShape` **更严**
+ *     （会拒默认项目 ID，反向漂移）。
+ *   · **仍不覆盖**：`passthrough` 工具的 payload 内部（import_task 的 `ImportTaskDto.task`、
+ *     create_task_from_template 的 overrides 合并后校验）；嵌套 DTO 只做一层；这些在
+ *     map 的 `why` 与本段显式登记，不做静默跳过。
  *
  * ## 计数口径的**实测结论**（R20 留下的残余风险是伪命题）
  *
@@ -90,11 +128,12 @@
  *
  * ## 反证（`--selftest` 逐条真跑子进程）
  *
- * 见 `runSelftest()`（18 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
+ * 见 `runSelftest()`（27 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
  * 幽灵参数红·body（R20 ②）/ 幽灵参数红·noBody / 缺登记红 / 扫描面塌方红（tools.ts 缺失、
  * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红 /
- * R22 新增 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
- * 枚举缺 schema 红 / 正则漂移红。
+ * R22 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
+ * 枚举缺 schema 红 / 正则漂移红；R23 9 条：字节一致绿 / 字节漂移红 / 字节缺失红 /
+ * 嵌套一致绿 / 嵌套漂移红 / 嵌套缺失红 / query 一致绿 / query 幽灵红 / query 结构红。
  *
  * 用法：`node scripts/check-mcp-admin-dto-reconcile.mjs [--check|--report] [--selftest] [--root=<dir>]`
  */
@@ -113,6 +152,8 @@ import { isMainEntry } from "./lib/script-entry.mjs";
 import { stripComments } from "./lib/strip-comments.mjs";
 import {
   COUNT_UNIT,
+  extractSchemaByteBound,
+  findByteConstraintNames,
   mergeInheritedProps,
   parseControllerMethods,
   parseDtoClass,
@@ -255,7 +296,11 @@ export function runCheck(root, { verbose = false } = {}) {
     return methods;
   };
   const constSources = collectConstSources(root);
+  const dtoSources = collectConstSources(root, { includeShared: false });
   const enums = parseEnumDeclarations(constSources);
+  const byteConstraintNames = findByteConstraintNames(dtoSources);
+  const sharedText = readFile(SHARED_REL);
+  const mcpSources = sharedText === null ? [] : [sharedText];
   const classIndex = buildClassIndex(root);
   const lookupDto = (cls) => {
     const hit = classIndex.get(cls);
@@ -268,7 +313,21 @@ export function runCheck(root, { verbose = false } = {}) {
       }),
     };
   };
-  const findings = [...problems, ...reconcile({ tools, map, readFile, controllerMethods, lookupDto, constSources, enums })];
+  const findings = [
+    ...problems,
+    ...reconcile({
+      tools,
+      map,
+      readFile,
+      controllerMethods,
+      lookupDto,
+      constSources,
+      enums,
+      byteConstraintNames,
+      dtoSources,
+      mcpSources,
+    }),
+  ];
 
   const stats = {
     tools: tools.size,
@@ -278,6 +337,14 @@ export function runCheck(root, { verbose = false } = {}) {
     params: [...tools.values()].reduce((n, t) => n + (t.schemaText ? parseSchemaProps(t.schemaText).length : 0), 0),
     bounded: [...tools.values()].reduce(
       (n, t) => n + (t.schemaText ? parseSchemaProps(t.schemaText).filter((p) => /textWithin\(|\.max\(|\.length\(/.test(p.text)).length : 0),
+      0,
+    ),
+    byteBounded: [...tools.values()].reduce(
+      (n, t) =>
+        n +
+        (t.schemaText
+          ? parseSchemaProps(t.schemaText).filter((p) => extractSchemaByteBound(p.text, [t.source, ...mcpSources])).length
+          : 0),
       0,
     ),
     byKind: countKinds(map),
@@ -330,7 +397,7 @@ function buildClassIndex(root) {
  * 只读 dto 目录会让这些枚举对账**静默跳过**（查不到 = 通过）。同时保留 MCP shared.ts
  * （zod 枚举常量 TASK_STATUS 等的声明处）。
  */
-function collectConstSources(root) {
+function collectConstSources(root, { includeShared = true } = {}) {
   const out = [];
   const walk = (dir) => {
     let entries;
@@ -350,8 +417,10 @@ function collectConstSources(root) {
     }
   };
   walk(join(root, "apps/admin-api/src"));
-  const shared = join(root, SHARED_REL);
-  if (existsSync(shared)) out.push(readFileSync(shared, "utf8"));
+  if (includeShared) {
+    const shared = join(root, SHARED_REL);
+    if (existsSync(shared)) out.push(readFileSync(shared, "utf8"));
+  }
   return out;
 }
 
@@ -376,7 +445,8 @@ function printReport(tools, map) {
 
 /** `--selftest`：全部黑盒 —— 每个用例都真的 spawn 本脚本跑一棵 fixture 树。 */
 function runSelftest() {
-  const toolSrc = (schema, name = "do_thing") => `import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+  const toolSrc = (schema, name = "do_thing", prelude = "") => `import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+${prelude}
 export function register(server: McpServer, call: unknown) {
   server.tool(
     "${name}",
@@ -399,6 +469,69 @@ export class ThingController {
   ${extra || "postMessage(@Param(\"id\") id: string, @Body() dto: ThingDto) { return dto; }"}
 }
 `;
+  const queryController = (params) => `import { Controller, Get, Param, Query } from "@nestjs/common";
+@Controller("things")
+export class ThingController {
+  @Get()
+  list(${params}) { return {}; }
+}
+`;
+  const queryMap = (extra = {}) => ({
+    $comment: ["fixture"],
+    tools: [{ tool: "do_thing", kind: "query", controller: "apps/admin-api/src/thing.controller.ts", method: "list", dto: null, dtoFile: null, why: "fixture：controller 用裸 @Query 字符串参数", ...extra }],
+  });
+  const byteShared = `export function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
+export function textWithin(max: number) {
+  return z.string().refine((v) => codePointLength(v) <= max);
+}
+export const TASK_PARAMS_MAX_BYTES = 65_536;
+export function jsonByteLength(value: unknown): number | null {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+  } catch {
+    return null;
+  }
+}
+export function taskParamsWithinLimits() {
+  return z.record(z.string(), z.unknown()).refine((params) => {
+    const bytes = jsonByteLength(params);
+    return bytes !== null && bytes <= TASK_PARAMS_MAX_BYTES;
+  });
+}
+`;
+  const byteDto = `import { MaxLength, Validate, ValidatorConstraint, ValidatorConstraintInterface } from "class-validator";
+@ValidatorConstraint({ name: "taskParamsMaxBytes", async: false })
+export class TaskParamsMaxBytesConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return value === null || value === undefined || Buffer.byteLength(JSON.stringify(value), "utf8") <= TASK_PARAMS_MAX_BYTES;
+  }
+}
+export class ThingDto {
+  @MaxLength(4000)
+  content: string;
+  @Validate(TaskParamsMaxBytesConstraint)
+  params?: Record<string, any>;
+}
+`;
+  const nestedDto = (descMax) => `import { MaxLength, ValidateNested } from "class-validator";
+export class WindowItemDto {
+  @MaxLength(${descMax})
+  description?: string;
+}
+export class ThingDto {
+  @MaxLength(4000)
+  content: string;
+  @ValidateNested({ each: true })
+  windows?: WindowItemDto[];
+}
+`;
+  const nestedTool = (itemSchema) => toolSrc(
+    "{ id: z.string(), content: textWithin(4000), windows: z.array(WINDOW_ITEM).optional() }",
+    "do_thing",
+    `const WINDOW_ITEM = ${itemSchema};`,
+  );
   const baseMap = (entry) => ({
     $comment: ["fixture"],
     tools: [{ tool: "do_thing", controller: "apps/admin-api/src/thing.controller.ts", dto: "ThingDto", dtoFile: "apps/admin-api/src/thing.dto.ts", pathParams: ["id"], ...entry }],
@@ -410,6 +543,7 @@ export class ThingController {
     "packages/mcp-server/src/tools/shared.ts": over.shared ?? `export function codePointLength(value: string): number {\n  return Array.from(value).length;\n}\nexport function textWithin(max: number) {\n  return z.string().refine((v) => codePointLength(v) <= max);\n}\n`,
     "apps/admin-api/src/thing.controller.ts": over.controller ?? controller(),
     "apps/admin-api/src/thing.dto.ts": over.dto ?? dto("ThingDto", "  @MaxLength(4000)\n  content: string;"),
+    ...(over.files ?? {}),
   });
   const run = (files) => {
     const repo = makeFixtureRepo(files);
@@ -654,6 +788,159 @@ export function register2(server: McpServer, call: unknown) {
       },
     },
     {
+      name: "R23 ① 字节一致绿：DTO @Validate(TaskParamsMaxBytesConstraint) 65536 ↔ schema taskParamsWithinLimits() ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), params: taskParamsWithinLimits() }"),
+            shared: byteShared,
+            dto: byteDto,
+            files: { "apps/admin-api/src/params-size.util.ts": "export const TASK_PARAMS_MAX_BYTES = 65_536;\n" },
+          }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["BYTE_BOUND_DRIFT", "BYTE_BOUND_MISSING_IN_SCHEMA", "BYTE_CONSTRAINT_UNSUPPORTED"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ② 字节漂移红（反证）：DTO 常量 32768 vs schema 65536 ⇒ exit 1 且点名 BYTE_BOUND_DRIFT",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), params: taskParamsWithinLimits() }"),
+            shared: byteShared,
+            dto: byteDto,
+            files: { "apps/admin-api/src/params-size.util.ts": "export const TASK_PARAMS_MAX_BYTES = 32_768;\n" },
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["BYTE_BOUND_DRIFT", "params", "65536", "32768"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ③ 字节上限缺失红：DTO 有字节约束而 schema 只是 z.record ⇒ exit 1 且点名 BYTE_BOUND_MISSING_IN_SCHEMA",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ id: z.string(), content: textWithin(4000), params: z.record(z.string(), z.unknown()) }"),
+            shared: byteShared,
+            dto: byteDto,
+            files: { "apps/admin-api/src/params-size.util.ts": "export const TASK_PARAMS_MAX_BYTES = 65_536;\n" },
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["BYTE_BOUND_MISSING_IN_SCHEMA", "params"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ④ 嵌套一致绿：MaintenanceWindowDto.description @MaxLength(200) ↔ WINDOW_ITEM.description textWithin(200) ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: nestedTool("z.object({ description: textWithin(200) }).strict()"),
+            dto: nestedDto(200),
+          }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["NESTED_BOUND_DRIFT", "NESTED_BOUND_MISSING_IN_SCHEMA", "NESTED_SCHEMA_UNRESOLVED"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ⑤ 嵌套漂移红（反证）：嵌套 DTO @MaxLength(100) vs schema textWithin(200) ⇒ exit 1 且点名 NESTED_BOUND_DRIFT",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: nestedTool("z.object({ description: textWithin(200) }).strict()"),
+            dto: nestedDto(100),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["NESTED_BOUND_DRIFT", "windows.description", "200", "100"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ⑥ 嵌套上限缺失红：schema 元素只有 z.string() 没有上限 ⇒ exit 1 且点名 NESTED_BOUND_MISSING_IN_SCHEMA",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: nestedTool("z.object({ description: z.string() }).strict()"),
+            dto: nestedDto(200),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["NESTED_BOUND_MISSING_IN_SCHEMA", "windows.description"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ⑦ query 一致绿：schema {id,page,pageSize} ⊆ controller @Param(id)+@Query(page/pageSize) ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: queryMap({ pathParams: ["id"] }),
+            tools: toolSrc("{ id: z.string(), page: z.number(), pageSize: z.number() }"),
+            controller: queryController('@Param("id") id: string, @Query("page") page?: string, @Query("pageSize") pageSize?: string'),
+          }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["QUERY_GHOST_PARAM", "QUERY_SURFACE_UNPARSEABLE"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ⑧ query 幽灵参数红（反证）：schema 多 status 而 controller 没有 @Query(\"status\") ⇒ exit 1 且点名 QUERY_GHOST_PARAM",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: queryMap({ pathParams: ["id"] }),
+            tools: toolSrc('{ id: z.string(), page: z.number(), status: z.string() }'),
+            controller: queryController('@Param("id") id: string, @Query("page") page?: string'),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["QUERY_GHOST_PARAM", "status"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "R23 ⑨ query 结构红：controller 用 @Query() DTO 而映射表仍 dto:null ⇒ exit 1 且点名 QUERY_DTO_UNMAPPED",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: queryMap(),
+            tools: toolSrc("{ page: z.number() }"),
+            controller: queryController("@Query() dto: ThingQueryDto"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["QUERY_DTO_UNMAPPED", "ThingQueryDto"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
       name: "local 工具必须写 why：不写 ⇒ exit 1",
       fn: () => {
         const { result, repo } = run(
@@ -689,7 +976,7 @@ function main() {
   }
   console.log(
     `扫描：${stats.tools} 个工具（${stats.files} 个源文件）· ${stats.params} 个参数 · ` +
-      `${stats.bounded} 个带数值上限 · 映射表 ${stats.registered} 条 ` +
+      `${stats.bounded} 个带数值上限 · ${stats.byteBounded} 个带字节上限 · 映射表 ${stats.registered} 条 ` +
       `(${Object.entries(stats.byKind).map(([k, v]) => `${k}=${v}`).join(" ")})`,
   );
   if (findings.length) {
@@ -703,7 +990,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    `MCP ↔ admin DTO 对账 OK：${stats.registered} 个工具的参数存在性、数值上下限、枚举集合与正则全部对齐后端 DTO（计数口径 ${COUNT_UNIT}）。`,
+    `MCP ↔ admin DTO 对账 OK：${stats.registered} 个工具的参数存在性、数值上下限、UTF-8 字节上限、嵌套 DTO 一级上限、query 参数、枚举集合与正则全部对齐后端 DTO（计数口径 ${COUNT_UNIT}）。`,
   );
   process.exit(0);
 }

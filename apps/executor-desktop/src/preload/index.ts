@@ -6,6 +6,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { asBool, asLineNumber, asString, MAX_CLIPBOARD_ARG, MAX_STRING_ARG } from './bridge-args';
 // 启停结果投影外提（零依赖，裸 node 可驱动真分支）：retryable 只认严格 true。
 import { localAppFailureEnvelope, projectLocalAppControl } from './local-app-control-view';
+// R23：switch-tab 早到消息缓冲（纯逻辑，裸 Node selftest 直接驱动真分支）。
+import { createSwitchTabBuffer } from '../main/switch-tab-buffer';
 
 /**
  * P3 首帧主题防闪：页面脚本（theme-init）执行前，在 preload 阶段**同步**取一次
@@ -21,6 +23,16 @@ const bootTheme: 'light' | 'dark' | 'system' | null = (() => {
     return null;
   }
 })();
+
+// R23：新窗深链的「早到消息」缓冲。新建主窗时主进程在 did-finish-load 后立即
+// send，但真机实测它仍可能早于 App 的 useEffect 订阅 onSwitchTab（React 尚未
+// 挂载完成），旧实现只有 ipcRenderer.on 订阅，消息直接丢失。这里在 preload
+// 顶层先挂一条常驻监听：无订阅者时只留最后一条（有界），订阅时补投并清空；
+// 有订阅者时直接分发。preload 随页面重载重新求值，缓冲不跨导航存活。
+const switchTabBuffer = createSwitchTabBuffer<unknown>();
+ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
+  switchTabBuffer.push(raw);
+});
 
 /** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
  *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
@@ -883,9 +895,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     historyTaskQuery?: string;
     historyStatusFilter?: string;
   }) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => cb(normalizeSwitchTabPayload(raw));
-    ipcRenderer.on('switch-tab', handler);
-    return () => ipcRenderer.removeListener('switch-tab', handler);
+    // R23：订阅前的消息由 switchTabBuffer 暂存，subscribe 时同步补投并清空；
+    // 实时消息直接分发。订阅/退订不再各自挂 ipcRenderer 监听。
+    return switchTabBuffer.subscribe((raw) => cb(normalizeSwitchTabPayload(raw)));
   },
 
   // 自动更新（DSK-03，主进程 → 渲染进程，单向推送；生产环境才启用）

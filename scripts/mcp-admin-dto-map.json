@@ -536,10 +536,17 @@
       "tool": "sop_assignments_pending",
       "kind": "query",
       "controller": "apps/admin-api/src/modules/sop/sop.controller.ts",
-      "method": "assignment",
+      "method": [
+        "assignmentsPage",
+        "assignment"
+      ],
       "dto": null,
       "dtoFile": null,
-      "why": "controller 用裸 @Query(\"limit\")/@Query(\"offset\") 字符串参数（sop.controller.ts:701-702），没有 query DTO 类"
+      "why": "controller 用裸 @Query(\"limit\")/@Query(\"offset\") 字符串参数（分页在 assignmentsPage，sop.controller.ts:699-710；详情在 assignment，:402-404），没有 query DTO 类",
+      "pathParams": [
+        "sopId",
+        "assignmentId"
+      ]
     },
     {
       "tool": "list_audit_logs",
@@ -587,7 +594,10 @@
       "controller": "apps/admin-api/src/modules/task/task.controller.ts",
       "method": "executionLogsByExecId",
       "dto": "ExecutionLogsQueryDto",
-      "dtoFile": "apps/admin-api/src/modules/task/dto/execution-query.dto.ts"
+      "dtoFile": "apps/admin-api/src/modules/task/dto/execution-query.dto.ts",
+      "pathParams": [
+        "executionId"
+      ]
     },
     {
       "tool": "list_artifacts",
@@ -595,7 +605,10 @@
       "controller": "apps/admin-api/src/modules/artifacts/artifacts.controller.ts",
       "method": "listArtifactRows",
       "dto": "ListArtifactRowsDto",
-      "dtoFile": "apps/admin-api/src/modules/artifacts/dto/artifact-index.dto.ts"
+      "dtoFile": "apps/admin-api/src/modules/artifacts/dto/artifact-index.dto.ts",
+      "pathParams": [
+        "executionId"
+      ]
     },
     {
       "tool": "tool_search",

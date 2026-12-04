@@ -156,10 +156,12 @@ function loadPage(win: BrowserWindow, page: string): void {
 }
 
 /**
- * R22：已有主窗的 switch-tab 立即发（App 早已挂载）。新建窗不走这里——真机
- * 实测 ready-to-show / dom-ready / did-finish-load 都可能早于 React useEffect
- * 注册 onSwitchTab，消息被丢弃（托盘重开窗停在默认页签）；新建路径改用入口
- * 页 hash（pendingInitialTab → loadPage → App.readInitialTab）。
+ * R22：已有主窗的 switch-tab 立即发（App 早已挂载）。新建窗的**页签**走入口
+ * hash（pendingInitialTab → loadPage → App.readInitialTab）：真机实测
+ * ready-to-show / dom-ready / did-finish-load 都可能早于 React useEffect 注册
+ * onSwitchTab，消息被丢弃（托盘重开窗停在默认页签）。
+ * R23：新建窗的**深链对象**无法进 hash，改在 did-finish-load 后经本函数补发，
+ * 由 preload 的早到缓冲兜住「仍早于订阅」的窗口期。
  */
 function sendTabWhenReady(win: BrowserWindow, payload: unknown): void {
   if (!win.isDestroyed()) win.webContents.send('switch-tab', payload);
@@ -324,6 +326,10 @@ export class WindowManager {
   /** R22：新建主窗时 App 尚未挂载，switch-tab 会早于 onSwitchTab 丢失；新建路径
    * 改用入口页 hash 作为初始页签（App.readInitialTab 读取），已有窗仍走 IPC。 */
   private pendingInitialTab: string | null = null;
+  /** R23：hash 只能带页签字符串，带不了通知深链对象。新窗把载荷暂存在这里，
+   *  openStatus 在 loadPage 后挂 did-finish-load 再补发 switch-tab；渲染层
+   *  preload 的早到缓冲负责兜住「did-finish-load 仍早于 React 订阅」的窗口期。 */
+  private pendingDeepLink: unknown = null;
   // F-29 收尾让路：向导完成路径是 closeWizard()（异步 close）→ 紧接
   // focusOrOpenStatus() 开/聚焦状态窗。close() 返回时窗口对象尚在（'closed'
   // 事件还没发），若 F-29 的「向导在开」守卫照常命中，完成路径的状态窗就
@@ -420,6 +426,7 @@ export class WindowManager {
     // 还在但正在关闭，这里必须放行去开状态窗（见 wizardClosing 注释）。
     if (!this.wizardClosing && this.wizardWindow && !this.wizardWindow.isDestroyed()) {
       this.pendingInitialTab = null; // 目标页签随本次打开作废，避免向导关闭后被误用
+      this.pendingDeepLink = null; // R23：深链同一次作废，不得残留到下一条打开路径
       this.wizardWindow.show();
       this.wizardWindow.focus();
       return;
@@ -443,7 +450,10 @@ export class WindowManager {
    */
   openStatusTab(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
-    if (isNew) this.pendingInitialTab = 'status';
+    if (isNew) {
+      this.pendingInitialTab = 'status';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
@@ -524,8 +534,19 @@ export class WindowManager {
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.statusWindow);
     const initialTab = this.pendingInitialTab ?? 'main';
+    const deepLink = this.pendingDeepLink;
     this.pendingInitialTab = null;
+    this.pendingDeepLink = null;
     loadPage(this.statusWindow, initialTab);
+    if (deepLink !== null) {
+      // R23：新窗深链不能塞进 hash（hash 只承载页签）。等页面加载完再补发
+      // 一次 switch-tab；即使 did-finish-load 早于 React 订阅，preload 顶层
+      // 缓冲也会在 onSwitchTab 订阅时补投。
+      const target = this.statusWindow;
+      target.webContents.once('did-finish-load', () => {
+        if (!target.isDestroyed()) sendTabWhenReady(target, deepLink);
+      });
+    }
     // UIAUD-B1-P1-1：崩溃恢复——status/config/history/apps 四页共享本窗口，
     // 重载入口页后由渲染层 localStorage 恢复上次停留的 Tab。
     installRendererCrashRecovery(this.statusWindow, 'status', initialTab);
@@ -535,7 +556,10 @@ export class WindowManager {
 
   openConfig(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
-    if (isNew) this.pendingInitialTab = 'config';
+    if (isNew) {
+      this.pendingInitialTab = 'config';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
@@ -543,12 +567,16 @@ export class WindowManager {
   }
 
   /** T1：无载荷时保持旧行为（纯字符串 'history'）；任务通知点击时带白名单
-   *  深链对象，App 收到后转 DOM CustomEvent，HistoryPage 落具体执行。 */
+   *  深链对象，App 收到后转 DOM CustomEvent，HistoryPage 落具体执行。
+   *  R23：新窗把深链对象暂存 pendingDeepLink（hash 带不了对象），已有窗仍立即发。 */
   openHistory(deepLink?: unknown): void {
     const normalized = deepLink ? normalizeHistoryNotificationLink(deepLink) : null;
     const payload: unknown = normalized ?? 'history';
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
-    if (isNew) this.pendingInitialTab = 'history';
+    if (isNew) {
+      this.pendingInitialTab = 'history';
+      this.pendingDeepLink = normalized;
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
@@ -558,7 +586,10 @@ export class WindowManager {
   /** V4-4：托盘菜单补齐第四 Tab（与 openConfig/openHistory 同形态）。 */
   openApps(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
-    if (isNew) this.pendingInitialTab = 'apps';
+    if (isNew) {
+      this.pendingInitialTab = 'apps';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;

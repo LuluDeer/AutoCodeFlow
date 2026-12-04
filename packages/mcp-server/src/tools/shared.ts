@@ -462,11 +462,13 @@ export function textWithin(max: number, message?: string) {
 // ---------------------------------------------------------------------------
 // R115：**字节**口径的上限（与 R111 的「码点」口径区分开）
 //
-// 后端有两处约束是按 **UTF-8 字节**算的，不是字符数：
+// 后端有三处约束是按 **UTF-8 字节**算的，不是字符数：
 //   · `DEPLOYMENT_ENV_MAX_KEYS=50` / `DEPLOYMENT_ENV_VALUE_MAX_BYTES=4096`
 //     （app-deployment.dto.ts:24-25；键**和**值各算字节，见 :39-40）；
 //   · `TASK_PARAMS_MAX_BYTES=65_536`（task/params-size.util.ts:15，
-//     用 `Buffer.byteLength(JSON.stringify(params))` 算，见 :21-27）。
+//     用 `Buffer.byteLength(JSON.stringify(params))` 算，见 :21-27）；
+//   · `APPLICATION_MANIFEST_MAX_BYTES=65_536`（application.dto.ts:26，
+//     `ApplicationManifestSizeConstraint` 对 JSON 序列化体积封顶）。
 //
 // 所以这里**不能**用 `z.string().max(...)` 或 `JSON.stringify(x).length`：
 // 前者数码元、后者数 UTF-16 单元，中文/emoji 场景下都与字节数差一截 ——
@@ -479,6 +481,9 @@ export const DEPLOYMENT_ENV_VALUE_MAX_BYTES = 4096;
 
 /** 任务 params 的序列化体积上限（逐字对齐 task/params-size.util.ts:15）。 */
 export const TASK_PARAMS_MAX_BYTES = 65_536;
+
+/** 应用 manifest 的序列化体积上限（逐字对齐 application.dto.ts:26）。 */
+export const APPLICATION_MANIFEST_MAX_BYTES = 65_536;
 
 /** `str` 的 UTF-8 字节数（与后端 `Buffer.byteLength(s, "utf8")` 同口径）。 */
 export function utf8ByteLength(value: string): number {
@@ -513,6 +518,21 @@ export function deploymentEnvWithinLimits() {
       message:
         `env must have at most ${DEPLOYMENT_ENV_MAX_KEYS} keys, and every key/value ` +
         `string must be at most ${DEPLOYMENT_ENV_VALUE_MAX_BYTES} UTF-8 bytes`,
+    },
+  );
+}
+
+/** 应用 manifest：JSON 序列化后 UTF-8 字节 ≤65536（不可序列化按超限处理）。 */
+export function applicationManifestWithinLimits() {
+  return z.record(z.string(), z.unknown()).refine(
+    (manifest) => {
+      const bytes = jsonByteLength(manifest);
+      return bytes !== null && bytes <= APPLICATION_MANIFEST_MAX_BYTES;
+    },
+    {
+      message:
+        `manifest must serialize to at most ${APPLICATION_MANIFEST_MAX_BYTES} UTF-8 bytes ` +
+        `(and must be JSON-serializable)`,
     },
   );
 }

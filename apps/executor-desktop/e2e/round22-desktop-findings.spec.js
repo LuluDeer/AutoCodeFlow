@@ -78,7 +78,40 @@ async function clickTrayItem(app, label) {
 }
 
 test.describe('Round 22 桌面端真机缺陷', () => {
-  test('① 关窗进托盘后重开：窗口必须加载完成，托盘查看状态必须落到状态页', async () => {
+  test('① sendSync 白屏回归：关窗后重开必须加载完成并落到状态页（不需要托盘）', async () => {
+    // R22 原用例把「白屏回归」和「托盘重开」绑在一条里：无托盘宿主的 CI 上
+    // test.skip 会连白屏断言一起跳过，而这个回归与托盘无关。拆开后本用例
+    // 只用主进程入口重开窗口（openStatusTab 与托盘「查看状态」同一实现），
+    // 任何环境都执行。
+    const userData = tmpDir('acf-r22-sendsync-');
+    const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
+    try {
+      const status = await completeWizard(app);
+      await status.locator('#history-tab').click();
+      await expect(status.locator('#history-panel')).toBeVisible();
+
+      // 关窗进托盘（App 常驻）→ 从主进程入口重开，不经托盘。
+      await status.evaluate(() => window.electronAPI.closeWindow());
+      await expect.poll(() => app.windows().length, { timeout: 10000 }).toBe(0);
+      const reopenedP = app.waitForEvent('window', { timeout: 8000 });
+      await app.evaluate((_electron, entry) => {
+        const main = process.mainModule ? process.mainModule.require(entry) : require(entry);
+        main.windowManager.openStatusTab();
+      }, APP_ENTRY);
+      const reopened = await reopenedP;
+      // 修复前：preload sendSync 永久挂起，webContents 长时间 loading/URL 为空
+      // （实测 30s+ 才可能被浏览器兜底解开）；8s 是正常本地文件加载的宽裕上限。
+      await reopened.waitForLoadState('domcontentloaded', { timeout: 8000 });
+      await expect(reopened.locator('.app')).toHaveCount(1, { timeout: 8000 });
+      await expect(reopened.locator('.tab.active')).toHaveText('状态监控');
+      expect(await reopened.evaluate(() => document.getElementById('status-panel').hidden)).toBe(false);
+    } finally {
+      try { await app.close(); } catch { /* already closed */ }
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
+
+  test('①b 托盘重开：有托盘宿主时查看状态 / 关窗后重开都落到状态页', async () => {
     const userData = tmpDir('acf-r22-tray-');
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
@@ -88,7 +121,7 @@ test.describe('Round 22 桌面端真机缺陷', () => {
       await expect(status.locator('#history-panel')).toBeVisible();
 
       const trayOk = await captureTrayMenu(app, status);
-      if (!trayOk) test.skip(true, '当前无头环境无托盘宿主（Tray 未创建），托盘硬断言在 Windows/有托盘环境执行');
+      test.skip(!trayOk, '当前无头环境无托盘宿主（Tray 未创建），托盘硬断言在 Windows/有托盘环境执行');
       await clickTrayItem(app, '查看状态...');
       await expect(status.locator('.tab.active')).toHaveText('状态监控');
 
@@ -98,8 +131,6 @@ test.describe('Round 22 桌面端真机缺陷', () => {
       const reopenedP = app.waitForEvent('window', { timeout: 8000 });
       await clickTrayItem(app, '查看状态...');
       const reopened = await reopenedP;
-      // 修复前：preload sendSync 永久挂起，webContents 长时间 loading/URL 为空
-      // （实测 30s+ 才可能被浏览器兜底解开）；8s 是正常本地文件加载的宽裕上限。
       await reopened.waitForLoadState('domcontentloaded', { timeout: 8000 });
       await expect(reopened.locator('.app')).toHaveCount(1, { timeout: 8000 });
       await expect(reopened.locator('.tab.active')).toHaveText('状态监控');

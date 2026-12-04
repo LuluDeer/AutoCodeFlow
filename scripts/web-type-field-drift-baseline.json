@@ -460,12 +460,6 @@
       "review_by": "2026-12-15"
     },
     {
-      "key": "apps/admin-web/src/api/inbox.ts\tPendingDeploymentsResponse",
-      "reason": "待处置（未配对）：PendingDeploymentsResponse 是前端把 PaginatedAppDeploymentsDto 归一化为 {data,total} 的自有信封，非后端原始 DTO。",
-      "owner": "arch-core",
-      "review_by": "2026-12-15"
-    },
-    {
       "key": "apps/admin-web/src/api/inbox.ts\tQueueStallSnapshot",
       "reason": "待处置（未配对）：QueueStallSnapshot 是队列停摆观测快照；后端 inspect-queue-stall 200 响应 content 无 schema，前端自行建模。",
       "owner": "arch-core",
@@ -764,6 +758,42 @@
       "reason": "R4（2026-12-02）backlog 低频探测的前端视图/回调类型，后端无同名 schema。",
       "owner": "lead",
       "review_by": "2027-01-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tItemsKey",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tParseContext",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tPageEnvelope",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tCursorEnvelope",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tCollectionEnvelope",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/pagination.ts\tPageParseOptions",
+      "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

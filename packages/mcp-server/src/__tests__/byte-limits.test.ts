@@ -24,6 +24,7 @@ import {
   jsonByteLength,
   utf8ByteLength,
 } from '../tools.js';
+import { APPLICATION_MANIFEST_MAX_BYTES } from '../tools/shared.js';
 
 type AnySchema = Record<string, z.ZodTypeAny>;
 
@@ -48,10 +49,15 @@ beforeEach(() => {
   registerDeploymentTools(fakeServer as never, call as never);
 });
 
+function parseField(tool: string, fieldName: string, value: unknown): boolean {
+  const schema = schemas.get(tool)!;
+  const field = schema[fieldName] as z.ZodTypeAny | undefined;
+  if (!field) throw new Error(`${tool} 上找不到 ${fieldName} 字段`);
+  return field.safeParse(value).success;
+}
+
 function parseOk(tool: string, value: unknown): boolean {
   const schema = schemas.get(tool)!;
-  const shape = schemas.get(tool)!;
-  void shape;
   const field = Object.entries(schema).find(([k]) => k === 'env' || k === 'params' || k === 'overrides');
   if (!field) throw new Error(`${tool} 上找不到 env/params/overrides 字段`);
   const result = (field[1] as z.ZodTypeAny).safeParse(value);
@@ -85,6 +91,23 @@ describe('R115 环境变量 env 的字节口径', () => {
   it('deploy_application 的 env 同样受约束', () => {
     const big = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`K${i}`, 'v']));
     expect(parseOk('deploy_application', big)).toBe(false);
+  });
+});
+
+describe('R23 应用 manifest 的序列化字节口径', () => {
+  it('常量与后端一致（65536 字节）', () => {
+    expect(APPLICATION_MANIFEST_MAX_BYTES).toBe(65_536);
+  });
+
+  it('create_application / update_application 的 manifest 恰好 65536 通过、65537 被拒', () => {
+    const at = { blob: 'a'.repeat(APPLICATION_MANIFEST_MAX_BYTES - jsonByteLength({ blob: '' })!) };
+    expect(jsonByteLength(at)).toBe(APPLICATION_MANIFEST_MAX_BYTES);
+    expect(parseField('create_application', 'manifest', at)).toBe(true);
+    expect(parseField('update_application', 'manifest', at)).toBe(true);
+    const over = { blob: at.blob + 'a' };
+    expect(jsonByteLength(over)).toBe(APPLICATION_MANIFEST_MAX_BYTES + 1);
+    expect(parseField('create_application', 'manifest', over)).toBe(false);
+    expect(parseField('update_application', 'manifest', over)).toBe(false);
   });
 });
 

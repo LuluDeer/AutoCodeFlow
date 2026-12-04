@@ -17,14 +17,21 @@
 // `ADMIN only.` 前缀，`check-mcp-tool-surface`（= 同一个 probe 的 npm 别名）判的是
 // 工具数与 annotations。三者的交集之外，正是这两个真错待的地方。
 //
-// ## 判据（本文件实现 ①~⑤）
+// ## 判据（本文件实现 ①~⑧）
 //
 //   ① **存在性**：schema 有 → DTO 有（不许幽灵参数）；DTO 必填 → schema 有。
 //   ② **数值上限一致**：schema 的上限必须**逐字等于** DTO 的上限。
 //   ③ **数值下限一致**（R22）：`@Min` ↔ 数值参数 `.min`。
 //   ④ **枚举集合完全相等**（R22）：`@IsIn` / `@IsEnum` / TS enum ↔ `z.enum`。
 //   ⑤ **正则**（R22）：双方都有正则时 pattern+flags 逐字相等（只做交集，不强制存在性）。
-//   ⑥ **计数口径**：`textWithin` 数**码点**，后端 `@MaxLength` 走 validator.js
+//   ⑥ **UTF-8 字节上限**（R23）：`@Validate(Buffer.byteLength 约束)` ↔
+//      `taskParamsWithinLimits()` / `applicationManifestWithinLimits()` /
+//      `deploymentEnvWithinLimits()`，逐项比数值。
+//   ⑦ **嵌套 DTO 一级属性上限**（R23）：`MaintenanceWindowDto[]` 等嵌套 class 的
+//      `@MaxLength/@Max/@ArrayMaxSize` ↔ `z.array(z.object(...))/z.array(CONST)` 元素属性。
+//   ⑧ **query 参数存在性**（R23）：schema query 参数 ⊆ DTO 属性 ∪ controller 的
+//      具名 `@Query("x")` ∪ 显式 pathParams；`dto:null` 的工具也必须能解析出名称集合。
+//   ⑨ **计数口径**：`textWithin` 数**码点**，后端 `@MaxLength` 走 validator.js
 //      `isLength`（同样减掉代理对 ⇒ 也是码点）。见 `COUNT_UNIT` 与守卫里的
 //      `assertCountUnit`。两个数字因此可以**直接比大小**，不需要换算。
 //
@@ -417,6 +424,117 @@ export function resolveRegexConst(sources, name) {
 }
 
 /**
+ * R23/task-94：MCP schema 上的 UTF-8 字节上限 helpers。
+ *
+ * 映射保持**显式**：helper 的语义（jsonb 序列化体积 / env 键数+键值字节）无法从
+ * 调用点推断；但 helper 的实现会被回读核对（必须仍然出现字节调用），所以
+ * 「helper 名还在、实现被换成 `.length`」会判红，而不是假绿。
+ */
+const SCHEMA_BYTE_HELPERS = {
+  taskParamsWithinLimits: {
+    kind: "jsonBytes",
+    constant: "TASK_PARAMS_MAX_BYTES",
+  },
+  applicationManifestWithinLimits: {
+    kind: "jsonBytes",
+    constant: "APPLICATION_MANIFEST_MAX_BYTES",
+  },
+  deploymentEnvWithinLimits: {
+    kind: "envBytes",
+    maxKeys: "DEPLOYMENT_ENV_MAX_KEYS",
+    maxValueBytes: "DEPLOYMENT_ENV_VALUE_MAX_BYTES",
+    maxKeyBytes: "DEPLOYMENT_ENV_VALUE_MAX_BYTES",
+  },
+};
+
+function findFunctionBody(sources, name) {
+  const re = new RegExp(`(?:export\\s+)?function\\s+${name}\\s*\\(`);
+  for (const src of sources ?? []) {
+    const text = stripComments(String(src ?? ""));
+    const m = re.exec(text);
+    if (!m) continue;
+    const brace = text.indexOf("{", m.index + m[0].length);
+    if (brace < 0) continue;
+    const end = findBalanced(text, brace);
+    if (end > brace) return text.slice(brace + 1, end);
+  }
+  return null;
+}
+
+/** helper 的实现里必须仍有字节口径调用（防止 helper 被改成字符长度后仍被信任）。 */
+function helperHasByteCheck(sources, name) {
+  const body = findFunctionBody(sources, name);
+  if (body === null) return false;
+  return /Buffer\s*\.\s*byteLength|jsonByteLength\s*\(|utf8ByteLength\s*\(/.test(body);
+}
+
+/**
+ * 抽一个 MCP 参数片段上的字节上限。
+ *
+ * @returns {{kind: "jsonBytes"|"envBytes", values: object, expr: string}|{unsupported: string, expr: string}|null}
+ */
+export function extractSchemaByteBound(propText, sources) {
+  const text = String(propText ?? "");
+  for (const [helper, spec] of Object.entries(SCHEMA_BYTE_HELPERS)) {
+    if (!new RegExp(`\\b${helper}\\s*\\(`).test(text)) continue;
+    if (!helperHasByteCheck(sources, helper)) {
+      return { unsupported: `${helper}() 的实现里找不到字节口径调用`, expr: `${helper}()` };
+    }
+    const resolved = resolveDtoByteConstraint(spec, sources);
+    return resolved ? { ...resolved, expr: `${helper}()` } : { unsupported: `${helper}() 的常量解析不到`, expr: `${helper}()` };
+  }
+  // 内联 Buffer.byteLength / jsonByteLength 无法安全还原语义：明确判红，不许当没有。
+  if (/Buffer\s*\.\s*byteLength|jsonByteLength\s*\(|utf8ByteLength\s*\(/.test(text)) {
+    return { unsupported: "内联字节检查无法解析", expr: text.trim().slice(0, 80) };
+  }
+  return null;
+}
+
+/** 解析 `const NAME = z.object({ ... })`（兼容 `.strict()` 等后缀）。 */
+export function resolveZodObjectConst(sources, name) {
+  const ident = String(name ?? "").trim();
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident)) return null;
+  const re = new RegExp(
+    `(?:export\\s+)?const\\s+${ident.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*z\\s*\\.\\s*object\\s*\\(\\s*\\{`,
+  );
+  for (const src of sources ?? []) {
+    const text = stripComments(String(src ?? ""));
+    const m = re.exec(text);
+    if (!m) continue;
+    const brace = text.indexOf("{", m.index + m[0].length - 1);
+    const end = findBalanced(text, brace);
+    if (end > brace) return text.slice(brace, end + 1);
+  }
+  return null;
+}
+
+/**
+ * 从嵌套 schema 参数里解析出**一级对象属性**：
+ *   · `z.array(MAINTENANCE_WINDOW_ITEM)` → 解析 shared.ts 的 `const ... = z.object({...})`
+ *   · `z.array(z.object({...}))` / `z.object({...})` → 直接切对象字面量
+ *
+ * 只做一层；嵌套 DTO 的嵌套 DTO 不在本轮判据内（见守卫头注的残余风险）。
+ *
+ * @returns {{props: Array<{name: string, text: string}>, expr: string}|null}
+ */
+export function extractNestedSchemaProps(propText, sources) {
+  const text = String(propText ?? "");
+  const arrayRef = /z\s*\.\s*array\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/.exec(text);
+  if (arrayRef) {
+    const objectText = resolveZodObjectConst(sources, arrayRef[1]);
+    if (!objectText) return null;
+    return { props: parseSchemaProps(objectText), expr: arrayRef[0].replace(/\s+/g, "") };
+  }
+  const objectAt = /z\s*\.\s*object\s*\(\s*\{/.exec(text);
+  if (objectAt) {
+    const brace = text.indexOf("{", objectAt.index + objectAt[0].length - 1);
+    const end = findBalanced(text, brace);
+    if (end > brace) return { props: parseSchemaProps(text.slice(brace, end + 1)), expr: "z.object({...})" };
+  }
+  return null;
+}
+
+/**
  * 抽一个 MCP 参数片段上的 `.regex(/.../)`（数组元素里的 `.regex` 也算——`@Matches(..., {each:true})`
  * 对应的正是元素级正则）。
  */
@@ -447,6 +565,100 @@ const DTO_BOUND_DECORATORS = {
   Max: "maximum",
   ArrayMaxSize: "maxItems",
 };
+
+/**
+ * R23/task-94：**UTF-8 字节**上限的约束名登记表。
+ *
+ * 为什么是「显式登记」而不是通用解析 `@Validate(...)`：字节判定写在任意
+ * `ValidatorConstraint` 的 `validate()` 里，可能是 `Buffer.byteLength(JSON.stringify(v))`
+ * （jsonb 载荷体积），也可能是「键数 + 每个键/值各算字节」（env），还可能夹带
+ * 无法从 AST 恢复的语义。这里只收**已经人工确认**的三个实现，并在
+ * `findByteConstraintNames()` 里扫源码：某个 `@Validate` 指向的约束类含
+ * `Buffer.byteLength` 却不在本表 ⇒ 守卫判红（`BYTE_CONSTRAINT_UNSUPPORTED`），
+ * 新加字节约束必须显式登记，不能静默漏过。值本身仍从源码常量解析，不写死数字。
+ */
+export const DTO_BYTE_CONSTRAINTS = {
+  TaskParamsMaxBytes: {
+    kind: "jsonBytes",
+    constant: "TASK_PARAMS_MAX_BYTES",
+  },
+  TaskParamsMaxBytesConstraint: {
+    kind: "jsonBytes",
+    constant: "TASK_PARAMS_MAX_BYTES",
+  },
+  ApplicationManifestSizeConstraint: {
+    kind: "jsonBytes",
+    constant: "APPLICATION_MANIFEST_MAX_BYTES",
+  },
+  DeploymentEnvSizeConstraint: {
+    kind: "envBytes",
+    maxKeys: "DEPLOYMENT_ENV_MAX_KEYS",
+    maxValueBytes: "DEPLOYMENT_ENV_VALUE_MAX_BYTES",
+    maxKeyBytes: "DEPLOYMENT_ENV_VALUE_MAX_BYTES",
+  },
+};
+
+/** 把 DTO 属性上的装饰器识别成字节约束（只认登记表内的名字）。 */
+export function pickDtoByteConstraint(decorators) {
+  for (const d of decorators ?? []) {
+    let target = null;
+    if (d.name === "Validate") {
+      const m = /^([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(String(d.args ?? "").trim());
+      target = m ? m[1] : null;
+    } else {
+      target = d.name;
+    }
+    if (!target) continue;
+    const spec = DTO_BYTE_CONSTRAINTS[target];
+    if (spec) {
+      return { ...spec, decorator: target, expr: `@${d.name}(${String(d.args ?? "")})` };
+    }
+  }
+  return null;
+}
+
+/**
+ * 扫 admin-api 源码里所有含 `Buffer.byteLength` 的 `class` 名。
+ *
+ * 只用于**发现未登记的字节约束**：`@Validate(FooConstraint)` 若 Foo 的实现里出现
+ * 字节调用、又不在 {@link DTO_BYTE_CONSTRAINTS}，守卫判结构红，而不是当成
+ * 「没有字节上限」静默跳过。`TaskParamsMaxBytes()` 这种**函数形态**的装饰器
+ * 不在类扫描面里，由登记表直接覆盖（它是本仓唯一的函数形态，且登记表回读
+ * 装饰器名本身）。
+ */
+export function findByteConstraintNames(sources) {
+  const out = new Set();
+  for (const src of sources ?? []) {
+    const text = stripComments(String(src ?? ""));
+    const re = /\bclass\s+([A-Za-z0-9_$]+)[^{]*\{/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const brace = text.indexOf("{", m.index + m[0].length - 1);
+      const end = findBalanced(text, brace);
+      if (end <= brace) continue;
+      const body = text.slice(brace + 1, end);
+      if (/Buffer\s*\.\s*byteLength|byteLength\s*\(/.test(body)) out.add(m[1]);
+    }
+  }
+  return out;
+}
+
+/** 字节约束的数值解析：常量名 → 数字，解析不到返回 null。 */
+export function resolveDtoByteConstraint(spec, sources) {
+  if (!spec) return null;
+  if (spec.kind === "jsonBytes") {
+    const value = resolveNumericConst(sources, spec.constant);
+    return value === null ? null : { kind: spec.kind, values: { maxBytes: value } };
+  }
+  if (spec.kind === "envBytes") {
+    const maxKeys = resolveNumericConst(sources, spec.maxKeys);
+    const maxValueBytes = resolveNumericConst(sources, spec.maxValueBytes);
+    const maxKeyBytes = resolveNumericConst(sources, spec.maxKeyBytes);
+    if (maxKeys === null || maxValueBytes === null || maxKeyBytes === null) return null;
+    return { kind: spec.kind, values: { maxKeys, maxKeyBytes, maxValueBytes } };
+  }
+  return null;
+}
 
 /**
  * 抽一个 DTO 类（**不要求 `export`** —— `HumanReplyDto` 就内联在
@@ -512,6 +724,15 @@ export function parseDtoClass(rawText, className) {
         min: pickDtoMin(decorators),
         enumSpec: pickDtoEnum(decorators, type),
         regexSpec: pickDtoRegex(decorators),
+        byteSpec: pickDtoByteConstraint(decorators),
+        // 仅用于发现「含 Buffer.byteLength 但未登记」的 @Validate 约束。
+        decoratorTargets: decorators
+          .map((d) =>
+            d.name === "Validate"
+              ? /^([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(String(d.args ?? "").trim())?.[1] ?? null
+              : d.name,
+          )
+          .filter(Boolean),
       });
     }
     decorators = [];
@@ -829,12 +1050,21 @@ export function parseControllerMethods(rawText) {
     if (end < 0) continue;
     const params = text.slice(j + 1, end);
     const bodyM = /@Body\(\)\s*[A-Za-z0-9_$]+\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
+    // R23/task-94：query 面的**名称集合**来自方法签名本身（不是 @ApiQuery 文档装饰器，
+    // 那是 Swagger 元数据，删掉不影响运行期接收）。`@Query("x")` 与 `@Query() dto: Dto`
+    // 两种形态都要认；`@Param("x")` 用于把路径参数从 ghost 判据里排除。
+    const queryParams = [...params.matchAll(/@Query\(\s*["'`]([^"'`]+)["'`]\s*\)/g)].map((x) => x[1]);
+    const queryDtoM = /@Query\(\)\s*[A-Za-z0-9_$]+\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
+    const paramNames = [...params.matchAll(/@Param\(\s*["'`]([^"'`]+)["'`]/g)].map((x) => x[1]);
     out.push({
       verb: m[1].toUpperCase(),
       path: `/${prefix}${m[2] ? `/${m[2]}` : ""}`,
       method: nameM[1],
       bodyDto: bodyM ? bodyM[1] : null,
       hasBody: params.includes("@Body()"),
+      queryParams: [...new Set(queryParams)],
+      queryDto: queryDtoM ? queryDtoM[1] : null,
+      paramNames: [...new Set(paramNames)],
       line: text.slice(0, m.index).split("\n").length,
     });
   }
@@ -871,6 +1101,9 @@ const BOUND_LABEL = {
 export function reconcile(input) {
   const { tools, map, readFile, controllerMethods, lookupDto, constSources = [] } = input;
   const enums = input.enums ?? parseEnumDeclarations(constSources);
+  const byteConstraintNames = input.byteConstraintNames ?? new Set();
+  const mcpSources = input.mcpSources ?? [];
+  const dtoSources = input.dtoSources ?? constSources;
   const findings = [];
   const add = (code, tool, detail) => findings.push({ code, tool, detail });
 
@@ -896,20 +1129,23 @@ export function reconcile(input) {
       add("SCHEMA_UNPARSEABLE", e.tool, `schema 既不是对象字面量也不是可解析的 const（看到的是 \`${tool.schemaRef}\`）—— 读不到参数面就查不出漂移，按结构错处理`);
       continue;
     }
-    const schemaSources = [tool.source, ...constSources];
+    // MCP 侧常量只从 MCP 自己的源码解析（shared.ts + 工具文件）。若混入 admin
+    // 源码，同名常量（TASK_PARAMS_MAX_BYTES 两边各有一份）会掩盖漂移。
+    const schemaSources = [tool.source, ...mcpSources];
     const params = parseSchemaProps(tool.schemaText).map((p) => ({
       ...p,
       bound: extractSchemaBound(p.text, schemaSources),
       min: extractSchemaMin(p.text, schemaSources),
       enumSpec: extractSchemaEnum(p.text, schemaSources),
       regexSpec: extractSchemaRegex(p.text, schemaSources),
+      byte: extractSchemaByteBound(p.text, schemaSources),
     }));
     if (e.kind === "local") {
       if (!e.why) add("MAP_KIND_INVALID", e.tool, `kind:"local" 必须写 why（说明为什么这个工具没有后端 DTO 约束）`);
       continue;
     }
     if (e.kind === "query") {
-      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums });
+      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source });
       continue;
     }
     if (e.kind === "passthrough") {
@@ -920,7 +1156,7 @@ export function reconcile(input) {
       add("MAP_KIND_INVALID", e.tool, `未知 kind:${JSON.stringify(e.kind)}（只认 body / noBody / query / local）`);
       continue;
     }
-    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums });
+    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source });
   }
   return findings;
 }
@@ -964,7 +1200,7 @@ function reconcilePassthrough({ e, add, readFile, controllerMethods, lookupDto }
 }
 
 /** `body` / `noBody`：先回读 controller 验证映射本身，再对参数面。 */
-function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums }) {
+function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "" }) {
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
@@ -1015,6 +1251,7 @@ function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto,
   }
   const dtoProps = new Map(dto.props.map((p) => [p.name, p]));
   const localConsts = [readFile(e.dtoFile) ?? "", ...constSources];
+  const dtoConsts = [readFile(e.dtoFile) ?? "", ...dtoSources];
 
   // ① 存在性：schema → DTO（幽灵参数）
   const bodyParams = params.filter(
@@ -1032,7 +1269,97 @@ function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto,
       add("DTO_REQUIRED_MISSING", e.tool, `${e.dto}.${dp.name} 是必填，但 schema 里没有这个参数 —— agent 永远填不了它，调用必 400`);
     }
   }
-  reconcileValueConstraints({ e, params: bodyParams, dtoProps, add, constSources: localConsts, enums, enforceDtoToSchema: true });
+  reconcileValueConstraints({
+    e,
+    params: bodyParams,
+    dtoProps,
+    add,
+    constSources: localConsts,
+    enums,
+    enforceDtoToSchema: true,
+    byteConstraintNames,
+    dtoSources: dtoConsts,
+  });
+  reconcileNestedDtoBounds({
+    e,
+    params: bodyParams,
+    dtoProps,
+    add,
+    lookupDto,
+    mcpSources: [toolSource, ...mcpSources].filter(Boolean),
+    dtoSources: dtoConsts,
+  });
+}
+
+/**
+ * R23/task-94：**嵌套 DTO 的一级属性上限**对账。
+ *
+ * 背景：顶层对账只看 `CreateTaskDto` 自己的属性，`maintenanceWindows` 里的
+ * `MaintenanceWindowDto.description`（@MaxLength(200)）在 schema 中对应
+ * `MAINTENANCE_WINDOW_ITEM.description`，此前是盲区。这里只递归**一层**：
+ *   · DTO 属性类型能解析成已知 class（`XDto[]` / `XDto`）；
+ *   · schema 属性是 `z.array(z.object({...}))` / `z.array(CONST)` / `z.object({...})`；
+ *   · 只比较嵌套 DTO 属性上的**上限**（`@MaxLength`/`@Max`/`@ArrayMaxSize`）。
+ *
+ * 嵌套 DTO 的枚举/正则/必填不在本轮范围（没有 MCP 侧对应时容易大规模误报）。
+ */
+function reconcileNestedDtoBounds({ e, params, dtoProps, add, lookupDto, mcpSources = [], dtoSources = [] }) {
+  for (const p of params) {
+    const dp = dtoProps.get(p.name);
+    if (!dp?.type) continue;
+    const base = String(dp.type).replace(/\s*\|\s*null/g, "").trim();
+    const nestedName = base.endsWith("[]") ? base.slice(0, -2).trim() : base;
+    if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(nestedName)) continue;
+    const nestedDto = lookupDto(nestedName);
+    if (!nestedDto) continue; // 类型是枚举/Record 等，不是嵌套 DTO
+    const boundedProps = nestedDto.props.filter((x) => x.bound);
+    if (boundedProps.length === 0) continue;
+    const nestedSchema = extractNestedSchemaProps(p.text, mcpSources);
+    if (!nestedSchema) {
+      add(
+        "NESTED_SCHEMA_UNRESOLVED",
+        e.tool,
+        `参数 ${p.name} 的类型是嵌套 DTO ${nestedName}（有 ${boundedProps.map((x) => x.name).join("/")} 的上限），但 schema 读不出嵌套对象属性 —— 读不到就不许当成「没约束」放过`,
+      );
+      continue;
+    }
+    const schemaProps = new Map(nestedSchema.props.map((x) => [x.name, x]));
+    for (const np of boundedProps) {
+      const sp = schemaProps.get(np.name);
+      if (!sp) {
+        add(
+          "NESTED_BOUND_MISSING_IN_SCHEMA",
+          e.tool,
+          `嵌套 DTO ${nestedName}.${np.name} 有 ${np.bound.expr}，而 schema 的 ${p.name} 元素里没有该属性 —— 超限值会在 MCP 侧放行、后端 400`,
+        );
+        continue;
+      }
+      if (np.bound.value === null) {
+        const resolved = resolveNumericConst(dtoSources, np.bound.arg ?? String(np.bound.expr).replace(/^@\w+\(|\)$/g, ""));
+        if (resolved === null) {
+          add("NESTED_BOUND_UNRESOLVED", e.tool, `嵌套 DTO ${nestedName}.${np.name} 的 ${np.bound.expr} 解析不到数值`);
+          continue;
+        }
+        np.bound.value = resolved;
+      }
+      const sb = extractSchemaBound(sp.text, mcpSources);
+      if (!sb || sb.value === null) {
+        add(
+          "NESTED_BOUND_MISSING_IN_SCHEMA",
+          e.tool,
+          `嵌套 DTO ${nestedName}.${np.name} 有 ${np.bound.expr}，而 schema 的 ${p.name}.${np.name} 没有可解析的上限`,
+        );
+        continue;
+      }
+      if (sb.keyword !== np.bound.keyword || sb.value !== np.bound.value) {
+        add(
+          "NESTED_BOUND_DRIFT",
+          e.tool,
+          `嵌套参数 ${p.name}.${np.name}：schema \`${sb.expr}\` = ${sb.value}，后端 ${nestedName}.${np.name} \`${np.bound.expr}\` = ${np.bound.value} —— 两边必须逐字相等`,
+        );
+      }
+    }
+  }
 }
 
 /**
@@ -1041,7 +1368,7 @@ function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto,
  * 方向性沿用 R21 的威胁模型：**DTO 有约束而 schema 没有 ⇒ 红**（MCP 放行、后端 400）；
  * schema 有而 DTO 没有不红（更严只会误拒，不会放过非法值）。两边都有但不等 ⇒ 红。
  */
-function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enums, enforceDtoToSchema }) {
+function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enums, enforceDtoToSchema, byteConstraintNames = new Set(), dtoSources = constSources }) {
   for (const p of params) {
     const dp = dtoProps.get(p.name);
     if (!dp) continue;
@@ -1065,6 +1392,37 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
         } else if (p.bound.keyword === dp.bound.keyword && p.bound.value !== dp.bound.value) {
           add("BOUND_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.bound.expr}\` = ${p.bound.value}，后端 ${e.dto}.${p.name} \`${dp.bound.expr}\` = ${dp.bound.value}（${BOUND_LABEL[p.bound.keyword]}）—— 两边必须逐字相等`);
         }
+      }
+    }
+    // ②c UTF-8 字节上限一致（R23/task-94）
+    const unknownByteConstraint = (dp.decoratorTargets ?? []).find((n) => byteConstraintNames.has(n));
+    if (unknownByteConstraint && !dp.byteSpec) {
+      add(
+        "BYTE_CONSTRAINT_UNSUPPORTED",
+        e.tool,
+        `${e.dto}.${p.name} 的 @Validate(${unknownByteConstraint}) 实现里有 Buffer.byteLength，但不在字节约束登记表里 —— 新字节约束必须显式登记，不能静默漏过`,
+      );
+    }
+    if (dp.byteSpec) {
+      const dtoByte = resolveDtoByteConstraint(dp.byteSpec, dtoSources);
+      if (!dtoByte) {
+        add("BYTE_BOUND_UNRESOLVED", e.tool, `${e.dto}.${p.name} 的 ${dp.byteSpec.expr} 常量解析不到 —— 解析不了就不许当成「没字节上限」放过`);
+      } else if (p.byte?.unsupported) {
+        add("BYTE_BOUND_UNRESOLVED", e.tool, `参数 ${p.name} 的字节上限无法解析（${p.byte.unsupported}）`);
+      } else if (!p.byte) {
+        if (enforceDtoToSchema) {
+          add(
+            "BYTE_BOUND_MISSING_IN_SCHEMA",
+            e.tool,
+            `后端 ${e.dto}.${p.name} 有 ${dp.byteSpec.expr}（UTF-8 字节上限 ${JSON.stringify(dtoByte.values)}），而 schema 没有字节口径约束 —— 超限载荷会在 MCP 侧放行、后端 400`,
+          );
+        }
+      } else if (p.byte.kind !== dtoByte.kind || JSON.stringify(p.byte.values) !== JSON.stringify(dtoByte.values)) {
+        add(
+          "BYTE_BOUND_DRIFT",
+          e.tool,
+          `参数 ${p.name}：schema \`${p.byte.expr}\` = ${JSON.stringify(p.byte.values)}，后端 ${e.dto}.${p.name} \`${dp.byteSpec.expr}\` = ${JSON.stringify(dtoByte.values)} —— UTF-8 字节口径必须逐项相等`,
+        );
       }
     }
     // ②b 数值下限一致（@Min ↔ .min，仅数值参数）
@@ -1143,27 +1501,96 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
 }
 
 /** `query`：参数走 query string，只对账约束（不判幽灵参数）。 */
-function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums }) {
-  if (!e.dto) {
-    if (!e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
-    return;
-  }
-  const dto = lookupDto(e.dto);
-  if (!dto) {
-    add("DTO_CLASS_MISSING", e.tool, `映射表登记的 query DTO class ${e.dto} 找不到（${e.dtoFile}）`);
-    return;
-  }
+function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "" }) {
+  if (!e.dto && !e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
     return;
   }
   const wanted = Array.isArray(e.method) ? e.method : [e.method];
+  const methods = controllerMethods(e.controller);
+  const hits = [];
   for (const m of wanted) {
-    if (!controllerMethods(e.controller).some((x) => x.method === m)) {
-      add("CONTROLLER_METHOD_MISSING", e.tool, `${e.controller} 里没有方法 ${m}() —— 映射表过期`);
+    const hit = methods.find((x) => x.method === m);
+    if (!hit) add("CONTROLLER_METHOD_MISSING", e.tool, `${e.controller} 里没有方法 ${m}() —— 映射表过期`);
+    else hits.push(hit);
+  }
+  if (hits.length === 0) return;
+
+  // R23/task-94：**从方法签名**取 query 名称集合。`@ApiQuery` 只是文档，不作为事实源。
+  const queryNames = [...new Set(hits.flatMap((h) => h.queryParams ?? []))];
+  const paramNames = [...new Set(hits.flatMap((h) => h.paramNames ?? []))];
+  const methodDtos = [...new Set(hits.map((h) => h.queryDto).filter(Boolean))];
+
+  if (!e.dto) {
+    if (methodDtos.length > 0) {
+      add(
+        "QUERY_DTO_UNMAPPED",
+        e.tool,
+        `${e.controller}#${wanted.join("/")} 的 @Query() 已绑定 DTO ${methodDtos.join("/")}，但映射表登记 dto:null —— 表过期，query 约束会整片漏判`,
+      );
+    }
+    if (queryNames.length === 0) {
+      add(
+        "QUERY_SURFACE_UNPARSEABLE",
+        e.tool,
+        `${e.controller}#${wanted.join("/")} 没有任何具名 @Query("x") 参数，而映射表登记 dto:null —— 读不到 query 名称集合，判据不能当成通过`,
+      );
+    }
+    const allowed = new Set([...(e.pathParams ?? []), ...paramNames, ...queryNames]);
+    for (const p of params) {
+      if (!allowed.has(p.name)) {
+        add(
+          "QUERY_GHOST_PARAM",
+          e.tool,
+          `参数 ${p.name} 是**幽灵 query 参数**：${e.controller}#${wanted.join("/")} 的签名里没有 @Query("${p.name}")（也没有对应的路径参数）—— NestJS 会忽略它`,
+        );
+      }
+    }
+    return;
+  }
+
+  const dto = lookupDto(e.dto);
+  if (!dto) {
+    add("DTO_CLASS_MISSING", e.tool, `映射表登记的 query DTO class ${e.dto} 找不到（${e.dtoFile}）`);
+    return;
+  }
+  if (e.dtoFile && dto.file !== e.dtoFile) {
+    add("DTO_FILE_MISMATCH", e.tool, `class ${e.dto} 实际在 ${dto.file}，映射表写的是 ${e.dtoFile}`);
+  }
+  for (const qd of methodDtos) {
+    if (qd !== e.dto) {
+      add("QUERY_DTO_MISMATCH", e.tool, `${e.controller}#${wanted.join("/")} 的 @Query() 类型是 ${qd}，映射表登记的是 ${e.dto}`);
     }
   }
+  if (queryNames.length === 0 && methodDtos.length === 0) {
+    add(
+      "QUERY_SURFACE_UNPARSEABLE",
+      e.tool,
+      `${e.controller}#${wanted.join("/")} 既没有 @Query("x") 也没有 @Query() DTO —— 读不到 query 面，判据不能当成通过`,
+    );
+  }
   const dtoProps = new Map(dto.props.map((p) => [p.name, p]));
-  reconcileValueConstraints({ e, params, dtoProps, add, constSources: [readFile(e.dtoFile) ?? "", ...constSources], enums, enforceDtoToSchema: true });
+  const allowed = new Set([...dtoProps.keys(), ...paramNames, ...queryNames, ...(e.pathParams ?? [])]);
+  for (const p of params) {
+    if (!allowed.has(p.name)) {
+      add(
+        "QUERY_GHOST_PARAM",
+        e.tool,
+        `参数 ${p.name} 不在 ${e.dto} 里，也不是 ${e.controller}#${wanted.join("/")} 的具名 @Query/@Param —— 后端会忽略它（白跑一趟）`,
+      );
+    }
+  }
+  reconcileValueConstraints({
+    e,
+    params,
+    dtoProps,
+    add,
+    constSources: [readFile(e.dtoFile) ?? "", ...constSources],
+    enums,
+    enforceDtoToSchema: true,
+    byteConstraintNames,
+    dtoSources: [readFile(e.dtoFile) ?? "", ...dtoSources],
+  });
 }

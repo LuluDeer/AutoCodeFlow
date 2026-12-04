@@ -800,13 +800,6 @@
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
-      "name": "PendingDeploymentsResponse",
-      "reason": "前端把 PaginatedAppDeploymentsDto 归一化为 {data,total} 自有信封，非后端原始 DTO。",
-      "owner": "arch-core",
-      "review_by": "2026-12-15"
-    },
-    {
-      "file": "apps/admin-web/src/api/inbox.ts",
       "name": "QueueStallSnapshot",
       "reason": "队列停摆观测快照；后端 inspect-queue-stall 200 响应 content 无 schema，前端自行建模。",
       "owner": "arch-core",
@@ -958,6 +951,48 @@
       "reason": "R4 探测函数入参（read/currentCount/isHidden/onCountChanged），纯前端回调契约。",
       "owner": "lead",
       "review_by": "2027-01-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "ItemsKey",
+      "reason": "泛型约束：允许调用方声明 items 字段的键名（默认 items），纯编译期约束，无运行时/合同对应物",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "ParseContext",
+      "reason": "解析器入参上下文：模块名 + 可选 itemsKeys，用于错误信息定位；纯前端诊断结构",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "PageEnvelope",
+      "reason": "解析器的**返回**包络：items/total/page/pageSize/totalPages，其中 page/pageSize/totalPages 由前端归一（后端只给 items+total），故不是 DTO 的派生",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "CursorEnvelope",
+      "reason": "游标分页的返回包络：items + nextCursor 三态（缺失=OFFSET / string=下一页 / null=末页），三态语义是前端约定，后端 schema 只描述 string|null",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "CollectionEnvelope",
+      "reason": "降级读面包络：total 允许 null（部分端点不返回总数），是前端对「未知总数」的建模，非 DTO 字段",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/pagination.ts",
+      "name": "PageParseOptions",
+      "reason": "解析器选项：itemsKeys 覆盖（例如 inbox 用 data 而非 items），纯调用约定",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

@@ -28,6 +28,7 @@ import {
   JSON_CONTENT,
   JSON_ERROR,
   UUID_PATH_ID,
+  applicationManifestWithinLimits,
   deploymentEnvWithinLimits,
   rejectRedactionSentinel,
   textWithin,
@@ -264,10 +265,11 @@ export function registerApplicationTools(
       gitRepo: textWithin(2048).optional().describe("Git repository URL"),
       gitBranch: textWithin(255).optional().describe("Git branch"),
       gitCommit: textWithin(128).optional().describe("Git commit SHA"),
-      manifest: z
-        .record(z.string(), z.unknown())
+      // R23/task-94：后端 CreateApplicationDto.manifest 有
+      // ApplicationManifestSizeConstraint（JSON 序列化 ≤65536 UTF-8 字节）。
+      manifest: applicationManifestWithinLimits()
         .optional()
-        .describe("Application manifest object"),
+        .describe("Application manifest object (max 65536 UTF-8 bytes when serialized)"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
       entrypoint: textWithin(2000).optional().describe("Entry point command"),
@@ -322,10 +324,11 @@ export function registerApplicationTools(
       gitRepo: textWithin(2048).optional().describe("Git repository URL"),
       gitBranch: textWithin(255).optional().describe("Git branch"),
       gitCommit: textWithin(128).optional().describe("Git commit SHA"),
-      manifest: z
-        .record(z.string(), z.unknown())
+      // R23/task-94：后端 CreateApplicationDto.manifest 有
+      // ApplicationManifestSizeConstraint（JSON 序列化 ≤65536 UTF-8 字节）。
+      manifest: applicationManifestWithinLimits()
         .optional()
-        .describe("Application manifest object"),
+        .describe("Application manifest object (max 65536 UTF-8 bytes when serialized)"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
       entrypoint: textWithin(2000).optional().describe("Entry point command"),
