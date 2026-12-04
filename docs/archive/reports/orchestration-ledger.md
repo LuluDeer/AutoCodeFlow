@@ -766,6 +766,16 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 41 — 2026-12-05（执行器包移动列表全选）
+
+- 输入：R40 移动卡片支持单卡勾选，但缺少桌面表头 checkbox 的对等「全选当前页」。
+- 结果（Round 41 收口，1 个代码提交 `9b47a499`）：
+  - 移动卡片顶部新增全选 checkbox（indeterminate/checked），选中当前页所有包；`execPkg.selectAll` 中英词条；批量删除条复用。
+- **验证**：executor-packages-error-state 10 passed；i18n 4112 静态键 / zh-en 5103；size 3090 文件；全量 admin-web **488 files / 3,814 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 42）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

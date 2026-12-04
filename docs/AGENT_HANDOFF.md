@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 21 轮 · 执行器包移动列表全选）
+
+**为什么是这一轮**：R20 的移动批量选择已有单卡 checkbox，但缺少桌面表头 checkbox 的对等物「全选当前页」；补上后批量场景不再逐个点选。
+
+**功能（`9b47a499`）**
+- `ExecutorPackagesMobileList` 在卡片列表顶部增加 `exec-pkg-mobile-select-all`：
+  - `indeterminate` 表示部分选中，`checked` 表示当前页全选；
+  - 勾选 → `selectedIds = 当前页 packages.map(id)`，取消 → `[]`；
+  - 旁边显示 `execPkg.selected` 数量；批量删除条沿用现有逻辑。
+- 新增 i18n 键 `execPkg.selectAll`（zh「全选当前页」/ en「Select all on this page」），`lint:i18n` exit 0（静态键 4112 / zh-en 5103）。
+
+**验证**
+- `executor-packages-error-state.test.tsx` **10 passed**（新增全选用例）。
+- 体量：`check-size-caps` 3090 文件 exit 0。
+- admin-web 全量 vitest：**488 files / 3,814 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证（>768 仍桌面表，符合现有断点）。
+- 本地 `develop` 领先 `origin/develop` **69 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 20 轮 · 执行器包移动批量选择）
 
 **为什么是这一轮**：上一轮把 `/executor-packages` 移动端卡片化后，桌面 Table 的 `rowSelection` / 批量删除在移动端没有对等入口——用户只能逐个删除，功能出现平台分叉。本轮补移动卡片 checkbox，复用现有批量删除条与二次确认。
