@@ -1,6 +1,8 @@
 # 执行总览（/dashboard）· 行为契约与测试钉子清单
 
 > 只读探查产出（未改任何源码）。用途：UI 全面重构时的「可删 / 必留 / 会连锁红」基线。
+> **口径提示（2026-12-04 补）**：本文写作时 i18n 还是 `src/locales/zh.ts` + `en.ts` 两个大文件，文中相关的文件路径、键数与「三处同改」说法均按当时布局。2026-12-01 的 F1 分包后，词条的事实源是 `src/locales/groups/<unit>.{zh,en}.ts`（33 组），`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态装载（`RouteI18nGate`）。现行结构见 [admin-web i18n 分包](../atlas/01-apps/admin-web/README.md#i18n-分包f12026-12-01-起)。本文其余部分属设计时点记录，读时以「当时的判断」为准。
+
 >
 > **探查手段**：`codegraph explore` / `node`（CLI 1.6.4，MCP 未在本会话暴露）；源码未由 CodeGraph 返回的部分才 Read；testid/i18n/CSS 用 grep；另跑相关测试作为「钉子当前是否仍有牙」的证据。
 >
@@ -46,7 +48,7 @@
 |---|---|---|---|
 | 刷新全部 | PageHeader `extra` 内 `<Button icon={<ReloadOutlined/>}>`，文案 `dashboard.refresh`（zh「刷新」），**无 testid**（ui04 用 `getByRole('button',{name:/刷新/})` 命中） | `refetchAll()`：summary / globalSummary / trend / executors / failures / schedMetrics / schedStats / recent 共 8 路 | 无导航 |
 | 时间范围切换 | 趋势面板 `Segmented`，选项 `dashboard.trend.7d`（7天）/`14d`/`30d`，默认 7 | `setTrendDays(Number(v))` → `useMetricsTrend(days, projectId)` 重取 + `buildTrendSeries` 重算 | 无导航 |
-| 项目范围切换 | **不在本页**：顶栏全局项目切换器（`MainLayout` → `useProjectFilter().setProjectId`），写 URL `?project=<uuid|default|all>`，`replace:true` | 本页只读 `useProjectFilter()`：`backendProjectId` 变 → #1/#3/#6/#9 带 `projectId`；#5/#7/#8/#10 不带；`isScoped` 只影响 §4 的 desc 文案与徽章 | 同路由 `?project=` |
+| 项目范围切换 | **不在本页**：顶栏全局项目切换器（`MainLayout` → `useProjectFilter().setProjectId`），写 URL `?project=<uuid\|default\|all>`，`replace:true` | 本页只读 `useProjectFilter()`：`backendProjectId` 变 → #1/#3/#6/#9 带 `projectId`；#5/#7/#8/#10 不带；`isScoped` 只影响 §4 的 desc 文案与徽章 | 同路由 `?project=` |
 | 去工作台发起 | 行动带 `<Button type="primary" data-testid="dashboard-workbench-cta">`（`dashboard.openWorkbench`） | `nav('/workbench')` | `/workbench` |
 | 去工作台（快捷入口） | 快捷区第 3 个 `Link` 按钮（同 key，**无 testid**） | `nav('/workbench')` | `/workbench` |
 | 全部失败（行动带卡） | `<Link data-testid="dashboard-attention-failed" to={failedHref}>`，含 `dashboard-attention-failed-window`＝`dashboard.window.last30d` | `executionsHref('failed,timeout', 30)` → `/executions?status=failed%2Ctimeout&from=…&to=…[&project=…]` | `/executions` |
@@ -174,7 +176,7 @@
 | `dashboard-failed-deeplink-multistatus.test.tsx`（347） | 失败 Top「全部失败」href 含 `status=failed,timeout`（:275-293）；「全部记录」**不带 status**（:294-306）；两者真点击导航（:307-330）；project 并存（:331-346） | **契约** |
 | `dashboard-trend-zerofill.test.tsx`（108） | `buildTrendSeries`：补零长度=days（:29-43）、`undefined`→空序列（:44-47）、空数组→全零+rate null（:48-53）、升序（:54-71）、14 天档（:72-80）、`timeout` 并入 failed（:81-90）、缺 `timeout` 不产 NaN（:91-97）、rate 规则（:98-107） | **契约**（数据层纯函数） |
 | `dashboard-color-tokens.ux01.test.ts`（152） | `heatColor`/`latencyColor`/`failureCountColor` 阈值与返回 token 字面（:66-98）；CSS `--color-warning` 双主题存在且 ≠`#22c55e`（:100-110）；5 个 dashboard 文件禁止 `color: 'var(--color-secondary)'`（:113-133）；`--chart-axis-text` 双档（:135-141） | **契约**（可访问性/语义色） |
-| `dashboard-heatbars-occupancy.test.tsx`（106） | 不得出现「运行 N」，须「已占 N」（:77-85）；`aria-label` 含「已占槽位」且匹配 `取件预留|预留`（:86-94）；夹带 `reservedSlots` 仍按 `runningTaskCount`（:95-105） | **契约**（语义诚实） |
+| `dashboard-heatbars-occupancy.test.tsx`（106） | 不得出现「运行 N」，须「已占 N」（:77-85）；`aria-label` 含「已占槽位」且匹配 `取件预留\|预留`（:86-94）；夹带 `reservedSlots` 仍按 `runningTaskCount`（:95-105） | **契约**（语义诚实） |
 | `dashboard-trend-tooltip.ux.test.tsx`（79） | `CHART_COLORS.tooltip(dark)` 三色与 `axisText` 同源（:37-51）；暗/亮面 formatter：`rate` 拼 `%`、计数拼 `dashboard.trend.tooltip.countUnit`（:52-70）；`readFailed` 显示占位不画线（:71-78） | 混合：tooltip 配色=结构；单位/读失败=契约 |
 | `dashboardLinks.test.ts`（48） | `summaryWindowParams` 与 30 天窗口一致（:13-20）；深链 = `status=failed,timeout`+`from/to`+`project`（:21-34）；无 `windowDays` 不带 `from/to`（:35-42）；`buildTasksHref` 带/不带 project（:43-48） | **契约** |
 | `trend-series.test.ts`（110） | `recentDateKeys` UTC 日键（:28-42）；`dailySuccessRate` 分母含 timeout、分母 0→null（:44-61）；`buildTrendSeries` 全部分支（:63-109） | **契约** |
@@ -199,7 +201,7 @@
 
 | 守卫 | 检测逻辑（精确） | 对本页的硬约束 |
 |---|---|---|
-| `eslint.config.js` `no-restricted-syntax`（:107-124） | 仅对 `src/pages/DashboardPage.tsx`、`page-kit.tsx`、`WorkbenchPage.tsx`、`workbench/*.tsx` 生效：`Literal[value=/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i]` → **error** | 页面内不得出现纯 hex 字面量；`components/dashboard/*` **不在覆盖内**（把硬编码色搬进子组件会绕过守卫——重构需自觉走 `theme.useToken()` / `SEMANTIC_COLORS`） |
+| `eslint.config.js` `no-restricted-syntax`（:107-124） | 仅对 `src/pages/DashboardPage.tsx`、`page-kit.tsx`、`WorkbenchPage.tsx`、`workbench/*.tsx` 生效：`Literal[value=/^#(?:[0-9a-f]{3}\|[0-9a-f]{6}\|[0-9a-f]{8})$/i]` → **error** | 页面内不得出现纯 hex 字面量；`components/dashboard/*` **不在覆盖内**（把硬编码色搬进子组件会绕过守卫——重构需自觉走 `theme.useToken()` / `SEMANTIC_COLORS`） |
 | `react-refresh/only-export-components` `allowExportNames`（:62-99） | 白名单含 `streamStatusBadge`、`buildTrendData`、`shouldShowEmptyGuide` 等 | 删除 `streamStatusBadge` 导出 → `design-audit-shard-a-stream`/`.ux` 直接红；新增非组件导出 → eslint warning |
 | `scripts/north-star-health.mjs` `checkDashboard`（:360-377） | 读 `DashboardPage.tsx`：必须匹配 `import NorthStarCard from '…/NorthStarCard'` 且含 `<NorthStarCard />`；读 `NorthStarCard.tsx` 必须有 `north-star-strict`/`north-star-proxy`/`warnings.map(`+`north-star-warning`；读 `north-star-card.test.tsx` 必须有「`getNorthStar` 第一参 undefined」反证锚点 | **当前已 FAIL**：页面把 `<NorthStarCard />` 移入 `DashboardCockpitSection.tsx:72`，脚本仍只读 `DashboardPage.tsx`（本会话实测：`FAIL: DashboardPage 未 import NorthStarCard; 未渲染 <NorthStarCard />`）。任何重构都要么改脚本读 `DashboardCockpitSection`，要么保持页面内直挂 |
 | `apps/admin-web/scripts/i18n-key-check.mjs`（`npm run lint:i18n` → `i18n-scan --check` + key-check） | 抽取 src 中 `t()` 键集，与 `locales/zh.ts` / `en.ts` 键集求差：`missingBoth`/`missingZh`/`missingEn` 任一非空即违规 | 新增/删除 key 必须**源码 + zh + en 三处同改** |
@@ -227,7 +229,7 @@
 | `.v4-northstar*` | 66-70 | 北极星紧凑横条（含 `max-height` 滚动） |
 | `.v4-quick` / `.v4-quick-guide` | 73-74 | 快捷入口横排 + 引导 CTA 行 |
 | `.v4-notices` | 77 | 降级/角色提示常驻位 |
-| `.v4-timeline*`（`-grid/-head/-row/-cell/-detail/-status(-success|failed|timeout|running|pending|waiting)/-state/-footer/-duration`） | 80-104 | 最近执行紧凑表格 |
+| `.v4-timeline*`（`-grid/-head/-row/-cell/-detail/-status(-success\|failed\|timeout\|running\|pending\|waiting)/-state/-footer/-duration`） | 80-104 | 最近执行紧凑表格 |
 | `tabular-nums` / `:focus-visible` / `prefers-reduced-motion` | 107-116 | 数字对齐、焦点环、动效降级 |
 
 ### 7.2 `styles/console-v4.css`（129 行，**dashboard 与 workbench 共用**）

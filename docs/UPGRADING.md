@@ -208,7 +208,7 @@ systemctl is-active autoflow-admin-api
 
 | 步骤 | 重跑行为 | 判据 |
 |---|---|---|
-| 建用户 `autocodeflow` | 幂等（已存在则跳过） | `install.sh:187-191`（`useradd -r ... || true`） |
+| 建用户 `autocodeflow` | 幂等（已存在则跳过） | `install.sh:187-191`（`useradd -r ... \|\| true`） |
 | 拉 artifact | `curl -fsSL -H "Authorization: Bearer ${EXECUTOR_SECRET}"` | `install.sh:206-209` —— **本来就是 Bearer 头**，所以 §6 的 `?token=` 收口对它零影响 |
 | 解包 | `tar -xzf ... -C "$INSTALL_DIR"`，**覆盖**同名文件 | `install.sh:240` —— 旧的 `dist/` 被新版覆盖，属预期 |
 | 写配置 | `cat > "${INSTALL_DIR}/.env"`，**整文件覆盖** | `install.sh:307` 起 —— ⚠️ 你在 `.env` 里手改过的行（并发数、WORK_DIR、额外 env）**会丢**。重跑前 `cp .env .env.bak` |

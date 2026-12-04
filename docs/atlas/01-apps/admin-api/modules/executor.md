@@ -158,7 +158,7 @@ task.executorId 非空 ──► pinning：只投该执行器（离线/满载即
 | 文件 | 行数 | 职责 |
 |---|---|---|
 | `executor-binding.guard.ts` | 445 | 设备-用户归属守卫（ADMIN 绕过、非属主统一 404） |
-| `executor-binding.service.ts` | 132 | executor_user_bindings 读写（source=login|direct） |
+| `executor-binding.service.ts` | 132 | executor_user_bindings 读写（source=login\|direct） |
 | `dispatch-decision-log.schema.ts` | 215 | 调度决策日志 schema（单一事实源） |
 | `dispatch-task-payload.util.ts` | 119 | 派发体 task 字段白名单（A4，防越界字段外泄） |
 | `dispatch-rejection.util.ts` | 142 | 派发响应的确定性拒绝判据（R3-ADMIN-WIRE · A3） |

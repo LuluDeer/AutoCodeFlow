@@ -68,7 +68,7 @@ POST http://<addr>/api/execute  ───────────▶  routes/exe
 | `EXECUTION_ID` / `TASK_ID` / `TASK_NAME` | 派发载荷 | 任务自身上下文 |
 | `AUTOFLOW_<PARAM>` | `params` 逐项 | 用户参数 |
 | `AUTOFLOW_CALLBACK_TOKEN` | `createExecutionCallbackToken()`，TTL = timeout+900s（不限时任务取 315_360_000s） | 每执行一次性回调令牌（N23，格式 `v1.<executionId>.<expiresAt>.<hmacHex>`） |
-| `AUTOFLOW_ADMIN_API_URL` | `adminApiUrlInternal || adminApiUrl` | SDK 回调路由 |
+| `AUTOFLOW_ADMIN_API_URL` | `adminApiUrlInternal \|\| adminApiUrl` | SDK 回调路由 |
 | `AUTOFLOW_EXECUTOR_ADDRESS` | 注册地址（N27） | 回调载荷必填 executorAddress |
 | `AUTOFLOW_ARTIFACTS_DIR` | `<workDir>/artifacts/`（FEAT-05） | 产物约定目录 |
 | `AUTOFLOW_TRACE_ID` | dispatch 的 traceparent（OBS-01） | 全链路追踪 |

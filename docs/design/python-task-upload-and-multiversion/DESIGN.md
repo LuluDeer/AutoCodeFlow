@@ -26,7 +26,7 @@
 | FR-03 解压路径穿越防护（executor-node 侧已有同类防护可复用） | executor-node `zip-guard.ts` 的 EOCD/CD 结构审查 + 部署解压前 `guardZipOrThrow` | `apps/executor-node/src/zip-guard.ts:202-330`、`apps/executor-node/src/routes/deploy.ts`（解压前调用） | 100%（python 侧需移植同强度防护，见 1.1.3） |
 | NFR-09 准备阶段纳入任务超时 | `_run_uv` 已对 `uv venv`（60s）/`uv pip install`（300s）设独立超时并纳入任务整体超时语义 | `apps/executor-python/routers/execute.py:295-297,1830-1854` | 100%（解释器下载复用同一 `_run_uv` 槽，仅增新超时常量） |
 | NFR-11 任务工作目录/venv 的 TTL 清扫 | `cleanup_work_dir` 已按 TTL 清扫 workdirs、`.git_cache`、`.venvs`，并跳过 live 执行目录 | `apps/executor-python/maintenance.py:154-212` | 100%（仅需按 NFR-15 豁免解释器层、新增体积红线，见 1.1.2） |
-| CON-01 执行器本体依赖基线不变（镜像 `python:3.12-slim` + `uv==0.8.17`） | Dockerfile 构建期验证 `uv --version | grep -Fx 'uv 0.8.17'` | `apps/executor-python/Dockerfile:2-36`、`apps/executor-python/requirements.txt` | 100% |
+| CON-01 执行器本体依赖基线不变（镜像 `python:3.12-slim` + `uv==0.8.17`） | Dockerfile 构建期验证 `uv --version \| grep -Fx 'uv 0.8.17'` | `apps/executor-python/Dockerfile:2-36`、`apps/executor-python/requirements.txt` | 100% |
 | dispatch 载荷无需改造（runtimeVersion 已透传执行器） | dispatch 发送 `{executionId, task, params}`，`task` 为完整实体（含 `runtimeVersion`），执行器按字典读取 | `apps/admin-api/src/modules/executor/executor.service.ts:1400,1436`（pull/push 两分支）；`apps/executor-python/routers/execute.py:52-54`（task 保持 dict） | 100% |
 | FR-16 同版本 venv 复用的性能目标（AC-16b） | `_derive_task_key(req)` → `.venvs/<task_id>` 已实现"同一任务复用同一 venv" | `apps/executor-python/routers/execute.py:688,2094` | 75%（需在键中追加版本维度，见 1.1.2） |
 | FR-09 调度过滤框架（group/tags/runtime + 亲和/反亲和 + loadScore） | 候选过滤链 + 原子占坑 + 评分，三处实现（selectLeastLoaded / dispatch / dispatchBroadcast） | `apps/admin-api/src/modules/executor/executor.service.ts:1086-1153,1242-1304,1529-1538` | 75%（需追加 interpreters 维度，见 1.1.2） |
@@ -36,7 +36,7 @@
 | 需求功能 | 存量功能 | 差异说明 | 扩展方向 |
 |---|---|---|---|
 | FR-06/07/10/15：`runtimeVersion` 从"仅元数据"升级为"执行决策输入"（D3） | `tasks.runtimeVersion` 已存在但**无任何执行器消费**（`task.entity.ts:106`；`run_task` 从不读取） | 差异：① 无格式/区间校验；② venv 创建不读该字段。 | ① DTO 边界加 `X.Y` 格式 + 支持区间校验（FR-06b）；② `ensure_venv` 增加显式 `--python` 参数（FR-15/AC-15a）；③ 声明校验不预检缓存（AC-06c）。 |
-| FR-07：venv 按任务声明解释器创建（含首次按需下载） | `uv venv --no-project <venv_dir>` 隐式取 PATH 默认解释器（`execute.py:1874`） | 差异：PATH 默认（3.12）≠ 任务声明版本时 venv 仍用 3.12（AC-15b 失败态）。 | `ensure_venv` 升级为 `uv venv --python <version|path> --no-project <venv_dir>`；下载语义走 `uv python install`（D8）。 |
+| FR-07：venv 按任务声明解释器创建（含首次按需下载） | `uv venv --no-project <venv_dir>` 隐式取 PATH 默认解释器（`execute.py:1874`） | 差异：PATH 默认（3.12）≠ 任务声明版本时 venv 仍用 3.12（AC-15b 失败态）。 | `ensure_venv` 升级为 `uv venv --python <version\|path> --no-project <venv_dir>`；下载语义走 `uv python install`（D8）。 |
 | FR-16：venv 目录键含版本签名（D6） | `.venvs/<task_id>`（`execute.py:2094`） | 差异：版本切换（3.7→3.9）会复用旧 venv 交叉污染（AC-16a 失败态）。 | 键改为 `task_id-<主.次版本>`；无版本任务沿用 `task_id`（存量语义逐字节不变）。 |
 | FR-09/AC-08a/AC-09a：调度按任务声明版本过滤候选执行器 | `capabilities.includes(task.runtime)`（`executor.service.ts:1291-1296,1113-1119,1529-1535`） | 差异：runtime 只校验"能力类型"，不校验"版本可获取性"。 | 在 runtime 过滤后追加 interpreter 过滤：`task.runtimeVersion` 为空→不拦截；非空→按 `executors.interpreters`（缓存已装）判可执行性（ASM-05）。 |
 | FR-13/14：执行器启动/心跳上报解释器清单（D5） | 注册 payload 仅 `capabilities:['python','shell']`（`main.py:_register_payload`）；心跳无 interpreters 字段（`scheduler.py:_send_heartbeat`） | 差异：无缓存池清单上报载体。 | ① 新增 `interpreters` 结构化数组（注册 + 心跳双通道，provider 模式复用）；② admin 侧 `register`/`heartbeat` 白名单采纳（对照 `deadLetterCount` 采纳模式）；③ 旧执行器无该字段按 `["3.12"]` 兼容（D5）。 |
@@ -455,7 +455,7 @@ def resolve_python_bin(version: str) -> Path | None: ...  # 池内前缀匹配�
 |---|---|---|---|
 | `runtimeVersion` | varchar, nullable | **语义化**（D3），仅 python 运行时消费 | 任务声明的 `X.Y` 版本；空 = 宿主默认（FR-10） |
 | `applicationId` | uuid, nullable（弱引用） | 复用（D7①），增加 `codeSource` 语境 | zip 应用引用；`application_zip` 时必填且运行时一致性校验（FR-19） |
-| `codeSource` | — | **新增** enum `git|glue|application_zip` nullable | 代码来源显式化（FR-18/AC-17b）；存量按字段推导回填 |
+| `codeSource` | — | **新增** enum `git\|glue\|application_zip` nullable | 代码来源显式化（FR-18/AC-17b）；存量按字段推导回填 |
 
 #### executors 表（新增列）
 

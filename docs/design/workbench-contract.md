@@ -1,6 +1,8 @@
 # 工作台（/workbench）行为契约与测试钉子清单
 
 > 用途：`apps/admin-web` UI 全面重构的"不许碰坏"清单。只读探查产出，未改动任何源码。
+> **口径提示（2026-12-04 补）**：本文写作时 i18n 还是 `src/locales/zh.ts` + `en.ts` 两个大文件，文中相关的文件路径、键数与「三处同改」说法均按当时布局。2026-12-01 的 F1 分包后，词条的事实源是 `src/locales/groups/<unit>.{zh,en}.ts`（33 组），`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态装载（`RouteI18nGate`）。现行结构见 [admin-web i18n 分包](../atlas/01-apps/admin-web/README.md#i18n-分包f12026-12-01-起)。本文其余部分属设计时点记录，读时以「当时的判断」为准。
+
 > 探查口径：CodeGraph 1.6.4（`codegraph explore/node`）+ 少量 grep（测试、json、css、locale）。
 > 生成时间：2026-11-30 19:30（Asia/Shanghai）。基线 commit `e822fbf7`，**工作区有大量未提交重构**（见 §1.3）。
 
@@ -96,7 +98,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 |---|---|---|
 | **SSE 直播** | `useWorkbenchLiveSession`（`hooks/workbench/useWorkbenchLiveSession.ts`） | SSE 事件名只认 `event/delta/synced/resync_required/error`；失败才落 REST 轮询 `POLL_INTERVAL_MS=2000`；`workbenchStreamQuery(lastSeq)` 回 `{fromSeq:lastSeq}`（**不是 lastSeq+1**）；会话切换靠 effect 卸载关流，"一页两流"结构上不可能 |
 | **锚点恢复** | `readSessionId()`（URL `?session=` 优先 → localStorage）、`readWorkbenchAnchor/persistWorkbenchAnchor/clearWorkbenchAnchor`、`sessionAnchor(commit, cardHash, goal)` | 三件齐（commit + cardHash + goal）才算完整锚点；`WorkbenchPage` 里 `activeAnchor = sessionAnchor(...) ?? restoredAnchor`；`restore(id)` 必清 `detail/error/actionError/historyTruncated/lastSeq` |
-| **审批处置** | `WorkbenchPage.handleDecide(key, 'grant'|'deny'|'withdraw'|'grant-session')` | `grant-session` 只置前端策略并降级成一次 `grant`；后端仍逐单收 grant。`ok:false` ⇒ 写 `actionError`（有 `reason` 原样展示，无则 `agents.approval.decideFailed`）、**不 refresh**、不制造假成功 |
+| **审批处置** | `WorkbenchPage.handleDecide(key, 'grant'\|'deny'\|'withdraw'\|'grant-session')` | `grant-session` 只置前端策略并降级成一次 `grant`；后端仍逐单收 grant。`ok:false` ⇒ 写 `actionError`（有 `reason` 原样展示，无则 `agents.approval.decideFailed`）、**不 refresh**、不制造假成功 |
 | **会话级自动允许** | `sessionAutoGrant` + `autoGrantKeysRef`/`autoGrantAttemptRef` + 2 个 effect（`WorkbenchPage.tsx:161-206`） | 只处理"新出现 + pending + canDecide + 未处置过"；失败后把本轮 key 从去重集合摘掉、关策略、置 `autoGrantFailedKeys`，错误位提示 `workbench.approval.autoGrantPartialFailed` 并给 `retryAutoGrant` 出口；`sessionId` 变化时全部重置 |
 | **取消** | Center `onCancel` → Composer `workbench-stop` → 有 `cancelConfirmation` 时经 `Popconfirm` 二次确认 | Popconfirm 会克隆 trigger 并注入 onClick ⇒ **stop 按钮在确认态不能再挂 onCancel**（现实现用 `stopButton()` 无 onClick + `guardedStopButton` 包裹） |
 | **重试** | `handleRetry(text)` | `terminal` 时先本地拦截（`rejectIfTerminal` → `workbench.session.terminalReject`）；`detail.errorMessage && lastUserPrompt` 才给重试出口；自动允许失败时重试出口换成 `retryAutoGrant` |
@@ -188,7 +190,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 | 文件（行数） | 断言什么 | 分类 | 关键行 | mock 路径 |
 |---|---|---|---|---|
 | `workbench-page-contract.test.tsx` (142) | ①`synced.truncated=true` → `workbench-history-truncated` 出现；②取消必须经 Popconfirm：`workbench-stop` → `workbench-cancel-confirm-ok` | B | 断言 :129 / :134,:138；describe :111 | `../api/sse-client`(:23, importOriginal 保留其余) · `../api/workbench`(:28) |
-| `workbench-ux-visible-composer.test.tsx` (239) | ①②空态 Composer+4 起步卡可点（`workbench-empty-composer/-input/-send/-empty-start/-empty-quick-sop|plan|review`）；③检查栏 `workbench-inspector-intro`；④⑤空态发送 → `onSend` 真草稿 / 经 `handleSend` 走 `startChat`；⑥⑦⑧**类名结构**：`workbench-shell` 含 `v4-workspace`+`wb-ux-shell`、`style.height===''`、`workbench-rail-column` 含 `v4-col`、时间线含 `v4-col-scroll`+`wb-ux-center-timeline`、dock 含 `wb-ux-composer-dock`；移动端含 `v4-workspace--one`+`wb-ux-shell-mobile` | ①-⑤ B；⑥-⑧ **V** | 断言 :151-158 / :165 / :174-189 / :193-237 | `../hooks/workbench-form`(:43) · `../hooks/useWorkbenchSession`(:47)（返回对象**逐字段写死**） |
+| `workbench-ux-visible-composer.test.tsx` (239) | ①②空态 Composer+4 起步卡可点（`workbench-empty-composer/-input/-send/-empty-start/-empty-quick-sop\|plan\|review`）；③检查栏 `workbench-inspector-intro`；④⑤空态发送 → `onSend` 真草稿 / 经 `handleSend` 走 `startChat`；⑥⑦⑧**类名结构**：`workbench-shell` 含 `v4-workspace`+`wb-ux-shell`、`style.height===''`、`workbench-rail-column` 含 `v4-col`、时间线含 `v4-col-scroll`+`wb-ux-center-timeline`、dock 含 `wb-ux-composer-dock`；移动端含 `v4-workspace--one`+`wb-ux-shell-mobile` | ①-⑤ B；⑥-⑧ **V** | 断言 :151-158 / :165 / :174-189 / :193-237 | `../hooks/workbench-form`(:43) · `../hooks/useWorkbenchSession`(:47)（返回对象**逐字段写死**） |
 | `workbench-resume-refresh.test.tsx` (112) | URL `?session=` 优先于 localStorage / URL 丢失回落 localStorage / 两者皆丢时点 `workbench-rail-session` 恢复 → URL 写回 | B | :79 :90 :106 :110 | `../api/workbench`(:12) |
 | `diagwb-workbench-main-path.test.tsx` (253) | 深链 `workbenchDraftPath` 含 `session=`+`draft=` 且不含 `/sops`、`/workbench` 非 adminOnly；附件选后正文进草稿且**不进请求体**、`workbench-composer-attach-unsupported` 出现、本地 staging 命中；>1MB 拒绝（`workbench-composer-attach-error`）；会话列表加载更多（`workbench-session-load-more` 语义，靠注入探针）；**旧双轨入口不存在**（`workbench-legacy-toggle`/`-explanation` = null，`workbench-composer-input`+`workbench-shell` 存在） | B | :160-169 / :175-192 / :201-202 / :247-250 | `../api/workbench`(:33) |
 | `bizcard-main-path.test.tsx` (146) | 空态发送 → `previewFromDraft` + `startChat`、**不产生** `workbench-commit-success`、`workbench-legacy-toggle` 为 null、`workbench-center-timeline` 存在；深链渲染 `workbench-page`+`workbench-shell` | B | :105-116 / :130 / :142-143 | `../api/workbench`(:20) |

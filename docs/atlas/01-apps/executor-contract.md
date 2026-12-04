@@ -11,7 +11,7 @@
 | 字段 | 类型 | 必填 | 发送方 |
 |---|---|---|---|
 | `appName` | string | ✅ | node `config.appName` / python `settings.app_name` |
-| `address` | string | ✅ | `EXECUTOR_ADDRESS_PUBLIC || EXECUTOR_ADDRESS` |
+| `address` | string | ✅ | `EXECUTOR_ADDRESS_PUBLIC \|\| EXECUTOR_ADDRESS` |
 | `type` | `"node"` / `"python"` / `"universal"` | — | node 侧**由探测结果推导**：有 python 能力 → `universal`，否则 `node`（`reportedExecutorType()`）。python 侧恒 `"python"`。**仅展示用，派发不读此字段** |
 | `version` | string（`1.0.0`） | — | 硬编码 |
 | `capabilities` | string[] | — | node：探测 `[shell,node,python?]`（python = 系统解释器实跑可用 **或** 自带 uv 可用）；python：`['python','shell']` |

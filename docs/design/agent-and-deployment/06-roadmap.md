@@ -44,7 +44,7 @@
 | 4 | 子命令参数被部署解析器吃掉 | `doctor --json` 报「未知参数」 | 先摘子命令再解析 |
 | 5 | 进度行写 stdout | `--json \| jq` 解析失败 | JSON 模式人类输出走 stderr |
 | 6 | 裸 `$VAR` 紧跟多字节字符 | macOS Bash 3.2 下 `unbound variable` 中止 | 项目既有 `check-shell-multibyte-var.mjs` 门禁捕获，15+7 处已修 |
-| 7 | 预检端口探测 `netstat -ltnp` / `lsof -ti` 非零退出 | Git Bash 的 netstat 不认 `-ltnp`、macOS 的 lsof 在端口空闲时退出 1——`set -euo pipefail` 借命令替换的非零退出码**静默打死脚本**（`2>/dev/null` 只压报错文本压不住退出码，陷阱 #2 的变体） | 探测属 best-effort：命令替换尾部 `|| true`，探不到当「空闲」 |
+| 7 | 预检端口探测 `netstat -ltnp` / `lsof -ti` 非零退出 | Git Bash 的 netstat 不认 `-ltnp`、macOS 的 lsof 在端口空闲时退出 1——`set -euo pipefail` 借命令替换的非零退出码**静默打死脚本**（`2>/dev/null` 只压报错文本压不住退出码，陷阱 #2 的变体） | 探测属 best-effort：命令替换尾部 `\|\| true`，探不到当「空闲」 |
 | 8 | `have python3` 只证明 PATH 上有这个名字 | Windows 的 Microsoft Store 给 python3 装**占位 stub**：`command -v` 判存在、实跑必败且退出码非零（`selftest` 的 `command -v python3` 门与 deploy.sh 的版本探测双双中招） | 实跑一次 `--version` 验真再用；坏 stub 按未安装处理；selftest 的 JSON 校验改用 node（`npm run` 调起时 node 是硬前提） |
 
 > 第 6 条特别值得记：**项目已有这道门禁**，是它主动抓住了跨平台 bug 类。新脚本接入既有
