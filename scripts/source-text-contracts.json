@@ -2463,9 +2463,10 @@
       "specLine": 40,
       "needle": "const root = parse(readFileSync(CSS_PATH, 'utf8'));",
       "reads": [
-        "apps/admin-web/src/styles/acf-responsive.css"
+        "apps/admin-web/src/styles/acf-responsive.css",
+        "apps/admin-web/src/styles/system-pages-v5.css"
       ],
-      "asserts": "用 postcss 扫 acf-responsive.css 的 @media (max-width:768px)：antd Switch 显式 min-height ≤24px（small ≤18px）、KPI sparkline 容器 <100px、主图 .recharts-responsive-container 仍保留 200px 下界；结构红：文件缺失 / @media 内解析出 0 条声明",
+      "asserts": "用 postcss 扫 acf-responsive.css 的 @media (max-width:768px)：antd Switch 显式 min-height ≤24px（small ≤18px）、KPI sparkline 容器 <100px、主图 .recharts-responsive-container 仍保留 200px 下界；再扫 system-pages-v5.css 的 @media (max-width:819px)：settings/notifications 折行 Tabs 的 ink-bar display:none + active tab box-shadow 2px 下划线；结构红：文件缺失 / @media 内解析出 0 条声明",
       "disposition": "keep-and-accept",
       "owner": "web-core",
       "reviewBy": "2027-06-30",

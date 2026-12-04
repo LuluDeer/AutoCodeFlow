@@ -63,6 +63,25 @@ function px(value: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+const SYSTEM_CSS_PATH = join(__dirname, '..', 'styles', 'system-pages-v5.css');
+const WRAP_MEDIA = 'max-width: 819px';
+
+function wrapDeclarations(): Declared[] {
+  if (!existsSync(SYSTEM_CSS_PATH)) throw new Error(`缺 ${SYSTEM_CSS_PATH}（扫描面塌方）`);
+  const root = parse(readFileSync(SYSTEM_CSS_PATH, 'utf8'));
+  const found: Declared[] = [];
+  root.walkAtRules('media', (at: AtRule) => {
+    if (!at.params.replace(/\s+/g, ' ').includes(WRAP_MEDIA)) return;
+    at.walkRules((rule: Rule) => {
+      rule.walkDecls((decl) => {
+        found.push({ selector: rule.selector.replace(/\s+/g, ' '), prop: decl.prop, value: decl.value.trim() });
+      });
+    });
+  });
+  if (found.length === 0) throw new Error(`@media (${WRAP_MEDIA}) 内解析出 0 条声明（结构红）`);
+  return found;
+}
+
 describe('移动端控件尺寸契约（390px 真栈回归）', () => {
   const decls = mobileDeclarations();
 
@@ -99,5 +118,32 @@ describe('移动端控件尺寸契约（390px 真栈回归）', () => {
     const main = hasSelector(decls, '.recharts-responsive-container', 'min-height');
     expect(main, '缺主图 .recharts-responsive-container 的 min-height').toBeTruthy();
     expect(px(main!.value)).toBe(200);
+  });
+});
+
+describe('窄屏折行 Tabs：激活下划线必须落在 active tab 自身', () => {
+  const decls = wrapDeclarations();
+
+  it('settings / notifications 的 ink-bar 在 ≤819px 隐藏（antd 按单行测量会错行）', () => {
+    for (const selector of [
+      '.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar',
+      '.sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar',
+    ]) {
+      const rule = hasSelector(decls, selector, 'display');
+      expect(rule, `缺 ${selector} 的 display 规则`).toBeTruthy();
+      expect(rule!.value).toBe('none');
+    }
+  });
+
+  it('active tab 用 box-shadow 画 2px 下划线（折行时跟随自身行）', () => {
+    for (const selector of [
+      '.sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active',
+      '.sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active',
+    ]) {
+      const rule = hasSelector(decls, selector, 'box-shadow');
+      expect(rule, `缺 ${selector} 的 box-shadow 规则`).toBeTruthy();
+      expect(rule!.value).toContain('inset 0 -2px 0');
+      expect(rule!.value).toContain('var(--cx-accent)');
+    }
   });
 });
