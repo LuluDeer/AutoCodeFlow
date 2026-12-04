@@ -13,6 +13,39 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 3 轮 · 真栈 UX 审计 R3：3×P1 + 5×P2 修复，两条并行审计线收口）
+
+**为什么是这一轮**：上一轮收口 incident 展示后，本轮不预设缺陷，改用「只读审计 agent 按用户路径扫真栈」的方式找问题。A 组审「设置 9 tab + 用户 + 审计 + 通知」，B 组审「任务模板/能力/激活统计/执行器包/应用/执行器/项目」，均按 1440×900 与 390×844 双视口实测。报告在 `artifacts/ux-audit-r3-2026-12-05/report-a.md` / `report-b.md`（本机验证证据，`/artifacts/` 已忽略）。合计发现 P0 0、P1 3（含 lead 复核时发现的 AI 编辑器全空）、P2 6。
+
+**审计覆盖面（真栈浏览器）**
+- A 组：12 个 URL × 2 视口、56 张截图。9 个 Settings tab 深链 active 9/9、刷新保持 9/9、桌面后退 8/8；`/users` 真实 1 行、`/audit` 20 行（筛选 17 条 + CSV 导出 14,333B）、`/notifications` 6 渠道与空表单校验均实测；错误态注入（users/audit/notifications）均为「错误块 + 原始错误 + 重试」。
+- B 组：7 页 × 2 视口、72 张截图；任务模板 5/5、执行器 1/1、项目 1/1 真实渲染；所有页面级横向溢出 0、console/pageerror 0、API 除 429 外无 4xx/5xx。
+- 已知 429：移动端高频导航时 `GET /api/projects` ×2，属全局限流 60/min，不计缺陷。
+
+**修复（8 个提交）**
+- `c546ad0e` 上一轮遗留的 `agent-event-aggregator.samples-contract.spec.ts` 入库：钉住 `execution.failed` / `executor.offline` 写入 incident `context.samples` 的字段形状与空值语义（`null` 保留、`undefined` JSON 后丢键、空串原样），9 例。
+- `e630fff0` 收回 `check-size-caps` 红：`AgentSessionsPage` 的 `stepColumns` / `childColumns` 外提为模块级纯函数，主函数体 1040→991（基线 1025 未动），定向 21 例通过。
+- `0155442e` **P1 · /users 密码规则裸 key**：硬加载 `/users` 后「新建用户 / 重置密码」显示 `security.password.rule.*`。4 个键从 `settings` 单元移入 `rest`（AUTH_SHELL_UNITS，登录壳层所有路由装载）；`i18n-route-units.test.ts` 增定点守卫（rest 必含、settings 不得重复），并记录现有 `graphNeeds` 对「动态键表 + 本地静态键命中」漏判的盲点。
+- `85ed8015` **P1 · 模型接入编辑器全空（lead 复核发现）**：`openEditor` 在 Modal 的 Form 尚未挂载时同步 `setFieldsValue`，真栈新增/编辑弹窗所有字段为空并报 `useForm ... not connected`；改为 `FormPrefill` 在 Form 子树挂载后回填，新增 StrictMode 回归 5 例（旧代码必红）。同提交修 390×844 弹窗 body 限高，footer「取消/保存」完整可见（bottom 800 ≤ 844）。
+- `2745c20f` **P1 · /projects?page=999 假空态**：移动端此前显示「暂无项目 / 创建第一个项目」且无分页出口；桌面端空表与「共 1 个项目」矛盾同屏。移动端三态（搜索无匹配 / 越界「当前页无数据（共 N 个项目）」+「回到第一页」 / 真·空库）+ 桌面用响应 `totalPages` 自动钳制。非注释行 858≤863、函数体 543≤544，未动 baseline。
+- `58aa15e6` **P2 · 移动端两处**：工作台失败横幅「去配置模型」触控目标 70×22→70×32；事件订阅主表移动端 `scroll.x=760`，390 空表不再溢出卡片（scrollWidth 350→760 / clientWidth 332，overflow-x auto），1440 无多余滚动条（规避 rc-table 空表占位层 6px 偏差）。
+- `d900c153` **P2 · /executor-packages 搜索假空态**：搜索无匹配时不再显示「暂无包，点击「上传新包」添加第一个」，改为「没有匹配的安装包」+「清除筛选」；空态外提为同文件小组件，函数体回到基线内。
+- `21bd7e43` **P2 · /applications 移动端错误假空态**：500 时不再同屏显示「加载失败」+「暂无应用」+「0 统计」；统计卡与面板计数改「— / 数量未知」，移动端空态按 `loadError` 门控，桌面空态显式 `null` 避免 antd 默认「暂无数据」与统一错误块并存。
+
+**验证分级（最高一级：真栈浏览器）**
+- 每处修复均有真栈 1440/390 前后截图与量测，证据目录 `artifacts/ux-audit-r3-2026-12-05/`（含 `fix-ai-*`、`fix-users-pwd-*`、`fix-projects-oob-*`、`fix-mobile-*`、`fix-pkg-empty-*`、`fix-app-error-*`）。
+- 定向测试：**11 文件 / 131 passed**（i18n route units、password policy、AI modal prefill/branches、projects page、mobile P2、event subscriptions、executor packages、application error）。
+- `tsc -b`、`lint:i18n`（静态键 4100、zh/en 各 5091 对齐）、变更文件 `eslint` 全 0 error；`check-size-caps` selftest 47/47 + main 3081 文件 exit 0；`check-guards-wired` 120 个守卫全接线、`test:docs` 全绿。
+- admin-web 全量 vitest：**486 files / 3,751 passed / 1 skipped（全绿）**（先 `npm run build` 刷新 dist 后跑；首跑唯一失败是 `first-paint-no-unused-vendor` 读旧 dist，重建后 22/22 通过，非源码回归）。
+- 路由烟测（真栈，1440/390 各 19 个静态路由）：无 pageerror、无横向溢出、无裸 key；移动端快速整页重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- **B 组 P2-3 未修**：`/executors` 卡片视图在加载失败与真实空机群时都显示「无匹配执行器」，且页头「0 / 0 台在线」把错误表达为空机群；`ExecutorCardGrid` 需三态（无筛选/有筛选/加载失败），`ExecutorListPage` 失败时在线数显示「—」。下一轮入板。
+- **`graphNeeds` 动态键盲点只做定点守卫**：`PasswordStrengthMeter` 的规则键已钉住，但通用图算法仍可能在「文件有动态键调用且本地有静态键命中」时漏掉 import 进来的键表；若后续出现同类，建议评估「动态键文件跟进直接 import 的字面量表」的误报面，而不是逐个补。
+- 本轮改动全在 admin-web（含 8 个提交）；admin-api 只新增 1 个契约 spec。`check:size-caps` 基线未调整，`AgentSessionsPage` 非注释行余量仅 17 行，后续再增需继续外提。
+- 真栈复验在本地 demo DB 留下若干测试会话/审计行；不影响功能，后续可清。
+- 本地分支 `develop` 仍领先 `origin/develop` **19 个提交**（含本轮 9 个）；本轮提交未 push，push 前按 `docs/archive/plans/commit-split-plan-2026-12.md` 与最新 `git log` 复核。
+
 ## 本次交接（2026-12-05 第 2 轮续 · 收件箱/Agent 会话：incident 原因不再被「模型未配」顶替）
 
 **为什么是这一轮**：上一段修完工作台后，真栈 `inbox` 的「Agent 会话失败」列表仍有 42 条行，副标题全是「AI 路由不可用/未配置…」。实际事件却是 SSRF 拒绝、执行器离线——用户看到的「原因」和真正要处理的事完全无关。

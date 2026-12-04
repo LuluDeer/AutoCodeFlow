@@ -560,10 +560,25 @@
   - **交付计划滞后**：`commit-split-plan.md` 覆盖到 `36387072`，其后的交付/收口提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前纳入。
   - **桌面**：崩溃恢复重载只保留历史页签、不重放深链对象；e2e 的「点通知」是调用回调而非真实系统通知中心。
 
+### Round 24 — 2026-12-05（真栈 UX 审计 R3：两路只读审计 + 3×P1 / 5×P2 修复）
+
+- 输入：上一轮 incident 展示收口后的空白期。本轮不预设缺陷，改用两路**只读**真栈浏览器审计（A：设置 9 tab + 用户 + 审计 + 通知；B：任务模板/能力/激活统计/执行器包/应用/执行器/项目），按 1440×900 + 390×844 双视口取证；lead 汇总后按用户可验收路径切 6 个修复切片并行。
+- 结果（Round 24 收口，8 个提交 `c546ad0e` / `e630fff0` / `0155442e` / `85ed8015` / `2745c20f` / `58aa15e6` / `d900c153` / `21bd7e43`）：
+  - **审计发现**：P0 0、P1 3（A 组 users 密码规则裸 key；B 组 projects 越界假空态；lead 复核发现 AI 编辑器全空）、P2 6。A 组报告 `artifacts/ux-audit-r3-2026-12-05/report-a.md`（56 张截图），B 组 `report-b.md`（72 张截图）。
+  - **P1 修复**：`/users` 的 `security.password.rule.*` 从 settings 单元移入 rest（AUTH_SHELL_UNITS），i18n-route-units 加定点守卫；`/projects?page=999` 移动端三态 + 桌面 `totalPages` 钳制；模型接入编辑器的 `FormPrefill` 修复（旧实现同步 setFieldsValue 打在未挂载 Form 上，真栈全空 + useForm 告警；StrictMode 测试旧代码必红）。
+  - **P2 修复 5/6**：AI 弹窗 390 body 限高；工作台错误 CTA 22→32px；事件订阅移动端 `scroll.x=760`；executor-packages 搜索无匹配空态；applications 移动端 500 错误态/统计未知。P2-3（executors 卡片空态/错误态与页头 0/0）留 Round 25。
+  - **质量收口**：上一轮遗留 `agent-event-aggregator.samples-contract.spec.ts` 入库（9 例）；`AgentSessionsPage` 列定义外提，`check-size-caps` 从 1040→991（基线 1025 未动）。
+  - **验证**：定向 11 文件 / 131 passed；`tsc -b`、`lint:i18n`（4100 键，zh/en 5091 对齐）、eslint 0 error；`check-size-caps` selftest 47/47 + main 3081 文件 exit 0；`check-guards-wired` 120 守卫通过、`test:docs` 全绿；admin-web 全量 vitest（build 后）**486 files / 3,751 passed / 1 skipped（全绿）**；真栈路由烟测 19×2 无 pageerror/溢出/裸 key（仅移动端高频导航 429）。
+- 本轮未收口（进 Round 25）：
+  - `ExecutorCardGrid` 三态（真无数据 / 筛选无匹配 / 加载失败）+ `ExecutorListPage` 失败时在线数 `—`；对应 B 组 `probe-390-executors-500.png`。
+  - `graphNeeds` 通用图算法对「动态键调用 + 本地静态键命中」的盲点只做了 PasswordStrengthMeter 定点守卫；同类组件再出现需系统性补。
+  - `AgentSessionsPage` 非注释行距基线仅余 17 行；后续再增需继续外提。
+  - 本地 `develop` 仍领先 origin；push 前按交付计划复核本轮 8 个提交。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
 - executor：node pull 退避/抖动（task-4）、node 内存上限、日志目录 0700、python pull 吞吐复核。
 - admin-api：审批重放参数保真（已修，需回归）、TTL 清扫接线复核、广播执行行身份（已根治，回归）。
-- admin-web：首屏 i18n 分包已做，关注运行时轮询/缓存与新页面缺陷。
+- admin-web：首屏 i18n 分包已做，关注运行时轮询/缓存与新页面缺陷；Round 24 遗留 `executors` 卡片空态/错误态三态（P2-3）。
 - 平台：CLI/SDK 文档真实性、release-please、CI 版本漂移（本地 Node 26 vs CI 11.19 提醒）。
