@@ -63,6 +63,10 @@
       "why": "无 export 的可执行 CLI：不可被 import 复用，直接执行才有效"
     },
     {
+      "path": "scripts/capture-docs-screenshots.mjs",
+      "why": "无 export 的可执行 CLI（真栈截图取证）：不可被 import 复用，直接执行才有效"
+    },
+    {
       "path": "scripts/check-failure-classifiers-reverse-proof.mjs",
       "why": "无 export 的可执行 CLI：不可被 import 复用，直接执行才有效"
     },
