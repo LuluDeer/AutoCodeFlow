@@ -720,7 +720,7 @@ cd AutoCodeFlow
 <details>
 <summary>展开全部截图（中台 + 执行器）</summary>
 
-> 截图拍摄于 2026-11-23（v2.4.0 中台）。此后中台导航做过重组，图中的侧边栏与当前版本不同；页面内容与功能未变。
+> 截图拍摄于 2026-12-04（v2.4.0 中台，真栈 + `npm run demo:seed` 演示数据），侧边栏即当前的 IA-v2（工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）。重拍方式：`node scripts/capture-docs-screenshots.mjs --password <admin 密码>`（起好 admin-api + admin-web 后一条命令重拍中英双语 24 张），见 [scripts 台账](docs/atlas/06-infra/scripts.md)。
 
 ### 中台（admin-web）
 
