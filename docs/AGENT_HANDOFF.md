@@ -26,13 +26,15 @@
 - `AgentSessionOutcome`：incident 详情新增「事件原因」区（原因 + 聚合条数 + 复盘未运行注）；标签文案由调用方渲染，**不在工具里写死某一 i18n 单元的 key**——收件箱与 Agent 会话分属两个路由单元，写死会让另一条路由显示裸 key（`i18n-route-units` 会红）。
 - `AgentSessionsPage`：桌面行、移动卡片、详情抽屉标题都走 `incidentTitleWithTaskName`；桌面「会话」列第二行与移动卡片标题下显示 `AgentIncidentCause`（「原因：…」，单行截断）；incident 且 `errorMessage` 是模型路由错误时不再当红色错误展示。
 - 新增 `agents.executorOffline[WithApp]` 两条词条；`inbox.*` 同义文案保留（两单元不能互相引用）。
+- 后续补强：列表/移动卡片直接显示「原因：…」（新增 `AgentIncidentCause`）；失败会话隐藏空 assistant 步骤（顶部横幅已承载原因）；incident 无样本且复盘被模型路由挡住时，详情给出「未能从事件样本读取原因 + 复盘未运行」而不是空白；标题替换遍历全部样本，混合事件首条无 taskId 也能换。
 
 **验证分级（最高一级：真栈浏览器）**
 - 真栈深链实测 `?session=<id>&status=failed`（1440 / 390）：
   - `execution.failed` incident：`执行失败 × 3（demo-hello-fixed，近 5 分钟）` + 「事件原因：URL host 192.168.1.229 在拒绝名单内…」+「本次聚合了 3 条事件」+「AI 复盘未运行（模型未接入）」；
   - `executor.offline` incident：`执行器 192.168.1.229:8102 离线（demo-mac-mini）`；
   - 390 横向溢出 0、无 pageerror；抽屉标题不再出现 taskId。
-- `admin-web` 全量 vitest **484 文件 / 3731 passed / 1 skipped** 全绿；新增/扩展 `agent-session-incident-outcome.test.tsx`（5 例）、`agent-sessions-page-ux.test.tsx`（+1 例标题替换）、`inbox-failures.test.tsx`（27 例）。
+- `admin-web` 全量 vitest **3734 passed / 0 failed / 1 skipped** 全绿；新增/扩展 `agent-session-incident-outcome.test.tsx`（7 例：SSRF / 离线 / 空样本 / 混合样本）、`agent-sessions-page-ux.test.tsx`（11 例，含标题替换与原因可见）、`inbox-failures.test.tsx`（27 例）。
+- 路由烟测（真栈，1440/390 各 19 个静态路由）：无 pageerror、无横向溢出、无裸 key；仅快速整页重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
 - `tsc -b`、`lint`（0 error）、`lint:i18n`（动态键守卫通过）、`check:size-caps`、`check:guards-wired`、`test:docs` 通过。
 
 **没做/留给下一轮**
