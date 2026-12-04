@@ -4,7 +4,7 @@
 
 ## 职责
 
-PyPI 包 `autoflow-sdk`（v1.2.0，与 `@autocodeflow/sdk` lockstep 同版本）：Python 任务脚本在执行器里拿到的**运行时基础件**——执行上下文（TaskContext）、结构化日志、执行结果封装，以及向 admin-api 回报执行结果/日志的回调客户端。它服务于两个方向：被 executor-python 注入 env 后加载（平台路径），或任务作者手工构造（自测路径）。
+PyPI 包 `autoflow-sdk`（v2.4.0，与 `@autocodeflow/sdk` lockstep 同版本）：Python 任务脚本在执行器里拿到的**运行时基础件**——执行上下文（TaskContext）、结构化日志、执行结果封装，以及向 admin-api 回报执行结果/日志的回调客户端。它服务于两个方向：被 executor-python 注入 env 后加载（平台路径），或任务作者手工构造（自测路径）。
 
 依赖（pyproject.toml 核实）：`httpx>=0.24.0`、`pyyaml>=6.0`、`pydantic>=2.0`；`requires-python >= 3.9`；dev extras 带 pytest/pytest-asyncio/respx。测试：包内 `pytest -q`（根目录 `npm run test:sdk-py`）。
 
@@ -12,10 +12,10 @@ PyPI 包 `autoflow-sdk`（v1.2.0，与 `@autocodeflow/sdk` lockstep 同版本）
 
 ```text
 packages/autoflow-sdk/
-├── pyproject.toml            version = "1.2.0"（lockstep 注释 + release.yml 守卫）
+├── pyproject.toml            version = "2.4.0"（lockstep 注释 + release.yml 守卫）
 ├── setup.py
 ├── autoflow_sdk/
-│   ├── __init__.py           __version__ = "1.2.0"  # x-release-please-version（守卫点）
+│   ├── __init__.py           __version__ = "2.4.0"  # x-release-please-version（守卫点）
 │   ├── context.py            TaskContext（from_env / get_param / report_*）
 │   ├── callback.py           CallbackClient + CallbackDisabledError + unwrap_envelope
 │   ├── http.py               HttpClient / AsyncHttpClient / HttpClientError

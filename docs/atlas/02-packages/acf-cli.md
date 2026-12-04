@@ -23,13 +23,15 @@ packages/acf-cli/
 │                         executors-nf07、ux-uniform、release-metadata、projects
 ```
 
-## 命令清单（自 src/commands/ 注册代码核实，共 67 个子命令）
+## 命令清单（自 src/commands/ 注册代码核实，共 74 个子命令 / 15 个组；含 3 个根级 `login`/`whoami`/`logout`）
 
 | 组 | 子命令 |
 |---|---|
 | `acf login`（3） | `login` 交互式（或 `--url/--user/--password`，TOTP 加 `--code`）登录，存双 token；`whoami` 打印当前身份/角色（ADMIN 面自检）；`logout` 服务端吊销 + 清本地（2026-10-08 补，CLI-AGENT-UX-AUDIT） |
 | `acf task`（23） | `list`（`--search` 走 name OR description）`get` `create` `update` `delete` `trigger`（`--params` 按 run 覆盖；`--wait` 等待完成）`executions` `logs` `stats` `versions` `rollback --version` `compare` `analyze` `suggest-schedule` `pause` `resume` `kill` `export` `import` `batch` `webhook` `glue` `lint <file>`（本地语法检查 js/mjs/cjs/py/sh） |
-| `acf app`（12） | `list` `get` `create`（`--body`，`--json <body>` 过渡别名）`update` `delete` `analyze`（AI 健康分析）`deploy`（缺省 `-m scheduled`——仅部署、中台触发；显式 once/daemon 预警"立即执行"）`deployments [appId]` `versions`（legacy alias）`releases <appId>`（DEP-01 统一发布追溯）`upload <zip>`（multipart upsert）`upgrade-all <appId>`（全量/灰度） |
+| `acf app`（14） | `list` `get` `create`（`--body`，`--json <body>` 过渡别名）`update` `delete` `analyze`（AI 健康分析）`deploy`（缺省 `-m scheduled`——仅部署、中台触发；显式 once/daemon 预警"立即执行"）`deployments [appId]` `versions <id>` `releases <appId>`（DEP-01 统一发布追溯）`upload <zip>`（multipart upsert）`upgrade-all <appId>`（全量/灰度）`set-current-version <appId> <versionId>` `deploy-version <appId> <versionId>`（按版本直发，跳过升级链） |
+| `acf artifact`（3） | `list` `preview <execId> <name>` `download <execId> <name>`（执行产物：列 / 预览 / 落盘，路径来自回调 artifacts） |
+| `acf template`（2） | `list` `use <id>`（任务模板实例化，等价 `task create` 走模板路径） |
 | `acf executor`（4） | `list` `get` `rotate <nameOrId>`（ADMIN，新 token 只显示一次）`offline <nameOrId>`（ADMIN，不中断运行中任务） |
 | `acf deploy`（4） | `list [appId]`（与 `app deployments` 同源）`upgrade <deploymentId>`（overlay 升级拉最新应用版本）`stop <deploymentId>` `remove <deploymentId>`（删除终态记录 failed/stopped，其余 409） |
 | `acf approval`（4） | `list`（待办队列）`approve <id> --note` `reject <id> --note` `cancel <id>` |

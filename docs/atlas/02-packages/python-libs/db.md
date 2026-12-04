@@ -5,7 +5,7 @@
 
 ## 职责
 
-PyPI 包 `autocodeflow-db`（版本以 pyproject.toml 为准，当前 0.1.0；Python >= 3.10）：给任务脚本提供一个**极薄的 SQLAlchemy 会话工厂**——统一连接参数（连接池大小、overflow、echo、pool_recycle）、统一"正常提交 / 异常回滚 / 最终关闭"的会话生命周期。它不做 ORM 模型定义、不做迁移，只是让任务里的 DB 访问有结构化的入口。
+PyPI 包 `autocodeflow-db`（版本以 pyproject.toml 为准，当前 0.3.3；Python >= 3.10）：给任务脚本提供一个**极薄的 SQLAlchemy 会话工厂**——统一连接参数（连接池大小、overflow、echo、pool_recycle）、统一"正常提交 / 异常回滚 / 最终关闭"的会话生命周期。它不做 ORM 模型定义、不做迁移，只是让任务里的 DB 访问有结构化的入口。
 
 依赖（pyproject.toml 核实）：`sqlalchemy>=2.0`、`psycopg2-binary>=2.9`（PostgreSQL 驱动；其他数据库需自行装对应驱动）。
 
@@ -15,7 +15,7 @@ PyPI 包 `autocodeflow-db`（版本以 pyproject.toml 为准，当前 0.1.0；Py
 packages/autocodeflow-db/
 ├── pyproject.toml
 ├── autocodeflow_db/
-│   ├── __init__.py          导出 DatabaseConfig / DatabaseSession / get_session / dispose_engine；__version__ = "0.1.0"
+│   ├── __init__.py          导出 DatabaseConfig / DatabaseSession / get_session / dispose_engine；__version__ = "0.3.3"
 │   └── connection.py        全部实现（PK-08 后约 150 行）
 └── tests/
     └── test_connection.py

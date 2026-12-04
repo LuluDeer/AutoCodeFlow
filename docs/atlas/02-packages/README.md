@@ -1,23 +1,24 @@
 # packages/ 包生态总览
 
-> 所属: docs/atlas/02-packages · 最后核对: 2026-09-13 · 对应代码: packages/
+> 所属: docs/atlas/02-packages · 最后核对: 2026-12-04 · 对应代码: packages/
 
 ## 一句话定位
 
-`packages/` 收纳 AutoCodeFlow 全部**可复用包**：两个面向人的操作入口（CLI、MCP Server）、两个任务侧 SDK（Node / Python）、四个任务脚本可用的 Python 工具库、一份四端共享的契约测试向量，以及 SDK 文档站。除 `docs-site` 与 `contract-fixtures` 外，其余均以独立包形式发布（npm / PyPI）。
+`packages/` 收纳 AutoCodeFlow 全部 **11 个可复用包**：两个面向人的操作入口（CLI、MCP Server）、两个任务侧 SDK（Node / Python）、四个任务脚本可用的 Python 工具库、两份契约测试向量（客户端信封 + 执行器三方协议），以及 SDK 文档站。除 `docs-site`、`contract-fixtures`、`executor-protocol` 外，其余均以独立包形式发布（npm / PyPI）。
 
 ## 包索引表（名称与版本摘自各 package.json / pyproject.toml）
 
 | 目录 | 发布名 | 当前版本 | 形态 | 一句话职责 | 文档 |
 |---|---|---|---|---|---|
-| packages/acf-cli | `acf-cli`（bin: `acf`） | 1.0.0 | npm（**不发布**，npmjs 名称已被第三方占用） | 命令行管理任务/执行/应用/执行器/审计 | [acf-cli](acf-cli.md) |
-| packages/mcp-server | `autocodeflow-mcp-server`（bin: `autocodeflow-mcp`） | 1.2.0 | npm | MCP Server，让 AI Agent 管理任务与执行（40 个工具） | [mcp-server](mcp-server.md) |
-| packages/autocodeflow-node-sdk | `@autocodeflow/sdk` | 1.2.0 | npm | Node/TS SDK：TaskContext、结构化日志、回调客户端 | [node-sdk](autocodeflow-node-sdk.md) |
-| packages/autoflow-sdk | `autoflow-sdk` | 1.2.0 | PyPI | Python SDK：TaskContext、回调客户端、HTTP 基础件 | [autoflow-sdk](autoflow-sdk.md) |
-| packages/autocodeflow-ai | `autocodeflow-ai` | 0.1.0 | PyPI | AI 分析助手（错误诊断 / 日志问答，OpenAI/Ollama） | [python-libs/ai](python-libs/ai.md) |
-| packages/autocodeflow-db | `autocodeflow-db` | 0.1.0 | PyPI | SQLAlchemy 会话工厂（任务脚本连库用） | [python-libs/db](python-libs/db.md) |
-| packages/autocodeflow-http | `autocodeflow-http` | 0.1.0 | PyPI | 带重试 / 鉴权 / 熔断的 HTTP 客户端 | [python-libs/http](python-libs/http.md) |
-| packages/autocodeflow-notify | `autocodeflow-notify` | 0.1.0 | PyPI | 通过 admin-api 发通知（企微/钉钉/Slack/邮件/Webhook） | [python-libs/notify](python-libs/notify.md) |
+| packages/acf-cli | `@autocodeflow/cli`（bin: `acf`） | 2.4.0 | npm（scope 包） | 命令行管理任务/执行/应用/执行器/审计 | [acf-cli](acf-cli.md) |
+| packages/mcp-server | `autocodeflow-mcp-server`（bin: `autocodeflow-mcp`） | 2.4.0 | npm | MCP Server，让 AI Agent 管理任务与执行（**63** 个工具） | [mcp-server](mcp-server.md) |
+| packages/autocodeflow-node-sdk | `@autocodeflow/sdk` | 2.4.0 | npm | Node/TS SDK：TaskContext、结构化日志、回调客户端 | [node-sdk](autocodeflow-node-sdk.md) |
+| packages/autoflow-sdk | `autoflow-sdk` | 2.4.0 | PyPI | Python SDK：TaskContext、回调客户端、HTTP 基础件（Python ≥ 3.10） | [autoflow-sdk](autoflow-sdk.md) |
+| packages/autocodeflow-ai | `autocodeflow-ai` | 0.3.3 | PyPI | AI 分析助手（错误诊断 / 日志问答，OpenAI/Ollama） | [python-libs/ai](python-libs/ai.md) |
+| packages/autocodeflow-db | `autocodeflow-db` | 0.3.3 | PyPI | SQLAlchemy 会话工厂（任务脚本连库用） | [python-libs/db](python-libs/db.md) |
+| packages/autocodeflow-http | `autocodeflow-http` | 0.3.3 | PyPI | 带重试 / 鉴权 / 熔断的 HTTP 客户端 | [python-libs/http](python-libs/http.md) |
+| packages/autocodeflow-notify | `autocodeflow-notify` | 0.3.3 | PyPI | 通过 admin-api 发通知（企微/钉钉/Slack/邮件/Webhook） | [python-libs/notify](python-libs/notify.md) |
+| packages/executor-protocol | —（无 package.json，不发布） | — | 静态 JSON | admin-api / executor-node / executor-python **三方共享**的执行器协议契约向量（dispatch 载荷、回调载荷、运维端点形状），三端测试加载同一份 `protocol.json` | [executor-protocol](executor-protocol.md) |
 | packages/contract-fixtures | —（无 package.json，不发布） | — | 静态 JSON | 四个客户端包共享的信封/错误体契约测试向量 | [contract-fixtures](contract-fixtures.md) |
 | packages/docs-site | `autocodeflow-docs-site`（private） | 1.0.1 | VitePress 站点 | SDK 文档站，发布到 GitHub Pages | [docs-site](docs-site.md) |
 

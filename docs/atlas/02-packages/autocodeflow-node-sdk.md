@@ -4,7 +4,7 @@
 
 ## 职责
 
-npm 包 `@autocodeflow/sdk`（v1.2.0，scoped 公开发布，`publishConfig.access=public`）：Node/TS 版任务运行时基础件，是 Python SDK（autoflow-sdk）的**镜像实现**（ECO-01 能力矩阵逐项对齐）——给跑在 executor-node 上的任务脚本提供 TaskContext、结构化日志与 admin-api 回调客户端。
+npm 包 `@autocodeflow/sdk`（v2.4.0，scoped 公开发布，`publishConfig.access=public`）：Node/TS 版任务运行时基础件，是 Python SDK（autoflow-sdk）的**镜像实现**（ECO-01 能力矩阵逐项对齐）——给跑在 executor-node 上的任务脚本提供 TaskContext、结构化日志与 admin-api 回调客户端。
 
 依赖（package.json 核实）：运行时仅 `axios ^1.6.0`；构建用 `tsup`（`--format cjs,esm --dts`，双格式 + 类型）；engines `node>=20`。测试 jest（根目录 `npm run test:node-sdk`，typecheck 走 `npm run typecheck:node-sdk`）。
 

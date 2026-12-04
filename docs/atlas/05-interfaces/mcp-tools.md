@@ -1,5 +1,5 @@
 # MCP 工具地图（63 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-11-27 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **63** 个 server.tool，10 个 register*Tools；index.ts 入口）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **63** 个 server.tool，19 个 register*Tools 注册函数（含 3 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 

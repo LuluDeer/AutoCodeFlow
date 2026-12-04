@@ -1,5 +1,5 @@
 # 仓库脚本地图
-> 所属: docs/atlas/06-infra · 最后核对: 2026-10-05 · 对应代码: Makefile、dev.sh、start-dev.sh、init-db.sh、scripts/（78 个文件）、package.json scripts
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: Makefile、dev.sh、start-dev.sh、init-db.sh、scripts/（根 300 个条目：203 个 `.mjs` + 53 个 `.sh` + 3 个 `.cjs` + 若干 json/README；另有 api-i18n/ brand/ docs/ fixtures/ lib/ 五个子目录）、package.json scripts
 
 ## 入口脚本（仓库根）
 
@@ -27,7 +27,9 @@
 - OpenAPI 链：`openapi:export`、`gen:api-types`（见 [../05-interfaces/README.md](../05-interfaces/README.md)）。
 - 工具：`demo:seed(:selftest)`、`demo:failure:seed(:selftest)`、`load-test`、`bench:micro(:selftest)`。
 
-## scripts/ 目录（78 个文件，分类清单）
+## scripts/ 目录（根 300 个条目，分类清单）
+
+> 下表按职责分类，**不是全量清单**（仅列有文档价值的代表项）。要确认某个脚本是否存在、被谁调用，直接 `ls scripts/<名>*` 并在 `package.json` / `ci.yml` 里搜。
 
 ### 全链编排（起真实栈）
 | 脚本 | 说明 |
@@ -70,6 +72,24 @@
 | `generate-executor-protocol.mjs` | A3 协议双生成器：protocol.json → zod + pydantic（CI `gen:protocol` diff 闸） |
 
 > selftest（`.selftest.mjs` / `.selftest.sh`）模式：不连真库，用临时沙箱验证判据本身——CI 与本地都跑，改判据时先改 selftest。
+
+### 文档与图谱守卫（`npm run test:docs` 族 + CI）
+
+| 脚本 | 说明 |
+|---|---|
+| `scripts/docs/check-docs.mjs`（+ `.selftest.mjs`，45 例） | 7 判据：死链 / 孤儿 / 根目录洁癖 / 正文裸路径 / README 三语切片 / ADR 结构 / 发版公告五节 |
+| `scripts/docs/check-doc-style.mjs`（+ `.selftest.mjs`） | 单 H1 / 层级 / 空表格行 / 新鲜度标记 / 代码围栏语言；`USER_FACING` 与 `STALE_EXEMPT` 是硬编码清单，搬文档须同步 |
+| `check-atlas-counts.mjs` | atlas 数字断言容差：26 模块 / 161 迁移 / 7 应用 / 52 e2e 例等 |
+| `check-interface-maps.mjs` | REST 35 前缀 / 41 controller / MCP 63 工具 / 80 审计动作与 `05-interfaces` 三张地图对账 |
+| `check-metric-docs.mjs`（+ baseline/allowlist json） | 指标文档覆盖棘轮 |
+| `check-size-caps.mjs` | 单文件行数棘轮（`source-size-baseline` 只减不增） |
+| `check-brand-drift.mjs`（+ `.selftest`） | 品牌文案漂移 |
+| `check-infra-doc-counts.mjs` / `check-sdk-docs-truthfulness.mjs` | 基础设施文档计数 / SDK 文档与真实版本一致 |
+| `check-selftests-wired.mjs`（+ desktop/race 变体） | 每个 `*.selftest.*` 必须被某个 `test:*` 入口接入，或写明不接链理由 |
+
+### 执行器协议链（A3）
+
+`generate-executor-protocol.mjs`（protocol.json → zod + pydantic 双生成）、`check-protocol-three-way.mjs`（真跑两侧实现比对）、`check-protocol-breaking.mjs`（破坏性变更闸 + baseline/ack，另有 `protocol-four-way-allowlist.json`）、`executor-protocol-layer-race-selftest.mjs`（真 HTTP × 真 PG，不进离线链）、`mcp-tools-probe.cjs`（MCP 工具面 stdio 握手断言，63 工具）。
 
 ### ARCH-31 多实例
 `arch31-multi-instance-selftest.mjs`（同实例第 3 条流 503/另一实例可建）、`arch31-outbox-claim-selftest.mjs`（outbox 认领）、`arch31-outbox-duplication-selftest.mjs`（outbox 投递去重）、`arch31-rollout-cross-instance-selftest.mjs`（跨实例发布）。

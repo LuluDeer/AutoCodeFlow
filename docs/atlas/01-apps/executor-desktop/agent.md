@@ -1,6 +1,6 @@
-# executor-desktop Agent 子系统（P7a 骨架 + P7a 续批执行体 + P7b 浏览器/托管）
+# executor-desktop Agent 子系统（P7a 骨架 → P7e：循环 / 托管 / 浏览器 / GUI / 打包 / 子进程）
 
-> 所属: docs/atlas/01-apps/executor-desktop · 最后更新: 2026-10-28（按 git 最后提交日；未重新逐段核对，原文的核对停在 2026-09 P7b） · 对应代码: `apps/executor-desktop/src/main/agent/`
+> 所属: docs/atlas/01-apps/executor-desktop · 最后核对: 2026-12-04（逐模块对源码复核；P7c GUI / P7d 打包与崩溃恢复 / P7e isolated-runner / agent-worker 子进程为本次补记） · 对应代码: `apps/executor-desktop/src/main/agent/`、`src/main/agent-*.ts`、`src/agent-worker/`
 > 设计文档: [docs/design/agent-and-deployment/](../../../design/agent-and-deployment/README.md)（07 执行器 Agent / 08 分工 / 09 权限档位 / 11 协作 API）
 > ADR: [ADR-022](../../../adr/adr-022-executor-agent-arbitrary-code.md)（受控的任意代码执行 · 信任模型变更）
 
@@ -24,8 +24,19 @@ src/main/agent/
 ├── browser.ts               ★ 浏览器能力（P7b：封闭动作 + 域名白名单 + 截图/录屏）
 ├── collab-client.ts         协作 HTTP 客户端（poll/澄清/进度/完成/LLM relay/媒体上传）
 ├── runtime.ts               装配：LLM 协议 + 试跑 + 浏览器 + SOP 验收 → LoopHandlers
+├── runtime-helpers.ts       域名白名单交集、截图 data URL 对称化、诊断封装（纯函数）
 ├── prompt-context.ts        ★ 规划/诊断上下文的预算化构建（合法 JSON + 优先级）
-├── agent-host.ts            ★ 指派托管（poll→策略合并→循环→回报/澄清，P7b）
+├── agent-host.ts            ★ 指派托管（poll→策略合并→循环→回报/澄清→重排/幂等重报，1640 行）
+├── agent-events.ts          Agent 实时事件契约 + 澄清媒体引用类型（纯模块）
+├── assignment-journal.ts    ★ 指派本地日志——崩溃恢复的最小持久层（P7d）
+├── requeue-ledger.ts        ★ 待重发 id 的磁盘锚点（claim ledger）
+├── isolated-runner.ts       ★ 直接执行端点（P7e：绕过 LLM 循环跑既有任务）
+├── package-candidate.ts     ★ 候选应用打包（验收通过 → manifest.yaml + 源文件 → executor-package 通道）
+├── zip-writer.ts            零依赖 store-only ZIP 写入器（给上一条用）
+├── domain-allowlist.ts      域名白名单条目校验（runtime/browser/config-sanitize 三处共用）
+├── gui.ts                   ★ GUI 动作封闭枚举（focus/click/type/press/screenshot/wait，P7c）
+├── gui-windows.ts           ★ Windows GUI 驱动（单一固定 PowerShell 程序，模型值只走 stdin JSON）
+├── gui-x11.ts               ★ Linux GUI 驱动（X11/XWayland，模型值只作 argv，工具从系统路径解析）
 └── *.selftest.ts            自检（接进 npm run test:main）
 ```
 
@@ -155,8 +166,47 @@ src/main/agent/
 - **加协作端点**：`collab-client.ts` 加方法 + selftest 的本地 http server 加用例；中台侧同步 `sop-collab.controller.ts`。
 - **新增 IPC 面（Agent 状态/只读视图）**：走 `ipc-handlers.ts` 白名单 + `path-domain.ts` 域校验，见 [ipc-and-security.md](ipc-and-security.md)。
 
+## GUI 操控（P7c）：`gui*.ts`
+
+面向「操作已登录的桌面软件」的能力，与 browser 是两条独立的闸，不互相冒充。
+
+- **动作封闭枚举**（`gui.ts`）：`focus` / `click` / `type` / `press` / `screenshot` / `wait`，单次指派 ≤ 40 步；按键只允许 enter/tab/escape/backspace/delete/四个方向键。没有「执行任意脚本」的口子。
+- **应用名逐次白名单**：`normalizeAllowedApp` 只接受小写进程名（不含 `.exe`、路径、通配符），每次动作都重新命中本机 `agentAllowedApps`——不是「开局检查一次」。
+- **两套平台驱动**：Windows 走 `gui-windows.ts`，所有输入经**一个固定的 PowerShell 程序**传递，模型提供的值只作为 stdin 上的 JSON 出现，不拼进命令行；Linux 走 `gui-x11.ts`（X11/XWayland），模型值只作 argv 传给固定集合的 X11 工具，工具路径从系统路径解析。
+- 与权限档位的关系：GUI 能力受 `hostAccess` 轴约束（`none` 时整体不可用），而 browser 不受——浏览器用全新临时 profile，本就碰不到用户登录态。
+
+## 崩溃恢复与澄清闭环（P7d）
+
+- **`assignment-journal.ts`**：每个指派一份本地日志，记录阶段（claim → running → terminal）。进程崩溃后重启，按 journal 的 running 记录**重领同一指派**，预算与迭代计数接着算，不是从零重来。
+- **`requeue-ledger.ts`**：已产出结果但终态回报失败时，把 id 写进磁盘锚点；下一轮 tick 先重发这些（幂等重报），避免「本机跑完了、中台永远 running」。
+- **澄清三种结论**（`sop_clarifications.resolution`）：`answered` → 用答案续跑；`sop_amended` → 中台已改 SOP，按修订版锚点重跑（旧版本的产物不复用）；`escalated_to_human` → 本指派终止、转人工。修订版重跑时钉住的是**新版本号**，不是「最新版本」——防止跑的过程中 SOP 又变了。
+- **poll 快照与上限收口**都在 `agent-host.ts` 内，故该文件超 900 行有显式 ALLOW 注释与 size-caps 基线登记。
+
+## 候选应用打包（P7d 前半）：`package-candidate.ts`
+
+验收通过后的出口不是「就地运行」，而是打成**标准应用包**交给既有链路：
+
+- 产物：`manifest.yaml`（`runtime` 由入口解释器映射，`python3 → python`；`entrypoint` 用工作区相对路径；`requirements` 从 SOP frontMatter 透传）+ 源文件。
+- 上传走既有 **executor-package** 通道，admin 侧的 zip 魔数/后缀白名单/zip bomb 检查链一字不动地作用其上。Agent 的自由只在生成阶段，运行阶段仍受 `deploy.ts` 的 shell/路径/env 白名单约束。
+- `entrypoint` 是 LLM 可控的文件名，**绝不手拼 YAML**——第 6 轮审计的 P2 缺陷就是文件名带换行导致 YAML 注入。
+
+## 直接执行端点（P7e）：`isolated-runner.ts`
+
+给「不需要 LLM 规划、已有明确脚本」的指派一条短路：不经 plan/diagnose 循环，直接在沙箱里跑指定入口并按 acceptance 验收。它复用 `trial-run` 的四道纪律（档位闸/解释器枚举/env 白名单/入口路径域），因此不是新的执行面。
+
+## agent-worker 子进程（N-06①）
+
+Agent 重活从主进程搬到独立子进程：
+
+- `src/agent-worker/main.ts`：worker 本体，**无 HTTP 面、无端口、无心跳**；主进程 30s 定时器驱动 `tick`，状态经 stats 消息差量回推。
+- `main/agent-worker-process.ts`（471 行）：主进程侧托管 handle，零 electron import（spawn 入口与环境由 `agent-worker-paths.ts` 注入），selftest 可在裸 node 下跑真协议。
+- 生命周期：意外退出 → 清空在飞请求、标 dead、下次 tick 自愈重启并带最新配置；身份替换 → 先 withdraw 再 shutdownWhenIdle（等当前指派跑完）；应用退出 → SIGKILL 兜底，中断的指派由 journal 恢复。
+- `agent-worker-protocol.ts` / `agent-status-view.ts` / `agent-host-lifecycle.ts`：协议定义、状态视图投影、宿主启停生命周期（均带 selftest）。
+
+> 离线本地 Agent 工作台（`local-agent/`）是另一套东西：不接中台、不要 SOP，见 [local-agent.md](local-agent.md)。
+
 ## 相关文档
 
 - [设计 07 执行器 Agent](../../../design/agent-and-deployment/07-executor-agent.md) · [08 分工](../../../design/agent-and-deployment/08-executor-agent-scope.md) · [09 权限档位](../../../design/agent-and-deployment/09-permission-profiles.md)
 - [设计 11 协作 API](../../../design/agent-and-deployment/11-agent-collaboration-api.md)（中台侧 `modules/sop/sop-collab.controller.ts` + LLM relay 已落地；执行器侧 `collab-client.ts` 已落地）
-- [中台 agent 模块](../admin-api/modules/agent.md) · [桌面总览](README.md)
+- [中台 agent 模块](../admin-api/modules/agent.md) · [离线本地 Agent 工作台](local-agent.md) · [桌面总览](README.md)

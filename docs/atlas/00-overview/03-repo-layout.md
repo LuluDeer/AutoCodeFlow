@@ -1,21 +1,21 @@
 # 仓库目录结构逐层拆解
 
-> 所属: docs/atlas/00-overview · 最后核对: 2026-11-22 · 对应代码: 仓库根目录
+> 所属: docs/atlas/00-overview · 最后核对: 2026-12-04 · 对应代码: 仓库根目录
 
 ```text
 AutoCodeFlow/
 ├── apps/                        ← 可独立部署的应用（7 个）
 │   ├── admin-api/               NestJS 后端控制面（核心）
 │   │   └── src/
-│   │       ├── modules/         22 个业务模块（auth/task/scheduler/executor/sop/agent/...）
+│   │       ├── modules/         26 个业务模块（auth/task/scheduler/executor/sop/agent/...）
 │   │       ├── common/          守卫/拦截器/过滤器/装饰器
 │   │       ├── config/          配置加载与校验（ARCH-27）
-│   │       ├── migrations/      TypeORM 迁移（146 个）
+│   │       ├── migrations/      TypeORM 迁移（161 个）
 │   │       ├── data-source.ts   TypeORM 数据源定义
 │   │       └── main.ts          启动入口
 │   ├── admin-web/               React 19 管理台（Vite 8 / Ant Design 6）
 │   │   └── src/
-│   │       ├── pages/           20+ 页面（含 audit/settings/sops/agent-sessions 等）
+│   │       ├── pages/           32 个页面（含 audit/settings/sops/agent-sessions/projects/capabilities 等）
 │   │       ├── components/      通用组件
 │   │       ├── api/             后端 API 封装层
 │   │       ├── store/ hooks/    状态与 hooks
@@ -28,7 +28,7 @@ AutoCodeFlow/
 │   └── registry-pypi/           自建 PyPI 私有服务（FastAPI，:8003）
 ├── packages/                    ← 可复用包（11 个）
 │   ├── acf-cli/                 `@autocodeflow/cli` 命令行工具（bin: `acf`，Commander.js，已发布 npm）
-│   ├── mcp-server/              `autocodeflow-mcp-server` MCP Server（56 工具，已发布 npm）
+│   ├── mcp-server/              `autocodeflow-mcp-server` MCP Server（63 工具，已发布 npm）
 │   ├── autoflow-sdk/            `autoflow-sdk` Python 任务 SDK（httpx，已发布 PyPI）
 │   ├── autocodeflow-node-sdk/   `@autocodeflow/sdk` Node.js 任务 SDK（axios，已发布 npm）
 │   ├── autocodeflow-ai/         AI 分析引擎（Python，仓内）
@@ -38,7 +38,7 @@ AutoCodeFlow/
 │   ├── executor-protocol/       跨端执行器协议与网络策略契约（protocol.json）
 │   ├── contract-fixtures/       跨端响应信封与失败分类契约夹具（contract.json）
 │   └── docs-site/               VitePress SDK 文档站（GitHub Pages）
-├── examples/                    ← 官方示例库（8 个示例）
+├── examples/                    ← 官方示例库（9 个示例，含通用 scripts/ 示例）
 │   ├── daily-report/            每日报表导出（场景示例）
 │   ├── intranet-inspection/     内网巡检（场景示例）
 │   ├── desktop-data-entry/      桌面数据填报（场景示例）
@@ -46,12 +46,13 @@ AutoCodeFlow/
 │   ├── callback-report/         Python 回调上报示例
 │   ├── callback-report-node/    Node.js 回调上报示例
 │   ├── private-registry-deps/      Python 私服依赖示例
-│   └── private-registry-deps-node/ Node.js 私服依赖示例
+│   ├── private-registry-deps-node/ Node.js 私服依赖示例
+│   └── scripts/                 POSIX/Windows 脚本任务示例（shell 载体）
 ├── deploy/                      内网穿透与本地部署辅助（frp / gost / local）
 ├── design-system/               设计系统规范与品牌视觉源资产
 ├── infra/                       nginx 反代与本地基础设施 compose
 ├── config/                      共享配置
-├── scripts/                     部署 / demo / 压测 / 100+ 静态与真机守卫脚本
+├── scripts/                     部署 / demo / 压测 / 200+ 守卫脚本（根 203 个 .mjs，另有 api-i18n/ brand/ docs/ fixtures/ lib/ 五个子目录）
 ├── docs/                        项目文档（含 AGENT_HANDOFF.md、adr/、plan/、archive/ 与本 atlas 图谱）
 ├── .github/                     CI/发版/治理 workflows 与社区模板
 ├── docker-compose.yml           生产/staging 全量部署（含 .ha/.secure/.staging/.demo overlay）

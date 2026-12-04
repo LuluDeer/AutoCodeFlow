@@ -4,7 +4,7 @@
 
 ## 职责
 
-PyPI 包 `autocodeflow-http`（v0.1.0，Python >= 3.10）：给任务脚本提供一个**开箱即用的健壮 HTTP 客户端** `AutoFlowHttpClient`——内置指数退避重试、Bearer 鉴权头、简单熔断器。定位是"任务调用外部服务"（第三方 API、内部微服务），与 [autoflow-sdk](../autoflow-sdk.md) 里面向 admin-api 回调的 httpx 薄封装互不替代。
+PyPI 包 `autocodeflow-http`（v0.3.3，Python >= 3.10）：给任务脚本提供一个**开箱即用的健壮 HTTP 客户端** `AutoFlowHttpClient`——内置指数退避重试、Bearer 鉴权头、简单熔断器。定位是"任务调用外部服务"（第三方 API、内部微服务），与 [autoflow-sdk](../autoflow-sdk.md) 里面向 admin-api 回调的 httpx 薄封装互不替代。
 
 依赖（pyproject.toml 核实）：`httpx>=0.25.0`、`tenacity>=8.0.0`（重试原语）。dev extras 含 `pytest-httpx`。
 

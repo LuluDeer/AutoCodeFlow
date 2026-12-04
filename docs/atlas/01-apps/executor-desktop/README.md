@@ -1,9 +1,17 @@
 # executor-desktop 应用总览（Electron 桌面执行器）
-> 所属: docs/atlas/01-apps/executor-desktop · 最后核对: 2026-09-13 · 对应代码: apps/executor-desktop/src（main/、preload/、renderer/）
+> 所属: docs/atlas/01-apps/executor-desktop · 最后核对: 2026-12-04 · 对应代码: apps/executor-desktop/src（main/、preload/、renderer/、agent-worker/）
 
 ## 一句话定位
 
-executor-desktop 是 **Electron 托盘应用**：把 ncc 打包的 executor-node 作为子进程（`ELECTRON_RUN_AS_NODE=1`）托管运行，提供配置向导、状态窗口、任务历史、日志查看、系统通知与开机自启；对 admin-api 而言它就是一个 executor-node 实例，注册/心跳/回调协议不变。
+executor-desktop 是 **Electron 托盘应用**，现在承载五件事：
+
+1. **执行器托管**：把 ncc 打包的 executor-node 作为子进程（`ELECTRON_RUN_AS_NODE=1`）跑起来；对 admin-api 而言它就是一个 executor-node 实例，注册/心跳/回调协议不变。
+2. **Agent 托管**：中台派发的 SOP 指派由内置 Agent 领取、规划、试跑、验收（`main/agent/`，见 [agent.md](agent.md)），重活已挪到独立 `agent-worker` 子进程。
+3. **离线本地 Agent 工作台**：不接中台也能让本机 Agent 干活（`main/local-agent/`，见 [local-agent.md](local-agent.md)）。
+4. **中台操作台**：用用户 JWT 在桌面里做 SOP 发布/指派、审批、执行器与项目管理（`main/acf-console/`）。
+5. **独立工作台窗口**：把中台 `/workbench` 页面装进隔离窗口（ADR-044）。
+
+窗口、6 个 tab 与各页面职责见 [desktop-surfaces.md](desktop-surfaces.md)。
 
 ## 技术栈与版本（摘自 apps/executor-desktop/package.json）
 
@@ -18,7 +26,7 @@ executor-desktop 是 **Electron 托盘应用**：把 ncc 打包的 executor-node
 | 自启 | auto-launch | 5.0.6 |
 | 内核打包 | @vercel/ncc | ^0.44.0 |
 
-常用命令：`npm run dev`（vite）、`npm run build`（= build:executor → build:main → build:renderer）、`npm run dist:win|mac|linux`、`npm run test:main`（4 个 selftest：path-domain / token-crypto / updater / notifier-rules）、`npm run test:e2e`（Playwright，e2e/desktop-smoke.spec.js）。
+常用命令：`npm run dev`（vite）、`npm run build`（= build:executor → build:main → build:renderer）、`npm run dist:win|mac|linux`、`npm run test:main`（tsc 编译后串行跑 **93 个 selftest 入口**，覆盖 path-domain / token-crypto / updater / agent-* / local-agent / acf-console 等；源码里共 128 个 `*.selftest.*` 文件）、`npm run test:renderer`（渲染层 DOM 自检）、`npm run test:e2e`（Playwright，e2e/desktop-smoke.spec.js）。
 
 ## 架构（主进程 / 预加载 / 渲染）
 
@@ -30,7 +38,8 @@ executor-desktop 是 **Electron 托盘应用**：把 ncc 打包的 executor-node
 │ heartbeat     每 10s 轮询 http://127.0.0.1:<port>/health/live（2 失败→offline）│
 │ tray          托盘图标（online/offline/pending/stopped 四态）+ 菜单       │
 │ window-manager 状态/向导窗口（统一 webPreferences，见 ipc-and-security.md）│
-│ ipc-handlers  全部 IPC 通道白名单（config/executor/updater/history/log/apps）│
+│ ipc-handlers  主窗 46 个通道（配置/执行器/历史/日志/应用/更新/诊断/窗口/系统）│
+│ local-agent/ · acf-console/ · workbench-ipc  另三段独立通道（见 ipc-and-security）│
 │ updater       electron-updater：AUTOUPDATE_URL 泛用源 > GitHub Releases   │
 │ notifier      DSK-04：轮询 workDir/meta/*.json 捕获任务终态发系统通知      │
 │ autolaunch / token-crypto / path-domain / notifier-rules / logger        │
@@ -42,8 +51,8 @@ executor-desktop 是 **Electron 托盘应用**：把 ncc 打包的 executor-node
 │   'electronAPI', {…})            │
 └──────────────────────────────────┘
 ┌─ renderer（src/renderer/，React + Vite，hash 路由）──────────────────────┐
-│ pages/Wizard.tsx（首次配置向导）· StatusWindow.tsx（状态+日志流）          │
-│ pages/ConfigPage.tsx · HistoryPage.tsx（读 workDir/meta）· AppsPage.tsx  │
+│ 6 tab：StatusWindow · LocalWorkbench · History · Apps · AcfConsole · Config  │
+│ Wizard.tsx（首跑向导）；独立工作台窗口见 desktop-surfaces.md                │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -76,7 +85,13 @@ apps/executor-desktop/
 ├── resources/executor-node/index.js  内核产物（构建时生成）
 ├── src/main/…                        主进程（见架构图）
 ├── src/preload/index.ts              contextBridge 白名单桥
-├── src/renderer/…                    React 页面（Wizard/Status/Config/History/Apps）
+├── src/main/agent/                  执行器 Agent（循环/托管/浏览器/GUI/打包）
+├── src/main/local-agent/            离线本地 Agent 工作台（28 个 localAgent:* 通道）
+├── src/main/acf-console/            中台操作台主进程侧（15 个 acfConsole:* 通道）
+├── src/agent-worker/main.ts         Agent 子进程（无 HTTP 面，主进程 30s tick 驱动）
+├── src/preload/index.ts             主窗 contextBridge（1447 行）
+├── src/preload/workbench.ts         独立工作台窗口的极简桥（4 通道 + 1 事件）
+├── src/renderer/…                   React：6 tab（status/workbench/history/apps/console/config）+ Wizard
 └── e2e/desktop-smoke.spec.js         Playwright 冒烟（QA-12：env 隔离 userData）
 ```
 
@@ -89,7 +104,9 @@ apps/executor-desktop/
 
 ## 相关文档
 
-- [IPC 通道白名单与安全收敛](ipc-and-security.md) —— contextIsolation / token 掩码 / 路径域
-- [Agent 子系统（P7a 执行器 Agent）](agent.md) —— 权限档位 / 沙箱工作区 / 硬闸门 / 迭代循环
+- [IPC 通道白名单与安全收敛](ipc-and-security.md) —— 四段通道分区 / sender 闸 / token 掩码 / 路径域
+- [窗口与页面（desktop-surfaces）](desktop-surfaces.md) —— 6 tab / 独立工作台窗口 / 中台操作台
+- [Agent 子系统（执行器 Agent）](agent.md) —— 权限档位 / 沙箱工作区 / 硬闸门 / 循环 / 浏览器 / GUI / 打包 / 子进程
+- [离线本地 Agent 工作台](local-agent.md) —— 本地 provider 与中台 relay / 审批 / 撤销 / 会话
 - [executor-node](../executor-node/README.md) —— 被托管内核的完整文档
 - [执行器注册流程](../../04-flows/executor-registration.md) · [三种执行器对比](../executors-comparison.md)

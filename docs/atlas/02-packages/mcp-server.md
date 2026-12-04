@@ -5,7 +5,7 @@
 
 ## 职责
 
-npm 包 `autocodeflow-mcp-server`（bin `autocodeflow-mcp`；版本以 `packages/mcp-server/package.json` 为准，当前 1.3.0）：把 AutoCodeFlow 的任务/执行/应用/部署/执行器/审计/项目能力以 **MCP（Model Context Protocol）工具**形式暴露给 Claude、Cursor 等 AI Agent。本质是 admin-api REST 的一个"带语义包装"的客户端——每个工具做参数校验、端点调用、信封拆包与错误翻译，不含任何调度/执行逻辑。
+npm 包 `autocodeflow-mcp-server`（bin `autocodeflow-mcp`；版本以 `packages/mcp-server/package.json` 为准，当前 2.4.0）：把 AutoCodeFlow 的任务/执行/应用/部署/执行器/审计/项目能力以 **MCP（Model Context Protocol）工具**形式暴露给 Claude、Cursor 等 AI Agent。本质是 admin-api REST 的一个"带语义包装"的客户端——每个工具做参数校验、端点调用、信封拆包与错误翻译，不含任何调度/执行逻辑。
 
 依赖（package.json 核实）：`@modelcontextprotocol/sdk 1.32.2`、`node-fetch 3.3.2`、zod；engines `node>=20`。测试 vitest（根目录 `npm run test:mcp`）。
 
@@ -15,10 +15,12 @@ npm 包 `autocodeflow-mcp-server`（bin `autocodeflow-mcp`；版本以 `packages
 packages/mcp-server/
 ├── package.json        bin: autocodeflow-mcp → dist/index.js
 ├── src/
-│   ├── index.ts        McpServer 装配 + 注册 7 组工具（task/application/deployment/executor/observability/audit/project） + bin CLI（--help/--version）
-│   │                   VERSION 常量带 x-release-please-version 标记（lockstep 同步点）
+│   ├── index.ts        McpServer 装配 + bin CLI（--help/--version）；VERSION 带 x-release-please-version 标记
 │   ├── api.ts          apiRequest：Bearer 头、30s 超时、401 自愈刷新、信封 unwrap、错误翻译
-│   ├── tools.ts        全部工具注册 + TASK_TEMPLATES + buildExecutionTimeline
+│   ├── tools.ts        registerTask/Application/Mutex/Deployment/Observability/Sop 聚合入口 + tool_search + TASK_TEMPLATES + buildExecutionTimeline
+│   ├── tool-search.ts  tool_search 元工具的检索实现
+│   ├── redact.ts       日志/错误体脱敏；error-hints.ts 错误码→修复提示
+│   ├── tools/          15 个按域拆分的注册模块（task-* / deployment-* / executor / project / audit / turnaround-tools）
 │   └── __tests__/      api / tools / cli 测试
 ```
 
@@ -27,15 +29,38 @@ packages/mcp-server/
 - **传输：仅 stdio**（`StdioServerTransport`，JSON-RPC over stdin/stdout）。代码中无 HTTP/SSE transport——若需远程 MCP 需自行扩展。
 - **鉴权：Bearer（API Key 或用户 JWT 二选一）**——服务端按 `acf_` 前缀把 API Key 分流到 scope 校验链，其余按 JWT。环境变量：
   - `AUTOCODEFLOW_API_URL`（默认 `http://localhost:3105`）；
-  - `AUTOCODEFLOW_API_TOKEN`（**必填**，缺失直接退出 exit 1，W-07）：推荐填中台「系统设置 → API Keys」创建的 `acf_…`（可设有效期/永不过期，吊销即时生效；scope 决定可用工具，JWT-only 面 `/api-keys` `/auth` `/users` `/config` 对本包 56 个工具均不涉及）；ADMIN-only 工具（`approve_deployment` / `list_pending_approvals` 等）必须用用户 JWT；
+  - `AUTOCODEFLOW_API_TOKEN`（**必填**，缺失直接退出 exit 1，W-07）：推荐填中台「系统设置 → API Keys」创建的 `acf_…`（可设有效期/永不过期，吊销即时生效；scope 决定可用工具，JWT-only 面 `/api-keys` `/auth` `/users` `/config` 对本包 63 个工具均不涉及）；ADMIN-only 工具（`approve_deployment` / `list_pending_approvals` 等）必须用用户 JWT；
   - `AUTOCODEFLOW_API_REFRESH_TOKEN`（可选，**仅 JWT 有意义**）：401 时单飞 `POST /auth/refresh` 换发并重放一次，新 refreshToken 只存内存（BUG-14 自愈；进程重启重新注入）。API Key 无 refresh 语义，设了也不起作用。
   - **没有账号密码登录、没有 `--token` 参数、不落盘**——凭据只能经环境变量注入。
 - 每次 API 调用 30s 超时（N12）；成功响应剥掉 admin-api 全局 `{code,message,data}` 信封。unwrap 判据（WIKI-OPT-4 收紧）：对象含 `data` 键且 `code` 为**数值**即视为信封（对齐 ResponseInterceptor 的 `code` 恒为 `statusCode ?? 200`）；`message` 不再作为判据——实体自带 data+message 而无数值 code 时原样透传，不再被误解包截断成 data 值。
 - bin 入口支持 `--help` / `--version`；无参即启动 stdio server。
 
-## 工具清单（56 个，自 src/tools.ts 的 server.tool() 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
+## 工具清单（63 个，自 `src/tools.ts` + `src/tools/*.ts` 的 `server.tool()` 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
 
-**任务组 registerTaskTools（18）**
+按源文件分布（合计 63）：
+
+| 源文件 | 数 | 组 |
+|---|---|---|
+| tools/task-definition.ts | 3 | 任务定义 |
+| tools/task-update.ts | 1 | 任务部分更新 |
+| tools/task-execution.ts | 8 | 执行与日志 |
+| tools/task-operations.ts | 4 | 停/恢复/导出/导入 |
+| tools/task-version.ts | 3 | 版本史 |
+| tools/task-template.ts | 2 | 模板 |
+| tools/application.ts → registerApplicationTools | 6 | 应用 CRUD + AI 分析 |
+| mutex（tools.ts） | 4 | 互斥组 |
+| tools/deployment-deploy.ts | 3 | 部署下发 |
+| tools/deployment-lifecycle.ts | 2 | 升级/停止 |
+| tools/deployment-approval.ts | 4 | 审批（DEP-04） |
+| tools/executor.ts | 3 | 执行器 |
+| tools（observability） | 3 | 时间线/死信/调度健康 |
+| tools/audit.ts | 1 | 审计 |
+| tools/project.ts | 3 | 项目与成员 |
+| tools/turnaround-tools.ts | 6 | 协作反转：建/删任务、产物、Agent 消息/会话/审批 |
+| sop（tools.ts） | 6 | SOP 与 Agent 会话、澄清回复 |
+| tools.ts | 1 | `tool_search` 元工具 |
+
+**任务组（21，分布在 task-definition / task-update / task-execution / task-operations / task-version / task-template）**
 
 | 工具 | 关键参数 | 语义 |
 |---|---|---|
@@ -53,7 +78,13 @@ packages/mcp-server/
 | `kill_execution` | taskId, executionId | 强杀（路由 task-scoped 所以要 taskId） |
 | `retry_execution` | taskId, executionId, params? | 重跑=新建执行（admin-api 无原生 retry 端点），自动回放原执行 params（NF-06） |
 | `pause_task` / `resume_task` | taskId | 停/恢复排程（不影响进行中执行） |
+| `export_task` / `import_task` | taskId → 任务 JSON；import 反向 | 任务定义可移植（跨环境搬运不带执行史） |
+| `list_task_templates` | — | 列出可实例化模板 |
 | `create_task_from_template` | template, name, description?, overrides? | 从内置模板建任务（见下） |
+
+**SOP 组（6，tools.ts）**：`sop_list`、`sop_get`、`sop_assignments_pending`（执行侧待认领队列，带钉住的版本号）、`sop_clarification_reply`（对执行器澄清作结论：`answered` / `sop_amended` / `escalated_to_human`）、`agent_session_list`、`agent_session_get`。SOP 主线语义见 [sop-lifecycle](../04-flows/sop-lifecycle.md)。
+
+**协作反转组 registerTurnaroundTools（6，tools/turnaround-tools.ts）**：`create_task` / `delete_task`（按名或 id）、`list_artifacts`（产物检索，支持多查询参数）、`send_agent_message`（向执行中的 Agent 会话注入消息）、`cancel_agent_session`、`decide_agent_approval`（Agent 请求人工确认时的裁决入口）。这组是"AI 反过来驱动平台"的入口，与 SOP/Agent 会话共用状态机。
 
 **应用组 registerApplicationTools（6）**：`list_applications` `get_application` `create_application` `update_application` `delete_application` `analyze_application`（AI 健康分析）。
 
@@ -81,7 +112,8 @@ packages/mcp-server/
 1. 在 `tools.ts` 对应 `register*Tools` 里 `server.tool("my_tool", "<描述含语义与陷阱>", { zod 参数 }, handler)`；handler 只做 `call(method, path, body)` + `JSON_CONTENT`，HTTP 细节留给注入的 `call`（可 mock 单测）。
 2. 新参数一律过 zod 并 `.describe()`；注意后端 `forbidNonWhitelisted`——不要透传 DTO 白名单外的字段（参考 `trigger_task` 无 executorId 的注释）。
 3. 在 `src/__tests__/tools.test.ts` 用 mock `call` 补断言；若涉及新 REST 端点先看 [admin-api](../01-apps/admin-api/README.md)。
-4. 更新本文档与 [MCP 工具地图](../05-interfaces/mcp-tools.md)。
+4. 新增/删除工具后同步 `src/tools/` 的分组归属与本文档工具表；跑 `node scripts/mcp-tools-probe.cjs --check` 确认工具面 63 与注解完整。
+5. 更新 [MCP 工具地图](../05-interfaces/mcp-tools.md)。
 
 ## 相关文档
 

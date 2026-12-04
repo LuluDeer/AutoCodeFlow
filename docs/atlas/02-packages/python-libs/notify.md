@@ -4,7 +4,7 @@
 
 ## 职责
 
-PyPI 包 `autocodeflow-notify`（v0.1.0，Python >= 3.10）：让任务脚本**经由 admin-api 的通知通道发告警**，而不是自己直连企微/钉钉/Slack。渠道配置（Webhook 地址、SMTP 等）都沉淀在 admin-api 的通知配置里，任务代码只挑渠道、发消息——凭据不进任务环境。
+PyPI 包 `autocodeflow-notify`（v0.3.3，Python >= 3.10）：让任务脚本**经由 admin-api 的通知通道发告警**，而不是自己直连企微/钉钉/Slack。渠道配置（Webhook 地址、SMTP 等）都沉淀在 admin-api 的通知配置里，任务代码只挑渠道、发消息——凭据不进任务环境。
 
 依赖（pyproject.toml 核实）：仅 `httpx>=0.25.0`。
 
@@ -14,7 +14,7 @@ PyPI 包 `autocodeflow-notify`（v0.1.0，Python >= 3.10）：让任务脚本**�
 packages/autocodeflow-notify/
 ├── pyproject.toml
 ├── autocodeflow_notify/
-│   ├── __init__.py          导出 NotifyClient / NotifyChannel；__version__ = "0.1.0"
+│   ├── __init__.py          导出 NotifyClient / NotifyChannel；__version__ = "0.3.3"
 │   └── notify.py            全部实现
 └── tests/
     ├── conftest.py

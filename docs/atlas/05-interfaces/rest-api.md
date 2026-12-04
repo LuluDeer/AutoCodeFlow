@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-11-27 · 对应代码: apps/admin-api/src/modules/*（**38** 个 controller 文件，**35** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/*（**41** 个 controller 文件，**35** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 240 个操作 / 206 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。

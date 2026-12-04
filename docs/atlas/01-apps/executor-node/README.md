@@ -1,5 +1,5 @@
 # executor-node 应用总览（Node.js 执行器）
-> 所属: docs/atlas/01-apps/executor-node · 最后核对: 2026-10-25 · 对应代码: apps/executor-node/src
+> 所属: docs/atlas/01-apps/executor-node · 最后核对: 2026-12-04 · 对应代码: apps/executor-node/src
 
 ## 一句话定位
 
@@ -102,9 +102,19 @@ apps/executor-node/src/
 │                                 内存看护、进程 rlimit、命令封装与子进程运行
 ├── heartbeat-state.ts / startup-identity.ts / executor-instance-id.ts / device-identity.ts
 │                                 心跳状态、进程生命身份、实例 ID、设备指纹
-├── safe-path.ts / zip-guard.ts / zip-safety.ts / param-env.ts
-│                                 路径与 zip 安全、params→env 注入（A-11R）
-├── lib/ · generated/             内部工具库；executor-protocol 生成的 zod schema
+├── safe-path.ts / path-safety.ts / zip-guard.ts / zip-safety.ts / param-env.ts
+│                                 路径与 zip 安全（safe-path 187→path-safety 统一判据）、params→env 注入（A-11R）
+├── git-cache.ts / git-repo-credentials.ts / git-repo-dns-resolver.ts / git-repo-network-policy.ts
+│                                 gitRepo 任务：裸仓库缓存（558）、凭据注入、DNS 解析钩子、
+│                                 DNS rebinding/私网出网策略（284，与 python 侧同判据）
+├── pkg-cache.ts / shared-cache-lock.ts
+│                                 执行器包与依赖缓存（297）、跨进程缓存锁（132）
+├── log-page-index.ts / callback-attemptseq.ts / pull-schedule.ts
+│                                 日志行号分页索引（392）、回调 attempt 序号单调（32）、pull 轮询节流（120）
+├── capabilities.ts / shutdown-state.ts / logger.ts
+│                                 能力集合归一（39）、停机阶段状态机（28）、进程级 logger（62）
+├── lib/ · generated/             内部工具库；executor-protocol 生成的 zod schema（勿手改，见
+│                                 [executor-protocol](../../02-packages/executor-protocol.md)）
 └── routes/
     ├── execute.ts                POST /execute + POST /executions/:id/kill（核心管线，见 execution-pipeline.md）
     ├── health.ts                 /health /health/live /health/ready

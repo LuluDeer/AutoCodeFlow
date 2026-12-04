@@ -1,22 +1,22 @@
 # executor-python 应用总览（Python 执行器）
-> 所属: docs/atlas/01-apps/executor-python · 最后核对: 2026-09-13 · 对应代码: apps/executor-python（main.py、routers/、config.py 等）
+> 所属: docs/atlas/01-apps/executor-python · 最后核对: 2026-12-04 · 对应代码: apps/executor-python（main.py、routers/、config.py 等）
 
 ## 一句话定位
 
-executor-python 是 **FastAPI + uvicorn 异步任务执行器**：以 Python 为主运行时（uv venv 隔离依赖），兼容执行 node/shell 载体，向 admin-api 注册/心跳/回调的协议与 executor-node 完全对齐（多处源码注释直接标注"node XXX.ts parity"）。
+executor-python 是 **FastAPI + uvicorn 异步任务执行器**：以 Python 为主运行时（uv venv 隔离依赖），兼容执行 node/shell 载体，向 admin-api 注册/心跳/回调的协议与 executor-node 完全对齐，对齐方式已从"源码注释互相标注 parity"升级为 **`packages/executor-protocol/protocol.json` 单一事实源**（见 [executor-protocol](../../02-packages/executor-protocol.md)）：`generated/` 下的 pydantic 模型由该 JSON 生成，CI 有漂移与三向守卫。
 
 ## 技术栈与版本（摘自 apps/executor-python/requirements.txt）
 
 | 类别 | 依赖 | 版本 |
 |---|---|---|
-| Web 框架 | fastapi | 0.136.3 |
-| ASGI 服务 | uvicorn | 0.48.0 |
+| Web 框架 | fastapi | 0.141.1 |
+| ASGI 服务 | uvicorn | 0.53.0 |
 | HTTP 客户端 | httpx | 0.28.1 |
 | 系统指标 | psutil | 7.2.2 |
 | 重试 | tenacity | >=8.2.0 |
 | 配置 | pydantic-settings | 2.15.0 |
 | manifest 解析 | PyYAML | 6.0.3 |
-| 依赖安装器 | uv | 0.8.17（支持 `uv venv --no-project`） |
+| 依赖安装器 | uv | 0.13.4（支持 `uv venv --no-project`；含 PYSEC-2026-4321 修复） |
 
 常用命令（apps/executor-python 下）：`python main.py`（uvicorn 启动，`host=0.0.0.0`）、`pytest`（pytest.ini，tests/ 目录）。请求模型是 `routers/execute.py` 内的**唯一一份**本地 pydantic 模型（字段 `executionId` / `task`（dict）/ `params` / `secrets`）。**不要**改成复用 `autocodeflow_sdk.models.ExecuteRequest`：那份是客户端模型（`task: TaskConfig`、无 `secrets`），一旦被 import 进执行器，`req.task.get(...)` 会在 SDK 恰好安装时全部 AttributeError，且凭据被静默丢弃（EXEC-01）。
 
@@ -54,10 +54,19 @@ apps/executor-python/
 ├── artifacts.py                  产物收集上传（≤20 个 / ≤100MB，best-effort）
 ├── maintenance.py                磁盘 TTL 回收：任务目录/.git_cache/.venvs/dead-letter
 ├── routers/
-│   ├── execute.py                核心管线（约 1800 行）：/execute、/kill、回调、uv 安装、glue
+│   ├── execute.py                核心管线（6126 行）：/execute、/kill、回调、uv 安装、glue（明细见下）
 │   ├── health.py                 GET /health、GET /health/readiness
 │   ├── logs.py                   GET /api/logs/{execution_id}?fromLine=&limit=（≤2000）
 │   └── config.py                 POST /api/config/reload（驼峰/下划线双别名）
+├── generated/                    由 packages/executor-protocol/protocol.json 生成，勿手改
+│   ├── protocol_schemas.py       pydantic 模型（705 行，与 node 侧 zod 同源同序列化）
+│   ├── failure_classifier.py     failureReason 分类器（两侧同名产物）
+│   ├── protocol_categories.py    网络策略地址分类
+│   └── protocol_metadata_addresses.py
+├── interpreters.py               解释器探测/选择（1478 行）
+├── network_policy.py             出网策略执行（631 行，与 admin 同判据）
+├── zip_safety.py                 应用包解压安全（635 行：路径穿越/软链/炸弹）
+├── lib/file_lock.py              跨进程文件锁（537 行）
 └── tests/                        pytest：registration / kill / concurrency / callback_persistence ...
 ```
 

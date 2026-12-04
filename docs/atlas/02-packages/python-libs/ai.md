@@ -4,7 +4,7 @@
 
 ## 职责
 
-PyPI 包 `autocodeflow-ai`（v0.1.0，Python >= 3.10）：给任务脚本提供**AI 错误诊断与日志问答**能力。支持 OpenAI 兼容与 Ollama 两种后端，输出统一的结构化 `AnalysisResult`（summary / root_cause / suggestions / confidence）。它是任务侧的"轻量 AIAnalyzer"——与 admin-api 内置的执行失败 AI 分析、CLI/MCP 的 `analyze` 能力同源（admin-api 侧也有自己的 OpenAI/Ollama 接入），但本库面向任务代码本地调用。
+PyPI 包 `autocodeflow-ai`（v0.3.3，Python >= 3.10）：给任务脚本提供**AI 错误诊断与日志问答**能力。支持 OpenAI 兼容与 Ollama 两种后端，输出统一的结构化 `AnalysisResult`（summary / root_cause / suggestions / confidence）。它是任务侧的"轻量 AIAnalyzer"——与 admin-api 内置的执行失败 AI 分析、CLI/MCP 的 `analyze` 能力同源（admin-api 侧也有自己的 OpenAI/Ollama 接入），但本库面向任务代码本地调用。
 
 依赖（pyproject.toml 核实）：`openai>=1.0.0`、`httpx>=0.25.0`。注意：实现（`analyzer.py`）实际用 **httpx 直接 POST chat/completions 端点**，并未 import openai SDK——openai 是声明依赖，调用走 OpenAI 兼容 HTTP 协议（Ollama 同样走 `/v1/chat/completions`）。
 
@@ -14,7 +14,7 @@ PyPI 包 `autocodeflow-ai`（v0.1.0，Python >= 3.10）：给任务脚本提供*
 packages/autocodeflow-ai/
 ├── pyproject.toml
 ├── autocodeflow_ai/
-│   ├── __init__.py          __all__ = ["AIAnalyzer", "AnalysisResult"]；__version__ = "0.1.0"
+│   ├── __init__.py          __all__ = ["AIAnalyzer", "AnalysisResult"]；__version__ = "0.3.3"
 │   └── analyzer.py          全部实现（约 200 行）
 └── tests/
     ├── conftest.py

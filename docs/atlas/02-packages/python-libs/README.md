@@ -10,10 +10,10 @@
 
 | 库 | PyPI 名 | 版本 | Python | 运行时依赖 | 文档 |
 |---|---|---|---|---|---|
-| packages/autocodeflow-ai | `autocodeflow-ai` | 0.1.0 | >=3.10 | `openai>=1.0.0`、`httpx>=0.25.0` | [ai](ai.md) |
-| packages/autocodeflow-db | `autocodeflow-db` | 0.1.0 | >=3.10 | `sqlalchemy>=2.0`、`psycopg2-binary>=2.9` | [db](db.md) |
-| packages/autocodeflow-http | `autocodeflow-http` | 0.1.0 | >=3.10 | `httpx>=0.25.0`、`tenacity>=8.0.0` | [http](http.md) |
-| packages/autocodeflow-notify | `autocodeflow-notify` | 0.1.0 | >=3.10 | `httpx>=0.25.0` | [notify](notify.md) |
+| packages/autocodeflow-ai | `autocodeflow-ai` | 0.3.3 | >=3.10 | `openai>=1.0.0`、`httpx>=0.25.0` | [ai](ai.md) |
+| packages/autocodeflow-db | `autocodeflow-db` | 0.3.3 | >=3.10 | `sqlalchemy>=2.0`、`psycopg2-binary>=2.9` | [db](db.md) |
+| packages/autocodeflow-http | `autocodeflow-http` | 0.3.3 | >=3.10 | `httpx>=0.25.0`、`tenacity>=8.0.0` | [http](http.md) |
+| packages/autocodeflow-notify | `autocodeflow-notify` | 0.3.3 | >=3.10 | `httpx>=0.25.0` | [notify](notify.md) |
 
 构建体系统一为 setuptools（`pyproject.toml`，`requires = ["setuptools>=68"]`），每个库都是"单个源码模块 + 单个 `tests/` 目录"的最小布局（如 `autocodeflow_ai/analyzer.py` + `tests/test_analyzer.py`）。
 
@@ -29,7 +29,7 @@
 
 - **四库之间零相互依赖**，也不依赖 `autoflow-sdk`——任意按需安装。
 - 对 admin-api 只有 `notify` 一个明确的 REST 依赖点（`POST /api/notification/send`，N22 单数路由）；其余三库面向外部世界（AI 服务、业务数据库、任意 HTTP 端点）。
-- 全部**不在** release-please / release.yml 的 lockstep 发布矩阵中（当前 0.1.0，未发布到 PyPI 的流程里；经 [私有 PyPI](../../01-apps/registry-pypi/README.md) 分发是预期路径）。
+- 全部**不在** release-please / release.yml 的 lockstep 发布矩阵中（当前 0.3.3，未发布到 PyPI 的流程里；经 [私有 PyPI](../../01-apps/registry-pypi/README.md) 分发是预期路径）。
 
 ## 测试命令（根 package.json 核实）
 
@@ -61,7 +61,7 @@ npm run test:lib-db       # cd packages/autocodeflow-db    && python -m pytest t
 packages/autocodeflow-xxx/
 ├── pyproject.toml               setuptools>=68；[project] name/version/deps；dev extras
 ├── autocodeflow_xxx/            单一源码模块（下划线包名）
-│   ├── __init__.py              __version__ = "0.1.0" + __all__（公开 API 白名单）
+│   ├── __init__.py              __version__ = "0.3.3" + __all__（公开 API 白名单）
 │   └── <核心模块>.py            ai→analyzer.py / db→connection.py / http→client.py / notify→notify.py
 └── tests/                       conftest.py（mock 基建）+ 每模块一个 test_*.py
 ```
