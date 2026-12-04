@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CapabilitiesPage from '../pages/CapabilitiesPage';
 import { capabilitiesApi, type Capability, type CapabilityDump } from '../api/capabilities';
 import { client } from '../api/client';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { message } from '../utils/toast';
 import i18n from '../i18n';
 import type { AuthUser } from '../store/auth';
@@ -38,6 +39,10 @@ vi.mock('../api/capabilities', async (importOriginal) => {
 vi.mock('../utils/toast', () => ({
   message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
+
+// `useIsMobile` 统一 mock：既有桌面前提显式钉成 false，移动场景显式 true，
+// 不再依赖 jsdom 的 matchMedia 桩是否恰好是 false。
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 vi.mock('../store/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../store/auth')>();
@@ -142,6 +147,7 @@ async function openTransferModal() {
 
 beforeEach(async () => {
   await i18n.changeLanguage('zh');
+  vi.mocked(useIsMobile).mockReturnValue(false);
   authState.user = { id: 7, username: 'tester', role: 'user' };
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue(CAPS);
   vi.mocked(capabilitiesApi.create).mockReset().mockResolvedValue(CAPS[0]);
@@ -458,5 +464,49 @@ describe('能力注册表页面', () => {
     await waitFor(() =>
       expect(capabilitiesApi.update).toHaveBeenCalledWith(CAPS[0].id, { enabled: false }),
     );
+  });
+});
+
+describe('能力注册表移动端卡片列表（MOBILE-CARD-01）', () => {
+  it('≤768 渲染卡片列表而非表格，ADMIN 编辑/移交/停用/删除齐全，删除走二次确认', async () => {
+    // 反证：修复前的 `CapabilityTableCard` 没有 `isMobile` 分支——同样的
+    // `useIsMobile=true` 下仍渲染 `capabilities-table`，且页面上不存在
+    // `capabilities-mobile-list`。下面前两条断言在旧代码上必红。
+    authState.user = { id: 7, username: 'tester', role: 'admin' };
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(capabilitiesApi.list).mockResolvedValue([CAPS[0]]);
+    renderPage();
+
+    // 先等数据落到卡片（首屏先是 skeleton，不能拿加载态容器当最终态）。
+    await screen.findByText('浏览器能力');
+    const list = screen.getByTestId('capabilities-mobile-list');
+    expect(screen.queryByTestId('capabilities-table')).toBeNull();
+    expect(within(list).getByText('browser')).toBeTruthy();
+    expect(within(list).getByText('浏览器能力')).toBeTruthy();
+    expect(within(list).getByText('启用')).toBeTruthy();
+    expect(within(list).getByTestId('cap-mobile-edit-browser')).toBeTruthy();
+    expect(within(list).getByTestId('cap-mobile-transfer-browser')).toBeTruthy();
+    expect(within(list).getByTestId('cap-mobile-toggle-browser')).toBeTruthy();
+    expect(within(list).getByTestId('cap-mobile-delete-browser')).toBeTruthy();
+
+    fireEvent.click(within(list).getByTestId('cap-mobile-delete-browser'));
+    const pop = await waitFor(() => {
+      const el = document.querySelector('.ant-popover') ?? document.querySelector('.ant-popconfirm');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    expect(pop.textContent).toMatch(/capabilities\.delete\.confirm|确认删除/);
+    // 只到 Popconfirm，不真正执行删除。
+    expect(capabilitiesApi.remove).not.toHaveBeenCalled();
+  });
+
+  it('移动端读失败不渲染「暂无已登记的能力」，错误只由 Alert 承担', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(capabilitiesApi.list).mockRejectedValue(new Error('网关超时'));
+    renderPage();
+
+    expect(await screen.findByText('能力列表加载失败')).toBeTruthy();
+    expect(screen.getByTestId('capabilities-mobile-list')).toBeTruthy();
+    expect(screen.queryByText('暂无已登记的能力')).toBeNull();
   });
 });

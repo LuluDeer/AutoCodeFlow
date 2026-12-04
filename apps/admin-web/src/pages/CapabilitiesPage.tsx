@@ -34,6 +34,8 @@ import { showApiError } from '../utils/error';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
+import { useIsMobile } from '../hooks/useIsMobile';
+import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -68,7 +70,7 @@ interface CapabilityTableCardProps {
   onTransfer: (cap: Capability) => void;
 }
 
-/** 列表卡片：刷新 / 新建 / 错误提示 / 能力表格（含 ADMIN 操作列）。 */
+/** 列表卡片：刷新 / 新建 / 错误提示 / 桌面表格或 ≤768 移动卡片列表（含 ADMIN 操作）。 */
 function CapabilityTableCard({
   capabilities,
   isLoading,
@@ -84,6 +86,7 @@ function CapabilityTableCard({
   onTransfer,
 }: CapabilityTableCardProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   return (
     <>
       {error ? (
@@ -116,6 +119,19 @@ function CapabilityTableCard({
           </div>
         </div>
         <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            <CapabilitiesMobileList
+              capabilities={capabilities}
+              isLoading={isLoading}
+              error={error}
+              admin={admin}
+              busyId={busyId}
+              onEdit={onEdit}
+              onToggle={onToggle}
+              onRemove={onRemove}
+              onTransfer={onTransfer}
+            />
+          ) : (
           <Table<Capability>
             data-testid="capabilities-table"
             rowKey="id"
@@ -247,6 +263,7 @@ function CapabilityTableCard({
                 : []),
             ]}
           />
+          )}
         </div>
       </section>
     </>
