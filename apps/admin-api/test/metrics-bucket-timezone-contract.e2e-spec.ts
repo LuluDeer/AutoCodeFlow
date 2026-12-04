@@ -158,7 +158,8 @@ function buildService(ds: DataSource): ExecutorService {
  * 与会话时区无关，所以三组桶逐字节相同。
  */
 const BUCKET_MS = 15 * 60 * 1000;
-const BASE_MS = Math.floor((Date.now() - 3 * 60 * 60 * 1000) / BUCKET_MS) * BUCKET_MS;
+const BASE_MS =
+  Math.floor((Date.now() - 3 * 60 * 60 * 1000) / BUCKET_MS) * BUCKET_MS;
 
 /** epoch 毫秒 → naive 墙钟字面量（UTC 口径、无时区后缀），喂给 `$n::timestamp`。 */
 function naiveUtcWallClock(ms: number): string {
@@ -182,9 +183,24 @@ const FIXTURE = {
    * 的两条 + 跨桶一条：分桶若按会话时区漂移，跨桶那条的归属会变，桶数也会变。
    */
   rows: [
-    { naive: naiveUtcWallClock(BASE_MS + 1 * 60 * 1000), cpu: 10, mem: 20, running: 1 },
-    { naive: naiveUtcWallClock(BASE_MS + 14 * 60 * 1000), cpu: 30, mem: 40, running: 2 },
-    { naive: naiveUtcWallClock(BASE_MS + 16 * 60 * 1000), cpu: 50, mem: 60, running: 3 },
+    {
+      naive: naiveUtcWallClock(BASE_MS + 1 * 60 * 1000),
+      cpu: 10,
+      mem: 20,
+      running: 1,
+    },
+    {
+      naive: naiveUtcWallClock(BASE_MS + 14 * 60 * 1000),
+      cpu: 30,
+      mem: 40,
+      running: 2,
+    },
+    {
+      naive: naiveUtcWallClock(BASE_MS + 16 * 60 * 1000),
+      cpu: 50,
+      mem: 60,
+      running: 3,
+    },
   ],
 };
 
