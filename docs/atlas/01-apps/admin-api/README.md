@@ -1,6 +1,6 @@
 # admin-api 应用总览
 
-> 所属: docs/atlas/01-apps/admin-api · 最后核对: 2026-11-06 · 对应代码: apps/admin-api/src
+> 所属: docs/atlas/01-apps/admin-api · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src
 
 ## 一句话定位
 
@@ -38,7 +38,7 @@ main.ts
  │        ThrottlerModule            全局限流（THROTTLE_ENABLED=false 全域旁路）
  │        TypeOrmModule.forRootAsync buildTypeOrmDataSourceOptions()（含读写分离）
  │        BullModule.forRootAsync    Redis/BullMQ 连接 + job 保留策略
- │        22 个业务模块 + DomainEventModule/TracingModule（@Global）
+ │        26 个业务模块 + DomainEventModule/TracingModule（@Global）
  │        APP_GUARD 注册顺序: ThrottlerGuard → JwtAuthGuard → RolesGuard
  │        configure(): TraceIdMiddleware 挂到所有路由
  ├─ 3. 中间件/管道装配

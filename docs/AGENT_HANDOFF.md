@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-04 · docs 治理：按真实代码重写 atlas 过时断言）
+
+**做了什么**（5 个 commit，未 push，分支 `docs/cleanup-2026-12`）：把「文档停在 2026-09」的偏差按真实代码逐层重写，全部改动都有命令实测依据，不靠推测。
+
+- `702f0345` 新增 `02-packages/executor-protocol.md`（A3 三方契约：20 个语义域 / 13 个 schema / 生成→漂移→三向→破坏性四段守卫链）、`04-flows/sop-lifecycle.md`（SOP 主线 8 阶段时序与闸门）、`executor-desktop/local-agent.md`（离线工作台 28 通道）、`executor-desktop/desktop-surfaces.md`（6 tab + 独立工作台窗口 + 中台操作台）；包生态 11 包版本全改；MCP 56→63 工具按 18 个源文件重排；CLI 67→74 子命令；desktop 定位改为五件事、四段 IPC 93 handle；python `execute.py` 1800→6126（`routers/execute.py`）；node 补 13 个模块；全局数字 22→26 模块 / 146→161 迁移 / 20+→32 页面。
+- `8190fbaf` 07-testing CI job 44→45 并补 6 类遗漏 job；`add-new-web-page` 按 IA-v2 重写（`gatedPage` + `route-registry` 单一事实源）；`add-new-api-module` 迁移号 → 在盘 205 / 下一可用 206 + 新增「文档与地图同步」步；私服 `ADMIN_NPM/PYPI_REGISTRY_URL` 分键（R207）；回调补 attempt 序号/令牌三端同源/死信 sidecar。
+- `937358c7` 12 个后端模块补「近期新增文件」表（application rollout 1760 行、sop 正文扫描/澄清收件箱/滞后观测、ai SOP 化会话、executor 绑定守卫、capability SLA 告警等）；`task.md` 按 40 个真实文件重排，`task.service.ts` 2400→5377。
+- `a51e3d6b` 测试文档按实测重写：admin-api 147→657 spec / 4→43 e2e（8 个主题重分组）；admin-web 74→479 文件（约定改为就近 `__tests__`）；三执行器 88 spec / 85 py test 文件 / 93 selftest 入口。
+- `4479d153` + 本轮末尾：i18n 分包（F1）说明重写——`locales/` 114 文件 / 33 页面组，`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态 import，`merged.ts` 仅测试用。
+
+**验收口径（全部真跑过）**：`npm run test:docs` 7/7（含 45 例 selftest）；`check:metric-docs` / `check:size-caps` / `check:brand-drift` / `check:docs-site-sync` / `check:sdk-docs-truthfulness` / `check:audit-doc` / `check:infra-doc-counts` 全绿；`check-migrations`（161 唯一）/ `check-atlas-counts` / `check-interface-maps`（35 前缀 / 41 controller / 63 工具 / 80 动作）/ `check-no-hoisting` 全绿。最高级别：静态实测（文档层不涉及运行时）。
+
+**明确的后续项**：
+- `docs/design/*.md` 仍写着 `locales/zh.ts` 单文件 2089 行、i18n-key-check 三处同改——那是设计时点记录，未按 F1 更新；若要把 design 当活文档用，需整篇复核。
+- `AppDeploymentPage.tsx` + `pages/app-deployments/` 三组件无路由无生产 import（只有测试直接 import），仍在 `pages-governance.md` 标为孤立页，删除与否待产品确认。
+- 截图重拍需要 Docker + PG + Redis（本机 docker 不可用），维持「拍摄于 2026-11-23，此后导航重构」的版本说明。
+- `atlas` 里仍有少量「约 N 行」的粗口径描述（如部分模块文档），已优先修偏差 >15% 的；剩余属描述性而非断言。
+
+---
+
 ## 本次交接（2026-12-04 · develop CI 第四轮：真机暴露的 digest 字节行 / deploy fixture / 新解锁 telemetry）
 
 **背景**：commit `1ab2c49f` push 后 CI run `47288160261` 结束，失败 3 个。关键正向信号：上轮 north-star 修复生效（R436 真机 ✓），CI 流程首次走到同 job 第二步 R437 telemetry——之前被 R436 失败 + set -e 掩盖的**潜伏失败**首次暴露。
