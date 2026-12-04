@@ -1,6 +1,10 @@
 # 03 · 工具集与边界控制
 
-> 核心问题：Agent 能调什么？调危险动作时谁拦？拦不住会怎样？ · 最后更新：2026-11-01
+> 核心问题：Agent 能调什么？调危险动作时谁拦？拦不住会怎样？ · 最后更新：2026-12-04
+
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
+>
+> **口径提示（2026-12-04 补）**：本文写作时工具面是 `tools.ts` 单文件 **43 个工具、7 组注册函数**。R6「工具清单化」把大部分工具整块搬到 `tools/*.ts`（逐字节未改），拆完现状是 **63 个工具 / 14 个源文件**：`tools.ts` 20（`registerTaskTools` / `registerApplicationTools` / `registerMutexTools` / `registerDeploymentTools` / `registerObservabilityTools` / `registerSopTools` + `withStructuredToolErrors`）+ `tools/*.ts` 43（13 个文件有工具，`shared.ts` 只有共享构件）。分布见 [mcp-server.md](../../atlas/02-packages/mcp-server.md)，实测口径 `node scripts/mcp-tools-probe.cjs --check`（63/63）。下文的「43 个」是该时点的真实数字，分级逻辑与闸门设计不受拆分影响；新增的 20 个工具按同一分级表归档。
 
 ## 1. 工具来源：为什么收编 mcp-server 而不是另起一套
 

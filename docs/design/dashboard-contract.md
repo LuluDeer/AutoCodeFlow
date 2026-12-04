@@ -1,14 +1,23 @@
 # 执行总览（/dashboard）· 行为契约与测试钉子清单
 
 > 只读探查产出（未改任何源码）。用途：UI 全面重构时的「可删 / 必留 / 会连锁红」基线。
+
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
 > **口径提示（2026-12-04 补）**：本文写作时 i18n 还是 `src/locales/zh.ts` + `en.ts` 两个大文件，文中相关的文件路径、键数与「三处同改」说法均按当时布局。2026-12-01 的 F1 分包后，词条的事实源是 `src/locales/groups/<unit>.{zh,en}.ts`（33 组），`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态装载（`RouteI18nGate`）。现行结构见 [admin-web i18n 分包](../atlas/01-apps/admin-web/README.md#i18n-分包f12026-12-01-起)。本文其余部分属设计时点记录，读时以「当时的判断」为准。
 
 >
 > **探查手段**：`codegraph explore` / `node`（CLI 1.6.4，MCP 未在本会话暴露）；源码未由 CodeGraph 返回的部分才 Read；testid/i18n/CSS 用 grep；另跑相关测试作为「钉子当前是否仍有牙」的证据。
 >
-> **实测基线（2026-11-30）**：`npx vitest run` 27 个 dashboard 相关文件 → **27 passed / 233 tests passed**（21.1s）。工作区当前有未提交改动（`DashboardPage.tsx` 等 12 个 dashboard 文件处于 V4 重构中，`git diff --stat`：+507/−559），本清单描述的是**磁盘当前状态**，不是 HEAD。
+> **实测基线（2026-11-30，历史）**：27 个 dashboard 相关文件 233 例通过。当时工作区有未提交的 V4 重构（`+507/−559`）。
+>
+> **现状校准（2026-12-04）**：V4 重构已于 2026-12-01 提交（`a1ba8ca3` 执行总览按 cx 设计系统重写信息层级；`53a1f26d` 补路由级 i18n 装载）。本清单**逐条复核后仍有效**：
+>
+> - 13 个 `data-testid` 断言在源码中全部存在（含 `dashboard-empty-guide-create` 这类走 `data-testid={guideCta.testId}` 动态赋值的）；
+> - 31 个被引用的测试文件全部存在；
+> - `dashboard-*` 前缀用例本轮实跑 **14 文件 / 93 例通过**；
+> - 路由已改为 `gatedPage([...], () => import(...))`（`router.tsx:91`），不再是 `withSuspense`；下文行号属当时快照。
 
-路由注册：`src/router.tsx:76` → `{ path: 'dashboard', element: withSuspense(<DashboardPage />) }`；`src/router.tsx:74` 的 `index` 走 `RoleHomeRedirect`（首页不再默认进 dashboard）。
+路由注册：`src/router.tsx:91` → `{ path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) }`（写作时为 `:76` 的 `withSuspense`，i18n 分包后改 `gatedPage`）；`index` 由 `RoleHomeRedirect` 决定首页（不再是默认 dashboard）。
 页面根：`<div className="console-v4 dash-ux-page">`（`DashboardPage.tsx:409`），样式只 import `styles/dashboard-v2.css` + `styles/console-v4.css`（`:44-45`）。
 
 ---

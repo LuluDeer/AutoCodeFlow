@@ -1,10 +1,14 @@
 # 工作台（/workbench）行为契约与测试钉子清单
 
 > 用途：`apps/admin-web` UI 全面重构的"不许碰坏"清单。只读探查产出，未改动任何源码。
+
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
 > **口径提示（2026-12-04 补）**：本文写作时 i18n 还是 `src/locales/zh.ts` + `en.ts` 两个大文件，文中相关的文件路径、键数与「三处同改」说法均按当时布局。2026-12-01 的 F1 分包后，词条的事实源是 `src/locales/groups/<unit>.{zh,en}.ts`（33 组），`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态装载（`RouteI18nGate`）。现行结构见 [admin-web i18n 分包](../atlas/01-apps/admin-web/README.md#i18n-分包f12026-12-01-起)。本文其余部分属设计时点记录，读时以「当时的判断」为准。
 
 > 探查口径：CodeGraph 1.6.4（`codegraph explore/node`）+ 少量 grep（测试、json、css、locale）。
-> 生成时间：2026-11-30 19:30（Asia/Shanghai）。基线 commit `e822fbf7`，**工作区有大量未提交重构**（见 §1.3）。
+> 生成时间：2026-11-30 19:30（Asia/Shanghai）。基线 commit `e822fbf7`。
+>
+> **现状校准（2026-12-04）**：文中「工作区未提交重构」已全部落地——`373a5a60`（2026-12-01，feat(web-workbench): 工作台收敛为单一流程，下线草稿/预览双轨）把 refactor 提交了，`LegacyFlow.tsx` 及其 5 个子组件**已删除**；`49b00d0a` 同步下线 6 个双轨用例、新增 17 个缺陷/契约用例。因此 §1.2/§1.3/§5.4 与「风险 5」里关于 legacy 的描述属**重构前快照**，读 §5 的必留清单时以「本条仍存在」为准（已逐条核过，凡已删的都标了）。
 
 ---
 
@@ -24,7 +28,7 @@
 2. **12 个测试文件 `vi.mock` 了 5 条具体模块路径**（`../hooks/workbench-form`、`../hooks/useWorkbenchSession`、`../api/workbench`、`../api/sse-client`、`../hooks/workbench/useWorkbenchLiveSession`；另有 `webux-turnaround-chat-input` mock `../api/client`）：改文件名/移动目录 = 整批连锁失败。
 3. **3 个测试按路径读源码文本**：`pages/WorkbenchPage.tsx`（`webux-turnaround-chat-input.test.ts:39`、`i18n-migration-verify.test.tsx:97`）、`styles/workbench-v2.css`（`primary-button-contrast.ux.test.ts:64`）。改名/移动即红。
 4. **`components/workbench/WorkbenchSessionRail.tsx` 登记在 `apps/admin-web/scripts/i18n-key-baseline.json` 的 `dynamicCallFiles`**，`pages/WorkbenchPage.tsx` 亦然；改名不更新基线 → `npm run lint:i18n` exit 1。
-5. **`LegacyFlow` 派系（6 文件 / 27 个 testid）已无生产引用，但仍有 3 个整文件单测（`workbench-approval-status`、`workbench-approval-status-honest`、`workbench-resume-panel`）+ `positioning-ux-overhaul` 的 WORK-BUSINESS 段 + 3 个 e2e 直接依赖**。删它必须同步退役这些测试，否则"删代码=删测试"会被误判成回归。
+5. ~~**`LegacyFlow` 派系已无生产引用，但仍有 3 个整文件单测 + e2e 依赖**~~ —— **已闭环**：`373a5a60` 删掉 `LegacyFlow.tsx` 与 5 个 section，`49b00d0a` 退役了对应单测。残留的 e2e（§6）仍按 legacy testid 写，属「已脱节、跑必红」，见下方 §6 说明。
 
 ---
 
@@ -52,7 +56,13 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 
 ### 1.3 工作区状态（影响你的判断，务必注意）
 
-`git status` 显示本轮重构**尚未提交**：`WorkbenchPage.tsx` 149+/368−、`workbench-v2.css` 与 4 个新测试为 `??` 未跟踪、5 个旧测试已被 `D` 删除（`workbench-anchor-reset`、`workbench-convert-cta`、`workbench-convert-resume`、`workbench-preview.test`、`workbench-split-form`）。`e2e/` **零改动** → e2e 停留在重构前语法。
+~~`git status` 显示本轮重构尚未提交~~——**2026-12-01 已提交**（`373a5a60`）：`WorkbenchPage.tsx` 收敛为单一流程，`LegacyFlow` 双轨下线；5 个旧测试的删除与 17 个新用例在 `49b00d0a` 一并落地。`e2e/` 当时零改动这一事实仍成立（e2e 至今停留在重构前语法，见 §6）。
+
+当前实际结构（2026-12-04 核过）：
+
+- `pages/workbench/`：`{format,session-status,stream,types,types-public}.ts` + `WorkbenchCenter.tsx` + `WorkbenchShell.tsx`；`LegacyFlow.tsx` **已删**。
+- `components/workbench/`（生产在用）：`WorkbenchComposer`、`WorkbenchTimeline`、`WorkbenchInspector`、`WorkbenchSessionRail`、`DesktopAgentStrip`（均由 `WorkbenchPage.tsx` / `WorkbenchCenter.tsx` 渲染）。
+- `components/workbench/`（**生产已无 import，但仍是测试夹具**）：`WorkbenchPlanSection`、`WorkbenchRecordsSection`、`WorkbenchSubmitSection`、`WorkbenchSessionAction`，以及只被 `WorkbenchSessionAction` 引用的 `WorkbenchSessionPanel`。它们被 `positioning-ux-overhaul` / `workbench-approval-status(-honest)` / `workbench-resume-panel` 直接挂载断言，**不能单删组件**——要清理必须连带退役这些测试。
 
 ---
 
@@ -226,9 +236,9 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 | `primary-button-contrast.ux.test.ts` (222) | **按路径读 `styles/workbench-v2.css`**：`.wb2-primary` 规则存在、无 `--wb2-green*`、各状态复用 `--color-cta*`、`.wb2-cta-token.ant-btn-primary` 用 `--color-cta` | B（**按路径读 CSS**） | :64 / :200-213 |
 | `a11y-focus.test.tsx` (383) | 与工作台页面内部无关，仅 `route:/workbench` 作为首页落点（依赖 `homePathForRole`） | B（弱耦合） | :261 |
 
-### 5.4 已删/待删（工作区 `D` 状态，重构前就删了）
+### 5.4 已删（不是「待删」）
 
-`workbench-anchor-reset.test.tsx`、`workbench-convert-cta.test.tsx`、`workbench-convert-resume.test.tsx`、`workbench-preview.test.tsx`、`workbench-split-form.test.tsx`。
+`workbench-anchor-reset.test.tsx`、`workbench-convert-cta.test.tsx`、`workbench-convert-resume.test.tsx`、`workbench-preview.test.tsx`、`workbench-split-form.test.tsx` —— 随 `373a5a60` 的单一流程收敛在 `49b00d0a` 正式删除（共下线 6 个双轨用例，同提交新增 17 个缺陷/契约用例）。**不要再按这些文件名找钉子**；它们守护的行为现在由 `workbench-page-contract` / `workbench-session-guards` / `workbench-ux-visible-composer` / `diagwb-workbench-main-path` 等承接。
 
 ---
 

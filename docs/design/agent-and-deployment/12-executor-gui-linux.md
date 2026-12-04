@@ -4,6 +4,8 @@
 > 依据：[07-executor-agent.md](07-executor-agent.md) §6 GUI 能力域、[09-permission-profiles.md](09-permission-profiles.md) §2.3 hostAccess 档位、roadmap §9.9 残差行。
 > 本文的全部实测数据来自 Linux 侧开发机（Ubuntu GNOME Wayland 会话，`XDG_SESSION_TYPE=wayland`）——P7c Windows 切片当年没有的验证条件，现在有了。 · 最后更新：2026-10-19
 
+> **文档性质**：**冻结证据**（一次结论 / 一次实测）——不改写原文；结论若被后续改动推翻，另起文档或在文末追加「后续」。
+
 ## 1. 现有资产与硬不变量（Linux 后端必须逐条继承）
 
 P7c Windows 切片把 GUI 能力做成了「闸门（平台无关）+ 驱动（平台特定）」两层，闸门层

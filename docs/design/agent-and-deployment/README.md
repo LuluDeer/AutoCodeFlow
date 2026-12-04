@@ -2,6 +2,8 @@
 
 > 状态：**设计评审稿（未实现）** · 产出日期：2026-09 · 对应代码基线：`apps/admin-api` / `packages/mcp-server` · 最后更新：2026-10-19
 
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
+
 本目录是本轮"一键部署 + 中台内置 Agent"两个目标的完整设计。**先评审、再实现**。
 
 ## 文档索引
@@ -44,7 +46,7 @@
 
 | 能力 | 位置 | 复用方式 |
 |---|---|---|
-| 43 个 MCP 工具 | `packages/mcp-server/src/tools.ts` (52 KB) | **收编为 Agent 工具集**——它已经把 admin-api 的 HTTP 面封装好了 |
+| 63 个 MCP 工具 | `packages/mcp-server/src/tools.ts` + `tools/*.ts`（14 个源文件） | **收编为 Agent 工具集**——它已经把 admin-api 的 HTTP 面封装好了（写作时为 43 个；R6「工具清单化」拆分后合计 63，分布见 [mcp-server.md](../../atlas/02-packages/mcp-server.md)） |
 | AI provider 抽象 | `apps/admin-api/src/modules/ai/ai.service.ts` | 在 `callProvider` 加 `qwen` 分支 |
 | SSRF 守卫 + DNS pin | `common/utils/safe-http.util.ts` | Agent 一切出站调用复用，**不新开旁路** |
 | 日志脱敏 | `ai.service.ts` `sanitizeLogs()` | Agent 送模型前必须过同一函数 |
@@ -122,7 +124,7 @@
 | **P0** 一键部署脚本 | `deploy.sh`（双模 8 阶段）+ `doctor --json` + rollback | 29 项自检 |
 | **P1** Qwen 多模态 | `chatMultimodal` / `callQwenText` / `hasApiKeyForProvider` + 前端配置段 | 34 运行时 + 44 结构 |
 | **P2** Agent 运行时底座 | 三张表 + 推理循环 + 预算闸门 + 独立队列 + 5 项指标 | 66 运行时 |
-| **P3** 工具集与边界闸门 | 43 工具 + 6 类白名单 + 五道闸门 + 执行器 + 15 个只读执行体 | 98 边界（含 13 类红队） |
+| **P3** 工具集与边界闸门 | 43 工具（当时数；现值 63）+ 6 类白名单 + 五道闸门 + 执行器 + 15 个只读执行体 | 98 边界（含 13 类红队） |
 | **P4** 触发器 | 定时巡检 + 事件聚合窗口 + 会话/审批通知 | 37 + 31 |
 | **P5** SOP 协议 | 四张表 + front-matter 严格校验 + 6 个 SOP 工具 + Admin Web 页 | 58 |
 | **P6** 澄清循环（中台侧） | 协作 API 全套 + sop_review 会话 + maxRounds 硬闸 | 58（含 P5） |
@@ -165,7 +167,7 @@
 
 | # | 缺口 | 影响 |
 |---|---|---|
-| 3 | **执行器 Agent 协作 API 整个缺失** | mcp-server 是 stdio-only，43 工具无一可用于协作 → 已补 [11](11-agent-collaboration-api.md) |
+| 3 | **执行器 Agent 协作 API 整个缺失** | mcp-server 是 stdio-only，工具面无一可用于协作 → 已补 [11](11-agent-collaboration-api.md)（实现见 `sop-collab.controller.ts`） |
 | 2 | Agent 凭据链未定义 | 直接决定实现方式 → 已定：中台 in-process 走 Service 层；执行器复用 `validateTokenByAddress` + `capabilities` |
 | 1 | **Agent 与任务失败分析抢 AI 配额** | 会让任务失败分析**静默失效且不可观测** → 需独立配额 + 指标 |
 

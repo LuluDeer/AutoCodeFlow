@@ -4,6 +4,8 @@
 > **上游**：`REQUIREMENTS.md`(v0.3) / `DESIGN.md`(v0.1)
 > **本文件优先级**：当 DESIGN.md 与本文件冲突时，**以本文件为准**（本文件含 T01 实测修正）。 · 最后更新：2026-10-27
 
+> **文档性质**：**冻结契约 + 已实施**（2026-12-04 逐条核对：§2.1 `tasks.codeSource`、§2.2 `executors.interpreters`、§2.5 `interpreter_unavailable`（`protocol.json` 两处 + `ExecutionFailureReason`）均在代码中成立）。**改契约要先改本文并升版本**，不要只改代码；本文与实现冲突时以本文为契约、把实现改回来。
+
 ---
 
 ## 0. T01 实测结论（阻塞性前置，已完成 —— 修正需求假设）

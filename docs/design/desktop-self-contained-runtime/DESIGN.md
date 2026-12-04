@@ -7,6 +7,8 @@
 > `Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases.`
 > **一句话结论**：桌面执行器**缺一层「运行时自包含」**。它当前依赖宿主机恰好装过 Python / Node / git，但能力上报却按「执行器进程自身的形态」推导，两者口径不一致 → 上报的能力**无法在本机兑现**。 · 最后更新：2026-10-19
 
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
+
 ---
 
 ## 实施回写（2026-10 第一期 P0 落地）

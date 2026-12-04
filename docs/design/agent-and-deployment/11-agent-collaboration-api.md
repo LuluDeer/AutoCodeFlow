@@ -2,6 +2,8 @@
 
 > **这是复审发现的缺失子系统**（见 [10 §一·缺口 3](10-design-review.md)）。原设计只定义了「中台 Agent」和「执行器 Agent」，但**没说它们之间怎么通信**——而 mcp-server 是 stdio-only，43 个工具全是「管理平台资源」，没有一个能用于 Agent 协作。 · 最后更新：2026-10-19
 
+> **文档性质**：**活文档**——本文随代码更新维护；与实现冲突时以代码为准，并回头改本文（改完更新文首日期）。
+
 ## 1. 为什么必须新建
 
 ### 1.1 既有通道都不适用
@@ -119,6 +121,11 @@ POST /api/agent-collab/poll
 | `POST /api/agent-collab/assignments/:id/progress` | 进度心跳 | `(assignmentId, seq)` |
 | `POST /api/agent-collab/assignments/:id/complete` | 回报完成 | `(assignmentId, attempt)` |
 | `POST /api/agent-collab/assignments/:id/clarifications/ack` | **确认收到澄清回复**（P7d） | 游标单调推进（只前进不后退） |
+| `POST /api/agent-collab/assignments/:id/media` | 澄清期回传截图/录屏（P7d 后半） | 指派必须属于该执行器（防 A 机器给 B 的工单塞证据）；状态不设限——`blocked` 正是要发图的场景。字节落 artifacts，读侧走 `SopController.downloadMedia`（ADMIN） |
+| `POST /api/agent-collab/assignments/:id/candidate-package` | 验收通过后上传候选应用包（P7d 前半，07 §3.3） | 走**既有 executor-package 校验链**（PK 魔数/后缀白名单/zip bomb）；`uploadedBy` 由平台写成 `agent:sop:<executorId>`、版本带 `+agent.<时间戳>` 构建元数据（同 SOP 同版本可重复交付）；**只建包不部署**，部署仍走 `deploy_application`（DEP-04） |
+| `POST /api/agent-collab/llm` | 执行器 Agent 的模型推理**中转**（执行器不直连 provider） | `messages ≤64 条、单条 content ≤100KB`；provider 未启用时抛 **503**（不用 200 空串掩盖）；鉴权同上（执行器 token） |
+
+> **实现现状（2026-12-04 核）**：以上 8 个端点全部落在 `apps/admin-api/src/modules/sop/sop-collab.controller.ts`（`@Controller("agent-collab")`）：`poll` / `capability` / `clarifications` / `assignments/:id/{progress,complete,clarifications/ack,media,candidate-package}` / `llm`。后三个是本文写作后补的（媒体、候选包、LLM 中转），读本文 §3 时应把它们算进「上报侧」。
 
 **为什么幂等键由客户端生成**：网络重试时执行器会重发同一请求，中台按幂等键去重，**不会产生两条澄清**。这与既有 `triggerId`/`executionId` 的去重思路一致。
 
