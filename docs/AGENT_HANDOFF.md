@@ -13,6 +13,35 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 5 轮 · i18n 守卫补盲 + D 组全站错误态审计：2×P1 + 5×P2 收口）
+
+**为什么是这一轮**：R25 收口了 C 组四页，但同类「读取失败被渲染成 0/空态」的问题仍可能散落在其余页面；同时 `i18n-route-units` 的 `graphNeeds` 盲点已经导致过 users 密码规则、taskForm 重试词表两条真 P1。本轮并行做两件事：① 把守卫的「动态键直接 import 常量表 + authShell 允许集合」补成系统性判据；② D 组对 28 个路由做真栈 500 注入 + `?page=999` / `?pageSize=999` 扫描。
+
+**审计与守卫**
+- D 组报告 `artifacts/ux-audit-r5-2026-12-05/report-d.md`（182 张截图，真栈浏览器）：P0 0、P1 2、P2 5。P1：`/users?page=999`、`/agent-sessions?page=999` 有 total 但空页的假空态；P2：`/audit` 与 `/agent-sessions` 错误态同屏空态、`/users?pageSize=999` UI 999 vs 请求 100，及 P2-4 五页错误态 0 计数、P2-5 agent-trigger 错误态可写假开关。
+- `6f3d7df5` **i18n 守卫补盲**：`graphNeeds` 对动态键文件补「直接 import 模块的 literals」；路由覆盖 allowed 集合补 `authShell`（shared+rest），并加 `/tasks/new` 重试词表防回退用例。两次变异反证：去掉任一处即红（27 条路由缺键 / /tasks/new 缺 retry 键）。
+
+**修复（6 个业务提交）**
+- `a4c9f75e` **/audit 错误态**：移动卡片与桌面 `emptyText` 由统一 `auditEmptyNode(error,...)` 返回 null；`auditPagerState` 在 error 时 `active:false`，antd 分页器关闭；三态计算外提后非注释行 579≤585、函数体 633≤640（基线未动）。
+- `2d665d39` **/users 越界与 pageSize**：`?page=999` 移动端显示「当前页无数据（共 1 名用户）+ 回到第一页」、桌面 `totalPages` 自动钳制；`?pageSize=999` 在初始/URL 同步/分页 onChange 统一钳制到 1..100（UI 不再显示 999 条/页）。
+- `92c67688` **/agent-sessions 错误态与越界**：`AgentListEmpty` 四态（错误 null / 越界诚实提示 / 筛选无匹配 / 真·空库），`?page=999` 桌面+移动均给「共 N 个会话 + 回到第一页」，底栏在 loadError 时整体退场；非注释 1014≤1024、函数 984≤1025。
+- `1605f1ce` **/sops + /executor-packages 错误态**：Sops 桌面底栏（共 0 条+分页器）在 loadError 时整体不渲染；执行器包卡头计数改「数量未知」，真·空库仍显示「共 0 个包」。
+- `8b94222a` **/workbench + /tasks 错误态**：工作台会话列表 500 时页头/左栏计数改「—」，左栏独立错误视图+刷新入口；任务列表 500 时分页器退场，左侧计数保持空。
+- `bb4e9563` **设置页错误态**：SecuritySettings 会话读取失败时「吊销其他全部（—）」且禁用，不再显示 (0)；AgentTriggerSection 读取失败时来源/计划显示「读取失败，无法确定」、Switch 禁用，不再永久「读取中…」或误发 PUT。
+
+**验证分级（最高一级：真栈浏览器）**
+- D 组 28 路由 × 2 视口、182 张截图；每处修复在 1440/390 用真实 Vite+admin-api+浏览器 500 注入复验（截图见 `artifacts/ux-audit-r5-2026-12-05/fix-*`）。
+- 定向测试：审计/用户/会话三切片 9 文件 / **112 passed**；SOP/包/工作台/任务/设置五切片 7 文件 / **46 passed**；i18n 守卫 23 passed（含两次变异反证）。
+- `npm run build`（含 tsc）exit 0；`lint:i18n` exit 0（静态键 4111、zh/en 5102 对齐）；`check-size-caps` selftest + main 3082 文件 exit 0。
+- admin-web 全量 vitest：**487 files / 3,790 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- `graphNeeds` 只跟进**直接相对 import 一层**；barrel re-export / 非 `t()` 命名的动态翻译仍不在判据内（已是守卫注释明示的已知边界）。
+- `WorkbenchPage` 的错误计数通过 `as unknown as number` 穿过 `WorkbenchShell` 的 `number` prop 类型（渲染值正确）；后续把壳层 prop 放宽为 `number | string` 属独立小重构。
+- `/artifacts` 预览/下载仍缺真实有产物数据；`/dashboard` 单点 `/metrics/summary` 500 只产生全局 toast（SSE 快照仍提供 KPI），未列为缺陷但值得后续纳入审计口径。
+- 本地 `develop` 继续领先 `origin/develop` **33 个提交**（本轮 8 个：1 守卫 + 6 修复 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 4 轮 · 执行器/任务表单/列表三态收口 + C 组真栈审计）
 
 **为什么是这一轮**：R3 的 B 组留下一条 P2-3（执行器卡片空/错态），同时继续扩展真栈审计面到 R3 未覆盖的「SOP / 任务 / 执行记录 / 产物库」四页及三个下钻面。C 组只读审计（`artifacts/ux-audit-r4-2026-12-05/report-c.md`，63 张截图）发现 P0 0、P1 0、P2 3；本轮连同 B 组 P2-3 与 lead 复核新发现的一条任务表单裸 key 一起修掉。

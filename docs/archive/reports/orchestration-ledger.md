@@ -589,6 +589,19 @@
   - `graphNeeds` 动态键盲点仍只有两个定点守卫（PasswordStrengthMeter / RETRYABLE_ERROR_OPTIONS），未系统重写图算法。
   - 本地 develop 未 push；本轮 5 个提交待交付计划复核。
 
+### Round 26 — 2026-12-05（i18n 守卫补盲 + D 组全站错误态审计：2×P1 + 5×P2 收口）
+
+- 输入：R25 遗留的 `graphNeeds` 动态键盲点 + D 组对 28 路由做错误态/越界/pageSize 全站审计（`artifacts/ux-audit-r5-2026-12-05/report-d.md`，182 张截图）。
+- 结果（Round 26 收口，7 个业务提交 `6f3d7df5` / `a4c9f75e` / `2d665d39` / `92c67688` / `1605f1ce` / `8b94222a` / `bb4e9563`）：
+  - **审计发现**：P0 0、P1 2（users / agent-sessions 的 `?page=999` 假空态）、P2 5（audit 与 agent-sessions 错误态同屏空态、users pageSize UI/请求漂移、P2-4 五页错误态 0 计数、P2-5 agent-trigger 错误态可写假开关）。
+  - **守卫补盲**：`graphNeeds` 动态键文件补直接 import 常量表；路由 allowed 补 authShell；新增 `/tasks/new` 防回退用例，两次变异反证均红。
+  - **P1/P2 修复**：audit 错误态统一三态；users 越界三态+pageSize 钳制；agent-sessions 四态空态+越界；Sops/ExecutorPackages 错误计数；Workbench/TaskList 错误计数与分页；SecuritySettings 吊销计数未知态；AgentTrigger 错误态禁用与未知文案。
+- **验证**：定向 9 文件/112 passed + 7 文件/46 passed；i18n 守卫 23 passed（含变异）；`npm run build`（tsc）exit 0；`lint:i18n` 4111 键 / zh-en 5102；`check-size-caps` 3082 文件 exit 0；admin-web 全量 vitest **487 files / 3,790 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 27）：
+  - `graphNeeds` 仅直接 import 一层，barrel re-export / 非 `t()` 调用仍盲。
+  - `WorkbenchPage` 错误计数使用 `as unknown as number` 穿过壳层 number prop，待壳层类型放宽。
+  - `/artifacts` 预览/下载需真实产物数据；`/dashboard` 单点 metrics/summary 500 只有全局 toast。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
