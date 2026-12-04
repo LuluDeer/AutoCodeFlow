@@ -2455,6 +2455,22 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R14 起逐步建立、R16/R18 扩到多组三方契约。为什么必须读源码文本而不是 import：执行器与 admin-api 是**两个独立的 npm 项目 / 两个进程**，执行器侧无法 import admin 的 TS 常量（会拖入 Nest/TypeORM 整条依赖链）；而这类数值契约的失效形态是**静默的**——R14 实测 python 上传超时 30s 恰好等于 admin 的 REQUEST_TIMEOUT_MS，服务端正要回 201 时客户端先 abort。文本解析是这里唯一零依赖、可跨项目的方式。脆弱度已实测：文件改名或常量改计算式时断言会以「找不到 / 不可解析」红（有意为之，需同步维护）；`readPythonConstant` 只做正则 + 纯乘法求值、不 eval。"
+    },
+    {
+      "id": "STC-143",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/mobile-controls-css.test.ts",
+      "specLine": 40,
+      "needle": "const root = parse(readFileSync(CSS_PATH, 'utf8'));",
+      "reads": [
+        "apps/admin-web/src/styles/acf-responsive.css"
+      ],
+      "asserts": "用 postcss 扫 acf-responsive.css 的 @media (max-width:768px)：antd Switch 显式 min-height ≤24px（small ≤18px）、KPI sparkline 容器 <100px、主图 .recharts-responsive-container 仍保留 200px 下界；结构红：文件缺失 / @media 内解析出 0 条声明",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "2026-12-04 真栈 390 审查新增：通用 button 触控最小高度误伤 antd Switch（28×16 变 28×44），通用图表 min-height:200px 误伤 34px KPI sparkline（跨卡重叠 166px）。为什么必须读 CSS 源码文本：jsdom 不跑媒体查询与布局，运行时单测看不见；而这两条是静态样式契约，只改计算样式无法证明「新增一条通用规则又误伤组件」。用 postcss 真解析而非正则，豁免仅限上述三个显式例外；像素级 390×844 复验由真栈 Playwright 承担。"
     }
   ],
   "discipline": [
