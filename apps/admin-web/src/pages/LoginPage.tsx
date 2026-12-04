@@ -32,7 +32,7 @@ export default function LoginPage() {
   // UI-10：文案走 i18n key，中英切换即时生效（示范页；全站逐步迁移）
   const { t } = useTranslation();
   const { token } = theme.useToken();
-  const { setAuth } = useAuthStore();
+  const { setAuth, setHasHydrated } = useAuthStore();
   const [loading, setLoading] = useState(false);
   // SEC-03: TOTP 第二步状态——登录第一段返回 totpRequired 后进入动态码输入
   const [totpStage, setTotpStage] = useState(false);
@@ -68,6 +68,10 @@ export default function LoginPage() {
       return;
     }
     setAuth(res.accessToken, res.refreshToken, res.user ?? { id: 0, username: credentials.username });
+    // 真登录成功后强制打开 hydration 门：persist 回调若在边缘态失败
+    // （localStorage 损坏/同步异常），_hasHydrated 可能仍是 false，
+    // PrivateRoute 会停在骨架屏而看不到已建立的会话。这里与 setAuth 同事务开门。
+    setHasHydrated(true);
     // 401 登出跳转带 ?redirect=（仅接受站内路径，防开放重定向）——优先回跳原页面；
     // 无 redirect 且 role 已确定时直接按 homePathForRole 落到角色首页；
     // role 未随登录响应返回时先回壳层索引路由，由 MainLayout 拉 /auth/profile，

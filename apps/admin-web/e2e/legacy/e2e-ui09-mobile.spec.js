@@ -25,6 +25,49 @@ const PASS = 'admin123';
 
 test.use({ viewport: { width: 375, height: 812 } });
 
+// ── 登录辅助（与 e2e-full.spec.js 同口径：真栈强断言 + 平台无关等待）────────
+// Windows runner 实测 waitForURL/waitForFunction 可能因 headless 导航事件/rAF
+// 异常而假超时。改为显式断言登录响应 2xx+双 token，并用 Node 侧 expect.poll
+// 轮询真实 URL/localStorage；原有用例语义（375px 走查）完全不变。
+async function assertLoginResponse(resp, who) {
+  expect([200, 201], `${who}: /api/auth/login 必须 2xx，实际 ${resp.status()}`).toContain(resp.status());
+  const body = await resp.json();
+  const tokens = body && typeof body === 'object' && body.data ? body.data : body;
+  expect(tokens?.accessToken, `${who}: 登录响应必须含 accessToken`).toBeTruthy();
+  expect(tokens?.refreshToken, `${who}: 登录响应必须含 refreshToken`).toBeTruthy();
+}
+
+async function waitForLoginSession(page, who) {
+  try {
+    await expect.poll(async () => {
+      const state = await page.evaluate(() => {
+        let tokenLen = 0;
+        try {
+          const token = JSON.parse(localStorage.getItem('autoflow-auth') || '{}')?.state?.token;
+          tokenLen = typeof token === 'string' ? token.length : 0;
+        } catch { /* persisted 载荷损坏按未登录处理，不放行 */ }
+        return { leftLogin: !location.pathname.includes('/login'), tokenLen };
+      });
+      return state.leftLogin && state.tokenLen > 20;
+    }, {
+      timeout: 20000,
+      intervals: [100, 250, 500, 1000],
+      message: `${who}: 登录后必须离开 /login 且 localStorage(autoflow-auth) 落盘 accessToken`,
+    }).toBe(true);
+  } catch (err) {
+    const snapshot = await page.evaluate(() => ({
+      url: location.href,
+      alerts: Array.from(document.querySelectorAll('[role="alert"]'))
+        .map((n) => (n.textContent || '').trim()).filter(Boolean).slice(0, 3),
+      body: (document.body.innerText || '').slice(0, 400),
+      persisted: (localStorage.getItem('autoflow-auth') || '').slice(0, 100),
+    })).catch(() => ({ error: 'page.evaluate 失败' }));
+    throw new Error(
+      `${who}: 登录态未建立（URL/token 未同时满足）\n  snapshot=${JSON.stringify(snapshot)}\n  cause=${String(err)}`,
+    );
+  }
+}
+
 async function login(page) {
   await page.goto(`${BASE}/login`);
   await page
@@ -32,8 +75,13 @@ async function login(page) {
     .first()
     .fill(USER);
   await page.locator('input[type="password"]').first().fill(PASS);
+  const loginResp = page.waitForResponse(
+    (r) => /\/api\/auth\/login(?:[?#]|$)/.test(r.url()) && r.request().method() === 'POST',
+    { timeout: 20000 },
+  );
   await page.getByRole('button', { name: /登\s*录/ }).first().click();
-  await page.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 30000 });
+  await assertLoginResponse(await loginResp, 'ui09-login');
+  await waitForLoginSession(page, 'ui09-login');
 }
 
 /** 375px 下不得出现横向溢出（文档/body 宽度不得超过视口；+1px 容差抗亚像素） */

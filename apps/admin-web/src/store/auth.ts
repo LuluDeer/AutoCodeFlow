@@ -84,8 +84,24 @@ export const useAuthStore = create<AuthState>()(
       // 防护，后端 /auth/refresh 改读 Cookie），前端仅保留非敏感 user 摘要；
       // 该迁移涉及 admin-api 认证链路，不在本次前端注释修正范围内。
       partialize: (state) => ({ token: state.token, refreshToken: state.refreshToken, user: state.user }),
-      onRehydrateStorage: () => (state) => {
+      onRehydrateStorage: () => (state, error) => {
+        // 成功路径：state 是 merge 后的当前 store，开门放行路由守卫。
         state?.setHasHydrated(true);
+        // 失败路径（getItem / JSON.parse / migrate 抛错）：zustand 用
+        // (undefined, error) 调本回调，上面的 state?. 是 no-op——_hasHydrated
+        // 会永久停在 false，PrivateRoute 的 hydration fallback 永不退出（白屏）。
+        // 这里用 store 实例兜底开门：失败时内存里本就是未登录初始态，交给
+        // PrivateRoute 正常跳 /login，比永久骨架屏更可恢复。
+        // queueMicrotask 确保 create() 返回、useAuthStore 已初始化后再访问。
+        if (error) {
+          queueMicrotask(() => {
+            try {
+              useAuthStore.setState({ _hasHydrated: true });
+            } catch {
+              /* store 尚未初始化时不再兜底，避免异常掩盖原始 rehydrate 错误 */
+            }
+          });
+        }
       },
     },
   ),

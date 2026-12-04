@@ -700,11 +700,11 @@
     "apps/admin-web/e2e/legacy/e2e-full.spec.js": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1725,
-      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。 | 【2026-11-29 CI 红灯修复重签 1696→1725（+29 行）】归属 guard 改为非属主统一 404 后，原 RBAC 用例 35/37 硬断言 403 导致 CI e2e-full 红；新增 expectBlocked(resp,label,[403,404]) 判定「403/404 都算被拦且包络 code===HTTP status、非 JSON/5xx 仍红」，并给两个用例补被拦后 approvalStatus 仍 pending_approval 的无副作用断言；no-token 仍严格 401、其余写面仍严格 403、375px 无溢出断言未动。全部新增行都是安全红线测试，未放宽任何断言，回滚值 1696。",
+      "maxLines": 1770,
+      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。 | 【2026-11-29 CI 红灯修复重签 1696→1725（+29 行）】归属 guard 改为非属主统一 404 后，原 RBAC 用例 35/37 硬断言 403 导致 CI e2e-full 红；新增 expectBlocked(resp,label,[403,404]) 判定「403/404 都算被拦且包络 code===HTTP status、非 JSON/5xx 仍红」，并给两个用例补被拦后 approvalStatus 仍 pending_approval 的无副作用断言；no-token 仍严格 401、其余写面仍严格 403、375px 无溢出断言未动。全部新增行都是安全红线测试，未放宽任何断言，回滚值 1696。 | 【2026-12-04 Windows e2e 登录脆弱等待修复重签 1725→1770（+45 行）/ functionLines 23→30】login/loginAs 从裸 waitForFunction(等 /login 离开) 改为 waitForResponse 断言登录 2xx+accessToken/refreshToken 非空 + Node 侧 expect.poll 轮询 pathname/localStorage token（绕开 Windows headless rAF 节流）+ 失败现场快照（URL/alert/body/persisted）。新断言严格强于旧版（空 token 负向实测 exit 1），未跳过登录、未放宽任何用例断言；回滚值 1725/23。",
       "ceiling": {
-        "nonCommentLines": 1725,
-        "functionLines": 23,
+        "nonCommentLines": 1770,
+        "functionLines": 30,
         "ctorParams": 0,
         "exports": 0,
         "branchDensity": 12.6
@@ -1030,10 +1030,10 @@
       "owner": "guard-smith",
       "review_by": "2026-12-15",
       "maxLines": 285,
-      "why": "2026-11-04 实测 functionLines=320 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+5 非注释行 / 函数体 +4）**：P1-9 登录页页脚版本段对齐构建期注入的真实版本机制（7ac2cb9c，版本号单一事实源 version.txt，副标题/tooltip 同口径，+7/−1）。ceiling.nonCommentLines 280→285、functionLines 320→324、密度 9.3→9.5（<20 阈值，比值记录口径）。",
+      "why": "2026-11-04 实测 functionLines=320 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+5 非注释行 / 函数体 +4）**：P1-9 登录页页脚版本段对齐构建期注入的真实版本机制（7ac2cb9c，版本号单一事实源 version.txt，副标题/tooltip 同口径，+7/−1）。ceiling.nonCommentLines 280→285、functionLines 320→324、密度 9.3→9.5（<20 阈值，比值记录口径）。 | 【2026-12-04 hydration 门真 bug 修复重签 functionLines 324→325（+1 行）】completeLogin 在 setAuth 后显式 setHasHydrated(true)：persist 回调在边缘态失败时 _hasHydrated 可能仍 false，PrivateRoute 会停在骨架屏而看不到已建立的会话；与 setAuth 同事务开门，不变 happy path 行为。回滚值 324。",
       "ceiling": {
         "nonCommentLines": 285,
-        "functionLines": 324,
+        "functionLines": 325,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 9.5
