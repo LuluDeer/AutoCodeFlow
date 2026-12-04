@@ -77,7 +77,7 @@ SOP 发布产生**不可变版本快照**（v1.0.0，contentHash 锚定），执
 
 > **前置**（缺任一则本节只能看不能跑）：
 > - 一台桌面执行器（AutoCodeFlow 桌面执行器）在线，且「Agent（实验性）」已启用；
-> - 已配置可用的真实 LLM 供应商与 API Key（在桌面端设置中填写兼容 OpenAI 协议的模型与 Key，或通过中台「AI 接入注册表」配置并启用中台 LLM relay）。
+> - 已配置可用的真实 LLM 供应商与 API Key（在桌面端设置中填写兼容 OpenAI 协议的模型与 Key，或在中台「设置 → 模型接入与分配」登记模型渠道并启用中台 relay）。
 
 指派是管理面动作（ADMIN-only——发布权 = 间接的指令注入权，见
 [04 §4.3](../design/agent-and-deployment/04-sop-protocol.md)）：
