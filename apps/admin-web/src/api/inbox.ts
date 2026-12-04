@@ -60,6 +60,7 @@
 import type { useTranslation } from 'react-i18next';
 import { agentSessionUrl } from '../utils/agentSessionUrl';
 import { client } from './client';
+import { parsePageResponse } from './pagination';
 import {
   agentApi,
   type AgentApproval,
@@ -301,12 +302,6 @@ export function metaOf(
 
 // ── 各小节装载器 ──────────────────────────────────────────────────────────────
 
-interface PendingDeploymentsResponse {
-  data: AppDeployment[];
-  /** 后端 `findAll` 的 `total`（R278 已确认该端点**确实返回** total，无需编造）。 */
-  total: number;
-}
-
 /**
  * 1. 部署审批待办。
  *
@@ -316,11 +311,15 @@ interface PendingDeploymentsResponse {
 async function loadDeployments(
   signal?: AbortSignal,
 ): Promise<{ items: InboxItem[]; total: number | null; returned: number; truncated: boolean }> {
-  const res = await client.get<PendingDeploymentsResponse>('/app-deployments/approvals/pending', {
+  const body: unknown = await client.get('/app-deployments/approvals/pending', {
     ...(signal ? { signal } : {}),
     params: { page: 1, pageSize: SECTION_PAGE_SIZE },
   });
-  const rows = res?.data ?? [];
+  const res = parsePageResponse<AppDeployment>(body, {
+    module: 'inbox.deployments',
+    endpoint: '/app-deployments/approvals/pending',
+  }, { itemsKeys: ['items', 'data'] });
+  const rows = res.items;
   const items = rows.map((d) => ({
     id: `dep-${d.id}`,
     section: 'deployments' as const,
@@ -330,7 +329,7 @@ async function loadDeployments(
     detailUrl: `/applications/${d.applicationId}`,
     deployment: d,
   }));
-  return { items, ...metaOf(items.length, res?.total) };
+  return { items, ...metaOf(items.length, res.total) };
 }
 
 /**
@@ -512,8 +511,8 @@ async function loadAgentWaiting(signal?: AbortSignal): Promise<{ approvals: Inbo
   if (!pending.ok) {
     approvalSection = ERROR('agentApprovals', pending.error);
   } else {
-    const res: AgentPendingApprovalsWithStalled | undefined = pending.value;
-    const rows = res?.items ?? [];
+    const res = pending.value;
+    const rows = res.items;
     // R396：卡点行（granted 未 consumed）与 pending 行合并在同一「审批」小节。
     // 没有 stalled 字段的旧后端 ⇒ []，行为与此前逐字一致。
     const stalledRows = (res?.stalled ?? []).filter(
@@ -562,7 +561,7 @@ async function loadAgentWaiting(signal?: AbortSignal): Promise<{ approvals: Inbo
     sessions = ERROR('agentWaiting', sessionsRes.error);
   } else {
     const list = sessionsRes.value;
-    const items = (list?.items ?? []).map((s) => ({
+    const items = list.items.map((s) => ({
       id: `ses-${s.id}`,
       section: 'agentWaiting' as const,
       // 标题缺失留空串，由页面层回落类型标签/未命名文案；**绝不退回 sessionId**。
@@ -576,7 +575,7 @@ async function loadAgentWaiting(signal?: AbortSignal): Promise<{ approvals: Inbo
       canResume: s.status === 'waiting_input' && approvalsCertain && !approvalSessionIds.has(s.id),
       session: s,
     }));
-    sessions = READY('agentWaiting', items, metaOf(items.length, list?.total));
+    sessions = READY('agentWaiting', items, metaOf(items.length, list.total));
   }
 
   return { approvals: approvalSection, sessions };
@@ -706,7 +705,7 @@ async function loadAgentFailures(signal?: AbortSignal): Promise<InboxSectionStat
     page: 1,
     pageSize: SECTION_PAGE_SIZE,
   }, signal);
-  const items = (rows?.items ?? []).map((s) => ({
+  const items = rows.items.map((s) => ({
     id: `fail-${s.id}`,
     section: 'agentFailures' as const,
     title: s.title || s.id,
@@ -787,7 +786,7 @@ export function sopClarificationUrl(sopId: string, assignmentId?: string): strin
  */
 async function loadSopClarifications(signal?: AbortSignal): Promise<InboxSectionState> {
   const res = await sopsApi.pendingClarifications(SECTION_PAGE_SIZE, signal);
-  const rows = res?.items ?? [];
+  const rows = res.items;
   const items = rows.map((row) => {
     const question = truncateClarificationQuestion(row.question);
     return {
@@ -907,7 +906,7 @@ export function blockedHours(
  */
 async function loadSopBlocked(signal?: AbortSignal): Promise<InboxSectionState> {
   const res = await sopsApi.laggingAssignments(SOP_BLOCKED_WINDOW_HOURS, signal);
-  const rows = res?.items ?? [];
+  const rows = res.items;
   const items = rows.map((row) => ({
     id: `sopb-${row.assignmentId}`,
     section: 'sopBlocked' as const,
@@ -952,7 +951,7 @@ async function readSopBlockedTotal(signal?: AbortSignal): Promise<number | null>
 /** 7. 卡住会话（running 且久无进展）。 */
 async function loadStalled(signal?: AbortSignal): Promise<{ items: InboxItem[]; total: number | null; returned: number; truncated: boolean }> {
   const res = await agentApi.list({ stalled: 1, page: 1, pageSize: SECTION_PAGE_SIZE }, signal);
-  const items = (res?.items ?? []).map((s) => ({
+  const items = res.items.map((s) => ({
     id: `stal-${s.id}`,
     section: 'stalled' as const,
     title: s.title || s.id,
@@ -994,7 +993,7 @@ async function loadBacklogged(signal?: AbortSignal): Promise<{
   let pending: AgentSession[];
   try {
     const pendingRes = await agentApi.list({ status: 'pending', page: 1, pageSize: 200 }, signal);
-    pending = pendingRes?.items ?? [];
+    pending = pendingRes.items;
   } catch {
     pending = [];
   }

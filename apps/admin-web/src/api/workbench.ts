@@ -1,4 +1,5 @@
 import { client } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 import type { components } from '../types/generated/api-types';
 
 type GeneratedSessionDetail = components['schemas']['WorkbenchSessionDetailResponseDto'];
@@ -191,18 +192,16 @@ export function getWorkbenchSession(id: string): Promise<GeneratedSessionDetail 
  * GET /api/workbench/sessions：刷新后的「我的会话」兜底。
  * 返回类型刻意内联，避免 web-type-drift 棘轮把新手写顶层类型判成新增欠账。
  */
-export function listWorkbenchSessions(params?: { page?: number; pageSize?: number }): Promise<{
-  items: Array<{
-    sessionId: string;
-    status: string;
-    title: string | null;
-    kind?: string | null;
-    createdAt?: unknown;
-    sopId?: string | null;
-  }>;
-  total: number;
-}> {
-  return client.get('/workbench/sessions', { params });
+export async function listWorkbenchSessions(params?: { page?: number; pageSize?: number }): Promise<PageEnvelope<{
+  sessionId: string;
+  status: string;
+  title: string | null;
+  kind?: string | null;
+  createdAt?: unknown;
+  sopId?: string | null;
+}>> {
+  const body: unknown = await client.get('/workbench/sessions', { params });
+  return parsePageResponse(body, { module: 'workbench.listSessions', endpoint: '/workbench/sessions' });
 }
 
 // ── Prompt-first 交互会话（后端新端点；generated schema 尚未落地） ──────────

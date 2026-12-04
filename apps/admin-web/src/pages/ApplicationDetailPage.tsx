@@ -199,8 +199,8 @@ function useApplicationTasks(appId: string | undefined, enabled: boolean): Tasks
         controller.signal,
       );
       if (!controller.signal.aborted && mountedRef.current) {
-        setTasks(res.items ?? []);
-        setTotal(res.total ?? 0);
+        setTasks(res.items);
+        setTotal(res.total);
       }
     } catch (err: unknown) {
       if (!controller.signal.aborted && mountedRef.current) {

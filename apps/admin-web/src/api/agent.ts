@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parseCollectionResponse, parsePageResponse, type PageEnvelope } from './pagination';
 
 /**
  * P2 遗留补齐：Agent 会话查看面（对齐 admin-api agent.controller.ts，全
@@ -154,11 +155,12 @@ export const agentApi = {
     pageSize?: number;
     stalled?: number | string;
     stalledMinutes?: number | string;
-  }, signal?: AbortSignal) =>
-    client.get('/agent/sessions', { params, ...(signal ? { signal } : {}) }) as Promise<{
-      items: AgentSession[];
-      total: number;
-    }>,
+  }, signal?: AbortSignal): Promise<PageEnvelope<AgentSession>> =>
+    client.get('/agent/sessions', { params, ...(signal ? { signal } : {}) })
+      .then((body: unknown) => parsePageResponse<AgentSession>(body, {
+        module: 'agent.list',
+        endpoint: '/agent/sessions',
+      })),
   /**
    * R198：**待接管数**（`waiting_input` 会话的全量计数）。
    *
@@ -298,11 +300,16 @@ export const agentApi = {
    *   本身不可知，那件事由 `degraded` 表达（两者各自只说自己的事，不互相顶替）；
    * - `degraded` = 任一子查询失败（HTTP 仍 200）；整体不可用时后端给 503。
    */
-  listPendingApprovals: (limit?: number, signal?: AbortSignal) =>
-    client.get('/agent/approvals/pending', {
+  listPendingApprovals: async (limit?: number, signal?: AbortSignal): Promise<AgentPendingApprovalsResponse> => {
+    const body: unknown = await client.get('/agent/approvals/pending', {
       params: limit ? { limit } : undefined,
       ...(signal ? { signal } : {}),
-    }) as Promise<AgentPendingApprovalsResponse>,
+    });
+    return parseCollectionResponse<AgentPendingApprovalRow>(body, {
+      module: 'agent.listPendingApprovals',
+      endpoint: '/agent/approvals/pending',
+    }) as AgentPendingApprovalsResponse;
+  },
   /**
    * R278/U1：**收件箱计数一次拿全**（取代 5 个分散请求：deployments / waiting /
    * stalled / backlogged / queue-stall 各发一次）。
@@ -328,11 +335,16 @@ export const agentApi = {
    * ⚠️ `since` 是后端新增的**可选** query：缺省 = 不筛（旧行为不变）；本模块总是显式传，
    * 因为收件箱只关心「今天要处理的」窗口，窗口外的东西在会话列表里查得到。
    */
-  listFailedSessions: (params?: { since?: string; page?: number; pageSize?: number }, signal?: AbortSignal) =>
-    client.get('/agent/sessions', {
+  listFailedSessions: async (params?: { since?: string; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<PageEnvelope<AgentSession>> => {
+    const body: unknown = await client.get('/agent/sessions', {
       params: { status: 'failed', ...(params ?? {}) },
       ...(signal ? { signal } : {}),
-    }) as Promise<{ items: AgentSession[]; total: number }>,
+    });
+    return parsePageResponse<AgentSession>(body, {
+      module: 'agent.listFailedSessions',
+      endpoint: '/agent/sessions',
+    });
+  },
   /**
    * R311：TTFV 授权写入（POST /agent/telemetry/consent）。
    *

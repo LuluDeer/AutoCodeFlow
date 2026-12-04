@@ -1,4 +1,5 @@
 import { client } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 import { HEARTBEAT_TIMEOUT_FALLBACK_MS } from '../utils/executorLiveness';
 
 export interface Executor {
@@ -496,10 +497,15 @@ export const executorsApi = {
     client.post(`/executors/${id}/reload-config`, data) as Promise<{ queued?: boolean; commandId?: string } | null | undefined>,
   setOffline: (id: string) =>
     client.post(`/executors/${id}/set-offline`) as Promise<Executor>,
-  getExecutions: (id: string, params?: { page?: number; pageSize?: number }, signal?: AbortSignal) =>
-    signal
-      ? client.get(`/executors/${id}/executions`, { params, signal }) as Promise<{ total: number; items: ExecutorExecution[] }>
-      : client.get(`/executors/${id}/executions`, { params }) as Promise<{ total: number; items: ExecutorExecution[] }>,
+  getExecutions: async (id: string, params?: { page?: number; pageSize?: number }, signal?: AbortSignal): Promise<PageEnvelope<ExecutorExecution>> => {
+    const body: unknown = await (signal
+      ? client.get(`/executors/${id}/executions`, { params, signal })
+      : client.get(`/executors/${id}/executions`, { params }));
+    return parsePageResponse<ExecutorExecution>(body, {
+      module: 'executors.getExecutions',
+      endpoint: `/executors/${id}/executions`,
+    });
+  },
   getMetrics: (id: string, signal?: AbortSignal) =>
     signal
       ? client.get(`/executors/${id}/metrics`, { signal }) as Promise<ExecutorMetrics>

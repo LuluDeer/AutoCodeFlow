@@ -1,6 +1,6 @@
 import { client } from './client';
 import type { components } from '../types/generated/api-types';
-import type { PageResult } from './tasks';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 
 /**
  * P1-3：GET /artifacts 索引行（契约派生类型，与 openapi ExecutionArtifactRowDto 对齐；
@@ -94,8 +94,10 @@ export const artifactsApi = {
    * `total` 是**过滤后**总数；query 支持 applicationId / taskId / q / from / to / ext
    * 组合过滤，全部在 execution_artifacts 索引表上生效。
    */
-  listIndex: (query: ArtifactIndexQuery, signal?: AbortSignal) =>
-    client.get<PageResult<ArtifactRow>>('/artifacts', { params: query, signal }),
+  listIndex: async (query: ArtifactIndexQuery, signal?: AbortSignal): Promise<PageEnvelope<ArtifactRow>> => {
+    const body: unknown = await client.get('/artifacts', { params: query, signal });
+    return parsePageResponse<ArtifactRow>(body, { module: 'artifacts.listIndex', endpoint: '/artifacts' });
+  },
 
   previewArtifact: (
     execId: string,

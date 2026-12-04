@@ -368,7 +368,7 @@ export default function CommandPalette({
       .then((page) => {
         if (!alive()) return;
         setTotals((prev) => ({ ...prev, task: page.total ?? (page.items?.length ?? 0) }));
-        setResults((prev) => ({ ...prev, task: { status: 'ok', items: page.items ?? [] } }));
+        setResults((prev) => ({ ...prev, task: { status: 'ok', items: page.items } }));
       })
       .catch(() => {
         if (!alive()) return;
@@ -406,7 +406,7 @@ export default function CommandPalette({
       .then((page) => {
         if (!alive()) return;
         setTotals((prev) => ({ ...prev, execution: page.total ?? (page.items?.length ?? 0) }));
-        setResults((prev) => ({ ...prev, execution: { status: 'ok', items: page.items ?? [] } }));
+        setResults((prev) => ({ ...prev, execution: { status: 'ok', items: page.items } }));
       })
       .catch(() => {
         if (!alive()) return;

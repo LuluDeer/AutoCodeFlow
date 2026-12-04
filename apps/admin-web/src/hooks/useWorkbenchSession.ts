@@ -404,7 +404,7 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: 1, pageSize: SESSION_PAGE_SIZE });
         if (!alive || !mountedRef.current || requestId !== sessionListRequestRef.current) return;
-        const items = (list.items ?? []) as WorkbenchSessionListItem[];
+        const items = list.items as WorkbenchSessionListItem[];
         const total = typeof list.total === 'number' ? list.total : items.length;
         totalRef.current = total;
         commitSessions(items);
@@ -433,7 +433,7 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: nextPage, pageSize: SESSION_PAGE_SIZE });
         if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
-        const items = (list.items ?? []) as WorkbenchSessionListItem[];
+        const items = list.items as WorkbenchSessionListItem[];
         const total = typeof list.total === 'number' ? list.total : sessionsRef.current.length + items.length;
         const seen = new Set(sessionsRef.current.map((item) => item.sessionId));
         const merged = [

@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client as apiClient } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 
 // N-12（2026-10-07）：请求 DTO 切生成类型（此前手写副本与契约漂移两处——
 // role 被渲染成必填、currentPassword 根本不在契约里，均已修后端+生成器）。
@@ -36,7 +37,7 @@ export interface User {
 export const usersApi = {
   // USER-SEARCH-01：可选 search——后端 ListUsersDto 对 username/email 做
   // ILIKE 模糊匹配（前端只传参，不再前端 filter 当页数据）。
-  list: (page = 1, pageSize = 20, signal?: AbortSignal, search?: string) => {
+  list: async (page = 1, pageSize = 20, signal?: AbortSignal, search?: string): Promise<PageEnvelope<User>> => {
     // 后端 PageQueryDto 对 pageSize 有 @Max(100)；超出会 400
     // "Validation failed: pageSize must not be greater than 100"。
     // 在此夹紧而不是信任调用方——契约违规应在 API 层被挡住，而不是让
@@ -45,13 +46,12 @@ export const usersApi = {
     const url = `/users?page=${page}&pageSize=${safePageSize}${
       search ? `&search=${encodeURIComponent(search)}` : ''
     }`;
-    return signal
-      ? apiClient.get<{ list: User[]; total: number; page: number; pageSize: number }>(
-          url, { signal },
-        )
-      : apiClient.get<{ list: User[]; total: number; page: number; pageSize: number }>(
-          url,
-        );
+    const body: unknown = await (signal
+      ? apiClient.get(url, { signal })
+      : apiClient.get(url));
+    return parsePageResponse<User>(body, { module: 'users.list', endpoint: '/users' }, {
+      itemsKeys: ['items', 'list'],
+    });
   },
 
   /**
@@ -67,7 +67,7 @@ export const usersApi = {
   listAll: async (signal?: AbortSignal, maxPages = 20): Promise<User[]> => {
     const PAGE_SIZE = 100; // 后端 @Max(100) 上限，取满以减少往返
     const first = await usersApi.list(1, PAGE_SIZE, signal);
-    const all = [...(first.list ?? [])];
+    const all = [...first.items];
     const total = first.total ?? all.length;
     if (!Number.isInteger(total) || total < 0) {
       // total 不可信时不做翻页猜测——返回已拿到的这一页，好过空转或抛错，
@@ -78,7 +78,7 @@ export const usersApi = {
     for (let page = 2; page <= totalPages; page++) {
       if (signal?.aborted) break;
       const next = await usersApi.list(page, PAGE_SIZE, signal);
-      const batch = next.list ?? [];
+      const batch = next.items;
       if (batch.length === 0) break; // total 虚高时提前收敛
       all.push(...batch);
     }

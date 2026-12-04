@@ -127,7 +127,7 @@ async function cancelModalByTitle(titleText: string) {
 }
 
 beforeEach(() => {
-  mockedUsers.list.mockReset().mockResolvedValue({ list: usersFixture, total: 3, page: 1, pageSize: 20 });
+  mockedUsers.list.mockReset().mockResolvedValue({ items: usersFixture, list: usersFixture, total: 3, page: 1, pageSize: 20 });
   mockedUsers.create.mockReset();
   mockedUsers.update.mockReset();
   mockedUsers.remove.mockReset();
@@ -167,7 +167,7 @@ describe('UserManagementPage 列表渲染（QA-03）', () => {
             u.username.toLowerCase().includes(search.toLowerCase()) ||
             (u.email ?? '').toLowerCase().includes(search.toLowerCase()))
         : usersFixture;
-      return Promise.resolve({ list: filtered, total: filtered.length, page: 1, pageSize: 20 });
+      return Promise.resolve({ items: filtered, list: filtered, total: filtered.length, page: 1, pageSize: 20 });
     });
     renderPage();
     await screen.findByText('alice');
@@ -372,8 +372,8 @@ describe('UserManagementPage 空页钳制与 URL 同步（UX 边界）', () => {
     mockedUsers.list.mockImplementation((page) =>
       Promise.resolve(
         page === 3
-          ? { list: [makeUser({ id: 99, username: 'zoe' })], total: 41, page: 3, pageSize: 20 }
-          : { list: pool, total: 41, page: page ?? 1, pageSize: 20 },
+          ? { items: [makeUser({ id: 99, username: 'zoe' })], list: [makeUser({ id: 99, username: 'zoe' })], total: 41, page: 3, pageSize: 20 }
+          : { items: pool, list: pool, total: 41, page: page ?? 1, pageSize: 20 },
       ),
     );
     mockedUsers.remove.mockResolvedValue({ deleted: true } as never);

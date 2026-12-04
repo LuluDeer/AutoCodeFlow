@@ -222,6 +222,7 @@ export default {
   'palette.searching': '搜索中…',
   'palette.triggered': '已触发: {{name}}',
   'palette.viewFullList': '查看完整列表',
+  'pagination.invalidResponse': '分页响应无效（{{module}}）：字段 {{field}} 期望 {{expected}}，实际 {{actual}}',
   'projectCtx.all': '全部项目',
   'projectCtx.aria': '当前项目切换器',
   'projectCtx.default': '默认项目',

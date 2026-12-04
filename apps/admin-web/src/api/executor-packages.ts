@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parsePageResponse } from './pagination';
 
 export interface ExecutorPackage {
   id: string;
@@ -128,14 +129,18 @@ export const executorPackagesApi = {
    * 注意判据是 `=== undefined` 而不是 `!params.cursor`——后者会把空串一起删掉，
    * keyset 起点就永远进不去。
    */
-  list: (params?: ExecutorPackageListParams) => {
+  list: async (params?: ExecutorPackageListParams): Promise<ExecutorPackageListResult> => {
     let query = params;
     if (query && query.cursor === undefined) {
       const { cursor: _omit, ...rest } = query;
       void _omit;
       query = rest;
     }
-    return client.get('/executor-packages', { params: query }) as Promise<ExecutorPackageListResult>;
+    const body: unknown = await client.get('/executor-packages', { params: query });
+    return parsePageResponse<ExecutorPackage>(body, {
+      module: 'executor-packages.list',
+      endpoint: '/executor-packages',
+    });
   },
 
   /**
@@ -153,11 +158,13 @@ export const executorPackagesApi = {
    * （executor-packages-keyset-paging.test.tsx）。
    */
   listLatest: async (): Promise<ExecutorPackage[]> => {
-    const res = await client.get<{ items?: ExecutorPackage[]; total?: number }>(
-      '/executor-packages',
-      { params: { page: 1, pageSize: 100, status: 'active' } },
-    );
-    return res.items ?? [];
+    const body: unknown = await client.get('/executor-packages', {
+      params: { page: 1, pageSize: 100, status: 'active' },
+    });
+    return parsePageResponse<ExecutorPackage>(body, {
+      module: 'executor-packages.listLatest',
+      endpoint: '/executor-packages',
+    }).items;
   },
 
   /** 获取单个安装包详情 */

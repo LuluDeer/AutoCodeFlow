@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 
 // N-12（2026-10-07）：请求 DTO 切生成类型（后端 env 的 swagger 声明缺
 // additionalProperties 曾致生成 Record<string, never>，已修）。
@@ -475,15 +476,20 @@ export const mutexGroupsApi = {
 };
 
 export const deploymentsApi = {
-  list: (applicationId?: string, page = 1, pageSize = 20, approvalStatus?: string) =>
-    client.get<{ data: AppDeployment[]; total: number }>('/app-deployments', {
+  list: async (applicationId?: string, page = 1, pageSize = 20, approvalStatus?: string): Promise<PageEnvelope<AppDeployment> & { data?: AppDeployment[] }> => {
+    const body: unknown = await client.get('/app-deployments', {
       params: {
         ...(applicationId ? { applicationId } : {}),
         ...(approvalStatus ? { approvalStatus } : {}),
         page,
         pageSize,
       },
-    }),
+    });
+    return parsePageResponse<AppDeployment>(body, {
+      module: 'applications.deployments.list',
+      endpoint: '/app-deployments',
+    }, { itemsKeys: ['items', 'data'] });
+  },
   /**
    * 各应用的部署统计（每应用一行，服务端 GROUP BY 聚合）。
    *

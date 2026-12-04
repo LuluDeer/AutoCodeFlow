@@ -160,7 +160,7 @@ export default function UserManagementPage() {
       usersApi.list(page, pageSize, signal, debouncedSearch || undefined),
   });
 
-  const users: User[] = data?.list ?? [];
+  const users: User[] = data?.items ?? [];
   const total: number = data?.total ?? 0;
 
   // URL-SYNC-02（审计 P2）：双向同步——外部深链/前进后退现在会真正生效。
@@ -529,7 +529,7 @@ export default function UserManagementPage() {
                卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
               {users.length === 0 ? (
-                isLoading
+                error ? null : isLoading
                   ? <PageSkeleton variant="table" rows={4} />
                   : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')} />
               ) : (
@@ -598,7 +598,7 @@ export default function UserManagementPage() {
             // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
             // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
             scroll={{ x: 1070 }}
-            pagination={{
+            pagination={error ? false : {
               current: page,
               pageSize,
               total,
@@ -611,8 +611,9 @@ export default function UserManagementPage() {
               },
             }}
             locale={{
-              // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin
-              emptyText: isLoading
+              // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin；读失败时
+              // 由上方 StateError 说明，不再同时渲染「暂无用户」制造假空态。
+              emptyText: error ? null : isLoading
                 ? <PageSkeleton variant="table" rows={4} />
                 : (debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')),
             }}

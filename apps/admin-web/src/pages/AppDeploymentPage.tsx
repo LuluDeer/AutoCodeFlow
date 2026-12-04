@@ -200,7 +200,7 @@ export default function AppDeploymentPage({
     try {
       const deps = await deploymentsApi.list(applicationId, page);
       if (seq !== fetchSeq.current) return; // 已有更新的请求/卸载，丢弃过期响应
-      setDeployments(deps.data);
+      setDeployments(deps.items ?? deps.data ?? []);
       setTotal(deps.total);
       // UI-16：加载成功后清除上一次的页内错误态
       setLoadError(null);
@@ -222,7 +222,7 @@ export default function AppDeploymentPage({
         executorsApi.picker(),
       ]);
       if (seq !== fetchSeq.current) return; // 已有更新的请求/卸载，丢弃过期响应
-      setDeployments(deps.data);
+      setDeployments(deps.items ?? deps.data ?? []);
       setTotal(deps.total);
       setPickerExecutors(picker.items);
       setPickerTruncated(picker.truncated ? { total: picker.total, limit: picker.limit } : null);

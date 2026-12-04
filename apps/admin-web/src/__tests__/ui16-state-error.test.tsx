@@ -172,7 +172,7 @@ describe('UI-16 第二批：Executions / ExecutorList / UserManagement 页内错
     expect(screen.getByText('用户列表加载失败')).toBeTruthy();
 
     cleanup();
-    mockedUsers.list.mockResolvedValue({ list: [], total: 0, page: 1, pageSize: 20 });
+    mockedUsers.list.mockResolvedValue({ items: [], list: [], total: 0, page: 1, pageSize: 20 });
     renderWithQuery(<UserManagementPage />);
     await waitFor(() => expect(mockedUsers.list).toHaveBeenCalled());
     expect(screen.queryByTestId('state-error')).toBeNull();
@@ -191,7 +191,7 @@ describe('UI-16 AppDeploymentPage 页内错误态', () => {
     expect(screen.queryByText('该应用尚未部署')).toBeNull();
     expect(alert).toBeTruthy();
 
-    mockedDeployments.list.mockResolvedValueOnce({ data: [], total: 0 });
+    mockedDeployments.list.mockResolvedValueOnce({ items: [], data: [], total: 0 });
     // 部署页已不请求 list()（R3-E 收口：名字解析吃 picker 行），list mock 随之退场
     mockedExecutors.picker.mockResolvedValueOnce({
       items: [], total: 0, truncated: false, limit: 2000,
@@ -203,7 +203,7 @@ describe('UI-16 AppDeploymentPage 页内错误态', () => {
   });
 
   it('加载成功不渲染错误块', async () => {
-    mockedDeployments.list.mockResolvedValue({ data: [], total: 0 });
+    mockedDeployments.list.mockResolvedValue({ items: [], data: [], total: 0 });
     mockedExecutors.picker.mockResolvedValue({
       items: [], total: 0, truncated: false, limit: 2000,
     });

@@ -222,6 +222,7 @@ export default {
   'palette.triggered': 'Triggered: {{name}}',
   'palette.viewFullList': 'View full list',
   'projectCtx.all': 'All projects',
+  'pagination.invalidResponse': 'Invalid paginated response ({{module}}): field {{field}} expected {{expected}}, got {{actual}}',
   'projectCtx.aria': 'Current project switcher',
   'projectCtx.default': 'Default project',
   'projectCtx.placeholder': 'Select project',
