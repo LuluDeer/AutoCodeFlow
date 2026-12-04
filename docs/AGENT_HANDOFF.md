@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 13 轮 · MCP 默认项目 UUID 形状修复）
+
+**为什么是这一轮**：MCP 侧 `UUID_PATH_ID = z.string().uuid()` 与后端 `@IsUuidShape` 口径不一致：默认项目 `00000000-0000-0000-0000-000000000001` 的 version 位是 0，会被 MCP SDK 入站直接拒绝。普通用户的默认项目恰好是 `get_project_members` / `update_task.projectId` 最常见值；这是真实功能阻断，不是边界噪声。
+
+**修复（`f15c64ac`）**
+- `packages/mcp-server/src/tools/shared.ts`：`UUID_PATH_ID` 改为 8-4-4-4-12 十六进制形状正则，与后端 `IsUuidShape` 同口径；`../`、斜杠、`urn:uuid:`、花括号、空串仍拒绝，路径穿越防线不变。
+- `packages/mcp-server/src/tools/task-update.ts`：`projectId` 改用 `UUID_PATH_ID.nullable().optional()`，删除裸 `.uuid()`。
+- 新增 `tool-schema-fidelity.test.ts` 3 例：`get_project_members` 默认项目 ID 路径、`update_task` 默认项目 ID PATCH body、恶意路径/urn/花括号/空串反证。
+
+**验证**
+- `npx vitest run src/__tests__/tool-schema-fidelity.test.ts`：**25 passed**；旧实现上 2 failed（Zod `invalid_format format:"uuid"`），恢复后全绿。
+- `cd packages/mcp-server && npm test`：**402 passed / 14 test files**（基线 399 + 新增 3）。
+- `npm run typecheck` exit 0；eslint 3 文件 0 error；`check-size-caps` 3087 文件 exit 0；`git diff --check` exit 0。
+- 本轮为 **单测/内存替身级别**（证明 SDK 入站解析与 `call` 请求形状），未连真实 admin-api 集成；后端仍由 `resolveProjectId` 校验存在性与授权。
+
+**没做/留给下一轮**
+- `tools.ts` 的 `mutexGroupId`、`deployment-deploy.ts` 的 `executorId` 仍是裸 `.uuid()`；它们不是 projectId，若未来固定 ID 的 version 位异常需另开切片。
+- `UUID_SHAPE` 与后端 `isUuidShape` 是两处维护的同口径正则，存在未来漂移风险（已登记为残余）。
+- 本地 `develop` 领先 `origin/develop` **53 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 12 轮 · Agent 会话 pageSize 收口 + 全链守卫复检）
 
 **为什么是这一轮**：上一轮遗留 `useAgentListUrlState` 仍用自己的 `positiveInt(max 100)`：`?pageSize=999` 会 clamp 成 100，与全站 `parsePageSize` 的「非法回落 20」不一致；同时本轮对全仓做一次 guard matrix 复检，确认累计 UI/布局变更没有破坏守卫链。

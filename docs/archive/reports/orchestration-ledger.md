@@ -688,6 +688,18 @@
 - 本轮未收口（进 Round 34）：
   - 769–991 图标栏依赖 tooltip；Capabilities 配置解析表单独立移动卡片化；大页面函数体接近 size 上限；本地 develop 未 push。
 
+### Round 34 — 2026-12-05（MCP 默认项目 UUID 形状修复）
+
+- 输入：MCP `UUID_PATH_ID = z.string().uuid()` 与后端 `@IsUuidShape` 口径不一致：默认项目 `00000000-0000-0000-0000-000000000001` version 位 0，被 MCP SDK 入站拒绝；影响 `get_project_members` 与 `update_task.projectId`。
+- 结果（Round 34 收口，1 个代码提交 `f15c64ac`）：
+  - `UUID_PATH_ID` 改为 8-4-4-4-12 十六进制形状正则（与后端同口径）；`update_task.projectId` 同步；路径穿越/urn/花括号/空串仍拒。
+  - 新增 `tool-schema-fidelity` 3 例（旧实现 2 failed）：默认项目路径、PATCH body、反证。
+- **验证**：tool-schema-fidelity **25 passed**；MCP 全量 **402 passed / 14 files**；typecheck/eslint/size-caps/diff-check 均 exit 0。验证级别为单测/内存替身，未连真实 admin-api 集成。
+- 本轮未收口（进 Round 35）：
+  - `mutexGroupId` / deployment `executorId` 裸 `.uuid()` 的同类边界；
+  - `UUID_SHAPE` 与后端正则双份维护的漂移风险；
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
