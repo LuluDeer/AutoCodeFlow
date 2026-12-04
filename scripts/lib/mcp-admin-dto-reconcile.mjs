@@ -47,6 +47,88 @@ import { stripComments } from "./strip-comments.mjs";
 /** 计数口径标记：`textWithin` 与 `@MaxLength` 都是**码点**（见守卫头注的实测）。 */
 export const COUNT_UNIT = "codepoint";
 
+/**
+ * `kind:"local"` 豁免的**冻结棘轮**（R23/task-95，P1-B）。
+ *
+ * 背景（`docs/audit/round23-review-3.md` §1.2 实测）：`why` 原判据只有 truthy，
+ * `local` 也没有数量/身份约束 ⇒ 把任意一条映射改成
+ * `{"kind":"local","why":"x"}`（1 个字符）就能关掉该工具的全属性对账，
+ * 与 R21 删掉的「文件级自豁免」是同一族，只是粒度换成工具。
+ *
+ * 三条一起才够：
+ *   · `LOCAL_WHY_MIN_CHARS`：短理由 = 没理由（24 字符与 `check-package-adoption`
+ *     的 `MIN_WHY_LEN` 同口径）；
+ *   · `MAX_LOCAL_TOOLS`：数量上界。当前正好 1 条（`tool_search`），只许减不许增；
+ *   · `LOCAL_TOOL_ALLOWLIST`：身份冻结。只压数量挡不住「把唯一一条豁免换给别的
+ *     工具」—— 换完仍是 1 条，但被关灯的工具变了。新增 local 必须改这里并复核。
+ */
+export const LOCAL_WHY_MIN_CHARS = 24;
+export const MAX_LOCAL_TOOLS = 1;
+export const LOCAL_TOOL_ALLOWLIST = Object.freeze(["tool_search"]);
+
+/**
+ * `why` 必须说明「为什么没有后端路由」，不能只写长度够的泛泛理由。
+ * 当前 `tool_search` 的 why 含「纯本地」，命中。
+ */
+export const LOCAL_WHY_KEYWORDS = /纯本地|无后端路由|没有后端路由|不发(?:任何)?\s*HTTP|仅(?:在)?本地/;
+
+/**
+ * local 工具与后端路由的**关键词匹配**口径。
+ *
+ * 只从 controller 的 `@Controller/@Get/@Post/...` 路径 + 方法名里取词（不扫全文，
+ * 避免注释/变量名里的 `tool` 之类误报）；工具名按 snake/camel 拆词，去掉通用动词
+ * 与 `tool/mcp` 这类域名词后，**所有实词都出现在同一条路由里**才算「疑似后端路由」。
+ * 例：`send_agent_message` → [agent, message]，命中 `POST /agent/sessions/:id/messages`；
+ * `tool_search` → 实词为空，不会误报。
+ */
+const LOCAL_ROUTE_STOPWORDS = new Set([
+  "get", "set", "list", "create", "update", "delete", "remove", "add", "send",
+  "read", "fetch", "query", "search", "run", "exec", "execute", "do", "decide",
+  "deploy", "tool", "mcp", "admin", "api", "the", "and", "for", "with",
+]);
+
+function stemRouteToken(token) {
+  if (token.endsWith("ies") && token.length > 4) return `${token.slice(0, -3)}y`;
+  if (token.endsWith("ss") || token.endsWith("us")) return token;
+  if (token.endsWith("s") && token.length > 3) return token.slice(0, -1);
+  return token;
+}
+
+function routeTokens(raw) {
+  return String(raw ?? "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !LOCAL_ROUTE_STOPWORDS.has(t))
+    .map(stemRouteToken);
+}
+
+/** 找 local 工具在 controller 里疑似对应的后端路由；找不到返回 null。 */
+function findLocalBackendRoute(toolName, controllerSources) {
+  if (!Array.isArray(controllerSources) || controllerSources.length === 0) return null;
+  const name = String(toolName ?? "");
+  const wanted = [...new Set(routeTokens(name))];
+  for (const source of controllerSources) {
+    const text = typeof source === "string" ? source : source?.text;
+    if (typeof text !== "string") continue;
+    const file = typeof source === "string" ? "(controller)" : (source.file ?? "(controller)");
+    const stripped = stripComments(text);
+    const camel = name.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
+    if (name && (stripped.includes(name) || (camel !== name && stripped.includes(camel)))) {
+      return `${file}（源码里出现工具名 ${JSON.stringify(name)}）`;
+    }
+    if (wanted.length === 0) continue;
+    for (const method of parseControllerMethods(text)) {
+      const available = new Set(routeTokens(`${method.path} ${method.method}`));
+      if (wanted.every((t) => available.has(t))) {
+        return `${file}#${method.method} ${method.verb} ${method.path}`;
+      }
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // 通用文本工具
 // ---------------------------------------------------------------------------
@@ -1096,14 +1178,20 @@ const BOUND_LABEL = {
  *   按类名查 DTO（**已合并继承链**）；查不到返回 null
  * @param {(relFile: string) => Array<object>} input.controllerMethods
  * @param {string[]} input.constSources 解析 `@Max(SOME_CONST)` 用的源码集合
+ * @param {{min?: number, enum?: number, regex?: number}} [input.pairCounts]
+ *   可选计数器：本次对账实际形成的 min/enum/regex **可比对配对数**（就地累加）。
+ *   守卫据此执行「配对数下界冻结」；selftest 的纯函数用例也复用它。
  * @returns {Array<{code: string, tool: string, detail: string}>}
  */
 export function reconcile(input) {
   const { tools, map, readFile, controllerMethods, lookupDto, constSources = [] } = input;
+  const controllerSources = input.controllerSources ?? [];
   const enums = input.enums ?? parseEnumDeclarations(constSources);
   const byteConstraintNames = input.byteConstraintNames ?? new Set();
   const mcpSources = input.mcpSources ?? [];
   const dtoSources = input.dtoSources ?? constSources;
+  const pairCounts = input.pairCounts ?? {};
+  for (const key of ["min", "enum", "regex"]) pairCounts[key] ??= 0;
   const findings = [];
   const add = (code, tool, detail) => findings.push({ code, tool, detail });
 
@@ -1119,6 +1207,26 @@ export function reconcile(input) {
   for (const name of tools.keys()) {
     if (!byTool.has(name)) {
       add("TOOL_UNREGISTERED", name, `工具未登记进 scripts/mcp-admin-dto-map.json —— 未登记的工具**不许**静默跳过，要么补映射，要么显式标 kind:"local" 并写 why`);
+    }
+  }
+
+  // `kind:"local"` 的**数量与身份**棘轮（R23 P1-B）。只看 why 长度不够：
+  // 把唯一一条豁免换给另一个工具，why 可以写得很长而照样关掉对账。
+  const localEntries = entries.filter((e) => e.kind === "local");
+  if (localEntries.length > MAX_LOCAL_TOOLS) {
+    add(
+      "LOCAL_TOOL_CAP",
+      "-",
+      `kind:"local" 有 ${localEntries.length} 条（${localEntries.map((e) => e.tool).join(", ")}），冻结上界是 ${MAX_LOCAL_TOOLS} —— local 会关掉该工具的全部属性对账，新增豁免必须显式改守卫常量并复核（R23 P1-B）`,
+    );
+  }
+  for (const e of localEntries) {
+    if (!LOCAL_TOOL_ALLOWLIST.includes(e.tool)) {
+      add(
+        "LOCAL_TOOL_NOT_ALLOWLISTED",
+        String(e.tool ?? "-"),
+        `工具 ${JSON.stringify(e.tool)} 不在 local 冻结名单 [${LOCAL_TOOL_ALLOWLIST.join(", ")}] 里 —— 把已有豁免「换给」另一个工具同样是关灯（数量仍是 ${MAX_LOCAL_TOOLS} 也挡不住），必须显式改守卫常量并复核`,
+      );
     }
   }
 
@@ -1141,11 +1249,32 @@ export function reconcile(input) {
       byte: extractSchemaByteBound(p.text, schemaSources),
     }));
     if (e.kind === "local") {
-      if (!e.why) add("MAP_KIND_INVALID", e.tool, `kind:"local" 必须写 why（说明为什么这个工具没有后端 DTO 约束）`);
+      const why = typeof e.why === "string" ? e.why.trim() : "";
+      if (why.length < LOCAL_WHY_MIN_CHARS) {
+        add(
+          "MAP_KIND_INVALID",
+          e.tool,
+          `kind:"local" 的 why 太短（${why.length} < ${LOCAL_WHY_MIN_CHARS} 字符）—— 短理由等于没有理由，必须说明为什么这个工具没有后端 DTO 约束（R23 P1-B）`,
+        );
+      } else if (!LOCAL_WHY_KEYWORDS.test(why)) {
+        add(
+          "MAP_KIND_INVALID",
+          e.tool,
+          `kind:"local" 的 why 没有说明「无后端路由/纯本地」（当前 ${JSON.stringify(why)}）—— 泛泛的长理由同样不能豁免对账（R23 P1-B）`,
+        );
+      }
+      const route = findLocalBackendRoute(e.tool, controllerSources);
+      if (route) {
+        add(
+          "LOCAL_HAS_BACKEND_ROUTE",
+          e.tool,
+          `工具被标成 kind:"local"，但后端 controller 里有疑似对应路由：${route} —— 有后端路由就必须改成真实 body/noBody/query 映射，不许用 local 关掉对账（R23 P1-B）`,
+        );
+      }
       continue;
     }
     if (e.kind === "query") {
-      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source });
+      reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source, pairCounts });
       continue;
     }
     if (e.kind === "passthrough") {
@@ -1156,7 +1285,7 @@ export function reconcile(input) {
       add("MAP_KIND_INVALID", e.tool, `未知 kind:${JSON.stringify(e.kind)}（只认 body / noBody / query / local）`);
       continue;
     }
-    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source });
+    reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources, dtoSources, toolSource: tool.source, pairCounts });
   }
   return findings;
 }
@@ -1200,7 +1329,7 @@ function reconcilePassthrough({ e, add, readFile, controllerMethods, lookupDto }
 }
 
 /** `body` / `noBody`：先回读 controller 验证映射本身，再对参数面。 */
-function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "" }) {
+function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "", pairCounts = {} }) {
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
@@ -1279,6 +1408,7 @@ function reconcileHttp({ e, params, add, readFile, controllerMethods, lookupDto,
     enforceDtoToSchema: true,
     byteConstraintNames,
     dtoSources: dtoConsts,
+    pairCounts,
   });
   reconcileNestedDtoBounds({
     e,
@@ -1368,7 +1498,7 @@ function reconcileNestedDtoBounds({ e, params, dtoProps, add, lookupDto, mcpSour
  * 方向性沿用 R21 的威胁模型：**DTO 有约束而 schema 没有 ⇒ 红**（MCP 放行、后端 400）；
  * schema 有而 DTO 没有不红（更严只会误拒，不会放过非法值）。两边都有但不等 ⇒ 红。
  */
-function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enums, enforceDtoToSchema, byteConstraintNames = new Set(), dtoSources = constSources }) {
+function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enums, enforceDtoToSchema, byteConstraintNames = new Set(), dtoSources = constSources, pairCounts = {} }) {
   for (const p of params) {
     const dp = dtoProps.get(p.name);
     if (!dp) continue;
@@ -1446,6 +1576,7 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
       continue;
     }
     if (p.min.keyword !== "minimum" || dp.min.keyword !== "minimum") continue;
+    pairCounts.min = (pairCounts.min ?? 0) + 1;
     if (p.min.value !== dp.min.value) {
       add("MIN_DRIFT", e.tool, `参数 ${p.name}：schema \`${p.min.expr}\` = ${p.min.value}，后端 ${e.dto}.${p.name} \`${dp.min.expr}\` = ${dp.min.value}（数值下限）—— 两边必须逐字相等`);
     }
@@ -1472,6 +1603,7 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
     }
     const left = [...new Set(dtoEnum.values)].sort();
     const right = [...new Set(p.enumSpec.values)].sort();
+    pairCounts.enum = (pairCounts.enum ?? 0) + 1;
     if (left.join("\u0000") !== right.join("\u0000")) {
       add("ENUM_DRIFT", e.tool, `参数 ${p.name}：schema z.enum = [${right.join(", ")}]，后端 ${e.dto}.${p.name} ${dp.enumSpec.expr} = [${left.join(", ")}] —— 集合必须完全相等（不是包含）`);
     }
@@ -1494,6 +1626,7 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
       continue;
     }
     const normalize = (r) => `/${r.body}/${(r.flags ?? "").toLowerCase()}`;
+    pairCounts.regex = (pairCounts.regex ?? 0) + 1;
     if (normalize(dtoRe) !== normalize(p.regexSpec)) {
       add("REGEX_DRIFT", e.tool, `参数 ${p.name}：schema ${normalize(p.regexSpec)}，后端 ${e.dto}.${p.name} ${normalize(dtoRe)} —— 正则字面量（含 flags）必须逐字相等`);
     }
@@ -1501,7 +1634,7 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
 }
 
 /** `query`：参数走 query string，只对账约束（不判幽灵参数）。 */
-function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "" }) {
+function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "", pairCounts = {} }) {
   if (!e.dto && !e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
@@ -1592,5 +1725,6 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
     enforceDtoToSchema: true,
     byteConstraintNames,
     dtoSources: [readFile(e.dtoFile) ?? "", ...dtoSources],
+    pairCounts,
   });
 }

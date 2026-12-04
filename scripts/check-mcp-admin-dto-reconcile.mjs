@@ -126,14 +126,25 @@
  * 表本身也被**回读源码核对**（方法存在吗？`@Body()` 类型是登记的那个 DTO 吗？
  * DTO 类在那个文件里吗？）—— 表过期会红，不会因为"反正表是我写的"而静默失效。
  *
+ * `kind:"local"` 是唯一的「不对 DTO」出口（当前仅 `tool_search`），R23/task-97 P1-B
+ * 把这条出口收紧成四条同时生效的棘轮：
+ *   · `why` ≥ 24 字符，且必须说明「纯本地 / 无后端路由」（短理由 = 没理由）；
+ *   · `MAX_LOCAL_TOOLS = 1`，只许减不许增；
+ *   · `LOCAL_TOOL_ALLOWLIST` 身份冻结：把唯一豁免「换给」别的工具也红；
+ *   · **回读 controller 路由**：工具名实词（如 `send_agent_message` →
+ *     `agent/message`）命中某条 `@Get/@Post/...` 路径+方法名 ⇒ 说明它其实有后端
+ *     路由，必须改成真实映射，不许 local 关灯。
+ *
  * ## 反证（`--selftest` 逐条真跑子进程）
  *
- * 见 `runSelftest()`（27 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
+ * 见 `runSelftest()`（33 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
  * 幽灵参数红·body（R20 ②）/ 幽灵参数红·noBody / 缺登记红 / 扫描面塌方红（tools.ts 缺失、
  * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红 /
  * R22 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
  * 枚举缺 schema 红 / 正则漂移红；R23 9 条：字节一致绿 / 字节漂移红 / 字节缺失红 /
- * 嵌套一致绿 / 嵌套漂移红 / 嵌套缺失红 / query 一致绿 / query 幽灵红 / query 结构红。
+ * 嵌套一致绿 / 嵌套漂移红 / 嵌套缺失红 / query 一致绿 / query 幽灵红 / query 结构红；
+ * R23 P1-B 6 条：why 1 字符红 / 有路由的 send_agent_message 改 local 红（身份+路由）/
+ * local 数量超上限红 / 合规 local 控制组绿 / 配对数下界控制组绿 / 删 schema `.regex` ⇒ PAIR_FLOOR 红。
  *
  * 用法：`node scripts/check-mcp-admin-dto-reconcile.mjs [--check|--report] [--selftest] [--root=<dir>]`
  */
@@ -171,9 +182,21 @@ const DEFAULT_ROOT = resolve(HERE, "..");
 const MAP_REL = "scripts/mcp-admin-dto-map.json";
 const SHARED_REL = "packages/mcp-server/src/tools/shared.ts";
 
+/**
+ * R23/task-97 P1-B：**可比对配对数下界**（冻结棘轮，只许持平/上升）。
+ *
+ * 为什么需要：`update_task.runtimeVersion` 这类「schema 侧删掉 `.regex`」不会触发
+ * 任何漂移（`reconcileValueConstraints` 的设计是「双方都有才比对」），删一对就
+ * 静默少一对。下界按**当前实测**冻结；新增/删除约束导致配对数下降 ⇒ 结构红，
+ * 必须显式改本常量并在提交说明里复核。
+ *
+ * 数值在本文件 `--report`/主跑输出的 `pairs=min/enum/regex` 里可复现。
+ */
+export const PAIR_FLOORS = Object.freeze({ min: 28, enum: 30, regex: 9 });
+
 /** 解析 CLI：`--root=<dir>` 与 `--root <dir>` 两种形态都要认。 */
 function parseArgs(argv) {
-  const out = { root: DEFAULT_ROOT, selftest: false, report: false, check: false };
+  const out = { root: DEFAULT_ROOT, selftest: false, report: false, check: false, pairFloors: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--selftest") out.selftest = true;
@@ -181,6 +204,15 @@ function parseArgs(argv) {
     else if (a === "--check") out.check = true;
     else if (a === "--root") out.root = resolve(argv[(i += 1)] ?? ".");
     else if (a.startsWith("--root=")) out.root = resolve(a.slice("--root=".length));
+    else if (a.startsWith("--pair-floor=")) {
+      // **selftest 专用**：让 fixture 能钉一条任意下界；真实仓库在 runCheck 里
+      // 只看冻结的 PAIR_FLOORS，CLI 无法降低它。
+      const [key, value] = a.slice("--pair-floor=".length).split(":");
+      if (["min", "enum", "regex"].includes(key) && /^\d+$/.test(value ?? "")) {
+        out.pairFloors ??= {};
+        out.pairFloors[key] = Number(value);
+      }
+    }
   }
   return out;
 }
@@ -248,7 +280,7 @@ export function assertCountUnit(root) {
 }
 
 /** 跑一次完整对账。返回 `{ findings, stats }`（不打印、不退出）。 */
-export function runCheck(root, { verbose = false } = {}) {
+export function runCheck(root, { verbose = false, pairFloors = null } = {}) {
   const problems = [];
   let map;
   try {
@@ -302,6 +334,7 @@ export function runCheck(root, { verbose = false } = {}) {
   const sharedText = readFile(SHARED_REL);
   const mcpSources = sharedText === null ? [] : [sharedText];
   const classIndex = buildClassIndex(root);
+  const pairCounts = { min: 0, enum: 0, regex: 0 };
   const lookupDto = (cls) => {
     const hit = classIndex.get(cls);
     if (!hit) return null;
@@ -326,14 +359,35 @@ export function runCheck(root, { verbose = false } = {}) {
       byteConstraintNames,
       dtoSources,
       mcpSources,
+      controllerSources: collectControllerSources(root),
+      pairCounts,
     }),
   ];
+
+  /*
+   * 配对数下界：只在**真实仓库**启用（fixture 是刻意的精简样本）。`--pair-floor`
+   * 仅供 selftest 的 fixture 覆盖这条判据；真实仓库永远用冻结常量，不能被 CLI 降低。
+   */
+  const floors = isRealRepoRoot(root) ? PAIR_FLOORS : pairFloors;
+  if (floors) {
+    for (const key of ["min", "enum", "regex"]) {
+      const floor = floors[key];
+      if (typeof floor === "number" && pairCounts[key] < floor) {
+        findings.push({
+          code: "PAIR_FLOOR",
+          tool: "-",
+          detail: `${key} 可比对配对数 ${pairCounts[key]} < 冻结下界 ${floor} —— 删掉一侧约束会让这一对静默逃出对账（R23 P1-B），必须补齐或显式改守卫常量并复核`,
+        });
+      }
+    }
+  }
 
   const stats = {
     tools: tools.size,
     occurrences,
     files: files.length,
     registered: Array.isArray(map?.tools) ? map.tools.length : 0,
+    pairs: pairCounts,
     params: [...tools.values()].reduce((n, t) => n + (t.schemaText ? parseSchemaProps(t.schemaText).length : 0), 0),
     bounded: [...tools.values()].reduce(
       (n, t) => n + (t.schemaText ? parseSchemaProps(t.schemaText).filter((p) => /textWithin\(|\.max\(|\.length\(/.test(p.text)).length : 0),
@@ -351,6 +405,36 @@ export function runCheck(root, { verbose = false } = {}) {
   };
   if (verbose) printReport(tools, map);
   return { findings, stats };
+}
+
+/**
+ * 收集 `apps/admin-api/src/**\/*.controller.ts` 的全文，供 `kind:"local"` 的
+ * 「是否真有后端路由」核对（R23/task-97 P1-B）。
+ *
+ * 只读 controller（不是全 src）：判据是「@Get/@Post/... 的路径 + 方法名」，
+ * 不把 service/util 里出现的同名标识符当成路由。
+ */
+function collectControllerSources(root) {
+  const out = [];
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const abs = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === "node_modules" || ent.name === "__tests__" || ent.name === "dist") continue;
+        walk(abs);
+      } else if (ent.name.endsWith(".controller.ts")) {
+        out.push({ file: abs.slice(root.length + 1), text: readFileSync(abs, "utf8") });
+      }
+    }
+  };
+  walk(join(root, "apps/admin-api/src"));
+  return out;
 }
 
 /**
@@ -545,11 +629,12 @@ export class ThingDto {
     "apps/admin-api/src/thing.dto.ts": over.dto ?? dto("ThingDto", "  @MaxLength(4000)\n  content: string;"),
     ...(over.files ?? {}),
   });
-  const run = (files) => {
+  const run = (files, extraArgs = []) => {
     const repo = makeFixtureRepo(files);
-    const result = runGuard(fileURLToPath(import.meta.url), { args: [`--root=${repo.dir}`], cwd: repo.dir });
+    const result = runGuard(fileURLToPath(import.meta.url), { args: [`--root=${repo.dir}`, ...extraArgs], cwd: repo.dir });
     return { result, repo };
   };
+  const LOCAL_WHY = "纯本地工具：只在 MCP 进程内存里执行，没有后端路由";
   const cases = [
     {
       name: "一致绿：schema textWithin(4000) ↔ DTO @MaxLength(4000) ⇒ exit 0",
@@ -956,6 +1041,141 @@ export function register2(server: McpServer, call: unknown) {
         }
       },
     },
+    /*
+     * R23 第三轮复核 P1-B 的四条反证。修前 `kind:"local"` 只判 `why` truthy：
+     * 把 `textWithin(4000)` 改 8000 再写 `{"kind":"local","why":"x"}` ⇒ exit 0
+     * 「63 个工具全部对齐」。下面每条都必须真的红，且各自证明一条独立判据。
+     */
+    {
+      name: "P1-B 反证①：local why 只有 1 字符 ⇒ exit 1（修前只判 truthy ⇒ exit 0）",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: { $comment: ["fixture"], tools: [{ tool: "tool_search", kind: "local", why: "x" }] },
+            tools: toolSrc("{ content: textWithin(8000) }", "tool_search"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["MAP_KIND_INVALID", "why 太短", "24"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "P1-B 反证②：把有后端路由的 send_agent_message 改 local（长 why）⇒ 身份与路由双红",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: {
+              $comment: ["fixture"],
+              tools: [{ tool: "send_agent_message", kind: "local", why: LOCAL_WHY }],
+            },
+            tools: toolSrc(
+              "{ sessionId: z.string(), content: textWithin(8000) }",
+              "send_agent_message",
+            ),
+            controller: `import { Controller, Post, Body, Param } from "@nestjs/common";
+@Controller("agent")
+export class AgentController {
+  @Post("sessions/:id/messages")
+  postMessage(@Param("id") sessionId: string, @Body() dto: AgentMessageDto) { return dto; }
+}
+`,
+            dto: `import { MaxLength } from "class-validator";
+export class AgentMessageDto {
+  @MaxLength(4000)
+  content: string;
+}
+`,
+          }),
+        );
+        try {
+          expectExit(result, {
+            code: 1,
+            contains: ["LOCAL_TOOL_NOT_ALLOWLISTED", "LOCAL_HAS_BACKEND_ROUTE", "agent/sessions"],
+          });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "P1-B 反证③：local 数量 2 > 冻结上界 1 ⇒ LOCAL_TOOL_CAP（换豁免对象也挡）",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: {
+              $comment: ["fixture"],
+              tools: [
+                { tool: "tool_search", kind: "local", why: LOCAL_WHY },
+                { tool: "tool_search", kind: "local", why: LOCAL_WHY },
+              ],
+            },
+            tools: toolSrc("{ q: z.string() }", "tool_search"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["LOCAL_TOOL_CAP", "冻结上界是 1"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "P1-B 配对数下界控制组：一对可比对正则 + floor regex=1 ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ code: z.string().regex(/^[0-9]+$/) }"),
+            dto: dto("ThingDto", "  @Matches(/^[0-9]+$/)\n  code: string;"),
+          }),
+          ["--pair-floor=regex:1"],
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["PAIR_FLOOR", "REGEX_DRIFT"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "P1-B 控制组：allowlisted 的 tool_search + 合规 why + 无对应路由 ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: { $comment: ["fixture"], tools: [{ tool: "tool_search", kind: "local", why: LOCAL_WHY }] },
+            tools: toolSrc("{ q: z.string() }", "tool_search"),
+          }),
+        );
+        try {
+          expectExit(result, {
+            code: 0,
+            contains: "OK",
+            absent: ["LOCAL_TOOL_CAP", "LOCAL_TOOL_NOT_ALLOWLISTED", "LOCAL_HAS_BACKEND_ROUTE", "MAP_KIND_INVALID"],
+          });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "P1-B 反证④：schema 侧删掉 `.regex`（DTO @Matches 仍在）⇒ 配对数 0 < 1 红 PAIR_FLOOR",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            tools: toolSrc("{ code: z.string() }"),
+            dto: dto("ThingDto", "  @Matches(/^[0-9]+$/)\n  code: string;"),
+          }),
+          ["--pair-floor=regex:1"],
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["PAIR_FLOOR", "regex", "0 < 冻结下界 1"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
   ];
   const failed = reportCases(cases, { title: "mcp-admin-dto-reconcile selftest" });
   console.log(`  计数口径：${COUNT_UNIT}（textWithin 与 @MaxLength 同口径，直接比数字）`);
@@ -968,7 +1188,7 @@ function main() {
   if (args.selftest) {
     process.exit(runSelftest() === 0 ? 0 : 1);
   }
-  const { findings, stats } = runCheck(args.root, { verbose: args.report });
+  const { findings, stats } = runCheck(args.root, { verbose: args.report, pairFloors: args.pairFloors });
   if (!stats) {
     console.error("\nMCP ↔ admin DTO 对账：**无法开始**");
     for (const f of findings) console.error("  ✘ " + formatFinding(f));
@@ -977,7 +1197,8 @@ function main() {
   console.log(
     `扫描：${stats.tools} 个工具（${stats.files} 个源文件）· ${stats.params} 个参数 · ` +
       `${stats.bounded} 个带数值上限 · ${stats.byteBounded} 个带字节上限 · 映射表 ${stats.registered} 条 ` +
-      `(${Object.entries(stats.byKind).map(([k, v]) => `${k}=${v}`).join(" ")})`,
+      `(${Object.entries(stats.byKind).map(([k, v]) => `${k}=${v}`).join(" ")}) · ` +
+      `可比对配对数 min/enum/regex=${stats.pairs.min}/${stats.pairs.enum}/${stats.pairs.regex}`,
   );
   if (findings.length) {
     console.error(`\nMCP ↔ admin DTO 对账 FAILED：${findings.length} 处不一致`);

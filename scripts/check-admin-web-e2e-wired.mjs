@@ -26,7 +26,11 @@
  *     `playwright test --config=<cfg>`（缺省 `playwright.config.ts`）；
  *   · `npx playwright test --config=<cfg>` 直接调用也认；
  *   · 解析该 config 的 `testMatch` / `testIgnore`（正则字面量或 glob 字符串），
- *     逐个 spec 真匹配。只多不少：解析不到任何 config ⇒ 结构红，绝不当「全绿」。
+ *     逐个 spec 真匹配。**静态结构解析**（不执行配置，避免 webServer 等副作用）：
+ *     支持多行/单行 `defineConfig`、`module.exports`、`...base`（同文件 const /
+ *     import default / require 相对路径）；`testMatch` 必须显式且可解析，
+ *     `testIgnore` 同样不得是动态表达式。解析不出 ⇒ **结构红**，绝不当「全绿」——
+ *     否则一次 prettier 折叠或抽公共 base 就能让守卫永久假绿（R23 P1-A）。
  *
  * ## 自检（`--selftest`，全部真子进程）
  *
@@ -34,7 +38,8 @@
  * 登记表陈旧红、扫描面塌方红、事实源缺失红、job/step 级 `if:` 常量假值红、
  * YAML 等价写法（`if :` / `"if":` / 锚点 / 块标量）红、无关 job 误红控制组、
  * 精确归属等式与 4 类绕过回归、非 push-only 红灯与 `CI-SKIP-NONPUSH` 豁免、
- * `schedule || github.ref==develop` 的 push 可执行控制组。每条断言退出码 + 关键文本。
+ * `schedule || github.ref==develop` 的 push 可执行控制组；R23 P1-A 3 条：
+ * 单行 defineConfig / `...base` 组合式 / 不可解析 testIgnore。每条断言退出码 + 关键文本。
  *
  * ## 扫描面与归属等式（R21 复核 P1 的修法）
  *
@@ -1535,14 +1540,33 @@ export function selftest() {
   );
 
   subprocess(
-    "㉔ 组合式 `...base` 没有可解析 testMatch → 结构红（旧实现当覆盖全部）",
+    "㉔ 组合式 `...base`（testMatch 在 base 里）→ 真正解析 base，只覆盖 foo，bar/bulk 红",
     fixtureTree({
       ci: FIXTURE_CI(["npm run test:e2e:foo"]),
       fooConfig:
         "import { defineConfig } from '@playwright/test';\n" +
+        "import base from './playwright.base.config';\n" +
         "export default defineConfig({ ...base, testDir: './e2e' });\n",
+      extra: {
+        [`${WEB_REL}/playwright.base.config.ts`]:
+          "import { defineConfig } from '@playwright/test';\n" +
+          "export default defineConfig({ testMatch: /e2e\\/foo\\.spec\\.ts$/ });\n",
+      },
     }),
-    { code: 1, contains: ["结构错误", "找不到 testMatch"], absent: ["全部有归属"] },
+    {
+      code: 1,
+      contains: ["bar.spec.ts", "既没有被任何 CI job 执行", "归属计数对不上"],
+      absent: ["全部有归属", "解析失败"],
+    },
+  );
+
+  subprocess(
+    "㉕ testIgnore 不可解析（函数调用）→ 结构红（旧实现把它当「无排除」后全绿）",
+    fixtureTree({
+      ci: FIXTURE_CI(["npm run test:e2e:foo"]),
+      fooConfig: fixtureConfig(String.raw`e2e\/.*\.spec\.ts$`, "testIgnore: makeIgnore()"),
+    }),
+    { code: 1, contains: ["结构错误", "testIgnore", "解析失败"], absent: ["全部有归属"] },
   );
 
   return reportCases(cases, { title: "check-admin-web-e2e-wired selftest" });
