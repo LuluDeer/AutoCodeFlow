@@ -10,7 +10,7 @@
  * 入口：侧栏「自动化 → 产物库」、命令面板；任务详情 / 应用详情的「查看全部产物」
  * 携带 taskId / applicationId 深链预填筛选。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   DatePicker,
@@ -33,7 +33,7 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../api/queries';
@@ -59,6 +59,19 @@ import '../styles/list-pages-v5.css';
 const { Text } = Typography;
 
 const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 100;
+
+/** URL 深链的 pageSize 只接受 1..100；越界/非法回落默认 20（与 ProjectsPage 同口径）。 */
+function clampPageSize(raw: string | number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isInteger(n) && n > 0 && n <= MAX_PAGE_SIZE ? n : DEFAULT_PAGE_SIZE;
+}
+
+/** 页面初始值同步读 URL（合法正整数），避免首帧把深链参数误删。 */
+function initialPage(raw: string | null): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
 
 interface ArtifactFilterBarProps {
   applicationId?: string;
@@ -351,8 +364,11 @@ export default function ArtifactsPage() {
   const isMobile = useIsMobile();
 
   // ── URL 双向同步：筛选与分页都进地址栏，支持从详情页深链预填 ──────────────
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [searchParams] = useSearchParams();
+  const [page, setPage] = useState(() => initialPage(searchParams.get('page')));
+  const [pageSize, setPageSize] = useState(() =>
+    clampPageSize(searchParams.get('pageSize') ?? DEFAULT_PAGE_SIZE),
+  );
   const [applicationId, setApplicationId] = useState<string | undefined>();
   const [taskId, setTaskId] = useState<string | undefined>();
   const [q, setQ] = useState<string | undefined>();
@@ -374,7 +390,7 @@ export default function ArtifactsPage() {
     },
     {
       page: (v) => setPage(Number(v)),
-      pageSize: (v) => setPageSize(Number(v)),
+      pageSize: (v) => setPageSize(clampPageSize(v)),
       applicationId: (v) => setApplicationId(v || undefined),
       taskId: (v) => setTaskId(v || undefined),
       q: (v) => setQ(v || undefined),
@@ -422,9 +438,20 @@ export default function ArtifactsPage() {
   const list = indexPage?.items ?? [];
   // 真实总数：直接读后端过滤后的 total，不再用「本页行数 == pageSize」猜下一页。
   const total = indexPage?.total ?? 0;
+  const totalPages = indexPage?.totalPages;
   const hasFilters = Boolean(
     applicationId || taskId || q?.trim() || from || to || ext,
   );
+  // 有数据但当前页越界（深链 ?page=999）不是空库：文案与出口都要区分。
+  const outOfRange =
+    totalPages !== undefined && totalPages >= 1 && page > totalPages;
+  // 桌面端分页器会把越界 current 视觉夹到末页却不触发 onChange；数据到达后主动
+  // 钳制到 totalPages。移动端保留「当前页无数据 + 回到第一页」出口（同 ProjectsPage）。
+  useEffect(() => {
+    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isMobile, page, totalPages]);
 
   const resetPage = () => setPage(1);
 
@@ -473,20 +500,30 @@ export default function ArtifactsPage() {
     resetPage();
   };
 
-  const renderEmpty = () => (
-    <Empty
-      image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={
-        hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')
-      }
-    >
-      {hasFilters && (
-        <Button type="link" size="small" onClick={clearAllFilters}>
-          {t('artifactLibrary.clearFilters')}
+  const renderEmpty = () =>
+    outOfRange ? (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('artifactLibrary.empty.outOfRange', { count: total })}
+      >
+        <Button type="primary" onClick={() => setPage(1)}>
+          {t('artifactLibrary.backToFirstPage')}
         </Button>
-      )}
-    </Empty>
-  );
+      </Empty>
+    ) : (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={
+          hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')
+        }
+      >
+        {hasFilters && (
+          <Button type="link" size="small" onClick={clearAllFilters}>
+            {t('artifactLibrary.clearFilters')}
+          </Button>
+        )}
+      </Empty>
+    );
 
   // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
   // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
@@ -597,7 +634,7 @@ export default function ArtifactsPage() {
           <span className="cx-panel-foot-info" data-testid="artifacts-total">
             {isError ? '' : t('artifactLibrary.total', { count: total })}
           </span>
-          {list.length > 0 && !isError ? (
+          {total > 0 && !isError ? (
             <Pagination
               current={page}
               pageSize={pageSize}
