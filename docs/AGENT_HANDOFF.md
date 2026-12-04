@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 12 轮 · Agent 会话 pageSize 收口 + 全链守卫复检）
+
+**为什么是这一轮**：上一轮遗留 `useAgentListUrlState` 仍用自己的 `positiveInt(max 100)`：`?pageSize=999` 会 clamp 成 100，与全站 `parsePageSize` 的「非法回落 20」不一致；同时本轮对全仓做一次 guard matrix 复检，确认累计 UI/布局变更没有破坏守卫链。
+
+**改动**
+- `bca360e9` **Agent 会话 URL pageSize 复用共享解析**：`useAgentListUrlState` 的 pageSize 初始/回写改走 `utils/pageSize`；`paginate` 也先 `parsePageSize` 再写 URL。`?pageSize=999` 由旧的 100 改为 20，合法值不变。新增深链 999 用例，旧实现必红；`agent-sessions-page-ux` 16 passed。
+- `test:guards:repo` 全链复检：**143/143 段 exit 0**（含 source-text 143 条全登记、guard-wired 120 守卫、size-caps 3087 文件等）。
+
+**验证**
+- admin-web 全量 vitest（build 后）：**488 files / 3,808 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测 19×2：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- `tsc -b`、`check-size-caps`、`test:docs` 均 exit 0；`test:guards:repo` 143/143。
+
+**没做/留给下一轮**
+- 769–991 自动折叠后侧栏图标无文字标签，依赖 tooltip/选中态；如产品要求常驻图标栏需另设计。
+- Capabilities 配置解析表单已自然堆叠、无独立移动卡片化。
+- `WorkbenchPage` 等大页面函数体仍接近 size 上限，后续编辑需先外提。
+- 本地 `develop` 领先 `origin/develop` **51 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 11 轮 · MainLayout size 回收 + 配置审计移动端卡片）
 
 **为什么是这一轮**：Round 10 的自动折叠改了 MainLayout，但在 dump 移动化切片收尾时发现 `check-size-caps` 红：MainLayout 非注释 707>706、最长函数 650>624（`1cf85641` 未同步回收）。先修 size 预算，再把 `/capabilities` 的「配置审计」dump 结果 5 列表格在 ≤768 卡片化，补齐上一轮移动化的遗漏。

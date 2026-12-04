@@ -678,6 +678,16 @@
   - `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
   - 窄桌面图标栏 tooltip 依赖；本地 develop 未 push，2 代码提交待交付复核。
 
+### Round 33 — 2026-12-05（Agent 会话 pageSize 收口 + 全链守卫复检）
+
+- 输入：R32 遗留 `useAgentListUrlState` 的 `positiveInt(max 100)` 与全站 `parsePageSize` 不一致；累计 UI/布局变更后做一次 guard matrix 复检。
+- 结果（Round 33 收口，1 个代码提交 `bca360e9`）：
+  - `useAgentListUrlState` 的 pageSize 初始/回写改走 `utils/pageSize`；`?pageSize=999` 由 100 改为 20，合法值不变；新增深链 999 用例旧实现必红，agent-sessions-page-ux 16 passed。
+  - `test:guards:repo` **143/143 段 exit 0**（source-text 143 条全登记、size-caps 3087 文件）。
+- **验证**：全量 admin-web **488 files / 3,808 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）；`tsc`/size-caps/docs 通过。
+- 本轮未收口（进 Round 34）：
+  - 769–991 图标栏依赖 tooltip；Capabilities 配置解析表单独立移动卡片化；大页面函数体接近 size 上限；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
