@@ -469,11 +469,19 @@ echo "══ [5/6] 启动 admin-web vite(:$PORT_WEB) ══"
   # 这里显式钉死 /api + 同源 Origin 改写（admin-api .env 的 CORS_ORIGINS 只含
   # localhost:5176，proxy 默认改写到 demo 栈 8088 会被 403），进程 env 优先级高于
   # dotenv，故本机 .env 形态无论如何都不影响真栈口径；CI 无 .env 时同样生效。
-  exec env VITE_PORT=$PORT_WEB \
-  VITE_API_URL_INTERNAL=/api VITE_API_URL_EXTERNAL= \
-  VITE_API_PROXY_TARGET=http://127.0.0.1:$PORT_API \
-  VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:$PORT_WEB \
-  node_modules/.bin/vite --port $PORT_WEB --strictPort
+  # 这些变量用 export（子 shell 内生效）而不是 `env VAR=/api ...` 的位置参数：
+  # 后者在 Git Bash 下会被 MSYS 把 /api 改写成 C:/...，前端 axios 直接抛
+  # "Unsupported protocol c:"（run 47324810190 的根因）。client.ts 侧另有
+  # normalizeApiBaseUrl 兜底，双保险。
+  export VITE_PORT=$PORT_WEB
+  export VITE_API_URL_INTERNAL=/api
+  export VITE_API_URL_EXTERNAL=
+  export VITE_API_PROXY_TARGET=http://127.0.0.1:$PORT_API
+  export VITE_API_PROXY_ORIGIN_REWRITE=http://localhost:$PORT_WEB
+  # 仅对 vite 进程禁用 MSYS 参数路径转换，避免影响 psql/git/node 的 POSIX 参数。
+  export MSYS_NO_PATHCONV=1
+  export MSYS2_ARG_CONV_EXCL='*'
+  exec node_modules/.bin/vite --port $PORT_WEB --strictPort
 ) >"$LOG_DIR/admin-web.log" 2>&1 &
 PIDS+=($!)
 wait_http "http://localhost:$PORT_WEB/" 60 "admin-web" "$LOG_DIR/admin-web.log"

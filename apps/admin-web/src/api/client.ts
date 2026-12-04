@@ -13,8 +13,30 @@ import { translateByErrorCode } from '../utils/error';
 // R8：轮询请求的「免传输层重试」登记表（Query 层写入、本层读取；无环，见 queryClient.ts 注释）。
 import { isNoTransportRetrySignal } from './queryClient';
 
-const API_URL_INTERNAL = import.meta.env.VITE_API_URL_INTERNAL || '/api';
-const API_URL_EXTERNAL = import.meta.env.VITE_API_URL_EXTERNAL || '';
+const RAW_API_URL_INTERNAL = import.meta.env.VITE_API_URL_INTERNAL || '/api';
+const RAW_API_URL_EXTERNAL = import.meta.env.VITE_API_URL_EXTERNAL || '';
+
+/**
+ * Windows CI 实测（run 47324810190）：Git Bash/MSYS 可能把以 `/` 开头的
+ * `VITE_API_URL_INTERNAL=/api` 参数改写成 `C:/.../api`，axios 的 xhr adapter
+ * 因此抛 `Unsupported protocol c:`——登录请求根本没发出，页面停在 loading。
+ * 这里只接受站内相对路径与 http(s) 绝对 URL；盘符/其它协议一律回退到安全值，
+ * 保证 env 被平台改写时仍能走同源 /api，而不是整站登录失效。
+ */
+export function normalizeApiBaseUrl(value: string, fallback: string): string {
+  if (!value) return fallback;
+  if (value.startsWith('/')) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return value;
+  } catch {
+    /* 非 URL（含 Windows 盘符）→ 回落 */
+  }
+  return fallback;
+}
+
+const API_URL_INTERNAL = normalizeApiBaseUrl(RAW_API_URL_INTERNAL, '/api');
+const API_URL_EXTERNAL = normalizeApiBaseUrl(RAW_API_URL_EXTERNAL, '');
 
 export function getApiBaseUrl(): string {
   const useExternal = localStorage.getItem('autoflow_use_external_api') === 'true';
