@@ -615,6 +615,18 @@
   - 全链 12 分钟是否固定进每轮预算待负载策略决定。
   - 本地 develop 未 push；本轮 3 代码提交待交付计划复核。
 
+### Round 28 — 2026-12-05（运行时段基线复核 + pageSize 单一工具收敛）
+
+- 输入：R27 守卫链 143/143 后，补运行时包基线；并收 R25/R26 五个列表页重复的 pageSize 校验。
+- 结果（Round 28 收口，1 个代码提交 `726c1528`）：
+  - **运行时基线全绿**：admin-api **658 套件 / 10,426 passed / 9 skipped**（43s）；executor-node **2,244 passed / 14 skipped**（14s）；executor-python exit 0、覆盖率 **89.25%**（要求 86%）；executor-desktop main+renderer exit 0。
+  - **pageSize 单一工具**：新增 `utils/pageSize.ts`（DEFAULT 20 / MAX 100 / parsePageSize），替换 TaskList/Users/Artifacts/Executions/Projects 五页全部入口；五页非注释行均下降，size caps 未破。
+  - **验证**：page-size 单测 7 + 五页回归 6 文件/120 passed；admin-web 全量 **488 files / 3,798 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 29）：
+  - `useAgentListUrlState` 仍有自己的 `positiveInt(max 100)`，与 `parsePageSize` 未合并。
+  - SopsPage / audit / ExecutorPackagesPage 使用固定页大小，不读 URL pageSize，未纳入工具。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

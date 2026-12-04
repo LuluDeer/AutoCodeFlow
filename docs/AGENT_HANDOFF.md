@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 7 轮 · 运行时段基线复核 + pageSize 单一工具收敛）
+
+**为什么是这一轮**：R27 全链守卫 143/143 后，补一轮**运行时测试基线**（admin-api / executor-node / executor-python / desktop），并把 R25/R26 期间五个列表页各自复制的 pageSize 1..100 校验收敛成单一事实源，避免同类漂移再次发生。
+
+**运行时基线（全部 exit 0）**
+- **admin-api**：`npm run test:api` → 658 个套件通过 / 2 skipped、**10,426 passed / 9 skipped**（43 秒）。
+- **executor-node**：`npm run test:node` → **2,244 passed / 14 skipped**（2,258 total，14 秒）。
+- **executor-python**：`npm run test:python` → exit 0，覆盖率 **89.25%**（要求 86%）。
+- **executor-desktop**：`npm run test:desktop`（main + renderer selftests）→ exit 0。
+
+**重构**
+- `726c1528` **pageSize 解析单一工具**：新增 `apps/admin-web/src/utils/pageSize.ts`（`DEFAULT_PAGE_SIZE=20` / `MAX_PAGE_SIZE=100` / `parsePageSize(raw, fallback)`，非法深链统一回落默认 20，不 clamp 到边界）；替换 TaskList / Users / Artifacts / Executions / Projects 五页的初始 URL、URL→state、请求边界、保存视图回填、分页 onChange 全部入口，删除各自重复实现。
+- 顺带收益：五页非注释行均下降（TaskList 708→705、Users 634→629、Artifacts 582→577、Executions 741→734）；Projects 函数体 543→542、非注释行 858 保持，均在 size 基线内。
+
+**验证**
+- 定向：`page-size.test.ts` 7 passed + 五页回归 **6 文件 / 120 passed**。
+- admin-web 全量 vitest：**488 files / 3,798 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- `tsc -b`、eslint 7 个改动文件、`check-size-caps`、`test:docs` 均 exit 0。
+
+**没做/留给下一轮**
+- `useAgentListUrlState` 仍有自己的 `positiveInt(...,{max:100})`；可后续与 `parsePageSize` 统一（当前行为一致、无缺陷）。
+- SopsPage / audit / ExecutorPackagesPage 使用固定页大小，不读 URL pageSize，未纳入本轮工具。
+- 本地 `develop` 领先 `origin/develop` **39 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 6 轮 · 全链守卫体检 + graphNeeds barrel 补齐 + Workbench prop 收口）
 
 **为什么是这一轮**：R26 收口了全站错误态，但本地还从未完整跑过 `test:guards:repo`（143 段）——上一轮只跑了 docs/i18n/size-caps 等局部守卫。本轮把**全链守卫**当作产品交付前的体检，并顺手收掉两条已知技术债（graphNeeds 只能跟直接 import 一层；WorkbenchShell 计数 prop 用类型逃逸）。
