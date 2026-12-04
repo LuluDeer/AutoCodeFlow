@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 6 轮 · 全链守卫体检 + graphNeeds barrel 补齐 + Workbench prop 收口）
+
+**为什么是这一轮**：R26 收口了全站错误态，但本地还从未完整跑过 `test:guards:repo`（143 段）——上一轮只跑了 docs/i18n/size-caps 等局部守卫。本轮把**全链守卫**当作产品交付前的体检，并顺手收掉两条已知技术债（graphNeeds 只能跟直接 import 一层；WorkbenchShell 计数 prop 用类型逃逸）。
+
+**体检发现并修复**
+- `npm run test:guards:repo` 首跑在 **103/143** 段红：`check:source-text-contracts` 报 `apps/admin-web/src/__tests__/mobile-controls-css.test.ts` 读了 `acf-responsive.css` 实现源码文本但未登记；同时其自检 ㉘（只坏守卫侧 ⇒ spec 侧仍绿）也因真实登记表存在未登记项而红。补 `STC-143`（P2 keep-and-accept，postcss 三条移动端例外）后主跑 143 条全登记、自检 **61/61**，全链恢复。
+- `82395919` **STC-143**：`mobile-controls-css.test.ts` 的源码文本契约登记（P2，reviewBy 2027-06-30；读 `acf-responsive.css` 的 Switch/sparkline/主图三条例外）。修复后 `check:source-text-contracts` exit 0，`test:guards:repo` **143/143 全绿**。
+- `8ad53530` **WorkbenchShell 计数 props 放宽为 `number | string`**：错误态传本地化「—」不再需要 `as unknown as number` 类型逃逸；tsc 与 workbench-page-contract 4 例通过。
+- `db312f88` **graphNeeds 深收集穿透 barrel**：新增 `collectLiteralsDeep`（防环 + 按入口缓存），动态键文件可穿过 `index.ts` re-export 拿到常量表；新增合成夹具 `entry → barrel → keys`，变异退回单层时用例必红（`expected false to be true`）。
+
+**验证分级（最高一级：守卫链 + 真栈浏览器历史证据）**
+- `npm run test:guards:repo`：**143/143 段 exit 0**（全链通过；source-text selftest 61/61、coverage 143 条已登记）。
+- admin-web 定向：`i18n-route-units` **24 passed**；workbench-page-contract **4 passed**；`tsc -b` exit 0。
+- `npm run build`（含 tsc）exit 0；admin-web 全量 vitest：**487 files / 3,791 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- `graphNeeds` 深收集仍只跟**相对路径**的静态 import/export；`@/` 别名、包 exports、动态 `import()` 间接暴露的常量表仍漏（已在测试注释登记）。
+- `test:guards:repo` 全链耗时约 12 分钟，后续是否把「全链守卫」放进每轮固定预算需按机器负载权衡（本轮单独执行，未与全量 vitest 并行）。
+- 本地 `develop` 领先 `origin/develop` **37 个提交**（本轮 4 个：3 代码 + 1 文档），仍未 push。
+
 ## 本次交接（2026-12-05 第 5 轮 · i18n 守卫补盲 + D 组全站错误态审计：2×P1 + 5×P2 收口）
 
 **为什么是这一轮**：R25 收口了 C 组四页，但同类「读取失败被渲染成 0/空态」的问题仍可能散落在其余页面；同时 `i18n-route-units` 的 `graphNeeds` 盲点已经导致过 users 密码规则、taskForm 重试词表两条真 P1。本轮并行做两件事：① 把守卫的「动态键直接 import 常量表 + authShell 允许集合」补成系统性判据；② D 组对 28 个路由做真栈 500 注入 + `?page=999` / `?pageSize=999` 扫描。

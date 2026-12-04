@@ -602,6 +602,19 @@
   - `WorkbenchPage` 错误计数使用 `as unknown as number` 穿过壳层 number prop，待壳层类型放宽。
   - `/artifacts` 预览/下载需真实产物数据；`/dashboard` 单点 metrics/summary 500 只有全局 toast。
 
+### Round 27 — 2026-12-05（全链守卫体检 143/143 + graphNeeds barrel + Workbench prop 收口）
+
+- 输入：R26 后首次完整执行 `npm run test:guards:repo`（143 段）作为交付前体检，并收两条已知技术债。
+- 结果（Round 27 收口，3 个代码提交 `8ad53530` / `82395919` / `db312f88`）：
+  - **首跑真实红**：`check:source-text-contracts` 发现 `mobile-controls-css.test.ts` 读 `acf-responsive.css` 源码文本但未登记；其 selftest ㉘ 因真实登记表存在未登记项而红。补 `STC-143`（P2，postcss 三条移动端例外）后主跑 143 条全登记、自检 **61/61**。
+  - **全链恢复**：`npm run test:guards:repo` **143/143 段 exit 0**（约 12 分钟）。
+  - **技术债**：`WorkbenchShell` 计数 props 改 `number | string`，移除 `as unknown as number`；`graphNeeds` 增 `collectLiteralsDeep` 穿透 barrel re-export，合成夹具 `entry→barrel→keys` 变异必红。
+- **验证**：i18n-route-units 24 passed；workbench-page-contract 4 passed；`npm run build`（tsc）exit 0；admin-web 全量 vitest **487 files / 3,791 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 28）：
+  - `graphNeeds` 深收集仅相对静态 import/export；`@/` 别名 / 包 exports / 动态 import 仍漏。
+  - 全链 12 分钟是否固定进每轮预算待负载策略决定。
+  - 本地 develop 未 push；本轮 3 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
