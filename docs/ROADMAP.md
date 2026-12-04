@@ -1,6 +1,6 @@
 # AutoCodeFlow Roadmap
 
-> 面向开发者的开源路线图。最后更新：2026-11-24（当前发布 **v2.3.0**，与 `version.txt` 一致）。
+> 面向开发者的开源路线图。最后更新：2026-12-04（当前发布 **v2.4.0**，与 `version.txt` 一致）。
 > 目标不是「功能更多」，而是「**开发者 10 分钟内跑出第一个结果，并且愿意把第二件事交给它**」。
 
 ## 定位
@@ -14,9 +14,9 @@
 
 **不是**：托管 SaaS、Spark/Flink 级大数据引擎、纯 RPA 商业套件。
 
-## 当前阶段：2.0 已发布，2.x 稳定化（2026-11）
+## 当前阶段：2.0 已发布，2.x 稳定化（2026-12）
 
-> 截至 2026-11-24，2.x 稳定化已推进到 **v2.3.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](PROJECT-STATUS.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。
+> 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](PROJECT-STATUS.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 
 **v2.0.0（2026-10-30）交付了第一批「平台级」能力**：
 

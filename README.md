@@ -37,7 +37,7 @@
   <img src="docs/assets/banner-en.png" alt="AutoCodeFlow — the open-source automation runtime" width="100%">
 </p>
 
-**AutoCodeFlow gives AI agents hands on real desktops and leaves an auditable trail of what they did.** It is a self-hosted automation runtime for one primary persona: the developer / ops engineer who needs scheduled scripts and agent actions to be observable and verifiable on machines inside their own network.
+**AutoCodeFlow gives AI agents hands on real desktops and leaves an auditable trail of what they did.** It is a self-hosted automation runtime shared by business people and technical teams: process owners bring recurring manual work to the **business-user workbench** as SOPs, while developer / ops engineers keep scheduled scripts and agent actions observable and verifiable on machines inside their own network.
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
@@ -52,10 +52,10 @@ One command starts an isolated local stack (own `.env` untouched), seeds demo ta
 | A scheduler + executor fleet for scripts and desktop GUI actions, with logs, retries and an **auditable timeline** built from stored run timestamps | A step-by-step **replay** engine — the timeline maps created/start/end times, it does not reconstruct individual steps |
 | A **deterministic plan-card scaffold**: goal + cadence produce a rule-checked SOP draft with acceptance `task_status=success` | An **AI planner** that autonomously designs an approach — `buildPreview` is template-based and calls no LLM |
 | An admin-review workflow where a **commit creates a draft that an admin must publish** before it goes live | A self-publishing agent loop; nothing reaches production without a human publish step |
-| An emerging **business-user workbench** (separate isolated desktop window + central `/workbench` web page) | A finished business-user product — window and URL shipped; in-session capabilities are still being implemented |
+| A **business-user workbench** — the frontline path where process owners submit goals into the SOP pipeline (separate isolated desktop window + central `/workbench` web page) | A finished, standalone business-user SaaS — window and URL shipped; in-session capabilities are still being implemented |
 | Structured `[trace]` logs with W3C `traceparent` propagated admin → executor → callback | A Jaeger-backed trace UI today — spans stay in-process; **OTLP export is planned**, not wired |
 
-> Stable work to scripts, long-tail work to agents, every action auditable. Business-user workflows are an emerging capability, not a finished promise.
+> Stable work to scripts, long-tail work to agents, every action auditable. The business-user workbench is a frontline path into the SOP pipeline — the window and URL are live, while in-session capabilities are still being implemented.
 
 ## 🧭 What it is
 
@@ -141,12 +141,12 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 
 ## 🧑‍💻 Who it is for / not for
 
-**For**: developers and ops who can run Docker, have internal machines or employee desktops, and need logs / audit / self-hosting.
+**For**: business people and process owners who want recurring manual work handed to AI through the workbench, plus developers and ops who can run Docker, have internal machines or employee desktops, and need logs / audit / self-hosting.
 **Not for**: teams that want a managed SaaS, need Spark/Flink-scale data orchestration, or refuse to touch a terminal.
 
 > Desktop GUI status: Linux X11/XWayland is verified on real machines; Windows GUI is beta (focus/click/type/screenshot + app allow-list); macOS is recon only. See the [executor agent roadmap](docs/design/agent-and-deployment/06-roadmap.md).
 
-> **Status**: **v2.3.0** is the current platform release (2026-11-22); the desktop executor ships on an independent release line (`desktop-v1.12.1`, 2026-11-23, keeping GitHub Latest for desktop auto-updates). Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-11-23
+> **Status**: **v2.4.0** is the current platform release (2026-12-04); the desktop executor ships on an independent release line (`desktop-v1.12.2`, 2026-12-04, keeping GitHub Latest for desktop auto-updates). Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-12-04
 
 ## 🖼️ Screenshots
 
@@ -596,7 +596,7 @@ Versions up to v1.3.0 remain MIT.
   <img src="docs/assets/banner-zh.png" alt="AutoCodeFlow — 开源的自动化执行运行时" width="100%">
 </p>
 
-**AutoCodeFlow 让 AI Agent 在真实桌面上动手，并留下可审计的行动证据。** 它是一个自托管的自动化执行运行时，首要用户是**需要把定时脚本与 Agent 动作变得可观测、可核验的开发者 / 运维工程师**，跑在用户自己的网络内。
+**AutoCodeFlow 让 AI Agent 在真实桌面上动手，并留下可审计的行动证据。** 它是一个自托管的自动化执行运行时，由**业务人员、流程负责人与技术团队共用**：业务侧通过业务人员工作台把重复性工作写成 SOP 交给 Agent 执行，开发者 / 运维工程师则把定时脚本与 Agent 动作变得可观测、可核验，全部跑在用户自己的网络内。
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
@@ -611,10 +611,10 @@ git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./s
 | 脚本与桌面 GUI 动作的**调度器 + 执行器集群**，带日志、重试，以及基于落库时间戳的**可审计时间线** | 逐步**重放**引擎——时间线只映射创建/开始/结束时刻，不重建每一步操作 |
 | **确定性的方案卡脚手架**：目标 + 周期经规则校验生成 SOP 草稿，验收条件为 `task_status=success` | **AI 自主规划器**——`buildPreview` 基于模板、不调用 LLM，不会自主设计方案 |
 | 人工复核流程：**commit 只产生草稿，必须管理员发布**才生效 | Agent 自发布闭环——没有人工发布这一步，任何内容都不会上线 |
-| 正在形成的**业务人员工作台**（独立的隔离桌面窗口 + 中台 `/workbench` 网页） | 成品级业务人员产品——窗口与 URL 已落地，会话内能力仍在实现中 |
+| **业务人员工作台**——业务人员把目标提交进 SOP 流水线的前台主线路径（独立的隔离桌面窗口 + 中台 `/workbench` 网页） | 成品级业务人员 SaaS——窗口与 URL 已落地，会话内能力仍在实现中 |
 | 结构化 `[trace]` 日志，`traceparent` 贯穿 admin → 执行器 → 回调 | 现在就能用的 Jaeger 追踪界面——span 只在进程内，**OTLP 出站尚未实现** |
 
-> 稳定的交给脚本，长尾的交给 Agent，所有动作可审计。业务人员工作台是正在形成的能力，不是已兑现的承诺。
+> 稳定的交给脚本，长尾的交给 Agent，所有动作可审计。业务人员工作台是把目标提交进 SOP 流水线的前台主线路径——窗口与 URL 已可用，会话内能力仍在实现中。
 
 ## 🧭 这是什么
 
@@ -700,12 +700,12 @@ cd AutoCodeFlow
 
 ## 🧑‍💻 适合谁 / 不适合谁
 
-**适合**：能自己跑 Docker、有内网机器或员工桌面、需要日志/审计/自托管的开发者与运维。
+**适合**：业务人员与流程负责人（用工作台把重复性工作写成 SOP、交给 Agent 执行），以及能自己跑 Docker、有内网机器或员工桌面、需要日志/审计/自托管的开发者与运维。
 **不适合**：想要开箱即用的托管 SaaS、需要 Spark/Flink 级数据编排、完全不想碰命令行的团队。
 
 > 桌面 GUI 能力现状：Linux X11/XWayland 已真机验收；Windows GUI 为 beta（focus/click/type/screenshot + 应用白名单）；macOS 仅侦察。详见 [执行器 Agent 路线图](docs/design/agent-and-deployment/06-roadmap.md)。
 
-> **Status**：当前平台版本为 **v2.3.0**（2026-11-22 发布）；桌面执行器独立发版（`desktop-v1.12.1`，2026-11-23，保留 GitHub Latest 以支持桌面端自动更新）。self-hosted first——2.x 内 API 仍可能变化，生产使用请钉 release tag。 · **最后核对**：2026-11-23
+> **Status**：当前平台版本为 **v2.4.0**（2026-12-04 发布）；桌面执行器独立发版（`desktop-v1.12.2`，2026-12-04，保留 GitHub Latest 以支持桌面端自动更新）。self-hosted first——2.x 内 API 仍可能变化，生产使用请钉 release tag。 · **最后核对**：2026-12-04
 
 ## 🖼️ 界面一览
 

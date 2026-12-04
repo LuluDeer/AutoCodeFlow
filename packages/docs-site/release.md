@@ -39,8 +39,8 @@
 ```bash
 # 1) release-please 自动维护 Release PR，同批 bump 四包 version
 #    （package.json ×3 + pyproject.toml + __init__.py）
-# 2) 合并 Release PR 后，release-please 自动打 tag v2.3.0 并触发 release.yml
-#    （未配 RELEASE_PLEASE_TOKEN 时的兜底恢复：git tag v2.3.0 && git push origin v2.3.0）
+# 2) 合并 Release PR 后，release-please 自动打 tag v2.4.0 并触发 release.yml
+#    （未配 RELEASE_PLEASE_TOKEN 时的兜底恢复：git tag v2.4.0 && git push origin v2.4.0）
 # 3) GitHub Actions → release.yml → version-guard → 人工 Approve → publish
 ```
 
@@ -79,7 +79,7 @@ release-please 打 tag 使用 `secrets.RELEASE_PLEASE_TOKEN || github.token`。G
 cd apps/executor-desktop
 # 1) bump apps/executor-desktop/package.json 到新版本
 # 2) 提交后打独立 tag
-git tag desktop-v1.12.1 && git push origin desktop-v1.12.1
+git tag desktop-v1.12.2 && git push origin desktop-v1.12.2
 # 3) GitHub Actions → release-desktop.yml → 守卫 + 三平台出包 + 上传
 ```
 

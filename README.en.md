@@ -6,7 +6,7 @@
   <img src="docs/assets/banner-en.png" alt="AutoCodeFlow — the open-source automation runtime" width="100%">
 </p>
 
-**AutoCodeFlow gives AI agents hands on real desktops and leaves an auditable trail of what they did.** It is a self-hosted automation runtime for one primary persona: the developer / ops engineer who needs scheduled scripts and agent actions to be observable and verifiable on machines inside their own network.
+**AutoCodeFlow gives AI agents hands on real desktops and leaves an auditable trail of what they did.** It is a self-hosted automation runtime shared by business people and technical teams: process owners bring recurring manual work to the **business-user workbench** as SOPs, while developer / ops engineers keep scheduled scripts and agent actions observable and verifiable on machines inside their own network.
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
@@ -21,10 +21,10 @@ One command starts an isolated local stack (own `.env` untouched), seeds demo ta
 | A scheduler + executor fleet for scripts and desktop GUI actions, with logs, retries and an **auditable timeline** built from stored run timestamps | A step-by-step **replay** engine — the timeline maps created/start/end times, it does not reconstruct individual steps |
 | A **deterministic plan-card scaffold**: goal + cadence produce a rule-checked SOP draft with acceptance `task_status=success` | An **AI planner** that autonomously designs an approach — `buildPreview` is template-based and calls no LLM |
 | An admin-review workflow where a **commit creates a draft that an admin must publish** before it goes live | A self-publishing agent loop; nothing reaches production without a human publish step |
-| An emerging **business-user workbench** (separate isolated desktop window + central `/workbench` web page) | A finished business-user product — window and URL shipped; in-session capabilities are still being implemented |
+| A **business-user workbench** — the frontline path where process owners submit goals into the SOP pipeline (separate isolated desktop window + central `/workbench` web page) | A finished, standalone business-user SaaS — window and URL shipped; in-session capabilities are still being implemented |
 | Structured `[trace]` logs with W3C `traceparent` propagated admin → executor → callback | A Jaeger-backed trace UI today — spans stay in-process; **OTLP export is planned**, not wired |
 
-> Stable work to scripts, long-tail work to agents, every action auditable. Business-user workflows are an emerging capability, not a finished promise.
+> Stable work to scripts, long-tail work to agents, every action auditable. The business-user workbench is a frontline path into the SOP pipeline — the window and URL are live, while in-session capabilities are still being implemented.
 
 ## 🧭 What it is
 
@@ -110,12 +110,12 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 
 ## 🧑‍💻 Who it is for / not for
 
-**For**: developers and ops who can run Docker, have internal machines or employee desktops, and need logs / audit / self-hosting.
+**For**: business people and process owners who want recurring manual work handed to AI through the workbench, plus developers and ops who can run Docker, have internal machines or employee desktops, and need logs / audit / self-hosting.
 **Not for**: teams that want a managed SaaS, need Spark/Flink-scale data orchestration, or refuse to touch a terminal.
 
 > Desktop GUI status: Linux X11/XWayland is verified on real machines; Windows GUI is beta (focus/click/type/screenshot + app allow-list); macOS is recon only. See the [executor agent roadmap](docs/design/agent-and-deployment/06-roadmap.md).
 
-> **Status**: **v2.3.0** is the current platform release (2026-11-22); the desktop executor ships on an independent release line (`desktop-v1.12.1`, 2026-11-23, keeping GitHub Latest for desktop auto-updates). Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-11-23
+> **Status**: **v2.4.0** is the current platform release (2026-12-04); the desktop executor ships on an independent release line (`desktop-v1.12.2`, 2026-12-04, keeping GitHub Latest for desktop auto-updates). Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-12-04
 
 ## 🖼️ Screenshots
 

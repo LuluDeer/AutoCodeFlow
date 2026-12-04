@@ -24,7 +24,7 @@
 
 ## 零依赖场景示例（daily-report / intranet-inspection / desktop-data-entry）
 
-三组 v2.3.0 场景示例均无需安装第三方依赖，配合 `acf task create --file <path>` 即可直接体验首次成功路径：
+三组 v2.4.0 场景示例均无需安装第三方依赖，配合 `acf task create --file <path>` 即可直接体验首次成功路径：
 
 ```bash
 export ACF_API_URL=http://localhost:3105

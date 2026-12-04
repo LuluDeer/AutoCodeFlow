@@ -1,7 +1,7 @@
 # AutoCodeFlow 文档中心
 
 > 本文件是 `docs/` 的**唯一入口**。按「我要做什么」找路径，不要凭文件名猜。
-> 当前发布：**v2.3.0**（2026-11-22）· 桌面 **desktop-v1.12.1** · 最后核对：2026-11-23 · 维护规则见文末。
+> 当前发布：**v2.4.0**（2026-12-04）· 桌面 **desktop-v1.12.2** · 最后核对：2026-12-04 · 维护规则见文末。
 
 ---
 
@@ -9,6 +9,7 @@
 
 | 你是谁 | 从这几篇开始 |
 |---|---|
+| **业务人员 / 流程负责人** | 从业务视角看「能拿到什么、怎么拿结果」：[产品总览](atlas/00-overview/01-product-overview.md) → [核心概念](atlas/00-overview/05-core-concepts.md) → [业务工作台策略](plan/agent-workbench-strategy.md)（受众定位与能力治理）→ [引导式能力编排](plan/guided-capability-mode.md)（用业务语言串起审批与交付）；工作台实现边界见 [workbench 模块](atlas/01-apps/admin-api/modules/workbench.md) |
 | **第一次接触项目** | 先跑 `./scripts/demo.sh`（隔离端口 + 自动 seed）→ [快速上手](quickstart.md) → [路线图](ROADMAP.md) → [产品总览](atlas/00-overview/01-product-overview.md) → [核心概念](atlas/00-overview/05-core-concepts.md) |
 | **要部署到生产** | [部署指南](deployment.md) → [运维手册](operations.md) → [发布检查清单](release-checklist.md) |
 | **要开发后端模块** | [开发指南](development.md) → [新增 API 模块](atlas/08-workflows/add-new-api-module.md) → [数据实体](atlas/03-data/README.md) |
