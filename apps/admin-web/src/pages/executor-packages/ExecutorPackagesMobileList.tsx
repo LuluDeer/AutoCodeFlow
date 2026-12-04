@@ -150,6 +150,21 @@ export default function ExecutorPackagesMobileList({
       data-testid="exec-pkg-mobile-list"
       style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px' }}
     >
+      {onSelectionChange && packages.length > 0 ? (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <Checkbox
+            indeterminate={selectedIds.length > 0 && selectedIds.length < packages.length}
+            checked={packages.length > 0 && selectedIds.length === packages.length}
+            aria-label={t('execPkg.selectAll')}
+            data-testid="exec-pkg-mobile-select-all"
+            onChange={(e) => onSelectionChange(e.target.checked ? packages.map((pkg) => pkg.id) : [])}
+          >
+            {t('execPkg.selectAll')}
+          </Checkbox>
+          <span className="cx-toolbar-note">{t('execPkg.selected', { count: selectedIds.length })}</span>
+        </div>
+      ) : null}
+
       {packages.length === 0 ? (
         loadError ? null : (
           <Empty

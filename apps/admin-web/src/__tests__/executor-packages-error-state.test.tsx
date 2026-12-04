@@ -251,4 +251,14 @@ describe('ExecutorPackagesPage 移动端卡片列表（MOBILE-CARD-01）', () =>
     fireEvent.click(screen.getByTestId('exec-pkg-mobile-select-pkg-1'));
     expect(await screen.findByTestId('execPkg-batch-bar')).toBeTruthy();
   });
+
+  it('移动卡片全选当前页后批量删除条显示已选数量', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(listPackages).mockResolvedValue({ items: [packageRow], total: 1 });
+    render(<ExecutorPackagesPage />);
+    await screen.findByTestId('exec-pkg-mobile-card-pkg-1');
+    fireEvent.click(screen.getByTestId('exec-pkg-mobile-select-all'));
+    expect(await screen.findByTestId('execPkg-batch-bar')).toBeTruthy();
+    expect(within(screen.getByTestId('execPkg-batch-bar')).getByText('已选 1 个包')).toBeTruthy();
+  });
 });

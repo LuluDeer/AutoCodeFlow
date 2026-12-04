@@ -67,6 +67,7 @@ export default {
   'execPkg.pushFail': '推送失败',
   'execPkg.refresh': '刷新',
   'execPkg.searchPlaceholder': '搜索包名…',
+  'execPkg.selectAll': '全选当前页',
   'execPkg.selected': '已选 {{count}} 个包',
   'execPkg.stablePaging': '稳定翻页',
   'execPkg.stablePaging.aria': '稳定翻页（游标分页，深翻页不受数据变动影响）',

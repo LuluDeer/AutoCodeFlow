@@ -67,6 +67,7 @@ export default {
   'execPkg.pushFail': 'Push failed',
   'execPkg.refresh': 'Refresh',
   'execPkg.searchPlaceholder': 'Search package name…',
+  'execPkg.selectAll': 'Select all on this page',
   'execPkg.selected': '{{count}} package(s) selected',
   'execPkg.stablePaging': 'Stable paging',
   'execPkg.stablePaging.aria': 'Stable paging (cursor pagination; deep pages unaffected by data changes)',
