@@ -30,7 +30,7 @@
  *
  * ## 自检（`--selftest`，全部真子进程）
  *
- * 23 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
+ * 26 条：干净夹具绿、新增未接线 spec 红、删 CI 命令红、testIgnore 排除红、
  * 登记表陈旧红、扫描面塌方红、事实源缺失红、job/step 级 `if:` 常量假值红、
  * YAML 等价写法（`if :` / `"if":` / 锚点 / 块标量）红、无关 job 误红控制组、
  * 精确归属等式与 4 类绕过回归、非 push-only 红灯与 `CI-SKIP-NONPUSH` 豁免、
@@ -90,6 +90,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { regexEnd, stripComments } from "./lib/strip-comments.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, "subprocess");
@@ -520,22 +521,302 @@ function toRegExp(pattern) {
   return globToRegExp(pattern.body);
 }
 
-/** 读一份 Playwright config 的 testMatch / testIgnore（缺失 testMatch = 全收）。 */
+class ConfigParseError extends Error {}
+
+/**
+ * 找 `text[openIdx] === "{"` 配对的 `}`（跳过字符串字面量；调用前已剥注释）。
+ *
+ * 正则里的 `{n}` 量词虽然也会被计数，但 `{`/`}` 成对出现，不影响对象边界；
+ * 字符串里的花括号必须先跳过，否则 `'use {x}'` 这类值会把深度算坏。
+ */
+function findObjectEnd(text, openIdx) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openIdx; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function noteMemberToken(state, ch) {
+  if (/\s/.test(ch)) return;
+  if (/[A-Za-z0-9_$]/.test(ch)) {
+    state.prevWord = /[A-Za-z0-9_$]/.test(state.prevChar) ? state.prevWord + ch : ch;
+  } else {
+    state.prevWord = "";
+  }
+  state.prevChar = ch;
+}
+
+/** 按**顶层**逗号切对象成员（跳过字符串 / 正则 / 嵌套括号）。 */
+function splitConfigMembers(text) {
+  const out = [];
+  let current = "";
+  let depth = 0;
+  let quote = null;
+  const state = { prevChar: "", prevWord: "" };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      current += ch;
+      if (ch === "\\") {
+        current += text[(i += 1)] ?? "";
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "/") {
+      const end = regexEnd(text, i, state);
+      if (end > i) {
+        current += text.slice(i, end);
+        i = end - 1;
+        state.prevChar = "/";
+        state.prevWord = "";
+        continue;
+      }
+    }
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    if (ch === "," && depth === 0) {
+      out.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+    noteMemberToken(state, ch);
+  }
+  if (current.trim()) out.push(current);
+  return out;
+}
+
+/** 取配置文件导出的对象体：`defineConfig({...})` / `module.exports = {...}` / `export default {...}`。 */
+function extractConfigObject(src) {
+  const direct = [
+    [/defineConfig\s*\(\s*\{/, "defineConfig({...})"],
+    [/module\.exports\s*=\s*\{/, "module.exports = {...}"],
+    [/export\s+default\s*\{/, "export default {...}"],
+  ];
+  for (const [re, label] of direct) {
+    const m = re.exec(src);
+    if (!m) continue;
+    const open = src.indexOf("{", m.index);
+    const end = findObjectEnd(src, open);
+    if (end < 0) throw new ConfigParseError(`${label} 的对象字面量没有闭合`);
+    return src.slice(open + 1, end);
+  }
+  // `const config = defineConfig({...}); export default config;`
+  const exported = /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?/.exec(src);
+  if (exported) {
+    const bound = new RegExp(
+      `(?:const|let|var)\\s+${exported[1]}\\s*=\\s*(?:defineConfig\\s*\\(\\s*)?\\{`,
+    ).exec(src);
+    if (bound) {
+      const open = src.indexOf("{", bound.index);
+      const end = findObjectEnd(src, open);
+      if (end < 0) throw new ConfigParseError(`export default ${exported[1]} 的对象字面量没有闭合`);
+      return src.slice(open + 1, end);
+    }
+  }
+  throw new ConfigParseError(
+    "找不到 defineConfig({...}) / module.exports = {...} / export default {...}",
+  );
+}
+
+function resolveImportFile(spec, baseDir) {
+  if (!spec.startsWith(".")) return null;
+  const base = resolve(baseDir, spec);
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.mts`,
+    `${base}.cts`,
+    `${base}.js`,
+    `${base}.mjs`,
+    `${base}.cjs`,
+    join(base, "index.ts"),
+    join(base, "index.js"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new ConfigParseError(`import 的 config 文件不存在：${spec}`);
+}
+
+/** 解析 `...base` 的展开目标（对象字面量 / 同文件 const / import default / require）。 */
+function resolveObjectExpression(expr, ctx) {
+  const value = expr.trim();
+  if (value.startsWith("{")) {
+    const end = findObjectEnd(value, 0);
+    if (end < 0) throw new ConfigParseError(`展开对象没有闭合：${value.slice(0, 60)}`);
+    return parseConfigObject(value.slice(1, end), ctx);
+  }
+  const name = /^([A-Za-z_$][\w$]*)$/.exec(value);
+  if (!name) return null;
+  const ident = name[1];
+  const bound = new RegExp(
+    `(?:const|let|var)\\s+${ident}\\s*=\\s*(?:defineConfig\\s*\\(\\s*)?\\{`,
+  ).exec(ctx.src);
+  if (bound) {
+    const open = ctx.src.indexOf("{", bound.index);
+    const end = findObjectEnd(ctx.src, open);
+    if (end < 0) throw new ConfigParseError(`展开目标 ${ident} 的对象字面量没有闭合`);
+    return parseConfigObject(ctx.src.slice(open + 1, end), ctx);
+  }
+  const imported = new RegExp(
+    `import\\s+${ident}\\s*(?:,\\s*\\{[^}]*\\})?\\s+from\\s+["']([^"']+)["']`,
+  ).exec(ctx.src);
+  if (imported) {
+    const abs = resolveImportFile(imported[1], ctx.baseDir);
+    if (abs) return parseConfigFile(abs, ctx.seen);
+  }
+  const required = new RegExp(
+    `(?:const|let|var)\\s+${ident}\\s*=\\s*require\\(\\s*["']([^"']+)["']\\s*\\)`,
+  ).exec(ctx.src);
+  if (required) {
+    const abs = resolveImportFile(required[1], ctx.baseDir);
+    if (abs) return parseConfigFile(abs, ctx.seen);
+  }
+  return null;
+}
+
+/** 解析一个 config 对象体，返回 `{testMatch, testIgnore}`（null = 未声明）。 */
+function parseConfigObject(objectText, ctx) {
+  const out = { testMatch: null, testIgnore: null };
+  for (const rawMember of splitConfigMembers(objectText)) {
+    const member = rawMember.trim();
+    if (!member) continue;
+    if (member.startsWith("...")) {
+      const spread = resolveObjectExpression(member.slice(3).trim(), ctx);
+      if (spread === null) {
+        throw new ConfigParseError(`无法解析展开 ...${member.slice(3).trim()}（只认对象字面量/const/import default）`);
+      }
+      if (spread.testMatch !== null) out.testMatch = spread.testMatch;
+      if (spread.testIgnore !== null) out.testIgnore = spread.testIgnore;
+      continue;
+    }
+    const m = /^([A-Za-z_$][\w$]*|["'][^"']+["'])\s*:\s*([\s\S]*)$/.exec(member);
+    if (!m) continue;
+    const key = m[1].replace(/^["']|["']$/g, "");
+    if (key !== "testMatch" && key !== "testIgnore") continue;
+    out[key] = parsePatternList(m[2].trim().replace(/;$/, ""), ctx, `${ctx.file} 的 ${key}`);
+  }
+  return out;
+}
+
+/** 解析 testMatch/testIgnore 的值：单个字面量或数组；任何动态写法都抛结构错。 */
+function parsePatternList(value, ctx, label) {
+  const text = value.trim().replace(/;$/, "").trim();
+  if (text.startsWith("[")) {
+    if (!text.endsWith("]")) throw new ConfigParseError(`${label} 的数组没有闭合：${JSON.stringify(text)}`);
+    const members = splitConfigMembers(text.slice(1, -1))
+      .map((m) => m.trim())
+      .filter(Boolean);
+    if (members.length === 0) return [];
+    return members.flatMap((m) => parsePatternList(m, ctx, label));
+  }
+  return [parseLiteralPattern(text, ctx, label)];
+}
+
+function parseLiteralPattern(text, ctx, label) {
+  const value = text.trim().replace(/,$/, "").trim();
+  if (!value) throw new ConfigParseError(`${label} 为空`);
+  if (value.startsWith("/")) {
+    const end = regexEnd(value, 0, { prevChar: ":", prevWord: "" });
+    if (end < 0) throw new ConfigParseError(`${label} 的正则字面量不完整：${JSON.stringify(value)}`);
+    const flags = /^[a-z]*/.exec(value.slice(end))?.[0] ?? "";
+    const rest = value.slice(end + flags.length).trim();
+    if (rest) throw new ConfigParseError(`${label} 的正则后还有表达式：${JSON.stringify(rest)}`);
+    return { kind: "regex", body: value.slice(1, end - 1), flags };
+  }
+  if (value[0] === '"' || value[0] === "'" || value[0] === "`") {
+    const quote = value[0];
+    let i = 1;
+    let body = "";
+    for (; i < value.length; i += 1) {
+      if (value[i] === "\\") {
+        body += value[i] + (value[i + 1] ?? "");
+        i += 1;
+        continue;
+      }
+      if (value[i] === quote) break;
+      body += value[i];
+    }
+    if (i >= value.length) throw new ConfigParseError(`${label} 的字符串字面量没有闭合`);
+    if (value.slice(i + 1).trim()) {
+      throw new ConfigParseError(`${label} 的字符串后还有表达式：${JSON.stringify(value.slice(i + 1).trim())}`);
+    }
+    return { kind: "glob", body };
+  }
+  const ident = /^([A-Za-z_$][\w$]*)$/.exec(value);
+  if (ident) {
+    const bound = new RegExp(`(?:const|let|var)\\s+${ident[1]}\\s*=\\s*([^;]+)`).exec(ctx.src);
+    if (bound) return parsePatternList(bound[1], ctx, label);
+  }
+  throw new ConfigParseError(`${label} 的值无法解析为 Playwright 匹配模式（${JSON.stringify(value)}）`);
+}
+
+/** 解析一个 config 文件（递归入口；`seen` 防 import 循环）。 */
+function parseConfigFile(absPath, seen) {
+  const file = resolve(absPath);
+  if (seen.has(file)) throw new ConfigParseError(`配置循环引用：${file}`);
+  seen.add(file);
+  try {
+    // 必须先剥注释：注释里写 `// testMatch: /.*/` 不是声明，否则一行注释就能关灯。
+    const src = stripComments(readFileSync(file, "utf8"));
+    return parseConfigObject(extractConfigObject(src), { baseDir: dirname(file), src, seen, file });
+  } finally {
+    seen.delete(file);
+  }
+}
+
+/**
+ * 读一份 Playwright config 的 testMatch / testIgnore。
+ *
+ * R23/P1-A：解析不到 testMatch 绝不能当成「全收」——单行 defineConfig、`...base`
+ * 组合式配置一次格式化/重构就会让旧实现恒绿。这里做**静态结构解析**（不执行
+ * 配置代码；`playwright.*.config.ts` 在 Node 26 上也未必能 require，且执行配置
+ * 会带上 webServer 等副作用）：
+ *   · 支持多行 / 单行 `defineConfig({...})`、`module.exports = {...}`；
+ *   · 支持 `...base` 展开（同文件 const / import default / require 相对路径）；
+ *   · `testMatch` / `testIgnore` 的值只认正则字面量、字符串字面量与数组；
+ *     动态写法（函数调用、模板插值、`process.env`）一律抛错 ⇒ 调用方结构红。
+ */
 export function readConfig(absPath) {
-  const src = readFileSync(absPath, "utf8");
-  const pick = (key) => {
-    const line = src.split("\n").find((l) => new RegExp(`^\\s*${key}:`).test(l));
-    return line ? extractPatterns(line.slice(line.indexOf(":") + 1)) : null;
-  };
-  return { testMatch: pick("testMatch"), testIgnore: pick("testIgnore") ?? [] };
+  const parsed = parseConfigFile(absPath, new Set());
+  if (parsed.testMatch === null || parsed.testMatch.length === 0) {
+    throw new ConfigParseError(
+      "没有可解析的 testMatch（Playwright 缺省 testMatch 等于全收；守卫不允许把「解析不到」当成「覆盖全部 spec」）",
+    );
+  }
+  return { testMatch: parsed.testMatch, testIgnore: parsed.testIgnore ?? [] };
 }
 
 export function configCovers(config, spec, webRel = WEB_REL) {
+  // 防御：即使调用方漏看解析错误，也绝不把 null 当成「覆盖全部」。
+  if (config.testMatch === null || config.testMatch === undefined) return false;
   const targets = [`e2e/${spec}`, `${webRel}/e2e/${spec}`];
   const hit = (patterns) =>
     targets.some((target) => patterns.some((p) => toRegExp(p).test(target)));
   if (config.testIgnore.length > 0 && hit(config.testIgnore)) return false;
-  if (config.testMatch === null) return true;
   return hit(config.testMatch);
 }
 
@@ -725,8 +1006,22 @@ export function check({ root = process.cwd() } = {}) {
       problems.push({ kind: "missing-config", items: [`${job} → ${config}`] });
       return;
     }
-    if (!configCache.has(abs)) configCache.set(abs, readConfig(abs));
-    const parsed = configCache.get(abs);
+    if (!configCache.has(abs)) {
+      try {
+        configCache.set(abs, { parsed: readConfig(abs) });
+      } catch (error) {
+        configCache.set(abs, { error });
+      }
+    }
+    const cached = configCache.get(abs);
+    if (cached.error) {
+      structure.push(
+        `Playwright config ${config} 解析失败：${cached.error.message} ` +
+          `—— 不能把「没解析到」当成「覆盖全部 spec」（R23/P1-A）。`,
+      );
+      return;
+    }
+    const parsed = cached.parsed;
     const label = `${job} (${config})${condition ? ` — if: ${condition}` : ""}`;
     for (const spec of specs) {
       if (configCovers(parsed, spec) && !bucket.has(spec)) bucket.set(spec, label);
@@ -843,7 +1138,7 @@ function render({ structure, problems, counts, manual }) {
   return 0;
 }
 
-// ── 自检：全部跑真脚本子进程（23 条）───────────────────────────────────────
+// ── 自检：全部跑真脚本子进程（25 条）───────────────────────────────────────
 /**
  * 夹具的扫描面必须**不低于** `MIN_SPECS`，否则「绿」是被下界挡出来的假象：
  * 一个 5 个 spec 的夹具在 30 的下界下永远结构红，测不到接线判据本身。
@@ -910,6 +1205,7 @@ const fixtureTree = ({
   bulkConfig = fixtureConfig(String.raw`e2e\/bulk-\d+\.spec\.ts$`),
   ci = FIXTURE_CI(),
   manual = { specs: {} },
+  extra = {},
   drop = [],
 } = {}) => {
   const files = {
@@ -919,6 +1215,7 @@ const fixtureTree = ({
     [`${WEB_REL}/playwright.foo.config.ts`]: fooConfig,
     [`${WEB_REL}/playwright.bar.config.ts`]: fixtureConfig(String.raw`e2e\/bar\.spec\.ts$`),
     [`${WEB_REL}/playwright.bulk.config.ts`]: bulkConfig,
+    ...extra,
   };
   for (const spec of specs) {
     files[`${E2E_REL}/${spec}`] =
@@ -1219,6 +1516,33 @@ export function selftest() {
       ci: FIXTURE_CI(undefined, ["    if: github.event_name != 'push'"]),
     }),
     { code: 1, contains: ["非 push", "!= 'push'", "归属计数对不上"], absent: ["全部有归属"] },
+  );
+
+  /*
+   * ㉓/㉔ 是 R23 第三轮复核的 P1-A：旧 readConfig 只认行首 `testMatch:`，解析
+   * 不到就 `configCovers === true`（当成覆盖全部 spec）。单行 defineConfig 或
+   * `...base` 组合式配置一次格式化就能把「只跑 foo」伪装成「31 个全接线」。
+   */
+  subprocess(
+    "㉓ 单行 defineConfig 只匹配 foo → 红（旧实现把解析不到当「覆盖全部」）",
+    fixtureTree({
+      ci: FIXTURE_CI(["npm run test:e2e:foo"]),
+      fooConfig:
+        "import { defineConfig } from '@playwright/test';\n" +
+        "export default defineConfig({ testDir: './e2e', testMatch: /e2e\\/foo\\.spec\\.ts$/ });\n",
+    }),
+    { code: 1, contains: ["既没有被任何 CI job 执行"], absent: ["全部有归属"] },
+  );
+
+  subprocess(
+    "㉔ 组合式 `...base` 没有可解析 testMatch → 结构红（旧实现当覆盖全部）",
+    fixtureTree({
+      ci: FIXTURE_CI(["npm run test:e2e:foo"]),
+      fooConfig:
+        "import { defineConfig } from '@playwright/test';\n" +
+        "export default defineConfig({ ...base, testDir: './e2e' });\n",
+    }),
+    { code: 1, contains: ["结构错误", "找不到 testMatch"], absent: ["全部有归属"] },
   );
 
   return reportCases(cases, { title: "check-admin-web-e2e-wired selftest" });
