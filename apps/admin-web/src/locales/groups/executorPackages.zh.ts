@@ -97,6 +97,7 @@ export default {
   'execPkg.uploadNew': '上传新包',
   'packages.type.universal': '通用',
   'resPg.execPkg.countOf': '共 {{count}} 个包',
+  'resPg.execPkg.countUnknown': '数量未知',
   'resPg.execPkg.fleet': '机队执行器版本',
   'resPg.execPkg.fleetDrift': '版本漂移',
   'resPg.execPkg.panelSub': '支持上传、版本管理与一键推送到调度机节点',

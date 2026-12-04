@@ -134,6 +134,10 @@ function PackageListEmpty({ hasFilters, onClear }: { hasFilters: boolean; onClea
   );
 }
 
+/**
+ * R5 缺陷（D 组 P2-4）：读失败 ≠ 0 个包——错误块在场时卡头计数改报「数量未知」，
+ * 不再用「共 0 个包」把失败伪装成空库（真·空库仍显示「共 0 个包」）。
+ */
 export default function ExecutorPackagesPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充走 antd token，暗色主题自适应。
@@ -753,7 +757,7 @@ export default function ExecutorPackagesPage() {
             <p className="cx-card-sub">{t('resPg.execPkg.panelSub')}</p>
           </div>
           <div className="cx-card-tools">
-            <span className="cx-res-count">{t('resPg.execPkg.countOf', { count: total })}</span>
+            <span className="cx-res-count">{loadError !== null ? t('resPg.execPkg.countUnknown') : t('resPg.execPkg.countOf', { count: total })}</span>
           </div>
         </div>
 

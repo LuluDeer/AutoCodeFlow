@@ -154,6 +154,20 @@ describe('ExecutorPackagesPage 首屏包列表错误态（UI-16）', () => {
 
     expect(await screen.findByText(/暂无包/)).toBeTruthy();
     expect(screen.queryByTestId('state-error')).toBeNull();
+    // 真·空库仍是「共 0 个包」（计数文案不变，只有读失败才改报「数量未知」）。
+    expect(screen.getByText('共 0 个包')).toBeTruthy();
+  });
+
+  it('读失败时卡头计数显示「数量未知」而不是「共 0 个包」', async () => {
+    // 反证：旧代码卡头无条件渲染 t('resPg.execPkg.countOf', { count: total })，
+    // 失败时 total 仍为 0 ⇒ 显示「共 0 个包」。下面第一条断言在旧代码上必红。
+    vi.mocked(listPackages).mockRejectedValueOnce(new Error('包服务暂时不可用'));
+
+    render(<ExecutorPackagesPage />);
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.queryByText('共 0 个包')).toBeNull();
+    expect(screen.getByText('数量未知')).toBeTruthy();
   });
 
   // ─────────────────────────────────────────────────────────────────────────

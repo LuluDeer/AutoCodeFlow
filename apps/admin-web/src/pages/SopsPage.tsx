@@ -956,11 +956,16 @@ export default function SopsPage() {
                 : (shouldShowSkeleton(loading, loadError, items.length) ? { emptyText: <PageSkeleton variant="table" /> } : undefined)}
             />
           </div>
-          <div className="cx-panel-foot">
-            <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
-            <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger
-              pageSizeOptions={[10, 20, 50]} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
-          </div>
+          {/* R5 缺陷（D 组 P2-4）：loadError 非空时整条底栏不渲染——错误被读成
+              空数据时，「共 0 条」+ 分页器会二次谎报「确实没有 SOP」。移动端
+              原本只在 items>0 时显示底栏，保持不变。 */}
+          {loadError === null && (
+            <div className="cx-panel-foot">
+              <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+              <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger
+                pageSizeOptions={[10, 20, 50]} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
+            </div>
+          )}
         </section>
       )}
 

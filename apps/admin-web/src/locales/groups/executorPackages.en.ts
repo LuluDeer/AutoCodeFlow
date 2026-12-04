@@ -97,6 +97,7 @@ export default {
   'execPkg.uploadNew': 'Upload New Package',
   'packages.type.universal': 'Universal',
   'resPg.execPkg.countOf': '{{count}} packages',
+  'resPg.execPkg.countUnknown': 'Count unknown',
   'resPg.execPkg.fleet': 'Fleet executor versions',
   'resPg.execPkg.fleetDrift': 'Version drift',
   'resPg.execPkg.panelSub': 'Upload, manage versions and push to scheduler nodes',
