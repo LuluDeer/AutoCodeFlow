@@ -273,6 +273,72 @@ function needsApprovalBadge(s: AgentSession, pendingIds: ReadonlySet<string> | n
   return s.status === 'waiting_input' && pendingIds !== null && pendingIds.has(s.id);
 }
 
+/**
+ * size-caps：stepColumns / childColumns 都是纯列声明（只依赖 t、徽标集合与
+ * 选会话回调），外提后主函数只留一行调用；每次调用返回新数组，与搬迁前
+ * 「渲染时内联构造」行为一致。
+ */
+function buildStepColumns(t: import('i18next').TFunction): ColumnsType<AgentStep> {
+  return [
+    { title: '#', dataIndex: 'seq', width: 56 },
+    {
+      title: t('agents.col.role'),
+      dataIndex: 'role',
+      width: 90,
+      render: (v: string) => agentStepRoleLabel(v, t),
+    },
+    {
+      title: t('agents.col.content'),
+      ellipsis: true,
+      render: (_, s) => (
+        <Text style={{ fontSize: 12 }}>{(s.summary ?? s.content ?? '').slice(0, 200)}</Text>
+      ),
+    },
+    {
+      title: t('agents.col.model'),
+      width: 150,
+      render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
+    },
+    { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
+    { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
+  ];
+}
+
+function buildChildColumns(
+  t: import('i18next').TFunction,
+  pendingApprovalIds: ReadonlySet<string> | null,
+  selectSession: (id?: string) => void,
+): ColumnsType<AgentSession> {
+  return [
+    {
+      title: t('agents.col.title'),
+      render: (_, s) => (
+        <Space size={4} wrap>
+          {statusTag(s.status, t)}
+          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
+          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('agents.col.kind'),
+      dataIndex: 'kind',
+      width: 120,
+      render: (v: string) => agentKindLabel(v, t),
+    },
+    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
+    {
+      title: t('sops.col.actions'),
+      width: 90,
+      render: (_, s) => (
+        <Button size="small" onClick={() => selectSession(s.id)}>
+          {t('sops.view')}
+        </Button>
+      ),
+    },
+  ];
+}
+
 /*
  * R9（运行时审计，task-39）· 审批单处置的**在途重入闸**为什么必须存在。
  *
@@ -703,29 +769,7 @@ export default function AgentSessionsPage() {
     },
   ], [t, pendingApprovalIds]);
 
-  const stepColumns: ColumnsType<AgentStep> = [
-    { title: '#', dataIndex: 'seq', width: 56 },
-    {
-      title: t('agents.col.role'),
-      dataIndex: 'role',
-      width: 90,
-      render: (v: string) => agentStepRoleLabel(v, t),
-    },
-    {
-      title: t('agents.col.content'),
-      ellipsis: true,
-      render: (_, s) => (
-        <Text style={{ fontSize: 12 }}>{(s.summary ?? s.content ?? '').slice(0, 200)}</Text>
-      ),
-    },
-    {
-      title: t('agents.col.model'),
-      width: 150,
-      render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
-    },
-    { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
-    { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
-  ];
+  const stepColumns = buildStepColumns(t);
 
   // 工具调用表列定义（含「结果」列与全文入参/异常）见 pages/agent-sessions/ToolColumns.tsx。
   const toolColumns = buildToolColumns(t);
@@ -850,34 +894,7 @@ export default function AgentSessionsPage() {
     },
   ];
 
-  const childColumns: ColumnsType<AgentSession> = [
-    {
-      title: t('agents.col.title'),
-      render: (_, s) => (
-        <Space size={4} wrap>
-          {statusTag(s.status, t)}
-          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
-        </Space>
-      ),
-    },
-    {
-      title: t('agents.col.kind'),
-      dataIndex: 'kind',
-      width: 120,
-      render: (v: string) => agentKindLabel(v, t),
-    },
-    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
-    {
-      title: t('sops.col.actions'),
-      width: 90,
-      render: (_, s) => (
-        <Button size="small" onClick={() => selectSession(s.id)}>
-          {t('sops.view')}
-        </Button>
-      ),
-    },
-  ];
+  const childColumns = buildChildColumns(t, pendingApprovalIds, selectSession);
 
   // B-8：running 不在可恢复集合——后端对 running 会话的 resume 返回 409
   //（重复入队会产生双份推理循环副作用），前端同步隐藏入口。
