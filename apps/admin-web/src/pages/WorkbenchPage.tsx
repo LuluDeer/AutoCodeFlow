@@ -290,9 +290,9 @@ export default function WorkbenchPage() {
   // 会话列表首屏失败时 sessions 恒为空、total 恒为 0——那是「读不到」不是「没有」，
   // 计数必须显示「—」而不是 0（与错误文案「这不代表没有历史会话」自洽）。
   const sessionsUnknown = sessionCtl.sessionsState === 'error';
-  // WorkbenchShell 的计数 props 是 number；错误态用本地化「—」穿过 i18n 插值，
-  // 渲染成「— 个会话 · — 个进行中」。
-  const unknownCount = t('workbench.session.countUnknown') as unknown as number;
+  // 错误态用本地化「—」穿过 i18n 插值，渲染成「— 个会话 · — 个进行中」；
+  // WorkbenchShell 的计数 props 已放宽为 number | string，无需类型逃逸。
+  const unknownCount = t('workbench.session.countUnknown');
   const sessionCount = sessionCtl.sessionsTotal > 0 ? sessionCtl.sessionsTotal : sessionCtl.sessions.length;
   const activeCount = sessionCtl.sessions.filter(
     (item) => item.status === 'running' || item.status === 'waiting_input' || item.status === 'waiting_approval',

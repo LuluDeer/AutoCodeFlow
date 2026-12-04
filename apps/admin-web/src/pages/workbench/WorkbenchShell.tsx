@@ -32,9 +32,9 @@ export interface WorkbenchShellProps {
   working?: boolean;
   /** 兼容既有调用点：待审批数现在只在会话头 / 检查面板呈现。 */
   pendingApprovals?: number;
-  /** 顶栏口径：会话总数 / 进行中数。 */
-  sessionCount?: number;
-  activeCount?: number;
+  /** 顶栏口径：会话总数 / 进行中数。错误态可传本地化占位「—」（string）。 */
+  sessionCount?: number | string;
+  activeCount?: number | string;
   /** 抽屉的上下文标题：当前会话名（无会话时留空，抽屉标题退回栏目名）。 */
   contextTitle?: string | null;
   /**
