@@ -37,6 +37,7 @@ import { authApi } from '../api/auth';
 import { logoutRemote } from '../api/logout';
 import { ROUTE_BY_PATH, homePathForRole } from '../routes/route-registry';
 import { buildShellMenu } from './buildShellMenu';
+import { siderFooterStyle } from './mainLayoutStyles';
 // IA-V2：侧栏视觉微调只经此文件生效，不改 index.css（其他 agent 并行持有）。
 import '../styles/nav-v2.css';
 // WEB-2：命令面板/快捷键速查只在用户真的唤起时才需要——改成按需 chunk，
@@ -232,22 +233,17 @@ function MobileDrawerClose({ label, onClose }: { label: string; onClose: () => v
   );
 }
 
-export default function MainLayout() {
-  const nav = useNavigate();
-  const location = useLocation();
-  const { t, i18n } = useTranslation();
-  const { user, setUser, setProfileError } = useAuthStore();
-  const isAdmin = user?.role === 'admin';
-  // 375 头部收敛：≤768px 把主题/语言/搜索三个次要控件收进「更多」下拉，
-  // 顶栏只留高频入口（项目切换/待办/通知/用户），不隐藏任何可达入口。
-  const isMobile = useIsMobile();
-  // UI-03：折叠态持久化到 localStorage（跨会话记忆用户偏好）
-  const [collapsed, setCollapsedState] = useState<boolean>(() => readCollapsedPreference());
+/**
+ * E 组 769–1024 审计：769–991 仍是桌面壳层，但 220px 侧栏把内容区压到 549px。
+ * 用独立 matchMedia 在窄桌面自动折叠为 80px 图标栏（内容区约 689px），只改
+ * 运行态、不写用户持久化偏好；离开窄桌面时恢复原偏好。移动抽屉（isMobile）
+ * 不参与，保持 220px。外提 hook 也是 size-caps 的要求：MainLayout 函数体不能再长。
+ */
+function useAutoCollapseSider(
+  isMobile: boolean,
+  setCollapsedState: (value: boolean) => void,
+) {
   const autoCollapsedRef = useRef(false);
-  // E 组 769–1024 审计：769–991 仍是桌面壳层，但 220px 侧栏把内容区压到
-  // 549px（表格操作列只能横向滚）。用独立 matchMedia 在窄桌面自动折叠为
-  // 80px 图标栏（内容区约 689px），只改运行态、不写用户持久化偏好；离开
-  // 窄桌面时再恢复原偏好。移动抽屉（isMobile）不参与，保持 220px。
   useEffect(() => {
     if (isMobile) return;
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -265,7 +261,21 @@ export default function MainLayout() {
     const onChange = (e: MediaQueryListEvent) => apply(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [isMobile]);
+  }, [isMobile, setCollapsedState]);
+}
+
+export default function MainLayout() {
+  const nav = useNavigate();
+  const location = useLocation();
+  const { t, i18n } = useTranslation();
+  const { user, setUser, setProfileError } = useAuthStore();
+  const isAdmin = user?.role === 'admin';
+  // 375 头部收敛：≤768px 把主题/语言/搜索三个次要控件收进「更多」下拉，
+  // 顶栏只留高频入口（项目切换/待办/通知/用户），不隐藏任何可达入口。
+  const isMobile = useIsMobile();
+  // UI-03：折叠态持久化到 localStorage（跨会话记忆用户偏好）
+  const [collapsed, setCollapsedState] = useState<boolean>(() => readCollapsedPreference());
+  useAutoCollapseSider(isMobile, setCollapsedState);
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
     try {
@@ -619,21 +629,7 @@ export default function MainLayout() {
 
         {/* 侧边栏底部折叠按钮 —— UI-12：外层 div 的 onClick 与内层 Button 重复触发，
             去掉外层点击（仅作布局容器），可访问名与展开态收敛到 Button 上 */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            height: 48,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: collapsed ? 'center' : 'flex-end',
-            padding: collapsed ? 0 : '0 16px',
-            borderTop: `1px solid ${token.colorBorderSecondary}`,
-            transition: 'all var(--motion-normal) var(--motion-easing)',
-          }}
-        >
+        <div style={siderFooterStyle(collapsed, token.colorBorderSecondary)}>
           <Tooltip title={collapsed ? t('nav.sider.expand') : t('nav.sider.collapse')} placement="right">
             <Button
               type="text"
