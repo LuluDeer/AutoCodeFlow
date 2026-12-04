@@ -17,6 +17,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import ts from 'typescript';
+import { PASSWORD_RULE_LABEL_KEYS } from '../utils/passwordPolicy';
 
 const SRC = join(__dirname, '..');
 const LOCALES = join(SRC, 'locales');
@@ -560,6 +561,29 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
     }
     expect(problems, `路由 gate 覆盖不足（进页面会看到 raw key）：\n${problems.join('\n')}`).toEqual([]);
   }, 180_000);
+
+  // 盲点守卫（2026-12-05 真栈 UX 审查 P1）：PasswordStrengthMeter 的规则清单走
+  // `PASSWORD_RULE_LABEL_KEYS` 动态查表；graphNeeds 对「文件里有动态键调用、但本地
+  // 已有静态键命中」的文件不会回退到全图字面量，因此 `/users` 的 gate 只装 users 时
+  // 这 4 个键一个都抽不到（真栈表现：硬加载 /users 后新建用户/重置密码的规则清单显示
+  // 裸 key；/settings?tab=security 因 settings 单元在场而正常）。这里绕过 graphNeeds，
+  // 直接拿键表的值做结构断言，钉住「键到底落在哪个单元」。
+  //
+  // 为什么放 rest：PasswordStrengthMeter 是 users 与 settings 共用的组件，rest 属于
+  // AUTH_SHELL_UNITS（登录壳层所有路由都装载），而 settings 单元只在 /settings 路由的
+  // gate 里。放 rest 才能保证任一入口都取得到，且不会把整页 settings 文案塞进 /users。
+  it('PasswordStrengthMeter 规则键在 rest（auth shell）且不在 settings（补动态键盲点）', () => {
+    const rest = sets.get('rest')!;
+    const settings = sets.get('settings')!;
+    const keys = Object.values(PASSWORD_RULE_LABEL_KEYS);
+    expect(keys, 'PASSWORD_RULE_LABEL_KEYS 不应为空').toHaveLength(4);
+    for (const key of keys) {
+      expect(rest.zh.has(key), `rest.zh 缺 ${key}（/users 会闪裸 key）`).toBe(true);
+      expect(rest.en.has(key), `rest.en 缺 ${key}（英文 /users 会闪裸 key）`).toBe(true);
+      expect(settings.zh.has(key), `settings.zh 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
+      expect(settings.en.has(key), `settings.en 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
+    }
+  });
 
   it('每个需要词条的路由都真的挂了 gatedPage（漏挂 = 进页面才补，必闪）', () => {
     const wiring = routeWiring();
