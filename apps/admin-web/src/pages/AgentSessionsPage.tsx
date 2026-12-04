@@ -132,6 +132,23 @@ function usageOf(s: AgentSession, t: import('i18next').TFunction): string {
   });
 }
 
+/** 列表空态：页码越界（有数据但当前页无行）先于筛选无匹配/真·空库；错误态由调用方返回 null。 */
+function AgentListEmpty({ outOfRange, hasFilters, total, onClear, onFirst }: {
+  outOfRange: boolean; hasFilters: boolean; total: number; onClear: () => void; onFirst: () => void;
+}) {
+  const { t } = useTranslation();
+  if (outOfRange) return (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty.outOfRange', { count: total })}>
+      <Button type="link" size="small" onClick={onFirst}>{t('agents.backToFirstPage')}</Button>
+    </Empty>
+  );
+  return (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasFilters ? t('agents.empty.noMatch') : t('agents.empty')}>
+      {hasFilters ? <Button type="link" size="small" onClick={onClear}>{t('agents.clearFilters')}</Button> : null}
+    </Empty>
+  );
+}
+
 /**
  * S1-C3（审批信息完整性）：审批单**自带**的被批对象摘要与预览。
  *
@@ -979,20 +996,13 @@ export default function AgentSessionsPage() {
     </Button>
   );
   const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly || attentionKind);
-  // 空态区分（桌面表格 locale 与移动端卡片空态同源）：筛选无匹配给
-  //「清除筛选」出口；真空态如实提示。
-  const emptyNode = hasFilters ? (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty.noMatch')}>
-      <Button
-        type="link"
-        size="small"
-        onClick={clearFilters}
-      >
-        {t('agents.clearFilters')}
-      </Button>
-    </Empty>
-  ) : (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty')} />
+  // 页码越界不是空库：接口只回 items/total，按 pageSize 推导总页数；越界要有诚实提示与回退。
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageOutOfRange = page > totalPages && total > 0 && items.length === 0;
+  // 空态三态（桌面表格 locale 与移动端卡片空态同源）：错误态 → null（错误块已说明，
+  // 不能同时谎报「没有会话」）；越界 → 诚实提示 + 回到第一页；其余沿用筛选无匹配/真空态。
+  const emptyNode = loadError ? null : (
+    <AgentListEmpty outOfRange={pageOutOfRange} hasFilters={hasFilters} total={total} onClear={clearFilters} onFirst={() => paginate(1, pageSize)} />
   );
   // 积压探测有上限：分页可达不等于「已看到全部」。总数取端点 count，探测不完整时
   // 必须显式说明，避免 pageSize=20 的页面把 35 条积压说成 20 条。
@@ -1170,7 +1180,7 @@ export default function AgentSessionsPage() {
               size="middle"
             />
           </div>
-          <div className="cx-panel-foot">
+          {loadError ? null : <div className="cx-panel-foot">
             <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
             <Pagination
               current={page}
@@ -1181,7 +1191,7 @@ export default function AgentSessionsPage() {
               onChange={paginate}
               onShowSizeChange={(_, size) => paginate(1, size)}
             />
-          </div>
+          </div>}
         </section>
       )}
 
