@@ -641,6 +641,18 @@
   - `useAgentListUrlState` 的 `positiveInt(max 100)` 未与 `parsePageSize` 合并。
   - 本地 develop 未 push；本轮 2 代码提交待交付计划复核。
 
+### Round 30 — 2026-12-05（能力治理页移动端卡片化）
+
+- 输入：E 组 390/768 审计发现 `/capabilities` 桌面 8 列表格，固定操作列 250px 几乎占满 390 屏，其他字段不可读。
+- 结果（Round 30 收口，1 个代码提交 `8bf345f3`）：
+  - 新增 `CapabilitiesMobileList`（key/label/状态/kind/version/visibility/scope/描述 + ADMIN 编辑/移交/启停/删除），`CapabilitiesPage` 按 `useIsMobile()` 在 ≤768 走卡片、桌面保留原 Table。
+  - 错误态不渲染假空态；loading 骨架；真·空库 Empty。
+- **验证**：capabilities-page 16 passed + read-failure 3 passed；真栈 390/768/1440 截图（mobile-list 存在/桌面表不存在/桌面表正常）；页面溢出 0、console/pageerror 0；CapabilitiesPage nonComment 842→859≤900、函数 238≤300；`tsc`/eslint/size-caps/diff-check 全过；全量 admin-web **488 files / 3,805 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 31）：
+  - Capabilities 的配置解析/配置审计两区块移动端仍为桌面表单/表格；完整移动化另开任务。
+  - 769–1024 中宽壳层与 `useAgentListUrlState` 的 `positiveInt(max 100)` 合并待办。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

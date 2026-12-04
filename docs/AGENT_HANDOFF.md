@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 9 轮 · 能力治理页移动端卡片化）
+
+**为什么是这一轮**：E 组 390/768 审计发现 `/capabilities` 仍渲染桌面 8 列表格；固定操作列宽 250px 在 390 下几乎占满屏，key/kind/version/scope 等字段不可读。Sops/AgentSessions 已有移动卡片范式，能力治理页缺少同款降级。
+
+**功能**
+- `8bf345f3` **Capabilities 移动卡片列表**：新增 `pages/capabilities-page/CapabilitiesMobileList.tsx`（205 行/185 非注释行）：
+  - 每能力一张 `Card`：key + label + enabled 状态 Tag；kind/version/visibility 标签；scope 双 pill；描述单行省略（title 兜底）；ADMIN 编辑/移交/启停/删除（Popconfirm + busyId）。
+  - 状态区分与桌面同口径：首屏 loading → `PageSkeleton cards`；error 非空不渲染空态（上方 Alert 承担）；真·空库 `Empty`。
+  - `CapabilitiesPage` 用 `useIsMobile()` 二选一：≤768 卡片、桌面保留原 Table（列定义/固定操作列/分页未动）。
+
+**验证**
+- 单测：`capabilities-page.test.tsx` **16 passed**（新增 mobile 场景）+ `capabilities-read-failure.r9` 3 passed；旧代码无 mobile branch 时新断言必红。
+- 真栈浏览器（Vite 5177 + admin-api 3105 + Chromium，route 注入 1 条 capability）：
+  - 390×844 / 768×1024：`capabilities-mobile-list` 存在、`.ant-table` 0、编辑/移交/停用/删除可见、页面溢出 0、console/pageerror 0。
+  - 1440×900：`capabilities-mobile-list` 不存在、桌面 `capabilities-table` 正常。
+  - 截图 `artifacts/ux-audit-r6-2026-12-05/fix-cap-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：CapabilitiesPage nonComment 842→859 ≤ 900、函数体 238 ≤ 300；新文件 205 行远低于阈值；`tsc`/eslint/size-caps/diff-check 均通过。
+- admin-web 全量 vitest：**488 files / 3,805 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- Capabilities 的「配置解析 / 配置审计」两个区块在移动端仍用桌面表单/表格（未在本切片范围）；如要完整移动化需另开。
+- 769–1024 中宽壳层（sider 220 + 内容区 549）与 `useAgentListUrlState` 的 `positiveInt(max 100)` 合并仍在待办。
+- 本地 `develop` 领先 `origin/develop` **44 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 8 轮 · 中间断点真栈审计 E + 折行 Tabs/操作列 P2 收口）
 
 **为什么是这一轮**：1440 与 390 已多轮审计，但 1024×768 平板横屏与 768×1024 竖屏是空白区；同时 `useIsMobile` 以 768 为界，769–819 的「桌面壳层 + 窄内容区」最容易出现折行/操作列不可见。E 组只读审计覆盖 19 静态路由 + `/settings` 9 Tab = 28 页 × 2 视口 = **56 组合**（报告 `artifacts/ux-audit-r6-2026-12-05/report-e.md`）。
