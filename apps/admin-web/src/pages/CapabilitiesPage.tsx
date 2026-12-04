@@ -36,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import { useIsMobile } from '../hooks/useIsMobile';
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
+import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -515,6 +516,7 @@ function CapabilityDumpCard({
   listUnavailable: boolean;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [dumpKey, setDumpKey] = useDefaultCapabilityKey(capabilities);
   const [dumpProjectText, setDumpProjectText] = useState('');
   const [dumpPrivateText, setDumpPrivateText] = useState('');
@@ -617,6 +619,9 @@ function CapabilityDumpCard({
           <Alert type="error" showIcon title={dumpError} style={{ marginTop: 12 }} />
         ) : null}
         {dumpResult ? (
+          isMobile ? (
+            <CapabilitiesDumpMobileList rows={dumpResult.dump} />
+          ) : (
           <Table<CapabilityDump['dump'][number]>
             data-testid="dump-table"
             style={{ marginTop: 14 }}
@@ -664,6 +669,7 @@ function CapabilityDumpCard({
               },
             ]}
           />
+          )
         ) : null}
       </div>
     </section>

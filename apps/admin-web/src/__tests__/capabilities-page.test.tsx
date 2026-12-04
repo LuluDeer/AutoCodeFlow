@@ -500,6 +500,40 @@ describe('能力注册表移动端卡片列表（MOBILE-CARD-01）', () => {
     expect(capabilitiesApi.remove).not.toHaveBeenCalled();
   });
 
+  it('≤768 dump 渲染卡片列表而非表格，字段/分层/生效值/来源/规则可读', async () => {
+    // 反证：修复前的 `CapabilityDumpCard` 没有 `isMobile` 分支——同样的
+    // `useIsMobile=true` 下仍渲染 `dump-table`，且页面上不存在
+    // `cap-dump-mobile-list`。下面前两条断言在旧代码上必红。
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(capabilitiesApi.dump).mockResolvedValue({
+      key: 'browser',
+      dump: [
+        {
+          field: 'timeout',
+          layers: [{ name: 'managed', value: 60 }],
+          effective: 60,
+          source: 'managed',
+          rule: 'override',
+        },
+      ],
+    } as unknown as CapabilityDump);
+    renderPage();
+    await screen.findByText('browser');
+    fireEvent.click(screen.getByTestId('dump-submit'));
+
+    const list = await screen.findByTestId('cap-dump-mobile-list');
+    expect(screen.queryByTestId('dump-table')).toBeNull();
+    expect(within(list).getByText('timeout')).toBeTruthy();
+    expect(within(list).getByText('各层来源值')).toBeTruthy();
+    expect(within(list).getByTestId('dump-layer-managed').textContent).toContain('managed：60');
+    expect(within(list).getByText('生效值')).toBeTruthy();
+    expect(within(list).getByText('60')).toBeTruthy();
+    expect(within(list).getByText('生效来源')).toBeTruthy();
+    expect(within(list).getByText('managed')).toBeTruthy();
+    expect(within(list).getByText('合并规则')).toBeTruthy();
+    expect(within(list).getByText('override')).toBeTruthy();
+  });
+
   it('移动端读失败不渲染「暂无已登记的能力」，错误只由 Alert 承担', async () => {
     vi.mocked(useIsMobile).mockReturnValue(true);
     vi.mocked(capabilitiesApi.list).mockRejectedValue(new Error('网关超时'));
