@@ -338,6 +338,16 @@ function useProjectsUrlSync(q: string, page: number, pageSize: number): void {
   }, [q, page, pageSize, setSearchParams]);
 }
 
+/**
+ * 移动端空态三态（B 组审计 390×844）：① 搜索无结果 → `projects.search.emptyResult`；
+ * ② 无搜索且 page > 1 且 total > 0 → **页码越界但库里有数据**，诚实报
+ * 「当前页无数据（共 N 个项目）」并给「回到第一页」；③ 真·空库才显示
+ * `projects.empty` + 「创建第一个项目」。缺陷形态：此前空态描述只看
+ * debouncedSearch，移动端分页器又只在 rows.length > 0 时渲染 ⇒ 库里有 1 个项目
+ * 时打开 `/projects?page=999` 显示「暂无项目 / 创建第一个项目」，既否认已有数据，
+ * 也没有回退入口（桌面端有分页器兜底）。内联而非抽组件：ProjectsPage 已顶到
+ * size-cap 基线，保持非注释行不增长。
+ */
 export default function ProjectsPage() {
   const { t } = useTranslation();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片）
@@ -387,6 +397,14 @@ export default function ProjectsPage() {
   });
   const rows: ProjectViewRow[] = projectsQuery.data?.list ?? [];
   const total: number = projectsQuery.data?.total ?? 0;
+  const totalPages: number | undefined = projectsQuery.data?.totalPages;
+  // 越界（有数据但当前页无行）不是「空库」：空态文案必须区分（见上方空态注释）。
+  const outOfRange = page > 1 && total > 0 && rows.length === 0;
+  // 桌面端分页器把越界 current 视觉夹到末页却不触发 onChange（URL 仍 page=999、
+  // 行仍为 0），数据到达后主动钳制；移动端保留「当前页无数据 + 回到第一页」出口。
+  useEffect(() => {
+    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) setPage(totalPages);
+  }, [isMobile, page, totalPages]);
 
   // 关键字变化回到第 1 页（防抖值变了才触发，避免输入中途翻页）。
   // 挂载首次不重置：否则会把深链 ?page=2 打回第 1 页。
@@ -732,13 +750,13 @@ export default function ProjectsPage() {
           {rows.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={debouncedSearch ? t('projects.search.emptyResult') : t('projects.empty')}
+              description={debouncedSearch ? t('projects.search.emptyResult') : outOfRange ? t('projects.empty.outOfRange', { count: total }) : t('projects.empty')}
             >
-              {isAdmin && !debouncedSearch && (
-                <Button type="primary" onClick={openCreate}>
-                  {t('projects.empty.createFirst')}
-                </Button>
-              )}
+              {outOfRange ? (
+                <Button type="primary" onClick={() => setPage(1)}>{t('projects.backToFirstPage')}</Button>
+              ) : isAdmin && !debouncedSearch ? (
+                <Button type="primary" onClick={openCreate}>{t('projects.empty.createFirst')}</Button>
+              ) : null}
             </Empty>
           ) : (
             rows.map((row) => {
@@ -845,7 +863,9 @@ export default function ProjectsPage() {
           locale={{
             emptyText: debouncedSearch
               ? t('projects.search.emptyResult')
-              : t('projects.empty'),
+              : outOfRange
+                ? t('projects.empty.outOfRange', { count: total })
+                : t('projects.empty'),
           }}
           pagination={{
             current: page,
