@@ -33,7 +33,7 @@
 | TypeORM migrations（`migrationsRun: false`） | 生产统一配置 `migrationsRun: false`（`apps/admin-api/src/config/configuration.ts`），由 `deploy.sh` / `npm run migration:run:prod` 或 `main.ts` `runBootstrapMigrations()` 经 `pg_advisory_lock` 加锁执行，避免多实例并发执行迁移 |
 | 双 SDK 分包 | autoflow-sdk 轻量（任务内注入用）；node-sdk 完整版独立发布 |
 | Verdaccio | 私有 npm 现成方案；PyPI 无合适轻量方案故自建 FastAPI 服务 |
-| MCP SDK | 让 Claude/Cursor 等 Agent 原生集成任务管理（56 工具） |
+| MCP SDK | 让 Claude/Cursor 等 Agent 原生集成任务管理（63 工具，含 SOP/Agent 协作与产物检索） |
 
 ## 命令入口约定
 

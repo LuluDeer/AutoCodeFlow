@@ -79,7 +79,7 @@ ls scripts/*selftest* | wc -l                                                   
 | `npm run typecheck:all` / `lint:all` | 类型 / 规范（executor-node 的 `lint:node` 显式跳过，ARCH-20） |
 | `bash scripts/e2e-full.sh` | 全链 e2e 编排（`SKIP_DOCKER=1` 复用外部 PG/Redis），见 [e2e-testing.md](e2e-testing.md) |
 
-## CI 里的测试相关 job（ci.yml 实测 44 个 job）
+## CI 里的测试相关 job（ci.yml 实测 45 个 job）
 
 | job | 内容 |
 |---|---|
@@ -97,6 +97,10 @@ ls scripts/*selftest* | wc -l                                                   
 | `desktop-e2e-smoke` | Playwright `_electron` 冒烟 8 例（含 locale 无关化 + preload 通道白名单防漂移）；**每次 develop push 跑**（2026-10-08 起，此前 PR/手动门控导致 6/6 develop push 全 skip、长期无人发现地腐烂） |
 | `desktop-bundle-drift` | 离线重打 ncc bundle 与入库产物 git diff（W-18 防漂移） |
 | `check-migrations` / `private-registry-contract` / `npm-audit` / `lockfile-integrity` / `secret-scan` | 迁移登记自检 / 私服契约（dry-run）/ 依赖审计（moderate+ 红灯）/ lockfile 漂移 / 泄漏扫描 |
+| `executor-protocol-drift` | 重跑 `generate-executor-protocol.mjs` 后 `git diff --exit-code`——protocol.json 与两端生成物（zod/pydantic）不一致即红 |
+| `selftests` / `desktop-selftests` / `branch-topology-guard` / `consumer-routes` | 离线守卫链串跑 / 桌面 selftest 串跑 / 分支拓扑 / 消费方路由快照 |
+| `north-star-real-e2e` / `admin-web-browser-e2e` / `admin-web-e2e-authoritative` / `web-flake-watch` | 真实栈端到端（北斗主线）/ 浏览器 e2e / 权威 e2e / 前端 flake 观察 |
+| `desktop-uv-bundle-gate` / `desktop-macos-bundle` / `admin-api-coverage` / `admin-api-e2e` / `admin-web-lighthouse` | 桌面 uv 打包闸 / macOS 打包 / api 覆盖率 / api e2e / 前端性能门 |
 | `api-types-drift` | OpenAPI 导出与前端类型生成物 diff（契约面防漂移，ARCH-23） |
 | `docs-site-build` | 文档站 sync-check（DOC-09）+ VitePress 构建（死链即红） |
 | `docker-multiarch-build` | ARM64/amd64 三镜像只 build 不 push（BUG-20 构建闸，非测试但同属质量门） |

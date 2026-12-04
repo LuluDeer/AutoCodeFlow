@@ -1,6 +1,6 @@
 # MCP 审批流（DEP-04）：应用部署的二人审批
 
-> 所属: docs/atlas/04-flows · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/application/app-deployment.service.ts、app-deployment.controller.ts、packages/mcp-server/src/tools.ts、apps/admin-web/src/api/applications.ts
+> 所属: docs/atlas/04-flows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/application/app-deployment.service.ts、app-deployment.controller.ts、packages/mcp-server/src/tools.ts、apps/admin-web/src/api/applications.ts
 
 ## 审批状态机与时序
 
@@ -41,7 +41,7 @@
 | POST | `/api/app-deployments/:id/approval/reject` | `@Roles(ADMIN)` | `:170` |
 | POST | `/api/app-deployments/:id/approval/cancel` | `@Roles(ADMIN)` | `:187`（服务层限定提交人） |
 
-## mcp-server 的 4 个审批工具（packages/mcp-server/src/tools.ts:895–990）
+## mcp-server 的 4 个审批工具（packages/mcp-server/src/tools/deployment-approval.ts）
 
 | 工具 | 后端调用 | 说明 |
 |---|---|---|

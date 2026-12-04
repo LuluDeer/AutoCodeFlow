@@ -1,6 +1,6 @@
 # 如何新增一个后端模块（admin-api）
 
-> 所属: docs/atlas/08-workflows · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/、apps/admin-api/src/app.module.ts
+> 所属: docs/atlas/08-workflows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/、apps/admin-api/src/app.module.ts
 
 本文以**真实的 project 模块**（AUTH-01 落地的多租户模块）为参照范例，每一步都在其源码上核对过。全文路径均相对仓库根目录。
 
@@ -32,7 +32,7 @@ modules/<name>/
 ### 2. 定义实体与迁移
 
 - 实体文件名必须能被 `src/data-source.ts` 的 glob 命中：`entities: [__dirname + "/modules/**/*.entity{.ts,.js}"]`——所以实体文件必须以 `.entity.ts` 结尾（模块根直放或子目录均可，project.entity.ts 即模块根直放的先例）。
-- **新表/新列必须走迁移**（`DB_SYNCHRONIZE` 默认 false，生产强制 false）。迁移前**先登记时间戳**：`docs/PLAN-CLAIMS.md`「迁移时间戳分配表」常设段，规则 = 在盘最大 +1（截至今日最大为 `1790000000015`），撞号由 CI `check-migrations` job（`scripts/check-migrations.mjs`）拦截。
+- **新表/新列必须走迁移**（`DB_SYNCHRONIZE` 默认 false，生产强制 false）。迁移前**先登记时间戳**：`docs/PLAN-CLAIMS.md`「迁移时间戳分配表」常设段，规则 = 在盘最大 +1（当前在盘最大 `1790000000205`，下一可用 `1790000000206`；以 `node scripts/check-migrations.mjs` 的输出为准），撞号由 CI `check-migrations` job（`scripts/check-migrations.mjs`）拦截。
 - 生成/执行：
 
 ```bash
@@ -83,9 +83,19 @@ npm run typecheck # tsc --noEmit
 npm run lint
 ```
 
+### 8. 文档与地图同步（漏了会在守卫里红）
+
+新增模块会改变三个被机检的数字/清单，必须同批更新：
+
+- `docs/atlas/05-interfaces/rest-api.md`：路由前缀数、controller 文件数（`node scripts/check-interface-maps.mjs` 实测值与文档不一致即红）。
+- `docs/atlas/01-apps/admin-api/modules/<name>.md`：新模块一篇 + `admin-api/README.md` 模块表补一行（`check-atlas-counts.mjs` 校验模块数 26）。
+- 若产生新的审计动作：`audit` 动作标签要在 zh/en 两份词条里都有（`check-interface-maps` 校验 80 个动作全覆盖）。
+
 ## 验收清单
 
 - [ ] 模块注册进 `app.module.ts`，启动无 DI 报错（`npm run start:dev` 冒烟）
+- [ ] `node scripts/check-interface-maps.mjs` 与 `node scripts/check-atlas-counts.mjs` 绿（路由前缀/controller/模块数已同步）
+- [ ] 新模块有 atlas 文档，且进了 `docs/atlas/01-apps/admin-api/README.md` 的模块表（该表是模块索引的单一位置）
 - [ ] 实体文件名匹配 `*.entity.ts`，`npm run migration:run` 成功；迁移时间戳已在认领板分配表登记
 - [ ] 写面有 `@Roles(...)` 收口，读面/写面策略与 project 模块同形态
 - [ ] DTO 有 `@ApiProperty`，`npm run swagger:export` 后 `openapi.json` 含新端点

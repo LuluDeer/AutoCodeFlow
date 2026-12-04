@@ -1,9 +1,9 @@
 # 基础设施总览
-> 所属: docs/atlas/06-infra · 最后核对: 2026-09-13 · 对应代码: docker-compose.yml、infra/docker-compose.yml、infra/nginx/、.github/workflows/、deploy.sh
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: docker-compose.yml、infra/docker-compose.yml、infra/nginx/、.github/workflows/、deploy.sh
 
 ## 一句话定位
 
-AutoCodeFlow 的部署面 = 两份 compose（根目录完整部署 / `infra/` 仅基础设施）+ admin-web 容器内置 nginx 反代 + GitHub Actions 四个 workflow。所有服务经 `.env` 注入机密（复制 `.env.example`）。
+AutoCodeFlow 的部署面 = 两份 compose（根目录完整部署 / `infra/` 仅基础设施）+ admin-web 容器内置 nginx 反代 + GitHub Actions 10 个 workflow（ci / release / release-please / release-desktop / release-hygiene / desktop-e2e / docs-site-deploy / readme-sync / cost-monitor / auto-label）。所有服务经 `.env` 注入机密（复制 `.env.example`）。
 
 ## 组件拓扑（根目录 docker-compose.yml 完整形态）
 
@@ -53,13 +53,13 @@ AutoCodeFlow 的部署面 = 两份 compose（根目录完整部署 / `infra/` �
 
 ## 两份 compose 的分工
 
-- 根 `docker-compose.yml`（1054 行）：完整部署——8 个常驻服务 + profile 服务（`rustfs` / `replica` / `jaeger` / `backup` / `monitoring`；`rustfs` 含一次性 `volume-permission-helper`），双网络（`autoflow-internal` 内部隔离 + `autoflow-public` 出口），15 个命名卷。
-- `infra/docker-compose.yml`（51 行）：本地开发仅起 postgres + redis（回环映射），应用全部 `npm run start:dev` 起进程。
+- 根 `docker-compose.yml`（1083 行，20 个服务：8 个常驻服务 + profile 服务）：完整部署——`rustfs` / `replica` / `jaeger` / `backup` / `monitoring` 等 profile（`rustfs` 含一次性 `volume-permission-helper`），双网络（`autoflow-internal` 内部隔离 + `autoflow-public` 出口），14 个命名卷。
+- `infra/docker-compose.yml`（56 行）：本地开发仅起 postgres + redis（回环映射），应用全部 `npm run start:dev` 起进程。
 
 ## 本目录文档
 
 - [docker-compose.md](docker-compose.md) — 逐服务拆解（镜像/卷/健康检查/depends_on/profile）
-- [deployment-and-ci.md](deployment-and-ci.md) — deploy.sh + 四个 GitHub workflow + multi-arch 镜像
+- [deployment-and-ci.md](deployment-and-ci.md) — deploy.sh + GitHub workflow + multi-arch 镜像
 - [env-vars.md](env-vars.md) — `.env.example` 全量变量分组表
 - [scripts.md](scripts.md) — Makefile/dev.sh/init-db.sh/scripts/ 自测脚本地图
 - [nginx-and-reverse-proxy.md](nginx-and-reverse-proxy.md) — 反代 SSE 语义与 `test:nginx-sse`

@@ -1,5 +1,5 @@
 # registry-npm — Verdaccio 私有 npm 仓库
-> 所属: docs/atlas/01-apps · 最后核对: 2026-09-13 · 对应代码: apps/registry-npm/config.yaml、apps/registry-npm/README.md、docker-compose.yml（registry-npm 服务）
+> 所属: docs/atlas/01-apps · 最后核对: 2026-12-04 · 对应代码: apps/registry-npm/config.yaml、apps/registry-npm/README.md、docker-compose.yml（registry-npm 服务）
 
 ## 一句话定位
 
@@ -44,6 +44,17 @@ compose 侧（docker-compose.yml `registry-npm` 服务）：镜像 `verdaccio/ve
 - **上传（写）**：开发者/CI 用 npm CLI 直接 publish 内部包（如 `packages/autocodeflow-node-sdk` 构建产物）；admin-api 的 `registry` 模块（JWT 保护，`@Controller("registry")`）以代理身份读包列表/转发上传，凭据来自 env `NPM_REGISTRY_USER` / `NPM_REGISTRY_PASS` / `NPM_REGISTRY_TOKEN`（未配置时匿名——在 `$authenticated` 策略下会失败）。
 - **下载（读）**：executor-node 任务安装是主力消费方——`NPM_REGISTRY_URL` 指向私服（compose 默认 `http://registry-npm:4873`），每次安装的临时 .npmrc 写入凭据（`buildNpmRcContent`：token 优先写 `_authToken` 行，未配 token 时用 `NPM_REGISTRY_USER/PASS` 写 `_auth`（Basic）行；compose 缺省回落 `REGISTRY_USER/PASS`）。因为 `'**'` 也要求 `$authenticated`，**匿名安装必 401**，执行器必须配上述任一通道（apps/executor-node/src/routes/execute.ts `buildNpmRcContent` 注释）。
 - **公共包**：私服无缓存时自动回源 npmjs 并缓存（需容器可出网）；仅内部 scope 的任务会只写 scoped registry 行，公共包走客户端默认源。
+
+## admin 与执行器的 registry URL 分键（R207，2026-11-09）
+
+同一个私服有两套 env 键，**不要合并**：
+
+| 键 | 语义 | 空值含义 |
+|---|---|---|
+| `NPM_REGISTRY_URL` | **执行器语义**：任务装依赖时用 | 空串 = 执行器回落官方 npmjs.com（有意契约） |
+| `ADMIN_NPM_REGISTRY_URL` | **admin 语义**：中台「包注册中心」页查询用 | 空 = 回落 `http://localhost:4873` |
+
+此前 compose 只给 admin 注入 `NPM_REGISTRY_URL`，`.env` 里把它置空（执行器要回官方源）时 admin 也会拿到空串 → 回落容器自己的 localhost → ECONNREFUSED → 页面恒 502。现在 compose 同时注入 `ADMIN_NPM_REGISTRY_URL`（默认服务名），admin 侧取值优先级 `ADMIN_NPM → NPM → localhost`。PyPI 侧对称（`ADMIN_PYPI_REGISTRY_URL`）。
 
 ## 健康检查与运维
 

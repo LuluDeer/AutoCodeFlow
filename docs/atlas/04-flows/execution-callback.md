@@ -1,6 +1,6 @@
 # 执行回调 / 日志 / 产物上报
 
-> 所属: docs/atlas/04-flows · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/task/execution-callback.controller.ts、execution-callback-token.util.ts、task.service.ts、log-storage/s3-log-storage.ts、apps/admin-api/src/modules/artifacts、apps/executor-node/src/callback.ts
+> 所属: docs/atlas/04-flows · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/task/execution-callback.controller.ts、execution-callback-token.util.ts、task.service.ts、log-storage/s3-log-storage.ts、apps/admin-api/src/modules/artifacts、apps/executor-node/src/callback.ts
 
 ## 回调主时序（含三层 secret 解析）
 
@@ -75,6 +75,13 @@ cb.logs ──▶ LOG_TRUNCATION_MARKER 命中（执行器截到 ~10KB）?
 - **日志超限回捞**：LOG-01 分页推进依赖执行器响应 `{lines,totalLines,hasMore}`。
 - **整批被 DTO 拒绝**：任一字段超限（logs ≤512000 字符、errorMessage ≤4096、批 ≤100）→ 400 整批——执行器侧已按上限预截断（logs 头尾各 5KB）。
 - **401 分类观测**：`execution-callback-metrics.service.ts`（missing_token/bad_address/legacy_shared_invalid/v1_expired/v1_bad_signature/v1_binding_mismatch/ok），排查回调 401 先看该指标。
+
+## 回调序号与跨端同源（N23/N33）
+
+- **attempt 序号单调**（`apps/executor-node/src/callback-attemptseq.ts`，32 行）：每个执行的回调携带递增 attempt，服务端按序号丢弃乱序到达的旧批，避免「重试批晚到覆盖新日志」。
+- **回调令牌三端同源**：`execution-callback-token.ts` 在 node / python / admin 三处各有一份，**共享同一组测试向量**（v1.<executionId>.<expiresAt>.<hmac>）；改算法必须三端同轮改并更新向量。
+- **死信 sidecar**（`dead-letter-sidecar.ts`）：把本地 `dead-letter/` 与中台死信视图对账重放，死信积压数随心跳 `deadLetterCount` 上报。
+- 协议层形状（回调载荷字段、保持期、截断预算）以 [executor-protocol](../02-packages/executor-protocol.md) 的 `callbackLogRetention` / `schemas.CallbackPayload` 为准。
 
 ## 相关配置项（环境变量）
 

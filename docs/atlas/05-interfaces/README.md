@@ -1,5 +1,5 @@
 # 05-interfaces — 对外接口总览
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src、packages/mcp-server/src、packages/acf-cli/src、packages/autoflow-sdk、packages/autocodeflow-node-sdk
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src、packages/mcp-server/src、packages/acf-cli/src、packages/autoflow-sdk、packages/autocodeflow-node-sdk
 
 ## 一句话定位
 
@@ -11,15 +11,15 @@ AutoCodeFlow 的所有外部能力都从 **admin-api（NestJS，端口 3105，�
                         ┌────────────────────────────────────────┐
    浏览器/前端  ────────▶│                                        │
    curl / 脚本  ────────▶│  admin-api :3105  (全局前缀 /api)       │
-                        │   ├─ REST 控制器 24 个（21 个路由前缀）  │
+                        │   ├─ REST 控制器 41 个（35 个路由前缀）  │
    MCP 客户端           │   ├─ SSE 三条流（见 rest-api.md 末节）   │
   (Claude/Cursor) ──┐   │   └─ Swagger UI /api/docs（仅非生产）    │
                     │   └───────────────▲────────────────────────┘
           packages/mcp-server          ▲
-          （stdio，40 工具，HTTP 转发） │ 所有入口最终都落在
+          （stdio，63 工具，HTTP 转发） │ 所有入口最终都落在
                     ▲                  │ 同一组 REST 端点上
           packages/acf-cli             │
-          （`acf` 命令，39 子命令）     │
+          （`acf` 命令，74 子命令）     │
                     ▲                  │
           任务子进程 SDK（回调面）      │
           autoflow-sdk (Python) /      │
@@ -76,8 +76,8 @@ apps/admin-web/src/types/generated/api-types.ts   ← 入库产物 ②（前端�
 ## 相关文档
 
 - [rest-api.md](rest-api.md) — REST 端点分组地图与 SSE 三条流
-- [mcp-tools.md](mcp-tools.md) — 40 个 MCP 工具
-- [cli.md](cli.md) — `acf` 39 个子命令
+- [mcp-tools.md](mcp-tools.md) — 63 个 MCP 工具
+- [cli.md](cli.md) — `acf` 74 个子命令
 - [sdks.md](sdks.md) — 双 SDK 对照
 - [../01-apps/admin-api/README.md](../01-apps/admin-api/README.md) — admin-api 应用总览（各模块 DTO 细节进 `modules/` 单篇）
 - [../02-packages/mcp-server.md](../02-packages/mcp-server.md) / [../02-packages/acf-cli.md](../02-packages/acf-cli.md) — 包实现细节

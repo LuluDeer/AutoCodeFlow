@@ -1,5 +1,5 @@
 # docker-compose 逐服务拆解
-> 所属: docs/atlas/06-infra · 最后核对: 2026-09-19 · 对应代码: docker-compose.yml（根，733 行）、infra/docker-compose.yml（51 行）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: docker-compose.yml（根，733 行）、infra/docker-compose.yml（51 行）
 
 ## 怎么用
 
@@ -11,7 +11,7 @@ docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/j
 
 根 compose 网络：`autoflow-internal`（`internal: true`，服务间通信）+ `autoflow-public`（对外）。日志统一 `json-file`，`max-size 10m / max-file 5`。
 
-## 服务清单（根 docker-compose.yml，19 个）
+## 服务清单（根 docker-compose.yml，20 个）
 
 ### postgres（基础设施）
 - 镜像 `postgres:16-alpine`；env `POSTGRES_USER/PASSWORD/DB`；卷 `postgres_data`；`mem_limit 1g`、`shm_size 256mb`（审计聚合与迁移索引需要）。
@@ -69,7 +69,7 @@ docker compose --profile rustfs up -d    # 追加可选服务（replica/rustfs/j
 - `postgres-exporter` / `redis-exporter`（基础设施指标，仅 internal 网络）；`loki`（3.0.0，127.0.0.1:3100，卷 `loki_data`）+ `promtail`（经宿主 `/var/run/docker.sock` 聚合全部容器日志；`cap_drop: [ALL]` + `read_only: true` + tmpfs /tmp 最小加固，positions 由 tmpfs 承载）。
 - 启用：`docker compose --profile monitoring up -d`；配置文件在 `config/monitoring/`。告警进平台通知渠道的链路 `Alertmanager → alertmanager-hmac-proxy（加签）→ POST /api/alerts/webhook` 已接线，接线与排障见 docs/deployment.md「监控」段 + docs/observability/README.md §3.5。
 
-## 卷清单（13 个命名卷）
+## 卷清单（14 个命名卷）
 
 `postgres_data` `redis_data` `rustfs_data` `rustfs_logs` `pypi_data` `npm_data` `executor_python_data` `executor_node_data` `jaeger_data`（基础栈）· `backup_data`（pg-backup）· `prometheus_data` `grafana_data` `loki_data`（monitoring）· `interpreter_cache`（python_task_multiversion：解释器缓存池，executor-python 与 executor-node 共享，豁免 TTL 清扫，见 docker-compose.yml 内注释）
 

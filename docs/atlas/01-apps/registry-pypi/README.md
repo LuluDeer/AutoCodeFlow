@@ -1,5 +1,5 @@
 # registry-pypi — 自建 PyPI 私服
-> 所属: docs/atlas/01-apps/registry-pypi · 最后核对: 2026-09-13 · 对应代码: apps/registry-pypi/main.py、apps/registry-pypi/Dockerfile
+> 所属: docs/atlas/01-apps/registry-pypi · 最后核对: 2026-12-04 · 对应代码: apps/registry-pypi/main.py、apps/registry-pypi/Dockerfile
 
 ## 一句话定位
 
@@ -47,6 +47,10 @@ pip install --index-url http://<host>:8003/simple/ <package>
 ```
 
 compose 默认注入：executor-python `PYPI_REGISTRY_URL=http://registry-pypi:8003/simple/`；executor-node `PYTHON_REGISTRY_URL` 同值（其 pip 面仅用于应用部署）。
+
+## admin 与执行器的 registry URL 分键
+
+与 npm 侧对称（R207）：`PYPI_REGISTRY_URL` 是执行器语义（空串 = 回落官方 PyPI），`ADMIN_PYPI_REGISTRY_URL` 是中台「包注册中心」页查询用（空 = 回落服务名）。compose 两个键都注入，admin 侧按 `ADMIN_PYPI → PYPI → localhost` 取。
 
 ## 与其他组件的关系
 

@@ -1,6 +1,6 @@
 # 新人上手路径（第 1 小时 / 第 1 天 / 第 1 周）
 
-> 所属: docs/atlas/08-workflows · 最后核对: 2026-09-13 · 对应代码: docs/atlas/（全部）、docs/quickstart.md、AGENT_HANDOFF.md
+> 所属: docs/atlas/08-workflows · 最后核对: 2026-12-04 · 对应代码: docs/atlas/（全部）、docs/quickstart.md、AGENT_HANDOFF.md
 
 所有链接都指向 atlas 树内真实存在的文档；docs/ 根文档用仓库名给出。按顺序走，不必跳读。
 
@@ -11,7 +11,12 @@
 3. 读 [../00-overview/02-system-architecture.md](../00-overview/02-system-architecture.md)——总体架构与数据流。
 4. 读 [README.md](../README.md) 的「文档树总览」+「推荐阅读路线」——知道整棵树长什么样、以后去哪查。
 
-产出自检：能用自己的话讲清"管理台建任务 → Cron/手动触发 → 执行器跑脚本 → 回收日志产物"这条主线。
+产出自检：能用自己的话讲清两条主线——
+
+1. **任务主线**：管理台建任务 → Cron/手动触发 → 执行器跑脚本 → 回收日志产物。
+2. **SOP 主线**（当前产品重心）：起草 SOP → 四眼发布 → 指派 → 执行器 Agent 领取并执行 → 澄清 ↔ 修订 → 机器验收（见 [../04-flows/sop-lifecycle.md](../04-flows/sop-lifecycle.md)）。
+
+两条线共用执行器与回调链路，但 SOP 线多了版本钉住、澄清通道与验收判据。
 
 ## 第 1 天：概念闭环 + 环境跑起来
 
