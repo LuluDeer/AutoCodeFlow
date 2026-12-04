@@ -5,10 +5,11 @@
  * 成功后清除错误并渲染列表；成功返回空数组时才显示包列表空态。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import ExecutorPackagesPage from '../pages/ExecutorPackagesPage';
 import { listPackages } from '../api/executor-packages';
 import type { ExecutorPackage } from '../api/executor-packages';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 vi.mock('../api/executor-packages', () => ({
   listPackages: vi.fn(),
@@ -22,6 +23,9 @@ vi.mock('../api/executor-packages', () => ({
 vi.mock('../api/executors', () => ({
   executorsApi: { list: vi.fn() },
 }));
+// `useIsMobile` 统一 mock：既有桌面前提显式钉成 false，移动场景显式 true，
+// 不再依赖 jsdom 的 matchMedia 桩是否恰好是 false。
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 const g = globalThis as Record<string, unknown>;
 if (!g.ResizeObserver) {
@@ -60,6 +64,8 @@ const packageRow: ExecutorPackage = {
 
 beforeEach(() => {
   vi.mocked(listPackages).mockReset();
+  // 既有用例全部按桌面 Table 断言：显式固定为桌面形态。
+  vi.mocked(useIsMobile).mockReturnValue(false);
 });
 
 afterEach(() => {
@@ -213,5 +219,27 @@ describe('ExecutorPackagesPage 首屏包列表错误态（UI-16）', () => {
     expect(screen.getByText('已弃用')).toBeTruthy();
     expect(screen.queryByText('活跃')).toBeNull();
     expect(pushButton().disabled).toBe(true);
+  });
+});
+
+describe('ExecutorPackagesPage 移动端卡片列表（MOBILE-CARD-01）', () => {
+  it('≤768 渲染卡片列表而非表格：包名/版本/状态/下载/删除可见', async () => {
+    // 反证：修复前页面没有 `isMobile` 分支——同样 mock `useIsMobile=true` 时
+    // 仍渲染桌面 `<Table>`（`.ant-table` 在场），且页面上不存在
+    // `exec-pkg-mobile-list`。下面的「列表存在」与「无 .ant-table」两条在旧代码上必红。
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(listPackages).mockResolvedValue({ items: [packageRow], total: 1 });
+
+    render(<ExecutorPackagesPage />);
+
+    // 首屏先出卡片骨架（同一 testid），等数据落到最终卡片后再取列表容器。
+    expect(await screen.findByText('python-runner')).toBeTruthy();
+    const list = screen.getByTestId('exec-pkg-mobile-list');
+    expect(document.querySelector('.ant-table')).toBeNull();
+    expect(within(list).getByText('python-runner')).toBeTruthy();
+    expect(within(list).getByText('1.0.0')).toBeTruthy();
+    expect(within(list).getByText('活跃')).toBeTruthy();
+    expect(within(list).getByRole('button', { name: '下载' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: '删除' })).toBeTruthy();
   });
 });
