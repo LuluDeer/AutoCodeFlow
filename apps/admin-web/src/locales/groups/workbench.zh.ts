@@ -141,6 +141,7 @@ export default {
   'workbench.session.approvals': '审批：{{pending}} 待处理 / {{approved}} 已通过 / {{denied}} 已拒绝',
   'workbench.session.artifacts': '产物（{{count}}）',
   'workbench.session.clearFilters': '清除筛选',
+  'workbench.session.countUnknown': '—',
   'workbench.session.createFail.forbidden': '这份草稿属于其他用户，您无法启动会话。',
   'workbench.session.createFail.notDraft': '只有草稿状态的方案才能启动会话。',
   'workbench.session.createFail.notFound': '找不到这份草稿，可能已被删除。',

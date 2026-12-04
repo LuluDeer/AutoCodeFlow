@@ -141,6 +141,7 @@ export default {
   'workbench.session.approvals': 'Approvals: {{pending}} pending / {{approved}} approved / {{denied}} denied',
   'workbench.session.artifacts': 'Artifacts ({{count}})',
   'workbench.session.clearFilters': 'Clear filters',
+  'workbench.session.countUnknown': '—',
   'workbench.session.createFail.forbidden': 'This draft belongs to another user; you cannot start a session for it.',
   'workbench.session.createFail.notDraft': 'Only plans in draft status can start a session.',
   'workbench.session.createFail.notFound': 'This draft could not be found; it may have been deleted.',

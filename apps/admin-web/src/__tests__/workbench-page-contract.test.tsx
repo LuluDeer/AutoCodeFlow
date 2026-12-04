@@ -139,4 +139,38 @@ describe('WorkbenchPage 契约修复', () => {
     fireEvent.click(ok);
     await waitFor(() => expect(cancelWorkbenchSession).toHaveBeenCalledWith(SESSION_ID));
   });
+
+  /**
+   * D 组 P2-4（真栈 500 注入）：会话列表读失败 ≠ 0 个会话。
+   * 反证：旧代码在 listWorkbenchSessions reject 后 sessions=[]、sessionsTotal=0，
+   * 页头渲染「0 个会话 · 0 个进行中」、左栏渲染「会话 0」——与「这不代表没有
+   * 历史会话」的错误文案自相矛盾；下方「—」断言在旧代码上必红。
+   */
+  it('会话列表 500 → 页头/左栏计数显示「—」，不伪装成 0', async () => {
+    vi.mocked(listWorkbenchSessions).mockReset().mockRejectedValue(new Error('injected 500') as never);
+    renderWorkbench(<WorkbenchPage />);
+
+    expect(await screen.findByText('获取工作台会话列表失败（这不代表没有历史会话，请重试）')).toBeTruthy();
+    // 页头 meta 是一个组合节点（两个计数 + 分隔符），用 textContent 整体断言。
+    expect(document.querySelector('.cxwb-meta')?.textContent).toBe('— 个会话 · — 个进行中');
+    expect(screen.queryByText(/0 个会话/)).toBeNull();
+    expect(screen.queryByText(/0 个进行中/)).toBeNull();
+    expect(document.querySelector('.cxwb-rail-count')?.textContent).toBe('—');
+  });
+
+  it('会话列表正常返回 4 条 → 计数仍按真实数据渲染（错误态门控不回归）', async () => {
+    vi.mocked(listWorkbenchSessions).mockReset().mockResolvedValue({
+      items: [
+        { sessionId: 's-1', title: '运行中', kind: 'chat', status: 'running', createdAt: null },
+        { sessionId: 's-2', title: '等输入', kind: 'chat', status: 'waiting_input', createdAt: null },
+        { sessionId: 's-3', title: '等审批', kind: 'chat', status: 'waiting_approval', createdAt: null },
+        { sessionId: 's-4', title: '已完成', kind: 'chat', status: 'succeeded', createdAt: null },
+      ],
+      total: 4,
+    } as never);
+    renderWorkbench(<WorkbenchPage />);
+
+    await waitFor(() => expect(document.querySelector('.cxwb-meta')?.textContent).toBe('4 个会话 · 3 个进行中'));
+    expect(document.querySelector('.cxwb-rail-count')?.textContent).toBe('4');
+  });
 });

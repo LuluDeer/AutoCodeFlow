@@ -960,6 +960,8 @@ export default function TaskListPage() {
         </div>
 
         {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。
+            D 组 P2-4：error 非空时右侧分页器整体不渲染——「1 / 20 条/页」会把
+            兜底 total=0 伪装成事实，与上方「任务列表加载失败」自相矛盾。
             §2.1：keyset 模式的自绘分页器（桌面表格与移动端卡片**共用**——两者是
             同一份数据的两种渲染，分页器必须一致）。游标分页只有「下一页」令牌，
             没有「上一页」令牌——上一页靠游标栈回退，故只有两个按钮，没有页码跳转。 */}
@@ -967,7 +969,7 @@ export default function TaskListPage() {
           <span className="cx-panel-foot-info" data-testid="tasklist-total">
             {error ? '' : t('taskList.count', { count: total })}
           </span>
-          {stablePaging ? (
+          {error ? null : stablePaging ? (
             <span className="lpx-pager">
               <Button
                 size="small"
