@@ -88,13 +88,17 @@ export function incidentTitleWithTaskName(
   session: IncidentLike | null | undefined,
   title: string,
 ): string {
-  const sample = incidentSamples(session)[0];
-  if (!sample) return title;
-  const taskId = sample.taskId;
-  const taskName = sample.taskName;
-  if (typeof taskId !== 'string' || !taskId
-    || typeof taskName !== 'string' || !taskName.trim()) {
-    return title;
+  // 不只看第一条：混合事件聚合时首条可能是 `executor.offline`（没有 taskId），
+  // 真正带 taskId/taskName 的样本在后面。找第一条能命中标题的即可。
+  for (const sample of incidentSamples(session)) {
+    const taskId = sample.taskId;
+    const taskName = sample.taskName;
+    if (typeof taskId !== 'string' || !taskId
+      || typeof taskName !== 'string' || !taskName.trim()
+      || !title.includes(taskId)) {
+      continue;
+    }
+    return title.replace(taskId, taskName.trim());
   }
-  return title.includes(taskId) ? title.replace(taskId, taskName.trim()) : title;
+  return title;
 }

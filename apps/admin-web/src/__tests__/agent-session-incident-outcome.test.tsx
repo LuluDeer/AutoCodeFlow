@@ -73,6 +73,18 @@ describe('utils/incident', () => {
     });
   });
 
+  it('首条样本没有 taskId 时，继续找后面能命中标题的样本', () => {
+    const session = base({
+      aggregated: true,
+      samples: [
+        { address: '10.0.0.2:8002', appName: 'demo-app' },
+        { taskId: 'task-1', taskName: 'demo-hello-fixed', errorMessage: 'SSRF 拒绝' },
+      ],
+    });
+    expect(incidentTitleWithTaskName(session, session.title!))
+      .toBe('执行失败 × 3（demo-hello-fixed，近 5 分钟）');
+  });
+
   it('非 aggregated 的会话即使有 samples 也不改语义', () => {
     const session = base({ samples: [{ errorMessage: 'x' }] });
     expect(isIncident(session)).toBe(false);
