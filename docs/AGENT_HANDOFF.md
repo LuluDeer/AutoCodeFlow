@@ -13,6 +13,32 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 2 轮 · 工作台会话可读性：连通状态 / 归因前缀 / 失败指引）
+
+**为什么是这一轮**：上一轮收掉移动端样式误伤后，继续在真栈（`admin-api:3105` + `vite:5177`）按 1440×900 / 390×844 审查 `workbench`、`agent-sessions`、`artifacts`、`inbox` 四页，并**真实发送一条指令**走完「建会话 → 失败」链路。四页无横向溢出/console 错误/失败请求，但工作台暴露了三个「用户看得见、说不清」的问题（截图与探针在 `artifacts/ux-audit-r2-2026-12-05/`）。
+
+**1）顶栏「离线」是错误语义 → 三态连通 chip**
+- 现象：无会话时右上角挂「离线」；实测失败会话后变成「连接中」且不再变化。`WorkbenchShell` 只收到 boolean `live`，把 `connecting` 与 `polling` 都渲染成「离线」；而 `useWorkbenchLiveSession` 在无会话时直接 `return`，`streamStatus` 停在 `connecting`。
+- 修复：`WorkbenchShell` 改收 `streamStatus: connecting | live | polling | null`，显式渲染「连接中 / 实时 / 轮询」；**无会话不渲染 chip**；会话进入终态（`isTerminalStatus`）后也不渲染——此时没有更新通道可承诺。`workbench.v2.offline` 零引用删除并登记进 `i18n-route-units` 的 REMOVED 清单；`workbench.stream.statusHint` 说明「轮询=推送不可用时的自动降级」。
+
+**2）用户气泡泄露内部归因前缀 `[user:1]`**
+- 现象：工作台聊天气泡把用户原话显示成「[user:1] 审计测试：…」。根因在后端 `agent-event-stream.service.ts:881`：`sendMessageAndResume` 为多轮转录归因把 user step 落库为 `[${actor}] ${content}`；前端 `WorkbenchTimeline` 直接渲染 `content`，`lastUserPrompt` 还把它当「重试」回填，等于把前缀再发给模型。
+- 修复：新增 `stripActorPrefix(role, text)`（只剥 user step 首行 `[user:<id>] `），在**三个入口**归一：`normalizeDetail`（REST 快照）、`stream.ts`（SSE 增量 / `step_appended`）、`WorkbenchTimeline`（组件最后一道防线，含「重试」回填）。后端存储与模型上下文不动（多用户归因仍需要），只保证 UI 展示与回填是净正文。
+
+**3）失败横幅只有技术串，没有下一步**
+- 现象：会话因「AI 路由不可用/未配置（模型未实际调用：content 为空且 tokens 为 0）」失败时，横幅原样铺这串字 + 重试；普通用户不知道去哪配。
+- 修复：`error-guidance.ts` 做展示层归类（`no_model_route | generic`，不改正后端文案，`inbox-failures.test.tsx` 等断言不受影响）。命中时横幅改为「模型未接入，本次会话未执行」+「请到系统设置 → 模型接入与分配配置后重试」+「去配置模型」深链 `/settings?tab=ai`，原始串降为 12px 次要信息保留排障。
+
+**验证分级（最高一级：真栈浏览器）**
+- 真栈实测（`verify-fixes.mjs`）：空态 chip 数量 0；发送后 URL 带 session、正文无 `[user:`、出现指引标题/描述、深链 `href=/settings?tab=ai`、失败后 chip 不渲染；390 视口横向溢出 0；无 pageerror。
+- `admin-web` 全量 vitest **483 文件全绿**（3723 passed / 1 skipped）；新增 `workbench-stream-status-and-actor-prefix.test.tsx`（10 例：前缀剥离/气泡/重试回填/三态 chip/错误分类/横幅指引）。
+- `tsc -b`、`lint:web`（0 error）、`lint:i18n`、`check:size-caps`、`check:guards-wired` 通过。
+
+**没做/留给下一轮**
+- 失败会话的 assistant 空步骤仍显示「（本步暂无正文）」，失败原因只在顶部横幅；是否在时间线内就地展示错误（并保留重试）需要和「错误只出现一次」的口径一起定。
+- 列表页时间格式仍不统一（任务列表 `12/04 23:50`、SOP/审计 `2026/12/4 23:50:13`），待「列表/详情/导出」三档规范。
+- 真栈复验在本地 demo DB 留下了 3 条 failed 测试会话（`b628787b…`、`cd21df47…` 等），不影响功能，后续可清。
+
 ## 本次交接（2026-12-05 凌晨 · 真栈移动端 UX 收口 + develop CI 两红）
 
 **为什么是这一轮**：长期目标要求「页面排版布局交互的升级体验」持续推进。前几轮把大量精力放在正确性/守卫，视觉与交互只在静态测试里锚定；这轮把真栈跑起来（PG/Redis 已在，`admin-api:3105` + `vite:5177`），按 1440/1024/768/390 四个视口逐页截图 + 控制台/请求失败/横向溢出扫描，再对确认的缺陷做根因修复。截图与探针脚本在 `artifacts/ux-audit-2026-12-04/`（`/artifacts/` 已忽略）。

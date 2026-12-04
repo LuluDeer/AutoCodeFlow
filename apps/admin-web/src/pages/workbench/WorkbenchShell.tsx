@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Drawer } from 'antd';
 import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import type { WorkbenchStreamStatus } from './stream';
 
 export interface WorkbenchShellProps {
   isMobile: boolean;
@@ -21,6 +22,10 @@ export interface WorkbenchShellProps {
   center: ReactNode;
   inspector: ReactNode;
   error: string | null;
+  /** 面向用户的错误标题；缺省时退回原始 error 文案。 */
+  errorTitle?: ReactNode;
+  /** 可执行指引（如「去哪配置模型」）；缺省时只渲染标题。 */
+  errorDescription?: ReactNode;
   fallback: boolean;
   onRetry?: () => void;
   /** 兼容既有调用点：工作态现在由会话头呈现，不在顶栏重复。 */
@@ -37,7 +42,12 @@ export interface WorkbenchShellProps {
    * 这个计数一变就把抽屉打开；宽屏则走 onToggleInspector 的常驻列开关。
    */
   inspectorRequest?: number;
-  live?: boolean;
+  /**
+   * 会话流状态：connecting（建流中）/ live（SSE 直连）/ polling（降级轮询）。
+   * null 表示尚未选中会话——此时不渲染连通状态 chip，避免「离线」误导用户
+   * 以为平台或 Agent 不可用（真正原因只是还没有会话可订阅）。
+   */
+  streamStatus?: WorkbenchStreamStatus | null;
   onNewTask?: () => void;
   onOpenRail: () => void;
   onCloseRail: () => void;
@@ -66,7 +76,8 @@ function useMediaFlag(query: string): boolean {
 
 export default function WorkbenchShell({
   isMobile, railOpen, inspectorOpen, rail, center, inspector,
-  error, fallback, onRetry, live = false, sessionCount = 0, activeCount = 0,
+  error, errorTitle, errorDescription, fallback, onRetry,
+  streamStatus = null, sessionCount = 0, activeCount = 0,
   contextTitle = null, inspectorRequest = 0, onNewTask,
   onOpenRail, onCloseRail, onToggleInspector, onCloseInspector,
 }: WorkbenchShellProps) {
@@ -102,6 +113,25 @@ export default function WorkbenchShell({
     !wide && !singleColumn ? 'v4-workspace--two' : '',
   ].filter(Boolean).join(' ');
 
+  // 三态各自可读：连接中（建 SSE）/ 实时（直连）/ 轮询（降级）。无会话不显示。
+  const streamLabel = streamStatus === 'live'
+    ? t('workbench.v2.live')
+    : streamStatus === 'polling'
+      ? t('workbench.v2.polling')
+      : streamStatus === 'connecting'
+        ? t('workbench.v2.connecting')
+        : null;
+  const streamDot = streamStatus === 'live'
+    ? 'cx-dot--live'
+    : streamStatus === 'polling'
+      ? 'cx-dot--warn'
+      : 'cx-dot--idle';
+  const streamTone = streamStatus === 'live'
+    ? ''
+    : streamStatus === 'polling'
+      ? ' cxwb-live--degraded'
+      : ' cxwb-live--idle';
+
   return (
     <>
       <div className="cxwb">
@@ -115,10 +145,17 @@ export default function WorkbenchShell({
             </span>
           </div>
           <div className="cx-actions">
-            <span className={`cx-chip cxwb-live${live ? '' : ' cxwb-live--idle'}`}>
-              <span className={`cx-dot ${live ? 'cx-dot--live' : 'cx-dot--idle'}`} aria-hidden="true" />
-              {live ? t('workbench.v2.live') : t('workbench.v2.offline')}
-            </span>
+            {streamLabel ? (
+              <span
+                className={`cx-chip cxwb-live${streamTone}`}
+                data-testid="workbench-stream-chip"
+                data-status={streamStatus ?? undefined}
+                title={t('workbench.stream.statusHint')}
+              >
+                <span className={`cx-dot ${streamDot}`} aria-hidden="true" />
+                {streamLabel}
+              </span>
+            ) : null}
             <Button
               ref={railToggleRef}
               className="cxwb-toggle"
@@ -159,7 +196,8 @@ export default function WorkbenchShell({
               <Alert
                 type="error"
                 showIcon
-                title={error}
+                title={errorTitle ?? error}
+                description={errorDescription}
                 closable
                 action={onRetry ? <Button size="small" onClick={onRetry}>{t('workbench.action.retry')}</Button> : undefined}
               />

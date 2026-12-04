@@ -12,6 +12,7 @@ import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
@@ -29,6 +30,7 @@ import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
+import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-guidance';
 import { LAYOUT_TOKENS } from '../theme/tokens';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
@@ -231,6 +233,22 @@ export default function WorkbenchPage() {
       ? () => handleRetry(lastUserPrompt)
       : undefined;
 
+  // 技术错误串对普通用户不可执行：模型路由缺失时给出去配置的路径，
+  // 原串降为次要信息（仍保留给排障，后端文案不动）。
+  const errorKind = classifyWorkbenchError(aggregatedError);
+  const errorTitle = errorKind === 'no_model_route' ? t('workbench.error.noModelTitle') : undefined;
+  const errorDescription = errorKind === 'no_model_route' && aggregatedError ? (
+    <div className="cxwb-error-guide">
+      <span>{t('workbench.error.noModelDesc')}</span>
+      <Link className="cxwb-error-guide-link" to={MODEL_SETTINGS_PATH}>
+        {t('workbench.error.noModelConfigure')}
+      </Link>
+      <span className="cxwb-error-guide-raw">
+        {t('workbench.error.rawDetail', { message: aggregatedError })}
+      </span>
+    </div>
+  ) : undefined;
+
   // 顶栏口径：会话总数优先用分页 total，进行中按与左栏一致的活跃状态集统计。
   const sessionCount = sessionCtl.sessionsTotal > 0 ? sessionCtl.sessionsTotal : sessionCtl.sessions.length;
   const activeCount = sessionCtl.sessions.filter(
@@ -305,10 +323,12 @@ export default function WorkbenchPage() {
           center={center}
           inspector={inspector}
           error={aggregatedError}
+          errorTitle={errorTitle}
+          errorDescription={errorDescription}
           onRetry={aggregatedRetry}
-          fallback={streamStatus === 'polling'}
+          fallback={!terminal && streamStatus === 'polling'}
           working={running}
-          live={streamStatus === 'live'}
+          streamStatus={sessionId && !terminal ? streamStatus : null}
           sessionCount={sessionCount}
           activeCount={activeCount}
           contextTitle={detail?.title?.trim() || null}

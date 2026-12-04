@@ -59,6 +59,29 @@
   color: var(--cx-ink-3);
 }
 
+/* 降级轮询：仍是可用状态，只用 warn 色提示「推送断了，走轮询」。 */
+.cxwb-live--degraded {
+  color: var(--cx-warn);
+}
+
+/* 横幅里的可执行指引：说明 → 去配置 → 原始错误（排障用，弱化）。 */
+.cxwb-error-guide {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.cxwb-error-guide-link {
+  color: var(--cx-accent-ink);
+  font-weight: 600;
+}
+
+.cxwb-error-guide-raw {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  word-break: break-word;
+}
+
 .cxwb-banner {
   flex: 0 0 auto;
   min-width: 0;

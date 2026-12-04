@@ -238,4 +238,5 @@ export default {
   'views.save': 'Save view',
   'views.savePlaceholder': 'View name',
   'workbench.stream.fallback': 'Live stream unavailable — switched to periodic refresh.',
+  'workbench.stream.statusHint': 'Session update channel: Live is direct push; Polling is the automatic fallback when push is unavailable.',
 } as const;

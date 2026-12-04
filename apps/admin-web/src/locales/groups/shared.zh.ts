@@ -238,4 +238,5 @@ export default {
   'views.save': '保存视图',
   'views.savePlaceholder': '视图名称',
   'workbench.stream.fallback': '实时连接暂不可用，已切换为定时刷新。',
+  'workbench.stream.statusHint': '会话更新通道：实时为直连推送，轮询为推送不可用时的自动降级。',
 } as const;

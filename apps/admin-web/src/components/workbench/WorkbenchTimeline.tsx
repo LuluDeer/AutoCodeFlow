@@ -22,7 +22,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '../MarkdownView';
-import { clip, formatTime, statusTone } from '../../pages/workbench/format';
+import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { approvalStatusLabel, sessionStatusLabel, toolStatusLabel } from './statusLabel';
 
@@ -113,7 +113,9 @@ function toolDuration(call: WorkbenchToolCall): string | null {
  */
 function StepCard({ step }: { step: WorkbenchStep }) {
   const { t } = useTranslation();
-  const body = step.content || step.contentPreview || '';
+  // 最后一道防线：即使调用方直接喂了未归一化的快照（回放/测试），
+  // 也不让后端 `[user:<id>]` 归因前缀进气泡。
+  const body = stripActorPrefix(step.role, step.content || step.contentPreview || '');
   const isUser = step.role === 'user';
   const isAssistant = step.role === 'assistant';
   const dense = !isUser && !isAssistant;
@@ -296,6 +298,7 @@ export default function WorkbenchTimeline({
   const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
   const lastUserStep = userSteps[userSteps.length - 1];
+  const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
@@ -383,8 +386,8 @@ export default function WorkbenchTimeline({
               showIcon
               title={detail.errorMessage}
               className="cxwb-timeline-alert"
-              action={lastUserStep?.content ? (
-                <Button size="small" onClick={() => onRetry(lastUserStep.content || '')}>
+              action={lastUserText ? (
+                <Button size="small" onClick={() => onRetry(lastUserText)}>
                   {t('workbench.action.retry')}
                 </Button>
               ) : undefined}

@@ -170,10 +170,20 @@ const REMOVED_BY_R25_STATUS_WORDING = [
   'taskDetail.state.running',
 ] as const;
 
+/**
+ * 2026-12-05 真栈交互审查（第 2 轮）：工作台顶栏连通 chip 由二态
+ * （实时/离线）改为三态（连接中/实时/轮询），无会话时不再渲染。
+ * 「离线」既没有对应状态也误导用户（平台并未离线），零引用删除。
+ */
+const REMOVED_BY_R26_STREAM_CHIP = [
+  'workbench.v2.offline',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
   ...REMOVED_BY_R25_STATUS_WORDING,
+  ...REMOVED_BY_R26_STREAM_CHIP,
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */
