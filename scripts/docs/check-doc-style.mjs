@@ -22,6 +22,13 @@
  *                     逐个列进常量会让「新增页面就要改守卫」，与判据目的无关）。
  *   ③ fence-lang  —— 代码围栏必须标语言（bash/ts/json/yaml/text…）。
  *                     `text` 用于 ASCII 架构图；无法判定时用 `text` 而不是留空。
+ *   ④ table-shape —— 表格每行格数必须与表头一致。最常见的原因是单元格里出现
+ *                     **裸 `|`**（枚举 `login|direct`、shell `||`、正则 `a|b`、
+ *                     `user:<id>|<username>`）：GFM 会把它当列分隔符，该行右侧
+ *                     整体错位，而 Markdown 渲染**不报错**——只有人眼看得出。
+ *                     修法是把裸 `|` 写成 `\|`。2026-12-04 实测活文档 16 行中招。
+ *                     豁免：`docs/archive/**`、`docs/plan/**`、`docs/PLAN-CLAIMS.md`
+ *                     ——历史证据不改写（与 ③ 的归档豁免同理由）。
  *
  * 设计纪律（与本仓其它守卫一致）：
  *   · **结构红**：判据面本身消失（目录读不到 / 文件读不到）时判红，绝不
@@ -30,7 +37,7 @@
  *     不靠「跳过某目录」这种无痕口径；
  *   · 扫描面给下界（MIN_*）：扫到 0 个文件不等于事实都合规。
  *
- * 用法：node scripts/docs/check-doc-style.mjs [--only=heading|freshness|fence-lang] [--json]
+ * 用法：node scripts/docs/check-doc-style.mjs [--only=heading|freshness|fence-lang|table-shape] [--json]
  * 自检：node scripts/docs/check-doc-style.selftest.mjs
  */
 import fs from "node:fs";
@@ -496,10 +503,111 @@ export function checkFenceLang(root = REPO_ROOT) {
   return errors;
 }
 
+/**
+ * 判据 ④ 的豁免：历史证据区。
+ * 理由与 ③ 的归档豁免一致——归档/计划/认领台账是**当时面貌的记录**，
+ * 给它们补转义等于改写原文；表格错位只影响展示，不影响证据价值。
+ */
+export const TABLE_SHAPE_EXEMPT_PREFIX = ["docs/archive/", "docs/plan/"];
+export const TABLE_SHAPE_EXEMPT = new Set(["docs/PLAN-CLAIMS.md"]);
+
+/**
+ * 按 **GFM 语义**切一行表格：`\|` 是转义（属于单元格内容），裸 `|` 是列分隔。
+ *
+ * 为什么不能直接 `line.split("|")`：那样 `a\|b` 会被切成两格，
+ * 于是「已经正确转义」的行反而被判红——守卫必须与渲染器同口径。
+ */
+export function splitTableRow(line) {
+  const trimmed = line.trim();
+  const body = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  const cells = [];
+  let cur = "";
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === "\\" && body[i + 1] === "|") {
+      cur += "\\|";
+      i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur);
+  return cells.map((c) => c.trim());
+}
+
+/**
+ * 找出文档里的所有 GFM 表格块（围栏感知）。
+ *
+ * 判定「是表格」的充分条件：块内第二行是分隔行（`---`/`:--:`），
+ * 与渲染器一致；只以 `|` 开头但没有分隔行的段落（例如 ASCII 图）不算表格，
+ * 否则会把图判成错位表。
+ */
+export function scanTables(text) {
+  const lines = text.split("\n");
+  const fenced = fenceFlags(text);
+  const tables = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (fenced[i] || !lines[i].trimStart().startsWith("|")) {
+      i += 1;
+      continue;
+    }
+    const block = [];
+    while (i < lines.length && !fenced[i] && lines[i].trimStart().startsWith("|")) {
+      block.push({ line: i + 1, raw: lines[i] });
+      i += 1;
+    }
+    if (block.length < 2) continue;
+    const sep = splitTableRow(block[1].raw);
+    const isSeparator = sep.length >= 1 && sep.every((c) => /^:?-{1,}:?$/.test(c));
+    if (!isSeparator) continue;
+    tables.push({
+      headerLine: block[0].line,
+      expect: splitTableRow(block[0].raw).length,
+      rows: block.slice(2),
+    });
+  }
+  return tables;
+}
+
+/** 判据 ④：表格每行格数必须与表头一致（裸 `|` 会让该行右侧整体错位）。 */
+export function checkTableShape(
+  root = REPO_ROOT,
+  exemptPrefixes = TABLE_SHAPE_EXEMPT_PREFIX,
+) {
+  const errors = [];
+  const files = listMarkdown(root);
+  if (files.length < MIN_MD_FILES) {
+    return [`扫描面塌了：只找到 ${files.length} 篇 Markdown（下界 ${MIN_MD_FILES}）——判据面消失，按结构红处理`];
+  }
+  for (const rel of files) {
+    if (TABLE_SHAPE_EXEMPT.has(rel)) continue;
+    if (exemptPrefixes.some((p) => rel.startsWith(p))) continue;
+    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    for (const table of scanTables(text)) {
+      for (const row of table.rows) {
+        const got = splitTableRow(row.raw).length;
+        if (got === table.expect) continue;
+        errors.push(
+          `${rel}:${row.line}：表格行 ${got} 格 / 表头 ${table.expect} 格（表头在 ${table.headerLine} 行）——` +
+            `格内裸 \`|\` 必须写成 \`\\|\`，否则该行右侧列整体错位且渲染不报错`,
+        );
+      }
+    }
+  }
+  return errors;
+}
+
 const CHECKS = {
   heading: { run: checkHeading, label: "结构（单 H1 / 层级 / 空表格行）" },
   freshness: { run: checkFreshness, label: "新鲜度标记" },
   "fence-lang": { run: checkFenceLang, label: "代码围栏语言" },
+  "table-shape": { run: checkTableShape, label: "表格行列对齐" },
 };
 
 function main(argv) {

@@ -32,12 +32,21 @@
 
 **教程校准**：`01` 的「应用 / 执行器 / 任务模板」入口改到 IA-v2 的「资源 / SOP 与模板」下；`05` 的「AI 接入注册表」更正为「设置 → 模型接入与分配」（前者只是 API 摘要文字，不是页面名）。
 
-**验收口径**：`npm run test:docs` 7/7 + 7 个 `check:*` + 4 个 node 守卫全绿（每个 commit 前都跑）；截图本身用 Read 逐张目视复核（侧栏、KPI、执行器在线态、隐藏浮球）。最高级别：真栈浏览器（截图）+ 静态实测（文档断言）。
+**字段级核对（覆盖式核对的第二层）**：把方法从「文件是否被提到」推进到「**每个 `@Column` 是否在实体篇里有行**」。全量 48 个实体 × 50 篇文档扫描，首轮缺 `task` 3 / `task-execution` 7 / `executor` 10 个字段，二次全量再剩 14 个（`agent_events.payload`、`funnel_events.taskIdHash`+`executionIdHash`、`telemetry_optin.userIdHash`、`app_deployments.rolloutBatchClaimId`、`applications.mutexGroupId`、`executor_app_versions.lastReportedAt`、`sop_assignments.verificationStatus`+`verificationCheckedAt`、`task_templates.createdBy`、`execution_finalizations.kind`+`recoveryHistory`、`users.lastTotpCounter`+`oidcSub`），已逐条补入并写清语义（NULL 的含义、迁移号、为什么可空）。核对逻辑可复跑：`@Column` 后的属性名 vs 文档正文子串。
+
+**同时修掉的两类「文档已失真」**
+- `mcp-server.md` 工具分布表原表合计 62 且虚构了不存在的 `tools/application.ts`；按 14 个真实源文件重排（`tools.ts` 20 + `tools/*.ts` 43 = 63），`node scripts/mcp-tools-probe.cjs --check` 实测 63/63。
+- `acf-cli.md` 目录树补 15 个命令组与 `help.ts`/`error-code.ts`/`ui.ts`；`contract-fixtures.md` 补 `generated/`（跨语言 failure-classifier 生成物及反向证明守卫）；`admin-web/README.md` 补 i18n 分包（F1）实测数字（66 组文件 / barrel 各 83 行 / 首屏 195.3KB gz 占 31.6%）。
+
+**新增守卫：判据 ④ table-shape（`check-doc-style.mjs`）**：表格出错最常见的形态是单元格里写了**裸 `|`**（枚举 `login|direct`、shell `||`、`<uuid|default|all>`、`user:<id>|<username>`）——GFM 把它当列分隔符，该行右侧整体错位，而**渲染不报错**，只能人眼看。2026-12-04 实测活文档 16 行中招（`docs/operations.md` 检查单 ⑨ 是漏列，其余是裸竖线），全部改为 `\|`；判据按「行格数 vs 表头格数」判，转义感知、围栏感知、豁免 `docs/archive/**`+`docs/plan/**`+`PLAN-CLAIMS.md`。自检从 30 例增到 **38 例**（多出一格 / 少一格 / 围栏内 / 无分隔行的 ASCII 图 / 归档豁免 / 扫描面塌了）。
+
+**验收口径**：`npm run test:docs` 7/7（结构/新鲜度/围栏/表格四判据 + 45 例 check-docs 自检 + 38 例 doc-style 自检）+ 7 个 `check:*` + 4 个 node 守卫 + `mcp-tools-probe --check`（63 工具）全绿；截图用 Read 逐张目视复核（侧栏、KPI、执行器在线态、隐藏浮球）。最高级别：真栈浏览器（截图）+ 静态实测（文档断言与源码逐字段比对）。
 
 **后续项**：
 - 桌面端「历史 / 应用详情」两页需在真实长期使用的机器上补拍（临时实例无台账）。
-- `docs/design/*.md` 仍是设计时点记录（`locales/zh.ts` 单文件口径、F1 之前的键数），要不要当活文档维护待定。
+- `docs/design/*.md` 仍是设计时点记录（`locales/zh.ts` 单文件口径、F1 之前的键数），要不要当活文档维护待定；本轮已加「口径提示」指向 admin-web README。
 - `AppDeploymentPage.tsx` 孤立页删除与否仍待产品确认。
+- 截图采集有**四个入口**（两代中台 + 两代桌面），已在 `DOCS-STYLE.md` §6.5 用「数据来源」表分流；长期应收敛成每端一个。
 
 ---
 

@@ -1,7 +1,7 @@
 # 文档写作与维护规范
 
 > **受众**：所有改仓库文档的人（含 AI agent）。
-> **状态**：生效中 · **最后核对**：2026-11-22
+> **状态**：生效中 · **最后核对**：2026-12-04
 > 适用范围：根 `README.md`、`docs/**/*.md`、`packages/*/README.md`、`examples/**/README.md`。
 > 内部流程文档（`PLAN-CLAIMS.md`、`AGENT_HANDOFF.md`、`docs/archive/**`）只要求文首标注
 > 「内部」或「归档」，其余规范按需遵守。
@@ -74,8 +74,8 @@ docs/assets/
 ├── banner-{zh,en}.png                         # 首屏横幅
 ├── architecture-{zh,en}.png                   # 架构图
 └── screenshots/
-    ├── zh/<page>.png                          # 中台中文界面（13 页）
-    ├── en/<page>.png                          # 中台英文界面（13 页）
+    ├── zh/<page>.png                          # 中台中文界面（12 页真栈清单 + 2 张专题图，成对）
+    ├── en/<page>.png                          # 中台英文界面（同上，14 张）
     ├── {zh,en}/desktop-agent-sop.png          # 桌面 Agent GUI 实机演示证据图（成对存放）
     └── {zh,en}/executor-desktop/<page>.png    # 桌面执行器 Electron 界面（4 页）
 ```
@@ -109,23 +109,41 @@ docs/assets/
 - 新增关键页面（任务模板、SOP、视频转 SOP、Agent 会话）→ 补图并在 README 挂链。
 - 重拍后同步更新文首“最后核对”日期。
 
-### 6.5 现有采集入口
+### 6.5 现有采集入口（2026-12-04 校准）
+
+四个采集器，先看**数据来自哪**再选，别拿假数据图冒充「真栈现状」：
+
+| 入口 | 数据来源 | 产出 | 什么时候用 |
+|---|---|---|---|
+| `scripts/capture-docs-screenshots.mjs` | **真栈**（admin-api 3105 + admin-web 5176 + `npm run demo:seed`） | 12 页 × zh/en，1760×1100 | **默认**。文档里要体现真实数据（成功率、执行器在线、SOP 列表）时 |
+| `apps/admin-web/scripts/docs-screenshots.mjs` | demo 栈（`./scripts/demo.sh --port 8090`） | 13 页 × zh/en | 只需要「页面能打开」的稳定图，且不想起真栈时 |
+| `scripts/capture-desktop-screenshots.mjs` | **真栈**（桌面端真实注册到 admin-api，`EXECUTOR_SECRET` 只读 `.env`） | `executor-desktop/{wizard,status-live,history}.png` | 文档要展示「执行器在线 + 运行日志」时 |
+| `apps/executor-desktop/e2e/visual-audit.cjs` | 假数据（无需登录） | 多尺寸全页图 + 越界检测 | 视觉/几何审计，或只要向导页形状时 |
 
 ```bash
-# 中台：先起隔离 demo 栈（不要用生产栈截图）
-./scripts/demo.sh --port 8090 --api-port 3115 --executor-port 8012 --python-executor-port 8011
+# 中台（默认入口）：真栈已起 + demo 数据已灌
+node scripts/capture-docs-screenshots.mjs \
+  --base-url http://localhost:5176 --api-url http://localhost:3105 \
+  --username admin --password "$INITIAL_ADMIN_PASSWORD" \
+  [--only dashboard,sops] [--lang zh,en]
+# 拍完压缩（仓库口径，PNG 体积上限见 6.2）
+pngquant --quality=78-96 --force --ext .png docs/assets/screenshots/{zh,en}/*.png
 
-# 中台：一条命令出「中英 13 页 × 1760×1100」，文件名与 README/教程引用一致，自动断言成对
+# 中台（demo 栈入口）
 cd apps/admin-web
 node scripts/docs-screenshots.mjs --base-url http://127.0.0.1:8090 --password '<demo 栈的 INITIAL_ADMIN_PASSWORD>'
-# 只重拍 / 只出一门语言：--pages dashboard,tasks  --langs zh
 
-# 桌面：唯一权威采集入口为 apps/executor-desktop/e2e/visual-audit.cjs（使用假数据，无需登录；遗留 screenshots.cjs 不再作为文档截图来源）
-cd apps/executor-desktop
-node e2e/visual-audit.cjs --sizes=1440x900 --lang=zh --tag=docs-zh
-node e2e/visual-audit.cjs --sizes=1440x900 --lang=en --tag=docs-en
-# 产物在 apps/executor-desktop/e2e/.visual/，按 6.1 命名后拷入 docs/assets/screenshots/{zh,en}/executor-desktop/
+# 桌面（真栈入口）：先 build，再在仓库根拍；向导模式由脚本自己设 ACF_FORCE_WIZARD=1
+(cd apps/executor-desktop && npm run build)
+node scripts/capture-desktop-screenshots.mjs \
+  --api-url http://localhost:3105 \
+  --secret "$(grep -E '^EXECUTOR_SECRET=' .env | cut -d= -f2-)"
 ```
+
+两条踩坑事实（2026-12-04 实测）：
+
+- 桌面端注册地址必须是**内网 IP**（如 `192.168.1.229:8002`），`127.0.0.1` 会被派发侧恒拒；
+- 桌面端界面语言**不由 `--lang` 决定**，要写进 `config.uiLanguage`；中台语言走 `localStorage.autoflow-lang`。
 
 ## 7. 代码块与命令
 
@@ -160,7 +178,7 @@ node e2e/visual-audit.cjs --sizes=1440x900 --lang=en --tag=docs-en
 ## 10. 提交前检查
 
 ```bash
-npm run test:docs                 # 链接面 5 条 + 结构/新鲜度/围栏语言 3 条
+npm run test:docs                 # 链接面 5 条 + 结构/新鲜度/围栏语言/表格对齐 4 条
 node scripts/check-atlas-counts.mjs
 node scripts/check-interface-maps.mjs
 node scripts/check-infra-doc-counts.mjs

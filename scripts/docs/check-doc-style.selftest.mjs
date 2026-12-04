@@ -14,6 +14,8 @@ import {
   checkHeading,
   checkFreshness,
   checkFenceLang,
+  checkTableShape,
+  splitTableRow,
   listMarkdown,
   scanStructure,
   inspectFreshness,
@@ -420,6 +422,92 @@ add("围栏语言：ADR 裸围栏 → 不再豁免（判据真实生效）", () 
   }
 });
 
+// ── 判据 ④：表格行列对齐 ──────────────────────────────────────────────
+add("splitTableRow：转义的 \\| 属于单元格内容，裸 | 才是列分隔", () => {
+  assert.deepEqual(splitTableRow("| a | b \\| c | d |"), ["a", "b \\| c", "d"]);
+  assert.deepEqual(splitTableRow("a|b"), ["a", "b"]);
+});
+
+add("表格对齐：合规表格（含 \\| 转义）→ 0 报错", () => {
+  const r = repo({
+    "docs/t.md": "# T\n\n| 列 | 值 |\n|---|---|\n| a | `x \\| y` |\n| b | — |\n",
+  });
+  try {
+    assert.deepEqual(checkTableShape(r.dir), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：格内裸 | 多出一格 → 红，且指出文件与行号", () => {
+  const r = repo({
+    "docs/bad.md": "# T\n\n| 列 | 说明 |\n|---|---|\n| a | login|direct |\n",
+  });
+  try {
+    const errors = checkTableShape(r.dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /docs\/bad\.md:5/);
+    assert.match(errors[0], /3 格 \/ 表头 2 格/);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：少一格（漏列）也判红", () => {
+  const r = repo({
+    "docs/short.md": "# T\n\n| a | b | c |\n|---|---|---|\n| 1 | 2 |\n",
+  });
+  try {
+    const errors = checkTableShape(r.dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /2 格 \/ 表头 3 格/);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：代码围栏内的 | 行不按表格判", () => {
+  const r = repo({
+    "docs/fence.md": "# T\n\n```text\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n```\n",
+  });
+  try {
+    assert.deepEqual(checkTableShape(r.dir), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：没有分隔行的 | 段落（ASCII 图）不算表格", () => {
+  const r = repo({ "docs/art.md": "# T\n\n| a | b |\n| 1 | 2 | 3 |\n" });
+  try {
+    assert.deepEqual(checkTableShape(r.dir), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：docs/archive/ 豁免（历史证据不改写）", () => {
+  const r = repo({
+    "docs/archive/a.md": "# T\n\n| a | b |\n|---|---|\n| login|direct | — |\n",
+  });
+  try {
+    assert.deepEqual(checkTableShape(r.dir), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+add("表格对齐：扫描面塌了（不足下界）→ 结构红", () => {
+  const r = repo({ "docs/ok.md": "# T\n\n| a |\n|---|\n| 1 |\n" }, { filler: false });
+  try {
+    const errors = checkTableShape(r.dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /扫描面塌了/);
+  } finally {
+    r.cleanup();
+  }
+});
+
 // ── listMarkdown：跳过规则 ────────────────────────────────────────────
 add("listMarkdown：跳过 node_modules / .git / dist / .venv", () => {
   const r = repo({
@@ -440,12 +528,13 @@ add("listMarkdown：跳过 node_modules / .git / dist / .venv", () => {
 });
 
 // 夹具自检：GOOD 本身必须真的合规，否则正例是假绿。
-add("夹具自检：GOOD 文档三项判据都通过", () => {
+add("夹具自检：GOOD 文档四项判据都通过", () => {
   const r = repo({ "docs/quickstart.md": GOOD, "docs/a.md": GOOD });
   try {
     assert.deepEqual(checkHeading(r.dir), []);
     assert.deepEqual(checkFreshness(r.dir, ["docs/quickstart.md"], []), []);
     assert.deepEqual(checkFenceLang(r.dir), []);
+    assert.deepEqual(checkTableShape(r.dir), []);
   } finally {
     r.cleanup();
   }
