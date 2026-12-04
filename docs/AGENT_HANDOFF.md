@@ -13,6 +13,34 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-04 续 · 截图真栈重拍 + 文件覆盖式核对）
+
+**为什么是这一轮**：用户指出「文档过久了，很多功能模块页面早就新增了」，并纠正了一个事实错误——本机 Docker 可用（`~/.docker/bin/docker`，`infra-postgres-1` / `infra-redis-1` 已跑 46h healthy）。于是从「静态核对」推进到**真栈跑起来重拍截图**，并把「新增页面/文件没进文档」做成可复跑的核对方法。
+
+**截图（3 个 commit）**
+- `scripts/capture-docs-screenshots.mjs`（新）：真实 API 登录 → token 注入 `autoflow-auth` → 逐页截图；中台 12 页 × 中英 = 24 张全成功，pngquant 后 3.9MB→1.6MB。
+- `scripts/capture-desktop-screenshots.mjs`（新）：Playwright `_electron`，`ELECTRON_USER_DATA_DIR` 隔离临时配置；向导保留产品原生 660×780；状态页以**内网 IP** 注册（回环地址被派发侧恒拒）后点「启动执行器」等「在线运行中」。
+- 踩坑记录（省下一轮排查）：demo 任务初态 `paused` 需先 resume；`/api/executions` 不存在，执行只能下钻 `/api/tasks/:taskId/executions`；执行详情前端路由是 `/tasks/:taskId/executions/:execId`；TanStack Query 调试浮球是 dev-only，截图时用 `addStyleTag` 隐藏；桌面端 `configured:true` 时**静默启动到托盘不弹窗**，需 `app.emit('second-instance')` 唤醒；界面语言在 macOS 上不听 `--lang`，要写 `config.uiLanguage`。
+- 桌面端历史/应用两页读本机 `workDir/meta` 台账，临时实例必然空态，沿用 2026-11-23 版本并在 README 注明。
+
+**文件覆盖式核对（3 个 commit）**：方法是「目录内源码文件 → 文档正文子串比对 → 未命中的读 docstring 与行数」。查出并修掉：
+- `executor` 模块 39 个 .ts 中 24 个未进文档，`executor.service.ts` 实为 **9221 行**（原文写「约 4200 行」）→ 补「按面拆出的协作者」表与 22 个 util 索引。
+- `sop` 模块缺核心文件表（`sop.service.ts` 2548 / `sop-collab.controller.ts` 1163 / `sop.controller.ts` 810 …）→ 补。
+- `executor-python` 有 15 个非测试模块无任何文档入口（`log_stream_pusher` 529 / `sandbox` 472 / `device_identity` 405 …）→ 补职责表。
+- `executor-node` 唯一漏项 `task-channel.ts`（R75 下载通道判定）→ 补。
+- `admin-web` 22 条路由 100% 已覆盖；`03-data` 50 张表 100% 有实体篇。
+
+**教程校准**：`01` 的「应用 / 执行器 / 任务模板」入口改到 IA-v2 的「资源 / SOP 与模板」下；`05` 的「AI 接入注册表」更正为「设置 → 模型接入与分配」（前者只是 API 摘要文字，不是页面名）。
+
+**验收口径**：`npm run test:docs` 7/7 + 7 个 `check:*` + 4 个 node 守卫全绿（每个 commit 前都跑）；截图本身用 Read 逐张目视复核（侧栏、KPI、执行器在线态、隐藏浮球）。最高级别：真栈浏览器（截图）+ 静态实测（文档断言）。
+
+**后续项**：
+- 桌面端「历史 / 应用详情」两页需在真实长期使用的机器上补拍（临时实例无台账）。
+- `docs/design/*.md` 仍是设计时点记录（`locales/zh.ts` 单文件口径、F1 之前的键数），要不要当活文档维护待定。
+- `AppDeploymentPage.tsx` 孤立页删除与否仍待产品确认。
+
+---
+
 ## 本次交接（2026-12-04 · docs 治理：按真实代码重写 atlas 过时断言）
 
 **做了什么**（5 个 commit，未 push，分支 `docs/cleanup-2026-12`）：把「文档停在 2026-09」的偏差按真实代码逐层重写，全部改动都有命令实测依据，不靠推测。
