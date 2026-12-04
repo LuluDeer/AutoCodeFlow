@@ -18,6 +18,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import type { FormInstance } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { filterProvidersForPurpose } from './ai-provider-filter';
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
@@ -83,22 +84,12 @@ export default function AiProvidersSettings() {
   }, [load]);
 
   const openEditor = (row?: AiProviderView) => {
-    setEditing(row ? { ...row, apiKey: '***' } : { enabled: true, supportsVideo: false });
-    form.setFieldsValue(
-      row
-        ? { ...row, apiKey: '***' }
-        : {
-            id: '',
-            label: '',
-            baseUrl: '',
-            model: '',
-            maxTokens: 4096,
-            timeoutMs: 60000,
-            supportsVideo: false,
-            enabled: true,
-            apiKey: '',
-          },
-    );
+    // 只改状态，不碰 form：此刻 Modal 内的 <Form> 还没挂载（见 FormPrefill）。
+    // 编辑态 apiKey 固定为掩码 ***：读面只有 hasApiKey，保存时 ***/空 = 不修改密钥。
+    setEditing(row ? { ...row, apiKey: '***' } : {
+      id: '', label: '', baseUrl: '', model: '',
+      maxTokens: 4096, timeoutMs: 60000, supportsVideo: false, enabled: true, apiKey: '',
+    });
   };
 
   const save = async () => {
@@ -230,6 +221,13 @@ export default function AiProvidersSettings() {
     </Col>
   );
 
+  /*
+   * 编辑器回填时机（缺陷复盘，2026-12）：openEditor 只写 editing 状态；
+   * 真正的 setFieldsValue 由 Modal 内容里的 <FormPrefill> 在 Form 挂载后执行。
+   * 原因：Modal 关闭态被 destroyOnHidden 销毁，rc-dialog 首次打开要先经历一次
+   * 「animatedVisible=false → 返回 null」的提交，Form 下一提交才挂载；点击处理器
+   * 里同步写值会打在未连接实例上（antd 告警 + StrictMode 下值被重置回空）。
+   */
   return (
     <Card
       style={{ marginTop: 16 }}
@@ -294,8 +292,11 @@ export default function AiProvidersSettings() {
         cancelText={t('aiProviders.cancel')}
         confirmLoading={saving}
         destroyOnHidden
+        styles={{ body: { maxHeight: 'calc(100dvh - 240px)', overflowY: 'auto' } }}
       >
         <Form form={form} layout="vertical" preserve={false}>
+          {/* 挂载后回填：Form 已连接、字段已注册（见 FormPrefill 注释） */}
+          <FormPrefill form={form} values={editing} />
           <Form.Item
             name="id"
             label={t('aiProviders.field.id')}
@@ -347,4 +348,28 @@ export default function AiProvidersSettings() {
       </Modal>
     </Card>
   );
+}
+
+/**
+ * 回填桥：把初值写入 form 的时机推迟到 **Form 真正挂载之后**。
+ *
+ * 为什么不能放在 `openEditor()` 里同步写（原实现）：Modal 关闭态被
+ * `destroyOnHidden` 销毁，`@rc-component/dialog` 的 `DialogWrap` 首次打开时
+ * `animatedVisible` 仍是 false（`useState(visible)`），那一提交直接返回 null，
+ * Form 要到下一次提交才挂载——同步 `setFieldsValue` 打在未连接的实例上，
+ * 既触发 `Instance created by useForm is not connected` 告警，值也会在
+ * 开发态 StrictMode 重挂载 Field 时被 `preserve={false}` 重置回空。
+ *
+ * 为什么也不能放在父组件的 `useEffect([editing])` 里：父 effect 与
+ * `DialogWrap` 的 `setAnimatedVisible(true)` 同属第一次提交，仍早于 Form 挂载。
+ *
+ * 放进 Form 子树后：它挂载 ⇒ Form 已连接、字段已注册，`setFieldsValue`
+ * 才会稳定落到输入框上（StrictMode 下重挂载也会再执行一次）。
+ */
+function FormPrefill({ form, values }: {
+  form: FormInstance<SaveAiProviderPayload>;
+  values: Partial<SaveAiProviderPayload> | null;
+}) {
+  useEffect(() => { if (values) form.setFieldsValue(values); }, [form, values]);
+  return null;
 }
