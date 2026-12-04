@@ -44,6 +44,7 @@ import type { ExecutorPackage } from '../../api/executor-packages';
 import PageSkeleton from '../../components/PageSkeleton';
 import { formatDateTime } from '../../utils/timeFormat';
 import { runtimeLabel } from '../../utils/runtime-label';
+import { formatPackageBytes, shortUploader } from './package-meta';
 
 const { Text } = Typography;
 
@@ -92,23 +93,6 @@ function statusTag(
     deleted: { color: 'red', label: t('execPkg.status.deleted') },
   };
   return map[status] ?? { color: 'default', label: status };
-}
-
-/** 与桌面表格同口径的字节格式化（空值显示「—」）。 */
-function fmtBytes(b?: number): string {
-  if (!b) return '—';
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
- * 上传者可读化：与桌面 `shortUploader` 同规则——agent 自动产包的
- * `agent:sop:<uuid>` 截到 uuid 前 8 位，完整值放 title。
- */
-function shortUploader(v: string): string {
-  const m = /^agent:sop:([0-9a-f-]{8})/i.exec(v);
-  return m ? `agent:sop:${m[1]}` : v;
 }
 
 export default function ExecutorPackagesMobileList({
@@ -256,7 +240,7 @@ export default function ExecutorPackagesMobileList({
                 {pkg.fileSize ? (
                   <>
                     <span style={{ color: 'var(--chart-axis-text)' }}>{t('execPkg.col.size')}</span>
-                    <span>{fmtBytes(pkg.fileSize)}</span>
+                    <span>{formatPackageBytes(pkg.fileSize)}</span>
                   </>
                 ) : null}
                 {pkg.uploadedBy ? (

@@ -57,7 +57,7 @@ interface PushResult { executorId: string; address: string; success: boolean; er
 // （本文件体量在 source-size-baseline 顶格，新增逻辑不再往里加行）。
 import UploadPackageModal from './executor-packages/UploadPackageModal';
 import ExecutorPackagesMobileList from './executor-packages/ExecutorPackagesMobileList';
-import { packageTypeOptions } from './executor-packages/package-meta';
+import { formatPackageBytes, packageTypeOptions, shortUploader } from './executor-packages/package-meta';
 
 /** 服务端分页固定每页 20 条（桌面 Table 与移动卡片共用）。 */
 const PAGE_SIZE = 20;
@@ -70,28 +70,6 @@ const STATUS_TAG = (t: (k: string) => string): Record<string, { color: string; l
   uploading: { color: 'blue', label: t('execPkg.status.uploading') },
   deleted: { color: 'red', label: t('execPkg.status.deleted') },
 });
-
-function fmtBytes(b?: number) {
-  if (!b) return '—';
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
- * 「上传者」列的可读化（导出供测试）。
- *
- * 该字段有两个来源，长度差一个数量级：
- *   · 真人上传 → `admin`（用户名，短）；
- *   · 执行器 Agent 自动产包 → `agent:sop:<executorUuid>`（46 字符）。
- * 后者在 100px 列里会被折成 4 行，把行高撑开。这里保留**可辨认的前缀**
- * （`agent:sop:` + uuid 前 8 位），完整值由调用方放进 tooltip。
- */
-export function shortUploader(v: string): string {
-  const m = /^agent:sop:([0-9a-f-]{8})/i.exec(v);
-  if (m) return `agent:sop:${m[1]}`;
-  return v;
-}
 
 /**
  * §2.1 keyset 分页的前端状态：游标**栈** + 当前索引。
@@ -697,7 +675,7 @@ export default function ExecutorPackagesPage() {
       title: t('execPkg.col.size'), dataIndex: 'fileSize', width: 90,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
-      render: (v?: number) => fmtBytes(v),
+      render: (v?: number) => formatPackageBytes(v),
     },
     {
       title: t('execPkg.col.status'), dataIndex: 'status', width: 100,
