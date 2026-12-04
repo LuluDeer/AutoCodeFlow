@@ -1,7 +1,7 @@
 import { Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { AgentSession } from '../api/agent';
-import { incidentCause, incidentSamples } from '../utils/incident';
+import { incidentCause, incidentSamples, isIncident } from '../utils/incident';
 import AgentIncidentCause from './AgentIncidentCause';
 import { isModelRouteBlockedError } from '../utils/model-route-error';
 
@@ -31,6 +31,11 @@ export default function AgentSessionOutcome({ session }: { session: AgentSession
           {t('agents.analysisSkipped')}
         </Typography.Paragraph>
       )}
+    </section>}
+    {!cause && isIncident(session) && analysisBlocked && <section aria-label={t('agents.incidentCauseHeading')}>
+      <Typography.Title level={5}>{t('agents.incidentCauseHeading')}</Typography.Title>
+      <Typography.Paragraph type="secondary">{t('agents.incidentCauseUnavailable')}</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t('agents.analysisSkipped')}</Typography.Paragraph>
     </section>}
     {typeof question === 'string' && question.trim() && <section aria-label={t('agents.questionHeading')}>
       <Typography.Title level={5}>{t('agents.questionHeading')}</Typography.Title>

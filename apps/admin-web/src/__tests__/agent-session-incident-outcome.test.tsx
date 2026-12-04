@@ -100,6 +100,17 @@ describe('AgentSessionOutcome · incident', () => {
     expect(section.textContent).not.toContain('AI 路由不可用');
   });
 
+  it('样本缺失但复盘被模型路由挡住时，仍给出可核对的说明', () => {
+    render(<AgentSessionOutcome session={base({
+      aggregated: true,
+      samples: [],
+    }, 'AI 路由不可用/未配置')} />);
+
+    const section = screen.getByRole('region', { name: '事件原因' });
+    expect(section.textContent).toContain('未能从事件样本中读取原因');
+    expect(section.textContent).toContain('AI 复盘未运行（模型未接入）');
+  });
+
   it('executor.offline 显示地址与应用名', () => {
     render(<AgentSessionOutcome session={base({
       aggregated: true,

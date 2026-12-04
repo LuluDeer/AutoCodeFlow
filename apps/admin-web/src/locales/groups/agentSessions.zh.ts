@@ -101,6 +101,7 @@ export default {
   'agents.filter.kind': '按类型筛选',
   'agents.filter.status': '按状态筛选',
   'agents.incidentCauseHeading': '事件原因',
+  'agents.incidentCauseUnavailable': '未能从事件样本中读取原因，请到事件详情或执行记录核对。',
   'agents.incidentSamples': '本次聚合了 {{count}} 条事件，以上为最近一条的原因。',
   'agents.invalidSessionLink': '会话链接的格式不正确。请关闭详情，从列表重新选择会话。',
   'agents.live.truncated': '已截断 · 还有更多',

@@ -101,6 +101,7 @@ export default {
   'agents.filter.kind': 'Filter by kind',
   'agents.filter.status': 'Filter by status',
   'agents.incidentCauseHeading': 'Incident cause',
+  'agents.incidentCauseUnavailable': 'Could not read a cause from the incident samples. Check the event details or execution record.',
   'agents.incidentSamples': '{{count}} events were aggregated; the latest cause is shown above.',
   'agents.invalidSessionLink': 'This session link is malformed. Close the details and select a session from the list.',
   'agents.live.truncated': 'Truncated · has more',
