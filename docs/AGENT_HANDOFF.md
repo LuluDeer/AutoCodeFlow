@@ -28,7 +28,7 @@
 **明确的后续项**：
 - `docs/design/*.md` 仍写着 `locales/zh.ts` 单文件 2089 行、i18n-key-check 三处同改——那是设计时点记录，未按 F1 更新；若要把 design 当活文档用，需整篇复核。
 - `AppDeploymentPage.tsx` + `pages/app-deployments/` 三组件无路由无生产 import（只有测试直接 import），仍在 `pages-governance.md` 标为孤立页，删除与否待产品确认。
-- 截图已重拍（2026-12-04，真栈 + demo:seed，中英 24 张，`scripts/capture-docs-screenshots.mjs` 可复现）；桌面端 5 张仍为 2026-11-23（Electron 端需另起桌面应用采集）。
+- 截图已重拍（2026-12-04，真栈 + demo:seed，中英 24 张，`scripts/capture-docs-screenshots.mjs` 可复现）；桌面端「向导 / 状态监控」同批重拍（`scripts/capture-desktop-screenshots.mjs`），「历史 / 应用详情」沿用 2026-11-23（临时实例无本机台账，需在真实长期使用的机器上补拍）。
 - `atlas` 里仍有少量「约 N 行」的粗口径描述（如部分模块文档），已优先修偏差 >15% 的；剩余属描述性而非断言。
 
 ---

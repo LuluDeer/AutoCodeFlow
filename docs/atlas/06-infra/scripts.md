@@ -91,6 +91,10 @@
 
 `capture-docs-screenshots.mjs`（Playwright）——起好真栈（PG/Redis + admin-api + admin-web + 演示数据）后一条命令重拍中台 12 页 × 中英双语：登录走真实 API、token 注入 `autoflow-auth`、语言切 `autoflow-lang`、详情页 id 从 API 现取（执行详情在 `/tasks/:taskId/executions/:execId`，没有顶层执行列表端点）、隐藏 dev-only 的 TanStack Query 调试浮球。参数：`--base-url/--api-url/--username/--password/--only/--lang/--out`。拍完照例 `pngquant --quality=78-96` 压缩。
 
+### 桌面端文档截图
+
+`capture-desktop-screenshots.mjs`（Playwright `_electron`）——`cd apps/executor-desktop && npm run build` 后，用 `ELECTRON_USER_DATA_DIR` 指向临时目录（不碰真实 `~/Library/Application Support`）拉起打包产物：首启向导单独一次（`ACF_FORCE_WIZARD=1`，窗口保持产品原生的 660×780），状态页在临时配置里写入平台地址 + `EXECUTOR_SECRET`、以**内网 IP**（回环地址会被派发侧恒拒）注册执行器，再点「启动执行器」等「在线运行中」后截图。参数：`--api-url/--secret/--lang/--only/--out/--lan-address`。历史与应用两页读的是本机 `workDir/meta` 台账，临时实例必然空态，故默认不拍。
+
 ### 执行器协议链（A3）
 
 `generate-executor-protocol.mjs`（protocol.json → zod + pydantic 双生成）、`check-protocol-three-way.mjs`（真跑两侧实现比对）、`check-protocol-breaking.mjs`（破坏性变更闸 + baseline/ack，另有 `protocol-four-way-allowlist.json`）、`executor-protocol-layer-race-selftest.mjs`（真 HTTP × 真 PG，不进离线链）、`mcp-tools-probe.cjs`（MCP 工具面 stdio 握手断言，63 工具）。

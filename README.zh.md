@@ -120,7 +120,8 @@ cd AutoCodeFlow
 <details>
 <summary>展开全部截图（中台 + 执行器）</summary>
 
-> 截图拍摄于 2026-12-04（v2.4.0 中台，真栈 + `npm run demo:seed` 演示数据），侧边栏即当前的 IA-v2（工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）。重拍方式：`node scripts/capture-docs-screenshots.mjs --password <admin 密码>`（起好 admin-api + admin-web 后一条命令重拍中英双语 24 张），见 [scripts 台账](docs/atlas/06-infra/scripts.md)。
+> 中台与执行器截图拍摄于 2026-12-04（v2.4.0，真栈 + `npm run demo:seed` 演示数据），侧边栏即当前的 IA-v2（工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）。桌面端「配置向导 / 状态监控」同为 2026-12-04 重拍，历史与应用两页沿用 2026-11-23 的本地台账截图（临时实例没有本机历史）。
+> 重拍：`node scripts/capture-docs-screenshots.mjs --password <admin 密码>`（中台 12 页 × 中英）；`node scripts/capture-desktop-screenshots.mjs --secret <EXECUTOR_SECRET>`（桌面端，需先 `cd apps/executor-desktop && npm run build`），见 [scripts 台账](docs/atlas/06-infra/scripts.md)。
 
 ### 中台（admin-web）
 
