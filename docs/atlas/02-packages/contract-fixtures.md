@@ -4,7 +4,7 @@
 
 ## 职责
 
-`contract-fixtures` **不是可发布包**（目录里没有 package.json / pyproject.toml，只有 `contract.json` + `README.md`），而是四个客户端包共享的**语言无关契约测试向量**（QA-07，单一事实源）。它锁定的契约对象是 admin-api 全局 `ResponseInterceptor`（`apps/admin-api/src/common/interceptors/response.interceptor.ts`）产生的响应信封行为。
+`contract-fixtures` **不是可发布包**（目录里没有 package.json / pyproject.toml，只有 `contract.json`、`README.md` 与 `generated/`），而是四个客户端包共享的**语言无关契约测试向量**（QA-07，单一事实源）。它锁定的契约对象是 admin-api 全局 `ResponseInterceptor`（`apps/admin-api/src/common/interceptors/response.interceptor.ts`）产生的响应信封行为。
 
 **为什么存在**：第八轮"信封拆包"缺陷曾在 acf-cli / mcp-server / 双 SDK 四端各修各的、测试向量漂移。QA-07 把契约固化成一份 JSON，四端测试套件加载同一份文件断言，杜绝再次漂移。
 
@@ -14,6 +14,17 @@
 2. **passthrough**：非信封形态的 body 原样返回；数组永远不是信封。
 3. **2xx 区间**：200..299 一律按成功处理（不只 200）。
 4. **错误体 detail 提取顺序**：`message`(string) → `message`(string[], `"; "` 连接) → `error`(string) → 空串；不得吞原始状态码/文本。
+
+## 生成物（generated/）
+
+除手工维护的 `contract.json`，这里还有两个**生成文件**（勿手改，头注释已写明来源）：
+
+| 文件 | 语言侧 | 来源 |
+|---|---|---|
+| `generated/failure-classifier.mjs` | node / TS | `packages/executor-protocol/protocol.json` 的 `failureReason.classifiers` 段，由 `scripts/generate-failure-classifiers.mjs` 生成 |
+| `generated/failure-classifier.py` | python | 同上，两侧逐字等价 |
+
+`matcherSubset` 刻意禁掉了两语言语义不同的构造（`\b`、`$`、lookbehind、`\d\w\s`、Unicode 属性），所以「逐字等价」是可证的而不是看起来像；反向证明由 `scripts/check-failure-classifiers-reverse-proof.mjs` 守。
 
 ## 夹具清单（contract.json 顶层结构核实）
 

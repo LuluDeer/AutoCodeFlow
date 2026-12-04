@@ -37,27 +37,30 @@ packages/mcp-server/
 
 ## 工具清单（63 个，自 `src/tools.ts` + `src/tools/*.ts` 的 `server.tool()` 逐个核实；由 `scripts/mcp-tools-probe.cjs --check` 真实 stdio 握手断言）
 
-按源文件分布（合计 63）：
+按源文件分布（14 个源文件：`tools.ts` 20 个 + `tools/*.ts` 43 个，`grep -c "server.tool("` 逐个点算）：
 
 | 源文件 | 数 | 组 |
 |---|---|---|
-| tools/task-definition.ts | 3 | 任务定义 |
-| tools/task-update.ts | 1 | 任务部分更新 |
-| tools/task-execution.ts | 8 | 执行与日志 |
-| tools/task-operations.ts | 4 | 停/恢复/导出/导入 |
-| tools/task-version.ts | 3 | 版本史 |
-| tools/task-template.ts | 2 | 模板 |
-| tools/application.ts → registerApplicationTools | 6 | 应用 CRUD + AI 分析 |
-| mutex（tools.ts） | 4 | 互斥组 |
-| tools/deployment-deploy.ts | 3 | 部署下发 |
-| tools/deployment-lifecycle.ts | 2 | 升级/停止 |
-| tools/deployment-approval.ts | 4 | 审批（DEP-04） |
-| tools/executor.ts | 3 | 执行器 |
-| tools（observability） | 3 | 时间线/死信/调度健康 |
-| tools/audit.ts | 1 | 审计 |
-| tools/project.ts | 3 | 项目与成员 |
-| tools/turnaround-tools.ts | 6 | 协作反转：建/删任务、产物、Agent 消息/会话/审批 |
-| sop（tools.ts） | 6 | SOP 与 Agent 会话、澄清回复 |
+| `tools.ts` · `registerApplicationTools` | 6 | 应用 CRUD + AI 分析 |
+| `tools.ts` · `registerMutexTools` | 4 | 互斥组 |
+| `tools.ts` · `registerSopTools` | 6 | SOP 与 Agent 会话、澄清回复 |
+| `tools.ts` · `registerObservabilityTools` | 3 | 时间线 / 死信 / 调度健康 |
+| `tools.ts` · `withStructuredToolErrors` | 1 | 结构化错误包装（其余工具共用） |
+| `tools/task-definition.ts` | 3 | 任务定义 |
+| `tools/task-update.ts` | 1 | 任务部分更新 |
+| `tools/task-execution.ts` | 8 | 执行与日志 |
+| `tools/task-operations.ts` | 4 | 停 / 恢复 / 导出 / 导入 |
+| `tools/task-version.ts` | 3 | 版本史 |
+| `tools/task-template.ts` | 2 | 模板 |
+| `tools/deployment-deploy.ts` | 3 | 部署下发 |
+| `tools/deployment-lifecycle.ts` | 2 | 升级 / 停止 |
+| `tools/deployment-approval.ts` | 4 | 审批（DEP-04） |
+| `tools/executor.ts` | 3 | 执行器 |
+| `tools/audit.ts` | 1 | 审计 |
+| `tools/project.ts` | 3 | 项目与成员 |
+| `tools/turnaround-tools.ts` | 6 | 协作反转：建 / 删任务、产物、Agent 消息 / 会话 / 审批 |
+
+小计校验：20 + 3 + 1 + 8 + 4 + 3 + 2 + 3 + 2 + 4 + 3 + 1 + 3 + 6 = 63。
 | tools.ts | 1 | `tool_search` 元工具 |
 
 **任务组（21，分布在 task-definition / task-update / task-execution / task-operations / task-version / task-template）**

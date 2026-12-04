@@ -59,6 +59,23 @@ apps/admin-web/
 └── vite.config.ts          端口/代理/manualChunks/vitest 配置
 ```
 
+## i18n 分包（F1，2026-12-01 起）
+
+词条不再堆在两个大文件里，单一事实源是**按路由分组的单元文件**：
+
+| 位置 | 数量 | 说明 |
+|---|---|---|
+| `locales/groups/<unit>.{zh,en}.ts` | 33 组 × 2 = 66 文件 | 生产路径的唯一事实源；新增/改词条写这里 |
+| `locales/zh.ts` / `en.ts` | 各 83 行 | **barrel**，只做 `import` + 合并导出，给测试与构建期校验穿透 |
+| `locales/merged.ts` | — | 测试专用入口（完整字典对象），生产不走 |
+| `locales/diag*.{zh,en}.ts`、`resourcepages.*` | 10 文件 | 早期诊断页/资源页片段；键已并入单元，残留文件由「片段键 ⊆ 单元键」守卫盯住 |
+| `locales/generated/error-codes.{zh,en}.ts` | 2 文件 | 错误码文案，随错误码表生成 |
+| `src/i18n/units.generated.ts` | 自动生成 | 单元加载器表（`shell` 除外） |
+
+首屏只**同步**注册 `groups/shell`（`i18n/index.ts` 静态 import），其余单元由 `router.tsx` 的 `RouteI18nGate` 在路由渲染前 `await` 动态装载——装载完成才渲染，所以不会闪裸 key。分包前全量 195.3 KB gz 占首屏 31.6%，这是 F1 的动因。
+
+> 历史坑：守卫测试曾用 `readFileSync('locales/zh.ts')` 再 `toContain` 找键，F1 后键在 `groups/**` 里，这类断言必须改走 `merged.ts` 或 `i18n-key-check` 的递归穿透。
+
 ## 路由总表（核实于 src/router.tsx）
 
 32 条路由，全部 lazy。除 `/login` 与 `/auth/sso/complete` 外都挂在 `PrivateRoute + MainLayout` 下；标 **Admin** 的额外包一层 `RequireAdmin`。

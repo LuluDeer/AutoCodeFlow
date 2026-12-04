@@ -14,11 +14,15 @@
 packages/acf-cli/
 ├── package.json          bin: acf → dist/index.js
 ├── src/
-│   ├── index.ts          program 装配：全局选项、preAction、14 个命令组、根级 --version 处理
+│   ├── index.ts          program 装配：全局选项、preAction、15 个命令组、根级 --version 处理
 │   ├── client.ts         axios 实例：Bearer 头、401 单飞刷新、信封拆包、formatApiError
 │   ├── config.ts         conf 持久存储（0600）、env 覆盖、clearAuth、showConfig
-│   ├── commands/         login / tasks / apps / executors / deploy / audit / exec
-│   │                     / projects / sop / agent / apikeys / approval / mutex
+│   ├── commands/         15 个命令组文件：login / tasks / apps / executors / deploy /
+│   │                     audit / exec / projects / sop / agent / apikeys / approval /
+│   │                     mutex / artifact / template
+│   ├── help.ts           帮助渲染（分组与示例统一格式）
+│   ├── error-code.ts     错误码 → 人话（与 admin-api AppError 对齐）
+│   ├── ui.ts             输出层（表格 / 颜色 / 进度）
 │   └── __tests__/        client、commands、cli-gaps、config-security、exec、
 │                         executors-nf07、ux-uniform、release-metadata、projects
 ```

@@ -2,6 +2,8 @@
 
 状态：已定稿，实现中。设计裁决以本文为准；实现与本文冲突时改实现。
 适用范围：`apps/admin-web` 的 `/dashboard`（执行总览）与 `/workbench`（工作台）两页及其子组件、样式。
+> **口径提示（2026-12-04 补）**：本文写作时 i18n 还是 `src/locales/zh.ts` + `en.ts` 两个大文件，文中相关的文件路径、键数与「三处同改」说法均按当时布局。2026-12-01 的 F1 分包后，词条的事实源是 `src/locales/groups/<unit>.{zh,en}.ts`（33 组），`zh.ts`/`en.ts` 退化为 83 行 barrel，生产按路由动态装载（`RouteI18nGate`）。现行结构见 [admin-web i18n 分包](../atlas/01-apps/admin-web/README.md#i18n-分包f12026-12-01-起)。本文其余部分属设计时点记录，读时以「当时的判断」为准。
+
 不在范围：MainLayout 头部/侧栏 IA、其他页面。
 
 ---
