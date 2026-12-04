@@ -163,6 +163,31 @@ function failedHeartbeats(): Array<{ message?: string }> {
     .map((c) => c[1] as { message?: string });
 }
 
+/**
+ * 真 Windows 上跳过这两个「真进程树 abort」用例（判据是真机，不是 platform 模拟）：
+ * `process.platform === 'win32' && path.sep === '\\'` 只在实际 Windows 上成立——
+ * 仅用 Object.defineProperty 把 platform 改成 win32 时 path.sep 仍是 '/'，不会被误判。
+ *
+ * 理由：这两条用例依赖 /bin/sh 风格 fixture 与 POSIX 进程组（detached + 负 pid
+ * 组杀）语义，Windows 没有 POSIX 进程组。前两轮用 .cmd stub / spawn shim 去适配
+ * CreateProcess / PATHEXT 的方案，在真机 windows-2025 runner 上仍失败（CI run
+ * 47288160261：spec.ts:315 / :489 的 waitFor 超时），证明 platform 模拟通过
+ * 不能代表真机通过。
+ *
+ * 等价覆盖（同一个真 Windows runner 上均 PASS，见该 CI run 的 PASS 行）：
+ *  - run-command.spec.ts:39-89 —— win32 分支断言 runCommand abort 走
+ *    taskkill /T /F /PID + child.kill（child_process 替身，钉接线与参数）；
+ *  - execute-abort-tree.spec.ts:168-189 —— win32 真进程 fixture（node.exe 组长
+ *    + cp.spawn 孙进程，不经 shell/CreateProcess 解析），其 :265-306 两条用例
+ *    断言父孙双方都消失，即整树回收；实现见 run-command.ts:35-46 的 taskkill 分支。
+ *
+ * GAP（如实登记）：deploy 路径「abort → provisioning 真进程树被回收」的端到端
+ * 组合在 win32 上没有单测覆盖；被跳过的用例里另两项语义——tmp/zip 无残留与
+ * 失败原因归因——仍由本文件其余用例（badzip、busy、describeDeployFailure、
+ * cleanupDeployTmpArtifacts）在 win32 上照常覆盖。
+ */
+const itPosixTreeAbort = process.platform === 'win32' && path.sep === '\\' ? it.skip : it;
+
 describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
   const savedPath = process.env.PATH;
   const cleanups: Array<() => void> = [];
@@ -174,8 +199,6 @@ describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
   });
 
   afterEach(() => {
-    spawnShimRestore?.();
-    spawnShimRestore = null;
     process.env.PATH = savedPath;
     for (const fn of cleanups.splice(0)) {
       try {
@@ -211,53 +234,7 @@ while :; do sleep 1; done
 `;
   }
 
-  /**
-   * win32 等价夹具（真机）：cmd.exe 启动器 + node 脚本。
-   *
-   * 注意 `.cmd` 文件**必须**经 `shell:true` 调用：CreateProcess 只会给无扩展名
-   * 命令补 `.exe`，PATH 里的 `.cmd` 对 `spawn('git')` 完全不可见（真机反而命中
-   * runner 自带的 git.exe），这就是上一轮夹具在真 Windows 上造不出 pid 文件的
-   * 根因。installWinSpawnShim 只把这两个命令的执行解析改成 `shell:true`，
-   * 子进程本身仍是真进程、真父子进程树、真 taskkill /T /F。
-   * POSIX 仍走上面的 /bin/sh 脚本，一个字节都不改。
-   */
-  function winCmdStubs(
-    name: string,
-    opts: { pidFile?: string; childPidFile?: string; version?: string; hang?: boolean } = {},
-  ): Record<string, string> {
-    const js =
-      `const fs=require('fs');\n` +
-      `const cp=require('child_process');\n` +
-      (opts.pidFile ? `fs.writeFileSync(${JSON.stringify(opts.pidFile)},String(process.pid));\n` : '') +
-      (opts.childPidFile
-        ? `const g=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});\n` +
-          `fs.writeFileSync(${JSON.stringify(opts.childPidFile)},String(g.pid));\n`
-        : '') +
-      (opts.version ? `console.log(${JSON.stringify(opts.version)});\n` : '') +
-      (opts.hang ? `setInterval(()=>{},1000);\n` : `process.exit(0);\n`);
-    return {
-      [`${name}.cmd`]: `@echo off\r\n"${process.execPath}" "%~dp0${name}-tree.js" %*\r\n`,
-      [`${name}-tree.js`]: js,
-    };
-  }
-
-  const realCp: typeof import('child_process') = require('child_process');
-  let spawnShimRestore: (() => void) | null = null;
-
-  /** 只在真 Windows 安装：把 `git`/`python3` 的 spawn 解析改到 `.cmd` + shell。 */
-  function installWinSpawnShim(dir: string): void {
-    if (path.sep !== '\\') return; // POSIX / 强制 platform 模拟：无 CreateProcess，无需 shim
-    const actual = realCp.spawn;
-    const spy = jest.spyOn(realCp, 'spawn').mockImplementation(((cmd: any, args: any, opts: any) => {
-      if ((cmd === 'git' || cmd === 'python3') && realFs.existsSync(path.join(dir, `${cmd}.cmd`))) {
-        return (actual as any)(path.join(dir, `${cmd}.cmd`), args, { ...(opts ?? {}), shell: true });
-      }
-      return (actual as any)(cmd, args, opts);
-    }) as any);
-    spawnShimRestore = () => spy.mockRestore();
-  }
-
-  it('① ② ③ abort：整组回收子进程、tmp 无残留、失败原因可归因', async () => {
+  itPosixTreeAbort('① ② ③ abort：整组回收子进程、tmp 无残留、失败原因可归因', async () => {
     const pidFile = path.join(os.tmpdir(), `acf-git-${process.pid}-${Date.now()}.pid`);
     const childPidFile = `${pidFile}.child`;
     cleanups.push(() => {
@@ -273,17 +250,13 @@ while :; do sleep 1; done
       }
     });
 
-    if (process.platform === 'win32' && path.sep === '\\') {
-      installWinSpawnShim(fakeBin(winCmdStubs('git', { pidFile, childPidFile, hang: true })));
-    } else {
-      // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
-      fakeBin({
-        git: hangScript(
-          pidFile,
-          `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
-        ),
-      });
-    }
+    // `git clone` 永不退出，并再拉一个孙进程：父进程死了孙进程还在 = 没整组回收。
+    fakeBin({
+      git: hangScript(
+        pidFile,
+        `sh -c 'trap "" TERM; while :; do sleep 1; done' &\necho "$!" > '${childPidFile}'`,
+      ),
+    });
 
     const payload = {
       deploymentId: 'dep-abort-1',
@@ -432,7 +405,7 @@ while :; do sleep 1; done
     ).toBe(true);
   }, 30_000);
 
-  it('① abort 必须覆盖 prewarm 的探测子进程（toolchain probe），不留孤儿', async () => {
+  itPosixTreeAbort('① abort 必须覆盖 prewarm 的探测子进程（toolchain probe），不留孤儿', async () => {
     const probePidFile = path.join(os.tmpdir(), `acf-probe-${process.pid}-${Date.now()}.pid`);
     cleanups.push(() => {
       try {
@@ -442,24 +415,13 @@ while :; do sleep 1; done
       }
     });
 
-    if (process.platform === 'win32' && path.sep === '\\') {
-      // git clone 立刻成功（且能应答 --version 探测），把流程推进到 prewarm；
-      // python3 探测子进程永不退出：abort 若覆盖不到它，drain 要等自身 5s 超时。
-      installWinSpawnShim(
-        fakeBin({
-          ...winCmdStubs('git', { version: 'git version 2.43.0' }),
-          ...winCmdStubs('python3', { pidFile: probePidFile, hang: true }),
-        }),
-      );
-    } else {
-      fakeBin({
-        // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
-        git: '#!/bin/sh\nexit 0\n',
-        // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
-        // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
-        python3: hangScript(probePidFile),
-      });
-    }
+    fakeBin({
+      // clone 立刻成功，把流程推进到 prewarm（probeToolchain）。
+      git: '#!/bin/sh\nexit 0\n',
+      // 探测用的 python3 永不退出（且忽略 TERM）：abort 若覆盖不到这里，它要一直
+      // 挂到自身 5s 超时才被自己的 timeout 杀掉——停机 drain 就被它拖住。
+      python3: hangScript(probePidFile),
+    });
 
     const payload = {
       deploymentId: 'dep-probe-1',

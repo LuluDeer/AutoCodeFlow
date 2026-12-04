@@ -119,6 +119,21 @@ async function waitGate(value: boolean): Promise<void> {
     .toBe(value);
 }
 
+/**
+ * fixture：用真 consent 端点开总闸并授权本 spec 的 install（source=api）。
+ * 让「完整启用路径」之后的用例各自建立前置，而不是依赖上一例的残留状态——
+ * Playwright 在某个用例失败后会换 worker，文件级 beforeAll 会重跑并重置总闸。
+ */
+async function seedEnabled(): Promise<void> {
+  const r = await api('/agent/telemetry/consent', {
+    method: 'POST',
+    token,
+    body: { optIn: true, source: 'api', installId: INSTALL_ID },
+  });
+  expect([200, 201]).toContain(r.status, 'seed consent status');
+  await waitGate(true);
+}
+
 async function insertExecutor(): Promise<void> {
   await pg.query(
     `INSERT INTO executors (id, "appName", address, "deviceFingerprint")
@@ -175,8 +190,14 @@ async function openTelemetryTab(page: Page): Promise<void> {
     },
     { accessToken: token, refresh: refreshToken, authUser: user },
   );
-  await page.goto('/settings', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('tab', { name: 'TTFV Consent' }).click();
+  await page.goto('/settings?tab=telemetry', { waitUntil: 'domcontentloaded' });
+  // 深链是 SettingsPage 既有契约（?tab=telemetry），比点击 Tab 稳：
+  // 1280×720 下 TTFV Consent 落在 antd Tabs 溢出区，点它不切页（实测 URL /
+  // aria-selected 均不变），coverage 组件因此从未挂载。
+  await expect(
+    page.getByRole('tab', { name: 'TTFV Consent' }),
+    'TTFV Consent tab selected',
+  ).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('telemetry-coverage-value')).toBeVisible();
 }
 
@@ -232,6 +253,12 @@ async function clickReauthorize(page: Page) {
   const pending = consentResponse(page);
   const clickAt = Date.now();
   await page.getByTestId('telemetry-reauthorize-btn').click();
+  // R329：按钮只开 Modal.confirm，必须点 OK 才发 consent（与 Switch 同一道二次确认）。
+  const modal = page.locator('.ant-modal-confirm');
+  await expect(modal).toBeVisible();
+  expect(await modal.innerText()).toContain('Reauthorize all executors?');
+  const beforeOk = Date.now();
+  await modal.getByRole('button', { name: 'Reauthorize' }).click();
   const resp = await pending;
   const responseAt = Date.now();
   expect([200, 201]).toContain(resp.status());
@@ -240,6 +267,7 @@ async function clickReauthorize(page: Page) {
   expect(body?.installIds).toContain(INSTALL_ID);
   witness('ui-reauthorize', {
     clickAt,
+    beforeOk,
     responseAt,
     afterClickMs: responseAt - clickAt,
     httpStatus: resp.status(),
@@ -281,9 +309,14 @@ test.beforeAll(async () => {
   expect(login.status, 'login status').toBe(201);
   token = unwrap(login.body)?.accessToken;
   refreshToken = unwrap(login.body)?.refreshToken;
-  user = unwrap(login.body)?.user ?? null;
   expect(token, 'accessToken').toBeTruthy();
   expect(refreshToken, 'refreshToken (PrivateRoute session key)').toBeTruthy();
+  // /auth/login 只发 token（AuthTokensDto 无 user 字段）；role 来自 /auth/profile。
+  // 取真 profile 注入，避免首屏「非管理员 → profile 回填」的竞态让 TTFV tab 晚出现。
+  const profile = await api('/auth/profile', { token });
+  expect(profile.status, 'auth profile status').toBe(200);
+  user = unwrap(profile.body);
+  expect(user, 'admin profile').toMatchObject({ role: 'admin' });
 
   await setGate('false');
   await waitGate(false);
@@ -333,6 +366,7 @@ test.beforeAll(async () => {
       knownExecutorCount: s.knownExecutorCount,
     },
     login: { status: login.status, tokenIssued: true, refreshTokenIssued: true },
+    userRole: (user as { role?: string } | null)?.role ?? null,
   });
 });
 
@@ -473,12 +507,16 @@ test('场景2 重授权入口：revoke 掉唯一 install → partial 告警+按�
 }) => {
   const { pageErrors, consoleErrors } = injectSession(page);
 
-  // fixture：只撤授权行、不动总闸 ⇒ coverage=partial（保留「重授权」入口）
+  // fixture：总闸开 + 1 个已知执行器 + 唯一 install 已撤销 ⇒ coverage=partial。
+  // 每例自建前置：Playwright 在某例失败后会换 worker，文件级 beforeAll 重跑并重置总闸，
+  // 场景2 不能依赖场景1 留下的 systemEnabled=true。
   await pg.query(
     `UPDATE telemetry_optin SET opt_in = false, opted_at = NOW(), source = 'revoke'
       WHERE install_id = $1`,
     [INSTALL_ID],
   );
+  await setGate('true');
+  await waitGate(true);
   const before = await backendStatus();
   expect(before).toMatchObject({
     systemEnabled: true,
@@ -540,6 +578,9 @@ test('场景3 隐私解耦真栈反证：opt-out confirm 仍 200 且不落漏斗
   page,
 }) => {
   const { pageErrors, consoleErrors } = injectSession(page);
+  // fixture：真 consent 端点开总闸并授权本 spec install ⇒ coverage=full（1/1）。
+  // 同样不依赖上一例的残留状态；UI 的 opt-out / opt-in 仍是本例要验的路径。
+  await seedEnabled();
   await openTelemetryTab(page);
   await expect(page.getByTestId('telemetry-coverage-value')).toHaveText('1 / 1');
 

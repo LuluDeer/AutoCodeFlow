@@ -5,6 +5,19 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · develop CI 第四轮：真机暴露的 digest 字节行 / deploy fixture / 新解锁 telemetry）
+
+**背景**：commit `1ab2c49f` push 后 CI run `47288160261` 结束，失败 3 个。关键正向信号：上轮 north-star 修复生效（R436 真机 ✓），CI 流程首次走到同 job 第二步 R437 telemetry——之前被 R436 失败 + set -e 掩盖的**潜伏失败**首次暴露。
+
+**第四轮修复**
+- `desktop-bundle-drift`：上一轮只回填 source-digest（69697f18…）却误判字节哈希行不被 CI 校验。CI 权威比对 `index.js` SHA-256，actual `82a986ee…` vs 清单残留 `dc6480dd…`。本地 `npm run build:executor` 重打 + `shasum -a 256` 均得 `82a986ee…`，回填字节行（只改第 828 行，历史 17 处旧哈希记录不动）。
+- `windows-node-tests` deploy-abort 两条：连续两轮 platform 模拟通过、真 Windows 两连红（CreateProcess/PATHEXT 解析不可模拟）。改在**真 Windows**（`process.platform==='win32' && path.sep==='\\'`）显式 skip 这两条 `/bin/sh` 进程树用例，理由写清：等价 win32 整树回收由 `run-command.spec.ts:39-89`（taskkill /T /F + proc.kill 替身断言）与 `execute-abort-tree.spec.ts:168-306`（win32 真进程 fixture，本轮真机 PASS）承担，共享原语同一 `killProcessTree`；gap（deploy 专属端到端组合无 win32 真测）如实登记。POSIX 路径逐字不变。
+- `north-star-real-e2e` 的 R437 telemetry 3 条：全是 spec 前置/交互 bug（**非生产缺陷**）——① 1280×720 下 TTFV Consent 落在 antd Tabs 溢出区，点 tab 是 no-op ⇒ 改走 `/settings?tab=telemetry` 深链；② 场景2/3 依赖场景1 残留 gate 状态，worker 回收后 beforeAll 重跑把 gate 重置 false ⇒ 每例自建前置（真 consent 端点 setGate/seedEnabled）；③ `/auth/login` 无 user 字段 ⇒ beforeAll 真调 `/auth/profile` 注入 admin；④ clickReauthorize 漏点 Modal.confirm 的 Reauthorize OK ⇒ 补上。断言不放宽（仍 partial/full、systemEnabled:true、真落库）。
+
+**验证**：telemetry 本地**真栈**（PG+Redis+admin-api dist+Vite+Chrome）连跑两次 3/3 passed，完整复现过原失败后修复；deploy-abort Linux 6/6、digest 重打哈希一致、check-desktop-bundle-drift exit 0、`git diff --check` exit 0。最高验收级别：真栈浏览器（telemetry）+ 静态/替身（其余）；**真 Windows runner / 真 CI 待 push 后复验**。
+
+---
+
 ## 本次交接（2026-12-04 · develop CI 第三轮：真机暴露回归与摘要漂移，已修待复跑）
 
 **背景**：commit `027fec52` push 后 CI run `47282680246` 结束，失败 job 从 12 降到 4，但全是**新 run 才暴露**的（本地 macOS 无法复现真 Windows 行为）：
