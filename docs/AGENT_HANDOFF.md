@@ -54,7 +54,7 @@
 - 桌面端「历史 / 应用详情」两页需在真实长期使用的机器上补拍（临时实例无台账）。
 - ~~`docs/design/*.md` 是否当活文档维护待定~~ → **已决（2026-12-04）：当活文档维护**，按三类标签管理（活文档 / 设计时点记录 / 冻结证据，规范见 `DOCS-STYLE.md` §9.1）。25 篇已全部加标签并逐篇核对。
 - ~~`AppDeploymentPage.tsx` 孤立页删除与否待确认~~ → **已核：不是孤立页**，是 `/applications/:id` 的「部署实例」页签（`ApplicationDetailPage.tsx:48/:1679`），不能删；文档误判已纠正（`90f225fa`）。
-- **`components/workbench/` 5 个未挂载组件的清理**（`WorkbenchPlanSection` / `RecordsSection` / `SubmitSection` / `SessionAction` / `SessionPanel`，合计 577 行）：2026-12-04 全面评估结论是**暂不删、先可见化**——它们是「确认方案 → commit → 提交审阅 → 转 SOP 草稿」这条链的 UI 残骸，而该链在 V5 里**没有任何用户可达入口**（`handleConfirm`/`handleConvertToSop`/`commitPlan`/`convertSessionToSop` 全仓零调用方）。已做的：5 个文件头加「状态：未挂载」+ 引用面 + 删除前置；`workbench-contract.md` 新增 §9.4（4 项机械核对证据 + 两条出路 A 恢复入口 / B 彻底移除的五步清单）。**待产品决策走 A 还是 B**，未决期间不要单独删文件。
+- **`components/workbench/` 5 个未挂载组件的清理**（`WorkbenchPlanSection` / `RecordsSection` / `SubmitSection` / `SessionAction` / `SessionPanel`，合计 577 行）：2026-12-04 全面评估结论是**暂不删、先可见化**——它们是「确认方案 → commit → 提交审阅 → 转 SOP 草稿」这条链的 UI 残骸，而该链在 V5 里**没有任何用户可达入口**（`handleConfirm`/`handleConvertToSop`/`commitPlan`/`convertSessionToSop` 全仓零调用方）。已做的：5 个文件头加「状态：未挂载」+ 引用面 + 删除前置；`workbench-contract.md` 新增 §9.4（4 项机械核对证据 + 两条出路 A 恢复入口 / B 彻底移除的五步清单）。**用户已确认是有意下线（2026-12-04），决定暂留、后续开发再定去留**；未决期间不要单独删文件。
 - 截图采集有**四个入口**（两代中台 + 两代桌面），已在 `DOCS-STYLE.md` §6.5 用「数据来源」表分流；长期应收敛成每端一个。
 
 ---
