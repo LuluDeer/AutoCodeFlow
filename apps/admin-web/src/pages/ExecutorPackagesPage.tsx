@@ -775,6 +775,7 @@ export default function ExecutorPackagesPage() {
     downloadingId, togglingId, onDownload: handleDownload, onPush: handleOpenPush,
     onToggleStatus: handleStatusToggle, onDelete: handleDelete,
     page, pageSize: PAGE_SIZE, total, onPageChange: changePage,
+    stablePaging, canPrev: cursorState.index > 0, canNext, onPrev: goPrev, onNext: goNext,
     hasFilters: Boolean(search || typeFilter || statusFilter), onClearFilters: clearFilters,
   };
 

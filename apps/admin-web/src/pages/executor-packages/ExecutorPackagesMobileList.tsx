@@ -33,6 +33,8 @@ import {
   CheckCircleOutlined,
   CloudDownloadOutlined,
   DeleteOutlined,
+  LeftOutlined,
+  RightOutlined,
   SendOutlined,
   StopOutlined,
 } from '@ant-design/icons';
@@ -64,6 +66,12 @@ export interface ExecutorPackagesMobileListProps {
   pageSize: number;
   total: number;
   onPageChange: (page: number) => void;
+  /** keyset 模式：与桌面自绘「上一页 / 下一页」同语义，不渲染数字页码。 */
+  stablePaging?: boolean;
+  canPrev?: boolean;
+  canNext?: boolean;
+  onPrev?: () => void;
+  onNext?: () => void;
   hasFilters?: boolean;
   onClearFilters?: () => void;
 }
@@ -113,6 +121,11 @@ export default function ExecutorPackagesMobileList({
   pageSize,
   total,
   onPageChange,
+  stablePaging = false,
+  canPrev = false,
+  canNext = false,
+  onPrev,
+  onNext,
   hasFilters = false,
   onClearFilters,
 }: ExecutorPackagesMobileListProps) {
@@ -277,14 +290,26 @@ export default function ExecutorPackagesMobileList({
       {total > 0 ? (
         <div className="cx-panel-foot" style={{ padding: '4px 0 0' }}>
           <span className="cx-panel-foot-info">{t('execPkg.countRows', { count: total })}</span>
-          <Pagination
-            size="small"
-            current={page}
-            pageSize={pageSize}
-            total={total}
-            showSizeChanger={false}
-            onChange={onPageChange}
-          />
+          {stablePaging ? (
+            <Space size={12}>
+              <Button size="small" icon={<LeftOutlined />} disabled={!canPrev} onClick={onPrev}>
+                {t('execPkg.pager.prev')}
+              </Button>
+              <Button size="small" disabled={!canNext} onClick={onNext}>
+                {t('execPkg.pager.next')}
+                <RightOutlined />
+              </Button>
+            </Space>
+          ) : (
+            <Pagination
+              size="small"
+              current={page}
+              pageSize={pageSize}
+              total={total}
+              showSizeChanger={false}
+              onChange={onPageChange}
+            />
+          )}
         </div>
       ) : null}
     </div>
