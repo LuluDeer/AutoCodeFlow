@@ -92,6 +92,24 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
   return loading && count === 0 && !error;
 }
 
+/**
+ * P2-3：pageSize 合法区间与后端契约（PageQueryDto @Min(1) @Max(100)）对齐。
+ *
+ * 深链 `?pageSize=999` 原样进请求会被后端 400 拒绝（「参数校验失败：pageSize
+ * must not be greater than 100」），整页落入错误态。任何来源（URL 首帧 /
+ * URL 二次同步 / 保存视图 / Pagination onChange）都必须先过这里：非法值
+ * （非整数 / ≤0 / >100）回落默认 20——与 ProjectsPage 的
+ * `ps > 0 && ps <= 100 ? ps : 20` 同一口径，不把校验错误交给用户去看。
+ */
+function normalizePageSize(value: unknown): number {
+  const ps = Number(value);
+  const isInteger = Number.isInteger(ps);
+  const isPositive = ps > 0;
+  const withinMax = ps <= 100;
+  const valid = isInteger && isPositive && withinMax;
+  return valid ? ps : 20;
+}
+
 type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string }> => ({
   pending:   { badge: 'default',    label: t('execs.status.pending') },
@@ -237,10 +255,7 @@ export default function ExecutionsPage() {
     const p = Number(searchParams.get('page'));
     return Number.isInteger(p) && p > 0 ? p : 1;
   });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 ? ps : 20;
-  });
+  const [pageSize, setPageSize] = useState(() => normalizePageSize(searchParams.get('pageSize')));
   const [statuses, setStatuses] = useState<string[]>(() => parseStatusFilter(searchParams.get('status') ?? undefined));
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [executorFilter, setExecutorFilter] = useState(() => searchParams.get('executor') || '');
@@ -388,7 +403,8 @@ export default function ExecutionsPage() {
         setTriggerTypeFilter,
         setTimeRange,
         setPage,
-        setPageSize,
+        // 保存视图可能来自旧版本/被篡改的 localStorage：同样过 pageSize 闸门
+        setPageSize: (v) => setPageSize(normalizePageSize(v)),
       },
       view.filters,
     );
@@ -458,7 +474,9 @@ export default function ExecutionsPage() {
     { page: 1, pageSize: 20, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
     {
       page: (v) => { setPage(v); resetCursorStack(stablePaging); },
-      pageSize: (v) => { setPageSize(v); resetCursorStack(stablePaging); },
+      // 外部深链可能带 ?pageSize=999（parseUrlState 只挡非正整数，不挡上限），
+      // 这里是 URL→state 的唯一入口，必须再钳制一次，否则首帧的归一化会被覆盖。
+      pageSize: (v) => { setPageSize(normalizePageSize(v)); resetCursorStack(stablePaging); },
       status: (v) => { setStatuses(parseStatusFilter(v)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
       executor: (v) => { setExecutorFilter(v); resetCursorStack(stablePaging); },
@@ -988,6 +1006,10 @@ export default function ExecutionsPage() {
                （勾选+任务名+状态 / 次要行 / 操作行），一屏 3 行信息。 */
             <div className="lpx-card-stack" style={{ padding: 12 }}>
               {shouldShowSkeleton(loading, error, executions.length) ? <LoadingList count={5} /> : executions.length === 0 ? (
+                /* P2-1：错误态由上方统一 StateError 承载——这里必须返回 null，
+                   否则「执行记录加载失败」与「暂无执行记录 / 前往任务列表」同屏，
+                   把「请求失败」误报成「确实没有数据」。 */
+                error ? null : (
                 /* 空态区分：筛选无匹配给「清除筛选」出口；真空态如实提示
                    （执行记录由任务触发产生，无直接创建入口可引导） */
                 <Empty
@@ -1004,6 +1026,7 @@ export default function ExecutionsPage() {
                     <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
                   )}
                 </Empty>
+                )
               ) : (
                 executions.map((r) => (
                   <ExecMobileCard
@@ -1053,7 +1076,9 @@ export default function ExecutionsPage() {
               // 空态区分（与移动端卡片同口径）：筛选无匹配 ≠ 从未有过执行——
               // 前者给「清除筛选」出口，避免用户把筛选打空误读成"执行记录丢了"。
               // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
-              emptyText: shouldShowSkeleton(loading, error, executions.length) ? (
+              // P2-1：error 时返回 null——antd 以 `typeof emptyText !== 'undefined'`
+              // 判定，null 会真正屏蔽默认「暂无数据」，避免与页首错误块同屏。
+              emptyText: error ? null : shouldShowSkeleton(loading, error, executions.length) ? (
                 <LoadingTable rows={10} />
               ) : (
                 <Empty
@@ -1090,7 +1115,9 @@ export default function ExecutionsPage() {
           <span className="cx-panel-foot-info" data-testid="executions-total">
             {error ? '' : t('execs.count', { count: total })}
           </span>
-          {stablePaging || isMobile ? (
+          {/* P2-1：错误态不渲染任何分页器（桌面 Pagination / 移动端与 keyset 的
+              上一页·下一页）——错误块已提供重试入口，此处既无数据可翻又会误导。 */}
+          {error ? null : stablePaging || isMobile ? (
             <span className="lpx-pager">
               <Button
                 size="small"
@@ -1123,7 +1150,9 @@ export default function ExecutionsPage() {
               showTotal={undefined}
               onChange={(p, ps) => {
                 setPage(p);
-                setPageSize(ps ?? 20);
+                // antd 的 pageSize 选项本就 ≤100；此处仍统一过闸门，防止受控值
+                // 被异常输入（测试/未来自定义选项）带出契约区间。
+                setPageSize(normalizePageSize(ps));
                 resetCursorStack(stablePaging);
               }}
             />
