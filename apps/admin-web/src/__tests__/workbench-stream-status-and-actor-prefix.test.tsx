@@ -104,6 +104,16 @@ describe('对话气泡不展示内部归因前缀', () => {
     expect(assistantStep?.textContent).toContain('[阶段小结] 保持原样');
   });
 
+  it('失败会话的空 assistant 步骤不再渲染「（本步暂无正文）」', () => {
+    renderTimeline(detailWithSteps([
+      { seq: 1, role: 'user', content: '跑一下' },
+      { seq: 2, role: 'assistant', content: '' },
+    ]));
+
+    expect(screen.queryByText('（本步暂无正文）')).toBeNull();
+    expect(document.querySelector('[data-testid="workbench-step"][data-role="assistant"]')).toBeNull();
+  });
+
   it('重试回填的是净正文，不带 [user:N]', () => {
     const onRetry = renderTimeline(detailWithSteps([
       { seq: 1, role: 'user', content: '[user:1] 重跑一次' },

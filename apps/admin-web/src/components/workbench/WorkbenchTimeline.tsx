@@ -296,6 +296,11 @@ export default function WorkbenchTimeline({
   const isTerminal = isTerminalStatus(detail.status);
   const userSteps = detail.steps.filter((s) => s.role === 'user');
   const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
+  // 失败会话里常有一个「空 assistant step」（模型没产出正文）。它只会在时间线里
+  // 渲染「（本步暂无正文）」，而真正的失败原因在顶部横幅——空步骤是噪声，不是信息。
+  const visibleAssistantSteps = detail.errorMessage
+    ? assistantSteps.filter((s) => stripActorPrefix('assistant', s.content || s.contentPreview || '').trim())
+    : assistantSteps;
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
@@ -399,7 +404,7 @@ export default function WorkbenchTimeline({
 
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
           {lastUserStep ? <StepCard step={lastUserStep} /> : null}
-          {assistantSteps.length > 0 ? assistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {visibleAssistantSteps.length > 0 ? visibleAssistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
           {isTerminal && conclusionText ? (
             <div className="cxwb-msg">
               <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
