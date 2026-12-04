@@ -1,13 +1,13 @@
 # 三执行器测试（node / python / desktop）
-> 所属: docs/atlas/07-testing · 最后核对: 2026-09-13 · 对应代码: apps/executor-node/、apps/executor-python/、apps/executor-desktop/package.json 与 src/main/*.selftest.ts
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-04 · 对应代码: apps/executor-node/、apps/executor-python/、apps/executor-desktop/package.json 与 src/main/*.selftest.ts
 
 ## executor-node（Jest）
 
 - **怎么跑**：`cd apps/executor-node && npx jest`（根目录 `npm run test:node`）；CI 里先 `npm run build`（executor-node 无独立 typecheck 脚本，**build 即 tsc 全量类型检查**）再 `npm test`。
 - **配置**：package.json `"jest"` 键内联：`preset: ts-jest`、`testRegex: ".*\\.spec\\.ts$"`、testEnvironment=node。**未配置 coverage 门槛**。
-- **规模**：`src/` 下 21 个 `*.spec.ts`（2026-09-13 find 核实），`it/test` 约 276 处（静态统计，实跑数以 CI 输出为准）。
+- **规模**：`src/` 下 **88** 个 `*.spec.ts`（2026-12-04 find 核实），`it/test` **1536** 处（静态统计，实跑数以 CI 输出为准）。
 
-### spec 全清单（守护什么）
+### spec 清单（守护什么，节选——真实 88 个按目录就近分布：`src/*.spec.ts`、`src/routes/*.spec.ts`、`src/lib/*.spec.ts`）
 
 | spec | 守护点 |
 |---|---|
@@ -39,9 +39,9 @@
 
 - **怎么跑**：`cd apps/executor-python && python -m pytest -q`（根目录 `npm run test:python`）；CI 装 `pytest pytest-cov httpx pytest-asyncio` 后 `python -m pytest --tb=short`。
 - **配置**：`apps/executor-python/pytest.ini`——`testpaths = tests`、`addopts = -v`、**`filterwarnings = error`（全量 strict）**：自身代码 datetime 弃用点已修（auth.py 用 timezone-aware now），仅对 starlette.testclient / anyio 两条三方库噪声精确豁免（QA-11 裁定，升级三方库后应复核回收）。`tests/conftest.py` 的 autouse fixture `_close_asyncio_loops` 在用例结束当场 close loop + gc.collect，支撑 ResourceWarning strict。
-- **规模**：`tests/` 下 16 个 `test_*.py`（2026-09-13 核实），`def test_` 共 237 个（静态，含类内方法；parametrize 展开后的实跑数以 CI 输出为准）。
+- **规模**：**85** 个 `test_*.py`（2026-12-04 核实，含 `tests/` 与模块内联），`def test_` 共 **1252** 个（静态，含类内方法；parametrize 展开后的实跑数以 CI 输出为准）。
 
-### test 文件全清单（守护什么）
+### test 文件清单（守护什么，节选）
 
 | 文件 | 守护点 |
 |---|---|
@@ -70,11 +70,11 @@
 
 | 命令 | 内容 |
 |---|---|
-| `npm run test:main`（根 `test:desktop` 前半） | `tsc -p tsconfig.selftest.json` 把 `src/main/*.selftest.ts` 编译到 `dist-selftest/`，依次跑 **path-domain / token-crypto / updater / notifier-rules** 四个自测 |
+| `npm run test:main`（根 `test:desktop` 前半） | `tsc -p tsconfig.selftest.json` 把 `src/main/**/*.selftest.ts`（**94 个文件**）编译到 `dist-selftest/`，依次跑 **93 个自测入口**（path-domain / token-crypto / updater / 各 agent-* / local-agent / acf-console / gui / protocol 等；`check-selftests-wired` 类守卫拦「文件存在但未接链」） |
 | `npm run test:renderer` | `node src/renderer/renderer.selftest.mjs`（渲染层纯逻辑自检） |
 | `npm run test:e2e` | `playwright test --config=e2e/playwright.config.js` → `e2e/desktop-smoke.spec.js`，QA-12 共 **3 例**（首启渲染无白屏 / preload 桥脱敏 token 恒 `******` 且通道白名单不漂移 / 干净退出 close 后进程结束），Playwright `_electron` 驱动 |
 
-- 四个主进程自测的源码位置（2026-09-13 核实）：`src/main/path-domain.selftest.ts`（路径域：安装目录/数据目录/工作目录边界）、`src/main/token-crypto.selftest.ts`（令牌加解密）、`src/main/updater.selftest.ts`（自动更新链）、`src/main/notifier-rules.selftest.ts`（通知规则匹配）。**自测文件与被测代码同目录就近放置**是该应用既定模式（无独立 test 目录）；`dist-selftest/` 是编译产物目录（如 `path-domain.selftest.js`）。
+- 代表性子集：`path-domain.selftest.ts`（路径域边界）、`token-crypto.selftest.ts`（令牌加解密）、`updater.selftest.ts`（更新链）、`agent/*.selftest.ts`（Agent 循环/闸门/GUI 驱动/打包）、`local-agent/*.selftest.ts`（本地工作台）、`acf-console/*.selftest.ts`（中台操作台）、`agent-worker-*.selftest.ts`（子进程协议与生命周期）。**自测文件与被测代码同目录就近放置**是该应用既定模式（无独立 test 目录）；`dist-selftest/` 是编译产物目录。
 - CI 挂载：
   - `desktop-linux-bundle` job：跑 `test:main` 后打 AppImage/deb（仅 PR/手动）。
   - `desktop-e2e-smoke` job：跑 `test:e2e`（**每次 develop push**，windows-latest，`ELECTRON_DISABLE_GPU=1` 软渲染兜底）。2026-10-08 起由 PR/手动门控改为随主干跑——此前 6/6 develop push 全部 skip，守卫腐烂（首次真跑即暴露两个独立根因：locale 未钉死 + preload 通道白名单漂移）。

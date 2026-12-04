@@ -1,5 +1,5 @@
 # admin-api 测试
-> 所属: docs/atlas/07-testing · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/package.json（jest 内联配置）、apps/admin-api/src/**/__tests__/、apps/admin-api/test/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/package.json（jest 内联配置）、apps/admin-api/src/**/__tests__/、apps/admin-api/test/
 
 ## 怎么跑
 
@@ -28,26 +28,32 @@ npm run test:e2e -- -t "OpenAPI export"   # 等价根目录 npm run swagger:expo
 
 ## 组织结构
 
-单测共 **147 个 `*.spec.ts`**，按模块就近放在 `src/**/__tests__/`（少量在 `src/config/`、`src/common/utils/` 源码同级）。规模分布（2026-09-13 find 核实）：
+单测共 **657 个 `*.spec.ts`**（`src/` 下；`test/` 另 3 个 helper spec），按模块就近放在 `src/**/__tests__/`（少量在 `src/config/`、`src/common/utils/` 源码同级）。规模分布（2026-12-04 find 核实，取前 20）：
 
 | 目录 | 数量 | 目录 | 数量 |
 |---|---|---|---|
-| modules/task | 24 | modules/notification | 8 |
-| src/migrations | 16 | modules/executor | 7 |
-| modules/application | 11 | modules/auth、api-keys | 各 6 |
-| common/utils | 9（另有 2 个同级） | metrics、config | 各 5（config 含 2 个同级） |
-| common/guards | 5 | scheduler、audit | 各 4 |
-| task-template / project / event-subscriptions / ai | 各 3 | common/services、common/tracing | 3 / 2 |
-| users、executor-package | 各 2 | runtime、task/log-storage | 各 1 |
+| modules/agent | 93 | modules/metrics | 14 |
+| modules/task | 88 | modules/capability-activation | 12 |
+| common（utils/guards/services/tracing） | 78 | modules/config、auth | 各 11 |
+| modules/executor | 64 | modules/task-template、executor-package、api-keys | 各 9 |
+| src/migrations | 60 | modules/event-subscriptions、audit | 各 8 |
+| modules/application | 36 | modules/sop | 26 |
+| modules/ai | 23 | modules/workbench | 22 |
+| modules/capability | 18 | modules/notification | 17 |
 
-集成 e2e 在 `test/` 下 4 个：
+集成 e2e 在 `test/` 下 **43 个**（`*.e2e-spec.ts`，2026-12-04 核实），按主题分：
 
-| spec | 内容 |
+| 主题 | 代表 spec |
 |---|---|
-| `auth.e2e-spec.ts` | 登录/刷新/token 生命周期真链路 |
-| `executors.e2e-spec.ts` | 执行器注册、心跳、身份面 |
-| `tasks.e2e-spec.ts` | 任务创建→触发→执行→回调全链 |
-| `openapi-export.e2e-spec.ts` | OpenAPI 导出（`swagger:export` 借 `-t "OpenAPI export"` 驱动） |
+| 认证与身份 | `auth` · `artifacts-ownership` · `executor-pull-wait-contract` |
+| 任务与执行 | `tasks` · `task-paused` · `timeout-policy` · `attemptseq-http` / `attemptseq-pg` · `python-callback-logs-512k` |
+| 依赖扇出（真 PG） | `dependency-fanout-real-pg` · `-cross-instance-` · `-claim-gap-` · `-duplicate-cost` · `-fast-dependency-` |
+| Agent / 审批 | `agent-approval-journey` · `-lost-wakeup` · `-realtime-cross-instance` · `-tool-call-approval-key` · `failed-approval-loop` · `publish-approval-inbox` |
+| 发布 / 应用部署 | `release-approval` · `release-cross-instance` · `release-restart-recovery` · `release-retry` · `commit-approval-status` |
+| 工作台 | `workbench-fullchain` · `workbench-session` · `ttfv-journey` |
+| 成本与计量口径 | `cost-attribution` · `cost-conversion` · `cost-window` · `metrics-bucket-timezone-contract` · `timestamp-caliber-real-pg` · `quota-observability` |
+| 对外契约 | `openapi-export` · `executor-numeric-contract` · `price-endpoint` · `provider-use-deny` |
+| 其他 | `batch-write-real-pg` · `business-confirmed` · `funnel-listener` · `sql-plan-pushdown` |
 
 共享 `test/helpers/app.helper.ts` 的 `createTestApp()`——**bootstrap 完整 AppModule**（真 PG/Redis、真迁移建表），属集成层而非 mock 单测。`--runInBand` 的原因：三个 e2e suite 并行时 admin seed 存在 `users_email_key` 竞态（ci.yml 注释原文）。
 

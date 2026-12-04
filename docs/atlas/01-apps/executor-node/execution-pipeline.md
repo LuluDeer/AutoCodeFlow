@@ -1,5 +1,5 @@
 # executor-node 执行管线（领取 → 执行 → 回调）
-> 所属: docs/atlas/01-apps/executor-node · 最后核对: 2026-09-13 · 对应代码: apps/executor-node/src/routes/execute.ts、src/task-worker.ts、src/callback.ts、src/artifacts.ts
+> 所属: docs/atlas/01-apps/executor-node · 最后核对: 2026-12-04 · 对应代码: apps/executor-node/src/routes/execute.ts、src/task-worker.ts、src/callback.ts、src/artifacts.ts
 
 ## 全链路总览
 
@@ -101,6 +101,10 @@ pushCallback ──▶ callbackQueue ──▶ doCallback(批≤100)
 - **新增 prepare 步骤**（如缓存预热）：放进 `prepareExecution()`，注意在每个检查点调用 `checkAbort()` 响应 kill。
 - **改回调载荷**：`CallbackRequest`（callback.ts）必须与 admin `CallbackItemDto`（apps/admin-api/src/modules/task/dto/execution-callback.dto.ts）字段级一致，超限字段会导致整批被拒。
 - **调依赖安装并发**：`queueTaskInstall` 按 taskId 串行是防止 `.node_modules/<taskId>` 竞态的关键，改动前先看其注释。
+
+## 协议来源（2026-12 起）
+
+本管线里所有载荷形状（ExecuteRequest / Heartbeat / CallbackPayload / 运维端点响应）不再以本文件或源码注释为事实源，而是 `packages/executor-protocol/protocol.json`：`src/generated/protocol.schemas.ts` 由它生成（zod），CI `executor-protocol-drift` + 三向守卫保证与 python 侧一致。改字段顺序：先改 protocol.json → 重跑 `node scripts/generate-executor-protocol.mjs` → 两端实现跟上。见 [executor-protocol](../../02-packages/executor-protocol.md)。
 
 ## 相关文档
 

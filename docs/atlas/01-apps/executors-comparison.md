@@ -1,5 +1,5 @@
 # 三种执行器横向对比
-> 所属: docs/atlas/01-apps · 最后核对: 2026-09-19 · 对应代码: apps/executor-node/src、apps/executor-python、apps/executor-desktop/src
+> 所属: docs/atlas/01-apps · 最后核对: 2026-12-04 · 对应代码: apps/executor-node/src、apps/executor-python、apps/executor-desktop/src
 
 ## 选型对比表
 
@@ -15,7 +15,7 @@
 | 产物目录约定 | `<workDir>/<execId>/artifacts/` | `<work_dir>/<execId>/artifacts/` | 同 node 内核 |
 | 额外职责 | 应用部署（deploy.ts）、执行器自升级（update-package.ts）、配置热更 | 配置热更、磁盘 TTL 回收（maintenance.py） | 托盘/向导/历史/通知/自更新（electron-updater） |
 | 平台 | Linux 容器 + Windows（多轮 windows-findings 修复） | Linux 容器（non-root）+ Windows | Windows/macOS/Linux 桌面包 |
-| 测试 | jest（`*.spec.ts`，30+ 文件） | pytest（tests/，20 个文件） | selftest ×4 + Playwright 冒烟 |
+| 测试 | jest（`*.spec.ts`，**88** 个 / 1536 例） | pytest（**85** 个 `test_*.py` / 1252 例） | **93** 个 selftest 入口（94 文件）+ Playwright 冒烟 |
 | 典型场景 | 服务端常态任务、Node 生态脚本、Docker 集群扩容 | Python 数据/运维脚本、venv 隔离依赖 | 工程师本机/内网 Windows 机器接入，零命令行配置 |
 
 > 三者对同一套 admin-api 协议完全对齐；多处源码注释互相标注 "node XXX.ts parity"。选择依据基本是**任务语言 + 部署位置**。

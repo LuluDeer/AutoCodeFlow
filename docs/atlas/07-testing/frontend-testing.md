@@ -1,5 +1,5 @@
 # admin-web 前端测试（vitest）
-> 所属: docs/atlas/07-testing · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/vite.config.ts（test 块）、apps/admin-web/src/__tests__/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/vite.config.ts（test 块）、apps/admin-web/src/__tests__/
 
 ## 怎么跑
 
@@ -26,11 +26,15 @@ npm run build         # tsc -b && vite build（CI admin-web-build job = lint + b
 
 同目录另有三份 Playwright 配置，职责勿混：`playwright.config.ts`（testDir `./e2e`，页面走查用）、`playwright.e2e.config.cjs` 与 `playwright.e2e.config.js`（根 e2e 配置在 apps 下的旧副本，被根配置 `testIgnore: '**/apps/**'` 排除），详见 [e2e-testing.md](e2e-testing.md)。
 
-## 测试文件分布（2026-09-13 find/ls 核实）
+## 测试文件分布（2026-12-04 find 核实）
 
-共 **74 个测试文件，全部集中在 `src/__tests__/`**：64 个 `*.test.tsx` + 10 个 `*.test.ts`，另有 fixture `ThemeToggleFixture.tsx`。源码目录内不散放测试（与 admin-api 的"就近 `__tests__`"约定不同）。
+共 **479 个测试文件**：351 个 `*.test.tsx` + 128 个 `*.test.ts`。
 
-`*.test.ts`（纯逻辑/单层，10 个，全列）：
+- 约定已从「全部集中 `src/__tests__/`」改为**就近 `__tests__/`**（与 admin-api 一致）：`src/__tests__/` 468 个、`utils/__tests__/` 8 个、`test-support/` 1 个。
+- 仅 2 个例外与源码同目录：`pages/workbench/workbench-helpers.test.ts`、`pages/workbench/session-status.test.ts`（纯函数，直接放旁边便于对照）。
+- 渲染层 fixture 集中在 `src/__tests__/`（如 `ThemeToggleFixture.tsx`），DOM 断言用 jsdom + Testing Library。
+
+`*.test.ts`（纯逻辑层，节选）：
 
 - `auth.store.test.ts` — 认证 store（token 持有/刷新态）
 - `client.test.ts` — API client 信封拆包
