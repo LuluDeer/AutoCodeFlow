@@ -995,12 +995,20 @@ export function AgentTriggerSection() {
     },
   });
 
-  const sourceLabel = config
-    ? t(config.source === 'database'
-        ? 'sysSettings.agentTrigger.source.database'
-        : 'sysSettings.agentTrigger.source.environment')
-    : t('sysSettings.agentTrigger.loading');
-  const cron = config?.cron ?? t('sysSettings.agentTrigger.loading');
+  // P2-5（真栈 500）：GET 失败且无缓存时必须显式「读取失败，无法确定」。
+  // 旧实现无条件回落 loading，错误 Alert 旁边会永久停在「读取中…」，且 Switch
+  // 因 isLoading=false 变成可写——用户点一下就会把「未知配置」当作关闭 PUT 回写。
+  const configUnknown = isError && !config;
+  const sourceLabel = configUnknown
+    ? t('sysSettings.agentTrigger.unknown')
+    : config
+      ? t(config.source === 'database'
+          ? 'sysSettings.agentTrigger.source.database'
+          : 'sysSettings.agentTrigger.source.environment')
+      : t('sysSettings.agentTrigger.loading');
+  const cron = configUnknown
+    ? t('sysSettings.agentTrigger.unknown')
+    : config?.cron ?? t('sysSettings.agentTrigger.loading');
 
   return (
     <Card title={<Space><ThunderboltOutlined aria-hidden />{t('sysSettings.agentTrigger.title')}</Space>}>
@@ -1028,7 +1036,8 @@ export function AgentTriggerSection() {
             data-testid="agent-trigger-cron-switch"
             aria-label={t('sysSettings.agentTrigger.switch')}
             checked={cronEnabled === true}
-            disabled={isLoading && cronEnabled === null}
+            // 错误态一律禁用：配置未知时任何点击都没有可写的诚实依据。
+            disabled={isError || isLoading || cronEnabled === null}
             loading={saveMut.isPending}
             onChange={(next) => { void saveMut.mutate(next); }}
           />

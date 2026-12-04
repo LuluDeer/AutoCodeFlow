@@ -164,6 +164,22 @@ describe('SEC-03 会话列表', () => {
     vi.mocked(authApi.listSessions).mockResolvedValue([] as never);
     renderSecurity();
     expect(await screen.findByText('暂无活跃会话')).toBeTruthy();
+    // 成功态的真实 0 仍显示 (0) 且禁用——「—」只属于读取失败态。
+    const revokeOthersBtn = screen.getByRole('button', { name: '吊销其他全部（0）' }) as HTMLButtonElement;
+    expect(revokeOthersBtn.disabled).toBe(true);
+  });
+
+  // 反证（D 组 P2-4 真栈 500）：旧实现 `others = (sessions ?? []).filter(...)` 在
+  // 查询失败（sessions === undefined）时算出 0，按钮渲染「吊销其他全部（0）」。
+  // 下列「（—）」与「不含（0）」断点在旧代码上必红——它们钉住的正是
+  // 「读取失败」不得伪装成「0 个其他会话」，且按钮必须继续禁用。
+  it('会话列表加载失败：批量吊销按钮显示未知（—）而非 0，且保持禁用', async () => {
+    vi.mocked(authApi.listSessions).mockRejectedValue(new Error('会话服务不可用'));
+    renderSecurity();
+    expect(await screen.findByText('登录会话加载失败')).toBeTruthy();
+    const revokeOthersBtn = screen.getByRole('button', { name: '吊销其他全部（—）' }) as HTMLButtonElement;
+    expect(revokeOthersBtn.disabled).toBe(true);
+    expect(screen.queryByText(/吊销其他全部（0）/)).toBeNull();
   });
 
   // ── UI-15：失败反馈断言（此前 5 处 useMutation 无 onError 失败静默）──

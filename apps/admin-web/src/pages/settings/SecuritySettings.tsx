@@ -455,7 +455,15 @@ export function SessionsCard() {
     },
   ];
 
+  // D 组 P2-4（真栈 500）：查询失败时 `sessions` 为 undefined，`others` 会被算成 0。
+  // 「读取失败」不等于「0 个其他会话」——文案必须显示明确未知（—）且保持禁用；
+  // 只有成功拿到列表时才展示真实数量（包括真实的 0）。
+  const othersUnknown = Boolean(sessionsError);
   const others = (sessions ?? []).filter((s) => !s.current).length;
+  const revokeOthersDisabled = othersUnknown || others === 0;
+  const revokeOthersLabel = othersUnknown
+    ? t('security.session.revokeOthersAllUnknown')
+    : t('security.session.revokeOthersAll', { count: others });
 
   return (
     <Card
@@ -469,7 +477,7 @@ export function SessionsCard() {
             description={t('security.session.revokeOthersConfirmDesc')}
             okText={t('security.session.revokeOthersOk')}
             okButtonProps={{ danger: true }}
-            disabled={others === 0}
+            disabled={revokeOthersDisabled}
             onConfirm={async () => {
               try {
                 await revokeOthers();
@@ -479,8 +487,8 @@ export function SessionsCard() {
               }
             }}
           >
-            <Button size="small" danger disabled={others === 0} loading={revokingOthers}>
-              {t('security.session.revokeOthersAll', { count: others })}
+            <Button size="small" danger disabled={revokeOthersDisabled} loading={revokingOthers}>
+              {revokeOthersLabel}
             </Button>
           </Popconfirm>
         </Space>
