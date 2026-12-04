@@ -521,12 +521,12 @@ describe('UI-09 R3 RegistryPage 375px 产物', () => {
     }
   });
 
-  it('移动端：npm 表最新版本/描述两列挂 ui09-hide-mobile 类（包名/安装命令保留）', async () => {
+  it('移动端：npm 改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<RegistryPage />);
     fireEvent.click(await screen.findByRole('tab', { name: /npm/ }));
     expect(await screen.findByText('demo-npm')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(2);
+    expect(screen.getByTestId('registry-npm-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：npm 安装命令复制按钮可访问名同口径（复制命令）', async () => {
