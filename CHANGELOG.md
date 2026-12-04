@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.1](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.4.0...v2.4.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **gitignore:** 审计资产反白改成递归，覆盖 assets/&lt;子目录&gt;/*.png ([a1d5a83](https://github.com/LuluDeer/AutoCodeFlow/commit/a1d5a833f9adf180a3c151ba8e451834695bc2ed))
+
 ## [2.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.3.0...v2.4.0) (2026-12-04)
 
 

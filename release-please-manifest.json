@@ -1,5 +1,5 @@
 {
-  ".": "2.4.0",
+  ".": "2.4.1",
   "packages/autocodeflow-http": "0.3.3",
   "packages/autocodeflow-ai": "0.3.3",
   "packages/autocodeflow-db": "0.3.3",
