@@ -17,20 +17,21 @@
 
 **为什么是这一轮**：R34 只修 `UUID_PATH_ID`，`mutexGroupId` / deployment `executorId` 仍有裸 `.uuid()`；同时 `/executor-packages` 390 下仍是桌面 1090px 横向表，只剩包名/版本/操作可见。两条都是「同类问题未收口」。
 
-**修复/功能（2 个代码提交）**
+**修复/功能（3 个代码提交）**
 - `a2fd85d0` **MCP 剩余 UUID 字段统一形状白名单**：`create_application` / `update_application` 的 `mutexGroupId`、`deploy_application` / `deploy_app` 的 `executorId` 全部改 `UUID_PATH_ID`；字段语义不变。
-- `d62cd31a` **执行器包移动端卡片列表**：新增 `ExecutorPackagesMobileList`（包名/版本/类型/状态/时间 + 可选平台/大小/上传者 + 下载/推送/启停/删除 + 分页），移动端 ≤768 卡片、桌面 Table 外提为 `PackagesTable` 原样保留；keyset 自绘翻页仍只在桌面出现。
+- `d62cd31a` **执行器包移动端卡片列表**：新增 `ExecutorPackagesMobileList`（包名/版本/类型/状态/时间 + 可选平台/大小/上传者 + 下载/推送/启停/删除 + 分页），移动端 ≤768 卡片、桌面 Table 外提为 `PackagesTable` 原样保留。
+- `4227a5a9` **执行器包移动端 keyset 分页同语义**：稳定翻页开启时移动卡片不渲染数字页码，改用上一页/下一页（栈首禁用、nextCursor 为 null 禁用），与桌面自绘分页一致。
 
 **验证**
 - MCP：`npm test` **402 passed / 14 files**；`check:mcp-admin-dto-reconcile` 63 工具/239 参数、`test:mcp-tool-surface` 63 工具均 exit 0；typecheck exit 0。
-- 执行器包：定向 **31 passed**；真栈浏览器 390×844 / 768×1024 mobile list 存在、`.ant-table` 0、包名/版本/状态/操作可见、页面溢出 0，1440 桌面 `execPkg` 表正常；截图 `fix-exec-pkg-390.png` / `-768.png` / `-1440.png`。
+- 执行器包：定向 **31 passed** + keyset/error **21 passed**；真栈浏览器 390×844 / 768×1024 mobile list 存在、`.ant-table` 0、包名/版本/状态/操作可见、页面溢出 0，1440 桌面 `execPkg` 表正常；截图 `fix-exec-pkg-390.png` / `-768.png` / `-1440.png`。
 - 体量：ExecutorPackagesPage nonComment 769≤773、最长函数 915≤929；`check-size-caps` 3088 文件 exit 0。
-- admin-web 全量 vitest：**488 files / 3,809 passed / 1 skipped（全绿，build 后）**；路由烟测：19×2 无 pageerror/横向溢出/裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- admin-web 全量 vitest：**488 files / 3,810 passed / 1 skipped（全绿，build 后）**；路由烟测：19×2 无 pageerror/横向溢出/裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
 
 **没做/留给下一轮**
 - `UUID_SHAPE` 与后端 `isUuidShape` 仍需双份维护；跨包自动比对未做。
-- 执行器包 keyset 模式移动端仍显示数字 Pagination（桌面用自绘上一页/下一页）；建议后续把 keyset 前后页接入移动端。
-- 本地 `develop` 领先 `origin/develop` **57 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+- 执行器包移动端 keyset 分页已与桌面同语义（本轮 `4227a5a9` 收口）。
+- 本地 `develop` 领先 `origin/develop` **59 个提交**（本轮 5 个：3 代码 + 2 文档），未 push。
 
 ## 本次交接（2026-12-05 第 14 轮 · MCP 剩余 UUID 字段统一形状白名单）
 

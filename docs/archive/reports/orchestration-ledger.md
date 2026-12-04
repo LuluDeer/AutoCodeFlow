@@ -714,14 +714,14 @@
 ### Round 36 — 2026-12-05（MCP UUID 收口 + 执行器包移动卡片）
 
 - 输入：R35 遗留 `mutexGroupId` / deployment `executorId` 裸 `.uuid()`；`/executor-packages` 390 仍为 1090px 桌面表。
-- 结果（Round 36 收口，2 个代码提交）：
+- 结果（Round 36 收口，3 个代码提交）：
   - `a2fd85d0`：`mutexGroupId`、`deploy_application` / `deploy_app` `executorId` 改 `UUID_PATH_ID` 形状白名单；MCP 402 passed。
   - `d62cd31a`：新增 `ExecutorPackagesMobileList`，≤768 卡片（字段 + 下载/推送/启停/删除 + 分页），桌面 `PackagesTable` 原样保留；执行器包定向 31 passed；真栈 390/768/1440 截图；ExecutorPackagesPage 769/915≤773/929。
-- **验证**：MCP DTO reconcile 63 工具/239 参数、tool-surface 63 工具；admin-web 全量 **488 files / 3,809 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）；size 3088 文件全绿。
+  - `4227a5a9`：移动端 keyset 分页改自绘上一页/下一页（不渲染数字页码，与桌面同语义）；keyset/error 21 passed。
+- **验证**：MCP DTO reconcile 63 工具/239 参数、tool-surface 63 工具；admin-web 全量 **488 files / 3,810 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）；size 3088 文件全绿。
 - 本轮未收口（进 Round 37）：
   - `UUID_SHAPE` 与后端 `isUuidShape` 跨包自动比对未做；
-  - 执行器包 keyset 移动端数字 Pagination 与桌面自绘翻页语义不一致；
-  - 本地 develop 未 push；2 代码提交待交付复核。
+  - 本地 develop 未 push；3 代码提交待交付复核。
 
 ## 5. 模块后续队列（滚动维护）
 
