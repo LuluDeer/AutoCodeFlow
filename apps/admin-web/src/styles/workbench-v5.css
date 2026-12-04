@@ -71,7 +71,14 @@
   justify-items: start;
 }
 
+/* 移动端触控目标：390 实测只有 70×22（纯文本行内盒），远低于 32px 命中高度。
+   inline-flex + min-height 把可点区域撑到 32px；padding-block 5 让 22px 行高
+   在 border-box 下正好补到 32，且不改变文字基线位置。桌面横幅只增高 10px。 */
 .cxwb-error-guide-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-block: 5px;
   color: var(--cx-accent-ink);
   font-weight: 600;
 }
