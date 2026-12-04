@@ -774,6 +774,7 @@ export default function ExecutorPackagesPage() {
     packages: rows, loading, loadError: loadError === null ? null : getErrMsg(loadError, t('execPkg.loadFail')),
     downloadingId, togglingId, onDownload: handleDownload, onPush: handleOpenPush,
     onToggleStatus: handleStatusToggle, onDelete: handleDelete,
+    selectedIds, onSelectionChange: setSelectedIds,
     page, pageSize: PAGE_SIZE, total, onPageChange: changePage,
     stablePaging, canPrev: cursorState.index > 0, canNext, onPrev: goPrev, onNext: goNext,
     hasFilters: Boolean(search || typeFilter || statusFilter), onClearFilters: clearFilters,

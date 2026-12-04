@@ -242,4 +242,13 @@ describe('ExecutorPackagesPage 移动端卡片列表（MOBILE-CARD-01）', () =>
     expect(within(list).getByRole('button', { name: '下载' })).toBeTruthy();
     expect(within(list).getByRole('button', { name: '删除' })).toBeTruthy();
   });
+
+  it('移动卡片勾选后可进入批量删除条（rowSelection 对等）', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(listPackages).mockResolvedValue({ items: [packageRow], total: 1 });
+    render(<ExecutorPackagesPage />);
+    await screen.findByTestId('exec-pkg-mobile-card-pkg-1');
+    fireEvent.click(screen.getByTestId('exec-pkg-mobile-select-pkg-1'));
+    expect(await screen.findByTestId('execPkg-batch-bar')).toBeTruthy();
+  });
 });

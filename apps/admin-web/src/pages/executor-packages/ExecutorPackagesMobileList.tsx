@@ -22,6 +22,7 @@
 import {
   Button,
   Card,
+  Checkbox,
   Empty,
   Pagination,
   Space,
@@ -66,6 +67,9 @@ export interface ExecutorPackagesMobileListProps {
   pageSize: number;
   total: number;
   onPageChange: (page: number) => void;
+  /** 桌面 rowSelection 的移动端对等入口；不传则卡片不显示勾选框。 */
+  selectedIds?: string[];
+  onSelectionChange?: (ids: string[]) => void;
   /** keyset 模式：与桌面自绘「上一页 / 下一页」同语义，不渲染数字页码。 */
   stablePaging?: boolean;
   canPrev?: boolean;
@@ -121,6 +125,8 @@ export default function ExecutorPackagesMobileList({
   pageSize,
   total,
   onPageChange,
+  selectedIds = [],
+  onSelectionChange,
   stablePaging = false,
   canPrev = false,
   canNext = false,
@@ -172,19 +178,34 @@ export default function ExecutorPackagesMobileList({
                   gap: 8,
                 }}
               >
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <Text strong ellipsis={{ tooltip: pkg.name }} style={{ display: 'block' }}>
-                    {pkg.name}
-                  </Text>
-                  {pkg.originalFilename ? (
-                    <Text
-                      type="secondary"
-                      ellipsis={{ tooltip: pkg.originalFilename }}
-                      style={{ display: 'block', fontSize: 12 }}
-                    >
-                      {pkg.originalFilename}
-                    </Text>
+                <div style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
+                  {onSelectionChange ? (
+                    <Checkbox
+                      checked={selectedIds.includes(pkg.id)}
+                      aria-label={pkg.name}
+                      data-testid={`exec-pkg-mobile-select-${pkg.id}`}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? [...selectedIds, pkg.id]
+                          : selectedIds.filter((id) => id !== pkg.id);
+                        onSelectionChange(next);
+                      }}
+                    />
                   ) : null}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Text strong ellipsis={{ tooltip: pkg.name }} style={{ display: 'block' }}>
+                      {pkg.name}
+                    </Text>
+                    {pkg.originalFilename ? (
+                      <Text
+                        type="secondary"
+                        ellipsis={{ tooltip: pkg.originalFilename }}
+                        style={{ display: 'block', fontSize: 12 }}
+                      >
+                        {pkg.originalFilename}
+                      </Text>
+                    ) : null}
+                  </div>
                 </div>
                 <Tag color={status.color} style={{ marginInlineEnd: 0 }}>{status.label}</Tag>
               </div>
