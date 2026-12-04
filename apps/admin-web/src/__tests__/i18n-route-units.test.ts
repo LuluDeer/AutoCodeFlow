@@ -345,12 +345,22 @@ function graphNeeds(entry: string, dictKeys: Set<string>): Set<string> {
       // 动态键（查表/模板拼键）：用「本文件里所有形如 i18n key 的字面量」做保守解析，
       // 命中词典即计入；文件内一个字面量都没命中时退回全图字面量（跨文件常量表，
       // 如 MainLayout 的 ROUTE_BY_PATH / buildShellMenu 的路由描述符）。
+      //
+      // 盲点修复（2026-12-05）：**直接 import 的键表**必须一并检查。动态调用文件往往
+      // 在本地还有静态键命中（hit>0），旧逻辑因此不会回退全图，导致 passwordPolicy.ts /
+      // retry-policy.ts 这类 labelKey 常量表整表漏掉（已造成 users 密码规则、taskForm
+      // 重试词表两条 P1）。只收 dictKeys 里存在的字符串，普通 dotted 字面量不会误报。
       let hit = 0;
       for (const l of p.literals) {
         if (dictKeys.has(l)) {
           add(l);
           hit += 1;
         }
+      }
+      for (const s of p.statics) {
+        const t = resolveModule(f, s);
+        if (!t) continue;
+        for (const l of parseSource(t).literals) add(l);
       }
       if (hit === 0) {
         allLiterals ??= [...seen].flatMap((g) => parseSource(g).literals);
@@ -533,6 +543,8 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
     const wiring = routeWiring();
     expect(wiring.length, 'router.tsx 路由表解析失败（守卫失效）').toBeGreaterThanOrEqual(28);
     const shell = sets.get('shell')!.zh;
+    // shared/rest 是 AUTH_SHELL_UNITS：已登录壳层（MainLayout）挂载前就绪，登录后的
+    // 所有路由都装载，必须计入 allowed（否则 /users 等共用组件的跨单元键会误报缺失）。
     const authShell = new Set([...sets.get('shared')!.zh, ...sets.get('rest')!.zh]);
     const problems: string[] = [];
     for (const route of wiring) {
@@ -545,6 +557,9 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
       expect(needs.size, `${route.path} 一个键都没抽到（守卫失效）`).toBeGreaterThanOrEqual(0);
       const declared = new Set<string>();
       for (const u of route.units) {
+        // shared/rest 由上面的 authShell 统一计入：若这里再从 route.units 收一遍，
+        // 嵌套路由继承的 shared/rest 会把 authShell 完全掩盖（去掉它测试也不红）。
+        if (u === 'shared' || u === 'rest') continue;
         const set = sets.get(u);
         if (!set) {
           problems.push(`${route.path}: gate 声明了不存在的单元 ${u}`);
@@ -552,13 +567,14 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
         }
         for (const k of set.zh) declared.add(k);
       }
-      const missing = [...needs].filter((k) => !shell.has(k) && !declared.has(k)).sort();
+      const missing = [...needs]
+        .filter((k) => !shell.has(k) && !authShell.has(k) && !declared.has(k))
+        .sort();
       if (missing.length) {
         problems.push(
           `${route.path}(${route.importer}) 缺 ${missing.length} 键，例：${missing.slice(0, 4).join(',')}`,
         );
       }
-      void authShell;
     }
     expect(problems, `路由 gate 覆盖不足（进页面会看到 raw key）：\n${problems.join('\n')}`).toEqual([]);
   }, 180_000);
@@ -601,6 +617,30 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
       expect(rest.en.has(labelKey), `rest.en 缺 ${labelKey}（英文 /tasks/new 会闪裸 key）`).toBe(true);
       expect(taskDetail.zh.has(labelKey), `taskDetail.zh 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
       expect(taskDetail.en.has(labelKey), `taskDetail.en 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
+    }
+  });
+
+  // 防回退（2026-12-05 P1 盲点）：`/tasks/new` 的页面图必须能从**直接 import 的键表**
+  // 抽到 RETRYABLE_ERROR_OPTIONS 的 labelKey。TaskFormExecutorSection 以 `t(o.labelKey)`
+  // 动态求值、且本地还有其它静态键命中，旧 graphNeeds 因此不会看它 import 的
+  // retry-policy.ts 常量表。
+  // 旧 graphNeeds 在此返回 false（盲点）；taskForm 路由必须通过 auth shell 拿到这些键。
+  // 这些键定义在 rest（AUTH_SHELL_UNITS），不在 taskForm 单元，所以本用例同时钉住
+  // graphNeeds 的常量表解析与路由覆盖里 authShell 的 allowed 语义。
+  it('/tasks/new 图能解析出重试策略常量表的 labelKey（防 graphNeeds 动态键盲点回退）', () => {
+    const route = routeWiring().find((r) => r.path === 'tasks/new' || r.path === '/tasks/new');
+    expect(route, 'router.tsx 找不到 /tasks/new 路由（守卫失效）').toBeTruthy();
+    expect(route!.module, '/tasks/new 不是 lazy 装载（守卫失效）').toBeTruthy();
+    const needs = graphNeeds(route!.module!, dictKeys);
+    const requiredKeys = RETRYABLE_ERROR_OPTIONS.map((o) => o.labelKey).filter(
+      (k) => k === 'taskForm.retryable.packageFetch' || k === 'taskForm.retryable.interpreterUnavailable',
+    );
+    expect(requiredKeys, 'RETRYABLE_ERROR_OPTIONS 缺少预期的 labelKey（常量表被改坏）').toHaveLength(2);
+    for (const key of requiredKeys) {
+      expect(
+        needs.has(key),
+        `旧 graphNeeds 在此返回 false（盲点）；taskForm 路由必须通过 auth shell 拿到这些键：${key}`,
+      ).toBe(true);
     }
   });
 
