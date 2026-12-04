@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip } from 'antd';
+import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card } from 'antd';
 import { message } from '../utils/toast';
 import {
   UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined,
@@ -12,6 +12,7 @@ import { normFileList } from '../utils/upload';
 // （前端 :5176 / 反代 :8088）与前后端分离部署下它会指向没有 /pypi 的主机。
 // 推导顺序与理由见 utils/registry-base.ts 头注。
 import { registryBaseUrl } from '../utils/registry-base';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 // UI-08：首屏数据未达时以 Skeleton 替代空白（ApplicationListPage 同款纪律）
@@ -43,6 +44,8 @@ function TriggerCopy({ text, label }: { text: string; label: string }) {
 // ─── PyPI tab ────────────────────────────────────────────────────────────────
 function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUploadOpen: (v: boolean) => void }) {
   const { t } = useTranslation();
+  // MOBILE-CARD-01：≤768px 改渲染卡片列表（桌面保留原 Table）。
+  const isMobile = useIsMobile();
   // 仓库命令基址（不带尾斜杠；空串 = 同源）
   const registryBase = registryBaseUrl();
   const [form] = Form.useForm();
@@ -127,14 +130,37 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
         <Empty description={t('registry.pypiEmpty')} />
       )}
       {!loading && !error && packages.length > 0 && (
-        <Table
-          dataSource={packages.map(name => ({ name }))}
-          columns={columns}
-          rowKey="name"
-          size="small"
-          scroll={{ x: 460 }}
-          pagination={{ pageSize: 20 }}
-        />
+        isMobile ? (
+          // MOBILE-CARD-01：≤768px 结构级降级——桌面 Table 的 460px 横向滚动
+          // 在 390 下体验割裂；卡片只保留包名与安装命令（复制 payload 与桌面
+          // 列一致，仍含 index-url），每包一张 Card。
+          <div data-testid="registry-pypi-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {packages.map((name) => (
+              <Card key={name} size="small">
+                <Text code>{name}</Text>
+                <div style={{ marginTop: 6 }}>
+                  <Text
+                    copyable={{
+                      text: `pip install ${name} --index-url ${registryBase}/pypi/simple/`,
+                      tooltips: [t('registry.copyCommand'), t('registry.copied')],
+                    }}
+                  >
+                    <code style={{ wordBreak: 'break-all' }}>pip install {name}</code>
+                  </Text>
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <Table
+            dataSource={packages.map(name => ({ name }))}
+            columns={columns}
+            rowKey="name"
+            size="small"
+            scroll={{ x: 460 }}
+            pagination={{ pageSize: 20 }}
+          />
+        )
       )}
 
       <Modal
@@ -185,6 +211,8 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
   // 同 PypiTab：仓库命令基址走推导（见 utils/registry-base.ts）
   const registryBase = registryBaseUrl();
   const { t } = useTranslation();
+  // MOBILE-CARD-01：≤768px 改渲染卡片列表（桌面保留原 Table）。
+  const isMobile = useIsMobile();
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'npm'],
@@ -255,14 +283,54 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
         <Empty description={t('registry.npmEmpty')} />
       )}
       {!loading && !error && packages.length > 0 && (
-        <Table
-          dataSource={packages}
-          columns={columns}
-          rowKey="name"
-          size="small"
-          scroll={{ x: 720 }}
-          pagination={{ pageSize: 20 }}
-        />
+        isMobile ? (
+          // MOBILE-CARD-01：同 PyPI——窄屏用卡片替代 720px 表格；name + latest
+          // 为一行，description 空则整行省略，安装命令保留复制。
+          <div data-testid="registry-npm-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {packages.map((pkg) => (
+              <Card key={pkg.name} size="small">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <Text code style={{ minWidth: 0, wordBreak: 'break-all' }}>{pkg.name}</Text>
+                  {pkg.latest && <Tag color="blue" style={{ marginInlineEnd: 0 }}>{pkg.latest}</Tag>}
+                </div>
+                {pkg.description && (
+                  <div
+                    style={{
+                      marginTop: 4,
+                      fontSize: 12,
+                      color: 'var(--chart-axis-text)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={pkg.description}
+                  >
+                    {pkg.description}
+                  </div>
+                )}
+                <div style={{ marginTop: 6 }}>
+                  <Text
+                    copyable={{
+                      text: `npm install ${pkg.name}`,
+                      tooltips: [t('registry.copyCommand'), t('registry.copied')],
+                    }}
+                  >
+                    <code style={{ wordBreak: 'break-all' }}>npm install {pkg.name}</code>
+                  </Text>
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <Table
+            dataSource={packages}
+            columns={columns}
+            rowKey="name"
+            size="small"
+            scroll={{ x: 720 }}
+            pagination={{ pageSize: 20 }}
+          />
+        )
       )}
 
       <Modal

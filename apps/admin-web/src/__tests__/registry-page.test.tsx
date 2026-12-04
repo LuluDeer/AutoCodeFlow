@@ -15,6 +15,10 @@ import RegistryPage from '../pages/RegistryPage';
 import { registryApi } from '../api/registry';
 // A7：上传面已收敛为 ADMIN——测试主体默认是管理员，否则上传 Modal 打不开。
 import { useAuthStore } from '../store/auth';
+import { useIsMobile } from '../hooks/useIsMobile';
+
+// MOBILE-CARD-01：默认桌面形态，既有 Table 用例保持不变；移动用例单独置 true。
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 vi.mock('../api/registry', () => ({
   registryApi: {
@@ -54,6 +58,8 @@ const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
+  // 默认桌面形态：useIsMobile 恒 false，既有 Table 断言不受影响。
+  vi.mocked(useIsMobile).mockReturnValue(false);
   // A7：默认以管理员身份渲染（上传入口仅管理员可见/可用）。
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } });
   mockedRegistry.listPypiPackages.mockResolvedValue(['acme-core', 'acme-utils']);
@@ -222,6 +228,35 @@ describe('RegistryPage npm Tab（QA-03 第二阶段）', () => {
     // antd 静态 Modal holder 为 body 单例不随关闭卸载（既有先例注记）——
     // 关闭断言改为确认按钮存在即完成交互（点击无异常即链路 OK）。
     expect(findBtn(document.body, '知道了')).toBeTruthy();
+  });
+});
+
+describe('RegistryPage 移动卡片列表（MOBILE-CARD-01）', () => {
+  it('移动 PyPI：渲染卡片列表而非桌面表格（旧实现无 mobile 分支时此用例必红）', async () => {
+    // 反证：改动前 PypiTab 无条件渲染 <Table>，没有 registry-pypi-mobile-list；
+    // 因此下面 testid 的 find 会超时、.ant-table 查询非空，用例在旧代码上必红。
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    mockedRegistry.listPypiPackages.mockResolvedValue(['acme-core', 'acme-utils']);
+
+    renderPage();
+
+    expect(await screen.findByTestId('registry-pypi-mobile-list')).toBeTruthy();
+    expect(screen.getByText('pip install acme-core')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
+  });
+
+  it('移动 NPM：切 Tab 后渲染卡片列表而非桌面表格', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    renderPage();
+    await screen.findByTestId('registry-pypi-mobile-list');
+
+    fireEvent.click(screen.getByText(/npm \(Node\.js\)/));
+
+    expect(await screen.findByTestId('registry-npm-mobile-list')).toBeTruthy();
+    expect(screen.getByText('@acme/node-runner')).toBeTruthy();
+    expect(screen.getByText('1.1.0')).toBeTruthy();
+    expect(screen.getByText('任务运行器')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });
 
