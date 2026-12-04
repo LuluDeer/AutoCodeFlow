@@ -3,10 +3,11 @@
  * API 按 GET /api/capability-activation/stats 契约 mock，不触网。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import dayjs from 'dayjs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ActivationStatsPage from '../pages/ActivationStatsPage';
+import { useIsMobile } from '../hooks/useIsMobile';
 import {
   getActivationStats,
   getQuotaStatus,
@@ -17,6 +18,10 @@ vi.mock('../api/capability-activation', () => ({
   getActivationStats: vi.fn(),
   getQuotaStatus: vi.fn(),
 }));
+
+// `useIsMobile` 显式 mock：既有桌面用例钉成 false，移动场景钉成 true，
+// 不依赖 jsdom 的 matchMedia 桩恰好返回桌面值。
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 /** 用可点击的假时间选择器替代真实控件的弹层交互，只验证 onChange → 重取链路。 */
 vi.mock('antd', async (importOriginal) => {
@@ -65,6 +70,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  vi.mocked(useIsMobile).mockReturnValue(false);
   vi.mocked(getActivationStats).mockReset().mockResolvedValue(SAMPLE);
   vi.mocked(getQuotaStatus).mockReset().mockResolvedValue([]);
 });
@@ -157,5 +163,33 @@ describe('能力用量看板', () => {
       expect(screen.getByTestId(testId).textContent).toContain('—');
       expect(screen.getByTestId(testId).textContent).not.toMatch(/(^|\D)0(\D|$)/);
     }
+  });
+});
+
+describe('能力用量看板移动端卡片列表（MOBILE-CARD-01）', () => {
+  it('≤768 渲染卡片列表而非桌面表格：能力三态与项目归属可见', async () => {
+    // 反证：修复前页面没有 `isMobile` 分支——同样 mock `useIsMobile=true` 时
+    // 仍渲染桌面两张 `<Table>`（「用量占比」表头在场），且页面上不存在
+    // `activation-mobile-cards`。下面「卡片容器存在」「用量占比消失」在旧代码上必红。
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    renderPage();
+
+    const cards = await screen.findByTestId('activation-mobile-cards');
+    const capabilities = within(cards).getByTestId('activation-mobile-capabilities');
+    const projects = within(cards).getByTestId('activation-mobile-projects');
+
+    const browserCard = within(capabilities).getByTestId(
+      'activation-mobile-capability-browser',
+    );
+    expect(within(browserCard).getByText('browser')).toBeTruthy();
+    expect(within(browserCard).getByText('成功 10')).toBeTruthy();
+    expect(within(browserCard).getByText('失败 1')).toBeTruthy();
+    expect(within(browserCard).getByText('拦截 1')).toBeTruthy();
+
+    expect(within(projects).getByText('proj-a')).toBeTruthy();
+    expect(within(projects).getByText('未归属项目')).toBeTruthy();
+
+    expect(screen.queryByText('用量占比')).toBeNull();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

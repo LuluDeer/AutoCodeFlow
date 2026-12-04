@@ -21,6 +21,8 @@ import {
 import i18n from '../i18n';
 import { costReasonLabel } from '../utils/cost-reason-label';
 import PageHeader from '../components/PageHeader';
+import { useIsMobile } from '../hooks/useIsMobile';
+import ActivationStatsMobileCards from './activation-stats/ActivationStatsMobileCards';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
 
@@ -218,6 +220,8 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
  */
 export default function ActivationStatsPage() {
   const { t } = useTranslation();
+  // ≤768px：两张宽表横向藏列（390 实测 497 > 364），切移动卡片列表。
+  const isMobile = useIsMobile();
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [
     dayjs().subtract(DEFAULT_DAYS - 1, 'day').startOf('day'),
     dayjs().endOf('day'),
@@ -402,38 +406,42 @@ export default function ActivationStatsPage() {
       ) : null}
 
       {data && !empty ? (
-        <div className="cx-grid">
-          <section className="cx-card cx-col-7">
-            <div className="cx-card-head">
-              <div>
-                <h2 className="cx-card-title">{t('activation.byCapability')}</h2>
+        isMobile ? (
+          <ActivationStatsMobileCards data={data} />
+        ) : (
+          <div className="cx-grid">
+            <section className="cx-card cx-col-7">
+              <div className="cx-card-head">
+                <div>
+                  <h2 className="cx-card-title">{t('activation.byCapability')}</h2>
+                </div>
               </div>
-            </div>
-            <div className="cx-card-body cx-card-body--table">
-              <Table<ActivationStatsEntry>
-                rowKey="capabilityKey"
-                columns={capabilityColumns}
-                dataSource={data.byCapability}
-                pagination={false}
-              />
-            </div>
-          </section>
-          <section className="cx-card cx-col-5">
-            <div className="cx-card-head">
-              <div>
-                <h2 className="cx-card-title">{t('activation.byProject')}</h2>
+              <div className="cx-card-body cx-card-body--table">
+                <Table<ActivationStatsEntry>
+                  rowKey="capabilityKey"
+                  columns={capabilityColumns}
+                  dataSource={data.byCapability}
+                  pagination={false}
+                />
               </div>
-            </div>
-            <div className="cx-card-body cx-card-body--table">
-              <Table<ActivationProjectStat>
-                rowKey={(record) => record.projectId ?? t('activation.unassigned')}
-                columns={projectColumns}
-                dataSource={data.byProject}
-                pagination={false}
-              />
-            </div>
-          </section>
-        </div>
+            </section>
+            <section className="cx-card cx-col-5">
+              <div className="cx-card-head">
+                <div>
+                  <h2 className="cx-card-title">{t('activation.byProject')}</h2>
+                </div>
+              </div>
+              <div className="cx-card-body cx-card-body--table">
+                <Table<ActivationProjectStat>
+                  rowKey={(record) => record.projectId ?? t('activation.unassigned')}
+                  columns={projectColumns}
+                  dataSource={data.byProject}
+                  pagination={false}
+                />
+              </div>
+            </section>
+          </div>
+        )
       ) : null}
 
       {quotaVisible ? <QuotaStatusPanel windowDays={windowDays} /> : null}
