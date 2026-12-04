@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 20 轮 · 执行器包移动批量选择）
+
+**为什么是这一轮**：上一轮把 `/executor-packages` 移动端卡片化后，桌面 Table 的 `rowSelection` / 批量删除在移动端没有对等入口——用户只能逐个删除，功能出现平台分叉。本轮补移动卡片 checkbox，复用现有批量删除条与二次确认。
+
+**功能（`76ec20f3`）**
+- `ExecutorPackagesMobileList` 增加可选 `selectedIds` / `onSelectionChange`；每张卡片渲染 checkbox（aria-label = 包名，data-testid `exec-pkg-mobile-select-${id}`），勾选/取消同步选中集合。
+- `ExecutorPackagesPage` 的 `mobileListProps` 传入 `selectedIds` / `setSelectedIds`；选中后现有 `execPkg-batch-bar` 在移动端同样出现，批量删除逻辑不分叉。
+- 不改变桌面 rowSelection、上传/推送/状态/删除单操作。
+
+**验证**
+- `executor-packages-error-state.test.tsx` **9 passed**（新增移动勾选进入批量删除条用例）。
+- 体量：`check-size-caps` 3090 文件 exit 0（新增组件无基线；ExecutorPackagesPage 仍 ≤773/929）。
+- 真栈移动卡片布局此前 390/768/1440 已验证；本轮新增的是卡片内 checkbox，component test 覆盖选中→批量条。
+- admin-web 全量 vitest：**488 files / 3,813 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 移动端没有「全选/反选」入口（桌面表头 checkbox 的对等物），如批量场景常态化可补。
+- 769–819 中间宽度未逐档验证（>768 仍桌面表，符合现有断点）。
+- 本地 `develop` 领先 `origin/develop` **67 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 19 轮 · 配额状态面板移动端卡片）
 
 **为什么是这一轮**：R38 的移动化只覆盖「按能力/按项目」，`QuotaStatusPanel` 在配额返回非空行时仍是 5 列桌面 Table；390 下会再次出现横向藏列。本轮补配额面板的移动卡片，闭环 R38 的遗留项。

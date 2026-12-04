@@ -755,6 +755,17 @@
   - 769–819 中间宽度未逐档验证；金额异常详情长文本未折叠；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 40 — 2026-12-05（执行器包移动批量选择）
+
+- 输入：R39 移动卡片化后，桌面 rowSelection / 批量删除在移动端无对等入口。
+- 结果（Round 40 收口，1 个代码提交 `76ec20f3`）：
+  - `ExecutorPackagesMobileList` 增加 checkbox 选择（`exec-pkg-mobile-select-*`），同步 `selectedIds`；现有 `execPkg-batch-bar` 与批量删除逻辑在移动端复用。
+- **验证**：executor-packages-error-state 9 passed；size 3090 文件；全量 admin-web **488 files / 3,813 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 41）：
+  - 移动端无全选/反选入口；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
