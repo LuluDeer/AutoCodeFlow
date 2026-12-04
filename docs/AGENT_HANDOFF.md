@@ -40,12 +40,20 @@
 
 **新增守卫：判据 ④ table-shape（`check-doc-style.mjs`）**：表格出错最常见的形态是单元格里写了**裸 `|`**（枚举 `login|direct`、shell `||`、`<uuid|default|all>`、`user:<id>|<username>`）——GFM 把它当列分隔符，该行右侧整体错位，而**渲染不报错**，只能人眼看。2026-12-04 实测活文档 16 行中招（`docs/operations.md` 检查单 ⑨ 是漏列，其余是裸竖线），全部改为 `\|`；判据按「行格数 vs 表头格数」判，转义感知、围栏感知、豁免 `docs/archive/**`+`docs/plan/**`+`PLAN-CLAIMS.md`。自检从 30 例增到 **38 例**（多出一格 / 少一格 / 围栏内 / 无分隔行的 ASCII 图 / 归档豁免 / 扫描面塌了）。
 
+**design 目录整篇复核（25 篇）**：先把每篇按「活文档 / 设计时点记录 / 冻结证据」打标签（规范落到 `DOCS-STYLE.md` §9.1），再对可机械核对项逐条实测：
+- 源码路径断言 **100% 存在**（0 处烂链）；
+- `dashboard-contract` 的 13 个 `data-testid` 全部有效、31 个钉子测试文件全部存在；`dashboard-*` 用例实跑 **14 文件 / 93 例通过**；
+- `workbench-contract` 的 5 个「待删」测试其实已在 `49b00d0a` 删除（改口径）；`LegacyFlow` 已在 `373a5a60` 下线，但 `WorkbenchPlanSection / RecordsSection / SubmitSection / SessionAction`（+`SessionPanel`）**留在原地且生产已无 import**——它们仍被 `positioning-ux-overhaul` / `workbench-approval-*` / `workbench-resume-panel` 直接挂载，清理必须连带退役测试；
+- `11-agent-collaboration-api` 端点表补 3 个已实现但漏记的端点（`assignments/:id/media`、`assignments/:id/candidate-package`、`llm`），8 个端点全部落在 `sop-collab.controller.ts`；
+- `03` 的「43 工具 / 7 组」是写作时事实，已加现值提示（63 / 14 文件 / `tools.ts` 20 + `tools/*.ts` 43）；
+- `python.../CONTRACT.md` 的 §2.1/§2.2/§2.5 逐条核对成立（`codeSource`、`interpreters`、`interpreter_unavailable` 在 `protocol.json` 与 `ExecutionFailureReason` 都在）。
+
 **验收口径**：`npm run test:docs` 7/7（结构/新鲜度/围栏/表格四判据 + 45 例 check-docs 自检 + 38 例 doc-style 自检）+ 7 个 `check:*` + 4 个 node 守卫 + `mcp-tools-probe --check`（63 工具）全绿；截图用 Read 逐张目视复核（侧栏、KPI、执行器在线态、隐藏浮球）。最高级别：真栈浏览器（截图）+ 静态实测（文档断言与源码逐字段比对）。
 
 **后续项**：
 - 桌面端「历史 / 应用详情」两页需在真实长期使用的机器上补拍（临时实例无台账）。
-- `docs/design/*.md` 仍是设计时点记录（`locales/zh.ts` 单文件口径、F1 之前的键数），要不要当活文档维护待定；本轮已加「口径提示」指向 admin-web README。
-- `AppDeploymentPage.tsx` 孤立页删除与否仍待产品确认。
+- ~~`docs/design/*.md` 是否当活文档维护待定~~ → **已决（2026-12-04）：当活文档维护**，按三类标签管理（活文档 / 设计时点记录 / 冻结证据，规范见 `DOCS-STYLE.md` §9.1）。25 篇已全部加标签并逐篇核对。
+- ~~`AppDeploymentPage.tsx` 孤立页删除与否待确认~~ → **已核：不是孤立页**，是 `/applications/:id` 的「部署实例」页签（`ApplicationDetailPage.tsx:48/:1679`），不能删；文档误判已纠正（`90f225fa`）。
 - 截图采集有**四个入口**（两代中台 + 两代桌面），已在 `DOCS-STYLE.md` §6.5 用「数据来源」表分流；长期应收敛成每端一个。
 
 ---
