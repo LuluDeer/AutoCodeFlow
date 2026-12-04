@@ -16,7 +16,7 @@
 | 列名 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | uuid (generated) | PK | — |
-| `createdBy` | varchar(64) | nullable | 发起人（`user:<username>` / `system:<cron|event>`） |
+| `createdBy` | varchar(64) | nullable | 发起人（`user:<username>` / `system:<cron\|event>`） |
 | `kind` | varchar(32) | — | — |
 | `status` | varchar(32) | default "pending" | — |
 | `title` | varchar(255) | nullable | 人可读标题，用于列表展示（如「executor-03 离线排查」） |

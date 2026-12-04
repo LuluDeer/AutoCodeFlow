@@ -23,7 +23,8 @@
 | `t` | jsonb | — | 收尾历史（jsonb 数组，只追加不回改 |
 | `createdAt` | timestamptz | — | — |
 | `updatedAt` | timestamptz | — | — |
-
+| `kind` | varchar(32) | NOT NULL | 收尾记录类型：`stale_finalization`（本次清扫**赢得**收尾，与终态同一事务写入，恰好一条由终态门 winner 语义保证）/ `finalization_deferred`（门禁拒绝收尾，行保持 RUNNING 且不写租约；同因同 successor 的重复拒绝被 `recoveryHistory @>` 折叠成一条） |
+| `recoveryHistory` | jsonb | default `[]` | 收尾历史，**只追加不回改**；条目类型 `ExecutionFinalizationHistoryEntry`（`kind` 判别） |
 ## 索引与约束
 
 类级 `@Index`（以源码为准）：

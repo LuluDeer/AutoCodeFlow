@@ -25,7 +25,7 @@
 | `config` | jsonb NOT NULL | **合法 CreateTaskDto 子集**（落库前经 CreateTaskDto 语义校验）；实例化为任务时作默认值，显式传入字段覆盖；不含 `name` |
 | `isOfficial` | boolean，default `false` | 官方预置模板标记（迁移内幂等 seed）；官方模板不可删除（service 层拒 403） |
 | `createdAt` / `updatedAt` | timestamptz | 自动维护 |
-
+| `createdBy` | varchar nullable | 属主键。**历史形态 = 裸 username**（可变、可回收：用户改名即失属主，被硬删后同名新账号会继承删除权——R39-A1 的缺陷）；**新形态 = `user:<id>\|<username>`**，id 是唯一权威，展示段超列宽时截断名字 |
 ## 索引与约束
 
 | 索引/约束 | 定义处 | 说明 |

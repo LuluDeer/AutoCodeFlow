@@ -19,7 +19,7 @@
 | `status` | varchar(16) | default "active" | active（还在对话）/ drafted（已出稿）/ saved（已保存为 SOP 草稿） |
 | `messagesJson` | jsonb | nullable | SopSessionMessage[]（见 ai-sop-session.protocol.ts） |
 | `mediaJson` | jsonb | nullable | SopSessionMediaRef[]：本会话挂的所有视频（≤ MAX_SESSION_VIDEOS） |
-| `draftJson` | jsonb | nullable | SopSessionDraft | null：最近一次产出的草稿 |
+| `draftJson` | jsonb | nullable | `SopSessionDraft` \| null：最近一次产出的草稿 |
 | `provider` | varchar(64) | nullable | 指定使用的 provider id（空 = 走 ai.routes.video） |
 | `questionsAsked` | int | default 0 | 已追问次数（硬闸输入 |
 | `turnLockedAt` | timestamptz | nullable | 回合锁：非空 = 有 worker 正在跑这一轮（>5 分钟视为陈旧锁，可被抢占） |

@@ -26,7 +26,7 @@
 | `t` | timestamptz | — | 本行事实的最后落库时刻 |
 | `createdAt` | timestamptz | — | — |
 | `updatedAt` | timestamptz | — | — |
-
+| `lastReportedAt` | timestamptz | default `now()` | 本行事实的最后落库时刻，**只在行内容真的变化时刷新**（幂等心跳不重写）。它不是设备活性——设备还在不在上报看 `executors.lastHeartbeat` |
 ## 索引与约束
 
 类级 `@Index`（以源码为准）：

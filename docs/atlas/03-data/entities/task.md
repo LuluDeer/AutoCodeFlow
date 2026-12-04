@@ -51,6 +51,9 @@
 | `executorTags` | simple-array nullable | AND 子集语义的硬性能力要求 |
 | `executorAffinityTags` / `executorAntiAffinityTags` | simple-array nullable | NF-04：亲和（OR 语义软路由）/ 反亲和（排除）标签 |
 | `executorId` | varchar nullable | R6 pinning：指定唯一目标执行器，**故意不加 FK**（执行器可硬删，pin 不阻塞） |
+| `codeSource` | enum nullable（`tasks_codeSource_enum`） | python_task_multiversion（FR-18）：代码来源渠道 `git` / `glue` / `application_zip`；NULL = 未声明。迁移 `1790000000024` 建列并回填（优先级 gitRepo > glueSource > applicationId）。执行器侧 zip 分支判 `codeSource==='application_zip' \|\| applicationId 非空` 的并集；写面互斥由 `assertCodeSourceExclusive` 校验 |
+| `webhookSecret` | varchar nullable，`select: false` | FEAT-21：webhook 入站触发的任务级 secret（null = 未启用）。一眼要点：**默认查询不带它**，enable/rotate 响应只一次性回显，之后只能轮换；执行行的 `triggerType` 记 `webhook`（`TaskExecution.triggerType` 是自由 varchar，不改 PG enum） |
+| `deploymentPolicy` | varchar nullable（`TaskDeploymentPolicy`） | FEAT-22 方案 A v2：任务级部署约束 `strict` / `prefer`，null = 跟随全局 `executor.deploymentPolicy`。优先级 executorAppName 点名 > 本字段 > 全机队；全局 `preferDeployedExecutor=false` 时本字段不生效；broadcast 扇出不参与 |
 | `glueSource` / `glueLanguage` | text / varchar，可空 | GLUE 模式内联脚本及语言（python/javascript/shell） |
 | `maintenanceWindows` | jsonb nullable | FEAT-06：维护窗口数组 `[{start, end, description?}]`（5 字段 cron，半开区间），计划触发命中即跳过（迁移 `1789200000000`） |
 | `runbook` | text nullable | FEAT-11：markdown 运行手册（迁移 `1789400000000`） |

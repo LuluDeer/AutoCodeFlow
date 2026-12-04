@@ -39,6 +39,13 @@
 | `triggerType` | varchar nullable | 触发来源（`manual` / cron 等） |
 | `taskVersion` | varchar nullable | 触发时的任务版本号 |
 | `traceId` | varchar nullable | OBS-01：W3C trace-id（32 hex），入队侧生成（迁移 `1789900000003`） |
+| `attemptSeq` | int，`default 0` | 本行第几回合（0 = 第一次尝试）。终态门用 `AND attemptSeq = :expected` 做行内单调比较；迁移前存量行天然为 0（metadata-only 加列，不重写表） |
+| `executeMode` | varchar(16) nullable | **派发时快照**的 `single` / `broadcast`。刻意不读 `task.executeMode` 当前值：任务改模式后若读当前值，在途广播会永不释放（槽位永久泄漏）或单播多减一次（超发）。NULL = 存量行，回调按非广播处理 |
+| `isBroadcast` | boolean nullable | 同上批次写入的快照布尔，回调**只读本列**释放每个执行器的广播坑 |
+| `broadcastTargetIds` | jsonb `string[]` nullable | 迁移 `1790000000202`：本次广播真正接单的执行器 `executors.id` 数组（**去重键恒为 id**，地址因 pull 模式同址多行不再唯一）。NULL = 存量广播行/单播行，**不回填**（扇出目标当时未落库，事后编造等于假装知道）；无目标集合的广播行不参与 stale 自动恢复 |
+| `retryKind` | varchar(16) nullable | RT-BUDGET-01：本行为什么被重试（`user` / `internal`）。NULL 的三种合法来源都是「不假装知道」；读侧保守按「已用满 `retryCount`」处理 |
+| `retryUserCount` | int nullable | 本行之前已被**用户类**失败消耗的重试次数；internal 已用 = `retryCount − retryUserCount`，故不需要第三个计数器，且 `retryCount` 既有口径（attempts/退避/展示）不变 |
+| `depsFiredAt` | timestamptz nullable | NETOPT-3②（迁移 `1790000000030`）：依赖扇出完成标记，**旁路标记、不参与 A1 状态机**。NULL = SUCCESS 已落定但扇出未确认，重复回调必须重放 `triggerDependentTasks`；仅扇出全部成功后条件写入（`IS NULL → now`），失败/部分失败刻意留 NULL |
 | `createdAt` | timestamptz | `@CreateDateColumn` |
 | `version` | int | `@VersionColumn` 乐观锁（R-P0-007，防并发更新竞态） |
 

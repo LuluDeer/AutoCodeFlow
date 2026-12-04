@@ -38,7 +38,8 @@
 | `name` | inferred | — | 验收结论落定时间（passed/failed/unclear 回写时置，unverified 保持 NULL） |
 | `createdAt` | timestamptz | — | — |
 | `updatedAt` | timestamptz | — | — |
-
+| `verificationStatus` | varchar | nullable（值域见 `SOP_VERIFICATION_STATUSES`） | 机器验收状态（切片 D1）；NULL = 没有验收语义 |
+| `verificationCheckedAt` | timestamptz | nullable | 验收结论落定时间（`passed`/`failed`/`unclear` 回写时置，`unverified` 保持 NULL） |
 ## 索引与约束
 
 类级 `@Index`（以源码为准）：

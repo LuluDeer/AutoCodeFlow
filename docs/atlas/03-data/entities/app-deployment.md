@@ -38,9 +38,9 @@
 | `triggerType` | varchar nullable | FEAT-20（迁移 `1790000000004`）：触发动作语义 `DeploymentTriggerType`——`manual`/`upgrade`/`rollback`/`approval`；NULL=存量行未标注（varchar 可空承载，避免 PG enum ALTER 扩值成本） |
 | `operator` | varchar nullable | FEAT-20：触发操作人用户名（JWT `user.username`）；NULL=存量行/机器路径（心跳等） |
 | `createdAt` / `updatedAt` | timestamptz | `@CreateDateColumn` / `@UpdateDateColumn` |
+| `rolloutBatchClaimId` | varchar nullable | R1 阶段 1（迁移 `1790000000095`）：灰度**批次占坑标记**，值为 `batchId`。**仅 owner 行非空**（批次创建时的 `canaryRows[0]`），同批其他 canary 行与全部存量行为 NULL；部分唯一索引保证一个批次只有一个 owner |
 
 注意：`rolloutState`/`approvalStatus`/`triggerType` 三列都是 **varchar 非 PG enum**——值域由 TS 枚举约束，加值无需迁移（源码注释明确此取舍）。
-
 ## 索引与约束
 
 | 索引/约束 | 定义 | 说明 |

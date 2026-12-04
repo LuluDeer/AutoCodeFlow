@@ -34,6 +34,16 @@
 | `reservedSlots` | int nullable | E-01-RPT：心跳上报的 pull 长轮询**预留槽位数**。E-01 让 pull 循环在长轮询前先原子预留槽位并计入同一并发账本，故 `runningTaskCount` 含它而 `runningExecutionIds` 不含；详情页据此显示「实际运行 = `runningTaskCount` − `reservedSlots`」。语义：NULL=旧版执行器未上报（回落旧口径），`0`=已上报且无预留；采纳域非负整数且必须 `≤ runningTaskCount`（子集约束，越界拒绝采纳）。**派发闸门绝不读本列**（迁移 `1790000000039`） |
 | `deadLetterCount` | int nullable | U16：执行器回调死信积压数（0..100000 白名单采纳，非法/缺失不改 DB）（迁移 `1788900000000`） |
 | `tokenHash` | varchar nullable，`select: false` | SEC-03：per-executor token 的 bcrypt hash，经 `POST /api/executors/:id/rotate-token` 轮换（迁移 `1717473142682`） |
+| `offlineReason` | PG enum `ExecutorOfflineReason` nullable | 遗留 P1-24：离线原因（`null` = 在线或历史数据未标注） |
+| `consecutiveHeartbeatMisses` | int，default 0 | NETOPT-G P1-7（判死迟滞）：**连续**被判超时的 sweep 轮数。修复前是单次墙钟判定（`lastHeartbeat < now-90s` 即判死），跨境链路单次失败率 4.5%、长尾 RTT 达 153s，会踩线误杀；现在要连续多轮才转 offline |
+| `tokenRotationEpoch` | int | ADR-030（R14）：令牌轮换**纪元**。令牌 = `HMAC(K, identity‖startupEpoch‖epoch)`；轮换 = 条件更新 `WHERE tokenRotationEpoch = :epoch` 写 `bcrypt(token)` 并把本列 +1，因此并发轮换只有一个赢家（迁移 `1790000000097`） |
+| `protocolVersion` | int nullable | PROTOCOL-VER（B-3/U-2）：执行器上报的**协议版本**，与实现版本 `executorVersion` 解耦（见 `packages/executor-protocol/protocol.json` 的 `versioning` 段）。低于 `PROTOCOL_SUPPORTED_MIN` 时中台 warn + 兜底，不拒绝 |
+| `agentCapabilities` | simple-array nullable，`select: false` | P7c：Agent 协作能力与运行时能力**分开落库**。Agent 每轮覆盖式上报（含 `[]` 撤销）不能擦掉 python/node，重注册也不能擦掉 `agent:sop`；`select: false` 防止 heartbeat/register 的整实体 save 用旧快照回写 |
+| `agentCapabilitiesUpdatedAt` | timestamptz nullable | Agent 能力租约的最后续报时间；**旧行 NULL 不具备协作资格** |
+| `broadcastReservedCount` | int nullable | R122（ADR-038 方案 B）：广播占坑的**独立**计数。广播扇出对每个接单执行器 +1，但只有一行执行记录（`executorAddress` 只落一个地址）⇒ 未持行的目标「计数 1 / 行数 0」；与单播 `runningTaskCount` 共用一列会互相污染，故分列 |
+| `interpreters` | jsonb nullable | 心跳上报的解释器池（三态：`undefined`/NULL/数组；原 GIN 索引已由迁移移除） |
+| `installedPackages` | jsonb nullable | R3-A（迁移 `1790000000063`）：心跳上报的**已安装执行器包**清单 `[{name,type,version}]`（设备侧事实），三态与 `interpreters` 同款 |
+| `taskSandbox` | varchar nullable | S4-C4（迁移 `1790000000088`）：心跳上报的**任务沙箱姿态**（那台机器 `TASK_SANDBOX` 到底开没开）。此前只在执行器本地读一次，控制面看不见 |
 | `groupName` | varchar nullable | 逻辑分组（任务 `executorGroup` 的匹配对象） |
 | `tags` | simple-array nullable | 路由标签（任务 `executorTags` AND 子集 / 亲和反亲和） |
 | `description` | text nullable | 描述 |

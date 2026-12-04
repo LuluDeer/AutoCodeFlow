@@ -29,7 +29,8 @@
 | `totpEnabled` | boolean，default `false` | SEC-03：用户级 2FA opt-in 开关（`false` 保持登录路径不变） |
 | `sessionVersion` | int，default `0` | WIKI-AUTH-REVOC：用户级会话版本（迁移 `1790000000017-AddUserSessionVersion`）——logout（`AuthService.revokeAllForUser`）与改密（`UsersService.update` 携带 password 时）原子 +1；access token 签发时快照进 `ver` claim，`jwt.strategy.validate()` 比对失配即 401（"Session has been revoked"），在途访问令牌即时失效 |
 | `createdAt` / `updatedAt` | timestamp | `@CreateDateColumn` / `@UpdateDateColumn` |
-
+| `lastTotpCounter` | int nullable | NETOPT-5⑤：TOTP **重放防护**——最近一次成功通过的 counter（迁移 `1790000000031`）。校验侧条件 UPDATE（NULL 或 < 本次命中才放行并写入），同一 6 位码在 ±1 步窗口内第二次通过被拒 |
+| `oidcSub` | varchar(255) nullable，`select: false` | AUTH-04：OIDC IdP 的稳定身份标识（`sub` 声明）。NULL = 本地密码用户；首次 SSO 登录按 username 匹配成功后写入绑定，唯一部分索引（`WHERE NOT NULL`）保证一个 sub 至多绑一个账号 |
 ## 索引与约束
 
 | 索引/约束 | 定义 | 说明 |

@@ -21,7 +21,7 @@
 | `key` | varchar NOT NULL，**unique** | 配置键（业务标识，upsert 目标） |
 | `value` | text nullable | 配置值；**DB-007：必须保持显式 text（无长度上限）**——可能存 JSON（`valueType=json`）、AI 提示词等长文本，勿改回 varchar 以免静默截断 |
 | `description` | varchar nullable | 键说明 |
-| `valueType` | varchar NOT NULL，default `'string'` | 值类型标注：`'string' | 'number' | 'boolean' | 'json'`（读取侧按此反序列化） |
+| `valueType` | varchar NOT NULL，default `'string'` | 值类型标注：`'string'` \| `'number'` \| `'boolean'` \| `'json'`（读取侧按此反序列化） |
 | `isSecret` | boolean，default `false` | 敏感标记——读面（列表/详情）按此脱敏；存储面为 RAW |
 | `createdAt` / `updatedAt` | timestamp | `@CreateDateColumn` / `@UpdateDateColumn` |
 

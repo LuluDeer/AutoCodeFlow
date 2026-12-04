@@ -22,7 +22,7 @@
 | `optedAt` | timestamptz | — | 最近一次授权/撤销时刻 |
 | `source` | varchar(64) | — | 授权动作来源（安装向导 / 设置页 / revoke 等），用于追溯谁改的状态 |
 | `createdAt` | timestamptz | — | 入库时刻 |
-
+| `userIdHash` | varchar(64) | nullable | 用户匿名 id 的哈希（R304 派生能力）；可空 = 尚未绑定登录主体 |
 ## 相关文档
 
 - 数据层总览：[03-data/README](../../README.md)

@@ -24,7 +24,7 @@
 | `description` | varchar nullable | 变更说明 |
 | `valueType` | varchar nullable | WIKI-OPT-2（迁移 `1790000000016`）：变更时配置行的值类型快照（string/number/boolean/json）。**NULL = 元数据不可知**（迁移前的存量行只记录 value/description）——回滚与读面对 NULL 行沿用旧推断（回退默认值 `"string"`），不要把 NULL 当有值处理 |
 | `isSecret` | boolean nullable | WIKI-OPT-2（迁移 `1790000000016`）：变更时配置行的敏感标记快照。NULL = 元数据不可知（存量行沿用「按当前配置行 isSecret」的键级掩码推断）；非 NULL 时历史读面**按行级掩码**新旧值，防配置被删除或取消 secret 后历史暴露旧机密值 |
-| `action` | varchar NOT NULL | 动作：`'create' | 'update' | 'delete' | 'rollback'`。FEAT-08：`rollback` 标记由回滚端点写入的行（值恢复与删除建条各一行）；**DB 列是普通 VARCHAR 无 CHECK 约束**（迁移 `1789000000001`），因此加值无需 DDL |
+| `action` | varchar NOT NULL | 动作：`'create'` \| `'update'` \| `'delete'` \| `'rollback'`。FEAT-08：`rollback` 标记由回滚端点写入的行（值恢复与删除建条各一行）；**DB 列是普通 VARCHAR 无 CHECK 约束**（迁移 `1789000000001`），因此加值无需 DDL |
 | `userId` | varchar nullable | 操作人用户 id（**字符串**存储，弱关联 [user](user.md)） |
 | `username` | varchar nullable | 操作人用户名快照（用户改名后仍可读） |
 | `ipAddress` | varchar nullable | 操作来源 IP |

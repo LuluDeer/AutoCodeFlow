@@ -20,9 +20,8 @@
 | `seq` | int | — | 会话内**单调递增**序号（从 1 开始，无空洞） |
 | `causedBySeq` | int | nullable | **因果边**：引起本条事件的那条事件的 `seq`（同一会话内，且必然更小） |
 | `kind` | varchar(32) | — | 事件类型（闭集，见 `AGENT_EVENT_KINDS`） |
-| `t` | jsonb | — | 事件体 |
 | `createdAt` | timestamptz | — | — |
-
+| `payload` | jsonb | default `{}`，NOT NULL | 事件体，**含正文**（`payload.body`）：五种正文槽位各自有界、已脱敏、超限带截断标记。`body` 是后加字段——此前的历史事件确实没记正文，**不补不伪造**；读侧判据是「有没有 body」，不是「该不该有」 |
 ## 索引与约束
 
 类级 `@Index`（以源码为准）：

@@ -17,16 +17,16 @@
 |---|---|---|---|
 | `id` | uuid (generated) | PK | — |
 | `key` | varchar(128) | unique | 稳定标识：`browser` / `filesystem` / 能力域 |
-| `kind` | varchar(24) | — | skill | mcp | agent | provider | template |
+| `kind` | varchar(24) | — | 能力类型：`skill` \| `mcp` \| `agent` \| `provider` \| `template` |
 | `label` | varchar(128) | — | — |
 | `description` | text | nullable | — |
 | `version` | varchar(32) | default "1.0.0" | — |
-| `source` | jsonb | default { type: "builtin" | N25 八源闭包：{ type: builtin|registry|git|folder|npm|github|server|mcp:, r… |
-| `visibility` | varchar(16) | default "private" | global | project | private |
-| `type` | inferred | — | { mode: managed|supervised|self_service, guidance: L1|L2|L3 } |
-| `manifest` | jsonb | — | 能力声明（封闭键集合 |
+| `source` | jsonb | default `{type:"builtin"}` | N25 八源闭包 `{ type, ref? }`，`type` ∈ `builtin` / `registry` / `git` / `folder` / `npm` / `github` / `server` / `mcp:`（闭包唯一事实源是 `source-policy.ts` 的 `SUPPORTED_SOURCE_TYPES`） |
+| `visibility` | varchar(16) | default `"private"` | 可见性：`global` \| `project` \| `private` |
+| `scope` | jsonb | default `{mode:"supervised",guidance:"L2"}` | 授权口径 `{ mode: managed \| supervised \| self_service, guidance: L1 \| L2 \| L3 }`（列名是 `scope`，不是 `type`） |
+| `manifest` | jsonb | NOT NULL | 能力声明，**封闭键集合**（`capability.service.ts` 的 `ALLOWED_MANIFEST_KEYS`），形态随 `kind` 变化，写入前经 service 确定性校验 |
 | `enabled` | boolean | default true | — |
-| `createdBy` | varchar(64) | nullable | 创建人身份键（`user:<id>|<username>`） |
+| `createdBy` | varchar(64) | nullable | 创建人身份键（`user:<id>\|<username>`）；NULL = 系统/迁移写入 |
 | `owner` | varchar(128) | nullable | N16：发布者身份键 |
 | `backer` | varchar(128) | nullable | N16：部门/角色背书（非个人） |
 | `versionPin` | varchar(64) | nullable | N16：钉死版本（语义化版本或 hash） |

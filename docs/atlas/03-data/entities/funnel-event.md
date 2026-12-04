@@ -23,7 +23,7 @@
 | `ts` | timestamptz | — | 事件发生时刻 |
 | `dedupeKey` | varchar(255) | — | 幂等身份 |
 | `createdAt` | timestamptz | — | 入库时刻 |
-
+| `taskIdHash` / `executionIdHash` | varchar(64) | nullable | 任务 / 执行 id 的哈希；可空 = 该事件没有这个维度（漏斗事件只留哈希，不留原始 id） |
 ## 相关文档
 
 - 数据层总览：[03-data/README](../../README.md)

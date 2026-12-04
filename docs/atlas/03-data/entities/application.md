@@ -35,7 +35,7 @@
 | `projectId` | uuid nullable | AUTH-01：归属项目（迁移 `1790000000009` 加列 + FK ON DELETE SET NULL + 索引）；存量行不回填——NULL 归默认项目视图（`application.service.findAll` 按「IS NULL OR = 默认项目」）；**只加列不加关系，避免与 project 模块循环导入** |
 | `ownerUserId` | integer nullable | NF-03：创建者用户 id，语义同 `tasks.ownerUserId`（NULL=无主仅 ADMIN 可改；写面守卫 `application.service.assertCanWrite`；**不加 FK**，悬垂 id=非本人 → 403 方向安全） |
 | `createdAt` / `updatedAt` | timestamptz | `@CreateDateColumn` / `@UpdateDateColumn` |
-
+| `mutexGroupId` | varchar nullable | MUTEX-01（迁移 `1790000000044`）：应用挂入的互斥组。NULL = 不参与互斥（只受设备 `maxConcurrentTasks` 约束，与引入前逐字节一致）；非空时同组应用在**同一台设备上**互斥 |
 ## 索引与约束
 
 | 索引/约束 | 定义 | 说明 |
