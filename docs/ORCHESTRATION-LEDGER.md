@@ -1,0 +1,569 @@
+# 开发编排台账（Mac 主战场 · 持续轮次）
+
+> 本文件是主 agent（lead）维护的**多模块开发编排台账**，不是产品文档。
+> 目标：在 Mac Mini（12 核 / 32 GB）上持续编排模块负责人 → worker agent，推进
+> 修复、优化、重构、治理、拓展、新增；每轮可追溯：谁、改了什么、验证到哪一级。
+
+## 1. 常设角色（模块负责人）
+
+| 角色 | 模块/职责 | 当前状态 |
+|---|---|---|
+| `owner-control` | admin-api 控制面：正确性、性能、数据层 | 活跃 |
+| `owner-web` | admin-web 前端：页面、状态、性能、i18n | 活跃 |
+| `owner-executor` | executor-node / executor-python / executor-desktop | 活跃 |
+| `owner-quality` | 质量基线、守卫链、测试基础设施、失败归因 | 待命（每轮收口前启用） |
+| `owner-verify` | 真实进程 / 真实浏览器验收，不写业务代码 | 活跃 |
+| `owner-platform`（预留） | packages/**、CLI/SDK、infra、CI/发布治理 | 待启用 |
+| `owner-docs`（预留） | docs/**、API 参考、README/文档站一致性 | 待启用 |
+
+规则：
+- 一个 slice 一个 owner；模块负责人可以派生 worker（默认 ≤2/人），worker 只做单一切片。
+- 同一文件同一时间只允许一个 owner 写；跨模块契约由 lead 裁决。
+- 模块负责人负责「改 + 定向验证 + 自证反证」，lead 负责集成 diff、跨模块回归、对外汇报。
+- 每轮结束必须更新 `docs/AGENT_HANDOFF.md` 的「本次交接」段与本文档的 Round Log。
+
+## 2. 设备与并发预算（硬约束）
+
+- 本机：Mac Mini，12 核 / 32 GB，Node 26.14.0，Python 3.12.16，Docker Desktop。
+- 同时活跃的**写代码 agent** ≤ 4；全量测试同一时刻只允许 1 个（定向测试 ≤2 个）。
+- 重型命令限制：admin-api jest `--maxWorkers=4`；admin-web vitest `--maxWorkers=4`；
+  executor-node jest `--runInBand`；executor-python pytest 串行。禁止在并行 slice 中跑全量。
+- 全栈验收（`make dev` + 浏览器）与全量测试不并行，避免端口/CPU 争抢。
+
+## 3. 当前任务板快照（Round 2）
+
+| 任务 | 标题 | 负责人 | 状态 |
+|---|---|---|---|
+| task-10 | 迁移治理三连：注册表/对称性/文档计数（205 号迁移引入） | owner-control | ✅ 498b8cb5 |
+| task-11 | 守卫自检在 macOS + Node 26 的失败归因与修复（入口判定恒假一族） | owner-platform | ✅ 13d7717b |
+| task-12 | executor 三个 macOS/环境相关失败归因 + python RLIMIT_AS 口径 + F2 软链闸 + F3 日志 0600 | owner-executor | ✅ 7fcdc9a5 |
+| task-13 | admin-web 运行时审计 R9：项目切换竞态 + SOP 深链自动重打 | owner-web | ✅ 285aa1e0 |
+| task-14 | Round 1 六提交独立复核 + 变异反证（M1–M4） | owner-quality | ✅ 复核报告 |
+| task-15 | 文档裸路径 / 桌面 bundle 漂移 / infra+atlas 计数收口 | owner-platform | ✅ 13d7717b |
+| task-16 | F1：log_cleanup 模板 demoRoot 软链可越界删除（P2） | owner-control | ✅ e2d4b59e |
+| task-17 | web 审计 C2/C3/C4：轮询免重试 + 探针抖动 + 死代码 | owner-web | ✅ 1f529744 |
+| task-18 | 重定向鉴权按 origin 比较（node/python 同批） | owner-executor | ✅ 407ae32a |
+| task-19 | 入口判定裸比较全仓收敛 + 结构守卫判据 ④ | owner-platform-2 | ✅ db16e88d |
+| task-20 | 25 个运维脚本入口判定迁移 + 基线 --update + 扫描面扩展 | owner-platform-3 | ✅ 1aaadb00 |
+| task-21 | python 任务日志 0600 对齐 + 日志分页读放大治理（两端） | owner-executor-2 | ✅ 2e31bf2d |
+| task-22 | waiting 详情页冻结 + polling 判据按生效值 + 死代码 | owner-web-2 | ✅ b88520e7 |
+| task-23 | health-snapshot 的 segments 度量自 W2 起恒为 1 | owner-platform-3 | ✅ 1aaadb00 |
+| task-24 | web 三缺陷：执行页页码残留 / 装向导卸载后轮询 / AI 报告跨 app | owner-web-3 | ✅ d593824d |
+| task-25 | 部署中断收口（孤儿进程/临时产物/归因）+ 两端 pusher 断线补传核验 | owner-executor-3 | ✅ b42b0e42 |
+| task-26 | 守卫的守卫：--update 幂等 + 盲区抽样 + 未 import 判据 | owner-platform-4 | ✅ fdf76f6c |
+| task-27 | runProcess abort 闸 + startApp spawn 窗口/登记不一致 | owner-executor-4 | ✅ 574ddb33 |
+| task-28 | 执行页越界自愈 + 装向导三路径用例 | owner-web-5a/5b | ✅ bea7ab8a |
+| task-29 | 六个源码文本守卫的误报/假绿清扫 + 审批过期批量写 | owner-control-2 | ✅ 2e22697a / 80435086 |
+| task-30 | 停机语义收敛到 abortExecution 单出口 + /app-start 503 | owner-executor-5 | ✅ 07dd6518 |
+| task-31 | 依赖扇出与死信投递批量化（W=300：602→4 / 600→2） | owner-control-3 | ✅ 490a9989 |
+| task-32 | AI 子域提到页面级 hook + 序号守卫 | owner-web-6 | ✅ 150bb9a8 |
+| task-33 | 审计 logBatch（契约评审）+ 3 处循环聚合 | owner-control-4 | ✅ 1dfc1b7f |
+| task-34 | 三处批量写的**真 PG** 集成验证 + 参数上限缺陷 | owner-quality-2 | ✅ 1dfc1b7f / dd511814 |
+| task-35 | execute.ts 切出解释器面（2124→1790） | owner-executor-6 | ✅ f10ebe27 |
+| task-36 | 扇出整函数真库验证 + 菱形/dagRunId 实测 + allDepIds 分批 | owner-control-5 | ✅ a4c53290 |
+| task-37 | execute.ts 切片 2（git+包渠道，1790→1686） | owner-executor-7 | ✅ 671bfefe |
+| task-38 | retryable 端到端贯通（桌面端 5 跳） | owner-desktop | ✅ 3786c911 |
+| task-39 | web 新审计：假空态 + 拒绝按钮无在途保护 | owner-web-7 | ✅ a2e1c90a |
+| task-40 | 同拍兄弟依赖拓扑序派发 + logger 必填 | owner-control-6 | ✅ 3085316d |
+| task-41 | execute.ts 切片 3（依赖安装面，1686→1457） | owner-executor-8 | ✅ 496cd6b7 |
+| task-42 | 部署徽标口径 + AgentTrigger 去乐观更新 | owner-web-8 | ✅ 6d5cc5c9 |
+| task-43 | retryable 升真机级 + 桌面端独立 i18n 守卫 | owner-desktop-2 | ✅ 5fa26a90 |
+| task-44 | scrubForDensity 不识别正则字面量（守卫自身缺陷） | owner-platform-5 | ✅ 2793bc8b |
+| task-45 | 跨拍并发/兄弟边界逐条判定 + 时钟口径实测 | owner-control-7 | ✅ 04a18b2c |
+| task-46 | execute.ts 切片 4（进程执行面）+ Python 侧 3 处无守卫 | owner-executor-9 | ✅ 7c26d653 |
+| task-47 | 统一时间戳写入口径（PG 会话时区钉进程时区）+ 口径守卫 | owner-control-8 | ✅ 13720aef / de871a75 |
+| task-48 | Python 侧 350 个自动变异普查（补 7 条守卫，含真越权写） | owner-executor-10 | ✅ 4e8ade6f |
+| task-49 | 16 处裸入口迁移 + 盲区表会过期 | owner-platform-6 | ✅ 2b47d21a |
+| task-50 | 常量预算存活率 66.1% → 0%（表驱动 + 元守卫） | owner-executor-11 | ✅ 05e67a30 |
+| task-51 | 桶计算时区契约 + 跨拍多跑代价量化与立项建议 | owner-control-9 | ✅ 18f75910 |
+| task-52 | 项目详情 stale cache + SOP 答复必填判据 | owner-web-9 | ✅ 7a4011cf |
+| task-53 | 三处跨端超时漂移定夺（全部统一到 node 值） | owner-executor-12 | ✅ 9cf91af3 |
+| task-54 | 时区接线守卫 + 扇出多跑可观测 warn | owner-control-10 | ✅ 69920887 |
+| task-55 | 收件箱跨页计数 + 失败提示可操作化 | owner-web-10 | ✅ c0c1ffdd |
+| task-56 | 裸入口判定基线 4 → 0 并锁死 | owner-platform-7 | ✅ 6bbf906f |
+| task-57 | strip-comments 正则缺陷（同族第三次，238 文件被误伤） | owner-platform-8 | ✅ e2b5d76a |
+| task-58 | 上传超时 fail-fast 校验 + 跨实例 claim 差集可见 | owner-control-11 | ✅ 6c2304fa |
+| task-59 | 真浏览器级验收（补 Chromium，发现 P0） | owner-quality-3 | ✅ 195ca682 |
+| task-60 | 修 P0：transition-property 缺省导致弹层全坏 | owner-web-11 | ✅ cee8e825 |
+| task-61 | 两份 isRegexStart 合并共享件 + 跨 root 声明守卫 | owner-platform-9 | ✅ f4f7fafc |
+| task-62 | 撤私有 maskSource + 跨实例 warn 误报 100%→0% | owner-control-12 | ✅ 531a68e4 |
+| task-63 | 上传超时双向闸 → 三方闸（node/python/admin） | owner-executor-13 | ✅ c28ea173 |
+| task-64 | 真浏览器再抓两缺陷（Tooltip / 宽表遮列） | owner-web-12 | ✅ 236009fe |
+| task-65 | scroll.x 与 P1-1 旧约束调和（改测试不改产品） | owner-web-13 | ✅ 236009fe |
+| task-66 | 真机验收接进 CI（admin-web-browser-e2e）+ 接线守卫 | owner-platform-10 | ✅ 91ec0fd7 |
+| task-67 | pull 等待窗口三方关系契约（单一事实源） | owner-control-13 | ✅ 37dd51e6 |
+| task-68 | R16 四项 web 残余（5px / rc-motion / scroll.x 漂移 / 视口 spec） | owner-web-14 | ✅ ec748501 |
+| task-69 | execute.ts 切片 5（结果上报面）1161→1079 | owner-executor-14 | ✅ e268027e |
+| task-70 | 三处 P2 数值契约收口（含「日志整片丢失」真缺陷） | owner-control-14 | ✅ a65b5c2f |
+| task-71 | python pull 外层总 deadline（实测最坏 69s → 45s） | owner-executor-15 | ✅ 838202bd |
+| task-72 | 存量 e2e spec 甄别（CI 9 → 20，手工 18 → 7） | owner-platform-11 | ✅ fc596d68 |
+| task-73 | 真浏览器：批量操作锁失效 + Modal 焦点陷阱 | owner-web-15 | ✅ 8092825d |
+| task-74 | 实时日志单行截断（整片 400） | owner-executor-16 | ✅ 838202bd |
+| task-75 | Sops 深链关闭不清 URL + setSearchParams 整体替换 | owner-web-16 | ✅ 263cfebb |
+| task-76 | 两份过时 e2e 断言重写（activation / onboarding） | owner-web-17 | ✅ 263cfebb |
+| task-77 | 死信 TTL 上界与对账窗口同源 + 512k 跨语言端到端 | owner-control-15 | ✅ 72f380fc |
+| task-78 | 不切第六刀改函数内提取（最长函数 639→240） | owner-executor-17 | ✅ 41700f40 |
+| task-79 | python TTL 钳制（与 node/admin 三方同源） | owner-executor-18 | ✅ 41700f40 |
+| task-80 | packages/examples 首次审计（MCP↔DTO 两处真错） | owner-platform-12 | ✅ bbb2ff79 |
+| task-81 | 95 个提交的独立复核（判「暂不 push」） | owner-quality-4 | ✅ a7ee2328 |
+| task-82 | web 收尾三项 + 删两处死代码 | owner-web-18 | ✅ 72c7a111 |
+| task-83 | 三条 P1「守卫自身可被绕过」收口 | owner-platform-13 | ✅ 3991ad9b |
+| task-84 | MCP schema ↔ admin DTO 自动对账（+15 处缺上限） | owner-platform-14 | ✅ 136288e5 |
+| task-85 | docs-site 扫描面 + examples fixture 与真跑 | owner-platform-15 | ✅ 136288e5 |
+| task-86 | web 第四轮：分页越界自愈 + 项目切换器炸壳 | owner-web-19 | ✅ 62a03d1c |
+| task-87 | 第二轮独立复核（判「仍有 1 条 P1 阻塞」） | owner-quality-5 | ✅ 136288e5 |
+| task-88 | 三条 P1 残留绕过形态收口 | owner-platform-16 | ✅ 62a03d1c |
+| task-89 | tasks 畸形响应假空态 + 错误态 61s→21s | owner-web-20 | ✅ f4dd72f1 |
+| task-90 | MCP 对账扩下限/枚举/正则 + e2e 非 push 条件 | owner-platform-17 | ✅ 94e63af3 |
+| task-91 | 桌面托盘重开白屏 + 历史抽屉焦点环 | owner-desktop-3 | ✅ 25333c86 |
+| task-92 | 103 提交的 8 批交付计划 | owner-platform-18 | ✅ b0f940b9 |
+| task-93 | 统一分页响应解析器（32 处同型假空态） | owner-web-21 | ✅ 7127b8cc |
+| task-94 | MCP 对账扩字节上限/嵌套/query 幽灵参数 | owner-platform-19 | ✅ 41a45c86 |
+| task-95 | 桌面通知深链 + 托盘 skip 传染 | owner-desktop-4 | ✅ 41a45c86 |
+| task-96 | 第三轮独立复核（判「仍有 2 条 P1」） | owner-quality-6 | ✅ 91ad6341 |
+| task-97 | R23 两条 P1 收口（e2e 配置解析 + local 豁免） | owner-platform-20 | ✅ 10c1b59f |
+
+### Round 1 任务板（已收口）
+
+| 任务 | 标题 | 负责人 | 状态 |
+|---|---|---|---|
+| task-1 | 修复 log_cleanup 模板 macOS realpath 前缀缺陷 | owner-control | ✅ 04c2df7c |
+| task-2 | 修复 admin-web sop-from-video 会话恢复卡死 | owner-web | ✅ 2457bc36 |
+| task-3 | 执行器 task.id 路径穿越 P0 加固（node+python） | owner-executor | ✅ 1468d77e |
+| task-4 | executor-node 运行时加固（pull/心跳/flushLogs/日志权限） | owner-executor | ✅ ba9b4407 |
+| task-5 | macOS 质量基线复核与守卫链取证 | owner-quality | ✅ 见 §4 Round 1 |
+| task-6 | Mac 本地全栈真机验收 | owner-verify | ✅ 浏览器级 |
+| task-7 | admin-api task count 并行化 + execution-read 解耦 | owner-control | ✅ fa577a28 |
+| task-8 | P0 make dev（macOS bash 3.2）监工修复 | owner-platform | ✅ 81384a29 |
+| task-9 | P1 dev proxy Origin / CORS 漂移修复 | owner-web | ✅ 2457bc36 |
+
+### Round 1 附加：集成修复（lead 亲自，机械改动）
+
+- `check-size-caps` 因 task-7 新增的 C2 观测点报 2 处 error（spec 非注释行 942>900、
+  `makeTaskRepo` 340>300）。处理：把假仓库/行模型/排序与 where 语义抽到
+  `apps/admin-api/src/modules/task/__tests__/helpers-task-keyset-fake-repo.ts`
+  （命名避开 `*.spec.ts`，jest `testRegex` 不会误收），spec 回到 803 行。
+  验证：`node scripts/check-size-caps.mjs` exit 0、`tsc -p tsconfig.spec.json` exit 0、
+  `npm test -- --maxWorkers=2 tasks-keyset-pagination.spec.ts` 36 passed。
+
+## 4. 轮次日志
+
+### Round 1 — 2026-12-03（基线止血 + 安全 P0 + 全栈验收）
+
+- 输入：交接记录确认主战场迁至 Mac；3 个 macOS 确定性失败（2 log_cleanup + 1 sop-from-video）；第十一轮待办含执行器 task.id 路径穿越 P0/P1。
+- 策略：4 个模块负责人并行（control/web/executor/verify），文件边界互斥；质量负责人在代码收敛后跑全量基线 + 守卫链。
+- 验收目标：
+  - 3 个已知失败全部转绿（定向测试为证）；
+  - task.id 路径穿越有真实文件系统反证；
+  - Mac 全栈至少达到「真实进程内集成」，尽力到「真实浏览器」；
+  - 全量基线记录在案，遗留失败有归因。
+- 结果（Round 1 收口，2026-12-03）：
+  - 3 个已知失败全部转绿：log_cleanup 2 套件 33 passed；sop-from-video 11 passed；executor task.id 双端 19 + 129 passed。
+  - 路径穿越有真实文件系统反证（`..`/绝对路径/分隔符/空 id 回落四类用例）。
+  - Mac 全栈达到浏览器级（见 `docs/audit/mac-fullstack-2026-12-03.md`），`make dev` 在 bash 3.2 下真进程修复。
+  - 全量基线（本机真跑）：admin-api **641 suites / 10,277 passed（2 skipped，41.3s）**；admin-web **3,570 passed / 23 skipped（143.8s）**；executor-node **68 suites / 2,092 passed（3 failed，见 Round 2 task-12）**；executor-python **2,206 collected / 2,200 passed / 4 skipped / 2 failed（RLIMIT_AS，macOS 不支持，见 task-12）**。
+  - 守卫链 **123/135 段**，12 段红；逐条归因见 Round 2 任务板（task-10/11/15），其中 205 号迁移引入 4 段（注册表/对称性/计数/文档），其余为 macOS/Node 26 环境适配与既有漂移。
+  - 提交：04c2df7c / fa577a28 / 1468d77e / ba9b4407 / 2457bc36 / 81384a29（Round 2 的守卫修复另起提交）。
+
+### Round 2 — 2026-12-03（治理收口 + 运行时审计，5 个 owner 并行）
+
+- 输入：Round 1 收口后全量基线暴露 12 段守卫红、3 个 node 失败、2 个 python 平台失败；控制面还有 205 号迁移引入的注册/对称性/计数缺口。
+- 策略：4 个写 owner 并行（control / platform / executor / web），文件边界互斥；quality 只读复核 Round 1 提交并在收口阶段跑全量。全量测试串行，定向测试每 owner 自带。
+- 验收目标：
+  - 12 段守卫红逐条归因，能修的全部转绿，环境限制项如实标注；
+  - 3 个 node 失败判定「真缺陷 / 平台差异 / 环境」，真缺陷修，平台差异改成显式条件断言；
+  - web 至少修 1 个有反证的真实运行时缺陷；
+  - quality 对 Round 1 六个提交给出独立判定 + 变异反证。
+- 结果（Round 2 收口，2026-12-03）：
+  - **守卫链 136/136 段全绿**（Round 1 收口时 123/135）。新增第 136 段 `test:dev-supervisor`。
+  - 全量（本机真跑，串行）：admin-api **641 suites / 10,277 passed（2 skipped）**；admin-web **450 files / 3,572 passed / 23 skipped**；executor-node **71 suites / 2,101 passed / 14 skipped**（Round 1 的 3 个失败全部归因并收口）；executor-python **2,208 collected / 2,204 passed / 4 skipped**（2 个 RLIMIT_AS 失败改为平台显式口径）。
+  - 安全：发现并修掉 Round 1 遗留的**软链逃逸**（`.venvs`/`.node_modules` 预置软链可穿出 workDir），node 与 python 同强度；日志文件权限从实际 0644 补到 0600（Round 1 只做了目录）。
+  - 前端：修 2 个真实缺陷（项目切换竞态覆盖、SOP 深链失败自动重打），后者此前表现为「高负载下的 flake」——归因到产品代码而非测试卫生。
+  - 平台：定位并修掉**一类**守卫假绿——Node 26 ESM 的 `import.meta.url`(realpath) 与 `process.argv[1]`(字面路径) 在 macOS `/var`↔`/private/var` 下永不相等 ⇒ 复制到 tmpdir 再跑的自检里 `main()` 静默不执行、exit 0 输出全空。
+  - quality 独立复核 Round 1 六提交：3 通过 / 3 有风险，4 组变异反证（M1–M4）全部按预期转红并已逐字节还原；其发现的 F1/F2/F3/F4 已分别转交并在本轮收口（F2/F3/F4 已修，F1 见下）。
+- 本轮未收口（进 Round 3）：
+  - **F1（P2）**：`log_cleanup` 模板的 `demoRoot` 若被预置为软链，`deleteRoot = realpath(demoRoot)` 会直接变成软链目标，`isInside` 恒真 ⇒ 可删到演示目录之外（含 `seedDemoFiles` 往目标写文件）。前置条件：能写 tmpdir + `dryRun=false`。修法：删除前 `lstat(demoRoot).isSymbolicLink()` 拒绝，或要求 `realpath(demoRoot) === join(realpath(tmpdir),'acf-demo-logs')`；需同时改常量与迁移 205 并补真跑用例。
+  - web 审计剩余候选：C2（3 个轮询 hook 未走 `pollingQueryOptions`，502 时每拍 2 发）、C3（backlog 60s 探针未抖动）、C4（`useAttentionBacklogIds` 零消费方死代码）。
+  - executor 后续：重定向鉴权按 origin（scheme+host+port）而非 hostname 比较（node/python/protocol 同批）；darwin 跳过 RLIMIT_AS 并一次性记录，避免每任务刷 WARN；python 任务日志文件补 0600。
+  - 平台后续：`resolve(argv[1]) === SELF` 裸形态全仓还有约 130 处，建议批量迁到 `isMainEntry` 并加源码守卫；`macos-latest` CI job 接线；`make dev` 端口可配置 + 就绪门禁。
+  - 控制面后续：同类「字符串内 throw」误报扫其余棘轮守卫；`check-migration-symmetry` 补「数据迁移 down 与 up 字面量可逆」的结构断言。
+
+### Round 3 — 2026-12-03（P2 缺陷清零 + 安全收口 + 一类假绿收敛）
+
+- 输入：Round 2 收口留下的 5 项（F1 软链越界删除、C2/C3/C4 web 审计、重定向 origin、平台入口判定整族）。
+- 策略：3 个写 owner 并行（control / web / executor），平台另起一个 owner 做脚本族收敛；quality 不重复启动（Round 2 已给出变异反证与验收建议）。
+- 结果（Round 3 收口）：
+  - **守卫链 136/136**（新增判据 ④ 后仍全绿）；四端全量：admin-api **642 suites / 10,280 passed**、admin-web **451 files / 3,577 passed**、executor-node **71 suites / 2,115 passed**、executor-python **2,223 collected / 2,219 passed / 4 skipped**。
+  - 安全：① `log_cleanup` 演示目录自身是软链时可越界删除（F1）——双判据（lstat 拒绝软链 + realpath 必须等于 `join(realpath(tmpdir),'acf-demo-logs')`），选 throw 而非 skip（写面不受 dryRun 约束）；② 重定向鉴权从 hostname 升级为 **origin**（scheme+host+port），跨 origin 一律剥离，node/python 同批，含 7 类用例矩阵。
+  - 性能：3 个轮询 hook 补 `pollingQueryOptions`（502 时每拍 2 发 → 1 发）；backlog 探针接 `jittered` 消除多标签页锁步。
+  - 治理：`useAttentionBacklogIds` 死代码删除（零引用取证）。
+  - 平台：把「入口判定裸比较」这一**族**收敛——普查 94 处，迁移 51 个有 selftest 的守卫脚本到 `isMainEntry`，42 个登记进基线（带 owner/review_by/why），并给 `check-script-main-guard` 加判据 ④ + 8 条新 selftest（含符号链接行为级反证）。
+  - 注意（发布说明）：重定向 origin 收口会让「同主机换端口 / https→http 降级」且依赖 Bearer 的既有链路收到 401/403，属有意的安全收口。
+- 本轮未收口（进 Round 4）：
+  - 平台：25 个运维脚本（`metrics-health` / `north-star-*` / `ttfv-*` / `w4-retention`）仍用裸入口判定——它们正是「cron 里跑、没人看输出」的一族，风险比守卫脚本更高；判据 ④ 的扫描面尚未扩到 `apps/*/scripts/**` 与 `examples/**`；基线缺 `--update` 生成器。
+  - web：`projectAttentionList` 同为零消费方死代码；`useExecutionsList` 的 polling 判断依赖调用方显式传 `refetchInterval`。
+  - executor：python 任务日志文件仍受 umask 落 0644（node 已 0600），两端未对齐。
+  - 控制面：`check-index-drift` / `check-conditional-writes` 等棘轮守卫是否有同款「字符串内 throw」误报，待扫。
+
+### Round 4 — 2026-12-03（运行时读放大 + 度量说谎 + 运维脚本一族）
+
+- 输入：Round 3 留下的 4 项（运维脚本入口判定、python 日志权限、web 剩余项、控制面误报扫描）。
+- 策略：3 个写 owner 并行（platform-3 / executor-2 / web-2），文件边界互斥；全量测试串行。
+- 结果（Round 4 收口）：
+  - **守卫链 136/136**；四端全量：admin-api **642 suites / 10,280 passed**、admin-web **453 files / 3,585 passed**、executor-node **73 suites / 2,141 passed**、executor-python **2,251 collected / 2,247 passed / 4 skipped**。
+  - **读放大治理（两端同款）**：日志分页为拿精确 `totalLines` 每页走完整个文件（64MiB 上限 × 每页一次）。新增 `log-page-index`（node/python 同结构，500 行检查点 + 增量追加 + inode/截断重建 + stat 失败回落 + node 侧 LRU 64）：9MB 翻 2 页 **9.36MB → <468KB**，15MB 3 页 **<256KB/页**。
+  - **权限对齐**：python 两处日志写入点收口到 `_open_task_log_append`（`os.open(...,0o600)` + `fchmod`，既有旧文件首次写收紧），与 node 的 0700/0600 同口径。
+  - **前端两个真实缺陷**：① `useExecutionDetail` 无轮询 + SSE 建流判据不含 `waiting` ⇒ 排队中的执行详情页**永久冻结**（后端明确把 WAITING 算打开态）；② `useExecutionsList` 的 polling 判据寄生在调用方书写习惯上，且无条件写 `refetchInterval: undefined` 会覆盖全局默认 ⇒ 「全局默认轮询」在该 hook 上此前根本不成立。
+  - **度量说谎**：`health-snapshot` 的 `segments` 自 W2（链外置）起恒为 1，只因没人重跑 snapshot 才没暴露；改为识别指针形态读 `guards-chain-steps.json`，解析失败结构红（不再静默回退）。
+  - **平台**：迁移 25 个运维/演示脚本到 `isMainEntry`（这批是「cron 里跑、没人看输出」的一族），基线 42→20；`check-script-main-guard` 加 `--update`（上调默认拒绝 + 签字 + 理由入文件，selftest 11→17）；扫描面扩到 `apps/*/scripts` 与 `examples`（命中 3 处全登记）。
+  - 顺带修掉 `w4-retention.mjs` 漏 import 的 `ReferenceError`——`node --check` 抓不到，只有逐个跑入口才暴露。
+- 本轮未收口（进 Round 5）：
+  - executor：`routes/deploy.ts` 的 SIGTERM/abort 覆盖与 `tmp/` 清理（需 mock 整条 provisioning 链）；两端 `log-stream-pusher` 断线补传顺序；python `wait_for_tasks(30)` 与 uvicorn graceful shutdown 真机观测；node 无 `RLIMIT_AS` 属设计取舍需拍板。
+  - web：`TaskDetailPage` 的 `execPage` 在同路由换 id 时不复位（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）；`ExecutorInstallWizardPage` 的 tick 在卸载后仍每 5s 打全量 `/executors`；`AiAnalysisTab` 报告跨 appId 存活。
+  - 平台：`--update` 幂等性守卫；判据 ④ 的三条盲区（拆三行比较 / `Object.is` / `localeCompare`）抽样扫描；「用了 `isMainEntry` 但没 import」应在判据里红。
+  - 控制面：棘轮守卫是否有同款「字符串内 throw」误报。
+
+### Round 5 — 2026-12-03（中断路径 + 守卫的守卫）
+
+- 输入：Round 4 留下的 executor 中断路径、web 三缺陷、平台守卫结构性缺口。
+- 结果（Round 5 收口）：
+  - **守卫链 136/136**；四端：admin-api **642 suites / 10,280 passed**、admin-web **456 files / 3,590 passed**、executor-node **75 suites / 2,154 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **部署中断三个真实缺陷**（审计定位后实测确认，不是「已正确」）：
+    - **孤儿进程**：`run-command.ts` 的 `clearWatchers()` 无条件摘 abort 监听 ⇒ abort 派发过程中我们的组杀监听被摘掉，`killProcessTree` 从未执行（实测父子都存活）。改为仅在信号未触发时摘。
+    - **临时产物残留**：catch 只清 `extractDir`，下载成功的 zip 永久留在 `apps/<appId>/tmp/`；且清理异常会**替换**原始失败原因、甚至逃出 `setImmediate` 变成 unhandledRejection 让执行器整体退出。抽出 `cleanupDeployTmpArtifacts`（逐个 best-effort、只 warn、tmp 目录只在空了才删）。
+    - **归因丢失 + 流程续跑**：abort 只报 `The operation was aborted`，且落在两条命令之间时仍跑完并上报 `running`；`probeToolchain` 4×5s 与 `uv python list` 30s 两条 prewarm 链完全不收 signal。新增 `describeDeployFailure`（叠加不替换）+ 3 处检查点 + signal 透传。
+  - **log-stream-pusher 断线补传**：两端真 socket 断连实测语义已一致且正确（失败分支 `requeue=chunks[i:]+break`、续传起点=未确认最小行号、marker 清记账不重复），未改生产代码，只补 13 例回归锁。
+  - **web 三缺陷**：执行页 `execPage` 跨任务残留（第 3 页翻到另一任务 ⇒ 谎报「暂无执行」）、装向导 `tick` 卸载后仍每 5s 打全量（最长 300s）、AI 报告跨 `appId`（现状靠骨架屏副作用兜住，加 `key` 变成显式契约）。
+  - **守卫的守卫**：`--update` 幂等（写后复读、不一致回滚，selftest 端到端 + 时间戳变异反证）、判据 ⑤ 盲区抽样（262 文件 / 0.25s，三形态命中必须与 known 一致，新基线分文件防「一键写成 known」）、判据 ⑥ 用了 `isMainEntry` 但没 import（来自上一轮 `w4-retention` 的 `ReferenceError`）。selftest 17 → 25。
+- 本轮未收口（进 Round 6）：
+  - executor：`startApp` 的 abort 竞态（发布后、spawn 前的窗口）；`execute.ts` 的 `runProcess` 与 `run-command.ts` 是两份实现，其 abort 路径是否同款依赖 `clearWatchers` 顺序未核。
+  - web：执行记录分页越界自愈（深链 `?page=5` 而实际 2 页仍落空页）；AI 子域提到页面级 hook（顺带把本轮省下的序号守卫落地并腾出体量余量）；装向导三条 return 路径的逐路径用例。
+  - 平台：④ 基线 20 处已知裸比较按 owner 分批迁移；判据 ⑤ 三形态推广成「入口判定等价写法族」；盲区表 `review_by` 到期前升为 CI 独立 job。
+
+### Round 6 — 2026-12-03（中断路径收尾 + 守卫「把数据当代码」整族）
+
+- 输入：Round 5 留下的 executor abort 两处、web 分页/向导路径、控制面守卫误报清扫。
+- 结果（Round 6 收口）：
+  - **守卫链 136/136**；四端：admin-api **642 suites / 10,283 passed**、admin-web **458 files / 3,597 passed**、executor-node **77 suites / 2,161 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **executor**：`runProcess` 经复核**不是** `run-command` 的同款缺陷（不传 signal、无 `clearWatchers` 链），但有同族缺口——pid 在 spawn **之后**才登记、prepare 末尾仍有 `await`，abort 落在这段里 kill 端点找不到目标、只 warn 后返回 200，任务照常跑完；已在 spawn 前同一同步段加闸。`startApp` 修掉「spawn 失败仍无条件登记」的真实不一致，并把「停机中启动」的语义定为**拒绝并上报可归因失败**（另一选项是照常登记，代价是执行器退出后进程成孤儿且 `daemonSpecs` 是内存态）。顺带把 `deploy.ts` 的日志/retention 面迁到两个新文件（1441→1305 行，未调基线）。
+  - **web**：执行记录深链 `?page=5` 而实际 2 页仍落空页（与 R5 同类假事实）→ 纯函数 `clampExecPage` 渲染期钳位 + 可见提示 + 换任务清空提示；装向导三条退出路径（超时/已找到/不可见）经复核**语义正确**，只补 4 例行为锁（含控制组）。
+  - **控制面**：`expireStalePending` 的逐行 UPDATE（W 张单 = W 条语句，挂在 5 分钟 cron）改为单条 `UPDATE ... WHERE id IN (...) AND status='pending' RETURNING`，W=300 时 **300 → 1**，并补「驱动不回 RETURNING」的降级路径。
+  - **守卫「把数据当代码」整族**：六个源码文本守卫逐个构造夹具复现——`check-index-drift`（字符串里的 `@Index` 假红、SQL 注释里的 `CREATE INDEX` 假绿）、`check-conditional-writes`（小写 `set` 整体失明）、`check-source-text-contracts`（注释里的 `readFileSync` 改变判定、`spread(` 子串误命中）、`check-mutation-residue`（生产代码 117 行 JSDoc 一编辑就红；字符串里写豁免词即可放行真变异体）、`check-handwritten-copies`（注释抄旧值假红/注释留正确值假绿、不认 `.py` 的 `#`）、`check-collaborator-self-call`（行尾注释/字符串假红；JSDoc 里的 `private` 让 public 方法被排除出判据，并暴露一条真实漏报）。共用件新增等长替换的字符串/注释剥离工具，检出中性验证：真仓库仍是 138 条已登记 / 扫描发现 134 个，与修复前逐字相同。
+- 本轮未收口（进 Round 7）：
+  - executor：`execute.ts` 拆分（2142 非注释行、`prepareExecution` 953 行）；停机语义收敛到 `abortExecution(entry, reason)` 单出口；`/app-start` 遇停机应返回 503 而非 500。
+  - 控制面：`triggerDependentTasks` 扇出循环内两处逐任务查询；`deadLetterToSubscribers` 逐订阅 save + 失败计数；`AuditService.log` 无批量入口（会撞 append-only 公开方法面白名单，需单独评审）。
+  - web：AI 子域提到页面级 hook（顺带落地序号守卫并腾出体量余量）；`?page` 不回写 URL 的既有语义未动。
+  - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 7 — 2026-12-03（批量写治理 + 停机语义单出口 + 子域提级）
+
+- 输入：Round 6 留下的控制面 N+1、executor 停机语义、web AI 子域提级。
+- 结果（Round 7 收口）：
+  - **守卫链 136/136**；四端：admin-api **645 suites / 10,302 passed**、admin-web **459 files / 3,603 passed**、executor-node **79 suites / 2,177 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。
+  - **控制面批量写**：① `triggerDependentTasks` 的「闸门 find + 逐依赖兜底 findOne + 逐任务 claim UPDATE」改为 `DISTINCT ON` 批读 + 单条 `UPDATE ... IN (...) RETURNING`，**W=300 时 602 → 4 条语句**；② `deadLetterToSubscribers` 的逐订阅 `save` + 失败计数改为批量 insert + 一次聚合 UPDATE，**W=300 时 600 → 2**。如实登记三处不等价：批量 UPDATE 的理论死锁（PG 40P01 整批中止 vs 逐行 autocommit）、claim 提前量变化导致崩溃时最多 W 个 claim 等 10s 窗口过期（可重放）、死信 `createdAt` 同批相同。
+  - **executor 停机语义单出口**：新建 `execution-abort.ts` 承接「标记/树杀/归因」三件事，`execute.ts` 只传 reason 与读结论；两种 reason 的行为表（`killed_by_request` vs `executor_shutdown` 各自标记什么、杀什么、上报什么）固化进模块头注。`/app-start` 遇停机返回 **503 + retryable**，其它失败仍 500，按错误类型分叉而非字符串匹配（桌面端目前丢弃 `retryable`，本轮收益是文案语义）。
+  - **web**：`AiAnalysisTab` 的 report/loading/error 提到 `pages/application-detail/useAppHealthAnalysis.ts`（依赖路由 id），序号守卫落地；`ApplicationDetailPage` **1376 → 1363 行**（未重签基线，避免收紧吃掉腾出的余量）。
+  - 集成修复：`lint:api` 21 处（prettier 20 + 一个未使用导入）、`check:atlas-counts` 测试数字、桌面 bundle 摘要三处，均由 lead 在收口时修掉。
+- 本轮未收口（进 Round 8）：
+  - 控制面：`AuditService.log` 无批量入口（69 调用点里 3 处在循环里逐条 `save`；加 `logBatch` 会撞 `audit-append-only.spec` 的公开方法面白名单，需单独评审）。
+  - 控制面：批读闸看不到「同批兄弟刚落的 PENDING 行」⇒ 菱形依赖的下游已改回逐任务旧路径（仍 2W 条，只影响批内互依赖子集）。
+  - executor：`execute.ts` 拆分（2124 非注释行、`prepareExecution` 953 行）。
+  - 平台：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 8 — 2026-12-03（验收升级到真 PG + execute.ts 第一次拆分）
+
+- 输入：Round 7 留下的控制面批量写的**验证级别缺口**（只到单测/假 repo）、审计无批量入口、`execute.ts` 拆分。
+- 结果（Round 8 收口）：
+  - **守卫链 136/136**；四端：admin-api **649 suites / 10,331 passed**、admin-web **459 files / 3,603 passed**、executor-node **80 suites / 2,186 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**。新增真 PG e2e 16 例。
+  - **验收级别升级（关键）**：Round 7 的三处批量写只有单测/假 repo 证据（AGENTS §4.4 第 2 级）。本轮用真 `DataSource` + 独立 schema + PG 行触发器 + 语句 logger 升到**真实进程内集成**，实测语句数与单测完全一致（2 / 1 / 2 / 4），并发 claim 行集不相交、`DISTINCT ON` 与逐行实现选出**同一行 id**。
+  - **真库才暴露的 P1/P2**：三条批量写都用 `IN (:...ids)` 展开绑定参数，而 PG 单语句上限 65535（实测 65535 OK / 65536 FAIL），越界时**整批静默失败、一行都不写**——`dependency-gate` 的参数总量是「所有下游 × 所有依赖去重数」（300×300=9 万），大 DAG 汇合点现实可达。三处改 `= ANY(:ids::uuid[])`（单数组参数，个数恒为 1/3/5），并给 `expireStalePending` 的前置 `find` 补 `take=1000`。
+  - **审计批量入口（契约评审）**：`AuditService.logBatch` 走方案 A（显式具名方法 + 同步扩 `audit-append-only.spec` 白名单），并**新增源码级断言「logBatch 只有 INSERT 能力」**，把「为什么安全」从注释承诺变成可判定判据；3 处循环聚合后 W=300 时 **900 → 3 条语句**。
+  - **`execute.ts` 第一次拆分**：切出解释器/venv/依赖解析到 `execute-interpreter.ts`（**2124 → 1790 行**，新文件 369 行）；搬迁前先补零覆盖符号的用例，搬迁后 17 个函数体逐字比对 16 个 IDENTICAL、导出面 43→43 AST 逐名一致；4 次反证中**发现 pip leading-'-' 闸是死代码**（守的是不可信 zip 包注入 `--index-url` 的唯一向量），已补用例。
+  - **集成修复（lead）**：`check:cron-guard` 实测 `cleanupOfflineExecutors` 的 `@Cron` 方法体裸奔（一次瞬态 DB 错误 = 整实例 `exit(1)`）→ 补 `guardedCron` + 抽 body；`check:source-text-contracts` 的 STC-099 因文件搬迁漂移 → 同步 `specLine`/`needle`/`reads`；`test:docs` 孤儿文档与围栏语言、桌面 bundle 摘要、`lint:api` 与两处体量重签。
+- 本轮未收口（进 Round 9）：
+  - **平台/质量**：`= ANY` 把「参数个数」上限换成了「单参数体积」（9 万 uuid ≈ 3.2 MB，远低于 1 GB 消息上限），但**依赖去重数本身仍无上限**（`allDepIds` 没有 cap）；超大 DAG 会退化成一次大数组扫描。
+  - **控制面**：`triggerDependentTasks` 整函数（含 `trigger` 失败回滚 CAS）未在真库验证；菱形兄弟依赖分支、`dagRunId` 同批次优先分支未覆盖。
+  - **executor**：`execute.ts` 仍有 1790 行、`prepareExecution` 953 行，需继续按 git+包渠道 / 依赖安装切；`/app-start` 的 `retryable` 桌面端尚未消费。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 9 — 2026-12-03（真库验证补完 + 桌面端首次纳入编排）
+
+- 输入：Round 8 报告明确列出的三项未覆盖、`execute.ts` 继续拆分、以及 lead 自己发现的跨端契约缺口（`retryable` 五跳全丢）。
+- 结果（Round 9 收口）：
+  - **守卫链 136/136**；四端：admin-api **649 suites / 10,332 passed**、admin-web **461 files / 3,609 passed**、executor-node **81 suites / 2,199 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**；**桌面端首次纳入**：`test:main`（90 个 selftest）与 `test:renderer` 全绿；新增真 PG e2e 29 例。
+  - **`triggerDependentTasks` 整函数真库验证**（R8 §6-③ 补齐）：`trigger` 抛错后 `lastTriggerTime` 被 CAS **精确回滚到原值**（不是 NULL）、下游零执行行、不上抛、`depsFiredAt` 留 NULL，**下一拍能重新 claim 并真正落 PENDING 行**（回滚没把行锁死）。
+  - **菱形依赖的已知限制实测为两半**：sibling 排除本身正确（反证：不排除则旧 SUCCESS 快照误判可派），但**没有消除**该限制——用真实出口做确定性对照，「B 先」不派、「C 先」派（用 B 上一轮 SUCCESS），两序结论相反而 `candidateTasks` 无 `ORDER BY` ⇒ 结果取决于行序。首版 6 次重复测到 1/6 次提前触发，因不稳定改为确定性对照表（方向是**多跑不是漏跑**）。
+  - **`dagRunId` 同批次优先**：同一份数据仅改「上游执行带不带标记」，两行结论相反 ⇒ 是真优先级。
+  - **`allDepIds` 无上限（实测后决策）**：1 万 34ms/0.37MB、5 万 83ms、9 万 128ms/3.35MB/堆+31.7MB、40 万 517ms/堆+176MB。**不加硬 cap**（cap 会把「不满足」静默判成「满足」），改 `MAX_DEP_IDS_PER_STATEMENT=20000` 分批 + 每批一条 warn（带总数/下游数/批数）；分批语义恒等，代价 9 万 128ms→~550ms。
+  - **`execute.ts` 切片 2**：git+包渠道搬到 `execute-code-source.ts`（**1790 → 1686 行**，最长函数 953→785）。R8 放弃它是因为 4 个参数里 3 个是回调，本轮用 `PrepareContext` 上下文对象解决（构造点仅入口一处、消费者仅一个、不进 Map 不被闭包捕获）。**最有价值的发现**：前三次改坏后全仓 588 条 routes 用例无一转红——`gitBranch` 默认值、`gitCheckoutTo` 的 **ref/dest 对调**（最危险，对调后 git 把工作目录当 ref）、`removeArchive: true→false` 三处**完全没有守卫**，已补 13 条用例。
+  - **桌面端首次纳入编排（`owner-desktop`）**：`retryable` 端到端贯通，实测是 **5 跳不是 4 跳**——preload 的 `invokeLocalAppBridge` 在 `ok:false` 时整包丢弃 `raw`，是字段真正的第一处死亡点（补了后面四跳也拿不到值）。字段契约 `retryable?: true`，仅 `status===503 && body.retryable===true`；`'false'`/`1`/`{}` 一律不带（无 `Boolean()`）。UI 新键「执行器正在停机，请稍后重试」，不做自动重试。
+  - **web 新审计两条**：① 读失败被渲染成假空态（`CapabilitiesPage` 的 `emptyText` 无条件，与上方「加载失败」同屏矛盾，且下拉零可选项却提示「请先选择」）；② 「拒绝」按钮无在途保护（`loading` 只挂在「批准」上，`disabled` 判据在本行在途时恒 false）⇒ 双击发两次 deny，第二发 409 弹**虚假失败**。
+- 本轮未收口（进 Round 10）：
+  - **控制面**：同拍兄弟依赖可能提前一拍触发（方向是多跑不是漏跑，根治需批次号进入全部下游判定）；`resolveDependencyFanoutBatch.logger` 类型上可选，新调用方漏传会静默分批；超大 W 的批量 claim 锁持有时间未测。
+  - **executor**：`execute.ts` 仍有 1686 行、`prepareExecution` 785 行；依赖安装切面（要连 `taskInstallQueues` 单飞表一起搬）。
+  - **桌面端**：UI 只验到纯函数 + 源码锚点，未跑真机点击（`react-dom` 无 jsdom，静态渲染触不到异步 handler）——真机路径仍待 e2e 补；桌面端**没有独立 i18n 守卫**（`admin-web/scripts/i18n-key-check.mjs` 的 `ROOT` 钉死在自己 `src/`，复用不可行），口径靠 `texts-connect.ts` 键位成对 + selftest 断言。
+  - **web**：`AppDeploymentPage` 徽标用「仅当前页 20 行」的 `filter(running).length` 当全量（部署超 20 行时页头把子集当全量）；`settings/index.tsx` AgentTrigger 失败后只回滚 `cronEnabled`，`source`/`cron` 文案仍显旧值。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 10 — 2026-12-03（真机级验收 + 桌面端守卫从 0 到 1）
+
+- 输入：Round 9 留下的四项（同拍兄弟依赖、`logger` 可选、`execute.ts` 下一刀、桌面端两个缺口），加上 web 上轮「未选」的两条候选。
+- 结果（Round 10 收口）：
+  - **守卫链 137/137 段**（新增桌面 i18n 守卫一段）；四端：admin-api **650 suites / 10,345 passed**、admin-web **463 files / 3,613 passed**、executor-node **82 suites / 2,211 passed**、executor-python **2,257 collected / 2,253 passed / 4 skipped**；桌面端 `test:main`（91 个 selftest）+ `test:renderer` + **真机 e2e** 全绿。
+  - **同拍兄弟依赖按拓扑序派发**（P2 根治）：方案对比后选「同拍内二次判定」而不是「批次号进判定」（后者要加列+迁移，还要改全部建行路径与全部「最新执行」读方，代价远超一个 P2）。**关键发现：二次判定本来就有**（`resolveDependencyClaimForTask` 对 sibling 已按单任务重读），缺的不是再查一条而是**查的时机**——`orderDependencyDispatch`（Kahn 拓扑序）返回 `orderedIds`，按它派发 ⇒ 每个 sibling 的判定一定发生在同批依赖 trigger 之后。**零新增语句**，未退化成 N+1。两序结论现在一致，反证从 R9 的「1/6 概率红」变成「5/5 稳定红」。
+  - **`execute.ts` 切片 3**：依赖安装面（含 `taskInstallQueues` 单飞表）搬到 `execute-dependency-install.ts`（**1686 → 1457 行**，最长函数 **785 → 639**）。R9 放弃它的两个障碍逐个解决：单飞表**只有一份**（全仓 1 处绑定，补了此前**完全不存在**的并发安装用例）；取消语义另立窄面 `DependencyInstallContext` 而非塞进 `PrepareContext`（后者有字段准入约定）。**反证点名四块原本完全没有守卫**：单飞 key、npm argv 子命令位置、npm 超时预算、队列取消转换的恒真方向。
+  - **体量守卫的一处「假值」被揭出**：`execute.ts` 的 `branchDensity` 记录值 17.1 是**假的**——`scrubForDensity` 不识别正则字面量，`quoteShellArgForPlatform` 里的 `/[\s"&^|<>()]/` 含一个双引号，让状态机误入字符串态并吞掉其后上百行代码。同一份 HEAD 文件把该正则里的 `"` 换成 `"`（语义等价）后实测 **445 判定点 / 26.4**，而非 288 / 17.1。本次搬迁把该正则移出该文件、失步消失，读出真实值 25.9 ⇒ **同口径下 26.4 → 25.9（下降）**。已按「纠错不是放宽」重签并在 `why` 里写清。
+  - **桌面端首次达到第 4 级（真机）**：`retryable` 路径用真 Electron + 真向导 + 真 IPC + 本地 HTTP stub 验收，**当场发现一个真实缺陷**——`handleControl` 先 `setAppsNotice(文案)` 再 `await refreshLocalApps()`，而后者开头就 `setAppsNotice(null)` ⇒ 提示条在真机上**一次都没渲染出来**（MutationObserver 实测 `seen: []`）。这条缺陷纯函数级与源码锚点级都发现不了。
+  - **桌面端守卫从 0 到 1**：新增 `check-i18n-keys.mjs`（zh/en 键集合相等 / 静态引用键存在 / 占位符下标一致 / 跨文件不重复 / 反永真下界），7 条自检含「判据自身反证」，真实扫描当前无漏键（395 键全成对）。接线三面（`package.json`、守卫链第 137 段、`ci.yml` 独立 step），并加 `i18n-keys-wiring.selftest.ts`——因为实测 `check-desktop-selftests-wired.mjs` **看不见裸脚本**（从 `test:main` 摘掉仍 exit 0）。
+  - **web 两条**：① 部署徽标把「当前页 20 行」当全量 ⇒ 改文案标「本页」+ 分母用服务端 `total`（**不采信** `/app-deployments/stats`——它不接 R5 读过滤，非管理员会看到越权口径）；② AgentTrigger 失败只回滚 `cronEnabled` ⇒ 改为「不做乐观更新，等成功再改」（`source` 是服务端事实，写前无法诚实预判）。
+- 本轮未收口（进 Round 11）：
+  - **控制面**：跨拍并发仍可能读到别人在途的旧 SUCCESS（无批次号）；sibling 本轮闸未通过时下游仍按其历史 SUCCESS 判定；`orderedIds` 只在本进程内有序，多实例并发扇出不受约束。
+  - **executor**：`execute.ts` 仍有 1457 行、`prepareExecution` 639 行；`scrubForDensity` 的正则字面量缺陷**仍在守卫里**（本次只是把触发它的代码搬走了，测量脚本显示 99 条基线里 8 条读数受同一缺陷影响）。
+  - **桌面端**：`local-agent/rewind.selftest` 有既有偶发失败（约 1/5，`service.persist` 抛「会话不存在」，`git stash` 在未改动树上复现过，与本轮无关）。
+  - **平台**：④ 基线 20 处已知裸比较分批迁移；盲区表升 CI 独立 job。
+
+### Round 11 — 2026-12-03（守卫自身缺陷 + 用实测推翻自己的修法）
+
+- 输入：Round 10 揭出的 `scrubForDensity` 缺陷、控制面三条残余风险、`execute.ts` 第四刀。
+- 结果（Round 11 收口）：
+  - **守卫链 137/137**；四端：admin-api **650 suites / 10,347 passed**、admin-web **463 files / 3,613 passed**、executor-node **83 suites / 2,213 passed**、executor-python **2,261 collected / 2,257 passed / 4 skipped**。
+  - **修掉体量守卫的测量缺陷**：`scrubForDensity` 不识别正则字面量 ⇒ 正则里的裸引号让状态机误入字符串态、把其后上百行当字符串吞掉 ⇒ 分支密度**静默低估**（数字变小 = 看起来更干净，红/绿都看不出来，所以漏了一轮又一轮）。铁证：`git show 3085316d:…/execute.ts` 不替换任何字符直读 = **445** 个判定点（旧实现 288）。修法是复用同文件已有的 `regexEnd`/`isRegexStart`（正确处理字符类里的 `/` 与转义 `\/`），正则体不置空（与 445 对照口径一致）。重签 9 条基线（**只动 `branchDensity`**，上调 8 / 下调 1，每条 `why` 写明「纠错不是放宽」），并用 **TypeScript 真解析器**做金标准交叉验证（ExecutionsPage Δ=0）。新增 6 条直接 selftest（41→47）+ 反证。
+  - **控制面：用实测推翻自己的修法**。原定修「跨拍并发读到在途旧 SUCCESS」的方案是「比较 `tasks.lastTriggerTime`（claim 时刻）与依赖最新执行行 `createdAt`」，真 PG 实测发现两列**都是 naive timestamp，但 claim 走 TypeORM 参数绑定写成本地墙钟、执行行走 `DEFAULT now()` 写成会话 UTC** ⇒ 同一瞬间读回相差 **28,800,000 ms（8 小时）**，该判据在非 UTC 主机上方向随机器时区翻转、会把「刚 claim」判成「8 小时后」、依赖被永久压住。**已回退全部生产代码改动**，改为把缺陷的中间态与时钟口径**钉成可判定事实**（真 PG，确定性不靠概率）。
+  - 三条残余风险逐条判定：① 跨拍并发 = **真缺陷**；② sibling 本轮闸未通过 ⇒ 下游按历史 SUCCESS = **可接受边界**（若改成「没跑即不满足」，B 长期不跑时下游**永久卡死**，漏跑严格更差）；③ `orderedIds` 只在本进程有序 = 与 ① 同根因。批次号方案的完整代价评估（迁移/4 处建行路径/3 个读方/历史回落/灰度）已备，**前置依赖是先统一时间戳写入口径**。
+  - **`execute.ts` 切片 4**：进程执行面搬到 `execute-process-run.ts`（**1457 → 1161 行**，密度 25.9→25.2，exports 34→29）。切面选择是**基于实测指标**而非直觉——任务书给的三个候选全不可行：env 注入段密度 22.7 低于文件均值（切出后文件密度升到 26.2 触发棘轮）、日志段 23.0 同样、结果上报段 32.1 虽能过守卫但会搬走 `check-failure-classifiers` 要求的 2 处条件展开。反证 4 处注入，**第 3 处原本不红**：删掉定时器条件里的 `timeoutSec &&` 后 `timeout=0` 会立刻挂 `setTimeout(…,0)`，任务在 spawn 后第一个 tick 被杀——既有用例只断言 `timeout === Infinity`，从不观察是否真的挂了定时器，`execute-abort-tree` 里的 `timeout: 0` 只是让进程活得久一点、属**偶然**变红。已补 `execute-timeout-unbounded.spec.ts`。
+  - **Python 侧首次做变异普查**：5 处注入中 **3 处原本无守卫**——`UV_PIP_TIMEOUT_SECONDS` 300→30 不红（现有用例只 monkeypatch 成 5 驱动超时分支，从不钉住真实预算）、`_prepare_cancelled` 改 `return False` 不红（入口与 spawn 前的**内联** `entry.cancelled` 判断兜住了，而 `should_cancel` 的两处调用点完全没有守卫）、git cache 锁 key 改 `'shared'` 不红（进程内 `_get_git_cache_lock` 有单测，但真正串行化 clone/fetch 的是 `git_checkout_to` 里按 `cache_dir` 派生的那把锁）。已补测试，未改生产代码。
+- 本轮未收口（进 Round 12）：
+  - **时间戳写入口径不统一**（naive `timestamp` + 两种写入方式：TypeORM 参数绑定写本地墙钟、`DEFAULT now()` 写会话 UTC）——这是批次号方案的**前置依赖**，也是一个独立的 P2 级隐患（任何跨列时间比较都可能踩）。
+  - **控制面**：批次号方案待立项决策（代价评估已备）。
+  - **executor**：`execute.ts` 仍有 1161 行、`prepareExecution` 639 行。
+  - **Python 侧**：本轮只做了 5 处注入普查，未做系统性的「无守卫热点」扫描。
+  - **平台**：④ 基线 20 处已知裸比较按 owner 分批迁移；盲区表升 CI 独立 job。
+
+### Round 12 — 2026-12-03（口径统一 + 自动变异普查）
+
+- 输入：Round 11 实测暴露的时间戳口径隐患、Python 侧系统性无守卫、平台两条积压治理项。
+- 结果（Round 12 收口）：
+  - **守卫链 138/138 段**；四端：admin-api **651 suites / 10,356 passed**、admin-web **463 files / 3,613 passed**、executor-node **83 suites / 2,213 passed**、executor-python **2,268 collected / 2,264 passed / 4 skipped**。
+  - **统一时间戳写入口径（P2）**：先测绘再动手——56 个 naive `timestamp` 列分三类口径：**A 会话墙钟**（31 张表的 `createdAt`/`updatedAt`，走 `DEFAULT now()`，实测 −28,800,001 ms）、**B 进程墙钟**（`tasks.lastTriggerTime`、`task_executions.startTime/endTime` 等，走 pg `Date` 参数绑定，实测 0 ms）、**C UTC 墙钟**（4 处 ISO-Z **字符串**绑定到 naive 列）。实测危害面：misfire 判据方向翻转、**活会话被判 stalled**（1 秒前写过 step 的会话被判停滞）、今日报表 10 行 vs 真值 18 行、「最近 1 小时」命中 3 小时前的行。**没有跨口径比较的地方一处未动**。
+    方案选了「把 **PG 会话时区钉成进程时区**」（一个连接参数，A/B 合一），**否决了「钉 UTC」**——实测会把 `date_trunc('day')` 与 `setHours(0,0,0,0)` 的日界同时偏移（01:00 本地执行行被分到前一天，今日报表命中 0 行），并改变 29 个 `@Cron` 的服务端默认时区语义。**零 DDL、零存量改写**。配守卫 `check-timestamp-caliber.mjs`（7 条 selftest 含判据自身反证）钉住「不许再往 naive 列绑 ISO 串」。
+  - **Python 侧 350 个自动变异普查**（不再手挑）：AST 枚举 6 类共 350 个变异体，每个复制到临时目录、改、跑相关 pytest、立刻还原；测试选择用 **coverage context**（`--cov-context=test` 得 line→test 映射，median fan-out 2 文件）而不是按模块猜。**存活率 52.6%**（red 164 / GREEN 184），按类：常量预算 **66.1%**、路径穿越 **46.9%**、argv 位置 **43.0%**、失败分类 42.9%、单飞 key 16.7%、取消方向 9.1%。
+    **方法学修正**：子集跑出的 GREEN **不等于**无守卫——对 27 个存活点重跑**全量**，2 个转红（由不 import 该行的用例守着），所以清单只保留全量仍绿的。
+    **最高价值发现**：`zip_safety.py` 的 `_resolve_within_dest`/`_cleanup_partial` 的 `is_relative_to` 改成恒真后**全量仍绿**——既有用例拦不住是因为 `../` 与 zip 内 symlink 条目被**更早的两道闸门**先拒，这条闸门从未被真正驱动；实测禁用后把 dest 之外的 `outside/passwd` 从 `ORIGINAL` 覆盖成 `PWNED`（**真越权写**）。共补 7 条守卫，生产代码零改动。
+  - **平台两条**：① ④ 基线 **20 → 4**（迁移 16 条恒假入口形态），保留的 4 条**不是形态例外、也不是文档反例**，而是跨 owner 写权限面，`why` 里写明「这是真缺陷、修法固定、移交给谁、移交后删条」——判据标准没有放宽任何一处，4 条都是**待办**。迁移后三层反证：`isMainEntry` 改恒 `false` ⇒ 4 个脚本 stdout+stderr **0 字节且 exit 0**（这就是假绿的形态）；经 `$TMPDIR` 软链调用 ⇒ 迁移版 ✔ 而旧形态副本 0 字节 exit 0。② 盲区表「会过期」：独立 job 评估后**不做**（守卫 0.297s、零依赖、已在 `check-migrations` job 里跑，独立 job 只多得到红绿归因），真问题是两张表**都是空表** ⇒ 条目级 `review_by` 没有对象可判；改加顶层 `owner`/`review_by`/`reviewWhy` 硬判据，`--update` 过期即拒绝写（禁止顺手续期）。
+  - **新代码又踩同一个坑**：本轮新写的 `check-timestamp-caliber.mjs` 入口判定用了裸 `path.resolve(argv[1]) === path.resolve(fileURLToPath(import.meta.url))`——正是判据④ 要禁的形态。平台 owner 刚迁移完 16 处同类，新代码立刻又写了一遍，**说明「迁移完就没人再写错」是错觉**，判据④ 确有必要。已改走共用件。
+- 本轮未收口（进 Round 13）：
+  - **Python 常量预算 66% 存活**是系统性的——70 个独立站点（`DEFAULT_LOCK_TIMEOUT`、`MAX_BUFFERED_BYTES`、`ZIP_DOWNLOAD_TIMEOUT_SECONDS`、auth 退避三件套…）大多只被 monkeypatch 驱动分支、从不钉真实值；本轮只补了会致错执行的部分。
+  - **Python** `interpreters.py:1133` 的 `interpreter_lock_key` 换 `'shared'` 仍全绿（进程内单测存在，但真正串行化下载的调用点无守卫，与 R11 git cache 同型）。
+  - **控制面**：批次号方案待立项决策；`extract(epoch from <naive>)` 恒按 UTC 解释这条**隐式契约无守卫**（`executor.service.ts:9153` 的桶计算依赖它）。
+  - **平台**：4 条跨 owner 的入口迁移待办；时间戳守卫是**共现判据**不是数据流分析（跨函数的「拼串在 A、绑定在 B」抓不到）。
+  - **executor**：`execute.ts` 仍有 1161 行。
+
+### Round 13 — 2026-12-03（把「补断言」换成「建元守卫」）
+
+- 输入：Round 12 留下的 Python 常量预算 66% 存活、桶计算隐式契约、批次号立项决策、web 新一轮审计。
+- 结果（Round 13 收口）：
+  - **守卫链 138/138**；四端：admin-api **652 suites / 10,360 passed**、admin-web **465 files / 3,619 passed**、executor-node **83 suites / 2,213 passed**、executor-python **2,421 collected / 2,417 passed / 4 skipped**。
+  - **Python 常量预算存活率 66.1% → 0.0%**（核心指标）。做法不是补 70 条断言（那会产出大批脆弱测试，改一个常量要改一条），而是：① 146 个站点**三档分类**（A 76 会致错执行/安全、B 53 会退化性能/资源、C 17 纯调优无行为后果）；② A 档用**表驱动** `TIER_A`（键 → 期望值 → 依据），改常量必须改表且必须同时改依据；③ B 档钉**不变量**（区间 / ≤ 另一登记项 / 与 node 同名常量一致），跨端项直接读 node 源码求值、绝不 `eval`；④ **元守卫**用 AST 扫全仓模块级数值常量 + dataclass/pydantic 默认值 + 调用点预算实参，断言每条都在 A/B/C 里——新增常量未登记即红。元守卫当场抓住了自己新增的 `_FLUSH_ON_EXIT_TIMEOUT_SECONDS`（未登记 ⇒ 红），证明判据是活的。
+    结果：194 个变异体 **194 red / 0 GREEN**；R12 的 127 个存活体中 77 个由新守卫杀死、50 个由既有用例杀死、0 个仍存活。
+  - **顺带修掉两个既有 flake**（在未改动的 R12 基线上同样复现，曾使门禁 4/5 红）：`run_task` 的 `shield(gather(...))` 内层 future 无人取回 ⇒ teardown ERROR；收尾日志 flush 用 fire-and-forget `create_task` ⇒ 事件循环关闭时留下未 await 的 `connect_tcp` 协程。改为显式取回 + 有界 await。
+  - **桶计算时区契约**（R12 遗留）：真 PG 三种会话时区实测，**修正了一个错误假设**——最初以为已存 `timestamptz` 列读回也随会话变，实测不是（存的是绝对瞬间）；真正会错的是 **`naive → timestamptz` 的强制转换**（±8h/±5h）。守卫三层：真 PG e2e（契约本体 + 对照组 + 真实 `getExecutorMetrics` 三会话分桶逐字节相同 + 反证）、源码级 unit（固定裸形态 + TypeORM 元数据断言列类型仍是 naive）、生产注释写明「改成 timestamptz 时必须同步改成 `AT TIME ZONE 'UTC'`」。脆弱度实测：prettier 折行/多行拼接都不会误报。
+  - **批次号：建议先做缓解，不立项**（有数据支撑）。真实 PG 量化了「跨拍多跑」的代价：claim 窗口外 ⇒ D 落 **2 条** PENDING、真实跑两遍；**级联放大**（D 多跑 ⇒ 下游 E 也 2 条，深度 h 放大 h 次）；**零幂等兜住**（`IdempotencyService` 唯一接线面是 `task.controller.ts` 的 `idempotency-key` 头且 `@Optional`，依赖扇出走 `TaskService.trigger()` 直连、请求里没有幂等键；任务默认 `blockStrategy=serial` 而 serial 在 `applyBlockStrategyGate` 第一行就 `return proceed`）；**竞态窗口随批宽增长**（claim 整批先做、INSERT 逐个后做，W=1→4ms、W=10→20.7ms、W=50→77.5ms）。结论：代价**没被幂等兜住**，但触发条件是「兄弟执行耗时 > 10s 且恰好与另一上游扇出交错」而绝大多数任务都 > 10s ⇒ 长期必然偶发，10s 窗口挡不住；代价评估远超一个 P2 ⇒ **不立项，先做两条不改判定语义的缓解**：① 对「本拍刚 claim 但执行行未落」的兄弟加显式 warn（约 10 行、零新增语句），让多跑可观测；② **不建议调窗口**（调小让同拍并发去重失效，调大把正常扇出压掉、方向变漏跑更差）。最小可行范围也不能只在一个路径打戳——判定读的是「依赖的最新执行行」，任何一条建行路径不打戳都会让读方回落旧语义。
+  - **web 两条**：① 项目详情跨页 stale cache（`ProjectsPage` 写后只失效 `projects.list`，而 `projects.detail(id)`/`summary(id)` 是**兄弟键**，失效是纯前缀匹配）⇒ 新增工厂键 `projects.detailAll`/`summaryAll` 显式失效，**没有**恢复 `projects.all`（那会把所有项目相关缓存全刷）；② SOP 答复的「必填」只活在 placeholder 文案里（后端必抛 `SOP_CLARIFICATION_AMENDMENT_MISSING` 400）⇒ 新增纯函数 `planClarificationReply` 按 trim 判「至少其一」并同时产出载荷，含「只填正文/只填 YAML 均放行」的防拦过头控制组。
+- 本轮未收口（进 Round 14）：
+  - **三处真实跨端漂移**（python vs node）：`ARTIFACT_UPLOAD_TIMEOUT_SECONDS` 30s vs 60s、`CONFIG_RETRY_THROTTLE_MS` 60s vs 30s、`CALLBACK_REPLAY_BACKOFF_BASE_SECONDS` 1s vs 5s。已按当前真实值钉住并在依据里注明，**未擅自改值**——需要决定哪边是对的。
+  - **web 未选候选**：`InboxPage` 审批处置后只派发 `INBOX_REFRESH_EVENT` 刷徽标，Dashboard 的 `useInboxCounts`/`usePendingApprovals` 不动；`AppDeploymentPage` 审批写后 `fetchAll()` 只刷本页不联动 `/inbox` 计数；错误可操作性方向 `execPkg.pushFail`/`batchAction.rotateFail` 仍是裸「失败」。
+  - **Python**：C 档 17 条只登记不钉；元守卫按 `_?[A-Z][A-Z0-9_]*` 扫常量、故意不收小写可变状态；变异体抽样是 per-file round-robin，194 个不是全部候选。
+  - **控制面**：批次号缓解未实施（方案已备）；`executor.service.ts:9153` 的桶计算现在有守卫，但「钉会话时区」这条连接参数本身没有守卫（有人删掉接线不会被发现）。
+  - **平台**：4 条跨 owner 的入口迁移待办。
+
+### Round 14 — 2026-12-03（基线归零 + 用实测定夺跨端漂移）
+
+- 输入：Round 13 留下的三处跨端漂移、时区接线无守卫、web 三个未选候选、平台 4 条跨 owner 待办。
+- 结果（Round 14 收口）：
+  - **守卫链 139/139**（新增时区接线守卫一段）；四端：admin-api **653 suites / 10,370 passed**、admin-web **467 files / 3,635 passed**、executor-node **84 suites / 2,218 passed**、executor-python **2,429 collected / 2,425 passed / 4 skipped**。
+  - **三处跨端漂移全部定夺为「统一到 node 值」**，理由不是「看起来整齐」，而是查清用途后确认三处**语义等价**（同一端点、同一预算、同一后端死线）。关键证据是**实测**而非读代码：本机起 admin-api 后慢速 PUT 到产物路由在 **30.01s** 收到 HTTP 408——`TimeoutInterceptor` 默认 `REQUEST_TIMEOUT_MS=30000` 且覆盖 multer 解析，而 python 旧值 30.0 与该死线**相等**，属竞态（服务端正要回 201/408 时客户端先 abort）；旧注释自己写「100MB 在 20Mbps ≈ 40s」，40 > 30，**旧值连自身需求都不满足**。另实测 httpx `timeout=` 是 per-op 而 node `AbortSignal.timeout` 是整请求硬死线，这也是必须看服务端死线而非只看客户端的原因。两侧各一道闸、互相读对方源码文本（只解析不执行），附带不变量（上传超时 > admin 死线且 ≤ 4×、base ≤ cap、150 轮推导仍 ≈24h）。
+  - **「钉会话时区」这条接线终于有守卫了**：R12 用它修掉 P2，但接线本身没人守——删掉、或新加 DataSource 忘了接，都不会被发现。测绘全仓 **24 个 DataSource 创建点，生产仅 3 个**（`app.module.ts:633`、`main.ts:178`、`data-source.ts:149`），其余 21 点逐个给豁免理由（其中两个 e2e **刻意**逐会话设 TimeZone 做对照，钉死会毁掉实验）。判据要求生产点必须委托唯一 builder 且 builder 体内仍有接线（删接线即红），豁免须登记且生产路径禁止豁免。**顺带发现 `scripts/lib/strip-comments.mjs` 不识别正则字面量**，实测会把 `data-source.ts` 的接线误抹成假红——该守卫改用私有 `maskSource` 规避（lib 的缺陷仍在，platform 写域）。
+  - **批次号缓解 ① 落地（零新增语句）**：新增 `dependency-fanout-observability.util.ts`，判据只用循环里**已有**的三份内存事实，`W=1 → 4 条`、`W=300 → 4 条`（R7 的成果没被日志吃掉）。warn 汇总成一条（带 downstream id / 兄弟 id / claim 时间），超 5 条只报 `+N more`。**如实说明**：R11 的**跨实例**形态拿不到——已读数据里只有「下游自己」的 `lastTriggerTime`，没有「下游的依赖」的 claim 时刻；补它需一次额外查询，与「扇出不涨语句数」硬冲突，故不做并登记。
+  - **裸入口判定基线 4 → 0 并锁死**：四个脚本迁移后**输出逐字节 diff 一致**（26/10/1/1 行 IDENTICAL），反证「入口改恒 false ⇒ 0 字节 exit 0」四次全中。归零用**记录式棘轮** `$ratchet.maxEntries=0` 锁死（`--update` 也拒绝回填），理由与 `check-size-caps` 同型：静态常量会被随手改数字，把上限写进基线本体才能让「加一条」变成可见的 review 动作。
+  - **web 三条**：①/② 收件箱与部署审批处置后 Dashboard 计数不刷新——根因是 `['inbox-counts']` 与 `['inbox-pending-approvals', n]` 是**兄弟键**（前缀失效打不到对方），新增函数式前缀 `pendingApprovalsAll` + 单一共享 helper（**没有第二套实现**）；③ 失败提示可操作化——先确认真实失败形态（push 只有 503 与网络错误进 catch、rotateToken 是 404/403/500），再复用既有的 `http.error.retryable`/`needsFix` 键，不自创第三套。
+  - **顺带修掉 i18n 源码守卫的一个假红**（R6「把数据当代码」同族）：该守卫把**注释里**的示例 `t('字面量')` 当成真引用，于是头注里写个反例就被判成漏定义。改为先剥注释再抽 key（等长替换、行号不漂移），**zh 与 en 两处都要改**（只改一处会让 en 用例继续红）。
+- 本轮未收口（进 Round 15）：
+  - **`scripts/lib/strip-comments.mjs` 不识别正则字面量**——本轮两个地方踩到（时区守卫假红、i18n 守卫需要剥注释），都是绕开而非修复。
+  - **跨实例多跑仍不可观测**（需一次额外查询，已评估不做）；`REQUEST_TIMEOUT_MS` 与客户端上传超时的耦合只有注释没有运行时校验。
+  - **真浏览器级验收仍缺**：`docs-screenshots` / `ux-walkthrough` 本机缺 Chromium，只到「反证入口生效 + dry-run 一致」。
+  - **web**：失效只重取已挂载 observer，另一个标签页仍靠 staleTime 下次挂载刷新。
+  - **控制面**：批次号缓解只覆盖同一次扇出调用内的兄弟。
+
+### Round 15 — 2026-12-04（真机验收补课，发现并修掉一个 P0）
+
+- 输入：Round 14 留下的 `strip-comments` 缺陷、`REQUEST_TIMEOUT_MS` 耦合、跨实例多跑、以及首次尝试真浏览器级验收。
+- 结果（Round 15 收口）：
+  - **守卫链 140/140**（新增 `check:strip-comments` 一段）；四端：admin-api **655 suites / 10,392 passed**、admin-web **469 files / 3,661 passed**（23 skipped → 1 skipped，因为真机补了 Chromium 后部分跳过用例能跑了）、executor-node **84 suites / 2,218 passed**、executor-python **2,429 collected / 2,425 passed / 4 skipped**。
+  - **真浏览器级验收补齐（第 4 级）**：本机装上了 Chromium 159（377M+206M+ffmpeg 2.9M）。`docs-screenshots` 真跑出 **26 张 1760×1100**（92–229KB/张，vite dev + 真 admin-api + 真 PG + demo-seed）；`ux-walkthrough` 真跑出 **212 张 PNG + report.md**（37 页 × 3 视口 + 12 交互 × 2 + 暗色），≤600px 溢出页 0、疑似空白页 0。四个服务全部 kill（`lsof` 与 `ps` 均空）。
+  - **真机发现一个 P0（低级别完全发现不了）**：`acf-base.css` 的 `*, *::before, *::after { transition-duration: ... }` **只设了 duration、没限定 transition-property** ⇒ 默认 `all` 让 `left`/`top`/`inset` 也被 220ms 过渡 ⇒ `rc-trigger`（antd Dropdown/Select/Popover/Tooltip 的定位引擎）**在同一帧里读到过渡中的旧位置**，把弹层永久钉在 `inset: -8000px`（视口外）⇒ **所有 antd 弹层全坏**。1280 与 375 各 8/8 复现；`prefers-reduced-motion: reduce` 下正常（旁证锁定根因）。修复后 1280 `y=189`、375 `y=239`，可点。**没**用 `transition: none` 一刀切。
+    回归守卫用 postcss 真解析扫 `src/styles/*.css`（支持多行与 @media），豁免仅限 0/0.001ms 关动效规则。
+  - **`strip-comments` 的正则字面量缺陷收口（同族第三次）**：旧实现让 `stringLiteralRanges` 返回 `[[13,64]]`（正则里的 `"` 让状态机误入字符串态，把其后代码与注释全算成字符串）。用 **TS AST 对全仓 3383 文件对照**：旧实现 **238 个文件被误伤**（含抹掉非注释代码），新实现 **0 处误抹、仅 3 处漏剥**（模板 `${}` 旧限制，旧实现同样漏）。三个扫描器（`stripComments`/`stringLiteralRanges`/`stripStringsKeepComments`）全部带上 `prevChar/prevWord` 上下文判定，`stripSqlLineComments` 经 ranges 间接复用。新建 10 条自检（0→10），反证：退回旧实现 ⇒ exit 1、①/② 红。
+  - **上传超时耦合改成启动期 fail-fast**：`REQUEST_TIMEOUT_MS` 是环境变量且 Joi **没有上限**——部署方可调到 ≥60s 而服务静默启动，客户端就会先于服务端到期。选「启动时校验」而非「从配置推导」（推导要跨进程跨语言下发配置、且会让客户端硬超时变成运行时可变量，破坏 R14 的单一事实源）。判据是**严格小于**——60000 恰好相等也拒绝（同刻到期 = 竞态）。
+  - **跨实例多跑从「不可观测」变成「可观测」，且零新增查询**：R14 说「需一次额外查询、与 R7 硬冲突」——**这个前提是错的**。`triggerDependentTasks` 每拍本来就有 `prevLastTriggerTimeById`（R7 的 4 条预算已含它），把 id 集从「下游」扩到「下游 ∪ 依赖」仍是**同一条语句**。真 PG 量化：W=1/10/300 的 p50 0.280/0.327/0.969ms（旧形态 0.287/0.330/0.715ms），**语句数增量 0**；若真新增一条 SELECT 则 +1 语句（不采用）。
+- 本轮未收口（进 Round 16）：
+  - **`check-size-caps` 与 `strip-comments` 各有一份 `isRegexStart`**（口径一致但可能再漂移）；判定是启发式非解析器（`)` 后接正则、模板 `${}` 不解析）。
+  - **`apps/admin-api/scripts/check-pg-session-timezone-wiring.mjs` 的私有 `maskSource` 仍可撤**（换成 `stripStringsKeepComments(stripComments(src))`，同源副本实测主跑 exit 0、selftest 7/7，逐字节差异仅「保留引号 vs 抹引号」）。
+  - **`ARTIFACT_UPLOAD_TIMEOUT_MS` 是镜像常量**，执行器侧单改须同步 admin 侧（R14 的双向闸只覆盖 node↔python）。
+  - **跨实例 warn 有已知误报**（极快依赖已跑完），且依赖 NTP 级时钟假设。
+  - **`npm run build` 在 HEAD 曾有 TS7016**（跨 root import `.mjs`）——本轮已补 `scripts/lib/strip-comments.d.mts` 声明修掉，但同类「跨 root 引共用件」的形态没有守卫。
+
+### Round 16 — 2026-12-04（真机继续产出 + 共享件收口）
+
+- 输入：Round 15 的 5 条遗留、上传超时三方契约缺口、以及继续用真浏览器找缺陷。
+- 结果（Round 16 收口）：
+  - **守卫链 141/141**（新增 `check:shared-lib-declarations`）；四端：admin-api **655 suites / 10,396 passed**、admin-web **470 files / 3,665 passed**、executor-node **84 suites / 2,220 passed**、executor-python **2,430 collected / 2,426 passed / 4 skipped**。
+  - **两份 `isRegexStart` 合并**：逐行比对找出 **5 处差异**，全部取 R15 的更严版本——① `regexEnd` 契约 (end-exclusive)；② 闭合 `/` 后紧跟 `//` 或 `/*`（R11 会让 `a++ / b; //` 吞掉 `b;`）；③ 字符串/模板/正则之后（R11 判 true，`"a" / b` 会被当正则）；④ 行注释（R11 的向后扫描不跳行注释、`indexOf("//")` 会把字符串里的 `//` 误伤）；⑤ context（R11 无 `prevChar`/`prevWord`）。抽成 `scripts/lib/regex-literal.mjs`（纯函数零副作用，故可被有顶层副作用的 `check-size-caps` import）。**445 对照仍通过**（原字节直读 = 445，exit 0）。
+  - **跨 root 共用件声明守卫**：全仓 TS 引用共用件只有 2 处，补了 `mcp-tool-sources.d.mts`；新守卫扫 `apps/packages/examples` 的 TS 文件、识别 import/`import type`/export from/动态 import/require，要求同名 `.d.mts`/`.d.ts`，**无豁免机制**。selftest 10/10。
+  - **跨实例 warn 误报 100% → 0%**：真 PG 量化 20 次正常高频扇出（依赖 <1s 正常完成），修改前 **20/20 条 warn**、修改后 **0/20**。修法是复用依赖闸已查回的 `DISTINCT ON` 最新执行（只新增 `endTime` 一列，**零新增查询/语句**）——最新执行终态且 `endTime >= claimedAt` ⇒ 已跑完，不再 warn。W=1/W=300 语句数仍均 4 条。
+  - **上传超时从双向闸扩成三方闸**：node 与 python 的跨端断言同时读 admin 的 `ARTIFACT_UPLOAD_TIMEOUT_MS`，断言三方一致；`DEFAULT_REQUEST_TIMEOUT_MS` 也不再手抄。CI 可读性已核实（两个 executor job 都是全量 checkout、无 sparse-checkout）。顺带补了 4 个会导致真实错误的三方闸（`MAX_ARTIFACT_SIZE` / `MAX_ARTIFACT_COUNT` / `CALLBACK_RESULT_MAX_BYTES` / `CALLBACK_BATCH_SIZE`），并登记了 6 处仍无闸的（pull 等待窗口、callback logs/error 上限等）。
+  - **真浏览器又抓到两个缺陷（第 4 级）**：① **所有 Tooltip 定位失效**——R15 给 `*` 补的 `transition-property` 白名单里含 `transform`，antd Tooltip 的 `ant-zoom-big-fast` 动画结束后 `rc-trigger` 二次测量被 220ms 过渡干扰，弹层被钉到 `x=80331`（`doc.scrollWidth=80375 > vw=1280`）；修复是只对 `.ant-tooltip` 摘掉 `transform`（不动全局白名单）。② **1024 下任务宽表操作列遮住三列**——`<Table>` 无 `scroll.x` 而 antd v6 的 fixed-right 只有配置 `scroll.x` 才接管内部横滚，实测 `table=956 > container=762`、主区 `977/804`、操作列 `844..1004` 遮住「上次执行/下次执行/启用」；修法 `scroll={{ x: 956 }}`。
+  - **`scroll.x` 与 P1-1 旧约束的调和（值得记）**：旧测试断言「TaskListPage 不挂固定 `scroll.x`」（`width === ''`），与 R16 的 `scroll={{ x: 956 }}` 冲突。真浏览器实测 1280 下表格实际宽 = **1010**（antd 语义是 `width: 956px; min-width: 100%` ⇒ `width = max(956, 容器)`），名称列 266px > 196 下限 ⇒ P1-1 的**意图**（不被 1428 硬塞、名称列弹性）没被破坏，只是断言写法过严。因此**改测试不改产品**，并把三条新断言（非 1428 / width=956px / min-width:100%）与实测证据写进注释。
+- 本轮未收口（进 Round 17）：
+  - **正则判定仍是启发式**：`return /* c */ /re/`、控制语句 `) /re/`、模板 `${}` 未专门处理（旧实现同样漏）；共享件与调用方的口径已统一，但仍是「非解析器」。
+  - **跨 root 声明守卫只检查存在性**、不校验声明内容；文本扫描覆盖不了计算式动态 import / 路径别名。
+  - **仍无三方闸的 6 处数值契约**（pull 等待窗口 35s/40s vs admin 25s/硬帽 55s 最可疑）。
+  - **`ARTIFACT_UPLOAD_TIMEOUT_MS` 是镜像常量**，执行器侧单改须同步 admin 侧（现在有闸了，但闸是读文本）。
+  - **web 残余**：`users` 表全滚到最右时 fixed-end 与容器右缘差 5px（阴影级）；Tooltip 修复只覆盖 `.ant-tooltip` 而非所有 rc-motion 根节点；956 随列宽漂移；1280/375 的 ad-hoc 测量未固化为 spec。
+
+### Round 17 — 2026-12-04（把真机验收接进 CI + 派生值替掉魔法数）
+
+- 输入：R16 的 web 四项残余、pull 等待窗口契约、以及「真机能力只在本机」这个结构性缺口。
+- 结果（Round 17 收口）：
+  - **守卫链 142/142**（新增 `check:admin-web-e2e-wired`）；四端：admin-api **656 suites / 10,401 passed**、admin-web **470 files / 3,666 passed**、executor-node **85 suites / 2,223 passed**、executor-python **2,430 collected / 2,426 passed / 4 skipped**。
+  - **真机验收接进 CI（结构性缺口）**：R14/R15/R16 **连续三轮**真机都产出真实缺陷，而三轮的单测/JSDOM 全绿。核实后发现 CI **并非零 Playwright**（已有 `admin-web-e2e-authoritative` 40min、`e2e-full`、`north-star`），缺的是**独立轻量、只跑无后端 spec** 的那一层。新增 `admin-web-browser-e2e` job（ubuntu / 20min / Playwright 版本绑定的 `actions/cache` / 失败 `always()` 上传 `test-results`），只跑 `ux-r16-browser-findings.spec.ts`；`docs-screenshots` 的真栈不接（要真 admin-api + PG + demo-seed，成本过高）。新增 `check-admin-web-e2e-wired.mjs`：27 个 spec 中 **9 个接 CI、18 个逐条登记 why**，棘轮保证不再新增孤儿。本地逐步骤模拟全 0，但**如实标注「本地模拟 ≠ CI 真跑」**（ubuntu 的 `--with-deps`、cache 命中、artifact 上传未验证）。
+  - **pull 等待窗口：从「三个数各说各话」变成「一条关系式」**。先查清三方语义：admin 默认 25s / 硬帽 55s / 空队列到点返回 **HTTP 200 + `{task:null}`**（不是 204）；node 的 40s 是 axios socket 超时、外层 `PULL_STALL_TIMEOUT_MS=45s` 才是总截止线；python 的 35s 是 **httpx per-operation**、不是整请求。实测：空队列两端都在 25.1–25.4s 收到 200；对黑洞 node 40.008s `ECONNABORTED`、python 35.021s `ReadTimeout`。**正确关系是区间不是相等**：下界 = 25s + 0.5s 轮询 + 2s 余量 = 27.5s，上界 = min(2×25s, 55s) = 50s ⇒ node 40s / 45s、python 35s **全部在区间内，不改值**。断言显式**拒绝相等**（相等会让服务端正要返回时客户端先断，正是 R14 修的那个 bug 的镜像）。
+  - **`scroll.x: 956` 是魔法数，而且已经漂了 16px**：改成从列定义推导（`Σ(visibleColumns.width) + 196 + 32` = 940），守卫改为断言 `scroll={{ x: taskListScrollX }}` 且**拒绝字面 956/1428**。这是本轮最有代表性的一处——写死数字的守卫会随上游变化静默失效。
+  - **`users` 表的 5px 是单表问题不是全局问题**：真浏览器实测 8 张 fixed-end 表只有 `/users` gap=5px（操作列 Space 实际 245px > width 240），其余 7 张均 0——修列宽而非「统一加 5px」。
+  - **rc-motion 六类浮层实测全部正常**（Popover / Dropdown / Select / Modal / Drawer / Notification 都在视口内、`doc.scrollWidth` 恒 1280）⇒ **只有 Tooltip 有二次测量缺陷，不为「对称」而扩改**。
+  - **`execute.ts` 切片 5**：结果上报面搬到 `execute-task-report.ts`（**1161 → 1079 行**）。密度重算后三个候选里只有它切出后会让文件密度下降（env 注入段 22.7、执行记录段 23.7 都会让文件升到 25.5/25.3）。R11 当年说它「会搬走 `check-failure-classifiers` 要求的 2 处条件展开」——**实测那 2 处在别处**，本段 0 处。反证 4 处注入，**3 处原本全绿**：running 阶段被 kill 的终态文案、停机 drain 跳过终态 artifacts 收集、`durationMs` 字段——这三块原本完全没有守卫。
+- 本轮未收口（进 Round 18）：
+  - **CI 真跑未验证**：本地模拟 ≠ CI 真跑（ubuntu `--with-deps`、cache 命中、artifact 上传）。
+  - **18 份存量 e2e spec 仍不在 CI**（已逐条登记 why，guard 只保证不再新增孤儿）。
+  - **5 处仍无三方闸的数值契约**：P2 `CALLBACK_LOGS_ADMIN_MAX_CHARS`（整条回调 400、终态静默丢）、`DEAD_LETTER_MAX_LOOKBACK_MS`（30d 对账窗漂移）、`LOG_LINE_MAX_LENGTH`（pusher 无单行截断）；P3 `commands` error 1000/type64 vs admin 2000/64、`MAX_ERROR_MESSAGE_CHARS` 4000 vs 4096。
+  - **python 侧 pull 的 connect 另有独立 35s**，极端慢连接可能超出区间总时长，建议后续用外层总 deadline。
+  - **正则判定仍是启发式**（`return /* c */ /re/`、`) /re/`、模板 `${}` 未处理）。
+
+### Round 18 — 2026-12-04（并发冲突处置 + 一个「整片丢失」真缺陷）
+
+- 输入：R17 的三处 P2 契约、python pull 的 per-op 缺陷、18 份不在 CI 的 e2e spec、web 真机第三轮。
+- 结果（Round 18 收口）：
+  - **守卫链 142/142**；四端：admin-api **657 suites / 10,415 passed**、admin-web **471 files / 3,669 passed**、executor-node **85 suites / 2,232 passed**、executor-python **2,452 collected / 2,447 passed / 5 skipped**（覆盖率 89.21%）。
+  - **实测出一个「整片丢失」真缺陷**：admin 的 `AppendLogChunkDto.lines` 有 `@MaxLength=512000`，而 node/python pusher 的 `MAX_BYTES_PER_CHUNK=1,000,000` 且 `addLine`/`add_line` **无单行截断**——实测修复前 512001→512001、900000→900000（原样发出）⇒ 一个 ASCII 512001–1,000,000 字符的单行让**整片推送 400、整批日志丢失**。修法两端同型：`ADMIN_LOG_LINE_MAX_CHARS = 512000` + 行内 marker（刻意**不用** `truncated` 字段，那会影响 admin 回填判定）+ 按 Unicode 码点截断 + **截断置前于字节记账**（否则字节预算算的是未截断长度）。python 的 `_truncate_logs` 另有 marker overshoot（@512k 输出 512039）⇒ `half = (max_length - len(marker)) // 2`，修复后 511999。
+  - **三处 P2 契约逐条判定「该不该相等」**：① `CALLBACK_LOGS_ADMIN_MAX_CHARS` **不应相等**（上传裁剪预算 ≤ 接收上限，10k 默认诊断预算 vs 512k 接收余量）；② `DEAD_LETTER_MAX_LOOKBACK_MS` **不应相等**（有效窗口 = min(三端)，契约是三端都 ≥ 死信最大存活期）；③ **`LOG_LINE_MAX_LENGTH` 是真缺陷不是缺闸**（见上）。这三次判定比「统一成一个数」有价值得多——R14 的跨端漂移是真该统一，这三处不是。
+  - **python pull 的外层总 deadline**：R17 只查清了「35s 是 per-op」，本轮实测最坏情况——30s 慢 connect + 25s hold = **55.096s**（超 R17 的 50s 上界）；connect 34s + read 40s = **69.054s**。修法 `PULL_REQUEST_DEADLINE_SECONDS = 45.0` 用 `asyncio.timeout(...)` 包住整条链（含 401 自愈重试），与 node 的 `PULL_STALL_TIMEOUT_MS=45s` 同值；修复后实测 45.030s。超时语义对齐 node（非 idle、warn 后走指数退避、finally 释放槽位）。
+  - **并发冲突处置（值得记）**：两个 executor owner 同时在 `apps/executor-python` 上跑 pytest，共用 `.coverage` 且一个改了 `routers/execute.py`，导致覆盖率门禁读出 **77% 假红** + `inspect.getsource` 行号错位假红。lead 裁决：立即停手 16 的 python 侧、由 15 独占串行复跑，串行后假红全部消失（2447 passed / 89.21%）。**教训：同一解释器/覆盖率文件不能两个 agent 同时跑——派任务时要按「会写同一个 .gitignore 产物」来串行化，而不是只按目录。**
+  - **e2e spec 甄别：CI 覆盖 9 → 20（手工 18 → 7）**。逐条读 manual 表 + 头注 + 依赖：11 条其实不需要后端（`page.route`/stub）⇒ 接轻量 CI；0 条能接权威 job（核实后那 4 份真栈 spec 不在任何 testMatch，本机无 Docker/PG 故未实跑，**不假装覆盖**）；7 条永久手工（其中 `activation-stats`/`onboarding-guide` 是页面已改、断言过时，实测红）。新增 `playwright.stub-suite.config.cjs`（一次 build+preview，12 文件/96 例），本地 96 passed。
+  - **真浏览器第三轮两个缺陷**：① **批量操作在途时行级写操作不锁**——单行删除与批量删除**同时发出**（`requests=[batch-delete, single-delete:/api/tasks/t-1001]`），且批量暂停的确认按钮 `okText=「删除」`（复用删除专用键）；② **Modal 焦点陷阱漏掉 body**——`rc-dialog` 的 `useLockFocus` 只在 `focusin` 回拉，Tab 从最后一个可聚焦元素落到 `<body>` **不触发 focusin**，实测 `document.activeElement=BODY`。修复后 `BUTTON[aria-label=关闭]`、`inModal=true`。
+- 本轮未收口（进 Round 19）：
+  - **web 方向 1 的两条真实缺陷未修**（名额给了 2/3）：Sops 深链关闭后 URL 仍带 `?sop=`（reload 会重新打开抽屉）；ApplicationDetail 的 `setSearchParams({tab:key})` **整体替换查询串**导致 `project` 丢失。
+  - **4 份真栈 e2e spec 仍无归属**（本机无 Docker/PG，未实跑）。
+  - **`activation-stats` / `onboarding-guide` 断言已过时**（页面改版）——需重写断言才能接 CI。
+  - **DEAD_LETTER** 若运维把 TTL 配到 >30d 仍有窗口缺口；**CALLBACK_LOGS** 的 python marker overshoot 已修但未做「配到 512k 时」的端到端验证。
+  - **pull deadline 的 e2e 用自签 TLS 慢握手模拟**（非完整 admin-api 栈）；45s 取消后共享 httpx 连接池回收未加探针。
+
+### Round 19 — 2026-12-04（证明「不该切」也是一种结论）
+
+- 输入：R18 留下的 web 两条真缺陷、两份过时 e2e、死信 TTL 边界、`execute.ts` 第六刀。
+- 结果（Round 19 收口）：
+  - **守卫链 142/142**；四端：admin-api **657 suites / 10,417 passed**、admin-web **472 files / 3,671 passed**、executor-node **87 suites / 2,244 passed**、executor-python **2,474 collected / 2,469 passed / 5 skipped**（覆盖率 89.25%）。
+  - **`execute.ts` 第六刀：密度重算后证明不该切**。env 注入段（密度 22.7）切出后文件升到 **25.2**、执行记录段（23.7）升到 **25.0**——两刀都会触发密度棘轮。改做**函数内提取**（不新增生产文件）：`prepareExecution` **639 → 163 行**，最长函数 **639 → 240**（−62.4%，已 <300 硬阈值），密度 24.9→24.8。**「算完发现不该做」比硬做更有价值**。
+  - **死信 TTL 上界与对账窗口同源**：实查 node `parseInt(LOG_RETENTION_DAYS || '7')` **无上限**、python 无 validator ⇒ 31d/999d 原样生效，而 admin 的 `since` 有 30d 硬钳 ⇒ 死信**永远对不上账**。三方案对比后选「各端一行 clamp + 文档」（B 方案「让回看跟随 TTL」最容易出错：客户端单改会被 admin 硬钳挡死，三端联动则滚动升级混跑必漏）。31d 定案 **clamp + warn，不拒绝启动**。
+  - **512k 跨语言端到端**：选「python 真跑 → fixture → admin e2e」而不是「node 复刻 python 逻辑」（后者根本没验证 python）。generator **真实 import** python 的 `_truncate_logs` + `add_line`：600,000 字符 → callback **511,999**、push line **512,000**；gzip fixture 2.3KB，两次生成 sha256 相同。e2e 真 PG + 真 Nest：双 DTO 0 errors、两个 POST 均 **401（非 400）**。反证：用旧公式生成的夹具 **512,039** ⇒ DTO reject + HTTP 400。
+  - **两条持久化真缺陷**：① Sops 深链关闭后 URL 仍带 `?sop=` ⇒ **reload 后抽屉又打开**；修法是函数式 `setSearchParams` **只删 sop/assignment**、`replace: true`，并把深链去重键改成「URL 清空后重置」（否则 `detail→null` 的中间 render 会被深链 effect 二次拉起）。② `setSearchParams({tab:key})` **整体替换查询串** ⇒ `project`（**全局当前项目上下文**，不是本页筛选）丢失、选择器从 UUID 变「全部项目」。全仓 `setSearchParams({` 对象字面量 3 处全部改函数式。
+  - **两份过时 e2e 重写**：`activation-stats` 是选择器变了（`.ant-statistic` → `cx-stat`/`stat-total`）⇒ 改写并**强化**「数字来自真实接口」；`onboarding-guide` 的 `onboarding-step-1..3` 与 `onboarding-complete-banner` 对应组件**已不在 Dashboard 挂载** ⇒ **删除**这两组断言（保留只会测空气），保留并强化 `dashboard-empty-guide` 与 `completedAt` 落盘 poll。两份都不需要后端 ⇒ 接进 stub-suite，**CI 覆盖 20 → 21、手工登记 7 → 5**。
+- 本轮未收口（进 Round 20）：
+  - **`ProjectsPage:383` 仍用 `new URLSearchParams()` 重建 `q/page`**（非对象字面量口径，若未来要求 `/projects` 保留 `project` 需另评）。
+  - **Sops 深链加载失败时 URL 仍保留参数**（R3 既有失败态）。
+  - **`DashboardEmptyGuide` / `OnboardingGuideCard` 仍在源码里但不再挂载**——浏览器层已不守护它们；若产品仍要用，需另加挂载点或补对应 e2e。
+  - **executor 未升级前仍可配 >30d**（admin 只能契约约束、无法钳其 env）。
+  - **fixture 是 python 快照**，python 改动后需重生成。
+  - **pull deadline 的 e2e 用自签 TLS 慢握手模拟**（非完整 admin-api 栈）。
+
+### Round 20 — 2026-12-04（独立复核 + 首次审计 packages 域）
+
+- 输入：R19 的 web 三项收尾、`packages/*` 与 `examples/*` 从未被审计、以及「95 个提交能不能 push」这个问题。
+- 结果（Round 20 收口）：
+  - **守卫链 142/142**；四端：admin-api **657 suites / 10,417 passed**、admin-web **474 files / 3,669 passed**、executor-node **87 suites / 2,244 passed**、executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
+  - **独立复核（本轮最有价值的一件事）**：一个只读复核人对着代码读断言、不相信提交自述，抽查 8 条反证 / 3 处重构 / 4 条守卫 / 3 处基线重签 / 6 组「同时改测试与实现」。结论 **P0 0 条、P1 3 条、P2 5 条**，并明确判「**暂不 push**」——理由不是产品代码有问题，而是**本批的核心价值主张就是「守卫把风险变红」，而 3 条 P1 全是「守卫自身可被静默绕过」**。
+  - **3 条 P1 当场修掉**（复核人的价值在于它们都是「绿着但没用」的形态）：① `check-timestamp-caliber` 的 `ALLOW:` 可被**别的守卫的理由**整文件豁免、`src` 缺失还 exit 0 ⇒ 命名空间化 + `MIN_SCANNED_TS=540` + 结构红；② `check-admin-web-e2e-wired` 的 `MIN_SPECS=5` 对 29 个 spec 形同虚设、**`if: false` 的 job 仍算覆盖** ⇒ `MIN_SPECS=27` + `MIN_CI_RATIO=0.8` + job `if:` 常量假值解析；③ `check-shared-lib-declarations` 的「0 引用即绿」⇒ `MIN_TS_CONSUMERS=2` + 引用面塌方红。三条 selftest 7/7→11/11、7/7→12/12、10/10→12/12。
+  - **复核还揪出一处「跨提交签字」**：`96b0a6ec` 的两条基线在提交内实测是 1110/2683，而签的目标值 1114/2686 到 `7fb5f7c6` 才出现。核实**属实**——当前实测=基线值、下调即红，故在 `why` 里追加「跨提交签字，已知瑕疵」而不动值。
+  - **`packages/*` 与 `examples/*` 首次审计，取到两个真错**：① `send_agent_message.content` 的 MCP schema 写 **8000** 而后端 DTO 是 **`@MaxLength(4000)`** ⇒ **4001–8000 字的消息必 400**；根因是工具 schema 是**手抄的第二事实源**，没有任何判据对后端 DTO。② `decide_agent_approval.note` 是**幽灵参数**——schema 收 `note` 而 admin 的 approve/deny 端点**没有 `@Body`**（生成类型 `requestBody?: never`）⇒ 用户填的理由**静默丢弃**。另修了 examples 的 6 个 `.py` **从未被解析**（`check-examples-code.mjs` 只 walk `.js`）。
+  - **web 三项收尾**：① `ProjectsPage` 用 `new URLSearchParams()` 重建 `q/page` ⇒ 清掉 `project`（**全局项目上下文**）；② Sops 深链**加载失败**时 URL 仍带 `?sop=` ⇒ 判定为**无意遗留**（与 R19「URL 必须反映抽屉状态」矛盾，且页内已有重试），失败时清参数；③ 删两处**死代码** `DashboardEmptyGuide` / `OnboardingGuideCard`（codegraph callers + grep + lazy 扫描三重确认零引用）。
+  - **一处集成修正（lead）**：删组件后 `check-brand-drift` 的 `FOX_PAGES` 仍登记 `DashboardEmptyGuide.tsx` ⇒ 报「缺少狐狸形象位」。那是**登记表过期**不是品牌资产缺失，已删该行并同步 GSTC-043 的 `reads`。
+- 本轮未收口（进 Round 21）：
+  - **MCP↔DTO 仍无自动对账**：`mcp-tools-probe` 只判 annotations/enum/required 描述，本轮两处漂移它**全绿通过**——这是「守卫覆盖不到真错」的又一种形态。
+  - **`textWithin` 数码点而 class-validator 数 UTF-16 单元**（emoji 仍可超 2×）。
+  - **docs-site**：`sdk-*.md` 不在 SDK 文档真实性扫描面、无 `test` 脚本；desktop-automation 4 脚本无 `task.example.json` 不进任何 payload 校验。
+  - **`if:` 只识别常量假值**——`if: github.event_name == 'workflow_dispatch'` 这类「实际不跑」仍算覆盖。
+  - **四个下界都是冻结棘轮**（有意删 spec/源文件/消费端需同步改常量）。
+  - **`docs/atlas` 组件清单存在文档漂移**。
+
+### Round 21 — 2026-12-04（第二次独立复核 + MCP↔DTO 自动对账）
+
+- 输入：R20 复核的 3 条 P1 与 5 条 P2、`packages` 审计的 MCP↔DTO 缺口、web 第四轮。
+- 结果（Round 21 收口）：
+  - **守卫链 143/143**（新增 `check:mcp-admin-dto-reconcile`）；四端：admin-api **657 suites / 10,417 passed**、admin-web **475 files / 3,672 passed**、executor-node **87 suites / 2,244 passed**、executor-python **2,474 collected / 2,469 passed**；`packages/mcp-server` **14 files / 397 passed**。
+  - **第二轮独立复核（关键）**：复核人逐条构造绕过尝试，结论是**三条 P1 修复都只是「部分堵住」**，判**仍有 1 条 P1 阻塞 push**。最硬的一条：`check-admin-web-e2e-wired` 只解析 job 级 `if:`，**step 级 `- if: false` 不解析**（实测 GREEN），而**真实 `ci.yml` 的 e2e 步骤已有 step 级 `if`**（`:2894`/`:2898`）——不是假想形态。另发现 `if :`（冒号空格）、`"if":`（引号键）、`if: &anchor false`（YAML 锚点）全部漏过。
+  - **三条 P1 残留全部收口**：① e2e 守卫新增 step 拆块与 if 解析（引号键/冒号空格/锚点别名/块标量）、disabled 只登记真正跑 admin-web Playwright 的 job/step（无关 job 不再误红）、删除比例下界改**精确归属等式**（specs == CI + 头注 + 手工）+ `MAX_MANUAL_SPECS=5` + `MIN_SPECS=30`，selftest 12/12→**19/19**；② 时间戳守卫的 ALLOW **只按违规行 ±8 行生效且必须来自注释**（字符串字面量里的标记不算）、`scanned` 只计**非空** `.ts`、下界 540→**608**，selftest 11/11→**15/15**；③ 共用件声明守卫改为**解析导出名并与 import 子句比对**、下界改**不同引用文件数**，selftest 12/12→**15/15**。
+  - **MCP schema ↔ admin DTO 自动对账（本轮最大的新增能力）**：63 工具 / 239 参数对 108 个 DTO / 377 类，建显式**映射表**（tool → controller:method → dtoFile:DtoClass，kind 五类，local 必须写 why），三个维度（参数存在性 / 上限逐字相等 / 计数口径）。**反向「DTO 有上限而 schema 没有」也红**——顺带修掉 **15 处真缺口**（`create_application`/`update_application` 的 7 个参数与 `update_task.fixedRate` 原本**完全无上限**）。
+  - **一处 R20 的「残余风险」被实测证伪**：R20 说 `textWithin` 数码点而 `@MaxLength` 数 UTF-16 单元。实测 `@MaxLength` 走 `validator/lib/isLength` = `str.length - presentationSequences - surrogatePairs` ⇒ **后端也数码点**（`isLength('😀'.repeat(4000), {max:4000}) === true`）。所以**不做换算**——改 UTF-16 反而会误拒后端接受的载荷。守卫用 `assertCountUnit` 把这个前提钉在实现上。
+  - **docs-site 与 examples 治理**：`sdk-*.md` 确实**不在**真实性扫描面（漏配非有意排除），纳入后实跑出 **9 处不符**（sdk-node 4+1、sdk-python 3+1）并全部修到 0，**未改判据**；`docs-site` 其实有东西可测（sync-check 自检 + 九面 drift 主跑早已存在），缺的只是 npm 入口；`desktop-automation` 缺 fixture 的真正后果是**没有可直接 POST 的 payload**，真跑后发现 `compress_files` 把 list 传给 `shutil.make_archive` **必抛** `_path_normpath`（README 的示例正带它）——已修（zip/tar 按文件写入），另修 macOS 上 `monitor_system` 的 `cpu_freq()` SystemError 与 `check_port` 的 AccessDenied 兜底。
+  - **web 第四轮（换维度）**：`/tasks?page=999` 出现 **0 行 +「暂无任务」+「共 5 条」并存**（antd 只在渲染层钳制分页器、表格主体仍按 page=999 拉空列表）；`GET /api/projects` 返回 `200 + {}` 时 `projectOptions.filter` 抛 TypeError ⇒ **整页白屏**（route-error-boundary=1、0 行）。两个都已修 + 真机断言。
+  - **一个兼容性回归当场被抓（值得记）**：新分页恢复 hook 曾把删除路径的「空页钳制」也接管，但 hook 只在**新 total 已缩小**后收敛，而删除后的 list 刷新**不保证**同发带回新 total ⇒ 用户停在空表。`task-list-deep.test.tsx` 的「单删第 2 页最后一条 → page 回退 1」**当场红（expected 2 to be 1）**，已恢复基于本页剩余行数的即时钳制——**两条互补不互相替代**。
+- 本轮未收口（进 Round 22）：
+  - **`GET /api/tasks` 返回 `200 + {}` / 坏 JSON 时静默「共 0 个任务」未修**（约 4 行 `Array.isArray` 即可，与 R21 修的项目切换器同型）。
+  - **500 时 30s×2 次重试要 ~61s 才出错误态**（候选）。
+  - **`if:` 仍不静态求值非字面量条件**（`if: github.event_name == 'workflow_dispatch'` 视为可能执行）。
+  - **MCP 对账只覆盖上限**：`@Min`/正则/枚举/UTF-8 字节上限不在判据内；`query` 类不判幽灵参数；`passthrough` 2 个无法属性级对账；嵌套 DTO 不展开。
+  - **`check-timestamp-caliber` 的 ALLOW 理由只校验长度与邻近性**；**`check-shared-lib-declarations` 的复杂 `export *` 不做递归解析**。
+  - **examples** 的 browser/desktop GUI 路径只有语法 + payload 校验，未真跑（缺 selenium/pyautogui/robotjs/puppeteer）。
+
+### Round 22 — 2026-12-04（web 假空态/超时 + 对账扩维 + 桌面第二轮真机 + 103 提交交付计划）
+
+- 输入：R21 的四项 web/守卫残余（tasks 假空态、61s 错误态、MCP 只对上限、e2e `if:` 只判常量）+ 桌面第二轮真机审计 + 用户「103 个本地提交怎么交出去」的问题。
+- 结果（Round 22 收口，4 个提交 f4dd72f1 / 94e63af3 / 25333c86 / b0f940b9）：
+  - **守卫链 143/143 段，exit 0（344.2s）**；admin-web **477 files / 3,682 passed（1 skipped）**；`packages/mcp-server` **14 files / 397 passed**；executor-desktop `test:main` + `test:renderer` 全绿、真机 e2e **28 passed**。admin-api / executor-node / executor-python 本轮零改动，数字沿用 R21。
+  - **task-89 web 假空态（真错，P2）**：`GET /tasks` 的 `200+{}` / `null` / 非 JSON 被 `data?.items ?? []` 静默翻译成「共 0 个任务」；三例在真 Chromium route-mock 下均 `stateError=false`、rows=0、显示「暂无任务」，与 R21 修的项目切换器炸壳是同一族的相反方向。新增单页信封运行时形状校验（items 数组 + total 非负整数），list/executions/allExecutions 全接入；错误态不再渲染空态文案。另一条：任务列表 500 悬挂原为 30s+1s+30s≈61s，改为仅列表请求 10s（保留重试）⇒ 实测 **61,000ms → 21,000ms**；快速 500 仍只 1 发不重试。反证：shape 校验改 no-op ⇒ 7 条畸形用例全红、正例仍绿。
+  - **task-90 对账扩维（守卫能力）**：新增 @Min（28 对）/ 枚举集合（30 对）/ 正则（9 对）三维度；首跑真不一致 1 处——`update_application.status` 的 DTO `@IsEnum(ApplicationStatus)` 只收 active/deploying/failed，而 MCP schema 是 `z.string()`（旧测试还用 "INACTIVE" 钉住了错误行为），已收窄并改测试；另补 6 处 `page @Max(10000)`。`check-admin-web-e2e-wired` 能识别 `github.event_name == 'workflow_dispatch'` / `!= 'push'` 等非 push 执行点并新增 `CI-SKIP-NONPUSH` 豁免，selftest **19→23**；对账 selftest **18/18**。
+  - **task-91 桌面第二轮真机（3 个真缺陷）**：① 关窗进托盘后重开白屏——根因是 `sendSync` 被 IPC sender 闸拒绝时未写 `event.returnValue`，preload 的 theme 首帧同步阻塞；拒绝路径补 `returnValue=null`（不调业务 listener）。② 托盘「查看状态...」旧实现只 focus 不切页签；新增 `openStatusTab`，新窗改用入口 hash 指定初始页签（`App.readInitialTab` 白名单），避开 `switch-tab` 早于 React effect 被丢的问题（preload 无缓存，深链对象不能随新窗投递）。③ <1400px 历史详情抽屉无 dialog 语义、Tab 从末项逃到背景 tab 条；补 `role=dialog`/`aria-modal` + document 捕获层焦点首尾闭环（含 body 回收）。新增 `round22-desktop-findings.spec.js` 2 例 + 五份存量 spec 跟进新工作台 IA，全量 **28 passed**（此前这五份因旧 `.localwb-*` 选择器已真实过期）。
+  - **task-92 交付计划（只文档，未 push）**：`docs/delivery/commit-split-plan.md` 把 `25f54384..36387072` 的 103 个提交（21 个 Round 收口、19 个跨模块提交）切成 **8 个分层 PR（方案 C′）**；给出每 PR 的 SHA/行数/验证命令、逐 PR `git worktree` 验证脚本、风险清单与 push checklist。关键结论：R1 单拆 123/135 必红，PR-1 必须包含 R2 的 5 个提交；8 段逐段相加 +53,014/−5,680，相对基线 469 files/+52,143/−4,809。
+- 本轮未收口（进 Round 23）：
+  - **同型假空态** `items ?? []` / `data?.items` 全仓 **32 处 / 16 文件**（inbox 7、executor-packages/agent/sops/executors/artifacts/applications/users 等），本轮只修 tasks 模块；建议做统一分页解析器。
+  - **10s 任务列表超时**会在极慢后端/超大列表上更早失败（有 1 次重试、21s 封顶），先观察。
+  - **MCP 对账仍不覆盖** UTF-8 字节上限（自定义 `@Validate`/`Buffer.byteLength`）、自定义 validator（`@IsTaskName` 等）、嵌套 DTO 内部属性、`query` 类幽灵参数、`passthrough` 2 个。
+  - **e2e 守卫的 `if:` 是受限静态求值**，不是完整 GitHub Actions 表达式解析器。
+  - **桌面新窗通知深链**：`openHistory` 新窗只设初始页签 history，`historyExecutionId` 未随新窗投递（旧窗正常）；需补 did-finish-load 投递 + 用例。
+  - **交付计划未执行**且范围止于 `36387072`；R22 之后的交付与收口文档提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前追加评估。
+
+### Round 23 — 2026-12-04（第三次复核仍在守卫上找到两条 P1；并发写入被显式串行化）
+
+- 输入：R22 的 web/desktop 未收口项、`items ?? []` 的 32 处同型缺口、MCP 对账剩余维度，以及「第三轮复核」。
+- 结果（Round 23 收口）：
+  - **守卫链 143/143**；admin-web **479 files / 3,701 passed**；`packages/mcp-server` **14 files / 399 passed**；executor-desktop `test:main`/`test:renderer` 0、真机 e2e **30 passed**。admin-api / executor-node / executor-python 本轮零改动，沿用 R21 基线。
+  - **统一分页响应解析器（结构性收口）**：R22 只在 tasks 修了「`200 + {}` 被当空列表」；R23 确认全仓 **32 处 / 16 文件**同型缺口，建 `src/api/pagination.ts` 三个解析器（page / cursor / collection），**32 处逐处归类**（13 处分页读取、14 处加载兜底、2 处本地数组、3 处注释），27 个分页读取点全部兜住。错误信息带模块名 + 字段 + 期望 + 实际类型。
+  - **一处「顺手改掉旧契约」被当场拦下（值得记）**：解析器最初把 `executorPackages.listLatest` 的「`items` 缺失 → `[]`」也改成抛错，而那条旧契约的 describe 标题就叫「**安装向导的固定切片，逐字节不变**」——是**有明确产品理由的降级**（向导按「无可用包」降级而不是阻断安装流程）。已恢复为 `lenientItems: true` 的**显式例外**并在接口注释里写清「不要扩散到分页列表端点」。**统一化不能顺手改掉有理由的旧行为。**
+  - **第三次独立复核（仍是守卫的问题）**：复核人这次给出两条**新的 P1**，都是「一行改动即永久假绿」的形态：① `check-admin-web-e2e-wired` 的 `readConfig` 只认行首 `testMatch:`，**单行 `defineConfig` / `...base` / 不可解析 `testIgnore` 三种形态实测 31/31 全绿（只跑 1 个 spec 也绿）——一次 prettier 折叠即失效**；② `check-mcp-admin-dto-reconcile` 的 `kind:"local"` 豁免 `why` 无最小长度、无数量棘轮、不核对后端路由 ⇒ **`textWithin(4000)→8000` + 一行 JSON 即可关灯**。
+  - **两条 P1 收口**：P1-A 改为**静态结构解析**（不执行配置——实测 `require` 对组合式 config 报 `ERR_MODULE_NOT_FOUND`，且执行 webServer 有副作用），支持单行/多行/`module.exports`/`...base`，动态值或缺失 ⇒ **结构红**，`configCovers(null)` 恒 false；P1-B 加四项判据（`why ≥24` 且含关键词、`MAX_LOCAL_TOOLS=1` + 身份 allowlist、**controller 路由 token 核对**、`PAIR_FLOORS` 冻结）。selftest e2e 25→**26**、MCP 27→**33**。
+  - **MCP 对账扩三面**：UTF-8 字节上限（首跑抓出 `create_application.manifest`/`update_application.manifest` **无上限**）、嵌套 DTO 一级属性、query 幽灵参数（从 controller 方法签名解析 `@Query("x")`，抓出 3 条映射元数据缺口）。不一致数 0 → 8 → 2 → 0。
+  - **桌面端第二轮**：① `sendSync` 被 sender 闸拒绝时未写 `event.returnValue` ⇒ **关窗进托盘后重开白屏**（渲染进程永久阻塞）；② 托盘「查看状态」只 focus 不切页签；③ 窄窗历史抽屉缺 `role=dialog`/`aria-modal` + 焦点首尾闭环（与 admin-web R18 同型，直接对齐其修法）。R23 又补：新窗通知深链丢失（`pendingDeepLink` + `did-finish-load` 补发 + preload 单槽缓冲）、托盘 `test.skip` 传染（拆成「白屏回归任何环境都跑」+「托盘重开才 skip」）。
+  - **并发写入被显式串行化**：两个 platform owner 同时改 `check-mcp-admin-dto-reconcile`/`lib`；lead 裁决「方案 B」——已落盘的一方停手交出 diff，另一方在其之上继续（不丢弃、不覆盖），并要求写前 `cp` 备份 + 记 sha256、发现外部改动即停。**这是本轮唯一一次协作冲突，代价约 20 分钟，但没有产生覆盖事故。**
+- 本轮未收口（进 Round 24）：
+  - **`executor-packages.listLatest` 的 `lenientItems` 是显式例外**——若将来有人把它扩散到分页端点，就是回退。
+  - **自定义 validator 全维度不自动对账**（`@IsTaskName` 等 7 种）；`import_task`/`create_task_from_template` 的嵌套/透传 payload 不做属性级；嵌套 DTO 仅一层。
+  - **`local` 路由核对按工具名实词匹配**（未来新增 local 工具且名字无实词时主要靠身份冻结）。
+  - **静态解析对条件式/运行时计算的 `testMatch` 会结构红**（安全侧，但不支持动态配置）。
+  - **交付计划滞后**：`commit-split-plan.md` 覆盖到 `36387072`，其后的交付/收口提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前纳入。
+  - **桌面**：崩溃恢复重载只保留历史页签、不重放深链对象；e2e 的「点通知」是调用回调而非真实系统通知中心。
+
+## 5. 模块后续队列（滚动维护）
+
+由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
+- executor：node pull 退避/抖动（task-4）、node 内存上限、日志目录 0700、python pull 吞吐复核。
+- admin-api：审批重放参数保真（已修，需回归）、TTL 清扫接线复核、广播执行行身份（已根治，回归）。
+- admin-web：首屏 i18n 分包已做，关注运行时轮询/缓存与新页面缺陷。
+- 平台：CLI/SDK 文档真实性、release-please、CI 版本漂移（本地 Node 26 vs CI 11.19 提醒）。

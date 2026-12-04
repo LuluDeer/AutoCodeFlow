@@ -121,6 +121,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R163：覆盖计数出口。**必须在任何 require/依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
 printCoverageBanner(import.meta.url, "push");
@@ -750,12 +751,26 @@ export function detectIrreversible(src) {
   const range = findMethodRange(src, "down");
   if (!range) return null;
   const body = src.slice(range.bodyStart, range.bodyEnd);
-  // 只洗注释、**保留字符串字面量**：理由就写在字符串里，洗掉引号就取不到理由了。
-  const text = sanitize(body, { keepStrings: true });
+  /**
+   * 「有没有 throw」必须只看**代码**，不能看字符串内容。
+   *
+   * 数据迁移会把整段脚本当 SQL 字面量内联（`1790000000205` 的 down 就是一条
+   * `UPDATE ... SET "config" = '{"glueSource":"…throw new Error(…)…"}'::jsonb`）：
+   * 脚本正文里的 `throw` 是**被恢复的数据**，不是 down() 抛错。旧实现用
+   * `keepStrings: true` 扫 throw，于是这类迁移被判成「抛了不可逆却没写理由」——
+   * 误报，而且修法（删掉字符串里的 throw）等于篡改要恢复的数据。
+   *
+   * 判据因此拆成两半：**定位**用洗掉字符串的那份（throw 关键字必是代码级），
+   * **取理由**用保留字符串的那份（理由本来就写在字符串里）。两份由同一个
+   * `sanitize` 等长替换产出（`out = new Array(src.length)`），索引可直接互用，
+   * 行号也不漂。
+   */
+  const codeText = sanitize(body);
   const throwRe = /\bthrow\b/g;
-  const m = throwRe.exec(text);
+  const m = throwRe.exec(codeText);
   if (!m) return null;
   // 只接受带理由字符串的 throw：`throw new Error("...")` / `throw new XxxError(\`...\`)` / `throw "..."`
+  const text = sanitize(body, { keepStrings: true });
   const after = text.slice(m.index, m.index + 400);
   const str = /(["'`])([\s\S]*?)\1/.exec(after);
   const reason = str ? str[2].replace(/\s+/g, " ").trim() : "";
@@ -1430,6 +1445,60 @@ export class NoReason1770000000008 implements MigrationInterface {
 `,
     },
   },
+  /**
+   * ⑦c（2026-12-03 补，反证 ⑦b 的**假红**形态）：数据迁移把脚本正文内联进 SQL
+   * 字面量，正文里的 `throw new Error('…')` 是**被恢复的数据**，不是 down() 抛错。
+   * 旧判据扫 `keepStrings: true` 的文本 ⇒ 把这类迁移判成「抛了不可逆却没写理由」，
+   * 而「修法」只能是篡改要恢复的数据（删掉字符串里的 throw）——比红更糟。
+   * 本用例钉住：代码级无 throw ⇒ 不判不可逆、走纯数据豁免、必须绿。
+   * 同时（⑲）钉住「代码里真有 throw 仍要判红」，证明修复没有把判据改宽。
+   */
+  {
+    name: "⑦c 【反证·内联脚本】throw 只出现在 SQL 字符串里 → 不算不可逆（纯数据豁免）",
+    status: 0,
+    expect: ["✔ 迁移 up/down 对称性棘轮通过", "纯数据豁免 1 个", "不可逆 0 个"],
+    absent: ["throw-without-reason"],
+    files: {
+      "1770000000019-InlineScriptThrow.ts": `
+import { MigrationInterface, QueryRunner } from "typeorm";
+export class InlineScriptThrow1770000000019 implements MigrationInterface {
+  public async up(q: QueryRunner): Promise<void> {
+    await q.query(String.raw\`
+      UPDATE "task_templates" SET "config" = '{"glueSource":"if (bad) { throw new Error(''拒绝操作受保护目录''); }"}'::jsonb
+      WHERE "key" = 'log_cleanup'
+    \`);
+  }
+  public async down(q: QueryRunner): Promise<void> {
+    await q.query(String.raw\`
+      UPDATE "task_templates" SET "config" = '{"glueSource":"if (bad) { throw new Error(''旧快照''); }"}'::jsonb
+      WHERE "key" = 'log_cleanup'
+    \`);
+  }
+}
+`,
+    },
+  },
+  {
+    name: "⑲ 【反证·判据未放宽】代码级 throw 无理由，即便字符串里也有 throw → 仍红",
+    status: 1,
+    expect: ["throw-without-reason", "1770000000020-CodeThrow.ts"],
+    files: {
+      "1770000000020-CodeThrow.ts": `
+import { MigrationInterface, QueryRunner } from "typeorm";
+export class CodeThrow1770000000020 implements MigrationInterface {
+  public async up(q: QueryRunner): Promise<void> {
+    await q.query(String.raw\`
+      UPDATE "t" SET "c" = '{"s":"throw new Error(''数据里的 throw'')"}'::jsonb
+    \`);
+  }
+  public async down(q: QueryRunner): Promise<void> {
+    await q.query(\`SELECT 1\`);
+    throw new Error();
+  }
+}
+`,
+    },
+  },
   {
     name: "⑧ 基线陈旧（已修但基线没删）→ 红",
     status: 1,
@@ -1824,9 +1893,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-const invokedDirectly =
-  process.argv[1] &&
-  fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const invokedDirectly = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.selftest) selftest();

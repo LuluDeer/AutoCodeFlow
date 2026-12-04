@@ -14,7 +14,7 @@ import { Repository, In, IsNull, LessThan, Not, Or } from "typeorm";
 import { SchedulerService } from "../scheduler/scheduler.service";
 import { ExecutorService } from "../executor/executor.service";
 // R41-A1（R34-A1 遗留②）：关键写动作的审计落库（唯一可事后追溯的操作记录）。
-import { AuditService } from "../audit/audit.service";
+import { AuditLogPayload, AuditService } from "../audit/audit.service";
 import {
   evaluateAssignmentTimeouts,
   evaluateStuckClarifications,
@@ -95,8 +95,59 @@ const POLL_ITEMS_MAX = 20;
  * N 个 poll 周期才能全部下发（执行器 poll 间隔秒级，指派积压被拉长）；3 仍
  * 保持"小步多轮"的并发形态（Host 逐单领取执行，不会一次灌入过多并行任务），
  * 与澄清回复共享 POLL_ITEMS_MAX=20 的响应总闸。
+ *
+ * IMPL-SOP-ADMIN：此值是服务端唯一事实源，经 poll 响应的
+ * `maxAssignmentsPerPoll` 下发给桌面执行器；桌面端缺省行为仍是 3，不再复制常量。
  */
-const POLL_ASSIGNMENTS_MAX = 3;
+export const POLL_ASSIGNMENTS_MAX = 3;
+
+/** poll 请求随首次领取上报的审计快照（与服务层 CAS 同事务落库）。 */
+export interface SopPullClaimContext {
+  /** capabilities + capabilityReport 的原样快照；字段缺失时为 null。 */
+  capabilitySnapshotJson?: Record<string, unknown> | null;
+  /** effectiveProfile 截断到 32 字（列宽）；字段缺失时为 null。 */
+  permissionProfileAtPull?: string | null;
+}
+
+const CANDIDATE_PACKAGE_DEPLOYMENT_STATUS = "pending_deploy";
+const CANDIDATE_PACKAGE_DEPLOYMENT_NOTE = "候选包待部署/复核中，未自动部署";
+
+function pickCandidatePackageRef(
+  result: Record<string, unknown>,
+): unknown | undefined {
+  const direct =
+    result.packageRef ?? result.candidatePackageRef ?? result.packageId;
+  if (direct !== undefined && direct !== null && direct !== "") return direct;
+  const nested = result.candidatePackage;
+  if (nested && typeof nested === "object") {
+    const inner = nested as Record<string, unknown>;
+    const ref = inner.packageRef ?? inner.packageId ?? inner.id;
+    if (ref !== undefined && ref !== null && ref !== "") return ref;
+  }
+  return undefined;
+}
+
+/**
+ * 候选包交付回报的诚实化：产出包 ≠ 自动部署。
+ *
+ * 只给 completed 且带包引用的结果补 `packageRef` + `deploymentStatus`
+ * 与说明；审批/部署链路本身完全不动（DEP-04 仍由 deploy_application 审批）。
+ */
+function normalizeCandidatePackageResult(
+  result: Record<string, unknown> | null,
+  status: "completed" | "failed",
+): Record<string, unknown> | null {
+  if (status !== "completed" || !result) return result;
+  const ref = pickCandidatePackageRef(result);
+  if (ref === undefined) return result;
+  return {
+    ...result,
+    packageRef: typeof ref === "string" ? ref.slice(0, 255) : ref,
+    deploymentStatus: CANDIDATE_PACKAGE_DEPLOYMENT_STATUS,
+    autoDeployed: false,
+    deploymentNote: CANDIDATE_PACKAGE_DEPLOYMENT_NOTE,
+  };
+}
 
 /**
  * mediaRefs 只接受平台内路径——外网 URL 一律拒绝（11 §5.2 SSRF 转嫁）。
@@ -143,6 +194,22 @@ export interface DraftSopInput {
   audit?: SopAuditContext;
 }
 
+/**
+ * 切片 D1：交付复核终态旁路端口（`agent-session.service.ts` 的
+ * `finish()` 收敛点按 `triggerSource` 前缀 `verify:` 调用）。
+ *
+ * 依赖方向：agent 模块**不应**依赖 sop 模块的具体类型（既有单向依赖纪律：
+ * AgentModule 依赖业务模块，但本端口的消费方向是 agent → sop 的一个窄口）。
+ * 仿 `AgentApprovalWakeupService.probe` 的反向注册先例——SopModule 装配期
+ * （SopService.onModuleInit）把窄端口注册进 AgentSessionService，运行期
+ * agent 只见 `(assignmentId, verdict) => Promise<void>`，无编译期环。
+ * 注册缺席（存量单测直接 new 装配）⇒ finish 旁路整体跳过，业务语义不变。
+ */
+export type VerificationSettlePort = (
+  assignmentId: string,
+  verdict: "passed" | "failed" | "unclear",
+) => Promise<void>;
+
 export interface PublishSopInput {
   sopId: string;
   bump?: "patch" | "minor" | "major";
@@ -150,6 +217,24 @@ export interface PublishSopInput {
   publishedBy: string;
   /** R41-A1：审计上下文。 */
   audit?: SopAuditContext;
+}
+
+/** 指派分页的非终态集合（与归档/取消判据同源）。 */
+const SOP_ASSIGNMENT_OPEN_STATUSES = [
+  "assigned",
+  "in_progress",
+  "blocked",
+  "stalled",
+] as const;
+
+function clampAssignmentLimit(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 100;
+  return Math.min(200, Math.max(1, Math.trunc(raw)));
+}
+
+function clampAssignmentOffset(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  return Math.min(1_000_000, Math.max(0, Math.trunc(raw)));
 }
 
 @Injectable()
@@ -182,6 +267,18 @@ export class SopService {
     @Inject(AuditService)
     private readonly auditService?: AuditService,
   ) {}
+
+  /**
+   * 切片 D1：把复核终态回写端口反向注册进 AgentSessionService（装配期，
+   * `attachVerificationSettle` 先例同 `attachApprovalWakeupProbe` 的端口反向
+   * 注册——session 服务不注入 SopService，DI 无环；注册缺席即 finish 旁路
+   * 整体跳过，与「@Optional 审计」同款降级语义）。
+   */
+  onModuleInit(): void {
+    this.agentSessions.attachVerificationSettle((assignmentId, verdict) =>
+      this.settleVerification(assignmentId, verdict),
+    );
+  }
 
   // ── 起草与发布（P5）────────────────────────────────────────────
 
@@ -664,6 +761,8 @@ export class SopService {
   async pollPending(input: {
     executorId: string;
     resendAssignments?: boolean | string[];
+    /** 首次领取的审计快照——poll 请求上报，随领取 CAS 一条 UPDATE 落库。 */
+    claimContext?: SopPullClaimContext;
   }): Promise<unknown[]> {
     const items: unknown[] = [];
     const capabilities = await this.executors.getAgentCapabilities(
@@ -710,13 +809,26 @@ export class SopService {
         const payload = await this.assignmentPayload(a, capabilities);
         if (payload) {
           if (firstPull) {
+            // IMPL-SOP-ADMIN：领取事实与当时的能力/权限事实必须原子落库。
+            // 这四条列写进同一条条件 UPDATE（WHERE pulledAt IS NULL 的 CAS），
+            // 并发 poll 只有一个胜者能同时拿到 pulledAt + 快照；不存在
+            // 「先领取成功、审计快照后补写失败」的半成品事实。
+            const claimPatch: Partial<SopAssignment> = {
+              pulledAt: new Date(),
+              // 领取即进入执行态——执行器没带 targetAgentSessionId 也照常流转
+              status: a.status === "assigned" ? "in_progress" : a.status,
+            };
+            if (input.claimContext?.capabilitySnapshotJson !== undefined) {
+              claimPatch.capabilitySnapshotJson =
+                input.claimContext.capabilitySnapshotJson;
+            }
+            if (input.claimContext?.permissionProfileAtPull !== undefined) {
+              claimPatch.permissionProfileAtPull =
+                input.claimContext.permissionProfileAtPull;
+            }
             const claim = await this.assignments.update(
               { id: a.id, pulledAt: IsNull(), status: In(activeStatuses) },
-              {
-                pulledAt: new Date(),
-                // 领取即进入执行态——执行器没带 targetAgentSessionId 也照常流转
-                status: a.status === "assigned" ? "in_progress" : a.status,
-              },
+              claimPatch,
             );
             // 两个 poll 可并发读取同一份待领快照；只有 CAS 胜者能投递。
             if (claim.affected !== 1) continue;
@@ -1436,8 +1548,15 @@ export class SopService {
     if (["completed", "cancelled"].includes(a.status)) {
       return { accepted: false };
     }
-    if (input.result)
-      this.checkJsonSize(input.result, RESULT_MAX_BYTES, "result");
+    // IMPL-SOP-ADMIN：候选包回报只表示「包已进系统」，completed 不等于已部署。
+    // 落库前把 packageRef 与 pending_deploy/复核中语义写进 resultJson，详情读面
+    // 与后续验收会话看到的是同一份诚实事实；部署审批链完全不碰。
+    const resultToStore = normalizeCandidatePackageResult(
+      input.result ?? a.resultJson,
+      input.status,
+    );
+    if (resultToStore)
+      this.checkJsonSize(resultToStore, RESULT_MAX_BYTES, "result");
 
     // R33-A2（总控收尾）：上面的 a.attempt / a.status 都是**读取时刻的快照**，与这次
     // 落库之间可能已有并发的 complete 落库（执行器重试、双回调）。无条件
@@ -1454,7 +1573,7 @@ export class SopService {
       },
       {
         status: input.status,
-        resultJson: input.result ?? a.resultJson,
+        resultJson: resultToStore,
         attempt,
       },
     );
@@ -1551,6 +1670,8 @@ export class SopService {
       ttls,
     );
 
+    // task-33：循环内只聚合，循环后一次 logBatch（W=300：300 条 INSERT → 1 条）。
+    const timeoutAudits: AuditLogPayload[] = [];
     for (const a of unclaimed) {
       // R33-A2 前置状态条件：扫描读到的 assigned 是**快照**——它与落库之间，
       // 执行器可能已回报完成（或并发 poll 已领取）。无条件的 update({id})
@@ -1574,7 +1695,7 @@ export class SopService {
       // + 5 分钟一次会刷量」。刷量问题只存在于「每次扫描都记」；这里只记**真正发生了状态迁移**
       // 的那几次（affected===1 之后），量级由业务事件决定而不是由 cron 频率决定 ⇒ 无需去重。
       // 操作人记 null，主体用 detail.actor（与执行器面的 actor 同一约定）。
-      await this.safeAudit({
+      timeoutAudits.push({
         userId: null,
         ip: null,
         action: "sop.timeout.unclaimed",
@@ -1606,7 +1727,7 @@ export class SopService {
       );
       if (markedStalled.affected !== 1) continue;
       this.logger.warn(`SOP assignment progress stalled: id=${a.id}`);
-      await this.safeAudit({
+      timeoutAudits.push({
         userId: null,
         ip: null,
         action: "sop.timeout.stalled",
@@ -1623,6 +1744,9 @@ export class SopService {
       });
       this.notifyTimeout(a, "进度心跳停滞（卡死嫌疑）").catch(() => undefined);
     }
+
+    // 两类超时合并成一次批量写入（各自失败互不牵连：logBatch 逐条回退）。
+    await this.safeAudit(timeoutAudits);
 
     await this.sweepStuckClarifications();
   }
@@ -1704,6 +1828,7 @@ export class SopService {
     const assignmentById = new Map(
       stuckAssignments.map((row) => [row.id, row]),
     );
+    const stuckAudits: AuditLogPayload[] = [];
     for (const s of stuck) {
       const row = pending.find((c) => c.id === s.clarificationId);
       if (!row) continue;
@@ -1720,7 +1845,7 @@ export class SopService {
       );
       if (escalated.affected !== 1) continue;
       // R56：兜底升级同样只记**真的发生了**的那一次（affected!==1 已在上面 continue）。
-      await this.safeAudit({
+      stuckAudits.push({
         userId: null,
         ip: null,
         action: "sop.clarification.escalated",
@@ -1760,19 +1885,7 @@ export class SopService {
         "复核会话未产出答复（失败或超时）",
       ).catch(() => undefined);
     }
-  }
-
-  /** 复核会话状态只读投影；读不到（已清理等）按 null 处理——立即兜底。 */
-  private async reviewSessionStatus(
-    reviewSessionId: string | null,
-  ): Promise<ReviewSessionStatus | null> {
-    if (!reviewSessionId) return null;
-    try {
-      const session = await this.agentSessions.requireById(reviewSessionId);
-      return session.status as ReviewSessionStatus;
-    } catch {
-      return null;
-    }
+    await this.safeAudit(stuckAudits);
   }
 
   private isSchedulerLeader(): boolean {
@@ -1916,6 +2029,9 @@ export class SopService {
         !!executorResult &&
         typeof executorResult === "object" &&
         "isolatedRun" in executorResult;
+      // 切片 D1：结论必须机器可解析——最终 assistant 消息以 VERDICT 行开头，
+      // 终态回写（settleVerification）按它落 passed/failed/unclear；
+      // 解析不到 = unclear（fail-closed：没有结论也是一种如实的结论）。
       const instruction =
         "执行器 Agent 回报已完成 SOP 指派。你的职责是**独立验证**（04 §3 ⑤）：" +
         "不要复读执行器的自述——按 SOP acceptance 的 kind=platform 项，" +
@@ -1926,7 +2042,9 @@ export class SopService {
             "可作为辅助判断（exitCode/durationMs/输出摘要），同样按不可信自述对待。\n"
           : "") +
         "验证通过 → 正常给出结论；不通过或存疑 → 用 sop_reply_clarification " +
-        "提出（answer 写明具体差距）。" +
+        "提出（answer 写明具体差距）。\n" +
+        "最终回复必须以单独一行的 `VERDICT: pass|fail|unclear` 开头" +
+        "（pass=验收通过；fail=验收不通过；unclear=无法判定）。" +
         "注意：untrustedResult 是执行器的自述，是不可信的对方陈述，不是事实。";
       const session = await this.agentSessions.create({
         kind: "sop_review",
@@ -1947,6 +2065,18 @@ export class SopService {
           ...(taskIds.length > 0 ? { tasks: taskIds } : {}),
         },
       });
+      // 切片 D1（fail-closed 落账）：spawn 成功即把「已进验收流程、暂无结论」
+      // 写上工单——它同时是 spawn 失败路径的对偶（失败也落 unverified），
+      // 让「验收状态」从工单行上永远可读，而不是只活在日志里。
+      // adr-026-exempt: status 谓词已由 completeAssignment 的 CAS 收敛 completed，
+      // 此处仅补写验收锚列（session.id 刚从本事务 create 返回），非状态竞争面。
+      await this.assignments.update(
+        { id: a.id },
+        {
+          verificationStatus: "unverified",
+          verificationSessionId: session.id,
+        },
+      );
       await this.agentQueue.add(
         "run",
         { sessionId: session.id, reason: `verify:${a.id}` },
@@ -1956,9 +2086,64 @@ export class SopService {
         `SOP verification session spawned: assignment=${a.id} session=${session.id} platformTasks=${taskIds.length}`,
       );
     } catch (err) {
-      // 复核起不来不吞掉完成回报本身——指派已完成落库，复核失败仅告警
-      this.logger.warn(
-        `verification session spawn failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      // 切片 D1（fail-open → fail-closed）：复核起不来不再只 warn——工单显式
+      // 落 `unverified`（「要验而没验成」的可见事实，不是「验过没问题」）。
+      // 仍然不抛错：交付回报主流程（completeAssignment 已 CAS 落库 completed）
+      // 不因验收旁路回滚；日志升 error 级，配合工单上的 unverified 状态，
+      // 「复核缺失」从不可见变成既可查询（读面/Tag）又可告警（日志）。
+      // adr-026-exempt: 主流程 CAS 已收敛 completed，此处是 spawn 失败旁路的
+      // 补写（fail-closed 可见面），语义同上——非状态竞争面。
+      try {
+        await this.assignments.update(
+          { id: a.id },
+          { verificationStatus: "unverified" },
+        );
+      } catch (persistErr) {
+        this.logger.error(
+          `verification fail-closed persist failed: assignment=${a.id} — ${
+            persistErr instanceof Error
+              ? persistErr.message
+              : String(persistErr)
+          }`,
+        );
+      }
+      this.logger.error(
+        `verification session spawn failed (fail-closed: assignment marked unverified): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * 切片 D1：复核会话终态 → 验收结论落账（agent runtime 经反向注册端口调用，
+   * 见 `attachVerificationSettle` / `onModuleInit`）。
+   *
+   * 语义：
+   *  · 幂等：`verification_checked_at IS NULL` 进 WHERE——已落过结论的工单
+   *    不被重复 resume / 迟到的 finish 二次覆写（首写为准）；
+   *  · 让位：0 行命中（工单不存在 / 已有结论）只 debug，不抛错——旁路
+   *    纪律同 `tryAppendEvent`：记账失败不改变会话终态结论；
+   *  · 条件写限 `status = completed`：工单已被取消等终态推进时不复活验收。
+   */
+  async settleVerification(
+    assignmentId: string,
+    verdict: "passed" | "failed" | "unclear",
+  ): Promise<void> {
+    const applied = await this.assignments.update(
+      {
+        id: assignmentId,
+        status: "completed",
+        verificationCheckedAt: IsNull(),
+      },
+      {
+        verificationStatus: verdict,
+        verificationCheckedAt: new Date(),
+      },
+    );
+    if ((applied.affected ?? 0) !== 1) {
+      this.logger.debug(
+        `settleVerification(${assignmentId}, ${verdict}) skipped — assignment missing, cancelled, or already settled`,
       );
     }
   }
@@ -2025,12 +2210,50 @@ export class SopService {
   }
 
   async listAssignments(sopId: string): Promise<SopAssignment[]> {
+    return (await this.listAssignmentsPage(sopId)).items;
+  }
+
+  /**
+   * 指派分页读面：旧 `listAssignments()` 固定 take:100 且没有 total/hasMore，
+   * 第 101+ 条（createdAt DESC 的老单）对 MCP/前端静默不可见。此方法加性提供
+   * 页码事实；默认值与旧行为一致（limit=100 / offset=0），调用方不必改。
+   * `hasMore` 用 limit+1 探针判断，不引入额外 COUNT 往返。
+   */
+  async listAssignmentsPage(
+    sopId: string,
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<{
+    items: SopAssignment[];
+    hasMore: boolean;
+    total: number;
+    pendingTotal: number;
+    limit: number;
+    offset: number;
+  }> {
     await this.requireSop(sopId);
-    return this.assignments.find({
-      where: { sopId },
-      order: { createdAt: "DESC" },
-      take: 100,
-    });
+    const limit = clampAssignmentLimit(options.limit);
+    const offset = clampAssignmentOffset(options.offset);
+    const [rows, total, pendingTotal] = await Promise.all([
+      this.assignments.find({
+        where: { sopId },
+        order: { createdAt: "DESC" },
+        skip: offset,
+        take: limit + 1,
+      }),
+      this.assignments.count({ where: { sopId } }),
+      this.assignments.count({
+        where: { sopId, status: In([...SOP_ASSIGNMENT_OPEN_STATUSES]) },
+      }),
+    ]);
+    const hasMore = rows.length > limit;
+    return {
+      items: hasMore ? rows.slice(0, limit) : rows,
+      hasMore,
+      total,
+      pendingTotal,
+      limit,
+      offset,
+    };
   }
 
   /**
@@ -2236,21 +2459,24 @@ export class SopService {
    * 整体旁路——业务语义不变，不抛错也不刷日志。
    */
   private async safeAudit(
-    payload: Parameters<AuditService["log"]>[0],
+    payload: AuditLogPayload | AuditLogPayload[],
   ): Promise<void> {
     if (!this.auditService) return;
+    // task-33：数组形态走一次 logBatch（W=300：300 条 INSERT → 1 条）；失败语义
+    // （不 reject / 逐条回退 / failures 带下标）见 AuditService.logBatch 头注。
+    const batch = Array.isArray(payload);
+    if (batch && payload.length === 0) return;
     try {
-      await this.auditService.log(payload);
+      if (!batch) return await this.auditService.log(payload);
+      const r = await this.auditService.logBatch(payload);
+      if (r.failures.length)
+        this.logger.error(
+          `sop audit batch partial: n=${payload.length} ok=${r.written} fail=${r.failures.length}`,
+        );
     } catch (err) {
+      const p = (batch ? payload[0] : payload) ?? ({} as AuditLogPayload);
       this.logger.error(
-        "sop audit write failed: action=" +
-          payload.action +
-          " resource=" +
-          (payload.resource ?? "-") +
-          " resourceId=" +
-          (payload.resourceId ?? "-") +
-          " err=" +
-          (err instanceof Error ? err.message : String(err)),
+        `sop audit write failed: action=${batch ? `batch(n=${(payload as AuditLogPayload[]).length})` : p.action} resource=${p.resource ?? "-"} resourceId=${p.resourceId ?? "-"} err=${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

@@ -40,8 +40,8 @@
  *   --selftest：在临时 fixture 树里跑真脚本（需要仓库根布局：packages/ + apps/）。
  *   --root    ：只给 selftest 用：把 fixture 树当仓库根（默认 process.cwd()）。
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
@@ -73,12 +73,48 @@ export const MIN_ALL_REASONS = 10;
 export const MIN_REPORTABLE_REASONS = 5;
 
 const uniqSorted = (list) => [...new Set(list)].sort();
-const readText = (abs) => {
+/**
+ * F1（2026-12-01）i18n 按路由分包后，`locales/{zh,en}.ts` 只剩 barrel 合并，
+ * 词条正文搬进 `locales/groups/*.<lang>.ts`（以及 `generated/error-codes.<lang>.ts`）。
+ * 本守卫判的是「词典里有没有这个键/这条文案」，所以读取面必须跟着键走：
+ * 把基文件 + 同语言全部 unit 文件 + 生成物拼成一份文本再交给原有正则。
+ * 目录缺失（历史/裁剪分支）⇒ 只返回基文件，不把「没有目录」当失败。
+ */
+const readLocaleText = (abs, lang) => {
+  const base = readTextPlain(abs);
+  if (base === null) return null;
+  const localesDir = dirname(abs);
+  const parts = [base];
+  const pushDir = (dir, suffix) => {
+    let entries;
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of entries.sort()) {
+      if (!name.endsWith(suffix)) continue;
+      const text = readTextPlain(join(dir, name));
+      if (text !== null) parts.push(text);
+    }
+  };
+  pushDir(join(localesDir, "groups"), `.${lang}.ts`);
+  pushDir(join(localesDir, "generated"), `.${lang}.ts`);
+  return parts.join("\n");
+};
+
+const readTextPlain = (abs) => {
   try {
     return readFileSync(abs, "utf8");
   } catch {
     return null;
   }
+};
+
+const readText = (abs) => {
+  if (abs.endsWith("/locales/zh.ts")) return readLocaleText(abs, "zh");
+  if (abs.endsWith("/locales/en.ts")) return readLocaleText(abs, "en");
+  return readTextPlain(abs);
 };
 
 /** TS/JS 注释剥掉（`//` 与 `/* … *​/`）。方向是「少剥」：误剥只会误红，不会误绿。 */

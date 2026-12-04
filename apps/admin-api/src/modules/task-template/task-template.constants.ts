@@ -286,6 +286,16 @@ function asAgeDays(value, fallback) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+// 路径归一：macOS 的 /var/... 与 /private/var/... 是同一目录，只比词法路径会把
+// 「同一目录」判成「目录外」。凡是做前缀/相等判定前，两侧都过一遍 realpath。
+function realpathOr(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch (err) {
+    return target;
+  }
+}
+
 const params = readParams();
 function paramValue(name) {
   if (Object.prototype.hasOwnProperty.call(params, name)) return params[name];
@@ -295,6 +305,40 @@ function paramValue(name) {
 }
 
 const demoRoot = path.resolve(os.tmpdir(), 'acf-demo-logs');
+
+// 演示目录自身的完整性校验。**这是删除判定的根**：下面的删除分支用
+// realpath(demoRoot) 做前缀根，若 demoRoot 本身是指向别处的符号链接，realpath 会
+// 直接变成软链目标 ⇒ isInside 恒真 ⇒ 演示目录之外的文件被当成「演示文件」删掉
+// （而且 seedDemoFiles 会先往目标目录写两个 demo 文件）。
+// 双判据（缺一不可）：
+//   ① 存在时 lstat 必须不是软链——直接拒绝，报错信息最直白；
+//   ② realpath(demoRoot) 必须等于 join(realpath(tmpdir), 'acf-demo-logs')——
+//      这条连「tmpdir 自身是软链」的形态一起覆盖；同时它正是 macOS 上
+//      /var → /private/var 的放行依据（两侧都 realpath 后自然相等）。
+// 不存在则放行：随后由 mkdirSync 以**真目录**建立。
+// 这里选择**抛错**而不是 delete skipped：seedDemoFiles 的写面不受 dryRun 约束，
+// 只跳过删除仍然会污染目标目录，必须整体拒绝。
+function assertDemoRootIsReal() {
+  let stat;
+  try {
+    stat = fs.lstatSync(demoRoot);
+  } catch (err) {
+    return; // 尚不存在：后面 mkdirSync 建出来的是真目录。
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error('拒绝使用被符号链接的演示目录：' + demoRoot + ' -> ' + realpathOr(demoRoot));
+  }
+  if (!stat.isDirectory()) {
+    throw new Error('演示目录路径被非目录占用：' + demoRoot);
+  }
+  const expected = path.join(realpathOr(os.tmpdir()), 'acf-demo-logs');
+  const actual = realpathOr(demoRoot);
+  if (actual !== expected) {
+    throw new Error('演示目录解析后不是 tmpdir 下的 acf-demo-logs：' + demoRoot + ' -> ' + actual + '（期望 ' + expected + '）');
+  }
+}
+assertDemoRootIsReal();
+
 const dirParam = paramValue('dir');
 const dirValue = typeof dirParam === 'string' ? dirParam.trim() : '';
 const targetDir = path.resolve(dirValue || demoRoot);
@@ -304,12 +348,34 @@ const dryRunParam = paramValue('dryRun');
 const deleteEnabled = dryRunParam === false || dryRunParam === 'false';
 
 // 高危根目录直接拒绝：宁可任务失败，也不在 /、home、cwd 上做任何扫描/删除。
+// 两侧都按 realpath 归一后再比：Node 的 process.cwd() 在 macOS 上已是 /private/var/...，
+// 而 params.dir 常写成 /var/...（os.tmpdir 形态），只比词法路径会让等价真实路径绕过闸门。
 const protectedDirs = [
   path.parse(targetDir).root,
   path.resolve(os.homedir()),
   path.resolve(process.cwd()),
 ];
-if (protectedDirs.indexOf(targetDir) !== -1) {
+const protectedResolved = [];
+function addProtectedDir(dir) {
+  if (protectedResolved.indexOf(dir) !== -1) return;
+  protectedResolved.push(dir);
+  const resolved = realpathOr(dir);
+  if (protectedResolved.indexOf(resolved) === -1) protectedResolved.push(resolved);
+}
+for (let i = 0; i < protectedDirs.length; i += 1) {
+  addProtectedDir(protectedDirs[i]);
+}
+const targetCandidates = [targetDir];
+const resolvedTargetDir = realpathOr(targetDir);
+if (targetCandidates.indexOf(resolvedTargetDir) === -1) {
+  targetCandidates.push(resolvedTargetDir);
+}
+
+let hitsProtected = false;
+for (let i = 0; i < targetCandidates.length; i += 1) {
+  if (protectedResolved.indexOf(targetCandidates[i]) !== -1) hitsProtected = true;
+}
+if (hitsProtected) {
   throw new Error('拒绝操作受保护目录：' + targetDir);
 }
 
@@ -386,8 +452,17 @@ if (!deleteEnabled) {
   let deleted = 0;
   for (const item of expired) {
     const abs = path.resolve(targetDir, item.name);
-    // 双保险：目标必须在（realpath 后的）演示目录内，且是 targetDir 的直接子文件。
-    if (!isInside(deleteRoot, abs) || path.dirname(abs) !== targetDir) {
+    // 双保险：必须是 targetDir 的直接子文件；且 realpath 之后仍位于（realpath 后的）
+    // 演示目录内。macOS 上 /var/... 与 /private/var/... 是同一目录，拿词法 abs 去比
+    // realpath 根会恒不成立（永远 refused），所以这里用 realpath(abs) 做前缀判定。
+    let realAbs;
+    try {
+      realAbs = fs.realpathSync(abs);
+    } catch (err) {
+      // 列目录后到删除前被移走/替换：跳过，绝不对未知路径动手。
+      continue;
+    }
+    if (path.dirname(abs) !== targetDir || !isInside(deleteRoot, realAbs)) {
       console.log('[log_cleanup] refused to delete outside ' + demoRoot + ': ' + abs);
       continue;
     }

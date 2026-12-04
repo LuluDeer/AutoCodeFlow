@@ -16,6 +16,10 @@ npm install @autocodeflow/sdk
 包为 scoped 公开包（`publishConfig.access = "public"`），产物为 tsup 构建的
 CJS + ESM + d.ts（`dist/`）。当前版本 **2.3.0**（与 py SDK lockstep）。<!-- x-release-please-version -->
 
+> **Glue 脚本口径**：Glue 脚本走系统运行时、**不安装** `requirements`；需要 SDK
+> 时必须在脚本里显式引入 `@autocodeflow/sdk`。下面每段用到 `ctx.*` 的示例都在
+> 围栏内写全了引入（占位变量按上下文替换），避免复制后 `ctx is not defined`。
+
 ## TaskContext
 
 ```ts
@@ -74,6 +78,10 @@ const tasks = await http.get('/api/tasks');   // 返回已解包的 body（envel
 ## 回调便捷方法（ECO-01 起）
 
 ```ts
+import { TaskContext } from '@autocodeflow/sdk';
+
+const ctx = TaskContext.fromEnv();
+
 // 成功上报：executionId 固定本执行、executorAddress 自动补齐
 await ctx.reportSuccess({ summary: 'done', durationMs: 1234 });
 
@@ -95,6 +103,10 @@ try {
 需要批量/自定义字段时手拼 payload：
 
 ```ts
+import { TaskContext } from '@autocodeflow/sdk';
+
+const ctx = TaskContext.fromEnv();
+
 await ctx.http.post('/api/executions/callback', [
   { executionId: ctx.executionId, status: 'success', durationMs: 800 },
 ]);
@@ -108,6 +120,10 @@ per-execution token 只对该端点有效，越权或过期一律 401（fail-clo
 ## TaskLogger
 
 ```ts
+import { TaskContext } from '@autocodeflow/sdk';
+
+const ctx = TaskContext.fromEnv();
+
 ctx.logger.info('task started', { executionId: ctx.executionId });
 ctx.logger.warn('retrying', { attempt: 2 });
 ctx.logger.error('unexpected', { err: String(e) });
@@ -123,6 +139,10 @@ ctx.logger.error('unexpected', { err: String(e) });
 ## 结果构造器
 
 ```ts
+import { TaskContext } from '@autocodeflow/sdk';
+
+const ctx = TaskContext.fromEnv();
+
 return ctx.success('all done', { rows: 42 });   // TaskResult{ success: true, message, output, logs }
 return ctx.failure('boom', { partial: state }); // TaskResult{ success: false, ... }
 ```

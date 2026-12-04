@@ -1,0 +1,344 @@
+/**
+ * Console V5 —— 左栏「会话」。
+ *
+ * 结构：卡头（标题 + 数量 + 刷新/快速开始/筛选）→ 常驻搜索框 → 滚动分组
+ * （进行中 / 最近，行 = 状态点 + 标题 + 类型/状态 + 相对时间 + 待审批徽标）
+ * → 底部唯一新建入口；列表为空时由空态提供唯一的新建按钮。
+ *
+ * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
+ * 时自动翻页的既有语义逐字保留。既有 data-testid 全部保留。
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Input, Select, Tooltip } from 'antd';
+import {
+  BulbOutlined,
+  CompassOutlined,
+  FileTextOutlined,
+  InboxOutlined,
+  MessageOutlined,
+  MoreOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
+import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
+import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
+// 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
+// C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
+// 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
+// statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
+import { sessionStatusLabel } from './statusLabel';
+
+interface Starter {
+  key: string;
+  labelKey: string;
+  promptKey: string;
+  kind: 'chat' | 'sop_authoring' | 'plan';
+  cadence: ComposerCadence;
+}
+
+// Keys are literal strings so the i18n orphan detector sees them as used.
+const STARTERS: Starter[] = [
+  { key: 'summarize', labelKey: 'workbench.starter.summarize.label', promptKey: 'workbench.starter.summarize.prompt', kind: 'chat', cadence: 'once' },
+  { key: 'sop', labelKey: 'workbench.starter.sop.label', promptKey: 'workbench.starter.sop.prompt', kind: 'sop_authoring', cadence: 'once' },
+  { key: 'plan', labelKey: 'workbench.starter.plan.label', promptKey: 'workbench.starter.plan.prompt', kind: 'plan', cadence: 'once' },
+];
+
+const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number];
+const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan'] as const;
+type KindFilter = (typeof KIND_FILTERS)[number];
+
+function kindLabel(t: (k: string) => string, kind: string): string {
+  switch (kind) {
+    case 'chat': return t('workbench.kind.chat');
+    case 'sop_authoring': return t('workbench.kind.sop');
+    case 'plan': return t('workbench.kind.plan');
+    default: return kind;
+  }
+}
+
+export interface WorkbenchSessionRailProps {
+  sessions: WorkbenchSessionListItem[];
+  state: string;
+  error: string | null;
+  activeId: string | null;
+  onNew: () => void;
+  onStarter: (starter: { prompt: string; kind: Starter['kind']; cadence: ComposerCadence }) => void;
+  onRestore: (id: string) => void;
+  onReload: () => void;
+  total?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+}
+
+export default function WorkbenchSessionRail({
+  sessions, state, error, activeId, onNew, onStarter, onRestore, onReload,
+  total = 0, hasMore = false, loadingMore = false, onLoadMore,
+}: WorkbenchSessionRailProps) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [kind, setKind] = useState<KindFilter>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [startersOpen, setStartersOpen] = useState(false);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return sessions.filter((item) => {
+      if (status !== 'all' && item.status !== status) return false;
+      if (kind !== 'all' && (item.kind ?? '') !== kind) return false;
+      if (!needle) return true;
+      return (
+        sessionFallbackTitle(item).toLowerCase().includes(needle)
+        || item.sessionId.toLowerCase().includes(needle)
+      );
+    });
+  }, [sessions, query, status, kind]);
+
+  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  useEffect(() => {
+    if (!filterActive || !hasMore || loadingMore) return;
+    onLoadMore?.();
+  }, [filterActive, hasMore, loadingMore, onLoadMore]);
+
+  const isActiveStatus = (value: string) =>
+    value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
+  const activeItems = filtered.filter((item) => isActiveStatus(item.status));
+  const recentItems = filtered.filter((item) => !isActiveStatus(item.status));
+  const isEmpty = !error && filtered.length === 0;
+  const count = total > 0 ? total : sessions.length;
+
+  const clearFilters = () => { setQuery(''); setStatus('all'); setKind('all'); };
+
+  const sessionRow = (item: WorkbenchSessionListItem) => {
+    const tone = statusTone(item.status);
+    const active = item.sessionId === activeId;
+    const awaiting = item.status === 'waiting_approval';
+    const fullTitle = sessionFallbackTitle(item);
+    return (
+      <button
+        key={item.sessionId}
+        type="button"
+        data-testid="workbench-rail-session"
+        aria-current={active ? 'true' : undefined}
+        onClick={() => onRestore(item.sessionId)}
+        className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
+        title={fullTitle}
+      >
+        <span className="cxwb-session-main">
+          <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
+          <span className="cxwb-session-sub">
+            <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
+              <span className={`cxwb-dot cxwb-dot--${tone}`} aria-hidden="true" />
+              {kindLabel(t, item.kind ?? 'chat')}
+            </span>
+            {awaiting ? null : (
+              <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>
+            )}
+            <span className="cxwb-session-time" title={formatDateTime(item.createdAt)}>
+              {formatRelativeTime(item.createdAt, t)}
+            </span>
+          </span>
+        </span>
+        {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
+      </button>
+    );
+  };
+
+  const group = (label: string, items: WorkbenchSessionListItem[]) => items.length > 0 ? (
+    <div className="cxwb-session-group">
+      <div className="cxwb-group-label">
+        <span>{label}</span>
+        <span className="cxwb-rail-count">{items.length}</span>
+      </div>
+      {items.map(sessionRow)}
+    </div>
+  ) : null;
+
+  return (
+    <div className="cxwb-rail-body wb-ux-rail" data-testid="workbench-rail">
+      <div className="cxwb-rail-head">
+        <div className="cxwb-rail-title-row">
+          <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
+          <div className="cxwb-rail-tools">
+            <span className="cxwb-rail-count">{count}</span>
+            <Button
+              type="text"
+              icon={<ReloadOutlined aria-hidden />}
+              aria-label={t('workbench.session.reload')}
+              onClick={onReload}
+            />
+            <Tooltip title={t('workbench.v2.quickStartCollapsed')} placement="bottom">
+              <Button
+                type="text"
+                icon={<CompassOutlined aria-hidden />}
+                aria-label={t('workbench.v2.quickStartCollapsed')}
+                aria-expanded={startersOpen}
+                onClick={() => setStartersOpen((v) => !v)}
+              />
+            </Tooltip>
+            <Button
+              type="text"
+              icon={<MoreOutlined aria-hidden />}
+              onClick={() => setFilterOpen((v) => !v)}
+              aria-expanded={filterOpen}
+              aria-label={t('workbench.v2.filterToggle')}
+              data-testid="workbench-rail-filter-toggle"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
+        {/* 搜索与筛选是工具带而不是栏头：三栏的滚动区必须在同一 y 起点开始，
+            所以它们留在滚动容器里 sticky 吸顶，栏头只承担标题 + 工具。 */}
+        <div className="cxwb-rail-toolband">
+          <Input
+            className="cxwb-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('workbench.session.search')}
+            allowClear
+            aria-label={t('workbench.session.search')}
+          />
+
+          {filterOpen ? (
+            <div className="cxwb-filter-panel" data-testid="workbench-rail-filter-panel">
+              <div className="cxwb-filter-row" title={t('workbench.filter.all')}>
+                <Select<StatusFilter>
+                  value={status}
+                  onChange={setStatus}
+                  aria-label={t('workbench.session.filter.status')}
+                  options={STATUS_FILTERS.map((value) => ({
+                    value,
+                    label: value === 'all' ? t('workbench.filter.allStatus') : sessionStatusLabel(t, value),
+                  }))}
+                />
+                <Select<KindFilter>
+                  value={kind}
+                  onChange={setKind}
+                  aria-label={t('workbench.session.filter.kind')}
+                  options={KIND_FILTERS.map((value) => ({
+                    value,
+                    label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
+                  }))}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
+        {error ? (
+          <div className="cxwb-rail-error">
+            <span>{error}</span>
+            <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
+              {t('workbench.session.reload')}
+            </Button>
+          </div>
+        ) : isEmpty ? (
+          <div className="cxwb-rail-empty">
+            {state === 'loading' ? (
+              <span className="cxwb-rail-empty-title">{t('workbench.session.loading')}</span>
+            ) : filterActive ? (
+              <>
+                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
+                <span className="cxwb-rail-empty-title">{t('console.wb.searchEmpty')}</span>
+                <span className="cxwb-rail-empty-desc">{t('console.wb.searchEmptyDesc')}</span>
+                <Button size="small" data-testid="workbench-rail-clear-filters" onClick={clearFilters}>
+                  {t('workbench.session.clearFilters')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
+                <span className="cxwb-rail-empty-title">{t('workbench.session.empty')}</span>
+                <span className="cxwb-rail-empty-desc">{t('console.wb.desc')}</span>
+                <Button
+                  type="default"
+                  size="small"
+                  className="cxwb-rail-cta"
+                  icon={<PlusOutlined aria-hidden />}
+                  data-testid="workbench-rail-empty-new"
+                  onClick={onNew}
+                >
+                  {t('workbench.session.new')}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            {startersOpen ? (
+              <div className="cxwb-starters">
+                <div className="cxwb-group-label">
+                  <span>{t('workbench.starter.title')}</span>
+                </div>
+                {STARTERS.map((starter) => {
+                  const icon = starter.kind === 'sop_authoring'
+                    ? <FileTextOutlined aria-hidden />
+                    : starter.kind === 'plan' ? <BulbOutlined aria-hidden /> : <MessageOutlined aria-hidden />;
+                  return (
+                    <Tooltip key={starter.key} title={t(starter.promptKey)} placement="right">
+                      <Button
+                        type="text"
+                        block
+                        className="cxwb-starter"
+                        icon={icon}
+                        data-testid={`workbench-starter-${starter.key}`}
+                        onClick={() => onStarter({
+                          prompt: t(starter.promptKey),
+                          kind: starter.kind,
+                          cadence: starter.cadence,
+                        })}
+                      >
+                        {t(starter.labelKey)}
+                      </Button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {group(t('workbench.session.groupActive'), activeItems)}
+            {group(t('workbench.session.recent'), recentItems)}
+
+            {hasMore ? (
+              <div className="cxwb-rail-more">
+                <span className="cxwb-rail-count">
+                  {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
+                </span>
+                <Button
+                  size="small"
+                  type="text"
+                  block
+                  data-testid="workbench-session-load-more"
+                  loading={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  {t('diagwb.session.loadMore')}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {isEmpty && !filterActive ? null : (
+        <div className="cxwb-rail-foot">
+          <Button
+            type="default"
+            block
+            className="cxwb-rail-cta"
+            icon={<PlusOutlined aria-hidden />}
+            data-testid="workbench-new-session"
+            onClick={onNew}
+          >
+            {t('workbench.session.new')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

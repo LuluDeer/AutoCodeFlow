@@ -1307,9 +1307,7 @@
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/AppDeploymentPage.tsx",
-        "apps/admin-web/src/components/ExecutionInfoCard.tsx",
-        "apps/admin-web/src/locales/zh.ts",
-        "apps/admin-web/src/locales/en.ts"
+        "apps/admin-web/src/components/ExecutionInfoCard.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1346,6 +1344,7 @@
         "pages/TaskDetailPage.tsx",
         "pages/task-detail/ExecutionsTab.tsx",
         "components/TaskDependencyGraph.tsx",
+        "components/task-dag/DagCanvas.tsx",
         "pages/DashboardPage.tsx",
         "layouts/MainLayout.tsx",
         "pages/LoginPage.tsx",
@@ -1377,9 +1376,7 @@
         "apps/admin-web/src/pages/settings/index.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
-        "apps/admin-web/src/index.css",
-        "apps/admin-web/src/locales/zh.ts",
-        "apps/admin-web/src/locales/en.ts"
+        "apps/admin-web/src/index.css"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1408,10 +1405,11 @@
       "id": "STC-081",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/first-paint-no-unused-vendor.test.ts",
-      "specLine": 164,
+      "specLine": 272,
       "needle": "const cfg = readFileSync(join(__dirname, '..', '..', 'vite.config.ts'), 'utf-8');",
       "reads": [
-        "apps/admin-web/vite.config.ts"
+        "apps/admin-web/vite.config.ts",
+        "apps/admin-web/src/components/feedback/ErrorState.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1457,11 +1455,12 @@
       "id": "STC-084",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/i18n-key-parity.test.ts",
-      "specLine": 174,
+      "specLine": 215,
       "needle": "const src = readFileSync(resolve(localesDir, file), 'utf-8');",
       "reads": [
         "locales/zh.ts",
-        "locales/en.ts"
+        "locales/en.ts",
+        "apps/admin-web/src/locales/groups/**/*.ts"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1547,7 +1546,8 @@
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
         "apps/admin-web/src/index.css",
-        "apps/admin-web/src/layouts/MainLayout.tsx"
+        "apps/admin-web/src/layouts/MainLayout.tsx",
+        "apps/admin-web/src/components/InboxBadge.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1564,7 +1564,8 @@
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
         "apps/admin-web/src/index.css",
-        "apps/admin-web/src/theme/tokens.ts"
+        "apps/admin-web/src/theme/tokens.ts",
+        "apps/admin-web/src/styles/workbench-v2.css"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1714,10 +1715,10 @@
       "id": "STC-099",
       "tier": "P1",
       "spec": "apps/executor-node/src/routes/exp02-uv-interpreter-order.spec.ts",
-      "specLine": 32,
-      "needle": "const SRC = readFileSync(join(__dirname, 'execute.ts'), 'utf-8');",
+      "specLine": 36,
+      "needle": "const SRC = readFileSync(join(__dirname, 'execute-interpreter.ts'), 'utf-8');",
       "reads": [
-        "apps/executor-node/src/routes/execute.ts"
+        "apps/executor-node/src/routes/execute-interpreter.ts"
       ],
       "asserts": "源文本断言 uv 解释器处理的语句顺序",
       "disposition": "defer",
@@ -1747,7 +1748,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2327,
+      "specLine": 2429,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -1780,8 +1781,8 @@
       "id": "STC-103",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/task/__tests__/execution-callback.collaborator.spec.ts",
-      "specLine": 199,
-      "needle": "readFileSync(",
+      "specLine": 288,
+      "needle": "const facadeSrc = readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/task/task.service.ts",
         "apps/admin-api/src/modules/task/execution-callback.collaborator.ts"
@@ -1951,7 +1952,7 @@
       "id": "STC-113",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/executor-package/__tests__/executor-package.controller.spec.ts",
-      "specLine": 279,
+      "specLine": 359,
       "needle": "const src = fs.readFileSync(",
       "reads": [
         "executor-package.controller.ts"
@@ -2071,7 +2072,7 @@
       "id": "STC-120",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/task/__tests__/task.service.spec.ts",
-      "specLine": 2443,
+      "specLine": 2466,
       "needle": "const src = [\"task.service.ts\", \"execution-read.collaborator.ts\"]",
       "reads": [
         "apps/admin-api/src/modules/task/task.service.ts",
@@ -2181,6 +2182,279 @@
       "reviewBy": "2027-02-28",
       "triageStatus": "triaged",
       "dispositionNote": "**已知脆弱面**：它锚定的是 `QueueStallBadge.tsx` 里的分支形态 ⇒ 若把 tooltip 文案改成组件外传入（props / context），本条会红并**要求重新评估措辞判据该放哪里**（那正是应该被注意到的事）。**为什么接受这个脆弱性**：措辞差异承载的是「『workers===0』是不是事实」这一语义区别（R210/R211 的核心），比「测试稳定」更重要；而它的失效方式是**红**（不是静默），符合本仓对源码断言的纪律（R157/R310：失效必须可见）。"
+    },
+    {
+      "id": "STC-127",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/motion-skeleton-ux08.test.ts",
+      "specLine": 20,
+      "needle": "const INDEX_CSS = read('index.css');",
+      "reads": [
+        "apps/admin-web/src/index.css"
+      ],
+      "asserts": "B4 质感收口：读 `index.css` 源码文本，断言四枚 motion 令牌（--motion-fast/normal/slow/easing）已定义、既有主题/侧栏过渡**引用令牌而非裸写时长**、且全局 `prefers-reduced-motion: reduce` 块覆盖 transition/animation 时长、迭代次数与平滑滚动。判据对象就是 CSS 文本形态（运行时布局不暴露「有没有裸写 200ms」这类事实）。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "⚠️ 该断言**依赖 CSS 文本形态**（令牌名、过渡的书写顺序、reduced-motion 的覆写行）⇒ 若把过渡改成 `transition: all ...` 简写、或把令牌改由 CSS-in-JS 注入，needle/断言会失配 ⇒ **改这些样式时必须同步复核本条**。接受理由：失效方式是红（不是静默假绿），而「令牌收敛 + 降级块齐全」没有等价的运行时观察面。",
+      "owner": "web-ui",
+      "reviewBy": "2027-02-28",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-128",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/placeholder-fallback-glyph.test.ts",
+      "specLine": 26,
+      "needle": "readFileSync(join(SRC, rel), 'utf-8')",
+      "reads": [
+        "apps/admin-web/src/components/ExecutionCompare.tsx",
+        "apps/admin-web/src/components/ExecutionRetryChain.tsx",
+        "apps/admin-web/src/pages/ApplicationDetailPage.tsx",
+        "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
+        "apps/admin-web/src/pages/settings/index.tsx",
+        "apps/admin-web/src/pages/task-detail/version-view-models.tsx"
+      ],
+      "asserts": "P3 占位符残留：逐个读 6 个读面文件的源码文本（先剥注释），断言空值回落**只用全角破折号 `—`**，不再残留半角 `'-'` 占位字面量。判据对象是字面量形态（语义上无法从运行时的格式化结果反推「某处兜底写的是 -」）。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "⚠️ 该断言**依赖源码文本形态**（`'-'` 字面量的出现）⇒ 若把兜底改到共享常量（如 `FALLBACK`）或改为三元外的 helper，本条对那个文件的字形约束会**变松**；`TARGET_FILES` 增删文件时必须同步改本条 reads。接受理由：这是对「读面占位一致性」的跨文件字形契约，失效方向是红（新增半角占位会立刻被点名），且刻意保留的例外已在 spec 头注列明。",
+      "owner": "web-ui",
+      "reviewBy": "2027-02-28",
+      "triageStatus": "triaged"
+    },
+    {
+      "tier": "P1",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "id": "STC-129",
+      "spec": "apps/admin-api/src/modules/agent/runtime/__tests__/ttfv-api-contract.spec.ts",
+      "specLine": 55,
+      "needle": "const scriptSrc = readFileSync(SCRIPT_PATH, \"utf8\");",
+      "reads": [
+        "scripts/ttfv-real-metrics.mjs"
+      ],
+      "asserts": "读 scripts/ttfv-real-metrics.mjs 源文本，正则提取 AUTHORITATIVE_SQL 模板字面量并与后端 ttfv-metrics.ts 的 SQL 常量逐字比对（含 :as_of 占位符与注释），防 CJS 后端复刻 ESM 脚本时口径静默漂移。",
+      "dispositionNote": "P1 跨语言同源契约：后端 CJS 无法 import ESM .mjs，故复刻 + 源文本逐字断言是唯一可比对的同源保障；已有单字符改动反证证明比较器有牙（改 PERCENTILE_CONT(0.5)→0.6 即红）。不改为 import 以避免引入构建链耦合；接受该脆弱性并签字。"
+    },
+    {
+      "tier": "P1",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "id": "STC-130",
+      "spec": "apps/admin-api/src/modules/agent/runtime/__tests__/ttfv-metrics.spec.ts",
+      "specLine": 67,
+      "needle": "const source = readFileSync(SCRIPT_REL, \"utf8\");",
+      "reads": [
+        "scripts/ttfv-real-metrics.mjs"
+      ],
+      "asserts": "读权威脚本源文本，断言后端 ttfv-metrics.ts 的 AUTHORITATIVE_SQL / computeTtfv / buildTtfvWarnings 与脚本逐字等价（同源断言 + 反证）。",
+      "dispositionNote": "P1 跨语言同源契约：与 STC-129 同因——口径单一事实源在 ESM 脚本，后端 CJS 复刻；源文本比对 + 变异反证是防漂移的显式签字。改动脚本口径时必须同步更新后端并跑这两个 spec，属有意的重构闸，保留。"
+    },
+    {
+      "id": "STC-131",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/artifacts/__tests__/dataops-artifacts-indexes.spec.ts",
+      "specLine": 56,
+      "needle": "const entity = fs.readFileSync(ENTITY_FILE, \"utf8\");",
+      "reads": [
+        "apps/admin-api/src/modules/artifacts/entities/execution-artifact.entity.ts",
+        "apps/admin-api/src/migrations/1790000000109-ExecutionArtifactsListIndexes.ts"
+      ],
+      "asserts": "读 execution-artifact.entity.ts 与 0109 迁移源文本，断言分页索引的 up/down 成对、字段与实体一致。",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "迁移是不可变产物，迁移文件名与编号永不重命名 ⇒ 这条源文本断言守的是 up/down 成对契约，不是可重构的技术债。若迁移文件移动，须同步更新本条与 spec。"
+    },
+    {
+      "id": "STC-132",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/task/callback-contract.spec.ts",
+      "specLine": 279,
+      "needle": "const scheduler = readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/task/scheduler/scheduler.service.ts",
+        "apps/admin-api/src/modules/task/execution-callback.collaborator.ts"
+      ],
+      "asserts": "读 scheduler 与 callback collaborator 源文本，断言 stale sweep 与回调终态都落 TIMEOUT + failureReason=TIMEOUT，口径一致。",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "P1 源文本同源契约：守住「sweep 与回调终态口径一致」这条不变量；若把超时处理抽成共享纯函数，需同步替换这段断言。"
+    },
+    {
+      "id": "STC-133",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/common/failure-classification/__tests__/generated-vector.spec.ts",
+      "specLine": 33,
+      "needle": "const contract = JSON.parse(readFileSync(CONTRACT_PATH, \"utf8\")) as {",
+      "reads": [
+        "packages/contract-fixtures/contract.json"
+      ],
+      "asserts": "读 contract.json 数据文件取 failureClassification.vectors，断言 admin wrapper 文本分支逐条对齐契约；非实现源码文本断言。",
+      "disposition": "no-debt",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "not-a-source-text-contract",
+      "reason": "扫描器的多行路径解析把 resolve(__dirname, ../../packages/contract-fixtures/contract.json) 误判为实现源码读取；实际读的是契约数据文件，不是可重构的实现源码，显式登记豁免但不从表里消失。"
+    },
+    {
+      "id": "STC-134",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/agent/tools/__tests__/tool-declaration-binding.spec.ts",
+      "specLine": 191,
+      "needle": "binderSource: readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/agent/tools/tool-binder.service.ts"
+      ],
+      "asserts": "读 tool-binder.service.ts 源文本，验证 gate-inventory 的写工具审批/scope/真实 service 调用完整性判据能抓住伪造 ADMIN 与硬编码成功回潮。",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged",
+      "dispositionNote": "判据对象就是「实现里不得出现伪造主体/空集成功/缺审批」代码形态，运行时 API 断言无法覆盖；保留源文本扫描并要求 binder 搬家时同步本条。"
+    },
+    {
+      "id": "STC-135",
+      "tier": "P2",
+      "spec": "apps/admin-api/test/broadcast-slot-e2e.spec.ts",
+      "specLine": 29,
+      "needle": "const text = readFileSync(FIXTURE_ENV_FILE, \"utf8\");",
+      "reads": [
+        ".env"
+      ],
+      "asserts": "读仓库夹具 .env 的 DB/Redis 连接字段，真栈连接参数优先取注入 env，未读实现源码。",
+      "disposition": "no-debt",
+      "owner": "arch-core",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "not-a-source-text-contract",
+      "reason": "扫描器把 `readFileSync(resolve(__dirname, '../../../.env'))` 误判为实现源码读取；实际读的是连接配置数据文件，用于避免 postgres/postgres 死默认值，显式登记豁免但不从表里消失。"
+    },
+    {
+      "id": "STC-136",
+      "tier": "P2",
+      "spec": "apps/executor-node/src/artifacts.spec.ts",
+      "specLine": 345,
+      "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
+      "reads": [
+        "apps/executor-node/src/artifacts.ts"
+      ],
+      "asserts": "读 artifacts.ts 源码文本，断言「机器面地址头只从 executorAddressHeaderFor() 取值，不得另写 executorAddressPublic / EXECUTOR_ADDRESS 分支」——这是防第三份构造点的静态不变量，属代码形态断言，运行时无法替代。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-137",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/scheduler/__tests__/scheduler.service.spec.ts",
+      "specLine": 4229,
+      "needle": "const schedulerSrc = fs.readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/scheduler/scheduler.service.ts",
+        "apps/admin-api/src/modules/task/execution-callback.collaborator.ts",
+        "apps/admin-api/src/modules/task/task.processor.ts"
+      ],
+      "asserts": "读源文本钉两处跨文件契约：① sweep 与回调共用同一 SETNX 释放键模板 slot-release:<execId>:<addr>；② claim 的原子 UPDATE 与 ownedPatch 必须同时重置并持久化 broadcastTargetIds（漏一处就静默退回止血语义）。类型系统无法表达，故显式签字。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 correctness #3 根治时新增。反证：把回调侧键模板改成 slot-release:<execId> 或删 claim 的 broadcastTargetIds:null ⇒ 对应用例红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-138",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/audit/__tests__/audit-list-fast-path.spec.ts",
+      "specLine": 412,
+      "needle": "const rawSrc = readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/audit/audit.service.ts"
+      ],
+      "asserts": "读 audit.service.ts 源文本，钉住 action 过滤的两种形态：`log.action = :action` 必须存在、旧 `log.action ILIKE :action` 必须不存在（模糊只允许 actionLike）。防止回退到全 ILIKE 而用例仍绿（ADR-008 同款坑）。",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "2026-12-02 R6 落地时新增。反证：把等值改回 ILIKE ⇒ 该 spec 的 grep 守卫红。",
+      "owner": "lead",
+      "reviewBy": "2027-01-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-139",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/executor/__tests__/metrics-history-bucket-source-contract.spec.ts",
+      "specLine": 43,
+      "needle": "readFileSync(join(__dirname, \"..\", \"..\", \"..\", \"..\", SERVICE_REL), \"utf8\");",
+      "reads": [
+        "apps/admin-api/src/modules/executor/executor.service.ts"
+      ],
+      "asserts": "读 executor.service.ts 源码文本断言桶计算仍是 `EXTRACT(EPOCH FROM h.createdAt)` 裸形态（不含 ::timestamptz / AT TIME ZONE / to_timestamp），并用 TypeORM 元数据断言列类型仍是 naive timestamp",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R13 新增。为什么必须读源码：这条守卫守的是「extract(epoch from <naive>) 与会话时区无关」这一**隐式契约**——真 PG 实测已把它钉成事实（三种会话时区结果相同，而 ::timestamptz 强转会差 ±8h/±5h），但契约一旦被改写成 timestamptz，行为会**静默**错位（UTC 主机上偏移为 0，缺陷隐形）。运行时断言只能证明「当前行为对」，证明不了「写法还是那个写法」，所以需要源码面。脆弱度已实测：prettier 折行、表达式拆多行都不会误报；等价改写 date_part('epoch', …) 会误报（有意取舍，已在 spec 头注登记）。"
+    },
+    {
+      "id": "STC-140",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/transition-property-guard.test.ts",
+      "specLine": 123,
+      "needle": "const baseRuleCount = countRules(readFileSync(BASE_CSS, 'utf-8'), BASE_CSS);",
+      "reads": [
+        "apps/admin-web/src/styles/acf-base.css",
+        "apps/admin-web/src/styles/"
+      ],
+      "asserts": "用 postcss 扫 src/styles/*.css 断言「设了 transition-duration/timing-function/delay 的规则必须同时设 transition-property」；结构红：acf-base 缺失 / 规则数 ≤10 / 总规则数 ≤1000",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R15 新增，对应真机 P0：acf-base.css 的 * 规则只设 transition-duration 不设 transition-property ⇒ 默认 all 把 left/top/inset 也过渡 ⇒ rc-trigger 同帧读到旧位置、所有 antd 弹层被钉在 inset:-8000px（1280 与 375 各 8/8 复现）。为什么必须读 CSS 源码文本：这是一条**静态样式契约**，运行时计算样式只能证明「当前这几条规则对」，证明不了「有没有新规则又只写 duration」——而新增一条裸 duration 的规则正是最可能的回归形态。判据用 postcss 真解析（不是正则），支持多行规则与 @media；豁免仅限 0/0.001ms 的关动效规则（prefers-reduced-motion）。"
+    },
+    {
+      "id": "STC-141",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/r16-browser-finding-guards.test.ts",
+      "specLine": 71,
+      "needle": "const css = readFileSync(BASE_CSS, 'utf8');",
+      "reads": [
+        "apps/admin-web/src/styles/acf-base.css",
+        "apps/admin-web/src/pages/TaskListPage.tsx"
+      ],
+      "asserts": "读 acf-base.css 断言 .ant-tooltip 的 transition-property 覆盖去掉 transform 且带 !important（R16 真机发现 Tooltip 被钉在 x=80331）；读 TaskListPage.tsx 断言 <Table> 上有 scroll={{ x: 956 }}（R16 真机发现 1024 下操作列遮住三列）",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R16 新增，两条都对应真浏览器（第 4 级）发现的缺陷。为什么必须读源码文本：这两条都是**静态样式/配置契约**——运行时只能证明「当前渲染对」，证明不了「有没有人把 scroll.x 删掉」或「有没有人把 transform 加回 tooltip 的 transition-property 白名单」。而这两种回归都不会被 JSDOM 单测发现（jsdom 不做布局）。守卫能守住的：源码里这两处契约存在且形态正确。**守不住的**（已在 spec 头注登记）：antd 升级新增的 motion-root 类、运行时 JS transform、其他浏览器的 rc-trigger 行为、真实像素布局、956 这个常量随列宽漂移。真机断言在 apps/admin-web/e2e/ux-r16-browser-findings.spec.ts（Playwright，不进单测套件）。"
+    },
+    {
+      "id": "STC-142",
+      "tier": "P1",
+      "spec": "apps/executor-node/src/cross-runtime-constants.spec.ts",
+      "specLine": 91,
+      "needle": "const source = readFileSync(path.join(REPO_ROOT, repoRelativePath), 'utf-8');",
+      "reads": [
+        "apps/executor-python/",
+        "apps/admin-api/src/common/utils/artifact-upload-timeout-contract.util.ts",
+        "apps/admin-api/src/modules/artifacts/artifacts.constants.ts",
+        "apps/admin-api/src/modules/task/dto/execution-callback.dto.ts",
+        "apps/admin-api/src/modules/task/execution-callback.controller.ts",
+        "apps/admin-api/src/common/utils/executor-pull-wait-contract.util.ts",
+        "apps/admin-api/src/common/utils/executor-numeric-contract.util.ts"
+      ],
+      "asserts": "跨端常量一致性闸：node / python / admin 三方同值或关系区间（上传超时、DEFAULT_REQUEST_TIMEOUT_MS、产物大小与数量、回调结果上限、回调批大小硬拒线、pull 等待窗口、实时日志单行上限）",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R14 起逐步建立、R16/R18 扩到多组三方契约。为什么必须读源码文本而不是 import：执行器与 admin-api 是**两个独立的 npm 项目 / 两个进程**，执行器侧无法 import admin 的 TS 常量（会拖入 Nest/TypeORM 整条依赖链）；而这类数值契约的失效形态是**静默的**——R14 实测 python 上传超时 30s 恰好等于 admin 的 REQUEST_TIMEOUT_MS，服务端正要回 201 时客户端先 abort。文本解析是这里唯一零依赖、可跨项目的方式。脆弱度已实测：文件改名或常量改计算式时断言会以「找不到 / 不可解析」红（有意为之，需同步维护）；`readPythonConstant` 只做正则 + 纯乘法求值、不 eval。"
     }
   ],
   "discipline": [

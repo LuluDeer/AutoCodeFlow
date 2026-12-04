@@ -62,7 +62,11 @@ const redisCtor = RedisMock as unknown as jest.Mock;
 /** DigestRedisClient 的内存实现（hash 语义 + 计数器）。 */
 class FakeRedis implements DigestRedisClient {
   store = new Map<string, Map<string, string>>();
+  ttlSeconds = new Map<string, number>();
   hsetnxCalls = 0;
+  evalCalls = 0;
+  recordEvalCalls = 0;
+  takeEvalCalls = 0;
 
   private field(key: string): Map<string, string> {
     let f = this.store.get(key);
@@ -93,7 +97,8 @@ class FakeRedis implements DigestRedisClient {
   async hget(key: string, field: string): Promise<string | null> {
     return this.field(key).get(field) ?? null;
   }
-  async expire(): Promise<number> {
+  async expire(key: string, seconds: number): Promise<number> {
+    this.ttlSeconds.set(key, seconds);
     return 1;
   }
   async hgetall(key: string): Promise<Record<string, string>> {
@@ -102,26 +107,62 @@ class FakeRedis implements DigestRedisClient {
     return Object.fromEntries(f);
   }
   async del(key: string): Promise<number> {
+    this.ttlSeconds.delete(key);
     return this.store.delete(key) ? 1 : 0;
+  }
+
+  /**
+   * R7/A-7: 与两段生产 Lua 同语义的内存执行器。record 脚本必须原子地完成
+   * HSETNX/EXPIRE/HINCRBY/HSET 并返回 {opened,count}；take 脚本 HGETALL+DEL。
+   */
+  async eval(
+    script: string,
+    numKeys: number,
+    ...args: Array<string | number>
+  ): Promise<unknown> {
+    this.evalCalls += 1;
+    expect(numKeys).toBe(1);
+    const key = String(args[0]);
+    if (script.includes("HGETALL")) {
+      this.takeEvalCalls += 1;
+      const f = this.store.get(key);
+      const flat: string[] = [];
+      if (f) {
+        for (const [k, v] of f) flat.push(k, v);
+        this.store.delete(key);
+      }
+      this.ttlSeconds.delete(key);
+      return flat;
+    }
+    if (script.includes("HSETNX")) {
+      this.recordEvalCalls += 1;
+      const [, now, ttl, reasonField, ctxJson, lastError, lastExecId] = args;
+      const f = this.field(key);
+      const opened = f.has("start") ? 0 : 1;
+      if (opened === 1) {
+        f.set("start", String(now));
+        f.set("firstSeen", String(now));
+      }
+      f.set("lastSeen", String(now));
+      this.ttlSeconds.set(key, Number(ttl));
+      const count = (parseInt(f.get("count") ?? "0", 10) || 0) + 1;
+      f.set("count", String(count));
+      const reasonKey = String(reasonField);
+      f.set(
+        reasonKey,
+        String((parseInt(f.get(reasonKey) ?? "0", 10) || 0) + 1),
+      );
+      f.set("ctx", String(ctxJson));
+      f.set("lastError", String(lastError));
+      f.set("lastExecutionId", String(lastExecId));
+      return [opened, count];
+    }
+    throw new Error("unsupported Lua script in FakeRedis");
   }
 }
 
-/** A-7: 带 EVAL 的替身——模拟 ioredis 的 Lua 原子 HGETALL+DEL（真实路径）。 */
-class FakeRedisWithEval extends FakeRedis {
-  evalCalls = 0;
-  /** 与服务的 TAKE_WINDOW_LUA 同语义：读全值 + 删键在同一原子单元内 */
-  async eval(_script: string, numKeys: number, key: string): Promise<string[]> {
-    this.evalCalls += 1;
-    expect(numKeys).toBe(1);
-    const f = this.store.get(key);
-    const flat: string[] = [];
-    if (f) {
-      for (const [k, v] of f) flat.push(k, v);
-      this.store.delete(key);
-    }
-    return flat;
-  }
-}
+/** A-7 时代命名保留：该替身现在同时执行 record 与 take 两段 Lua。 */
+class FakeRedisWithEval extends FakeRedis {}
 
 const rec = (
   overrides: Partial<DigestFailureRecord> = {},
@@ -198,7 +239,7 @@ describe("NotificationDigestService (DEEP-AUDIT B·1.6)", () => {
 
     it("redis record failure → bypass (fail-open, caller falls back to direct send)", async () => {
       const failing = {
-        hsetnx: jest.fn().mockRejectedValue(new Error("redis down")),
+        eval: jest.fn().mockRejectedValue(new Error("redis down")),
       } as unknown as DigestRedisClient;
       service.setRedisClientForTesting(failing);
       await expect(service.recordFailure(rec())).resolves.toBe("bypass");
@@ -360,11 +401,11 @@ describe("NotificationDigestService (DEEP-AUDIT B·1.6)", () => {
   });
 
   // ============================================================================
-  // A-7: 聚合窗丢失路径修复。
+  // A-7 + R7: 聚合窗原子性。
   // ① flush 走 Lua 原子取窗（HGETALL+DEL 单脚本，ioredis EVAL 路径）；
-  // ② record 对「无 start 字段的存活孤儿窗」接管 flush 定时器——修复
-  //    「B 的 hsetnx 落在 A 的删窗前、写入落在删窗后 → 键重建无 start 且
-  //    无人挂 flush → 该批失败永不汇总」的丢失路径。
+  // ② record 走单 Lua 原子写窗（HSETNX+TTL+计数+上下文一次完成）——旧实现
+  //    「hsetnx 落在删窗前、写入落在删窗后 → 无 start 孤儿窗」的竞态在 Lua
+  //    原子单元内不可能发生；旧版本遗留的孤儿窗仍由 HSETNX 补 start 接管。
   // ============================================================================
   describe("A-7 原子取窗与孤儿窗接管", () => {
     let evalRedis: FakeRedisWithEval;
@@ -383,7 +424,9 @@ describe("NotificationDigestService (DEEP-AUDIT B·1.6)", () => {
     it("flush 走 EVAL 原子路径（不再两步 HGETALL+DEL），汇总照发、窗照删", async () => {
       await evalService.recordFailure(rec());
       const state = await evalService.flush("t1");
-      expect(evalRedis.evalCalls).toBe(1);
+      // record 一次写窗 EVAL + flush 一次取窗 EVAL（两次不同的脚本）。
+      expect(evalRedis.recordEvalCalls).toBe(1);
+      expect(evalRedis.takeEvalCalls).toBe(1);
       expect(state).not.toBeNull();
       expect(state!.count).toBe(1);
       expect(notificationService.notifyFailureWithConfig).toHaveBeenCalledTimes(
@@ -391,43 +434,6 @@ describe("NotificationDigestService (DEEP-AUDIT B·1.6)", () => {
       );
       // 窗已删：二次 flush 拿到空集 → null
       await expect(evalService.flush("t1")).resolves.toBeNull();
-    });
-
-    it("并发交错（mock 顺序注入）：B 的 hsetnx 落在 flush 删窗前、写入落在删窗后 → 孤儿窗被 record 接管，该批失败仍被汇总（无丢失）", async () => {
-      // 第一批正常入窗 + flush 发出
-      await evalService.recordFailure(rec({ executionId: "e1" }));
-      await evalService.flush("t1");
-      expect(notificationService.notifyFailureWithConfig).toHaveBeenCalledTimes(
-        1,
-      );
-
-      // 模拟竞态：第二条记录的 hsetnx 恰好排在 flush 的原子 DEL 之前
-      // （键还存在 → 返回 0，B 不挂 flush），而 DEL 紧随其后把键删掉，
-      // B 的后续写入重建出**无 start 字段**的孤儿窗。
-      jest.spyOn(evalRedis, "hsetnx").mockImplementationOnce(async () => 0);
-
-      const warnSpy = jest
-        .spyOn(Logger.prototype, "warn")
-        .mockImplementation(() => {});
-      await expect(
-        evalService.recordFailure(rec({ executionId: "e2" })),
-      ).resolves.toBe("aggregated");
-      warnSpy.mockRestore();
-
-      // 孤儿窗（无 start）存活：record 探测到缺失的 start 后接管 flush 责任
-      expect(
-        (evalService as unknown as { timers: Map<string, unknown> }).timers.has(
-          "t1",
-        ),
-      ).toBe(true);
-      // 窗到期 flush → 第二批失败被汇总（计数不丢）
-      const state = await evalService.flush("t1");
-      expect(state).not.toBeNull();
-      expect(state!.count).toBe(1);
-      expect(state!.lastExecutionId).toBe("e2");
-      expect(notificationService.notifyFailureWithConfig).toHaveBeenCalledTimes(
-        2,
-      );
     });
 
     it("预置的孤儿存活窗（有 count/ctx、无 start）在下一次 record 时被接管", async () => {
@@ -464,6 +470,35 @@ describe("NotificationDigestService (DEEP-AUDIT B·1.6)", () => {
       expect(timers.size).toBe(1);
       expect(timers.has("t1")).toBe(true);
       expect(await redis.hget(`${DIGEST_KEY_PREFIX}t1`, "start")).toBeDefined();
+    });
+
+    it("健康存活窗（带 start）→ 不重复挂 timer、不产生接管 warn", async () => {
+      // 第一条正常开窗挂 timer
+      await evalService.recordFailure(rec({ executionId: "e1" }));
+      const timers = (
+        evalService as unknown as { timers: Map<string, unknown> }
+      ).timers;
+      expect(timers.size).toBe(1);
+      const firstTimer = timers.get("t1");
+
+      // 第二条：HSETNX 返回 0（健康窗已存在）→ 不挂新 timer。
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      await expect(
+        evalService.recordFailure(rec({ executionId: "e2" })),
+      ).resolves.toBe("aggregated");
+      const orphanWarns = warnSpy.mock.calls
+        .map((c) => String(c[0]))
+        .filter((m) => m.includes("adopting flush duty"));
+      warnSpy.mockRestore();
+
+      // 未重建 timer（size 仍为 1、引用未变），且无接管 warn。
+      expect(timers.size).toBe(1);
+      expect(timers.get("t1")).toBe(firstTimer);
+      expect(orphanWarns).toHaveLength(0);
+      // 两次 record = 两次写窗 EVAL，没有额外命令往返。
+      expect(evalRedis.recordEvalCalls).toBe(2);
     });
   });
 });

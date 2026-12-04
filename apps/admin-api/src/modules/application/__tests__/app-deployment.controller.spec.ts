@@ -45,16 +45,20 @@ describe("AppDeploymentController RBAC (R1)", () => {
 
   afterEach(() => jest.clearAllMocks());
 
-  it("declares @Roles(ADMIN) on every mutation route", () => {
-    expect(
-      Reflect.getMetadata(ROLES_KEY, AppDeploymentController.prototype.deploy),
-    ).toEqual([UserRole.ADMIN]);
-    expect(
-      Reflect.getMetadata(ROLES_KEY, AppDeploymentController.prototype.upgrade),
-    ).toEqual([UserRole.ADMIN]);
-    expect(
-      Reflect.getMetadata(ROLES_KEY, AppDeploymentController.prototype.stop),
-    ).toEqual([UserRole.ADMIN]);
+  // Round4 O1：4 个设备侧写端点从 ADMIN-only 下放为 USER+ADMIN，资源级归属
+  // 由 ExecutorOwnershipGuard 判定（非属主 404），角色元数据必须同步。
+  it("declares @Roles(USER, ADMIN) on 4 device-scoped mutation routes", () => {
+    for (const handler of [
+      AppDeploymentController.prototype.deploy,
+      AppDeploymentController.prototype.upgrade,
+      AppDeploymentController.prototype.stop,
+      AppDeploymentController.prototype.remove,
+    ]) {
+      expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
+        UserRole.USER,
+        UserRole.ADMIN,
+      ]);
+    }
   });
 
   it("does NOT restrict findAll/findById (read surface open to any authenticated user)", () => {
@@ -90,40 +94,28 @@ describe("AppDeploymentController RBAC (R1)", () => {
         switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
       }) as unknown as ExecutionContext;
 
-    it("plain user is denied on deploy/upgrade/stop (403)", () => {
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.deploy, UserRole.USER),
-        ),
-      ).toBe(false);
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.upgrade, UserRole.USER),
-        ),
-      ).toBe(false);
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.stop, UserRole.USER),
-        ),
-      ).toBe(false);
+    // Round4 O1：4 个设备侧写端点对 USER 开放到 RolesGuard 这一层；资源级
+    // 归属由 ExecutorOwnershipGuard 判定（非属主 404），不再靠角色一刀切。
+    it("plain user passes RolesGuard on 4 device-scoped write endpoints (ownership guard decides)", () => {
+      for (const handler of [
+        AppDeploymentController.prototype.deploy,
+        AppDeploymentController.prototype.upgrade,
+        AppDeploymentController.prototype.stop,
+        AppDeploymentController.prototype.remove,
+      ]) {
+        expect(guard.canActivate(ctxWith(handler, UserRole.USER))).toBe(true);
+      }
     });
 
-    it("admin passes on deploy/upgrade/stop (200 path)", () => {
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.deploy, UserRole.ADMIN),
-        ),
-      ).toBe(true);
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.upgrade, UserRole.ADMIN),
-        ),
-      ).toBe(true);
-      expect(
-        guard.canActivate(
-          ctxWith(AppDeploymentController.prototype.stop, UserRole.ADMIN),
-        ),
-      ).toBe(true);
+    it("admin passes on the same 4 endpoints (200 path)", () => {
+      for (const handler of [
+        AppDeploymentController.prototype.deploy,
+        AppDeploymentController.prototype.upgrade,
+        AppDeploymentController.prototype.stop,
+        AppDeploymentController.prototype.remove,
+      ]) {
+        expect(guard.canActivate(ctxWith(handler, UserRole.ADMIN))).toBe(true);
+      }
     });
 
     it("plain user is allowed on findAll/findById (read surface)", () => {
@@ -218,13 +210,25 @@ describe("AppDeploymentController — endpoint delegation & heartbeat auth (QA-0
     return { controller, svc, exec };
   };
 
-  it("findAll forwards applicationId with default paging when omitted", () => {
+  it("findAll forwards applicationId with default paging when omitted", async () => {
     const { controller, svc } = make();
-    controller.findAll({ applicationId: "app-1" } as any);
-    expect(svc.findAll).toHaveBeenCalledWith("app-1", 1, 20, undefined);
+    await controller.findAll({ applicationId: "app-1" } as any);
+    expect(svc.findAll).toHaveBeenCalledWith(
+      "app-1",
+      1,
+      20,
+      undefined,
+      undefined,
+    );
 
-    controller.findAll({ page: 3, pageSize: 50 } as any);
-    expect(svc.findAll).toHaveBeenLastCalledWith(undefined, 3, 50, undefined);
+    await controller.findAll({ page: 3, pageSize: 50 } as any);
+    expect(svc.findAll).toHaveBeenLastCalledWith(
+      undefined,
+      3,
+      50,
+      undefined,
+      undefined,
+    );
   });
 
   it("findById and deploy/upgrade/stop delegate one-to-one", () => {

@@ -250,6 +250,8 @@
 .today-summary-gauge.is-over .today-summary-gauge-bar::-webkit-progress-value { background: var(--red); }
 .today-summary-gauge.is-full .today-summary-gauge-bar::-moz-progress-bar,
 .today-summary-gauge.is-over .today-summary-gauge-bar::-moz-progress-bar { background: var(--red); }
+/* 并发上限未知（D-A T3）：「N/—」不是告警，去掉默认蓝字，改中性次级字色。 */
+.today-summary-gauge.is-unknown .today-summary-gauge-num { color: var(--text3); }
 .today-summary-gauge-tag {
   flex: none;
   padding: 1px 6px;
@@ -541,6 +543,11 @@
 .log-fs-nav {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  /* 上一条/下一条匹配：14px 图标 + 3px padding 只有 20px，低于 24px 命中目标；
+     取小号控件令牌（28px）与 .btn-sm 同高，视觉图标尺寸不变。 */
+  min-width: var(--control-h-sm);
+  min-height: var(--control-h-sm);
   background: transparent;
   border: none;
   color: var(--text3);
@@ -1935,7 +1942,7 @@ html[lang='en'] .health-panel-title { font-size: var(--fs-sm); }
   -webkit-app-region: no-drag;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
-.wizard-close-btn:hover { background: var(--red); color: #fff; }
+.wizard-close-btn:hover { background: var(--red); color: var(--color-on-primary); }
 
 /* 进度行：段条 + 步骤名两行；「第 N / 5 步」与**步骤名**同一基线（此前
    align-items:flex-start 让标签贴着段条顶端，与下方文字错位一格）。 */
@@ -2290,7 +2297,7 @@ html[lang='en'] .confirm-key { width: 148px; }
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(to bottom, var(--log-bg) 0%, rgb(247 248 250 / 0%) 100%);
+  background: linear-gradient(to bottom, var(--log-bg) 0%, var(--log-fade-end) 100%);
 }
 
 /* ==========================================================================

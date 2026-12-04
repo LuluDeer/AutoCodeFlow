@@ -497,12 +497,12 @@ def test_replay_backoff_gate_defers_recent_failure(monkeypatch, tmp_path):
 
 
 def test_callback_retry_budget_threshold_and_cap(monkeypatch, tmp_path):
-    """E-05: 死信轮数上限=150（只防毒丸文件），指数退避 base=1s/cap=600s ——
+    """E-05: 死信轮数上限=150（只防毒丸文件），指数退避 base=5s/cap=600s ——
     两者共同给出约 24h 时长预算（覆盖 admin 滚动升级窗口，非无限每秒重发
-    占满磁盘）。"""
+    占满磁盘）。R14/task-53：base 1.0 → 5.0 与 node 同值。"""
     from routers import execute as execute_module
     assert execute_module.CALLBACK_FILE_MAX_RETRIES == 150
-    assert execute_module.CALLBACK_REPLAY_BACKOFF_BASE_SECONDS == 1.0
+    assert execute_module.CALLBACK_REPLAY_BACKOFF_BASE_SECONDS == 5.0
     assert execute_module.CALLBACK_REPLAY_BACKOFF_MAX_SECONDS == 600.0
     # 把「base/cap/轮数 ⇒ 约 24h」的推导钉进测试：任一常量被单独改动而注释
     # 未同步时这里先红（本轮复核发现 60 轮实为 ≈8.6h 而注释写 ≈24h 的漂移）。

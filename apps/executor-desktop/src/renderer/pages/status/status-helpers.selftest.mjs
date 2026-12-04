@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import {
+  agentPollingLabelKey,
+  appControlVisibility,
+  connectionStatusLabelKey,
   formatCopyLiveText,
   formatFailureTime,
   formatFailureTitle,
   formatFullDateTime,
   formatRunningDuration,
+  formatRunningMs,
   formatRunningTaskTitle,
   isEditableTarget,
+  maskAdminApiUrl,
+  normalizeConnectionCenter,
+  statusConfigNumber,
+  statusConfigText,
+  stopActionGate,
 } from './status-helpers.ts';
 
 // 1. formatFailureTime: 今日只显 HH:mm，跨日补 MM/DD HH:mm
@@ -65,5 +74,116 @@ assert.equal(isEditableTarget({ tagName: 'DIV', isContentEditable: true }), true
 assert.equal(isEditableTarget({ tagName: 'DIV', isContentEditable: false }), false);
 assert.equal(isEditableTarget({ tagName: 'BUTTON' }), false);
 assert.equal(isEditableTarget(null), false);
+
+// 6. T2 stopActionGate：null(未知) / [] / running 三路必须分开
+assert.equal(stopActionGate(null), 'unknown', '读取失败必须 unknown（不得按空任务直接停）');
+assert.equal(stopActionGate([]), 'empty', '确认读到空列表才允许直接停');
+assert.equal(stopActionGate([{ status: 'success' }]), 'empty', '无 running 记录 → empty');
+assert.equal(stopActionGate([{ status: 'failed' }, { status: 'running' }]), 'running', '存在 running 记录 → running');
+assert.equal(stopActionGate([null, {}]), 'empty', '脏记录不得误判 running');
+
+// 7. T4 formatRunningMs：<60s 不谎报 1m；≥60s 保留原 Nm / Nh Nm
+assert.equal(formatRunningMs(0), '<1m');
+assert.equal(formatRunningMs(59_000), '<1m', '59 秒不得显示 1m');
+assert.equal(formatRunningMs(59_999), '<1m', '临界值仍不足 1 分钟');
+assert.equal(formatRunningMs(60_000), '1m', '整 1 分钟起显示 1m');
+assert.equal(formatRunningMs(65_000), '1m');
+assert.equal(formatRunningMs(3_600_000), '1h 0m');
+assert.equal(formatRunningMs(3_720_000), '1h 2m');
+assert.equal(formatRunningMs(Number.NaN), '<1m', '脏值不谎报时长');
+
+// 8. S-STATUS：中台地址脱敏（userinfo / query token / 敏感末段一律不外泄）
+for (const [raw, want] of [
+  ['https://user:pass@admin.example.com:8443/api/v1?token=abc#frag', 'https://admin.example.com:8443/…/v1'],
+  ['http://127.0.0.1:3105/health?access_token=secret', 'http://127.0.0.1:3105/…/health'],
+  ['https://admin.example.com/api/secret-token?x=1', 'https://admin.example.com/…/[redacted]'],
+  ['—', null],
+  ['', null],
+  ['not a url', null],
+]) {
+  assert.equal(maskAdminApiUrl(raw), want, `脱敏失败：${String(raw)}`);
+}
+
+// 9. S-STATUS：连接态归一化——未配置=离线模式；在线/异常/忽略降级各走一条
+const offline = normalizeConnectionCenter({
+  adminApiUrl: '—',
+  panel: { ok: true, report: { health: { heartbeatStatus: 'offline' } } },
+  probe: { ok: false, message: 'ignored' },
+  agentStatus: { enabled: true, polling: true },
+});
+assert.equal(offline.offlineMode, true, '未配置中台必须进离线工作台模式');
+assert.equal(offline.configured, false);
+assert.equal(offline.adminApiMasked, null);
+assert.equal(offline.overall, 'unknown', '离线不是异常');
+assert.equal(offline.recentError, null, '离线模式不把外部错误贴到面板');
+
+const online = normalizeConnectionCenter({
+  adminApiUrl: 'http://127.0.0.1:3105/api/v1?token=abc',
+  panel: {
+    ok: true,
+    report: {
+      health: {
+        adminRegistration: 'registered',
+        heartbeatStatus: 'online',
+        heartbeatLastSuccessAt: '2026-11-29T00:00:00.000Z',
+      },
+    },
+  },
+  probe: { ok: true, message: 'ok' },
+  agentStatus: { enabled: true, polling: true, working: false },
+});
+assert.equal(online.configured, true);
+assert.equal(online.adminApiMasked, 'http://127.0.0.1:3105/…/v1');
+assert.equal(online.adminApi, 'ok');
+assert.equal(online.adminRegistration, 'ok');
+assert.equal(online.heartbeat, 'ok');
+assert.equal(online.agentPolling, 'on');
+assert.equal(online.heartbeatLastSuccessAt, Date.parse('2026-11-29T00:00:00.000Z'));
+assert.equal(online.overall, 'ok');
+assert.equal(online.recentError, null);
+
+const failed = normalizeConnectionCenter({
+  adminApiUrl: 'https://admin.example.com/api/v1',
+  panel: { ok: false, error: 'panel down', report: { health: { heartbeatStatus: 'offline', adminRegistration: 'failed' } } },
+  probe: { ok: false, message: 'probe down' },
+  agentStatus: { enabled: false, polling: false },
+});
+assert.equal(failed.adminApi, 'bad');
+assert.equal(failed.heartbeat, 'bad');
+assert.equal(failed.adminRegistration, 'bad');
+assert.equal(failed.agentPolling, 'off');
+assert.equal(failed.overall, 'bad');
+assert.equal(failed.recentError, 'panel down', '面板错误优先于探针错误');
+
+const warn = normalizeConnectionCenter({
+  adminApiUrl: 'https://admin.example.com/api/v1',
+  panel: { ok: true, report: { health: { adminRegistration: 'pending', heartbeatStatus: 'ok' } } },
+  probe: { ok: true },
+  agentStatus: null,
+});
+assert.equal(warn.adminRegistration, 'warn');
+assert.equal(warn.agentPolling, 'unknown', '读不到 Agent 快照时不得谎报未轮询');
+assert.equal(warn.overall, 'warn', 'warning 不应被 ok 吞掉');
+
+// 10. S-STATUS：状态文案键与启停按钮可见性判据
+assert.equal(connectionStatusLabelKey('bad'), 'status.centerState.bad');
+assert.equal(agentPollingLabelKey('off'), 'status.centerPolling.off');
+assert.equal(appControlVisibility(null), 'guidance');
+assert.equal(appControlVisibility({}), 'guidance');
+assert.equal(appControlVisibility({ startApp: () => {} }), 'guidance', '只有 start 时不得放假按钮');
+assert.equal(appControlVisibility({ stopApp: () => {} }), 'guidance', '只有 stop 时不得放假按钮');
+assert.equal(appControlVisibility({ startApp: () => {}, stopApp: () => {} }), 'buttons');
+assert.equal(appControlVisibility({ appStart: () => {}, appStop: () => {} }), 'buttons');
+
+// 11. R3-P1：config 缺失/脏值归一（页面只读归一化值，不再裸读 config.xxx）
+assert.equal(statusConfigText(undefined, 'adminApiUrl'), '', '缺 config → 空串');
+assert.equal(statusConfigText(null, 'adminApiUrl'), '', 'null config → 空串');
+assert.equal(statusConfigText('broken', 'adminApiUrl'), '', '非对象 config → 空串');
+assert.equal(statusConfigText({ adminApiUrl: 'http://host' }, 'adminApiUrl'), 'http://host');
+assert.equal(statusConfigText({ adminApiUrl: 42 }, 'adminApiUrl'), '', '脏类型 → 默认值');
+assert.equal(statusConfigNumber(undefined, 'maxConcurrentTasks'), 0, '缺 config → 上限未知');
+assert.equal(statusConfigNumber({ maxConcurrentTasks: NaN }, 'maxConcurrentTasks'), 0, 'NaN → 上限未知');
+assert.equal(statusConfigNumber({ maxConcurrentTasks: 6 }, 'maxConcurrentTasks', 8002), 6);
+assert.equal(statusConfigNumber({}, 'executorPort', 8002), 8002, '部分字段缺失 → 端口默认值');
 
 console.log('status-helpers selftest: all assertions passed');

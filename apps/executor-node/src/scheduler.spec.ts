@@ -2,6 +2,7 @@ jest.mock('./config', () => ({
   EXECUTOR_VERSION: '1.0.0',
   config: {
     heartbeatIntervalSeconds: 12,
+    heartbeatJitterRatio: 0.1,
     maxConcurrentTasks: 10,
     executorAddress: 'localhost:8002',
     executorAddressPublic: '',
@@ -750,4 +751,49 @@ describe('scheduler', () => {
       config.taskSandbox = '';
     }
   });
+  // 第十一轮②：心跳抖动必须是「单侧提前」——上限恰为基准周期，保证 admin
+  // stale 窗口的安全余量不被推迟；ratio 钳 0..0.5，永远不可能 1s 心跳或长停。
+  it('第十一轮②: 心跳判定套单侧提前抖动（random=0 提前，random=1 不晚于基准）', async () => {
+    jest.useFakeTimers();
+    const { startHeartbeat, jitteredHeartbeatIntervalMs } = require('./scheduler');
+    const { config } = require('./config');
+    const originalInterval = config.heartbeatIntervalSeconds;
+    const originalRatio = config.heartbeatJitterRatio;
+    try {
+      config.heartbeatIntervalSeconds = 12;
+      config.heartbeatJitterRatio = 0.1;
+
+      // 纯函数边界：30s 基准默认 ratio=0.1 → 27–30s（上限=基准，绝不推迟）。
+      // random=0 → 抖动 0（恰为基准）；random=1 → 最大提前 10%（27s）；
+      // ratio 超界钳到 0.5 → 最大提前 50%（15s），仍远大于 1s、远小于 stale 窗口。
+      expect(jitteredHeartbeatIntervalMs(30_000, 0.1, () => 0)).toBe(30_000);
+      expect(jitteredHeartbeatIntervalMs(30_000, 0.1, () => 1)).toBe(27_000);
+      expect(jitteredHeartbeatIntervalMs(30_000, 5, () => 1)).toBe(15_000);
+      expect(jitteredHeartbeatIntervalMs(30_000, 0, () => 0.99)).toBe(30_000);
+
+      // 提前抖动：12s 基准、random=1 → 阈值 10.8s，ticker 1s 粒度下第 11s 发。
+      // 注意 post 是模块级 mock，同文件此前的心跳用例已有调用——用相对计数。
+      const firstPhaseStart = post.mock.calls.length;
+      let timer = startHeartbeat({ random: () => 1 });
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(post.mock.calls.length).toBe(firstPhaseStart);
+      // 第 11s 的 tick 通过判定；sendHeartbeat 内部先做 500ms CPU 采样再 POST。
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(post.mock.calls.length).toBe(firstPhaseStart + 1);
+      clearInterval(timer);
+
+      // 反证「不会晚于基准」：random=0 → 阈值恰为 12s，到 12s 必须发。
+      const before = post.mock.calls.length;
+      timer = startHeartbeat({ random: () => 0 });
+      await jest.advanceTimersByTimeAsync(11_000);
+      expect(post.mock.calls.length).toBe(before);
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(post.mock.calls.length).toBe(before + 1);
+      clearInterval(timer);
+    } finally {
+      config.heartbeatIntervalSeconds = originalInterval;
+      config.heartbeatJitterRatio = originalRatio;
+    }
+  });
+
 });

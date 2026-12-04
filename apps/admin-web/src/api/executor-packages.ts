@@ -1,4 +1,6 @@
+import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parsePageResponse } from './pagination';
 
 export interface ExecutorPackage {
   id: string;
@@ -31,6 +33,17 @@ export interface ExecutorPackage {
   // 向导卡片渲染出一片空白——一并删除。
   createdAt: string;
   updatedAt: string;
+  // WEB-TYPE-FIELD-DRIFT 收缩：以下字段逐项从 ExecutorPackageResponseDto 派生
+  // （与 api/tasks.ts 同款先例）。uploadedBy/originalFilename 是包表真实消费列
+  // （上传者、下载文件名）；其余字段生成物已下发但当前 UI 未读取，保留可选
+  // 派生让基线按事实收缩，类型语义仍由后端 schema 单一持有。
+  description?: components['schemas']['ExecutorPackageResponseDto']['description'];
+  filename?: components['schemas']['ExecutorPackageResponseDto']['filename'];
+  mimeType?: components['schemas']['ExecutorPackageResponseDto']['mimeType'];
+  originalFilename?: components['schemas']['ExecutorPackageResponseDto']['originalFilename'];
+  projectId?: components['schemas']['ExecutorPackageResponseDto']['projectId'];
+  pushHistory?: components['schemas']['ExecutorPackageResponseDto']['pushHistory'];
+  uploadedBy?: components['schemas']['ExecutorPackageResponseDto']['uploadedBy'];
 }
 
 /**
@@ -116,14 +129,18 @@ export const executorPackagesApi = {
    * 注意判据是 `=== undefined` 而不是 `!params.cursor`——后者会把空串一起删掉，
    * keyset 起点就永远进不去。
    */
-  list: (params?: ExecutorPackageListParams) => {
+  list: async (params?: ExecutorPackageListParams): Promise<ExecutorPackageListResult> => {
     let query = params;
     if (query && query.cursor === undefined) {
       const { cursor: _omit, ...rest } = query;
       void _omit;
       query = rest;
     }
-    return client.get('/executor-packages', { params: query }) as Promise<ExecutorPackageListResult>;
+    const body: unknown = await client.get('/executor-packages', { params: query });
+    return parsePageResponse<ExecutorPackage>(body, {
+      module: 'executor-packages.list',
+      endpoint: '/executor-packages',
+    });
   },
 
   /**
@@ -141,11 +158,16 @@ export const executorPackagesApi = {
    * （executor-packages-keyset-paging.test.tsx）。
    */
   listLatest: async (): Promise<ExecutorPackage[]> => {
-    const res = await client.get<{ items?: ExecutorPackage[]; total?: number }>(
-      '/executor-packages',
-      { params: { page: 1, pageSize: 100, status: 'active' } },
-    );
-    return res.items ?? [];
+    const body: unknown = await client.get('/executor-packages', {
+      params: { page: 1, pageSize: 100, status: 'active' },
+    });
+    return parsePageResponse<ExecutorPackage>(
+      body,
+      { module: 'executor-packages.listLatest', endpoint: '/executor-packages' },
+      // 安装向导的固定切片：契约要求「无可用包」时向导降级而不是阻断安装流程。
+      // 这是**已文档化的例外**，不要扩散到分页列表端点（见 PageParseOptions.lenientItems）。
+      { lenientItems: true },
+    ).items;
   },
 
   /** 获取单个安装包详情 */

@@ -41,12 +41,14 @@ export const ExecuteRequestSchema = z.looseObject({
   "task": TaskConfigSchema,
   "params": z.record(z.string(), z.unknown()).nullable().optional(),
   "secrets": z.record(z.string(), z.unknown()).nullable().optional(),
+  "attemptSeq": z.number().int().optional(),
 });
 export type ExecuteRequest = z.infer<typeof ExecuteRequestSchema>;
 
 export const HeartbeatPayloadSchema = z.looseObject({
   "registrationConflict": z.boolean().optional(),
   "taskSandbox": z.enum(["", "bwrap"]).optional(),
+  "capabilities": z.array(z.string()).optional(),
 });
 export type HeartbeatPayload = z.infer<typeof HeartbeatPayloadSchema>;
 
@@ -129,6 +131,7 @@ export const CallbackPayloadSchema = z.strictObject({
   "artifacts": z.array(CallbackArtifactSchema).optional(),
   "result": z.record(z.string(), z.unknown()).optional(),
   "traceparent": z.string().optional(),
+  "attemptSeq": z.number().int().optional(),
 });
 export type CallbackPayload = z.infer<typeof CallbackPayloadSchema>;
 

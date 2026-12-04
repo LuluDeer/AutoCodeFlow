@@ -91,9 +91,8 @@ export const LAYOUT_TOKENS = {
  * （约 18 处、多为 DashboardPage）——两者并存造成"同页面两种圆角"。
  * 现已在 buildAntdTheme 的 `components.Card.borderRadius` 统一声明（值取自
  * 本常量），各页覆写已删除；调用点无需再写 style。
- * 注：LoginPage 的提交按钮、DashboardEmptyGuide 的虚线引导块也用 10，但那是
- * **按钮/自绘容器**而非 Card，语义不同，故不走本令牌（若将来要统一，应各自
- * 走 Button 组件令牌与容器令牌）。
+ * 注：LoginPage 的提交按钮也用 10，但那是**按钮**而非 Card，语义不同，故不走本
+ * 令牌（若将来要统一，应各自走 Button 组件令牌与容器令牌）。
  */
 export const CARD_RADIUS = 10;
 
@@ -127,6 +126,17 @@ export const CHART_COLORS = {
   concurrent: SEMANTIC_COLORS.warning,
   grid: (isDark: boolean) => (isDark ? SEMANTIC_COLORS.gridDark : SEMANTIC_COLORS.gridLight),
   axisText: (isDark: boolean) => (isDark ? '#94A3B8' : '#475569'),
+  /**
+   * T3（P2）：Recharts Tooltip 内容样式工厂——暗色面不再是白底黑字（recharts
+   * 默认 `#fff` / `#ccc`），亮色面也不刺眼。三色全部取自本文件的主题面令牌：
+   * 容器背景 / 边框 / 文字（文字与 axisText 同源 = 两个主题面的 textSecondary），
+   * 不新造 hex，跟随 MASTER.md 色板单点演进。
+   */
+  tooltip: (isDark: boolean) => ({
+    backgroundColor: isDark ? DARK_TOKENS.container : LIGHT_TOKENS.container,
+    borderColor: isDark ? DARK_TOKENS.border : LIGHT_TOKENS.border,
+    color: isDark ? DARK_TOKENS.textSecondary : LIGHT_TOKENS.textSecondary,
+  }),
 } as const;
 
 /**

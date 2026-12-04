@@ -44,6 +44,7 @@ import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { collectMatrix, decisionFor, ROOT } from "./ssrf-category-matrix.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, "push");
 
@@ -287,7 +288,7 @@ function runSelftest() {
   process.exit(failed === 0 ? 0 : 1);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   if (process.argv.includes("--selftest")) runSelftest();
   else main();
 }

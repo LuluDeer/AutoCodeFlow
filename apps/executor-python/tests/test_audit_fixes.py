@@ -19,6 +19,8 @@ import pytest
 from routers import execute as execute_module
 from routers.execute import ExecuteRequest
 
+from ._pull_loop import FastPullLoopHarness
+
 
 # ---------------------------------------------------------------------------
 # 共享小工具
@@ -136,22 +138,29 @@ def test_run_task_timeout_unregisters_entry_via_run_and_callback(tmp_path, monke
 # ---------------------------------------------------------------------------
 
 class TestPullPayloadValidation:
-    async def _run_loop_briefly(self, seconds=1.4):
-        import scheduler as scheduler_module
-        task = asyncio.create_task(scheduler_module.pull_task())
-        await asyncio.sleep(seconds)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    async def _run_loop_until_effect(self):
+        """LOOP-TICK：第 1 轮 pull 发出且 failed 回调落地即停（0 墙钟秒）。
+
+        旧写法 `_run_loop_briefly(1.4)` 是「猜 1.4s 够不够」——实测这 1.4s 全部
+        是循环自己的空轮小退避（200ms–1s），轮次本身是微秒级。现在等**事件**：
+        `count_round()`（pull 真的发了一轮）+ `signal_effect()`（本条用例关心的
+        副作用 —— failed 回调已发）。两者缺一即红，见 tests/_pull_loop.py。
+        """
+        await self._loop.run(rounds=1, wait_effect=True)
 
     async def _setup_common(self, monkeypatch, resp):
         import scheduler as scheduler_module
+        # 跨用例隔离：重复投递护栏是模块级单条记录（A-3 的载荷已被终结）。
+        scheduler_module.reset_pull_dedup_state_for_test()
+        self._loop = FastPullLoopHarness(monkeypatch)
         token_mock = AsyncMock(return_value='static-token')
         monkeypatch.setattr(scheduler_module, 'get_current_token', token_mock)
 
         async def fake_heal(client, method, url, **kwargs):
+            # 一轮 pull 真的发出去了（`_pull_loop_sleep` 已被 harness 换成不真等）。
+            self._loop.count_round()
+            # 真长轮询会 await 网络 IO；内存替身必须自己让出一次事件循环。
+            await asyncio.sleep(0)
             return resp
 
         monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
@@ -175,12 +184,14 @@ class TestPullPayloadValidation:
 
         async def fake_reject(eid, reason, tp=None):
             rejections.append((eid, reason, tp))
+            # 副作用落地：failed 回调已发（驱动 harness 收车）。
+            self._loop.signal_effect()
 
         monkeypatch.setattr(execute_module, 'reject_pulled_execution', fake_reject)
         monkeypatch.setattr(execute_module, 'accept_execution',
                             lambda *a, **k: pytest.fail('accept must not be reached'))
 
-        await self._run_loop_briefly()
+        await self._run_loop_until_effect()
 
         assert len(rejections) == 1
         eid, reason, tp = rejections[0]
@@ -205,11 +216,14 @@ class TestPullPayloadValidation:
         rejections = []
 
         async def fake_reject(eid, reason, tp=None):
+            # 第 3 位入参就是 traceparent（第 2 位是 reason）——本用例只断言两者透传。
             rejections.append((eid, tp))
+            # 副作用落地：failed 回调已发（驱动 harness 收车）。
+            self._loop.signal_effect()
 
         monkeypatch.setattr(execute_module, 'reject_pulled_execution', fake_reject)
 
-        await self._run_loop_briefly()
+        await self._run_loop_until_effect()
 
         assert rejections == [
             ('exec-a3-tp',
@@ -777,3 +791,97 @@ def test_prepare_rlimit_survives_missing_resource_module(monkeypatch):
     monkeypatch.setattr(sandbox, '_win32_rlimit_noted', True)
     monkeypatch.setattr(sandbox, 'sys', type('_Sys', (), {'platform': 'win32'})())
     assert execute_module._prepare_rlimit_limits(60) is None
+
+# ---------------------------------------------------------------------------
+# R11 · task-46：uv 两个阶段的**超时预算常量**（此前零守卫）
+#
+# 变异反证：把 `UV_PIP_TIMEOUT_SECONDS` 由 300 改成 30，整套 pytest 全绿——
+# 现有用例只把它 monkeypatch 成 5 去驱动超时分支，从不钉**真实预算**，因此
+# 「pip 装大依赖树需要几分钟」这条承诺没有任何东西守着。
+#
+# 判据：python 的两个预算必须与 executor-node 的同名常量**秒级相等**
+# （`execute-interpreter.ts` 的 UV_VENV_TIMEOUT_MS / UV_PIP_TIMEOUT_MS 除以
+# 1000）。跨端对齐不是洁癖：同一任务派到两种执行器上，超时预算不同会让
+# 「换一台机器就跑不完」，而两端的失败文案都只是「uv pip install 超时」。
+# ---------------------------------------------------------------------------
+
+def test_uv_timeout_budgets_match_node_executor():
+    """① venv 120s / pip 300s，且与 node 侧逐值相等（跨端预算不得漂移）。"""
+    import re as _re
+    from pathlib import Path as _Path
+
+    from routers import execute as execute_module
+
+    node_source = (
+        _Path(__file__).resolve().parents[2]
+        / 'executor-node' / 'src' / 'routes' / 'execute-interpreter.ts'
+    ).read_text(encoding='utf-8')
+
+    def _node_ms(name: str) -> int:
+        m = _re.search(rf'const {name} = ([0-9_]+);', node_source)
+        assert m, f'{node_source} 里找不到 {name}'
+        return int(m.group(1).replace('_', ''))
+
+    assert execute_module.UV_VENV_TIMEOUT_SECONDS == _node_ms('UV_VENV_TIMEOUT_MS') // 1000, (
+        'venv 预算与 node 侧不一致'
+    )
+    assert execute_module.UV_PIP_TIMEOUT_SECONDS == _node_ms('UV_PIP_TIMEOUT_MS') // 1000, (
+        'pip 预算与 node 侧不一致'
+    )
+    # 绝对量级也要钉住：pip 装依赖树远慢于建 venv，300s 是「能装完一个真实
+    # 依赖树」的下限（30s 会把常见任务全部判超时）。
+    assert execute_module.UV_VENV_TIMEOUT_SECONDS == 120
+    assert execute_module.UV_PIP_TIMEOUT_SECONDS == 300
+
+# ---------------------------------------------------------------------------
+# R11 · task-46：`_prepare_cancelled` 的**恒真/恒假方向**（此前零守卫）
+#
+# 变异反证：把 `_prepare_cancelled` 改成 `return False`，整套 pytest 全绿。
+# 原因是既有的两条 A-5 用例靠 `run_task` 入口与 spawn 前的**内联**
+# `entry.cancelled` 判断兜住，而真正的**逐阶段检查点**——`should_cancel=` 传进
+# `_download_package`（逐 chunk 中断下载）与 `ensure_venv`（venv/pip 阶段中断）
+# 的那两处——完全没人守。这两处失效时的用户可见后果是：kill 之后任务继续
+# 下载/安装（最长数分钟），槽位迟迟不释放。
+#
+# 下面三条钉的是**谓词的判定方向**本身，不依赖任何下游是否另有兜底。
+# ---------------------------------------------------------------------------
+
+def _fake_live_entry(cancelled: bool, proc=None):
+    """构造一个只带 `_prepare_cancelled` 所需字段的最小 entry。"""
+    entry = type('_E', (), {})()
+    entry.cancelled = cancelled
+    entry.proc = proc
+    return entry
+
+
+def test_prepare_cancelled_predicate_direction():
+    """判据必须是「已 cancelled **且** 尚未 spawn」——两个方向都要能区分。"""
+    from routers import execute as execute_module
+
+    # 已取消 + 未 spawn ⇒ 真（检查点命中，静默收敛）
+    assert execute_module._prepare_cancelled(_fake_live_entry(True, None)) is True
+    # 未取消 ⇒ 假（正常跑）
+    assert execute_module._prepare_cancelled(_fake_live_entry(False, None)) is False
+    # 已取消但**已 spawn** ⇒ 假：进程已经起来了，归 kill 端点的树杀路径，
+    # 不能让 prepare 检查点把运行中的执行也判成「prepare 早退」（否则会漏掉
+    # 终态回调）。
+    assert execute_module._prepare_cancelled(_fake_live_entry(True, object())) is False
+    # 没有 entry（进程内直调）⇒ 假，绝不把「查不到」当成「已取消」。
+    assert execute_module._prepare_cancelled(None) is False
+
+
+def test_prepare_checkpoints_are_wired_into_download_and_venv(monkeypatch, tmp_path):
+    """`should_cancel` 必须**真的**接到 `_prepare_cancelled(entry)` 上。
+
+    变异：把两处 `should_cancel=lambda: _prepare_cancelled(entry)` 换成
+    `lambda: False` ⇒ 本用例转红（下载/venv 阶段不再响应 kill）。
+    """
+    import inspect
+
+    from routers import execute as execute_module
+
+    src = inspect.getsource(execute_module.run_task)
+    # 两处调用点：zip 下载逐 chunk 检查、ensure_venv 的 venv/pip 阶段检查。
+    assert src.count('should_cancel=lambda: _prepare_cancelled(entry)') == 2, (
+        '下载与 venv 两处的 should_cancel 必须都接到 _prepare_cancelled(entry)'
+    )

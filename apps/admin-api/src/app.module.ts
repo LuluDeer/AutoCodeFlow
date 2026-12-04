@@ -16,6 +16,10 @@ import * as Joi from "joi";
 import configuration, {
   buildTypeOrmDataSourceOptions,
 } from "./config/configuration";
+import {
+  EXECUTOR_PULL_WAIT_DEFAULT_MS,
+  EXECUTOR_PULL_WAIT_HARD_CAP_MS,
+} from "./common/utils/executor-pull-wait-contract.util";
 // R04（2026-11-05）：自检 hermeticity 开关——`SELFTEST_SKIP_ENV_FILE=1` 时不读 `.env`。
 // 默认关闭 ⇒ 生产 / CI / compose 行为逐字节不变（详见该文件头注与 PLAYBOOK §7.4）。
 import {
@@ -67,6 +71,13 @@ import { ProjectsModule } from "./modules/project/projects.module";
 import { ApiKeysModule } from "./modules/api-keys/api-keys.module";
 // ARCH-25: 任务 runtime 注册表（@Global 描述层，内置 python/node/shell）。
 import { RuntimeModule } from "./modules/runtime/runtime.module";
+// N7: 最小方案卡预览（GCO 证伪切片）——无 DB、无 LLM 的 ADMIN-only 面。
+import { WorkbenchModule } from "./modules/workbench/workbench.module";
+// ADR-040 / P1: Capability 注册表（entity + CRUD + 确定性校验）。
+import { CapabilityModule } from "./modules/capability/capability.module";
+import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
+// N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
+import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
 
 @Module({
   imports: [
@@ -124,11 +135,13 @@ import { RuntimeModule } from "./modules/runtime/runtime.module";
           .pattern(/^\d{1,9}(\.\d{1,9}){0,3}$/),
         // ARCH-32: pull 派发长轮询参数（configuration.ts executor 节消费）。
         // wait 上限 55s —— 须低于反代/网关通用 60s 读超时（SSE 专用位置除外）。
+        // R17/task-67：默认值与硬帽取自 executor-pull-wait-contract.util 的
+        // 唯一来源，避免 Joi/configuration/controller 三处字面量各自漂移。
         EXECUTOR_PULL_WAIT_MS: Joi.number()
           .integer()
           .min(0)
-          .max(55000)
-          .default(25000),
+          .max(EXECUTOR_PULL_WAIT_HARD_CAP_MS)
+          .default(EXECUTOR_PULL_WAIT_DEFAULT_MS),
         EXECUTOR_PULL_TTL_MS: Joi.number().integer().min(1000).default(900000),
         // ARCH-33（ADR-016）：控制面命令队列的载荷过期阈值
         // （configuration.ts executor.cmdTtlMs 消费）。默认 30min，**长于**
@@ -227,6 +240,22 @@ import { RuntimeModule } from "./modules/runtime/runtime.module";
         // WEBHOOK_THROTTLE 同值双轨——ARCH-27 豁免下的文档化注册）。
         THROTTLE_WEBHOOK_LIMIT: Joi.number().integer().min(1).default(60),
         THROTTLE_WEBHOOK_TTL: Joi.number().integer().min(1000).default(60000),
+
+        // PULL-THROTTLE（2026-12-01）：pull 路由机器面独立档（与
+        // executor.controller.ts 的 EXECUTOR_PULL_THROTTLE 同值双轨——ARCH-27
+        // 豁免下的文档化注册）。默认 600 的推导：max_concurrent_tasks(10) ×
+        // 60 / 最短任务秒数(1)；pull 循环删掉固定 sleep(1) 后请求速率正比于
+        // 任务完成速率，全局默认 60/min 会把高峰期打成 429 并让吞吐回落。
+        // NAT/同出口多执行器不共享本档（桶键是 executor:{address}，B-2），
+        // 仅**不带** x-executor-address 的旧执行器退回 IP 桶时需按台数上调。
+        EXECUTOR_PULL_THROTTLE_LIMIT: Joi.number()
+          .integer()
+          .min(1)
+          .default(600),
+        EXECUTOR_PULL_THROTTLE_TTL: Joi.number()
+          .integer()
+          .min(1000)
+          .default(60000),
 
         // F-6: opt-in — set true ONLY behind a trusted reverse proxy that
         // overwrites X-Forwarded-For. Default false keeps req.ip equal to the
@@ -769,6 +798,10 @@ import { RuntimeModule } from "./modules/runtime/runtime.module";
     ApiKeysModule,
     ProjectsModule,
     RuntimeModule,
+    WorkbenchModule,
+    CapabilityModule,
+    ImIdentityModule,
+    CapabilityActivationModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

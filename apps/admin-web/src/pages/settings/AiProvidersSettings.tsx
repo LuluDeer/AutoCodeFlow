@@ -293,7 +293,7 @@ export default function AiProvidersSettings() {
         okText={t('aiProviders.save')}
         cancelText={t('aiProviders.cancel')}
         confirmLoading={saving}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" preserve={false}>
           <Form.Item

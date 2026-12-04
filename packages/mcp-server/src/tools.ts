@@ -11,7 +11,7 @@
  *
  * 已搬出：audit(1) / project(3) / executor(3) / task(21) / deployment(9)。
  * 仍在本文件：application(6) / mutex(4) / observability(3) / sop(6)。
- * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（56 个工具的
+ * 搬迁纪律：`server.tool` 调用块**整块搬移、逐字节不改**（63 个工具的
  * name/description/schema 是对外契约，`tool-schema-fidelity.test.ts` 守着）。
  *
  * ⚠️ **application 组已评估、结论是「不拆」** —— 理由写在 `registerApplicationTools`
@@ -28,9 +28,11 @@ import {
   JSON_CONTENT,
   JSON_ERROR,
   UUID_PATH_ID,
+  applicationManifestWithinLimits,
   deploymentEnvWithinLimits,
   rejectRedactionSentinel,
   textWithin,
+  withStructuredToolErrors as withStructuredToolErrorsBase,
 } from "./tools/shared";
 import type { ApiCall } from "./tools/shared";
 
@@ -49,14 +51,66 @@ export {
   findRedactionSentinel,
   jsonByteLength,
   utf8ByteLength,
-  withStructuredToolErrors,
 } from "./tools/shared";
 export type { ApiCall, ToolErrorStructuredContent } from "./tools/shared";
+
+/**
+ * R31-E2 注册边界 + N27 按需检索入口。
+ *
+ * 真实 MCP server 在这里拿到 `tool_search`；既有 register*Tools 的 63 工具面
+ * 不动（tools.test.ts 的 full-surface 断言仍按原集合校验）。handler 读的是
+ * SDK 的 `_registeredTools`，即运行时真实工具表，不是测试夹具。
+ */
+export function withStructuredToolErrors(server: McpServer): McpServer {
+  type RegisteredToolLike = {
+    description?: string;
+    annotations?: { readOnlyHint?: boolean };
+  };
+  const wrapped = withStructuredToolErrorsBase(server);
+
+  // ---- tool_search ----------------------------------------------------------
+  server.tool(
+    "tool_search",
+    "Search the registered AutoCodeFlow tools on demand by keyword/tag; returns a ranked, bounded list instead of loading all 63 tools into the model context.",
+    {
+      keyword: z.string().optional().describe("Keyword matched against tool names and descriptions"),
+      tags: z.array(z.string()).optional().describe("Optional tags; any matching tag keeps a tool"),
+      limit: z.number().int().optional().describe("Maximum results (default 10, max 50)"),
+    }, { readOnlyHint: true },
+    async ({ keyword, tags, limit }) => {
+      const registered = (
+        server as unknown as {
+          _registeredTools?: Record<string, RegisteredToolLike>;
+        }
+      )._registeredTools ?? {};
+      const tools: ToolDefinition[] = Object.entries(registered).map(
+        ([name, definition]) => {
+          const access =
+            definition.annotations?.readOnlyHint === false ? "write" : "read";
+          const domain = name.split("_")[0] ?? "";
+          return {
+            name,
+            description: definition.description ?? "",
+            tags: Array.from(new Set([access, domain].filter(Boolean))),
+          };
+        },
+      );
+      return JSON_CONTENT(searchTools({ keyword, tags, limit }, tools));
+    },
+  );
+
+  return wrapped;
+}
 
 // 已搬出的工具组：同样再导出，`tools.ts` 仍是唯一的对外入口（S1 聚合出口）。
 export { registerAuditTools } from "./tools/audit";
 export { registerExecutorTools } from "./tools/executor";
 export { registerProjectTools } from "./tools/project";
+export { registerTurnaroundTools } from "./tools/turnaround-tools";
+
+// N27：ToolSearch 纯函数的对外出口；注册块见下方 withStructuredToolErrors 包装。
+import { searchTools, type ToolDefinition } from "./tool-search";
+export { searchTools } from "./tool-search";
 
 // task 组（21 个工具）的 6 个子域实现。**只在本文件里 import**（不 re-export）——
 // 对外出口仍是下面那个 `registerTaskTools` 聚合器。
@@ -153,12 +207,12 @@ export function registerTaskTools(server: McpServer, call: ApiCall): void {
  * **假设现在硬拆，收益是什么**（我算过，结论是「只有口径收益」）：最长函数 194 → ~110、
  * `tools.ts` 非注释 726 → ~572 ⇒ 掉到 600 以下 ⇒ 反而**强制删掉基线条目**并把
  * `$ratchet.maxEntries` 从 98 下调到 97。**没有任何一条判据因此变强**（194 本来就在
- * 300 以内），而 56 个工具块 / `EXPECTED_TOOL_COUNT` / 文档分域计数 / `admin-hints`
+ * 300 以内），而 63 个工具块 / `EXPECTED_TOOL_COUNT` / 文档分域计数 / `admin-hints`
  * 的「每个文件 ≥1 个 `server.tool` 注册」全是新增的搬迁风险面。
  *
  * ⚠️ 写本段头注时踩过的坑：注释里**不能出现 `server.tool` 的完整调用写法**
  * （工具名 + 左括号）—— `scripts/lib/mcp-tool-sources.mjs` 的扫描面自检按它计
- * 56 个工具，注释里多写两次就报「出现 58 次，期望 56 次」⇒ `check-interface-maps`
+ * 63 个工具，注释里多写两次就报「出现 65 次，期望 63 次」⇒ `check-interface-maps`
  * 与 `check-consumer-routes` 直接 exit 1（实测）。要提它请写不带括号的形式。
  *
  * 若要动：先读 `docs/PLAN-CLAIMS.md` 自治优化第 8~12 轮那四条「已知未收口」，
@@ -198,24 +252,28 @@ export function registerApplicationTools(
     "ADMIN only. Register a new application (POST /applications is @Roles(ADMIN)). Required fields: name (unique, max 100 chars), version (e.g. 1.0.0), runtime (e.g. node/python).",
     {
       name: z.string().max(100).describe("Unique application name"),
-      version: z.string().describe("Application version number, e.g. 1.0.0"),
-      runtime: z.string().describe("Runtime type, e.g. node or python"),
+      // R21/task-84：以下 7 个上限逐字对齐 CreateApplicationDto 的 @MaxLength
+      // （apps/admin-api/src/modules/application/dto/application.dto.ts:72/82/92/97/102/119/124）。
+      // 此前只声明了 z.string() ⇒ MCP 放行、后端 400，与 R20 的 content 同形。
+      version: textWithin(50).describe("Application version number, e.g. 1.0.0"),
+      runtime: textWithin(50).describe("Runtime type, e.g. node or python"),
       // R111-A1 上限出处：CreateApplicationDto.description 的 @MaxLength(500)
       // （apps/admin-api/src/modules/application/dto/application.dto.ts:27）。
       description: textWithin(500)
         .optional()
         .describe("Application description (max 500 chars)"),
-      gitRepo: z.string().optional().describe("Git repository URL"),
-      gitBranch: z.string().optional().describe("Git branch"),
-      gitCommit: z.string().optional().describe("Git commit SHA"),
-      manifest: z
-        .record(z.string(), z.unknown())
+      gitRepo: textWithin(2048).optional().describe("Git repository URL"),
+      gitBranch: textWithin(255).optional().describe("Git branch"),
+      gitCommit: textWithin(128).optional().describe("Git commit SHA"),
+      // R23/task-94：后端 CreateApplicationDto.manifest 有
+      // ApplicationManifestSizeConstraint（JSON 序列化 ≤65536 UTF-8 字节）。
+      manifest: applicationManifestWithinLimits()
         .optional()
-        .describe("Application manifest object"),
+        .describe("Application manifest object (max 65536 UTF-8 bytes when serialized)"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
-      entrypoint: z.string().optional().describe("Entry point command"),
-      packageUrl: z.string().optional().describe("Package download URL"),
+      entrypoint: textWithin(2000).optional().describe("Entry point command"),
+      packageUrl: textWithin(2048).optional().describe("Package download URL"),
       // F1（本轮审计）：漏字段 = 静默丢弃。MCP SDK 把工具的原始 shape 归一成
       // z.object(shape) 再 parse，zod 默认**剥掉未声明的键**——所以
       // `create_application{approvalRequired:true}` 曾经发出去的是
@@ -253,25 +311,28 @@ export function registerApplicationTools(
       description: textWithin(500)
         .optional()
         .describe("Application description (max 500 chars)"),
-      version: z.string().optional().describe("Application version number"),
-      runtime: z.string().optional().describe("Runtime type"),
+      // R21/task-84：UpdateApplicationDto 是 PartialType(CreateApplicationDto)，
+      // 同样继承 @MaxLength(50)/(50)/(2048)/(255)/(128)/(2000)/(2048)。
+      version: textWithin(50).optional().describe("Application version number"),
+      runtime: textWithin(50).optional().describe("Runtime type"),
       status: z
-        .string()
+        .enum(["active", "deploying", "failed"])
         .optional()
         .describe(
           "Application status: active | deploying | failed (ApplicationStatus enum)",
         ),
-      gitRepo: z.string().optional().describe("Git repository URL"),
-      gitBranch: z.string().optional().describe("Git branch"),
-      gitCommit: z.string().optional().describe("Git commit SHA"),
-      manifest: z
-        .record(z.string(), z.unknown())
+      gitRepo: textWithin(2048).optional().describe("Git repository URL"),
+      gitBranch: textWithin(255).optional().describe("Git branch"),
+      gitCommit: textWithin(128).optional().describe("Git commit SHA"),
+      // R23/task-94：后端 CreateApplicationDto.manifest 有
+      // ApplicationManifestSizeConstraint（JSON 序列化 ≤65536 UTF-8 字节）。
+      manifest: applicationManifestWithinLimits()
         .optional()
-        .describe("Application manifest object"),
+        .describe("Application manifest object (max 65536 UTF-8 bytes when serialized)"),
       // R115：后端 env 上限 50 键 / 键值各 4096 UTF-8 字节（app-deployment.dto.ts:24-25）。
       env: deploymentEnvWithinLimits().optional().describe("Environment variables"),
-      entrypoint: z.string().optional().describe("Entry point command"),
-      packageUrl: z.string().optional().describe("Package download URL"),
+      entrypoint: textWithin(2000).optional().describe("Entry point command"),
+      packageUrl: textWithin(2048).optional().describe("Package download URL"),
       // R111-A1 上限出处：UpdateApplicationDto.webhookSecret 的 @MaxLength(256)
       // （application.dto.ts:102）。
       webhookSecret: textWithin(256)
@@ -717,6 +778,27 @@ export function registerObservabilityTools(
           errorCode: "UNEXPECTED_RESPONSE_SHAPE",
         });
       }
+      // R114-B：GET /executors 被 findAll 的 EXECUTOR_LIST_LIMIT 截断，真实总数只在
+      // /executors/runtime-config。拿不到就标 null，绝不冒充「未截断」。
+      let executorsTotal: number | null = null;
+      let listLimit: number | null = null;
+      let truncated: boolean | null = null;
+      let configNote = "";
+      try {
+        const cfg = await call<{
+          executorTotal?: unknown;
+          listLimit?: unknown;
+        }>("GET", "/executors/runtime-config");
+        const total = cfg?.executorTotal;
+        const limit = cfg?.listLimit;
+        if (typeof total === "number" && Number.isFinite(total)) executorsTotal = total;
+        if (typeof limit === "number" && Number.isFinite(limit)) listLimit = limit;
+        // 判据=已返回行是否覆盖全部执行器，比「总数 > listLimit」更准（空列表也会被截断）。
+        if (executorsTotal !== null) truncated = executorsTotal > rows.length; // mutation-residue-ok: 截断判据须严格大于已返回行数，边界相等不算截断
+        else configNote = " runtime-config fields missing: truncation unknown (truncated=null).";
+      } catch {
+        configNote = " runtime-config request failed: truncation unknown (truncated=null).";
+      }
       const summary = rows
         .map((r) => {
           const deadLetterCount = r["deadLetterCount"];
@@ -738,7 +820,15 @@ export function registerObservabilityTools(
           0,
         ),
         executors: summary,
-        note: "Counts are executor-side callback payloads awaiting replay (last heartbeat value). Files live in <work_dir>/callbacks/dead-letter on each executor host.",
+        executorsTotal,
+        listLimit,
+        truncated,
+        note:
+          "Counts are executor-side callback payloads awaiting replay (last heartbeat value). " +
+          "Files live in <work_dir>/callbacks/dead-letter on each executor host. " +
+          (executorsTotal === null
+            ? `Only ${rows.length} executor(s) returned; total unknown.${configNote} The sum may be understated.`
+            : `Covered ${rows.length}/${executorsTotal} executors; if truncated=true the sum may be understated (dead letters on later executors are invisible).`),
       });
     },
   );
@@ -839,23 +929,42 @@ export function registerSopTools(server: McpServer, call: ApiCall): void {
   // ---- sop_get --------------------------------------------------------------
   server.tool(
     "sop_get",
-    "ADMIN only. Get one SOP by ID: metadata, current version, front-matter and markdown body. Use sop_list to resolve IDs.",
+    "ADMIN only. Get one SOP by ID or slug: metadata, current version, front-matter and markdown body. Use sop_list to resolve IDs; pass slug when you already have it.",
     {
-      sopId: UUID_PATH_ID.describe("SOP ID (UUID)"),
+      sopId: UUID_PATH_ID.optional().describe("SOP ID (UUID)"),
+      slug: z
+        .string()
+        .optional()
+        .describe("SOP slug (unique index); alternative to sopId"),
     }, { readOnlyHint: true },
-    async ({ sopId }) => {
-      const data = await call<unknown>("GET", `/sop/${sopId}`);
-      return JSON_CONTENT(data);
+    async ({ sopId, slug }) => {
+      // AGENT-PARITY：agent 端 sop_get 支持 id 或 slug，两端必须同口径。
+      // 两者都给也拒绝——避免 id/slug 指向不同 SOP 时静默选一个。
+      const usageError = () =>
+        JSON_ERROR({ error: "Provide either sopId or slug" });
+      if (sopId && slug) return usageError();
+      if (sopId) {
+        const data = await call<unknown>("GET", `/sop/${sopId}`);
+        return JSON_CONTENT(data);
+      }
+      if (slug) {
+        const data = await call<unknown>(
+          "GET",
+          `/sop/by-slug/${encodeURIComponent(slug)}`,
+        );
+        return JSON_CONTENT(data);
+      }
+      return usageError();
     },
   );
 
   // ---- sop_assignments_pending ----------------------------------------------
-  // 两种读形态对齐既有端点：sopId → GET /sop/:id/assignments（客户端按非终态
-  // 过滤）；assignmentId → GET /sop/assignments/:id（含澄清对话全量，供
+  // 两种读形态对齐既有端点：sopId → GET /sop/:id/assignments/page（分页信封，
+  // 客户端按非终态过滤）；assignmentId → GET /sop/assignments/:id（含澄清对话全量，供
   // sop_clarification_reply 拿 clarificationId）。
   server.tool(
     "sop_assignments_pending",
-    "ADMIN only. Inspect pending SOP work. Pass sopId to list that SOP's non-terminal assignments (assigned/in_progress/blocked/stalled — completed/failed/cancelled are excluded), or pass assignmentId to fetch one assignment's full detail including its clarification conversation (the clarification ids feed sop_clarification_reply).",
+    "ADMIN only. Inspect pending SOP work. Pass sopId to page through that SOP's non-terminal assignments (assigned/in_progress/blocked/stalled — completed/failed/cancelled are excluded); `offset`/`limit` page over raw assignments (newest first), and the response reports pendingTotal / truncated so an empty page never silently means 'no pending work'. Pass assignmentId to fetch one assignment's full detail including its clarification conversation (the clarification ids feed sop_clarification_reply).",
     {
       sopId: UUID_PATH_ID.optional().describe(
         "List non-terminal assignments of this SOP",
@@ -863,8 +972,22 @@ export function registerSopTools(server: McpServer, call: ApiCall): void {
       assignmentId: UUID_PATH_ID.optional().describe(
         "Return this assignment's full detail (includes clarifications)",
       ),
+      offset: z
+        .number()
+        .int()
+        .min(0)
+        .max(1_000_000)
+        .optional()
+        .describe("Raw assignment offset (default 0); increment by limit to reach older work"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Raw assignment page size (default 100, max 200)"),
     }, { readOnlyHint: true },
-    async ({ sopId, assignmentId }) => {
+    async ({ sopId, assignmentId, offset, limit }) => {
       if (assignmentId) {
         const data = await call<unknown>(
           "GET",
@@ -873,18 +996,45 @@ export function registerSopTools(server: McpServer, call: ApiCall): void {
         return JSON_CONTENT(data);
       }
       if (sopId) {
-        const rows = await call<Array<{ status?: string }>>(
+        const params = new URLSearchParams({
+          ...(offset === undefined ? {} : { offset: String(offset) }),
+          ...(limit === undefined ? {} : { limit: String(limit) }),
+        });
+        const qs = params.toString();
+        const page = await call<{
+          items?: Array<{ status?: string }>;
+          hasMore?: boolean;
+          total?: number;
+          pendingTotal?: number;
+          limit?: number;
+          offset?: number;
+        }>(
           "GET",
-          `/sop/${sopId}/assignments`,
+          // 路径里的字面 `?` 必须在 query 插值之前：consumer-routes 守卫按
+          // split("?")[0] 剥查询串再归一 ${...}，若写成 `${qs ? ...}` 会把
+          // 条件表达式误归一成尾部 `{}` 而与 openapi 路径不匹配。空 qs 时
+          // 末尾多个 `?` 对 GET 无害。
+          `/sop/${sopId}/assignments/page?${qs}`,
         );
-        const items = (Array.isArray(rows) ? rows : []).filter((r) =>
-          (SOP_PENDING_STATUSES as readonly string[]).includes(r?.status ?? ""),
+        const items = (Array.isArray(page?.items) ? page.items : []).filter(
+          (r) =>
+            (SOP_PENDING_STATUSES as readonly string[]).includes(r?.status ?? ""),
         );
+        const pendingTotal =
+          typeof page?.pendingTotal === "number" ? page.pendingTotal : null;
         return JSON_CONTENT({
           sopId,
           pendingCount: items.length,
+          pendingTotal,
+          truncated:
+            page?.hasMore === true ||
+            (pendingTotal !== null && items.length < pendingTotal),
+          total:
+            typeof page?.total === "number" ? page.total : null, // mutation-residue-ok: 后端可选字段缺省回填 null 是合法形态，非派生字段钉常量
+          limit: typeof page?.limit === "number" ? page.limit : null,
+          offset: typeof page?.offset === "number" ? page.offset : null,
           items,
-          note: "Terminal statuses (completed/failed/cancelled) are filtered out. Pass assignmentId to see one assignment's clarifications.",
+          note: "Terminal statuses (completed/failed/cancelled) are filtered out. offset/limit page over raw assignments (newest first); pass assignmentId to see one assignment's clarifications.",
         });
       }
       return JSON_ERROR({

@@ -924,3 +924,102 @@ def test_reserved_device_name_table_matches_node():
         | {f'com{i}' for i in range(1, 10)}
         | {f'lpt{i}' for i in range(1, 10)}
     )
+
+
+# ---------------------------------------------------------------------------
+# R12 · task-48：`_resolve_within_dest` 的**解析闸门**（此前零守卫）
+#
+# 变异反证（R12 变异普查，整仓 pytest 全绿）：把
+# `if resolved != dest_root and not resolved.is_relative_to(dest_root):` 的
+# 条件改成恒假（即删掉这一层闸门），**整套 2257 例无一转红**。
+#
+# 为什么既有用例拦不住：`test_safe_extract_rejects_symlink_entry` 造的是
+# **zip 内**的符号链接条目，被 `_entry_is_symlink` 那条**更早**的闸门先拒
+# 了；`test_safe_extract_rejects_traversal` 的 `../evil.txt` 又被
+# `_reject_absolute_or_escaping` 的**名称闸门**先拒。两层更早的闸门把这条
+# 闸门的每个既有向量都提前吃掉 ⇒ 它从未被真正驱动过。
+#
+# 它守的是**名称闸门看不到**的那一类：条目名完全合法（`link/passwd`），
+# 但 `dest` 里**已经存在**一个指向外部的符号链接（上一次解压的残留、或
+# 缓存/产物目录被外部构造）。名称闸门只读字符串，只有 resolve 之后才看得见
+# 逃逸——这正是 AC-03a 第二层的存在理由。
+#
+# 实测反证（改前红 / 改后绿）：禁用该闸门后，同一份包把 dest **之外**的
+# `outside/passwd` 从 `ORIGINAL` 覆盖成 `PWNED`（真越权写，不是文案）。
+# ---------------------------------------------------------------------------
+
+def test_safe_extract_refuses_pre_existing_symlink_escape(tmp_path):
+    """`dest` 内**已存在**的符号链接指向外部时，解压必须拒绝且不写出任何字节。
+
+    名称闸门看不见这条路径：条目名 `link/passwd` 里没有 `..`、不是绝对路径、
+    也不是盘符路径。只有把目标 resolve 出来才看得出它落在 dest 之外。
+    """
+    dest = tmp_path / 'work'
+    dest.mkdir()
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    victim = outside / 'passwd'
+    victim.write_text('ORIGINAL')
+
+    # 解压根下预置一个指向外部的符号链接（模拟上一次解压残留 / 外部构造）
+    try:
+        os.symlink(outside, dest / 'link')
+    except (OSError, NotImplementedError):  # pragma: no cover - Windows 无权限
+        pytest.skip('本平台无法创建符号链接')
+
+    archive = make_zip(tmp_path / 'evil.zip', {'link/passwd': 'PWNED'})
+
+    with pytest.raises(ZipSafetyError) as exc:
+        safe_extract(archive, dest)
+
+    assert exc.value.violation == 'zip_slip', (
+        f'经符号链接逃逸必须判 zip_slip，实得 {exc.value.violation}')
+    assert victim.read_text() == 'ORIGINAL', (
+        'dest 之外的既有文件被覆盖——解析闸门没生效（真越权写）')
+
+
+def test_resolve_within_dest_rejects_symlink_escape(tmp_path):
+    """直接钉住闸门函数本身：解析后落在 dest 之外 ⇒ 抛 zip_slip。
+
+    与上面那条的差别：这条**只**驱动 `_resolve_within_dest`，不经过
+    `vet_zip` / 名称闸门，因此它单独就能红——即使将来有人重排闸门顺序。
+    """
+    dest = tmp_path / 'work'
+    dest.mkdir()
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'target.txt').write_text('x')
+
+    try:
+        os.symlink(outside, dest / 'link')
+    except (OSError, NotImplementedError):  # pragma: no cover - Windows 无权限
+        pytest.skip('本平台无法创建符号链接')
+
+    # 正常路径：dest 内的目标照常放行
+    assert zip_safety._resolve_within_dest(
+        dest.resolve(), dest / 'ok.txt') == (dest / 'ok.txt').resolve()
+
+    with pytest.raises(ZipSafetyError) as exc:
+        zip_safety._resolve_within_dest(dest.resolve(), dest / 'link' / 'target.txt')
+    assert exc.value.violation == 'zip_slip'
+
+
+def test_cleanup_partial_refuses_paths_outside_root(tmp_path):
+    """`_cleanup_partial` 只删**本次解压创建且解析后仍在根内**的路径。
+
+    变异反证（R12）：把两处 `resolved.is_relative_to(resolved_root)` 条件改成
+    恒真（即去掉闸门），整套 pytest 全绿。后果是**删掉 dest 之外的文件**——
+    清理是"失败路径上的补救"，补救变成破坏源比不清理更糟。
+    """
+    root = tmp_path / 'work'
+    root.mkdir()
+    outside = tmp_path / 'outside.txt'
+    outside.write_text('MUST SURVIVE')
+    inside = root / 'inside.txt'
+    inside.write_text('removable')
+
+    zip_safety._cleanup_partial([inside, outside], [], root.resolve())
+
+    assert not inside.exists(), '本次解压创建的根内文件应被清理'
+    assert outside.exists(), (
+        'dest 之外的文件被清理路径删掉了——闸门没生效（补救变破坏）')

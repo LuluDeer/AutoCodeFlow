@@ -172,7 +172,22 @@ export type RuntimeCounterName =
   // 发生在扇出之前——零个渠道、零次尝试。把它塞进 skipped（= 渠道未配置）
   // 或 failure（= 传输故障）都是伪造事实：前者会让「渠道没配」的看板骗人，
   // 后者会触发一条不该响的投递故障告警。语义既不同，就不能合流。
-  | "autoflow_notification_silenced_total";
+  | "autoflow_notification_silenced_total"
+  // correctness #4（docs/audit/optimization-2026-12-01/correctness-security.md §4）：
+  // stale sweep **超时桶**按 `tasks.timeoutAction` 分流后的动作分布。
+  //
+  // 为什么必须有维度而不是只留日志：这条指标的运维价值是「**有一条超时执行被
+  // 刻意放过了**」——`notify_only` 意味着用户显式选择"宁可跑完也别杀"，sweep
+  // 本轮不下发 kill 也不重排；`unknown` 意味着 `tasks.timeoutAction` 是脏值
+  // （手工改库 / 未来新增枚举而 sweep 未跟进），此时只 kill 不重排。两者都是
+  // 「日志会随轮转消失、而现象会长期存在」的静默面，必须能 `increase(...[1h]) > 0`
+  // 直接告警。
+  //
+  // 维度收敛：`action` 取值是**代码闭集**（见 SWEEP_TIMEOUT_ACTION_LABELS），
+  // 不是用户/模型可写字符串 ⇒ 基数恒为 5，不随任务数/流量增长。
+  // 取值刻意包含 kill/kill_retry/default（常态档）：它们全是 0 或稳定增长同样有
+  // 用——不给常态铺 0 值基线，`notify_only` 的 increase 就无法用同一分母归一。
+  | "autoflow_sweep_timeout_action_total";
 
 /**
  * S3-C5：`autoflow_stale_finalization_deferred_total` 的 `reason` 标签全集。
@@ -207,6 +222,39 @@ export const RUNTIME_STALE_FINALIZATION_DEFERRED_REASONS = [
  */
 export type RuntimeStaleFinalizationDeferredReason =
   (typeof RUNTIME_STALE_FINALIZATION_DEFERRED_REASONS)[number];
+
+/**
+ * correctness #4：`autoflow_sweep_timeout_action_total{action}` 的 `action`
+ * 标签全集。
+ *
+ * 与 `scheduler.service.ts` 的 `TimeoutBucketActionDecision["label"]` **逐字一致**：
+ * 那边用 `import type { SweepTimeoutActionLabel }` 把产出侧钉在这个联合上，
+ * 新增一档策略而忘记登记标签会先在**编译期**红（同
+ * `RuntimeStaleFinalizationDeferredReason` 的做法；metrics 模块位于依赖链上游，
+ * 不能反向 import scheduler 的常量）。
+ *
+ * 五档的语义（与 sweep 侧决策表一一对应）：
+ *   · `notify_only` — 本轮**不 kill、不重排**（只告警）；
+ *   · `kill`        — 显式配置的 kill；
+ *   · `kill_retry`  — 显式配置的 kill_retry；
+ *   · `default`     — 未配置（NULL/缺失/空串，实体列默认，存量任务全在这一档）；
+ *   · `unknown`     — 脏值：按 kill 处理但**不重排**，需人工修正配置。
+ *
+ * ⚠️ `kill` 与 `kill_retry` 在 sweep 侧当前**同向**（都是 kill + 预算内重排）；
+ * 与 `task/timeout-policy.util.ts` 的契约文字（kill＝绝不重试）的差异属
+ * **待独立收口**的口径问题（会改默认行为 + 需发布说明），不在本轮切片内。
+ */
+export const SWEEP_TIMEOUT_ACTION_LABELS = [
+  "notify_only",
+  "kill",
+  "kill_retry",
+  "default",
+  "unknown",
+] as const;
+
+/** `action` 标签的取值类型（sweep 侧只允许写这五档之一）。 */
+export type SweepTimeoutActionLabel =
+  (typeof SWEEP_TIMEOUT_ACTION_LABELS)[number];
 
 /**
  * OBS3-05：`autoflow_metrics_render_error_total` 的 `query` 标签全集
@@ -257,6 +305,8 @@ export const AGENT_KINDS = [
   "sop_review",
   "app_scaffold",
   "chat",
+  // N11（ADR-044）：Plan 只读身份作为一等会话 kind，指标标签方可枚举。
+  "plan",
 ] as const;
 
 export const AGENT_TERMINAL_STATUSES = [
@@ -741,6 +791,25 @@ export const RUNTIME_COUNTERS: Record<RuntimeCounterName, RuntimeCounterSpec> =
       labelValueSets: RUNTIME_STALE_FINALIZATION_DEFERRED_REASONS.map(
         (reason) => ({ reason }),
       ),
+    },
+    // correctness #4：stale sweep 超时桶的动作分布（本轮**新增**的观测面）。
+    //
+    // 语义边界（写进 help，避免值班误读）：
+    //   · `notify_only` 增长 = 有超时执行被"宁可跑完也别杀"放过，sweep 本轮
+    //     既没下发 kill 也没重排 —— 这是**策略生效**而非故障，但它意味着
+    //     原进程可能仍在跑，`increase[1h] > 0` 值得看一眼任务侧是否卡死；
+    //   · `unknown` 增长 = `tasks.timeoutAction` 是脏值，sweep 已按保守口径
+    //     （kill + 不重排）处理，需人工修正配置；**非 0 必须处置**；
+    //   · `kill` / `kill_retry` / `default` = 常态档，增长本身不代表异常，
+    //     存在的意义是给前两档一个可归一的同分母（并暴露策略分布）。
+    //
+    // 计数口径＝**每 tick 每档的行数**（不是每 tick 恒 +1）：一行超时执行被
+    // 恢复就记 1，因此 `sum by (action) (increase(...[1h]))` 就是「这一小时被
+    // 超时桶恢复的执行按策略分布」。
+    autoflow_sweep_timeout_action_total: {
+      help: "Stale-sweep timeout-bucket recoveries by the task's timeoutAction: notify_only = deliberately neither killed nor retried this round; unknown = invalid value, killed but NOT retried (needs config fix); kill / kill_retry / default = normal paths (killed, retry subject to budget). Counts rows per tick, so increase(...[1h]) is the policy distribution over recovered executions.",
+      labelNames: ["action"],
+      labelValueSets: SWEEP_TIMEOUT_ACTION_LABELS.map((action) => ({ action })),
     },
   };
 

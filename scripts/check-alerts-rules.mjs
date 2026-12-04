@@ -78,6 +78,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_ROOT = join(import.meta.dirname, "..");
@@ -2580,9 +2581,7 @@ function runExitCodeChecks() {
 // ── 入口 ────────────────────────────────────────────────────────────────────
 // 只有**直接执行**时才跑（import 不再触发实扫并 process.exit——审计 §2.1 ④
 // 记录过这个副作用：判据函数不可 import，任何新自检都写不了）。
-const invokedDirectly =
-  typeof process.argv[1] === "string" &&
-  resolve(process.argv[1]) === resolve(SELF_PATH);
+const invokedDirectly = typeof process.argv[1] === "string" && isMainEntry(import.meta.url);
 
 // `--root <dir>` / `--root=<dir>` 两种写法都认（T4 收编时与 check-migration-symmetry
 // 对齐：那边两种都支持，而这里原来只认空格分隔那种，脚本化调用容易静默退回真实仓库）。

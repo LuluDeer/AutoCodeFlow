@@ -1,0 +1,30 @@
+{
+  "name": "桌面自动化 · 文件系统批处理（Python）",
+  "description": "创建样例文件后执行列目录/复制/压缩/分析，报告写入 AUTOFLOW_ARTIFACTS_DIR；对应 examples/desktop-automation/file_system_automation.py",
+  "triggerType": "manual",
+  "runtime": "python",
+  "entrypoint": "examples/desktop-automation/file_system_automation.py",
+  "executorTags": ["desktop"],
+  "timeoutSeconds": 600,
+  "maxRetry": 1,
+  "retryDelay": 30,
+  "params": {
+    "sourcedir": "/tmp/acf-desktop-automation/source",
+    "targetdir": "/tmp/acf-desktop-automation/target",
+    "createtestfiles": true,
+    "operations": [
+      { "type": "list_files", "pattern": "*" },
+      { "type": "copy_files", "pattern": "*.txt", "preserveStructure": false },
+      {
+        "type": "compress_files",
+        "pattern": "*.txt",
+        "archiveName": "documents.zip",
+        "format": "zip"
+      },
+      { "type": "analyze_directory" }
+    ]
+  },
+  "requirements": ["autoflow-sdk"],
+  "alarmEmail": "ops@example.com",
+  "alarmChannels": ["email"]
+}

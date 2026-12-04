@@ -138,7 +138,7 @@ export default function TemplateEditModal({
           />
         </Form.Item>
         {configError && (
-          <Alert type="error" showIcon style={{ marginBottom: 12 }} message={configError} />
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} title={configError} />
         )}
       </Form>
     </Modal>

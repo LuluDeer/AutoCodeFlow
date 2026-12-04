@@ -1,0 +1,1282 @@
+/* ACF components layer — one visual language for shared controls.
+ *
+ * Layer 3. Consolidates the former visual-refresh / interaction-states /
+ * information-hierarchy / form-enhancement / data-table-optimization /
+ * color-system-fix global rule sets. Only tokens from acf-tokens.css are used.
+ * Page-scoped workbench/dashboard rules live in acf-page-overrides.css.
+ *
+ * ── 语义色的使用纪律（对比度收口，2026-12）────────────────────────────────
+ * `colorSuccess` / `colorWarning` / `colorError` 是**图形色**（进度条、状态点、
+ * 图标描边、Tag 边）：它们在白底只有 1.9–2.3:1，够不上文本档。**统计数字**
+ * （`.ant-statistic-content-value` 的 24px 值）不走这三色，一律继承正文色
+ * `--acf-color-text`；要表达「好/坏」时补一枚语义图标，不要给数字本体染色。
+ * 下面 `.ant-statistic-content-value { color: inherit }` 即该纪律的落地点。
+ */
+
+/* ── Typography ────────────────────────────────────────────────────────── */
+h1.ant-typography,
+h2.ant-typography,
+h3.ant-typography,
+h4.ant-typography {
+  color: var(--acf-color-text) !important;
+  font-weight: var(--acf-fw-bold) !important;
+  letter-spacing: var(--acf-tracking-tight) !important;
+  line-height: var(--acf-lh-tight) !important;
+}
+
+h1.ant-typography { font-size: 26px !important; font-weight: var(--acf-fw-semibold) !important; letter-spacing: -0.022em !important; }
+h2.ant-typography { font-size: var(--acf-font-xl) !important; }
+h3.ant-typography { font-size: var(--acf-font-lg) !important; }
+h4.ant-typography { font-size: var(--acf-font-md) !important; }
+
+.ant-typography,
+.ant-card-body {
+  font-size: var(--acf-font-md);
+  line-height: var(--acf-lh-base);
+}
+
+.ant-typography-secondary,
+.ant-typography.ant-typography-secondary {
+  color: var(--acf-color-text-secondary) !important;
+  font-size: var(--acf-font-sm);
+}
+
+.acf-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-bottom: 0;
+}
+
+/* 页头不再自带 padding-bottom / border-bottom：
+   PageHeader 组件末尾本来就渲染 `.acf-page-divider`，两者同时存在时会出现
+   一条 1px 边框 + 一条 1px div 的「双细线」（实测 hd 边框 1px + divider 1px，
+   间距 16px），是全站最常见的「看起来脏」的来源。分隔线由 divider 单点负责。 */
+
+.acf-page-title {
+  margin: 0;
+  color: var(--acf-color-text);
+  font-size: 26px;
+  font-weight: var(--acf-fw-semibold);
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+}
+
+.acf-page-subtitle,
+.acf-section-description {
+  margin-top: var(--acf-space-1);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-base);
+}
+
+.acf-page-actions,
+.acf-section-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--acf-space-3);
+}
+
+.acf-section { margin-bottom: var(--acf-space-5); }
+
+.acf-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  margin-bottom: var(--acf-space-4);
+}
+
+.acf-section-title,
+.acf-content-title {
+  margin: 0 0 var(--acf-space-3);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+  letter-spacing: var(--acf-tracking-tight);
+  line-height: var(--acf-lh-snug);
+}
+
+/* ── Cards: quiet by default, responsive only when interactive ─────────── */
+.ant-card {
+  border: 1px solid var(--acf-color-border) !important;
+  border-radius: var(--acf-radius-lg) !important;
+  box-shadow: var(--acf-shadow-1) !important;
+  transition: box-shadow var(--acf-dur-normal) var(--acf-ease),
+    border-color var(--acf-dur-normal) var(--acf-ease),
+    transform var(--acf-dur-normal) var(--acf-ease);
+}
+
+.ant-card-head {
+  min-height: 46px !important;
+  padding: 0 18px !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+}
+
+.ant-card-head-title {
+  padding: 11px 0 !important;
+  color: var(--acf-color-text) !important;
+  font-size: 14.5px !important;
+  font-weight: var(--acf-fw-semibold) !important;
+  letter-spacing: -0.01em !important;
+}
+
+.ant-card-body { padding: 18px !important; }
+.ant-card-small > .ant-card-body { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+
+.ant-card[role='button'],
+.ant-card.clickable,
+.ant-card.interactive,
+.acf-kpi-card,
+.kpi-card-modern {
+  cursor: pointer;
+}
+
+.ant-card[role='button']:hover,
+.ant-card.clickable:hover,
+.ant-card.interactive:hover,
+.acf-kpi-card:hover,
+.kpi-card-modern:hover {
+  border-color: var(--acf-color-border-strong) !important;
+  box-shadow: var(--acf-shadow-2) !important;
+  transform: translateY(-2px);
+}
+
+.ant-card[role='button']:focus-visible,
+.ant-card.clickable:focus-visible,
+.ant-card.interactive:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.ant-card[role='button']:active,
+.ant-card.clickable:active,
+.ant-card.interactive:active,
+.acf-kpi-card:active,
+.kpi-card-modern:active {
+  transform: translateY(0);
+  box-shadow: var(--acf-shadow-1) !important;
+}
+
+.ant-card[disabled],
+.acf-disabled-section,
+.acf-card-disabled {
+  position: relative;
+  opacity: var(--acf-opacity-disabled);
+  pointer-events: none;
+}
+
+/* ── Tables ────────────────────────────────────────────────────────────── */
+.ant-table-thead > tr > th {
+  padding: 10px 14px !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+  background: var(--acf-color-table-head) !important;
+  color: var(--acf-color-text-secondary) !important;
+  font-size: var(--acf-font-xs) !important;
+  font-weight: var(--acf-fw-semibold) !important;
+  letter-spacing: var(--acf-tracking-wide) !important;
+}
+
+.ant-table-thead > tr > th::before { display: none !important; }
+
+.ant-table-tbody > tr > td {
+  padding: 11px 14px !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+  font-size: var(--acf-font-sm);
+  transition: background-color var(--acf-dur-fast) var(--acf-ease);
+}
+
+.ant-table-tbody > tr:hover:not(.ant-table-expanded-row):not(.ant-table-placeholder) > td,
+.acf-table-enhanced .ant-table-tbody > tr:hover > td,
+.acf-table-striped .ant-table-tbody > tr:hover > td {
+  background: var(--acf-color-table-row-hover) !important;
+}
+
+.ant-table-tbody > tr.ant-table-row-selected > td,
+.acf-table-striped .ant-table-tbody > tr.ant-table-row-selected > td {
+  background: var(--acf-color-accent-soft) !important;
+}
+
+.acf-table-striped .ant-table-tbody > tr:nth-child(even) > td {
+  background: var(--acf-color-table-zebra) !important;
+}
+
+.ant-table-cell-fix-left,
+.ant-table-cell-fix-right { background: inherit; }
+
+.acf-table-col-actions {
+  position: sticky !important;
+  right: 0;
+  z-index: 1;
+  width: 100px;
+  background: var(--acf-color-surface) !important;
+  box-shadow: -4px 0 8px rgba(0, 0, 0, 0.04);
+  text-align: right !important;
+}
+
+.acf-table-col-status { width: 80px; font-weight: var(--acf-fw-medium); }
+.acf-table-col-time { width: 160px; font-variant-numeric: tabular-nums; }
+.acf-table-col-id {
+  width: 100px;
+  color: var(--acf-color-text-secondary);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+}
+.acf-table-col-main { min-width: 200px; }
+.acf-table-col-secondary { color: var(--acf-color-text-secondary); font-size: var(--acf-font-xs); }
+
+.acf-table-enhanced .ant-table-thead > tr > th { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+.acf-table-enhanced .ant-table-tbody > tr > td {
+  padding: var(--acf-space-4) !important;
+  line-height: var(--acf-lh-base);
+}
+.acf-table-comfortable .ant-table-tbody > tr > td { padding: var(--acf-space-5) var(--acf-space-4) !important; }
+.acf-table-compact .ant-table-tbody > tr > td { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+.acf-table-placeholder,
+.acf-table-enhanced .ant-table-placeholder { padding: var(--acf-space-8) var(--acf-space-6) !important; }
+
+.acf-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  margin-bottom: var(--acf-space-4);
+}
+.acf-table-toolbar-left,
+.acf-table-toolbar-right { display: flex; align-items: center; gap: var(--acf-space-3); }
+.acf-table-toolbar-left { flex: 1; }
+.acf-table-search { min-width: 240px; max-width: 400px; }
+
+.acf-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-4);
+  padding: var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-surface-raised);
+}
+.acf-filter-bar-quick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--acf-space-2); }
+.acf-filter-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  padding: var(--acf-space-1) var(--acf-space-3);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-xs);
+  cursor: pointer;
+  transition: border-color var(--acf-dur-fast) var(--acf-ease),
+    background-color var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-filter-tag:hover { border-color: var(--acf-color-primary); background: var(--acf-color-accent-soft); }
+.acf-filter-tag.active {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+}
+
+.acf-table-columns-item,
+.acf-table-cell-editable {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  cursor: pointer;
+  transition: background-color var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-table-columns-item:hover,
+.acf-table-cell-editable:hover { background: var(--acf-color-accent-soft); }
+.acf-table-columns-toggle { max-height: 400px; overflow-y: auto; }
+.acf-table-cell-editing { padding: 0 !important; }
+.acf-table-cell-editing .ant-input,
+.acf-table-cell-editing .ant-select-selector {
+  border: 1px solid var(--acf-color-primary) !important;
+  box-shadow: 0 0 0 3px var(--acf-color-accent-soft) !important;
+}
+
+.acf-table-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--acf-space-5);
+  padding-top: var(--acf-space-5);
+  border-top: 1px solid var(--acf-color-border);
+}
+.acf-table-pagination-info { color: var(--acf-color-text-secondary); font-size: var(--acf-font-sm); }
+.acf-table-summary {
+  position: sticky;
+  bottom: 0;
+  border-top: 2px solid var(--acf-color-border);
+  background: var(--acf-color-table-head);
+  font-weight: var(--acf-fw-semibold);
+}
+.acf-table-summary td { padding: var(--acf-space-3) var(--acf-space-4) !important; }
+.acf-table-virtual { position: relative; height: 600px; overflow: auto; }
+.acf-table-virtual-spacer { position: absolute; inset: 0; pointer-events: none; }
+.acf-table-sparkline { width: 100px; height: 32px; }
+
+.acf-table-progress { display: flex; align-items: center; gap: var(--acf-space-2); }
+.acf-table-progress-bar {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--acf-color-surface-raised);
+}
+.acf-table-progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--acf-color-primary);
+  transition: width var(--acf-dur-normal) var(--acf-ease);
+}
+.acf-table-progress-text {
+  min-width: 40px;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.acf-bulk-actions,
+.acf-table-bulk-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  padding: var(--acf-space-4) var(--acf-space-6);
+  border-top: 1px solid var(--acf-color-border);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  box-shadow: var(--acf-shadow-3);
+  animation: acf-slide-up var(--acf-dur-normal) var(--acf-ease);
+}
+.acf-bulk-count,
+.acf-table-bulk-count { font-size: var(--acf-font-lg); font-weight: var(--acf-fw-bold); }
+.acf-bulk-actions,
+.acf-table-bulk-actions { display: flex; align-items: center; gap: var(--acf-space-3); }
+
+/* ── Buttons and other controls ────────────────────────────────────────── */
+
+/* 控件字阶统一（CONSOLE-V5 二轮）：此前同一行里按钮 14–15px、输入框 13px、
+   表体 13px、表头 12px，视觉上像三套系统拼的。现固定为：
+     正文/表格 13 · 控件（按钮/输入/选择器） 13 · 表头与辅助 12 · 标题 14.5+
+   只改字号，不动高度与圆角，避免触控目标缩水。 */
+.ant-btn,
+.ant-btn-text,
+.ant-btn-link,
+.ant-btn-sm,
+.ant-btn-lg,
+.ant-dropdown-menu-item,
+.ant-menu-item,
+.ant-menu-submenu-title,
+.ant-tabs-tab,
+.ant-segmented-item-label,
+.ant-pagination-item a,
+.ant-pagination-options,
+.ant-form-item-label > label {
+  font-size: 13px !important;
+}
+
+/* 图标按钮（只有 icon 的 antd Button）不跟着字号变，靠 svg 尺寸即可。 */
+.ant-btn.ant-btn-icon-only { font-size: 14px !important; }
+
+.ant-btn {
+  border-radius: var(--acf-radius-sm) !important;
+  font-weight: var(--acf-fw-medium);
+}
+
+.ant-btn:not(:disabled):active { transform: translateY(1px); }
+
+.ant-btn:focus-visible,
+.ant-input:focus-visible,
+.ant-select-selector:focus-visible,
+.ant-picker:focus-visible,
+.ant-menu-item:focus-visible,
+.ant-tabs-tab:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ── 禁用态可读性（B1）──────────────────────────────────────────────────────
+ * antd 的 disabled 文字是 rgba(0,0,0,0.25)（亮面 ≈ #bfbfbf），再乘一道
+ * opacity .5 ⇒ 实测约 1.8:1，完全不可读。这里把**文字色**钉到三级文字色，
+ * 透明度只留在背景/边框侧：`:disabled` 的按钮文字因此稳定在 4.5:1 以上。
+ * 交互语义不变（cursor 仍是 not-allowed，仍不可点）。 */
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: var(--acf-opacity-disabled);
+}
+
+/* 为什么 .ant-btn 必须拿掉整体 opacity：alpha 混合会把**任何**文字色一起拉低——
+ * 实测 tertiary #64748b 乘 0.5 落到 #b2bac5，白底 1.96:1，比原来的 1.8:1 没救。
+ * 对比度只能靠「不透明的中性底 + 不透明的高对比文字」拿到，所以按钮这一档把
+ * opacity 归 1，用色阶本身表达禁用（中性灰底 + 三级文字 4.5:1+）。 */
+.ant-btn[disabled],
+.ant-btn.ant-btn-disabled {
+  opacity: 1;
+  /* 禁用文字用 --acf-disabled-ink（亮 #51607a：白底 6.36:1、中性面 5.8:1、
+   * 边框面 5.16:1，三种底盘全部 ≥4.5）。三级文字色 #64748b 在边框面只有
+   * 3.86:1，禁用按钮恰好常压在那种底上，所以不能复用。 */
+  color: var(--acf-disabled-ink) !important;
+  /* 实心/默认按钮的禁用底不吃品牌色（半透明绿既不像禁用又低对比），退回中性面 */
+  background: var(--acf-color-surface-raised) !important;
+  border-color: var(--acf-color-border) !important;
+}
+
+.ant-btn-primary[disabled],
+.ant-btn-primary.ant-btn-disabled {
+  /* 主按钮禁用：中性底 + 三级文字，避免「半透明绿」既不像禁用又低对比 */
+  opacity: 1;
+  color: var(--acf-disabled-ink) !important;
+  background: var(--acf-color-border) !important;
+  border-color: var(--acf-color-border) !important;
+}
+
+/* 统计数字一律继承正文色（A1）：语义色只用于图形。见文件头纪律段。 */
+.ant-statistic-content-value {
+  color: inherit;
+}
+
+/* 禁用态 Typography（B2）：antd 的 [disabled] 吃 colorTextQuaternary
+ * （rgba(0,0,0,0.25) ≈ 1.8:1），提到三级文字色。 */
+.ant-typography.ant-typography-disabled,
+.ant-typography[disabled] {
+  color: var(--acf-color-text-tertiary) !important;
+}
+
+
+/* 分页禁用项（A3）：antd v6 的 PaginationToken 没有 itemDisabledColor，
+ * 只有 itemActiveColorDisabled（管「当前页被禁用」这一种），常规禁用项
+ * 的 rgba(0,0,0,0.25) on #f5f5f5 = 1.82:1 只能从这里改。 */
+.ant-pagination .ant-pagination-item-disabled,
+.ant-pagination .ant-pagination-item-disabled a,
+.ant-pagination .ant-pagination-prev.ant-pagination-disabled button,
+.ant-pagination .ant-pagination-next.ant-pagination-disabled button,
+.ant-pagination .ant-pagination-prev.ant-pagination-disabled .ant-pagination-item-link,
+.ant-pagination .ant-pagination-next.ant-pagination-disabled .ant-pagination-item-link {
+  color: var(--acf-color-text-tertiary) !important;
+  cursor: not-allowed;
+}
+
+.ant-btn-loading,
+.acf-loading {
+  opacity: var(--acf-opacity-loading);
+  pointer-events: none;
+}
+
+.ant-input,
+.ant-input-number,
+.ant-select-selector,
+.ant-picker {
+  border-radius: var(--acf-radius-sm) !important;
+  font-size: var(--acf-font-sm) !important;
+}
+
+.ant-select-selector { min-height: 34px !important; }
+
+.ant-input:focus,
+.ant-input-focused,
+.ant-input-affix-wrapper-focused,
+.ant-select-focused .ant-select-selector,
+.ant-picker-focused {
+  border-color: var(--acf-color-primary) !important;
+  box-shadow: 0 0 0 3px var(--acf-color-accent-soft) !important;
+}
+
+.ant-input::placeholder,
+.ant-input-affix-wrapper input::placeholder { color: var(--acf-color-text-tertiary); }
+
+.ant-tag {
+  margin-inline-end: var(--acf-space-1);
+  padding: 2px var(--acf-space-3) !important;
+  border-radius: var(--acf-radius-sm) !important;
+  font-size: var(--acf-font-xs) !important;
+  font-weight: var(--acf-fw-medium) !important;
+  line-height: 20px !important;
+}
+
+.ant-badge-status-text { font-size: var(--acf-font-sm) !important; white-space: nowrap; }
+.ant-badge-status-dot { width: 8px !important; height: 8px !important; }
+.ant-divider { margin: var(--acf-space-5) 0 !important; }
+.ant-descriptions { font-size: var(--acf-font-sm); }
+.ant-descriptions .ant-descriptions-item-label {
+  color: var(--acf-color-text-secondary) !important;
+  font-weight: var(--acf-fw-medium) !important;
+}
+
+.ant-switch-checked { background: var(--acf-color-primary) !important; }
+.ant-switch-checked:hover:not(.ant-switch-disabled) { background: var(--acf-color-primary-hover) !important; }
+.ant-checkbox-checked .ant-checkbox-inner {
+  border-color: var(--acf-color-primary) !important;
+  background-color: var(--acf-color-primary) !important;
+}
+.ant-checkbox-checked:hover .ant-checkbox-inner {
+  border-color: var(--acf-color-primary-hover) !important;
+  background-color: var(--acf-color-primary-hover) !important;
+}
+.ant-radio-checked .ant-radio-inner { border-color: var(--acf-color-primary) !important; }
+.ant-radio-checked .ant-radio-inner::after { background-color: var(--acf-color-primary) !important; }
+.ant-progress-bg,
+.ant-progress-success-bg { background-color: var(--acf-color-primary) !important; }
+.ant-progress-line .ant-progress-bg,
+.ant-progress-line .ant-progress-inner { border-radius: 100px !important; }
+.ant-progress-line .ant-progress-inner { background: var(--acf-color-surface-raised) !important; }
+
+.ant-alert-success {
+  border-color: var(--acf-color-success-border) !important;
+  background-color: var(--acf-color-success-bg) !important;
+}
+.ant-alert-success .ant-alert-message,
+.ant-alert-success .ant-alert-description { color: var(--acf-color-success-text) !important; }
+.ant-alert-warning {
+  border-color: var(--acf-color-warning-border) !important;
+  background-color: var(--acf-color-warning-bg) !important;
+}
+.ant-alert-warning .ant-alert-message,
+.ant-alert-warning .ant-alert-description { color: var(--acf-color-warning-text) !important; }
+.ant-alert-error {
+  border-color: var(--acf-color-danger-border) !important;
+  background-color: var(--acf-color-danger-bg) !important;
+}
+.ant-alert-error .ant-alert-message,
+.ant-alert-error .ant-alert-description { color: var(--acf-color-danger-text) !important; }
+.ant-alert-info {
+  border-color: var(--acf-color-info-border) !important;
+  background-color: var(--acf-color-info-bg) !important;
+}
+.ant-alert-info .ant-alert-message,
+.ant-alert-info .ant-alert-description { color: var(--acf-color-info-text) !important; }
+
+.ant-tag-success {
+  border-color: var(--acf-color-success-border) !important;
+  background: var(--acf-color-success-bg) !important;
+  color: var(--acf-color-success-text) !important;
+}
+.ant-tag-warning {
+  border-color: var(--acf-color-warning-border) !important;
+  background: var(--acf-color-warning-bg) !important;
+  color: var(--acf-color-warning-text) !important;
+}
+.ant-tag-error {
+  border-color: var(--acf-color-danger-border) !important;
+  background: var(--acf-color-danger-bg) !important;
+  color: var(--acf-color-danger-text) !important;
+}
+.ant-tag-processing {
+  border-color: var(--acf-color-info-border) !important;
+  background: var(--acf-color-info-bg) !important;
+  color: var(--acf-color-info-text) !important;
+}
+/* antd v6 的 filled Tag 走独立类名（ant-tag-<preset>），文案色是语义原色，
+   亮面 #d48806 / #22c55e 等对比度仅 2.3–2.8:1；覆写为可达性深档。 */
+.ant-tag-warning.ant-tag-filled,
+.ant-tag-warning:not(.ant-tag-filled) {
+  color: var(--acf-color-warning-text, #92400e) !important;
+}
+.ant-tag-success.ant-tag-filled,
+.ant-tag-success:not(.ant-tag-filled) {
+  color: var(--acf-color-success-text, #166534) !important;
+}
+.ant-tag-error.ant-tag-filled,
+.ant-tag-error:not(.ant-tag-filled) {
+  color: var(--acf-color-danger-text, #991b1b) !important;
+}
+/* antd v6 新增 gold preset（如收件箱「Agent 审批单」标签），亮面 #d48806
+   在浅底仅 2.76:1——与 warning 同档收敛到可达性深档。 */
+.ant-tag-gold.ant-tag-filled,
+.ant-tag-gold:not(.ant-tag-filled) {
+  color: var(--acf-color-warning-text, #92400e) !important;
+}
+
+/* preset 色族补齐（2026-12-01）：antd 的 filled Tag 文案色直接取语义原色，
+   实测 green #389e0d on #f6ffed = 3.37:1、orange #d46b08 on #fff7e6 = 3.34:1、
+   volcano #d4380d on #fff2e8 = 4.37:1，全部低于 4.5:1。这些 Tag 承担的是
+   **状态语义**（已成功 / 等待外部输入 / 预算超限），读不清等于状态不存在。
+   统一压到深一档的同色相：green→#15803d(4.76)、orange/volcano→#92400e(6.8)、
+   blue/geekblue/purple→#1d4ed8(6.16)、magenta/pink→#9d174d、cyan→#155e75。
+   暗面对应令牌在 html[data-theme='dark'] 里已换成高亮档，这里只写亮面解析，
+   用 var() 回落保证暗面自动跟随。 */
+.ant-tag-green.ant-tag-filled,
+.ant-tag-green:not(.ant-tag-filled) { color: var(--acf-color-success-text, #15803d) !important; }
+.ant-tag-success.ant-tag-filled,
+.ant-tag-success:not(.ant-tag-filled) { color: var(--acf-color-success-text, #15803d) !important; }
+.ant-tag-orange.ant-tag-filled,
+.ant-tag-orange:not(.ant-tag-filled),
+.ant-tag-volcano.ant-tag-filled,
+.ant-tag-volcano:not(.ant-tag-filled) { color: var(--acf-color-warning-text, #92400e) !important; }
+.ant-tag-blue.ant-tag-filled,
+.ant-tag-blue:not(.ant-tag-filled),
+.ant-tag-geekblue.ant-tag-filled,
+.ant-tag-geekblue:not(.ant-tag-filled),
+.ant-tag-processing.ant-tag-filled { color: var(--acf-color-info-text, #1d4ed8) !important; }
+.ant-tag-red.ant-tag-filled,
+.ant-tag-red:not(.ant-tag-filled) { color: var(--acf-color-danger-text, #b42318) !important; }
+/* purple / 淡紫 filled Tag：暗面 antd 派生 #855aca on #1a1325 = 3.39:1。
+   提到 #a78bfa（暗面 6.63:1）。亮面保持 antd 原值（#722ed1 白底 6.1:1）。 */
+.ant-tag-purple.ant-tag-filled,
+.ant-tag-purple:not(.ant-tag-filled),
+.ant-tag-violet.ant-tag-filled,
+.ant-tag-violet:not(.ant-tag-filled) { color: #722ed1 !important; }
+html[data-theme='dark'] .ant-tag-purple.ant-tag-filled,
+[data-theme='dark'] .ant-tag-purple.ant-tag-filled,
+html[data-theme='dark'] .ant-tag-purple:not(.ant-tag-filled),
+[data-theme='dark'] .ant-tag-purple:not(.ant-tag-filled),
+html[data-theme='dark'] .ant-tag-violet.ant-tag-filled,
+[data-theme='dark'] .ant-tag-violet.ant-tag-filled,
+html[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled),
+[data-theme='dark'] .ant-tag-violet:not(.ant-tag-filled) { color: #a78bfa !important; }
+
+/* antd 的「四级文字」`rgba(0,0,0,.25)`（白底 1.83:1）落在两处会真实伤到人：
+   ① 单选/复选的说明行（TaskForm「广播（全部执行）」）；
+   ② Select 的**已选值**在禁用态（「部署设备优先（可回落）」）。
+   二者都是必须读到的信息，不是装饰。统一提到 --acf-color-text-tertiary
+   （亮 #64748b → 白底 4.76:1）。不改 token 本身：placeholder 已单独定档，
+   跟着变深会让「可输入」与「已填写」不可辨。 */
+.ant-select-disabled .ant-select-content,
+.ant-select-disabled .ant-select-selection-item,
+.ant-select-disabled .ant-select-placeholder,
+.ant-radio-wrapper-disabled .ant-radio + span,
+.ant-checkbox-wrapper-disabled .ant-checkbox + span {
+  /* 用 --acf-disabled-ink 而不是三级文字色：#f5f5f5 底上 5.83:1（前者 4.36）。 */
+  color: var(--acf-disabled-ink) !important;
+}
+
+/* ⚠ 上面这组**只挂 disabled**。此前实测出现的 4.36:1 是 `.ant-select-content-has-value`
+ * （**非**禁用态）被别的规则连带命中——所以下面这条显式把「有值且可用」的
+ * 文字色钉回正文色，避免任何 disabled 选择器误伤。 */
+.ant-select-content.ant-select-content-has-value:not(.ant-select-content-disabled) {
+  color: var(--acf-color-text) !important;
+}
+
+/* antd v6 把已选值渲染在 `.ant-select-content` 里，且**不**依赖 wrapper 的
+ * `.ant-select-disabled`（选择器优先级更高、也更稳）。两条都写上：任一代
+ * antd 的 DOM 形态命中其一即可。 */
+.ant-select-content.ant-select-content-disabled,
+.ant-select-content[aria-disabled='true'] {
+  color: var(--acf-disabled-ink) !important;
+}
+
+/* Select 的**占位与已选值**在浅底上差一点点（#64748b on #f5f5f5 = 4.36:1）。
+   这两处是表单里必须读到的内容。antd v6 把 placeholder 与已选值都放在
+   `.ant-select-*content/placeholder` 上，且直接吃 `--ant-color-text-placeholder`
+   的解析值（不是可继承的 color），所以必须点名类选择器而不是走继承。
+   深一档到 #5b6879 → on #f5f5f5 5.20:1，与「更浅的 placeholder」观感差异仍在。 */
+.ant-select-placeholder {
+  /* placeholder 停在三级文字色（#64748b）：它是「还没填」的弱提示。 */
+  color: var(--acf-color-text-tertiary) !important;
+}
+
+/* 已选值不能与 placeholder 同色：它必须读得到。三级文字色在 #f5f5f5 上只有
+ * 4.36:1（差 0.14），而「已填写」又是必须读到的内容 ⇒ 直接用正文色。 */
+.ant-select-content.ant-select-content-has-value,
+.ant-select-content-has-value .ant-select-content-value {
+  color: var(--acf-color-text) !important;
+}
+
+/* 危险文字按钮 / 链接按钮（删除、拒绝、重新生成 Token 等）：
+   antd 暗色算法把 colorError 派生成 #ce3d3d，在 #1a1e2f 上仅 3.43:1。
+   统一走 --acf-color-danger-text（亮面 #dc2626 白底 4.83:1，暗面 #fca5a5 → 8.71:1）。 */
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-background-ghost),
+.ant-btn-color-dangerous:not(.ant-btn-primary),
+.ant-btn-link.ant-btn-dangerous,
+.ant-btn-text.ant-btn-dangerous {
+  color: var(--acf-color-danger-text) !important;
+}
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-background-ghost):hover,
+.ant-btn-color-dangerous:not(.ant-btn-primary):hover,
+.ant-btn-link.ant-btn-dangerous:hover,
+.ant-btn-text.ant-btn-dangerous:hover {
+  color: var(--acf-color-danger) !important;
+}
+a.ant-typography.ant-typography-danger,
+.ant-typography-danger {
+  color: var(--acf-color-danger-text) !important;
+}
+.ant-badge-status-success { background-color: var(--acf-color-success) !important; }
+.ant-badge-status-warning { background-color: var(--acf-color-warning) !important; }
+.ant-badge-status-error { background-color: var(--acf-color-danger) !important; }
+.ant-badge-status-processing { background-color: var(--acf-color-info) !important; }
+
+.acf-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  padding: var(--acf-space-1) var(--acf-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--acf-radius-sm);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  line-height: 20px;
+}
+.acf-status-badge.success,
+.acf-metric-change.up {
+  border-color: var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+  color: var(--acf-color-success-text);
+}
+.acf-status-badge.warning {
+  border-color: var(--acf-color-warning-border);
+  background: var(--acf-color-warning-bg);
+  color: var(--acf-color-warning-text);
+}
+.acf-status-badge.error,
+.acf-metric-change.down {
+  border-color: var(--acf-color-danger-border);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+}
+.acf-status-badge.info {
+  border-color: var(--acf-color-info-border);
+  background: var(--acf-color-info-bg);
+  color: var(--acf-color-info-text);
+}
+.acf-status-badge.neutral {
+  border-color: var(--acf-color-border);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text-secondary);
+}
+.acf-status-with-icon { display: inline-flex; align-items: center; gap: var(--acf-space-1); }
+.acf-status-with-icon::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  content: '';
+}
+.acf-status-with-icon.success::before { background: var(--acf-color-success); }
+.acf-status-with-icon.warning::before { background: var(--acf-color-warning); }
+.acf-status-with-icon.error::before { background: var(--acf-color-danger); }
+.acf-chart-colorblind-safe .recharts-bar { stroke: var(--acf-color-text); stroke-width: 1; }
+.acf-chart-colorblind-safe .recharts-bar:nth-child(1) { fill: url(#pattern-dots); }
+.acf-chart-colorblind-safe .recharts-bar:nth-child(2) { fill: url(#pattern-stripes); }
+
+/* CheckableTag 选中态（分组筛选「全部 / ssh / 未分组」）：
+   antd 用 colorPrimary = #22C55E 作底 + 白字 = 2.28:1，实测 executors 页
+   「全部」只有 2.28:1。与主按钮同源收敛到 --acf-color-primary（#15803d，
+   白字 5.02:1）；未选中态本来是 defaultBg + 正文色，无需处理。 */
+.ant-tag-checkable-checked,
+.ant-tag-checkable.ant-tag-checkable-checked {
+  background: var(--acf-color-primary) !important;
+  color: var(--acf-color-on-primary) !important;
+}
+.ant-tag-checkable:not(.ant-tag-checkable-checked):hover {
+  color: var(--acf-color-link) !important;
+}
+
+/* ghost/文字型 primary 按钮（「详情」这类行内动作）：
+   antd 的 ghost primary 文案色直接取 colorPrimary = #22C55E，白底 2.28:1。
+   这类按钮在列表里出现极频繁，必须可读 → 走 --acf-color-link（亮 #15803d 5.02:1）。
+   实心 primary 不受影响（它由 index.css 的 --color-cta 块接管）。 */
+.ant-btn-primary.ant-btn-background-ghost {
+  color: var(--acf-color-link) !important;
+  border-color: var(--acf-color-link) !important;
+}
+.ant-btn-primary.ant-btn-background-ghost:hover {
+  color: var(--acf-color-link-hover) !important;
+  border-color: var(--acf-color-link-hover) !important;
+}
+
+/* ── Forms ─────────────────────────────────────────────────────────────── */
+.ant-form-item-required::before {
+  margin-inline-end: var(--acf-space-1);
+  color: var(--acf-color-danger) !important;
+  font-size: var(--acf-font-lg) !important;
+}
+
+.acf-form-section {
+  margin-bottom: var(--acf-form-section-gap);
+  padding-bottom: var(--acf-form-section-gap);
+  border-bottom: 1px solid var(--acf-color-border);
+}
+.acf-form-section:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.acf-form-section-title {
+  margin-bottom: var(--acf-space-2);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-semibold);
+}
+.acf-form-section-description {
+  margin-bottom: var(--acf-space-5);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-base);
+}
+.acf-form-two-column { display: grid; grid-template-columns: 1fr 1fr; gap: var(--acf-space-5); }
+.acf-form-two-column .ant-form-item-full-width { grid-column: 1 / -1; }
+.acf-form-label-with-icon { display: flex; align-items: center; gap: var(--acf-space-1); }
+
+.acf-form-help {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-1);
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-left: 3px solid var(--acf-color-primary);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-base);
+}
+.acf-form-help-icon { flex-shrink: 0; color: var(--acf-color-primary); }
+
+.ant-form-item-has-error .ant-input,
+.ant-form-item-has-error .ant-input-number,
+.ant-form-item-has-error .ant-select-selector,
+.ant-form-item-has-error .ant-picker {
+  border-color: var(--acf-color-danger) !important;
+  box-shadow: 0 0 0 2px var(--acf-color-danger-bg) !important;
+}
+.ant-form-item-has-error .ant-input:focus,
+.ant-form-item-has-error .ant-select-focused .ant-select-selector,
+.ant-form-item-has-error .ant-picker-focused {
+  box-shadow: 0 0 0 3px var(--acf-color-danger-border) !important;
+}
+.ant-form-item-has-warning .ant-input,
+.ant-form-item-has-warning .ant-select-selector { border-color: var(--acf-color-warning) !important; }
+.ant-form-item-has-success .ant-input,
+.ant-form-item-has-success .ant-select-selector { border-color: var(--acf-color-success) !important; }
+.ant-form-item-is-validating .ant-input,
+.ant-form-item-is-validating .ant-select-selector { border-color: var(--acf-color-info) !important; }
+.ant-form-item-explain-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--acf-space-1);
+  margin-top: var(--acf-space-1);
+  color: var(--acf-color-danger-text) !important;
+  font-size: var(--acf-font-xs) !important;
+  font-weight: var(--acf-fw-medium) !important;
+  line-height: var(--acf-lh-snug) !important;
+}
+
+.acf-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  margin-top: var(--acf-space-8);
+  padding-top: var(--acf-space-5);
+  border-top: 1px solid var(--acf-color-border);
+}
+.acf-form-footer-actions { display: flex; align-items: center; gap: var(--acf-space-3); }
+.acf-form-footer-secondary {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+.acf-form-footer-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: 0 calc(var(--acf-space-6) * -1) calc(var(--acf-space-6) * -1);
+  padding: var(--acf-space-4) var(--acf-space-6);
+  background: var(--acf-color-surface);
+  box-shadow: var(--acf-shadow-3);
+}
+.acf-steps-form { display: flex; flex-direction: column; min-height: 400px; }
+.acf-steps-header { margin-bottom: var(--acf-space-8); }
+.acf-steps-content { flex: 1; min-height: 0; }
+.acf-steps-footer { margin-top: var(--acf-space-8); }
+.ant-steps-item-title {
+  font-size: var(--acf-font-sm) !important;
+  font-weight: var(--acf-fw-semibold) !important;
+}
+.ant-steps-item-description {
+  color: var(--acf-color-text-secondary) !important;
+  font-size: var(--acf-font-xs) !important;
+}
+.acf-form-advanced {
+  margin-top: var(--acf-space-6);
+  padding-top: var(--acf-space-6);
+  border-top: 1px dashed var(--acf-color-border);
+}
+.acf-form-advanced-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-2) 0;
+  color: var(--acf-color-link);
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-medium);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-form-advanced-trigger:hover { color: var(--acf-color-primary); }
+.acf-form-advanced-icon { transition: transform var(--acf-dur-normal) var(--acf-ease); }
+.acf-form-advanced.expanded .acf-form-advanced-icon { transform: rotate(180deg); }
+.acf-form-conditional-field { animation: acf-rise-in var(--acf-dur-normal) var(--acf-ease); }
+.acf-form-fieldset-disabled { opacity: var(--acf-opacity-disabled); pointer-events: none; }
+.acf-form-preview {
+  padding: var(--acf-space-5);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-surface-raised);
+}
+.acf-form-preview-title {
+  margin-bottom: var(--acf-space-4);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+}
+.acf-form-preview-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  padding: var(--acf-space-3) 0;
+  border-bottom: 1px solid var(--acf-color-border);
+}
+.acf-form-preview-item:last-child { border-bottom: 0; }
+.acf-form-preview-label { flex: 0 0 140px; color: var(--acf-color-text-secondary); font-size: var(--acf-font-sm); }
+.acf-form-preview-value { flex: 1; color: var(--acf-color-text); font-size: var(--acf-font-sm); font-weight: var(--acf-fw-medium); }
+
+/* ── Overlays ──────────────────────────────────────────────────────────── */
+.ant-modal-mask { backdrop-filter: blur(2px); }
+.ant-modal-content {
+  border-radius: var(--acf-radius-lg) !important;
+  box-shadow: var(--acf-shadow-3) !important;
+}
+.ant-modal-header {
+  padding: var(--acf-space-5) var(--acf-space-6) !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+  border-radius: var(--acf-radius-lg) var(--acf-radius-lg) 0 0 !important;
+}
+.ant-modal-title {
+  color: var(--acf-color-text) !important;
+  font-size: var(--acf-font-xl) !important;
+  font-weight: var(--acf-fw-semibold) !important;
+}
+.ant-modal-body {
+  padding: var(--acf-space-6) !important;
+  font-size: var(--acf-font-sm) !important;
+  line-height: var(--acf-lh-base) !important;
+}
+.ant-modal-footer {
+  padding: var(--acf-space-4) var(--acf-space-6) !important;
+  border-top: 1px solid var(--acf-color-border) !important;
+  border-radius: 0 0 var(--acf-radius-lg) var(--acf-radius-lg) !important;
+}
+.ant-drawer-content { border-radius: var(--acf-radius-lg) 0 0 var(--acf-radius-lg) !important; }
+.ant-drawer-header {
+  padding: var(--acf-space-5) var(--acf-space-6) !important;
+  border-bottom: 1px solid var(--acf-color-border) !important;
+}
+.ant-drawer-title { font-size: var(--acf-font-xl) !important; font-weight: var(--acf-fw-semibold) !important; }
+.ant-drawer-body { padding: var(--acf-space-6) !important; }
+.ant-message-notice-content {
+  padding: var(--acf-space-3) var(--acf-space-5) !important;
+  border-radius: var(--acf-radius-md) !important;
+  box-shadow: var(--acf-shadow-2) !important;
+  font-size: var(--acf-font-sm) !important;
+}
+.ant-notification-notice {
+  padding: var(--acf-space-5) !important;
+  border-radius: var(--acf-radius-md) !important;
+  box-shadow: var(--acf-shadow-3) !important;
+}
+.ant-notification-notice-message {
+  margin-bottom: var(--acf-space-1);
+  font-size: var(--acf-font-lg) !important;
+  font-weight: var(--acf-fw-semibold) !important;
+}
+.ant-notification-notice-description {
+  color: var(--acf-color-text-secondary) !important;
+  font-size: var(--acf-font-sm) !important;
+  line-height: var(--acf-lh-base) !important;
+}
+
+/* ── Navigation ────────────────────────────────────────────────────────── */
+.ant-layout-sider .ant-menu-item-selected,
+.ant-layout-sider .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  font-weight: var(--acf-fw-semibold) !important;
+}
+.ant-layout-sider .ant-menu-item-selected::after {
+  right: auto !important;
+  left: 0 !important;
+  width: 3px !important;
+  border-radius: 0 3px 3px 0 !important;
+  background: var(--acf-color-focus-ring) !important;
+}
+.ant-menu-item,
+.ant-menu-submenu-title { border-radius: var(--acf-radius-sm) !important; }
+.ant-menu-item:hover,
+.ant-menu-submenu-title:hover { background: var(--acf-color-surface-raised) !important; }
+.ant-menu-item-disabled { opacity: var(--acf-opacity-disabled); cursor: not-allowed; }
+.ant-breadcrumb a { text-decoration: none !important; }
+.ant-breadcrumb a:hover { color: var(--acf-color-primary); }
+
+/* ── Links, lists, disclosure ──────────────────────────────────────────── */
+a.ant-typography,
+.ant-typography a,
+.acf-text-link {
+  text-decoration: none;
+  transition: color var(--acf-dur-fast) var(--acf-ease);
+}
+a.ant-typography:hover,
+.ant-typography a:hover,
+.acf-text-link:hover {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 1px;
+  text-underline-offset: var(--acf-link-underline-offset);
+}
+.ant-table-tbody a { text-decoration: none; }
+.ant-table-tbody a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.acf-list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--acf-space-4);
+  padding: var(--acf-space-4);
+  border-bottom: 1px solid var(--acf-color-border);
+  transition: background-color var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-list-item:last-child { border-bottom: 0; }
+.acf-list-item:hover { background: var(--acf-color-surface-raised); }
+.acf-list-item-icon {
+  display: flex;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xl);
+}
+.acf-list-item-content { flex: 1; min-width: 0; }
+.acf-list-item-title {
+  margin-bottom: var(--acf-space-1);
+  overflow: hidden;
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-semibold);
+  line-height: var(--acf-lh-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acf-list-item-description {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-base);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.acf-list-item-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-3);
+  margin-top: var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+.acf-list-item-actions,
+.acf-card-actions-overlay {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--acf-space-2);
+  opacity: 0;
+  transition: opacity var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-card-actions-overlay { position: absolute; top: var(--acf-space-3); right: var(--acf-space-3); }
+.acf-list-item:hover .acf-list-item-actions,
+.acf-card-layered:hover .acf-card-actions-overlay,
+.acf-list-item:focus-within .acf-list-item-actions,
+.acf-card-layered:focus-within .acf-card-actions-overlay { opacity: 1; }
+
+.acf-collapsible {
+  overflow: hidden;
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+}
+.acf-collapsible-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--acf-space-3) var(--acf-space-4);
+  background: var(--acf-color-surface-raised);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--acf-dur-fast) var(--acf-ease);
+}
+.acf-collapsible-header:hover { background: var(--acf-color-surface); }
+.acf-collapsible-title { color: var(--acf-color-text); font-size: var(--acf-font-sm); font-weight: var(--acf-fw-semibold); }
+.acf-collapsible-icon {
+  color: var(--acf-color-text-secondary);
+  transition: transform var(--acf-dur-normal) var(--acf-ease);
+}
+.acf-collapsible.expanded .acf-collapsible-icon { transform: rotate(180deg); }
+.acf-collapsible-content {
+  max-height: 0;
+  overflow: hidden;
+  padding: 0 var(--acf-space-4);
+  transition: max-height var(--acf-dur-slow) var(--acf-ease);
+}
+.acf-collapsible.expanded .acf-collapsible-content { max-height: 1000px; padding: var(--acf-space-4); }
+
+.acf-metric-large,
+.acf-metric-medium,
+.acf-metric-small {
+  color: var(--acf-color-text);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--acf-lh-tight);
+}
+.acf-metric-large { font-size: var(--acf-font-3xl); font-weight: var(--acf-fw-bold); }
+.acf-metric-medium { font-size: var(--acf-font-2xl); font-weight: var(--acf-fw-semibold); }
+.acf-metric-small { font-size: var(--acf-font-xl); font-weight: var(--acf-fw-medium); }
+
+.acf-focus-mode {
+  position: relative;
+  padding: var(--acf-space-8);
+  border-radius: var(--acf-radius-lg);
+  background: var(--acf-color-surface);
+  box-shadow: var(--acf-shadow-2);
+}
+.acf-focus-mode::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--acf-color-primary);
+  content: '';
+  transform: translateX(-50%);
+}
+.acf-focus-mode-active .acf-secondary-nav,
+.acf-focus-mode-active .acf-sidebar,
+.acf-focus-mode-active .acf-secondary-actions { display: none; }
+.acf-focus-mode-active .ant-layout-content { max-width: 900px; margin: 0 auto; }
+
+/* ── Loading and empty states ──────────────────────────────────────────── */
+.acf-skeleton,
+.acf-skeleton-line,
+.acf-skeleton-block,
+.acf-table-loading-cell {
+  border-radius: var(--acf-radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--acf-color-surface-raised) 0%,
+    var(--acf-color-border) 50%,
+    var(--acf-color-surface-raised) 100%
+  );
+  background-size: 200% 100%;
+  animation: acf-shimmer 1.5s linear infinite;
+}
+.acf-skeleton-line { height: 14px; margin-bottom: var(--acf-space-2); }
+.acf-skeleton-line:last-child { width: 60%; }
+.acf-skeleton-block { height: 100px; min-height: 100px; }
+.acf-skeleton-circle { width: 40px; height: 40px; border-radius: 50%; }
+.acf-skeleton-avatar { width: 32px; height: 32px; border-radius: 50%; }
+.acf-table-loading-skeleton { padding: var(--acf-space-4) 0; }
+.acf-table-loading-row {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-4);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-bottom: 1px solid var(--acf-color-border);
+}
+.acf-table-loading-cell { height: 16px; }
+
+.acf-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--acf-color-bg) 70%, transparent);
+  backdrop-filter: blur(4px);
+  animation: acf-fade-in var(--acf-dur-normal) var(--acf-ease);
+}
+.acf-spin { color: var(--acf-color-primary) !important; }
+
+.ant-empty { padding: 28px 20px !important; }
+.ant-empty-image {
+  margin-bottom: var(--acf-space-4) !important;
+  opacity: 0.72;
+  transition: opacity var(--acf-dur-normal) var(--acf-ease);
+}
+.ant-empty:hover .ant-empty-image { opacity: 0.88; }
+.ant-empty-description,
+.acf-empty-description {
+  max-width: 400px;
+  margin: 0 auto var(--acf-space-5);
+  color: var(--acf-color-text-secondary) !important;
+  font-size: var(--acf-font-sm) !important;
+  line-height: var(--acf-lh-base) !important;
+}
+.acf-empty-title {
+  margin-bottom: var(--acf-space-2);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+}
+.acf-empty-action { margin-top: var(--acf-space-5); }
+
+/* ── Accessibility helpers retained from the former global layers ─────── */
+.acf-contrast-debug * { outline: 2px solid var(--acf-color-danger) !important; outline-offset: 2px; }
+.acf-contrast-debug *:has(> *) { outline: none !important; }
+[data-old-color-system] { position: relative; }
+
+/* ── 预设色 Tag 的文字对比度（B3）────────────────────────────────────────────
+ * antd 的 preset 色文字色在白/浅底上普遍不足 4.5:1，实测：
+ *   cyan    #08979c on #e6fffb = 3.39:1  → #155e75（≈6.4:1）
+ *   magenta #c41d7f on #fff0f6 = 4.06:1  → #9d174d（≈7.1:1）
+ *   pink    同 magenta 色相                → #9d174d
+ *   lime    #7cb305 on #fcffe6 = 2.85:1  → #3f6212（≈6.0:1）
+ * gold 已在别处处理，这里不重复。只改文字色，底色不动（保持 antd 语义面）。 */
+/* ── 可勾选 Tag 的选中态（CheckableTag）────────────────────────────────────
+ * antd 默认选中底是 token.colorPrimary（品牌亮绿 #22C55E）+ 白字 = 2.28:1。
+ * 实测出现位置：executor 列表的分组聚合条「全部」。改用 PRIMARY_BUTTON 的深绿
+ * 档（--acf-color-primary #15803d）+ 白字 = 5.02:1；未选中的默认 Tag 不受影响。 */
+.ant-tag-checkable.ant-tag-checkable-checked {
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary) !important;
+}
+.ant-tag-checkable.ant-tag-checkable-checked:hover {
+  background: var(--acf-color-primary-hover);
+}
+
+.ant-tag-cyan { color: #155e75 !important; }
+.ant-tag-magenta,
+.ant-tag-pink { color: #9d174d !important; }
+.ant-tag-lime { color: #3f6212 !important; }
+
+html[data-theme='dark'] .ant-tag-cyan,
+[data-theme='dark'] .ant-tag-cyan { color: #67e8f9 !important; }
+html[data-theme='dark'] .ant-tag-magenta,
+[data-theme='dark'] .ant-tag-magenta,
+html[data-theme='dark'] .ant-tag-pink,
+[data-theme='dark'] .ant-tag-pink { color: #f9a8d4 !important; }
+html[data-theme='dark'] .ant-tag-lime,
+[data-theme='dark'] .ant-tag-lime { color: #bef264 !important; }
+
+@media (prefers-contrast: high) {
+  .ant-btn,
+  .ant-input,
+  .ant-select-selector,
+  .ant-card { border-width: 2px !important; }
+  :focus-visible { outline-width: 3px !important; }
+  body { font-weight: var(--acf-fw-medium) !important; }
+}
+
+@media print {
+  .acf-table-col-actions { display: none !important; }
+  .ant-table-row-collapsed { display: table-row !important; }
+  .ant-table { border: 1px solid #000 !important; box-shadow: none !important; }
+  .ant-table-tbody > tr:hover > td { background: transparent !important; }
+}

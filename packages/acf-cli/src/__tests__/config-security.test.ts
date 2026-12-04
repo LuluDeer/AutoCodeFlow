@@ -11,7 +11,7 @@ import * as path from 'path';
  * at a throwaway directory, so no test touches the developer's real ~/.config.
  */
 
-const ENV_KEYS = ['ACF_CONFIG_DIR', 'ACF_TOKEN', 'ACF_REFRESH_TOKEN', 'ACF_API_URL'];
+const ENV_KEYS = ['ACF_CONFIG_DIR', 'ACF_API_KEY', 'ACF_TOKEN', 'ACF_REFRESH_TOKEN', 'ACF_API_URL'];
 
 let dir: string;
 
@@ -62,6 +62,29 @@ describe('acf-cli config at-rest hardening (SEC-NEW-4)', () => {
     // the repair must only tighten the mode — stored credentials survive
     expect(cfg.getToken()).toBe('legacy');
     expect(cfg.getRefreshToken()).toBe('legacy-r');
+  });
+
+  it('ACF_API_KEY is env-only (never persisted) and masked by config show', async () => {
+    process.env.ACF_API_KEY = 'acf_deadbeef';
+    const cfg = await loadConfig();
+    expect(cfg.getApiKey()).toBe('acf_deadbeef');
+
+    // showConfig 用 console.log(label, maskedValue) 两个实参输出；旧 spy 只收
+    // 第一个实参，把 [set] 丢在第二个参数里，误报成“脱敏失效”。
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map((a) => String(a)).join(' '));
+    });
+    try {
+      cfg.showConfig();
+      expect(logs.join('\n')).toContain('[set]');
+      expect(logs.join('\n')).not.toContain('acf_deadbeef');
+    } finally {
+      spy.mockRestore();
+    }
+
+    const raw = JSON.parse(fs.readFileSync(cfg.getConfigPath(), 'utf8'));
+    expect(raw).not.toHaveProperty('apiKey');
   });
 
   it('env injection takes precedence over on-disk credentials (CI / cron path)', async () => {

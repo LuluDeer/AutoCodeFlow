@@ -189,19 +189,18 @@ export class ApplicationApprovalCollaborator {
   }
 
   /** DEP-04：第二人规则——审批者不得与提交者为同一人（userId 同域比较，
-   *  API-key 主体的 userId 即属主用户 id）。任一侧未知（理论不可达：deploy
-   *  与审批端点均为已认证主体）时放行并留 warn，避免脏数据卡死审批链。 */
+   *  API-key 主体的 userId 即属主用户 id）。R16 安全修复：任一侧身份未知
+   *  （requestedBy=null 或 actor.id=null）一律 fail-closed 拒绝——旧实现
+   *  warn 后放行，使「无主体/API-key 提交的 requestedBy=null 行」可被任一
+   *  主体自批自。错误码沿用 SECOND_PERSON_REQUIRED（403），语义一致：
+   *  无法证明审批者是独立的第二人。 */
   private assertSecondPerson(
     deployment: AppDeployment,
     actor: DeploymentApprovalActor,
   ): void {
     const requestedBy = deployment.approvalMeta?.requestedBy ?? null;
     if (requestedBy == null || actor.id == null) {
-      this.logger.warn(
-        `Second-person check skipped (requestedBy=${String(requestedBy)}, ` +
-          `actorId=${String(actor.id)}) for deployment ${deployment.id}`,
-      );
-      return;
+      throw new AppError(ErrorCode.APP_DEPLOYMENT_SECOND_PERSON_REQUIRED);
     }
     if (requestedBy === actor.id) {
       throw new AppError(ErrorCode.APP_DEPLOYMENT_SECOND_PERSON_REQUIRED);

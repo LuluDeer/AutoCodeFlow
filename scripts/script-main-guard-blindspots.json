@@ -1,0 +1,17 @@
+{
+  "$comment": [
+    "R5/task-26（2026-12-03）：判据 ⑤（盲区抽样）/ ⑥（用了 `isMainEntry(` 却没 import）的 known 基线（check-script-main-guard 用）。",
+    "为什么与 script-main-guard-baseline.json **分文件**：④ 的 `--update` 会整表重算 `entries`。盲区表若也在同一文件里，`--update` 就能把「判据面本身的漏洞」一键写成 known —— 那不是机械同步，是关灯。本表只接受**人工签字**（owner + review_by + why）。",
+    "blindSpots：键 = 仓库相对文件路径，max = 该文件允许的盲区命中处数。形态 id 见 check-script-main-guard.mjs 的 BLIND_FORMS：split-compare（拆成多行的别名比较）/ object-is（Object.is(自身身份, argv[1])）/ locale-compare（localeCompare 比较自身身份与 argv[1]）。2026-12-03 全仓真扫实测 0 处 ⇒ 空表。",
+    "unimported：键 = 仓库相对文件路径，max = 该文件允许的「裸调用 `isMainEntry(` 但既无 import 也无同文件定义」处数。2026-12-03 全仓真扫实测 0 处 ⇒ 空表（多行 import 已覆盖：scripts/lib/guard-selftest.selftest.mjs 是 `import {\\n isMainEntry,\\n} from …` 形态）。",
+    "棘轮语义（lib/ratchet-baseline.mjs）：未登记 ⇒ 红并点名 `文件:行`；实测 < max ⇒ 红（要求下调/删条目）；文件没了或不再命中 ⇒ 红（该删条目了）；缺 owner/review_by/why、why < 12 字、review_by 非法或过期 ⇒ 红。",
+    "维护约定：新增条目必须人工写 owner + review_by + why，且必须解释「为什么这处不能改成 isMainEntry / 不能补 import」。不要为了变绿把 max 调大 —— 那正是这条判据唯一真正的破口。",
+    "R12/task-49（2026-12-03）：新增**顶层** owner / review_by / reviewWhy —— 这是**整表**的复核期限，与条目级 review_by 是两条独立不变量。条目级管「这条例外还成立吗」，表级管「这张判据面还看不看得见」。为什么需要：两张表当前都是**空表**，空表上没有任何条目级 review_by 可以过期 ⇒ 「⑤ 的形态清单还够不够」这件事在空表形态下**没有任何判据能变红**。第 4 种等价形态（`[a,b].includes(argv[1])` / `argv[1].endsWith(基名)` / `new URL(argv[1], 'file:').pathname === HERE`）出现时它不是「过期」，是从来没人写过判据 —— 两者在文件里长得一样（都绿）。所以表本身必须有期限，过期即红（checkBlindTableExpiry，由 check() 每次都判）。",
+    "R12/task-49 收益评估结论：**不**升 CI 独立 job。理由：本守卫实测 0.3 秒、零依赖、纯静态，已经作为 `Script main-guard guard (R46)` step 在 check-migrations job 里执行；独立 job 的唯一真实收益是「独立红/绿归因 + 独立超时」，而 step 名已经能在 GitHub UI 直接指出是它挂的 ⇒ 收益 ≈ 0，成本 = 一条更宽的 CI 接线面（check:guards-wired 判据①② 对同一脚本被多处调用不去重）。所以只加硬判据，不加 job。"
+  ],
+  "owner": "owner-platform-6",
+  "review_by": "2027-06-30",
+  "reviewWhy": "复核 ⑤ 的三种盲区形态清单是否还够：重点验「路径数组 includes(argv[1])」「argv[1].endsWith(基名)」「new URL(argv[1], 'file:').pathname 与 HERE 比较」三种尚未被 collectBlindSpotHits 覆盖的等价写法；若命中非 0 则扩 BLIND_FORMS 并同步 selftest ⑤-a。",
+  "blindSpots": {},
+  "unimported": {}
+}

@@ -8,10 +8,13 @@ import { InjectRepository } from "@nestjs/typeorm";
 import {
   And,
   ILike,
+  In,
+  IsNull,
   LessThanOrEqual,
-  Like,
   MoreThanOrEqual,
+  Not,
   Repository,
+  type EntityManager,
   type FindOperator,
   type FindOptionsWhere,
 } from "typeorm";
@@ -23,6 +26,7 @@ import * as path from "path";
 import {
   TaskExecution,
   ExecutionArtifact,
+  readBroadcastTargetIds,
 } from "../task/entities/task-execution.entity";
 // ARTIFACTS-INDEX-46: 产物元数据索引表（GET /artifacts 查询面）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
@@ -45,6 +49,30 @@ import {
 } from "./artifacts.constants";
 // NETOPT-3⑤ 同款先例：ILIKE 的 `_`/`%` 一律转义按字面量匹配（与 audit/users/project 共用工具）。
 import { escapeLikePattern } from "../audit/audit.service";
+// GCO §5：产物读面复用既有任务属主 + 项目角色底座，不新造归属列/权限体系。
+import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { UserRole } from "../users/entities/user.entity";
+import { Task, TaskStatus } from "../task/entities/task.entity";
+import { ProjectAccessService } from "../project/project-access.service";
+import { Project } from "../project/project.entity";
+import {
+  ProjectMember,
+  PROJECT_ROLE_RANK,
+  isProjectRole,
+} from "../project/entities/project-member.entity";
+import {
+  ARTIFACT_PREVIEW_DEFAULT_MAX_BYTES,
+  ArtifactPreviewResponseDto,
+} from "./dto/artifact-preview.dto";
+
+/**
+ * 读面主体投影。ADMIN 恒全量（viewer.isAdmin 短路）；role=user 只见
+ * ownerUserId=自己 或 自己具 editor+ 的项目成员行，且 task.ownerUserId 非空。
+ */
+export type ArtifactViewer = Pick<AuthUser, "id" | "role"> & {
+  username?: string;
+  isAdmin?: boolean;
+};
 
 const CONTENT_TYPE_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -201,13 +229,201 @@ export class ArtifactsService {
     };
   }
 
-  /** 读取执行行的产物清单（供列表端点）。 */
-  async getManifest(execId: string): Promise<ExecutionArtifact[]> {
-    if (!isUUID(execId))
+  /**
+   * 有界读取产物开头用于预览：只用 fs.promises.open/read 读至多 maxBytes 字节，
+   * 绝不整文件入内存。文本类（text/*、application/json、xml）按 UTF-8 解码返回
+   * content；图片/二进制 content 恒 null。size 是磁盘完整字节数，truncated=true
+   * 表示读取被 maxBytes 截断。
+   */
+  async previewArtifact(
+    execId: string,
+    name: string,
+    maxBytes: number = ARTIFACT_PREVIEW_DEFAULT_MAX_BYTES,
+  ): Promise<ArtifactPreviewResponseDto> {
+    const full = this.resolveArtifactPath(execId, name);
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(full);
+    } catch {
+      throw new AppError(ErrorCode.ARTIFACT_NOT_FOUND);
+    }
+    const ext = path.extname(name).toLowerCase();
+    const mimeType = CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream";
+    const kind: "text" | "image" | "binary" = mimeType.startsWith("image/")
+      ? "image"
+      : mimeType.startsWith("text/") ||
+          mimeType === "application/json" ||
+          mimeType === "application/xml"
+        ? "text"
+        : "binary";
+
+    const cap =
+      Number.isFinite(maxBytes) && maxBytes > 0
+        ? Math.trunc(maxBytes)
+        : ARTIFACT_PREVIEW_DEFAULT_MAX_BYTES;
+    const toRead = Math.min(cap, stat.size);
+    let content: string | null = null;
+    if (toRead > 0 && kind === "text") {
+      const handle = await fs.promises.open(full, "r");
+      try {
+        const buffer = Buffer.allocUnsafe(toRead);
+        const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+        // 用 bytesRead 切片：句柄读到文件尾可能少于请求字节数。
+        // 再回退到完整 UTF-8 字符边界：maxBytes 落在多字节字符中间时，
+        // toString 会产生 U+FFFD 替换符（3 字节），使预览反而超过上限，
+        // 也可能让前端渲染出乱码方块。丢弃尾部残字节是正确语义。
+        const read = buffer.subarray(0, bytesRead);
+        // 回退到不超过 maxBytes 的最后一个完整 UTF-8 字符边界：
+        // 逐字节试解码，遇到替换符 U+FFFD 就退回上一字节（多字节截半时
+        // toString 会产生 3 字节替换符，反而超过上限且前端显示乱码方块）。
+        let cut = read.length;
+        while (cut > 0) {
+          const candidate = read.subarray(0, cut).toString("utf8");
+          if (!candidate.includes("\uFFFD")) break;
+          cut--;
+        }
+        content = read.subarray(0, cut).toString("utf8");
+      } finally {
+        await handle.close();
+      }
+    }
+    return {
+      name,
+      mimeType,
+      size: stat.size,
+      truncated: stat.size > toRead,
+      kind,
+      content,
+    };
+  }
+
+  /** 读取执行行的产物清单（供列表端点；role=user 先过归属校验）。 */
+  async getManifest(
+    execId: string,
+    viewer?: ArtifactViewer,
+  ): Promise<ExecutionArtifact[]> {
+    const exec = await this.assertArtifactReadable(execId, viewer);
+    return exec.artifacts ?? [];
+  }
+
+  private isAdminViewer(viewer?: ArtifactViewer): boolean {
+    return (
+      !!viewer && (viewer.isAdmin === true || viewer.role === UserRole.ADMIN)
+    );
+  }
+
+  /** 复用既有 ProjectAccessService.hasProjectRole，不在产物模块复制角色判据。 */
+  private projectAccessOf(manager: EntityManager): ProjectAccessService {
+    return new ProjectAccessService(
+      manager.getRepository(ProjectMember),
+      undefined,
+      manager.getRepository(Project),
+    );
+  }
+
+  /** 从既有 project_members 行筛出 viewer 具 editor+ 的项目（成员查询失败按非成员）。 */
+  private async editorProjectIds(
+    manager: EntityManager,
+    viewer: ArtifactViewer,
+  ): Promise<string[]> {
+    // 一次查询拿全量成员行，rank 过滤纯内存完成。旧实现对每个项目再发一次
+    // hasProjectRole→repo.findOne（N+1）；列表页每翻一页都要重复付这笔查询。
+    const rows = await manager.getRepository(ProjectMember).find({
+      select: { projectId: true, role: true },
+      where: { userId: viewer.id },
+    });
+    // 先按首次出现的行定角色（与旧 `new Set(projectIds)` + findOne 的取值一致），
+    // 再用与 hasProjectRole 相同的 rank 判据筛出 editor+，避免脏重复行放大权限。
+    const roleByProject = new Map<string, ProjectMember["role"]>();
+    for (const row of rows) {
+      if (!roleByProject.has(row.projectId)) {
+        roleByProject.set(row.projectId, row.role);
+      }
+    }
+    const result: string[] = [];
+    for (const [projectId, role] of roleByProject) {
+      if (
+        isProjectRole(role) &&
+        PROJECT_ROLE_RANK[role] >= PROJECT_ROLE_RANK.editor
+      ) {
+        result.push(projectId);
+      }
+    }
+    return result;
+  }
+
+  /** 角色=user 可见的 taskId 集合：本人属主 ∪ editor+ 项目中有属主的任务。 */
+  private async visibleTaskIds(
+    manager: EntityManager,
+    viewer: ArtifactViewer,
+    mineOnly: boolean,
+  ): Promise<string[]> {
+    const taskRepo = manager.getRepository(Task);
+    const owned = await taskRepo.find({
+      select: { id: true },
+      where: { ownerUserId: viewer.id, status: Not(TaskStatus.DELETED) },
+    });
+    const ownedIds = owned.map((row) => row.id);
+    if (mineOnly) return ownedIds;
+
+    const projects = await this.editorProjectIds(manager, viewer);
+    if (projects.length === 0) return ownedIds;
+    const shared = await taskRepo.find({
+      select: { id: true },
+      where: {
+        ownerUserId: Not(IsNull()),
+        projectId: In(projects),
+        // @DeleteDateColumn 只挡 deletedAt 非空；失败中间态
+        // status=deleted 且 deletedAt 为空的行必须在这里挡掉。
+        status: Not(TaskStatus.DELETED),
+      },
+    });
+    return [...new Set([...ownedIds, ...shared.map((row) => row.id)])];
+  }
+
+  /** mine=true / owner=me 只收窄到「属主=我」，不扩大服务端归属范围。 */
+  private isMineOnly(query: { mine?: boolean; owner?: string }): boolean {
+    return query.mine === true || query.owner === "me";
+  }
+
+  /**
+   * GCO §5：按 execId 反查执行行的 taskId → tasks.ownerUserId/projectId，
+   * 与 listArtifactRows 同口径校验。无主任务恒 403；ADMIN 与旧的无主体进程内
+   * 调用保持全量（controller 三个读端点恒传已认证主体）。
+   */
+  async assertArtifactReadable(
+    execId: string,
+    viewer?: ArtifactViewer,
+  ): Promise<TaskExecution> {
+    if (!isUUID(execId)) {
       throw new AppError(ErrorCode.ARTIFACT_EXECUTION_ID_INVALID);
+    }
     const exec = await this.execRepo.findOne({ where: { id: execId } });
     if (!exec) throw new AppError(ErrorCode.TASK_EXECUTION_NOT_FOUND);
-    return exec.artifacts ?? [];
+    if (!viewer || this.isAdminViewer(viewer)) return exec;
+
+    const manager = this.execRepo.manager;
+    if (!manager || !exec.taskId) throw new AppError(ErrorCode.TASK_NOT_OWNER);
+    // 显式 Not(DELETED)：与 visibleTaskIds 同口径，deletedAt 为空的失败中间态
+    // 也不能成为产物可读入口（ADMIN 已在上方短路，不涉及权限放宽）。
+    const task = await manager.getRepository(Task).findOne({
+      where: { id: exec.taskId, status: Not(TaskStatus.DELETED) },
+    });
+    if (!task || task.ownerUserId == null) {
+      throw new AppError(ErrorCode.TASK_NOT_OWNER);
+    }
+    if (task.ownerUserId === viewer.id) return exec;
+    if (
+      task.projectId &&
+      (await this.projectAccessOf(manager).hasProjectRole(
+        viewer.id,
+        task.projectId,
+        "editor",
+      ))
+    ) {
+      return exec;
+    }
+    throw new AppError(ErrorCode.TASK_NOT_OWNER);
   }
 
   /**
@@ -229,16 +445,21 @@ export class ArtifactsService {
    * @returns paginate() 信封（仓库惯例 6 键：list/items/total/page/pageSize/totalPages）；
    *   `total` 是**过滤后**的总行数（findAndCount 的 count 与行集同一份 where）。
    */
-  async listArtifactRows(query: {
-    applicationId?: string;
-    taskId?: string;
-    q?: string;
-    from?: string;
-    to?: string;
-    ext?: string;
-    page: number;
-    pageSize: number;
-  }) {
+  async listArtifactRows(
+    query: {
+      applicationId?: string;
+      taskId?: string;
+      q?: string;
+      from?: string;
+      to?: string;
+      ext?: string;
+      mine?: boolean;
+      owner?: "me";
+      page: number;
+      pageSize: number;
+    },
+    viewer?: ArtifactViewer,
+  ) {
     // 参数校验与仓库惯例对齐：非 UUID 形状的过滤值 400（VALIDATION_FAILED，
     // 与 keyset-cursor invalidKeysetCursor 同款判据强度——宁可 400 也不带病查询）。
     if (query.applicationId !== undefined && !isUUID(query.applicationId)) {
@@ -249,6 +470,11 @@ export class ArtifactsService {
     if (query.taskId !== undefined && !isUUID(query.taskId)) {
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
         detail: "taskId 必须是 UUID",
+      });
+    }
+    if (query.owner !== undefined && query.owner !== "me") {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "owner 仅接受 me（不接受他人 userId）",
       });
     }
     if (!this.artifactIndexRepo) {
@@ -263,7 +489,8 @@ export class ArtifactsService {
     const keyword = query.q?.trim().slice(0, 100) || undefined;
 
     // ext：白名单后缀匹配。DTO @IsIn 已兜非法值，service 再判一次纵深防御；
-    // 白名单内只有 [a-z0-9]，后缀 LIKE 不带通配符注入面。
+    // 白名单内只有 [a-z0-9]，后缀 ILIKE 不带通配符注入面（大小写不敏感，
+    // 文件名原样入库故 REPORT.PNG 也要被 ext=png 命中）。
     const ext = query.ext?.trim().toLowerCase() || undefined;
     if (
       ext &&
@@ -309,7 +536,9 @@ export class ArtifactsService {
     // 同一列上的多个谓词用 And() 合取（q 模糊 + ext 后缀可同时生效）。
     const namePredicates: FindOperator<string>[] = [];
     if (keyword) namePredicates.push(ILike(`%${escapeLikePattern(keyword)}%`));
-    if (ext) namePredicates.push(Like(`%.${ext}`));
+    // ext 经上方 toLowerCase() 归一；产物文件名允许大写且原样入库（RE 含 A-Z），
+    // 故后缀谓词必须用 ILike（大小写不敏感），否则 REPORT.PNG / SCREENSHOT.PNG 被静默漏掉。
+    if (ext) namePredicates.push(ILike(`%.${ext}`));
     if (namePredicates.length === 1) where.name = namePredicates[0];
     else if (namePredicates.length > 1) where.name = And(...namePredicates);
 
@@ -320,14 +549,65 @@ export class ArtifactsService {
     else if (timePredicates.length > 1)
       where.createdAt = And(...timePredicates);
 
+    // GCO §5：归属过滤一律下推到 findAndCount 的 SQL where（count 与 items
+    // 共用同一份 where）。viewer 缺席的旧进程内调用保持历史全量口径；三个
+    // HTTP 读端点恒传已认证主体。ADMIN 短路，mine/owner=me 再收窄到属主=我。
+    if (viewer && (this.isMineOnly(query) || !this.isAdminViewer(viewer))) {
+      const manager = this.execRepo.manager;
+      const allowed = manager
+        ? await this.visibleTaskIds(manager, viewer, this.isMineOnly(query))
+        : [];
+      const scoped = query.taskId
+        ? allowed.filter((id) => id === query.taskId)
+        : allowed;
+      where.taskId = In(scoped);
+    }
+
+    // 排序跟随主过滤维度，使 ORDER BY 能直接命中复合索引：
+    //   taskId 过滤 → (taskId, createdAt DESC, id DESC)
+    //   applicationId 过滤 → (applicationId, createdAt DESC, id DESC)
+    // 无维度过滤时保持历史 (createdAt DESC, id DESC)，不改既有分页语义。
+    const order = query.taskId
+      ? ({
+          taskId: "ASC",
+          createdAt: "DESC",
+          id: "DESC",
+        } as const)
+      : query.applicationId
+        ? ({
+            applicationId: "ASC",
+            createdAt: "DESC",
+            id: "DESC",
+          } as const)
+        : ({ createdAt: "DESC", id: "DESC" } as const);
+
     const [rows, total] = await this.artifactIndexRepo.findAndCount({
       where,
-      order: { createdAt: "DESC", id: "DESC" },
+      order,
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
     });
     return paginate(rows, total, query.page, query.pageSize);
   }
+
+  /**
+   * correctness #3 根治（阶段 ⑤）：广播上传鉴权**最多试几个目标**。
+   *
+   * 为什么必须有上限：广播执行行没有 `executorAddress`（扇出 N 台，地址只能落
+   * 一个），唯一还能证明「这台执行器属于本次广播」的办法是拿它带来的令牌逐个
+   * 目标行比对（`validateExecutorToken` = 一次查库 + 一次 bcrypt，实测
+   * `bcrypt.compare(cost 12)` ≈ 187ms）。不设上限就会有两条真实故障：
+   *   ① **请求路径被拖死**：一次"令牌不对"的上传会放大成 N×187ms 的 CPU/线程池
+   *      占用（见 api-perf 审计 C1 的同款论证），而 `MAX_RUNNING_EXECUTION_IDS`
+   *      允许的单次广播扇出上限是 10000；
+   *   ② 攻击面：任何人拿一个**错**令牌打上传端点即可让服务端做满 N 次 bcrypt。
+   *
+   * 取 16 —— 与 `ExecutorService.MAX_CALLBACK_SECRET_CANDIDATES` 同一个量级
+   * （那处也是「按候选行逐个 bcrypt，靠候选数上限控成本」）。超限时**不猜**：
+   * fail-closed 403 + 明确的 `reason`，行为与修复前一致（此前广播行一律 403），
+   * 所以不是回归，而是"闸门开了一部分 + 剩余部分如实报错"。
+   */
+  private static readonly BROADCAST_UPLOAD_AUTH_MAX_TARGETS = 16;
 
   /**
    * SEC-1 迁移开关：`EXECUTOR_ARTIFACT_ALLOW_SHARED_TOKEN`（默认 **false**）。
@@ -443,10 +723,75 @@ export class ArtifactsService {
       throw new AppError(ErrorCode.EXECUTOR_CREDENTIAL_INVALID);
     }
     if (!exec.executorAddress) {
+      // ── 渠道 2-b：**广播执行行**按目标集合鉴权（correctness #3 根治阶段 ⑤）──
+      //
+      // 广播行的 `executorAddress` 恒为空（一个执行行的地址只能落一个值，而
+      // 扇出目标是 N 台）⇒ 修复前它落到下面的 `executor_address_unbound`
+      // 分支，**恒 403**：广播任务永远无法上传产物（执行器侧静默失败，产物
+      // 丢失）。迁移 1790000000202 起扇出目标落在 `broadcastTargetIds`
+      // （`executors.id` 数组），于是可以回答「这台执行器的令牌是不是本次广播
+      // 的目标之一」：
+      //
+      //   逐个目标调 `validateExecutorToken(targetId, token)`（per-executor
+      //   哈希比对，命中即**这台执行器就是目标**）⇒ 放行；一个都不命中 ⇒ 403。
+      //
+      // 为什么不是"按地址校验任一行"（渠道 2 的 `validateTokenByAddressAnyRow`）：
+      // 广播行没有地址可给，而且**给了也不安全**——地址是执行器自报的，同址多行
+      // 并存（ADR-017 §5）时按地址校验只能证明"某台在该地址的机器"，不能证明
+      // "它是本次广播的目标"。目标集合是**服务端落库的事实**，判定强度更高。
+      //
+      // 为什么命中就直接 `return exec`（不做额外的 sha 校验前置）：
+      // `saveArtifact(execId, …)` 的其余校验（文件名白名单、大小、sha 一致性、
+      // 计数上限）与身份判定正交，调用方拿到 `exec` 后照旧执行。
+      const broadcastTargets = readBroadcastTargetIds(exec);
+      if (broadcastTargets.length > 0) {
+        if (
+          broadcastTargets.length >
+          ArtifactsService.BROADCAST_UPLOAD_AUTH_MAX_TARGETS
+        ) {
+          // 超上限**不猜**（成本闸，见该常量的头注）：fail-closed，且与修复前
+          // 的可观测行为一致（此前恒 403），只是多了一个可区分的 reason。
+          this.logger.warn(
+            `correctness #3: broadcast execution ${execId} declares ${broadcastTargets.length} targets — ` +
+              `above the ${ArtifactsService.BROADCAST_UPLOAD_AUTH_MAX_TARGETS} artifact-auth ceiling; ` +
+              `artifact upload stays fail-closed for this execution`,
+          );
+          throw new AppError(
+            ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN,
+            {
+              execId,
+              reason: "broadcast_target_scan_exceeded",
+              nextStep:
+                "该执行是广播执行且扇出目标数超过产物上传鉴权的候选上限，无法把令牌绑定到目标集合：请改由中台代传产物，或把广播扇出面收敛到上限以内",
+            },
+          );
+        }
+        for (const targetId of broadcastTargets) {
+          if (
+            await this.executorService.validateExecutorToken(targetId, token)
+          ) {
+            this.logger.debug(
+              `correctness #3: artifact upload for broadcast execution ${execId} authenticated as target executor ${targetId}`,
+            );
+            return exec;
+          }
+        }
+        // 令牌合法但不是本次广播的目标（或根本不是任何目标的令牌）⇒ 403。
+        // 刻意不复用 `executor_address_unbound` 的文案：那个文案让执行器去
+        // "重新注册回填地址"，而广播行**永远**不会有地址——照它排查是死路。
+        throw new AppError(ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN, {
+          execId,
+          reason: "broadcast_target_mismatch",
+          nextStep:
+            "该执行是广播执行（没有单个 executorAddress），且上传令牌不对应本次广播的任何目标执行器：请确认上传来自本次广播实际接单的执行器，或由中台代传产物",
+        });
+      }
       // SEC-1：没有 executorAddress 就无法把 per-executor 令牌绑定到具体执行器
       // 行——此时唯一还能通过的凭据是共享令牌，而它已被渠道 1 拒绝。fail-closed
       // 用 403 而非 401：令牌**形态**可能是合法的 per-executor 令牌，失败原因是
       // 执行行缺身份锚点（服务端状态 / 迁移面），调用方无从"改参重试"。
+      // 走到这里的是**没有目标集合**的执行行：单播但地址未回填（执行器还没再次
+      // 注册/心跳），或迁移前的存量广播行（`broadcastTargetIds` 为 NULL）。
       throw new AppError(ErrorCode.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN, {
         execId,
         reason: "executor_address_unbound",

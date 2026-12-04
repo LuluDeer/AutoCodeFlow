@@ -2,13 +2,16 @@ import { Tray, Menu, nativeImage, app } from 'electron';
 import * as path from 'path';
 import { existsSync } from 'fs';
 import { ExecutorStatus } from './executor-process';
-import { agentActivityLabel, agentOutcomeLabel, type AgentStatusSnapshot } from './agent-status-view';
+import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type AgentStatusSnapshot } from './agent-status-view';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
+import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
 import log from './logger';
 
 export class TrayManager {
   private tray: Tray | null = null;
   private currentStatus: ExecutorStatus = 'stopped';
+  /** 运行中任务数（来自 meta 目录扫描，0 = 不展示活动行）。 */
+  private runningCount = 0;
   private agentStatus: AgentStatusSnapshot = {
     enabled: false,
     polling: false,
@@ -22,7 +25,11 @@ export class TrayManager {
   // 这些回调由 index.ts 注入，避免循环引用
   onStart: (() => Promise<void>) | null = null;
   onStop: (() => Promise<void>) | null = null;
+  /** P1-TRAY-STOP：active 时的原生二次确认，由 index.ts 与 stop 入口同处注入。 */
+  confirmStop: (() => Promise<boolean>) | null = null;
   onOpenStatus: (() => void) | null = null;
+  /** 阶段 A（ADR-044）：打开独立工作台窗口（由 index.ts 注入）。 */
+  onOpenWorkbench: (() => void) | null = null;
   onOpenConfig: (() => void) | null = null;
   onOpenHistory: (() => void) | null = null;
   onOpenApps: (() => void) | null = null;
@@ -48,26 +55,35 @@ export class TrayManager {
   // 互斥，不动 menu 重建路径（保守口径，见清单约束）。
   private startStopInFlight = false;
 
-  /** B7：start/stop 点击入口的在飞互斥（回调自身吞错落日志，见 index.ts）。 */
+  /** B7 / P1-TRAY-STOP：启停点击在飞互斥 + 托盘 stop 的 active 二次确认。 */
   private runStartStop(kind: 'start' | 'stop'): void {
     if (this.startStopInFlight) return;
     const cb = kind === 'start' ? this.onStart : this.onStop;
     if (!cb) return;
+    const gate = kind === 'stop'
+      ? trayStopGate(this.currentStatus, { inFlight: this.startStopInFlight })
+      : null;
     this.startStopInFlight = true;
-    try {
-      const result = cb();
-      if (result instanceof Promise) {
-        // 同步抛出 / Promise reject 都不得悬挂互斥标志（catch 先行，避免
-        // unhandled rejection 漏给全局兜底——那会退出整个应用）。
-        void result
-          .catch(() => undefined)
-          .finally(() => { this.startStopInFlight = false; });
-      } else {
+    void (async () => {
+      try {
+        if (gate === 'confirm') {
+          let confirmed = false;
+          try {
+            confirmed = (await this.confirmStop?.()) ?? false;
+          } catch (err) {
+            log.warn(`tray stop confirm failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          // 确认取消 / 确认通道故障一律不落 stop；inFlight 在 confirmed 分支
+          // 之后判定，二次确认期间持有的互斥标志不会把确认结果误吞。
+          if (trayStopGate(this.currentStatus, { inFlight: this.startStopInFlight, confirmed }) !== 'stop') return;
+        }
+        await cb();
+      } catch (err) {
+        log.warn(`tray ${kind} failed: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
         this.startStopInFlight = false;
       }
-    } catch {
-      this.startStopInFlight = false;
-    }
+    })();
   }
 
   /**
@@ -109,15 +125,23 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * 注入当前运行中任务数（① 托盘实时活动）。同源 meta 扫描驱动；
+   * 计数未变化时不重建菜单 / 提示，避免 fs.watch 突发事件刷爆原生菜单。
+   */
+  setRunningCount(count: number): void {
+    const next = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+    if (this.runningCount === next) return;
+    this.runningCount = next;
+    this.updateTooltip();
+    this.rebuildMenu();
+  }
+
   /** Agent 只改菜单和提示；托盘图标仍专指执行器连接状态。 */
   setAgentStatus(status: AgentStatusSnapshot): void {
-    if (
-      this.agentStatus.enabled === status.enabled &&
-      this.agentStatus.polling === status.polling &&
-      this.agentStatus.working === status.working &&
-      this.agentStatus.processed === status.processed &&
-      this.agentStatus.lastOutcome === status.lastOutcome
-    ) return;
+    // R5-T2：早退比较改成全字段签名——lastAssignmentId / lastEffectiveProfile
+    // 变化也必须重绘，否则新指派/换档位后菜单一直停在上一单的展示。
+    if (agentStatusSignature(this.agentStatus) === agentStatusSignature(status)) return;
     this.agentStatus = status;
     this.updateTooltip();
     this.rebuildMenu();
@@ -128,8 +152,9 @@ export class TrayManager {
     // 必须同语言（双语收尾：agent-status-view 标签已入 tray-texts 双语表）。
     const locale = this.locale();
     const t = this.texts(locale);
+    const activity = this.runningCount > 0 ? t.activitySuffix(this.runningCount) : '';
     this.tray?.setToolTip(
-      `${t.tooltip[this.currentStatus]}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
+      `${t.tooltip[this.currentStatus]}${activity}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
     );
   }
 
@@ -137,7 +162,7 @@ export class TrayManager {
     const locale = this.locale();
     const t = this.texts(locale);
     const status = this.currentStatus;
-    const isActive = status === 'online' || status === 'pending';
+    const isActive = isTrayStopActive(status);
     const autoLaunchEnabled = this.getAutoLaunch?.() ?? false;
     const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
 
@@ -151,6 +176,9 @@ export class TrayManager {
             separator,
           ]),
       { label: `${t.statusPrefix}: ${t.statusLabel[status]}`, enabled: false },
+      ...(this.runningCount > 0
+        ? [{ label: t.activityLine(this.runningCount), enabled: false } as Electron.MenuItemConstructorOptions]
+        : []),
       { label: t.agentLine(agentActivityLabel(this.agentStatus, locale)), enabled: false },
       {
         label: t.agentProcessedLine(
@@ -174,6 +202,16 @@ export class TrayManager {
       {
         label: t.viewStatus,
         click: () => this.onOpenStatus?.(),
+      },
+      {
+        label: t.openWorkbench,
+        click: () => {
+          try {
+            this.onOpenWorkbench?.();
+          } catch (err) {
+            log.warn(`open workbench from tray failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        },
       },
       {
         label: t.openConfig,

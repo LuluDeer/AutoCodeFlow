@@ -17,10 +17,14 @@ import {
   Optional,
   Inject,
 } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Throttle } from "@nestjs/throttler";
+import { Repository } from "typeorm";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
 import { AppError } from "../../common/errors/app-error";
+import { EXECUTOR_PULL_WAIT_HARD_CAP_MS } from "../../common/utils/executor-pull-wait-contract.util";
 import { Request, Response } from "express";
 import { existsSync, readFileSync } from "fs";
 import { createHash } from "crypto";
@@ -50,6 +54,7 @@ import {
   ExecutorResponseDto,
   ExecutorTokenResponseDto,
 } from "./dto/executor-response.dto";
+import { ExecutorMineResponseDto } from "./dto/executor-mine-response.dto";
 import { ConfigService } from "@nestjs/config";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Public } from "../../common/decorators/public.decorator";
@@ -66,9 +71,21 @@ import { ProjectAccessService } from "../project/project-access.service";
 // WriteGuard 装饰器本文件已 import（register 的 token 形态在用）。
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { ExecutorService } from "./executor.service";
+import { ExecutorBindingService } from "./executor-binding.service";
+import {
+  ExecutorOwnershipGuard,
+  ExecutorBindingApiBase,
+} from "./executor-binding.guard";
+import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
+import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { INSTALL_SCRIPT } from "./install-script.content";
 import { SystemConfigService } from "../config/config.service";
+// ARCH-32 / PULL-THROTTLE（2026-12-01）：pull 路由独立限流档位。解析语义与
+// execution-callback 的 CALLBACK_THROTTLE / LOG_STREAM_THROTTLE 同源（positiveInt），
+// 但档位定义留在本模块——`config/throttle-profiles.ts` 的分域矩阵是「人操作面」，
+// 机器面上报节奏按既有纪律各自模块内定义（见该文件头注「机器面独立档」段）。
+import { positiveInt } from "../../config/throttle-profiles";
 import axios from "axios";
 import { PaginationDto } from "../../common/dto/pagination.dto";
 // PK-19: pull 端点请求体 Swagger 文档 DTO（运行时 @Body() 仍为内联类型）。
@@ -154,8 +171,57 @@ import {
  * 55s 与 dto/executor-pull.dto.ts `waitMs` 的 Swagger 承诺（「上限 55s」）及
  * sop-collab 控制器的 POLL_MAX_WAIT_MS=25s 同一纪律：服务端阻塞窗口必须 <
  * 反代读超时。Math.min 三钳：min(请求值, 配置值, 55s)。
+ *
+ * R17/task-67：硬帽本体收敛到 `executor-pull-wait-contract.util` 的唯一来源
+ * `EXECUTOR_PULL_WAIT_HARD_CAP_MS`（Joi max / 控制器钳位 / 跨端断言同一常量）；
+ * 这里保留别名只为不改变本文件既有读法。
  */
-const PULL_WAIT_HARD_CAP_MS = 55_000;
+const PULL_WAIT_HARD_CAP_MS = EXECUTOR_PULL_WAIT_HARD_CAP_MS;
+
+/**
+ * PULL-THROTTLE（2026-12-01，承接 executor-python pull 吞吐优化）：pull 路由的
+ * **机器面独立限流档**。
+ *
+ * ## 为什么需要它
+ *
+ * executor-python 的 pull 循环此前在循环体首行固定 `await asyncio.sleep(1)`，
+ * 把派发吞吐钉死在 ~1 exec/s（与 `max_concurrent_tasks` 脱钩）。该 sleep 删掉后，
+ * 一次拉取返回即立刻进入下一轮，吞吐回到并发上限——代价是请求速率正比于任务
+ * **完成速率**，而不是长轮询的空闲节奏。
+ *
+ * 单执行器、10 个 1 秒短任务的稳态：
+ *
+ *     max_concurrent_tasks(10) × 60s / 最短任务秒数(1) = 600 次 /executors/pull / 分钟
+ *
+ * 而本路由此前没有独立档位，只有全局默认 `THROTTLE_LIMIT=60/min` 兜底（旧注释
+ * 「长轮询空闲态 ~2.4/min，全局默认档兜底即可」在 sleep 删掉后已过期：那条
+ * 推导只对**空闲态**成立）。60 会在高峰期把 pull 打成 429，执行器侧退避 ⇒
+ * 刚修好的吞吐立刻回落。故档位必须**按并发上限**给，而不是按空闲节奏给。
+ *
+ * ## 默认值与调参
+ *
+ * 600/min 是**单执行器满并发 + 最短任务**的上界，不是平均值：
+ *   · 空闲态仍 ≈ 2.4/min/执行器（25s 长轮询窗口阻塞在服务端）；
+ *   · 任务 >1s 时按 `60 / 任务秒数` 线性下降（30s 任务 ⇒ 20/min/执行器）；
+ *   · 任务 <1s 时**不会更宽**——`freeSlots` 闸门（ADR-016）让并发槽位成为
+ *     真正的上界，一次拉取只出一件，故 600 已经是「10 并发 × 60」的地板值。
+ *
+ * **NAT / 同出口部署必须上调**：桶键是 `executor:{x-executor-address}`（B-2），
+ * 单台执行器各有自己的桶，因此**同一出口 IP 的多台执行器不共享本档位**——
+ * 它们各自 600/min。反过来说，若某台执行器**不带**该头（旧版本，或
+ * `EXECUTOR_MACHINE_PATH_PATTERNS` 漏登记），请求会退回 IP 桶，多台叠加即触顶
+ * ⇒ 部署方按「执行器数 × 600」上调 `EXECUTOR_PULL_THROTTLE_LIMIT`。
+ *
+ * 与 SSE 一样的取舍：本档位**不** `@SkipThrottle()`——它有界，且执行器侧对 429
+ * 已有退避重试（不会丢任务，只会推迟一轮派发）。真正的无限速率面由 per-executor
+ * 令牌认证 + `freeSlots` 闸门兜住，限流只挡「认证过的执行器把中台打满」。
+ */
+const EXECUTOR_PULL_THROTTLE = {
+  default: {
+    limit: positiveInt("EXECUTOR_PULL_THROTTLE_LIMIT", 600),
+    ttl: positiveInt("EXECUTOR_PULL_THROTTLE_TTL", 60_000),
+  },
+};
 
 /**
  * R11: true when the executor answered a reload-config push with an HTTP 401
@@ -183,7 +249,7 @@ function isUnauthorizedPushError(err: unknown): boolean {
 
 @ApiTags("Executors")
 @Controller("executors")
-export class ExecutorController {
+export class ExecutorController extends ExecutorBindingApiBase {
   /** BUG-01：401 重签重试路径的 warn 日志（首发 401 / 重试结果）。 */
   private readonly logger = new Logger(ExecutorController.name);
 
@@ -204,7 +270,16 @@ export class ExecutorController {
     // 位次不破。
     @Optional()
     private readonly projectAccess: ProjectAccessService | null = null,
-  ) {}
+    @Optional()
+    private readonly bindingApiService: ExecutorBindingService | null = null,
+    @Optional()
+    private readonly approvalApiService: AgentApprovalsService | null = null,
+    @Optional()
+    @InjectRepository(AgentApproval)
+    private readonly approvalReasonRepo: Repository<AgentApproval> | null = null,
+  ) {
+    super(svc, bindingApiService, approvalApiService, approvalReasonRepo);
+  }
 
   /**
    * N-02③（ADR-013 2026-10-02 温和下放）：元数据面写权限判定——ADMIN 短路；
@@ -390,6 +465,15 @@ export class ExecutorController {
     };
   }
 
+  @ApiBearerAuth("JWT")
+  @UseGuards(JwtAuthGuard)
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @Get("mine")
+  @ApiResponse({ status: 200, type: ExecutorMineResponseDto, isArray: true })
+  mine(@CurrentUser() user: AuthUser) {
+    return super.mineImpl(user);
+  }
+
   @Public()
   // SEC-09: 机器心跳面豁免分域档位——心跳节奏由 EXECUTOR_HEARTBEAT_INTERVAL
   // 决定（默认 30s = 2/min/执行器），多执行器共享出口 IP 时按 IP 计数的
@@ -562,9 +646,23 @@ export class ExecutorController {
   }
 
   @Public()
-  // ARCH-32: 机器拉取面与 heartbeat 同理豁免分域档位——长轮询空闲态
-  // ~2.4/min/执行器（25s 窗口阻塞在服务端），全局默认档兜底即可
-  // （分域矩阵见 src/config/throttle-profiles.ts 头注）。
+  // ARCH-32: 机器拉取面与 heartbeat 同理豁免**人操作面**分域档位（strict/ops
+  // 矩阵见 src/config/throttle-profiles.ts 头注），但**不再**依赖全局默认档兜底。
+  //
+  // PULL-THROTTLE（2026-12-01 过期注释更正）：旧注释写「长轮询空闲态
+  // ~2.4/min/执行器（25s 窗口阻塞在服务端），全局默认档兜底即可」——那条推导
+  // 只对**空闲态**成立，而 executor-python 的 pull 循环已删掉顶部固定
+  // `sleep(1)`（此前把吞吐钉死在 ~1 exec/s，与 max_concurrent_tasks 脱钩）。
+  // 删掉后一次拉取返回即进下一轮，请求速率正比于任务**完成速率**：
+  //
+  //     max_concurrent_tasks(10) × 60 / 最短任务秒数(1) = 600 次 / 分钟 / 执行器
+  //
+  // 全局默认 60/min 会在高峰期把 pull 打成 429 → 执行器退避 → 刚修好的吞吐
+  // 回落。故本条挂机器面独立档（默认 600，见 EXECUTOR_PULL_THROTTLE）。
+  // **NAT 同 IP 多执行器**：桶键是 `executor:{x-executor-address}`（B-2），
+  // 各台独立计桶；只有**不带该头**的旧执行器会退回 IP 桶并叠加——
+  // 那类部署按「执行器数 × 600」上调 EXECUTOR_PULL_THROTTLE_LIMIT。
+  @Throttle(EXECUTOR_PULL_THROTTLE)
   @WriteGuard("executor", {
     scope: "token",
     reason: "执行器持 per-executor 令牌长轮询取件（ARCH-32）",
@@ -700,13 +798,17 @@ export class ExecutorController {
     // push，此处再守一道：响应体绝不携带对端不认识的语义字段）。
     const wantCommands =
       isPull && supportsControlPlane(executor.protocolVersion);
+    // CORRECTNESS-5（2026-12-02 审计 P2）：wantCommands 必须**下沉到取件服务**里
+    // 当门禁用，而不是只在下面组装响应时生效。此前 pullWork 在提交时就 RPOP 完
+    // 命令，而协议降级（protocol < 2）时本端点整段不返回 commands 字段 ⇒ 残留的
+    // app-stop / app-uninstall / kill-execution 被静默销毁（中台却记「入队成功」）。
+    // 现由 pullWork 整段跳过出队，队列原样留给后续支持控制面的拉取。
+    //
+    // 提成局部对象只是体量棘轮（scripts/source-size-baseline.json 对本文件
+    // nonCommentLines 只减不增）的净减：内联传参要多 2 行，这里少 2 行，语义不变。
+    const opts = { wantTask, wantCommands, isConnected: isClientConnected };
     const { task: payload, commands } = isPull
-      ? await this.pullService.pullWork(executor.id, waitMs, {
-          wantTask,
-          // P3-1：断连探针下沉到取件循环（弹出任务前检查，断连即停）。
-          // 传「连接存活」谓词（与 pullWork 的 opts.isConnected 语义一致）。
-          isConnected: isClientConnected,
-        })
+      ? await this.pullService.pullWork(executor.id, waitMs, opts)
       : { task: null, commands: [] };
     return {
       task: payload ?? null,
@@ -1005,8 +1107,23 @@ export class ExecutorController {
     summary: "列出执行器（截断上限见描述；不支持分页）",
   })
   @ApiOkResponse({ type: [ExecutorResponseDto] })
-  findAll() {
-    return this.svc.findAll();
+  async findAll(@CurrentUser() user?: AuthUser | ApiKeyUser) {
+    return this.svc.findAll(await this.visibleExecutorIds(user));
+  }
+
+  /**
+   * Round16 读面过滤判据（与 application.service.readFilterExecutorIds 同口径）：
+   * ADMIN / 无 HTTP 主体 ⇒ null（不过滤，内部调用与管理员零变化）；
+   * 普通用户 ⇒ 绑定设备的 executorId 数组；机器凭据/绑定服务缺席 ⇒ []（fail-closed）。
+   */
+  private async visibleExecutorIds(
+    user?: AuthUser | ApiKeyUser | null,
+  ): Promise<string[] | null> {
+    if (!user || isApiKeyUser(user) || user.role === UserRole.ADMIN) {
+      return isApiKeyUser(user) ? [] : null;
+    }
+    if (!this.bindingApiService || !user.id) return [];
+    return await this.bindingApiService.listBoundExecutorIds(user.id);
   }
 
   @ApiBearerAuth("JWT")
@@ -1230,7 +1347,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Patch(":id")
   @ApiOkResponse({ type: ExecutorResponseDto })
   // N-02③（ADR-013 2026-10-02 温和下放）：ADMIN 或所属项目 editor+ 可改元
@@ -1287,7 +1404,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Post(":id/reload-config")
   // N-02③（ADR-013 2026-10-02 温和下放）：ADMIN 或所属项目 editor+ 可推配置
   // 热更（载荷携带执行器令牌，但 push 载荷不新增暴露面——token 经 issueToken
@@ -1722,7 +1839,7 @@ export class ExecutorController {
   }
 
   @ApiBearerAuth("JWT")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
   @Delete(":id")
   @ApiResponse({ status: 204, description: "已移除（无内容）" })
   @HttpCode(HttpStatus.NO_CONTENT)

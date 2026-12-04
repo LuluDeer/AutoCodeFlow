@@ -34,6 +34,9 @@ const AUDIT_RETENTION_BATCH_SIZE = 5000;
 /** A-9: CSV 导出行上限（达上限即追加截断注释行，保持「有痕截断」）。 */
 const AUDIT_EXPORT_ROW_CAP = 10_000;
 
+/** task-33：批量入口每 500 行一条多行 INSERT（对齐 outbound 死信批量的分块）。 */
+const AUDIT_BATCH_CHUNK = 500;
+
 /**
  * API-09（本轮体验审查）：把用户输入安全地放进 **ILIKE 模式串**。
  *
@@ -79,8 +82,45 @@ export interface AuditLogPayload {
  * `findAllByKeyset` 的入参必须**结构完全一致**，否则"CSV 与列表同滤"这条
  * 承诺在类型层面就无法被 `tsc` 守住（少一个字段只会静默不过滤）。
  */
+/**
+ * task-33：批量入口的**逐条失败**记录。
+ *
+ * `index` 是该项在**入参数组**里的下标（不是分块内的下标）——调用方据此把
+ * 失败精确对回自己的业务对象（哪张工单 / 哪台执行器），而不是只知道"批里错了几条"。
+ */
+export interface AuditBatchFailure {
+  index: number;
+  payload: AuditLogPayload;
+  error: unknown;
+}
+
+/** task-33：`logBatch` 的返回契约。`written + failures.length === entries.length` 恒成立。 */
+export interface AuditLogBatchResult {
+  /** 真正落库的条数。 */
+  written: number;
+  /** 未落库的条目（已逐条 logger.error 留痕，见 logBatch 头注）。 */
+  failures: AuditBatchFailure[];
+}
+
 export interface AuditFilterOptions {
+  /**
+   * 动作的**等值**过滤（`log.action = :action`，走 btree 快路径）。
+   *
+   * R6：值域来自 `GET /audit/actions`（DB 侧 DISTINCT 的有限集合，实体上
+   * `action` 是 NOT NULL 的点分标识），下拉选中的就是**精确值**——没有理由
+   * 再按子串下发。理由与索引细节见 `applyAuditFilters` 的 action 段。
+   */
   action?: string;
+  /**
+   * 动作的**显式模糊**过滤（`log.action ILIKE '%…%'`）——只有调用方明确要
+   * "子串检索"时才用（审计页的自由文本框，见 applyAuditFilters 的 action 段）。
+   *
+   * 与 `action` 同时出现时本字段优先（模糊是更强的显式意图）。
+   * 注意：本列**没有** trigram 索引（`pg_trgm` 目前只给 `tasks.name` 建过，
+   * 见迁移 1790000000201），故这条路径按不可索引实现已知——它是「能力保留」，
+   * 不是「快路径」。
+   */
+  actionLike?: string;
   resource?: string;
   resourceId?: string;
   username?: string;
@@ -147,6 +187,84 @@ export class AuditService {
       result: payload.result ?? "success",
     });
     await this.repo.save(entry);
+  }
+
+  /**
+   * task-33：审计的**批量 INSERT 入口**（append-only 语义与 `log` 逐条等价）。
+   *
+   * ## 为什么需要它
+   * 69 个 `log` 调用点里有 3 处在循环里逐条写（`sop.service` 的 unclaimed /
+   * stalled / stuck 扫描、`executor.service` 的 cleanup_skipped）。W=300 时那是
+   * 300 条串行 `INSERT`，一次 cron 扫描就是 300 个往返。
+   *
+   * ## 为什么这个公开方法是安全的（SEC-10 契约评审结论）
+   * 白名单断言守的是**「有没有第二个写/删入口」**，不是"方法个数"：
+   *   · 本方法只 `repo.insert`（INSERT），**不含** update/delete/softRemove/
+   *     restore，也不碰 `app.bypass_audit_guard`（bypass 仍只属于 retentionDelete）；
+   *   · 它写入的行与 `log` **逐列同构**（同一 `AuditLogPayload`、同一
+   *     `result ?? "success"` 默认），不新增可写列 ⇒ 不扩大可篡改面。
+   * 上述两点由 `audit-append-only.spec.ts` 的**源码级断言**逐条钉住（不是注释承诺）。
+   *
+   * ## 为什么用 `insert` 而不是 `save`
+   * ① `save` 是「整行回写」形态，会命中 ADR-026 判据 D 的基线（审计是纯创建路径，
+   *    本不该占那个额度）；② 与 `outbound-event-dispatcher` 的死信批量同款，
+   *    保持全仓「批量创建走 insert」的一致写法。
+   *
+   * ## 时间戳 / id 生成规则**不变**
+   * `createdAt` 与 `id` 都由**数据库**填充（`DEFAULT now()` / `SERIAL`），与 `log`
+   * 完全一致——两者都不在入参里，也都不由客户端生成。
+   * 唯一如实登记的差异：同一条多行 `INSERT` 里的行共享同一个 `now()`
+   * （语句/事务时间），而逐条 `log` 的 `now()` 相差微秒级。审计列表按
+   * `createdAt DESC, id DESC` 排序，`id` 仍是确定的次级键 ⇒ 展示顺序不变。
+   *
+   * ## 失败语义：**部分失败**的明确契约
+   * · 本方法**从不 reject**（与 `log` 的"抛出、由调用方 fail-open"是两套契约：
+   *   批量的失败信息必须能按条回指，用返回值而不是异常表达）；
+   * · 每 500 行一条多行 INSERT；某块失败 ⇒ **逐条回退重试**，一条坏行绝不
+   *   吞掉同块其余行（同 outbound 死信批量）；
+   * · 最终仍未落库的条目进 `failures`（带**入参下标**，调用方可精确对回业务
+   *   对象），并逐条 `logger.error` 留痕——静默吞掉等于审计形同虚设；
+   * · 恒有 `written + failures.length === payloads.length`。
+   */
+  async logBatch(
+    payloads: readonly AuditLogPayload[],
+  ): Promise<AuditLogBatchResult> {
+    const failures: AuditBatchFailure[] = [];
+    if (payloads.length === 0) return { written: 0, failures };
+    let written = 0;
+    for (let i = 0; i < payloads.length; i += AUDIT_BATCH_CHUNK) {
+      const chunk = payloads.slice(i, i + AUDIT_BATCH_CHUNK);
+      try {
+        await this.repo.insert(this.createEntries(chunk));
+        written += chunk.length;
+      } catch (err) {
+        // 整块失败 → 逐条回退：一条坏行不得吞掉同块其余行。
+        // 块级失败本身也要留痕：它说明"批量路径坏了"，与"某一行数据坏"是两件事。
+        this.logger.error(
+          `audit batch chunk failed (n=${chunk.length}, offset=${i}), falling back to per-row: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        for (let j = 0; j < chunk.length; j += 1) {
+          const payload = chunk[j];
+          try {
+            await this.repo.insert(this.createEntries([payload]));
+            written += 1;
+          } catch (rowErr) {
+            failures.push({ index: i + j, payload, error: rowErr });
+            this.logger.error(
+              `audit batch write failed: action=${payload.action} resource=${payload.resource ?? "-"} resourceId=${payload.resourceId ?? "-"} index=${i + j} err=${rowErr instanceof Error ? rowErr.message : String(rowErr)}`,
+            );
+          }
+        }
+      }
+    }
+    return { written, failures };
+  }
+
+  /** `log` / `logBatch` 共用的建行逻辑（`result` 缺省 success——唯一一处默认值）。 */
+  private createEntries(payloads: readonly AuditLogPayload[]): AuditLog[] {
+    return this.repo.create(
+      payloads.map((p) => ({ ...p, result: p.result ?? "success" })),
+    );
   }
 
   /**
@@ -295,10 +413,32 @@ export class AuditService {
 
     // Q12: cap pageSize to prevent full-table scans regardless of caller input
     const safePageSize = Math.min(pageSize, 100);
-    const [data, total] = await qb
-      .skip((page - 1) * safePageSize)
-      .take(safePageSize)
-      .getManyAndCount();
+
+    // R6：COUNT 与页查询**并行**（改造前 `getManyAndCount()` 是串行的）。
+    //
+    // typeorm 1.1.3 的 `getManyAndCount()`（SelectQueryBuilder.js:919-949）先
+    // `await executeEntitiesAndRawResults()` 取实体，**再** `await
+    // executeCountQuery()`——两次往返排成一条链。带 action/username 过滤时两边
+    // 都是 Seq Scan（见 applyAuditFilters），于是每页的墙钟 = 页扫描 + COUNT 扫描
+    // 相加；而两者互不依赖，没有任何理由串行。
+    //
+    // 关键在**clone 的时机**：`countQb` 必须在 `skip/take` 之前取。
+    //   · 正确性：`countQb` 只带 WHERE（过滤器），没有分页 ⇒ `getCount()` 算的是
+    //     **同过滤条件下的真实总数**，与旧 `getManyAndCount` 的 total 同值同量纲。
+    //     （即便 clone 放在 skip/take 之后，typeorm 的 `executeCountQuery` 也会
+    //     剥掉 offset/limit/skip/take——但那样 correction 就依赖 typeorm 内部
+    //     实现细节，此处不依赖。）
+    //   · 安全性：`getCount()` 会写 `this.expressionMap.queryEntity`，与并发的
+    //     `getMany()` 抢**同一个**可变对象（下面 keyset 分支的老注释担心的正是
+    //     这个）；`clone()` 给出独立的 expressionMap，两条并发查询互不踩。
+    const countQb = qb.clone();
+    const [data, total] = await Promise.all([
+      qb
+        .skip((page - 1) * safePageSize)
+        .take(safePageSize)
+        .getMany(),
+      countQb.getCount(),
+    ]);
     return { data, total };
   }
 
@@ -431,19 +571,25 @@ export class AuditService {
 
     // total 必须在**加游标谓词之前**取。
     //
-    // typeorm 1.1.2 的 `getCount()` → `executeCountQuery()` 做的是
+    // typeorm 1.1.3 的 `getCount()` → `executeCountQuery()` 做的是
     // `this.clone().orderBy().groupBy().offset(undefined).limit(undefined)
     // .skip(undefined).take(undefined)`——**只剥分页，WHERE 全部保留**
-    // （node_modules/typeorm/query-builder/SelectQueryBuilder.js:1856）。
+    // （node_modules/typeorm/query-builder/SelectQueryBuilder.js:1863-1874）。
     // 故"先 andWhere(游标) 再 getCount"算出来的是**剩余条数**：它随翻页单调
-    // 递减，与 OFFSET 分支 `getManyAndCount` 的 total（真实总数）不是一个量纲，
-    // 调用方拿它算 totalPages / 显示「共 N 条」会每翻一页少一截。
+    // 递减，与 OFFSET 分支的 total（真实总数）不是一个量纲，调用方拿它算
+    // totalPages / 显示「共 N 条」会每翻一页少一截。
     //
-    // 本方法此前正是这种写法，且注释反着写（声称"不含游标下界"）；单测里
+    // 本方法此前正是那种写法，且注释反着写（声称"不含游标下界"）；单测里
     // getCount 桩恒按"无游标条件"返回，缺陷于是被 mock 掩盖——mock 比生产
     // "更正确"，正是 ADR-008 记过的坑。`task.service.findAllByKeyset` 早前修过
     // 同一个坑（其注释点名了这个 mock 陷阱），此处与之对齐。
-    const total = await qb.getCount();
+    //
+    // R6：满足"在游标之前"的手段从"先跑一次 COUNT"换成 **clone 快照**——
+    // 快照里只有过滤器、没有游标谓词，于是 total 仍是真实总数，而 COUNT 与页
+    // 查询可以**并行**（改造前是 count → 页 的串行链，每页墙钟 = 两次扫描相加）。
+    // 快照也顺手解决了下面老注释担心的"同一个 qb 并发不安全"：`getCount()` 会
+    // 写 `expressionMap.queryEntity`，但写的是快照自己的 expressionMap。
+    const countQb = qb.clone();
 
     if (cursor) {
       // 元组游标——**行值比较**，游标那一行的精确 (createdAt, id) 由子查询按
@@ -468,9 +614,17 @@ export class AuditService {
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
     qb.take(safePageSize + 1);
 
-    // 两次查询**顺序**执行（不 Promise.all 同一个 qb）：getCount 会改写
-    // expressionMap.queryEntity，与并发的 getMany 抢同一个可变对象不安全。
-    const rows = await qb.getMany();
+    // R6：COUNT 与页查询**并行**（两次查询互不依赖）。
+    //
+    // 不再像改造前那样"顺序执行（不 Promise.all 同一个 qb）"——那时候的顾虑是
+    // getCount 会改写 expressionMap.queryEntity、与并发的 getMany 抢同一个可变
+    // 对象；`countQb` 是**独立快照**，共享的可变状态已经不存在。两条查询各用各的
+    // 连接（pg 池默认 10），峰值并发 2。
+    //
+    // 一致性面（与改造前**相同**，不是新引入的）：两条语句不在同一事务/快照里，
+    // 并发的 insert 可能让 total 与当页差一行；旧 `getManyAndCount` 同样是两条
+    // 独立语句、同样没有事务包裹。审计表 append-only，这个漂移窗口与之前一致。
+    const [rows, total] = await Promise.all([qb.getMany(), countQb.getCount()]);
 
     const hasMore = rows.length > safePageSize;
     const data = hasMore ? rows.slice(0, safePageSize) : rows;
@@ -516,20 +670,45 @@ export class AuditService {
   ): void {
     const { action, resource, resourceId, userId } = options;
 
-    if (action) {
-      // API-09（本轮体验审查）：放宽 SEC-03 的白名单。
-      //
-      // 原实现要求 `^[a-zA-Z0-9_.\-\s]+$`，否则 400。但：
-      //   · 注入风险早已由**绑定参数**消除（值从不拼进 SQL，`ILIKE :action`），
-      //     该白名单对安全没有增量；
-      //   · 它只剩副作用——用户输入中文、`:`、`/` 这类**完全正常**的搜索词会吃
-      //     400 + 英文技术报错，而用户期待的是"没有匹配"或结果列表。
-      //
-      // 改为只限长度（防 DoS），并转义 LIKE 元字符保证 `%`/`_` 按字面量匹配。
-      const sanitizedAction = action.trim().slice(0, 100);
-      qb.andWhere("log.action ILIKE :action", {
-        action: `%${escapeLikePattern(sanitizedAction)}%`,
+    // ── action：等值快路径（R6）────────────────────────────────────────────
+    //
+    // 值域是**有限枚举**：`GET /audit/actions`（本文件 listDistinctActions，
+    // 库里去重后几十个动作）就是审计页下拉的数据源，UI 提交的是**精确动作名**。
+    // 改造前这里无条件下发 `ILIKE '%x%'`，代价是：
+    //
+    //   · 前导通配 `%` 让 **btree 完全不可用**——`idx_audit_logs_action`
+    //     （迁移 1717473142683）与 `idx_audit_logs_action_created_at`
+    //     （迁移 1790000000022，正是为「action 过滤 + createdAt DESC 排序」
+    //     而建的复合索引）都只能退化成 Seq Scan；而本表最宽的 `detail` jsonb
+    //     每次 seq scan 都要回表解码，行数又随部署时长线性增长（append-only +
+    //     180 天保留）。无过滤时 `(createdAt,id)` 索引仍然好用，所以这是
+    //     **筛选路径专属**成本——恰恰是审计页的主要用法。
+    //   · `action` 是 NOT NULL 的点分标识（`task.trigger`），子串语义对下拉
+    //     选值没有增量：用户选 `auth.login` 时并不期待 `auth.login` 之外的行
+    //     混进来。
+    //
+    // 故：**等值** → `log.action = :action`。等值能用 btree 是因为比较有确定
+    // 的左边界（索引键唯一可比）：`= `退化成一次索引定位，配合
+    // `action+createdAt` 复合索引还能同时满足 `ORDER BY createdAt DESC`，无
+    // Sort 节点。而**模糊**用不了：LIKE/ILIKE 只有在模式串**没有前导通配**
+    // （`x%`）时才能被 btree 当范围扫描用；`%x%` 的前缀不可知 ⇒ 没有可定位
+    // 的左边界 ⇒ 等值/前缀定位能力全部失效，只能逐行求值。这类查询需要
+    // trigram（`gin (action gin_trgm_ops)`，先例见迁移 1790000000201 给
+    // `tasks.name` 建的那条）；**本列没有 trigram 索引**，所以模糊路径现在就
+    // 是 Seq Scan。它被收进**显式的** `actionLike`：保留"子串检索"这条能力
+    // （审计页的自由文本输入需要它），但不再让每一个下拉选值都替它付账。
+    //
+    // 截断/trim 与改造前一致：等值也截到 100 字符（防 DoS——超长 query
+    // string 不该整段进 PG 的比较），`trim` 保持"多打了尾随空格仍能筛到"。
+    const exactAction = action?.trim().slice(0, 100);
+    const fuzzyAction = options.actionLike?.trim().slice(0, 100);
+    if (fuzzyAction) {
+      // 显式模糊：API-09 的转义规矩照旧（`%`/`_` 按字面量），与 username 同款。
+      qb.andWhere("log.action ILIKE :actionLike", {
+        actionLike: `%${escapeLikePattern(fuzzyAction)}%`,
       });
+    } else if (exactAction) {
+      qb.andWhere("log.action = :action", { action: exactAction });
     }
 
     if (resource) qb.andWhere("log.resource = :resource", { resource });
@@ -552,6 +731,21 @@ export class AuditService {
     if (options.username) {
       // API-09：转义 LIKE 元字符，使 `_` / `%` 按字面量匹配（见
       // escapeLikePattern 的注释——未转义时搜 `zhang_san` 会命中 `zhangXsan`）。
+      //
+      // R6：用户名**没有枚举端点**（不像 action 有 `GET /audit/actions`），
+      // 而审计页的 operator 框是自由文本、语义就是"子串找人"
+      // （`apps/admin-web/src/pages/audit/index.tsx` 的 Input → `username`），
+      // 故这里**保持 ILIKE '%…%'**：把子串语义换成等值等于让这个框只能输全名。
+      //
+      // 索引现状：`username` 上的 `gin ("username" gin_trgm_ops)` 由迁移
+      // 1790000000203 建立（形态照 1790000000201 的 `tasks.name` trigram：
+      // `CREATE EXTENSION IF NOT EXISTS pg_trgm` + CONCURRENTLY +
+      // `transaction = false`）。`ILIKE '%…%'` 在模式串含 **≥3 个字符**时可
+      // 被 pg_trgm 抽出完整 trigram，走 Bitmap Index Scan；**<3 字符**（如
+      // `%ab%`）抽不出完整 trigram，仍会全表 Seq Scan —— 属预期，不是索引
+      // 失效。`usernamePrefix`（`LIKE 'x%'`）仍不加：前端没有"前缀搜索"这个
+      // 交互（只有一个自由文本 Input），加一个没人调用的参数只会变成又一条
+      // 无断言的死路径；若将来前端加"以…开头"开关，再随该交互一起加。
       qb.andWhere("log.username ILIKE :username", {
         username: `%${escapeLikePattern(options.username.slice(0, 100))}%`,
       });

@@ -7,6 +7,7 @@ import { agentApi } from '../../api/agent';
 import { useModalA11y } from '../../hooks/useModalA11y';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { agentSessionUrl } from '../../utils/agentSessionUrl';
+import { getErrMsg, showApiError } from '../../utils/error';
 
 const QUESTION_ID = 'task-agent-diagnosis-question';
 const TARGET_ID = 'task-agent-diagnosis-target';
@@ -16,6 +17,7 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
   const navigate = useNavigate();
   const [draft, setDraft] = useState<string | null>(null);
   const [status, setStatus] = useState<'idle' | 'creating' | 'failed'>('idle');
+  const [requestErr, setRequestErr] = useState<unknown>(null);
   const inFlight = useRef(false);
   // A task/role change unmounts this action. A late response must not take over the new page.
   useEffect(() => () => { inFlight.current = false; }, []);
@@ -23,6 +25,11 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
   const target = t('taskDetail.agentTarget', { taskId });
   const question = draft?.trim();
   const creating = status === 'creating';
+  const requestFallback = t('taskDetail.agentCreateFailed');
+  // 原位 Alert 副文案：透出后端结构化错误 code/message；通用兜底标题与草稿问题保留。
+  const requestDetail = status === 'failed' && requestErr != null
+    ? getErrMsg(requestErr, requestFallback)
+    : undefined;
 
   async function confirm() {
     if (!question || inFlight.current || !isAdminUser(useAuthStore.getState().user)) return;
@@ -37,9 +44,12 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
         context: { taskId, question: `${target}\n${question}` },
         scope: { tasks: [taskId] },
       });
-    } catch {
+    } catch (err: unknown) {
       if (inFlight.current) {
         inFlight.current = false;
+        // 后端错误码/消息经 showApiError 透出；原位 Alert 保留通用兜底与草稿问题。
+        showApiError(err, t('taskDetail.agentCreateFailed'));
+        setRequestErr(err);
         setStatus('failed');
       }
       return;
@@ -50,17 +60,24 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
 
   return (
     <>
+      {/* V5（详情页打磨）：入口从文字按钮降为**图标按钮**——任务详情页头在 375px
+          下同时挂着返回/产物/诊断/触发/更多/删除六枚文字按钮，整条 724px 横向滚动。
+          收敛后这里只占 32px，但**可访问名不变**（aria-label + title 仍是
+          「请 Agent 诊断此任务」），读屏与既有用例都按同一个名字命中。 */}
       <Button
+        className="cdp-icon-btn"
+        type="text"
         icon={<RobotOutlined />}
         aria-haspopup="dialog"
+        aria-label={t('taskDetail.agentDiagnose')}
+        title={t('taskDetail.agentDiagnose')}
         disabled={creating}
         onClick={() => {
           setStatus('idle');
+          setRequestErr(null);
           setDraft(t('taskDetail.agentDefaultQuestion'));
         }}
-      >
-        {t('taskDetail.agentDiagnose')}
-      </Button>
+      />
       <Modal
         open={draft !== null}
         title={t('taskDetail.agentDiagnose')}
@@ -87,10 +104,13 @@ export default function TaskAgentDiagnosis({ taskId, taskName }: { taskId: strin
                 value={draft ?? ''} disabled={creating} onChange={(event) => {
                   setDraft(event.target.value);
                   setStatus('idle');
+                  setRequestErr(null);
                 }} />
             </Form.Item>
           </Form>
-          {status === 'failed' && <Alert role="alert" type="error" showIcon title={t('taskDetail.agentCreateFailed')} />}
+          {status === 'failed' && (
+            <Alert role="alert" type="error" showIcon title={requestFallback} description={requestDetail} />
+          )}
         </div>
       </Modal>
     </>

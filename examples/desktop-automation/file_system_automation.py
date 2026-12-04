@@ -5,8 +5,10 @@
 """
 import os
 import shutil
+import tarfile
 import tempfile
 import time
+import zipfile
 import hashlib
 from pathlib import Path
 from datetime import datetime
@@ -318,33 +320,46 @@ def main():
             elif op_type == "compress_files":
                 pattern = operation.get("pattern", "*")
                 archive_name = operation.get("archiveName", f"archive_{int(time.time())}.zip")
-                archive_format = operation.get("format", "zip")  # zip, tar, gztar
-                
+                archive_format = str(operation.get("format", "zip")).lower()  # zip, tar, gztar
+
                 files = list(source_path.glob(pattern))
-                archive_path = target_path / archive_name
-                
+
+                # R21/task-85：旧实现把 `[f.name for f in files]` 传给
+                # shutil.make_archive(..., base_dir)，而 base_dir 只接受**单个目录
+                # 字符串**——只要 pattern 命中任一文件，整条操作必抛
+                # `_path_normpath: path should be string...`。README 的「批量文件
+                # 处理任务」正好带 compress_files，用户照抄必失败。改为按命中文件
+                # 逐个写入 zip/tar（arcname 用文件名，保持原平铺语义）。
+                matched = [f for f in files if f.is_file()]
+                suffix = {"zip": ".zip", "tar": ".tar", "gztar": ".tar.gz"}.get(archive_format)
+                if suffix is None:
+                    raise ValueError(
+                        f"不支持的压缩格式: {archive_format}（可选 zip / tar / gztar）"
+                    )
+                base_name = archive_name
+                for known in (".tar.gz", ".tgz", ".zip", ".tar"):
+                    if base_name.lower().endswith(known):
+                        base_name = base_name[: -len(known)]
+                        break
+                archive_path = target_path / f"{base_name}{suffix}"
+
                 if archive_format == "zip":
-                    shutil.make_archive(
-                        str(archive_path.with_suffix('')),
-                        'zip',
-                        str(source_path),
-                        [f.name for f in files if f.is_file()]
-                    )
+                    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as bundle:
+                        for file_path in matched:
+                            bundle.write(file_path, arcname=file_path.name)
                 else:
-                    shutil.make_archive(
-                        str(archive_path.with_suffix('')),
-                        archive_format,
-                        str(source_path),
-                        [f.name for f in files if f.is_file()]
-                    )
-                
+                    mode = "w:gz" if archive_format == "gztar" else "w"
+                    with tarfile.open(archive_path, mode) as bundle:
+                        for file_path in matched:
+                            bundle.add(file_path, arcname=file_path.name)
+
                 result["archive_path"] = str(archive_path)
-                result["file_count"] = len([f for f in files if f.is_file()])
-                
+                result["file_count"] = len(matched)
+
                 file_changes.append({
                     "action": "compress",
                     "archive": str(archive_path),
-                    "files": [str(f) for f in files if f.is_file()]
+                    "files": [str(f) for f in matched]
                 })
                 
             elif op_type == "analyze_directory":

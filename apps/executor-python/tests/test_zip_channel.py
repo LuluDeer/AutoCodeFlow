@@ -893,3 +893,128 @@ def _boom_download(record):
         record.append(url)
         raise AssertionError('the package must not be downloaded on this path')
     return _inner
+
+
+# ---------------------------------------------------------------------------
+# task-18：重定向鉴权判据 = origin（scheme + host + port）
+#
+# 旧判据只比 hostname：同主机换端口、https→http 降级都会把共享令牌带过去
+# （后者是明文回传凭据）。新规则只有一条：**同 origin 才保留**，跨 origin 一律
+# 剥离；http→https 的「升级」同样剥离（不设特例）。与 node
+# `lib/download.ts::urlOrigin` 逐字节同语义。
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    'from_url,to_url,expected',
+    [
+        # 同 origin
+        ('http://a.test:8080/x', 'http://a.test:8080/y', True),
+        ('http://a.test/x', 'http://a.test:80/y', True),        # 端口省略 == 默认
+        ('https://a.test/x', 'https://a.test:443/y', True),     # 端口省略 == 默认
+        ('http://a.test:8080/x', 'http://a.test:8080/other/y', True),  # 相对跳转
+        ('HTTP://A.Test/x', 'http://a.test/y', True),           # scheme/host 归一
+        # 跨 origin
+        ('http://a.test:8080/x', 'http://a.test:9090/y', False),        # 换端口
+        ('https://a.test:443/x', 'http://a.test:443/y', False),         # 降级（同端口）
+        ('https://a.test/x', 'http://a.test/y', False),                 # 降级（默认端口）
+        ('http://a.test/x', 'https://a.test/y', False),                 # 升级也不保留
+        ('http://a.test:8080/x', 'http://b.test:8080/y', False),        # 换主机
+    ],
+)
+def test_same_origin_matrix(from_url, to_url, expected):
+    assert execute_module._same_origin(to_url, from_url) is expected
+
+
+def test_same_origin_is_fail_closed_on_unparseable_urls():
+    """解析不了就不能证明同 origin ⇒ 按跨 origin 处理（剥 token）。"""
+    assert execute_module._same_origin('not a url', 'http://a.test/x') is False
+    assert execute_module._same_origin('http://a.test/x', 'not a url') is False
+    assert execute_module._same_origin('ftp://a.test/x', 'ftp://a.test/x') is False
+    assert execute_module._same_origin('http://a.test:abc/x', 'http://a.test:abc/x') is False
+
+
+def _patch_redirect_chain(monkeypatch, locations, record):
+    """首跳 302 到 locations[0]，其后每跳继续按 locations 表跳，最终 200。
+
+    记录每一跳实际发出的 headers，供「哪一跳带了 Bearer」的断言使用。
+    """
+    state = {'hop': 0}
+
+    class _Resp:
+        def __init__(self, status_code, headers, chunks=()):
+            self.status_code = status_code
+            self.headers = headers
+            self._chunks = chunks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def aiter_bytes(self):
+            for chunk in self._chunks:
+                yield chunk
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def stream(self, method, url, headers=None, extensions=None):
+            record.append((url, dict(headers or {})))
+            hop = state['hop']
+            state['hop'] += 1
+            if hop < len(locations):
+                return _Resp(302, {'location': locations[hop]})
+            return _Resp(200, {}, [b'ok'])
+
+    monkeypatch.setattr(execute_module.httpx, 'AsyncClient', _Client)
+
+
+def test_redirect_keeps_bearer_only_on_the_same_origin(monkeypatch, tmp_path):
+    """真跑 `_download_package` 的重定向循环：同 origin 保留、换端口/降级剥离。"""
+    _patch_public_dns(monkeypatch)
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url', 'https://cdn.example.com')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_internal', '')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_external', '')
+    monkeypatch.setattr(execute_module.settings, 'executor_shared_token', 'shared-token')
+
+    record = []
+    _patch_redirect_chain(
+        monkeypatch,
+        ['/hop1', 'https://cdn.example.com:8443/hop2', 'http://cdn.example.com/hop3'],
+        record,
+    )
+    asyncio.run(execute_module._download_package(
+        'https://cdn.example.com/app.zip', tmp_path / 'pkg.zip'))
+
+    auth = [h.get('Authorization') for _url, h in record]
+    # 首跳带；同 origin（相对跳转）保留；换端口剥离；https→http 降级剥离。
+    assert auth == ['Bearer shared-token', 'Bearer shared-token', None, None]
+
+
+def test_redirect_chain_fails_past_the_max_hops_without_leaking(monkeypatch, tmp_path):
+    """超过 `_DOWNLOAD_MAX_REDIRECTS` 仍按原语义失败，且中途不泄漏 token。"""
+    _patch_public_dns(monkeypatch)
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url', 'https://cdn.example.com')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_internal', '')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_external', '')
+    monkeypatch.setattr(execute_module.settings, 'executor_shared_token', 'shared-token')
+
+    record = []
+    hops = [f'https://cdn.example.com/hop{i}' for i in range(
+        execute_module._DOWNLOAD_MAX_REDIRECTS + 2)]
+    _patch_redirect_chain(monkeypatch, hops, record)
+
+    with pytest.raises(RuntimeError, match='重定向次数过多'):
+        asyncio.run(execute_module._download_package(
+            'https://cdn.example.com/app.zip', tmp_path / 'pkg.zip'))
+    # 同 origin 全链：每跳都带 token，且半成品已清理。
+    assert all(h.get('Authorization') == 'Bearer shared-token' for _u, h in record)
+    assert not (tmp_path / 'pkg.zip').exists()

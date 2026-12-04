@@ -18,8 +18,8 @@
  * 「加载失败 → 可重试错误态」用例立即变红。
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import RequireAdmin from '../components/RequireAdmin';
 import { useAuthStore } from '../store/auth';
 import zh from '../locales/zh';
@@ -32,6 +32,11 @@ vi.mock('../api/auth', () => ({
 
 /** 取中文词条真值，避免断言写死文案（文案改动不该让行为测试变红）。 */
 const zhDict = zh as Record<string, string>;
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname}</div>;
+}
 
 function renderGate() {
   return render(
@@ -81,8 +86,8 @@ describe('UX-07：ADMIN 门控的「加载中 / 加载失败 / 无权限」三�
     ).toBe(true);
     // 且必须能看到真实失败原因（否则用户无从判断是网络还是权限问题）
     expect(screen.getByText('Network Error')).toBeTruthy();
-    // 兜底出口：回控制台
-    expect(screen.getByText(zhDict['requireAdmin.back'])).toBeTruthy();
+    // 兜底出口：回到按角色的首页（本轮从写死 /dashboard 改为 homePathForRole）
+    expect(screen.getByText(zhDict['requireAdmin.backHome'])).toBeTruthy();
     // 失败时不应放行内容
     expect(screen.queryByTestId('admin-content')).toBeNull();
     // 也不该谎报 403（用户其实可能是有权限的管理员）
@@ -92,7 +97,8 @@ describe('UX-07：ADMIN 门控的「加载中 / 加载失败 / 无权限」三�
   it('非管理员（role=user）→ 403，且不显示 profile 错误', () => {
     useAuthStore.setState({ user: { id: 2, username: 'u', role: 'user' } });
     renderGate();
-    expect(screen.getByText('403')).toBeTruthy();
+    // UX-AUDIT：裸「403」jargon 标题已改为自然语言文案
+    expect(screen.getByText(zhDict['requireAdmin.title'])).toBeTruthy();
     expect(screen.queryByText(zhDict['requireAdmin.profileFailTitle'])).toBeNull();
     expect(screen.queryByTestId('admin-content')).toBeNull();
   });
@@ -101,6 +107,22 @@ describe('UX-07：ADMIN 门控的「加载中 / 加载失败 / 无权限」三�
     useAuthStore.setState({ user: { id: 1, username: 'a', role: 'admin' } });
     renderGate();
     expect(screen.getByTestId('admin-content')).toBeTruthy();
+  });
+
+  it('兜底出口「返回首页」现在统一落 /workbench（不再是 /dashboard）', () => {
+    useAuthStore.setState({ profileError: 'Network Error' });
+    render(
+      <MemoryRouter initialEntries={['/users']}>
+        <Routes>
+          <Route path="/users" element={
+            <RequireAdmin><div>secret</div></RequireAdmin>
+          } />
+          <Route path="/workbench" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText(zhDict['requireAdmin.backHome']));
+    expect(screen.getByTestId('location').textContent).toBe('/workbench');
   });
 
   it('store：setUser 成功后清除上一次的 profileError（重试成功不该还显示错误）', () => {

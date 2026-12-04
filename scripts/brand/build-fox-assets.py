@@ -13,6 +13,8 @@
   2. 补成正方形、四周留 8% 安全边距（任务栏 / 圆形头像 / 浏览器标签会裁到主体）；
   3. 输出 1024（执行器应用图标源）与 256（favicon / 站点 logo）两档；
   4. 把 256 档**内嵌成 SVG**（base64 PNG），favicon 与文档站 logo 仍是单文件；
+     内嵌前会先做一次「视觉等价」的降熵重编码（见 `svg_payload()` 上方那段：
+     这一步只减小载荷，不改 256 档 PNG 产物本身）；
   5. 写两份落地副本（admin-web 的 favicon、docs-site 的 logo）。
 
 **为什么是透明底、没有底板**（2026-11-02 改）：
@@ -29,8 +31,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import pathlib
+import zlib
 
 from PIL import Image
 
@@ -104,16 +108,109 @@ def normalize(mark: Image.Image, size: int) -> Image.Image:
     return canvas.resize((size, size), Image.LANCZOS)
 
 
-def svg_with_embedded_png(png_path: pathlib.Path, size: int) -> str:
-    """把 PNG 内嵌进 SVG：单文件、浏览器可直接当 favicon 用，引用路径不用改。"""
-    b64 = base64.b64encode(png_path.read_bytes()).decode("ascii")
+# ---------------------------------------------------------------------------
+# SVG 载荷编码（F4，2026-12-01）
+#
+# **先摆事实**：`acf-fox.svg` 里没有一条 `<path>`。它是一个 `<svg>` 外壳 + 一段
+# 内嵌 base64 PNG（`<image href="data:image/png;base64,…">`）。所以对这类文件谈
+# 「路径坐标量化 / 合并同色路径 / 删不可见层 / svgo」全部落空——那些是矢量手段，
+# 而这里一个矢量节点都没有。它 54.9 KB gz 的来源只有一个：256 档 PNG 本身 54.4 KB，
+# base64 之后 gzip 几乎压不动（+1%）。
+#
+# **熵在哪**：源图是 LANCZOS 从 1024 缩到 256 的，重采样振铃把「看不见的抖动」
+# 写进了每一个像素：
+#   · alpha 有 **247 个**不同取值，其中 16,047 px 是 253、4,634 px 是 252、
+#     3,570 px 是 254 —— 三者肉眼完全不可分，却让每一行像素都要重新编码，
+#     PNG 的 filter 收益被这点噪声吃干净；
+#   · RGB 每通道 251~252 个取值（渐变本身是低频的，多出来的都是振铃）。
+#
+# **对策（三步降熵，不改格式、不加依赖、不动 256 档 PNG 产物）**：
+#   1. alpha 收口：>=250 → 255、<=8 → 0（8 与本脚本 `ALPHA_FLOOR` 同一口径，
+#      也就是说「本来就当透明」的那一层直接归零）；
+#   2. RGB 与 alpha 各量化到 5 bit（32 级）：渐变每级差 8/255 ≈ 3%，
+#      实测在 32 / 96 / 256 三个渲染尺寸 × 亮/暗两个底上，与原件相比
+#      单通道最大像素差 ≤ 8（Chrome 实拍 diff，见下方 SVG_PAYLOAD_* 注释）；
+#   3. 重新编码 PNG（optimize + compress_level=9）。
+# 结果：**54,931 → 26,664 B gz（-51.5%）**；raw 72,735 → 35,234 B。
+#
+# **为什么不换 WebP（实测过）**：WebP q=90 的 gz 只有 15 KB，但 256 档渲染的
+# 单通道最大像素差 **63**（渐变区出现可见色块），而且 SVG `<image>` 里的 WebP
+# 并不像 PNG 那样「到处都能显示」——favicon 位是老 Safari 与部分非 Blink/Gecko
+# 光栅器的盲区。品牌图是长期资产、还要被文档站和 favicon 共用，为了 11 KB
+# 去赌「某些环境直接不显示」不划算。同理没有走 4 bit（gz 22.3 KB，但渐变出现
+# 肉眼可见的色阶带）。
+#
+# 注意：这两个常量只影响 **SVG 载荷**，不影响 `acf-fox-256.png`（banner 内嵌的
+# 就是它，`check-brand-drift` 判据①③按字节比对那份文件）。改这里不会牵动
+# banner / 桌面图标 / README 图标。
+# ---------------------------------------------------------------------------
+SVG_PAYLOAD_RGB_BITS = 5
+SVG_PAYLOAD_ALPHA_BITS = 5
+# alpha 收口的两端：>= ceil 视作全不透明、<= floor 视作全透明（floor 与 ALPHA_FLOOR 同源）
+SVG_PAYLOAD_ALPHA_CEIL = 250
+
+
+def _quant_lut(bits: int, *, top_full: bool = False) -> list[int]:
+    """N-bit 均匀量化的查找表（取每档中点）。
+
+    `top_full`：**整档最高位映射成 255**，而不是中点（5 bit 的中点是 252）。
+    为什么要动这一档：不这么做，收口后的「全不透明」区会出现 252 与 255 两种
+    取值交替（alpha 收口把它推到 255，量化又把它拉回 252），凭空多出一层噪声，
+    实测让载荷多 463 B。而且 252 会让暗色底透出 1.2% 底色——虽然量不出来，
+    但它是一个**没有理由的不透明**。
+    """
+    step = 256 >> bits
+    lut = [min(255, (v // step) * step + step // 2) for v in range(256)]
+    # 最低档必须回到 **0**：中点取值会把 0 抬成 4，等于把上面 alpha 收口的成果
+    # 又还回去（全透明区变成 alpha=4，暗色底上整块画布浮一层 1.6% 的底色）。
+    lut[0] = 0
+    if top_full:
+        lut = [255 if v >= 256 - step else x for v, x in enumerate(lut)]
+    return lut
+
+
+def svg_payload(small: Image.Image) -> bytes:
+    """把 256 档的 RGBA 压成「视觉等价、熵更低」的 PNG，专供 SVG 内嵌用。
+
+    四步（顺序有意义）：
+      1. alpha 收口：>= 250 → 255、<= ALPHA_FLOOR → 0（8 与 `content_bbox` 同源）；
+      2. RGB 量化到 5 bit（中点取值）；
+      3. alpha 量化到 5 bit（**最高档取满 255**，理由见 `_quant_lut`）；
+      4. 全透明像素的 RGB 清 0：本来有 38 个不可见像素还带着原色，
+         它们对画面零贡献，却让 PNG 在该行 filter 上白付字节。
+    """
+    r, g, b, a = small.convert("RGBA").split()
+    a = a.point(
+        lambda v: 255
+        if v >= SVG_PAYLOAD_ALPHA_CEIL
+        else (0 if v <= ALPHA_FLOOR else v)
+    )
+    rgb_lut = _quant_lut(SVG_PAYLOAD_RGB_BITS)
+    a_lut = _quant_lut(SVG_PAYLOAD_ALPHA_BITS, top_full=True)
+    merged = Image.merge(
+        "RGBA", (r.point(rgb_lut), g.point(rgb_lut), b.point(rgb_lut), a.point(a_lut))
+    )
+    # 全透明处清 0：mask=255 保留原像素，mask=0 换成纯透明黑
+    keep = merged.getchannel("A").point(lambda v: 0 if v == 0 else 255)
+    merged = Image.composite(merged, Image.new("RGBA", merged.size, (0, 0, 0, 0)), keep)
+    buf = io.BytesIO()
+    merged.save(buf, "PNG", optimize=True, compress_level=9)
+    return buf.getvalue()
+
+
+def svg_with_embedded_png(small: Image.Image, size: int) -> str:
+    """把 PNG 内嵌进 SVG：单文件、浏览器可直接当 favicon 用，引用路径不用改。
+
+    `href`（SVG2）与 `xlink:href` 二选一即可，这里只留前者：目标浏览器
+    （Chrome / Firefox / Safari 12+）都认，省掉一行命名空间与属性的重复。
+    """
+    b64 = base64.b64encode(svg_payload(small)).decode("ascii")
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" '
-        f'xmlns:xlink="http://www.w3.org/1999/xlink" '
         f'viewBox="0 0 {size} {size}" width="{size}" height="{size}" role="img">\n'
         f"  <title>AutoCodeFlow</title>\n"
         f'  <image width="{size}" height="{size}" '
-        f'xlink:href="data:image/png;base64,{b64}"/>\n'
+        f'href="data:image/png;base64,{b64}"/>\n'
         f"</svg>\n"
     )
 
@@ -146,7 +243,7 @@ def main() -> None:
         json.dumps(metrics, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
-    svg = svg_with_embedded_png(small_path, 256)
+    svg = svg_with_embedded_png(small, 256)
     (SVG_DIR / "acf-fox.svg").write_text(svg, encoding="utf-8")
 
     # 落地副本：favicon 与文档站 logo 只能吃静态文件
@@ -172,7 +269,12 @@ def main() -> None:
     for p in (full_path, small_path, desktop, readme_icon):
         print(f"  {p.relative_to(ROOT)}  {p.stat().st_size // 1024} KB")
     print(f"  居中偏移：水平 {dx * 100:+.2f}% / 垂直 {dy * 100:+.2f}%（容差 ±{CENTER_TOLERANCE * 100:.0f}%）")
-    print(f"  design-system/brand/svg/acf-fox.svg  {len(svg) // 1024} KB")
+    print(
+        f"  design-system/brand/svg/acf-fox.svg  {len(svg) / 1024:.1f} KB raw / "
+        f"{len(zlib.compress(svg.encode(), 9)) / 1024:.1f} KB gzip9"
+        f"（载荷 {len(svg_payload(small))} B ← 256 档 PNG {small_path.stat().st_size} B，"
+        f"rgb{SVG_PAYLOAD_RGB_BITS}bit/alpha{SVG_PAYLOAD_ALPHA_BITS}bit）"
+    )
 
 
 if __name__ == "__main__":

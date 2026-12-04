@@ -1,21 +1,32 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+// R17 守卫加固：文本判据统一先剥注释——红队实证注释写 onSwitchTab 等词能骗过裸 includes。
+// 与文件内既有 :1464 / :2123 用法同源：块注释整段删、整行 // 注释删。
+const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
 const root = resolve(import.meta.dirname);
-// 样式已拆分为四文件（tokens → base → components → pages，与 main.tsx 的
-// import 顺序一致）；拼接后作为整体 css 参与下方全部断言。
-const css = ['tokens.css', 'base.css', 'components.css', 'pages.css']
-  .map((file) => readFileSync(resolve(root, 'styles', file), 'utf8'))
-  .join('\n');
-const app = readFileSync(resolve(root, 'App.tsx'), 'utf8');
+// 样式已拆分为四基础文件 + 三份 V5 页面样式（顺序与 main.tsx 的 import 一致）；
+// 全部纳入守卫，避免 V5 新样式成为无人检查的裸色飞地。
+const cssFiles = [
+  'tokens.css', 'base.css', 'components.css', 'pages.css',
+  'pages/config-v5.css', 'pages/apps-v5.css', 'pages/history-v5.css',
+];
+const cssByFile = new Map(
+  cssFiles.map((file) => [file, readFileSync(resolve(root, 'styles', file), 'utf8')]),
+);
+const css = stripComments([...cssByFile.values()].join('\n'));
+const app = stripComments(readFileSync(resolve(root, 'App.tsx'), 'utf8'));
 const pages = ['AppsPage.tsx', 'ConfigPage.tsx', 'HistoryPage.tsx', 'StatusWindow.tsx', 'Wizard.tsx']
-  .map((file) => readFileSync(resolve(root, 'pages', file), 'utf8'));
+  .map((file) => stripComments(readFileSync(resolve(root, 'pages', file), 'utf8')));
 
 const requiredTokens = [
   // 2026-10 明亮专业风基线（用户选定）：品牌锚点由深色午夜蓝翻转为浅色系，
   // 主 CTA 绿锚定 green-700 #15803d（白字 4.6:1 过 AA，见 MASTER.md DOC-01）。
   '--color-primary: #15803d',
   '--color-accent: #15803d',
+  // 白字前景锚点：按钮对比度守卫改成引用该令牌后，仍需钉住浅色主题下它是白色。
+  '--color-on-primary: #ffffff',
   '--color-background: #f5f6f8',
   '--color-foreground: #1a2230',
   '--space-md: 16px',
@@ -30,15 +41,35 @@ const requiredTokens = [
 for (const token of requiredTokens) {
   if (!css.includes(token)) throw new Error(`missing design token: ${token}`);
 }
+// D-B：V5 三文件纳入同一守卫后，非令牌文件不得残留裸色（去注释后判，
+// 解释性注释里引用的旧色值不算）。tokens.css 是唯一允许定义色值的地方。
+const bareColorRules = [
+  ['rgb(255 255 255', /rgb\(\s*255\s+255\s+255\b/i],
+  ['rgb(247 248 250', /rgb\(\s*247\s+248\s+250\b/i],
+  ['rgb(220 38 38', /rgb\(\s*220\s+38\s+38\b/i],
+  ['rgb(37 99 235', /rgb\(\s*37\s+99\s+235\b/i],
+  ['rgb(16 24 40', /rgb\(\s*16\s+24\s+40\b/i],
+  ['hex', /#[0-9a-f]{3,8}\b/i],
+];
+for (const [file, raw] of cssByFile) {
+  if (file === 'tokens.css') continue;
+  const src = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const [name, pattern] of bareColorRules) {
+    const hit = pattern.exec(src);
+    if (hit) {
+      throw new Error(`样式守卫：${file} 仍有裸色 ${name}（${hit[0]}）——颜色只能来自 tokens.css 令牌`);
+    }
+  }
+}
 if (!css.includes('@media (prefers-reduced-motion: reduce)')) {
   throw new Error('missing reduced-motion guard');
 }
-if ((app + pages.join('\n')).includes('style=')) {
-  throw new Error('renderer JSX still contains inline style');
-}
-if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) {
-  throw new Error('App IPC wiring was changed or removed');
-}
+// JSX inline style 与 tab 键盘语义改为真机 DOM/e2e 断言，不再用源码文本守卫。
+if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) throw new Error('App IPC wiring was changed or removed');
+// R17 变异反证：注释含三词、实现为空的假源码——原文命中，剥注释后必须全 false（守卫会红即证明改造有效）。
+const fakeGuardSrc = '// onSwitchTab minimizeWindow closeWindow\nconst app = {};';
+const guardLeak = ['onSwitchTab', 'minimizeWindow', 'closeWindow'].some((k) => stripComments(fakeGuardSrc).includes(k));
+if (!fakeGuardSrc.includes('onSwitchTab') || guardLeak) throw new Error('R17: stripComments 反证失败——注释关键词骗过了 IPC 守卫');
 if (!css.includes('.btn-primary') || !css.includes('.btn-success') || !css.includes('.btn-danger')) {
   throw new Error('button variant styles are missing');
 }
@@ -46,9 +77,9 @@ if (!css.includes('.btn-primary') || !css.includes('.btn-success') || !css.inclu
 // 主 CTA 为 green-700 #15803d 实底 + 白字（4.6:1 过 WCAG AA，MASTER.md
 // DOC-01 结论）；红底 #dc2626 + 白字同为 AA。断言意图是"对比度合规"。
 const btnForegrounds = [
-  { cls: 'btn-primary', want: '#ffffff' },
-  { cls: 'btn-success', want: '#ffffff' },
-  { cls: 'btn-danger', want: '#fff' },
+  { cls: 'btn-primary', want: 'var(--color-on-primary)' },
+  { cls: 'btn-success', want: 'var(--color-on-primary)' },
+  { cls: 'btn-danger', want: 'var(--color-on-primary)' },
 ];
 for (const { cls, want } of btnForegrounds) {
   // 选择器可能是分组形态（`.btn-primary,\n.btn-success {`），正则需允许类名后
@@ -113,9 +144,7 @@ if (!app.includes("src={foxImg}") || !wizard.includes("src={foxImg}")) {
 if (!css.includes('.titlebar-mark') || css.includes('.titlebar-mark svg')) {
   throw new Error('顶栏品牌位仍按「图标容器」排版（.titlebar-mark svg）——狐狸是 <img>，应走 object-fit');
 }
-if (!app.includes('role="tablist"') || !app.includes('role="tab"') || !app.includes('aria-selected') || !app.includes('role="tabpanel"')) {
-  throw new Error('App tabs are missing accessible tab semantics');
-}
+// App tab 语义由 e2e/workbench-ux.spec.js 的真实 role/aria-selected 断言覆盖。
 // IP 快捷选择必须是真正的按钮并暴露选中态。实现早期用 `.ip-option`，样式打磨
 // 后改名为 `.ip-chip`（CSS 里两个类都还在），本断言未同步 → main 上长期为红。
 // 断言意图是"按钮语义 + aria-pressed 选中态"，与类名无关，故两个类名都接受。
@@ -242,8 +271,11 @@ if (!wizardNoComments.includes('autoStartExecutor: typeof cfg.autoStartExecutor'
 if (/executorHost: '0\.0\.0\.0'/.test(wizardNoComments)) {
   throw new Error("F-23: Wizard finish() 不得无条件硬编码 executorHost:'0.0.0.0'（重跑会静默降级用户的回环监听）");
 }
-if (!wizardNoComments.includes("typeof wizardCfg?.executorHost === 'string' && wizardCfg.executorHost")) {
-  throw new Error('F-23: Wizard finish() 必须沿用挂载时读到的 executorHost（首次安装才回落默认）');
+// R5-T1（impl-h-b）：finish() 的 executorHost 与端口探针/完成页摘要同源走
+// wizardBindHost 归一，旧的 typeof 内联三元已退役（重跑回落默认值会踩用户配置）。
+if (!wizardNoComments.includes('const bindHost = wizardBindHost(wizardCfg?.executorHost)') ||
+    !wizardNoComments.includes('executorHost: bindHost')) {
+  throw new Error('F-23/R5-T1: Wizard finish() 必须沿用挂载时读到的 executorHost（经 wizardBindHost 同源）');
 }
 
 // ── UIUX F-24（2026-10-25 审计）：历史页日志行 id 用文件全局行号 ──────────
@@ -319,7 +351,7 @@ const updaterSrc = readFileSync(resolve(root, '..', 'main', 'updater.ts'), 'utf8
 if (!updaterSrc.includes("progress: 'updater:progress'")) {
   throw new Error('DSK-05: 进度事件必须走独立通道（复用 available 会污染版本号）');
 }
-const preloadSrc = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
+const preloadSrc = stripComments(readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8'));
 for (const ch of ['updater:download', "ipcRenderer.on('updater:progress'"]) {
   if (!preloadSrc.includes(ch)) {
     throw new Error(`DSK-05: preload 未暴露 ${ch}`);
@@ -536,6 +568,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     eq(gg.known, false, `max=${String(badMax)} 时必须 known=false`);
     eq(gg.percent, 0, `max=${String(badMax)} 时不得画进度`);
     eq(gg.running, 3, `max 不可用时 running 仍要如实显示`);
+    eq(gg.state, 'unknown', `max=${String(badMax)} 时不得把任意 running 判成 over（上限未知无法判超额）`);
   }
   // running 脏值 → 0（与既有 runningCount 的 ?? [] 口径一致）
   for (const badRunning of [null, undefined, NaN, '', -1]) {
@@ -562,8 +595,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
   // max 的真值源必须是 executor:status 已返回的 config.maxConcurrentTasks，
   // 不得为此新建 IPC（本仓纪律：不制造第二套采集）
-  if (!status.includes('config.maxConcurrentTasks')) {
-    throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks');
+  if (!status.includes("statusConfigNumber(config, 'maxConcurrentTasks')")) {
+    throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks（缺字段由纯函数降级）');
   }
   // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>
   if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(status)) {
@@ -577,6 +610,17 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
   if (!/\.today-summary-gauge\.is-over/.test(css)) {
     throw new Error('2.1: 超额态必须有独立样式（否则超额与打满视觉上无从区分）');
+  }
+  // T3：上限未知必须渲染 is-unknown class（中性色规则在 styles 里由 D-B 提供），
+  // 且 full/over 标签必须先过 gauge.known 守卫——否则「3/—」还会被染红标「超额」。
+  if (!status.includes('today-summary-gauge is-${gauge.state}')) {
+    throw new Error('T3: 并发条必须把 gauge.state 映射成 is-* class（含 is-unknown）');
+  }
+  if (!/\{gauge\.known && \(gauge\.state === 'full' \|\| gauge\.state === 'over'\)\s*&&/.test(status)) {
+    throw new Error("T3: full/over 标签渲染必须先判 gauge.known（上限未知时不得标「已打满/已超额」）");
+  }
+  if (!css.includes('.today-summary-gauge.is-unknown')) {
+    throw new Error('T3: 缺少 .today-summary-gauge.is-unknown 中性色样式');
   }
 }
 
@@ -740,6 +784,23 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!/useEffect\(\(\) => \{\s*if \(active !== 'python'\) return;[\s\S]{0,80}refreshPyEnv\(\)/.test(configPage)) {
     throw new Error("EXP-06: 切到 python 页时仍须调用 refreshPyEnv()（原行为不得丢失）");
   }
+}
+
+// ── AGENT-STATE-RACE：agent 状态 effect 必须有取消守卫（竞态）──────────────
+// 进入 Agent 分区发请求 A；切走分区或保存（saved 翻转）发请求 B；A 晚返回时用
+// 旧快照覆盖新状态卡（working/processed/lastOutcome/lastEffectiveProfile），
+// 「保存后立即可见启停是否生效」落空。与紧邻 refreshPyEnv 同构：effect 内
+// cancelled 标志 + 成功/失败分支守卫 + cleanup；静默降级（不弹错）语义不变。
+// 断言串刻意不含花括号：findFunctions 的裸括号配平会把它们算进相邻箭头函数体。
+{
+  const cp = pages[1]; // ConfigPage.tsx
+  const at = cp.indexOf("if (active !== 'agent') return;");
+  if (at === -1) throw new Error('AGENT-STATE-RACE: 找不到 agent 状态 effect');
+  const fx = cp.slice(at, cp.indexOf('[active, saved]', at));
+  if (!fx.includes('let cancelled = false;')) throw new Error('AGENT-STATE-RACE: 缺 cancelled 标志');
+  if (!fx.includes('if (!cancelled) setAgentStatus(s);')) throw new Error('AGENT-STATE-RACE: setAgentStatus 未被 if (!cancelled) 包裹');
+  if (!fx.includes('if (!cancelled) return undefined;')) throw new Error('AGENT-STATE-RACE: catch 分支缺 cancelled 守卫（静默降级须保留）');
+  if (!fx.includes('return () =>') || !fx.includes('cancelled = true;')) throw new Error('AGENT-STATE-RACE: 缺 cleanup return（旧响应无法作废）');
 }
 
 // ── NETOPT-7⑤：首屏配置读取必须兜住 IPC reject ─────────────────────────
@@ -934,6 +995,15 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     throw new Error('P3-3: 超长复制必须诚实返回 {ok:false,error:"tooLarge"}（假「已复制」比失败更伤信任）');
   }
   if (MAX_CLIPBOARD_ARG !== 1024 * 1024) throw new Error('P3-3: 剪贴板上限语义变化，断言需同步');
+  // R7-E2E：本地审批的 scope/reason 必须过桥——真机交互 E2E 曾抓到 preload
+  // 只透传 id/key/decision，导致 UI 选的 workspace/session 授权与驳回理由静默丢失。
+  const decideApprovalBlock = preloadSrc.match(/decideApproval: \(input: \{[\s\S]*?\n  \},(?=\n  deleteApproval|\n  deleteSession|\n  getProviders|\n  listSessions)/);
+  if (!decideApprovalBlock) throw new Error('R7-E2E: preload decideApproval 实现形态变化，断言需同步');
+  // 针对 ipcRenderer.invoke 的实参断言，而非类型签名/注释——否则删掉透传行仍命中。
+  const bridgeArgs = decideApprovalBlock[0];
+  if (!/\{\s*scope\s*\}/.test(bridgeArgs) || !/reason:\s*asString\(/.test(bridgeArgs)) {
+    throw new Error('R7-E2E: preload decideApproval 必须把 scope/reason 放进 IPC 实参（授权范围与审计理由不得丢失）');
+  }
   // 渲染层消费 tooLarge（复制失败文案区分「内容过大」）
   if (!pages[3].includes("r?.error === 'tooLarge'") || !pages[2].includes("r?.error === 'tooLarge'")) {
     throw new Error('P3-3: StatusWindow/HistoryPage 复制失败未区分「内容过大」（status.copyTooLarge 词条接线丢失）');
@@ -964,6 +1034,35 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     }
     if (/setInterval\([^)]*,\s*10_?000\)/.test(src) || /setInterval\([^)]*,\s*10000\)/.test(src)) {
       throw new Error(`推送化: ${name} 残留 10s 高频轮询——推送化后应为 60s 兜底`);
+    }
+  }
+}
+
+// ── T2/T4：历史读取失败必须进「未知确认」，短任务不得谎报 1m ──────────
+{
+  const statusPage = pages[3];
+  if (!statusPage.includes('stopActionGate(allRecords)')
+    || !statusPage.includes("if (stopGate !== 'empty')")) {
+    throw new Error('T2: 停止执行器必须走 stopActionGate 三路门禁（unknown/running 都先确认）');
+  }
+  if (!statusPage.includes('historyUnknown')
+    || !statusPage.includes("t('status.stopConfirmUnknownDesc')")) {
+    throw new Error('T2: 任务列表读不到的确认态必须给出专门说明文案');
+  }
+  if (/function formatRunningMs\(/.test(statusPage)
+    || !statusPage.includes('formatRunningMs,')) {
+    throw new Error('T4: 时长格式化必须只有 status-helpers 一份实现（页面不得再内联）');
+  }
+  const i18nSrc = readFileSync(resolve(root, 'i18n.ts'), 'utf8');
+  for (const key of [
+    'status.stopConfirmUnknownDesc', 'appx.runningUnknownStatus',
+    'appx.runningUnknownAlert', 'appx.runningUnknownRetry', 'appx.deleteBlockedUnknown',
+  ]) {
+    const zhIdx = i18nSrc.indexOf('  zh: {');
+    const enIdx = i18nSrc.indexOf('  en: {');
+    if (!i18nSrc.slice(zhIdx, enIdx).includes(`'${key}':`)
+      || !i18nSrc.slice(enIdx).includes(`'${key}':`)) {
+      throw new Error(`T1/T2: i18n 双语表缺键 ${key}`);
     }
   }
 }
@@ -1007,43 +1106,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 }
 
 // ── 阶段一设计遗留：Tab roving 键盘导航 + 状态持久化 ─────────────────
-// 原实现：Tab 按钮全部默认可 Tab 聚焦（无 roving tabindex）、无 ←/→ 穿梭；
-// 且 useState 恒为 'status'，重开窗口丢失上次停留页。以下守卫钉死两特性
-// 不回退（与既有守卫同为静态源码自检，渲染层无 DOM 测试设施）。
-{
-  // ① Roving tabindex：仅当前选中 Tab tabIndex=0，其余 -1
-  if (!/tabIndex=\{active \? 0 : -1\}/.test(app)) {
-    throw new Error('阶段一遗留：Tab 未实现 roving tabindex（仅当前 Tab 可 Tab 聚焦）');
-  }
-  // ② 方向键穿梭：←/→ 必须在 tablist 的 onKeyDown 上处理（Home/End 一并）
-  if (!app.includes("onKeyDown={onTabListKeyDown}")) {
-    throw new Error('阶段一遗留：tablist 未挂 onKeyDown（方向键穿梭丢失）');
-  }
-  for (const key of ["e.key === 'ArrowRight'", "e.key === 'ArrowLeft'", "e.key === 'Home'", "e.key === 'End'"]) {
-    if (!app.includes(key)) {
-      throw new Error(`阶段一遗留：Tab 键盘导航缺少 ${key}`);
-    }
-  }
-  // 方向键切换后焦点必须跟随（selectTab(next, true) 并 focus 目标按钮）
-  if (!/selectTab\(next, true\)/.test(app) || !/document\.getElementById\(meta\.id\)\?\.focus\(\)/.test(app)) {
-    throw new Error('阶段一遗留：方向键切换后焦点未跟随到新 Tab');
-  }
-  // ③ 持久化：初始态从 localStorage 恢复、切换时落盘
-  if (!app.includes("localStorage.getItem(TAB_STORAGE_KEY)")) {
-    throw new Error('阶段一遗留：Tab 初始态未从 localStorage 恢复');
-  }
-  if (!app.includes("localStorage.setItem(TAB_STORAGE_KEY, tab)")) {
-    throw new Error('阶段一遗留：Tab 切换未落盘 localStorage');
-  }
-  // 恢复值必须经白名单校验（不得渲染未知 Tab）
-  if (!/\(TAB_ORDER as string\[\]\)\.includes\(v\)/.test(app)) {
-    throw new Error('阶段一遗留：持久化 Tab 恢复值未做白名单校验（可渲染未知 Tab）');
-  }
-  // ④ 既有语义不得被重构破坏（与上方既有守卫同源，防重构误删）
-  for (const anchor of ['role="tablist"', 'role="tab"', 'aria-selected', 'role="tabpanel"', 'onSwitchTab']) {
-    if (!app.includes(anchor)) throw new Error(`阶段一遗留：App 重构丢失关键锚点 ${anchor}`);
-  }
-}
+// 源码锚点式守卫已删除；真实 roving tabindex、方向键/Home/End 焦点跟随与
+// localStorage 白名单恢复统一在 e2e/workbench-ux.spec.js 中用真实 DOM 验证。
 
 // ── 用户报障回归：应用页可管理（打开目录 / 卸载 / 日志交叉入口）────────
 // 报障原文：「客户端本地无法查看部署的应用文件夹 也无法撤销部署(删除)，
@@ -1116,8 +1180,18 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!/disabled=\{blocked \|\| groupBusy \|\| Boolean\(pendingConfirm\)\}/.test(appsPage)) {
     throw new Error('报障回归：删除按钮的禁用条件未同时覆盖 isCurrent/isRunning/确认态');
   }
-  if (!/const blocked = entry\.isCurrent \|\| isRunning;/.test(appsPage)) {
-    throw new Error('报障回归：删除按钮的禁用条件未同时覆盖 isCurrent 与 isRunning');
+  // T1：unknown 期间所有版本按「运行状态未知」处理——blocked 判定必须走
+  // runningActionGate（而不是裸 isRunning），否则读失败会重新解锁删除/卸载。
+  if (!/const blocked = entry\.isCurrent \|\| gate\.blockedByRunning\(entry\.deploymentId\);/.test(appsPage)) {
+    throw new Error('T1: 删除按钮禁用判定必须走 gate.blockedByRunning（运行态未知时保守禁用）');
+  }
+  if (!appsPage.includes('runningActionGate(running, runningUnknown)')
+    || !appsPage.includes('firstDeletable(group, running, runningGate.unknown)')) {
+    throw new Error('T1: 页面未把「运行态未知」接入删除/卸载门禁（菜单入口会漏）');
+  }
+  if (!/\{runningUnknown && \(\s*<div className="apps-error" role="alert"/.test(appsPage)
+    || !appsPage.includes("t('appx.runningUnknownRetry')")) {
+    throw new Error('T1: 运行态读取失败必须渲染 role=alert 提示 + 原位重试入口');
   }
   // 运行态必须真的从执行器取（getRunningApps），否则「运行中」徽标无从判断，
   // 用户会把「当前版本」（current 指向）误当成"应用在跑"。
@@ -1133,11 +1207,12 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!appsPage.includes('log-empty-hint')) {
     throw new Error('报障回归：无应用日志时未说明原因（用户会以为日志丢了）');
   }
-  // 跨 Tab 跳转必须经白名单校验（与托盘路径同款），否则可渲染未知 Tab
-  if (!tabSwitch.includes('TAB_SWITCH_EVENT')) {
-    throw new Error('报障回归：跨 Tab 跳转事件常量缺失');
+  // 跨 Tab 跳转必须经白名单校验（与托盘路径同款），否则可渲染未知 Tab。
+  // R5：白名单从 App 内联的 TAB_ORDER 三元收进 tab-switch.ts 的归一函数，两页共用。
+  if (!tabSwitch.includes('TAB_WHITELIST') || !tabSwitch.includes('normalizeTabSwitchDetail')) {
+    throw new Error('报障回归：跨 Tab 跳转白名单归一函数缺失');
   }
-  if (!/\(TAB_ORDER as string\[\]\)\.includes\(t\)/.test(app)) {
+  if (!app.includes('normalizeTabSwitchDetail(')) {
     throw new Error('报障回归：跨 Tab 跳转未做白名单校验（可渲染未知 Tab）');
   }
 
@@ -1251,7 +1326,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   };
 
   const uiLanguage = loadTsModule(resolve(root, '..', 'main', 'ui-language.ts'));
-  const i18n = loadTsModule(resolve(root, 'i18n.ts'), { '../main/ui-language': uiLanguage });
+  const i18n = loadTsModule(resolve(root, 'i18n.ts'), { '../main/ui-language': uiLanguage, './workbench-texts': loadTsModule(resolve(root, 'workbench-texts.ts')) });
   const { resolveRendererLocale, setRendererLanguageSetting, getRendererLanguageSetting, CFG_TEXTS } = i18n;
   const check = (cond, msg) => { if (!cond) throw new Error(`i18n-DESK-01：${msg}`); };
   const EN = () => 'en-US';
@@ -1399,8 +1474,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!preloadSrc.includes('checkPort: (port: number, host?: string)')) {
     throw new Error('B-8: preload 未透传 checkPort 的 host 参数');
   }
-  if (!wizardNoCommentsForAudit.includes("checkPort(form.executorPort, '0.0.0.0')")) {
-    throw new Error('B-8: Wizard 未把表单 executorHost 传给端口检测（与实际 bind 脱钩）');
+  if (!wizardNoCommentsForAudit.includes('checkPort(form.executorPort, bindHost)')) {
+    throw new Error('B-8/R5-T1: Wizard 端口检测必须按真实 bind host（与 finish() 同源）');
   }
 
   // B-9：主进程启动判定失败时向导必须保持打开并页内展示（error 字段）。
@@ -2123,7 +2198,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     }
   }
   // C3 channel 必须是**字面量**：把 channel 写成变量就是一个任意 channel 透传。
-  for (const method of ['invoke', 'on', 'removeListener']) {
+  for (const method of ['invoke', 'on', 'removeListener', 'sendSync']) {
     const total = (preloadCode.match(new RegExp('ipcRenderer\\.' + method + '\\(', 'g')) ?? []).length;
     const literal = (preloadCode.match(new RegExp('ipcRenderer\\.' + method + '\\(\\s*[\\x27"]', 'g')) ?? []).length;
     if (total !== literal) {
@@ -2133,14 +2208,26 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
       );
     }
   }
-  if (/ipcRenderer\.(?:send|sendSync)\s*\(/.test(preloadCode)) {
-    throw new Error('R102-A1/C: preload 不得使用 ipcRenderer.send/sendSync（单向通道由主进程按需反向推送）');
+  // C3b：send 全禁；sendSync 只允许 0 或 1 处精确白名单
+  // `ipcRenderer.sendSync('theme:boot-snapshot')`——preload 阶段同步取主题快照，
+  // 供首帧防闪（config:get 是异步，拿不到同步值）。其余 sendSync 一律 fail-closed。
+  if (/ipcRenderer\.send\s*\(/.test(preloadCode)) {
+    throw new Error('R102-A1/C: preload 不得使用 ipcRenderer.send（单向通道由主进程按需反向推送）');
+  }
+  const sendSyncTotal = (preloadCode.match(/ipcRenderer\.sendSync\s*\(/g) ?? []).length;
+  const bootSyncCalls = [...preloadCode.matchAll(/ipcRenderer\.sendSync\(\s*'([^']+)'/g)];
+  if (sendSyncTotal > 1 || bootSyncCalls.length !== sendSyncTotal
+    || (bootSyncCalls.length === 1 && bootSyncCalls[0][1] !== 'theme:boot-snapshot')) {
+    throw new Error(
+      "R102-A1/C: sendSync 只允许 0 或 1 处 ipcRenderer.sendSync('theme:boot-snapshot')" +
+      '（字面量 channel，禁止 ipcRenderer.send、禁止第二处/变量 channel）',
+    );
   }
   // C4 每个 channel 都必须在主进程源码里真实存在（防桥变成"死面/幻面"：
   // 页面能调、主进程无 handler 的通道既误导审计又掩盖改名回归）。
   {
     const channels = [...new Set(
-      [...preloadCode.matchAll(/ipcRenderer\.(?:invoke|on|removeListener)\(\s*'([^']+)'/g)].map((m) => m[1]),
+      [...preloadCode.matchAll(/ipcRenderer\.(?:invoke|on|removeListener|sendSync)\(\s*'([^']+)'/g)].map((m) => m[1]),
     )];
     const mainSources = collectSources(resolve(root, '..', 'main'))
       .filter((file) => !file.endsWith('.selftest.ts'))
@@ -2231,11 +2318,248 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 // （numDraft / dirty / savePlan / searchIndex），逐条钉边界与真值表格子。
 // R7-B/R7-C 五个 config selftest（纯逻辑 / IO 结果归一 / IO 取数面 / 配置源 / 写路径）
 // 合并为单行串行加载：维持 nonCommentLines 棘轮 1608，逐条说明见 git 历史。
-for (const p of ['./pages/config/pure-logic.selftest.mjs', './pages/config/io-result.selftest.mjs', './pages/config/io-layer.selftest.mjs', './pages/config/config-source.selftest.mjs', './pages/config/writer-layer.selftest.mjs']) await import(p);
+for (const p of ['./pages/config/pure-logic.selftest.mjs', './pages/config/io-result.selftest.mjs', './pages/config/io-layer.selftest.mjs', './pages/config/config-source.selftest.mjs', './pages/config/writer-layer.selftest.mjs', './theme/theme-mode.selftest.mjs']) await import(p);
+// R5 收口：impl-h-b 的端口绑定纯函数 selftest 按其独占写域落盘，由本入口统一接线。
+await import('./pages/wizard/wizard-bind-host.selftest.mjs');
+// R5 收口：T2 共享 ticker 的 running-only / 1s 节奏纯判定。
+await import('./time-tick.selftest.mjs');
 // R-UX：apps/config/history/status 四组纯逻辑 selftest 接线（真执行，非文本存在性守卫）。
 await import('./pages/apps/apps-helpers.selftest.mjs');
 await import('./pages/config/agent-matrix.selftest.mjs');
 await import('./pages/history/history-nav.selftest.mjs');
 await import('./pages/status/status-helpers.selftest.mjs');
+// Round9-21：本轮新增的 renderer selftest 统一接线（真执行，防"写了没跑"）。
+await import('./acf-console/acf-console.selftest.mjs');
+await import('./local-agent/local-agent.selftest.mjs');
+await import('./local-agent/revert-ui.selftest.mjs');
+await import('./local-agent/bridge-console.selftest.mjs');
+await import('./local-agent/rewind-ui.selftest.mjs');
+await import('./local-agent/connection-state.selftest.mjs');
+// B-BRIDGE retryable 贯通（Round 9 · task-38）：preload→renderer→UI 三跳逐跳驱动真实现。
+await import('./local-agent/retryable-chain.selftest.mjs');
+await import('./local-agent/wb-ia.selftest.mjs');
+await import('./local-agent/first-run-workbench.selftest.mjs');
+await import('./local-agent/result-util.selftest.mjs');
+await import('./local-agent/offline-diag.selftest.mjs');
+await import('./acf-console/console-gate.selftest.mjs');
+await import('./pages/config/local-model-autodetect.selftest.mjs');
+await import('./pages/config/probe-cors-fallback.selftest.mjs');
+await import('./local-agent/relay-dynamic.selftest.mjs');
+await import('./local-agent/workspace-hub.selftest.mjs');
+await import('./pages/apps/apps-control.selftest.mjs');
+await import('./pages/config/local-model-form.selftest.mjs');
+await import('./local-agent/workbench-ux.selftest.mjs');
 
-console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload four-axis audit, R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests passed');
+// ── P1 全屏日志查看器 dialog 语义 / 背景 inert + P2 主进程底色单源守卫 ────
+{
+  // P1：全屏查看器必须是可感知的模态对话框——role/aria-modal/标题关联三者缺一，
+  // 读屏不会播报「进入对话框」；背景 inert 必须两端都在（LogViewer 发开合计数、
+  // App 把计数落到 .app 根节点），否则 Tab 仍能越过覆盖层进入被遮挡控件。
+  const logViewerSrc = readFileSync(resolve(root, 'components', 'LogViewer.tsx'), 'utf8');
+  for (const anchor of [
+    'role="dialog"',
+    'aria-modal="true"',
+    'aria-labelledby={titleId}',
+    'const titleId = useId()',
+    'createPortal(',
+    'subscribeLogViewerCount',
+    'notifyViewerCount(true)',
+    'notifyViewerCount(false)',
+  ]) {
+    if (!logViewerSrc.includes(anchor)) {
+      throw new Error(`P1: 全屏日志查看器缺少 ${anchor}（dialog 语义 / 标题关联 / 背景 inert 计数接线）`);
+    }
+  }
+  for (const anchor of [
+    'subscribeLogViewerCount(',
+    "setAttribute('inert', '')",
+    "removeAttribute('inert')",
+    'ref={appRootRef}',
+  ]) {
+    if (!app.includes(anchor)) {
+      throw new Error(`P1: App.tsx 未把背景根节点 .app 的 inert 接上查看器开合（缺 ${anchor}）`);
+    }
+  }
+
+  // P2：主进程窗口底色常量必须与 tokens.css 的 --bg 逐字相等（亮/暗各一份），
+  // 且只有 theme-colors.ts 持字面量、window-manager.ts 三处全走 windowBackground()。
+  const themeColorsSrc = readFileSync(resolve(root, '..', 'main', 'theme-colors.ts'), 'utf8');
+  const tokensCss = cssByFile.get('tokens.css');
+  const lightConst = /WINDOW_BG_LIGHT\s*=\s*'(#[0-9a-fA-F]{3,8})'/.exec(themeColorsSrc);
+  const darkConst = /WINDOW_BG_DARK\s*=\s*'(#[0-9a-fA-F]{3,8})'/.exec(themeColorsSrc);
+  const lightToken = /:root\s*\{[\s\S]*?--bg:\s*(#[0-9a-fA-F]{3,8})\s*;/.exec(tokensCss);
+  const darkToken = /\[data-theme=['"]dark['"]\]\s*\{[\s\S]*?--bg:\s*(#[0-9a-fA-F]{3,8})\s*;/.exec(tokensCss);
+  if (!lightConst || !darkConst || !lightToken || !darkToken) {
+    throw new Error('P2: 无法解析 theme-colors.ts 常量或 tokens.css 亮/暗 --bg（守卫判据失效）');
+  }
+  const eqHex = (a, b) => a.toLowerCase() === b.toLowerCase();
+  if (!eqHex(lightConst[1], lightToken[1])) {
+    throw new Error(`P2: 亮色窗口底色 ${lightConst[1]} 与 tokens.css :root --bg ${lightToken[1]} 漂移`);
+  }
+  if (!eqHex(darkConst[1], darkToken[1])) {
+    throw new Error(`P2: 暗色窗口底色 ${darkConst[1]} 与 tokens.css [data-theme=dark] --bg ${darkToken[1]} 漂移`);
+  }
+  const wmSrc = readFileSync(resolve(root, '..', 'main', 'window-manager.ts'), 'utf8');
+  const wmCode = wmSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  if (!wmSrc.includes("from './theme-colors'") || (wmSrc.match(/windowBackground\(/g) ?? []).length < 3) {
+    throw new Error('P2: window-manager.ts 必须引用 theme-colors.ts，且底色三处（setBackgroundColor/向导窗/主窗）全走 windowBackground()');
+  }
+  if (/#(?:[0-9a-fA-F]{3,8})\b/i.test(wmCode)) {
+    throw new Error('P2: window-manager.ts 残留硬编码底色字面量（单真值源被绕过）');
+  }
+}
+
+// ── 第 5 轮：配置搜索 combobox / JS reduced-motion / 日志命中按钮命中区 ────
+{
+  const searchSrc = readFileSync(resolve(root, 'pages', 'config', 'ConfigSearchBox.tsx'), 'utf8');
+  const inputTag = /<input\b[\s\S]*?\/>/.exec(searchSrc)?.[0] ?? '';
+  const optionTag = /<button\b[\s\S]*?>/.exec(searchSrc)?.[0] ?? '';
+  for (const anchor of [
+    'role="combobox"',
+    "aria-expanded={term !== ''}",
+    'aria-autocomplete="list"',
+    'aria-controls={listboxId}',
+    'aria-activedescendant={safeIndex >= 0 ? optionIdOf(safeIndex) : undefined}',
+  ]) {
+    if (!inputTag.includes(anchor)) throw new Error(`T3: 搜索框 input 缺 combobox 语义 ${anchor}`);
+  }
+  for (const anchor of ['role="option"', 'tabIndex={-1}', 'aria-selected={index === safeIndex}', 'id={optionIdOf(index)}']) {
+    if (!optionTag.includes(anchor)) throw new Error(`T3: 搜索结果 option 缺锚点 ${anchor}（tabIndex=-1 防焦点陷进 option）`);
+  }
+  // T4：JS 显式 smooth 会盖掉 base.css 的 prefers-reduced-motion 兜底。
+  const smoothHits = pages.filter((src) => /behavior:\s*['"]smooth['"]/.test(src));
+  if (smoothHits.length !== 0) throw new Error('T4: 渲染层仍有裸 behavior:"smooth"（应走 prefersReducedMotion() 判据）');
+  const motionSrc = readFileSync(resolve(root, 'utils', 'scroll-reduced.ts'), 'utf8');
+  for (const anchor of ['prefers-reduced-motion: reduce', 'matchMedia', 'return false']) {
+    if (!motionSrc.includes(anchor)) throw new Error(`T4: prefersReducedMotion 工具缺 ${anchor}`);
+  }
+  const { prefersReducedMotion } = await import('./utils/scroll-reduced.ts');
+  const prevWindow = globalThis.window;
+  try {
+    globalThis.window = { matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }) };
+    if (prefersReducedMotion() !== true) throw new Error('T4: 系统要求减少动效时必须返回 true');
+    globalThis.window = { matchMedia: () => ({ matches: false }) };
+    if (prefersReducedMotion() !== false) throw new Error('T4: 未要求减少动效时必须返回 false');
+    globalThis.window = {};
+    if (prefersReducedMotion() !== false) throw new Error('T4: 无 matchMedia 环境必须回退 false');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+  if (!config.includes("behavior: prefersReducedMotion() ? 'auto' : 'smooth'")) {
+    throw new Error('T4: 配置页滚动未接 prefersReducedMotion() 判据');
+  }
+
+  // T5：上一条/下一条匹配按钮的实际命中区 ≥24px（14px 图标 + 3px padding 只有 20px）。
+  const pagesCss = cssByFile.get('pages.css');
+  const navBlock = /\.log-fs-nav\s*\{([^}]*)\}/s.exec(pagesCss)?.[1] ?? '';
+  const tokenPx = (name) => {
+    const hit = new RegExp(`--${name}:\\s*([\\d.]+)px`).exec(css);
+    return hit ? Number.parseFloat(hit[1]) : NaN;
+  };
+  const pxOf = (decl) => {
+    const varHit = /min-width:\s*var\(--([\w-]+)\)/.exec(decl);
+    if (varHit) return tokenPx(varHit[1]);
+    const pxHit = /min-width:\s*([\d.]+)px/.exec(decl);
+    return pxHit ? Number.parseFloat(pxHit[1]) : NaN;
+  };
+  const navMin = pxOf(navBlock);
+  if (!(navMin >= 24)) throw new Error(`T5: .log-fs-nav min-width=${navMin}px < 24px（令牌 --control-h-sm=${tokenPx('control-h-sm')}px）`);
+  if (!/min-height:\s*(?:var\(--control-h-sm\)|[\d.]+px)/.test(navBlock)) {
+    throw new Error('T5: .log-fs-nav 缺 min-height 命中区');
+  }
+  for (const anchor of ['align-items: center', 'justify-content: center']) {
+    if (!navBlock.includes(anchor)) throw new Error(`T5: .log-fs-nav 缺 ${anchor}（图标需双向居中）`);
+  }
+  if (!/\.log-fs-nav \.icon \{[^}]*width:\s*14px[^}]*height:\s*14px/s.test(pagesCss)) {
+    throw new Error('T5: 视觉图标尺寸应保持 14px，不得随命中区放大');
+  }
+}
+
+// ── R5 导航/通知链四项（T1-T4）接线守卫 ─────────────────────────────
+{
+  const srcOf = (p) => stripComments(readFileSync(resolve(root, p), 'utf8'));
+  const tabSwitchSrc = srcOf('tab-switch.ts');
+  const appSrc = srcOf('App.tsx');
+  const historySrc = srcOf('pages/HistoryPage.tsx');
+  const statusSrc = srcOf('pages/StatusWindow.tsx');
+  const tickSrc = srcOf('time-tick.ts');
+  const notifierMain = srcOf('../main/notifier.ts');
+  const wmMain = srcOf('../main/window-manager.ts');
+  const preloadSrc = srcOf('../preload/index.ts');
+  const anchors = [
+    [tabSwitchSrc, 'normalizeTabSwitchDetail', 'T1/T3 白名单归一函数缺失'],
+    [tabSwitchSrc, 'historyExecutionId', 'T1/T3 执行 ID 字段缺失'],
+    [tabSwitchSrc, 'historyTaskQuery', 'T3 任务检索字段缺失'],
+    [notifierMain, 'existing.deepLink = deepLink', 'T1 合并桶未保留最新事件深链'],
+    [notifierMain, 'this.onOpenHistory(payload ?? undefined)', 'T1 点击回调未带载荷'],
+    [wmMain, "win.webContents.send('switch-tab', payload)", 'T1 switch-tab 未透传白名单载荷'],
+    [preloadSrc, 'cb(normalizeSwitchTabPayload(raw))', 'T1 preload 未二次白名单归一'],
+    [appSrc, 'window.dispatchEvent(new CustomEvent(TAB_SWITCH_EVENT, { detail }))', 'T1 App 未把 IPC 载荷转成 DOM CustomEvent'],
+    [historySrc, 'historyDeepLinkFromDetail(', 'T3 HistoryPage 未消费深链'],
+    [historySrc, 'data-execution-id={run.executionId}', 'T3 台账行缺深链滚动锚点'],
+    [historySrc, "target.scrollIntoView({ block: 'center' })", 'T3 命中后未滚到目标行'],
+    [historySrc, 'useNowTicker(active, records)', 'T2 HistoryPage 未接共享 ticker'],
+    [statusSrc, 'useNowTicker(active, allRecords)', 'T2 StatusWindow 未接共享 ticker'],
+    [statusSrc, "formatRunningDuration(task.since, formatRunningMs", 'T2 活动条时长未吃推进的 now'],
+    [statusSrc, 'historyExecutionId: record.executionId', 'T3 最近失败入口未带执行深链'],
+    [statusSrc, 'data-agent-assignment-id={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡缺 Agent 指派 ID 锚点'],
+    [statusSrc, 'display={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡短 ID 未接复制通道'],
+    [tickSrc, 'shouldTickRunning', 'T2 running-only 纯判定缺失'],
+    [tickSrc, 'document.hidden', 'T2 ticker 缺隐藏窗口门控'],
+  ];
+  for (const [code, anchor, msg] of anchors) {
+    if (!code.includes(anchor)) throw new Error('R5-T1/T2/T3/T4: ' + msg + '（缺 ' + anchor + '）');
+  }
+}
+
+// ── P1-1b：历史页日志查看器关闭后焦点必须归还触发按钮 ─────────────────
+// 真机实证：HistoryPage 曾用 `if (viewingLog) return <ExecutionLogOverlay/>`
+// 把整页替换成 overlay，触发按钮被 React 卸载；LogViewer 的 returnFocusRef
+// 捕获的是旧节点，微任务 focus() 落在 !isConnected 节点上 → activeElement
+// 掉到 BODY。状态页骨架常驻所以同路径正常。判据钉三端：
+//  ① 历史页不得再用 viewingLog 做 early return 卸载整页；
+//  ② overlay 必须与 .history-page 骨架同树渲染（portal 到 body，视觉仍是真全屏）；
+//  ③ LogViewer 关闭归还逻辑与触发按钮接线必须保留（防止"删掉归还"冒充修好）。
+{
+  const historySrc = pages[2];
+  const earlyReturn = /if\s*\(\s*viewingLog\s*\)\s*\{[\s\S]{0,900}?return\s*\(?\s*<ExecutionLogOverlay/.test(historySrc);
+  if (earlyReturn) throw new Error('P1-1b: HistoryPage 不得用 viewingLog early return 替换整页（触发按钮被卸载 → 关闭查看器后焦点掉到 BODY）');
+  const rootIdx = historySrc.indexOf('<div className="history-page">');
+  const overlayIdx = historySrc.indexOf('<ExecutionLogOverlay');
+  if (rootIdx === -1 || overlayIdx === -1 || overlayIdx < rootIdx) throw new Error('P1-1b: ExecutionLogOverlay 必须与 .history-page 骨架同树渲染（触发按钮需在开合期间保持挂载）');
+  if (!/\{viewingLog\s*&&\s*\(/.test(historySrc) && !/\{viewingLog\s*\?\s*\(/.test(historySrc)) {
+    throw new Error('P1-1b: overlay 必须由 viewingLog 条件渲染（不能常驻挂载）');
+  }
+  if (!historySrc.includes('onClick={() => setViewingLog(run)}') || !historySrc.includes("aria-label={t('status.viewLogs')}")) throw new Error('P1-1b: 历史页「查看日志」触发按钮接线丢失');
+  const logViewerFocus = readFileSync(resolve(root, 'components', 'LogViewer.tsx'), 'utf8');
+  if (!logViewerFocus.includes('returnFocusRef') || !logViewerFocus.includes('queueMicrotask') || !logViewerFocus.includes('.focus()')) throw new Error('P1-1b: LogViewer 关闭焦点归还逻辑缺失');
+}
+
+// ── A11Y-R22：窄窗历史详情抽屉的模态语义与焦点环 ─────────────────────
+// 真机实测（760×560）：抽屉无 role/aria-modal，从最后一个按钮 Tab 焦点落到
+// 背景 tab 条。判定锚点钉住「dialog 语义 + document 捕获层 + 纯函数首尾循环」，
+// 行为面由 history-nav.selftest.mjs（所有分支）与真 Electron e2e 双覆盖。
+{
+  const historyPageSrc = pages[2];
+  const detailPanelSrc = readFileSync(resolve(root, 'pages', 'history', 'HistoryDetailPanel.tsx'), 'utf8');
+  if (!detailPanelSrc.includes("role={selected && isNarrow ? 'dialog' : undefined}")) {
+    throw new Error('A11Y-R22: 窄窗历史详情抽屉缺 role=dialog');
+  }
+  if (!detailPanelSrc.includes("aria-modal={selected && isNarrow ? true : undefined}")) {
+    throw new Error('A11Y-R22: 窄窗历史详情抽屉缺 aria-modal=true');
+  }
+  if (!historyPageSrc.includes('nextDrawerFocusIndex') || !historyPageSrc.includes("document.addEventListener('keydown', handler, true)")) {
+    throw new Error('A11Y-R22: 历史详情抽屉焦点环缺失（document 捕获层/首尾循环）');
+  }
+  const navSrc = readFileSync(resolve(root, 'pages', 'history', 'history-nav.ts'), 'utf8');
+  if (!navSrc.includes('export function nextDrawerFocusIndex')) {
+    throw new Error('A11Y-R22: nextDrawerFocusIndex 纯函数缺失（selftest 失去被测对象）');
+  }
+  const appSrc = readFileSync(resolve(root, 'App.tsx'), 'utf8');
+  if (!/const hashTab = window\.location\.hash\.replace\('#', ''\);/.test(appSrc)
+    || !appSrc.includes('if ((TAB_ORDER as string[]).includes(hashTab)) return hashTab as Tab;')) {
+    throw new Error('R22: App.readInitialTab 必须支持主进程 hash 指定初始页签（新窗 switch-tab 会早于订阅丢失）');
+  }
+}
+
+console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload four-axis audit (theme sync sendSync whitelist), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');

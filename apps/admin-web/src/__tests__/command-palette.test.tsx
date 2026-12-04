@@ -44,6 +44,34 @@ vi.mock('../api/applications', () => ({
 vi.mock('../api/auth', () => ({
   authApi: { me: vi.fn() },
 }));
+
+// ENTRY_LIMIT 夹具：临时让 computeSections 产出过量非白名单页面条目，并把 action 组挪到末尾，
+// 这样旧口径 action:/tasks/new 会被预算截断，新口径 action:new-task 因白名单优先而保留。
+const { mockBudgetFixture } = vi.hoisted(() => ({ mockBudgetFixture: { active: false } }));
+vi.mock('../components/palette-sections', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/palette-sections')>();
+  return {
+    ...actual,
+    computeSections: (input: Parameters<typeof actual.computeSections>[0]) => {
+      const sections = actual.computeSections(input);
+      if (!mockBudgetFixture.active) return sections;
+      const filler = Array.from({ length: 150 }, (_, i) => ({
+        key: `filler-${i}`,
+        id: `filler-${i}`,
+        title: `filler-${i}`,
+        description: 'filler',
+        icon: null,
+      }));
+      return [
+        ...sections
+          .filter((s) => s.kind !== 'action')
+          .map((s) => (s.kind === 'page' ? { ...s, statics: [...(s.statics ?? []), ...filler] } : s)),
+        ...sections.filter((s) => s.kind === 'action'),
+      ];
+    },
+  };
+});
+
 const mockedTasks = vi.mocked(tasksApi, true);
 const mockedExecutors = vi.mocked(executorsApi, true);
 const mockedApps = vi.mocked(applicationsApi, true);
@@ -337,6 +365,23 @@ describe('CommandPalette — 分组渲染与跳转', () => {
     expect(screen.getByText('bulk-executor-4')).toBeTruthy();
     expect(screen.queryByText('bulk-executor-5')).toBeNull();
     expect(screen.queryByText('bulk-executor-7')).toBeNull();
+  });
+
+  it('ENTRY_LIMIT 截断时常用命令优先保留，非常用条目被裁掉', () => {
+    mockBudgetFixture.active = true;
+    try {
+      renderPalette();
+      // 150 个 filler 先占满非白名单名额；旧口径下 action:/tasks/new 会被挤出预算
+      expect(screen.getByText('新建任务')).toBeTruthy();
+      expect(screen.getByText('创建应用')).toBeTruthy();
+      // IA-v2：常用页面入口按新文案保留（执行总览 = 原控制台；任务模板 = 原模板）
+      expect(screen.getByText('执行总览')).toBeTruthy();
+      expect(screen.getByText('待办收件箱')).toBeTruthy();
+      expect(screen.getByText('filler-0')).toBeTruthy();
+      expect(screen.queryByText('filler-149')).toBeNull();
+    } finally {
+      mockBudgetFixture.active = false;
+    }
   });
 
   it('UI-11 静态动作：零输入即可见（操作分组不参与过滤），键盘 Enter 直达新建任务', async () => {
@@ -634,10 +679,10 @@ describe('CommandPalette — 数据流（防抖 / 降级 / 守卫）', () => {
 describe('CommandPalette — P1-6 管理页面分组（UX 审计）', () => {
   // P1-6：静态页面路由独立成「管理页面」分组，零输入即可见全部可达页面，
   // 折叠导航下的页面也能 ⌘K 到达；关键词命中时再收窄。admin-only 与路由门控对齐。
-  it('零输入列出全部可达页面（含折叠分组内的 SOP / Agent 会话 / 执行器包）', () => {
+  it('零输入列出全部可达页面（含四域分组内的 SOP / Agent 会话 / 执行器包）', () => {
     renderPalette();
     expect(screen.getByText('管理页面')).toBeTruthy();
-    for (const page of ['控制台', '任务', '模板', '执行记录', '执行器', '执行器包', '应用', '注册中心', '用户', '项目', '审计', '通知', '设置', 'SOP', 'Agent 会话']) {
+    for (const page of ['执行总览', '任务', '任务模板', '执行记录', '执行器', '执行器包', '应用', '注册中心', '用户', '项目', '审计', '通知', '设置', 'SOP', 'Agent 会话', '产物库', '待办收件箱']) {
       expect(screen.getByText(page)).toBeTruthy();
     }
   });
@@ -669,6 +714,30 @@ describe('CommandPalette — P1-6 管理页面分组（UX 审计）', () => {
     });
   });
 
+  it('A11Y-P2 实体 option 不再嵌套行内按钮，↑↓ 只移动 aria-activedescendant', async () => {
+    mockedTasks.list.mockResolvedValue({
+      items: [taskFixture],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    });
+    renderPalette();
+    const input = getPaletteInput();
+    fireEvent.change(input, { target: { value: 'service' } });
+    await waitForResults('Deploy Service');
+
+    const option = screen.getByRole('option', { name: /Deploy Service/ });
+    const action = screen.getByRole('button', { name: '触发任务 Deploy Service' });
+    expect(action.closest('[role="group"]')).toBeTruthy();
+    expect(option.contains(action), '行内按钮不得嵌在 role=option 内').toBe(false);
+    expect(option.closest('[role="presentation"]')?.contains(action)).toBe(true);
+
+    const before = input.getAttribute('aria-activedescendant');
+    fireEvent.keyDown(input, { key: 'ArrowDown', keyCode: 40, bubbles: true });
+    await waitFor(() => expect(input.getAttribute('aria-activedescendant')).not.toBe(before));
+    expect(screen.getByRole('button', { name: '触发任务 Deploy Service' })).toBeTruthy();
+  });
+
   it('admin-only 静态页面（审计 / SOP / Agent 会话 / 执行器包）对普通用户隐藏', async () => {
     useAuthStore.setState({ user: { id: 2, username: 'dev', role: 'user' } as never });
     renderPalette();
@@ -677,8 +746,9 @@ describe('CommandPalette — P1-6 管理页面分组（UX 审计）', () => {
     expect(screen.queryByText('SOP')).toBeNull();
     expect(screen.queryByText('Agent 会话')).toBeNull();
     expect(screen.queryByText('执行器包')).toBeNull();
-    // 普通用户可达页面仍在列
-    expect(screen.getByText('项目')).toBeTruthy();
+    // 普通用户只看到侧栏也可见的页面（角色死路修复后不再列 /projects）。
+    expect(screen.getByText('待办收件箱')).toBeTruthy();
     expect(screen.getByText('设置')).toBeTruthy();
+    expect(screen.queryByText('项目')).toBeNull();
   });
 });

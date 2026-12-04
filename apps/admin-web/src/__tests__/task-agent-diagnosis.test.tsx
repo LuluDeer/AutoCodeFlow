@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type { agentApi } from '../api/agent';
 import TaskDetailPage from '../pages/TaskDetailPage';
 import { useAuthStore } from '../store/auth';
+import { message } from '../utils/toast';
 
 // Exercise the real task page, agentApi.create and router; replace only the HTTP boundary.
 const http = vi.hoisted(() => ({
@@ -127,12 +128,15 @@ describe('任务详情 → Agent 只读诊断', () => {
   });
 
   it('创建失败时保留当前任务与问题，允许原样重试', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
     http.post.mockRejectedValueOnce(new Error('network unavailable'));
     const router = renderPage();
     const { dialog, field, confirm } = await openDialog();
     fireEvent.change(field, { target: { value: '排查昨天的失败记录' } });
     fireEvent.click(confirm);
     expect((await dialog.findByRole('alert')).textContent).toContain('可以重试');
+    // UX-C1：后端错误经 showApiError 透出（err.message 透传），不再只留通用兜底 Alert。
+    expect(errorSpy).toHaveBeenCalledWith('network unavailable');
     expect(field.value).toBe('排查昨天的失败记录');
     expect(confirm.disabled).toBe(false);
     expect(router.state.location.pathname).toBe(TASK_PATH);
@@ -140,6 +144,26 @@ describe('任务详情 → Agent 只读诊断', () => {
     await waitFor(() => expect(router.state.location.search).toBe(`?session=${CREATED.id}`));
     expect(http.post.mock.calls).toHaveLength(2);
     expect(http.post.mock.calls[1]).toEqual(http.post.mock.calls[0]);
+  });
+
+  it('UX-C1：后端结构化错误在原位 Alert 透出 message，问题草稿保留', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+    http.post.mockRejectedValueOnce({
+      errorCode: 'OPS_WATCH_SCOPE_CONFLICT',
+      message: '范围会话与当前任务冲突',
+    });
+    renderPage();
+    const { dialog, field, confirm } = await openDialog();
+    fireEvent.change(field, { target: { value: '排查昨天的失败记录' } });
+    fireEvent.click(confirm);
+    const alert = await dialog.findByRole('alert');
+    // 通用兜底标题保留，后端原因进 Alert 副文案。
+    expect(alert.textContent).toContain('可以重试');
+    expect(alert.textContent).toContain('范围会话与当前任务冲突');
+    expect(errorSpy).toHaveBeenCalledWith('范围会话与当前任务冲突');
+    expect(field.value).toBe('排查昨天的失败记录');
+    expect(confirm.disabled).toBe(false);
+    errorSpy.mockRestore();
   });
 
   it('普通用户看不到入口，确认前降权也不会创建', async () => {

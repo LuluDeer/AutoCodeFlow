@@ -13,7 +13,6 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { TaskService } from "../task.service";
-import { MAX_DEPENDENCY_EXECUTION_SCAN } from "../task.service";
 // AUTH-02: R-03 接线矩阵需要 ProjectAccessService 在场（项目角色维度）
 import { ProjectAccessService } from "../../project/project-access.service";
 // TASK-PROJ-01: 归属项目校验需 projects 仓储在场
@@ -160,6 +159,11 @@ const makeRepo = (overrides: Record<string, jest.Mock> = {}) => {
   const repo: Record<string, jest.Mock> = {
     create: jest.fn((d) => d),
     save: jest.fn((e) => Promise.resolve(e)),
+    // R4（api-runtime-round2 §R4）：取消下游的建行改为**批量 insert**（一次多值
+    // INSERT，>500 按 chunk）。替身必须建模这一面，否则
+    // `recordCancelledDependentExecutions` 会以 TypeError 落进 best-effort 的
+    // catch，用例只会看到「一行都没有」——那会把「写面缺失」伪装成「判定没命中」。
+    insert: jest.fn(),
     findOne: jest.fn(),
     findAndCount: jest.fn().mockResolvedValue([[], 0]),
     find: jest.fn().mockResolvedValue([]),
@@ -315,6 +319,18 @@ describe("TaskService (__tests__)", () => {
       // tests that need rollback semantics override transaction entirely.
       transaction: jest.fn(async (fn: any) =>
         fn({
+          // TASKCORE-TX-01：当前写路径统一从事务 manager 取仓储——
+          // runTaskCreateWrite 走 getRepository(Task/TaskVersion)，
+          // storeLogLines 走 delete/save/insert。假 manager 必须提供
+          // getRepository，且返回与本 spec 断言同一组仓储桩，否则 create
+          // 会在 `manager.getRepository is not a function` 处整体失败。
+          getRepository: jest.fn((target: unknown) => {
+            if (target === Task) return taskRepo;
+            if (target === TaskVersion) return versionRepo;
+            if (target === TaskExecution) return execRepo;
+            if (target === ExecutionLogLine) return logLineRepo;
+            return makeRepo();
+          }),
           delete: jest.fn(async (target: unknown, criteria: unknown) => {
             // ARTIFACTS-INDEX-47: 索引整替（ExecutionArtifactRow）同经事务
             // manager——委托到 artifactRepo 桩，legacy 断言口径不变。
@@ -534,10 +550,14 @@ describe("TaskService (__tests__)", () => {
       const dto = { name: "test-task" } as any;
       taskRepo.save.mockResolvedValue({ id: "1", ...dto });
       const result = await service.create(dto);
-      // NF-03: create 注入 ownerUserId（无 user 上下文 → null）
+      // NF-03: create 注入 ownerUserId（无 user 上下文 → null）；
+      // TASKCORE-STATUS-01: 服务层显式落 paused（不依赖 DB DEFAULT）；
+      // SEC-02: secrets 在持久化边界统一归一（未携带 → undefined 键）。
       expect(taskRepo.create).toHaveBeenCalledWith({
         ...dto,
         ownerUserId: null,
+        status: TaskStatus.PAUSED,
+        secrets: undefined,
       });
       expect(taskRepo.save).toHaveBeenCalled();
       expect(result).toHaveProperty("id", "1");
@@ -559,6 +579,8 @@ describe("TaskService (__tests__)", () => {
         timeout: 120,
         timezone: "Asia/Shanghai",
         ownerUserId: null,
+        status: TaskStatus.PAUSED,
+        secrets: undefined,
       });
     });
 
@@ -1057,13 +1079,18 @@ describe("TaskService (__tests__)", () => {
     });
 
     // P2-18 回归锚定：不带 lastStatus 的请求必须保持既有 findAndCount 路径
-    // （零 QueryBuilder），防止子查询分支意外接管默认路径。
-    it("P2-18 回归锚定：无 lastStatus 时仍走 findAndCount，不建任何 QB", async () => {
+    // （任务行不建 QB），防止 lastStatus 的 EXISTS 子查询分支意外接管默认路径。
+    // 注：PERF-LASTEXEC-01 新增的 lastExecution 摘要批量查询会建别名为 "e" 的
+    // execRepo QB——那是独立的列表派生投影，不是 lastStatus 的 "te"/"te2"
+    // 子查询；原断言「execRepo 零 QB」随该正式产品行为失效，改为按别名钉住
+    // 「无 lastStatus 子查询」这一原业务意图。
+    it("P2-18 回归锚定：无 lastStatus 时仍走 findAndCount，不建 lastStatus 子查询", async () => {
       taskRepo.findAndCount.mockResolvedValue([[{ id: "1" }], 1]);
       const result = await service.findAll({ page: 1, pageSize: 10 });
       expect(taskRepo.findAndCount).toHaveBeenCalledTimes(1);
       expect(taskRepo.createQueryBuilder).not.toHaveBeenCalled();
-      expect(execRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(execRepo.createQueryBuilder).not.toHaveBeenCalledWith("te");
+      expect(execRepo.createQueryBuilder).not.toHaveBeenCalledWith("te2");
       expect(result).toHaveProperty("total", 1);
     });
 
@@ -2972,7 +2999,11 @@ describe("TaskService (__tests__)", () => {
       const result = await service.getExecutionLogs("exec-1", 0);
       expect(result.lines).toEqual(["line0", "line1"]);
       expect(result.totalLines).toBe(5);
-      expect(result.hasMore).toBe(true);
+      // LOG-CURSOR-01：hasMore 由「多取 1 行是否命中」判定；本桩固定返回
+      // 2 行且默认 limit=500，故无后续行（不再用 totalLines 减游标推断）。
+      expect(result.hasMore).toBe(false);
+      expect(result.lineNumbers).toEqual([0, 1]);
+      expect(result.nextCursor).toBe(2);
     });
 
     it("hasMore is false when all lines are returned", async () => {
@@ -3171,6 +3202,9 @@ describe("TaskService (__tests__)", () => {
         executorAddress: null, // 广播执行：库中执行器地址恒为 null
         taskId: "task-b",
         logs: "",
+        // R-06 快照口径：广播判定取**执行行快照**（isBroadcast），
+        // 不再读 task.executeMode 当前值——任务执行途中改模式不致漏冲销。
+        isBroadcast: true,
       };
       execRepo.findOne.mockResolvedValue(exec);
       execRepo.save.mockImplementation((e: any) => Promise.resolve(e));
@@ -3225,6 +3259,8 @@ describe("TaskService (__tests__)", () => {
         executorAddress: null, // 广播执行：库中地址恒 null
         taskId: "task-b3",
         logs: "",
+        // R-06 快照口径：isBroadcast 落在执行行（防止任务后续改模式漏减坑）。
+        isBroadcast: true,
       };
       execRepo.findOne.mockResolvedValue(exec);
       execRepo.save.mockImplementation((e: any) => Promise.resolve(e));
@@ -3294,6 +3330,8 @@ describe("TaskService (__tests__)", () => {
         executorAddress: null,
         taskId: "task-b2",
         logs: "",
+        // R-06 快照口径：一次性闸同样按执行行 isBroadcast 判定。
+        isBroadcast: true,
       };
       execRepo.findOne.mockResolvedValue(exec);
       execRepo.save.mockImplementation((e: any) => Promise.resolve(e));
@@ -3412,7 +3450,12 @@ describe("TaskService (__tests__)", () => {
       expect((exec as any).failureReason).toBe(ExecutionFailureReason.TIMEOUT);
     });
 
-    it("infers package fetch failures from dependency logs", async () => {
+    // 失败归因已收敛到协议生成物（classifyFailure）：`npm install` /
+    // `pip install` 这类**依赖安装**失败现在有细粒度专属码
+    // DEPENDENCY_INSTALL_FAILED，不再落旧宽口径 PACKAGE_FETCH_FAILED
+    //（见 failure-patterns.spec.ts 的 dep-npm-install-failed 向量）。
+    // 保留「从日志文案推断出依赖/包类失败、不是 SCRIPT_ERROR」这一原意图。
+    it("infers dependency install failures from dependency logs", async () => {
       const exec = { id: "e1", status: ExecutionStatus.RUNNING, logs: "" };
       execRepo.findOne.mockResolvedValue(exec);
       execRepo.save.mockImplementation((e: any) => Promise.resolve(e));
@@ -3424,7 +3467,10 @@ describe("TaskService (__tests__)", () => {
         },
       ]);
       expect((exec as any).failureReason).toBe(
-        ExecutionFailureReason.PACKAGE_FETCH_FAILED,
+        ExecutionFailureReason.DEPENDENCY_INSTALL_FAILED,
+      );
+      expect((exec as any).failureReason).not.toBe(
+        ExecutionFailureReason.SCRIPT_ERROR,
       );
     });
 
@@ -3931,47 +3977,67 @@ describe("TaskService (__tests__)", () => {
     });
 
     describe("dependency fan-out (R4-P0: moved from TaskProcessor to handleCallback)", () => {
-      // makeRepo's QB mock: getMany defaults to []. taskRepo.dependencies QB
-      // drives triggerDependentTasks' scan AND claimDependencyTrigger's
-      // conditional UPDATE; execRepo.find drives checkDependencies;
-      // execRepo.createQueryBuilder drives handleCallback's own UPDATE.
-      // Also wires the manual-trigger path (this.trigger) used by fan-out.
+      // R7 task-31①: taskRepo QB 服务「依赖扫描 + 批量 claim」两处；
+      // execRepo.createQueryBuilder("dep") 服务批读依赖闸，其余别名回落默认 QB。
       const setupDownstream = (
-        downstreamTask: Record<string, unknown> | null,
+        downstream: Record<string, unknown> | Record<string, unknown>[] | null,
         depExecutions: Array<Record<string, unknown>>,
         claimAffected: number[] = [1],
       ) => {
-        // One QB mock serves both the dependencies scan (getMany) and the
-        // claim (update/set/where/execute). claimAffected is consumed in
-        // order: e.g. [1, 0] models "first concurrent fan-out wins, second
-        // loses the short-window DB claim".
+        const downstreamTasks = Array.isArray(downstream)
+          ? downstream
+          : downstream
+            ? [downstream]
+            : [];
+        const downstreamTask = downstreamTasks[0] ?? null;
+        // claimAffected 按序消费：[1, 0] = 先到的扇出赢、后到的输。
         let claimCalls = 0;
+        let claimIds: string[] = [];
         const depQb = {
-          // NETOPT-1③: 依赖扫描投影最小化（只取 id+dependencies，避免把
-          // glueSource/runbook/secrets 全实体物化进内存）
           select: jest.fn().mockReturnThis(),
-          where: jest.fn().mockReturnThis(),
-          // B-3: containment 下推——扫描谓词带 andWhere 链（jsonb_typeof
-          // 守卫 + 值投影数组包含）
+          where: jest.fn((_sql?: string, params?: Record<string, unknown>) => {
+            // 一条语句抢一批 id：从 where 参数取本批 ids，供 execute 模拟 RETURNING。
+            if (Array.isArray(params?.ids)) {
+              claimIds = [...(params.ids as string[])];
+            }
+            return depQb;
+          }),
           andWhere: jest.fn().mockReturnThis(),
-          getMany: jest
-            .fn()
-            .mockResolvedValue(downstreamTask ? [downstreamTask] : []),
+          getMany: jest.fn().mockResolvedValue(downstreamTasks),
           update: jest.fn().mockReturnThis(),
           set: jest.fn().mockReturnThis(),
+          returning: jest.fn().mockReturnThis(),
           execute: jest.fn().mockImplementation(async () => {
             const affected =
               claimCalls < claimAffected.length
                 ? claimAffected[claimCalls]
                 : (claimAffected[claimAffected.length - 1] ?? 0);
             claimCalls += 1;
-            return { affected };
+            const winners = claimIds.slice(0, affected);
+            claimIds = [];
+            return { affected, raw: winners.map((id) => ({ id })) };
           }),
         };
         taskRepo.createQueryBuilder.mockImplementation(() => depQb as any);
-        // F-11：find 同时服务 handleCallback（where.id 批量查，桥接 findOne 装配
-        // 的回调 execution）与 checkDependencies（where.taskId 历史扫描 →
-        // depExecutions）。按 where 形状分发，避免两条路径互相污染。
+        const defaultExecQbFactory =
+          execRepo.createQueryBuilder.getMockImplementation();
+        const gateQb = {
+          select: jest.fn().mockReturnThis(),
+          distinctOn: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          orderBy: jest.fn().mockReturnThis(),
+          addOrderBy: jest.fn().mockReturnThis(),
+          getMany: jest.fn(async () => depExecutions),
+        };
+        execRepo.createQueryBuilder.mockImplementation(((alias?: string) =>
+          alias === "dep"
+            ? (gateQb as any)
+            : defaultExecQbFactory
+              ? defaultExecQbFactory(alias)
+              : ({} as any)) as never);
+        // find：handleCallback 的 where.id 批量查（桥接 findOne 装配）走默认；
+        // where.taskId 的旧历史扫描仅剩批内兄弟依赖路径使用。
         execRepo.find.mockImplementation(async (opts?: any) => {
           if (opts?.where?.taskId) return depExecutions as any;
           const impl = (execRepo.findOne as jest.Mock).getMockImplementation();
@@ -4068,12 +4134,13 @@ describe("TaskService (__tests__)", () => {
       // 里查不到「它因为这个原因没跑」，运维只能靠推断。现在补一条**终态 cancelled**
       // 行：只落行、不触发，并把「哪个上游的什么失败」写进 errorMessage。
       describe("G2: 上游失败为未声明失败边的下游落 CANCELLED 行", () => {
+        // R4：取消下游的建行走**批量 insert**（不再逐行 save）。替身从 insert 的
+        // chunk 参数展开读行，且**只认 insert**——若哪天退回逐行 save，本组用例
+        // 立刻红（这正是 R4 的反证面：旧实现 W 次 save，现 ≤ceil(W/500) 次 insert）。
         const cancelledRows = () =>
-          execRepo.save.mock.calls
-            .map((call) => call[0])
-            .filter(
-              (row: any) => row && row.status === ExecutionStatus.CANCELLED,
-            );
+          execRepo.insert.mock.calls
+            .flatMap((call) => (call[0] as any[]) ?? [])
+            .filter((row: any) => row?.status === ExecutionStatus.CANCELLED);
 
         it("G2-①: 未声明失败边的下游在上游 FAILED 时建一条 cancelled 行（errorMessage 含上游 id 与原因）", async () => {
           const exec = {
@@ -4114,6 +4181,8 @@ describe("TaskService (__tests__)", () => {
 
           const rows = cancelledRows();
           expect(rows).toHaveLength(1);
+          // R4：单个下游 = 一次 insert、零次逐行 save（往返数 = 1，不是 W）。
+          expect(execRepo.insert).toHaveBeenCalledTimes(1);
           expect(rows[0]).toMatchObject({
             taskId: "t-plain",
             taskName: "report",
@@ -4308,14 +4377,24 @@ describe("TaskService (__tests__)", () => {
           { executionId: "e-g2-risk1", status: "success" },
         ]);
 
-        // 只挑「按依赖 id 集合取执行行」的查询（where.taskId）；handleCallback
-        // 自身按 where.id 取回调行，不在判据内。
-        const depQueries = execRepo.find.mock.calls
+        // R7 task-31①：闸门已从逐任务 execRepo.find 改为一条 DISTINCT ON 批读
+        // （execRepo.createQueryBuilder("dep")），synthetic 谓词落在 andWhere 上；
+        // 别名哨兵那条仍是 execRepo.find（按依赖 id 集合取行）。
+        const gateCall = execRepo.createQueryBuilder.mock.calls
+          .map((args, i) => ({
+            alias: args[0],
+            qb: execRepo.createQueryBuilder.mock.results[i]?.value,
+          }))
+          .find((entry) => entry.alias === "dep");
+        expect(gateCall).toBeTruthy();
+        expect(gateCall!.qb.andWhere).toHaveBeenCalledWith(
+          "dep.synthetic = false",
+        );
+        const aliasQueries = execRepo.find.mock.calls
           .map((call) => call[0] as any)
           .filter((opts) => opts?.where?.taskId !== undefined);
-        // 闸门 + 别名 = 至少两条（闸门本身不含别名声明时也发；这里两条都发）
-        expect(depQueries.length).toBeGreaterThanOrEqual(2);
-        for (const opts of depQueries) {
+        expect(aliasQueries.length).toBeGreaterThanOrEqual(1);
+        for (const opts of aliasQueries) {
           expect(opts.where.synthetic).toBe(false);
         }
         // 方向性：确实触发了下游（否则「查询发了」这件事本身没有意义）
@@ -4503,27 +4582,12 @@ describe("TaskService (__tests__)", () => {
           id: "t-down-b",
           dependencies: { up: "t-upstream" },
         };
-        const depQb = {
-          select: jest.fn().mockReturnThis(),
-          where: jest.fn().mockReturnThis(),
-          // B-3: containment 下推——扫描谓词带 andWhere 链
-          andWhere: jest.fn().mockReturnThis(),
-          getMany: jest.fn().mockResolvedValue([downstreamA, downstreamB]),
-          update: jest.fn().mockReturnThis(),
-          set: jest.fn().mockReturnThis(),
-          execute: jest.fn().mockResolvedValue({ affected: 1 }),
-        };
-        taskRepo.createQueryBuilder.mockImplementation(() => depQb as any);
-        // F-11 同款 find 分发：where.taskId → checkDependencies 历史扫描；
-        // 其余回落 findOne 装配（handleCallback 的 where.id 批量查）。
-        execRepo.find.mockImplementation(async (opts?: any) => {
-          if (opts?.where?.taskId) {
-            return [{ taskId: "t-upstream", status: ExecutionStatus.SUCCESS }];
-          }
-          const impl = (execRepo.findOne as jest.Mock).getMockImplementation();
-          const one = impl ? await impl(opts ?? {}) : null;
-          return one == null ? [] : [one];
-        });
+        // 两个下游都过闸、都赢得 claim（claimAffected=[2] ⇒ 整批 2 个赢家）。
+        setupDownstream(
+          [downstreamA, downstreamB],
+          [{ taskId: "t-upstream", status: ExecutionStatus.SUCCESS }],
+          [2],
+        );
         taskRepo.findOne.mockResolvedValue(downstreamA as any);
         // trigger() 经 dataSource.transaction 落 PENDING 行——默认事务 manager
         // 只服务 logLineRepo（无 create），需按 setupDownstream 同款覆盖。
@@ -4703,65 +4767,6 @@ describe("TaskService (__tests__)", () => {
         ]);
 
         expect(result[0].success).toBe(true);
-        expect(taskQueue.add).not.toHaveBeenCalled();
-      });
-
-      it("R4-P3: checkDependencies caps the history scan with take and falls back per-dependency when truncated", async () => {
-        const downstream = {
-          id: "t-downstream",
-          dependencies: { up: "t-upstream" },
-        };
-        // Main scan returns empty (simulating truncation pushing the latest
-        // execution out of the capped window); the per-dependency fallback
-        // findOne must rescue the SUCCESS row so the trigger still fires.
-        setupDownstream(downstream, []);
-        execRepo.findOne
-          .mockResolvedValueOnce({
-            id: "e-dep",
-            status: ExecutionStatus.RUNNING,
-            taskId: "t-upstream",
-            logs: "",
-          })
-          .mockResolvedValueOnce({
-            taskId: "t-upstream",
-            status: ExecutionStatus.SUCCESS,
-          });
-        taskQueue.add.mockResolvedValue({});
-
-        await service.handleCallback([
-          { executionId: "e-dep", status: "success" },
-        ]);
-
-        expect(execRepo.find).toHaveBeenCalledWith(
-          expect.objectContaining({
-            order: { createdAt: "DESC" },
-            take: MAX_DEPENDENCY_EXECUTION_SCAN,
-          }),
-        );
-        expect(taskQueue.add).toHaveBeenCalledTimes(1);
-      });
-
-      it("R4-P3: fallback keeps unmet-dep semantics when the truncated dependency is not satisfied", async () => {
-        setupDownstream(
-          { id: "t-downstream", dependencies: { up: "t-upstream" } },
-          [],
-        );
-        execRepo.findOne
-          .mockResolvedValueOnce({
-            id: "e-dep",
-            status: ExecutionStatus.RUNNING,
-            taskId: "t-upstream",
-            logs: "",
-          })
-          .mockResolvedValueOnce({
-            taskId: "t-upstream",
-            status: ExecutionStatus.FAILED,
-          });
-
-        await service.handleCallback([
-          { executionId: "e-dep", status: "success" },
-        ]);
-
         expect(taskQueue.add).not.toHaveBeenCalled();
       });
 
@@ -6844,6 +6849,80 @@ describe("TaskService (__tests__)", () => {
       );
     });
 
+    it("P2-3: kill notification prefers RETURNING executorId over findOne snapshot", async () => {
+      const exec = {
+        id: "e1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        // 快照尚未落库（dispatch 窗口）：旧实现会把 null 传给执行器服务。
+        executorId: null,
+        startTime: new Date(Date.now() - 1000),
+      };
+      givenOwnedExecution(exec);
+
+      // 模拟 transitionToTerminal 的 RETURNING 命中行（库中实际行身份）。
+      const qb: Record<string, jest.Mock> = {};
+      qb.update = jest.fn(() => qb);
+      qb.set = jest.fn(() => qb);
+      qb.where = jest.fn(() => qb);
+      qb.returning = jest.fn(() => qb);
+      qb.execute = jest.fn().mockResolvedValue({
+        affected: 1,
+        raw: [
+          {
+            id: "e1",
+            executorAddress: "10.0.0.9:8002",
+            executorId: "row-b",
+          },
+        ],
+      });
+      execRepo.createQueryBuilder.mockReturnValueOnce(qb as never);
+
+      await service.killExecution("e1", ADMIN_USER);
+
+      expect(executorServiceMock.notifyExecutorKill).toHaveBeenCalledWith(
+        "e1",
+        "10.0.0.9:8002",
+        "row-b",
+      );
+    });
+
+    it("P2-3: kill notification falls back to snapshot executorId when RETURNING row has none", async () => {
+      const exec = {
+        id: "e1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        executorId: "snapshot-row",
+        startTime: new Date(Date.now() - 1000),
+      };
+      givenOwnedExecution(exec);
+
+      const qb: Record<string, jest.Mock> = {};
+      qb.update = jest.fn(() => qb);
+      qb.set = jest.fn(() => qb);
+      qb.where = jest.fn(() => qb);
+      qb.returning = jest.fn(() => qb);
+      qb.execute = jest.fn().mockResolvedValue({
+        affected: 1,
+        raw: [
+          {
+            id: "e1",
+            executorAddress: "10.0.0.9:8002",
+            executorId: null,
+          },
+        ],
+      });
+      execRepo.createQueryBuilder.mockReturnValueOnce(qb as never);
+
+      await service.killExecution("e1", ADMIN_USER);
+
+      expect(executorServiceMock.notifyExecutorKill).toHaveBeenCalledWith(
+        "e1",
+        "10.0.0.9:8002",
+        "snapshot-row",
+      );
+    });
+
     it("still returns success and releases the slot when the kill notification fails (改动5 fail-safe)", async () => {
       jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
       executorServiceMock.notifyExecutorKill.mockRejectedValue(
@@ -7985,17 +8064,22 @@ describe("OBS-03: getExecutionLogs level 过滤与分页协调", () => {
     expect(logLineRepo.count).toHaveBeenCalledWith({
       where: expect.objectContaining({ executionId: "exec-1" }),
     });
-    // R284-LOGPURGE-01：响应多带 logsPurged/logsPurgedAt（有行 ⇒ false/null）。
+    // R284-LOGPURGE-01 / LOG-CURSOR-01：响应带 logsPurged/logsPurgedAt，
+    // 分页元数据改为统一 ExecutionLogPage 形状（lineNumbers + nextCursor）；
+    // hasMore 由「多取 1 行」判定（本桩只返回 1 行且 limit=100 ⇒ false），
+    // 不再由 totalLines 减法推断——这是正式 product 行为变化。
     expect(result).toEqual({
       lines: ["line0"],
+      lineNumbers: [0],
       totalLines: 5,
-      hasMore: true,
+      hasMore: false,
+      nextCursor: 1,
       logsPurged: false,
       logsPurgedAt: null,
     });
   });
 
-  it("level 参数：SQL 层下推等值过滤 + 过滤后偏移量翻页", async () => {
+  it("level 参数：SQL 层下推等值过滤 + 行号游标续页（不再用 OFFSET）", async () => {
     execRepo.findOne.mockResolvedValue({ id: "exec-1" });
     const qb = makeLogQb([{ lineNumber: 7, content: "[ERROR] boom" }]);
     logLineRepo.createQueryBuilder.mockReturnValue(qb);
@@ -8006,21 +8090,24 @@ describe("OBS-03: getExecutionLogs level 过滤与分页协调", () => {
     expect(qb.andWhere).toHaveBeenCalledWith("l.level = :level", {
       level: "ERROR",
     });
-    expect(qb.andWhere).not.toHaveBeenCalledWith("l.lineNumber >= :from", {
-      from: expect.anything(),
+    // LOG-CURSOR-01：level 模式下 fromLine 仍是**行号游标**，与无过滤路径
+    // 及 S3 路径同口径；原断言要求走 skip/OFFSET 已随正式契约失效。
+    expect(qb.andWhere).toHaveBeenCalledWith("l.lineNumber >= :from", {
+      from: 2,
     });
-    // 过滤模式下 fromLine = 过滤后序列的偏移量（skip/OFFSET）
-    expect(qb.skip).toHaveBeenCalledWith(2);
+    expect(qb.skip).not.toHaveBeenCalled();
     // totalLines 按 level 过滤后计数（分页元数据描述过滤行集）
     expect(logLineRepo.count).toHaveBeenCalledWith({
       where: expect.objectContaining({ executionId: "exec-1", level: "ERROR" }),
     });
     // R284-LOGPURGE-01：响应多带 logsPurged/logsPurgedAt（有行 ⇒ false/null），
-    // 分页三字段语义不变。
+    // hasMore 由「多取 1 行」判定；nextCursor = 最后真实行号 + 1。
     expect(result).toEqual({
       lines: ["[ERROR] boom"],
+      lineNumbers: [7],
       totalLines: 9,
-      hasMore: true, // fromLine(2) + 1 < 9
+      hasMore: false,
+      nextCursor: 8,
       logsPurged: false,
       logsPurgedAt: null,
     });
@@ -8095,6 +8182,14 @@ describe("TaskService — QA-02 phase 2 branch gaps", () => {
     dataSource = {
       transaction: jest.fn(async (fn: any) =>
         fn({
+          // TASKCORE-TX-01：runTaskCreateWrite 从事务 manager 取仓储。
+          getRepository: jest.fn((target: unknown) => {
+            if (target === Task) return taskRepo;
+            if (target === TaskVersion) return versionRepo;
+            if (target === TaskExecution) return execRepo;
+            if (target === ExecutionLogLine) return logLineRepo;
+            return makeRepo();
+          }),
           delete: jest.fn(async (_t: unknown, c: unknown) =>
             logLineRepo.delete(c as any),
           ),

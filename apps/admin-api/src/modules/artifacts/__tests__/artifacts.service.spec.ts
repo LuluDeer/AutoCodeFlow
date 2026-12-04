@@ -48,6 +48,12 @@ describe("ArtifactsService（FEAT-05）", () => {
    * 既有打桩与断言语义逐字节保留（改的是走哪个方法，不是判定强度）。
    */
   let validateTokenByAddressAnyRow: jest.Mock;
+  /**
+   * correctness #3 根治（阶段 ⑤）：**广播行**的上传鉴权按目标集合逐个比对
+   * per-executor 令牌（`validateExecutorToken(executorId, token)`）。
+   * 单播行永远不走这条路（它有 executorAddress）。
+   */
+  let validateExecutorToken: jest.Mock;
   const originalLogArtifactDir = process.env.LOG_ARTIFACT_DIR;
 
   beforeAll(async () => {
@@ -59,6 +65,7 @@ describe("ArtifactsService（FEAT-05）", () => {
     validateTokenByAddressAnyRow = jest.fn((addr: string, token: string) =>
       validateTokenByAddress(addr, token),
     );
+    validateExecutorToken = jest.fn();
     configGet = jest.fn();
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -68,7 +75,11 @@ describe("ArtifactsService（FEAT-05）", () => {
         { provide: SystemConfigService, useValue: { findOne: jest.fn() } },
         {
           provide: ExecutorService,
-          useValue: { validateTokenByAddress, validateTokenByAddressAnyRow },
+          useValue: {
+            validateTokenByAddress,
+            validateTokenByAddressAnyRow,
+            validateExecutorToken,
+          },
         },
       ],
     }).compile();
@@ -86,6 +97,8 @@ describe("ArtifactsService（FEAT-05）", () => {
     (verifyExecutorToken as jest.Mock).mockReset();
     findOne.mockReset();
     validateTokenByAddress.mockReset();
+    validateExecutorToken.mockReset();
+    validateExecutorToken.mockResolvedValue(false);
     // 默认：开关未设 = false（SEC-1 的默认姿态）。任何用到它的用例显式覆盖。
     configGet.mockReset();
     configGet.mockReturnValue(undefined);
@@ -327,7 +340,103 @@ describe("ArtifactsService（FEAT-05）", () => {
         }),
       );
       expect(validateTokenByAddress).not.toHaveBeenCalled();
+      // correctness #3 阶段 ⑤ 的反向钉子：**没有目标集合**的行（单播未回填
+      // 地址 / 存量广播行）不得走到广播目标鉴权——那条路只认广播行落库的
+      // `broadcastTargetIds`，拿不到集合就必须维持 SEC-1 的 fail-closed。
+      expect(validateExecutorToken).not.toHaveBeenCalled();
     });
+
+    /**
+     * correctness #3 根治（阶段 ⑤）：**广播执行行**的产物上传鉴权。
+     *
+     * 缺陷（旧实现必红）：`dispatchBroadcast` 不写 `executorAddress` ⇒ 广播行
+     * 恒落到上面那条 `executor_address_unbound` 分支 ⇒ **恒 403**：广播任务
+     * 永远无法上传产物（执行器侧静默失败，产物丢失）。
+     *
+     * 修法：扇出目标落在 `broadcastTargetIds`，逐个目标比对 per-executor 令牌，
+     * 命中即「这台执行器就是本次广播的目标」⇒ 放行。
+     */
+    it("广播行（无 executorAddress）+ 令牌命中目标集合 → 放行", async () => {
+      findOne.mockResolvedValue({
+        id: EXEC_ID,
+        executorAddress: null,
+        isBroadcast: true,
+        broadcastTargetIds: ["row-a", "row-b"],
+      });
+      (verifyExecutorToken as jest.Mock).mockRejectedValue(new Error("nope"));
+      validateExecutorToken.mockImplementation(
+        async (id: string, token: string) => id === "row-b" && token === "dyn",
+      );
+
+      const exec = await svc.verifyUploadAuth(EXEC_ID, "Bearer dyn");
+
+      expect(exec.id).toBe(EXEC_ID);
+      // 按 id 逐个比对（不是按地址——广播行没有地址可给）。
+      expect(validateExecutorToken.mock.calls).toEqual([
+        ["row-a", "dyn"],
+        ["row-b", "dyn"],
+      ]);
+      // 单播/地址链路不得被借用（地址为 null 时它也不可能生效）。
+      // 断言打在 `validateTokenByAddress` 上而不是 `...AnyRow`：后者是**委派**
+      // 包装（同址任一行 → 同一份打桩），自身调用次数会跨用例累积（不 reset）。
+      expect(validateTokenByAddress).not.toHaveBeenCalled();
+    });
+
+    it("广播行 + 令牌不属任何目标 → 403 broadcast_target_mismatch（不是 unbound 文案）", async () => {
+      findOne.mockResolvedValue({
+        id: EXEC_ID,
+        executorAddress: null,
+        isBroadcast: true,
+        broadcastTargetIds: ["row-a", "row-b"],
+      });
+      (verifyExecutorToken as jest.Mock).mockRejectedValue(new Error("nope"));
+      validateExecutorToken.mockResolvedValue(false);
+
+      const err = await svc
+        .verifyUploadAuth(EXEC_ID, "Bearer someone-elses")
+        .catch((e: unknown) => e);
+
+      expect((err as { getStatus(): number }).getStatus()).toBe(403);
+      expect((err as { errorCode: string }).errorCode).toBe(
+        "ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN",
+      );
+      expect((err as { params: Record<string, unknown> }).params.reason).toBe(
+        "broadcast_target_mismatch",
+      );
+      // 文案必须与 unbound 区分：广播行**永远**不会有地址，让执行器去"重新注册
+      // 回填地址"是死路（会让运维照着一个不可能发生的动作排查）。
+      const nextStep = String(
+        (err as { params: Record<string, unknown> }).params.nextStep,
+      );
+      expect(nextStep).not.toContain("重新注册");
+      expect(validateExecutorToken).toHaveBeenCalledTimes(2);
+    });
+
+    it("广播行目标数超上限 → 403 broadcast_target_scan_exceeded（不做 N 次 bcrypt）", async () => {
+      findOne.mockResolvedValue({
+        id: EXEC_ID,
+        executorAddress: null,
+        isBroadcast: true,
+        // 上限 16（bcrypt 成本闸，见常量头注）。
+        broadcastTargetIds: Array.from({ length: 17 }, (_, i) => `row-${i}`),
+      });
+      (verifyExecutorToken as jest.Mock).mockRejectedValue(new Error("nope"));
+
+      const err = await svc
+        .verifyUploadAuth(EXEC_ID, "Bearer dyn")
+        .catch((e: unknown) => e);
+      if (err) {
+        expect((err as { getStatus(): number }).getStatus()).toBe(403);
+        expect((err as { params: Record<string, unknown> }).params.reason).toBe(
+          "broadcast_target_scan_exceeded",
+        );
+      }
+
+      // 超限时**一个目标都不试**（否则上限毫无意义）。
+      expect(validateExecutorToken).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalled();
+    });
+
     it("完全没带凭据 → 仍是 401（与「带了但无效」同档，不泄漏执行行状态）", async () => {
       findOne.mockResolvedValue({
         id: EXEC_ID,

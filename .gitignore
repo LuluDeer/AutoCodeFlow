@@ -104,6 +104,10 @@ e2e/.screenshots/
 # README / 文档展示图必须入库：架构图与中台、执行器截图画廊（docs/assets/）
 # 无这些反白规则，GitHub 上的 README 图片会全部 404。
 !docs/assets/**/*.png
+# 审计报告里的取证截图同样必须入库：docs/audit/*.md 以 doc 相对路径
+# (assets/xxx.png) 引用它们，docs governance guard 在 CI 干净克隆里解析链接；
+# 漏掉这条反白会让四张 Mac 全栈走查截图变成死链（本地有文件、CI 必红）。
+!docs/audit/assets/*.png
 # 品牌位图必须入库：狐狸形象的源图与生成物（2026-11-02）。
 #   源图（source/）是**唯一事实源**——狐狸是 AI 出的图，没有矢量稿，
 #   源不进库 = 这个形象不可复现，下次改图只能重出一张全新的；
@@ -219,6 +223,10 @@ apps/executor-desktop/e2e/.metrics/
 # e2e 深度布局扫描产物（ui-deep-scan.cjs 的 deep.json/report + 问题框截图，不入库）
 apps/executor-desktop/e2e/.deep-scan/
 
+# 真机验收 harness 与产物（.real-verify/：本机 Xwayland 路径/端口/截图，本地复跑用，不入库）
+apps/executor-desktop/e2e/.real-verify/
+apps/admin-web/e2e/.real-verify/
+
 # Windows 环境变量展开残留：某次测试把未展开的 `%SystemDrive%` 当路径用，
 # 于是在 apps/executor-python/ 下生成了一个名为 `%SystemDrive%` 的目录，
 # 里面是 Windows 缓存 .db（3 个文件约 0.9MB）。**不是源码**，不入库。
@@ -233,7 +241,10 @@ apps/executor-desktop/resources/playwright/
 
 # 本机部署产物/备份（不进仓库；.env 本身已在第 2 行忽略）
 .env.bak*
-artifacts/
+# Electron harness 在仓库根跑出的窗口边界快照，不是源码
+/workbench-window.json
+# 只忽略仓库根的部署产物目录；不要误伤 apps/admin-api/src/modules/artifacts/ 等源码目录
+/artifacts/
 
 # 具体部署的真实值（域名/IP/端口规划），模板在 deploy/ 下
 # 只忽略目录内容、保留 README 说明

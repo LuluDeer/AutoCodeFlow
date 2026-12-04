@@ -62,11 +62,17 @@ export interface TrayTexts {
   agentLine: (activity: string) => string;
   /** tooltip 的 Agent 尾段（zh：`；Agent：…`，en：`; Agent: …`）。 */
   agentSuffix: (activity: string) => string;
+  /** 托盘菜单「运行中任务数」行（n > 0 时才出现）。 */
+  activityLine: (running: number) => string;
+  /** tooltip 的运行中任务尾段（接在执行器状态之后、Agent 段之前）。 */
+  activitySuffix: (running: number) => string;
   /** Agent 处理统计行。 */
   agentProcessedLine: (processed: number, lastOutcome: string) => string;
   startExecutor: string;
   stopExecutor: string;
   viewStatus: string;
+  /** 阶段 A（ADR-044）：打开业务工作台窗口。 */
+  openWorkbench: string;
   openConfig: string;
   openHistory: string;
   /** V4-4：托盘菜单补齐第四 Tab（X-04 顺带项：菜单原只覆盖 3/4） */
@@ -114,11 +120,14 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     },
     agentLine: (activity) => `Agent：${activity}`,
     agentSuffix: (activity) => `；Agent：${activity}`,
+    activityLine: (running) => `运行中 ${running} 个任务`,
+    activitySuffix: (running) => `；运行中 ${running} 个任务`,
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent 已处理 ${processed} 个指派；最近结果：${lastOutcome}`,
     startExecutor: '启动执行器',
     stopExecutor: '停止执行器',
     viewStatus: '查看状态...',
+    openWorkbench: '打开工作台...',
     openConfig: '打开配置...',
     openHistory: '历史日志...',
     openApps: '打开应用...',
@@ -161,11 +170,14 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     },
     agentLine: (activity) => `Agent: ${activity}`,
     agentSuffix: (activity) => `; Agent: ${activity}`,
+    activityLine: (running) => `Running: ${running} task(s)`,
+    activitySuffix: (running) => `; Running: ${running} task(s)`,
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent processed ${processed} assignments; last outcome: ${lastOutcome}`,
     startExecutor: 'Start Executor',
     stopExecutor: 'Stop Executor',
     viewStatus: 'View Status...',
+    openWorkbench: 'Open Workbench...',
     openConfig: 'Open Settings...',
     openHistory: 'History Logs...',
     openApps: 'Open Apps...',

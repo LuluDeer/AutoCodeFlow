@@ -1,0 +1,19 @@
+{
+  "name": "桌面自动化 · 浏览器搜索截图（Node）",
+  "description": "Puppeteer 版本的浏览器自动化，参数与 Python 版一致；对应 examples/desktop-automation/browser_automation.js",
+  "triggerType": "manual",
+  "runtime": "node",
+  "entrypoint": "examples/desktop-automation/browser_automation.js",
+  "executorTags": ["desktop"],
+  "timeoutSeconds": 600,
+  "maxRetry": 1,
+  "retryDelay": 30,
+  "params": {
+    "url": "https://www.baidu.com",
+    "keyword": "AutoCodeFlow",
+    "headless": true
+  },
+  "requirements": ["puppeteer"],
+  "alarmEmail": "ops@example.com",
+  "alarmChannels": ["email"]
+}

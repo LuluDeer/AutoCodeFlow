@@ -18,8 +18,9 @@
  */
 import { describe, it, expect } from "vitest";
 import { render, cleanup, waitFor } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+
+// 词条已搬进 locales/groups/** ⇒ 断言合并后的真实字典对象，不读源码文本
+import { zh as zhDict, en as enDict } from "../locales/merged";
 
 import PaletteGroupTruncationHint from "../components/PaletteGroupTruncationHint";
 
@@ -39,16 +40,9 @@ describe("R195（P3-2）· 命令面板组内截断提示", () => {
       expect((container.textContent ?? "").length).toBeGreaterThan(0);
     });
     // 词条存在（zh + en 成对，且带 shown / total 两个插值参数）
-    const zh = readFileSync(
-      join(__dirname, "..", "locales", "zh.ts"),
-      "utf8",
-    );
-    const en = readFileSync(
-      join(__dirname, "..", "locales", "en.ts"),
-      "utf8",
-    );
-    const zhLine = /'palette\.groupTruncated':\s*'([^']*)'/.exec(zh)?.[1] ?? "";
-    const enLine = /'palette\.groupTruncated':\s*'([^']*)'/.exec(en)?.[1] ?? "";
+    // —— 词条已搬进 locales/groups/**，取合并后的真实字典对象而非源码文本。
+    const zhLine = zhDict['palette.groupTruncated'] ?? "";
+    const enLine = enDict['palette.groupTruncated'] ?? "";
     expect(zhLine.length).toBeGreaterThan(0);
     expect(enLine.length).toBeGreaterThan(0);
     // 两个插值参数都要在（少了任一个，用户就不知道「共多少」/「已显示多少」）

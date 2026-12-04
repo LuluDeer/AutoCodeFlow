@@ -425,11 +425,13 @@ describe("AppDeploymentService — DEP-04 审批流", () => {
       expect(result.approvalStatus).toBe(DeploymentApprovalStatus.APPROVED);
     });
 
-    it("requestedBy 缺失（脏数据）：第二人检查放行 + 审批链可用", async () => {
+    it("requestedBy 缺失（脏数据）：R16 起 fail-closed 拒绝（不再放行自批自）", async () => {
       repo.findOne.mockResolvedValue(makePendingRow({ approvalMeta: {} }));
 
-      const result = await service.approveDeployment("deploy-1", approver);
-      expect(result.approvalStatus).toBe(DeploymentApprovalStatus.APPROVED);
+      await expect(
+        service.approveDeployment("deploy-1", approver),
+      ).rejects.toThrow(ForbiddenException);
+      expect(repo.update).not.toHaveBeenCalled();
     });
   });
 });

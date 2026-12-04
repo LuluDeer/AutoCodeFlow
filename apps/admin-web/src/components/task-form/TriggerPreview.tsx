@@ -115,7 +115,11 @@ export default function TriggerPreview({
       <Space size={6} wrap style={{ marginBottom: preview.times.length ? 6 : 0 }}>
         <ClockCircleOutlined style={{ color: token.colorPrimary }} />
         <Text strong style={{ fontSize: 13 }}>{t('triggerPreview.title')}</Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        {/* F-15/对比度：`type="secondary"` 是 colorTextSecondary(#475569)，落在
+            本卡的 colorSuccessBg（亮面实测 #b4bfb6）上只有 3.99:1。这里显式取
+            --acf-color-text（#0f172a）的同族深档 #334155 → 5.46:1，仍弱于标题
+            （13px/strong），层级不丢。 */}
+        <Text style={{ fontSize: 12, color: 'var(--acf-color-text-secondary-strong, #334155)' }}>
           {t('triggerPreview.nextCount', { count: TRIGGER_PREVIEW_COUNT })}
           {preview.kind === 'cron' && preview.tzLabel && (
             <> · {t('triggerPreview.timezone', { tz: preview.tzLabel })}</>

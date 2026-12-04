@@ -47,6 +47,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // R22：链定义搬进内部键 `test:guards:chain`（`test:guards:repo` 现在指向本脚本，不能再当链读）。
 // 兼容：若 `test:guards:chain` 不存在（旧提交/分支），回落到 `test:guards:repo` 且**要求它含 `&&`**，
@@ -60,6 +62,22 @@ export function parseChain(root = ROOT) {
   const scripts = pkg.scripts ?? {};
   let raw = scripts[CHAIN_SCRIPT];
   let source = CHAIN_SCRIPT;
+  // W2（2026-11-28）：链**再**指针化 —— `test:guards:chain` 的值只剩 `node scripts/run-guards-chain.mjs`，
+  // 链段本体外置到 `scripts/guards-chain-steps.json`（134 段逐字保留；与本 runner 共用同一事实源）。
+  // 指针形态下绝不能把单段 node 命令当链执行（fail-closed）⇒ 这里直接读 steps 当段序列；
+  // JSON 读不到/缺 steps ⇒ throw（main 的 catch 会 exit 1，绝不静默少跑）。
+  if (typeof raw === "string" && raw.includes("run-guards-chain.mjs")) {
+    const stepsPath = path.join(root, "scripts", "guards-chain-steps.json");
+    const steps = JSON.parse(readFileSync(stepsPath, "utf8"))?.steps;
+    if (!Array.isArray(steps) || steps.length === 0) {
+      throw new Error(
+        `${CHAIN_SCRIPT} 已指针化，但 ${stepsPath} 缺 steps 或不可读 —— 链事实源损坏（fail-closed）`,
+      );
+    }
+    const segments = steps.map((s) => String(s).trim()).filter((s) => s !== "");
+    if (segments.length === 0) throw new Error("解析出 0 段 —— 解析器失效（不是链为空）");
+    return { segments, fallback: null };
+  }
   if (typeof raw !== "string" || raw.trim() === "") {
     raw = scripts[LEGACY_SCRIPT];
     source = LEGACY_SCRIPT;
@@ -256,7 +274,8 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 矩阵静默空转）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (err) {

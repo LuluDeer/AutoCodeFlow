@@ -166,7 +166,7 @@ export default function TaskImportModal({
       type="warning"
       showIcon
       style={{ marginBottom: 12 }}
-      message={t('taskImport.conflict.title', { count: conflicts.length })}
+      title={t('taskImport.conflict.title', { count: conflicts.length })}
       description={
         <Space orientation="vertical" size={4}>
           {conflicts.map((c, i) => (
@@ -211,7 +211,7 @@ export default function TaskImportModal({
         type="success"
         showIcon
         style={{ marginBottom: 12 }}
-        message={t('taskImport.result.created', { count: 1, name: result.name })}
+        title={t('taskImport.result.created', { count: 1, name: result.name })}
       />
       {result.warnings.length > 0 && (
         <Paragraph type="secondary" style={{ marginBottom: 8 }}>
@@ -270,7 +270,7 @@ export default function TaskImportModal({
           type="error"
           showIcon
           style={{ marginTop: 12 }}
-          message={t('taskImport.error.title')}
+          title={t('taskImport.error.title')}
           description={
             <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
               {issues.map((issue, i) => (

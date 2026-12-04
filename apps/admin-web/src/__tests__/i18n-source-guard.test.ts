@@ -22,8 +22,14 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import zh from '../locales/zh';
-import en from '../locales/en';
+// 字典来源：合并后的**真实字典对象**（键已搬到 locales/groups/**，源码文本
+// 不再是"字典里有什么"的依据）。扫描源码 `t('字面量')` 的那部分保持不变。
+import { zh, en } from '../locales/merged';
+// R14：抽 key 前先剥注释。守卫此前把**注释里**的示例 `t('字面量')` 当成真引用，
+// 于是「文档里写个反例」就会被判成漏定义（R14 的 utils/failure-action.ts 头注
+// 正是这样撞红的）。这与 R6 修的「把数据当代码」是同一族：文本扫描必须区分
+// 代码与注释/字符串。剥注释用仓库共用件（等长替换，行号不漂移）。
+import { stripComments } from '../../../../scripts/lib/strip-comments.mjs';
 
 const SRC_ROOT = resolve(__dirname, '..');
 
@@ -59,7 +65,7 @@ describe('i18n 源码守卫：t() 用到的字面量 key 必须已在字典中�
   it('所有字面量 key 都存在于 zh 字典（否则界面渲染裸 key）', () => {
     const missing = new Map<string, string>();
     for (const file of files) {
-      const src = readFileSync(file, 'utf-8');
+      const src = stripComments(readFileSync(file, 'utf-8'));
       for (const key of extractLiteralKeys(src)) {
         if (!(key in zh) && !missing.has(key)) {
           missing.set(key, file.replace(SRC_ROOT, '').replace(/\\/g, '/'));
@@ -73,7 +79,7 @@ describe('i18n 源码守卫：t() 用到的字面量 key 必须已在字典中�
   it('en 字典同样覆盖（en 缺失会回退中文，属静默非预期）', () => {
     const missing: string[] = [];
     for (const file of files) {
-      const src = readFileSync(file, 'utf-8');
+      const src = stripComments(readFileSync(file, 'utf-8'));
       for (const key of extractLiteralKeys(src)) {
         if (!(key in en) && !missing.includes(key)) missing.push(key);
       }

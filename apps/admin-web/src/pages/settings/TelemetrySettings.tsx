@@ -25,6 +25,7 @@ import { agentApi } from '../../api/agent';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { Modal as confirmModal } from '../../utils/modal';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import '../../i18n';
@@ -115,7 +116,19 @@ export default function TelemetrySettings() {
   const knownExecutorCount = status?.knownExecutorCount ?? status?.installs.length ?? 0;
   const coverage = resolveCoverage(status, knownExecutorCount);
 
-  // R329：显式重授权入口——不经 Popconfirm，由告警文案说明后果后才由用户主动点击。
+  // R329：显式重授权入口。无 installIds 的请求会由后端覆盖**全部** executor，
+  // 与同页 Switch 的不可逆写入同级，必须过同一道二次确认；取消不发 consent。
+  const confirmReauthorize = () => {
+    confirmModal.confirm({
+      title: t('sysSettings.telemetry.reauthorizeConfirm.title'),
+      content: t('sysSettings.telemetry.reauthorizeConfirm.description', { count: knownExecutorCount }),
+      okText: t('sysSettings.telemetry.reauthorizeConfirm.ok'),
+      cancelText: t('sysSettings.telemetry.reauthorizeConfirm.cancel'),
+      onOk: () => { submitConsent(true); },
+    });
+  };
+
+  // R329：显式重授权入口——用命令式确认框说明覆盖全部执行器的后果。
   // submitConsent(true) 的请求体不带 installIds ⇒ 后端对全部 executor 重新授权。
   const reauthorizeButton = (
     <Button
@@ -123,7 +136,7 @@ export default function TelemetrySettings() {
       type="primary"
       data-testid="telemetry-reauthorize-btn"
       loading={submitting}
-      onClick={() => { submitConsent(true); }}
+      onClick={confirmReauthorize}
     >
       {t('sysSettings.telemetry.coverage.reauthorize')}
     </Button>
@@ -247,9 +260,14 @@ export default function TelemetrySettings() {
             >
               <Switch
                 checked={enabled}
-                disabled={isLoading}
+                // UX-J1：Popconfirm 待确认期间禁用，避免二次点击翻转待确认方向
+                // （确认载荷与首次点击意图相反）。
+                disabled={isLoading || pendingOptIn !== null}
                 loading={submitting}
-                onChange={(next) => { setPendingOptIn(next); }}
+                onChange={(next) => {
+                  if (pendingOptIn !== null) return;
+                  setPendingOptIn(next);
+                }}
                 aria-label={t('sysSettings.telemetry.switch')}
               />
             </Popconfirm>

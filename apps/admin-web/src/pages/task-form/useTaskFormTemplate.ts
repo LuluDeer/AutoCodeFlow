@@ -45,6 +45,7 @@ import { taskTemplatesApi } from '../../api/task-templates';
 import { queryKeys } from '../../api/queries';
 import { buildTemplateConfigPayload } from '../task-form-template-payload';
 import type { CodeSource, ExecutorMode } from '../executor-mode';
+import type { PreSubmitGateResult } from './useTaskFormValidation';
 import type { TaskFormTemplateMeta } from '../../components/task-form/TaskFormTemplateModal';
 import '../../i18n';
 
@@ -62,6 +63,10 @@ export interface UseTaskFormTemplateOptions {
   executorMode: ExecutorMode;
   /** NF-02：上游依赖名称快照（重建 dependencies 映射的显示名） */
   depNameSnapshotRef: RefObject<Record<string, string>>;
+  /** P2-F7：存模板入口复用提交前四道闸门（失败要浮层/播报/滚动，不能静默 return） */
+  runPreSubmitGates?: () => Promise<PreSubmitGateResult>;
+  /** 把闸门结果交回页面驱动 role="status" 播报与分区滚动 */
+  onGateResult?: (result: PreSubmitGateResult) => void;
 }
 
 /** 返回值：弹窗态 + 两个事件处理器（页面接到按钮与弹窗上）。 */
@@ -85,6 +90,8 @@ export function useTaskFormTemplate({
   previousCodeSourceRef,
   executorMode,
   depNameSnapshotRef,
+  runPreSubmitGates,
+  onGateResult,
 }: UseTaskFormTemplateOptions): TaskFormTemplateController {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -97,16 +104,22 @@ export function useTaskFormTemplate({
   // 映射为 CreateTaskDto 子集 config（POST /task-templates 后端再以
   // whitelist + forbidNonWhitelisted 复验），弹小 Modal 收模板元信息。
   const openSaveAsTemplate = async () => {
-    try {
-      await form.validateFields();
-    } catch (err: unknown) {
-      if (isFormValidationError(err)) return;
-      // UX-11（与上方 handleSubmit 的 catch 同一审查结论）：不手写
-      // `err instanceof Error` 判定——client.ts 的拦截器 reject 的是普通对象，
-      // instanceof 对其恒 false，可操作的文案会被泛化错误串吞掉。showApiError
-      // 内部经 getErrMsg 归一「普通对象 / Error 实例」两种形态后再呈现。
-      showApiError(err, t('taskForm.validate.fail'));
-      return;
+    // P2-F7：与提交入口共用四道闸门，校验失败有浮层/播报/滚动，不再静默 return。
+    if (runPreSubmitGates) {
+      const gate = await runPreSubmitGates();
+      onGateResult?.(gate);
+      if (gate.blocked) return;
+    } else {
+      try {
+        await form.validateFields();
+      } catch (err: unknown) {
+        if (isFormValidationError(err)) {
+          showApiError(err, t('taskForm.validate.fail'));
+          return;
+        }
+        showApiError(err, t('taskForm.validate.fail'));
+        return;
+      }
     }
     // F-28（DEEP_REVIEW 0ef3bbe）：原为 `name: cond ? undefined : undefined` 死三元
     // （两分支同值），整段删除——模板名一律留给用户填写（表单 name 是任务标识，

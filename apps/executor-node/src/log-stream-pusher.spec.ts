@@ -18,16 +18,22 @@
  *    修复：pusher 自持半行缓冲（addOutput），只在遇到 `\n` 时成行。
  */
 import {
+  ADMIN_LOG_LINE_MAX_CHARS,
   LogStreamPusher,
   MAX_BYTES_PER_CHUNK,
   MAX_BUFFERED_BYTES,
   MAX_PUSH_ATTEMPTS,
-  BACKPRESSURE_MARKER, PUSH_TIMEOUT_MS } from './log-stream-pusher';
+  BACKPRESSURE_MARKER, NO_TOKEN_MARKER, PUSH_TIMEOUT_MS } from './log-stream-pusher';
 import { post } from './admin-client';
+import { getCurrentToken } from './middleware/auth';
 import { logger } from './logger';
 
 jest.mock('./admin-client', () => ({
   post: jest.fn(),
+}));
+
+jest.mock('./middleware/auth', () => ({
+  getCurrentToken: jest.fn(async () => 'TOKEN'),
 }));
 
 jest.mock('./logger', () => ({
@@ -35,6 +41,7 @@ jest.mock('./logger', () => ({
 }));
 
 const mockedPost = post as jest.MockedFunction<typeof post>;
+const mockedGetCurrentToken = getCurrentToken as jest.MockedFunction<typeof getCurrentToken>;
 
 /** 取出第 n 次 post 调用的 body（分片载荷）。 */
 function bodyOf(call: number): { fromLine: number; lines: string[] } {
@@ -47,6 +54,11 @@ function bodyOf(call: number): { fromLine: number; lines: string[] } {
 /** 出站分片是否为背压 marker（不是真实日志行）。 */
 function isMarker(body: { lines: string[] }): boolean {
   return body.lines.length === 1 && /dropped by local backpressure/.test(body.lines[0] ?? '');
+}
+
+/** 无令牌导致的丢行 marker（与背压/推送失败同通道、不同文案）。 */
+function isNoTokenMarker(body: { lines: string[] }): boolean {
+  return body.lines.length === 1 && /executor token was unavailable/.test(body.lines[0] ?? '');
 }
 
 /** 当前在飞缓冲的字节数（与 python 侧 `_buffered_bytes` 同义）。 */
@@ -519,5 +531,232 @@ describe('EN-03 推送失败：回填重发 / 上限丢片留 marker / warn', ()
     expect(
       warnMock.mock.calls.some((c) => /Failed to push log chunk/.test(String(c[0]))),
     ).toBe(true);
+  });
+
+  it('resolved 非 2xx 也必须进入重发/丢片 marker 路径（与 python 4xx/5xx 对齐）', async () => {
+    mockedPost.mockResolvedValue({ status: 500 } as never);
+    const pusher = new LogStreamPusher('exec-en03-5xx-status');
+    pusher.addLine('x');
+
+    const flush = (pusher as unknown as { flush: () => Promise<void> }).flush.bind(pusher);
+    for (let i = 0; i < MAX_PUSH_ATTEMPTS; i++) await flush();
+    expect(mockedPost).toHaveBeenCalledTimes(MAX_PUSH_ATTEMPTS);
+
+    mockedPost.mockResolvedValue({ status: 200 } as never);
+    await flush();
+    const marker = mockedPost.mock.calls.map((_, i) => bodyOf(i)).find(
+      (b) => b.lines.length === 1 && /dropped after repeated push failures/.test(b.lines[0] ?? ''),
+    );
+    expect(marker).toBeTruthy();
+    expect(marker!.lines[0]).toContain('1 log lines dropped');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NOTOKEN：无令牌不能再 debug 后静默清缓冲。python/node 共用同一条 marker
+// 通道与同一份文案；未到上限且有后续 flush 时原片补发，finalFlush 仍无令牌
+// 时留本地可见 marker，marker 自身失败不递归生成新 marker。
+// ---------------------------------------------------------------------------
+
+describe('NOTOKEN 无令牌：回填补发 / final marker / 重试预算隔离', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedPost.mockResolvedValue({ status: 200 } as never);
+  });
+
+  it('无令牌回填，令牌恢复后补发原片（不产生 marker）', async () => {
+    mockedGetCurrentToken
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('RECOVERED');
+
+    const pusher = new LogStreamPusher('exec-notoken-recover');
+    pusher.addLine('buffered');
+    const flush = (pusher as unknown as { flush: () => Promise<void> }).flush.bind(pusher);
+
+    await flush();
+    expect(mockedPost).not.toHaveBeenCalled();
+
+    await flush();
+    expect(mockedPost).toHaveBeenCalledTimes(1);
+    expect(bodyOf(0)).toEqual({ fromLine: 0, lines: ['buffered'] });
+    expect(isNoTokenMarker(bodyOf(0))).toBe(false);
+    expect(
+      (pusher as unknown as { chunks: unknown[] }).chunks,
+    ).toHaveLength(0);
+  });
+
+  it('finalFlush 仍无令牌：不空发 HTTP，留下本地可见 marker 并保留补发片', async () => {
+    mockedGetCurrentToken.mockResolvedValueOnce(null);
+
+    const pusher = new LogStreamPusher('exec-notoken-final');
+    pusher.addLine('a');
+    pusher.addLine('b');
+    await pusher.finalFlush();
+
+    expect(mockedPost).not.toHaveBeenCalled();
+    const queued = (pusher as unknown as {
+      chunks: { fromLine: number; lines: string[]; isMarker?: boolean }[];
+    }).chunks;
+    expect(queued).toHaveLength(1);
+    expect(queued[0].lines[0]).toBe(NO_TOKEN_MARKER(2));
+    expect(queued[0].isMarker).toBe(true);
+    expect(
+      (logger.warn as unknown as jest.Mock).mock.calls.some(
+        (c) => String(c[0]).includes(NO_TOKEN_MARKER(2)),
+      ),
+    ).toBe(true);
+  });
+
+  it('令牌全程缺失：最多尝试 MAX_PUSH_ATTEMPTS 次，marker 不递归', async () => {
+    const original = mockedGetCurrentToken.getMockImplementation();
+    mockedGetCurrentToken.mockResolvedValue(null);
+    try {
+      const pusher = new LogStreamPusher('exec-notoken-cap');
+      (pusher as unknown as { scheduleFlush: () => void }).scheduleFlush = () => {};
+      pusher.addLine('only-line');
+      const flush = (pusher as unknown as { flush: () => Promise<void> }).flush.bind(pusher);
+
+      for (let i = 0; i < MAX_PUSH_ATTEMPTS; i++) await flush();
+      expect((pusher as unknown as { chunks: unknown[] }).chunks).toHaveLength(0);
+
+      // 下一轮推 marker；marker 自己无令牌时也不能再造一个 marker。
+      for (let i = 0; i < MAX_PUSH_ATTEMPTS; i++) await flush();
+      expect((pusher as unknown as { chunks: unknown[] }).chunks).toHaveLength(0);
+      expect(mockedPost).not.toHaveBeenCalled();
+      const markerWarns = (logger.warn as unknown as jest.Mock).mock.calls
+        .map((c) => String(c[0]))
+        .filter((m) => m.includes('executor token was unavailable'));
+      expect(markerWarns).toHaveLength(1);
+    } finally {
+      mockedGetCurrentToken.mockImplementation(
+        original ?? (async () => 'TOKEN'),
+      );
+    }
+  });
+
+  it('无令牌不消耗 5xx 重试预算：两次无令牌 + 两次 5xx 后仍成功', async () => {
+    mockedGetCurrentToken
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('TOKEN')
+      .mockResolvedValueOnce('TOKEN')
+      .mockResolvedValueOnce('TOKEN');
+    mockedPost
+      .mockResolvedValueOnce({ status: 500 } as never)
+      .mockResolvedValueOnce({ status: 500 } as never)
+      .mockResolvedValue({ status: 200 } as never);
+
+    const pusher = new LogStreamPusher('exec-notoken-5xx');
+    (pusher as unknown as { scheduleFlush: () => void }).scheduleFlush = () => {};
+    pusher.addLine('x');
+    const flush = (pusher as unknown as { flush: () => Promise<void> }).flush.bind(pusher);
+
+    await flush();
+    await flush();
+    expect(mockedPost).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 3; i++) await flush();
+    expect(mockedPost).toHaveBeenCalledTimes(3);
+    const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
+    expect(bodies.every((b) => b.fromLine === 0 && b.lines[0] === 'x')).toBe(true);
+    expect(bodies.some(isNoTokenMarker)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R18/task-74：单行必须按**字符**（Unicode 码点）截到 admin 的 512k 上限。
+//
+// 改前实测：512001 / 900000 字符的单行原样进入 lines[]（长度 512001 / 900000），
+// admin `AppendLogChunkDto.lines` 的 `@MaxLength(512_000)` 会让**整片** 400
+// （同片最多 99 行正常日志一起丢）。截断 marker 也必须在 512k 预算内。
+// ---------------------------------------------------------------------------
+
+describe('R18/task-74：单行按字符截断（admin 512k 上限）', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedPost.mockResolvedValue({ status: 200 } as never);
+  });
+
+  it('512000 字符原样通过（不截断、无 marker）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-exact');
+    const line = 'x'.repeat(ADMIN_LOG_LINE_MAX_CHARS);
+    pusher.addLine(line);
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines;
+    expect(sent).toEqual([line]);
+    expect(sent[0].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+  });
+
+  it('512001 字符截到 ≤512000 且含 clipped marker 与原长度（marker 已预留）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-512001');
+    pusher.addLine('x'.repeat(512_001));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    // ASCII 下字符 = code unit：marker 预留后总长应正好填满 512000。
+    expect(sent.length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('clipped');
+    expect(sent).toContain('original 512001');
+  });
+
+  it('900000 字符截到 ≤512000 且含 clipped marker 与原长度', async () => {
+    const pusher = new LogStreamPusher('exec-r18-900000');
+    pusher.addLine('y'.repeat(900_000));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    expect(sent.length).toBeLessThanOrEqual(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('clipped');
+    expect(sent).toContain('original 900000');
+  });
+
+  it('多行混合（一行超长 + 多行正常）仍能装片，所有行都不超限', async () => {
+    const pusher = new LogStreamPusher('exec-r18-mixed');
+    const heads = Array.from({ length: 5 }, (_, i) => `head-${i}`);
+    const tails = Array.from({ length: 5 }, (_, i) => `tail-${i}`);
+    for (const line of heads) pusher.addLine(line);
+    pusher.addLine('z'.repeat(900_000));
+    for (const line of tails) pusher.addLine(line);
+    await pusher.finalFlush();
+
+    const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
+    const all = bodies.flatMap((b) => b.lines);
+    expect(all).toHaveLength(heads.length + 1 + tails.length);
+    expect(all.slice(0, 5)).toEqual(heads);
+    expect(all[5].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(all[5]).toContain('original 900000');
+    expect(all.slice(6)).toEqual(tails);
+    expect(bodies[0].fromLine).toBe(0);
+  });
+
+  it('字节预算按**截断后**长度算（900k→512k 后仍可与 200k 行同片）', async () => {
+    const pusher = new LogStreamPusher('exec-r18-budget');
+    pusher.addLine('z'.repeat(900_000));
+    pusher.addLine('w'.repeat(200_000));
+    await pusher.finalFlush();
+
+    const bodies = mockedPost.mock.calls.map((_, i) => bodyOf(i));
+    // 旧逻辑按 900000 记账：512000 的截断结果不存在，第二行会被挤到新片。
+    expect(bodies).toHaveLength(1);
+    const bytes = bodies[0].lines.reduce(
+      (n, line) => n + Buffer.byteLength(line, 'utf8'),
+      0,
+    );
+    expect(bytes).toBeLessThanOrEqual(MAX_BYTES_PER_CHUNK);
+    expect(bodies[0].lines[0].length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+  });
+
+  it('按 Unicode 码点截断：512001 个 emoji（1024002 code unit）不切裂 surrogate', async () => {
+    const pusher = new LogStreamPusher('exec-r18-codepoints');
+    pusher.addLine('😀'.repeat(512_001));
+    await pusher.finalFlush();
+
+    const sent = bodyOf(0).lines[0];
+    // 码点数（不是 UTF-16 code unit 数）≤ 512000。
+    expect(Array.from(sent).length).toBe(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(sent).toContain('original 512001');
+    // 若按 code unit 截断，会出现孤立 surrogate —— encodeURIComponent 会抛 URIError。
+    expect(() => encodeURIComponent(sent)).not.toThrow();
   });
 });

@@ -367,3 +367,63 @@ def test_git_checkout_to_different_repos_use_distinct_locks(tmp_path, monkeypatc
     assert lock_b.acquire(blocking=False), 'holding a must not block b (per-repo locks)'
     lock_a.release()
     lock_b.release()
+
+# ---------------------------------------------------------------------------
+# R11 · task-46：**跨端同类的「无守卫热点」补测**（变异反证出来的三处）
+#
+# 背景：本轮对 python 侧做与 node 侧同类的变异反证（改一处 → 现有 pytest 会不会
+# 红）。三处**不红**，即「这块原本没有守卫」，在这里补上：
+#   ① 单飞/去重 key 的选择：`git_checkout_to` 的**跨进程锁文件**按 cache_dir
+#      派生（`_git_cache_lock_path`）。改成常量后现有用例全绿——因为进程内那层
+#      `_get_git_cache_lock` 被单测直接调用，而**真正串行化 clone/fetch 的那把**
+#      是 `git_checkout_to` 里的 `with _get_git_cache_lock(str(cache_dir))`。
+#   ② `uv`/`pip` 的**超时预算常量**：`UV_PIP_TIMEOUT_SECONDS` 由 300 改成 30，
+#      现有用例全绿（它们只 monkeypatch 成 5 去测超时分支，从不钉真实预算）。
+#   ③ 取消转换的**恒真/恒假方向**：`_prepare_cancelled` 改成 `return False`，
+#      现有用例全绿——它们靠 `run_task` 入口与 spawn 前的**内联** `entry.cancelled`
+#      判断兜住，而 `should_cancel=lambda: _prepare_cancelled(entry)` 这两处
+#      （下载逐 chunk / venv+pip）完全没有守卫。
+# ---------------------------------------------------------------------------
+
+
+def test_git_checkout_to_locks_on_the_cache_dir_not_a_constant(tmp_path, monkeypatch):
+    """① 单飞 key：`git_checkout_to` 必须在**本次 cache_dir** 上取锁。
+
+    变异：把 `with _get_git_cache_lock(str(cache_dir))` 的 key 换成常量
+    （`'shared'`）⇒ 本用例转红（两个不同仓库会共用同一把锁，跨仓 clone 被
+    无谓串行化，且同仓不同 dest 的隔离语义也消失）。
+    """
+    from routers import execute as execute_module
+
+    monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    acquired = []
+
+    real_get_lock = execute_module._get_git_cache_lock
+
+    def spy_get_lock(key):
+        acquired.append(key)
+        return real_get_lock(key)
+
+    monkeypatch.setattr(execute_module, '_get_git_cache_lock', spy_get_lock)
+
+    repo_a = 'https://example.com/a.git'
+    repo_b = 'https://example.com/b.git'
+
+    def fake_locked(repo_url, cache_dir, ref, dest):
+        # 真正干活的部分（clone/fetch）与本用例无关，只观察取锁的 key。
+        return None
+
+    monkeypatch.setattr(execute_module, '_git_checkout_to_locked', fake_locked)
+
+    execute_module.git_checkout_to(repo_a, 'main', tmp_path / 'dest-a')
+    execute_module.git_checkout_to(repo_b, 'main', tmp_path / 'dest-b')
+
+    assert len(acquired) == 2, f'每次 checkout 都应取一次锁，实际 {acquired}'
+    # key 必须**逐仓库不同**（按 cache_dir 派生），不能是常量。
+    assert acquired[0] != acquired[1], (
+        f'两个不同仓库取了同一把锁（{acquired[0]!r}）——单飞 key 退化成了常量，'
+        '跨仓 clone 会被无谓串行化'
+    )
+    # 且 key 必须真的指向该仓库的 cache 分片（而不是随便一个稳定串）。
+    assert execute_module._repo_dir_name(repo_a) in acquired[0]
+    assert execute_module._repo_dir_name(repo_b) in acquired[1]

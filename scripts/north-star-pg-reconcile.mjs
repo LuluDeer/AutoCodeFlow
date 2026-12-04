@@ -40,6 +40,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPORT_SCRIPT = "scripts/north-star-weekly.mjs";
 const require = createRequire(join(ROOT, "apps/admin-api/package.json"));
@@ -490,8 +492,9 @@ async function main() {
   return code;
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+// isMainEntry 两侧 realpath 归一：`resolve(argv[1]) === resolve(fileURLToPath(import.meta.url))`
+// 拿的是 loader 的 realpath 与调用方字面路径，tmpdir/软链调用下恒假 ⇒ cron 里静默空转。
+const invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   main()
     .then((code) => process.exit(code))

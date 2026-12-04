@@ -19,7 +19,8 @@ jest.mock('./ssrf-guard', () => ({
   assertSafeDnsResolution: jest.fn(async () => []),
 }));
 
-import { downloadFile } from './download';
+import { assertSafeDnsResolution } from './ssrf-guard';
+import { downloadFile, isSameOrigin } from './download';
 
 function listen(server: http.Server, host: string = '127.0.0.1'): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -104,42 +105,140 @@ describe('downloadFile (shared Bearer downloader)', () => {
     }
   });
 
-  it('keeps the token for same-host redirects and strips it on cross-host redirects', async () => {
+  // ── task-18：重定向鉴权判据 = origin（scheme + host + port）─────────────
+  //
+  // 判据是纯函数 `isSameOrigin`，所以**矩阵主体用纯单测**覆盖（含 https→http
+  // 降级与 http→https 升级——这两种形态要真跑就得起 TLS 夹具，而它们与「换
+  // 端口」走的是同一条比较路径，真跑只验证「这条路径确实接在生产分支上」）。
+  // 后面两条真 HTTP 用例负责证明接线正确。
+  describe('task-18：同 origin 才保留 Bearer', () => {
+    it.each([
+      // [说明, 首跳, 目标, 期望保留]
+      ['同 scheme 同 host 同 port', 'http://a.test:8080/x', 'http://a.test:8080/y', true],
+      ['端口省略 == 默认端口（http:80）', 'http://a.test/x', 'http://a.test:80/y', true],
+      ['端口省略 == 默认端口（https:443）', 'https://a.test/x', 'https://a.test:443/y', true],
+      ['相对重定向（同 origin）', 'http://a.test:8080/x', 'http://a.test:8080/other/y', true],
+      ['换端口 ⇒ 剥离', 'http://a.test:8080/x', 'http://a.test:9090/y', false],
+      ['https → http 降级（同 host 同 port）⇒ 剥离', 'https://a.test:443/x', 'http://a.test:443/y', false],
+      ['https → http 降级（默认端口）⇒ 剥离', 'https://a.test/x', 'http://a.test/y', false],
+      ['http → https 升级 ⇒ 同样剥离（不设特例）', 'http://a.test/x', 'https://a.test/y', false],
+      ['换主机 ⇒ 剥离', 'http://a.test:8080/x', 'http://b.test:8080/y', false],
+      ['主机名不同但解析到同一 IP ⇒ 仍剥离（判据只看 URL）', 'http://a.test/x', 'http://127.0.0.1/x', false],
+    ])('%s', (_label, from, to, expected) => {
+      expect(isSameOrigin(to, from)).toBe(expected);
+    });
+
+    it('无法解析的 URL ⇒ fail-closed（按跨 origin 处理，剥 token）', () => {
+      expect(isSameOrigin('not a url', 'http://a.test/x')).toBe(false);
+      expect(isSameOrigin('http://a.test/x', 'not a url')).toBe(false);
+    });
+  });
+
+  /** 让两个主机名都经钉扎 lookup 落到 127.0.0.1 的同一端口（确定性夹具）。 */
+  function pinHostsToLocalhost(): void {
+    (assertSafeDnsResolution as jest.Mock).mockImplementation(async (raw: string) => {
+      const host = new URL(raw).hostname;
+      if (host !== 'dl.test.invalid' && host !== 'cdn.test.invalid') {
+        throw new Error(`fixture: unexpected host ${host}`);
+      }
+      return [{ address: '127.0.0.1', family: 4 }];
+    });
+  }
+
+  it('keeps the Bearer on a same-origin redirect (absolute and relative)', async () => {
+    pinHostsToLocalhost();
     const seen: Array<string | undefined> = [];
-    // Bound on 0.0.0.0 so both loopback literals below (127.0.0.1 and 127.0.0.2)
-    // reach it: the whole 127/8 range routes to loopback on Linux/macOS/Windows,
-    // so the redirect hops involve no DNS at all (a "localhost" target could
-    // resolve to ::1 and hit nothing on IPv6-preferring CI machines).
+    // 同 origin 才保留：这里让 A 把 /same 重定向到同 origin 的 /final
+    //（仍在 A 上），再由 A 正常回包。
+    const serverA = http.createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      if (req.url === '/same') {
+        res.writeHead(302, { location: '/final' }); // 相对重定向 ⇒ 同 origin
+        res.end();
+        return;
+      }
+      res.writeHead(200);
+      res.end('final');
+    });
+    const portA = await listen(serverA);
+    const dest = tempDest();
+    try {
+      const bytes = await downloadFile(`http://dl.test.invalid:${portA}/same`, dest);
+      expect(bytes).toBe(5);
+      expect(seen).toEqual(['Bearer test-shared-token', 'Bearer test-shared-token']);
+    } finally {
+      (assertSafeDnsResolution as jest.Mock).mockImplementation(async () => []);
+      await closeServer(serverA);
+    }
+  });
+
+  it('strips the Bearer when the redirect changes the port (same host, same scheme)', async () => {
+    pinHostsToLocalhost();
+    const seen: Array<string | undefined> = [];
     const serverB = http.createServer((req, res) => {
       seen.push(req.headers.authorization);
       res.writeHead(200);
       res.end('final');
     });
-    const portB = await listen(serverB, '0.0.0.0');
-    // same-host target for the first hop (hostname 127.0.0.1 -> 127.0.0.1)
+    const portB = await listen(serverB);
     const serverA = http.createServer((req, res) => {
       seen.push(req.headers.authorization);
-      const target = req.url?.startsWith('/same')
-        ? `http://127.0.0.1:${portB}/final`
-        : `http://127.0.0.2:${portB}/final`;
-      res.writeHead(302, { location: target });
+      // 同主机名、同 scheme、**换端口** —— 旧判据（hostname）会保留 token。
+      res.writeHead(302, { location: `http://dl.test.invalid:${portB}/final` });
       res.end();
     });
     const portA = await listen(serverA);
-
-    const dest1 = tempDest();
-    const dest2 = tempDest();
+    const dest = tempDest();
     try {
-      await downloadFile(`http://127.0.0.1:${portA}/same`, dest1);
-      expect(seen).toEqual(['Bearer test-shared-token', 'Bearer test-shared-token']);
-
-      seen.length = 0;
-      await downloadFile(`http://127.0.0.1:${portA}/cross`, dest2);
-      // 127.0.0.1 → 127.0.0.2 is a cross-host redirect: token stripped
+      await downloadFile(`http://dl.test.invalid:${portA}/hop`, dest);
       expect(seen).toEqual(['Bearer test-shared-token', undefined]);
     } finally {
+      (assertSafeDnsResolution as jest.Mock).mockImplementation(async () => []);
       await closeServer(serverA);
       await closeServer(serverB);
+    }
+  });
+
+  it('strips the Bearer on a cross-host redirect', async () => {
+    pinHostsToLocalhost();
+    const seen: Array<string | undefined> = [];
+    const serverB = http.createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      res.writeHead(200);
+      res.end('final');
+    });
+    const portB = await listen(serverB);
+    const serverA = http.createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      res.writeHead(302, { location: `http://cdn.test.invalid:${portB}/final` });
+      res.end();
+    });
+    const portA = await listen(serverA);
+    const dest = tempDest();
+    try {
+      await downloadFile(`http://dl.test.invalid:${portA}/cross`, dest);
+      expect(seen).toEqual(['Bearer test-shared-token', undefined]);
+    } finally {
+      (assertSafeDnsResolution as jest.Mock).mockImplementation(async () => []);
+      await closeServer(serverA);
+      await closeServer(serverB);
+    }
+  });
+
+  it('exceeding maxRedirects still fails with the original message (no auth regression)', async () => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(302, { location: `/loop${req.url}` });
+      res.end();
+    });
+    const port = await listen(server);
+    const dest = tempDest();
+    try {
+      await expect(
+        downloadFile(`http://127.0.0.1:${port}/loop`, dest, { maxRedirects: 2 }),
+      ).rejects.toThrow(/重定向次数过多/);
+      await expectFileGone(dest);
+    } finally {
+      await closeServer(server);
     }
   });
 

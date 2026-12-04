@@ -44,7 +44,9 @@
  * 全部经 props 显式传入（与 `pages/task-detail/version-view-models.tsx`「依赖全显式
  * 参数」同一形态，也照 R150 `DeployToDevicesModal.tsx` 的 props 口径）。
  */
+import { useEffect, useState } from 'react';
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -68,6 +70,7 @@ import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/
 import { EXECUTION_BADGE_STATUS } from '../../utils/status-color';
 import ArtifactsList from '../../components/ArtifactsList';
 import StateError from '../../components/StateError';
+import { EXEC_PAGE_SIZE } from './exec-page-clamp';
 
 const { Text } = Typography;
 
@@ -89,6 +92,8 @@ export interface ExecutionsTabProps {
   execTotal: number;
   /** 当前页码（1 起）。 */
   execPage: number;
+  /** 越界自愈：被钳之前的请求页码（null/undefined = 未发生钳位、不显示提示）。 */
+  execPageClampedFrom?: number | null;
   /** 切页。 */
   onExecPageChange: (page: number) => void;
   /** 取数中（表格自带 loading 指示）。 */
@@ -120,6 +125,7 @@ export default function ExecutionsTab({
   executions,
   execTotal,
   execPage,
+  execPageClampedFrom,
   onExecPageChange,
   execLoading,
   execError,
@@ -133,6 +139,10 @@ export default function ExecutionsTab({
 }: ExecutionsTabProps) {
   const { t } = useTranslation();
   const statusLabels = STATUS_LABEL(t);
+  // P1：产物块必须显式绑定一行执行，不能用「当前页第 0 条」当归属（翻页后指代全变）。
+  const [selectedExecId, setSelectedExecId] = useState<string | null>(null);
+  useEffect(() => setSelectedExecId(null), [execPage]);
+  const artifactExecution = executions.find((e) => e.id === selectedExecId) ?? executions[0];
 
   // UI-09：375px 可用性——关键列=状态/开始时间/错误/操作；触发/执行器/耗时为
   // 次要列窄屏收起（CSS 侧 .ui09-hide-mobile 双保险），scroll.x 横向滚动兜底。
@@ -230,16 +240,36 @@ export default function ExecutionsTab({
         />
       ) : (
         <>
-          {/* FEAT-05（UI 半场）：最近一次执行的产物列表；无产物时组件返回 null，整段不渲染 */}
-          {executions.length > 0 && (
+          {/* R6/task-28a：钳位必须可见（同 ExecutionsPage F-48「当前页无数据（共 N 条）」
+              的不撒谎先例：跳页若无声，用户会误以为看到的就是原页码的内容）。 */}
+          {execPageClampedFrom != null && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title={t('taskDetail.execPageClamped', { from: execPageClampedFrom, page: execPage, total: execTotal })}
+            />
+          )}
+          {/* P1：产物块标注所属执行（id + 开始时间），与 radio 选中行绑定；
+              翻页时 selectedExecId 重置，归属自动落到当前页首行而非旧页缓存。 */}
+          {artifactExecution && (
             <div style={{ marginBottom: 12 }}>
-              <ArtifactsList execId={executions[0].id} />
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('artifactLibrary.col.execution')}: <Text code>{artifactExecution.id}</Text>
+                {artifactExecution.startTime ? ` · ${formatDateTime(artifactExecution.startTime)}` : ''}
+              </Text>
+              <ArtifactsList execId={artifactExecution.id} />
             </div>
           )}
           <Table<TaskExecution>
             rowKey="id"
             columns={execColumns}
             dataSource={executions}
+            rowSelection={{
+              type: 'radio',
+              selectedRowKeys: artifactExecution ? [artifactExecution.id] : [],
+              onChange: (keys) => setSelectedExecId(String(keys[0] ?? '')),
+            }}
             loading={execLoading}
             size="small"
             // UI-09：次要列窄屏收起（CSS 媒体查询 .ui09-hide-mobile）+ 横向滚动兜底（值班手机看失败原因）
@@ -248,7 +278,7 @@ export default function ExecutionsTab({
             scroll={{ x: 960 }}
             pagination={{
               total: execTotal,
-              pageSize: 20,
+              pageSize: EXEC_PAGE_SIZE,
               current: execPage,
               onChange: onExecPageChange,
               showTotal: (count) => t('taskDetail.countTotal', { count }),

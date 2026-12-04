@@ -1,0 +1,289 @@
+/**
+ * Console V5 —— 列表 / 面板 / 工具条词汇（全中台实体页共用）。
+ *
+ * 为什么单独一个文件：`console-v5.css` 承载的是「页面骨架 + 卡片 + KPI + 表格
+ * 原生 <table> + 工作台」这套执行总览/工作台专用词汇，本轮起被 main.tsx 全局
+ * 引入（类名作用域，不会外溢）。但其余 30 多个实体页用的是 antd Table/Card，
+ * 需要的不是那套原生表格，而是「一页一个面板 + 工具条 + 紧凑状态网格」这层
+ * 结构词汇 —— 放在本文件，避免与工作台词汇混居。
+ *
+ * 只允许出现：结构（grid/flex/gap）、排版常量（字号/行高/字距）、
+ * `--cx-*` / `--acf-*` 令牌。禁止 hex，禁止覆盖 `.ant-card` / `.ant-table`
+ * 的全局外观（那属于 acf-components.css 的皮肤层，由全局皮肤统一负责）。
+ *
+ * 用法（实体页标准骨架）：
+ *
+ *   <div class="cx-page cx-list-page">
+ *     <PageHeader title description extra />          ← 唯一 h1
+ *     <div class="cx-stat-grid">…cx-stat…</div>       ← 可选：页级计数
+ *     <section class="cx-card">
+ *       <div class="cx-card-head">…title/sub/tools…</div>
+ *       <div class="cx-toolbar">…filters…</div>        ← 筛选与面板同卡
+ *       <div class="cx-card-body cx-card-body--table">…antd Table…</div>
+ *     </section>
+ *   </div>
+ */
+
+/* ── 页面容器 ─────────────────────────────────────────────────────────── */
+
+.cx-page.cx-list-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 0 0 32px;
+  gap: 16px;
+}
+
+.cx-list-page > .acf-page-header {
+  margin-bottom: 0;
+}
+
+/* 页头与首个面板之间不再各写一份 margin：容器 gap 统一给 16。 */
+.cx-list-page > * + * {
+  margin-top: 0;
+}
+
+/* ── 面板：卡片承载 antd Table / List / 表单 ──────────────────────────── */
+
+.cx-card-body--table {
+  padding: 0;
+  min-width: 0;
+}
+
+.cx-card-body--table > .ant-table-wrapper,
+.cx-card-body--table > .ant-spin-nested-loading,
+.cx-card-body--table > .ant-list {
+  min-width: 0;
+}
+
+/* 表格贴着卡片边：去掉 antd 容器的圆角与额外留白，避免「卡中卡」。 */
+.cx-card-body--table .ant-table {
+  background: transparent;
+}
+
+.cx-card-body--table .ant-table-container,
+.cx-card-body--table .ant-table-content {
+  border-radius: 0;
+}
+
+/* 分页行：与表格同宽，右侧对齐，独占一条底边留白。 */
+.cx-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--cx-border);
+  flex-wrap: wrap;
+}
+
+.cx-panel-foot-info {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-panel-foot .ant-pagination {
+  margin: 0;
+}
+
+/* ── 工具条：筛选 / 搜索 / 视图 / 批量操作 ────────────────────────────── */
+
+.cx-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-surface-2);
+}
+
+.cx-toolbar--plain {
+  border-bottom: 0;
+  background: transparent;
+  padding-bottom: 0;
+}
+
+.cx-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cx-toolbar-row > .ant-input-affix-wrapper,
+.cx-toolbar-row > .ant-input,
+.cx-toolbar-row > .ant-select,
+.cx-toolbar-row > .ant-picker {
+  flex: 0 0 auto;
+}
+
+.cx-toolbar-search {
+  width: 240px;
+  max-width: 100%;
+}
+
+.cx-toolbar-spacer {
+  margin-left: auto;
+}
+
+/* 工具条里的次级文案（「当前未保存」之类）不要抢主控件注意力。 */
+.cx-toolbar-note {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ── 页级状态网格：把一行「待接管 5 / 卡住 5 / 积压 1」收成可扫读的格子 ── */
+
+.cx-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 12px;
+}
+
+.cx-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+a.cx-stat,
+button.cx-stat {
+  color: inherit;
+  text-align: left;
+  transition: border-color var(--motion-fast) var(--motion-easing),
+    box-shadow var(--motion-fast) var(--motion-easing);
+}
+
+a.cx-stat:hover,
+button.cx-stat:hover {
+  border-color: var(--cx-border-strong);
+  box-shadow: var(--cx-shadow-hover);
+}
+
+.cx-stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cx-stat-value {
+  color: var(--cx-ink);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-stat-value--danger { color: var(--cx-danger); }
+.cx-stat-value--warn { color: var(--cx-warn); }
+.cx-stat-value--accent { color: var(--cx-accent-ink); }
+
+.cx-stat-foot {
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 区块小标题（面板内部再分组时用，不新起卡片） ─────────────────────── */
+
+.cx-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.cx-section-title {
+  margin: 0;
+  color: var(--cx-ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cx-section-sub {
+  margin: 0;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── 行内状态串（原先用红色文字平铺的那一排计数） ─────────────────────── */
+
+.cx-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cx-status-strip .cx-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 819px) {
+  .cx-page.cx-list-page {
+    padding-bottom: 20px;
+    gap: 12px;
+  }
+
+  .cx-stat-grid {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+  }
+
+  .cx-stat {
+    padding: 10px 12px;
+  }
+
+  .cx-stat-value {
+    font-size: 20px;
+  }
+
+  .cx-toolbar {
+    padding: 10px 12px;
+  }
+
+  .cx-toolbar-search {
+    width: 100%;
+  }
+
+  .cx-toolbar-row > .ant-select,
+  .cx-toolbar-row > .ant-picker {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .cx-panel-foot {
+    padding: 10px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [class^='cx-stat'], [class*=' cx-stat'],
+  [class*=' cx-stat']::before, [class*=' cx-stat']::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -34,8 +34,9 @@
  * 卸载：脚本创建的任务都在 demo- 前缀、SOP 都在 demo-sop- 前缀下，
  * `acf task delete` / UI 删除即可。
  */
-import { pathToFileURL } from "node:url";
 import process from "node:process";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const DEMO_PREFIX = "demo-";
 export const API_PAGE_SIZE = 100;
@@ -765,7 +766,9 @@ ${sopLines || "    （无——见上方 sop 相关报错）"}
 }
 
 // 仅直接执行时运行（selftest 可 import 纯函数）
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// isMainEntry 两侧 realpath 归一：裸的 `import.meta.url === pathToFileURL(argv[1]).href`
+// 在 tmpdir/软链调用下恒假 ⇒ 播种器静默 exit 0 且无输出（最贵的假绿形态）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().catch((e) => {
     console.error("[demo-seed] fatal:", e instanceof Error ? e.message : String(e));
     process.exit(1);

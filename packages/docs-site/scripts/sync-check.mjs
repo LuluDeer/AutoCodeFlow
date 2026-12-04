@@ -13,7 +13,8 @@
 // 自检：node packages/docs-site/scripts/sync-check.selftest.mjs
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMainEntry } from "../../../scripts/lib/script-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // 脚本位于 packages/docs-site/scripts/，仓库根 = 三级向上
@@ -696,7 +697,9 @@ function main() {
 // Windows 上 Node 把脚本路径写成**反斜杠绝对路径**，`.split("/").pop()` 于是
 // 返回整条路径、endsWith 恒为 false —— main() 从不执行：脚本零输出、退出 0。
 // 即「文档站同步校验」在本地 Windows 上永远是绿的（CI 跑 ubuntu 故未暴露）。
-// 改为 URL 比较（与 scripts/check-migrations.mjs 的 basename 写法同精神）。
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// 第二步（R14/task-56）：`import.meta.url === pathToFileURL(argv[1]).href` 同属
+// 裸入口比较 —— `pathToFileURL` **不做 realpath**，软链 / 相对路径调用时同样恒假
+// （与裸 `===` 是同一个 bug 的 URL 外壳）。统一走 `isMainEntry`（realpath 归一）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

@@ -258,7 +258,7 @@ describe('UI-12 MainLayout — 焦点管理与 aria', () => {
     expect(document.activeElement).toBe(logo);
 
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(screen.getByText('route:/dashboard')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('route:/workbench')).toBeTruthy());
   });
 
   it('移动端遮罩为按钮；Esc 收起抽屉并把焦点归还汉堡入口', async () => {

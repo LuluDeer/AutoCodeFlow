@@ -183,12 +183,12 @@ export default function TaskFormExecutorSection({
                     padding: '10px 14px',
                     width: '100%',
                     background: executorMode === o.value ? token.colorPrimaryBg : token.colorBgContainer,
-                    transition: 'all 0.2s',
+                    transition: 'all var(--motion-normal) var(--motion-easing)',
                   }}
                 >
-                  <Space>
+                  <Space wrap>
                     {o.icon}
-                    <span style={{ fontWeight: 500 }}>{o.label}</span>
+                    <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{o.label}</span>
                     <Text type="secondary" style={{ fontSize: 12 }}>
                       {o.value === 'broadcast' && broadcastDisabledByPin
                         ? t('taskForm.executor.broadcastBlocked')

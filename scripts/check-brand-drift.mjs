@@ -52,6 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..");
@@ -106,7 +107,10 @@ export const DESKTOP_RENDERER = [
 export const FOX_PAGES = [
   "apps/admin-web/src/pages/LoginPage.tsx",
   "apps/admin-web/src/pages/NotFoundPage.tsx",
-  "apps/admin-web/src/components/dashboard/DashboardEmptyGuide.tsx",
+  // R20：DashboardEmptyGuide.tsx 已删除（零引用死代码，见
+  // docs/audit/round20 与 r20-dead-onboarding-components-removed.test.ts）。
+  // 该文件原本是第三处狐狸形象位；删组件时把这条一起删掉，否则守卫会报
+  // 「缺少狐狸形象位」——那是**登记表过期**，不是品牌资产缺失。
 ];
 /** 六边形（托盘语汇）必须在场。 */
 export const HEX_SVG = "design-system/brand/svg/acf-mark.svg";
@@ -414,6 +418,6 @@ function main(argv) {
   return errors.length === 0 ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

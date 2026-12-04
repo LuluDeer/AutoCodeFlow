@@ -11,6 +11,8 @@
  * Run via: npm run test:main
  */
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick } from './tray-texts';
 import { resolveUiLanguage } from './ui-language';
 
@@ -125,6 +127,29 @@ function main(): void {
   assert.equal(zh.openLogFolder, '打开日志文件夹', 'zh.openLogFolder');
   assert.equal(en.checkUpdate, 'Check for Updates...', 'en.checkUpdate');
   assert.equal(en.openLogFolder, 'Open Log Folder', 'en.openLogFolder');
+
+  // ── R22-TRAY-STATUS：托盘「查看状态...」必须切回状态页，不是只 focus ──
+  // 真机实测：停在历史页点托盘查看状态，activeTab 仍是历史。行为面由
+  // e2e/round22-desktop-findings.spec.js 断言；这里钉接线锚点，防回退。
+  {
+    const readMain = (rel: string): string => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
+    const indexSrc = readMain('index.ts');
+    const wmSrc = readMain('window-manager.ts');
+    assert.ok(indexSrc.includes('trayManager.onOpenStatus = () => windowManager.openStatusTab()'),
+      'R22: 托盘查看状态必须调用 windowManager.openStatusTab()');
+    assert.ok(!indexSrc.includes('trayManager.onOpenStatus = () => windowManager.focusOrOpenStatus()'),
+      'R22: 托盘查看状态不得退回只聚焦的 focusOrOpenStatus()');
+    const start = wmSrc.indexOf('openStatusTab(): void {');
+    assert.ok(start >= 0, 'R22: WindowManager 必须提供 openStatusTab()');
+    const block = wmSrc.slice(start, wmSrc.indexOf('openStatus(): void {', start));
+    assert.ok(block.includes("this.pendingInitialTab = 'status'"),
+      'R22: 新窗必须用 pendingInitialTab=status 指定初始页签（switch-tab 早于订阅会丢）');
+    assert.ok(block.includes("sendTabWhenReady(win, 'status')"),
+      'R22: 已有窗必须立即发 switch-tab=status');
+    const sendFn = wmSrc.slice(wmSrc.indexOf('function sendTabWhenReady'), wmSrc.indexOf('function installRendererCrashRecovery'));
+    assert.ok(sendFn.includes("webContents.send('switch-tab', payload)"),
+      'R22: sendTabWhenReady 必须走 switch-tab 通道');
+  }
 
   console.log('tray-texts selftest: all assertions passed (bilingual table + locale/click rules)');
 }

@@ -36,11 +36,22 @@ import {
   Executor,
   ExecutorStatus,
 } from "../../executor/entities/executor.entity";
-import { DataSource } from "typeorm";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { DataSource, In, getMetadataArgsStorage } from "typeorm";
+// correctness #3 根治（阶段 ①）：迁移与实体列的逐字契约断言（见本文件末尾的
+// "broadcastTargetIds column" 分组——该列的唯一第一读者就是本文件的 sweep 用例）。
+import { AddBroadcastTargetIds1790000000202 } from "../../../migrations/1790000000202-AddBroadcastTargetIds";
 import * as nodeCron from "node-cron";
 import { ConfigService } from "@nestjs/config";
 import { RedisLockService } from "../../../common/services/redis-lock.service";
 import { ExecutorService } from "../../executor/executor.service";
+// correctness #4：超时桶动作分布指标（recordRuntime，纯内存计数）。
+import {
+  getRuntimeCountersSnapshot,
+  resetRuntimeMetrics,
+} from "../../metrics/runtime-metrics-entry";
+import { RUNTIME_COUNTERS } from "../../metrics/runtime-metrics";
 
 const mockRepo = () => ({
   // N-14：闸门（block-strategy-gate）用 find 拉在跑/排队执行，默认空=无阻塞
@@ -73,6 +84,9 @@ const mockRedisLock = () => ({
   acquireLock: jest.fn(),
   extendLock: jest.fn().mockResolvedValue(true),
   releaseLock: jest.fn().mockResolvedValue(true),
+  // correctness #3 阶段 ④：广播槽位释放的一次性闸（与回调侧共用键）。
+  // 默认"抢到" ⇒ 既有用例的释放语义逐字节不变。
+  setIfAbsent: jest.fn().mockResolvedValue(true),
 });
 
 // P2: stale sweep 重试兑现所需的 ExecutorService 协作面。默认"预算未耗尽、
@@ -81,6 +95,10 @@ const mockExecutorService = () => ({
   hasRetryBudget: jest.fn().mockReturnValue(true),
   notifyExecutorKill: jest.fn().mockResolvedValue(undefined),
   scheduleRetryAfterRecovery: jest.fn().mockResolvedValue(undefined),
+  // correctness #3 根治（阶段 ④）：广播行恢复时按**目标 id**释放广播占坑
+  // （减 broadcastReservedCount，而不是 runningTaskCount——广播占坑当初就是按
+  // id 加在那一列上的）。
+  releaseBroadcastSlotById: jest.fn().mockResolvedValue(undefined),
 });
 
 // P2: STALE_RECOVERY_RETRY_ENABLED 开关。get 缺省返回 undefined → 服务侧按
@@ -1821,7 +1839,11 @@ describe("SchedulerService", () => {
           ],
         },
       );
-      expect(coverQb.returning).toHaveBeenCalledWith(["id", "executorAddress"]);
+      expect(coverQb.returning).toHaveBeenCalledWith([
+        "id",
+        "executorAddress",
+        "executorId",
+      ]);
       // No blind entity save anymore; slot released exactly once via RETURNING.
       expect(execRepo.save).not.toHaveBeenCalledWith(runningExec);
       expect(dataSource.createQueryBuilder).toHaveBeenCalledTimes(1);
@@ -2325,10 +2347,24 @@ describe("SchedulerService", () => {
       reconcileEveryRound();
       taskRepo.find.mockResolvedValue([]);
       await service.reload();
-      // 只看 reload 的 id 扫描调用（Leader 晋升钩子的 checkMisfires find
-      // 不带 select，且本用例不关心它）。
+      // 只看 reload 的 id 扫描调用。C6 之后 checkMisfires / audit 的扫描也带
+      // select（判定列投影），故按 reload 扫描的**列集形态**过滤，而不是
+      // 「带 select」——否则调度扫描的投影会被误当成本轮的 id 扫描。
+      const RELOAD_SCAN_COLUMNS = [
+        "id",
+        "triggerType",
+        "cronExpression",
+        "fixedRate",
+        "timezone",
+      ];
       const idScans = () =>
-        taskRepo.find.mock.calls.filter((c: any) => "select" in (c[0] ?? {}));
+        taskRepo.find.mock.calls.filter((c: any) => {
+          const select = (c[0] ?? {}).select;
+          return (
+            select != null &&
+            Object.keys(select).every((k) => RELOAD_SCAN_COLUMNS.includes(k))
+          );
+        });
       expect(idScans().length).toBeGreaterThanOrEqual(1);
       expect(idScans()[0][0].select).toEqual({
         id: true,
@@ -2643,6 +2679,21 @@ describe("SchedulerService", () => {
         endTime: null,
       }));
       const store = allRows.map((r) => ({ ...r }));
+      /**
+       * correctness #3（止血）：候选谓词新增了一列跨列 OR——
+       * `("isBroadcast" IS NOT TRUE OR "executorAddress" IS NOT NULL)`
+       * （实现里由 TypeORM `Raw` 表达，算子 `type === "raw"` 且**整体替换**该键
+       * 的条件）。内存 DB 必须按**真实语义**求值：这是测试替身的保真度补齐，
+       * **不是**放宽断言——本用例 1500 行全部带 executorAddress，谓词恒真，
+       * 断言语义（必须扫完全部 1500 行、恰好两页）逐字不变。算子被改成别的
+       * 形态时这里直接抛错（用例转红），而不是静默放行。
+       */
+      const matchesBroadcastExclusion = (op: any, r: any): boolean => {
+        if (op?.type !== "raw") {
+          throw new Error(`unexpected isBroadcast operator: ${op?.type}`);
+        }
+        return r.isBroadcast !== true || r.executorAddress != null;
+      };
       const matchesOp = (op: any, v: Date): boolean => {
         switch (op?.type) {
           case "lessThan":
@@ -2676,7 +2727,11 @@ describe("SchedulerService", () => {
               r.status === ExecutionStatus.RUNNING &&
               conditions.some((c: any) =>
                 Object.entries(c).every(([k, op]) =>
-                  k === "status" ? r.status === op : matchesOp(op, r[k]),
+                  k === "status"
+                    ? r.status === op
+                    : k === "isBroadcast"
+                      ? matchesBroadcastExclusion(op, r)
+                      : matchesOp(op, r[k]),
                 ),
               ),
           )
@@ -2902,7 +2957,7 @@ describe("SchedulerService", () => {
       });
       expect(updateQb.set).toHaveBeenCalledWith(
         expect.objectContaining({
-          status: ExecutionStatus.FAILED,
+          status: ExecutionStatus.TIMEOUT,
           failureReason: ExecutionFailureReason.TIMEOUT,
         }),
       );
@@ -3110,7 +3165,7 @@ describe("SchedulerService", () => {
 
       expect(updateQb.set).toHaveBeenCalledWith(
         expect.objectContaining({
-          status: ExecutionStatus.FAILED,
+          status: ExecutionStatus.TIMEOUT,
           failureReason: ExecutionFailureReason.TIMEOUT,
         }),
       );
@@ -3378,10 +3433,1192 @@ describe("SchedulerService", () => {
     });
   });
 
+  // correctness #4（docs/audit/optimization-2026-12-01/correctness-security.md §4，P2）：
+  // stale sweep 的**超时桶**（task 级超时判定 ⇒ 终态 TIMEOUT）绕过
+  // `tasks.timeoutAction` —— `notify_only`（"宁可跑完也别杀"）也被下发 kill，
+  // 缺省 `kill`（"绝不重试"）也被重排一次。
+  //
+  // 本组只覆盖超时桶；心跳失联的 stale 桶（task 无 timeout ⇒ FAILED/stale_recovered）
+  // 刻意不参与分流，见本组最后一条控制用例。
+  //
+  // ⚠️ 反证入口：把 `resolveTimeoutBucketAction` 的 notify_only / unknown /
+  // default 三档改回 `{ kill: true, retry: true }`（等价于删掉 1c 分流分支），
+  // 第 1、3、4 条用例立刻转红（第 2 条是控制用例，改前后都绿）。
+  describe("recoverStaleExecutions timeoutAction gating (correctness #4)", () => {
+    /** 超时桶夹具：task.timeout=300 ⇒ 行进入 timedOut 桶（终态 TIMEOUT）。 */
+    const timeoutExec = (overrides: Record<string, unknown> = {}) => ({
+      id: "exec-timeout",
+      taskId: "task-1",
+      status: ExecutionStatus.RUNNING,
+      // 2h 前：> max(2×300s, 60s) 逐行阈值，也 > 1h 扫描兜底窗口。
+      startTime: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      executorAddress: "host:3002",
+      executorId: "executor-1",
+      retryCount: 0,
+      triggerType: "cron",
+      params: {},
+      errorMessage: null,
+      endTime: null,
+      ...overrides,
+    });
+
+    /**
+     * 扫描 + 事务替身：RUNNING 页返回夹具行、PENDING 回收页恒空；条件 UPDATE 的
+     * RETURNING 返回一条 winner（否则 `recoveredRows` 为空，kill/retry 编排压根
+     * 不会被触达——那样"未调用 kill"就是假绿）。
+     */
+    const installSweep = (
+      exec: Record<string, unknown>,
+      task: Task | null,
+    ): { updateQb: ReturnType<typeof makeUpdateQb> } => {
+      execRepo.find
+        .mockResolvedValueOnce([exec]) // RUNNING 扫描页
+        .mockResolvedValueOnce([]); // PENDING 回收页
+      taskRepo.find.mockResolvedValue(task ? [task] : []);
+      taskRepo.findBy.mockResolvedValue(task ? [task] : []);
+      const updateQb = makeUpdateQb({
+        affected: 1,
+        raw: [{ id: exec.id, executorAddress: exec.executorAddress }],
+      });
+      dataSource.transaction.mockImplementation(async (fn: any) =>
+        fn({
+          query: jest.fn(async () => [[], 1]),
+          createQueryBuilder: () => updateQb,
+        }),
+      );
+      return { updateQb };
+    };
+
+    /** 本 tick 的 warn 全文（断言观测口径时用）。 */
+    const warnLog = (spy: jest.SpyInstance): string =>
+      spy.mock.calls.map((c) => String(c[0])).join("\n");
+
+    /**
+     * 动作分布指标读数：`autoflow_sweep_timeout_action_total{action=…}`。
+     * undefined = 该档本 tick 一次都没记（recordRuntime 只在该档有行时才写）。
+     */
+    const actionMetric = (action: string): number | undefined =>
+      getRuntimeCountersSnapshot()
+        .get("autoflow_sweep_timeout_action_total")
+        ?.get(JSON.stringify({ action }));
+
+    // 计数器是模块级进程内状态（跨 spec 共享）⇒ 每例先清零，避免上一例的 +1
+    // 把本例的"恰好记 1"伪装成 2（与 finalization-guard.spec 同款隔离）。
+    beforeEach(() => {
+      resetRuntimeMetrics();
+    });
+
+    it("notify_only: no kill and no re-enqueue for a timeout-bucket recovery", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      const task = makeTask({
+        id: "task-1",
+        timeout: 300,
+        maxRetry: 3,
+        timeoutAction: "notify_only",
+      });
+      const { updateQb } = installSweep(exec, task);
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      // ① 行为：两条下发通道都不得被触达（旧实现两者各 1 次 ⇒ 本断言必红）。
+      expect(executorService.notifyExecutorKill).not.toHaveBeenCalled();
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      // 连预算都不该问：notify_only 根本不进 kill/retry 编排。
+      expect(executorService.hasRetryBudget).not.toHaveBeenCalled();
+      // ② 终态语义不因策略改变（仍是 TIMEOUT + failureReason=TIMEOUT）。
+      expect(updateQb.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ExecutionStatus.TIMEOUT,
+          failureReason: ExecutionFailureReason.TIMEOUT,
+        }),
+      );
+      // ③ 观测：单条 warn 含 taskId/execId（定位到行）+ 聚合指标（分布面）。
+      const logged = warnLog(warnSpy);
+      expect(logged).toContain("REC-01-timeout-action:notify_only");
+      expect(logged).toContain("task=task-1");
+      expect(logged).toContain("exec=exec-timeout");
+      warnSpy.mockRestore();
+      // ④ 聚合面：动作分布指标恰好记 1 行，且该维度值确实登记在
+      //    RUNTIME_COUNTERS 的标签闭集里（防写点与登记面漂移）。
+      expect(actionMetric("notify_only")).toBe(1);
+      expect(
+        RUNTIME_COUNTERS.autoflow_sweep_timeout_action_total.labelValueSets.map(
+          (s2) => s2.action,
+        ),
+      ).toContain("notify_only");
+    });
+
+    // 控制用例（改前改后都绿）：显式 kill 保留改前行为——kill + 预算内重排。
+    it("kill (explicit): kill and re-enqueue exactly once each", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      const task = makeTask({
+        id: "task-1",
+        timeout: 300,
+        maxRetry: 3,
+        timeoutAction: "kill",
+      });
+      installSweep(exec, task);
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.hasRetryBudget).toHaveBeenCalledWith(task, exec);
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledWith(
+        "exec-timeout",
+        "host:3002",
+        "executor-1",
+      );
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledWith(
+        task,
+        exec,
+        "stale_recovery",
+      );
+      // kill 必须先于 re-enqueue（既有防双跑语义不变）。
+      expect(
+        executorService.notifyExecutorKill.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        executorService.scheduleRetryAfterRecovery.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("kill_retry: kill and re-enqueue (contract value, unchanged)", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      const task = makeTask({
+        id: "task-1",
+        timeout: 300,
+        maxRetry: 3,
+        timeoutAction: "kill_retry",
+      });
+      installSweep(exec, task);
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+    });
+
+    it("unknown value: kill once, never re-enqueue (conservative), warns once", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      const task = makeTask({
+        id: "task-1",
+        timeout: 300,
+        maxRetry: 3,
+        // 脏数据 / 未来新增枚举而 sweep 未跟进：语义未知 ⇒ 保守。
+        timeoutAction: "kill-and-dance",
+      });
+      installSweep(exec, task);
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      // 旧实现：kill 1 + retry 1 ⇒ retry 断言必红。
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      const logged = warnLog(warnSpy);
+      expect(logged).toContain("REC-01-timeout-action:unknown");
+      expect(logged).toContain("exec=exec-timeout");
+      expect(logged).toContain("kill-and-dance");
+      warnSpy.mockRestore();
+      expect(actionMetric("unknown")).toBe(1);
+      // 未知值不重排 ⇒ 不会落 kill 档的计数。
+      expect(actionMetric("kill")).toBeUndefined();
+    });
+
+    // 控制用例（改前改后都绿，但它**钉住了一条刻意的语义取舍**）：缺省 NULL 与
+    // 显式 `kill` 同口径（kill + 预算重排），因为既有 251 条里
+    // `broadcast recovery fan-out` 的两条用例已经把「timeout=300 + 未配
+    // timeoutAction ⇒ 逐目标 kill + retry」钉成期望。审计 §4 里「缺省 kill 也被
+    // 重排」的**默认档**因此是本次的已知残余（见交付风险），本切片收口的是
+    // notify_only 与未知值两档。
+    it("default (NULL) timeoutAction: stays kill + re-enqueue (documented trade-off)", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      const task = makeTask({
+        id: "task-1",
+        timeout: 300,
+        maxRetry: 3,
+        timeoutAction: null,
+      });
+      installSweep(exec, task);
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+      // 观测仍按 action 分档计数（指标面，不刷日志）。
+      expect(actionMetric("default")).toBe(1);
+    });
+
+    // 控制用例（requirement：只改超时桶）：心跳失联的 stale 桶与 timeoutAction
+    // 无关——即使任务配了 notify_only，该桶照旧 kill + 预算重排。
+    it("stale bucket (heartbeat loss) is not gated by timeoutAction", async () => {
+      await makeLeader();
+      const exec = timeoutExec();
+      // timeout=0 ⇒ 不参与 taskTimeouts ⇒ 落 stale 桶（FAILED/stale_recovered）
+      const task = makeTask({
+        id: "task-1",
+        timeout: 0,
+        maxRetry: 3,
+        timeoutAction: "notify_only",
+      });
+      const { updateQb } = installSweep(exec, task);
+
+      await service.recoverStaleExecutions();
+
+      expect(updateQb.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ExecutionStatus.FAILED,
+          failureReason: ExecutionFailureReason.STALE_RECOVERED,
+        }),
+      );
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+    });
+  });
+
+  // correctness-security #3 止血：广播执行行没有执行器身份
+  // （`dispatchBroadcast` 全程不写 executorId/executorAddress）⇒
+  // `collectRunningLiveness` 在 `if (!addr) continue` 处跳过 ⇒ 机队仍在跑也被判
+  // TIMEOUT/FAILED、`notifyExecutorKill` 因地址为空直接 return（零 kill）、
+  // 随后按预算再广播一次 ⇒ **真双跑**。
+  //
+  // 止血：候选集排除「广播且无执行器身份」的行（语义 `isBroadcast = false OR
+  // executorAddress IS NOT NULL`）。根治需把扇出目标落到行上
+  // （broadcastTargetIds），见 correctness-security #3 / docs/AGENT_HANDOFF.md。
+  //
+  // 本组用例内存 DB 如实求值候选谓词（含广播行排除项）：
+  // ⚠️ 反证入口——把实现里的排除项删掉，「exec-broadcast」行就会回到候选集被
+  // 判 TIMEOUT/FAILED，前三条用例全部转红。
+  describe("recoverStaleExecutions broadcast stopgap (correctness #3)", () => {
+    const mkRow = (overrides: Record<string, unknown> = {}) => ({
+      id: "exec-broadcast",
+      taskId: "task-1",
+      status: ExecutionStatus.RUNNING,
+      // 20min > max(2×300s, 60s) = 10min ⇒ 超 stale 阈值（未到绝对兜底）。
+      startTime: new Date(Date.now() - 20 * 60 * 1000),
+      // 缺省夹具 = 广播行的真实落库形态：isBroadcast=true 且身份列双空。
+      isBroadcast: true,
+      executorId: null,
+      executorAddress: null,
+      errorMessage: null,
+      endTime: null,
+      ...overrides,
+    });
+
+    /** startTime 维度的算子求值（lessThan / moreThan / equal / and）。 */
+    const matchesTimeOp = (op: any, v: Date): boolean => {
+      switch (op?.type) {
+        case "lessThan":
+          return v < op.value;
+        case "moreThan":
+          return v > op.value;
+        case "equal":
+          return v.getTime() === new Date(op.value).getTime();
+        case "and":
+          return (op.value as any[]).every((child) => matchesTimeOp(child, v));
+        default:
+          throw new Error(`unexpected time operator: ${op?.type}`);
+      }
+    };
+
+    /**
+     * 广播行排除项求值（correctness #3 根治后**收窄**为「没有目标集合」）：
+     *
+     * `("isBroadcast" IS NOT TRUE OR "executorAddress" IS NOT NULL
+     *   OR ("broadcastTargetIds" IS NOT NULL AND jsonb_typeof(...) = 'array'
+     *       AND jsonb_array_length(...) > 0))`
+     *
+     * - 缺键（实现里没有排除项）⇒ 按"无排除"放行 = 旧行为（反证要暴露的形态）。
+     * - 出现别的算子形态 ⇒ 抛错（用例红），不静默放行。
+     * - NULL 语义：`isBroadcast` 为 null/undefined 视为非广播（实体契约）；
+     *   `broadcastTargetIds` 为 null/非数组/空数组 = 「没有目标集合」。
+     */
+    const matchesBroadcastExclusion = (op: any, row: any): boolean => {
+      if (op === undefined) return true;
+      if (op?.type !== "raw") {
+        throw new Error(`unexpected isBroadcast operator: ${op?.type}`);
+      }
+      const hasTargets =
+        Array.isArray(row.broadcastTargetIds) &&
+        row.broadcastTargetIds.length > 0;
+      return (
+        row.isBroadcast !== true || row.executorAddress != null || hasTargets
+      );
+    };
+
+    /** 内存 DB：如实求值 sweep 的候选谓词；PENDING 扫描恒空。 */
+    const installFind = (rows: any[]) => {
+      execRepo.find.mockImplementation(async (opts: any) => {
+        const branches = Array.isArray(opts?.where)
+          ? opts.where
+          : [opts?.where];
+        if (!branches.some((b: any) => b?.status === ExecutionStatus.RUNNING)) {
+          // PENDING 桶（未派发回收）——本组用例不覆盖，恒空。
+          return [];
+        }
+        return rows.filter(
+          (r) =>
+            r.status === ExecutionStatus.RUNNING &&
+            branches.some(
+              (b: any) =>
+                b?.status === ExecutionStatus.RUNNING &&
+                matchesTimeOp(b.startTime, r.startTime) &&
+                // 游标分支只有 `id: MoreThan(cursor.id)` 一种形态。
+                (b.id ? r.id > b.id.value : true) &&
+                matchesBroadcastExclusion(b.isBroadcast, r),
+            ),
+        );
+      });
+    };
+
+    /** 任务级 timeout=300s：超时桶（TIMEOUT）语义，与 CONSISTENCY-02 同档。 */
+    const setupTask = () => {
+      // staleScanWindowMs() 只看「最短 timeout」那一行（findOne + ORDER BY）：
+      // timeout=300s ⇒ 扫描窗口 max(2×300,60)=10min，故 20min 前的行会进入候选
+      // （窗口留在 1h 兜底的话，20min 的行连扫描都进不来，用例就测不到止血）。
+      taskRepo.findOne.mockResolvedValue({ id: "task-1", timeout: 300 });
+      taskRepo.find.mockResolvedValue([
+        makeTask({ id: "task-1", timeout: 300 }),
+      ]);
+      taskRepo.findBy.mockResolvedValue([
+        makeTask({ id: "task-1", timeout: 300 }),
+      ]);
+    };
+
+    /** 事务替身：记录终态 UPDATE 的 ids 与 patch（断言实际副作用）。 */
+    const installTransaction = () => {
+      const qb = makeUpdateQb({ affected: 0, raw: [] });
+      const manager = {
+        query: jest.fn(async () => [[], 1]),
+        createQueryBuilder: () => qb,
+      };
+      dataSource.transaction.mockImplementation(async (fn: any) => fn(manager));
+      return qb;
+    };
+
+    it("STOPGAP: a broadcast row without executor identity past the stale threshold is NOT judged TIMEOUT/FAILED", async () => {
+      await makeLeader();
+      // 广播行：isBroadcast=true，executorId/executorAddress 双空（dispatchBroadcast
+      // 的真实落库形态）。机队其实仍在跑，但 sweep 探测不到。
+      const broadcastRow = mkRow({ id: "exec-broadcast" });
+      installFind([broadcastRow]);
+      setupTask();
+      const qb = installTransaction();
+      // 排除计数：本轮有 1 条广播行被挡在候选集外。
+      execRepo.count.mockResolvedValue(1);
+
+      await service.recoverStaleExecutions();
+
+      // ① 行为（反证主判据）：该行不进任何回收桶 → 没有终态事务、没有 UPDATE、
+      //    没有 kill、没有重试。把实现里的候选排除项删掉 ⇒ 这里立刻变红
+      //    （广播行被置 TIMEOUT + 触发 re-enqueue = 真双跑起点）。
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(qb.where).not.toHaveBeenCalled();
+      expect(executorService.notifyExecutorKill).not.toHaveBeenCalled();
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      // ② 形态：候选 WHERE 真的带上了排除项（Raw：整体替换该键条件，跨列 OR，
+      //    不会与既有的 status AND startTime 抢优先级）。
+      const scanWhere = execRepo.find.mock.calls[0][0].where;
+      expect(scanWhere.status).toBe(ExecutionStatus.RUNNING);
+      expect(scanWhere.isBroadcast.type).toBe("raw");
+      const exclusionSql = scanWhere.isBroadcast.getSql(
+        "TaskExecution.isBroadcast",
+      );
+      expect(exclusionSql).toContain(
+        '"TaskExecution"."isBroadcast" IS NOT TRUE',
+      );
+      expect(exclusionSql).toContain(
+        '"TaskExecution"."executorAddress" IS NOT NULL',
+      );
+      // 根治（迁移 1790000000202）后排除项**收窄**：带目标集合的广播行走逃生口
+      // （不再被排除）。`jsonb_typeof` 守卫不可省——`jsonb_array_length` 对服
+      // 标量输入直接报错，脏数据会让整个 sweep 查询红掉。
+      expect(exclusionSql).toContain(
+        '"TaskExecution"."broadcastTargetIds" IS NOT NULL',
+      );
+      expect(exclusionSql).toContain(
+        'jsonb_typeof("TaskExecution"."broadcastTargetIds") = \'array\'',
+      );
+      expect(exclusionSql).toContain(
+        'jsonb_array_length("TaskExecution"."broadcastTargetIds") > 0',
+      );
+    });
+
+    it("control: a non-broadcast stale row is still judged TIMEOUT (the stopgap does not suspend recovery)", async () => {
+      await makeLeader();
+      // 同 age 的普通行（非广播 + 有 executorAddress）——必须照常进超时桶。
+      const normalRow = mkRow({
+        id: "exec-normal",
+        isBroadcast: false,
+        executorAddress: "host:3002",
+      });
+      installFind([normalRow]);
+      setupTask();
+      const qb = installTransaction();
+      execRepo.count.mockResolvedValue(0);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(qb.where).toHaveBeenCalledTimes(1);
+      const [whereSql, params] = qb.where.mock.calls[0];
+      expect(whereSql).toContain('"status" IN (:...gate)');
+      expect(params.ids).toEqual(["exec-normal"]);
+      expect(qb.set.mock.calls[0][0]).toMatchObject({
+        status: ExecutionStatus.TIMEOUT,
+        failureReason: ExecutionFailureReason.TIMEOUT,
+      });
+    });
+
+    it("a broadcast row that DOES have an executor address keeps the original recovery path", async () => {
+      // 排除项只挡「无身份」的广播行，不是"广播行一律不回收"——
+      // 存量修复 / 根治（broadcastTargetIds 落到 executorAddress）后自动回到扫描。
+      await makeLeader();
+      const broadcastWithAddress = mkRow({
+        id: "exec-broadcast-addressed",
+        isBroadcast: true,
+        executorAddress: "host:3002",
+      });
+      installFind([broadcastWithAddress]);
+      setupTask();
+      const qb = installTransaction();
+      execRepo.count.mockResolvedValue(0);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(qb.where.mock.calls[0][1].ids).toEqual([
+        "exec-broadcast-addressed",
+      ]);
+    });
+
+    it("records how many broadcast rows WITHOUT a target set were excluded (observability)", async () => {
+      await makeLeader();
+      installFind([]);
+      setupTask();
+      installTransaction();
+      execRepo.count.mockResolvedValue(3);
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      // 计数查询的谓词必须与排除项**严格互补**（否则两个口径会各自漂移）。
+      // 根治后语义 = 「**无目标集合**的广播行数」：除了 status/startTime/
+      // isBroadcast=TRUE/executorAddress IS NULL，还必须带上「不是非空数组」
+      // 这一支（否则会把已经能进扫描的行算成"被排除"）。
+      expect(execRepo.count).toHaveBeenCalledTimes(1);
+      const countWhere = execRepo.count.mock.calls[0][0].where;
+      expect(countWhere.status).toBe(ExecutionStatus.RUNNING);
+      expect(countWhere.isBroadcast).toBe(true);
+      expect(countWhere.executorAddress.type).toBe("isNull");
+      expect(countWhere.startTime.type).toBe("lessThan");
+      expect(countWhere.broadcastTargetIds.type).toBe("raw");
+      const countSql = countWhere.broadcastTargetIds.getSql(
+        "TaskExecution.broadcastTargetIds",
+      );
+      expect(countSql).toContain(
+        '"TaskExecution"."broadcastTargetIds" IS NULL',
+      );
+      expect(countSql).toContain("jsonb_array_length");
+      // 观测口径：logger（recordRuntime 需先在 metrics/runtime-metrics.ts 注册
+      // 计数器，不在本切片写域内）。文案必须点明**新的语义**（无目标集合），
+      // 否则运维会把「管不到的广播行」误读成「所有广播行」。
+      const warned = warnSpy.mock.calls.map((c) => String(c[0]));
+      expect(warned.some((m) => m.includes("REC-01-broadcast: 3"))).toBe(true);
+      expect(warned.some((m) => m.includes("correctness-security #3"))).toBe(
+        true,
+      );
+      expect(warned.some((m) => m.includes("NO broadcastTargetIds"))).toBe(
+        true,
+      );
+    });
+
+    it("treats isBroadcast = NULL (pre-migration rows) as non-broadcast — the exclusion must not lose them", async () => {
+      // 实体契约：isBroadcast 可空且存量行不回填，"保守按非广播处理"。
+      // 若排除项写成 `= false`，NULL 行既不在候选集也不在排除集 ⇒ 永久 RUNNING。
+      await makeLeader();
+      const legacyRow = mkRow({
+        id: "exec-legacy-null-broadcast",
+        isBroadcast: null,
+        executorAddress: null,
+      });
+      installFind([legacyRow]);
+      setupTask();
+      const qb = installTransaction();
+      execRepo.count.mockResolvedValue(0);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(qb.where.mock.calls[0][1].ids).toEqual([
+        "exec-legacy-null-broadcast",
+      ]);
+    });
+  });
+
   // P2: sweep 重试预算兑现。worker 在 claim 后崩溃的执行只能等 stale sweep
   // 收敛（processor 不再 claim RUNNING），sweep 赢家必须在预算未耗尽时
   // re-enqueue（新 PENDING execution + 入队），且 re-enqueue 前先 best-effort
   // kill 原执行器进程。开关 STALE_RECOVERY_RETRY_ENABLED 默认开。
+  // correctness #3 **根治**（阶段 ④）：广播行恢复时的**逐目标**收尾。
+  //
+  // 反证（旧实现必红）：恢复路径只调一次 `notifyExecutorKill(exec.id, null,
+  // null)`（地址为空 ⇒ 内部 `if (!executorAddress) return;` ⇒ **零 kill**），
+  // 然后照常 re-enqueue ⇒ 机队上出现同一任务的第二副本（真双跑）。
+  describe("recoverStaleExecutions broadcast recovery fan-out (correctness #3 phase ④)", () => {
+    const BROADCAST_ID = "exec-broadcast-recover";
+    const mkRow = (overrides: Record<string, unknown> = {}) => ({
+      id: BROADCAST_ID,
+      taskId: "task-1",
+      taskName: "broadcast-task",
+      status: ExecutionStatus.RUNNING,
+      // 2h 前：远超 max(2×300s,60s) 与绝对兜底 max(6×300s,5min) ⇒ 必被恢复。
+      startTime: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      isBroadcast: true,
+      executeMode: "broadcast",
+      executorId: null,
+      executorAddress: null,
+      broadcastTargetIds: ["row-a", "row-b"],
+      retryCount: 0,
+      triggerType: "cron",
+      params: {},
+      errorMessage: null,
+      endTime: null,
+      ...overrides,
+    });
+
+    const matchesTimeOp = (op: any, v: Date): boolean => {
+      switch (op?.type) {
+        case "lessThan":
+          return v < op.value;
+        case "moreThan":
+          return v > op.value;
+        case "equal":
+          return v.getTime() === new Date(op.value).getTime();
+        case "and":
+          return (op.value as any[]).every((child) => matchesTimeOp(child, v));
+        default:
+          throw new Error(`unexpected time operator: ${op?.type}`);
+      }
+    };
+
+    const matchesExclusion = (op: any, row: any): boolean => {
+      if (op?.type !== "raw") {
+        throw new Error(`unexpected isBroadcast operator: ${op?.type}`);
+      }
+      const hasTargets =
+        Array.isArray(row.broadcastTargetIds) &&
+        row.broadcastTargetIds.length > 0;
+      return (
+        row.isBroadcast !== true || row.executorAddress != null || hasTargets
+      );
+    };
+
+    /** 扫描恒只返回给定行（PENDING 桶恒空）。 */
+    const setupScan = (row: any, task: Task) => {
+      execRepo.find.mockImplementation(async (opts: any) => {
+        const branches = Array.isArray(opts?.where)
+          ? opts.where
+          : [opts?.where];
+        if (!branches.some((b: any) => b?.status === ExecutionStatus.RUNNING)) {
+          return [];
+        }
+        return branches.some(
+          (b: any) =>
+            b?.status === ExecutionStatus.RUNNING &&
+            matchesTimeOp(b.startTime, row.startTime) &&
+            (b.id ? row.id > b.id.value : true) &&
+            matchesExclusion(b.isBroadcast, row),
+        )
+          ? [row]
+          : [];
+      });
+      taskRepo.findOne.mockResolvedValue({ id: "task-1", timeout: 300 });
+      taskRepo.find.mockResolvedValue([task]);
+      taskRepo.findBy.mockResolvedValue([task]);
+      const updateQb = makeUpdateQb({
+        affected: 1,
+        raw: [{ id: row.id, executorAddress: null }],
+      });
+      dataSource.transaction.mockImplementation(async (fn: any) =>
+        fn({
+          query: jest.fn(async () => [[], 1]),
+          createQueryBuilder: () => updateQb,
+        }),
+      );
+      return updateQb;
+    };
+
+    /**
+     * 执行器快照的**两次**查询替身：① 活性探测（判 defer）；② kill 之后的复探
+     * （判"能否重试"）。返回两段的 mock 供断言。
+     */
+    const reportExecutorsSequence = (
+      first: Array<Record<string, unknown>>,
+      second: Array<Record<string, unknown>> | Error,
+    ) => {
+      const find = jest.fn();
+      find.mockResolvedValueOnce(first);
+      if (second instanceof Error) find.mockRejectedValueOnce(second);
+      else find.mockResolvedValueOnce(second);
+      dataSource.getRepository.mockReturnValue({ find });
+      return find;
+    };
+
+    const targetRow = (
+      id: string,
+      extra: Record<string, unknown> = {},
+    ): Record<string, unknown> => ({
+      id,
+      address: `host-${id}:3002`,
+      status: ExecutorStatus.ONLINE,
+      runningExecutionIds: [],
+      ...extra,
+    });
+
+    it("kills EVERY broadcast target and releases EVERY broadcast slot before retry", async () => {
+      await makeLeader();
+      const row = mkRow();
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      // ① 活性探测：两个目标都不在上报本 executionId（已死）⇒ 不 defer。
+      // ② kill 之后的复探：同样都不在上报 ⇒ 允许重试。
+      reportExecutorsSequence(
+        [targetRow("row-a"), targetRow("row-b")],
+        [targetRow("row-a"), targetRow("row-b")],
+      );
+
+      await service.recoverStaleExecutions();
+
+      // 逐目标 kill（每个目标带自己的 address + executorId：pull 同址多行也不会
+      // 进错队列）。
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(2);
+      expect(
+        executorService.notifyExecutorKill.mock.calls.map((c: any[]) => c),
+      ).toEqual([
+        [BROADCAST_ID, "host-row-a:3002", "row-a"],
+        [BROADCAST_ID, "host-row-b:3002", "row-b"],
+      ]);
+      // 逐目标释放**广播占坑**（按 id，不是 runningTaskCount）。
+      expect(executorService.releaseBroadcastSlotById).toHaveBeenCalledTimes(2);
+      expect(
+        executorService.releaseBroadcastSlotById.mock.calls.map(
+          (c: any[]) => c[0],
+        ),
+      ).toEqual(["row-a", "row-b"]);
+      // 收尾之后才允许重试，且 kill 必须先于重排。
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(
+        executorService.notifyExecutorKill.mock.invocationCallOrder[1],
+      ).toBeLessThan(
+        executorService.scheduleRetryAfterRecovery.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("suppresses the retry when a target still reports the execution after the kill fan-out", async () => {
+      await makeLeader();
+      const row = mkRow();
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      // kill 之后 row-b 仍在上报 ⇒ 无法证明已终止 ⇒ 本轮不重派（只释放）。
+      reportExecutorsSequence(
+        [targetRow("row-a"), targetRow("row-b")],
+        [
+          targetRow("row-a"),
+          targetRow("row-b", { runningExecutionIds: [BROADCAST_ID] }),
+        ],
+      );
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(2);
+      // 释放照做（占坑不泄漏）……
+      expect(executorService.releaseBroadcastSlotById).toHaveBeenCalledTimes(2);
+      // ……但绝不重派（双跑的唯一入口就在这里）。
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      const warned = warnSpy.mock.calls.map((c) => String(c[0]));
+      expect(
+        warned.some(
+          (m) => m.includes("REC-01-broadcast-retry") && m.includes("row-b"),
+        ),
+      ).toBe(true);
+    });
+
+    it("suppresses the retry when the recorded target rows no longer exist", async () => {
+      await makeLeader();
+      const row = mkRow({ broadcastTargetIds: ["row-gone"] });
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      // 探测：目标行已被删除（空快照）⇒ 不 defer；复探同样为空。
+      reportExecutorsSequence([], []);
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      // 没有可寻路的目标 ⇒ 一个 kill 都发不出去（不是"零 kill 装作成功"）。
+      expect(executorService.notifyExecutorKill).not.toHaveBeenCalled();
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      expect(
+        warnSpy.mock.calls
+          .map((c) => String(c[0]))
+          .some((m) => m.includes("none of them resolves")),
+      ).toBe(true);
+    });
+
+    it("suppresses the retry when the post-kill re-probe degrades", async () => {
+      await makeLeader();
+      const row = mkRow();
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      reportExecutorsSequence(
+        [targetRow("row-a"), targetRow("row-b")],
+        new Error("connection terminated"),
+      );
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      expect(
+        warnSpy.mock.calls
+          .map((c) => String(c[0]))
+          .some((m) => m.includes("liveness re-probe failed")),
+      ).toBe(true);
+    });
+
+    it("does not release a target slot twice when the callback already claimed the gate", async () => {
+      await makeLeader();
+      const row = mkRow();
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      reportExecutorsSequence(
+        [targetRow("row-a"), targetRow("row-b")],
+        [targetRow("row-a"), targetRow("row-b")],
+      );
+      // 回调已为两个目标抢到 SETNX 闸 ⇒ sweep 不得再减。
+      redisLockService.setIfAbsent.mockResolvedValue(false);
+
+      await service.recoverStaleExecutions();
+
+      expect(redisLockService.setIfAbsent).toHaveBeenCalledTimes(2);
+      expect(redisLockService.setIfAbsent).toHaveBeenCalledWith(
+        // 键模板必须与回调侧**逐字一致**（否则迟到回调会再减一格）。
+        `slot-release:${BROADCAST_ID}:host-row-a:3002`,
+        10 * 60_000,
+      );
+      expect(executorService.releaseBroadcastSlotById).not.toHaveBeenCalled();
+    });
+
+    it("uses the SAME slot-release key template as the callback collaborator", () => {
+      // 两处字面量必须一致——没有类型系统能钉住它，故用源码级契约断言
+      // （先例：protocol-version-consistency.spec.ts 读源文本钉三端常量）。
+      const keyPattern =
+        /slot-release:\$\{executionId\}:\$\{(?:address|targetAddress)\}/;
+      const schedulerSrc = fs.readFileSync(
+        path.resolve(__dirname, "../scheduler.service.ts"),
+        "utf8",
+      );
+      const callbackSrc = fs.readFileSync(
+        path.resolve(
+          __dirname,
+          "../../task/execution-callback.collaborator.ts",
+        ),
+        "utf8",
+      );
+      expect(schedulerSrc).toMatch(keyPattern);
+      expect(callbackSrc).toContain("slot-release:${executionId}:${address}");
+    });
+
+    it("control: a single (non-broadcast) row keeps the one-shot kill + retry path", async () => {
+      await makeLeader();
+      const row = mkRow({
+        id: "exec-single",
+        isBroadcast: false,
+        broadcastTargetIds: null as unknown as string[],
+        executorAddress: "host:3002",
+      });
+      setupScan(row, makeTask({ id: "task-1", timeout: 300, maxRetry: 3 }));
+      reportExecutorsSequence([], []);
+
+      await service.recoverStaleExecutions();
+
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledTimes(1);
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledWith(
+        "exec-single",
+        "host:3002",
+        // 夹具行的 executorId 显式为 null（迁移前存量行形态）⇒ 原样透传，
+        // 由 notifyExecutorKill 回落地址寻路并 warn（既有语义，未改）。
+        null,
+      );
+      expect(executorService.releaseBroadcastSlotById).not.toHaveBeenCalled();
+      expect(executorService.scheduleRetryAfterRecovery).toHaveBeenCalledTimes(
+        1,
+      );
+    });
+  });
+
+  // correctness #3 **根治**（阶段 ③）：广播行按**目标集合**判活性。
+  //
+  // 反证（旧实现 / 只剩止血时必红）：`collectRunningLiveness` 对两个身份列皆空的
+  // 行直接 `continue` ⇒ 机队明明还在 `runningExecutionIds` 里上报该 executionId，
+  // 该行仍被判 TIMEOUT/FAILED、kill 空转、随后再广播一次（真双跑）。
+  describe("recoverStaleExecutions broadcast target liveness (correctness #3 root fix)", () => {
+    const mkRow = (overrides: Record<string, unknown> = {}) => ({
+      id: "exec-broadcast",
+      taskId: "task-1",
+      status: ExecutionStatus.RUNNING,
+      // 20min > max(2×300s, 60s) = 10min（超 stale 阈值）；< 绝对兜底 30min。
+      startTime: new Date(Date.now() - 20 * 60 * 1000),
+      // 广播行的真实落库形态：isBroadcast=true、两个身份列皆空、**有**目标集合。
+      isBroadcast: true,
+      executorId: null,
+      executorAddress: null,
+      broadcastTargetIds: ["row-a"],
+      errorMessage: null,
+      endTime: null,
+      ...overrides,
+    });
+
+    /** startTime 维度算子求值（lessThan / moreThan / equal / and）。 */
+    const matchesTimeOp = (op: any, v: Date): boolean => {
+      switch (op?.type) {
+        case "lessThan":
+          return v < op.value;
+        case "moreThan":
+          return v > op.value;
+        case "equal":
+          return v.getTime() === new Date(op.value).getTime();
+        case "and":
+          return (op.value as any[]).every((child) => matchesTimeOp(child, v));
+        default:
+          throw new Error(`unexpected time operator: ${op?.type}`);
+      }
+    };
+
+    /**
+     * 候选谓词求值（含**收窄后**的广播排除项）。
+     *
+     * 判据与实现**同一份语义**：`isBroadcast IS NOT TRUE OR executorAddress IS
+     * NOT NULL OR 有目标集合`。缺键 ⇒ 抛错（不静默放行：那会让"排除项被删掉"
+     * 变成假绿）。
+     */
+    const matchesExclusion = (op: any, row: any): boolean => {
+      if (op?.type !== "raw") {
+        throw new Error(`unexpected isBroadcast operator: ${op?.type}`);
+      }
+      const hasTargets =
+        Array.isArray(row.broadcastTargetIds) &&
+        row.broadcastTargetIds.length > 0;
+      return (
+        row.isBroadcast !== true || row.executorAddress != null || hasTargets
+      );
+    };
+
+    const installFind = (rows: any[]) => {
+      execRepo.find.mockImplementation(async (opts: any) => {
+        const branches = Array.isArray(opts?.where)
+          ? opts.where
+          : [opts?.where];
+        if (!branches.some((b: any) => b?.status === ExecutionStatus.RUNNING)) {
+          return [];
+        }
+        return rows.filter(
+          (r) =>
+            r.status === ExecutionStatus.RUNNING &&
+            branches.some(
+              (b: any) =>
+                b?.status === ExecutionStatus.RUNNING &&
+                matchesTimeOp(b.startTime, r.startTime) &&
+                (b.id ? r.id > b.id.value : true) &&
+                matchesExclusion(b.isBroadcast, r),
+            ),
+        );
+      });
+    };
+
+    const setupTask = () => {
+      taskRepo.findOne.mockResolvedValue({ id: "task-1", timeout: 300 });
+      taskRepo.find.mockResolvedValue([
+        makeTask({ id: "task-1", timeout: 300 }),
+      ]);
+      taskRepo.findBy.mockResolvedValue([
+        makeTask({ id: "task-1", timeout: 300 }),
+      ]);
+    };
+
+    const installTransaction = () => {
+      const qb = makeUpdateQb({ affected: 0, raw: [] });
+      const manager = {
+        query: jest.fn(async () => [[], 1]),
+        createQueryBuilder: () => qb,
+      };
+      dataSource.transaction.mockImplementation(async (fn: any) => fn(manager));
+      return qb;
+    };
+
+    /** 执行器快照替身（活性探测的 goGetRepository(Executor).find）。 */
+    const reportExecutors = (
+      rows: Array<{
+        id: string;
+        address: string;
+        status: ExecutorStatus;
+        runningExecutionIds: string[] | null;
+      }>,
+    ) => {
+      dataSource.getRepository.mockReturnValue({
+        find: jest.fn().mockResolvedValue(rows),
+      });
+    };
+
+    it("defers a broadcast row whose target executor reports it as running", async () => {
+      await makeLeader();
+      const row = mkRow();
+      installFind([row]);
+      setupTask();
+      const qb = installTransaction();
+      execRepo.count.mockResolvedValue(0);
+      // 目标 row-a 在线且明确上报该 executionId。
+      reportExecutors([
+        {
+          id: "row-a",
+          address: "host-a:3002",
+          status: ExecutorStatus.ONLINE,
+          runningExecutionIds: ["exec-broadcast"],
+        },
+      ]);
+
+      await service.recoverStaleExecutions();
+
+      // ① 行为：没有终态事务、没有 UPDATE、没有 kill、没有重试。
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(qb.where).not.toHaveBeenCalled();
+      expect(executorService.notifyExecutorKill).not.toHaveBeenCalled();
+      expect(executorService.scheduleRetryAfterRecovery).not.toHaveBeenCalled();
+      // ② 探测确实按**目标 id** 查了执行器（不是按地址、也不是跳过）。
+      const probeWhere = (dataSource.getRepository as jest.Mock).mock.results[0]
+        .value.find.mock.calls[0][0].where;
+      expect(probeWhere).toEqual([{ id: In(["row-a"]) }]);
+    });
+
+    it("defers when ANY target is still running (half-killed fleet is still alive)", async () => {
+      await makeLeader();
+      installFind([mkRow({ broadcastTargetIds: ["row-a", "row-b"] })]);
+      setupTask();
+      installTransaction();
+      execRepo.count.mockResolvedValue(0);
+      reportExecutors([
+        {
+          id: "row-a",
+          address: "host-a:3002",
+          status: ExecutorStatus.ONLINE,
+          runningExecutionIds: [], // 已被杀干净
+        },
+        {
+          id: "row-b",
+          address: "host-b:3002",
+          status: ExecutorStatus.ONLINE,
+          runningExecutionIds: ["exec-broadcast"], // 还在跑
+        },
+      ]);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it("recovers a broadcast row when NO target reports it as running", async () => {
+      await makeLeader();
+      installFind([mkRow({ broadcastTargetIds: ["row-a", "row-b"] })]);
+      setupTask();
+      const qb = installTransaction();
+      execRepo.count.mockResolvedValue(0);
+      reportExecutors([
+        {
+          id: "row-a",
+          address: "host-a:3002",
+          status: ExecutorStatus.ONLINE,
+          runningExecutionIds: [],
+        },
+        {
+          id: "row-b",
+          address: "host-b:3002",
+          status: ExecutorStatus.OFFLINE,
+          runningExecutionIds: ["exec-broadcast"],
+        },
+      ]);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(qb.where.mock.calls[0][1].ids).toEqual(["exec-broadcast"]);
+    });
+
+    it("recovers when the only target is OFFLINE despite a stale report", async () => {
+      await makeLeader();
+      installFind([mkRow()]);
+      setupTask();
+      installTransaction();
+      execRepo.count.mockResolvedValue(0);
+      reportExecutors([
+        {
+          id: "row-a",
+          address: "host-a:3002",
+          status: ExecutorStatus.OFFLINE,
+          runningExecutionIds: ["exec-broadcast"],
+        },
+      ]);
+
+      await service.recoverStaleExecutions();
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it("applies the SAME absolute fallback ceiling as single dispatch (6×timeout)", async () => {
+      await makeLeader();
+      // 40min > max(6×300s=30min, 5min) ⇒ 即使目标谎报仍在跑也强制恢复。
+      installFind([
+        mkRow({ startTime: new Date(Date.now() - 40 * 60 * 1000) }),
+      ]);
+      setupTask();
+      installTransaction();
+      execRepo.count.mockResolvedValue(0);
+      reportExecutors([
+        {
+          id: "row-a",
+          address: "host-a:3002",
+          status: ExecutorStatus.ONLINE,
+          runningExecutionIds: ["exec-broadcast"],
+        },
+      ]);
+
+      await service.recoverStaleExecutions();
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the narrowed stopgap for broadcast rows WITHOUT a target set", async () => {
+      // 存量广播行（迁移前的派发）与超上限没落集合的行：扇出目标事后无从还原，
+      // 放进扫描只会重演双跑（kill 依旧 no-op）⇒ 仍然排除。
+      await makeLeader();
+      installFind([mkRow({ broadcastTargetIds: null })]);
+      setupTask();
+      installTransaction();
+      execRepo.count.mockResolvedValue(1);
+
+      await service.recoverStaleExecutions();
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(executorService.notifyExecutorKill).not.toHaveBeenCalled();
+    });
+  });
+
+  // correctness #3 **根治**（阶段 ①）：迁移 1790000000202 与实体列必须**逐字
+  // 一致**（列名 / 类型 / 可空性），且必须零回填、不需要 CONCURRENTLY。
+  //
+  // 为什么这条断言落在 scheduler spec 里：本切片的写域只含这个 spec 文件，而
+  // `broadcastTargetIds` 的**第一读者**就是同文件下方那组 sweep 用例（同文件就近
+  // 可见，读者不需要另找一处分片）。`check-index-drift` 不适用：本列没有索引。
+  describe("broadcastTargetIds column (migration 1790000000202)", () => {
+    const runMigration = async () => {
+      const statements: string[] = [];
+      const runner = {
+        query: jest.fn(async (sql: string) => {
+          statements.push(String(sql));
+        }),
+      };
+      const migration = new AddBroadcastTargetIds1790000000202();
+      await migration.up(runner as never);
+      const upStatements = [...statements];
+      statements.length = 0;
+      await migration.down(runner as never);
+      return { upStatements, downStatements: [...statements] };
+    };
+    /** 模板字面量里的换行/缩进不是 DDL 语义，比对前统一压成单空格。 */
+    const normalize = (sql: string) => sql.replace(/\s+/g, " ").trim();
+
+    it("adds exactly one nullable jsonb column on task_executions, with no backfill", async () => {
+      const { upStatements, downStatements } = await runMigration();
+
+      // 单条 ALTER TABLE 单列：迁移对称性守卫按「每条 ALTER TABLE 一个
+      // ADD/DROP COLUMN」抽取（多列逗号续写会漏判）。
+      expect(upStatements).toHaveLength(1);
+      const up = normalize(upStatements[0]);
+      expect(up).toContain('ALTER TABLE "task_executions"');
+      expect(up).toContain(
+        'ADD COLUMN IF NOT EXISTS "broadcastTargetIds" JSONB NULL',
+      );
+      // 零回填：带 DEFAULT 的 ADD COLUMN 在 PG 11+ 之前会重写全表，而且会给
+      // 存量行写一个**假的**目标集合（存量广播行的扇出目标根本没落库）。
+      expect(up).not.toMatch(/DEFAULT/i);
+      // 不需要 CONCURRENTLY（ADD COLUMN 可空无默认表达式即 catalog-only）；
+      // 若这里出现 CONCURRENTLY，说明实现抄了建索引那条路径，
+      // `transaction = false` 也会随之变成必需（本迁移刻意不这么写）。
+      expect(up.toUpperCase()).not.toContain("CONCURRENTLY");
+
+      // down 与 up 逐列对称（IF EXISTS，回滚重放无副作用）。
+      expect(downStatements).toHaveLength(1);
+      expect(normalize(downStatements[0])).toContain(
+        'DROP COLUMN IF EXISTS "broadcastTargetIds"',
+      );
+    });
+
+    it("entity declares the same column name/type/nullability as the DDL", () => {
+      const declared = getMetadataArgsStorage().columns.filter(
+        (c) =>
+          c.target === TaskExecution && c.propertyName === "broadcastTargetIds",
+      );
+      // 列名由属性名推导 ⇒ 与 DDL 的 "broadcastTargetIds" 逐字相同。
+      expect(declared).toHaveLength(1);
+      expect(declared[0].options.type).toBe("jsonb");
+      expect(declared[0].options.nullable).toBe(true);
+      expect(declared[0].options.name).toBeUndefined();
+    });
+
+    // 阶段 ②：列的**写面**契约（claim 重置 + ownedPatch 落库）。
+    //
+    // 为什么是源码级断言而不是行为断言：`task.processor.ts` 的 claim/落库在
+    // 一个 300+ 行的 handle() 里，起它的全套依赖（BullMQ job + QueryRunner +
+    // TaskService）成本远高于收益；而这两处恰恰是"漏一行就静默失效"的形态
+    // （列恒为 NULL ⇒ sweep 退回止血、产物面恒 403）。仓库既有先例：
+    // `protocol-version-consistency.spec.ts` 的 `readTsCap()` 用源码正则钉三端
+    // 常量一致性（同样理由）。
+    it("claim resets the column in the SAME atomic UPDATE, and ownedPatch persists it", () => {
+      const processorSrc = fs.readFileSync(
+        path.resolve(__dirname, "../../task/task.processor.ts"),
+        "utf8",
+      );
+      // ① claim 的原子 UPDATE：与 attemptSeq/executeMode/isBroadcast 同一处重置。
+      //    漏了它 ⇒ 重新 claim 的回合会沿用**上一回合**的目标集合。
+      const claimBlock = processorSrc.slice(
+        processorSrc.indexOf("update(TaskExecution)"),
+        processorSrc.indexOf('andWhere("status IN (:...claimable)"'),
+      );
+      expect(claimBlock).toContain("broadcastTargetIds: null");
+      expect(claimBlock).toContain(
+        'isBroadcast: task.executeMode === "broadcast"',
+      );
+
+      // ② 内存视图同步清空（派发前恒 NULL）。
+      expect(processorSrc).toContain("exec.broadcastTargetIds = null;");
+
+      // ③ ownedPatch 与 executorAddress/executorId 同款条件写：undefined 不进
+      //    patch（单播/派发失败/超上限的广播行保持 NULL）。
+      expect(processorSrc).toMatch(
+        /\.\.\.\(exec\.broadcastTargetIds !== undefined\s*\?\s*\{\s*broadcastTargetIds: exec\.broadcastTargetIds,?\s*\}\s*:\s*\{\}\)/,
+      );
+    });
+  });
+
   describe("recoverStaleExecutions retry-budget fulfilment (P2)", () => {
     const crashExec = (overrides: Record<string, unknown> = {}) => ({
       id: "exec-crash",
@@ -4414,10 +5651,13 @@ describe("SchedulerService", () => {
 
       await callback(cronCtx());
 
+      // C6：同一拍读到的行作为第 4 参（freshTask）下沉给 enqueue——否则
+      // enqueue 的 N8 会再读一次同一行。断言到行身份，不放宽成 anything。
       expect(enqueueSpy).toHaveBeenCalledWith(
         expect.objectContaining({ id: task.id }),
         "cron",
         expect.any(Number),
+        expect.objectContaining({ id: task.id }),
       );
       enqueueSpy.mockRestore();
       scheduleSpy.mockRestore();
@@ -4572,7 +5812,7 @@ describe("SchedulerService", () => {
       await makeLeader();
       const sweepQb = makeSweepQb({ waiting: [waitingExec] });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask({ maxRetry: 3 })]);
+      taskRepo.find.mockResolvedValue([makeTask({ maxRetry: 3 })]);
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4605,7 +5845,7 @@ describe("SchedulerService", () => {
         flipAffected: 0,
       });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]);
+      taskRepo.find.mockResolvedValue([makeTask()]);
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4616,7 +5856,7 @@ describe("SchedulerService", () => {
       await makeLeader();
       const sweepQb = makeSweepQb({ waiting: [waitingExec] });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]);
+      taskRepo.find.mockResolvedValue([makeTask()]);
       queue.add.mockRejectedValueOnce(new Error("redis down"));
 
       await service.wakeMutexQueuedExecutions();
@@ -4655,7 +5895,7 @@ describe("SchedulerService", () => {
         ],
       });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]);
+      taskRepo.find.mockResolvedValue([makeTask()]);
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4697,7 +5937,7 @@ describe("SchedulerService", () => {
         execute: jest.fn().mockResolvedValue({ affected: 1 }),
       };
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]);
+      taskRepo.find.mockResolvedValue([makeTask()]);
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4719,7 +5959,7 @@ describe("SchedulerService", () => {
       await makeLeader();
       const sweepQb = makeSweepQb({ waiting: [waitingExec] });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]);
+      taskRepo.find.mockResolvedValue([makeTask()]);
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4743,7 +5983,7 @@ describe("SchedulerService", () => {
       } as unknown as TaskExecution;
       const sweepQb = makeSweepQb({ waiting: [pausedExec, activeExec] });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([
+      taskRepo.find.mockResolvedValue([
         makeTask({ id: "task-paused", status: TaskStatus.PAUSED }),
         makeTask({ id: "task-active" }),
       ]);
@@ -4771,7 +6011,7 @@ describe("SchedulerService", () => {
         ],
       });
       execRepo.createQueryBuilder.mockReturnValue(sweepQb);
-      taskRepo.findBy.mockResolvedValue([makeTask()]); // ACTIVE
+      taskRepo.find.mockResolvedValue([makeTask()]); // ACTIVE
 
       await service.wakeMutexQueuedExecutions();
 
@@ -4780,6 +6020,258 @@ describe("SchedulerService", () => {
         { executionId: "exec-resumable" },
         expect.anything(),
       );
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  // C6（docs/audit/optimization-2026-12-01/api-perf.md）：调度侧周期扫描把
+  // **整行 Task**（`glueSource` 脚本正文 / `runbook` / jsonb 载荷）读进内存
+  // ——misfire 两支每 5 分钟各扫一遍 ACTIVE 任务、互斥唤醒每 10 s 扫一遍积压
+  // 执行的任务行、每次 cron 触发还把同一行读两次。这些列在判定链上一次都没
+  // 被读过，纯属库→进程搬运 + 实体水合。
+  //
+  // 本组用例按住两条不变式：
+  //   ① 每处扫描/派发读都必须带**列投影**，且投影里不得出现 `glueSource`
+  //      /`runbook`（扫描侧连 `params` 也不得读——派发前才按 id 单行取）；
+  //   ② 同一次 cron / fixed_rate 触发只读一次任务行（读取结果下沉给 enqueue）。
+  //
+  // 断言用**枚举列名**而不是 import 实现里的常量：常量与实现同源，自证式断言
+  // 抓不到「常量被改宽」。漏选判定列会让判定静默走偏（见各列注释），所以这里
+  // 逐列钉死。
+  // ══════════════════════════════════════════════════════════════════════
+  describe("C6: 扫描/派发的列投影", () => {
+    type SelectShape = Record<string, unknown> | undefined;
+
+    /** 断言 select 与期望列集**逐列等值**，且绝不包含脚本正文/运行手册。 */
+    const expectProjectedSelect = (
+      select: SelectShape,
+      expectedKeys: string[],
+    ) => {
+      // 无 select ⇒ 无投影 = 整行水合（C6 修前的形态，必红）
+      expect(select).toBeDefined();
+      expect(Object.keys(select ?? {}).sort()).toEqual(
+        [...expectedKeys].sort(),
+      );
+      // 报告点名的两个宽列：任何扫描/派发读都不得出现
+      expect(Object.keys(select ?? {})).not.toContain("glueSource");
+      expect(Object.keys(select ?? {})).not.toContain("runbook");
+    };
+
+    const expectPayloadColumns = (select: SelectShape, keys: string[]) => {
+      expect(select).toBeDefined();
+      expect(Object.keys(select ?? {})).toEqual(expect.arrayContaining(keys));
+      expect(Object.keys(select ?? {})).not.toContain("glueSource");
+      expect(Object.keys(select ?? {})).not.toContain("runbook");
+    };
+
+    const okLock = () => ({
+      key: "task:trigger:task-1",
+      lockId: "l1",
+      ttlMs: 1000,
+      released: false,
+      release: jest.fn().mockResolvedValue(undefined),
+    });
+
+    const primeEnqueueSuccess = () => {
+      const exec = { id: "exec-1", status: ExecutionStatus.PENDING };
+      execRepo.create.mockReturnValue(exec);
+      execRepo.save.mockResolvedValue(exec);
+    };
+
+    it("checkMisfires 扫描只取判定列（无 glueSource/runbook/params）", async () => {
+      await makeLeader();
+      taskRepo.find.mockClear();
+      taskRepo.find.mockResolvedValue([]);
+
+      await service.checkMisfires();
+
+      expect(taskRepo.find).toHaveBeenCalledTimes(1);
+      expectProjectedSelect(
+        (taskRepo.find.mock.calls[0][0] as { select?: SelectShape }).select,
+        [
+          // 游标 + 日志
+          "id",
+          "name",
+          "status",
+          // 缺口阈值 computeMisfireThresholdMs / 去重窗口
+          "triggerType",
+          "cronExpression",
+          "fixedRate",
+          "timezone",
+          // 判据本体
+          "lastTriggerTime",
+          "misfireStrategy",
+          // A6b：登记落点比对
+          "consumedFirePointAt",
+          // 维护窗口闸
+          "maintenanceWindows",
+          // B-6：依赖闸
+          "dependencies",
+          "runOnUpstreamFailure",
+        ],
+      );
+    });
+
+    it("auditMissedFirePoints 扫描只取落点判定列", async () => {
+      await makeLeader();
+      taskRepo.find.mockClear();
+      taskRepo.find.mockResolvedValue([]);
+
+      await (service as any).auditMissedFirePointsBody();
+
+      expect(taskRepo.find).toHaveBeenCalledTimes(1);
+      expectProjectedSelect(
+        (taskRepo.find.mock.calls[0][0] as { select?: SelectShape }).select,
+        [
+          "id",
+          "name",
+          "status",
+          "triggerType",
+          "cronExpression",
+          "timezone",
+          "lastTriggerTime",
+          "maintenanceWindows",
+        ],
+      );
+    });
+
+    it("互斥唤醒的任务行读取只取 id/status/预算/优先级", async () => {
+      await makeLeader();
+      taskRepo.find.mockClear();
+      const sweepQb: Record<string, jest.Mock> = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          {
+            id: "exec-wait-1",
+            taskId: "task-1",
+            status: ExecutionStatus.WAITING,
+            createdAt: new Date("2026-01-01T00:00:00Z"),
+          },
+        ]),
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      execRepo.createQueryBuilder.mockReturnValue(sweepQb);
+      taskRepo.find.mockResolvedValue([makeTask()]);
+
+      await service.wakeMutexQueuedExecutions();
+
+      expect(taskRepo.find).toHaveBeenCalledTimes(1);
+      expectProjectedSelect(
+        (taskRepo.find.mock.calls[0][0] as { select?: SelectShape }).select,
+        ["id", "status", "maxRetry", "priority"],
+      );
+    });
+
+    it("enqueue 的触发时重读带派发投影（不含 glueSource/runbook）", async () => {
+      await makeLeader();
+      redisLockService.acquireLock.mockResolvedValue(okLock());
+      const task = makeTask();
+      taskRepo.findOne.mockResolvedValue(task);
+      primeEnqueueSuccess();
+
+      const result = await service.enqueue(task, "manual");
+
+      expect(result).not.toBeNull();
+      expect(taskRepo.findOne).toHaveBeenCalledTimes(1);
+      const select = (
+        taskRepo.findOne.mock.calls[0][0] as { select?: SelectShape }
+      ).select;
+      expectPayloadColumns(select, [
+        "id",
+        "name",
+        "status",
+        "params",
+        "currentVersion",
+        "maxRetry",
+        "retryDelay",
+        "priority",
+        "blockStrategy",
+        "applicationId",
+        "triggerType",
+        "cronExpression",
+        "timezone",
+        "maintenanceWindows",
+      ]);
+    });
+
+    it("单次 cron 触发只读一次任务行（读取结果下沉给 enqueue）", async () => {
+      await makeLeader();
+      const scheduleSpy = jest.spyOn(nodeCron, "createTask");
+      const task = makeTask({
+        triggerType: TaskTriggerType.CRON,
+        cronExpression: "0 12 * * *",
+      });
+      await service.scheduleOne(task);
+      const callback = scheduleSpy.mock.calls[0][1] as (ctx: {
+        date: Date;
+      }) => Promise<void>;
+
+      redisLockService.acquireLock.mockResolvedValue(okLock());
+      taskRepo.findOne.mockResolvedValue(task);
+      primeEnqueueSuccess();
+      taskRepo.findOne.mockClear();
+
+      await callback(cronCtx());
+
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      // 修前：回调读整行 + enqueue 的 N8 重读整行 = 2 次
+      expect(taskRepo.findOne).toHaveBeenCalledTimes(1);
+      const select = (
+        taskRepo.findOne.mock.calls[0][0] as { select?: SelectShape }
+      ).select;
+      expectPayloadColumns(select, [
+        // 派发载荷：漏选 ⇒ 执行行 params / 版本 / 预算静默变默认值
+        "params",
+        "currentVersion",
+        "maxRetry",
+        "retryDelay",
+        "priority",
+        // A6b 落点消耗判定
+        "consumedFirePointAt",
+      ]);
+      scheduleSpy.mockRestore();
+    });
+
+    it("单次 fixed_rate 触发同样只读一次任务行", async () => {
+      await makeLeader();
+      const setIntervalSpy = jest.spyOn(global, "setInterval");
+      const task = makeTask({
+        triggerType: TaskTriggerType.FIXED_RATE,
+        fixedRate: 60,
+        cronExpression: null,
+      });
+      await service.scheduleOne(task);
+      const timerCalls = setIntervalSpy.mock.calls;
+      const timerCb = timerCalls[
+        timerCalls.length - 1
+      ][0] as () => Promise<void>;
+
+      redisLockService.acquireLock.mockResolvedValue(okLock());
+      taskRepo.findOne.mockResolvedValue(task);
+      primeEnqueueSuccess();
+      taskRepo.findOne.mockClear();
+
+      await timerCb();
+
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(taskRepo.findOne).toHaveBeenCalledTimes(1);
+      const select = (
+        taskRepo.findOne.mock.calls[0][0] as { select?: SelectShape }
+      ).select;
+      expectPayloadColumns(select, [
+        "params",
+        "currentVersion",
+        "maxRetry",
+        "retryDelay",
+        "priority",
+      ]);
+      setIntervalSpy.mockRestore();
     });
   });
 });

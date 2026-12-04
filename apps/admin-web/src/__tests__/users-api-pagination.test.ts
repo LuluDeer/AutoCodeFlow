@@ -126,10 +126,9 @@ describe('usersApi 分页契约（pageSize ≤ 100）', () => {
     expect(mockGet).toHaveBeenCalledTimes(3);
   });
 
-  it('listAll 在 total 非法时返回已拿到的一页（不猜测翻页）', async () => {
+  it('listAll 在 total 非法时抛分页错误（不猜测翻页）', async () => {
     mockGet.mockResolvedValue({ list: [makeUser(1)], total: -1, page: 1, pageSize: 100 });
-    const all = await usersApi.listAll();
-    expect(all).toHaveLength(1);
+    await expect(usersApi.listAll()).rejects.toThrow('分页响应无效');
     expect(mockGet).toHaveBeenCalledTimes(1);
   });
 

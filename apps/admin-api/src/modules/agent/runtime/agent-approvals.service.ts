@@ -8,6 +8,8 @@ import {
   type AgentApprovalStatus,
 } from "../entities/agent-approval.entity";
 import type { AgentEventInput } from "../entities/agent-event.entity";
+// N17：一句话审批的解析口径（纯函数，唯一事实源）。
+import { parseApprovalPhrase } from "./approval-phrases";
 // R9：23505 **按约束名归因**（只认 `UQ_agent_approvals_approvalKey`；见 util 头注）。
 import {
   AGENT_UNIQUE_CONSTRAINTS,
@@ -31,6 +33,12 @@ import {
  * 7 天足够覆盖「周五提交、下周一处理」的真实节奏。
  */
 export const AGENT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * R9-FIX：`expireStalePending` 单拍扫描上限（见该方法内的取值理由）。
+ * 与 `sweepStaleRunning` 的 `take: 1000` 同款纪律：扫描类操作必须有界。
+ */
+export const EXPIRE_STALE_PENDING_SCAN_CAP = 1000;
 
 /**
  * **N3（R8 缩窄版）：进入「策略指纹」的策略项**。
@@ -101,6 +109,41 @@ export function computeApprovalPolicyFingerprint(
       }),
     )
     .digest("hex");
+}
+
+/**
+ * 审批领取失败的**三态可断言理由**（`explainConsumeFailure` 的返回闭集）。
+ *
+ *   · `policy_changed` —— 行存在且仍 granted，但记录的指纹与当前不一致/缺失；
+ *   · `not_granted`    —— 行不是 granted（已被别处领取 / 被拒 / 过期）；
+ *   · `missing`        —— 行不存在。
+ */
+export type ConsumeFailureReason = "policy_changed" | "not_granted" | "missing";
+
+/**
+ * 领取失败判据的**纯函数**形态（R3）：只吃判定所需的两列，不碰仓储。
+ *
+ * 与 `AgentApprovalsService.explainConsumeFailure()` **逐字同口径**——后者是
+ * 「查行 → 调本函数」的薄壳（保留给外部调用方，`missing` 语义不变）；收件箱
+ * `pending()` 的卡点行已在内存，直接喂本函数即**零额外查询**。
+ *
+ * `row` 允许 null：只有查库路径会产生「行不存在」，内存路径恒有行
+ * （`missing` 分支在收件箱路径不可达，见 `pending()` 的调用点）。
+ */
+export function explainConsumeFailureFromRow(
+  row: Pick<AgentApproval, "status" | "policyFingerprint"> | null,
+  currentPolicyFingerprint: string | null,
+): ConsumeFailureReason {
+  if (!row) return "missing";
+  if (row.status !== "granted") return "not_granted";
+  if (
+    !currentPolicyFingerprint ||
+    !row.policyFingerprint ||
+    row.policyFingerprint !== currentPolicyFingerprint
+  ) {
+    return "policy_changed";
+  }
+  return "not_granted";
 }
 
 /**
@@ -184,6 +227,16 @@ export type ApprovalDecidedStatus = Extract<
 >;
 
 /**
+ * `approval_decided` 事件里的**人工决策种类**。
+ *
+ * 与 `status` 刻意分开：`withdraw`（工作台创建者撤回）在库里和 `deny` 一样都是
+ * `status=denied`，审计面只看 status 分不出「管理员拒绝」与「本人撤回」。本字段
+ * 只对显式传入的处置路径落（agent 主线现有调用不传 ⇒ payload 形状逐字不变，
+ * 兼容既有 4 键契约）；工作台 grant/deny/withdraw 三条路径都传。
+ */
+export type ApprovalDecisionKind = "grant" | "deny" | "withdraw";
+
+/**
  * `approval_decided` 事件的**确切 payload**（S7-G1 第四阶段）。
  *
  * ```json
@@ -212,6 +265,8 @@ export function buildApprovalDecidedPayload(input: {
   status: ApprovalDecidedStatus;
   decidedBy: string | null;
   decidedAt: Date;
+  /** 显式人工决策种类（grant/deny/withdraw）。缺席时不落键，保持旧事件兼容。 */
+  decision?: ApprovalDecisionKind;
 }): Record<string, unknown> {
   return {
     approvalKey: input.approvalKey,
@@ -220,6 +275,9 @@ export function buildApprovalDecidedPayload(input: {
     // 让「没有署名人」与「旧版事件没记这个字段」变得不可区分。
     decidedBy: input.decidedBy ?? null,
     decidedAt: input.decidedAt.toISOString(),
+    // 撤回与拒绝在库里都是 status=denied，只有 decision 能区分；调用方（工作台
+    // 审批处置）显式传入时才落，agent 主线既有 grant/deny/consume 零改动。
+    ...(input.decision ? { decision: input.decision } : {}),
   };
 }
 
@@ -433,6 +491,12 @@ export class AgentApprovalsService {
     approvalKey: string,
     decision: Extract<AgentApprovalStatus, "granted" | "denied">,
     decidedBy: string,
+    /**
+     * 显式人工决策种类（工作台 withdraw/deny/grant 用）。agent 主线既有调用
+     * 不传 ⇒ 事件 payload 形状与 4 键契约逐字不变；撤回路径传 "withdraw"，
+     * 让下游能在 status 同为 denied 时区分撤回与拒绝。
+     */
+    decisionKind?: ApprovalDecisionKind,
   ): Promise<AgentApproval | null> {
     // 时间戳**先算好再写库**：条件 UPDATE 与随后的 `approval_decided` 事件
     // 必须携带同一个时刻，否则「事件说 10:00批的、行说 10:01」每次取证都要解释。
@@ -467,6 +531,7 @@ export class AgentApprovalsService {
       status: decision,
       decidedBy,
       decidedAt,
+      decision: decisionKind,
     });
     // S1-C2：批准一张收敛操作的单时，**派生**一条会话级授权行。
     //
@@ -477,6 +542,68 @@ export class AgentApprovalsService {
       await this.deriveSessionGrant(row);
     }
     return row;
+  }
+
+  /**
+   * N17：**一句话审批**的处置入口（scoped + TTL + 指纹重算）。
+   *
+   * 与既有 `decide` 的分工：`decide` 是「已经知道要给 granted 还是 denied」的
+   * 底层条件写；本方法多两步——
+   *   ① `parseApprovalPhrase` 把整句短语解析成 `allow` / `deny` / `reset`；
+   *   ② **处置前比对策略指纹**：行上记的是申请时的策略，调用方传入的是当前
+   *      策略（`tool-executor` / controller 从权威 `AgentBoundaryService` 取值）。
+   *      不一致（或行上没有指纹）⇒ 拒绝，且**不调用 decide**，库里不动。
+   *
+   * 为什么指纹比对放在 `decide` **之前**而不是之后：`decide` 一旦命中就把
+   * pending 翻成 granted/denied（一次性消费），那之后再说「策略变了」已经
+   * 太晚——状态已经变了，下一次来的人拿到的是 ALREADY_DECIDED，而不是
+   * 「策略已变请重新申请」。fail-closed 必须在写之前。
+   *
+   * `reset` 是合法短语，但 once + TTL 模型下没有对应的授权动作：显式抛错，
+   * 让「识别到但不支持」与「根本没识别」在错误码上可区分。
+   *
+   * 一次性消费由 `decide` 的条件写 `status='pending'` 保证：同一张单第二次
+   * 调用会撞上 `AGENT_APPROVAL_ALREADY_DECIDED`（409），不产生第二份授权。
+   */
+  async decideByPhrase(
+    approvalKey: string,
+    phrase: string,
+    decidedBy: string,
+    policyFingerprint: string,
+  ): Promise<AgentApproval | null> {
+    const parsed = parseApprovalPhrase(phrase);
+    if (!parsed) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail:
+          "无法识别的审批短语（仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝 / reset）",
+      });
+    }
+    if (parsed.kind === "reset") {
+      throw new AppError("VALIDATION_FAILED", {
+        detail:
+          "reset 不对应一次性授权决策（无 all 永久授权）；请用 allow 或 deny 处置",
+      });
+    }
+
+    const row = await this.findByKey(approvalKey);
+    if (!row) {
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    // 缺指纹（存量行）与指纹不一致同判：证不了「授权依据的策略没变」就拒。
+    // 与 consume/findActiveSessionGrant 的 fail-closed 口径完全一致。
+    if (!row.policyFingerprint || row.policyFingerprint !== policyFingerprint) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail:
+          `审批所依据的策略已变更（记录=${row.policyFingerprint ?? "NULL"}，` +
+          `当前=${policyFingerprint}）——请用当前策略重新申请并审批`,
+      });
+    }
+
+    return this.decide(
+      approvalKey,
+      parsed.kind === "allow" ? "granted" : "denied",
+      decidedBy,
+    );
   }
 
   /**
@@ -509,6 +636,7 @@ export class AgentApprovalsService {
       status: ApprovalDecidedStatus;
       decidedBy: string | null;
       decidedAt: Date;
+      decision?: ApprovalDecisionKind;
     },
   ): Promise<void> {
     const sink = this.eventSink;
@@ -725,24 +853,92 @@ export class AgentApprovalsService {
     cutoff: Date,
     now: Date = new Date(),
   ): Promise<{ expired: number; sessionIds: string[] }> {
+    // R6：**一条语句**收口整批，而不是「先 find 再逐行 update」。
+    //
+    // 旧实现是教科书式的 N+1：`find` 出 W 张陈旧单，然后**串行**发 W 条
+    // `UPDATE … WHERE id = $1 AND status = 'pending'`。这条路径挂在每 5 分钟一次的
+    // cron 上（`sweepStaleApprovals`），而陈旧单的宽度由**没人处置的审批**决定——
+    // 一次事故里待批单积压到几百张，就是几百次串行往返，且全部发生在 cron 拍上。
+    //
+    // 现在：`WHERE id IN (…) AND status = 'pending'` 一次 UPDATE + `RETURNING`
+    // 直接拿回**真正命中**的行（`id` + `sessionId`）。语句数从 W 降到 1，而
+    // 语义**一字未改**：
+    //   · 条件写仍然钉住 `status='pending'` —— 与人工 grant/deny 并发时先到者赢，
+    //     `RETURNING` 只会回被本次改成 expired 的行，没抢到的不会出现在结果里
+    //     （等价于旧实现的 `res.affected` 判断）；
+    //   · 返回的 `sessionIds` 仍是**命中行**的去重集合，不是「扫描到的」集合——
+    //     这点很关键：把没抢到的会话也算进去，会让调用方去收敛一个刚刚被人批准的
+    //     会话（正是 PK-19 三要素里第 ③ 条要防的误杀）。
+    //
+    // 为什么用 QueryBuilder 而不是 `repo.update(...).returning(...)`：
+    // Repository.update 的返回值没有 returning 通道（TypeORM 1.x 的
+    // `UpdateResult.raw` 只在 QueryBuilder 链上被填充）。同款先例见
+    // `task/execution-terminal.ts` 的终态条件写。
+    // R9-FIX（P2）：扫描必须有上限。此前 `find` 无 `take` ⇒ 陈旧单宽度由事故
+    // 宽度决定，且整批 id 会一次性灌进下面的 UPDATE。
+    //
+    // 取 1000 的理由（与 `sweepStaleRunning` 的 `take: 1000`、
+    // `agent-backlog.service.ts` 的同款纪律对齐）：cron 每 5 分钟一拍，1000 张/
+    // 拍 = 12 万张/天，远超任何真实积压；单拍工作量有界（一次 UPDATE + 至多
+    // 1000 次会话收敛读），不会把 cron 拍拖成分钟级。剩下的陈旧单**不会丢**：
+    // 下一拍继续扫（`createdAt` 是单调的，先扫到的必是最老的，不会饿死新单）。
     const stale = await this.approvals.find({
       where: { status: "pending", createdAt: LessThan(cutoff) },
       select: { id: true, sessionId: true },
+      order: { createdAt: "ASC" },
+      take: EXPIRE_STALE_PENDING_SCAN_CAP,
     });
+    if (stale.length === 0) return { expired: 0, sessionIds: [] };
+
+    // R9-FIX（P2）：`IN (:...ids)` 会把 W 张单展开成 W 个绑定参数，PG 扩展协议的
+    // 上限是 65535（实测 65535 OK / 65536 FAIL）⇒ 积压超过 6.5 万张时整批 UPDATE
+    // 被拒，**陈旧单永不过期**，会话永久 `waiting_input`（正是 PK-19 要消灭的
+    // 死状态）。改 `= ANY(:ids::uuid[])`：整批 id 是**一个**数组参数，参数个数
+    // 恒为 5（status/decidedBy/decidedAt + ids 数组 + pending 谓词），与 W 无关。
+    // 配合上面的 `take`，这里的宽度已被 1000 钉死——两道防线都留着：`take` 限
+    // 单拍工作量，`ANY` 保证「即便有人调大 cap 也不会踩 PG 的参数上限」。
+    //
+    // 语义等价（NULL 处理逐项核对）：
+    //   · `"id"` 是 NOT NULL 主键 ⇒ 「列值为 NULL」分支不可达；
+    //   · ids 里混入 NULL：`IN (a,NULL)` 与 `= ANY(ARRAY[a,NULL])` 都是「命中 a
+    //     时 TRUE，否则 NULL」⇒ WHERE 只认 TRUE，过滤结果一致；
+    //   · 空数组：`IN ()` 语法错误、`= ANY(ARRAY[]::uuid[])` 为 FALSE——上方
+    //     `stale.length === 0` 已提前返回，此差异不可达。
+    //   · 条件写语义不变：仍钉住 `"status" = 'pending'`，与人工 grant/deny 并发时
+    //     先到者赢，`RETURNING` 只回本次真正改掉的行。
+    const result = await this.approvals
+      .createQueryBuilder()
+      .update(AgentApproval)
+      .set({
+        status: "expired",
+        decidedBy: "system:approval-ttl",
+        decidedAt: now,
+      })
+      .where('"id" = ANY(:ids::uuid[])', { ids: stale.map((row) => row.id) })
+      .andWhere('"status" = :pending', { pending: "pending" })
+      .returning(["id", "sessionId"])
+      .execute();
+
+    const rows = (result.raw ?? []) as Array<{
+      id?: string;
+      sessionId?: string;
+    }>;
     const sessionIds = new Set<string>();
-    let expired = 0;
-    for (const row of stale) {
-      const res = await this.approvals.update(
-        { id: row.id, status: "pending" },
-        {
-          status: "expired",
-          decidedBy: "system:approval-ttl",
-          decidedAt: now,
-        },
-      );
-      if (res.affected) {
-        expired += 1;
-        sessionIds.add(row.sessionId);
+    for (const row of rows) {
+      if (typeof row.sessionId === "string") sessionIds.add(row.sessionId);
+    }
+    // `affected` 与 RETURNING 行数应当一致；驱动不返回 raw 时以 affected 为准。
+    const expired = rows.length > 0 ? rows.length : (result.affected ?? 0);
+    if (rows.length === 0 && expired > 0) {
+      // **降级路径**：驱动没回 RETURNING 行（PG 之外的驱动 / 替身只建模 affected）。
+      // 此时退回「扫描到的会话集合」——方向是**宁可多收敛一个、不可漏收敛**：
+      // 漏收敛的后果是会话永久 waiting_input，而审批单已经被本次改成 expired，
+      // 下一拍再也扫不到它（PK-19 要消灭的正是这个死状态）。
+      // 多收敛的代价被调用方兜住：`sweepStaleApprovals` 对每个 sessionId 重新读行，
+      // 逐条要求「仍 waiting_input + waitingFor 是审批 + 已无 pending 单」三要素，
+      // 任何一条不成立就跳过——所以这里放宽不会误杀刚被人工批准/澄清中的会话。
+      for (const row of stale) {
+        if (typeof row.sessionId === "string") sessionIds.add(row.sessionId);
       }
     }
     return { expired, sessionIds: [...sessionIds] };
@@ -883,6 +1079,10 @@ export class AgentApprovalsService {
    * 是既有调用方（含既有单测）的稳定面；而"失败原因"只在**失败之后**才需要，
    * 多一次只在异常路径上发生的只读查询，比改契约便宜。
    *
+   * R3：判据已提成纯函数 `explainConsumeFailureFromRow()`；本方法保留为
+   * 「查行 → 调纯函数」的薄壳，**签名与三态语义逐字不变**（`missing` 仍只在
+   * 查库路径产生）。
+   *
    * 返回值：
    *   · `policy_changed` —— 行存在且仍 granted，但记录的指纹与当前不一致/缺失
    *   · `not_granted`    —— 行不是 granted（已被别处领取 / 被拒 / 过期）
@@ -891,18 +1091,11 @@ export class AgentApprovalsService {
   async explainConsumeFailure(
     approvalKey: string,
     currentPolicyFingerprint: string | null,
-  ): Promise<"policy_changed" | "not_granted" | "missing"> {
-    const row = await this.findByKey(approvalKey);
-    if (!row) return "missing";
-    if (row.status !== "granted") return "not_granted";
-    if (
-      !currentPolicyFingerprint ||
-      !row.policyFingerprint ||
-      row.policyFingerprint !== currentPolicyFingerprint
-    ) {
-      return "policy_changed";
-    }
-    return "not_granted";
+  ): Promise<ConsumeFailureReason> {
+    return explainConsumeFailureFromRow(
+      await this.findByKey(approvalKey),
+      currentPolicyFingerprint,
+    );
   }
 }
 

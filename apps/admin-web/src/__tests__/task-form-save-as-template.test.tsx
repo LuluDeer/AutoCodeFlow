@@ -201,10 +201,13 @@ describe('TaskFormPage「保存为模板」交互（FEAT-13）', () => {
     expect(screen.getByTestId('tpl-category-input')).toBeTruthy();
   });
 
-  it('必填项缺失时入口被校验门拦截，不打开 Modal', async () => {
+  it('必填项缺失时入口被校验门拦截，不打开 Modal（浮层可见）', async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId('save-as-template'));
     await waitFor(() => expect(screen.getByText('请输入任务名称')).toBeTruthy());
+    await waitFor(() =>
+      expect(document.querySelector('.ant-message')?.textContent ?? '').toContain('表单校验未通过'),
+    );
     expect(screen.queryByText('保存为自定义模板')).toBeNull();
   });
 
@@ -235,7 +238,7 @@ describe('TaskFormPage「保存为模板」交互（FEAT-13）', () => {
     await openTplModal();
     fireEvent.change(screen.getByTestId('tpl-name-input'), { target: { value: '夜报模板' } });
     fireEvent.click(screen.getByTestId('tpl-save-confirm'));
-    await waitFor(() => expect(screen.getByText(/已保存为模板/)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/已保存为模板/).length).toBeGreaterThan(0));
     expect(taskTemplatesApi.create).toHaveBeenCalledTimes(1);
   });
 

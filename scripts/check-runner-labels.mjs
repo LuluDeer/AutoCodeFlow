@@ -40,6 +40,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 
@@ -322,6 +323,6 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(SELF)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main());
 }

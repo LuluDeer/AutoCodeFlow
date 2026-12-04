@@ -14,6 +14,7 @@ import {
   Headers,
   Optional,
   Req,
+  Res,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { diskStorage } from "multer";
@@ -35,6 +36,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ApplicationService } from "./application.service";
+import type { ApplicationListResult } from "./application.service";
 import { AppDeploymentService } from "./app-deployment.service";
 // ARCH-23 / N-12：响应体类型标注用**专用 DTO**而非实体——实体没有 @ApiProperty，
 // @nestjs/swagger 只会 emit 空壳 schema（properties:{}），前端生成出
@@ -73,10 +75,10 @@ import { UpgradeAllDto } from "./dto/rollout.dto";
 import * as fs from "fs";
 import * as path from "path";
 // R5a：上传包内容寻址——对暂存字节流式计算 sha256，作为落盘路径成分。
-import { createHash } from "crypto";
+import { createHash, createHmac } from "crypto";
 // FEAT-21: HMAC 校验收敛到共享纯函数（与 alerts / 任务 webhook 同源）
 import { verifyWebhookSignature } from "../../common/utils/webhook-hmac.util";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { ConfigService } from "@nestjs/config";
 import { RedisLockService } from "../../common/services/redis-lock.service";
 // SEC-3：应用发布 webhook 的投递幂等（DB 唯一约束仲裁，跨实例/跨重启有效）。
@@ -219,6 +221,10 @@ export class ApplicationController {
   @ApiOperation({ summary: "获取应用列表" })
   @ApiResponse({
     status: 200,
+    // R1-2：装饰器元数据**刻意不动**（改 description/加 headers 都会让
+    // 已提交的 openapi.json 与生成物漂移，CI api-types-drift 闸要求重跑
+    // swagger:export 才能跟上）。裁剪语义写在 DTO 与 service 注释里，
+    // 响应头见下方 findAll 注释。
     description: "应用列表（env 已掩码，webhookSecret 从不查询）",
     type: [ApplicationResponseDto],
   })
@@ -226,8 +232,55 @@ export class ApplicationController {
   // @Query 一律推断成 required: true。
   @ApiQuery({ name: "projectId", required: false, type: String })
   // AUTH-01: 可选 projectId 过滤（"default" = 默认项目视图，含未分配行）。
-  findAll(@Query("projectId") projectId?: string) {
-    return this.svc.findAll(projectId);
+  // Round6: 显式透传当前用户——ADMIN/无用户由 service 走原路径，普通用户
+  // 由 service 按绑定设备收口读面（无部署的公共应用仍保留）。
+  //
+  // R1-2（截断信号）：**响应体形状不变**（信封里仍是裸数组），截断事实改用
+  // 响应头表达：
+  //   · `X-Result-Truncated: 1` —— 本次返回行数触顶（还有更老的应用没返回）；
+  //     未触顶时**不出现**该头（缺头 = 未截断，旧客户端零感知）；
+  //   · `X-Result-Limit: 500` —— 触顶时的行数上限，供 UI 直出「仅显示前 N 条」
+  //     而不必在前端手抄常量（抄一份 = 后端调上限后 UI 撒谎）。
+  // 为什么不是加字段/换信封：`data` 是裸数组，仓库里 20+ 调用点按数组消费
+  // （任务表单下拉、Agent tool-binder、部署 collaborator…），换成
+  // `{ rows, truncated }` 是破坏性变更；响应头是纯新增面，忽略即旧行为。
+  // 观测口径：前端读头渲染提示，服务端另有 logger.warn（appservice.findAllWithTruncation）。
+  findAll(
+    @Query("projectId") projectId?: string,
+    @CurrentUser() user?: { id: number; role?: UserRole } | null,
+    // R1-2：passthrough Res——只写响应头，响应体仍由框架按返回值序列化
+    // （与 executor.controller pullWork 同款用法）。可选参数：直接 new/直调的
+    // 单测不传它也能跑，行为与改动前一致。
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    // 无 user（存量直调/内部调用）时保持原调用形状：只传 projectId。
+    return this.emitListWithTruncationHeader(
+      user
+        ? this.svc.findAllWithTruncation(projectId, user)
+        : this.svc.findAllWithTruncation(projectId),
+      res,
+    );
+  }
+
+  /**
+   * R1-2：把 `findAllWithTruncation` 的元数据落到响应头，再返回**裸数组**
+   * （对外 `data` 形状与改动前逐字一致）。
+   *
+   * 头只在触顶时写：`X-Result-Truncated: 1` + `X-Result-Limit: <n>`。
+   * 不触顶时两个头都不写——「没有头」即「全量」，这样旧客户端/旧 SDK 不必
+   * 认识任何新字段，新客户端也能靠 `=== '1'` 精确判定。
+   */
+  private async emitListWithTruncationHeader(
+    pending: Promise<ApplicationListResult>,
+    res?: Response,
+  ) {
+    const { rows, truncated, limit } = await pending;
+    // 直调（无 Nest 注入的 res）时跳过——头是可观测性附加面，不该让主链失败。
+    if (truncated && typeof res?.setHeader === "function") {
+      res.setHeader("X-Result-Truncated", "1");
+      res.setHeader("X-Result-Limit", String(limit));
+    }
+    return rows;
   }
 
   @Get(":id")
@@ -240,8 +293,12 @@ export class ApplicationController {
   // F-41（UIUX 审计 P1-2）：应用详情是审计在列的深链之一（/applications/abc
   // 旧实现 500）——非 UUID 在进 service/DB 前先 400（第一道防线；全局 22P02
   // 兜底映射见 http-exception.filter）。
-  findById(@Param("id", ParseUuidShapePipe) id: string) {
-    return this.svc.findById(id);
+  // Round6: 非属主且非公共应用在 service 层 404（与不存在同形）。
+  findById(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: { id: number; role?: UserRole } | null,
+  ) {
+    return user ? this.svc.findById(id, user) : this.svc.findById(id);
   }
 
   // R1: application lifecycle (create/update/delete) plus all deployment
@@ -708,15 +765,21 @@ export class ApplicationController {
       }
     }
 
-    // SEC-R3-4（P2）：同一签名在窗内重复到达时不再重复 update/upgrade
-    // （旧实现每次重放都会把版本元数据再写一遍，并在 triggerDeploy 时对
-    // 所有 RUNNING 部署**再发起一轮滚动升级**）。首投放行；命中返回
+    // SEC-R3-4（P2）：同一业务投递（rawBody 相同）在窗内重复到达时不再重复
+    // update/upgrade（旧实现每次重放都会把版本元数据再写一遍，并在 triggerDeploy
+    // 时对**所有 RUNNING 部署再发起一轮滚动升级**）。首投放行；命中返回
     // `{deduplicated:true}`（200 让 CI 停止重试）。Redis 不可达 fail-open。
     if (this.replayGuard) {
-      // 键必须用签名：delivery 头不在 HMAC 覆盖范围内，拿它做键等于让攻击者
-      // 改一个头就绕过去重。delivery 仅记录在日志里。
-      const key = `webhook:app:${targetApp.id}:${createHash("sha256")
-        .update(signature ?? "")
+      // 键不得用请求签名：签名 = HMAC(secret, `${timestamp}.${rawBody}`)，
+      // CI 换个时间戳重签就得到新签名 → 新键 → 绕过去重（SEC-R3-4 漏网）。
+      // 改用与上面 verify 同一个服务端 secret 对 **rawBody 本身** 的 HMAC-SHA256
+      // 短前缀：timestamp 不入键（重签仍落同键），异 rawBody 落异键（不误杀），
+      // 外部无 secret 无法伪造/碰撞；delivery 头不在 HMAC 覆盖内，只记日志。
+      const key = `webhook:app:${targetApp.id}:${createHmac(
+        "sha256",
+        targetApp.webhookSecret,
+      )
+        .update(req?.rawBody ?? Buffer.alloc(0))
         .digest("hex")
         .slice(0, 32)}`;
       try {

@@ -4,8 +4,10 @@
  * Popconfirm 取消不写入、mutation 成功后 status 重取、加载失败错误态。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Modal } from 'antd';
+import i18n from '../i18n';
 import TelemetrySettings from '../pages/settings/TelemetrySettings';
 import { agentApi } from '../api/agent';
 
@@ -118,6 +120,25 @@ const GATE_OFF_STATUS = {
   installs: [],
 };
 
+// locales 由主控独占；这里只在测试进程注册待落地的新键。
+i18n.addResourceBundle('zh', 'translation', {
+  sysSettings: { telemetry: { reauthorizeConfirm: {
+    title: '重新授权全部执行器？',
+    description: '将对全部 {{count}} 个 executor 重新授权遥测采集，请确认。',
+    ok: '重新授权',
+    cancel: '取消',
+  } } },
+}, true, true);
+i18n.addResourceBundle('en', 'translation', {
+  sysSettings: { telemetry: { reauthorizeConfirm: {
+    title: 'Reauthorize all executors?',
+    description: 'This will reauthorize telemetry for all {{count}} executors.',
+    ok: 'Reauthorize',
+    cancel: 'Cancel',
+  } } },
+}, true, true);
+void i18n.changeLanguage('zh');
+
 function renderTelemetry() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -136,6 +157,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Modal.destroyAll();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
   vi.clearAllMocks();
 });
 
@@ -192,6 +215,19 @@ describe('R311 TTFV 授权设置', () => {
     expect(agentApi.telemetryConsent).not.toHaveBeenCalled();
   });
 
+  // UX-J1：Popconfirm 打开期间二次点击 Switch 不得翻转待确认方向——否则确认载荷
+  // 与首次点击意图相反（隐私授权方向错了）。待确认期间 Switch 应禁用。
+  it('J1：待确认期间二次点击 Switch 不翻转待确认方向、Switch 禁用', async () => {
+    renderTelemetry();
+    await waitFor(() => expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('switch')); // ON → 待确认撤销
+    expect(await screen.findByText('确认撤销匿名统计授权？')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch')); // 二次点击
+    expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('确认参与匿名统计？')).toBeNull();
+    expect(screen.getByText('确认撤销匿名统计授权？')).toBeTruthy();
+  });
+
   it('mutation 成功后 invalidate status query 并重取', async () => {
     renderTelemetry();
     await screen.findByText('inst-alpha');
@@ -220,18 +256,39 @@ describe('R311 TTFV 授权设置', () => {
   });
 
   // ── R329 B2：systemEnabled=true/count=0 的静默零采集，必须在 UI 上可见 ──
-  it('R329 no_executors：warning 告警 + 重授权按钮，点击触发全量重授权', async () => {
+  it('R329 no_executors：warning 告警 + 重授权按钮；确认后全量重授权', async () => {
     vi.mocked(agentApi.telemetryStatus).mockResolvedValue(NO_EXECUTOR_STATUS as never);
     renderTelemetry();
     const alert = await screen.findByTestId('telemetry-coverage-alert');
     expect(alert.getAttribute('class')).toContain('ant-alert-warning');
     expect(screen.getByText(/北极星不会采集数据/)).toBeTruthy();
     expect(screen.getByTestId('telemetry-coverage-value').textContent).toBe('0 / 0');
+
     fireEvent.click(screen.getByTestId('telemetry-reauthorize-btn'));
+    expect((await screen.findAllByText('重新授权全部执行器？')).length).toBeGreaterThan(0);
+    expect(screen.getByText(/全部 0 个 executor/)).toBeTruthy();
+    expect(agentApi.telemetryConsent).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新授权' }));
     await waitFor(() =>
       expect(agentApi.telemetryConsent).toHaveBeenCalledWith({ optIn: true, source: 'admin-ui' }),
     );
+    expect(agentApi.telemetryConsent).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(agentApi.telemetryStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('R329 partial：重授权确认取消不发 consent，文案写明全量 executor 数', async () => {
+    vi.mocked(agentApi.telemetryStatus).mockResolvedValue(PARTIAL_STATUS as never);
+    renderTelemetry();
+    await screen.findByTestId('telemetry-coverage-alert');
+    fireEvent.click(screen.getByTestId('telemetry-reauthorize-btn'));
+    expect((await screen.findAllByText('重新授权全部执行器？')).length).toBeGreaterThan(0);
+    expect(screen.getByText(/全部 3 个 executor/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    Modal.destroyAll();
+    document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
+    expect(agentApi.telemetryConsent).not.toHaveBeenCalled();
   });
 
   it('R329 partial：info 提示（已授权 X / 已知 Y）+ 覆盖率 2/3', async () => {

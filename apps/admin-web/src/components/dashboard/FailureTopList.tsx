@@ -7,19 +7,21 @@
  * 侦察结论：/executions 列表页不支持 taskId query 过滤，跳详情页是一步到位
  * 的最小正确形态；失败率不展示——/metrics/failures 无总执行数分母，硬造
  * 会误导，缩水声明见 PLAN-CLAIMS）。
+ *
+ * v5 重绘（2026-11）：无 Card 外壳的内容块；行化榜单（44–48px 行高、11px
+ * 等宽序号、13px/500 单行省略任务名、右侧次数 pill + 11px 相对时间、hover
+ * 走 `--cx-surface-2`）。testid 与 empty/readFailed 文案 key 逐字不变；
+ * 次数色阶继续由 `failureCountColor` 决定（阈值被 color-tokens 测试钉死）。
  */
-import { Typography } from 'antd';
-import { CheckCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import type { ReactNode } from 'react';
+import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { formatRelativeTime } from '../../utils/timeFormat';
-import { CHART_COLORS } from '../../theme/tokens';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
 // UX-03：failureCountColor 挪至 ./color-tokens（react-refresh 收敛：组件文件
 // 仅保留组件导出；色阶纯函数零 React 依赖，外部消费方仅色阶测试）。
 import { failureCountColor } from './color-tokens';
-
-const { Text } = Typography;
 
 /** 聚合后的榜单行 */
 export interface FailureTopItem {
@@ -70,87 +72,89 @@ interface FailureTopListProps {
   failures: Parameters<typeof aggregateFailureTop>[0];
   topN?: number;
   onOpenTask: (taskId: string) => void;
+  /** READ-HONESTY：榜单数据源读失败。此时空态是「没读到」，绝不能冒充「近期无失败」的绿色健康态。 */
+  readFailed?: boolean;
 }
 
-/** 榜单行高（紧凑榜） */
-const ROW_GAP = 8;
+/** 空态/读失败共用骨架：`.cx-empty` 居中，图标 + 文案，不伪造健康态。 */
+function StateBlock({
+  testId, tone, icon, title,
+}: {
+  testId: string;
+  tone: 'empty' | 'error';
+  icon: ReactNode;
+  title: string;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      className={`cx-empty dash5-empty${tone === 'error' ? ' dash5-empty--error' : ''}`}
+    >
+      <span className="cx-empty-icon" aria-hidden>{icon}</span>
+      <p className="cx-empty-title">{title}</p>
+    </div>
+  );
+}
 
-export default function FailureTopList({ failures, topN = 5, onOpenTask }: FailureTopListProps) {
+export default function FailureTopList({ failures, topN = 5, onOpenTask, readFailed = false }: FailureTopListProps) {
   const { t } = useTranslation();
   const top = aggregateFailureTop(failures, topN, t('failureTop.unknown'));
+  // READ-HONESTY：读失败优先于空数组判定——「0 条」与「没读到」是两件事，
+  // 后者必须说读取失败并给出重试提示，不渲染绿色对勾健康态。
+  if (readFailed) {
+    return (
+      <StateBlock
+        testId="failure-top-read-failed"
+        tone="error"
+        icon={<CloseCircleOutlined />}
+        title={t('failureTop.readFailed')}
+      />
+    );
+  }
   if (top.length === 0) {
     return (
-      <div
-        data-testid="failure-top-empty"
-        style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          textAlign: 'center',
-          padding: '24px 0',
-          color: 'var(--chart-axis-text)',
-          fontSize: 12,
-        }}
-      >
-        <CheckCircleOutlined style={{ fontSize: 28, color: CHART_COLORS.success, marginBottom: 8 }} />
-        <div>{t('failureTop.empty')}</div>
-      </div>
+      <StateBlock
+        testId="failure-top-empty"
+        tone="empty"
+        icon={<CheckCircleOutlined />}
+        title={t('failureTop.empty')}
+      />
     );
   }
   return (
-    <div data-testid="failure-top-list" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: ROW_GAP }}>
+    <div data-testid="failure-top-list" className="dash5-list">
       {top.map((item, idx) => (
         <div
           key={item.taskId}
           data-testid="failure-top-row"
+          className="dash5-row"
           role="button"
           tabIndex={0}
           title={item.lastError}
           onClick={() => onOpenTask(item.taskId)}
           onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') onOpenTask(item.taskId);
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 10px',
-            borderRadius: 6,
-            background: 'var(--color-muted)',
-            cursor: 'pointer',
-            border: '1px solid var(--color-border)',
+            if (e.key === 'Enter' || e.key === ' ') {
+              // T2（P3）：Space 默认滚动页面（role=button 不自带按钮默认行为），
+              // 与 TaskDependencyGraph 的键盘导航同款先阻止默认再触发。
+              if (e.key === ' ') e.preventDefault();
+              onOpenTask(item.taskId);
+            }
           }}
         >
-          {/* 排名序号 */}
-          <Text type="secondary" style={{ fontSize: 11, width: 16, flexShrink: 0 }}>
-            {idx + 1}
-          </Text>
-          <ThunderboltOutlined style={{ color: failureCountColor(item.failCount), fontSize: 12 }} />
-          {/* 任务名（截断） */}
-          <Text
-            ellipsis
-            style={{ fontSize: 12, fontWeight: 500, flex: 1, minWidth: 0, color: 'var(--color-foreground)' }}
-          >
-            {item.taskName}
-          </Text>
-          {/* 失败次数徽标（色阶） */}
+          {/* 排名序号（11px 等宽） */}
+          <span className="dash5-row-index" aria-hidden>{idx + 1}</span>
+          {/* 任务名（13px/500 单行省略） */}
+          <span className="dash5-row-name" title={item.taskName}>{item.taskName}</span>
+          {/* 失败次数 pill（色阶：≥3 红 / 2 黄 / 1 灰） */}
           <span
             data-testid="failure-top-count"
-            style={{
-              fontSize: 11,
-              fontWeight: 600,
-              color: failureCountColor(item.failCount),
-              flexShrink: 0,
-            }}
+            className="dash5-row-count"
+            style={{ color: failureCountColor(item.failCount) }}
           >
             {t('failureTop.count', { count: item.failCount })}
           </span>
           {/* 最近失败时间 */}
-          <Text type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>
-            {formatRelativeTime(item.lastFailedAt, t)}
-          </Text>
+          <span className="dash5-row-time">{formatRelativeTime(item.lastFailedAt, t)}</span>
         </div>
       ))}
     </div>

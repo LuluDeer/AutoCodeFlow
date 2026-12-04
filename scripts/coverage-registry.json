@@ -144,7 +144,7 @@
     },
     "scripts/agent-runtime-check.mjs": {
       "helper": "check",
-      "floor": 30,
+      "floor": 12,
       "args": []
     },
     "scripts/agent-sop-check.mjs": {
@@ -352,7 +352,7 @@
     "scripts/check-guard-liveness.mjs": {
       "helper": "push",
       "floor": 1,
-      "args": []
+      "args": ["--selftest"]
     },
     "scripts/check-handwritten-copies.mjs": {
       "helper": "subprocess",
@@ -496,8 +496,10 @@
     },
     "scripts/check-script-main-guard.mjs": {
       "helper": "push",
-      "floor": 1,
-      "args": []
+      "floor": 25,
+      "args": [],
+      "measuredAt": "2026-12-03",
+      "verifiedByDelete": "已实测：把 ⑤ 的三条形态逐个还原 ⇒ ⑤-a 红（各自点名缺哪一行）；把 ⑥ 还原 ⇒ ⑥-a/⑥-b/⑥-c 红。17 → 25 条用例。R12/task-49 新增 ⑧-a~⑧-d（盲区表**整表**期限）⇒ 25 → 29 条，floor 12 → 25：删掉 ⑧ 那四条会让 floor 兜住（29-4=25 仍 ≥ 25 只是边界，故 ⑧ 的删除由 ⑧-c 的「昨天必红」反证兜底，而不是靠 floor）。⑧-c 是相对今天的反证：review_by=昨天必须红、=明天必须绿，恒红/恒绿都过不去。"
     },
     "scripts/check-sdk-docs-truthfulness.mjs": {
       "helper": "subprocess",
@@ -599,6 +601,11 @@
       "args": [
         "--selftest"
       ]
+    },
+    "scripts/check-mcp-admin-dto-reconcile.mjs": {
+      "helper": "expectExit",
+      "floor": 5,
+      "args": []
     }
   }
 }

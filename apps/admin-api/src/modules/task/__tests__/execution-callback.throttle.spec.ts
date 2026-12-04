@@ -33,6 +33,11 @@ describe("ExecutionCallbackController — F-5 rate limiting", () => {
             // ADR-017 阶段 3：回调面改用「同址任一行匹配即通过」。
             validateTokenByAddress: jest.fn(),
             validateTokenByAddressAnyRow: jest.fn(),
+            // C1（api-perf 审计 P0）：控制器改成一次合并解析（无效 ⇒ 走既有的
+            // 共享令牌兜底分支，本套用例断言的是限流元数据，不走鉴权成功路径）。
+            authenticateAnyRowCredential: jest
+              .fn()
+              .mockResolvedValue({ valid: false, executorId: null }),
             getCallbackSecretByAddress: jest.fn().mockResolvedValue(null),
             getCallbackSecretCandidatesByAddress: jest
               .fn()

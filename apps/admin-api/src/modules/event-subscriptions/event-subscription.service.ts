@@ -27,6 +27,73 @@ import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 
 /**
+ * C5（api-perf.md P1）: 订阅快照缓存的**失效通道**。
+ *
+ * ## 为什么是「模块级注册表 + 回调」而不是构造器注入 dispatcher
+ *
+ * 两个服务在同一个 Nest 模块（`event-subscription.module.ts`），而
+ * dispatcher 本来就构造器注入本 service（`subService.recordDeliverySuccess` /
+ * `recordDeliveryFailure`）。若本 service 再反向构造器注入 dispatcher：
+ *   · TS 层就是 `import` 环——`design:paramtypes` 在模块求值序的不利侧会拿到
+ *     `undefined`，Nest 解析期报错（机理与先例逐字见
+ *     outbound-event-dispatcher.service.ts 类头 FEAT-19 注释）；
+ *   · Nest 层即使改 `forwardRef` 也是解析期环，代码库已明确否定这条路
+ *     （outbox ↔ outbound 两个令牌别名就是为此改走 ModuleRef 懒取的）。
+ *
+ * 所以方向做成**单向**：本文件不 import dispatcher 的任何符号；dispatcher 在
+ * `onModuleInit` 里把自己注册进来，`onModuleDestroy` 里注销。写路径只对着
+ * 这个 Set 广播「快照失效了」，**不关心**有没有人注册（单测里 dispatcher
+ * 缺席 ⇒ 跳过，语义等价于「没有缓存要失效」）。
+ *
+ * 注册表是模块级的（不是实例字段）：同一进程可能装配多个 dispatcher 实例
+ * （Nest testing module 一个、真机一个；测试里还会反复重建）——用实例字段
+ * 会让「最后一个赢」，前一个实例的缓存永远不被失效。
+ */
+export interface SubscriptionSnapshotInvalidator {
+  invalidateCache(): void;
+}
+
+const snapshotInvalidators = new Set<SubscriptionSnapshotInvalidator>();
+
+/** dispatcher 在 onModuleInit 注册（幂等：Set 去重）。 */
+export function registerSubscriptionSnapshotInvalidator(
+  invalidator: SubscriptionSnapshotInvalidator,
+): void {
+  snapshotInvalidators.add(invalidator);
+}
+
+/** dispatcher 在 onModuleDestroy 注销（幂等）。 */
+export function unregisterSubscriptionSnapshotInvalidator(
+  invalidator: SubscriptionSnapshotInvalidator,
+): void {
+  snapshotInvalidators.delete(invalidator);
+}
+
+/**
+ * 广播「enabled 订阅快照已变更」。**写路径落库之后**调用。
+ *
+ * 语义要求（任务书）：禁用订阅后**下一次派发立即不命中**，不得等 TTL——
+ * 这就是本函数存在的理由，不是优化项。
+ *
+ * 逐实例兜底：某个 invalidator 抛错不影响其它实例，也不影响写路径本身
+ * （缓存失效最多退化回 TTL 上界，绝不因为缓存问题让 CRUD 失败）。
+ */
+function invalidateSubscriptionSnapshots(reason: string): void {
+  for (const invalidator of snapshotInvalidators) {
+    try {
+      invalidator.invalidateCache();
+    } catch (err: unknown) {
+      // 不抛：写路径已落库，快照失效失败只会退化成「最多 TTL 后生效」。
+      // 用 console 之外的既有 Logger 实例代价太高（模块级函数无 DI），故
+      // 由调用方把 reason 带进日志不一定到达——这里保持静默兜底，靠调用点
+      // 的 logger 记录写路径本身的结果。
+      void err;
+      void reason;
+    }
+  }
+}
+
+/**
  * FEAT-07: 出站事件订阅 CRUD。
  *
  * 鉴权模型（与平台既有「ADMIN 写面 + 属主可见」形态对齐）：
@@ -124,6 +191,18 @@ export class EventSubscriptionService {
     }
   }
 
+  /**
+   * C5: 写路径落库后的快照失效钩子。
+   *
+   * 任何改动「哪些订阅 enabled / 它们的 url / secret / eventTypes」的写操作
+   * 都必须调它——否则派发侧会继续用最长 TTL(30s) 的旧快照：典型症状是
+   * 「管理员禁用了订阅，webhook 还在发」。create / update / remove 是当前
+   * **全部**写路径（secret 轮换与 eventTypes 改集走同一个 update）。
+   */
+  private invalidateDispatcherSnapshot(reason: string): void {
+    invalidateSubscriptionSnapshots(reason);
+  }
+
   async create(
     dto: CreateEventSubscriptionDto,
     user: AuthUser,
@@ -168,6 +247,8 @@ export class EventSubscriptionService {
     this.logger.log(
       `Event subscription created id=${sub.id} events=[${sub.eventTypes.join(",")}] by user=${user.id}`,
     );
+    // C5: 新订阅立刻可派发（否则最长 30s 内事件不会发给它）。
+    this.invalidateDispatcherSnapshot("create");
     // D3-B-P1-3: 创建落证（URL 哈希，不落密钥明文）。
     await this.writeAudit({
       user,
@@ -252,6 +333,10 @@ export class EventSubscriptionService {
     if (Object.keys(subPatch).length > 0) {
       await this.subRepo.update({ id }, subPatch);
       Object.assign(sub, subPatch);
+      // C5: 落库后立刻作废派发侧快照——`enabled=false` 的下一次派发必须
+      // 立即不命中（不得等 TTL）。url/secret/eventTypes 的改动同理（旧快照
+      // 会让派发继续打到旧地址/用旧密钥签名）。
+      this.invalidateDispatcherSnapshot("update");
     }
     const saved = sub;
     // D3-B-P1-3: 更新落证（新旧 URL 哈希，不落密钥明文）。
@@ -274,6 +359,8 @@ export class EventSubscriptionService {
       throw new AppError(ErrorCode.EVENT_SUBSCRIPTION_NOT_FOUND, { id });
     this.assertCanManage(sub, user);
     await this.subRepo.delete(id);
+    // C5: 删除后立刻作废派发侧快照（否则旧快照仍会向该 url 投递最长 30s）。
+    this.invalidateDispatcherSnapshot("remove");
     // D3-B-P1-3: 删除落证。
     await this.writeAudit({
       user,
@@ -387,6 +474,41 @@ export class EventSubscriptionService {
         lastFailureError: error.slice(0, 512),
       },
     );
+  }
+
+  /**
+   * R7 · task-31②：**批量**失败计数——一条 `UPDATE … WHERE id IN (…)` 聚合
+   * W 个订阅的 `consecutiveFailures + 1`。
+   *
+   * 与单订阅 `recordDeliveryFailure` 逐条对齐：
+   * · 每行仍是 **DB 内原子自增**（`"consecutiveFailures" + 1`），并发事件不丢更新
+   *   （与 NETOPT-1⑨ 修复同一形态，见上方注释）；
+   * · `lastFailureAt` / `lastFailureError`（截 512）逐行写入同一值——终败事件对
+   *   同批订阅使用的本就是同一个 error 串；时间戳由「每个订阅各自 new Date()」
+   *   变成「整批一个时刻」（相差 ≤ 数 ms，不构成语义差别）；
+   * · `@UpdateDateColumn` 由 TypeORM 的 UpdateQueryBuilder 自动补
+   *   `updatedAt = CURRENT_TIMESTAMP`，与 `Repository.update()` 同一条构造路径。
+   *
+   * 失败粒度：单语句整批原子。调用方（dispatcher）捕获后降级到逐订阅
+   * `recordDeliveryFailure`，保留旧的「单条失败不影响其他订阅」语义。
+   */
+  async recordDeliveryFailures(
+    subscriptionIds: readonly string[],
+    error: string,
+  ): Promise<void> {
+    if (subscriptionIds.length === 0) return;
+    // adr-026-exempt: 计数器列（consecutiveFailures 用 DB 内原子自增 + lastFailure* 两列），
+    // 不是状态/凭据/生命周期字段；批量版与单订阅版写同一组列。
+    await this.subRepo
+      .createQueryBuilder()
+      .update(EventSubscription)
+      .set({
+        consecutiveFailures: () => '"consecutiveFailures" + 1',
+        lastFailureAt: new Date(),
+        lastFailureError: error.slice(0, 512),
+      })
+      .where('"id" IN (:...ids)', { ids: [...subscriptionIds] })
+      .execute();
   }
 
   async recordDeliverySuccess(sub: EventSubscription): Promise<void> {

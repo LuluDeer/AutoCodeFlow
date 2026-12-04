@@ -7,7 +7,14 @@ import {
   TaskExecutionResponseDto,
 } from "../dto/task-response.dto";
 import { TaskExecution } from "../entities/task-execution.entity";
-import { projectExecutionListColumns } from "../execution-list-projection";
+import {
+  EXECUTION_LIST_EXCLUDED_COLUMNS,
+  executionListSelectColumns,
+  executionListSelectColumnsAliased,
+  executionListSelectMap,
+  projectExecutionListColumns,
+} from "../execution-list-projection";
+import { ExecutionRead } from "../execution-read.collaborator";
 
 /**
  * ADR-017 阶段 3 读面收口：`task_executions.executorId` 必须出现在执行读 DTO 上。
@@ -180,5 +187,156 @@ describe("读面完整性契约：实体列 ⊆ 执行读 DTO 声明（防「加
   it("对照：凭空多出的列会被上面这条判据抓住（非恒真）", () => {
     const declared = new Set(dtoPropertyNames(new TaskExecutionResponseDto()));
     expect(declared.has("someColumnThatDoesNotExist")).toBe(false);
+  });
+});
+
+/**
+ * correctness #3（2026-12-02）：`task_executions.broadcastTargetIds`（jsonb，最多
+ * 1000 个 uuid，单行 ≈ 37 KB）被列表投影整列带出——100 目标页 × 100 行 ≈ 3.7 MB。
+ *
+ * ## 三条判据（缺一都会让缺陷以另一种形态回来）
+ *
+ * a. **列表**：投影（= 实体列全集 − 排除表）不含该列，且列表端点真正下发到
+ *    `findAndCount.select` 的投影也不含它——不是"常量表里有"就算完。
+ * b. **详情**：`getExecution` 的 `findOne` **不带 select**（整行），返回值原样带出
+ *    该列；DTO 声明也照旧在（「实体列 ⊆ 详情 DTO」不变量不受排除影响）。
+ * c. **反证**：把该列从排除表移除，a 立刻变红（已实测：注释掉表项 → 本文件
+ *    「列表投影三种形态都不含该列」与「列表端点下发的 select 不含该列」双红）。
+ *    下面的「判据来自排除表」用例把这条反证固化成常驻断言。
+ */
+describe("broadcastTargetIds（correctness #3）：列表投影排除，详情照旧返回", () => {
+  /** 真实实体列（= 生产 `repo.metadata.columns.map(c => c.propertyName)` 的输入）。 */
+  const entityColumnPropertyNames = (): string[] =>
+    getMetadataArgsStorage()
+      .columns.filter((c) => c.target === TaskExecution)
+      .map((c) => c.propertyName);
+
+  const makeRepo = (columns: string[]) => ({
+    metadata: { columns: columns.map((propertyName) => ({ propertyName })) },
+  });
+
+  /** ExecutionRead 只注入仓储替身（不走 DI，与 execution-read.collaborator.spec 同款）。 */
+  const makeRead = (execRepo: Record<string, unknown>): ExecutionRead =>
+    new ExecutionRead({
+      execRepo: execRepo as never,
+      taskRepo: {} as never,
+      reportRepo: null,
+    });
+
+  it("实体上确实有这一列（排除的前提，判据自守）", () => {
+    expect(entityColumnPropertyNames()).toContain("broadcastTargetIds");
+  });
+
+  it("排除表收录它，与 logs / aiAnalysis 同档", () => {
+    expect(EXECUTION_LIST_EXCLUDED_COLUMNS).toContain("broadcastTargetIds");
+    expect(EXECUTION_LIST_EXCLUDED_COLUMNS).toEqual(
+      expect.arrayContaining(["logs", "aiAnalysis", "broadcastTargetIds"]),
+    );
+  });
+
+  it("a) 列表投影三种形态都不含该列（真实元数据派生，不是手写清单）", () => {
+    const repo = makeRepo(entityColumnPropertyNames());
+    expect(executionListSelectColumns(repo)).not.toContain(
+      "broadcastTargetIds",
+    );
+    expect(executionListSelectMap(repo)).not.toHaveProperty(
+      "broadcastTargetIds",
+    );
+    expect(executionListSelectColumnsAliased(repo)).not.toContain(
+      "e.broadcastTargetIds",
+    );
+  });
+
+  it("a) 对照：同批派生结果仍含列表真正渲染的列（非恒真、非整列清空）", () => {
+    const columns = executionListSelectColumns(
+      makeRepo(entityColumnPropertyNames()),
+    );
+    for (const needed of [
+      "id",
+      "taskId",
+      "taskName",
+      "status",
+      "executorId",
+      "executorAddress",
+      "startTime",
+      "duration",
+      "createdAt",
+    ]) {
+      expect(columns).toContain(needed);
+    }
+  });
+
+  it("a) 列表端点真正下发的 select 不含该列（getExecutions → findAndCount.select）", async () => {
+    // 只断言常量表还不够：投影必须在**请求路径上**真的被用上。
+    const findAndCount = jest.fn(
+      async (_opts?: Record<string, any>): Promise<[unknown[], number]> => [
+        [],
+        0,
+      ],
+    );
+    const read = makeRead({
+      metadata: makeRepo(entityColumnPropertyNames()).metadata,
+      findAndCount,
+    });
+
+    await read.getExecutions("t-1", { page: 1, pageSize: 20 });
+
+    const opts = findAndCount.mock.calls[0]![0] as Record<string, any>;
+    expect(opts["select"]).toBeDefined();
+    expect(opts["select"]).not.toHaveProperty("broadcastTargetIds");
+    // 非空投影：否则「不含该列」可以靠 select 为空/漏传而假过
+    expect(opts["select"]).toHaveProperty("executorId", true);
+  });
+
+  it("b) 详情仍返回该列：findOne 不带 select，返回值原样带出（不删列、不改读面）", async () => {
+    const row = {
+      id: "exec-1",
+      taskId: "t-1",
+      executorAddress: null,
+      broadcastTargetIds: ["11111111-1111-1111-1111-111111111111"],
+    };
+    const findOne = jest.fn(async (_opts?: Record<string, any>) => row);
+    const read = makeRead({ findOne });
+
+    // 索引访问（不是 `detail.broadcastTargetIds`）：字段被删时也要跑得到断言，
+    // 而不是整个文件编译不过 ⇒ 0 例运行（与本文件既有写法同款）。
+    const detail = (await read.getExecution("exec-1")) as unknown as Record<
+      string,
+      unknown
+    >;
+    const opts = findOne.mock.calls[0]![0] as Record<string, any>;
+
+    // 详情路径**没有**投影 ⇒ 整行；排除表只作用于列表/统计/CSV 三条路径
+    expect(opts["select"]).toBeUndefined();
+    expect(detail["broadcastTargetIds"]).toEqual([
+      "11111111-1111-1111-1111-111111111111",
+    ]);
+  });
+
+  it("b) 详情 DTO 仍声明该列（列表排除不动发布契约 / 不动「实体列 ⊆ 详情 DTO」）", () => {
+    const meta = swaggerProperty(
+      new TaskExecutionResponseDto(),
+      "broadcastTargetIds",
+    );
+    expect(meta).toBeDefined();
+    // 形状：string[] | null（`@ApiPropertyOptional({ type: [String], nullable: true })`
+    // 的 swagger 元数据形态是 `{ type: String, isArray: true, nullable: true }`）。
+    expect(meta).toMatchObject({ nullable: true, isArray: true });
+    expect((meta as Record<string, unknown>)["type"]).toBe(String);
+    // 列表行 DTO 继承同一份声明：排除的是**读投影**，不是发布契约。
+    // 列表响应里这一列不出现，是因为 select 不含它（SQL 没读 ⇒ 实体无该属性
+    // ⇒ JSON 序列化丢弃），不是因为 DTO 不声明。
+    expect(
+      swaggerProperty(new ExecutionListItemDto(), "broadcastTargetIds"),
+    ).toBeDefined();
+  });
+
+  it("c) 判据来自排除表：把列名换成近义名就不再被排除（反证 a 非恒真）", () => {
+    const renamed = entityColumnPropertyNames().map((name) =>
+      name === "broadcastTargetIds" ? "broadcastTargetIdsV2" : name,
+    );
+    expect(projectExecutionListColumns(renamed)).toContain(
+      "broadcastTargetIdsV2",
+    );
   });
 });

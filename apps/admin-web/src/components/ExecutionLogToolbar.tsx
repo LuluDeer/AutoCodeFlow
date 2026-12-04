@@ -43,7 +43,7 @@ export default function ExecutionLogToolbar({
   const { t } = useTranslation();
 
   return (
-    <Space wrap className="ui09-log-toolbar">
+    <Space wrap className="ui09-log-toolbar cdp-log-toolbar">
       {streaming && <Badge status="processing" text={t('execDetail.log.live')} />}
       <Input
         size="small"

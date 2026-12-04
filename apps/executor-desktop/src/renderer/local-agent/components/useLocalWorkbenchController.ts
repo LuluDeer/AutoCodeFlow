@@ -1,0 +1,787 @@
+/** ALLOW: 本地工作台控制器：首启四步引导、软删/恢复/导出、注入文件状态与现有会话动作集中在单一 hook，主函数 385 行；拆分另立任务。 */
+/**
+ * 本地工作台 controller hook（Round2 C-UI）。
+ *
+ * 从 LocalWorkbench.tsx 抽出状态/事件订阅/动作编排，让主函数只做 JSX 接线。
+ * 文件上下文与连接解锁再切到 useWorkspaceFileContext，保证单函数体 ≤300 行（size-caps）。
+ * 所有 IPC 仍走 local-agent/api.ts；缺桥方法按 typeof 守卫降级，错误落页内错误条。
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { ipcErrorMessage } from '../../ipc-error';
+import { requestTabSwitch } from '../../tab-switch';
+// Round10：工作台「去配置本地模型」深链——切 tab 后同步打标并发事件，
+// ConfigPage 在你新分区挂载后消费（事件可能比挂载早，标记负责兜底）。
+import { localModelConfigEvent, markLocalModelConfigRequested } from '../../pages/config/local-model-form';
+import * as api from '../api';
+import {
+  buildInjectedMessages,
+  codeExecutionOff,
+  decisionOptions,
+  enabledProviders,
+  isActiveStatus,
+  isRelayModel,
+  isUnseenSessionId,
+  mergeSessionIntoList,
+  pendingApprovals,
+  sortSessionsByUpdatedAt,
+  sortSteps,
+} from '../view-model';
+import type {
+  ApprovalScope,
+  LocalAgentEvent,
+  LocalProviderView,
+  LocalSession,
+  LocalSessionSummary,
+} from '../types';
+import { RELAY_MODEL_ID } from '../types';
+import { t } from './shared';
+import type { Decision } from './shared';
+import { lt } from '../texts';
+import { tSession } from '../texts-session';
+import type { FirstRunGuide } from './SessionTimeline';
+import { useWorkspaceFileContext } from './useWorkspaceFileContext';
+
+export interface DecisionExtras {
+  scope?: ApprovalScope;
+  reason?: string;
+}
+
+/** 只读当前 electronAPI 的配置方法；缺桥/SSR 时返回 null，调用方走 typeof 守卫。 */
+type ConfigBridge = {
+  getConfig?: () => Promise<Record<string, unknown>>;
+  saveConfig?: (cfg: Record<string, unknown>) => Promise<unknown>;
+};
+
+function configBridge(): ConfigBridge | null {
+  if (typeof window === 'undefined') return null;
+  return (window as unknown as { electronAPI?: ConfigBridge }).electronAPI ?? null;
+}
+
+// ONE-LINE-START：create 的必填项判定抽成纯函数，缺什么就报什么——
+// 旧实现只在 controller 里 `if (!goal || !workspace || !model) return`，按钮灰了却不说原因。
+export interface CreateInputShape {
+  goal: string;
+  workspace: string;
+  model: string;
+  relayReady: boolean;
+  selectedProvider: boolean;
+}
+export type CreateMissingField = 'goal' | 'workspace' | 'model';
+const MISSING_LABEL_KEY: Record<CreateMissingField, string> = {
+  goal: 'localWb3.guide.step4',
+  workspace: 'localWb3.guide.step2',
+  model: 'localWb3.guide.step1',
+};
+
+export function missingCreateFields(input: CreateInputShape): CreateMissingField[] {
+  const missing: CreateMissingField[] = [];
+  if (!input.goal.trim()) missing.push('goal');
+  if (!input.workspace.trim()) missing.push('workspace');
+  const relay = isRelayModel(input.model);
+  if (!input.model || (relay ? !input.relayReady : !input.selectedProvider)) missing.push('model');
+  return missing;
+}
+
+export function createMissingHint(
+  input: CreateInputShape,
+  text: (key: string, ...args: (string | number | boolean)[]) => string,
+): string | null {
+  const missing = missingCreateFields(input);
+  return missing.length
+    ? text('localWb3.guide.missing', missing.map((key) => text(MISSING_LABEL_KEY[key])).join('、'))
+    : null;
+}
+
+/** sessionStorage 视图状态：仅当前标签页有效，刷新/崩溃后不污染其他窗口。 */
+const WB_STORE = {
+  selected: 'localwb.v1.selected',
+  workspace: 'localwb.v1.workspace',
+  model: 'localwb.v1.model',
+  draft: (id: string) => `localwb.v1.draft.${id}`,
+};
+function wbStoreRead(key: string): string {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage
+      ? window.sessionStorage.getItem(key) ?? ''
+      : '';
+  } catch { return ''; }
+}
+function wbStoreWrite(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.setItem(key, value);
+  } catch { /* 隐私模式/禁用存储：视图状态降级为不持久化 */ }
+}
+
+type DrawerState = 'none' | 'rail' | 'inspector';
+
+/** 把已见 session id 并入集合；纯函数，避免在工作台 hook 内堆行数。 */
+function withKnownSessionIds(
+  known: ReadonlySet<string>,
+  items: readonly { id: string }[],
+): Set<string> {
+  const next = new Set(known);
+  for (const item of items) next.add(item.id);
+  return next;
+}
+
+/** 删除会话时同步清掉「已见」「自动选中」与事件缓存，避免后续事件误判。 */
+function forgetSessionId(
+  knownRef: { current: Set<string> },
+  autoRef: { current: string | null },
+  eventSessionsRef: { current: Map<string, LocalSession> },
+  id: string,
+): void {
+  const next = new Set(knownRef.current);
+  next.delete(id);
+  knownRef.current = next;
+  if (autoRef.current === id) autoRef.current = null;
+  eventSessionsRef.current.delete(id);
+}
+
+/**
+ * bootstrap/toggle 的列表结果可能比事件回包旧；把事件里已见过、但列表尚未包含的
+ * session 合并回去，并在这里统一按 showDeleted 过滤已删项。
+ */
+function sessionsWithEventBackfill(
+  items: readonly LocalSessionSummary[],
+  includeDeleted: boolean,
+  eventSessions: ReadonlyMap<string, LocalSession>,
+): LocalSessionSummary[] {
+  let merged = sortSessionsByUpdatedAt(items);
+  for (const session of eventSessions.values()) {
+    if (!includeDeleted && session.deletedAt) continue;
+    merged = mergeSessionIntoList(merged, session);
+  }
+  return merged;
+}
+
+/**
+ * localAgent 事件接线：未见 id ⇒ 自动选中（任何来源的 IPC 新建会话）；
+ * 已见 id ⇒ 保持原语义，只刷新当前选中会话的 detail。
+ */
+function applyLocalAgentEvent(
+  event: LocalAgentEvent,
+  knownIdsRef: { current: Set<string> },
+  autoSelectedIdRef: { current: string | null },
+  selectedRef: { current: string | null },
+  includeDeletedRef: { current: boolean },
+  eventSessionsRef: { current: Map<string, LocalSession> },
+  choose: (id: string | null) => void,
+  setSessions: Dispatch<SetStateAction<LocalSessionSummary[]>>,
+  writeDetail: (session: LocalSession | null) => void,
+  setEverHadSessions: Dispatch<SetStateAction<boolean>>,
+  setDrawer: Dispatch<SetStateAction<DrawerState>>,
+): void {
+  const shouldAutoSelect = isUnseenSessionId(event.sessionId, knownIdsRef.current);
+  setEverHadSessions(true);
+  knownIdsRef.current = withKnownSessionIds(knownIdsRef.current, [
+    { id: event.sessionId }, event.session,
+  ]);
+  // 事件里明确带 deletedAt 且当前不显示已删项时，不让它进列表、不自动选中。
+  if (!includeDeletedRef.current && event.session.deletedAt) {
+    eventSessionsRef.current.delete(event.sessionId);
+    setSessions((prev) => prev.filter((item) => item.id !== event.sessionId));
+    if (event.sessionId === selectedRef.current) writeDetail(null);
+    return;
+  }
+  eventSessionsRef.current.set(event.sessionId, event.session);
+  eventSessionsRef.current.set(event.session.id, event.session);
+  setSessions((prev) => mergeSessionIntoList(prev, event.session));
+  if (!shouldAutoSelect) {
+    if (event.sessionId === selectedRef.current) writeDetail(event.session);
+    return;
+  }
+  // 不碰侧栏 DOM：窗口尺寸/滚动位置都不会让新会话详情漏渲染。
+  autoSelectedIdRef.current = event.sessionId;
+  choose(event.sessionId);
+  writeDetail(event.session);
+  setDrawer('none');
+}
+
+export function useLocalWorkbenchController(active: boolean) {
+  const [sessions, setSessions] = useState<LocalSessionSummary[]>([]);
+  // 「曾经有过会话」与「当前列表为空」不同：删掉最后一个会话后仍要显示工具栏，
+  // 否则用户无法打开 showDeleted 去恢复（真 UI 旅程实测暴露）。
+  const [everHadSessions, setEverHadSessions] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(() => wbStoreRead(WB_STORE.selected) || null);
+  const [detail, setDetail] = useState<LocalSession | null>(null);
+  const [providers, setProviders] = useState<LocalProviderView[]>([]);
+  const [goal, setGoal] = useState('');
+  const [workspace, setWorkspace] = useState(() => wbStoreRead(WB_STORE.workspace));
+  /** 最近工作区绝对路径（主进程配置）；只用于新建表单下拉，展示走 basename。 */
+  const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>([]);
+  const [model, setModel] = useState(() => wbStoreRead(WB_STORE.model));
+  const [message, setMessage] = useState(() => wbStoreRead(WB_STORE.draft(wbStoreRead(WB_STORE.selected))));
+  const [listError, setListError] = useState<string | null>(null);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actingKey, setActingKey] = useState<string | null>(null);
+  const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(true);
+  const [query, setQuery] = useState('');
+  const [showDeleted, setShowDeletedState] = useState(false);
+  /** 首屏 bootstrap 未完成前为 true；只在第一次完成时翻 false，刷新不回退。 */
+  const [bootstrapLoading, setBootstrapLoading] = useState(true);
+  /** 只有 listSessions 真正成功回填过才允许推导 firstRun；失败空列表不算首启。 */
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  /** bootstrap 读到的一次性权限配置（getAllMasked）；读失败保持 null，execOff 保守为 true。 */
+  const [execConfig, setExecConfig] = useState<Record<string, unknown> | null>(null);
+
+  // 事件回调不该随 selectedId 反复重挂：用 ref 读当前选中会话。
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedId;
+  /** setShowDeleted 后同 tick 的 bootstrap/toggle 必须按新值请求，不能等 React 重渲染。 */
+  const showDeletedRef = useRef(showDeleted);
+  showDeletedRef.current = showDeleted;
+  // IPC（含 E2E/桥直调）新建会话的事件比 React 状态先到；用 ref 记住已见 id，
+  // 保证「新会话自动选中」只发生一次，已有会话事件仍只刷新当前选中项。
+  const knownSessionIdsRef = useRef<Set<string>>(new Set());
+  const autoSelectedIdRef = useRef<string | null>(null);
+  /** detail 写入版本号：旧 getSession 回包不得覆盖后来选中的会话。 */
+  const detailVersionRef = useRef(0);
+  /** 列表刷新版本号：toggle/bootstrap 交错时只让最后一次结果落盘。 */
+  const listRequestIdRef = useRef(0);
+  /** 创建授权 + IPC 整段窗口的 ref 级锁：React 状态更新前也能挡住双击/连按。 */
+  const createInFlightRef = useRef(false);
+  /** 事件先到、列表后到时用于回填尚未出现在 listSessions 结果里的会话。 */
+  const eventSessionsRef = useRef<Map<string, LocalSession>>(new Map());
+
+  /** 保留 React setter 签名，同时同步 ref，消除 showDeleted 的闭包陈旧。 */
+  const setShowDeleted: Dispatch<SetStateAction<boolean>> = (value) => {
+    const next = typeof value === 'function'
+      ? (value as (prev: boolean) => boolean)(showDeletedRef.current)
+      : value;
+    showDeletedRef.current = next;
+    setShowDeletedState(next);
+  };
+
+  const fileCtx = useWorkspaceFileContext(active, selectedId);
+  const models = useMemo(() => enabledProviders(providers), [providers]);
+  const selectedProvider = models.find((p) => p.id === model) ?? null;
+  const activeSession = detail && detail.id === selectedId ? detail : null;
+  const approvals = pendingApprovals(activeSession);
+  const steps = sortSteps(activeSession?.steps ?? []);
+  const bridgeOk = useMemo(() => api.isLocalAgentBridgeAvailable(), []);
+  const relayHint = isRelayModel(model) && !fileCtx.relayReady
+    ? lt('localWb2.model.relayDisabled')
+    : null;
+  const execOff = codeExecutionOff(execConfig);
+  const sessionViews = sessions as api.LocalSessionView[];
+  /** 唯一事实源：先按 showDeleted 过滤，再按 query 过滤；UI 不再二次过滤。 */
+  const visibleSessions = api.filterSessionsByQuery(
+    sessionViews.filter((item) => showDeleted || !item.deletedAt),
+    query,
+  );
+  const guide: FirstRunGuide = {
+    providerDone: models.length > 0 || fileCtx.relayReady,
+    workspaceDone: Boolean(workspace.trim()),
+    execDone: !execOff,
+    goalDone: sessions.length > 0,
+  };
+
+  function choose(id: string | null): void {
+    // 选中变化即作废所有在途 detail 回包。
+    detailVersionRef.current += 1;
+    selectedRef.current = id;
+    setSelectedId(id);
+    wbStoreWrite(WB_STORE.selected, id ?? '');
+    setMessage(id ? wbStoreRead(WB_STORE.draft(id)) : '');
+  }
+
+  function writeDetail(session: LocalSession | null): void {
+    detailVersionRef.current += 1;
+    setDetail(session);
+  }
+
+  async function loadDetail(id: string): Promise<void> {
+    const version = ++detailVersionRef.current;
+    setDetailError(null);
+    try {
+      const session = await api.getSession(id);
+      // 快速切换 A→B 时 A 的旧回包必须丢弃；事件/操作写入也会抬高版本号。
+      if (version !== detailVersionRef.current || selectedRef.current !== id) return;
+      writeDetail(session);
+      if (session) {
+        setSessions((prev) => mergeSessionIntoList(prev, session));
+        setEverHadSessions(true);
+        knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+        eventSessionsRef.current.set(session.id, session);
+      }
+    } catch (err) {
+      if (version !== detailVersionRef.current || selectedRef.current !== id) return;
+      writeDetail(null);
+      setDetailError(ipcErrorMessage(err));
+    }
+  }
+
+  /** 读一次权限配置；缺桥或读失败都不阻断会话/provider 加载。 */
+  async function loadExecConfig(): Promise<void> {
+    const bridge = configBridge();
+    if (typeof bridge?.getConfig !== 'function') return;
+    try {
+      setExecConfig(await bridge.getConfig());
+    } catch {
+      // 读权限配置失败：execConfig 保持 null，execOff 保守回退 true（只提示）。
+    }
+  }
+
+  /** 一键把档位写成 standard + sandbox；返回是否真的授权成功，create 据此继续/中止。 */
+  async function enableStandardExecution(): Promise<boolean> {
+    setActionError(null);
+    const bridge = configBridge();
+    if (typeof bridge?.getConfig !== 'function' || typeof bridge.saveConfig !== 'function') {
+      setActionError(lt('localWb2.exec.enableFailed'));
+      return false;
+    }
+    try {
+      const current = await bridge.getConfig();
+      await bridge.saveConfig({
+        ...current,
+        agentPermissionProfile: 'standard',
+        agentCodeExecution: 'sandbox',
+      });
+      await loadExecConfig();
+      return true;
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || lt('localWb2.exec.enableFailed'));
+      return false;
+    }
+  }
+
+  /** 读最近工作区： bootstrap 时预填最近一次；桥缺失时保持空，不打断主流程。 */
+  async function loadRecentWorkspaces(prefill: boolean): Promise<void> {
+    try {
+      const items = await api.readRecentWorkspaces();
+      setRecentWorkspaces(items);
+      if (prefill && items.length > 0) {
+        setWorkspace((prev) => (prev.trim() ? prev : items[0]));
+      }
+    } catch (err) {
+      setRecentWorkspaces([]);
+      setActionError(ipcErrorMessage(err));
+    }
+  }
+
+  async function bootstrap(): Promise<void> {
+    const requestId = ++listRequestIdRef.current;
+    const includeDeleted = showDeletedRef.current;
+    setActionError(null);
+    void loadExecConfig();
+    void loadRecentWorkspaces(true);
+    const [listResult, providerResult] = await Promise.allSettled([
+      api.listSessions({ includeDeleted }),
+      api.getProviders(),
+    ]);
+    // 第一次 bootstrap 到这里就算完成；后续手动刷新/事件刷新都不再置 true。
+    setBootstrapLoading(false);
+    if (requestId !== listRequestIdRef.current) return;
+    let firstId: string | null = null;
+    let listedIds: string[] = [];
+    if (listResult.status === 'fulfilled') {
+      const items = sessionsWithEventBackfill(listResult.value, includeDeleted, eventSessionsRef.current);
+      setSessions(items);
+      setSessionsLoaded(true);
+      if (items.length > 0) setEverHadSessions(true);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, items);
+      setListError(null);
+      firstId = items[0]?.id ?? null;
+      listedIds = items.map((item) => item.id);
+    } else {
+      setSessions([]);
+      setSessionsLoaded(false);
+      setListError(ipcErrorMessage(listResult.reason));
+    }
+    // 若 IPC 新建会话的事件先于本次 list 回来，保留自动选中的新会话，
+    // 不被稍旧的列表首项盖回。
+    const storedId = wbStoreRead(WB_STORE.selected);
+    const restoredId = listedIds.includes(storedId) ? storedId : null;
+    const preferredId = autoSelectedIdRef.current ?? restoredId ?? firstId;
+    choose(preferredId);
+    if (providerResult.status === 'fulfilled') {
+      const items = providerResult.value;
+      setProviders(items);
+      setProviderError(null);
+      const usable = enabledProviders(items);
+      setModel((prev) => {
+        if (prev === RELAY_MODEL_ID) return prev;
+        return prev && usable.some((p) => p.id === prev) ? prev : (usable[0]?.id ?? '');
+      });
+    } else {
+      setProviders([]);
+      setModel('');
+      setProviderError(ipcErrorMessage(providerResult.reason));
+    }
+    if (preferredId) await loadDetail(preferredId);
+    else writeDetail(null);
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    void bootstrap();
+    // bootstrap 每次渲染都会重建；本 effect 只以 active 为重启条件（页面常驻挂载）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    return api.subscribeLocalAgentEvent((event) => {
+      applyLocalAgentEvent(
+        event,
+        knownSessionIdsRef,
+        autoSelectedIdRef,
+        selectedRef,
+        showDeletedRef,
+        eventSessionsRef,
+        choose,
+        setSessions,
+        writeDetail,
+        setEverHadSessions,
+        setDrawer,
+      );
+    });
+  }, [active]);
+
+  useEffect(() => {
+    wbStoreWrite(WB_STORE.workspace, workspace);
+    wbStoreWrite(WB_STORE.model, model);
+    wbStoreWrite(WB_STORE.draft(selectedRef.current ?? ''), message);
+  }, [workspace, model, message]);
+
+  async function runAction(
+    fallback: string,
+    fn: () => Promise<LocalSession>,
+    onSuccess: (session: LocalSession) => void,
+  ): Promise<void> {
+    setActionError(null);
+    setBusy(true);
+    try {
+      const session = await fn();
+      setSessions((prev) => mergeSessionIntoList(prev, session));
+      setEverHadSessions(true);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+      eventSessionsRef.current.set(session.id, session);
+      onSuccess(session);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || fallback);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function create(): Promise<void> {
+    const input = { goal, workspace, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
+    const missing = missingCreateFields(input);
+    if (missing.length) {
+      setActionError(createMissingHint(input, tSession));
+      return;
+    }
+    if (busy) return;
+    // 首次创建一键授权：离线默认档是 minimal/off，自动写 standard+sandbox；
+    // 授权失败就地报错并停止创建，绝不静默无操作。设置页仍可随时降级。
+    const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
+    if (execOff && !explicitOff && !(await enableStandardExecution())) {
+      setActionError(tSession('localWb3.guide.execGrantFailed'));
+      return;
+    }
+    const relay = isRelayModel(model);
+    await runAction(
+      t('localWb.error.createFailed'),
+      () => api.createSession({
+        goal: goal.trim(),
+        workspaceRoot: workspace.trim(),
+        model: relay ? RELAY_MODEL_ID : selectedProvider!.model,
+      }),
+      (session) => {
+        autoSelectedIdRef.current = session.id;
+        choose(session.id);
+        writeDetail(session);
+        setGoal('');
+        setDrawer('none');
+      },
+    );
+  }
+
+  /**
+   * 一句话开工：UI 直接把输入框里的 prompt 传进来，不经过 setGoal + create 的两段式竞态。
+   * 缺失配置按「最近工作区 → 当前表单值」「当前有效模型/relay → 首个 provider → relayReady」补齐；
+   * 工作区/模型仍缺时保留空串交给 api.createSession 的既有校验报错，不伪造默认值。
+   */
+  async function createFromPrompt(prompt: string): Promise<void> {
+    if (busy || createInFlightRef.current) return;
+    createInFlightRef.current = true;
+    setBusy(true);
+    try {
+    const goal = typeof prompt === 'string' ? prompt.trim() : '';
+    const recentWorkspace = recentWorkspaces
+      .find((item) => typeof item === 'string' && item.trim())
+      ?.trim() ?? '';
+    const workspaceRoot = recentWorkspace || workspace.trim();
+
+    const explicitRelay = isRelayModel(model);
+    const currentProvider = models.find((item) => item.id === model) ?? null;
+    const defaultProvider = models[0] ?? null;
+    const chosenProvider = explicitRelay ? null : (currentProvider ?? defaultProvider);
+    const useRelay = explicitRelay || (!currentProvider && !chosenProvider && fileCtx.relayReady);
+    const modelKey = useRelay ? RELAY_MODEL_ID : (chosenProvider?.id ?? '');
+    const modelForIpc = useRelay && fileCtx.relayReady ? RELAY_MODEL_ID : (chosenProvider?.model ?? '');
+    const createInput = {
+      goal,
+      workspace: workspaceRoot,
+      model: modelKey,
+      relayReady: fileCtx.relayReady,
+      selectedProvider: Boolean(chosenProvider),
+    };
+    const missingHint = createMissingHint(createInput, tSession);
+    if (missingHint) {
+      setActionError(missingHint);
+      return;
+    }
+
+    const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
+    if (execOff && !explicitOff && !(await enableStandardExecution())) {
+      setActionError(tSession('localWb3.guide.execGrantFailed'));
+      return;
+    }
+    await runAction(
+      t('localWb.error.createFailed'),
+      () => api.createSession({ goal, workspaceRoot, model: modelForIpc }),
+      (session) => {
+        autoSelectedIdRef.current = session.id;
+        choose(session.id);
+        writeDetail(session);
+        setGoal('');
+        setMessage('');
+        fileCtx.clearSelection();
+        setDrawer('none');
+      },
+    );
+    } finally {
+      createInFlightRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function send(): Promise<void> {
+    const id = selectedId;
+    if (busy || !id || !message.trim()) return;
+    const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
+    await runAction(
+      t('localWb.error.sendFailed'),
+      () => api.sendMessage({ id, message: message.trim(), injectedMessages }),
+      (session) => {
+        writeDetail(session);
+        setMessage('');
+        fileCtx.clearSelection();
+      },
+    );
+  }
+
+  async function cancel(): Promise<void> {
+    const id = selectedId;
+    if (busy || !id) return;
+    await runAction(
+      t('localWb.error.cancelFailed'),
+      () => api.cancel(id),
+      (session) => writeDetail(session),
+    );
+  }
+
+  async function decide(key: string, decision: Decision, extras?: DecisionExtras): Promise<void> {
+    const id = selectedId;
+    if (!id || actingKey !== null) return;
+    setActionError(null);
+    setActingKey(key);
+    try {
+      const options = decisionOptions(extras?.scope, extras?.reason);
+      const session = await api.decideApproval({ id, key, decision, ...options });
+      setSessions((prev) => mergeSessionIntoList(prev, session));
+      setEverHadSessions(true);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+      eventSessionsRef.current.set(session.id, session);
+      writeDetail(session);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.approvalFailed'));
+    } finally {
+      setActingKey(null);
+    }
+  }
+
+  /** 列表里点删除：普通会话软删；已删除项走彻底删除（二次确认在 rail）。 */
+  async function remove(id: string): Promise<void> {
+    if (busy) return;
+    const target = sessionViews.find((item) => item.id === id);
+    setActionError(null);
+    setBusy(true);
+    try {
+      const result = target?.deletedAt
+        ? await api.purgeSession(id)
+        : await api.softDeleteSession(id);
+      if (!result.deleted) throw new Error(t('localWb.error.deleteRejected'));
+      // 必须在 bootstrap 前清掉痕迹，否则 bootstrap 仍会按旧的 autoSelectedId 选到已删会话。
+      forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, eventSessionsRef, id);
+      await bootstrap();
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restore(id: string): Promise<void> {
+    if (busy) return;
+    setActionError(null);
+    try {
+      const result = await api.restoreSession(id);
+      if (!result.restored) throw new Error(t('localWb.error.deleteRejected'));
+      await bootstrap();
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+    }
+  }
+
+  async function rename(id: string, title: string): Promise<void> {
+    if (busy) return;
+    setActionError(null);
+    try {
+      const clean = await api.renameSession(id, title);
+      setSessions((prev) => prev.map((item) => item.id === id ? { ...item, title: clean } : item));
+      if (detail?.id === id) writeDetail({ ...detail, title: clean });
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.rename'));
+    }
+  }
+
+  async function exportOne(id: string): Promise<void> {
+    setActionError(null);
+    try {
+      const data = await api.exportSession(id);
+      if (!data) throw new Error(tSession('localWb3.session.exportFailed'));
+      api.downloadJsonFile(api.sessionExportFileName(data.title), data);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+    }
+  }
+
+  async function exportAll(): Promise<void> {
+    setActionError(null);
+    try {
+      const exportedAt = new Date().toISOString();
+      const items = await Promise.all(sessionViews.map(async (item) => {
+        const full = await api.getSession(item.id);
+        return full
+          ? api.buildSessionExport(full, exportedAt)
+          : api.buildSessionExport(item as api.LocalSessionView & { steps: []; approvals: [] }, exportedAt);
+      }));
+      api.downloadJsonFile(api.overviewExportFileName(new Date(exportedAt)), {
+        format: 'auto-code-flow-local-sessions',
+        version: 1,
+        exportedAt,
+        sessions: items,
+      });
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+    }
+  }
+
+  async function toggleShowDeleted(): Promise<void> {
+    const next = !showDeletedRef.current;
+    setShowDeleted(next);
+    setActionError(null);
+    const requestId = ++listRequestIdRef.current;
+    try {
+      const items = await api.listSessions({ includeDeleted: next });
+      if (requestId !== listRequestIdRef.current) return;
+      const merged = sessionsWithEventBackfill(items, next, eventSessionsRef.current);
+      setSessions(merged);
+      setSessionsLoaded(true);
+      knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, merged);
+      if (merged.length > 0) setEverHadSessions(true);
+      // 用 ref 而非闭包里的 selectedId：连续 toggle/select 也能按当前选中项判定。
+      const currentId = selectedRef.current;
+      if (currentId && !merged.some((item) => item.id === currentId)) {
+        choose(merged[0]?.id ?? null);
+        if (merged[0]) await loadDetail(merged[0].id);
+        else writeDetail(null);
+      }
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+    }
+  }
+
+  function guideAction(step: 1 | 2 | 3 | 4): void {
+    if (step === 1) openConfig();
+    else if (step === 2) void pick();
+    else if (step === 3) void enableStandardExecution();
+    else document.getElementById('localwb-guide-goal')?.focus();
+  }
+
+  async function pick(): Promise<void> {
+    setActionError(null);
+    try {
+      const result = await api.pickWorkspace();
+      if (result.path) setWorkspace(result.path);
+      // pick 成功后主进程已写入 recentWorkspaces，刷新下拉（失败静默，不影响已选路径）。
+      await loadRecentWorkspaces(false);
+    } catch (err) {
+      setActionError(ipcErrorMessage(err) || t('localWb.error.pickFailed'));
+    }
+  }
+
+  /** 下拉一键切换：直接改新建表单的 workspace，不发 IPC、不改已选会话。 */
+  function useRecentWorkspace(path: string): void {
+    const clean = typeof path === 'string' ? path.trim() : '';
+    if (clean) setWorkspace(clean);
+  }
+
+  function openConfig(): void {
+    requestTabSwitch('config');
+    markLocalModelConfigRequested(window as unknown as Record<string, unknown>);
+    window.dispatchEvent(localModelConfigEvent());
+  }
+
+  function selectSession(id: string): void {
+    // 用户手动点选会话优先：取消尚未落定的自动选中，bootstrap 不再抢回。
+    autoSelectedIdRef.current = null;
+    choose(id);
+    setDrawer('none');
+    void loadDetail(id);
+  }
+
+  const canSend = Boolean(activeSession && message.trim() && !busy);
+  const canCancel = Boolean(activeSession && isActiveStatus(activeSession.status) && !busy);
+  const canCreate = Boolean(
+    goal.trim() && workspace.trim() && model && !busy &&
+    (isRelayModel(model) ? fileCtx.relayReady : Boolean(selectedProvider)),
+  );
+  const createInput = {
+    goal, workspace, model,
+    relayReady: fileCtx.relayReady,
+    selectedProvider: Boolean(selectedProvider),
+  };
+  const createHint = !bootstrapLoading && sessionsLoaded && sessions.length === 0
+    ? createMissingHint(createInput, tSession)
+    : null;
+  // 首屏引导只在「首次列表成功回填且从未有过会话」时出现；loading / 列表失败都不抢跑。
+  const firstRun = !bootstrapLoading && sessionsLoaded && sessions.length === 0 && !everHadSessions;
+
+  return {
+    sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model, message,
+    recentWorkspaces,
+    listError, providerError, detailError, actionError, busy, actingKey, drawer,
+    confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
+    steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
+    guide, createHint, firstRun,
+    setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
+    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide,
+    remove, restore, rename, exportOne, exportAll, toggleShowDeleted, guideAction,
+    pick, useRecentWorkspace, openConfig, selectSession,
+    ...fileCtx,
+  };
+}
+
+export type LocalWorkbenchController = ReturnType<typeof useLocalWorkbenchController>;

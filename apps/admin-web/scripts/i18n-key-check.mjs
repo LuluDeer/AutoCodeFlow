@@ -31,7 +31,7 @@
  *   node scripts/i18n-key-check.mjs --selftest # 验证判据本身（不读真实仓库）
  */
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, resolve, relative } from 'node:path';
+import { join, resolve, relative, dirname } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 
@@ -134,20 +134,49 @@ function collect(dir, acc = []) {
   return acc;
 }
 
-/** 加载语言包键集：zh.ts/en.ts 是纯对象字面量 TS 模块，transpile 后沙箱求值。 */
-export function loadLocaleKeys(file) {
+/**
+ * 加载语言包键集：zh.ts/en.ts 是纯对象字面量 TS 模块，transpile 后沙箱求值。
+ *
+ * 2026-12-01：字典不再总是单文件——切片并行时新增词条落在 `locales/<域>.zh.ts`
+ * 这类**纯数据片段**里，由 zh.ts 静态 `...spread` 合并（与既有的
+ * generated/error-codes.* 同法）。沙箱原先的 `require: () => ({})` 会把片段
+ * 变成空对象，于是所有片段词条都被判成「zh+en 都缺」——守卫假红，且会诱导
+ * 人把词条抄回大文件、把并发冲突重新引回来。
+ *
+ * 现在 `require` 支持**相对路径**：解析到同目录的 .ts，递归求值并返回其
+ * default 导出；非相对路径（node 内置/第三方）仍返回 `{}`，避免在沙箱里
+ * 意外拉起真实依赖。
+ */
+const loadLocaleDict = (file, seen = new Set()) => {
+  if (seen.has(file)) throw new Error(`locale 文件循环导入: ${file}`);
+  seen.add(file);
   const src = readFileSync(file, 'utf-8');
   const js = ts.transpileModule(src, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  const sandbox = { exports: {}, module: { exports: {} }, require: () => ({}) };
+  const sandboxRequire = (spec) => {
+    if (!String(spec).startsWith('.')) return {};
+    const base = resolve(dirname(file), spec);
+    for (const cand of [base, `${base}.ts`, `${base}.tsx`, resolve(base, 'index.ts')]) {
+      if (existsSync(cand) && statSync(cand).isFile()) {
+        return { __esModule: true, default: loadLocaleDict(cand, seen) };
+      }
+    }
+    throw new Error(`locale 片段未找到: ${spec}（来自 ${file}）`);
+  };
+  const sandbox = { exports: {}, module: { exports: {} }, require: sandboxRequire };
   sandbox.module.exports = sandbox.exports;
   vm.runInNewContext(js, sandbox, { filename: file });
   const dict = sandbox.exports.default ?? sandbox.module.exports.default;
   if (!dict || typeof dict !== 'object') {
     throw new Error(`locale 文件无 default 对象导出: ${file}`);
   }
-  return Object.keys(dict);
+  return dict;
+};
+
+/** 加载语言包键集（可递归穿透相对路径的片段导入）。 */
+export function loadLocaleKeys(file) {
+  return Object.keys(loadLocaleDict(file));
 }
 
 function run() {

@@ -191,9 +191,12 @@ const mockSafeExtractZip = safeExtractZip as jest.MockedFunction<typeof safeExtr
 const POOL_DIR = path.resolve('/tmp/interpreters');
 const UV_BIN = path.resolve('/usr/local/bin/uv');
 /**
- * 与 config mock 里的字面量**逐字节相同**：execute.ts 用
- * `path.join(config.workDir, …)` 拼 venv 路径，测试必须用同一个原串做同样的
- * 拼接才拿得到同一个字符串（用 path.resolve 反而会引入盘符差异）。
+ * 与 config mock 里的字面量**逐字节相同**：workDir 夹具根保持 POSIX 原串
+ * `/tmp/test-workdir`，但期望的 venv 绝对路径必须用 path.resolve() 派生——
+ * 生产侧 safeVenvDir() → assertDirectChildPath() 对候选路径做 path.resolve()
+ * 后返回，win32 上会带上当前盘符（D:\tmp\...）。若这里用 path.join()，
+ * 期望值会停在 `\tmp\...`（无盘符），uv argv / rmSync / venvPy 的精确断言
+ * 全数假红。POOL_DIR / UV_BIN 同理已在上方 resolve。
  */
 const WORK_DIR = '/tmp/test-workdir';
 
@@ -999,7 +1002,7 @@ describe('declared runtimeVersion', () => {
 
   it('uses the venv interpreter as cmd when a venv is built', async () => {
     const poolBin = addPoolInterpreter('3.12.13');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskV-3.12');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskV-3.12');
     const venvPy = venvPythonBin(venvDir);
 
     const calls = installSpawnRecorder(uvResponder([{ version: '3.12.13', path: poolBin }]));
@@ -1033,7 +1036,7 @@ describe('declared runtimeVersion', () => {
     setConfig({ pypiRegistryUrl: 'https://pypi.internal/simple' });
     const home = poolHome('3.12.13');
     addPoolInterpreter('3.12.13');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskR');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskR');
     const venvPy = addHealthyVenv(venvDir, home, '3.12.13');
 
     const calls = installSpawnRecorder(uvResponder([]));
@@ -1061,7 +1064,7 @@ describe('declared runtimeVersion', () => {
     setConfig({ pypiRegistryUrl: 'https://pypi.internal/simple', pypiExtraIndexUrl: 'https://pypi.org/simple' });
     const home = poolHome('3.12.13');
     addPoolInterpreter('3.12.13');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskR2');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskR2');
     addHealthyVenv(venvDir, home, '3.12.13');
 
     const calls = installSpawnRecorder(uvResponder([]));
@@ -1082,7 +1085,7 @@ describe('declared runtimeVersion', () => {
     setConfig({ pypiRegistryUrl: '', pypiExtraIndexUrl: '' });
   });
 
-  it('no-version + requirements → `uv venv --no-project` (argv unchanged, AC-10a)', async () => {    const venvDir = path.join(WORK_DIR, '.venvs', 'taskNV');
+  it('no-version + requirements → `uv venv --no-project` (argv unchanged, AC-10a)', async () => {    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskNV');
     const calls = installSpawnRecorder(uvResponder([]));
 
     await capturePrepared(
@@ -1099,7 +1102,7 @@ describe('declared runtimeVersion', () => {
   it('rebuilds a venv whose backing pool interpreter disappeared', async () => {
     // python 侧实测确认的坑：venv 里的 python 只是 shim，真解释器在池里。
     // 池被回收后 venvDir.exists() 仍为真，旧逻辑会"复用"一个死 venv。
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskDead');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskDead');
     const goneHome = poolHome('3.9.25'); // 故意不登记 → 池内解释器已消失
     addHealthyVenv(venvDir, goneHome, '3.9.25');
 
@@ -1119,7 +1122,7 @@ describe('declared runtimeVersion', () => {
   it('reuses a healthy cached venv without rebuilding it (AC-16b)', async () => {
     const home = poolHome('3.12.13');
     addPoolInterpreter('3.12.13');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskHealthy-3.12');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskHealthy-3.12');
     const venvPy = addHealthyVenv(venvDir, home, '3.12.13');
 
     const calls = installSpawnRecorder(uvResponder([]));
@@ -1150,7 +1153,7 @@ describe('declared runtimeVersion', () => {
     // 的 LRU 续期同款。
     const home = poolHome('3.12.13');
     addPoolInterpreter('3.12.13');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskTouch-3.12');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskTouch-3.12');
     addHealthyVenv(venvDir, home, '3.12.13');
 
     (mockFs.utimesSync as jest.Mock).mockClear();
@@ -1176,7 +1179,7 @@ describe('declared runtimeVersion', () => {
     // 这个事实（排障时无法从 mtime 区分）。
     const home = poolHome('3.9.25');
     addPoolInterpreter('3.9.25');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskNoTouch-3.12');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskNoTouch-3.12');
     addHealthyVenv(venvDir, home, '3.9.25'); // 版本不符 → 必然重建
     const poolBin312 = addPoolInterpreter('3.12.13');
 
@@ -1207,7 +1210,7 @@ describe('declared runtimeVersion', () => {
     // 目录键撞车（或人为改了声明版本）时，复用会让任务悄悄跑在错误版本上。
     const home = poolHome('3.9.25');
     addPoolInterpreter('3.9.25');
-    const venvDir = path.join(WORK_DIR, '.venvs', 'taskMismatch-3.12');
+    const venvDir = path.resolve(WORK_DIR, '.venvs', 'taskMismatch-3.12');
     addHealthyVenv(venvDir, home, '3.9.25'); // 里面其实是 3.9
 
     const poolBin312 = addPoolInterpreter('3.12.13');
@@ -1436,9 +1439,11 @@ describe('桌面自包含改造 — cmd 来自 toolchain（单一真值源）', 
     expect(prepared.error).toBeDefined();
     const message = prepared.error.message as string;
     expect(message).toContain('node');
-    // 断言**分类**而非只断言抛错：错误文案必须能被 prepareFailureReason 正确
-    // 归类，否则运维按 runtime_missing 筛"该装运行时的机器"时会漏掉这台。
-    expect(prepareFailureReason(message)).toBe('runtime_missing');
+    // 断言**显式结构化归因**：错误对象必须携带已知产品错误码，callback 据此
+    // 上报 runtime_missing，运维按此筛"该装运行时的机器"时才不会漏掉这台。
+    expect(
+      prepareFailureReason(message, (prepared.error as any).executorFailureReason),
+    ).toBe('runtime_missing');
     const fail = failedCallback();
     expect(fail?.errorMessage).toBe(message);
     expect(fail?.failureReason).toBe('runtime_missing');
@@ -1478,7 +1483,9 @@ describe('桌面自包含改造 — cmd 来自 toolchain（单一真值源）', 
     expect(message).toMatch(/请从 python\.org 安装 Python 3\.8\+/i);
     // 兜底确实针对的是默认版本 3.12，而非某个瞎猜的版本。
     expect(message).toMatch(/解释器 3\.12 无法获取/);
-    expect(prepareFailureReason(message)).toBe('interpreter_unavailable');
+    expect(
+      prepareFailureReason(message, (prepared.error as any).executorFailureReason),
+    ).toBe('interpreter_unavailable');
     expect(failedCallback()?.failureReason).toBe('interpreter_unavailable');
     // 结构化池快照（FR-12/AC-12a）：admin 据此判断"该下载还是该离线预填"。
     expect((failedCallback()?.result as any)?.interpreter?.requested).toBe('3.12');
@@ -1600,7 +1607,9 @@ describe('桌面自包含改造 — cmd 来自 toolchain（单一真值源）', 
     const message = prepared.error.message as string;
     // 必须指向**默认版本**取不到，而不是含糊的 unknown/ENOENT。
     expect(message).toMatch(/解释器 3\.12 无法获取/);
-    expect(prepareFailureReason(message)).toBe('interpreter_unavailable');
+    expect(
+      prepareFailureReason(message, (prepared.error as any).executorFailureReason),
+    ).toBe('interpreter_unavailable');
     const fail = failedCallback();
     expect(fail?.failureReason).toBe('interpreter_unavailable');
     expect((fail?.result as any)?.interpreter?.requested).toBe('3.12');

@@ -24,6 +24,7 @@ import {
   resolveReleaseDir,
   resolveAppRoot,
   canDeleteRelease,
+  resolveDeploymentIdForRelease,
   readCurrentReleaseKey,
   deleteReleaseDir,
 } from './app-uninstall';
@@ -32,6 +33,9 @@ import {
 import { createUvPathProbe, probeWorkDirWritable } from './diag-probes';
 import { configStore, executorProcess, getAgentHostStatus, heartbeat, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
 import type { AppConfig } from './config-store';
+import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
+// A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
+import { registerAcfConsoleIpcHandlers } from './acf-console/ipc';
 import { EXECUTOR_RESTART_REQUIRED_FIELDS } from './config-restart';
 import { decryptToken } from './token-crypto';
 import { setAutoLaunchEnabled, getAutoLaunchEnabled } from './autolaunch';
@@ -41,6 +45,7 @@ import {
   downloadUpdate,
   isSelfUpdateSupported,
   quitAndInstall,
+  resolveUpdaterCheckSupport,
 } from './updater';
 import {
   checkPathWithinDomains,
@@ -51,6 +56,11 @@ import {
 // 纯 Node 模块（log-tail.selftest 直接驱动真实现），与游标口径的对齐论证
 // 见该模块头注。
 import { scanLogTail } from './log-tail-scan';
+// executor-runtime 审计 2026-12-01 发现 8：增量单次读上限与首读窗口同源，常量
+// 由 log-tail-scan.ts 导出（不在这里复制数字）。刻意另起一行 import 而不是
+// 合并进上一行：log-tail.selftest.ts 的 SYNC GUARD 逐字钉住上一行的形态，
+// 合并会让守卫在行为毫无变化的情况下变红。
+import { LOG_INCREMENTAL_MAX_BYTES } from './log-tail-scan';
 // python_task_multiversion：设置页的「Python 运行环境」诊断面需要与
 // executor-process 完全同源地解析 uv / 解释器池路径（否则诊断结果会与实际
 // 下发给子进程的值不一致，比没有诊断更误导）。这里刻意复用 executor-process
@@ -59,6 +69,7 @@ import { resolveBundledUvPath, resolveInterpretersDir } from './executor-process
 import { classifyUvResolution } from './uv-paths';
 import { listLocalIPv4s } from './network-util';
 import { sanitizeConfigInput } from './config-sanitize';
+import { parseThemeMode, registerThemeHandlers } from './theme-bridge';
 // P3-5：config:save 的 workDir 落盘前校验（纯决策层，注入 fs 可自检）。
 import { validateWorkDirForSave } from './config-recovery';
 // 拓展包「配置导入/导出 + 执行日志导出」：纯函数层（文件名/导入解析/掩码
@@ -102,9 +113,14 @@ import type { UiLocale } from './ui-language';
 import { uiText } from './ui-texts';
 // SEC-IPC-TYPE（R86-A1 轴 1）：config:check-port 的参数闸 + 探测实现（纯 Node）。
 import { checkPortAvailable } from './port-check';
+// B-BRIDGE retryable 贯通（Round 9 · task-38）：启停编排抽到 local-app-control.ts
+// ——该文件顶在 size-caps 基线上限，且本模块 import electron 无法裸 node 驱动。
+// 字段契约（503 停机拒绝才带 `retryable: true`）在该模块头注，行为由
+// local-app-control.selftest.ts 用真分支驱动。
+import { controlDeployedApp as controlApp } from './local-app-control';
+import type { AppControlResult } from './local-app-control';
 // sender 白名单的 file: 锚点必须与 loadFile 的入口页同源（window-manager 唯一真值源）。
 import { resolveRendererIndex } from './window-manager';
-
 /**
  * SEC-IPC-SENDER（R86-A1 轴 1）：**本文件唯一的 ipcMain 注册入口**。
  *
@@ -306,12 +322,29 @@ async function confirmExecutorRestart(): Promise<boolean> {
  * 改为按字节偏移增量读：缓存「文件 → 已读字节数 + 已发总行数」，只读新增
  * 区间，未读完的半行留到下次（避免把被截断的一行当成完整行发出去）。
  * 缓存以 path 为键并做容量上限，防止长跑进程无限增长。
+ *
+ * executor-runtime 审计 2026-12-01 发现 8（P2-2）：本函数两个缺口——
+ *  ① 首读/重建分支仍全量扫描（见下 scanLogTail 的按字节有界尾读）；
+ *  ② 增量分支 `Buffer.allocUnsafe(size - offset)` 无上界（一次轮询间隔内
+ *     app.log 暴涨几十 MB 就瞬时分配同等 buffer + 字符串副本），且
+ *     `lastNl === -1`（尾部是尚未落盘的超长单行）时既不前进也不短路 ⇒ 每个
+ *     轮询周期把同一段重新 alloc + 读 + 解码后丢弃。
+ * 现在：单次读取上限 LOG_INCREMENTAL_MAX_BYTES（4MB），按「实际可读长度」
+ * = min(待读, 上限) 分配；尾部无换行时记下「已探测位置」（peekedBytes），
+ * 文件没长就直接返回（offset 不前进、一次读都不发生）；单行超过上限时改为
+ * 单调推进 offset（进度不得停摆），并以 truncated 让查看器如实提示。
  */
 interface LogCursor {
   /** 已消费到的字节偏移（永远停在一行结尾之后） */
   offset: number;
   /** 已产出的总行数（= 下次请求的 fromLine 基准） */
   totalLines: number;
+  /**
+   * 已探测（读过、但尚未形成完整行）的字节位置。仅用于「无新数据短路」：
+   * `peekedBytes >= size` 且 `> offset` ⇒ 尾部是尚未落盘的超长单行，本轮不必
+   * 再读一遍。offset 仍是唯一的消费水位，peekedBytes 不参与行号换算。
+   */
+  peekedBytes?: number;
 }
 const logCursors = new Map<string, LogCursor>();
 const LOG_CURSOR_LIMIT = 64;
@@ -322,7 +355,15 @@ const LOG_LIST_MAX_ENTRIES = 500;
 function readLogIncremental(
   filePath: string,
   fromLine: number,
-): { lines: string[]; totalLines: number; truncated?: boolean; error?: string; missing?: boolean } {
+): {
+  lines: string[];
+  totalLines: number;
+  truncated?: boolean;
+  /** 本次读取只覆盖了文件尾部：值为实际扫描起点（绝对字节偏移），UI 据此提示。 */
+  truncatedFrom?: number;
+  error?: string;
+  missing?: boolean;
+} {
   try {
     const { size } = fs.statSync(filePath);
     let cursor = logCursors.get(filePath);
@@ -352,22 +393,32 @@ function readLogIncremental(
     // 落到「最后完整行」，后续增量读从文件尾无缝续上。返回值带 truncated
     // 口径，查看器的「已载入/文件共」汇总据此如实降级。扫描失败（文件此刻
     // 消失等）→ 落回下方既有路径由 catch 兜底，行为不劣化。
+    // 发现 8：scanLogTail 现在只扫文件末尾 LOG_TAIL_SCAN_MAX_BYTES（8MB），
+    // 因此 truncated 还覆盖「按字节截断」这一形态，truncatedFrom 回报实际
+    // 扫描起点（新增的可选字段，渲染层调用契约不变）。
     if (fromLine === 0 && (freshCursor || cursor.totalLines === 0)) {
       const scan = scanLogTail(filePath);
       if (scan) {
         cursor.offset = scan.consumedBytes;
         cursor.totalLines = scan.totalLines;
-        return { lines: scan.lines, totalLines: scan.totalLines, truncated: scan.truncated };
+        cursor.peekedBytes = scan.consumedBytes;
+        return {
+          lines: scan.lines,
+          totalLines: scan.totalLines,
+          truncated: scan.truncated,
+          ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
+        };
       }
     }
 
     // 请求起点超前于缓存已知行数（如游标被 LRU 驱逐后 UI 又从旧行号续读）→
     // 无法用偏移定位。P3-1：旧实现退回 readFileSync 整文件 + 全量 split——
     // 大日志一次主进程内存尖峰，正是 F-22 在首读分支修掉的那类形态。改走
-    // scanLogTail 尾窗重建：单遍顺序扫描、内存与文件大小无关，游标直接落到
-    // 「最后完整行」，后续增量读无缝续上；返回行按 fromLine 对齐（全局行号 =
-    // totalLines - lines.length，与渲染层换算口径一致），更早的行受尾窗上限
-    // 截断（truncated 如实上报——渲染层缓冲本就只留最后 1500/2400 行）。
+    // scanLogTail 尾窗重建：单遍顺序扫描、内存与文件大小无关（发现 8 起扫描
+    // 字节数也有界），游标直接落到「最后完整行」，后续增量读无缝续上；返回行
+    // 按 fromLine 对齐（全局行号 = totalLines - lines.length，与渲染层换算口径
+    // 一致），更早的行受尾窗上限截断（truncated 如实上报——渲染层缓冲本就只留
+    // 最后 1500/2400 行）。
     if (fromLine > cursor.totalLines) {
       const scan = scanLogTail(filePath);
       if (!scan) {
@@ -376,20 +427,38 @@ function readLogIncremental(
         return { lines: [], totalLines: 0, missing: true };
       }
       cursor.offset = scan.consumedBytes;
-      cursor.totalLines = scan.totalLines;
+      // 有界尾读的 totalLines 是按平均行长推算的估算值，重建后可能与旧水位
+      // 略有出入：对同一游标只允许单调前进——回退会被渲染层 classifyLogRead
+      // 判成「日志轮转」而清空已有缓冲（真轮转走上面 size < offset 的重建）。
+      const total = Math.max(cursor.totalLines, scan.totalLines);
+      cursor.totalLines = total;
+      cursor.peekedBytes = scan.consumedBytes;
       const skip = Math.max(0, fromLine - (scan.totalLines - scan.lines.length));
       return {
         lines: scan.lines.slice(skip),
-        totalLines: scan.totalLines,
+        totalLines: total,
         truncated: scan.truncated,
+        ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
       };
     }
 
-    // 只需读 offset..size 区间
-    const length = size - cursor.offset;
-    if (length <= 0) {
+    // 只需读 offset..size 区间。发现 8：单次读取有上限——按**实际可读长度**
+    // （min(待读, LOG_INCREMENTAL_MAX_BYTES)）分配，绝不按「待读字节」直接
+    // allocUnsafe（原实现 size - offset 可达几十 MB，一次轮询即瞬时堆尖峰）。
+    // 超出上限的部分留给下一次轮询逐窗口消费：行仍是逐行完整交付，不丢行。
+    const pending = size - cursor.offset;
+    if (pending <= 0) {
       return { lines: [], totalLines: cursor.totalLines };
     }
+    // 无进展短路：上一轮已把 offset..size 整段读过却没遇到换行（尾部是正在写、
+    // 尚未落盘的超长单行），文件没有继续长大就直接返回——offset 不前进，也不
+    // 重复 alloc/读/解码。原实现每轮把同一段重读一遍再丢弃（N=50MB 时单次
+    // 150–200MB 瞬时堆增长，且每 1.5–2s 一次）。
+    const peeked = cursor.peekedBytes ?? 0;
+    if (peeked >= size && peeked > cursor.offset) {
+      return { lines: [], totalLines: cursor.totalLines };
+    }
+    const length = Math.min(pending, LOG_INCREMENTAL_MAX_BYTES);
     const fd = fs.openSync(filePath, 'r');
     let chunk: string;
     try {
@@ -403,6 +472,19 @@ function readLogIncremental(
     // 只消费到最后一个换行符：尾部半行留待下次（避免发半行 + 重复计数）
     const lastNl = chunk.lastIndexOf('\n');
     if (lastNl === -1) {
+      if (length < pending) {
+        // 窗口已满（= 4MB）仍无换行 ⇒ 单行超过单次上限。既不能把几十 MB 的行
+        // 攒在内存里等它写完，也不能无限期把同一窗口重读下去：把已读的这段当
+        // 作该超长行的中段丢弃并推进 offset（进度单调，下一轮只读新字节），
+        // 用 truncated 让查看器如实提示。该行最终落盘时只交付尾部（超长行
+        // 本就不可能完整过桥），其后的行不受影响。
+        cursor.offset += Buffer.byteLength(chunk, 'utf-8');
+        cursor.peekedBytes = cursor.offset;
+        return { lines: [], totalLines: cursor.totalLines, truncated: true }; // mutation-residue-ok: 超长单行满窗口的确定性返回，非变异体
+      }
+      // 窗口未满：尾部半行留待下次（offset 不前进）；记下已探测位置，文件不再
+      // 长大时由上面的短路分支直接返回，不再重读。
+      cursor.peekedBytes = size;
       return { lines: [], totalLines: cursor.totalLines };
     }
     const consumable = chunk.slice(0, lastNl);
@@ -410,6 +492,7 @@ function readLogIncremental(
 
     cursor.offset += Buffer.byteLength(chunk.slice(0, lastNl + 1), 'utf-8');
     cursor.totalLines += newLines.length;
+    cursor.peekedBytes = cursor.offset;
 
     // 返回给调用方的行 = 本次新增中，调用方尚未见过的那部分
     const skip = Math.max(0, fromLine - (cursor.totalLines - newLines.length));
@@ -592,6 +675,18 @@ async function finalizeConfigSave(
 const uvPathProbe = createUvPathProbe();
 
 export function registerIpcHandlers(): void {
+  // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge。
+  registerThemeHandlers(ipcMain, { setResolvedTheme: (t) => windowManager.setResolvedTheme(t), saveThemeConfig: (t) => configStore.save({ theme: t }) });
+
+  // P3 首帧防闪：preload 在页面脚本执行前**同步**取一次 config.theme 快照。
+  // 只读三态、零参数、经 parseThemeMode 归一——不把整份 config（含 token 掩码等）
+  // 过桥；走已包 sender 闸的 ipcMain.on，与其余通道同一套来源校验。
+  // theme-init 把该值作为 localStorage 缺失时的 fallback，main.tsx 的 applyTheme
+  // 保持不变（两处 fallback 同源，不会在首帧后再翻一次色）。
+  ipcMain.on('theme:boot-snapshot', (event) => {
+    event.returnValue = parseThemeMode(configStore.get('theme'));
+  });
+
   // ── 剪贴板 ────────────────────────────────────────────
   // 复制统一走主进程 Electron clipboard：sandboxed renderer 的
   // navigator.clipboard 在非安全上下文 / 权限受限时可能为 undefined 或
@@ -1058,22 +1153,19 @@ export function registerIpcHandlers(): void {
   });
 
   // ── 自动更新（DSK-03）─────────────────────────────────
-  // renderer 主动触发一次检查（设置页「检查更新」按钮）；dev 未打包时
-  // updater 未初始化，checkForUpdates 静默 no-op，仍返回 ok:true（NETOPT-F
-  // P3-2: 旧注释称"静默失败返回 ok:false"与实现不符——runCheck 恒 return
-  // ok:true，错误经 updater:error 广播显性化）。
+  // renderer 主动触发一次检查（设置页「检查更新」按钮）。未打包模式 updater
+  // 未初始化：旧实现走静默 no-op 却回 ok:true；现在先过 resolveUpdaterCheckSupport
+  // 如实回 ok:false + UPDATER_UNSUPPORTED_INSTALL + development:true，渲染层据此
+  // 提示「开发模式不支持自更新检查」。Linux 非 AppImage 哨兵继续保留。
   ipcMain.handle('updater:check', async () => {
-    // A-3：当前安装形态不支持自更新时必须如实回 ok:false。
-    // 判据复用 updater.ts 的 isSelfUpdateSupported（与 electron-updater 的
-    // 分派同源）：Linux 非 AppImage（deb/rpm/pacman 安装）下
-    // AppImageUpdater.isUpdaterActive() 因 APPIMAGE 缺失返回 false，
-    // checkForUpdates 直接 resolve(null)、**一个事件都不发**——旧实现照样回
-    // ok:true，渲染层只能闪一句"已发起检查"，用户永远等不到结果（永久静默）。
-    // deb/rpm 只能由包管理器升级，所以这一条是稳定的哨兵错误码，由渲染层
-    // 映射成"请用包管理器升级"的双语文案。
-    if (!isSelfUpdateSupported(process.platform, process.env.APPIMAGE)) {
-      return { ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL' };
-    }
+    // 未打包模式：updater 未初始化，旧实现仍 await 静默 no-op 再回 ok:true，
+    // 用户看到"已发起检查"却永远等不到结果。先过纯函数闸门，如实回稳定哨兵。
+    // development 标记只用于渲染层中文分支，error 仍是 UPDATER_UNSUPPORTED_INSTALL。
+    const support = resolveUpdaterCheckSupport(
+      app.isPackaged,
+      isSelfUpdateSupported(process.platform, process.env.APPIMAGE),
+    );
+    if (!support.ok) return support;
     // NETOPT-C P3: 用户主动检查——错误显性化（后台定时检查保持静默）
     await checkForUpdatesUserInitiated();
     return { ok: true };
@@ -1447,8 +1539,10 @@ export function registerIpcHandlers(): void {
   // 删除单个历史版本（当前生效版本 / 运行中的版本会被拒绝）
   ipcMain.handle(
     'apps:delete-release',
-    async (_event, appId: string, releaseKey: string, deploymentId: string) => {
-      // R105：从磁盘删除发布产物，不可撤销。
+    async (_event, appId: string, releaseKey: string, _rendererDeploymentId: string) => {
+      // SEC: 渲染层入参 deploymentId 不可信（陈旧列表/重放可传"别的版本"的 id）。
+      // 拿它查 /api/app-status 会让 running 落空、canDeleteRelease 放行，
+      // 实际删掉正在跑的版本；故只按 appId+releaseKey 从权威清单求真实 id。
       if (!(await confirmDestructive('apps:delete-release', confirmViaNativeDialog))) {
         return CONFIRM_CANCELED;
       }
@@ -1458,49 +1552,50 @@ export function registerIpcHandlers(): void {
         log.warn(`apps:delete-release rejected: ${resolved.error}`);
         return { ok: false, error: resolved.error };
       }
-      // 运行中的 daemon 只登记在 executor 进程内（runningApps/runningAppRoots），
-      // 桌面端读不到 → 回环问一次 /api/app-status。**拿不到答案时按"在运行"
-      // 处理**（保守拒绝）：误删一个正在跑的版本会留下孤儿进程 + 半删目录，
-      // 而误拒只是让用户先去中台停一下——代价不对称，故取保守侧。
+      let deployedApps: Awaited<ReturnType<typeof listDeployedApps>>;
+      try { deployedApps = await listDeployedApps(workDir); }
+      catch (err) { log.warn(`apps:delete-release ${releaseKey}: listDeployedApps failed (${String(err)}) — refusing to delete`); return { ok: false, error: '无法读取已部署应用清单（拒绝删除）' }; }
+      const authoritativeDeploymentId = resolveDeploymentIdForRelease(deployedApps, appId, releaseKey);
+      if (!authoritativeDeploymentId) {
+        log.warn(`apps:delete-release ${releaseKey}: 权威清单中找不到该 app/release — refusing to delete`);
+        return { ok: false, error: '应用清单里找不到该版本，无法确认运行状态，已拒绝删除' };
+      }
+      // 运行中的 daemon 只登记在 executor 进程内 → 回环问 /api/app-status。
+      // 拿不到答案就按"在运行"处理（保守拒绝）：误删会让 POSIX 进程变孤儿
+      // 并指向半删目录，误拒只是让用户先去中台停一下。
       const status = await postToLocalExecutor('/api/app-status', {}, 5_000, 'GET');
-      let runningDeploymentId: string | null = null;
-      let statusKnown = false;
-      if (status.reached && status.ok) {
-        const table = (status.body ?? {}) as Record<string, { running?: boolean }>;
-        statusKnown = true;
-        const hit = Object.entries(table).find(
-          ([id, v]) => id === deploymentId && v?.running,
-        );
-        runningDeploymentId = hit ? hit[0] : null;
+      if (!status.reached || !status.ok) {
+        log.warn(`apps:delete-release ${releaseKey}: executor status unknown (${status.error ?? 'no answer'}) — refusing to delete`);
+        return { ok: false, error: '无法确认该版本是否正在运行（执行器未响应）。请先在中台停止应用，或稍后重试' };
       }
-      if (!statusKnown) {
-        log.warn(
-          `apps:delete-release ${releaseKey}: executor status unknown (${status.error ?? 'no answer'}) — refusing to delete`,
-        );
-        return {
-          ok: false,
-          error:
-            '无法确认该版本是否正在运行（执行器未响应）。请先在中台停止应用，或稍后重试',
-        };
-      }
+      const table = (status.body ?? {}) as Record<string, { running?: boolean }>;
+      const hit = Object.entries(table).find(
+        ([id, v]) => id === authoritativeDeploymentId && v?.running,
+      );
       const gate = canDeleteRelease({
         releaseKey,
         currentKey: readCurrentReleaseKey(resolved.appRoot),
-        runningDeploymentId,
-        deploymentId,
+        runningDeploymentId: hit ? hit[0] : null,
+        deploymentId: authoritativeDeploymentId,
       });
       if (!gate.ok) return { ok: false, error: gate.reason };
-      if (!fs.existsSync(resolved.releaseDir)) {
-        return { ok: true }; // 幂等：已经不在了
-      }
+      if (!fs.existsSync(resolved.releaseDir)) return { ok: true }; // 幂等
       const del = deleteReleaseDir(resolved.releaseDir);
-      if (!del.ok) {
-        log.warn(`apps:delete-release ${releaseKey} failed: ${del.error}`);
-      } else {
-        log.info(`apps:delete-release removed ${appId}/releases/${releaseKey}`);
-      }
+      if (!del.ok) log.warn(`apps:delete-release ${releaseKey} failed: ${del.error}`);
+      else log.info(`apps:delete-release removed ${appId}/releases/${releaseKey}`);
       return del;
     },
+  );
+
+  // B-BRIDGE：应用启停。deploymentId 只从权威清单（listDeployedApps +
+  // app.json）按 appId+releaseKey 反查，渲染层传来的 deploymentId 一概不信
+  // ——与 apps:delete-release 同一防伪造姿态（见上方 resolveDeploymentIdForRelease）。
+  // B-BACKEND 的 /api/app-start 若尚未落盘，此处先按契约写调用，集成阶段对齐。
+  ipcMain.handle('apps:start', (_event, appId: string, releaseKey: string) =>
+    controlDeployedApp('/api/app-start', appId, releaseKey),
+  );
+  ipcMain.handle('apps:stop', (_event, appId: string, releaseKey: string) =>
+    controlDeployedApp('/api/app-stop', appId, releaseKey),
   );
 
   // 列出本应用名下正在运行的 daemon（deploymentId → pid），供 UI 显示
@@ -1558,9 +1653,17 @@ export function registerIpcHandlers(): void {
     win?.close();
   });
 
+
   // 与 executor-process 构造子进程 env 时的对外地址兜底同源（network-util），
   // 避免一处改了网卡筛选规则、另一处漂移。
   ipcMain.handle('network:local-ips', () => listLocalIPv4s());
+
+  // L-BRIDGE：本地 Agent 工作台 10 通道注册在独立文件（size-caps 只减不增）。
+  registerLocalAgentIpcHandlers();
+
+  // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
+  registerAcfConsoleIpcHandlers();
+
 }
 
 /**
@@ -1578,6 +1681,30 @@ export function registerIpcHandlers(): void {
  * `reached=false` 专指「连不上/超时」（executor 没在监听），调用方据此判定
  * 可以安全回落本地删除；拿到 4xx/5xx 应答则**不**回落（executor 明确拒绝了）。
  */
+/**
+ * B-BRIDGE：应用启停的权威 deploymentId 解析 + executor 回环调用。
+ *
+ * 渲染层只能给出 appId+releaseKey（apps:list 的行标识）；真正的 deploymentId
+ * 从磁盘权威清单反查，杜绝陈旧列表/重放停在"别的应用"上。先经 resolveReleaseDir
+ * 做白名单+containment 校验，再经 resolveDeploymentIdForRelease 取 id（多条
+ * 记录 id 不一致时该函数返回 null，fail-closed）。本地 token 只经
+ * postToLocalExecutor 的 Bearer 头，绝不过 IPC。
+ */
+async function controlDeployedApp(
+  routePath: '/api/app-start' | '/api/app-stop',
+  appId: unknown,
+  releaseKey: unknown,
+): Promise<AppControlResult> {
+  return controlApp({
+    workDir: configStore.get('workDir') as string | undefined,
+    listDeployedApps,
+    resolveReleaseDir,
+    resolveDeploymentIdForRelease,
+    post: postToLocalExecutor,
+    log,
+  }, routePath, appId, releaseKey);
+}
+
 function postToLocalExecutor(
   routePath: string,
   body: unknown,

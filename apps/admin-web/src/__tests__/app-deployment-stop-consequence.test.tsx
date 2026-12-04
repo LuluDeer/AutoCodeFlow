@@ -89,12 +89,6 @@ const findPopconfirmBtn = (label: string) =>
     (b) => (b.textContent ?? '').replace(/\s/g, '') === label,
   ) as HTMLButtonElement | undefined;
 
-const readLocale = async (rel: string) => {
-  const fs = await import('node:fs');
-  const path = await import('node:path');
-  return fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-};
-
 beforeEach(() => {
   cleanup();
   useAuthStore.setState({ user: { id: 1, username: 'bob', role: 'admin' } });
@@ -139,16 +133,17 @@ describe('R171 P2-4：停止确认必须说明后果', () => {
   });
 
   it('② zh + en 成对：两种语言都不是旧文案，且都写明后果', async () => {
-    const zh = await readLocale('src/locales/zh.ts');
-    const en = await readLocale('src/locales/en.ts');
+    // 词条已搬进 locales/groups/**（F1 按路由分包）⇒ 不再读 locales/zh.ts|en.ts
+    // 的源码文本，直接断言合并后的**真实字典对象**（比文本匹配更强）。
+    const { zh: zhDict, en: enDict } = await import('../locales/merged');
 
-    expect(zh).not.toContain("'appDeploy.op.stopConfirm': '确认停止？'");
-    expect(en).not.toContain("'appDeploy.op.stopConfirm': 'Confirm stop?'");
+    expect(zhDict['appDeploy.op.stopConfirm']).not.toBe('确认停止？');
+    expect(enDict['appDeploy.op.stopConfirm']).not.toBe('Confirm stop?');
 
-    const zhTitle = zh.match(/'appDeploy\.op\.stopConfirm':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
-    const enTitle = en.match(/'appDeploy\.op\.stopConfirm':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
-    const zhDesc = zh.match(/'appDeploy\.op\.stopConsequence':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
-    const enDesc = en.match(/'appDeploy\.op\.stopConsequence':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
+    const zhTitle: string = zhDict['appDeploy.op.stopConfirm'] ?? '';
+    const enTitle: string = enDict['appDeploy.op.stopConfirm'] ?? '';
+    const zhDesc: string = zhDict['appDeploy.op.stopConsequence'] ?? '';
+    const enDesc: string = enDict['appDeploy.op.stopConsequence'] ?? '';
 
     expect(zhTitle.length).toBeGreaterThan(0);
     expect(enTitle.length).toBeGreaterThan(0);

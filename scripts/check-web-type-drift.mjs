@@ -79,6 +79,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R163：覆盖计数出口。**必须在任何 require/依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
 printCoverageBanner(import.meta.url, "expectExit");
@@ -1334,8 +1335,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-const invokedDirectly =
-  process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const invokedDirectly = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 if (invokedDirectly) {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.selftest) selftest();

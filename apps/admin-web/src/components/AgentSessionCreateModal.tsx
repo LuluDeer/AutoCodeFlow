@@ -5,6 +5,7 @@ import { agentApi } from '../api/agent';
 import { useModalA11y } from '../hooks/useModalA11y';
 import { agentKindLabel } from '../utils/agent-label';
 import { message } from '../utils/toast';
+import { getErrMsg, showApiError } from '../utils/error';
 
 interface Props {
   open: boolean;
@@ -50,11 +51,19 @@ function prepareCreate(draft: Draft): { body: CreateBody } | { error: Validation
     // Two matching questions describe one goal. Keep the supplied JSON as-is.
   } else if (question) {
     context = { question, ...context };
-  } else if (kind === 'chat' && !(typeof context?.goal === 'string' && context.goal.trim())) {
-    // The runtime reads context, not the display title. Preserve title-only chat,
-    // but don't reinterpret a title as an instruction alongside other metadata.
-    if (!title || (context && Object.keys(context).length > 0)) return { error: 'missingGoal' };
-    context = { question: title };
+  }
+
+  const hasGoal = Boolean(question) ||
+    (typeof context?.question === 'string' && context.question.trim().length > 0) ||
+    (typeof context?.goal === 'string' && context.goal.trim().length > 0);
+  if (!hasGoal) {
+    // 只有 chat 允许把「唯一标题」当作用户指令；其它 kind 的标题只是展示名，
+    // 没有 question/goal 的会话没有用户指令，直接入队就是烧预算。
+    if (kind === 'chat' && title && !context) {
+      context = { question: title };
+    } else {
+      return { error: 'missingGoal' };
+    }
   }
   return { body: { kind, ...(title ? { title } : {}), ...(context ? { context } : {}) } };
 }
@@ -65,6 +74,7 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [error, setError] = useState<ValidationError | 'request' | null>(null);
+  const [requestErr, setRequestErr] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
   const inFlight = useRef(false);
   useEffect(() => () => { inFlight.current = false; }, []);
@@ -72,6 +82,7 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
   function change(field: keyof Draft, value: string) {
     setDraft(prev => ({ ...prev, [field]: value }));
     setError(null);
+    setRequestErr(null);
   }
 
   async function submit() {
@@ -92,8 +103,12 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
     try {
       ({ id } = await agentApi.create(result.body));
       if (!inFlight.current) return; // Left the page while creating: don't open its drawer now.
-    } catch {
-      if (inFlight.current) setError('request');
+    } catch (err: unknown) {
+      if (!inFlight.current) return;
+      // 后端错误码/消息经 showApiError 透出（拦截器已弹过的按标去重）；原位 Alert 保留通用兜底与草稿。
+      showApiError(err, t('agents.createFailed'));
+      setRequestErr(err);
+      setError('request');
       return;
     } finally {
       if (inFlight.current) {
@@ -107,13 +122,19 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
     onCreated(id);
   }
 
+  const requestFallback = t('agents.createFailed');
   const errorMessage = error && {
     invalidContext: t('agents.createInvalidContext'),
     invalidQuestion: t('agents.createInvalidQuestion'),
     conflict: t('agents.createQuestionConflict'),
     missingGoal: t('agents.createGoalRequired'),
-    request: t('agents.createFailed'),
+    request: requestFallback,
   }[error];
+  // 原位 Alert 副文案：透出后端结构化错误 code/message（getErrMsg 三级降级）；
+  // 通用兜底标题保留，草稿不丢。toast 去重仍由 showApiError 负责，不在此重复弹。
+  const requestDetail = error === 'request' && requestErr != null
+    ? getErrMsg(requestErr, requestFallback)
+    : undefined;
   const questionInvalid = error === 'missingGoal';
   const contextInvalid = error !== null && error !== 'request' && !questionInvalid;
   return (
@@ -131,7 +152,9 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
       onOk={() => void submit()}
       onCancel={() => {
         if (inFlight.current) return;
+        setDraft(EMPTY_DRAFT);
         setError(null);
+        setRequestErr(null);
         onClose();
       }}
       destroyOnHidden
@@ -187,7 +210,17 @@ export default function AgentSessionCreateModal({ open, onClose, onCreated }: Pr
             </Form.Item>
           </details>
         </Form>
-        {errorMessage && <Alert id={FIELD.error} role="alert" type="error" showIcon title={errorMessage} style={{ marginTop: 16 }} />}
+        {errorMessage && (
+          <Alert
+            id={FIELD.error}
+            role="alert"
+            type="error"
+            showIcon
+            title={errorMessage}
+            description={requestDetail}
+            style={{ marginTop: 16 }}
+          />
+        )}
       </div>
     </Modal>
   );

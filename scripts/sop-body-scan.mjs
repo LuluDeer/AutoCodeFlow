@@ -64,6 +64,7 @@ import {
   reportCases,
   runGuard,
 } from "./lib/guard-selftest.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const ENGINE_REL = "apps/admin-api/src/modules/sop/sop-body-scan.ts";
@@ -531,7 +532,8 @@ function selftest() {
   }
 }
 
-const isMain = resolve(process.argv[1] ?? "") === resolve(SELF);
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 正文扫描静默空转）。
+const isMain = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 if (isMain) {
   main().catch((err) => {
     process.stderr.write(

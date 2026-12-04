@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "test": "node scripts/sync-check.selftest.mjs && node scripts/sync-check.mjs"
   },
   "devDependencies": {
     "vitepress": "2.0.0-alpha.21"

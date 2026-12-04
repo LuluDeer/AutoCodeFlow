@@ -150,7 +150,9 @@ describe("PERF-03 实体契约：logs 确实是重型 text 列（前提仍然成
       join(__dirname, "..", "dto", "execution-callback.dto.ts"),
       "utf-8",
     );
-    expect(dtoSrc).toContain("512_000");
+    // R18/task-70：上限已收敛到契约 util（单一事实源），DTO 不再手写数字。
+    expect(dtoSrc).toContain("CALLBACK_LOGS_ADMIN_MAX_CHARS");
+    expect(dtoSrc).toContain("@MaxLength(CALLBACK_LOGS_ADMIN_MAX_CHARS)");
   });
 });
 

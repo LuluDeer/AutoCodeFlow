@@ -86,16 +86,18 @@ describe('时间格式化源码守卫：pages/components 禁止裸调 toLocaleSt
     }
   });
 
-  it('TaskListPage 的时间格式化收敛到 formatDateTime（R6 (a2) 后「上次执行」列在 task-list-columns.tsx）', () => {
-    // R6 (a2)：TaskListPage 的列定义已外提到 pages/task-list-columns.tsx，
-    // 「上次执行」列的 tooltip（此前是不带 locale 的裸 toLocaleString）随之搬走，
-    // formatDateTime 的 import 也随之搬走。
-    // ⇒ 锚定断言必须指向**新家**：仍断言页面里有 formatDateTime 会在搬迁后
-    // 恒红；反过来「断言页面里没有」又会把这道守卫变成永久豁免。
-    // 正确形态是：断言**真正使用该格式化**的文件里有它（读新家）。
-    expect(
+  it('任务列表「上次执行」列的时间格式化收敛到 formatDateTime（列定义外提后锚定真正使用的文件）', () => {
+    // R6 (a2)：列定义外提到 pages/task-list-columns.tsx；本轮全方位改造再把它
+    // 复用的「上次执行」渲染外提到 pages/task-list/lastExecution.tsx（桌面列与移动卡片
+    // 唯一实现）。formatDateTime 的 import 随之搬到 lastExecution.tsx。
+    // ⇒ 锚定断言指向真正使用格式化的文件；拼接两文件，任一处保留即证明收敛未丢。
+    const columnsAndLastExecution = [
       readFileSync(join(SRC, 'pages/task-list-columns.tsx'), 'utf-8'),
-      'pages/task-list-columns.tsx 未引入 formatDateTime',
+      readFileSync(join(SRC, 'pages/task-list/lastExecution.tsx'), 'utf-8'),
+    ].join('\n');
+    expect(
+      columnsAndLastExecution,
+      'task-list-columns.tsx / task-list/lastExecution.tsx 均未引入 formatDateTime',
     ).toContain('formatDateTime');
   });
 

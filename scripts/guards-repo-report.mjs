@@ -33,6 +33,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..");
 // R22：链定义在内部键 `test:guards:chain`（`test:guards:repo` 已是矩阵入口，不再含链）。
@@ -124,6 +126,7 @@ function main() {
   return failed === 0 && ran === guards.length ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 报告静默空转）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main());
 }

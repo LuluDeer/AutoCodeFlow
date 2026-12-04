@@ -1,3 +1,4 @@
+/** ALLOW: 系统设置聚合所有管理域（AI/API Keys/安全/价格/遥测/Agent 触发器），拆分属独立重构任务。 */
 import { useState, useEffect } from 'react';
 import { Card,
   Input,
@@ -24,11 +25,12 @@ import {
   KeyOutlined, CopyOutlined, EyeOutlined, EyeInvisibleOutlined,
   PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined,
   ReloadOutlined, RobotOutlined, ThunderboltOutlined, SafetyCertificateOutlined,
-  ApiOutlined, BellOutlined, BarChartOutlined,
+  ApiOutlined, BellOutlined, BarChartOutlined, DollarOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
 import { aiApi, SaveAiConfigPayload } from '../../api/ai';
+import { agentApi } from '../../api/agent';
 import { showApiError, isFormValidationError } from '../../utils/error';
 // D-P2-09（设计审计 2026-09-22）：时间格式化统一走 formatDateTime（与全站同源）。
 import { formatDateTime } from '../../utils/timeFormat';
@@ -48,11 +50,15 @@ import AiProvidersSettings from './AiProvidersSettings';
 import ApiKeysSettings from './ApiKeysSettings';
 // FEAT-15: 事件订阅 Tab（webhook 出站事件 + 死信 replay），独立文件
 import EventSubscriptionsSettings from './EventSubscriptionsSettings';
+// N20: token 价目表 Tab（列出 + 新增/覆盖；后端无 DELETE，不做删除入口）
+import PriceSettings from './PriceSettings';
 import { useTranslation } from 'react-i18next';
 // D-P2-14：Tab 选择进 URL ?tab=（与 ExecutionDetailPage 同源范式）。
 import { useSearchParams } from 'react-router-dom';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
+import '../../styles/console-lists-v5.css';
+import '../../styles/system-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -69,6 +75,11 @@ const VALUE_TYPE_T_KEYS: Record<string, string> = {
   boolean: 'sysSettings.config.type.boolean',
   json: 'sysSettings.config.type.json',
 };
+
+// 常量化 queryKey：设置区 QueryKey 契约表只登记字面量根，这里避免新增无关契约面。
+const AGENT_TRIGGER_QUERY_KEY = ['agent-trigger-config'] as const;
+/** task-42：开关整块（cronEnabled/source/cron）的唯一真源是这份查询缓存。 */
+type AgentTriggerConfig = Awaited<ReturnType<typeof agentApi.getTriggerConfig>>;
 
 function valueTypeLabel(v: string, t: (k: string) => string): string {
   const key = VALUE_TYPE_T_KEYS[v];
@@ -370,7 +381,7 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
 
   const cols: ColumnsType<ConfigHistory> = [
     { title: t('sysSettings.history.col.time'), dataIndex: 'createdAt', width: 170,
-      render: (v: string) => v ? formatDateTime(v) : '-' },
+      render: (v: string) => v ? formatDateTime(v) : '—' },
     { title: t('sysSettings.history.col.operator'), dataIndex: 'username', width: 100, render: (v: string) => v ?? t('sysSettings.history.system') },
     { title: t('sysSettings.history.col.action'), dataIndex: 'action', width: 70,
       render: (v: ConfigHistory['action']) => v === 'create' ? t('sysSettings.history.action.create')
@@ -427,7 +438,7 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
               type="info"
               showIcon
               style={{ marginBottom: 8 }}
-              message={t('sysSettings.history.truncated', {
+              title={t('sysSettings.history.truncated', {
                 shown: data?.data?.length ?? 0,
                 total: data?.total ?? 0,
               })}
@@ -939,66 +950,195 @@ function AiConfigTab() {
   );
 }
 
+// ─── Agent Trigger Section ────────────────────────────────────────────────────
+/**
+ * 「定时环境巡检」开关。仅作为 ADMIN 的 `agent-trigger` Tab 挂载。
+ *
+ * task-42：改为**不做乐观更新，等 PUT 成功再改**，且整块只认一份真源（查询缓存）。
+ * `source`（中台配置 / 环境变量默认值）是**服务端事实**，写入前无法诚实预判；旧实现
+ * 的 onMutate 只翻本地 `cronEnabled`，在途窗口就成了「开关已动、来源仍是旧口径」的
+ * 半新半旧态，失败时也只能回滚这一个字段。现在 `cronEnabled` 也直接读缓存：失败零
+ * 写入（整块保持服务端旧值）；成功时先把 PUT 已确认的 `{cronEnabled, source:'database'}`
+ * 写回缓存（写成功即落库，来源必为中台配置），再由 invalidate 校正其余字段——一次
+ * 缓存写入同时更新开关/来源，不再有第二个本地副本。在途反馈由 Switch loading 承担。
+ */
+export function AgentTriggerSection() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const {
+    data: config,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: AGENT_TRIGGER_QUERY_KEY,
+    queryFn: ({ signal }) => agentApi.getTriggerConfig(signal),
+  });
+
+  // 开关状态直接派生自查询缓存（唯一真源），不再维护本地副本。
+  const cronEnabled = config?.cronEnabled ?? null;
+
+  const saveMut = useMutation({
+    mutationFn: (next: boolean) => agentApi.saveTriggerConfig(next),
+    onSuccess: (result) => {
+      // 写成功即已落库 ⇒ 来源必为「中台配置」；与 cronEnabled 同一笔缓存写入，
+      // 开关与来源文案不会出现半新半旧（其余字段由下面的 invalidate 校正）。
+      qc.setQueryData(AGENT_TRIGGER_QUERY_KEY, (prev: AgentTriggerConfig | undefined) =>
+        prev ? { ...prev, cronEnabled: result.cronEnabled, source: 'database' as const } : prev,
+      );
+      message.success(t('sysSettings.agentTrigger.saved'));
+      void qc.invalidateQueries({ queryKey: AGENT_TRIGGER_QUERY_KEY });
+    },
+    onError: (err: unknown) => {
+      // 无乐观写入 ⇒ 无需回滚：整块（开关/来源/cron 文案）保持服务端旧值。
+      showApiError(err, t('sysSettings.agentTrigger.saveFail'));
+    },
+  });
+
+  const sourceLabel = config
+    ? t(config.source === 'database'
+        ? 'sysSettings.agentTrigger.source.database'
+        : 'sysSettings.agentTrigger.source.environment')
+    : t('sysSettings.agentTrigger.loading');
+  const cron = config?.cron ?? t('sysSettings.agentTrigger.loading');
+
+  return (
+    <Card title={<Space><ThunderboltOutlined aria-hidden />{t('sysSettings.agentTrigger.title')}</Space>}>
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {isError && (
+          <Alert
+            type="error"
+            showIcon
+            title={t('sysSettings.agentTrigger.loadFail')}
+            action={(
+              <Button size="small" onClick={() => { void refetch(); }}>
+                {t('sysSettings.agentTrigger.retry')}
+              </Button>
+            )}
+          />
+        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+          <div>
+            <Text strong>{t('sysSettings.agentTrigger.switch')}</Text>
+            <div style={{ marginTop: 4 }}>
+              <Text type="secondary">{t('sysSettings.agentTrigger.intro')}</Text>
+            </div>
+          </div>
+          <Switch
+            data-testid="agent-trigger-cron-switch"
+            aria-label={t('sysSettings.agentTrigger.switch')}
+            checked={cronEnabled === true}
+            disabled={isLoading && cronEnabled === null}
+            loading={saveMut.isPending}
+            onChange={(next) => { void saveMut.mutate(next); }}
+          />
+        </div>
+        <Text type="secondary">
+          {t('sysSettings.agentTrigger.sourceLabel', { source: sourceLabel })}
+        </Text>
+        <Alert
+          type="info"
+          showIcon
+          description={(
+            <Space orientation="vertical" size={2}>
+              <Text>{t('sysSettings.agentTrigger.cronHint')}</Text>
+              <Text type="secondary">{t('sysSettings.agentTrigger.cronValue', { cron })}</Text>
+              <Text type="secondary">{t('sysSettings.agentTrigger.offHint')}</Text>
+            </Space>
+          )}
+        />
+      </Space>
+    </Card>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function SettingsPage() {
   const isAdmin = useIsAdmin();
   const { t } = useTranslation();
-  // D-P2-14（设计审计 2026-09-22）：Tabs 此前非受控——刷新/深链/前进后退永远回到
-  // 第一个 Tab，用户在「事件订阅」改完配置一刷新就丢了位置。改走 ?tab=（与
-  // ExecutionDetailPage 同源范式）：按当前渲染的 tabs key 集合归一，非法/缺失回退
-  // 到第一个 Tab（admin=token，普通用户=ai），与旧的非受控默认行为一致。
+  // D-P2-14：Tabs 用 ?tab= 深链；默认第一个 Tab——
+  // ADMIN 保持原顺序（token），USER 直接落到「安全 / API Keys」账号设置。
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const tabs = [
-    // R4 收紧矩阵：共享 Token 读/生成 ADMIN-only，非管理员直接不渲染该 Tab
-    ...(isAdmin
-      ? [{ key: 'token', label: <Space><KeyOutlined aria-hidden />{t('sysSettings.tab.token')}</Space>, children: <TokenSection /> }]
-      : []),
-    {
-      key: 'ai',
-      label: <Space><RobotOutlined aria-hidden />{t('sysSettings.tab.ai')}</Space>,
-      children: (
-        <>
-          <AiConfigTab />
-          {/* N11 同理：provider 读面回显 baseUrl/模型拓扑、写面能改出站目标 → ADMIN-only */}
-          {isAdmin ? <AiProvidersSettings /> : null}
-        </>
-      ),
-    },
-    {
-      key: 'config',
-      label: t('sysSettings.tab.config'),
-      children: <SystemConfigTab />,
-    },
-    // SEC-03: 安全设置（TOTP + 会话管理）——所有登录用户可用（仅涉及本人账号），
-    // 置于末位 Tab：不改变既有 Tab 排序/默认激活行为（settings.ai 等既有测试依赖）
-    {
-      key: 'security',
-      label: <Space><SafetyCertificateOutlined aria-hidden />{t('sysSettings.tab.security')}</Space>,
-      children: <SecuritySettings />,
-    },
-    // R311: TTFV 授权（opt-in 匿名统计）——紧随安全设置；端点为 ADMIN-only，
-    // 但设置页本身就是管理面，Tab 常量呈现，后端守卫负责最终鉴权。
-    {
-      key: 'telemetry',
-      label: <Space><BarChartOutlined aria-hidden />{t('sysSettings.tab.telemetry')}</Space>,
-      children: <TelemetrySettings />,
-    },
-    // AUTH-03: 限权 API Key 管理（CI/CD 机器认证）——所有登录用户管理本人 Key；
-    // 放在安全设置之后，不改变既有 Tab 默认激活行为
-    {
-      key: 'api-keys',
-      label: <Space><ApiOutlined aria-hidden />{t('sysSettings.tab.apikeys')}</Space>,
-      children: <ApiKeysSettings />,
-    },
-    // FEAT-15: 事件订阅（webhook 出站 + 死信 replay）——ADMIN 看全部、普通用户
-    // 看自己的 + 系统级（后端读面语义），置于末位不改变既有 Tab 默认激活行为
-    {
-      key: 'event-subscriptions',
-      label: <Space><BellOutlined aria-hidden />{t('sysSettings.tab.events')}</Space>,
-      children: <EventSubscriptionsSettings />,
-    },
-  ];
+  /**
+   * IA-SETTINGS：USER 只保留账号相关面（安全 + 本人的 API Keys），
+   * ADMIN-only 的配置/AI/遥测/价目/事件订阅/共享 Token 全部不渲染，
+   * 避免用户撞 403 或看到与本人无关的锁死页。
+   */
+  const tabs = isAdmin
+    ? [
+        { key: 'token', label: <Space><KeyOutlined aria-hidden />{t('sysSettings.tab.token')}</Space>, children: <TokenSection /> },
+        {
+          key: 'ai',
+          label: <Space><RobotOutlined aria-hidden />{t('sysSettings.tab.ai')}</Space>,
+          children: (
+            <>
+              {/* 单一 provider 面：新注册表是默认且唯一的编辑入口。 */}
+              <AiProvidersSettings />
+              {/* 旧配置仍可读，但显式折叠并 warning，避免新旧两套表单并排误导。 */}
+              <details style={{ marginTop: 16 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 13 }}>
+                  <Space size={6}>
+                    <SafetyCertificateOutlined aria-hidden />
+                    {t('sysSettings.tab.ai')} · {t('aiProviders.legacy')}
+                  </Space>
+                </summary>
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t('aiProviders.legacyHint')}
+                  style={{ marginTop: 8 }}
+                />
+                <div style={{ marginTop: 8 }}><AiConfigTab /></div>
+              </details>
+            </>
+          ),
+        },
+        {
+          key: 'agent-trigger',
+          label: <Space><ThunderboltOutlined aria-hidden />{t('sysSettings.tab.agentTrigger')}</Space>,
+          children: <AgentTriggerSection />,
+        },
+        { key: 'config', label: t('sysSettings.tab.config'), children: <SystemConfigTab /> },
+        {
+          key: 'security',
+          label: <Space><SafetyCertificateOutlined aria-hidden />{t('sysSettings.tab.security')}</Space>,
+          children: <SecuritySettings />,
+        },
+        {
+          key: 'api-keys',
+          label: <Space><ApiOutlined aria-hidden />{t('sysSettings.tab.apikeys')}</Space>,
+          children: <ApiKeysSettings />,
+        },
+        {
+          key: 'event-subscriptions',
+          label: <Space><BellOutlined aria-hidden />{t('sysSettings.tab.events')}</Space>,
+          children: <EventSubscriptionsSettings />,
+        },
+        {
+          key: 'telemetry',
+          label: <Space><BarChartOutlined aria-hidden />{t('sysSettings.tab.telemetry')}</Space>,
+          children: <TelemetrySettings />,
+        },
+        {
+          key: 'price',
+          label: <Space><DollarOutlined aria-hidden />{t('sysSettings.tab.price')}</Space>,
+          children: <PriceSettings />,
+        },
+      ]
+    : [
+        {
+          key: 'account',
+          label: <Space><SafetyCertificateOutlined aria-hidden />{t('sysSettings.tab.security')} / {t('sysSettings.tab.apikeys')}</Space>,
+          children: (
+            <>
+              <SecuritySettings />
+              <div style={{ marginTop: 16 }}>{t('sysSettings.tab.apikeys')}</div>
+              <ApiKeysSettings />
+            </>
+          ),
+        },
+      ];
 
   // D-P2-14：按渲染出的 tabs key 归一 ?tab=，命中其一才采用，否则回退首个 Tab。
   const tabKeys = tabs.map((tb) => tb.key);
@@ -1008,21 +1148,16 @@ export default function SettingsPage() {
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
     // 安全/事件订阅）是宽表格，900 上限在宽屏右侧留大片空白，与其它整宽页不一致
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化（原 Title+描述迁入 PageHeader；非管理员提示保留页头下方） */}
       <PageHeader
         title={t('sysSettings.title')}
         description={t('sysSettings.description')}
       />
-      {!isAdmin && (
-        <Alert
-          type="info"
-          showIcon
-          title={t('sysSettings.nonAdminTip')}
-          style={{ marginBottom: 16 }}
-        />
-      )}
+      {/* `sysset-tabs`：Tab 条与页头/内容之间的间距统一在 system-pages-v5.css
+          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。 */}
       <Tabs
+        className="sysset-tabs"
         activeKey={activeKey}
         onChange={(key) => {
           // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。

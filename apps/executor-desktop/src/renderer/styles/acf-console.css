@@ -1,0 +1,494 @@
+/**
+ * 中台操作台（第六 Tab）专用样式。
+ *
+ * 只消费 tokens.css 的语义令牌：浅/深主题随 [data-theme='dark'] 自动翻转，
+ * 本文件不写死任何主题色。布局为「左审批/SOP + 右只读列表/配置」两栏，
+ * 窄窗折为单栏；所有错误/空态都有独立版式，不靠静默空白。
+ */
+
+.acfc {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100%;
+  padding: 20px 24px 28px;
+  color: var(--text);
+  background: var(--bg);
+  overflow: auto;
+}
+
+.acfc-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.acfc-header h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  line-height: 1.3;
+}
+
+.acfc-subtitle {
+  margin: 6px 0 0;
+  color: var(--text3);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.acfc-session {
+  min-width: 260px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+  box-shadow: var(--shadow-xs);
+}
+
+.acfc-session-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-base);
+}
+
+.acfc-session-line + .acfc-session-line { margin-top: 4px; }
+
+.acfc-session-label,
+.acfc-session-role {
+  color: var(--text3);
+  font-size: var(--fs-sm);
+}
+
+.acfc-session .acfc-btn { margin-top: 8px; }
+
+.acfc-guide,
+.acfc-login {
+  max-width: 520px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  box-shadow: var(--shadow-sm);
+}
+
+.acfc-guide h3,
+.acfc-login h3 {
+  margin: 0 0 10px;
+  font-size: var(--fs-lg);
+}
+
+.acfc-guide p {
+  margin: 0 0 16px;
+  color: var(--text2);
+  font-size: var(--fs-base);
+  line-height: 1.6;
+}
+
+/* UX 走查 2026-11-29：未配置引导卡居中呈现，不再贴左上角留大片空白。 */
+.acfc-guide {
+  margin: 48px auto;
+  text-align: center;
+}
+
+.acfc-login {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.acfc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text2);
+}
+
+.acfc-hint {
+  margin: 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.acfc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.acfc-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.acfc-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+.acfc-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.acfc-card-head h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+
+.acfc-card-desc {
+  margin: 4px 0 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.acfc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.acfc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.acfc-row:last-child { border-bottom: 0; }
+.acfc-row:hover { background: var(--surface-1); }
+.acfc-row-compact { padding: 10px 16px; }
+
+.acfc-row-main { min-width: 0; }
+
+.acfc-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-base);
+}
+
+.acfc-row-title strong {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.acfc-meta {
+  margin-top: 4px;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.acfc-row-note {
+  margin: 6px 0 0;
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.acfc-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acfc-row-actions-wrap .acfc-input { flex: 1 1 130px; min-width: 110px; }
+
+.acfc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.acfc-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-light);
+  color: var(--text);
+}
+
+.acfc-btn:focus-visible,
+.acfc-input:focus-visible,
+.acfc-pre:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.acfc-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.acfc-btn-primary {
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+
+.acfc-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-0));
+  color: var(--accent);
+}
+
+.acfc-btn-danger {
+  border-color: var(--red-border);
+  background: var(--red-bg);
+  color: var(--red-text);
+}
+
+.acfc-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 18%, var(--surface-0));
+  color: var(--red-text);
+}
+
+.acfc-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text3);
+}
+
+.acfc-input {
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-base);
+}
+
+.acfc-input::placeholder { color: var(--text4); }
+.acfc-input:disabled { background: var(--surface-2); cursor: not-allowed; }
+
+.acfc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.acfc-badge--pending,
+.acfc-badge--draft,
+.acfc-badge--online { border-color: var(--yellow-border); background: var(--yellow-bg); color: var(--yellow-text); }
+.acfc-badge--granted,
+.acfc-badge--published { border-color: var(--green-border); background: var(--green-bg); color: var(--green); }
+.acfc-badge--denied,
+.acfc-badge--deprecated,
+.acfc-badge--offline { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
+.acfc-badge--expired,
+.acfc-badge--unknown { border-color: var(--border); background: var(--surface-2); color: var(--text2); }
+
+.acfc-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--red-border);
+  border-radius: var(--radius-sm);
+  background: var(--red-bg);
+  color: var(--red-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.acfc-guide > .acfc-error,
+.acfc-login > .acfc-error { margin: 0; }
+
+.acfc-empty {
+  margin: 0;
+  padding: 18px 16px;
+  color: var(--text3);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.acfc-loading {
+  margin: 0;
+  padding: 18px 16px;
+  color: var(--text3);
+  font-size: var(--fs-sm);
+}
+
+.acfc-config-query {
+  display: flex;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.acfc-config-query .acfc-input { flex: 1 1 auto; }
+
+.acfc-config-result { padding: 0 16px 16px; }
+
+.acfc-config-result h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--text2);
+}
+
+.acfc-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--log-bg);
+  color: var(--text2);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .acfc-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* D3 设备面板：会话区一键注册按钮 + source 标签 + 行内注册/申请操作。 */
+.acfc-session-register {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.acfc-session-register .acfc-hint { flex: 1 1 100%; }
+
+.acfc-notice {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px solid var(--green-border);
+  border-radius: var(--radius-sm);
+  background: var(--green-bg);
+  color: var(--green-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.acfc-device-row .acfc-row-actions { margin-top: 2px; }
+
+.acfc-badge--source {
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+
+/* 体验修复：登录态右侧「中台操作」价值说明，吃掉原先的大片空白。 */
+.acfc-login-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 520px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.acfc-login-layout .acfc-login { max-width: none; width: 100%; }
+
+.acfc-intro {
+  min-width: 0;
+  padding: 24px 26px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  box-shadow: var(--shadow-sm);
+}
+
+.acfc-intro-eyebrow {
+  display: inline-block;
+  margin-bottom: 8px;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.acfc-intro h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-lg);
+}
+
+.acfc-intro-desc {
+  margin: 0 0 18px;
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+
+.acfc-intro-points {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.acfc-intro-point {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.acfc-intro-point strong { font-size: var(--fs-base); }
+.acfc-intro-point span { color: var(--text3); font-size: var(--fs-sm); line-height: 1.6; }
+
+.acfc-intro-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.acfc-intro-note {
+  margin: 16px 0 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+@media (max-width: 900px) {
+  .acfc-login-layout { grid-template-columns: minmax(0, 1fr); }
+}

@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, del } from '../client.js';
-import { emitError, confirmDestructive } from '../ui.js';
+import { emitError, statusColor, confirmDestructive } from '../ui.js';
 
 interface Deployment {
   id: string;
@@ -38,14 +38,6 @@ function warnNotConfirmed(detail: string, hintTarget: string): void {
   console.log(chalk.yellow(`  ${detail}`));
   console.log(chalk.yellow(`  Verify with: acf app deployments ${hintTarget}`));
   process.exitCode = 1;
-}
-
-function statusColor(s: string): string {
-  if (s === 'running') return chalk.green(s);
-  if (s === 'stopped') return chalk.gray(s);
-  if (s === 'error' || s === 'failed') return chalk.red(s);
-  if (s === 'deploying') return chalk.cyan(s);
-  return chalk.yellow(s);
 }
 
 /**
@@ -93,7 +85,7 @@ export function deployCommand(): Command {
             d.id.slice(0, 12),
             d.applicationId?.slice(0, 12) ?? '-',
             d.executorId?.slice(0, 12) ?? '-',
-            statusColor(d.status),
+            statusColor('deployment', d.status)(d.status),
             d.runMode ?? '-',
           ]);
         }

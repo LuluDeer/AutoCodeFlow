@@ -325,6 +325,8 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
       // SEC-THROTTLE-WHITELIST-GAP：pull 配置热更新 + 死信对账此前漏登记。
       "/api/executors/config",
       "/api/executors/RPA5:8002/terminal-states",
+      // ARTIFACT-THROTTLE：产物上传此前漏登记（落全局 60/min 且按 IP 叠加）。
+      "/api/executions/550e8400-e29b-41d4-a716-446655440000/artifacts/report.csv",
     ];
     for (const path of expected) {
       expect({ path, ok: isExecutorMachinePath(path) }).toEqual({
@@ -366,6 +368,71 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
         path,
         ok: false,
       });
+    }
+  });
+
+  // ─── ARTIFACT-THROTTLE：产物上传是机器面，产物下载/清单**不是** ──────────
+  //
+  // 缺陷：`PUT /api/executions/:execId/artifacts/:name` 既没有独立档位也不在
+  // 白名单里 ⇒ 落全局 60/min 且按出口 IP 计数：同 NAT 后 3 台执行器同时收尾
+  // （3×20 个产物）即打满，429 落在执行器「确定性 4xx ⇒ 跳过」分支 ⇒ 静默丢产物。
+  //
+  // 反向不变量同样重要：下载/清单是**人操作面**（`GET /api/tasks/executions/
+  // :id/artifacts/:name`，JWT，任意登录用户可达），它与上传共享同一个路径**尾部**。
+  // 若白名单只做尾部锚定，这条下载路由会被一并划进机器面，客户端自带的
+  // `x-executor-address` 在那里重新可信 ⇒ 换头换桶，SEC-THROTTLE-BUCKET 绕过面重开。
+  it("ARTIFACT-THROTTLE：上传路径带头 ⇒ 桶键 executor:<addr>；不带头 ⇒ IP 键", async () => {
+    const path =
+      "/api/executions/550e8400-e29b-41d4-a716-446655440000/artifacts/report.csv";
+    expect(
+      await callTracker({
+        ip: "10.0.0.1",
+        path,
+        headers: { "x-executor-address": "exec-a:8002" },
+      }),
+    ).toBe("executor:exec-a:8002");
+    // 反证：去掉头（旧版执行器）⇒ 桶键退回 IP（不是新桶，也不是空键）。
+    expect(await callTracker({ ip: "10.0.0.1", path, headers: {} })).toBe(
+      "10.0.0.1",
+    );
+  });
+
+  it("ARTIFACT-THROTTLE：三台同 NAT 执行器各得独立桶（不再叠加到一个 IP 桶）", async () => {
+    const buckets = new Set<string>();
+    for (const addr of ["exec-1:8002", "exec-2:8002", "exec-3:8002"]) {
+      buckets.add(
+        await callTracker({
+          ip: "203.0.113.44", // 同一出口 IP（NAT）
+          path: "/api/executions/e1/artifacts/a.csv",
+          headers: { "x-executor-address": addr },
+        }),
+      );
+    }
+    expect([...buckets].sort()).toEqual([
+      "executor:exec-1:8002",
+      "executor:exec-2:8002",
+      "executor:exec-3:8002",
+    ]);
+  });
+
+  it("ARTIFACT-THROTTLE 反证：产物下载/清单人操作面**不**认该头", async () => {
+    for (const path of [
+      // GET /api/tasks/executions/:execId/artifacts/:name —— 与上传同尾部
+      "/api/tasks/executions/exec-1/artifacts/report.csv",
+      // GET /api/tasks/executions/:execId/artifacts —— 清单
+      "/api/tasks/executions/exec-1/artifacts",
+      // 不带 /api 前缀的下载形态同样不得命中
+      "/tasks/executions/exec-1/artifacts/report.csv",
+    ]) {
+      expect({
+        path,
+        ok: isExecutorMachinePath(path),
+        tracker: await callTracker({
+          ip: "198.51.100.7",
+          path,
+          headers: { "x-executor-address": "exec-a:8002" },
+        }),
+      }).toEqual({ path, ok: false, tracker: "198.51.100.7" });
     }
   });
 

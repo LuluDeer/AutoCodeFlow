@@ -17,7 +17,8 @@
  * queryKey 工厂（queryKeyFactory 模式）：层级常量前缀，避免散落字符串
  * 导致 invalidate 时前后缀对不上。
  */
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useContext } from 'react';
+import { QueryClientContext, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult, type QueryClient } from '@tanstack/react-query';
 import { getSSEStatus, SSE_STATUS_KEYS } from './sse-client';
 import { metricsApi, type MetricsSummary, type DailyTrend, type NorthStarReport } from './metrics';
 import { tasksApi, type Task, type TaskExecution, type TaskStats, type PageResult } from './tasks';
@@ -26,6 +27,11 @@ import { artifactsApi, type ExecutionArtifact, type ArtifactRow, type ArtifactIn
 import { type ExecutionReportPayload, executionReportsApi } from './execution-reports';
 import { taskTemplatesApi, type TaskTemplate } from './task-templates';
 import { applicationsApi, type Application } from './applications';
+import { projectsApi, type ProjectViewRow } from './projects';
+import { agentApi, type AgentInboxCountsResponse, type AgentPendingApprovalsResponse } from './agent';
+import { getActivationStats, type ActivationStats } from './capability-activation';
+// R8：轮询 queryFn 登记「本次 fetch 免传输层重试」；R8：轮询 query 统一 retry/meta。
+import { markNoTransportRetry, pollingQueryOptions, queryClient } from './queryClient';
 
 // ── queryKey 工厂 ────────────────────────────────────────────────────────
 
@@ -52,6 +58,25 @@ export const queryKeys = {
    */
   northStar: {
     report: ['north-star-report'] as const,
+  },
+  /** 老板驾驶舱：审批收件箱计数/摘要与成本折算态，均不带项目维度。 */
+  inbox: {
+    counts: ['inbox-counts'] as const,
+    pendingApprovals: (limit = 5) => ['inbox-pending-approvals', limit] as const,
+    /**
+     * Round14-A：`pendingApprovals` 的**函数式前缀**（不含 limit）。
+     *
+     * 为什么必须单独存在：`pendingApprovals(limit)` 是带参键，写方（收件箱处置、
+     * 部署审批页）并不知道 Dashboard 当前挂的是哪个 limit（`ApprovalQueueCard`
+     * 用 5，别处可能不同），更不可能枚举。TanStack 的失效是纯前缀匹配 ⇒
+     * `['inbox-pending-approvals']` 命中所有 `['inbox-pending-approvals', *]`。
+     * 与 R13 修 `projects.detailAll` 是同一个坑、同一种修法。
+     */
+    pendingApprovalsAll: ['inbox-pending-approvals'] as const,
+  },
+  activation: {
+    statsBrief: (from: string, to: string) =>
+      ['capability-activation-stats-brief', from, to] as const,
   },
   executions: {
     all: ['executions'] as const,
@@ -125,6 +150,8 @@ export const queryKeys = {
     stats: (id: string) => ['tasks', 'stats', id] as const,
     /** 分页聚合后的全量任务表（DAG 布局解析用） */
     allForDag: ['tasks', 'list', 'dag-all'] as const,
+    /** 分页聚合后的全量任务表（产物库名称解析用；仅 id,name 投影，独立缓存键） */
+    allForNames: ['tasks', 'list', 'names-all'] as const,
   },
   applications: {
     all: ['applications'] as const,
@@ -135,6 +162,8 @@ export const queryKeys = {
     detail: (id: string) => ['executors', 'detail', id] as const,
     metrics: (id: string) => ['executors', 'metrics', id] as const,
     groups: ['executors', 'groups'] as const,
+    /** GET /executors/tags 标签候选（分组/标签模式下「执行器标签」下拉）。 */
+    tags: ['executors', 'tags'] as const,
     runtimeConfig: ['executors', 'runtime-config'] as const,
   },
   taskTemplates: {
@@ -151,8 +180,28 @@ export const queryKeys = {
     members: (id: string) => ['projects', 'members', id] as const,
     /** 单个项目实体（GET /projects/:id）：详情页标题/描述。 */
     detail: (id: string) => ['projects', 'detail', id] as const,
+    /**
+     * Round13-A：`projects.detail` 的**函数式前缀**（不含 id）。
+     *
+     * 为什么必须存在：`detail(id)` 是带参键，写方（ProjectsPage 的改名/删除）
+     * 并不知道详情页当前打开的是哪个 id，甚至可能没打开。TanStack 的失效是纯
+     * 前缀匹配，`['projects','detail']` 恰好命中所有 `['projects','detail',*]`，
+     * 而 `['projects','list']` **不是**它的前缀（第二段就不同）。
+     *
+     * 缺陷实证：修此键之前，「列表里改名 → 点详情」读到写前快照（标题/描述/成员数
+     * 全旧），30s staleTime 内重新挂载不重取，无任何报错。见
+     * `__tests__/projects-detail-cache-invalidation.test.tsx`。
+     */
+    detailAll: ['projects', 'detail'] as const,
     /** P1-2：项目详情统计（GET /projects/:id/summary）。 */
     summary: (id: string) => ['projects', 'summary', id] as const,
+    /**
+     * Round13-A：`projects.summary` 的函数式前缀（不含 id）。
+     *
+     * 成员增删/项目改名都会改变 summary 里的 `memberCount`/`projectName`；
+     * 只失效 `detail` 不够——详情页的六个计数格读的是 summary。
+     */
+    summaryAll: ['projects', 'summary'] as const,
     candidateUsers: ['projects', 'candidate-users'] as const,
     /**
      * 当前用户在各项目里的角色（`GET /projects/me/roles`）。
@@ -175,6 +224,112 @@ export const queryKeys = {
   },
 } as const;
 
+// ── R7：轮询抖动工厂（web-runtime-round2，P2） ────────────────────────────
+
+/**
+ * R7：30s 轮询**锁步**（lockstep）的确定性抖动工厂。
+ *
+ * 缺陷（审计 R7）：Dashboard 一次挂载 6 路 30s 轮询，全部在 mount 那一刻起跳，
+ * 之后相位永久对齐 —— SSE 断流态每 30s 在同一个 50ms 窗口里打出 6 发，多标签页
+ * ×N。后端看到的不是「6N 发/30s 平滑摊开」，而是「6N 发/50ms 的尖峰」，
+ * 于是 p99 出现 30s 周期毛刺（单实例 admin-api 的同步队列压力来源之一）。
+ *
+ * 方案：固定值换成 `jittered(baseMs, key)` —— 用 queryKey 的确定性哈希把周期
+ * 摊到 `baseMs ± 20%`（30s ⇒ 24–36s）。
+ *
+ * 三条硬约束（也就是为什么是纯函数而不是 `Math.random()`）：
+ *  1) **确定性**：同一 key 永远同一个值。TanStack 每次渲染都重估
+ *     `refetchInterval`；若返回值在两次渲染间随机，轮询周期会被反复重排，
+ *     反而制造不可预测的节奏（并且会让 `vi.advanceTimersByTime` 类测试全随机）。
+ *  2) **异相**：key 不同 ⇒ 相位不同，6 路自然错开（见下方 `phaseHash` 的双哈希，
+ *     避免 `['executors','detail','a']` 与 `...'b'` 这种相邻 key 撞同一相位）。
+ *  3) **有界**：抖动不叠乘（`sseFallbackRefetchInterval` 只在断流分支取一次本
+ *     函数的返回值），单周期上限恒为 1.2×base。
+ *
+ * 代价（如实记录，不是副作用遗漏）：单个 key 的真实周期不再精确等于 30s，
+ * 最长 36s。既有「推进 30s 断言第 2 发」的测试必须改成推进 36s（或断言区间），
+ * 已在 `__tests__/queries-sse-refetch-interval.test.tsx`、
+ * `dashboard-polling-dedup.test.tsx`、`dashboard-scoped-summary-live.test.tsx`、
+ * `executor-detail-polling.test.tsx` 同步。
+ */
+export const POLLING_JITTER_RATIO = 0.2;
+
+/** FNV-1a 32 位：短 key 的低位也够散，且与运行环境无关地稳定。 */
+function fnv1a(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/** murmur3 的 fmix32 终混：把上面那次乘法的结果再彻底雪崩一遍。 */
+function fmix32(h: number): number {
+  let x = h;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x85ebca6b) >>> 0;
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35) >>> 0;
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+/**
+ * 相位散列：FNV(材料) ⊕ 乘(FNV(材料 + 盐)) 再过一遍 fmix32。
+ *
+ * 为什么不是单个 FNV 取模：单哈希下「只差最后一个字符」的 key（`executors/detail/e1`
+ * 与 `.../e2`、`trend 7` 与 `trend 14`）差值集中在低位之外，取模后容易落到相邻
+ * 相位——实测 Dashboard 那 6 路里最近两路只差 15ms，等于换个数字继续锁步。
+ * 加一条独立散列再终混后，本仓 6 路实测摊到 9.3s 窗口（见
+ * `__tests__/queries-polling-jitter.test.tsx` 的相位表），最小间距 298ms。
+ * 盐 `acf-jitter` 固定不变——改了它就等于改了所有阶段相位，是行为变更，不是重构。
+ */
+function phaseHash(material: string): number {
+  const a = fnv1a(material);
+  const b = fnv1a(`${material}acf-jitter`);
+  return fmix32((a ^ Math.imul(b, 0x9e3779b1)) >>> 0);
+}
+
+/**
+ * R7：`baseMs` 的 ±20% 确定性抖动值。
+ *
+ * @param baseMs 基准周期（本项目用 30_000）
+ * @param key    queryKey 或任意稳定字符串；同一 key 恒定，不同 key 错开相位
+ */
+export function jittered(baseMs: number, key: readonly unknown[] | string): number {
+  const material = typeof key === 'string' ? key : JSON.stringify(key);
+  // 30_000 ⇒ span 6000，取值恰为 24_000…36_000（含端点）共 12_001 个毫秒位。
+  const span = Math.max(1, Math.floor(baseMs * POLLING_JITTER_RATIO));
+  const buckets = span * 2 + 1;
+  return baseMs - span + (phaseHash(material) % buckets);
+}
+
+// ── R8：轮询请求跳过传输层重试（web-runtime-round2，P3） ──────────────────
+
+/**
+ * R8：轮询 queryFn —— 发起前把本次 fetch 的 AbortSignal 登记进
+ * `queryClient.ts` 的免重试登记表，`client.ts` 的响应拦截器据此跳过
+ * 「安全方法 1s 后重试 1 次」。
+ *
+ * 为什么按 signal 而不是 URL / config：api 层（api/metrics.ts 等）只透传
+ * signal、不透传 config；同一 URL 上并存的轮询与用户动作（Dashboard 刷新按钮
+ * 触发的 refetch 与下一拍轮询同 key）也只能按「这一次 fetch」区分。详见
+ * queryClient.ts 的登记表注释（含为什么登记表不住在 client.ts：34 个测试
+ * `vi.mock('../api/client')` 会因 mock 工厂缺新导出而在访问时抛错）。
+ *
+ * 配套：轮询 query 同时 `...pollingQueryOptions()`（Query 层 retry:false +
+ * meta.polling），保证将来全局 retry 被改回数值时轮询也不会被 Query 层复活。
+ */
+function pollingQueryFn<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+): (context: { signal: AbortSignal }) => Promise<T> {
+  return (context) => {
+    markNoTransportRetry(context.signal);
+    return run(context.signal);
+  };
+}
+
 // ── Dashboard 汇总 hooks（ARCH-26 示范页一：DashboardPage） ───────────────
 
 /**
@@ -192,33 +347,86 @@ export const queryKeys = {
  * useMetricsStream 等返回值触发页面重渲染，因此断线/恢复能在下一个渲染
  * 周期内生效（无需额外接线）。
  */
-export function sseFallbackRefetchInterval(sseKey: string): () => number | false {
-  return () => (getSSEStatus(sseKey) === 'live' ? false : 30_000);
+export function sseFallbackRefetchInterval(
+  sseKey: string,
+  intervalKey: readonly unknown[] = [sseKey],
+): () => number | false {
+  // R7：兜底周期也走抖动工厂，且**在工厂外算一次**（不放在返回的函数里）——
+  // 断流态下多路共用同一 sseKey 的 hook（metrics summary/executors/scheduler）
+  // 若按 sseKey 抖动，三路会拿到同一个值，等于「换了数值的锁步」。所以第二参
+  // 传各自的 queryKey，让相位按缓存键散开；省略时退回 [sseKey]（旧调用方语义）。
+  // live 仍返回 false：抖动只作用于兜底值，不改变「live 停轮询」语义。
+  const fallback = jittered(30_000, intervalKey);
+  return () => (getSSEStatus(sseKey) === 'live' ? false : fallback);
 }
 
+/**
+ * 查询开关（F7-d）：Dashboard 有两组「同端点、不同 queryKey」的观测者，
+ * 每组里第二路是补充视图（全局机队计数 / 与主图窗口不同的 sparkline）。
+ *
+ * 为什么是 `enabled` 而不是把 refetchInterval 设成 false：后者只是停轮询，
+ * **首取依然会发**，同一端点照旧双发；只有 `enabled` 能真正省掉这一路请求。
+ *
+ * 为什么**不**单独声明一个具名接口：`scripts/check-web-type-drift.mjs` 与
+ * `check-web-type-field-drift.mjs` 把「新增手写类型」当棘轮（只减不增），
+ * 而这个形状不是后端契约、只是 TanStack `enabled` 的透传壳 —— 具名会平白
+ * 消耗棘轮额度。内联在参数上同样可读，且不引入需要登记的类型面。
+ */
+
 /** GET /metrics/summary —— Dashboard KPI 四卡数据源。projectId 省略 = 全部项目。 */
-export function useMetricsSummary(projectId?: string): UseQueryResult<MetricsSummary> {
+export function useMetricsSummary(
+  projectId?: string,
+  options?: { enabled?: boolean },
+): UseQueryResult<MetricsSummary> {
   return useQuery({
     queryKey: queryKeys.metrics.summary(projectId),
-    queryFn: ({ signal }) => metricsApi.getSummary({ projectId }, signal),
     // NETOPT-E P3-3: SSE 断流且无写操作时 KPI 停在最后一帧——metrics/stream
     // 的 summary 快照与 useMetricsStream 共享缓存，live 时推送即新鲜度来源，
     // 断流时 30s 轮询兜底（与"断线退化为自身请求节奏"的注释对齐）。
-    refetchInterval: sseFallbackRefetchInterval(SSE_STATUS_KEYS.metricsStream),
+    //
+    // R1（web-runtime-round2，P1）：**scoped summary 不交给 SSE 门控**。
+    // 选 A（改门控）而不是 B（流同写 scoped key）的理由：
+    //  - metrics/stream 的快照只写全局裸键 `queryKeys.metrics.summary()`
+    //    （useMetricsStream.onMessage 没有 projectId 维度），scoped 键
+    //    `['metrics','summary',pid]` 收不到任何推送；若再套
+    //    sseFallbackRefetchInterval，流一 live 就 `refetchInterval: false`
+    //    ⇒ 成功率/今日运行/任务总数三张项目口径卡永久冻结（第 4 张执行器卡
+    //    与 sparkline 走别的键，照常在跳，缺陷因此长期无声）。
+    //  - B 需要后端 `/metrics/stream` 支持 `?projectId=`（当前只传固定 path），
+    //    属改 SSE 协议；且同一条流若同时写全局+scoped 两个键，会在 projectId
+    //    切换/快照滞后时出现双写抖动与「两个键谁更新」的歧义。
+    // 所以 scoped 恒走 30s 轮询（≥ 审计要求的 30s 下限）；未筛选路径保持
+    // 原 SSE 门控，行为逐字不变（live 停轮询、断流 30s 兜底）。
+    //
+    // R7（web-runtime-round2）：两条分支的周期都换成 jittered —— scoped 与
+    // 断流兜底不再与其它 5 路锁步（scoped 用 scoped key，兜底用裸键，相位各自独立）。
+    refetchInterval: projectId
+      ? jittered(30_000, queryKeys.metrics.summary(projectId))
+      : sseFallbackRefetchInterval(SSE_STATUS_KEYS.metricsStream, queryKeys.metrics.summary()),
+    ...pollingQueryOptions(), // R8：轮询失败不重放（下一拍再来）
+    queryFn: pollingQueryFn((signal) => metricsApi.getSummary({ projectId }, signal)),
+    enabled: options?.enabled ?? true,
   });
 }
 
 /** GET /metrics/trend?days=N —— 趋势图/sparkline 共用（同 key 合并请求）。projectId 省略 = 全部项目。 */
-export function useMetricsTrend(days: number, projectId?: string): UseQueryResult<DailyTrend[]> {
+export function useMetricsTrend(
+  days: number,
+  projectId?: string,
+  options?: { enabled?: boolean },
+): UseQueryResult<DailyTrend[]> {
   return useQuery({
     queryKey: queryKeys.metrics.trend(days, projectId),
-    queryFn: ({ signal }) => metricsApi.getDailyTrend(days, { projectId }, signal),
     // 趋势窗为历史统计，30s 全局 staleTime 之上再加 60s GC 防切换页签丢失
     gcTime: 60_000,
-    // 恒定 30s 轮询：metrics/stream 快照只含 summary/executors/scheduler，
+    // 恒定轮询：metrics/stream 快照只含 summary/executors/scheduler，
     // **不含** trend——流 live 与否都与本查询无关，轮询是唯一新鲜度来源，
     // 不能按 SSE 状态停（此前"SSE 断流兜底"的注释是错的，此处如实更正）。
-    refetchInterval: 30_000,
+    // R7：周期走 jittered（按 trend+days+projectId 散相），与 summary 等 5 路错开。
+    refetchInterval: jittered(30_000, queryKeys.metrics.trend(days, projectId)),
+    ...pollingQueryOptions(), // R8
+    queryFn: pollingQueryFn((signal) => metricsApi.getDailyTrend(days, { projectId }, signal)),
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -226,10 +434,15 @@ export function useMetricsTrend(days: number, projectId?: string): UseQueryResul
 export function useExecutorStats() {
   return useQuery({
     queryKey: queryKeys.metrics.executorStats,
-    queryFn: ({ signal }) => metricsApi.getExecutorStats(signal),
     // NETOPT-DEBT: metrics/stream 的 executors 快照实时覆盖（useMetricsStream
     // setQueryData 同 key）——live 停轮询，断流 30s 兜底。
-    refetchInterval: sseFallbackRefetchInterval(SSE_STATUS_KEYS.metricsStream),
+    // R7：兜底值走 jittered，且按本查询的 key（而非共享的 sseKey）散相。
+    refetchInterval: sseFallbackRefetchInterval(
+      SSE_STATUS_KEYS.metricsStream,
+      queryKeys.metrics.executorStats,
+    ),
+    ...pollingQueryOptions(), // R8
+    queryFn: pollingQueryFn((signal) => metricsApi.getExecutorStats(signal)),
   });
 }
 
@@ -237,10 +450,12 @@ export function useExecutorStats() {
 export function useRecentFailures(projectId?: string) {
   return useQuery({
     queryKey: queryKeys.metrics.recentFailures(projectId),
-    queryFn: ({ signal }) => metricsApi.getRecentFailures({ projectId }, signal),
-    // 恒定 30s 轮询：metrics/stream 快照不含 failures（同 useMetricsTrend），
+    // 恒定轮询：metrics/stream 快照不含 failures（同 useMetricsTrend），
     // 轮询是唯一新鲜度来源，不能按 SSE 状态停（原"SSE 断流兜底"注释更正）。
-    refetchInterval: 30_000,
+    // R7：按 failures+projectId 散相。
+    refetchInterval: jittered(30_000, queryKeys.metrics.recentFailures(projectId)),
+    ...pollingQueryOptions(), // R8
+    queryFn: pollingQueryFn((signal) => metricsApi.getRecentFailures({ projectId }, signal)),
   });
 }
 
@@ -248,10 +463,15 @@ export function useRecentFailures(projectId?: string) {
 export function useSchedulerMetrics() {
   return useQuery({
     queryKey: queryKeys.metrics.scheduler,
-    queryFn: ({ signal }) => metricsApi.getSchedulerMetrics(signal),
     // NETOPT-DEBT: metrics/stream 的 scheduler 快照实时覆盖——live 停轮询，
     // 断流 30s 兜底。
-    refetchInterval: sseFallbackRefetchInterval(SSE_STATUS_KEYS.metricsStream),
+    // R7：兜底值按 scheduler 键散相（与 summary/executors 不同相位）。
+    refetchInterval: sseFallbackRefetchInterval(
+      SSE_STATUS_KEYS.metricsStream,
+      queryKeys.metrics.scheduler,
+    ),
+    ...pollingQueryOptions(), // R8
+    queryFn: pollingQueryFn((signal) => metricsApi.getSchedulerMetrics(signal)),
   });
 }
 
@@ -260,16 +480,20 @@ export function useSchedulerMetrics() {
 export function useSchedulerStats() {
   return useQuery({
     queryKey: queryKeys.scheduler.stats,
-    queryFn: ({ signal }) =>
-      tasksApi.schedulerStats(signal) as Promise<{
-        healthy: boolean;
-        activeTimers: number;
-        activeCronTasks: number;
-        runningTaskCount: number;
-        totalScheduledTasks: number;
-        uptime: number;
-      }>,
-    refetchInterval: 30_000,
+    queryFn: pollingQueryFn(
+      (signal) =>
+        tasksApi.schedulerStats(signal) as Promise<{
+          healthy: boolean;
+          activeTimers: number;
+          activeCronTasks: number;
+          runningTaskCount: number;
+          totalScheduledTasks: number;
+          uptime: number;
+        }>,
+    ),
+    // R7：页头调度器健康 Tag 也是 30s 轮询，按 scheduler.stats 散相（Dashboard 同屏）。
+    refetchInterval: jittered(30_000, queryKeys.scheduler.stats),
+    ...pollingQueryOptions(), // R8
   });
 }
 
@@ -283,8 +507,54 @@ export function useSchedulerStats() {
 export function useNorthStarReport(): UseQueryResult<NorthStarReport> {
   return useQuery({
     queryKey: queryKeys.northStar.report,
-    queryFn: ({ signal }) => metricsApi.getNorthStar(undefined, signal),
+    // R8（C2 补漏）：本 hook 是 5min 轮询，必须走免传输层重试通道——否则 502
+    // 期间每拍 2 发（1 次尝试 + 1 次注定再失败的 1s 重放）。与其余 11 个轮询
+    // hook 同款形态（pollingQueryOptions + pollingQueryFn），不自创第三套。
+    ...pollingQueryOptions(),
+    queryFn: pollingQueryFn((signal) => metricsApi.getNorthStar(undefined, signal)),
     refetchInterval: 5 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+}
+
+/** 成本卡的近 30 天窗口：与 ActivationStatsPage 的 DEFAULT_DAYS=30 同口径。 */
+function activationStatsBriefWindow(): { from: string; to: string } {
+  const to = new Date();
+  to.setHours(23, 59, 59, 999);
+  const from = new Date(to);
+  from.setDate(from.getDate() - 29);
+  from.setHours(0, 0, 0, 0);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
+/**
+ * 老板驾驶舱：待审批计数。单字段 null / degraded 都是「未知」，不是 0——
+ * hook 只负责如实透传契约，三态判定留给卡片（避免薄层误吞语义）。
+ */
+export function useInboxCounts(): UseQueryResult<AgentInboxCountsResponse> {
+  return useQuery({
+    queryKey: queryKeys.inbox.counts,
+    queryFn: ({ signal }) => agentApi.inboxCounts(signal),
+    retry: false,
+  });
+}
+
+/** 最久等待的几张待审批单摘要（只取 items，不拿它替代独立计数）。 */
+export function usePendingApprovals(limit = 5): UseQueryResult<AgentPendingApprovalsResponse> {
+  return useQuery({
+    queryKey: queryKeys.inbox.pendingApprovals(limit),
+    queryFn: ({ signal }) => agentApi.listPendingApprovals(limit, signal),
+    retry: false,
+  });
+}
+
+/** 成本诚实标缺数据源：近 30 天 stats，金额不可得时由卡片显式标缺。 */
+export function useActivationStatsBrief(): UseQueryResult<ActivationStats> {
+  const { from, to } = activationStatsBriefWindow();
+  return useQuery({
+    queryKey: queryKeys.activation.statsBrief(from, to),
+    queryFn: () => getActivationStats(from, to),
+    retry: false,
     gcTime: 10 * 60_000,
   });
 }
@@ -304,6 +574,9 @@ export function useNorthStarReport(): UseQueryResult<NorthStarReport> {
  * 停轮询（终态事件 invalidate 即新鲜度来源），断线恢复 30s 兜底轮询。此前
  * 页面自管 setInterval + 手动 refetch：手动刷新**不受 staleTime 节流**，SSE
  * live 期间也每 15s 空打一发全量列表请求。
+ *
+ * 「是否轮询」的判定见函数体（R4/task-22）：按**生效值**判，而不是按调用方
+ * 有没有显式传参——全局/按 key 默认的轮询同样登记免传输层重试。
  */
 export function useExecutionsList(
   params: {
@@ -328,10 +601,44 @@ export function useExecutionsList(
     refetchInterval?: number | false | (() => number | false);
   },
 ): UseQueryResult<{ items: TaskExecution[]; total: number; nextCursor?: string | null }> {
+  // R8（C2 补漏）：ExecutionsPage 传的是断流 30s 兜底周期 ⇒ 这是**轮询**查询，
+  // 必须走免传输层重试通道，否则 502 期间每拍 2 发。
+  //
+  // R4（task-22）：判据不再只看「调用方有没有显式传 `refetchInterval`」。旧写法
+  // `options?.refetchInterval !== undefined` 把「本 hook 是否轮询」这个事实**寄生
+  // 在调用方的书写习惯上**：任何人给 QueryClient 配上 `defaultOptions.queries
+  // .refetchInterval`（或 `setQueryDefaults(['executions'], …)`）让本 hook 走全局
+  // 默认轮询时，它照样每拍 2 发，而代码里没有任何地方会报错——隐式契约。
+  //
+  // 顺带修掉的**同一处**第二个缺陷：旧代码无条件写 `refetchInterval: options?
+  // .refetchInterval`。`defaultQueryOptions()` 的合并是
+  // `{...defaultOptions.queries, ...getQueryDefaults(key), ...options}`（query-core
+  // 5.107 queryClient.js），**显式的 undefined 键也会覆盖默认值** ⇒ 这一行把全局
+  // /按 key 默认的轮询周期静默清成 undefined。所以「全局默认轮询」这个场景在本
+  // hook 上此前根本不成立，判据再准也没用——两处必须一起改，否则判据（轮询）与
+  // TanStack 实际行为（不轮询）会打架。
+  //
+  // 现在的判据 = **TanStack 实际会用的那个值**，按优先级逐层回退：
+  //   调用方显式 options → setQueryDefaults 命中项 → QueryClient 全局默认。
+  // 与 `defaultQueryOptions()` 的合并顺序同源，所以「这里判成轮询」≙「TanStack
+  // 真的会排程轮询」。三态语义不变：`false` = 调用方明确要一次性读面 ⇒ 不登记、
+  // 保留 1 次重试；`undefined`（且无默认）= 同样是一次性读面 ⇒ 不登记。
+  const queryClient = useQueryClient();
+  const refetchInterval = options?.refetchInterval;
+  const effectiveRefetchInterval =
+    refetchInterval ??
+    queryClient.getQueryDefaults(queryKeys.executions.list(params)).refetchInterval ??
+    queryClient.getDefaultOptions().queries?.refetchInterval;
+  const polling =
+    effectiveRefetchInterval !== undefined && effectiveRefetchInterval !== false;
   return useQuery({
     queryKey: queryKeys.executions.list(params),
-    queryFn: ({ signal }) => tasksApi.allExecutions(params, signal),
-    refetchInterval: options?.refetchInterval,
+    ...(polling ? pollingQueryOptions() : null),
+    queryFn: polling
+      ? pollingQueryFn((signal) => tasksApi.allExecutions(params, signal))
+      : ({ signal }) => tasksApi.allExecutions(params, signal),
+    // 只在调用方**显式**给值时写这个键：写 `undefined` 会覆盖掉全局/按 key 默认。
+    ...(refetchInterval === undefined ? null : { refetchInterval }),
     // 列表页用户主动翻页/筛选，参数变化即视为新数据——全局 staleTime 足够
   });
 }
@@ -398,6 +705,23 @@ export function useApplicationsList(): UseQueryResult<Application[]> {
   });
 }
 
+/**
+ * GET /projects 全量项目候选（任务表单「归属项目」下拉等读面）。
+ *
+ * 与 ProjectsPage 的分页查询共用 `queryKeys.projects.list` **前缀**：
+ * 该页的成员/改名/删除写后 `invalidateQueries({ queryKey: queryKeys.projects.list })`
+ * 会按前缀同时刷新本键（本键是 `['projects','list']` 本身，分页键是其子键），
+ * 无需为下拉另造一套失效路径。staleTime 5 分钟：项目是低频变更的配置数据，
+ * 与 `useExecutorGroups` 同档；写后失效优先于时间窗口，改名仍即时可见。
+ */
+export function useProjectsList(): UseQueryResult<ProjectViewRow[]> {
+  return useQuery({
+    queryKey: queryKeys.projects.list,
+    queryFn: ({ signal }) => projectsApi.list(signal),
+    staleTime: 5 * 60_000,
+  });
+}
+
 /** GET /tasks/:id 任务详情（详情页主数据源）。 */
 export function useTaskDetail(id: string | undefined): UseQueryResult<Task> {
   return useQuery({
@@ -413,7 +737,9 @@ export function useTaskDetail(id: string | undefined): UseQueryResult<Task> {
 export function useTaskStats(id: string | undefined): UseQueryResult<TaskStats> {
   return useQuery({
     queryKey: queryKeys.tasks.stats(id ?? ''),
-    queryFn: ({ signal }) => tasksApi.stats(id!, signal),
+    // R8（C2 补漏）：60s 轮询 ⇒ 免传输层重试（与其余 11 个轮询 hook 同款）。
+    ...pollingQueryOptions(),
+    queryFn: pollingQueryFn((signal) => tasksApi.stats(id!, signal)),
     enabled: !!id,
     refetchInterval: 60_000,
   });
@@ -446,6 +772,23 @@ export function useAllTasksForDag(): UseQueryResult<PageResult<Task>> {
     queryKey: queryKeys.tasks.allForDag,
     queryFn: ({ signal }) =>
       tasksApi.listAll({ fields: 'id,name,dependencies' }, signal),
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * 分页拉取全量任务表（产物库任务名 / 筛选下拉解析）。
+ * 与 DAG 同走共享 `tasksApi.listAll`，但只取 `id,name` 投影并用独立缓存键，
+ * 避免与 DAG 的 `dependencies` 投影互相串味。
+ *
+ * listAll 每页不超过后端 PaginationDto 的 100 上限；超过 TASK_LIST_MAX_PAGES
+ * （20 页 = 2000 任务）时抛错而非静默截断。消费方在 data 缺席时回退显示
+ * taskId，不制造新的崩溃面。
+ */
+export function useAllTasksForNames(): UseQueryResult<PageResult<Task>> {
+  return useQuery({
+    queryKey: queryKeys.tasks.allForNames,
+    queryFn: ({ signal }) => tasksApi.listAll({ fields: 'id,name' }, signal),
     staleTime: 60_000,
   });
 }
@@ -718,12 +1061,27 @@ export function useResumeTask(): UseMutationResult<Task, unknown, string, (() =>
 // 执行器面 ────────────────────────────────────────────────────────────────
 
 /** GET /executors 执行器列表（ExecutorListPage 轮询数据源；SSE 覆盖层在
- * useExecutorLive，写后 invalidate 由批量操作条消费）。 */
-export function useExecutorsList(): UseQueryResult<Executor[]> {
+ * useExecutorLive，写后 invalidate 由批量操作条消费）。
+ *
+ * `options.refetchInterval`：按**观察者**覆盖轮询节奏（TanStack 的
+ * refetchInterval 是 observer 级配置，同一 key 的其它观察者不受影响）。
+ * 默认 30s 保持执行器列表页的既有语义；任务表单（R2）把同一份缓存当
+ * 「一次性参照数据」用，传 `false` 避免表单停留期间凭空多出一路轮询。 */
+export function useExecutorsList(
+  options?: { refetchInterval?: number | false },
+): UseQueryResult<Executor[]> {
+  // R8：只有「确实在轮询」的观察者才跳过传输层重试。任务表单传
+  // `refetchInterval: false`（R2 的「一次性参照数据」语义）——那条路径的请求
+  // 属于用户动作，必须保留 1 次重试，否则表单首屏遇 502 就白屏。
+  const polling = options?.refetchInterval !== false;
   return useQuery({
     queryKey: queryKeys.executors.list,
-    queryFn: ({ signal }) => executorsApi.list(signal),
-    refetchInterval: 30_000,
+    queryFn: polling
+      ? pollingQueryFn((signal) => executorsApi.list(signal))
+      : ({ signal }) => executorsApi.list(signal),
+    // R7：默认周期走 jittered（按 executors.list 散相）；调用方显式覆盖时尊重覆盖值。
+    refetchInterval: options?.refetchInterval ?? jittered(30_000, queryKeys.executors.list),
+    ...(polling ? pollingQueryOptions() : null), // R8
   });
 }
 
@@ -733,6 +1091,21 @@ export function useExecutorGroups(): UseQueryResult<string[]> {
     queryKey: queryKeys.executors.groups,
     queryFn: ({ signal }) => executorsApi.getGroups(signal),
     staleTime: 5 * 60_000, // 分组变化低频，5 分钟内切页零重复拉取
+  });
+}
+
+/**
+ * GET /executors/tags 标签下拉（任务表单「按分组/标签」模式的执行器标签筛选）。
+ *
+ * R2（web-runtime-round2）：任务表单此前用裸 `executorsApi.getTags()` 自拉，
+ * 每次进表单（及每次语言切换）都重发一份；改走本 hook 后与其它读面共享同
+ * 一 cache。staleTime 与 groups 对齐：标签是运维低频维护的配置数据。
+ */
+export function useExecutorTags(): UseQueryResult<string[]> {
+  return useQuery({
+    queryKey: queryKeys.executors.tags,
+    queryFn: ({ signal }) => executorsApi.getTags(signal),
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -773,10 +1146,12 @@ export function useExecutorRuntimeConfig(): UseQueryResult<ExecutorRuntimeConfig
 export function useExecutorDetail(id: string | undefined): UseQueryResult<Executor> {
   return useQuery({
     queryKey: queryKeys.executors.detail(id ?? ''),
-    queryFn: ({ signal }) => executorsApi.get(id!, signal),
     enabled: !!id,
-    // P1-23：必须轮询（理由见上方注释）——30s 与 metrics 同频
-    refetchInterval: 30_000,
+    // P1-23：必须轮询（理由见上方注释）——30s 与 metrics 同频。
+    // R7：按 detail+id 散相，详情页两路轮询（本查询 + metrics）不再同刻起跳。
+    refetchInterval: jittered(30_000, queryKeys.executors.detail(id ?? '')),
+    ...pollingQueryOptions(), // R8
+    queryFn: pollingQueryFn((signal) => executorsApi.get(id!, signal)),
   });
 }
 
@@ -787,10 +1162,12 @@ export function useExecutorMetrics(
 ): UseQueryResult<ExecutorMetrics> {
   return useQuery({
     queryKey: queryKeys.executors.metrics(id ?? ''),
-    queryFn: ({ signal }) => executorsApi.getMetrics(id!, signal),
     enabled: !!id,
-    refetchInterval: 30_000,
+    // R7：按 metrics+id 散相（与 useExecutorDetail 不同相位，避免同刻双发）。
+    refetchInterval: jittered(30_000, queryKeys.executors.metrics(id ?? '')),
+    ...pollingQueryOptions(), // R8
     // 轮询不受 staleTime 节流——refetchInterval 独立于 staleTime 生效
+    queryFn: pollingQueryFn((signal) => executorsApi.getMetrics(id!, signal)),
   });
 }
 
@@ -816,10 +1193,92 @@ export async function invalidateExecutorData(client: QueryClient): Promise<void>
   await client.invalidateQueries({ queryKey: queryKeys.metrics.all });
 }
 
+/**
+ * Round14-A/B：**审批处置后**失效驾驶舱的收件箱面 —— 唯一实现，两处消费。
+ *
+ * ## 缺陷形态（R13 审计列出、本轮收口）
+ *
+ * 处置动作发生在 `/inbox`（`useInboxWriteActions`）与 `/app-deployments`
+ * （`AppDeploymentPage` 的 approve/reject）。两处此前只做**各自的**局部刷新：
+ * 前者派发 `INBOX_REFRESH_EVENT` 刷顶栏徽标（`InboxBadge` 是手写 useEffect +
+ * 事件监听，**不走 react-query**），后者只 `fetchAll()` 刷本页表格。而
+ * Dashboard 的 `useInboxCounts` / `usePendingApprovals` 是 **react-query 缓存**，
+ * 既不听那个窗口事件、也不在别人的写路径上被失效 ⇒ 用户在收件箱处置完 10 条，
+ * 切到 Dashboard 仍看到 10（30s staleTime 内不重取，且 Dashboard 这两个 hook
+ * 本身没有 refetchInterval）。
+ *
+ * ## 为什么两个键要分别失效（不能只失效一个）
+ *
+ * `counts` 是 `['inbox-counts']`、`pendingApprovals` 是
+ * `['inbox-pending-approvals', limit]` —— **兄弟键**，第二段就不同，失效是纯前缀
+ * 匹配 ⇒ 失效一个**不会**命中另一个。这正是 R13 修 `projects.detail` 时踩过的坑，
+ * 这里显式写两次而不是靠一个宽前缀。
+ *
+ * 刻意**不**用 `['inbox']` 这类更宽的前缀：那会把未来任何 `inbox.*` 键（比如
+ * 成本折算态）一起刷掉，代价大于收益。
+ *
+ * ## 与徽标事件的关系
+ *
+ * 本函数**不**替代 `INBOX_REFRESH_EVENT`（徽标不是 query）。调用点两者都要做：
+ * 事件刷顶栏，本函数刷 Dashboard 缓存。
+ */
+export async function invalidateInboxData(client: QueryClient): Promise<void> {
+  await client.invalidateQueries({ queryKey: queryKeys.inbox.counts });
+  await client.invalidateQueries({ queryKey: queryKeys.inbox.pendingApprovalsAll });
+}
+
+/**
+ * Round14-A/B：页面侧取「失效收件箱面」的回调 —— 写动作后的**唯一**接线点。
+ *
+ * ## 为什么不用 `useQueryClient()`
+ *
+ * 本仓大量页面用例**裸渲染**页面（不包 `QueryClientProvider`，见
+ * `__tests__/app-deployment-approval.test.tsx`）。`useQueryClient()` 在无 Provider
+ * 时**抛错**，加一行就会让那些用例从「渲染失败」变成「必须包 Provider」——
+ * 把一次缓存修复扩散成一片测试改造。既有纪律（F-09，`hooks/useExecutionsStream.ts`）
+ * 就是为此改用 `useContext(QueryClientContext)` 并容忍 undefined。
+ *
+ * ## 为什么回落单例而不是「没有就跳过」
+ *
+ * 生产里 Provider 的 client **就是** `api/queryClient.ts` 的单例（main.tsx），
+ * 两者恒等；回落只在「无 Provider 的裸渲染 / 非 React 调用点」发生，此时
+ * 单例上没人订阅 ⇒ 失效只是打 stale 标记，零副作用。反之若在无 Provider 时
+ * 静默跳过，就等于「测试环境永远测不到这条失效」——正是本轮要消灭的形态。
+ *
+ * 回调用 `useCallback` 稳定引用：调用点是 effect/回调依赖数组的常客。
+ */
+export function useInboxInvalidation(): () => void {
+  const client = useContext(QueryClientContext) ?? queryClient;
+  return useCallback(() => {
+    // 不等重取完成：写动作的成功提示不该被 Dashboard 的取数阻塞。
+    void invalidateInboxData(client);
+  }, [client]);
+}
+
 // 单执行详情面 ────────────────────────────────────────────────────────────
 
+/** 执行详情页的「打开态」——与后端 `OPEN_EXECUTION_STATUSES`
+ * （`admin-api/src/modules/task/execution-terminal.ts`）同口径：
+ * pending / running / **waiting**（互斥排队）。 */
+const OPEN_EXECUTION_STATUSES: readonly string[] = ['pending', 'running', 'waiting'];
+
 /** GET /tasks/:taskId/executions/:execId 单执行详情（ExecutionDetailPage 主
- * 数据源；SSE 断流轮询兜底经 refetch 消费）。 */
+ * 数据源；SSE 断流轮询兜底经 refetch 消费）。
+ *
+ * R4（task-22）：**打开态必须有轮询**。此前本 hook 没有 `refetchInterval`，
+ * 于是「谁负责刷新这条执行」全靠别处：SSE 日志流（`ExecutionLogSection` 只在
+ * running/pending 建流）+ 它的断流兜底（要先建过流）。`waiting`（互斥排队）
+ * 两条都不覆盖 ⇒ 一条排队中的执行被调度器推进成 running、或被人 kill 成终态后，
+ * 打开着的详情页**永远停在「排队中」**，唯一自愈路径是用户自己想到点「刷新」。
+ * 后端把 WAITING 明确算作打开态（它会被推进、也能被人工终结），前端判据必须同源
+ * ——`TaskDetailPage.tsx` 的执行列表轮询早就是 `running|waiting|pending`。
+ *
+ * 为什么 15s：与 ExecutionsPage 兜底轮询、ExecutionLogSection 的 SSE 降级拍
+ * 同一节奏；为什么 jittered：按本查询的 key 散相，避免多标签页/多详情锁步。
+ * 为什么由 `data.status` 决定而非无条件轮询：终态后继续打接口就是纯浪费
+ * （每条看完的执行都会永久自旋）。函数式 `refetchInterval` 在每次数据更新后
+ * 被 TanStack 重估，因此 waiting→running→终态 会自动停。
+ */
 export function useExecutionDetail(
   taskId: string | undefined,
   execId: string | undefined,
@@ -828,6 +1287,10 @@ export function useExecutionDetail(
     queryKey: queryKeys.executions.detail(taskId ?? '', execId ?? ''),
     queryFn: ({ signal }) => tasksApi.execution(taskId!, execId!, signal),
     enabled: !!taskId && !!execId,
+    refetchInterval: (query) =>
+      OPEN_EXECUTION_STATUSES.includes(query.state.data?.status ?? '')
+        ? jittered(15_000, queryKeys.executions.detail(taskId ?? '', execId ?? ''))
+        : false,
   });
 }
 

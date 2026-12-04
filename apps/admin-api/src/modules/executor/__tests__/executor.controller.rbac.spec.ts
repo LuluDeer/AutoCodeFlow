@@ -19,6 +19,10 @@ import { UserRole } from "../../users/entities/user.entity";
 import { ExecutorStatus, ExecutorType } from "../entities/executor.entity";
 // ARCH-33（ADR-016）：控制面 pull 通道的测试替身（默认 push）
 import { controlPlaneMocks } from "../../../common/testing/control-plane-mocks";
+import {
+  executorBindingServiceProvider,
+  appDeploymentRepositoryProvider,
+} from "../../../../test/helpers/executor-binding.mock";
 
 jest.mock("axios", () => {
   const actual = jest.requireActual("axios");
@@ -163,6 +167,10 @@ describe("ExecutorController — W2 RBAC matrix for management write endpoints",
           { provide: ProjectAccessService, useValue: projectAccess },
           { provide: APP_GUARD, useValue: jwtGuard },
           { provide: APP_GUARD, useClass: RolesGuard },
+          // HTTP harness 含 @UseGuards(ExecutorOwnershipGuard)：Nest DI 仍需解析
+          // guard 的绑定服务与 AppDeploymentRepository（RBAC 断言由真实 guard 决定）。
+          executorBindingServiceProvider(),
+          appDeploymentRepositoryProvider(),
         ],
       })
         .overrideGuard(JwtAuthGuard)

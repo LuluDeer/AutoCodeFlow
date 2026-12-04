@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useTranslation } from 'react-i18next';
 import {
@@ -27,7 +28,7 @@ import type { ColumnsType } from 'antd/es/table';
 // 刷新、后退、分享链接不丢状态。
 
 import PageHeader from '../components/PageHeader';
-import AgentAttentionBadges from '../components/AgentAttentionBadges';
+import AgentAttentionBadges, { AttentionFilterTag, parseAgentAttention } from '../components/AgentAttentionBadges';
 import { useAgentListUrlState } from '../hooks/useAgentListUrlState';
 // UI-16：列表请求失败不再只弹 toast——页内原位错误块 + 重试入口
 import StateError from '../components/StateError';
@@ -36,6 +37,8 @@ import PageSkeleton from '../components/PageSkeleton';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
 // ApplicationListPage 的 MOBILE-CARD-01 先例；断点与 index.css ui09 媒体查询同值）
 import { useIsMobile } from '../hooks/useIsMobile';
+// QUEUE-PAGES-V5：本页私有版式词汇（计数格点缀 / 面板底栏 / 行内主次），只消费 --cx-* 令牌
+import '../styles/queue-pages-v5.css';
 // A11Y-DRAWER-01：Drawer 打开后焦点移入内容、关闭归还触发按钮
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import AgentSessionCreateModal from '../components/AgentSessionCreateModal';
@@ -65,6 +68,17 @@ import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
 // 工具调用表列定义已外提（本文件 size-caps 顶格）；结果列见该文件的诚实口径说明。
 import { buildToolColumns } from './agent-sessions/ToolColumns';
+import {
+  useAttentionBacklog,
+  fetchBacklogRows,
+  projectBacklogPage,
+  type BacklogSnapshot,
+} from './agent-sessions/backlog';
+// R4：积压视图行对象缓存（ids 未变 ⇒ 整拍零请求）；R5：轮询行浅比较（无变化不 setItems）；
+// R6：60s 低频 count 探测（ids 未变时行状态变化的补位，见 startBacklogProbe 注释）
+import { commitNumber, createBacklogRowCache, startBacklogProbe, useRowsState } from '../api/backlog';
+import { usePendingApprovalSessionIds } from './agent-sessions/pendingApprovals';
+import { AgentSessionLiveBanner } from './agent-sessions/liveBannerModel';
 import type {
   AgentApproval,
   AgentBudget,
@@ -248,15 +262,40 @@ function ApprovalArgsCell({
 /**
  * A1 审批闭环：waiting_input 行的「等待审批」徽标。
  *
- * 口径按任务要求取**宽**判据：waiting_input 即挂徽标。当前运行时里会话
- * 挂起在 waiting_input 的唯一路径就是审批（tool-executor requestApproval →
- * markWaiting「等待审批 <approvalKey>」），将来若出现其他人工输入场景，
- * 抽屉里的 waitingFor 文案仍会如实区分。
+ * waiting_input 不是「有人等审批」的充分条件：LLM 瞬时错误后自动续跑也会短暂
+ * 落在该状态。只有全库待审批端点明确给出该 sessionId 才挂徽标；读不到时返回
+ * false（未知不冒充有人等审批）。
  */
-function needsApprovalBadge(s: AgentSession): boolean {
-  return s.status === 'waiting_input';
+function needsApprovalBadge(s: AgentSession, pendingIds: ReadonlySet<string> | null): boolean {
+  return s.status === 'waiting_input' && pendingIds !== null && pendingIds.has(s.id);
 }
 
+/*
+ * R9（运行时审计，task-39）· 审批单处置的**在途重入闸**为什么必须存在。
+ *
+ * `decidingKey` 既是渲染量也是互斥量，但两个动作此前的保护强度**不同**：
+ *
+ *   · 「批准」走 antd Button 的 `loading`，其 `handleClick` 在 `innerLoading` 时
+ *     `e.preventDefault(); return;`（`node_modules/antd/es/button/button.js`）⇒ 连点被吞；
+ *   · 「拒绝」只有 `disabled={decidingKey !== null && decidingKey !== a.approvalKey}`，
+ *     而**本行**在途时 `decidingKey === a.approvalKey` ⇒ 判据恒为 `false`
+ *     ⇒ 按钮**全程可点**。
+ *
+ * 后果不是「多发一次请求」这么轻：第二次 deny 必然 409（单据已被自己处置），
+ * 走 `catch` 分支弹一条**虚假的失败提示**「审批单处置失败（…）」——而用户的
+ * 操作其实成功了——并额外多打两轮 refresh。这正是本仓反复记录的「静默失败 /
+ * 假事实」同族（成功一次却报错一次）。
+ *
+ * 同仓其它写面都有这道闸（`TaskDetailPage.handleKill` 的 `if (killingId) return`、
+ * `AppDeploymentPage.handleUpgrade` 的 `if (actingId) return`、`SopsPage.createDraft`
+ * 的 `if (creatingDraft) return`），唯独这里没有。
+ *
+ * 闸放在 `setDecidingKey` **之前**：靠渲染态判据挡不住同一拍内的第二次点击
+ * （两次点击读到的 `decidingKey` 都还是旧值），只有同步 ref 才可靠。
+ * 两层保护（ref 闸 + 按钮 `loading`）是**刻意冗余**：任一层单独回退，双击仍只发
+ * 一发（反证已逐层验过）；按钮 `loading` 同时给出可见的在途态。
+ * 回归用例：`__tests__/agent-sessions-deny-double-submit.r9.test.tsx`。
+ */
 export default function AgentSessionsPage() {
   const { t } = useTranslation();
   const { token } = theme.useToken();
@@ -266,8 +305,9 @@ export default function AgentSessionsPage() {
   const drawerA11y = useDrawerA11y();
   const { page, pageSize, kindFilter, statusFilter, stalledOnly, sessionId, tab, approvalKey, paginate,
     filterKind, filterStatus, showStalled, clearStalled, clearFilters, selectSession, selectTab } = useAgentListUrlState();
-  const [items, setItems] = useState<AgentSession[]>([]);
+  const [items, commitItems] = useRowsState<AgentSession>();
   const [total, setTotal] = useState(0);
+  const [backlogLoaded, setBacklogLoaded] = useState(0); // 积压端点实际补齐到行的条数
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0); // R198：待接管徽标的刷新信号
   const [loading, setLoading] = useState(false);
   // UI-16：非静默加载（首屏/手动刷新/筛选变化）失败时记录错误并原位呈现；
@@ -275,7 +315,8 @@ export default function AgentSessionsPage() {
   const [loadError, setLoadError] = useState<unknown>(null);
   const [budget, setBudget] = useState<AgentBudget | null>(null);
   const validId = sessionId !== null && isSessionPathSegment(sessionId) ? sessionId : null;
-  const { detail: payload, approvals, detailState, detailError, approvalsState, refresh: refreshDetail } = useAgentSessionDetail(validId);
+  const { detail: payload, approvals, detailState, detailError, approvalsState, refresh: refreshDetail,
+    live, streamStatus } = useAgentSessionDetail(validId);
   const detail = payload?.session ?? items.find(s => s.id === validId) ?? null;
   const steps = payload?.steps ?? [];
   const toolCalls = payload?.toolCalls;
@@ -284,6 +325,34 @@ export default function AgentSessionsPage() {
   const [resuming, setResuming] = useState(false);
   const [decidingKey, setDecidingKey] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // 徽标深链：status=pending 由既有 URL 状态真筛选；attention=backlog 走独立的 id 集合 + 客户端分页。
+  const [attentionParams] = useSearchParams();
+  const attentionKind = parseAgentAttention(attentionParams.get('attention'));
+  const backlog = useAttentionBacklog(attentionKind);
+  const pendingApprovalIds = usePendingApprovalSessionIds(pendingRefreshToken);
+
+  // R4：积压视图的行对象缓存（组件实例级）。ids 集合（+ kind 筛选）未变
+  // ⇒ 静默拍零请求；出现新 id 时只补拉一次，未变行复用旧对象引用。
+  const backlogRowCache = useRef(createBacklogRowCache<AgentSession>());
+  // R6：60s 低频探测拿到的新快照（含新 ids）。非 null 时**覆盖**首屏
+  // `useAttentionBacklog` 的快照——探测本身就是最新读数，无需再打一次
+  // `/backlogged`（否则 count 变化会额外多一发全量请求）。
+  const [probeBacklog, setProbeBacklog] = useState<BacklogSnapshot | null>(null);
+  // 生效快照：探测结果优先。不必再判 attention——离开积压视图时下面的 effect
+  // 会把探测快照置回 null（`setState(null)` 同值直接 bail out），非积压分支
+  // 也根本不读这个值（`/agent/sessions/backlogged` 的读法只在积压视图生效）。
+  const effectiveBacklog = probeBacklog ?? backlog.snapshot;
+  // 探测 effect 的依赖要的是「count 变了才重启定时器」；先取成原始值，
+  // 避免 exhaustive-deps 对 `?.` 复杂表达式告警。
+  const effectiveBacklogCount = effectiveBacklog?.count ?? null;
+  // R5：轮询提交前的浅比较基准（useRowsState 内部 ref；load 的 deps 不能加 items）。
+  const totalRef = useRef(0);
+  const backlogLoadedRef = useRef(0);
+  // 列数组 useMemo 的依赖不能含 useAgentListUrlState 每次渲染新建的 selectSession
+  // （否则 memo 形同虚设）；用 ref 转发，列内点击始终走最新实现。
+  const selectSessionRef = useRef(selectSession);
+  selectSessionRef.current = selectSession;
 
   // B-14：silent 轮询不闪 loading（对齐 SopsPage 同款处理）
   //
@@ -303,22 +372,54 @@ export default function AgentSessionsPage() {
     const seq = raceGuard.next();
     if (!opts?.silent) { setLoading(true); setLoadError(null); }
     try {
-      // R199：`stalled: 1` ⇒ 后端只列「running 且久无进展」的会话。
-      const res = await agentApi.list({ kind: kindFilter, status: statusFilter, ...(stalledOnly ? { stalled: 1 } : {}), page, pageSize });
-      if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（不覆盖更新的筛选结果）
-      setItems(res.items);
-      setLoadError(null);
-      setTotal(res.total);
+      let nextItems: AgentSession[];
+      let nextTotal: number;
+      let nextLoaded = 0;
+      if (attentionKind === 'backlog') {
+        // 积压端点只返回 id；读出失败时保持未知，绝不用普通 pending 列表冒充积压。
+        if (backlog.status === 'error') throw backlog.error ?? new Error('backlog load failed');
+        // R6：探测拿到的新快照优先（count/ids 都是最新读数）。
+        if (backlog.status !== 'ready' || effectiveBacklog === null) return;
+        const snapshot = effectiveBacklog;
+        // R4：按 id 缓存行对象。ids 集合未变 ⇒ resolve 不发请求、不产生新数组；
+        // 出现新 id 才补拉（后端 `/agent/sessions` 无 ids 过滤参数，仍按页拉取
+        // 后按 id 合并，未变行丢弃服务端新对象、复用旧引用）。
+        const resolved = await backlogRowCache.current.resolve(
+          { ids: snapshot.ids, scope: kindFilter ?? '' },
+          (input) => fetchBacklogRows({ ...snapshot, ids: [...input.ids] }, kindFilter),
+          // 非静默（首屏/手动刷新/筛选变化）强制重拉；15s 静默轮询走缓存。
+          { force: !opts?.silent },
+        );
+        if (!raceGuard.isLatest(seq)) return;
+        // 整拍零请求且 ids 未变 ⇒ 连 setState 都不做：0 请求 / 0 提交（R4 验收 a）。
+        if (resolved.unchanged) return;
+        const projected = projectBacklogPage(resolved.rows, snapshot, page, pageSize);
+        nextItems = projected.items;
+        nextTotal = projected.total;
+        nextLoaded = projected.loaded;
+      } else {
+        // R199：`stalled: 1` ⇒ 后端只列「running 且久无进展」的会话。
+        const res = await agentApi.list({ kind: kindFilter, status: statusFilter, ...(stalledOnly ? { stalled: 1 } : {}), page, pageSize });
+        if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃（不覆盖更新的筛选结果）
+        nextItems = res.items;
+        nextTotal = res.total;
+      }
+      // R5：整表替换前做行浅比较（useRowsState）；无变化不 set，antd Table 不重渲染。
+      // 徽标刷新信号保持每拍递增（待接管/卡住是跨筛选口径，不能因本页行未变而停更）。
+      commitItems(nextItems);
+      commitNumber(totalRef, setTotal, nextTotal);
+      commitNumber(backlogLoadedRef, setBacklogLoaded, nextLoaded);
       setPendingRefreshToken(n => n + 1);
+      setLoadError(null);
     } catch (err: unknown) {
       if (!raceGuard.isLatest(seq)) return;
       // B-14：后台轮询失败静默——连续弹 message 是噪音，列表保留旧数据。
-      // 非 silent（首屏/手动刷新）失败改为页内错误态（UI-16），不再只弹 toast。
+      // 非 silent（首屏/手动刷新/筛选变化/积压探测）失败改为页内错误态（UI-16）。
       if (!opts?.silent) setLoadError(err ?? new Error('load failed'));
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard]);
+  }, [kindFilter, statusFilter, stalledOnly, page, pageSize, raceGuard, commitItems, attentionKind, backlog.status, effectiveBacklog, backlog.error]);
 
   useEffect(() => {
     void load();
@@ -333,6 +434,39 @@ export default function AgentSessionsPage() {
     }, 15_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  /**
+   * R6：积压视图的低频 ids 探测（15s 拍零请求之后的产品化补位）。
+   *
+   * R4 的取舍是「ids 未变 ⇒ 整拍零请求」，代价是行**状态**变化（pending →
+   * running/succeeded、用量/开始时间）在 ids 不变时不会出现。这里每 60s
+   * 打一次轻量 `backloggedCount()`（只回 count/ids，不回四个大 JSON 列）：
+   *
+   *   · count 变化 ⇒ 换成探测到的新快照。`load` 的身份随 `effectiveBacklog`
+   *     变化而重建，下面的首屏 effect 立刻以**非静默**方式（force）重跑一次
+   *     ⇒ 行加载 1 次、表格按新行更新；
+   *   · count 未变 ⇒ 不 setState、不请求（探测函数内部短路，见
+   *     `startBacklogProbe` 的 gate 顺序）；
+   *   · 页面 hidden ⇒ 本拍跳过（守卫在 `startBacklogProbe` 内部，读之前）；
+   *   · 探测失败 ⇒ 静默（不弹错、不写错误态），下拍再试。
+   *
+   * 清理：切换 attention（离开积压视图）⇒ 清空探测快照并 clearInterval；
+   * 切筛选（kindFilter）⇒ 重新起拍（旧定时器先 clean）；组件卸载 ⇒ 同上。
+   */
+  useEffect(() => {
+    if (attentionKind !== 'backlog') {
+      // 离开积压视图：丢弃探测快照，避免下次进入时用旧 count 覆盖首屏快照。
+      // 同值（null）时 React 直接 bail out，不会多一次重渲染。
+      setProbeBacklog(null);
+      return;
+    }
+    return startBacklogProbe({
+      read: () => agentApi.backloggedCount(),
+      currentCount: () => effectiveBacklogCount,
+      isHidden: () => document.visibilityState === 'hidden',
+      onCountChanged: (snapshot) => setProbeBacklog(snapshot),
+    });
+  }, [attentionKind, kindFilter, effectiveBacklogCount]);
 
   useEffect(() => {
     agentApi
@@ -367,8 +501,13 @@ export default function AgentSessionsPage() {
   //     err.* 词条弹过具体提示；这里只刷新，让状态如实回到 granted/denied。
   //     __toastedByClient 缺失（老后端/非拦截器路径）时兜底补一条。
   //   · 其余失败 → 兜底提示；页面状态保持可重试（单据仍在列表里）。
+  //
+  // R9：在途重入闸 —— 论证见文件顶部「R9 · 审批单处置的在途重入闸」块注释。
+  const decidingRef = useRef(false);
   const decideApproval = useCallback(async (approvalKey: string, decision: 'grant' | 'deny') => {
     if (!detail) return;
+    if (decidingRef.current) return; // R9：在途重入闸（见文件顶部块注释）
+    decidingRef.current = true;
     setDecidingKey(approvalKey);
     try {
       const r = decision === 'grant'
@@ -397,6 +536,9 @@ export default function AgentSessionsPage() {
         await load({ silent: true });
       }
     } finally {
+      // R9：必须与置位成对复位——否则一次失败后「拒绝」永久不可用
+      // （控制组 ③ 钉住「失败必须能重试」）。
+      decidingRef.current = false;
       setDecidingKey(null);
     }
   }, [detail, refreshDetail, load, t]);
@@ -490,18 +632,38 @@ export default function AgentSessionsPage() {
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 
-  const sessionColumns: ColumnsType<AgentSession> = [
+  // R5：热点列数组 useMemo——否则每次渲染（含 15s 轮询的每拍）都新建列定义，
+  // antd Table 要做整列归一化与 column 引用比较。依赖只放真正影响渲染的
+  // t / pendingApprovalIds；selectSession 走 selectSessionRef 转发（URL state
+  // 每次渲染新建函数，直接进依赖会让 memo 失效）。
+  const sessionColumns = useMemo<ColumnsType<AgentSession>>(() => [
+    /*
+     * QUEUE-PAGES-V5：状态从标题格里拆出来独立成列。
+     *
+     * 此前 `状态 Tag + 「等待审批」Tag + 标题` 三者挤在同一个 <Space wrap> 里，
+     * 窄一档就把标题挤到第二行——扫读会话名时要绕过两枚徽标。现在状态列恒占
+     * 首列（宽度固定 ⇒ 所有行对齐），标题列只有名字，`ellipsis` 直接生效。
+     */
+    {
+      title: t('sops.col.status'),
+      dataIndex: 'status',
+      width: 132,
+      render: (v: string, s) => (
+        <Space size={4} wrap>
+          {statusTag(v, t)}
+          {/* A1 审批闭环：waiting_input（当前唯一挂起场景 = 审批）叠加提醒徽标 */}
+          {needsApprovalBadge(s, pendingApprovalIds) && (
+            <span className="cx-pill cx-pill--warning" data-testid="agent-approval-pill">
+              {t('agents.approvalBadge')}
+            </span>
+          )}
+        </Space>
+      ),
+    },
     {
       title: t('agents.col.title'),
       ellipsis: true,
-      render: (_, s) => (
-        <Space size={4} wrap>
-          {statusTag(s.status, t)}
-          {/* A1 审批闭环：waiting_input（当前唯一挂起场景 = 审批）叠加提醒徽标 */}
-          {needsApprovalBadge(s) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>
-        </Space>
-      ),
+      render: (_, s) => <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>,
     },
     {
       title: t('agents.col.kind'),
@@ -521,12 +683,12 @@ export default function AgentSessionsPage() {
       title: t('sops.col.actions'),
       width: 90,
       render: (_, s) => (
-        <Button size="small" onClick={() => selectSession(s.id)}>
+        <Button size="small" onClick={() => selectSessionRef.current(s.id)}>
           {t('sops.view')}
         </Button>
       ),
     },
-  ];
+  ], [t, pendingApprovalIds]);
 
   const stepColumns: ColumnsType<AgentStep> = [
     { title: '#', dataIndex: 'seq', width: 56 },
@@ -568,12 +730,22 @@ export default function AgentSessionsPage() {
       dataIndex: 'toolName',
       width: 180,
       render: (v: string, a) => (
-        <Space size={4}>
-          <Tag color={AGENT_APPROVAL_STATUS_COLOR[a.status] ?? 'default'}>
-            {agentApprovalStatusLabel(a.status, t)}
-          </Tag>
-          <Text style={{ fontSize: 12 }}>{v}</Text>
-        </Space>
+        <div>
+          <Space size={4}>
+            <Tag color={AGENT_APPROVAL_STATUS_COLOR[a.status] ?? 'default'}>
+              {agentApprovalStatusLabel(a.status, t)}
+            </Tag>
+            <Text style={{ fontSize: 12 }}>{v}</Text>
+          </Space>
+          {/* ADR-045：发布审批单加一行四眼提示——批准 = 同意发布，执行者是系统代理，
+              主管不得自批（服务端 release-four-eyes 强制）。判定只看工具名，
+              grant/deny 流程与入参解析一行未动。 */}
+          {v === 'sop_publish' ? (
+            <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
+              {t('agents.approval.fourEyesPublish')}
+            </Text>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -651,6 +823,10 @@ export default function AgentSessionsPage() {
             <Button
               size="small"
               danger
+              // R9：与「批准」对齐——本行在途时进入 loading（既给出可见在途态，
+              // 也让 antd Button 的 handleClick 吞掉后续点击）。此前缺这一项，
+              // 双击会发两次 deny（见 decideApproval 的 R9 注释）。
+              loading={decidingKey === a.approvalKey}
               disabled={decidingKey !== null && decidingKey !== a.approvalKey}
               onClick={() => void decideApproval(a.approvalKey, 'deny')}
             >
@@ -667,7 +843,7 @@ export default function AgentSessionsPage() {
       render: (_, s) => (
         <Space size={4} wrap>
           {statusTag(s.status, t)}
-          {needsApprovalBadge(s) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
+          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
           <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>
         </Space>
       ),
@@ -697,6 +873,19 @@ export default function AgentSessionsPage() {
   const resumable = detailState === 'ready' && detail !== null && approvalsState === 'ready' &&
     ['waiting_input', 'failed', 'pending'].includes(detail.status) && !approvals.some(a => a.status === 'pending');
 
+  // 恢复 = 重新入队执行，不是只读刷新：failed 会话可能已经写过一部分产物。
+  // 先让用户明确接受「可能的写操作 + token 成本」，取消时一次请求都不发。
+  const confirmResume = useCallback(() => {
+    if (!detail || !resumable || resuming) return;
+    confirmModal.confirm({
+      title: t('agents.resumeConfirm.title'),
+      content: t('agents.resumeConfirm.description'),
+      okText: t('agents.resumeConfirm.ok'),
+      cancelText: t('agents.resumeConfirm.cancel'),
+      onOk: () => resume(),
+    });
+  }, [detail, resumable, resuming, resume, t]);
+
   // A link from an approval item must never substitute another request, even in the same session.
   const visibleApprovals = approvalKey === null ? approvals : approvals.filter(a => a.approvalKey === approvalKey);
   const retryDetail = () => { if (validId) void refreshDetail(validId); };
@@ -713,14 +902,21 @@ export default function AgentSessionsPage() {
   // UI-09 第三轮：筛选/刷新/预算节点在桌面（页头 extra 一行）与移动端
   //（页头下方纵向堆叠）两处复用——Select 窄屏放满整行，避免固定 160px
   // 与长预算文案在 375px 视口里横向挤压。
+  /*
+   * QUEUE-PAGES-V5：预算从页头裸文本降级为工具条注脚。
+   *
+   * 原文案塞在「刷新 / 新建会话」旁边，与按钮争同一行宽度，读起来像按钮的说明
+   * 而不是会话的约束口径。现在它是 `cx-toolbar-note`（12px 三级色），跟着筛选条
+   * 走：桌面与移动端同源（此前两处各渲染一份，字号还要按断点分叉）。
+   */
   const budgetNode = budget ? (
-    <Text type="secondary" style={isMobile ? { fontSize: 12 } : undefined}>
+    <span className="cx-toolbar-note">
       {t('agents.budgetLabel', {
         steps: budget.maxSteps,
         tokens: budget.maxTokens,
         tools: budget.maxToolCalls,
       })}
-    </Text>
+    </span>
   ) : null;
   const kindSelect = (
     <Select
@@ -752,7 +948,7 @@ export default function AgentSessionsPage() {
       {t('sops.refresh')}
     </Button>
   );
-  const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly);
+  const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly || attentionKind);
   // 空态区分（桌面表格 locale 与移动端卡片空态同源）：筛选无匹配给
   //「清除筛选」出口；真空态如实提示。
   const emptyNode = hasFilters ? (
@@ -768,15 +964,27 @@ export default function AgentSessionsPage() {
   ) : (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty')} />
   );
+  // 积压探测有上限：分页可达不等于「已看到全部」。总数取端点 count，探测不完整时
+  // 必须显式说明，避免 pageSize=20 的页面把 35 条积压说成 20 条。
+  const backlogNotice = attentionKind !== 'backlog' ? null :
+    backlog.status === 'error' ? t('agents.backlog.readFailed') :
+    // R6：提示口径跟生效快照（探测到的新 count），否则探测后「已补齐条数」
+    // 会拿旧 count 比较，把「已经全看到」误报成「只看到这些」。
+    effectiveBacklog && (effectiveBacklog.truncated || backlogLoaded < effectiveBacklog.count)
+      ? t('agents.backlog.limited', {
+          loaded: backlogLoaded,
+          found: effectiveBacklog.count,
+          probed: effectiveBacklog.probed,
+        })
+      : null;
 
   return (
-    <div>
+    <div className="cx-page cx-list-page">
       <PageHeader
         title={t('agents.title')}
-        description={t('agents.description')}
-        extra={!isMobile ? (
+        description={<span className="qp-page-desc">{t('agents.description')}</span>}
+        extra={
           <Space wrap>
-            {budgetNode}
             {refreshButton}
             <Button
               icon={<PlusOutlined />}
@@ -786,57 +994,45 @@ export default function AgentSessionsPage() {
               {t('agents.create')}
             </Button>
           </Space>
-        ) : undefined}
+        }
       />
-      {/* 独立筛选栏：桌面下沉为横向流式筛选条（徽标 + 类型/状态 Select 180px + 条件显示清除筛选）；移动端纵向堆叠 */}
-      {isMobile ? (
-        <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {budgetNode}
-          <AgentAttentionBadges
-            refreshToken={pendingRefreshToken}
-            stalledOnly={stalledOnly}
-            onShowPending={() => filterStatus('waiting_input')}
-            onShowStalled={showStalled}
-            onClearStalled={clearStalled}
-          />
-          {kindSelect}
-          {statusSelect}
-          <div>
-            <Space wrap>
-              <Button
-                icon={<PlusOutlined />}
-                type="primary"
-                onClick={() => setCreateOpen(true)}
-              >
-                {t('agents.create')}
+      {/*
+       * QUEUE-PAGES-V5 · 页级顶部块：**先看规模，再筛选**。
+       *
+       * ① 计数：原先「待接管 5 卡住 5 积压 1 队列可能停摆」是红色文字平铺在页头
+       *    下方，五个不同口径挤成一句读不出层级的话。现在它们是一个
+       *    `cx-stat-grid`（`AgentAttentionBadges` 内部已改成每格一个 `cx-stat`），
+       *    每格标签在上、数值在下、整格可点跳转。
+       * ② 筛选：类型/状态/清除筛选 + 预算口径收进一条 `cx-toolbar`。此前移动端与
+       *    桌面各写一份筛选栏（两处 60 行近似重复、字号还按断点分叉），现在同源：
+       *    窄屏 `cx-toolbar-row` 自动换行、Select 占满整行由 CSS 接管。
+       *
+       * 之所以把两者放进同一个 `qp-top` 容器：页头之后的**第一个兄弟节点**就是
+       * 「筛选栏」这个结构契约（UI-09 回归用例按 header.nextElementSibling 定位
+       * 两个筛选 Select），计数格没有 Select，不会污染该定位。
+       */}
+      <div className="qp-top">
+        <AgentAttentionBadges
+          refreshToken={pendingRefreshToken}
+          stalledOnly={stalledOnly}
+          onShowPending={() => filterStatus('waiting_input')}
+          onShowStalled={showStalled}
+          onClearStalled={clearStalled}
+        />
+        <div className="cx-toolbar cx-toolbar--plain">
+          <div className="cx-toolbar-row">
+            <AttentionFilterTag attention={attentionKind} />
+            {kindSelect}
+            {statusSelect}
+            {hasFilters && (
+              <Button size="small" onClick={clearFilters}>
+                {t('common.clearFilters')}
               </Button>
-              {refreshButton}
-              {hasFilters && (
-                <Button size="small" onClick={clearFilters}>
-                  {t('common.clearFilters')}
-                </Button>
-              )}
-            </Space>
+            )}
+            {budgetNode}
           </div>
         </div>
-      ) : (
-        <div style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <AgentAttentionBadges
-            refreshToken={pendingRefreshToken}
-            stalledOnly={stalledOnly}
-            onShowPending={() => filterStatus('waiting_input')}
-            onShowStalled={showStalled}
-            onClearStalled={clearStalled}
-          />
-          {kindSelect}
-          {statusSelect}
-          {hasFilters && (
-            <Button size="small" onClick={clearFilters}>
-              {t('common.clearFilters')}
-            </Button>
-          )}
-        </div>
-      )}
+      </div>
       <AgentSessionCreateModal open={createOpen} onClose={() => setCreateOpen(false)}
         onCreated={(id) => { selectSession(id); void load(); }} />
       {/* UI-16：非静默加载失败 → 页内原位错误块 + 重试（轮询失败仍静默，B-14 语义不变） */}
@@ -847,6 +1043,11 @@ export default function AgentSessionsPage() {
           onRetry={() => void load()}
           style={{ marginBottom: 16 }}
         />
+      ) : null}
+      {backlogNotice ? (
+        <Paragraph style={{ marginBottom: 8 }}>
+          <Text type="warning" data-testid="agent-backlog-limit">{backlogNotice}</Text>
+        </Paragraph>
       ) : null}
       {/* UI-08：首屏（数据未达、未出错、加载中）以骨架替代两形态——此前移动端
           卡片分支在 items=[] 时直接渲染 Empty「暂无 Agent 会话」，把「加载中」
@@ -868,12 +1069,15 @@ export default function AgentSessionsPage() {
                   <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>
                     {s.title ?? agentKindLabel(s.kind, t)}
                   </Text>
-                  <Space size={4} wrap>
-                    {needsApprovalBadge(s) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-                    {statusTag(s.status, t)}
-                  </Space>
                 </div>
-                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {/* QUEUE-PAGES-V5：状态与审批提醒在同一行、标题之下——此前它们
+                    夹在标题右侧，窄屏下把标题挤成两行。状态走 `cx-pill`，与桌面
+                    表格的状态列同一套视觉。 */}
+                <div className="cx-status-strip" style={{ marginTop: 6 }}>
+                  {statusTag(s.status, t)}
+                  {needsApprovalBadge(s, pendingApprovalIds) && (
+                    <span className="cx-pill cx-pill--warning">{t('agents.approvalBadge')}</span>
+                  )}
                   <Tag style={{ marginInlineEnd: 0 }}>{agentKindLabel(s.kind, t)}</Tag>
                   {s.triggerSource && <Tag style={{ marginInlineEnd: 0 }}>{s.triggerSource}</Tag>}
                 </div>
@@ -890,36 +1094,60 @@ export default function AgentSessionsPage() {
             ))
           )}
           {items.length > 0 && (
-            <Pagination
-              size="small"
-              current={page}
-              pageSize={pageSize}
-              total={total}
-              showSizeChanger={false}
-              onChange={paginate}
-              style={{ alignSelf: 'flex-end' }}
-            />
+            <div className="cx-panel-foot">
+              <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+              <Pagination
+                size="small"
+                current={page}
+                pageSize={pageSize}
+                total={total}
+                showSizeChanger={false}
+                onChange={paginate}
+              />
+            </div>
           )}
         </div>
       ) : (
-        <Table<AgentSession>
-          rowKey="id"
-          loading={loading}
-          columns={sessionColumns}
-          dataSource={items}
-          // 2026-10-23：此前无 scroll——固定列合计 770（kind 130 + trigger 180 +
-          // usage 200 + startedAt 170 + 操作 90）+ 标题弹性列最小 160 ≈ 930。
-          // 窄屏下 antd 会把固定列压到比内容窄（「运行中 · 1 步 · 0 令牌 · 0 工具调用」
-          // 首当其冲），补 scroll.x 让横向滚动接管。
-          scroll={{ x: 960 }}
-          locale={{
-            // 空态区分：筛选无匹配给「清除筛选」出口（避免用户以为会话真没了）；
-            // 真空态使用无数据提示，页头提供新建会话入口。
-            emptyText: emptyNode,
-          }}
-          pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: paginate }}
-          size="middle"
-        />
+        /*
+         * QUEUE-PAGES-V5：一张表 = 一张卡。分页从表格内建（贴着表格底边、与内容
+         * 同宽地压在最下）挪到 `cx-panel-foot`：服务端分页的页码与「共 N 条」
+         * 现在是同一条底栏的两个端点，翻页时不再带着整张表一起位移。
+         */
+        <section className="cx-card qp-panel">
+          <div className="cx-card-body cx-card-body--table">
+            <Table<AgentSession>
+              rowKey="id"
+              loading={loading}
+              columns={sessionColumns}
+              dataSource={items}
+              // 2026-10-23：此前无 scroll——固定列合计 770（kind 130 + trigger 180 +
+              // usage 200 + startedAt 170 + 操作 90）+ 标题弹性列最小 160 ≈ 930。
+              // 窄屏下 antd 会把固定列压到比内容窄（「运行中 · 1 步 · 0 令牌 · 0 工具调用」
+              // 首当其冲），补 scroll.x 让横向滚动接管。
+              // QUEUE-PAGES-V5：状态列独立后固定列合计 +132 ⇒ scroll.x 同步上调。
+              scroll={{ x: 1092 }}
+              locale={{
+                // 空态区分：筛选无匹配给「清除筛选」出口（避免用户以为会话真没了）；
+                // 真空态使用无数据提示，页头提供新建会话入口。
+                emptyText: emptyNode,
+              }}
+              pagination={false}
+              size="middle"
+            />
+          </div>
+          <div className="cx-panel-foot">
+            <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              total={total}
+              showSizeChanger
+              pageSizeOptions={[10, 20, 50]}
+              onChange={paginate}
+              onShowSizeChange={(_, size) => paginate(1, size)}
+            />
+          </div>
+        </section>
       )}
 
       <Drawer
@@ -938,7 +1166,7 @@ export default function AgentSessionsPage() {
               size="small"
               icon={<PlayCircleOutlined aria-hidden />}
               loading={resuming}
-              onClick={() => void resume()}
+              onClick={() => confirmResume()}
             >
               {t('agents.resume')}
             </Button>
@@ -962,6 +1190,7 @@ export default function AgentSessionsPage() {
                 <Button size="small" icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportTranscript()}>{t('agents.exportTranscript')}</Button>
               </Space>
             </Paragraph>
+            <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />
             {/* R171 体量压缩：单文本 Paragraph 5 行折 1 行（等价；本文件基线只减不增）。 */}
             {detail.waitingFor && <Paragraph><Text type="warning">⏳ {detail.waitingFor}</Text></Paragraph>}
             {detail.errorMessage && <Paragraph><Text type="danger">{detail.errorMessage}</Text></Paragraph>}

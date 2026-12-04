@@ -1,0 +1,19 @@
+{
+  "name": "桌面自动化 · 浏览器搜索截图（Python）",
+  "description": "Selenium 打开网页、搜索关键词并把截图写入 AUTOFLOW_ARTIFACTS_DIR；对应 examples/desktop-automation/browser_automation.py",
+  "triggerType": "manual",
+  "runtime": "python",
+  "entrypoint": "examples/desktop-automation/browser_automation.py",
+  "executorTags": ["desktop"],
+  "timeoutSeconds": 600,
+  "maxRetry": 1,
+  "retryDelay": 30,
+  "params": {
+    "url": "https://www.baidu.com",
+    "keyword": "AutoCodeFlow",
+    "headless": true
+  },
+  "requirements": ["selenium", "autoflow-sdk"],
+  "alarmEmail": "ops@example.com",
+  "alarmChannels": ["email"]
+}

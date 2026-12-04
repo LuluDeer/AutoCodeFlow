@@ -1,0 +1,483 @@
+/**
+ * 本地 Agent 会话持久化：每会话一 JSON + index.json。
+ *
+ * 纪律：
+ * - 写盘一律 tmp + rename（原子），并通过串行队列，避免多轮 write 互相覆盖；
+ * - 单个坏会话文件只读时跳过，不让它拖垮 list；
+ * - steps 上限 500，超出保留最近 500 条（时间线不会无限膨胀）。
+ *
+ * userData 路径惰性解析：selftest 在纯 Node 里传临时目录，生产走 Electron app.getPath('userData')。
+ */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type {
+  LocalApproval,
+  LocalApprovalRule,
+  LocalSession,
+  LocalSessionStatus,
+  LocalStep,
+  LocalToolPart,
+} from './types';
+
+/**
+ * 会话扩展字段：软删除标记与步骤用量。types.ts 由其它切片拥有，这里在本文件内
+ * 做交集类型投影，不改共享类型契约。
+ */
+export interface LocalStepUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+export type LocalStepWithUsage = LocalStep & { usage?: LocalStepUsage };
+export type LocalSessionRecord = LocalSession & { deletedAt?: string };
+
+export const LOCAL_SESSION_META_KEY = 'localAgentSessionMeta';
+
+export const LOCAL_STEPS_MAX = 500;
+export const LOCAL_APPROVALS_MAX = 100;
+export const LOCAL_APPROVAL_RULES_MAX = 100;
+const WORKSPACE_RULES_FILE = 'workspace-approval-rules.json';
+
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const STATUSES = new Set<LocalSessionStatus>([
+  'idle', 'queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
+]);
+
+interface IndexEntry {
+  id: string;
+  updatedAt: string;
+  status: LocalSessionStatus;
+  title: string;
+  deletedAt?: string;
+}
+
+function defaultUserDataDir(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electron = require('electron') as { app?: { getPath(name: string): string } };
+    if (electron.app && typeof electron.app.getPath === 'function') return electron.app.getPath('userData');
+  } catch {
+    // bare Node selftest：落到临时目录，调用方通常显式传 baseDir。
+  }
+  return path.join(os.tmpdir(), 'autocodeflow-local-agent-userdata');
+}
+
+function clampText(value: unknown, max: number, fallback = ''): string {
+  return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+function normalizeStep(raw: unknown, index: number, timestamp: string): LocalStep | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const kinds = new Set(['user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system']);
+  const kind = typeof r.kind === 'string' && kinds.has(r.kind)
+    ? r.kind as LocalStep['kind']
+    : 'system';
+  const seq = Number.isFinite(r.seq) ? Math.max(1, Math.floor(Number(r.seq))) : index + 1;
+  const step: LocalStep = {
+    seq,
+    kind,
+    summary: clampText(r.summary, 2_000),
+    timestamp: typeof r.timestamp === 'string' && r.timestamp ? r.timestamp : timestamp,
+  };
+  // stepId 是稳定身份锚点：白名单保留，不随 seq 重排变化；旧数据缺字段时保持缺省。
+  const stepId = typeof r.stepId === 'string' && r.stepId.trim() ? r.stepId.slice(0, 128) : '';
+  if (stepId) step.stepId = stepId;
+  const detail = clampText(r.detail, 20_000, '');
+  if (detail) step.detail = detail;
+  if (typeof r.toolName === 'string') step.toolName = r.toolName.slice(0, 120);
+  if (r.toolArgs && typeof r.toolArgs === 'object' && !Array.isArray(r.toolArgs)) {
+    step.toolArgs = r.toolArgs as Record<string, unknown>;
+  }
+  const rawPart = r.toolPart;
+  if (rawPart && typeof rawPart === 'object' && !Array.isArray(rawPart)) {
+    const p = rawPart as Record<string, unknown>;
+    const tool = typeof p.tool === 'string' && p.tool ? p.tool.slice(0, 120) : '';
+    if (tool) {
+      const part: LocalToolPart = {
+        tool,
+        status: p.status === 'ok' || p.status === 'error' || p.status === 'running'
+          ? p.status
+          : 'running',
+      };
+      if (typeof p.input === 'string') part.input = p.input.slice(0, 2_000);
+      if (typeof p.output === 'string') part.output = p.output.slice(0, 2_000);
+      // edit 的结构化 diff：三字段齐全才落盘（partial change 视为不可信，丢弃）。
+      const ch = p.change;
+      if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
+        const c = ch as Record<string, unknown>;
+        if (
+          typeof c.path === 'string' &&
+          typeof c.before === 'string' &&
+          typeof c.after === 'string'
+        ) {
+          part.change = {
+            path: c.path.slice(0, 200),
+            before: c.before.slice(0, 2_048),
+            after: c.after.slice(0, 2_048),
+          };
+        }
+      }
+      step.toolPart = part;
+    }
+  }
+  // desk-ctx 契约：token/cost 用量随步骤落盘，跨重启不丢；只收有限非负数。
+  const rawUsage = r.usage;
+  if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
+    const u = rawUsage as Record<string, unknown>;
+    const usage: LocalStepUsage = {};
+    for (const key of ['promptTokens', 'completionTokens', 'totalTokens', 'costUsd'] as const) {
+      const value = u[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) usage[key] = value;
+    }
+    if (Object.keys(usage).length > 0) (step as LocalStepWithUsage).usage = usage;
+  }
+  return step;
+}
+
+function normalizeApprovalRule(raw: unknown): LocalApprovalRule | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const tool = typeof r.tool === 'string' ? r.tool.trim().slice(0, 120) : '';
+  if (!tool || (r.decision !== 'grant' && r.decision !== 'deny')) return null;
+  const scope = typeof r.scope === 'string' && r.scope ? r.scope.slice(0, 32) : 'session';
+  return { tool, decision: r.decision, scope };
+}
+
+function normalizeApproval(raw: unknown, timestamp: string): LocalApproval | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.key !== 'string' || !r.key) return null;
+  const status = r.status === 'granted' || r.status === 'denied' ? r.status : 'pending';
+  const normalized: LocalApproval = {
+    key: r.key.slice(0, 200),
+    title: clampText(r.title, 300, '待审批'),
+    detail: clampText(r.detail, 4_000),
+    createdAt: typeof r.createdAt === 'string' && r.createdAt ? r.createdAt : timestamp,
+    status,
+  };
+  if (r.scope === 'once' || r.scope === 'session' || r.scope === 'workspace') normalized.scope = r.scope;
+  if (typeof r.reason === 'string' && r.reason) normalized.reason = r.reason.slice(0, 2_000);
+  if (typeof r.tool === 'string' && r.tool) normalized.tool = r.tool.slice(0, 120);
+  return normalized;
+}
+
+/** 把外部输入收敛为可安全落盘的会话形状（同时执行 steps 上限）。 */
+export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
+  const timestamp = typeof raw.updatedAt === 'string' && raw.updatedAt
+    ? raw.updatedAt
+    : new Date().toISOString();
+  const steps = (Array.isArray(raw.steps) ? raw.steps : [])
+    .map((s, i) => normalizeStep(s, i, timestamp))
+    .filter((s): s is LocalStep => s !== null)
+    .slice(-LOCAL_STEPS_MAX)
+    .map((s, i) => ({ ...s, seq: i + 1 }));
+  const approvals = (Array.isArray(raw.approvals) ? raw.approvals : [])
+    .map((a) => normalizeApproval(a, timestamp))
+    .filter((a): a is LocalApproval => a !== null)
+    .slice(-LOCAL_APPROVALS_MAX);
+  const approvalRules = (Array.isArray(raw.approvalRules) ? raw.approvalRules : [])
+    .map(normalizeApprovalRule)
+    .filter((r): r is LocalApprovalRule => r !== null)
+    .slice(-LOCAL_APPROVAL_RULES_MAX);
+  const status = STATUSES.has(raw.status) ? raw.status : 'idle';
+  const normalized: LocalSessionRecord = {
+    id: clampText(raw.id, 128),
+    title: clampText(raw.title, 80),
+    goal: clampText(raw.goal, 100_000),
+    workspaceRoot: clampText(raw.workspaceRoot, 4_000),
+    status,
+    createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : timestamp,
+    updatedAt: timestamp,
+    model: clampText(raw.model, 200, 'default'),
+    steps,
+    approvals,
+  };
+  if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
+  if (Number.isFinite(raw.runEpoch) && Number(raw.runEpoch) > 0) {
+    normalized.runEpoch = Math.min(1_000_000, Math.floor(Number(raw.runEpoch)));
+  }
+  if (typeof raw.error === 'string' && raw.error) normalized.error = raw.error.slice(0, 4_000);
+  if (raw.resumeState === 'queued') {
+    normalized.resumeState = 'queued';
+    const position = Number(raw.resumeQueuePosition);
+    if (Number.isFinite(position) && position >= 1 && position <= 10_000) {
+      normalized.resumeQueuePosition = Math.floor(position);
+    }
+    const total = Number(raw.resumeQueueTotal);
+    if (Number.isFinite(total) && total >= 1 && total <= 10_000) {
+      normalized.resumeQueueTotal = Math.floor(total);
+    }
+  }
+  const rawDeletedAt = (raw as LocalSessionRecord).deletedAt;
+  if (typeof rawDeletedAt === 'string' && rawDeletedAt) normalized.deletedAt = rawDeletedAt.slice(0, 64);
+  return normalized;
+}
+
+function looksLikeSession(raw: unknown): raw is LocalSession {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  return typeof r.id === 'string' && ID_PATTERN.test(r.id)
+    && typeof r.title === 'string'
+    && typeof r.goal === 'string'
+    && typeof r.status === 'string'
+    && Array.isArray(r.steps)
+    && Array.isArray(r.approvals);
+}
+
+export class LocalSessionStore {
+  private readonly baseDir: string;
+  private readonly sessionsDir: string;
+  private readonly indexPath: string;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(userDataDir?: string) {
+    this.baseDir = userDataDir ?? defaultUserDataDir();
+    this.sessionsDir = path.join(this.baseDir, 'local-agent', 'sessions');
+    this.indexPath = path.join(this.sessionsDir, 'index.json');
+    fs.mkdirSync(this.sessionsDir, { recursive: true });
+  }
+
+  /** 生产路径：<userData>/local-agent/sessions。 */
+  getSessionsDir(): string {
+    return this.sessionsDir;
+  }
+
+  private workspaceRulesPath(): string {
+    return path.join(this.baseDir, 'local-agent', WORKSPACE_RULES_FILE);
+  }
+
+  private readWorkspaceRulesUnlocked(): LocalApprovalRule[] {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.workspaceRulesPath(), 'utf8')) as unknown;
+      const rules = parsed && typeof parsed === 'object' && Array.isArray((parsed as { rules?: unknown }).rules)
+        ? (parsed as { rules: unknown[] }).rules
+        : [];
+      return rules.map(normalizeApprovalRule).filter((r): r is LocalApprovalRule => r !== null)
+        .slice(-LOCAL_APPROVAL_RULES_MAX);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 工作区级审批记忆：跨会话共用，与 session.approvalRules 同形状。 */
+  async getWorkspaceApprovalRules(): Promise<LocalApprovalRule[]> {
+    return this.enqueue(() => this.readWorkspaceRulesUnlocked());
+  }
+
+  /** 同 tool 覆盖式写入（用户后续选择为最新事实）。 */
+  async addWorkspaceApprovalRule(rule: LocalApprovalRule): Promise<LocalApprovalRule[]> {
+    return this.enqueue(() => {
+      const normalized = normalizeApprovalRule(rule);
+      if (!normalized) return this.readWorkspaceRulesUnlocked();
+      const rules = this.readWorkspaceRulesUnlocked()
+        .filter((r) => r.tool !== normalized.tool);
+      rules.push(normalized);
+      const trimmed = rules.slice(-LOCAL_APPROVAL_RULES_MAX);
+      this.atomicWrite(this.workspaceRulesPath(), { version: 1, rules: trimmed });
+      return trimmed;
+    });
+  }
+
+  /** 所有 mutation 共用一条 Promise 链，避免 write/write 交叉。 */
+  private enqueue<T>(task: () => Promise<T> | T): Promise<T> {
+    const next = this.queue.then(task, task);
+    this.queue = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private sessionFile(id: string): string {
+    if (!ID_PATTERN.test(id)) throw new Error(`invalid session id: ${id.slice(0, 64)}`);
+    return path.join(this.sessionsDir, `${id}.json`);
+  }
+
+  private atomicWrite(file: string, value: unknown): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      fs.renameSync(tmp, file);
+    } finally {
+      try { fs.unlinkSync(tmp); } catch { /* rename 已消费 tmp */ }
+    }
+  }
+
+  private readSessionFile(id: string): LocalSession | null {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.sessionFile(id), 'utf8')) as unknown;
+      return looksLikeSession(raw) ? normalizeLocalSession(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeIndexUnlocked(): void {
+    let entries: IndexEntry[] = [];
+    try {
+      let names: string[] = [];
+      try {
+        names = fs.readdirSync(this.sessionsDir);
+      } catch {
+        names = [];
+      }
+      entries = names
+        .filter((name) => name.endsWith('.json') && name !== 'index.json')
+        .map((name) => name.slice(0, -'.json'.length))
+        .filter((id) => ID_PATTERN.test(id))
+        .map((id) => this.readSessionFile(id))
+        .filter((s): s is LocalSessionRecord => s !== null)
+        .map((s) => ({
+          id: s.id,
+          updatedAt: s.updatedAt,
+          status: s.status,
+          title: s.title,
+          ...(s.deletedAt ? { deletedAt: s.deletedAt } : {}),
+        }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    } catch {
+      entries = [];
+    }
+    this.atomicWrite(this.indexPath, { version: 1, entries });
+  }
+
+  private readIndex(): IndexEntry[] {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8')) as { entries?: unknown };
+      if (!parsed || !Array.isArray(parsed.entries)) return [];
+      return parsed.entries.filter((e): e is IndexEntry => {
+        if (!e || typeof e !== 'object') return false;
+        const r = e as Record<string, unknown>;
+        return typeof r.id === 'string'
+          && ID_PATTERN.test(r.id)
+          && typeof r.updatedAt === 'string'
+          && typeof r.status === 'string'
+          && typeof r.title === 'string';
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** 默认列表隐藏软删除会话；彻底删除仍由 delete() 负责。 */
+  async list(): Promise<LocalSession[]> {
+    const all = await this.listIncludingDeleted();
+    return all.filter((s) => !s.deletedAt);
+  }
+
+  /** 含软删除会话（供「显示已删除」入口与自检使用）。 */
+  async listIncludingDeleted(): Promise<LocalSessionRecord[]> {
+    return this.enqueue(() => {
+      let entries = this.readIndex();
+      if (entries.length === 0) {
+        // index 损坏/缺失：扫目录重建事实源（坏文件由 readSessionFile 跳过）。
+        this.writeIndexUnlocked();
+        entries = this.readIndex();
+      }
+      const sessions = entries
+        .map((e) => this.readSessionFile(e.id))
+        .filter((s): s is LocalSessionRecord => s !== null)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return sessions;
+    });
+  }
+
+  async get(id: string): Promise<LocalSession | null> {
+    return this.enqueue(() => this.readSessionFile(id));
+  }
+
+  /** 新建/覆盖（upsert），返回最终落盘形状。 */
+  async save(session: LocalSession): Promise<LocalSession> {
+    return this.enqueue(() => {
+      const normalized = normalizeLocalSession(session);
+      if (!ID_PATTERN.test(normalized.id)) normalized.id = randomUUID();
+      this.atomicWrite(this.sessionFile(normalized.id), normalized);
+      this.writeIndexUnlocked();
+      return normalized;
+    });
+  }
+
+  /** CAS 保存：只有落盘 runEpoch 与 expectedEpoch 一致才写入；失配返回最新落盘会话。 */
+  async compareAndSave(
+    session: LocalSession,
+    expectedEpoch: number,
+  ): Promise<{ saved: LocalSession; stale: false } | { saved: LocalSession; stale: true }> {
+    const requestedEpoch = Number.isFinite(expectedEpoch) ? Math.floor(expectedEpoch) : 0;
+    return this.enqueue(() => {
+      const current = this.readSessionFile(session.id);
+      if (!current) {
+        const normalized = normalizeLocalSession(session);
+        this.atomicWrite(this.sessionFile(normalized.id), normalized);
+        this.writeIndexUnlocked();
+        return { saved: normalized, stale: false };
+      }
+      if ((current.runEpoch ?? 0) !== requestedEpoch) {
+        return { saved: current, stale: true };
+      }
+      const normalized = normalizeLocalSession(session);
+      this.atomicWrite(this.sessionFile(normalized.id), normalized);
+      this.writeIndexUnlocked();
+      return { saved: normalized, stale: false };
+    });
+  }
+
+  async update(id: string, mutate: (session: LocalSession) => void): Promise<LocalSession | null> {
+    return this.enqueue(() => {
+      const current = this.readSessionFile(id);
+      if (!current) return null;
+      mutate(current);
+      current.updatedAt = new Date().toISOString();
+      const normalized = normalizeLocalSession(current);
+      this.atomicWrite(this.sessionFile(id), normalized);
+      this.writeIndexUnlocked();
+      return normalized;
+    });
+  }
+
+  /** 软删除：只打 deletedAt 标记，文件保留，可恢复。 */
+  async softDelete(id: string, at?: string): Promise<boolean> {
+    return this.enqueue(() => {
+      const current: LocalSessionRecord | null = this.readSessionFile(id);
+      if (!current) return false;
+      if (current.deletedAt) return true;
+      current.deletedAt = (at || new Date().toISOString()).slice(0, 64);
+      current.updatedAt = current.deletedAt;
+      const normalized = normalizeLocalSession(current);
+      this.atomicWrite(this.sessionFile(id), normalized);
+      this.writeIndexUnlocked();
+      return true;
+    });
+  }
+
+  /** 恢复：去掉 deletedAt，重新进入默认列表。 */
+  async restore(id: string, at?: string): Promise<LocalSessionRecord | null> {
+    return this.enqueue(() => {
+      const current: LocalSessionRecord | null = this.readSessionFile(id);
+      if (!current || !current.deletedAt) return null;
+      delete current.deletedAt;
+      current.updatedAt = (at || new Date().toISOString()).slice(0, 64);
+      const normalized = normalizeLocalSession(current);
+      this.atomicWrite(this.sessionFile(id), normalized);
+      this.writeIndexUnlocked();
+      return normalized;
+    });
+  }
+
+  /** 彻底删除（保留原语义）：物理删文件 + 重建 index。 */
+  async delete(id: string): Promise<boolean> {
+    return this.enqueue(() => {
+      const file = this.sessionFile(id);
+      let existed = false;
+      try {
+        existed = fs.existsSync(file);
+        if (existed) fs.unlinkSync(file);
+      } catch {
+        existed = false;
+      }
+      this.writeIndexUnlocked();
+      return existed;
+    });
+  }
+}

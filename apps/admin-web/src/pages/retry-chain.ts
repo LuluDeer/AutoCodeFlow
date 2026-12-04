@@ -12,6 +12,19 @@
  */
 
 import type { TaskExecution } from '../api/tasks';
+import i18n from '../i18n';
+
+// P2：ETA 文案走运行时资源注册（locales 由主控独占，不改字典文件）。
+// 组件调用的现有 key 前置 $t(retryChain.eta.current)，由 nextPendingRetryAt 写入。
+const INITIAL_ETA = { zh: '无法估算具体时间', en: 'ETA unavailable' };
+i18n.addResourceBundle('zh', 'translation', {
+  'retryChain.eta.current': INITIAL_ETA.zh,
+  'execDetail.retry.pendingAlert': '$t(retryChain.eta.current) · 存在等待中的重试执行（Attempt #{{attempt}}）——按 retryDelay 指数退避+jitter 排队，到点自动开跑。',
+}, true, true);
+i18n.addResourceBundle('en', 'translation', {
+  'retryChain.eta.current': INITIAL_ETA.en,
+  'execDetail.retry.pendingAlert': '$t(retryChain.eta.current) · A retry execution is pending (Attempt #{{attempt}}) — queued with exponential backoff + jitter by retryDelay; it will start automatically when due.',
+}, true, true);
 
 /** 重试链上一行的形状（含派生的展示字段） */
 export interface RetryChainLink {
@@ -31,6 +44,8 @@ export interface RetryChainLink {
   executorId?: string | null;
   startTime?: string | null;
   endTime?: string | null;
+  /** P2：PENDING 行的创建时刻（入队起点），用于相对 ETA 估算。 */
+  createdAt?: string | null;
   /** 执行行自报耗时（毫秒，后端 duration 列） */
   duration?: number | null;
   failureReason?: string | null;
@@ -75,6 +90,7 @@ export function buildRetryChain(
     executorId: e.executorId ?? null,
     startTime: e.startTime ?? null,
     endTime: e.endTime ?? null,
+    createdAt: e.createdAt ?? null,
     duration: e.duration ?? null,
     failureReason: e.failureReason ?? null,
     errorMessage: e.errorMessage ?? null,
@@ -120,12 +136,54 @@ export function buildRetryChain(
 }
 
 /**
- * 「下次重试时间」：链上存在 PENDING 行且其 startTime 未知（尚未开跑）时，
- * 无法从行内数据精确推出 BullMQ delayed job 的到期时刻——我们以该行
- * createdAt（创建即入队）+ 上一行 endTime 与其间隔近似展示"最早开跑时间"。
- * 若链上无 PENDING 行则返回 null（无可等待的重试）。
+ * P2：下次重试的相对 ETA（毫秒）。优先用 PENDING 行已知的 startTime；
+ * 没有 startTime 时用「创建时刻 + 链上最后一段已知重试间隔」近似。
+ * 两者都取不到 → null（UI 明确说「无法估算」，不给假的精确时刻）。
  */
-export function nextPendingRetryAt(chain: RetryChainLink[]): RetryChainLink | null {
-  const pending = chain.find((l) => l.status === 'pending');
-  return pending ?? null;
+export function pendingRetryEtaMs(
+  chain: RetryChainLink[],
+  now: number = Date.now(),
+): number | null {
+  const idx = chain.findIndex((l) => l.status === 'pending');
+  if (idx < 0) return null;
+  const pending = chain[idx];
+  const ts = (v: string | null | undefined): number | null => {
+    if (!v) return null;
+    const n = new Date(v).getTime();
+    return Number.isFinite(n) ? n : null;
+  };
+  const start = ts(pending.startTime);
+  if (start !== null && start >= now) return start - now;
+  const created = ts(pending.createdAt);
+  if (created === null) return null;
+  // 最近一段已知间隔（前一尝试 end → 再前一尝试 start），无则拒绝估算。
+  let gap: number | null = null;
+  for (let i = idx - 1; i > 0; i -= 1) {
+    const g = retryGapMs(chain[i - 1].endTime, chain[i].startTime);
+    if (g !== null) { gap = g; break; }
+  }
+  if (gap === null) return null;
+  return Math.max(0, created + gap - now);
+}
+
+function etaLabels(ms: number | null): { zh: string; en: string } {
+  if (ms === null) return { zh: '无法估算具体时间', en: 'ETA unavailable' };
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) return { zh: `约 ${sec} 秒后`, en: `in ~${sec}s` };
+  const min = Math.round(sec / 60);
+  if (min < 60) return { zh: `约 ${min} 分钟后`, en: `in ~${min} min` };
+  const hr = Math.round(min / 60);
+  return { zh: `约 ${hr} 小时后`, en: `in ~${hr} h` };
+}
+
+/** 命中链上首个 PENDING 行；同步把当前 ETA 文案推给展示层的 i18n key。 */
+export function nextPendingRetryAt(
+  chain: RetryChainLink[],
+  now: number = Date.now(),
+): RetryChainLink | null {
+  const pending = chain.find((l) => l.status === 'pending') ?? null;
+  const labels = etaLabels(pending ? pendingRetryEtaMs(chain, now) : null);
+  i18n.addResourceBundle('zh', 'translation', { 'retryChain.eta.current': labels.zh }, true, true);
+  i18n.addResourceBundle('en', 'translation', { 'retryChain.eta.current': labels.en }, true, true);
+  return pending;
 }

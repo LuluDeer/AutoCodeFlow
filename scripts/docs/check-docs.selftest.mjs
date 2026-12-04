@@ -27,10 +27,17 @@ import { expectRequiredFixtures } from "../lib/guard-selftest.mjs";
 
 let passed = 0;
 const failures = [];
+// 临时目录登记：test() 包装器在用例结束后统一清理（fixture() 只管创建）。
+// 此前 36 个用例每个建一个 acf-docs-* 目录且从不删除 —— 多次自检累积后
+// /tmp 残留数百目录（2026-11-28 实测 308 个，与本仓 /tmp usrquota 打满
+// 事故同型）。登记-清理与 guard-liveness 的 finally 模式同源，只是把
+// 「每用例自清」换成「包装器收口」，用例内部断言不用关心目录生命周期。
+const tmpDirs = [];
 
 /** 在临时目录搭一个仓库：files = { 相对路径: 内容 } */
 function fixture(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "acf-docs-"));
+  tmpDirs.push(dir);
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(dir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -40,6 +47,7 @@ function fixture(files) {
 }
 
 function test(name, fn) {
+  const before = tmpDirs.length;
   try {
     fn();
     passed++;
@@ -47,8 +55,17 @@ function test(name, fn) {
   } catch (err) {
     failures.push([name, err]);
     console.log(`  ✘ ${name}\n      ${err.message.split("\n")[0]}`);
+  } finally {
+    // 本用例创建的临时目录统一回收（失败路径也要清，否则残留随自检次数累积）
+    for (const dir of tmpDirs.slice(before)) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+    tmpDirs.length = before;
   }
 }
+
+/** 裸块用例（R61/R77 系列，非 test() 包装）共用同一份 tmpDirs 登记；
+ *  它们的夹具目录在文件末尾「汇总」处统一兜底回收（selftest 退出即清）。 */
 
 console.log("check-docs 自检：");
 
@@ -478,7 +495,9 @@ const ADR_OK = `# ADR-099 · 示例
 ## 6. 明确不做
 明确不做正文。
 `;
-const ADR_README_OK = "| [ADR-099](adr-099-demo.md) | 示例 |\n";
+// 索引带第三列「状态」，与 ADR_OK 的 `状态：Proposed` 同口径（正例控制组）。
+const ADR_README_OK =
+  "| ADR | 标题 | 状态 |\n|---|---|---|\n| [ADR-099](adr-099-demo.md) | 示例 | Proposed |\n";
 
 /** 必需项（与 check-docs 的 REQUIRED_SECTIONS 同源）—— 夹具必须逐条覆盖。 */
 const ADR_REQUIRED_SECTIONS = ["动机", "方案", "影响面", "回滚", "分步计划", "明确不做"];
@@ -523,6 +542,44 @@ const ADR_REQUIRED_SECTIONS = ["动机", "方案", "影响面", "回滚", "分�
     const errors = checkAdrStructure(dir);
     assert.equal(errors.length > 0, true, "删索引行后仍然绿 ⇒ 判据没牙");
     assert.match(errors.join("\n"), /索引行出现 0 次|README/, "报错没有点名索引");
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+// 值一致性：走**真子进程 + --root 夹具**，不止测 errors 数组（报告面/退出码也得对）。
+// 正文 Accepted + 索引 Proposed 曾实测假绿（只查状态行存在、只数索引行次数），这里钉死。
+{
+  const name = "ADR 状态值一致性反例：正文 Accepted + 索引 Proposed ⇒ exit 1 且点名两值";
+  try {
+    const dir = fixture({
+      "docs/adr/README.md": ADR_README_OK,
+      "docs/adr/adr-099-demo.md": ADR_OK.replace("状态：Proposed", "状态：Accepted（夹具）"),
+    });
+    const { code, out } = runCli([`--root=${dir}`, "--only=adr-structure"]);
+    assert.equal(code, 1, "值不一致却 exit 0 —— 假绿没关掉");
+    assert.match(out, /Accepted/, "报错没有点名正文值 Accepted");
+    assert.match(out, /Proposed/, "报错没有点名索引值 Proposed");
+    assert.match(out, /adr-099-demo\.md:\d+/, "报错没有给出正文 文件:行");
+    assert.match(out, /docs\/adr\/README\.md:\d+/, "报错没有给出索引 文件:行");
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "ADR 状态值一致性正例控制组：正文/索引都 Proposed ⇒ exit 0";
+  try {
+    const dir = fixture({
+      "docs/adr/README.md": ADR_README_OK,
+      "docs/adr/adr-099-demo.md": ADR_OK,
+    });
+    const { code, out } = runCli([`--root=${dir}`, "--only=adr-structure"]);
+    const lines = out.trimEnd().split("\n").filter((l) => l.trim());
+    assert.equal(code, 0, `一致夹具不该红：${out}`);
+    assert.match(lines.at(-1), /^✔ 判据全过：1\/1 项/);
     passed += 1;
   } catch (err) {
     failures.push([name, err]);
@@ -590,6 +647,11 @@ const ADR_REQUIRED_SECTIONS = ["动机", "方案", "影响面", "回滚", "分�
 
 // ── 汇总 ─────────────────────────────────────────────────────────────────
 console.log(`\n自检结果：${passed} 通过，${failures.length} 失败`);
+// 临时目录统一收口：test() 包装器已逐用例清过；R61/R77 系列的 9 个裸块用例
+// 不走包装器，在此一次性兜底（selftest 退出即回收，残留不再随运行次数累积）。
+for (const dir of tmpDirs) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+}
 if (failures.length) {
   for (const [name, err] of failures) console.error(`\n[${name}]\n${err.stack}`);
   process.exit(1);

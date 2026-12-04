@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { FallbackProps } from 'react-error-boundary';
-import { Button, Result, Space, Typography } from 'antd';
+import { Button, Space, Typography } from 'antd';
 import { message } from '../utils/toast';
 // react-refresh 收官：复制降级逻辑曾以 copyErrorText 名义在本文件重复实现
 // （与 utils/clipboard.copyText 功能等价），为消除 only-export-components
 // 告警统一并到 F-18 封装——本文件回归纯组件导出，fast-refresh 边界恢复。
 import { copyText } from '../utils/clipboard';
+import { ResultStatusPage } from './feedback/ErrorState';
 import { ReloadOutlined, CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -42,15 +43,19 @@ export default function ErrorFallback({ error, resetErrorBoundary }: FallbackPro
   };
 
   return (
-    <Result
+    // F3：改用 feedback/ErrorState 的共享整页面板（本地 SVG 插画，零 antd Result
+    // 依赖）。标题/说明/两枚按钮的文案与回调保持原样——这是根级兜底，视觉口径
+    // 必须与 RouteErrorBoundary 一致，不允许各自实现一套插画。
+    <ResultStatusPage
       status="error"
+      testId="error-fallback"
       title={t('errorFallback.title')}
-      subTitle={
+      description={
         <Text type="secondary" style={{ fontSize: 12 }}>
           {err?.message ?? t('errorFallback.unknownError')}
         </Text>
       }
-      extra={
+      actions={
         <Space wrap>
           <Button type="primary" icon={<ReloadOutlined />} onClick={resetErrorBoundary}>
             {t('errorFallback.reload')}

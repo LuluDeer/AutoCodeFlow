@@ -3,9 +3,20 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { BullModule } from "@nestjs/bullmq";
 import { ExecutorController } from "./executor.controller";
 import { ExecutorService } from "./executor.service";
+// Round3 D2：设备-用户关联（D1 提供 service/entity，本模块负责装配）。
+import { ExecutorBindingService } from "./executor-binding.service";
+import { ExecutorUserBinding } from "./entities/executor-user-binding.entity";
+import { ExecutorOwnershipGuard } from "./executor-binding.guard";
+// AgentApproval 复用：AgentModule 未导出该服务，且 AgentModule 已 forwardRef
+// import ExecutorModule；此处本地 provider，避免反向模块环。实体需登记仓储。
+import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
+import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { ExecutorTokenCacheSyncService } from "./token-cache-sync.service";
 // ARCH-32: pull 模式派发队列（Redis per-executor List，ADR-015）
 import { ExecutorPullService } from "./executor-pull.service";
+// correctness #3 收口（2026-12-02）：广播释放闸的 SETNX 依赖；本仓惯例是
+// 「每个模块各提供一份 RedisLockService」（无共享状态，见 task.module.ts:32 注释）。
+import { RedisLockService } from "../../common/services/redis-lock.service";
 import { Executor } from "./entities/executor.entity";
 // FEAT-04: metrics history read side for GET /executors/:id/metrics `history`
 import { ExecutorMetricsHistory } from "./entities/executor-metrics-history.entity";
@@ -63,6 +74,9 @@ import { ProjectsModule } from "../project/projects.module";
       // MUTEX-01：互斥组配置（只读，组内并发数；只加 Repository 不 import
       // ApplicationModule，避免模块环——与上方 Application 同理）。
       MutexGroup,
+      // Round3 D1/D2：绑定行仓储 + AgentApproval（复用审批状态机）。
+      ExecutorUserBinding,
+      AgentApproval,
     ]),
     BullModule.registerQueue({ name: "task-queue" }),
     NotificationModule,
@@ -89,7 +103,13 @@ import { ProjectsModule } from "../project/projects.module";
     ExecutorService,
     ExecutorPullService,
     ExecutorTokenCacheSyncService,
+    ExecutorBindingService,
+    AgentApprovalsService,
+    ExecutorOwnershipGuard,
+    RedisLockService,
   ],
-  exports: [ExecutorService],
+  // Round4 O1：ApplicationModule 的 4 个设备侧写端点以 @UseGuards(Class) 复用
+  // 同一 guard 实例；显式导出避免 enhancer 在宿主模块被二次实例化。
+  exports: [ExecutorService, ExecutorBindingService, ExecutorOwnershipGuard],
 })
 export class ExecutorModule {}

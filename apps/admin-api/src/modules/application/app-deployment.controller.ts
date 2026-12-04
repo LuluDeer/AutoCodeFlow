@@ -9,6 +9,7 @@ import {
   Query,
   Headers,
   ParseUUIDPipe,
+  Optional,
 } from "@nestjs/common";
 import {
   ApiTags,
@@ -25,6 +26,15 @@ import { UserRole } from "../users/entities/user.entity";
 import { AppDeploymentService } from "./app-deployment.service";
 import { DeploymentTriggerType } from "./entities/app-deployment.entity";
 import { ExecutorService } from "../executor/executor.service";
+// Round5：listPendingApprovals / 读面过滤按"该用户绑定了哪些设备"收敛。
+// 只 import，不修改 executor 模块的 service/controller。
+import { ExecutorBindingService } from "../executor/executor-binding.service";
+// Round4 O1：设备侧写端点复用 Round3 的 executor ownership guard（属主放行、
+// 非属主/资源不存在统一 404），场景标记让 guard 区分 deploymentId 与 executorId。
+import {
+  ExecutorOwnershipGuard,
+  OwnershipResource,
+} from "../executor/executor-binding.guard";
 // ARCH-23 / N-12（2026-10-07 批）：App Deployment 域响应契约（11 端点此前 0 覆盖）。
 import {
   AppDeploymentResponseDto,
@@ -36,6 +46,7 @@ import {
 import { ApiHeader } from "@nestjs/swagger";
 import {
   CreateDeploymentDto,
+  DeployRequestDto,
   DeploymentHeartbeatDto,
   ApprovalActionDto,
   ListDeploymentEventsQueryDto,
@@ -100,18 +111,40 @@ export class AppDeploymentController {
   constructor(
     private readonly svc: AppDeploymentService,
     private readonly executorService: ExecutorService,
+    // @Optional 只为兼容既有两参单测；生产由 ExecutorModule 的导出提供。
+    @Optional() private readonly bindings?: ExecutorBindingService,
   ) {}
+
+  /**
+   * Round5 读面过滤的共用判据：
+   *   null            = ADMIN/无用户主体 ⇒ 不做设备过滤（既有语义）；
+   *   string[]        = 该 JWT 用户绑定设备的 executorId（空数组=一台都没有）。
+   * 绑定服务缺席时返回 []（fail-closed：宁可看不见，也不能越权看见别人的）。
+   */
+  private async visibleExecutorIds(
+    user?: { id?: number; role?: UserRole } | null,
+  ): Promise<string[] | null> {
+    if (!user || user.role === UserRole.ADMIN) return null;
+    if (!this.bindings || !user.id) return [];
+    const rows = await this.bindings.listUserExecutors(user.id);
+    return rows.map((b) => b.executorId);
+  }
 
   @Get()
   @ApiOperation({ summary: "列出部署" })
   // N-12: 裸 {data,total} 分页（无页元数据），行 env/嵌套 application.env 掩码。
   @ApiOkResponse({ type: PaginatedAppDeploymentsDto })
-  findAll(@Query() query: ListDeploymentsQueryDto) {
+  async findAll(
+    @Query() query: ListDeploymentsQueryDto,
+    @CurrentUser() user?: { id: number; role?: UserRole },
+  ) {
+    const executorIds = await this.visibleExecutorIds(user);
     return this.svc.findAll(
       query.applicationId,
       query.page ?? 1,
       query.pageSize ?? 20,
       query.approvalStatus,
+      executorIds ?? undefined,
     );
   }
 
@@ -177,8 +210,23 @@ export class AppDeploymentController {
   @Get(":id")
   @ApiOperation({ summary: "获取部署详情" })
   @ApiOkResponse({ type: AppDeploymentResponseDto })
-  findById(@Param("id") id: string) {
-    return this.svc.findById(id);
+  async findById(
+    @Param("id") id: string,
+    @CurrentUser() user?: { id: number; role?: UserRole },
+  ) {
+    const row = await this.svc.findById(id);
+    const executorIds = await this.visibleExecutorIds(user);
+    // 非属主与资源不存在同形 404（与 Round3/4 ownership guard 一致），
+    // 不泄漏"别人设备上有一条部署"这一事实。
+    if (
+      executorIds !== null &&
+      (!row.executorId || !executorIds.includes(row.executorId))
+    ) {
+      throw new AppError(ErrorCode.APP_DEPLOYMENT_NOT_FOUND, {
+        deploymentId: id,
+      });
+    }
+    return row;
   }
 
   // R1: deploy/upgrade/stop are cluster-mutating routes (assign work to
@@ -189,7 +237,10 @@ export class AppDeploymentController {
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post("applications/:appId/deploy")
-  @Roles(UserRole.ADMIN)
+  // JwtAuthGuard 在前：先把 JWT/API-Key 主体写入 request.user，guard 再判绑定。
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({ summary: "将应用分配到执行器" })
   // POST 无 @HttpCode → 实际 201（下同：approve/reject/cancel/upgrade/stop）。
   @ApiCreatedResponse({
@@ -216,6 +267,31 @@ export class AppDeploymentController {
     );
   }
 
+  /**
+   * Round5：申请把应用部署到**他人设备**。故意不挂 ExecutorOwnershipGuard——
+   * 填一台自己不拥有的设备 id 正是本端点的合法用途；服务层强制冻结为待审批行，
+   * 下发只在目标设备属主（或 ADMIN）审批后发生。
+   */
+  @Throttle({ default: OPS_THROTTLE })
+  @Post("applications/:appId/deploy-request")
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @ApiOperation({ summary: "申请部署到他人设备（待设备属主授权）" })
+  @ApiCreatedResponse({
+    type: AppDeploymentResponseDto,
+    description: "已冻结的待审批部署请求行（未下发到执行器）",
+  })
+  requestDeploy(
+    @Param("appId") appId: string,
+    @Body() dto: DeployRequestDto,
+    @CurrentUser() user: { id: number; username: string },
+  ) {
+    return this.svc.requestDeployToExecutor(
+      appId,
+      dto,
+      user ? { id: user.id, name: user.username } : undefined,
+    );
+  }
+
   // ---------------------------------------------------------------------
   // DEP-04: deployment approval flow (second-person rule enforced in the
   // service — the approver must differ from the requester recorded on the
@@ -223,23 +299,33 @@ export class AppDeploymentController {
   // ---------------------------------------------------------------------
 
   @Get("approvals/pending")
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "列出待审批的部署" })
+  // Round5: 设备属主也要审批自己设备上的部署；非 ADMIN 只看自己绑定设备。
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "列出待审批的部署（非 ADMIN 仅自己设备）" })
   @ApiOkResponse({ type: PaginatedAppDeploymentsDto })
-  listPendingApprovals(@Query() query: ListDeploymentsQueryDto) {
+  async listPendingApprovals(
+    @Query() query: ListDeploymentsQueryDto,
+    @CurrentUser() user?: { id: number; role?: UserRole },
+  ) {
+    const executorIds = await this.visibleExecutorIds(user);
     return this.svc.findAll(
       query.applicationId,
       query.page ?? 1,
       query.pageSize ?? 20,
       DeploymentApprovalStatus.PENDING_APPROVAL,
+      executorIds ?? undefined,
     );
   }
 
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post(":id/approval/approve")
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "审批通过待处理的部署（第二人审批）" })
+  // Round5: 设备属主可审批自己设备上的部署；guard 由 deploymentId 反查
+  // executorId 判属主，非属主统一 404，ADMIN 短路。第二人规则仍在 service。
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @ApiOperation({ summary: "审批通过待处理的部署（第二人审批 / 设备属主）" })
   @ApiCreatedResponse({
     type: AppDeploymentResponseDto,
     description: "已审批通过并已派发的行",
@@ -247,9 +333,10 @@ export class AppDeploymentController {
   approve(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ApprovalActionDto,
-    @CurrentUser() user: { id: number; username: string },
+    @CurrentUser() user: { id: number; username: string; role?: UserRole },
   ) {
     // FEAT-20: 审批通过=实际派发动作，行覆写 approval 语义 + 审批人用户名。
+    // Round5: 审计标记按真实角色落 owner/admin（guard 已确保属主或 ADMIN）。
     return this.svc.approveDeployment(
       id,
       { id: user?.id ?? null, name: user?.username ?? null },
@@ -260,14 +347,17 @@ export class AppDeploymentController {
             triggerType: DeploymentTriggerType.APPROVAL,
           }
         : undefined,
+      user?.role === UserRole.ADMIN ? "admin" : "owner",
     );
   }
 
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post(":id/approval/reject")
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "驳回待处理的部署（第二人审批）" })
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @ApiOperation({ summary: "驳回待处理的部署（第二人审批 / 设备属主）" })
   @ApiCreatedResponse({
     type: AppDeploymentResponseDto,
     description: "已驳回的行",
@@ -275,19 +365,22 @@ export class AppDeploymentController {
   reject(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ApprovalActionDto,
-    @CurrentUser() user: { id: number; username: string },
+    @CurrentUser() user: { id: number; username: string; role?: UserRole },
   ) {
     return this.svc.rejectDeployment(
       id,
       { id: user?.id ?? null, name: user?.username ?? null },
       dto?.reason,
+      user?.role === UserRole.ADMIN ? "admin" : "owner",
     );
   }
 
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post(":id/approval/cancel")
-  @Roles(UserRole.ADMIN)
+  // Round5: 不挂 ownership guard——非属主申请人也要能撤回自己发起的申请；
+  // "仅发起人"仍由 cancelDeployment 的 requestedBy 校验强制。
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({ summary: "撤销自己发起的待审批部署请求（仅发起人）" })
   @ApiCreatedResponse({
     type: AppDeploymentResponseDto,
@@ -306,7 +399,9 @@ export class AppDeploymentController {
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post(":id/upgrade")
-  @Roles(UserRole.ADMIN)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({ summary: "触发叠加升级" })
   @ApiCreatedResponse({
     type: AppDeploymentResponseDto,
@@ -331,7 +426,9 @@ export class AppDeploymentController {
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Post(":id/stop")
-  @Roles(UserRole.ADMIN)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({ summary: "停止运行中的部署" })
   @ApiCreatedResponse({
     type: AppDeploymentResponseDto,
@@ -351,7 +448,9 @@ export class AppDeploymentController {
   // SEC-09: 中档限流（部署干预写面，OPS_THROTTLE 默认 30/min）
   @Throttle({ default: OPS_THROTTLE })
   @Delete(":id")
-  @Roles(UserRole.ADMIN)
+  @UseGuards(JwtAuthGuard, ExecutorOwnershipGuard)
+  @OwnershipResource("deployment")
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({
     description:
       "从历史中移除已进入终态的部署行。进行中、运行中和待审批的部署会被拒绝并返回 409——请先停止运行中的部署；待审批的请用驳回/撤销。",

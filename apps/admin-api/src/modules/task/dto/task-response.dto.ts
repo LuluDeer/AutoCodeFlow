@@ -457,6 +457,47 @@ export class TaskExecutionResponseDto {
   })
   executorAddress: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "claim 时落库的执行模式快照（single/broadcast），不随任务当前 executeMode 变化",
+  })
+  executeMode?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "本次执行是否按广播派发，claim 时落库；null 表示没有快照的历史执行行",
+  })
+  isBroadcast?: boolean | null;
+
+  /**
+   * correctness #3 根治（迁移 1790000000202）：广播扇出**目标集合**
+   * （`executors.id` 数组，本次实际接单的执行器）。
+   *
+   * 为什么这一列必须出现在读面：`execution-executor-id.dto.spec.ts` 有一条机械
+   * 不变量「实体列 ⊆ 执行读 DTO 声明」——实体加了列而 DTO 不声明就会红。而这条
+   * 不变量本身是对的：广播行**没有** `executorId` / `executorAddress`（扇出 N 台，
+   * 身份列只能落一个值），运维在详情页看到一条 `isBroadcast=true` 却「执行器
+   * 全是空」的行时，唯一能回答「它到底扇到了哪几台」的就是本列；不给读面，
+   * 排障只能去翻日志。
+   *
+   * description 必须是**中文**（`check-user-facing-language` 扫 DTO/契约里的用户
+   * 可见文案，英文会被判红），同时每条中文 description 都要在
+   * `scripts/api-i18n/data/openapi-en-map.json` 有一条英文映射（否则
+   * `swagger:export` 的注入步骤失败）——本字段两项都已补齐。
+   *
+   * 语义（与实体列逐字一致）：`null` = 未知 / 非广播目标（存量行、单播行、或
+   * 扇出面超过落库上限的广播行——那类行按「没有目标集合」的安全侧语义处理）。
+   */
+  @ApiPropertyOptional({
+    type: [String],
+    nullable: true,
+    description:
+      "本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。",
+  })
+  broadcastTargetIds?: string[] | null;
+
   /**
    * ADR-017 阶段 3：派发到的那台执行器行的 `executors.id`（行身份）。
    *
@@ -824,9 +865,23 @@ export class ExecutionLogsPageResponseDto {
   totalLines: number;
 
   @ApiProperty({
-    description: "fromLine + lines.length < totalLines 时为 true",
+    description:
+      "是否还有 lineNumber >= nextCursor 的行。按真实行号判定，行号有洞时不会因 fromLine + lines.length 漂移而误报/漏报",
   })
   hasMore: boolean;
+
+  @ApiProperty({
+    type: [Number],
+    description:
+      "与 lines 下标一一对应的真实行号（行号有洞时如实给出，可用于与 SSE 帧按行号去重）",
+  })
+  lineNumbers: number[];
+
+  @ApiProperty({
+    description:
+      "下一页 fromLine = 本页最后一行 lineNumber + 1；空页时等于本次请求的 fromLine。客户端不再用行数推进游标",
+  })
+  nextCursor: number;
 
   /**
    * R284-LOGPURGE-01：日志是否**已被保留期清理**（日志行留 `logRetention.days`，
@@ -856,6 +911,21 @@ export class ExecutionLogsPageResponseDto {
       "清理截止时刻（当前时间减去日志保留期天数）；仅 logsPurged 为 true 时非 null。",
   })
   logsPurgedAt?: string | null;
+}
+
+/** SSE 日志帧：`data` 直接是本对象的 JSON（不再把整行文本当 data 字符串）。 */
+export class ExecutionLogStreamFrameDto {
+  @ApiProperty({
+    description: "该行的全局行号；前端按它去重、断线重连时作为 fromLine",
+    example: 42,
+  })
+  lineNumber: number;
+
+  @ApiProperty({
+    description: "原始日志行文本（与 REST lines 元素同义）",
+    example: "[INFO] task started",
+  })
+  content: string;
 }
 
 /** GET /tasks/:id/executions/:execId/report（OBS-04 一次性三合一载荷）。 */

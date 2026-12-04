@@ -93,6 +93,7 @@ export default {
   'err.ARTIFACT_TOO_LARGE': '产物超出大小上限',
   'err.ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN': '产物上传必须使用该执行行的 per-executor 令牌（execId={{execId}}）；{{nextStep}}',
   'err.BROADCAST_DISPATCH_ALL_FAILED': '广播派发在全部 {{count}} 台执行器上均失败：{{failures}}',
+  'err.CAPABILITY_NOT_FOUND': '能力不存在',
   'err.CONFIG_BOOLEAN_VALUE_INVALID': '布尔值必须为 "true" 或 "false"',
   'err.CONFIG_HISTORY_NO_ROLLBACK_VALUE': '历史记录 "{{historyId}}" 没有可回滚的 oldValue',
   'err.CONFIG_HISTORY_NOT_FOUND': '历史记录 "{{historyId}}" 不存在',
@@ -438,5 +439,10 @@ export default {
   'err.USERNAME_TAKEN': '用户名已被占用',
   'err.VALIDATION_FAILED': '参数校验失败：{{detail}}',
   'err.VALIDATION_FAILED_NO_DETAIL': '参数校验失败',
+  'err.WORKBENCH_APPROVAL_DECISION_ADMIN_ONLY': '只有管理员可以批准或拒绝审批单',
+  'err.WORKBENCH_CONVERT_APPROVAL_NOT_CONSUMED': '发布审批尚未完成（未批准或未执行），完成主管四眼审批后才能转为 SOP 草稿',
+  'err.WORKBENCH_CONVERT_CARD_DRIFT': '方案卡与提交锚点不一致（goal/cadence/params 与 commit 时不符），请重新预览并提交后再转换',
+  'err.WORKBENCH_CONVERT_NO_COMMIT': '该工作台会话还没有提交成功的方案卡（缺少 commit 锚点），不能转为 SOP 草稿',
+  'err.WORKBENCH_RUN_DRAFT_FORBIDDEN': '无权运行他人的 SOP 草稿',
   'err.WRITE_GUARD_ASSERTION_MISSING': '写端点缺少授权断言（服务端配置错误）',
 } as const;

@@ -1,0 +1,110 @@
+/* ACF motion layer — canonical keyframes and one global reduced-motion exit.
+ *
+ * Layer 4. Components reference `acf-*` keyframes and the --acf-dur-* / --acf-ease
+ * tokens. Legacy keyframe names are kept as aliases for styles that still live
+ * in page-scoped CSS files owned by other agents.
+ */
+
+@keyframes acf-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes acf-rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes acf-enter {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes acf-slide-up {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes acf-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@keyframes acf-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes acf-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Legacy aliases — same frames, canonical timing is applied at use sites. */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeInSlideDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideUpBottom {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes skeleton-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@keyframes messageSlideIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.acf-fade-in { animation: acf-fade-in var(--acf-dur-normal) var(--acf-ease) both; }
+.acf-rise-in { animation: acf-rise-in var(--acf-dur-normal) var(--acf-ease) both; }
+.acf-enter { animation: acf-enter var(--acf-dur-normal) var(--acf-ease) both; }
+.acf-progress-spinner,
+.wb-progress-spinner { animation: acf-spin 1s linear infinite; }
+.status-dot,
+.acf-status-dot.pulse { animation: acf-pulse 2s var(--acf-ease) infinite; }
+
+/* Global downgrade: no partial opt-outs. Every element, pseudo-element, antd
+   cssinjs wrapper and portal is covered; focus visibility is untouched. */
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-name: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

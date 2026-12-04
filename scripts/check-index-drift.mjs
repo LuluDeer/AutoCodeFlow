@@ -33,7 +33,12 @@ import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { stripComments } from "./lib/strip-comments.mjs";
+import {
+  isInsideString,
+  stringLiteralRanges,
+  stripComments,
+  stripSqlLineComments,
+} from "./lib/strip-comments.mjs";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
@@ -65,10 +70,17 @@ export function scanEntityIndexesFromFiles(files, srcDir, read = utf8) {
     // idx_audit_log_detail_gin 死声明注释即先例），不剥会把"解释缺陷的
     // 注释"当成声明本身，红得毫无线索。
     const src = stripComments(text);
+    // 命中起点落在字符串/模板字面量里 ⇒ 那是**数据**（文档常量、错误文案），
+    // 不是装饰器声明。本文件的两个正则都以 `@Entity(` / `@Index(` 开头，而这两串
+    // 完全可能出现在一个说明性常量里（`static NOTE = '@Index("old", ["a"])'`）——
+    // 不挡就会凭空造出一条 DDL 里不存在的「死声明」，红得毫无线索。
+    // 注意只挡**起点**：装饰器自己的名字/列名参数就是字符串，必须照读。
+    const strRanges = stringLiteralRanges(src);
     const entityRe = /@Entity\(\s*(?:'([^']+)'|"([^"]+)")?\s*\)/g;
     const entities = [];
     let em;
     while ((em = entityRe.exec(src)) !== null) {
+      if (isInsideString(strRanges, em.index)) continue;
       entities.push({
         table: em[1] ?? em[2] ?? null,
         at: em.index,
@@ -77,6 +89,7 @@ export function scanEntityIndexesFromFiles(files, srcDir, read = utf8) {
     const indexRe = /@Index\(\s*(?:'([^']+)'|"([^"]+)")\s*,\s*\[([^\]]*)\]/g;
     let im;
     while ((im = indexRe.exec(src)) !== null) {
+      if (isInsideString(strRanges, im.index)) continue;
       const name = im[1] ?? im[2];
       const cols = [...im[3].matchAll(/'([^']+)'|"([^"]+)"/g)].map(
         (m) => m[1] ?? m[2],
@@ -113,7 +126,11 @@ export function countUnnamedIndexesFromFiles(files, read = utf8) {
     // 未命名形态：@Index() / @Index({ ... }) / @Index(["col", ...])——
     // 开头不是名字符串（名字符串开头的是命名声明，由命名扫描负责）
     const re = /@Index\(\s*(?!\s*['"`])(?:\{[^)]*\}|\[[^\]]*\])?\s*\)/g;
-    count += [...src.matchAll(re)].length;
+    // 与命名扫描同口径：字符串里的 `@Index(...)` 是数据，不计数。
+    const strRanges = stringLiteralRanges(src);
+    count += [...src.matchAll(re)].filter(
+      (m) => !isInsideString(strRanges, m.index),
+    ).length;
   }
   return count;
 }
@@ -134,7 +151,15 @@ export function scanMigrationIndexes(migrationsDir, read = utf8) {
 export function scanMigrationIndexesFromFiles(files, read = utf8) {
   const ddl = new Map();
   for (const file of files) {
-    const src = stripComments(read(file));
+    // 两级清洗，顺序不可换：
+    //   ① stripComments —— 剥 TS 注释（迁移头注里大段引用 DDL 作说明）；
+    //   ② stripSqlLineComments —— 剥**模板串内部**的 SQL 行注释。迁移把 DDL 写在
+    //      模板串里，而 SQL 注释是合法内容：`-- 这里曾经有 CREATE INDEX "idx_x"`。
+    //      只做 ① 时那行注释会被当成真实 DDL 登记进索引集合，于是一条**缺失**的
+    //      索引能靠注释里的历史说明「证明自己存在」⇒ 死声明假绿。
+    //      这是 Round 2 `check-migration-symmetry` 那个 bug 的镜像形态：那边是
+    //      「字符串里的 throw 被当成代码」，这边是「字符串里的 SQL 注释被当成 DDL」。
+    const src = stripSqlLineComments(stripComments(read(file)));
 
     // CREATE [UNIQUE] INDEX [IF NOT EXISTS] "name" ON "table" [USING x] ("col", ...)
     const createRe =
@@ -223,8 +248,9 @@ export function check({ srcDir = SRC_DIR, migrationsDir = MIGRATIONS_DIR, read =
 // ── 工具 ───────────────────────────────────────────────────────────────────
 // R263：改用共用件 —— 原实现 `.replace(/^\\s*\\/\\/.*$/gm, "")` **只剥行首注释**，
 // 行尾注释完全漏剥（`const a = 1; // 提到 .command(` 里的内容会被当成真实代码）。
-// 共用件 `scripts/lib/strip-comments.mjs` 是逐字符状态机：正确处理行尾/块注释与字符串字面量，
-// 且**等长替换**（换行保留）⇒ 行号列号不变，调用方按位置断言不会错位。
+// 共用件 `scripts/lib/strip-comments.mjs` 是逐字符状态机：正确处理行尾/块注释、字符串字面量与
+// **正则字面量**（R15 · task-57：正则里的裸引号曾让状态机误入字符串态，其后的注释漏剥、
+// 其后的代码被当字符串），且**等长替换**（换行保留）⇒ 行号列号不变，调用方按位置断言不会错位。
 
 function listEntityFiles(srcDir) {
   const out = [];
@@ -393,6 +419,48 @@ export function selftest() {
     "⑧ 迁移 DDL 一条都解析不到 → 结构性红（guard is blind）",
     driftTree({ migration: "export class Fx { async up() {} }\n" }),
     { code: 1, contains: ["未解析到任何索引 DDL", "guard is blind"], absent: ["✔ 无漂移"] },
+  );
+
+  // ⑨ 字符串字面量里的 `@Index("…", […])` 是**数据**，不是声明 ——
+  //    Round 6 实测形态：实体里留一条说明性常量（`static NOTE = '@Index("old"…)'`）
+  //    会凭空造出一条 DDL 里不存在的「死声明」。修复前本用例红（点名 idx_fx_string_doc）。
+  subprocess(
+    "⑨ 字符串字面量里的 @Index 不算声明（数据 ≠ 装饰器）→ 绿",
+    driftTree({
+      entity:
+        `import { Entity, Index } from "typeorm";\n\n@Entity("fx_table")\n` +
+        `@Index("idx_fx_plain", ["a", "b"])\n` +
+        `@Index("uq_fx_unique", ["a"], { unique: true })\n` +
+        `export class Fx {\n` +
+        `  static readonly NOTE = '@Index("idx_fx_string_doc", ["z"]) 是旧写法';\n` +
+        `}\n`,
+    }),
+    {
+      code: 0,
+      contains: ["2 个命名 @Index", "✔ 无漂移"],
+      absent: ["idx_fx_string_doc", "漂移（"],
+    },
+  );
+
+  // ⑩ 模板串**内部**的 SQL 行注释里提到的 DDL 不算「索引已存在」——
+  //    这是 Round 2 `check-migration-symmetry` 那个 bug 的镜像：那边是「字符串里的
+  //    throw 被当成代码」，这边是「字符串里的 SQL 注释被当成 DDL」。修复前本用例
+  //    **假绿**（注释里的 idx_fx_ghost 顶替了真实缺失的索引）。
+  subprocess(
+    "⑩ SQL 注释里的 CREATE INDEX 不算已落地 DDL → 仍红（死声明）",
+    driftTree({
+      entity: entitySource(`@Index("idx_fx_ghost", ["g"])`),
+      migration: migrationSource([
+        ...BASE_DDL,
+        `-- 历史上这里有过 CREATE INDEX "idx_fx_ghost" ON "fx_table" ("g")`,
+        "SELECT 1",
+      ]),
+    }),
+    {
+      code: 1,
+      contains: ["idx_fx_ghost", "在迁移 DDL 中不存在", "synchronize=false 下这是死声明"],
+      absent: ["✔ 无漂移"],
+    },
   );
 
   const failed = reportCases(cases, { title: "check-index-drift selftest" });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, theme, Tooltip } from 'antd';
+import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip } from 'antd';
 import { message } from '../utils/toast';
 import {
   UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined,
@@ -23,15 +23,28 @@ import { useAuthStore } from '../store/auth';
 import StateError from '../components/StateError';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
+import '../styles/resource-pages-v5.css';
 
 const { Text, Paragraph } = Typography;
+
+/**
+ * 复制按钮：antd Typography.copyable 的图标是 icon-only，裸放在卡片右上角时
+ * 既没有视觉落点、也没有稳定的可访问名。这里复用它内建的复制行为，但把入口
+ * 外提成一个真的按钮（文本可见 = 可访问名）。
+ */
+function TriggerCopy({ text, label }: { text: string; label: string }) {
+  return (
+    <Text copyable={{ text, tooltips: [label, label] }} style={{ fontSize: 12 }}>
+      <span className="cx-res-hint">{label}</span>
+    </Text>
+  );
+}
 
 // ─── PyPI tab ────────────────────────────────────────────────────────────────
 function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUploadOpen: (v: boolean) => void }) {
   const { t } = useTranslation();
   // 仓库命令基址（不带尾斜杠；空串 = 同源）
   const registryBase = registryBaseUrl();
-  const { token } = theme.useToken(); // F-15（DEEP_REVIEW 0ef3bbe）
   const [form] = Form.useForm();
   const [uploading, setUploading] = useState(false);
 
@@ -81,19 +94,22 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
 
   return (
     <div>
-      <Card size="small" style={{ marginBottom: 16, background: token.colorSuccessBg, border: `1px solid ${token.colorSuccessBorder}` }}>
-        <Paragraph style={{ margin: 0 }}>
-          <Text strong>{t('registry.pypiHint')}</Text>
-        </Paragraph>
-        <Text copyable={{ tooltips: [t('registry.copyCommand'), t('registry.copied')] }} code>
-          {`pip config set global.index-url ${registryBase}/pypi/simple/`}
-        </Text>
+      {/* 全站唯一的「绿底卡」在这里。V5 的绿色只用于主按钮 / 选中态 / 正向 delta，
+          一整块 colorSuccessBg 会让「配置说明」看起来像「成功结果」。改为中性底
+          + 一行说明 + 一个复制按钮（复制入口从 Typography 的裸图标外提到按钮上，
+          可访问名与视觉落点一起对齐）。 */}
+      <section className="cx-res-cmd" data-testid="registry-pypi-cmd">
+        <div className="cx-res-cmd-head">
+          <h3 className="cx-res-cmd-title">{t('registry.pypiHint')}</h3>
+          <TriggerCopy text={`pip config set global.index-url ${registryBase}/pypi/simple/`} label={t('resPg.registry.copy')} />
+        </div>
+        <div className="cx-res-cmd-row">
+          <code className="cx-res-cmd-code">{`pip config set global.index-url ${registryBase}/pypi/simple/`}</code>
+        </div>
         {/* B-1：/pypi/ 反代路由已补齐，但 registry-pypi 索引面 S9 起要求
             Basic 认证——命令可用性依赖部署下发的凭据，必须随命令说明。 */}
-        <Paragraph style={{ margin: '8px 0 0' }}>
-          <Text type="secondary">{t('registry.pypiCredHint')}</Text>
-        </Paragraph>
-      </Card>
+        <p className="cx-res-cmd-note">{t('registry.pypiCredHint')}</p>
+      </section>
 
       {/* UI-16：请求失败渲染 StateError 标准错误块（此前 api 层吞错，失败静默
           表现为「暂无 PyPI 包」空态——失败与空态语义分离） */}
@@ -130,10 +146,10 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
       >
         <Form form={form} layout="vertical" onFinish={handleUpload}>
           <Form.Item name="name" label={t('registry.field.name')} rules={[{ required: true, message: t('registry.field.nameRequired') }]}>
-            <Input placeholder="my-package" />
+            <Input placeholder={t('registry.field.name.placeholder')} />
           </Form.Item>
           <Form.Item name="version" label={t('registry.field.version')} rules={[{ required: true, message: t('registry.field.versionRequired') }]}>
-            <Input placeholder="1.0.0" />
+            <Input placeholder={t('registry.field.version.placeholder')} />
           </Form.Item>
           <Form.Item
             name="file"
@@ -169,7 +185,6 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
   // 同 PypiTab：仓库命令基址走推导（见 utils/registry-base.ts）
   const registryBase = registryBaseUrl();
   const { t } = useTranslation();
-  const { token } = theme.useToken(); // F-15（DEEP_REVIEW 0ef3bbe）
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'npm'],
@@ -211,19 +226,19 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
 
   return (
     <div>
-      <Card size="small" style={{ marginBottom: 16, background: token.colorPrimaryBg, border: `1px solid ${token.colorPrimaryBorder}` }}>
-        <Paragraph style={{ margin: 0 }}>
-          <Text strong>{t('registry.npmHint')}</Text>
-        </Paragraph>
-        <Text copyable={{ tooltips: [t('registry.copyCommand'), t('registry.copied')] }} code>
-          {`npm config set registry ${registryBase}/npm/`}
-        </Text>
+      {/* 同 PyPI Tab：中性底 + 一行说明 + 复制按钮，不再用主色大色块。 */}
+      <section className="cx-res-cmd" data-testid="registry-npm-cmd">
+        <div className="cx-res-cmd-head">
+          <h3 className="cx-res-cmd-title">{t('registry.npmHint')}</h3>
+          <TriggerCopy text={`npm config set registry ${registryBase}/npm/`} label={t('resPg.registry.copy')} />
+        </div>
+        <div className="cx-res-cmd-row">
+          <code className="cx-res-cmd-code">{`npm config set registry ${registryBase}/npm/`}</code>
+        </div>
         {/* B-1：/npm/ 反代路由已补齐；registry-npm 对所有包要求 $authenticated
             （config.yaml），登录/安装都依赖部署下发的账号，必须随命令说明。 */}
-        <Paragraph style={{ margin: '8px 0 0' }}>
-          <Text type="secondary">{t('registry.npmCredHint')}</Text>
-        </Paragraph>
-      </Card>
+        <p className="cx-res-cmd-note">{t('registry.npmCredHint')}</p>
+      </section>
 
       {/* UI-16：npm Tab 同 PyPI——请求失败渲染 StateError 标准错误块 */}
       {error && (
@@ -289,7 +304,7 @@ export default function RegistryPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   return (
-    <div>
+    <div className="cx-page cx-list-page cx-res-page">
       {/* UI-03/UI-08：页头标准化，操作按钮与主 CTA 统一收进 PageHeader.extra 右侧 */}
       <PageHeader
         title={t('registry.title')}
@@ -323,6 +338,7 @@ export default function RegistryPage() {
         }
       />
       <Tabs
+        className="cx-res-tabs"
         activeKey={activeTab}
         onChange={(k) => setActiveTab(k as 'pypi' | 'npm')}
         items={[

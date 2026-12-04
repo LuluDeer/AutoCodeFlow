@@ -47,6 +47,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import PaletteGroupTruncationHint from './PaletteGroupTruncationHint';
+import { PaletteCandidateTruncation, PaletteRetry } from './PaletteResultNotices';
 import type { TFunction } from 'i18next';
 import '../i18n';
 import { Input, Modal, Typography, theme } from 'antd';
@@ -58,6 +59,7 @@ import {
   AuditOutlined,
   BellOutlined,
   ClusterOutlined,
+  DashboardOutlined,
   DatabaseOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
@@ -69,6 +71,7 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   RobotOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -83,6 +86,7 @@ import { useAuthStore, isAdminUser } from '../store/auth';
 import { showApiError } from '../utils/error';
 import { useDebounce } from '../hooks/useDebounce';
 import { computeSections, GROUP_ORDER, IDLE_RESULTS, LOADING_RESULTS } from './palette-sections';
+import { paletteRoutes } from '../routes/route-registry';
 import type {
   EntityKind,
   EntityResultsKind,
@@ -155,13 +159,14 @@ const TASK_ACTION_LABEL_KEY: Record<TaskActionKind, string> = {
   resume: 'palette.action.resume',
 };
 
-const getStaticActions = (t: TFunction): StaticAction[] => [
+const getStaticActions = (t: TFunction, isAdmin: boolean): StaticAction[] => [
   {
     key: 'action-new-task',
     id: 'new-task',
     title: t('palette.action.createTask'),
-    description: t('palette.action.createTaskDesc'),
-    to: '/tasks/new',
+    // UX-AUDIT：业务用户在 /tasks/new 的提交是禁用死按钮——直接送他们去工作台。
+    description: t(isAdmin ? 'palette.action.createTaskDesc' : 'palette.action.createViaWorkbench'),
+    to: isAdmin ? '/tasks/new' : '/workbench',
     icon: <PlusOutlined />,
   },
   {
@@ -183,25 +188,79 @@ const getStaticActions = (t: TFunction): StaticAction[] => [
  * /audit、/executor-packages、/sops、/agent-sessions）；/projects、/settings
  * 为普通用户可达，不做门控。角色过滤优于跳转后 403。
  */
-const getPageNavActions = (t: TFunction): StaticAction[] => [
-  { key: 'nav-dashboard', id: 'nav-dashboard', title: t('nav.dashboard'), description: t('palette.pageNav.dashboardDesc'), to: '/dashboard', icon: <HomeOutlined /> },
-  { key: 'nav-tasks', id: 'nav-tasks', title: t('nav.tasks'), description: t('palette.pageNav.tasksDesc'), to: '/tasks', icon: <ThunderboltOutlined /> },
-  { key: 'nav-task-templates', id: 'nav-task-templates', title: t('nav.taskTemplates'), description: t('palette.pageNav.taskTemplatesDesc'), to: '/task-templates', icon: <FileTextOutlined /> },
-  { key: 'nav-executions', id: 'nav-executions', title: t('nav.executions'), description: t('palette.pageNav.executionsDesc'), to: '/executions', icon: <HistoryOutlined /> },
-  { key: 'nav-artifacts', id: 'nav-artifacts', title: t('nav.artifacts'), description: t('palette.pageNav.artifactsDesc'), to: '/artifacts', adminOnly: true, icon: <FolderOpenOutlined /> },
-  { key: 'nav-executors', id: 'nav-executors', title: t('nav.executors'), description: t('palette.pageNav.executorsDesc'), to: '/executors', icon: <ClusterOutlined /> },
-  { key: 'nav-executor-packages', id: 'nav-executor-packages', title: t('nav.executorPackages'), description: t('palette.pageNav.executorPackagesDesc'), to: '/executor-packages', adminOnly: true, icon: <DatabaseOutlined /> },
-  { key: 'nav-applications', id: 'nav-applications', title: t('nav.applications'), description: t('palette.pageNav.applicationsDesc'), to: '/applications', icon: <AppstoreOutlined /> },
-  { key: 'nav-registry', id: 'nav-registry', title: t('nav.registry'), description: t('palette.pageNav.registryDesc'), to: '/registry', icon: <DatabaseOutlined /> },
-  { key: 'nav-users', id: 'nav-users', title: t('nav.users'), description: t('palette.pageNav.usersDesc'), to: '/users', adminOnly: true, icon: <UserOutlined /> },
-  { key: 'nav-projects', id: 'nav-projects', title: t('nav.projects'), description: t('palette.pageNav.projectsDesc'), to: '/projects', icon: <TeamOutlined /> },
-  { key: 'nav-audit', id: 'nav-audit', title: t('nav.audit'), description: t('palette.pageNav.auditDesc'), to: '/audit', adminOnly: true, icon: <AuditOutlined /> },
-  { key: 'nav-notifications', id: 'nav-notifications', title: t('nav.notifications'), description: t('palette.pageNav.notificationsDesc'), to: '/notifications', adminOnly: true, icon: <BellOutlined /> },
-  { key: 'nav-settings', id: 'nav-settings', title: t('nav.settings'), description: t('palette.pageNav.settingsDesc'), to: '/settings', icon: <SettingOutlined /> },
-  { key: 'nav-sops', id: 'nav-sops', title: t('nav.sops'), description: t('palette.pageNav.sopsDesc'), to: '/sops', adminOnly: true, icon: <FileTextOutlined /> },
-  { key: 'nav-agent-sessions', id: 'nav-agent-sessions', title: t('nav.agents'), description: t('palette.pageNav.agentsDesc'), to: '/agent-sessions', adminOnly: true, icon: <RobotOutlined /> },
-  { key: 'nav-inbox', id: 'nav-inbox', title: t('inbox.title'), description: t('inbox.description'), to: '/inbox', adminOnly: true, icon: <MailOutlined /> },
-];
+/**
+ * P1-6 / UX-AUDIT：静态页面导航由共享路由注册表派生（routes/route-registry.ts）。
+ * 侧栏与命令面板的消费方同读一份 adminOnly 口径，杜绝「侧栏能点、面板撞 403」。
+ */
+const PAGE_NAV_ICON: Record<string, ReactNode> = {
+  '/dashboard': <HomeOutlined />, '/tasks': <ThunderboltOutlined />, '/task-templates': <FileTextOutlined />,
+  '/artifacts': <FolderOpenOutlined />, '/executions': <HistoryOutlined />, '/executors': <ClusterOutlined />,
+  '/executor-packages': <DatabaseOutlined />, '/applications': <AppstoreOutlined />, '/registry': <DatabaseOutlined />,
+  '/users': <UserOutlined />, '/projects': <TeamOutlined />, '/audit': <AuditOutlined />,
+  '/capabilities': <SafetyCertificateOutlined />, '/activation-stats': <DashboardOutlined />,
+  '/notifications': <BellOutlined />, '/settings': <SettingOutlined />, '/sops': <FileTextOutlined />,
+  '/agent-sessions': <RobotOutlined />, '/workbench': <AppstoreOutlined />, '/inbox': <MailOutlined />,
+};
+
+/** 单一条目模型：全面板最多 120 条，按稳定 id 去重，常用命令永不被裁掉。 */
+const ENTRY_LIMIT = 120;
+const COMMON_ENTRY_IDS: ReadonlySet<string> = new Set([
+  'action:new-task', 'action:new-application',
+  'page:/workbench', 'page:/tasks', 'page:/inbox', 'page:/dashboard',
+]);
+
+function stableEntryId(kind: EntityKind, action: StaticAction | undefined, item: PaletteItem | undefined): string {
+  let id = 'unknown';
+  if (action) id = kind === 'action' ? action.id || id : action.to || action.id || id;
+  else if (item) id = item.id || item.key || id;
+  return `${kind}:${id}`;
+}
+
+function applyEntryBudget(sections: Section[]): Section[] {
+  const ids = sections.flatMap((s) => [
+    ...(s.statics ?? []).map((a) => stableEntryId(s.kind, a, undefined)),
+    ...s.items.map((i) => stableEntryId(s.kind, undefined, i)),
+  ]);
+  const unique = [...new Set(ids)];
+  const ordered = [...unique.filter((id) => COMMON_ENTRY_IDS.has(id)), ...unique.filter((id) => !COMMON_ENTRY_IDS.has(id))];
+  const keep = new Set(ordered.slice(0, ENTRY_LIMIT));
+  let offset = 0;
+  return sections.map((s) => {
+    const statics = s.statics?.filter((a) => keep.has(stableEntryId(s.kind, a, undefined)));
+    const items = s.items.filter((i) => keep.has(stableEntryId(s.kind, undefined, i)));
+    const next = { ...s, statics, items, offset };
+    offset += (statics?.length ?? 0) + items.length;
+    return next;
+  });
+}
+
+/** ⌘K 打开时后台预取静态命令的搜索索引：微任务执行、不请求网络、不触碰焦点。 */
+function useWarmSearchIndex(open: boolean, isAdmin: boolean, t: TFunction) {
+  const ref = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!open) return;
+    const warm = () => {
+      const index = new Map<string, string>();
+      for (const a of getStaticActions(t, isAdmin)) index.set(`action:${a.id}`, `${a.title} ${a.description}`.toLowerCase());
+      for (const r of paletteRoutes(isAdmin)) index.set(`page:${r.path}`, `${t(r.labelKey)} ${t(r.descriptionKey)}`.toLowerCase());
+      ref.current = index;
+    };
+    const timer = window.setTimeout(warm, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, isAdmin, t]);
+  return ref;
+}
+
+const getPageNavActions = (t: TFunction, isAdmin: boolean): StaticAction[] =>
+  paletteRoutes(isAdmin).map((route) => ({
+    key: `nav-${route.path.slice(1)}`,
+    id: `nav-${route.path.slice(1)}`,
+    title: t(route.labelKey),
+    description: t(route.descriptionKey),
+    to: route.path,
+    adminOnly: route.adminOnly,
+    icon: PAGE_NAV_ICON[route.path] ?? <HomeOutlined />,
+  }));
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -227,8 +286,13 @@ export default function CommandPalette({
   const user = useAuthStore((s) => s.user);
   /** R5 角色门控：admin-only 静态动作/行内动作按此出键（对齐 ApplicationListPage） */
   const isAdmin = isAdminUser(user);
+  const searchIndexRef = useWarmSearchIndex(open, isAdmin, t);
   const [keyword, setKeyword] = useState('');
   const debouncedKeyword = useDebounce(keyword, DEBOUNCE_MS);
+  /** UX-AUDIT：加载失败后手动重试的触发键（递增即重跑四路请求）。 */
+  const [retryToken, setRetryToken] = useState(0);
+  /** UX-AUDIT：候选池截断告知——记录服务端命中总数，与已取回条数对比。 */
+  const [totals, setTotals] = useState<{ task: number; execution: number }>({ task: 0, execution: 0 });
   const [results, setResults] = useState<SearchResults>(IDLE_RESULTS);
   const [activeIndex, setActiveIndex] = useState(0);
   /** UI-11 行内动作在途 id（触发/暂停/恢复 loading 态，与 TaskListPage togglingId 同语义） */
@@ -303,7 +367,8 @@ export default function CommandPalette({
       .list({ page: 1, pageSize: TASK_PAGE_SIZE, q: kw })
       .then((page) => {
         if (!alive()) return;
-        setResults((prev) => ({ ...prev, task: { status: 'ok', items: page.items ?? [] } }));
+        setTotals((prev) => ({ ...prev, task: page.total ?? (page.items?.length ?? 0) }));
+        setResults((prev) => ({ ...prev, task: { status: 'ok', items: page.items } }));
       })
       .catch(() => {
         if (!alive()) return;
@@ -340,41 +405,36 @@ export default function CommandPalette({
       .allExecutions({ page: 1, pageSize: EXECUTION_PAGE_SIZE, taskName: kw })
       .then((page) => {
         if (!alive()) return;
-        setResults((prev) => ({ ...prev, execution: { status: 'ok', items: page.items ?? [] } }));
+        setTotals((prev) => ({ ...prev, execution: page.total ?? (page.items?.length ?? 0) }));
+        setResults((prev) => ({ ...prev, execution: { status: 'ok', items: page.items } }));
       })
       .catch(() => {
         if (!alive()) return;
         setResults((prev) => ({ ...prev, execution: { status: 'error', items: [] } }));
       });
-  }, [debouncedKeyword]);
+  }, [debouncedKeyword, retryToken]);
+
+  /** 手动重试：只重跑当前关键词的四路请求，不清空输入。 */
+  const retrySearch = useCallback(() => setRetryToken((n) => n + 1), []);
 
   const kwLower = debouncedKeyword.trim().toLowerCase();
 
   /** UI-11 静态动作按角色过滤（admin-only 项对普通用户隐藏，优于跳转后 403） */
   const visibleActions = useMemo(
-    () => getStaticActions(t).filter((a) => !a.adminOnly || isAdmin),
+    () => getStaticActions(t, isAdmin).filter((a) => !a.adminOnly || isAdmin),
     [isAdmin, t],
   );
 
   // P1-6：静态页面导航——角色过滤后始终出现在「管理页面」分组；
   // 有关键词时再按标题/描述客户端包含匹配收窄，零输入时列出全部可达页面。
   const pageNavActions = useMemo(
-    () =>
-      getPageNavActions(t)
-        .filter((a) => !a.adminOnly || isAdmin)
-        .filter(
-          (a) =>
-            !kwLower ||
-            (a.title || '').toLowerCase().includes(kwLower) ||
-            (a.description || '').toLowerCase().includes(kwLower),
-        ),
+    () => getPageNavActions(t, isAdmin).filter((a) => !kwLower || (searchIndexRef.current.get(`page:${a.to ?? ''}`) ?? `${a.title} ${a.description}`.toLowerCase()).includes(kwLower)),
     [isAdmin, t, kwLower],
   );
 
-  // 客户端包含匹配（小写化）已返回页数据，每组截断前 5 条，并计算扁平索引偏移。
-  // 归并逻辑抽到模块级 computeSections（纯派生），组件体只持有依赖数组。
+  // 单一模型：稳定 id 去重 + 全面板上限 120 + 常用命令白名单；分组偏移同步重算。
   const sections = useMemo<Section[]>(
-    () => computeSections({ results, kwLower, visibleActions, pageNavActions }),
+    () => applyEntryBudget(computeSections({ results, kwLower, visibleActions, pageNavActions })),
     [results, kwLower, visibleActions, pageNavActions],
   );
 
@@ -409,7 +469,6 @@ export default function CommandPalette({
       if (kind === 'task') nav(`/tasks/${item.id}`);
       else if (kind === 'executor') nav(`/executors/${item.id}`);
       else if (kind === 'application') nav(`/applications/${item.id}`);
-      else if (kind === 'action') nav(`/tasks/new`);
       else nav(`/tasks/${item.taskId}/executions/${item.id}`);
       onOpenChange(false);
     },
@@ -593,9 +652,12 @@ export default function CommandPalette({
           </Text>
         )}
         {res.status === 'error' && (
-          <Text type="warning" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
-            {t('palette.loadFailed', { group: metaTitle })}
-          </Text>
+          <span style={{ display: 'flex', alignItems: 'center' }}>
+            <Text type="warning" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
+              {t('palette.loadFailed', { group: metaTitle })}
+            </Text>
+            <PaletteRetry onRetry={retrySearch} />
+          </span>
         )}
         {res.status === 'ok' && section.items.length > 0 && (
           <div role="group" aria-label={t('palette.aria.searchResults', { group: metaTitle })}>
@@ -605,9 +667,7 @@ export default function CommandPalette({
               return (
                 <div
                   key={item.key}
-                  role="option"
-                  id={`${OPTION_ID_PREFIX}${flatIdx}`}
-                  aria-selected={active}
+                  role="presentation"
                   data-palette-index={flatIdx}
                   onClick={() => go(section.kind, item)}
                   onMouseEnter={() => setActiveIndex(flatIdx)}
@@ -622,37 +682,41 @@ export default function CommandPalette({
                     background: active ? token.colorBgTextHover : undefined,
                   }}
                 >
-                  <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
-                    {metaIcon}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span
-                      style={{
-                        display: 'block',
-                        fontSize: 14,
-                        color: token.colorText,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {item.title}
+                  {/* A11Y-P2：option 只承载标题/描述；行内按钮作为同级 group，不嵌进 option。 */}
+                  <div role="option" id={`${OPTION_ID_PREFIX}${flatIdx}`} aria-selected={active}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                    <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
+                      {metaIcon}
                     </span>
-                    {item.description && (
+                    <span style={{ flex: 1, minWidth: 0 }}>
                       <span
                         style={{
                           display: 'block',
-                          fontSize: 12,
-                          color: token.colorTextSecondary,
+                          fontSize: 14,
+                          color: token.colorText,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {item.description}
+                        {item.title}
                       </span>
-                    )}
-                  </span>
+                      {item.description && (
+                        <span
+                          style={{
+                            display: 'block',
+                            fontSize: 12,
+                            color: token.colorTextSecondary,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.description}
+                        </span>
+                      )}
+                    </span>
+                  </div>
                   {/* UI-11 任务行内动作：触发/暂停/恢复（点击不冒泡跳转，键盘可达） */}
                   {section.kind === 'task' && isAdmin && item.actions && (
                     <span
@@ -771,6 +835,15 @@ export default function CommandPalette({
         style={{ maxHeight: 380, overflowY: 'auto' }}
       >
         {sections.map(renderSection)}
+        {/* UX-AUDIT：候选池截断告知（tasks 前 50 / executions 前 20），指向完整列表页。 */}
+        <PaletteCandidateTruncation
+          total={totals.task} shown={results.task.items.length}
+          href={`/tasks?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+        />
+        <PaletteCandidateTruncation
+          total={totals.execution} shown={results.execution.items.length}
+          href={`/executions?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+        />
         {showGlobalEmpty && (
           <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: '16px 0', fontSize: 13 }}>
             {t('palette.noResults')}

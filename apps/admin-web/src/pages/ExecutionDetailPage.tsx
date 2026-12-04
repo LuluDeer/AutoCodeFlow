@@ -1,4 +1,4 @@
-import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox } from 'antd';
+import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox, Tooltip } from 'antd';
 import { message } from '../utils/toast';
 import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,11 +13,15 @@ import {
   invalidateExecutionData,
 } from '../api/queries';
 import { getErrMsg, showApiError } from '../utils/error';
+import { hasAiAnalysis } from '../utils/ai-analysis-result';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 // OBS-04: 分析报告/时间线面板（核心展示逻辑独立成组件文件，便于单独测试）
 import ExecutionReportPanel from '../components/ExecutionReportPanel';
 import PageHeader from '../components/PageHeader';
+// V5（2026-11 详情页打磨）：执行详情私有版式（页头动作分级 / 日志卡工具条独占整行）。
+// 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
+import '../styles/detail-pages-v5.css';
 import PageSkeleton from '../components/PageSkeleton';
 // FEAT-05 UI 半场：产物列表（003 产出组件，本任务作为「参数与产物」Tab 单点接入）
 import ArtifactsList from '../components/ArtifactsList';
@@ -29,6 +33,12 @@ import { useRetryPanelData } from '../hooks/useRetryPanelData';
 import ExecutionLogSection from '../components/ExecutionLogSection';
 // CORE-02: 重试链纯逻辑（Card 迁入重试 Tab 时沿用）
 import { buildRetryChain, nextPendingRetryAt, type RetryChainLink } from './retry-chain';
+// 失败诊断卡片与日志 Tab 内的失败卡片共用同一份 runbook 纯逻辑，避免两套建议动作漂移。
+// 页首失败诊断卡外提（本页 ceiling 已顶格，卡内自带状态但与本页数据流零耦合）
+import FailureDiagnosisCard from './executions/FailureDiagnosisCard';
+// 诊断口径（错误码/分类/原因/建议动作）外提成纯函数：外提卡片后行数降、分支没降，
+// 密度会被动上升，必须把分子（分支）也搬走。
+import { resolveDiagnosis } from './executions/diagnosis';
 
 // REFACTOR-EXEC-01 兼容导出：ui09-mobile-pages.test 从本页锚定列数配置
 // （常量的事实源已随信息卡迁至 components/ExecutionInfoCard.tsx）。
@@ -79,6 +89,7 @@ export default function ExecutionDetailPage() {
   const [replayPinned, setReplayPinned] = useState(false);
   const [killing, setKilling] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const analyzeInFlightRef = useRef(false);
   // REFACTOR-EXEC-03：SSE 生命周期由 ExecutionLogSection 上报（页头「实时更新」
   // 徽标与断流告警条的消费端在页头，DOM 位置无法随日志子系统迁移）。
   const [streamStatus, setStreamStatus] = useState({ streaming: false, disconnected: false });
@@ -228,16 +239,50 @@ export default function ExecutionDetailPage() {
     }, { replace: true });
   };
 
+  const {
+    showDiagnosis,
+    errorCode: diagnosisErrorCode,
+    categoryLabel: diagnosisCategoryLabel,
+    reasonText: diagnosisReasonText,
+    actionText: diagnosisActionText,
+    timeText: diagnosisTimeText,
+    canAnalyze,
+  } = resolveDiagnosis(data, t, status.label);
+
+  /** AI 根因入口：页头按钮与诊断区块共用同一动作，避免两处各自发请求。 */
+  const handleAnalyze = async () => {
+    if (analyzeInFlightRef.current) return;
+    analyzeInFlightRef.current = true;
+    setAnalyzing(true);
+    try {
+      const analysis = await tasksApi.analyzeExecution(taskId!, execId!);
+      // UX-AUDIT：后端 analyze 走「永不抛错」封装，空串结果照常 200 返回——
+      // 此前无条件 success 会把「没产出报告」谎报成「分析完成」。
+      if (hasAiAnalysis(analysis)) message.success(t('execDetail.aiAnalyzeDone'));
+      else message.warning(t('aiAnalysis.notReady'));
+      refresh(); handleTabChange('report');
+    } catch (err: unknown) {
+      showApiError(err, t('execDetail.aiAnalyzeFail'));
+    } finally {
+      setAnalyzing(false);
+      analyzeInFlightRef.current = false;
+    }
+  };
+
   return (
-    // UI-09：页面根类承载窄屏工具类作用域（面包屑收缩/工具条换行见 index.css）
-    <div className="ui09-exec-detail">
+    // UI-09：`ui09-exec-detail` 仍是窄屏工具类作用域（面包屑收缩/日志卡换行见
+    // index.css，被 ui09 用例按类名钉住）；V5 追加 `cdp-exec-page` 承载本切片的
+    // 页骨架（容器 gap / 页头零下距 / 面板节奏），两者互不覆盖。
+    <div className="ui09-exec-detail cdp-exec-page">
       {/* UI-03：页头标准化（面包屑/返回/状态标签/操作按钮迁入 PageHeader；
           终止/重新触发/AI 分析/刷新原样保留于 extra，语义不变） */}
       <PageHeader
         title={
+          // V5：状态 pill 不再用 14px 内联字号与标题抢视觉（页头只有一个主字号）。
+          // 结构保留 Space + `.ui09-pageheader-description`（窄屏省略号规则钉住它）。
           <Space size={8} align="center">
             <span className="ui09-pageheader-description" title={data?.taskName}>{data?.taskName || t('execDetail.title')}</span>
-            <Tag color={status.color} style={{ fontSize: 14, padding: '2px 10px' }}>{status.label}</Tag>
+            <Tag color={status.color}>{status.label}</Tag>
           </Space>
         }
         description={data?.startTime ? `#${execId?.slice(0, 8)} · ${data.startTime}` : `#${execId?.slice(0, 8)}`}
@@ -250,7 +295,20 @@ export default function ExecutionDetailPage() {
         ]}
         extra={
           <>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => nav(`/tasks/${taskId}`)}>{t('execDetail.backToTask')}</Button>
+            {/* V5：页头动作分级——之前「返回任务 / 终止 / 重新触发 / AI 分析 / 刷新」
+                五枚文字按钮 + 面包屑挤在同一行，375px 下整条横向滚动。
+                现在「返回任务」降为图标按钮（aria-label 保名），「AI 分析 / 刷新」
+                收进同一行末尾的图标位；唯一主按钮仍是「重新触发」（终态执行页
+                最常做的动作），终止保持危险按钮原位（这是安全动作，不能藏）。 */}
+            <Tooltip title={t('execDetail.backToTask')}>
+              <Button
+                className="cdp-icon-btn"
+                type="text"
+                icon={<ArrowLeftOutlined />}
+                aria-label={t('execDetail.backToTask')}
+                onClick={() => nav(`/tasks/${taskId}`)}
+              />
+            </Tooltip>
             {data?.status === 'running' && !streamStatus.disconnected && (
               <Badge status="processing" text={<Text type="secondary">{t('execDetail.liveUpdating')}</Text>} />
             )}
@@ -281,27 +339,28 @@ export default function ExecutionDetailPage() {
                 {t('execDetail.retrigger')}
               </Button>
             )}
-            {['failed', 'timeout'].includes(data?.status as string) && (
-              <Button
-                icon={<RobotOutlined />}
-                loading={analyzing}
-                onClick={async () => {
-                  setAnalyzing(true);
-                  try {
-                    await tasksApi.analyzeExecution(taskId!, execId!);
-                    message.success(t('execDetail.aiAnalyzeDone'));
-                    refresh();
-                  } catch (err: unknown) {
-                    showApiError(err, t('execDetail.aiAnalyzeFail'));
-                  } finally {
-                    setAnalyzing(false);
-                  }
-                }}
-              >
-                {t('execDetail.aiAnalyze')}
-              </Button>
+            {canAnalyze && (
+              <Tooltip title={t('execDetail.aiAnalyze')}>
+                <Button
+                  className="cdp-icon-btn"
+                  type="text"
+                  icon={<RobotOutlined />}
+                  aria-label={t('execDetail.aiAnalyze')}
+                  loading={analyzing}
+                  onClick={() => void handleAnalyze()}
+                />
+              </Tooltip>
             )}
-            <Button icon={<SyncOutlined />} onClick={() => void refresh()} loading={loading}>{t('execDetail.refresh')}</Button>
+            <Tooltip title={t('execDetail.refresh')}>
+              <Button
+                className="cdp-icon-btn"
+                type="text"
+                icon={<SyncOutlined />}
+                aria-label={t('execDetail.refresh')}
+                onClick={() => void refresh()}
+                loading={loading}
+              />
+            </Tooltip>
           </>
         }
       />
@@ -335,12 +394,37 @@ export default function ExecutionDetailPage() {
         />
       )}
 
+      {/* FAILDIAG-01: 页首诊断区——失败终态一眼看到分类、原因、下一步与 AI 根因。 */}
+      {showDiagnosis && (
+        <FailureDiagnosisCard
+          taskId={taskId!}
+          execId={execId!}
+          statusLabel={String(status.label ?? diagnosisErrorCode)}
+          errorCode={diagnosisErrorCode}
+          categoryLabel={diagnosisCategoryLabel || diagnosisErrorCode}
+          reasonText={diagnosisReasonText}
+          actionText={diagnosisActionText}
+          timeText={diagnosisTimeText}
+          aiAnalysis={data?.aiAnalysis}
+          canAnalyze={canAnalyze}
+          analyzing={analyzing}
+          canRetrigger={RETRIGGERABLE_STATUSES.includes(data?.status as string)}
+          retriggering={retrying}
+          onAnalyze={() => void handleAnalyze()}
+          onViewLogs={() => handleTabChange('logs')}
+          onViewTimeline={() => handleTabChange('report')}
+          onOpenTask={() => nav(`/tasks/${taskId}`)}
+          onRetrigger={openRetrigger}
+        />
+      )}
+
       {/* UI-05: 信息卡保留 Tab 外顶部——执行状态/耗时/执行器常驻视野
           （REFACTOR-EXEC-01：展示逻辑在 ExecutionInfoCard，本页只传数据） */}
       <ExecutionInfoCard taskId={taskId!} data={data} />
 
       {/* UI-05: Tab 化信息架构——日志（默认）/时间线·报告/重试链/参数与产物 */}
       <Tabs
+        className="cdp-tabs"
         activeKey={activeTab}
         onChange={handleTabChange}
         data-testid="execution-detail-tabs"
@@ -390,6 +474,8 @@ export default function ExecutionDetailPage() {
                   payload={reportPayload}
                   loadError={reportError}
                   loading={reportLoading}
+                  chainLength={retryChain.length}
+                  onShowRetry={() => handleTabChange('retry')}
                 />
               </>
             ),

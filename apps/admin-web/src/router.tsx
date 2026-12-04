@@ -1,47 +1,63 @@
-import { Suspense } from 'react';
-import type { ReactNode } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
-import MainLayout from './layouts/MainLayout';
+import { lazy, Suspense } from 'react';
+import type { ComponentType } from 'react';
+import { createBrowserRouter } from 'react-router-dom';
+import { RoleHomeRedirect } from './layouts/RoleHomeRedirect';
 import RequireAdmin from './components/RequireAdmin';
 import PrivateRoute from './components/PrivateRoute';
 import PageFallback from './components/PageFallback';
 import RouteErrorBoundary from './components/RouteErrorBoundary';
-// react-refresh/only-export-components：本文件唯一导出是非组件的路由配置，
-// 懒加载页面组件全部收在 router-pages.tsx（仅组件导出），保住各自 HMR 边界。
-import {
-  NotFoundPage,
-  LoginPage,
-  SsoCompletePage,
-  TaskListPage,
-  TaskTemplatesPage,
-  TaskDetailPage,
-  TaskFormPage,
-  ExecutionDetailPage,
-  UserManagementPage,
-  ExecutorListPage,
-  ExecutorInstallWizardPage,
-  ExecutorDetailPage,
-  ExecutorPackagesPage,
-  DashboardPage,
-  RegistryPage,
-  SettingsPage,
-  NotificationSettingsPage,
-  AuditLogPage,
-  ApplicationListPage,
-  ApplicationDetailPage,
-  ExecutionsPage,
-  ArtifactsPage,
-  ProjectsPage,
-  ProjectDetailPage,
-  SopsPage,
-  SopFromVideoPage,
-  AgentSessionsPage,
-  InboxPage,
-} from './router-pages';
+// F1b（web-perf 2026-12-02）：i18n 按路由分包后的**并行**装载。
+//
+// F1（2026-12-01）留下的已知代价：RouteI18nGate 在页面渲染前先 await 词条单元，
+// 单元 chunk 回来之后页面 lazy 才开始下载 ⇒ 冷导航多一次串行 RTT。
+// F1b 把两者合成一个 lazy importer：`loadPageWithUnits(页面 importer, 单元列表)`
+// 在同一次同步执行里同时发起「页面 chunk」与「单元 chunk」的请求，两者都就绪才
+// resolve（见 src/i18n/units.ts）。首帧不闪 raw key 的约束因此由 lazy 的 promise
+// 保证：页面组件开始渲染时，它的单元必然已在 i18next 实例里。
+// RouteI18nGate 退居「读已装载状态 + 兜底」（直接渲染、或单元没被合并装载覆盖时
+// 仍按 Suspense 契约抛 promise）。fallback 仍是既有 PageFallback 骨架屏。
+//
+// 单元划分见 src/i18n/units.generated.ts。
+import { RouteI18nGate } from './i18n/RouteI18nGate';
+import { loadPageWithUnits } from './i18n/units';
+import { AUTH_SHELL_UNITS } from './i18n/units.generated';
+import type { I18nUnit } from './i18n/units.generated';
+//
+// 页面 importer 直接写在路由表里（F1b 前它们收在 router-pages.tsx 的 lazy 句柄中）。
+// 合并装载必须**拿到 importer 本身**——拿着 `lazy()` 后的组件无法在「单元还在等」
+// 期间触发页面 chunk 下载，那正是串行 RTT 的来源。router-pages.tsx 因此不再被路由
+// 引用（无静态引用 ⇒ 不进产物），清理它属后续切片。
+// react-refresh/only-export-components：本文件唯一导出是非组件的路由配置；下面的
+// gatedPage 里创建的 lazy 句柄不导出，只为把「单元 + 页面」绑进同一个 Suspense 边界。
 
-const withSuspense = (children: ReactNode) => (
-  <Suspense fallback={<PageFallback />}>{children}</Suspense>
-);
+/** 路由页面模块 = React.lazy 认的形状（default 导出组件；路由页不收 props）。 */
+type RoutePageModule = { default: ComponentType };
+
+/**
+ * 带词条门的页面元素。
+ *
+ * `pageImporter` 与 `units` 交给 `loadPageWithUnits` 合成一个 lazy importer：
+ * 单元 loader 与页面 importer **同一拍**启动，两头都到才提交首帧。所以这里
+ * 的 RouteI18nGate 在热路径上只会命中 `units.every(isUnitLoaded) === true`。
+ */
+const gatedPage = (units: readonly I18nUnit[], pageImporter: () => Promise<RoutePageModule>) => {
+  const Page = lazy(() => loadPageWithUnits(pageImporter, units));
+  return (
+    <Suspense fallback={<PageFallback />}>
+      <RouteI18nGate units={units}>
+        <Page />
+      </RouteI18nGate>
+    </Suspense>
+  );
+};
+
+// 已登录壳层（MainLayout）同样走合并装载：AUTH_SHELL_UNITS（shared + rest）
+// 与壳层 chunk 并行。F2（2026-12-01）：「/login 不应下载已登录壳层」——MainLayout
+// 绝不静态 import，否则它整条静态依赖链（tabs/dropdown/modal/skeleton/sops/
+// applications/metrics 等 19 条 chunk，实测约 53.5 KB gz / 14 个请求）会被 Vite
+// 写进 index.html 的 modulepreload：未登录用户在 /login 上全量下载并解析这些永不
+// 执行的代码，壳层里的 30s 轮询（/agent/sessions）也随模块副作用被激活。
+// 防回归见 __tests__/first-paint-no-unused-vendor.test.ts 的「壳层 chunk 不进首屏」。
 
 export const router = createBrowserRouter(
   [
@@ -50,62 +66,109 @@ export const router = createBrowserRouter(
     // Application Error"（含 stack）；main.tsx 的 ErrorBoundary 包在
     // RouterProvider 外层，接不到路由内部错误。懒加载 chunk 失效（发版后
     // 旧 hash）同落此处。子路由错误向最近 errorElement 冒泡，/ 路由一处
-    // 即覆盖全部子页面。
+    // 即覆盖全部子页面。F1b 后「单元 chunk 失效」也走这条链路：单元装载失败
+    // ⇒ 合并 importer 的 promise reject ⇒ 页面 lazy reject ⇒ 这里接住，
+    // 不会静默渲染裸 key。
     {
       path: '/login',
-      element: withSuspense(<LoginPage />),
+      // 登录页只用 shell 单元（首屏同步注册），无单元需要等 ⇒ 空单元列表。
+      element: gatedPage([], () => import('./pages/LoginPage')),
       errorElement: <RouteErrorBoundary />,
     },
     // AUTH-04：OIDC 回调落地页（公开，token 经 #fragment 回传）
     {
       path: '/auth/sso/complete',
-      element: withSuspense(<SsoCompletePage />),
+      element: gatedPage(['sso'], () => import('./pages/SsoCompletePage')),
       errorElement: <RouteErrorBoundary />,
     },
     {
       path: '/',
-      element: <PrivateRoute><MainLayout /></PrivateRoute>,
+      element: <PrivateRoute>{gatedPage(AUTH_SHELL_UNITS, () => import('./layouts/MainLayout'))}</PrivateRoute>,
       errorElement: <RouteErrorBoundary />,
       children: [
-        { index: true, element: <Navigate to="/dashboard" replace /> },
-        { path: '*', element: withSuspense(<NotFoundPage />) },
-        { path: 'dashboard', element: withSuspense(<DashboardPage />) },
-        { path: 'tasks', element: withSuspense(<TaskListPage />) },
+        { index: true, element: <RoleHomeRedirect /> },
+        { path: '*', element: gatedPage(['notFound'], () => import('./pages/NotFoundPage')) },
+        { path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) },
+        { path: 'tasks', element: gatedPage(['taskList'], () => import('./pages/TaskListPage')) },
         // CORE-03: 任务模板（从模板一键克隆 config 生成任务草稿）
-        { path: 'task-templates', element: withSuspense(<TaskTemplatesPage />) },
-        { path: 'tasks/new', element: withSuspense(<TaskFormPage />) },
-        { path: 'tasks/:id', element: withSuspense(<TaskDetailPage />) },
-        { path: 'tasks/:id/edit', element: withSuspense(<TaskFormPage />) },
-        { path: 'tasks/:taskId/executions/:execId', element: withSuspense(<ExecutionDetailPage />) },
-        { path: 'executions', element: withSuspense(<ExecutionsPage />) },
-        // P1-3：产物库（GET /artifacts 为 ADMIN-only，路由级门控同 /audit）
-        { path: 'artifacts', element: <RequireAdmin>{withSuspense(<ArtifactsPage />)}</RequireAdmin> },
-        { path: 'executors', element: withSuspense(<ExecutorListPage />) },
+        { path: 'task-templates', element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')) },
+        { path: 'tasks/new', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
+        { path: 'tasks/:id', element: gatedPage(['taskDetail'], () => import('./pages/TaskDetailPage')) },
+        { path: 'tasks/:id/edit', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
+        {
+          path: 'tasks/:taskId/executions/:execId',
+          element: gatedPage(['execDetail'], () => import('./pages/ExecutionDetailPage')),
+        },
+        { path: 'executions', element: gatedPage(['executions'], () => import('./pages/ExecutionsPage')) },
+        // P1-3：产物库——业务人员可见"我的交付物"（ADR-044 白名单内自主）；
+        // 数据面由后端按 ownerUserId/项目角色过滤，管理页门控不动。
+        { path: 'artifacts', element: gatedPage(['artifacts'], () => import('./pages/ArtifactsPage')) },
+        { path: 'executors', element: gatedPage(['executorList'], () => import('./pages/ExecutorListPage')) },
         // R5 RBAC: 安装向导依赖 ADMIN-only 的 install-cmd / executor-shared-token
-        { path: 'executors/install', element: <RequireAdmin>{withSuspense(<ExecutorInstallWizardPage />)}</RequireAdmin> },
-        { path: 'executors/:id', element: withSuspense(<ExecutorDetailPage />) },
-        { path: 'users', element: <RequireAdmin>{withSuspense(<UserManagementPage />)}</RequireAdmin> },
-        { path: 'registry', element: withSuspense(<RegistryPage />) },
-        { path: 'settings', element: withSuspense(<SettingsPage />) },
+        {
+          path: 'executors/install',
+          element: (
+            <RequireAdmin>{gatedPage(['executorInstall'], () => import('./pages/ExecutorInstallWizardPage'))}</RequireAdmin>
+          ),
+        },
+        { path: 'executors/:id', element: gatedPage(['executorDetail'], () => import('./pages/ExecutorDetailPage')) },
+        {
+          path: 'users',
+          element: <RequireAdmin>{gatedPage(['users'], () => import('./pages/UserManagementPage'))}</RequireAdmin>,
+        },
+        { path: 'registry', element: gatedPage(['registry'], () => import('./pages/RegistryPage')) },
+        { path: 'settings', element: gatedPage(['settings'], () => import('./pages/settings/index')) },
         // R6 RBAC: 通知渠道配置（GET/PATCH /notification/channels）收紧为 ADMIN-only，
         // 页面整体为渠道配置表单，路由级门控（同 /audit 模式）
-        { path: 'notifications', element: <RequireAdmin>{withSuspense(<NotificationSettingsPage />)}</RequireAdmin> },
-        { path: 'audit', element: <RequireAdmin>{withSuspense(<AuditLogPage />)}</RequireAdmin> },
-        { path: 'applications', element: withSuspense(<ApplicationListPage />) },
-        { path: 'projects', element: withSuspense(<ProjectsPage />) },
+        {
+          path: 'notifications',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['notificationSettings'], () => import('./pages/NotificationSettingsPage'))}
+            </RequireAdmin>
+          ),
+        },
+        { path: 'audit', element: <RequireAdmin>{gatedPage(['audit'], () => import('./pages/audit/index'))}</RequireAdmin> },
+        // P3 中台管控：能力注册表（CRUD / resolve / dump），与管理面一致整页 ADMIN-only
+        {
+          path: 'capabilities',
+          element: <RequireAdmin>{gatedPage(['capabilities'], () => import('./pages/CapabilitiesPage'))}</RequireAdmin>,
+        },
+        // 能力用量看板：stats 端点为 ADMIN-only，路由门控同 /capabilities
+        {
+          path: 'activation-stats',
+          element: (
+            <RequireAdmin>{gatedPage(['activationStats'], () => import('./pages/ActivationStatsPage'))}</RequireAdmin>
+          ),
+        },
+        { path: 'applications', element: gatedPage(['applicationList'], () => import('./pages/ApplicationListPage')) },
+        { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。
-        { path: 'projects/:id', element: withSuspense(<ProjectDetailPage />) },
-        { path: 'applications/:id', element: withSuspense(<ApplicationDetailPage />) },
-        { path: 'executor-packages', element: <RequireAdmin>{withSuspense(<ExecutorPackagesPage />)}</RequireAdmin> },
-        { path: 'sops', element: <RequireAdmin>{withSuspense(<SopsPage />)}</RequireAdmin> },
+        { path: 'projects/:id', element: gatedPage(['projectDetail'], () => import('./pages/ProjectDetailPage')) },
+        {
+          path: 'applications/:id',
+          element: gatedPage(['applicationDetail'], () => import('./pages/ApplicationDetailPage')),
+        },
+        {
+          path: 'executor-packages',
+          element: <RequireAdmin>{gatedPage(['executorPackages'], () => import('./pages/ExecutorPackagesPage'))}</RequireAdmin>,
+        },
+        { path: 'sops', element: <RequireAdmin>{gatedPage(['sops'], () => import('./pages/SopsPage'))}</RequireAdmin> },
+        // 工作台：业务人员的自然语言入口（ADR-044 白名单内自主）；commit 只落 draft、
+        // 发布/rewind 仍 ADMIN，数据面由后端主体与五道闸收窄。
+        { path: 'workbench', element: gatedPage(['workbench'], () => import('./pages/WorkbenchPage')) },
         {
           path: 'sops/from-video',
-          element: <RequireAdmin>{withSuspense(<SopFromVideoPage />)}</RequireAdmin>,
+          element: <RequireAdmin>{gatedPage(['sopFromVideo'], () => import('./pages/SopFromVideoPage'))}</RequireAdmin>,
         },
-        { path: 'agent-sessions', element: <RequireAdmin>{withSuspense(<AgentSessionsPage />)}</RequireAdmin> },
-        // P1-4：待办收件箱（数据源全为 ADMIN-only 接口，路由级门控同会话页）
-        { path: 'inbox', element: <RequireAdmin>{withSuspense(<InboxPage />)}</RequireAdmin> },
+        {
+          path: 'agent-sessions',
+          element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}</RequireAdmin>,
+        },
+        // P1-4：待办收件箱——业务人员只读"待我审批/待我处理"；后端按会话归属过滤，
+        // 写动作（approve/deny/resume）仍 ADMIN，InboxPage.canWrite 隐藏按钮。
+        { path: 'inbox', element: gatedPage(['inbox'], () => import('./pages/InboxPage')) },
       ],
     },
   ],

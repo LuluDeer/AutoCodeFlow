@@ -64,11 +64,12 @@ export function applyTimeoutPolicyPayload(
   }
 
   // CORE-05（F-9）：estimatedDurationSec。合法整数（0..604800）原样；小数
-  // 四舍五入到最近秒（后端 @IsInt int 列）；''/undefined/负值/超界 → 显式
+  // 四舍五入到最近秒（后端 @IsInt int 列）；''/undefined/负值/**超界** → 显式
   // null——PATCH 缺省=保留旧值，"清空输入框"必须发 null 才能重置为未知。
+  // 超界绝不静默钳到 7 天：界面显示原值、落库变 7 天是假事实。
   const est = payload.estimatedDurationSec;
-  if (typeof est === 'number' && Number.isFinite(est) && est >= 0) {
-    payload.estimatedDurationSec = Math.min(Math.round(est), ESTIMATED_DURATION_SEC_MAX);
+  if (typeof est === 'number' && Number.isFinite(est) && est >= 0 && est <= ESTIMATED_DURATION_SEC_MAX) {
+    payload.estimatedDurationSec = Math.round(est);
   } else {
     payload.estimatedDurationSec = null;
   }

@@ -24,6 +24,8 @@ import sandbox
 from routers import execute as execute_module
 from routers.execute import ExecuteRequest, run_task
 
+from .rlimit_platform import assert_address_space_limit  # noqa: E402  (见 tests/rlimit_platform.py)
+
 # POSIX-only 用例（真跑 rlimit/setsid、launcher 包装）：win32 无 RLIMIT 原语，
 # 也不包 launcher。win32 的 spawn kwargs 由 test_win32_spawn_kwargs_unchanged
 # 在本类宿主上直接断言（不依赖平台跳过）。
@@ -123,7 +125,12 @@ def test_task_child_gets_rlimits_and_own_session(tmp_path, monkeypatch):
     probe = json.loads(probe_lines[0][len('@PROBE@'):])
 
     assert probe['nofile'] == [256, 256]
-    assert probe['as'] == [512 * 1024 * 1024, 512 * 1024 * 1024]
+    # 平台口径（见 tests/rlimit_platform.py）：Linux 严格 512MB；macOS 内核不实现
+    # RLIMIT_AS（setrlimit 恒失败、读回 RLIM_INFINITY），此时断言「降级为无限 **且**
+    # launcher 打了 AUTOCF_LAUNCHER_WARN」——上限没生效必须留痕，不许静默。
+    assert_address_space_limit(
+        probe['as'], 512 * 1024 * 1024, launcher_output=result['logs'],
+    )
     assert probe['fsize'] == [64 * 1024 * 1024, 64 * 1024 * 1024]
     # 独立会话/进程组：pgid == sid == 自己的 pid（与执行器进程组不同）
     assert probe['pgrp'] == probe['pid']
@@ -249,7 +256,9 @@ def test_prepare_limits_exclude_nproc_and_fall_back_to_stage_timeout(monkeypatch
     limits = execute_module._prepare_rlimit_limits(30)
     assert limits is not None
     assert 'RLIMIT_NPROC' not in limits
-    assert limits['RLIMIT_CPU'] == (90, 100)
+    # 发现 6（2026-12-01）：CPU 上限 = 墙钟 30 × 4 + 60 = 180（硬限 +10），
+    # 旧口径 30+60=90 会让 4 路真并行任务在墙钟前被 SIGKILL。
+    assert limits['RLIMIT_CPU'] == (180, 190)
 
     # 全部关闭 + 无阶段超时 → None（不包 launcher，spawn 参数零变化）
     for name in ('task_memory_limit_mb', 'task_fsize_limit_mb', 'task_nofile_limit'):
@@ -283,7 +292,7 @@ def test_run_uv_spawns_through_launcher(monkeypatch):
     assert args[0] == sys.executable and args[1] == '-I'
     assert args[2] == str(sandbox.LAUNCHER_SCRIPT)
     spec = json.loads(args[3])
-    assert spec['RLIMIT_CPU'] == [90, 100]
+    assert spec['RLIMIT_CPU'] == [180, 190]
     assert 'RLIMIT_NPROC' not in spec
     assert args[4] == '--'
     assert args[5:] == ('uv', 'venv', '/tmp/x')

@@ -4,7 +4,7 @@ MCP (Model Context Protocol) server for AutoCodeFlow. Lets AI agents like Claude
 
 ## Tools exposed
 
-The server registers **56 tools** (see `src/tools.ts`), grouped below.
+The server registers **63 tools** (see `src/tools.ts` and `src/tools/`), grouped below.
 
 ### Tasks
 
@@ -23,6 +23,8 @@ The server registers **56 tools** (see `src/tools.ts`), grouped below.
 | `list_task_versions` | List historical configuration versions of a task (newest first) |
 | `rollback_task_version` | Roll a task back to a specific historical version snapshot |
 | `compare_task_versions` | Diff two task versions, returns changed fields with old/new values |
+| `create_task` | Create a task directly (name / triggerType / cronExpression? …) — bypasses the template path |
+| `delete_task` | Delete a task by ID (destructive) |
 
 ### Executions
 
@@ -36,6 +38,7 @@ The server registers **56 tools** (see `src/tools.ts`), grouped below.
 | `analyze_execution` | Trigger AI root-cause analysis on a failed execution |
 | `get_execution_stats` | Success rate, avg duration stats for a task |
 | `get_execution_timeline` | OBS-04 timeline: created → started → finished + failure triage card (reason → suggested first action) |
+| `list_artifacts` | List execution artifacts (by `executionId`, or query by `taskId` / page when omitted) |
 
 ### Scheduling
 
@@ -111,6 +114,15 @@ The server registers **56 tools** (see `src/tools.ts`), grouped below.
 | `agent_session_list` | Agent sessions newest first (kind/status filters; `waiting_input` = paused on a human decision) |
 | `agent_session_get` | One agent session with its reasoning steps, tool calls and child sessions |
 | `sop_clarification_reply` | Answer an escalated clarification (`answered` text reply, or `sop_amended` with amended front-matter/body the executor continues against) |
+| `send_agent_message` | Append a user message to an agent session (followup / steer) |
+| `cancel_agent_session` | Cancel a running agent session (destructive) |
+| `decide_agent_approval` | Decide an agent tool-call approval (`grant` / `deny`; no request body — the API records only the deciding admin) |
+
+### Tool discovery
+
+| Tool | Description |
+|------|-------------|
+| `tool_search` | Search registered tools on demand by keyword / tags, returning a ranked, bounded list (default 10 / max 50) instead of loading every tool schema into the model context; read-only. Reads the live `_registeredTools` table at runtime. |
 
 ## Error messages
 
@@ -195,7 +207,7 @@ credentials to the scoped API-key chain. Pick by how long the MCP server lives.
 
 API keys never expire unless you set a validity, and revoking one takes effect on
 the next call. They are a strict subset of a user JWT (credential / user /
-system-config endpoints refuse them) — but **none of the 56 MCP tools touch those
+system-config endpoints refuse them) — but **none of the 63 MCP tools touch those
 endpoints**, so an API key is sufficient here. ADMIN-only tools (e.g.
 `approve_deployment`, `list_pending_approvals`) need option B.
 
@@ -227,7 +239,7 @@ acf config show                                      # prints the config file pa
 | `AUTOCODEFLOW_API_TOKEN` | — | **Required.** API key (`acf_…`, recommended) or user JWT. The server exits on startup when missing, because every tool call would be rejected. |
 | `AUTOCODEFLOW_API_REFRESH_TOKEN` | — | Optional, JWT only. When set, a 401 from non-`/auth/*` API calls triggers one in-memory refresh and replays the original request once; rotated refresh tokens live only for the process lifetime. |
 
-> All 56 tools share these 3 variables — no tool requires additional environment
+> All 63 tools share these 3 variables — no tool requires additional environment
 > configuration. Permission-sensitive tools are enforced server-side: API-key
 > scopes for `acf_…` credentials, and roles for a JWT (ADMIN-only tools reject
 > API keys with 403 by design).

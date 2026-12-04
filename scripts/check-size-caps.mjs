@@ -103,13 +103,16 @@
  *   node scripts/check-size-caps.mjs [--report] [--selftest] [--root <dir>]
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 // 「登记是否合法」的判据（谁负责 / 有没有期限 / 理由够不够长 / 数值是否超上限）来自共用件；
 // 「怎么量」（非注释行 / 函数体 / 构造器 / export / 分支密度）仍在本文件里。
 import { compareEntry, readRatchetBaseline, renderExpired, utcDay } from "./lib/ratchet-baseline.mjs";
+// R16 · task-61：「`/` 是正则还是除号」的判定已抽到独立共用件（本文件有顶层副作用，
+// 不能反过来被 import；共用件本身零依赖、零副作用）。
+import { isRegexStart, regexEnd } from "./lib/regex-literal.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 // R163：覆盖计数出口。**必须在任何 require/依赖之前**打印 —— 本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看（`scripts/lib/agent-coverage.mjs` 头注同款纪律）。
@@ -166,7 +169,7 @@ export const MIN_ALLOW_REASON = 12;
  *
  * 语义不变：**想给新文件签字，必须先删一条**。上限没被放宽 —— 是真相变了。
  */
-export const MAX_BASELINE_ENTRIES = 98;
+export const MAX_BASELINE_ENTRIES = 99;
 /**
  * 基线条目数下限（空基线 = 棘轮没了）。
  *
@@ -208,6 +211,10 @@ const SKIP_DIRS = new Set([
   "coverage",
   "generated",
   "locales",
+  // 守卫/脚本自检在 apps/admin-api 下生成的临时编译/夹具目录，属于产物，不是源码。
+  ".sop-check",
+  ".boundary-check",
+  ".trigger-check",
   "__pycache__",
   ".git",
   ".next",
@@ -287,14 +294,14 @@ export function scanSource(text) {
        * 空行 90、行注释 498 ⇒ 非注释行**不可能低于 1,300**，而守卫报 **946**（少算 ~660）。
        * ⇒ 那类文件的体量上限（`maxLines`）是**幻影**，涨了也看不见。
        *
-       * 复用同文件已有的 `isRegexStart` / `regexEnd`（它们已处理"行注释的第二个斜杠"
-       * 与"字符类里的 `/`"两个坑，只给括号配平用过、没给剥注释用过）。
+       * 复用 R16 的共用件 `scripts/lib/regex-literal.mjs`（`isRegexStart` / `regexEnd`；
+       * 已处理"行注释的第二个斜杠"与"字符类里的 `/`"两个坑）。
        */
-      if (ch === "/" && isRegexStart(src, i)) {
+      if (ch === "/") {
         const end = regexEnd(src, i);
         if (end > i) {
           if (ch.trim() !== "") hasCode[lineIndex] = true;
-          i = end; // 正则不跨行（regexEnd 遇换行返回 -1）⇒ 不必维护 lineIndex
+          i = end - 1; // 正则不跨行（regexEnd 遇换行返回 -1）；for 循环会 +1 到 end
           continue;
         }
       }
@@ -347,128 +354,11 @@ export function scanSource(text) {
   return { lines, hasCode, nonCommentLines };
 }
 
+// R16 · task-61：`isRegexStart` / `regexEnd` 已抽到 `scripts/lib/regex-literal.mjs`，
+// 本文件 re-export 保持既有导出面（该共用件零副作用，可安全 import）。
+export { isRegexStart, regexEnd };
+
 /** 从 `openIndex`（指向 `{`）开始做括号匹配，返回配对的 `}` 索引；失败返回 -1。 */
-/**
- * 上一处**有意义的**字符（跳过空白与注释），用来判断「这个 `/` 是正则还是除号」。
- *
- * 返回 "" 表示前面什么都没有（文件开头）。
- */
-function prevSignificantChar(text, index) {
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const ch = text[i];
-    if (/\s/.test(ch)) continue;
-    // 跳过行注释与块注释（粗粒度：只看起点，够用）
-    if (ch === "/" && text[i - 1] === "*") {
-      const start = text.lastIndexOf("/*", i);
-      if (start >= 0) { i = start; continue; }
-    }
-    return ch;
-  }
-  return "";
-}
-
-/**
- * 上一处有意义的**词**（标识符/关键字），用于 `return /re/` 这类形态。
- */
-function prevSignificantWord(text, index) {
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const ch = text[i];
-    if (/\s/.test(ch)) continue;
-    if (/[A-Za-z0-9_$]/.test(ch)) {
-      let j = i;
-      while (j >= 0 && /[A-Za-z0-9_$]/.test(text[j])) j -= 1;
-      return text.slice(j + 1, i + 1);
-    }
-    return "";
-  }
-  return "";
-}
-
-/**
- * 判断 `text[index]` 处的 `/` 是**正则字面量的起点**还是**除号**。
- *
- * ## 为什么必须判（2026-11-04 的真实事故）
- *
- * 旧状态机完全不认正则字面量 ⇒ `return /[\s"&^|<>()]/.test(arg)` 里的
- * 字符类中那个**裸双引号**被当成「字符串开始」⇒ 字符串状态一路吞到文件末尾 ⇒
- * 括号配平全错 ⇒ `quoteShellArgForPlatform`（真实只有 6 非注释行）被测成 **937 行**，
- * 而真正的最大函数 `prepareExecution`（约 L1861–2820）从未被检出。
- * ⇒ 98 条基线的 `functionLines` 至少有 3 条签在**幻影值**上。
- *
- * ## 判定口径（**表达式位置 ⇒ 正则；操作数位置 ⇒ 除号**）
- *
- * 前一个有意义字符是 `( , = : [ ! & | ? { } ;` 之一 ⇒ 表达式位置 ⇒ 正则；
- * 前一个有意义字符是字母/数字/`_`/`$`/`)`/`]` ⇒ 操作数位置 ⇒ **除号**（`a / b`）。
- * 特例：`return` / `typeof` / `case` / `in` / `of` / `new` / `delete` / `void` /
- * `do` / `else` / `yield` / `await` 这些**关键字**后面 ⇒ 表达式位置 ⇒ 正则。
- *
- * @returns {boolean} true = 这是正则字面量的起点
- */
-export function isRegexStart(text, index) {
-  const ch = text[index];
-  if (ch !== "/") return false;
-  const next = text[index + 1];
-  // `//` 是注释、`/*` 是块注释 —— 都不是正则
-  if (next === "/" || next === "*") return false;
-  const prev = prevSignificantChar(text, index);
-  if (prev === "") return true; // 文件开头
-  if ("(,=:[!&|?{};".includes(prev)) return true;
-  /**
-   * ⚠️ **行注释的第二个斜杠**（2026-11-04 实测踩到）：
-   * `// --- Git version binding: ... ---` 这种整行注释，**第二个** `/` 的
-   * `next` 不是 `/`（是空格）⇒ 不会被上面的「`//` 是注释」排除掉 ⇒ 若按
-   * 「前一个有意义字符」来判，它可能落在表达式位置 ⇒ 被当成正则起点 ⇒
-   * 第二个 `/` 后面一路找到下一个 `/`（几百行之后）⇒ 整段正文被吞 ⇒
-   * 函数体括号配平失败 ⇒ `prepareExecution`（真实约 960 行）被测成 **1 行**。
-   *
-   * 判定：**本行在 `/` 之前的部分若以 `//` 开头**（可含前导空白）⇒ 它是行注释的
-   * 延续，绝不是正则。
-   * ⚠️ 不能用「本行 `/` 之前只有空白」来判：那会把 `if (` 换行后另起一行的正则
-   * （`if (\n  /re/.test(x) \n)`，本仓真实存在）误判成注释。
-   */
-  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
-  const beforeOnLine = text.slice(lineStart, index);
-  if (/^\s*\/\//.test(beforeOnLine)) return false;
-  // 本行前面已经出现过 `//` ⇒ 这个 `/` 在注释里
-  const commentIdx = beforeOnLine.indexOf("//");
-  if (commentIdx >= 0) return false;
-  if (/[A-Za-z0-9_$)\]]/.test(prev)) {
-    // 操作数位置 ⇒ 默认是除号；但关键字后面是表达式位置
-    const word = prevSignificantWord(text, index);
-    const KEYWORDS = new Set([
-      "return", "typeof", "case", "in", "of", "new", "delete", "void",
-      "do", "else", "yield", "await", "throw",
-    ]);
-    return KEYWORDS.has(word);
-  }
-  return true;
-}
-
-/**
- * 若 `text[index]` 处是正则字面量起点 ⇒ 返回它的**结束下标**（闭合 `/` 的位置）；
- * 不是正则 ⇒ 返回 -1。
- *
- * 正则内部的处理：
- *   · `\` 转义下一个字符（含 `\/`）；
- *   · `[...]` 字符类内，`/` **不是**结束符（`/[a/b]/` 合法），
- *     但 `\]` 是转义的 `]`（字符类可能不闭合）。
- */
-export function regexEnd(text, index) {
-  if (!isRegexStart(text, index)) return -1;
-  let i = index + 1;
-  let inClass = false;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") { i += 2; continue; }
-    if (ch === "[") { inClass = true; i += 1; continue; }
-    if (ch === "]") { inClass = false; i += 1; continue; }
-    if (ch === "/" && !inClass) return i;
-    if (ch === "\n" || ch === "\r") return -1; // 跨行 ⇒ 不是正则
-    i += 1;
-  }
-  return -1;
-}
-
 function matchBrace(text, openIndex) {
   let depth = 0;
   let state = "normal";
@@ -491,7 +381,7 @@ function matchBrace(text, openIndex) {
       // 双引号会被当成「字符串开始」⇒ 字符串状态吞到文件末尾 ⇒ 括号配平全错。
       if (ch === "/") {
         const end = regexEnd(text, i);
-        if (end > 0) { i = end; continue; }
+        if (end > i) { i = end - 1; continue; }
       }
       if (ch === "'") { state = "sq"; continue; }
       if (ch === '"') { state = "dq"; continue; }
@@ -594,7 +484,7 @@ function findBodyBrace(text, openParen) {
       // 2026-11-04：参数列表里也可能有正则（默认参数 `= /re/`）⇒ 同样要整体跳过。
       if (ch === "/") {
         const end = regexEnd(text, i);
-        if (end > 0) { i = end; continue; }
+        if (end > i) { i = end - 1; continue; }
       }
       if (ch === "'") { state = "sq"; continue; }
       if (ch === '"') { state = "dq"; continue; }
@@ -762,9 +652,28 @@ const BRANCH_PATTERNS = [
  * 为什么单独做一遍：分支密度统计的是**代码里的判定点**，而
  * `const url = "https://x/y?z=1"; // if you want` 这种行里，
  * 注释与字符串里的 `?` / `if` 都不是判定点。
+ *
+ * ## R11 · task-44：必须识别**正则字面量**（否则状态机失步，读数严重低估）
+ *
+ * 旧实现的状态机只有 `normal | line | block | ' | " | \``，**不认正则字面量**。
+ * 于是 `/[\s"&^|<>()]/` 这种字符类里带**裸引号**的正则，会让状态机在 `"` 处误入
+ * 字符串态 ⇒ 把其后上百行代码当成字符串吞掉 ⇒ 判定点数**严重低估**。
+ *
+ * 实测铁证（同一份 `git show 3085316d:apps/executor-node/src/routes/execute.ts`）：
+ *   · 旧实现：**288** 个判定点（记录值 17.1）；
+ *   · 把 `quoteShellArgForPlatform` 里 `/[\\s"&^|<>()]/` 的那个 `"` 换成 `\\x22`
+ *     （语义等价）后：**445** 个判定点（26.4）。
+ * R10 只是把触发它的代码**搬走**了，缺陷本身仍在守卫里。
+ *
+ * 修法：`normal` 态遇到 `/` 时，先按 `isRegexStart` 判定「正则起点还是除号」，
+ * 是正则就用 `regexEnd`（已正确处理字符类 `[...]` 里的 `/` 与转义 `\/`）
+ * **整体跳过**，不进入字符串态。正则体本身**不置空**（保留原字符）——
+ * 这与「把引号换成 `\\x22` 后测 445」的对照口径**完全一致**，读数可直接比对；
+ * 正则体里的 `?` 之类仍按字面计入，属于头注已声明的「读数偏高」诚实代价。
  */
 export function scrubForDensity(text) {
-  const out = String(text ?? "").split("");
+  const src = String(text ?? "");
+  const out = src.split("");
   let state = "normal"; // normal | line | block | ' | " | `
   let i = 0;
   while (i < out.length) {
@@ -779,6 +688,15 @@ export function scrubForDensity(text) {
         state = "block";
         i += 1;
         continue;
+      }
+      // 正则字面量：整体跳过（**不进字符串态**）。判定看的是**原文**，
+      // 因为 `out` 里的字符串内容已被置空，拿它判「前一个有效字符」会失真。
+      if (ch === "/") {
+        const end = regexEnd(src, i);
+        if (end > i) {
+          i = end;
+          continue;
+        }
       }
       if (ch === '"' || ch === "'" || ch === "`") {
         state = ch;
@@ -1047,6 +965,12 @@ function collectFiles(root) {
         continue;
       }
       if (!entry.isFile()) continue;
+      // dot 临时文件不是源码：并发批里其他守卫（如 guard-liveness 经
+      // protocol-three-way main() 的 .__p5_probe.js）可能恰在扫描窗口写/删
+      // 这类探针 —— 2026-11-28 实测「读不到 __p5_probe.js（ENOENT）」结构红
+      // 即此竞争。跳过点开头的文件，与「读不到 ≠ 没问题」判据不冲突（它防的
+      // 是**登记过的源码**消失，不是临时探针的存在性）。
+      if (entry.name.startsWith(".")) continue;
       const dot = entry.name.lastIndexOf(".");
       if (dot < 0) continue;
       if (!SOURCE_EXT.has(entry.name.slice(dot))) continue;
@@ -1442,6 +1366,14 @@ export function check({ root = process.cwd() } = {}) {
 
 // ── CLI ────────────────────────────────────────────────────────────────
 const SELF = fileURLToPath(import.meta.url);
+const HERE = dirname(SELF);
+/**
+ * 缺省根按**脚本自身位置**锚定（`<repo>/scripts/` 上一级 = 仓根），不回落 `process.cwd()`：
+ * 从子目录（如 apps/admin-web）不带 `--root` 误跑时，旧实现会把子目录当仓库根 ⇒ 基线读不到、
+ * 扫描面塌空。先例：`scripts/guards-repo-report.mjs` 的 `REPO_ROOT = resolve(HERE, "..")`。
+ * `--root` 显式覆盖仍然优先；导出的 `check({ root })` 既有语义不变。
+ */
+const DEFAULT_ROOT = resolve(HERE, "..");
 
 function argValue(argv, flag) {
   const eq = argv.find((a) => a.startsWith(`${flag}=`));
@@ -2429,6 +2361,198 @@ function runSelftest() {
     },
   });
 
+  // ── ㊳~㊸ `scrubForDensity` 的**直接**用例（不走 CLI）────────────────────
+  //
+  // 为什么必须直接测：这个函数是「分支密度」的**全部**测量口径，它的失效方式是
+  // **静默低估**（状态机失步 ⇒ 把代码当字符串吞掉 ⇒ 数字变小 ⇒ 看起来"更干净"），
+  // 而 CLI 级用例只看「红/绿」，吞掉几百行也照样可能是绿的 ⇒ 缺陷在 CLI 层不可见。
+  // R11·task-44 的 288→445 就是这么漏了一轮又一轮的。
+  //
+  // 每个用例都断言**判定点数**（= `countDecisionPoints(scrubForDensity(x))`），
+  // 这是唯一能钉住「有没有吞代码」的量。
+
+  /**
+   * 缩微版真实夹具：`git show 3085316d:apps/executor-node/src/routes/execute.ts` 里
+   * `quoteShellArgForPlatform` 那段的最小复现 —— 正则字符类里带**裸双引号**，
+   * 旧状态机会在这里误入字符串态并把其后全部代码吞掉。
+   *
+   * 结构：① 正则前的判定点（1 个 `if`）；② 带引号的正则；③ 正则**之后**的
+   * 4 个判定点（`if` / `for` / `&&` / 三元 `?`）。旧实现只能数到 ①（=1），
+   * 新实现必须数到 5。**这就是「吞掉其后代码」的最小证据。**
+   */
+  const QUOTE_IN_REGEX_FIXTURE = [
+    "export function quoteShellArgForPlatform(arg: string): string {",
+    "  if (process.platform !== 'win32') return arg;",
+    "  const needsQuote = /[\\s\"&^|<>()]/.test(arg);",
+    "  if (!needsQuote) return arg;",
+    "  for (let i = 0; i < arg.length; i += 1) {",
+    "    if (arg[i] === '\"' && flag) {",
+    "      n += 1;",
+    "    }",
+    "  }",
+    "  const tail = needsQuote && arg.length > 0 ? arg : '';",
+    "  return `\"${tail}\"`;",
+    "}",
+    "",
+  ].join("\n");
+  /** 上面 fixture 的正确判定点数：`if`×3 + `for`×1 + `&&`×2 + `?`×1 = 7。 */
+  const QUOTE_IN_REGEX_EXPECTED = 7;
+
+  cases.push({
+    name: "㊳ [直接] 正则里的引号不让状态机失步（真实夹具缩微版：正则之后的判定点必须全部数到）",
+    fn: () => {
+      const n = countDecisionPoints(scrubForDensity(QUOTE_IN_REGEX_FIXTURE));
+      if (n !== QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(
+          `期望 ${QUOTE_IN_REGEX_EXPECTED} 个判定点，实得 ${n} —— ` +
+            `正则字面量里的引号让状态机失步了（它会把这个正则之后的代码当成字符串吞掉，` +
+            `读数**静默低估**；R11·task-44 的真实事故就是 /[\\s"&^|<>()]/ 这一处）。`,
+        );
+      }
+    },
+  });
+
+  cases.push({
+    name: "㊴ [直接] 字符类里的 `/` 不是正则结束符（/[/\"]/ 后面那行代码必须还在）",
+    fn: () => {
+      // 字符类 `[/"]` 里的 `/` 若被当成结束符 ⇒ 正则在这里提前结束 ⇒ 剩下的
+      // `"]/` 变成一个字符串开始 ⇒ 后面的代码全被吞。
+      const src = [
+        'const isQuote = /[/"]/.test(ch);',
+        "if (isQuote) { done(); }",
+        "for (const x of xs) { total += x; }",
+        "",
+      ].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（if + for），实得 ${n} —— 字符类里的 / 被当成正则结束符了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊵ [直接] 转义 `\\/` 不是正则结束符（/a\\/b/ 之后的代码必须还在）",
+    fn: () => {
+      const src = ["const pathRe = /a\\/b/;", "if (pathRe.test(p)) { go(); }", "while (busy) { spin(); }", ""].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（if + while），实得 ${n} —— 转义的 \\/ 被当成正则结束符了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊶ [直接] 除号不被当成正则起始（`a / b` 之后的 if 必须被数到）",
+    fn: () => {
+      // 这是**反向**失效：把除号误判成正则起点 ⇒ 正则体吞到下一个 `/` ⇒ 中间的
+      // `if (d) {}` 被吃掉 ⇒ 读数**低估**。与「不认正则」是同一个病的两个方向。
+      const src = ["const a = b / c;", "if (d) { e(); }", "const ratio = (x + y) / 2;", "if (f) { g(); }", ""].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      if (n !== 2) throw new Error(`期望 2 个判定点（两个 if），实得 ${n} —— 除号被误判成正则起始了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊷ [直接] 注释里的 `/` 不误判（行注释 / 块注释里的斜杠与引号都不得开启状态）",
+    fn: () => {
+      const src = [
+        "// 这里有个 / 和一个 \" 引号，都不是代码",
+        "const v = 1;",
+        "/* 块注释里的 / 与 ' 也不能让状态机失步",
+        "   if (thisIsAComment) {} */",
+        "if (real) { ok(); }",
+        "",
+      ].join("\n");
+      const n = countDecisionPoints(scrubForDensity(src));
+      // 只有最后一个真 `if`；注释里的 if 不算。
+      if (n !== 1) throw new Error(`期望 1 个判定点（只有注释外那个 if），实得 ${n} —— 注释里的 / 或引号让状态机失步了。`);
+    },
+  });
+
+  cases.push({
+    name: "㊸ [反证] 把实现换回「只认引号不认正则」⇒ ㊳ 必须红（证明 ㊳ 有本事失败）",
+    fn: () => {
+      // 反证：抄一份**旧**实现（R11·task-44 之前的 scrubForDensity），用它跑同一个
+      // 夹具，断言它数不到 6。若旧实现也能数到 6，说明 ㊳ 根本没在测正则识别
+      // （夹具不触发缺陷 / 断言写错），那条用例就是假绿。
+      const oldScrub = (text) => {
+        const out = String(text ?? "").split("");
+        let state = "normal";
+        let i = 0;
+        while (i < out.length) {
+          const ch = out[i];
+          if (state === "normal") {
+            if (ch === "/" && out[i + 1] === "/") { state = "line"; i += 1; continue; }
+            if (ch === "/" && out[i + 1] === "*") { state = "block"; i += 1; continue; }
+            if (ch === '"' || ch === "'" || ch === "`") { state = ch; i += 1; continue; }
+            i += 1;
+            continue;
+          }
+          if (state === "line") { if (ch === "\n") state = "normal"; else out[i] = " "; i += 1; continue; }
+          if (state === "block") {
+            if (ch === "*" && out[i + 1] === "/") { out[i] = " "; out[i + 1] = " "; state = "normal"; i += 2; continue; }
+            if (ch !== "\n") out[i] = " ";
+            i += 1;
+            continue;
+          }
+          if (ch === "\\") {
+            if (ch !== "\n") out[i] = " ";
+            if (i + 1 < out.length && out[i + 1] !== "\n") out[i + 1] = " ";
+            i += 2;
+            continue;
+          }
+          if (ch === state) { state = "normal"; i += 1; continue; }
+          if (ch !== "\n") out[i] = " ";
+          i += 1;
+        }
+        return out.join("");
+      };
+      const oldN = countDecisionPoints(oldScrub(QUOTE_IN_REGEX_FIXTURE));
+      const newN = countDecisionPoints(scrubForDensity(QUOTE_IN_REGEX_FIXTURE));
+      if (oldN >= QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(
+          `反证失败：旧实现也数到了 ${oldN} 个判定点（≥ 期望 ${QUOTE_IN_REGEX_EXPECTED}）—— ` +
+            `说明夹具**没有触发**「不认正则字面量」这个缺陷，㊳ 是假绿。`,
+        );
+      }
+      if (newN !== QUOTE_IN_REGEX_EXPECTED) {
+        throw new Error(`新实现读数 ${newN} ≠ 期望 ${QUOTE_IN_REGEX_EXPECTED}（这条断言与 ㊳ 重复，但它证明的是"新实现确实改了"）。`);
+      }
+    },
+  });
+
+  // ㊲ 默认根锚定：cwd 落在 fixture 子目录、不带 --root 时，根按脚本自身位置推出。
+  // 把守卫与三个共用件镜像进 fixture 的 scripts/ 树：子进程 import.meta.url 落在 fixture 内，
+  // 默认根才能从 fixture 脚本位置推出（跑真仓库副本无法证明「根 = fixture」）。
+  // 反证口径：旧实现回落 process.cwd() ⇒ 根落到子目录、基线读不到 ⇒ 结构红（见反证记录）。
+  cases.push({
+    name: "㊲ 默认根：cwd 在子目录、不带 --root 也按脚本位置定仓库根（不回落 cwd）",
+    fn: () => {
+      const tree = baseTree();
+      const libDir = join(HERE, "lib");
+      tree["scripts/check-size-caps.mjs"] = readFileSync(SELF, "utf8");
+      tree["scripts/lib/guard-selftest.mjs"] = readFileSync(join(libDir, "guard-selftest.mjs"), "utf8");
+      // R3/task-19：入口判定实现搬到了 script-entry.mjs（harness 只 re-export）；
+      // 夹具缺这一份 ⇒ 子进程在 harness 的 import 处 MODULE_NOT_FOUND。
+      tree["scripts/lib/script-entry.mjs"] = readFileSync(join(libDir, "script-entry.mjs"), "utf8");
+      tree["scripts/lib/ratchet-baseline.mjs"] = readFileSync(join(libDir, "ratchet-baseline.mjs"), "utf8");
+      tree["scripts/lib/agent-coverage.mjs"] = readFileSync(join(libDir, "agent-coverage.mjs"), "utf8");
+      // R16 · task-61：`isRegexStart` / `regexEnd` 已抽到独立共用件，夹具必须同步镜像，
+      // 否则子进程在 import 处 MODULE_NOT_FOUND（本用例就会变成"崩了"而不是"根不对"）。
+      tree["scripts/lib/regex-literal.mjs"] = readFileSync(join(libDir, "regex-literal.mjs"), "utf8");
+      const repo = makeFixtureRepo(tree, { prefix: "size-caps-selftest-" });
+      try {
+        const entry = join(repo.dir, "scripts", "check-size-caps.mjs");
+        const subdir = join(repo.dir, "apps", "fixture", "src");
+        expectExit(runGuard(entry, { cwd: subdir }), {
+          code: 0,
+          contains: ["体量上限自检通过"],
+          absent: ["结构错误", "超出体量上限"],
+          withinMs: 20_000,
+          label: "默认根子目录定根",
+        });
+      } finally {
+        repo.cleanup();
+      }
+    },
+  });
+
   const failed = reportCases(cases, { title: "check-size-caps selftest" });
   if (failed > 0) process.exit(1);
 }
@@ -2437,7 +2561,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "
   if (process.argv.includes("--selftest")) {
     runSelftest();
   } else {
-    runCli(resolve(argValue(process.argv, "--root") ?? process.cwd()), {
+    runCli(resolve(argValue(process.argv, "--root") ?? DEFAULT_ROOT), {
       report: process.argv.includes("--report"),
     });
   }

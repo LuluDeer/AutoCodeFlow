@@ -26,14 +26,17 @@ import { Steps,
   Spin,
   Tag,
   Divider,
-  Tooltip,
   Row,
   Col,
   Input,
   theme,
-  Radio } from 'antd';
+  Radio,
+  Grid } from 'antd';
 import { message } from '../utils/toast';
 import PageHeader from '../components/PageHeader';
+// V5（2026-11 详情页打磨）：向导私有版式（左侧步骤轨 + 右侧当前步）。
+// 只消费 --cx-* / --acf-* 令牌，类名作用域 `cdp-`。
+import '../styles/detail-pages-v5.css';
 import StateError from '../components/StateError';
 import {
   DownloadOutlined,
@@ -47,9 +50,10 @@ import {
   CloseCircleOutlined,
   EyeOutlined,
   EyeInvisibleOutlined,
-  InfoCircleOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+// 命令块/要求行外提（本页棘轮已顶格；两者只吃 props，与向导状态零耦合）
+import { CodeBlock, ReqRow } from './executor-install/InstallBlocks';
 import { executorPackagesApi, ExecutorPackage } from '../api/executor-packages';
 import { executorsApi, Executor, InstallCmdResult } from '../api/executors';
 import { showApiError } from '../utils/error';
@@ -152,66 +156,14 @@ export function classifyOneClickPlatform(platform?: string): 'windows' | 'darwin
   return 'unknown';
 }
 
-const CODE_BLOCK_STYLE: React.CSSProperties = {
-  background: '#1d1e27',
-  borderRadius: 6,
-  padding: '12px 16px',
-  position: 'relative',
-  fontFamily: 'monospace',
-  fontSize: 13,
-  color: '#e8e8e8',
-  wordBreak: 'break-all',
-  lineHeight: 1.6,
-};
-
-function CodeBlock({ code, label }: { code: string; label: string }) {
-  const { t } = useTranslation();
-  return (
-    <div style={CODE_BLOCK_STYLE}>
-      <span style={{ whiteSpace: 'pre-wrap' }}>{code}</span>
-      <Tooltip title={t('install.copy')}>
-        <Button
-          type="text"
-          size="small"
-          icon={<CopyOutlined />}
-          style={{ position: 'absolute', top: 6, right: 6, color: '#aaa' }}
-          // UX-04（本轮体验审查）：此前 `.then(() => message.success(...))`
-          // **没有 rejection handler**——剪贴板被拒时点了没反应也无报错，
-          // 用户以为命令已复制。改用统一封装按真实结果反馈。
-          onClick={async () => {
-            const ok = await copyText(code);
-            if (ok) {
-              message.success(t('install.copiedLabel', { label }));
-            } else {
-              message.error(t('install.copyFail'));
-            }
-          }}
-          aria-label={t('install.copyLabel', { label })}
-        />
-      </Tooltip>
-    </div>
-  );
-}
-
-function ReqRow({ label, note }: { label: string; note?: string }) {
-  // F-15（DEEP_REVIEW 0ef3bbe）：主色图标走 antd token，暗色主题自适应。
-  const { token } = theme.useToken();
-  return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
-      <InfoCircleOutlined style={{ color: token.colorPrimary, marginTop: 3 }} />
-      <div>
-        <Text>{label}</Text>
-        {note && <div><Text type="secondary" style={{ fontSize: 12 }}>{note}</Text></div>}
-      </div>
-    </div>
-  );
-}
 
 export default function ExecutorInstallWizardPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充/提示/成功色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
+  // V5：步骤轨方向随断点（<lg 横向单行、≥lg 纵向两栏），见下方 cdp-wizard 注释。
+  const screens = Grid.useBreakpoint();
   const platformLabels = PLATFORM_LABELS(t);
   const typeLabels = TYPE_LABELS(t);
   const [currentStep, setCurrentStep] = useState(0);
@@ -239,6 +191,12 @@ export default function ExecutorInstallWizardPage() {
   const [foundExecutor, setFoundExecutor] = useState<Executor | null>(null);
   const [pollTimedOut, setPollTimedOut] = useState(false);
   /**
+   * UIAUD-B1-P1-2：轮询失败可见错误态。轮询 tick 的 `executorsApi.list()` 失败
+   * 旧实现静默 ignore——中台不可达时用户对着「正在等待执行器上线」的转圈干等
+   * 300s。现在失败置 pollError（页内 StateError + 重试入口），成功一拍即清除。
+   */
+  const [pollError, setPollError] = useState<unknown>(null);
+  /**
    * P1-22（UX-AUDIT-2026-09-21）：基线快照获取失败。
    *
    * 拿不到基线就不能进第 5 步——否则"只认本次新出现的执行器"这条判据退化为
@@ -255,6 +213,19 @@ export default function ExecutorInstallWizardPage() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /**
+   * R5/task-24②：本组件是否仍挂载。轮询 `tick` 末尾**无条件**续期
+   * `setTimeout(tick, POLL_INTERVAL_MS)`，而 `await executorsApi.list()` 落地时
+   * 组件可能早已卸载（用户点「去执行器列表」离开向导 / 点「重新安装」回第 1 步）。
+   * 卸载时的 `stopPolling()` 只能清掉**当时挂着的那一个** timer：正在飞行的那一拍
+   * 在 await 之后又把下一拍排上 ⇒ 定时器链在页面消失后继续每 5s 打一次**全量**
+   * `GET /executors`，最长持续到 300s 超时窗口，且界面上没有任何东西能解释这批
+   * 请求（比 PERF-10 的隐藏态白打更糟：那个至少还有页面在轮询）。
+   *
+   * 判据贯穿 `tick` 的**全部三条 return**（超时 / 不可见 / 已找到）与末尾续期——
+   * 统一收口在 `scheduleNext()` 里，避免"加了一条路径忘了加守卫"。
+   */
+  const aliveRef = useRef(true);
 
   // UI-16：安装包列表是向导的读入口，失败需页内可见并可重试（此前只有一闪而过的 toast，
   // 步骤 2 的类型/平台选择会静默为空，用户以为「没有可用包」）。
@@ -349,11 +320,36 @@ export default function ExecutorInstallWizardPage() {
     setPolling(false);
   }, []);
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
+  /**
+   * PERF-10（本轮体验审查）：标签页不可见时**跳过本次请求**，只续期下一次定时器。
+   * 安装向导第 5 步在等执行器上线，用户的标准动作正是**切到另一台机器去装执行器**
+   * ——即这台浏览器标签长时间处于隐藏态。原实现不管可见性一直每 5s 打一次
+   * `executorsApi.list()`（全量执行器列表），白白消耗后端与网络；回前台后下一拍
+   * 照常继续，**不丢任何一次检测机会**。
+   *   · 计时**不暂停**（startTime 是绝对时间戳，超时判定照旧按真实时间走）——否则
+   *     用户装到一半切回来会发现"60s 还没到"，与倒计时显示矛盾；
+   *   · 与 ExecutionsPage:105 / ExecutionDetailPage:393 / AppDeploymentPage:155
+   *     三处既有可见性守卫同款。
+   *
+   * 「已上线」判据必须是**本次新出现的执行器**（id 不在进入本步骤前的基线集合里）：
+   * 此前判据只有「status === 'online' 且 lastHeartbeat 比开始时间早不超过 5s」——
+   * 它没有把这个执行器和用户正在装的那台关联起来。任何一台**已经**在心跳的执行器
+   * 都会满足它（心跳 30s 一次、轮询每 5s 一次，而 startTime 是固定值，匹配窗口只增
+   * 不减），于是在已有健康执行器的环境里，第 5 步会在几秒内翻成「执行器已上线」并
+   * **报出另一台执行器的名字**——而用户真正要装的那台可能根本没起来。这一步的全部
+   * 意义就是验证，误报成功比 60s 超时更糟：超时至少给出排查指引。
+   */
   const startPolling = useCallback(
     (startTime: number, knownIds: ReadonlySet<string>) => {
       stopPolling();
       setPolling(true);
       setPollTimedOut(false);
+      setPollError(null);
       setFoundExecutor(null);
       setElapsedSeconds(0);
 
@@ -362,46 +358,46 @@ export default function ExecutorInstallWizardPage() {
       }, 1000);
 
       const tick = async () => {
+        // R5/task-24②：唯一的续期出口。卸载后一律不排下一拍——本组件所有 return
+        // 路径（超时 / 不可见 / 已找到 / 正常续期）都必须过这里，避免漏一条。
+        const scheduleNext = () => {
+          if (!aliveRef.current) return;
+          pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+        };
         const elapsed = Date.now() - startTime;
         if (elapsed >= POLL_TIMEOUT_MS) {
           stopPolling();
           setPollTimedOut(true);
           return;
         }
-        // PERF-10（本轮体验审查）：标签页不可见时**跳过本次请求**，只续期下一次
-        // 定时器。安装向导第 5 步在等执行器上线，用户的标准动作正是**切到另一台
-        // 机器去装执行器**——即这台浏览器标签长时间处于隐藏态。原实现不管可见性
-        // 一直每 5s 打一次 `executorsApi.list()`（全量执行器列表），白白消耗后端
-        // 与网络；回前台后下一拍照常继续，**不丢任何一次检测机会**。
-        //   · 计时**不暂停**（startTime 是绝对时间戳，超时判定照旧按真实时间走）
-        //     ——否则用户装到一半切回来会发现"60s 还没到"，与倒计时显示矛盾；
-        //   · 与 ExecutionsPage:105 / ExecutionDetailPage:393 /
-        //     AppDeploymentPage:155 三处既有可见性守卫同款。
         if (document.visibilityState !== 'visible') {
-          pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+          if (aliveRef.current) pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
           return;
         }
         try {
           const executors = await executorsApi.list();
-          // **必须是本次新出现的执行器**（id 不在进入本步骤前的基线集合里）。
-          //
-          // 此前判据只有「status === 'online' 且 lastHeartbeat 比开始时间早不超过
-          // 5s」——它没有把这个执行器和用户正在装的那台关联起来。任何一台**已经**
-          // 在心跳的执行器都会满足它（心跳 30s 一次、轮询每 5s 一次，而 startTime
-          // 是固定值，匹配窗口只增不减），于是在已有健康执行器的环境里，第 5 步会
-          // 在几秒内翻成「执行器已上线」并**报出另一台执行器的名字**——而用户真正
-          // 要装的那台可能根本没起来。这一步的全部意义就是验证，误报成功比 60s
-          // 超时更糟：超时至少给出排查指引。
+          // R5/task-24②：await 期间可能已卸载 —— 落地后先判活再碰 state/定时器
+          // （卸载后 setState 是 React 的无操作警告路径，续期才是真缺陷）。
+          if (!aliveRef.current) return;
           const recent = findNewlyOnlineExecutor(executors, knownIds);
           if (recent) {
             stopPolling();
             setFoundExecutor(recent);
             return;
           }
-        } catch {
-          // ignore
+          // UIAUD-B1-P1-2：单次轮询成功 ≠ 网络健康恢复，成功即清零错误态。
+          setPollError(null);
+        } catch (err: unknown) {
+          if (!aliveRef.current) return;
+          // UIAUD-B1-P1-2：轮询失败不再静默——旧实现 `catch { // ignore }` 会把
+          // 「中台连不上 / 会话过期」吞成「继续等」，用户守着转圈直到 300s 超时
+          // 才知道出问题。改为：错误态可见（StateError 展示）+「重试检测」按钮
+          // （重取基线、从头计窗口，与 handleGoToStep4 同一入口）。轮询本身继续
+          // 排下一拍（瞬时抖动自愈，成功一拍即清错误态），错误不再伪装成
+          // 「正在等待执行器上线」。
+          setPollError(err);
         }
-        pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
+        scheduleNext();
       };
 
       pollTimerRef.current = setTimeout(tick, POLL_INTERVAL_MS);
@@ -507,7 +503,7 @@ export default function ExecutorInstallWizardPage() {
   const envVarBlock = envKeysForMode.map((k) => `${k}=${envVarValues[k]}`).join('\n');
 
   return (
-    <div>
+    <div className="cdp-page">
       {/* UI-03/UI-08：页头标准化（返回按钮迁入 PageHeader extra，行为不变） */}
       <PageHeader
         title={t('install.title')}
@@ -536,17 +532,33 @@ export default function ExecutorInstallWizardPage() {
       ) : null}
 
       {/* UI 打磨（用户反馈）：去掉 maxWidth 900——宽屏右侧留大片空白，改随内容区全宽 */}
-      <Steps
-        current={currentStep}
-        style={{ marginBottom: 32 }}
-        items={[
-          { title: t('install.step1'), icon: <DesktopOutlined /> },
-          { title: t('install.step2'), icon: <DownloadOutlined /> },
-          { title: t('install.step3'), icon: <KeyOutlined /> },
-          { title: t('install.step4'), icon: <CodeOutlined /> },
-          { title: t('install.step5'), icon: <CheckCircleOutlined /> },
-        ]}
-      />
+      {/* V5：向导的**步骤感**。
+          此前结构是「一条横向 Steps + 下面线性堆叠的 10 张 antd Card」：Steps 只有
+          一个 current 高亮，滚过一屏后「我在第几步」完全丢失；每张卡片还各自带
+          投影，读起来像十块互不相干的表单。
+          现在：外层 `cdp-wizard` 是两列网格——左列纵向 Steps 常驻（sticky，带
+          每一步的一行说明），右列只放**当前步**的卡片。因为 5 个 step 分支是
+          同层兄弟（`{currentStep === n && <Card/>}`），它们会自动落到第二列，
+          不需要给分支包新容器（也就不动任何条件渲染语义）。
+          `<1200px` 退回单列、Steps 回到顶部横条。 */}
+      <div className="cdp-wizard">
+        <div className="cdp-wizard-steps">
+          {/* antd 6 起 `direction` 已 deprecated（控制台 warn），纵向轨用
+              `orientation`。窄屏（<980px）退回横向 Steps：纵向 5 行在 390px 下
+              要占掉 260px 首屏高度，而横向条只占一行——步骤感保留，正文先露出。 */}
+          <Steps
+            orientation={screens.lg ? 'vertical' : 'horizontal'}
+            current={currentStep}
+            items={[
+              { title: t('install.step1'), icon: <DesktopOutlined /> },
+              { title: t('install.step2'), icon: <DownloadOutlined /> },
+              { title: t('install.step3'), icon: <KeyOutlined /> },
+              { title: t('install.step4'), icon: <CodeOutlined /> },
+              { title: t('install.step5'), icon: <CheckCircleOutlined /> },
+            ]}
+          />
+        </div>
+        <div className="cdp-wizard-main">
 
       {/* Step 0: 系统要求 */}
       {currentStep === 0 && (
@@ -964,7 +976,23 @@ export default function ExecutorInstallWizardPage() {
             {t('install.step5Desc')}
           </Paragraph>
 
-          {polling && !foundExecutor && !pollTimedOut && (
+          {/* UIAUD-B1-P1-2：轮询请求失败 → 页内可见错误态 + 手动重试（重取基线
+              并重启检测）。此时转圈停显——「等待执行器上线」与「检测请求失败」
+              是两个互斥的诚实状态；下一拍自动重试成功会清掉本错误块回到等待态。 */}
+          {pollError !== null && !foundExecutor && !pollTimedOut && (
+            <div style={{ marginBottom: 24 }}>
+              <StateError
+                error={pollError}
+                title={t('install.pollErrorTitle')}
+                onRetry={() => { void handleGoToStep4(); }}
+              />
+              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
+                {t('install.pollErrorRetryHint')}
+              </Typography.Paragraph>
+            </div>
+          )}
+
+          {polling && !foundExecutor && !pollTimedOut && !pollError && (
             <div style={{ textAlign: 'center', padding: '40px 0' }}>
               <Spin size="large" indicator={<SyncOutlined spin style={{ fontSize: 48, color: token.colorPrimary }} />} />
               <div style={{ marginTop: 20, color: token.colorTextSecondary, fontSize: 15 }}>{t('install.awaiting')}</div>
@@ -1053,6 +1081,8 @@ export default function ExecutorInstallWizardPage() {
           </Space>
         </Card>
       )}
+        </div>
+      </div>
     </div>
   );
 }

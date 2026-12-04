@@ -254,10 +254,27 @@ class TestRequestBodySizeLimit:
 
     @pytest.fixture()
     def size_client(self):
+        # TEST-CLOCK（审计 optimization-2026-12-01 test-suite.md P5 第 3 项）：
+        # `main.lifespan` 里有**两处真实等待**，都与本节要守的「Content-Length
+        # 预检 + 流式计数」双闸无关，但每个 TestClient 实例都要各付一次：
+        #   1) 启动的中台可达性探测失败会 `await asyncio.sleep(1)` + `sleep(2)`
+        #      退避重试 ⇒ 无 admin-api 的环境白等 3.0s（实测 setup 3.02s/例）。
+        #      仓内既有用法就是把它换成恒成功的替身（test_callback_persistence /
+        #      test_maintenance / test_kill 共 6 处），这里沿用；
+        #   2) 停机 drain 先 `_callback_retry_stop.set()` 再等后台重发任务收尾，
+        #      而该任务正卡在 `asyncio.sleep(CALLBACK_RETRY_SWEEP_INTERVAL_SECONDS)`
+        #      （1.0s）里 ⇒ teardown 固定白等 1.0s。把**扫描间隔**换成 10ms
+        #      后，stop 判定在 10ms 内被看到（语义不变：仍然是「等一轮扫描结束
+        #      再退出」，只是那一轮变短了）。
+        from routers import execute as execute_module
+
         from main import app
 
-        with TestClient(app, headers={'Authorization': 'Bearer testsecret'}) as c:
-            yield c
+        with patch('main.check_admin_api_connectivity',
+                   new=AsyncMock(return_value=True)), \
+             patch.object(execute_module, 'CALLBACK_RETRY_SWEEP_INTERVAL_SECONDS', 0.01):
+            with TestClient(app, headers={'Authorization': 'Bearer testsecret'}) as c:
+                yield c
 
     def test_oversized_content_length_rejected_413(self, size_client):
         payload = {'executionId': 'exec-big', 'task': {'runtime': 'python'}}

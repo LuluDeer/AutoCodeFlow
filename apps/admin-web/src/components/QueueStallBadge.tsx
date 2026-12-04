@@ -26,7 +26,7 @@
  * ③ **只有「真的读到且不���摆」才允许不显示**。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Tooltip } from "antd";
+import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
 
@@ -106,9 +106,16 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
   if (state.error) {
     return (
       <Tooltip title={t("agents.queueStall.loadFailHint")}>
-        <Button size="small" danger type="text" onClick={() => void load()} data-testid="queue-stall-load-fail">
-          {t("agents.queueStall.loadFail")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="queue-stall-load-fail"
+        >
+          <span className="cx-stat-label">{t("agents.queueStall.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.queueStall.loadFail")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -117,9 +124,16 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
   if (state.degraded) {
     return (
       <Tooltip title={t("agents.queueStall.degradedHint")}>
-        <Button size="small" type="text" onClick={() => void load()} data-testid="queue-stall-degraded">
-          {t("agents.queueStall.degraded")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="queue-stall-degraded"
+        >
+          <span className="cx-stat-label">{t("agents.queueStall.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.queueStall.degraded")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -144,9 +158,15 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
         .filter(Boolean)
         .join(" ")}
     >
-      <Button size="small" danger type="text" onClick={onJump} data-testid="queue-stall-jump">
-        {t("agents.queueStall.label")}
-      </Button>
+      <button
+        type="button"
+        className="cx-stat qp-stat"
+        onClick={onJump}
+        data-testid="queue-stall-jump"
+      >
+        <span className="cx-stat-label">{t("agents.queueStall.label")}</span>
+        <span className="cx-stat-value cx-stat-value--danger">{state.pendingJobs}</span>
+      </button>
     </Tooltip>
   );
 }

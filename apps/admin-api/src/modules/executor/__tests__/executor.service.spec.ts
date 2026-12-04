@@ -1,3 +1,10 @@
+// correctness #3 阶段 ⑤：闸键模板的三处**源码级契约断言**要读源文本
+// （scheduler spec 钉 callback 侧同一手法）。
+// correctness #3 阶段 ⑤：广播占坑释放闸（@Optional 注入；本组用例用替身证明
+// 「已占 ⇒ 不减格」「闸不可用 ⇒ fail-open」两条分支）。
+import { RedisLockService } from "../../../common/services/redis-lock.service";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Test } from "@nestjs/testing";
 import { getQueueToken } from "@nestjs/bullmq";
 import { getRepositoryToken } from "@nestjs/typeorm";
@@ -15,6 +22,9 @@ import {
   ExecutorService,
   EXECUTOR_LIST_LIMIT,
   __resetTruncationWarnStateForTest,
+  // REC-01-broadcast-undecidable：per-row warn 的「每进程每 id 一次」记忆表
+  // 是模块级 Set，跨用例残留会让「只 warn 一次」的断言假绿。
+  __resetUndecidableBroadcastWarnForTest,
   // RT-BUDGET-01：触发令牌 → 预算桶（user/internal）的唯一映射
   retryKindForTrigger,
 } from "../executor.service";
@@ -258,6 +268,8 @@ describe("ExecutorService (__tests__)", () => {
     }).compile();
     service = module.get(ExecutorService);
     jest.clearAllMocks();
+    // 模块级 warn 记忆表逐用例清零（理由见 import 处注释）。
+    __resetUndecidableBroadcastWarnForTest();
   });
 
   describe("register", () => {
@@ -446,13 +458,18 @@ describe("ExecutorService (__tests__)", () => {
       // 「task_executions.executorId 从未落库 → `executorId = $1` 恒命中 0 行
       // → 重启恢复静默失效」这个真实缺陷。现补形态断言，让"列没落库"这类
       // 漏写在**调用形态**上就可见（落库侧另有 task.processor.spec 的补口）。
+      //
+      // correctness #3 阶段 ⑤：`where` 变成**两个维度的并集**（单播行身份 /
+      // 广播目标集合），故断言落在 `where[0]` 这个单播分支上——本用例守护的
+      // 「单播必须按行身份、不得回落地址」语义一字未变。
       const findWhere = (
         execRepo.find.mock.calls[0][0] as {
-          where: Record<string, unknown>;
+          where: Array<Record<string, unknown>>;
         }
       ).where;
-      expect(findWhere.executorId).toBe(existing.id);
-      expect(findWhere).not.toHaveProperty("executorAddress");
+      expect(findWhere[0].executorId).toBe(existing.id);
+      expect(findWhere[0]).not.toHaveProperty("executorAddress");
+      expect(findWhere[1]).not.toHaveProperty("executorAddress");
     });
 
     it("NETOPT-E P2-1: recovery does not batch-release slots; count is zeroed by save", async () => {
@@ -3823,6 +3840,92 @@ describe("ExecutorService (__tests__)", () => {
       expect(results).toHaveLength(1);
     });
 
+    // correctness #3 根治（阶段 ②）：扇出目标集合必须落到执行行上。
+    //
+    // 反证（旧实现必红）：`dispatchBroadcast` 此前**只**返回 successes，对入参
+    // `execution` 一个字段都不写 ⇒ 下面三条断言的 received 都是 `undefined`。
+    describe("broadcastTargetIds (correctness #3 phase ②)", () => {
+      /** 独立执行行：外层 describe 的 `execution` 是跨用例共享的 const。 */
+      const mkExecution = () =>
+        ({ id: "exec-targets", params: {} }) as unknown as TaskExecution;
+
+      it("writes exactly the ACCEPTED target executor ids (failures excluded)", async () => {
+        executorRepo.find.mockResolvedValue([
+          { id: "e1", address: "host1:3002", status: ExecutorStatus.ONLINE },
+          { id: "e2", address: "host2:3002", status: ExecutorStatus.ONLINE },
+          { id: "e3", address: "host3:3002", status: ExecutorStatus.ONLINE },
+        ]);
+        mockedAxios.post
+          .mockResolvedValueOnce({ data: { ok: true } })
+          .mockRejectedValueOnce(new Error("host2 down"))
+          .mockResolvedValueOnce({ data: { ok: true } });
+
+        const exec = mkExecution();
+        const results = await service.dispatchBroadcast(task, exec);
+
+        expect(results).toHaveLength(2);
+        // 只有接单的 e1/e3。派发失败的 e2 一旦进集合，sweep 的
+        // 「所有目标都已 kill / 已回调 / 已离线」判据就会永远等一个**从未接单**
+        // 的目标（它不会回调，也不会被 kill 到）。
+        expect(exec.broadcastTargetIds).toEqual(["e1", "e3"]);
+      });
+
+      it("de-duplicates by executor id (same-address rows are distinct targets)", async () => {
+        // ADR-017 阶段 3 起同址多行并存是合法形态 ⇒ 地址不能当去重键。
+        executorRepo.find.mockResolvedValue([
+          { id: "row-a", address: "host1:3002", status: ExecutorStatus.ONLINE },
+          { id: "row-b", address: "host1:3002", status: ExecutorStatus.ONLINE },
+        ]);
+        mockedAxios.post.mockResolvedValue({ data: { ok: true } });
+
+        const exec = mkExecution();
+        await service.dispatchBroadcast(task, exec);
+
+        expect(exec.broadcastTargetIds).toEqual(["row-a", "row-b"]);
+      });
+
+      it("leaves the column untouched when the whole fan-out fails (cleanup on failure)", async () => {
+        executorRepo.find.mockResolvedValue([
+          { id: "e1", address: "host1:3002", status: ExecutorStatus.ONLINE },
+        ]);
+        mockedAxios.post.mockRejectedValue(new Error("timeout"));
+
+        const exec = mkExecution();
+        await expect(service.dispatchBroadcast(task, exec)).rejects.toThrow();
+
+        // 一个目标都没接单 ⇒ 不写（undefined = 不进 ownedPatch ⇒ 行上保持 NULL）。
+        // 写一个「全部目标」的集合会让 sweep 拿它当活性判据、产物面拿它当白名单。
+        expect(exec.broadcastTargetIds).toBeUndefined();
+      });
+
+      it("refuses to persist a truncated set above the ceiling (fail-safe to NULL)", async () => {
+        // 上限 1000（BROADCAST_TARGET_IDS_MAX）：超限不截断落库，退回
+        // 「没有目标集合」的安全侧行为。
+        executorRepo.find.mockResolvedValue(
+          Array.from({ length: 1001 }, (_, i) => ({
+            id: `e${i}`,
+            address: `host${i}:3002`,
+            status: ExecutorStatus.ONLINE,
+          })),
+        );
+        mockedAxios.post.mockResolvedValue({ data: { ok: true } });
+        const warnSpy = jest.spyOn(
+          (service as unknown as { logger: Logger }).logger,
+          "warn",
+        );
+
+        const exec = mkExecution();
+        await service.dispatchBroadcast(task, exec);
+
+        expect(exec.broadcastTargetIds).toBeUndefined();
+        expect(
+          warnSpy.mock.calls.some((c) =>
+            String(c[0]).includes("above the 1000 ceiling"),
+          ),
+        ).toBe(true);
+      });
+    });
+
     // R-06（DEEP_REVIEW 0ef3bbe）: broadcast 占坑——每个被接受（fulfilled）的
     // 目标执行器 runningTaskCount 必须原子 +1，广播负载才对容量闸门可见；派发失败
     // 的执行器不得占坑（否则从未接单却被计数）。
@@ -4811,12 +4914,18 @@ describe("ExecutorService (__tests__)", () => {
     it("conditionally marks FAILED and releases exactly one slot with a warning", async () => {
       await service.detectLostExecutions();
       // rt-1：扫描只投影 5 列（日志追加走 SQL 表达式，不再物化 logs 列）。
+      // correctness #3 阶段 ⑤：+1 列 `broadcastTargetIds`——广播行的身份列恒为
+      // 空，缺这一列就无从按目标判活性（旧实现因此把还在跑的广播行判成丢失）。
       expect(qb.select).toHaveBeenCalledWith([
         "exec.id",
         "exec.taskId",
         "exec.executorAddress",
         "exec.startTime",
         "exec.status",
+        "exec.broadcastTargetIds",
+        // correctness #3 阶段 ⑤（存量收口）：区分「无目标集合的广播行」与同形
+        // 单播行只能靠这一列（两者的 targetIds/address 都可能同时为空）。
+        "exec.isBroadcast",
       ]);
       expect(qb.update).toHaveBeenCalledWith(TaskExecution);
       // A1: 条件 UPDATE 走统一入口；扫描路径的门槛是 [RUNNING]（旧实现口语
@@ -7237,6 +7346,674 @@ describe("ExecutorService (__tests__)", () => {
       await expect(svc.rotateToken(row.id)).resolves.toHaveProperty("token");
     });
   });
+
+  // ══════════════════════════════════════════════════════════════════════
+  // correctness #3 根治（阶段 ⑤）：广播行的**重启恢复**与**丢失检测**
+  //
+  // 病根（上一轮之后仍存在）：阶段 ② 把扇出目标集合落到了
+  // `task_executions.broadcastTargetIds`（迁移 1790000000202），sweep 已按
+  // 目标判定，但这两条路径仍按 `executorId` / `executorAddress` 选行——而
+  // 广播行的身份列**恒为空**（扇出 N 台，一个执行行只能落一个身份）⇒
+  // 一行都选不中：
+  //   · 重启恢复：本执行器重启时它的广播行进不了候选集 ⇒ 目标上的执行作废
+  //     了却没人终态化、占坑也没人逐目标释放（容量永久虚高）；
+  //   · 丢失检测：`executorMap.get(exec.executorAddress)` 对广播行恒 miss ⇒
+  //     只要越过超时窗就必判丢失——机队还在跑也照判。
+  //
+  // 判据口径（本组用例逐条钉住）：
+  //   ① 只有**所有**目标都已重启 / 已离线 / 行已删，才终态化整行（任一目标
+  //      可能还在跑 ⇒ 不终态化，只记可观测并留给 sweep）；
+  //   ② 终态化后的收尾是**逐目标**：`releaseBroadcastSlotById`（按 id 减
+  //      `broadcastReservedCount`，同址多行不会减到兄弟行）+ 逐目标 kill；
+  //   ③ 丢失检测按目标**在线状态 + 心跳新鲜度**判，任一在线 ⇒ skip + deferred；
+  //   ④ 单行目标数 > 16 ⇒ 保守路径（不自动终态 + warn），与产物鉴权扫描上限
+  //      同口径，避免 1000 目标 × 逐目标判定风暴。
+  // 反证（手测，见任务书 e 项）：把候选查询改回「只按 executorId 选行」⇒
+  // a/b 立刻红（广播行根本不在候选集里）。
+  describe("correctness #3-⑤ 广播行：重启恢复 / 丢失检测纳入目标集合", () => {
+    let warn: jest.SpyInstance;
+    let kill: jest.SpyInstance;
+
+    /** 广播行：身份列恒为空 + 声明的目标集合（与 dispatchBroadcast 的落库形同）。 */
+    const broadcastRow = (overrides: Record<string, unknown> = {}) => ({
+      id: "bexec-1",
+      taskId: "task-1",
+      status: ExecutionStatus.RUNNING,
+      executorId: null,
+      executorAddress: null,
+      startTime: new Date(Date.now() - 10 * 60_000),
+      broadcastTargetIds: ["row-a", "row-b", "row-c"],
+      ...overrides,
+    });
+
+    /** 目标行快照（重启恢复 / 丢失检测共用的读取面）。 */
+    const targetRow = (
+      overrides: Record<string, unknown> & { id: string },
+    ) => ({
+      address: `host-${overrides.id}:3002`,
+      status: ExecutorStatus.ONLINE,
+      executorStartedAt: null,
+      lastHeartbeat: new Date(),
+      ...overrides,
+    });
+
+    /** 释放语句的 (参数) 列表——按 id 减 broadcastReservedCount 的逐目标证据。 */
+    const releaseTargetIds = () =>
+      executorRepo.createQueryBuilder.mock.results.map(
+        (r: any) => r.value.where.mock.calls[0]?.[1]?.id,
+      );
+
+    /**
+     * 候选查询里「**本执行器是这条广播行的目标之一**」那一维。
+     *
+     * 为什么必须钉**查询形态**而不只钉行为：`execRepo.find` 是整块替身（谓词
+     * 被忽略），只断言「广播行被终态化了」的用例对「谓词根本没写到广播维度」
+     * 完全无感——本仓已踩过这个坑（见 NETOPT-D P3-2 用例头注：8 处重启恢复用例
+     * 全绿，却没发现 `executorId` 从未落库）。所以反证（把 where 改回只按
+     * executorId 选行）必须让本组用例红，靠的就是这里的形态断言。
+     */
+    const broadcastPredicateParams = (callIndex = 0) => {
+      const findArg = execRepo.find.mock.calls[callIndex][0] as {
+        where: Array<Record<string, any>>;
+      };
+      expect(Array.isArray(findArg.where)).toBe(true);
+      expect(findArg.where).toHaveLength(2);
+      // ① 单播维度保持不变（行身份，绝不回落地址）。
+      expect(findArg.where[0]).toEqual({
+        executorId: "row-a",
+        status: ExecutionStatus.RUNNING,
+      });
+      // ② 广播维度：jsonb 包含 + 参数是本执行器 id。
+      const predicate = findArg.where[1].broadcastTargetIds;
+      expect(predicate.type).toBe("raw");
+      const predicateSql = predicate.getSql("TaskExecution.broadcastTargetIds");
+      // 列名必须**带引号**：TypeORM 交给 Raw 的 aliasPath 是未加引号的
+      // `TaskExecution.broadcastTargetIds`，PG 会把未引号的 camelCase 折叠成
+      // 小写 ⇒ `column ... does not exist`，整条恢复查询报错。find 是替身
+      // （谓词根本不执行），这个错在行为断言里永远看不到——只能靠形态断言钉住。
+      expect(predicateSql).toContain('"TaskExecution"."broadcastTargetIds"');
+      expect(predicateSql).toContain("@> :broadcastTarget::jsonb");
+      return predicate._objectLiteralParameters as Record<string, string>;
+    };
+
+    beforeEach(() => {
+      warn = jest
+        .spyOn((service as any).logger, "warn")
+        .mockImplementation(() => undefined);
+      kill = jest
+        .spyOn(service, "notifyExecutorKill")
+        .mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+      kill.mockRestore();
+    });
+
+    it("a) 三目标全部重启 ⇒ 终态化整行 + 逐目标释放 + 逐目标 kill", async () => {
+      // 三台都在执行开始之后重启（executorStartedAt 晚于 startTime）；
+      // row-c 干脆已判离线——两种「这台上的执行不可能再产出结果」的形态。
+      const restartedAt = new Date(Date.now() - 5 * 60_000);
+      execRepo.find.mockResolvedValue([broadcastRow()]);
+      executorRepo.find.mockResolvedValue([
+        targetRow({ id: "row-a", executorStartedAt: restartedAt }),
+        targetRow({ id: "row-b", executorStartedAt: restartedAt }),
+        targetRow({
+          id: "row-c",
+          status: ExecutorStatus.OFFLINE,
+          lastHeartbeat: null,
+        }),
+      ]);
+      // 不安排重试：本用例聚焦收尾动作（重试链路由既有用例覆盖）。
+      taskRepo.findBy.mockResolvedValue([]);
+
+      const failed = await (service as any).failRunningExecutionsAfterRestart(
+        "host-a:3002",
+        new Date(Date.now() - 60_000),
+        "row-a",
+      );
+
+      // 候选集必须两个维度取并（反证锚点：改回只按身份列选行 ⇒ 本例红）。
+      expect(JSON.parse(broadcastPredicateParams().broadcastTarget)).toEqual([
+        "row-a",
+      ]);
+      // ── 终态化（与单播同一条批量路径：transitionToTerminal）───────────
+      expect(failed).toBe(1);
+      const terminalQb = execRepo.createQueryBuilder.mock.results[0].value;
+      expect(terminalQb.where).toHaveBeenCalledWith(
+        '"id" IN (:...ids) AND "status" IN (:...gate)',
+        { ids: ["bexec-1"], gate: [ExecutionStatus.RUNNING] },
+      );
+      expect(terminalQb.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ExecutionStatus.FAILED,
+          failureReason: ExecutionFailureReason.EXECUTOR_RESTART,
+        }),
+      );
+      // ── 逐目标释放：三台各减一次（按 id，绝不按地址）─────────────────
+      expect(releaseTargetIds()).toEqual(["row-a", "row-b", "row-c"]);
+      expect(
+        executorRepo.createQueryBuilder.mock.results.every(
+          (r: any) => r.value.execute.mock.calls.length === 1,
+        ),
+      ).toBe(true);
+      // ── 逐目标 kill：带目标自己的 executorId（地址不唯一，不能按地址寻路）
+      expect(kill).toHaveBeenCalledTimes(3);
+      expect(kill).toHaveBeenCalledWith("bexec-1", "host-row-a:3002", "row-a");
+      expect(kill).toHaveBeenCalledWith("bexec-1", "host-row-b:3002", "row-b");
+      expect(kill).toHaveBeenCalledWith("bexec-1", "host-row-c:3002", "row-c");
+      // ── 可观测：一行聚合 warn，点名「全部目标都已不可能在跑」──────────
+      expect(
+        warn.mock.calls
+          .map((c) => String(c[0]))
+          .some(
+            (m) =>
+              m.includes("correctness #3-⑤") &&
+              m.includes("all 3 declared target(s) restarted"),
+          ),
+      ).toBe(true);
+    });
+
+    it("b) 只有 1/3 目标重启 ⇒ 不终态化（其它目标可能还在跑）+ 有观测", async () => {
+      // row-a（本次重启的那台）作废；row-b / row-c 仍在线且**没有**重启
+      // （executorStartedAt 早于执行开始）⇒ 这两台上的副本可能还在跑。
+      const neverRestarted = new Date(Date.now() - 60 * 60_000);
+      execRepo.find.mockResolvedValue([broadcastRow()]);
+      executorRepo.find.mockResolvedValue([
+        targetRow({ id: "row-a", executorStartedAt: new Date() }),
+        targetRow({ id: "row-b", executorStartedAt: neverRestarted }),
+        targetRow({ id: "row-c", executorStartedAt: neverRestarted }),
+      ]);
+      taskRepo.findBy.mockResolvedValue([]);
+
+      const failed = await (async () =>
+        (service as any).failRunningExecutionsAfterRestart(
+          "host-a:3002",
+          new Date(Date.now() - 60_000),
+          "row-a",
+        ))();
+
+      expect(failed).toBe(0);
+      // 广播行**进了候选集**（这是本项修复的前提）：谓词缺广播维度时它连判定
+      // 都到不了，本组用例因此对「改回按地址选行」敏感。
+      expect(JSON.parse(broadcastPredicateParams().broadcastTarget)).toEqual([
+        "row-a",
+      ]);
+      // 一行都没终态化、一个槽位都没释放、一条 kill 都没发。
+      expect(execRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(executorRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(kill).not.toHaveBeenCalled();
+      // 观测：点名被推迟的行、可能还在跑的目标、以及「留给 sweep」的去向。
+      const deferred = warn.mock.calls
+        .map((c) => String(c[0]))
+        .find((m) =>
+          m.includes(
+            "restart recovery deferred for broadcast execution bexec-1",
+          ),
+        );
+      expect(deferred).toBeDefined();
+      expect(deferred).toContain("2/3 target(s) may still be running");
+      expect(deferred).toContain("row-b");
+      expect(deferred).toContain("row-c");
+      expect(deferred).toContain("stale sweep");
+    });
+
+    it("d-restart) 目标数 >16 ⇒ 保守路径：不终态、不读目标、warn", async () => {
+      const ids = Array.from({ length: 17 }, (_, i) => `row-${i}`);
+      execRepo.find.mockResolvedValue([
+        broadcastRow({ broadcastTargetIds: ids }),
+      ]);
+
+      const failed = await (service as any).failRunningExecutionsAfterRestart(
+        "host-a:3002",
+        new Date(Date.now() - 60_000),
+        "row-a",
+      );
+
+      expect(failed).toBe(0);
+      expect(JSON.parse(broadcastPredicateParams().broadcastTarget)).toEqual([
+        "row-a",
+      ]);
+      expect(execRepo.createQueryBuilder).not.toHaveBeenCalled();
+      // 上限是**判定上限**：连目标行都不读（避免 1000 目标 × 逐目标查询风暴）。
+      expect(executorRepo.find).not.toHaveBeenCalled();
+      expect(
+        warn.mock.calls
+          .map((c) => String(c[0]))
+          .some(
+            (m) =>
+              m.includes("17 target(s)") &&
+              m.includes("above the 16-target restart-judgement ceiling"),
+          ),
+      ).toBe(true);
+    });
+
+    it("c1) 丢失检测：全部目标离线 / 行已删 ⇒ 判丢失 + 逐目标释放与 kill", async () => {
+      const row = broadcastRow({ id: "blost-1" });
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([row]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+      // row-a / row-b 已离线（心跳陈旧），row-c 的行已被删除。
+      executorRepo.find.mockResolvedValue([
+        targetRow({
+          id: "row-a",
+          status: ExecutorStatus.OFFLINE,
+          lastHeartbeat: new Date(Date.now() - 3_600_000),
+        }),
+        targetRow({
+          id: "row-b",
+          status: ExecutorStatus.OFFLINE,
+          lastHeartbeat: null,
+        }),
+      ]);
+
+      await service.detectLostExecutions();
+
+      // 列投影必须带上目标集合——否则判定面根本读不到它。
+      expect(qb.select).toHaveBeenCalledWith([
+        "exec.id",
+        "exec.taskId",
+        "exec.executorAddress",
+        "exec.startTime",
+        "exec.status",
+        "exec.broadcastTargetIds",
+        // correctness #3 阶段 ⑤（存量收口）：区分「无目标集合的广播行」与同形
+        // 单播行只能靠这一列（两者的 targetIds/address 都可能同时为空）。
+        "exec.isBroadcast",
+      ]);
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ExecutionStatus.FAILED }),
+      );
+      // 逐目标收尾：被删的 row-c 无处可 kill / 无槽可减 ⇒ 只收两台。
+      expect(releaseTargetIds()).toEqual(["row-a", "row-b"]);
+      expect(kill).toHaveBeenCalledTimes(2);
+      expect(kill).toHaveBeenCalledWith("blost-1", "host-row-a:3002", "row-a");
+      expect(kill).toHaveBeenCalledWith("blost-1", "host-row-b:3002", "row-b");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("Lost execution marked FAILED: execId=blost-1"),
+      );
+    });
+
+    it("c2) 丢失检测：任一目标在线且心跳新鲜 ⇒ 跳过并计 deferred", async () => {
+      const row = broadcastRow({ id: "blost-2" });
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([row]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+      executorRepo.find.mockResolvedValue([
+        targetRow({ id: "row-a", status: ExecutorStatus.ONLINE }),
+        targetRow({
+          id: "row-b",
+          status: ExecutorStatus.OFFLINE,
+          lastHeartbeat: null,
+        }),
+      ]);
+
+      await service.detectLostExecutions();
+
+      expect(qb.set).not.toHaveBeenCalled();
+      expect(kill).not.toHaveBeenCalled();
+      expect(executorRepo.createQueryBuilder).not.toHaveBeenCalled();
+      const messages = warn.mock.calls.map((c) => String(c[0]));
+      expect(
+        messages.some(
+          (m) =>
+            m.includes("skipped broadcast execution blost-2") &&
+            m.includes("row-a"),
+        ),
+      ).toBe(true);
+      // deferred 计数（扫描级观测）：运维据此看「有多少广播行被目标活性挡住」。
+      expect(
+        messages.some((m) =>
+          m.includes("1 broadcast execution(s) deferred this scan"),
+        ),
+      ).toBe(true);
+    });
+
+    it("d-lost) 丢失检测：目标数 >16 ⇒ 保守路径：不判丢失 + warn", async () => {
+      const ids = Array.from({ length: 17 }, (_, i) => `row-${i}`);
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([
+        broadcastRow({ id: "blost-3", broadcastTargetIds: ids }),
+      ]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+
+      await service.detectLostExecutions();
+
+      expect(qb.set).not.toHaveBeenCalled();
+      expect(executorRepo.find).not.toHaveBeenCalled();
+      expect(
+        warn.mock.calls
+          .map((c) => String(c[0]))
+          .some(
+            (m) =>
+              m.includes("skipped broadcast execution blost-3") &&
+              m.includes("above the 16-target liveness-judgement ceiling"),
+          ),
+      ).toBe(true);
+    });
+
+    // ── correctness #3 阶段 ⑤（存量收口）：无目标集合的广播行 ────────────────
+    //
+    // 迁移 1790000000202 **不回填**存量广播行，故线上存在一批
+    // `isBroadcast = true && broadcastTargetIds = NULL` 的行。它们与同形的单播行
+    // 的唯一区别就是 `isBroadcast`（两列都可能同时为空）——旧语义对它们是「超时
+    // 即判丢失、无扇出」，等于**没有任何活性判据**就静默判死。本组用例钉住三分法：
+    //   ① 有地址 ⇒ 按该地址判活（与单播同一套 `executors` 行判定），死则终态 +
+    //      按地址释放 + kill（尽力）；
+    //   ② 既无目标集合也无地址 ⇒ 判不了 ⇒ 跳过 + warn（不终态、不释放、不 kill）。
+    // 反证（2026-12-02 已实测）：把 ① 的判定改回「超时即判死」（删掉「地址在线
+    // 就 continue」那条分支）⇒ a-online 立刻红（`qb.set` 收到 1 次终态写入，
+    // 断言位于本用例第一个 expect，jest exit 1）。
+    // 反方向同样有钉子：`isBroadcast` 为 NULL/false 的同形行（地址快照为空）必须
+    // **照旧**终态化——见上方 "prefers the RETURNING executorAddress over a null
+    // pre-scan snapshot (A1)"：那条用例钉住「单播存量行不会因为本改动被跳过」，
+    // 否则本次收口会把单播行永久留在 RUNNING。
+
+    /** 按地址冲销槽位的调用（单播与「存量广播行按地址收尾」共用同一条 util）。 */
+    const slotReleaseWhereCalls = () =>
+      (
+        executorRepo as unknown as {
+          manager: { createQueryBuilder: jest.Mock };
+        }
+      ).manager.createQueryBuilder.mock.results.flatMap(
+        (r: any) => r.value.where.mock.calls,
+      );
+
+    /** 槽位实际被冲销的次数（地址维度的 release 走 manager 的 builder）。 */
+    const slotReleaseExecuteCount = () =>
+      (
+        (
+          executorRepo as unknown as {
+            manager: { createQueryBuilder: jest.Mock };
+          }
+        ).manager.createQueryBuilder.mock.results as Array<{
+          value: { execute: jest.Mock };
+        }>
+      ).reduce((n, r) => n + r.value.execute.mock.calls.length, 0);
+
+    /** 存量广播行：`broadcastTargetIds = NULL` + `isBroadcast = true`。 */
+    const legacyBroadcastRow = (overrides: Record<string, unknown> = {}) =>
+      broadcastRow({
+        broadcastTargetIds: null,
+        isBroadcast: true,
+        ...overrides,
+      });
+
+    it("a-online) 无目标集合 + 有地址：地址在线且心跳新鲜 ⇒ 不判死", async () => {
+      // 病灶：旧语义在广播行上「恒 miss」执行器行（身份列恒空）⇒ 越过超时窗即
+      // 判死。本行**有**地址，故必须先按该地址查一次 `executors` 行。
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([
+        legacyBroadcastRow({
+          id: "blegacy-1",
+          executorAddress: "host-legacy:3002",
+        }),
+      ]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+      executorRepo.findBy.mockResolvedValue([
+        {
+          address: "host-legacy:3002",
+          status: ExecutorStatus.ONLINE,
+          lastHeartbeat: new Date(),
+        },
+      ]);
+
+      await service.detectLostExecutions();
+
+      // 在线 ⇒ 一行都没终态化、一个槽位都没冲销、一条 kill 都没发。
+      expect(qb.set).not.toHaveBeenCalled();
+      expect(slotReleaseExecuteCount()).toBe(0);
+      expect(kill).not.toHaveBeenCalled();
+      // 走的是**地址**维度：没有去读广播目标行（本行也没有目标可读）。
+      expect(executorRepo.find).not.toHaveBeenCalled();
+      // 判活后既不算 deferred 也不算「不可判」——在线就是正常跳过。
+      expect(
+        warn.mock.calls
+          .map((c) => String(c[0]))
+          .some((m) => m.includes("deferred this scan")),
+      ).toBe(false);
+    });
+
+    it("a-offline) 无目标集合 + 有地址：地址离线 ⇒ 终态 + 按地址释放 + kill", async () => {
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([
+        legacyBroadcastRow({
+          id: "blegacy-2",
+          executorAddress: "host-legacy:3002",
+        }),
+      ]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      qb.execute.mockResolvedValue({
+        affected: 1,
+        raw: [{ id: "blegacy-2", executorAddress: "host-legacy:3002" }],
+      });
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+      executorRepo.findBy.mockResolvedValue([
+        {
+          address: "host-legacy:3002",
+          status: ExecutorStatus.OFFLINE,
+          lastHeartbeat: new Date(Date.now() - 3_600_000),
+        },
+      ]);
+
+      await service.detectLostExecutions();
+
+      // 判死：终态 + **按地址**冲销一格（与单播同一条 util，单条原子语句）。
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ExecutionStatus.FAILED }),
+      );
+      expect(slotReleaseWhereCalls()).toEqual([
+        [
+          expect.stringContaining(
+            `"id" = (SELECT "id" FROM "executors" WHERE "address" = :addr)`,
+          ),
+          { addr: "host-legacy:3002" },
+        ],
+      ]);
+      expect(slotReleaseExecuteCount()).toBe(1);
+      // 与单播的区别：补一条 kill（尽力）——扇出副本可能只是回调通道坏了，
+      // 进程仍在写副作用。寻路只能用地址（存量行没有行身份）。
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(kill).toHaveBeenCalledWith("blegacy-2", "host-legacy:3002");
+      // 逐目标释放（按 id 减 broadcastReservedCount）**不适用**：没有目标集合。
+      expect(executorRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(
+        warn.mock.calls
+          .map((c) => String(c[0]))
+          .some(
+            (m) =>
+              m.includes("Lost execution marked FAILED: execId=blegacy-2") &&
+              m.includes("broadcast row without a target set"),
+          ),
+      ).toBe(true);
+    });
+
+    it("b-undecidable) 无目标集合 + 无地址：跳过 + warn（不终态、不释放、不 kill）", async () => {
+      // 零判活线索：既没有目标 id 可查在线，也没有地址可查执行器行 ⇒ 任何「超时
+      // 即死」的推断都是把「证明不了」伪装成「已证明」。旧语义在这里判死 ⇒ 本例红。
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([
+        legacyBroadcastRow({ id: "blegacy-3", executorAddress: null }),
+      ]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+
+      await service.detectLostExecutions();
+
+      // 不终态化（这是**唯一**能防「机队还在跑却被判死」的保证）。
+      expect(qb.set).not.toHaveBeenCalled();
+      expect(slotReleaseExecuteCount()).toBe(0);
+      expect(kill).not.toHaveBeenCalled();
+      expect(executorRepo.createQueryBuilder).not.toHaveBeenCalled();
+      const messages = warn.mock.calls.map((c) => String(c[0]));
+      const skipped = messages.find((m) =>
+        m.includes("skipped broadcast execution blegacy-3"),
+      );
+      expect(skipped).toBeDefined();
+      expect(skipped).toContain("no broadcast target set");
+      expect(skipped).toContain("no executorAddress");
+      expect(skipped).toContain("NOT marked lost");
+      // REC-01 运维口径：per-row 行自带 taskId + execId，可原样抄成 kill 命令
+      // ——这类行没有任何自动收口路径，清单必须能从日志直接取。
+      expect(skipped).toContain("REC-01-broadcast-undecidable");
+      expect(skipped).toContain("task task-1");
+      expect(skipped).toContain(
+        "POST /api/tasks/task-1/executions/blegacy-3/kill",
+      );
+      // 计 deferred，且单独点出「不可判」这一类（运维据此知道没有自动路径会收口）。
+      expect(
+        messages.some(
+          (m) =>
+            m.includes("1 broadcast execution(s) deferred this scan") &&
+            m.includes("REC-01-broadcast-undecidable: 1 row(s) of that") &&
+            m.includes("ids in the per-row REC-01 warnings"),
+        ),
+      ).toBe(true);
+    });
+
+    it("c-dedupe) 同一行两次扫描 ⇒ per-row warn 只出一条，聚合计数每拍照常", async () => {
+      // 这类行**不会自愈**（本扫描跳过 + scheduler 的 broadcastRowExclusion()
+      // 排除）⇒ 不节流就是每 5 分钟一条、永远刷下去，真告警被埋。口径：
+      //   · per-row：每进程每 id 一条（清单语义）；
+      //   · 聚合行：每拍照常给精确计数（度量语义，不因去重失真）。
+      const qb = execRepo.createQueryBuilder();
+      qb.getMany.mockResolvedValue([
+        legacyBroadcastRow({ id: "blegacy-dup", executorAddress: null }),
+      ]);
+      execRepo.createQueryBuilder.mockReturnValue(qb);
+      taskRepo.findBy.mockResolvedValue([{ id: "task-1", timeout: 300 }]);
+      __resetUndecidableBroadcastWarnForTest();
+
+      await service.detectLostExecutions();
+      await service.detectLostExecutions();
+
+      const messages = warn.mock.calls.map((c) => String(c[0]));
+      // ① per-row 一条不重复（两次扫描只出一条带 exec id 的行）。
+      expect(
+        messages.filter(
+          (m) =>
+            m.includes("REC-01-broadcast-undecidable") &&
+            m.includes("skipped broadcast execution blegacy-dup"),
+        ),
+      ).toHaveLength(1);
+      // ② 聚合行两拍都在，且计数仍是「每拍 1 行判不了」（去重不改计数）。
+      expect(
+        messages.filter((m) =>
+          m.includes("1 broadcast execution(s) deferred this scan"),
+        ),
+      ).toHaveLength(2);
+      expect(
+        messages.filter((m) =>
+          m.includes("REC-01-broadcast-undecidable: 1 row(s) of that"),
+        ),
+      ).toHaveLength(2);
+      // ③ 全程不终态、不释放、不 kill（跳过的语义不因去重变化）。
+      expect(qb.set).not.toHaveBeenCalled();
+      expect(slotReleaseExecuteCount()).toBe(0);
+      expect(kill).not.toHaveBeenCalled();
+    });
+
+    it("SETNX 闸：键已被占 ⇒ 不减格；闸抛错 ⇒ fail-open 照减", async () => {
+      // 闸是**新代码**，两条分支都必须实测（只测「释放发生」的话，「闸从不
+      // 生效」的退化——例如注入恒为 null——会被全绿掩盖）。
+      const gateRepo = makeRepo();
+      const setIfAbsent = jest
+        .fn()
+        .mockResolvedValueOnce(false) // ① 另一侧（回调 / 早先的扫描）已占键
+        .mockRejectedValueOnce(new Error("redis down")); // ② 闸不可用
+      const gated = await makeServiceWithRepo(gateRepo, [
+        { provide: RedisLockService, useValue: { setIfAbsent } },
+      ]);
+
+      // ① 已占 ⇒ 跳过减格（否则同一占坑被减两次 = 容量虚高 ⇒ 超派）。
+      await (gated as any).releaseBroadcastSlotOnce(
+        "exec-x",
+        "row-a",
+        "host-a:3002",
+      );
+      expect(setIfAbsent).toHaveBeenCalledWith(
+        "slot-release:exec-x:host-a:3002",
+        10 * 60_000,
+      );
+      expect(gateRepo.createQueryBuilder).not.toHaveBeenCalled();
+
+      // ② 闸抛错 ⇒ fail-open 照常释放（宁可少防一次，也不让槽位永久泄漏）。
+      await (gated as any).releaseBroadcastSlotOnce(
+        "exec-x",
+        "row-b",
+        "host-b:3002",
+      );
+      expect(gateRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(
+        gateRepo.createQueryBuilder.mock.results[0].value.where,
+      ).toHaveBeenCalledWith("id = :id", { id: "row-b" });
+    });
+
+    // 闸键模板的三处**源码级契约断言**：本文件的逐目标释放闸、回调侧的
+    // `releaseBroadcastSlotOnce`、scheduler 的 `releaseBroadcastSlotOnceById`
+    // 必须是同一个键 + 同一个 TTL——否则「回调迟到一个 ⇒ 占坑被减两次」的
+    // 重复减格（容量虚高 ⇒ 超派）会从闸缝里漏出来。
+    // 三处分属三个模块（scheduler / task 侧实现都是私有方法，本文件不能反向
+    // import，会形成 executor → scheduler 的模块环），所以用读源文本钉一致性，
+    // 与 scheduler spec 钉 callback 侧、`protocol-version-consistency.spec.ts`
+    // 钉三端常量是同一手法。
+    it("闸键模板与回调侧 / scheduler 逐字一致（源码级契约）", () => {
+      const sourceOf = (relativePath: string) =>
+        readFileSync(join(__dirname, relativePath), "utf8");
+      const files = {
+        executor: sourceOf("../executor.service.ts"),
+        callback: sourceOf("../../task/execution-callback.collaborator.ts"),
+        scheduler: sourceOf("../../scheduler/scheduler.service.ts"),
+      };
+      for (const [, source] of Object.entries(files)) {
+        expect(source).toContain("slot-release:${executionId}:${address}");
+        expect(source).toContain("10 * 60_000");
+      }
+    });
+
+    // 单播零影响的反证：同一条路径上，没有目标集合的行仍按身份列选行、仍走
+    // shouldFailAfterRestart + 单地址槽位冲销（逐字节旧语义）。
+    it("单播行：候选查询仍带 executorId 且判定语义不变（广播分支不污染单播）", async () => {
+      execRepo.find.mockResolvedValue([
+        {
+          id: "u-1",
+          taskId: "task-1",
+          status: ExecutionStatus.RUNNING,
+          executorId: "row-a",
+          startTime: new Date(Date.now() - 10 * 60_000),
+        },
+      ]);
+      taskRepo.findBy.mockResolvedValue([]);
+
+      await (service as any).failRunningExecutionsAfterRestart(
+        "host-a:3002",
+        new Date(Date.now() - 60_000),
+        "row-a",
+      );
+
+      const findArg = execRepo.find.mock.calls[0][0] as {
+        where: Array<Record<string, unknown>>;
+      };
+      // 两个维度取并：① 行身份（单播）② 目标集合包含本执行器 id（广播）。
+      expect(findArg.where).toHaveLength(2);
+      expect(findArg.where[0]).toEqual({
+        executorId: "row-a",
+        status: ExecutionStatus.RUNNING,
+      });
+      expect(
+        (findArg.where[1] as { broadcastTargetIds: { type: string } })
+          .broadcastTargetIds.type,
+      ).toBe("raw");
+      // 单播行的判定与收尾不变：终态化一次、且**不**做广播式逐目标释放。
+      expect(execRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(executorRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(kill).not.toHaveBeenCalled();
+    });
+  });
 });
 
 // R-26（DEEP_REVIEW 0ef3bbe）: @Optional 关键依赖缺失时的静默降级可观测性。
@@ -9521,35 +10298,37 @@ describe("ExecutorService audit fixes (A-4 / A-9 / A-11)", () => {
         { id: "a", status: ExecutorStatus.OFFLINE },
         { id: "b", status: ExecutorStatus.ONLINE },
       ] as unknown as Executor[];
-      executorRepo.find.mockResolvedValue(rows);
+      executorRepo.findBy.mockResolvedValue(rows);
       const result = await service.findPushTargets(["a", "b"]);
       expect(result).toEqual(rows);
-      const arg = executorRepo.find.mock.calls[0][0] as {
-        where: { id: { _value: string[] } };
-      };
-      expect(arg.where.id._value).toEqual(["a", "b"]);
+      const arg = executorRepo.findBy.mock.calls[0][0] as any;
+      expect(arg.id._value).toEqual(["a", "b"]);
     });
 
-    it("空 executorIds → status=ONLINE 全量分页扫描，翻页到取尽（>500 不漏机）", async () => {
-      const page1 = Array.from({ length: 500 }, (_, i) => ({
-        id: `p1-${i}`,
-      })) as unknown as Executor[];
-      const page2 = [{ id: "p2-0" }] as unknown as Executor[];
+    it("空 executorIds → status=ONLINE keyset 扫描（id>cursor, ORDER BY id, LIMIT 500），3 页遍历完整且无 OFFSET/整行读", async () => {
+      const page = (p: string) =>
+        Array.from({ length: 500 }, (_, i) => ({
+          id: `${p}-${i}`,
+          address: `${p}-${i}:1`,
+          status: ExecutorStatus.ONLINE,
+        })) as unknown as Executor[];
       executorRepo.find
-        .mockResolvedValueOnce(page1)
-        .mockResolvedValueOnce(page2);
-      const result = await service.findPushTargets();
-      expect(result).toHaveLength(501);
-      expect(executorRepo.find).toHaveBeenCalledTimes(2);
-      const first = executorRepo.find.mock.calls[0][0] as {
-        where: { status: ExecutorStatus };
-        skip: number;
-        take: number;
-      };
-      expect(first.where.status).toBe(ExecutorStatus.ONLINE);
-      expect(first.skip).toBe(0);
-      const second = executorRepo.find.mock.calls[1][0] as { skip: number };
-      expect(second.skip).toBe(500);
+        .mockResolvedValueOnce(page("p1"))
+        .mockResolvedValueOnce(page("p2"))
+        .mockResolvedValueOnce([{ id: "p3-0" }] as unknown as Executor[]);
+      await expect(service.findPushTargets()).resolves.toHaveLength(1001);
+      const args = executorRepo.find.mock.calls.map((c) => c[0] as any);
+      for (const arg of args) {
+        // 无 OFFSET 是 keyset 的核心：任何 skip 都会让第 N 页在库内丢弃前 N 行。
+        expect(arg.skip).toBeUndefined();
+        expect(arg.where.status).toBe(ExecutorStatus.ONLINE);
+        expect(arg.select).toEqual({ id: true, address: true, status: true });
+        expect([arg.order, arg.take]).toEqual([{ id: "ASC" }, 500]);
+      }
+      // 第一页无游标；后两页游标分别推进到上一页最后一行 id。
+      expect(args[0].where.id).toBeUndefined();
+      expect(args[1].where.id._value).toBe("p1-499");
+      expect(args[2].where.id._value).toBe("p2-499");
     });
   });
 
@@ -9604,7 +10383,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
   let taskQueue: { add: jest.Mock };
   let configService: jest.Mocked<Pick<ConfigService, "get">>;
   let pullService: { clear: jest.Mock; depth: jest.Mock };
-  let audit: { log: jest.Mock };
+  let audit: { log: jest.Mock; logBatch: jest.Mock };
 
   beforeEach(async () => {
     executorRepo = makeRepo();
@@ -9613,7 +10392,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
       clear: jest.fn().mockResolvedValue(undefined),
       depth: jest.fn().mockResolvedValue(0),
     };
-    audit = { log: jest.fn().mockResolvedValue(undefined) };
+    audit = { log: jest.fn(), logBatch: jest.fn(async () => ({ written: 0 })) };
     taskQueue = { add: jest.fn().mockResolvedValue(undefined) };
     configService = { get: jest.fn().mockReturnValue("http") };
     metricsHistoryRepo = makeRepo();
@@ -9849,23 +10628,20 @@ describe("ExecutorService removal impact (B·1.1)", () => {
 
     await service.cleanupOfflineExecutors();
 
-    // 只删无引用行——delete 入参是 { id: In([...]) }；本 TypeORM 版本的
-    // FindOperator 无 getValue()，集合在 _value。
+    // 只删无引用行——delete 入参 { id: In([...]) }（集合在 _value）。
     const deleteMock = (executorRepo as unknown as { delete: jest.Mock })
       .delete;
     const deleteArg = deleteMock.mock.calls[0][0] as {
       id: { _value: string[] };
     };
     expect(deleteArg.id._value).toEqual(["exec-free"]);
-    // 被跳过的行 warn + 审计留痕
-    expect(audit.log).toHaveBeenCalledWith(
+    expect(audit.logBatch).toHaveBeenCalledWith([
       expect.objectContaining({
         action: "executor.cleanup_skipped",
         resourceId: "exec-pinned",
         detail: expect.objectContaining({ pinnedTasks: 2 }),
       }),
-    );
-    // 被删行的 pull 队列顺手清理
+    ]);
     expect(pullService.clear).toHaveBeenCalledWith("exec-free");
     expect(pullService.clear).not.toHaveBeenCalledWith("exec-pinned");
   });
@@ -9915,7 +10691,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
       .mock.calls[0][0] as { id: { _value: string[] } };
     // appName 绑定的行被跳过，仅无引用行被删。
     expect(deleteArg.id._value).toEqual(["exec-free2"]);
-    expect(audit.log).toHaveBeenCalledWith(
+    expect(audit.logBatch).toHaveBeenCalledWith([
       expect.objectContaining({
         action: "executor.cleanup_skipped",
         resourceId: "exec-appbound",
@@ -9924,7 +10700,7 @@ describe("ExecutorService removal impact (B·1.1)", () => {
           pinnedTasks: 0,
         }),
       }),
-    );
+    ]);
   });
 });
 

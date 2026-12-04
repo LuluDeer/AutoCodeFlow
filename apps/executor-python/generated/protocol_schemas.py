@@ -54,12 +54,14 @@ class ExecuteRequest(BaseModel):
     task: TaskConfig
     params: dict[str, Any] | None = Field(default=None)
     secrets: dict[str, Any] | None = Field(default=None)
+    attemptSeq: int | None = Field(default=None)
 
 
 class HeartbeatPayload(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
     registrationConflict: bool | None = Field(default=None)
     taskSandbox: Literal["", "bwrap"] | None = Field(default=None)
+    capabilities: list[str] | None = Field(default=None)
 
 
 class ConfigReloadRequest(BaseModel):
@@ -142,6 +144,7 @@ class CallbackPayload(BaseModel):
     artifacts: list[CallbackArtifact] | None = Field(default=None)
     result: dict[str, Any] | None = Field(default=None)
     traceparent: str | None = Field(default=None)
+    attemptSeq: int | None = Field(default=None)
 
 
 PROTOCOL_NETWORK_POLICY = json.loads(r"""

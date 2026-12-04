@@ -1,0 +1,242 @@
+/**
+ * Console V5 —— 工作台主栏。
+ *
+ * 空态：eyebrow → h2 → 说明 → hero Composer → 起步卡 2×2（无绿色 hairline）。
+ * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
+ * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
+ */
+import { Button, Spin } from 'antd';
+import {
+  BulbOutlined,
+  EyeOutlined,
+  FileSearchOutlined,
+  FileTextOutlined,
+  LoadingOutlined,
+  MessageOutlined,
+} from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
+import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
+import type { WorkbenchSessionDetail } from './types-public';
+
+export interface WorkbenchCenterProps {
+  detail: WorkbenchSessionDetail | null;
+  /**
+   * 已有会话（含刚提交、详情还在路上）的判据：只看 detail 会让「首发提交 →
+   * 详情到达」之间闪回空态 hero，时间线容器与 composer 形态也跟着抖一帧。
+   */
+  sessionId?: string | null;
+  live: boolean;
+  running: boolean;
+  sending: boolean;
+  actingKey: string | null;
+  sessionAutoGrant?: boolean;
+  onDisableAutoGrant?: () => void;
+  hideError?: boolean;
+  starterPrompt: string;
+  starterCadence: 'once' | 'hourly' | 'daily' | 'weekly' | 'monthly';
+  seedToken: number;
+  onSend: (draft: ComposerDraft) => void;
+  onCancel: () => void;
+  cancelConfirmation?: { description: string; okText: string; cancelText: string };
+  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onRetry: (text: string) => void;
+  onOpenInspector?: () => void;
+}
+
+export default function WorkbenchCenter({
+  detail, sessionId, live, running, sending, actingKey,
+  sessionAutoGrant = false, onDisableAutoGrant, hideError = false,
+  starterPrompt, starterCadence, seedToken,
+  onSend, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
+}: WorkbenchCenterProps) {
+  const { t } = useTranslation();
+
+  /**
+   * 起步卡：标题 + 一句「能做到什么」的收益描述 + 归属标签。
+   * 收益描述与 `prompt` 分开——右键发出的长句不适合当副标题读。
+   */
+  const quickStarts = [
+    {
+      key: 'summarize',
+      label: t('workbench.starter.summarize.label'),
+      benefit: t('console.wb.starter.summarize.benefit'),
+      tag: t('workbench.kind.chat'),
+      prompt: t('workbench.starter.summarize.prompt'),
+      icon: <MessageOutlined aria-hidden />,
+    },
+    {
+      key: 'sop',
+      label: t('workbench.starter.sop.label'),
+      benefit: t('console.wb.starter.sop.benefit'),
+      tag: t('workbench.kind.sop'),
+      prompt: t('workbench.starter.sop.prompt'),
+      icon: <FileTextOutlined aria-hidden />,
+    },
+    {
+      key: 'plan',
+      label: t('workbench.starter.plan.label'),
+      benefit: t('console.wb.starter.plan.benefit'),
+      tag: t('workbench.kind.plan'),
+      prompt: t('workbench.starter.plan.prompt'),
+      icon: <BulbOutlined aria-hidden />,
+    },
+    {
+      key: 'review',
+      label: t('workbench.v2.starterReview'),
+      benefit: t('console.wb.starter.review.benefit'),
+      tag: t('console.wb.starter.review.tag'),
+      prompt: t('workbench.v2.starterReviewPrompt'),
+      icon: <FileSearchOutlined aria-hidden />,
+    },
+  ];
+
+
+  const composer = (testId: string, hero: boolean) => (
+    <div
+      className={`cxwb-composer-dock wb-ux-composer-dock${hero ? ' cxwb-composer-dock--empty wb-ux-composer-dock--empty' : ''}`}
+      data-testid={testId}
+    >
+      <WorkbenchComposer
+        onSend={onSend}
+        onCancel={onCancel}
+        cancelConfirmation={cancelConfirmation}
+        running={running}
+        sending={sending}
+        initialPrompt={starterPrompt}
+        initialCadence={starterCadence}
+        seedToken={seedToken}
+        hero={hero}
+      />
+    </div>
+  );
+
+  const starterTestId = (index: number, key: string) =>
+    index === 0 ? 'workbench-empty-start' : `workbench-empty-quick-${key}`;
+
+  if (!detail && !sessionId) {
+    return (
+      <div className="cxwb-center-body cxwb-center-empty wb-ux-center-empty">
+        <div className="cxwb-hero">
+          <div className="cxwb-hero-head">
+            <span className="cxwb-hero-eyebrow">{t('console.wb.eyebrow')}</span>
+            <h2 className="cxwb-hero-title">{t('workbench.empty.title')}</h2>
+            <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
+          </div>
+
+          {composer('workbench-empty-composer', true)}
+
+          <div className="cxwb-suggest-block">
+            <div className="cxwb-suggest-label">{t('console.wb.suggestTitle')}</div>
+            <div
+              className="cxwb-suggest"
+              role="group"
+              aria-label={t('workbench.starter.title')}
+              data-testid="workbench-center-empty"
+            >
+              {quickStarts.map((item, index) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`cxwb-suggest-item${index === 0 ? ' cxwb-suggest-item--lead' : ''}`}
+                  data-testid={starterTestId(index, item.key)}
+                  title={item.prompt}
+                  onClick={() => onSend({
+                    prompt: item.prompt,
+                    cadence: 'once',
+                    params: {},
+                    attachmentNames: [],
+                  })}
+                >
+                  <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
+                  <span className="cxwb-suggest-body">
+                    <span className="cxwb-suggest-title-row">
+                      <span className="cxwb-suggest-title">{item.label}</span>
+                      <span className="cxwb-suggest-tag">{item.tag}</span>
+                    </span>
+                    <span className="cxwb-suggest-desc">{item.benefit}</span>
+                  </span>
+                  <span className="cxwb-suggest-go" aria-hidden="true">→</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const sessionKey = detail?.sessionId ?? sessionId ?? '';
+  const title = detail?.title?.trim() || `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`;
+  const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
+
+  return (
+    <div className="cxwb-center-body wb-ux-center-session">
+      <div className="cxwb-center-head" title={title}>
+        <div className="cxwb-center-head-main">
+          <h2 className="cxwb-center-title">{title}</h2>
+          <div className="cxwb-center-meta">
+            <span className="cx-chip cxwb-meta-chip">
+              {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
+            </span>
+            {detail?.phase ? (
+              <span className="cx-chip cxwb-meta-chip" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
+                <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
+                <span className="cxwb-meta-chip-val">{detail.phase}</span>
+              </span>
+            ) : null}
+            {pending > 0 ? (
+              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
+                {t('workbench.v2.pendingApprovals')}: {pending}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <div className="cxwb-center-tools">
+          {running ? (
+            <span className="cxwb-working" data-testid="workbench-working-indicator" aria-live="polite">
+              <LoadingOutlined aria-hidden />
+              {t('workbench.session.status.running')}
+            </span>
+          ) : null}
+          {onOpenInspector ? (
+            <Button
+              size="small"
+              className="cxwb-toggle"
+              icon={<EyeOutlined aria-hidden />}
+              onClick={onOpenInspector}
+            >
+              {t('workbench.layout.inspector')}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <div
+        id="wb-ux-center-timeline"
+        className="cxwb-center-scroll v4-col-scroll wb-ux-center-timeline"
+        data-testid="workbench-center-timeline"
+        tabIndex={-1}
+      >
+        {detail ? (
+          <WorkbenchTimeline
+            detail={detail}
+            live={live}
+            actingKey={actingKey}
+            sessionAutoGrant={sessionAutoGrant}
+            onDisableAutoGrant={onDisableAutoGrant}
+            hideError={hideError}
+            onDecide={onDecide}
+            onRetry={onRetry}
+          />
+        ) : (
+          <div className="cxwb-center-loading" role="status" aria-live="polite">
+            <Spin size="small" />
+          </div>
+        )}
+      </div>
+
+      {composer('workbench-composer-dock', false)}
+    </div>
+  );
+}

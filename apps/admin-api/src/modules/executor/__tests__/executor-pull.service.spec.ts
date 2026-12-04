@@ -890,3 +890,220 @@ describe("ExecutorPullService — 控制面命令（ARCH-33）", () => {
     });
   });
 });
+
+/**
+ * CORRECTNESS-5（2026-12-01 审计 P2，fix 2026-12-02）：协议不支持控制面时
+ * **不得消费**命令队列。
+ *
+ * 旧实现的顺序是「先 RPOP 命令 → 再看 wantCommands」：命令在判断之前就已离开
+ * Redis，而控制器 `wantCommands=false` 时整段不放进响应 ⇒ 协议降级后残留的
+ * app-stop / app-uninstall / kill-execution 被**静默销毁**，中台侧仍按「入队
+ * 成功」记账，执行器那边的进程/目录继续跑到天荒地老。
+ *
+ * 判据不是「有没有把命令放进响应」（那是调用方的事），而是**Redis 里的条数
+ * 前后不变**——所以下面用行为级假 Redis（llen 由真实存储长度算出、rpop 会真的
+ * 缩短队列），让断言证明的是「没被消费」，而不是在核对一个常量桩。
+ */
+describe("ExecutorPullService — CORRECTNESS-5 协议门禁（wantCommands）", () => {
+  const makeService = async (cmdTtlMs = "1800000", pullTtlMs = "900000") => {
+    const module = await Test.createTestingModule({
+      providers: [
+        ExecutorPullService,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) =>
+              key === "executor.cmdTtlMs" ? cmdTtlMs : pullTtlMs,
+            ),
+          },
+        },
+      ],
+    }).compile();
+    return module.get(ExecutorPullService);
+  };
+
+  const clientOf = (svc: ExecutorPullService) =>
+    (
+      svc as unknown as { ensureClient: () => Record<string, jest.Mock> }
+    ).ensureClient();
+
+  const loggerOf = (svc: ExecutorPullService) =>
+    (svc as unknown as { logger: Record<string, jest.Mock> }).logger;
+
+  const CMD_KEY = "acf:cmd:exec-1";
+  const TASK_KEY = "acf:pull:exec-1";
+
+  const command = (commandId: string, type = "app-stop") =>
+    JSON.stringify({
+      commandId,
+      type,
+      payload: { deploymentId: "d1" },
+      issuedAt: Date.now(),
+    });
+
+  /**
+   * 行为级假 Redis（只覆盖队列三件套）：LPUSH 头插、RPOP 尾弹、LLEN 读长度。
+   * 与 `routeRpop` 的「按调用序发牌」不同，这里的长度是**存储事实**——
+   * 「LLEN 仍为 1」才有资格充当「没被消费」的证据。
+   */
+  const fakeQueueRedis = (
+    client: Record<string, jest.Mock>,
+    seed: Record<string, string[]>,
+  ) => {
+    const store = new Map<string, string[]>(
+      Object.entries(seed).map(([key, members]) => [key, [...members]]),
+    );
+    const queueOf = (key: string): string[] => store.get(key) ?? [];
+    client.lpush.mockImplementation(async (key: string, body: string) => {
+      const members = queueOf(key);
+      members.unshift(body);
+      store.set(key, members);
+      return members.length;
+    });
+    client.rpop.mockImplementation(async (key: string) => {
+      const members = queueOf(key);
+      return members.pop() ?? null;
+    });
+    client.llen.mockImplementation(async (key: string) => queueOf(key).length);
+    return store;
+  };
+
+  it("(a) 协议 v1（wantCommands=false）+ 队列 1 条 ⇒ 响应无 commands 且 LLEN 前后都是 1", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    const store = fakeQueueRedis(client, {
+      [CMD_KEY]: [command("c-app-stop")],
+    });
+    // 显式打个"撤销标记不存在"的底，确保走的不是撤销分支。
+    client.get.mockResolvedValue(null);
+    jest.spyOn(loggerOf(svc), "warn").mockImplementation(() => {});
+
+    const before = await client.llen(CMD_KEY);
+    const r = await svc.pullWork("exec-1", 0, {
+      wantTask: true,
+      wantCommands: false,
+    });
+    const after = await client.llen(CMD_KEY);
+
+    expect(before).toBe(1);
+    // 先断言队列事实，再断言响应体：队列被消费时诊断信息直接是 LLEN 0/1 的差异，
+    // 而不是一串"响应里怎么多了 commands"（两者同一根因，但前者是根，后者是果）。
+    //
+    // 旧实现（先 RPOP 后判协议）在这里恒为 0 —— 这就是本次修复的红线。
+    expect(after).toBe(1);
+    expect(store.get(CMD_KEY)).toHaveLength(1);
+    expect(r).toEqual({ task: null, commands: [] });
+    // 一次命令 RPOP 都不许发（不是"弹出来又扔回去"）。
+    const cmdPops = client.rpop.mock.calls.filter(([key]) =>
+      String(key).startsWith("acf:cmd:"),
+    );
+    expect(cmdPops).toHaveLength(0);
+  });
+
+  it("(b) 协议支持（wantCommands 缺省 = true）照常消费——既有语义不回退", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    fakeQueueRedis(client, { [CMD_KEY]: [command("c-app-stop")] });
+    client.get.mockResolvedValue(null);
+
+    const r = await svc.pullWork("exec-1", 0, { wantTask: true });
+
+    expect(r.commands.map((c) => c.commandId)).toEqual(["c-app-stop"]);
+    await expect(client.llen(CMD_KEY)).resolves.toBe(0);
+  });
+
+  it("(c) 无任务可等 + wantCommands=false ⇒ 立即返回，不空等到 waitMs 耗尽", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    // 命令队列里有货：若门禁写成"等窗口"或"peek 后照旧轮询"，本用例会挂在
+    // 25s 窗口上（jest 默认 5s 超时直接红）。
+    fakeQueueRedis(client, { [CMD_KEY]: [command("c-app-stop")] });
+    jest.spyOn(loggerOf(svc), "warn").mockImplementation(() => {});
+
+    const startedAt = Date.now();
+    await expect(
+      svc.pullWork("exec-1", 25_000, {
+        wantTask: false,
+        wantCommands: false,
+      }),
+    ).resolves.toEqual({ task: null, commands: [] });
+
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    // 提前返回 ≠ 顺手把命令吞了
+    await expect(client.llen(CMD_KEY)).resolves.toBe(1);
+  });
+
+  it("(d) 跳过时记录 pull_commands_skipped（含 executorId 与条数，走 LLEN 不消费）", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    fakeQueueRedis(client, {
+      [CMD_KEY]: [command("c-1"), command("c-2", "app-uninstall")],
+    });
+    client.get.mockResolvedValue(null);
+    const warn = jest.spyOn(loggerOf(svc), "warn").mockImplementation(() => {});
+
+    await svc.pullWork("exec-1", 0, {
+      wantTask: true,
+      wantCommands: false,
+    });
+
+    const line = warn.mock.calls
+      .map(([message]) => String(message))
+      .find((message) => message.includes("pull_commands_skipped"));
+    expect(line).toBeDefined();
+    expect(line).toContain("exec-1");
+    expect(line).toContain("pull_commands_skipped=2");
+    // 观测只用 LLEN（读长度），不出队。
+    expect(client.llen).toHaveBeenCalledWith(CMD_KEY);
+    await expect(client.llen(CMD_KEY)).resolves.toBe(2);
+  });
+
+  it("(e) 任务侧零改动：wantCommands=false 时任务照常出队，命令原地不动", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    fakeQueueRedis(client, {
+      [TASK_KEY]: [JSON.stringify({ executionId: "e1", pushedAt: Date.now() })],
+      [CMD_KEY]: [command("c-app-stop")],
+    });
+    client.get.mockResolvedValue(null);
+    jest.spyOn(loggerOf(svc), "warn").mockImplementation(() => {});
+
+    const r = await svc.pullWork("exec-1", 0, {
+      wantTask: true,
+      wantCommands: false,
+    });
+
+    expect(r.task).toMatchObject({ executionId: "e1" });
+    expect(r.commands).toEqual([]);
+    await expect(client.llen(CMD_KEY)).resolves.toBe(1);
+  });
+
+  it("(f) 空队列 + wantCommands=false + 仍要任务 ⇒ 保持长轮询空转语义（等待而非立即返回）", async () => {
+    const svc = await makeService();
+    const client = clientOf(svc);
+    fakeQueueRedis(client, {});
+    // 连接探针在首轮后判死：既证明循环仍会进入等待窗口（不是被命令门禁短路
+    // 成一次性取件），又不让用例真的等满 25s。
+    const isConnected = jest
+      .fn()
+      .mockImplementationOnce(() => true)
+      .mockReturnValue(false);
+
+    const startedAt = Date.now();
+    await expect(
+      svc.pullWork("exec-1", 25_000, {
+        wantTask: true,
+        wantCommands: false,
+        isConnected,
+      }),
+    ).resolves.toEqual({ task: null, commands: [] });
+    // 至少经历了一次 500ms 轮询间隔 = 仍在长轮询（而非立即返回）。
+    // 500ms 是 pullWork 的 POLL_INTERVAL_MS（private，故此处写字面量）。
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(450);
+    // 且全程没有碰命令队列。
+    const cmdPops = client.rpop.mock.calls.filter(([key]) =>
+      String(key).startsWith("acf:cmd:"),
+    );
+    expect(cmdPops).toHaveLength(0);
+  });
+});

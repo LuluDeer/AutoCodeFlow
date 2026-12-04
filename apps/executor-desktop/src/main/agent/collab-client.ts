@@ -30,6 +30,14 @@ import { URL } from 'url';
 
 export const COLLAB_DEFAULT_TIMEOUT_MS = 30_000;
 
+/** poll 响应未下发上限时的缺省领取条数（服务端常量 POLL_ASSIGNMENTS_MAX 的消费侧回落值）。 */
+export const DEFAULT_MAX_ASSIGNMENTS_PER_POLL = 3;
+
+function normalizeMaxAssignmentsPerPoll(raw: unknown): number {
+  const n = typeof raw === 'number' ? Math.floor(raw) : NaN;
+  return Number.isFinite(n) && n >= 1 ? n : DEFAULT_MAX_ASSIGNMENTS_PER_POLL;
+}
+
 /**
  * 响应体字节上限：collect 已到顶后继续接收的字节只计数不保留——计数是为了
  * 在 `end` 时能如实报出「实收 N 字节」。中台正常响应（poll/relay/complete）
@@ -115,19 +123,60 @@ export class CollabClient {
   /** 长轮询待办（指派 / 澄清回复）。waitMs 由服务端钳位 ≤25s。 */
   async poll(
     address: string,
-    opts: { waitMs?: number; resendAssignments?: boolean | string[] } = {},
-  ): Promise<{ ok: boolean; error?: string; items: unknown[]; sopPolicy?: unknown }> {
+    opts: {
+      waitMs?: number;
+      resendAssignments?: boolean | string[];
+      /** 首次领取快照：能力名列表（含 agent:sop）。 */
+      capabilities?: string[];
+      /** 首次领取快照：环境报告（含 capabilities 运行时能力子集）。 */
+      capabilityReport?: Record<string, unknown>;
+      /** 首次领取快照：min(本地, 中台) 权限档位的可读串。 */
+      effectiveProfile?: string;
+      /** 可选取消信号（长轮询期间提前中止）。 */
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    items: unknown[];
+    sopPolicy?: unknown;
+    maxAssignmentsPerPoll: number;
+  }> {
     const res = await this.post('/api/agent-collab/poll', address, {
       address,
       ...(opts.waitMs !== undefined ? { waitMs: opts.waitMs } : {}),
       ...(opts.resendAssignments !== undefined ? { resendAssignments: opts.resendAssignments } : {}),
-    }, Math.max(this.timeoutMs, (opts.waitMs ?? 0) + 10_000));
-    if (!res.ok) return { ok: false, error: res.error ?? `poll failed (status=${res.status})`, items: [] };
-    const parsed = unwrapEnvelope<{ items?: unknown[]; sopPolicy?: unknown }>(res.body);
-    if (!parsed) {
-      return { ok: false, error: 'poll 响应非法 JSON', items: [] };
+      ...(opts.capabilities !== undefined ? { capabilities: opts.capabilities } : {}),
+      ...(opts.capabilityReport !== undefined ? { capabilityReport: opts.capabilityReport } : {}),
+      ...(opts.effectiveProfile !== undefined ? { effectiveProfile: opts.effectiveProfile } : {}),
+    }, Math.max(this.timeoutMs, (opts.waitMs ?? 0) + 10_000), opts.signal);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.error ?? `poll failed (status=${res.status})`,
+        items: [],
+        maxAssignmentsPerPoll: DEFAULT_MAX_ASSIGNMENTS_PER_POLL,
+      };
     }
-    return { ok: true, items: Array.isArray(parsed.items) ? parsed.items : [], sopPolicy: parsed.sopPolicy };
+    const parsed = unwrapEnvelope<{
+      items?: unknown[];
+      sopPolicy?: unknown;
+      maxAssignmentsPerPoll?: unknown;
+    }>(res.body);
+    if (!parsed) {
+      return {
+        ok: false,
+        error: 'poll 响应非法 JSON',
+        items: [],
+        maxAssignmentsPerPoll: DEFAULT_MAX_ASSIGNMENTS_PER_POLL,
+      };
+    }
+    return {
+      ok: true,
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      sopPolicy: parsed.sopPolicy,
+      maxAssignmentsPerPoll: normalizeMaxAssignmentsPerPoll(parsed.maxAssignmentsPerPoll),
+    };
   }
 
   /** 能力上报（覆盖式）。接 SOP 的机器必须显式含 `agent:sop`。 */
@@ -219,12 +268,15 @@ export class CollabClient {
    * 的 metrics 里）。content 为空 = 中台 LLM 未启用/不可用（fail-open 语义
    * 与 admin-api ai 模块一致）——调用方按「模型不可用」降级。
    */
-  async llmRelay(address: string, input: { messages: LlmRelayMessage[]; tools?: unknown[] }): Promise<LlmRelayResponse> {
+  async llmRelay(
+    address: string,
+    input: { messages: LlmRelayMessage[]; tools?: unknown[]; signal?: AbortSignal },
+  ): Promise<LlmRelayResponse> {
     const res = await this.post('/api/agent-collab/llm', address, {
       address,
       messages: input.messages,
       ...(input.tools ? { tools: input.tools } : {}),
-    }, 120_000); // LLM 调用天然慢，超时独立放宽
+    }, 120_000, input.signal); // LLM 调用天然慢，超时独立放宽
     if (!res.ok) return { ok: false, error: res.error ?? `llm relay failed (status=${res.status})`, content: '' };
     const parsed = unwrapEnvelope<{
       content?: string;
@@ -364,7 +416,13 @@ export class CollabClient {
   }
 
   /** 单发 POST（JSON）。所有错误收敛为 RawResult，不抛。 */
-  private post(path: string, _address: string, body: unknown, timeoutMs?: number): Promise<RawResult> {
+  private post(
+    path: string,
+    _address: string,
+    body: unknown,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<RawResult> {
     const payload = Buffer.from(JSON.stringify(body), 'utf8');
     return this.rawRequest(
       'POST',
@@ -375,6 +433,7 @@ export class CollabClient {
       },
       payload,
       timeoutMs,
+      signal,
     );
   }
 
@@ -385,8 +444,13 @@ export class CollabClient {
     headers: Record<string, string>,
     payload: Buffer,
     timeoutMs?: number,
+    signal?: AbortSignal,
   ): Promise<RawResult> {
     return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, status: null, error: 'aborted', body: '' });
+        return;
+      }
       let url: URL;
       try {
         url = new URL(`${this.baseUrl}${path}`);
@@ -438,6 +502,10 @@ export class CollabClient {
           });
         },
       );
+      const onAbort = (): void => {
+        req.destroy(new Error('aborted'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       req.setTimeout(timeoutMs ?? this.timeoutMs, () => {
         req.destroy(new Error(`request timeout after ${timeoutMs ?? this.timeoutMs}ms`));
       });
@@ -456,6 +524,7 @@ export class CollabClient {
         hardDeadline.unref?.();
       });
       req.on('close', () => {
+        signal?.removeEventListener('abort', onAbort);
         if (hardDeadline !== null) clearTimeout(hardDeadline);
       });
       req.write(payload);

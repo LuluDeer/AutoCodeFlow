@@ -98,6 +98,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { looksLikeImplementationRead } from "./check-source-text-contracts.mjs";
 import { fileURLToPath } from "node:url";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R165：覆盖计数出口。helper = 本文件 selftest 里真实的一次调用=一条用例的注册函数 `ok`
 // （实测 30 个 `ok("` 调用点 == `--selftest` 的 30 例）⇒ floor 取一半，删用例必然降计数。
 printCoverageBanner(import.meta.url, "ok");
@@ -1324,6 +1325,5 @@ function selftest() {
   console.log(`\n✔ spec 耦合形式扫描自检通过（${n} 例）`);
 }
 
-const _invokedDirectly =
-  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+const _invokedDirectly = process.argv[1] && isMainEntry(import.meta.url);
 if (_invokedDirectly) main();

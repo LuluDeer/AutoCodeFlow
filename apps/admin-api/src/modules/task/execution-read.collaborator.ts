@@ -781,13 +781,40 @@ export class ExecutionRead {
     // 过滤条件：与 OFFSET 分支共用同一份装配（单份真值源，杜绝漂移）。
     this.applyAllExecutionsFilters(qb, p);
 
-    // total 必须在**加游标谓词之前**取：typeorm 的 executeCountQuery 只清
-    // orderBy/groupBy/offset/limit/skip/take，**WHERE 原样保留**
-    // （node_modules/typeorm/query-builder/SelectQueryBuilder.js:1856 实测），
-    // 所以带着游标谓词去 count 得到的是「剩余条数」——第 1 页「共 11 条」、
+    // ── total 与页查询：**并行**下发（审计 optimization-2026-12-01 · C2） ──
+    //
+    // ## 为什么 total 必须在加游标谓词**之前**下发
+    //
+    // typeorm 的 `executeCountQuery` 只清 orderBy/groupBy/offset/limit/skip/take，
+    // **WHERE 原样保留**（node_modules/typeorm/query-builder/SelectQueryBuilder.js:1863-1876
+    // 实测），所以带着游标谓词去 count 得到的是「剩余条数」——第 1 页「共 11 条」、
     // 第 2 页「共 9 条」，用户在同一个筛选条件下看着总数凭空变少。
-    // 原注释写的是「不含游标下界」，与实现相反（注释是对的意图，代码是错的）。
-    const total = await qb.getCount();
+    // 原注释写的是「不含游标下界」——意图是对的，故此处的顺序是**语义**，不是风格。
+    //
+    // ## 为什么用 clone 分体，而不是「先调 getCount、再改同一个 qb」
+    //
+    // 上一版写法（同一个 qb：先调 getCount、拿到 promise 后再加游标与 take）
+    // 的正确性**挂在 typeorm 内部实现上**：它隐含假设 `getCount()` 在第一个 await
+    // 之前就同步把 count SQL 拼好（`obtainQueryRunner()` → `expressionMap.queryEntity
+    // = false` → `executeCountQuery()` → `computeCountExpression()` +
+    // `this.clone()…` → `loadRawResults()` → `getQueryAndParameters()`，到
+    // `queryRunner.query(...)` 才让出事件循环；SelectQueryBuilder.js:1863-1876 /
+    // 2298-2299）。这是实现细节而非契约——上游一旦把其中任何一步挪到 await 之后，
+    // 或在那之前插入 await，同一个 qb 上后续的 andWhere / take 就会与并发的
+    // count 抢同一份可变 expressionMap：total 静默退化成「剩余条数」或 count 带上
+    // LIMIT，而结果集断言往往仍是绿的（mock 比生产"更正确"的老坑）。
+    //
+    // 所以在加游标**之前** `qb.clone()`：克隆体与页 builder 各持一份 expressionMap
+    // （`QueryExpressionMap.clone()` 逐项拷贝 wheres/parameters/orderBys/take，见
+    // node_modules/typeorm/query-builder/QueryExpressionMap.js:263），此后对 qb 的
+    // 任何改动都碰不到 count 那份。两条查询仍然**同拍**下发（Promise.all）——
+    // 两个 builder 各自 obtainQueryRunner、各自 finally release，连接占用与
+    // 「两个 promise 同时在连接池上飞」等价。
+    //
+    // 池占用：两条并发查询 = 两个连接（各自 obtainQueryRunner、finally release），
+    // 这是本端点首次同时占用 2 个连接（见回报里的风险项）。
+    const countQb = qb.clone();
+    const totalPromise = countQb.getCount();
 
     if (cursor) {
       // 元组游标——**行值比较**，游标那一行的精确 (createdAt, id) 由子查询按
@@ -806,9 +833,9 @@ export class ExecutionRead {
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
     qb.take(p.pageSize + 1);
 
-    // 两次查询**顺序**执行（不 Promise.all 同一个 qb）：getMany 会改写
-    // expressionMap.queryEntity，与并发的 getCount 抢同一个可变对象不安全。
-    const rows = await qb.getMany();
+    // 两次查询**并行**：`totalPromise` 是在 `countQb`（加游标之前的克隆体）上
+    // 下发的，页查询在 `qb` 上补游标与 take；两个 builder 互不共享可变状态。
+    const [total, rows] = await Promise.all([totalPromise, qb.getMany()]);
 
     const hasMore = rows.length > p.pageSize;
     const list = hasMore ? rows.slice(0, p.pageSize) : rows;

@@ -9,7 +9,10 @@ import { authApi } from '../api/auth';
 // AUTH-04：SSO 整页跳转需与 axios client 同源 base（不走 client 实例）
 import { getApiBaseUrl } from '../api/client';
 import { useAuthStore, type AuthUser } from '../store/auth';
+import { homePathForRole } from '../routes/route-registry';
 import { getErrMsg } from '../utils/error';
+// UX-AUDIT：SSO 可用性探测（含失败提示/重试）外提为 hook，守住本函数体行数天花板。
+import { useSsoStatus } from '../hooks/useSsoStatus';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
 // SEC-03：TOTP 第二步表单外提为独立子组件（含验证失败清码 + 返回重新登录出口）
@@ -44,8 +47,8 @@ export default function LoginPage() {
   const [sessionExpired, setSessionExpired] = useState(
     () => new URLSearchParams(window.location.search).get('reason') === 'expired',
   );
-  // AUTH-04：SSO 可用性（公开端点，失败静默——登录页不因它阻塞）
-  const [ssoEnabled, setSsoEnabled] = useState(false);
+  // AUTH-04：SSO 可用性（失败给 toast + 重试，见 hooks/useSsoStatus）。
+  const { enabled: ssoEnabled, checkFailed: ssoCheckFailed, retry: retrySsoCheck } = useSsoStatus();
   const errorRef = useRef<HTMLDivElement>(null);
   // P3-3（2026-10-26 审计）：登录失败后清空并聚焦密码框所需——受控清空走
   // Form 实例，聚焦走 InputRef（antd Input.Password ref 即 InputRef 形态）。
@@ -59,22 +62,19 @@ export default function LoginPage() {
     if (!totpStage) return;
     errorRef.current?.focus();
   }, [formError, totpStage]);
-  useEffect(() => {
-    authApi
-      .oidcStatus()
-      .then((r) => setSsoEnabled(!!r.enabled))
-      .catch(() => setSsoEnabled(false));
-  }, []);
-
   const completeLogin = (res: { accessToken?: string; refreshToken?: string; user?: AuthUser }) => {
     if (!res.accessToken || !res.refreshToken) {
       message.error(t('login.credentialsMissing'));
       return;
     }
     setAuth(res.accessToken, res.refreshToken, res.user ?? { id: 0, username: credentials.username });
-    // 401 登出跳转带 ?redirect=（仅接受站内路径，防开放重定向）——优先回跳原页面
+    // 401 登出跳转带 ?redirect=（仅接受站内路径，防开放重定向）——优先回跳原页面；
+    // 无 redirect 且 role 已确定时直接按 homePathForRole 落到角色首页；
+    // role 未随登录响应返回时先回壳层索引路由，由 MainLayout 拉 /auth/profile，
+    // 再由 RoleHomeRedirect 在 role 落定后决定首页，避免把 ADMIN 首帧送进 /workbench。
     const redirect = new URLSearchParams(window.location.search).get('redirect');
-    nav(redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/dashboard', { replace: true });
+    const roleHome = res.user?.role ? homePathForRole(res.user.role) : '/';
+    nav(redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : roleHome, { replace: true });
   };
 
   const handleLogin = async (values: { username: string; password: string }) => {
@@ -312,12 +312,20 @@ export default function LoginPage() {
             <div style={{ marginTop: 16 }}>
               <Button
                 block
+                data-testid="login-sso"
                 style={{ height: 44, borderRadius: 10, fontSize: 15 }}
                 onClick={() => {
                   window.location.href = `${getApiBaseUrl()}/auth/oidc/login`;
                 }}
               >
                 {t('login.sso')}
+              </Button>
+            </div>
+          )}
+          {!totpStage && ssoCheckFailed && (
+            <div style={{ marginTop: 8, textAlign: 'center' }}>
+              <Button type="link" size="small" data-testid="login-sso-retry" onClick={retrySsoCheck}>
+                {t('login.ssoRetry')}
               </Button>
             </div>
           )}

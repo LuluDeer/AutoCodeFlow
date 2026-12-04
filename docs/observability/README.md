@@ -875,6 +875,7 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 | `autoflow_scheduler_dependency_triggers_total` | counter | `result=claimed\|skipped` | 依赖扇出触发：claim 赢家 / 短窗去重跳过 |
 | `autoflow_scheduler_cron_slots_missed_total` | counter | — | node-cron 报 `execution:missed` 的次数；**任何增长都代表一个计划落点被丢弃**（第 6 轮审计补导出） |
 | `autoflow_scheduler_misfires_skipped_dependencies_total` | counter | — | misfire 补偿因依赖未满足而跳过的次数 |
+| `autoflow_sweep_timeout_action_total` | counter | `action=notify_only\|kill\|kill_retry\|default\|unknown` | stale sweep **超时桶**按 `tasks.timeoutAction` 分流的行数（correctness #4，2026-12-02）。`notify_only` = 刻意不 kill 不重排；`unknown` = 任务上写了脏值，**kill 但不重排**（需修配置）；`kill`/`kill_retry`/`default` 为常态档（kill + 预算重排）。告警建议：`increase(autoflow_sweep_timeout_action_total{action="unknown"}[1h]) > 0` ⇒ 有任务配置了非法 timeoutAction；`notify_only` 持续增长属预期（策略选择），配 `sum by (action)` 看分布即可。⚠ 与 `autoflow_execution_callback_auth_total` 无关：本项是**超时回收策略**分布，不是鉴权结果。|
 | `autoflow_queue_depth` | gauge | `state=waiting\|active\|delayed\|failed\|completed` | BullMQ 队列各状态 job 数；Redis 不可读时全部置 0 |
 | `autoflow_queue_up` | gauge | — | 1=BullMQ 计数可从 Redis 读取；0=Redis 不可读 |
 | `autoflow_execution_callback_auth_total` | counter | `result=ok\|v1_expired\|v1_binding_mismatch\|v1_bad_signature\|legacy_shared_invalid\|missing_token\|bad_address` | `POST /executions/callback` 认证结果七分类（第九轮 N32）；七个 series 恒在、未计数时为 0 |

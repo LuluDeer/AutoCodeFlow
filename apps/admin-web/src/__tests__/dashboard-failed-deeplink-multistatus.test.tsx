@@ -247,6 +247,21 @@ function linkByText(text: string): HTMLAnchorElement {
 /** URLSearchParams 对逗号编码成 %2C——两卡都用 executionsHref 生成，形态一致。 */
 const MULTI = 'status=failed%2Ctimeout';
 
+/** 解析深链 query（ISO 时间戳含冒号，按 URLSearchParams 解码后断言）。 */
+const hrefQuery = (href: string) => new URLSearchParams(href.split('?')[1] ?? '');
+
+/** summary 近 30 天窗口断言：多值 status + from/to 必须共存，跨度恰为 30 天。 */
+function expectFailedWindow(href: string): void {
+  const q = hrefQuery(href);
+  expect(q.get('status')).toBe('failed,timeout');
+  const from = q.get('from');
+  const to = q.get('to');
+  expect(from).toBeTruthy();
+  expect(to).toBeTruthy();
+  expect(Date.parse(to as string) - Date.parse(from as string)).toBe(30 * 86_400_000);
+  expect(href).toContain(MULTI);
+}
+
 describe('R281-DEEPLINK-01 · Dashboard 失败深链带多值 status', () => {
   beforeEach(async () => {
     cleanup();
@@ -264,11 +279,16 @@ describe('R281-DEEPLINK-01 · Dashboard 失败深链带多值 status', () => {
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
 
     const link = linkByText('全部失败');
-    // 核心断言：**字面** href 全等。改回单值 'failed' 或删掉 status 都必然红。
-    expect(link.getAttribute('href')).toBe(`/executions?${MULTI}`);
+    const href = link.getAttribute('href') ?? '';
+    // 核心断言：多值 status + summary 同窗口 from/to 共存，改回单值或删窗口都必红。
+    expectFailedWindow(href);
+    expect(href.startsWith('/executions?')).toBe(true);
     // 反向护栏：不得回退成「只取 failed」，也不得落全量
-    expect(link.getAttribute('href')).not.toMatch(/[?&]status=failed(&|$)/);
-    expect(link.getAttribute('href')).not.toBe('/executions');
+    expect(href).not.toMatch(/[?&]status=failed(&|$)/);
+    expect(href).not.toBe('/executions');
+    // 失败卡文案必须标注窗口（新 key 未落 locales 时回退为 key 文本，同样可锚定）
+    const windowLabel = screen.getByTestId('dashboard-attention-failed-window');
+    expect(windowLabel.textContent).toMatch(/近 30 天|dashboard\.window\.last30d/);
   });
 
   it('② 「最近失败 → 全部记录」**刻意**不带 status（href 恰为 /executions，钉住反向契约）', async () => {
@@ -291,9 +311,9 @@ describe('R281-DEEPLINK-01 · Dashboard 失败深链带多值 status', () => {
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
     fireEvent.click(linkByText('全部失败'));
 
-    // 真路由导航断言（而非只看 href）：落点 URL 必须是多值
+    // 真路由导航断言（而非只看 href）：落点 URL 必须是多值 + 30 天窗口
     const probe = await screen.findByTestId('executions-probe');
-    expect(probe.textContent).toBe(`/executions?${MULTI}`);
+    expectFailedWindow(probe.textContent ?? '');
   });
 
   it('④ 点击「全部记录」真导航到裸 /executions（无 query，全量口径）', async () => {
@@ -318,8 +338,10 @@ describe('R281-DEEPLINK-01 · Dashboard 失败深链带多值 status', () => {
     await waitFor(() => expect(screen.getByTestId('failure-top-list')).toBeTruthy(), { timeout: 5000 });
     await waitFor(() => expect(screen.getByText('全部记录')).toBeTruthy(), { timeout: 5000 });
 
-    // 失败 Top：多值 status 与 project 并存，顺序由 executionsHref 决定（status 先）
-    expect(linkByText('全部失败').getAttribute('href')).toBe(`/executions?${MULTI}&project=${UUID}`);
+    // 失败 Top：多值 status + 30 天窗口 + project 并存（status 先，project 由 executionsHref 附）
+    const failedHref = linkByText('全部失败').getAttribute('href') ?? '';
+    expectFailedWindow(failedHref);
+    expect(hrefQuery(failedHref).get('project')).toBe(UUID);
     // 全部记录：仍然**只有** project，没有 status（不因左卡改动而「被统一」）
     expect(linkByText('全部记录').getAttribute('href')).toBe(`/executions?project=${UUID}`);
   });

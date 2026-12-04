@@ -79,11 +79,12 @@ export function useDeployModalData(appId: string): UseDeployModalData {
           applicationsApi.getReleases(appId, 1, 200).catch(() => null),
         ]);
         if (mine !== seq.current) return null; // 旧响应晚到 ⇒ 丢弃（别的版本 / 已关闭）
-        const rows = deps.data ?? [];
+        // 真实响应由 parser 归一为 items；测试替身/旧双键仍可能只给 data。
+        const rows = deps.items ?? deps.data ?? [];
         setData({
           rows,
-          // 旧后端不带 total ⇒ 回落实取行数（按未截断处理，不谎报截断）
-          total: deps.total ?? rows.length,
+          // total 由分页解析器保证为非负整数（缺失/非法会在 API 层抛错）。
+          total: deps.total,
           pkg: resolveDeployPkgState(releases, target.id),
         });
         setChecked([

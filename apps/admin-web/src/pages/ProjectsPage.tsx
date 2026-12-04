@@ -36,6 +36,8 @@ import { message } from '../utils/toast';
 import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
+// 新建/编辑弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
+import ProjectFormModal from './projects/ProjectFormModal';
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
@@ -44,6 +46,8 @@ import { useIsMobile } from '../hooks/useIsMobile';
 // A11Y-DRAWER-01：成员抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import '../i18n';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -311,6 +315,29 @@ function DeleteProjectButton({
   );
 }
 
+/**
+ * R20/task-82 A：ProjectsPage 的 q/page/pageSize → URL 回写。
+ *
+ * 必须用函数式更新：`new URLSearchParams()` 整体重建会把 `project`（MainLayout
+ * 「当前项目切换器」消费的**全局项目上下文**，不是本页私有筛选）与 `keep` 等
+ * 其它查询键一起抹掉——首帧回写就让选择器从「默认项目 / 具体项目」回落为
+ * 「全部项目」，与 R19 对 ApplicationDetail 的判定口径一致。受控键自身保持旧
+ * 语义：偏离默认值才写入，回到默认即删除。
+ */
+function useProjectsUrlSync(q: string, page: number, pageSize: number): void {
+  const [, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      const write = (key: string, value: string) => (value ? next.set(key, value) : next.delete(key));
+      write('q', q);
+      write('page', page !== 1 ? String(page) : '');
+      write('pageSize', pageSize !== 20 ? String(pageSize) : '');
+      return next;
+    }, { replace: true });
+  }, [q, page, pageSize, setSearchParams]);
+}
+
 export default function ProjectsPage() {
   const { t } = useTranslation();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片）
@@ -329,7 +356,7 @@ export default function ProjectsPage() {
   // URL-SYNC-01：page/pageSize 以 URL 为初始源并回写（对齐 UserManagementPage/
   // AgentSessionsPage 先例）；非法深链值（?page=abc、负数、浮点、pageSize>100）
   // 回落默认值，不空屏不报错。上限 100 与后端钳制纪律一致。
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [page, setPage] = useState(() => {
     const p = Number(searchParams.get('page'));
@@ -370,19 +397,37 @@ export default function ProjectsPage() {
     setPage(1);
   }, [debouncedSearch]);
 
-  // URL-SYNC-01：状态→URL 回写（replace 不制造历史记录；默认值不写入保持 URL 干净）
-  useEffect(() => {
-    const next = new URLSearchParams();
-    if (debouncedSearch) next.set('q', debouncedSearch);
-    if (page !== 1) next.set('page', String(page));
-    if (pageSize !== 20) next.set('pageSize', String(pageSize));
-    setSearchParams(next, { replace: true });
-  }, [debouncedSearch, page, pageSize, setSearchParams]);
+  // URL-SYNC-01：状态→URL 回写（replace 不制造历史记录；默认值不写入保持 URL 干净）。
+  // R20/task-82 A：函数式更新只动 q/page/pageSize，保留 project 等其它键（见 hook 头注）。
+  useProjectsUrlSync(debouncedSearch, page, pageSize);
 
   // ── PROJECT-CRUD-01：新建 / 编辑 / 删除 ──────────────────────────────
+  /**
+   * 写后失效：列表 + **项目详情面**（Round13-A）。
+   *
+   * 缺陷形态（本轮实测复现，见 __tests__/projects-detail-cache-invalidation.test.tsx）：
+   * 写面在本页（改名/改描述/删项目/增删成员），读面却有两个——
+   *   · 列表 `queryKeys.projects.list`（此处一直失效 ✅）
+   *   · 详情 `projects.detail(id)` + `projects.summary(id)`（`ProjectDetailPage`
+   *     的两个数据源，**写后从不失效** ❌）
+   * TanStack 的失效是**纯前缀匹配**：`['projects','list']` 与
+   * `['projects','detail',id]` 第二段就不同 ⇒ 兄弟，不是父子。于是「列表里改名 →
+   * 点详情」读到的是写前快照：全局 `staleTime: 30_000` 且
+   * `refetchOnWindowFocus: false`，详情页自己也没有轮询 ⇒ 30s 内重新挂载不重取，
+   * 标题/描述/成员数停在旧值，**全程无报错**。
+   *
+   * 与 D-24（`projects.myRoles`）同型、同一根因：**只能显式列出兄弟键**，不能靠
+   * 恢复 `projects.all` 级联（该键已按 NETOPT-F P3 移除，且会静默级联刷新
+   * members/candidate-users）。这里用 `projects.detail`/`projects.summary` 的
+   * **函数式前缀**：传 `['projects','detail']` 会命中所有 id 的详情缓存——
+   * 改名只影响一行，但多失效几条详情缓存的代价是一次 GET，远比读到旧标题便宜。
+   */
   const invalidateList = useCallback(() => {
     // 前缀失效：覆盖全部分页键（v5 前缀语义）
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.list });
+    // Round13-A：项目实体/统计的详情面（见上方注释）。函数式键去掉 id 段 ⇒ 前缀。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
     // D-24 hotfix 补充（2026-11-03）：**删除项目**也会让「当前用户在各项目的角色」
     // 变陈旧——`project_members` 的外键是 `ON DELETE CASCADE`
     // （apps/admin-api/src/migrations/1790000000015-CreateProjectMembers.ts:32），
@@ -601,54 +646,17 @@ export default function ProjectsPage() {
   );
 
   const modal = (
-    <Modal
-      title={editingProject ? t('projects.modal.edit') : t('projects.modal.create')}
+    <ProjectFormModal
       open={modalOpen}
+      isEditing={editingProject !== null}
+      form={projectForm}
+      saving={saving}
       onOk={handleSubmit}
       onCancel={() => {
         setModalOpen(false);
         setEditingProject(null);
       }}
-      okText={t('projects.form.ok')}
-      cancelText={t('projects.form.cancel')}
-      // 防重复提交：保存请求飞行中确定按钮 loading+禁用（对齐 appList 的 saving 口径）
-      confirmLoading={saving}
-      forceRender
-      afterOpenChange={(open) => {
-        if (open && !editingProject) projectForm.resetFields();
-      }}
-    >
-      <Form form={projectForm} layout="vertical" preserve={false}>
-        <Form.Item
-          name="name"
-          label={t('projects.form.name')}
-          rules={[
-            { required: true, whitespace: true, message: t('projects.form.nameRequired') },
-            { max: 100, message: t('projects.form.nameMax') },
-          ]}
-        >
-          <Input
-            placeholder={t('projects.form.namePlaceholder')}
-            maxLength={100}
-            // 编辑默认项目之外的既有项目时，name 是可变字段（后端 UpdateProjectDto
-            // 允许改），无需禁用；默认项目本就不给编辑入口。
-            autoFocus
-          />
-        </Form.Item>
-        <Form.Item
-          name="description"
-          label={t('projects.form.description')}
-          rules={[{ max: 500, message: t('projects.form.descriptionMax') }]}
-        >
-          <Input.TextArea
-            placeholder={t('projects.form.descriptionPlaceholder')}
-            rows={3}
-            maxLength={500}
-            showCount
-          />
-        </Form.Item>
-      </Form>
-    </Modal>
+    />
   );
 
   const headerExtra = (
@@ -692,29 +700,35 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       <PageHeader
         title={t('projects.title')}
         description={t('projects.description')}
         extra={headerExtra}
       />
-      {/* P1-2：关键字搜索（名称/描述，后端字面量匹配；防抖后随 q 进 URL）。 */}
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Input.Search
-          allowClear
-          placeholder={t('projects.search.placeholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ width: 260, maxWidth: '100%' }}
-          aria-label={t('projects.search.placeholder')}
-        />
-      </Space>
+      {/* 一页一个面板：搜索作为面板工具条，与表格同卡（此前搜索框是一条裸控件，
+          和表格之间没有任何容器关系）。 */}
+      <section className="cx-card">
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
+            {/* P1-2：关键字搜索（名称/描述，后端字面量匹配；防抖后随 q 进 URL）。 */}
+            <Input.Search
+              className="cx-toolbar-search"
+              allowClear
+              placeholder={t('projects.search.placeholder')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label={t('projects.search.placeholder')}
+            />
+          </div>
+        </div>
+      <div className="cx-card-body cx-card-body--table">
       {/* UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
           项目卡按首查信息组织：名称+我的角色 → 描述 → 创建时间 → 成员/编辑/删除；
           桌面保留 5 列表格（fixed 操作列 + scroll.x）。服务端分页两侧共用
           同一 state（URL-SYNC-01 回写不变）。 */}
       {isMobile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
           {rows.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -846,6 +860,8 @@ export default function ProjectsPage() {
           }}
         />
       )}
+      </div>
+      </section>
       {modal}
       <MembersDrawer
         project={membersProject}
@@ -907,6 +923,12 @@ function MembersDrawer({ project, isAdmin, onClose }: MembersDrawerProps) {
     // （第二段不同）⇒ 非 admin 的入口可见性停在旧快照，需整页刷新。
     // 必须**显式**列出本键，不能靠恢复 `projects.all` 级联（见 queries.ts 注释）。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.myRoles });
+    // Round13-A：成员增删直接改变 `projects.summary(id).memberCount` 与详情页的
+    // 成员数格——而 summary 是 `['projects','summary',id]`，上面的 list/members
+    // 都不是它的前缀（第二段不同）⇒ 不显式失效则详情页成员数停在增删前。
+    // 用函数式前缀（无 id）覆盖所有已缓存的 summary/detail 条目。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
   };
 
   const addMutation = useMutation({

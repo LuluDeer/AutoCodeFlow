@@ -23,6 +23,10 @@ import { join } from "path";
 import { createHash } from "crypto";
 import { EventEmitter } from "node:events";
 import { ExecutorController } from "../executor.controller";
+import {
+  executorBindingServiceProvider,
+  appDeploymentRepositoryProvider,
+} from "../../../../test/helpers/executor-binding.mock";
 import { ExecutorStatus, ExecutorType } from "../entities/executor.entity";
 import {
   INSTALL_SCRIPT,
@@ -916,6 +920,10 @@ describe("ExecutorController", () => {
           { provide: SystemConfigService, useValue: {} },
           { provide: APP_GUARD, useValue: jwtGuard },
           { provide: APP_GUARD, useClass: RolesGuard },
+          // Round3 给 ExecutorOwnershipGuard 加了归属依赖：即使这些 admin 用例
+          // 走 ADMIN 短路不真查询，Nest DI 仍要求 provider 可解析。统一走共享替身。
+          executorBindingServiceProvider(),
+          appDeploymentRepositoryProvider(),
         ],
       })
         .overrideGuard(JwtAuthGuard)
@@ -1362,6 +1370,7 @@ describe("ExecutorController", () => {
         });
         expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
           wantTask: true,
+          wantCommands: true,
           // P3-1：断连探针随 opts 下沉到取件循环。
           isConnected: expect.any(Function),
         });
@@ -1434,6 +1443,15 @@ describe("ExecutorController", () => {
         );
 
         expect(result).not.toHaveProperty("commands");
+        // CORRECTNESS-5（2026-12-02 审计 P2）：响应里缺 commands 只是"没下发"，
+        // 真正的修复在服务层——控制器必须把 wantCommands=false 传进 pullWork。
+        // 漏传一次，命令就会在任何门禁判断之前被 RPOP（协议降级后静默销毁），
+        // 而中台仍按「入队成功」记账。
+        expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
+          wantTask: true,
+          wantCommands: false,
+          isConnected: expect.any(Function),
+        });
       });
 
       it("ARCH-33：未上报协议版本的存量 pull 执行器同样不下发 commands", async () => {
@@ -1454,6 +1472,15 @@ describe("ExecutorController", () => {
         );
 
         expect(result).not.toHaveProperty("commands");
+        // CORRECTNESS-5（2026-12-02 审计 P2）：响应里缺 commands 只是"没下发"，
+        // 真正的修复在服务层——控制器必须把 wantCommands=false 传进 pullWork。
+        // 漏传一次，命令就会在任何门禁判断之前被 RPOP（协议降级后静默销毁），
+        // 而中台仍按「入队成功」记账。
+        expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
+          wantTask: true,
+          wantCommands: false,
+          isConnected: expect.any(Function),
+        });
       });
 
       it("ARCH-33：freeSlots=0（满载）→ wantTask=false，服务端不出队任务", async () => {
@@ -1477,6 +1504,7 @@ describe("ExecutorController", () => {
 
         expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
           wantTask: false,
+          wantCommands: true,
           isConnected: expect.any(Function),
         });
         // 命令照常下发——这正是「满载时仍可运维」的关键
@@ -1499,6 +1527,7 @@ describe("ExecutorController", () => {
 
         expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
           wantTask: true,
+          wantCommands: true,
           // P3-1：断连探针随 opts 下沉到取件循环。
           isConnected: expect.any(Function),
         });
@@ -1523,6 +1552,7 @@ describe("ExecutorController", () => {
 
         expect(pullService.pullWork).toHaveBeenCalledWith("e-pull", 25000, {
           wantTask: true,
+          wantCommands: true,
           // P3-1：断连探针随 opts 下沉到取件循环。
           isConnected: expect.any(Function),
         });
@@ -1554,13 +1584,21 @@ describe("ExecutorController", () => {
           1,
           "e-pull",
           55_000,
-          { wantTask: true, isConnected: expect.any(Function) },
+          {
+            wantTask: true,
+            wantCommands: true,
+            isConnected: expect.any(Function),
+          },
         );
         expect(pullService.pullWork).toHaveBeenNthCalledWith(
           2,
           "e-pull",
           55_000,
-          { wantTask: true, isConnected: expect.any(Function) },
+          {
+            wantTask: true,
+            wantCommands: true,
+            isConnected: expect.any(Function),
+          },
         );
       });
 

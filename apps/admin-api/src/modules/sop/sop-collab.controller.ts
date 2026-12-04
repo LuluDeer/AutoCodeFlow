@@ -18,6 +18,7 @@ import { diskStorage } from "multer";
 import type { Response } from "express";
 import { ConfigService } from "@nestjs/config";
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
@@ -47,8 +48,13 @@ import {
   AiService,
   type MultimodalMessage,
   type MultimodalPart,
+  type ToolCall,
 } from "../ai/ai.service";
-import { SopService } from "./sop.service";
+import {
+  POLL_ASSIGNMENTS_MAX,
+  SopService,
+  type SopPullClaimContext,
+} from "./sop.service";
 import { SopMediaService, MAX_AGENT_MEDIA_BYTES } from "./sop-media.service";
 import type { SopClarificationMediaRef } from "./entities/sop-clarification.entity";
 // ADR-017 阶段 3（复查补口）：判定「指纹是否已上报」以决定能否走凭据反查
@@ -91,6 +97,8 @@ import { ErrorCode } from "../../common/errors/error-codes";
 /** 长轮询上限（与 pull 通道同款纪律：必须 < 反代 60s 读超时）。 */
 const POLL_MAX_WAIT_MS = 25_000;
 const POLL_TICK_MS = 500;
+/** poll 上报的 capabilityReport 快照上限（与 resultJson 同量级）。 */
+const POLL_CAPABILITY_REPORT_MAX_BYTES = 64_000;
 
 /**
  * B-9：媒体上传的 multer 层上限。100MB 的业务判定（SopMediaService.save）
@@ -113,6 +121,42 @@ const AGENT_TOKEN_AUTH_REASON =
 
 function bearer(auth: string | undefined): string {
   return auth?.startsWith("Bearer ") ? auth.slice(7) : (auth ?? "");
+}
+
+/**
+ * 把 poll 请求里的能力/权限上报收敛成领取快照。
+ *
+ * 注意：这里只制作**事实快照**，权限判定仍只认 ExecutorService 的短租约能力；
+ * 执行器自报 `capabilities` 不会被当作授权凭据。空值显式落 null，便于审计区分
+ * 「没上报」与「上报了空集合」。
+ */
+function buildPullClaimContext(body: AgentCollabPollDto): SopPullClaimContext {
+  const report = body.capabilityReport ?? body.report;
+  if (report) {
+    const size = JSON.stringify(report)?.length ?? 0;
+    if (size > POLL_CAPABILITY_REPORT_MAX_BYTES) {
+      throw new AppError(ErrorCode.SOP_JSON_FIELD_TOO_LARGE, {
+        label: "capabilityReport",
+        max: POLL_CAPABILITY_REPORT_MAX_BYTES,
+      });
+    }
+  }
+  const hasCapabilities = Array.isArray(body.capabilities);
+  const capabilitySnapshotJson =
+    !hasCapabilities && report === undefined
+      ? null
+      : {
+          ...(hasCapabilities ? { capabilities: body.capabilities } : {}),
+          ...(report !== undefined ? { report } : {}),
+        };
+  return {
+    capabilitySnapshotJson,
+    permissionProfileAtPull:
+      typeof body.effectiveProfile === "string" &&
+      body.effectiveProfile.length > 0
+        ? body.effectiveProfile.slice(0, 32)
+        : null,
+  };
 }
 
 export class AgentCollabPollDto {
@@ -146,6 +190,43 @@ export class AgentCollabPollDto {
   @IsArray()
   @IsString({ each: true })
   inflight?: string[];
+  /**
+   * IMPL-SOP-ADMIN：首次领取审计快照来源。每轮 poll 都可带，服务端只在
+   * `pulledAt IS NULL` 的 CAS 胜出时写入，后续重复 poll 不覆盖历史事实。
+   */
+  @ApiPropertyOptional({
+    isArray: true,
+    type: "string",
+    maxItems: 32,
+    description: "本轮执行器声明的能力域（快照来源，不授予权限）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  capabilities?: string[];
+  @ApiPropertyOptional({
+    type: "object",
+    additionalProperties: true,
+    description: "EnvironmentReport 形态的富能力报告（快照来源）",
+  })
+  @IsOptional()
+  @IsObject()
+  capabilityReport?: Record<string, unknown>;
+  @ApiPropertyOptional({
+    description: "领取时生效的权限档位字符串（截断到 32 字）",
+    maxLength: 32,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  effectiveProfile?: string;
+  /** 旧 capability 上报字段别名；poll 侧优先读 capabilityReport。 */
+  @ApiPropertyOptional({ type: "object", additionalProperties: true })
+  @IsOptional()
+  @IsObject()
+  report?: Record<string, unknown>;
 }
 
 export class AgentCollabCapabilityDto {
@@ -273,6 +354,50 @@ export class AgentCollabAckReplyDto {
   clarificationId!: string;
 }
 
+/** 校验并透传 assistant 轮次的 tool_calls（上游要求 id/name/arguments 均就绪）。 */
+function parseRelayToolCalls(raw: unknown, index: number): ToolCall[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 32) {
+    throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
+      index,
+    });
+  }
+  const calls: ToolCall[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
+        index,
+      });
+    }
+    const rec = item as Record<string, unknown>;
+    const fn =
+      rec.function && typeof rec.function === "object"
+        ? (rec.function as Record<string, unknown>)
+        : undefined;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const name = typeof fn?.name === "string" ? fn.name.trim() : "";
+    if (!id || !name || rec.type !== "function") {
+      throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
+        index,
+      });
+    }
+    const rawArgs = fn?.arguments;
+    const args =
+      typeof rawArgs === "string"
+        ? rawArgs
+        : rawArgs !== undefined && rawArgs !== null
+          ? JSON.stringify(rawArgs)
+          : "{}";
+    if (args.length > 100_000) {
+      throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_TOO_LARGE, {
+        index,
+      });
+    }
+    calls.push({ id, type: "function", function: { name, arguments: args } });
+  }
+  return calls;
+}
+
 /**
  * 解析 LLM relay 的 message content：允许 string（历史形态）或 OpenAI
  * 多模态 part 数组（text + image_url）。图片接受两类：
@@ -280,19 +405,41 @@ export class AgentCollabAckReplyDto {
  *   · `data:image/(png|jpeg|webp);base64,...`（执行器本地截图直传，单图 ≤3MB）。
  * 后者实测被 provider 接受，且不触发服务端出站抓取（SSRF 面为零）；视频
  * 与未知 part 一律拒绝（当前 provider 无视频能力）。
+ *
+ * 工具往返：assistant 轮可带 `tool_calls`（上一轮模型发起的调用），
+ * `role:'tool'` 轮用 `tool_call_id` 回指对应调用，content 为执行结果文本。
+ * 这两类消息必须原样透传，否则多轮 function-calling 会在上游直接 400。
  */
 function parseRelayMessages(
-  raw: Array<{ role?: string; content?: unknown }>,
+  raw: Array<{
+    role?: string;
+    content?: unknown;
+    tool_call_id?: unknown;
+    tool_calls?: unknown;
+  }>,
 ): MultimodalMessage[] {
   let imageCount = 0;
   return raw.map((m, index) => {
     const role = m?.role;
-    if (role !== "system" && role !== "user" && role !== "assistant") {
+    if (
+      role !== "system" &&
+      role !== "user" &&
+      role !== "assistant" &&
+      role !== "tool"
+    ) {
       throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_ROLE_INVALID, { index });
     }
     const content = m?.content;
-    if (typeof content === "string") {
-      if (content.length === 0) {
+    // role:'tool' 的 content 是工具执行结果文本（非多模态 part），必带 tool_call_id。
+    if (role === "tool") {
+      const toolCallId =
+        typeof m.tool_call_id === "string" ? m.tool_call_id.trim() : "";
+      if (!toolCallId) {
+        throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_ROLE_INVALID, {
+          index,
+        });
+      }
+      if (typeof content !== "string" || content.length === 0) {
         throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
           index,
         });
@@ -302,15 +449,41 @@ function parseRelayMessages(
           index,
         });
       }
-      return { role, content } as MultimodalMessage;
+      return {
+        role: "tool",
+        content,
+        tool_call_id: toolCallId,
+      } as MultimodalMessage;
     }
-    if (!Array.isArray(content) || content.length === 0) {
+    const toolCalls =
+      role === "assistant" ? parseRelayToolCalls(m.tool_calls, index) : [];
+    if (typeof content === "string") {
+      if (content.length === 0 && toolCalls.length === 0) {
+        throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
+          index,
+        });
+      }
+      if (content.length > 100_000) {
+        throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_TOO_LARGE, {
+          index,
+        });
+      }
+      return {
+        role,
+        content,
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      } as MultimodalMessage;
+    }
+    if (
+      content !== undefined &&
+      (!Array.isArray(content) || content.length === 0)
+    ) {
       throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
         index,
       });
     }
     const parts: MultimodalPart[] = [];
-    for (const part of content) {
+    for (const part of Array.isArray(content) ? content : []) {
       if (!part || typeof part !== "object") {
         throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
           index,
@@ -364,12 +537,16 @@ function parseRelayMessages(
         index,
       });
     }
-    if (parts.length === 0) {
+    if (parts.length === 0 && toolCalls.length === 0) {
       throw new AppError(ErrorCode.SOP_COLLAB_MESSAGE_CONTENT_REQUIRED, {
         index,
       });
     }
-    return { role, content: parts } as MultimodalMessage;
+    return {
+      role,
+      content: parts,
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    } as MultimodalMessage;
   });
 }
 
@@ -416,6 +593,7 @@ export class SopCollabController {
       auth,
       body?.deviceFingerprint,
     );
+    const claimContext = buildPullClaimContext(body);
     const requested = Number(body.waitMs ?? 0);
     const deadline =
       Number.isFinite(requested) && requested > 0
@@ -435,7 +613,11 @@ export class SopCollabController {
     for (;;) {
       // P3-1：断连即停——不再发起下一轮 DB 查询（结果也送不出去了）。
       if (isClientGone()) {
-        return { items: [], sopPolicy: this.sopPolicy() };
+        return {
+          items: [],
+          sopPolicy: this.sopPolicy(),
+          maxAssignmentsPerPoll: POLL_ASSIGNMENTS_MAX,
+        };
       }
       const items = await this.sops.pollPending({
         executorId: executor.id,
@@ -449,9 +631,15 @@ export class SopCollabController {
                   (x): x is string => typeof x === "string" && x.length > 0,
                 )
               : false,
+        // 首次领取 CAS 同事务写入的事实快照（来自本轮 poll 请求）。
+        claimContext,
       });
       if (items.length > 0 || Date.now() - start >= deadline) {
-        return { items, sopPolicy: this.sopPolicy() };
+        return {
+          items,
+          sopPolicy: this.sopPolicy(),
+          maxAssignmentsPerPoll: POLL_ASSIGNMENTS_MAX,
+        };
       }
       await new Promise((r) => setTimeout(r, POLL_TICK_MS));
     }
@@ -655,10 +843,8 @@ export class SopCollabController {
    *
    * ## 载荷边界
    * messages ≤64 条、单条 content ≤100KB（防塞爆上游上下文/烧穿配额）；
-   * role 白名单（system/user/assistant——tool 往返由中台 Agent 自己用，
-   * 不对执行器开放）。provider 未启用/不可用时 chatMultimodal fail-open
-   * 返回空 content——**原样透传**，执行器按「模型不可用」降级（不掩盖、
-   * 不造成功假象）。
+   * 与 assistant.tool_calls，缺一即拒）。provider 未启用/不可用（空 content
+   * + 0 token + 无 toolCalls）时抛 503，不再用 200 空串掩盖。
    */
   @WriteGuard("agent-collab-llm", {
     scope: "token",
@@ -672,7 +858,12 @@ export class SopCollabController {
     body: {
       address: string;
       deviceFingerprint?: string | null;
-      messages?: Array<{ role?: string; content?: unknown }>;
+      messages?: Array<{
+        role?: string;
+        content?: unknown;
+        tool_call_id?: unknown;
+        tool_calls?: unknown;
+      }>;
       tools?: unknown;
     },
     @Headers("authorization") auth: string,
@@ -693,6 +884,17 @@ export class SopCollabController {
       messages,
       ...(tools ? { tools: tools as never } : {}),
     });
+    // fail-open 语义此前让"provider 不可用"以 200 空串回给执行器，模型真的
+    // 说"没内容"与"根本没答"无法区分——执行器可能据此误判为终态结论。
+    // 用三元组（空 content + 0 token + 无 toolCalls）判定不可用并抛 503。
+    if (
+      !res.content.trim() &&
+      !res.usage?.tokensIn &&
+      !res.usage?.tokensOut &&
+      !(res.toolCalls && res.toolCalls.length > 0)
+    ) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE);
+    }
     return {
       content: res.content,
       toolCalls: res.toolCalls ?? null,

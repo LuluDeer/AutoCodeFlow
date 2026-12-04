@@ -77,6 +77,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -567,6 +568,36 @@ def _spawn_kwargs_for_platform() -> dict:
     return {'start_new_session': True}
 
 
+def _posix_kill_process_group(proc: 'subprocess.Popen') -> None:
+    """POSIX 侧组杀：``killpg(SIGKILL)`` 打整棵树，失败再退化为 ``proc.kill()``。
+
+    与 ``routers/execute.py::_posix_kill_process_group`` **同款内联**：本模块按
+    分层纪律不反向依赖上层路由（两处改动必须同步）。EXEC-02 安全底线：
+    ``killpg`` 前先比对**执行器自己**的 pgid；子进程若因任何原因没拿到独立
+    进程组（``_spawn_kwargs_for_platform`` 的 ``start_new_session=True`` 失效），
+    ``getpgid(proc.pid)`` 会返回执行器自己的 pgid，此时 killpg 等于自杀
+    （连同其它并发任务一起 SIGKILL），只能退化为杀该 pid。
+    """
+    if proc.pid is None:
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+        if pgid == os.getpgid(0):
+            # 不是独立进程组：killpg 会打到执行器自己 → 只杀该 pid。
+            logger.warning(
+                'task child pid %s shares the executor process group (pgid %s); '
+                'falling back to a single-process kill', proc.pid, pgid,
+            )
+            proc.kill()
+            return
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, OSError):
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
+
+
 def _kill_process_tree(proc: 'subprocess.Popen') -> None:
     if sys.platform == 'win32':
         try:
@@ -578,12 +609,17 @@ def _kill_process_tree(proc: 'subprocess.Popen') -> None:
             )
         except Exception:  # pragma: no cover - 尽力而为
             pass
-    try:
-        proc.kill()
-    except ProcessLookupError:
-        pass
-    except Exception:  # pragma: no cover - 进程已退出
-        pass
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        except Exception:  # pragma: no cover - 进程已退出
+            pass
+    else:
+        # _spawn_kwargs_for_platform() 的 start_new_session=True 让子进程自带
+        # 进程组：uv 派生的孙进程（git/构建后端）继承 stdout 写端会吊住
+        # communicate()，只 kill 直接子进程会留下孤儿 + Popen pipe fd 泄漏。
+        _posix_kill_process_group(proc)
 
 
 def _tail(text: str, limit: int = 1200) -> str:
@@ -1241,7 +1277,27 @@ def _verify_installed(version: str) -> Path:
             f'解释器 {resolved} 报告的 Python 版本为 {reported or "?"} '
             f'（期望 {version}.x）：{_tail(out)}',
         )
-    # F-2: SHA-256 pin 校验（constant-time 比对，不匹配 → corrupt，绝不运行）。
+    # F-2: SHA-256 pin 校验复用缓存命中口径（constant-time，不匹配 → corrupt）。
+    return _verify_cached_python(version, resolved)
+
+
+def _constant_time_eq(left: str, right: str) -> bool:
+    """长度恒定的字符串比较（防时序侧信道推断 pin 前缀）。"""
+    if len(left) != len(right):
+        return False
+    result = 0
+    for a, b in zip(left, right):
+        result |= ord(a) ^ ord(b)
+    return result == 0
+
+
+def _verify_cached_python(version: str, resolved: Path) -> Path:
+    """校验池内二进制的完整性：有 pin 则 constant-time 比对，无 pin 沿用既有留痕。
+
+    缓存命中（锁内 double-check / 同步 / 异步入口）与在线下载共用同一口径——
+    不能因为"别人已经下载完"就跳过 SHA-256 pin；未配置 pin 时仍只做原有
+    「可执行 + 版本号」抽查，并按既有口径记录 integrity_unverified。
+    """
     pin = (settings.uv_python_sha256_pins or {}).get(version)
     if pin:
         actual = _sha256_of(resolved)
@@ -1256,16 +1312,6 @@ def _verify_installed(version: str) -> Path:
     else:
         _mark_integrity_unverified(version)
     return resolved
-
-
-def _constant_time_eq(left: str, right: str) -> bool:
-    """长度恒定的字符串比较（防时序侧信道推断 pin 前缀）。"""
-    if len(left) != len(right):
-        return False
-    result = 0
-    for a, b in zip(left, right):
-        result |= ord(a) ^ ord(b)
-    return result == 0
 
 
 def record_sha256_pin(version: str) -> str:
@@ -1337,7 +1383,7 @@ def _ensure_version_locked(version: str, timeout: float) -> Path:
     # double-checked：等待者拿到锁时下载方可能已经完成（AC-16b/EG-06）。
     cached = resolve_python_bin(version)
     if cached is not None:
-        return cached
+        return _verify_cached_python(version, cached)
 
     env = build_uv_env(cache_dir=pool_root() / '.uv-cache')
     args = _build_install_args(version)
@@ -1399,7 +1445,7 @@ def ensure_version(version: str, *, timeout: float) -> Path:
     validate_version(version)
     cached = resolve_python_bin(version)
     if cached is not None:
-        return cached
+        return _verify_cached_python(version, cached)
     _raise_if_not_downloadable(version)
     lock = _get_version_lock(version)
     with lock:
@@ -1425,7 +1471,7 @@ async def ensure_version_async(version: str, *, timeout: float) -> Path:
     validate_version(version)
     cached = resolve_python_bin(version)
     if cached is not None:
-        return cached
+        return _verify_cached_python(version, cached)
     _raise_if_not_downloadable(version)
     semaphore = _get_download_semaphore()
     async with semaphore:

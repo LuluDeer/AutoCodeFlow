@@ -15,7 +15,9 @@ import {
   buildRetryChain,
   retryGapMs,
   nextPendingRetryAt,
+  pendingRetryEtaMs,
 } from '../pages/retry-chain';
+import i18n from '../i18n';
 import type { TaskExecution } from '../api/tasks';
 import zh from '../locales/zh';
 import en from '../locales/en';
@@ -184,5 +186,44 @@ describe('retryGapMs / nextPendingRetryAt', () => {
     ];
     expect(nextPendingRetryAt(chain as never)?.execId).toBe('b');
     expect(nextPendingRetryAt([{ execId: 'a', retryCount: 0, status: 'failed' }] as never)).toBeNull();
+  });
+});
+
+describe('P2：PENDING 行 ETA 文案', () => {
+  const now = new Date('2026-11-30T03:00:00Z').getTime();
+
+  it('startTime 已知 → 相对秒数', () => {
+    const chain = [
+      { execId: 'a', retryCount: 0, status: 'failed' },
+      { execId: 'b', retryCount: 1, status: 'pending', startTime: '2026-11-30T03:00:30Z' },
+    ];
+    expect(pendingRetryEtaMs(chain as never, now)).toBe(30_000);
+  });
+
+  it('无 startTime / 无可算间隔 → 明确「无法估算」，文案可信', async () => {
+    const prev = i18n.language;
+    await i18n.changeLanguage('zh');
+    const chain = [
+      { execId: 'a', retryCount: 0, status: 'failed' },
+      { execId: 'b', retryCount: 1, status: 'pending' },
+    ];
+    expect(pendingRetryEtaMs(chain as never, now)).toBeNull();
+    nextPendingRetryAt(chain as never, now);
+    expect(i18n.t('execDetail.retry.pendingAlert', { attempt: 1 })).toContain('无法估算具体时间');
+    await i18n.changeLanguage(prev);
+  });
+
+  it('可读 ETA 注入现有 pendingAlert key（双语）', async () => {
+    const prev = i18n.language;
+    const chain = [
+      { execId: 'a', retryCount: 0, status: 'failed' },
+      { execId: 'b', retryCount: 1, status: 'pending', startTime: '2026-11-30T03:00:30Z' },
+    ];
+    nextPendingRetryAt(chain as never, now);
+    await i18n.changeLanguage('zh');
+    expect(i18n.t('execDetail.retry.pendingAlert', { attempt: 1 })).toContain('约 30 秒后');
+    await i18n.changeLanguage('en');
+    expect(i18n.t('execDetail.retry.pendingAlert', { attempt: 1 })).toContain('in ~30s');
+    await i18n.changeLanguage(prev);
   });
 });

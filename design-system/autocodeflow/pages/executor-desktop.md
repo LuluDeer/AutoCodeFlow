@@ -64,6 +64,18 @@
 
 每个语义色带 `*-bg`（约 8%~10% 透明底）与 `*-border`（约 30%~35% 透明描边）变体。
 
+### 主题感知装饰令牌（2026-11-24 第 4 轮新增，亮/暗成对定义于 tokens.css）
+
+| 令牌 | `:root`（亮色） | `[data-theme=dark]` | 用途 |
+|------|------------------|----------------------|------|
+| `--backdrop-bg` | `rgb(16 24 40 / 0.28)` | `rgb(0 0 0 / 0.6)` | 抽屉遮罩；暗底浅遮罩无效，暗色改用加深黑幕 |
+| `--skeleton-shimmer` | `rgb(255 255 255 / 0.65)` | `rgb(148 163 184 / 0.18)` | 骨架屏 `.skeleton::after` 扫光；暗色下白色扫光爆亮，改冷灰低 alpha |
+| `--log-fade-end` | `rgb(247 248 250 / 0%)` | `rgb(22 32 46 / 0%)` | 日志预览渐隐终止色，须与各自 `--log-bg` 同色系不同透明度 |
+
+**状态行 hover/selected 底色**：history-v5.css 用 `color-mix(in srgb, var(--red|blue) N%, var(--surface-0))`
+（常态 18% / 选中 26%）派生，不再硬编码 `rgb(...)`；亮/暗主题各自从令牌取色，保证选中态比常态更亮。
+依赖 Electron 45 / Chromium 134+ 的 `color-mix` 支持。
+
 **状态色唯一映射**（V4 重申）：运行中=蓝、成功/在线=绿、失败/离线=红、启动/等待=琥珀
 （呼吸动效仅此一档，全端 1.2s）、停止/未启用=灰。徽章只准查既有变体，不得新造同义色。
 
@@ -118,10 +130,16 @@
 
 ## 7. 窗口红线（主进程侧，渲染层无法自查）
 
-`BrowserWindow.backgroundColor` 必须等于 `--bg` **`#f5f6f8`**（window-manager.ts 的
-status / wizard 两窗均已对齐）。教训：frameless + transparent 在部分 Windows 机器上
-整窗复合失败（WIN-DISPLAY / 1.4.3 Hotfix），改实心底色后，窗口底色与 CSS `--bg`
-不一致又会出现底色割裂/闪色——两者必须逐字相等。**V4 未触碰该值。**
+`BrowserWindow.backgroundColor` 必须等于 `--bg` **对应主题的值**（亮色 `#f5f6f8` /
+暗色 `#0f172a`；window-manager.ts 的 status / wizard 两窗均已对齐）。教训：frameless +
+transparent 在部分 Windows 机器上整窗复合失败（WIN-DISPLAY / 1.4.3 Hotfix），改实心底色后，
+窗口底色与 CSS `--bg` 不一致又会出现底色割裂/闪色——两者必须逐字相等。**V4 未触碰该值。**
+
+**2026-11-24 第 4 轮第一批（单源化）**：主进程底色常量收口到 `src/main/theme-colors.ts`
+（`WINDOW_BG_LIGHT='#f5f6f8'` / `WINDOW_BG_DARK='#0f172a'` + `windowBackground(theme)`），
+window-manager.ts 三处（setBackgroundColor、向导窗、主窗构造）统一走该函数；renderer.selftest.mjs
+有跨文件守卫比对主进程常量与 tokens.css 的亮/暗 `--bg`，值不等即红。此前 `WINDOW_BG_DARK`
+曾漂移成 `#1c1f26` 而注释仍称"已对齐"，导致暗色首帧出现色带——单源 + 守卫杜绝复发。
 
 ## 8. 演进状态
 

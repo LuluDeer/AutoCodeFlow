@@ -139,11 +139,14 @@ jest.mock('../task-worker', () => {
 
 import { executeRouter, runTask, gitCheckoutTo, killRunningTaskProcesses, abortAllLiveExecutions, BoundedLogBuffer, resolveBwrapPath, buildTaskSandboxArgv, __resetBwrapPathCacheForTest, SHELL_ENTRYPOINT_SAFE_RE, resolveTaskTimeoutRaw, DEFAULT_PYTHON_VERSION, describeProcessExit } from './execute';
 import { __setGitRepoDnsResolverForTest } from '../git-repo-dns-resolver';
+// 发现 2（P1）：git-cache 的单飞表/新鲜度表是模块级的，跨用例必须重置。
+import { resetGitCacheState } from '../git-cache';
 import { buildNpmRcContent, executionExists, quoteShellArgForPlatform, __drainExecMetaWritesForTest, writeExecMetaForTest, clampCallbackResult, runtimeSandboxStartupFailureReason } from './execute';
 // A3（kill/logs 契约化）：kill 真实出参用生成的 schema 现校验
 import { KillResponseSchema } from '../generated/protocol.schemas';
 import { pushCallback } from '../callback';
 import { taskWorkerManager } from '../task-worker';
+import { logger } from '../logger';
 import { config as testConfig } from '../config';
 import { verifyToken } from '../middleware/auth';
 import { downloadFile as mockDownloadFile } from '../lib/download';
@@ -205,6 +208,7 @@ function okSpawn(code: number | null = 0) {
 beforeEach(() => {
   // R239：DNS 解析换成固定表（详见 git-repo-dns-resolver.ts 头注）。
   __setGitRepoDnsResolverForTest(async () => ['192.0.2.1']); // 192.0.2.0/24 = TEST-NET-1，公网非受限类
+  resetGitCacheState();
   jest.clearAllMocks();
   mockNpmFiles.clear();
   Atomics.store(_runningCountArr, 0, 0);
@@ -240,6 +244,12 @@ beforeEach(() => {
   testConfig.executionCallbackSecret = '';
   testConfig.maxConcurrentTasks = 10;
   testConfig.taskTimeoutSeconds = 300;
+  // R-Windows（GH Actions windows-node-tests 收口）：NETOPT-G 那组 bwrap
+  // fail-closed 用例会把 taskSandbox 留成 'bwrap'。POSIX 上后续任务借残留的
+  // spawnSync 桩仍能拿到 bwrap 路径、照常跑完；win32 上 buildTaskSandboxArgv
+  // 直接抛「不支持 Windows」，让与其无关的终态回调用例拿到 status=failed
+  // （表现成产物阶段顺序假红）。每个用例从「沙箱关闭」起步，消除跨用例串扰。
+  (testConfig as { taskSandbox: string }).taskSandbox = '';
   // 桌面自包含改造：seed 一份"本机常规形态"的工具链（POSIX python3/node、
   // Windows python.exe/node.exe——与改动前硬编码的名字逐字相同，故这些用例
   // 断言的 cmd 语义零变化）。工具链缓存是模块级的，跨用例必须重置，否则
@@ -811,9 +821,21 @@ describe('本轮审计修复回归锁', () => {
     });
     expect(res.status).toBe(200);
     await flushAsync();
-    // 失败降级：不注入三键（沿用继承值），任务照常跑（与 python non-critical 同款）。
+    // 失败降级：不注入任务私有目录，任务照常跑（与 python non-critical 同款）。
+    //
+    // 平台口径（2026-12-03，Round 2 task-12）：旧断言写的是
+    // `expect(env.TMPDIR).toBeUndefined()`——它把「没有注入」错误地等同于
+    // 「env 里没有 TMPDIR」。buildChildEnv 是**白名单透传**，宿主 TMPDIR 本来
+    // 就会被转发：Linux CI 通常不设 TMPDIR ⇒ undefined 侥幸成立；macOS 由系统
+    // 注入 TMPDIR=/var/folders/.../T/ ⇒ 断言必红，但被测语义（降级为继承值）
+    // 其实是对的。正确的判据是「**没有指向任务私有 .tmp**，且值等于宿主继承值」，
+    // 平台无关且比原来的 undefined 更严（Linux 上同样钉住透传语义）。
     expect(envFromExecute).toBeTruthy();
-    expect(envFromExecute!['TMPDIR']).toBeUndefined();
+    expect(envFromExecute!['TMPDIR']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    expect(envFromExecute!['TEMP']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    expect(envFromExecute!['TMP']).not.toBe('/tmp/test-workdir/exec-tmpdir-fail/.tmp');
+    // 降级后只能是宿主继承值（buildChildEnv 的白名单透传结果），不得是别的目录。
+    expect(envFromExecute!['TMPDIR']).toBe(process.env['TMPDIR']);
   });
 
   // P2-11: 运行期 bwrap 启动失败（bwrap 二进制在、宿主禁非特权 userns →
@@ -1012,8 +1034,10 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
     let gitSpawnCall = 0;
     const pendingGit: Array<Function> = [];
     const spawnSignals: Array<AbortSignal | undefined> = [];
-    (mockCp.spawn as jest.Mock).mockImplementation((_cmd: string, _args: string[], opts?: any) => {
+    const killPids: string[] = [];
+    (mockCp.spawn as jest.Mock).mockImplementation((cmd: string, args: string[], opts?: any) => {
       gitSpawnCall++;
+      if (cmd === 'taskkill') killPids.push(String(args[3]));
       if (opts?.signal) spawnSignals.push(opts.signal);
       return {
         stdout: { on: jest.fn() },
@@ -1056,9 +1080,14 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
     // 停机 drain：abort 所有 live execution → git clone 的 runCommand signal 触发
     const n = abortAllLiveExecutions();
     expect(n).toBe(1);
-    expect(spawnSignals.length).toBeGreaterThan(0);
-    for (const sig of spawnSignals) {
-      expect(sig!.aborted).toBe(true);
+    // win32 已按 W-25 摘掉 spawn 的 signal（Node 内置 abort 会先 TerminateProcess
+    // 直接子进程、让孙进程成孤儿），改为断言我们自己的 onAbort → taskkill /T /F
+    // 打到 clone 子进程 pid——同样证明「abort 真的整树回收」；POSIX 保留原契约。
+    if (process.platform === 'win32') {
+      expect(killPids).toContain('33333');
+    } else {
+      expect(spawnSignals.length).toBeGreaterThan(0);
+      for (const sig of spawnSignals) expect(sig!.aborted).toBe(true);
     }
 
     // 树杀后的 git 子进程退出 → prepare 转 ExecutionCancelledError
@@ -1076,7 +1105,7 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
       .map((c) => c[0])
       .filter((p: any) => p.executionId === 'exec-abort-during-git' && p.status === 'failed');
     expect(failed).toHaveLength(1);
-    expect(failed[0].failureReason).toBeUndefined();
+    expect(failed[0].failureReason).toBe('executor_restart');
     // NETOPT-E P3-4: 补推终态同时写 execMeta——桌面历史对停机 abort 的执行
     // 能看到结束原因（此前只 pushCallback，观测层与 dispatch 失败分支不一致）。
     const metaWrites = (mockFs.writeFileSync as jest.Mock).mock.calls.filter((c) =>
@@ -1160,12 +1189,40 @@ describe('abortAllLiveExecutions (NETOPT-C P3)', () => {
       .map((c) => c[0])
       .filter((p: any) => p.executionId === 'exec-abort-during-zip' && p.status === 'failed');
     expect(failed).toHaveLength(1);
-    expect(failed[0].failureReason).toBeUndefined();
+    expect(failed[0].failureReason).toBe('executor_restart');
     const metaWrites = (mockFs.writeFileSync as jest.Mock).mock.calls.filter((c) =>
       String(c[0]).endsWith('exec-abort-during-zip.json.tmp'),
     );
     expect(metaWrites.length).toBeGreaterThan(0);
     expect(String(metaWrites[metaWrites.length - 1][1])).toContain('"status": "failed"');
+  });
+
+  it('停机 abort 的补推终态回调带 failureReason=executor_restart（分因/重试分叉）', async () => {
+    let captured: { runPrepared?: any } = {};
+    (taskWorkerManager.execute as jest.Mock).mockImplementationOnce(
+      async (_tid: string, _eid: string, _task: any, _params: any, _onComplete?: () => void, runPrepared?: any) => {
+        captured = { runPrepared };
+      },
+    );
+    const res = await request(appNoAuth).post('/api/execute').send({
+      executionId: 'exec-abort-restart-reason',
+      task: { runtime: 'node', entrypoint: 'index.js' },
+    });
+    expect(res.status).toBe(200);
+    await flushAsync();
+    expect(captured.runPrepared).toBeTruthy();
+
+    // abort 先于 prepare 的检查点 ⇒ prepareExecution 抛 ExecutionCancelledError，
+    // runPrepared catch 里走「非 kill 的停机 abort」补推分支。
+    expect(abortAllLiveExecutions()).toBeGreaterThanOrEqual(1);
+    await expect(captured.runPrepared!(() => undefined)).rejects.toThrow();
+
+    const failed = (pushCallback as jest.Mock).mock.calls
+      .map((c) => c[0])
+      .filter((p: any) => p.executionId === 'exec-abort-restart-reason' && p.status === 'failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0].errorMessage).toContain('正在停机');
+    expect(failed[0].failureReason).toBe('executor_restart');
   });
 });
 
@@ -1290,6 +1347,23 @@ describe('EN-04 退出原因：signal 必须可归因', () => {
     expect(cb.errorMessage).toContain('SIGKILL');
     expect(cb.errorMessage).toContain('OOM');
     expect(cb.exitCode).toBe(137);
+  });
+
+  it('SIGKILL 经 callback 构造显式带 failureReason=unknown，不会被 infer 成 timeout', async () => {
+    // 文案里的「执行器超时/停机树杀」是可归因的来源说明，必须保留；但不能靠它
+    // 分类——admin 的 TIMEOUT_PATTERN 含泛化「超时」，空 failureReason 会让外部
+    // SIGKILL（OOM / kill -9）被误标 timeout。这里钉死回调显式带中性值。
+    const outcome = describeProcessExit(null, 'SIGKILL');
+    expect(outcome.message).toContain('超时');
+
+    const { proc, promise } = await startFakeTask('exec-sigkill-reason');
+    proc.emit('close', null, 'SIGKILL');
+    await promise;
+
+    const cb = failedCallbackFor('exec-sigkill-reason');
+    expect(cb).toBeTruthy();
+    expect(cb.failureReason).toBe('unknown');
+    expect(cb.failureReason).not.toBe('timeout');
   });
 
   it('无 signal 时逐字保持旧文案（存量语义不变：code ?? 1）', async () => {
@@ -1464,7 +1538,9 @@ describe('task hardening', () => {
     // But the mockImplementationOnce approach: envFromExecute captured by mock impl
     expect(envFromExecute).toBeTruthy();
     expect(envFromExecute!.NODE_PATH).toBe(
-      path.join('/tmp/test-workdir', '.node_modules', 'taskA', 'node_modules'),
+      // safeNodeModulesDir() 经 assertDirectChildPath() 用 path.resolve() 派生绝对路径；
+      // 期望值必须用同一个 path API，win32 上才会一致带上盘符（D:\tmp\...）。
+      path.resolve('/tmp/test-workdir', '.node_modules', 'taskA', 'node_modules'),
     );
     expect(envFromExecute!.EXECUTOR_SHARED_TOKEN).toBeUndefined();
     expect(envFromExecute!.EXECUTOR_SECRET).toBeUndefined();
@@ -1551,17 +1627,15 @@ describe('task hardening', () => {
 // ---------------------------------------------------------------------------
 
 describe('git cache serialization', () => {
-  it('serializes concurrent checkouts of the same repo (no overlapping clones)', async () => {
-    const events: string[] = [];
+  it('merges concurrent checkouts of the same repo (one clone, serialized work-tree exports)', async () => {
     const pendingCloses: Array<() => void> = [];
-    let active = 0;
-    let maxActive = 0;
+    let active = 0, maxActive = 0, spawns = 0;
     (mockCp.spawn as jest.Mock).mockImplementation(() => {
-      events.push('spawn'); active++; maxActive = Math.max(maxActive, active);
+      spawns++; active++; maxActive = Math.max(maxActive, active);
       return {
         stdout: { on: jest.fn() }, stderr: { on: jest.fn() },
         on: jest.fn((event: string, cb: Function) => {
-          if (event === 'close') pendingCloses.push(() => { active--; events.push('close'); cb(0); });
+          if (event === 'close') pendingCloses.push(() => { active--; cb(0); });
         }),
         kill: jest.fn(), pid: 1,
       };
@@ -1570,11 +1644,11 @@ describe('git cache serialization', () => {
     await flushAsync();
     const p2 = gitCheckoutTo('https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-e2');
     await flushAsync();
-    expect(events.filter(e => e === 'spawn').length).toBe(1);
+    expect(spawns).toBe(1); // 发现 2：等待者合并进 leader 的飞行，不再各自 clone
     for (let i = 0; i < 20 && pendingCloses.length; i++) { pendingCloses.shift()!(); await flushAsync(); }
     await Promise.all([p1, p2]);
-    expect(maxActive).toBe(1);
-    expect(events.filter(e => e === 'spawn').length).toBe(4);
+    expect(maxActive).toBe(1); // checkout 仍按 cacheDir 串行（共享 <cache>/index）
+    expect(spawns).toBe(3); // 1 次 clone + 2 次各自 work-tree 的 checkout
   });
 
   it('quarantines a corrupt cache dir and self-heals by re-cloning (W-23)', async () => {
@@ -1655,6 +1729,187 @@ describe('git cache serialization', () => {
     // 二次仍失败：unshallow 重试只发生一次（4 个子进程，不无限重试）
     expect(spawned.length).toBe(4);
     expect(spawned[2]).toEqual(expect.arrayContaining(['fetch', '--unshallow']));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 发现 1（P0）回归钉（executor-runtime.md 2026-12-01 第 2 节）
+//
+// 旧实现把「加深」和「刷新」合成一条 `git -C <cache> fetch --all --unshallow`：
+// 冷缓存 `clone --bare --depth 1` 留下 `shallow` 哨兵 → 第 2 个执行的 unshallow
+// 把缓存加深成**完整**仓库 → 第 3 个执行起 git 对完整仓库回 exit 128
+// （「对于一个完整的仓库，参数 --unshallow 没有意义」）→ 该 repoUrl 上所有后续
+// 执行 prepare 必失败，只能等 .git_cache 分片 7 天 TTL 自愈。
+//
+// 新语义对齐 executor-python `_unshallow_bare_repo`（execute.py:329-358）：
+//   ① 仅当 `shallow` 哨兵存在时才 `fetch --unshallow`（best-effort，失败只 warn）；
+//   ② 无条件 `fetch --all`，只有它失败才抛。
+// 这里全部 mock spawn（断言 argv 序列），「真实 git 对完整仓库返回 128」这一
+// 事实由 /tmp 真实 git 复现脚本覆盖（见交接记录）。
+// ---------------------------------------------------------------------------
+describe('git cache refresh: unshallow only when the cache is shallow (P0)', () => {
+  /** 子进程替身：可回放 stdout/stderr 文本，`close` 在下一 tick 带状态码触发。 */
+  function gitChild(status: number, stdoutText = '', stderrText = '') {
+    const outHandlers: Array<(d: Buffer) => void> = [];
+    const errHandlers: Array<(d: Buffer) => void> = [];
+    return {
+      stdout: {
+        on: jest.fn((ev: string, cb: (d: Buffer) => void) => {
+          if (ev === 'data') outHandlers.push(cb);
+        }),
+      },
+      stderr: {
+        on: jest.fn((ev: string, cb: (d: Buffer) => void) => {
+          if (ev === 'data') errHandlers.push(cb);
+        }),
+      },
+      on: jest.fn((event: string, cb: Function) => {
+        if (event !== 'close') return;
+        setImmediate(() => {
+          if (stdoutText) outHandlers.forEach((h) => h(Buffer.from(stdoutText)));
+          if (stderrText) errHandlers.forEach((h) => h(Buffer.from(stderrText)));
+          cb(status);
+        });
+      }),
+      kill: jest.fn(),
+      // 高位 pid：abort 时会走 killProcessTree 的 process.kill(-pid)，用不存在的
+      // pid 保证 ESRCH 落到 catch 分支，绝不误伤测试进程组。
+      pid: 987654321,
+    };
+  }
+
+  /** 按 git 子命令分类给状态码并记录 argv：
+   *  `rev-parse --is-bare-repository` → 0 + stdout 'true'（缓存仍是合法 bare）；
+   *  `fetch --unshallow` → unshallowStatus；`fetch --all` → fetchAllStatus；
+   *  checkout / clone → 0。 */
+  function recordGit(
+    spawned: string[][],
+    opts: { unshallowStatus?: number; fetchAllStatus?: number; fetchAllStderr?: string; onSpawn?: (args: string[]) => void } = {},
+  ) {
+    (mockCp.spawn as jest.Mock).mockImplementation((_cmd: string, args: string[]) => {
+      spawned.push(args);
+      opts.onSpawn?.(args);
+      const isProbe = args.includes('--is-bare-repository');
+      const isUnshallow = args.includes('--unshallow');
+      const isFetchAll = args.includes('fetch') && !isUnshallow;
+      const status = isProbe
+        ? 0
+        : isUnshallow
+          ? (opts.unshallowStatus ?? 0)
+          : isFetchAll
+            ? (opts.fetchAllStatus ?? 0)
+            : 0;
+      return gitChild(status, isProbe ? 'true' : '', isFetchAll ? (opts.fetchAllStderr ?? '') : '');
+    });
+  }
+
+  /** 暖缓存形态：cacheDir 与 cacheDir/HEAD 存在；`shallow` 哨兵按参数。 */
+  function warmCacheFs(shallow: boolean) {
+    (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      const s = String(p);
+      if (s.endsWith('shallow')) return shallow;
+      return s.includes('.git_cache');
+    });
+  }
+
+  // (a) P0 回归：实现前必红——旧代码在完整缓存上只会 spawn `fetch --all --unshallow`。
+  it('(a) refresh of a complete cache spawns no --unshallow and exactly one fetch --all', async () => {
+    const spawned: string[][] = [];
+    recordGit(spawned);
+    warmCacheFs(false); // 完整缓存：没有 shallow 哨兵
+
+    await expect(
+      gitCheckoutTo('https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-p0a'),
+    ).resolves.toBeUndefined();
+
+    const flat = spawned.map((args) => args.join(' '));
+    expect(flat.some((cmd) => cmd.includes('--unshallow'))).toBe(false);
+    expect(flat.filter((cmd) => cmd.includes('fetch --all'))).toHaveLength(1);
+    // 顺序：bare 探针 → fetch --all → checkout
+    expect(spawned.length).toBe(3);
+    expect(spawned[0].join(' ')).toContain('--is-bare-repository');
+    expect(spawned[1]).toEqual(['-C', expect.stringContaining('.git_cache'), 'fetch', '--all']);
+    expect(spawned[2].join(' ')).toContain('checkout');
+  });
+
+  // (b) 浅缓存：先加深再刷新，顺序不可颠倒（fetch --all 不清除 shallow 哨兵）。
+  it('(b) deepens a shallow cache with fetch --unshallow before fetch --all', async () => {
+    const spawned: string[][] = [];
+    recordGit(spawned);
+    warmCacheFs(true);
+
+    await expect(
+      gitCheckoutTo('https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-p0b'),
+    ).resolves.toBeUndefined();
+
+    expect(spawned.length).toBe(4);
+    expect(spawned[0].join(' ')).toContain('--is-bare-repository');
+    expect(spawned[1]).toEqual(['-C', expect.stringContaining('.git_cache'), 'fetch', '--unshallow']);
+    expect(spawned[2]).toEqual(['-C', expect.stringContaining('.git_cache'), 'fetch', '--all']);
+    expect(spawned[3].join(' ')).toContain('checkout');
+  });
+
+  // (c) 并发形态：别的执行已经把缓存加深完（unshallow 返回非 0），本执行必须
+  //     best-effort 继续刷新并成功——与 python `_unshallow_bare_repo` 的
+  //     try/except 吞掉语义一致。
+  it('(c) treats a failing best-effort unshallow as non-fatal and still refreshes', async () => {
+    const spawned: string[][] = [];
+    recordGit(spawned, { unshallowStatus: 128 });
+    warmCacheFs(true);
+
+    await expect(
+      gitCheckoutTo('https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-p0c'),
+    ).resolves.toBeUndefined();
+
+    expect(spawned.length).toBe(4);
+    expect(spawned[1]).toEqual(expect.arrayContaining(['fetch', '--unshallow']));
+    expect(spawned[2]).toEqual(['-C', expect.stringContaining('.git_cache'), 'fetch', '--all']);
+    expect(spawned[3].join(' ')).toContain('checkout');
+    // best-effort 失败必须留痕（否则「缓存没加深」静默通过）
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('best-effort'));
+  });
+
+  // (c2) best-effort 不得吞掉取消：unshallow 期间收到 abort 仍要抛
+  //      ExecutionCancelledError，而不是被 warn 分支盖掉继续跑。
+  it('(c2) still throws ExecutionCancelledError when aborted during the best-effort unshallow', async () => {
+    const spawned: string[][] = [];
+    const controller = new AbortController();
+    recordGit(spawned, {
+      unshallowStatus: 128,
+      onSpawn: (args) => {
+        if (args.includes('--unshallow')) controller.abort();
+      },
+    });
+    warmCacheFs(true);
+
+    const err = await gitCheckoutTo(
+      'https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-p0c2', controller.signal,
+    ).then(() => null, (e: Error) => e);
+    expect(err?.name).toBe('ExecutionCancelledError');
+    // 取消后不得继续跑 fetch --all
+    expect(spawned.some((args) => args.includes('--all'))).toBe(false);
+  });
+
+  // (d) 只有 fetch --all 失败才是真实错误（保持 redactUrl 脱敏）。
+  it('(d) throws git fetch 执行失败 (redacted) when fetch --all fails on a complete cache', async () => {
+    const spawned: string[][] = [];
+    recordGit(spawned, {
+      fetchAllStatus: 1,
+      fetchAllStderr: 'fatal: unable to access https://user:s3cr3t@example.com/repo.git/\n',
+    });
+    warmCacheFs(false);
+
+    const err = await gitCheckoutTo('https://example.com/repo.git', 'main', '/tmp/test-workdir/exec-p0d').then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err!.message).toContain('git fetch 执行失败');
+    // P2-2：stderr 里的内嵌凭据必须已被 redactUrl 抹掉
+    expect(err!.message).not.toContain('s3cr3t');
+    expect(err!.message).toContain('//***@example.com');
+    // 抛错后不再 checkout
+    expect(spawned.some((args) => args.join(' ').includes('checkout'))).toBe(false);
   });
 });
 
@@ -2190,7 +2445,8 @@ describe('timeout alias parsing (P2 双端一致性)', () => {
     expect(resolveTaskTimeoutRaw({ timeoutSeconds: null, timeout_seconds: 6, timeout: 7 })).toBe(6);
     expect(resolveTaskTimeoutRaw({ timeoutSeconds: null, timeout_seconds: null, timeout: 7 })).toBe(7);
     expect(resolveTaskTimeoutRaw({})).toBeUndefined();
-    expect(resolveTaskTimeoutRaw({ timeoutSeconds: null, timeout_seconds: null, timeout: null })).toBeNull();
+    // 全 null 与缺席同义：没有可解析的正数/0 键 ⇒ undefined（走执行器默认超时）。
+    expect(resolveTaskTimeoutRaw({ timeoutSeconds: null, timeout_seconds: null, timeout: null })).toBeUndefined();
     expect(resolveTaskTimeoutRaw(null)).toBeUndefined();
     expect(resolveTaskTimeoutRaw(undefined)).toBeUndefined();
     // 0 能穿过（显式不限时）——or-链会把 0 当 falsy 吞掉
@@ -2566,7 +2822,8 @@ describe('E-26 npm --prefix quoting under shell:true', () => {
       const prefixIdx = args.indexOf('--prefix');
       expect(prefixIdx).toBeGreaterThanOrEqual(0);
 
-      const rawPrefix = path.join('/tmp/My Tasks', '.node_modules', 'taskSp');
+      // 与 safeNodeModulesDir() 的 path.resolve() 派生保持同一平台语义（win32 带盘符）。
+      const rawPrefix = path.resolve('/tmp/My Tasks', '.node_modules', 'taskSp');
       expect(args[prefixIdx + 1]).toBe(quoteShellArgForPlatform(rawPrefix));
       // 回归护栏：win32 下不得再把含空格的路径裸传（旧行为）
       if (process.platform === 'win32') {
@@ -2697,6 +2954,7 @@ describe('NETOPT-G P2-2: bwrap argv construction fail-closed branches', () => {
   const cp = require('child_process');
   const spawnSyncMock = cp.spawnSync as jest.Mock;
   const originalPlatform = process.platform;
+  const originalSandbox = (testConfig as { taskSandbox: string }).taskSandbox;
 
   beforeEach(() => {
     __resetBwrapPathCacheForTest();
@@ -2705,6 +2963,7 @@ describe('NETOPT-G P2-2: bwrap argv construction fail-closed branches', () => {
   });
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+    (testConfig as { taskSandbox: string }).taskSandbox = originalSandbox;
     __resetBwrapPathCacheForTest();
   });
 
@@ -3210,5 +3469,53 @@ describe('R75: accept 闸按渠道判定决定「该不该判」packageUrl（与
       .send({ executionId: `exec-r75-${String(_name).replace(/[^A-Za-z0-9]/g, '')}`, task: { runtime: 'node', ...task } });
     expect(res.status).toBe(status);
     if (status === 400) expect(String(res.body.error)).toMatch(/出站目标被拒/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 发现 3（executor-runtime.md 2026-12-01 第 4 节）契约钉：产物阶段（收集 +
+// 哈希 + 上传）必须仍然在终态回调**之前**完成——回调载荷里要带清单。
+// 同步哈希异步化 / 上传并发化不得被实现成「先回调、后补产物」。
+// ---------------------------------------------------------------------------
+describe('产物阶段与终态回调的先后契约（#3）', () => {
+  it('artifacts 清单解析完成之后才 pushCallback；载荷带清单', async () => {
+    const artifactsModule = require('../artifacts') as typeof import('../artifacts');
+    let releaseArtifacts: (v: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      releaseArtifacts = resolve as (v: unknown) => void;
+    });
+    const spy = jest
+      .spyOn(artifactsModule, 'gatherArtifacts')
+      .mockImplementation(() => pending as ReturnType<typeof artifactsModule.gatherArtifacts>);
+    try {
+      (mockCp.spawn as jest.Mock).mockReturnValue(okSpawn());
+      const promise = runTask(
+        { id: 't-artifact-order', name: 't', cmd: 'node', args: ['x.js'], workDir: '/tmp/test-workdir', env: {}, timeout: 60 },
+        {},
+        'exec-artifact-order',
+      );
+
+      // 进程已退出、产物阶段仍在进行：此时终态回调必须还没发出。
+      await flushAsync();
+      await flushAsync();
+      expect(spy).toHaveBeenCalled();
+      const early = (pushCallback as jest.Mock).mock.calls.filter(
+        (c) => (c[0] as any).executionId === 'exec-artifact-order',
+      );
+      expect(early).toHaveLength(0);
+
+      const manifest = [{ name: 'a.txt', size: 3, sha256: 'deadbeef' }];
+      releaseArtifacts(manifest);
+      await promise;
+
+      const call = (pushCallback as jest.Mock).mock.calls.find(
+        (c) => (c[0] as any).executionId === 'exec-artifact-order',
+      );
+      expect(call).toBeDefined();
+      expect((call![0] as any).status).toBe('success');
+      expect((call![0] as any).artifacts).toEqual(manifest);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

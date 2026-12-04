@@ -76,6 +76,20 @@ export class AgentNorthStarPromotionThresholdsDto {
   minActiveInstallWeeks: number;
 }
 
+/**
+ * R448 升主判据单条原因：稳定类别码 + 人话文本并存。
+ * 前端着色 / 本地化按 `code` 判定；`text` 是后端原文，作为未知码的回落展示。
+ */
+export class AgentNorthStarPromotionReasonDto {
+  @ApiProperty({
+    description: "稳定的升主原因类别码；前端着色与本地化按此码判定，不解析文本",
+  })
+  code: string;
+
+  @ApiProperty({ description: "后端原文人话原因；前端遇未知码时回落展示" })
+  text: string;
+}
+
 /** R448 升主判据（可计算，与脚本 computePromotionEligibility 同口径）。 */
 export class AgentNorthStarPromotionDto {
   @ApiProperty({
@@ -89,6 +103,13 @@ export class AgentNorthStarPromotionDto {
   })
   reasons: string[];
 
+  @ApiProperty({
+    type: [AgentNorthStarPromotionReasonDto],
+    description:
+      "结构化原因：稳定类别码 + 原文文本，与既有 reasons 数组一一对应",
+  })
+  reasonDetails: AgentNorthStarPromotionReasonDto[];
+
   @ApiProperty({ description: "严格值周数" })
   weeks: number;
 
@@ -97,6 +118,52 @@ export class AgentNorthStarPromotionDto {
 
   @ApiProperty({ type: AgentNorthStarPromotionThresholdsDto })
   thresholds: AgentNorthStarPromotionThresholdsDto;
+}
+
+/**
+ * TTFV「真实口径」指标（R313 核心北极星指标上屏）。
+ *
+ * 三态必须结构化返回，前端按 `dataStatus` 区分「未启用 / 无数据 / 真零」：
+ * gate_off=总闸未开或 telemetry_optin 无 opt_in=true 行；
+ * no_data=双闸已开但无符合口径样本；ok=有样本。
+ * gate_off/no_data 时 medianMinutes / activation24h 为 null（绝不是 0）。
+ */
+export class AgentNorthStarTtfvDto {
+  @ApiProperty({
+    description:
+      "数据状态：gate_off=未启用（总闸关/无授权行/缺表）；no_data=有授权但无符合口径样本；ok=有样本",
+    enum: ["gate_off", "no_data", "ok"],
+  })
+  dataStatus: "gate_off" | "no_data" | "ok";
+
+  @ApiProperty({
+    description: "安装到首次成功的连续中位数（分钟）；gate_off/no_data 为 null",
+    type: Number,
+    nullable: true,
+  })
+  medianMinutes: number | null;
+
+  @ApiProperty({
+    description:
+      "满 24h 样本的首次触发执行激活率，比率 0~1（前端渲染 ×100 显示百分比）；无满 24h 样本为 null",
+    type: Number,
+    nullable: true,
+  })
+  activation24h: number | null;
+
+  @ApiProperty({
+    description: "样本量（converted_installs + 满 24h eligible）",
+  })
+  sampleSize: number;
+
+  @ApiProperty({ description: "观测截止时间（ISO-8601），与顶层 as_of 同值" })
+  asOf: string;
+
+  @ApiProperty({
+    description:
+      "中文口径说明：仅 opt-in install、授权前不追溯、小样本警告；未启用/无数据时给出原因",
+  })
+  note: string;
 }
 
 /** GET /agent/north-star/metrics —— 双口径周报完整载荷。 */
@@ -125,4 +192,11 @@ export class AgentNorthStarResponseDto {
       "强制口径护栏（不可省略）：严格口径说明 + 「有产物/有证据 ≠ 被业务确认，代理值勿当严格值」强警告",
   })
   warnings: string[];
+
+  @ApiProperty({
+    type: AgentNorthStarTtfvDto,
+    description:
+      "TTFV 真实口径（安装→首成中位数 / 24h 激活率 / 样本量），三态以 dataStatus 判定",
+  })
+  ttfv: AgentNorthStarTtfvDto;
 }

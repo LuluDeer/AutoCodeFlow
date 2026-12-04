@@ -82,6 +82,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R159：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名。
 printCoverageBanner(import.meta.url, "subprocess");
@@ -381,6 +382,21 @@ const TS_TO_PG = {
 const ALLOWLIST = [
   // ── 列是 varchar（非 PG enum），没有可比对的 PG 类型 ──────────────────────
   {
+    name: "TTFV_DATA_STATUS",
+    reason:
+      "gate_off/no_data/ok 是 GET /agent/north-star/metrics 的 ttfv.dataStatus 三态字面量，" +
+      "响应 DTO 字段非 DB 列、无 PG enum 可比；三态判定由 ttfv-metrics.ts 纯函数 + " +
+      "ttfv-metrics.spec.ts/ttfv-api-contract.spec.ts 双向单测钉死，口径 SQL 与 " +
+      "scripts/ttfv-real-metrics.mjs 逐字同源断言防漂移",
+  },
+  {
+    name: "SOP_RELEASE_AUDIT_ACTIONS",
+    reason:
+      "sop_publish.release_failed/release_succeeded 是 audit_logs.action 的取值，" +
+      "该列是 varchar（审计 action 是开放字符串命名空间，加值不重建 PG enum），PG 侧无 enum 可比；" +
+      "两个值的消费面仅审计页字典映射与结构化审计写入，已由前端 check:interface-maps 与 check:audit-doc 覆盖",
+  },
+  {
     name: "ExecutionFailureReason",
     reason:
       "task_executions.failureReason 列是 varchar（执行器上报的机器码），PG 侧无 enum 可比。" +
@@ -431,12 +447,40 @@ const ALLOWLIST = [
   },
   // ── const-object 形态：不是"列的取值域"，而是常量表（仍需登记，防静默新增）──
   {
+    name: "WORKBENCH_CODES",
+    reason:
+      "workbench 错误码目录分片（含切片 D1/E1 的 WORKBENCH_CONVERT_* 三闸 409 码与两个 403 码）：值是 {status,zh,en} 对象（i18n 词典），不是 DB 列值域；与 COMMON_CODES 同型",
+  },
+  {
     name: "COMMON_CODES",
     reason: "错误码目录分片：值是 {status,zh,en} 对象（i18n 词典），不是 DB 列值域",
   },
   {
+    name: "SLA_LIMITS",
+    reason:
+      "N22 SLA 计量的内存常量表（值是毫秒数，如 capability_review=1 工作日=32400000），只在 sla-meter 纯函数里与 evaluateSla 的 limitMs 对账；" +
+      "SLA 违约不落 DB 列、无 PG enum 可比（中台编制/审核流水线仍是待建组织契约）",
+  },
+  {
+    name: "NORTH_STAR_PROMOTION_REASON_CODES",
+    reason:
+      "升主判据的**原因类别码**（R192/D-2）：只在 API 响应 `reasonDetails[].code` 与前端着色/本地化键上流转，" +
+      "不落库（`agent-north-star.dto.ts` 的 reasonDetails 是即时计算的结果，无对应 PG enum 列）。" +
+      "它的跨端一致性由 `apps/admin-api/src/modules/agent/runtime/north-star-metrics.service.ts` 的推导 + " +
+      "`apps/admin-web` 的消费测试覆盖（前端遇到未知码回落展示文本）。⚠️ 新增码值时前端要同步识别，" +
+      "本豁免只声明「无 PG 列可比」，不替代那道前端契约。",
+  },
+  {
     name: "EXECUTOR_CODES",
     reason: "错误码目录分片（同上），值是 {status,zh,en} 对象",
+  },
+  {
+    name: "REASONS",
+    reason:
+      "N11/ADR-044 Plan 闸门判定原因码（plan-agent-gate.ts 的 const-object）：只在 gate 判定的返回 reason 与单测断言里流转，" +
+      "描述「为何拒绝/放行」（destructive_denied_in_plan / plan_write_denied / allowed_prompt_once 等），" +
+      "不落 DB 列、无 PG enum 可比。审计 detail 记录的是判定结论而非这些内部码；" +
+      "闸门只收紧语义由 plan-agent-gate.spec.ts 的反证（恒 allow→13 红）守护。",
   },
   {
     name: "TASK_CODES",
@@ -455,8 +499,21 @@ const ALLOWLIST = [
     reason: "错误码目录分片（同上），值是 {status,zh,en} 对象",
   },
   {
+    name: "CAPABILITY_CODES",
+    reason: "错误码目录分片（同上），值是 {status,zh,en} 对象",
+  },
+  {
     name: "ERROR_CATALOG",
     reason: "错误码总表（…spread 合并 6 个分片）：合并点，不是值域；分片各自已登记",
+  },
+  {
+    name: "DEFAULT_FIELD_RULES",
+    reason:
+      "ADR-040 能力合并引擎的默认字段族规则表（capability.service.ts，`Object.freeze({...})`）：" +
+      "值是合并策略标签 replace/keyMerge/append/replaceIfSameKey/policyTighten，" +
+      "只在 resolveFor/dumpFor 的内存分层合并里决定「同名字段怎么合」，不是任何 DB 列的值域，" +
+      "不会漂移到数据库 schema。其取值域由同文件的 VALID_FIELD_RULES 与 ResolveCapabilityDto.fieldRules 校验兜住；" +
+      "PG 侧无对应 enum，故登记豁免而非映射。",
   },
   {
     name: "DOMAIN_EVENTS",
@@ -1661,8 +1718,7 @@ function argValue(argv, flag) {
   return null;
 }
 
-const isMain =
-  Boolean(process.argv[1]) && resolve(process.argv[1]) === resolve(SELF_PATH);
+const isMain = Boolean(process.argv[1]) && isMainEntry(import.meta.url);
 
 if (isMain) {
   const argv = process.argv.slice(2);

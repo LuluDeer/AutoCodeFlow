@@ -25,6 +25,7 @@ import {
   ApiCreatedResponse,
   ApiExtraModels,
   ApiQuery,
+  ApiParam,
 } from "@nestjs/swagger";
 import {
   IsIn,
@@ -81,6 +82,21 @@ import {
  * 统一在此收敛：非有限数一律 null——宁可留空，也不把 NaN 写进可被
  * 「按 userId 过滤」的列（NaN 会静默筛不到任何行）。
  */
+/**
+ * 指派分页 query 是 HTTP 字符串；非法值安全回落默认值（与 service 的钳制
+ * 同口径），不 400。limit 上界 200，避免一次响应被拉爆。
+ */
+function parseAssignmentPageParam(
+  raw: string | undefined,
+  fallback: number,
+  max: number,
+): number {
+  const n = raw ? Number(raw) : Number.NaN;
+  return Number.isFinite(n)
+    ? Math.min(max, Math.max(0, Math.trunc(n)))
+    : fallback;
+}
+
 function auditUserId(user?: { id: number | string }): number | null {
   const id = Number(user?.id);
   return Number.isFinite(id) ? id : null;
@@ -262,7 +278,7 @@ export class SopController {
   ) {}
 
   /**
-   * R280：**待人工答复的升级澄清**（跨 SOP 聚合，ADMIN 面）。
+   * R280：**待人工答复的升级澄清**（跨 SOP 聚合）。
    *
    * 为什么必须有这个端点（brief §一）：升级写入后 assignment 会 `blocked →
    * in_progress` ⇒ 按 `status=blocked` **永远筛不到**；收件箱七小节不含 SOP
@@ -271,8 +287,15 @@ export class SopController {
    *
    * 本端点读**库**、不读通知 ⇒ 不受静默规则影响，是权威可见面。
    * 路由注册在 `:id` **之前**：否则 `clarifications` 会被当成 SOP id 匹配走。
+   *
+   * 切片 D2（收件箱 SOP 小节 USER 放行）：方法级 @Roles 覆盖类级 ADMIN，同
+   * `agent.controller.ts` 的 approvals/pending 先例——USER 是升级澄清的触发方，
+   * InboxPage（全角色开放）本就把本端点当常规数据源渲染。数据面是**全局共享
+   * 运营清单**（question / sopName / assignmentStatus，无凭据、无他人私有项目
+   * 数据、不按用户 scope 过滤），只读不改状态机 ⇒ 直接放行；写面全部保持 ADMIN。
    */
   @Get("clarifications/pending")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "列出跨 SOP、待人工答复的升级澄清（含总数、截断与降级标记）",
   })
@@ -294,7 +317,7 @@ export class SopController {
   }
 
   /**
-   * R286：**滞后的 blocked 工单**（只读观测面，ADMIN）。
+   * R286：**滞后的 blocked 工单**（只读观测面）。
    *
    * `maxRounds` 触顶路径把 assignment 写成 `blocked`（`sop.service.ts:1015-1026`），
    * 而超时扫描只取 `assigned`/`in_progress`（`:1544-1546`）⇒ `blocked` 被整体豁免，
@@ -308,6 +331,9 @@ export class SopController {
    * （本仓既有契约：非法深链安全回落、绝不 400）。
    */
   @Get("assignments/lagging")
+  // 切片 D2：方法级放行覆盖类级 ADMIN（同 clarifications/pending 的判断依据）；
+  // items 仅 assignmentId/sopId/sopName/status/blockedSince/round 等运营字段。
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary:
       "列出超过 N 小时未推进的 blocked 指派（含总数、截断与降级标记；不改状态机）",
@@ -514,6 +540,16 @@ export class SopController {
     });
   }
 
+  // AGENT-PARITY：agent 端 sop_get 支持 id 或 slug；REST/MCP 必须同口径。
+  // 必须注册在 @Get(":id") 之前，否则动态段 :id 会先吞掉 by-slug/xxx。
+  @Get("by-slug/:slug")
+  @ApiOperation({ summary: "SOP 详情（按 slug）" })
+  @ApiOkResponse({ type: SopResponseDto })
+  @ApiParam({ name: "slug", description: "SOP 唯一 slug" })
+  async detailBySlug(@Param("slug") slug: string) {
+    return this.sops.getBySlug(slug);
+  }
+
   @Get(":id")
   @ApiOperation({ summary: "SOP 详情" })
   @ApiOkResponse({ type: SopResponseDto })
@@ -648,14 +684,56 @@ export class SopController {
     return this.sops.listVersions(id);
   }
 
+  /**
+   * SOP-TRUNCATION-01：分页信封端点。旧 `/:id/assignments` 继续返回裸数组，
+   * 但浏览器/MCP 无法从裸数组知道「第 101+ 条是否存在」；新端点把 hasMore /
+   * total 放进响应体，MCP 工具改走这里，老前端契约逐字节不变。
+   */
+  @Get(":id/assignments/page")
+  @ApiOperation({ summary: "指派记录分页（带 hasMore/total 的信封）" })
+  @ApiQuery({ name: "limit", required: false, type: String })
+  @ApiQuery({ name: "offset", required: false, type: String })
+  @ApiOkResponse({
+    description: "items + hasMore/total/pendingTotal/limit/offset 信封",
+  })
+  async assignmentsPage(
+    @Param("id") id: string,
+    @Query("limit") limit?: string,
+    @Query("offset") offset?: string,
+  ) {
+    return this.sops.listAssignmentsPage(id, {
+      limit: parseAssignmentPageParam(limit, 100, 200),
+      offset: parseAssignmentPageParam(offset, 0, 1_000_000),
+    });
+  }
+
   @Get(":id/assignments")
-  @ApiOperation({ summary: "指派记录" })
+  @ApiOperation({ summary: "指派记录（兼容旧裸数组；可选分页 + 响应头）" })
+  @ApiQuery({ name: "limit", required: false, type: String })
+  @ApiQuery({ name: "offset", required: false, type: String })
   @ApiOkResponse({
     type: [SopAssignmentDto],
-    description: "最近 100 条，createdAt 降序",
+    description:
+      "默认最近 100 条，createdAt 降序；分页事实见 X-Has-More/X-Total",
   })
-  async assignments(@Param("id") id: string) {
-    return this.sops.listAssignments(id);
+  async assignments(
+    @Param("id") id: string,
+    @Query("limit") limit?: string,
+    @Query("offset") offset?: string,
+    @Res({ passthrough: true }) res?: import("express").Response,
+  ) {
+    // 没有 query 时继续走旧方法：老 controller 测试与消费方看到的调用形态不变。
+    if (limit === undefined && offset === undefined) {
+      return this.sops.listAssignments(id);
+    }
+    const page = await this.sops.listAssignmentsPage(id, {
+      limit: parseAssignmentPageParam(limit, 100, 200),
+      offset: parseAssignmentPageParam(offset, 0, 1_000_000),
+    });
+    res?.setHeader("X-Has-More", String(page.hasMore));
+    res?.setHeader("X-Total", String(page.total));
+    res?.setHeader("X-Pending-Total", String(page.pendingTotal));
+    return page.items;
   }
 
   /**

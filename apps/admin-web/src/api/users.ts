@@ -1,17 +1,15 @@
 import type { components } from '../types/generated/api-types';
 import { client as apiClient } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 
 // N-12（2026-10-07）：请求 DTO 切生成类型（此前手写副本与契约漂移两处——
 // role 被渲染成必填、currentPassword 根本不在契约里，均已修后端+生成器）。
 // 读模型 User 保持手写（前端读模型是唯一事实源，见 api/tasks.ts 头注同款决策）。
 export type CreateUserDto = components['schemas']['CreateUserDto'];
-// P1-1（对齐后端 ad5bdef4）：isActive 启用/禁用写面。后端 UpdateUserDto 已落
-// `isActive?: boolean`（users.controller 守卫：非 ADMIN 403 USER_ACTIVE_ADMIN_ONLY、
-// 禁用自己 400 USER_SELF_DISABLE_FORBIDDEN），但 openapi.json 尚未随该 commit
-// 重导出（openapi:export 需 DB+Redis），生成类型里还没有该字段——先在消费侧
-// 交集补齐。等 `npm run openapi:export && npm run gen:api-types` 重跑后生成类型
-// 自带同名字段，本交集自然重合，届时可移除手写段。
-export type UpdateUserDto = components['schemas']['UpdateUserDto'] & {
+// P1-1（对齐后端 ad5bdef4）：isActive 启用/禁用写面。后端 UpdateUserDto 是
+// PartialType(CreateUserDto)——所有字段可选；生成类型对带 default 的枚举字段
+// 误标必填，这里按后端契约整体 Partial 校正（只修类型消费，不改请求行为）。
+export type UpdateUserDto = Partial<components['schemas']['UpdateUserDto']> & {
   /** 账号启用/禁用（ADMIN-only；禁用后在途会话与 API-Key 立即失效） */
   isActive?: boolean;
 };
@@ -23,13 +21,23 @@ export interface User {
   role: string;
   createdAt: string;
   updatedAt: string;
+  // WEB-TYPE-FIELD-DRIFT 收缩：读面字段逐项从 UserResponseDto 派生（与 api/tasks.ts
+  // 的 Task/TaskExecution 同款先例）。optional 只表达「旧响应可能缺席」，类型语义
+  // 仍由生成 schema 单一持有；页面据此直接读 isActive/totpEnabled，不再用本地
+  // interface 扩展或 `as { totpEnabled?: boolean }` 断言绕过契约。
+  isActive?: components['schemas']['UserResponseDto']['isActive'];
+  totpEnabled?: components['schemas']['UserResponseDto']['totpEnabled'];
+  lastTotpCounter?: components['schemas']['UserResponseDto']['lastTotpCounter'];
+  lockedUntil?: components['schemas']['UserResponseDto']['lockedUntil'];
+  loginFailCount?: components['schemas']['UserResponseDto']['loginFailCount'];
+  sessionVersion?: components['schemas']['UserResponseDto']['sessionVersion'];
 }
 
 
 export const usersApi = {
   // USER-SEARCH-01：可选 search——后端 ListUsersDto 对 username/email 做
   // ILIKE 模糊匹配（前端只传参，不再前端 filter 当页数据）。
-  list: (page = 1, pageSize = 20, signal?: AbortSignal, search?: string) => {
+  list: async (page = 1, pageSize = 20, signal?: AbortSignal, search?: string): Promise<PageEnvelope<User>> => {
     // 后端 PageQueryDto 对 pageSize 有 @Max(100)；超出会 400
     // "Validation failed: pageSize must not be greater than 100"。
     // 在此夹紧而不是信任调用方——契约违规应在 API 层被挡住，而不是让
@@ -38,13 +46,12 @@ export const usersApi = {
     const url = `/users?page=${page}&pageSize=${safePageSize}${
       search ? `&search=${encodeURIComponent(search)}` : ''
     }`;
-    return signal
-      ? apiClient.get<{ list: User[]; total: number; page: number; pageSize: number }>(
-          url, { signal },
-        )
-      : apiClient.get<{ list: User[]; total: number; page: number; pageSize: number }>(
-          url,
-        );
+    const body: unknown = await (signal
+      ? apiClient.get(url, { signal })
+      : apiClient.get(url));
+    return parsePageResponse<User>(body, { module: 'users.list', endpoint: '/users' }, {
+      itemsKeys: ['items', 'list'],
+    });
   },
 
   /**
@@ -60,7 +67,7 @@ export const usersApi = {
   listAll: async (signal?: AbortSignal, maxPages = 20): Promise<User[]> => {
     const PAGE_SIZE = 100; // 后端 @Max(100) 上限，取满以减少往返
     const first = await usersApi.list(1, PAGE_SIZE, signal);
-    const all = [...(first.list ?? [])];
+    const all = [...first.items];
     const total = first.total ?? all.length;
     if (!Number.isInteger(total) || total < 0) {
       // total 不可信时不做翻页猜测——返回已拿到的这一页，好过空转或抛错，
@@ -71,7 +78,7 @@ export const usersApi = {
     for (let page = 2; page <= totalPages; page++) {
       if (signal?.aborted) break;
       const next = await usersApi.list(page, PAGE_SIZE, signal);
-      const batch = next.list ?? [];
+      const batch = next.items;
       if (batch.length === 0) break; // total 虚高时提前收敛
       all.push(...batch);
     }

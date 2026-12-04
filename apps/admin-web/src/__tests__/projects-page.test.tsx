@@ -413,6 +413,20 @@ describe('ProjectsPage 服务端分页（R3）', () => {
     await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 
+  // R20/task-82 A：URL 回写只动 q/page/pageSize，不得整体重建查询串。
+  // `project` 是 MainLayout 项目切换器消费的全局上下文（不是本页筛选），首帧
+  // 回写就把它清掉会让选择器回落「全部项目」；`keep` 等其它键同理。
+  it('URL 回写保留 project 等其它键（函数式更新，不整体替换）', async () => {
+    const router = renderWithRouter('/projects?project=default&keep=me&page=2');
+    expect(await screen.findByText('Default')).toBeTruthy();
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.get('project')).toBe('default');
+      expect(params.get('keep')).toBe('me');
+      expect(params.get('page')).toBe('2');
+    });
+  });
+
   // P1-2：关键字搜索（q 进 URL 可分享；防抖后随 q 发请求）。
   it('输入关键字 → 防抖后 listPaged 带 q，URL 回写 ?q=', async () => {
     const router = renderWithRouter();

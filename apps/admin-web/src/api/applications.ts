@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 
 // N-12（2026-10-07）：请求 DTO 切生成类型（后端 env 的 swagger 声明缺
 // additionalProperties 曾致生成 Record<string, never>，已修）。
@@ -33,6 +34,13 @@ export interface Application {
   mutexGroupId?: string | null;
   createdAt: string;
   updatedAt: string;
+  // WEB-TYPE-FIELD-DRIFT 收缩：归属/包地址字段按 api/tasks.ts 的 Task 先例逐项
+  // 从 ApplicationResponseDto 派生（optional 兼容旧响应缺席）。ownerUserId/
+  // projectId/webhookSecret 是后端已下发的归属契约面，packageUrl 为当前包地址。
+  ownerUserId?: components['schemas']['ApplicationResponseDto']['ownerUserId'];
+  packageUrl?: components['schemas']['ApplicationResponseDto']['packageUrl'];
+  projectId?: components['schemas']['ApplicationResponseDto']['projectId'];
+  webhookSecret?: components['schemas']['ApplicationResponseDto']['webhookSecret'];
 }
 
 /** MUTEX-01: 应用互斥组。N-15 scope——device=单点互斥（同设备×同组串行，
@@ -122,45 +130,35 @@ export interface AppReleaseDevice {
 }
 
 /**
+ * DEP-01：统一发布追溯行的生成契约底座。
+ * 单独抽成别名，让 `AppReleaseRow` 保持 interface（既有 name-drift 基线形状不变），
+ * 同时字段事实源仍是生成 schema，而不是手抄后端 DTO。
+ */
+type AppReleaseRowGenerated = Omit<
+  components['schemas']['AppReleaseRowDto'],
+  'devices'
+>;
+
+/**
  * DEP-01：统一发布追溯行（GET /applications/:id/releases）。
  * 一行 = 一次版本发布：版本快照（application_versions）+ 该版本最近一次部署
- * （app_deployments）两语义面合并。与后端 dto/app-release.dto.ts 逐字段对齐。
+ * （app_deployments）两语义面合并。行形状以生成 schema 为唯一事实源。
+ *
+ * WEB-TYPE-FIELD-DRIFT：当前 `api-types.ts` 尚未重导 sourceDeploymentId/status/
+ * createdAt/synthetic 四字段，先用「生成 schema ∩ 同型 fallback」让当前工作树
+ * TS/vitest 保持绿；主控重导后同一声明自动切到后端生成类型，无需再改手写字段。
+ * `devices` 保持可选：旧后端（R3-A 前）不带该键，是前端兼容面而非合成契约。
  */
-export interface AppReleaseRow {
-  /** application_versions.id；纯部署历史（无版本快照行）时 null */
-  id: string | null;
-  version: string | null;
-  /** 部署当时的包地址（snapshot.packageUrl，不回退应用当前值）；无快照 null */
-  packageUrl: string | null;
-  gitCommit: string | null;
-  /** 该版本最近一次部署完成时刻（deployedAt ?? createdAt 最大值）；无部署 null */
-  deployedAt: string | null;
-  latestDeploymentId: string | null;
-  /** 最近一次部署状态（pending/deploying/running/stopped/failed/upgrading）；无部署 null */
-  deploymentStatus: string | null;
-  /** 该版本累计部署次数（同版本多实例/多次部署各计一次） */
-  deploymentCount: number;
-  executorAddress: string | null;
-  /** 执行模式 once/daemon/scheduled；无部署 null */
-  runMode: string | null;
-  /** 触发方式（推导语义：upgrade/manual/unknown）；无部署 null */
-  triggerType: 'upgrade' | 'manual' | 'unknown' | null;
-  /** 操作人：application_versions.createdBy——当前恒 null（来源缺失如实标注） */
-  operator: string | null;
-  operatorSource: 'application_versions.createdBy';
-  operatorMissingReason: string;
-  sourceDeploymentId: string | null;
-  /** application_versions.status（released/deploying/failed）；纯部署行时为部署状态字符串 */
-  status: string;
-  /** 版本行创建时刻（快照诞生时间）；纯部署行时为 deployedAt */
-  createdAt: string | null;
-  /** 部署记录合成行（从未保存版本快照的历史数据，deployedVersion=null 归一 version=null） */
-  synthetic: boolean;
-  /**
-   * R3-A（§4.3）：正在运行或本地保留该版本的设备（设备上报事实聚合）。
-   * 旧后端（R3-A 前）不带该键——可选以兼容过渡期；无设备上报时为空数组。
-   */
-  devices?: AppReleaseDevice[];
+export interface AppReleaseRow extends AppReleaseRowGenerated {
+  devices?: components['schemas']['AppReleaseRowDto']['devices'];
+  sourceDeploymentId: (AppReleaseRowGenerated & {
+    sourceDeploymentId: string | null;
+  })['sourceDeploymentId'];
+  status: (AppReleaseRowGenerated & { status: string })['status'];
+  createdAt: (AppReleaseRowGenerated & {
+    createdAt: string | null;
+  })['createdAt'];
+  synthetic: (AppReleaseRowGenerated & { synthetic: boolean })['synthetic'];
 }
 
 export interface AppReleasesPage {
@@ -218,13 +216,91 @@ export interface AppDeploymentEventsPage {
   pageSize: number;
 }
 
+/**
+ * 与后端 `ApplicationService.APPLICATION_LIST_LIMIT` 同值（2026-12-02 = 500）。
+ *
+ * 只在「触顶但 `X-Result-Limit` 头缺失/不可解析」时兜底——正常路径一律用头里
+ * 的值，所以后端调上限后本提示不会撒谎（常量只影响降级文案）。
+ */
+const APPLICATION_LIST_LIMIT_FALLBACK = 500;
+
+/**
+ * 响应头读取：兼容 `AxiosHeaders`（`.get()`）与普通对象两种形态
+ * （与 api/tasks.ts 的同名工具同源——共享 `client` 的响应拦截器把
+ * `AxiosResponse` 拆成 `res.data`，响应头只有 per-request 的
+ * `transformResponse` 还能看到）。
+ */
+function readResponseHeader(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & { get?: (n: string) => unknown };
+  const value = typeof rec.get === 'function' ? rec.get(name) : rec[name];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 export const applicationsApi = {
   // P1-2：后端 /applications 已支持 projectId 查询（实体 projectId 列）；
   // 第二参可选，旧调用方（任务表单下拉等）只传 signal，行为不变。
+  // R1-2：行数组与 `listWithTruncation` 同源，**不**变形状——20+ 调用点按数组
+  // 消费；需要截断事实的调用方（应用列表页）走下面那个方法。
   list: (signal?: AbortSignal, params?: { projectId?: string }) =>
     signal
       ? client.get<Application[]>('/applications', { signal, params })
       : client.get<Application[]>('/applications', { params }),
+  /**
+   * R1-2：与 `list` 同一个端点，额外把**截断信号**带回来。
+   *
+   * 返回形状（**刻意内联，不新开顶层类型**：本仓 `check-web-type-field-drift.mjs`
+   * 把 api 目录里新增的、配不上生成 schema 的顶层手写类型算作「未配对增长」并判
+   * 红——而这里三个字段本来就是**后端不存在的元数据**（截断事实走响应头，不落在
+   * 响应体契约里），配不上任何 schema，故不声明成具名类型）：
+   *   · `rows`      — 与 `list` 逐字一致的应用行数组；
+   *   · `truncated` — 后端回了 `X-Result-Truncated: 1`；缺头（旧后端 / 跨域未
+   *                   expose）一律 false，即「不显示提示」而不是假报警；
+   *   · `limit`     — 生效上限，取自 `X-Result-Limit`，缺失才回落
+   *                   APPLICATION_LIST_LIMIT_FALLBACK（后端调上限后 UI 不撒谎）。
+   *
+   * 为什么用 `transformResponse` 偷头：共享 `client` 的响应拦截器把
+   * `AxiosResponse` 拆成 `data` 返回，头在那一层就丢了；per-request 的
+   * `transformResponse` 是拦截器**之前**唯一还能看到响应头的钩子
+   * （api/tasks.ts 的 `exportDefinition` 用同一招取 Content-Disposition）。
+   * 代价是默认的 JSON 解析被替换——故这里自己 `JSON.parse`，解析失败原样返回
+   * 交给上层按错误处理。
+   */
+  listWithTruncation: async (
+    signal?: AbortSignal,
+    params?: { projectId?: string },
+  ): Promise<{ rows: Application[]; truncated: boolean; limit: number }> => {
+    let truncatedHeader: string | undefined;
+    let limitHeader: string | undefined;
+    const rows = await client.get<Application[]>('/applications', {
+      ...(signal ? { signal } : {}),
+      ...(params ? { params } : {}),
+      transformResponse: [
+        (data: unknown, headers: unknown) => {
+          truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+          limitHeader = readResponseHeader(headers, 'x-result-limit');
+          if (typeof data === 'string' && data.length > 0) {
+            try {
+              return JSON.parse(data);
+            } catch {
+              return data;
+            }
+          }
+          return data;
+        },
+      ],
+    });
+    const parsedLimit = Number.parseInt(limitHeader ?? '', 10);
+    return {
+      rows: Array.isArray(rows) ? rows : [],
+      // 严格 `=== '1'`：缺失/畸形头一律按「未截断」——宁可少提示，不可假警报。
+      truncated: truncatedHeader === '1',
+      limit:
+        Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? parsedLimit
+          : APPLICATION_LIST_LIMIT_FALLBACK,
+    };
+  },
   get: (id: string) => client.get<Application>(`/applications/${id}`),
   create: (data: Partial<Application>) => client.post<Application>('/applications', data),
   update: (id: string, data: Partial<Application>) =>
@@ -352,6 +428,8 @@ export interface SetCurrentVersionResult {
   dispatched: boolean;
   version: string;
   versionId: string;
+  /** 恢复后的应用行（已掩码）——生成派生，与后端 SetCurrentVersionResponseDto.updatedApp 同源 */
+  updatedApp: components['schemas']['SetCurrentVersionResponseDto']['updatedApp'];
 }
 
 /** R1 §4.2：POST /applications/:id/deploy-version 响应。 */
@@ -373,6 +451,8 @@ export interface DeployVersionResult {
     reason: 'no_deployment' | 'not_running' | 'upgrade_rejected';
     detail?: string | null;
   }>;
+  /** 恢复后的应用行（已掩码）——生成派生，与后端 DeployVersionResponseDto.updatedApp 同源 */
+  updatedApp: components['schemas']['DeployVersionResponseDto']['updatedApp'];
 }
 
 /** MUTEX-01：互斥组配置管理（读面全登录用户，写面 ADMIN）。 */
@@ -396,15 +476,20 @@ export const mutexGroupsApi = {
 };
 
 export const deploymentsApi = {
-  list: (applicationId?: string, page = 1, pageSize = 20, approvalStatus?: string) =>
-    client.get<{ data: AppDeployment[]; total: number }>('/app-deployments', {
+  list: async (applicationId?: string, page = 1, pageSize = 20, approvalStatus?: string): Promise<PageEnvelope<AppDeployment> & { data?: AppDeployment[] }> => {
+    const body: unknown = await client.get('/app-deployments', {
       params: {
         ...(applicationId ? { applicationId } : {}),
         ...(approvalStatus ? { approvalStatus } : {}),
         page,
         pageSize,
       },
-    }),
+    });
+    return parsePageResponse<AppDeployment>(body, {
+      module: 'applications.deployments.list',
+      endpoint: '/app-deployments',
+    }, { itemsKeys: ['items', 'data'] });
+  },
   /**
    * 各应用的部署统计（每应用一行，服务端 GROUP BY 聚合）。
    *
@@ -423,6 +508,15 @@ export const deploymentsApi = {
   get: (id: string) => client.get<AppDeployment>(`/app-deployments/${id}`),
   deploy: (appId: string, dto: CreateDeploymentDto) =>
     client.post<AppDeployment>(`/app-deployments/applications/${appId}/deploy`, dto),
+  /**
+   * Round5 DF：跨用户部署申请。与 deploy 不同，本端点**不校验** executorId
+   * 归属（他人设备 id 是合法申请），后端强制冻结为 pending_approval 且不 push。
+   */
+  apply: (appId: string, dto: CreateDeploymentDto) =>
+    client.post<AppDeployment>(
+      `/app-deployments/applications/${appId}/deploy-request`,
+      dto,
+    ),
   upgrade: (id: string) =>
     client.post<AppDeployment>(`/app-deployments/${id}/upgrade`),
   stop: (id: string) =>

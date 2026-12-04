@@ -106,6 +106,8 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
     /* §2.3 整体完成度。aria-valuenow 与可视百分比同源（同一个 percent），
        不会出现「看到 60% 却读出 100%」。宽屏放锚点条内部顶端（sticky），
        窄屏（<lg）独立渲染在表单顶部轻量进度条。 */
+    /* V5：完成度条与锚点链接共用同一左右内距（`.cdp-rail-head` ⇒ 10px / 6px），
+       两者左缘严格对齐——此前各写一份内距，并排时差 6px，读起来像没对齐。 */
     <div
       role="progressbar"
       aria-valuenow={percent}
@@ -113,6 +115,7 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
       aria-valuemax={100}
       aria-label={t('taskForm.completion.aria', { percent })}
       data-testid="task-form-completion"
+      className="cdp-rail-head"
       style={{ marginBottom: 12 }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4 }}>
@@ -140,7 +143,7 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
             width: `${percent}%`,
             height: '100%',
             background: percent === 100 ? token.colorSuccess : token.colorPrimary,
-            transition: 'width 0.2s',
+            transition: 'width var(--motion-normal) var(--motion-easing)',
           }}
         />
       </div>
@@ -160,15 +163,16 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
         data-testid="task-form-anchor"
         aria-label={t('taskForm.anchorAria')}
         style={{
-          width: 160,
-          flexShrink: 0,
+          // V5：宽度与内边距统一交给 `.cdp-form-rail`（196px / 14px 内距 / 1px 边框
+          // + 圆角），内联只留「吸顶位置」与断点显隐——此前内联 160px 与完成度条
+          // 各自的左右内距不同源，两者并排时左缘差 6px（读起来像没对齐）。
           position: 'sticky',
           top: LAYOUT_TOKENS.anchorScrollOffset,
           // G-4：宽屏（≥lg）显示锚点条，窄屏隐藏。断点逻辑内联自洽，
           // 不再与外部 CSS 争夺 display 优先级（此前硬编码 none 会覆盖任何媒体查询）。
           display: screens.lg ? 'block' : 'none',
         }}
-        className="task-form-anchor-rail"
+        className="task-form-anchor-rail cdp-form-rail"
       >
         {screens.lg && completionBar}
         <Anchor

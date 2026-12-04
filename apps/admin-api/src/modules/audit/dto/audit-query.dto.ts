@@ -14,10 +14,26 @@ import { PaginationDto } from "../../../common/dto/pagination.dto";
  * declared here so the whitelist accepts them and the service can apply them.
  */
 export class AuditQueryDto extends PaginationDto {
-  @ApiPropertyOptional({ description: "按操作动作过滤（模糊匹配）" })
+  @ApiPropertyOptional({
+    description: "按操作动作精确过滤（枚举值，走索引快路径）",
+  })
   @IsOptional()
   @IsString()
   action?: string;
+
+  /**
+   * R6（api-runtime-round2）：子串匹配的显式入口。
+   *
+   * `action` 改为等值后，「敲片段命中 task.*」这条既有能力必须保留一个显式通道
+   * ——否则审计页的自由输入会静默返回 0 行。两者同时给时 `actionLike` 优先
+   * （service 侧已实现），调用方只需按意图选一个。
+   */
+  @ApiPropertyOptional({
+    description: "按操作动作子串过滤（走全表扫描，仅自由输入时使用）",
+  })
+  @IsOptional()
+  @IsString()
+  actionLike?: string;
 
   @ApiPropertyOptional({ description: "按资源类型精确过滤" })
   @IsOptional()

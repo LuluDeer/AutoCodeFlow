@@ -1,0 +1,19 @@
+{
+  "$comment": [
+    "R3/task-19（2026-12-03）建立、R4/task-20（2026-12-03）扩面：**裸入口比较**的 known 基线（check-script-main-guard 判据 ④ 用）。",
+    "登记对象 = 仍然把「本文件身份」（import.meta.url / import.meta.filename / fileURLToPath(import.meta.url) / 指向它们的文件内常量）与 process.argv[1] 做 === / !== 直接比较的站点。",
+    "为什么这是缺陷：Node 26 的 ESM loader 把 import.meta.url 解析成 realpath，argv[1] 保留调用方字面路径 ⇒ 在 tmpdir / 软链调用下恒为假 ⇒ main() 静默不执行 ⇒ 子进程 exit 0 且输出全空（最贵的假绿形态）。",
+    "棘轮语义（lib/ratchet-baseline.mjs）：max 是该文件允许的裸比较处数，只减不增；实测低于 max ⇒ 红（要求下调）；文件已不违规 ⇒ 红（该删条目）；review_by 过期 ⇒ 红；缺 owner/review_by/why ⇒ 红。",
+    "迁移进度：R3/task-19 迁移 51 个会 spawn 自身的守卫；R4/task-20 迁移 25 个运维/演示脚本（metrics-health / north-star-* / ttfv-* / w4-retention / demo-* / load-test 等 —— 它们在 cron 里跑、没人看输出，恒假入口 = 定时任务静默空转）；R14/task-56（2026-12-03）迁移最后 4 条跨 owner 站点（apps/admin-web 的 docs-screenshots / ux-walkthrough、examples 的 check-task-examples、packages/docs-site 的 sync-check）⇒ **基线归零，entries = {}**。",
+    "R4/task-20 扫描面：scripts/** + packages/*/scripts/** + apps/*/scripts/** + examples/**。apps/examples 属其它 owner 的目录树 ⇒ 只读扫描，命中项一律登记（owner=owner-platform，review_by 为近期），不改别人的文件。",
+    "本文件的计数与「扫描面自证」行由 `node scripts/check-script-main-guard.mjs --update` 机械重算：它只允许**下调 max / 删除已无命中的条目 / 新增带 owner+review_by+why 的条目**；上调 max 必须显式 `--allow-raise=<理由>` 且理由写进该条 why。",
+    "维护约定：**迁移一处就同步下调该文件的 max**（或整条删掉）；新增裸比较 ⇒ 判据 ④ 立刻红并点名文件:行。",
+    "扫描面自证（判据 ④）：scripts（233 个文件 / 0 处命中）、packages/docs-site/scripts（2 个文件 / 0 处命中）、apps/admin-api/scripts（4 个文件 / 0 处命中）、apps/admin-web/scripts（15 个文件 / 0 处命中）、apps/executor-desktop/scripts（3 个文件 / 0 处命中）、examples（8 个文件 / 0 处命中）。apps/*/scripts 与 examples/** 已扫：文件数 > 0 且命中 0 即「已扫、零命中」；命中项一律登记在下方 entries（不改别人的文件）。盲区抽样（拆行 / Object.is / localeCompare）与 isMainEntry 未 import 在同一扫描面上真扫：前者 0 处、后者 0 处（登记表 scripts/script-main-guard-blindspots.json）。",
+    "R12/task-49（2026-12-03）分类结论：20 条 = **16 条真该迁移（已迁，基线已删）+ 4 条该迁移但不在本 owner 写权限面（保留，why 已写明「是真缺陷、修法固定、移交给谁」）**。本轮**没有**任何一条是「文档反例」或「形态本就不同因而必须例外」—— 4 条保留全部是跨 owner 边界的暂缓，不是判据上的例外。判据口径因此没有放宽一个字节：剩下的每一条都是待办，不是豁免。",
+    "R14/task-56（2026-12-03）**归零并锁死**：最后 4 条由 owner-platform-7 在显式授权下迁移完毕（只改入口判定 + 必要 import，逻辑零改动；每个脚本都做了「迁移前后主跑输出逐字节一致」+「入口临时改恒 false ⇒ 输出空、exit 0」两重验证）。同时引入**记录式棘轮** `$ratchet.maxEntries`（值 0）：条目数必须 ≤ 0 且与该值严格相等，主判据与 `--update` 都会拒绝把新条目写回 —— 归零因此是**状态**而不是一次性事件（对照 check-size-caps.mjs 的 `$ratchet.maxEntries` 先例）。真需要重新登记，必须同批上调 BARE_BASELINE_MAX_ENTRIES 与本节的值，那是一次可见的、需要在 review 里解释的放宽动作。"
+  ],
+  "entries": {},
+  "$ratchet": {
+    "maxEntries": 0
+  }
+}

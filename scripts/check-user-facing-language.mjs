@@ -148,6 +148,7 @@ import {
   renderExpired,
   utcDay,
 } from './lib/ratchet-baseline.mjs';
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -241,6 +242,16 @@ export const MIXED_EXEMPT_TOKENS = [
   'Access', 'Refresh', 'Events', 'EventSource',
   'Commit', 'Pull', 'Push', 'Sandbox', 'Runtime', 'Workflow', 'Prompt',
   'Provider', 'Capability', 'Capabilities', 'Embedding', 'Rerank', 'Streaming',
+  // Workbench = 企业 Agent 工作台的产品模块名；Part/Parts = GCO N10 的会话 Part 模型
+  //（12 类判别联合的专有类型名）。rewind DTO 描述里引用这两个类型名属技术标识，
+  // 译成「工作台/分片」会失去与代码类型的一一对应，与 Provider/Capability 同类。
+  'Workbench', 'Part', 'Parts',
+  // N17 审批短语的**协议字面量**：用户实际要在输入框里敲的英文单词，译成中文就不是
+  // 合法输入了（parseApprovalPhrase 的 PHRASE_TABLE 原样收这些词）。中文文案里列举它们
+  // 属于"技术标识"，与 Webhook/Token 同类，不是英文散文漏进界面。
+  // `once` 在审批域是 N17 授权模型的**专有名词**（once+TTL 一次性授权，与 all 永久授权
+  // 对立），不是英文虚词 "once"；文案里的 "once+TTL" / "allow once" 都是该模型的标识。
+  'allow', 'deny', 'reset', 'once',
   // 国际化 / OIDC / 通知面
   'Google', 'Microsoft', 'Authenticator', 'DingTalk', 'Feishu', 'Slack',
   // 运行时/工具名（`uv venv`、`bwrap` 属专有名词）
@@ -667,10 +678,10 @@ export function collectAdminApi(root = DEFAULT_ROOT) {
   if (!fs.existsSync(base)) return out;
   for (const f of walk(base)) {
     if (!f.endsWith('.ts')) continue;
-    const rel = path.relative(root, f);
+    const rel = path.relative(root, f).split(path.sep).join('/');
     const src = fs.readFileSync(f, 'utf-8');
     // 采集面 B2：错误码表的 zh 文案（AppError 之后的用户面真身）
-    if (rel.includes(`${path.sep}common${path.sep}errors${path.sep}catalog${path.sep}`)) {
+    if (rel.includes('/common/errors/catalog/')) {
       for (const hit of collectCatalogZh(src)) {
         out.push({ kind: 'catalog-zh', key: rel, text: hit.text, line: hit.line });
       }
@@ -744,7 +755,7 @@ export function collectExecutors(root = DEFAULT_ROOT) {
       }
       if (!t.py && !f.endsWith('.ts')) continue;
       const src = fs.readFileSync(f, 'utf-8');
-      const rel = path.relative(root, f);
+      const rel = path.relative(root, f).split(path.sep).join('/');
       const hits = t.py
         ? collectPythonMessages(src, { library: t.lib })
         : collectThrownMessages(src);
@@ -911,7 +922,7 @@ export function collectAdminWeb(root = DEFAULT_ROOT) {
     if (!/\.tsx?$/.test(f)) continue;
     const src = fs.readFileSync(f, 'utf-8');
     for (const hit of collectWebCopy(src)) {
-      out.push({ kind: 'web-copy', key: path.relative(root, f), text: hit.text, line: hit.line });
+      out.push({ kind: 'web-copy', key: path.relative(root, f).split(path.sep).join('/'), text: hit.text, line: hit.line });
     }
   }
   return out;
@@ -989,8 +1000,16 @@ const DEFAULT_REVIEW_BY = '2026-12-15';
  * @param {unknown} entry
  * @returns {{key: string, owner?: string, review_by?: string, legacy?: boolean}|null}
  */
+/** 复合键（kind\t路径\t文本）的路径段统一正斜杠：Windows 下 path.relative/join
+ *  产反斜杠，与基线正斜杠键失配会误报「新增+陈旧」双红（2026-11-29 实测）。 */
+const posixKey = (k) => {
+  const p = k.split('\t');
+  if (p.length >= 2) p[1] = p[1].split('\\').join('/');
+  return p.join('\t');
+};
+
 function normalizeKnownEntry(entry) {
-  if (typeof entry === 'string') return { key: entry, legacy: true };
+  if (typeof entry === 'string') return { key: posixKey(entry), legacy: true };
   if (
     entry !== null &&
     typeof entry === 'object' &&
@@ -998,7 +1017,7 @@ function normalizeKnownEntry(entry) {
     typeof entry.key === 'string' &&
     entry.key !== ''
   ) {
-    return { ...entry, legacy: false };
+    return { ...entry, key: posixKey(entry.key), legacy: false };
   }
   return null;
 }
@@ -1154,7 +1173,7 @@ export function validateRegistration({ known, signoffs, today }) {
 
 /** 稳定键：kind + 位置 + 文本（文本本身进键，避免同位置换文案被漏检）。 */
 function itemKey(it) {
-  return `${it.kind}\t${it.key}\t${it.text}`;
+  return posixKey(`${it.kind}\t${it.key}\t${it.text}`);
 }
 
 export function collectAll(root = DEFAULT_ROOT) {
@@ -2057,7 +2076,7 @@ function argValue(argv, flag) {
   return null;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   const argv = process.argv.slice(2);
   const rootArg = argValue(argv, '--root');
   const cliRoot = rootArg ? path.resolve(rootArg) : DEFAULT_ROOT;

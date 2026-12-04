@@ -23,6 +23,7 @@ import {
   // A3: 执行器可上报子集（全集 − admin 内部专用），见 protocol.json。
   EXECUTOR_REPORTABLE_FAILURE_REASONS,
 } from "../entities/task-execution.entity";
+import { CALLBACK_LOGS_ADMIN_MAX_CHARS } from "../../../common/utils/executor-numeric-contract.util";
 
 /**
  * `result` 的体积红线（序列化后的 UTF-8 字节数）。
@@ -125,6 +126,24 @@ export class CallbackItemDto {
   @IsIn(["success", "failed"])
   status: "success" | "failed";
 
+  @ApiPropertyOptional({
+    description:
+      "尝试世代：claim 时由 admin 写入派发载荷，执行器原样回传。终态写入优先用它做并发世代门禁；缺省回退服务端快照以兼容旧执行器。非有限整数按缺省处理。",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  attemptSeq?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "OBS-01: 执行器回传的 W3C traceparent。admin 主通道从请求头解析，本字段仅为协议兼容而声明——不声明时 forbidNonWhitelisted 会把执行器既有回调整批 400。",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  traceparent?: string;
+
   @ApiPropertyOptional({ description: "执行器地址，用于按执行器校验 token" })
   @IsOptional()
   @IsString()
@@ -151,12 +170,12 @@ export class CallbackItemDto {
   exitCode?: number;
 
   @ApiPropertyOptional({
-    maxLength: 512_000,
+    maxLength: CALLBACK_LOGS_ADMIN_MAX_CHARS,
     description: "原始日志输出（最大 500 KB）",
   })
   @IsOptional()
   @IsString()
-  @MaxLength(512_000)
+  @MaxLength(CALLBACK_LOGS_ADMIN_MAX_CHARS)
   logs?: string;
 
   @ApiPropertyOptional({
@@ -171,7 +190,8 @@ export class CallbackItemDto {
   @ApiPropertyOptional({
     // A3: OpenAPI 上只暴露执行器**可上报**的子集——`stale_recovered` 由 admin
     // 内部写入，不该出现在回调契约的文档面上（此前用的是全集）。
-    enum: [EXECUTOR_REPORTABLE_FAILURE_REASONS],
+    enum: [...EXECUTOR_REPORTABLE_FAILURE_REASONS],
+    type: "string",
     description: "结构化的失败原因",
   })
   @IsOptional()

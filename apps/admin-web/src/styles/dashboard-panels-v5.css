@@ -1,0 +1,567 @@
+/* 执行总览 · 分析类面板叶子样式（dash5-*）
+ *
+ * 所有者：dashboard 叶 panels 切片（TrendChart / FailureTopList /
+ * ExecutorHeatBars / SchedulerLatencyCard / NorthStarCard / KpiSparkline）。
+ * 只消费 --cx-* / --acf-* / --space-* 令牌，不写 hex；结构类复用 console-v5.css
+ * 的 .cx-card / .cx-empty / .cx-stat-row / .cx-chart / .cx-pill。
+ * 不承载页面骨架（.cx-page/.cx-grid）与卡片外壳，卡片由页面组合。
+ */
+
+/* ── 趋势图 ───────────────────────────────────────────────────────────── */
+
+.dash5-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+.dash5-chart .recharts-surface { overflow: visible; }
+
+.dash5-chart-empty {
+  min-height: 260px;
+  justify-content: center;
+}
+
+.dash5-chart .cx-legend {
+  padding-top: var(--space-xs);
+}
+
+.dash5-legend {
+  justify-content: center;
+  padding-top: var(--space-xs);
+}
+
+.dash5-legend .cx-legend-swatch { border-radius: 999px; }
+
+.dash5-chart-tip {
+  min-width: 132px;
+}
+
+.dash5-tip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-ink-2);
+}
+
+.dash5-tip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.dash5-tip-value {
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 失败 Top 榜单 ────────────────────────────────────────────────────── */
+
+.dash5-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash5-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 46px;
+  padding: 0 var(--space-sm);
+  border-top: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-easing);
+}
+
+.dash5-row:first-child { border-top: 0; }
+
+.dash5-row:hover,
+.dash5-row:focus-visible { background: var(--cx-surface-2); }
+
+.dash5-row-index {
+  flex: 0 0 auto;
+  width: 18px;
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.dash5-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash5-row-count {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cx-surface-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+
+.dash5-row-time {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── 执行器热力条 ─────────────────────────────────────────────────────── */
+
+.dash5-heat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash5-heat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px var(--space-sm) 7px;
+  border-top: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-easing);
+}
+
+.dash5-heat-row:first-child { border-top: 0; }
+
+.dash5-heat-row:hover,
+.dash5-heat-row:focus-visible { background: var(--cx-surface-2); }
+
+.dash5-heat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dash5-heat-icon {
+  flex: 0 0 auto;
+  color: var(--cx-accent-ink);
+  font-size: 12px;
+}
+
+.dash5-heat-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash5-heat-occupied {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dash5-heat-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-inline-start: 18px;
+}
+
+.dash5-meter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.dash5-meter-label {
+  flex: 0 0 auto;
+  width: 34px;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dash5-meter {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cx-surface-3);
+  overflow: hidden;
+}
+
+.dash5-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width var(--motion-slow) var(--motion-easing),
+    background var(--motion-slow) var(--motion-easing);
+}
+
+.dash5-meter-value {
+  flex: 0 0 auto;
+  width: 32px;
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ── 空态 / 读失败（榜单与热力共用） ─────────────────────────────────── */
+
+.dash5-empty {
+  min-height: 132px;
+  justify-content: center;
+  padding: var(--space-md) var(--space-sm);
+}
+
+.dash5-empty--error .cx-empty-icon {
+  background: var(--cx-danger-soft);
+  color: var(--cx-danger);
+}
+
+.dash5-empty--error .cx-empty-title {
+  color: var(--cx-danger);
+}
+
+/* ── 调度延迟 ─────────────────────────────────────────────────────────── */
+
+.dash5-latency {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 0;
+}
+
+.dash5-stat-label {
+  min-width: 0;
+}
+
+.dash5-stat-label-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dash5-latency .cx-stat-row {
+  padding: 9px 0;
+}
+
+.dash5-latency-foot {
+  /* 三行指标贴顶、样本口径脚注贴底：等高卡里空出来的高度落在中间，
+     卡片读起来仍是一条完整的「指标 + 口径」面板。 */
+  margin-top: auto;
+  padding-top: var(--space-sm);
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash5-latency-foot--muted { color: var(--cx-ink-3); }
+
+/* ── 北极星（管理员业务结果带） ───────────────────────────────────────── */
+
+.dash5-ns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.dash5-ns-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dash5-ns-asof {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash5-ns-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.dash5-ns-title-icon {
+  color: var(--cx-accent-ink);
+  font-size: 12px;
+}
+
+.dash5-ns-hint {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  cursor: help;
+}
+
+.dash5-ns-note {
+  margin-inline-start: auto;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dash5-ns-grid {
+  display: grid;
+  grid-template-columns: 2.1fr 1fr 1.35fr;
+  gap: var(--space-md);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.dash5-ns-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-inline-start: var(--space-md);
+  border-inline-start: 1px solid var(--cx-border);
+}
+
+.dash5-ns-group:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.dash5-ns-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dash5-ns-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.dash5-ns-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dash5-ns-metric--wide { grid-column: 1 / -1; }
+
+.dash5-ns-label {
+  /* 1024 三列并排时 proxy 列只有 ~140px：允许折两行，不省略成「…」
+     （验收口径：1024 宽无文字截断）；1440 下仍是单行。 */
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dash5-ns-value {
+  color: var(--cx-ink);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.dash5-ns-value--warn {
+  color: var(--cx-warn);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.dash5-ns-value--text {
+  color: var(--cx-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.dash5-ns-proxy .dash5-ns-value { color: var(--cx-ink-2); }
+
+.dash5-ns-extra {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash5-ns-guard {
+  margin-top: 2px;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+}
+
+.dash5-ns-guard > summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.dash5-ns-guard > summary::-webkit-details-marker { display: none; }
+
+.dash5-ns-guard > summary::before {
+  content: '＋';
+  margin-inline-end: 4px;
+  font-family: var(--font-mono);
+}
+
+.dash5-ns-guard[open] > summary::before { content: '－'; }
+
+.dash5-ns-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: var(--space-xs);
+}
+
+.dash5-ns-reason {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.dash5-empty-note {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+}
+
+.dash5-ns-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: var(--space-xs);
+}
+
+.dash5-ns-warning {
+  margin: 0;
+  color: var(--cx-warn);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.dash5-ns-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--cx-border);
+}
+
+.dash5-ns-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm) 0;
+}
+
+.dash5-ns-loading .cx-skeleton:nth-child(1) { width: 32%; }
+.dash5-ns-loading .cx-skeleton:nth-child(2) { width: 68%; }
+.dash5-ns-loading .cx-skeleton:nth-child(3) { width: 48%; }
+
+.dash5-ns-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dash5-ns-error-msg {
+  color: var(--cx-danger);
+  font-size: 12px;
+}
+
+.dash5-ns-error-detail {
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  min-width: 0;
+}
+
+/* ── KPI sparkline ────────────────────────────────────────────────────── */
+
+.dash5-spark {
+  width: 100%;
+  height: 100%;
+  min-height: 30px;
+}
+
+.dash5-spark--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cx-ink-3);
+  font-size: 11.5px;
+}
+
+/* ── 响应式（<1024）──────────────────────────────────────────────────── */
+
+@media (max-width: 1023px) {
+  .dash5-ns-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .dash5-ns-group {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .dash5-ns-group--wide { grid-column: span 2; }
+
+  .dash5-ns-note { margin-inline-start: 0; }
+
+  .dash5-heat-bars { padding-inline-start: 0; }
+
+  .dash5-row { min-height: 44px; }
+}
+
+@media (max-width: 767px) {
+  .dash5-ns-grid { grid-template-columns: minmax(0, 1fr); }
+
+  .dash5-ns-group--wide { grid-column: span 1; }
+
+  .dash5-row-name { font-size: 12.5px; }
+
+  .dash5-row-time { display: none; }
+}

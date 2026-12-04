@@ -189,25 +189,47 @@ jobs:
           cache-dependency-path: apps/admin-api/package-lock.json
       - run: npm ci
         working-directory: apps/admin-api
+      # bcrypt 6 的 node-gyp-build 偶发选中 musl 预编译二进制（run 46144200900：
+      # libc.musl-x86_64.so.1: cannot open shared object file），在 glibc runner 上
+      # 用本机 toolchain 重编译即可；失败必须让 job 红，不许 --force 吞错。
+      - run: npm rebuild bcrypt --build-from-source
+        working-directory: apps/admin-api
       - run: npm run typecheck
         working-directory: apps/admin-api
       # R117：根 tsconfig 排除了 `**/*.spec.ts` 与 `__tests__/**` ⇒ spec 里的类型错误对 `npm run typecheck`
       # 不可见，只在 ts-jest 运行时炸成「Test suite failed to run」（没有断言失败、没有用例名，
       # 看起来像环境问题）。leader-gate.service.spec.ts 就是这样自 R32-A4 起一直没运行过，直到 R113。
       #   —— 一个套件「没运行」和「通过了」，在 CI 日志里长得几乎一样。
-      - run: npm run typecheck:specs
+      #
+      # 2026-12-02（audit/optimization-2026-12-01/test-suite.md §3.1 + P1）：jest 已切**转译模式**
+      # （ts-jest 读 tsconfig.jest.json，`isolatedModules: true`），不再逐文件做 TS 类型检查 ——
+      # 本仓单次全量里那部分占 ~4/5 墙钟。所以**这一步现在是 spec 类型错误的唯一门禁**：
+      #   · 不许降级成 `continue-on-error`，也不许删（删掉 = spec 层没有任何类型门）；
+      #   · 必须留在 jest 之前：类型错要在这里**直接点名 file:line**，而不是等到分片跑完
+      #     才从「某片里有个 suite 没运行」里猜（后者正是 R117 记录的假绿形态）；
+      #   · 它与 jest 的分工是**实测过**的：故意在 spec 里写 `const x: number = "s"` ⇒
+      #     本步 exit 2 并打印 TS2322，而同一份代码 jest 仍绿（jest 只在语法错时红）。
+      - name: Typecheck specs (only spec type gate since jest moved to transpile-only)
+        run: npm run typecheck:specs
         working-directory: apps/admin-api
       - run: npm run lint
         working-directory: apps/admin-api
       # U-2：jest 按文件哈希分片，4 片并行。覆盖率门不在此（见 admin-api-coverage）。
-      # U-3：--retryTimes=2（jest-circus）给偶发时序/资源抖动用例两次重试机会，
-      # 重试后仍红才红（playwright e2e 已有 retries:1，单元侧此前无重试机制）。
+      # U-3（诚实修正）：此前这里写过 `--retryTimes=2`（jest-circus），以为能给偶发
+      # 时序/资源抖动两次重试机会。实测 Jest 30.5.2 根本没有这个 CLI flag（--help 无、
+      # --showConfig 无、带它跑 EXIT 0 且无 unrecognized option）⇒ 一直被静默忽略、
+      # 从未生效，已删，行为零变化。本仓纪律是「有意不加 --retry」（重试会把 flake
+      # 洗成「看起来稳定」）：抖动靠分片隔离控制，flake 可观测性由 nightly flake-watch
+      # 承担，不靠重试掩盖（playwright e2e 的 retries:1 是另一层，不在本单元侧）。
       # ESM-1：@nestjs/common 等依赖已是 ESM-only（"type":"module"），jest 的
       # require(esm) 路径由 vm.SourceTextModule 门控，必须带 --experimental-vm-modules
       # 才置位（否则 39 个 suite 在 import 处直接 ERR_REQUIRE_ESM 全红）。
       # 原先此处裸调 `npx jest` 绕过了 package.json 脚本里已有的该 flag，故显式带上。
+      # P1（2026-12-02）：本步的 ts-jest 走 `tsconfig.jest.json` 的 `isolatedModules`（只转译），
+      # 所以这一片里**不会再出现类型错误**——它们在上一步 `typecheck:specs` 就红了。
+      # 分片只影响墙钟，不影响判据；这里也不加 `--retry`（同上 U-3）。
       - name: Unit tests (shard ${{ matrix.shard }}/4)
-        run: npx --node-options=--experimental-vm-modules jest --shard=${{ matrix.shard }}/4 --retryTimes=2
+        run: npx --node-options=--experimental-vm-modules jest --shard=${{ matrix.shard }}/4
         working-directory: apps/admin-api
 
   # 覆盖率门：全量跑一遍 + coverageThreshold（这是分片化之后唯一不变的全局口径）。
@@ -262,6 +284,10 @@ jobs:
           cache-dependency-path: apps/admin-api/package-lock.json
       - run: npm ci
         working-directory: apps/admin-api
+      # bcrypt 6 的 node-gyp-build 偶发选中 musl 预编译二进制（run 46150331441
+      # admin-api-coverage：libc.musl-x86_64.so.1 not found），本机源码重编译即可。
+      - run: npm rebuild bcrypt --build-from-source
+        working-directory: apps/admin-api
       # 覆盖率地板在 apps/admin-api/package.json 的 jest.coverageThreshold.global
       # 里生效（stmts 87 / branch 76 / funcs 81 / lines 88），防倒退用；
       # 覆盖率抬升后应同步上调。
@@ -270,14 +296,19 @@ jobs:
       # run 37345065125），砍 workers 后单 worker 又触 Node 默认 ~2GB 堆顶
       # （Jest worker OOM，run 37349952892）——两者需同调。--experimental-vm-modules
       # 从 npm test 的 --node-options 搬到 env（ESM-1），避开与 NODE_OPTIONS 的合并歧义。
-      # CIR-01（2026-10-29 审计）：这是全文件唯一没有重试的 jest 运行，而它
-      # 又是唯一执行 coverageThreshold 的 job。一次共享 runner 抖动就会把
-      # develop 染红，等真掉覆盖率时人们会先怀疑是抖——假红的闸等于没有闸。
-      # --retryTimes=2 与分片 job 同款（coverage 与 retryTimes 兼容）。
+      # CIR-01（2026-10-29 审计，诚实修正）：这是唯一执行 coverageThreshold 的 job，
+      # 共享 runner 抖动曾让人担心把 develop 染红——「真掉覆盖率时先怀疑是抖」，
+      # 假红的闸等于没有闸。此前想用 `--retryTimes=2` 与分片 job 同款兜底，但
+      # Jest 30.5.2 根本没有该 CLI flag：--help 查不到、带它跑 EXIT 0 且静默忽略、
+      # --showConfig 里也没有任何 retry 痕迹 ⇒ 从未生效。已与分片命令一并删除，
+      # 实际行为零变化。抖动控制靠分片隔离 + `--maxWorkers=2` /
+      # `--workerIdleMemoryLimit` 这些**真生效**的参数；flake 的可观测性由 nightly
+      # flake-watch 承担。本仓纪律「有意不加 --retry」——全局重试会把真实偶发缺陷
+      # 洗成「看起来稳定」，与本仓 flake 治理哲学冲突。
       # 已知残差：PR 事件下 github.ref = refs/pull/N/merge，永远不等于
       # refs/heads/develop，所以 PR 上仍不跑覆盖率门（见审计 CIR-01 ②：
       # 分片 + json reporter + nyc merge 的合并方案，成本压到不增加第 5 遍）。
-      - run: npx jest --coverage --maxWorkers=2 --workerIdleMemoryLimit=1536MB --retryTimes=2
+      - run: npx jest --coverage --maxWorkers=2 --workerIdleMemoryLimit=1536MB
         working-directory: apps/admin-api
         env:
           NODE_OPTIONS: --max-old-space-size=4096 --experimental-vm-modules
@@ -341,6 +372,10 @@ jobs:
       - name: Apply migrations for e2e
         run: npm run migration:run
         working-directory: apps/admin-api
+      # R58：迁移就绪守卫——台账行数必须等于代码迁移数，否则 e2e 的「日志 0 条」等断言
+      # 会把「测试库迁移落后」伪装成代码回归（本轮真实踩到）。DB_DATABASE 由本 job env 提供。
+      - name: Verify e2e migration readiness
+        run: npm run check:e2e-migration-readiness
       # --runInBand：三个 e2e suite 各自 bootstrap 完整 AppModule，并行时
       # admin seed 存在 users_email_key 竞态；串行执行消除竞态。
       # ── R99（2026-11-06）：真机 PG 并发自检（必须 DATABASE_URL；缺失则 SKIP 并打印原因）
@@ -359,6 +394,11 @@ jobs:
       - name: E2E (auth / executors / tasks / Agent approvals)
         run: npm run test:e2e -- --runInBand
         working-directory: apps/admin-api
+      # Agent 实时流 / 跨副本控制 L3：同源 PG/Redis services，脚本自建并丢弃
+      # 一次性 DB/Redis 逻辑库，单 Jest 进程 --runInBand；断言摘要缺失即红。
+      - name: Agent realtime cross-instance L3 (throwaway PG/Redis)
+        run: bash scripts/verify-agent-realtime.sh
+        timeout-minutes: 15
 
   # ── 迁移链验证：空库全链 + 幂等二跑守卫 ────────────────────
   # 第五轮教训：全新 DB 迁移链曾断裂 3 处，迁移类改动必须有 CI 兜底。
@@ -444,13 +484,25 @@ jobs:
           # TypeORM 的 SQL 日志带 ANSI 颜色码（关键字逐词着色），直接 grep
           # 会因 `DELETE`/`FROM` 之间夹转义序列而假红；先剥色再断言。
           plain=$(printf '%s\n' "$out" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
-          # 断言 down() 真的执行了反向 DDL + 删除迁移记录，而不只是 exit 0。
+          # TypeORM 原样记录多行 SQL（如 `UPDATE …\n SET …`），折成单行再匹配，
+          # 避免关键字被行界拆开而漏判。
+          collapsed=$(printf '%s\n' "$plain" | tr '\n' ' ')
+          # 断言 down() 真的执行了反向副作用 + 删除迁移记录，而不只是 exit 0。
           # 空实现 down() 也会 exit 0（undoLastMigration 无回退项只打日志），
-          # 但不会产生 DROP/DELETE —— 必须点名这些副作用才不算假绿（R434 P2）。
-          printf '%s\n' "$plain" | grep -qE 'DELETE FROM "migrations"' \
+          # 但不会产生任何反向 SQL —— 必须点名副作用才不算假绿（R434 P2）。
+          printf '%s' "$collapsed" | grep -qE 'DELETE FROM "migrations"' \
             || { echo "::error::revert did not delete a migration record (down() may be a no-op)"; exit 1; }
-          printf '%s\n' "$plain" | grep -qE 'DROP (TABLE|INDEX) IF EXISTS' \
-            || { echo "::error::revert did not execute reverse DDL (down() may be a no-op)"; exit 1; }
+          # 数据型 down()（如 FixOfficialLogCleanupRealpath 用 UPDATE 还原
+          # task_templates.config）不产出 DROP DDL，但同样是真实可回滚副作用。
+          # 剔除记账用的 `DELETE FROM "migrations"` 后，至少还要命中一条真正的
+          # 反向 SQL：DROP … IF EXISTS / ALTER TABLE / UPDATE … SET /
+          # INSERT INTO / DELETE FROM 其它表；只有 SELECT/日志仍是 no-op。
+          reverse=$(printf '%s' "$collapsed" \
+            | sed -E 's/DELETE FROM "migrations"//g' \
+            | grep -oE 'DROP (TABLE|INDEX|COLUMN|CONSTRAINT|TYPE|VIEW|FUNCTION|TRIGGER|SCHEMA|SEQUENCE|EXTENSION) IF EXISTS|ALTER TABLE|UPDATE .* SET|INSERT INTO|DELETE FROM' \
+            || true)
+          [ -n "$reverse" ] \
+            || { echo "::error::revert did not execute a reverse SQL side effect (down() may be a no-op)"; exit 1; }
           npm run migration:run
           echo "revert + re-run OK：down 路径可达且有副作用"
 
@@ -736,11 +788,160 @@ jobs:
       # 全绿不代表它们仍然成立（tsc 查不出"清空控件却没发 null"这类
       # 语义回归）。后果是这些红线只在有人**本地手跑 vitest** 时才可能
       # 被发现有回归，属于"写了但没接上"的闸。
-      # 与 lint/build 同 job 顺序执行（同一份 npm ci 产物，不额外付费）。
       # L-1（测试体系审计）：vitest 覆盖率此前从不收集/门控；vite.config.ts
       # test.coverage 已配置（v8 provider + 实测水位阈值），CI 显式 --coverage
       # 让覆盖率门真正生效。O-2 配套：重型用例逐个放宽见 test 文件内注释。
-      - run: npm test -- --coverage
+      #
+      # ── P2（2026-12-02，audit/optimization-2026-12-01/test-suite.md §5.1 + P2）──
+      # 上面那个 `npm test -- --coverage` 曾经挂在本 job 末尾：lint → i18n → build →
+      # 全量 vitest 一条龙串行（审计实测 vitest 段 360 s，CI 墙钟约 20 min）。
+      # 现在拆成三个 job，判据一条不少：
+      #   · admin-web-build（本 job）：lint / i18n / `tsc -b` / `vite build`，产出 dist/ 并上传；
+      #   · admin-web-test：4 个 vitest 分片（`--shard=N/4`），PR 门；
+      #   · admin-web-coverage：develop push 上跑**一次全量** + vitest 覆盖率门。
+      # 为什么 coverage 不肯塞进分片：`test.coverage.thresholds` 是**全局百分比**口径，
+      # 分片各处理 1/4 文件 ⇒ 未跑到的文件按 0% 进分母，单片实测远低于阈值（证据见
+      # admin-web-coverage 的注释）。要么各片产 json 再合并（需新 devDependency），
+      # 要么另起一个全量 job —— 取后者（零新依赖、阈值语义与改造前逐字相同）。
+      - name: Upload build output (dist/) for the test jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-web-dist
+          path: apps/admin-web/dist
+          # 同一次 workflow run 内被分片/coverage 消费 ⇒ 7 天足够；`.map` 另走下面
+          # 那个 30 天的 admin-web-sourcemaps 归档，两者用途不同、不是重复上传。
+          retention-days: 7
+          # 产物缺了就必须红：分片里的 PERF-01 守卫读 dist/index.html，缺产物时它
+          # **skip 而不是 fail**（本地未构建不该阻塞单测）⇒ 静默空转。
+          if-no-files-found: error
+      # ── sourcemap 归档（F5 配套，2026-12-01）────────────────────────
+      # 部署面已封堵 `.map` 公网可下载（nginx.conf 的 `location ~ \.map$` +
+      # Dockerfile 删除 map），代价是「线上堆栈如何还原」失去了现成入口。
+      # 本仓**没有** Sentry 上传接线，`vite.config.ts` 的 `sourcemap: 'hidden'`
+      # 只是产出文件；而 contenthash 每次构建都变 ⇒ 事后重建的 map 对不上
+      # 旧堆栈。因此把当次构建的 map 归档成 artifact，作为唯一可靠对应关系。
+      # retention 30 天与发版节奏匹配；单次约 27MB（压缩后更小）。
+      # 注意：不要改成把 map 打进镜像——那正是本项要消除的泄漏面。
+      - name: 'Archive sourcemaps (F5: deployment strips .map, keep them here)'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-web-sourcemaps
+          path: apps/admin-web/dist/**/*.map
+          retention-days: 30
+          if-no-files-found: error
+
+  # ── admin-web 测试分片（P2，2026-12-02）────────────────────────────────
+  # 审计 P2：把 20 分钟的串行 job 拆成「构建」+「N 分片」，缩短门禁墙钟。
+  # 切分方式：`vitest --shard=N/4` —— **只切文件，不动任何测试内容**
+  # （`apps/admin-web/vite.config.ts` 的 test.include / exclude 一字未动）。
+  # 实现口径（读 `vitest/dist` 的 BaseSequencer.shard）：把 spec 路径的 sha1 排序后
+  # 按 `calculateShardRange` 切片 ⇒ 4 片**互斥**且**并集 = 全量文件集**，不存在
+  # 「某文件两片都跑」或「某文件谁都不跑」。判据与本地实测见
+  # docs/atlas/07-testing/README.md 的「admin-web 分片」一节。
+  # 本机实测（16 核 / --maxWorkers=4 / dist 已就位，json reporter 落盘后统计）：
+  #   shard 1: 109 files / 933 tests / 88.8 s
+  #   shard 2: 109 files / 849 tests / 87.1 s
+  #   shard 3: 109 files / 860 tests / 90.5 s
+  #   shard 4: 109 files / 880 tests / 93.2 s
+  #   并集 436 files / 合计 3522 tests —— 与同树全量一次
+  #   （`vitest run --maxWorkers=4`：436 files / 3522 tests / 355.5 s）**逐字相等**，
+  #   且无文件落在两片（重复计数 0）。
+  #
+  # 为什么分片里不跑 coverage：vitest 的 `coverage.thresholds` 是对**本次 run** 处理
+  # 到的全部文件算全局百分比，分片只触碰 1/4 文件（其余按 0% 进分母）⇒ 每片必然低于
+  # 阈值 72/68/62/74。合并各片 json 需要新 devDependency（istanbul-merge）+ 一个
+  # 合并与阈值脚本；本 job 保持「只跑测试、零 coverage」是最低成本且判据不变的形态，
+  # 覆盖率门交给 admin-web-coverage（全量一遍）。
+  admin-web-test:
+    name: admin-web-test (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
+    # 超时依据（要求：实测最大值 ×1.5，并写清折算）：
+    #   · 本机实测（16 核 / `--maxWorkers=4`，dist 已就位）四片墙钟
+    #     88.8 / 87.1 / 90.5 / 93.2 s，取最大 93.2 s；纯本机口径 ×1.5 = 140 s ≈ 2.3 min。
+    #   · 但 job 里还有固定开销（checkout + setup-node + `npm ci` + 产物下载 ≈ 60 s，
+    #     与 admin-api-test 同款前四步同量级），且 CI runner 只有 4 核 =
+    #     `--maxWorkers` ⇒ worker 拿不到独占核，vitest 的 transform / jsdom 环境
+    #     是 CPU 密集（本机自报 tests 48-57% / import 23-27% / environment 10-13%）。
+    #   · 折算：保守取 3× 核竞争系数 ⇒ 93.2×3 = 280 s；+ 60 s 固定开销 = 340 s；
+    #     ×1.5 = 510 s ⇒ 取 **9 min**（540 s）。
+    #   ⚠️ 3× 是**假设值**（本任务不触发远端 CI，无 CI 侧实测）：首次真跑后按日志里
+    #   分片 step 的实际 duration 收严（预期可降到 5 min）。
+    timeout-minutes: 9
+    needs: admin-web-build
+    # PR 只跑分片门；develop push / 手动触发由 admin-web-coverage 的全量一遍承担
+    # （与 ci.yml 里 admin-api 的「PR 只跑分片门，develop push 跑 coverage」同口径）。
+    # schedule 仍由 admin-web-build 的 QA-08 旁路带走（build 不跑 ⇒ 本 job 也不跑）。
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-web/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-web
+      # 产物必须落在**同路径**（apps/admin-web/dist）：PERF-01 守卫按相对 root 的
+      # `dist/index.html` 读，换个目录就等于没传——而它缺产物时是 skip 不是 fail。
+      - name: Download build output (dist/)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: admin-web-dist
+          path: apps/admin-web/dist
+      # 与改造前的 `npm test`（= `vitest run`）逐字同一条命令，只多一个 --shard 与
+      # 显式 --maxWorkers（CI runner 4 核，不显式指定时 vitest 会按核数起 worker，
+      # 与 admin-api 分片的 `--maxWorkers=4` 对齐）。不加 `--retry`（本仓纪律）。
+      - name: Unit tests (shard ${{ matrix.shard }}/4)
+        run: npx vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=4
+        working-directory: apps/admin-web
+
+  # ── admin-web 覆盖率门（全局口径 ⇒ 必须跑全量）────────────────────────
+  # 为什么不是「只在 shard 1 跑 --coverage」：本机实测 `vitest run --shard=1/4
+  # --coverage`（933 用例**全绿**、Test Files 109 passed）却是 **exit 1**：
+  #   ERROR: Coverage for statements (50.16%) does not meet global threshold (72%)
+  #   ERROR: Coverage for branches   (43.89%) does not meet global threshold (68%)
+  #   ERROR: Coverage for functions  (43.41%) does not meet global threshold (62%)
+  #   ERROR: Coverage for lines      (52.16%) does not meet global threshold (74%)
+  # 分片只 import 1/4 的 src 文件，其余按 0% 进全局分母 ⇒ 这是**口径问题不是抖动**，
+  # 换哪一片都必然红（各片只是 40-52% 的区间差异），所以「shard 1 带 coverage」
+  # 这条路在数学上不成立，不是「再调调」的问题。
+  # 为什么不是「各片 json 合并」：要新增 devDependency + 一个合并/阈值脚本，
+  # 且合并后的阈值语义与本地单跑不同源（本地 `npm test -- --coverage` 仍是全量）。
+  # 取第三条：分片不跑 coverage，本 job 在 develop push 上跑**一次全量 + coverage**。
+  # 成本不增：改造前**每个**事件都跑一次全量+coverage；改造后 PR 只跑分片（4 片
+  # 并行，墙钟 ~1/4），develop push 仍是一次全量+coverage（与改造前同一份工作）。
+  admin-web-coverage:
+    runs-on: ubuntu-24.04
+    # 沿用改造前那个「lint → i18n → build → vitest --coverage」job 的 20 min 预算：
+    # 本 job 只承担其中 vitest 段（lint/i18n/build 已移到 admin-web-build，那边仍是
+    # 20 min）。没有单独收紧是因为覆盖率插桩会让同一套件比无插桩慢一截，而本任务
+    # 不触发远端 CI、拿不到 CI 侧该段的实测值——宁可用既有预算也不写一个凭猜的数。
+    timeout-minutes: 20
+    needs: admin-web-build
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-web/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-web
+      - name: Download build output (dist/)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: admin-web-dist
+          path: apps/admin-web/dist
+      # 与改造前 admin-web-build 末尾那一条**逐字相同**：全量 + `--coverage`，
+      # 阈值由 vite.config.ts 的 test.coverage.thresholds 生效（stmts 72 / branches 68
+      # / functions 62 / lines 74）。这一条是分片化之后唯一不变的全局覆盖率口径。
+      - name: Unit tests (full suite + coverage gate)
+        run: npm test -- --coverage
         working-directory: apps/admin-web
 
   # ── Lighthouse CI 性能监控 ────────────────────────────────────
@@ -868,6 +1069,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
+      - name: Admin-api manifest/lock TypeScript parity
+        # run 46136854131：manifest=^5.9.3 与 lock 根 ^6.0.3 漂移 ⇒ npm ci ERESOLVE
+        # （@nestjs/schematics@12.0.17 peer typescript@^6.0.0）。零依赖、装依赖前先跑。
+        run: npm run check:admin-api-lock-consistency
       # 2026-11-08 修接线缺陷：本 job 里的 `check:ssrf-parity`（第 ~995 行）三端探针
       # **需要真依赖**——admin / node 两臂各用**自己 node_modules 的** `ts-node/register`
       # 跑真 TS 实现（见 scripts/ssrf-category-matrix.mjs 的 spawn 调用）。本 job 此前
@@ -1102,6 +1307,23 @@ jobs:
       # ②针对性层（点名「未加引号的值含冒号+空格」的行并给出可直接照抄的修法）。
       - name: Workflow files are parseable YAML
         run: npm run check:workflow-yaml
+      # JEST-FLAG（静默无效 flag 守卫）：Jest 会把不认识的 `--xxx` 静默忽略（EXIT 0、
+      # 不报 unrecognized option），`--retryTimes=2` 就是这样长期写在 CI 命令里却从未生效。
+      # 本守卫从 `jest --help` 解析真实支持的长选项面，加带理由的白名单（如
+      # workerIdleMemoryLimit：配置期权、--showConfig 实测生效但未列入 help），扫 ci.yml 与
+      # coverage-snapshot.mjs 里 jest 命令的 `--flag=` / `--flag ` token：未支持且未登记
+      # 即点名 file:line 判红；扫描面/help 解析塌了也判红（反永真）。零依赖、秒级；
+      # --selftest 用真子进程 + 临时夹具自检。找不到 admin-api 的 jest 二进制时优雅 SKIP，
+      # 不让未装该端依赖的守卫 job 稳定红。
+      - name: Jest CLI flags are real (no silently-ignored flags)
+        run: npm run check:jest-cli-flags
+      # SHELL-RUNTIME（R3 交接）：executor-node 的 alpine 运行时镜像必须装 bash —— POSIX
+      # shell 任务在 execute.ts:2849 硬编码 spawn('bash')，python 端 execute.py:1226 也是
+      # bash -c；缺 bash 时任务 ENOENT/exit 127。守卫按最后一个 FROM 只判运行时 stage，
+      # 拒绝 builder-only、注释里的包、`|| true` 吞失败、bash-completion 近似名和两端
+      # argv parity 漂移；--selftest 7 例真子进程夹具，零依赖、离线、秒级。
+      - name: Executor shell runtime has bash in image
+        run: npm run check:executor-shell-runtime
       # A8-①：治「不在发布线的包谁也不管」。实测：version.txt=2.1.0，而
       # packages/autocodeflow-{ai,db,http,notify} 的 pyproject 停在 0.3.2（tag *-v0.3.2 真实存在），
       # 且不在 release.yml 的 version-guard / publish 矩阵里 —— 于是「版本一致性」这一整类
@@ -1177,6 +1399,18 @@ jobs:
       # 这里放一份是为了让「这个守卫存在」在 CI 里可见）
       - name: Mutation residue scan
         run: npm run check:mutation-residue
+      # config reload 的 adminApiUrl→internal 派生跨端对拍：两端必须在 internal 未显式给时
+      # 同步派生，否则 get_admin_api_base_url() 仍返回旧 internal，热更 success:true 而拓扑静默不变。
+      - name: Config reload adminApiUrl internal parity
+        run: npm run check:config-reload-parity
+      # 后端 set-current-version / deploy-version 的 @ApiProperty 必填 updatedApp 若只落在
+      # openapi/生成物，web 与 CLI 手写响应接口会静默丢弃恢复后的应用状态；显式跨端对拍。
+      - name: UpdatedApp parity (admin-web / acf-cli)
+        run: npm run check:updatedapp-parity
+      # demo-headless-agent 的 workDir 清理契约是零依赖静态断言；此前只在头注里借
+      # 演示脚本的理由豁免，两边都没真跑。判据：失败路径/尾部 catch 必须先清理再 exit。
+      - name: Demo headless agent workDir cleanup selftest
+        run: npm run check:demo-headless-agent-selftest
       - name: Protocol three-way check (real execution on both sides)
         run: |
           node scripts/check-protocol-three-way.mjs --selftest
@@ -1202,6 +1436,10 @@ jobs:
         run: |
           node scripts/check-spec-coupling-surfaces.mjs --selftest
           node scripts/check-spec-coupling-surfaces.mjs
+      # attemptSeq 世代字段的跨端 fail-fast：协议字段必须 ⊆ admin CallbackItemDto，
+      # 四条派发路径必须都写入；任一端漏接会让迟到回调污染新世代，单端测试看不出来。
+      - name: Callback contract drift guard
+        run: npm run check:callback-contract-drift
       # 守卫的守卫：脚本存在但没人跑 = 它保护不了任何东西，且**完全静默**
       # （本地能跑、README 里可能还写着它，CI 从不执行）。本仓踩过同型的
       # 「测试写了但没被 include」（.spec.ts 放错目录不被收集）。
@@ -1221,6 +1459,29 @@ jobs:
         run: |
           node scripts/check-desktop-selftests-wired.mjs --selftest
           node scripts/check-desktop-selftests-wired.mjs
+      # R10 · task-43：桌面端此前**没有独立 i18n 守卫**——admin-web 的
+      # scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行；口径只靠
+      # texts-connect.ts 键位成对 + 手写 selftest 断言，漏 en 不会被发现（9 张表 395 键
+      # 全靠人眼）。判据：zh/en 键集合相等 / 9 个取值函数的静态引用键都存在 /
+      # 占位符下标两侧同集合 / 跨文件不重复 / 反永真下界。自检含「判据自身反证」。
+      # 单独一步而不是塞进 test:main：它要能独立红、独立归因。
+      - name: Desktop i18n key parity guard
+        run: npm run check:desktop-i18n-keys
+      # R12 · task-47：naive timestamp 列上禁止 ISO-8601 字符串绑定。
+      # 背景：R11 真 PG 实测发现同一瞬间 claim 时刻与执行行 createdAt 相差 8 小时——
+      # 两列都是 naive timestamp，但一个走 TypeORM 参数绑定写本地墙钟、一个走
+      # DEFAULT now() 写会话时区。修法把会话时区钉成进程时区让两者合一，但还有
+      # 第三种口径（toISOString() 当参数绑到 naive 列，PG 强转丢弃时区）——
+      # 真 PG 实测 3 小时前的行被「最近 1 小时」命中。这条守卫把它变成红灯。
+      - name: Timestamp caliber guard (no ISO string binding on naive columns)
+        run: npm run check:timestamp-caliber
+      # R14 · task-54（P2）：R12 修「naive timestamp 两种写入口径差整时区」的**唯一机制**
+      # 是「把 PG 会话时区钉成进程时区」这条连接参数，而此前它没有守卫——删掉接线 /
+      # 新加 DataSource 忘了接都静默（UTC 的 CI 机器上缺陷恒不显形）。本守卫全仓测绘
+      # DataSource 创建点：生产路径必须直连 util 或委托唯一 builder；测试/脚本夹具走
+      # 显式豁免清单（每条必须写理由）。--selftest 含判据自身反证。
+      - name: PG session timezone wiring guard (DataSource creation points)
+        run: npm run check:pg-session-timezone-wiring
       # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
       # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
       # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测
@@ -1418,10 +1679,11 @@ jobs:
       # 「真机行为成立」的资产（R208/R212/R213/R214/R216 的结论全靠它们）——
       # 一个**默默失效、没人知道已经失效**的验证资产比没有更糟：它会让人以为「有覆盖」。
       # 本守卫**只查静态可用性**，不连真机（跑一遍最坏 22 分钟，塞进 CI 只会被人注释掉）。
+      # 黑盒 selftest（scripts/check-live-probes-intact.selftest.mjs）原先只接在本地
+      # package.json；本 step 直接 node 调主脚本 ⇒ CI 侧漏跑。改走同一条 npm script，
+      # 让本地/CI 跑同一入口（check:guards-wired 判据③要求自检两面都真跑到）。
       - name: Live probes intact guard (R229)
-        run: |
-          node scripts/check-live-probes-intact.mjs --selftest
-          node scripts/check-live-probes-intact.mjs
+        run: npm run check:live-probes-intact
       # shell「变量名吞掉多字节字符」守卫（desktop-v1.6.0 补发实证）。
       # 裸 `$count` 紧跟全角「（」时，macOS runner 的 /bin/bash 3.2 在非 UTF-8
       # locale 下会把 0xEF 并进变量名 → set -u 下 `count�: unbound variable`
@@ -1587,6 +1849,16 @@ jobs:
           node scripts/check-mcp-error-hints.mjs --selftest
           node scripts/check-mcp-error-hints.mjs
 
+      # ── R21/task-84：MCP 工具 schema ↔ admin DTO 的自动对账（第四个维度）
+      # 前三面（mcp-tools-probe 的 annotations/工具数、admin-hints 的 ADMIN only 前缀、
+      # check-mcp-error-hints 的错误码表）都不判「数值上限」与「参数在不在后端」——
+      # R20 的两个真错（content 8000 vs @MaxLength(4000)、note 幽灵参数）就是这样全绿通过的。
+      # 本步按 scripts/mcp-admin-dto-map.json 的显式映射逐条回读 controller/DTO 源码核对。
+      - name: MCP tool schema vs admin DTO reconcile (R21)
+        run: |
+          node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
+          node scripts/check-mcp-admin-dto-reconcile.mjs
+
       - name: Cross-end posture consistency guard (R83)
         run: npm run check:cross-end-consistency
 
@@ -1594,6 +1866,11 @@ jobs:
         run: |
           node scripts/check-guard-liveness.mjs --selftest
           node scripts/check-guard-liveness.mjs
+
+      - name: Live spec skip-gate wiring guard (LIVE-SPECS-WIRED)
+        run: |
+          node scripts/check-live-specs-wired.mjs --selftest
+          node scripts/check-live-specs-wired.mjs
 
       - name: Posture matrix tables guard (R68)
         run: |
@@ -1604,6 +1881,15 @@ jobs:
         run: |
           node scripts/check-script-main-guard.mjs --selftest
           node scripts/check-script-main-guard.mjs
+
+      # R16 · task-61：跨 root 引共用件缺类型声明（R15 遗留形态）。apps/** / packages/**
+      # / examples/** 的 TS（含 import type / 动态 import / require）引用 scripts/lib/*.mjs
+      # 时，tsc -b 要求同目录 .d.mts/.d.ts；否则只有跑到那个 app 的 build 才红，极易漏。
+      # --selftest：有声明绿 / 缺声明红 / import type 也算 / 只被 .mjs 引用不误报 / 结构红。
+      - name: Shared lib type declarations across roots (R16)
+        run: |
+          node scripts/check-shared-lib-declarations.mjs --selftest
+          node scripts/check-shared-lib-declarations.mjs
 
       - name: Env switch default policy guard (R25)
         run: |
@@ -1822,7 +2108,11 @@ jobs:
         run: npm run gen:protocol:classifiers
       - name: Fail on generated-artifact drift
         run: |
-          git diff --exit-code --             apps/executor-node/src/generated             apps/executor-python/generated             packages/contract-fixtures/generated
+          # gen:protocol 还写 apps/admin-api/src/generated（protocol-categories.ts /
+          # protocol-metadata-addresses.ts）；漏掉则改 protocol.json 的分类/元数据段
+          # 而忘记提交 admin 产物时 CI 全绿，运行时用旧分类映射（静默契约漂移）。
+          # 与本地 check:protocol-sync（package.json:224）的路径面保持一致。
+          git diff --exit-code --             apps/executor-node/src/generated             apps/executor-python/generated             apps/admin-api/src/generated             packages/contract-fixtures/generated
 
   # ── BUG-18：私服 npm/PyPI 契约闸（零依赖 node 脚本，无需 npm ci）──────
   # live 模式（临时 PyPI uvicorn + 一次性 Verdaccio 容器）需 docker 与镜像，
@@ -2333,6 +2623,31 @@ jobs:
         working-directory: apps/executor-node
       - run: npm ci
         working-directory: apps/admin-web
+      # LIVE-SPECS-WIRED：三份「给隔离端口才跑」的级别 3 集成 spec 此前
+      # 在 CI 与任何可达 script 里都没有门控 env ⇒ Jest 永远 skipped 却报绿。
+      # 复用本 job 已有的隔离映射端口（PG 15432 / Redis 16379，均非宿主默认口），
+      # 真迁移两张测试库后跑三份 spec；断言的是真实落库/队列副作用，不是 mock。
+      - name: Live integration specs on isolated PG/Redis
+        working-directory: apps/admin-api
+        env:
+          SOP_CANCEL_TEST_PG_PORT: '15432'
+          SOP_CANCEL_TEST_PG_DB: autoflow_r289
+          SOP_ADMIN_TEST_PG_PORT: '15432'
+          SOP_ADMIN_TEST_PG_DB: autoflow_sop_admin_test
+          AGENT_RESUME_TEST_REDIS_PORT: '16379'
+          DB_HOST: localhost
+          DB_PORT: '15432'
+          DB_USERNAME: autoflow
+          DB_PASSWORD: test
+        run: |
+          node -e 'const {Client}=require("pg");(async()=>{const c=new Client({host:"localhost",port:15432,user:"autoflow",password:"test",database:"autoflow_test"});await c.connect();for(const db of ["autoflow_r289","autoflow_sop_admin_test"]){try{await c.query(`CREATE DATABASE ${db}`)}catch(e){if(e.code!=="42P04")throw e}}await c.end()})().catch(e=>{console.error(e);process.exit(1)})'
+          for db in autoflow_r289 autoflow_sop_admin_test; do
+            DB_DATABASE="$db" npm run migration:run
+          done
+          npx --node-options="--experimental-vm-modules" jest --runInBand --runTestsByPath \
+            src/modules/agent/runtime/__tests__/agent-resume-bullmq.spec.ts \
+            src/modules/sop/__tests__/sop-assignment-cancel.integration.spec.ts \
+            src/modules/sop/__tests__/sop-admin-pull.integration.spec.ts
       # runner 镜像自带的 google-chrome apt 源（dl.google.com）偶发 Hash Sum
       # mismatch，会让 --with-deps 的 apt-get update 整体失败（2026-09-10
       # 连续三轮实爆）。安装前禁用该源——playwright 系统依赖不含 chrome 本体。
@@ -2449,6 +2764,170 @@ jobs:
       - name: R437 telemetry enablement (real backend + real PG)
         run: npx playwright test --config playwright.telemetry.config.ts
         working-directory: apps/admin-web
+
+  # ── admin-web 浏览器验收（无后端，快）：R17 · task-66 / R18 · task-72 ──
+  # R15/R16 的 P0/P1（antd 弹层钉在 inset:-8000px、Tooltip 钉到 x=80331、1024
+  # 宽表操作列遮三列）**全部**只在真浏览器里暴露，而同轮 JSDOM/单测全绿。
+  # 本 job 把「不需要后端」的那一层独立接线：`scripts/playwright.stub-suite.config.cjs`
+  # 一次 build+preview 跑 12 份无后端 spec（96 例：page.route 夹具 + 纯静态冒烟），
+  # 不拉 admin-api/PG；需要真后端的 authoritative/e2e-full 仍由既有权威 job 承担。
+  # R17 起家时只跑 ux-r16 一份；R18 把 11 份「其实不需要后端」的存量 spec 一并接入
+  # （另 2 份离线 spec 的断言已被页面改版打穿，仍留 manual 登记表待重写）。
+  admin-web-browser-e2e:
+    runs-on: ubuntu-24.04
+    # 超时依据：冷装 Chromium 约 6 min（586MB）+ npm ci ≈ 2 min + 一次 build/preview ≈ 2 min
+    # + 96 例（其中 dark-parity 52 例为截图/样式取证）在 2 vCPU 上实测口径的 2× 余量。
+    timeout-minutes: 35
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-web/package-lock.json
+      # 先跑孤儿 spec 守卫（零依赖秒级）：新增 spec 没接 CI 时在装浏览器前就红。
+      - name: E2E wiring guard (every spec must be CI-run or explicitly skipped)
+        run: npm run check:admin-web-e2e-wired
+      - run: npm ci
+        working-directory: apps/admin-web
+      # actions/cache 的 key 必须绑 **Playwright 版本**：升级 @playwright/test 时
+      # 浏览器二进制随版本变，沿用旧缓存会得到「版本对不上」的隐性漂移。
+      - name: Resolve Playwright version for cache key
+        id: playwright-version
+        working-directory: apps/admin-web
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+      # ubuntu 才需要 --with-deps（apt 系统库）；本机 macOS 模拟时不带。
+      # runner 自带 google-chrome 源偶发 Hash Sum mismatch，装依赖前禁用（同既有 job）。
+      - name: Install Chromium (+ system deps)
+        working-directory: apps/admin-web
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
+                     /etc/apt/sources.list.d/google-chrome.sources
+          npx playwright install --with-deps chromium
+      # stub-suite 配置自带 build+preview（node_modules/.cache/stub-suite-dist），
+      # 跑的是**真实构建产物**而不是 dev server；一次起服跑完全部无后端 spec。
+      # 配置在仓库根 scripts/（平台写域），testDir/webServer 都按自身位置锚定 app 目录。
+      - name: Run no-backend stub suite (12 specs; page.route fixtures)
+        working-directory: apps/admin-web
+        run: npx playwright test --config=../../scripts/playwright.stub-suite.config.cjs
+      # 失败必须能定位：Playwright 的 screenshot/trace（assertion failure 截图）都在这里。
+      - name: Upload Playwright test-results (always)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-web-browser-e2e-results
+          path: apps/admin-web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # ── UX 权威 Playwright 门禁：browser-stub 与 browser-real 双轨 ──────────
+  # 此前 ux-*.spec.ts 与 scripts/playwright.ux-*.config.ts 在 .github/ 零引用，
+  # 属于「写了但从不运行」的孤儿套件。本 job 把两份权威配置固化为 PR/push
+  # 门禁，并显式区分两条验收级别：
+  #   · browser-stub  = 真构建产物 + 真浏览器 + Playwright route 夹具（快、确定）；
+  #   · browser-real  = 真浏览器 + 真 admin-api dist + 真 PG/Redis（最高级别）。
+  # 两类都跑同一组 UX 用户路径断言，禁止用低级别结果冒充高级别结论。
+  admin-web-e2e-authoritative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [browser-stub, browser-real]
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        env:
+          POSTGRES_USER: autoflow
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: autoflow_ux_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USERNAME: autoflow
+      DB_PASSWORD: test
+      DB_DATABASE: autoflow_ux_e2e
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      JWT_SECRET: test-jwt-secret-32chars-long-here
+      JWT_REFRESH_SECRET: test-refresh-secret-32chars-long
+      EXECUTOR_SECRET: test-executor-secret
+      INITIAL_ADMIN_USERNAME: admin
+      INITIAL_ADMIN_PASSWORD: admin123
+      AI_PROVIDER: disabled
+      UX_E2E_DB_NAME: autoflow_ux_e2e
+      UX_E2E_USERNAME: admin
+      UX_E2E_PASSWORD: admin123
+      PLAYWRIGHT_CHROMIUM_CHANNEL: chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/admin-web/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-api
+      - run: npm ci
+        working-directory: apps/admin-web
+      - name: Build admin-api dist (browser-real only)
+        if: matrix.mode == 'browser-real'
+        run: npm run build
+        working-directory: apps/admin-api
+      - name: Apply migrations (browser-real only)
+        if: matrix.mode == 'browser-real'
+        run: npm run migration:run
+        working-directory: apps/admin-api
+      - name: Install chromium (+ system deps)
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
+                     /etc/apt/sources.list.d/google-chrome.sources
+          npx playwright install --with-deps chromium
+        working-directory: apps/admin-web
+      - name: E2E wiring guard (orphan spec detector)
+        run: npm run check:e2e-wiring
+        working-directory: apps/admin-web
+      - name: browser-stub — UX 用户路径（真构建 + API 夹具）
+        if: matrix.mode == 'browser-stub'
+        run: npm run test:e2e:ux:stub
+        working-directory: apps/admin-web
+      - name: browser-real — UX 用户路径（真后端 + 真 PG）
+        if: matrix.mode == 'browser-real'
+        run: npm run test:e2e:ux:real
+        working-directory: apps/admin-web
+      - name: Upload UX e2e artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-web-ux-e2e-${{ matrix.mode }}
+          path: apps/admin-web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # ── W-28：Windows 全栈 e2e（29 例）— PR / 手动触发 ──────────────
   # ubuntu e2e 全绿的盲区恰是 Windows：本轮 W-22/W-26 都是 Windows runner

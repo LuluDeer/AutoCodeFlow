@@ -32,14 +32,12 @@
 /**
  * A6（DEEP_REVIEW §七）：死信对账窗口的上界。
  *
- * 对账是**执行器主动拉**的：一台执行器在死信堆积时会反复来问。若不设上界，
- * 一个写坏的 since（或一台时钟错乱的执行器）就能让 admin 去扫整张
- * task_executions。30 天足够覆盖最长场景——死信文件本身会被执行器侧 TTL
- * 清理（node: removeOlderThan；python: _cleanup_dead_letter_files），活不过
- * 30 天。超过上界的 since 被**钳到**上界（不是报错）：对账是尽力而为的
- * 后台动作，因为参数写错就让整个对账停摆比多扫一点更糟。
+ * R18/task-70：值已上移到
+ * `common/utils/executor-numeric-contract.util.ts` 的
+ * `TERMINAL_STATES_MAX_LOOKBACK_MS`（admin 侧唯一事实源）。这里 re-export
+ * 保持既有 import 路径不变；跨端关系断言读同一常量。
  */
-export const TERMINAL_STATES_MAX_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+export { TERMINAL_STATES_MAX_LOOKBACK_MS } from "../../common/utils/executor-numeric-contract.util";
 /** 单页默认/最大条数。hasMore=true 时执行器下一轮继续取。 */
 export const TERMINAL_STATES_DEFAULT_LIMIT = 500;
 export const TERMINAL_STATES_MAX_LIMIT = 2000;

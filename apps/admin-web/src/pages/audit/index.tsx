@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Table, Select, Input, Button, Space, Tag, Typography, Tooltip, Modal, DatePicker, Empty, theme, Card } from 'antd';
+import { Table, Select, Input, Button, Space, Tag, Typography, Tooltip, Modal, DatePicker, Empty, Card } from 'antd';
 import type { TablePaginationConfig } from 'antd';
 import { SearchOutlined, ReloadOutlined, EyeOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -13,6 +13,25 @@ import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit
 import type { AuditLog } from '../../api/audit';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
+
+/**
+ * R6：把「动作过滤器」拆成两种语义。
+ *
+ * 审计页的下拉是 tags 模式（可选枚举值、也可敲任意片段），而后端 R6 起
+ * `action` 是**等值**（索引快路径）、子串只能走 `actionLike`。判定依据是
+ * `ACTION_LABEL_KEYS`——这份表就是后端写入点的枚举全集，选中的值必在其中。
+ */
+function splitActionFilter(filters: { action?: string }): {
+  action?: string;
+  actionLike?: string;
+} {
+  const action = filters.action;
+  if (!action) return {};
+  return Object.prototype.hasOwnProperty.call(ACTION_LABEL_KEYS, action)
+    ? { action }
+    : { actionLike: action };
+}
+
 // 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
 import { formatDateTime } from '../../utils/timeFormat';
 // 时间范围换算的唯一事实源（与 ApplicationDetailPage events 筛选同口径，
@@ -20,15 +39,17 @@ import { formatDateTime } from '../../utils/timeFormat';
 import { eventsRangeToSinceUntil } from '../../utils/timeRange';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import PageHeader from '../../components/PageHeader';
-import PageSkeleton from '../../components/PageSkeleton';
+import PageHeader from '../../components/PageHeader'; import PageSkeleton from '../../components/PageSkeleton';
 // UI-16：toast-only 页补齐页内错误态标准块（错误块 + 重试，对齐 UI-08 形态）
 import StateError from '../../components/StateError';
+import AuditDetailFooter from '../../components/audit/AuditDetailFooter';
 import { StablePagingSwitch } from '../../components/StablePagingSwitch';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../../hooks/useIsMobile';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
+import '../../styles/console-lists-v5.css';
+import '../../styles/system-pages-v5.css';
 
 const { Option } = Select;
 
@@ -81,18 +102,13 @@ type CursorStack = {
  * 这两种形态必须在**状态层**就分开，而不是在渲染期用 `??` 归一——一旦糊成
  * 「空串也当没传」，keyset 起点就永远进不去。
  */
-const initialCursorStack = (firstPageCursor: string | undefined): CursorStack => ({
-  stack: [firstPageCursor ?? null],
-  index: 0,
-});
+const initialCursorStack = (firstPageCursor: string | undefined): CursorStack => ({ stack: [firstPageCursor ?? null], index: 0 });
 
 const RESULT_COLOR: Record<string, string> = { success: 'green', failure: 'red' };
 
-const RESULT_LABELS = (t: (k: string) => string): Record<string, string> => ({
-  success: t('audit.result.success'),
-  failure: t('audit.result.failure'),
-});
-
+const RESULT_LABELS = (t: (k: string) => string): Record<string, string> => ({ success: t('audit.result.success'), failure: t('audit.result.failure') });
+/** 表格与移动卡片共用同一份「用户名 → #userId」回退，避免两处分支漂移。 */
+const operatorText = (r: AuditLog): string => r.username || (r.userId != null ? `#${r.userId}` : '');
 /**
  * AUDIT-01：action 代码 → 本地化标签。键与 admin-api 全量审计写入点对齐；
  * 未知值回退原始代码——宁可露出 `some_new_action` 也不把可检索的审计信息
@@ -107,6 +123,8 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'apikey.revoke': 'audit.action.apikey_revoke',
   'apikey.delete': 'audit.action.apikey_delete',
   'apikey.used': 'audit.action.apikey_used',
+  'apikey.rotate': 'audit.action.apikey_rotate',
+  'apikey.set_spend_limit': 'audit.action.apikey_set_spend_limit',
   'apikey.auth_failure': 'audit.action.apikey_auth_failure',
   'application.create': 'audit.action.application_create',
   'application.update': 'audit.action.application_update',
@@ -170,7 +188,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'sop.clarify': 'audit.action.sop_clarify',
   'sop.complete': 'audit.action.sop_complete',
   'sop.draft': 'audit.action.sop_draft',
-  'sop.publish': 'audit.action.sop_publish',
+  'sop.publish': 'audit.action.sop_publish', 'sop_publish.release_failed': 'audit.action.sop_publish_release_failed', 'sop_publish.release_succeeded': 'audit.action.sop_publish_release_succeeded', 'sop_publish.approval_request_failed': 'audit.action.sop_publish_approval_request_failed', 'sop_publish.approval_request_retried': 'audit.action.sop_publish_approval_request_retried',
   'sop.deprecate': 'audit.action.sop_deprecate',
   'sop.assignment.cancel': 'audit.action.sop_assignment_cancel',
   'sop.restore': 'audit.action.sop_restore',
@@ -188,6 +206,17 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'task.webhook_enable': 'audit.action.task_webhook_enable',
   'task.webhook_rotate': 'audit.action.task_webhook_rotate',
   'task.webhook_disable': 'audit.action.task_webhook_disable',
+  'capability.create': 'audit.action.capability_create',
+  'capability.degraded': 'audit.action.capability_degraded',
+  'capability.marketplace.toggle_failed': 'audit.action.capability_marketplace_toggle_failed',
+  'capability.sla_breach': 'audit.action.capability_sla_breach',
+  'capability.provider_denied': 'audit.action.capability_provider_denied',
+  'capability.transfer': 'audit.action.capability_transfer',
+  'capability.update': 'audit.action.capability_update',
+  'capability.delete': 'audit.action.capability_delete',
+  'workbench.rewind': 'audit.action.workbench_rewind',
+  'workbench.convert_to_sop': 'audit.action.workbench_convert_to_sop',
+  'im_identity.bind': 'audit.action.im_identity_bind',
 };
 
 /**
@@ -203,7 +232,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
  */
 function resourceIdHref(
   resource: string | undefined,
-  id: string,
+  id: string | undefined,
   detail?: Record<string, unknown> | null,
 ): string | null {
   if (!resource || !id) return null;
@@ -223,8 +252,6 @@ export default function AuditLogPage() {
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
-  // F-15（DEEP_REVIEW 0ef3bbe）：详情 pre 背景走 antd token，暗色主题自适应。
-  const { token } = theme.useToken();
   const resultLabels = RESULT_LABELS(t);
   const [page, setPage] = useState(1);
   // ?resource=<token> 深链：从告警/文档点进来时首屏即按该 resource 过滤（filters 与草稿同源，
@@ -234,7 +261,7 @@ export default function AuditLogPage() {
   // AUTH-05: 新增 resourceId 精确筛选（与 resource 组成组合筛选）
   const [filters, setFilters] = useState({ action: '', resource: initialResource, resourceId: '', username: '', result: '' as '' | 'success' | 'failure', startTime: undefined as string | undefined, endTime: undefined as string | undefined });
   const [pending, setPending] = useState({ action: '', resource: initialResource, resourceId: '', username: '', result: '' as '' | 'success' | 'failure', startTime: undefined as string | undefined, endTime: undefined as string | undefined });
-  const [detailModal, setDetailModal] = useState<{ open: boolean; data?: Record<string, unknown> }>({ open: false });
+  const [detailModal, setDetailModal] = useState<{ open: boolean; data?: Record<string, unknown>; action?: string }>({ open: false });
   /**
    * §2.1「稳定翻页」开关——默认**关闭**（照 ExecutionsPage 范式）。
    *
@@ -322,11 +349,8 @@ export default function AuditLogPage() {
       .map((code) => {
         const labelKey = ACTION_LABEL_KEYS[code];
         const localized = labelKey ? t(labelKey) : '';
-        return {
-          value: code,
-          label: localized ? `${localized} (${code})` : code,
-          keywords: `${localized} ${code}`.trim().toLowerCase(),
-        };
+        const label = localized ? `${localized} (${code})` : code;
+        return { value: code, label, keywords: `${localized} ${code}`.trim().toLowerCase() };
       });
   }, [actionList, t]);
 
@@ -340,7 +364,18 @@ export default function AuditLogPage() {
     // in-flight 请求被取消，失败 toast 不再打在已离开的页面。
     queryFn: ({ signal }) =>
       listAuditLogs(
-        { page, pageSize: AUDIT_PAGE_SIZE, ...filters, cursor: activeCursor },
+        {
+          page,
+          pageSize: AUDIT_PAGE_SIZE,
+          // R6：动作过滤器拆语义（枚举值走等值、自由输入走 actionLike）。
+          ...(() => {
+            const rest = Object.fromEntries(
+              Object.entries(filters).filter(([key]) => key !== 'action'),
+            ) as typeof filters;
+            return { ...rest, ...splitActionFilter(filters) };
+          })(),
+          cursor: activeCursor,
+        },
         signal,
       ),
   });
@@ -357,8 +392,12 @@ export default function AuditLogPage() {
    * 取 `undefined` 视为"无法判断"→ 保守地按"没有下一页"处理（禁用一个凭空
    * 猜测的"下一页"比让用户点进一个必然报 400 的请求安全）。
    */
+  const rows = data?.data ?? [];
+  const total = data?.total ?? 0;
   const nextCursor: string | null = stablePaging ? (data?.nextCursor ?? null) : null;
-  const canNext = stablePaging && nextCursor !== null;
+  const pager = stablePaging
+    ? { active: true, prevDisabled: cursorState.index === 0, nextDisabled: nextCursor === null }
+    : { active: isMobile, prevDisabled: page <= 1, nextDisabled: page * AUDIT_PAGE_SIZE >= total };
 
   /**
    * 下一页：把刚拿到的游标压栈并前进一格（无游标或到末页时不动）。
@@ -368,7 +407,8 @@ export default function AuditLogPage() {
    * 会把第二下变成空操作，不会在栈里堆出重复条目、也不会跳过一页。
    */
   const goNext = () => {
-    if (!canNext || nextCursor === null) return;
+    if (pager.nextDisabled) return;
+    if (!stablePaging) { setPage((p) => p + 1); return; }
     setCursorState((s) => {
       const stack = s.stack.slice(0, s.index + 1);
       if (stack[stack.length - 1] === nextCursor) return s;
@@ -377,9 +417,11 @@ export default function AuditLogPage() {
     });
   };
 
-  /** 上一页：在栈内回退一格（栈首禁用）。 */
+  /** 上一页：keyset 在栈内回退，移动端 OFFSET 走页码回退（桌面表格用 antd 页码器）。 */
   const goPrev = () => {
-    setCursorState((s) => (s.index > 0 ? { ...s, index: s.index - 1 } : s));
+    if (pager.prevDisabled) return;
+    if (stablePaging) setCursorState((s) => ({ ...s, index: s.index - 1 }));
+    else setPage((p) => Math.max(1, p - 1));
   };
 
   /** 开关切换：两条路径的首页语义不同，必须重置栈，否则会带着上一模式的游标越界。 */
@@ -413,7 +455,10 @@ export default function AuditLogPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      await exportAuditCsv(filters);
+      const exportRest = Object.fromEntries(
+        Object.entries(filters).filter(([key]) => key !== 'action'),
+      ) as typeof filters;
+      await exportAuditCsv({ ...exportRest, ...splitActionFilter(filters) } as typeof filters);
       message.success(t('audit.export.ok'));
     } catch {
       /* client 拦截器已弹错误 toast */
@@ -456,7 +501,7 @@ export default function AuditLogPage() {
     : {
         current: page,
         pageSize: AUDIT_PAGE_SIZE,
-        total: data?.total,
+        total,
         onChange: (p, ps) => {
           setPage(p);
           if (ps !== undefined && ps !== AUDIT_PAGE_SIZE) resetCursorStack(stablePaging);
@@ -475,8 +520,8 @@ export default function AuditLogPage() {
       // P2 溯源修复（2026-10-26）：存量行 username 为空但 userId 非空时，
       // 显示「#<userId>」可追溯形态而非误标「系统」——application 域旧审计行
       // 只落了 userId。「系统」Tag 仅留给真正无操作人（userId 也为空）的行。
-      render: (v: string, r: AuditLog) => {
-        const operator = v || (r.userId != null ? `#${r.userId}` : '');
+      render: (_v: string, r: AuditLog) => {
+        const operator = operatorText(r);
         return (
           <Space orientation="vertical" size={0}>
             {operator ? <Typography.Text strong>{operator}</Typography.Text> : <Tag>{t('audit.operator.system')}</Tag>}
@@ -536,12 +581,12 @@ export default function AuditLogPage() {
       title: t('audit.col.detail'),
       dataIndex: 'detail',
       width: 80,
-      render: (v: Record<string, unknown>) => v && Object.keys(v).length > 0 ? (
+      render: (v: Record<string, unknown>, r: AuditLog) => v && Object.keys(v).length > 0 ? (
         <Button
           type="link"
           size="small"
           icon={<EyeOutlined />}
-          onClick={() => setDetailModal({ open: true, data: v })}
+          onClick={() => setDetailModal({ open: true, data: v, action: r.action })}
         >
           {t('audit.action.view')}
         </Button>
@@ -556,14 +601,27 @@ export default function AuditLogPage() {
   ];
 
   return (
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化（原 Typography.Title 区块迁入 PageHeader） */}
       <PageHeader
         title={t('audit.title')}
         description={t('audit.description')}
         extra={<Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>{t('audit.action.export')}</Button>}
       />
-      <Space style={{ marginBottom: 16 }} wrap>
+
+      {error && (
+        <StateError
+          error={error}
+          onRetry={() => refetch()}
+          title={t('audit.error.title')}
+        />
+      )}
+
+      <section className="cx-card">
+        {/* 筛选：与表格同卡，按 8px 折行（此前是一条裸控件带，控件间距与页面
+            栅格无关，窄屏直接挤出视口）。 */}
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
         {/* R67-A1：action 过滤器 = **可发现**下拉（首屏拉一次 /audit/actions）。
             此前是纯自由文本输入框：动作已有 61 个（19 个域），用户必须先把动作名
             背下来才筛得到——"能筛、筛不到"。
@@ -689,33 +747,24 @@ export default function AuditLogPage() {
         </Tooltip>
         <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>{t('audit.action.search')}</Button>
         {hasFilters && <Button icon={<ReloadOutlined />} onClick={handleReset}>{t('audit.action.reset')}</Button>}
-        <div style={{ marginLeft: 'auto' }}>
-          <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('audit.stablePaging')} hint={t('audit.stablePaging.hint')} ariaLabel={t('audit.stablePaging.aria')} />
+        <div className="cx-toolbar-spacer" />
+        <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('audit.stablePaging')} hint={t('audit.stablePaging.hint')} ariaLabel={t('audit.stablePaging.aria')} />
+          </div>
         </div>
-      </Space>
-      {/* UI-16：请求失败渲染页内错误态标准块（StateError，重试=refetch），
-          此前失败静默表现为「暂无审计记录」空态——查询失败与确无记录两种语义分离 */}
-      {error && (
-        <StateError
-          error={error}
-          onRetry={() => refetch()}
-          title={t('audit.error.title')}
-          style={{ marginBottom: 16 }}
-        />
-      )}
+        <div className="cx-card-body cx-card-body--table">
       {isMobile ? (
         /* MOBILE-CARD-01：≤768px 卡片列表——8 列定宽表格在 375px 需横向滚动，
            操作码/UUID 列完全不可读。卡片按首查信息组织：操作+结果 / 操作人·IP /
            资源+资源ID / 时间 / 详情。分页沿用表格的服务端分页（page/pageSize）。 */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {(data?.data ?? []).length === 0 ? (
+          {rows.length === 0 ? (
             isLoading
               ? <PageSkeleton variant="table" rows={3} />
               : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('audit.empty')} />
           ) : (
-            (data?.data ?? []).map((r: AuditLog) => {
+            rows.map((r: AuditLog) => {
               const labelKey = ACTION_LABEL_KEYS[r.action];
-              const href = resourceIdHref(r.resource, r.resourceId ?? '');
+              const href = resourceIdHref(r.resource, r.resourceId, r.detail);
               return (
                 <Card key={r.id} size="small">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -728,7 +777,7 @@ export default function AuditLogPage() {
                   </div>
                   <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
                     {/* P2 溯源修复：username 为空但 userId 非空 → 「#<userId>」回退（同表格列）。 */}
-                    {r.username || (r.userId != null ? `#${r.userId}` : '') || t('audit.operator.system')}
+                    {operatorText(r) || t('audit.operator.system')}
                     {r.ip ? <Tooltip title={r.ip}><span>{` · ${formatAuditIp(r.ip)}`}</span></Tooltip> : ''}
                   </div>
                   <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
@@ -749,7 +798,7 @@ export default function AuditLogPage() {
                         type="link"
                         size="small"
                         icon={<EyeOutlined />}
-                        onClick={() => setDetailModal({ open: true, data: r.detail })}
+                        onClick={() => setDetailModal({ open: true, data: r.detail, action: r.action })}
                       >
                         {t('audit.action.view')}
                       </Button>
@@ -771,7 +820,7 @@ export default function AuditLogPage() {
         // UI 打磨：定宽列合计 930（70+120+180+120+100+80+80+180）→ scroll.x 同值，
         // 窄屏横向滚动兜底（审查建议 1040，按「列宽合计与 scroll.x 必须一致」取 930）
         scroll={{ x: 966 }}
-        dataSource={data?.data ?? []}
+        dataSource={rows}
         locale={{
           emptyText: isLoading
             ? <PageSkeleton variant="table" rows={3} />
@@ -789,44 +838,38 @@ export default function AuditLogPage() {
         pagination={tablePagination}
       />
       )}
-
-      {/* §2.1：keyset 模式的自绘分页器。
-          游标分页只有「下一页」令牌，没有「上一页」令牌——上一页靠游标栈回退，
-          故这里**只有两个按钮，没有页码、没有页码跳转**（见上方 pagination 注释）。
-          表格与移动端卡片共用同一个分页器：两者是同一份数据的两种渲染。 */}
-      {stablePaging ? (
-        <div
-          style={{
-            marginTop: 16,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: 12,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t('audit.total', { count: data?.total ?? 0 })}
-          </Typography.Text>
-          <Button
-            size="small"
-            icon={<LeftOutlined />}
-            // 栈首禁用：没有上一页可回（此时再点只会重复请求同一游标）
-            disabled={cursorState.index === 0}
-            onClick={goPrev}
-          >
-            {t('audit.pager.prev')}
-          </Button>
-          <Button
-            size="small"
-            // 后端说没有下一页（nextCursor === null，含"游标行被删"的提前结束）
-            disabled={!canNext}
-            onClick={goNext}
-          >
-            {t('audit.pager.next')}
-            <RightOutlined />
-          </Button>
         </div>
-      ) : null}
+        {/* 自绘分页器：keyset 模式必用；移动端 OFFSET 没有 antd 页码器，也复用它。
+            游标分页只有「下一页」令牌，没有「上一页」令牌——上一页靠游标栈回退；
+            移动端 OFFSET 则按 page±1 请求同一页大小。 */}
+        {pager.active ? (
+          <div className="cx-panel-foot">
+            <span className="cx-panel-foot-info">
+              {t('audit.total', { count: total })}
+            </span>
+            <Space size={8}>
+              <Button
+                size="small"
+                icon={<LeftOutlined />}
+                // keyset 栈首禁用；移动端 OFFSET 第 1 页禁用
+                disabled={pager.prevDisabled}
+                onClick={goPrev}
+              >
+                {t('audit.pager.prev')}
+              </Button>
+              <Button
+                size="small"
+                // 后端说没有下一页（nextCursor === null，含"游标行被删"的提前结束）
+                disabled={pager.nextDisabled}
+                onClick={goNext}
+              >
+                {t('audit.pager.next')}
+                <RightOutlined />
+              </Button>
+            </Space>
+          </div>
+        ) : null}
+      </section>
 
       <Modal
         title={t('audit.modal.detail')}
@@ -836,10 +879,11 @@ export default function AuditLogPage() {
         width={600}
         destroyOnHidden
       >
-        {/* UI 打磨：长 detail JSON 限高内滚，避免弹窗被撑出视口 */}
-        <pre style={{ background: token.colorFillQuaternary, padding: 16, borderRadius: 4, fontSize: 13, overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}>
-          {detailModal.data ? JSON.stringify(detailModal.data, null, 2) : ''}
-        </pre>
+        <AuditDetailFooter
+          action={detailModal.action}
+          detail={detailModal.data}
+          onRetryDone={() => { void refetch(); setDetailModal({ open: false }); }}
+        />
       </Modal>
     </div>
   );

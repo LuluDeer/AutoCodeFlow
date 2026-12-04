@@ -2109,13 +2109,17 @@ describe("AgentRuntimeService.run —— 挂起恢复重开墙钟（数据审计
  * 这必须是运行时的确定性动作。
  */
 describe("AgentRuntimeService.run —— 已批准调用的确定性重放", () => {
+  // steps 与台账**内容一致**的常态 fixture（requirement c）：两者一致时行为
+  // 与改动前逐字相同。arguments 刻意带空格，证明「原样透传」不是「重新
+  // stringify 后恰好相等」。
+  const ARGS_TEXT = '{ "taskId": "t-1" }';
   const stepWithCall = () =>
     step({
       id: "s1",
       role: "assistant",
       content: "",
       toolCallsJson: [
-        { id: "c1", function: { name: "update_task", arguments: "{}" } },
+        { id: "c1", function: { name: "update_task", arguments: ARGS_TEXT } },
       ],
     });
   const awaitingRow = {
@@ -2160,8 +2164,13 @@ describe("AgentRuntimeService.run —— 已批准调用的确定性重放", () 
       id: "c1",
       function: { name: "update_task" },
     });
-    // 参数从台账 argsJson 还原，保证审批键与当初一致
-    expect(JSON.parse(call.function.arguments)).toEqual({ taskId: "t-1" });
+    // 参数取自 `agent_steps.toolCallsJson`（模型原始 tool_calls，未脱敏）。
+    // 本用例里两者内容一致，因此结论与「审批键与当初一致」相同——但**依据**
+    // 已改为 steps：台账 `argsJson` 是「脱敏 + 截断」后的副本，按它重建入参
+    // 会让 buildKey 与原审批键失配（见 audit correctness #1）。
+    // 断言逐字相等：重新 stringify 会把 `{ "taskId": "t-1" }` 压成
+    // `{"taskId":"t-1"}`，键序/空白同样是审批键的输入。
+    expect(call.function.arguments).toBe(ARGS_TEXT);
     expect(stepId).toBe("s1");
     expect(opts).toEqual({ replayDeclared: true });
     // 重放发生在第一次 LLM 调用之前
@@ -2222,6 +2231,152 @@ describe("AgentRuntimeService.run —— 已批准调用的确定性重放", () 
     await expect(h.service.run("sess-1")).resolves.toMatchObject({
       status: "succeeded",
     });
+  });
+
+  /**
+   * audit correctness #1（P1；含脚本/凭据时升 P0）：重放的参数**事实源**必须是
+   * `agent_steps.toolCallsJson`（模型原始 tool_calls），而不是台账
+   * `agent_tool_calls.argsJson`（落库前过了 sanitizeArgs：凭据键→[REDACTED]、
+   * 32+ hex→[REDACTED_HEX]、字符串切 4000 字）。
+   *
+   * 用台账参数重建入参有两条独立后果：
+   *   ① buildKey(脱敏参数) ≠ 原审批键 ⇒ 新建第二张 pending 单 B，原单 A 永挂
+   *      granted 且 consumedAt 恒 NULL（四眼对账永久失真）；
+   *   ② 人工批 B 之后**以截断/脱敏参数真正执行**（glueSource 被切半截落库并被调度）。
+   * 因此这里断言的是「execute 收到的 arguments 逐字等于模型原文」——不是
+   * 「解析后相等」，因为键序/空白漂移同样会改掉审批键。
+   */
+  it("原始参数保真：用 steps 的原文透传，不回落到脱敏/截断的台账 argsJson", async () => {
+    // 原文：5000+ 字脚本（远超 4000 截断线）+ 凭据键 + 32+ hex（命中脱敏规则）。
+    // 三者都是 sanitizeArgs 的改写点，任何一个被改写都会改掉审批键。
+    const originalArgs = JSON.stringify({
+      overrides: {
+        glueSource: `${"A".repeat(5000)}TAIL`,
+        apiKey: "sk-real",
+        digest: "0123456789abcdef0123456789abcdef",
+      },
+    });
+    // 台账副本：模拟落库前过 sanitizeArgs 的结果（截断 + 打码）。
+    const sanitizedArgsJson = {
+      overrides: {
+        glueSource: "A".repeat(4000),
+        apiKey: "[REDACTED]",
+        digest: "[REDACTED_HEX]",
+      },
+    };
+    const h = harness({
+      steps: [
+        step({
+          id: "s1",
+          role: "assistant",
+          content: "",
+          toolCallsJson: [
+            {
+              id: "c1",
+              function: {
+                name: "create_task_from_template",
+                arguments: originalArgs,
+              },
+            },
+          ],
+        }),
+      ],
+      toolCallRows: [
+        {
+          ...awaitingRow,
+          toolName: "create_task_from_template",
+          argsJson: sanitizedArgsJson,
+        },
+      ],
+      approvals: [
+        { approvalKey: "apr-1", status: "granted", decidedBy: "admin" },
+      ],
+      llm: [
+        {
+          content: "已完成",
+          toolCalls: [],
+          usage: { tokensIn: 1, tokensOut: 1 },
+        },
+      ],
+    });
+    const execute = jest.fn(async () => ({ content: "ok", truncated: false }));
+    h.service.setToolExecutor({
+      availableTools: jest.fn(async () => []),
+      execute,
+    });
+
+    await h.service.run("sess-1");
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [, call] = execute.mock.calls[0] as Any[];
+    // 逐字相等（不做 JSON.parse：键序与空白也是审批键的输入）
+    expect(call.function.arguments).toBe(originalArgs);
+    expect(call.function.arguments).not.toContain("[REDACTED]");
+    expect(call.function.arguments).not.toContain("[REDACTED_HEX]");
+    // 截断标记：原文的 glueSource 以 TAIL 结尾（台账副本只剩 4000 个 A）
+    expect(call.function.arguments).toContain('TAIL"');
+    // 没有新建审批单：argsJson 版本会因 buildKey 失配再请求一次，而审批单
+    // 只在 execute 内创建 ⇒ execute 恰好 1 次即证明没有第二张单。
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * 参数不可复原时必须**不执行**，并把台账行收敛为 error。
+   *
+   * 旧实现在这里会拿 argsJson 直接 execute：既以被改写参数产生副作用，
+   * 又因 buildKey 失配新建第二张审批单。两条都必须消失——「宁可不动，
+   * 也不能拿另一份参数冒充」。
+   */
+  it("原始参数缺失（stepId 对不上）→ 不执行、不新建审批单，台账行收敛为 error", async () => {
+    const h = harness({
+      // steps 里这条 tool_call 的 stepId 是 s-OTHER：与台账行的 row.stepId
+      // 不匹配 ⇒ 不能拿它当事实源（防同名多调用拿错行）。
+      steps: [
+        step({
+          id: "s-OTHER",
+          role: "assistant",
+          content: "",
+          toolCallsJson: [
+            {
+              id: "c1",
+              function: { name: "update_task", arguments: '{"taskId":"t-9"}' },
+            },
+          ],
+        }),
+      ],
+      toolCallRows: [awaitingRow],
+      approvals: [
+        { approvalKey: "apr-1", status: "granted", decidedBy: "admin" },
+      ],
+      llm: [
+        {
+          content: "结论",
+          toolCalls: [],
+          usage: { tokensIn: 1, tokensOut: 1 },
+        },
+      ],
+    });
+    const execute = jest.fn(async () => ({ content: "ok", truncated: false }));
+    h.service.setToolExecutor({
+      availableTools: jest.fn(async () => []),
+      execute,
+    });
+    // 收敛口替身（只在本用例注入，避免动共享 harness 的签名）
+    const updateLedger = jest.fn(async () => true);
+    (h.sessionService as Any).updateToolCallByToolCallId = updateLedger;
+
+    await expect(h.service.run("sess-1")).resolves.toMatchObject({
+      status: "succeeded",
+    });
+
+    // 绝不退回到脱敏 argsJson；也绝不新建第二张审批单（新建只发生在
+    // execute 内 ⇒ execute 为 0 同时证明这两条）
+    expect(execute).not.toHaveBeenCalled();
+    // 台账行收敛为 error，文案说清「不可复原 / 未执行 / 请模型重发」
+    const [, toolCallId, patch] = updateLedger.mock.calls[0] as Any[];
+    expect(toolCallId).toBe("c1");
+    expect(patch).toMatchObject({ status: "error", toolName: "update_task" });
+    expect(String(patch.errorMessage)).toContain("不可复原");
   });
 });
 

@@ -41,8 +41,9 @@ hard)}``（名字而非数值常量：这份 dict 就是 launcher 的 argv 契�
 * RLIMIT_AS    —— 地址空间上限（``task_memory_limit_mb``，默认 2048MB）。
   ``a=[0]*10**10`` 在**子进程**内 OOM，而不是拖垮执行器上所有并发任务
   （报告 B-1 的原始 DoS 面）；
-* RLIMIT_CPU   —— CPU 秒数（``task_cpu_limit_seconds``，0 回落为
-  timeout+60s 宽限）；
+* RLIMIT_CPU   —— **本进程含其全部线程**累计的 CPU 秒（``task_cpu_limit_seconds``，0 回落为
+  ``ceil(timeout) × CPU_CONCURRENCY_ALLOWANCE + CPU_LIMIT_MARGIN_SECONDS``，
+  见下方「发现 6」；永不早于墙钟超时触发）；
 * RLIMIT_FSIZE —— 单文件写上限（``task_fsize_limit_mb``）；
 * RLIMIT_NOFILE—— fd 上限（``task_nofile_limit``）；
 * RLIMIT_NPROC —— 进程数上限（``task_nproc_limit``，默认 0 不设，因
@@ -72,6 +73,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import shutil
 import stat
@@ -88,6 +90,10 @@ SANDBOX_BWRAP = 'bwrap'
 # win32 无 RLIMIT_* 原语：每个任务都打一行会刷屏，只在首个任务子进程上记一次。
 _win32_rlimit_noted = False
 
+#: darwin 不实现 RLIMIT_AS（见 build_rlimit_limits 的注释）：同样每个任务都会
+#: 失败一次，故与 win32 同款——首次 warn，其后静默（避免每任务刷一行）。
+_darwin_rlimit_as_noted = False
+
 #: B-1 认的资源白名单。这份名单是**父进程与 task_launcher 的唯一契约**：
 #: 父进程只产出名字（JSON 可序列化，不含平台数值常量），launcher 侧再按同一
 #: 名单做一次校验（不信任 argv）。
@@ -102,6 +108,137 @@ RLIMIT_NAMES: tuple[str, ...] = (
 #: 启动器脚本路径（随执行器代码一起发布）。用 ``Path(__file__)`` 而不是
 #: ``sys.path``/cwd：任务子进程的 cwd 是任务工作目录，那里不可信。
 LAUNCHER_SCRIPT: Path = Path(__file__).resolve().with_name('task_launcher.py')
+
+
+# ---------------------------------------------------------------------------
+# 发现 6（审计 2026-12-01 / executor-runtime）：RLIMIT_CPU 与墙钟口径对齐
+#
+# 缺陷：旧口径 ``cpu = int(timeout) + 60`` 把 RLIMIT_CPU 当成了墙钟秒。但
+# RLIMIT_CPU 计的是**本进程自身（含其全部线程）**累计消耗的 CPU 秒，不是墙钟秒：
+# 一个进程在 P 核上真并行跑 1 秒墙钟 = P 秒 CPU。于是 4 路线程并行的 CPU-bound
+# 任务在 (300+60)/4 ≈ **90s 墙钟**就烧完 360 CPU 秒 → 软限先发 SIGXCPU、硬限
+# （+10s）随后 SIGKILL，而墙钟预算还有 210s。并行度越高，误杀越早。
+#
+# 【实测】node worker_threads ×4 忙等、墙钟 30s：旧口径 ulimit -t 30 → 7.5s 被杀
+# （正好 30/4）；新口径 180 → 活到 30s 墙钟（同一实验在 node 侧
+# process-rlimits.ts 的等价路径上完成，两侧都经 /bin/sh + ulimit/launcher）。
+#
+# 口径澄清（同一次实测，与审计原文不同、以实测为准）：RLIMIT_CPU **不**包含已
+# wait 的子进程 CPU——/proc/<pid>/stat 的 cutime/cstime 会涨，但内核的 CPU 定时器
+# 只在本进程 utime+stime 上触发。实测：4 路 fork/exec 子进程累计烧到 78 CPU 秒，
+# 父进程 ulimit -t 40 仍活到墙钟。因此受影响的形态是**单进程多线程真并行**
+# （node worker_threads / OpenMP / JVM / native 线程池）；python 纯线程受 GIL
+# 限制在 ~1×，不被放大；pytest-xdist / make -j4 这类 fork/exec 并行里每个子进程
+# 各自继承同一上限，也不被并行度放大。三者在新公式下都更安全（放宽只减少误杀）。
+#
+# 新口径（与 node 侧 process-rlimits.ts 同一公式、同一组 env 名）：
+#
+#   cpuLimit = ceil(wallTimeoutSec) × CPU_CONCURRENCY_ALLOWANCE + CPU_LIMIT_MARGIN_SECONDS
+#
+# 契约：**CPU 上限不早于墙钟超时触发**。墙钟 kill（执行器的任务超时 + 进程组杀）
+# 永远是第一顺位；RLIMIT_CPU 退回它本来的定位——「墙钟定时器失效」时的第二道保险。
+#
+# 为什么默认系数是 4、余量是 60（推导与 node 侧逐字同源，两处必须同步改）：
+#   * 4 是被审计误杀案例的目标并行度（旧口径下 4 路 ≈ 90s 被杀 = (300+60)/4）；
+#   * 取更大（如 16）会把单进程失控任务的天花板从 1260s 抬到 4860s，稀释这层
+#     保险的价值；4 是「覆盖典型并行」与「保险仍有牙齿」之间的折中；
+#   * 60s 余量覆盖 launcher fork/exec、进程树收尾（子进程 wait 前的 CPU 记账
+#     延迟）、ceil 取整误差与定时器抖动——旧口径的 +60 宽限语义原样保留。
+#   默认 TASK_TIMEOUT_SECONDS=300 → 1260 CPU 秒（旧口径 360）；单核忙等任务在
+#   300s 墙钟内最多烧 300 CPU 秒，撞不到 1260，照旧由墙钟 kill 收尾。
+#
+# 为什么不选「多进程任务不施加 RLIMIT_CPU」那条路：判「是不是多线程/多进程」要
+# 运行期采进程树，而 setrlimit 必须在 exec 前一次性写入；argv 静态特征（-j/-n）
+# 既不可靠，又会漏掉 ``npm run build`` / JVM / OpenMP 这类隐式并行。放宽系数是
+# 唯一不需要猜的形态。
+#
+# 代价与兜底（放宽 RLIMIT 后宿主被 CPU 打满怎么办）：单进程失控任务可用的 CPU 秒
+# 从 360 涨到 1260，仍是有界值，且下列兜底都在 RLIMIT_CPU 之外：
+#   ① 墙钟 kill 永远是第一顺位（执行器的任务超时 + 进程组杀，本改动未触碰）；
+#   ② 容器 cgroup cpu 配额（docker-compose.yml 给执行器 ``cpus: '1.0'``，
+#      staging 0.5）——真把宿主打满的那层天花板在编排侧，不在 rlimit；
+#   ③ RLIMIT_AS（默认 2048MB）与内存看门狗覆盖 OOM 面；
+#   ④ 需要更硬的天花板时显式配 task_cpu_limit_seconds / TASK_CPU_LIMIT_SECONDS
+#      （逃生舱，优先级最高）。
+# ---------------------------------------------------------------------------
+
+#: 并发系数：CPU 上限 = 墙钟 × 本系数 + 余量（默认 4，推导见上）。
+CPU_CONCURRENCY_ALLOWANCE: int = 4
+
+#: 余量（秒）：覆盖引导/收尾/取整/记账抖动（默认 60，推导见上）。
+CPU_LIMIT_MARGIN_SECONDS: int = 60
+
+#: 硬限相对软限的余量（秒）：软限到点先 SIGXCPU，给任务一个收尾窗口。
+CPU_HARD_LIMIT_GRACE_SECONDS: int = 10
+
+#: 并发系数的 env 旋钮（与 node process-rlimits.ts 同名，运维只记一套名字）。
+CPU_CONCURRENCY_ALLOWANCE_ENV = 'TASK_CPU_CONCURRENCY_ALLOWANCE'
+
+#: 余量的 env 旋钮（与 node process-rlimits.ts 同名）。
+CPU_LIMIT_MARGIN_ENV = 'TASK_CPU_LIMIT_MARGIN_SECONDS'
+
+
+def _read_non_negative_int_env(name: str, fallback: int, minimum: int) -> int:
+    """读一个 >= minimum 的整数 env；空/非法回落 fallback 并记一行 warning。"""
+    raw = os.environ.get(name, '').strip()
+    if not raw:
+        return fallback
+    try:
+        parsed = int(raw, 10)
+    except ValueError:
+        parsed = -1
+    if parsed < minimum:
+        logger.warning(
+            '[%s] 非法值 %r（期望 >= %d 的整数）——回落默认 %d', name, raw, minimum, fallback
+        )
+        return fallback
+    return parsed
+
+
+def resolve_cpu_concurrency_allowance() -> int:
+    """并发系数（env TASK_CPU_CONCURRENCY_ALLOWANCE，下限 1：0 会立即打死任务）。"""
+    return _read_non_negative_int_env(
+        CPU_CONCURRENCY_ALLOWANCE_ENV, CPU_CONCURRENCY_ALLOWANCE, 1
+    )
+
+
+def resolve_cpu_limit_margin_seconds() -> int:
+    """余量秒数（env TASK_CPU_LIMIT_MARGIN_SECONDS，下限 0）。"""
+    return _read_non_negative_int_env(CPU_LIMIT_MARGIN_ENV, CPU_LIMIT_MARGIN_SECONDS, 0)
+
+
+def derive_cpu_limit_seconds(
+    timeout_seconds: float,
+    *,
+    allowance: Optional[int] = None,
+    margin_seconds: Optional[int] = None,
+) -> int:
+    """由墙钟超时推导 RLIMIT_CPU 软限（秒）。返回 0 = 不施加 CPU 上限。
+
+    不变量：返回值 >= ceil(timeout_seconds) × 并发系数，即**永不在墙钟超时之前
+    触发**。``timeout <= 0`` / 非有限值（不限时任务）→ 0，保持既有语义「没有
+    墙钟预算就没有 CPU 预算」。
+
+    ``allowance`` / ``margin_seconds`` 显式给出时优先于 env（默认读 env → 常量）；
+    非法值（0/负数/非整数）按「串行 + 零余量」兜底，绝不产出低于墙钟的上限。
+    """
+    try:
+        wall = math.ceil(timeout_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if wall <= 0:
+        return 0
+    effective_allowance = allowance if allowance is not None else None
+    if effective_allowance is None:
+        effective_allowance = resolve_cpu_concurrency_allowance()
+    if not isinstance(effective_allowance, int) or effective_allowance < 1:
+        effective_allowance = 1
+    effective_margin = margin_seconds
+    if effective_margin is None:
+        effective_margin = resolve_cpu_limit_margin_seconds()
+    if not isinstance(effective_margin, int) or effective_margin < 0:
+        effective_margin = 0
+    return wall * effective_allowance + effective_margin
 
 
 class SandboxUnavailable(RuntimeError):
@@ -128,7 +265,7 @@ def build_rlimit_limits(
     RLIMIT_NPROC is charged per *real UID*, and uv legitimately spawns helper
     processes of its own, so prepare keeps the historical "no NPROC" shape.
     """
-    global _win32_rlimit_noted
+    global _win32_rlimit_noted, _darwin_rlimit_as_noted
     if sys.platform == 'win32':
         # Windows 宿主开发路径：无 RLIMIT_* 原语（Job Object 需额外工程），
         # 跳过但记一行说明——生产跑在 Linux 容器，这里只是开发机不崩。
@@ -146,15 +283,35 @@ def build_rlimit_limits(
     mb = settings.task_memory_limit_mb
     if mb and mb > 0:
         value = mb * 1024 * 1024
+        # task-18：darwin **不实现** RLIMIT_AS——内核把该资源恒报 RLIM_INFINITY，
+        # setrlimit 任何有限值都以 ValueError('current limit exceeds maximum
+        # limit') 失败。仍照常产出该项（语义不变：launcher 会试、失败后打
+        # AUTOCF_LAUNCHER_WARN，Linux 上则真正生效），但**进程内只记一次**说明，
+        # 否则每个任务都会在 launcher 里再刷一行 WARN（Round 2 实测）。
+        #
+        # 为什么不直接在 darwin 上删掉这一项：删掉会让"任务声明了内存上限"这件事
+        # 在本地开发机上彻底消失，测试也无法观察到"降级可见"这条纪律；保留 +
+        # 一次性说明，Linux 生产路径的语义一字不改。
+        if sys.platform == 'darwin' and not _darwin_rlimit_as_noted:
+            logger.warning(
+                'RLIMIT_AS is not enforceable on darwin (the kernel does not '
+                'implement it); task children will report RLIM_INFINITY and the '
+                'launcher will warn once per task. Linux containers are the '
+                'production path, where the cap applies.'
+            )
+            _darwin_rlimit_as_noted = True
         limits['RLIMIT_AS'] = (value, value)
 
     cpu = settings.task_cpu_limit_seconds or 0
-    if not cpu and timeout_seconds and timeout_seconds > 0:
-        # 0（不限时）时也不设 CPU 硬限——任务超时路径已负责 kill。
-        cpu = int(timeout_seconds) + 60
+    if not cpu:
+        # 发现 6：显式配置优先（运维收紧上限的逃生舱），否则按「墙钟 × 并发系数
+        # + 余量」推导——旧口径 int(timeout)+60 会在并行任务上早于墙钟触发。
+        # 0（不限时）时推导结果同为 0：任务超时路径已负责 kill。
+        cpu = derive_cpu_limit_seconds(timeout_seconds)
     if cpu and cpu > 0:
-        # 硬限留 10s 余量：让超时 kill 先到场，避免 SIGXCPU 提前打断正常收尾。
-        limits['RLIMIT_CPU'] = (cpu, cpu + 10)
+        # 硬限留 10s 余量：软限到点先 SIGXCPU，让墙钟 kill 或任务自己收尾，
+        # 避免硬限提前打断正常收尾。
+        limits['RLIMIT_CPU'] = (cpu, cpu + CPU_HARD_LIMIT_GRACE_SECONDS)
 
     fsize_mb = settings.task_fsize_limit_mb
     if fsize_mb and fsize_mb > 0:

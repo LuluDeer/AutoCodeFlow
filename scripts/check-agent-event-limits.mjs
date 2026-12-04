@@ -116,6 +116,7 @@ import { fileURLToPath } from "node:url";
 // ⚠️ 这意味着**主跑路径多了一个文件级依赖**；它只导出函数、无副作用，故不影响主跑输出。
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名
 // （`ok(name, fn)` = 本文件 selftest 里注册一条用例的那个函数）。
@@ -563,6 +564,6 @@ function runSelftest() {
   process.exit(0);
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

@@ -4,15 +4,33 @@ import { DataSource } from "typeorm";
 import { AuditService } from "../audit.service";
 import { AuditLog } from "../entities/audit-log.entity";
 
-const makeQb = () => ({
-  orderBy: jest.fn().mockReturnThis(),
-  // A-8: findAll/exportCsv 补 id 次级排序键
-  addOrderBy: jest.fn().mockReturnThis(),
-  andWhere: jest.fn().mockReturnThis(),
-  skip: jest.fn().mockReturnThis(),
-  take: jest.fn().mockReturnThis(),
-  getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-});
+/**
+ * R6：`findAll` / `findAllByKeyset` 现在都是
+ * `const countQb = qb.clone()` + `Promise.all([qb.getMany(), countQb.getCount()])`
+ * （改造前分别走 `getManyAndCount()` 与 `count → getMany` 的串行链）。故桩要提供：
+ *
+ *   · `getMany()` —— 页查询；`getCount()` —— COUNT；
+ *   · `clone()` —— 返回**独立**的 count 侧实例。真 typeorm 的 clone 给的是独立的
+ *     expressionMap，桩若返回 `this`，那"count 侧不带分页谓词"就成了桩替生产
+ *     实现的事实（ADR-008 的 mock 比生产更正确）。
+ *   · `getManyAndCount` —— 留作**哨兵**：R6 之后生产不再调用它，一旦被调用说明
+ *     串行的老路又回来了（下方 `findAll 不再走串行的 getManyAndCount` 会红）。
+ */
+const makeQb = (rows: any[] = [], total = 0): any => {
+  const qb: any = {
+    orderBy: jest.fn().mockReturnThis(),
+    // A-8: findAll/exportCsv 补 id 次级排序键
+    addOrderBy: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    skip: jest.fn().mockReturnThis(),
+    take: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue(rows),
+    getCount: jest.fn().mockResolvedValue(total),
+    getManyAndCount: jest.fn().mockResolvedValue([rows, total]),
+    clone: jest.fn(() => makeQb(rows, total)),
+  };
+  return qb;
+};
 
 const makeRepo = () => ({
   create: jest.fn((d: any) => d),
@@ -48,48 +66,154 @@ describe("AuditService", () => {
     it("returns paginated results", async () => {
       repo.find.mockResolvedValue([]);
       // createQueryBuilder is used internally; mock it
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       const result = await service.findAll({ page: 1, pageSize: 10 });
       expect(result).toEqual({ data: [], total: 0 });
-      expect(qbMock.getManyAndCount).toHaveBeenCalled();
+      expect(qbMock.getMany).toHaveBeenCalled();
+      expect(qbMock.clone).toHaveBeenCalled();
+      const countQb = qbMock.clone.mock.results[0].value;
+      expect(countQb.getCount).toHaveBeenCalled();
     });
 
-    it("applies action filter", async () => {
-      const qbMock = {
+    // R6：OFFSET 分支的两条查询必须**并行**，且 count 侧不带分页谓词。
+    it("R6: count 与页查询并行（改造前 getManyAndCount 串行）", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      await service.findAll({ page: 2, pageSize: 10 });
+
+      // 串行老路（getManyAndCount）不再出现
+      expect(qbMock.getManyAndCount).not.toHaveBeenCalled();
+      // 快照必须在 skip/take **之前**取：count 侧实例上从未设置过分页
+      const countQb = qbMock.clone.mock.results[0].value;
+      expect(countQb.skip).not.toHaveBeenCalled();
+      expect(countQb.take).not.toHaveBeenCalled();
+      // 页查询侧照旧分页
+      expect(qbMock.skip).toHaveBeenCalledWith(10);
+      expect(qbMock.take).toHaveBeenCalledWith(10);
+    });
+
+    // R6 时序断言：两个 promise 必须**同时处于 pending**。用 deferred 桩证伪
+    // "先 await 页查询再发 COUNT"（串行）——串行时 getCount 在 getMany 落定
+    // 之后才被调用，本用例的 `countStartedWhileRowQueryPending` 会是 false。
+    it("R6 时序：getMany 与 getCount 同时在途（不是 count→rows 的串行链）", async () => {
+      let releaseRows: (v: any[]) => void = () => {};
+      let releaseCount: (v: number) => void = () => {};
+      const rowsPromise = new Promise<any[]>((res) => {
+        releaseRows = res;
+      });
+      const countPromise = new Promise<number>((res) => {
+        releaseCount = res;
+      });
+      // 观测点：getCount 被调用那一刻，页查询是否还没落定
+      const observed: { countCalledWhileRowsPending: boolean } = {
+        countCalledWhileRowsPending: false,
+      };
+      let rowsPending = true;
+      const countQb = {
+        getCount: jest.fn(() => {
+          observed.countCalledWhileRowsPending = rowsPending;
+          return countPromise;
+        }),
+      };
+      const qbMock: any = {
         orderBy: jest.fn().mockReturnThis(),
         addOrderBy: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         skip: jest.fn().mockReturnThis(),
         take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+        clone: jest.fn(() => countQb),
+        getMany: jest.fn(() => {
+          releaseRows([]); // 立即落定，用于后面的"落定后 pending 结束"判定
+          return rowsPromise.then((v) => {
+            rowsPending = false;
+            return v;
+          });
+        }),
       };
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
-      await service.findAll({ action: "auth.login" });
+      const pending = service.findAll({ page: 1, pageSize: 5 });
+      // count 未落定 → findAll 整体必然还是 pending
+      let settled = false;
+      pending.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      // getMany 已落定、count 仍挂着，两者确实同时在途过
+      expect(observed.countCalledWhileRowsPending).toBe(true);
+      releaseCount(0);
+      await expect(pending).resolves.toEqual({ data: [], total: 0 });
+    });
+
+    // ─── R6 验收 a：action 走等值快路径（参数里**不得**出现 `%`）──────────
+    //
+    // 值域来自 `GET /audit/actions`（有限枚举），UI 提交的是精确动作名。等值
+    // 匹配才能吃到 `idx_audit_logs_action` / `idx_audit_logs_action_created_at`
+    // 这两条 btree；一旦参数里带 `%`（前导通配），btree 立刻失效、退化为
+    // Seq Scan。反证方式（见本文件末尾的源码守卫 + 实测记录）：把下发改回
+    // `ILIKE '%…%'`，本用例立即变红。
+    it("R6: action 走等值匹配（SQL 参数不含 %）", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      await service.findAll({ action: "login" });
+
+      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action = :action", {
+        action: "login",
+      });
+      const [sql, params] = qbMock.andWhere.mock.calls[0];
+      expect(sql).not.toContain("ILIKE");
+      expect(params.action).not.toContain("%");
+    });
+
+    it("R6: action 的 trim / 100 字符截断仍然生效（等值也要防 DoS）", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      await service.findAll({ action: `  ${"a".repeat(500)}  ` });
+      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action = :action", {
+        action: "a".repeat(100),
+      });
+    });
+
+    // 显式模糊（`actionLike`）：子串检索这条能力仍然保留，只是不再让每个
+    // 下拉选值替它付账（本列没有 trigram 索引，`%x%` 注定 Seq Scan）。
+    it("R6: actionLike 才走 ILIKE，且 LIKE 元字符仍被转义", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      await service.findAll({ actionLike: "task" });
       expect(qbMock.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining("action"),
-        expect.objectContaining({ action: expect.stringContaining("auth") }),
+        "log.action ILIKE :actionLike",
+        { actionLike: "%task%" },
+      );
+
+      const qbMock2 = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock2);
+      await service.findAll({ actionLike: "a_b%c" });
+      expect(qbMock2.andWhere).toHaveBeenCalledWith(
+        "log.action ILIKE :actionLike",
+        { actionLike: "%a\\_b\\%c%" },
       );
     });
 
+    it("R6: action 与 actionLike 同时出现时 actionLike 优先（模糊是更强的显式意图）", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      await service.findAll({ action: "task.create", actionLike: "task" });
+      const sqls = qbMock.andWhere.mock.calls.map((c: any[]) => c[0]);
+      expect(sqls).toEqual(["log.action ILIKE :actionLike"]);
+    });
+
     it("applies userId filter", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ userId: 42 });
@@ -100,14 +224,7 @@ describe("AuditService", () => {
 
     // R4 P1-2: username / startTime / endTime filters (audit page search bar)
     it("applies username fuzzy filter", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ username: "admin" });
@@ -118,14 +235,7 @@ describe("AuditService", () => {
     });
 
     it("applies startTime/endTime range filter", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       const start = "2026-01-01T00:00:00.000Z";
@@ -142,14 +252,7 @@ describe("AuditService", () => {
     });
 
     it("does not add username/time filters when absent", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({});
@@ -158,61 +261,39 @@ describe("AuditService", () => {
 
     // API-09（本轮体验审查）：这两条原断言「含特殊字符的 action 一律 400」。
     // 那条白名单被**有意**放宽了，理由如下（安全性反而更强，不是削弱）：
-    //   · 注入风险从来不由白名单承担——`action` 一直是**绑定参数**
-    //     （`log.action ILIKE :action`），值从不拼进 SQL。旧白名单对安全
-    //     没有增量，只是"看起来更安全"。
+    //   · 注入风险从来不由白名单承担——`action` 一直是**绑定参数**，值从不拼进
+    //     SQL。旧白名单对安全没有增量，只是"看起来更安全"。
     //   · 它只剩副作用：用户想按中文、`:`、`/` 这类正常词搜索时直接吃 400 +
     //     英文技术报错，而期待的是"没有匹配"或结果列表。
     //   · 真正需要处理的是 LIKE **元字符**（`%` / `_`）——旧实现把这个漏了：
     //     `username` 分支根本没白名单，搜 `zhang_san` 会命中 `zhangXsan`。
-    // 现改为「只限长度 + 转义 LIKE 元字符」，两条路径（findAll/exportCsv）
-    // 同一判据。故此处断言从「必须 400」改为「必须被转义后当字面量绑定」。
-    it("API-09: action 含特殊字符时不再 400，而是转义后按字面量绑定", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+    // R6 之后 action 走**等值**（见上方 R6 用例）：等值比较里 `%`/`_` 本来就是
+    // 字面量，无需转义；转义只保留在 `actionLike` 与 `username` 两条 ILIKE 上。
+    it("API-09: action 含特殊字符时不再 400，按字面量等值绑定", async () => {
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ action: "inject'xss" });
 
       // 值仍然走绑定参数（无字符串拼接），且原文按字面量传入
-      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action ILIKE :action", {
-        action: "%inject'xss%",
+      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action = :action", {
+        action: "inject'xss",
       });
     });
 
-    it("API-09: action 里的 LIKE 元字符被转义（%) 与 _ 按字面量匹配）", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+    it("API-09: action 里的 `%`/`_` 在等值路径下就是字面量（无需转义）", async () => {
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ action: "100%_done" });
 
-      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action ILIKE :action", {
-        action: "%100\\%\\_done%",
+      expect(qbMock.andWhere).toHaveBeenCalledWith("log.action = :action", {
+        action: "100%_done",
       });
     });
 
     it("caps pageSize at 100", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ pageSize: 9999 });
@@ -222,14 +303,7 @@ describe("AuditService", () => {
     // AUTH-05: (resource, resourceId) pair filter — scoped-down replacement
     // for the planned per-Project dimension (no Project entity exists yet).
     it("AUTH-05: applies exact resourceId filter", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ resourceId: "task-abc-123" });
@@ -242,14 +316,7 @@ describe("AuditService", () => {
     });
 
     it("AUTH-05: applies resource + resourceId as a combined pair filter", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ resource: "executor", resourceId: "e-1" });
@@ -265,14 +332,7 @@ describe("AuditService", () => {
     });
 
     it("AUTH-05: caps an oversized resourceId needle at 100 chars", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ resourceId: "x".repeat(500) });
@@ -287,14 +347,7 @@ describe("AuditService", () => {
     // result 筛选：绑定参数过滤（DTO IsIn 白名单兜非法值），findAll/exportCsv
     // 共用 applyExtraFilters，一处实现两路同滤。
     it("applies result filter as a bound equality", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ result: "failure" });
@@ -304,14 +357,7 @@ describe("AuditService", () => {
     });
 
     it("does not add a result filter when absent", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({ username: "admin" });
@@ -451,23 +497,23 @@ describe("AuditService", () => {
     });
 
     // API-09：exportCsv 与 findAll 共用同一过滤判据（R4 P1-2 的 parity 要求）。
-    // 同 findAll 的两条：白名单放宽为「只限长度 + 转义 LIKE 元字符」，
-    // 故此处断言从「必须 400」改为「转义后按字面量绑定」——两条路径必须同款。
-    it("API-09: exportCsv 与 findAll 同款——特殊字符不再 400，转义后字面量绑定", async () => {
+    // R6 之后 action 在**三条路径**上都是等值（`log.action = :action`），故这两条
+    // 断言的形态一并从 ILIKE 改为等值——单一真值源的回归防护本身不变。
+    it("API-09: exportCsv 与 findAll 同款——特殊字符不再 400，按字面量等值绑定", async () => {
       const qb = makeExportQb([]);
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qb);
       await service.exportCsv({ action: "bad<script>" });
-      expect(qb.andWhere).toHaveBeenCalledWith("log.action ILIKE :action", {
-        action: "%bad<script>%",
+      expect(qb.andWhere).toHaveBeenCalledWith("log.action = :action", {
+        action: "bad<script>",
       });
     });
 
-    it("API-09: exportCsv 同样转义 LIKE 元字符", async () => {
+    it("R6: exportCsv 的 actionLike 分支同样转义 LIKE 元字符", async () => {
       const qb = makeExportQb([]);
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qb);
-      await service.exportCsv({ action: "a_b%c" });
-      expect(qb.andWhere).toHaveBeenCalledWith("log.action ILIKE :action", {
-        action: "%a\\_b\\%c%",
+      await service.exportCsv({ actionLike: "a_b%c" });
+      expect(qb.andWhere).toHaveBeenCalledWith("log.action ILIKE :actionLike", {
+        actionLike: "%a\\_b\\%c%",
       });
     });
 
@@ -612,14 +658,7 @@ describe("AuditService", () => {
     });
 
     it("findAll 按 createdAt DESC + id DESC 双键排序", async () => {
-      const qbMock = {
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        skip: jest.fn().mockReturnThis(),
-        take: jest.fn().mockReturnThis(),
-        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-      };
+      const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
 
       await service.findAll({});

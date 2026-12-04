@@ -551,6 +551,18 @@ export class ExecutorPackageService implements OnModuleInit {
 
     this.applyPackageFilters(qb, query);
 
+    // total = **过滤后全集，与游标无关**：必须在加游标谓词**之前** clone 出
+    // 独立的 count 查询。
+    //
+    // typeorm 的 `getCount()` → `executeCountQuery()` 只剥排序/分组/分页
+    // （`this.clone().orderBy().groupBy().offset(undefined).limit(undefined)
+    // .skip(undefined).take(undefined)`），**WHERE 原样保留**（node_modules/
+    // typeorm/query-builder/SelectQueryBuilder.js:1862-1873）。故若在
+    // `andWhere(游标)` 之后才 getCount，算出来的是"剩余条数"，会逐页递减
+    // （9→7→5），与 OFFSET 分支 findAndCount 的 total（真实总数）不是一个量纲。
+    // 与 audit.service.ts 的 keyset 分支同模板：先取分母，再给页查询加游标。
+    const countQb = qb.clone();
+
     if (cursor) {
       // 行值比较；游标那一行的精确 (createdAt, id) 由子查询按主键取库内原值
       // （含微秒）——DB 值比 DB 值，JS 的毫秒截断不参与运算，零精度损失。
@@ -569,11 +581,10 @@ export class ExecutorPackageService implements OnModuleInit {
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
     qb.take(pageSize + 1);
 
-    // total 用独立的 COUNT（同过滤条件、**不含**游标下界）——与 OFFSET 分支
-    // findAndCount 的 total 语义一致：真实总数，不是"剩余条数"、也不是 -1。
-    // 顺序执行（不 Promise.all 同一个 qb）：getCount 会改 expressionMap.queryEntity。
-    const rows = await qb.getMany();
-    const total = await qb.getCount();
+    // 取数与计数**并行**：countQb 是游标之前 clone 的独立对象，不与 qb 共用
+    // expressionMap；take(pageSize+1) 只作用于取数那支。total 恒为过滤后全集
+    // （真实总数，不是"剩余条数"、也不是 -1），与翻到第几页无关。
+    const [rows, total] = await Promise.all([qb.getMany(), countQb.getCount()]);
 
     const hasMore = rows.length > pageSize;
     const items = hasMore ? rows.slice(0, pageSize) : rows;

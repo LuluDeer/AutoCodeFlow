@@ -9,13 +9,14 @@
  *     ends up marked SUCCESS.
  *   - getExecutionLogs on an S3-stored execution gunzips and slices the
  *     decoded lines; pagination metadata reflects the full content.
- *   - getExecutionLogs falls back to DB rows when S3 get throws.
+ *   - getExecutionLogs fails closed with 503 when S3 get throws (no DB fallback).
  *   - Default (driver=db) keeps writing to execution_log_lines — no S3 calls.
  *   - The lazy S3LogStorage resolver only constructs once even when both
  *     callback and read paths go through resolveS3Storage().
  */
 import { Readable } from "node:stream";
 import { gzipSync, gunzipSync } from "node:zlib";
+import { ServiceUnavailableException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
@@ -38,6 +39,7 @@ import { NotificationService } from "../../notification/notification.service";
 import { AuditService } from "../../audit/audit.service";
 // SEC-02: secrets 加密服务（降级明文，日志链路用例语义零变化）
 import { SecretsCryptoService } from "../../../common/utils/secret-crypto.util.service";
+import { ErrorCode } from "../../../common/errors/error-codes";
 
 const minioClient = {
   bucketExists: jest.fn(),
@@ -368,7 +370,7 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
     expect(logLineRepo.createQueryBuilder).not.toHaveBeenCalled();
   });
 
-  it("getExecutionLogs falls back to DB rows when S3 get throws", async () => {
+  it("getExecutionLogs fails closed with 503 when S3 get throws (no DB fallback)", async () => {
     minioClient.getObject.mockRejectedValueOnce(
       new Error("NoSuchKey: missing"),
     );
@@ -379,7 +381,8 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       logObjectKey: "execution-logs/e-missing.log.gz",
     };
     execRepo.findOne.mockResolvedValue(exec);
-    const fallbackQb: any = {
+    // 保留 DB 回落桩当探针：实现若退回旧语义会 resolve 出这两行 ⇒ 本例转红。
+    const wouldBeFallbackQb: any = {
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
@@ -390,14 +393,30 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
         { lineNumber: 1, content: "fallback-B" },
       ]),
     };
-    logLineRepo.createQueryBuilder.mockReturnValue(fallbackQb);
-    logLineRepo.count.mockResolvedValue(2);
+    logLineRepo.createQueryBuilder.mockReturnValue(wouldBeFallbackQb);
     logLineRepo.count.mockResolvedValue(2);
 
-    const result = await service.getExecutionLogs("e-missing", 0);
-    expect(result.lines).toEqual(["fallback-A", "fallback-B"]);
-    expect(result.totalLines).toBe(2);
-    expect(result.hasMore).toBe(false);
+    let caught: unknown;
+    try {
+      await service.getExecutionLogs("e-missing", 0);
+    } catch (err) {
+      caught = err;
+    }
+    // 第 51 轮契约：S3 指针是权威后端 ⇒ 503 fail-close，不伪装空日志。
+    expect(caught).toBeInstanceOf(ServiceUnavailableException);
+    // errorCode + 中文文案双断言，避免只匹配文案的脆弱性。
+    expect(caught).toMatchObject({
+      errorCode: ErrorCode.DEPENDENCY_UNAVAILABLE,
+      params: {
+        executionId: "e-missing",
+        dependency: "s3_log_storage",
+      },
+      message: "依赖服务暂不可用，请稍后重试",
+    });
+    expect((caught as ServiceUnavailableException).getStatus()).toBe(503);
+    // 反向判据：回落 DB ⇒ 两个零调用断言立刻红。
+    expect(logLineRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(logLineRepo.count).not.toHaveBeenCalled();
     expect(minioClient.getObject).toHaveBeenCalledTimes(1);
   });
 
@@ -418,13 +437,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["m2", "m3"], totalLines: 4, hasMore: false },
       });
-    // The append path reads back the page-0 object before uploading page 1.
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(
-        Readable.from([gzipSync(Buffer.from("m0\nm1", "utf-8"))]),
-      ),
-    );
-
     await service.handleCallback([
       {
         executionId: "e-s3-multi",
@@ -434,12 +446,13 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       },
     ]);
 
-    // Two uploads; the second must contain pages 0+1 concatenated.
-    expect(minioClient.putObject).toHaveBeenCalledTimes(2);
-    const firstBody = minioClient.putObject.mock.calls[0][2] as Buffer;
-    const secondBody = minioClient.putObject.mock.calls[1][2] as Buffer;
-    expect(gunzipSync(firstBody).toString("utf-8")).toBe("m0\nm1");
-    expect(gunzipSync(secondBody).toString("utf-8")).toBe("m0\nm1\nm2\nm3");
+    // C3：两页在进程内累积，落盘只有**一次** PUT，内容是两页拼接。改前是
+    // 两次 PUT（第 2 页要「读回整对象 → 拼接 → 整段重压」⇒ O(P²) 写放大）；
+    // 累积路径不读回既有对象，故这里也不该出现 getObject。
+    expect(minioClient.putObject).toHaveBeenCalledTimes(1);
+    expect(minioClient.getObject).not.toHaveBeenCalled();
+    const onlyBody = minioClient.putObject.mock.calls[0][2] as Buffer;
+    expect(gunzipSync(onlyBody).toString("utf-8")).toBe("m0\nm1\nm2\nm3");
     // Page 0 replaced; pages 1+ must not clear anything mid-backfill.
     expect(logLineRepo.delete).toHaveBeenCalledTimes(1);
     expect(execRepo.update).toHaveBeenLastCalledWith("e-s3-multi", {
@@ -454,8 +467,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
   // 但事件循环不再被占死。反证：把 put() 改回 gzipSync，本例立刻红。
   it("rt-2: multi-page backfill compresses asynchronously (gzipSync never called)", async () => {
     const zlib = jest.requireActual<typeof import("node:zlib")>("node:zlib");
-    // fixture 必须在装 spy 之前压好，否则会把自己算进「同步调用」。
-    const page0Gz = zlib.gzipSync(Buffer.from("p0-0\np0-1", "utf-8"));
 
     const exec = {
       id: "e-s3-async",
@@ -472,10 +483,6 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["p1-0", "p1-1"], totalLines: 4, hasMore: false },
       });
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(Readable.from([page0Gz])),
-    );
-
     const syncSpy = jest.spyOn(zlib, "gzipSync");
     try {
       await service.handleCallback([
@@ -486,13 +493,14 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
           logs: "...[truncated, total 50000 chars]...",
         },
       ]);
-      // 两页 = 两次上传（第 2 页是「读回整对象 + 拼接 + 整段重压」的 append）
-      expect(minioClient.putObject).toHaveBeenCalledTimes(2);
-      // 两次压缩都走异步版：同步 API 一次都没被触碰。
+      // C3：两页累积后只压缩一次、只上传一次（改前每页各一次，且第 2 页要
+      // 先读回整对象 ⇒ 两次压缩 + 两次 PUT）。
+      expect(minioClient.putObject).toHaveBeenCalledTimes(1);
+      // 这次压缩走异步版：同步 API 一次都没被触碰。
       expect(syncSpy).not.toHaveBeenCalled();
       // 内容语义不变（异步压缩的字节与同步版一致）。
-      const secondBody = minioClient.putObject.mock.calls[1][2] as Buffer;
-      expect(gunzipSync(secondBody).toString("utf-8")).toBe(
+      const onlyBody = minioClient.putObject.mock.calls[0][2] as Buffer;
+      expect(gunzipSync(onlyBody).toString("utf-8")).toBe(
         "p0-0\np0-1\np1-0\np1-1",
       );
     } finally {
@@ -544,15 +552,10 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       .mockResolvedValueOnce({
         data: { lines: ["m2", "m3"], totalLines: 4, hasMore: false },
       });
-    // page-1 的 append 先读回 page-0 对象，随后 put 失败
-    minioClient.getObject.mockImplementationOnce(() =>
-      Promise.resolve(
-        Readable.from([gzipSync(Buffer.from("m0\nm1", "utf-8"))]),
-      ),
-    );
-    minioClient.putObject
-      .mockResolvedValueOnce(undefined) // page-0 成功上 S3
-      .mockRejectedValueOnce(new Error("ECONNREFUSED")); // page-1 失败
+    // C3：两页都在内存里，唯一的 PUT 失败 ⇒ 整段（前页 + 本页）回退 DB。
+    // 改前是 page-0 上 S3 成功、page-1 的读-改-写失败 ⇒ 回退时要把读回的
+    // 既有内容并入；现在内容本来就在内存里，并集语义相同（m0..m3 全量）。
+    minioClient.putObject.mockRejectedValueOnce(new Error("ECONNREFUSED"));
 
     await service.handleCallback([
       {
@@ -682,15 +685,31 @@ describe("TaskService + S3 log driver integration (LOG-11)", () => {
       expect(result.hasMore).toBe(false);
     });
 
-    it("fromLine is an offset into the filtered sequence (not the physical line)", async () => {
-      // 过滤后序列：0=[ERROR] boom, 1=tz boom → offset 1 起第二页
+    // LOG-CURSOR-01：REST 的 fromLine 恒为**真实行号游标**（含 level 模式），
+    // 与 DB 路径同口径；原「过滤后序列的 OFFSET」是旧契约，已随正式实现漂移。
+    // 保留原业务意图：第一页的 nextCursor 直接续出过滤后的第二页，不漏不重。
+    it("level 模式下 fromLine 是行号游标；用 nextCursor 续出过滤后第二页", async () => {
+      // 物理行号：0=[INFO] starting, 1=[ERROR] boom, 3=tz boom（ERROR 命中）
+      const firstPage = await service.getExecutionLogs(
+        "e-level",
+        0,
+        1,
+        "ERROR",
+      );
+      expect(firstPage.lines).toEqual(["[ERROR] boom"]);
+      expect(firstPage.lineNumbers).toEqual([1]);
+      expect(firstPage.totalLines).toBe(2);
+      expect(firstPage.hasMore).toBe(true);
+      expect(firstPage.nextCursor).toBe(2);
+
       const secondPage = await service.getExecutionLogs(
         "e-level",
-        1,
+        firstPage.nextCursor,
         1,
         "ERROR",
       );
       expect(secondPage.lines).toEqual(["2024-01-01 10:00:00 [ERROR] tz boom"]);
+      expect(secondPage.lineNumbers).toEqual([3]);
       expect(secondPage.totalLines).toBe(2);
       expect(secondPage.hasMore).toBe(false);
     });

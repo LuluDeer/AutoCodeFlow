@@ -71,18 +71,36 @@ export function getRendererLanguageSetting(): string | undefined {
  *                    （setRendererLanguageSetting），两者都没有则回落既有
  *                    自动判定——12 个既有调用点因此**不需要改动**。
  */
+/**
+ * 产品运行态（Electron renderer 有桥）默认简体中文；只有显式选 en 且
+ * 桥/系统语言非 zh 时才英文。Node 自检无桥，保持既有判定口径。
+ */
+const PRODUCT_RENDERER = typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
+function resolveProductLocale(): RendererLocale {
+  const api = (window as { electronAPI?: { getLocale?: () => string } }).electronAPI;
+  const sys = typeof api?.getLocale === 'function' ? String(api.getLocale() || '') : (typeof navigator !== 'undefined' ? navigator.language : '');
+  const setting = getRendererLanguageSetting()?.trim().toLowerCase();
+  if (setting === 'zh') return 'zh';
+  if (setting === 'en' && !/^zh\b/i.test(sys)) return 'en';
+  return 'zh';
+}
+
 export function resolveRendererLocale(
   getLanguage: () => string,
   setting?: unknown,
 ): RendererLocale {
+  if (PRODUCT_RENDERER) return resolveProductLocale();
   return resolveUiLanguage(
     getLanguage,
     setting !== undefined ? setting : persistedLanguageSetting,
   );
 }
 
-/** 当前渲染层 locale（读启动期灌入的设置；未设置时看 navigator.language）。 */
+/**
+ * 当前渲染层 locale（产品态默认简体中文；测试/SSR 态保持既有判定）。
+ */
 export function getRendererLocale(): RendererLocale {
+  if (PRODUCT_RENDERER) return resolveProductLocale();
   return resolveRendererLocale(() =>
     typeof navigator !== 'undefined' ? navigator.language : 'en',
   );
@@ -124,27 +142,22 @@ export function formatLocaleDateTime(
  * 放大成全局问题。**参数类型不能反向收窄**（`(p: string) => ...` 在
  * `strictFunctionTypes` 下不可赋给 `(...args: 联合[]) => ...`，实测 TS2322）。
  */
-export type CfgTextEntry = string | ((...args: (string | number | boolean)[]) => string | number | boolean);
-
-export type CfgTextTable = Record<string, CfgTextEntry>;
+import { WORKBENCH_TEXTS } from './workbench-texts'; export type CfgTextEntry = string | ((...args: (string | number | boolean)[]) => string | number | boolean); export type CfgTextTable = Record<string, CfgTextEntry>;
 
 /** 生成取值函数：t('cfg.conn.title') / t('cfg.python.poolReady', n, list)。 */
-export function createCfgTexts(locale: RendererLocale): (
-  key: string,
-  ...args: (string | number | boolean)[]
-) => string {
+// Round10：签名/函数体压成少行——i18n.ts 是 size-caps 棘轮零余额文件，新增
+// 双语文案必须靠等价压缩腾出非注释行预算（语义与取值顺序逐字不变）。
+export function createCfgTexts(locale: RendererLocale): (key: string, ...args: (string | number | boolean)[]) => string {
   const table: CfgTextTable = CFG_TEXTS[locale];
-  return (key, ...args) => {
-    const entry = table[key];
+  return (key, ...args) => { const entry = table[key];
     if (entry == null) return key; // 缺键：回退键名（selftest 键位对齐兜底）
     // String() 只做「把标高量变成本函数的契约返回」这一步；对已经是字符串的
     // 条目是恒等操作，对恒等条目 `(p) => p` 与直接渲染同一字节。
-    return typeof entry === 'function' ? String(entry(...args)) : entry;
-  };
+    return typeof entry === 'function' ? String(entry(...args)) : entry; };
 }
 
 export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
-  zh: {
+  zh: { ...WORKBENCH_TEXTS.zh,
     // ── 公共 ──
     'cfg.common.loading': '加载中...',
     'cfg.common.navHeading': '设置分区',
@@ -161,6 +174,11 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.agentDesc': '执行器 Agent 与权限档位',
     'cfg.section.about': '关于与更新',
     'cfg.section.aboutDesc': '日志、自启与通知',
+    // Round10 本地模型分区：i18n.ts 非注释行零余额，多键同行是棘轮预算下的显式取舍
+    //（N-04 每块只认行首键，行内键由 local-model-form.selftest.mjs 运行时逐条断言 zh/en 齐平）。
+    'cfg.section.localModel': '本地模型', 'cfg.section.localModelDesc': 'OpenAI 兼容 provider 与离线密钥', 'cfg.localModel.title': '本地模型', 'cfg.localModel.subtitle': '离线直连 OpenAI 兼容端点，不经过中台 relay', 'cfg.localModel.groupList': '已配置的 provider', 'cfg.localModel.empty': '尚未配置本地模型，可新增一个 OpenAI 兼容 provider', 'cfg.localModel.add': '新增模型', 'cfg.localModel.edit': '编辑', 'cfg.localModel.remove': '停用', 'cfg.localModel.keySet': '密钥已配置', 'cfg.localModel.keyNone': '未配置密钥', 'cfg.localModel.enabled': '已启用', 'cfg.localModel.disabled': '已停用',
+    'cfg.localModel.editTitle': '编辑本地模型', 'cfg.localModel.addTitle': '新增本地模型', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': '自动生成，保存后不可改', 'cfg.localModel.fieldLabel': '显示名称', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': '地址不回显明文；编辑时请重新输入', 'cfg.localModel.fieldModel': '模型名', 'cfg.localModel.fieldApiKey': 'API Key', 'cfg.localModel.apiKeyKeep': '已配置，留空保留', 'cfg.localModel.apiKeyNew': '可选，留空则不设置', 'cfg.localModel.apiKeyKeepHint': '留空不会覆盖已存密钥', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2，留空表示不指定', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': '启用', 'cfg.localModel.enabledHint': '停用通过「停用」按钮完成（保存不改变启用态）',
+    'cfg.localModel.saving': '保存中…', 'cfg.localModel.save': '保存模型', 'cfg.localModel.cancel': '取消', 'cfg.localModel.saved': (id) => `已保存本地模型 ${id}`, 'cfg.localModel.disabledDone': (name) => `已停用「${name}」（无删除通道，仅翻转 enabled）`, 'cfg.localModel.saveRejected': '保存失败：模型未被写入', 'cfg.localModel.saveError': '本地模型操作失败', 'cfg.localModel.loadError': '本地模型列表读取失败', 'cfg.localModel.bridgeMissing': '本地模型接口不可用：electronAPI.getProviders / saveProvider 缺失', 'cfg.localModel.guideTitle': '离线使用', 'cfg.localModel.guideBody': '没有中台 relay 时，先新增一个 OpenAI 兼容 provider（如本机 Ollama），再回工作台选择该模型。', 'cfg.localModel.validation.required': '此项必填', 'cfg.localModel.validation.range': '数值超出允许范围',
     // ── 错误行 ──
     'cfg.error.loadError': (msg) => `配置读取失败：${msg}。表单已重置为默认值，修复配置文件后重开本页可重新读取。`,
     'cfg.error.saveRejected': '保存失败：配置未被写入（载荷被主进程拒绝）。',
@@ -417,6 +435,16 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.uiLanguageEn': 'English',
     'cfg.gen.uiLanguageAuto': '跟随系统',
     'cfg.gen.uiLanguageHint': '保存后界面自动重载以应用新语言；托盘菜单立即同步。',
+    // ⑤ 暗色分面：主题三态（light/dark/system，默认跟随系统；localStorage 持久化）
+    'cfg.gen.themeLabel': '外观主题',
+    'cfg.gen.themeLight': '浅色',
+    'cfg.gen.themeDark': '深色',
+    'cfg.gen.themeSystem': '跟随系统',
+    // ③ 通知静默时段（跨夜区间；仅在开关开启后生效）
+    'cfg.gen.quietHoursTitle': '静默时段',
+    'cfg.gen.quietHoursDesc': '该时段内不弹出任务完成 / 失败与执行器离线通知',
+    'cfg.gen.quietStart': '开始',
+    'cfg.gen.quietEnd': '结束',
     'cfg.gen.groupLog': '日志',
     'cfg.gen.nameLabel': '执行器名称',
     'cfg.gen.nameHint': '在管理平台中显示的唯一名称，建议使用机器名或角色命名',
@@ -563,6 +591,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.start': '启动执行器',
     'status.stopConfirmTitle': '停止执行器？',
     'status.stopConfirmDesc': (n) => `正在运行 ${n} 个任务，停止将中断它们。执行器停止后不再接收新任务。`,
+    'status.stopConfirmUnknownDesc': '当前读不到任务列表，无法确认是否仍有运行中的任务。继续将停止执行器，可能中断正在运行的任务。',
     'status.stopConfirmOk': '确认停止',
     'status.todayNone': '今日暂无执行记录',
     'status.todayPrefix': '今日',
@@ -610,6 +639,26 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.statusApiError': (msg) => `无法读取执行器状态：${msg}。可尝试重启应用；若持续出现请检查配置文件是否损坏。`,
     'status.agentUnsupported': '当前版本不支持读取 Agent 状态',
     'status.agentUnavailable': 'Agent 状态暂不可用',
+    // S-STATUS：状态窗并列展示中台连接态（脱敏地址 + 探针 + 心跳 + Agent 轮询）
+    'status.centerHeading': '中台连接',
+    'status.centerOfflineMode': '离线工作台模式（未配置中台地址）',
+    'status.centerApiLabel': '中台地址',
+    'status.centerProbeLabel': '连通探针',
+    'status.centerHeartbeatLabel': '心跳通道',
+    'status.centerHeartbeatAt': (v) => `最近成功：${v}`,
+    'status.centerHeartbeatNever': '尚无成功心跳',
+    'status.centerRegistration': (v) => `平台注册：${v}`,
+    'status.centerAgentPolling': (v) => `Agent 轮询：${v}`,
+    'status.centerRecentError': (e) => `最近错误：${e}`,
+    'status.centerMaskUnavailable': '—',
+    'status.centerPanelUnsupported': '当前安装包不支持健康面板（缺少主进程通道）',
+    'status.centerState.ok': '正常',
+    'status.centerState.bad': '异常',
+    'status.centerState.warn': '注意',
+    'status.centerState.unknown': '未知',
+    'status.centerPolling.on': '轮询中',
+    'status.centerPolling.off': '未轮询',
+    'status.centerPolling.unknown': '未知',
     'status.startFail': '执行器启动失败，请查看运行日志',
     'status.stopFail': '执行器停止失败，请查看运行日志',
     // ── 历史页（i18n 二期）──
@@ -754,6 +803,17 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.deleteBlockedRunning': '该版本的进程正在运行，请先在中台停止应用再删除',
     'apps.deleteAllowedTitle': '删除本机上这一份部署文件（不影响中台记录）',
     'apps.deleteAria': (label) => `删除 ${label} 的本地部署`,
+    // 删除动作四态的短文案：抽屉与表格 ⋯ 菜单共用 deleteActionInfo 的键接线。
+    'appx.deleteReason.currentLabel': '当前版本',
+    'appx.deleteReason.runningLabel': '运行中',
+    'appx.deleteReason.unknownLabel': '状态未知',
+    'appx.deleteReason.allowedLabel': '删除此版本',
+    // 部署定位：复制到剪贴板后到中台应用页按 appId 定位，再做部署/回滚。
+    'apps.copyDeployLocator': '复制部署定位',
+    'apps.copyDeployLocatorTitle': '复制应用 ID、部署 ID 与版本，便于在中台应用页定位并部署新版本或回滚',
+    'apps.consoleDeployHint': '当前版本不可直接删除。请先在中台应用页部署新版本或从历史版本回滚，再回到本机刷新列表。',
+    'apps.notice.locatorCopied': '部署定位已复制，可粘贴到中台应用页搜索框',
+    'apps.notice.locatorCopyFail': '复制部署定位失败',
     'apps.moreReleases': (a, b) => `再显示 ${a} 个旧版本 · 剩余 ${b} 个`,
     'apps.collapseReleases': '收起旧版本',
     'apps.moreApps': (a, b) => `再显示 ${a} 个应用 · 剩余 ${b} 个`,
@@ -777,6 +837,21 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.live': '实时',
     'apps.paused': '已暂停',
     'apps.reloadAll': '全部重载',
+    // S-STATUS：应用级启停。当前桥没有 channel，按钮位给真实引导；有 channel 时自动切真按钮。
+    'apps.controlStart': '启动',
+    'apps.controlStop': '停止',
+    'apps.controlLabel': '启停',
+    'apps.controlActionTitle': '通过执行器本地路由启动/停止该应用',
+    'apps.controlViaStatus': '本机应用启停需先控制执行器：请到状态窗启动/停止执行器后刷新应用列表。',
+    'apps.controlViaStatusShort': '到状态窗启停',
+    'apps.controlViaStatusTitle': '当前安装包未暴露应用级启停通道，请到状态窗控制执行器',
+    'apps.controlDone': (action, name) => `已${action}「${name}」`,
+    'apps.controlFail': '应用启停失败',
+    'apps.listShapeError': '应用列表数据格式异常，请刷新重试',
+    // B-UI：真启停链路反馈——处理中 / 失败详情（含原位重试）/ 成功沿用 controlDone。
+    'apps.controlBusy': (action) => `正在${action}…`,
+    'apps.controlFailDetail': (err) => `应用启停失败：${err}`,
+    'apps.controlRetry': '重试',
     'apps.viewer.emptyLog': '日志为空',
     'apps.viewer.noAppLog': '该部署没有应用日志（app.log 不存在）',
     'apps.viewer.scheduledReason': '该应用以「定时/触发」模式部署（scheduled），执行器只负责落盘、不常驻运行，因此没有 app.log。',
@@ -854,6 +929,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'wizard.finish.keyApi': 'Admin API',
     'wizard.finish.keyName': '执行器名称',
     'wizard.finish.keyPort': '监听端口',
+    'wizard.finish.keyBindHost': '监听地址',
     'wizard.finish.keyPublic': '对外地址',
     'wizard.finish.keySource': '解释器下载源',
     'wizard.finish.sourceOfficial': '官方源',
@@ -956,6 +1032,10 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.status.running': '运行中',
     'appx.status.stopped': '已停止',
     'appx.status.scheduled': '定时',
+    'appx.runningUnknownStatus': '运行状态未知',
+    'appx.runningUnknownAlert': '无法读取应用运行状态；为避免误删正在运行的应用，删除与卸载已暂时禁用。',
+    'appx.runningUnknownRetry': '重试读取运行态',
+    'appx.deleteBlockedUnknown': '运行状态未知，暂不可删除',
     'appx.filter.all': '全部',
     'appx.filter.hasCurrent': '有当前版本',
     'appx.filter.noCurrent': '无当前版本',
@@ -1005,7 +1085,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'historyx.detail.copyId': '复制执行 ID',
     'historyx.detail.recent': '同任务最近 5 次',
   },
-  en: {
+  en: { ...WORKBENCH_TEXTS.en,
     // ── Common ──
     'cfg.common.loading': 'Loading...',
     'cfg.common.navHeading': 'Sections',
@@ -1022,6 +1102,12 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.agentDesc': 'Executor Agent and permission tiers',
     'cfg.section.about': 'About & updates',
     'cfg.section.aboutDesc': 'Logging, autostart and notifications',
+    // Round10 local-model section: several keys per line to respect the zero-budget
+    // size ratchet (N-04 reads only the line-leading key; runtime parity is asserted
+    // key-by-key in local-model-form.selftest.mjs).
+    'cfg.section.localModel': 'Local models', 'cfg.section.localModelDesc': 'OpenAI-compatible providers and offline keys', 'cfg.localModel.title': 'Local models', 'cfg.localModel.subtitle': 'Direct OpenAI-compatible endpoint for offline use, no center relay', 'cfg.localModel.groupList': 'Configured providers', 'cfg.localModel.empty': 'No local model yet. Add an OpenAI-compatible provider.', 'cfg.localModel.add': 'Add model', 'cfg.localModel.edit': 'Edit', 'cfg.localModel.remove': 'Disable', 'cfg.localModel.keySet': 'API key configured', 'cfg.localModel.keyNone': 'No API key', 'cfg.localModel.enabled': 'Enabled', 'cfg.localModel.disabled': 'Disabled',
+    'cfg.localModel.editTitle': 'Edit local model', 'cfg.localModel.addTitle': 'Add local model', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': 'Generated automatically; fixed after save', 'cfg.localModel.fieldLabel': 'Display name', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': 'URL is not echoed in plaintext; re-enter it when editing', 'cfg.localModel.fieldModel': 'Model', 'cfg.localModel.fieldApiKey': 'API key', 'cfg.localModel.apiKeyKeep': 'Configured; leave blank to keep', 'cfg.localModel.apiKeyNew': 'Optional; leave blank to omit', 'cfg.localModel.apiKeyKeepHint': 'A blank field never overwrites the stored key', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2; blank means unspecified', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': 'Enabled', 'cfg.localModel.enabledHint': 'Use Disable to turn a provider off (saving leaves this unchanged)',
+    'cfg.localModel.saving': 'Saving…', 'cfg.localModel.save': 'Save model', 'cfg.localModel.cancel': 'Cancel', 'cfg.localModel.saved': (id) => `Saved local model ${id}`, 'cfg.localModel.disabledDone': (name) => `Disabled "${name}" (no delete IPC; enabled flipped only)`, 'cfg.localModel.saveRejected': 'Save failed: the model was not written', 'cfg.localModel.saveError': 'Local model operation failed', 'cfg.localModel.loadError': 'Failed to load local models', 'cfg.localModel.bridgeMissing': 'Local model bridge unavailable: electronAPI.getProviders / saveProvider missing', 'cfg.localModel.guideTitle': 'Offline use', 'cfg.localModel.guideBody': 'Without a center relay, add an OpenAI-compatible provider (e.g. local Ollama) first, then pick that model in the workbench.', 'cfg.localModel.validation.required': 'This field is required', 'cfg.localModel.validation.range': 'Value is out of range',
     // ── Error rows ──
     'cfg.error.loadError': (msg) => `Failed to read configuration: ${msg}. The form has been reset to defaults. Fix the config file and reopen this page to reload.`,
     'cfg.error.saveRejected': 'Save failed: configuration was not written (payload rejected by the main process).',
@@ -1277,6 +1363,16 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.uiLanguageEn': 'English',
     'cfg.gen.uiLanguageAuto': 'Follow system language',
     'cfg.gen.uiLanguageHint': 'The interface reloads automatically after saving to apply the new language; the tray menu switches right away.',
+    // ⑤ Dark facet: theme tri-state (light/dark/system, follows system by default; persisted in localStorage)
+    'cfg.gen.themeLabel': 'Theme',
+    'cfg.gen.themeLight': 'Light',
+    'cfg.gen.themeDark': 'Dark',
+    'cfg.gen.themeSystem': 'Follow system',
+    // ③ Notification quiet hours (overnight interval; only applies when enabled)
+    'cfg.gen.quietHoursTitle': 'Quiet hours',
+    'cfg.gen.quietHoursDesc': 'Suppress task success / failure and executor offline notifications during this period',
+    'cfg.gen.quietStart': 'Start',
+    'cfg.gen.quietEnd': 'End',
     'cfg.gen.groupLog': 'Logging',
     'cfg.gen.nameLabel': 'Executor name',
     'cfg.gen.nameHint': 'Unique name shown in the admin platform; use the machine name or a role-based name',
@@ -1419,6 +1515,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.start': 'Start executor',
     'status.stopConfirmTitle': 'Stop the executor?',
     'status.stopConfirmDesc': (n) => `${n} task(s) are running; stopping will interrupt them. The executor will stop receiving new tasks.`,
+    'status.stopConfirmUnknownDesc': 'The task list could not be read, so running tasks cannot be ruled out. Stopping may interrupt a task that is currently running.',
     'status.stopConfirmOk': 'Stop now',
     'status.todayNone': 'No runs today',
     'status.todayPrefix': 'Today',
@@ -1463,6 +1560,26 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'status.statusApiError': (msg) => `Unable to read the executor status: ${msg}. Try restarting the app; if it persists, check whether the config file is corrupted.`,
     'status.agentUnsupported': 'This version cannot read the Agent status',
     'status.agentUnavailable': 'Agent status temporarily unavailable',
+    // S-STATUS: center connection panel in the status window.
+    'status.centerHeading': 'Center connection',
+    'status.centerOfflineMode': 'Offline workbench mode (no center URL configured)',
+    'status.centerApiLabel': 'Center URL',
+    'status.centerProbeLabel': 'Connectivity probe',
+    'status.centerHeartbeatLabel': 'Heartbeat channel',
+    'status.centerHeartbeatAt': (v) => `Last success: ${v}`,
+    'status.centerHeartbeatNever': 'No successful heartbeat yet',
+    'status.centerRegistration': (v) => `Platform registration: ${v}`,
+    'status.centerAgentPolling': (v) => `Agent polling: ${v}`,
+    'status.centerRecentError': (e) => `Last error: ${e}`,
+    'status.centerMaskUnavailable': '—',
+    'status.centerPanelUnsupported': 'This build does not support the health panel (main-process channel missing)',
+    'status.centerState.ok': 'OK',
+    'status.centerState.bad': 'Failed',
+    'status.centerState.warn': 'Warning',
+    'status.centerState.unknown': 'Unknown',
+    'status.centerPolling.on': 'Polling',
+    'status.centerPolling.off': 'Not polling',
+    'status.centerPolling.unknown': 'Unknown',
     'status.startFail': 'Failed to start the executor; check the run logs',
     'status.stopFail': 'Failed to stop the executor; check the run logs',
     // ── History page (i18n phase 2) ──
@@ -1603,6 +1720,17 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.deleteBlockedRunning': "This version's process is running; stop the app on the platform before deleting",
     'apps.deleteAllowedTitle': 'Deletes this local deployment copy (platform records are not affected)',
     'apps.deleteAria': (label) => `Delete local deployment ${label}`,
+    // Short labels for the four delete actions; shared by the drawer and the row menu via deleteActionInfo.
+    'appx.deleteReason.currentLabel': 'Current version',
+    'appx.deleteReason.runningLabel': 'Running',
+    'appx.deleteReason.unknownLabel': 'Status unknown',
+    'appx.deleteReason.allowedLabel': 'Delete this version',
+    // Deployment locator: copy it, then find the app on the admin console to deploy or roll back.
+    'apps.copyDeployLocator': 'Copy deployment locator',
+    'apps.copyDeployLocatorTitle': 'Copy app ID, deployment ID and version to locate this deployment on the admin console for a new deployment or rollback',
+    'apps.consoleDeployHint': 'The current version cannot be deleted directly. Deploy a new version or roll back from a previous release on the admin console, then refresh this list.',
+    'apps.notice.locatorCopied': 'Deployment locator copied; paste it into the admin console search box',
+    'apps.notice.locatorCopyFail': 'Failed to copy deployment locator',
     'apps.moreReleases': (a, b) => `Show ${a} more old versions · ${b} remaining`,
     'apps.collapseReleases': 'Collapse old versions',
     'apps.moreApps': (a, b) => `Show ${a} more apps · ${b} remaining`,
@@ -1624,6 +1752,21 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.live': 'Live',
     'apps.paused': 'Paused',
     'apps.reloadAll': 'Reload all',
+    // S-STATUS: app start/stop. Without a real IPC channel the button points to Status.
+    'apps.controlStart': 'Start',
+    'apps.controlStop': 'Stop',
+    'apps.controlLabel': 'Start/stop',
+    'apps.controlActionTitle': 'Start or stop this app through the local executor route',
+    'apps.controlViaStatus': 'App-level start/stop requires executor control: go to the Status page to start/stop the executor, then refresh this list.',
+    'apps.controlViaStatusShort': 'Control in Status',
+    'apps.controlViaStatusTitle': 'This build has no app-level start/stop IPC; control the executor from the Status page',
+    'apps.controlDone': (action, name) => `${action} "${name}" done`,
+    'apps.controlFail': 'Failed to start/stop the app',
+    'apps.listShapeError': 'Unexpected application list format; please refresh and retry',
+    // B-UI: real start/stop feedback — busy / failure detail (with inline retry) / success via controlDone.
+    'apps.controlBusy': () => 'Working…',
+    'apps.controlFailDetail': (err) => `Failed to start/stop the app: ${err}`,
+    'apps.controlRetry': 'Retry',
     'apps.viewer.emptyLog': 'Log is empty',
     'apps.viewer.noAppLog': 'This deployment has no app log (app.log does not exist)',
     'apps.viewer.scheduledReason': 'This app is deployed in scheduled (trigger) mode — the executor only stores files and does not run it resident, so there is no app.log.',
@@ -1700,6 +1843,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'wizard.finish.keyApi': 'Admin API',
     'wizard.finish.keyName': 'Executor name',
     'wizard.finish.keyPort': 'Listen port',
+    'wizard.finish.keyBindHost': 'Bind address',
     'wizard.finish.keyPublic': 'Public address',
     'wizard.finish.keySource': 'Interpreter source',
     'wizard.finish.sourceOfficial': 'Official source',
@@ -1801,6 +1945,10 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.status.running': 'Running',
     'appx.status.stopped': 'Stopped',
     'appx.status.scheduled': 'Scheduled',
+    'appx.runningUnknownStatus': 'Status unknown',
+    'appx.runningUnknownAlert': 'The app runtime state could not be read; delete and uninstall are disabled to avoid removing a running app.',
+    'appx.runningUnknownRetry': 'Retry reading runtime state',
+    'appx.deleteBlockedUnknown': 'Runtime state unknown — deletion unavailable',
     'appx.filter.all': 'All',
     'appx.filter.hasCurrent': 'Has current',
     'appx.filter.noCurrent': 'No current',

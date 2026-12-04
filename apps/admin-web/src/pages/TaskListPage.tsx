@@ -1,28 +1,23 @@
 import { useState, useEffect, useRef } from 'react';
 import { Table,
   Button,
-  Tag,
   Space,
   Typography,
   Input,
   Select,
-  Badge,
   Popconfirm,
   Tooltip,
-  Empty,
-  Switch,
   Modal,
   Form,
   Alert,
-  Popover,
   Checkbox,
-  theme,
-  Card } from 'antd';
+  Pagination,
+  theme } from 'antd';
 import { message } from '../utils/toast';
 import {
   PlusOutlined, SearchOutlined, FilterOutlined, ThunderboltOutlined,
-  DeleteOutlined, EyeOutlined, EditOutlined, ImportOutlined,
-  CheckSquareOutlined, FileTextOutlined, ColumnWidthOutlined,
+  DeleteOutlined, ImportOutlined,
+  CheckSquareOutlined, FileTextOutlined,
   LeftOutlined, RightOutlined,
 } from '@ant-design/icons';
 // PK-02（DEEP_REVIEW 0ef3bbe）：clone payload 经 Object.keys 删除 undefined 后
@@ -30,8 +25,8 @@ import {
 import type { components } from '../types/generated/api-types';
 import { Trans, useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { tasksApi, Task, summarizeBatch, type BatchItemResult } from '../api/tasks';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { tasksApi, Task, type BatchItemResult } from '../api/tasks';
 import { useTasksList, invalidateTaskData, usePauseTask, useResumeTask } from '../api/queries';
 import { showApiError } from '../utils/error';
 import { useDebounce } from '../hooks/useDebounce';
@@ -39,27 +34,41 @@ import { useDebounce } from '../hooks/useDebounce';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { useAuthStore, isAdminUser } from '../store/auth';
-// D-P2-02a（设计审计）：运行时枚举本地化唯一事实源（与 status/priority 同范式）
-import { runtimeLabel } from '../utils/runtime-label';
-import { formatRelativeTime } from '../utils/timeFormat';
-// CRON-DESC-01：Cron 表达式的人类可读描述（超出子集回退 null，只显示原表达式）
-import { describeCron } from '../utils/cron-desc';
 // 列定义外提（纯搬移）：表格列声明独立成模块，依赖全部显式传入。
 import { buildTaskListColumns } from './task-list-columns';
+// R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
+import { computeTaskListScrollX, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
+import { useTaskListPageRecovery } from './task-list/useTaskListPageRecovery';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级）
 import { useIsMobile } from '../hooks/useIsMobile';
-// COLSET-01：列显隐偏好（localStorage 持久化；只过滤显隐，列定义/列宽不动）
+// COLSET-01：列显隐 + 顺序偏好（localStorage 信封持久化；列定义/列宽不动）
 import {
   TASK_LIST_COLUMN_KEYS,
-  readHiddenColumns,
-  writeHiddenColumns,
+  TASK_COLUMN_REGISTRY,
+  TASKLIST_COLUMNS_STORAGE_KEY,
   type TaskColumnKey,
 } from '../utils/taskColumns';
+import type { SavedView } from '../utils/savedViews';
+import { useColumnPrefs } from '../hooks/useColumnPrefs';
+import ColumnSettingsPopover from '../components/columns/ColumnSettingsPopover';
+import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
+import SavedViewsBar from '../components/views/SavedViewsBar';
+import {
+  snapshotTaskFilters,
+  isTaskListViewFilters,
+  type TaskListViewFilters,
+} from './task-list/taskViewFilters';
+import { summarizeBatchSelection } from './task-list/batchOutcome';
 import ParamsEditor from '../components/ParamsEditor';
 import TaskImportModal from '../components/TaskImportModal';
+import TaskListVacuumEmpty from '../components/task-list/TaskListVacuumEmpty';
+import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
+import '../styles/list-pages-v5.css';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
-import PageSkeleton from '../components/PageSkeleton';
+// P0-2（UI 优化 2026-12）：使用新的加载态组件
+import { LoadingTable, LoadingList } from '../components/LoadingState';
 import StateError from '../components/StateError';
 import { StablePagingSwitch } from '../components/StablePagingSwitch';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
@@ -79,6 +88,12 @@ const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeS
   inactive: { badge: 'default', label: t('taskList.status.inactive'), color: 'default' },
   failed: { badge: 'error', label: t('taskList.status.failed'), color: 'red' },
 });
+
+// 状态下拉只列后端 TaskStatus 真实可过滤值（`ListTasksQueryDto.status` 用
+// `@IsEnum(TaskStatus)`：active/paused/deleted；列表 base where 又排除 deleted）。
+// STATUS_CONFIG 的 inactive/failed 是遗留显示映射，塞进下拉会 400；「失败任务」
+// 走同栏「最近执行」的 lastStatus=failed（与实体 status 正交）。
+const TASK_STATUS_FILTER_VALUES = ['active', 'paused'] as const;
 
 const TRIGGER_LABEL = (t: (k: string) => string): Record<string, string> => ({
   manual: t('taskList.trigger.manual'), cron: t('taskList.trigger.cron'), fixed_rate: t('taskList.trigger.fixed_rate'), dependency: t('taskList.trigger.dependency'),
@@ -171,9 +186,17 @@ export default function TaskListPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
   const [importOpen, setImportOpen] = useState(false);
-  const [batchLoading, setBatchLoading] = useState(false);
-  // COLSET-01：隐藏列集合（缺省空 = 全显，与既有渲染零行为差异；只过滤显隐不动列定义）
-  const [hiddenColumns, setHiddenColumns] = useState<TaskColumnKey[]>(() => readHiddenColumns());
+  const [batchAction, setBatchAction] = useState<'trigger' | 'pause' | 'resume' | 'delete' | null>(null);
+  // RACE-01：触发成功后的延时刷新必须可取消（卸载后空跑）；单条删除同步去重。
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deletingIdRef = useRef<string | null>(null);
+  useEffect(() => () => {
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+  }, []);
+  // COLSET-01：列显隐 + 顺序偏好（信封持久化；旧版纯隐藏数组存量一次性迁移读取）
+  const cols = useColumnPrefs('autoflow-tasklist-columns:v1', TASK_COLUMN_REGISTRY, { legacyHiddenKey: TASKLIST_COLUMNS_STORAGE_KEY });
+  // 保存筛选视图（快照当前筛选 / 分页口径；会话内激活态不持久化）
+  const taskViews = useSavedViews<TaskListViewFilters>('autoflow-tasklist-views:v1', isTaskListViewFilters);
 
   const [page, setPage] = useState(() => {
     const p = Number(searchParams.get('page'));
@@ -188,49 +211,21 @@ export default function TaskListPage() {
   const debouncedSearch = useDebounce(search);
 
   /**
-   * §2.1：稳定翻页（keyset / 游标分页）开关。
-   *
-   * **默认关闭** = 现有 OFFSET 行为逐字节不变（零风险）。打开后请求带 `cursor`
-   * 参数走后端 keyset 分支，响应里才有 `nextCursor`。
-   *
-   * ## 本页为什么比 ExecutionsPage / AuditLogPage 复杂（两个后端硬约束）
-   *
-   * `apps/admin-api/src/modules/task/task.service.ts` 的
-   * `assertCursorCompatibleWithQuery` 规定：请求同时带 `cursor` 与
-   * `sortBy` **或** `lastStatus` → 直接 400 VALIDATION_FAILED。本页这两个都有：
-   *
-   *   · `lastStatus`：筛选区的「最近执行」下拉（P2-18，值班最常用的筛选）。
-   *   · `sortBy`：本页**没有**排序 UI（名称列的 `sorter` 是纯客户端排序，
-   *     不发 `sortBy`/`sortOrder`），故无需处理——但下面仍把它列进互斥判据的
-   *     注释里，避免日后有人加排序下拉时漏掉这条后端约束。
-   *
-   * 处理办法不是"让用户选完再吃 400"，而是：**keyset 模式下禁用「最近执行」
-   * 筛选并给出可见说明**，已有选择则不让打开开关（Tooltip 说明原因）。理由：
-   * 二者在结果集语义上就冲突——keyset 绑死 `(createdAt, id) DESC` 且走关联
-   * 子查询分支，后端明确不支持；禁用一个入口比放行后弹一句"参数不合法"诚实
-   * 得多。
+   * §2.1：稳定翻页（keyset）开关，默认关闭 = OFFSET 行为逐字节不变；打开后请求带
+   * `cursor`，响应才有 `nextCursor`。后端 `assertCursorCompatibleWithQuery` 禁止
+   * `cursor` + `sortBy`/`lastStatus`（400 VALIDATION_FAILED）：本页无服务端排序 UI，
+   * 故只处理 lastStatus——keyset 模式下禁用「最近执行」筛选并给出可见原因，且请求
+   * 层恒不发送 lastStatus（见 effectiveLastStatus），防 URL 深链绕过 UI。
    */
   const [stablePaging, setStablePaging] = useState(false);
 
-  /**
-   * 游标栈（见 `CursorStack`）。初始 `[null]` = 关闭开关的形态：第 1 页不带
-   * cursor 参数。由 `resetCursorStack` 在开关切换/结果集变化时重置成 `''`
-   * （空串 = keyset 起点）或 `null`（OFFSET 路径）。两种形态在状态里就是不同
-   * 的值，不在渲染期用 `??` 归一——那样 keyset 起点永远进不去。
-   */
+  /** 游标栈：初始 [null]=OFFSET；重置成 ''=keyset 起点或 null=OFFSET。两态不归并。 */
   const [cursorState, setCursorState] = useState<CursorStack>(() => initialCursorStack(undefined));
 
   /**
-   * 重置游标栈（回到第 1 页）。
-   *
-   * `keysetStart` 取**当前模式**而不是"刚切到的模式"，两种首页语义不同：
-   *   · `false` → `stack = [null]`（第 1 页不带 cursor 参数，OFFSET 路径）；
-   *   · `true`  → `stack = ['']`（第 1 页带 `cursor=`，keyset 起点）。
-   *
-   * 为什么必须重置：游标是**筛选条件下的位置令牌**。带着旧筛选的游标去筛新
-   * 结果集，后端会把游标条件与过滤器取交集，返回"从某条不相干的行往后"的
-   * 错乱内容——不报错、不空白，只是数据错了。这是本类改动里最难被发现的
-   * 缺陷形态，故每个改变结果集的入口都要调用它。
+   * 重置游标栈。`keysetStart` 取当前模式：false→[null]（不带 cursor），true→['']。
+   * 游标是筛选条件下的位置令牌，带着旧筛选的游标查新结果集会静默返回错乱数据，
+   * 故每个改变结果集的入口都要调用。
    */
   const resetCursorStack = (keysetStart: boolean) => {
     setCursorState(initialCursorStack(keysetStart ? '' : undefined));
@@ -360,7 +355,21 @@ export default function TaskListPage() {
   const tasks: Task[] = data?.items ?? [];
   const total: number = data?.total ?? 0;
 
+  useTaskListPageRecovery({
+    page, pageSize, total, loading, error, stablePaging, cursorIndex: cursorState.index, setPage,
+  });
+
   const hasFilters = !!(search || statusFilter || triggerFilter || lastStatusFilter);
+
+  // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
+  // 错误态不渲染空态文案——否则「加载失败」会同时显示「暂无任务 / 共 0 条」，
+  // 让人误以为数据真的没了（R22 用 route mock 实测过这个组合）。
+  let tableEmptyText: React.ReactNode = null;
+  if (shouldShowSkeleton(loading, error, tasks.length)) {
+    tableEmptyText = <LoadingTable rows={10} />;
+  } else if (!error) {
+    tableEmptyText = <TaskListVacuumEmpty filtered={hasFilters} onCreate={() => nav('/tasks/new')} />;
+  }
 
   /**
    * keyset 模式下本页是否还有下一页。
@@ -405,13 +414,13 @@ export default function TaskListPage() {
   // 选中 id 会把不可见行卷进批量触发/删除）。
   useEffect(() => {
     setSelectedRowKeys([]);
-  }, [page, pageSize, statusFilter, triggerFilter, lastStatusFilter, debouncedSearch]);
+  }, [page, pageSize, statusFilter, triggerFilter, lastStatusFilter, debouncedSearch, cursorState.index]);
 
   // UX-WALK 2026-10：显式声明勾选列宽（antd v6 默认不给 width）——否则勾选列与
   // 名称列同为无宽度列，在 table-layout:fixed 下平分剩余空间，名称列吃不满下限 220。
   const rowSelection = {
     selectedRowKeys,
-    columnWidth: 32,
+    columnWidth: TASK_LIST_SELECTION_COLUMN_WIDTH,
     onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
   };
 
@@ -429,7 +438,7 @@ export default function TaskListPage() {
     results: BatchItemResult[] | undefined | null,
     okKey: string,
   ) => {
-    const { succeeded, failed, failures } = summarizeBatch(results);
+    const { succeeded, failed, failures, failedIds } = summarizeBatchSelection(results);
     // 全失败：沿用原有的错误提示语义
     if (failed > 0 && succeeded === 0) {
       message.error(t('taskList.batchAllFailed', { count: failed }));
@@ -443,45 +452,46 @@ export default function TaskListPage() {
     } else {
       message.success(t(okKey, { count: succeeded }));
     }
-    // 仍有失败项时不清空选择，便于操作者重试或排查（成功项已生效，
-    // 重试对幂等端点无害；对 delete 而言失败项本就还在列表里）。
-    if (failed === 0) setSelectedRowKeys([]);
+    // 部分失败后选中集**收敛为失败 id**（delete 的失败项仍在列表里，同样保留）；
+    // 若保留成功项，用户照提示重试会把已生效的任务再次触发/暂停/恢复。
+    setSelectedRowKeys(failedIds);
     refresh();
   };
 
   const handleBatchTrigger = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('trigger');
     try { reportBatch(await tasksApi.batchTrigger(selectedRowKeys), 'taskList.batchTriggered'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchTriggerFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchPause = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('pause');
     try { reportBatch(await tasksApi.batchPause(selectedRowKeys), 'taskList.batchPaused'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchResume = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('resume');
     try { reportBatch(await tasksApi.batchResume(selectedRowKeys), 'taskList.batchResumed'); }
     catch (err: unknown) { showApiError(err, t('taskList.batchResumeFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
   const handleBatchDelete = async () => {
-    if (batchLoading) return;
-    setBatchLoading(true);
+    if (batchAction) return;
+    setBatchAction('delete');
     try {
       const results = await tasksApi.batchDelete(selectedRowKeys);
-      // 空页钳制：选中集恒为本页行（翻页/筛选即清空），整页行全部删除成功后
-      // 当前页会变空——与单删同口径回退一页；部分失败时页面仍有剩余行，不钳制。
-      clampPageAfterRemoval(summarizeBatch(results).succeeded);
+      // 空页钳制：选中集恒为本页行（翻页/筛选即清空），整页行全部删除成功后当前页
+      // 会变空——与单删同口径回退一页；部分失败时页面仍有剩余行，不钳制。
+      // （理由同上：useTaskListPageRecovery 依赖新 total 落地，不能替代即时钳制。）
+      clampPageAfterRemoval(summarizeBatchSelection(results).succeeded);
       reportBatch(results, 'taskList.batchDeleted');
     }
     catch (err: unknown) { showApiError(err, t('taskList.batchDeleteFail')); }
-    finally { setBatchLoading(false); }
+    finally { setBatchAction(null); }
   };
 
   const handleTrigger = (id: string, name: string, defaultParams?: Record<string, unknown>) => {
@@ -506,7 +516,8 @@ export default function TaskListPage() {
       await tasksApi.trigger(triggerTarget.id, Object.keys(params).length > 0 ? params : undefined, undefined, { consumeNextFirePoint });
       message.success(t('taskList.triggered', { name: triggerTarget.name }));
       setTriggerTarget(null);
-      setTimeout(refresh, 1000);
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(refresh, 1000);
     } catch (err: unknown) {
       showApiError(err, t('taskList.triggerFail'));
     } finally {
@@ -515,7 +526,7 @@ export default function TaskListPage() {
   };
 
   const handlePause = async (id: string) => {
-    if (togglingId) return;
+    if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：pause 走带 onMutate 的 mutation——Switch 在**请求发出前**
     // 就翻到目标态（乐观值写进 tasks 缓存），失败由 onError 精确回滚，
@@ -532,7 +543,7 @@ export default function TaskListPage() {
   };
 
   const handleResume = async (id: string) => {
-    if (togglingId) return;
+    if (togglingId || batchAction) return;
     setTogglingId(id);
     // OPTIMISTIC-01：与 handlePause 对称（目标态 active）。
     try {
@@ -545,18 +556,22 @@ export default function TaskListPage() {
     }
   };
 
-  // 空页钳制（一致性）：服务端分页下删除当前页最后一条后，total 减小但本页的
-  // page 状态不变，请求仍打在第 N 页——antd 只在渲染层钳制分页器显示，表格主体
-  // 仍是第 N 页拉回的空列表，用户停在"看不见数据也不知道该翻回去"的空页。
-  // 本页只剩一条且不在第 1 页时，删除成功后回退一页（page-1 必然是满页，
-  // 因为服务端分页是稠密填充）。
+  // 空页钳制（删除路径）：useTaskListPageRecovery 只在「服务端返回的新 total 已经
+  // 缩小」后才把 page 收进末页。但删除成功后 list 的刷新**不保证**同一发就带回新
+  // total（缓存/最终一致/后端分页统计延迟），此时 page 仍指向一个按旧 total 合法的
+  // 页，恢复钩子不会动它 —— 用户会停在空表上。所以删除路径保留这条**基于本页剩余
+  // 行数**的即时钳制：本页只剩被删的这一条且不在第 1 页 ⇒ 立刻回退一页
+  // （服务端分页是稠密填充，page-1 必然有数据）。两条互补，不互相替代。
   const clampPageAfterRemoval = (removedCount: number) => {
     if (removedCount >= tasks.length && page > 1) setPage(page - 1);
   };
 
   const handleDelete = async (id: string) => {
+    if (deletingIdRef.current || batchAction) return;
+    deletingIdRef.current = id;
     try { await tasksApi.delete(id); message.success(t('taskList.deleted')); clampPageAfterRemoval(1); refresh(); }
     catch (err: unknown) { showApiError(err, t('taskList.deleteFail')); }
+    finally { deletingIdRef.current = null; }
   };
 
   // CORE-03-lite：一键克隆——复制任务全部可编辑字段生成 "-copy-" 副本，
@@ -566,7 +581,7 @@ export default function TaskListPage() {
   // executorAffinityTags/executorAntiAffinityTags），undefined 由下方统一剔除。
   const [cloningId, setCloningId] = useState<string | null>(null);
   const handleClone = async (r: Task) => {
-    if (cloningId) return;
+    if (cloningId || batchAction) return;
     setCloningId(r.id);
     try {
       const src = await tasksApi.get(r.id);
@@ -648,6 +663,7 @@ export default function TaskListPage() {
     isAdmin,
     togglingId,
     cloningId,
+    batchLoading: batchAction !== null,
     colorPrimary: token.colorPrimary,
     onPause: handlePause,
     onResume: handleResume,
@@ -656,24 +672,36 @@ export default function TaskListPage() {
     onDelete: handleDelete,
   });
 
-  // COLSET-01：显隐过滤——缺省（无隐藏列）直接复用原 columns 数组，零行为差异；
-  // 列宽/scroll.x 契约（task-list-deep 钉住）不受影响：隐藏只会减少已声明列宽合计。
-  // （columns 本就随 t() 每次渲染重建，无需 useMemo。）
-  const visibleColumns =
-    hiddenColumns.length === 0
-      ? columns
-      : columns.filter((c) => !hiddenColumns.includes(String(c.key) as TaskColumnKey));
-  const visibleColumnKeys = TASK_LIST_COLUMN_KEYS.filter((k) => !hiddenColumns.includes(k));
-  /** 勾选变化 → 反推隐藏集合并持久化（全部勾选 = 全显 = 存量默认行为） */
-  const handleColumnVisibilityChange = (checked: TaskColumnKey[]) => {
-    const checkedSet = new Set(checked);
-    const next = TASK_LIST_COLUMN_KEYS.filter((k) => !checkedSet.has(k));
-    setHiddenColumns(next);
-    writeHiddenColumns(next);
+  // COLSET-01：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
+  const visibleColumns = cols.orderedVisible
+    .map((k) => columns.find((c) => String(c.key) === k))
+    .filter((c): c is (typeof columns)[number] => Boolean(c));
+
+  // R17 task-68：scroll.x 随可见列宽推导（名称列无 width，由 NAME_MIN_WIDTH 兜底）。
+  // 缺省六列 = 112+190+170+80+160 = 712，+ 名称 196 + 勾选 32 = 940px。
+  const taskListScrollX = computeTaskListScrollX(visibleColumns);
+
+  /** 应用已保存视图：回填筛选 / 分页并重置游标栈 */
+  const applyTaskView = (view: SavedView<TaskListViewFilters>) => {
+    const f = view.filters;
+    setSearch(f.q ?? '');
+    setStatusFilter(f.status);
+    setTriggerFilter(f.trigger);
+    setLastStatusFilter(f.lastStatus);
+    setPage(f.page);
+    setPageSize(f.pageSize);
+    resetCursorStack(stablePaging);
+    taskViews.activate(view.id);
   };
 
+  const saveTaskView = (name: string): SaveResult =>
+    taskViews.save(name, snapshotTaskFilters({ search, statusFilter, triggerFilter, lastStatusFilter, page, pageSize }));
+
+  // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
+  // + 贴边表格 + 底栏分页）。筛选不再浮在页头下面当一排裸控件：它们与所过滤的
+  // 表格同住一张卡，读的人不需要再猜「这排控件在筛谁」。
   return (
-    <div>
+    <div className="cx-page cx-list-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，操作按钮进 extra） */}
       <PageHeader
         title={t('taskList.title')}
@@ -702,142 +730,273 @@ export default function TaskListPage() {
         }
       />
 
-      {/* UI-09：筛选区 wrap 堆叠（Space wrap 已有），输入/选择窄屏自适应宽度 */}
-      <Space style={{ marginBottom: 16 }} wrap className="ui09-filter-bar">
-        <Input
-          placeholder={t('taskList.searchPlaceholder')}
-          prefix={<SearchOutlined />}
-          value={search}
-          // §2.1：任何改变结果集的入口都要重置游标栈（原因见 resetCursorStack
-          // 注释）。本页筛选是"即时应用"式（无 pending/搜索按钮两段式），故重置
-          // 点就在 onChange 里。
-          onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-          allowClear
-          style={{ width: 220, maxWidth: '100%' }}
+      {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
+          （写操作失败仍走 toast，语义不变） */}
+      {error && (
+        <StateError
+          error={error}
+          title={t('taskList.error.title')}
+          onRetry={() => void refetch()}
         />
-        <Select
-          placeholder={t('taskList.statusAll')}
-          allowClear
-          style={{ width: 148, maxWidth: '100%' }}
-          value={statusFilter}
-          onChange={v => { setStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          suffixIcon={<FilterOutlined />}
-          options={[
-            { value: 'active', label: t('taskList.status.active') },
-            { value: 'paused', label: t('taskList.status.paused') },
-          ]}
-        />
-        <Select
-          placeholder={t('taskList.triggerAll')}
-          allowClear
-          style={{ width: 148, maxWidth: '100%' }}
-          value={triggerFilter}
-          onChange={v => { setTriggerFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          options={[
-            { value: 'manual', label: t('taskList.trigger.manual') },
-            { value: 'cron', label: t('taskList.trigger.cron') },
-            { value: 'fixed_rate', label: t('taskList.trigger.fixed_rate') },
-          ]}
-        />
-        {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确
-            拒绝 `cursor` + `lastStatus`（按最近执行状态过滤走独立的关联子查询分支，
-            不支持游标分页），放行只会让用户选完再吃一次 400。
-
-            禁用之外**必须**给出可见原因：给一个点不动又不说为什么的死控件，等
-            于把「后端不支持」这个事实藏起来。这里刻意用**常驻可见文本**而不是
-            只挂 Tooltip——Tooltip 需要悬停，键盘/读屏用户拿不到（本题要求里
-            Tooltip 与提示文案都算，选能覆盖全部用户的后者）。 */}
-        <Select
-          placeholder={t('taskList.lastRunAll')}
-          allowClear
-          disabled={stablePaging}
-          aria-label={t('taskList.lastRunAll')}
-          aria-describedby={stablePaging ? 'tasklist-laststatus-note' : undefined}
-          style={{ width: 140, maxWidth: '100%' }}
-          value={lastStatusFilter}
-          onChange={v => { setLastStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-          options={[
-            { value: 'success', label: t('execs.status.success') },
-            { value: 'failed', label: t('execs.status.failed') },
-            { value: 'timeout', label: t('execs.status.timeout') },
-          ]}
-        />
-        {stablePaging && (
-          // 已选过值时是"数据可能不符预期"（更严重，红色）；未选值时是"该入口
-          // 为何不可用"（灰色说明）。两者都常驻可见，不依赖悬停。
-          lastStatusIgnored ? (
-            <Text type="danger" id="tasklist-laststatus-note" style={{ fontSize: 12 }} data-testid="tasklist-laststatus-ignored">
-              {t('taskList.stablePaging.lastStatusIgnored')}
-            </Text>
-          ) : (
-            <Text type="secondary" id="tasklist-laststatus-note" style={{ fontSize: 12 }} data-testid="tasklist-laststatus-disabled-note">
-              {t('taskList.stablePaging.lastStatusDisabled')}
-            </Text>
-          )
-        )}
-        {hasFilters && (
-          <Button size="small" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); }}>
-            {t('taskList.clearFilters')}
-          </Button>
-        )}
-        {hasFilters && (
-          <Text type="secondary" style={{ fontSize: 13 }}>
-            {t('taskList.count', { count: total })}
-          </Text>
-        )}
-        {/* COLSET-01：列设置入口——Popover 内 Checkbox.Group 收纳低频列显隐。
-            移动端卡片视图无列概念，不渲染该入口。最后一个可见列不可取消勾选
-            （避免全部隐藏后的空表死面）。 */}
-        {!isMobile && (
-          <Popover
-            trigger="click"
-            placement="bottomRight"
-            content={
-              <div style={{ maxWidth: 240 }}>
-                <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                  {t('taskList.columnSettings.desc')}
-                </Text>
-                <Checkbox.Group
-                  className="tasklist-column-options"
-                  value={visibleColumnKeys}
-                  onChange={(vals) => handleColumnVisibilityChange(vals as TaskColumnKey[])}
-                  options={TASK_LIST_COLUMN_KEYS.map((k) => ({
-                    value: k,
-                    label: t(COLUMN_LABEL_KEY[k]),
-                    disabled: visibleColumnKeys.length === 1 && visibleColumnKeys[0] === k,
-                  }))}
-                />
-              </div>
-            }
-          >
-            <Button icon={<ColumnWidthOutlined />} data-testid="tasklist-column-settings">
-              {t('taskList.columnSettings')}
-            </Button>
-          </Popover>
-        )}
-        {/* §2.1：稳定翻页开关（默认关闭）。
-            用 antd Switch——它本身就是 role="switch" + 原生 button 语义，
-            Tab 可聚焦、Space/Enter 可切换，无需再补键盘处理；aria-label 给出
-            可访问名（开关没有可见文字标签时，纯靠旁边的文字不构成可访问名）。
-            关闭时不发任何 cursor 参数，后端与页面行为都回到改动前。 */}
-        <div style={{ marginLeft: 'auto' }}>
-          <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
-        </div>
-      </Space>
-
-      {selectedRowKeys.length > 0 && (
-        <div style={{ background: token.colorPrimaryBg, border: `1px solid ${token.colorPrimaryBorder}`, borderRadius: 6, padding: '8px 16px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <CheckSquareOutlined style={{ color: token.colorPrimary }} />
-          <Text><Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans></Text>
-          <Button size="small" icon={<ThunderboltOutlined />} loading={batchLoading} disabled={batchLoading || !isAdmin} onClick={handleBatchTrigger}>{t('taskList.batchTrigger')}</Button>
-          <Button size="small" loading={batchLoading} disabled={batchLoading || !isAdmin} onClick={handleBatchPause}>{t('taskList.batchPause')}</Button>
-          <Button size="small" loading={batchLoading} disabled={batchLoading || !isAdmin} onClick={handleBatchResume}>{t('taskList.batchResume')}</Button>
-          <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
-            <Button size="small" danger icon={<DeleteOutlined />} loading={batchLoading} disabled={batchLoading || !isAdmin}>{t('taskList.batchDelete')}</Button>
-          </Popconfirm>
-          <Button size="small" disabled={batchLoading} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
-        </div>
       )}
+
+      <section className="cx-card lpx-panel" data-testid="tasklist-panel">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('nav.tasks')}</h2>
+          </div>
+          <div className="cx-card-tools">
+            {/* COLSET-01：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念，不渲染。 */}
+            {!isMobile && (
+              <ColumnSettingsPopover
+                buttonTestId="tasklist-column-settings"
+                buttonLabel={t('taskList.columnSettings')}
+                options={TASK_LIST_COLUMN_KEYS.map((k) => ({ key: k, label: t(COLUMN_LABEL_KEY[k]) }))}
+                prefs={cols.prefs}
+                hidden={cols.hidden}
+                onToggle={cols.toggle}
+                onMove={cols.move}
+                onReset={cols.reset}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* 工具条第 1 行：搜索 + 三个筛选 + 清除；右侧稳定翻页开关 */}
+        <div className="cx-toolbar" data-testid="tasklist-toolbar">
+          <div className="cx-toolbar-row">
+            <Input
+              className="cx-toolbar-search"
+              placeholder={t('taskList.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              value={search}
+              // §2.1：任何改变结果集的入口都要重置游标栈（原因见 resetCursorStack
+              // 注释）。本页筛选是"即时应用"式（无 pending/搜索按钮两段式），故重置
+              // 点就在 onChange 里。
+              onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
+              allowClear
+            />
+            <Select
+              placeholder={t('taskList.statusAll')}
+              allowClear
+              style={{ width: 140 }}
+              value={statusFilter}
+              onChange={v => { setStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              suffix={<FilterOutlined />}
+              options={TASK_STATUS_FILTER_VALUES.map((v) => ({ value: v, label: statusConfig[v].label }))}
+            />
+            <Select
+              placeholder={t('taskList.triggerAll')}
+              allowClear
+              style={{ width: 140 }}
+              value={triggerFilter}
+              onChange={v => { setTriggerFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              options={[
+                { value: 'manual', label: t('taskList.trigger.manual') },
+                { value: 'cron', label: t('taskList.trigger.cron') },
+                { value: 'fixed_rate', label: t('taskList.trigger.fixed_rate') },
+              ]}
+            />
+            {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确
+                拒绝 `cursor` + `lastStatus`（按最近执行状态过滤走独立的关联子查询分支，
+                不支持游标分页），放行只会让用户选完再吃一次 400。
+
+                禁用之外**必须**给出可见原因：给一个点不动又不说为什么的死控件，等
+                于把「后端不支持」这个事实藏起来。这里刻意用**常驻可见文本**而不是
+                只挂 Tooltip——Tooltip 需要悬停，键盘/读屏用户拿不到。 */}
+            <Select
+              placeholder={t('taskList.lastRunAll')}
+              allowClear
+              disabled={stablePaging}
+              aria-label={t('taskList.lastRunAll')}
+              aria-describedby={stablePaging ? 'tasklist-laststatus-note' : undefined}
+              style={{ width: 136 }}
+              value={lastStatusFilter}
+              onChange={v => { setLastStatusFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              options={[
+                { value: 'success', label: t('execs.status.success') },
+                { value: 'failed', label: t('execs.status.failed') },
+                { value: 'timeout', label: t('execs.status.timeout') },
+              ]}
+            />
+            {hasFilters && (
+              <Button size="small" onClick={() => { setSearch(''); setStatusFilter(undefined); setTriggerFilter(undefined); setLastStatusFilter(undefined); setPage(1); resetCursorStack(stablePaging); }}>
+                {t('taskList.clearFilters')}
+              </Button>
+            )}
+            <span className="cx-toolbar-spacer" />
+            {/* COLSET 之外的第二组入口：保存视图（切换/保存/重命名/删除）。 */}
+            <SavedViewsBar
+              views={taskViews.views}
+              activeId={taskViews.activeId}
+              onSave={saveTaskView}
+              onRename={(id, name) => taskViews.rename(id, name)}
+              onRemove={taskViews.remove}
+              onApply={applyTaskView}
+              onClearActive={() => taskViews.activate(null)}
+            />
+          </div>
+
+          {/* 第 2 行常驻：稳定翻页开关本页任何时刻都可用（它是筛选口径的一部分，
+              不能因为「还没筛过」就消失）；口径说明与计数有内容时才出现。 */}
+          <div className="cx-toolbar-row">
+            {hasFilters && !error && (
+              <span className="cx-toolbar-note">{t('taskList.count', { count: total })}</span>
+            )}
+            {stablePaging && (lastStatusIgnored ? (
+              // 已选过值时是"数据可能不符预期"（更严重，红色）；未选值时是"该入口
+              // 为何不可用"（灰色说明）。两者都常驻可见，不依赖悬停。
+              <span className="lpx-toolbar-flag lpx-toolbar-flag--danger" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-ignored">
+                {t('taskList.stablePaging.lastStatusIgnored')}
+              </span>
+            ) : (
+              <span className="lpx-toolbar-flag" id="tasklist-laststatus-note" data-testid="tasklist-laststatus-disabled-note">
+                {t('taskList.stablePaging.lastStatusDisabled')}
+              </span>
+            ))}
+            {/* §2.1：稳定翻页开关（默认关闭）。 */}
+            <span className="cx-toolbar-spacer" />
+            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
+          </div>
+        </div>
+
+        {selectedRowKeys.length > 0 && (
+          <div className="lpx-bulkbar">
+            <span className="lpx-bulkbar-label">
+              <CheckSquareOutlined />
+              <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
+            </span>
+            <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
+              <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
+            </Popconfirm>
+            <Popconfirm title={t('taskList.batchPause.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchPause} okText={t('taskList.confirm')}>
+              <Button size="small" loading={batchAction === 'pause'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchPause')}</Button>
+            </Popconfirm>
+            <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
+              <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
+            </Popconfirm>
+            <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
+              <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
+            </Popconfirm>
+            <span className="lpx-bulkbar-spacer" />
+            <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
+          </div>
+        )}
+
+        <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下 10 列表格横向滚动、
+               表头逐字竖排。卡片视觉已收敛到 .lpx-card（主标题+状态 / 次要行 /
+               操作行），一屏 3 行信息。批量操作依赖行选择，移动端不提供（桌面保留）。 */
+            <div className="lpx-card-stack" style={{ padding: 12 }}>
+              {shouldShowSkeleton(loading, error, tasks.length) ? <LoadingList count={5} /> : error ? null : tasks.length === 0 ? (
+                <TaskListVacuumEmpty filtered={hasFilters} onCreate={() => nav('/tasks/new')} hint />
+              ) : (
+                tasks.map((r) => (
+                  <TaskMobileCard
+                    key={r.id}
+                    task={r}
+                    t={t}
+                    statusConfig={statusConfig}
+                    triggerLabel={triggerLabel}
+                    isAdmin={isAdmin}
+                    togglingId={togglingId}
+                    onOpen={(id) => nav(`/tasks/${id}`)}
+                    onEdit={(id) => nav(`/tasks/${id}/edit`)}
+                    onTrigger={(task) => handleTrigger(task.id, task.name, task.params)}
+                    onPause={handlePause}
+                    onResume={handleResume}
+                    onDelete={handleDelete}
+                    accentColor={token.colorPrimary}
+                  />
+                ))
+              )}
+            </div>
+          ) : (
+          <Table
+            className="acf-table-enhanced acf-table-striped"
+            rowKey="id"
+            rowSelection={rowSelection}
+            columns={visibleColumns}
+            dataSource={tasks}
+            loading={loading}
+            // R16 真机（1024×800）修复：此前无 scroll.x，六列固有宽超出内容容器，
+            // `.ant-table-content` overflow-x=visible ⇒ 表格右溢、主内容区被迫横向
+            // 滚动（977 > 804），右固定操作列 sticky 在 844..1004 直接盖住
+            // 「上次执行/下次执行/启用」三列。antd v6 的 fixed-right 只有在 scroll.x
+            // 存在时才由表格自己接管横滚与列固定。
+            // R17 task-68：x 由 computeTaskListScrollX(visibleColumns) 现算，不再
+            // 写死 956——缺省六列（112+190+170+80+160=712）+ 名称列最小 196 +
+            // 勾选列 32 = 940px；1280 内容区（1010px）仍无横滚，1024 及以下由表格
+            // 内部横滚；列宽/列显隐变化会自动反映到 x，不会留下一个漂移的旧快照。
+            scroll={{ x: taskListScrollX }}
+            /* §2.1 / 版式：表格自身**不渲染**页码器（`pagination={false}`），页码器
+               统一住在底栏 `cx-panel-foot`（见下方）。两个理由：
+
+               ① 版式——antd 的内建页码器会自己带一条 border-top，与 panel-foot
+                  叠成「两条底带」，这也是迁移前列表页底部显得散的直接原因；
+               ② 语义——本页是**服务端分页**，`dataSource` 只有当前这一页的行。
+                  保留 antd 分页会让它对单页数据再做一次 slice（靠
+                  `data.length < total` 的启发式躲过），而 keyset 模式下更必须
+                  整体消失（游标分页没有"第 N 页"坐标系，保留页码会给出
+                  "点第 5 页其实在第 2 页"式静默错乱）。关掉后两种模式都由底栏
+                  同一个位置承担，行为不变、少一处歧义。 */
+            pagination={false}
+            locale={{ emptyText: tableEmptyText }}
+          />
+          )}
+        </div>
+
+        {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。
+            §2.1：keyset 模式的自绘分页器（桌面表格与移动端卡片**共用**——两者是
+            同一份数据的两种渲染，分页器必须一致）。游标分页只有「下一页」令牌，
+            没有「上一页」令牌——上一页靠游标栈回退，故只有两个按钮，没有页码跳转。 */}
+        <div className="cx-panel-foot">
+          <span className="cx-panel-foot-info" data-testid="tasklist-total">
+            {error ? '' : t('taskList.count', { count: total })}
+          </span>
+          {stablePaging ? (
+            <span className="lpx-pager">
+              <Button
+                size="small"
+                icon={<LeftOutlined />}
+                // 栈首禁用：没有上一页可回（此时再点只会重复请求同一游标）
+                disabled={cursorState.index === 0}
+                onClick={goPrev}
+              >
+                {t('taskList.pager.prev')}
+              </Button>
+              <Button
+                size="small"
+                // 后端说没有下一页（nextCursor === null，含"游标行被删 → 空页"的
+                // 提前结束）；首屏 data 未到时 nextCursor 视为 null，同样禁用。
+                disabled={!canNext}
+                onClick={goNext}
+              >
+                {t('taskList.pager.next')}
+                <RightOutlined />
+              </Button>
+            </span>
+          ) : (
+            /* OFFSET 模式：页码器住在底栏右侧（表格内建分页已关闭），换页与改
+               每页条数都要重置游标栈——keyset 下页大小变了，旧游标对应的切片
+               边界就不成立了。 */
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              total={total}
+              showSizeChanger
+              // 总数已经在左侧 cx-panel-foot-info 里，这里不再渲染第二份。
+              showTotal={undefined}
+              onChange={(p, ps) => {
+                setPage(p);
+                setPageSize(ps ?? 20);
+                if (ps !== undefined && ps !== pageSize) resetCursorStack(stablePaging);
+              }}
+            />
+          )}
+        </div>
+      </section>
 
       <Modal
         title={<Space><ThunderboltOutlined /> {t('taskList.triggerModal.title', { name: triggerTarget?.name })}</Space>}
@@ -860,194 +1019,6 @@ export default function TaskListPage() {
           )}
         </Form>
       </Modal>
-
-      {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
-          （写操作失败仍走 toast，语义不变） */}
-      {error && (
-        <StateError
-          error={error}
-          title={t('taskList.error.title')}
-          onRetry={() => void refetch()}
-          style={{ marginBottom: 16 }}
-        />
-      )}
-
-      {isMobile ? (
-        /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下 10 列表格横向滚动、
-           表头逐字竖排。卡片按值班首查信息组织：名称/描述 → 状态+触发 →
-           调度（含 CRON-DESC-01 可读描述） → 下次/上次执行 → 启用开关 + 操作。
-           批量操作依赖行选择，移动端不提供（桌面保留）。 */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {tasks.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskList.empty.none')} />
-          ) : (
-            tasks.map((r) => {
-              const cfg = statusConfig[r.status] || { badge: 'default' as BadgeStatus, label: r.status };
-              const cronDesc = r.triggerType === 'cron' && r.cronExpression
-                ? describeCron(r.cronExpression, t)
-                : null;
-              return (
-                <Card key={r.id} size="small">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <Link to={`/tasks/${r.id}`} style={{ fontWeight: 500 }}>{r.name}</Link>
-                      {r.description && (
-                        <Text type="secondary" style={{ fontSize: 12, display: 'block' }} ellipsis={{ tooltip: r.description }}>
-                          {r.description}
-                        </Text>
-                      )}
-                    </div>
-                    <Badge status={cfg.badge} text={cfg.label} style={{ whiteSpace: 'nowrap', flexShrink: 0 }} />
-                  </div>
-                  <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                    <Tag color={TRIGGER_COLOR[r.triggerType] || 'default'} style={{ marginInlineEnd: 0 }}>
-                      {triggerLabel[r.triggerType] || r.triggerType}
-                    </Tag>
-                    <Tag style={{ marginInlineEnd: 0 }}>{runtimeLabel(r.runtime, t)}</Tag>
-                  </div>
-                  {r.triggerType === 'cron' && r.cronExpression && (
-                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                      <Text code style={{ fontSize: 12 }}>{r.cronExpression}</Text>
-                      {cronDesc && <Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>{cronDesc}</Text>}
-                    </div>
-                  )}
-                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                    {t('taskList.col.lastRun_colon')}{r.lastTriggerTime
-                      ? formatRelativeTime(r.lastTriggerTime, t)
-                      : t('taskList.lastRun.never')}
-                  </div>
-                  <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Switch
-                      size="small"
-                      checked={r.status === 'active'}
-                      loading={togglingId === r.id}
-                      onChange={checked => checked ? handleResume(r.id) : handlePause(r.id)}
-                      disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id) || !isAdmin}
-                      aria-label={t('taskList.col.enabled')}
-                    />
-                    <Space size={2}>
-                      <Tooltip title={t('taskList.action.detail')}>
-                        <Button type="text" size="small" icon={<EyeOutlined />} aria-label={t('taskList.action.detail')} onClick={() => nav(`/tasks/${r.id}`)} />
-                      </Tooltip>
-                      <Tooltip title={isAdmin ? t('taskList.action.edit') : t('taskList.adminOnly')}>
-                        <Button type="text" size="small" icon={<EditOutlined />} aria-label={isAdmin ? t('taskList.action.edit') : t('taskList.adminOnly')} disabled={!isAdmin} onClick={() => nav(`/tasks/${r.id}/edit`)} />
-                      </Tooltip>
-                      <Tooltip title={isAdmin ? t('taskList.action.trigger') : t('taskList.adminOnly')}>
-                        <Button
-                          type="text" size="small" icon={<ThunderboltOutlined />}
-                          aria-label={isAdmin ? t('taskList.action.trigger') : t('taskList.adminOnly')}
-                          disabled={!isAdmin}
-                          onClick={() => handleTrigger(r.id, r.name, r.params)}
-                          style={{ color: token.colorPrimary }}
-                        />
-                      </Tooltip>
-                      <Popconfirm
-                        title={t('taskList.deleteConfirm')}
-                        // R188（P3-9）：移动端此前**没有**后果说明 ⇒ 用户以为「只是删一条记录」，
-                        // 不知道**正在跑的执行会被强杀**。桌面端已有同一句
-                        // （`task-list-columns.tsx` 的 `deleteForceTerminateDesc`）⇒ 两端口径对齐。
-                        description={t('taskList.deleteForceTerminateDesc')}
-                        onConfirm={() => handleDelete(r.id)}
-                        okText={t('taskList.ok')} okButtonProps={{ danger: true }}
-                      >
-                        <Tooltip title={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} placement="bottom">
-                          <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} disabled={!isAdmin} />
-                        </Tooltip>
-                      </Popconfirm>
-                    </Space>
-                  </div>
-                </Card>
-              );
-            })
-          )}
-        </div>
-      ) : (
-      <Table
-        rowKey="id"
-        rowSelection={rowSelection}
-        columns={visibleColumns}
-        dataSource={tasks}
-        loading={loading}
-        // P1-1（UX 评审 2026-11-15）：不再用固定 scroll.x=1428 硬塞全部列。
-        // 缺省只渲染核心六列（名称/状态/上次执行/下次执行/启用/操作），低频辅助列
-        // 收进列设置（DEFAULT_HIDDEN_COLUMNS）；固定列宽合计在 1280 内容区内即可放下，
-        // 名称列弹性吸收剩余宽度。操作列 fixed right 常驻。若用户在列设置里恢复辅助列
-        // 导致超宽，由表格自身布局压缩/省略号承担，不再靠一条 1428px 的横滚兜底。
-        /* §2.1：keyset 模式 = `false`（页码器整体消失，改由下方自绘「上一页 /
-           下一页」承担），OFFSET 模式 = 原有配置（逐字节不变）。
-
-           为什么 keyset 下必须**删掉**而不是保留页码：游标分页没有"第 N 页"
-           这个坐标系。保留页码会让用户点「第 5 页」时其实还在第 2 页（`total`
-           是真实总数，antd 会照着算出总页数并渲染出来），这是"页码还在但点
-           第 5 页其实是第 2 页"式静默错乱。
-
-           pageSize 变更同样重置游标栈：keyset 下页大小变了，旧游标对应的切片
-           边界就不成立了（本页有 size changer，这条是真会走到的路径）。 */
-        pagination={stablePaging ? false : {
-          total,
-          current: page,
-          pageSize,
-          onChange: (p, ps) => {
-            setPage(p);
-            setPageSize(ps ?? 20);
-            if (ps !== undefined && ps !== pageSize) resetCursorStack(stablePaging);
-          },
-          showTotal: (t2) => t('taskList.count', { count: t2 }),
-          showSizeChanger: true,
-        }}
-        locale={{
-          // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading
-          emptyText: shouldShowSkeleton(loading, error, tasks.length)
-            ? <PageSkeleton variant="table" />
-            : (hasFilters
-              ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskList.empty.noMatch')} />
-              : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskList.empty.none')}>
-                  <Button type="primary" onClick={() => nav('/tasks/new')}>{t('taskList.empty.createFirst')}</Button>
-                </Empty>
-              )),
-        }}
-      />
-      )}
-      {/* §2.1：keyset 模式的自绘分页器（桌面表格与移动端卡片**共用**——两者是
-          同一份数据的两种渲染，分页器必须一致）。
-
-          游标分页只有「下一页」令牌，没有「上一页」令牌——上一页靠游标栈回退，
-          故这里只有两个按钮，没有页码、没有页码跳转（见上方 pagination 注释）。 */}
-      {stablePaging && (
-        <div
-          style={{
-            marginTop: 16,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: 12,
-          }}
-        >
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {t('taskList.count', { count: total })}
-          </Text>
-          <Button
-            size="small"
-            icon={<LeftOutlined />}
-            // 栈首禁用：没有上一页可回（此时再点只会重复请求同一游标）
-            disabled={cursorState.index === 0}
-            onClick={goPrev}
-          >
-            {t('taskList.pager.prev')}
-          </Button>
-          <Button
-            size="small"
-            // 后端说没有下一页（nextCursor === null，含"游标行被删 → 空页"的
-            // 提前结束）；首屏 data 未到时 nextCursor 视为 null，同样禁用。
-            disabled={!canNext}
-            onClick={goNext}
-          >
-            {t('taskList.pager.next')}
-            <RightOutlined />
-          </Button>
-        </div>
-      )}
 
       <TaskImportModal
         open={importOpen}

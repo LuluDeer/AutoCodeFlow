@@ -142,11 +142,18 @@ function makeAuditRepo(rowset: () => Row[]) {
   ): Row[] => {
     const rows0 = rowset();
     let rows = rows0.filter((r) => {
+      // R6：action 有两种**形态**，假仓库按实际发出的那一种执行：
+      //   · `log.action = :action`      → 相等（等值快路径，能用 btree）
+      //   · `log.action ILIKE :actionLike` → 子串（显式模糊）
+      // 若一律按"子串"跑，把生产改回 ILIKE 时本文件仍全绿——ADR-008 的
+      // "mock 比生产更正确" 正是这样长出来的。
+      if (filters.actionExact !== undefined && r.action !== filters.actionExact)
+        return false;
       if (
-        filters.action &&
+        filters.actionLike &&
         !String(r.action)
           .toLowerCase()
-          .includes(String(filters.action).replace(/%/g, "").toLowerCase())
+          .includes(String(filters.actionLike).replace(/%/g, "").toLowerCase())
       ) {
         return false;
       }
@@ -222,8 +229,16 @@ function makeAuditRepo(rowset: () => Row[]) {
     state.lastFilters.push(sql);
     state.lastFilterCalls.push({ sql, params });
     if (!params) return;
+    // R6：action 按**谓词形态**分桶（等值 vs 子串），见 runQuery 的 action 段。
+    if ("action" in params) {
+      if (/^log\.action = :action$/.test(sql.trim())) {
+        filters.actionExact = params.action;
+      } else {
+        filters.action = params.action;
+      }
+    }
+    if ("actionLike" in params) filters.actionLike = params.actionLike;
     for (const key of [
-      "action",
       "resource",
       "resourceId",
       "userId",
@@ -311,6 +326,14 @@ function makeAuditRepo(rowset: () => Row[]) {
           runQuery(filters, null, null, null).length,
         ];
       }),
+      // R6：`findAll` / `findAllByKeyset` 现在 `const countQb = qb.clone()` 后
+      // `Promise.all([qb.getMany(), countQb.getCount()])`。clone 必须是**独立
+      // 快照**：游标谓词在 clone 之后才挂到页查询上，而 COUNT 必须看不到它
+      // （否则 total 退化为"剩余条数"，db-2 的老缺陷）。
+      //
+      // 注意本假仓库的 `filters` 是跨实例共享的（与真 QB 不同，见下方注释），
+      // 故快照天然继承了全部**过滤器**、而游标谓词不在其中——正是生产要的语义。
+      clone: jest.fn(() => makeQb()),
       // exportCsv 的取数入口
       getRawMany: jest.fn(async () => {
         return runQuery(filters, null, take, skip).map((r) => ({
@@ -408,7 +431,10 @@ describe("§2.1 AuditService.findAll — OFFSET / keyset 双路径（GET /audit�
       expect(res.data[0].id).toBe(51 - 3);
     });
 
-    it("仍走 QueryBuilder + getManyAndCount（没被改名/换成 findAndCount）", async () => {
+    // R6：OFFSET 分支的取数入口从 `getManyAndCount()`（内部先取实体、再 COUNT，
+    // 串行）换成 `clone()` + `Promise.all([getMany(), getCount()])`。语义
+    // （过滤集、排序、分页切片、total 量纲）逐条不变，只是两次数据库往返并行。
+    it("R6: 走 QueryBuilder + clone + 并行的 getMany/getCount（不再用 getManyAndCount）", async () => {
       await service.findAll({ page: 2, pageSize: 4 });
       expect(repo.createQueryBuilder).toHaveBeenCalledTimes(1);
       const qb = repo.createQueryBuilder.mock.results[0].value;
@@ -419,9 +445,14 @@ describe("§2.1 AuditService.findAll — OFFSET / keyset 双路径（GET /audit�
         ["log.createdAt", "DESC"],
         ["log.id", "DESC"],
       ]);
-      // 旧路径的 total 来自 getManyAndCount，不额外发 COUNT
-      expect(qb.getManyAndCount).toHaveBeenCalledTimes(1);
-      expect(state.countCalls).toBe(0);
+      // 串行的老入口彻底不再被调用（哨兵）
+      expect(qb.getManyAndCount).not.toHaveBeenCalled();
+      // total 来自并行的 COUNT，且 count 侧是独立快照（没有被施加分页）
+      expect(state.countCalls).toBe(1);
+      expect(state.getManyCalls).toBe(1);
+      const countSide = qb.clone.mock.results[0].value;
+      expect(countSide.skip).not.toHaveBeenCalled();
+      expect(countSide.take).not.toHaveBeenCalled();
     });
 
     it("pageSize 上限 100（Q12）在旧路径仍生效", async () => {
@@ -859,7 +890,10 @@ describe("§2.1 AuditService.findAll — OFFSET / keyset 双路径（GET /audit�
     });
 
     it("API-09 的 LIKE 转义在三条路径上逐字相同（`_`/`%` 按字面量）", async () => {
-      const params = { action: "a_b%c", username: "z_s" };
+      // R6：`action` 走等值后，等值比较里 `%`/`_` **本来就是字面量**，无需转义；
+      // 转义只留在两条 ILIKE 上（`actionLike` 与 `username`）。三条路径仍必须
+      // 逐字相同（单一真值源）。
+      const params = { actionLike: "a_b%c", username: "z_s" };
       const offsetCalls = await captureFilterCalls(() =>
         service.findAll(params),
       );
@@ -872,8 +906,26 @@ describe("§2.1 AuditService.findAll — OFFSET / keyset 双路径（GET /audit�
       expect(offsetCalls).toEqual(keysetCalls);
       expect(exportCalls).toEqual(offsetCalls);
       expect(offsetCalls.map((c) => c.params)).toEqual([
-        { action: "%a\\_b\\%c%" },
+        { actionLike: "%a\\_b\\%c%" },
         { username: "%z\\_s%" },
+      ]);
+    });
+
+    it("R6: action 等值绑定原样下发（不包 %、不转义），三条路径同款", async () => {
+      const params = { action: "a_b%c" };
+      const offsetCalls = await captureFilterCalls(() =>
+        service.findAll(params),
+      );
+      const keysetCalls = await captureFilterCalls(() =>
+        service.findAll({ ...params, cursor: "" }),
+      );
+      const exportCalls = await captureFilterCalls(() =>
+        service.exportCsv(params),
+      );
+      expect(offsetCalls).toEqual(keysetCalls);
+      expect(exportCalls).toEqual(offsetCalls);
+      expect(offsetCalls).toEqual([
+        { sql: "log.action = :action", params: { action: "a_b%c" } },
       ]);
     });
   });

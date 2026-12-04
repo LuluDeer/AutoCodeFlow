@@ -37,6 +37,9 @@
  */
 
 import type { AiProviderEntry, AiPurpose } from "./ai-providers";
+import { providerUseVerdict } from "./ai-providers";
+import type { SemanticPolicyLayer } from "../capability/scope/scope-engine";
+import { resolveReasoningEffort } from "./provider-ref";
 
 /**
  * Agent 路由的输出令牌下限。
@@ -58,6 +61,8 @@ export interface RouteOverride {
   timeoutMs?: number;
   /** 只在**显式配置**时下发（不猜 provider 的默认温度）。 */
   temperature?: number;
+  /** 方案卡引用的变体段（`provider/model#variant`），承载推理强度语义。 */
+  variant?: string;
 }
 
 export interface RouteContext {
@@ -67,6 +72,10 @@ export interface RouteContext {
   providers: readonly AiProviderEntry[];
   /** provider id → apiKey（注册表不存密钥）。 */
   keys: Readonly<Record<string, string | undefined>>;
+  /** 中台出域硬开关：被 deny 的 provider 不可被项目 allow 推翻。 */
+  deniedProviderIds?: readonly string[];
+  /** 可选策略层：交给 scope-engine 做 provider.use 的 any-deny 判定。 */
+  policyLayers?: readonly SemanticPolicyLayer[];
   override?: RouteOverride;
 }
 
@@ -79,6 +88,11 @@ export interface ResolvedRoute {
   maxTokens: number;
   timeoutMs: number;
   temperature?: number;
+  /**
+   * 由 variant 解析出的推理强度语义，无 variant 或未知 variant 时缺席。
+   * 仅当显式存在时由调用层下发 `reasoning_effort`，避免向未配置变体的端点发送额外字段。
+   */
+  reasoningEffort?: "low" | "medium" | "high";
   transport: "openai" | "ollama";
   /** 该条目是否声明支持视频（视频用途必然为 true）。 */
   supportsVideo: boolean;
@@ -94,6 +108,7 @@ export type RouteResolution =
         | "disabled"
         | "unknown_provider"
         | "provider_disabled"
+        | "provider_denied"
         | "capability_missing"
         | "missing_key"
         | "invalid_config";
@@ -103,6 +118,15 @@ export type RouteResolution =
 function positiveInt(value: unknown, fallback: number): number {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+/**
+ * Ollama 的 OpenAI 兼容端点位于 `<host>/v1/chat/completions`：
+ * 若配置的 baseUrl 尚未以 `/v1` 结尾则自动补齐，避免重复拼接 `/v1/v1`。
+ */
+function normalizeOllamaOpenAiBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  return /\/v1$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
 
 /** 解析一次路由（纯函数；配置脏值一律回落或如实拒绝，绝不抛）。 */
@@ -137,6 +161,17 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
     };
   }
 
+  // ── 中台出域硬开关（不回落、不静默换 provider）──────────────────
+  if (
+    !providerUseVerdict(entry, ctx.deniedProviderIds, ctx.policyLayers).allowed
+  ) {
+    return {
+      status: "error",
+      reason: "provider_denied",
+      message: `provider「${providerId}」被中台出域策略禁止（managed deny 不可被项目 allow 推翻）`,
+    };
+  }
+
   // ── 能力闸（不静默降级）────────────────────────────────────────
   if (ctx.purpose === "video" && !entry.supportsVideo) {
     return {
@@ -147,13 +182,11 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
         `（在 AI 设置里勾选该模型的支持视频能力）`,
     };
   }
-  if (ctx.purpose === "agent" && entry.transport !== "openai") {
+  if (ctx.purpose === "video" && entry.transport !== "openai") {
     return {
       status: "error",
       reason: "capability_missing",
-      message:
-        `provider「${providerId}」只有 /api/generate（无 tool-calling 面），不能承载 Agent 推理；` +
-        `请选一个 OpenAI 兼容端点（/chat/completions）`,
+      message: `provider「${providerId}」当前传输协议不支持视频理解；请选一个 OpenAI 兼容多模态端点`,
     };
   }
 
@@ -174,6 +207,15 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
     };
   }
 
+  // Ollama 用于 agent 用途时走其 OpenAI 兼容 `/v1/chat/completions` 接口（支持 tools 与 SSE 流式），
+  // analysis 用途仍保留原有 `/api/generate` 路径以保证存量行为不变。
+  const useOllamaOpenAi =
+    ctx.purpose === "agent" && entry.transport === "ollama";
+  const resolvedBaseUrl = useOllamaOpenAi
+    ? normalizeOllamaOpenAiBaseUrl(entry.baseUrl)
+    : entry.baseUrl;
+  const resolvedTransport = useOllamaOpenAi ? "openai" : entry.transport;
+
   const model = override.model?.trim() || entry.model.trim();
   if (!model) {
     return {
@@ -185,6 +227,11 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
 
   // ── 参数分配（Agent 下限）──────────────────────────────────────
   const notes: string[] = [];
+  if (useOllamaOpenAi) {
+    notes.push(
+      `Ollama 智能体路由已切换至 OpenAI 兼容端点（${resolvedBaseUrl}/chat/completions）`,
+    );
+  }
   const overrideMax =
     typeof override.maxTokens === "number" && override.maxTokens > 0
       ? Math.floor(override.maxTokens)
@@ -230,6 +277,9 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
     override.temperature <= 2
       ? override.temperature
       : undefined;
+  // 复用 provider-ref 的纯函数：variant 只承载 low / medium / high 三种语义，
+  // 其余（缺席、未知词）返回 null ⇒ 不暴露字段，保持无 variant 时路由形状不变。
+  const reasoningEffort = resolveReasoningEffort(override.variant);
 
   return {
     status: "ok",
@@ -237,12 +287,13 @@ export function resolveAiRoute(ctx: RouteContext): RouteResolution {
       purpose: ctx.purpose,
       provider: providerId,
       model,
-      baseUrl: entry.baseUrl,
+      baseUrl: resolvedBaseUrl,
       apiKey,
       maxTokens,
       timeoutMs,
       ...(temperature !== undefined ? { temperature } : {}),
-      transport: entry.transport,
+      ...(reasoningEffort !== null ? { reasoningEffort } : {}),
+      transport: resolvedTransport,
       supportsVideo: entry.supportsVideo,
       notes,
     },

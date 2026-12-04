@@ -9,6 +9,7 @@ import * as path from 'path';
 import { decryptToken, encryptToken, isValueEncrypted } from './token-crypto';
 import { createStoreToleratingCorruption, hardenConfigFilePermissions } from './config-recovery';
 import type { UiLanguage } from './ui-language';
+import type { AcfSession } from './acf-console/types';
 import log from './logger';
 
 export interface AppConfig {
@@ -25,6 +26,11 @@ export interface AppConfig {
   autoStartExecutor: boolean;
   /** DSK-04：系统通知开关（任务终态/执行器离线时弹系统通知）。 */
   notifyEnabled: boolean;
+  /** 静默时段总开关（默认关；开启后静默时段内不弹任务/离线通知）。 */
+  notifyQuietHoursEnabled?: boolean;
+  /** 静默时段起止时刻（HH:MM 24h，跨夜语义见 notifier-rules.inQuietHours）。 */
+  notifyQuietStart?: string;
+  notifyQuietEnd?: string;
   logLevel: 'info' | 'debug' | 'error';
 
   /**
@@ -49,6 +55,8 @@ export interface AppConfig {
    * 语言显示，不需要迁移。
    */
   uiLanguage?: UiLanguage;
+  /** ⑤ 外观主题三态（light/dark/system，默认 system）。后端镜像键；UI 真相源是渲染层 localStorage `acf-theme-mode`。 */
+  theme?: 'light' | 'dark' | 'system';
 
   /**
    * python_task_multiversion：uv 多版本解释器支持（全部可选）。
@@ -120,6 +128,38 @@ export interface AppConfig {
    * 开始轮询 agent-collab 通道并接受 SOP 指派。
    */
   agentEnabled?: boolean;
+
+  /**
+   * L-CORE 本地工作台 provider 白名单键。apiKeyEnc 经 safeStorage 加密，
+   * 与 executorToken 同款信封（enc:ss:...），绝不落明文。
+   */
+  localAgentProviders?: LocalAgentProviderRecord[];
+
+  /**
+   * 最近使用过的工作区绝对路径（仅主进程配置落盘；renderer 只读 basename 展示）。
+   *
+   * 写入口唯一：ConfigStore.touchRecentWorkspace，去重 + 最多 RECENT_WORKSPACES_MAX 条。
+   * 可选字段 + defaults 补 []：旧配置文件缺该键时由 electron-store 补齐，升级零行为变化。
+   */
+  recentWorkspaces?: string[];
+
+  /**
+   * A-CORE 用户 JWT 管理面会话白名单键。accessEnc/refreshEnc 是 safeStorage
+   * 信封（enc:ss:...），绝不落明文；IPC 读面只回脱敏 AcfSessionView（无 token）。
+   */
+  acfConsoleSession?: AcfSession;
+}
+
+/** 本地 provider 落盘形状（apiKeyEnc 为 safeStorage 信封）。 */
+export interface LocalAgentProviderRecord {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  apiKeyEnc?: string;
+  temperature?: number;
+  maxTokens?: number;
+  enabled: boolean;
 }
 
 // electron-store 11（conf 15）移除了 JSON schema（ajv）支持，旧 schema 里
@@ -141,6 +181,10 @@ const defaults = {
   autoStartExecutor: true,
   // DSK-04：系统通知默认开启（用户可在设置页关闭）
   notifyEnabled: true,
+  // 静默时段默认关闭；起止 22:00 → 次日 08:00（跨夜），仅在开关开启后生效。
+  notifyQuietHoursEnabled: false,
+  notifyQuietStart: '22:00',
+  notifyQuietEnd: '08:00',
   logLevel: 'info',
   // i18n-DESK-01：界面语言默认 **'auto'（跟随系统语言）**，系统语言无法判定或
   // 不属于中英时落到 UI_LANGUAGE_DEFAULT（英文）。产品要求原文：「默认是英文，
@@ -149,6 +193,8 @@ const defaults = {
   // 冲突；'auto' + 英文兜底同时满足两个诉求。
   // 旧配置文件中**已经显式存过** uiLanguage 的用户不受影响（显式值优先）。
   uiLanguage: 'auto',
+  // ⑤ 外观主题默认跟随系统；旧配置缺键由 defaults 补齐，升级后行为不变。
+  theme: 'system',
   // python_task_multiversion：可选，缺省即"用内置默认值"。
   // 显式给 default '' 而不是 required——旧配置文件缺这些键时 electron-store
   // 会补默认值，保证升级后读配置不炸。
@@ -177,7 +223,61 @@ const defaults = {
   // P7b：Agent 总开关默认 false（ADR-022 显式开启原则；旧配置缺键由
   // defaults 补齐，升级后零行为变化）。
   agentEnabled: false,
+  // L-CORE：本地工作台 provider 默认空——没有显式配置就不能跑本地模型。
+  localAgentProviders: [],
+  // 最近工作区默认空；旧配置文件缺键由 defaults 补齐，升级后行为不变。
+  recentWorkspaces: [],
 } satisfies Partial<AppConfig>;
+
+/** 最近工作区落盘上限：去重后最多保留 10 条绝对路径。 */
+export const RECENT_WORKSPACES_MAX = 10;
+
+/**
+ * 最近工作区纯归一化：只收非空绝对路径，去重保序，截断到 max。
+ * 非法项（相对路径 / 非字符串 / 空串）直接丢弃，不抛错；返回新数组。
+ * 注入 max/now 便于 selftest 驱动；主进程落盘只用默认值。
+ */
+export function normalizeRecentWorkspaces(
+  value: unknown,
+  max: number = RECENT_WORKSPACES_MAX,
+): string[] {
+  const limit = Number.isInteger(max) && max > 0 ? Math.min(max, RECENT_WORKSPACES_MAX) : RECENT_WORKSPACES_MAX;
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed === '' || trimmed.length > 4096) continue;
+    if (!path.isAbsolute(trimmed) && !path.win32.isAbsolute(trimmed)) continue;
+    // Windows 盘符大小写视为同一目录；POSIX 原样。
+    const key = path.win32.isAbsolute(trimmed) ? trimmed.toLowerCase() : trimmed;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * touch：把 picked 提到队首（去重），其余保序；picked 非法时原样归一化返回。
+ * 纯函数，便于 selftest 直接断言「最近一次置顶 + 去重 + 上限」三件事。
+ */
+export function touchRecentWorkspace(
+  value: unknown,
+  picked: unknown,
+  max: number = RECENT_WORKSPACES_MAX,
+): string[] {
+  const rest = normalizeRecentWorkspaces(value, max);
+  const clean = typeof picked === 'string' && picked.trim() ? picked.trim() : '';
+  if (!clean || (!path.isAbsolute(clean) && !path.win32.isAbsolute(clean))) return rest;
+  const key = path.win32.isAbsolute(clean) ? clean.toLowerCase() : clean;
+  const deduped = rest.filter((item) => (
+    (path.win32.isAbsolute(item) ? item.toLowerCase() : item) !== key
+  ));
+  return normalizeRecentWorkspaces([clean, ...deduped], max);
+}
 
 /**
  * Config-page fields that reference the token but must never receive the
@@ -310,7 +410,19 @@ export class ConfigStore {
         }
         continue;
       }
+      if (k === 'localAgentProviders' || k === 'acfConsoleSession') {
+        // 白名单键走专用 setter（逐项消毒 + clone），不接受调用方塞进来的裸对象图。
+        continue;
+      }
       this.store.set(k as keyof AppConfig, v);
+    }
+    if (Object.prototype.hasOwnProperty.call(config, 'localAgentProviders')) {
+      this.setLocalAgentProviders(config.localAgentProviders ?? []);
+    }
+    if (Object.prototype.hasOwnProperty.call(config, 'acfConsoleSession')) {
+      const session = config.acfConsoleSession;
+      if (session) this.setAcfConsoleSession(session);
+      else this.clearAcfConsoleSession();
     }
     // P3-2：写盘后收紧权限——config.json 含执行器共享令牌，不能跟随 umask
     // 放开同机其他用户的读权限（best-effort：Windows/权限被拒时静默跳过）。
@@ -344,12 +456,146 @@ export class ConfigStore {
     return decryptToken(this.store.get('executorToken') as string);
   }
 
+  /** L-CORE：本地 provider 白名单读取（返回 clone，调用方改不动内存态）。 */
+  getLocalAgentProviders(): LocalAgentProviderRecord[] {
+    const raw = this.store.get('localAgentProviders');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((p): p is LocalAgentProviderRecord => !!p && typeof p === 'object')
+      .map((p) => ({ ...p }));
+  }
+
+  /** L-CORE：本地 provider 白名单写入（逐字段消毒；空/非法条目直接丢弃）。 */
+  setLocalAgentProviders(providers: LocalAgentProviderRecord[]): void {
+    const existing = this.getLocalAgentProviders();
+    const cleaned: LocalAgentProviderRecord[] = (Array.isArray(providers) ? providers : [])
+      .filter((p): p is LocalAgentProviderRecord => !!p && typeof p === 'object')
+      .map((p) => {
+        const id = typeof p.id === 'string' ? p.id.trim().slice(0, 120) : '';
+        const baseUrl = typeof p.baseUrl === 'string' ? p.baseUrl.trim().slice(0, 2_000) : '';
+        const model = typeof p.model === 'string' ? p.model.trim().slice(0, 200) : '';
+        if (!id || !baseUrl || !model) return null;
+        const rec: LocalAgentProviderRecord = {
+          id,
+          label: typeof p.label === 'string' && p.label.trim() ? p.label.trim().slice(0, 120) : id,
+          baseUrl,
+          model,
+          enabled: p.enabled !== false,
+        };
+        // constant-time-exempt: 比较的是掩码哨兵常量而非密钥本身，仅判定「是否保留旧信封」，不涉及秘密值
+        if (p.apiKeyEnc === TOKEN_MASK) {
+          // getAllMasked() 回写：掩码 = 保留旧信封。
+          const prev = existing.find((e) => e.id === id);
+          if (prev?.apiKeyEnc) rec.apiKeyEnc = prev.apiKeyEnc;
+        } else if (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc) {
+          rec.apiKeyEnc = p.apiKeyEnc;
+        }
+        if (Number.isFinite(p.temperature)) {
+          rec.temperature = Math.min(2, Math.max(0, Number(p.temperature)));
+        }
+        if (Number.isFinite(p.maxTokens)) {
+          rec.maxTokens = Math.min(128_000, Math.max(1, Math.floor(Number(p.maxTokens))));
+        }
+        return rec;
+      })
+      .filter((p): p is LocalAgentProviderRecord => p !== null)
+      .slice(0, 50);
+    this.store.set('localAgentProviders', cleaned);
+  }
+
+  /** 最近工作区读取（返回归一化 clone；非法/历史脏数据不会进入 renderer）。 */
+  getRecentWorkspaces(): string[] {
+    return normalizeRecentWorkspaces(this.store.get('recentWorkspaces'));
+  }
+
+  /**
+   * 最近工作区落盘：pickWorkspace 成功后调用。去重、置顶、上限 10；
+   * 只存绝对路径，basename 投影由 renderer 负责。返回新列表供调用方核验。
+   */
+  touchRecentWorkspace(picked: string): string[] {
+    const next = touchRecentWorkspace(this.getRecentWorkspaces(), picked);
+    this.setRaw('recentWorkspaces', next);
+    return next;
+  }
+
+  /** A-CORE：管理面会话白名单读取（返回 clone；非信封值视为无效会话）。 */
+  getAcfConsoleSession(): AcfSession | undefined {
+    const raw = this.store.get('acfConsoleSession') as AcfSession | undefined;
+    if (!raw || typeof raw !== 'object') return undefined;
+    const accessEnc = typeof raw.accessEnc === 'string' && isValueEncrypted(raw.accessEnc)
+      ? raw.accessEnc
+      : '';
+    const refreshEnc = typeof raw.refreshEnc === 'string' && isValueEncrypted(raw.refreshEnc)
+      ? raw.refreshEnc
+      : '';
+    if (!accessEnc || !refreshEnc) return undefined;
+    const user = raw.user && typeof raw.user === 'object' ? raw.user : undefined;
+    if (!user) return undefined;
+    return {
+      accessEnc,
+      refreshEnc,
+      user: {
+        id: typeof user.id === 'string' ? user.id.slice(0, 120) : '',
+        username: typeof user.username === 'string' ? user.username.slice(0, 120) : '',
+        role: typeof user.role === 'string' ? user.role.slice(0, 60) : 'user',
+      },
+      expiresAt: Number.isFinite(raw.expiresAt) ? Number(raw.expiresAt) : 0,
+    };
+  }
+
+  /** A-CORE：管理面会话白名单写入（只收 safeStorage 信封；逐字段消毒）。 */
+  setAcfConsoleSession(session: AcfSession): void {
+    if (!session || typeof session !== 'object') return;
+    const accessEnc = typeof session.accessEnc === 'string' && isValueEncrypted(session.accessEnc)
+      ? session.accessEnc
+      : '';
+    const refreshEnc = typeof session.refreshEnc === 'string' && isValueEncrypted(session.refreshEnc)
+      ? session.refreshEnc
+      : '';
+    if (!accessEnc || !refreshEnc) return;
+    const user = session.user && typeof session.user === 'object' ? session.user : undefined;
+    const clean: AcfSession = {
+      accessEnc,
+      refreshEnc,
+      user: {
+        id: typeof user?.id === 'string' ? user.id.slice(0, 120) : '',
+        username: typeof user?.username === 'string' ? user.username.slice(0, 120) : '',
+        role: typeof user?.role === 'string' ? user.role.slice(0, 60) : 'user',
+      },
+      expiresAt: Number.isFinite(session.expiresAt) ? Math.floor(session.expiresAt) : 0,
+    };
+    this.store.set('acfConsoleSession', clean);
+  }
+
+  /** A-CORE：退出登录——整键删除，不留残余信封。 */
+  clearAcfConsoleSession(): void {
+    this.store.delete('acfConsoleSession' as keyof AppConfig);
+  }
+
   /**
    * IPC-facing read: like getAll() but the token is replaced by the mask
    * sentinel so the plaintext/ciphertext never crosses the bridge.
    */
   getAllMasked(): AppConfig {
     const cfg = this.getAll();
-    return { ...cfg, executorToken: cfg.executorToken ? TOKEN_MASK : '' };
+    const acf = this.getAcfConsoleSession();
+    return {
+      ...cfg,
+      executorToken: cfg.executorToken ? TOKEN_MASK : '',
+      localAgentProviders: this.getLocalAgentProviders().map((p) => ({
+        ...p,
+        apiKeyEnc: p.apiKeyEnc ? TOKEN_MASK : '',
+      })),
+      // A-CORE：管理面会话只回脱敏视图（用户名/角色/过期态），信封绝不跨桥。
+      // 运行形状是 AcfSessionView；AppConfig 的字段类型仅描述落盘形状，故此处断言。
+      acfConsoleSession: acf
+        ? ({
+            username: acf.user.username,
+            role: acf.user.role,
+            expiresAt: acf.expiresAt,
+            authenticated: acf.expiresAt > Date.now(),
+          } as unknown as AcfSession)
+        : undefined,
+    };
   }
 }

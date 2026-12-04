@@ -98,7 +98,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expectExit, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
+import { expectExit, isMainEntry, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 /**
@@ -918,6 +918,9 @@ function selftest() {
         {
           'scripts/check-npm-audit-exemptions.mjs': readFileSync(SELF, 'utf8'),
           'scripts/lib/guard-selftest.mjs': readFileSync(path.join(path.dirname(SELF), 'lib', 'guard-selftest.mjs'), 'utf8'),
+          // R3/task-19：入口判定的实现在 lib/script-entry.mjs（harness 只 re-export）。
+          // 少拷这一份 ⇒ 子进程在 harness 的 import 处 MODULE_NOT_FOUND，起不来。
+          'scripts/lib/script-entry.mjs': readFileSync(path.join(path.dirname(SELF), 'lib', 'script-entry.mjs'), 'utf8'),
         },
         { prefix: 'acf-audit-meta-' },
       );
@@ -1032,6 +1035,6 @@ function main() {
   console.log(`✔ npm-audit 通过：${results.length} 个审计面全部为已裁决豁免，下次复查 ${REVIEW_BY}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

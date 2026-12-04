@@ -86,6 +86,8 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
+import { stripCommentsAndStrings } from "./lib/agent-coverage.mjs";
 // R160：覆盖计数出口。**必须在任何 require/依赖之前**打印（本文件若因缺依赖崩掉，
 // 「崩了」与「零用例」必须能被哨兵分开看）。helper = 本文件真实的用例注册函数名
 // （`ok(name, fn)` = 本文件 selftest 里注册一条用例的那个函数）。
@@ -144,6 +146,13 @@ function walk(dir, out = []) {
  */
 export function extractSelfCallTargets(source) {
   const lines = source.split("\n");
+  // R6：修饰符判定必须只看**代码**。旧实现在原始行窗口上找 `private`，
+  // 而本仓的协作者恰恰在 JSDoc 里写「公开而非 private：Facade 需要直接调用」
+  // （executor-credentials 的 compareSharedToken 就是原文），于是**public 方法
+  // 被自己的注释排除出判据** ⇒ 对它的 self-call 全部漏报（实测：3 个方法受影响，
+  // 其中 compareSharedToken 真被 self-call 了）。这是「字符串/注释冒充代码」的
+  // 反方向：不是假红，是假绿。抹掉注释与字符串后窗口里就没有这个词了。
+  const codeLines = stripCommentsAndStrings(source).split("\n");
   const methods = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -152,8 +161,8 @@ export function extractSelfCallTargets(source) {
     const name = m[3];
     if (name === "constructor") continue;
     const isStatic = Boolean(m[1]);
-    // 往上看 3 行找修饰符（含行内）
-    const ctx = lines.slice(Math.max(0, i - 3), i + 1).join("\n");
+    // 往上看 3 行找修饰符（含行内）——在**代码面**上找（见上）。
+    const ctx = codeLines.slice(Math.max(0, i - 3), i + 1).join("\n");
     const isPrivate = /\b(private|protected)\b/.test(ctx);
     if (isPrivate) continue;
     methods.push({ name, line: i + 1, isStatic });
@@ -161,27 +170,47 @@ export function extractSelfCallTargets(source) {
   return methods;
 }
 
-/** 找出对自身 public 方法的 self-call。 */
+/**
+ * 找出对自身 public 方法的 self-call。
+ *
+ * ## 为什么必须「只扫代码」（R6 修复）
+ *
+ * 旧实现按**原始行**匹配 `this.<name>(`，只跳过「整行以 `//` / `*` / `/*` 开头」的行。
+ * 两种最常见的合法写法因此**假红**（实测复现，见 selftest ⑮/⑯）：
+ *
+ * ```ts
+ * const x = 1;                          // 这里提到 this.doIt() 只是注释说明
+ * const msg = "不要直接 this.doIt()";    // 错误文案/文档字符串
+ * ```
+ *
+ * 前者是**行尾注释**（不在行首，旧判据看不见），后者是**字符串字面量**。两者都不是
+ * 调用，却都会被判成「协作者直调自身 public 方法」——而这条判据的报错文案是
+ * 「既有的实现级断言会静默失效」，一句话就把人指到错误的方向上。
+ *
+ * 修法与 Round 2 的 `check-migration-symmetry` 同族：**先把数据抹掉再定位**。
+ * 这里用 `stripCommentsAndStrings`（等长替换，行号不变），一次同时解决
+ * 行尾注释、块注释、字符串、模板串、正则字面量五种载体。
+ *
+ * ⚠️ 判据本身**一个字没改**：仍然是「本类声明的非 private 方法的 `this.<name>(`」。
+ * 变的只是「在哪儿找」——从原始文本改成代码面。真实 self-call 仍在代码里，照样命中
+ * （selftest ①⑦ 与真仓库主跑都是这条的钉子）。
+ */
 export function findSelfCalls(source) {
-  const lines = source.split("\n");
+  const code = stripCommentsAndStrings(source);
+  const lines = code.split("\n");
   const targets = new Set(extractSelfCallTargets(source).map((m) => m.name));
   const hits = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    // 跳过注释行（`//` / `*` 开头）
     const trimmed = line.trim();
-    // 跳过注释行：`//` / `/*` / `*`（JSDoc 中段与收尾）/ `*/`
-    if (
-      trimmed.startsWith("//") ||
-      trimmed.startsWith("/*") ||
-      trimmed.startsWith("*")
-    ) {
-      continue;
-    }
+    // 抹除后整行只剩空白 ⇒ 原行是纯注释，跳过（保留旧行为的可读语义）。
+    if (trimmed === "") continue;
     for (const name of targets) {
       const re = new RegExp(`this\\.${name}\\s*\\(`);
       if (!re.test(line)) continue;
-      hits.push({ name, line: i + 1, text: trimmed });
+      // 报错文本回填**原始行**（抹除版全是空格，人读不出上下文）。
+      const original = source.split("\n")[i] ?? "";
+      hits.push({ name, line: i + 1, text: original.trim() });
     }
   }
   return { hits, targets: [...targets] };
@@ -522,6 +551,36 @@ ${body}
     );
   });
 
+  // ⑮ 行尾注释与字符串里的 `this.<public>()` 不是调用（R6）。
+  //    旧实现在原始行上匹配、只跳过「以 // 或 * 开头」的整行 ⇒ 这两种最常见的
+  //    合法写法都被判成 self-call，而报错文案说的是「实现级断言会静默失效」，
+  //    等于把人指向错误的方向。
+  ok("⑮ 行尾注释 / 字符串字面量里的 self-call ⇒ **不**命中（数据 ≠ 调用）", () => {
+    const src = CLS(`  async a(): Promise<void> {
+    const n = 1; // 这里提到 this.b() 只是注释说明
+    const msg = "不要直接 this.b()";
+    return void (n + msg.length);
+  }
+  async b(): Promise<void> {}`);
+    assert(
+      findSelfCalls(src).hits.length === 0,
+      `注释/字符串不该命中，实得 ${JSON.stringify(findSelfCalls(src).hits)}`,
+    );
+  });
+
+  // ⑯ 注释里的 `private` **不能**把 public 方法排除出判据（R6 的假绿形态）。
+  //    真仓库实测：`compareSharedToken` 的 JSDoc 写着「公开而非 private」，
+  //    旧实现据此把它当成私有 ⇒ 对它的 self-call 全部漏报（那条 self-call 是真的）。
+  ok("⑯ 注释里的 `private` 不改变方法可见性 ⇒ public self-call 仍红", () => {
+    const src = CLS(`  /** 公开而非 private：Facade 需要直接调用 */
+  async b(): Promise<void> {}
+  async a(): Promise<void> { await this.b(); }`);
+    assert(
+      findSelfCalls(src).hits.length === 1,
+      `注释里的 private 不该影响判据，实得 ${JSON.stringify(findSelfCalls(src).hits)}`,
+    );
+  });
+
   const failed = results.filter(([p]) => !p);
   for (const [pass, name] of results) console.log(`${pass ? "✓" : "✗"} ${name}`);
   console.log(`\n自检：${results.length - failed.length}/${results.length} 通过`);
@@ -531,9 +590,7 @@ ${body}
   }
 }
 
-const IS_MAIN =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const IS_MAIN = process.argv[1] !== undefined && isMainEntry(import.meta.url);
 const argv = process.argv.slice(2);
 
 /** 用法错误退出码（与「判据红 = 1」分开，口径同 `check-mcp-error-hints.mjs`）。 */

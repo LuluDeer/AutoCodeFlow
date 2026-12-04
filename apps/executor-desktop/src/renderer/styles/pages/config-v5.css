@@ -69,7 +69,9 @@ html[lang='en'] .cfg-nav { width: 208px; }
   align-items: stretch;
   gap: 1px;
   width: 100%;
-  padding: var(--space-1) var(--space-2);
+  /* 垂直内边距 5px：整行命中高度 ≥24px（WCAG 2.5.8 AA 最小目标），
+     原 4px 时双行结果行实测 23px，差 1px 不达标。 */
+  padding: 5px var(--space-2);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -80,6 +82,15 @@ html[lang='en'] .cfg-nav { width: 208px; }
 }
 .cfgx-search-result:hover,
 .cfgx-search-result:focus-visible { background: var(--surface-2); color: var(--text); }
+/* 键盘 active（↑↓ 循环移动）与 focus 同款描边：输入框仍持有焦点，
+   aria-activedescendant 指向的 option 必须自己把"当前选中"画出来。 */
+.cfgx-search-result.is-active {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent-muted);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 .cfgx-search-result-main {
   display: flex;
   align-items: center;
@@ -506,3 +517,8 @@ html[lang='en'] .cfg-nav { width: 208px; }
   .cfg-scroll-inner { max-width: 1800px; }
   .cfg-footer-inner { max-width: calc(1800px - 64px); }
 }
+
+/* ③ 静默时段：起止双时间选择器并排 */
+.cfg-time-row { display: flex; align-items: center; gap: var(--space-2); }
+.cfg-time-row .input { min-width: 0; }
+

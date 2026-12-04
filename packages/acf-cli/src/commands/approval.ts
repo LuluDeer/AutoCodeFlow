@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
-import { emitError, emitUsageError } from '../ui.js';
+import { emitError, emitUsageError, statusColor } from '../ui.js';
 
 /**
  * P3: DEP-04 部署审批流（第二人规则在服务端强制：审批者 ≠ 提交者
@@ -90,7 +90,11 @@ function isTerminalOutcome(
  */
 function warnNotConfirmed(id: string, dep: ApprovalDeployment | undefined, detail: string): void {
   const appId = dep?.applicationId ?? '<appId>';
-  console.log(chalk.gray(`  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: ${dep?.approvalStatus ?? '-'}`));
+  const approval = dep?.approvalStatus ?? '-';
+  console.log(
+    chalk.gray(`  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: `) +
+      statusColor('approval', approval)(approval),
+  );
   console.log(chalk.yellow(`  ${detail}`));
   console.log(
     chalk.yellow(
@@ -99,13 +103,6 @@ function warnNotConfirmed(id: string, dep: ApprovalDeployment | undefined, detai
     ),
   );
   process.exitCode = 1;
-}
-
-function statusColor(s: string): string {
-  if (s === 'running') return chalk.green(s);
-  if (s === 'failed' || s === 'stopped') return chalk.red(s);
-  if (s === 'deploying') return chalk.cyan(s);
-  return chalk.yellow(s);
 }
 
 export function approvalCommand(): Command {
@@ -157,7 +154,7 @@ export function approvalCommand(): Command {
               d.id.slice(0, 12),
               d.applicationId?.slice(0, 12) ?? '-',
               d.executorId?.slice(0, 12) ?? '-',
-              statusColor(d.status),
+              statusColor('deployment', d.status)(d.status),
               d.deployedVersion ?? '-',
               String(d.approvalMeta?.requestedBy ?? '-'),
             ]);
@@ -190,10 +187,11 @@ export function approvalCommand(): Command {
         );
         if (isDispatchConfirmed(dep)) {
           spinner.succeed('Deployment approved — dispatching to the executor');
+          const approval = dep?.approvalStatus ?? '-';
           console.log(
             chalk.gray(
-              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: ${dep?.approvalStatus ?? '-'}`,
-            ),
+              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: `,
+            ) + statusColor('approval', approval)(approval),
           );
         } else {
           // P2：回包只说「审批已受理」，没说「执行器已接单」。
@@ -229,10 +227,11 @@ export function approvalCommand(): Command {
         );
         if (isTerminalOutcome(dep, 'rejected')) {
           spinner.succeed('Deployment rejected — nothing will be dispatched (row lands FAILED)');
+          const approval = dep?.approvalStatus ?? '-';
           console.log(
             chalk.gray(
-              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: ${dep?.approvalStatus ?? '-'}`,
-            ),
+              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: `,
+            ) + statusColor('approval', approval)(approval),
           );
         } else {
           // P2：拒绝的价值全在「行确实落 FAILED」。回包没证明这一点时不能谎报。
@@ -259,10 +258,11 @@ export function approvalCommand(): Command {
         const dep = await post<ApprovalDeployment>(`/app-deployments/${id}/approval/cancel`);
         if (isTerminalOutcome(dep, 'cancelled')) {
           spinner.succeed('Pending deployment request cancelled (row lands FAILED)');
+          const approval = dep?.approvalStatus ?? '-';
           console.log(
             chalk.gray(
-              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: ${dep?.approvalStatus ?? '-'}`,
-            ),
+              `  deployment: ${dep?.id ?? id}  status: ${dep?.status ?? '-'}  approval: `,
+            ) + statusColor('approval', approval)(approval),
           );
         } else {
           // P2：同上——撤回也必须看到行落 FAILED 才算数。

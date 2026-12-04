@@ -1,0 +1,161 @@
+/* ACF base layer — reset, document rhythm, and the single motion clock.
+ *
+ * Layer 2. Legacy shell rules that source-guard tests read from index.css are
+ * intentionally left there; this file adds only non-conflicting normalization.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+html {
+  font-family: var(--acf-font-family-body);
+  font-size: var(--acf-font-md);
+  line-height: var(--acf-lh-base);
+  font-weight: var(--acf-fw-regular);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--acf-color-bg);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-md);
+}
+
+a {
+  color: var(--acf-color-link);
+  font-weight: var(--acf-fw-medium);
+  text-decoration: none;
+  transition: color var(--acf-dur-fast) var(--acf-ease);
+}
+
+a:hover {
+  color: var(--acf-color-link-hover);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--acf-color-accent) 24%, transparent);
+  color: var(--acf-color-text);
+}
+
+/* One timing base for every animated property. Components that need the slow
+   step (drawers, siders, overlays) narrow it further in acf-components.css.
+   Keep the property whitelist explicit: an omitted transition-property defaults
+   to `all`, which animates left/top/inset and makes rc-trigger measure popups
+   mid-transition (they then stick at inset:-8000px, offscreen). */
+*,
+*::before,
+*::after {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-normal) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* R16 真机 P1：`transform` 也必须从 antd Tooltip 根节点的过渡里摘掉。
+ * 上面那条全局规则让每个元素都过渡 transform；Tooltip 的 `ant-zoom-big-fast`
+ * 动画结束时会把 transform 从 scale 恢复为 none，于是 220ms 过渡期内
+ * rc-trigger 的二次测量读到被缩放中的几何，把提示框算到
+ * `inset: 80331.2px auto auto 30801.1px`（documentElement.scrollWidth
+ * 从 1280 撑到 80375，视口外不可见）。reduced-motion 下正常。
+ * 只对 Tooltip 根节点收窄属性白名单，保留 background/color/阴影过渡。
+ *
+ * R17 task-68 真机矩阵（2026-12-04，1280×800，built preview）：Popover /
+ * Dropdown / Select 下拉 / Modal / Drawer / Notification 六类 rc-motion 根节点
+ * 都仍带 transform 过渡（全局规则命中），但动画结束后的 boundingBox 均在视口内、
+ * document.scrollWidth 恒为 1280、transform 归位 none——没有二次测量被钉出去的
+ * 同型缺陷。按要求「实测正常的不改」，不把 `.ant-tooltip` 的豁免对称扩散。 */
+.ant-tooltip {
+  transition-property: background-color, border-color, color, box-shadow, opacity !important;
+}
+
+/* antd cssinjs injects many inline-looking durations (0.06s / 0.15s / 0.2s /
+   0.3s) on interaction classes. Pin the common controls to the fast step. */
+.ant-btn,
+.ant-btn-text,
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-select-selector,
+.ant-picker,
+.ant-checkbox-wrapper,
+.ant-radio-wrapper,
+.ant-switch,
+.ant-tag,
+.ant-typography,
+.ant-breadcrumb a,
+.ant-table-cell,
+.ant-menu-item,
+.ant-menu-submenu-title,
+.ant-pagination-item,
+.ant-tabs-tab,
+.ant-collapse-header {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-fast) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* Panel-level motion uses the slow step. */
+.ant-layout-sider,
+.ant-drawer-content-wrapper,
+.ant-drawer-content,
+.ant-modal,
+.ant-modal-content,
+.ant-popover-inner,
+.ant-dropdown-menu,
+.ant-image-preview-mask,
+.ant-upload-list-item {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-slow) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* antd motion wrappers (ant-motion-collapse-*, motion-* etc.) stay on the
+   normal step so list expand/collapse never falls back to a 0.2s default. */
+[class*='motion-'],
+[class*='-motion'],
+[class*='Motion'] {
+  animation-duration: var(--acf-dur-normal) !important;
+  animation-timing-function: var(--acf-ease) !important;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-normal) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+/* Tables and code blocks: stable number columns and no horizontal surprises. */
+.ant-table-cell {
+  overflow-wrap: break-word;
+}
+
+.ant-statistic-content-value,
+.ant-table-cell .acf-num,
+.acf-kpi-value,
+.acf-metric-large,
+.acf-metric-medium,
+.acf-metric-small {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+pre,
+code,
+.ant-typography code {
+  font-family: var(--acf-font-family-mono);
+}

@@ -192,23 +192,22 @@ describe('「重新部署」提示文案与实现一致（两版错误文案都�
    * （复用 / 新建）——只描述其一就必然对另一条路径说谎。
    */
   it('文案同时说清「复用」与「新建」两条分支，且两版错误文案都不在', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const read = (p: string) => fs.readFileSync(path.resolve(process.cwd(), p), 'utf8');
-    const zh = read('src/locales/zh.ts');
-    const en = read('src/locales/en.ts');
+    // 词条已搬进 locales/groups/**（F1 按路由分包）⇒ 断言合并后的**真实字典
+    // 对象**，不再读 locales/zh.ts|en.ts 的源码文本。
+    const { zh: zhDict, en: enDict } = await import('../locales/merged');
 
-    // ① 两版错误文案都不得回归
-    expect(zh).not.toContain('重新部署会复用本设备的这条记录');
-    expect(zh).not.toContain('重新部署会在本设备新建一条部署记录');
+    // ① 两版错误文案都不得回归（整个 zh 字典都不许残留，范围与原来一致）
+    const zhHint: string = zhDict['appDeploy.redeploy.reuseHint'] ?? '';
+    const zhValues = Object.values(zhDict as Record<string, string>).join('\n');
+    expect(zhValues).not.toContain('重新部署会复用本设备的这条记录');
+    expect(zhValues).not.toContain('重新部署会在本设备新建一条部署记录');
 
     // ② 必须同时说清两条分支（复用：不新增行；新建：换设备/换模式）
-    const zhHint = zh.match(/'appDeploy\.redeploy\.reuseHint':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
     expect(zhHint).toMatch(/复用/);
     expect(zhHint).toMatch(/不新增行/);
     expect(zhHint).toMatch(/换设备|更换模式/);
 
-    const enHint = en.match(/'appDeploy\.redeploy\.reuseHint':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
+    const enHint: string = enDict['appDeploy.redeploy.reuseHint'] ?? '';
     expect(enHint).toMatch(/reuse/i);
     expect(enHint).toMatch(/no new row/i);
     expect(enHint).toMatch(/device or mode/i);

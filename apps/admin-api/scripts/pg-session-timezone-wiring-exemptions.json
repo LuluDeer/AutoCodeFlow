@@ -1,0 +1,91 @@
+{
+  "$comment": [
+    "R14 · task-54（P2）：`check-pg-session-timezone-wiring.mjs` 的**显式豁免清单**。",
+    "每一条都必须写 reason（>= 12 字符）——理由说明「为什么这个 DataSource 创建点不需要钉 PG 会话时区」。",
+    "判据：生产路径（apps/<app>/src/** 且非测试）**不允许**出现在本表；本表只收测试夹具 / 脚本 / 运维对账。",
+    "腐烂豁免（文件不存在 / 文件已没有 DataSource 创建点）会被守卫判红，必须随代码一起删除。",
+    "新增测试夹具时在对应条目下追加一行，或在同一文件已登记时无需重复。"
+  ],
+  "exemptions": [
+    {
+      "file": "apps/admin-api/scripts/export-openapi.ts",
+      "kind": "script-no-connect",
+      "reason": "OpenAPI 导出脚本：`manualInitialization: true` + `retryAttempts: 0`，仅注册元数据、从不建立真实连接，会话时区参数无对象可钉"
+    },
+    {
+      "file": "scripts/north-star-api-reconcile.mjs",
+      "kind": "ops-script",
+      "reason": "根 scripts/ 运维对账脚本（platform 写域）：只读 report、不写 business/naive 列；且以显式 DSN + TZ=UTC 子进程运行，不属于服务运行路径"
+    },
+    {
+      "file": "apps/admin-api/test/agent-tool-call-approval-key.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：独立 schema 自建连接池，只造/清自己的行，不碰生产表"
+    },
+    {
+      "file": "apps/admin-api/test/batch-write-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：独立 schema（r8pg_*）自建连接池，断言的语句数/行数都不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/batch-write-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 共用夹具：admin 池只做 DDL（CREATE/DROP SCHEMA），db 池显式带 search_path；两者都不写生产数据"
+    },
+    {
+      "file": "apps/admin-api/test/dependency-fanout-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "依赖扇出真 PG 夹具：独立 schema（r9dep_*）+ 显式 search_path；R11 的时钟口径用例**需要**未钉会话才能观测两种口径差，钉了反而测不出"
+    },
+    {
+      "file": "apps/admin-api/test/metrics-bucket-timezone-contract.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "桶计算时区契约 e2e：它**刻意**在三条连接上分别 `SET TimeZone` 做三种会话的对照实验，统一钉死会让三组对照退化成同一组"
+    },
+    {
+      "file": "apps/admin-api/test/sql-plan-pushdown.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "SQL 计划下推 e2e 夹具：独立 schema + EXPLAIN 断言，只看计划形态，与会话时区无关"
+    },
+    {
+      "file": "apps/admin-api/test/timestamp-caliber-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "时间戳口径 e2e：其中一条连接**故意**用 `buildPgSessionTimezoneOption(...)` 构造对照组，另一条是 admin DDL 池；本仓唯一需要逐会话控制的 spec"
+    },
+    {
+      "file": "apps/admin-api/src/modules/agent/runtime/__tests__/expire-stale-pending-param-cap.spec.ts",
+      "kind": "unit-fixture",
+      "reason": "离线单测夹具：只 `buildMetadatas()` 拿 TypeORM 元数据，从不 `initialize()`，没有真实会话"
+    },
+    {
+      "file": "apps/admin-api/src/modules/application/__tests__/application-list-query-pushdown.spec.ts",
+      "kind": "unit-fixture",
+      "reason": "离线单测夹具：用真实 QueryBuilder 生成 SQL 文本做断言，连接从不建立"
+    },
+    {
+      "file": "apps/admin-api/src/modules/event-subscriptions/__tests__/event-subscription.credential-column.spec.ts",
+      "kind": "unit-fixture",
+      "reason": "离线单测夹具：只读实体元数据校验 `select: false` 列，连接从不建立"
+    },
+    {
+      "file": "apps/admin-api/src/modules/sop/__tests__/sop-admin-pull.integration.spec.ts",
+      "kind": "test-fixture",
+      "reason": "条件 skip 的真 PG 集成夹具（SOP_ADMIN_TEST_PG_PORT）：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/sop/__tests__/sop-assignment-cancel.integration.spec.ts",
+      "kind": "test-fixture",
+      "reason": "条件 skip 的真 PG 集成夹具（SOP_CANCEL_TEST_PG_PORT）：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/task/__tests__/batch-write-param-cap.spec.ts",
+      "kind": "unit-fixture",
+      "reason": "离线单测夹具：只生成/截获 SQL 文本与参数形态，连接从不建立"
+    },
+    {
+      "file": "apps/admin-api/src/modules/task/__tests__/dependency-fanout-sql.spec.ts",
+      "kind": "unit-fixture",
+      "reason": "离线单测夹具：只 `buildMetadatas()` + 真实 QueryBuilder 生成 SQL，连接从不建立"
+    }
+  ]
+}

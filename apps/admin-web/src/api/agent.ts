@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parseCollectionResponse, parsePageResponse, type PageEnvelope } from './pagination';
 
 /**
  * P2 遗留补齐：Agent 会话查看面（对齐 admin-api agent.controller.ts，全
@@ -117,21 +118,34 @@ export interface AgentApproval {
   /** 领取（副作用真的开始执行）时刻。null = 未执行，或该列上线前的历史行。 */
   consumedAt: string | null;
   createdAt: string;
+  /**
+   * ADR-045：审批单**自带**的参数预览（写入侧已脱敏 + 已截断的 JSON 信封
+   * `{ truncated, args }`）；`null` = 本列上线前的旧单，或本次调用没有参数。
+   *
+   * 与后端 DTO 同源：`apps/admin-api/src/modules/agent/dto/agent-inbox.dto.ts`
+   * 的 `AgentPendingApprovalItemDto.preview`（`GET /agent/approvals/pending` 透出，
+   * 不新增序列化面）。**`null` 不是「没有参数」**，是「不知道」——渲染侧必须降级
+   * 文案而不是留白（留白会被读成「这次调用没带参数」）。
+   *
+   * ⚠️ 声明为**可选 + 可空**（而不是必填 `string | null`）：灰度期旧后端 / 旧响应
+   * 里这两列可能整个缺席，必填会让「按旧契约构造审批单」的调用点被迫编造一个
+   * `null`（那正是本仓要消灭的假事实）。收件箱装配路径 `pendingApprovalOf` 恒
+   * 显式填 `?? null`，所以**页面侧读到的永远是 `string | null`**。
+   */
+  preview?: string | null;
+  /**
+   * ADR-045：被批参数的完整摘要 `sha256(canonicalJson(args))`（64 位 hex）；
+   * `null` = 本列上线前的旧单（可选语义同上）。
+   *
+   * 与后端 DTO 同源：`AgentPendingApprovalItemDto.argsDigest`。审批键只留 16 位
+   * 前缀，不足以做「批的就是这次调用」的对账，摘要才是校验锚点。
+   */
+  argsDigest?: string | null;
 }
 
 /** 审批单处置响应（agent.controller decideApproval）。 */
-export interface AgentApprovalDecision {
-  ok: boolean;
-  approval: {
-    approvalKey: string;
-    status: AgentApprovalStatus | string;
-    decidedBy: string | null;
-    decidedAt: string | null;
-    consumedAt: string | null;
-  };
-  /** grant 且会话挂起在 waiting_input 时，服务端已自动重新入队。 */
-  resumed: boolean;
-}
+export type AgentApprovalDecision =
+  components['schemas']['AgentApprovalDecisionResponseDto'];
 
 export const agentApi = {
   list: (params?: {
@@ -141,11 +155,12 @@ export const agentApi = {
     pageSize?: number;
     stalled?: number | string;
     stalledMinutes?: number | string;
-  }) =>
-    client.get('/agent/sessions', { params }) as Promise<{
-      items: AgentSession[];
-      total: number;
-    }>,
+  }, signal?: AbortSignal): Promise<PageEnvelope<AgentSession>> =>
+    client.get('/agent/sessions', { params, ...(signal ? { signal } : {}) })
+      .then((body: unknown) => parsePageResponse<AgentSession>(body, {
+        module: 'agent.list',
+        endpoint: '/agent/sessions',
+      })),
   /**
    * R198：**待接管数**（`waiting_input` 会话的全量计数）。
    *
@@ -181,8 +196,8 @@ export const agentApi = {
    * ⚠️ `degraded` 必须一起拿：某个观测量读失败时后端会返回 `stalled: false`，
    * 但那个判定**不完整** ⇒ 前端要显示「未知」而不是「正常」（防假事实）。
    */
-  queueStall: () =>
-    client.get('/agent/sessions/queue-stall') as Promise<{
+  queueStall: (signal?: AbortSignal) =>
+    client.get('/agent/sessions/queue-stall', signal ? { signal } : undefined) as Promise<{
       stalled: boolean;
       reason: string | null;
       pendingJobs: number;
@@ -213,8 +228,8 @@ export const agentApi = {
       suppressedBy: 'queue-stall' | null;
       degraded: boolean;
     }>,
-  backloggedCount: () =>
-    client.get('/agent/sessions/backlogged') as Promise<{
+  backloggedCount: (signal?: AbortSignal) =>
+    client.get('/agent/sessions/backlogged', signal ? { signal } : undefined) as Promise<{
       sessionIds: string[];
       count: number;
       probed: number;
@@ -285,8 +300,16 @@ export const agentApi = {
    *   本身不可知，那件事由 `degraded` 表达（两者各自只说自己的事，不互相顶替）；
    * - `degraded` = 任一子查询失败（HTTP 仍 200）；整体不可用时后端给 503。
    */
-  listPendingApprovals: (limit?: number) =>
-    client.get('/agent/approvals/pending', { params: limit ? { limit } : undefined }) as Promise<AgentPendingApprovalsResponse>,
+  listPendingApprovals: async (limit?: number, signal?: AbortSignal): Promise<AgentPendingApprovalsResponse> => {
+    const body: unknown = await client.get('/agent/approvals/pending', {
+      params: limit ? { limit } : undefined,
+      ...(signal ? { signal } : {}),
+    });
+    return parseCollectionResponse<AgentPendingApprovalRow>(body, {
+      module: 'agent.listPendingApprovals',
+      endpoint: '/agent/approvals/pending',
+    }) as AgentPendingApprovalsResponse;
+  },
   /**
    * R278/U1：**收件箱计数一次拿全**（取代 5 个分散请求：deployments / waiting /
    * stalled / backlogged / queue-stall 各发一次）。
@@ -312,10 +335,16 @@ export const agentApi = {
    * ⚠️ `since` 是后端新增的**可选** query：缺省 = 不筛（旧行为不变）；本模块总是显式传，
    * 因为收件箱只关心「今天要处理的」窗口，窗口外的东西在会话列表里查得到。
    */
-  listFailedSessions: (params?: { since?: string; page?: number; pageSize?: number }) =>
-    client.get('/agent/sessions', {
+  listFailedSessions: async (params?: { since?: string; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<PageEnvelope<AgentSession>> => {
+    const body: unknown = await client.get('/agent/sessions', {
       params: { status: 'failed', ...(params ?? {}) },
-    }) as Promise<{ items: AgentSession[]; total: number }>,
+      ...(signal ? { signal } : {}),
+    });
+    return parsePageResponse<AgentSession>(body, {
+      module: 'agent.listFailedSessions',
+      endpoint: '/agent/sessions',
+    });
+  },
   /**
    * R311：TTFV 授权写入（POST /agent/telemetry/consent）。
    *
@@ -352,6 +381,21 @@ export const agentApi = {
         source: string;
       }>;
     }>,
+  /**
+   * Agent 触发器配置（GET /agent/trigger-config）。
+   *
+   * 读面返回当前开关值与真实来源：database = 中台配置优先，environment = 环境变量默认值。
+   * 这里用内联返回类型而不是新增顶层接口，保持 src/api/*.ts 手写类型棘轮不增。
+   */
+  getTriggerConfig: (signal?: AbortSignal) =>
+    client.get<{
+      cronEnabled: boolean;
+      source: 'database' | 'environment';
+      cron: string;
+    }>('/agent/trigger-config', signal ? { signal } : undefined),
+  /** Agent 触发器配置写入（PUT /agent/trigger-config，ADMIN only）。 */
+  saveTriggerConfig: (cronEnabled: boolean) =>
+    client.put<{ ok: true; cronEnabled: boolean }>('/agent/trigger-config', { cronEnabled }),
 };
 
 /**

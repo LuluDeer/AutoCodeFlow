@@ -86,6 +86,9 @@ describe('listLatest：安装向导的固定切片，逐字节不变', () => {
   });
 
   it('items 缺失 → 空数组（不抛错；向导按"无可用包"降级）', async () => {
+    // 这是**已文档化的例外**（install wizard 的固定切片）：listLatest 必须降级而不是
+    // 阻断安装流程。R23 曾把它改成抛 PaginationResponseError，随后恢复——统一解析器
+    // 不能顺手改掉一条有明确产品理由的旧契约。
     mockedClient.get.mockResolvedValue({ total: 0 } as never);
     await expect(executorPackagesApi.listLatest()).resolves.toEqual([]);
   });

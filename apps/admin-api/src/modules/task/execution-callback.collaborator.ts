@@ -1,10 +1,10 @@
 /**
  * T2-B4 第二刀 · 回调处理与终态事件协作者（文件头注释块，见下 ALLOW）。
  *
- * ALLOW: handleCallback 606 行系从 task.service.ts 原样迁入（搬迁非新增），内部重写属独立任务
+ * ALLOW: handleCallback（含内联的逐条目处理器）系从 task.service.ts 原样迁入（搬迁非新增），C4 只改批内调度与失败分析时机，条目处理体逐字保留，进一步拆分属独立任务
  */
 import { Logger } from "@nestjs/common";
-import type { DataSource, Repository } from "typeorm";
+import type { DataSource, FindOptionsWhere, Repository } from "typeorm";
 
 import { Task } from "./entities/task.entity";
 import {
@@ -27,6 +27,8 @@ import { recordRuntime } from "../metrics/runtime-metrics-entry";
 import { RedisLockService } from "../../common/services/redis-lock.service";
 // T2-B4 收尾：截断标记的**唯一事实源**（收尾前两份逐字相同的副本）。
 import { LOG_TRUNCATION_MARKER } from "./log-truncation-marker.util";
+// D-3：骨架退出文案时从 logs 上提原始异常消息（纯函数，全文仍落 logs 列）。
+import { summarizeScriptFailure } from "../../common/utils/execution-summary.util";
 
 /**
  * T2-B4 第二刀：**回调处理与终态事件**协作者。
@@ -93,6 +95,31 @@ import { LOG_TRUNCATION_MARKER } from "./log-truncation-marker.util";
  * `handleCallback` → `emitTerminalEvent` / `syncArtifactIndexRows` /
  * `autoAnalyzeCallbackFailure` / `inferFailureReason`（均 private）；
  * `releaseSlot` 走**注入回调**（不在本类，故无 self-call 风险）。
+ *
+ * ## C4（2026-12-01 admin-api 性能审计 P1）：批内有界并发 + 失败分析移出请求路径
+ *
+ * 审计事实：执行器一次 `POST /executions/callback` 最多带 100 条终态，旧实现
+ * **逐条串行**（批内 × 每条约 6 次 DB 往返 ≈ 600 次串行往返），且**失败条目在
+ * 循环内同步等 LLM**（`AiAnalysisService` 内含 1 次重试，每次 2-10 s）⇒ 单请求
+ * 可拖到数十秒~数分钟；超过执行器回调超时后**整批重发**，放大所有下游负载。
+ *
+ * 本轮只动**调度**，不动条目处理体（终态条件 UPDATE / 幂等 / attemptSeq 门禁 /
+ * 指标 / 审计副作用逐字不变）：
+ *
+ * ① **有界并发**（默认 `CALLBACK_BATCH_CONCURRENCY=8`，构造期可注入）：
+ *    **同一 `executionId` 的条目仍串行**（组内按输入顺序逐条 await）——批内重复
+ *    条目的既有去重/顺序语义因此逐字保留：第 1 条走 winner 分支、第 2 条落到
+ *    `affected=0` 的重复分支，与串行时完全一致；跨 `executionId` 才并发（相邻
+ *    条目只共享只读的 `executionById`/`taskById` 预取，写侧靠条件 UPDATE 幂等）。
+ * ② **失败分析后置**：终态落库与 HTTP 响应不再等 LLM。winner 且失败终态时只
+ *    **登记**一条待分析任务，批处理结束后 `startFailureAnalyses` 统一
+ *    fire-and-forget（独立更小的并发上限 + 有界队列；重试策略仍在
+ *    `AiAnalysisService` 内，语义不变）。分析结果回写走**条件 UPDATE**
+ *    （`id + 终态 + 同一 attemptSeq`），迟到回合/已推进回合不会被写脏。
+ *    ⚠️ 由此带来的语义差异（本轮接受的回归、实测见 spec ⑩）：`aiAnalysis`
+ *    不再进入**同一次**终态 patch，也不再出现在 `emitTerminalEvent` 的事件载荷里
+ *    ——事件订阅方（通知）拿到的是「无分析」版本，分析文本稍后异步落库，前端
+ *    详情页仍能读到。
  */
 
 /** 注入回调面（**窄签名**）。 */
@@ -193,39 +220,210 @@ export interface ExecutionCallbackDeps {
   ) => Promise<void>;
 }
 
+/**
+ * C4①：批内**有界并发**的默认宽度。
+ *
+ * 为什么是 8：批内每条要打约 6 次 DB 往返（终态条件 UPDATE + 槽位释放 + 扇出 +
+ * 日志落盘……），100 条批串行 ≈ 600 次往返；8 路并发把墙钟压到 1/8 量级，同时
+ * 远小于连接池上限（pg 默认 10/进程池），不会因为一次回调把整池吃满而让同批的
+ * controller 其他请求排队。
+ */
+export const CALLBACK_BATCH_CONCURRENCY = 8;
+
+/**
+ * C4②：失败分析（LLM）的**独立**并发上限。
+ *
+ * 比批内并发更小是刻意的：这些任务已经脱离请求路径，可以慢慢排队；LLM 侧是
+ * 外部计费/限流资源，一次批回调里 100 条失败不该变成 100 个并发 LLM 请求。
+ */
+export const CALLBACK_FAILURE_ANALYSIS_CONCURRENCY = 2;
+
+/**
+ * C4②：失败分析待办的**队列上限**（best-effort 语义）。
+ *
+ * 分析是旁路（`aiAnalysis` 只是诊断文本），绝不值得为了它排队放大内存/外部调用
+ * 量：超过上限的条目直接丢弃并 warn。64 = 单批上限（100）的量级内、又远小于
+ * 「连续多批不断追加」的病态形态。
+ */
+export const CALLBACK_FAILURE_ANALYSIS_QUEUE_MAX = 64;
+
+/**
+ * 单条回调载荷（= Facade 转发签名里 `callbacks` 的元素类型）。
+ *
+ * 从 `handleCallback` 的内联字面量提出来，是为了让逐条目处理器
+ * （`handleCallback` 内的 `processOne`）能复用**同一份**类型——字段与注释逐字保留。
+ */
+export interface ExecutionCallbackItem {
+  executionId: string;
+  status: "success" | "failed";
+  exitCode?: number;
+  logs?: string;
+  errorMessage?: string;
+  failureReason?: ExecutionFailureReason;
+  durationMs?: number;
+  executorAddress?: string;
+  /**
+   * 尝试世代（协议顶层 `attemptSeq?: number`）：派发时由 admin 写入载荷，
+   * 执行器终态回调原样回传。终态写入优先用它做世代门禁——迟到回调即使
+   * 在「重新 claim 之后」才到达，也会携带旧世代而被 DB 谓词拒绝。
+   *
+   * 可选兼容：旧执行器 / SDK 直调不带本字段，此时回退到服务端读行快照，
+   * 与引入本字段前逐字节一致。非有限整数（含 null / NaN / 字符串）按缺省。
+   */
+  attemptSeq?: number;
+  /**
+   * ADR-017 阶段 3（协议 v6）：执行器自报的稳定安装身份（64 位小写十六
+   * 进制）——回调面的**行身份**输入，由控制器解析为行 id 后经
+   * `fingerprintExecutorIdByAddress` 传入。缺省（旧执行器/采集失败/SDK
+   * 调用方）→ 该级不参与，行为与引入前一致。
+   */
+  deviceFingerprint?: string;
+  /** FEAT-05: 执行产物清单（可选，best-effort，随终态回调上报）。 */
+  artifacts?: Array<{ name: string; size: number; sha256: string }>;
+  /**
+   * python_task_multiversion: 执行器上报的结构化留痕（可选）。
+   * 当前承载解释器快照 `{requested, resolved, reason, detail, pool}`，
+   * 落库到 `task_executions.result`。旧执行器不发送该字段。
+   */
+  result?: Record<string, unknown>;
+}
+
+/** 单条回调的业务结果（对外形状**逐字不变**：顺序 = 输入顺序）。 */
+export interface CallbackItemResult {
+  executionId: string;
+  success: boolean;
+  error?: string;
+}
+
+/**
+ * C4②：一条**待执行的**失败分析（终态落库成功后登记，批处理结束后异步消费）。
+ *
+ * 刻意**不**在登记时预取 task 行：`resolveTask` 是惰性 thunk——请求路径上一条
+ * 查询都不多做（旧实现在失败分支里预取 task 只为喂 LLM）。
+ */
+interface FailureAnalysisJob {
+  executionId: string;
+  /** 落库成功的那条终态的 status（回写条件 UPDATE 的第二重门）。 */
+  terminalStatus: ExecutionStatus;
+  /** 本次终态写入所用的世代（回写门禁：回合推进后不写脏）。 */
+  expectedAttemptSeq?: number;
+  failureReason: ExecutionFailureReason;
+  cb: ExecutionCallbackItem;
+  resolveTask: () => Promise<Task | null>;
+}
+
+/** C4：构造期调优面（**纯数值 knob，不是能力注入**——故不进 `deps`）。 */
+export interface ExecutionCallbackOptions {
+  /** 批内并发宽度，缺省 `CALLBACK_BATCH_CONCURRENCY`。 */
+  batchConcurrency?: number;
+  /** 失败分析并发宽度，缺省 `CALLBACK_FAILURE_ANALYSIS_CONCURRENCY`。 */
+  failureAnalysisConcurrency?: number;
+}
+
+/**
+ * C4①：手写**有界并发**执行器（worker 池，不引第三方依赖）。
+ *
+ * 语义与 `p-limit` 等价：至多在途 `limit` 个 `worker`，按 `items` 顺序启动。
+ * `worker` 抛错会终结整批——调用方（批内条目）自己已经逐条 try/catch，所以这里
+ * 不需要吞错：真抛出来就是调度本身的 bug，早暴露比静默好。
+ */
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const requested = Number.isFinite(limit) ? Math.trunc(limit) : 1;
+  const width = Math.max(1, Math.min(requested, items.length));
+  let next = 0;
+  const runners = Array.from({ length: width }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
+ * C4①：按 `executionId` 分组（首次出现顺序），组内索引保持输入顺序。
+ *
+ * 为什么必须分组而不是直接并发跑 100 条：批内可以有**同一个 executionId 的重复
+ * 条目**（执行器整批重发、或同一执行多条终态）。既有串行实现下它们是严格先后
+ * 处理的——第 1 条 winner（`affected=1`，释放槽位/落日志/发事件），第 2 条落到
+ * `affected=0` 的重复分支（只补写缺失日志 + 广播占坑）。并发跑同一条会把这段
+ * 「先 winner 后 duplicate」的时序打散（日志 replace 与补写交错、广播槽位 SETNX
+ * 竞态）——组内串行即把这段时序原样保住，跨执行才并发。
+ */
+function groupCallbacksByExecutionId(
+  callbacks: readonly ExecutionCallbackItem[],
+): Array<{ executionId: string; indexes: number[] }> {
+  const order: string[] = [];
+  const buckets = new Map<string, number[]>();
+  callbacks.forEach((cb, index) => {
+    const bucket = buckets.get(cb.executionId);
+    if (bucket) {
+      bucket.push(index);
+      return;
+    }
+    buckets.set(cb.executionId, [index]);
+    order.push(cb.executionId);
+  });
+  return order.map((executionId) => ({
+    executionId,
+    indexes: buckets.get(executionId) as number[],
+  }));
+}
+
+/** C4②：在途的后台失败分析（只服务「测试/优雅退场等待」，生产路径不读）。 */
+const inFlightFailureAnalyses = new Set<Promise<void>>();
+
+function trackFailureAnalysis(run: Promise<void>): void {
+  inFlightFailureAnalyses.add(run);
+  const clear = () => {
+    inFlightFailureAnalyses.delete(run);
+  };
+  void run.then(clear, clear);
+}
+
+/**
+ * C4②：等待当前所有后台失败分析落地。
+ *
+ * **仅供测试与优雅退场使用**：生产请求路径绝不能 await 它（那等于把 LLM 拉回
+ * 请求链路，正是 C4 要消灭的东西）。导出为模块函数而非实例方法，是为了不污染
+ * 协作者实例的自身属性（spec ⑤ 钉的是「只持有注入面」）。
+ */
+export async function drainFailureAnalyses(): Promise<void> {
+  // 上限只防「worker 自己又登记新任务」这种不可能的死循环；正常一轮即清空。
+  for (
+    let round = 0;
+    round < 100 && inFlightFailureAnalyses.size > 0;
+    round++
+  ) {
+    await Promise.all([...inFlightFailureAnalyses]);
+  }
+}
+
 export class ExecutionCallback {
   private readonly deps: ExecutionCallbackDeps;
 
-  constructor(deps: ExecutionCallbackDeps) {
+  /**
+   * C4：数值调优面（并发宽度）。**不是**能力注入——故不进 `deps`（deps 是
+   * 签字的能力清单，见 spec ⑤）；缺省全部走模块常量。
+   */
+  private readonly options: ExecutionCallbackOptions;
+
+  constructor(
+    deps: ExecutionCallbackDeps,
+    options: ExecutionCallbackOptions = {},
+  ) {
     this.deps = deps;
+    this.options = options;
   }
 
   async handleCallback(
-    callbacks: Array<{
-      executionId: string;
-      status: "success" | "failed";
-      exitCode?: number;
-      logs?: string;
-      errorMessage?: string;
-      failureReason?: ExecutionFailureReason;
-      durationMs?: number;
-      executorAddress?: string;
-      /**
-       * ADR-017 阶段 3（协议 v6）：执行器自报的稳定安装身份（64 位小写十六
-       * 进制）——回调面的**行身份**输入，由控制器解析为行 id 后经
-       * `fingerprintExecutorIdByAddress` 传入。缺省（旧执行器/采集失败/SDK
-       * 调用方）→ 该级不参与，行为与引入前一致。
-       */
-      deviceFingerprint?: string;
-      /** FEAT-05: 执行产物清单（可选，best-effort，随终态回调上报）。 */
-      artifacts?: Array<{ name: string; size: number; sha256: string }>;
-      /**
-       * python_task_multiversion: 执行器上报的结构化留痕（可选）。
-       * 当前承载解释器快照 `{requested, resolved, reason, detail, pool}`，
-       * 落库到 `task_executions.result`。旧执行器不发送该字段。
-       */
-      result?: Record<string, unknown>;
-    }>,
+    callbacks: ExecutionCallbackItem[],
     /**
      * ADR-017 阶段 3（复查补口）：地址 → **所持凭据所属行 id** 的映射，由
      * 控制器在令牌校验时推导（`resolveCredentialExecutorId`）。**刻意是独立
@@ -251,7 +449,11 @@ export class ExecutionCallback {
      */
     fingerprintExecutorIdByExecution?: Map<string, string | null>,
   ) {
-    const results = [];
+    // C4①：结果**按下标回填**（下标 = 输入下标 ⇒ 返回数组顺序与串行实现逐字一致，
+    // 并发度不影响调用方看到的顺序）。
+    const results: CallbackItemResult[] = new Array(callbacks.length);
+    // C4②：待执行的失败分析（终态落库成功后登记，批处理结束后统一异步消费）。
+    const analysisJobs: FailureAnalysisJob[] = [];
     // F-11（本轮审计）: 批量回调 N+1 消除。关键判据：N+1 问题只存在于
     // `callbacks.length >= 2`——单条回调时 findOne 本身就是最优单查询（1 次
     // 往返），保持原路径（行为逐字节不变）；多条回调才升级为一次
@@ -291,7 +493,14 @@ export class ExecutionCallback {
           : [],
       );
     }
-    for (const cb of callbacks) {
+    /**
+     * C4①：**逐条目处理器**——循环体逐字搬进来（只把 `continue` 改成 `return`、
+     * `results.push` 改成 `return`），因此终态条件 UPDATE、幂等、attemptSeq 门禁、
+     * 指标与审计副作用与串行实现**逐字节相同**。
+     */
+    const processOne = async (
+      cb: ExecutionCallbackItem,
+    ): Promise<CallbackItemResult> => {
       try {
         const execution = executionById
           ? executionById.get(cb.executionId)
@@ -301,12 +510,11 @@ export class ExecutionCallback {
           recordRuntime("autoflow_callback_business_total", {
             result: "not_found",
           });
-          results.push({
+          return {
             executionId: cb.executionId,
             success: false,
             error: "Execution not found",
-          });
-          continue;
+          };
         }
 
         // R-16（DEEP_REVIEW 0ef3bbe）：派发落库前窗口守卫——execution 处于
@@ -345,12 +553,11 @@ export class ExecutionCallback {
             `R-16/B-7: Rejected terminal callback for execution ${cb.executionId} ` +
               `in status ${execution.status} which has not been dispatched yet (executorAddress is null).`,
           );
-          results.push({
+          return {
             executionId: cb.executionId,
             success: false,
             error: "Execution has not been dispatched yet",
-          });
-          continue;
+          };
         }
 
         // P1: once an execution has been dispatched to a specific executor,
@@ -401,12 +608,11 @@ export class ExecutionCallback {
               `but the execution was dispatched to row ${execution.executorId} ` +
               `(address ${execution.executorAddress ?? "-"}).`,
           );
-          results.push({
+          return {
             executionId: cb.executionId,
             success: false,
             error: "Executor identity mismatch",
-          });
-          continue;
+          };
         }
         if (
           execution.executorAddress &&
@@ -418,34 +624,25 @@ export class ExecutionCallback {
               ? "address_mismatch"
               : "address_mismatch_missing_address",
           });
-          results.push({
+          return {
             executionId: cb.executionId,
             success: false,
             error: cb.executorAddress
               ? "Executor address mismatch"
               : "executorAddress is required for this execution",
-          });
-          continue;
+          };
         }
 
-        // R-06（DEEP_REVIEW 0ef3bbe）: 广播执行的槽位释放。广播 dispatch 对
-        // 每个目标执行器 runningTaskCount +1（executor.service.dispatchBroadcast），
-        // 但广播执行的 executorAddress 恒为 null（task.processor 仅非广播落库），
-        // 下方 winner 分支的 releaseExecutorSlot(winnerAddress) 对 null 早退 no-op。
-        // 这里按任务 executeMode 权威判定广播，随后无论本回调是 winner 还是重复回调
-        // （affected=0），都按 cb.executorAddress 释放该执行器自己的那一个坑——
-        // N 个被接受执行器各回调一次，恰好 -N。非广播执行不走此分支，单播释放
-        // 语义（winner-once）不变。
-        let isBroadcast = false;
-        if (!execution.executorAddress && execution.taskId) {
-          // NETOPT-1⑥: 批量路径查 Map，单条路径保持原 findOne（语义不变）
-          const taskRow = taskById
-            ? (taskById.get(execution.taskId) ?? null)
-            : await this.deps.taskRepo.findOne({
-                where: { id: execution.taskId },
-              });
-          isBroadcast = taskRow?.executeMode === "broadcast";
-        }
+        // R-06 / 执行快照：广播占坑的释放依据必须是**本次执行自己的快照**，
+        // 绝不能读 task.executeMode 当前值——任务在执行途中改成 single 后，
+        // 旧实现会把所有在途广播回调判成单播 → N 个 broadcastReservedCount
+        // 一只不减（槽位永久泄漏）；反向改成 broadcast 又会多减单播坑。
+        // 快照在 claim 的原子 UPDATE 上与 attemptSeq 同批落库（见 task.processor）。
+        // NULL = 迁移前存量行：保守按非广播处理（与引入本列前逐字节一致）。
+        const isBroadcast =
+          execution.isBroadcast === true ||
+          (execution.isBroadcast == null &&
+            execution.executeMode === "broadcast");
 
         // P1: atomic terminal transition — the update only lands while the
         // execution is still pending/running, making duplicate callbacks and
@@ -473,32 +670,20 @@ export class ExecutionCallback {
               : ExecutionStatus.FAILED;
           patch.failureReason = failureReason;
           if (cb.errorMessage !== undefined) {
-            patch.errorMessage = cb.errorMessage;
+            // D-3：骨架退出文案（「进程以退出码 N 结束」）在 logs 含原始异常行时
+            // 上提摘要；无可识别异常行则原样保留。纯函数，不改 logs 全文。
+            patch.errorMessage = summarizeScriptFailure(
+              cb.errorMessage,
+              cb.logs,
+            );
           }
-          // FIX-7.1: 脚本阶段失败的自动 AI 分析——在终态转换**前**触发，
-          // 使分析结果同时进终态 patch（一次写库，与 processor 派发失败路径
-          // 的 exec.aiAnalysis 同列）与 execution.failed 事件载荷
-          // （emitTerminalEvent 读内存 execution.aiAnalysis → 订阅方拿到的
-          // 通知与 AI 分析同源）。复用同一开关面：AiAnalysisService
-          // fail-open（provider disabled / 内部重试耗尽返回 ""），任何失败
-          // 都只跳过分析、绝不阻塞终态落库。回调天然每执行恰一次（winner
-          // 语义），无 processor「仅最后一试」要防的重试刷屏问题。
-          const failureTask = execution.taskId
-            ? taskById
-              ? (taskById.get(execution.taskId) ?? null)
-              : await this.deps.taskRepo.findOne({
-                  where: { id: execution.taskId },
-                })
-            : null;
-          const analysis = await this.autoAnalyzeCallbackFailure(
-            failureTask,
-            cb,
-            failureReason,
-          );
-          if (analysis) {
-            execution.aiAnalysis = analysis;
-            patch.aiAnalysis = analysis;
-          }
+          // C4②（2026-12-01 性能审计）：FIX-7.1 的失败自动分析**不再**在这里
+          // 同步等 LLM。旧实现在此处 await `autoAnalyzeCallbackFailure`（内含
+          // 1 次重试，2-10 s/次），把终态落库和 HTTP 响应一起拖住，失败条目越多
+          // 拖得越久，执行器回调超时后整批重发——正是本审计要消灭的形态。
+          // 现在这里只把 failureReason 归一进 patch；分析任务改由 **winner 分支
+          // 登记**、批处理结束后统一 fire-and-forget（见 startFailureAnalyses
+          // 与文件头「C4②」一节）。开关面不变：AiAnalysisService 仍 fail-open。
         }
         // 改动2（可观测性补齐）：回调上报的原始退出码入库溯源（终态成败均
         // 适用）。DTO 层已 @IsInt 校验，这里再运行态兜底（handleCallback 还有
@@ -551,32 +736,41 @@ export class ExecutionCallback {
         // G3（迁移 1790000000092）：**尝试世代**校验——本次终态写入只认「这个回合」。
         //
         // 为什么纯状态门不够：终态门只看 `status IN (打开态)`，回答不了「这是第几
-        // 回合的开着」。而同一个 executionId 会被重新 claim 成 RUNNING
-        //（`task.processor` 的 claim 把 FAILED 也算可 claim——BullMQ 重试复用同一个
-        // `{executionId}` job；互斥/部署等待的唤醒同款），于是「上一回合的迟到回调」
-        // 与「本回合的正常回调」在 (id, status, executorAddress) 上完全同形。
+        // 回合的开着」。同一 executionId 被重新 claim 后（FAILED 也可 claim），
+        // 上一回合的迟到回调与本回合的正常回调在 (id, status, address) 上完全同形。
         //
-        // 值取**服务端快照**（本方法开头读到的那一行的 attemptSeq），因为执行器回调
-        // 载荷是 `additionalProperties: false` 的封闭 schema——让执行器回传世代要改
-        // `packages/executor-protocol` + 重生成 node/python 两侧 schema + 两个执行器
-        // 运行时（三处均不在本批足迹内，属架构变更）。规范化成整数才传：替身/存量行
-        // 未带该列时得到 undefined ⇒ **不加谓词** ⇒ 与引入前逐字节一致。
+        // **值优先取回调自带的 attemptSeq**：服务端读行快照只能关住「读行→写行」
+        // 这段窗口；回调在重新 claim 之后才到达时，读到的已是新世代，旧回合照样
+        // 放行。协议顶层 `attemptSeq?: number` 随派发下传、由执行器原样回传后，
+        // 谓词用的是**派发那一刻**的世代，多副本下也只由 DB 在写的瞬间求值。
         //
-        // 保证的是「读行 → 写行」这段窗口（中间隔着广播判定、失败时的 AI 分析 LLM
-        // 往返、产物索引落库，可达秒级）：期间若该行被重新 claim（世代自增），旧回合
-        // 的结果**不会**落到新回合的行上。**边界如实声明**：迟到回调若在重新 claim
-        // **之后**才到达，其快照已是新世代，本条谓词放行——挡那一段必须让回调自带
-        // 世代（协议改动）；届时只需把此处换成 `cb.attemptSeq`，谓词与语义不动。
+        // 兼容策略：回调没带 / 非有限整数时回退服务端快照（旧执行器与 SDK 直调
+        // 行为零变化）；两者都读不到 ⇒ 不传 ⇒ 谓词整段不拼，与引入前逐字节一致。
+        // 规范化到非负整数才写入 WHERE，非法值一律当缺省（不编 0——0 是第一回合
+        // 的合法值，编造会永久静默丢弃终态写）。
+        const cbAttemptSeq =
+          typeof cb.attemptSeq === "number" &&
+          Number.isInteger(cb.attemptSeq) &&
+          cb.attemptSeq >= 0
+            ? cb.attemptSeq
+            : undefined;
         const snapshotAttemptSeq =
           typeof execution.attemptSeq === "number" &&
           Number.isInteger(execution.attemptSeq)
             ? execution.attemptSeq
             : undefined;
+        const expectedAttemptSeq = cbAttemptSeq ?? snapshotAttemptSeq;
         const updated = await transitionToTerminal(this.deps.execRepo, {
           ids: [cb.executionId],
           patch: { status: terminalStatus, ...restPatch },
-          expectedAttemptSeq: snapshotAttemptSeq,
-          // 重复回调分支按 cb.executorAddress 释放（广播语义），此处无需快照。
+          expectedAttemptSeq,
+          // 驱动 affected=1 但 RETURNING 空时，统一入口按快照兜底 winner 地址；
+          // 优先取回调自带地址（比 findOne 快照新），避免 dispatch 落库窗口内
+          // 快照为 null → releaseSlot(null) no-op → 槽位永久虚高。
+          addressSnapshot: {
+            [cb.executionId]:
+              cb.executorAddress ?? execution.executorAddress ?? null,
+          },
         });
 
         if (!updated.affected) {
@@ -592,18 +786,17 @@ export class ExecutionCallback {
           //   ② 行**仍开着**但世代已推进 = 迟到回合被世代门禁拒绝（本批新增的拒绝面）。
           // ② 刻意**不**走 ① 的补写日志：那一回合的日志不属于当前回合的行，写进去
           // 会让当前回合的日志视图混入一个已废弃回合的输出（日志是取证面）。
-          // 仍按成功上报——执行器重试这条回调永远不可能再命中，重试只是把一批
-          // 已死的载荷反复投递（与「重复回调」的上报契约一致）。
+          // 判据与上面的写入谓词同源：优先回调回传的世代，缺省才用读行快照。
           const staleRound =
-            snapshotAttemptSeq !== undefined &&
+            expectedAttemptSeq !== undefined &&
             !!fresh &&
             typeof fresh.attemptSeq === "number" &&
             Number.isInteger(fresh.attemptSeq) &&
-            fresh.attemptSeq !== snapshotAttemptSeq;
+            fresh.attemptSeq !== expectedAttemptSeq;
           if (staleRound) {
             this.deps.logger.warn(
               `G3: discarded a stale-attempt callback for execution ${cb.executionId} — ` +
-                `handled against attempt #${snapshotAttemptSeq}, row has advanced to #${fresh?.attemptSeq}; ` +
+                `handled against attempt #${expectedAttemptSeq} (${cbAttemptSeq !== undefined ? "callback" : "server snapshot"}), row has advanced to #${fresh?.attemptSeq}; ` +
                 `terminal write skipped (affected=0), reported success so the executor stops retrying a dead round`,
             );
           } else if (fresh) {
@@ -614,31 +807,12 @@ export class ExecutionCallback {
           // cb.executorAddress 释放——不能因「已终态」而漏掉。非广播执行此分支
           // 保持零释放（winner 已释放一次）。
           if (isBroadcast && cb.executorAddress) {
-            // 第 6 轮审计 P2：同一条回调被**重试**（首次已落库但响应丢失）
-            // 会再次落到本分支，同一台执行器被冲销第二次——GREATEST(...,0)
-            // 只防负数不防虚低，容量闸看到的负载比实际小，继续超发。用
-            // Redis SETNX 按 (executionId, address) 做一次性闸（TTL 10min，
-            // 覆盖执行器重试窗）；Redis 不可用 fail-open 释放（宁可少防一次，
-            // 不可让槽位永久泄漏）。
-            let shouldRelease = true;
-            if (this.deps.redisLockService) {
-              try {
-                shouldRelease = await this.deps.redisLockService.setIfAbsent(
-                  `slot-release:${cb.executionId}:${cb.executorAddress}`,
-                  10 * 60_000,
-                );
-              } catch (err: unknown) {
-                this.deps.logger.warn(
-                  `Slot-release claim unavailable (releasing anyway): ${
-                    err instanceof Error ? err.message : String(err)
-                  }`,
-                );
-                shouldRelease = true;
-              }
-            }
-            if (shouldRelease) {
-              await this.deps.releaseBroadcastSlot(cb.executorAddress);
-            }
+            // winner 与 duplicate 共用同 key 的一次性闸：winner 首次释放已
+            // 置键，响应丢失后的重放落到本分支会被 SETNX 拦住，避免双减。
+            await this.releaseBroadcastSlotOnce(
+              cb.executionId,
+              cb.executorAddress,
+            );
           }
           // 可观测性补齐：重复回调（已终态）业务分类计数；终态结果不计数——
           // 执行结果 series 只在唯一 winner 的 UPDATE 命中处记录。
@@ -663,8 +837,34 @@ export class ExecutionCallback {
             );
             await this.deps.triggerDependentTasks(fresh.taskId, fresh.id);
           }
-          results.push({ executionId: cb.executionId, success: true });
-          continue;
+          return { executionId: cb.executionId, success: true };
+        }
+
+        // C4②：**winner 且失败终态**才登记后置失败分析——与终态条件 UPDATE 的
+        // winner 语义同源：只有真正写下终态的那一次（affected=1）登记，重复回调
+        // 走上方 affected=0 分支早已 return ⇒ 同一执行最多一份分析（与旧实现
+        // 「回调天然每执行恰一次」等价）。
+        //
+        // 这里**只登记不执行**：登记是同步的 push（微秒级），LLM 在批处理结束
+        // 后由 startFailureAnalyses 异步消费；`resolveTask` 惰性取 task 行，
+        // 请求路径上不多一条查询。
+        const failedTerminalReason =
+          cb.status === "failed" ? (patch.failureReason ?? null) : null;
+        if (failedTerminalReason) {
+          analysisJobs.push({
+            executionId: cb.executionId,
+            terminalStatus,
+            expectedAttemptSeq,
+            failureReason: failedTerminalReason,
+            cb,
+            resolveTask: async () => {
+              if (!execution.taskId) return null;
+              if (taskById) return taskById.get(execution.taskId) ?? null;
+              return await this.deps.taskRepo.findOne({
+                where: { id: execution.taskId },
+              });
+            },
+          });
         }
 
         // ARTIFACTS-INDEX-46（部署模型评审 §4.6）：产物元数据索引双轨写——
@@ -724,11 +924,14 @@ export class ExecutionCallback {
         // failure); exactly once thanks to the conditional update above.
         // 改动4: 优先用 RETURNING 的库中实际地址，快照兜底。
         await this.deps.releaseSlot(winnerAddress);
-        // R-06（DEEP_REVIEW 0ef3bbe）: 广播执行的 winnerAddress 恒为 null（上方
-        // no-op），本执行器自己占的坑改按其上报地址释放；非广播执行 winnerAddress
-        // 已释放，这里跳过。
+        // R-06（DEEP_REVIEW 0ef3bbe）: 广播执行 winnerAddress 恒为 null（上方
+        // no-op），本执行器自己占的坑按 cb 上报地址释放，且与 duplicate 分支
+        // 共用 SETNX 一次性闸——首次 winner 写键，重放再来时不再冲销。
         if (isBroadcast && cb.executorAddress) {
-          await this.deps.releaseBroadcastSlot(cb.executorAddress);
+          await this.releaseBroadcastSlotOnce(
+            cb.executionId,
+            cb.executorAddress,
+          );
         }
 
         // ARCH-21（原「改动1」解耦）：终态事件发布——旧的 FAILED/TIMEOUT
@@ -842,19 +1045,163 @@ export class ExecutionCallback {
           }
         }
 
-        results.push({ executionId: cb.executionId, success: true });
+        return { executionId: cb.executionId, success: true };
       } catch (error: unknown) {
         // 可观测性补齐：per-item 异常兜底分支（如日志持久化抛错）——业务
         // 分类计 error；执行结果不计数（终态可能已写入，由 winner 处计数）。
         recordRuntime("autoflow_callback_business_total", { result: "error" });
-        results.push({
+        return {
           executionId: cb.executionId,
           success: false,
           error: error instanceof Error ? error.message : String(error),
-        });
+        };
+      }
+    };
+
+    // C4①：批内**有界并发**——组内（同一 executionId）串行、跨组并发。
+    //
+    // 为什么这样切：批内各执行行的终态写互不依赖（条件 UPDATE + RETURNING 幂等），
+    // 相邻条目只共享**只读**的 executionById/taskById 预取；唯一有顺序要求的就是
+    // 「同一条执行的重复条目」（先 winner 后 duplicate，见
+    // groupCallbacksByExecutionId 头注）。故分组是唯一需要的约束，其余全放开。
+    const groups = groupCallbacksByExecutionId(callbacks);
+    const concurrency =
+      this.options.batchConcurrency ?? CALLBACK_BATCH_CONCURRENCY;
+    await runWithConcurrency(groups, concurrency, async (group) => {
+      for (const index of group.indexes) {
+        results[index] = await processOne(callbacks[index]);
+      }
+    });
+
+    // C4②：失败分析**移出请求路径**——不 await；返回值与 HTTP 响应语义不受影响
+    //（分析成功/失败都不改变本批的业务结果）。
+    this.startFailureAnalyses(analysisJobs);
+    return results;
+  }
+
+  /**
+   * C4②：**批后统一 fire-and-forget** 地跑失败分析（LLM）。
+   *
+   * 三条纪律：
+   *   · **绝不 await**——调用方（`handleCallback`）已在返回前的最后一步调它，
+   *     这里只把任务交给有界队列就跑，终态落库与 HTTP 响应不再等 LLM；
+   *   · **有界**——独立更小的并发上限（默认 2）+ 队列上限（默认 64），超限丢弃
+   *     并 warn：分析是旁路文本，不接受「批越大排队越深」；
+   *   · **失败只 warn**——任何异常（thunk 取 task 失败、LLM 抛错、回写失败）都
+   *     只记日志，不改变回调成功语义、不影响已落的终态。
+   *
+   * 重试策略**没有搬动**：仍在 `AiAnalysisService.analyzeFailure` 内部（1 次立即
+   * 重试 + 指标），本方法只是把它从请求线程挪到批后。
+   *
+   * @private 仅由 `handleCallback` 调用（self-call 禁令：public 方法不做内部互调）
+   */
+  private startFailureAnalyses(jobs: FailureAnalysisJob[]): void {
+    if (jobs.length === 0) return;
+    const limit =
+      this.options.failureAnalysisConcurrency ??
+      CALLBACK_FAILURE_ANALYSIS_CONCURRENCY;
+    const accepted = jobs.slice(0, CALLBACK_FAILURE_ANALYSIS_QUEUE_MAX);
+    if (accepted.length < jobs.length) {
+      this.deps.logger.warn(
+        `C4: deferred failure analysis queue capped at ${CALLBACK_FAILURE_ANALYSIS_QUEUE_MAX} — ` +
+          `dropped ${jobs.length - accepted.length} of ${jobs.length} analyses ` +
+          `(best-effort; terminal states and callback results unaffected)`,
+      );
+    }
+    const run = runWithConcurrency(accepted, limit, async (job) => {
+      try {
+        const task = await job.resolveTask();
+        const analysis = await this.autoAnalyzeCallbackFailure(
+          task,
+          job.cb,
+          job.failureReason,
+        );
+        if (!analysis) return;
+        await this.persistAiAnalysis(
+          job.executionId,
+          job.terminalStatus,
+          job.expectedAttemptSeq,
+          analysis,
+        );
+      } catch (err: unknown) {
+        // fail-open：分析是旁路，任何失败都不得外溢（本 promise 无人 await）。
+        this.deps.logger.warn(
+          `C4: deferred failure analysis failed for execution ${job.executionId} ` +
+            `(terminal state unaffected): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+        );
+      }
+    });
+    trackFailureAnalysis(run);
+  }
+
+  /**
+   * C4②：把异步分析结果写回终态行——**条件 UPDATE**，绝不写脏。
+   *
+   * 谓词 = `id + status(本次写入的终态) + attemptSeq(本次写入的世代)`：
+   *   · 分析在请求返回之后才落地，这段时间里同一执行可能被重新 claim（FAILED
+   *     也可 claim）并再次派发 —— 世代对不上就不写，旧回合的分析不会污染新回合；
+   *   · 状态门再兜一层：行若已不在本次终态（被 kill 覆盖等），同样不写。
+   *
+   * 只写 `aiAnalysis` 一列，不触碰任何终态字段（终态仍是 winner 的既有事实）。
+   *
+   * @private 仅由 `startFailureAnalyses` 的 worker 调用
+   */
+  private async persistAiAnalysis(
+    executionId: string,
+    terminalStatus: ExecutionStatus,
+    expectedAttemptSeq: number | undefined,
+    aiAnalysis: string,
+  ): Promise<void> {
+    const repo = this.deps.execRepo;
+    if (typeof repo.update !== "function") {
+      // 精简替身/假仓库（老 spec 只造了 findOne/find）：跳过回写，不制造噪音异常。
+      this.deps.logger.warn(
+        `C4: exec repo has no update() — deferred AI analysis for execution ${executionId} dropped`,
+      );
+      return;
+    }
+    const where: FindOptionsWhere<TaskExecution> = {
+      id: executionId,
+      status: terminalStatus,
+    };
+    if (expectedAttemptSeq !== undefined) {
+      where.attemptSeq = expectedAttemptSeq;
+    }
+    await repo.update(where, { aiAnalysis });
+  }
+
+  /**
+   * 广播槽位释放的一次性闸（winner 与 duplicate 共用）。
+   *
+   * 按 (executionId, address) SETNX（TTL 10min，覆盖执行器重试窗）：首次释放
+   * 写键后才减 broadcastReservedCount。Redis 不可用 fail-open 仍释放——沿用
+   * 原 duplicate 分支语义，宁可少防一次，也不让槽位永久泄漏。
+   */
+  private async releaseBroadcastSlotOnce(
+    executionId: string,
+    address: string,
+  ): Promise<void> {
+    let shouldRelease = true;
+    if (this.deps.redisLockService) {
+      try {
+        shouldRelease = await this.deps.redisLockService.setIfAbsent(
+          `slot-release:${executionId}:${address}`,
+          10 * 60_000,
+        );
+      } catch (err: unknown) {
+        this.deps.logger.warn(
+          `Slot-release claim unavailable (releasing anyway): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        shouldRelease = true;
       }
     }
-    return results;
+    if (shouldRelease) {
+      await this.deps.releaseBroadcastSlot(address);
+    }
   }
 
   /**

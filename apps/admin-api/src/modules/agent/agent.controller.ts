@@ -1,3 +1,5 @@
+/** ALLOW: Agent 控制器聚合会话/审批/触发器/配置全部 HTTP 面，新增定时巡检配置端点后拆分属独立重构任务。 */
+import { ModuleRef } from "@nestjs/core";
 import {
   Body,
   Controller,
@@ -5,7 +7,9 @@ import {
   Logger,
   Param,
   Post,
+  Put,
   Query,
+  Req,
   UseGuards,
   Optional,
 } from "@nestjs/common";
@@ -28,20 +32,25 @@ import {
 import { InjectQueue } from "@nestjs/bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
+import type { Request } from "express";
 import type { Queue } from "bullmq";
 import type { Repository } from "typeorm";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
-import {
-  AgentSessionService,
-  buildEventBody,
-} from "./runtime/agent-session.service";
+import { AgentSessionService } from "./runtime/agent-session.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
+import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.service";
+import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
+import { parseApprovalPhrase } from "./runtime/approval-phrases";
+import {
+  appendToolCallStatusChangedEvent,
+  isApprovalSelfDecision,
+} from "./runtime/agent-approval-wakeup.service";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AGENT_QUEUE_NAME, type AgentJobData } from "./runtime/agent.processor";
@@ -53,6 +62,7 @@ import {
 } from "./entities/agent-session.entity";
 import {
   IsIn,
+  IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
@@ -69,6 +79,10 @@ import {
   AgentSessionListResponseDto,
   AgentSessionResumeResponseDto,
 } from "./dto/agent-response.dto";
+// 审批处置响应（grant/deny/phrase 共用）：resumeReason 需在 OpenAPI 中声明。
+import { AgentApprovalDecisionResponseDto } from "./dto/agent-interaction.dto";
+// 终态屏障恢复口：resume 成功 reopen 后必须显式清理，否则后到 running 帧被吞。
+import { AgentEventStreamService } from "./runtime/agent-event-stream.service";
 // R278：待办收件箱的服务端聚合（S1）。新 provider，controller 只加两条薄路由。
 import { AgentInboxService } from "./runtime/agent-inbox.service";
 import {
@@ -96,6 +110,26 @@ import { AgentExecutionConfirmationService } from "./runtime/agent-execution-con
 // 同面（class 级 JwtAuthGuard + ADMIN），不进 metrics 的 @Public 抓取面。
 import { NorthStarMetricsService } from "./runtime/north-star-metrics.service";
 import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
+// N8：waiting_input 期 steer 意图的 inbox（本地 Map + 跨副本 Redis list）。
+import { SteerInboxService } from "./runtime/steer-inbox.service";
+// ADR-045 发布结果可见性：审计/重试说明外提，避免 decideApproval 破体量棘轮。
+import { auditReleaseOutcome } from "./runtime/release-outcome.audit";
+// W1-S2：deny 后保守自动恢复（独立 collaborator，避免本棘轮文件增长）。
+import {
+  maybeResumeAfterDeny,
+  type DenyResumeResult,
+} from "./runtime/agent-deny-resume.collaborator";
+// 定时环境巡检开关（中台配置优先 / env 兜底）：读面与 service 的 cron tick
+// 共用 AGENT_TRIGGER_CRON_CONFIG_KEY + parseCronEnabled 同一口径。
+import {
+  AGENT_TRIGGER_CRON_CONFIG_KEY,
+  parseCronEnabled,
+} from "./trigger/agent-trigger.service";
+import {
+  AgentTriggerConfigDto,
+  AgentTriggerConfigResponseDto,
+  AgentTriggerConfigUpdateResponseDto,
+} from "./dto/agent-trigger-config.dto";
 
 /**
  * R279：把 `since` query（ISO-8601）解析成 `Date`；**解析不出 ⇒ `undefined`（不筛）**。
@@ -142,10 +176,21 @@ export class CreateAgentSessionDto {
   scope?: Record<string, unknown>;
 }
 
+/** N8：POST /api/agent/sessions/:id/steer 的请求体。 */
+export class AgentSteerDto {
+  @ApiProperty({ description: "用户追加的 steer 正文（步边界注入下一轮模型）" })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4000)
+  content: string;
+}
+
 /**
  * P2：Agent HTTP 面。
  *
- * 权限：**全部 ADMIN-only**。理由与既有 ai 模块（N11/R11）一致——AI 配置面
+ * 权限：**默认全部 ADMIN-only**；GCO §5 仅 `approvals/pending` 与 `inbox/counts`
+ * 两个只读端点在方法级放行给普通用户（且按会话归属过滤，见 AgentInboxService）。
+ * 理由与既有 ai 模块（N11/R11）一致——AI 配置面
  * 能改出站目标、能烧配额；Agent 更进一步，它能**改系统状态**（P3 之后）。
  * 一个能自主操作生产系统的入口，绝不能对普通用户开放。
  * 全局 RolesGuard 读 `@Roles` 元数据，无需额外 @UseGuards。
@@ -229,6 +274,10 @@ export class AgentController {
      */
     @Optional()
     private readonly confirmation?: AgentExecutionConfirmationService | null,
+    // ADR-045：系统代理发布——granted 的 sop_publish 审批单经 ModuleRef 惰性取
+    // ReleaseApprovalService（避免 agent↔workbench 反向 DI 环），缺席只 warn。
+    @Optional()
+    private readonly moduleRef?: ModuleRef | null,
     /**
      * R327：北极星双口径周报读面。
      *
@@ -239,7 +288,88 @@ export class AgentController {
      */
     @Optional()
     private readonly northStarMetrics?: NorthStarMetricsService | null,
+    /**
+     * N8：steer inbox provider。
+     *
+     * ⚠️ **同样追加在末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/R327
+     * 教训）：既有 spec 用定位参数装配本 controller，插在中间会让它们整体错位。
+     * 生产装配里 provider 由 AgentModule 注册；缺席时端点显式 503，绝不回
+     * 200 空信封。
+     */
+    @Optional()
+    private readonly steerInbox?: SteerInboxService | null,
+    /**
+     * 终态屏障清理口（同 R202/R205 教训，追加末尾 + @Optional）：
+     * 生产由 AgentModule 注入；单测缺席时 resume 的状态机语义逐字不变。
+     */
+    @Optional()
+    private readonly eventStream?: AgentEventStreamService | null,
   ) {}
+
+  /**
+   * 定时环境巡检开关读面（ADMIN-only，类级 JwtAuthGuard + RolesGuard 已覆盖）。
+   *
+   * 中台系统配置行优先；缺键/读异常 → 回落 env（AGENT_TRIGGER_CRON_ENABLED）。
+   * 与 AgentTriggerService.isCronEnabled() 共用同一 key + parseCronEnabled +
+   * fallback 口径，保证「页面看到的」===「cron tick 实际用的」。
+   */
+  @Get("trigger-config")
+  @ApiOperation({ summary: "读取定时环境巡检开关（中台优先 / env 兜底）" })
+  @ApiOkResponse({ type: AgentTriggerConfigResponseDto })
+  async getTriggerConfig(): Promise<AgentTriggerConfigResponseDto> {
+    const cron = "0 5 * * * *";
+    const fallback =
+      this.config?.get<boolean>(AGENT_TRIGGER_CRON_CONFIG_KEY) !== false;
+    if (!this.systemConfig) {
+      return { cronEnabled: fallback, source: "environment", cron };
+    }
+    try {
+      const row = await this.systemConfig.findOne(
+        AGENT_TRIGGER_CRON_CONFIG_KEY,
+      );
+      // 有键 → 以 DB 为准（value 非法时 parseCronEnabled 回落 fallback，但 source
+      // 仍记 database——键确实存在，便于运维识别「中台写了个坏值」）。
+      return {
+        cronEnabled: parseCronEnabled(row?.value, fallback),
+        source: "database",
+        cron,
+      };
+    } catch {
+      // 缺键（CONFIG_ITEM_NOT_FOUND）或读异常 → env 兜底。
+      return { cronEnabled: fallback, source: "environment", cron };
+    }
+  }
+
+  /** 定时环境巡检开关写面（ADMIN-only）；upsert 内部落历史 + 审计 + 缓存失效。 */
+  @Put("trigger-config")
+  @ApiOperation({ summary: "设置定时环境巡检开关（写入中台系统配置）" })
+  @ApiOkResponse({ type: AgentTriggerConfigUpdateResponseDto })
+  async putTriggerConfig(
+    @Body() dto: AgentTriggerConfigDto,
+    @CurrentUser() user?: AuthUser | null,
+    @Req() req?: Request,
+  ): Promise<AgentTriggerConfigUpdateResponseDto> {
+    if (!this.systemConfig) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const cronEnabled = dto.cronEnabled === true;
+    await this.systemConfig.upsert(
+      {
+        key: AGENT_TRIGGER_CRON_CONFIG_KEY,
+        value: String(cronEnabled), // 'true' | 'false'
+        valueType: "boolean",
+        description: "定时环境巡检开关",
+      },
+      {
+        userId: user?.id != null ? user.id : undefined, // PK-21：integer 直传
+        username: user?.username,
+        ipAddress: req?.ip,
+      },
+    );
+    // 缓存失效 + 跨实例广播由 SystemConfigService.upsert 的 finally 保证；
+    // 写后本进程立即可见（下个 cron tick 读到新值）。
+    return { ok: true, cronEnabled };
+  }
 
   @Get("sessions")
   @ApiOperation({ summary: "列出 Agent 会话（最新在前）" })
@@ -269,6 +399,8 @@ export class AgentController {
      * 的「非法深链安全回落、绝不 400」同一契约），绝不因一个坏 query 让整页 500。
      */
     @Query("since") since?: string,
+    // Round16 读面过滤：追加在末尾，既有定位参数装配的 spec 不受影响。
+    @CurrentUser() user?: AuthUser | null,
   ) {
     const result = await this.sessions.list({
       kind,
@@ -285,6 +417,7 @@ export class AgentController {
       page: page ? parseInt(page, 10) : undefined,
       pageSize: pageSize ? parseInt(pageSize, 10) : undefined,
       since: parseSinceParam(since),
+      viewer: user ?? null,
     });
     return result;
   }
@@ -564,6 +697,12 @@ export class AgentController {
           reason: "会话状态已变化或上下文已被清理，请刷新后重试",
         };
       }
+      // reopenForResume 的条件写成功 = 新世代。直接清掉事件流侧的终态屏障，
+      // 否则终态先到后到达的 running/started 帧会被永久吞掉，前端卡在「终态」
+      // 而后台实际已重新开跑。不再传 stepSeq/eventSeq —— 它们不是同一计数器，
+      // 传哪一个都会让 epoch 守卫误判成旧世代而拒绝清理。未 reopen / 拒绝路径
+      // 不清理。
+      this.eventStream?.clearTerminalForResume(id);
     }
 
     await this.enqueueResume(session, "resume:manual");
@@ -572,17 +711,14 @@ export class AgentController {
 
   private enqueueResume(
     session: AgentSession,
-    reason: "resume:manual" | "resume:approval",
+    reason: "resume:manual" | "resume:approval" | "resume:approval_denied",
   ) {
     const { id: sessionId, totalSteps } = session;
     return this.queue.add(
       "run",
       { sessionId, reason, expectTotalSteps: totalSteps },
-      manualResumeJobOptions(
-        sessionId,
-        totalSteps,
-        session.status === "failed",
-      ),
+      // prettier-ignore
+      manualResumeJobOptions(sessionId, totalSteps, session.status === "failed"),
     );
   }
 
@@ -601,6 +737,93 @@ export class AgentController {
   // 「真的可审批」的另一半：申请在 ToolExecutorService.requestApproval 落库，
   // 这里提供人工处置端点，批准后复用既有 resume 链路恢复会话。
 
+  /** 四眼原则的统一抛出口：判定收在纯函数 `isApprovalSelfDecision`。 */
+  private assertNoSelfApproval(
+    session: AgentSession,
+    username: string,
+    toolName: string,
+    /** 当前登录用户 id：workbench 建单写的是 `user:<id>`，只传 username 会漏判。 */
+    userId?: number | string | null,
+  ): void {
+    if (
+      isApprovalSelfDecision({
+        createdBy: session.createdBy,
+        username,
+        userId,
+        toolName,
+        config: this.config,
+      })
+    ) {
+      throw new AppError("AGENT_APPROVAL_SELF_DENIED");
+    }
+  }
+
+  /**
+   * 审批决定落地后的**共享副作用**（grant / deny / phrase 三条入口共用）。
+   *
+   * 为什么不放在 `decide` / `decideByPhrase` 里：那两层只负责条件写与事件，
+   * 恢复队列与台账 settle 需要会话快照与 controller 的 queue 端口；抽到这里
+   * 才能让 phrase 路径与 grant 路径的行为逐字一致（phrase 曾经两步都不做，
+   * 会话卡在 waiting_input、台账停在 awaiting_approval）。
+   *
+   * · granted → 仅当会话（重读后的最新态）挂在 waiting_input 且没有其它
+   *   pending 单时入队 `resume:approval`；重读失败沿用处置前快照。
+   * · denied  → 按 approvalKey 把 awaiting_approval 台账行条件写成 denied；
+   *   **只有真的命中行**（affected > 0）才补 `tool_call_status_changed`。
+   *
+   * @returns 本次决定是否触发了恢复入队，以及未恢复的具体原因
+   *   （写进响应 `resumed` / `resumeReason`）。
+   */
+  private async applyApprovalDecisionEffects(input: {
+    sessionId: string;
+    approvalKey: string;
+    decision: "granted" | "denied";
+    decidedBy: string;
+    session: AgentSession;
+  }): Promise<DenyResumeResult> {
+    const { sessionId, approvalKey, decision, decidedBy, session } = input;
+    if (decision === "denied") {
+      const settled = await this.sessions.settleToolCallByApprovalId(
+        approvalKey,
+        "denied",
+        `已被 ${decidedBy} 人工拒绝（审批单 ${approvalKey}）——不得重试同一调用`,
+      );
+      // S7-G1：库里没变 ⇒ 事件也不能说变（并发输家不得写出「已拒绝」的事实）。
+      if (settled > 0) {
+        await this.emitToolCallSettledEvents(sessionId, approvalKey);
+      }
+      // W1-S2：deny 后保守自动恢复——仅 waiting_input 且无其它 pending 单时入队，
+      // 判定体在独立 collaborator（避免本棘轮文件增长）；异常不再吞成 false，
+      // reason 由 decideApproval 透出为 `resumeReason`。
+      return await maybeResumeAfterDeny(
+        this.sessions,
+        this.approvals,
+        (s, reason) => this.enqueueResume(s, reason),
+        sessionId,
+        session,
+      );
+    }
+
+    // granted：worker 可能先落 pending 单、后 markWaiting；处置时旧快照还是
+    // running，而 markWaiting 触发的 wakeup probe 见单仍 pending 会直接 return。
+    // 这里在 decide 成功后重读会话，用最新 status/totalSteps 判定并入队。
+    let freshSession = session;
+    try {
+      const reread = await this.sessions.findById(sessionId);
+      if (reread) freshSession = reread;
+    } catch {
+      // 重读异常：沿用处置前快照，不制造新的崩溃面。
+    }
+    if (
+      freshSession.status === "waiting_input" &&
+      !(await this.approvals.hasPendingForSession(sessionId))
+    ) {
+      await this.enqueueResume(freshSession, "resume:approval");
+      return { resumed: true };
+    }
+    return { resumed: false };
+  }
+
   /** 审批单处置的共享体：approve 与 deny 只差 decision 值。 */
   private async decideApproval(
     sessionId: string,
@@ -618,73 +841,50 @@ export class AgentController {
     if (approval.sessionId !== session.id) {
       throw new AppError("AGENT_APPROVAL_SESSION_MISMATCH", { sessionId });
     }
-    // G4（OSS 对照审计）：四眼原则——发起人不能批准自己发起的会话的审批单。
-    // 默认关闭（单人部署/演示会被卡死），部署方显式开启后生效；发起人缺失
-    // （存量行 NULL）时不可判定，只 warn 不拦（不假装有策略）。
-    if (
-      decision === "granted" &&
-      this.config?.get<boolean>("agent.policy.blockSelfApproval") === true &&
-      session.createdBy
-    ) {
-      if (session.createdBy === `user:${user.username}`) {
-        throw new AppError("AGENT_APPROVAL_SELF_DENIED");
-      }
+    // G4 / ADR-045：四眼判定收口到共享纯函数，grant 与 phrase 同一口径；
+    // 只在 granted（放行副作用）时校验，deny 不涉及「批自己的操作」。
+    if (decision === "granted") {
+      this.assertNoSelfApproval(
+        session,
+        user.username,
+        approval.toolName,
+        user.id,
+      );
     }
     // 条件写（pending → granted/denied）：并发处置撞上时后到者收 409。
-    const row = await this.approvals.decide(
-      approvalKey,
-      decision,
-      user.username,
-    );
+    // prettier-ignore
+    const row = await this.approvals.decide(approvalKey, decision, user.username);
     if (!row) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
-
-    // 处置结果的行为**按 decision 分流**（实施轮 #14 修）：
-    //
-    //   · granted → 若会话挂起在 waiting_input 且**没有其它仍在等的单**，
-    //     重新入队恢复（重放同一调用时闸门会读到 granted 并放行一次）。
-    //     仍有 pending 时先不恢复：恢复也只会立刻再次挂起，白烧一轮 LLM。
-    //   · denied  → **不自动恢复**。原实现 deny 同样 resume，而模型手里没有
-    //     「被拒绝」这一事实（回给它的最后一条是「已提交审批单」），最自然的
-    //     下一步就是重提同一调用 → 再生成一张单 → 管理员只能无限拒绝，
-    //     拒绝反而成了一个可持续驱动的执行/计费循环。这里把调用行按 denied
-    //     落库（台账可辨），管理员若想让它继续，显式 resume 即可——那时
-    //     rebuildMessages 会把「被拒绝」作为 tool 应答喂回模型。
-    if (decision === "denied") {
-      const settled = await this.sessions.settleToolCallByApprovalId(
-        approvalKey,
-        "denied",
-        `已被 ${user.username} 人工拒绝（审批单 ${approvalKey}）——不得重试同一调用`,
-      );
-      // S7-G1 第五阶段：台账行**真的**被条件写成 denied 之后，补一条状态事件。
-      // 判据是 `affected > 0`（而不是「deny 走到了这里」）：条件写钉住
-      // `status='awaiting_approval'`，命中 0 行说明这一行已被别的路径写过
-      // （已执行 / 已拒绝），**库里没变 ⇒ 事件也不能说变**——与 `approval_decided`
-      // 同一条纪律（并发输家不得写出「批了/拒了」的事实）。
-      if (settled > 0) {
-        await this.emitToolCallSettledEvents(sessionId, approvalKey);
-      }
-    }
-
-    let resumed = false;
-    if (
-      decision === "granted" &&
-      session.status === "waiting_input" &&
-      !(await this.approvals.hasPendingForSession(sessionId))
-    ) {
-      await this.enqueueResume(session, "resume:approval");
-      resumed = true;
-    }
+    // ADR-045：主管批准发布审批单 → 系统代理发布（业务人员/主管都不直接 publish）。
+    // 结果审计与重试说明在独立模块：失败只 warn + 落审计，不回滚批准。
+    await auditReleaseOutcome(
+      this.moduleRef,
+      this.logger,
+      sessionId,
+      approvalKey,
+      decision,
+      row.toolName,
+      user.username,
+    );
+    // 处置结果的行为按 decision 分流，判定体已抽到共享 helper，phrase 端点
+    // 走同一份：granted 仅当 waiting_input 且无其它 pending 才恢复；denied
+    // 先 settle 台账 + 发状态事件，再按同一保守判据决定是否自动恢复
+    // （旧注释写「denied 不自动恢复」与 helper 实现矛盾，已更正）。
+    const effects = await this.applyApprovalDecisionEffects({
+      sessionId,
+      approvalKey,
+      decision,
+      decidedBy: user.username,
+      session,
+    });
     return {
       ok: true,
-      approval: {
-        approvalKey: row.approvalKey,
-        status: row.status,
-        decidedBy: row.decidedBy,
-        decidedAt: row.decidedAt,
-      },
-      resumed,
+      // prettier-ignore
+      approval: { approvalKey: row.approvalKey, status: row.status, decidedBy: row.decidedBy, decidedAt: row.decidedAt },
+      resumed: effects.resumed,
+      ...(effects.reason ? { resumeReason: effects.reason } : {}),
     };
   }
 
@@ -751,75 +951,21 @@ export class AgentController {
     sessionId: string,
     approvalKey: string,
   ): Promise<void> {
-    try {
-      // A2 因果：这次 settle 是**被那条审批决定引起的**（管理员点了 deny）。
-      // 起因在循环外解析一次（`approvalKey` 同一时刻唯一），而且**必须自成一道
-      // try/catch**：`findEventSeqByRef` 可能不存在（既有单测替身只给
-      // `listToolCalls`/`settleToolCallByApprovalId`）或解析时抖动——那种情况下
-      // 只能丢掉**这条边**，绝不能连累下面的事件本身（旁路纪律：记账失败不得
-      // 让一条真实的事件迁移消失）。取到 NULL 时事件照写，读侧会标
-      // `resolvedBy: "heuristic"`——比「没有事件」好，比「假边」也诚实。
-      //
-      // 为什么起因不用 `tool_call_recorded`：这条迁移的**直接**原因是人按下了
-      // 拒绝，不是当初那次申请。指向申请会让「谁在什么时候拒的、之后才落 denied」
-      // 这段先后关系在因果图里消失（规则表 `tool_call_status_changed.cause` 的
-      // 第二个分支，也是规则里唯一允许偏离「指向发起事件」的情形）。
-      let causedBySeq: number | null = null;
-      try {
-        causedBySeq = await this.sessions.findEventSeqByRef(
-          sessionId,
-          "approval_decided",
-          { approvalKey, status: "denied" },
-        );
-      } catch (err: unknown) {
-        this.logger.debug(
-          `causation resolve skipped (event still appended): session=${sessionId} ` +
-            `key=${approvalKey} — ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-      const rows = await this.sessions.listToolCalls(sessionId);
-      for (const row of rows) {
-        // 只认「这次 settle 之后真的处于 denied」的那一行。存量行可能没有
-        // toolCallId（迁移 069 之前），没有身份就没法归属，宁可不发——投影那边
-        // 会把它记成 row_without_event，比一条归不到调用的状态事件诚实。
-        if (row.approvalId !== approvalKey) continue;
-        if (row.status !== "denied" || !row.toolCallId) continue;
-        await this.sessions.tryAppendEvent(sessionId, {
-          kind: "tool_call_status_changed",
-          causedBySeq,
-          payload: {
-            toolCallId: row.toolCallId,
-            toolName: row.toolName,
-            tier: row.tier,
-            status: row.status,
-            durationMs: row.durationMs ?? 0,
-            resultTruncated: row.resultTruncated === true,
-            hasResult: (row.resultJson ?? null) !== null,
-            // 存在性哨兵：投影与守卫脚本按它判断「事件说这里有错误文案」。
-            errorMessage: row.errorMessage ? "present" : null,
-            // 正文进事件（与 recordToolCall / updateToolCallByToolCallId 同形）：
-            // 拒绝文案必须钉在**这次迁移**上，否则「为什么被拒绝」会随台账行被
-            // 就地覆盖而丢失（见方法头注）。脱敏/截断/标记全交给既有实现。
-            body: {
-              result: buildEventBody(row.resultJson),
-              error: buildEventBody(row.errorMessage),
-            },
-          },
-        });
-      }
-    } catch (err: unknown) {
-      // 记账失败绝不能反向弄挂一次人工拒绝（纪律 2：事件是旁路）。
-      this.logger.warn(
-        `agent_events append failed (bypass — deny unaffected): ` +
-          `session=${sessionId} kind=tool_call_status_changed key=${approvalKey} — ` +
-          `${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    // 实现与旁路纪律已外提到共享模块，供 grant/deny/phrase 三条路径复用。
+    await appendToolCallStatusChangedEvent(
+      this.sessions,
+      this.logger,
+      sessionId,
+      approvalKey,
+    );
   }
 
   @Post("sessions/:id/approvals/:approvalKey/grant")
   @ApiOperation({ summary: "批准 Agent 审批单并恢复会话" })
-  @ApiOkResponse({ schema: { type: "object", additionalProperties: true } })
+  @ApiOkResponse({
+    type: AgentApprovalDecisionResponseDto,
+    description: "审批处置结果（含 deny 后自动恢复失败原因）",
+  })
   async grantApproval(
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
@@ -830,13 +976,140 @@ export class AgentController {
 
   @Post("sessions/:id/approvals/:approvalKey/deny")
   @ApiOperation({ summary: "拒绝 Agent 审批单" })
-  @ApiOkResponse({ schema: { type: "object", additionalProperties: true } })
+  @ApiOkResponse({
+    type: AgentApprovalDecisionResponseDto,
+    description: "审批处置结果（含 deny 后自动恢复失败原因）",
+  })
   async denyApproval(
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
     @CurrentUser() user: AuthUser,
   ) {
     return this.decideApproval(id, approvalKey, "denied", user);
+  }
+
+  /**
+   * N17：一句话审批的 HTTP 装配层。语义零重写——短语白名单、reset 拒绝、
+   * 策略指纹比对、once 条件写全在 `approvals.decideByPhrase` 里，这里只做
+   * 三件事：会话归属校验、取登录用户名、按**当前**策略快照重算指纹。
+   *
+   * `decidedBy` / `policyFingerprint` 均不接受请求体自报（DTO 里根本没有
+   * 这两个字段）——自报身份会冒批，自报旧指纹会绕过策略变更失效。
+   */
+  @Post("sessions/:id/approvals/:approvalKey/phrase")
+  // 显式再标一次 ADMIN（类级已有）：让「短语审批是 ADMIN-only」在方法元数据上
+  // 也能被守卫与契约检查直接钉住，不靠读类注释推断。
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "用审批短语处置 Agent 审批单（一次性授权）",
+    description:
+      "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录管理员，策略指纹由服务端当前策略快照重算，请求体自报一律忽略。",
+  })
+  @ApiOkResponse({ type: AgentApprovalDecisionResponseDto })
+  async decideApprovalByPhrase(
+    @Param("id") id: string,
+    @Param("approvalKey") approvalKey: string,
+    @Body() dto: ApprovalPhraseDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AgentApprovalDecisionResponseDto> {
+    const session = await this.sessions.requireById(id);
+    const approval = await this.approvals.findByKey(approvalKey);
+    if (!approval) {
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    if (approval.sessionId !== session.id) {
+      throw new AppError("AGENT_APPROVAL_SESSION_MISMATCH", { sessionId: id });
+    }
+    // ADR-045：发布审批单禁用 phrase 路径——phrase 整条曾无自批校验，申请人可
+    // 绕过四眼。发布审批只能走 grant 端点（那边由共享 guard 强制四眼）。
+    if (approval.toolName === "sop_publish") {
+      throw new AppError("VALIDATION_FAILED", {
+        detail: "发布审批必须用 grant 端点、不支持短语",
+      });
+    }
+    // G4 补齐：phrase 的 allow 与 grant 的 granted 是同一种放行决定，必须过
+    // 同一份四眼判定。解析只用于判定方向（allow 才拦），真正的短语校验与
+    // 条件写仍由 `decideByPhrase` 独占，不在这里重写一套语义。
+    if (parseApprovalPhrase(dto.phrase)?.kind === "allow") {
+      this.assertNoSelfApproval(
+        session,
+        user.username,
+        approval.toolName,
+        user.id,
+      );
+    }
+
+    // 指纹口径与闸门/落库侧同一份 computeApprovalPolicyFingerprint：读的是
+    // ConfigService 的当前值（boundary.resolveApprovalPolicy / resolveExecutableSourceGate
+    // 的 readBool 语义），而不是请求体给的字符串。配置读不到时 fail-closed：
+    // 显式 AppError + 中文 detail，不裸抛、不回退成「假定没变」。
+    const readBool = (key: string, fallback: boolean): boolean => {
+      const raw = this.config?.get<unknown>(key);
+      if (raw === undefined || raw === null || raw === "") return fallback;
+      if (typeof raw === "boolean") return raw;
+      const s = String(raw).trim().toLowerCase();
+      if (s === "true" || s === "1") return true;
+      if (s === "false" || s === "0") return false;
+      return fallback;
+    };
+    let policyFingerprint: string;
+    try {
+      policyFingerprint = computeApprovalPolicyFingerprint({
+        writeRequiresApproval: readBool(
+          "agent.policy.writeRequiresApproval",
+          false,
+        ),
+        dangerousRequiresApproval: readBool(
+          "agent.policy.dangerousRequiresApproval",
+          true,
+        ),
+        allowDangerous: readBool("agent.policy.allowDangerous", false),
+        executableSourceGate: readBool(
+          "agent.policy.executableSourceGate",
+          true,
+        ),
+      });
+    } catch (err: unknown) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail:
+          "无法读取当前审批策略快照，拒绝按短语处置审批单：" +
+          (err instanceof Error ? err.message : String(err)),
+      });
+    }
+
+    const row = await this.approvals.decideByPhrase(
+      approvalKey,
+      dto.phrase,
+      user.username,
+      policyFingerprint,
+    );
+    // 与 grant/deny 共用同一份决策副作用：allow → 条件满足时入队恢复；
+    // deny → settle 台账 + 补 tool_call_status_changed，再按保守判据自动恢复。
+    // 行快照为 null 说明条件写没拿到行，没有任何事实可据此记账，resumed 保持 false。
+    let effects: DenyResumeResult = { resumed: false };
+    if (row?.status === "granted" || row?.status === "denied") {
+      effects = await this.applyApprovalDecisionEffects({
+        sessionId: session.id,
+        approvalKey,
+        decision: row.status,
+        decidedBy: user.username,
+        session,
+      });
+    }
+    const response = {
+      ok: true,
+      approval: row
+        ? {
+            approvalKey: row.approvalKey,
+            status: row.status,
+            decidedBy: row.decidedBy,
+            decidedAt: row.decidedAt,
+          }
+        : null,
+      resumed: effects.resumed,
+      ...(effects.reason ? { resumeReason: effects.reason } : {}),
+    };
+    return response;
   }
 
   @Get("sessions/:id/approvals")
@@ -869,22 +1142,22 @@ export class AgentController {
    * （保持「非法深链安全回落」的既有契约）。
    */
   @Get("approvals/pending")
-  @ApiOperation({
-    summary: "列出跨会话的待审批单（含总数、截断与降级标记）",
-  })
+  // GCO §5：方法级放行覆盖类级 ADMIN；只放这两个只读端点，写面全部保持 ADMIN。
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "列出待我审批单（含总数、截断与降级标记）" })
   @ApiOkResponse({ type: AgentPendingApprovalsResponseDto })
   @ApiQuery({ name: "limit", required: false, type: String })
   async listPendingApprovals(
     @Query("limit") limit?: string,
+    @CurrentUser() user?: AuthUser,
   ): Promise<AgentPendingApprovalsResponseDto> {
     if (!this.inbox) {
       // ⚠️ 服务缺席 ⇒ 显式报不可用。回 `{items:[], total:0}` 会让运营以为
       // 「没有待办」，而事实是「读不到」——这正是本仓要消灭的那类假事实。
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
-    return this.inbox.pending({
-      limit: limit ? parseInt(limit, 10) : undefined,
-    });
+    const parsedLimit = limit === undefined ? undefined : parseInt(limit, 10);
+    return this.inbox.pending({ limit: parsedLimit, viewer: user });
   }
 
   /**
@@ -899,13 +1172,15 @@ export class AgentController {
    * `waitingSessions` 是**会话**数；两者**不可相加**（会话已含审批单）。
    */
   @Get("inbox/counts")
+  // GCO §5：同上，仅本只读计数端点方法级放行；其它 Agent 面仍继承类级 ADMIN。
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "收件箱各项计数（读不到时为 null，绝不伪装成 0）" })
   @ApiOkResponse({ type: AgentInboxCountsResponseDto })
-  async inboxCounts(): Promise<AgentInboxCountsResponseDto> {
-    if (!this.inbox) {
-      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
-    }
-    return this.inbox.counts();
+  async inboxCounts(
+    @CurrentUser() user: AuthUser,
+  ): Promise<AgentInboxCountsResponseDto> {
+    if (!this.inbox) throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    return this.inbox.counts({ viewer: user });
   }
 
   // ── R308: TTFV opt-in 授权闭环 ────────────────────────────────
@@ -1189,5 +1464,57 @@ export class AgentController {
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
     return this.northStarMetrics.report(asOf);
+  }
+
+  /**
+   * N8：waiting_input 期追加一条 steer 意图。
+   *
+   * 只写 inbox（本地 Map + 跨副本 Redis list），**不**入队 resume job、**不**
+   * 产生 step/LLM 调用——会话仍在等人工审批，模型此刻不在跑。真正注入发生在
+   * 运行时的下一个模型步边界（另一个副本的 worker 也能 drain 到）。终态/其它
+   * 状态 soft-fail，沿用 `resume` 端点的状态判定写法（200 + ok:false），绝不
+   * 复活死意图。
+   */
+  @Post("sessions/:id/steer")
+  @ApiOperation({
+    summary: "向 waiting_input 会话追加 steer 意图（下一轮步边界注入）",
+  })
+  @ApiCreatedResponse({
+    schema: { type: "object", additionalProperties: true },
+  })
+  async steer(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: AgentSteerDto,
+  ) {
+    if (!this.steerInbox) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const session = await this.sessions.requireById(id);
+    if (session.status !== "waiting_input") {
+      return {
+        ok: false,
+        parked: false,
+        wake: false,
+        reason: `会话不在 waiting_input（${session.status}），steer 未入队`,
+      };
+    }
+    const content = typeof dto?.content === "string" ? dto.content.trim() : "";
+    if (!content) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail: "steer content 不能为空",
+      });
+    }
+    const result = await this.steerInbox.park(
+      id,
+      content,
+      Number(session.totalSteps) || 0,
+      session.status,
+    );
+    return {
+      ok: true,
+      parked: result.intent !== null,
+      wake: result.wake,
+      intentId: result.intent?.id ?? null,
+    };
   }
 }

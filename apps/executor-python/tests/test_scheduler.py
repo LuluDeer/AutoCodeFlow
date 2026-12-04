@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from scheduler import _send_heartbeat, heartbeat_task, _http_client_by_loop
 # ARCH-33（ADR-016）：控制面命令分派模块（命令执行/回报路径的桩目标）
 import commands as commands_module
+# LOOP-TICK-DEDUP：pull 循环等待面的**唯一**实现（本文件的 mixin 薄委托给它）
+from ._pull_loop import PULL_LOOP_GUARD_SECONDS, FastPullLoopHarness
 
 
 def test_get_http_client_pins_trust_env_false(monkeypatch):
@@ -48,12 +51,73 @@ def create_mock_response(status_code: int = 200) -> httpx.Response:
     return httpx.Response(status_code, request=request)
 
 
+class _HeartbeatClock:
+    """心跳等待面的假时钟：记账 + 推进虚拟时间，占用 0 实秒。
+
+    ``advance=None`` ⇒ 每次 sleep 推进「被请求的秒数」（正常时钟）；
+    ``advance=0.0`` ⇒ 时钟**永不推进**（反证用：证明重试/超时不靠墙钟）。
+    """
+
+    def __init__(self, advance=None):
+        self.now = 0.0
+        self.sleeps = []
+        self.advance = advance
+
+    def __call__(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        seconds = float(seconds)
+        self.sleeps.append(seconds)
+        self.now += seconds if self.advance is None else self.advance
+
+
+def _stub_heartbeat_cpu_sample(monkeypatch, value=12.5):
+    """心跳 CPU 采样窗口（``psutil.cpu_percent(1)`` 真等 1s）换成立即返回。
+
+    ``interval=1`` 的生产契约由 ``TestHeartbeatCpuSampling`` 单独钉住；其余心跳
+    用例只关心载荷/重试/健康语义，没必要为一次采样真等 1s（单文件曾有 10+ 个
+    这样的 1s）。
+    """
+    import scheduler as scheduler_module
+
+    monkeypatch.setattr(
+        scheduler_module, '_heartbeat_cpu_percent', lambda interval=1: value)
+
+
+def _install_heartbeat_clock(monkeypatch, *, advance=None):
+    """把心跳路径的两处真实等待换成可注入替身——**不 patch ``asyncio.sleep``**。
+
+    * ``_send_heartbeat.retry.sleep``：tenacity 解析并持有的 sleep 对象。生产默认
+      就是 ``scheduler._heartbeat_retry_sleep``（逐字等价 ``await asyncio.sleep``），
+      由 ``@retry(sleep=...)`` 这个公开构造参数接入 ⇒ 这里是**显式**替换点。
+    * ``scheduler._heartbeat_cpu_percent``：``psutil.cpu_percent(interval=1)`` 的
+      1s 采样窗口（每次尝试 1s）。``interval=1`` 的生产契约由
+      ``TestHeartbeatCpuSampling`` 单独钉住，重试用例不必为此真等。
+
+    换成假时钟后，退避秒数照常被生产 wait 策略算出并记录，只是不再真等。
+    """
+    import scheduler as scheduler_module
+
+    clock = _HeartbeatClock(advance=advance)
+    monkeypatch.setattr(scheduler_module._send_heartbeat.retry, 'sleep', clock.sleep)
+    _stub_heartbeat_cpu_sample(monkeypatch)
+    return clock
+
+
 class TestHeartbeatRetry:
-    """ERR-04: Test heartbeat retry mechanism with tenacity."""
+    """ERR-04: Test heartbeat retry mechanism with tenacity.
+
+    TEST-CLOCK（审计 test-suite.md P5）：本组用例原来靠 tenacity 的
+    ``wait_exponential`` 真等（1s→2s + 0~2s 抖动，单文件 13.4s），且每次尝试还要
+    真跑 ``psutil.cpu_percent(1)`` 的 1s 采样。现在时钟从 ``_install_heartbeat_clock``
+    注入：**秒数照算、断言照旧、墙钟归零**。
+    """
 
     @pytest.mark.asyncio
-    async def test_heartbeat_retries_on_connection_error(self):
+    async def test_heartbeat_retries_on_connection_error(self, monkeypatch):
         """Test that heartbeat retries on connection errors."""
+        clock = _install_heartbeat_clock(monkeypatch)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=[
             httpx.ConnectError("Connection refused"),
@@ -61,28 +125,46 @@ class TestHeartbeatRetry:
             create_mock_response(200),
         ])
 
+        started = time.monotonic()
         await _send_heartbeat(mock_client, "test-token")
+        elapsed = time.monotonic() - started
 
         # Should have retried 3 times (initial + 2 retries)
         assert mock_client.post.call_count == 3
+        # 两次失败 ⇒ 两次退避，且落在生产 wait 策略的区间（1s / 2s 基值 + 0~2s 抖动）
+        assert len(clock.sleeps) == 2, clock.sleeps
+        assert 1.0 <= clock.sleeps[0] <= 3.0, clock.sleeps
+        assert 2.0 <= clock.sleeps[1] <= 4.0, clock.sleeps
+        # 虚拟时间确实被这些退避推进（不是「sleep 被调用几次」这种弱断言）
+        assert clock.now == pytest.approx(sum(clock.sleeps))
+        # 反证：这些秒数没有真等（改造前这条用例墙钟 6.71s）
+        assert elapsed < 1.0, f'仍在真等：{elapsed:.2f}s'
 
     @pytest.mark.asyncio
-    async def test_heartbeat_retries_on_timeout(self):
+    async def test_heartbeat_retries_on_timeout(self, monkeypatch):
         """Test that heartbeat retries on timeout."""
+        clock = _install_heartbeat_clock(monkeypatch)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=[
             httpx.TimeoutException("Timed out"),
             create_mock_response(200),
         ])
 
+        started = time.monotonic()
         await _send_heartbeat(mock_client, "test-token")
+        elapsed = time.monotonic() - started
 
         # Should have retried twice
         assert mock_client.post.call_count == 2
+        assert len(clock.sleeps) == 1, clock.sleeps
+        assert 1.0 <= clock.sleeps[0] <= 3.0, clock.sleeps
+        assert clock.now == pytest.approx(clock.sleeps[0])
+        assert elapsed < 1.0, f'仍在真等：{elapsed:.2f}s'
 
     @pytest.mark.asyncio
-    async def test_heartbeat_stops_after_max_retries(self):
+    async def test_heartbeat_stops_after_max_retries(self, monkeypatch):
         """Test that heartbeat stops retrying after max attempts."""
+        clock = _install_heartbeat_clock(monkeypatch)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=[
             httpx.ConnectError("Connection refused"),
@@ -90,20 +172,77 @@ class TestHeartbeatRetry:
             httpx.ConnectError("Connection refused"),
         ])
 
-        # Patch asyncio.sleep so tenacity's wait_exponential doesn't slow tests
-        with patch('asyncio.sleep', new_callable=AsyncMock):
-            # 实施轮 #15：耗尽重试后**必须抛出**（RetryError），不能返回 None。
-            # 返回 None 会让调用方以为心跳成功 → /health 把「与中台失联」报成
-            # 健康。这条断言就是那个语义的守门人。
-            with pytest.raises(RetryError):
-                await _send_heartbeat(mock_client, "test-token")
+        # 实施轮 #15：耗尽重试后**必须抛出**（RetryError），不能返回 None。
+        # 返回 None 会让调用方以为心跳成功 → /health 把「与中台失联」报成
+        # 健康。这条断言就是那个语义的守门人。
+        started = time.monotonic()
+        with pytest.raises(RetryError):
+            await _send_heartbeat(mock_client, "test-token")
+        elapsed = time.monotonic() - started
 
         # Should have tried exactly 3 times (stop_after_attempt(3))
         assert mock_client.post.call_count == 3
+        # 3 次尝试 ⇒ 2 次退避（第 3 次失败后 stop，不再 sleep）
+        assert len(clock.sleeps) == 2, clock.sleeps
+        assert 1.0 <= clock.sleeps[0] <= 3.0, clock.sleeps
+        assert 2.0 <= clock.sleeps[1] <= 4.0, clock.sleeps
+        assert elapsed < 1.0, f'仍在真等：{elapsed:.2f}s'
 
     @pytest.mark.asyncio
-    async def test_heartbeat_success_on_first_attempt(self):
+    async def test_heartbeat_retry_budget_is_attempt_counted_not_clock_driven(self, monkeypatch):
+        """**反证**：假时钟**不推进**时，重试次数与退避序列必须一字不变。
+
+        生产 ``stop`` 是 ``stop_after_attempt(3)``（次数语义），所以时钟推进与否只
+        影响「等了多久」，不影响「试几次」。若哪天有人把 stop 改成
+        ``stop_after_delay``，这条立刻红——那才是真的依赖时钟推进。
+        """
+        clock = _install_heartbeat_clock(monkeypatch, advance=0.0)
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[
+            httpx.ConnectError("Connection refused"),
+            httpx.ConnectError("Connection refused"),
+            httpx.ConnectError("Connection refused"),
+        ])
+
+        with pytest.raises(RetryError):
+            await _send_heartbeat(mock_client, "test-token")
+
+        assert mock_client.post.call_count == 3
+        assert len(clock.sleeps) == 2, clock.sleeps
+        assert clock.now == 0.0, '时钟不推进时虚拟时间必须仍为 0'
+
+    def test_heartbeat_backoff_schedule_is_production_wait(self):
+        """退避时长必须由**生产 wait 策略**算出：1/2/4/8(cap) + 0~2s 抖动。"""
+        import scheduler as scheduler_module
+        from tenacity import RetryCallState
+
+        retrying = scheduler_module._send_heartbeat.retry
+        expected_base = [1.0, 2.0, 4.0, 8.0, 8.0, 8.0]
+        for attempt, base in enumerate(expected_base, start=1):
+            state = RetryCallState(retry_object=retrying, fn=None, args=(), kwargs={})
+            state.attempt_number = attempt
+            value = retrying.wait(state)
+            assert base <= value <= base + 2.0, (attempt, value)
+
+    @pytest.mark.asyncio
+    async def test_heartbeat_sleep_seam_defaults_to_asyncio_sleep(self, monkeypatch):
+        """默认注入面必须仍是 ``asyncio.sleep``（生产行为逐字不变）。"""
+        import scheduler as scheduler_module
+
+        assert scheduler_module._send_heartbeat.retry.sleep is scheduler_module._heartbeat_retry_sleep
+        seen = []
+
+        async def fake_asyncio_sleep(seconds):
+            seen.append(seconds)
+
+        monkeypatch.setattr(scheduler_module.asyncio, 'sleep', fake_asyncio_sleep)
+        await scheduler_module._heartbeat_retry_sleep(0.25)
+        assert seen == [0.25]
+
+    @pytest.mark.asyncio
+    async def test_heartbeat_success_on_first_attempt(self, monkeypatch):
         """Test that heartbeat succeeds immediately when connection works."""
+        clock = _install_heartbeat_clock(monkeypatch)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=create_mock_response(200))
 
@@ -111,10 +250,13 @@ class TestHeartbeatRetry:
 
         # Should have been called only once
         assert mock_client.post.call_count == 1
+        # 首次成功 ⇒ 一次退避都没有（不是「至少没真等」而是「根本没等」）
+        assert clock.sleeps == []
 
     @pytest.mark.asyncio
-    async def test_heartbeat_without_token(self):
+    async def test_heartbeat_without_token(self, monkeypatch):
         """Test that heartbeat works without authentication token."""
+        _install_heartbeat_clock(monkeypatch)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=create_mock_response(200))
 
@@ -127,15 +269,38 @@ class TestHeartbeatRetry:
 
     @pytest.mark.asyncio
     async def test_heartbeat_task_uses_configured_interval(self, monkeypatch):
-        """Test that heartbeat loop sleeps for the configured interval."""
-        monkeypatch.setattr('scheduler.settings.heartbeat_interval_seconds', 7)
-        sleep_mock = AsyncMock(side_effect=asyncio.CancelledError)
+        """心跳**节拍**：先等满 `settings.heartbeat_interval_seconds`，再打一次心跳。
 
-        with patch('scheduler.asyncio.sleep', sleep_mock):
-            with pytest.raises(asyncio.CancelledError):
-                await heartbeat_task()
+        TEST-CLOCK（审计 test-suite.md P5「心跳间隔」）：等待点从模块级单点
+        `scheduler._heartbeat_interval_sleep` 注入，不再 patch 全局
+        `asyncio.sleep`（那会把同一事件循环里测试自己的等待一起变成空转）。
+        断言的是**节拍顺序**（睡 → 打 → 再睡），不是「sleep 被调了几次」。
+        """
+        import scheduler as scheduler_module
 
-        sleep_mock.assert_awaited_once_with(7)
+        monkeypatch.setattr(scheduler_module.settings, 'heartbeat_interval_seconds', 7)
+
+        events = []
+
+        async def fake_interval_sleep(seconds):
+            events.append(('sleep', seconds))
+            if len(events) >= 3:  # 第二轮节拍时取消，避免真进第三轮
+                raise asyncio.CancelledError
+
+        async def fake_heartbeat_once():
+            events.append(('heartbeat', None))
+
+        monkeypatch.setattr(scheduler_module, '_heartbeat_interval_sleep', fake_interval_sleep)
+        monkeypatch.setattr(scheduler_module, '_heartbeat_once', fake_heartbeat_once)
+
+        with pytest.raises(asyncio.CancelledError):
+            await heartbeat_task()
+
+        assert events == [
+            ('sleep', 7),          # 先等一个完整间隔
+            ('heartbeat', None),   # 到点才打心跳
+            ('sleep', 7),          # 再等下一轮
+        ]
 
 
 class TestHeartbeatCpuSampling:
@@ -196,9 +361,11 @@ class TestHeartbeatSelfHeal:
         )
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=create_mock_response(401))
+        # TEST-CLOCK：不再 patch 全局 `asyncio.sleep`（那会把同一事件循环里测试
+        # 自己的等待也变成空转），改成注入心跳退避的假时钟。
+        clock = _install_heartbeat_clock(monkeypatch)
         with patch('scheduler.psutil.cpu_percent', return_value=1.0), \
-             patch('scheduler.psutil.virtual_memory') as mem_mock, \
-             patch('asyncio.sleep', new_callable=AsyncMock):
+             patch('scheduler.psutil.virtual_memory') as mem_mock:
             mem_mock.return_value = SimpleNamespace(percent=2.0)
             # 实施轮 #15：耗尽重试后抛 RetryError（不再被 retry_error_callback
             # 吞成正常返回——那会让 /health 在持续 401 时报「健康」）。
@@ -206,6 +373,8 @@ class TestHeartbeatSelfHeal:
                 await _send_heartbeat(mock_client, 'same-token')
 
         assert mock_client.post.call_count == 3
+        # 持续 401 走的是 tenacity 的 3 次尝试（不是 auth 重试）⇒ 2 次退避照算
+        assert len(clock.sleeps) == 2, clock.sleeps
 
 
 class TestHeartbeatTokenHashAdoption:
@@ -216,6 +385,7 @@ class TestHeartbeatTokenHashAdoption:
     @pytest.mark.asyncio
     async def test_heartbeat_adopts_token_hash_from_envelope(self, monkeypatch):
         import auth as auth_module
+        _stub_heartbeat_cpu_sample(monkeypatch)  # 采样窗口 1s 与本节无关
         monkeypatch.setattr(auth_module, '_executor_token_hash', None)
         response = httpx.Response(
             200,
@@ -232,6 +402,7 @@ class TestHeartbeatTokenHashAdoption:
     @pytest.mark.asyncio
     async def test_heartbeat_without_tokenhash_leaves_state(self, monkeypatch):
         import auth as auth_module
+        _stub_heartbeat_cpu_sample(monkeypatch)  # 采样窗口 1s 与本节无关
         monkeypatch.setattr(auth_module, '_executor_token_hash', 'keep-me')
         mock_client = AsyncMock()
         # Bare 200 response with no JSON body at all (as create_mock_response)
@@ -576,8 +747,9 @@ class TestVersionDriftWarning:
     门禁关闭时回显恒 true，零开销零告警。"""
 
     @pytest.mark.asyncio
-    async def test_heartbeat_body_carries_executor_version(self):
+    async def test_heartbeat_body_carries_executor_version(self, monkeypatch):
         import scheduler as scheduler_module
+        _stub_heartbeat_cpu_sample(monkeypatch)  # 采样窗口 1s 与载荷无关
         response = create_mock_response(200)
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=response)
@@ -629,22 +801,141 @@ class TestVersionDriftWarning:
         assert not [w for w in warns if 'Version drift' in w]
 
 
-class TestPullDispatch:
+# ---------------------------------------------------------------------------
+# LOOP-TICK（2026-12-02）：pull 循环用例不再「真等 1.4s 墙钟」
+#
+# ## 1.4s 到底花在哪（实测，window=1.4s / 空轮响应）
+#
+#   pull 请求轮数 = 3；循环内 `_pull_loop_sleep` 3 次、累计 1.56s
+#   （单次 0.655 / 0.315 / 0.591）；相邻轮间隔 0.656 / 0.316。
+#
+# 也就是说 1.4s **全部**是循环自己的节拍等待：PULL-CADENCE 把循环体首行的固定
+# `sleep(1)` 拆成了「异常指数退避 / 立即返回空轮的小退避（200ms–1s + 抖动）」，
+# 而测试替身 `request_with_self_heal` 是内存返回（往返 ~0s），于是每轮都命中
+# `round_elapsed < 200ms` 那条分支 ⇒ 每轮都真等 0.2–1s。**没有**任何一轮在
+# 做被测的事：轮次本身是微秒级。
+#
+# ## 替法（纯测试侧，生产零改动）
+#
+# 循环唯一的等待点已经是显式注入面 `scheduler._pull_loop_sleep`（模块属性，
+# 调用点按模块全局查找），所以不需要在生产代码加 seam：
+#   * `_pull_loop_sleep` → 记一笔 + `await asyncio.sleep(0)`：立即返回，但**必须
+#     真的让出一次事件循环**——否则「本轮无需退避」的分支（满载/真长轮询空轮/
+#     领到任务后 continue）配上内存替身会变成无 await 的空转，把等待协程饿死。
+#   * 终止条件从「时长」换成「轮数」：pull 请求替身每被调一次记一轮，够数就
+#     set 一个 `asyncio.Event`；`_run_loop_briefly(rounds)` 等这个事件（
+#     `Event.wait`），等到就取消循环。**不猜测要跑多久**。
+#   * 硬超时兜底：循环被短路 ⇒ 事件永不 set ⇒ 用例**红**（AssertionError），
+#     不挂住套件、也不假绿。
+#   * 断言保留「循环真的跑过」：`_run_loop_briefly` 自身断言
+#     `_rounds_seen >= rounds`；`rounds=2` 意味着**第 1 轮已完整跑完**（accept /
+#     回调 / 账本全部落地）且第 2 轮已在飞——不是「函数被调过」。
+#
+# LOOP-TICK-DEDUP（2026-12-02 第二轮）：上面这套语义与 `tests/_pull_loop.py`
+# 的 `FastPullLoopHarness` 是同一份契约。此前两处各写了一遍（mixin 走类继承、
+# harness 走实例组合）；现在**实现只有 harness 一份**，`_FastPullLoopMixin`
+# 只做装配 + 旧字段名投影 + `_run_loop_briefly` → `run(wait_effect=False)`
+# 的转译（见该类 docstring）。判据（轮数 / 事件 / guard / 注入面）与断言信息
+# 均未变；19 处 `_run_loop_briefly()` 调用点零改动。
+# ---------------------------------------------------------------------------
+
+# 兜底硬超时：正常应 ~毫秒级（2 轮内存往返）。取 5s 只用于「循环没跑起来」
+# 时把挂住变成一条明确的失败。**唯一实现在 `tests/_pull_loop.py`**，这里只是
+# 旧名的别名（本文件的注释与故障文案按这个名字读）。
+_PULL_LOOP_GUARD_SECONDS = PULL_LOOP_GUARD_SECONDS
+
+
+def _fast_pull_loop_timeout_message(harness, rounds, wait_effect):
+    """mixin 侧的兜底超时文案（LOOP-TICK-DEDUP：逐字沿用改造前的措辞）。
+
+    交给 `FastPullLoopHarness(..., timeout_message=...)`，因此「去重」没有顺手
+    改掉断言的报错信息；文案读的是 harness 账本（`rounds_seen`），与判定同源。
+    """
+    return (
+        f'pull 循环在 {_PULL_LOOP_GUARD_SECONDS}s 内只发了 {harness.rounds_seen} '
+        f'轮 pull（预期 ≥{rounds}）——循环没真的跑起来'
+    )
+
+
+class _FastPullLoopMixin:
+    """把 pull_task 的等待面换成「轮次事件」的夹具（0 墙钟秒）。
+
+    LOOP-TICK-DEDUP（2026-12-02 第二轮）：簿记 / 事件 / 兜底 / 注入面
+    （patch `scheduler._pull_loop_sleep`）**只有一份实现** ——
+    `tests/_pull_loop.py::FastPullLoopHarness`。本 mixin 只剩三层薄包装：
+
+      ① `_install_fast_pull_loop`：类继承式的装配入口（构造 harness + 保留
+         改造前「先清账」的入口 `_init_fast_pull_loop`）；
+      ② 便利字段的只读投影（`loop_sleeps` / `_rounds_seen` / `_rounds_target`
+         / `_rounds_event`）：名字与改造前逐字一致，实体在 harness；
+      ③ `_run_loop_briefly(rounds=2)`：翻成 `harness.run(rounds=...,
+         wait_effect=False)` —— 本组用例断言的是第 1 轮副作用，不等 effect
+         事件（原实现也没有 effect 事件）。
+
+    差异只剩**文案**：`reset_message` / `timeout_message` 由构造参数注入，
+    两侧报错信息逐字不变。19 处 `_run_loop_briefly()` 调用点与既有字段 /
+    方法签名全部未改（调用点改动数 = 0）。
+    """
+
+    # 账本实体（FastPullLoopHarness 实例），由 `_install_fast_pull_loop` 装配。
+    _loop = None
+
+    # -- 便利字段（只读投影：名字保持改造前的样子，实体在 harness）-------------
+
+    @property
+    def loop_sleeps(self):
+        """退避序列（如需断言「哪些轮发生了退避」可直接看；本组用例不断言它）。"""
+        return self._loop.sleeps
+
+    @property
+    def _rounds_seen(self):
+        return self._loop.rounds_seen
+
+    @property
+    def _rounds_target(self):
+        return self._loop.rounds_target
+
+    @property
+    def _rounds_event(self):
+        return self._loop.rounds_event
+
+    def _init_fast_pull_loop(self):
+        """复位轮次账本（实现在 `FastPullLoopHarness.reset`）。"""
+        if self._loop is not None:
+            self._loop.reset()
+
+    def _install_fast_pull_loop(self, monkeypatch):
+        """把 `_pull_loop_sleep` 换成「记账 + 让出一次事件循环」。"""
+        self._loop = FastPullLoopHarness(
+            monkeypatch,
+            guard_seconds=_PULL_LOOP_GUARD_SECONDS,
+            reset_message='轮次账本未复位——先调 _setup_common/_install_fast_pull_loop',
+            timeout_message=_fast_pull_loop_timeout_message,
+        )
+        # harness 构造时已 reset 一次；这里再走一次旧入口，保留改造前
+        # 「install = 清账 + 装等待面」的语义（两步之间没有 await，幂等）。
+        self._init_fast_pull_loop()
+
+    def _count_pull_round(self):
+        """pull 请求替身入口调用：记一轮，够数就唤醒等待方。"""
+        self._loop.count_round()
+
+    async def _run_loop_briefly(self, rounds=2):
+        """跑到「第 rounds 轮已发出 pull」为止再取消循环（0 墙钟）。
+
+        rounds=2 ⇒ 第 1 轮**完整跑完**（该轮的 accept/回调/账本已落地）且第 2
+        轮已在途，因此各用例对第 1 轮副作用的断言（账本、预留上报、命令执行顺
+        序）都成立；比旧写法 `asyncio.sleep(1.4)` 更强也更稳。
+        """
+        await self._loop.run(rounds=rounds, wait_effect=False)
+
+
+class TestPullDispatch(_FastPullLoopMixin):
     """ARCH-32（ADR-015）+ E-01（P1）预留槽位: pull 派发循环——先原子预留
     一个执行槽位（与 push 派发同一 running 账本）再发长轮询，长轮询窗口内
     push 派发抢不走最后一个空槽；载荷走与 push 完全相同的 accept_execution
     （slot_pre_reserved=True，预留即正式占用）。400（真失败）仍补发 failed
     回调；429（防御路径，账本异常/竞态残余）释放预留但绝不回调 failed。"""
-
-    async def _run_loop_briefly(self, seconds=1.4):
-        import scheduler as scheduler_module
-        task = asyncio.create_task(scheduler_module.pull_task())
-        await asyncio.sleep(seconds)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
 
     def _reset_running_count(self):
         import scheduler as scheduler_module
@@ -653,16 +944,29 @@ class TestPullDispatch:
     async def _setup_common(self, monkeypatch, resp):
         """Patch token/pull 通道：token 走内存 mock（真实 _fetch_token 会向
         admin 发起网络请求——在 localhost 拒连缓慢的机器上会吃掉整个测试时
-        间窗，曾致本地绿 CI 红的假阴性），pull 请求返回给定响应。"""
+        间窗，曾致本地绿 CI 红的假阴性），pull 请求返回给定响应。
+
+        LOOP-TICK：同时装上「轮次事件」夹具——`_pull_loop_sleep` 不再真等
+        （见 `_FastPullLoopMixin`），本替身每被调一次记一轮并唤醒
+        `_run_loop_briefly`。"""
         import scheduler as scheduler_module
+        self._install_fast_pull_loop(monkeypatch)
         token_mock = AsyncMock(return_value='static-token')
         monkeypatch.setattr(scheduler_module, 'get_current_token', token_mock)
 
         async def fake_heal(client, method, url, **kwargs):
-            self.pull_request_kwargs = kwargs
-            self.count_during_pull = scheduler_module.get_running_count()
-            # E-01-RPT: 同时捕获长轮询【进行中】的预留上报值。
-            self.reserved_during_pull = scheduler_module.get_pull_reserved_slots()
+            self._count_pull_round()
+            # PULL-CADENCE：循环不再固定 sleep(1)，同一测试窗口内会出现**多轮**
+            # 长轮询。这些用例的断言对象是「长轮询进行中的那一刻」，故只记录
+            # **第一轮**（后续轮次的账本已被上一轮领取的正式占用改变，不该
+            # 覆盖首轮的观测值）。
+            if not hasattr(self, 'pull_request_kwargs'):
+                self.pull_request_kwargs = kwargs
+                self.count_during_pull = scheduler_module.get_running_count()
+                # E-01-RPT: 同时捕获长轮询【进行中】的预留上报值。
+                self.reserved_during_pull = scheduler_module.get_pull_reserved_slots()
+            # 真长轮询会 await 网络 IO；内存替身必须自己让出一次事件循环。
+            await asyncio.sleep(0)
             return resp
 
         monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
@@ -855,8 +1159,11 @@ class TestPullDispatch:
         )
         token_mock = AsyncMock(return_value='static-token')
         monkeypatch.setattr(scheduler_module, 'get_current_token', token_mock)
+        # LOOP-TICK：本用例不经 _setup_common（要造「请求抛错」），等待面单独装。
+        self._install_fast_pull_loop(monkeypatch)
 
         async def failing_heal(client, method, url, **kwargs):
+            self._count_pull_round()
             raise httpx.ConnectError('connection refused')
 
         monkeypatch.setattr(scheduler_module, 'request_with_self_heal', failing_heal)
@@ -884,7 +1191,7 @@ class TestPullDispatch:
         )
         await self._setup_common(monkeypatch, resp)
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         # 满载仍发起了 pull。E-01-STARVE：max=1 时预留成功 → 上报 1
         # （旧公式恒 0，执行器永久饥饿）；「满载」本身由账本决定，
@@ -906,7 +1213,7 @@ class TestPullDispatch:
         )
         await self._setup_common(monkeypatch, resp)
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         # E-01-STARVE：预留已计入账本（1），按「除预留之外」口径
         # 3 - 1 + 1 = 3（修复前是 2；差别在 max=1 时才会致命）。
@@ -930,7 +1237,7 @@ class TestPullDispatch:
         )
         await self._setup_common(monkeypatch, resp)
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         # 关键断言：>0（服务端据此才出队任务）。修复前此处恒为 0。
         assert self.pull_request_kwargs.get('json', {}).get('freeSlots') == 1
@@ -986,13 +1293,141 @@ class TestPullDispatch:
         accept_mock = MagicMock()
         monkeypatch.setattr(execute_module, 'accept_execution', accept_mock)
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         assert accept_mock.call_count == 0
         assert scheduler_module.get_running_count() == 0
 
+    # ─── SEC-THROTTLE-BUCKET（pull 切片）：x-executor-address 出站头 ────────
+    #
+    # 缺陷现场：admin 侧 ExecutorAwareThrottlerGuard.getTracker 对机器面路由用
+    # `executor:{x-executor-address}` 作桶键（claimMachineAddressSlot），而 pull
+    # 出站此前只带 Authorization ⇒ 全部落进**出口 IP 桶**，per-executor 桶形同
+    # 虚设：单出口多台执行器共享同一份额度互相挤掉（pull 长轮询首当其冲）。
+    # 这几条用例把「头存在」「与载荷同源」「不扩散到其它出站」钉死。
 
-class TestPullControlCommands:
+    @pytest.mark.asyncio
+    async def test_pull_request_carries_x_executor_address_header(self, monkeypatch):
+        """长轮询带 x-executor-address，且与请求体 address 逐字同源。"""
+        import scheduler as scheduler_module
+        self._reset_running_count()
+        resp = httpx.Response(
+            200,
+            json={'code': 0, 'message': 'ok', 'data': {}},
+            request=httpx.Request('POST', 'http://test.com'),
+        )
+        await self._setup_common(monkeypatch, resp)
+
+        await self._run_loop_briefly()
+
+        headers = self.pull_request_kwargs.get('headers') or {}
+        body = self.pull_request_kwargs.get('json') or {}
+        expected = (
+            scheduler_module.settings.executor_address_public
+            or scheduler_module.settings.executor_address
+        )
+        assert headers.get('x-executor-address') == expected
+        # 单一来源是硬要求：桶键取自头、服务端按载荷定位执行器行。
+        assert body.get('address') == headers.get('x-executor-address')
+
+    @pytest.mark.asyncio
+    async def test_pull_header_prefers_executor_address_public(self, monkeypatch):
+        """public 非空时用 executor_address_public（与 register/heartbeat 同口径）。"""
+        import scheduler as scheduler_module
+        self._reset_running_count()
+        monkeypatch.setattr(
+            scheduler_module.settings, 'executor_address_public',
+            'exec.example.com:9002',
+        )
+        resp = httpx.Response(
+            200,
+            json={'code': 0, 'message': 'ok', 'data': {}},
+            request=httpx.Request('POST', 'http://test.com'),
+        )
+        await self._setup_common(monkeypatch, resp)
+
+        await self._run_loop_briefly()
+
+        headers = self.pull_request_kwargs.get('headers') or {}
+        body = self.pull_request_kwargs.get('json') or {}
+        assert headers.get('x-executor-address') == 'exec.example.com:9002'
+        assert body.get('address') == 'exec.example.com:9002'
+
+    @pytest.mark.asyncio
+    async def test_x_executor_address_absent_from_non_pull_outbound(self, monkeypatch):
+        """反证（缩小 blast radius）：同一条出站通道上的**心跳**不带该头。
+
+        头只允许出现在 pull 的构造点。若有人把 headers 提到公共层（例如塞进
+        get_http_client 的默认头或 request_with_self_heal），这条用例即红。
+        """
+        import scheduler as scheduler_module
+        self._reset_running_count()
+        calls: list = []
+
+        async def fake_heal(client, method, url, **kwargs):
+            calls.append((url, kwargs))
+            return httpx.Response(
+                200,
+                json={'code': 0, 'message': 'ok', 'data': {}},
+                request=httpx.Request(method.upper(), url),
+            )
+
+        monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
+        monkeypatch.setattr(
+            scheduler_module, 'get_current_token',
+            AsyncMock(return_value='static-token'),
+        )
+        # 心跳里 cpu_percent(1) 真的会 sleep 1s，测试里换成常量采样。
+        monkeypatch.setattr(scheduler_module.psutil, 'cpu_percent', lambda *a, **k: 1.0)
+        monkeypatch.setattr(
+            scheduler_module.psutil, 'virtual_memory',
+            lambda: SimpleNamespace(percent=2.0),
+        )
+
+        await scheduler_module._pull_once()
+        await scheduler_module._send_heartbeat(AsyncMock(), 'static-token')
+
+        pull_headers = [
+            kwargs.get('headers') or {}
+            for url, kwargs in calls if url.endswith('/executors/pull')
+        ]
+        other_headers = [
+            kwargs.get('headers') or {}
+            for url, kwargs in calls if not url.endswith('/executors/pull')
+        ]
+        assert pull_headers, calls
+        assert all('x-executor-address' in h for h in pull_headers), pull_headers
+        assert other_headers, calls
+        assert all('x-executor-address' not in h for h in other_headers), other_headers
+
+    def test_x_executor_address_constructed_on_two_machine_surfaces_only(self):
+        """源码级：该头只有两个机器面出站构造点（回调 + pull）。
+
+        新增第三个构造点（或把它提到公共层）会被这条用例点名——头一旦扩散到
+        非机器面/非本仓 admin-api 的请求上，就是自报身份的分发面扩大。
+        """
+        import os
+
+        root = Path(__file__).resolve().parent.parent
+        skip_dirs = {'.venv', 'tests', '__pycache__', '.pytest_cache', 'fixtures'}
+        hits = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+            for name in filenames:
+                if not name.endswith('.py'):
+                    continue
+                abs_path = Path(dirpath) / name
+                if 'x-executor-address' in abs_path.read_text(encoding='utf-8'):
+                    hits.append(abs_path.relative_to(root).as_posix())
+
+        # 2026-12-02：第三个构造点 = 产物上传（artifacts.py）。它同样只从
+        # settings.executor_address_public||executor_address 取值，绝不写进
+        # 被管应用的 env（上面 test_x_executor_address_absent_from_non_pull_outbound
+        # 已逐点钉住“只在机器面出现”）。
+        assert sorted(hits) == ['artifacts.py', 'routers/execute.py', 'scheduler.py']
+
+
+class TestPullControlCommands(_FastPullLoopMixin):
     """ARCH-33（ADR-016）：pull 控制面命令通道。
 
     固化四条关键不变量：
@@ -1002,29 +1437,24 @@ class TestPullControlCommands:
       ④ 畸形条目丢弃且不执行。
     """
 
-    async def _run_loop_briefly(self, seconds=1.4):
-        import scheduler as scheduler_module
-        task = asyncio.create_task(scheduler_module.pull_task())
-        await asyncio.sleep(seconds)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
     def _reset_running_count(self):
         import scheduler as scheduler_module
         scheduler_module.running_count = 0
 
     async def _setup_common(self, monkeypatch, resp):
+        """LOOP-TICK：等待面换成轮次事件（见 `_FastPullLoopMixin`），不真等。"""
         import scheduler as scheduler_module
+        self._install_fast_pull_loop(monkeypatch)
         monkeypatch.setattr(
             scheduler_module, 'get_current_token',
             AsyncMock(return_value='static-token'),
         )
 
         async def fake_heal(client, method, url, **kwargs):
+            self._count_pull_round()
             self.pull_request_kwargs = kwargs
+            # 内存替身必须让出一次事件循环（真长轮询这里是网络 await）。
+            await asyncio.sleep(0)
             return resp
 
         monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
@@ -1079,7 +1509,7 @@ class TestPullControlCommands:
 
         monkeypatch.setattr(scheduler_module, 'run_control_commands', fake_run)
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         assert 'c2' in executed
         assert accept_mock.call_count == 0
@@ -1162,7 +1592,7 @@ class TestPullControlCommands:
             lambda msg, *a, **k: warns.append(msg % a if a else msg),
         )
 
-        await self._run_loop_briefly(1.4)
+        await self._run_loop_briefly()
 
         # 异常被 pull 循环的 except 吞掉并记 warn，循环存活
         assert any('Pull failed' in w for w in warns)
@@ -1339,6 +1769,7 @@ async def test_heartbeat_real_tenacity_path_reports_unreachable(monkeypatch):
         raise httpx.ConnectError('admin unreachable')
 
     monkeypatch.setattr(scheduler_module, 'request_with_self_heal', boom)
+    _stub_heartbeat_cpu_sample(monkeypatch)  # 采样窗口 1s 与重试语义无关
     # 重试间隔归零：只验证语义，不花 3×1s 等退避
     monkeypatch.setattr(scheduler_module._send_heartbeat.retry, 'wait', wait_none())
     monkeypatch.setattr(scheduler_module._send_heartbeat.retry, 'stop', _stop_after_1())
@@ -1385,3 +1816,433 @@ async def test_heartbeat_task_feeds_health_on_failure(monkeypatch):
             await task
 
     assert health_module._admin_api_reachable is False
+
+
+# ---------------------------------------------------------------------------
+# PULL-CADENCE（审计 2026-12-01 executor-runtime.md 发现 4，P1）：pull 循环节拍
+#
+# 缺陷现场：`pull_task` 的 `while True:` 首行是 `await asyncio.sleep(1)`——连
+# 「刚领到任务」的那一轮也要睡满 1s 才进下一轮 ⇒ 派发速率上限 ≈0.9 exec/s，
+# 与 max_concurrent_tasks（默认 10）脱钩；短任务场景 10 并发跑成 1 并发。
+#
+# 修法：sleep 从循环顶部移除，改为「只有异常/立即返回的空轮才退避」：
+#   * 领到任务        → 立即下一轮（本组用例要钉的吞吐）；
+#   * 空轮（真长轮询） → 不额外 sleep（服务端已阻塞 25s）；
+#   * 异常            → 指数退避 0.5s→30s 封顶 + 抖动，成功一次即复位；
+#   * 立即返回的空轮   → 200ms–1s 小退避（防本地忙轮）；
+#   * 满载（freeSlots=0，只发命令）→ 语义不变，仍始终长轮询。
+#
+# 所有用例都用**时钟/睡眠替身**（_pull_loop_now / _pull_loop_sleep），不真等，
+# 退避值可逐字节断言；终止条件一律是「跑够 N 轮」（在 pull 请求替身里计数并
+# 取消循环），不依赖是否发生过 sleep——满载/真长轮询路径本来就不 sleep。
+# ---------------------------------------------------------------------------
+
+
+def _pull_response(*, task=None, commands=None, status_code=200):
+    """构造与生产同形的 admin 包络 pull 响应。"""
+    data = {'task': task}
+    if commands is not None:
+        data['commands'] = commands
+    return httpx.Response(
+        status_code,
+        json={'code': 0, 'message': 'ok', 'data': data},
+        request=httpx.Request('POST', 'http://test.com'),
+    )
+
+
+def _pulled_payload(execution_id, attempt_seq=None):
+    task = {'executionId': execution_id, 'task': {'id': 't-' + execution_id}}
+    if attempt_seq is not None:
+        task['attemptSeq'] = attempt_seq
+    return task
+
+
+class _FakeClock:
+    """`_pull_loop_now` 替身：虚拟时间，由 sleep 替身/请求替身推进。"""
+
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+
+class _SleepRecorder:
+    """`_pull_loop_sleep` 替身：记账 + 推进虚拟时钟，绝不真等。"""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.calls = []
+
+    async def __call__(self, seconds):
+        self.calls.append(seconds)
+        self.clock.now += seconds
+
+
+class TestPullCadence:
+    """pull 循环节拍：吞吐 / 空轮 / 异常退避 / 满载不变。"""
+
+    def _reset(self):
+        import scheduler as scheduler_module
+        scheduler_module.running_count = 0
+        scheduler_module._pull_reserved_slots = 0
+        scheduler_module.reset_pull_dedup_state_for_test()
+
+    def _install_clock(self, monkeypatch):
+        import scheduler as scheduler_module
+        clock = _FakeClock()
+        recorder = _SleepRecorder(clock)
+        monkeypatch.setattr(scheduler_module, '_pull_loop_now', clock)
+        monkeypatch.setattr(scheduler_module, '_pull_loop_sleep', recorder)
+        # 抖动钉成 0：退避值可精确断言（增长形状与上限不受随机影响）。
+        monkeypatch.setattr(scheduler_module, '_pull_rand', lambda: 0.0)
+        return clock, recorder
+
+    def _install_token_and_accept(self, monkeypatch, claimed=None):
+        import scheduler as scheduler_module
+        import routers.execute as execute_module
+        monkeypatch.setattr(
+            scheduler_module, 'get_current_token',
+            AsyncMock(return_value='static-token'),
+        )
+        bucketed = claimed if claimed is not None else []
+
+        def fake_accept(req, tp=None, slot_pre_reserved=False, **kwargs):
+            bucketed.append(req.executionId)
+            return {'status': 'accepted'}
+
+        monkeypatch.setattr(execute_module, 'accept_execution', fake_accept)
+        return bucketed
+
+    def _install_pull(self, monkeypatch, handler):
+        """handler(round_index) -> httpx.Response | Exception（可 await）。"""
+        import scheduler as scheduler_module
+        state = {'rounds': 0}
+
+        async def fake_heal(client, method, url, **kwargs):
+            index = state['rounds']
+            state['rounds'] += 1
+            result = handler(index, kwargs)
+            # 关键：必须真的让出一次事件循环。真实长轮询会 await 网络 IO；若这个
+            # 替身纯同步返回，修复后的 pull_task 会在"本轮无需退避"的分支里
+            # （满载 / 真长轮询空轮）**不 await 任何东西**地连续空转，把事件循环
+            # 饿死 —— 测试自己的等待协程再也跑不起来（表现为整个用例挂住）。
+            await asyncio.sleep(0)
+            return result
+
+        monkeypatch.setattr(scheduler_module, 'request_with_self_heal', fake_heal)
+        return state
+
+    async def _run_rounds(self, monkeypatch, state, rounds, timeout=15.0):
+        """跑满 N 轮后取消循环——终止条件是**轮数**，不是 sleep 次数。"""
+        await self._run_until(
+            monkeypatch, lambda: state['rounds'] >= rounds, timeout=timeout
+        )
+
+    async def _run_until(self, monkeypatch, predicate, timeout=15.0):
+        """跑到 predicate() 为真再取消循环（硬超时兜底，绝不挂住套件）。"""
+        import scheduler as scheduler_module
+        task = asyncio.create_task(scheduler_module.pull_task())
+
+        async def wait_for_predicate():
+            while not predicate():
+                await asyncio.sleep(0.001)
+
+        try:
+            await asyncio.wait_for(wait_for_predicate(), timeout=timeout)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    # ── a) 吞吐：连续 3 个任务必须被立即连续领取 ──────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_pull_loop_claims_three_tasks_without_fixed_sleep(self, monkeypatch):
+        """a) 假 client 连续返回 3 个不同 executionId 的任务。
+
+        断言：3 个任务在 **< 3s 真实时间**内全部领取，且全程零 sleep。旧实现
+        每轮顶部 sleep(1)，要跑完 3 个任务至少要 3s ⇒ 必红。
+
+        这里刻意**不**替换 _pull_loop_sleep（真实现成功路径本来就不 sleep），
+        让「旧实现会红」在真实时钟上成立；外层 `asyncio.wait_for` 加硬超时，
+        卡住时用例失败而不是挂住套件。"""
+        import scheduler as scheduler_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        claimed = self._install_token_and_accept(monkeypatch)
+
+        responses = [
+            _pull_response(task=_pulled_payload('exec-cad-1')),
+            _pull_response(task=_pulled_payload('exec-cad-2')),
+            _pull_response(task=_pulled_payload('exec-cad-3')),
+            _pull_response(task=None),
+        ]
+        state = self._install_pull(
+            monkeypatch, lambda index, kwargs: responses[min(index, len(responses) - 1)]
+        )
+
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        # 终止条件用「已领取 3 个」而不是「发了 3 轮」：第 3 轮请求返回后才
+        # accept，按轮数计会在 accept 之前就把循环取消掉。
+        await self._run_until(
+            monkeypatch, lambda: len(claimed) >= 3, timeout=3.0
+        )
+        elapsed = loop.time() - started
+
+        assert claimed[:3] == ['exec-cad-1', 'exec-cad-2', 'exec-cad-3'], claimed
+        # 关键断言：旧实现 3 次顶部 sleep(1) 已经 3s，必红。
+        assert elapsed < 3.0, f'3 个任务领取耗时 {elapsed:.3f}s，未达到 <3s 吞吐目标'
+        # 三个任务各占一槽（假 accept 不释放）——预留→正式占用的所有权移交正确
+        assert scheduler_module.get_running_count() == 3
+        self._reset()
+
+    # ── a′) 重复投递护栏：相邻两轮的同一载荷不得重复领取/重复回调 ─────────
+
+    @pytest.mark.asyncio
+    async def test_repeated_payload_in_next_round_is_skipped(self, monkeypatch):
+        """同一 (executionId, attemptSeq) 在相邻两轮重现 → 只领取一次、零 failed 回调。
+
+        为什么这是「去掉 sleep」的必需配套：pull 是至少一次通道，旧实现每轮固
+        定睡 1s 把即时重投的频率压得很低；加速后同一条载荷会在**下一轮**立刻
+        再来一次，若照常领取，accept 的重复领取守卫会抛 400，循环随即给一条
+        **正在跑**的执行补发 failed 回调（把运行中固化成失败）。"""
+        import scheduler as scheduler_module
+        import routers.execute as execute_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        _, recorder = self._install_clock(monkeypatch)
+        claimed = self._install_token_and_accept(monkeypatch)
+        rejections = []
+
+        async def fake_reject(eid, reason, tp=None, *a, **kw):
+            rejections.append((eid, reason))
+
+        monkeypatch.setattr(execute_module, 'reject_pulled_execution', fake_reject)
+        state = self._install_pull(
+            monkeypatch,
+            lambda index, kwargs: _pull_response(
+                task=_pulled_payload('exec-dup', attempt_seq=7)
+            ),
+        )
+
+        # 先等首次领取真的发生，再保证之后还跑了多轮（重复载荷全被拦下）。
+        await self._run_until(monkeypatch, lambda: len(claimed) >= 1, timeout=5.0)
+        state['rounds'] = 0
+        await self._run_rounds(monkeypatch, state, rounds=4)
+
+        assert claimed == ['exec-dup'], claimed
+        assert rejections == [], rejections
+        self._reset()
+
+    @pytest.mark.asyncio
+    async def test_new_attempt_seq_of_same_execution_is_claimed(self, monkeypatch):
+        """反证：同一 executionId 但 attemptSeq 递增（admin 重派）必须照常领取。
+
+        admin 的 429 重派链会 `SET attemptSeq = attemptSeq + 1`——那是**新的一次
+        派发**。护栏若只按 executionId 去重，会把合法重派整条吞掉（比缺陷更糟）。"""
+        import scheduler as scheduler_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        self._install_clock(monkeypatch)
+        claimed = self._install_token_and_accept(monkeypatch)
+        payloads = [
+            _pull_response(task=_pulled_payload('exec-aseq', attempt_seq=1)),
+            _pull_response(task=_pulled_payload('exec-aseq', attempt_seq=2)),
+        ]
+        state = self._install_pull(
+            monkeypatch, lambda index, kwargs: payloads[min(index, len(payloads) - 1)]
+        )
+
+        # 终止条件按**已领取数**而不是轮数：轮数在 accept 之前就已递增，按轮数
+        # 取消会把「第 2 次领取」卡在 accept 之前（用例随机红）。
+        await self._run_until(
+            monkeypatch, lambda: len(claimed) >= 2, timeout=5.0
+        )
+
+        assert claimed == ['exec-aseq', 'exec-aseq'], claimed
+        self._reset()
+
+    # ── b) 空轮不忙轮 ────────────────────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_fast_empty_rounds_are_paced_not_busy_looped(self, monkeypatch):
+        """b) 服务端立即返回空（限流 200 空体 / 反代提前断流）不得形成忙轮。
+
+        每轮往返耗时 ~0（< 200ms）⇒ 每轮之后必须发生一次 200ms–1s 的小退避：
+        100 轮下相邻轮次间隔恒 ≥ 200ms。没有这段 pacing 时空轮就是纯热循环
+        （旧 sleep(1) 挡住的正是这个，挪走后必须由这里接手）。"""
+        import scheduler as scheduler_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        clock, recorder = self._install_clock(monkeypatch)
+        self._install_token_and_accept(monkeypatch)
+        state = self._install_pull(
+            monkeypatch, lambda index, kwargs: _pull_response(task=None)
+        )
+
+        # 终止条件按**已发生的退避次数**（= 已完整跑完的轮数）：按请求轮数终止会
+        # 卡在第 100 轮「请求已发、退避还没记」的那一刻，差一条（off-by-one）。
+        await self._run_until(
+            monkeypatch, lambda: len(recorder.calls) >= 100, timeout=10.0
+        )
+
+        assert len(recorder.calls) >= 100, len(recorder.calls)
+        first_hundred = recorder.calls[:100]
+        assert all(
+            scheduler_module._PULL_EMPTY_BACKOFF_MIN_SECONDS <= s
+            <= scheduler_module._PULL_EMPTY_BACKOFF_MAX_SECONDS
+            for s in first_hundred
+        ), first_hundred[:5]
+        # 100 轮虚拟耗时 ≥ 20s ⇒ 上限 300 轮/分钟量级，不是数千轮
+        assert sum(first_hundred) >= 100 * 0.2
+        assert clock.now >= 1000.0 + 20.0
+        self._reset()
+
+    @pytest.mark.asyncio
+    async def test_long_poll_empty_round_adds_no_extra_sleep(self, monkeypatch):
+        """b′) 真长轮询（服务端阻塞 25s）返回空轮时**不**再加任何 sleep。
+
+        判据是「本轮往返耗时」而不是「空轮一律退避」——否则空闲执行器会变成
+        25s + 退避，比修复前更差。"""
+        import scheduler as scheduler_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        clock, recorder = self._install_clock(monkeypatch)
+        self._install_token_and_accept(monkeypatch)
+
+        def slow_pull(index, kwargs):
+            clock.now += 25.0  # 服务端长轮询阻塞（推进虚拟时钟，不真等）
+            return _pull_response(task=None)
+
+        state = self._install_pull(monkeypatch, slow_pull)
+
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await self._run_rounds(monkeypatch, state, rounds=3, timeout=10.0)
+        elapsed = loop.time() - started
+
+        assert recorder.calls == [], recorder.calls
+        # 关键断言（旧实现必红）：3 轮真长轮询之间**没有任何真实等待**。旧实现
+        # 每轮顶部 sleep(1) ⇒ 这里至少 3s；修复后只有请求本身的开销（毫秒级）。
+        assert elapsed < 1.0, f'3 轮真长轮询空轮耗时 {elapsed:.3f}s —— 仍在客户端叠固定 sleep'
+        self._reset()
+
+    # ── c) 异常退避：递增 + 成功复位 ──────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_error_backoff_grows_then_resets_on_success(self, monkeypatch):
+        """c) client 连续抛错 3 次后成功：退避递增；成功后复位。
+
+        期望序列（抖动已钉成 0）：0.5s → 1s → 2s →（成功，立即空轮 0.2s）
+        → 再失败回到 0.5s（复位，而不是 4s）。"""
+        import scheduler as scheduler_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 10)
+        clock, recorder = self._install_clock(monkeypatch)
+        self._install_token_and_accept(monkeypatch)
+        boom = httpx.ConnectError('admin unreachable')
+        outcomes = [
+            boom, boom, boom,                     # 3 次连续失败
+            _pull_response(task=None),            # 成功一次 → 复位
+            boom,                                 # 再失败：必须回到 0.5s
+        ]
+
+        def handler(index, kwargs):
+            return outcomes[min(index, len(outcomes) - 1)]
+
+        state = self._install_pull(monkeypatch, handler)
+
+        await self._run_rounds(monkeypatch, state, rounds=5)
+
+        assert recorder.calls[0] == pytest.approx(0.5), recorder.calls
+        assert recorder.calls[1] == pytest.approx(1.0), recorder.calls
+        assert recorder.calls[2] == pytest.approx(2.0), recorder.calls
+        assert recorder.calls[0] < recorder.calls[1] < recorder.calls[2]
+        # 第 4 轮成功（立即返回的空轮 → 0.2s 小退避），第 5 轮再次失败 → 0.5s
+        assert recorder.calls[3] == pytest.approx(0.2), recorder.calls
+        assert recorder.calls[4] == pytest.approx(0.5), recorder.calls
+        self._reset()
+
+    def test_error_backoff_is_capped_at_thirty_seconds(self):
+        """c′) 退避硬顶 30s——不与服务端 25s 长轮询叠加成更长的固定空转。
+
+        抖动取最大值（_pull_rand → 1.0）时上限仍是 30s（硬顶，不是 36s）。"""
+        import scheduler as scheduler_module
+        original = scheduler_module._pull_rand
+        scheduler_module._pull_rand = lambda: 1.0
+        try:
+            values = [scheduler_module._pull_error_backoff_seconds(n)
+                      for n in range(1, 40)]
+        finally:
+            scheduler_module._pull_rand = original
+        assert all(v <= 30.0 for v in values), max(values)
+        assert values[-1] == pytest.approx(30.0)
+        assert values[0] == pytest.approx(0.6)   # 0.5 × 1.2
+        assert values[1] == pytest.approx(1.2)   # 1.0 × 1.2
+        assert values[2] == pytest.approx(2.4)   # 2.0 × 1.2
+
+    # ── d) 满载语义不变 ──────────────────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_capacity_round_still_long_polls_and_runs_commands(self, monkeypatch):
+        """d) freeSlots=0（满载）：仍发 pull、命令仍处理、任务不领取、零 sleep。
+
+        ARCH-33 的既有语义（满载仍长轮询以接收控制命令）不得被节拍改动破坏。"""
+        import scheduler as scheduler_module
+        import routers.execute as execute_module
+        self._reset()
+        monkeypatch.setattr(scheduler_module.settings, 'max_concurrent_tasks', 1)
+        scheduler_module.running_count = 1  # 账本已满
+        clock, recorder = self._install_clock(monkeypatch)
+        monkeypatch.setattr(
+            scheduler_module, 'get_current_token',
+            AsyncMock(return_value='static-token'),
+        )
+        pulls = []
+
+        def capacity_pull(index, kwargs):
+            pulls.append(kwargs.get('json') or {})
+            clock.now += 25.0  # 服务端长轮询阻塞
+            return _pull_response(
+                task=_pulled_payload('exec-at-cap'),
+                commands=[{'commandId': 'cap-c1', 'type': 'config-reload',
+                           'payload': {}}],
+            )
+
+        state = self._install_pull(monkeypatch, capacity_pull)
+        executed = []
+
+        async def fake_run_commands(raw_commands):
+            for raw in raw_commands or []:
+                executed.append(raw['commandId'])
+
+        accepts = []
+        monkeypatch.setattr(scheduler_module, 'run_control_commands', fake_run_commands)
+        monkeypatch.setattr(
+            execute_module, 'accept_execution',
+            lambda *a, **kw: accepts.append((a, kw)) or {'status': 'accepted'},
+        )
+        warns = []
+        monkeypatch.setattr(
+            scheduler_module.logger, 'warning',
+            lambda msg, *a, **k: warns.append(msg % a if a else msg),
+        )
+
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await self._run_rounds(monkeypatch, state, rounds=3, timeout=10.0)
+        elapsed = loop.time() - started
+
+        assert pulls, '满载轮必须仍然发 pull（ARCH-33）'
+        assert pulls[0].get('freeSlots') == 0
+        assert pulls[0].get('waitMs') == 25000
+        assert executed.count('cap-c1') >= 1, executed
+        assert accepts == [], accepts
+        assert any('while at capacity' in w for w in warns), warns
+        assert recorder.calls == [], recorder.calls
+        # 满载轮同样零固定等待（旧实现必红：3 轮 × sleep(1) ≥ 3s）
+        assert elapsed < 1.0, f'3 轮满载长轮询耗时 {elapsed:.3f}s —— 仍在客户端叠固定 sleep'
+        assert scheduler_module.get_running_count() == 1
+        self._reset()

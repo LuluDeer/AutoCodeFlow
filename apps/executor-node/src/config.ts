@@ -3,6 +3,18 @@ import pkg from '../package.json';
 import { logger } from './logger';
 
 /**
+ * 死信文件在盘上的**最大存活天数**（30 天）——与 admin
+ * `apps/admin-api/src/common/utils/executor-numeric-contract.util.ts` 的
+ * `DEAD_LETTER_TTL_MAX_DAYS` 同名同值，是跨端契约的 node 侧镜像。
+ *
+ * 为什么日志保留期必须受它约束：admin 的 `GET /executors/:address/terminal-states`
+ * 只回查 30 天（`TERMINAL_STATES_MAX_LOOKBACK_MS`），而死信文件由本执行器的
+ * `LOG_RETENTION_DAYS` 清扫。配置 >30d 会让死信活过查询窗口、永远对不上账。
+ * R19/task-77 方案 C：超限钳制并 warn（不拒绝启动——两侧都是「活性优先」）。
+ */
+export const DEAD_LETTER_TTL_MAX_DAYS = 30;
+
+/**
  * WS5（python_task_upload_and_multiversion）：凭据自由 URL 校验。
  *
  * 与 `apps/executor-python/config.py::_validate_credential_free_http_url`
@@ -52,6 +64,15 @@ function envInt(name: string, fallback: number): number {
   const raw = (process.env[name] ?? '').trim();
   if (raw === '') return fallback;
   const v = parseInt(raw, 10);
+  return Number.isFinite(v) ? v : fallback;
+}
+
+/** 2026-12-03（PULL-CADENCE / 心跳抖动）：浮点 env 解析——比例类配置（0–1）用。
+ * 空串/NaN 回落默认；0 与负值保留给调用方钳制（与 envInt 同语义）。 */
+function envFloat(name: string, fallback: number): number {
+  const raw = (process.env[name] ?? '').trim();
+  if (raw === '') return fallback;
+  const v = Number(raw);
   return Number.isFinite(v) ? v : fallback;
 }
 
@@ -209,12 +230,40 @@ export const config = {
   // NETOPT-F P3-2: 改用 envInt（`|| 30` 会把 env=0 吞成默认 30——语义应为
   // 钳到下界 5；与 maxConcurrentTasks 已改 envInt 的语义对齐）。
   heartbeatIntervalSeconds: Math.min(Math.max(envInt('HEARTBEAT_INTERVAL_SECONDS', 30), 5), 60),
+  // 2026-12-03（第十一轮②）：心跳节拍抖动比例（单侧提前 0..ratio，默认 10%，
+  // 钳 0..0.5）。只抖动「下一次心跳判定阈值」，基准仍是 heartbeatIntervalSeconds：
+  // 30s 默认落在 27–30s（绝不晚于基准，保持 admin stale 窗口的安全余量），
+  // 绝不会退化成 1s 心跳或长停；ratio=0 = 关闭抖动（旧行为）。
+  heartbeatJitterRatio: Math.min(Math.max(envFloat('HEARTBEAT_JITTER_RATIO', 0.1), 0), 0.5),
   // R3-B（部署模型评审 2026-10-23 §4.3）：deployedApps 心跳清单的扫描 TTL
   // （秒）。默认 60 = 心跳 30s 一拍时每两拍扫一次盘；部署成功会主动失效缓存
   // （deploy.ts 调 invalidateDeployedAppsCache），上报时效不受 TTL 拖延。env 钳
   // 5..600（同 envInt/上下界钳制的家族语义）。
   deployedAppsScanTtlSeconds: Math.min(Math.max(envInt('DEPLOYED_APPS_SCAN_TTL_SECONDS', 60), 5), 600),
-  logRetentionDays: parseInt(process.env.LOG_RETENTION_DAYS || '7', 10),
+  // R19/task-77 方案 C：与 python `disk_cleanup_ttl_days` 同口径——空/非数字
+  // 回落 7、≤0 钳到 1、>30 钳到 `DEAD_LETTER_TTL_MAX_DAYS` 并 warn。旧实现
+  // `parseInt(... || '7')` 对 31/999 原样放行，死信会活过 admin 的 30d 对账窗口。
+  logRetentionDays: (() => {
+    const parsed = envInt('LOG_RETENTION_DAYS', 7);
+    if (parsed > DEAD_LETTER_TTL_MAX_DAYS) {
+      logger.warn(
+        `[LOG_RETENTION_DAYS] ${parsed}d 超过死信对账窗口上限 ${DEAD_LETTER_TTL_MAX_DAYS}d` +
+          `（admin terminal-states 只回查 ${DEAD_LETTER_TTL_MAX_DAYS}d）——已钳到 ${DEAD_LETTER_TTL_MAX_DAYS}d`,
+      );
+    }
+    return Math.min(Math.max(parsed, 1), DEAD_LETTER_TTL_MAX_DAYS);
+  })(),
+  // 2026-12-03（第十一轮④）：buffered log flush 的单次预算。轮次上限防「生产者
+  // 持续 append → 单次 flush 永不返回」；时间预算防单轮写盘过慢拖死定时器。
+  // 未排空的内容留在 pendingWrites，由 200ms 定时器下一轮继续（不丢数据）。
+  logFlushMaxRounds: Math.min(Math.max(envInt('LOG_FLUSH_MAX_ROUNDS', 8), 1), 1_000),
+  logFlushTimeBudgetMs: Math.min(Math.max(envInt('LOG_FLUSH_TIME_BUDGET_MS', 2_000), 50), 60_000),
+  // 停机 flush 的总超时：SIGTERM 不能被永不返回的 flush 永久拖住；超时 warn +
+  // 继续停机。默认 5s（正常停机通常毫秒级完成）。
+  logFlushShutdownTimeoutMs: Math.min(
+    Math.max(envInt('LOG_FLUSH_SHUTDOWN_TIMEOUT_MS', 5_000), 100),
+    60_000,
+  ),
   // ---------------------------------------------------------------------
   // P2/L-2：磁盘水位红线（对齐 executor-python config.disk_warn_percent /
   // disk_critical_percent）。TTL 清扫基于 mtime，磁盘在 TTL 窗口内被撑满时无
@@ -438,6 +487,30 @@ export const config = {
   // 部署），改经 POST /executors/pull 长轮询取件；register 自报 dispatchMode
   // 'pull'，admin 侧据此走队列传输分支。默认 false = push 行为逐字节不变。
   pullMode: process.env.EXECUTOR_PULL_MODE === 'true',
+  // ---------------------------------------------------------------------
+  // 2026-12-03（第十一轮①，PULL-CADENCE）：pull 取件节拍（对齐 executor-python
+  // scheduler.py 的 `_PULL_ERROR_BACKOFF_* / _PULL_EMPTY_BACKOFF_*`）。
+  //   · claimed（领到任务/命令）= 立即续轮（delay=0）；
+  //   · idle（服务端长轮询正常阻塞 25s）= 不补 sleep；只有整轮往返「快得不像
+  //     长轮询」（<200ms，限流/旧中台/反代断流）才补 200–1000ms 小退避；
+  //   · error = 指数退避 0.5s→1s→2s…封顶 30s，再叠 0–20% 正抖动。
+  // 所有延迟只由 pull-schedule.ts 的纯函数计算，测试注入 random/now，不真等。
+  // 这些值每轮重读（getter），与其它 env 配置的「热更下一次生效」姿态一致。
+  get pullErrorBackoffBaseMs(): number {
+    return Math.min(Math.max(envInt('PULL_ERROR_BACKOFF_BASE_MS', 500), 50), 60_000);
+  },
+  get pullErrorBackoffMaxMs(): number {
+    return Math.min(Math.max(envInt('PULL_ERROR_BACKOFF_MAX_MS', 30_000), 100), 600_000);
+  },
+  get pullErrorBackoffJitterRatio(): number {
+    return Math.min(Math.max(envFloat('PULL_ERROR_BACKOFF_JITTER_RATIO', 0.2), 0), 1);
+  },
+  get pullIdleBackoffMinMs(): number {
+    return Math.min(Math.max(envInt('PULL_IDLE_BACKOFF_MIN_MS', 200), 0), 5_000);
+  },
+  get pullIdleBackoffMaxMs(): number {
+    return Math.min(Math.max(envInt('PULL_IDLE_BACKOFF_MAX_MS', 1_000), 0), 10_000);
+  },
   // E-04（DEEP_REVIEW 0ef3bbe）：SSRF 逃生阀——默认 false（fail-closed）。
   // 设为 true 时 deploy/update-package/download 三条链允许访问 loopback/私网/
   // link-local 地址。仅在容器内联调用 admin-api 本机等合法内网场景使用。
@@ -487,8 +560,12 @@ export const config = {
     if (!Number.isFinite(raw) || raw < 0) return 1024;
     return raw;
   },
-  // CPU 秒数上限（ulimit -t，RLIMIT_CPU）。0 = 回落为「任务超时 + 60s 宽限」
-  // （任务超时本身会 kill，这里是防 timeout 未生效的第二道保险）。
+  // CPU 秒数上限（ulimit -t，RLIMIT_CPU）。0 = 回落为
+  // `ceil(墙钟) × CPU_CONCURRENCY_ALLOWANCE + CPU_LIMIT_MARGIN_SECONDS`（默认
+  // ×4 + 60s，见 process-rlimits.ts 的 deriveCpuLimitSeconds；任务超时本身会
+  // kill，这里是防 timeout 未生效的第二道保险）。口径：RLIMIT_CPU 计本进程含其
+  // 全部线程累计的 CPU 秒、**不含**已 wait 的子进程 CPU——旧口径「超时 + 60s」
+  // 会让 4 路线程并行的任务在墙钟超时前被 SIGKILL（审计 2026-12-01 发现 6）。
   get taskCpuLimitSeconds(): number {
     const raw = parseInt(process.env.TASK_CPU_LIMIT_SECONDS || '0', 10);
     if (!Number.isFinite(raw) || raw < 0) return 0;

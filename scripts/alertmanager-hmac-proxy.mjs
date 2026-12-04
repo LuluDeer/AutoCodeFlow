@@ -66,7 +66,8 @@
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
+
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 // ── 与 admin-api 的共享契约（改动必须同步 webhook-hmac.util.ts）─────────────
 // 这三个常量在 selftest 里与 apps/admin-api/src/common/utils/webhook-hmac.util.ts
@@ -290,9 +291,11 @@ function main() {
 }
 
 // 仅在被直接执行时启动（selftest 以模块方式 import 时不触发监听）。
-// 用 pathToFileURL 而非手拼 `file://${argv[1]}`——Windows 盘符路径下
-// 手拼会得到 file://E:/... （两斜杠）与 import.meta.url 的 file:///E:/...
-// （三斜杠）不相等，导致 `node scripts/alertmanager-hmac-proxy.mjs` 静默不启动。
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// 入口判定必须走 isMainEntry（`scripts/lib/script-entry.mjs`）：它把 argv[1] 与
+// import.meta.url 两侧都做 realpath 归一。历史形态（`import.meta.url ===
+// pathToFileURL(argv[1]).href`）只解决了 Windows 盘符三斜杠问题，**没解决**
+// Node 26 ESM loader 把 import.meta.url 解析成 realpath、而 argv[1] 保留字面路径
+// 的差异 —— 脚本位于 tmpdir / 被软链调用时该比较恒假 ⇒ 代理静默不启动。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main();
 }

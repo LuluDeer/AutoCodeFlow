@@ -17,6 +17,14 @@ import {
 // 与托盘 tray-texts 同范式）；语言判定见 i18n.ts 的 resolveRendererLocale
 //（i18n-DESK-01：用户设置优先，'auto' 才按 navigator.language 判定）。
 import { createCfgTexts, resolveRendererLocale, type RendererLocale } from '../i18n';
+// ⑤ 暗色分面：主题模式纯决策层（localStorage 持久化 + 已解析主题镜像主进程）。
+import {
+  applyThemeAttribute,
+  readStoredMode,
+  resolveTheme,
+  writeStoredMode,
+  type ThemeMode,
+} from '../theme/theme-mode';
 // i18n-DESK-01：「界面语言」下拉的合法取值与默认值——与主进程
 // config-sanitize.ts 的 ENUM_FIELDS / config-store defaults 同源同一份常量，
 // 避免三处各写一遍 zh/en/auto 清单而漂移。
@@ -46,6 +54,10 @@ import { normalizeSearchTerm, searchResultsOf } from './config/search-index';
 import { fieldErrorProps } from './config/agent-matrix';
 import AgentPermissionMatrix from './config/AgentPermissionMatrix';
 import ConfigSearchBox from './config/ConfigSearchBox';
+// Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
+// 本页只留 import + 挂载，守住 size-caps 棘轮预算。
+import LocalModelSection from './config/LocalModelSection';
+import { useLocalModelDeepLink, useConnectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
 // 绑定搬到 pages/config/use-config-writer.ts；其中的**判定**分支（保存前置三态、
@@ -60,6 +72,8 @@ import { useConfigWriter } from './config/use-config-writer';
 // 本页只留 hook 调用点（见下方「配置源层」）与两处 JSX 接线（错误行 / 同步提示）。
 import { listText } from './config/config-source';
 import { useConfigSource } from './config/use-config-source';
+// T4：JS 显式 behavior 绕过 CSS 的 reduced-motion 兜底，调用点先问系统偏好。
+import { prefersReducedMotion } from '../utils/scroll-reduced';
 
 
 /** python_task_multiversion：设置页诊断面（实际生效的 uv / 池，见主进程 IPC）。 */
@@ -77,6 +91,15 @@ type PythonEnvStatus = {
   mirrorConfigured: boolean;
   pypiConfigured: boolean;
 };
+
+/** 读取 localStorage（隐私模式 / 禁用存储时返回 null，主题回落 system 不报错）。 */
+function safeThemeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 function Toggle({ id, label, checked, onChange }: {
   id: string;
@@ -114,7 +137,7 @@ function HintDetails({ label, children }: {
 // 连接与身份（首次安装即填 + 名称/并发）、网络、Python、Agent（实验性；
 // 「实验性」是重要成熟度信号，nav 标签不改「高级」）、关于与更新（低频
 // 运维项收拢）。nav 顺序不变；`general` 更名 `about`（旧 id 无残留）。
-type SectionId = 'connection' | 'network' | 'python' | 'agent' | 'about';
+type SectionId = 'connection' | 'network' | 'python' | 'agent' | 'localModel' | 'about';
 
 // N-04：label/desc 不再内联中文，键进 CFG_TEXTS（cfg.section.*，双语成对）。
 const SECTIONS: { id: SectionId; icon: IconName; labelKey: string; descKey: string }[] = [
@@ -125,6 +148,9 @@ const SECTIONS: { id: SectionId; icon: IconName; labelKey: string; descKey: stri
   // 入口**——运维只能去手工编辑 userData 里的 config.json，实际等于不可用。
   { id: 'python',     icon: 'terminal', labelKey: 'cfg.section.python', descKey: 'cfg.section.pythonDesc' },
   { id: 'agent',      icon: 'bot', labelKey: 'cfg.section.agent', descKey: 'cfg.section.agentDesc' },
+  // Round10：本地模型与 Agent 同属「运行时」心智组——离线工作台的模型来自这里，
+  // 排在 agent 之后 / about 之前，工作台深链直接落到本项。
+  { id: 'localModel', icon: 'spark', labelKey: 'cfg.section.localModel', descKey: 'cfg.section.localModelDesc' },
   { id: 'about',      icon: 'gear', labelKey: 'cfg.section.about', descKey: 'cfg.section.aboutDesc' },
 ];
 
@@ -136,14 +162,17 @@ const SECTION_KEYS: Record<SectionId, string[]> = {
   network: ['executorHost', 'executorPort', 'executorAddressPublic', 'pullMode'],
   python: ['uvPath', 'uvPythonInstallMirror', 'uvPythonInstallDir', 'pypiRegistryUrl', 'interpreterDownloadTimeoutMs'],
   agent: ['agentEnabled', 'agentPermissionProfile', 'agentCodeExecution', 'agentHostAccess', 'agentTaskExecution', 'agentAllowedApps', 'agentAllowedDomains'],
-  about: ['logLevel', 'autoStartExecutor', 'notifyEnabled', 'uiLanguage'],
+  // 本地模型走独立 IPC（getProviders/saveProvider）+ config:save 停用，不进通用表单
+  // ⇒ 没有可标脏的 form 字段，空数组只让 dirtySectionsOf 认识这个分区。
+  localModel: [],
+  about: ['logLevel', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'notifyQuietStart', 'notifyQuietEnd', 'uiLanguage'],
 };
 
 // UI V5：左侧导航按「基础 / 运行时 / 系统」分组，组内保持原有 5 个分区顺序。
 // 分组标题走 cfgx.nav.*（11px / --text3），不再是每项下方的副标题。
 const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
   { labelKey: 'cfgx.nav.basic', sections: ['connection', 'network'] },
-  { labelKey: 'cfgx.nav.runtime', sections: ['python', 'agent'] },
+  { labelKey: 'cfgx.nav.runtime', sections: ['python', 'agent', 'localModel'] },
   { labelKey: 'cfgx.nav.system', sections: ['about'] },
 ];
 
@@ -209,6 +238,9 @@ const FIELD_LABEL_KEYS: Array<[string, string]> = [
   ['uiLanguage', 'cfg.gen.uiLanguageLabel'],
   ['autoStartExecutor', 'cfg.gen.autoRunTitle'],
   ['notifyEnabled', 'cfg.gen.notifyTitle'],
+  ['notifyQuietHoursEnabled', 'cfg.gen.quietHoursTitle'],
+  ['notifyQuietStart', 'cfg.gen.quietStart'],
+  ['notifyQuietEnd', 'cfg.gen.quietEnd'],
 ];
 
 /** 改动清单取值格式化：密钥一律掩码（改动清单不能变成密钥泄露面），数组
@@ -276,6 +308,8 @@ export default function ConfigPage() {
   // DSK-04：开机自启走独立 IPC（autolaunch:get/set，即时生效，不经保存按钮），
   // 与托盘菜单的「开机自启」复选框同源（setAutoLaunch 后主进程会 rebuildMenu）。
   const [autoLaunch, setAutoLaunch] = useState(false);
+  // ⑤ 主题模式：渲染层 localStorage 偏好（不经后端 config 保存链路），切换即生效。
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredMode(safeThemeStorage()));
   // DSK-05 / 拓展包 / 5.2：检查更新、配置导出导入、诊断报告导出的 state 与
   // 写路径已归 pages/config/use-config-io.ts（R7-B 第一刀，见下方 hook 调用点）。
   // autoLaunch 的真值留在页面：它由 loadConfig() 首屏播种（读路径）。
@@ -406,13 +440,17 @@ export default function ConfigPage() {
 
   // P7b：进入 Agent 组时拉托管状态（旧版 preload 未暴露该通道时静默降级
   // 为不显示状态行——同 getAutoLaunch 先例，不影响其余设置项）。
+  // 竞态守卫（同 refreshPyEnv）：切走分区 / saved 翻转会重发请求；旧响应晚
+  // 到时 cancelled 已置位，不得覆盖新状态卡。catch 仍静默降级，不弹错。
   useEffect(() => {
     if (active !== 'agent') return;
     if (typeof (window as unknown as { electronAPI?: { getAgentStatus?: () => Promise<{ enabled: boolean; working: boolean; processed: number; lastOutcome: string | null; lastEffectiveProfile: string | null }> } }).electronAPI?.getAgentStatus !== 'function') return;
+    let cancelled = false;
     (window as unknown as { electronAPI: { getAgentStatus: () => Promise<{ enabled: boolean; working: boolean; processed: number; lastOutcome: string | null; lastEffectiveProfile: string | null }> } })
       .electronAPI.getAgentStatus()
-      .then(setAgentStatus)
-      .catch(() => undefined);
+      .then((s) => { if (!cancelled) setAgentStatus(s); })
+      .catch(() => { if (!cancelled) return undefined; });
+    return () => { cancelled = true; };
   }, [active, saved]);
 
   function set(key: string, value: unknown) {
@@ -423,8 +461,17 @@ export default function ConfigPage() {
     setFieldErrors((prev) => withoutKey(prev, key));
   }
 
-  function setFieldError(key: string, message: string): void {
-    setFieldErrors((prev) => (prev[key] === message ? prev : { ...prev, [key]: message }));
+  function setFieldError(key: string, message: string): void { setFieldErrors((prev) => (prev[key] === message ? prev : { ...prev, [key]: message })); }
+
+  // ⑤ 主题切换：持久化模式 → 解析已解析主题 → 写 <html> 分面 → 镜像主进程窗口底色。
+  function applyThemeMode(mode: ThemeMode): void {
+    writeStoredMode(mode, safeThemeStorage());
+    const resolved = resolveTheme(mode, window.matchMedia('(prefers-color-scheme: dark)').matches);
+    applyThemeAttribute(document.documentElement, resolved);
+    window.electronAPI?.applyTheme?.(resolved);
+    // 后端镜像落盘 config.theme（不经保存按钮 / 执行器重启决策），重启后首窗底色不闪错。
+    window.electronAPI?.saveTheme?.(mode);
+    setThemeMode(mode);
   }
 
   function clearFieldError(key: string): void {
@@ -478,7 +525,7 @@ export default function ConfigPage() {
     setPendingField(null);
     const target = document.querySelector(`[data-cfgx-field="${field}"]`);
     if (target instanceof HTMLElement) {
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      target.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
       const ctrl = target.querySelector<HTMLElement>('input, select, textarea, button');
       ctrl?.focus({ preventScroll: true });
       target.classList.remove('cfgx-row-flash');
@@ -508,16 +555,22 @@ export default function ConfigPage() {
   const onSwitchSection = useCallback((index: number) => {
     setActive(SECTIONS[index].id);
   }, []);
+  // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
+  useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
+  useConnectionDeepLink(useCallback(() => setActive('connection'), []));
   // 初值只服务于"首次渲染、监听器尚未可能被触发"的那一瞬（渲染期紧接着就被
   // 赋值成真正的 requestSave）——留空实现在于让类型不必带 null 分支。
   const requestSaveRef = useRef<() => Promise<void>>(async () => {});
+  // T1：确认条开合由页面写入 ref，hook 在事件体内读最新值（避免解构语句内 TDZ）。
+  const confirmOpenRef = useRef(false);
   const {
     saving, checkingSaveImpact, saveImpact, saveError,
     setSaveImpact, setSaveError, save, requestSave,
   } = useConfigWriter({
-    t, form, savedForm, isDirty,
+    t, form, savedForm, isDirty, confirmOpenRef,
     setSavedForm, setSaved, refreshPyEnv, requestSaveRef, languageChangeReloadsUi, onSwitchSection,
   });
+  confirmOpenRef.current = saveImpact !== null;
   requestSaveRef.current = requestSave;
 
   async function test() {
@@ -664,8 +717,8 @@ export default function ConfigPage() {
         </div>
         <div className="cfgx-effective-item">
           <dt>{t('cfgx.effective.agent')}</dt>
-          <dd title={agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}>
-            {String(savedForm.agentPermissionProfile || 'minimal')}
+          <dd data-raw-enum={String(savedForm.agentPermissionProfile || 'minimal')}>
+            {agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
           </dd>
         </div>
       </dl>
@@ -1352,6 +1405,8 @@ export default function ConfigPage() {
             </div>
           )}
 
+          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} />}
+
           {/* B-03：原「基本设置」更名「关于与更新」——executorName/maxConcurrentTasks
               已迁入「连接与身份」，此处收拢低频运维项：日志、自启/通知三开关、
               版本更新（DSK-05 手动检查）；autoLaunch 走独立 IPC 即时生效不经保存。 */}
@@ -1381,6 +1436,16 @@ export default function ConfigPage() {
                       <option value="zh">{t('cfg.gen.uiLanguageZh')}</option>
                       <option value="en">{t('cfg.gen.uiLanguageEn')}</option>
                       <option value="auto">{t('cfg.gen.uiLanguageAuto')}</option>
+                    </select>
+                  </SettingRow>
+                  {/* ⑤ 外观主题：三态，默认跟随系统；localStorage 持久化，切换即生效（不经保存链路）。 */}
+                  <SettingRow label={t('cfg.gen.themeLabel')} field="themeMode">
+                    <select aria-label={t('cfg.gen.themeLabel')} className="input"
+                      value={themeMode}
+                      onChange={(e) => applyThemeMode(e.target.value as ThemeMode)}>
+                      <option value="light">{t('cfg.gen.themeLight')}</option>
+                      <option value="dark">{t('cfg.gen.themeDark')}</option>
+                      <option value="system">{t('cfg.gen.themeSystem')}</option>
                     </select>
                   </SettingRow>
                 </div>
@@ -1439,6 +1504,37 @@ export default function ConfigPage() {
                   >
                     <Toggle id="notifyEnabled" label={t('cfg.gen.notifyTitle')} checked={form.notifyEnabled !== false}
                       onChange={(v) => set('notifyEnabled', v)} />
+                  </SettingRow>
+
+                  {/* ③ 静默时段：开关默认关；起止双时间选择器，跨夜区间由规则层判定。 */}
+                  <SettingRow
+                    label={t('cfg.gen.quietHoursTitle')}
+                    field="notifyQuietHoursEnabled"
+                    hint={t('cfg.gen.quietHoursDesc')}
+                  >
+                    <Toggle id="notifyQuietHoursEnabled" label={t('cfg.gen.quietHoursTitle')}
+                      checked={form.notifyQuietHoursEnabled === true}
+                      onChange={(v) => set('notifyQuietHoursEnabled', v)} />
+                  </SettingRow>
+                  <SettingRow label={t('cfg.gen.quietHoursTitle')} field="notifyQuietStart">
+                    <div className="cfg-time-row">
+                      <input
+                        type="time"
+                        aria-label={t('cfg.gen.quietStart')}
+                        className="input"
+                        disabled={form.notifyQuietHoursEnabled !== true}
+                        value={String(form.notifyQuietStart ?? '22:00')}
+                        onChange={(e) => set('notifyQuietStart', e.target.value)}
+                      />
+                      <input
+                        type="time"
+                        aria-label={t('cfg.gen.quietEnd')}
+                        className="input"
+                        disabled={form.notifyQuietHoursEnabled !== true}
+                        value={String(form.notifyQuietEnd ?? '08:00')}
+                        onChange={(e) => set('notifyQuietEnd', e.target.value)}
+                      />
+                    </div>
                   </SettingRow>
                 </div>
               </div>

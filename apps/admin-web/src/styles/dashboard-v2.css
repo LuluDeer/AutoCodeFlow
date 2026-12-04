@@ -1,0 +1,116 @@
+/**
+ * 残留兼容层（V4 收口）。
+ *
+ * 执行总览的布局与视觉已整体迁到 console-v4.css（.console-v4 / .v4-*）。
+ * 本文件只保留两类钩子：
+ *   ① 未被本任务授权、仍在使用的旧类名（NorthStarCard / ApprovalQueueCard）；
+ *   ② 对上述未授权子组件做「去卡片化 + 一屏高度收口」的外围作用域样式。
+ * 零 hex、零魔法 px；一切颜色/间距/字号/动效都消费既有令牌。
+ */
+
+/* ① 未授权子组件仍在引用的逐字类名。 */
+.dash-v2-card-title {
+  color: var(--acf-color-text);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--lh-snug);
+}
+.dash-v2-approval-title {
+  color: var(--acf-color-text);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--lh-snug);
+}
+.dash-v2-sr-only {
+  position: absolute !important;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ② 外围收口：等栅格等高、面板体定高滚动、行动带/北极星去边框。 */
+.v4-cockpit { display: flex; flex-direction: column; min-width: 0; }
+.v4-main-grid > .ant-col,
+.v4-secondary-grid > .ant-col,
+.v4-tail-grid > .ant-col { display: flex; flex-direction: column; min-width: 0; }
+.v4-main-grid > .ant-col > *,
+.v4-secondary-grid > .ant-col > *,
+.v4-tail-grid > .ant-col > * { flex: 1 1 auto; min-width: 0; }
+
+/* 一屏预算（1440×900 → 目标 ≤1100px）：面板体按 --space-lg 分档封顶，超出区内滚动。 */
+.v4-main-grid .v4-panel-body { min-height: 0; max-height: calc(var(--space-lg) * 6); overflow: auto; }
+.v4-secondary-grid .v4-panel-body { min-height: 0; max-height: calc(var(--space-lg) * 4); overflow: auto; }
+.v4-tail-grid .v4-panel-body { min-height: 0; max-height: calc(var(--space-lg) * 4); overflow: auto; }
+
+/* 行动带：标题 / 入口 / 失败 Recent 全是行内元素，绝不套等权重小卡片。 */
+.v4-band-head { gap: var(--space-xs); }
+.v4-band-label { display: inline-flex; align-items: center; gap: var(--space-xs); color: var(--acf-color-text); font-size: var(--fs-sm); font-weight: var(--fw-semibold); min-width: 0; flex-wrap: wrap; }
+.v4-band-link { border-inline-start: thin solid var(--acf-color-border); padding-inline-start: var(--space-md); color: inherit; transition: border-color var(--motion-fast) var(--motion-easing), background var(--motion-fast) var(--motion-easing); }
+.v4-band-link:hover { border-inline-start-color: var(--acf-color-primary); background: var(--color-muted); }
+.v4-band-recent { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--space-xs); }
+.v4-band-clear { flex: 0 0 auto; flex-direction: row; align-items: center; gap: var(--space-sm); padding: var(--space-xs) var(--space-sm); border: thin dashed var(--acf-color-border); border-radius: var(--acf-radius-sm); background: var(--color-muted); }
+.v4-band .ant-btn-link { padding-inline: 0 !important; font-size: var(--fs-xs) !important; }
+
+/* 行动带内审批卡（未授权组件）去边框、压内边距。 */
+.v4-band .ant-card { border: 0; box-shadow: none; background: transparent; }
+.v4-band .ant-card-body { padding: 0; }
+.v4-band .ant-card-head { min-height: 0; padding: 0; border-bottom: 0; }
+.v4-band .ant-card-head-title { padding: 0; }
+
+/* ADMIN 北极星（未授权组件）压成一条紧凑横条，不恢复整卡高度。 */
+.v4-northstar { min-width: 0; max-height: calc(var(--space-lg) * 3); overflow: auto; }
+.v4-northstar .ant-card { background: var(--color-muted); }
+.v4-northstar .ant-card-head { min-height: 0; padding: var(--space-xs) var(--space-md); border-bottom: 0; }
+.v4-northstar .ant-card-head-title { padding: 0; }
+.v4-northstar .ant-card-body { padding: var(--space-xs) var(--space-md); }
+
+/* 快捷入口：一条行内 CTA，绝不是又一张等权重空卡。 */
+.v4-quick { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); min-width: 0; }
+.v4-quick-guide { display: inline-flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
+
+/* 降级 / 角色提示常驻挂载位。 */
+.v4-notices { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); min-width: 0; }
+
+/* 最近执行：紧凑表格（列宽只吃令牌，不写魔法 px）。 */
+.v4-timeline { display: flex; flex-direction: column; min-width: 0; overflow-x: auto; }
+.v4-timeline-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(var(--space-3xl), 0.7fr) minmax(var(--space-3xl), 1.6fr)
+    minmax(var(--space-2xl), 0.9fr) minmax(var(--space-2xl), 0.7fr)
+    minmax(var(--space-3xl), 1.4fr) minmax(var(--space-lg), 0.6fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: calc(var(--space-3xl) * 11);
+}
+.v4-timeline-head { padding: var(--space-xs) var(--space-sm); color: var(--acf-color-text-tertiary); font-size: var(--fs-xs); font-weight: var(--fw-semibold); border-bottom: thin solid var(--acf-color-border); }
+.v4-timeline-row { padding: var(--space-xs) var(--space-sm); border-bottom: thin solid var(--acf-color-border); font-size: var(--fs-sm); transition: background var(--motion-fast) var(--motion-easing); }
+.v4-timeline-row:hover { background: var(--acf-color-surface-raised); box-shadow: inset thick 0 0 var(--acf-color-primary); }
+.v4-timeline-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v4-timeline-detail { display: inline-flex; align-items: center; gap: var(--space-xs); font-size: var(--fs-xs); white-space: nowrap; }
+.v4-timeline-status { margin: 0 !important; font-size: var(--fs-xs) !important; }
+.v4-timeline-status-success { color: var(--acf-color-success) !important; }
+.v4-timeline-status-failed,
+.v4-timeline-status-timeout { color: var(--acf-color-danger) !important; }
+.v4-timeline-status-running,
+.v4-timeline-status-pending,
+.v4-timeline-status-waiting { color: var(--acf-color-primary) !important; }
+.v4-timeline-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-sm); min-height: calc(var(--space-3xl) * 2); padding: var(--space-md); color: var(--acf-color-text-secondary); text-align: center; }
+.v4-timeline-footer { display: flex; justify-content: flex-end; padding-top: var(--space-xs); color: var(--color-link); font-size: var(--fs-xs); }
+
+/* 数值统一 tabular-nums；hover/focus 只走既有 motion token。 */
+.v4-timeline-duration,
+.v4-timeline-row,
+.v4-band .ant-card { font-variant-numeric: tabular-nums; }
+.v4-band-item:focus-visible,
+.v4-quick button:focus-visible { outline: medium solid var(--color-focus-ring); outline-offset: var(--space-xs); }
+
+@media (prefers-reduced-motion: reduce) {
+  .v4-timeline-row,
+  .v4-band .ant-card { transition: none; }
+}

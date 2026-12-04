@@ -15,13 +15,18 @@ import HistoryDetailPanel from './history/HistoryDetailPanel';
 import {
   dateBucketOf,
   formatDuration,
+  historyDeepLinkFromDetail,
   isStaleRunning,
+  nextDrawerFocusIndex,
   nextHistoryIndex,
+  resolveHistoryDeepLink,
   rowErrorSummary,
   startOf,
   statusTone,
   taskKeyOf,
 } from './history/history-nav';
+import { formatRunningDuration, formatRunningMs } from './status/status-helpers';
+import { useNowTicker } from '../time-tick';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -65,6 +70,16 @@ function formatTime(ts?: number): string {
   });
 }
 
+/**
+ * 窄窗详情抽屉的可聚焦元素（与 SessionRail/SessionInspector 的 selector 同源）。
+ * 只收真实可见元素：隐藏行（display:none / 折叠内容）不得进入 Tab 环。
+ */
+function focusableIn(root: HTMLElement): HTMLElement[] {
+  const selector = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+  return Array.from(root.querySelectorAll<HTMLElement>(selector))
+    .filter((el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+}
+
 function statusBadge(status?: string) {
   // A-04（2026-10 审计）：「运行中」一词三色——历史徽章此前用 pending 黄，
   // 与「等待/启动中」语义冲突；统一状态色映射后运行中=蓝（badge-blue，
@@ -94,11 +109,17 @@ function taskLabelOf(r: ExecRecord): string {
   return r.taskName || t('historyx.taskFilter.unnamed');
 }
 
-/** 行的时长文案：终态算差值，running 显示「已运行 X」，其余 —。 */
-function runDurationText(run: ExecRecord): string {
+/** 行的时长文案：终态算差值；running 用推进的 now（T2 共享 ticker），
+ *  格式化复用 status-helpers 的 formatRunningDuration/formatRunningMs。 */
+function runDurationText(run: ExecRecord, nowMs: number): string {
   if (run.endTime !== undefined) return formatDuration(run.endTime - run.startTime);
   if (run.status === 'running' && startOf(run) > 0) {
-    return t('history.run.runningFor', formatDuration(Date.now() - startOf(run)));
+    return formatRunningDuration(
+      startOf(run),
+      formatRunningMs,
+      (d) => t('history.run.runningFor', d),
+      nowMs,
+    ) ?? '—';
   }
   return '—';
 }
@@ -437,6 +458,9 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
 // ────────────────────────────────────────────────────────────
 export default function HistoryPage({ active }: { active: boolean }) {
   const [records, setRecords] = useState<ExecRecord[]>([]);
+  // T2：面板可见且有 running 行时每秒推进，时长不再冻结到 60s 兜底刷新。
+  // 必须在任何条件分支之前调用（React hooks 规则）。
+  const nowMs = useNowTicker(active, records);
   const [loading, setLoading] = useState(true);
   const [viewingLog, setViewingLog] = useState<ExecRecord | null>(null);
   // D 修正：原实现 catch 静默返回空列表——IPC 失败会显示成「暂无执行记录」，
@@ -473,6 +497,9 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const lastRowRef = useRef<HTMLElement | null>(null);
   const prevSelectedRef = useRef<string | null>(null);
+  // T1/T3：深链命中后待滚动到的执行 ID（数据可能晚于通知点击到达，保留到
+  // 目标行真正渲染出来为止）。
+  const pendingDeepLinkRef = useRef<string | null>(null);
   // 首次加载自动选中最近一条执行（保留历史变量名，语义由「自动展开首组」变为
   // 「自动选中最近一条」——台账没有组可展开）。
   const autoExpanded = useRef(false);
@@ -588,21 +615,30 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => document.removeEventListener('keydown', handler);
   }, [active, viewingLog]);
 
-  // V4 后续优化（2）：状态页「最近失败」等入口请求切历史页时附带状态过滤——
-  // 与 App 的切页监听共用同一事件流，对象形态 detail 在此消费过滤字段。
+  // V4 后续优化（2）+ T1/T3：状态页「最近失败」/任务通知点击切历史页时附带
+  // 状态过滤与深链字段；与 App 的切页监听共用同一事件流，白名单归一后在此消费。
   useEffect(() => {
     const onSwitch = (e: Event) => {
-      const raw: unknown = (e as CustomEvent).detail;
-      if (raw && typeof raw === 'object' && (raw as { tab?: unknown }).tab === 'history') {
-        const f = (raw as { historyStatusFilter?: unknown }).historyStatusFilter;
-        if (f === 'success' || f === 'failed' || f === 'running') {
-          setStatusFilter(f);
-        }
+      const link = historyDeepLinkFromDetail((e as CustomEvent).detail);
+      if (link.statusFilter) setStatusFilter(link.statusFilter);
+      if (!link.executionId && !link.query) return;
+      const hit = resolveHistoryDeepLink(records, link);
+      if (hit.executionId) {
+        // 命中具体执行：清掉可能把目标行藏起来的筛选，选中并排队滚动。
+        setStatusFilter('all');
+        setTaskFilter('');
+        setQuery(hit.query ?? '');
+        setSelectedId(hit.executionId);
+        pendingDeepLinkRef.current = hit.executionId;
+      } else if (hit.query !== undefined) {
+        setStatusFilter('all');
+        setTaskFilter('');
+        setQuery(hit.query);
       }
     };
     window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
-  }, []);
+  }, [records]);
 
   async function handleClear() {
     try {
@@ -708,6 +744,9 @@ export default function HistoryPage({ active }: { active: boolean }) {
 
   // 选中目标被清除（清除全部/重新加载后记录消失）时收起详情。
   useEffect(() => {
+    // 深链目标可能还没随 records 到达（通知点击早于首屏加载）——不能把刚设的
+    // 目标当成「记录里不存在」清掉。
+    if (pendingDeepLinkRef.current === selectedId) return;
     if (selectedId && records.length > 0 && !records.some((r) => r.executionId === selectedId)) {
       setSelectedId(null);
     }
@@ -727,6 +766,18 @@ export default function HistoryPage({ active }: { active: boolean }) {
       ?.scrollTo({ top: 0 });
     if (newlyOpened && isNarrow) closeBtnRef.current?.focus();
   }, [selectedId, isNarrow]);
+
+  // T1/T3：深链命中后滚到目标行（数据晚到也能补滚）。用 dataset 精确定位，
+  // 不拼 CSS selector，避免执行 ID 中的特殊字符被当成选择器语法。
+  useEffect(() => {
+    const id = pendingDeepLinkRef.current;
+    if (!id) return;
+    const rows = layoutRef.current?.querySelectorAll<HTMLElement>('[data-execution-id]');
+    const target = rows ? Array.from(rows).find((el) => el.dataset.executionId === id) : null;
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    pendingDeepLinkRef.current = null;
+  }, [ledger, selectedId]);
 
   useEffect(() => {
     const mq = window.matchMedia(DETAIL_NARROW_QUERY);
@@ -772,6 +823,36 @@ export default function HistoryPage({ active }: { active: boolean }) {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [active, selectedId, viewingLog, confirmingClear, closeDetail]);
+
+  // A11Y-R22：窄窗详情是带遮罩的模态抽屉（<1400px），但此前既无 dialog 语义也
+  // 无焦点环——真机实测从抽屉最后一个按钮 Tab 会落到背景 tab 条（焦点跑到遮罩
+  // 后面）。对齐 admin-web 8092825d 的 ModalFocusTrap：document 捕获层只在首/尾
+  // 循环，并把已经掉到 body 的焦点回收；中间项不拦截，避免破坏抽屉内子浮层。
+  useEffect(() => {
+    if (!active || !selectedId || !isNarrow || viewingLog || confirmingClear) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.defaultPrevented) return;
+      const panel = detailRef.current;
+      if (!panel) return;
+      const items = focusableIn(panel);
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const activeEl = document.activeElement as HTMLElement | null;
+      const inside = activeEl instanceof HTMLElement && panel.contains(activeEl);
+      // 只接管「焦点在抽屉内」或「已丢失到 body」；背景元素不抢回（用户可能
+      // 刚用鼠标点了别处，强行拉回反而打断）。
+      if (!inside && activeEl !== document.body && activeEl !== null) return;
+      const idx = nextDrawerFocusIndex(inside ? items.indexOf(activeEl as HTMLElement) : -1, items.length, e.shiftKey);
+      if (idx === null) return;
+      e.preventDefault();
+      items[idx]?.focus();
+    };
+    document.addEventListener('keydown', handler, true);
+    return () => document.removeEventListener('keydown', handler, true);
+  }, [active, selectedId, isNarrow, viewingLog, confirmingClear]);
 
   const selectRun = (run: ExecRecord, trigger?: HTMLElement | null) => {
     if (trigger) lastRowRef.current = trigger;
@@ -827,27 +908,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
     ? siblingRuns.findIndex((r) => r.executionId === viewingLog.executionId)
     : -1;
 
-  if (viewingLog) {
-    // 真全屏：共享 LogViewer 渲染 .log-fullscreen（position:fixed），覆盖
-    // Tab 栏——不再是面板内假全屏浮层（UX 审计 B-06）。
-    // key=executionId：切换邻次执行时整条数据链路重建（行缓冲/游标/轮询复位）。
-    const idx = viewingIndex;
-    return (
-      <ExecutionLogOverlay
-        key={viewingLog.executionId}
-        record={viewingLog}
-        onClose={() => setViewingLog(null)}
-        nav={siblingRuns.length > 1 && idx >= 0 ? {
-          index: idx,
-          count: siblingRuns.length,
-          onPrev: () => setViewingLog(siblingRuns[idx - 1] ?? viewingLog),
-          onNext: () => setViewingLog(siblingRuns[idx + 1] ?? viewingLog),
-        } : undefined}
-        onRevealLog={() => { void handleRevealLog(viewingLog.executionId); }}
-      />
-    );
-  }
-
+  // P1-1b：查看器打开期间**不得**用 early return 把整页换成 overlay——那会
+  // 卸载「查看日志」触发按钮，LogViewer 关闭时 returnFocusRef 指向已失联节点，
+  // 焦点掉到 BODY（真机复现）。改为与页面骨架同树条件渲染：共享 LogViewer
+  // 本身 createPortal 到 document.body，视觉仍是覆盖 Tab 栏的真全屏（UX 审计
+  // B-06），App 的 .app inert 也不会波及 portal 子树。
+  // key=executionId：切换邻次执行时整条数据链路重建（行缓冲/游标/轮询复位）。
   const hasFilters = q.length > 0 || statusFilter !== 'all' || taskFilter !== '';
   const filterBar = (
     <div className="history-filters" ref={filtersRef}>
@@ -895,7 +961,6 @@ export default function HistoryPage({ active }: { active: boolean }) {
     </div>
   );
 
-  const nowMs = Date.now();
 
   return (
     <div className="history-page">
@@ -1027,6 +1092,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
                   )}
                   <div
                     className={`history-run-row ${statusTone(run.status)}${isOpen ? ' is-selected' : ''}`}
+                    data-execution-id={run.executionId}
                   >
                     <button
                       type="button"
@@ -1056,7 +1122,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
                           {formatTime(run.startTime)}
                         </span>
                         <span className={`historyx-run-dur${staleRunning ? ' history-run-dur-stale' : ''}`} title={staleRunning ? t('history.run.staleTitle') : undefined}>
-                          {runDurationText(run)}
+                          {runDurationText(run, nowMs)}
                         </span>
                       </span>
                     </button>
@@ -1107,7 +1173,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
             statusText={statusText}
             taskLabelOf={taskLabelOf}
             formatTime={formatTime}
-            runDurationText={runDurationText}
+            runDurationText={(run) => runDurationText(run, nowMs)}
             onClose={closeDetail}
             onViewLog={setViewingLog}
             onRevealLog={(id) => { void handleRevealLog(id); }}
@@ -1116,6 +1182,21 @@ export default function HistoryPage({ active }: { active: boolean }) {
             t={t}
           />
         </div>
+      )}
+
+      {viewingLog && (
+        <ExecutionLogOverlay
+          key={viewingLog.executionId}
+          record={viewingLog}
+          onClose={() => setViewingLog(null)}
+          nav={siblingRuns.length > 1 && viewingIndex >= 0 ? {
+            index: viewingIndex,
+            count: siblingRuns.length,
+            onPrev: () => setViewingLog(siblingRuns[viewingIndex - 1] ?? viewingLog),
+            onNext: () => setViewingLog(siblingRuns[viewingIndex + 1] ?? viewingLog),
+          } : undefined}
+          onRevealLog={() => { void handleRevealLog(viewingLog.executionId); }}
+        />
       )}
     </div>
   );

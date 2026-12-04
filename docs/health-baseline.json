@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-21",
+  "generatedAt": "2026-12-03",
   "steps": [
     {
       "label": "admin-api 全量（默认环境，`npx jest --coverage`；完整 args 见 `scripts/coverage-snapshot.mjs` 的 `ENDS[\"admin-api\"]`）",
@@ -89,10 +89,12 @@
     }
   ],
   "metrics": {
-    "segments": 123,
+    "segments": 136,
+    "segmentsForm": "pointer",
+    "segmentsSource": "scripts/guards-chain-steps.json",
     "gaps": 0,
     "blocked": 0,
-    "sizeEntries": 98,
-    "migrations": 146
+    "sizeEntries": 99,
+    "migrations": 161
   }
 }

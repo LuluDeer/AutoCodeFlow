@@ -21,6 +21,8 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NO_TARGET =
   "SKIP: 未配置连接参数（--dsn / DATABASE_URL / DB_*），未尝试连库（exit 0）";
@@ -240,7 +242,9 @@ async function main() {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+// isMainEntry 两侧 realpath 归一：手拼 `file://${argv[1]}` 既漏 Windows 三斜杠，
+// 也不认 Node 26 把 import.meta.url 解析成 realpath 后的差异（tmpdir/软链下恒假）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   main().then((c) => process.exit(c)).catch((err) => {
     console.error("w4-retention 失败:", err.message);
     process.exit(err instanceof StructuralError ? 2 : 1);

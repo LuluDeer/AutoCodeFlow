@@ -1,4 +1,5 @@
 import { client } from './client';
+import { parsePageResponse, type PageEnvelope } from './pagination';
 import { HEARTBEAT_TIMEOUT_FALLBACK_MS } from '../utils/executorLiveness';
 
 export interface Executor {
@@ -16,6 +17,11 @@ export interface Executor {
   totalTaskCount?: number;
   failedTaskCount?: number;
   lastHeartbeat: string;
+  /**
+   * NETOPT-G P1-7：后端 ExecutorResponseDto 逐行返回的连续心跳失败次数。
+   * 旧后端 / 缓存快照可能没有该键 ⇒ undefined，UI 必须显示「未知」而不是 0。
+   */
+  consecutiveHeartbeatMisses?: number;
   groupName?: string | null;
   tags?: string[] | null;
   description?: string | null;
@@ -421,6 +427,11 @@ export const executorsApi = {
     signal
       ? client.get('/executors', { signal }) as Promise<Executor[]>
       : client.get('/executors') as Promise<Executor[]>,
+  /** Round5 DF：当前用户绑定的设备（审批按钮属主门控用）。 */
+  mine: (signal?: AbortSignal) =>
+    signal
+      ? client.get('/executors/mine', { signal }) as Promise<Executor[]>
+      : client.get('/executors/mine') as Promise<Executor[]>,
   /**
    * GET /executors/picker：执行器选择器的轻量数据源（6 列读面 + 显式截断旗标）。
    * 供 AppDeploymentPage 部署模态 / ApplicationListPage 快速部署两个下拉使用
@@ -486,10 +497,15 @@ export const executorsApi = {
     client.post(`/executors/${id}/reload-config`, data) as Promise<{ queued?: boolean; commandId?: string } | null | undefined>,
   setOffline: (id: string) =>
     client.post(`/executors/${id}/set-offline`) as Promise<Executor>,
-  getExecutions: (id: string, params?: { page?: number; pageSize?: number }, signal?: AbortSignal) =>
-    signal
-      ? client.get(`/executors/${id}/executions`, { params, signal }) as Promise<{ total: number; items: ExecutorExecution[] }>
-      : client.get(`/executors/${id}/executions`, { params }) as Promise<{ total: number; items: ExecutorExecution[] }>,
+  getExecutions: async (id: string, params?: { page?: number; pageSize?: number }, signal?: AbortSignal): Promise<PageEnvelope<ExecutorExecution>> => {
+    const body: unknown = await (signal
+      ? client.get(`/executors/${id}/executions`, { params, signal })
+      : client.get(`/executors/${id}/executions`, { params }));
+    return parsePageResponse<ExecutorExecution>(body, {
+      module: 'executors.getExecutions',
+      endpoint: `/executors/${id}/executions`,
+    });
+  },
   getMetrics: (id: string, signal?: AbortSignal) =>
     signal
       ? client.get(`/executors/${id}/metrics`, { signal }) as Promise<ExecutorMetrics>

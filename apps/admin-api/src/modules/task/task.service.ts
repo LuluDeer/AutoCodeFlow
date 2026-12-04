@@ -49,6 +49,8 @@ import {
   normalizeTaskPriority,
 } from "./entities/task.entity";
 import { UserRole } from "../users/entities/user.entity";
+// Round16 读面过滤：只读复用绑定服务的 listBoundExecutorIds（不改绑定服务）。
+import type { ExecutorBindingService } from "../executor/executor-binding.service";
 import {
   TaskExecution,
   ExecutionStatus,
@@ -107,7 +109,10 @@ import { ExecutionCallback } from "./execution-callback.collaborator";
 // T2-B4 第三刀：执行日志读面与写入协作者。
 import { ExecutionLog } from "./execution-log.collaborator";
 // T2-B4 第四刀：任务版本快照 + 依赖图校验协作者。
-import { TaskVersioning } from "./task-version.collaborator";
+import {
+  TaskVersioning,
+  type SaveVersionOptions,
+} from "./task-version.collaborator";
 // T2-B4 收尾刀：执行日志读面协作者（分页 / SSE / AI 分析）。
 import { ExecutionLogRead } from "./execution-log-read.collaborator";
 // R284-LOGPURGE-01：日志保留期配置服务（@Optional + 置尾 ⇒ 既有 11 处位置装配不错位）
@@ -168,7 +173,7 @@ import {
   ExecutionTerminalEventPayload,
 } from "../../common/events/domain-events";
 // ARCH-21: AuditService import 随注入移除（唯一消费方 notifyCallbackFailure 已迁监听器）。
-import { MAX_LOG_BYTES, S3LogStorage } from "./log-storage/s3-log-storage";
+import { S3LogStorage } from "./log-storage/s3-log-storage";
 // SEC-02: 任务级 secrets 落库加密 / 读脱敏 / 派发解密的统一入口
 import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
 // AUTH-01: 默认项目 uuid（"default" 过滤映射目标，与迁移 1790000000008
@@ -265,16 +270,27 @@ type TaskSortKey = (typeof TASK_SORT_WHITELIST)[number];
  * R4-P3: 依赖扇出短窗 DB claim 的窗口（毫秒）。只需覆盖"两个上游回调
  * 并发完成、双方 checkDependencies 都判满足"的竞态窗口；10s 足够，
  * 同时把对 tasks.lastTriggerTime 共享语义的影响压到最小（见
- * claimDependencyTrigger 的权衡注释）。
+ * dependency-claim.util.ts 头注的权衡说明）。
  */
 export const DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS = 10_000;
 
 // B-6: 依赖满足判定/扫描上限迁至 dependency-gate.util（scheduler misfire
 // 补偿闸共用）；此处保留 re-export 维持既有 import 面（task.service.spec 等）。
+// R7 task-31①: 扇出路径改用 批读闸（areDependenciesSatisfiedBatch）+ 批量 claim
+// （dependency-claim.util）——单任务版 areDependenciesSatisfied 仍是 scheduler
+// misfire 闸的唯一实现，两条路径共用 isDependencyStatusSatisfied 判定谓词。
 import {
   areDependenciesSatisfied,
   MAX_DEPENDENCY_EXECUTION_SCAN,
 } from "./dependency-gate.util";
+import {
+  resolveDependencyClaimForTask,
+  resolveDependencyFanoutBatch,
+  toFanoutTask,
+} from "./dependency-claim.util";
+import { ClaimExecutionWatch } from "./dependency-fanout-observability.util";
+import { loadPrevLastTriggerTimes } from "./dependency-fanout-prev-read.util";
+import { triggerClaimedDependent } from "./dependency-fanout-exec.util";
 export { MAX_DEPENDENCY_EXECUTION_SCAN };
 
 /**
@@ -585,6 +601,16 @@ const TASK_LIST_EQUALITY_FILTERS = [
   "triggerType",
   "applicationId",
 ] as const;
+
+/**
+ * Round16 GET /tasks 读面归属判据（全部来自真实实体列）：
+ * - `ownerUserId`：Task 实体列（NF-03，create 时落 user.id）；
+ * - `executorId`：Task 实体列（R6 任务级 pinning），与绑定设备 id 同域可比。
+ * null = 不过滤（ADMIN / 内部调用）；userId+executorIds = OR 归属。
+ */
+type TaskListReadFilterUser =
+  { id?: number; role?: UserRole } | null | undefined;
+type TaskListReadFilter = { userId?: number; executorIds: string[] } | null;
 
 @Injectable()
 export class TaskService implements OnModuleInit {
@@ -1199,6 +1225,10 @@ export class TaskService implements OnModuleInit {
     private readonly artifactIndexRepo?: Repository<ExecutionArtifactRow> | null,
     @Optional()
     private readonly taskModuleSystemConfig?: SystemConfigService | null,
+    // Round16：追加末尾且 @Optional——既有 spec 的定位参数装配不位移；
+    // 生产由 TaskModule 已 import 的 ExecutorModule 导出该 provider。
+    @Optional()
+    private readonly bindings?: ExecutorBindingService | null,
   ) {
     // R-26（DEEP_REVIEW 0ef3bbe）: 关键 @Optional 依赖缺失时降级不可观测——
     // 事件总线/审计静默缺失会让终态事件不发、依赖触发审计不写。生产装配下这些
@@ -1512,6 +1542,36 @@ export class TaskService implements OnModuleInit {
     await this.assertCanWriteProjectAware(task, user);
   }
 
+  /**
+   * TASKCORE-TX-01：创建任务的写事务边界。
+   *
+   * task 行与初始版本快照必须同生共死：生产装配恒有真 DataSource，走
+   * `dataSource.transaction`，两个仓储都从同一个 EntityManager 取。
+   * 兼容分支仅为既有内存替身单测（直接 `new TaskService(..., dataSource: {})`）
+   * 保留旧装配形态，不代表生产可降级为两次写。
+   */
+  private async runTaskCreateWrite<T>(
+    work: (
+      taskRepo: Repository<Task>,
+      versionRepo: Repository<TaskVersion>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    if (typeof this.dataSource?.transaction === "function") {
+      let executed = false;
+      const result = await this.dataSource.transaction(async (manager) => {
+        executed = true;
+        return work(
+          manager.getRepository(Task),
+          manager.getRepository(TaskVersion),
+        );
+      });
+      // 真 DataSource 必然执行回调。既有单测里 transaction 只是 jest.fn()
+      // 空桩（不调用回调）时回落，避免 create 拿到 undefined 后误报脱敏错误。
+      if (executed) return result;
+    }
+    return work(this.taskRepo, this.versionRepo);
+  }
+
   async create(dto: CreateTaskDto, user?: { id: number } | null) {
     // FEAT-RENAME：名称的服务层守卫。
     //
@@ -1538,6 +1598,13 @@ export class TaskService implements OnModuleInit {
       await this.checkCircularDependency(dto.id, dto.dependencies);
     }
     const normalized = this.normalizeTaskDto(dto);
+    // TASKCORE-STATUS-01: 三端口径（DTO/Swagger → 控制器文案 → 实体默认值）
+    // 统一为「缺省 paused，显式 status 优先」。服务层显式写入而非依赖 DB
+    // DEFAULT：编程式调用方（模板/manifest/MCP）同样拿到 paused，且不受
+    // 存量库迁移里旧的 ACTIVE DEFAULT 影响。null 视为缺省。
+    if (normalized.status == null) {
+      normalized.status = TaskStatus.PAUSED;
+    }
     // FIX-1.3: triggerType 与触发配置配对校验（cron ⇒ cronExpression、
     // fixed_rate ⇒ fixedRate≥1）。此前缺校验：API/MCP/自动注册路径可创建
     // 「active 但永不触发」的任务且无任何告警（调度注册条件不满足即静默跳过，
@@ -1598,8 +1665,19 @@ export class TaskService implements OnModuleInit {
       }
     }
     try {
-      const saved = await this.taskRepo.save(this.taskRepo.create(normalized));
-      await this.saveVersion(saved.id, undefined, undefined, saved);
+      // TASKCORE-TX-01: task 行 + 初始 v1 快照同一事务。任一步失败整体回滚，
+      // 不会留下「列表可见但没有版本快照」的幽灵任务；成功时两者同时在库。
+      const saved = await this.runTaskCreateWrite(
+        async (taskRepo, versionRepo) => {
+          const row = await taskRepo.save(taskRepo.create(normalized));
+          await this.saveVersion(row.id, undefined, undefined, row, {
+            taskRepo,
+            versionRepo,
+            requireVersion: true,
+          });
+          return row;
+        },
+      );
       // F-4（SEC-02 安全红线）：create 是写路径唯一漏脱敏的返回点——
       // update/pause/resume/updateGlue 经 maskSecretsForResponse，findOne 直接
       // 调 secretsCrypto.maskForResponse（同一个掩码函数、同一契约）；
@@ -1751,7 +1829,20 @@ export class TaskService implements OnModuleInit {
     await this.taskVersioning.renameDependencyAlias(taskId, oldName, newName);
   }
 
-  async findAll(p: ListTasksQueryDto) {
+  /** ADMIN / 无主体 → null（零变化）；其他用户 → 本人创建 ∪ 绑定设备上的任务。 */
+  private async readFilterForList(
+    user: TaskListReadFilterUser,
+  ): Promise<TaskListReadFilter> {
+    if (!user || user.role === UserRole.ADMIN) return null;
+    const executorIds =
+      this.bindings && user.id
+        ? await this.bindings.listBoundExecutorIds(user.id)
+        : [];
+    return { userId: user.id, executorIds };
+  }
+
+  async findAll(p: ListTasksQueryDto, user?: TaskListReadFilterUser) {
+    const readFilter = await this.readFilterForList(user);
     // F-10（DEEP_REVIEW 0ef3bbe）: 轻量投影——?fields=id,name 时只 select
     // 白名单列，跳过 params/secrets/glueSource 等重量列。非法字段 400。
     // （前置解析与 lastStatus 分支共用：两条路径的投影/排序语义必须一致。）
@@ -1816,7 +1907,7 @@ export class TaskService implements OnModuleInit {
     // 不带 cursor 时下面一行都不执行，旧路径逐字节不变。
     if (p.cursor !== undefined && p.cursor !== null) {
       this.assertCursorCompatibleWithQuery(p);
-      return this.findAllByKeyset(p, select);
+      return this.findAllByKeyset(p, select, readFilter);
     }
 
     // P2-18: lastStatus（最近一次执行状态）——执行维度的派生过滤，Task 实体
@@ -1827,11 +1918,11 @@ export class TaskService implements OnModuleInit {
       const [[sortKey, dir]] = Object.entries(order) as Array<
         [string, "ASC" | "DESC"]
       >;
-      return this.findAllByLastStatus(p, select, sortKey, dir);
+      return this.findAllByLastStatus(p, select, sortKey, dir, readFilter);
     }
 
     // 过滤条件装配（抽成私有方法，keyset 分支复用同一份，杜绝两套过滤漂移）
-    const where = this.buildTaskListWhere(p);
+    const where = this.buildTaskListWhere(p, readFilter);
 
     const [list, total] = await this.taskRepo.findAndCount({
       where,
@@ -1864,6 +1955,7 @@ export class TaskService implements OnModuleInit {
    */
   private buildTaskListWhere(
     p: ListTasksQueryDto,
+    readFilter?: TaskListReadFilter,
   ): Record<string, unknown> | Record<string, unknown>[] {
     const base: Record<string, unknown> = {
       status: Not(TaskStatus.DELETED),
@@ -1886,23 +1978,30 @@ export class TaskService implements OnModuleInit {
     // 关键字检索：name OR description。两个数组元素各自带上 base 的全部
     // AND 条件（TypeORM 的数组语义是元素间 OR，元素内 AND）——否则
     // runtime/projectId 等过滤会被 OR 短路掉。
-    if (p.q) {
-      const like = `%${escapeLikePattern(p.q)}%`;
-      return [
-        // name 分支：base 已有 name 过滤时并列（And）而非覆盖。
-        {
-          ...base,
-          name:
-            nameFilter !== undefined
-              ? And(nameFilter, ILike(like) as never)
-              : ILike(like),
-        },
-        // description 可空：NULL ILIKE x 结果为 NULL（非 true），自然不命中，
-        // 无需 COALESCE。base.name（若存在）仍在此分支生效（元素内 AND）。
-        { ...base, description: ILike(like) },
-      ];
-    }
-    return base;
+    const branches: Record<string, unknown>[] = p.q
+      ? [
+          // name 分支：base 已有 name 过滤时并列（And）而非覆盖。
+          {
+            ...base,
+            name:
+              nameFilter !== undefined
+                ? And(nameFilter, ILike(`%${escapeLikePattern(p.q)}%`) as never)
+                : ILike(`%${escapeLikePattern(p.q)}%`),
+          },
+          // description 可空：NULL ILIKE x 结果为 NULL（非 true），自然不命中，
+          // 无需 COALESCE。base.name（若存在）仍在此分支生效（元素内 AND）。
+          { ...base, description: ILike(`%${escapeLikePattern(p.q)}%`) },
+        ]
+      : [base];
+    if (!readFilter) return branches.length === 1 ? branches[0] : branches;
+    // 归属谓词与 q 的 OR 分支做笛卡尔积：数组 where 元素内 AND、元素间 OR，
+    // 故搜索与归属两个维度都不会被对方短路。
+    const owners: Record<string, unknown>[] = [];
+    if (readFilter.userId) owners.push({ ownerUserId: readFilter.userId });
+    if (readFilter.executorIds.length)
+      owners.push({ executorId: In(readFilter.executorIds) });
+    if (!owners.length) owners.push({ id: IsNull() }); // PK 非空 ⇒ 恒不命中
+    return branches.flatMap((b) => owners.map((o) => ({ ...b, ...o })));
   }
 
   /**
@@ -2041,6 +2140,7 @@ export class TaskService implements OnModuleInit {
   private async findAllByKeyset(
     p: ListTasksQueryDto,
     select: Record<string, true> | undefined,
+    readFilter?: TaskListReadFilter,
   ) {
     // 空串 = 调用方显式声明的 keyset 起点（见 getExecutions 的同款约定）；
     // 非空则必须是合法游标，否则 400 —— 绝不降级到 OFFSET 分支。
@@ -2057,13 +2157,22 @@ export class TaskService implements OnModuleInit {
     // qb.where 接受对象**数组**并按 "(a) OR (b)" 加括号拼接（实测 typeorm
     // 1.1.1 getWhereCondition → createWhereConditionExpression），与
     // findAndCount 的数组 where 语义完全一致——故两条路径不会漂移。
-    qb.where(this.buildTaskListWhere(p) as never);
+    qb.where(this.buildTaskListWhere(p, readFilter) as never);
 
-    // total 必须在加游标谓词之前取（理由同 getExecutionsByKeyset：typeorm 的
-    // COUNT 保留 WHERE，getManyAndCount 会把「共 N 条」算成「剩余 N 条」）。
+    // total 必须在加游标谓词**之前**定格（理由同 getExecutionsByKeyset：typeorm
+    // 的 COUNT 保留 WHERE，getManyAndCount 会把「共 N 条」算成「剩余 N 条」）。
     // 旧实现在加了游标之后调 getManyAndCount，缺陷被 mock 掩盖——那个 mock
     // 的注释写着「真实的 COUNT 也不含游标」（错的），比生产"更正确"。
-    const total = await qb.getCount();
+    //
+    // 这里 clone 出一份**独立的** count builder（快照 = 过滤装配 + 排序，不含
+    // 游标、不含 take），页查询继续用原 qb；两条查询在 Promise.all 里同拍下发。
+    // 分体的意义：count 与页查询各持一份可变 expressionMap，total 的语义不再
+    // 依赖 typeorm「getCount() 在第一个 await 之前同步拼好 count SQL」这一内部
+    // 时序（`QueryExpressionMap.clone()` 逐项拷贝 wheres/parameters/orderBys/take，
+    // 见 node_modules/typeorm/query-builder/QueryExpressionMap.js:263）。并行化
+    // 本身不改变语义：count 仍是「同过滤条件下、不含游标的全量行数」。
+    const countQb = qb.clone();
+    const totalPromise = countQb.getCount();
 
     if (cursor) {
       // 元组游标——**行值比较**，游标那一行的精确 (createdAt, id) 由子查询按
@@ -2093,7 +2202,8 @@ export class TaskService implements OnModuleInit {
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
     qb.take(p.pageSize + 1);
 
-    const rows = await qb.getMany();
+    // 两条查询同拍下发：count 在克隆体上、页查询在原件上，互不共享可变状态。
+    const [total, rows] = await Promise.all([totalPromise, qb.getMany()]);
 
     const hasMore = rows.length > p.pageSize;
     const list = hasMore ? rows.slice(0, p.pageSize) : rows;
@@ -2141,19 +2251,48 @@ export class TaskService implements OnModuleInit {
 
     let rows: TaskExecution[];
     try {
-      rows = await this.execRepo.find({
-        where: { taskId: In(ids), synthetic: false },
-        order: { createdAt: "DESC", id: "DESC" },
-        select: {
-          id: true,
-          taskId: true,
-          status: true,
-          startTime: true,
-          endTime: true,
-          duration: true,
-          createdAt: true,
-        },
-      });
+      if (typeof this.execRepo.createQueryBuilder === "function") {
+        // PERF-LASTEXEC-01: 每任务只取最新一条。DISTINCT ON 的首个 ORDER BY
+        // 键必须与 DISTINCT 键一致，随后 (createdAt DESC, id DESC) 正好命中
+        // 迁移 1790000000049 的 idx_task_executions_task_id_created_at_id
+        // (taskId, createdAt DESC, id DESC)；返回行数恒 ≤ 任务数 N，不随每个
+        // 任务的历史执行条数线性放大。
+        rows = await this.execRepo
+          .createQueryBuilder("e")
+          .select([
+            "e.id",
+            "e.taskId",
+            "e.status",
+            "e.startTime",
+            "e.endTime",
+            "e.duration",
+            "e.createdAt",
+          ])
+          .distinctOn(["e.taskId"])
+          .where("e.taskId IN (:...ids)", { ids })
+          .andWhere("e.synthetic = false")
+          .orderBy("e.taskId", "ASC")
+          .addOrderBy("e.createdAt", "DESC")
+          .addOrderBy("e.id", "DESC")
+          .getMany();
+      } else {
+        // 内存替身单测兜底：真实装配恒有 QueryBuilder；这里保留 take 上界，
+        // 避免测试桩把全量历史喂进映射逻辑（生产语义以上方 DISTINCT ON 为准）。
+        rows = await this.execRepo.find({
+          where: { taskId: In(ids), synthetic: false },
+          order: { createdAt: "DESC", id: "DESC" },
+          take: ids.length,
+          select: {
+            id: true,
+            taskId: true,
+            status: true,
+            startTime: true,
+            endTime: true,
+            duration: true,
+            createdAt: true,
+          },
+        });
+      }
     } catch (err) {
       this.logger.warn(
         `attachLastExecutionSummary 批量查询失败，列表行 lastExecution 置空: ${
@@ -2234,6 +2373,7 @@ export class TaskService implements OnModuleInit {
     select: Record<string, true> | undefined,
     sortKey: string,
     dir: "ASC" | "DESC",
+    readFilter?: TaskListReadFilter,
   ) {
     const qb = this.taskRepo.createQueryBuilder("task");
 
@@ -2275,6 +2415,24 @@ export class TaskService implements OnModuleInit {
           __projectId: p.projectId,
         });
       }
+    }
+
+    // Round16 归属过滤：手写 qb 分支必须与对象 where 同口径。
+    if (readFilter) {
+      const parts: string[] = [];
+      const params: Record<string, unknown> = {};
+      if (readFilter.userId) {
+        parts.push("task.ownerUserId = :__viewerOwner");
+        params.__viewerOwner = readFilter.userId;
+      }
+      if (readFilter.executorIds.length) {
+        parts.push("task.executorId IN (:...__viewerExecutors)");
+        params.__viewerExecutors = readFilter.executorIds;
+      }
+      qb.andWhere(
+        parts.length ? `(${parts.join(" OR ")})` : "task.id IS NULL",
+        params,
+      );
     }
 
     // lastStatus EXISTS：关联子查询（te/te2 引用外层别名 task 的行）
@@ -3607,6 +3765,9 @@ export class TaskService implements OnModuleInit {
     // wraps content in `data:` frames; the idle heartbeat must bypass that
     // wrapper so EventSource clients ignore the frame per the SSE spec.
     ping?: () => void,
+    // LOG-HARDEN: 断线重连起点 + 带行号帧出口（纯接线，实现在协作者）。
+    fromLine = 0,
+    emitFrame?: (frame: { lineNumber: number; content: string }) => void,
   ): Promise<void> {
     return this.executionLogRead.streamExecutionLogs(
       execId,
@@ -3615,6 +3776,8 @@ export class TaskService implements OnModuleInit {
       signal,
       preAcquiredSlot,
       ping,
+      fromLine,
+      emitFrame ? (frame) => emitFrame(frame) : undefined,
     );
   }
 
@@ -3844,6 +4007,24 @@ export class TaskService implements OnModuleInit {
    */
   private async releaseExecutorSlot(address?: string | null): Promise<void> {
     await releaseExecutorSlotByAddress(this.dataSource, address);
+  }
+
+  /**
+   * DAG 批次接线：读取已完成执行的 `params._dagRunId`。
+   * 非字符串 / 查询失败一律返回 null——批次标记是增强而非依赖，
+   * 旧执行与历史链路照常走「全量最新执行」判定。
+   */
+  private async loadDagRunId(executionId: string): Promise<string | null> {
+    try {
+      const row = await this.execRepo.findOne({
+        where: { id: executionId },
+        select: { params: true },
+      });
+      const value = row?.params?._dagRunId;
+      return typeof value === "string" && value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -4081,29 +4262,72 @@ export class TaskService implements OnModuleInit {
       // 了 lastTriggerTime，本侧 claim 的 recency 条件（IS NULL OR < 窗口起点）
       // 必然失败（跳过、不走回滚）；claim 成功后 trigger 失败时若又有人推进，
       // 回滚 CAS 不命中自然 no-op。陈旧 prev 任何情形下都写不回去。
-      const prevLastTriggerTimeById = new Map(
-        dependentTasks.length
-          ? (
-              await this.taskRepo.find({
-                where: { id: In(dependentTasks.map((t) => t.id)) },
-                select: { id: true, lastTriggerTime: true },
-              })
-            ).map((row) => [row.id, row])
-          : [],
+      //
+      // R15 · task-58：id 集从「下游自己」扩成「下游 ∪ 它们的依赖」——**同一条
+      // 语句**，只是多回 D 行。这是跨实例观测的全部数据来源（R14 以为要新增一条
+      // SELECT，实际复用本条即可；判据见 dependency-fanout-observability.util 的
+      // `collectCrossInstanceClaims` 头注）。语句数不变。
+      const prevLastTriggerTimeById = await loadPrevLastTriggerTimes(
+        this.taskRepo,
+        dependentTasks,
+        this.logger,
       );
 
-      for (const task of dependentTasks) {
-        // Check if all dependencies are satisfied
-        const canTrigger = await this.checkDependencies(task);
-        if (!canTrigger) continue;
-
+      // 主控接线：DAG 标记批次内扇出时，依赖闸只认同批 `_dagRunId` 的执行，
+      // 消除跨 run 菱形汇合误触发；未携带标记的历史链路走原语义。
+      const completedDagRunId =
+        completedExecutionId && typeof completedExecutionId === "string"
+          ? await this.loadDagRunId(completedExecutionId)
+          : null;
+      // ── R7 · task-31①：整批闸 + 整批 claim（2 条语句，与扇出宽度 W 无关）──
+      // 旧实现每个下游 2 条语句（`checkDependencies` 的 find + 定向兜底 findOne、
+      // 以及 `claimDependencyTrigger` 的条件 UPDATE）⇒ W 个下游 = 2W 条串行往返。
+      // 语义逐条对齐与**已知不等价点**（锁顺序 / claim 提前量 / 驱动无 RETURNING 时
+      // 降级）见 dependency-gate.util.ts 与 dependency-claim.util.ts 的头注；批内
+      // 兄弟依赖（菱形）不进批量路径，理由见 resolveDependencyFanoutBatch 注释。
+      const fanoutCtx = {
+        taskRepo: this.taskRepo,
+        execRepo: this.execRepo,
+        windowMs: DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
+        ...(completedDagRunId ? { dagRunId: completedDagRunId } : {}),
+      };
+      const fanoutBatch = await resolveDependencyFanoutBatch({
+        ...fanoutCtx,
+        tasks: dependentTasks.map(toFanoutTask),
+        // R9 · task-36：批读闸分批时的 warn 出口（**接线必需**——分批若不可见，
+        // 就与「静默截断」在日志面无法区分）。传本服务的 logger 实例。
+        logger: this.logger,
+      });
+      // R10 · task-36①：按 `orderedIds`（同拍内「依赖先于被依赖者」拓扑序）派发。
+      // 兄弟任务的二次判定只能看见**已落地**的执行行——若下游排在它同批依赖之前被
+      // 判定，读到的会是上一轮的 SUCCESS（Round 9 实测两序相反）。顺序钉死后，
+      // candidateTasks 的行序不再影响结论（零新增语句，见 dependency-claim.util）。
+      const taskById = new Map(dependentTasks.map((t) => [t.id, t]));
+      // R14 · task-54（批次号缓解 ①）：本拍「claim 了兄弟但执行行未落」的观测器。
+      // **零新增语句**（只用循环里已有的 claim 返回值 / outcome / 遍历位置）。
+      // R15 · task-58：同一个观测器还判「依赖在窗口内被别的 fan-out/实例 claim」
+      // ——数据全部来自上面那条已扩宽的 prev 批读，**仍然零新增语句**。
+      const claimWatch = new ClaimExecutionWatch({
+        lastTriggerTimeByTaskId: prevLastTriggerTimeById,
+        // R16 · task-62：依赖闸同一条 DISTINCT ON 已取回的最新执行（status/endTime），
+        // 用于排除「极快依赖已跑完」的跨实例误报；零新增语句。
+        latestExecutionByTaskId: fanoutBatch.latestByDependency,
+        completedTaskId,
+        windowMs: DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
+      });
+      for (const taskId of fanoutBatch.orderedIds) {
+        const task = taskById.get(taskId) as Task;
         // NETOPT-3②/4②: claim 前先读原 lastTriggerTime，trigger 失败时按它
         // 回滚（CAS 保护见 rollbackDependencyClaim）——原值已循环外批读
         //（NETOPT-4②）；行已删除时 get 不到 → 按 NULL 回滚（与旧 findOne
         // 返回 undefined 的行为一致）。
         const prevLastTriggerTime = prevLastTriggerTimeById.get(task.id);
-        // R4-P3: short-window DB claim — exactly one concurrent fan-out wins.
-        const claimedAt = await this.claimDependencyTrigger(task.id);
+        // 批量路径零语句；批内兄弟依赖退回逐任务「闸 → claim」（旧语义）。
+        const claimedAt = await resolveDependencyClaimForTask({
+          ...fanoutCtx,
+          task: toFanoutTask(task),
+          batch: fanoutBatch,
+        });
         if (!claimedAt) {
           this.logger.log(
             `Dependency trigger for task ${task.id} claimed by a concurrent fan-out within the dedup window, skip`,
@@ -4113,109 +4337,42 @@ export class TaskService implements OnModuleInit {
         this.logger.log(
           `All dependencies satisfied for task ${task.id}, triggering`,
         );
-        // R-28（DEEP_REVIEW 0ef3bbe）: 依赖触发链路补审计日志，triggerType 记为
-        // "dependency" 而非 "manual"——旧实现 this.trigger(task.id, {}) 使下游执行
-        // 行 triggerType 错记 manual、且因无 user 主体绕过控制器审计。这里：
-        // ① 透传 triggerType="dependency"；② best-effort 写一条系统审计（无 user
-        // 主体，username 标 system:dependency；审计自身抛错绝不影响主链触发）。
-        // FEAT-21: 哨兵命中才注入（走 dto.params 覆盖语义）；未声明哨兵的
-        // 下游保持 this.trigger(id, {}) 逐字节不变。注入后总体积超
-        // TASK_PARAMS_MAX_BYTES 时放弃注入（warn + 默认 params 触发）——
-        // 上游 result 过大不该阻断扇出。
-        let triggerPayload: { params?: Record<string, unknown> } = {};
-        // 别名上下文：本任务 dependencies 的每个别名 → 最新执行（本次触发的
-        // 上游直接用刚完成的执行行，避免与 latest 查询结果不一致）。
-        const aliasCtxs: Record<string, UpstreamExecutionContext | null> = {};
-        if (aliasDeclared && task.dependencies) {
-          for (const [alias, depId] of Object.entries(task.dependencies)) {
-            if (typeof depId !== "string" || depId.length === 0) continue;
-            if (depId === completedTaskId && upstreamCtx) {
-              aliasCtxs[alias] = upstreamCtx;
-            } else {
-              const row = latestByDependency.get(depId);
-              aliasCtxs[alias] = row ? buildUpstreamContext(row) : null;
-            }
-          }
-        }
-        const injected = injectUpstreamContext(
-          task.params,
+        // R14 · task-54：派发前记下「本拍 claim 成功」与「它的兄弟此刻的执行行状态」。
+        claimWatch.claim(task.id, claimedAt);
+        claimWatch.inspect(task);
+        // R7 task-31①: payload 组装（哨兵注入 + 别名上下文 + DAG 标记）抽成
+        // 私有助手——**逐字节搬迁**，只为不让本函数顶穿 source-size-baseline 的
+        // 函数体上限。注释随实现一起搬走。
+        const triggerPayload = this.buildDependencyTriggerPayload({
+          task,
           upstreamCtx,
-          aliasCtxs,
-        );
-        if (injected !== null && injected !== task.params) {
-          let injectedSize = 0;
-          try {
-            injectedSize = Buffer.byteLength(
-              JSON.stringify(injected) ?? "",
-              "utf8",
-            );
-          } catch {
-            injectedSize = TASK_PARAMS_MAX_BYTES + 1;
-          }
-          if (injectedSize > TASK_PARAMS_MAX_BYTES) {
-            this.logger.warn(
-              `FEAT-21: upstream context injection for task ${task.id} exceeds ${TASK_PARAMS_MAX_BYTES} bytes — falling back to default params`,
-            );
-          } else {
-            triggerPayload = { params: injected };
-          }
-        }
-        try {
-          await this.trigger(task.id, triggerPayload, null, "dependency");
-        } catch (triggerErr) {
-          // N-14：discard 闸门命中（同参在跑）= 有意的抑制而非链路故障——
-          // 与一般失败同走 claim 回滚（depsFiredAt 留 NULL 供重放，活跃执行
-          // 完成前的下一次完成会再扇出），但降级为 warn 且不计 fanoutFailed
-          // （扇出主链没有故障）。
-          if (triggerErr instanceof ConflictException) {
-            await this.rollbackDependencyClaim(
-              task.id,
-              claimedAt,
-              prevLastTriggerTime?.lastTriggerTime ?? null,
-            );
-            this.logger.warn(
-              `Dependency trigger for task ${task.id} rejected by blockStrategy=discard (same-params active run) — claim rolled back for replay`,
-            );
-            continue;
-          }
-          // NETOPT-3②: trigger 失败 → 回滚 claim（缩小不可重试窗口）+ 部分
-          // 失败标记（不落 depsFiredAt），并继续扇出其余下游（不改变回调
-          // item 的 success 语义——终态已落定，扇出是旁路 best-effort）。
-          fanoutFailed = true;
-          await this.rollbackDependencyClaim(
-            task.id,
-            claimedAt,
-            prevLastTriggerTime?.lastTriggerTime ?? null,
-          );
-          this.logger.error(
-            `NETOPT-3②: dependency trigger failed for task ${task.id}; claim rolled back, depsFiredAt left NULL for replay: ${
-              triggerErr instanceof Error
-                ? triggerErr.message
-                : String(triggerErr)
-            }`,
-          );
-          continue;
-        }
-        try {
-          await this.audit?.log({
-            username: "system:dependency",
-            action: "task.trigger_dependency",
-            resource: "task",
-            resourceId: task.id,
-            detail: {
-              triggerType: "dependency",
-              upstreamTaskId: completedTaskId,
-              dependencyTaskIds: Object.values(task.dependencies ?? {}),
-            },
-          });
-        } catch (auditErr) {
-          this.logger.warn(
-            `R-28: dependency-trigger audit write failed for task ${task.id} (best-effort, ignored): ${
-              auditErr instanceof Error ? auditErr.message : String(auditErr)
-            }`,
-          );
-        }
+          aliasDeclared,
+          latestByDependency,
+          completedTaskId,
+          completedDagRunId,
+        });
+        // R7 task-31①: 「触发 + 失败回滚 + 审计」整段搬到私有助手（**逐字节
+        // 搬迁**，含 N-14 / NETOPT-3② / R-28 的原注释与日志文案）。返回
+        // "failed" 时本批不落 depsFiredAt（部分失败 ⇒ 留给重复回调重放）。
+        const outcome = await triggerClaimedDependent({
+          task,
+          triggerPayload,
+          claimedAt,
+          prevLastTriggerTime: prevLastTriggerTime?.lastTriggerTime ?? null,
+          completedTaskId,
+          // 回调都指向搬迁前调用的同一个方法 ⇒ 行为零变化（见 util 头注）。
+          trigger: (taskId, payload, user, triggerType) =>
+            this.trigger(taskId, payload, user, triggerType),
+          rollbackClaim: (taskId, claimed, prev) =>
+            this.rollbackDependencyClaim(taskId, claimed, prev),
+          auditLog: (entry) => this.audit?.log(entry) ?? Promise.resolve(),
+          logger: this.logger,
+        });
+        claimWatch.settle(task.id, outcome);
+        if (outcome === "failed") fanoutFailed = true;
       }
+      // R14 · task-54：一拍结束**只 warn 一次**（汇总条数，不是每兄弟一条）。
+      claimWatch.warn(this.logger, completedTaskId);
     } catch (err) {
       // NETOPT-3②: 扫描/判定层失败同样视为扇出未完成——不落标记，留给
       // 重复回调重放。
@@ -4242,7 +4399,7 @@ export class TaskService implements OnModuleInit {
    *   眼里是「在途」，`insert → UPDATE` 之间的崩溃会留下一条**假在途行**，反过来
    *   压住该任务下一次正常触发（比漏一行更糟）。本行从诞生起就没有旧值可被覆盖，
    *   故也不适用 ADR-026 的「状态写必须条件 UPDATE」——该规则约束的是**改写**，
-   *   而这里是 `save(create(...))` 的创建形态（不是整行回写快照）。
+   *   而这里是 `create(...)` 之后批量 `insert` 的创建形态（不是整行回写快照）。
    * - 因为不触发，**它自己的下游不会被它引爆**：下游的触发只可能来自真正的终态
    *   回调扇出（`handleCallback` 的 winner 分支）或调度/人工，本行不产生任何回调。
    */
@@ -4292,16 +4449,34 @@ export class TaskService implements OnModuleInit {
       input.upstreamContext ??
       (await this.loadUpstreamContext(upstreamExecutionId));
 
-    for (const task of tasks) {
-      if (inFlightTaskIds.has(task.id)) continue;
+    // ③ 批量建行（审计 R4）：旧实现逐行 `save(create(...))`，往返次数 = 扇出宽度
+    //    W，而这段整条链都在**终态回调**上（C4 已指出该路径本来就很长）——W=100
+    //    就是 100 次串行 INSERT。现在先在内存里把每一行算好，再按 chunk 一次
+    //    `insert()`（PG 单语句多值）：W ≤ 500 一次往返，W=600 两次。
+    //
+    //    为什么字段可以逐字不动：`save(e)` 与 `insert(rows)` 最终都走同一条
+    //    InsertQueryBuilder，`@PrimaryGeneratedColumn("uuid")` 的 id 都在**客户端**
+    //    由 TypeORM 生成（PG 的 `isUUIDGenerationSupported() === false`，两条路径
+    //    同用 `RandomGenerator.uuidv4()`），`@CreateDateColumn` 在两条路径上都靠
+    //    库端 DEFAULT 填充（builder 里那一支是显式注释掉的）。故 id 生成方式与
+    //    「谁填 createdAt」都不变，无需显式 uuid。
+    //
+    //    顺序：本循环内**没有任何逐行副作用**（不发事件、不写日志、不触发依赖 —
+    //    只建行、绝不调 `trigger()`，见上方边界说明），因此不存在「逐行写 + 逐行
+    //    发事件」需要拆开的情况；建行仍是本方法唯一写点，且发生在同一位置（在途
+    //    判定与上游上下文读取之后）。
+    //
+    //    CHUNK=500 与 `execution-log.collaborator.ts` 的既有先例同口径。
+    const CHUNK = 500;
+    const rows = tasks
+      .filter((task) => !inFlightTaskIds.has(task.id))
+      .map((task) => {
+        // 多上游时定位「是哪条边坏了我」：dependencies 里 value === 上游 id 的键。
+        const dependencyKeys = Object.entries(task.dependencies ?? {})
+          .filter(([, depId]) => depId === upstreamTaskId)
+          .map(([alias]) => alias);
 
-      // 多上游时定位「是哪条边坏了我」：dependencies 里 value === 上游 id 的键。
-      const dependencyKeys = Object.entries(task.dependencies ?? {})
-        .filter(([, depId]) => depId === upstreamTaskId)
-        .map(([alias]) => alias);
-
-      await this.execRepo.save(
-        this.execRepo.create({
+        return this.execRepo.create({
           taskId: task.id,
           // 扫描时已投影 `t.name`（见 candidateTasks 的 select）——执行列表按
           // taskName 显示，缺失会让行在列表里没有名字。
@@ -4331,8 +4506,11 @@ export class TaskService implements OnModuleInit {
             failureReason: ctx?.failureReason ?? null,
             exitCode: ctx?.exitCode ?? null,
           }),
-        }),
-      );
+        });
+      });
+
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      await this.execRepo.insert(rows.slice(i, i + CHUNK));
     }
   }
 
@@ -4356,6 +4534,83 @@ export class TaskService implements OnModuleInit {
         }`,
       );
     }
+  }
+
+  /**
+   * R7 · task-31①：依赖扇出的 trigger payload 组装（**逐字节搬迁**自
+   * `triggerDependentTasks`，含原注释）。
+   *
+   * 搬迁的唯一动机是体量：`triggerDependentTasks` 已签在 source-size-baseline 的
+   * 函数体上限上，而本轮只该把「记账」从 W 条语句压成 2 条，不该顺手把它撑大。
+   * 行为零变化：返回 `{}`（未声明哨兵）或 `{ params }`（注入成功 / 带 `_dagRunId`）。
+   */
+  private buildDependencyTriggerPayload(input: {
+    task: Task;
+    upstreamCtx: UpstreamExecutionContext | null;
+    aliasDeclared: boolean;
+    latestByDependency: Map<string, TaskExecution>;
+    completedTaskId: string;
+    completedDagRunId: string | null;
+  }): { params?: Record<string, unknown> } {
+    const {
+      task,
+      upstreamCtx,
+      aliasDeclared,
+      latestByDependency,
+      completedTaskId,
+      completedDagRunId,
+    } = input;
+    // R-28（DEEP_REVIEW 0ef3bbe）: 依赖触发链路补审计日志，triggerType 记为
+    // "dependency" 而非 "manual"——旧实现 this.trigger(task.id, {}) 使下游执行
+    // 行 triggerType 错记 manual、且因无 user 主体绕过控制器审计。这里：
+    // ① 透传 triggerType="dependency"；② best-effort 写一条系统审计（无 user
+    // 主体，username 标 system:dependency；审计自身抛错绝不影响主链触发）。
+    // FEAT-21: 哨兵命中才注入（走 dto.params 覆盖语义）；未声明哨兵的
+    // 下游保持 this.trigger(id, {}) 逐字节不变。注入后总体积超
+    // TASK_PARAMS_MAX_BYTES 时放弃注入（warn + 默认 params 触发）——
+    // 上游 result 过大不该阻断扇出。
+
+    let triggerPayload: { params?: Record<string, unknown> } = {};
+    // 别名上下文：本任务 dependencies 的每个别名 → 最新执行（本次触发的
+    // 上游直接用刚完成的执行行，避免与 latest 查询结果不一致）。
+    const aliasCtxs: Record<string, UpstreamExecutionContext | null> = {};
+    if (aliasDeclared && task.dependencies) {
+      for (const [alias, depId] of Object.entries(task.dependencies)) {
+        if (typeof depId !== "string" || depId.length === 0) continue;
+        if (depId === completedTaskId && upstreamCtx) {
+          aliasCtxs[alias] = upstreamCtx;
+        } else {
+          const row = latestByDependency.get(depId);
+          aliasCtxs[alias] = row ? buildUpstreamContext(row) : null;
+        }
+      }
+    }
+    const injected = injectUpstreamContext(task.params, upstreamCtx, aliasCtxs);
+    if (injected !== null && injected !== task.params) {
+      let injectedSize = 0;
+      try {
+        injectedSize = Buffer.byteLength(
+          JSON.stringify(injected) ?? "",
+          "utf8",
+        );
+      } catch {
+        injectedSize = TASK_PARAMS_MAX_BYTES + 1;
+      }
+      if (injectedSize > TASK_PARAMS_MAX_BYTES) {
+        this.logger.warn(
+          `FEAT-21: upstream context injection for task ${task.id} exceeds ${TASK_PARAMS_MAX_BYTES} bytes — falling back to default params`,
+        );
+      } else {
+        triggerPayload = { params: injected };
+      }
+    }
+    if (completedDagRunId) {
+      triggerPayload.params = {
+        ...(triggerPayload.params ?? {}),
+        _dagRunId: completedDagRunId,
+      };
+    }
+    return triggerPayload;
   }
 
   /**
@@ -4389,50 +4644,17 @@ export class TaskService implements OnModuleInit {
   }
 
   /**
-   * R4-P3: 依赖扇出的短窗 DB claim（参考 scheduler.service claimTaskTrigger
-   * 的条件 UPDATE 思路）：仅当 tasks.lastTriggerTime 在去重窗口之外（或为
-   * NULL）时才允许本调用推进它并获得触发权；affected=0 表示窗口内已有
-   * 并发赢家（另一个 fan-out、或紧邻的一次调度触发），本次跳过。
-   *
-   * NETOPT-3②: 返回值从 boolean 改为本次 claim 写入的时间戳（失败返回
-   * null）——trigger() 失败时 rollbackDependencyClaim 需要它做 CAS 回滚。
-   *
-   * 权衡（选 lastTriggerTime 而非新增列的最小侵入方案）：
-   * - 免去新列 + 迁移；复用 scheduler 已在写的列。
-   * - 副作用 1：调度成功触发也会写 lastTriggerTime（scheduler.enqueue），
-   *   因此"依赖满足"前的 DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS 内若有调度
-   *   触发，本次依赖触发会被吸收（视作合并去重）。窗口只有 10s，且语义
-   *   上等价于"下游刚跑过就不重复跑"，可接受。
-   * - 副作用 2：依赖触发会推进 lastTriggerTime，使 checkMisfires 的缺口
-   *   从最近一次依赖触发起算——方向安全（更不容易误报 misfire）。
-   * - 不加 status 门：与既有行为一致（PAUSED 下游当前也会被依赖触发），
-   *   本方法只负责去重，不改变可触发性。
-   */
-  private async claimDependencyTrigger(taskId: string): Promise<Date | null> {
-    const windowStart = new Date(
-      Date.now() - DEPENDENCY_TRIGGER_CLAIM_WINDOW_MS,
-    );
-    const claimedAt = new Date();
-    const result = await this.taskRepo
-      .createQueryBuilder()
-      .update(Task)
-      .set({ lastTriggerTime: claimedAt })
-      .where(
-        '"id" = :id AND ("lastTriggerTime" IS NULL OR "lastTriggerTime" < :windowStart)',
-        { id: taskId, windowStart },
-      )
-      .execute();
-    return (result?.affected ?? 0) > 0 ? claimedAt : null;
-  }
-
-  /**
    * Check if all dependencies of a task have completed successfully.
    * B-6: 判定体抽至 dependency-gate.util（scheduler 的 misfire 补偿闸共用
    * 同一实现，两处永不漂移）；本方法保留为扇出路径的语义入口。
    */
-  private async checkDependencies(task: Task): Promise<boolean> {
+  private async checkDependencies(
+    task: Task,
+    dagRunId?: string,
+  ): Promise<boolean> {
     return areDependenciesSatisfied(this.execRepo, task.dependencies, {
       acceptFailure: task.runOnUpstreamFailure === true,
+      ...(dagRunId ? { dagRunId } : {}),
     });
   }
 
@@ -4447,12 +4669,16 @@ export class TaskService implements OnModuleInit {
    *
    * 若协作者直调自己的实现 ⇒ 覆写打不到 ⇒ 隔离性**静默丢失**（测试仍绿但断言
    * 变弱——比变红危险）。
+   *
+   * C3：`opts` 新增可选的背填会话令牌 `session`（由
+   * `executionLog.backfillLogPages` 开启）：带令牌时协作者只**累积**不落盘，
+   * 背填末尾一次 PUT。令牌透传即可，本层不解释它的语义。
    */
   private async storeLogLines(
     executionId: string,
     logs: string | string[],
     startLineNumber = 0,
-    opts: { append?: boolean } = {},
+    opts: { append?: boolean; session?: number } = {},
   ): Promise<void> {
     await this.executionLog.storeLogLines(
       executionId,
@@ -4529,7 +4755,10 @@ export class TaskService implements OnModuleInit {
 
   /**
    * Fetch full logs from the executor (backed by its local log files) via
-   * GET /api/logs/{executionId} and persist them as ExecutionLogLine rows.
+   * GET /api/logs/{executionId} and persist them.
+   *
+   * C3：持久化的**写策略**（DB 批量插入 / S3 单对象一次 PUT）全部由
+   * `ExecutionLog.backfillLogPages` 决定；本方法只提供「第 N 页」的出站取数。
    * Returns true on success; any failure is non-fatal (returns false).
    */
   private async backfillFullLogsFromExecutor(
@@ -4563,67 +4792,38 @@ export class TaskService implements OnModuleInit {
       // (Node executor previously could return the entire log in one chunk —
       // we now refuse anything above 64 MB to protect admin-api memory).
       const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
-      const PAGE_LIMIT = 2000;
-      // rt-2 残差（第 3 轮 runtime-perf，止血轮不改分页逻辑）：页数有帽
-      // （200 页 = 40 万行），但**累计字节数无帽**——单页 64MB × 200 页，
-      // 累计读回/拼接/压缩预算无上界；且 S3 写面 put() 不校验 MAX_LOG_BYTES，
-      // 超过 100MB 的对象会写成一个读取面（getStream 的 cap）拒读的「黑洞
-      // 对象」，只能靠下一次成功写入覆盖。真正的解是 rt-2 结构性另一半
-      // （每页独立对象 + manifest），不在本轮范围。
-      const MAX_PAGES = 200; // 400k-line backfill ceiling
-      let fromLine = 0;
-      let totalPersisted = 0;
-      // rt-2 残差（字节帽）：页数有帽（200×2000 行）但**累计字节数**此前无帽，
-      // 单页 64MB × 200 页可以写出超过 MAX_LOG_BYTES 的对象——读取面（getStream
-      // 的 100MB cap）会拒读，形成只能靠下一次成功写入覆盖的「黑洞对象」。
-      // 这里在累计超帽时停止背填并 warn：宁可少背一段可诊断的日志，不写入
-      // 一个读不出来的对象。O(P²) 的读回/重压仍在（异步 gzip 已止血同步阻塞），
-      // 结构性解法（每页独立对象 + manifest）留待后续。
-      let totalBytes = 0;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const resp = await axios.get(url, {
-          headers,
-          timeout: 10_000,
-          maxContentLength: MAX_DOWNLOAD_BYTES,
-          maxBodyLength: MAX_DOWNLOAD_BYTES,
-          params: { fromLine, limit: PAGE_LIMIT },
-          ...pinCfg,
-        });
-        const chunk: string[] = Array.isArray(resp.data?.lines)
-          ? resp.data.lines.filter((l: unknown) => typeof l === "string")
-          : [];
-        if (chunk.length === 0) break;
-        // Persist each page as it arrives — never accumulate the entire log
-        // in memory. R4-P1: page 0 replaces any stale rows; later pages must
-        // APPEND (storeLogLines' replace semantics would delete the previous
-        // pages, leaving only the final page for any log > PAGE_LIMIT lines).
-        // storeLogLines re-numbers lineNumber to start at the global offset
-        // so the DB row numbers reflect absolute positions.
-        await this.storeLogLines(execution.id, chunk, fromLine, {
-          append: page > 0,
-        });
-        totalPersisted += chunk.length;
-        fromLine += chunk.length;
-        totalBytes += chunk.reduce(
-          (n, line) => n + Buffer.byteLength(line, "utf8") + 1,
-          0,
-        );
-        if (totalBytes > MAX_LOG_BYTES) {
-          this.logger.warn(
-            `Backfill for execution ${execution.id} exceeded MAX_LOG_BYTES ` +
-              `(${MAX_LOG_BYTES}); stopping at ${totalPersisted} line(s) instead of ` +
-              `writing an object the read path refuses (rt-2)`,
-          );
-          break;
-        }
-        const total: unknown = resp.data?.totalLines;
-        if (typeof total !== "number" || total <= 0 || fromLine >= total) {
-          break;
-        }
-      }
-      if (totalPersisted === 0) return false;
+      // C3（optimization-2026-12-01/api-perf.md）：**分页循环搬进**
+      // `ExecutionLog.backfillLogPages`。出站面（执行器 token / SSRF 钉住 /
+      // 超时 / 单页体积帽）留在本类——那是执行器调用面的职责；而「逐页
+      // append 是读-改-写还是累计后一次 PUT」取决于 S3 是否启用、对象键与
+      // 读取面帽，唯一 owner 是 S3 写面协作者。改前每页都
+      // GET→拼接→gzip→PUT 同一对象（O(P²)，100 页 ≈100× 写入放大），
+      // 现在一次背填只 PUT 一次（兼容矩阵见协作者头注）。
+      const { persisted } = await this.executionLog.backfillLogPages(
+        execution.id,
+        async (fromLine, limit) => {
+          const resp = await axios.get(url, {
+            headers,
+            timeout: 10_000,
+            maxContentLength: MAX_DOWNLOAD_BYTES,
+            maxBodyLength: MAX_DOWNLOAD_BYTES,
+            params: { fromLine, limit },
+            ...pinCfg,
+          });
+          return {
+            lines: Array.isArray(resp.data?.lines)
+              ? resp.data.lines.filter((l: unknown) => typeof l === "string")
+              : [],
+            totalLines:
+              typeof resp.data?.totalLines === "number"
+                ? resp.data.totalLines
+                : null,
+          };
+        },
+      );
+      if (persisted === 0) return false;
       this.logger.log(
-        `Backfilled ${totalPersisted} full log lines for execution ${execution.id}`,
+        `Backfilled ${persisted} full log lines for execution ${execution.id}`,
       );
       return true;
     } catch (err: unknown) {
@@ -4942,6 +5142,13 @@ export class TaskService implements OnModuleInit {
       failureReason?: ExecutionFailureReason;
       durationMs?: number;
       executorAddress?: string;
+      /**
+       * 尝试世代（协议顶层 attemptSeq）：执行器终态回调原样回传，协作者用它
+       * 做终态写入的世代门禁。Facade 此前的回调项类型漏了本字段 ⇒ 内部类型化
+       * 调用无法透传，只能回退「服务端读行快照」门禁（迟到回调可被误接受）。
+       * 这里补齐字段；callbacks 对象原样转发给协作者，无需额外接线。
+       */
+      attemptSeq?: number;
       deviceFingerprint?: string;
       artifacts?: Array<{ name: string; size: number; sha256: string }>;
       result?: Record<string, unknown>;
@@ -4969,12 +5176,14 @@ export class TaskService implements OnModuleInit {
     createdBy?: string,
     description?: string,
     taskSnapshot?: Task,
+    options?: SaveVersionOptions,
   ): Promise<TaskVersion | null> {
     return this.taskVersioning.saveVersion(
       taskId,
       createdBy,
       description,
       taskSnapshot,
+      options,
     );
   }
 
@@ -5155,12 +5364,12 @@ export class TaskService implements OnModuleInit {
     await this.releaseExecutorSlot(executorAddress);
     // 改动5: 通知执行器真正终止进程（best-effort；地址为空则跳过，
     // 任何失败都在 notifyExecutorKill 内被吞掉）。
-    // P2-3: 透传行身份 execution.executorId（findOne 快照；存量行为 null →
-    // 上层回落 address 寻路）——pull 同址多行时 kill 必须送达正确行。
+    // P2-3: 优先透传 RETURNING 命中的库中行身份（覆盖 dispatch 落库窗口），
+    // 读时快照仅在该列未取到时兜底（存量行为 null → 上层回落 address 寻路）。
     await this.notifyExecutorKill(
       execId,
       executorAddress,
-      execution.executorId,
+      result.rows[0]?.executorId ?? execution.executorId,
     );
     this.logger.warn(`Execution ${execId} has been manually terminated`);
     return { success: true, message: "Execution marked as terminated" };

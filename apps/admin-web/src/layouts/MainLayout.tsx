@@ -12,36 +12,21 @@ import {
   useCallback,
   lazy,
   Suspense,
-  memo,
   type ReactNode,
 } from 'react';
 import { Layout, Menu, Avatar, Dropdown, Typography, Space, theme, Button, Breadcrumb, Tooltip, Select } from 'antd';
 import type { MenuProps } from 'antd';
 import { message } from '../utils/toast';
 import {
-  DashboardOutlined,
-  AppstoreOutlined,
-  ThunderboltOutlined,
-  FileTextOutlined,
-  ClusterOutlined,
-  HistoryOutlined,
-  SettingOutlined,
-  UserOutlined,
   LogoutOutlined,
-  BellOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  AuditOutlined,
-  TeamOutlined,
-  DatabaseOutlined,
   HomeOutlined,
   SearchOutlined,
   SunOutlined,
   MoonOutlined,
   DesktopOutlined,
   TranslationOutlined,
-  RobotOutlined,
-  FolderOpenOutlined,
   MoreOutlined,
 } from '@ant-design/icons';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
@@ -50,6 +35,10 @@ import { useAuthStore } from '../store/auth';
 import { getErrMsg } from '../utils/error';
 import { authApi } from '../api/auth';
 import { logoutRemote } from '../api/logout';
+import { ROUTE_BY_PATH, homePathForRole } from '../routes/route-registry';
+import { buildShellMenu } from './buildShellMenu';
+// IA-V2：侧栏视觉微调只经此文件生效，不改 index.css（其他 agent 并行持有）。
+import '../styles/nav-v2.css';
 // WEB-2：命令面板/快捷键速查只在用户真的唤起时才需要——改成按需 chunk，
 // 不再整块塞进 entry（首屏 24 个资源里少两个大依赖，HTTP/1.1 下少一波）。
 const CommandPalette = lazy(() => import('../components/CommandPalette'));
@@ -64,9 +53,9 @@ import { useThemeStore } from '../theme/store';
 // D-P2-16（设计审计）：品牌渐变唯一事实源（Logo / 用户头像共用）
 import { BRAND_GRADIENT, LAYOUT_TOKENS } from '../theme/tokens';
 import type { ThemeMode } from '../theme/store';
-// BELL-01：通知铃升级为近期失败速览面板（组件内含未读红点逻辑）
+// IA-HEADER：通知铃为统一收件箱入口（无重复失败速览面板）
 import NotificationBell from '../components/NotificationBell';
-// P1-4：待办收件箱顶栏入口（聚合审批/接管待办计数），同通知铃按 ADMIN 门控
+// P1-4：待办收件箱顶栏入口（聚合审批/接管待办计数），全角色可见
 import InboxBadge from '../components/InboxBadge';
 // BRAND（2026-11-02）：狐狸是中台的**产品形象**（侧边栏标志位），六边形留给托盘与
 // 状态指示——分层见 design-system/brand/README.md §4。
@@ -81,14 +70,14 @@ import { DEFAULT_PROJECT_ID } from '../constants/project';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
+const DRAWER_FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 // UI-03：折叠态与分组展开态持久化键（localStorage 直存——单布尔/字符串数组，
 // 无需 zustand 重量级方案；key 命名对齐 autoflow-theme 惯例）
 const SIDER_COLLAPSED_KEY = 'autoflow-sider-collapsed';
 const MENU_OPEN_KEYS_KEY = 'autoflow-menu-open-keys';
-// 默认展开「自动化」组（计划书指定），首次进入即见高频入口；
-// 控制台 / 执行记录为直达一级入口，不需要分组展开态。
-const DEFAULT_OPEN_KEYS = ['g-tasks'];
+// 默认展开 ADMIN 第一域（执行中心）；USER 外壳无分组，此键会被 readMenuOpenKeys 过滤掉。
+const DEFAULT_OPEN_KEYS = ['g-adm-exec'];
 
 // F-25（DEEP_REVIEW 0ef3bbe）：按平台动态显示搜索快捷键（Mac ⌘K / 其他 Ctrl K），
 // 与 CommandPalette 实际监听的 metaKey||ctrlKey 保持一致。判定逻辑抽到
@@ -137,121 +126,6 @@ const THEME_BUTTON_META: Record<ThemeMode, { icon: ReactNode; labelKey: string; 
   system: { icon: <DesktopOutlined />, labelKey: 'nav.theme.system', ariaKey: 'nav.theme.system.aria' },
 };
 
-// P1-6：菜单 IA（扁平化 + 场景分组）。
-// - 控制台、执行记录是高频直达入口，不再包「单子项折叠组」（消除双击路径）；
-// - 原「系统」杂烩拆为 组织 / 治理 / 辅助 三组，每组 ≤3 项；
-// - 分组节点不再挂图标（图标只留给叶子页面项），从构造上去掉父子同图标；
-// - 分组键不带 '/'，页面键以路由开头；渲染时按角色过滤（R5 RBAC）。
-// 分组用 antd Menu 的 submenu 形态（非 type:'group'），保证分组可折叠/展开并持久化。
-// UI-10：label 由 buildMenuItems(t) 在组件内构造（语言切换即时生效）。
-interface MenuLeaf {
-  key: string;
-  icon: ReactNode;
-  label: string;
-}
-interface MenuGroup {
-  key: string;
-  label: string;
-  children: MenuLeaf[];
-}
-type MenuEntry = MenuLeaf | MenuGroup;
-
-function buildMenuItems(t: (k: string) => string): MenuEntry[] {
-  return [
-    // 直达一级入口（无子分组）
-    { key: '/dashboard', icon: <DashboardOutlined />, label: t('nav.dashboard') },
-    {
-      key: 'g-tasks',
-      label: t('nav.group.tasks'),
-      children: [
-        { key: '/tasks', icon: <ThunderboltOutlined />, label: t('nav.tasks') },
-        { key: '/task-templates', icon: <FileTextOutlined />, label: t('nav.taskTemplates') },
-        { key: '/artifacts', icon: <FolderOpenOutlined />, label: t('nav.artifacts') },
-      ],
-    },
-    { key: '/executions', icon: <HistoryOutlined />, label: t('nav.executions') },
-    {
-      key: 'g-executors',
-      label: t('nav.group.executors'),
-      children: [
-        { key: '/executors', icon: <ClusterOutlined />, label: t('nav.executors') },
-        { key: '/executor-packages', icon: <DatabaseOutlined />, label: t('nav.executorPackages') },
-      ],
-    },
-    {
-      key: 'g-applications',
-      label: t('nav.group.applications'),
-      children: [
-        { key: '/applications', icon: <AppstoreOutlined />, label: t('nav.applications') },
-        { key: '/registry', icon: <DatabaseOutlined />, label: t('nav.registry') },
-      ],
-    },
-    // 组织：成员与项目
-    {
-      key: 'g-org',
-      label: t('nav.group.org'),
-      children: [
-        { key: '/users', icon: <UserOutlined />, label: t('nav.users') },
-        { key: '/projects', icon: <TeamOutlined />, label: t('nav.projects') },
-      ],
-    },
-    // 治理：审计 / 通知 / 设置
-    {
-      key: 'g-gov',
-      label: t('nav.group.gov'),
-      children: [
-        { key: '/audit', icon: <AuditOutlined />, label: t('nav.audit') },
-        { key: '/notifications', icon: <BellOutlined />, label: t('nav.notifications') },
-        { key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') },
-      ],
-    },
-    // 辅助：SOP / Agent 会话
-    {
-      key: 'g-assist',
-      label: t('nav.group.assist'),
-      children: [
-        { key: '/sops', icon: <FileTextOutlined />, label: t('nav.sops') },
-        { key: '/agent-sessions', icon: <RobotOutlined />, label: t('nav.agents') },
-      ],
-    },
-  ];
-}
-
-// ADMIN-only 菜单入口：普通用户不渲染（后端对应接口均 @Roles(ADMIN)）
-// R6：/notifications 收紧——GET/PATCH /notification/channels 为 ADMIN-only
-const ADMIN_ONLY_MENU_KEYS = new Set(['/executor-packages', '/audit', '/users', '/notifications', '/sops', '/agent-sessions', '/artifacts']);
-
-// F-12（DEEP_REVIEW 0ef3bbe）: 实时时钟提取为独立 memoized 子组件。
-// 此前 setInterval 每秒触发 MainLayout 整棵组件树重渲；现在时钟自管 state
-// 和 interval，只自身每秒重渲，不波及父 Layout。locale 从 i18n.language
-// 动态获取（不再硬编码 zh-CN）。
-const Clock = memo(function Clock({
-  colorText,
-  colorTextSecondary,
-}: {
-  colorText: string;
-  colorTextSecondary: string;
-}) {
-  const { i18n } = useTranslation();
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  // 豁免说明（时间格式收敛 2026-10-03）：表头实时挂钟刻意不走 utils/timeFormat——
-  // 它是每秒刷新的紧凑展示（时:分 + 「x月x日 周x」），需要自定义 Intl 选项，
-  // formatDateTime/formatDate 的完整时间戳形态不适用。locale 仍取自 i18n.language
-  // （与 currentLocale() 同源），不跟随浏览器默认。
-  const locale = i18n.language || 'zh-CN';
-  const timeStr = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-  const dateStr = now.toLocaleDateString(locale, { month: 'short', day: 'numeric', weekday: 'short' });
-  return (
-    <div className="header-time" aria-hidden="true" style={{ textAlign: 'right', marginRight: 8, lineHeight: 1.3 }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: colorText }}>{timeStr}</div>
-      <div style={{ fontSize: 11, color: colorTextSecondary }}>{dateStr}</div>
-    </div>
-  );
-});
 
 /**
  * P1-21（UX 审计）：哪些路由由页面自身通过 PageHeader 的 breadcrumb prop 渲染语义面包屑。
@@ -272,6 +146,90 @@ export function pageSelfRendersBreadcrumb(pathname: string): boolean {
   // （install 同样是 /executors/ 的单段路径，先被上一条接住）。
   if (/^\/executors\/[^/]+$/.test(p)) return true;            // 执行器详情
   return false;
+}
+
+/** A11Y-P1：抽屉焦点环与 Esc/关闭焦点归还，外提避免撑大 MainLayout 函数体。 */
+function useMobileDrawerA11y({
+  mobileSiderOpen,
+  drawerActive,
+  closeMobileSider,
+}: {
+  mobileSiderOpen: boolean;
+  drawerActive: boolean;
+  closeMobileSider: () => void;
+}) {
+  useEffect(() => {
+    if (!mobileSiderOpen) return;
+    const sider = document.querySelector<HTMLElement>('[data-testid="mobile-sider"]');
+    const toggle = document.querySelector<HTMLElement>('[data-testid="mobile-menu-toggle"]');
+    const focusables = () => Array.from(
+      sider?.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE) ?? [],
+    ).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+    // 焦点进入/焦点环只在 ≤768px 真抽屉态生效；桌面 jsdom 仍保留 Esc 收起语义。
+    if (drawerActive) {
+      const nav = sider?.querySelector<HTMLElement>('[data-testid="mobile-sider-nav"]');
+      const firstNav = nav?.querySelector<HTMLElement>(DRAWER_FOCUSABLE)
+        ?? sider?.querySelector<HTMLElement>('[data-testid="mobile-sider-close"]');
+      firstNav?.focus();
+      if (!firstNav) sider?.focus();
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMobileSider();
+        toggle?.focus();
+        return;
+      }
+      if (!drawerActive || e.key !== 'Tab') return;
+      const items = focusables();
+      if (!items.length) {
+        e.preventDefault();
+        sider?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const outside = !sider?.contains(active);
+      if (e.shiftKey ? active === first || outside : active === last || outside) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (toggle?.isConnected) toggle.focus();
+    };
+  }, [mobileSiderOpen, drawerActive, closeMobileSider]);
+}
+
+/** A11Y-P2：受控下拉关闭后把焦点归还触发器。 */
+function useMenuReturnFocus(open: boolean, triggerRef: { current: HTMLButtonElement | null }) {
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) triggerRef.current?.focus();
+    wasOpen.current = open;
+  }, [open, triggerRef]);
+}
+
+function MobileDrawerClose({ label, onClose }: { label: string; onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      data-testid="mobile-sider-close"
+      aria-label={label}
+      onClick={onClose}
+      style={{
+        position: 'absolute', top: 8, right: 8, zIndex: 1,
+        width: 40, height: 40, border: 'none', background: 'transparent',
+        color: 'var(--color-foreground)', cursor: 'pointer',
+      }}
+    >
+      ×
+    </button>
+  );
 }
 
 export default function MainLayout() {
@@ -316,9 +274,8 @@ export default function MainLayout() {
   const [projectOptions, setProjectOptions] = useState<ProjectViewRow[]>([]);
   useEffect(() => {
     let alive = true;
-    projectsApi
-      .list()
-      .then((rows) => { if (alive) setProjectOptions(rows); })
+    projectsApi.list()
+      .then((rows) => { if (alive) setProjectOptions(Array.isArray(rows) ? rows : []); })
       .catch(() => { /* 降级：见上注 */ });
     return () => { alive = false; };
   }, []);
@@ -371,27 +328,8 @@ export default function MainLayout() {
       });
   }, [user?.role, setUser, setProfileError, t]);
 
-  // F-12: 实时时钟已提取为 <Clock /> 独立 memoized 组件（自管 setInterval），
-  // 不再在此处维护 currentTime state，避免每秒重渲整个 Layout。
-
-  // 按角色过滤菜单：ADMIN-only 项对普通用户隐藏（UI-03：顶层恒为分组，逐层过滤）。
-  // R6 回归守卫：isAdmin 放行条件必须在分组化改造后保留——无条件过滤会把
-  // 「通知设置/用户管理/审计日志/执行器包」对管理员一并藏掉（e2e-17 实证）。
-  // UI-10：菜单项 label 经 t() 构造（语言切换即时生效）；过滤在构造后展开无关。
-  const allMenuItems = buildMenuItems(t);
-  const menuItems = allMenuItems
-    .map((entry) => {
-      // 直达一级入口（叶子）原样保留；分组按角色裁掉 ADMIN-only 子项
-      if (!('children' in entry)) return entry;
-      const children = isAdmin
-        ? entry.children
-        : entry.children.filter((c) => !ADMIN_ONLY_MENU_KEYS.has(c.key));
-      return { ...entry, children };
-    })
-    .filter((entry) => !('children' in entry) || entry.children.length > 0);
-
-
-
+  // IA-ROLE：按角色装配侧栏；USER 四个平级入口，ADMIN 五个域（命令面板兜底全路由）。
+  const menuItems = buildShellMenu(t, isAdmin);
   // UI-03：分组折叠/展开持久化——受控 openKeys + onOpenKeys 回写 localStorage。
   // 初始值读持久化（残留脏键被 readMenuOpenKeys 过滤），否则默认展开任务/执行。
   const [openKeys, setOpenKeysState] = useState<string[]>(() => readMenuOpenKeys(menuItems.map((g) => g.key)));
@@ -404,28 +342,18 @@ export default function MainLayout() {
     }
   };
 
-  // UI-09：移动端（≤768px）侧边栏抽屉态——纯 CSS 媒体查询承载（见 index.css），
-  // 仅切换一个类名；桌面端 .mobile-sider-mask 恒 display:none，零影响。
+  // UI-09 / A11Y-P1：移动端抽屉。关闭态 inert + visibility:hidden（不进 Tab/读屏树）；
+  // 打开态升级为 dialog：背景 inert、焦点进入首导航项、Tab 在抽屉内循环。
   const [mobileSiderOpen, setMobileSiderOpen] = useState(false);
+  const drawerActive = isMobile && mobileSiderOpen;
+  const closeMobileSider = useCallback(() => setMobileSiderOpen(false), []);
   // 路由变化后自动收起抽屉（手机选中菜单项即回到内容区）
   useEffect(() => {
     setMobileSiderOpen(false);
   }, [location.pathname]);
 
-  // UI-12：抽屉展开时 Esc 收起并把焦点归还汉堡入口（键盘用户不必摸黑找遮罩）。
-  // 仅在抽屉展开期间挂载监听，避免与命令面板的 Esc 语义打架。
-  useEffect(() => {
-    if (!mobileSiderOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setMobileSiderOpen(false);
-      // 焦点归还触发元素（遮罩是本批改为 button 后的次选入口，首归还汉堡）
-      const trigger = document.querySelector<HTMLElement>('[data-testid="mobile-menu-toggle"]');
-      if (trigger && typeof trigger.focus === 'function') trigger.focus();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [mobileSiderOpen]);
+  // UI-12：Esc / 遮罩 / 关闭按钮统一收起并把焦点归还汉堡入口；Tab 焦点环限定抽屉内。
+  useMobileDrawerA11y({ mobileSiderOpen, drawerActive, closeMobileSider });
 
   // WEB-2：⌘K/Ctrl+K 的**常驻**监听（命令面板本身改成「打开才挂载」的 lazy
   // chunk，热键必须在它挂载之前就可用）。面板内不再重复监听（hotkeys={false}），
@@ -444,6 +372,10 @@ export default function MainLayout() {
 
   // UI-12：用户菜单受控展开态——承载 aria-expanded（键盘可达 + 读屏可播报展开态）
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  // A11Y-P2：窄屏「更多」菜单同样受控；关闭后显式归还焦点给触发器。
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  useMenuReturnFocus(moreMenuOpen, moreTriggerRef);
 
   const selectedKey = '/' + location.pathname.split('/')[1];
 
@@ -464,6 +396,8 @@ export default function MainLayout() {
   }, [selectedGroupKey]);
 
   // Build breadcrumb items from the current path（UI-10：名称走 i18n key）
+  // NAV-UNIFY：能精确命中注册表的路径段优先用 descriptor.labelKey（与菜单/面板同源）；
+  // 动态段（:id）与未登记段才用下面这张段名表兜底，避免裸英文路径段。
   const ROUTE_NAMES: Record<string, string> = {
     dashboard: t('nav.dashboard'),
     applications: t('nav.applications'),
@@ -481,17 +415,28 @@ export default function MainLayout() {
     settings: t('nav.settings'),
     sops: t('nav.sops'),
     'agent-sessions': t('nav.agents'),
-    install: t('nav.install'),
+    capabilities: t('nav.capabilities'),
+    'activation-stats': t('nav.activationStats'),
+    workbench: t('nav.workbench'),
+    'from-video': t('nav.fromVideo'),
+    install: t('nav.executorInstall'),
     new: t('nav.new'),
-    edit: t('nav.edit'),
+    edit: t('nav.taskEdit'),
   };
   const pathSegments = location.pathname.split('/').filter(Boolean);
+  // UIAUD-B1-P1-3：面包屑「首页」项不再是硬编码 /dashboard——原方案按角色分叉
+  // （ADMIN→/dashboard、USER→/workbench），但 /dashboard 是运维视角、业务人员难懂；
+  // Round4 起 homePathForRole 对全角色统一返回 /workbench（docs/POSITIONING.md 的
+  // 业务入口），与登录后 RoleHomeRedirect / logo 点击同一份单一事实源。
   const breadcrumbItems = [
-    { title: <Link to="/dashboard"><HomeOutlined /></Link> },
+    { title: <Link to={homePathForRole(user?.role)} aria-label={t('nav.home')}><HomeOutlined /></Link> },
     ...pathSegments.map((seg, idx) => {
       const isLast = idx === pathSegments.length - 1;
       const path = '/' + pathSegments.slice(0, idx + 1).join('/');
-      const label = ROUTE_NAMES[seg] || (seg.length <= 12 ? seg : `${seg.slice(0, 8)}…`);
+      const descriptor = ROUTE_BY_PATH.get(path);
+      const label = descriptor
+        ? t(descriptor.labelKey)
+        : ROUTE_NAMES[seg] || (seg.length <= 12 ? seg : `${seg.slice(0, 8)}…`);
       return isLast
         ? { title: label }
         : { title: <Link to={path}>{label}</Link> };
@@ -531,6 +476,7 @@ export default function MainLayout() {
   // 窄屏「更多」下拉：主题 / 语言 / 搜索三个次要控件的收纳位。
   // 菜单项保留原行为与可读标签；桌面端这些仍是顶栏直达按钮，不下沉。
   const handleMoreMenu = ({ key }: { key: string }) => {
+    setMoreMenuOpen(false);
     if (key === 'theme') cycleThemeMode();
     else if (key === 'lang') handleLanguageToggle();
     else if (key === 'search') setPaletteOpen((v) => !v);
@@ -569,8 +515,17 @@ export default function MainLayout() {
     >
       {/* UI-12：跳转链接——键盘用户首个 Tab 即可跳过整条侧边栏导航
           （样式见 src/styles/a11y-focus.css，由 main.tsx 引入） */}
-      <a href="#main-content" className="a11y-skip-link">{t('nav.skipToContent')}</a>
+      <a href="#main-content" className="a11y-skip-link" tabIndex={drawerActive ? -1 : undefined} aria-hidden={drawerActive || undefined}>{t('nav.skipToContent')}</a>
       <Sider
+        className="acf-nav-v2"
+        data-testid="mobile-sider"
+        id="mobile-sider-drawer"
+        role={drawerActive ? 'dialog' : undefined}
+        aria-modal={drawerActive ? true : undefined}
+        aria-label={drawerActive ? t('nav.aria.main') : undefined}
+        aria-hidden={isMobile && !mobileSiderOpen ? true : undefined}
+        inert={isMobile && !mobileSiderOpen ? true : undefined}
+        tabIndex={drawerActive ? -1 : undefined}
         collapsible
         collapsed={collapsed}
         onCollapse={setCollapsed}
@@ -582,13 +537,15 @@ export default function MainLayout() {
           boxShadow: 'var(--shadow-sm)',
         }}
       >
+        {/* A11Y-P1：抽屉内显式关闭入口——Esc / 遮罩之外的键盘可达出口 */}
+        {drawerActive ? <MobileDrawerClose label={t('nav.mobile.close')} onClose={closeMobileSider} /> : null}
         {/* Logo —— UI-12：原为裸 div + onClick（键盘不可达），改为原生 button，
             Enter/Space 天然可达，aria-label 提供读屏名称 */}
         <button
           type="button"
           aria-label={t('nav.logo.aria')}
           data-testid="logo-home-button"
-          onClick={() => nav('/dashboard')}
+          onClick={() => nav(homePathForRole(user?.role))}
           style={{
             width: '100%',
             height: LAYOUT_TOKENS.headerHeight,
@@ -599,7 +556,7 @@ export default function MainLayout() {
             border: 'none',
             borderBottom: `1px solid ${token.colorBorderSecondary}`,
             cursor: 'pointer',
-            transition: 'padding 0.2s',
+            transition: 'padding var(--motion-normal) var(--motion-easing)',
           }}
         >
           {/* BRAND（2026-11-02）：标志位从「绿渐变方块 + 闪电」换成**狐狸**。
@@ -621,8 +578,9 @@ export default function MainLayout() {
         </button>
 
         {/* UI-12：侧边栏菜单包进 navigation landmark 并命名，读屏可直达主导航 */}
-        <nav aria-label={t('nav.aria.main')}>
+        <nav aria-label={t('nav.aria.main')} data-testid="mobile-sider-nav">
           <Menu
+            className="acf-shell-menu"
             mode="inline"
             selectedKeys={[selectedKey]}
             openKeys={openKeys}
@@ -647,7 +605,7 @@ export default function MainLayout() {
             justifyContent: collapsed ? 'center' : 'flex-end',
             padding: collapsed ? 0 : '0 16px',
             borderTop: `1px solid ${token.colorBorderSecondary}`,
-            transition: 'all 0.2s',
+            transition: 'all var(--motion-normal) var(--motion-easing)',
           }}
         >
           <Tooltip title={collapsed ? t('nav.sider.expand') : t('nav.sider.collapse')} placement="right">
@@ -664,7 +622,7 @@ export default function MainLayout() {
         </div>
       </Sider>
 
-      <Layout>
+      <Layout inert={drawerActive ? true : undefined} aria-hidden={drawerActive || undefined}>
         <Header
           style={{
             background: token.colorBgContainer,
@@ -688,6 +646,7 @@ export default function MainLayout() {
             className="mobile-menu-toggle"
             aria-label={mobileSiderOpen ? t('nav.mobile.close') : t('nav.mobile.open')}
             aria-expanded={mobileSiderOpen}
+            aria-controls="mobile-sider-drawer"
             data-testid="mobile-menu-toggle"
             icon={mobileSiderOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
             onClick={() => setMobileSiderOpen((v) => !v)}
@@ -723,10 +682,7 @@ export default function MainLayout() {
               ]}
             />
 
-            {/* 时间显示（UI-09：≤768px 隐藏——头部仅留高频操作按钮）
-                UI-12：纯装饰信息，对读屏隐藏（每分每秒变化会持续打断朗读）
-                F-12：提取为 memoized <Clock />，自管 setInterval 不波及父 Layout */}
-            <Clock colorText={token.colorText} colorTextSecondary={token.colorTextSecondary} />
+            {/* IA-HEADER：装饰性时钟与重复失败速览面板已移除；统一从 Inbox 进入待办/信号。 */}
 
             {/* UI-02：明暗主题切换——light → dark → system 三态循环，
                 图标随当前态变化，aria-label 随态更新（可达性）。
@@ -782,12 +738,17 @@ export default function MainLayout() {
                 下拉内条目保留图标 + 可读标签，键盘可 Tab 聚焦、Enter 展开。 */}
             {isMobile && (
               <Dropdown
+                open={moreMenuOpen}
+                onOpenChange={setMoreMenuOpen}
                 menu={{ items: moreMenuItems, onClick: handleMoreMenu }}
                 placement="bottomRight"
                 trigger={['click']}
               >
                 <Button
+                  ref={moreTriggerRef}
                   type="text"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
                   aria-label={t('nav.more.aria')}
                   data-testid="header-more"
                   icon={<MoreOutlined />}
@@ -799,12 +760,10 @@ export default function MainLayout() {
             {/* F-24（DEEP_REVIEW 0ef3bbe）：原帮助按钮无 onClick（纯摆设、有 aria-label 却无行为），
                 且项目无文档/关于落地页——按评审建议移除该占位按钮，避免误导。 */}
 
-            {/* 通知按钮：R6 起 /notifications 为 ADMIN-only（路由门控），
-                对普通用户隐藏该快捷入口，避免点击后落入 403 页。
-                BELL-01：升级为近期失败速览面板（未读红点 + 面板内跳转），
-                此前是零反馈的纯跳转。 */}
-            {isAdmin && <InboxBadge />}
-            {isAdmin && <NotificationBell />}
+            {/* IA-HEADER：InboxBadge 对全角色显示；通知铃收敛为统一收件箱入口，
+                不再在顶栏提供第二套失败处置/通知渠道跳转。 */}
+            <InboxBadge />
+            <NotificationBell />
 
             {/* 用户头像下拉 */}
             <Dropdown
@@ -831,7 +790,7 @@ export default function MainLayout() {
                   borderRadius: 8,
                   border: 'none',
                   background: 'transparent',
-                  transition: 'background 0.2s',
+                  transition: 'background var(--motion-normal) var(--motion-easing)',
                 }}
                 className="user-dropdown-trigger"
                 data-testid="user-dropdown-trigger"
@@ -890,8 +849,9 @@ export default function MainLayout() {
         className="mobile-sider-mask"
         data-testid="mobile-sider-mask"
         aria-label={t('nav.mobile.mask.aria')}
+        tabIndex={-1}
         style={{ border: 'none', padding: 0 }}
-        onClick={() => setMobileSiderOpen(false)}
+        onClick={closeMobileSider}
       />
     </Layout>
   );

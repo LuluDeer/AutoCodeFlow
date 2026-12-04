@@ -357,12 +357,17 @@ describe('R281-INVARIANT · 「卡片数 == 点进去条数」（失败 = FAILED
     // URLSearchParams 的实际编码形态（前端侧就是 %2C，后端解码后是逗号）。
     expect(href).toContain(`status=${MULTI_STATUS_ENCODED}`);
 
+    // IA-v2：Dashboard「最近执行」区挂载即拉一页全部执行记录（不带 status），
+    // 与失败 Top 深链是两次独立请求。先记下点击前的调用数，只校验深链之后新增的请求。
+    const beforeNav = mockedTasks.allExecutions.mock.calls.length;
+    // 深链点击前的「最近执行」请求刻意不带 status（「最近」不是「最近失败」）。
+    expect(statusesSeen().slice(0, beforeNav).every((s) => s === undefined)).toBe(true);
     // 真导航：点进去即 ExecutionsPage 挂载
     fireEvent.click(link);
 
-    // 请求侧：每一次列表请求都必须带多值，任何一次退回单值都会让上面那条不变式失效
-    await waitFor(() => expect(statusesSeen().length).toBeGreaterThan(0));
-    expect(statusesSeen().every((s) => s === MULTI_STATUS)).toBe(true);
+    // 请求侧：深链触发的每一次列表请求都必须带多值，任何一次退回单值都会让不变式失效
+    await waitFor(() => expect(statusesSeen().length).toBeGreaterThan(beforeNav));
+    expect(statusesSeen().slice(beforeNav).every((s) => s === MULTI_STATUS)).toBe(true);
 
     // 渲染侧（本用例的新东西）：用户看到的行数 == 卡片里的行数，且非空
     await waitFor(() => expect(listRowCount()).toBe(cardRows));

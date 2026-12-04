@@ -28,18 +28,16 @@ dev: ## 启动完整开发环境（infra 容器 + 全部应用服务；等价 ./
 	    pg_isready -U $${POSTGRES_USER:-autoflow} >/dev/null 2>&1 && break; \
 	  sleep 1; \
 	done
-	@echo "==> 安装依赖..."
-	cd apps/admin-api && npm install
-	cd apps/admin-web && npm install
-	# O-6: 项目偏好 uv 管理 Python 依赖（与 executor-python 镜像内 uv 0.8.17 对齐）——
-	# uv 存在时 uv venv + uv pip install；缺失则回退 venv+pip
-	cd apps/executor-python && \
-	  if command -v uv >/dev/null 2>&1; then \
-	    ([ -d .venv ] || uv venv .venv) && uv pip install -r requirements.txt; \
-	  else \
-	    ([ -d .venv ] || python3 -m venv .venv) && .venv/bin/pip install -r requirements.txt; \
-	  fi
-	cd apps/executor-node && npm install
+	@echo "==> 校验依赖已安装（缺失请先跑 make install）..."
+	@for d in apps/admin-api apps/admin-web apps/executor-node; do \
+	  if [ ! -d "$$d/node_modules" ]; then \
+	    echo "!! $$d/node_modules 缺失：请先执行 make install 再 make dev" >&2; exit 1; \
+	  fi; \
+	done
+	@if [ ! -d apps/executor-python/.venv ]; then \
+	  echo "!! apps/executor-python/.venv 缺失：请先执行 make install 再 make dev" >&2; exit 1; \
+	fi
+	@echo "==> 依赖就绪。"
 	@echo "==> 运行数据库迁移..."
 	cd apps/admin-api && npm run migration:run
 	@echo "==> 启动所有开发服务..."
@@ -51,19 +49,16 @@ dev: ## 启动完整开发环境（infra 容器 + 全部应用服务；等价 ./
 	# 四个后台服务 + 监督必须在**同一个 shell** 里：make 每个 recipe 行都是独立
 	# /bin/sh，旧写法里的裸 `@wait` 在那个 shell 里没有子进程可等，立即返回 0
 	# ⇒ `make dev` / `./dev.sh start` 恒成功（服务全挂也是 0），且子进程被
-	# 孤儿化、Ctrl-C 只杀 make（端口残留）。这里用 `wait -n` 拿到第一个退出
-	# 的子进程状态并整体收尾，失败会真的失败。
-	@bash -c ' \
-	  set -m; \
-	  ( cd apps/admin-api && exec npm run start:dev ) & p1=$$!; \
-	  ( cd apps/admin-web && exec npm run dev ) & p2=$$!; \
-	  ( cd apps/executor-python && exec .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001 --reload ) & p3=$$!; \
-	  ( cd apps/executor-node && exec npm run dev ) & p4=$$!; \
-	  trap "kill $$p1 $$p2 $$p3 $$p4 2>/dev/null" INT TERM; \
-	  wait -n; rc=$$?; \
-	  kill $$p1 $$p2 $$p3 $$p4 2>/dev/null; \
-	  wait 2>/dev/null; \
-	  exit $$rc'
+	# 孤儿化、Ctrl-C 只杀 make（端口残留）。
+	# 监工已收口到 scripts/dev-supervisor.sh：bash 3.2 兼容的 `kill -0` 轮询 +
+	# trap 清理，服务各自独立进程组（整组回收孙进程）。旧实现依赖 bash 4.3+
+	# 的作业等待特性，stock macOS /bin/bash 3.2.57 在解析期即报错，四个服务
+	# 一个都起不来（2026-12-03 实测）；细节见 scripts/dev-supervisor.sh 头注。
+	@bash scripts/dev-supervisor.sh \
+	  "admin-api|apps/admin-api|exec npm run start:dev" \
+	  "admin-web|apps/admin-web|exec npm run dev" \
+	  "executor-python|apps/executor-python|exec .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001 --reload" \
+	  "executor-node|apps/executor-node|exec npm run dev"
 
 install: ## 安装所有项目依赖
 	cd apps/admin-api && npm install

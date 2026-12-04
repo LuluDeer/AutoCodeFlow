@@ -59,11 +59,11 @@ afterEach(() => {
 });
 
 describe('SsoCompletePage（AUTH-04）', () => {
-  it('成功 fragment：写 store（token/user）并跳 dashboard，且拉 profile 补全', () => {
+  it('成功 fragment：写 store（token/user）并跳工作台，且拉 profile 补全', () => {
     window.location.hash = '#access_token=at-1&refresh_token=rt-1&username=alice';
     renderPage();
 
-    expect(navMock).toHaveBeenCalledWith('/dashboard', { replace: true });
+    expect(navMock).toHaveBeenCalledWith('/workbench', { replace: true });
     const state = useAuthStore.getState();
     expect(state.token).toBe('at-1');
     expect(state.refreshToken).toBe('rt-1');
@@ -76,7 +76,7 @@ describe('SsoCompletePage（AUTH-04）', () => {
     window.location.hash = '#error=account_not_linked';
     renderPage();
 
-    expect(navMock).not.toHaveBeenCalledWith('/dashboard', expect.anything());
+    expect(navMock).not.toHaveBeenCalledWith('/workbench', expect.anything());
     expect(useAuthStore.getState().token).toBeNull();
     // 未绑定文案（zh 渲染）+ 返回登录按钮
     expect(screen.getByText(/未绑定任何平台账号/)).toBeTruthy();

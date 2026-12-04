@@ -1,6 +1,6 @@
 # API 参考
 
-> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：要直接调用 HTTP 接口做集成的开发者与 CI/CD 维护者 · **状态**：稳定 · **最后核对**：2026-12-01
 
 所有接口基础路径：`http://localhost:3105/api`
 
@@ -56,7 +56,7 @@
 - 需要认证的接口须在请求头携带：`Authorization: Bearer <access_token>`（用户 JWT）或 `Authorization: Bearer acf_<64 hex>`（AUTH-03 限权 API Key，CI/CD 机器场景，scope 矩阵与限制见下文「API Keys」节）
 - Access Token 通过登录接口获取，有效期默认 15 分钟（`JWT_EXPIRES_IN`）
 - Token 过期后使用 Refresh Token 接口刷新，无需重新登录
-- 全局限流默认 60 次/分钟（`THROTTLE_LIMIT` / `THROTTLE_TTL`），超限返回 429；登录、刷新接口有更严格的独立限流；executor callback 端点限流 60 次/分钟（第四轮起不再豁免）
+- 全局限流默认 60 次/分钟（`THROTTLE_LIMIT` / `THROTTLE_TTL`），超限返回 429；登录、刷新接口有更严格的独立限流；executor callback 端点限流 60 次/分钟（第四轮起不再豁免）；**`POST /executors/pull` 走机器面独立档 600 次/分钟**（`EXECUTOR_PULL_THROTTLE_LIMIT` / `EXECUTOR_PULL_THROTTLE_TTL`，按 `x-executor-address` 分桶，默认值 = `max_concurrent_tasks(10) × 60 / 最短任务秒数(1)`；NAT 多执行器调参见「Executors」节该端点条目）
 - 每个响应都携带 `X-Trace-Id` 响应头，排查问题时提供给运维
 - **RBAC（第四轮起全局生效）**：标注「Admin」的端点要求 JWT `role=ADMIN`，普通用户返回 403。收紧范围：`/config` 全部写端点与共享 token 读写/回滚、`/executor-packages` 全部端点（`push-result` 机器回调仍走 executor token）。executor 的 heartbeat/register 等机器端点仍走 per-address token，不受用户角色影响
 
@@ -781,6 +781,7 @@ probing 探测通过前的已升级台，批次失败时 → rolled_back（自�
 | POST | `/executors/heartbeat` | 否* | 执行器心跳上报（携带 `restartedAt`/`startupId` 用于重启收敛）。可选指标字段：`cpuUsage` / `memUsage` / `diskUsage` / `networkLatency` / `runningTaskCount`（**已占槽位**，含 E-01 取件预留）/ `totalTaskCount` / `failedTaskCount` / `runningExecutionIds`（≤10000，`null`=旧版未上报；**在跑执行**的 id 清单，与 `runningTaskCount` 是两个账本）/ `reservedSlots`（**E-01-RPT，协议 v4 起**：pull 长轮询「已预留但尚未认领」的槽位数，非负整数且必须 `≤ runningTaskCount`（预留是已占槽位的子集，越界即拒绝采纳、库内原值不动）；**始终发送含 `0`**，`null`=旧版执行器未上报。**只用于展示与告警换算**：详情页据此显示「实际运行 = runningTaskCount − reservedSlots」并与 `runningExecutionIds.length` 比对，派发闸门仍只读 `runningTaskCount`——否则会重开 E-01 要关闭的超卖竞态）/ `deadLetterCount`（回调死信积压数，**0..100000** 非负整数，`null`=旧版执行器未上报该字段（区别于 `0`：已上报且无积压），`>0` 表示回调持续失败、载荷已落盘执行器本地 dead-letter）/ `maxConcurrentTasks`（1..10000 容量热更新）/ `deviceFingerprint`（**ARCH-36 / ADR-017 阶段 2/3，协议 v3 起**：稳定安装身份 `sha256(deviceId + ":" + installSalt)` 的 **64 位小写十六进制**。**阶段 3 起是 register/heartbeat 的行定位键**——命中即复用原行并更新 `address`（换 IP 不再产生幽灵行），`address` 降级为可达性元数据；未上报指纹的存量执行器由中台落 `legacy:{address}` 兜底键、仍按地址定位。缺省或形态非法一律**保留库内原值**——旧执行器或采集失败的执行器绝不会把已存指纹擦成 `null`）/ `deployedApps`（**R3-A，部署模型评审 §4.3 / 协议 v7 起**：设备级应用版本事实，见下节「设备级版本事实」）/ `installedPackages`（**R3-A/P10**：设备已安装的执行器包清单 `[{name,type,version}]`，≤100 项；三态语义与 `interpreters` 同款——缺省 → 保留 DB 旧值，`[]` → 已上报且无安装包，结构非法 → 整字段拒绝采纳；落 `executors.installedPackages` jsonb 列）。服务端对白名单外字段静默丢弃（防 mass-assignment），非法取值不落库 |
 | POST | `/executors/token` | 否* | 执行器以注册凭证换取专属 Token。**副作用（register-on-token）**：若该 `address` 尚无执行器行（典型场景：compose 启动竞态下 register 失败——register 不会自动重试，heartbeat 对未知地址返回 404 也不建行），本端点会补建仅含 `address`/`appName` 的瘦行：`type`/`capabilities`/`maxConcurrentTasks`/`executorVersion` 等富元数据缺失（runtime 过滤对空 capabilities 全放行，故竞态窗口内该执行器可能被选中执行任意 runtime 任务），直到执行器进程重启重新 register 才补齐 |
 | POST | `/executors/offline` | 否* | 执行器主动下线 |
+| POST | `/executors/pull` | 否* | **PULL-THROTTLE（2026-12-01）**：pull 模式执行器的长轮询取件端点，走**机器面独立限流档** 600 次/分钟（按 `x-executor-address` 分桶，每台执行器独立计；`EXECUTOR_PULL_THROTTLE_LIMIT` / `EXECUTOR_PULL_THROTTLE_TTL` 可调）。旧行为是落全局默认 60/min——executor-python 的 pull 循环删掉顶部固定 `sleep(1)` 后，请求速率正比于任务完成速率（`max_concurrent_tasks(10) × 60 / 最短任务秒数(1) = 600`），60 会把高峰期打成 429 并使吞吐回落。**NAT 部署**：不带该头的旧执行器会退回出口 IP 桶并叠加，按「执行器数 × 600」上调 |
 | GET | `/executors/:address/terminal-states` | 否* | **A6 死信对账（只读）**：返回该执行器上**已终态**的执行清单（`items[].{executionId,status,endedAt}` + `hasMore` + `serverTime`），按终态时间升序，供执行器核对本地回调死信目录。query：`since`（ISO-8601 水印，只回终态时间 `COALESCE(endTime, createdAt) >= since` 的行；缺省/非法回退 24h，最老钳到 30 天）、`limit`（1..2000，默认 500）。执行器据此分三层处置：命中清单→删死信；未命中且死信原因是重发预算耗尽→重新入队重发；未命中且是毒丸（超大/坏 JSON）或救回次数用尽→保留待人工。**严格只读**：不改执行行、不释放槽位、不写审计 |
 | GET | `/executors` | 是 | 查询执行器列表（含在线状态） |
 | GET | `/executors/picker` | 是 | **执行器选择器（轻量读面）**：部署模态/快速部署两个执行器下拉的专用数据源。只回下拉实际消费的 6 列（`items[].{id,appName,address,status,runningTaskCount,maxConcurrentTasks}`）+ `total`（全量行数，独立 COUNT）+ `truncated` + `limit`（`EXECUTOR_PICKER_LIMIT`=2000）。与 `GET /executors` 的区别：后者回全列实体投影（含 `runningExecutionIds`/`interpreters` 等重列）且 `take=500`（`EXECUTOR_LIST_LIMIT`）**静默截断**；picker 按 `createdAt DESC` 取前 2000 行，`total > items.length` 时 `truncated=true`——前端必须渲染「共 total 台，仅显示前 limit 台」显式告警（`execList.truncated`），**绝不静默截断**。RBAC 与 `GET /executors` 对齐（登录即可，无 `@Roles` 收紧；读面是 list 的严格子集） |
@@ -1443,7 +1444,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 269 个操作，覆盖 232 个路径。
+共 323 个操作，覆盖 279 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1456,7 +1457,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
 | POST | `/agent-collab/poll` | - |
-| GET | `/agent/approvals/pending` | 列出跨会话的待审批单（含总数、截断与降级标记） |
+| GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
@@ -1467,13 +1468,20 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/agent/sessions/{id}/approvals` | 列出会话的全部审批单 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/deny` | 拒绝 Agent 审批单 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/grant` | 批准 Agent 审批单并恢复会话 |
+| POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
+| POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
+| POST | `/agent/sessions/{id}/messages` | 追加用户消息并续跑 Agent 会话 |
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
+| POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |
+| GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job） |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
+| GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
+| PUT | `/agent/trigger-config` | 设置定时环境巡检开关（写入中台系统配置） |
 | GET | `/ai/config` | 获取当前 AI 配置 |
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
@@ -1489,24 +1497,27 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/ai/sop-sessions/{id}/saved` | 标记会话已保存为 SOP 草稿（前端在 POST /sop 成功后调用） |
 | POST | `/ai/sop-sessions/{id}/turns` | 补充一句话或一段录屏，继续下一轮 |
 | POST | `/ai/sop-sessions/{id}/turns/stream` | 流式继续一轮（SSE 事件流：三种帧类型） |
-| POST | `/ai/test` | 用示例提示词测试当前 AI 配置 |
+| POST | `/ai/test` | 连通性自检：按指定模型接入/用途真实请求一次并返回结构化诊断 |
 | POST | `/alerts/webhook` | Alertmanager v2 Webhook 接收端 |
 | GET | `/api-keys` | 列出我的 API Key（脱敏） |
 | POST | `/api-keys` | 创建 API Key |
 | DELETE | `/api-keys/{id}` | 撤销（软删除）我的 API Key |
+| PATCH | `/api-keys/{id}/limit` | 设置 API Key 的 spendLimit（ADMIN，仅 trigger scope） |
 | DELETE | `/api-keys/{id}/permanent` | 永久删除我的 API Key（仅限已吊销/已过期） |
 | POST | `/api-keys/{id}/revoke` | 撤销我的 API Key（显式别名，幂等） |
+| POST | `/api-keys/{id}/rotate` | 轮换 API Key（ADMIN，旧值立即失效） |
 | GET | `/app-deployments` | 列出部署 |
 | DELETE | `/app-deployments/{id}` | 删除已结束的部署记录（failed/stopped） |
 | GET | `/app-deployments/{id}` | 获取部署详情 |
-| POST | `/app-deployments/{id}/approval/approve` | 审批通过待处理的部署（第二人审批） |
+| POST | `/app-deployments/{id}/approval/approve` | 审批通过待处理的部署（第二人审批 / 设备属主） |
 | POST | `/app-deployments/{id}/approval/cancel` | 撤销自己发起的待审批部署请求（仅发起人） |
-| POST | `/app-deployments/{id}/approval/reject` | 驳回待处理的部署（第二人审批） |
+| POST | `/app-deployments/{id}/approval/reject` | 驳回待处理的部署（第二人审批 / 设备属主） |
 | POST | `/app-deployments/{id}/stop` | 停止运行中的部署 |
 | POST | `/app-deployments/{id}/upgrade` | 触发叠加升级 |
 | POST | `/app-deployments/applications/{appId}/deploy` | 将应用分配到执行器 |
+| POST | `/app-deployments/applications/{appId}/deploy-request` | 申请部署到他人设备（待设备属主授权） |
 | GET | `/app-deployments/applications/{appId}/events` | 列出应用的部署事件流（不可变动作追溯） |
-| GET | `/app-deployments/approvals/pending` | 列出待审批的部署 |
+| GET | `/app-deployments/approvals/pending` | 列出待审批的部署（非 ADMIN 仅自己设备） |
 | POST | `/app-deployments/heartbeat` | 执行器上报应用运行状态（需要 X-Executor-Token） |
 | GET | `/app-deployments/stats` | 各应用的部署统计（聚合） |
 | GET | `/applications` | 获取应用列表 |
@@ -1525,7 +1536,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/applications/{id}/versions` | 获取应用版本历史 |
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
-| GET | `/artifacts` | 按应用/任务/关键字/时间/类型查询产物索引（仅管理员） |
+| GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
@@ -1544,6 +1555,22 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/auth/totp/enable` | 启用 TOTP（可选启用 2FA，第 2 步） |
 | POST | `/auth/totp/setup` | 预登记 TOTP 密钥（可选启用 2FA，第 1 步） |
 | POST | `/auth/totp/verify` | 完成 TOTP 登录（第二因子） |
+| GET | `/capabilities` | 列出全部 capability |
+| POST | `/capabilities` | 新建 capability（ADMIN） |
+| DELETE | `/capabilities/{id}` | 删除 capability（ADMIN） |
+| PATCH | `/capabilities/{id}` | 局部更新 capability（ADMIN） |
+| POST | `/capabilities/{id}/transfer` | 移交 capability 所有权（ADMIN；新 owner + backer 双签） |
+| GET | `/capabilities/{key}/dump` | 导出 capability 三栏配置审计（JWT 只读，凭据脱敏） |
+| POST | `/capabilities/resolve` | 解析 capability 的最终生效配置（JWT 只读） |
+| GET | `/capability-activation` | 过滤 + 分页查询能力激活日志（ADMIN） |
+| POST | `/capability-activation` | 记录一次能力激活（JWT；供 capability/workbench 调用方写入） |
+| GET | `/capability-activation/price` | 列出 managed 价目表（ADMIN） |
+| PUT | `/capability-activation/price` | 设置模型 token 价目（ADMIN；managed 配置） |
+| GET | `/capability-activation/quota` | 列出全部配额配置（ADMIN；无配置返回空数组） |
+| PUT | `/capability-activation/quota` | 创建或更新按项目/能力的配额配置（ADMIN；落 system_configs） |
+| GET | `/capability-activation/quota-status` | 按调用次数计算配额状态（ok/warn/exceeded）并触发软阈值告警（ADMIN） |
+| GET | `/capability-activation/stats` | 按 capabilityKey / 项目聚合激活次数（ADMIN） |
+| GET | `/capability-activation/token-sample` | 按 sessionId 采样真实 token（ADMIN；无关联/零样本诚实标缺） |
 | GET | `/config` | 列出所有配置项 |
 | PUT | `/config` | 创建或更新配置项 |
 | DELETE | `/config/{key}` | 删除配置项 |
@@ -1564,7 +1591,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | PUT | `/executions/{execId}/artifacts/{name}` | 上传单个执行产物（执行器 → 中台，尽力而为） |
 | POST | `/executions/{id}/logs` | 实时执行日志流式上报 |
 | POST | `/executions/callback` | 执行结果回调 |
-| GET | `/executions/stream` | 执行终态 SSE 流（FEAT-16） |
+| GET | `/executions/stream` | 执行终态 SSE 流（按任务归属过滤，FEAT-16） |
 | GET | `/executor-packages` | 获取执行器包列表 |
 | POST | `/executor-packages` | 上传执行器包 |
 | DELETE | `/executor-packages/{id}` | 删除执行器包 |
@@ -1581,6 +1608,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/executors/{id}` | 删除执行器记录 |
 | GET | `/executors/{id}` | 获取单个执行器详情 |
 | PATCH | `/executors/{id}` | 更新执行器元数据 |
+| POST | `/executors/{id}/binding-request` | 申请关联执行器 |
 | GET | `/executors/{id}/executions` | 获取执行器的任务执行历史 |
 | GET | `/executors/{id}/metrics` | 获取执行器性能指标 |
 | POST | `/executors/{id}/reload-config` | 向执行器推送配置热更新 |
@@ -1588,16 +1616,19 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/executors/{id}/rotate-token` | 轮换执行器令牌 |
 | POST | `/executors/{id}/set-offline` | 将执行器标记为离线 |
 | GET | `/executors/artifact/executor-node.tar.gz` | 下载 executor-node 安装产物（tar.gz） |
+| POST | `/executors/binding-requests/{key}/decide` | 处置设备关联申请 |
 | POST | `/executors/command-result` | 上报 pull 控制命令的执行结果 |
 | GET | `/executors/config` | 获取面向执行器的配置（pull 模式热更新） |
 | GET | `/executors/groups` | 获取全部执行器分组 |
 | POST | `/executors/heartbeat` | 心跳上报 |
 | GET | `/executors/install-cmd` | 获取执行器安装命令 |
 | GET | `/executors/install.sh` | 下载执行器安装脚本 |
+| GET | `/executors/mine` | - |
 | POST | `/executors/offline` | 执行器下线通知 |
 | GET | `/executors/picker` | 列出执行器选择器选项（轻量） |
 | POST | `/executors/pull` | 拉取派发载荷（长轮询） |
 | POST | `/executors/register` | 注册执行器 |
+| POST | `/executors/register-for-user` | 一键注册并绑定为我的设备 |
 | GET | `/executors/runtime-config` | 获取生效的执行器运行配置 |
 | GET | `/executors/tags` | 获取全部执行器标签 |
 | POST | `/executors/token` | 获取动态令牌 |
@@ -1607,6 +1638,11 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/health/metrics` | 系统指标（需认证） |
 | GET | `/health/ready` | 就绪检查 |
 | GET | `/health/services` | 服务状态（需认证） |
+| GET | `/im-identity` | 列出 IM 身份绑定（ADMIN） |
+| POST | `/im-identity/intake` | IM 消息入站编排：注入扫描→身份校验→ProjectRole→方案卡预览（ADMIN，只预览不落库） |
+| POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
+| POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
+| POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |
 | GET | `/metrics/failures` | - |
@@ -1646,8 +1682,9 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/sop/{id}` | SOP 详情 |
 | PATCH | `/sop/{id}` | 编辑工作副本（published 态也可编辑——真身在不可变版本快照） |
 | POST | `/sop/{id}/assign` | 指派给执行器（executorId 或 executorAddress 二选一） |
-| GET | `/sop/{id}/assignments` | 指派记录 |
+| GET | `/sop/{id}/assignments` | 指派记录（兼容旧裸数组；可选分页 + 响应头） |
 | POST | `/sop/{id}/assignments/cancel` | 取消该 SOP 下所有未结束的指派（归档前置动作） |
+| GET | `/sop/{id}/assignments/page` | 指派记录分页（带 hasMore/total 的信封） |
 | POST | `/sop/{id}/deprecate` | 归档 SOP（停止派新单，保留全部历史） |
 | POST | `/sop/{id}/publish` | 发布（严格校验 + 不可变版本快照 + contentHash） |
 | POST | `/sop/{id}/restore` | 恢复已归档的 SOP |
@@ -1658,6 +1695,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/sop/assignments/{assignmentId}/clarifications/{clarificationId}/reply` | 人工回复一条澄清（升级转人工后的答复入口） |
 | GET | `/sop/assignments/{assignmentId}/media` | 指派的媒体清单 |
 | GET | `/sop/assignments/lagging` | 列出超过 N 小时未推进的 blocked 指派（含总数、截断与降级标记；不改状态机） |
+| GET | `/sop/by-slug/{slug}` | SOP 详情（按 slug） |
 | GET | `/sop/clarifications/pending` | 列出跨 SOP、待人工答复的升级澄清（含总数、截断与降级标记） |
 | GET | `/sop/media/{mediaId}` | 下载执行器回传的媒体（截图/录屏） |
 | GET | `/task-templates` | 列出任务模板（官方 + 自定义） |
@@ -1702,9 +1740,11 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/tasks/batch/pause` | 批量暂停任务 |
 | POST | `/tasks/batch/resume` | 批量恢复任务 |
 | POST | `/tasks/batch/trigger` | 批量触发任务 |
+| POST | `/tasks/dag/trigger-roots` | 按 DAG 只触发根节点 |
 | GET | `/tasks/executions/{execId}` | 执行详情（按执行 ID） |
-| GET | `/tasks/executions/{execId}/artifacts` | 列出执行产物（manifest，仅管理员） |
-| GET | `/tasks/executions/{execId}/artifacts/{name}` | 下载单个执行产物（流式，仅管理员） |
+| GET | `/tasks/executions/{execId}/artifacts` | 列出执行产物（manifest，按归属收窄） |
+| GET | `/tasks/executions/{execId}/artifacts/{name}` | 下载单个执行产物（流式，按归属收窄） |
+| GET | `/tasks/executions/{execId}/artifacts/{name}/preview` | 有界预览单个执行产物（文本 UTF-8 / 图片与二进制仅元数据） |
 | GET | `/tasks/executions/{execId}/logs` | 执行日志（按执行 ID） |
 | GET | `/tasks/executions/all` | 全局执行记录 |
 | GET | `/tasks/executions/export` | 导出执行记录为 CSV（流式，仅管理员） |
@@ -1716,5 +1756,20 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/users/{id}` | 获取用户详情 |
 | PATCH | `/users/{id}` | 更新用户 |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
+| POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
+| POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |
+| POST | `/workbench/part/project` | N10：按服务端 Part 与会话归属投影可见面（大字段仅在可见时从 blob 读回） |
+| POST | `/workbench/preview` | 最小方案卡预览 + 确定性校验（N7 反幻觉闸门；不调用 LLM、不落 SOP） |
+| POST | `/workbench/release-approvals/{approvalKey}/retry` | ADR-045：主管批准后发布失败的一键重试（仅 consume 前失败） |
+| POST | `/workbench/release-approvals/request` | R92：审批发起失败后由 ADMIN 重新发起审批单（不发布） |
+| POST | `/workbench/rewind` | N18：作废旧代在途异步写入与通知并留审计（代际只读服务端注册表，不信任客户端） |
+| GET | `/workbench/sessions` | 列出当前用户创建的工作台会话 |
+| POST | `/workbench/sessions` | 运行我的 SOP 草稿：创建限权 Agent 会话并入 agent-jobs 队列 |
+| GET | `/workbench/sessions/{id}` | 读取工作台会话进度（仅创建者或管理员） |
+| POST | `/workbench/sessions/{id}/approvals/{approvalKey}/decide` | 处置工作台会话的审批单 |
+| POST | `/workbench/sessions/{id}/cancel` | 请求中止工作台会话 |
+| POST | `/workbench/sessions/{id}/convert-to-sop` | 把工作台会话转写为 SOP 草稿（不发布） |
+| POST | `/workbench/sessions/{id}/messages` | 向工作台会话追加用户消息并恢复执行 |
+| GET | `/workbench/sessions/{id}/stream` | 工作台会话事件时间线 SSE 流 |
 
 <!-- API-APPENDIX:END -->

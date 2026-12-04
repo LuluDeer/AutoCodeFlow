@@ -19,6 +19,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskListPage from '../pages/TaskListPage';
 import { tasksApi, type Task } from '../api/tasks';
+import { TASK_LIST_NAME_MIN_WIDTH } from '../pages/task-list/scrollX';
 // UX-WALK 列宽契约：列题断言走 i18n 唯一事实源（TaskListPage 已副作用初始化）
 import i18n from '../i18n';
 
@@ -122,6 +123,16 @@ async function confirmPopconfirm(titleText: string) {
   });
 }
 
+/** 批量操作 Popconfirm 确认键：标题取 i18n 当前文案（缺词条时即 key，测试同样成立）。 */
+async function confirmBatchAction(i18nKey: string, count: number) {
+  const title = i18n.t(i18nKey, { count });
+  const anchor = await screen.findByText(title);
+  const layer = (anchor.closest('.ant-popover') ?? document.body) as HTMLElement;
+  const btns = Array.from(layer.querySelectorAll('button')) as HTMLButtonElement[];
+  expect(btns.length).toBeGreaterThan(0);
+  await act(async () => { fireEvent.click(btns[btns.length - 1]); });
+}
+
 beforeEach(() => {
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   cleanup();
@@ -210,6 +221,9 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
 
     expect(screen.getByText(/已选/)).toBeTruthy();
     fireEvent.click(findBtn(document.body, '批量触发')!);
+    // 二次确认：点按钮本身不发请求（防误点整页触发）。
+    expect(mockedTasks.batchTrigger).not.toHaveBeenCalled();
+    await confirmBatchAction('taskList.batchTrigger.ask', 2);
     await waitFor(() => {
       expect(mockedTasks.batchTrigger).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
@@ -228,12 +242,13 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(rowCheckbox(1));
     fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 2);
     await waitFor(() => {
       expect(mockedTasks.batchPause).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
   });
 
-  it('部分失败必须如实暴露，且不清空选择（回归：此前静默报成功）', async () => {
+  it('部分失败必须如实暴露，且选中集收敛为失败 id（回归：重试不得重跑成功项）', async () => {
     // 2 项里 1 项被后端拒绝——HTTP 200，失败藏在 payload 里
     mockedTasks.batchPause.mockResolvedValue([
       { id: 'task-1' },
@@ -244,14 +259,23 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(rowCheckbox(1));
     fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 2);
 
-    // 关键断言：仍有失败项 → 不能清空选择（旧实现无条件清空 + 只报成功）
+    // 关键断言：仍有失败项 → 选中集必须只剩失败 id（旧实现保留全部，重试会
+    // 把已成功的 task-1 再次暂停）。
     await waitFor(() => {
       expect(mockedTasks.batchPause).toHaveBeenCalledWith(['task-1', 'task-2']);
     });
-    // 给 toast 一个渲染机会
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByText(/已选/)).toBeTruthy();
+    await waitFor(() => {
+      const span = screen.getByText('取消选择');
+      const bar = (span.parentElement?.parentElement ?? span) as HTMLElement;
+      expect(bar.textContent).toContain('已选 1 项');
+    });
+    fireEvent.click(findBtn(document.body, '批量暂停')!);
+    await confirmBatchAction('taskList.batchPause.ask', 1);
+    await waitFor(() => {
+      expect(mockedTasks.batchPause).toHaveBeenLastCalledWith(['task-2']);
+    });
   });
 
   it('批量触发失败 → 错误 toast（getErrMsg 提取响应 message）', async () => {
@@ -262,6 +286,7 @@ describe('TaskListPage 批量操作（QA-03 第二阶段）', () => {
     await screen.findAllByText(/备份\s*任务|巡检任务/);
     fireEvent.click(rowCheckbox(0));
     fireEvent.click(findBtn(document.body, '批量触发')!);
+    await confirmBatchAction('taskList.batchTrigger.ask', 1);
     await waitFor(() => {
       expect(screen.getByText('批量触发被拒：并发上限')).toBeTruthy();
     });
@@ -505,14 +530,18 @@ describe('TaskListPage 删除后空页钳制（UX 边界）', () => {
   });
 });
 
-// ─── P1-1（UX 评审 2026-11-15）：1280 首屏列契约防回归 ──────────────────────
+// ─── P1-1（UX 评审 2026-11-15）/ R16（1024 真机横滚）列契约防回归 ─────────
 // jsdom 无布局引擎，钉「列配置声明」而非像素布局：
 //  · 缺省只渲染核心六列（名称/状态/上次执行/下次执行/启用/操作）+ 勾选列；
 //    触发方式/优先级/调度/运行时由列设置收起（DEFAULT_HIDDEN_COLUMNS）；
 //  · 除「任务名称」外每列必须声明 width——antd v6 对无 width 列在 fixed 布局下平分
 //    剩余空间，声明缺失会挤扁名称列；
-//  · 不再设固定 scroll.x 硬塞全部列；操作列 fixed right 常驻右侧。
-// 布局级验证（1280 无横滚 / 六列同屏 / 结果+耗时可见）由真 Chromium 走查复测。
+//  · R16：必须保留 scroll.x 让 antd 自己接管 1024 及以下的内部横滚与
+//    fixed-right 操作列（此前无 scroll.x 时操作列 sticky 会盖住「启用」列）。
+//    R17 task-68：scroll.x 改为从列定义推导——Σ(colgroup 固定宽) + 名称列最小
+//    196；不再钉字面 956（列宽变化时断言自动跟随，写死快照才会红）。
+// 布局级验证（1280 无横滚 / 1024 内部横滚 / 结果+耗时可见）由
+// e2e/ux-r16-browser-findings.spec.ts 真 Chromium 复测。
 describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
   const parsePx = (v: string): number | null => {
     const m = /^(\d+(?:\.\d+)?)px$/.exec(v.trim());
@@ -548,7 +577,7 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(cols.indexOf(widthless[0])).toBe(nameThIndex);
   });
 
-  it('操作列 fixed right 常驻；表格不再挂固定像素 scroll.x', async () => {
+  it('操作列 fixed right 常驻；表格 scroll.x 等于列宽合计 + 名称列下限', async () => {
     renderPage();
     await screen.findByText('备份任务');
     const table = document.querySelector('.ant-table table') as HTMLTableElement;
@@ -558,7 +587,14 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(actionTh).toBeTruthy();
     // antd v6 右固定列类名为 ant-table-cell-fix-end（旧版 -right 已更名）
     expect(actionTh.className).toContain('ant-table-cell-fix-end');
-    // 无 scroll.x → <table> 不挂像素宽（1280 内容区内由列宽 + 名称弹性吸收）
-    expect(parsePx(table.style.width)).toBeNull();
+    // R16：fixed-right 只有配置 scroll.x 才由 antd 接管。R17 task-68：x 必须等于
+    // 当前渲染列的固定宽合计（含勾选列）+ 唯一无宽度的名称列下限——列宽一改，
+    // 这里的期望值跟着 colgroup 走，不会留下 956 的旧快照。
+    const cols = Array.from(table.querySelectorAll('colgroup col')) as HTMLElement[];
+    const fixedWidthSum = cols.reduce((sum, col) => sum + (parsePx(col.style.width) ?? 0), 0);
+    expect(parsePx(table.style.width)).toBe(fixedWidthSum + TASK_LIST_NAME_MIN_WIDTH);
+    const content = table.closest('.ant-table-content') as HTMLElement | null;
+    expect(content).toBeTruthy();
+    expect(content!.style.overflowX).toBe('auto');
   });
 });

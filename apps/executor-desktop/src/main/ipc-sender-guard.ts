@@ -209,6 +209,14 @@ export function createGuardedIpcMain(
         const verdict = checkSender(describeSender(event), deps.policy());
         if (!verdict.ok) {
           reject(channel, verdict);
+          // SYNC-IPC-R22：`ipcRenderer.sendSync` 的调用方会在拿到
+          // `event.returnValue` 前**同步阻塞**。新窗口 preload 阶段 frame URL
+          // 尚未就绪时会被闸拒绝；旧实现只 log 不写 returnValue，于是 preload
+          // 的 theme 首帧快照永久挂起，整个页面停在 loading（真机：关窗进托盘后
+          // 从托盘重开 → 白屏）。拒绝路径必须显式回一个空值解除阻塞，且**不得**
+          // 调用业务 listener（安全语义不变：不可信来源拿不到任何 handler 数据）。
+          // 异步 on 事件上写 returnValue 无副作用（Electron 仅在 sendSync 读取）。
+          event.returnValue = null;
           return undefined;
         }
         return listener(event, ...args);

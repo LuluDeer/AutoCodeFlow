@@ -12,8 +12,9 @@
  *
  * ## 契约来源（2026-11-20 与 `be-assignment-reaper` 的 send_message 对话定稿）
  *
- * - `total: number | null` 是**独立 `getCount()`**：只有「读失败 / 非有限数」才 null，
- *   `0` 就是库里真 0 条 ⇒ 两种事实必须可区分；
+ * - `total: number | null` 是**独立 `getCount()`**：读失败 ⇒ null（未知），
+ *   `0` 就是库里真 0 条 ⇒ 两种事实必须可区分；非有限数（NaN/Infinity）违反
+ *   分页契约，API 层抛 `PaginationResponseError`，页面落 error 小节；
  * - `blockedSince: string` **非 null**，且**不是**查询窗口 `hours`：
  *   `hours=N` 是筛选条件（`updatedAt <= now − N`），行内「已阻塞 X 小时」必须由
  *   `blockedSince` 现算——拿窗口值顶上会把「卡了 30 小时」显示成「24 小时」；
@@ -36,6 +37,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '../i18n';
 import InboxPage from '../pages/InboxPage';
 import InboxBadge from '../components/InboxBadge';
+import { PaginationResponseError } from '../api/pagination';
 import {
   INBOX_SECTIONS,
   SOP_BLOCKED_WINDOW_HOURS,
@@ -490,25 +492,19 @@ describe('R286 状态透传：`total` 归一化 / `degraded` / `truncated` 的�
   // 于是「`degraded` 恒 true」的变异红在**标题写着 truncated 的块**下 —— 报告读起来
   // 像是截断出了问题，实际是降级标记。按「红的那条 `it()` 标题描述的是我要保护的
   // 字段吗」这条判据（第 ⑤a 类：靠副作用保护），分组本身也是归因的一部分。
-  it('非有限数 total（NaN / Infinity）⇒ 判读失败：null + degraded，不透出去', async () => {
-    // 为什么必须有这条：`metaOf` 里有一段
-    //   `typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : null`
-    // **只把 `Number.isFinite` 去掉**（让 NaN/Infinity 透出去）时，本文件原本
-    // **128 例全绿** —— 即那个防御分支从未被喂过非法输入（与 A 那边
-    // 「非有限数 ⇒ 判读失败」守卫是同一类空转，实测双方各一处）。
-    //
-    // 它为什么该覆盖：`getCount()` 正常不回 NaN，但驱动/聚合/自定义 select 都可能
-    // 回 `NaN`/`Infinity`；而 `NaN` 进 JSON 会被序列化成 `null`，前端再判一次就失效。
-    // 契约是「读不到 ⇒ null + degraded」，不是「把不确定的数字透给 UI 显示」。
+  it('非有限数 total（NaN / Infinity）⇒ 分页错误，不把不确定数字透给 UI', async () => {
+    // R23/task-93：分页解析器要求 total 是非负整数。NaN/Infinity 是契约违规，
+    // 必须在小节层落 error（而不是伪装成 null + degraded 的「读不到」）。
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
       mockBackend({
         lagging: { items: [lagRow()], total: bad, returned: 1, truncated: false, degraded: true },
       });
       const result = await loadInbox();
-      expect(result.sopBlocked.total).toBeNull();
-      expect(result.sopBlocked.degraded).toBe(true);
-      expect(result.sopBlocked.items).toHaveLength(1);
-      expect(describeSectionCount(result.sopBlocked)).toEqual({ kind: 'unknown', degraded: true });
+      expect(result.sopBlocked.status).toBe('error');
+      expect(result.sopBlocked.items).toHaveLength(0);
+      const error = (result.sopBlocked as { error?: unknown }).error;
+      expect(error).toBeInstanceOf(PaginationResponseError);
+      expect((error as Error).message).toMatch(/sops\.laggingAssignments.*total/);
     }
   });
 

@@ -9,6 +9,8 @@ import {
 export interface AssignmentActionCellProps {
   assignment: SopAssignment;
   hasEscalatedClarification: boolean;
+  /** 所属 SOP 非 published 时「指派/重派」统一禁用——入口与抽屉顶部按钮同门控。 */
+  assignDisabled?: boolean;
   onCancel: (assignment: SopAssignment) => void;
   onReassign: (assignment: SopAssignment) => void;
 }
@@ -23,6 +25,7 @@ export interface AssignmentActionCellProps {
 export default function AssignmentActionCell({
   assignment,
   hasEscalatedClarification,
+  assignDisabled = false,
   onCancel,
   onReassign,
 }: AssignmentActionCellProps) {
@@ -35,6 +38,8 @@ export default function AssignmentActionCell({
   const reassignButton = canReassign ? (
     <Button
       size="small"
+      disabled={assignDisabled}
+      title={assignDisabled ? t('sops.reassignArchivedHint') : undefined}
       data-testid={`sop-assignment-reassign-${assignment.id}`}
       onClick={() => onReassign(assignment)}
     >

@@ -32,15 +32,14 @@
  * ⇒ 截断时徽标带 `+`（`3+`）并在 tooltip 里说明「只对账了前 N 条」。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Tooltip } from "antd";
-import { message } from "../utils/toast";
+import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
 
 export interface BacklogBadgeProps {
   /**
-   * 点徽标时的回调。**可选**：不传时徽标自己弹出「如何重新入队」的说明
-   * （解释跟着徽标走，页面不必知道这条业务的细节）。
+   * 点徽标时的真实跳转回调（列表页接住 attention 参数并筛选）。
+   * 组件不再弹「如何重新入队」的说明——那不是导航。
    */
   onJump?: () => void;
   /** 主列表刷新信号（+1 ⇒ 徽标跟着刷）。 */
@@ -91,9 +90,16 @@ export default function BacklogBadge({ onJump, refreshToken = 0 }: BacklogBadgeP
   if (state.error) {
     return (
       <Tooltip title={t("agents.backlog.loadFailHint")}>
-        <Button size="small" danger type="text" onClick={() => void load()} data-testid="backlog-load-fail">
-          {t("agents.backlog.loadFail")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="backlog-load-fail"
+        >
+          <span className="cx-stat-label">{t("agents.backlog.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.backlog.loadFail")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -109,21 +115,22 @@ export default function BacklogBadge({ onJump, refreshToken = 0 }: BacklogBadgeP
           : t("agents.backlog.hint")
       }
     >
-      <Badge
-        // R395：截断时用 `N+` 而不是 `N` —— 否则「3」在两种情形下同形。
-        count={state.truncated ? `${state.count}+` : state.count}
-        size="small"
-        offset={[-2, 2]}
+      <button
+        type="button"
+        className="cx-stat qp-stat"
+        onClick={onJump}
+        data-testid="backlog-jump"
       >
-        <Button
-          size="small"
-          type="text"
-          onClick={onJump ?? (() => message.info(t("agents.backlog.howTo")))}
-          data-testid="backlog-jump"
-        >
-          {t("agents.backlog.label")}
-        </Button>
-      </Badge>
+        <span className="cx-stat-label">{t("agents.backlog.label")}</span>
+        {/*
+          R395：截断时用 `N+` 而不是 `N` —— 否则「3」在两种情形下同形。
+          数字与「+」分开成两段：`+` 走 foot 样式，避免它把 22px 数值挤成怪字距。
+        */}
+        <span className="cx-stat-value cx-stat-value--warn">
+          {state.count}
+          {state.truncated ? <span className="cx-stat-foot">+</span> : null}
+        </span>
+      </button>
     </Tooltip>
   );
 }

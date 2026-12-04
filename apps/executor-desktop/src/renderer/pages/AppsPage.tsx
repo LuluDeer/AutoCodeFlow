@@ -22,15 +22,26 @@ import AppsDrawer from './apps/AppsDrawer';
 import {
   buildAppGroups,
   countAppFilters,
+  deleteActionInfo,
   firstDeletable,
+  formatDeployLocator,
   formatDeployTime,
-  groupStatus,
   runModePrefix,
+  runningActionGate,
   sortAriaOf,
   type AppGroup,
-  type RunStatus,
+  type DeleteActionInfo,
+  type RunningActionGate,
   type RunningMap,
 } from './apps/apps-helpers';
+import { appControlVisibility } from './status/status-helpers';
+import {
+  controlLocatorOf,
+  controlStatusLabelKey,
+  controlTargetOf,
+  hasRealAppControl,
+  resolveAppControlInvoke,
+} from './apps/apps-control';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -47,12 +58,6 @@ type AppEntry = {
   deployDir: string;
   appRoot: string;
   runMode: string | null;
-};
-
-const STATUS_LABEL_KEY: Record<RunStatus, string> = {
-  running: 'appx.status.running',
-  scheduled: 'appx.status.scheduled',
-  stopped: 'appx.status.stopped',
 };
 
 const INITIAL_RELEASE_COUNT = 3;
@@ -296,29 +301,37 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
 // ── 版本行列表（卡片内联展开 / 详情抽屉共用）────────────────────────────────
 interface ReleaseListProps {
   appId: string;
+  group: AppGroup;
   entries: AppEntry[];
   limit: number;
   initialLimit: number;
   running: RunningMap;
+  /** T1：运行态未知时统一由它给「徽标不谎报 + 破坏性操作禁用」的判定。 */
+  gate: RunningActionGate;
   busy: string | null;
   pendingConfirm: PendingConfirm | null;
   onViewLog: (entry: AppEntry) => void;
   onOpenFolder: (entry: AppEntry, releaseOnly: boolean) => void;
   onRequestDelete: (appId: string, entry: AppEntry, label: string) => void;
+  /** T2：把应用 ID + 部署 ID + 版本复制到剪贴板，到中台应用页定位部署/回滚。 */
+  onCopyLocator: (entry: AppEntry) => void;
   onSetLimit: (appId: string, limit: number) => void;
 }
 
 function ReleaseList({
   appId,
+  group,
   entries,
   limit,
   initialLimit,
   running,
+  gate,
   busy,
   pendingConfirm,
   onViewLog,
   onOpenFolder,
   onRequestDelete,
+  onCopyLocator,
   onSetLimit,
 }: ReleaseListProps) {
   const groupBusy = Boolean(busy);
@@ -326,9 +339,12 @@ function ReleaseList({
   return (
     <>
       {entries.slice(0, limit).map(entry => {
-        const isRunning = Boolean(running[entry.deploymentId]?.running);
+        const isRunning = gate.isRunning(entry.deploymentId);
         const pid = running[entry.deploymentId]?.pid;
-        const blocked = entry.isCurrent || isRunning;
+        const blocked = entry.isCurrent || gate.blockedByRunning(entry.deploymentId);
+        // T1：唯一口径——抽屉与表格菜单都读 deleteActionInfo 的 title/disabled。
+        // blocked 与 delInfo.disabled 同真值（四态判定一致），保留前者供历史守卫核对。
+        const delInfo: DeleteActionInfo = deleteActionInfo(entry, gate, group);
         const label = versionLabel(entry);
         return (
           <div key={entry.releaseKey || entry.deploymentId} className="app-deployment-row appx-release-row">
@@ -363,14 +379,17 @@ function ReleaseList({
                   <button type="button" className="btn btn-sm app-icon-button" onClick={() => onOpenFolder(entry, true)} title={t('apps.openReleaseTitle')} aria-label={t('apps.openReleaseAria', label)}><Icon name="folder" /></button>
                   <button
                     type="button"
+                    className="btn btn-sm app-icon-button"
+                    onClick={() => onCopyLocator(entry)}
+                    title={t('apps.copyDeployLocatorTitle')}
+                    aria-label={t('apps.copyDeployLocator')}
+                  ><Icon name="copy" /></button>
+                  <button
+                    type="button"
                     className="btn btn-sm btn-danger-ghost app-icon-button"
                     disabled={blocked || groupBusy || Boolean(pendingConfirm)}
                     onClick={() => onRequestDelete(appId, entry, label)}
-                    title={entry.isCurrent
-                      ? t('apps.deleteBlockedCurrent')
-                      : isRunning
-                        ? t('apps.deleteBlockedRunning')
-                        : t('apps.deleteAllowedTitle')}
+                    title={t(delInfo.titleKey)}
                     aria-label={t('apps.deleteAria', label)}
                   >{busy === entry.appId + entry.releaseKey ? '...' : <Icon name="trash" />}</button>
                 </>
@@ -404,13 +423,17 @@ export default function AppsPage() {
   const [viewing, setViewing] = useState<AppEntry | null>(null);
   // 行内操作的结果反馈（打开目录失败 / 删除被拒等）——必须显性化：
   // 静默失败会让用户以为按钮坏了（原实现连按钮都没有）。
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  // B-UI：启停失败时 retry 带原位重试入口，成功/处理中不设。
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string; retry?: () => void } | null>(null);
   // 正在执行破坏性操作的 appId——期间禁用按钮，避免重复点击。
   const [busy, setBusy] = useState<string | null>(null);
   // 破坏性操作（卸载应用 / 删除版本）的页内二次确认态。原实现用原生 confirm
   // 弹窗——无边框窗口下会阻塞渲染进程且样式不可控（部分平台直接
   // 不显示，HistoryPage 清除历史早已因此改为页内确认），此处对齐。
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  // T2：中台应用页基址从既有配置读（adminApiUrl，getAllMasked 不脱敏此字段），
+  // 绝不硬编码域名；读不到时定位串仍带 appId/deploymentId/version 三字段。
+  const [consoleBaseUrl, setConsoleBaseUrl] = useState('');
   // 详情抽屉是唯一详情面：表格行 / 紧凑行点击都打开它，关闭时焦点还给触发行。
   const [detailAppId, setDetailAppId] = useState<string | null>(null);
   // C-05：确认条出现时必须滚进视口——列表尾部卡片的「卸载/删除」把确认条插在
@@ -432,34 +455,61 @@ export default function AppsPage() {
   // 而不是只看到「当前版本」（current 指向 ≠ 进程活着——daemon 启动失败时
   // current 已经切过去但进程没起来）。
   const [running, setRunning] = useState<RunningMap>({});
+  // T1：getRunningApps 读失败 = 运行态未知，绝不静默降级成「全部停止」
+  // （那样会解锁删除/卸载并让状态列谎报「已停止」）。
+  const [runningUnknown, setRunningUnknown] = useState(false);
+  const runningGate = useMemo(
+    () => runningActionGate(running, runningUnknown),
+    [running, runningUnknown],
+  );
+  // 当前 preload 只有 list/running/uninstall，没有应用级启停也没有通用 executor
+  // 请求通道 ⇒ 判据返回 guidance；不渲染会点了没反应的假「启动/停止」。
+  const appControlMode = useMemo(() => appControlVisibility(window.electronAPI), []);
 
-  const refresh = useCallback(async (background: boolean = false) => {
+  const refresh = useCallback(async (background: boolean = false, force: boolean = false) => {
     // P3-8：in-flight 去重——10s 轮询、visibilitychange/MutationObserver kick
     // 可能相邻触发，主进程 listApps 是同步 readdir/stat（叠加即放大卡顿），
     // 后完成者覆盖先完成者也会让列表短暂回退。对齐 StatusWindow agent 轮询
     // 的 inFlight 守卫先例：在飞时丢弃本次触发。
+    // B-UI：启停成功后 force=true 绕过去重，立即重拉 apps:list / apps:running，
+    // 避免恰好撞上 10s 轮询在飞时本次刷新被吞、按钮点了看不到状态翻转。
+    // P3-8 字面契约（对齐 HistoryPage.load）：先写 true 的位置出现在判据之前，
+    // 但真正在飞判断用 inFlight 的快照——避免「先无条件置 true 再判导致首轮必退」。
+    // 做法：force 绕过时先清旗标，再走标准 guard；非 force 时按标准顺序。
+    if (force) refreshInFlight.current = false;
     if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     // 后台轮询不切 loading，避免按钮文案/空态反复闪烁
     if (!background) setLoading(true);
-    refreshInFlight.current = true;
     try {
       const list = await window.electronAPI.listApps();
-      setApps(list);
+      // 形态守卫：主进程/构建异常时若返回非数组（如被误包 {ok,data}），
+      // 直接 setApps 会让 buildAppGroups 的 for..of 抛 TypeError → ErrorBoundary
+      // 整树卸载（与 StatusWindow.tsx:261 的 typeof 守卫同一类事故）。原位报错不白屏。
+      if (!Array.isArray(list)) {
+        setApps([]);
+        setError(t('apps.listShapeError'));
+      } else {
+        setApps(list);
+        setError(null);
+      }
       hasLoadedRef.current = true;
-      setError(null);
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
       if (!background) setLoading(false);
       refreshInFlight.current = false;
     }
-    // 运行态单独取：它依赖执行器进程在线，拿不到就保持空（UI 不显示"运行中"，
-    // 而不是谎报）。**绝不因它失败而把整个列表标记为错误**——列表本身是好的。
+    // 运行态单独取：它依赖执行器进程在线，拿不到就保持空（UI 不显示"运行中"
+    // 徽标），但必须把「未知」事实显性化并保守禁用破坏性操作——绝不因为
+    // 读不到就谎报「全部停止」。**绝不因它失败而把整个列表标记为错误**。
     try {
       const runningMap = await window.electronAPI.getRunningApps();
       setRunning(runningMap ?? {});
+      setRunningUnknown(false);
     } catch {
       setRunning({});
+      setRunningUnknown(true);
     }
   }, []);
 
@@ -488,6 +538,18 @@ export default function AppsPage() {
     const t = setTimeout(() => setNotice(null), 6000);
     return () => clearTimeout(t);
   }, [notice]);
+
+  // T2：中台地址是可选辅助信息，读失败不阻塞页面（定位串三字段仍完整）。
+  useEffect(() => {
+    let cancelled = false;
+    void window.electronAPI.getConfig()
+      .then(cfg => {
+        const value = cfg && cfg.adminApiUrl;
+        if (!cancelled && typeof value === 'string') setConsoleBaseUrl(value);
+      })
+      .catch(() => { /* 配置不可读：定位串退化为纯三字段，不报错打扰用户 */ });
+    return () => { cancelled = true; };
+  }, []);
 
   // V4-4（X-05）：Ctrl+F 聚焦搜索框（页面可见且查看器未打开时；HistoryPage 同口径）
   useEffect(() => {
@@ -614,6 +676,53 @@ export default function AppsPage() {
     }
   }
 
+  /**
+   * 应用级启停（B-UI）：startApp/stopApp 两个方法都在 → 走真 IPC（B-BRIDGE 暴露）；
+   * 任一缺失 → 保留原「到状态窗控制执行器」引导，不渲染点了没反应的假按钮。
+   * IPC 只传该行 app 记录的权威定位字段 (appId, releaseKey)；deploymentId 由主进程
+   * 从权威清单解析，渲染层绝不传、不手拼（防伪造）。
+   */
+  async function handleAppControl(group: AppGroup, action: 'start' | 'stop') {
+    const api: unknown = window.electronAPI;
+    const invoke = resolveAppControlInvoke(api, action);
+    if (!invoke || !hasRealAppControl(api)) {
+      setNotice({ kind: 'ok', text: t('apps.controlViaStatus') });
+      requestTabSwitch('status');
+      return;
+    }
+    // stop 优先命中真正在跑的那条（用该行 deploymentId 查本地 running map；
+    // deploymentId 只作本地定位，不进 IPC）。
+    const target = controlTargetOf(group, running, action);
+    const locator = controlLocatorOf(target);
+    if (!locator) {
+      setNotice({ kind: 'err', text: t('apps.controlFail') });
+      return;
+    }
+    const actionLabel = action === 'start' ? t('apps.controlStart') : t('apps.controlStop');
+    const name = group.name ?? group.appId.slice(0, 8);
+    setBusy(group.appId);
+    setNotice({ kind: 'ok', text: t('apps.controlBusy', actionLabel) });
+    try {
+      const res = await invoke(locator.appId, locator.releaseKey);
+      if (res && typeof res === 'object' && res.ok === false) {
+        throw new Error(res.error ?? t('apps.controlFail'));
+      }
+      // 成功即强制重拉 apps:list + apps:running（绕开轮询 in-flight 去重），
+      // 让状态列从 stopped→running / running→stopped 立刻翻转，不靠等 10s。
+      await refresh(true, true);
+      setNotice({ kind: 'ok', text: t('apps.controlDone', actionLabel, name) });
+    } catch (err) {
+      // 失败原位报错 + 重试入口：同一 group / action 再走一次完整链路。
+      setNotice({
+        kind: 'err',
+        text: t('apps.controlFailDetail', ipcErrorMessage(err)),
+        retry: () => { void handleAppControl(group, action); },
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // V4 后续优化（4）：搜索过滤走 useDeferredValue（同 HistoryPage 口径）
   const deferredSearch = useDeferredValue(search);
   const query = deferredSearch.trim().toLocaleLowerCase();
@@ -653,6 +762,21 @@ export default function AppsPage() {
     setPendingConfirm({ kind: 'delete-release', appId, entry, label });
   }
 
+  // T2：走既有 writeClipboardText 通道（不新增 IPC），成功/失败都落页内 notice。
+  function copyDeployLocator(entry: AppEntry) {
+    const text = formatDeployLocator(entry, consoleBaseUrl);
+    void window.electronAPI.writeClipboardText(text)
+      .then(res => {
+        if (res && res.ok === false) {
+          setNotice({ kind: 'err', text: res.error === 'tooLarge'
+            ? t('status.copyTooLarge') : t('apps.notice.locatorCopyFail') });
+        } else {
+          setNotice({ kind: 'ok', text: t('apps.notice.locatorCopied') });
+        }
+      })
+      .catch(() => setNotice({ kind: 'err', text: t('apps.notice.locatorCopyFail') }));
+  }
+
   function sortAria(col: 'app' | 'current' | 'versions' | 'status' | 'deployed'):
   'ascending' | 'descending' | 'none' {
     return sortAriaOf(sortOrder, col);
@@ -678,17 +802,22 @@ export default function AppsPage() {
     return (
       <>
         <div className="appx-detail-heading">{t('appx.detail.releases')}</div>
+        {/* T2：删当前版本前必须去中台部署/回滚——把出口写在本机，避免「看版本后无路可走」。 */}
+        <p className="appx-detail-hint">{t('apps.consoleDeployHint')}</p>
         <ReleaseList
           appId={group.appId}
+          group={group}
           entries={releases}
           limit={limit}
           initialLimit={initialLimit}
           running={running}
+          gate={runningGate}
           busy={busy}
           pendingConfirm={pendingConfirm}
           onViewLog={setViewing}
           onOpenFolder={(entry, releaseOnly) => void handleOpenFolder(entry, releaseOnly)}
           onRequestDelete={requestDeleteRelease}
+          onCopyLocator={copyDeployLocator}
           onSetLimit={(_appId, next) => setDetailLimit(next)}
         />
       </>
@@ -726,7 +855,11 @@ export default function AppsPage() {
   }
 
   function renderDrawer(group: AppGroup) {
-    const status = groupStatus(group);
+    const status = runningGate.displayStatusOf(group);
+    // AppsDrawer 不在本切片写域，其 status class 仍只收三值；未知态借 stopped
+    // 的中性 class，文案由 statusLabel 明确标为「运行状态未知」，不谎报已停止。
+    const drawerStatusClass: 'running' | 'scheduled' | 'stopped' =
+      status === 'unknown' ? 'stopped' : status;
     return (
       <AppsDrawer
         group={{
@@ -739,12 +872,12 @@ export default function AppsPage() {
           versionCount: group.versionCount,
           runModePrefix: runModePrefix(group),
         }}
-        status={status}
-        statusLabel={t(STATUS_LABEL_KEY[status])}
+        status={drawerStatusClass}
+        statusLabel={t(controlStatusLabelKey(status))}
         avatarClass={avatarClassName(group.name, group.appId, 'lg')}
         avatarInitialText={avatarInitial(group.name)}
         busy={busy}
-        hasPendingConfirm={Boolean(pendingConfirm)}
+        hasPendingConfirm={Boolean(pendingConfirm) || runningGate.unknown}
         closeRef={drawerCloseRef}
         confirmBar={confirmInDrawer ? renderConfirmBar() : null}
         releases={renderReleases(group)}
@@ -825,6 +958,26 @@ export default function AppsPage() {
         </div>
       )}
 
+      {/* T1：运行态读取失败必须显性化 + 原位重试；未知期间所有版本按
+          「运行状态未知」处理，删除/卸载按钮保守禁用（真值源 runningGate）。 */}
+      {runningUnknown && (
+        <div className="apps-error" role="alert">
+          <Icon name="warning" className="icon-xs" /> {t('appx.runningUnknownAlert')}
+          <button type="button" className="btn btn-sm" onClick={() => void refresh()}>
+            {t('appx.runningUnknownRetry')}
+          </button>
+        </div>
+      )}
+
+      {appControlMode === 'guidance' && filteredGroups.length > 0 && (
+        <div className="apps-notice" role="status">
+          <Icon name="bulb" className="icon-xs" /> {t('apps.controlViaStatus')}
+          <button type="button" className="btn btn-sm" onClick={() => requestTabSwitch('status')}>
+            {t('apps.controlViaStatusShort')}
+          </button>
+        </div>
+      )}
+
       {notice && (
         <div
           className={notice.kind === 'ok' ? 'apps-notice' : 'apps-notice apps-notice-err'}
@@ -833,6 +986,13 @@ export default function AppsPage() {
         >
           {notice.kind === 'ok' ? <Icon name="check" className="icon-xs" /> : <Icon name="warning" className="icon-xs" />}
           {notice.text}
+          {notice.retry && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => { const retry = notice.retry; setNotice(null); retry?.(); }}
+            >{t('apps.controlRetry')}</button>
+          )}
         </div>
       )}
 
@@ -905,11 +1065,14 @@ export default function AppsPage() {
               <tbody>
                 {filteredGroups.map(group => {
                   const { appId, name } = group;
-                  const status = groupStatus(group);
+                  const status = runningGate.displayStatusOf(group);
                   const logEntry = group.current?.hasLog
                     ? group.current
                     : group.entries.find(entry => entry.hasLog) ?? null;
-                  const deletable = firstDeletable(group, running);
+                  const deletable = firstDeletable(group, running, runningGate.unknown);
+                  // T1：表格 ⋯ 菜单与抽屉共用 deleteActionInfo；deletable=null 时它
+                  // 按分组推断真正的阻塞原因（unknown / running / current）。
+                  const menuDelete: DeleteActionInfo = deleteActionInfo(deletable, runningGate, group);
                   return (
                     <tr
                       key={appId}
@@ -952,7 +1115,7 @@ export default function AppsPage() {
                       <td className="appx-cell-status">
                         <span className={`appx-status appx-status-${status}`}>
                           <span className={`appx-dot appx-dot-${status}`} aria-hidden="true" />
-                          {t(STATUS_LABEL_KEY[status])}
+                          {t(controlStatusLabelKey(status))}
                         </span>
                       </td>
                       <td className="appx-cell-deployed appx-num">
@@ -988,9 +1151,18 @@ export default function AppsPage() {
                           <button
                             type="button"
                             className="btn btn-sm appx-action-btn"
-                            onClick={() => void handleOpenFolder(group.entries[0], false)}
-                            title={t('apps.openFolderTitle')}
-                          >{t('appx.action.folder')}</button>
+                            disabled={Boolean(busy)}
+                            title={appControlMode === 'buttons'
+                              ? t('apps.controlActionTitle')
+                              : t('apps.controlViaStatusTitle')}
+                            onClick={() => void handleAppControl(group, status === 'running' ? 'stop' : 'start')}
+                          >
+                            {busy === appId
+                              ? t('apps.controlBusy')
+                              : appControlMode === 'buttons'
+                                ? (status === 'running' ? t('apps.controlStop') : t('apps.controlStart'))
+                                : t('apps.controlViaStatusShort')}
+                          </button>
                           <details className="appx-menu">
                             <summary
                               className="btn btn-sm appx-menu-trigger"
@@ -1003,23 +1175,42 @@ export default function AppsPage() {
                                 className="appx-menu-item"
                                 onClick={event => {
                                   event.currentTarget.closest('details')?.removeAttribute('open');
+                                  void handleOpenFolder(group.entries[0], false);
+                                }}
+                                title={t('apps.openFolderTitle')}
+                              >{t('appx.action.folder')}</button>
+                              <button
+                                type="button"
+                                className="appx-menu-item"
+                                onClick={event => {
+                                  event.currentTarget.closest('details')?.removeAttribute('open');
                                   openDetail(appId, event.currentTarget.closest<HTMLElement>('.appx-row'));
                                 }}
                               >{t('appx.action.details')}</button>
                               <button
                                 type="button"
                                 className="appx-menu-item"
-                                disabled={!deletable || Boolean(pendingConfirm) || Boolean(busy)}
-                                title={deletable ? t('apps.deleteAllowedTitle') : t('apps.deleteBlockedCurrent')}
+                                onClick={event => {
+                                  event.currentTarget.closest('details')?.removeAttribute('open');
+                                  const target = deletable ?? group.current ?? group.entries[0];
+                                  if (target) copyDeployLocator(target);
+                                }}
+                                title={t('apps.copyDeployLocatorTitle')}
+                              >{t('apps.copyDeployLocator')}</button>
+                              <button
+                                type="button"
+                                className="appx-menu-item"
+                                disabled={menuDelete.disabled || Boolean(pendingConfirm) || Boolean(busy)}
+                                title={t(menuDelete.titleKey)}
                                 onClick={event => {
                                   event.currentTarget.closest('details')?.removeAttribute('open');
                                   if (deletable) requestDeleteRelease(appId, deletable, versionLabel(deletable));
                                 }}
-                              >{deletable ? t('apps.deleteAria', versionLabel(deletable)) : t('apps.confirmDelete')}</button>
+                              >{deletable && !menuDelete.disabled ? t('apps.deleteAria', versionLabel(deletable)) : t(menuDelete.labelKey)}</button>
                               <button
                                 type="button"
                                 className="appx-menu-item appx-menu-item-danger"
-                                disabled={Boolean(pendingConfirm) || Boolean(busy)}
+                                disabled={runningGate.unknown || Boolean(pendingConfirm) || Boolean(busy)}
                                 onClick={event => {
                                   event.currentTarget.closest('details')?.removeAttribute('open');
                                   setPendingConfirm({ kind: 'uninstall', appId, name: name ?? appId.slice(0, 8), count: group.entries.length });
@@ -1038,7 +1229,7 @@ export default function AppsPage() {
         <div className="appx-compact-list">
           {filteredGroups.map(group => {
             const { appId, name } = group;
-            const status = groupStatus(group);
+            const status = runningGate.displayStatusOf(group);
             const currentVersion = group.current?.version ?? null;
             return (
               <button
@@ -1069,10 +1260,10 @@ export default function AppsPage() {
                     )}
                     <span
                       className={`appx-compact-run appx-status-${status}`}
-                      title={t(STATUS_LABEL_KEY[status])}
+                      title={t(controlStatusLabelKey(status))}
                     >
                       <span className={`appx-dot appx-dot-${status}`} aria-hidden="true" />
-                      {t(STATUS_LABEL_KEY[status])}
+                      {t(controlStatusLabelKey(status))}
                     </span>
                   </span>
                   <span className="appx-compact-sub">

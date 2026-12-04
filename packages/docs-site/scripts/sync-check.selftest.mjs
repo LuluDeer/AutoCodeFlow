@@ -2,7 +2,7 @@
 // scripts/sync-check.mjs 自检（DOC-09）：临时目录构造「源头 ↔ 站点」文件对矩阵，
 // 断言全部判据的命中/放行/拦截行为。不触碰仓库真实文档（只读真实文件做
 // 「当前应绿」冒烟，其余用 tmp 沙箱注入漂移）。
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -28,10 +28,32 @@ function assert(name, cond) {
 // ── 沙箱：把 sync-check.mjs 复制进 tmp 仓库骨架，注入受控文件后动态 import ──
 // sync-check 以 import.meta.url 定位仓库根（scripts/ 上三级），因此把脚本
 // 原文放进 <tmp>/packages/docs-site/scripts/ 即可让 REPO_ROOT 指向 <tmp>。
+//
+// R14/task-56：sync-check 的入口判定改成 `isMainEntry(import.meta.url)`，静态
+// import 仓库共用件 `../../../scripts/lib/script-entry.mjs`。**真仓库里这条 import
+// 是解析得到的**，所以沙箱必须按同样的相对位置把那个文件也放进去 —— 少了它就是
+// **夹具失真**（ERR_MODULE_NOT_FOUND），不是被测代码有问题。修夹具，不放宽判据。
 const scriptSrc = fileURLToPath(new URL("./sync-check.mjs", import.meta.url));
 const realSrc = readFileSync(scriptSrc, "utf8");
+// 沙箱里 sync-check 从 <tmp>/packages/docs-site/scripts/ 往上三级找它 ⇒ 真实源同口径。
+const entrySrcPath = fileURLToPath(
+  new URL("../../../scripts/lib/script-entry.mjs", import.meta.url),
+);
+const entryRel = join("scripts", "lib", "script-entry.mjs");
 
 async function loadSandbox(files) {
+  // 结构红（R9 的 STC-034 形态）：共用件被搬走/改名时必须**显式失败并打印查找路径**，
+  // 而不是静默生成一个缺文件的沙箱（那会让 24 个用例变成 ERR_MODULE_NOT_FOUND 噪声，
+  // 让人以为是判据坏了 —— 「读不到」与「没有问题」必须能分开）。
+  if (!existsSync(entrySrcPath)) {
+    throw new Error(
+      `【沙箱结构红】找不到仓库共用件 scripts/lib/script-entry.mjs —— 沙箱无法复刻真仓库的 import 图。\n` +
+        `  查找路径：${entrySrcPath}\n` +
+        `  （来源：sync-check.selftest.mjs 相对路径 ../../../scripts/lib/script-entry.mjs）\n` +
+        `  处置：确认它仍在 scripts/lib/ 下；若已搬家，同步改这条相对路径，不要删掉这次写入。`,
+    );
+  }
+  const entrySrc = readFileSync(entrySrcPath, "utf8");
   const tmp = mkdtempSync(join(tmpdir(), "acf-sync-check-"));
   const scriptDir = join(tmp, "packages", "docs-site", "scripts");
   mkdirSync(scriptDir, { recursive: true });
@@ -41,6 +63,10 @@ async function loadSandbox(files) {
     mkdirSync(join(p, ".."), { recursive: true });
     writeFileSync(p, content);
   }
+  // 共用件最后写：用例注入的 `scripts/**` 夹具不该能把仓库共用件顶掉（那会变成
+  // 一条「用例改判据」的暗路）。
+  mkdirSync(join(tmp, "scripts", "lib"), { recursive: true });
+  writeFileSync(join(tmp, entryRel), entrySrc);
   const mod = await import(
     pathToFileURL(join(scriptDir, "sync-check.mjs")).href +
       `?t=${Date.now()}-${Math.random()}`

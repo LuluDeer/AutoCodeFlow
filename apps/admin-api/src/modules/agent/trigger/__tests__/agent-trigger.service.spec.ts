@@ -19,6 +19,14 @@ function harness(opts?: {
   aggregatorConfig?: Record<string, unknown>;
   /** 熔断用例：伪造「最近若干条 ops_watch 会话」（按 createdAt DESC 传入） */
   recentWatchSessions?: Array<{ status: string; errorMessage?: string | null }>;
+  /**
+   * 中台 DB 的 cronEnabled 行：
+   * - 给了字符串 → findOne 返回 {value}（模拟中台已配置）
+   * - 'MISSING' → findOne 抛 CONFIG_ITEM_NOT_FOUND（模拟键不存在）
+   * - 'THROW' → findOne 抛一般异常（模拟读库失败）
+   * - 不给 → 不注入 systemConfig（模拟旧装配 / 服务缺席）
+   */
+  dbCronRow?: string | "MISSING" | "THROW";
 }) {
   const bus = {
     on: jest.fn(),
@@ -55,6 +63,19 @@ function harness(opts?: {
   const aggregator = new AgentEventAggregator(
     config as unknown as ConfigService,
   );
+  const systemConfig = opts?.dbCronRow
+    ? {
+        findOne: jest.fn(async (key: string) => {
+          if (opts.dbCronRow === "MISSING") {
+            throw new Error(`CONFIG_ITEM_NOT_FOUND: ${key}`);
+          }
+          if (opts.dbCronRow === "THROW") {
+            throw new Error("db connection lost");
+          }
+          return { key, value: opts.dbCronRow };
+        }),
+      }
+    : undefined;
   const svc = new AgentTriggerService(
     sessions as never,
     aggregator,
@@ -62,8 +83,9 @@ function harness(opts?: {
     bus as never,
     config as unknown as ConfigService,
     queue as never,
+    systemConfig as never,
   );
-  return { svc, bus, queue, sessions, scheduler, aggregator };
+  return { svc, bus, queue, sessions, scheduler, aggregator, systemConfig };
 }
 
 /** 注册事件处理器（走真实 onModuleInit 接线），返回 handler 映射。 */
@@ -565,5 +587,64 @@ describe("AgentTriggerService · 静默降级可观测性（fail-open 信号）"
       "autoflow_agent_event_trigger_failed_total",
       { stage: "session_create" },
     );
+  });
+});
+
+/**
+ * 中台可写巡检开关：DB 优先、env 兜底，且读库异常绝不冒泡到 cron tick。
+ */
+describe("AgentTriggerService · isCronEnabled（中台配置优先）", () => {
+  it("无 systemConfig（旧装配）→ 完全按 env，默认开", async () => {
+    await expect(harness().svc.isCronEnabled()).resolves.toBe(true);
+    await expect(
+      harness({ cronEnabled: false }).svc.isCronEnabled(),
+    ).resolves.toBe(false);
+  });
+
+  it("DB 行 'false' 覆盖 env=true → false；'true' 覆盖 env=false → true", async () => {
+    const off = harness({ cronEnabled: true, dbCronRow: "false" });
+    await expect(off.svc.isCronEnabled()).resolves.toBe(false);
+    expect(off.systemConfig!.findOne).toHaveBeenCalledWith(
+      "agent.trigger.cronEnabled",
+    );
+
+    const on = harness({ cronEnabled: false, dbCronRow: "true" });
+    await expect(on.svc.isCronEnabled()).resolves.toBe(true);
+  });
+
+  it("DB 缺键（CONFIG_ITEM_NOT_FOUND）→ 回落 env，不抛错", async () => {
+    await expect(
+      harness({ cronEnabled: false, dbCronRow: "MISSING" }).svc.isCronEnabled(),
+    ).resolves.toBe(false);
+    await expect(
+      harness({ cronEnabled: true, dbCronRow: "MISSING" }).svc.isCronEnabled(),
+    ).resolves.toBe(true);
+  });
+
+  it("DB 读异常 → 回落 env，不抛到 tick 外（fail-open 到原语义）", async () => {
+    const h = harness({ cronEnabled: false, dbCronRow: "THROW" });
+    await expect(h.svc.isCronEnabled()).resolves.toBe(false);
+    await expect(h.svc.scheduledWatch()).resolves.toBeUndefined();
+    expect(h.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("scheduledWatch 现读中台开关：DB='false' 即使 env=on 也跳过", async () => {
+    const h = harness({
+      isLeader: true,
+      cronEnabled: true,
+      dbCronRow: "false",
+    });
+    await h.svc.scheduledWatch();
+    expect(h.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("scheduledWatch：DB 缺键 + env=on → 照常创建（默认开不变）", async () => {
+    const h = harness({
+      isLeader: true,
+      cronEnabled: true,
+      dbCronRow: "MISSING",
+    });
+    await h.svc.scheduledWatch();
+    expect(h.sessions.create).toHaveBeenCalledTimes(1);
   });
 });

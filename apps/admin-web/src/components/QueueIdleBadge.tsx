@@ -33,7 +33,7 @@
  * 「其实还在慢慢跑」时造成**重复执行**）。处置是人的事：**查 worker 进程 / Redis 连接**。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Tooltip } from "antd";
+import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 import { agentApi } from "../api/agent";
 
@@ -107,9 +107,16 @@ export default function QueueIdleBadge({ onJump, refreshToken = 0 }: QueueIdleBa
   if (state.error) {
     return (
       <Tooltip title={t("agents.queueIdle.loadFailHint")}>
-        <Button size="small" danger type="text" onClick={() => void load()} data-testid="queue-idle-load-fail">
-          {t("agents.queueIdle.loadFail")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="queue-idle-load-fail"
+        >
+          <span className="cx-stat-label">{t("agents.queueIdle.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.queueIdle.loadFail")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -118,9 +125,16 @@ export default function QueueIdleBadge({ onJump, refreshToken = 0 }: QueueIdleBa
   if (state.degraded) {
     return (
       <Tooltip title={t("agents.queueIdle.degradedHint")}>
-        <Button size="small" type="text" onClick={() => void load()} data-testid="queue-idle-degraded">
-          {t("agents.queueIdle.degraded")}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="queue-idle-degraded"
+        >
+          <span className="cx-stat-label">{t("agents.queueIdle.label")}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t("agents.queueIdle.degraded")}</span>
+        </button>
       </Tooltip>
     );
   }
@@ -136,9 +150,15 @@ export default function QueueIdleBadge({ onJump, refreshToken = 0 }: QueueIdleBa
 
   return (
     <Tooltip title={t("agents.queueIdle.hint", { minutes: ageMinutes, waiting: state.waitingCount })}>
-      <Button size="small" danger type="text" onClick={onJump} data-testid="queue-idle-jump">
-        {t("agents.queueIdle.label")}
-      </Button>
+      <button
+        type="button"
+        className="cx-stat qp-stat"
+        onClick={onJump}
+        data-testid="queue-idle-jump"
+      >
+        <span className="cx-stat-label">{t("agents.queueIdle.label")}</span>
+        <span className="cx-stat-value cx-stat-value--danger">{ageMinutes}</span>
+      </button>
     </Tooltip>
   );
 }

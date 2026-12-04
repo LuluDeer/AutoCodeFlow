@@ -20,6 +20,7 @@ if (!shouldSkipEnvFile()) dotenv.config();
 // 容器），无法注入 ConfigService，因此经 src/config/env.ts 的 getEnvVar()
 // 收口读取（ESLint 豁免：data-source.ts override，见 .eslintrc.js）。
 import { getEnvVar } from "./config/env";
+import { buildPgSessionTimezoneOption } from "./common/utils/pg-session-timezone.util";
 
 const QA08_INDEX_NAMES: Record<string, string> = {
   "agent_approvals|approvalKey": "UQ_agent_approvals_approvalKey",
@@ -167,6 +168,12 @@ export const AppDataSource = new DataSource({
   // 1789900000002 声明 transaction=false 让守卫式 SQL 真正出事务——两者都
   // 依赖 per-migration 覆盖合法。显式钉回 "each"，恢复每迁移独立事务语义。
   migrationsTransactionMode: "each",
+  // R12 · task-47：与 src/config/configuration.ts 同一口径——PG 会话时区必须
+  // 等于进程时区，否则 naive `timestamp` 的 `DEFAULT now()`（会话墙钟）与
+  // 参数绑定（进程墙钟）会相差整个时区偏移。CLI 迁移路径（`migration:run` /
+  // `migration:generate`）也建自己的池，故必须同样注入；两条路径共用同一个
+  // util，判据只有一份（见 common/utils/pg-session-timezone.util.ts）。
+  extra: { options: buildPgSessionTimezoneOption() },
   logging:
     getEnvVar("NODE_ENV") !== "production" ? ["query", "error"] : ["error"],
 });

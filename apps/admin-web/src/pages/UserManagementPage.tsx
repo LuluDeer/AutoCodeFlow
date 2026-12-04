@@ -43,6 +43,8 @@ import {
 } from '../utils/passwordPolicy';
 import StateError from '../components/StateError';
 import PageSkeleton from '../components/PageSkeleton';
+// 重置密码弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
+import ResetPasswordModal from './user-management/ResetPasswordModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
@@ -51,6 +53,8 @@ import { useDebounce } from '../hooks/useDebounce';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
+import '../styles/console-lists-v5.css';
+import '../styles/system-pages-v5.css';
 
 const { Option } = Select;
 
@@ -64,10 +68,6 @@ const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
   user: t('users.role.user'),
 });
 
-interface UserWithActive extends User {
-  isActive?: boolean;
-}
-
 /**
  * P1-1（对齐后端 ad5bdef4 isActive 写面）：行内启用/禁用开关（桌面状态列与
  * 移动端卡片共用）。交互口径对齐 TaskListPage 行内启停 Switch：
@@ -79,11 +79,11 @@ interface UserWithActive extends User {
  *     呈现，与状态列 Tag 的既有口径一致。
  */
 function UserActiveSwitch(props: {
-  user: UserWithActive;
+  user: User;
   /** 该行请求在途（开关 loading，防重复提交；口径同删除按钮 mutation.variables 精确到行） */
   busy: boolean;
   isSelf: boolean;
-  onToggle: (user: UserWithActive, next: boolean) => void;
+  onToggle: (user: User, next: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { user, busy, isSelf, onToggle } = props;
@@ -129,10 +129,10 @@ export default function UserManagementPage() {
     return Number.isInteger(ps) && ps > 0 ? ps : 20;
   });
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editing, setEditing] = useState<UserWithActive | null>(null);
+  const [editing, setEditing] = useState<User | null>(null);
   const [createForm] = Form.useForm();
   const [resetPwdModalOpen, setResetPwdModalOpen] = useState(false);
-  const [resetPwdUser, setResetPwdUser] = useState<UserWithActive | null>(null);
+  const [resetPwdUser, setResetPwdUser] = useState<User | null>(null);
   const [resetPwdForm] = Form.useForm();
 
   // SECURITY §3.1：两张表单各自的强度计实时读密码字段（字段级订阅，
@@ -160,7 +160,7 @@ export default function UserManagementPage() {
       usersApi.list(page, pageSize, signal, debouncedSearch || undefined),
   });
 
-  const users: UserWithActive[] = data?.list ?? [];
+  const users: User[] = data?.items ?? [];
   const total: number = data?.total ?? 0;
 
   // URL-SYNC-02（审计 P2）：双向同步——外部深链/前进后退现在会真正生效。
@@ -230,7 +230,7 @@ export default function UserManagementPage() {
    * unhandled rejection。
    */
   const toggleActive = useCallback(
-    (user: UserWithActive, next: boolean) => {
+    (user: User, next: boolean) => {
       if (next) {
         setActiveMutation.mutate({ id: user.id, isActive: true });
         return;
@@ -300,7 +300,7 @@ export default function UserManagementPage() {
   }, [createForm]);
 
   const openEdit = useCallback(
-    (user: UserWithActive) => {
+    (user: User) => {
       setEditing(user);
       createForm.setFieldsValue({
         username: user.username,
@@ -337,7 +337,7 @@ export default function UserManagementPage() {
   }, [createForm, editing, createMutation, updateMutation, t]);
 
   const handleResetPwd = useCallback(
-    (user: UserWithActive) => {
+    (user: User) => {
       setResetPwdUser(user);
       resetPwdForm.resetFields();
       setResetPwdModalOpen(true);
@@ -401,7 +401,7 @@ export default function UserManagementPage() {
       dataIndex: 'isActive',
       key: 'isActive',
       width: 130,
-      render: (isActive: boolean | undefined, record: UserWithActive) => (
+      render: (isActive: boolean | undefined, record: User) => (
         <Space size={6}>
           <UserActiveSwitch
             user={record}
@@ -433,10 +433,14 @@ export default function UserManagementPage() {
       title: t('users.col.actions'),
       key: 'actions',
       // UI 打磨：编辑/重置密码/删除三个带文字按钮合计 ~230px，原无宽度与
-      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对
-      width: 240,
+      // email 列抢空间导致按钮组换行；fixed right + scroll.x 成对。
+      // R17 task-68：真机实测三个按钮的 Space 实际 245px，240px 的列宽让
+      // 行内内容溢出 5px，表格 scrollWidth=1065 > width=1060——滚到最右时
+      // fixed-end 与容器右缘正好差这 5px。列宽改 250（留 5px 余量），
+      // scroll.x 同步 1060→1070（六列固定宽合计 1070）。
+      width: 250,
       fixed: 'right' as const,
-      render: (_: unknown, record: UserWithActive) => (
+      render: (_: unknown, record: User) => (
         <Space size="small">
           <Button
             type="link"
@@ -483,44 +487,53 @@ export default function UserManagementPage() {
   return (
     // UI 打磨：去掉页级 padding 24——MainLayout Content 已有 20/24 内边距，
     // 此前双重缩进使本页比其它列表页多一圈 48px，同类页面观感不一致
-    <div>
+    <div className="cx-page cx-list-page sys-page">
       {/* UI-03/UI-08：页头标准化（主 CTA 置于 PageHeader.extra 右侧） */}
       <PageHeader
         title={t('users.title')}
         description={t('users.description')}
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('users.create')}</Button>}
       />
-      <Card>
-        <div style={{ marginBottom: 16 }}>
-          <Input
-            placeholder={t('users.searchPlaceholder')}
-            prefix={<SearchOutlined />}
-            allowClear
-            value={searchText}
-            onChange={(e) => handleSearch(e.target.value)}
-            style={{ maxWidth: 300 }}
-          />
+
+      {error ? (
+        <StateError
+          error={error}
+          title={t('users.error.title')}
+          onRetry={() => void refetch()}
+        />
+      ) : null}
+
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('users.title')}</h2>
+          </div>
         </div>
-        {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
-            （新建/禁用等 mutation 失败仍走 toast，语义不变） */}
-        {error ? (
-          <StateError
-            error={error}
-            title={t('users.error.title')}
-            onRetry={() => void refetch()}
-            style={{ marginBottom: 16 }}
-          />
-        ) : null}
+        {/* 搜索与表格同卡：此前搜索框单独占一条（页头下方一块裸控件），
+            与「一页一个面板 + 工具条」的骨架不一致。 */}
+        <div className="cx-toolbar">
+          <div className="cx-toolbar-row">
+            <Input
+              className="cx-toolbar-search"
+              placeholder={t('users.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              allowClear
+              value={searchText}
+              onChange={(e) => handleSearch(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="cx-card-body cx-card-body--table">
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——6 列定宽表格在 375px 需横向滚动。
                卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
               {users.length === 0 ? (
-                isLoading
+                error ? null : isLoading
                   ? <PageSkeleton variant="table" rows={4} />
                   : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')} />
               ) : (
-                users.map((record: UserWithActive) => (
+                users.map((record: User) => (
                   <Card key={record.id} size="small">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <Typography.Text strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.username}</Typography.Text>
@@ -582,9 +595,10 @@ export default function UserManagementPage() {
             // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
             // emptyText 首屏骨架保留（UI-08 语义不变）
             loading={isLoading}
-            // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50
-            scroll={{ x: 1060 }}
-            pagination={{
+            // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
+            // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
+            scroll={{ x: 1070 }}
+            pagination={error ? false : {
               current: page,
               pageSize,
               total,
@@ -597,14 +611,16 @@ export default function UserManagementPage() {
               },
             }}
             locale={{
-              // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin
-              emptyText: isLoading
+              // UI-08：首屏（无数据加载中）以骨架屏替代表格 Spin；读失败时
+              // 由上方 StateError 说明，不再同时渲染「暂无用户」制造假空态。
+              emptyText: error ? null : isLoading
                 ? <PageSkeleton variant="table" rows={4} />
                 : (debouncedSearch ? t('users.empty.noMatch') : t('users.empty.none')),
             }}
           />
           )}
-      </Card>
+        </div>
+      </section>
 
       <Modal
         title={editing ? t('users.modal.edit') : t('users.modal.create')}
@@ -702,73 +718,18 @@ export default function UserManagementPage() {
         </Form>
       </Modal>
 
-      <Modal
-        title={t('users.resetPwd.title', { name: resetPwdUser?.username ?? '' })}
+      <ResetPasswordModal
         open={resetPwdModalOpen}
+        user={resetPwdUser}
+        form={resetPwdForm}
+        password={(resetPwdWatchedPassword as string | undefined) ?? ''}
+        loading={resetPwdMutation.isPending}
         onOk={handleResetPwdSubmit}
         onCancel={() => {
           setResetPwdModalOpen(false);
           resetPwdForm.resetFields();
         }}
-        confirmLoading={resetPwdMutation.isPending}
-        okText={t('users.resetPwd.ok')}
-        cancelText={t('users.cancel')}
-        destroyOnHidden
-      >
-        <Form
-          form={resetPwdForm}
-          layout="vertical"
-          style={{ marginTop: 16 }}
-          autoComplete="off"
-        >
-          <Form.Item
-            name="newPassword"
-            label={t('users.resetPwd.newPassword')}
-            rules={[
-              { required: true, message: t('users.resetPwd.newPasswordRequired') },
-              { min: PASSWORD_MIN_LENGTH, message: t('users.resetPwd.newPasswordMin') },
-              {
-                pattern: PASSWORD_POLICY_PATTERN,
-                message: t('users.field.passwordPattern'),
-              },
-            ]}
-          >
-            <Input.Password
-              placeholder={t('users.resetPwd.newPasswordPlaceholder')}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-          <div style={{ marginTop: -16, marginBottom: 12 }}>
-            <PasswordStrengthMeter
-              password={(resetPwdWatchedPassword as string | undefined) ?? ''}
-              idPrefix="pwd-reset"
-            />
-          </div>
-          <Form.Item
-            name="confirmPassword"
-            label={t('users.resetPwd.confirm')}
-            dependencies={['newPassword']}
-            rules={[
-              { required: true, message: t('users.resetPwd.confirmRequired') },
-              ({ getFieldValue }) => ({
-                validator(_, value) {
-                  if (!value || getFieldValue('newPassword') === value) {
-                    return Promise.resolve();
-                  }
-                  return Promise.reject(
-                    new Error(t('users.resetPwd.mismatch')),
-                  );
-                },
-              }),
-            ]}
-          >
-            <Input.Password
-              placeholder={t('users.resetPwd.confirmPlaceholder')}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+      />
     </div>
   );
 }

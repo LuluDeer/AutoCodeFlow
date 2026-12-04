@@ -1,4 +1,7 @@
 import { parseAllowedOrigins } from "../common/utils/cors-origin.util";
+import { buildPgSessionTimezoneOption } from "../common/utils/pg-session-timezone.util";
+import { resolveRequestTimeoutMs } from "../common/utils/artifact-upload-timeout-contract.util";
+import { EXECUTOR_PULL_WAIT_DEFAULT_MS } from "../common/utils/executor-pull-wait-contract.util";
 
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
@@ -58,7 +61,9 @@ export default () => ({
     // ARCH-27: 全局请求超时（REQUEST_TIMEOUT_MS）—— 此前由
     // timeout.interceptor 在模块求值期直读 process.env（W-22 风险模式），
     // 现注册后由拦截器经 ConfigService 读取，默认 30s。
-    requestTimeoutMs: parseInt(process.env.REQUEST_TIMEOUT_MS || "30000", 10),
+    // R15 · task-58：解析改走 resolveRequestTimeoutMs()——它额外强制
+    // 「严格小于客户端上传超时」，配错即拒绝启动（见该函数头注）。
+    requestTimeoutMs: resolveRequestTimeoutMs(process.env.REQUEST_TIMEOUT_MS),
     // ARCH-27: 对外可达的基础 URL —— application.controller 生成 executor
     // 可拉取的 packageUrl 时 fail-fast 校验所需，此前未注册（审计缺口）。
     apiBaseUrl: process.env.API_BASE_URL || "",
@@ -433,7 +438,13 @@ export default () => ({
     // ARCH-32（ADR-015）：pull 派发长轮询参数。wait = /executors/pull 服务端
     // 等待窗口（须 < 反代 60s 读超时）；ttl = 队列载荷过期丢弃阈值（执行器
     // 长期不拉取时由既有 stale sweep 收敛执行行，队列只负责卫生丢弃）。
-    pullWaitMs: parseInt(process.env.EXECUTOR_PULL_WAIT_MS || "25000", 10),
+    // R17/task-67：默认值收敛到 executor-pull-wait-contract.util 的唯一来源，
+    // 与 Joi default 不再各写一份字面量（跨端关系断言读同一常量）。
+    pullWaitMs: parseInt(
+      process.env.EXECUTOR_PULL_WAIT_MS ||
+        String(EXECUTOR_PULL_WAIT_DEFAULT_MS),
+      10,
+    ),
     pullTtlMs: parseInt(process.env.EXECUTOR_PULL_TTL_MS || "900000", 10),
     // ARCH-33（ADR-016）：控制面命令队列的载荷过期阈值。默认 30min，**刻意
     // 长于任务载荷**（15min）：丢任务的后果是执行行卡住、由既有 stale sweep
@@ -960,6 +971,15 @@ export const buildTypeOrmDataSourceOptions = (config: {
       // L-4: per-statement hard timeout (30s) via pg connection option — fails
       // slow/blocked queries instead of pinning a pooled connection forever.
       statement_timeout: 30000,
+      // R12 · task-47：把 PG **会话时区钉成进程时区**。
+      //
+      // 56 个 naive `timestamp` 列上并存两种写入口径：`DEFAULT now()` 写**会话**
+      // 墙钟、pg 驱动的 `Date` 参数绑定写**进程**墙钟。会话与进程不同区时
+      // （本机实测 UTC 会话 vs Asia/Shanghai 进程），同一瞬间写进两列读回相差
+      // **28,800,000 ms** ⇒ 任何跨列/跨口径的时间比较方向随机器时区翻转。
+      // 钉成进程时区后 A/B 两口径合一，且**不改任何业务语义**（`setHours(0,0,0,0)`
+      // 的日界、`@Cron` 的服务端默认时区都仍按进程时区）。详见该 util 头注。
+      options: buildPgSessionTimezoneOption(),
     },
   };
 

@@ -61,16 +61,18 @@
  */
 
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realpathOrSelf, samePath, isMainEntry } from "./script-entry.mjs";
+
+// R3/task-19：入口判定的**实现**搬到了中性共用件 `scripts/lib/script-entry.mjs`
+// （入口判定是运行期基础设施，不该让 `scripts/py.mjs` / `run-guards-chain.mjs`
+// 这类生产脚本为了判入口去 import「自检 harness」）。这里 re-export 保持
+// `import { isMainEntry } from "./lib/guard-selftest.mjs"` 的既有调用方零改动；
+// 实现只有一份，selftest ⑪-a~⑪-d 仍钉着它。
+export { realpathOrSelf, samePath, isMainEntry };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -81,6 +83,26 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const OUTPUT_TAIL = 2_000;
 
 const toArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
+
+/**
+ * 路径归一 / 同文件判定 / 入口判定 —— **实现在 `scripts/lib/script-entry.mjs`**。
+ *
+ * 这三个函数原本就长在这里，R3/task-19 搬到中性共用件，原因是**谁需要它们**：
+ * `scripts/**` 下所有 ESM 脚本都要判入口，而本文件是「守卫自检 harness」——
+ * 让 `scripts/py.mjs`、`scripts/run-guards-chain.mjs` 这类生产脚本为了判入口
+ * 去 import 自检库，层级上说不通（harness 还会拉 `node:child_process` 一整套夹具工具）。
+ *
+ * 实现只有一份（script-entry.mjs），本文件 **re-export** 保持既有调用方零改动：
+ * `import { isMainEntry } from "./lib/guard-selftest.mjs"` 仍然有效。
+ * `check-script-main-guard` 的新判据④ 现在会拒绝任何**绕过 isMainEntry 的裸比较**。
+ *
+ * 背景（Node 26 + macOS 的 realpath 差异，最贵的假绿形态）：ESM loader 把
+ * `import.meta.url` 解析成 realpath（`/var/…` → `/private/var/…`），而
+ * `process.argv[1]` 保留调用方字面路径 ⇒
+ * `fileURLToPath(import.meta.url) === resolve(process.argv[1])` 在「脚本位于
+ * tmpdir / 被软链调用」时**恒为假** ⇒ `main()` 静默不执行 ⇒ 子进程 **exit 0 且
+ * 输出全空**。Linux 的 `/tmp` 不是符号链接，故 CI 从未暴露。
+ */
 
 function tail(text) {
   const s = String(text ?? "");
@@ -235,7 +257,14 @@ export function expectExit(result, expectations = {}) {
  */
 export function makeFixtureRepo(files = {}, options = {}) {
   const { prefix = "guard-fixture-" } = options;
-  const dir = mkdtempSync(resolve(tmpdir(), prefix));
+  // `dir` 取 **realpath**：夹具路径会被直接拼进 `--root <dir>` 与
+  // `runGuard(script, { cwd })`，而 Node 的 ESM loader 把 `import.meta.url` 与
+  // `process.cwd()` 都解析成 realpath（macOS 的 `TMPDIR` 是 `/var/folders/…`，
+  // 而 `/var` → `/private/var`）。若这里保留字面 tmpdir，被测守卫从
+  // `import.meta.url` 推出的根是 `/private/…`，调用方却拿 `/var/…` 去比
+  // ——两边指向同一目录却永不相等（见 `realpathOrSelf` 的注释）。
+  // 归一后两侧在比较中自然一致；断言本身一条没放宽。
+  const dir = realpathOrSelf(mkdtempSync(resolve(tmpdir(), prefix)));
   let cleaned = false;
 
   const pathOf = (rel) => {

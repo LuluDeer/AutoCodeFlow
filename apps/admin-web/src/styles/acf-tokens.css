@@ -1,0 +1,482 @@
+/* ACF design tokens — single source of truth.
+ *
+ * Layer 1 of the global chain: tokens -> base -> components -> motion ->
+ * responsive -> page-overrides. Canonical names are `--acf-*`; every legacy
+ * name used by existing components is kept as an alias. Theme surface is the
+ * `data-theme` attribute set on <html> by theme/store.ts (light | dark).
+ *
+ * All legacy aliases are declared only in :root. Because CSS custom properties
+ * resolve lazily on the element where they are consumed, an alias pointing at
+ * `--acf-color-*` automatically follows the dark overrides below.
+ */
+
+:root {
+  /* Brand / actions. The accessible green is canonical for both themes so
+     white-on-primary keeps >= 4.5:1; the bright green stays as `--accent`. */
+  --acf-color-primary: #15803d;
+  --acf-color-primary-hover: #166534;
+  --acf-color-primary-active: #14532d;
+  --acf-color-on-primary: #ffffff;
+  --acf-color-accent: #22c55e;
+  --acf-color-on-accent: #0f172a;
+
+  /* Text. Contrast on white: secondary 7.4:1, tertiary 4.8:1. */
+  --acf-color-text: #0f172a;
+  --acf-color-text-secondary: #475569;
+  --acf-color-text-tertiary: #64748b;
+  /* 禁用态文字专用档：禁用控件常压在**中性面**（#f1f5f9）或**边框色底**
+     （#e2e8f0）上，三级文字色在那两种底上只有 4.34 / 3.86:1，不够。
+     #51607a 实测：白 6.36、surface-raised 5.80、border 5.16、#f5f5f5 5.83，
+     四种底盘全部 ≥4.5；仍明显浅于正文（#0f172a），「不可用」的语义靠
+     底色 + cursor 表达，不靠把字压到看不清。 */
+  --acf-disabled-ink: #51607a;
+  /* 语义浅底（successBg 等）上的次要文字：#475569 在那种底上只有 3.99:1。
+     #334155 在中性面/浅绿面上均 ≥5.4:1，仍比正文 #0f172a 轻一档。 */
+  --acf-color-text-secondary-strong: #334155;
+
+  /* Surfaces and borders. */
+  --acf-color-bg: #f8fafc;
+  --acf-color-surface: #ffffff;
+  --acf-color-surface-raised: #f1f5f9;
+  --acf-color-border: #e2e8f0;
+  --acf-color-border-strong: #cbd5e1;
+
+  /* Semantic colors. Light values are darker than the legacy 2.x:1 hues. */
+  --acf-color-success: #15803d;
+  --acf-color-warning: #b45309;
+  --acf-color-danger: #dc2626;
+  --acf-color-info: #2563eb;
+  --acf-color-success-bg: #ecfdf5;
+  --acf-color-success-border: #a7f3d0;
+  --acf-color-success-text: #15803d;
+  --acf-color-warning-bg: #fffbeb;
+  --acf-color-warning-border: #fcd34d;
+  --acf-color-warning-text: #92400e;
+  --acf-color-danger-bg: #fef2f2;
+  --acf-color-danger-border: #fecaca;
+  --acf-color-danger-text: #b42318;
+  --acf-color-info-bg: #eff6ff;
+  --acf-color-info-border: #bfdbfe;
+  --acf-color-info-text: #1d4ed8;
+  --acf-color-neutral-bg: #f1f5f9;
+  --acf-color-neutral-border: #cbd5e1;
+  --acf-color-neutral-text: #475569;
+
+  --acf-color-link: #15803d;
+  --acf-color-link-hover: #166534;
+  --acf-color-focus-ring: #16a34a;
+  --acf-color-secondary: #1e293b;
+  --acf-color-chart-grid: #e2e8f0;
+  --acf-color-chart-axis: #475569;
+  --acf-color-log-bg: #ffffff;
+  --acf-color-log-text: #0f172a;
+  --acf-color-table-head: #f7f9fc;
+  --acf-color-table-row-hover: #f4f8f5;
+  --acf-color-table-zebra: #fafbfd;
+  --acf-color-accent-soft: #ecfdf3;
+  --acf-color-accent-line: #a7f3d0;
+
+  /* Shape, rhythm, elevation. */
+  --acf-radius-sm: 6px;
+  --acf-radius-md: 10px;
+  --acf-radius-lg: 14px;
+  --acf-radius-xl: 20px;
+  --acf-space-1: 4px;
+  --acf-space-2: 8px;
+  --acf-space-3: 12px;
+  --acf-space-4: 16px;
+  --acf-space-5: 20px;
+  --acf-space-6: 24px;
+  --acf-space-7: 32px;
+  --acf-space-8: 40px;
+  --acf-shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --acf-shadow-2: 0 2px 6px rgba(15, 23, 42, 0.06), 0 8px 20px -10px rgba(15, 23, 42, 0.12);
+  --acf-shadow-3: 0 12px 32px -12px rgba(15, 23, 42, 0.22);
+
+  /* Motion. */
+  --acf-dur-fast: 140ms;
+  --acf-dur-normal: 220ms;
+  --acf-dur-slow: 360ms;
+  --acf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Typography — the only six text-size steps used by new styles. */
+  --acf-font-xs: 12px;
+  --acf-font-sm: 13px;
+  --acf-font-md: 14px;
+  --acf-font-lg: 16px;
+  --acf-font-xl: 20px;
+  --acf-font-2xl: 24px;
+  --acf-font-3xl: 32px;
+  --acf-font-family-body: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans', sans-serif;
+  --acf-font-family-mono: 'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace;
+  --acf-fw-regular: 400;
+  --acf-fw-medium: 500;
+  --acf-fw-semibold: 600;
+  --acf-fw-bold: 700;
+  --acf-lh-tight: 1.28;
+  --acf-lh-snug: 1.45;
+  --acf-lh-base: 1.62;
+  --acf-tracking-tight: -0.018em;
+  --acf-tracking-normal: 0;
+  --acf-tracking-wide: 0.045em;
+
+  /* Layout / interaction helpers. */
+  --acf-breakpoint-mobile: 375px;
+  --acf-breakpoint-tablet: 820px;
+  --acf-breakpoint-desktop: 1280px;
+  --acf-touch-target: 44px;
+  --acf-header-height: 56px;
+  --acf-bottom-nav-height: 60px;
+  --acf-opacity-disabled: 0.5;
+  --acf-opacity-loading: 0.6;
+  --acf-link-underline-offset: 3px;
+  --acf-form-section-gap: var(--acf-space-7);
+
+  /* ── Legacy aliases (no component changes required) ────────────────── */
+  --color-primary: var(--acf-color-text);
+  --color-on-primary: var(--acf-color-on-primary);
+  --color-secondary: var(--acf-color-secondary);
+  --color-accent: var(--acf-color-accent);
+  --color-on-accent: var(--acf-color-on-accent);
+  --color-link: var(--acf-color-link);
+  --color-link-hover: var(--acf-color-link-hover);
+  --color-cta: var(--acf-color-primary);
+  --color-cta-hover: var(--acf-color-primary-hover);
+  --color-cta-active: var(--acf-color-primary-active);
+  --color-on-cta: var(--acf-color-on-primary);
+  --color-background: var(--acf-color-bg);
+  --color-foreground: var(--acf-color-text);
+  --color-muted: var(--acf-color-surface-raised);
+  --color-border: var(--acf-color-border);
+  --color-destructive: var(--acf-color-danger);
+  --color-warning: var(--acf-color-warning);
+  --color-focus-ring: var(--acf-color-focus-ring);
+  --color-text-secondary: var(--acf-color-text-secondary);
+  --color-accent-light: var(--acf-color-accent);
+  --color-accent-hover: var(--acf-color-primary);
+  --color-accent-active: var(--acf-color-primary-active);
+  --color-success: var(--acf-color-success);
+  --color-success-bg: var(--acf-color-success-bg);
+  --color-success-border: var(--acf-color-success-border);
+  --color-success-text: var(--acf-color-success-text);
+  --color-warning-bg: var(--acf-color-warning-bg);
+  --color-warning-border: var(--acf-color-warning-border);
+  --color-warning-text: var(--acf-color-warning-text);
+  --color-error: var(--acf-color-danger);
+  --color-error-bg: var(--acf-color-danger-bg);
+  --color-error-border: var(--acf-color-danger-border);
+  --color-error-text: var(--acf-color-danger-text);
+  --color-info: var(--acf-color-info);
+  --color-info-bg: var(--acf-color-info-bg);
+  --color-info-border: var(--acf-color-info-border);
+  --color-info-text: var(--acf-color-info-text);
+  --color-neutral-bg: var(--acf-color-neutral-bg);
+  --color-neutral-border: var(--acf-color-neutral-border);
+  --color-neutral-text: var(--acf-color-neutral-text);
+
+  --space-xs: var(--acf-space-1);
+  --space-sm: var(--acf-space-2);
+  --space-md: var(--acf-space-4);
+  --space-lg: var(--acf-space-6);
+  --space-xl: var(--acf-space-8);
+  --space-2xl: calc(var(--acf-space-8) * 1.5);
+  --space-3xl: calc(var(--acf-space-8) * 2);
+
+  --shadow-sm: var(--acf-shadow-1);
+  --shadow-md: var(--acf-shadow-2);
+  --shadow-lg: var(--acf-shadow-3);
+  --shadow-xl: var(--acf-shadow-3);
+
+  --motion-fast: var(--acf-dur-fast);
+  --motion-normal: var(--acf-dur-normal);
+  --motion-slow: var(--acf-dur-slow);
+  --motion-easing: var(--acf-ease);
+
+  --font-body: var(--acf-font-family-body);
+  --font-mono: var(--acf-font-family-mono);
+  --log-bg: var(--acf-color-log-bg);
+  --log-text: var(--acf-color-log-text);
+  --chart-grid: var(--acf-color-chart-grid);
+  --chart-axis-text: var(--acf-color-chart-axis);
+
+  --fs-2xs: var(--acf-font-xs);
+  --fs-xs: var(--acf-font-xs);
+  --fs-sm: var(--acf-font-sm);
+  --fs-base: var(--acf-font-md);
+  --fs-md: var(--acf-font-lg);
+  --fs-lg: var(--acf-font-xl);
+  --fs-xl: var(--acf-font-2xl);
+  --fs-2xl: var(--acf-font-3xl);
+  --fs-3xl: var(--acf-font-3xl);
+  --fw-regular: var(--acf-fw-regular);
+  --fw-medium: var(--acf-fw-medium);
+  --fw-semibold: var(--acf-fw-semibold);
+  --fw-bold: var(--acf-fw-bold);
+  --lh-tight: var(--acf-lh-tight);
+  --lh-snug: var(--acf-lh-snug);
+  --lh-base: var(--acf-lh-base);
+  --tracking-tight: var(--acf-tracking-tight);
+  --tracking-normal: var(--acf-tracking-normal);
+  --tracking-wide: var(--acf-tracking-wide);
+
+  --elev-1: var(--acf-shadow-1);
+  --elev-2: var(--acf-shadow-2);
+  --elev-3: var(--acf-shadow-3);
+  --section-gap: var(--acf-space-5);
+  --card-pad: var(--acf-space-5);
+  --table-head-bg: var(--acf-color-table-head);
+  --table-row-hover: var(--acf-color-table-row-hover);
+  --table-zebra: var(--acf-color-table-zebra);
+  --accent-soft: var(--acf-color-accent-soft);
+  --accent-line: var(--acf-color-accent-line);
+  --state-disabled-opacity: var(--acf-opacity-disabled);
+  --state-disabled-cursor: not-allowed;
+  --state-loading-opacity: var(--acf-opacity-loading);
+  --card-hover-shadow: var(--acf-shadow-2);
+  --link-underline-offset: var(--acf-link-underline-offset);
+  --form-label-width: 120px;
+  --form-field-gap: var(--acf-space-5);
+  --form-section-gap: var(--acf-form-section-gap);
+  --breakpoint-mobile: var(--acf-breakpoint-mobile);
+  --breakpoint-tablet: var(--acf-breakpoint-tablet);
+  --breakpoint-desktop: var(--acf-breakpoint-desktop);
+  --mobile-min-touch-target: var(--acf-touch-target);
+  --mobile-header-height: var(--acf-header-height);
+  --mobile-bottom-nav-height: var(--acf-bottom-nav-height);
+  --kpi-color-start: var(--acf-color-info);
+  --kpi-color-end: var(--acf-color-primary);
+
+  --vs-success: var(--acf-color-success);
+  --vs-success-hover: var(--acf-color-primary-hover);
+  --vs-warning: var(--acf-color-warning);
+  --vs-warning-hover: var(--acf-color-warning-text);
+  --vs-error: var(--acf-color-danger);
+  --vs-error-hover: var(--acf-color-danger-text);
+  --vs-info: var(--acf-color-info);
+  --vs-info-hover: var(--acf-color-info-text);
+  --vs-card-bg: var(--acf-color-surface);
+  --vs-card-border: var(--acf-color-border);
+  --vs-card-shadow: var(--acf-shadow-1);
+  --vs-card-shadow-hover: var(--acf-shadow-2);
+  --vs-text-primary: var(--acf-color-text);
+  --vs-text-secondary: var(--acf-color-text-secondary);
+  --vs-radius: var(--acf-radius-md);
+  --vs-radius-lg: var(--acf-radius-lg);
+  --vs-radius-sm: var(--acf-radius-sm);
+
+  --dash-v2-bg: var(--acf-color-surface);
+  --dash-v2-muted: var(--acf-color-surface-raised);
+  --dash-v2-border: var(--acf-color-border);
+  --dash-v2-fg: var(--acf-color-text);
+  --dash-v2-secondary: var(--acf-color-text-secondary);
+  --dash-v2-primary: var(--acf-color-primary);
+  --dash-v2-danger: var(--acf-color-danger);
+  --dash-v2-warning: var(--acf-color-warning);
+  --dash-v2-success: var(--acf-color-success);
+  --dash-v2-radius: var(--acf-radius-md);
+  --dash-v2-gap: var(--acf-space-4);
+
+  --wb2-radius: var(--acf-radius-md);
+  --wb2-radius-sm: var(--acf-radius-sm);
+  --wb2-gap: var(--acf-space-4);
+  --wb2-gap-lg: var(--acf-space-6);
+  --wb2-surface: var(--acf-color-bg);
+  --wb2-card: var(--acf-color-surface);
+  --wb2-card-soft: var(--acf-color-surface-raised);
+  --wb2-ink: var(--acf-color-text);
+  --wb2-sub: var(--acf-color-text-secondary);
+  --wb2-line: var(--acf-color-border);
+  --wb2-green: var(--acf-color-primary);
+  --wb2-green-ink: var(--acf-color-on-primary);
+  --wb2-user-bg: color-mix(in srgb, var(--acf-color-primary) 12%, var(--acf-color-surface));
+  --wb2-agent-bg: var(--acf-color-surface);
+  --color-bg-container: var(--acf-color-surface);
+  --chart-failed-color: var(--acf-color-danger);
+  --chart-success-color: var(--acf-color-success);
+}
+
+/* Both selector spellings are kept: `html[data-theme='dark']` matches the
+   runtime attribute, `[data-theme=dark]` is accepted by the shared contract. */
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-color-primary: #15803d;
+  --acf-color-primary-hover: #166534;
+  --acf-color-primary-active: #14532d;
+  --acf-color-on-primary: #ffffff;
+  --acf-color-accent: #22c55e;
+  --acf-color-on-accent: #0f172a;
+
+  --acf-color-text: #f8fafc;
+  --acf-color-text-secondary: #cbd5e1;
+  --acf-color-text-tertiary: #94a3b8;
+  /* 暗面禁用文字：#94a3b8 在 #1b2029 上 6.37:1、#0f172a 上 6.96:1；
+     仅在 #334155 边框底上 4.04（差一点）⇒ 提亮到 #a3aebd（约 4.9:1）。 */
+  --acf-disabled-ink: #a3aebd;
+  --acf-color-text-secondary-strong: #cbd5e1;
+
+  --acf-color-bg: #020617;
+  --acf-color-surface: #0f172a;
+  --acf-color-surface-raised: #1a1e2f;
+  --acf-color-border: #334155;
+  --acf-color-border-strong: #475569;
+
+  --acf-color-success: #4ade80;
+  --acf-color-warning: #fcd34d;
+  --acf-color-danger: #f87171;
+  --acf-color-info: #60a5fa;
+  --acf-color-success-bg: rgba(74, 222, 128, 0.15);
+  --acf-color-success-border: rgba(74, 222, 128, 0.32);
+  --acf-color-success-text: #86efac;
+  --acf-color-warning-bg: rgba(251, 191, 36, 0.15);
+  --acf-color-warning-border: rgba(251, 191, 36, 0.32);
+  --acf-color-warning-text: #fcd34d;
+  --acf-color-danger-bg: rgba(248, 113, 113, 0.15);
+  --acf-color-danger-border: rgba(248, 113, 113, 0.32);
+  --acf-color-danger-text: #fca5a5;
+  --acf-color-info-bg: rgba(147, 197, 253, 0.15);
+  --acf-color-info-border: rgba(147, 197, 253, 0.32);
+  --acf-color-info-text: #93c5fd;
+  --acf-color-neutral-bg: rgba(148, 163, 184, 0.15);
+  --acf-color-neutral-border: rgba(148, 163, 184, 0.32);
+  --acf-color-neutral-text: #cbd5e1;
+
+  --acf-color-link: #4ade80;
+  --acf-color-link-hover: #86efac;
+  --acf-color-focus-ring: #22c55e;
+  --acf-color-secondary: #1e293b;
+  --acf-color-chart-grid: #334155;
+  --acf-color-chart-axis: #94a3b8;
+  --acf-color-log-bg: #020617;
+  --acf-color-log-text: #f8fafc;
+  --acf-color-table-head: #141a2b;
+  --acf-color-table-row-hover: #182236;
+  --acf-color-table-zebra: #121829;
+  --acf-color-accent-soft: rgba(74, 222, 128, 0.1);
+  --acf-color-accent-line: rgba(74, 222, 128, 0.32);
+
+  /* Stronger outlines + black fill keep elevation visible on near-black. */
+  --acf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(148, 163, 184, 0.08);
+  --acf-shadow-2: 0 2px 8px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(148, 163, 184, 0.1);
+  --acf-shadow-3: 0 12px 36px -8px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(148, 163, 184, 0.14);
+
+  /* Scale tokens are theme-invariant; restated so every contract token has a
+     literal definition in both theme blocks. */
+  --acf-radius-sm: 6px;
+  --acf-radius-md: 10px;
+  --acf-radius-lg: 14px;
+  --acf-radius-xl: 20px;
+  --acf-space-1: 4px;
+  --acf-space-2: 8px;
+  --acf-space-3: 12px;
+  --acf-space-4: 16px;
+  --acf-space-5: 20px;
+  --acf-space-6: 24px;
+  --acf-space-7: 32px;
+  --acf-space-8: 40px;
+  --acf-dur-fast: 140ms;
+  --acf-dur-normal: 220ms;
+  --acf-dur-slow: 360ms;
+  --acf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --acf-font-xs: 12px;
+  --acf-font-sm: 13px;
+  --acf-font-md: 14px;
+  --acf-font-lg: 16px;
+  --acf-font-xl: 20px;
+  --acf-font-2xl: 24px;
+  --acf-font-3xl: 32px;
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * Console V5 surface layer（执行总览 / 工作台 重构专用）
+ *
+ * 为什么新增一层而不是复用 --acf-color-*：既有语义面（bg/surface/border）
+ * 服务全站，暗面是 #020617 的 OLED 蓝黑；这两页是长时间停留的「控制台」，
+ * 需要更中性的灰阶、更清晰的三级文字与更轻的卡片投影。新层只被 .cx-* 消费，
+ * 不改动既有页面的任何视觉。--cx-accent 与主按钮 --color-cta 同源，
+ * 白字对比度 ≥4.5:1（primary-button-contrast.ux.test.ts 钉住）。
+ * ──────────────────────────────────────────────────────────────────────────── */
+:root {
+  --cx-canvas: #f4f5f7;
+  --cx-surface: #ffffff;
+  --cx-surface-2: #f8f9fb;
+  --cx-surface-3: #eef1f5;
+
+  --cx-border: #e4e7ec;
+  --cx-border-strong: #cfd4dc;
+
+  --cx-ink: #0f172a;
+  --cx-ink-2: #475467;
+  /* 三级文字此前 #8b95a5 在白底只有 3.03:1，低于 WCAG AA 正文 4.5:1 ——
+     全站所有「时间 / 共 N 条 / 辅助说明」都是这个色，属于系统性不可读。
+     改为 #667085：白底 4.97:1、surface-2 4.72:1、surface-3 4.76:1，三面全达标，
+     且与 ink-2 (#475467) 仍保持可辨的两级。 */
+  --cx-ink-3: #616e83;
+
+  --cx-accent: #15803d;
+  --cx-accent-hover: #166534;
+  --cx-accent-ink: #15803d;
+  --cx-accent-soft: #edfdf3;
+  --cx-accent-line: #b7ecc9;
+
+  --cx-warn: #b54708;
+  --cx-warn-soft: #fffaeb;
+  --cx-warn-line: #fedf89;
+  --cx-danger: #b42318;
+  --cx-danger-soft: #fef3f2;
+  --cx-danger-line: #fecdca;
+  --cx-success: #067647;
+  --cx-success-soft: #ecfdf3;
+  --cx-success-line: #abefc6;
+  --cx-info: #175cd3;
+  --cx-info-soft: #eff8ff;
+  --cx-info-line: #b2ddff;
+
+  --cx-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --cx-shadow-hover: 0 8px 24px -12px rgba(16, 24, 40, 0.18);
+  --cx-shadow-pop: 0 16px 40px -16px rgba(16, 24, 40, 0.24);
+
+  --cx-radius-sm: 8px;
+  --cx-radius: 12px;
+  --cx-radius-lg: 14px;
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --cx-canvas: #07090c;
+  --cx-surface: #101318;
+  --cx-surface-2: #151920;
+  --cx-surface-3: #1b2029;
+
+  --cx-border: #242a34;
+  --cx-border-strong: #333b47;
+
+  --cx-ink: #f2f4f7;
+  --cx-ink-2: #a9b2c0;
+  /* 暗面 #737d8c 在 #101318 上 4.47:1（差一点达标）；提亮到 #8b95a5 → 6.15:1，
+     与暗面 ink-2 (#a9b2c0) 相差约 2.5:1，层级仍清晰。 */
+  --cx-ink-3: #8b95a5;
+
+  --cx-accent: #15803d;
+  --cx-accent-hover: #166534;
+  --cx-accent-ink: #4ade80;
+  --cx-accent-soft: rgba(74, 222, 128, 0.12);
+  --cx-accent-line: rgba(74, 222, 128, 0.28);
+
+  --cx-warn: #fdb022;
+  --cx-warn-soft: rgba(253, 176, 34, 0.12);
+  --cx-warn-line: rgba(253, 176, 34, 0.3);
+  --cx-danger: #f97066;
+  --cx-danger-soft: rgba(249, 112, 102, 0.12);
+  --cx-danger-line: rgba(249, 112, 102, 0.3);
+  --cx-success: #47cd89;
+  --cx-success-soft: rgba(71, 205, 137, 0.12);
+  --cx-success-line: rgba(71, 205, 137, 0.3);
+  --cx-info: #7aa7ff;
+  --cx-info-soft: rgba(122, 167, 255, 0.12);
+  --cx-info-line: rgba(122, 167, 255, 0.3);
+
+  --cx-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(148, 163, 184, 0.06);
+  --cx-shadow-hover: 0 8px 24px -12px rgba(0, 0, 0, 0.7);
+  --cx-shadow-pop: 0 16px 40px -16px rgba(0, 0, 0, 0.8);
+}

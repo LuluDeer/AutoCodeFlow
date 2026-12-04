@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluateHealth } from "./metrics-health.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NODE = process.execPath;
@@ -137,7 +138,9 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+// isMainEntry 两侧 realpath 归一：手拼 `file://${argv[1]}` 既漏 Windows 三斜杠，
+// 也不认 Node 26 把 import.meta.url 解析成 realpath 后的差异（tmpdir/软链下恒假）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   try {
     process.exit(main());
   } catch (err) {

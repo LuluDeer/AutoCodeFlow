@@ -3,7 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
-import { emitError } from '../ui.js';
+import { emitError, statusColor } from '../ui.js';
 
 // Field names aligned with the Sop entity
 // (apps/admin-api/src/modules/sop/entities/sop.entity.ts);
@@ -51,7 +51,7 @@ export function sopCommand(): Command {
           table.push([
             s.title,
             s.slug,
-            statusColor(s.status),
+            statusColor('sop', s.status)(s.status),
             s.currentVersion ?? '-',
             s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '-',
           ]);
@@ -91,10 +91,4 @@ export function sopCommand(): Command {
     });
 
   return cmd;
-}
-
-function statusColor(s: string): string {
-  if (s === 'published') return chalk.green(s);
-  if (s === 'deprecated') return chalk.red(s);
-  return s;
 }

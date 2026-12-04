@@ -62,6 +62,10 @@ export interface BatchOutcome {
   failures: Array<{ id: string; error: string }>;
 }
 
+/** POST /api/tasks/dag/trigger-roots 的响应（前端手写：generated 类型尚未覆盖该端点）。 */
+export type TriggerDagRootsResult =
+  components['schemas']['TriggerDagRootsResponseDto'];
+
 export function summarizeBatch(results: BatchItemResult[] | undefined | null): BatchOutcome {
   const list = Array.isArray(results) ? results : [];
   const failures = list
@@ -237,6 +241,12 @@ export interface Task {
    * 同上：读模型手写字段，不可删。
    */
   codeSource?: 'git' | 'glue' | 'application_zip' | null;
+  // WEB-TYPE-FIELD-DRIFT 收缩：以下字段不再靠 baseline 冻结，字段类型直接从
+  // TaskResponseDto 派生；声明为 optional 保持存量调用方兼容，读面形状随生成物走。
+  deletedAt?: components['schemas']['TaskResponseDto']['deletedAt'];
+  ownerUserId?: components['schemas']['TaskResponseDto']['ownerUserId'];
+  project?: components['schemas']['TaskResponseDto']['project'];
+  webhookSecret?: components['schemas']['TaskResponseDto']['webhookSecret'];
   createdAt: string;
   updatedAt: string;
 }
@@ -276,6 +286,27 @@ export interface TaskExecution {
    * 派发）为 null。
    */
   executorId?: string | null;
+  /**
+   * correctness #3（2026-12-02）：广播执行扇出的目标执行器行 id 集合。
+   * 广播行没有单一 `executorAddress`（N 台同时在跑），stale sweep 的活性判定
+   * 与产物上传鉴权都按本集合逐个比对；存量广播行与单播行为 null。
+   *
+   * ⚠️ **仅详情/报告端点填充**（`GET /tasks/:id/executions/:execId`、
+   * `GET .../report`）。列表端点（`GET /tasks/:id/executions`、
+   * `GET /tasks/executions/all`、`stats.recentExecutions`）走 PERF-03 读投影，
+   * 该列已在 `EXECUTION_LIST_EXCLUDED_COLUMNS` 里被排除——jsonb 最多 1000 个
+   * uuid ≈ 37 KB/行，一页 100 行 ≈ 3.7 MB，列表页从不渲染它。列表消费方必须按
+   * 「可能 undefined」处理；需要目标集合请取详情。
+   *
+   * 为什么不给列表另立一个不含该字段的类型：本类型同时服务列表与详情，拆成
+   * `Omit<TaskExecution, 'broadcastTargetIds'>` 只会把「可选」变成「不可读」，
+   * 而 20+ 处既有夹具/组件都按本类型书写，收益与改动面不成比例。真正的保证在
+   * 服务端——列表读投影连 SQL 都不选这一列，响应里该键**不出现**；字段本身
+   * optional，列表侧也确实无人填充它（全仓读取该列的只有 admin-api 的服务端
+   * 实体读路径 `readBroadcastTargetIds`）。将来列表若要展示目标集合，应走详情
+   * 端点或单列窄读面，而不是在列表行里复活整列。
+   */
+  broadcastTargetIds?: string[] | null;
   startTime?: string;
   endTime?: string;
   duration?: number;
@@ -318,6 +349,20 @@ export interface TaskExecution {
    * 后端 DTO 可能尚未回传该列：整个字段可缺省，消费方必须容忍 undefined。
    */
   result?: unknown;
+  // WEB-TYPE-FIELD-DRIFT 收缩：执行读面字段逐项从 TaskExecutionResponseDto 派生，
+  // optional 只表达「旧响应可能缺席」，类型语义仍由生成 schema 单一持有。
+  artifacts?: components['schemas']['TaskExecutionResponseDto']['artifacts'];
+  attemptSeq?: components['schemas']['TaskExecutionResponseDto']['attemptSeq'];
+  depsFiredAt?: components['schemas']['TaskExecutionResponseDto']['depsFiredAt'];
+  executeMode?: components['schemas']['TaskExecutionResponseDto']['executeMode'];
+  isBroadcast?: components['schemas']['TaskExecutionResponseDto']['isBroadcast'];
+  logObjectKey?: components['schemas']['TaskExecutionResponseDto']['logObjectKey'];
+  logStorage?: components['schemas']['TaskExecutionResponseDto']['logStorage'];
+  mutexGroupId?: components['schemas']['TaskExecutionResponseDto']['mutexGroupId'];
+  retryKind?: components['schemas']['TaskExecutionResponseDto']['retryKind'];
+  retryUserCount?: components['schemas']['TaskExecutionResponseDto']['retryUserCount'];
+  task?: components['schemas']['TaskExecutionResponseDto']['task'];
+  version?: components['schemas']['TaskExecutionResponseDto']['version'];
   createdAt: string;
 }
 
@@ -465,6 +510,16 @@ export type TaskListParams = {
 export const TASK_LIST_PAGE_SIZE = 100;
 
 /**
+ * R22/task-89（P3）：任务列表的单次请求超时。
+ *
+ * 全局 `client` 的 30s 超时 + 传输层「网络层失败重试 1 次」⇒ 无响应场景最坏
+ * 30s + 1s + 30s ≈ 61s 骨架屏。列表读面是首屏关键路径，用户会把「等 61s」
+ * 误读成页面卡死。10s 对一页 ≤100 条的任务摘要足够；保留传输层重试，弱网
+ * 下的成功率不降（最坏 10s + 1s + 10s ≈ 21s）。
+ */
+export const TASK_LIST_TIMEOUT_MS = 10_000;
+
+/**
  * R-10/F-10（DEEP_REVIEW 0ef3bbe）: listAll 分页并发度。从 6 降到 3——
  * 千级任务时 6 并发 = 请求风暴；3 并发在 DAG/依赖下拉场景下仍可接受，
  * 且配合 React Query staleTime=60s 会话内只拉一次。后续如后端增加
@@ -537,7 +592,8 @@ function taskListRequestConfig(params: TaskListParams | undefined, signal?: Abor
   const normalized: TaskListParams | undefined = params
     ? withExplicitCursor(params)
     : params;
-  return signal ? { params: normalized, signal } : { params: normalized };
+  const config = { params: normalized, timeout: TASK_LIST_TIMEOUT_MS };
+  return signal ? { ...config, signal } : config;
 }
 
 /**
@@ -557,6 +613,32 @@ function invalidTaskListResponse(reason: string): Error {
   return new Error(
     i18n.t('taskList.invalidResponse', { reason }),
   );
+}
+
+/**
+ * R22/task-89（P2）：单页分页信封的运行时形状校验。
+ *
+ * `client` 只把 JSON body 原样返回，TS 的 `as Promise<PageResult<T>>` 是纯
+ * 编译期断言——后端契约漂移/网关改包成 `{}`、`null` 或非 JSON 时，读侧
+ * `data?.items ?? []` 会把「读坏了」误读成「真的没有任务」。这里在 API 层
+ * 就抛错，页面走既有 StateError，绝不返回假空列表。
+ *
+ * 只校验不变量（items 数组、total 非负整数）；page/pageSize 的严格一致性
+ * 仍由 `listAllTasks` 的 `validateTaskListPage` 负责。
+ */
+function assertTaskPageShape<T>(result: unknown, page: number): asserts result is PageResult<T> {
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    Array.isArray(result) ||
+    !Array.isArray((result as { items?: unknown }).items)
+  ) {
+    throw invalidTaskListResponse(i18n.t('taskList.itemsNotArray', { page }));
+  }
+  const total = (result as { total?: unknown }).total;
+  if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) {
+    throw invalidTaskListResponse(i18n.t('taskList.totalNotNumber', { page }));
+  }
 }
 
 function throwIfTaskListAborted(signal?: AbortSignal): void {
@@ -823,8 +905,11 @@ export function resolveExportFilename(
 }
 
 export const tasksApi = {
-  list: (params?: TaskListParams, signal?: AbortSignal) =>
-    client.get('/tasks', taskListRequestConfig(params, signal)) as Promise<PageResult<Task>>,
+  list: async (params?: TaskListParams, signal?: AbortSignal): Promise<PageResult<Task>> => {
+    const result: unknown = await client.get('/tasks', taskListRequestConfig(params, signal));
+    assertTaskPageShape<Task>(result, params?.page ?? 1);
+    return result;
+  },
   listAll: listAllTasks,
   get: (id: string, signal?: AbortSignal) =>
     signal
@@ -914,14 +999,17 @@ export const tasksApi = {
     if (options?.consumeNextFirePoint === true) body.consumeNextFirePoint = true;
     return client.post(`/tasks/${id}/trigger`, body);
   },
-  executions: (
+  executions: async (
     id: string,
     p?: { page?: number; pageSize?: number; status?: string },
     signal?: AbortSignal,
-  ) =>
-    signal
-      ? client.get(`/tasks/${id}/executions`, { params: p, signal }) as Promise<PageResult<TaskExecution>>
-      : client.get(`/tasks/${id}/executions`, { params: p }) as Promise<PageResult<TaskExecution>>,
+  ): Promise<PageResult<TaskExecution>> => {
+    const result: unknown = await (signal
+      ? client.get(`/tasks/${id}/executions`, { params: p, signal })
+      : client.get(`/tasks/${id}/executions`, { params: p }));
+    assertTaskPageShape<TaskExecution>(result, p?.page ?? 1);
+    return result;
+  },
   // F-29（DEEP_REVIEW 0ef3bbe）：原 executionsWithStatus 与上方 executions 逐字节相同
   // （同 GET /tasks/:id/executions），已删除；唯一调用方 queries.ts useExecutionRetryChain
   // 改用 executions 传 status/page/pageSize。
@@ -948,6 +1036,18 @@ export const tasksApi = {
   // delete 四处）。因此返回类型必须暴露 per-item error，调用方才能区分
   // 「20 项全成」与「20 项里 7 项被拒」。此前声明为隐式 void，UI 无条件弹
   // 成功提示，属静默的部分失败。
+  /**
+   * POST /api/tasks/dag/trigger-roots —— 只触发子图内零前驱的根节点。
+   * 服务层注入 `_dagRunId`；非根节点由根执行终态经依赖扇出自动触发。
+   */
+  triggerDagRoots: (
+    taskIds: string[],
+    params?: Record<string, unknown>,
+  ) =>
+    client.post('/tasks/dag/trigger-roots', {
+      taskIds,
+      ...(params ? { params } : {}),
+    }) as Promise<TriggerDagRootsResult>,
   batchTrigger: (taskIds: string[]) =>
     client.post('/tasks/batch/trigger', { taskIds }) as Promise<BatchItemResult[]>,
   batchPause: (taskIds: string[]) =>
@@ -981,10 +1081,10 @@ export const tasksApi = {
    * （并断言删除可用），使"不带参数"成为本函数自己的保证，而非某个库版本的
    * 未成文行为——旧路径逐字节不变是硬要求，不该押在别人身上。
    */
-  allExecutions: (
+  allExecutions: async (
     params?: { page?: number; pageSize?: number; status?: string; taskId?: string; taskName?: string; startTime?: string; endTime?: string; executorAddress?: string; projectId?: string; runtime?: string; triggerType?: string; cursor?: string },
     signal?: AbortSignal,
-  ) => {
+  ): Promise<PageResult<TaskExecution>> => {
     // 显式归一：三态里的第 ① 态落在这里，二/三态（含空串）原样透传。
     // 注意判据是 `=== undefined` 而不是 `!params.cursor`——后者会把空串一起删掉。
     let query = params;
@@ -993,9 +1093,11 @@ export const tasksApi = {
       void _omit;
       query = rest;
     }
-    return signal
-      ? client.get('/tasks/executions/all', { params: query, signal }) as Promise<PageResult<TaskExecution>>
-      : client.get('/tasks/executions/all', { params: query }) as Promise<PageResult<TaskExecution>>;
+    const result: unknown = await (signal
+      ? client.get('/tasks/executions/all', { params: query, signal })
+      : client.get('/tasks/executions/all', { params: query }));
+    assertTaskPageShape<TaskExecution>(result, query?.page ?? 1);
+    return result;
   },
   /**
    * GET /tasks/executions/export —— **全量**执行记录 CSV（后端 4cc26327，真流式）。

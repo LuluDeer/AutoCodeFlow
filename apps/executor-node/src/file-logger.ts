@@ -16,23 +16,128 @@ import { enforceInterpreterPoolLimits } from './interpreters';
 // 经 config.workDir（读 process.env 的 getter）重算，/config/reload 热更
 // workDir 后写路径与 routes/logs.ts 的读路径同步切换，不再于模块加载期固化
 // 导致写旧目录、读新目录的分裂。
+/** 2026-12-03（第十一轮⑤）：日志目录（含按日期子目录）的创建权限。 */
+export const LOG_DIR_MODE = 0o700;
+/** 2026-12-03（Round 2 task-12）：日志**文件**的创建权限。
+ *
+ *  第十一轮⑤ 的提交说明写的是「目录 0700、文件 0600」，但代码里只有目录那一半：
+ *  三处写盘都没传 mode，实测（umask 022）日志文件落成 **0644**。目录 0700 挡住了
+ *  「遍历进来」，但同 UID 的另一进程（另一个执行器实例 / 同机运维脚本）与任何
+ *  被复制出去的备份仍可读任务日志——而任务日志正是最可能含业务数据与凭据输出的
+ *  文件。这里补齐文件侧，语义与 python 侧 `os.chmod(..., 0o600)` 同款。 */
+export const LOG_FILE_MODE = 0o600;
+
+/** 已在本进程内加固过的目录（避免每次 append 都 chmod；热更 workDir 后新目录
+ *  自然不在集合里，会重新加固）。 */
+const hardenedLogDirs = new Set<string>();
+
+/**
+ * 创建日志目录并确保 0700（仅属主可读写/进入）。
+ *
+ * 安全动机：任务日志可能含业务数据/凭据输出；旧实现 `mkdirSync(..., {recursive:
+ * true})` 落成 0755（受 umask 影响），同机其他用户可读。对**已存在**的旧目录也
+ * 做一次 best-effort chmod（升级前的 0755 目录同样收紧）。
+ *
+ * 平台差异：win32 的 chmod 只映射只读位，不存在 POSIX 0700 ACL 语义——显式
+ * 跳过 chmod（`mkdir` 本身仍创建目录），与仓库既有「win32 无 ulimit 原语则
+ * 跳过」的守卫风格一致。失败只 warn 一次（目录仍可用，不阻断任务日志）。
+ */
+function ensureLogDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: LOG_DIR_MODE });
+  if (process.platform === 'win32' || hardenedLogDirs.has(dir)) return;
+  hardenedLogDirs.add(dir);
+  try {
+    fs.chmodSync(dir, LOG_DIR_MODE);
+  } catch (error: unknown) {
+    logger.warn(
+      `Failed to set 0700 on log directory ${dir}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
 function getLogsDir(): string {
   const dir = path.join(config.workDir, 'logs');
-  fs.mkdirSync(dir, { recursive: true });
+  ensureLogDir(dir);
   return dir;
 }
 
-function formatDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+/**
+ * 已加固为 0600 的日志文件（进程内集合，避免每次 append 都 chmod）。
+ * 与 `hardenedLogDirs` 同构：热更 workDir 后的新文件自然不在集合里。
+ */
+const hardenedLogFiles = new Set<string>();
+
+/**
+ * 把一个**已存在**的日志文件收紧到 0600（仅属主可读写）。
+ *
+ * 为什么需要单独一步：`appendFile`/`appendFileSync` 的 `mode` 只在**文件被创建**
+ * 时生效（POSIX open(2) 语义），对升级前已落盘的 0644 旧文件完全无效。故首次
+ * 写入每个文件时补一次 chmod——与目录侧「旧 0755 目录同样收紧」的承诺对齐。
+ *
+ * 平台差异与失败姿态同 `ensureLogDir`：win32 跳过（chmod 只映射只读位），
+ * 失败只 warn 一次且不阻断写入（日志可写性优先于权限收紧）。
+ */
+function ensureLogFileMode(filePath: string): void {
+  if (process.platform === 'win32' || hardenedLogFiles.has(filePath)) return;
+  hardenedLogFiles.add(filePath);
+  try {
+    fs.chmodSync(filePath, LOG_FILE_MODE);
+  } catch (error: unknown) {
+    // 文件尚未创建（首次写入前）：不 warn——创建时的 mode 会生效。
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    logger.warn(
+      `Failed to set 0600 on log file ${filePath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/**
+ * 日键（日志分片目录名 `YYYY-MM-DD`）——**显式 UTC 存储口径**。
+ *
+ * 为什么是 UTC（审计 `dead-code.md` C-12-D4 / `executor-runtime.md` 发现 9）：
+ * admin 侧 `modules/task/log-retention/log-partition.util.ts::partitionDayLiteral`
+ * 是 `execution_log_lines` 日分区的唯一日键来源，取的是 `toISOString().slice(0,10)`
+ * ＝ **UTC 日历日**；本文件此前用 `getFullYear/getMonth/getDate`＝**本机时区**。
+ * 于是东八区 00:30 的同一瞬间：node 日志分片落在 D+1、admin 的日分区与保留清理
+ * 落在 D —— 两侧的保留边界与分片切换整整差一天。
+ *
+ * 统一到 UTC 后：同一瞬间两侧日键恒等，且与进程 TZ 无关（改 TZ 不会把新日志写进
+ * 另一个目录）。**展示层不动**——给人看的日期（admin-web / CLI）仍按本地时区
+ * 渲染；本函数只服务「落盘目录名」这一个用途。
+ *
+ * ## 历史分区/分片名兼容（只改「今天起」的生成，旧目录按原名清理）
+ * 已落盘的 `logs/<YYYY-MM-DD>/` 目录名由旧实现按**本机时区**生成（东八区下与本机
+ * 日历日一致）。这些目录**不重命名、不迁移、不回填**——改名会让读路径与保留清理
+ * 同时错过旧目录（等于丢历史日志）：
+ *  - 读：`routes/logs.ts` 把 `logs/` 下全部条目按名字倒序扫描后逐个找目标文件，
+ *    不依赖「当前日键」（两种命名都在扫描面内，天然兼容）；
+ *  - 清理：`deleteOldLogs` 按目录名解析日期——已同步改成 `Date.UTC` 解析
+ *    （见该函数），使「UTC 键目录」的年龄按 UTC 零点计（此前用
+ *    `new Date(y, m-1, d)`＝本机零点，东八区会把 UTC 键目录算老 8h、提前一天删）；
+ *    旧的本机键目录在 UTC 口径下最多偏一天，仍按保留期正常回收，不会漏删也不会
+ *    越界早删。
+ * 即：**命名口径只向前生效**，历史目录沿用原名被读、被清理。
+ */
+export function logDateKey(date: Date = new Date()): string {
+  // C-12-D4：非法 Date 直接拒绝——旧实现会让 `NaN-NaN-NaN` 变成一个真实的目录名，
+  // 清理侧 /^(\d{4})-(\d{2})-(\d{2})$/ 不匹配 ⇒ 该目录永远不被回收。
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError(`日志日键：无效日期（${String(date)}）`);
+  }
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
 export function getLogFilePath(executionId: string, date?: Date): string {
-  const dateStr = date ? formatDate(date) : formatDate(new Date());
+  const dateStr = logDateKey(date ?? new Date());
   const dateDir = path.join(getLogsDir(), dateStr);
-  fs.mkdirSync(dateDir, { recursive: true });
+  ensureLogDir(dateDir);
   return path.join(dateDir, `${executionId}.log`);
 }
 
@@ -66,6 +171,11 @@ export function getPinnedLogFilePath(executionId: string): string | undefined {
 // free; an explicit flush covers shutdown, read-back and tests.
 const FLUSH_INTERVAL_MS = 200;
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/** 第十一轮④：单次 flush 的默认轮次/时间预算（config 可覆盖）。 */
+const DEFAULT_FLUSH_MAX_ROUNDS = 8;
+const DEFAULT_FLUSH_TIME_BUDGET_MS = 2_000;
+/** 停机 flush 的兜底超时（config.logFlushShutdownTimeoutMs 缺省时使用）。 */
+const DEFAULT_FLUSH_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 const pendingWrites = new Map<string, string>();
 let flushTimer: NodeJS.Timeout | null = null;
@@ -79,25 +189,118 @@ function scheduleFlush(): void {
   flushTimer.unref?.();
 }
 
-export async function flushLogs(): Promise<void> {
-  const run = flushing.then(async () => {
+export interface FlushLogsOptions {
+  /**
+   * 单次 flush 最多处理几「轮」快照（每轮 = 当前 pendingWrites 的全量快照）。
+   * 生产者持续 append 时，旧实现的 `while (pendingWrites.size > 0)` 可能永不返回
+   * ——固定 200ms 定时器被单次调用永久占住，后续 flush 全部排队。现在到轮次
+   * 上限即返回；未写入的内容仍留在 pendingWrites，由下个周期继续（不丢数据）。
+   */
+  maxRounds?: number;
+  /** 单次 flush 的时间预算（毫秒）；每轮开始前检查，至少保证跑完第一轮。 */
+  timeBudgetMs?: number;
+  /** 墙钟注入（测试用；默认 Date.now）。 */
+  now?: () => number;
+}
+
+function positiveIntOr(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.floor(value));
+}
+
+/**
+ * 把 pendingWrites 刷到磁盘（有界版）。
+ *
+ * 返回时**不保证** pendingWrites 为空：达到 maxRounds/timeBudget 即返回，剩余
+ * 内容等下一次调用。每轮的「取快照 → 清空 → 写入」顺序保证本轮新增的 append
+ * 落在下一轮，不会因为 clear 覆盖而丢数据。
+ */
+export async function flushLogs(options: FlushLogsOptions = {}): Promise<void> {
+  const maxRounds = positiveIntOr(
+    options.maxRounds ?? config.logFlushMaxRounds,
+    DEFAULT_FLUSH_MAX_ROUNDS,
+  );
+  const timeBudgetMs = positiveIntOr(
+    options.timeBudgetMs ?? config.logFlushTimeBudgetMs,
+    DEFAULT_FLUSH_TIME_BUDGET_MS,
+  );
+  const now = options.now ?? Date.now;
+  // 第十一轮④：即便上一轮 run 意外 reject（当前实现逐文件 catch，理论不抛），
+  // 也必须把 `flushing` 链恢复成 resolved，否则后续 flushLogs 会在 .then 入口
+  // 直接继承 rejected 状态而永远不写盘。
+  const previous = flushing.catch(() => undefined);
+  const run = previous.then(async () => {
+    const startedAt = now();
+    let rounds = 0;
     while (pendingWrites.size > 0) {
+      if (rounds >= maxRounds) break;
+      // 至少跑完第一轮：即使预算极小也让本周期有进展，避免「预算=0 时永不写」。
+      if (rounds > 0 && now() - startedAt >= timeBudgetMs) break;
       const batch = [...pendingWrites.entries()];
       pendingWrites.clear();
       for (const [filePath, content] of batch) {
         try {
-          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-          await fs.promises.appendFile(filePath, content);
+          await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: LOG_DIR_MODE });
+          // mode 只在**创建**时生效（POSIX open(2)），旧文件靠 ensureLogFileMode 收紧。
+          await fs.promises.appendFile(filePath, content, { mode: LOG_FILE_MODE });
+          ensureLogFileMode(filePath);
         } catch (error: unknown) {
           logger.error(
             `Failed to append log ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
+      rounds += 1;
     }
   });
-  flushing = run;
+  flushing = run.catch(() => undefined);
   await run;
+}
+
+/**
+ * 第十一轮④：停机排空——不设轮次/时间上限地 flush，但用 timeoutMs 兜底。
+ *
+ * 语义：停机路径 stopLogWriter 后不再有 200ms 定时器接手剩余内容，所以必须
+ * 「尽力一次排空」；同时 SIGTERM 不能被病态磁盘（NFS 挂起等）永久拖住——超时
+ * 记 warn 并返回 false，调用方继续停机流程（与「best effort」原语义一致，只是
+ * 把无界等待换成有界）。
+ *
+ * ⚠ 超时只解除**等待**，不取消写盘：后台 flush 仍持有 pendingWrites 快照继续
+ * 尝试（其 Promise 也无法被取消）。进程随后 exit 时未完成的写盘可能丢失——
+ * 这是「不永久拖住 SIGTERM」与「尽力排空」的取舍，已在 warn 文案中写明。
+ */
+export async function flushLogsWithTimeout(timeoutMs?: number): Promise<boolean> {
+  const safeTimeout = positiveIntOr(
+    timeoutMs ?? config.logFlushShutdownTimeoutMs,
+    DEFAULT_FLUSH_SHUTDOWN_TIMEOUT_MS,
+  );
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  const result = await Promise.race([
+    flushLogs({
+      maxRounds: Number.MAX_SAFE_INTEGER,
+      timeBudgetMs: Number.MAX_SAFE_INTEGER,
+    }).then(
+      () => 'done' as const,
+      () => 'error' as const,
+    ),
+    new Promise<'timeout'>((resolve) => {
+      timeoutHandle = setTimeout(() => resolve('timeout'), safeTimeout);
+      timeoutHandle.unref?.();
+    }),
+  ]);
+  if (timeoutHandle) clearTimeout(timeoutHandle);
+  if (result === 'timeout') {
+    logger.warn(
+      `[log] flushLogs timed out after ${safeTimeout}ms during shutdown — ` +
+        'continuing shutdown (remaining buffered log entries may be lost)',
+    );
+    return false;
+  }
+  if (result === 'error') {
+    logger.warn('[log] flushLogs failed during shutdown — continuing shutdown');
+    return false;
+  }
+  return true;
 }
 
 export function stopLogWriter(): void {
@@ -189,7 +392,9 @@ export function appendLog(executionId: string, content: string): void {
  *  content on disk immediately (tests, read-back helpers). */
 export function appendLogSync(executionId: string, content: string): void {
   const filePath = pinnedLogPaths.get(executionId) ?? getLogFilePath(executionId);
-  fs.appendFileSync(filePath, content + '\n');
+  // 第十一轮⑤ 承诺的「文件 0600」：mode 管新建，ensureLogFileMode 管既有文件。
+  ensureLogFileMode(filePath);
+  fs.appendFileSync(filePath, content + '\n', { mode: LOG_FILE_MODE });
   // A-4: 同步写绕过缓冲——作废缓存尺寸，让下一次 appendLog 重新 stat。
   trackedLogSizes.delete(filePath);
 }
@@ -246,12 +451,16 @@ export async function deleteOldLogs(retentionDays: number): Promise<number> {
       [...pinnedLogPaths.values()].map((p) => path.resolve(path.dirname(p))),
     );
     for (const dateDir of dateDirs) {
-      // Directory names are YYYY-MM-DD (see formatDate) — stat.birthtime is
+      // Directory names are YYYY-MM-DD (see logDateKey) — stat.birthtime is
       // unreliable on Linux (often falls back to mtime/epoch), so derive the
       // age from the directory name instead.
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateDir);
       if (!m) continue;
-      const dirTime = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+      // C-12-D4：日键是 **UTC** 口径（logDateKey），年龄也必须按 UTC 零点计。
+      // 旧实现 `new Date(y, m-1, d)` 取的是本机零点：东八区下把一个 UTC 键目录
+      // 算老 8h，跨零点前后会**提前一天**把它删掉（保留期少一天）。历史目录
+      // （旧实现按本机时区命名）在 UTC 口径下最多偏一天，仍在保留期内正常回收。
+      const dirTime = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
       if (Number.isNaN(dirTime) || dirTime >= cutoff) continue;
       const dirPath = path.resolve(path.join(logsDir, dateDir));
       if (pinnedDirs.has(dirPath)) {
@@ -413,6 +622,25 @@ export interface ActiveWorkdirSet {
    * 也不删活 venv）。
    */
   venvDirNames?: Set<string>;
+  /**
+   * 发现 7（P2）：活跃执行用到的 `.git_cache` **分片目录名**（`repoDirName(repoUrl)`
+   * ＝ `<repoBaseName>-<sha256(repoUrl).slice(0,12)>`，例 `src1-121fa4020eb1`）。
+   *
+   * 为什么必须单独一套（不能复用 `taskIds`）：`.git_cache` 的子目录名由仓库 URL
+   * 派生，与 taskId **结构上不可能相等**。旧实现让两组缓存共用 `taskIds`，于是
+   * 注释声明的 E-08 保护对 `.git_cache` **完全失效**：TTL 清扫会把「mtime 超期
+   * 但此刻正在被 checkout 使用」的 bare 缓存删掉（叠加失败路径不刷新 mtime，
+   * 这种形态是常态），在飞的 `git --work-tree=... checkout` 随之失败或产出残缺
+   * 文件树。
+   *
+   * 与 `venvDirNames` 完全同款的「单一派生点」纪律：目录名的派生只在
+   * `routes/execute.ts` 用 `git-cache.ts::repoDirName`（唯一事实源）做一处，清扫
+   * 侧只比对、绝不自行反推 URL/哈希。
+   *
+   * 可选 + fail-safe：缺席（旧注册方）⇒ `.git_cache` 分片**一律不删**（liveness
+   * 未知，宁可留垃圾也不删正在 checkout 的缓存），与 `venvDirNames` 同语义。
+   */
+  gitCacheDirNames?: Set<string>;
 }
 let activeWorkdirProvider: () => ActiveWorkdirSet = () => ({ executionIds: new Set(), taskIds: new Set() });
 export function registerActiveWorkdirProvider(fn: () => ActiveWorkdirSet): void {
@@ -591,10 +819,11 @@ async function removeOrphanCallbackMetaFiles(callbackDir: string, nowMs: number)
  *  让路；语义（保护集、keepNewest、TTL）逐字节不变。 */
 export async function cleanupWorkDir(
   ttlDays: number = CLEANUP_TTL_DAYS,
-): Promise<{ workDirs: number; caches: number; packages: number; deadLetters: number; orphanMetaFiles: number; metaFiles: number }> {
+): Promise<{ workDirs: number; caches: number; cachesProtected: number; packages: number; deadLetters: number; orphanMetaFiles: number; metaFiles: number }> {
   const cutoff = Date.now() - ttlDays * 24 * 60 * 60 * 1000;
   let workDirs = 0;
   let caches = 0;
+  let cachesProtected = 0;
   let packages = 0;
   let deadLetters = 0;
   let orphanMetaFiles = 0;
@@ -602,7 +831,8 @@ export async function cleanupWorkDir(
 
   // E-08: 活跃执行保护——liveness 未知（provider 抛错/返回空）时删 Nothing
   // （fail-safe，对齐 python maintenance._live_workdir_names）；否则跳过活跃
-  // executionId 的工作目录及其关联的 .node_modules/.git_cache 分片（按 taskId）。
+  // executionId 的工作目录及其关联的缓存分片（`.node_modules` 按 taskId、
+  // `.git_cache` 按 repoDirName——两组口径不同，见下方第 2 段）。
   let active: ActiveWorkdirSet | null = null;
   try {
     const probe = activeWorkdirProvider();
@@ -617,10 +847,14 @@ export async function cleanupWorkDir(
       'cleanupWorkDir: active execution probe unavailable (liveness unknown) — ' +
       'skipping all deletions (fail-safe)',
     );
-    return { workDirs: 0, caches: 0, packages: 0, deadLetters: 0, orphanMetaFiles: 0, metaFiles: 0 };
+    return { workDirs: 0, caches: 0, cachesProtected: 0, packages: 0, deadLetters: 0, orphanMetaFiles: 0, metaFiles: 0 };
   }
   const activeExecIds = active.executionIds;
   const activeTaskIds = active.taskIds;
+  // 发现 7（P2）：`.git_cache` 的分片名是 `repoDirName(repoUrl)`，与 taskId 结构上
+  // 不可能相等——必须用 provider 单独派生的一套目录名。缺席 ⇒ 该目录一个都不删
+  // （fail-safe：liveness 未知，宁可留垃圾也不删正在 checkout 的 bare 缓存）。
+  const activeGitCacheDirNames = active.gitCacheDirNames;
 
   try {
     // 1. Task workdirs: any top-level entry that is not infrastructure.
@@ -643,20 +877,43 @@ export async function cleanupWorkDir(
     }
 
     // 2. Shared caches (.git_cache, .node_modules): drop entries unused past TTL
-    //    —但永远不删活跃 task 的分片（活跃任务正在用，删了会让它在下次依赖安装
+    //    —但永远不删活跃执行的分片（活跃任务正在用，删了会让它在下次依赖安装
     //    时全量重装或失败；liveness 未知已被上面的 fail-safe 拦下）。
-    for (const cacheDirName of ['.git_cache', '.node_modules']) {
+    //
+    //    发现 7：**两组缓存的目录名派生源不同，保护集必须分开取**。
+    //    `.node_modules/<taskId>` 的目录名就是 taskId；`.git_cache/<repoDirName>`
+    //    的目录名是 `<repoBase>-<sha12>`。旧实现让两者共用 activeTaskIds，
+    //    于是 `.git_cache` 的「相等判断」恒假 ⇒ E-08 保护对该目录**完全失效**，
+    //    正在被 checkout 的 bare 缓存会被 TTL 删掉。
+    //    「因为活跃保护而跳过」与「正常按 TTL 删除」分开计数/告警：前者不是回收
+    //    成果，把它算进 caches 会让「缓存一直涨、清理却在报成功」这种形态看不出来。
+    for (const cacheDirName of ['.git_cache', '.node_modules'] as const) {
       const cacheBase = path.join(config.workDir, cacheDirName);
+      // 口径同源纪律：`.git_cache` → repoDirName()（execute.ts 单一派生点），
+      // `.node_modules` → taskId。undefined 表示派生源缺席 ⇒ 该目录 fail-safe 不删。
+      const protectNames: Set<string> | undefined =
+        cacheDirName === '.git_cache' ? activeGitCacheDirNames : activeTaskIds;
+      if (!protectNames) {
+        logger.warn(
+          `cleanupWorkDir: no active-shard protection set for ${cacheDirName} (liveness unknown) — skipping its TTL sweep (fail-safe)`,
+        );
+        continue;
+      }
       let subEntries: fs.Dirent[];
       try {
         subEntries = await fs.promises.readdir(cacheBase, { withFileTypes: true });
       } catch {
         continue;
       }
+      const protectedNames: string[] = [];
       for (const sub of subEntries) {
         const subTarget = path.join(cacheBase, sub.name);
-        // E-08: 活跃分片保护——taskId 命中的 .git_cache/.node_modules 子目录保留。
-        if (sub.isDirectory() && activeTaskIds.has(sub.name)) continue;
+        // E-08: 活跃分片保护——命中该目录对应派生口径的保护集即保留。
+        if (sub.isDirectory() && protectNames.has(sub.name)) {
+          cachesProtected++;
+          protectedNames.push(sub.name);
+          continue;
+        }
         try {
           const stat = await fs.promises.stat(subTarget);
           if (stat.mtimeMs < cutoff) {
@@ -666,6 +923,11 @@ export async function cleanupWorkDir(
             }
           }
         } catch { /* raced — skip */ }
+      }
+      if (protectedNames.length > 0) {
+        logger.info(
+          `cleanupWorkDir: kept ${protectedNames.length} live ${cacheDirName} shard(s) from the TTL sweep: ${protectedNames.join(', ')}`,
+        );
       }
     }
 
@@ -770,7 +1032,7 @@ export async function cleanupWorkDir(
     );
   }
 
-  return { workDirs, caches, packages, deadLetters, orphanMetaFiles, metaFiles };
+  return { workDirs, caches, cachesProtected, packages, deadLetters, orphanMetaFiles, metaFiles };
 }
 
 const MAX_PKG_UPDATES = 3;
@@ -832,6 +1094,14 @@ export function startWorkDirCleanup(ttlDays: number = CLEANUP_TTL_DAYS): void {
           `Workdir cleanup removed ${total} item(s): ${r.workDirs} workdir(s), ${r.caches} cache entr(ies), ${r.packages} package(s), ${r.deadLetters} dead-letter file(s), ${r.orphanMetaFiles} orphan meta file(s), ${r.metaFiles} meta file(s)`,
         );
       }
+      // 发现 7：把「活跃保护跳过」单独记账——它不计入上面的回收总数（那会让
+      // 「缓存只增不减、清理却一路报成功」看不出来），但必须可见：持续 >0 意味着
+      // TTL 清扫对这个仓库/任务已经失效（例如 TTL 短于一次长 checkout）。
+      if (r.cachesProtected > 0) {
+        logger.info(
+          `Workdir cleanup skipped ${r.cachesProtected} cache shard(s) protected by active executions (not counted as removed)`,
+        );
+      }
       // P2：磁盘水位（TTL 基于 mtime，磁盘在 TTL 窗口内被撑满时无主动应对）。
       // 告警水位 → 减半 TTL 立即再跑一轮紧急清理（回收刚生成的过期垃圾）；
       // 临界水位 → 除紧急清理外，accept 阶段会拒新任务（execute.ts 同源读取）。
@@ -845,7 +1115,14 @@ export function startWorkDirCleanup(ttlDays: number = CLEANUP_TTL_DAYS): void {
           emergency.workDirs + emergency.caches + emergency.packages +
           emergency.deadLetters + emergency.orphanMetaFiles + emergency.metaFiles;
         if (eTotal > 0) {
-          logger.warn(`Emergency cleanup removed ${eTotal} item(s)`);
+          // 发现 7：紧急轮同样区分「删除」与「活跃保护跳过」——磁盘临界时
+          // 「扫了但没删」是最该被看见的信号（缓存被活跃执行钉住，需要人工介入）。
+          logger.warn(
+            `Emergency cleanup removed ${eTotal} item(s)` +
+            (emergency.cachesProtected > 0
+              ? `; kept ${emergency.cachesProtected} cache shard(s) protected by active executions`
+              : ''),
+          );
         }
       } else if (usage >= DISK_WARN_PERCENT) {
         logger.warn(

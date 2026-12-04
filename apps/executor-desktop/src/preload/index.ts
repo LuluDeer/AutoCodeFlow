@@ -1,12 +1,723 @@
+/** ALLOW: L-BRIDGE 字段白名单新增 forkSession/revertFile/projectLocalStep.stepId 投影与会话生命周期通道，非注释行 928>900；拆分桥面属独立任务。 */
 import { contextBridge, ipcRenderer } from 'electron';
 // R102-A1：桥形参归一（fail-closed）。签名只是类型声明，运行时可以是任何形状
 // ——主进程的 sender 闸只校验 frame，不校验参数，所以这里先收成
 // string / number / boolean 再投递（理由见 bridge-args.ts 文件头）。
-import { asBool, asLineNumber, asString, MAX_CLIPBOARD_ARG } from './bridge-args';
+import { asBool, asLineNumber, asString, MAX_CLIPBOARD_ARG, MAX_STRING_ARG } from './bridge-args';
+// 启停结果投影外提（零依赖，裸 node 可驱动真分支）：retryable 只认严格 true。
+import { localAppFailureEnvelope, projectLocalAppControl } from './local-app-control-view';
+// R23：switch-tab 早到消息缓冲（纯逻辑，裸 Node selftest 直接驱动真分支）。
+import { createSwitchTabBuffer } from '../main/switch-tab-buffer';
+
+/**
+ * P3 首帧主题防闪：页面脚本（theme-init）执行前，在 preload 阶段**同步**取一次
+ * 已加载的 config.theme 三态快照。主进程只回 light/dark/system 之一；这里再
+ * 按值域白名单收一次（非法值一律 null → theme-init 回落 system），绝不把整份
+ * 配置或任何 token 字段过桥。sendSync 只在启动期发生一次，不进热路径。
+ */
+const bootTheme: 'light' | 'dark' | 'system' | null = (() => {
+  try {
+    const raw = ipcRenderer.sendSync('theme:boot-snapshot');
+    return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : null;
+  } catch {
+    return null;
+  }
+})();
+
+// R23：新窗深链的「早到消息」缓冲。新建主窗时主进程在 did-finish-load 后立即
+// send，但真机实测它仍可能早于 App 的 useEffect 订阅 onSwitchTab（React 尚未
+// 挂载完成），旧实现只有 ipcRenderer.on 订阅，消息直接丢失。这里在 preload
+// 顶层先挂一条常驻监听：无订阅者时只留最后一条（有界），订阅时补投并清空；
+// 有订阅者时直接分发。preload 随页面重载重新求值，缓冲不跨导航存活。
+const switchTabBuffer = createSwitchTabBuffer<unknown>();
+ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
+  switchTabBuffer.push(raw);
+});
+
+/** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
+ *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
+ *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
+const SWITCH_TAB_VALUES = ['status', 'config', 'history', 'apps'];
+const SWITCH_TAB_FILTERS = ['success', 'failed', 'running'];
+const SWITCH_TAB_FIELD_MAX = 256;
+
+function switchTabField(raw: Record<string, unknown>, key: string): string | undefined {
+  const value = raw[key];
+  return typeof value === 'string' && value.trim() !== '' && value.length <= SWITCH_TAB_FIELD_MAX
+    ? value.trim()
+    : undefined;
+}
+
+function normalizeSwitchTabPayload(raw: unknown): string | {
+  tab: string;
+  historyExecutionId?: string;
+  historyTaskQuery?: string;
+  historyStatusFilter?: string;
+} {
+  const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+  const tab = typeof raw === 'string' ? raw : obj?.tab;
+  if (typeof tab !== 'string' || !SWITCH_TAB_VALUES.includes(tab)) return '';
+  if (!obj) return tab;
+  const payload: {
+    tab: string;
+    historyExecutionId?: string;
+    historyTaskQuery?: string;
+    historyStatusFilter?: string;
+  } = { tab };
+  const id = switchTabField(obj, 'historyExecutionId');
+  const query = switchTabField(obj, 'historyTaskQuery');
+  const status = obj.historyStatusFilter;
+  if (id) payload.historyExecutionId = id;
+  if (query) payload.historyTaskQuery = query;
+  if (SWITCH_TAB_FILTERS.includes(String(status))) payload.historyStatusFilter = String(status);
+  return Object.keys(payload).length > 1 ? payload : tab;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// L-BRIDGE：本地 Agent 工作台桥。preload 是 IPC 返回值的最后一道字段白名单，
+// 主进程即便被污染，多出来的键（apiKey/baseUrl 原文/toolArgs/凭据字段）也不会
+// 进入 renderer。这里只放同形投影，不 import renderer 类型（独立 tsconfig）。
+// ─────────────────────────────────────────────────────────────────────────────
+// retryable 只出现在失败支，且只由 503 停机拒绝置 true（见 local-app-control-view.ts）。
+type LocalAgentResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; retryable?: true };
+type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
+type LocalStepKind = 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
+type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
+
+interface LocalSessionSummaryView {
+  id: string;
+  title: string;
+  goal: string;
+  workspaceRoot: string; // 仅 basename；绝对路径只在 pickWorkspace 成功回传
+  workspaceHash?: string; // FNV-1a 短 hash，renderer 区分同名目录用
+  resumeState?: string; // 冷恢复排队态
+  resumeQueuePosition?: number;
+  resumeQueueTotal?: number;
+  status: LocalSessionStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  model: string;
+  error?: string;
+  lastFailure?: LocalFailureView;
+}
+interface LocalFailureView {
+  code: 'llm_unauthorized' | 'llm_unreachable' | 'approval_denied' | 'aborted' | 'tool_failed' | 'executor_restart' | 'unknown';
+  stage: 'preflight' | 'plan' | 'trial' | 'verify' | 'run';
+  stepSeq?: number;
+  retryable: boolean;
+  hint: string;
+}
+interface LocalStepUsageView {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+interface LocalStepView {
+  seq: number;
+  /** 稳定步骤身份；分叉按钮用它锚定，缺字段的旧会话步骤不带。 */
+  stepId?: string;
+  kind: LocalStepKind;
+  summary: string;
+  detail?: string;
+  timestamp: string;
+  toolName?: string;
+  // toolArgs 刻意不投影：工具参数可能含凭据/绝对路径，UI 用 toolName + detail 展示。
+  toolPart?: {
+    tool: string;
+    status: 'running' | 'ok' | 'error';
+    input?: string;
+    output?: string;
+    change?: { path: string; before: string; after: string };
+  };
+  /** 只投影实际存在的有限非负数；缺字段的 step 不带 usage，UI 显示「—」。 */
+  usage?: LocalStepUsageView;
+}
+interface LocalApprovalView {
+  key: string;
+  title: string;
+  detail: string;
+  createdAt: string;
+  status: 'pending' | 'granted' | 'denied';
+}
+interface LocalSessionView extends LocalSessionSummaryView {
+  steps: LocalStepView[];
+  approvals: LocalApprovalView[];
+}
+interface LocalProviderView {
+  id: string;
+  label: string;
+  model: string;
+  baseUrlMasked: string;
+  apiKeyMasked: boolean;
+  apiKeyPlaintext: boolean;
+  enabled: boolean;
+}
+type LocalProviderConfigLike = {
+  kind: 'openai-compatible';
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+};
+interface LocalAgentEventView {
+  sessionId: string;
+  type: LocalAgentEventType;
+  session: LocalSessionView;
+}
+
+const LOCAL_AGENT_STATUSES: readonly LocalSessionStatus[] = [
+  'idle', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
+];
+const LOCAL_AGENT_STEP_KINDS: readonly LocalStepKind[] = [
+  'user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system',
+];
+const LOCAL_AGENT_EVENT_TYPES: readonly LocalAgentEventType[] = [
+  'step', 'status', 'approval', 'error', 'done',
+];
+const LOCAL_FAILURE_CODES: readonly LocalFailureView['code'][] = [
+  'llm_unauthorized', 'llm_unreachable', 'approval_denied', 'aborted',
+  'tool_failed', 'executor_restart', 'unknown',
+];
+const LOCAL_FAILURE_STAGES: readonly LocalFailureView['stage'][] = [
+  'preflight', 'plan', 'trial', 'verify', 'run',
+];
+const LOCAL_SECRET_TOKEN_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
+const LOCAL_SECRET_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
+
+function isLocalRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function oneOf<T extends string>(value: unknown, values: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (values as readonly string[]).includes(value) ? value as T : fallback;
+}
+
+function boundedText(value: unknown, max = 256): string {
+  return typeof value === 'string' && value.length > 0 && value.length <= max ? value : '';
+}
+
+/** 令牌/路径消毒：只留下安全文本，绝不把 apiKey 或绝对路径交给 renderer。 */
+function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
+  if (typeof value !== 'string' || value.length > max) return '';
+  const withoutSecrets = value
+    .replace(LOCAL_SECRET_TOKEN_RE, '[redacted]')
+    .replace(LOCAL_SECRET_FIELD_RE, '$1=[redacted]');
+  return withoutSecrets
+    .split(/(\s+)/)
+    .map((part) => {
+      if (part.startsWith('/')) return '[path]';
+      if (part.length >= 3 && part[1] === ':' && (part[2] === '/' || part[2] === '\\')) return '[path]';
+      return part;
+    })
+    .join('');
+}
+
+function projectWorkspaceRoot(raw: unknown): string {
+  const value = typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_STRING_ARG ? raw : '';
+  if (!value) return '';
+  const base = value.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
+  return safeLocalText(base, 256);
+}
+
+/** 工作区绝对路径的稳定短 hash（FNV-1a 32bit 前 6 位），供 renderer 区分同名目录。 */
+function workspaceHash(raw: unknown): string | undefined {
+  const value = typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_STRING_ARG ? raw : '';
+  if (!value) return undefined;
+  let h = 0x811c9dc5;
+  for (const ch of value) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0').slice(0, 6);
+}
+
+/** usage 白名单投影：与 d.ts 同形，只收有限非负数，不凭模型价目推算成本。 */
+function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const u = raw as Record<string, unknown>;
+  const num = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const usage: LocalStepUsageView = {};
+  const promptTokens = num(u.promptTokens);
+  if (promptTokens !== undefined) usage.promptTokens = promptTokens;
+  const completionTokens = num(u.completionTokens);
+  if (completionTokens !== undefined) usage.completionTokens = completionTokens;
+  const totalTokens = num(u.totalTokens);
+  if (totalTokens !== undefined) usage.totalTokens = totalTokens;
+  const costUsd = num(u.costUsd);
+  if (costUsd !== undefined) usage.costUsd = costUsd;
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
+function projectLocalStep(raw: unknown): LocalStepView | null {
+  if (!isLocalRecord(raw)) return null;
+  if (typeof raw.seq !== 'number' || !Number.isFinite(raw.seq)) return null;
+  const summary = safeLocalText(raw.summary, 4096);
+  const timestamp = boundedText(raw.timestamp, 64);
+  if (!summary || !timestamp) return null;
+  const step: LocalStepView = {
+    seq: Math.floor(raw.seq),
+    kind: oneOf(raw.kind, LOCAL_AGENT_STEP_KINDS, 'system'),
+    summary,
+    timestamp,
+  };
+  const stepId = boundedText(raw.stepId, 64);
+  if (stepId) step.stepId = stepId;
+  const detail = safeLocalText(raw.detail, MAX_CLIPBOARD_ARG);
+  if (detail) step.detail = detail;
+  const toolName = boundedText(raw.toolName, 256);
+  if (toolName) step.toolName = toolName;
+  const usage = projectLocalStepUsage(raw.usage);
+  if (usage) step.usage = usage;
+  // 结构化工具步骤：字段白名单 + 有界脱敏投影（change 是 edit 的替换片段，
+  // before/after 按不可信文本处理：令牌/路径脱敏由 safeLocalText 负责）。
+  const part = raw.toolPart;
+  if (part && typeof part === 'object' && !Array.isArray(part)) {
+    const p = part as Record<string, unknown>;
+    const tool = boundedText(p.tool, 120);
+    if (tool) {
+      const view: NonNullable<LocalStepView['toolPart']> = {
+        tool,
+        status: p.status === 'ok' || p.status === 'error' || p.status === 'running' ? p.status : 'running',
+      };
+      const input = safeLocalText(p.input, 2_000);
+      if (input) view.input = input;
+      const output = safeLocalText(p.output, 2_000);
+      if (output) view.output = output;
+      const ch = p.change;
+      if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
+        const c = ch as Record<string, unknown>;
+        const path = safeLocalText(c.path, 200);
+        const before = safeLocalText(c.before, 2_048);
+        const after = safeLocalText(c.after, 2_048);
+        if (path && before && after) view.change = { path, before, after };
+      }
+      step.toolPart = view;
+    }
+  }
+  return step;
+}
+
+function projectLocalApproval(raw: unknown): LocalApprovalView | null {
+  if (!isLocalRecord(raw)) return null;
+  const key = boundedText(raw.key);
+  const createdAt = boundedText(raw.createdAt, 64);
+  if (!key || !createdAt) return null;
+  return {
+    key,
+    title: safeLocalText(raw.title, 512),
+    detail: safeLocalText(raw.detail, MAX_CLIPBOARD_ARG),
+    createdAt,
+    status: oneOf(raw.status, ['pending', 'granted', 'denied'] as const, 'pending'),
+  };
+}
+
+/** 失败投影：稳定码/阶段白名单 + 有界脱敏 hint；绝不把原始 error 正文过桥。 */
+function projectLocalFailure(raw: unknown): LocalFailureView | undefined {
+  if (!isLocalRecord(raw)) return undefined;
+  const hint = safeLocalText(raw.hint, 256);
+  if (!hint) return undefined;
+  const view: LocalFailureView = {
+    code: oneOf(raw.code, LOCAL_FAILURE_CODES, 'unknown'),
+    stage: oneOf(raw.stage, LOCAL_FAILURE_STAGES, 'run'),
+    retryable: raw.retryable === true,
+    hint,
+  };
+  if (typeof raw.stepSeq === 'number' && Number.isFinite(raw.stepSeq) && raw.stepSeq >= 1) {
+    view.stepSeq = Math.floor(raw.stepSeq);
+  }
+  return view;
+}
+
+function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id);
+  if (!id) return null;
+  const summary: LocalSessionSummaryView = {
+    id,
+    title: safeLocalText(raw.title, 256),
+    goal: safeLocalText(raw.goal, MAX_CLIPBOARD_ARG),
+    workspaceRoot: projectWorkspaceRoot(raw.workspaceRoot),
+    status: oneOf(raw.status, LOCAL_AGENT_STATUSES, 'idle'),
+    createdAt: boundedText(raw.createdAt, 64),
+    updatedAt: boundedText(raw.updatedAt, 64),
+    model: safeLocalText(raw.model, 256),
+    ...(workspaceHash(raw.workspaceRoot) ? { workspaceHash: workspaceHash(raw.workspaceRoot) } : {}),
+    ...(typeof raw.resumeState === 'string' ? { resumeState: raw.resumeState.slice(0, 32) } : {}),
+    ...(typeof raw.resumeQueuePosition === 'number' && Number.isFinite(raw.resumeQueuePosition)
+      ? { resumeQueuePosition: Math.max(0, Math.floor(raw.resumeQueuePosition)) } : {}),
+    ...(typeof raw.resumeQueueTotal === 'number' && Number.isFinite(raw.resumeQueueTotal)
+      ? { resumeQueueTotal: Math.max(0, Math.floor(raw.resumeQueueTotal)) } : {}),
+  };
+  const error = safeLocalText(raw.error, 2048);
+  if (error) summary.error = error;
+  const failure = projectLocalFailure(raw.lastFailure);
+  if (failure) summary.lastFailure = failure;
+  const deletedAt = boundedText(raw.deletedAt, 64);
+  if (deletedAt) summary.deletedAt = deletedAt;
+  return summary;
+}
+
+function projectLocalSession(raw: unknown): LocalSessionView | null {
+  const summary = projectLocalSessionSummary(raw);
+  if (!summary) return null;
+  const source = isLocalRecord(raw) ? raw : {};
+  return {
+    ...summary,
+    steps: Array.isArray(source.steps)
+      ? source.steps.map(projectLocalStep).filter((step): step is LocalStepView => step !== null)
+      : [],
+    approvals: Array.isArray(source.approvals)
+      ? source.approvals.map(projectLocalApproval).filter((approval): approval is LocalApprovalView => approval !== null)
+      : [],
+  };
+}
+
+function maskLocalBaseUrl(raw: unknown): string {
+  const value = typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_STRING_ARG ? raw : '';
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.hostname}${url.port ? `:${url.port}` : ''}/***`;
+  } catch {
+    const safe = safeLocalText(value, 512);
+    const marker = safe.indexOf('://');
+    return marker >= 0 ? `${safe.slice(0, marker + 3)}[redacted]` : '[redacted]';
+  }
+}
+
+function projectLocalProvider(raw: unknown): LocalProviderView | null {
+  if (!isLocalRecord(raw)) return null;
+  const id = boundedText(raw.id);
+  const label = safeLocalText(raw.label, 256);
+  const model = safeLocalText(raw.model, 256);
+  if (!id || !label || !model) return null;
+  const explicitMask = safeLocalText(raw.baseUrlMasked, 512);
+  return {
+    id,
+    label,
+    model,
+    baseUrlMasked: explicitMask || maskLocalBaseUrl(raw.baseUrl),
+    apiKeyMasked: raw.apiKeyMasked === true || (typeof raw.apiKey === 'string' && raw.apiKey.length > 0),
+    // 只信主进程布尔，不自行从 apiKey/apiKeyMasked 推断（防上游污染把明文误报成加密）。
+    apiKeyPlaintext: raw.apiKeyPlaintext === true,
+    enabled: raw.enabled === true,
+  };
+}
+
+function projectLocalAgentEvent(raw: unknown): LocalAgentEventView | null {
+  if (!isLocalRecord(raw)) return null;
+  const sessionId = boundedText(raw.sessionId);
+  const session = projectLocalSession(raw.session);
+  if (!sessionId || !session) return null;
+  return { sessionId, type: oneOf(raw.type, LOCAL_AGENT_EVENT_TYPES, 'status'), session };
+}
+
+function localAgentInput(value: unknown): Record<string, unknown> {
+  return isLocalRecord(value) ? value : {};
+}
+
+function localAgentProviderConfigInput(value: unknown): Record<string, unknown> {
+  const cfg = localAgentInput(value);
+  const out: Record<string, unknown> = {
+    kind: 'openai-compatible',
+    baseUrl: asString(cfg.baseUrl, MAX_STRING_ARG),
+    model: asString(cfg.model, 256),
+  };
+  if (typeof cfg.apiKey === 'string' && cfg.apiKey.length <= MAX_STRING_ARG) out.apiKey = cfg.apiKey;
+  if (typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature)) out.temperature = cfg.temperature;
+  if (typeof cfg.maxTokens === 'number' && Number.isFinite(cfg.maxTokens)) out.maxTokens = cfg.maxTokens;
+  return out;
+}
+
+/**
+ * R102-A1/C：channel 必须在调用点以字面量出现（否则等于把 channel 选择权交给页面）。
+ * 因此这里接收**已绑定字面量 channel 的 thunk**，helper 只做 envelope 归一与投影，
+ * 自身不出现 ipcRenderer.invoke —— 所有 invoke 调用点都在下方具名方法里逐字写明。
+ */
+async function invokeLocalAgent<T>(
+  invoke: () => Promise<unknown>,
+  project: (data: unknown) => T,
+): Promise<LocalAgentResult<T>> {
+  try {
+    const res: unknown = await invoke();
+    if (!isLocalRecord(res) || res.ok !== true) {
+      const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+      return { ok: false, error: error || 'local_agent_failed' };
+    }
+    return { ok: true, data: project(res.data) };
+  } catch {
+    return { ok: false, error: 'local_agent_failed' };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A-BRIDGE：连接中台高级操作（用户 JWT 管理面）。与 localAgent 同款 envelope
+// 归一 + 字段白名单投影；channel 一律在下方具名方法里以字面量绑定 thunk。
+// ─────────────────────────────────────────────────────────────────────────────
+type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+interface AcfSessionViewLike {
+  username: string;
+  role: string;
+  expiresAt: number;
+  authenticated: boolean;
+}
+
+function acfInput(value: unknown): Record<string, unknown> {
+  return isLocalRecord(value) ? value : {};
+}
+
+/** 会话字段白名单：token/refreshToken/user.id 等多余字段一律丢弃。 */
+function projectAcfSession(raw: unknown): AcfSessionViewLike | null {
+  if (!isLocalRecord(raw)) return null;
+  return {
+    username: boundedText(raw.username, 256),
+    role: boundedText(raw.role, 128),
+    expiresAt:
+      typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt) ? raw.expiresAt : 0,
+    authenticated: raw.authenticated === true,
+  };
+}
+
+/** 与 invokeLocalAgent 同构：helper 自身不出现 ipcRenderer.invoke。 */
+async function invokeAcfConsole<T>(
+  invoke: () => Promise<unknown>,
+  project: (data: unknown) => T,
+): Promise<AcfConsoleResult<T>> {
+  try {
+    const res: unknown = await invoke();
+    if (!isLocalRecord(res) || res.ok !== true) {
+      const error = isLocalRecord(res) ? safeLocalText(res.error, 300) : '';
+      return { ok: false, error: error || 'acf_console_failed' };
+    }
+    return { ok: true, data: project(res.data) };
+  } catch {
+    return { ok: false, error: 'acf_console_failed' };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// C-CORE 文件上下文：相对路径与内容都在桥上收窄，绝对路径/超大载荷不进 renderer。
+// ─────────────────────────────────────────────────────────────────────────────
+const WORKSPACE_FILE_MAX = 200;
+const WORKSPACE_PATH_MAX = 4096;
+const WORKSPACE_CONTENT_MAX = 2 * 1024 * 1024;
+
+function projectWorkspaceFileList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (entry): entry is string =>
+        typeof entry === 'string' &&
+        entry.length > 0 &&
+        entry.length <= WORKSPACE_PATH_MAX &&
+        !entry.startsWith('/') &&
+        !/^[A-Za-z]:[\\/]/.test(entry),
+    )
+    .slice(0, WORKSPACE_FILE_MAX);
+}
+
+function projectWorkspaceFile(raw: unknown): { path: string; content: string; size: number } {
+  if (!isLocalRecord(raw)) return { path: '', content: '', size: 0 };
+  const relPath =
+    typeof raw.path === 'string' && raw.path.length <= WORKSPACE_PATH_MAX ? raw.path : '';
+  const content = typeof raw.content === 'string' ? raw.content.slice(0, WORKSPACE_CONTENT_MAX) : '';
+  const size =
+    typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0
+      ? raw.size
+      : content.length;
+  return { path: relPath, content, size };
+}
+
+// 中台连接状态/本机程序：字段白名单投影。凭据字段在此处被结构性丢弃。
+const CONNECTION_STATE_VALUES = ['unconfigured', 'connecting', 'connected', 'unreachable', 'auth_invalid'] as const;
+const CONNECTION_REASON_VALUES = ['unconfigured', 'not_probed', 'ok', 'network', 'unauthorized', 'version', 'timeout'] as const;
+
+function projectConnectionStatus(raw: unknown): {
+  state: typeof CONNECTION_STATE_VALUES[number];
+  reason: typeof CONNECTION_REASON_VALUES[number];
+  message: string;
+  checkedAt: string;
+  baseUrlMasked: string;
+  version: string;
+} {
+  const rec = isLocalRecord(raw) ? raw : {};
+  return {
+    state: oneOf(rec.state, CONNECTION_STATE_VALUES, 'connecting'),
+    reason: oneOf(rec.reason, CONNECTION_REASON_VALUES, 'network'),
+    message: boundedText(rec.message, 240),
+    checkedAt: boundedText(rec.checkedAt, 40),
+    baseUrlMasked: boundedText(rec.baseUrlMasked, 240),
+    version: boundedText(rec.version, 64),
+  };
+}
+
+function projectLocalPrograms(raw: unknown): Array<{ id: string; name: string; status: string; address: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 100).map((item) => {
+    const rec = isLocalRecord(item) ? item : {};
+    return {
+      id: boundedText(rec.id, 120),
+      name: boundedText(rec.name, 160),
+      status: boundedText(rec.status, 60),
+      address: boundedText(rec.address, 240),
+    };
+  }).filter((item) => item.name.length > 0 || item.address.length > 0);
+}
+
+// ── 工作台本机部署程序：复用既有 apps:* / executor:status 通道，只加白名单投影 ──
+interface LocalDeployedAppView {
+  appId: string;
+  appName: string | null;
+  deploymentId: string;
+  version: string | null;
+  releaseKey: string;
+  isCurrent: boolean;
+  hasLog: boolean;
+  runMode: string | null;
+}
+type LocalRunningMapView = Record<string, { pid?: number; running?: boolean }>;
+interface LocalAppLogView {
+  lines: string[];
+  totalLines?: number;
+  missing?: boolean;
+  error?: string;
+  truncated?: boolean;
+}
+// 与 local-app-control-view.ts 的同名接口同形；retryable 只在 503 停机拒绝时出现。
+interface LocalAppControlResultView { ok: boolean; error?: string; retryable?: true }
+
+function projectLocalDeployedApps(raw: unknown): LocalDeployedAppView[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 200).map((item): LocalDeployedAppView | null => {
+    if (!isLocalRecord(item)) return null;
+    const appId = boundedText(item.appId, 120);
+    if (!appId) return null;
+    const appName = boundedText(item.appName, 160) || null;
+    const version = boundedText(item.version, 80) || null;
+    const runMode = boundedText(item.runMode, 40) || null;
+    return {
+      appId,
+      appName,
+      deploymentId: boundedText(item.deploymentId, 120),
+      version,
+      releaseKey: boundedText(item.releaseKey, 240),
+      isCurrent: item.isCurrent === true,
+      hasLog: item.hasLog === true,
+      runMode,
+    };
+  }).filter((item): item is LocalDeployedAppView => item !== null);
+}
+
+function projectLocalRunningApps(raw: unknown): LocalRunningMapView {
+  if (!isLocalRecord(raw)) return {};
+  const out: LocalRunningMapView = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (count >= 200 || key.length === 0 || key.length > 120) break;
+    if (!isLocalRecord(value)) continue;
+    const pid = typeof value.pid === 'number' && Number.isFinite(value.pid) && value.pid >= 0
+      ? Math.trunc(value.pid)
+      : undefined;
+    out[key] = {
+      running: value.running === true,
+      ...(pid !== undefined ? { pid } : {}),
+    };
+    count += 1;
+  }
+  return out;
+}
+
+function projectLocalAppLog(raw: unknown): LocalAppLogView {
+  const rec = isLocalRecord(raw) ? raw : {};
+  const lines = Array.isArray(rec.lines)
+    ? rec.lines.slice(0, 300).map((line) => boundedText(line, 4096)).filter(Boolean)
+    : [];
+  const totalLines = typeof rec.totalLines === 'number' && Number.isFinite(rec.totalLines)
+    ? Math.trunc(rec.totalLines)
+    : undefined;
+  return {
+    lines,
+    ...(totalLines !== undefined ? { totalLines } : {}),
+    ...(rec.missing === true ? { missing: true } : {}),
+    ...(typeof rec.error === 'string' ? { error: safeLocalText(rec.error, 240) } : {}),
+    ...(rec.truncated === true ? { truncated: true } : {}), // mutation-residue-ok: 条件投影仅在原值为 true 时透出，不是把派生字段钉成常量
+  };
+}
+
+// retryable 投影外提：投影逻辑零依赖（消毒函数注入），裸 node 可驱动真分支——
+// 「字段在中途被吃掉」这类缺陷靠源码文本锚点抓不到（源码里字还在、值没透出去）。
+// 字段契约（只认严格 true，`"false"` 不得真值化）见该文件头注。
+const projectLocalAppControlView = (raw: unknown): LocalAppControlResultView =>
+  projectLocalAppControl(raw, safeLocalText, 240);
+
+/** apps:* 是裸返回值（非 localAgent 信封）：这里统一补信封，错误码不泄漏原文。 */
+async function invokeLocalAppBridge<T>(
+  invoke: () => Promise<unknown>,
+  project: (data: unknown) => T,
+): Promise<LocalAgentResult<T>> {
+  try {
+    const raw = await invoke();
+    // 失败面同样要透 retryable（503 停机拒绝）：这一层此前把整个 raw 丢掉，
+    // 只剩 error ⇒ 后面三跳再怎么投影都拿不到字段。形状在 view 模块里，可裸 node 驱动。
+    if (isLocalRecord(raw) && raw.ok === false) {
+      return localAppFailureEnvelope(raw, safeLocalText, 240);
+    }
+    return { ok: true, data: project(raw) };
+  } catch {
+    return { ok: false, error: 'local_app_failed' };
+  }
+}
+
+function localAppLocator(raw: unknown): { appId: string; releaseKey: string } | null {
+  if (!isLocalRecord(raw)) return null;
+  const appId = asString(raw.appId);
+  const releaseKey = asString(raw.releaseKey);
+  return appId && releaseKey ? { appId, releaseKey } : null;
+}
+
+/** logPath 只在 preload 内从 apps:list 反查；renderer 永远拿不到绝对路径。 */
+function localAppLogEntry(raw: unknown, appId: string, releaseKey: string): string {
+  if (!Array.isArray(raw)) return '';
+  for (const item of raw.slice(0, 200)) {
+    if (!isLocalRecord(item)) continue;
+    if (
+      item.appId === appId
+      && item.releaseKey === releaseKey
+      && typeof item.logPath === 'string'
+      && item.logPath.length > 0
+      && item.logPath.length <= MAX_STRING_ARG
+    ) return item.logPath;
+  }
+  return '';
+}
+
+async function invokeLocalAppLog(
+  listInvoke: () => Promise<unknown>,
+  readInvoke: (logPath: string) => Promise<unknown>,
+  appId: string,
+  releaseKey: string,
+): Promise<LocalAgentResult<LocalAppLogView>> {
+  try {
+    const raw = await listInvoke();
+    const logPath = localAppLogEntry(raw, appId, releaseKey);
+    if (!logPath) return { ok: false, error: 'local_app_log_missing' };
+    return { ok: true, data: projectLocalAppLog(await readInvoke(logPath)) };
+  } catch {
+    return { ok: false, error: 'local_app_failed' };
+  }
+}
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // 配置
   getConfig: () => ipcRenderer.invoke('config:get'),
+  // ⑤ 首帧防闪同步快照（值域已收窄，theme-init 直接读；不是函数，不需要 IPC 往返）
+  bootTheme: bootTheme,
   saveConfig: (cfg: Record<string, unknown>) => ipcRenderer.invoke('config:save', cfg),
   saveAndCloseWizard: (cfg: Record<string, unknown>) =>
     ipcRenderer.invoke('config:save-and-close-wizard', cfg),
@@ -18,6 +729,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 重新运行初始化向导（配置页入口）：唤出/聚焦向导窗口；向导保存走既有
   // config:save-and-close-wizard 链路，未保存前关闭不改动任何配置。
   openWizard: () => ipcRenderer.invoke('config:open-wizard'),
+  // 阶段 A（ADR-044）：打开业务工作台（独立 partition，不带执行器凭据）。
+  openWorkbench: () => ipcRenderer.invoke('workbench:open'),
+  // Agent 托管实时事件（工作台与状态页共用同一份推流，桥上只做最小透传）。
+  onAgentLiveEvent: (cb: (event: unknown) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, event: unknown) => cb(event);
+    ipcRenderer.on('agent:live-event', handler);
+    return () => ipcRenderer.removeListener('agent:live-event', handler);
+  },
   // B-8：host 透传——端口可用性检测必须按调用方表单的 executorHost 监听
   // （与执行器实际 bind 的 host 同源），缺省仍回落 0.0.0.0（主进程归一化）。
   checkPort: (port: number, host?: string) => ipcRenderer.invoke('config:check-port', port, host),
@@ -71,6 +790,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('window:maximize-change', handler);
   },
   closeWindow: () => ipcRenderer.invoke('window:close'),
+  // ⑤ 暗色分面：渲染层上报已解析主题（light/dark），主进程镜像到窗口底色。
+  applyTheme: (theme: 'light' | 'dark') => ipcRenderer.invoke('theme:apply', asString(theme)),
+  // ⑤ 主题后端镜像：三态模式落盘 config.theme（不经执行器重启决策）。
+  saveTheme: (mode: string) => ipcRenderer.invoke('theme:save', asString(mode)),
 
   // 历史记录 & 日志文件读取
   getHistory: () => ipcRenderer.invoke('history:get'),
@@ -128,6 +851,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   deleteAppRelease: (appId: string, releaseKey: string, deploymentId: string) =>
     ipcRenderer.invoke('apps:delete-release', asString(appId), asString(releaseKey), asString(deploymentId)),
   getRunningApps: () => ipcRenderer.invoke('apps:running'),
+  // B-BRIDGE：应用启停。只传 appId+releaseKey 定位；deploymentId 由主进程
+  // 从权威清单（listDeployedApps + app.json）反查，渲染层的值一概不信。
+  startApp: (appId: string, releaseKey: string) =>
+    ipcRenderer.invoke('apps:start', asString(appId), asString(releaseKey)),
+  stopApp: (appId: string, releaseKey: string) =>
+    ipcRenderer.invoke('apps:stop', asString(appId), asString(releaseKey)),
 
   // 写剪贴板（走主进程 Electron clipboard，不受安全上下文/权限限制）
   // 正文上限放宽到 1MiB：复制日志行可能很长，但仍是**有界**的（否则一次
@@ -158,11 +887,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('executor:status-change', handler);
   },
 
-  // 主进程请求切换 tab（托盘菜单）
-  onSwitchTab: (cb: (tab: string) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, tab: string) => cb(tab);
-    ipcRenderer.on('switch-tab', handler);
-    return () => ipcRenderer.removeListener('switch-tab', handler);
+  // 主进程请求切换 tab（托盘菜单 / 任务通知点击）
+  // T1/T3：对象载荷只透传白名单字段，App 转 DOM CustomEvent 给 HistoryPage。
+  onSwitchTab: (cb: (payload: string | {
+    tab: string;
+    historyExecutionId?: string;
+    historyTaskQuery?: string;
+    historyStatusFilter?: string;
+  }) => void) => {
+    // R23：订阅前的消息由 switchTabBuffer 暂存，subscribe 时同步补投并清空；
+    // 实时消息直接分发。订阅/退订不再各自挂 ipcRenderer 监听。
+    return switchTabBuffer.subscribe((raw) => cb(normalizeSwitchTabPayload(raw)));
   },
 
   // 自动更新（DSK-03，主进程 → 渲染进程，单向推送；生产环境才启用）
@@ -197,5 +932,516 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_: Electron.IpcRendererEvent, payload: { message: string }) => cb(payload);
     ipcRenderer.on('updater:error', handler);
     return () => ipcRenderer.removeListener('updater:error', handler);
+  },
+
+  // ── 本地 Agent 工作台 ──────────────────────────────────
+  // 所有返回值先过 invokeLocalAgent 的 envelope + 字段白名单投影；
+  // 绝对路径只在 pickWorkspace 成功后作为用户明确选择的 path 出现。
+  listSessions: (options?: { includeDeleted?: boolean }) => invokeLocalAgent(
+    () => options?.includeDeleted
+      ? ipcRenderer.invoke('localAgent:listSessionsWithDeleted', true)
+      : ipcRenderer.invoke('localAgent:listSessions'),
+    (data) =>
+      Array.isArray(data)
+        ? data.map(projectLocalSessionSummary).filter((session): session is LocalSessionSummaryView => session !== null)
+        : [],
+  ),
+  getSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:getSession', asString(id)),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    ),
+  createSession: (input: { goal: string; workspaceRoot: string; model: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:createSession', {
+        goal: asString(value.goal, MAX_CLIPBOARD_ARG),
+        workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG),
+        model: asString(value.model, 256),
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  sendMessage: (input: { id: string; message: string; injectedMessages?: string[] }) => {
+    const value = localAgentInput(input);
+    const injected = Array.isArray(value.injectedMessages)
+      ? value.injectedMessages
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, 200)
+          .map((item) => asString(item, MAX_CLIPBOARD_ARG))
+      : [];
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:sendMessage', {
+        id: asString(value.id),
+        message: asString(value.message, MAX_CLIPBOARD_ARG),
+        ...(injected.length > 0 ? { injectedMessages: injected } : {}),
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  cancel: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:cancel', asString(id)),
+      (data) => projectLocalSession(data),
+    ),
+  decideApproval: (input: {
+    id: string;
+    key: string;
+    decision: 'grant' | 'deny';
+    scope?: 'once' | 'session' | 'workspace';
+    reason?: string;
+  }) => {
+    const value = localAgentInput(input);
+    // 审批范围与驳回理由必须过桥：主进程 handler 已支持 scope/reason，
+    // 此前只透传 id/key/decision 会让 UI 选的 workspace/session 授权与理由静默丢失。
+    const scope = value.scope === 'once' || value.scope === 'session' || value.scope === 'workspace'
+      ? value.scope
+      : undefined;
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:decideApproval', {
+        id: asString(value.id),
+        key: asString(value.key),
+        decision: value.decision === 'grant' ? 'grant' : 'deny',
+        ...(scope ? { scope } : {}),
+        ...(typeof value.reason === 'string' ? { reason: asString(value.reason, 2_000) } : {}),
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  deleteSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:deleteSession', asString(id)),
+      (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
+    ),
+  // 兼容两种调用形态：renderer/api.ts 传单对象 {id,title}；老调用方传两个位置参数。
+  // 上轮只认位置参数导致真机 UI 改名落盘失败（对象被 asString 成空 → invalid id）。
+  renameSession: (idOrInput: string | { id?: unknown; title?: unknown }, maybeTitle?: string) => {
+    const input = typeof idOrInput === 'string'
+      ? { id: idOrInput, title: maybeTitle }
+      : { id: idOrInput?.id, title: idOrInput?.title };
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:renameSession', {
+        id: asString(value.id), title: asString(value.title, 200),
+      }),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    );
+  },
+  softDeleteSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:softDeleteSession', asString(id)),
+      (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
+    ),
+  restoreSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:restoreSession', asString(id)),
+      (data) => ({ restored: isLocalRecord(data) && data.restored === true }),
+    ),
+  purgeSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:purgeSession', asString(id)),
+      (data) => ({ deleted: isLocalRecord(data) && data.deleted === true }),
+    ),
+  exportSession: (id: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:exportSession', asString(id)),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    ),
+  forkSession: (input: { id: string; targetStepId: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:forkSession', {
+        id: asString(value.id), targetStepId: asString(value.targetStepId),
+      }),
+      (data) => (data === null ? null : projectLocalSession(data)),
+    );
+  },
+  revertFile: (input: { sessionId: string; seq: number }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:revertFile', {
+        sessionId: asString(value.sessionId), seq: Number(value.seq),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+        if (data.ok === true) return { ok: true };
+        const error = typeof data.error === 'string'
+          ? data.error.slice(0, 64)
+          : 'invalid_input';
+        return { ok: false, error };
+      },
+    );
+  },
+  rewindToCheckpoint: (input: {
+    id: string;
+    targetStepId: string;
+    scope: 'conversation' | 'workspace' | 'both';
+  }) => {
+    const value = localAgentInput(input);
+    const scope = value.scope === 'conversation' || value.scope === 'workspace' || value.scope === 'both'
+      ? value.scope
+      : 'conversation';
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:rewindToCheckpoint', {
+        id: asString(value.id), targetStepId: asString(value.targetStepId), scope,
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { ok: false, failed: [] };
+        const restored = Array.isArray(data.restored) ? data.restored.slice(0, 200) : [];
+        return {
+          ok: data.ok === true,
+          strategy: typeof data.strategy === 'string' ? data.strategy.slice(0, 64) : undefined,
+          scope: typeof data.scope === 'string' ? data.scope.slice(0, 32) : undefined,
+          sessionId: typeof data.sessionId === 'string' ? asString(data.sessionId) : undefined,
+          restored,
+          restoredCount: typeof data.restoredCount === 'number' && Number.isFinite(data.restoredCount)
+            ? Math.max(0, Math.floor(data.restoredCount)) : restored.length,
+          failed: Array.isArray(data.failed) ? data.failed.slice(0, 200) : [],
+          error: typeof data.error === 'string' ? data.error.slice(0, 64) : undefined,
+        };
+      },
+    );
+  },
+  getProviders: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:getProviders'),
+    (data) =>
+      Array.isArray(data)
+        ? data.map(projectLocalProvider).filter((provider): provider is LocalProviderView => provider !== null)
+        : [],
+  ),
+  saveProvider: (input: { id: string; config: LocalProviderConfigLike }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:saveProvider', {
+        id: asString(value.id), config: localAgentProviderConfigInput(value.config),
+      }),
+      (data) => ({ saved: isLocalRecord(data) && data.saved === true }),
+    );
+  },
+  pickWorkspace: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:pickWorkspace'),
+    (data) => ({
+      path: isLocalRecord(data) && typeof data.path === 'string' && data.path.length <= MAX_STRING_ARG
+        ? data.path
+        : null,
+    }),
+  ),
+
+  // 中台连接：状态只读、探活由按钮显式触发、程序列表只读刷新。
+  getConnectionStatus: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:getConnectionStatus'),
+    (data) => projectConnectionStatus(data),
+  ),
+  probeConnection: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:probeConnection'),
+    (data) => projectConnectionStatus(data),
+  ),
+  listLocalPrograms: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:listLocalPrograms'),
+    (data) => projectLocalPrograms(data),
+  ),
+
+  // 工作台本机部署程序：复用 apps:list / apps:running / apps:log:read /
+  // apps:start / apps:stop / executor:status，只在这里做白名单投影；不新增 IPC。
+  localAgentListDeployedApps: () => invokeLocalAppBridge(
+    () => ipcRenderer.invoke('apps:list'),
+    (data) => projectLocalDeployedApps(data),
+  ),
+  localAgentGetRunningApps: () => invokeLocalAppBridge(
+    () => ipcRenderer.invoke('apps:running'),
+    (data) => projectLocalRunningApps(data),
+  ),
+  localAgentReadAppLog: (input: { appId: string; releaseKey: string; fromLine?: number }) => {
+    const locator = localAppLocator(input);
+    if (!locator) return Promise.resolve({ ok: false, error: 'invalid_input' });
+    const fromLine = asLineNumber(input.fromLine);
+    return invokeLocalAppLog(
+      () => ipcRenderer.invoke('apps:list'),
+      (logPath) => ipcRenderer.invoke('apps:log:read', asString(logPath), fromLine),
+      locator.appId,
+      locator.releaseKey,
+    );
+  },
+  localAgentStartApp: (appId: string, releaseKey: string) => {
+    const id = asString(appId);
+    const key = asString(releaseKey);
+    if (!id || !key) return Promise.resolve({ ok: false, error: 'invalid_input' });
+    return invokeLocalAppBridge(
+      () => ipcRenderer.invoke('apps:start', id, key),
+      (data) => projectLocalAppControlView(data),
+    );
+  },
+  localAgentStopApp: (appId: string, releaseKey: string) => {
+    const id = asString(appId);
+    const key = asString(releaseKey);
+    if (!id || !key) return Promise.resolve({ ok: false, error: 'invalid_input' });
+    return invokeLocalAppBridge(
+      () => ipcRenderer.invoke('apps:stop', id, key),
+      (data) => projectLocalAppControlView(data),
+    );
+  },
+  /** 只回 executor 进程是否运行；executor:status 的 config 字段绝不进入此通道。 */
+  localAgentGetExecutorStatus: () => invokeLocalAppBridge(
+    () => ipcRenderer.invoke('executor:status'),
+    (data) => ({ running: isLocalRecord(data) && data.running === true }),
+  ),
+
+  onLocalAgentEvent: (cb: (event: LocalAgentEventView) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      const event = projectLocalAgentEvent(raw);
+      if (event) cb(event);
+    };
+    ipcRenderer.on('localAgent:event', handler);
+    return () => ipcRenderer.removeListener('localAgent:event', handler);
+  },
+
+  // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。
+  listWorkspaceFiles: (
+    input: string | { sessionId?: string; root?: string; workspaceRoot?: string },
+  ) => {
+    // C-CORE 的 IPC 多形状兼容：字符串直接当 root；对象则原样透传白名单键，
+    // 让 C-UI 的 {sessionId} 也能从会话记录取权威 root。
+    const root = typeof input === 'string' ? asString(input, MAX_STRING_ARG) : undefined;
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke(
+          'localAgent:listWorkspaceFiles',
+          root !== undefined
+            ? root
+            : {
+                ...(typeof value.sessionId === 'string'
+                  ? { sessionId: asString(value.sessionId, 256) }
+                  : {}),
+                ...(typeof value.root === 'string'
+                  ? { root: asString(value.root, MAX_STRING_ARG) }
+                  : {}),
+                ...(typeof value.workspaceRoot === 'string'
+                  ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+                  : {}),
+              },
+        ),
+      (data) => projectWorkspaceFileList(data),
+    );
+  },
+  readWorkspaceFile: (input: {
+    workspaceRoot?: string;
+    root?: string;
+    relPath?: string;
+    path?: string;
+    sessionId?: string;
+  }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke('localAgent:readWorkspaceFile', {
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.root === 'string'
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.relPath === 'string'
+            ? { relPath: asString(value.relPath, WORKSPACE_PATH_MAX) }
+            : {}),
+          ...(typeof value.path === 'string'
+            ? { path: asString(value.path, WORKSPACE_PATH_MAX) }
+            : {}),
+          ...(typeof value.sessionId === 'string'
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+        }),
+      (data) => projectWorkspaceFile(data),
+    );
+  },
+  // 结果可用性：文件项「打开所在目录」。只传 sessionId + 相对路径；
+  // 权威 workspaceRoot / containment / shell.openPath 全在主进程，失败回稳定错误码。
+  revealWorkspacePath: (input: { sessionId: string; relPath: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:revealWorkspacePath', {
+        sessionId: asString(value.sessionId, 256),
+        relPath: asString(value.relPath, WORKSPACE_PATH_MAX),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+        if (data.ok === true) return { ok: true };
+        return { ok: false, error: typeof data.error === 'string' ? data.error.slice(0, 64) : 'invalid_input' };
+      },
+    );
+  },
+
+  readRecentWorkspaces: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:readRecentWorkspaces'),
+    (data) => (Array.isArray(data)
+      ? data.filter((p): p is string => typeof p === 'string' && p.length <= MAX_STRING_ARG).slice(0, 10)
+      : []),
+  ),
+  probeLocalProviders: () => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:probeLocalProviders'),
+    (data) => {
+      if (!isLocalRecord(data)) return { candidates: [], failures: [] };
+      const candidates = Array.isArray(data.candidates) ? data.candidates.slice(0, 32) : [];
+      const failures = Array.isArray(data.failures) ? data.failures.slice(0, 32) : [];
+      return { candidates, failures };
+    },
+  ),
+
+  // A-BRIDGE：连接中台高级操作。嵌套命名空间，避开 localAgent 的
+  // getSession/decideApproval 与 config 的 testConnection 同名冲突。
+  acfConsole: {
+    login: (input: { username: string; password: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:login', {
+            username: asString(value.username, 256),
+            password: asString(value.password, 1024),
+          }),
+        (data) => projectAcfSession(data),
+      );
+    },
+    logout: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:logout'), () => null),
+    getSession: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:getSession'),
+        (data) => projectAcfSession(data),
+      ),
+    listPendingApprovals: (limit?: number) =>
+      invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke(
+            'acfConsole:listPendingApprovals',
+            typeof limit === 'number' && Number.isFinite(limit)
+              ? Math.min(200, Math.max(1, Math.trunc(limit)))
+              : undefined,
+          ),
+        (data) => data,
+      ),
+    decideApproval: (input: {
+      sessionId: string;
+      key: string;
+      decision: 'grant' | 'deny';
+      reason?: string;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:decideApproval', {
+            sessionId: asString(value.sessionId, 256),
+            key: asString(value.key, 256),
+            decision: value.decision === 'grant' ? 'grant' : 'deny',
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 2048) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    listSopDrafts: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listSopDrafts'), (data) => data),
+    publishSop: (input: {
+      id: string;
+      bump?: boolean | 'patch' | 'minor' | 'major';
+      changelog?: string;
+    }) => {
+      const value = acfInput(input);
+      const bump =
+        value.bump === true || value.bump === false
+          ? value.bump
+          : value.bump === 'patch' || value.bump === 'minor' || value.bump === 'major'
+            ? value.bump
+            : undefined;
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:publishSop', {
+            id: asString(value.id, 256),
+            ...(bump === undefined ? {} : { bump }),
+            ...(typeof value.changelog === 'string'
+              ? { changelog: asString(value.changelog, 4096) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    assignSop: (input: {
+      id: string;
+      version?: string;
+      executorId?: string;
+      executorAddress?: string;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:assignSop', {
+            id: asString(value.id, 256),
+            ...(typeof value.version === 'string'
+              ? { version: asString(value.version, 128) }
+              : {}),
+            ...(typeof value.executorId === 'string'
+              ? { executorId: asString(value.executorId, 256) }
+              : {}),
+            ...(typeof value.executorAddress === 'string'
+              ? { executorAddress: asString(value.executorAddress, 512) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    listExecutors: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listExecutors'), (data) => data),
+    listProjects: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listProjects'), (data) => data),
+    getSystemConfig: (key: string) =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:getSystemConfig', asString(key, 256)),
+        (data) => data,
+      ),
+    testConnection: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:testConnection'), (data) => data),
+
+    // ── Round3：设备-用户关联（registerForUser / mine / binding-request）──
+    // channel 字面量写在调用点（R102-A1/C）；source 恒由主进程钉死为 login，
+    // 渲染层传来的 source 不进 IPC；字符串/数组全部有界。
+    registerForUser: (input: {
+      appName: string;
+      address: string;
+      deviceFingerprint?: string;
+      type?: string;
+      version?: string;
+      capabilities?: string[];
+      runtime?: string[];
+    }) => {
+      const value = acfInput(input);
+      const stringList = (raw: unknown, maxItems: number): string[] =>
+        Array.isArray(raw)
+          ? raw.slice(0, maxItems).map((item) => asString(item, 200)).filter(Boolean)
+          : [];
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:registerForUser', {
+            appName: asString(value.appName, 255),
+            address: asString(value.address, 255),
+            ...(typeof value.deviceFingerprint === 'string'
+              ? { deviceFingerprint: asString(value.deviceFingerprint, 255) }
+              : {}),
+            ...(typeof value.type === 'string' ? { type: asString(value.type, 64) } : {}),
+            ...(typeof value.version === 'string' ? { version: asString(value.version, 64) } : {}),
+            ...(Array.isArray(value.capabilities) ? { capabilities: stringList(value.capabilities, 32) } : {}),
+            ...(Array.isArray(value.runtime) ? { runtime: stringList(value.runtime, 16) } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    listMyExecutors: () =>
+      invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listMyExecutors'), (data) => data),
+    requestBinding: (input: { executorId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:requestBinding', { executorId: asString(value.executorId, 64) }),
+        (data) => data,
+      );
+    },
   },
 });

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, powerMonitor } from 'electron';
+import { app, BrowserWindow, Menu, dialog, powerMonitor, nativeTheme, ipcMain as electronIpcMain } from 'electron';
 import { ConfigStore } from './config-store';
 import { ExecutorProcess } from './executor-process';
 import { AgentWorkerHandle } from './agent-worker-process';
@@ -7,6 +7,7 @@ import {
   resolveAgentWorkerEntry,
 } from './agent-worker-paths';
 import type { AgentHostConfig } from './agent/agent-host';
+import type { AgentLiveEvent } from './agent/agent-events';
 import type { AgentStatusSnapshot } from './agent-status-view';
 import { agentHostIdentity as buildAgentHostIdentity, agentHostTransition } from './agent-host-lifecycle';
 import { HeartbeatMonitor } from './heartbeat';
@@ -17,11 +18,20 @@ import { setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesUserInitiated } from './updater';
 import { Notifier } from './notifier';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
+import { scanRunningCount } from './running-count';
+import { resolveStoredTheme } from './theme-bridge';
 import { createCrashGuard } from './crash-guard';
 import { resolveTrayLocale } from './tray-texts';
-import { UI_LANGUAGE_DEFAULT } from './ui-language';
+import { resolveUiLanguage, UI_LANGUAGE_DEFAULT } from './ui-language';
+import { uiText } from './ui-texts';
 import * as path from 'path';
 import log, { applyLogLevel, initLogCleanup } from './logger';
+import { parseCliDispatch } from './cli-dispatch';
+import { createWorkbenchWindow, getWorkbenchWindow, isWorkbenchSender, setWorkbenchResolvedTheme, WORKBENCH_EVENT_CHANNEL } from './workbench-window';
+import { registerWorkbenchIpcHandlers } from './workbench-ipc';
+import { createGuardedIpcMain } from './ipc-sender-guard';
+import { resolveRendererIndex } from './window-manager';
+import { readLocalFileSelection, WORKBENCH_EVENT_REPLAY_MAX } from './workbench-window-helpers';
 
 /**
  * i18n-DESK-01：主进程侧读取「界面语言」设置的唯一入口。
@@ -38,6 +48,18 @@ function savedUiLanguage(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * 首启窗口目标（ONE-LINE-START）：默认直入工作台；ACF_FORCE_WIZARD=1 时仍强制
+ * 弹向导，让既有 Wizard E2E 无需改动即可继续验证平台连接路径。
+ * 抽成无依赖纯函数，selftest 可真执行判定，不靠源码静态断言猜行为。
+ */
+export type StartupWindowMode = 'wizard' | 'workbench' | 'status';
+export function startupWindowMode(configured: unknown, forceWizard: boolean): StartupWindowMode {
+  if (forceWizard) return 'wizard';
+  if (configured === true) return 'status';
+  return 'workbench';
 }
 
 // WIN-DISPLAY-HWACCEL (1.4.5 hotfix / N48)：部分 Windows 机器/显卡驱动上，
@@ -91,6 +113,18 @@ export const executorProcess = new ExecutorProcess();
 export const heartbeat = new HeartbeatMonitor();
 export const trayManager = new TrayManager();
 export const windowManager = new WindowManager();
+// ⑤ 启动首窗底色：读后端镜像 config.theme 解析；system 跟随 nativeTheme 偏好兜底，
+// 避免显式浅/暗用户重启后首窗边框/首绘闪错色。运行中切换走 theme:apply IPC 即时更新。
+windowManager.setResolvedTheme(
+  resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
+);
+// 工作台底色跟随深浅主题（与四页 windowManager.setResolvedTheme 同轨）。
+nativeTheme.on('updated', () => {
+  if (configStore.get('theme') === 'system' || configStore.get('theme') === undefined) {
+    setWorkbenchResolvedTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+  }
+});
+setWorkbenchResolvedTheme(resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors));
 // DSK-04：系统通知（任务终态 / 执行器离线）
 export const notifier = new Notifier();
 
@@ -106,14 +140,48 @@ function broadcastHistoryChanged(): void {
     }
   }
 }
-export const historyWatcher = new HistoryWatcher({ onChange: broadcastHistoryChanged });
 
-app.on('second-instance', () => {
-  // P3-3：未配置态与托盘「打开配置」（B-14）同语义——用户再次启动应用时
-  // 显然想进入应用；尚未完成向导就拉状态页，页面只有空状态与「未配置」，
-  // 引导入口错位。开向导与首次启动行为一致；已配置保持原语义。
-  if (!configStore.get('configured')) {
-    windowManager.openWizard();
+/**
+ * ① 托盘实时活动计数：复用既有 meta 目录通道（与 history:get / notifier 同源），
+ * 扫描当前 running 记录数注入托盘。数据源是本地落盘 meta，不轮询后端、不新增
+ * IPC。任何扫描异常只落日志，不影响托盘 / 执行器主链。
+ */
+function refreshRunningCount(): void {
+  try {
+    const workDir = configStore.get('workDir');
+    trayManager.setRunningCount(scanRunningCount(metaDirFor(workDir)));
+  } catch (err) {
+    log.warn(`refresh running count failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export const historyWatcher = new HistoryWatcher({
+  onChange: () => {
+    broadcastHistoryChanged();
+    refreshRunningCount();
+  },
+});
+
+app.on('second-instance', (_event, argv) => {
+  // --workbench：第二实例带此旗标时，直接聚焦/打开工作台，不改变四页行为。
+  if (argv.slice(2).includes('--workbench')) {
+    try {
+      createWorkbenchWindow({
+        getWorkbenchUrl: () => configStore.get('adminApiUrl'),
+        log,
+        getTheme: () => resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
+      });
+    } catch (err) {
+      log.error(`[workbench] open failed from second-instance: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return;
+  }
+  // ONE-LINE-START：未配置不再强制向导——用户第一眼就是离线工作台的输入框。
+  // ACF_FORCE_WIZARD=1 走旧路径，E2E 的平台连接链路保持可验证。
+  const secondMode = startupWindowMode(configStore.get('configured'), process.env.ACF_FORCE_WIZARD === '1');
+  if (secondMode !== 'status') {
+    if (secondMode === 'wizard') windowManager.openWizard();
+    else windowManager.focusOrOpenStatus();
     return;
   }
   windowManager.focusOrOpenStatus();
@@ -140,6 +208,27 @@ app.on('before-quit', (e) => {
     app.quit(); // 子进程已退出，真正退出
   });
 });
+
+// N26 CLI 分发接线：只依据 --web/--tui/--agent 记一条模式日志，随后统一走既有
+// whenReady 桌面壳流程（窗口 + renderer 内嵌 Web 内容，不新建第二套 UI）。仓库暂无
+// 独立 TUI/Agent CLI 入口，故这两个旗标如实降级为默认桌面壳；冲突旗标由纯判定层
+// fail-closed 为 null，同样明确记录并走默认启动，绝不让应用启动失败。
+// 无分发旗标时这里零日志、零新行为，下方启动流程逐字保持原样。
+const cliDispatch = parseCliDispatch(process.argv.slice(2));
+if (cliDispatch === null) {
+  log.warn('CLI 分发参数冲突：同时出现多个分发旗标，按默认桌面壳模式启动。');
+} else if (cliDispatch.mode === 'web') {
+  log.info('CLI 分发模式：web，沿用现有桌面壳窗口与内嵌 Web 内容。');
+} else if (cliDispatch.mode === 'tui') {
+  log.info('CLI 分发模式：tui，仓库暂无独立 TUI CLI 入口，降级为默认桌面壳启动。');
+} else if (cliDispatch.mode === 'agent') {
+  log.info('CLI 分发模式：agent，仓库暂无独立 Agent CLI 入口，降级为默认桌面壳启动。');
+}
+
+// 阶段 A（ADR-044）：`--workbench` 是**并存入口**，刻意不进 parseCliDispatch
+// （那套三旗标/冲突降级语义逐字不动）。业务人员用这个旗标直接进中台工作台，
+// 四页（wizard/status/config/history/apps）的启动流程完全不受影响。
+const workbenchMode = process.argv.slice(2).includes('--workbench');
 
 app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
@@ -168,11 +257,35 @@ app.whenReady().then(async () => {
     // 避免"五处调用点各自传参、漏一个就静默退化"。
     startHeartbeat();
   };
+  // P1-TRAY-STOP：与状态页 stopActionGate 三路确认对齐——托盘 stop 在 active
+  // 时走原生模态确认。复用 ipc-handlers 的 showMessageBox 模式（无窗口也弹、
+  // cancelId=0）与 ui-texts 双语文案；取消时 TrayManager 不落 stop。
+  trayManager.confirmStop = async () => {
+    const locale = resolveUiLanguage(() => app.getLocale(), savedUiLanguage());
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+    const options = {
+      type: 'warning' as const,
+      buttons: [uiText(locale, 'dialog.confirm.cancel'), uiText(locale, 'dialog.trayStop.accept')],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: uiText(locale, 'dialog.trayStop.title'),
+      message: uiText(locale, 'dialog.trayStop.message'),
+      detail: uiText(locale, 'dialog.trayStop.detail'),
+    };
+    const result = win
+      ? await dialog.showMessageBox(win, options)
+      : await dialog.showMessageBox(options);
+    return result.response === 1;
+  };
   trayManager.onStop = async () => {
     heartbeat.stop();
     await executorProcess.stop();
   };
-  trayManager.onOpenStatus = () => windowManager.focusOrOpenStatus();
+  // R22：托盘「查看状态」必须把页签切回状态页（旧实现只 focus，用户停在
+  // 历史/应用页时点它看不出任何变化；窗口关闭后新建又按 localStorage 恢复到
+  // 旧页签）。走 openStatusTab 与其余三个托盘页签入口同形态。
+  trayManager.onOpenStatus = () => windowManager.openStatusTab();
   // B-14：未完成向导时，「打开配置」此前会拉起主窗口的状态页——页面上只有
   // 空状态与「未配置」的执行器，配置入口和用户意图错位。改为打开/聚焦向导，
   // 与首次启动行为一致；已完成配置时保持原语义。
@@ -214,13 +327,28 @@ app.whenReady().then(async () => {
   executorProcess.setStatusCallback((status) => {
     trayManager.setStatus(status);
     notifier.onExecutorStatus(status);
+    refreshRunningCount();
   });
 
   // 心跳结果 → 同步托盘图标 + 系统通知
   heartbeat.setCallback((status) => {
     trayManager.setStatus(status);
     notifier.onExecutorStatus(status);
+    refreshRunningCount();
   });
+
+  // 托盘入口（阶段 A）：与状态页「打开工作台」同一条安全启动链。
+  trayManager.onOpenWorkbench = () => {
+    try {
+      createWorkbenchWindow({
+        getWorkbenchUrl: () => configStore.get('adminApiUrl'),
+        log,
+        getTheme: () => resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
+      });
+    } catch (err) {
+      log.error(`[workbench] open failed (tray): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   // 初始化托盘
   trayManager.init();
@@ -229,7 +357,7 @@ app.whenReady().then(async () => {
   // 终态通知开历史窗、离线等状态通知聚焦状态窗）；轮询 workDir/meta 捕获
   // 任务终态（executor-node writeExecMeta 落盘）。
   notifier.onOpenStatusCallback = () => windowManager.focusOrOpenStatus();
-  notifier.onOpenHistoryCallback = () => windowManager.openHistory();
+  notifier.onOpenHistoryCallback = (payload) => windowManager.openHistory(payload);
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();
@@ -239,12 +367,66 @@ app.whenReady().then(async () => {
   setUpdateAvailableNotifier((version, previouslyDownloaded) =>
     notifier.notifyUpdate(version, previouslyDownloaded));
   notifier.setEnabled(configStore.get('notifyEnabled'));
+  notifier.setQuietHours({
+    enabled: configStore.get('notifyQuietHoursEnabled') === true,
+    start: String(configStore.get('notifyQuietStart') ?? '22:00'),
+    end: String(configStore.get('notifyQuietEnd') ?? '08:00'),
+  });
   const workDir = configStore.get('workDir');
   notifier.startMetaPolling(workDir ? path.join(workDir, 'meta') : null);
   historyWatcher.start(metaDirFor(workDir));
+  refreshRunningCount();
 
   // 注册所有 IPC handlers
   registerIpcHandlers();
+  // 阶段 A（ADR-044）：独立工作台的窄 channel 面，独立于四页注册链；
+  // ipc-handlers.ts 是棘轮文件，新增段放在 workbench-ipc.ts（既有 handler 零改动）。
+  registerWorkbenchIpcHandlers({
+    getAdminApiUrl: () => configStore.get('adminApiUrl'),
+    log,
+    getDesktopContext: () => {
+      const cfg = configStore.getAll();
+      return {
+        executorName: cfg.executorName,
+        agentEnabled: cfg.agentEnabled === true,
+        platformConfigured: typeof cfg.adminApiUrl === 'string' && cfg.adminApiUrl.trim() !== '',
+      };
+    },
+    cancelAgentAssignment: (assignmentId) => {
+      const host = agentHost;
+      return host !== null && host.cancel(assignmentId);
+    },
+    pickLocalFiles: async () => {
+      const { dialog } = await import('electron');
+      const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });
+      return result.canceled ? [] : readLocalFileSelection(result.filePaths);
+    },
+    getRecentAgentEvents: () => recentAgentEvents.slice(-WORKBENCH_EVENT_REPLAY_MAX),
+  });
+
+  // 工作台安全启动入口（四页 renderer 专属）：sender 闸按 renderer index/dev
+  // server 收窄，四页调用只能打开**独立 partition**的工作台窗口，拿不到任何
+  // 凭据或 worker 句柄。工作台页面自己不能调这个 channel。
+  const guardedIpc = createGuardedIpcMain(electronIpcMain, {
+    policy: () => ({
+      devServerUrl: process.env.VITE_DEV_SERVER_URL ?? null,
+      rendererIndexPath: resolveRendererIndex(),
+    }),
+    log,
+  });
+  guardedIpc.handle('workbench:open', (event) => {
+    if (isWorkbenchSender(event.sender)) throw new Error('workbench:open: sender not allowed');
+    try {
+      createWorkbenchWindow({
+        getWorkbenchUrl: () => configStore.get('adminApiUrl'),
+        log,
+        getTheme: () => resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 
   // DSK-03：自动更新仅生产包启用（dev 下 electron-updater 无 app-update.yml
   // 会报错；且开发期不应触发升级流程）。initUpdater 内部延迟 30s 检查、
@@ -280,9 +462,12 @@ app.whenReady().then(async () => {
   void sweepReleasesWithCurrentConfig();
 
   const cfg = configStore.getAll();
-  if (!cfg.configured) {
-    // 首次运行，打开配置向导
-    windowManager.openWizard();
+  // ONE-LINE-START：全新 userData 默认开主窗并停在 workbench tab；只有显式
+  // ACF_FORCE_WIZARD=1 才复现「首启必须连平台」的旧流程（E2E 兼容开关）。
+  const startupMode = startupWindowMode(cfg.configured, process.env.ACF_FORCE_WIZARD === '1');
+  if (startupMode !== 'status') {
+    if (startupMode === 'wizard') windowManager.openWizard();
+    else windowManager.focusOrOpenStatus();
   } else if (cfg.autoStartExecutor) {
     // 已配置且设置了自动启动
     // B-1：同托盘路径——启动期故障（端口被占等）必须在此接住，不能把
@@ -300,6 +485,21 @@ app.whenReady().then(async () => {
     // B-1：即便 start 失败也照常启动心跳探针——它对未监听端口只会累计
     // 失败计数（迟滞口径下不会误报），等用户修好配置/端口后能自动恢复。
     startHeartbeat();
+  }
+
+  // 阶段 A（ADR-044）：独立工作台窗口——只在 --workbench 时**追加**开启，
+  // 上面的四页启动分支一行未改。中台地址缺失/非法时只落错误日志，
+  // 托盘 / 执行器 / 心跳主链照常运行（绝不因为工作台窗口把应用带崩）。
+  if (workbenchMode) {
+    try {
+      createWorkbenchWindow({
+        getWorkbenchUrl: () => configStore.get('adminApiUrl'),
+        log,
+        getTheme: () => resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
+      });
+    } catch (err) {
+      log.error(`[workbench] open failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   // P7b：Agent 托管（agentEnabled=true 且配置齐全时开始轮询 agent-collab）
@@ -336,9 +536,15 @@ function setTrayAgentStatusPolling(active: boolean): void {
 // 之外的模块知识。
 export function syncNotifierWithConfig(): void {
   notifier.setEnabled(configStore.get('notifyEnabled'));
+  notifier.setQuietHours({
+    enabled: configStore.get('notifyQuietHoursEnabled') === true,
+    start: String(configStore.get('notifyQuietStart') ?? '22:00'),
+    end: String(configStore.get('notifyQuietEnd') ?? '08:00'),
+  });
   const workDir = configStore.get('workDir');
   notifier.startMetaPolling(workDir ? path.join(workDir, 'meta') : null);
   historyWatcher.start(metaDirFor(workDir));
+  refreshRunningCount();
 }
 
 // ── P7b：Agent 托管接线（agent-collab 轮询循环）────────────────────────
@@ -350,6 +556,8 @@ let agentHost: AgentWorkerHandle | null = null;
 let agentHostIdentity: string | null = null;
 let agentHostReady: Promise<void> = Promise.resolve();
 let agentTickPromise: Promise<unknown> | null = null;
+/** Agent 实时事件的有界回放缓冲（工作台打开时补历史）。 */
+const recentAgentEvents: AgentLiveEvent[] = [];
 // B：连续 defer 计数——agentHostTransition 用它封顶（MAX_AGENT_HOST_DEFERS），
 // 超限即强制重建，防「tick 一直不结束 ⇒ 身份替换永久 defer ⇒ 旧身份继续收单」。
 let agentHostDeferStreak = 0;
@@ -432,6 +640,17 @@ export function syncAgentHostWithConfig(): void {
           spawnEnv: buildAgentWorkerSpawnEnv(pathInput),
           log,
           onStats: () => refreshTrayAgentStatus(),
+          onEvent: (event) => {
+            recentAgentEvents.push(event);
+            if (recentAgentEvents.length > WORKBENCH_EVENT_REPLAY_MAX) recentAgentEvents.shift();
+            for (const win of BrowserWindow.getAllWindows()) {
+              if (!win.isDestroyed()) win.webContents.send('agent:live-event', event);
+            }
+            const workbench = getWorkbenchWindow();
+            if (workbench && !workbench.isDestroyed()) {
+              workbench.webContents.send(WORKBENCH_EVENT_CHANNEL, event);
+            }
+          },
         });
         // spawn 不 await：worker 起不来不影响桌面主链，tick 自愈会重试
         handle.start().catch((err) => {

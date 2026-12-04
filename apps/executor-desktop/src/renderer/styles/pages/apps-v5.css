@@ -203,6 +203,10 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 .appx-dot-running { background: var(--blue); box-shadow: 0 0 0 3px var(--blue-bg); }
 .appx-dot-scheduled { background: var(--yellow); box-shadow: 0 0 0 3px var(--yellow-bg); }
 .appx-dot-stopped { background: var(--text4); box-shadow: 0 0 0 3px var(--surface-2); }
+/* 运行状态未知（D-A T1）：不能拿「已停止」的灰态冒充结论，用中性弱化的文字色
+   与点色表示「读不到状态」，既不与蓝/琥珀撞义，也不谎报停止。 */
+.appx-status-unknown { color: var(--text3); }
+.appx-dot-unknown { background: var(--text3); box-shadow: 0 0 0 3px var(--surface-2); }
 
 .appx-log-state { color: var(--text3); font-size: var(--fs-sm); }
 .appx-log-state-present { color: var(--text2); }
@@ -212,11 +216,14 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  /* UX 走查 2026-11-29：打开目录收进 ⋯ 菜单后行内只剩 日志/启停/⋯ 三件，
+     单行排布不再换行把 ⋯ 孤到第二行（原 wrap 是四件超列宽的补救）。 */
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 .appx-action-btn {
   min-height: var(--control-h-sm);
-  padding: 0 9px;
+  padding: 0 6px;
   white-space: nowrap;
 }
 .appx-menu { position: relative; display: inline-flex; }
@@ -575,7 +582,7 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
     left: 0;
     z-index: 44;
     display: block;
-    background: rgb(16 24 40 / 0.28);
+    background: var(--backdrop-bg);
   }
 }
 

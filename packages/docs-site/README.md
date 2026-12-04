@@ -45,8 +45,15 @@ VitePress 构建的 SDK 文档站，**独立目录、独立 lockfile**，不进�
 ```bash
 cd packages/docs-site
 npm install        # 安装 vitepress（devDependency，仅本目录，独立 lockfile）
+npm test           # DOC-09：sync-check 自检 + 九面 drift 主跑（与 CI 同一脚本）
 npm run dev        # http://localhost:5173 热更新预览
 ```
+
+**为什么 `test` 不是「代码块可编译」**：站内代码块是 API 参考片段（含占位变量），
+逐个编译会产出大量与文档正确性无关的噪声；它们的**可复制性**由
+`check:sdk-docs-truthfulness`（`sdk-*.md` 已进扫描面）与 `sync-check` 的源码常量
+对账承担。链接有效性由 `npm run build` 的 `ignoreDeadLinks: false` 兜底。`test`
+入口只做「源头 ↔ 站点」九面漂移校验，不再另建一套昂贵的文档编译测试。
 
 ## 构建
 

@@ -1,13 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import StatusWindow from './pages/StatusWindow';
 import ConfigPage from './pages/ConfigPage';
 import HistoryPage from './pages/HistoryPage';
 import AppsPage from './pages/AppsPage';
+import LocalWorkbench from './pages/LocalWorkbench';
+import AcfConsole from './pages/AcfConsole';
 import Icon from './components/Icon';
+import { subscribeLocalWorkbenchOpen } from './local-agent/events';
+// L-UI 新增样式：在 main.tsx 的基础样式之后加载，localwb-* 可稳定覆盖遗留规则。
+import './styles/local-workbench.css';
+// P1：全屏日志查看器开合计数 —— 查看器本体 portal 到 document.body，
+// 背景根节点在本文件按计数加/除 inert，实现浏览器原生的焦点/交互圈闭。
+import { subscribeLogViewerCount } from './components/LogViewer';
 // BRAND（2026-11-02）：品牌位图片由品牌流水线生成（见 build-fox-assets.py），
 // 打包进渲染层后是 file:// 下可用的本地资源（CSP img-src 'self' 已放行）。
 import foxImg from './assets/acf-fox.png';
-import { TAB_SWITCH_EVENT } from './tab-switch';
+import { TAB_SWITCH_EVENT, normalizeTabSwitchDetail } from './tab-switch';
 // V4-5（I-07 门面四件第一件）：Tab 标题 / titlebar / 关窗提示 / 加载占位走
 // 双语表（zh 值与原硬编码逐字一致，zh 系统渲染零变化）。
 import { createCfgTexts, resolveRendererLocale } from './i18n';
@@ -19,15 +27,16 @@ import { createCfgTexts, resolveRendererLocale } from './i18n';
  *   成功时 reload 窗口，本模块随之重新求值。 */
 const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
-type Tab = 'status' | 'config' | 'history' | 'apps';
+type Tab = 'status' | 'workbench' | 'config' | 'history' | 'apps' | 'console';
 
 /**
  * Tab 顺序——roving tabindex 与 ←/→ 循环导航共用同一事实源。
- * V4-1（I-02）：按使用频率重排为 状态 → 历史 → 应用 → 配置（低频配置靠边，
- * 排障主路径前移）；Ctrl+1..4 与 tooltip 文案随本数组自动跟随。
+ * V4-1（I-02）：状态 → 本地工作台 → 历史 → 应用 → 配置（低频配置靠边，
+ * 排障主路径前移）；Round2 新增第六 tab「中台操作台」排在 config 前。
+ * Ctrl+1..6 与 tooltip 文案随本数组自动跟随。
  * localStorage 持久化的是 tab key 而非位次，旧值无损。
  */
-const TAB_ORDER: Tab[] = ['status', 'history', 'apps', 'config'];
+const TAB_ORDER: Tab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
 
 /** Tab 持久化键：重开窗口记住上次停留的 Tab（与既有 localStorage 惯例一致）。 */
 const TAB_STORAGE_KEY = 'autoflow-executor-tab';
@@ -69,8 +78,10 @@ interface TabMeta {
 
 const TABS: TabMeta[] = [
   { key: 'status', id: 'status-tab', panel: 'status-panel', label: shellT('shell.tab.status') },
+  { key: 'workbench', id: 'workbench-tab', panel: 'workbench-panel', label: shellT('shell.tab.workbench') },
   { key: 'history', id: 'history-tab', panel: 'history-panel', label: shellT('shell.tab.history') },
   { key: 'apps', id: 'apps-tab', panel: 'apps-panel', label: shellT('shell.tab.apps') },
+  { key: 'console', id: 'console-tab', panel: 'console-panel', label: shellT('shell.tab.console') },
   { key: 'config', id: 'config-tab', panel: 'config-panel', label: shellT('shell.tab.config') },
 ];
 
@@ -78,22 +89,37 @@ function TabIcon({ kind }: { kind: Tab }) {
   // 收口到公共 Icon 组件（与页内图标同一套 24 viewBox 线条语言）
   const map: Record<Tab, Parameters<typeof Icon>[0]['name']> = {
     status: 'activity',
-    config: 'gear',
+    workbench: 'bot',
     history: 'clock',
     apps: 'box',
+    console: 'shield',
+    config: 'gear',
   };
   return <Icon name={map[kind]} className="tab-icon" />;
 }
 
-/** 读取持久化的上次 Tab；非法/缺失值回落 status（不得渲染未知 Tab）。 */
+/**
+ * 读取持久化的上次 Tab；非法/缺失值回落 workbench（不得渲染未知 Tab）。
+ * ONE-LINE-START：全新 userData 没有历史 Tab，第一眼就是单输入框 + 内联引导；
+ * 老用户已有的 localStorage 值照旧生效，零迁移。
+ */
 function readInitialTab(): Tab {
+  // R22：托盘新建主窗时主进程用 hash 指定初始页签（switch-tab 会早于本组件
+  // 的 onSwitchTab 订阅而丢失）。只认 TAB_ORDER 白名单；`#main`（常规重开）
+  // 不在白名单 → 继续走 localStorage，保持"记住上次页签"的既有行为。
+  try {
+    const hashTab = window.location.hash.replace('#', '');
+    if ((TAB_ORDER as string[]).includes(hashTab)) return hashTab as Tab;
+  } catch {
+    /* location 不可用：回落 localStorage */
+  }
   try {
     const v = window.localStorage.getItem(TAB_STORAGE_KEY);
     if (v && (TAB_ORDER as string[]).includes(v)) return v as Tab;
   } catch {
     /* localStorage 不可用（隐私模式等）时静默回落默认 */
   }
-  return 'status';
+  return 'workbench';
 }
 
 // F-21（DEEP_REVIEW 0ef3bbe）：React.lazy 必须在模块顶层创建，避免每次 App 渲染
@@ -125,6 +151,17 @@ function MainWindow() {
   // C-04：主窗 X 首次关闭的一次性托盘驻留气泡（显隐仅由 state 控制；
   // 「是否提示过」以 localStorage 标记为准，见 readCloseTipShown）。
   const [showCloseTip, setShowCloseTip] = useState(false);
+
+  // P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
+  // 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
+  // 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
+  const appRootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => subscribeLogViewerCount((count) => {
+    const el = appRootRef.current;
+    if (!el) return;
+    if (count > 0) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }), []);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -178,26 +215,35 @@ function MainWindow() {
     }
   }, [tab]);
 
-  // Listen for main-process tab-switch requests (tray menu)
+  // Listen for main-process tab-switch requests (tray menu / T1 任务通知点击)
   useEffect(() => {
     const api = window.electronAPI;
     if (typeof api?.onSwitchTab === 'function') {
-      // 白名单校验：主进程传来非法 tab 时不切换，避免所有面板被隐藏
-      const unsub = api.onSwitchTab((t: string) => {
-        if ((TAB_ORDER as string[]).includes(t)) setTab(t as Tab);
+      // 主进程/桥已归一一次，这里再按同一白名单收一次：非法 tab 不切。
+      // T1/T3：对象载荷转成 DOM CustomEvent（全局唯一 Tab 事件流），HistoryPage
+      // 的同一监听据此落到具体执行；纯字符串形态仍走同路径，不新增 IPC。
+      const unsub = api.onSwitchTab((payload: unknown) => {
+        const detail = normalizeTabSwitchDetail(payload);
+        if (!detail) return;
+        window.dispatchEvent(new CustomEvent(TAB_SWITCH_EVENT, { detail }));
       });
       return () => unsub?.();
     }
   }, []);
 
-  // Ctrl+1..4（Cmd 同）直达对应 Tab：长期多任务使用的键盘动线；数字越界忽略。
+  // 本地工作台专用打开请求（状态页入口走这条，不经 tab-switch 白名单）。
+  useEffect(() => subscribeLocalWorkbenchOpen(() => setTab('workbench')), []);
+
+  // Ctrl+1..6（Cmd 同）直达对应 Tab：长期多任务使用的键盘动线；数字越界忽略。
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       const idx = Number(e.key) - 1;
       if (!Number.isInteger(idx) || idx < 0 || idx >= TAB_ORDER.length) return;
       e.preventDefault();
-      setTab(TAB_ORDER[idx]);
+      // 焦点跟随到新 Tab，否则旧按钮变 tabIndex=-1 后键盘焦点悬空（roving tabindex 约定）。
+      // selectTab 只依赖 setTab 与常量 TABS，首次渲染的闭包即可安全复用。
+      selectTab(TAB_ORDER[idx], true);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -209,15 +255,8 @@ function MainWindow() {
   // HistoryPage 自行监听同一事件消费），纯字符串形态保持兼容。
   useEffect(() => {
     const onSwitch = (e: Event) => {
-      const raw: unknown = (e as CustomEvent).detail;
-      const t = typeof raw === 'string'
-        ? raw
-        : raw && typeof raw === 'object' && typeof (raw as { tab?: unknown }).tab === 'string'
-          ? (raw as { tab: string }).tab
-          : undefined;
-      if (typeof t === 'string' && (TAB_ORDER as string[]).includes(t)) {
-        setTab(t as Tab);
-      }
+      const detail = normalizeTabSwitchDetail((e as CustomEvent).detail);
+      if (detail) setTab(detail.tab);
     };
     window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
@@ -266,7 +305,7 @@ function MainWindow() {
   }
 
   return (
-    <div className="app">
+    <div className="app" ref={appRootRef}>
       {/* 单行顶栏（≥900px）：brand + tabs + 窗控同排，纵向 90px→48px 让给日志工作区；
           窄窗（<900px）CSS 折行回两行。拖拽区 = brand 与 tabs 容器空白（按钮 no-drag）；
           双击空白区切换最大化（Windows 标题栏惯例，无边框下自行补上） */}
@@ -365,11 +404,13 @@ function MainWindow() {
       )}
 
       {/* 内容区 — 所有页面常驻 DOM，用 display 控制显隐，避免切 tab 时重新挂载导致闪烁。
-          面板 DOM 序随 V4-1 Tab 重排（状态→历史→应用→配置），显隐由 hidden 控制。 */}
+          面板 DOM 序随六 Tab 顺序（状态→本地工作台→历史→应用→中台操作→配置），显隐由 hidden 控制。 */}
       <main className="main-content">
         <div id="status-panel" role="tabpanel" aria-labelledby="status-tab" hidden={tab !== 'status'} className={tab === 'status' ? 'tab-panel is-active' : 'tab-panel'}><StatusWindow active={tab === 'status'} /></div>
+        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} /></div>
         <div id="history-panel" role="tabpanel" aria-labelledby="history-tab" hidden={tab !== 'history'} className={tab === 'history' ? 'tab-panel is-active' : 'tab-panel'}><HistoryPage active={tab === 'history'} /></div>
         <div id="apps-panel" role="tabpanel" aria-labelledby="apps-tab" hidden={tab !== 'apps'} className={tab === 'apps' ? 'tab-panel is-active' : 'tab-panel'}><AppsPage /></div>
+        <div id="console-panel" role="tabpanel" aria-labelledby="console-tab" hidden={tab !== 'console'} className={tab === 'console' ? 'tab-panel is-active' : 'tab-panel'}><AcfConsole active={tab === 'console'} /></div>
         <div id="config-panel" role="tabpanel" aria-labelledby="config-tab" hidden={tab !== 'config'} className={tab === 'config' ? 'tab-panel is-active' : 'tab-panel'}><ConfigPage /></div>
       </main>
     </div>

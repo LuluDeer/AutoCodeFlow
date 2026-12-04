@@ -27,6 +27,7 @@ export function registerTaskDefinitionTools(server: McpServer, call: ApiCall): v
         .number()
         .int()
         .min(1)
+        .max(10000)
         .default(1)
         .describe("Page number (default 1)"),
       pageSize: z

@@ -12,14 +12,14 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert,
   Button,
-  Card,
   DatePicker,
   Empty,
   Input,
+  Pagination,
   Select,
   Space,
+  Spin,
   Table,
   Tag,
   Tooltip,
@@ -36,7 +36,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import { useApplicationsList, useArtifactsIndex, useTasksList } from '../api/queries';
+import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../api/queries';
 import { artifactsApi, type ArtifactRow } from '../api/artifacts';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -53,6 +53,8 @@ import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
+// VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
+import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
 
@@ -282,6 +284,67 @@ function buildArtifactColumns(
   ];
 }
 
+/**
+ * 产物库 · 移动端卡片（模块级，与 `buildArtifactColumns` 同一先例：把组件函数体
+ * 从 size-caps 的函数体上限里挪出来，判据与行为不变）。
+ *
+ * 一屏 3 行信息：文件名 + 大小 / 任务·应用 + 来源执行·产出时间 / 操作。
+ * 视觉走 `list-pages-v5.css` 的 `.lpx-card*`，与桌面表格同一份数据。
+ */
+function renderArtifactCard(
+  t: ReturnType<typeof useTranslation>['t'],
+  row: ArtifactRow,
+  deps: {
+    taskMap: Record<string, string>;
+    appMap: Record<string, string>;
+    onPreview: (row: ArtifactRow) => void;
+    onDownload: (row: ArtifactRow) => void;
+    onCopyLink: (row: ArtifactRow) => void;
+  },
+) {
+  const { taskMap, appMap, onPreview, onDownload, onCopyLink } = deps;
+  const taskName = taskMap[row.taskId] ?? row.taskId;
+  const appName = row.applicationId ? appMap[row.applicationId] ?? row.applicationId : null;
+  return (
+    <article className="lpx-card" key={row.id} data-testid="artifacts-mobile-card">
+      <div className="lpx-card-head">
+        <div className="lpx-card-title lpx-mono lpx-ellipsis" title={row.name}>{row.name}</div>
+        <span className="lpx-num lpx-sub">{formatArtifactSize(row.size)}</span>
+      </div>
+      <div className="lpx-card-meta">
+        <Link to={`/tasks/${row.taskId}`} title={taskName} className="lpx-ellipsis">{taskName}</Link>
+        {appName && (
+          <>
+            <span aria-hidden>·</span>
+            <span className="lpx-ellipsis" title={appName}>{appName}</span>
+          </>
+        )}
+      </div>
+      <div className="lpx-card-meta lpx-num">
+        <Link to={executionDeepLink(row)} title={row.executionId}>#{row.executionId.slice(0, 8)}</Link>
+        <span aria-hidden>·</span>
+        <span>{formatRelativeTime(row.createdAt, t)}</span>
+      </div>
+      <div className="lpx-card-actions">
+        <Button size="small" icon={<EyeOutlined />} onClick={() => onPreview(row)}>
+          {t('artifactLibrary.action.preview')}
+        </Button>
+        <Button size="small" icon={<DownloadOutlined />} onClick={() => onDownload(row)}>
+          {t('artifactLibrary.action.download')}
+        </Button>
+        <Tooltip title={t('artifactLibrary.action.copyLink')}>
+          <Button
+            size="small"
+            icon={<LinkOutlined aria-hidden />}
+            aria-label={t('artifactLibrary.action.copyLink')}
+            onClick={() => onCopyLink(row)}
+          />
+        </Tooltip>
+      </div>
+    </article>
+  );
+}
+
 export default function ArtifactsPage() {
   const { t } = useTranslation();
   const nav = useNavigate();
@@ -331,12 +394,16 @@ export default function ArtifactsPage() {
     to,
     ext,
   };
-  const { data: indexPage, isLoading, isError, error, refetch } =
+  const { data: indexPage, isLoading, isFetching, isError, error, refetch } =
     useArtifactsIndex(indexQuery);
 
-  // 下拉候选 + 名称解析（后端索引行只带 id 列，名字回查应用/任务列表）
+  // 下拉候选 + 名称解析（后端索引行只带 id 列，名字回查应用/任务列表）。
+  // 任务名字典走共享 listAll 分页 hook（与 DAG 取数同策，但用独立缓存键）：
+  // 逐页聚合全量任务的 id+name 投影；上限 TASK_LIST_MAX_PAGES=20 页 / 2000
+  // 任务，超额抛错而非静默截断。listAll 失败时 data 为 undefined，下方仍
+  // 回退显示 taskId，不制造新的崩溃面。
   const { data: apps } = useApplicationsList();
-  const { data: taskPage } = useTasksList({ page: 1, pageSize: 200 });
+  const { data: allTasks } = useAllTasksForNames();
 
   const appMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -346,9 +413,9 @@ export default function ArtifactsPage() {
 
   const taskMap = useMemo(() => {
     const m: Record<string, string> = {};
-    for (const task of taskPage?.items ?? []) m[task.id] = task.name || task.id;
+    for (const task of allTasks?.items ?? []) m[task.id] = task.name || task.id;
     return m;
-  }, [taskPage]);
+  }, [allTasks]);
 
   const [previewRow, setPreviewRow] = useState<ArtifactRow | null>(null);
 
@@ -378,7 +445,7 @@ export default function ArtifactsPage() {
   };
 
   const appOptions = (apps ?? []).map((a) => ({ value: a.id, label: a.name || a.id }));
-  const taskOptions = (taskPage?.items ?? []).map((task) => ({
+  const taskOptions = (allTasks?.items ?? []).map((task) => ({
     value: task.id,
     label: task.name || task.id,
   }));
@@ -421,8 +488,11 @@ export default function ArtifactsPage() {
     </Empty>
   );
 
+  // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
+  // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
+  // 所属面板的 cx-toolbar，与所过滤的表格同卡。
   return (
-    <div data-testid="artifacts-page">
+    <div className="cx-page cx-list-page" data-testid="artifacts-page">
       <PageHeader
         title={t('artifactLibrary.title')}
         description={t('artifactLibrary.description')}
@@ -433,114 +503,117 @@ export default function ArtifactsPage() {
         }
       />
 
-      <ArtifactFilterBar
-        applicationId={applicationId}
-        taskId={taskId}
-        q={q}
-        from={from}
-        to={to}
-        ext={ext}
-        hasFilters={hasFilters}
-        appOptions={appOptions}
-        taskOptions={taskOptions}
-        extOptions={extOptions}
-        onApplicationChange={(v) => {
-          setApplicationId(v);
-          resetPage();
-        }}
-        onTaskChange={(v) => {
-          setTaskId(v);
-          resetPage();
-        }}
-        onQChange={(v) => {
-          setQ(v);
-          resetPage();
-        }}
-        onRangeChange={(range) => {
-          setFrom(range?.[0]);
-          setTo(range?.[1]);
-          resetPage();
-        }}
-        onExtChange={(v) => {
-          setExt(v);
-          resetPage();
-        }}
-        onClearFilters={clearAllFilters}
-      />
-
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        title={t('artifactLibrary.filter.note')}
-      />
-
-      {isLoading ? (
-        <PageSkeleton variant="table" rows={6} />
-      ) : isError ? (
+      {isError ? (
         <StateError error={error} onRetry={() => refetch()} title={t('artifactLibrary.error.title')} />
-      ) : list.length === 0 ? (
-        renderEmpty()
-      ) : isMobile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {list.map((row) => (
-            <Card key={row.id} size="small">
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, minWidth: 0 }}>
-                <Text code ellipsis={{ tooltip: row.name }} style={{ fontSize: 12, flex: 1, minWidth: 0 }}>
-                  {row.name}
-                </Text>
-                <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                  {formatArtifactSize(row.size)}
-                </Text>
-              </div>
-              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                <Link to={`/tasks/${row.taskId}`}>{taskMap[row.taskId] ?? row.taskId}</Link>
-                {row.applicationId && ` · ${appMap[row.applicationId] ?? row.applicationId}`}
-              </div>
-              <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                <Link to={executionDeepLink(row)}>#{row.executionId.slice(0, 8)}</Link>
-                {' · '}
-                {formatRelativeTime(row.createdAt, t)}
-              </div>
-              <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
-                <Button size="small" icon={<EyeOutlined />} onClick={() => setPreviewRow(row)}>
-                  {t('artifactLibrary.action.preview')}
-                </Button>
-                <Button size="small" icon={<DownloadOutlined />} onClick={() => handleDownload(row)}>
-                  {t('artifactLibrary.action.download')}
-                </Button>
-                <Tooltip title={t('artifactLibrary.action.copyLink')}>
-                  <Button
-                    size="small"
-                    icon={<LinkOutlined aria-hidden />}
-                    aria-label={t('artifactLibrary.action.copyLink')}
-                    onClick={() => handleCopyLink(row)}
-                  />
-                </Tooltip>
-              </div>
-            </Card>
-          ))}
+      ) : null}
+
+      <section className="cx-card lpx-panel" data-testid="artifacts-panel">
+        <div className="cx-card-head">
+          <div>
+            <h2 className="cx-card-title">{t('nav.artifacts')}</h2>
+            <p className="cx-card-sub">{t('artifactLibrary.filter.note')}</p>
+          </div>
         </div>
-      ) : (
-        <Table
-          rowKey="id"
-          columns={columns}
-          dataSource={list}
-          pagination={{
-            current: page,
-            pageSize,
-            // 真实 total（后端过滤后总数）；页码器与总数都以它为准。
-            total,
-            showSizeChanger: false,
-            showTotal: (n) => t('artifactLibrary.total', { count: n }),
-            onChange: (nextPage, nextPageSize) => {
-              setPage(nextPage);
-              setPageSize(nextPageSize);
-            },
-          }}
-          scroll={{ x: 1130 }}
-        />
-      )}
+
+        <div className="cx-toolbar" data-testid="artifacts-toolbar">
+          {/* 筛选口径说明原先是一条常驻 Alert，占了首屏一整条高度却只在说「支持
+              哪些筛选」——它现在进卡头副标题（cx-card-sub），说明与控件同卡。 */}
+          <ArtifactFilterBar
+            applicationId={applicationId}
+            taskId={taskId}
+            q={q}
+            from={from}
+            to={to}
+            ext={ext}
+            hasFilters={hasFilters}
+            appOptions={appOptions}
+            taskOptions={taskOptions}
+            extOptions={extOptions}
+            onApplicationChange={(v) => {
+              setApplicationId(v);
+              resetPage();
+            }}
+            onTaskChange={(v) => {
+              setTaskId(v);
+              resetPage();
+            }}
+            onQChange={(v) => {
+              setQ(v);
+              resetPage();
+            }}
+            onRangeChange={(range) => {
+              setFrom(range?.[0]);
+              setTo(range?.[1]);
+              resetPage();
+            }}
+            onExtChange={(v) => {
+              setExt(v);
+              resetPage();
+            }}
+            onClearFilters={clearAllFilters}
+          />
+        </div>
+
+        <div className="cx-card-body cx-card-body--table">
+          {isLoading ? (
+            <div style={{ padding: 16 }}>
+              <PageSkeleton variant="table" rows={6} />
+            </div>
+          ) : isError ? null : list.length === 0 ? (
+            <div style={{ padding: 24 }}>{renderEmpty()}</div>
+          ) : isMobile ? (
+            // P2：移动端与桌面共用同一套 total/showTotal/分页回调，旧结果保留 + 更新中旋转。
+            <Spin spinning={isFetching}>
+              <div className="lpx-card-stack" style={{ padding: 12 }}>
+                {list.map((row) => renderArtifactCard(t, row, {
+                  taskMap,
+                  appMap,
+                  onPreview: setPreviewRow,
+                  onDownload: handleDownload,
+                  onCopyLink: handleCopyLink,
+                }))}
+              </div>
+            </Spin>
+          ) : (
+            <Spin spinning={isFetching}>
+              <Table
+                rowKey="id"
+                columns={columns}
+                dataSource={list}
+                loading={isFetching}
+                // 版式（列表页 V5）：表格自身**不渲染**页码器——页码器统一住在
+                // 底栏 `cx-panel-foot`，与左侧真实总数同一条底带。antd 的内建页码器
+                // 自带一条 border-top，与 panel-foot 叠成「两条底带」。
+                pagination={false}
+                scroll={{ x: 1130 }}
+              />
+            </Spin>
+          )}
+        </div>
+
+        {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。移动端与桌面共用一套
+            分页回调（P2：旧结果保留 + 更新中由上方 Spin 提示）。 */}
+        <div className="cx-panel-foot">
+          <span className="cx-panel-foot-info" data-testid="artifacts-total">
+            {isError ? '' : t('artifactLibrary.total', { count: total })}
+          </span>
+          {list.length > 0 && !isError ? (
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              // 真实 total（后端过滤后总数）；页码器与总数都以它为准。
+              total={total}
+              showSizeChanger={false}
+              // 总数已在左侧 artifacts-total，不再渲染第二份。
+              showTotal={undefined}
+              onChange={(nextPage, nextPageSize) => {
+                setPage(nextPage);
+                setPageSize(nextPageSize);
+              }}
+            />
+          ) : null}
+        </div>
+      </section>
 
       <ArtifactPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>

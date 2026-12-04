@@ -13,6 +13,9 @@ import { configure, act } from '@testing-library/react';
 // （不改 pass/fail，但让真回归在 CI 日志里可检索）。分类器与判定边界见
 // src/test-support/unhandled-rejection.ts 及其用例。
 import { drainUnexpectedRejections, installUnhandledRejectionReporter } from './test-support/unhandled-rejection';
+// F1：测试侧全量词条注册（生产不进图），见下方「界面语言统一钉为 zh」段。
+import { registerFullDictionary } from './i18n/register-full-dictionary';
+import { setLanguage } from './i18n';
 
 installUnhandledRejectionReporter();
 
@@ -67,6 +70,17 @@ configure({ asyncUtilTimeout: 10_000 });
 // detectLanguage 的持久化分支，故跳过本基线是正确的。
 if (typeof localStorage !== 'undefined') {
   localStorage.setItem('autoflow-lang', 'zh');
+  // F1（web-perf 2026-12-01，P0）：生产构建把词条按路由拆成 33 个单元、entry 只同步
+  // 注册 `shell`；测试侧要「进进程就有全量字典」（本仓上千个组件级用例直接渲染页面
+  // 并断言中文文案，既不走路由也不经过 RouteI18nGate）。全量注册放进单独的
+  // `i18n/register-full-dictionary`，**只**由本文件调用——任何生产模块都不引用它，
+  // 否则全量 barrel 会重新挂回 entry 静态图（首屏 modulepreload 24→57 条）。
+  registerFullDictionary();
+  // 上面这句会触发 `i18n/index` 的模块求值（init 在求值期同步跑），而那一行
+  // localStorage.setItem 在 import 提升之后才执行——所以 detectLanguage 此刻判成
+  // en（jsdom 的 navigator.language=en-US）。这里把语言拉回 zh 基线；需要在英文界面
+  // 下断言的用例仍按原约定自行 `await setLanguage('en')`。
+  void setLanguage('zh');
 }
 
 // ── matchMedia 统一桩（R12：149 处测试文件顶层 `if (!window.matchMedia)`

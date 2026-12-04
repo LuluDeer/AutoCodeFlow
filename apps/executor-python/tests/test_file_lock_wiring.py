@@ -294,3 +294,72 @@ def test_pool_lock_files_do_not_break_pool_scanning(monkeypatch, tmp_path):
     names = [name for name, _p, _s, _m in entries]
     assert names == [], (
         f'池扫描把锁文件当成了版本条目：{names} —— 锁文件不是解释器版本')
+
+
+# ---------------------------------------------------------------------------
+# ③-b 解释器锁的**单飞 key**（R13 · task-50）
+#
+# Round 12 的变异反证：把 `interpreters.py:1133` 的
+# `interpreter_lock_key(version, _current_platform_token())` 换成常量
+# `'shared'`，整套 pytest **全绿**。与 R11 的 git cache 同型——
+#
+#   · `test_interpreter_lock_differs_per_platform` 直接调
+#     `_interpreter_lock_path`，钉的是「函数自己算得对」；
+#   · `test_ensure_version_takes_cross_process_lock` 钉的是「临界区确实持锁」，
+#     但**不管锁的 key 是什么**——拿一把全进程共享的锁同样能通过。
+#
+# 于是「真正串行化 uv python install 的那把锁按什么粒度取」完全没有守卫。
+# 后果不是测试能看出来的那种错：两个**不同版本**的下载会被同一把锁串行化
+# （性能），而两个**不同平台**的条目会互相等待（跨平台共享卷时）。
+# 更要命的是反方向——如果 key 退化成常量，那么「同版本去重」看似仍成立，
+# 但任何未来按 key 做分片的优化都会被静默破坏。
+#
+# 判据：key 必须**同时**由 version 与平台 token 派生；两者任一改变 ⇒ 锁文件不同。
+# ---------------------------------------------------------------------------
+
+
+def test_interpreter_lock_key_is_derived_from_version_and_platform(monkeypatch, tmp_path):
+    """`ensure_version` 真正取用的那把锁，其 key 必须按 version+平台派生。
+
+    变异：把 `interpreter_lock_key(version, _current_platform_token())` 的实参
+    换成常量 ⇒ 本用例转红（两个版本的锁文件会相同）。
+    """
+    import interpreters
+
+    pool = tmp_path / 'interpreters'
+    pool.mkdir()
+    monkeypatch.setattr(interpreters.settings, 'uv_python_install_dir', str(pool))
+    monkeypatch.setattr(interpreters, 'resolve_python_bin', lambda v: None)
+    monkeypatch.setattr(interpreters, '_raise_if_not_downloadable', lambda v: None)
+    monkeypatch.setattr(interpreters, '_current_platform_token', lambda: 'linux-x86_64-gnu')
+
+    # 在**真正的临界区**里记录实际取用的锁文件路径（而不是直接调私有函数）。
+    observed = []
+
+    def fake_locked(version, timeout):
+        observed.append(interpreters._interpreter_lock_path(version))
+        return pool / 'bin' / 'python'
+
+    monkeypatch.setattr(interpreters, '_ensure_version_locked', fake_locked)
+
+    interpreters.ensure_version('3.11', timeout=1.0)
+    interpreters.ensure_version('3.12', timeout=1.0)
+    monkeypatch.setattr(interpreters, '_current_platform_token', lambda: 'linux-x86_64-musl')
+    interpreters.ensure_version('3.11', timeout=1.0)
+
+    assert len(observed) == 3, f'每次 ensure_version 都应取一次锁，实际 {observed}'
+    # ① version 必须参与 key：同平台、不同版本 ⇒ 不同锁文件。
+    assert observed[0] != observed[1], (
+        f'3.11 与 3.12 取了同一把锁（{observed[0].name}）——'
+        '单飞 key 退化成了常量，不同版本的下载会被无谓串行化')
+    # ② 平台必须参与 key：同版本、不同平台 ⇒ 不同锁文件。
+    assert observed[0] != observed[2], (
+        f'gnu 与 musl 取了同一把锁（{observed[0].name}）——'
+        '共享卷上不同平台的条目会互相等待')
+    # ③ key 必须真的带版本与平台段（不是「随便一个稳定串」）。
+    assert '3.11' in observed[0].name and 'linux-x86_64-gnu' in observed[0].name
+    assert '3.12' in observed[1].name
+    assert 'linux-x86_64-musl' in observed[2].name
+    # ④ 且必须与 `lib/file_lock.py` 的键函数**同源**（不是自己拼的字符串）。
+    assert observed[0].name == file_lock.lock_file_name(
+        file_lock.interpreter_lock_key('3.11', 'linux-x86_64-gnu'))

@@ -32,6 +32,7 @@ import {
   registerAuditTools,
   registerProjectTools,
   registerSopTools,
+  registerTurnaroundTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -49,6 +50,7 @@ const registerFns = [
   registerAuditTools,
   registerProjectTools,
   registerSopTools,
+  registerTurnaroundTools,
 ];
 
 function setup(): {
@@ -166,6 +168,13 @@ describe("tool registry surface", () => {
       "agent_session_list",
       "agent_session_get",
       "sop_clarification_reply",
+      // turnaround core tools
+      "create_task",
+      "delete_task",
+      "list_artifacts",
+      "send_agent_message",
+      "cancel_agent_session",
+      "decide_agent_approval",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });
@@ -464,12 +473,13 @@ describe("MCP-DTO-ALIGN: update_task happy path 透传（zod 校验值原样到 
 });
 
 describe("MCP-DTO-ALIGN: 显式 null 透传（可空列的清除/重置语义照抄 DTO）", () => {
+  // blockStrategy / misfireStrategy 是 NOT NULL 枚举列，显式 null 必须拒绝；
+  // 见 null-enum-semantics.test.ts，不在这份「可空列」清单里。
   const T = "11111111-1111-4111-8111-111111111111";
   const NULLABLE_FIELDS = [
     "secrets", "maintenanceWindows", "timeoutAction", "timeoutWarnRatio",
     "estimatedDurationSec", "requirements", "dependencies",
-    "blockStrategy", "misfireStrategy", "executorAffinityTags",
-    "executorAntiAffinityTags", "deploymentPolicy", "expectedUpdatedAt",
+    "executorAffinityTags", "executorAntiAffinityTags", "deploymentPolicy", "expectedUpdatedAt",
   ] as const;
 
   it.each(NULLABLE_FIELDS)("%s:null 原样上送（不被 undefined 过滤吃掉）", async (field) => {
@@ -756,10 +766,10 @@ describe("update_application", () => {
   it("PUTs the patch to /applications/:id", async () => {
     await tools
       .get("update_application")!
-      .handler({ applicationId: "a1", version: "2.0.0", status: "INACTIVE" });
+      .handler({ applicationId: "a1", version: "2.0.0", status: "active" });
     expect(call).toHaveBeenCalledWith("PUT", "/applications/a1", {
       version: "2.0.0",
-      status: "INACTIVE",
+      status: "active",
     });
   });
 
@@ -1399,6 +1409,39 @@ describe("list_dead_letters", () => {
     const out = parse(await tools.get("list_dead_letters")!.handler({}));
     expect(out.totalDeadLetters).toBe(2);
   });
+
+  it("R114-B: runtime-config total 501 > 2 returned rows → truncated:true + totals", async () => {
+    call
+      .mockResolvedValueOnce({
+        data: [
+          { id: "a", appName: "A", deadLetterCount: 2 },
+          { id: "b", appName: "B", deadLetterCount: 3 },
+        ],
+      })
+      .mockResolvedValueOnce({ executorTotal: 501, listLimit: 500 });
+    const out = parse(await tools.get("list_dead_letters")!.handler({}));
+    expect(call).toHaveBeenCalledWith("GET", "/executors/runtime-config");
+    expect(out.truncated).toBe(true);
+    expect(out.executorsTotal).toBe(501);
+    expect(out.listLimit).toBe(500);
+    expect(out.totalDeadLetters).toBe(5);
+    expect(out.note).toContain("2/501");
+    expect(out.note).toContain("truncated=true");
+  });
+
+  it("R114-B: runtime-config rejection degrades to truncated:null without failing", async () => {
+    call
+      .mockResolvedValueOnce({
+        data: [{ id: "a", appName: "A", deadLetterCount: 2 }],
+      })
+      .mockRejectedValueOnce(new Error("runtime-config unreachable"));
+    const res = await tools.get("list_dead_letters")!.handler({});
+    expect(res.isError).toBeUndefined();
+    const out = parse(res);
+    expect(out.truncated).toBeNull();
+    expect(out.totalDeadLetters).toBe(2);
+    expect(out.note).toContain("truncated=null");
+  });
 });
 
 describe("get_scheduler_health", () => {
@@ -1994,6 +2037,32 @@ describe("sop_get", () => {
     expect(method).toBe("GET");
     expect(path).toBe("/sop/550e8400-e29b-41d4-a716-446655440000");
   });
+
+  it("GETs /sop/by-slug/:slug with the slug URL-encoded", async () => {
+    const slug = "日报/周报 v2";
+    await tools.get("sop_get")!.handler({ slug });
+    const [method, path] = call.mock.calls[0];
+    expect(method).toBe("GET");
+    expect(path).toBe(`/sop/by-slug/${encodeURIComponent(slug)}`);
+    expect(path).toContain(encodeURIComponent(slug));
+  });
+
+  it("rejects when both sopId and slug are given (isError, no API call)", async () => {
+    const r = await tools.get("sop_get")!.handler({
+      sopId: "550e8400-e29b-41d4-a716-446655440000",
+      slug: "daily-report",
+    });
+    expect(r.isError).toBe(true);
+    expect(parse(r).error).toBe("Provide either sopId or slug");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("rejects when neither sopId nor slug is given (isError, no API call)", async () => {
+    const r = await tools.get("sop_get")!.handler({});
+    expect(r.isError).toBe(true);
+    expect(parse(r).error).toBe("Provide either sopId or slug");
+    expect(call).not.toHaveBeenCalled();
+  });
 });
 
 describe("sop_assignments_pending", () => {
@@ -2001,30 +2070,73 @@ describe("sop_assignments_pending", () => {
   const ASG_ID = "550e8400-e29b-41d4-a716-446655440002";
 
   it("lists a SOP's assignments filtered to non-terminal statuses", async () => {
-    call.mockResolvedValueOnce([
-      { id: "a1", status: "assigned" },
-      { id: "a2", status: "in_progress" },
-      { id: "a3", status: "blocked" },
-      { id: "a4", status: "stalled" },
-      { id: "a5", status: "completed" },
-      { id: "a6", status: "failed" },
-      { id: "a7", status: "cancelled" },
-    ]);
+    call.mockResolvedValueOnce({
+      items: [
+        { id: "a1", status: "assigned" },
+        { id: "a2", status: "in_progress" },
+        { id: "a3", status: "blocked" },
+        { id: "a4", status: "stalled" },
+        { id: "a5", status: "completed" },
+        { id: "a6", status: "failed" },
+        { id: "a7", status: "cancelled" },
+      ],
+      hasMore: false,
+      total: 7,
+      pendingTotal: 4,
+      limit: 100,
+      offset: 0,
+    });
     const out = await tools.get("sop_assignments_pending")!.handler({
       sopId: SOP_ID,
     });
     const [method, path] = call.mock.calls[0];
     expect(method).toBe("GET");
-    expect(path).toBe(`/sop/${SOP_ID}/assignments`);
+    // consumer-routes 守卫要求字面 `?` 在 query 插值之前；空 qs 时尾部 `?` 保留（对 GET 无害）。
+    expect(path).toBe(`/sop/${SOP_ID}/assignments/page?`);
     const payload = parse(out);
     expect(payload.sopId).toBe(SOP_ID);
     expect(payload.pendingCount).toBe(4);
+    expect(payload.pendingTotal).toBe(4);
+    expect(payload.truncated).toBe(false);
     expect(payload.items.map((r: { id: string }) => r.id)).toEqual([
       "a1",
       "a2",
       "a3",
       "a4",
     ]);
+  });
+
+  it("pages raw assignments and reports pendingTotal/truncated when older work exists", async () => {
+    const older = { id: "a-101", status: "assigned" };
+    call.mockResolvedValueOnce({
+      items: [
+        ...Array.from({ length: 99 }, (_, i) => ({
+          id: `a-${i + 2}`,
+          status: "assigned",
+        })),
+        older,
+      ],
+      hasMore: false,
+      total: 101,
+      pendingTotal: 101,
+      limit: 100,
+      offset: 100,
+    });
+    const out = await tools.get("sop_assignments_pending")!.handler({
+      sopId: SOP_ID,
+      offset: 100,
+      limit: 100,
+    });
+    expect(call.mock.calls[0][1]).toBe(
+      `/sop/${SOP_ID}/assignments/page?offset=100&limit=100`,
+    );
+    const payload = parse(out);
+    expect(payload.offset).toBe(100);
+    expect(payload.pendingTotal).toBe(101);
+    expect(payload.items).toHaveLength(100);
+    expect(payload.items[99].id).toBe("a-101");
+    // offset 跳过的旧页里仍可能有 pending，不能靠本页非空就报"无待办"。
+    expect(payload.truncated).toBe(true);
   });
 
   it("SOP_PENDING_STATUSES excludes every terminal status", () => {
@@ -2587,5 +2699,171 @@ describe('R114 list_dead_letters 对响应形状漂移的处理', () => {
     const res = await tools.get('list_dead_letters')!.handler({});
     expect(res.isError).toBe(true);
     expect(parse(res).errorCode).toBe('UNEXPECTED_RESPONSE_SHAPE');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Turnaround core tools (create_task / delete_task / list_artifacts /
+// send_agent_message / cancel_agent_session / decide_agent_approval)
+// ---------------------------------------------------------------------------
+describe("turnaround tools", () => {
+  const TASK_ID = "11111111-1111-4111-8111-111111111111";
+  const EXEC_ID = "22222222-2222-4222-8222-222222222222";
+  const SESSION_ID = "33333333-3333-4333-8333-333333333333";
+
+  it("create_task POSTs /tasks with provided fields and rejects [redacted] sentinel", async () => {
+    call.mockResolvedValueOnce({ id: TASK_ID, name: "nightly-job" });
+    const res = await tools.get("create_task")!.handler({
+      name: "nightly-job",
+      triggerType: "cron",
+      cronExpression: "0 2 * * *",
+      runtime: "python",
+      entrypoint: "main.py",
+    });
+    expect(res.isError).toBeUndefined();
+    expect(call).toHaveBeenCalledWith("POST", "/tasks", {
+      name: "nightly-job",
+      triggerType: "cron",
+      cronExpression: "0 2 * * *",
+      runtime: "python",
+      entrypoint: "main.py",
+    });
+    expect(parse(res)).toEqual({ id: TASK_ID, name: "nightly-job" });
+
+    call.mockClear();
+    const blocked = await tools.get("create_task")!.handler({
+      name: "bad",
+      triggerType: "manual",
+      params: { API_KEY: "[redacted]" },
+    });
+    expect(blocked.isError).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("delete_task calls DELETE /tasks/:id and is flagged destructive", async () => {
+    call.mockResolvedValueOnce({ id: TASK_ID, status: "deleted" });
+    expect(annotations.get("delete_task")?.destructiveHint).toBe(true);
+    const res = await tools.get("delete_task")!.handler({ taskId: TASK_ID });
+    expect(call).toHaveBeenCalledWith("DELETE", `/tasks/${TASK_ID}`);
+    expect(parse(res)).toEqual({ id: TASK_ID, status: "deleted" });
+  });
+
+  it("create_task forwards CreateTaskDto write fields unchanged through the handler", async () => {
+    call.mockResolvedValueOnce({ id: TASK_ID, name: "aligned-job" });
+    const res = await tools.get("create_task")!.handler({
+      name: "aligned-job",
+      triggerType: "manual",
+      status: "active",
+      timeout: 60,
+      retryableErrors: ["ETIMEDOUT"],
+      alarmChannels: ["ops@example.com"],
+      executorAffinityTags: ["zone-a"],
+      executorAntiAffinityTags: ["zone-b"],
+      deploymentPolicy: "prefer",
+      runOnUpstreamFailure: true,
+    });
+    expect(res.isError).toBeUndefined();
+    expect(call).toHaveBeenCalledWith("POST", "/tasks", {
+      name: "aligned-job",
+      triggerType: "manual",
+      status: "active",
+      timeout: 60,
+      retryableErrors: ["ETIMEDOUT"],
+      alarmChannels: ["ops@example.com"],
+      executorAffinityTags: ["zone-a"],
+      executorAntiAffinityTags: ["zone-b"],
+      deploymentPolicy: "prefer",
+      runOnUpstreamFailure: true,
+    });
+  });
+
+  it("list_artifacts queries GET /tasks/executions/:execId/artifacts when executionId is set", async () => {
+    call.mockResolvedValueOnce([{ name: "report.csv", size: 120 }]);
+    expect(annotations.get("list_artifacts")?.readOnlyHint).toBe(true);
+    const res = await tools.get("list_artifacts")!.handler({
+      executionId: EXEC_ID,
+      page: 1,
+      pageSize: 20,
+    });
+    expect(call).toHaveBeenCalledWith("GET", `/tasks/executions/${EXEC_ID}/artifacts`);
+    expect(parse(res)).toEqual([{ name: "report.csv", size: 120 }]);
+  });
+
+  it("list_artifacts queries GET /artifacts with query filters when executionId is omitted", async () => {
+    call.mockResolvedValueOnce({ items: [], total: 0 });
+    await tools.get("list_artifacts")!.handler({
+      taskId: TASK_ID,
+      q: "report",
+      ext: "csv",
+      mine: true,
+      page: 2,
+      pageSize: 10,
+    });
+    expect(call).toHaveBeenCalledWith(
+      "GET",
+      `/artifacts?page=2&pageSize=10&taskId=${TASK_ID}&q=report&ext=csv&mine=true`,
+    );
+  });
+
+  it("send_agent_message POSTs /agent/sessions/:id/messages with optional mode", async () => {
+    call.mockResolvedValueOnce({ ok: true, messageId: "m1" });
+    const res = await tools.get("send_agent_message")!.handler({
+      sessionId: SESSION_ID,
+      content: "Please check disk usage too",
+    });
+    expect(call).toHaveBeenCalledWith(
+      "POST",
+      `/agent/sessions/${SESSION_ID}/messages`,
+      { content: "Please check disk usage too" },
+    );
+    expect(parse(res)).toEqual({ ok: true, messageId: "m1" });
+
+    call.mockClear();
+    await tools.get("send_agent_message")!.handler({
+      sessionId: SESSION_ID,
+      content: "Check this at the next step",
+      mode: "steer",
+    });
+    expect(call).toHaveBeenCalledWith(
+      "POST",
+      `/agent/sessions/${SESSION_ID}/messages`,
+      { content: "Check this at the next step", mode: "steer" },
+    );
+  });
+
+  it("cancel_agent_session POSTs /agent/sessions/:id/cancel without a body", async () => {
+    call.mockResolvedValueOnce({ ok: true, status: "aborted" });
+    expect(annotations.get("cancel_agent_session")?.destructiveHint).toBe(true);
+    await tools.get("cancel_agent_session")!.handler({
+      sessionId: SESSION_ID,
+    });
+    expect(call).toHaveBeenCalledWith(
+      "POST",
+      `/agent/sessions/${SESSION_ID}/cancel`,
+    );
+  });
+
+  it("decide_agent_approval POSTs /grant or /deny without a body (no note — API has no @Body)", async () => {
+    expect(annotations.get("decide_agent_approval")?.destructiveHint).toBe(true);
+    await tools.get("decide_agent_approval")!.handler({
+      sessionId: SESSION_ID,
+      approvalKey: "apr-key-1",
+      decision: "grant",
+    });
+    expect(call).toHaveBeenCalledWith(
+      "POST",
+      `/agent/sessions/${SESSION_ID}/approvals/apr-key-1/grant`,
+    );
+
+    call.mockClear();
+    await tools.get("decide_agent_approval")!.handler({
+      sessionId: SESSION_ID,
+      approvalKey: "apr-key-2",
+      decision: "deny",
+    });
+    expect(call.mock.calls[0]).toEqual([
+      "POST",
+      `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/deny`,
+    ]);
   });
 });

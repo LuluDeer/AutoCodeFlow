@@ -31,7 +31,7 @@ body {
 /* 文本选中色 */
 ::selection {
   background: rgb(22 163 74 / 0.20);
-  color: #14532d;
+  color: var(--accent-hover);
 }
 
 button, input, select, textarea { font-family: inherit; }
@@ -65,13 +65,13 @@ textarea:focus-visible,
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: #c7cedb;
+  background: var(--border-strong);
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #aeb7c8;
+  background: var(--text4);
   background-clip: padding-box;
 }
 
@@ -210,7 +210,7 @@ textarea:focus-visible,
 }
 .titlebar-control-icon { width: 15px; height: 15px; }
 .titlebar-btn:hover { background: var(--surface-2); color: var(--text); }
-.titlebar-btn-close:hover { background: var(--red); color: #fff; }
+.titlebar-btn-close:hover { background: var(--red); color: var(--color-on-primary); }
 .titlebar-btn:focus-visible { outline-offset: -3px; border-radius: 0; }
 
 /* 窄窗：brand+窗控一行，tabs 独占次行（与旧两行结构同观感） */
@@ -291,6 +291,37 @@ textarea:focus-visible,
     padding: 0 10px;
     gap: 6px;
   }
+}
+
+/* ≤480px：tab 平分会把 6 个标签压到互相覆盖。改为单行可横向滚动，
+   标签按内容保宽、不换行；选中态保留药丸样式。tablist 语义/键盘导航不变。 */
+@media (max-width: 480px) {
+  .topbar-tabs {
+    flex-basis: 100%;
+    height: 40px;
+    padding: 0 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-app-region: no-drag;
+  }
+  .topbar-tabs::-webkit-scrollbar { display: none; }
+  .tabs {
+    flex: 0 0 auto;
+    width: max-content;
+    min-width: 100%;
+    height: 100%;
+    gap: 4px;
+    padding: 0;
+  }
+  .tab {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .tab-icon { width: 14px; height: 14px; }
 }
 
 /* ── 主内容区 ───────────────────────────────────────────────────────── */

@@ -5,7 +5,10 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  // dist 是构建产物；e2e/.real-verify/ 是第 4 轮真机验收的一次性 harness
+  // （已被 .gitignore 排除、CI clean checkout 不存在）。让 eslint 扫它只会把
+  // 不入库的临时脚本的 lint 错误带进本地全链，与 CI 判定不一致——故一并忽略。
+  { ignores: ['dist', 'e2e/.real-verify/'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
@@ -72,8 +75,6 @@ export default tseslint.config(
             'isValidWebhookUrl',
             // SecuritySettings（security-settings.test 锚定）
             'summarizeUserAgent',
-            // DashboardEmptyGuide（显隐纯函数与组件天然同文件）
-            'shouldShowEmptyGuide',
             // GroupFilterBar（executor-ui07.test 锚定）
             'groupBuckets',
             // BatchActionBar 向后兼容 re-export（executor-ui07.test 锚定）
@@ -86,6 +87,25 @@ export default tseslint.config(
             'isValidAiNumber',
             'AI_NUMBER_FIELDS',
           ],
+        },
+      ],
+    },
+  },
+  // V3 重构护栏：工作台 / 执行总览 / 页面原语只允许 antd token 与 theme.useToken()，
+  // 任何新增的硬编码色值在这里直接写不进去，避免再靠事后 UX 测试逐条捞漂移。
+  {
+    files: [
+      'src/components/ui/page-kit.tsx',
+      'src/pages/DashboardPage.tsx',
+      'src/pages/WorkbenchPage.tsx',
+      'src/pages/workbench/*.tsx',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Literal[value=/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i]',
+          message: '禁止硬编码色值：从 theme.useToken() 或 src/theme/tokens.ts 的令牌取值。',
         },
       ],
     },

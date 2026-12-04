@@ -231,6 +231,28 @@ function makeExecRepo(rowset: Row[]) {
           state.lastKeysetPredicate = predicate;
           return out.rows;
         }),
+        /**
+         * `getCount()`：与真 typeorm **同语义**——只剥排序/分页，**WHERE 原样
+         * 保留**，包括"调用那一刻已经挂在 qb 上的游标谓词"
+         * （`executeCountQuery` 实读：只 clear orderBy/groupBy/offset/limit/
+         * skip/take）。
+         *
+         * 生产本端点用**独立**的 `execRepo.count({ where })` 取分母，那个
+         * `where` 里没有游标 ⇒ 本桩在生产实现下天然不带游标（与真实 SQL 一致）。
+         * 但一旦有人把分母改成"加完游标再 `qb.getCount()`"（同款污染写法），
+         * 这里就会如实算出**剩余条数** ⇒ `total` 逐页递减 ⇒ `total` 断言红。
+         *
+         * 为什么要补这一条桩：不补时那种改法会以
+         * `TypeError: qb.getCount is not a function` 崩掉——虽然也是红，但红在
+         * "假仓库没实现这个方法"，而不是红在"total 被游标污染"这个**真缺陷**上，
+         * 反证的可信度不够（换个人把这行改回去、顺手补个 `getCount: () => 0`，
+         * 用例照样绿）。桩必须比生产更严格，而不是更宽松（ADR-008）。
+         */
+        getCount: jest.fn(
+          async () =>
+            runKeysetQuery(filters, cursorParams, Number.MAX_SAFE_INTEGER).rows
+              .length,
+        ),
         getRawMany: jest.fn(async () => []),
         getOne: jest.fn(async () => null),
       };

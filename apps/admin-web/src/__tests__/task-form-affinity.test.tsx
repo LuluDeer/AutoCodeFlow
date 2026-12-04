@@ -131,6 +131,10 @@ const renderPage = () =>
     </QueryClientProvider>,
   );
 beforeEach(() => {
+  // R2：参照数据改走 Query 缓存后，跨用例共享的 QueryClient 必须显式清空——
+  // 否则上一例的 candidates（groups/tags 5min、tasks 60s staleTime）会命中缓存，
+  // 用例自己的 mock 数据根本发不出去（改前每例裸 fetch，不存在这层耦合）。
+  testQueryClient.clear();
   // DRAFT-01：草稿落 localStorage——用例之间必须隔离（否则上一例的输入被"恢复"）
   localStorage.clear();
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });

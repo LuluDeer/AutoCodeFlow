@@ -1,10 +1,23 @@
-import { BrowserWindow, app, screen, session } from 'electron';
+import { BrowserWindow, app, screen, session, nativeTheme } from 'electron';
 import * as path from 'path';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import log from './logger';
 // R106：导航白名单判定（纯函数，selftest 直接驱动）。
 import { isAllowedNavigation } from './navigation-policy';
 import { pathToFileURL } from 'url';
+// 窗口位置/尺寸/显示器记忆的纯决策层（解析、钳位、可见性判定，selftest 驱动）。
+import {
+  centerInArea,
+  intersectsAnyDisplay,
+  parseSavedState,
+  resolveRestoreBounds,
+  type DisplayLike,
+  type SavedWindowState,
+} from './window-bounds';
+// 窗口底色单一事实源（与 tokens.css 的 --bg 对齐，selftest 跨文件守卫比对）。
+import { windowBackground } from './theme-colors';
+// T1：通知点击的可选深链载荷。主进程侧只认白名单字段，不把 meta 原文过桥。
+import { normalizeHistoryNotificationLink } from './notifier-rules';
 
 const PRELOAD_PATH = path.join(__dirname, '../preload/index.js');
 
@@ -35,35 +48,47 @@ export function resolveRendererIndex(): string {
   return resolveRendererV1Index();
 }
 
-type SavedWindowSize = { width: number; height: number; maximized: boolean };
-
 function statusWindowStatePath(): string {
   return path.join(app.getPath('userData'), 'status-window.json');
 }
 
-function readStatusWindowSize(): SavedWindowSize | null {
+/** 读取落盘的窗口状态（兼容旧形状；损坏 / 缺尺寸返回 null）。 */
+function readSavedState(): SavedWindowState | null {
   try {
-    const value: unknown = JSON.parse(readFileSync(statusWindowStatePath(), 'utf8'));
-    if (!value || typeof value !== 'object') return null;
-    const state = value as Partial<SavedWindowSize>;
-    if (!Number.isFinite(state.width) || !Number.isFinite(state.height)) return null;
-    return { width: state.width!, height: state.height!, maximized: state.maximized === true };
+    return parseSavedState(JSON.parse(readFileSync(statusWindowStatePath(), 'utf8')));
   } catch {
     return null;
   }
 }
 
-function saveStatusWindowSize(win: BrowserWindow): void {
+/** 把当前窗口的位置 / 尺寸 / 所在显示器落盘（最大化时只记标志，不记铺满 bounds）。 */
+function persistWindowState(win: BrowserWindow): void {
   try {
-    const { width, height } = win.getNormalBounds();
+    const maximized = win.isMaximized();
+    const bounds = win.getNormalBounds();
+    let displayId: string | null = null;
+    try {
+      const center = { x: bounds.x + Math.round(bounds.width / 2), y: bounds.y + Math.round(bounds.height / 2) };
+      displayId = String(screen.getDisplayNearestPoint(center).id);
+    } catch {
+      displayId = null;
+    }
     writeFileSync(statusWindowStatePath(), JSON.stringify({
-      width,
-      height,
-      maximized: win.isMaximized(),
-    } satisfies SavedWindowSize));
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      displayId,
+      maximized,
+    }));
   } catch (error) {
-    log.warn('Could not save status window size:', error);
+    log.warn('Could not save status window state:', error);
   }
+}
+
+/** 当前全部显示器的纯形状列表（window-bounds 纯函数消费，便于测例注入）。 */
+function currentDisplays(): DisplayLike[] {
+  return screen.getAllDisplays().map((d) => ({ id: String(d.id), workArea: d.workArea }));
 }
 
 /**
@@ -128,6 +153,36 @@ function loadPage(win: BrowserWindow, page: string): void {
     // Production: use loadFile (handles Windows paths correctly, avoids file:// CSP issues)
     win.loadFile(resolveRendererIndex(), { hash: page });
   }
+}
+
+/**
+ * R22：已有主窗的 switch-tab 立即发（App 早已挂载）。新建窗的**页签**走入口
+ * hash（pendingInitialTab → loadPage → App.readInitialTab）：真机实测
+ * ready-to-show / dom-ready / did-finish-load 都可能早于 React useEffect 注册
+ * onSwitchTab，消息被丢弃（托盘重开窗停在默认页签）。
+ * R23：新建窗的**深链对象**无法进 hash，改在 did-finish-load 后经本函数补发，
+ * 由 preload 的早到缓冲兜住「仍早于订阅」的窗口期。
+ */
+function sendTabWhenReady(win: BrowserWindow, payload: unknown): void {
+  if (!win.isDestroyed()) win.webContents.send('switch-tab', payload);
+}
+
+/**
+ * UIAUD-B1-P1-1：渲染进程崩溃自动恢复。
+ *
+ * 四页窗口只有一份本地入口页（dev = VITE_DEV_SERVER_URL+hash，prod =
+ * loadFile index.html）——崩溃后直接按**创建时的同一入口**重新加载即可，
+ * Tab 由渲染层 localStorage 记忆自行恢复。这里没有 data: fallback 页，
+ * 因此「reload 当前 URL」与「重载入口页」语义一致且安全；独立工作台窗口
+ * （workbench-window.ts）有 data: fallback，恢复策略不同，勿合并。
+ * 重复崩溃则交回用户（窗口保留、可手动重启应用），主进程不做无限重载循环。
+ */
+function installRendererCrashRecovery(win: BrowserWindow, label: string, page: string): void {
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log.warn(`Renderer process gone (${label}): reason=${details.reason} exitCode=${details.exitCode}`);
+    if (win.isDestroyed()) return;
+    loadPage(win, page);
+  });
 }
 
 /**
@@ -268,12 +323,35 @@ export class WindowManager {
   // 取消）都在 wizardWindow 的 closed 钩子里唤回主窗；finish 路径的
   // focusOrOpenStatus 与此幂等（已 show 的窗口只聚焦，不新建）。
   private statusHiddenByWizard = false;
+  /** R22：新建主窗时 App 尚未挂载，switch-tab 会早于 onSwitchTab 丢失；新建路径
+   * 改用入口页 hash 作为初始页签（App.readInitialTab 读取），已有窗仍走 IPC。 */
+  private pendingInitialTab: string | null = null;
+  /** R23：hash 只能带页签字符串，带不了通知深链对象。新窗把载荷暂存在这里，
+   *  openStatus 在 loadPage 后挂 did-finish-load 再补发 switch-tab；渲染层
+   *  preload 的早到缓冲负责兜住「did-finish-load 仍早于 React 订阅」的窗口期。 */
+  private pendingDeepLink: unknown = null;
   // F-29 收尾让路：向导完成路径是 closeWizard()（异步 close）→ 紧接
   // focusOrOpenStatus() 开/聚焦状态窗。close() 返回时窗口对象尚在（'closed'
   // 事件还没发），若 F-29 的「向导在开」守卫照常命中，完成路径的状态窗就
   // 永远不会创建（e2e n10 用例1 / 冒烟「按工作区放大」实证）。closeWizard
   // 置位本标志，focusOrOpenStatus 对「正在关闭的向导」不再聚焦让路。
   private wizardClosing = false;
+  /** 渲染层上报的已解析主题（亮色 / 暗色），决定新窗与既有窗的底色。 */
+  private resolvedTheme: 'light' | 'dark' = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  /** move/resize 落盘防抖定时器（避免拖动过程中高频写盘）。 */
+  private persistTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * 镜像渲染层解析出的主题到窗口底色（⑤ 暗色分面）。新窗构造时读同一字段；
+   * 既有窗立即 setBackgroundColor，避免切换主题后边框 / 首绘残留亮色底。
+   */
+  setResolvedTheme(theme: 'light' | 'dark'): void {
+    this.resolvedTheme = theme;
+    const bg = windowBackground(theme);
+    for (const win of [this.statusWindow, this.wizardWindow]) {
+      if (win && !win.isDestroyed()) win.setBackgroundColor(bg);
+    }
+  }
 
   openWizard(): void {
     // D-02：窗口创建前确保 session 权限闸门已装（幂等；见 installSessionPermissionPolicy）。
@@ -312,8 +390,8 @@ export class WindowManager {
       // WIN-DISPLAY (1.4.3 Hotfix / N47): transparent+frameless 窗口在部分
       // Windows 机器上整窗复合失败（窗口 show() 了但屏幕上看不到——首个
       // 发布的 Windows 安装包被真用户报告的致命问题）。改实心背景色渲染，
-      // backgroundColor 与 app.css 的 --bg (#f5f6f8，明亮风基线) 对齐，UI 视觉不变。
-      backgroundColor: '#f5f6f8',
+      // 底色跟随已解析主题（⑤），与 tokens.css 的 --bg 对齐。
+      backgroundColor: windowBackground(this.resolvedTheme),
       webPreferences: sharedWebPreferences(),
     });
 
@@ -321,6 +399,8 @@ export class WindowManager {
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.wizardWindow);
     loadPage(this.wizardWindow, 'wizard');
+    // UIAUD-B1-P1-1：崩溃恢复（wizard 页与四页同一本地入口页，恢复语义相同）
+    installRendererCrashRecovery(this.wizardWindow, 'wizard', 'wizard');
     this.wizardWindow.on('closed', () => {
       this.wizardWindow = null;
       this.wizardClosing = false;
@@ -345,6 +425,8 @@ export class WindowManager {
     // 例外：完成路径（closeWizard 已置 wizardClosing）——此刻向导窗口对象
     // 还在但正在关闭，这里必须放行去开状态窗（见 wizardClosing 注释）。
     if (!this.wizardClosing && this.wizardWindow && !this.wizardWindow.isDestroyed()) {
+      this.pendingInitialTab = null; // 目标页签随本次打开作废，避免向导关闭后被误用
+      this.pendingDeepLink = null; // R23：深链同一次作废，不得残留到下一条打开路径
       this.wizardWindow.show();
       this.wizardWindow.focus();
       return;
@@ -357,23 +439,57 @@ export class WindowManager {
     this.openStatus();
   }
 
+  /**
+   * 托盘「查看状态...」：不仅聚焦/新建主窗，还必须把**页签**切回状态页。
+   *
+   * 旧实现只调 focusOrOpenStatus()——窗口已开时仅 show/focus，停留在用户上次
+   * 的 tab（真机实测：在「历史」页点托盘查看状态，active tab 仍是「历史」）；
+   * 窗口已关时新建窗走 loadPage('status')，但渲染层只按 localStorage 恢复上次
+   * tab（App.tsx readInitialTab），同样落回历史页。新建窗用 pendingInitialTab
+   * 走入口 hash（App.readInitialTab 读取），已有窗立即补发 switch-tab。
+   */
+  openStatusTab(): void {
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'status';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, 'status');
+  }
+
   openStatus(): void {
     // D-02：同上——两条窗口创建路径都必须先装权限闸门，不能只挂一处。
     installSessionPermissionPolicy();
     const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const saved = readStatusWindowSize();
+    const displays = currentDisplays();
+    const saved = readSavedState();
+    // ② 窗口状态记忆：优先恢复上次位置 / 尺寸 / 所在显示器；保存时所在屏已
+    // 断开或坐标跑出可见区时，纯决策层回落主屏工作区居中（window-bounds）。
+    const restored = saved ? resolveRestoreBounds(saved, displays) : null;
     // 首次打开以工作区 84% × 88% 为基准；高密度应用/任务/日志有足够宽度。
-    // 用户手动调整后记住常规尺寸；换显示器时再钳进当前工作区。
     const minWidth = Math.min(760, workArea.width);
     const minHeight = Math.min(560, workArea.height);
     const fit = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
-    const winW = fit(saved?.width ?? Math.min(workArea.width * 0.84, 2200), minWidth, workArea.width);
-    const winH = fit(saved?.height ?? Math.min(workArea.height * 0.88, 1200), minHeight, workArea.height);
+    const winW = fit(
+      restored?.width ?? Math.min(workArea.width * 0.84, 2200),
+      minWidth,
+      workArea.width,
+    );
+    const winH = fit(
+      restored?.height ?? Math.min(workArea.height * 0.88, 1200),
+      minHeight,
+      workArea.height,
+    );
+    const fallback = centerInArea(workArea, winW, winH);
+    const bounds = restored ?? fallback;
     this.statusWindow = new BrowserWindow({
-      width: winW,
-      height: winH,
-      x: Math.round(workArea.x + (workArea.width - winW) / 2),
-      y: Math.round(workArea.y + (workArea.height - winH) / 2),
+      width: bounds.width,
+      height: bounds.height,
+      x: bounds.x,
+      y: bounds.y,
       minWidth,
       minHeight,
       show: false,
@@ -381,8 +497,8 @@ export class WindowManager {
       resizable: true,
       // WIN-DISPLAY (1.4.3 Hotfix / N47): 同 wizard——去掉 transparent，
       // 改实心 backgroundColor，避免 Windows 部分机器透明窗口整窗不可见。
-      // #f5f6f8 与 app.css 的 --bg（明亮风基线）对齐。
-      backgroundColor: '#f5f6f8',
+      // 底色跟随已解析主题（⑤），与 tokens.css 的 --bg 对齐。
+      backgroundColor: windowBackground(this.resolvedTheme),
       // BUG-12: single hardened webPreferences source for every window.
       // sandbox defaults on (Electron ≥20), which also blocks the preload
       // from pulling full Node modules into the renderer bridge.
@@ -393,49 +509,91 @@ export class WindowManager {
     showWhenReady(win, saved?.maximized === true);
     win.on('maximize', () => win.webContents.send('window:maximize-change', true));
     win.on('unmaximize', () => win.webContents.send('window:maximize-change', false));
-    win.on('close', () => { if (!win.isDestroyed()) saveStatusWindowSize(win); });
+    win.on('close', () => { if (!win.isDestroyed()) persistWindowState(win); });
+    // 拖动 / 缩放防抖落盘（400ms）；关闭时再补一次全量持久化。
+    const schedulePersist = () => {
+      if (this.persistTimer) clearTimeout(this.persistTimer);
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        if (!win.isDestroyed()) persistWindowState(win);
+      }, 400);
+      this.persistTimer.unref?.();
+    };
+    win.on('move', schedulePersist);
+    win.on('resize', schedulePersist);
+    // ④ 多显示器稳健性：拔屏 / 改缩放分辨率后，若窗口整体落到黑屏区域，
+    // 重新钳回主屏工作区可见范围（纯可见性判定在 window-bounds）。
+    screen.on('display-metrics-changed', () => {
+      if (win.isDestroyed()) return;
+      const rect = win.getNormalBounds();
+      if (!intersectsAnyDisplay(rect, currentDisplays())) {
+        const primary = screen.getPrimaryDisplay().workArea;
+        win.setBounds(centerInArea(primary, Math.min(rect.width, primary.width), Math.min(rect.height, primary.height)));
+      }
+    });
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.statusWindow);
-    loadPage(this.statusWindow, 'status');
+    const initialTab = this.pendingInitialTab ?? 'main';
+    const deepLink = this.pendingDeepLink;
+    this.pendingInitialTab = null;
+    this.pendingDeepLink = null;
+    loadPage(this.statusWindow, initialTab);
+    if (deepLink !== null) {
+      // R23：新窗深链不能塞进 hash（hash 只承载页签）。等页面加载完再补发
+      // 一次 switch-tab；即使 did-finish-load 早于 React 订阅，preload 顶层
+      // 缓冲也会在 onSwitchTab 订阅时补投。
+      const target = this.statusWindow;
+      target.webContents.once('did-finish-load', () => {
+        if (!target.isDestroyed()) sendTabWhenReady(target, deepLink);
+      });
+    }
+    // UIAUD-B1-P1-1：崩溃恢复——status/config/history/apps 四页共享本窗口，
+    // 重载入口页后由渲染层 localStorage 恢复上次停留的 Tab。
+    installRendererCrashRecovery(this.statusWindow, 'status', initialTab);
     this.statusWindow.on('closed', () => { this.statusWindow = null; });
     log.info('Status window opened');
   }
 
   openConfig(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'config';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', 'config'));
-    } else {
-      win.webContents.send('switch-tab', 'config');
-    }
+    if (!isNew) sendTabWhenReady(win, 'config');
   }
 
-  openHistory(): void {
+  /** T1：无载荷时保持旧行为（纯字符串 'history'）；任务通知点击时带白名单
+   *  深链对象，App 收到后转 DOM CustomEvent，HistoryPage 落具体执行。
+   *  R23：新窗把深链对象暂存 pendingDeepLink（hash 带不了对象），已有窗仍立即发。 */
+  openHistory(deepLink?: unknown): void {
+    const normalized = deepLink ? normalizeHistoryNotificationLink(deepLink) : null;
+    const payload: unknown = normalized ?? 'history';
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'history';
+      this.pendingDeepLink = normalized;
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', 'history'));
-    } else {
-      win.webContents.send('switch-tab', 'history');
-    }
+    if (!isNew) sendTabWhenReady(win, payload);
   }
 
   /** V4-4：托盘菜单补齐第四 Tab（与 openConfig/openHistory 同形态）。 */
   openApps(): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'apps';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (isNew) {
-      win.once('ready-to-show', () => win.webContents.send('switch-tab', 'apps'));
-    } else {
-      win.webContents.send('switch-tab', 'apps');
-    }
+    if (!isNew) sendTabWhenReady(win, 'apps');
   }
 
   closeWizard(): void {

@@ -10,7 +10,6 @@
  *
  * 本组件给的是那个队列的**入口**：页头一个「待接管 N」徽标，点一下就把
  * `statusFilter` 设成 `waiting_input` ⇒ 列表立刻只剩需要人工的会话。
- * 这是**最小可用**形态（不做新页面、不改后端），但把「运营视角」这件事补齐了。
  *
  * ## 三条设计约束（都是本仓主导缺陷类的直接教训）
  *
@@ -26,9 +25,16 @@
  * 主列表的 `total` 受 `statusFilter` / `kindFilter` / 分页影响——
  * 用户一筛选，它就不再是「待接管数」了。用一个 `pageSize: 1` 的独立请求拿**全量 `total`**
  * 才是准确的口径（轻量：只要 1 条记录）。
+ *
+ * ## 版式（QUEUE-PAGES-V5）
+ *
+ * 此前是 antd `<Badge>` 包一个 text 按钮：五个徽标挤成一行裸文字，数字以红点上标
+ * 出现，和旁边的筛选控件抢同一条视觉带。现在统一为 `cx-stat` 小格（页级
+ * `cx-stat-grid` 的一项）：**标签在上、数值在下**，整格可点，读失败态用虚线边框 +
+ * `—` 与「真的读到 0」在视觉上就不同形。判定逻辑（含三条约束）一行未动。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi } from '../api/agent';
 
@@ -81,24 +87,33 @@ export default function PendingTakeoverBadge({ onJump, refreshToken = 0 }: Pendi
   if (state.error) {
     return (
       <Tooltip title={t('agents.pendingTakeover.loadFailHint')}>
-        <Button size="small" danger type="text" onClick={() => void load()} data-testid="pending-takeover-load-fail">
-          {t('agents.pendingTakeover.loadFail')}
-        </Button>
+        <button
+          type="button"
+          className="cx-stat qp-stat qp-stat--unknown"
+          onClick={() => void load()}
+          data-testid="pending-takeover-load-fail"
+        >
+          <span className="cx-stat-label">{t('agents.pendingTakeover.label')}</span>
+          <span className="cx-stat-value">—</span>
+          <span className="cx-stat-foot">{t('agents.pendingTakeover.loadFail')}</span>
+        </button>
       </Tooltip>
     );
   }
 
   // 只有「**真的读到且为 0**」才不显示——这是唯一合法的静默情形。
+  if (state.count === null) return null;
   if (state.count === 0) return null;
 
-  // 还在读（`count === null` 且无错误）：不显示数字，但**也不谎报 0**。
-  if (state.count === null) return null;
-
   return (
-    <Badge count={state.count} size="small" offset={[-2, 2]}>
-      <Button size="small" type="text" onClick={onJump} data-testid="pending-takeover-jump">
-        {t('agents.pendingTakeover.label')}
-      </Button>
-    </Badge>
+    <button
+      type="button"
+      className="cx-stat qp-stat"
+      onClick={onJump}
+      data-testid="pending-takeover-jump"
+    >
+      <span className="cx-stat-label">{t('agents.pendingTakeover.label')}</span>
+      <span className="cx-stat-value cx-stat-value--warn">{state.count}</span>
+    </button>
   );
 }

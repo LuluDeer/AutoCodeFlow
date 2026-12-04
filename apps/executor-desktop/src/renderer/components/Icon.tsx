@@ -46,6 +46,7 @@ export type IconName =
   | 'play'
   | 'stop'
   | 'eye'
+  | 'user'
   | 'eye-off'
   | 'clock'
   | 'download'
@@ -210,6 +211,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
       <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
     </>
   ),
   'eye-off': (

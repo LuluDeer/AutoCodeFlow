@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense, type ReactNode } from 'react';
+import { useState, useEffect, lazy, Suspense, type ReactNode } from 'react';
 import { Card,
   Descriptions,
   Tag,
@@ -13,26 +13,24 @@ import { Card,
   Tooltip,
   Modal,
   Spin,
-  Statistic,
-  Row,
-  Col,
   Form,
   Alert,
   Result,
   Input,
   Drawer,
-  Checkbox, Dropdown, Divider, theme } from 'antd';
+  Checkbox, Dropdown, theme } from 'antd';
 import type { MenuProps } from 'antd';
 import { message } from '../utils/toast';
 import {
   ApartmentOutlined,
   ApiOutlined,
-  ArrowLeftOutlined, ThunderboltOutlined, PauseCircleOutlined,
+  ThunderboltOutlined, PauseCircleOutlined,
   PlayCircleOutlined, DeleteOutlined, ReloadOutlined, EditOutlined,
   ClockCircleOutlined, RobotOutlined, CodeOutlined,
-  CheckCircleOutlined, CloseCircleOutlined, FieldTimeOutlined, SaveOutlined,
+  CloseCircleOutlined, SaveOutlined,
   SyncOutlined, InfoCircleOutlined, HistoryOutlined, DownloadOutlined,
   MoreOutlined,
+  // 查看全部产物（→ /artifacts?taskId=）自 V5 起住「更多」下拉，图标随之保留：
   FolderOpenOutlined,
 } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -101,6 +99,9 @@ import { useTaskVersionRollback } from './task-detail/useTaskVersionRollback';
 // **不包** `adminOnly` Tooltip。加了反而会让非管理员看得到任务却导不出它。
 import { useTaskDefinitionExport } from './task-detail/useTaskDefinitionExport';
 import TaskDetailUnsavedGuard from './task-detail/TaskDetailUnsavedGuard';
+// V5（2026-11）详情页私有版式：页头状态行 / Tab 容器 / 表单提交条 / 向导步骤轨。
+// 只消费 --cx-* / --acf-* 令牌；类名作用域 `cdp-`，不外溢到其它切片。
+import '../styles/detail-pages-v5.css';
 // R6（同一债轴的**第二形态**）：版本历史抽屉的视图模型（列定义 + diff 键值行）外提，
 // 纯声明 + 依赖全显式参数，照 `pages/task-list-columns.tsx` 的先例；**不进任何 hook**
 // （hook 只管数据与请求）——判断见新文件头注与 `useTaskVersionRollback` 的「刻意未搬」。
@@ -109,6 +110,7 @@ import { buildVersionColumns, buildDiffRows } from './task-detail/version-view-m
 // 只剩 2 行余量 ⇒ 错误分支无处可放）。整块逐字搬移 + **新增错误态**（读取失败 ⇒
 // 错误块 + 重试，绝不说「暂无执行记录」）；props 全显式，本模块不持有 state、不发请求。
 import ExecutionsTab from './task-detail/ExecutionsTab';
+import { EXEC_PAGE_SIZE, clampExecPage, parseExecPage } from './task-detail/exec-page-clamp';
 import TaskAgentDiagnosis from './task-detail/TaskAgentDiagnosis';
 import '../i18n';
 // PERF（第四轮审计）：GlueEditor 拖带 monaco（约 2.5MB raw 的 lazy chunk）。
@@ -246,6 +248,13 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
 // （TASK_FIRE_POINT_NOT_CRON）条件对齐；非 cron **隐藏而非禁用**——没有可消耗的
 // 计划点，禁用态会被读成「暂时不满足，等一等就好」。勾选状态每次开弹窗重置为
 // false（见 `pages/task-detail/useTaskTrigger.ts` 的 handleTrigger）。
+// R6/task-28a：执行记录分页越界自愈。`execPage` 是用户/深链请求的页码，`total` 是
+// 任务级总数（与请求的是第几页无关）。total 落地后若页码越过末页（深链 `?page=5`
+// 而实际只有 2 页、或保留期清理后 total 变小），在本轮渲染里把页码纠正到末页并留
+// 一条可见提示——同 R5 的渲染期复位形态，不用 effect：被丢弃的渲染不会提交，也不会
+// 再发一次越界请求；纠正把页码严格改小且以 1 为下界 ⇒ 有限步收敛，不存在「钳位 →
+// 重取 → 再越界」的循环。换任务时提示与页码一起清零（A 的钳位不污染 B）。
+// 纯判断/常量见 pages/task-detail/exec-page-clamp.ts。
 export default function TaskDetailPage() {
   const { t } = useTranslation();
   // P1-5：任务写操作仅管理员可用。
@@ -258,7 +267,27 @@ export default function TaskDetailPage() {
   const isMobile = useIsMobile();
   // A11Y-DRAWER-01：版本抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
-  const [execPage, setExecPage] = useState(1);
+  const [execPage, setExecPage] = useState(() => parseExecPage(window.location.search));
+  // 钳位提示：非 null = 本轮把 `from` 页纠正到了合法页；只在用户切页/换任务时清除。
+  const [execClampNotice, setExecClampNotice] = useState<{ from: number; total: number } | null>(null);
+  // R5/task-24①：`/tasks/:id` 是**同一条路由**——从一个任务跳到另一个任务（依赖图
+  // 点击 / 深链 / 面包屑回来）时本页不重挂载，`execPage` 会跟着人走：在任务 A 停
+  // 第 3 页，切到只有 1 页的任务 B ⇒ `?page=3` ⇒ `items=[]` ⇒ 渲染「暂无执行记录」，
+  // 把「你在第 3 页」谎报成「这任务从没跑过」（与 R151/F3 同一类假事实）。
+  //
+  // 修法**刻意不用 effect**：照 React 官方「props 变化时调整 state」的渲染期形态，
+  // 在本轮渲染里比对上一轮的 id 并复位。`setState` 发生在渲染期 ⇒ React 丢弃本次
+  // 渲染结果并**立即重跑**本组件（不提交 DOM、不排队 effect）；因此 `useTaskExecutions`
+  // 用旧页码发起的那次「渲染」不会 commit ⇒ 不会发出 `?page=3` 请求，也就不存在
+  // 「effect 里 setState ⇒ 多一轮渲染瀑布」的问题。ExecutorDetailPage 的 B-6 先例
+  // 用的是 effect（它要复位 6 个互不相关的 state，且无请求参数耦合）；本页
+  // `execPage` 直接是 query 入参，用渲染期形态才能连那一次多余请求一并省掉。
+  const [execPageTaskId, setExecPageTaskId] = useState(id);
+  if (execPageTaskId !== id) {
+    setExecPageTaskId(id);
+    setExecPage(1);
+    setExecClampNotice(null);
+  }
 
   // R6 子域切法 (a)：AI 建议 / webhook 两个零共享 state 子域的 state + handler
   // 已迁到 pages/task-detail/ 下（纯搬移，页面只做解构）。另两刀（手动触发 /
@@ -309,7 +338,13 @@ export default function TaskDetailPage() {
     } catch (err: unknown) {
       // validateFields 的 reject 是带 errorFields 的校验对象，不是请求错误——
       // 仅对真正的请求失败弹 toast，表单校验错误由 Form 自带红字呈现。
-      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      // P2-F7：此前校验失败直接 return，键盘/读屏用户得不到任何反馈；补一条浮层。
+      if (err && typeof err === 'object' && 'errorFields' in err) {
+        const fields = (err as { errorFields?: { errors?: string[] }[] }).errorFields ?? [];
+        const first = fields[0]?.errors?.[0];
+        message.error(first || t('taskDetail.tpl.nameRequired'));
+        return;
+      }
       showApiError(err, t('taskDetail.saveAsTemplateFail'));
     } finally {
       setTplSaving(false);
@@ -343,6 +378,7 @@ export default function TaskDetailPage() {
     setPickedVersionIds,
     versionDiff,
     setVersionDiff,
+    versionDiffPair,
     versionDiffError,
     diffLoading,
     rollbackTarget,
@@ -363,15 +399,34 @@ export default function TaskDetailPage() {
 
   const { data: execData, isLoading: execLoading, error: execError, refetch: refetchExecs } = useTaskExecutions(id, {
     page: execPage,
-    pageSize: 20,
+    pageSize: EXEC_PAGE_SIZE,
   });
 
-  const { data: taskStats } = useTaskStats(id);
+  const { data: taskStats, error: statsError, refetch: refetchStats } = useTaskStats(id);
 
   const { exporting: exportingDefinition, exportTask: exportDefinition } = useTaskDefinitionExport(id, task?.name);
 
   const executions: TaskExecution[] = execData?.items ?? [];
-  const execTotal: number = execData?.total ?? 0;
+  const execTotal: number = execData?.total ?? execClampNotice?.total ?? 0;
+  const execPageTarget = execData ? clampExecPage(execPage, execData.total) : null;
+  if (execData && execPageTarget !== null && execPageTarget !== execPage) {
+    setExecClampNotice({ from: execPage, total: execData.total });
+    setExecPage(execPageTarget);
+  }
+
+  // P1：本页不再依赖「依赖」Tab 里的 SSE hook 才能看到终态。只要任务 active
+  // 或本页有未终态执行行，就按 15s 轮询执行列表（SSE 终态 invalidate 仍并行生效）。
+  const hasOpenExecution = executions.some((e) => e.status === 'running' || e.status === 'waiting' || e.status === 'pending');
+  useEffect(() => {
+    if (!id || !(task?.status === 'active' || hasOpenExecution)) return;
+    const timer = window.setInterval(() => {
+      // R3（web-runtime-round2 P2）：失焦暂停——后台标签页不刷新（对齐
+      // ExecutorPackagesPage/AgentSessionsPage 先例），定时器保留，回前台下一拍自然恢复。
+      if (document.visibilityState !== 'visible') return;
+      void refetchExecs();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [id, task?.status, hasOpenExecution, refetchExecs]);
 
   // R6 刀 3：手动触发子域（3 state + 2 handler）已迁到
   // pages/task-detail/useTaskTrigger.ts（纯搬移，页面只做解构）。
@@ -505,6 +560,9 @@ export default function TaskDetailPage() {
       disabled: exportingDefinition,
       label: <span data-testid="export-definition">{exportingDefinition ? t('taskDetail.exporting') : t('taskDetail.exportDefinition')}</span>,
     },
+    // P1-3：产物库入口（携带 taskId 预填筛选）——V5 从页头次级按钮收进下拉，
+    // 语义与深链参数不变，只是不再与主操作争页头横向空间。
+    { key: 'artifacts', icon: <FolderOpenOutlined />, label: t('taskDetail.viewAllArtifacts') },
     { key: 'edit', icon: <EditOutlined />, disabled: !isAdmin, label: t('taskDetail.edit') },
   ];
 
@@ -514,119 +572,122 @@ export default function TaskDetailPage() {
       case 'resume': handleResume(); break;
       case 'ai': handleAiSuggest(); break;
       case 'tpl':
+        // P2-F7：打开前清空上次元信息，避免说明/分类静默沿用。
+        tplForm.resetFields();
         tplForm.setFieldsValue({ name: t('taskDetail.templateNameFormat', { name: task.name }) });
         setTplModalOpen(true);
         break;
       case 'history': setVersionDrawerOpen(true); break;
       case 'export': exportDefinition(); break;
+      case 'artifacts': nav(`/artifacts?taskId=${task.id}`); break;
       case 'edit': handleEdit(); break;
       default: break;
     }
   };
 
   return withGuard(
-    <div>
-      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，面包屑语义=任务→详情（≤2 跳），
-          操作按钮整体进 extra；返回按钮与状态 Badge/调度 Tag 并入 PageHeader，消除多层堆叠） */}
+    <div className="cdp-page">
+      {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，面包屑语义=任务→详情（≤2 跳））。
+          V5（2026-11 详情页打磨）：页头动作区从 6 枚文字按钮收敛到 **1 个主操作 + 1 个「更多」**——
+          「返回 / 查看全部产物 / 请 Agent 诊断 / 立即触发 / 更多 / 删除」实测在 375px 下把动作区撑到
+          724px（整条横向滚动，且把标题挤成两行）。现在：
+            · 唯一主按钮 = 立即触发（写面动作里唯一的「现在就要做的事」）；
+            · 「返回任务列表」由面包屑首跳承担，不再占一个按钮位；
+            · 「请 Agent 诊断」降为图标按钮（aria-label 保留全名，读屏与用例按名可达）；
+            · 查看全部产物 / 编辑 / 版本历史 / 导出 / 保存为模板 / 暂停重启 → 「更多」下拉；
+            · 删除不可逆 → 独立图标按钮 + Popconfirm（不埋进下拉，避免误点链路变长）。
+          状态行（Badge + 调度 Tag 群 + 任务说明）从 description 提到页头的**下一行**：
+          它与标题不同层级，同处一行只会互相挤压。 */}
       <PageHeader
         title={task.name}
-        description={
-          <Space wrap size={8}>
-            <Badge
-              status={isActive ? 'success' : isPaused ? 'warning' : 'default'}
-              text={isActive ? t('taskDetail.state.running') : isPaused ? t('taskDetail.state.paused') : (taskStatusLabels[task.status] ?? task.status)}
-            />
-            {task && <TaskScheduleTags task={task} isActive={isActive} />}
-            {task.description && <span>{task.description}</span>}
-          </Space>
-        }
         breadcrumb={[
           { title: t('taskDetail.breadcrumb.scheduler'), to: '/tasks' },
           { title: task.name },
         ]}
         extra={
-          <Space wrap>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/tasks')}>{t('taskDetail.back')}</Button>
-            {/* P1-3：产物库入口（次级按钮，不占唯一主按钮位；携带 taskId 预填筛选） */}
-            <Button icon={<FolderOpenOutlined />} onClick={() => nav(`/artifacts?taskId=${task.id}`)}>
-              {t('taskDetail.viewAllArtifacts')}
-            </Button>
+          <Space wrap size={8}>
             {isAdmin && <TaskAgentDiagnosis key={task.id} taskId={task.id} taskName={task.name} />}
             <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
               <Button icon={<ThunderboltOutlined />} type="primary" disabled={!isAdmin} onClick={handleTrigger}>{t('taskDetail.triggerNow')}</Button>
             </Tooltip>
             <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreMenuItems, onClick: onMoreMenuClick }}>
-              <Button icon={<MoreOutlined />}>{t('taskDetail.more')}</Button>
+              <Button icon={<MoreOutlined />} aria-label={t('taskDetail.more')}>{t('taskDetail.more')}</Button>
             </Dropdown>
-            <Divider orientation="vertical" style={{ margin: 0 }} />
             <Popconfirm title={t('taskDetail.confirmDelete')} description={t('taskDetail.deleteForceTerminateDesc')} onConfirm={handleDelete} okText={t('taskDetail.delete')} okButtonProps={{ danger: true }}>
-              <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}><Button icon={<DeleteOutlined />} danger disabled={!isAdmin}>{t('taskDetail.delete')}</Button></Tooltip>
+              <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
+                <Button
+                  className="cdp-icon-btn"
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  aria-label={t('taskDetail.delete')}
+                  disabled={!isAdmin}
+                />
+              </Tooltip>
             </Popconfirm>
           </Space>
         }
       />
 
-      {/* Stats row */}
+      {/* 页头状态行：独立一行（不再塞进 description）。放行 flex-wrap，375px 下
+          自身换行即可，不会推动上面的操作区。 */}
+      <div className="cdp-head-meta">
+        <Badge
+          status={isActive ? 'success' : isPaused ? 'warning' : 'default'}
+          text={isActive ? t('taskDetail.state.running') : isPaused ? t('taskDetail.state.paused') : (taskStatusLabels[task.status] ?? task.status)}
+        />
+        <TaskScheduleTags task={task} isActive={isActive} />
+        {task.description && <span className="cdp-head-meta-text">{task.description}</span>}
+      </div>
+
+      {/* 页级计数：四张 antd 小卡（Card+Statistic，各自带标题/前缀图标）换成
+          `cx-stat-grid` + `cx-stat`（与 AgentSessionsPage / 任务列表同款标准形态）：
+          标签在上、数值在下，一屏内可横向扫读四个口径，不再占四条独立卡片边框。 */}
       {taskStats && (
-        <Row gutter={[16, 12]} style={{ marginBottom: 16 }}>
-          <Col xs={12} sm={6}>
-            <Card size="small">
-              <Statistic
-                title={t('taskDetail.stats.totalRuns')}
-                value={taskStats.totalRuns ?? 0}
-                prefix={<FieldTimeOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col xs={12} sm={6}>
-            <Card size="small">
-              {/* FIX-5.1（统计口径收口）：successRate 现为后端 GROUP BY 的**全量**
-              口径（旧实现是近 20 次窗口），与 totalRuns 同窗——卡片必须标注口径，
-              否则用户仍按「近 20 次」理解。最近 20 次成功率由 recentSuccessRate
-              提供，收进同一提示。 */}
-              <Statistic
-                title={(
-                  <Space size={4}>
-                    {t('taskDetail.stats.successRate')}
-                    <Tooltip title={t('taskDetail.stats.caliberHint', { recent: (taskStats.recentSuccessRate ?? 0).toFixed(1) })}>
-                      <InfoCircleOutlined style={{ color: token.colorTextSecondary }} />
-                    </Tooltip>
-                  </Space>
-                )}
-                value={(taskStats.successRate ?? 0).toFixed(1)}
-                suffix="%"
-                styles={{ content: { color: (taskStats.successRate ?? 0) >= 95 ? token.colorSuccess : (taskStats.successRate ?? 0) >= 80 ? token.colorWarning : token.colorError } }}
-                prefix={<CheckCircleOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col xs={12} sm={6}>
-            <Card size="small">
-              {/* FIX-5.1：失败次数直接消费后端全量 failed 计数（= FAILED +
-              TIMEOUT），不再用 totalRuns × (1 − successRate/100) 派生——旧派生
-              把全量 totalRuns 与近窗 successRate 两个口径混算（历史 500 败 +
-              最近 20 全成 → 显示「失败 0 次」）。归一逻辑见 pages/task-stats.ts。 */}
-              <Statistic
-                title={t('taskDetail.stats.failed')}
-                value={failedRunCount(taskStats)}
-                styles={failedRunCount(taskStats) > 0 ? { content: { color: token.colorError } } : undefined}
-                prefix={<CloseCircleOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col xs={12} sm={6}>
-            <Card size="small">
-              <Statistic
-                title={t('taskDetail.stats.avgDuration')}
-                value={taskStats.avgDuration ? formatDuration(taskStats.avgDuration, t) : '—'}
-                prefix={<FieldTimeOutlined />}
-              />
-            </Card>
-          </Col>
-        </Row>
+        <div className="cx-stat-grid">
+          <div className="cx-stat">
+            <span className="cx-stat-label">{t('taskDetail.stats.totalRuns')}</span>
+            <span className="cx-stat-value">{taskStats.totalRuns ?? 0}</span>
+          </div>
+          <div className="cx-stat">
+            {/* FIX-5.1（统计口径收口）：successRate 现为后端 GROUP BY 的**全量**
+            口径（旧实现是近 20 次窗口），与 totalRuns 同窗——必须先标注口径，
+            否则用户仍按「近 20 次」理解。最近 20 次成功率由 recentSuccessRate
+            提供，收进同一条 tooltip（hover/focus 可达，不是纯装饰图标）。 */}
+            <span className="cx-stat-label">
+              {t('taskDetail.stats.successRate')}
+              <Tooltip title={t('taskDetail.stats.caliberHint', { recent: (taskStats.recentSuccessRate ?? 0).toFixed(1) })}>
+                <InfoCircleOutlined aria-label={t('taskDetail.stats.successRate')} style={{ color: token.colorTextSecondary }} />
+              </Tooltip>
+            </span>
+            <span
+              className={`cx-stat-value${(taskStats.successRate ?? 0) >= 95 ? ' cx-stat-value--accent' : (taskStats.successRate ?? 0) >= 80 ? ' cx-stat-value--warn' : ' cx-stat-value--danger'}`}
+            >
+              {(taskStats.successRate ?? 0).toFixed(1)}%
+            </span>
+          </div>
+          <div className="cx-stat">
+            {/* FIX-5.1：失败次数直接消费后端全量 failed 计数（= FAILED + TIMEOUT），
+            不再用 totalRuns × (1 − successRate/100) 派生——旧派生把全量 totalRuns
+            与近窗 successRate 两个口径混算（历史 500 败 + 最近 20 全成 →
+            显示「失败 0 次」）。归一逻辑见 pages/task-stats.ts。 */}
+            <span className="cx-stat-label">{t('taskDetail.stats.failed')}</span>
+            <span className={`cx-stat-value${failedRunCount(taskStats) > 0 ? ' cx-stat-value--danger' : ''}`}>
+              {failedRunCount(taskStats)}
+            </span>
+          </div>
+          <div className="cx-stat">
+            <span className="cx-stat-label">{t('taskDetail.stats.avgDuration')}</span>
+            <span className="cx-stat-value">{taskStats.avgDuration ? formatDuration(taskStats.avgDuration, t) : '—'}</span>
+          </div>
+        </div>
+      )}
+      {/* P2：读失败 ≠ 没有统计。局部错误块 + 重试，不再整排静默消失。 */}
+      {statsError && (
+        <StateError error={statsError} onRetry={() => void refetchStats()} style={{ marginBottom: 16 }} />
       )}
 
       <Tabs
+        className="cdp-tabs"
         items={[
           {
             key: 'info',
@@ -813,7 +874,7 @@ export default function TaskDetailPage() {
                     </Typography.Paragraph>
                     <Typography.Paragraph style={{ marginBottom: 8 }}>
                       <Text type="secondary">{t('taskDetail.webhook.url')}</Text>
-                      <Typography.Text code copyable style={{ fontSize: 12 }}>
+                      <Typography.Text code copyable style={{ fontSize: 13 }}>
                         {webhookStatus.url}
                       </Typography.Text>
                     </Typography.Paragraph>
@@ -909,7 +970,8 @@ export default function TaskDetailPage() {
                 executions={executions}
                 execTotal={execTotal}
                 execPage={execPage}
-                onExecPageChange={setExecPage}
+                execPageClampedFrom={execClampNotice?.from ?? null}
+                onExecPageChange={(page) => { setExecClampNotice(null); setExecPage(page); }}
                 execLoading={execLoading}
                 execError={execError}
                 onRetry={() => void refetchExecs()}
@@ -940,11 +1002,11 @@ export default function TaskDetailPage() {
           <>
             <Typography.Paragraph style={{ marginBottom: 8 }}>
               <Text type="secondary">{t('taskDetail.webhook.url')}</Text>
-              <Typography.Text code copyable style={{ fontSize: 12 }}>
+              <Typography.Text code copyable style={{ fontSize: 13 }}>
                 {issuedSecret.url}
               </Typography.Text>
             </Typography.Paragraph>
-            <Typography.Text code copyable style={{ fontSize: 12, wordBreak: 'break-all' }}>
+            <Typography.Text code copyable style={{ fontSize: 13, wordBreak: 'break-all' }}>
               {issuedSecret.secret}
             </Typography.Text>
           </>
@@ -1089,7 +1151,12 @@ export default function TaskDetailPage() {
         {versionDiff && (
           <Card
             size="small"
-            title={t('taskDetail.version.diff.title')}
+            title={(
+              <Space size={4}>
+                {t('taskDetail.version.diff.title')}
+                {versionDiffPair && <Text code style={{ fontSize: 13 }}>{versionDiffPair.from} → {versionDiffPair.to}</Text>}
+              </Space>
+            )}
             style={{ marginBottom: 16 }}
             extra={
               // A11Y-ICON-01：纯图标「收起差异」按钮补可访问名（无 Tooltip 包裹，
@@ -1115,7 +1182,7 @@ export default function TaskDetailPage() {
                     title: t('taskDetail.version.diff.key'),
                     dataIndex: 'key',
                     width: 170,
-                    render: (k: string) => <Text code style={{ fontSize: 12 }}>{k}</Text>,
+                    render: (k: string) => <Text code style={{ fontSize: 13 }}>{k}</Text>,
                   },
                   {
                     title: t('taskDetail.version.diff.old'),
@@ -1161,8 +1228,9 @@ export default function TaskDetailPage() {
           pagination={false}
           rowSelection={{
             selectedRowKeys: pickedVersionIds,
-            // 最多勾两个：超出时保留最近两次勾选（对比恰好取这两个）。
-            onChange: (keys) => setPickedVersionIds(keys.slice(-2).map(String)),
+            // P2：对比在途锁勾选（后端慢响应也不会串到新勾选上）。
+            getCheckboxProps: () => ({ disabled: diffLoading }),
+            onChange: (keys) => setPickedVersionIds(keys.map(String)),
           }}
           locale={{
             emptyText: (
@@ -1179,11 +1247,14 @@ export default function TaskDetailPage() {
       <Modal
         title={t('taskDetail.version.rollbackTitle', { version: rollbackTarget?.version ?? '' })}
         open={!!rollbackTarget}
+        // P1：在途锁三种关闭方式（取消按钮 / ESC / 遮罩），失败后才允许关。
+        closable={!rollingBack} keyboard={!rollingBack} mask={{ closable: !rollingBack }}
         onOk={handleRollbackConfirm}
         okText={t('taskDetail.version.rollback')}
         okButtonProps={{ danger: true, loading: rollingBack, 'data-testid': 'version-rollback-confirm' }}
         cancelText={t('taskDetail.cancel')}
-        onCancel={() => setRollbackTarget(null)}
+        cancelButtonProps={{ disabled: rollingBack }}
+        onCancel={() => { if (rollingBack) return; setRollbackTarget(null); }}
         width={520}
         destroyOnHidden
       >

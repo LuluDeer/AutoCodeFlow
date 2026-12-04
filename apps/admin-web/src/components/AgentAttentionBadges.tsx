@@ -15,13 +15,53 @@
  *
  * 判据（卡住）见 `docs/observability/agent-stalled-criterion.md`。
  */
-import { Space, Tag } from "antd";
+import { Tag } from "antd";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import PendingTakeoverBadge from "./PendingTakeoverBadge";
 import StalledBadge from "./StalledBadge";
 import BacklogBadge from "./BacklogBadge";
 import QueueStallBadge from "./QueueStallBadge";
 import QueueIdleBadge from "./QueueIdleBadge";
+
+export type AgentAttentionKind = "backlog" | "queue-stall" | "queue-idle";
+
+/**
+ * 三种观测的会话面：后端会话列表只有 `status` 过滤能力，而这三类都是
+ * 「pending 但没有真正跑起来」的会话 ⇒ `status=pending` 是真实的服务端筛选；
+ * `attention` 让列表页接住参数、显示可清除的来源标签并（积压时）按 id 收窄。
+ */
+export function agentAttentionPath(kind: AgentAttentionKind): string {
+  const params = new URLSearchParams({ attention: kind, status: "pending" });
+  return `/agent-sessions?${params.toString()}`;
+}
+
+/** 只认三个已知值；未知值一律当「没有来源筛选」，不猜。 */
+export function parseAgentAttention(raw: string | null): AgentAttentionKind | null {
+  if (raw === "backlog" || raw === "queue-stall" || raw === "queue-idle") return raw;
+  return null;
+}
+
+/** 可清除的来源标签，URL 参数由组件自己收口。 */
+export function AttentionFilterTag({ attention }: { attention: AgentAttentionKind | null }) {
+  const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  if (!attention) return null;
+  return (
+    <Tag
+      closable
+      color="blue"
+      data-testid="agent-attention-filter"
+      onClose={() => {
+        const next = new URLSearchParams(params);
+        next.delete("attention");
+        setParams(next, { replace: true });
+      }}
+    >
+      {t(`agents.attention.${attention}`)}
+    </Tag>
+  );
+}
 
 export interface AgentAttentionBadgesProps {
   /** 主列表刷新信号（+1 ⇒ 两个徽标都跟着刷）。 */
@@ -32,12 +72,12 @@ export interface AgentAttentionBadgesProps {
   onShowPending: () => void;
   /** 点「卡住」⇒ 只看卡住的会话。 */
   onShowStalled: () => void;
-  /**
-   * 点「积压」⇒ 处置指引。
-   * 可选：不传时由 `BacklogBadge` **自己**弹出「如何重新入队」的说明
-   * （让解释跟着徽标走，页面不必知道这条业务的细节）。
-   */
+  /** 点「积压」⇒ 跳积压会话列表；不传时组件按 attention=backlog 导航。 */
   onShowBacklog?: () => void;
+  /** 点「队列停摆」⇒ 跳 pending 会话列表；不传时按 attention=queue-stall 导航。 */
+  onShowQueueStall?: () => void;
+  /** 点「队列空转」⇒ 跳 pending 会话列表；不传时按 attention=queue-idle 导航。 */
+  onShowQueueIdle?: () => void;
   /** 关掉「只看卡住」标签 ⇒ 回到全部。 */
   onClearStalled: () => void;
 }
@@ -48,24 +88,43 @@ export default function AgentAttentionBadges({
   onShowPending,
   onShowStalled,
   onShowBacklog,
+  onShowQueueStall,
+  onShowQueueIdle,
   onClearStalled,
 }: AgentAttentionBadgesProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const jump = (kind: AgentAttentionKind, provided?: () => void) => () => {
+    if (provided) provided();
+    else navigate(agentAttentionPath(kind));
+  };
   return (
-    <Space size={4}>
+    /*
+     * QUEUE-PAGES-V5：容器从 antd `<Space>` 换成页级 `cx-stat-grid`。
+     *
+     * 原形态是五个 `<Badge>`（红点上标）+ 一条清除标签挤在一行：数字与标签互相
+     * 覆盖，五个不同口径读起来像一串红字。现在每个徽标自带 `cx-stat` 格
+     * （标签/数值两行、整格可点），栅格按可用宽度自适应列数 ⇒ 窄屏自动 2×2/1 列，
+     * 不再需要页面侧各写一份堆叠样式。
+     *
+     * 空态：五个徽标都可能静默（真的读到 0 / 让位给停摆），此时 `:empty` 的栅格
+     * 不占高度（`gap` 不作用于无子项容器）。
+     */
+    <div className="cx-stat-grid qp-attention">
       <PendingTakeoverBadge refreshToken={refreshToken} onJump={onShowPending} />
       <StalledBadge refreshToken={refreshToken} onJump={onShowStalled} />
-      <BacklogBadge refreshToken={refreshToken} onJump={onShowBacklog} />
-      <QueueStallBadge refreshToken={refreshToken} />
+      <BacklogBadge refreshToken={refreshToken} onJump={jump("backlog", onShowBacklog)} />
+      <QueueStallBadge refreshToken={refreshToken} onJump={jump("queue-stall", onShowQueueStall)} />
       {/* R207：空转与停摆**互补**（停摆在册却不再消费）；后端已做让位，
           本徽标在 `suppressedBy === "queue-stall"` 时**静默**（见组件头注）。 */}
-      <QueueIdleBadge refreshToken={refreshToken} />
-      {/* 「只看卡住」必须有清除入口 —— 否则点了徽标就「回不去了」。 */}
+      <QueueIdleBadge refreshToken={refreshToken} onJump={jump("queue-idle", onShowQueueIdle)} />
+      {/* 「只看卡住」必须有清除入口 —— 否则点了徽标就「回不去了」。
+          它是筛选状态而非计数 ⇒ 不进计数格，单独一条可关闭 chip。 */}
       {stalledOnly ? (
         <Tag closable color="orange" onClose={onClearStalled}>
           {t("agents.stalled.onlyStalled")}
         </Tag>
       ) : null}
-    </Space>
+    </div>
   );
 }

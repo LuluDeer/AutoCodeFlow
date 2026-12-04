@@ -24,6 +24,19 @@ import { isSafePathSegment } from '../safe-path';
 import { invalidateDeployedAppsCache } from '../deployed-apps';
 import { ZipSafetyError, safeExtractZip } from '../zip-safety';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import {
+  buildFailedExitMessage,
+  pipeChildOutputToAppLog,
+  readAppLogTail,
+  truncateStatusMessage,
+} from './deploy-app-log';
+import { pruneOldReleases, readCurrentTarget } from './deploy-retention';
+import {
+  appStartErrorBody,
+  appStartFailureResult,
+  launchAppProcess,
+  registerAppProcess,
+} from './deploy-app-launch';
 
 export const deployRouter = Router();
 
@@ -65,11 +78,28 @@ const runningApps = new Map<string, ChildProcess>();
  * 已启动的 daemon（runningApps）不在本集合内——应用进程的生命周期独立于执行器
  * （执行器升级/维护不应杀掉用户部署的生产服务），停机日志会提示存活 daemon 数。
  */
-const deployAbort = new AbortController();
+// R5（task-25）：`let` 而非 `const`——`resetDeployAbortForTest()` 需要换新实例
+// （模块级单例在一次进程生命周期内只会 abort 一次，生产语义不变）。
+let deployAbort = new AbortController();
 
 /** NETOPT-E P2-2: 停机入口调用——中止全部 in-flight 部署 provisioning。 */
 export function abortDeployInFlight(): void {
   if (!deployAbort.signal.aborted) deployAbort.abort();
+}
+
+/**
+ * R5（task-25）：测试专用——把模块级 AbortController 复位成"未中止"。
+ *
+ * `deployAbort` 是**模块级单例**（一次进程生命周期内只会 abort 一次，语义正确），
+ * 但 jest 在同一进程内复用模块实例，于是第一个 abort 用例会让后续所有用例都
+ * 看到"执行器已停机"。没有这个复位口，中断路径根本没法写成**可重复**的用例
+ * （旧 `deploy.spec.ts` 因此完全没覆盖 abort 分支）。
+ *
+ * 只换 controller 对象、不碰任何业务状态：与 `toolchain.invalidateToolchain()`
+ * 的既有测试口同风格（名字带 ForTest，生产代码一眼可见）。
+ */
+export function resetDeployAbortForTest(): void {
+  deployAbort = new AbortController();
 }
 
 /**
@@ -122,7 +152,7 @@ const RESTART_MAX_ATTEMPTS = 10;
 /** 连续运行满该时长即视为"一次健康启动"，重启计数清零。 */
 const RESTART_HEALTHY_AFTER_MS = 60_000;
 
-interface DaemonSpec {
+export interface DaemonSpec {
   appRoot: string;
   deployDir: string;
   runtime: string;
@@ -155,7 +185,7 @@ const restartTimers = new Map<string, NodeJS.Timeout>();
  * 内存 only，**不落盘**：envVars 可能含密钥（.env 已按 E-40 单独写盘，但这里
  * 的是进程启动用的合并 env），持久化等于在磁盘上多留一份密钥副本。
  */
-interface StartedAppSpec {
+export interface StartedAppSpec {
   appRoot: string;
   deployDir: string;
   runtime: string;
@@ -165,6 +195,381 @@ interface StartedAppSpec {
   runtimeVersion?: string | null;
 }
 const startedAppSpecs = new Map<string, StartedAppSpec>();
+
+/* ── Round2 B-BACKEND: POST /api/app-start ────────────────────────────────
+ * 同一套逻辑供 HTTP route 与 selftest 注入驱动；不另起 daemon 重启体系。
+ */
+export interface AppStartState {
+  runningApps: Map<string, ChildProcess>;
+  startedAppSpecs: Map<string, StartedAppSpec>;
+  daemonSpecs: Map<string, DaemonSpec>;
+}
+export type StartAppForControl = (
+  deploymentId: string,
+  appRoot: string,
+  deployDir: string,
+  runtime: string,
+  entrypoint: string,
+  runMode: string,
+  envVars: Record<string, string>,
+  runtimeVersion?: string | null,
+) => void;
+export interface AppStartOptions {
+  workDir?: string;
+  state?: AppStartState;
+  startApp?: StartAppForControl;
+}
+export type AppStartResult =
+  | {
+      ok: true;
+      deploymentId: string;
+      source: 'running' | 'memory' | 'disk';
+      alreadyRunning?: boolean;
+      pid?: number;
+      appId?: string;
+      releaseKey?: string;
+    }
+  | { ok: false; status: number; error: string; retryable?: true };
+export type AppStartSpecResolution =
+  | {
+      ok: true;
+      source: 'memory' | 'disk';
+      spec: StartedAppSpec;
+      appId?: string;
+      releaseKey?: string;
+    }
+  | { ok: false; status: number; error: string };
+interface DiskRelease {
+  appId: string;
+  appRoot: string;
+  releaseDir: string;
+  releaseKey: string;
+}
+
+const APP_START_RUNTIME_ALIASES: Record<string, string> = {
+  node: 'node',
+  nodejs: 'node',
+  python: 'python',
+  python3: 'python',
+};
+const APP_START_RUN_MODES = new Set(['once', 'daemon', 'scheduled']);
+/** app.json 允许回填到子进程 env 的字段；其余（含 .env 全量）一律不读。 */
+const APP_START_ALLOWED_ENV_KEYS = new Set([
+  'PORT', 'NODE_ENV', 'TZ', 'PYTHONUNBUFFERED', 'PYTHONIOENCODING', 'PYTHONFAULTHANDLER',
+]);
+const APP_START_DEFAULT_ENTRYPOINTS: Record<string, string[]> = {
+  node: ['main.js', 'index.js'],
+  python: ['main.py'],
+};
+const APP_START_RELEASE_SUFFIX_RE = /^[0-9a-z]{4,}-[0-9a-z]{1,8}-[0-9a-z]{1,8}$/i;
+const APP_START_JSON_MAX_BYTES = 1024 * 1024;
+
+function defaultAppStartState(): AppStartState {
+  return { runningApps, startedAppSpecs, daemonSpecs };
+}
+
+function isInside(target: string, root: string): boolean {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  return resolvedTarget !== resolvedRoot && resolvedTarget.startsWith(resolvedRoot + path.sep);
+}
+
+function isRealInside(target: string, root: string): boolean {
+  try {
+    const realRoot = fs.realpathSync(root);
+    const realTarget = fs.realpathSync(target);
+    return realTarget !== realRoot && realTarget.startsWith(realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+function isRealDir(target: string): boolean {
+  try {
+    return fs.lstatSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readStartJson(file: string): Record<string, unknown> | null {
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > APP_START_JSON_MAX_BYTES) return null;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function startString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function normalizeStartRuntime(
+  value: unknown,
+  rawVersion: unknown,
+): { runtime: string; runtimeVersion: string | null } | null {
+  const alias = startString(value)?.toLowerCase();
+  const runtime = alias ? APP_START_RUNTIME_ALIASES[alias] : undefined;
+  if (!runtime) return null;
+  const version = startString(rawVersion);
+  return {
+    runtime,
+    runtimeVersion: version && /^\d+(?:\.\d+){1,2}$/.test(version) ? version : null,
+  };
+}
+
+function normalizeStartEntrypoint(value: unknown, runtime: string): string | null {
+  const requested = startString(value);
+  const candidates = requested ? [requested] : (APP_START_DEFAULT_ENTRYPOINTS[runtime] ?? []);
+  for (const candidate of candidates) {
+    if (!isSafePathSegment(candidate)) continue;
+    if (runtime === 'node' && !/\.(?:js|mjs|cjs)$/.test(candidate)) continue;
+    if (runtime === 'python' && !/\.py$/.test(candidate)) continue;
+    return candidate;
+  }
+  // 默认入口即使文件暂未落盘也给出确定值：startApp 会在 spawn 时明确报 ENOENT。
+  return APP_START_DEFAULT_ENTRYPOINTS[runtime]?.[0] ?? null;
+}
+
+function whitelistStartEnv(...metas: Array<Record<string, unknown> | null>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const meta of metas) {
+    if (!meta) continue;
+    for (const key of APP_START_ALLOWED_ENV_KEYS) {
+      const direct = meta[key];
+      if (typeof direct === 'string' && direct.length <= 1024) out[key] = direct;
+    }
+    for (const containerKey of ['envVars', 'env'] as const) {
+      const container = meta[containerKey];
+      if (!container || typeof container !== 'object' || Array.isArray(container)) continue;
+      for (const [key, value] of Object.entries(container as Record<string, unknown>)) {
+        if (APP_START_ALLOWED_ENV_KEYS.has(key) && typeof value === 'string' && value.length <= 1024) {
+          out[key] = value;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function matchesDeploymentLeaf(name: string, deploymentId: string): boolean {
+  if (!isSafePathSegment(name)) return false;
+  if (name === deploymentId) return true;
+  // resolveReleasePaths 的唯一后缀：releases/<version>/<deploymentId>-<ts>-<pid>-<seq>
+  if (name.startsWith(`${deploymentId}-`)) {
+    return APP_START_RELEASE_SUFFIX_RE.test(name.slice(deploymentId.length + 1));
+  }
+  // 旧单段布局：<version>-<deploymentId>[-suffix]
+  const tail = `-${deploymentId}-`;
+  const suffixAt = name.lastIndexOf(tail);
+  return suffixAt >= 0 && APP_START_RELEASE_SUFFIX_RE.test(name.slice(suffixAt + tail.length))
+    || name.endsWith(`-${deploymentId}`);
+}
+
+function findReleaseForDeployment(workDir: string, deploymentId: string): DiskRelease | null {
+  const appsRoot = path.resolve(workDir, 'apps');
+  let appEntries: fs.Dirent[];
+  try {
+    appEntries = fs.readdirSync(appsRoot, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const appEntry of appEntries) {
+    if (!appEntry.isDirectory() || !isSafePathSegment(appEntry.name)) continue;
+    const appRoot = path.resolve(appsRoot, appEntry.name);
+    if (!isInside(appRoot, appsRoot) || !isRealInside(appRoot, appsRoot)) continue;
+    const releasesDir = path.join(appRoot, 'releases');
+    const appMeta = readStartJson(path.join(appRoot, 'app.json'));
+
+    // 首选复用部署侧 release 解析函数（5c 两段键），避免自造路径规则。
+    if (appMeta && appMeta.lastDeploymentId === deploymentId) {
+      const lastVersion = startString(appMeta.lastVersion);
+      if (lastVersion && isSafePathSegment(lastVersion)) {
+        try {
+          const paths = buildDeploymentPaths(workDir, appEntry.name, deploymentId, lastVersion);
+          if (isRealDir(paths.finalReleaseDir) && isInside(paths.finalReleaseDir, releasesDir)
+            && isRealInside(paths.finalReleaseDir, appRoot)) {
+            return {
+              appId: appEntry.name,
+              appRoot,
+              releaseDir: paths.finalReleaseDir,
+              releaseKey: paths.releaseKey,
+            };
+          }
+        } catch { /* 落到磁盘扫描兜底（旧布局/唯一后缀） */ }
+      }
+    }
+
+    const consider = (releaseDir: string): DiskRelease | null => {
+      if (!isRealDir(releaseDir) || !isInside(releaseDir, releasesDir)
+        || !isRealInside(releaseDir, appRoot)) return null;
+      const rel = path.relative(releasesDir, releaseDir);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+      const segments = rel.split(path.sep);
+      if (segments.length < 1 || segments.length > 2 || segments.some((s) => !isSafePathSegment(s))) return null;
+      if (!matchesDeploymentLeaf(path.basename(releaseDir), deploymentId)) return null;
+      return {
+        appId: appEntry.name,
+        appRoot,
+        releaseDir,
+        releaseKey: segments.join('/'),
+      };
+    };
+
+    let groups: fs.Dirent[];
+    try {
+      groups = fs.readdirSync(releasesDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const group of groups) {
+      if (!group.isDirectory() || !isSafePathSegment(group.name)) continue;
+      const groupDir = path.resolve(releasesDir, group.name);
+      if (!isInside(groupDir, releasesDir)) continue;
+      const direct = consider(groupDir);
+      if (direct) return direct;
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(groupDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const child of children) {
+        if (!child.isDirectory() || !isSafePathSegment(child.name)) continue;
+        const nested = consider(path.resolve(groupDir, child.name));
+        if (nested) return nested;
+      }
+    }
+  }
+  return null;
+}
+
+function specFromDiskRelease(found: DiskRelease, deploymentId: string): AppStartSpecResolution {
+  const appMeta = readStartJson(path.join(found.appRoot, 'app.json')) ?? {};
+  const releaseMeta = readStartJson(path.join(found.releaseDir, 'app.json')) ?? {};
+  if (appMeta.lastDeploymentId && appMeta.lastDeploymentId !== deploymentId) {
+    return { ok: false, status: 404, error: `找不到 deploymentId ${deploymentId} 的已部署应用描述` };
+  }
+  const runtimeInfo = normalizeStartRuntime(
+    appMeta.runtime ?? releaseMeta.runtime,
+    releaseMeta.runtimeVersion ?? appMeta.runtimeVersion,
+  );
+  if (!runtimeInfo) {
+    return { ok: false, status: 400, error: 'app.json 的 runtime 不在启动白名单（node/nodejs/python/python3）内' };
+  }
+  const entrypoint = normalizeStartEntrypoint(
+    releaseMeta.entrypoint ?? appMeta.entrypoint,
+    runtimeInfo.runtime,
+  );
+  if (!entrypoint) {
+    return { ok: false, status: 400, error: 'app.json 的 entrypoint 不是安全的单段文件名' };
+  }
+  const requestedMode = startString(releaseMeta.runMode ?? appMeta.runMode)?.toLowerCase();
+  const runMode = requestedMode && APP_START_RUN_MODES.has(requestedMode) ? requestedMode : 'daemon';
+  return {
+    ok: true,
+    source: 'disk',
+    appId: found.appId,
+    releaseKey: found.releaseKey,
+    spec: {
+      appRoot: found.appRoot,
+      deployDir: found.releaseDir,
+      runtime: runtimeInfo.runtime,
+      entrypoint,
+      runMode,
+      envVars: whitelistStartEnv(appMeta, releaseMeta),
+      runtimeVersion: runtimeInfo.runtimeVersion,
+    },
+  };
+}
+
+/** 解析启动 spec：内存事实优先；无内存记录才按磁盘 release 重建最小 spec。 */
+export function resolveAppStartSpec(
+  deploymentId: unknown,
+  options: AppStartOptions = {},
+): AppStartSpecResolution {
+  if (typeof deploymentId !== 'string' || !isSafePathSegment(deploymentId)) {
+    return { ok: false, status: 400, error: 'deploymentId 含不受支持的字符' };
+  }
+  const state = options.state ?? defaultAppStartState();
+  const started = state.startedAppSpecs.get(deploymentId);
+  if (started) {
+    return { ok: true, source: 'memory', spec: { ...started, envVars: { ...started.envVars } } };
+  }
+  const daemon = state.daemonSpecs.get(deploymentId);
+  if (daemon) {
+    return {
+      ok: true,
+      source: 'memory',
+      spec: {
+        appRoot: daemon.appRoot,
+        deployDir: daemon.deployDir,
+        runtime: daemon.runtime,
+        entrypoint: daemon.entrypoint,
+        runMode: 'daemon',
+        envVars: { ...daemon.envVars },
+        runtimeVersion: daemon.runtimeVersion,
+      },
+    };
+  }
+  const found = findReleaseForDeployment(options.workDir ?? config.workDir, deploymentId);
+  if (!found) {
+    return { ok: false, status: 404, error: `找不到 deploymentId ${deploymentId} 的已部署应用描述` };
+  }
+  return specFromDiskRelease(found, deploymentId);
+}
+
+/** /api/app-start 的核心逻辑；注入 state/startApp 即为 selftest 替身。 */
+export function startDeployedApp(
+  deploymentId: unknown,
+  options: AppStartOptions = {},
+): AppStartResult {
+  const state = options.state ?? defaultAppStartState();
+  const running = state.runningApps.get(String(deploymentId));
+  if (running) {
+    return {
+      ok: true,
+      deploymentId: String(deploymentId),
+      source: 'running',
+      alreadyRunning: true,
+      pid: running.pid,
+    };
+  }
+  const resolved = resolveAppStartSpec(deploymentId, options);
+  if (!resolved.ok) return resolved;
+  const id = typeof deploymentId === 'string' ? deploymentId : '';
+  try {
+    const launch = options.startApp ?? startApp;
+    launch(
+      id,
+      resolved.spec.appRoot,
+      resolved.spec.deployDir,
+      resolved.spec.runtime,
+      resolved.spec.entrypoint,
+      resolved.spec.runMode,
+      resolved.spec.envVars,
+      resolved.spec.runtimeVersion,
+    );
+  } catch (err: unknown) {
+    // R7 · task-30：停机拒绝 503（可重试）与真启动失败 500 分开归类；
+    // 判定/文案统一在 deploy-app-launch.ts（与 spawn 前闸同一事实源）。
+    return appStartFailureResult(err);
+  }
+  const child = state.runningApps.get(id);
+  return {
+    ok: true,
+    deploymentId: id,
+    source: resolved.source,
+    ...(resolved.appId ? { appId: resolved.appId } : {}),
+    ...(resolved.releaseKey ? { releaseKey: resolved.releaseKey } : {}),
+    ...(child?.pid !== undefined ? { pid: child.pid } : {}),
+  };
+}
 
 /** 测试用：清空重启状态（避免用例间串扰）。 */
 export function resetDaemonRestartState(): void {
@@ -572,7 +977,11 @@ async function prewarmRuntimeResolution(
   runtimeVersion?: string | null,
 ): Promise<void> {
   if (runtime === 'python') {
-    await prewarmPythonInterpreterCache();
+    // R5（task-25）：预热同样受停机信号约束——`discoverInstalled` 的
+    // `uv python list` 有 30s 预算，`probeToolchain` 有 4×5s，不受约束就会把
+    // 停机 drain 拖过 main.ts 的硬杀窗口（与 `resolveDeployInterpreter` 的
+    // 既有 signal 透传同一条纪律）。
+    await prewarmPythonInterpreterCache({}, deployAbort.signal);
     // 光"探测池 + 探测工具链"还不够：一个**没有 requirements.txt** 的 python 应用
     // 不会走 `ensurePythonVenv`，于是此前**没有任何一步去获取解释器**——干净机器上
     // 池是空的，`startApp` 的同步解析只能看到空池并失败（而它其实只要一个 3.12）。
@@ -599,7 +1008,10 @@ async function prewarmRuntimeResolution(
   }
   if (runtime === 'node' || runtime === 'nodejs') {
     try {
-      await probeToolchain();
+      // R5（task-25）：把 deploy 的中止信号带进探测——否则停机时这 4 个
+      // detached 探测子进程无人回收（实测：abort 后它们仍存活到自身 5s 超时，
+      // 卡死时则永久成孤儿）。
+      await probeToolchain({ signal: deployAbort.signal });
     } catch (err: any) {
       logger.warn(`[deploy] toolchain prewarm failed: ${err?.message ?? err}`);
     }
@@ -705,45 +1117,39 @@ function startApp(
 
   logger.info(`[deploy] Starting app ${deploymentId}: ${cmd} ${args.join(' ')}`);
 
-  const child = spawn(cmd, args, {
-    cwd: deployDir,
-    env,
-    // Detached on POSIX so the app leads its own process group — app-stop /
-    // upgrade can then kill the whole tree (the app may spawn its own
-    // children; a parent-only kill would orphan them).
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  // R6（task-27）：spawn 边界闸——发布已发生、进程未起时若执行器已在停机，
+  // 这里**拒绝启动**并抛可归因的错（调用方回滚 current + 上报 failed，分类器
+  // 命中 executor_restart）。语义与代价见 deploy-app-launch.ts 头注；紧邻的
+  // 两次 isAborted() 保证「进程起了但没登记」不存在：spawn 返回后立刻登记，
+  // 中间没有任何 await。生产上该窗口因同步段而关闭，钩子仅用于测试构造。
+  const child = launchAppProcess(
+    deploymentId,
+    () => deployAbort.signal.aborted,
+    () => spawn(cmd, args, {
+      cwd: deployDir,
+      env,
+      // Detached on POSIX so the app leads its own process group — app-stop /
+      // upgrade can then kill the whole tree (the app may spawn its own
+      // children; a parent-only kill would orphan them).
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }),
+  );
   // W-24: stdio socket 'error' guards — .pipe() does not swallow source
   // errors, so a failed spawn (ENOENT: missing startCommand, long deploy
   // path without LongPathsEnabled…) would otherwise crash the executor.
   child.stdout?.on('error', () => { /* surfaced via child 'error' handler */ });
   child.stderr?.on('error', () => { /* surfaced via child 'error' handler */ });
 
-  runningApps.set(deploymentId, child);
-  // NETOPT-8③: 登记 daemon 的 appRoot，供 /app-uninstall 按 appId 定位停机
-  runningAppRoots.set(deploymentId, appRoot);
+  // NETOPT-8③: 登记 daemon 的 appRoot，供 /app-uninstall 按 appId 定位停机。
+  // pid 缺失（spawn 失败）⇒ 不登记：否则 /app-status 会报「登记表有、进程没起」。
+  registerAppProcess(runningApps, runningAppRoots, deploymentId, appRoot, child);
 
   // Stream logs to file
   const logFile = path.join(deployDir, 'app.log');
-  // E-12: append-only app.log 此前无上限无限增长。启动新进程前，若旧 app.log
-  // 已超阈值则轮转（app.log → .1 → .2 → .3，最旧丢弃），本轮从干净的 app.log 起写。
-  rotateAppLogIfNeeded(logFile);
-  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  logStream.on('error', (err) => {
-    logger.warn(`[deploy] Failed to write app log for ${deploymentId}: ${err.message}`);
-  });
-  // end:false on both sources — with the default end:true the first stream
-  // to finish would end the file while the other still writes
-  // (write-after-end crash).
-  let openLogSources = 2;
-  const closeLogStream = () => {
-    if (--openLogSources <= 0) logStream.end();
-  };
-  child.stdout?.pipe(logStream, { end: false });
-  child.stderr?.pipe(logStream, { end: false });
-  child.stdout?.on('close', closeLogStream);
-  child.stderr?.on('close', closeLogStream);
+  // app.log 轮转 + 双流接管（含 end:false 与 write-after-end 防护）见
+  // deploy-app-log.ts::pipeChildOutputToAppLog。
+  pipeChildOutputToAppLog(child, logFile, deploymentId);
 
   // Report started
   reportStatus(deploymentId, 'running', child.pid);
@@ -928,34 +1334,6 @@ export function buildDeploymentPaths(
 }
 
 /**
- * 5c：readlink 结果 → releaseKey（相对 releases/ 的 POSIX 形态）。
- *
- * 新两段布局下 current 指向 releases/<version>/<deploymentId>，readlink 的
- * basename 只剩 deploymentId（版本段丢失）——必须取**相对 releases/ 的两段**。
- * 兼容期旧单段布局（basename 即完整 releaseKey）同样归一：相对路径无 '/' 时
- * 原样返回。返回值供 pruneOldReleases（豁免 current 指向组）与
- * restoreCurrentRelease（回滚目标）使用，两者都需要能定位 releases/ 下的真实
- * 目录，相对形态对两种布局都成立（path.join(releasesDir, key) 深度自适配）。
- */
-function readCurrentTarget(currentLink: string, releasesDir?: string): string | null {
-  try {
-    if (fs.existsSync(currentLink) && fs.lstatSync(currentLink).isSymbolicLink()) {
-      const target = fs.readlinkSync(currentLink);
-      if (!releasesDir) return target;
-      const rel = path.relative(releasesDir, path.resolve(path.dirname(currentLink), target));
-      // 相对路径逃出 releases/（异常软链）→ 不归一，交由调用方当无 current 处理。
-      if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-      // 新两段：'<version>/<deploymentId>'；旧单段：'<version>-<deploymentId>'。
-      // 统一转 POSIX 分隔符，Windows junction 的 readlink 也得到 '/' 形态。
-      return rel.split(path.sep).join('/');
-    }
-  } catch (err: any) {
-    logger.warn(`[deploy] Failed to read current release link: ${err.message}`);
-  }
-  return null;
-}
-
-/**
  * 同一 `(version, deploymentId)` **重复部署**时，`releaseKey` 与上一次逐字节
  * 相同，于是 `finalReleaseDir` 指向**上一次发布的那个目录**——也就是 `current`
  * 正在指向的、可能仍有进程在跑的活目录。后果有三，第三个是数据完整性损伤：
@@ -1025,205 +1403,107 @@ function removePathIfExists(target: string): void {
   }
 }
 
-// E-12（DEEP_REVIEW 0ef3bbe）: 应用部署的 releases 历史与 app.log 永不回收。
-// 每次升级都新增 apps/<appId>/releases/<version>/<deploymentId>/（含完整
-// node_modules/venv），工作目录清理又把 'apps' 整体列入保护名单，旧 release 与
-// daemon 的 app.log 都无任何回收路径，磁盘无界增长。下面补 retention：
-//   · releases 目录按**版本组**裁剪到 KEEP_VERSIONS 个（组内全保），
-//     current 指向的组豁免；旧单段目录同批参与淘汰（自然迁移，不搬目录）。
-//   · app.log 超大小阈值时按 .1/.2/.3 轮转（保留 keep 份历史）。
-//
-// 5c（§9.7）：容量语义从 KEEP_RELEASES=5（5 个 release 目录）改为
-// KEEP_VERSIONS=3（3 个版本组 × 每组全部部署目录）。同版本多部署行不再
-// 共享前缀歧义、retained 语义按版本归组。env 可配（.env.example 同步，B-6）。
-const KEEP_VERSIONS = Math.min(
-  Math.max(parseKeepVersionsEnv(), 1),
-  50,
-);
-
-/** EXECUTOR_KEEP_VERSIONS 解析：非正整数回落默认 3（对齐 config.ts 的
- *  parsePositiveIntEnv 语义：NaN/0/负数/小数一律非法，绝不透传畸形值）。 */
-function parseKeepVersionsEnv(): number {
-  const raw = (process.env.EXECUTOR_KEEP_VERSIONS ?? '').trim();
-  if (raw === '') return 3;
-  const v = Number(raw);
-  if (!Number.isInteger(v) || v <= 0) {
-    logger.warn(`[EXECUTOR_KEEP_VERSIONS] 非法值 "${raw}"（需正整数）——回落默认 3`);
-    return 3;
-  }
-  return v;
-}
-const APP_LOG_MAX_BYTES = 50 * 1024 * 1024; // 50MB
-const APP_LOG_KEEP = 3;
-
 /**
- * P1-8（UX-AUDIT-2026-09-21）：非 0 退出时上报的失败原因。
+ * R5（task-25）：provisioning 的临时产物清理——**必须只 warn、绝不抛**。
  *
- * 旧实现只上报字面量 `Exited with code N`——entrypoint 写错、缺依赖、运行时
- * 抛错的真正堆栈全部写在 `app.log` 里，控制台用户只看到一个退出码，且日志
- * 没有任何入口指向。现在非 0 退出时把 `app.log` 尾部一并带回。
+ * 为什么单独抽成导出函数：旧实现把清理内联在 catch 里（`removePathIfExists(
+ * paths.extractDir)`），而 `removePathIfExists` 直接 `fs.rmSync`。Windows 上
+ * 刚被 kill 的子进程仍持有句柄，`rmSync` 抛 `EBUSY`/`EPERM` ⇒ 这个异常在
+ * catch 块里**再抛出一次**，于是：
+ *   ① 原始失败原因（git/pip 的真实 stderr）被清理异常**替换掉**，`reportStatus`
+ *      根本不会被调用（它在清理之后）——admin 永远等不到终态，执行器槽位卡死；
+ *   ② 异常逃出 `setImmediate` 回调，变成 unhandledRejection，被 main.ts 的
+ *      `fatalShutdown` 接住后**整个执行器退出**（一次部署失败 → 全机任务中断）。
  *
- * 读取策略：只 seek 末尾 ~8KB，不把整文件读进内存（app.log 上限 50MB，见
- * APP_LOG_MAX_BYTES）。best-effort：文件不存在/读失败一律返回 ''，绝不让
- * 日志读取失败影响终态上报。
+ * 语义：按产物**逐个** best-effort 清理（解压目录 + 压缩包），单个失败只 warn，
+ * 不影响其它产物，也绝不向调用方抛。`tmpDir` 只在清理后为空时删除——有并发
+ * 部署共享同一 `apps/<appId>/tmp` 时，别人的压缩包不能被我们连目录一起删掉。
  */
-const APP_LOG_TAIL_BYTES = 8 * 1024;
-const STATUS_MESSAGE_MAX_CHARS = 2000;
-
-export function readAppLogTail(
-  logFile: string,
-  maxBytes: number = APP_LOG_TAIL_BYTES,
-): string {
-  try {
-    if (!fs.existsSync(logFile)) return '';
-    const stat = fs.statSync(logFile);
-    if (stat.size <= 0) return '';
-    const fd = fs.openSync(logFile, 'r');
+export function cleanupDeployTmpArtifacts(
+  paths: Pick<DeploymentPaths, 'tmpDir' | 'extractDir'>,
+  zipPath?: string | null,
+): void {
+  const targets: string[] = [paths.extractDir];
+  if (zipPath) targets.push(zipPath);
+  for (const target of targets) {
     try {
-      const start = Math.max(0, stat.size - maxBytes);
-      const len = stat.size - start;
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, start);
-      // strip UTF-8 BOM if present, then trim surrounding whitespace
-      return buf.toString('utf-8').replace(/^﻿/, '').trim();
-    } finally {
-      fs.closeSync(fd);
+      removePathIfExists(target);
+    } catch (err: any) {
+      logger.warn(
+        `[deploy] Failed to clean temporary artifact ${target}: ${err?.message ?? err}`,
+      );
     }
-  } catch {
-    return '';
   }
-}
-
-/**
- * 心跳 message 列是 text 无长度上限，但上报体过长既浪费也让前端表格无法展示。
- * 超长时**保留头部一行（退出码）+ 末尾 2000 字符（真正的错误堆栈）**——
- * 中间省略，而不是简单截断末尾（那会丢掉根因）。
- */
-export function truncateStatusMessage(
-  message: string,
-  maxChars: number = STATUS_MESSAGE_MAX_CHARS,
-): string {
-  if (message.length <= maxChars) return message;
-  const nl = message.indexOf('\n');
-  const head = nl > 0 ? message.slice(0, nl) : message.slice(0, 80);
-  const omitted = '\n…[已截断]…\n';
-  const tailLen = Math.max(0, maxChars - head.length - omitted.length);
-  return head + omitted + message.slice(-tailLen);
-}
-
-/** 组装非 0 退出的失败原因：退出码 + app.log 尾部。 */
-export function buildFailedExitMessage(
-  code: number | null,
-  logFile: string,
-): string {
-  const tail = readAppLogTail(logFile);
-  const reason = tail
-    ? `进程以退出码 ${code} 结束；最近的 app.log：\n${tail}`
-    : `进程以退出码 ${code} 结束`;
-  return truncateStatusMessage(reason);
-}
-
-/**
- * 5c（§9.7）后按**版本组**裁剪 releases/ 历史（E-12 语义的第二代）：
- *
- * · 新两段布局：releases/<version>/<deploymentId>/ → <version> 是组，组内
- *   部署目录**全保**（同版本重复部署的历史都在）；
- * · 旧单段布局（迁移窗口）：releases/<version>-<deploymentId>/ 每个目录
- *   自成一组，与版本组同批按 mtime 新旧参与淘汰——**旧目录不搬**（搬运活
- *   目录有删改竞态，评审 §9.4 红线），靠自然淘汰迁移；
- * · current 指向的组**豁免**（无论多旧都不删——回滚保活的语义与上一代一致）；
- * · 保留最新 keepVersions-1 个其他组 + current 组，合计 ≤ keepVersions 组。
- *
- * 返回被删的绝对目录数组（组删除时逐目录记录）。Best-effort：任何扫描/删除
- * 失败只 warn，绝不抛。
- */
-export function pruneOldReleases(
-  releasesDir: string,
-  currentLink: string,
-  keepVersions: number = KEEP_VERSIONS,
-): string[] {
-  const removed: string[] = [];
+  // 目录本身只在**空了**才删：同 app 的并发部署共用 tmp/，非空说明还有别人的
+  // 在飞产物（或上面某一条清理失败），此时保留目录比误删更安全。
   try {
-    if (!fs.existsSync(releasesDir)) return removed;
-    // current 指向项的 releaseKey（相对 releases/，两段或单段）→ 所属组名。
-    // 组 = releases/ 下的直接子目录：两段布局是 <version>，单段是目录本身。
-    // 无论多旧，current 组一律豁免。
-    const currentTarget = readCurrentTarget(currentLink, releasesDir);
-    const currentGroup = currentTarget ? currentTarget.split('/')[0] : null;
-
-    const entries = fs.readdirSync(releasesDir, { withFileTypes: true });
-    const groups = entries
-      .filter((e) => e.isDirectory())
-      .map((e) => {
-        const full = path.join(releasesDir, e.name);
-        let mtime = 0;
-        try {
-          mtime = fs.statSync(full).mtimeMs;
-        } catch {
-          mtime = 0;
-        }
-        return { name: e.name, full, mtime };
-      })
-      .sort((a, b) => b.mtime - a.mtime); // newest first
-
-    // 保留集合：current 组 + 最新 (keepVersions-1) 个其他组，合计 ≤ keepVersions。
-    const survivors = new Set<string>(currentGroup ? [currentGroup] : []);
-    for (const g of groups) {
-      if (survivors.size >= keepVersions) break;
-      survivors.add(g.name);
-    }
-
-    for (const g of groups) {
-      if (survivors.has(g.name)) continue;
-      // 旧单段布局：删该目录本身即整组；新两段布局：删 <version>/ 组目录。
-      // 两者形态一致（releases/ 直接子目录），一条 rmSync 覆盖两种布局。
-      try {
-        fs.rmSync(g.full, { recursive: true, force: true });
-        removed.push(g.full);
-      } catch (err: any) {
-        logger.warn(`[deploy] retention: failed to remove old release group ${g.full}: ${err.message}`);
-      }
+    if (fs.existsSync(paths.tmpDir) && fs.readdirSync(paths.tmpDir).length === 0) {
+      fs.rmdirSync(paths.tmpDir);
     }
   } catch (err: any) {
-    logger.warn(`[deploy] retention scan failed for ${releasesDir}: ${err.message}`);
+    logger.warn(`[deploy] Failed to remove empty tmp dir ${paths.tmpDir}: ${err?.message ?? err}`);
   }
-  return removed;
 }
 
 /**
- * Rotate an append-only app.log when it exceeds `maxBytes`: app.log → .1,
- * .1 → .2, …, oldest kept backup dropped. Called at app start (before the
- * new append stream opens), so a fresh cycle starts each deploy/restart.
- * Returns true when a rotation happened. Best-effort, never throws.
+ * R5（task-25）：把「执行器停机导致的中止」与**原始失败原因**拼成一条可归因的
+ * 上报文案。
+ *
+ * 为什么不能只报 `The operation was aborted`：那是 Node 内建 AbortError 的
+ * 文案（`signal.reason`），完全没有信息量——运维看到它无法区分"执行器在停机"
+ * 与"部署逻辑自己取消了"。而**替换**成一句"执行器正在停机"又会丢掉真正的根因
+ * （例如 abort 恰好发生在 `pip install` 已经报了 ENOENT 之后）。
+ *
+ * 故语义是**叠加**：原始原因在前，中止说明在后；若原始原因本身已经是中止说明
+ * （重入/二次包装），则不重复叠加。
  */
-export function rotateAppLogIfNeeded(
-  logFile: string,
-  maxBytes: number = APP_LOG_MAX_BYTES,
-  keep: number = APP_LOG_KEEP,
-): boolean {
-  try {
-    if (!fs.existsSync(logFile)) return false;
-    const stat = fs.statSync(logFile);
-    if (stat.size < maxBytes) return false;
-    // i=keep..1：把 .(i-1) 推到 .i（i=1 时 src 即 app.log 本身）。
-    for (let i = keep; i >= 1; i--) {
-      const src = i === 1 ? logFile : `${logFile}.${i - 1}`;
-      const dst = `${logFile}.${i}`;
-      try {
-        if (fs.existsSync(src)) {
-          removePathIfExists(dst);
-          fs.renameSync(src, dst);
-        }
-      } catch (err: any) {
-        logger.warn(`[deploy] log rotate: failed ${src} -> ${dst}: ${err.message}`);
-      }
-    }
-    return true;
-  } catch (err: any) {
-    logger.warn(`[deploy] log rotate check failed for ${logFile}: ${err.message}`);
-    return false;
-  }
+export function describeDeployFailure(err: unknown, aborted: boolean): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (!aborted) return raw;
+  const note = '部署已中止：执行器正在停机';
+  // 已经带中止说明（二次包装 / 上层已加过）→ 不重复。
+  if (raw.includes(note)) return raw;
+  return raw ? `${raw}；${note}（阶段：provisioning）` : `${note}（阶段：provisioning）`;
 }
+
+/**
+ * R5（task-25）：**中止检查点**——provisioning 的每个长等待之后都要问一句
+ * "执行器是不是已经在停机了"。
+ *
+ * 为什么必须有：`abortDeployInFlight()` 只负责把 in-flight 子进程杀掉，它
+ * **不会**让部署流程停下。旧实现的 abort 只体现为"某条命令被信号杀掉"，
+ * 于是只要 abort 恰好落在两条命令之间（git clone 刚成功、installDeps 还没
+ * spawn 的窗口；或 runtime 是 shell/无依赖、根本没有下一条命令），流程就会
+ * 一路走完：发布 release、切 current、启动 daemon——**在一个正在退出的执行器上
+ * 完成部署**，且对外报 `running` 而不是 `failed`。实测（本机）abort 后
+ * `Current release ... now points to ...` 照常打印。
+ *
+ * 语义：中止是**失败**，不是成功；抛出的错误带上阶段名，交给 catch 的
+ * `describeDeployFailure` 叠加停机归因（原始原因不被替换）。
+ */
+export function throwIfDeployAborted(stage: string): void {
+  if (!deployAbort.signal.aborted) return;
+  throw new Error(`部署已中止：执行器正在停机（阶段：${stage}）`);
+}
+
+// E-12 retention（releases 版本组裁剪 + EXECUTOR_KEEP_VERSIONS 解析）与
+// readCurrentTarget 已迁到 `deploy-retention.ts`（R6·task-27：本文件顶在体量
+// 棘轮上限，把这段只依赖 fs/path 的目录扫描逻辑搬出去；判据逐字未改）。
+// re-export 保持既有导入路径（deploy.spec.ts / deploy-fs.spec.ts 从这里取）。
+export {
+  pruneOldReleases,
+  readCurrentTarget,
+} from './deploy-retention';
+
+// app.log 的读写面（P1-8 尾部读取/截断/组装 + E-12 轮转 + 双流接管）已整体
+// 迁到 `deploy-app-log.ts`（R6·task-27：本文件顶在体量棘轮上限）。re-export
+// 保持既有导入路径（startApp、deploy.spec.ts、deploy-log-tail.spec.ts 都从这里取）。
+export {
+  buildFailedExitMessage,
+  readAppLogTail,
+  rotateAppLogIfNeeded,
+  truncateStatusMessage,
+} from './deploy-app-log';
 
 /**
  * Atomically repoint `<appRoot>/current` at `targetDir`.
@@ -1416,6 +1696,10 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
     // 运行（或已被 stop 显式停机）的 app 重新拉起来。
     let stoppedExistingApp = false;
     let previousAppSpec: StartedAppSpec | undefined;
+    // R5（task-25）：本次 provisioning 在 tmp/ 下产生的压缩包路径。必须在 try
+    // **之外**声明——catch 块要用它清理（旧实现只清 extractDir，下载成功的
+    // zip 永久留在 apps/<appId>/tmp 里，解压失败/abort 时尤其明显）。
+    let zipPath: string | null = null;
     try {
       // Stop existing process if upgrading — wait for actual exit instead of fixed sleep
       if (upgrade && runningApps.has(deploymentId)) {
@@ -1446,6 +1730,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         logger.info(`[deploy] Stopped existing process for ${deploymentId}`);
       }
 
+      // R5（task-25）：进入 provisioning 的第一处中止检查点——停机已经开始时
+      // 连目录都不该建（旧实现会留下 tmp/ 与空的 extracting 目录）。
+      throwIfDeployAborted('准备临时目录');
       fs.mkdirSync(paths.releasesDir, { recursive: true });
       fs.mkdirSync(paths.tmpDir, { recursive: true });
       removePathIfExists(paths.extractDir);
@@ -1494,7 +1781,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         // path.join(tmpDir, "1.0.0/<id>.zip") 是两段路径，tmp/<version>/ 目录
         // 从未创建，downloadFile 的 open 直接 ENOENT（E2E selftest 实测第三处
         // 漏改；extractDir 同款拍扁见 buildDeploymentPaths/resolveReleasePaths）。
-        const zipPath = path.join(
+        // R5（task-25）：赋值给**外层** zipPath（见 try 之前的声明）——catch
+        // 块要靠它清掉压缩包。下载中途 abort 时文件可能只写了一半，同样要清。
+        zipPath = path.join(
           paths.tmpDir,
           `${paths.releaseKey.split('/').join('-')}.zip`,
         );
@@ -1564,6 +1853,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
           const coR = await runCommand('git', ['checkout', gitCommit], { cwd: paths.extractDir, timeout: 30_000, signal: deployAbort.signal });
           if (coR.status !== 0) throw new Error(coR.stderr?.toString() || 'git checkout 执行失败');
         }
+        // R5（task-25）：clone 刚成功、installDeps 还没 spawn 的窗口——abort 落在
+        // 这里时旧实现会一路发布 release 并报 running（实测）。
+        throwIfDeployAborted('git 检出');
       }
 
       // Install dependencies before publishing the release.
@@ -1576,6 +1868,11 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       // "新机器没有 node、只能复用 Electron"这条路径）。
       await prewarmRuntimeResolution(runtime, runtimeVersion);
       await installDeps(paths.extractDir, runtime, envVars, runtimeVersion);
+
+      // R5（task-25）：**发布前最后一道闸**。这是最关键的一处——越过它就会
+      // rename 成 release、切 current、启动 daemon。abort 落在此前任何位置时
+      // 都必须在这里收住，否则"执行器正在退出"会变成"部署成功"。
+      throwIfDeployAborted('依赖安装');
 
       // Write .env file for the app before publishing the release.
       if (Object.keys(envVars).length > 0) {
@@ -1649,6 +1946,13 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       // 部署主链（对齐上方 app.json 的 best-effort 姿态）。
       invalidateDeployedAppsCache();
 
+      // R5（task-25）：**这里刻意不再加检查点**。从上面的 `throwIfDeployAborted
+      // ('依赖安装')` 到 `startApp` 之间全是同步代码（.env 写、mkdir、rename、
+      // switchCurrentRelease、spawn），JS 单线程下 abort 无法在同步段里插进来——
+      // 一旦越过那道闸，本次部署就是**原子完成**的：要么整体发布并启动，要么
+      // 整体失败回滚。若在这里再加一道检查，反而会制造"release 已切、进程没起、
+      // 却报 failed"的不一致状态。
+
       // Start app if runMode is daemon or once
       // Pick a sensible default entrypoint based on runtime when none was specified
       const defaultEntry = (runtime === 'python') ? 'main.py'
@@ -1656,6 +1960,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         : 'main.sh';
       const entry = entrypoint || defaultEntry;
       if (runMode === 'daemon' || runMode === 'once') {
+        // R6（task-27）：startApp 内部有 spawn 前的停机闸（deploy-app-launch.ts）。
+        // 它抛出的错误走本 catch：回滚 current + 上报 failed（文案含「正在停机」
+        // ⇒ 分类器命中 executor_restart），不会留下「已发布但进程没起」的静默态。
         startApp(deploymentId, paths.appRoot, paths.finalReleaseDir, runtime, entry, runMode, envVars, runtimeVersion);
       } else {
         // scheduled mode: just deploy, tasks are triggered via normal task dispatch
@@ -1665,7 +1972,11 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       if (switchedCurrent) {
         restoreCurrentRelease(paths.currentLink, previousCurrentTarget);
       }
-      removePathIfExists(paths.extractDir);
+      // R5（task-25）：清理必须是**不抛**的，且要覆盖压缩包（旧实现只清
+      // extractDir ⇒ 下载成功的 zip 永久留在 tmp/）。清理抛错会把原始失败原因
+      // 替换掉、让 reportStatus 永不执行、并冒泡成 unhandledRejection 触发
+      // main.ts 的 fatalShutdown（一次部署失败 → 整个执行器退出）。
+      cleanupDeployTmpArtifacts(paths, zipPath);
       // EN-01：**软链回滚不等于回滚**。上方升级路径已经把旧进程停掉、daemon
       // 登记也摘了；只把 current 指回旧 release 会留下「文件完好 + 进程已死」
       // 的停服状态，客户只能人工重新部署。用停之前记下的旧描述（旧 deployDir）
@@ -1675,12 +1986,15 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         stoppedExistingApp,
         previousAppSpec,
       );
-      logger.error(`[deploy] Deployment ${deploymentId} failed: ${err.message}${rollbackNote}`);
+      // R5：abort 时把「执行器正在停机」**叠加**在原始原因上（不替换）——
+      // 只有 AbortError 的 "The operation was aborted" 无法归因。
+      const failureReason = describeDeployFailure(err, deployAbort.signal.aborted);
+      logger.error(`[deploy] Deployment ${deploymentId} failed: ${failureReason}${rollbackNote}`);
       await reportStatus(
         deploymentId,
         'failed',
         undefined,
-        truncateStatusMessage(`${err.message}${rollbackNote}`),
+        truncateStatusMessage(`${failureReason}${rollbackNote}`),
       );
     }
   });
@@ -1709,6 +2023,15 @@ function stopRunningApp(deploymentId: string): boolean {
   logger.info(`[deploy] Stopped app ${deploymentId}`);
   return true;
 }
+
+/** Start a deployed app (Round2 B-BACKEND). 与 app-stop 同挂 /api + verifyToken。 */
+deployRouter.post('/app-start', (req: Request, res: Response) => {
+  const result = startDeployedApp(req.body?.deploymentId);
+  if (!result.ok) {
+    return res.status(result.status).json(appStartErrorBody(result));
+  }
+  return res.json(result);
+});
 
 /** Stop a running app */
 deployRouter.post('/app-stop', (req: Request, res: Response) => {
@@ -1807,6 +2130,7 @@ export {
   runningApps,
   runningAppRoots,
   daemonSpecs,
+  startedAppSpecs,
   startApp,
   switchCurrentRelease,
   restoreCurrentRelease,

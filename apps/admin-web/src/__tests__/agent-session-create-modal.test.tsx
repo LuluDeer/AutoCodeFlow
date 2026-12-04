@@ -5,9 +5,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import '../i18n';
 import { agentApi } from '../api/agent';
 import AgentSessionCreateModal from '../components/AgentSessionCreateModal';
+import { message } from '../utils/toast';
 
 vi.mock('../api/agent', () => ({ agentApi: { create: vi.fn() } }));
-vi.mock('../utils/toast', () => ({ message: { success: vi.fn() } }));
+vi.mock('../utils/toast', () => ({ message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 
 const QUESTION = '问题或目标';
 const CONTEXT = '上下文（JSON 对象，可选）';
@@ -147,13 +148,42 @@ describe('AgentSessionCreateModal', () => {
     });
   });
 
-  it('不把 chat 的必填规则套给其他会话类型', async () => {
+  it('非 chat 也必须给出目标：空目标被字段级拦住，写 question 后才可提交', async () => {
     const { onCreated } = renderModal();
     fireEvent.mouseDown(screen.getByLabelText('会话类型'));
     fireEvent.click(await screen.findByText('事件处置', { selector: '.ant-select-item-option-content' }));
     submit();
-    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
-    expect(agentApi.create).toHaveBeenCalledExactlyOnceWith({ kind: 'incident' });
+    expect(screen.getByRole('alert').textContent).toContain('请说明想让 Agent 做什么');
+    expect(screen.getByLabelText<HTMLTextAreaElement>(QUESTION).getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByLabelText(QUESTION));
+    expect(agentApi.create).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    fill(QUESTION, '  处理昨晚的部署失败  ');
+    submit();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith(created.id));
+    expect(agentApi.create).toHaveBeenCalledExactlyOnceWith({
+      kind: 'incident', context: { question: '处理昨晚的部署失败' },
+    });
+  });
+
+  it('取消时清空未提交草稿，再次打开不残留上一轮输入', () => {
+    const { trigger, onClose } = renderModal();
+    fill(QUESTION, '不要保留我');
+    fill('标题', '临时标题');
+    toggleAdvanced();
+    fill(CONTEXT, '{"taskId":7}');
+    fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: /取\s*消/ }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(QUESTION).value).toBe('');
+    expect(screen.getByLabelText<HTMLInputElement>('标题').value).toBe('');
+    // destroyOnHidden 只卸载内容；draft 必须显式重置，否则这里会残留 JSON。
+    toggleAdvanced();
+    expect(screen.getByLabelText<HTMLTextAreaElement>(CONTEXT).value).toBe('');
+    expect(agentApi.create).not.toHaveBeenCalled();
   });
 
   it('即使有自然语言问题也不丢弃无效 JSON 或覆盖无效的 question', () => {
@@ -205,6 +235,9 @@ describe('AgentSessionCreateModal', () => {
     expect(agentApi.create).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => reject(new Error('network failure')));
+    // UX-C1：后端错误经 showApiError 透出（err.message 透传），不再只留通用兜底 Alert。
+    expect(message.error).toHaveBeenCalledWith('network failure');
+    expect(message.error).not.toHaveBeenCalledWith('创建失败，已保留输入。请重试。');
     expect(screen.getByRole('alert').textContent).toContain('已保留输入');
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByLabelText<HTMLInputElement>('标题').value).toBe('日报');
@@ -216,5 +249,25 @@ describe('AgentSessionCreateModal', () => {
     const body = { kind: 'chat', title: '日报', context: { taskId: 17, question: '分析失败日志' } };
     expect(vi.mocked(agentApi.create).mock.calls).toEqual([[body], [body]]);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('UX-C1：后端结构化错误在原位 Alert 透出 message，草稿保留且不双 toast', async () => {
+    vi.mocked(agentApi.create).mockRejectedValueOnce({
+      errorCode: 'AGENT_SESSION_CONFLICT',
+      message: '同上下文已存在进行中会话',
+    });
+    renderModal();
+    fill(QUESTION, '分析失败日志');
+    submit();
+
+    const alert = await screen.findByRole('alert');
+    // 通用兜底标题保留，后端原因进 Alert 副文案。
+    expect(alert.textContent).toContain('已保留输入');
+    expect(alert.textContent).toContain('同上下文已存在进行中会话');
+    // toast 仍走 showApiError 去重口径，不重复弹通用兜底。
+    expect(message.error).toHaveBeenCalledWith('同上下文已存在进行中会话');
+    expect(message.error).not.toHaveBeenCalledWith('创建失败，已保留输入。请重试。');
+    // 草稿不丢。
+    expect(screen.getByLabelText<HTMLTextAreaElement>(QUESTION).value).toBe('分析失败日志');
   });
 });

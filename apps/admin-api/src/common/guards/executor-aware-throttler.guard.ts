@@ -111,6 +111,22 @@ export const EXECUTOR_MACHINE_PATH_PATTERNS: readonly RegExp[] = [
   // （@WriteGuard scope=token），认头不扩大 SEC-THROTTLE-BUCKET 的绕过面。
   /\/executors\/config$/,
   /\/executors\/[^/]+\/terminal-states$/,
+  // ── ARTIFACT-THROTTLE（2026-12-02 executor-runtime 审计补漏）─────────────
+  // 产物上传：执行器收尾时按文件 PUT /executions/:execId/artifacts/:name
+  // （executor-node `artifacts.ts` / executor-python `artifacts.py`）。该路由
+  // 此前**没有**独立档位也**不在**本白名单里，于是落全局 60/min 且按出口 IP
+  // 叠加——同 NAT 后 3 台执行器同时收尾（3×20 个产物）即打满，429 又落在
+  // 执行器侧「确定性 4xx ⇒ 跳过」分支（不 failover、不重试）⇒ 产物静默丢弃。
+  // 登记后每个执行器各自一个桶（与 PULL-THROTTLE 的 600/min 档位配套）。
+  //
+  // **起始锚定 `^\/(?:api\/)?` 是必需的，不是风格**：产物**下载/清单**是同名
+  // 的人操作面路由 `GET /api/tasks/executions/:execId/artifacts/:name`（JWT，
+  // 任意登录用户可达），它同样以 `/executions/<id>/artifacts/<name>` 结尾。
+  // 只做尾部锚定（`/\/executions\/[^/]+\/artifacts\/[^/]+$/`）会把这条人操作面
+  // 路由一并划进机器面 —— 客户端自带的 `x-executor-address` 在那里重新变得可信，
+  // 即重新打开 SEC-THROTTLE-BUCKET 的换头换桶绕过面。`/api` 前缀可选：
+  // `req.path` 是否带全局前缀取决于部署形态，两种都要能命中。
+  /^\/(?:api\/)?executions\/[^/]+\/artifacts\/[^/]+$/,
 ];
 
 /**

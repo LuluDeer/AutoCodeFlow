@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { UserRole } from "../../users/entities/user.entity";
 import { Cron } from "@nestjs/schedule";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, LessThan, Not, Repository } from "typeorm";
@@ -441,6 +442,32 @@ export function buildEventBody(value: unknown): AgentEventBody | null {
   return toAgentEventBody(sanitizedJson, rawJson);
 }
 
+/**
+ * 切片 D1：SOP 交付复核终态解析（纯函数，`finish` 的 verify: 旁路消费）。
+ *
+ * 约定：复核会话的 instruction 要求最终回复以单独一行
+ * `VERDICT: pass|fail|unclear` 开头（sop.service.ts spawnVerificationSession）。
+ * 解析纪律：
+ *  · `resultJson.conclusion`（runtime succeeded 收敛点的最终 assistant 正文，
+ *    已脱敏）是唯一输入；空 / 非字符串 = unclear；
+ *  · VERDICT 行必须在**开头**（instruction 是这样要求的，且防止模型在
+ *    正文中间引用该字样造成误判）；
+ *  · 大小写不敏感、容忍行首/行尾空白——正文是模型自由文本，解析器按约定
+ *    宽松收敛；
+ *  · 解析不到 = `unclear`（fail-closed：没有可机器判定的结论，本身就是
+ *    一种如实的验收结论，绝不落 passed）。
+ */
+export function parseVerificationVerdict(
+  conclusion: unknown,
+): "passed" | "failed" | "unclear" {
+  if (typeof conclusion !== "string") return "unclear";
+  const head = conclusion.slice(0, 2000);
+  const m = /^\s*VERDICT:\s*(pass|fail|unclear)\b/i.exec(head);
+  if (!m) return "unclear";
+  const v = m[1].toLowerCase();
+  return v === "pass" ? "passed" : v === "fail" ? "failed" : "unclear";
+}
+
 /** 记录一次工具调用的输入。 */
 export interface RecordToolCallInput {
   sessionId: string;
@@ -497,8 +524,32 @@ export class AgentSessionService {
    */
   approvalWakeupProbe: ((sessionId: string) => Promise<void>) | null = null;
 
+  /**
+   * 切片 D1：SOP 交付复核终态回写端口（`verify:<assignmentId>` 会话收敛到
+   * 终态时调用）。由 SopService.onModuleInit 反向注册——本服务**不**注入
+   * SopService（agent → sop 的窄口只此一个函数签名，无 DI 环）；
+   * 注册缺席（存量单测直接 new 装配 / SopModule 缺席的装配形态）⇒ 旁路
+   * 整体跳过，finish 主链行为逐字节不变。
+   */
+  verificationSettle:
+    | ((
+        assignmentId: string,
+        verdict: "passed" | "failed" | "unclear",
+      ) => Promise<void>)
+    | null = null;
+
   attachApprovalWakeupProbe(probe: (sessionId: string) => Promise<void>): void {
     this.approvalWakeupProbe = probe;
+  }
+
+  /** 切片 D1：SopService.onModuleInit 反向注册 `settleVerification`。 */
+  attachVerificationSettle(
+    settle: (
+      assignmentId: string,
+      verdict: "passed" | "failed" | "unclear",
+    ) => Promise<void>,
+  ): void {
+    this.verificationSettle = settle;
   }
 
   constructor(
@@ -547,19 +598,66 @@ export class AgentSessionService {
   }
 
   /**
-   * cron 入口（每 10 分钟）：Leader 门禁 + sweepStaleRunning。
+   * cron 入口（每 10 分钟）：Leader 门禁 + 三段维护清扫
+   * （`sweepStaleRunning` → `sweepStaleApprovals` → `sweepAbandonedWaitingInput`）。
    * 与 AgentSessionRetentionService.handleDailyCleanup / detectStuckDeployments
    * 同一门禁纪律——多副本下只有 Leader 做维护扫描。
+   *
+   * ## 为什么这三段共用**同一个** cron 与**同一道** Leader 门禁
+   *
+   * 三者收的是同一类现象：**会话在某个中间态上永久挂起**——
+   *   ① running 30 分钟无任何落库步进（持有者进程已死，`STALE_RUNNING_TIMEOUT_MS`）；
+   *   ② pending 审批单超过 7 天没人处置（`AGENT_APPROVAL_TTL_MS`），会话被
+   *      `resume` 永久挡成 `AGENT_SESSION_PENDING_APPROVAL`；
+   *   ③ waiting_input 超过 30 天（连澄清都没人回，`STALE_WAITING_INPUT_TIMEOUT_MS`）。
+   * 三段的判定维度都只有「过了多久」，10 分钟的扫描周期相对这三个阈值（30min /
+   * 7d / 30d，最小的一档也是扫描周期的 3 倍）都小得多 ⇒ 再拆 cron 只是多一份
+   * 调度与一份门禁，不改变任何语义。尤其 approvals：TTL 判定在
+   * `sweepStaleApprovals` **内部**按 `AGENT_APPROVAL_TTL_MS` 与实际创建时刻比对，
+   * **cron 频率不参与判定**——跑得再勤也不会提前过期，跑得再疏也只是最多晚一个
+   * 扫描周期收口，不会把已过期的单漏掉（谓词是 `createdAt < cutoff`，不是等值）。
+   *
+   * ## 顺序不可随意换：running → approvals → waiting_input
+   *
+   * `sweepAbandonedWaitingInput` 对「waitingFor 是审批且仍挂 pending / granted 单」的
+   * 会话显式跳过（交给审批 TTL 流程，避免两套规则互抢）。审批段先跑，本拍刚被判
+   * expired 的会话就已经没有 pending 单 ⇒ 能在**同一拍**被第三段收口；顺序反了则
+   * 这些会话要再等一轮 10 分钟。
+   *
+   * ## 三段各自独立 try/catch（「维护扫描不互相拖挂」）
+   *
+   * 任一段抛错只 `log.error`（**带方法名**，否则「cron 在跑但某一段静默死了」不可查）
+   * 后继续下一段：三段各扫各的状态、各有各的谓词，一段的 DB 抖动不该让另外两段的
+   * 兜底一起停摆。这也让 cron 体永不 reject——`@nestjs/schedule` 不 await 回调，
+   * 逃出的 rejection 会走 `unhandledRejection` → `gracefulFatalShutdown`（整实例
+   * 退出），一次瞬态抖动不该杀死进程。
+   *
+   * ## 接线本身就修掉了一条死代码
+   *
+   * `agent_approvals` 的 `expired` 状态此前**没有任何生产者**（`expireStalePending`
+   * 的唯一调用者就是 `sweepStaleApprovals`，而它没有调用点）⇒
+   * `AgentApprovalsService` 里「expired 单可复活」那条分支在生产不可达。接上之后
+   * 它才第一次真正可达。
    */
   @Cron("0 */10 * * * *")
   async handleStaleRunningSweep(): Promise<void> {
     if (this.leaderGate && !this.leaderGate.isLeader) return;
-    try {
-      await this.sweepStaleRunning();
-    } catch (err) {
-      this.logger.error(
-        `Agent stale-running sweep failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    // 顺序即语义（见上）：审批段必须先于 waiting_input 兜底。名字写死成字面量键
+    // （不取 `fn.name`：`jest.spyOn` 换掉的是属性本身，取到的是 mock 的名字 ⇒
+    // 日志与断言都失去定位力）；名字必须进日志，否则「cron 在跑但某一段静默失效」
+    // （另两段正常，唯独审批单永远 pending）无从查起。
+    const sweeps: Record<string, () => Promise<unknown>> = {
+      sweepStaleRunning: () => this.sweepStaleRunning(),
+      sweepStaleApprovals: () => this.sweepStaleApprovals(),
+      sweepAbandonedWaitingInput: () => this.sweepAbandonedWaitingInput(),
+    };
+    for (const [name, sweep] of Object.entries(sweeps)) {
+      try {
+        await sweep();
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.error(`Agent sweep "${name}" failed: ${reason}`);
+      }
     }
   }
 
@@ -654,6 +752,12 @@ export class AgentSessionService {
     since?: Date;
     page?: number;
     pageSize?: number;
+    /**
+     * Round16 读面过滤：只有 HTTP 列表传 viewer；内部调用（收件箱/SOP 兜底等）
+     * 省略即旧行为。AgentSession 无 executorId 列，唯一真实归属列是 createdBy
+     * （`user:<username>` / `system:<...>`），故按发起用户名收口。
+     */
+    viewer?: { username?: string; role?: UserRole } | null;
   }): Promise<{ items: AgentSession[]; total: number }> {
     // NaN 守卫（R3 后端遗留）：HTTP 层 parseInt("abc")=NaN 会穿透下面的
     // Math.max/Math.min 钳制（Math.max(1, NaN)=NaN），NaN 直达 skip/take
@@ -678,6 +782,15 @@ export class AgentSessionService {
     // R279：可选时间下界（缺省 ⇒ 不加谓词，旧行为不变）。
     if (options.since)
       qb.andWhere("s.createdAt >= :since", { since: options.since });
+    // Round16：ADMIN / 无主体不过滤；普通用户只看自己发起的会话；
+    // 无 username（API-Key 等）fail-closed 空集。system:* 会话无人类归属 ⇒ 不可见。
+    if (options.viewer && options.viewer.role !== UserRole.ADMIN) {
+      if (options.viewer.username)
+        qb.andWhere("s.createdBy = :__viewer", {
+          __viewer: `user:${options.viewer.username}`,
+        });
+      else qb.andWhere("1 = 0");
+    }
     qb.orderBy("s.createdAt", "DESC")
       .skip((page - 1) * pageSize)
       .take(pageSize);
@@ -1166,6 +1279,40 @@ export class AgentSessionService {
         tokensOut: session.totalTokensOut,
       },
     });
+
+    // 切片 D1：SOP 交付复核（triggerSource = `verify:<assignmentId>`）终态回写。
+    // 挂钩点选在 finish 而不是 runtime 的 succeeded 收敛点：finish 是**全部**
+    // 终态来源（succeeded/failed/aborted/budget_exceeded + controller abort）的
+    // 唯一条件写收敛点（stale sweep 除外，但它不针对 verify 会话的结论语义）。
+    // 只挂 `succeeded`：failed/aborted 等非正常收敛没有可解析的 VERDICT 正文，
+    // 工单保持在 unverified（可见的「验了没得出结论」），不伪造结论。
+    // 独立 try/catch（旁路纪律同 tryAppendEvent / approvalWakeupProbe）：
+    // 解析与回写的任何失败只 warn，绝不影响会话终态已落库的事实与后续通知。
+    if (
+      status === "succeeded" &&
+      session.triggerSource?.startsWith("verify:")
+    ) {
+      const assignmentId = session.triggerSource.slice("verify:".length);
+      const verdict = parseVerificationVerdict(
+        (session.resultJson as Record<string, unknown> | null)?.conclusion,
+      );
+      if (this.verificationSettle) {
+        try {
+          await this.verificationSettle(assignmentId, verdict);
+        } catch (err) {
+          this.logger.warn(
+            `verification settle failed (bypass — session finish unaffected): ` +
+              `session=${id} assignment=${assignmentId} verdict=${verdict} — ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          `verification settle port not attached; verdict unresolved: ` +
+            `session=${id} assignment=${assignmentId} verdict=${verdict}`,
+        );
+      }
+    }
 
     // P4 通知：`finish` 是**通知**的唯一收敛点，在这里通知一次即覆盖
     // runtime 的 succeeded/failed/budget_exceeded 与 controller 的 abort。

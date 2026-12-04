@@ -15,7 +15,9 @@ import {
   IsNull,
   LessThan,
   MoreThan,
+  Raw,
   Repository,
+  FindOptionsSelect,
 } from "typeorm";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
@@ -52,6 +54,9 @@ import {
   TaskExecution,
   ExecutionStatus,
   ExecutionFailureReason,
+  // correctness #3 根治（阶段 ③/④）：广播目标集合的**唯一**读取口径
+  // （与 artifacts 的上传鉴权共用一份实现）。
+  readBroadcastTargetIds,
 } from "../task/entities/task-execution.entity";
 // A1: 终态跃迁（条件 UPDATE + RETURNING + 驱动兜底）与开放态常量的单一事实源。
 import {
@@ -64,6 +69,9 @@ import {
 import { recordRuntime } from "../metrics/runtime-metrics-entry";
 // 仅类型导入（编译期擦除）：把门禁产出的 reason 钉在指标字典的取值联合上。
 import type { RuntimeStaleFinalizationDeferredReason } from "../metrics/runtime-metrics";
+// correctness #4：同上——超时桶的动作分档钉在 RUNTIME_COUNTERS 的 `action` 标签闭集上
+// （新增一档策略而忘记登记标签 ⇒ 编译期红，而不是让新取值变成裸 label）。
+import type { SweepTimeoutActionLabel } from "../metrics/runtime-metrics";
 // N-14：blockStrategy 闸门单一事实源（与 TaskService.trigger 共享）
 import {
   applyBlockStrategyGate,
@@ -135,6 +143,91 @@ export const SCHEDULER_LEADER_FAILOPEN_RETRY_MS = 5_000;
  */
 function staleThresholdMs(timeoutSec: number): number {
   return Math.max(timeoutSec * 2, 60) * 1000;
+}
+
+/**
+ * correctness-security #3：广播执行行的「不参与 stale 自动恢复」排除项。
+ *
+ * ## 两个阶段（先止血、后根治，本函数同时承载）
+ *
+ * **阶段 1（止血，上一轮）**：`ExecutorService.dispatchBroadcast` 当时**既不写**
+ * `executorId` 也不写 `executorAddress`（一个执行行的占用标记只能落一个地址，
+ * 扇出目标没有落点），于是 `collectRunningLiveness` 在
+ * `const addr = c.exec.executorAddress; if (!addr) continue;` 处直接跳过该行——
+ * 活性探测**永远走不到**。机队明明还在心跳里上报 `runningExecutionIds` 含该
+ * executionId，也判不出"还活着"：超过 stale 阈值即被判
+ * `TIMEOUT` / `FAILED(stale_recovered)`；随后 `notifyExecutorKill` 因地址为空
+ * 直接 return（**零 kill**），`scheduleRetryAfterRecovery` 再广播一次 ⇒
+ * **真双跑**。止血 = 这种行**一律**不进候选集。
+ *
+ * **阶段 2（根治，迁移 1790000000202）**：扇出目标集合真的落到行上了
+ * （`broadcastTargetIds`），于是排除项**收窄**为「**没有**目标集合的广播行」：
+ *   - 有目标集合 ⇒ **不再排除**，回到扫描候选集，由 `collectRunningLiveness`
+ *     按目标逐个判定活性（任一目标 ONLINE 且上报含该 executionId ⇒ defer），
+ *     并由恢复路径按目标扇出 kill / 释放（见 `recoverStaleExecutionsBody`）；
+ *   - 没有目标集合（`NULL` / 非数组 / 空数组）⇒ 仍然排除。这些是**存量**广播行
+ *     与超上限没落集合的行：它们的扇出目标事后无从还原，放进来只会重演双跑
+ *     （kill 依旧 no-op）。这是**刻意选择的失败方向**：宁可留一条僵尸行等人工，
+ *     也不要让机队双跑。
+ *
+ * ## 观测
+ *
+ * 被本排除项挡下的行数经 `REC-01-broadcast` 暴露（0 时不刷 warn），语义是
+ * **「无目标集合的广播行数」**——恒 0 才说明机队里没有「sweep 管不到的广播行」
+ * 在积压。
+ *
+ * ## NULL 语义
+ *
+ * `isBroadcast` 可空且存量行不回填（实体注释约定「保守按非广播处理」），故用
+ * `IS NOT TRUE` 而不是 `= false`：后者在 SQL 三值逻辑下会让 NULL 行既不在
+ * 排除集、也不在候选集（`NULL = false` 为 NULL）——存量行将永久失去自动恢复。
+ *
+ * ## 形态（为何是 Raw）
+ *
+ * find 的对象语法只能表达 AND，顶层 OR 只能靠 where 数组；而这里需要
+ * "AND 内部嵌一个跨列 OR"。`Raw` 的 getSql 返回值会**整体替换**该键的条件，
+ * 因此表达式自带括号（不会与既有的 `status AND startTime` 抢优先级），且
+ * `aliasPath` 形如 `TaskExecution.isBroadcast`——PG 下未加引号的 camelCase 列名
+ * 会被折叠成小写（列名找不到），故按段重建带引号的形式。
+ *
+ * `jsonb_typeof` 守卫是**必须的**：`jsonb_array_length` 对非数组输入直接报错
+ * （`cannot get array length of a scalar`），脏数据会让整个 sweep 查询红掉。
+ */
+function broadcastRowExclusion() {
+  return Raw((aliasPath: string) => {
+    const [tableAlias] = aliasPath.split(".");
+    const col = (name: string) => `"${tableAlias}"."${name}"`;
+    // SQL：("TaskExecution"."isBroadcast" IS NOT TRUE
+    //   OR "TaskExecution"."executorAddress" IS NOT NULL
+    //   OR ("TaskExecution"."broadcastTargetIds" IS NOT NULL
+    //       AND jsonb_typeof("TaskExecution"."broadcastTargetIds") = 'array'
+    //       AND jsonb_array_length("TaskExecution"."broadcastTargetIds") > 0))
+    return (
+      `(${col("isBroadcast")} IS NOT TRUE` +
+      ` OR ${col("executorAddress")} IS NOT NULL` +
+      ` OR (${col("broadcastTargetIds")} IS NOT NULL` +
+      ` AND jsonb_typeof(${col("broadcastTargetIds")}) = 'array'` +
+      ` AND jsonb_array_length(${col("broadcastTargetIds")}) > 0))`
+    );
+  });
+}
+
+/**
+ * correctness #3 根治（阶段 ④）：广播槽位释放的**一次性闸**键。
+ *
+ * 与回调侧（`execution-callback.collaborator.ts` 的 `releaseBroadcastSlotOnce`）
+ * **必须是同一个键** `slot-release:<executionId>:<address>`（TTL 10min，覆盖执行器
+ * 的重试窗）：sweep 逐目标释放之后，那个目标**仍可能**迟到一个回调（重复回调分支
+ * 也会释放一次），两边共用一份闸才能做到「一个目标只减一格」。
+ *
+ * 为什么把字面量抄在这个文件里而不是从回调侧 import：scheduler 是上游模块
+ * （task 模块的执行器协作面不被 scheduler 反向依赖），为一个字符串建立
+ * scheduler → task/execution-callback 的 import 会把模块依赖图拧成双向。
+ * 代价是"两处必须一致"，故 spec 里有一条**源码级契约断言**钉住两边的键模板
+ * （与 `protocol-version-consistency.spec.ts` 读源文本钉三端常量同一手法）。
+ */
+function broadcastSlotReleaseKey(executionId: string, address: string): string {
+  return `slot-release:${executionId}:${address}`;
 }
 
 /**
@@ -309,6 +402,141 @@ interface DeferredFinalizationDiagnosis {
 
 /** E-P1-R1/E-P2-R3: active-task keyset 分页页大小（按 id 升序推进）。 */
 export const ACTIVE_TASK_PAGE_SIZE = 1000;
+
+/**
+ * C6 调度扫描投影（`docs/audit/optimization-2026-12-01/api-perf.md` C6）。
+ *
+ * ## 修的是什么
+ *
+ * 三处周期扫描此前用**无投影**的 `find`/`findBy` 把整行 `Task` 读进内存：
+ * misfire 两支（`checkMisfires` 每 5 分钟 + `auditMissedFirePoints` 每 5 分钟，
+ * 各扫一遍全部 ACTIVE 任务）、互斥唤醒（每 10 s，扫积压执行涉及的任务行）；
+ * 每次 cron/fixed_rate 触发还把同一行读两次。行宽的大头是 `glueSource`
+ * （脚本正文 text）、`runbook`（text）与 `params`/`requirements` 等 jsonb，
+ * 这些列在**判定链上一次都没被读过**——纯属库→进程搬运 + 实体水合（含 GC）。
+ *
+ * ## 为什么按「谁读什么」切成多份而不是一份并集
+ *
+ * 扫描侧与派发侧要的列不是子集关系：扫描**刻意不读** `params`，而派发必须有
+ * 它。若用一份并集，扫描循环又要把载荷读回来——C6 想省掉的正是这部分。所以
+ * 扫描投影按各自的判定链取最小集，派发载荷在**选中之后**按 id 单行取
+ * （`TASK_DISPATCH_SELECT`），定时器回调再把这一行的读取合并成一次
+ * （`TASK_FIRE_SELECT`）。
+ *
+ * ## 危险面（漏列 = 静默改变判定）
+ *
+ * TypeORM 的 `select` 不参与类型检查（返回类型仍是 `Task`），漏一列不会编译
+ * 失败，只会让那一列在内存里是 `undefined`、判定静默走偏。因此每条列都带
+ * 「谁在读」注释，且 `scheduler.service.spec.ts` 的 C6 用例把列集**逐列钉死**
+ * （改判定链时同步改这里，用例会按住）。
+ */
+
+/**
+ * `auditMissedFirePointsBody` 的扫描投影（落点存在性对账）。
+ *
+ * 读点：`lastTriggerTime`（已触发过的落点不算漏）、`cronExpression`+`timezone`
+ * （`lastWindowCronFireBefore` 反查落点）、`maintenanceWindows`
+ * （`findActiveMaintenanceWindow`：窗口内的落点是被有意抑制的）、`name`
+ * （告警文案）、`id`（keyset 游标）。`status`/`triggerType` 也在 `where` 里
+ * 用到，一并投影以免 TypeORM 之外的误读。
+ */
+const TASK_AUDIT_SCAN_SELECT: FindOptionsSelect<Task> = {
+  id: true,
+  name: true,
+  status: true,
+  triggerType: true,
+  cronExpression: true,
+  timezone: true,
+  lastTriggerTime: true,
+  maintenanceWindows: true,
+};
+
+/**
+ * `checkMisfiresBody` 的扫描投影（漏跑判定 + FIRE_ONCE 补偿候选收集）。
+ *
+ * 读点：`lastTriggerTime`/`triggerType`/`cronExpression`/`fixedRate`/`timezone`
+ * （`computeMisfireThresholdMs`）、`misfireStrategy`（FIRE_ONCE vs IGNORE）、
+ * `consumedFirePointAt`（A6b：被登记消耗的落点不算漏跑）、`maintenanceWindows`
+ * （窗口内的落点不补偿）、`dependencies`+`runOnUpstreamFailure`（B-6 依赖闸）、
+ * `name`（日志）、`id`（游标 + 补偿候选身份）。
+ *
+ * **刻意不含 `params`**：补偿派发所需的载荷列在 `enqueue` 里按 id 单行取
+ * （`TASK_DISPATCH_SELECT`）——扫描阶段只决定「要不要补偿」。
+ */
+const TASK_MISFIRE_SCAN_SELECT: FindOptionsSelect<Task> = {
+  id: true,
+  name: true,
+  status: true,
+  triggerType: true,
+  cronExpression: true,
+  fixedRate: true,
+  timezone: true,
+  lastTriggerTime: true,
+  misfireStrategy: true,
+  consumedFirePointAt: true,
+  maintenanceWindows: true,
+  dependencies: true,
+  runOnUpstreamFailure: true,
+};
+
+/**
+ * `wakeMutexQueuedExecutionsBody` 的任务行投影。
+ *
+ * 读点只有四处：`status`（B-11：非 ACTIVE 任务的 WAITING 行不唤醒）、
+ * `maxRetry`（唤醒 job 的 `attempts` 预算）、`priority`（A4 换算后的出队
+ * 优先级）、`id`（索引键）。
+ */
+const TASK_MUTEX_WAKE_SELECT: FindOptionsSelect<Task> = {
+  id: true,
+  status: true,
+  maxRetry: true,
+  priority: true,
+};
+
+/**
+ * 派发载荷投影：`enqueue` 的「触发时重读」（N8）与定时器回调的读取共用。
+ *
+ * 这些列是 `enqueue` 真正要用的**全部**：`params`（执行行载荷 + blockStrategy
+ * 闸门比较维度）、`currentVersion`（执行行版本快照）、`maxRetry`/`retryDelay`
+ * （队列重试预算）、`priority`（出队优先级）、`blockStrategy`（N-14 闸门）、
+ * `applicationId`（MUTEX-01 互斥组快照）、`maintenanceWindows`+`timezone`
+ * （FEAT-06 窗口闸，在读取**之前**就要用，故必须由调用方传入的行携带）、
+ * `triggerType`/`cronExpression`/`fixedRate`（去重窗口 TTL）、`name`/`id`
+ * （日志与主键）、`status`（N8 的 ACTIVE 复查）。
+ *
+ * 仍然排除 `glueSource`/`runbook`/`requirements`/`secrets`/`description`：
+ * 派发不需要脚本正文（processor 从 DB 按 executionId 重读）。
+ */
+const TASK_DISPATCH_SELECT: FindOptionsSelect<Task> = {
+  id: true,
+  name: true,
+  status: true,
+  triggerType: true,
+  cronExpression: true,
+  fixedRate: true,
+  timezone: true,
+  maintenanceWindows: true,
+  blockStrategy: true,
+  params: true,
+  currentVersion: true,
+  applicationId: true,
+  maxRetry: true,
+  retryDelay: true,
+  priority: true,
+};
+
+/**
+ * 定时器回调（cron / fixed_rate）的**唯一**一次任务行读取投影：派发载荷列
+ * 再加 A6b 的落点消耗判定列 `consumedFirePointAt`。
+ *
+ * 读到的行同时承担两件事——回调自己的「这一拍是否已被人工提前触发消耗」判定，
+ * 以及作为 `enqueue` 的第 4 参（`freshTask`）充当 N8 的「触发时重读」。于是
+ * 一次触发只查一次库（修前：回调读整行 + enqueue 内再读一次整行 = 2 次）。
+ */
+const TASK_FIRE_SELECT: FindOptionsSelect<Task> = {
+  ...TASK_DISPATCH_SELECT,
+  consumedFirePointAt: true,
+};
 
 /**
  * F-1（HA 审计）：注册指纹对账周期——reload tick 每 N 轮做一次「DB 触发配置
@@ -690,6 +918,41 @@ export function computeMissedToleranceMs(task: Task): number {
  * （此前 task.service 两处各写一份字面量，加状态必漏改）。如需在本文件内引用，
  * 请从那里 import，勿在此重复定义。
  */
+
+/**
+ * correctness #4：超时桶（task 级超时判定）在 stale sweep 里的**动作决策**。
+ *
+ * 形状刻意不用 `timeout-policy.util.ts` 的 `normalizeTimeoutAction`：那个函数把
+ * 「未知值」折成 `kill`，正是本缺陷的一半（未知策略被静默当成缺省 kill，还
+ * 顺带重排一次）。sweep 侧必须**区分**「显式 kill」与「未知/缺失」，才能对后者
+ * 走保守方向（kill 但不重排 + warn），因此这里保留原始形态再自行判定。
+ *
+ * 决策表与理由见 `recoverStaleExecutionsBody` 里的 1c 注释（语义唯一权威处）。
+ */
+interface TimeoutBucketActionDecision {
+  /**
+   * 观测标签（= `RUNTIME_COUNTERS.autoflow_sweep_timeout_action_total` 的
+   * `action` 维度闭集）：`notify_only` / `kill` / `kill_retry` / `default` / `unknown`。
+   */
+  label: SweepTimeoutActionLabel;
+  /** 是否向执行器下发终止指令（best-effort kill） */
+  kill: boolean;
+  /** kill 之后是否允许 re-enqueue 一次新执行 */
+  retry: boolean;
+  /** 是否需要 warn 一次（每任务一档）——缺省/未知/notify_only 需要，显式策略不需要 */
+  warn: boolean;
+  /** warn 文案（说明该档为什么这样判） */
+  reason: string;
+}
+
+/** 把原始 timeoutAction 渲染成日志可读形态（null/undefined/空串/类型错都能区分）。 */
+function describeRawTimeoutAction(raw: unknown): string {
+  if (raw === undefined) return "<undefined>";
+  if (raw === null) return "<null>";
+  if (typeof raw === "string")
+    return raw === "" ? "<empty>" : JSON.stringify(raw);
+  return `<${{}.toString.call(raw)}:${String(raw)}>`;
+}
 
 @Injectable()
 export class SchedulerService implements OnModuleInit, OnModuleDestroy {
@@ -1291,6 +1554,8 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       if (idCursor) where.id = MoreThan(idCursor);
       const tasks = await this.taskRepo.find({
         where,
+        // C6：只取落点判定列——不把 glueSource/runbook/params 读进扫描循环。
+        select: TASK_AUDIT_SCAN_SELECT,
         order: { id: "ASC" },
         take: ACTIVE_TASK_PAGE_SIZE,
       });
@@ -1353,6 +1618,9 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       if (idCursor) where.id = MoreThan(idCursor);
       const tasks = await this.taskRepo.find({
         where,
+        // C6：投射到判定列。补偿派发所需的 params/版本/预算在 enqueue 里按 id
+        // 单行取（TASK_DISPATCH_SELECT）——扫描阶段不碰脚本正文与载荷。
+        select: TASK_MISFIRE_SCAN_SELECT,
         order: { id: "ASC" },
         take: ACTIVE_TASK_PAGE_SIZE,
       });
@@ -1603,6 +1871,12 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
    * 入队（re-enqueue 前先 best-effort kill 原执行器进程），开关见
    * STALE_RECOVERY_RETRY_ENABLED。
    *
+   * correctness #4: **超时桶**不再无条件 kill + 重排——它按任务的
+   * `timeoutAction` 分流（`notify_only` 既不 kill 也不重排；未知值只 kill 不
+   * 重排；`kill`/`kill_retry`/缺省维持 kill + 预算重排，即改前行为）。终态
+   * 语义（TIMEOUT + failureReason=TIMEOUT）不因策略改变。心跳失联的 stale 桶
+   * 不参与该分流。决策表见 recoverStaleExecutionsBody 的 1c 段。
+   *
    * Timeout logic:
    * - If the associated task has a timeout > 0, use that as the stale threshold.
    * - Otherwise fall back to a 1-hour global grace window.
@@ -1642,6 +1916,8 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     const DEFAULT_STALE_MS = STALE_SCAN_FALLBACK_MS; // 1-hour fallback
     const initialCutoff = new Date(now - (await this.staleScanWindowMs()));
+    // #3 止血观测：被 `broadcastRowExclusion()` 挡在候选集之外的广播行数。
+    await this.reportExcludedBroadcastRows(initialCutoff);
     // NETOPT-D P3-5: take 提到与 E9 maxConcurrentTasks(≤10000) 同一档位并加
     // order 保证确定性——单执行器 10000 并发时旧 take:1000 每 10 分钟只恢复
     // 前 1000 行，第 1001+ 行滞留 RUNNING 直到后续 tick（恢复吞吐 < 故障规模
@@ -1661,6 +1937,10 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       const baseWhere = {
         status: ExecutionStatus.RUNNING,
         startTime: LessThan(initialCutoff),
+        // #3（止血 → 根治收窄）：只把「**没有目标集合**的广播行」挡在候选集
+        // 之外——有 `broadcastTargetIds` 的广播行照常进扫描，由
+        // collectRunningLiveness 按目标逐个判活性。理由见 broadcastRowExclusion()。
+        isBroadcast: broadcastRowExclusion(),
       };
       // 游标条件 `(startTime,id) > (cursor.startTime, cursor.id)`（字典序）
       // 在 find 的 OR 数组形态下展开为两个分支：startTime 更晚，或 startTime
@@ -1679,6 +1959,10 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
                 status: ExecutionStatus.RUNNING,
                 startTime: Equal(staleCursor.startTime),
                 id: MoreThan(staleCursor.id),
+                // 本分支刻意不 spread baseWhere（startTime 要换 Equal 谓词），
+                // 因此 #3 的排除项必须在这里**同写一份**：漏写会让 startTime
+                // 恰好等于游标的「无目标集合广播行」绕过排除、重新回到误判双跑路径。
+                isBroadcast: broadcastRowExclusion(),
               },
             ]
           : baseWhere,
@@ -1775,6 +2059,20 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       executorAddress: string | null;
     }> = [];
     /**
+     * correctness #4：本 tick 里**由超时桶（task 级超时判定）**赢得终态的行 id。
+     *
+     * 为什么必须单独留一份：`recoveredRows` 把超时桶（`timedOut` → TIMEOUT）与
+     * stale 桶（`recovered` → FAILED/stale_recovered）的 winner 合在一起，而
+     * `timeoutAction` 只对**超时桶**有语义（超时策略是「超时后做什么」；心跳
+     * 失联的 stale 桶是另一条判据，不受 `timeoutAction` 约束，见本方法末尾的
+     * 分流注释）。没有这份集合，分流就只能靠 `failureReason` 反推——而两者在
+     * 恢复阶段尚未回读，且 `recovered` 桶的 patch 里也没有该字段可依赖。
+     *
+     * 只由 `transitionToTerminal` 真正命中的行（RETURNING winner）进入，因此
+     * 并发回调赢下的输家行不会被误分流（与既有的 retry/kill 幂等护栏同源）。
+     */
+    const timedOutRowIds = new Set<string>();
+    /**
      * S3-C5: 本 tick 被「不得覆盖更新工作」判据拒绝、**没有**被置态的行。
      *
      * 诊断 + 留证据都放在**事务提交之后**：诊断是纯只读查询，放在事务里一旦
@@ -1810,6 +2108,12 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
             },
           });
           recoveredRows.push(...rows);
+          // correctness #4：打桶标——`outcome` 是本方法内部唯一的桶身份来源
+          // （"timeout" = 超时桶，"stale_recovered" = 心跳失联桶），比事后按
+          // failureReason 反推更可靠（driver 未返回该列时反推会静默失配）。
+          if (outcome === "timeout") {
+            for (const r of rows) timedOutRowIds.add(r.id);
+          }
           // S2：收尾协调记录——**只为 winner 写**，且与终态同一个事务。因此
           // 「有协调行但没终态」不是一种可持久存在的状态（提交前不可见，回滚
           // 一起消失），而 recoveryHistory 的「恰好一条」由 winner 语义保证。
@@ -1835,7 +2139,13 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           await runUpdate(
             execs,
             {
-              status: ExecutionStatus.FAILED,
+              // TIMEOUT 口径统一（本轮）：sweep 按任务超时回收的行此前落
+              // FAILED + failureReason=TIMEOUT，而执行器超时回调落 TIMEOUT
+              // + failureReason=TIMEOUT。同一个「超时」在详情状态上分裂成两种，
+              // 只看 status=FAILED 的读面于是「趋势说失败、详情说没有」。
+              // 两路统一落 TIMEOUT；FAILED_EXECUTION_STATUSES 同时含两者，
+              // 失败统计口径不变。
+              status: ExecutionStatus.TIMEOUT,
               endTime: finishedAt,
               errorMessage: `Execution timed out after ${timeoutSec}s`,
               failureReason: ExecutionFailureReason.TIMEOUT,
@@ -1888,13 +2198,97 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       const STALE_RECOVERY_KILL_CONCURRENCY = 10;
 
       // 1) 并发释放全部槽位（DB 快操作，无 HTTP）
+      //
+      // 单播面：按 RETURNING 的 `executorAddress` 减 `runningTaskCount`
+      //（广播行该列恒为 null ⇒ 这里的 `releaseExecutorSlot(null)` 是**刻意的
+      // no-op**，不是漏释放——广播占坑根本不在那一列上，见下面 1b）。
       await Promise.allSettled(
         recoveredRows.map((row) =>
           this.releaseExecutorSlot(row.executorAddress),
         ),
       );
+      // 1b) correctness #3 根治（阶段 ④）：广播行**逐目标**释放广播占坑。
+      //
+      // 为什么单播那次释放对广播行无效：广播扇出时对每个接单执行器加的是
+      // `executors.broadcastReservedCount`（R124/ADR-038 把广播占坑搬出了
+      // `runningTaskCount`，否则 ADR-037 的心跳行数下限会把它抹掉），而本行
+      // 只有一个空地址 ⇒ 旧实现从头到尾**一格都没释放**，N 格容量一直扣到执行器
+      // 重启（`register` 才清零）——审计 §3 记的正是这条泄漏。
+      //
+      // 为什么按 **id** 释放而不是地址：占坑当初就是按 `id` 加的，而 ADR-017
+      // 阶段 3 起 pull 允许同址多行 ⇒ 按地址减会命中兄弟行（减别人的坑、自己
+      // 的坑还在），故走 `releaseBroadcastSlotById`（GREATEST(...,0) 兜底不出现
+      // 负数；best-effort，单目标失败只 warn，不拖垮收尾）。
+      await Promise.allSettled(
+        recoveredRows.flatMap((row) => {
+          const targets = liveness.broadcastTargets.get(row.id);
+          return (targets ?? []).map((target) =>
+            // 走与回调侧**共用的一次性闸**：sweep 释放后迟到的那次回调（重复
+            // 回调分支按 cb.executorAddress 释放）会被同一个 SETNX 拦下，避免
+            // 一个目标被减两格（少计 ⇒ 容量虚高 ⇒ 超发）。
+            this.releaseBroadcastSlotOnceById(
+              row.id,
+              target.id,
+              target.address,
+            ),
+          );
+        }),
+      );
       for (const row of recoveredRows) {
         this.logger.warn(`REC-01: execution ${row.id} recovered as FAILED`);
+      }
+
+      // 1c) correctness #4：【只对超时桶】按 `tasks.timeoutAction` 分流 kill /
+      // retry 动作，并做观测。**stale 桶（心跳失联）不参与分流**——那是另一条
+      // 判据（worker 崩溃 / 队列丢 job），与「超时后做什么」无关，行为逐字节
+      // 保持改前（kill + 预算重试）。
+      //
+      // 决策表与逐条理由**唯一权威**见 `resolveTimeoutBucketAction` 的文档
+      // （语义写在那里，避免同一张表出现两份口径）。此处只做：分组 → 计数 →
+      // 每任务一档 warn，然后把 gates 交给下面的 kill/retry 编排。
+      const timeoutBucketGates = new Map<string, TimeoutBucketActionDecision>();
+      const timeoutActionCounts = new Map<string, number>();
+      const warnedTimeoutActionTasks = new Set<string>();
+      for (const row of recoveredRows) {
+        if (!timedOutRowIds.has(row.id)) continue; // 只分流超时桶
+        const exec = execById.get(row.id);
+        const task = exec ? taskById.get(exec.taskId) : undefined;
+        const decision = this.resolveTimeoutBucketAction(task?.timeoutAction);
+        timeoutBucketGates.set(row.id, decision);
+        timeoutActionCounts.set(
+          decision.label,
+          (timeoutActionCounts.get(decision.label) ?? 0) + 1,
+        );
+        // warn 粒度＝「每任务每策略一次」：sweep 单 tick 上限 20000 行，逐行
+        // warn 会淹没日志；同一任务的同一策略重复 20000 次也是同一条信息。
+        const warnKey = `${exec?.taskId ?? "unknown-task"}:${decision.label}`;
+        if (decision.warn && !warnedTimeoutActionTasks.has(warnKey)) {
+          warnedTimeoutActionTasks.add(warnKey);
+          this.logger.warn(
+            `REC-01-timeout-action:${decision.label} task=${exec?.taskId ?? "unknown-task"} exec=${row.id} ` +
+              `timeoutAction=${describeRawTimeoutAction(task?.timeoutAction)} — ${decision.reason}`,
+          );
+        }
+      }
+      // ③ 动作分布指标（Reviewer 要求）：`autoflow_sweep_timeout_action_total{action}`
+      // ——每档记**本 tick 的行数**（不是每 tick 恒 +1），因此
+      // `sum by (action) (increase(...[1h]))` 就是这一小时"被超时桶恢复的执行
+      // 按策略分布"。计数名/标签已登记进 metrics/runtime-metrics.ts 的
+      // RUNTIME_COUNTERS（未登记会被 recordRuntime 静默忽略——那正是此前只能
+      // 走 logger 的原因）。
+      //
+      // 为什么仍然保留 logger：
+      //   · `notify_only` / `unknown` 两档每任务再发一条 warn（含 taskId/execId
+      //     与原始值），那是**定位到具体行**的唯一线索，指标只有聚合面；
+      //   · 指标侧在 LOG_LEVEL=info 的默认部署里照样可见，两者互补不重复。
+      // 观测失败不得拖垮恢复主流程（与 liveness 探测同款降级方向）：recordRuntime
+      // 纯内存自增且不抛错，无需 try/catch。
+      for (const [label, count] of timeoutActionCounts) {
+        recordRuntime(
+          "autoflow_sweep_timeout_action_total",
+          { action: label },
+          count,
+        );
       }
 
       if (!retryOnRecovery) return;
@@ -1904,15 +2298,31 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         id: string;
         exec: TaskExecution;
         task: Task;
+        /**
+         * correctness #4：本行是否允许在 kill 之后 re-enqueue。
+         * 非超时桶（stale 桶）恒 true＝改前语义；超时桶取决策表。
+         */
+        retry: boolean;
       }> = [];
       for (const row of recoveredRows) {
         const exec = execById.get(row.id);
         const task = exec ? taskById.get(exec.taskId) : undefined;
         if (!exec || !task) continue;
+        const gate = timeoutBucketGates.get(row.id);
+        // 超时桶的 notify_only：**连 kill 都不进队列**（kill 与 retry 在下面
+        // 同一批里成对下发，进队就意味着至少会 kill）。运维可见性已由 1c 的
+        // warn + 计数承担。
+        if (gate && !gate.kill) continue;
         // 预算语义与 executor-restart 路径同源（ExecutorService）。预算耗尽
         // 时连 kill 都不发——没有新执行就不会双跑。
         if (!this.executorService.hasRetryBudget(task, exec)) continue;
-        retryables.push({ id: row.id, exec, task });
+        retryables.push({
+          id: row.id,
+          exec,
+          task,
+          // 未打进超时桶的行（stale 桶）保持改前的「预算满足即重试」。
+          retry: gate ? gate.retry : true,
+        });
       }
 
       // 3) 分批并发 kill→retry：每批内并发，批间串行，限制同时在飞的 HTTP 数。
@@ -1923,25 +2333,60 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       ) {
         const batch = retryables.slice(i, i + STALE_RECOVERY_KILL_CONCURRENCY);
         await Promise.allSettled(
-          batch.map(async ({ exec, task }) => {
-            // kill 必须在 re-enqueue 之前：防"执行器谎报/进程僵死但仍存活"场景下
-            // 原进程与新执行双跑。best-effort——离线/404/超时不阻塞重试。
-            // P2-3（2026-10-26 第三轮审计）：透传行身份 exec.executorId——这是
-            // stale sweep 防双跑的关键防线，pull 同址多行时按 address 寻路会进
-            // 别行的命令队列（任一行获胜），错误机器查无此执行且无任何痕迹。
-            // 存量行 executorId 为空 → 上层回落 address 寻路并 warn。
-            try {
-              await this.executorService.notifyExecutorKill(
-                exec.id,
-                exec.executorAddress,
-                exec.executorId,
+          batch.map(async ({ exec, task, retry }) => {
+            // correctness #3 根治（阶段 ④）：广播行**扇出 kill**，并在重试前
+            // 要求「所有目标都已 kill / 已回调 / 已离线超阈值」。
+            //
+            // 旧实现对广播行只调一次 `notifyExecutorKill(exec.id, null, null)`
+            // ⇒ 地址为空直接 return（**零 kill**）⇒ 紧接着 re-enqueue ⇒ 机队上
+            // 出现同一任务的第二副本（真双跑）。现在按目标集合逐个下发（每个
+            // 目标带自己的 id，pull 同址多行也不会进错队列）。
+            const broadcastTargets = liveness.broadcastTargets.get(exec.id);
+            if (broadcastTargets !== undefined) {
+              if (
+                !(await this.killAndGateBroadcastTargets(
+                  exec,
+                  broadcastTargets,
+                ))
+              ) {
+                // 「只释放、不重派」：占坑已在 1b 逐目标释放，这里直接返回 ⇒
+                // **本回合的重试预算就此作废**（本行已离开 RUNNING，下一拍不会再
+                // 评估它）。这是刻意的失败方向：宁可不重试，也不要让机队上出现
+                // 同一任务的第二副本。可观测见 killAndGateBroadcastTargets 的
+                // warn（`REC-01-broadcast-retry`，点名卡住的目标 id）。
+                return;
+              }
+            } else {
+              // 单播 / 无目标集合的存量广播行：维持既有单目标 kill 语义。
+              // kill 必须在 re-enqueue 之前：防"执行器谎报/进程僵死但仍存活"
+              // 场景下原进程与新执行双跑。best-effort——离线/404/超时不阻塞重试。
+              // P2-3（2026-10-26 第三轮审计）：透传行身份 exec.executorId——这是
+              // stale sweep 防双跑的关键防线，pull 同址多行时按 address 寻路会进
+              // 别行的命令队列（任一行获胜），错误机器查无此执行且无任何痕迹。
+              // 存量行 executorId 为空 → 上层回落 address 寻路并 warn。
+              try {
+                await this.executorService.notifyExecutorKill(
+                  exec.id,
+                  exec.executorAddress,
+                  exec.executorId,
+                );
+              } catch (err: unknown) {
+                this.logger.warn(
+                  `REC-01: kill notification before retry failed for ${exec.id}: ${
+                    err instanceof Error ? err.message : String(err)
+                  }`,
+                );
+              }
+            }
+            // correctness #4：决策表里「kill 但不得重排」的两档（缺省/未知）在
+            // 这里收口——kill 已尽力发出，**绝不**再 re-enqueue。位置与广播闸门
+            // 的「只释放、不重派」同源：宁可少一次重试，也不要让语义未被配置
+            // 认可的策略产生第二条并发执行。
+            if (!retry) {
+              this.logger.debug(
+                `REC-01-timeout-action:no-retry task=${task.id} exec=${exec.id} — kill dispatched, re-enqueue skipped by timeoutAction policy`,
               );
-            } catch (err: unknown) {
-              this.logger.warn(
-                `REC-01: kill notification before retry failed for ${exec.id}: ${
-                  err instanceof Error ? err.message : String(err)
-                }`,
-              );
+              return;
             }
             try {
               await this.executorService.scheduleRetryAfterRecovery(
@@ -2030,6 +2475,65 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * #3 的**可观测面**：本 tick 被 `broadcastRowExclusion()` 挡在候选集之外的
+   * 广播行数——语义是**「无目标集合的广播行数」**（谓词与排除项**严格互补**：
+   * `isBroadcast = true AND executorAddress IS NULL AND 没有目标集合`，所以两个
+   * 口径不会各自漂移）。
+   *
+   * ## 为什么必须记
+   *
+   * 有目标集合的广播行现在**参与**扫描（按目标判活性），但**没有**目标集合的那
+   * 些仍然是单边排除的：只能靠 ① 执行器回调落终态；② 人工 kill/取消。若执行器
+   * 崩溃且永不回调，该行会一直停在 RUNNING——这是刻意的失败方向（宁可留一条僵尸
+   * 行等人工，也不要让机队双跑）。本日志是运维发现"管不到的广播行正在积压"的
+   * 唯一信号：恒 0 才说明没有积压；非 0 且不下降 ⇒ 该升到「人工收尾」或「查为什么
+   * 新派发的广播没落集合」（例如扇出目标数超过 `BROADCAST_TARGET_IDS_MAX`）。
+   *
+   * 记录口径用 logger（`recordRuntime` 要求计数器名先注册进
+   * `metrics/runtime-metrics.ts` 的 `RUNTIME_COUNTERS`，否则按既有契约被静默
+   * 忽略；那个文件不在本切片的写域内，故走既有日志口径）。
+   *
+   * 观测失败**不得**拖垮恢复主流程（与 liveness 探测同款降级方向）：计数异常只
+   * 落一条 debug，sweep 照常继续。
+   */
+  private async reportExcludedBroadcastRows(cutoff: Date): Promise<void> {
+    const where = {
+      status: ExecutionStatus.RUNNING,
+      startTime: LessThan(cutoff),
+      isBroadcast: true,
+      executorAddress: IsNull(),
+      // 「没有目标集合」= NULL 或空数组。`jsonb_array_length` 只对数组合法，故
+      // 非数组也要算进"没有集合"（它们同样被排除项挡在外面）——用 Raw 表达
+      // 「不是非空数组」，与排除项里的正判据严格互补。
+      broadcastTargetIds: Raw((aliasPath: string) => {
+        const [tableAlias] = aliasPath.split(".");
+        const col = `"${tableAlias}"."broadcastTargetIds"`;
+        return `(${col} IS NULL OR jsonb_typeof(${col}) <> 'array' OR jsonb_array_length(${col}) = 0)`;
+      }),
+    };
+    let excluded = 0;
+    try {
+      excluded = await this.execRepo.count({ where });
+    } catch (err: unknown) {
+      this.logger.debug(
+        `REC-01-broadcast: failed to count broadcast executions without a target set: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return;
+    }
+    if (excluded <= 0) {
+      this.logger.debug(
+        "REC-01-broadcast: no running broadcast execution without a target set is excluded from the stale sweep",
+      );
+      return;
+    }
+    this.logger.warn(
+      `REC-01-broadcast: ${excluded} running broadcast execution(s) have NO broadcastTargetIds and are excluded from the stale sweep (pre-migration rows / over the fan-out cap; they can only be closed by a callback or a manual kill — see correctness-security #3)`,
+    );
+  }
+
+  /**
    * CONSISTENCY-02: 对超阈值候选做一次执行器活性探测。返回本轮应"跳过恢复"的
    * executionId 集合（deferredIds）。跳过条件——候选行所属执行器 status=ONLINE
    * 且其心跳上报的 runningExecutionIds 命中该 executionId，且 stale 时长未超过
@@ -2056,6 +2560,26 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
    * 保守失败方向：宁可恢复一次，也不放大容量误判）。
    *
    * 单行部署（引入本改动前的全部现实形态）行为与原来逐字节一致。
+   *
+   * ## correctness #3 根治（阶段 ③）：广播行按**目标集合**判定
+   *
+   * 广播行的两个身份列恒为空（一个执行行的身份列只能落一个值，扇出 N 台没有
+   * 落点），此前直接在「两者皆空 → continue」处被跳过 ⇒ 活性探测走不到 ⇒ 机队
+   * 还在跑也被判 TIMEOUT/FAILED。迁移 1790000000202 起它带 `broadcastTargetIds`
+   * （`executors.id` 数组），本方法对有该集合的行改走**目标维度**：
+   *
+   *   任一目标执行器 ONLINE 且其 `runningExecutionIds` 含该 executionId
+   *   ⇒ 判定「仍活着」⇒ defer（与单播同一条绝对兜底 `max(6×timeout, 5min)`
+   *   判据，`resolvedBy` 记 `broadcastTargets=<命中的 id...>`）。
+   *
+   * 与单播判定**共享**同一份快照：目标 id 与单播的 `executorId` 一起进
+   * `executorIds` 一条 `IN` 查询，不额外加一次 DB 往返。
+   *
+   * 返回给调用方的 `broadcastTargets` 是**目标行快照**（id/address/status），
+   * 供阶段 ④ 的恢复路径逐目标释放占坑 + 扇出 kill（地址只能由 id 反查，
+   * ADR-017 阶段 3 起地址不再唯一）。**键存在**即表示「这一行声明了目标集合」，
+   * 值是**已解析到**的目标行——目标已被删除时数组里没有它（调用方据此判
+   * 「有集合但解析不出任何目标」⇒ 不重试）。
    */
   private async collectRunningLiveness(
     candidates: Array<{
@@ -2064,17 +2588,34 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       staleMs: number;
       ageMs: number;
     }>,
-  ): Promise<{ deferredIds: Set<string> }> {
+  ): Promise<{
+    deferredIds: Set<string>;
+    /**
+     * 执行行 id → 该行**声明的**广播目标执行器行（阶段 ④ 的收尾输入）。
+     * 键存在 = 该行有目标集合；值为空数组 = 集合里的行都已被删除（无法 kill）。
+     */
+    broadcastTargets: Map<
+      string,
+      Array<{ id: string; address: string; status: ExecutorStatus }>
+    >;
+  }> {
     const deferredIds = new Set<string>();
-    if (candidates.length === 0) return { deferredIds };
+    const broadcastTargets = new Map<
+      string,
+      Array<{ id: string; address: string; status: ExecutorStatus }>
+    >();
+    if (candidates.length === 0) return { deferredIds, broadcastTargets };
 
     // 分层收集：有行身份走 id，其余走地址（两条谓词各自可下推索引）。
+    // 广播目标 id 与单播的行身份**同一个维度**（都是 `executors.id`）⇒ 并进
+    // 同一条 `IN` 查询，不为广播多付一次 DB 往返。
     const executorIds = [
-      ...new Set(
-        candidates
+      ...new Set([
+        ...candidates
           .map((c) => c.exec.executorId)
           .filter((id): id is string => Boolean(id)),
-      ),
+        ...candidates.flatMap((c) => readBroadcastTargetIds(c.exec)),
+      ]),
     ];
     // 只有**缺行身份**的候选才需要地址维度（有 id 的已被精确覆盖）。
     const addressesNeeded = [
@@ -2086,7 +2627,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       ),
     ];
     if (executorIds.length === 0 && addressesNeeded.length === 0) {
-      return { deferredIds };
+      return { deferredIds, broadcastTargets };
     }
 
     let executors: Array<{
@@ -2118,7 +2659,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           err instanceof Error ? err.message : String(err)
         }`,
       );
-      return { deferredIds };
+      return { deferredIds, broadcastTargets };
     }
 
     // 行身份索引：id 是主键，恒无歧义。
@@ -2147,6 +2688,64 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       }
     }
     for (const c of candidates) {
+      // ── correctness #3 根治（阶段 ③）：广播行按**目标集合**判定 ──────
+      //
+      // 与单播的判定链**正交**：广播行的 `executorId` / `executorAddress` 天然
+      // 为空（扇出 N 台，身份列只能落一个值），所以必须走这条分支，否则下面
+      // 的 `if (!addr) continue` 会把它们静默跳过——正是本项要消灭的那条路径。
+      //
+      // 判定：**任一**目标 ONLINE 且上报含该 executionId ⇒ 仍活着 ⇒ defer。
+      // 用「任一」而不是「全部」：扇出目标是**独立**的执行副本，只要还有一台在
+      // 跑，这条执行行就没死；「全部」会把「一半机器已经杀干净」误判成已死。
+      const targetIds = readBroadcastTargetIds(c.exec);
+      if (targetIds.length > 0) {
+        // 先记录「这一行声明了目标集合」以及能解析到的目标行（阶段 ④ 用）：
+        // 即使本轮被判 alive（defer）也要记，调用方按需消费。
+        const resolvedTargets: Array<{
+          id: string;
+          address: string;
+          status: ExecutorStatus;
+        }> = [];
+        const liveTargetIds: string[] = [];
+        for (const targetId of targetIds) {
+          const target = byId.get(targetId);
+          if (!target) continue; // 目标行已被删除 ⇒ 无法 kill，也不参与活性判定
+          resolvedTargets.push({
+            id: target.id,
+            address: target.address,
+            status: target.status,
+          });
+          if (target.status !== ExecutorStatus.ONLINE) continue;
+          const targetRunning = runningIdSets.get(target.id);
+          if (!targetRunning || !targetRunning.has(c.exec.id)) continue;
+          liveTargetIds.push(targetId);
+        }
+        broadcastTargets.set(c.exec.id, resolvedTargets);
+        if (liveTargetIds.length === 0) continue; // 无目标在跑 ⇒ 不 defer，维持恢复
+        const broadcastResolvedBy = `broadcastTargets=${liveTargetIds.slice(0, 3).join(",")}${
+          liveTargetIds.length > 3 ? `,…(+${liveTargetIds.length - 3})` : ""
+        }`;
+        // 绝对兜底与单播**同一份**判据/常量：活性上报再可信也有限（谎报/僵死），
+        // 超过 max(6×timeout, 5min) 一律强制恢复，避免广播行被永久宽限。
+        const absoluteFloorMs = Math.max(
+          c.taskTimeoutSec && c.taskTimeoutSec > 0
+            ? c.taskTimeoutSec *
+                1000 *
+                STALE_LIVENESS_ABSOLUTE_TIMEOUT_MULTIPLIER
+            : 0,
+          STALE_LIVENESS_ABSOLUTE_FLOOR_MS,
+          c.staleMs,
+        );
+        if (c.ageMs > absoluteFloorMs) {
+          this.logger.warn(
+            `REC-01: broadcast execution ${c.exec.id} reported still-running by ${broadcastResolvedBy} but exceeded the absolute fallback — recovering anyway`,
+          );
+          continue;
+        }
+        deferredIds.add(c.exec.id);
+        continue;
+      }
+
       // ADR-017 阶段 3：优先按行身份定位；无则该候选只能靠地址（唯一时）。
       let ex: (typeof executors)[number] | undefined;
       let resolvedBy: string;
@@ -2183,7 +2782,162 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       }
       deferredIds.add(c.exec.id);
     }
-    return { deferredIds };
+    return { deferredIds, broadcastTargets };
+  }
+
+  /**
+   * correctness #3 根治（阶段 ④）：按 (executionId, targetId/address) **一次性**
+   * 释放广播占坑。
+   *
+   * SETNX 闸与回调侧共用同一键（见 `broadcastSlotReleaseKey` 头注）：先写键成功者
+   * 才减 `broadcastReservedCount`，另一侧被拦。Redis 不可用 ⇒ **fail-open 照常
+   * 释放**（与 `releaseBroadcastSlotOnce` 的既有取舍逐字一致：宁可少防一次，
+   * 也不让槽位永久泄漏）。
+   */
+  private async releaseBroadcastSlotOnceById(
+    executionId: string,
+    targetId: string,
+    address: string,
+  ): Promise<void> {
+    let shouldRelease = true;
+    try {
+      shouldRelease = await this.redisLockService.setIfAbsent(
+        broadcastSlotReleaseKey(executionId, address),
+        10 * 60_000,
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Broadcast slot-release claim unavailable for ${executionId}/${targetId} (releasing anyway): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      shouldRelease = true;
+    }
+    if (!shouldRelease) {
+      this.logger.debug(
+        `Broadcast slot-release for ${executionId}/${targetId} already claimed (callback or an earlier sweep) — skipping`,
+      );
+      return;
+    }
+    await this.executorService.releaseBroadcastSlotById(targetId);
+  }
+
+  /**
+   * correctness #3 根治（阶段 ④）：对广播行**逐目标**下发 kill，并回答
+   * 「这一回合可以重试吗」。
+   *
+   * ## 判据（"所有目标已 kill / 已回调 / 已离线超阈值"的可执行化）
+   *
+   * 逐个目标下发 `kill-execution`（带目标自己的 `executorId`——ADR-017 阶段 3
+   * 起地址不唯一，按地址寻路会进兄弟行的命令队列），随后**复探**：
+   *
+   *   · 目标行不存在（被删）        ⇒ 无处可跑 ⇒ 视为已终止；
+   *   · 目标 OFFLINE               ⇒ 进程不在 ⇒ 视为已离线（不再参与复探）；
+   *   · kill 后复探未上报该 id     ⇒ 已终止（**回调也会把它从
+   *     `runningExecutionIds` 里摘掉**，故"已回调"天然落在这一支）。
+   *
+   * 只要**还有任一目标**在线且仍上报本 executionId ⇒ 返回 `false`（本轮不重试）。
+   * 探测本身失败（DB 抖动 / 目标集合解析为空）⇒ 同样 `false`：无法证明已终止
+   * 就不重派——与 `collectRunningLiveness` 的降级方向相反，这是**故意的**
+   * （那边的降级方向是"宁可多恢复一次"，这边的代价是双跑，只能选保守侧）。
+   *
+   * ## 为什么复探紧跟在 kill 之后而不是等下一拍
+   *
+   * 本行在本函数返回前就已经被终态化（`timedOut` / `recovered` 桶的 UPDATE 在
+   * 前面），**不会**再进入下一拍的候选集——没有"下一拍再评估"这条退路。因此
+   * "复探仍在上报"的直接后果是**这一回合不重试**（预算作废）。这是刻意的取舍：
+   * 双跑会同时写两套副作用且事后无法分辨哪一套有效，重试丢失只是"少跑一次"
+   * （用户可手动重跑，且 `REC-01-broadcast-retry` 的 warn 点名了卡住的目标）。
+   */
+  private async killAndGateBroadcastTargets(
+    exec: TaskExecution,
+    targets: Array<{ id: string; address: string; status: ExecutorStatus }>,
+  ): Promise<boolean> {
+    for (const target of targets) {
+      try {
+        await this.executorService.notifyExecutorKill(
+          exec.id,
+          target.address,
+          target.id,
+        );
+      } catch (err: unknown) {
+        // notifyExecutorKill 内部已把异常收敛为 warn；这里再兜一层是防"未来把
+        // 它改成会抛"时整批被 Promise.allSettled 吞掉、连日志都没有。
+        this.logger.warn(
+          `REC-01-broadcast-retry: kill notification to target ${target.id} failed for ${exec.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+    if (targets.length === 0) {
+      this.logger.warn(
+        `REC-01-broadcast-retry: broadcast execution ${exec.id} declares broadcastTargetIds but none of them resolves to an existing executor row — cannot prove the fan-out stopped, so this round does NOT retry (release only)`,
+      );
+      return false;
+    }
+
+    const stillRunning = await this.anyBroadcastTargetStillRunning(
+      exec.id,
+      targets.map((t) => t.id),
+    );
+    if (stillRunning === null) {
+      this.logger.warn(
+        `REC-01-broadcast-retry: liveness re-probe failed for broadcast execution ${exec.id} — cannot prove the fan-out stopped, so this round does NOT retry (release only)`,
+      );
+      return false;
+    }
+    if (stillRunning.length > 0) {
+      this.logger.warn(
+        `REC-01-broadcast-retry: broadcast execution ${exec.id} still reported as running by ${stillRunning
+          .slice(0, 3)
+          .join(
+            ", ",
+          )}${stillRunning.length > 3 ? ` (+${stillRunning.length - 3})` : ""} after kill fan-out — this round does NOT retry (release only); rerun the task manually if the retry is needed`,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * kill 之后复探：返回**仍在线且仍上报该 executionId** 的目标 id。
+   *
+   * 返回 `null` = 探测失败（不知道 ⇒ 调用方按"无法证明已终止"处置）。
+   * 与 `collectRunningLiveness` 共用同一份「ONLINE + runningExecutionIds 命中」
+   * 判据（同一语义只能有一处定义，否则会漂移成"defer 说是活的、retry 说可以
+   * 重跑"的自相矛盾）。
+   */
+  private async anyBroadcastTargetStillRunning(
+    executionId: string,
+    targetIds: string[],
+  ): Promise<string[] | null> {
+    if (targetIds.length === 0) return [];
+    try {
+      const rows = await this.dataSource.getRepository(Executor).find({
+        where: [{ id: In(targetIds) }],
+        select: {
+          id: true,
+          status: true,
+          runningExecutionIds: true,
+        },
+      });
+      const stillRunning: string[] = [];
+      for (const row of rows) {
+        if (row.status !== ExecutorStatus.ONLINE) continue;
+        if (!Array.isArray(row.runningExecutionIds)) continue;
+        if (!row.runningExecutionIds.includes(executionId)) continue;
+        stillRunning.push(row.id);
+      }
+      return stillRunning;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `recoverStaleExecutions broadcast retry gate degraded: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
   }
 
   /**
@@ -2196,6 +2950,152 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       this.configService.get<boolean>("scheduler.staleRecoveryRetryEnabled") !==
       false
     );
+  }
+
+  /**
+   * correctness #4：把 `tasks.timeoutAction` 的**原始值**判成超时桶的三元动作
+   * （kill / retry / warn）。**纯函数**（不读 DB、不读配置、无副作用），决策表
+   * 与理由见下方决策表（`recoverStaleExecutionsBody` 的 1c 段只留一行指针，
+   * 避免同一张表出现两份口径）。
+   *
+   * 为什么不用 `normalizeTimeoutAction`：见 `TimeoutBucketActionDecision` 的注释
+   * ——归一化会把「未知」折成 `kill` 从而丢掉「未知 ⇒ 保守不重排」这一档。
+   * 这里**复用**它的值域常量语义（大小写不敏感 + 两侧空白容忍），但对无法识别
+   * 的输入返回 `unknown` 而不是 `kill`。
+   *
+   * ## 决策表（可评审决定，本切片唯一的语义权威）
+   *
+   * | tasks.timeoutAction | 下发 kill | 重排 retry | 观测 |
+   * |---------------------|-----------|------------|------|
+   * | notify_only         | ✗         | ✗          | warn（每任务一次，含 task/exec）+ `{action="notify_only"}` |
+   * | kill_retry          | ✓         | ✓          | `{action="kill_retry"}` |
+   * | kill（显式）        | ✓         | ✓          | `{action="kill"}` |
+   * | NULL / 缺失 / 空串  | ✓         | ✓          | `{action="default"}` |
+   * | 其它任何值（未知）  | ✓         | ✗          | warn（每任务一次，含原始值）+ `{action="unknown"}` |
+   *
+   * 观测列统一指 `autoflow_sweep_timeout_action_total{action=…}`（每 tick 每档记
+   * **行数**；登记面见 metrics/runtime-metrics.ts 的 `SWEEP_TIMEOUT_ACTION_LABELS`）。
+   *
+   * ### 逐条理由
+   *
+   * ① `notify_only`：契约原文（task/timeout-policy.util.ts）是「**不向执行器
+   *    下发任何终止指令**……适用『宁可跑完也别杀』的批任务」。超时桶此前对它
+   *    照发 kill + 重排，等于把用户显式选择的「别杀」反转成「杀掉再跑一遍」。
+   *    现在：**既不 kill 也不 retry**，只发告警（本服务没有 NotificationService
+   *    注入点 ⇒ 走 `logger.warn` 定位到具体行 + `autoflow_sweep_timeout_action_total`
+   *    聚合计数；计数器名与 `action` 维度闭集已登记进 metrics/runtime-metrics.ts
+   *    的 RUNTIME_COUNTERS）。执行器自身的硬超时仍在，进程树照常被执行器杀掉
+   *    并回调——本策略只改 admin 侧行为（契约原文一致）。
+   *
+   * ② `kill_retry`：契约就是「树杀 + 按既有预算 re-enqueue」，与回调侧
+   *    （execution-callback.collaborator.ts 的 CORE-04 分支）同源，保持不动。
+   *
+   * ### 已评审口径（Lead 2026-12-02 裁决，本表为准）
+   *
+   * **「默认保持 kill + retry；显式 `kill` 与 `kill_retry` 同向；仅 `notify_only`
+   * 与未知值不重排。」**
+   *
+   * ⚠️ `kill` 与 `kill_retry` 在 **sweep 侧当前同向**（都是 kill + 预算内重排）；
+   * 与 `task/timeout-policy.util.ts`（「kill＝绝不重试」）及回调侧 CORE-04
+   * （只有 kill_retry 才 re-enqueue）在 **policy util 侧的口径差异待独立收口**
+   * ——那会改变现网默认行为（默认任务超时回收后的重试次数由 `maxRetry` 变 0）
+   * 并需要发布说明，故不在本切片。
+   *
+   * ③ `kill`（显式值）：kill + 允许 retry（改前行为不变）。理由：它是现网契约，
+   *    且 `maxRetry` 的既有语义就是"失败/超时后按预算重试"；单方面在 sweep 侧
+   *    翻转会让"填 kill"与"不填"两种配置在超时回收后行为分裂。
+   *
+   * ④ NULL / 缺失（实体列默认，**存量任务全部是这一档**）：与 ③ 同口径——
+   *    kill + 预算内重排，即**改前行为逐字节不变**（Lead 已裁决不翻转）。
+   *    依据：既有 251 条里
+   *    `recoverStaleExecutions broadcast recovery fan-out` 的两条用例
+   *    （`timeout: 300` ⇒ 超时桶 + 任务未配 `timeoutAction`）已把该行为钉成期望。
+   *    审计 §4 里「缺省 kill 也被重排」的**默认档**因此是本切片显式保留的取舍
+   *    （收口它 = 独立决策 + 发布说明 + 连带改上述两条断言）。
+   *
+   * ⑤ 未知值（脏数据/手工改库/未来新增枚举而本 sweep 未跟进）：按 `kill`
+   *    处理但**不 retry**（保守方向：宁可少一次重试，也不要让一个语义未知
+   *    的策略凭空产生第二条并发执行），warn 一次并计数——未知策略必须先被
+   *    人看见，而不是被静默当成 kill_retry。
+   *
+   * 不在本表的两个「非策略」输入：读取任务失败（`task` 缺失，如任务已被
+   * 删除）不进入 kill/retry 编排（既有语义，见下方 `if (!exec || !task)`），
+   * 因此也不会被本分流误判成未知值。
+   *
+   * ### 终态语义不变
+   *
+   * 无论 action 取何值，超时桶的终态与 failureReason **一律保持现状**
+   * （`status=TIMEOUT` + `failureReason=TIMEOUT`，见上方 runUpdate）：策略只
+   * 决定「终态之后 admin 还做什么」，不允许改写「这一行到底是什么结局」。
+   */
+  private resolveTimeoutBucketAction(
+    raw: unknown,
+  ): TimeoutBucketActionDecision {
+    // ① 缺失档：实体列默认 null（迁移零回填 ⇒ 存量任务全部落在这一档）。
+    //    空串按「未配置」处理，与 normalizeTimeoutAction 的口径一致。
+    //    口径＝与显式 `kill` 同向（kill + 预算内重排，即改前行为逐字节不变）：
+    //    既有 251 条里两条超时桶 fan-out 用例已把该行为钉成期望，翻转属于跨切片
+    //    行为面变更，须连带改断言并单独评审（理由见 1c 决策表的 ④）。
+    if (
+      raw === undefined ||
+      raw === null ||
+      (typeof raw === "string" && raw.trim() === "")
+    ) {
+      return {
+        label: "default",
+        kill: true,
+        retry: true,
+        warn: false,
+        reason:
+          "timeoutAction 未配置（缺省 kill 语义）：与显式 kill 同口径——kill + 预算内重排（改前行为不变；保守化需连同既有断言一起评审）",
+      };
+    }
+
+    const normalized =
+      typeof raw === "string" ? raw.trim().toLowerCase() : null;
+
+    switch (normalized) {
+      // ② 契约原文：「不向执行器下发任何终止指令……适用『宁可跑完也别杀』」。
+      case "notify_only":
+        return {
+          label: "notify_only",
+          kill: false,
+          retry: false,
+          warn: true,
+          reason:
+            "notify_only：用户显式选择「宁可跑完也别杀」——不下发 kill、不重排，仅告警（执行器自身硬超时仍在，进程树由执行器侧终结）",
+        };
+      // ③ 契约原文：「同样树杀，但按任务既有重试预算 re-enqueue 一次」。
+      case "kill_retry":
+        return {
+          label: "kill_retry",
+          kill: true,
+          retry: true,
+          warn: false,
+          reason: "kill_retry：树杀 + 按既有预算重排一次（契约行为，未改动）",
+        };
+      // ④ 显式 kill：保留改前行为（kill + 预算内重排）。与契约文字的差异是
+      //    本切片的**可评审决定**，理由与收口方式见 1c 决策表的 ③。
+      case "kill":
+        return {
+          label: "kill",
+          kill: true,
+          retry: true,
+          warn: false,
+          reason:
+            "kill：保留改前行为（kill + 允许重排）；与契约「绝不重试」的差异已记入 1c 决策表，收口只需把 retry 置 false",
+        };
+      // ⑤ 未知值（脏数据 / 手工改库 / 未来新增枚举且本 sweep 未跟进）。
+      default:
+        return {
+          label: "unknown",
+          kill: true,
+          retry: false,
+          warn: true,
+          reason:
+            "timeoutAction 取值未知：按 kill 处理（保守：不下发额外终止语义缺失的指令集）但**不重排**——语义未知的策略不得凭空产生第二条并发执行",
+        };
+    }
   }
 
   /**
@@ -2459,7 +3359,12 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       if (waiting.length === 0) break;
 
       const taskIds = [...new Set(waiting.map((e) => e.taskId))];
-      const tasks = await this.taskRepo.findBy({ id: In(taskIds) });
+      // C6：任务行只用来判 ACTIVE + 取重试预算/优先级——投射到四列。`findBy`
+      // 不支持 select，故改用 `find`（where 语义不变）。
+      const tasks = await this.taskRepo.find({
+        where: { id: In(taskIds) },
+        select: TASK_MUTEX_WAKE_SELECT,
+      });
       // B-11: 任务行按 id 索引——唤醒前校验任务仍为 ACTIVE（PAUSED 跳过）。
       const taskById = new Map(tasks.map((t) => [t.id, t] as const));
       const attemptsByTask = new Map(
@@ -2788,6 +3693,24 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     triggerType: string,
     /** CORE-06：定时器计划触发的时刻（Date.now()），用于 fire→入队延迟分布 */
     fireTime?: number,
+    /**
+     * C6：**同一触发拍**刚读到的任务行（`TASK_FIRE_SELECT` 投影），由定时器
+     * 回调下沉传入，充当 N8 的「触发时重读」。
+     *
+     * 为什么允许传：修前每次 cron/fixed_rate 触发读同一行**两次**（回调一次、
+     * 这里再读一次），两次都是整行水合。回调那次读取的谓词
+     * （`id + status = ACTIVE`）与本方法内部的谓词**逐字相同**，且回调在读取
+     * 前后已有代际闸（demote 放弃）与 re-entry 闸，因此把它的结果下沉不改变
+     * 任何判定语义，只省掉一次重复 I/O。
+     *
+     * 约束：
+     * - 传入时仍**显式复查** `status === ACTIVE`（下方），N8 的「不得按陈旧
+     *   快照派发」保证不因参数化而消失；
+     * - 调用方必须传**本拍刚读到**的行，且必须来自带 ACTIVE 谓词的查询——
+     *   扫描循环（misfire 补偿）刻意**不传**：那时行是分页快照，补偿前必须
+     *   按主键重读，由本方法自己查。
+     */
+    freshTask?: Task,
   ) {
     // FEAT-06: 任务级维护窗口——命中即跳过（不 claim 去重锁、不建
     // executions 行、不推进 lastTriggerTime），窗口关闭后的下一个调度点
@@ -2868,10 +3791,21 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     try {
       // N8: re-fetch task state to avoid acting on a stale trigger snapshot
       // (a paused/deleted task must not be enqueued).
-      const taskRecord = await this.taskRepo.findOne({
-        where: { id: task.id, status: TaskStatus.ACTIVE },
-      });
-      if (!taskRecord) {
+      //
+      // C6：这次读取同时是**派发载荷的唯一来源**——扫描/入队调用方可能只持有
+      // 判定列投影（misfire 补偿的分页快照），载荷列（params/版本/预算/优先级/
+      // blockStrategy/applicationId）在这里按 id 单行取；投影排除了
+      // glueSource/runbook（脚本正文派发不需要，processor 按 executionId 重读）。
+      // 定时器回调已在本拍读过同一行时走 freshTask（见参数文档），此时零查询。
+      const taskRecord =
+        freshTask ??
+        (await this.taskRepo.findOne({
+          where: { id: task.id, status: TaskStatus.ACTIVE },
+          select: TASK_DISPATCH_SELECT,
+        }));
+      // freshTask 来自带 `status = ACTIVE` 谓词的读取，这里再显式复查一次：
+      // 参数化不得削弱 N8 的「按主键复核 + 必须 ACTIVE」保证。
+      if (!taskRecord || taskRecord.status !== TaskStatus.ACTIVE) {
         this.logger.debug(`Task "${task.name}" is no longer active, skip`);
         this.schedulerMetrics.recordTriggerSkippedInactive();
         return null;
@@ -2918,31 +3852,37 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       );
       if (gateOutcome === "skip") return null;
 
+      // C6：执行行的载荷列一律取 `taskRecord`（派发投影 / 本拍刚读到的行），
+      // 不取调用方手里的快照——扫描路径的快照只带判定列，读 `task.params`
+      // 会得到 undefined（执行行 params 静默变 null）。
       const exec = await this.execRepo.save(
         this.execRepo.create({
           taskId: task.id,
-          taskName: task.name,
+          taskName: taskRecord.name,
           status: ExecutionStatus.PENDING,
-          params: task.params,
+          params: taskRecord.params,
           triggerType,
-          taskVersion: task.currentVersion,
+          taskVersion: taskRecord.currentVersion,
           // MUTEX-01：互斥组快照（task→application 一次主键查询；任务未挂
           // 应用/应用未挂组时为 null，零额外查询）。
-          mutexGroupId: await resolveTaskMutexGroupId(this.dataSource, task),
+          mutexGroupId: await resolveTaskMutexGroupId(
+            this.dataSource,
+            taskRecord,
+          ),
           // OBS-01: 追踪开启时由入队侧生成 trace 根（NULL=追踪未开启）。
           traceId: this.newExecutionTraceId(),
         }),
       );
 
       const queueOptions = {
-        attempts: Math.max(1, task.maxRetry ?? 1),
+        attempts: Math.max(1, taskRecord.maxRetry ?? 1),
         backoff:
-          task.retryDelay > 0
+          taskRecord.retryDelay > 0
             ? {
                 type: "exponential" as const,
                 // CORE-02: 首次尝试即预乘指数基座并加 ±20% 抖动，摊开同周期
                 // 失败任务的重试时刻（thundering herd）。
-                delay: jitteredRetryDelayMs(task.retryDelay, 1),
+                delay: jitteredRetryDelayMs(taskRecord.retryDelay, 1),
               }
             : undefined,
         // N2: DB 里 priority 是 PG 字符串枚举，TypeORM 读回 'normal' 等
@@ -2950,7 +3890,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         // be float"），导致所有调度触发入队失败。入队边界强制归一化为数字。
         // A4: 归一化后再做方向换算——BullMQ 数值越小越先出队，DB 4=紧急
         // 必须映射为 BullMQ 1，否则紧急任务反而排最后。
-        priority: toBullPriority(normalizeTaskPriority(task.priority)),
+        priority: toBullPriority(normalizeTaskPriority(taskRecord.priority)),
       };
       try {
         // R-29（DEEP_REVIEW 0ef3bbe）: 入队载荷瘦身——只传 executionId。
@@ -3177,6 +4117,9 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
             try {
               const latest = await this.taskRepo.findOne({
                 where: { id: taskId, status: TaskStatus.ACTIVE },
+                // C6：本拍**唯一**一次任务行读取——投影含派发载荷列，行本身
+                // 下沉给 enqueue 充当 N8 的重读（见 enqueue 的 freshTask）。
+                select: TASK_FIRE_SELECT,
               });
               // INCIDENT-2026-10-28 §2.5：demote 会让本代作废——旧回调恢复后
               // 不得再入队，否则与 demote 后的新落点叠加成重复执行。
@@ -3188,7 +4131,11 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
                 );
                 return;
               }
-              if (latest) await this.enqueue(latest, "fixed_rate", fireTime);
+              if (latest) {
+                // C6：本拍已读过的行下沉给 enqueue（第 4 参）⇒ 单次触发只查
+                // 一次任务行（修前回调一次 + enqueue 内 N8 一次 = 2 次整行）。
+                await this.enqueue(latest, "fixed_rate", fireTime, latest);
+              }
             } finally {
               this.runningTasks.delete(taskId);
             }
@@ -3243,6 +4190,9 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
             try {
               const latest = await this.taskRepo.findOne({
                 where: { id: taskId, status: TaskStatus.ACTIVE },
+                // C6：本拍**唯一**一次任务行读取——投影含派发载荷列 + A6b 的
+                // 落点消耗判定列；行本身下沉给 enqueue 充当 N8 的重读。
+                select: TASK_FIRE_SELECT,
               });
               // INCIDENT-2026-10-28 §2.5：demote 会让本代作废——旧回调恢复后
               // 不得再入队，否则与 demote 后的新落点叠加成重复执行。
@@ -3273,7 +4223,9 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
                 this.schedulerMetrics.recordCronSlotConsumed();
                 return;
               }
-              await this.enqueue(latest, "cron", fireTime);
+              // C6：本拍已读过该行（上面的投影读取）⇒ 作为 freshTask 下沉，
+              // 单次 cron 触发只查一次任务行（修前 2 次整行水合）。
+              await this.enqueue(latest, "cron", fireTime, latest);
             } finally {
               this.runningTasks.delete(taskId);
             }

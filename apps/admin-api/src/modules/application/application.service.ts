@@ -7,7 +7,14 @@ import {
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ModuleRef } from "@nestjs/core";
-import { Repository, IsNull, Or, In, Not } from "typeorm";
+import {
+  Repository,
+  IsNull,
+  In,
+  Not,
+  SelectQueryBuilder,
+  EntityMetadata,
+} from "typeorm";
 import { Application, ApplicationStatus } from "./entities/application.entity";
 // NETOPT-8③: 删除应用时 best-effort 通知执行器清理 apps/<appId>
 import { AppDeployment } from "./entities/app-deployment.entity";
@@ -60,6 +67,32 @@ import { NotificationService } from "../notification/notification.service";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+// Round6 应用读面过滤：按当前用户绑定设备收口。只新增 @Optional 尾参，
+// 生产由 ApplicationModule → ExecutorModule(export) 注入；单测缺席即降级。
+import { ExecutorBindingService } from "../executor/executor-binding.service";
+
+/** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
+type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
+
+/**
+ * R1-2（截断信号）：`GET /applications` 列表的**进程内**结果——行数组 + 截断
+ * 元数据。只在 service ↔ controller 之间传递，**不**是对外响应体。
+ *
+ * 为什么不把它塞进 `data`：该端点的对外形状是信封里的裸数组
+ * （`{ code, message, data: Application[] }`），前端 `client` 解包后按数组消费，
+ * 仓库里 20+ 调用点（应用列表页、任务表单下拉、Agent tool-binder、部署
+ * collaborator…）与已生成的 SDK 都按数组写。把 `data` 换成 `{ rows, truncated }`
+ * 是破坏性契约变更：所有 `Array.isArray`/`.map` 的调用方一次性全红，且不带来
+ * 任何这条端点真正需要的语义。截断事实因此**外带**在响应头
+ * `X-Result-Truncated: 1` / `X-Result-Limit: <n>` 上——新增面，旧客户端忽略即可。
+ */
+export interface ApplicationListResult {
+  rows: Application[];
+  /** 命中上限 ⇒ 还有第 (limit+1) 条及更老的应用未返回。 */
+  truncated: boolean;
+  /** 本次生效的行数上限（当前 500，与 DTO/前端提示同源）。 */
+  limit: number;
+}
 
 /**
  * R4: Promise wrapper around async child_process.spawn. Aggregates
@@ -180,6 +213,10 @@ export class ApplicationService implements OnModuleInit {
     // 时降级为仅日志/审计）。
     @Optional()
     private readonly notificationService: NotificationService | null = null,
+    // Round6：设备绑定只读查询。@Optional 保持既有位置装配的单测兼容；
+    // 缺席时普通用户走 fail-closed（只看见无部署的公共应用）。
+    @Optional()
+    private readonly bindings?: ExecutorBindingService | null,
   ) {}
 
   private _taskService: import("../task/task.service").TaskService | null =
@@ -213,28 +250,197 @@ export class ApplicationService implements OnModuleInit {
   }
 
   /**
-   * AUTH-01: 可选 projectId 过滤——"default" 映射为默认项目（未分配 NULL
-   * 行一起归入默认项目视图，Or 处理）；具体 uuid 则精确匹配。不传时行为
-   * 与既往完全一致（全量列表）。
+   * Round6 读面过滤判据（三条路径共用）：
+   *  - 无 user / ADMIN ⇒ null（不过滤，既有语义逐字节不变）；
+   *  - 普通用户 ⇒ 绑定设备的 executorId 数组（空数组 = 一台都没绑定）。
+   * 绑定服务缺席时返回 []（fail-closed：宁可少看，不可越权看别人的）。
    */
-  async findAll(projectId?: string): Promise<Application[]> {
-    const findOptions: {
-      order: { createdAt: "DESC" };
-      where?: Record<string, unknown>;
-    } = { order: { createdAt: "DESC" } };
-    if (projectId) {
-      findOptions.where =
-        projectId === "default"
-          ? { projectId: Or(IsNull(), In([DEFAULT_PROJECT_ID])) }
-          : { projectId };
-    }
-    const rows = await this.repo.find(findOptions);
-    return rows.map((r) => this.maskReadSurface(r));
+  private async readFilterExecutorIds(
+    user: ReadFilterUser,
+  ): Promise<string[] | null> {
+    if (!user || user.role === UserRole.ADMIN) return null;
+    if (!this.bindings || !user.id) return [];
+    return await this.bindings.listBoundExecutorIds(user.id);
   }
 
-  async findById(id: string): Promise<Application> {
+  /**
+   * R1（api-runtime-round2）：非管理员可见性判据的**唯一** SQL 出处。
+   *
+   * 语义与旧内存实现（round6 的 filterByBoundDevice）逐字等价：
+   *   可见 ⇔ 自己绑定设备上有 deployment，或**完全没有** deployment。
+   * 旧实现先把 `app_deployments` **整表**读进进程再 `includes` 比对
+   * （O(D×E)、无 WHERE/LIMIT）——列表与详情各付一次；现在把它压成两条
+   * 相关子查询，随主查询一条出结果，部署表一行都不物化。
+   *
+   * 为什么保留「无部署的公共应用」：任务表单下拉走
+   * useTaskFormReferenceData → applicationsApi.list，所有登录用户都要能从
+   * 这里选应用（含尚未部署、只定义了包/Git 源的应用）。若把无部署应用一并
+   * 隐藏，普通用户将无法为这些应用建任务——属于把读面收口做成功能破坏。
+   * 只隐藏「仅在他人设备上有部署、自己设备上一条都没有」的应用。
+   */
+  private static readonly APP_DEPLOYMENT_SQL =
+    'SELECT 1 FROM app_deployments d WHERE d."applicationId" = app.id';
+
+  /** R1：列表硬上限（同 executor.findAll 的 take 语义：按 createdAt DESC 截断）。 */
+  private static readonly APPLICATION_LIST_LIMIT = 500;
+
+  /**
+   * R1：列表投影**不取**的重列。`manifest`/`env` 是 jsonb，行均体积的大头
+   * （manifest 的 package/files 清单）；`webhookSecret` 是 select:false 的
+   * 密钥列（默认本就不出，列进来只为让「排除项」自解释）。
+   * 其余列全部投影——**用实体元数据驱动**而不是手抄列名：新增列默认进列表
+   * （漏字段 = 前端下拉缺 runtime 这类事故），重列必须显式加进这里。
+   */
+  private static readonly LIST_EXCLUDED_COLUMNS = [
+    "manifest",
+    "env",
+    "webhookSecret",
+  ];
+
+  /**
+   * R1：把可见性判据挂到查询上（列表与详情共用同一份 SQL，避免两处判据漂移）。
+   * `executorIds` 为空（一台都没绑定）时只留「无部署」单臂：TypeORM 1.x 把空
+   * 数组展开成 `IN ()`（PG 语法错误），且单臂语义与旧实现一致。
+   */
+  private scopeToBoundDevice(
+    qb: SelectQueryBuilder<Application>,
+    executorIds: string[],
+  ): void {
+    const sub = ApplicationService.APP_DEPLOYMENT_SQL;
+    const arms = [`NOT EXISTS (${sub})`];
+    if (executorIds.length > 0) {
+      arms.push(`EXISTS (${sub} AND d."executorId" IN (:...executorIds))`);
+    }
+    // 括号不能省：本条件与 projectId 等 WHERE 是 AND 关系，任其裸接 OR 会让
+    // 「自己的应用」绕过其它过滤条件。
+    qb.andWhere(
+      `(${arms.join(" OR ")})`,
+      executorIds.length > 0 ? { executorIds } : {},
+    );
+  }
+
+  /**
+   * AUTH-01: 可选 projectId 过滤——"default" 映射为默认项目（未分配 NULL
+   * 行一起归入默认项目视图）；具体 uuid 则精确匹配。不传时行为与既往完全
+   * 一致（全量列表）。
+   *
+   * Round6: 可选 user——仅 controller 显式传入时按绑定设备收口；内部调用/
+   * 缺省参数零变化（含 projectId 过滤语义不变）。
+   *
+   * R1（api-runtime-round2）：三条改动，响应**仍是数组**（前端契约不变）。
+   *   ① 列投影：实体元数据驱动（除去 manifest/env/webhookSecret 三个重列），
+   *      17 列里前端链路真正消费的 id/name/runtime/version/description/status/
+   *      projectId/mutexGroupId/approvalRequired/gitRepo/… 全部在列；
+   *   ② 可见性下推 SQL（scopeToBoundDevice）——非管理员的调用从
+   *      「1 条应用查询 + 1 条 app_deployments 整表读」变成 **1 条查询**且
+   *      部署表零物化；
+   *   ③ `take(APPLICATION_LIST_LIMIT)` 上限：与 `executor.findAll` 同款
+   *      「按 createdAt DESC 截断」语义。executor 那条靠 getRuntimeConfig 把
+   *      listLimit 回传前端渲染「仅显示前 N」；本端点没有那个通道，R1-2 把
+   *      截断事实走**响应头** `X-Result-Truncated: 1` / `X-Result-Limit: 500`
+   *      （见 ApplicationController.findAll 与 ApplicationListResult 头注），
+   *      响应体形状一字未动——这是本轮的**观测方式**，触顶另有 logger.warn
+   *      一条供服务端排查。
+   *
+   * manifest 在列表只回 `{ tasks }` 子路径：`ApplicationListPage
+   * .defaultRunModeFor` 是唯一读列表行 manifest 的消费点（读 `manifest.tasks`
+   * 判断任务型应用的默认 runMode）；整份 manifest（package/files 清单）留在
+   * 详情 `findById`，列表不再搬。无 tasks 或 manifest 为空时回 null（旧响应
+   * 里该字段本就可能是 null；`app?.manifest?.tasks` 两种形态都取不到值）。
+   */
+  async findAll(
+    projectId?: string,
+    user?: ReadFilterUser,
+  ): Promise<Application[]> {
+    // R1-2：行数组与截断元数据同源产出；对外仍是裸数组（见 ApplicationListResult
+    // 头注），20+ 内部调用点（tool-binder / 部署 collaborator…）拿到的结果不变。
+    return (await this.findAllWithTruncation(projectId, user)).rows;
+  }
+
+  /**
+   * R1-2：`findAll` 的**带元数据**版本——同一份投影/可见性/排序，额外回报
+   * 「本次是否触顶」。HTTP 层（ApplicationController.findAll）用它把截断事实
+   * 写进响应头；其余内部调用点继续走 `findAll`。
+   *
+   * ## 截断判定为什么多取一行（take(limit + 1)）
+   *
+   * 「返回行数 == 上限」**不等于**被截断：库里恰好 500 条时一行都没少，此时
+   * 给前端报「仅显示前 500 条」是假警报（用户按提示去缩小范围，结果一行都没
+   * 变）。多取 1 行把这件事变成可判定事实：
+   *   · 取回 501 行 ⇒ 还有第 501 条及更老的行没返回 ⇒ 截到 500、truncated=true；
+   *   · 取回 ≤500 行 ⇒ 全量已返回 ⇒ 原样、truncated=false。
+   * 代价是多传 1 行（列投影后不含 manifest/env，可忽略），换来边界不撒谎。
+   */
+  async findAllWithTruncation(
+    projectId?: string,
+    user?: ReadFilterUser,
+  ): Promise<ApplicationListResult> {
+    const limit = ApplicationService.APPLICATION_LIST_LIMIT;
+    const executorIds = await this.readFilterExecutorIds(user);
+    const qb = this.repo
+      .createQueryBuilder("app")
+      .select(ApplicationService.listSelectColumns(this.repo.metadata))
+      .addSelect("app.manifest -> 'tasks'", "manifest_tasks")
+      .orderBy("app.createdAt", "DESC")
+      // 多取 1 行只用于探测「还有更多」（见上），不进入返回集。
+      .take(limit + 1);
+    if (projectId === "default") {
+      // 括号同样不能省：这一支本身是 OR，必须自成一个整体再接后面的 AND。
+      qb.where("(app.projectId IS NULL OR app.projectId = :defaultProjectId)", {
+        defaultProjectId: DEFAULT_PROJECT_ID,
+      });
+    } else if (projectId) {
+      qb.where("app.projectId = :projectId", { projectId });
+    }
+    if (executorIds !== null) this.scopeToBoundDevice(qb, executorIds);
+    const { entities, raw } = await qb.getRawAndEntities();
+    const truncated = entities.length > limit;
+    const page = truncated ? entities.slice(0, limit) : entities;
+    if (truncated) {
+      this.logger.warn(
+        `应用列表触顶 ${limit} 行（已截断，响应头 X-Result-Truncated: 1）`,
+      );
+    }
+    const rows = page.map((row, i) => {
+      // 列表只回 manifest.tasks（见头注）：无 tasks/无 manifest 一律 null。
+      // raw 与 entities 同序（单查询、无 join），故用 i 对齐是安全的。
+      const tasks = raw[i]?.manifest_tasks;
+      const manifest = tasks ? { tasks } : null;
+      return this.maskReadSurface({ ...row, manifest });
+    });
+    return { rows, truncated, limit };
+  }
+
+  /**
+   * R1：列表列投影（实体元数据驱动：新增列默认进列表，重列必须显式排除——
+   * 手抄列名的老问题就是「漏一列 = 前端下拉缺 runtime」）。
+   */
+  private static listSelectColumns(
+    md: Pick<EntityMetadata, "columns">,
+  ): string[] {
+    const excluded = ApplicationService.LIST_EXCLUDED_COLUMNS;
+    return md.columns
+      .filter((c) => c.isSelect && !excluded.includes(c.propertyName))
+      .map((c) => `app.${c.propertyName}`);
+  }
+
+  async findById(id: string, user?: ReadFilterUser): Promise<Application> {
     const app = await this.repo.findOne({ where: { id } });
     if (!app) throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+    const executorIds = await this.readFilterExecutorIds(user);
+    if (executorIds !== null) {
+      // R1：可见性并进一条**有界**查询（旧实现从 app_deployments 整表读再
+      // 在内存里判定）。非属主与不存在同形 404（同一错误码/状态），不泄漏
+      // 资源存在性。
+      const qb = this.repo
+        .createQueryBuilder("app")
+        .select("app.id")
+        .where("app.id = :id", { id });
+      this.scopeToBoundDevice(qb, executorIds);
+      if ((await qb.getCount()) === 0) {
+        throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+      }
+    }
     return this.maskReadSurface(app);
   }
 
@@ -544,13 +750,14 @@ export class ApplicationService implements OnModuleInit {
    * (applicationId, version)：同一版本号重复上传视为同一次发布，避免唯一索引
    * 23505；best-effort——快照失败只 warn，绝不阻断上传主链。
    *
-   * A-7①: 同版本号重传是**文件替换**——此前保留首个快照原样返回，快照
-   * packageUrl 永远钉在首传的旧 zip 上（controller 每次上传都落新文件名带
-   * Date.now() 的 zip），版本历史/回滚会带回旧包且无提示。现改为把既有快照的
-   * packageUrl 就地更新到本次新文件，并 best-effort 清理不再被任何快照引用的
-   * 旧 zip（应用删除只 unlink 当前 packageUrl，历史快照钉住的旧 zip 会永久
-   * 成为孤儿）。快照其余字段（entrypoint/env/manifest）保持首传值——同版本
-   * 号的语义就是同一次发布的文件替换。不做全量 GC 任务（记录在案）。
+   * 写入边界重新 findByIdRaw：controller 传入的是 update() 的 masked 返回，
+   * 不能把读面包上的 '***' 当作 env 快照持久化。raw 重读与快照写入同处
+   * try，失败仍只 warn，保持 best-effort。
+   *
+   * A-7①: 同版本号重传是**文件替换**——既有快照必须同步刷新本次 raw 应用的
+   * 完整上传字段（packageUrl/runtime/manifest/entrypoint/env 等），避免回滚时
+   * 把新包与首传旧配置组合。packageUrl 变化时仍 best-effort 清理不再被任何
+   * 快照引用的旧 zip。不做全量 GC 任务（记录在案）。
    *
    * status 取 **"released"**（不是 "uploaded"）：回滚面（本文件 rollbackApplication
    * 的 released 守卫、rollbackDeploymentToPrevious 的 released 过滤、前端
@@ -567,10 +774,29 @@ export class ApplicationService implements OnModuleInit {
     if (!this.versionRepo) return;
     if (!app.version) return;
     try {
+      // 快照是持久化写面：调用方可能持有 update() 返回的 masked 对象，
+      // 这里只认数据库 raw 行，避免把 '***' 写入可回滚快照。
+      const rawApp = await this.findByIdRaw(app.id);
+      if (!rawApp.version) return;
+      const snapshot = {
+        id: rawApp.id,
+        name: rawApp.name,
+        description: rawApp.description,
+        version: rawApp.version,
+        runtime: rawApp.runtime,
+        status: rawApp.status,
+        gitRepo: rawApp.gitRepo,
+        gitBranch: rawApp.gitBranch,
+        gitCommit: rawApp.gitCommit,
+        packageUrl: rawApp.packageUrl,
+        manifest: rawApp.manifest,
+        env: rawApp.env,
+        entrypoint: rawApp.entrypoint,
+      };
       const existing = await this.versionRepo.findOne({
         where: {
-          applicationId: app.id,
-          version: app.version,
+          applicationId: rawApp.id,
+          version: rawApp.version,
           // TypeORM 1.x：where 里的 null 字面量会抛错（不再编译成 IS NULL）。
           // 上传路径的 sourceDeploymentId 恒为 NULL，必须显式 IsNull()。
           sourceDeploymentId: IsNull(),
@@ -578,25 +804,21 @@ export class ApplicationService implements OnModuleInit {
       });
       if (existing) {
         const oldPackageUrl =
-          existing.snapshot &&
-          typeof existing.snapshot === "object" &&
-          typeof existing.snapshot.packageUrl === "string"
+          typeof existing.snapshot?.packageUrl === "string"
             ? existing.snapshot.packageUrl
             : null;
+        // 同版本重传可能同时换包和换配置；完整刷新才能让回滚包与配置成对。
+        existing.snapshot = snapshot;
+        await this.versionRepo.save(existing);
         if (
           oldPackageUrl &&
-          app.packageUrl &&
-          oldPackageUrl !== app.packageUrl
+          rawApp.packageUrl &&
+          oldPackageUrl !== rawApp.packageUrl
         ) {
-          existing.snapshot = {
-            ...existing.snapshot,
-            packageUrl: app.packageUrl,
-          };
-          await this.versionRepo.save(existing);
           // 旧 zip 若已无其他快照引用则清理（best-effort，见 helper 注释）。
           await this.unlinkSupersededPackage(
             oldPackageUrl,
-            app.id,
+            rawApp.id,
             existing.id,
           );
         }
@@ -604,28 +826,14 @@ export class ApplicationService implements OnModuleInit {
       }
       await this.versionRepo.save(
         this.versionRepo.create({
-          applicationId: app.id,
-          version: app.version,
-          gitCommit: app.gitCommit ?? null,
+          applicationId: rawApp.id,
+          version: rawApp.version,
+          gitCommit: rawApp.gitCommit ?? null,
           sourceDeploymentId: null,
           // 上传即可回滚（详见方法头注）：与部署路径同取 released 语义，
           // 否则 zip 上传的版本会被回滚守卫判为「仅已发布版本可回滚」。
           status: "released",
-          snapshot: {
-            id: app.id,
-            name: app.name,
-            description: app.description,
-            version: app.version,
-            runtime: app.runtime,
-            status: app.status,
-            gitRepo: app.gitRepo,
-            gitBranch: app.gitBranch,
-            gitCommit: app.gitCommit,
-            packageUrl: app.packageUrl,
-            manifest: app.manifest,
-            env: app.env,
-            entrypoint: app.entrypoint,
-          },
+          snapshot,
           createdBy: user?.id != null ? String(user.id) : null,
           description: "Package upload",
         }),
@@ -851,12 +1059,13 @@ export class ApplicationService implements OnModuleInit {
         // 截死在 20，确认框会少报（"3 个任务失去代码来源"实为 37 个）。
         // total 缺席（旧返回形态/裸数组兼容）才回落 items.length。
         const paginated = result as { total?: number; items?: unknown[] };
-        if (typeof paginated?.total === "number") {
-          tasksLosingSource = paginated.total;
-        } else {
-          const items = (paginated?.items ?? result) as unknown[];
-          tasksLosingSource = Array.isArray(items) ? items.length : 0;
-        }
+        const items = (paginated?.items ?? result) as unknown[];
+        tasksLosingSource =
+          typeof paginated?.total === "number"
+            ? paginated.total
+            : Array.isArray(items)
+              ? items.length
+              : 0;
       } catch (err: unknown) {
         this.logger.warn(
           `Removal impact: task count unavailable for application ${id}: ${
@@ -954,6 +1163,14 @@ export class ApplicationService implements OnModuleInit {
   private static readonly EXECUTOR_REMOVAL_NOTIFY_TIMEOUT_MS = 5_000;
 
   /**
+   * R5（api-runtime-round2）：deployments 清理扇出的并发上限（审计要求 ≤4）。
+   * 上限而非「全并行」：单台执行器要并发承接 D 个 stop，D 大时全开会把它打满
+   * 且把控制面自己的连接池占住；4 与「串行 vs 一次全发」的中点，且 8 条
+   * deployment 时正好两轮跑完。
+   */
+  private static readonly CLEANUP_FANOUT_CONCURRENCY = 4;
+
+  /**
    * A-5: 删除应用前的在途部署校验。deploymentRepo 缺席（既有单测装配）时
    * 跳过校验（删除主链不受影响）；查询本身无 try/catch——DB 故障与其他
    * 删除路径的 DB 故障同一暴露面（500），不为安全闸做 fail-open。
@@ -982,14 +1199,12 @@ export class ApplicationService implements OnModuleInit {
       ],
     });
     if (inFlight) {
+      const approval = inFlight.approvalStatus
+        ? `, approval=${inFlight.approvalStatus}`
+        : "";
       throw new AppError(ErrorCode.APPLICATION_HAS_IN_FLIGHT_DEPLOYMENT, {
         name: appName,
-        detail:
-          ` (id=${inFlight.id}, status=${inFlight.status}` +
-          (inFlight.approvalStatus
-            ? `, approval=${inFlight.approvalStatus}`
-            : "") +
-          `)`,
+        detail: ` (id=${inFlight.id}, status=${inFlight.status}${approval})`,
       });
     }
   }
@@ -1236,42 +1451,52 @@ export class ApplicationService implements OnModuleInit {
     // DEEP-AUDIT B·4.3: 失败不再只留 warn 日志——逐台记录并回传给扇出层
     // 聚合落审计（app-stop/app-uninstall 的 best-effort 语义不变：单条失败
     // 继续走完剩余通知，绝不中断本轮清理）。
-    const errors: string[] = [];
-    for (const deploymentId of deploymentIds) {
-      try {
-        const url = executorService.getExecutorUrl(address, "api/app-stop");
-        const pinned = await assertAndPinExecutorUrl(url);
-        await axios.post(
-          url,
-          { deploymentId },
-          {
-            timeout: ApplicationService.EXECUTOR_REMOVAL_NOTIFY_TIMEOUT_MS,
-            headers: await this.getExecutorAuthHeaders(executorService),
-            maxRedirects: 0,
-            ...pinnedAxiosConfig(pinned),
-          },
-        );
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`app-stop(${deploymentId}): ${msg}`);
-        this.logger.warn(
-          `NETOPT-8③: app-stop 通知失败（best-effort 继续），executor=${address} deployment=${deploymentId}: ${msg}`,
-        );
-      }
-    }
+    //
+    // R5（api-runtime-round2）：pin（`assertAndPinExecutorUrl` = DNS 解析 +
+    // TLS 复核/连接固定）与 token headers（DB-first 解析）在一次清理里是
+    // **不变量**：`address` 是本方法的入参常量（同一次调用不可能换执行器），
+    // 两个端点又都由它派生 URL ⇒ 同 host。旧实现把这两步放在逐 deployment
+    // 的循环里，D 条部署 = D 次 DNS+TLS+DB；现在各算一次。
+    // deployments 的 stop 走**有界并发**（≤ CLEANUP_FANOUT_CONCURRENCY）；
+    // app-uninstall 必须等全部 stop 落地后才发——顺序是语义的一部分
+    // （先停全部 daemon 再删目录），故不并入同一个并发池。
+    const stopUrl = executorService.getExecutorUrl(address, "api/app-stop");
+    const uninstallUrl = executorService.getExecutorUrl(
+      address,
+      "api/app-uninstall",
+    );
+    // stop 与 uninstall 共用同一份请求配置（pin 是按 **host** 固定的 http(s)
+    // Agent；两个 URL 的 host 同源 ⇒ 一次 pin 覆盖两个端点）。共享同一个字面量
+    // 是安全的：axios 每个请求都先 mergeConfig 出**新** config、并把 headers 归一
+    // 成新的 AxiosHeaders 实例，不会原地改这个对象。若将来给 axios 挂会改 config
+    // 的拦截器，这里必须改成 `() => ({ ... })` 工厂。
+    const requestConfig = {
+      timeout: ApplicationService.EXECUTOR_REMOVAL_NOTIFY_TIMEOUT_MS,
+      headers: await this.getExecutorAuthHeaders(executorService),
+      maxRedirects: 0,
+      ...pinnedAxiosConfig(await assertAndPinExecutorUrl(stopUrl)),
+    };
+    const stopErrors = await this.mapBounded(
+      deploymentIds,
+      ApplicationService.CLEANUP_FANOUT_CONCURRENCY,
+      async (deploymentId) => {
+        try {
+          await axios.post(stopUrl, { deploymentId }, requestConfig);
+          return null;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `NETOPT-8③: app-stop 通知失败（best-effort 继续），executor=${address} deployment=${deploymentId}: ${msg}`,
+          );
+          return `app-stop(${deploymentId}): ${msg}`;
+        }
+      },
+    );
+    // 栅栏：上面的 mapBounded 已 await 完**全部** stop（含失败者），此处才发
+    // uninstall。汇总顺序与旧串行循环逐字一致（按 deploymentIds 顺序 join）。
+    const errors = stopErrors.filter((e): e is string => e !== null);
     try {
-      const url = executorService.getExecutorUrl(address, "api/app-uninstall");
-      const pinned = await assertAndPinExecutorUrl(url);
-      await axios.post(
-        url,
-        { appId },
-        {
-          timeout: ApplicationService.EXECUTOR_REMOVAL_NOTIFY_TIMEOUT_MS,
-          headers: await this.getExecutorAuthHeaders(executorService),
-          maxRedirects: 0,
-          ...pinnedAxiosConfig(pinned),
-        },
-      );
+      await axios.post(uninstallUrl, { appId }, requestConfig);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`app-uninstall: ${msg}`);
@@ -1283,6 +1508,34 @@ export class ApplicationService implements OnModuleInit {
       return { ok: false, error: errors.join("; ") };
     }
     return { ok: true };
+  }
+
+  /**
+   * R5：有界并发 map（手写 worker 池，与 execution-callback 的
+   * `runWithConcurrency` 同一形态；为一个扇出引入 p-limit 不值）。
+   * 结果**按输入顺序**返回；单个 worker 的异常由 `fn` 自己兜住（本方法不聚合
+   * 异常，调用方没有 reject 路径）。
+   */
+  private async mapBounded<T, R>(
+    items: readonly T[],
+    limit: number,
+    fn: (item: T) => Promise<R>,
+  ): Promise<R[]> {
+    const results: R[] = new Array(items.length);
+    let next = 0;
+    const runners = Array.from(
+      { length: Math.min(limit, items.length) },
+      async () => {
+        for (;;) {
+          const index = next;
+          next += 1;
+          if (index >= items.length) return;
+          results[index] = await fn(items[index]);
+        }
+      },
+    );
+    await Promise.all(runners);
+    return results;
   }
 
   /** NETOPT-8③: executor 请求头（Bearer 共享令牌，DB-first 解析失败降级无头） */
@@ -1395,21 +1648,14 @@ export class ApplicationService implements OnModuleInit {
       totalRuns: number;
     }>;
 
-    const avgSuccessRate =
-      statsArray.length > 0
-        ? Math.round(
-            (statsArray.reduce((sum, s) => sum + s.successRate, 0) /
-              statsArray.length) *
-              10,
-          ) / 10
-        : 100;
-    const avgDuration =
-      statsArray.length > 0
-        ? Math.round(
-            statsArray.reduce((sum, s) => sum + s.avgDuration, 0) /
-              statsArray.length,
-          )
-        : 0;
+    const mean = (pick: (s: (typeof statsArray)[number]) => number): number =>
+      statsArray.length === 0
+        ? 0
+        : statsArray.reduce((sum, s) => sum + pick(s), 0) / statsArray.length;
+    // 无人跑过 ⇒ 中性值（成功率 100%、时延 0）；有数据时成功率保留 1 位小数。
+    const successRate = Math.round(mean((s) => s.successRate) * 10) / 10;
+    const avgSuccessRate = statsArray.length === 0 ? 100 : successRate;
+    const avgDuration = Math.round(mean((s) => s.avgDuration));
     const criticalTasks = statsArray
       .filter((s) => s.successRate < 50 && s.totalRuns > 3)
       .map((s) => s.taskName);
@@ -1455,17 +1701,6 @@ export class ApplicationService implements OnModuleInit {
     app.gitRepo = gitRepo;
     app.gitBranch = gitBranch;
     if (gitCommit) app.gitCommit = gitCommit;
-    const deployHeaderPatch: {
-      status: ApplicationStatus;
-      gitRepo: string;
-      gitBranch: string;
-      gitCommit?: string;
-    } = {
-      status: ApplicationStatus.DEPLOYING,
-      gitRepo,
-      gitBranch,
-      ...(gitCommit ? { gitCommit } : {}),
-    };
     // R54（ADR-026 规则 4）：只写本次真正改变的 4 列，**不整行 save**。
     // 这个方法的窗口是**分钟级**（clone + 构建 + 部署），跨窗口的整行回写会把期间管理台改的
     // name / description / env / manifest 全部按进入方法时的快照写回。
@@ -1477,7 +1712,12 @@ export class ApplicationService implements OnModuleInit {
     // 否则两次部署会互相覆盖 status 与 manifest）。
     const started = await this.repo.update(
       { id, status: Not(In([ApplicationStatus.DEPLOYING])) },
-      deployHeaderPatch,
+      {
+        status: ApplicationStatus.DEPLOYING,
+        gitRepo,
+        gitBranch,
+        ...(gitCommit ? { gitCommit } : {}),
+      },
     );
     if (!started.affected) {
       this.logger.warn(
@@ -1551,49 +1791,13 @@ export class ApplicationService implements OnModuleInit {
         app.runtime = manifest.runtime || app.runtime;
         app.entrypoint = manifest.entrypoint || app.entrypoint;
 
-        if (
-          manifest.tasks &&
-          Array.isArray(manifest.tasks) &&
-          this._taskService
-        ) {
+        if (Array.isArray(manifest.tasks) && this._taskService) {
           this.logger.log(
             `Auto-registering ${manifest.tasks.length} tasks from manifest.json`,
           );
-          for (const taskDef of manifest.tasks) {
-            try {
-              await this._taskService.create({
-                name: taskDef.name || taskDef.id,
-                id: taskDef.id,
-                description: taskDef.description,
-                cron: taskDef.cron,
-                runtime: taskDef.runtime || manifest.runtime,
-                entrypoint: taskDef.entrypoint || manifest.entrypoint,
-                timeout: taskDef.timeout || manifest.timeout,
-                requirements: taskDef.requirements,
-                env: taskDef.env,
-                applicationId: app.id,
-                glueSource: taskDef.glueSource,
-                glueLanguage: taskDef.glueLanguage,
-              } as any);
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : String(err);
-              // LANG-ERR-01（D 项）：判据已改为**按码优先、文本兜底**
-              // （见 task-already-exists.util.ts 的长注释）。
-              // 首版是 `msg.includes("already exists") || msg.includes("已存在")`
-              // ——按文案分类有两个真缺陷：① 中文化改造会让英文支失效，把
-              // 「正常跳过」静默误报成 error 级故障（本仓真实踩过）；② 任何正文
-              // 恰好含「已存在」的**真故障**会被误判为跳过而吞掉。
-              if (isTaskAlreadyExistsError(err)) {
-                this.logger.warn(
-                  `Task "${taskDef.id || taskDef.name}" already exists, skipping`,
-                );
-              } else {
-                this.logger.error(
-                  `Failed to register task "${taskDef.name}": ${msg}`,
-                );
-              }
-            }
-          }
+          // R1/R5 同轮（size-caps 棘轮零预算）：与 syncTasksFromManifest 共用
+          // 同一份注册循环；git 部署路径额外落 glue 两列（历史行为，逐字保留）。
+          await this.registerManifestTasks(app.id, manifest, true);
         }
       }
 
@@ -1659,33 +1863,36 @@ export class ApplicationService implements OnModuleInit {
     manifestPath?: string,
   ): Promise<number> {
     const app = await this.findById(appId);
-    let manifest: Record<string, any> & {
-      tasks?: any[];
-      runtime?: string;
-      entrypoint?: string;
-      timeout?: number;
-    };
-
+    let manifest: Record<string, any> | undefined;
     if (manifestPath && fs.existsSync(manifestPath)) {
       manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
     } else if (app.manifest) {
       manifest = app.manifest;
-    } else {
-      return 0;
     }
+    if (!manifest) return 0;
+    return this.registerManifestTasks(app.id, manifest);
+  }
 
-    if (
-      !manifest.tasks ||
-      !Array.isArray(manifest.tasks) ||
-      !this._taskService
-    ) {
-      return 0;
-    }
-
+  /**
+   * manifest.tasks 逐条注册（deployFromGit 与 syncTasksFromManifest 共用一份，
+   * 避免两处载荷各自漂移）。`includeGlue`：git 部署路径连带 taskDef 的
+   * glueSource/glueLanguage 落库（历史行为）；手动 sync 路径不带这两列。
+   *
+   * 单条失败隔离：已存在 ⇒ warn 跳过（LANG-ERR-01：按**码优先、文本兜底**判定，
+   * 见 task-already-exists.util.ts），其它 ⇒ error 并继续注册余下条目。
+   */
+  private async registerManifestTasks(
+    appId: string,
+    manifest: Record<string, any>,
+    includeGlue = false,
+  ): Promise<number> {
+    const taskService = this._taskService;
+    const tasks = manifest.tasks;
+    if (!taskService || !Array.isArray(tasks)) return 0;
     let count = 0;
-    for (const taskDef of manifest.tasks) {
+    for (const taskDef of tasks) {
       try {
-        await this._taskService.create({
+        await taskService.create({
           name: taskDef.name || taskDef.id,
           id: taskDef.id,
           description: taskDef.description,
@@ -1695,18 +1902,25 @@ export class ApplicationService implements OnModuleInit {
           timeout: taskDef.timeout || manifest.timeout,
           requirements: taskDef.requirements,
           env: taskDef.env,
-          applicationId: app.id,
+          applicationId: appId,
+          ...(includeGlue
+            ? {
+                glueSource: taskDef.glueSource,
+                glueLanguage: taskDef.glueLanguage,
+              }
+            : {}),
         } as any);
-        count++;
+        count += 1;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        // LANG-ERR-01（D 项）：同上处的判据（按码优先、文本兜底）。
         if (isTaskAlreadyExistsError(err)) {
           this.logger.warn(
             `Task "${taskDef.id || taskDef.name}" already exists, skipping`,
           );
         } else {
-          this.logger.error(`Failed to register task: ${msg}`);
+          this.logger.error(
+            `Failed to register task "${taskDef.name}": ${msg}`,
+          );
         }
       }
     }

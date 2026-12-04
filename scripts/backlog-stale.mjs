@@ -15,6 +15,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
+import { isMainEntry } from "./lib/script-entry.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const DOC = join(ROOT, "docs/AGENT-SWARM-PLAYBOOK.md");
@@ -62,6 +64,7 @@ function main(argv) {
   return 0; // 清单工具：发现陈旧条目不是"失败"，交给人工处置
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// isMainEntry 两侧 realpath 归一（原写法在 tmpdir/软链调用下恒假 ⇒ 清单工具静默空转）。
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

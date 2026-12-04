@@ -14,6 +14,7 @@ import {
 } from './dead-letter-sidecar';
 // 本轮协议 SSOT 补全：回调载荷的协议闸由 protocol.json 生成（勿手改产物）。
 import { CallbackPayloadSchema } from './generated/protocol.schemas';
+import { getDispatchAttemptSeq } from './callback-attemptseq';
 
 /**
  * NETOPT-4：回调落盘原子化——先写 `<目标>.tmp` 再 renameSync 到位。
@@ -117,6 +118,12 @@ export interface CallbackRequest {
   result?: Record<string, unknown>;
   /** OBS-01: dispatch 请求携带的 W3C traceparent（admin 追踪开启时存在）。 */
   traceparent?: string;
+  /**
+   * 派发时的尝试世代（admin claim 时写入 dispatch payload 顶层）。执行器在
+   * accept 阶段记入上下文，终态回调原样回传；旧中台不派该键 ⇒ 这里始终
+   * undefined、回调体不新增该键（不写 null），行为与引入前逐字节一致。
+   */
+  attemptSeq?: number;
 }
 
 const callbackQueue: CallbackRequest[] = [];
@@ -174,9 +181,14 @@ let persistenceSequence = 0;
 // 不可达、回调只能排队）。node 原固定 1s 间隔（5 轮≈1min）→ 改为 base 5s 指数
 // 退避 cap 600s、轮数上限 150，实算时长预算：
 //   Σ_{k=0..149} min(5s·2^k, 600s) = 635s + 143×600s = 86435s ≈ 24.0h
-// （python 侧 base 1s/cap 600s/150 轮 ≈ 1023s + 140×600s ≈ 23.6h，两侧同量级。）
+// （python 侧 R14/task-53 起同为 base 5s/cap 600s/150 轮 ≈ 24.0h，逐字同值；
+//  统一前 python 是 base 1s ≈ 23.6h，见下方常量注释。）
 export const CALLBACK_FILE_MAX_RETRIES = 150;
 // E-05: 持久化回调重发的指数退避门控（base 5s，cap 600s）——见上方注释。
+// R14/task-53：executor-python 的 CALLBACK_REPLAY_BACKOFF_BASE_SECONDS 已从
+// 1.0 改为 5.0 与本值统一（同一 POST /executions/callback、同一 150 轮 / cap
+// 600s 预算，语义逐字等价）。**不要再单方面改这一侧**：两侧值由
+// apps/executor-python/tests/test_cross_runtime_constant_parity.py 钉住。
 export const CALLBACK_REPLAY_BACKOFF_BASE_MS = 5_000;
 export const CALLBACK_REPLAY_BACKOFF_MAX_MS = 600_000;
 // 门控 base 抽成可注入变量：固定计时器套件（callback.sharding.spec.ts）把 base
@@ -226,9 +238,11 @@ function getDeadLetterDir(): string {
  */
 function withExecutorAddress(request: CallbackRequest): CallbackRequest {
   const fingerprint = getDeviceFingerprint();
+  const attemptSeq = getDispatchAttemptSeq(request.executionId);
   return {
     executorAddress: config.executorAddressPublic || config.executorAddress,
     ...(fingerprint ? { deviceFingerprint: fingerprint } : {}),
+    ...(attemptSeq !== undefined ? { attemptSeq } : {}),
     ...request,
   };
 }

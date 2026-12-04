@@ -3,6 +3,7 @@ import { Button, Card, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore, type AuthUser } from '../store/auth';
+import { homePathForRole } from '../routes/route-registry';
 import { authApi } from '../api/auth';
 import '../i18n';
 
@@ -104,7 +105,7 @@ export default function SsoCompletePage() {
       .me()
       .then((me) => setAuth(accessToken, refreshToken, { ...user, ...me }))
       .catch(() => undefined);
-    nav('/dashboard', { replace: true });
+    nav(homePathForRole(user?.role), { replace: true });
   }, [nav, setAuth, t]);
 
   const hintInfo = error ? resolveErrorHint(error) : null;

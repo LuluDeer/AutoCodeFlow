@@ -137,6 +137,19 @@ logger = logging.getLogger(__name__)
 # Settings.package_download_max_bytes 的字段注释。
 PACKAGE_DOWNLOAD_MAX_BYTES_DEFAULT = 200 * 1024 * 1024
 
+# R19/task-79：死信文件在盘上的**最大存活天数**（30 天）——与 admin
+# `apps/admin-api/src/common/utils/executor-numeric-contract.util.ts` 和 node
+# `apps/executor-node/src/config.ts` 的 `DEAD_LETTER_TTL_MAX_DAYS` **同名同值**，
+# 三处是同一份跨端契约（admin 侧还导出 `clampDeadLetterTtlDays` 作为逐字规格）。
+#
+# 为什么磁盘 TTL 必须受它约束：admin 的 `GET /executors/:address/terminal-states`
+# 只回查 30 天（`TERMINAL_STATES_MAX_LOOKBACK_MS` 由该值派生），而执行器的死信
+# 文件（`<work_dir>/callbacks/dead-letter`）由 `disk_cleanup_ttl_days` 清扫
+# （node 侧对应 `LOG_RETENTION_DAYS`）。TTL 配到 >30d ⇒ 死信活得比查询窗口长，
+# 永远对不上账：既回收不掉，运维在 admin 侧也看不见它。R19 方案 C 与 node 一致
+# 取「钳制 + warn」而非拒绝启动（两侧都是活性优先）。
+DEAD_LETTER_TTL_MAX_DAYS = 30
+
 
 class Settings(BaseSettings):
     # Do not echo rejected environment values: registry credentials must not
@@ -289,7 +302,65 @@ class Settings(BaseSettings):
     # = max(1, LOG_RETENTION_DAYS || 7) and the sweep runs every 6h; python
     # adds a deferred first sweep so a fresh boot doesn't scan+delete while
     # executions from the previous process may still be recovering).
+    # R19/task-79：默认 7d 不变，但可配域从 [1, ∞) 收紧到 [1, 30]——上界即
+    # `DEAD_LETTER_TTL_MAX_DAYS`（见下方 validator 与模块级注释）。
     disk_cleanup_ttl_days: int = 7
+
+    @field_validator('disk_cleanup_ttl_days', mode='before')
+    @classmethod
+    def _clamp_disk_cleanup_ttl_days(cls, value: object) -> int:
+        """把 `DISK_CLEANUP_TTL_DAYS` 钳到 ``[1, DEAD_LETTER_TTL_MAX_DAYS]``。
+
+        R19/task-79：此前该字段**没有任何 validator**，`maintenance.py` 只做
+        ``max(1, ...)`` ⇒ 可配到 ``[1, ∞)``；而 admin 的死信对账窗口有 30d 硬钳
+        （`executor.controller.ts` 的 terminal-states `since` 钳位，由
+        `TERMINAL_STATES_MAX_LOOKBACK_MS` 派生）。死信文件活得比查询窗口长就
+        永远对不上账。node 侧已用同口径修好 `LOG_RETENTION_DAYS`，本函数与之
+        逐条对齐（admin `clampDeadLetterTtlDays` 是双方共同的逐字规格）：
+
+          * 空串 / 非数字（`abc`）→ 默认 7d（`parseInt` 得 NaN ⇒ fallback）；
+          * `0` / 负数 → 1d（0 会让清扫停摆、负值等于「删除一切」）；
+          * `7` → 7d（默认档，**不** warn）；
+          * `> 30` → 钳到 30d 并 ``logger.warning`` **一次**（说明原因）。
+
+        解析取 ``parseInt`` 的**前缀**口径（`"31abc"` → 31、`"7.9"` → 7），不用
+        `int()` 的严格口径——两端必须对同一份 env 得到同一个天数。
+        ``mode='before'``：pydantic 默认的 int 强转会先把 `abc` 变成
+        ValidationError（执行器直接起不来），而契约要求回落默认（活性优先，
+        与 node `envInt` 同语义）。
+        """
+        raw = value
+        if isinstance(value, bool):
+            # bool 是 int 子类（True 会被当 1 天，等于「一启动就清空工作目录」）。
+            value = None
+        elif isinstance(value, (int, float)):
+            value = int(value)  # Math.trunc 同语义
+        elif isinstance(value, str):
+            match = re.match(r'[+-]?\d+', value.strip())
+            value = int(match.group(0)) if match else None
+        else:
+            value = None
+        if value is None:
+            fallback = cls.model_fields['disk_cleanup_ttl_days'].default
+            logger.warning(
+                'DISK_CLEANUP_TTL_DAYS=%r 不是整数，回落默认 %sd（与 admin '
+                'clampDeadLetterTtlDays 的 parseInt/NaN 口径一致）',
+                raw,
+                fallback,
+            )
+            return fallback
+        if value > DEAD_LETTER_TTL_MAX_DAYS:
+            logger.warning(
+                'DISK_CLEANUP_TTL_DAYS=%sd 超过死信对账窗口上限 %dd（admin '
+                'terminal-states 只回查 %dd）——已钳到 %dd，否则死信会活得比'
+                '查询窗口长、永远对不上账',
+                value,
+                DEAD_LETTER_TTL_MAX_DAYS,
+                DEAD_LETTER_TTL_MAX_DAYS,
+                DEAD_LETTER_TTL_MAX_DAYS,
+            )
+        return min(max(value, 1), DEAD_LETTER_TTL_MAX_DAYS)
+
     disk_cleanup_interval_seconds: int = 6 * 60 * 60
     disk_cleanup_initial_delay_seconds: int = 600
     # P2/L-2: 磁盘水位红线（对齐 node config.diskWarnPercent /
@@ -485,8 +556,11 @@ class Settings(BaseSettings):
     # memory 用 RLIMIT_AS（地址空间字节数）：`a=[0]*10**10` 类任务在**子进程**
     # 内 OOM，而不是拖垮执行器上所有并发任务。0 = 不设该限。
     task_memory_limit_mb: int = 2048
-    # CPU 秒数上限；0 = 回落为「任务超时 + 60s 宽限」（任务超时本身会 kill，
-    # 这里是防 timeout 未生效的第二道保险）。
+    # CPU 秒数上限；0 = 回落为「墙钟 × 4 + 60s」（sandbox.derive_cpu_limit_seconds，
+    # 与 node 侧 process-rlimits.ts 同源同默认值；任务超时本身会 kill，这里是防
+    # timeout 未生效的第二道保险）。口径：RLIMIT_CPU 计本进程含其全部线程累计的
+    # CPU 秒、**不含**已 wait 的子进程 CPU——旧口径「超时 + 60s」会让 4 路线程并行
+    # 的任务在墙钟超时前被 SIGKILL（审计 2026-12-01 / executor-runtime 发现 6）。
     task_cpu_limit_seconds: int = 0
     # 单文件写上限（MB）；0 = 不设。防止任务把磁盘写爆（日志另有独立上限）。
     task_fsize_limit_mb: int = 4096

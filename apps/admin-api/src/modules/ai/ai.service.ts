@@ -1,8 +1,19 @@
-import { Injectable, Logger } from "@nestjs/common";
+/**
+ * ALLOW: ADR-044 provider.use 出域硬开关（deny 名单/审计/视图标记）使本文件非注释行 927>900；
+ * 出域判据与审计已外提 ai-egress.util.ts，剩余为不可再拆的接线；size-caps 绝对基线上限 98 已满。
+ */
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import axios from "axios";
 import * as nodeCron from "node-cron";
 import { SystemConfigService } from "../config/config.service";
+import { AuditService } from "../audit/audit.service";
+import {
+  isDeniedForUse,
+  parseDeniedProviderIds,
+  providerDeniedAuditDetail,
+  type ProviderViewWithDeny,
+} from "./ai-egress.util";
 // 与任务写边界同一份 cron 规范化（裸 n/step 等价改写），语法口径不漂移
 import { normalizeCron5Field } from "../task/cron-normalize.util";
 import {
@@ -23,7 +34,19 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PROMPT_DATA_HEADER, tagDelimited } from "./prompt-guard";
-import { parseSseFrames, parseStreamDelta } from "./ai-sse";
+import {
+  consumeOpenAiSseStream,
+  type MultimodalStreamHandlers,
+} from "./ai-stream.util";
+import {
+  AI_TEST_PROBE_PROMPT,
+  AI_TEST_PROBE_TOOLS,
+  classifyAiTestError,
+  formatTestPreview,
+  routeReasonToErrorCode,
+  type TestAiProviderOptions,
+  type TestAiProviderResult,
+} from "./ai-provider-test.util";
 import { recordRuntime } from "../metrics/runtime-metrics-entry";
 import {
   isTruncatedFinish,
@@ -31,6 +54,7 @@ import {
   normalizeToolCalls,
 } from "./llm-response";
 import {
+  isModelAllowed,
   legacyProviders,
   normalizeProviderEntry,
   parseProvidersJson,
@@ -51,6 +75,7 @@ import {
   type RouteOverride,
   type RouteResolution,
 } from "./ai-route";
+import { parseProviderModelVariant } from "./provider-ref";
 
 // ═══════════════════════════════════════════════════════════════════
 // P1（agent-and-deployment）：多模态消息契约
@@ -102,10 +127,11 @@ export interface MultimodalRequest {
   toolChoice?: "auto" | "none";
   /**
    * 用途 → 决定路由与参数（注册表 + `ai.routes.<purpose>.*`）：
+   *   · `analysis`——失败日志/健康/排程分析（连通性自检也可指定）；
    *   · `agent`（默认）——Agent 推理 / 执行器 relay，要求 tool-calling 面；
    *   · `video`——视频理解（转 SOP），要求该 provider 声明支持视频。
    */
-  purpose?: "agent" | "video";
+  purpose?: AiPurpose;
   /**
    * 覆盖本次调用的 provider id（设置页"用这个模型做视频分析"的直接选择）。
    * 只影响这一次调用，不改 `ai.routes.*` 的持久化配置。
@@ -202,6 +228,8 @@ export class AiService {
   constructor(
     private config: ConfigService,
     private systemConfig: SystemConfigService,
+    // ADR-044：出域 deny 审计（末尾 @Optional，缺席时 fail-open 不崩）
+    @Optional() private readonly audit?: AuditService | null,
   ) {
     this.secretsCrypto = new SecretsCryptoService(config);
   }
@@ -581,15 +609,32 @@ export class AiService {
   }
 
   /** 解析某个用途的生效路由（未启用/能力不符都如实返回原因）。 */
+  /**
+   * ADR-044 / provider.use：中台 managed 出域 deny 名单（system_configs）。
+   * fail-open：读不到/畸形一律视为空名单（不把所有 provider 都 deny），
+   *  deny 语义由 resolveAiRoute 的 restrict 分支强制，项目 allow 不可推翻。
+   */
+  private async loadDeniedProviders(): Promise<readonly string[]> {
+    try {
+      return parseDeniedProviderIds(
+        (await this.systemConfig.findOne("ai.provider.use.denied"))?.value,
+      );
+    } catch {
+      return [];
+    }
+  }
+
   private async routeFor(
     purpose: AiPurpose,
     providerOverride?: string,
   ): Promise<RouteResolution> {
-    const [{ entries, keys }, globalProvider, prefix] = await Promise.all([
-      this.loadProviders(),
-      this.getAiConfig("provider", "disabled"),
-      Promise.resolve(`routes.${purpose}`),
-    ]);
+    const [{ entries, keys }, globalProvider, prefix, deniedProviderIds] =
+      await Promise.all([
+        this.loadProviders(),
+        this.getAiConfig("provider", "disabled"),
+        Promise.resolve(`routes.${purpose}`),
+        this.loadDeniedProviders(),
+      ]);
 
     const [provider, model, maxTokens, timeoutMs, temperature] =
       await Promise.all([
@@ -601,14 +646,29 @@ export class AiService {
       ]);
 
     const requested = (providerOverride ?? "").trim();
+    // N13 续：请求级引用支持方案卡形态 `provider/model#variant`。纯 provider id
+    // （如 "qwen"）不含 `/#`，不拆分，行为逐字不变；含 `/` 或 `#` 的交给
+    // provider-ref 的纯函数拆分。畸形引用解析为 null，原串保留给 resolveAiRoute
+    // 按 unknown_provider 拒绝——不猜、不回落、不改写配置覆盖。
+    const ref = /[/#]/.test(requested)
+      ? parseProviderModelVariant(requested)
+      : null;
+    const requestedProvider = ref?.provider ?? requested;
+    const refModel = ref?.model;
+    const refVariant = ref?.variant;
+
     const override: RouteOverride = {
       // 请求级覆盖 > 配置覆盖 > 全局缺省（顺序即优先级）
       ...(requested
-        ? { provider: requested }
+        ? { provider: requestedProvider }
         : provider.trim()
           ? { provider: provider.trim() }
           : {}),
-      ...(model.trim() ? { model: model.trim() } : {}),
+      ...(refModel
+        ? { model: refModel }
+        : model.trim()
+          ? { model: model.trim() }
+          : {}),
       ...(numOrUndefined(maxTokens) !== undefined
         ? { maxTokens: numOrUndefined(maxTokens) }
         : {}),
@@ -618,28 +678,66 @@ export class AiService {
       ...(numOrUndefined(temperature) !== undefined
         ? { temperature: numOrUndefined(temperature) }
         : {}),
+      ...(refVariant !== undefined ? { variant: refVariant } : {}),
     };
 
-    return resolveAiRoute({
+    const resolved = resolveAiRoute({
       purpose,
       globalProvider,
       providers: entries,
       keys,
       override,
+      deniedProviderIds,
     });
+
+    // ADR-044：出域 deny 写审计（fail-open 只 warn，detail 不含密钥）。
+    if (resolved.status === "error" && resolved.reason === "provider_denied") {
+      void this.audit
+        ?.log({
+          action: "capability.provider_denied",
+          resource: "ai_provider",
+          resourceId: (override.provider ?? "").trim().toLowerCase(),
+          detail: providerDeniedAuditDetail(override.provider ?? "", purpose),
+          result: "failure",
+        })
+        .catch((err) => this.logger.warn(`deny 审计失败：${String(err)}`));
+    }
+
+    // N13 模型硬策略闸门：resolveAiRoute 只负责选路，白/黑名单与
+    // modelEnabled 由 isModelAllowed 判定（唯一实现在 ai-providers.ts）。
+    // fail-closed：拒绝就抛给调用方，不静默回落其它模型，也不偷偷改走别的
+    // provider——管理员显式 providerOverride 选中被拒模型时同样得看到拒绝。
+    // resolved.status === "ok" 时 entry 必然存在；找不到也按拒绝处理。
+    if (resolved.status === "ok") {
+      const entry = entries.find((p) => p.id === resolved.route.provider);
+      if (!entry || !isModelAllowed(entry, resolved.route.model)) {
+        throw new AppError(ErrorCode.AI_PROVIDER_INVALID, {
+          detail:
+            `provider「${resolved.route.provider}」的模型「${resolved.route.model}」` +
+            "被模型策略拒绝（黑名单/白名单/模型开关），请检查 AI 设置",
+        });
+      }
+    }
+
+    return resolved;
   }
 
   /** 供设置页显示：注册表条目 + 每个条目是否已配密钥（永不回传密钥值）。 */
   async listProviderViews(): Promise<{
-    providers: Array<AiProviderEntry & { hasApiKey: boolean; legacy: boolean }>;
+    providers: Array<AiProviderEntry & ProviderViewWithDeny>;
     errors: string[];
   }> {
-    const { entries, keys, legacy, errors } = await this.loadProviders();
+    const [{ entries, keys, legacy, errors }, denied] = await Promise.all([
+      this.loadProviders(),
+      this.loadDeniedProviders(),
+    ]);
+    const deniedSet = new Set(denied);
     return {
       providers: entries.map((e) => ({
         ...e,
         hasApiKey: !!keys[e.id],
         legacy,
+        deniedForUse: isDeniedForUse(e.id, deniedSet),
       })),
       errors,
     };
@@ -1006,6 +1104,9 @@ export class AiService {
       body.tools = req.tools;
       body.tool_choice = req.toolChoice ?? "auto";
     }
+    if (route.reasoningEffort !== undefined) {
+      body.reasoning_effort = route.reasoningEffort;
+    }
     if (req.responseFormat) {
       body.response_format = { type: req.responseFormat };
     }
@@ -1070,7 +1171,7 @@ export class AiService {
    */
   async chatMultimodalStream(
     req: MultimodalRequest,
-    handlers: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+    handlers: MultimodalStreamHandlers = {},
   ): Promise<MultimodalResponse> {
     const purpose: AiPurpose = req.purpose ?? "agent";
     const resolved = await this.routeFor(purpose, req.provider);
@@ -1100,6 +1201,13 @@ export class AiService {
       stream_options: { include_usage: true },
     };
     if (route.temperature !== undefined) body.temperature = route.temperature;
+    if (req.tools && req.tools.length > 0) {
+      body.tools = req.tools;
+      body.tool_choice = req.toolChoice ?? "auto";
+    }
+    if (route.reasoningEffort !== undefined) {
+      body.reasoning_effort = route.reasoningEffort;
+    }
     if (req.responseFormat) body.response_format = { type: req.responseFormat };
 
     const r = await axios.post(`${route.baseUrl}/chat/completions`, body, {
@@ -1112,64 +1220,26 @@ export class AiService {
       ...pinCfg,
     });
 
-    let content = "";
-    let usage: { tokensIn: number; tokensOut: number; cachedTokens?: number } =
-      {
-        tokensIn: 0,
-        tokensOut: 0,
-      };
+    const streamed = await consumeOpenAiSseStream(
+      r.data as NodeJS.ReadableStream,
+      handlers,
+    );
 
-    await new Promise<void>((resolve, reject) => {
-      const stream = r.data as NodeJS.ReadableStream;
-      let buffer = "";
-      const onData = (chunk: Buffer | string) => {
-        buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        let parsedFrames: ReturnType<typeof parseSseFrames>;
-        try {
-          parsedFrames = parseSseFrames(buffer);
-        } catch (err) {
-          reject(err);
-          return;
-        }
-        buffer = parsedFrames.rest;
-        for (const frame of parsedFrames.frames) {
-          let delta: ReturnType<typeof parseStreamDelta>;
-          try {
-            delta = parseStreamDelta(frame.data);
-          } catch (err) {
-            // 流内错误帧：如实上抛（调用方据此报错，而不是当成"模型没说话"）
-            reject(err);
-            return;
-          }
-          if (!delta) continue;
-          if (delta.usage) usage = delta.usage;
-          if (delta.text) {
-            content += delta.text;
-            try {
-              handlers.onDelta?.(delta.text);
-            } catch {
-              // 下游（HTTP 连接）断了不该中断已产生的推理——继续收完
-            }
-          }
-        }
-      };
-      stream.on("data", onData);
-      stream.on("end", () => resolve());
-      stream.on("error", (err: Error) => reject(err));
-    });
-
-    if (usage.tokensIn > 0) {
+    if (streamed.usage.tokensIn > 0) {
       recordRuntime("autoflow_ai_cache_lookup_total", {
-        result: usage.cachedTokens ? "hit" : "miss",
+        result: streamed.usage.cachedTokens ? "hit" : "miss",
       });
     }
 
     return {
-      content,
+      content: streamed.content,
+      ...(streamed.toolCalls ? { toolCalls: streamed.toolCalls } : {}),
       usage: {
-        tokensIn: usage.tokensIn,
-        tokensOut: usage.tokensOut,
-        ...(usage.cachedTokens ? { cachedTokens: usage.cachedTokens } : {}),
+        tokensIn: streamed.usage.tokensIn,
+        tokensOut: streamed.usage.tokensOut,
+        ...(streamed.usage.cachedTokens
+          ? { cachedTokens: streamed.usage.cachedTokens }
+          : {}),
       },
       model: route.model,
       provider: route.provider,
@@ -1261,5 +1331,77 @@ export class AiService {
     const entry = entries.find((e) => e.id === global);
     if (!entry || entry.transport !== "openai") return false;
     return !!keys[entry.id]?.trim();
+  }
+
+  /**
+   * 连通性自检：按指定 provider / purpose 实测一次真实推理（不吞真实错误）。
+   *
+   * 空参数时走显式指定的 purpose（缺省使用 agent）与默认路由，保持旧
+   * POST /ai/test「用当前配置探一下」的兼容语义；`testTools` 未指定用途时
+   * 默认按 agent 路由，因为只有 agent 用途保证工具调用面。
+   */
+  async testProvider(
+    options: TestAiProviderOptions = {},
+  ): Promise<TestAiProviderResult> {
+    const purpose: AiPurpose = options.purpose ?? "agent";
+    const started = Date.now();
+    const base: TestAiProviderResult = {
+      ok: false,
+      provider: null,
+      model: null,
+      purpose,
+      latencyMs: 0,
+      message: "",
+      errorCode: null,
+      preview: null,
+    };
+
+    try {
+      const resolved = await this.routeFor(
+        purpose,
+        options.providerId?.trim() || undefined,
+      );
+      if (resolved.status === "error") {
+        return {
+          ...base,
+          errorCode: routeReasonToErrorCode(resolved.reason),
+          message: sanitizeSecrets(resolved.message),
+          latencyMs: Date.now() - started,
+        };
+      }
+      const route = resolved.route;
+      const request: MultimodalRequest = {
+        purpose,
+        messages: [{ role: "user", content: AI_TEST_PROBE_PROMPT }],
+        ...(options.testTools
+          ? { tools: AI_TEST_PROBE_TOOLS, toolChoice: "auto" as const }
+          : {}),
+      };
+      const res: MultimodalResponse = options.testStreaming
+        ? await this.chatMultimodalStream(request)
+        : await this.chatMultimodal(request);
+      const preview = formatTestPreview(res.content, res.toolCalls);
+      const ok =
+        res.content.trim().length > 0 || (res.toolCalls?.length ?? 0) > 0;
+      return {
+        ...base,
+        ok,
+        provider: route.provider,
+        model: route.model,
+        latencyMs: Date.now() - started,
+        message: ok
+          ? "模型连通性测试通过"
+          : "模型返回空内容（接入可能不可用，请检查配置或日志）",
+        preview,
+      };
+    } catch (err) {
+      const classified = classifyAiTestError(err);
+      return {
+        ...base,
+        latencyMs: Date.now() - started,
+        errorCode: classified.errorCode,
+        message: classified.message,
+      };
+    }
   }
 }

@@ -17,22 +17,43 @@
 //    且部分页面仍有硬编码中文，故中文用户与英文用户都不应看到裸 key（由
 //    i18n-source-guard.test.ts 钉住「源码用到的 key 必须存在于字典」）。
 //
-// F-42（UIUX 审计 P1-3）：en 改为**静态 import 同步注册**，取代 2026-09-18
-// 网络性能审计「en 按需分包」的决策。原因：动态包让 initI18n 必须 await 其落定
-// 后才能 i18n.init，而 React 树在模块求值后立即挂载——这段异步窗口里组件拿着
-// **未初始化**的 i18next 渲染，真机出现两类竞态形态：冷启动 EN 侧边栏整块回退
-// 中文（fallbackLng 兜底）或直接渲染原始 key；运行时切 EN 也在全站 17 个页面
-// 复现 raw key（侧边栏 buildMenuItems 的 nav.* 全部裸奔）。en/zh 两包都很小
-// （en 产物 ~140KB raw / ~40KB gzip），正确性优先：同步注册后 init 无 await、
-// 模块求值完成时双语资源已就位，竞态窗口物理消失；代价是 en 并入主 chunk
-// （zh 用户多下载约 40KB gzip）。若未来确需恢复拆分，**必须**同时给挂载树加
-// i18n ready 门控（等 isInitialized 再渲染），禁止「裸 async init + 立即渲染」
-// 的组合再次出现。
+// ── 历史决策与本次修正（F-42 → F1）────────────────────────────────────────
+// F-42（UIUX 审计 P1-3）曾把 en 改为**静态 import 同步注册**，理由是正确的：动态
+// 包会让 `initI18n` 必须 await，而 React 树在模块求值后立即挂载，这段异步窗口里
+// 组件拿**未初始化**的 i18next 渲染 ⇒ 冷启动 EN 侧边栏整块回退中文、运行时切 EN
+// 在 17 个页面复现裸 key。F-42 的注释同时写「en/zh 两包都很小（en 产物 ~140KB raw /
+// ~40KB gzip）」——F1（web-perf 2026-12-01，P0）实测**该前提已过期 6 倍**：
+// 拆分前两词典合计 4,623 键 / 195.3 KB gz / 占首屏 31.6%（`i18n-*.js` 单件
+// 853 KB raw / 258 KB gz 是首屏最大单项）。
+//
+// F1 的修法**不放弃 F-42 的正确性结论**，而是把它拆成两半：
+//   ① 首屏所需词条（壳层 717 键：登录页 / 导航 / 错误边界 / 加载态 / 后端错误码）
+//      —— 仍然**同步静态 import**（`locales/groups/shell`），init 无 await，
+//      模块求值完成时 shell 已就位 ⇒ F-42 记录的竞态窗口在首屏**物理消失**。
+//   ② 其余 32 个单元 —— 在**路由级**由 `RouteI18nGate` 先 await 装载再渲染
+//      （Suspense 的 throw-promise，fallback 是既有 PageFallback 骨架屏，不是
+//      裸 key），且 zh/en **同时**装载 ⇒ 页面内切语言恒为同步。
+// 因此「禁止裸 async init + 立即渲染」这条纪律依旧成立：init 仍然同步，只是
+// **首屏词条集合**从全量收敛为 shell；异步部分被隔离在路由边界内。
+//
+// 单元划分 / 每个单元的键数与字节 / 键完整性守卫见：
+//   · src/locales/groups/**（33 个单元，zh+en 成对，键集互不相交且并集==拆分前全量）
+//   · src/i18n/units.generated.ts（单元 → 动态 import 加载器）
+//   · src/i18n/units.ts（装载器 + 幂等/去重）
+//   · src/i18n/RouteI18nGate.tsx（路由级渲染前 await）
+//   · __tests__/i18n-route-units.test.ts（键完整性 / 路由覆盖 / 装载器语义守卫）
+//   · __tests__/first-paint-no-unused-vendor.test.ts（首屏字节 + 单元 chunk 双语守卫）
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-import zh from '../locales/zh';
-import en from '../locales/en';
+// F1：首屏同步词条（717 键 / ≈37 KB gz，含 err.* 440 键）——**只有这一份**进 entry。
+// ⚠️ 这里**不要**再 `import zh from '../locales/zh'`（全量 barrel）：实测 rolldown 会
+// 保留该静态边（zh 的 33 个单元文件因此被提成共享 chunk 并重新进 modulepreload，
+// 首屏 modulepreload 从 24 条涨到 57 条，gzip 反而 +22 KB）。测试/开发需要的全量
+// 字典改由 `./register-full-dictionary` 在 **test-setup** 里注册（不进生产图）。
+import shellEn from '../locales/groups/shell.en';
+import shellZh from '../locales/groups/shell.zh';
+import { markAllUnitsLoaded } from './units';
 
 export const STORAGE_KEY = 'autoflow-lang';
 
@@ -89,9 +110,11 @@ export function setLanguage(lng: 'zh' | 'en'): Promise<unknown> {
   } catch {
     /* 持久化失败不阻断切换 */
   }
-  // F-42：双语资源已随入口同步注册，切换恒为同步 changeLanguage——不再存在
+  // F1：当前页面渲染所需的单元**一定**已在该页面渲染前装载完毕，且每个单元
+  // zh/en 同块注册（groups/bundle/*），因此切换恒为同步 changeLanguage——不存在
   // 「addResourceBundle 落定前 changeLanguage 已被消费」的时序，也无需
-  // hasResourceBundle 分支（运行时切语言出现 raw key 的根因即在此）。
+  // hasResourceBundle 分支。切到**尚未进过的页面**时，那个页面的 RouteI18nGate
+  // 会在渲染前把它的 unit 双语一起装好。
   return i18n.changeLanguage(lng);
 }
 
@@ -114,23 +137,34 @@ function applyDocumentLang(lng: string | null | undefined): void {
 }
 
 /**
- * F-42：双语资源**同步注册**。init 在模块求值期完成（无 await，i18next 纯
- * 内联资源时 isInitialized 同步置位）——首个组件渲染前资源已就绪，冷启动
- * EN / 运行时往返切换都不再有 raw key 或整块错语窗口。
+ * F1：是否跑在 **vitest** 形态（生产构建与 `vite dev` 均为 false，define 替换后
+ * 是常量，分支不可达且不引用任何词条模块）。
+ *
+ * 唯一用途：把单元装载表标记为「全部就绪」——测试里全量词条由
+ * `./register-full-dictionary`（test-setup 调用）一次性注册进同一实例，因此
+ * RouteI18nGate 不该再悬停等待（那些用例不经过路由）。
+ *
+ * 刻意**不**把 `DEV` 也算进来：`vite dev` 下要和生产保持同一条路径
+ * （shell + 路由级 gate），否则手工验证时看不到真实的按需装载行为。
+ */
+const USE_FULL_DICTIONARY: boolean = import.meta.env.MODE === 'test';
+
+/**
+ * F-42/F1：**首屏词条同步注册**。init 在模块求值期完成（无 await，i18next 纯
+ * 内联资源时 isInitialized 同步置位）——首个组件渲染前 shell 词条已就绪，
+ * 冷启动 EN / 首屏往返切换都不再有 raw key 或整块错语窗口。
  */
 function initI18n(): void {
   const lng = detectLanguage();
   void i18n.use(initReactI18next).init({
-    resources: {
-      zh: { translation: zh },
-      en: { translation: en },
-    },
+    resources: { zh: { translation: shellZh }, en: { translation: shellEn } },
     lng,
     fallbackLng: 'zh',
     returnEmptyString: true, // i18next 27 默认改为 false；保留蓄意留白列头（如 execs.col.action=''）不回退显示 raw key
     interpolation: { escapeValue: false }, // React 已转义，无需 i18next 二次转义
     react: { useSuspense: false },
   });
+  if (USE_FULL_DICTIONARY) markAllUnitsLoaded();
   applyDocumentLang(lng);
   i18n.on('languageChanged', applyDocumentLang);
 }

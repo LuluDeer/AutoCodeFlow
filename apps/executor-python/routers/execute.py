@@ -43,7 +43,11 @@ from config import settings
 from device_identity import get_device_fingerprint
 from execution_callback_token import CALLBACK_TOKEN_GRACE_SECONDS, create_execution_callback_token
 from manifest import load_manifest, merge_task_with_manifest
-from artifacts import gather_artifacts_for_callback, artifacts_dir_for
+from artifacts import (
+    gather_artifacts_for_callback,
+    artifacts_dir_for,
+    SAFE_EXECUTION_ID_RE,
+)
 # R5b（部署模型评审 2026-10-23 §九 9.4-5b）：zip 包字节缓存——同 URL 的包
 # 第二次执行零下载（审查/解压照常每次执行，缓存只省下载）。_download_package
 # 经参数传入 pkg_cache.download_with_cache（未命中时逐字节沿用既有下载链）。
@@ -80,6 +84,10 @@ from generated.protocol_schemas import (
     KillResponse as ProtocolKillResponse,
     CallbackPayload as ProtocolCallbackPayload,
 )
+# FR-CLS（失败归因单轨化）：执行器侧分类器只保留**一处事实源**——契约生成物。
+# `classify(parts, 'executor')` 返回码或 None；None = 让位给 admin inferFailureReason，
+# 回调必须省略 failureReason 字段（不能压成 unknown）。
+from generated.failure_classifier import classify as _classify_failure_reason
 # RT-LOG: Import log stream pusher for real-time log streaming
 try:
     from log_stream_pusher import LogStreamPusher
@@ -493,6 +501,30 @@ def _kill_process_tree_sync(proc) -> None:
 _PREPARE_REAP_TIMEOUT_SECONDS = 5.0
 
 
+class _StructuredPrepareTimeout(subprocess.TimeoutExpired):
+    """prepare 阶段超时的结构化载体（git phase / rlimit launcher 显式 catch）。
+
+    两路出口同时保留归因，避免切到契约生成物后丢失这类**执行器已知**的信息：
+
+    * ``failure_reason``：回调构造点直接采用的结构化码（不经文本二次猜测）；
+    * ``__str__`` 前缀：生成物**本来就能识别**的 `git <verb> timed out` 骨架，
+      使 ``_refine_failure_reason(str(exc))`` 仍给出同一码。生成物规则零放宽。
+
+    异常仍是 ``subprocess.TimeoutExpired`` 的子类，既有测试断言（cmd / timeout /
+    "timed out after N seconds" 文案）逐条保持不变。
+    """
+
+    def __init__(self, cmd: list[str], timeout: float,
+                 failure_reason: str, classify_hint: str):
+        super().__init__(cmd, timeout)
+        self.failure_reason = failure_reason
+        self._classify_hint = classify_hint
+
+    def __str__(self) -> str:
+        base = super().__str__()
+        return f'{self._classify_hint}: {base}' if self._classify_hint else base
+
+
 def _run_prepare_cmd(cmd: list[str], limits, *, timeout: float):
     """P2-6 + EXEC-02: 在资源上限下运行一个 prepare 阶段的子进程（git）。
 
@@ -517,10 +549,11 @@ def _run_prepare_cmd(cmd: list[str], limits, *, timeout: float):
     （``lib/run-command.ts`` 的 ``killProcessTree``，git prepare 走
     ``routes/execute.ts`` 的 ``runCommand``）一直是整树杀，此处逐条对齐。
 
-    超时**文案**与 ``subprocess.run`` 的既有形状保持逐字同义
-    （``Command '...' timed out after N seconds``，cmd 是未包装的真实命令），
-    故 ``_refine_failure_reason`` 的既有分类规则（``git…clone/fetch/checkout``
-    → git_fetch_failed，admin 侧兜底 timeout）不受影响。
+    超时**文案**保留 ``subprocess.run`` 的既有形状
+    （``Command '...' timed out after N seconds``，cmd 是未包装的真实命令）；
+    另在显式 catch 处加生成物本就认得的 ``git <verb> timed out`` 前缀并挂上
+    ``failure_reason`` 属性——git phase 超时是执行器已知的结构化归因，
+    切到契约生成物后仍须稳定归 ``git_fetch_failed``（不放宽生成物规则）。
     """
     wrapped = build_launcher_cmd(cmd, limits)
     spawn_kwargs = {} if sys.platform == 'win32' else {'start_new_session': True}
@@ -542,8 +575,13 @@ def _run_prepare_cmd(cmd: list[str], limits, *, timeout: float):
                 proc.pid, _PREPARE_REAP_TIMEOUT_SECONDS,
             )
         # 与 CalledProcessError 分支同款：异常里的 cmd 还原成未包装的真实命令
-        # （launcher 的 argv 是内部实现细节）。
-        raise subprocess.TimeoutExpired(cmd, timeout) from None
+        # （launcher 的 argv 是内部实现细节）。显式 catch 同时挂结构化码与
+        # 生成物可识别的 git <verb> timed out 骨架（契约既有 git phase 超时向量
+        # 同形），两路出口给出同一归因。
+        _verb = next((a for a in cmd if a in ('clone', 'fetch', 'checkout')), None)
+        _hint = f'git {_verb} timed out' if _verb else ''
+        raise _StructuredPrepareTimeout(
+            cmd, timeout, 'git_fetch_failed', _hint) from None
     if proc.returncode != 0:
         # 与改动前逐字同形：cmd 是未包装的真实命令，output/stderr 均为 None
         # （没有 capture，与 subprocess.run 未设 PIPE 时一致）。
@@ -564,8 +602,11 @@ def _git_checkout_to_locked(repo_url: str, cache_dir: Path, ref: str, dest: Path
         _quarantine_broken_cache(cache_dir)
     # P2-6：prepare 阶段的 git 子进程此前完全在资源上限之外——给 clone/fetch/
     # checkout 统一套与任务同款的 RLIMIT（POSIX；win32 返回 None 原样 spawn）。
-    # 预算按最长的单阶段超时取（clone 120s > fetch 60s > checkout 30/60s），
-    # CPU 兜底 = 预算 + 60s。
+    # 预算按最长的单阶段超时取（clone 120s > fetch 60s > checkout 30/60s）。
+    # CPU 兜底 = 预算 × 4 + 60s（发现 6 口径，见 sandbox.derive_cpu_limit_seconds）：
+    # RLIMIT_CPU 计的是**本进程含其全部线程**累计的 CPU 秒、不含已 wait 的子进程
+    # CPU，故按可并行度放宽，绝不早于墙钟触发。clone 120s → 540s（旧口径 180s）——
+    # 真正的天花板仍是各阶段自己的墙钟 timeout=，rlimit 只是第二道保险。
     _prep_limits = _prepare_rlimit_limits(_git_clone_timeout())
     if not cache_dir.exists():
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -617,166 +658,32 @@ logger = logging.getLogger(__name__)
 
 
 def _refine_failure_reason(message: str) -> Optional[str]:
-    """BUG-10：从 prepare/运行期异常文本归类细粒度 failureReason。
+    """把 prepare/运行期异常文本交给**契约生成物**归类细粒度 failureReason。
 
-    对齐 admin ExecutionFailureReason 与 node 侧 prepareFailureReason 的
-    细化规则：git 拉取 / 依赖安装（uv venv + uv pip install）/ 运行时缺失
-    （uv/git/python 可执行文件不存在）。返回 None 表示不设 reason，交给
-    admin 端 inferFailureReason 兜底（旧语义不变）。
+    入参形态不变：仍是调用方拼好的单个错误串（错误串 / 日志拼接串）。
+    判据本体已收敛到 ``generated/failure_classifier.py`` 的
+    ``classify(parts, 'executor')``——本函数只是一层保持旧调用点的薄适配器，
+    不再持有任何手写正则，避免执行器 / 中台 / node 三份判据各自漂移。
 
-    FR-08（python_task_multiversion）：新增 `interpreter_unavailable` 规则，
-    **必须排在依赖安装规则之前**。理由：解释器池缺版本时 uv 的原文是
-    ``uv venv failed: ... No interpreter found for Python 3.9 ...``——先撞上
-    dependency_install_failed 的正则就被误吞，用户看到"依赖装不上"而不是
-    "解释器取不到"，排查方向直接跑偏（AC-12a）。
+    None 语义（跨切片契约）：executor 阶段"我不知道"，回调**省略**
+    failureReason 字段，由 admin 的 inferFailureReason 兜底；绝不能压成
+    ``unknown`` 上报（那会把 admin 的兜底通道变成假签名）。
+
+    边界：归一是生成物的事（ASCII 小写、astral 折叠、sentinel 补齐）；
+    bwrap 启动失败的日志扫描仍走独立入口 ``_sandbox_startup_failure_reason``，
+    其文案由 run_task 在构造 errorMessage 时优先采用，本函数不重复扫描日志。
     """
     if not message:
         return None
-    # LANG-ZH-01（面向用户文字中文化）配套：本函数是**执行器侧自己的**分类器，
-    # 与 admin 的 inferFailureReason 各有一份判据（两侧独立发版）。执行器产出的
-    # 用户可见文案已中文化，故每条规则都**英中并列**——只留英文会让新文案全部
-    # 落到 None（TIMEOUT/INTERPRETER_UNAVAILABLE 这类语义会退化），只留中文则会让
-    # 存量日志/旧文案失配。与 node prepareFailureReason 同款纪律。
-    lowered = message.lower()
-    if re.search(
-        r"no interpreter found"
-        r"|no download found"
-        r"|interpreter .{0,80}(unavailable|not found)"
-        r"|interpreterunavailable"
-        # WS3 `InterpreterUnavailable.__str__` 的原文形状：
-        #   "Python 3.7 unavailable (not_downloadable): …"（改版前）
-        #   "Python 3.7 不可用（not_downloadable）：…"（LANG-ZH-01 中文化后）
-        # 以及 reason 取值表（CONTRACT.md §3.2 + uv_missing 扩展）。这两条让
-        # 原始异常文本即使没经过执行器的中文包装也能被正确归类。
-        #
-        # ⚠️ LANG-ZH-01 真实缺陷（本轮由执行器测试抓出，勿退回）：
-        # `interpreters.py` 的 `__str__` 中文化后用了**全角括号**「（…）」，
-        # 而本条原先把括号写死为 ASCII `\(…\)` 且只认英文 `unavailable` ——
-        # 于是 `_refine_failure_reason(str(exc))` 对**本仓自己抛出的**异常
-        # 返回 None（落 unknown），直接违背本函数 docstring 的承诺。
-        # 故 reason 支改为**括号无关** + 兼容中英两种骨架；`python \d+…不可用`
-        # 支覆盖裸版本号形态。类型判定 `_is_interpreter_unavailable()` 不受影响
-        # （它按异常类型判），坏的只是这条**字符串兜底**——而兜底正是给
-        # 「异常被包装成字符串后再分类」的路径（execute.py 的两处调用点）用的。
-        r"|python \d+(\.\d+)*( unavailable| not found| 不可用| 未找到)"
-        r"|[（(](not_downloadable|download_failed|download_timeout|mirror_unreachable|corrupt|uv_missing)[）)]"
-        r"|解释器.{0,40}(无法获取|不可用|未找到)",
-        lowered,
-    ):
-        return "interpreter_unavailable"
-    # LANG-ZH-01 缺口（本轮审计）：任务执行超时的**结构化归类**。
-    #
-    # 背景：`run_task` 的超时分支（下方 `except asyncio.TimeoutError`）产出的是
-    # `任务执行超时（600s）`（全角括号、中文），而本函数此前**没有任何 timeout
-    # 规则**——于是执行器自己判定的"超时"落回 None，回调不带 failureReason，
-    # 最终由 admin 的 `inferFailureReason` 按 `/timeout|超时/` 兜底成 TIMEOUT。
-    #
-    # 为什么仍要在这里补：① admin 的兜底是**文本匹配**，而 `timeout` 是唯一
-    # 可以被"用户文案改动"静默摧毁的语义——一旦文案里不再出现"超时"二字
-    # （如改成"执行超过了 {{n}} 秒"），admin 会落到 UNKNOWN，用户看到
-    # 「未知原因」，且 timeout 的可重试语义（RETRYABLE_ERROR_OPTIONS）随之后移。
-    # ② 执行器是**唯一**知道自己有无挂超时定时器的一方（timeout=0 不限时），
-    # 结构化上报比让 admin 猜更诚实——与 node 侧同款纪律（见 node
-    # prepareFailureReason 的 timeout 规则）。
-    #
-    # 位置：**必须在 git / dependency 规则之前**。理由是这两条规则很宽——
-    # 一个 git clone 超时的任务，uv/git 的原文里常同时出现 "timed out" 与
-    # "clone" 字样，后置会让"任务超时"被误吞成 `git_fetch_failed`（用户被
-    # 指引去查仓库地址，而真实成因是超时预算太小）。interpreter_unavailable
-    # 仍排在最前（其原文含 "No interpreter found"，不可能被本条抢走）。
-    #
-    # ⚠️ 判据必须**锚定在"任务本身超时"**，绝不能收任何泛化的 "timed out"：
-    # `uv venv timed out after 600s` / `git fetch timed out` 是**阶段预算**超时，
-    # 语义是"依赖装不上"/"代码拉不下来"，各自有更精确的分类（既有测试
-    # test_refine_failure_reason_dependency_variants 就以
-    # `uv venv timed out after 600s` → dependency_install_failed 钉住了这条）。
-    # 本条只认 `run_task` 自己产出的消息骨架 `任务执行超时（<n>s）`
-    # （execute.py 的 except asyncio.TimeoutError 分支）及其英文对等骨架。
-    if re.search(
-        r"任务执行超时"
-        r"|execution timed out"
-        r"|task execution timed out",
-        lowered,
-    ):
-        return "timeout"
-    # FR-08（zip 渠道）：包下载/体积/安全审查失败。`package_fetch_failed` 本就
-    # 在协议枚举里（executorReportable），此前执行器没有任何路径会产出它。
-    if re.search(
-        r"package download failed"
-        r"|package exceeds the"
-        r"|zip package rejected"
-        r"|packageurl"
-        r"|包下载失败|包体积超过|zip 包未通过安全检查|zip 包渠道不可用",
-        lowered,
-    ):
-        return "package_fetch_failed"
-    if "git" in lowered and (
-        re.search(r"git.{0,40}(clone|fetch|checkout)", lowered)
-        or re.search(r"'git'.{0,80}returned non-zero", lowered)
-    ):
-        return "git_fetch_failed"
-    if re.search(
-        r"uv (pip install|venv) (install )?failed|uv venv timed out|pip install failed"
-        r"|dependency installation failed"
-        r"|uv venv 执行失败|uv pip install 执行失败|uv venv 超时|依赖安装失败",
-        lowered,
-    ):
-        return "dependency_install_failed"
-    if re.search(
-        r"no such file or directory.{0,60}(uv|git|python3?)"
-        r"|spawn .*enoent|runtime.{0,20}not (supported|available)"
-        r"|runtime[^\n]{0,20}(不可用|缺失|未安装|未找到)"
-        # 双端一致性补口（本轮审计）：`不支持的 runtime：<x>`（run_task 的 runtime
-        # 分派兜底，见下方 else 分支）此前落 None → admin 兜底 UNKNOWN。它与
-        # node 侧 `不支持的 runtime：${actualRuntime}` 是**逐字同形**的消息，
-        # node `prepareFailureReason` 同批补入 runtime_missing（两侧必须同判，
-        # 否则同一份载荷在两个执行器上分因不同）。
-        #
-        # 归 runtime_missing 而非 unknown 的依据：枚举里它是"运行时类"环境/配置
-        # 失败，与"声明的 runtime 在这台机器上不可用"同族——处置动作也一致
-        # （改任务 runtime 声明或换执行器），且它在 RETRYABLE_ERROR_OPTIONS 里
-        # 是可选可重试项，用户能按分类筛出来。
-        r"|不支持的 run ?time|unsupported runtime",
-        lowered,
-    ):
-        return "runtime_missing"
-    # 本轮审计补口：**执行器停机**导致"已领取但尚未 spawn"的执行被终态化。
-    #
-    # 主路径是 fail_prepare_stage_executions_on_shutdown 的**显式赋值**（见该
-    # 函数）；本条只覆盖"同一文案经其它路径上报"的情形，与 node
-    # prepareFailureReason 的同名规则逐条同形（两侧同判）。
-    #
-    # 取值 `executor_restart`：它在 protocol.json 里是 executorReportable
-    # （adminInternalOnly 仅 stale_recovered / application_missing /
-    # never_dispatched），admin 标签「执行器重启」+ runbook「瞬时中断——调度
-    # sweep 已自动重新入队」精确匹配本场景。此前不带 reason → admin 的
-    # inferFailureReason 无规则命中（它的 executor_offline 只认"离线/不可用/
-    # 可达"）→ UNKNOWN，用户只能看到「未知原因」。**复用既有枚举值，不新增**。
-    if re.search(r"正在停机|shutting down before", lowered):
-        return "executor_restart"
-    # EXEC-02（审计 P2）：资源限制启动器（task_launcher.py）拒绝启动任务。
-    # 与 bwrap 同族：都是「执行器侧隔离/限制机制在该机器上不可用 → fail-closed
-    # 拒绝运行」——所以复用 `sandbox_unavailable`（枚举里唯一「执行器环境问题
-    # 而非任务代码问题」的 fail-closed 分类），而不是让文案落到 script_error
-    # 把用户引去查自己的脚本。
-    if 'task_launcher' in lowered or '资源限制启动器' in message:
-        return "sandbox_unavailable"
-    # SEC-NEW (F-1): 沙箱配置启用但不可用（bwrap 缺失 / 用户命名空间被禁）。
-    # 独立归类便于 admin 端区分「任务代码问题」与「执行器沙箱配置问题」。
-    if re.search(r"task_sandbox|sandbox|bwrap", lowered):
-        return "sandbox_unavailable"
-    return None
+    return _classify_failure_reason([message], 'executor')
 
 
-# SEC-NEW (F-1) 运行期补口：bwrap 二进制在、但**启动即失败**（宿主禁非特权
-# userns / Docker 默认 seccomp+apparmor 拦 mount）时，子进程 stderr 是唯一证据，
-# 而通用文案「进程以退出码 1 结束」让 `_refine_failure_reason` 无从分类，最终
-# 以 script_error 上报——用户会去查自己的脚本，而不是查宿主前置条件（真机实测：
-# `bwrap: setting up uid map: Permission denied`，证据见
+# SEC-NEW (F-1) 独立日志入口：bwrap 二进制在、但**启动即失败**（宿主禁非特权
+# userns / Docker 默认 seccomp+apparmor 拦 mount）时，子进程 stderr 是唯一证据。
+# 这是**日志扫描专用**字面集，不并入生成物的文本分类规则：只有日志证据能证明
+# 沙箱启动失败；在 TASK_SANDBOX=bwrap 显式启用时才兜底，避免正常任务打印
+# "bwrap" 被误判（真机证据见
 # docs/archive/verifies/verify-2026-10-23-sec07-sandbox-failclosed.md）。
-#
-# 只在 `TASK_SANDBOX=bwrap` 显式启用时兜底：logs 是**任务输出**，正常任务也可能
-# 打印 "bwrap"，沙箱关闭时不得据此改判。
 _SANDBOX_STARTUP_FAILURE_RE = re.compile(
     r"bwrap:\s"
     r"|failed to make / slave"
@@ -1262,9 +1169,13 @@ def _validate_requirements(requirements: list[str]) -> None:
 # 沙箱范围决策（prepare 是否也进 bwrap）另行登记，不在本修复内实施。
 #
 # 这里给 prepare 子进程套与任务同款的 RLIMIT：RLIMIT_AS/CPU/FSIZE/NOFILE 沿
-# settings 全量复用；RLIMIT_CPU 未配置时按「阶段超时 + 60s」兜底（与任务进程
-# 的 fallback 口径一致）。RLIMIT_NPROC 刻意不套（include_nproc=False，逐字节
-# 沿用本修之前的形状：uv 自身会 spawn 辅助进程）。
+# settings 全量复用；RLIMIT_CPU 未配置时按「墙钟 × 4 + 60s」兜底（与任务进程的
+# fallback 同源，见 sandbox.derive_cpu_limit_seconds 与审计 2026-12-01
+# executor-runtime 发现 6）。口径澄清：RLIMIT_CPU 计的是**本进程含其全部线程**
+# 累计的 CPU 秒、**不含**已 wait 的子进程 CPU；因此 git clone（120s）→ 540s 是
+# 「不早于墙钟」的必然结果，各阶段仍由自己的墙钟 timeout= 收尾。
+# RLIMIT_NPROC 刻意不套（include_nproc=False，逐字节沿用本修之前的形状：uv 自身
+# 会 spawn 辅助进程）。
 # 仅 POSIX 生效（win32 无 resource 原语，与任务侧 build_rlimit_limits 的平台
 # 守卫同源）；limits 为空（全部 0）时返回 None → 不包 launcher，spawn 参数
 # 保持既有形状。
@@ -1386,12 +1297,26 @@ def _truncate_error_message(message: Any, limit: int = MAX_ERROR_MESSAGE_CHARS) 
 
 
 def _truncate_logs(text: str) -> str:
-    """Truncate logs to the callback payload size, keeping head and tail."""
+    """Truncate logs to the callback payload size, keeping head and tail.
+
+    R18/task-74：marker 也必须占长度——旧实现 ``half = max_length // 2`` 把
+    marker 的 ~39 字符加在 max_length 之外，配到 512k 时实测输出 512039 字符，
+    admin 的 ``CallbackItemDto.logs`` ``@MaxLength(512_000)`` 会让整批 400。
+    现在先从预算里扣掉 marker 长度再对半，保证返回值 ``len() ≤ max_length``。
+    边界：max_length 很小（marker 比 max 还长）时返回 marker 的前缀（仍能提示
+    发生了截断，且绝不超长）；max_length ≤ 0 时返回空串（配置读取处实际不会
+    产生 ≤0，这里只是防御）。
+    """
     max_length = _callback_logs_max_chars()
+    if max_length <= 0:
+        return ''
     if len(text) <= max_length:
         return text
-    half = max_length // 2
-    return f'{text[:half]}\n...[truncated, total {len(text)} chars]...\n{text[-half:]}'
+    marker = f'\n...[truncated, total {len(text)} chars]...\n'
+    half = (max_length - len(marker)) // 2
+    if half <= 0:
+        return marker[:max_length]
+    return f'{text[:half]}{marker}{text[-half:]}'
 
 
 # R2-1/P1b·A6：回调日志的**内存保留策略**——头 + 尾各 500KB（契约
@@ -1520,7 +1445,7 @@ class _LiveExecution:
     """One accepted, not-yet-terminal execution (node ExecutionEntry parity)."""
 
     __slots__ = ('execution_id', 'task_id', 'cancelled', 'killed_by_request',
-                 'killed_callback_pushed', 'proc', 'traceparent')
+                 'killed_callback_pushed', 'slot_released', 'proc', 'traceparent', 'attempt_seq')
 
     def __init__(self, execution_id: str):
         self.execution_id = execution_id
@@ -1535,11 +1460,18 @@ class _LiveExecution:
         self.killed_by_request = False
         # killed 失败回调已推送（kill 端点与 _run_and_callback 共用防双推）
         self.killed_callback_pushed = False
+        # 容量槽位是否已归还（kill 排队路径立即释放，_run_and_callback 的
+        # finally 据此跳过重复 decrement_running——counter 虽钳到 0，但
+        # 并发 kill + 后续任务领取时多扣一次会吃掉别的任务的槽位）。
+        self.slot_released = False
         # 已 spawn 的任务子进程（asyncio subprocess），供 kill/停机树杀使用
         self.proc = None
         # OBS-01: dispatch 请求的 W3C traceparent 头（admin OTEL_ENABLED=false
         # 时缺省）——注入任务 env AUTOFLOW_TRACE_ID 并随回调回传。
         self.traceparent: Optional[str] = None
+        # 派发时载荷顶层的 attemptSeq（admin claim 世代）。缺省 None = 旧中台
+        # 未派该键 ⇒ 终态回调不新增 attemptSeq，行为与引入前逐字节一致。
+        self.attempt_seq: Optional[int] = None
 
 
 _live_executions: dict[str, _LiveExecution] = {}
@@ -1567,6 +1499,37 @@ def unregister_live_execution(execution_id: str) -> None:
 def get_live_execution(execution_id: str) -> Optional['_LiveExecution']:
     with _live_lock:
         return _live_executions.get(execution_id)
+
+
+def _safe_attempt_seq(value: Any) -> Optional[int]:
+    """派发世代入参闸：只认有限整数（bool 是 int 子类，显式排除）。
+
+    与 protocol.json ExecuteRequest.attemptSeq 的 `type: integer` 同口径；畸形
+    形态（字符串/浮点/NaN/bool）一律按「未派该键」处理，不静默洗白成假世代。
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _stamp_attempt_seq_from_live(payload: dict) -> dict:
+    """回调盖章：从 live 执行上下文取派发世代，原样补进载荷。
+
+    收口在入队/落盘两处（而非每个回调构造点），让主路径、kill、停机、取消
+    与拒绝等出口都不必各自接线；载荷已显式带 attemptSeq 时不覆盖（死信重放
+    的落盘载荷就靠这一点保住世代）。
+    """
+    if not isinstance(payload, dict) or 'attemptSeq' in payload:
+        return payload
+    execution_id = payload.get('executionId')
+    if not isinstance(execution_id, str):
+        return payload
+    entry = get_live_execution(execution_id)
+    if entry is not None:
+        attempt_seq = _safe_attempt_seq(entry.attempt_seq)
+        if attempt_seq is not None:
+            return {**payload, 'attemptSeq': attempt_seq}
+    return payload
 
 
 def execution_exists(execution_id: str) -> bool:
@@ -1718,6 +1681,19 @@ _task_locks_guard = threading.Lock()
 # CONTRACT.md §1.1：主.次版本，无补丁号（D1）。补丁号（"3.7.9"）在本平台不是
 # 合法声明值——匹配语义是前缀匹配，声明粒度就是主.次。
 RUNTIME_VERSION_PATTERN = re.compile(r'^\d+\.\d+$')
+
+# 第十一轮审计 R6（P0/P1）：task.id（以及空 id 时的 executionId 回退值）会拼进
+# `.venvs/<key>` 与 per-task 锁键。task.id 只允许安全 slug——生产 uuid 全通过，
+# 既有直连/测试 slug（task-a / t1 / task-timeout / t- / x / probe-task）全通过；
+# 点号、路径分隔符、盘符、NUL、空白、`.`/`..` 一律拒绝。executionId 回退值沿用
+# 请求协议闸的字符集（允许点号，保持既有语义）——复用 artifacts.py 的
+# `SAFE_EXECUTION_ID_RE`（与 generated/protocol_schemas.py 的 pattern 同字面），
+# 不再各写一份正则。
+TASK_KEY_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$')
+
+
+class UnsafeTaskKeyError(ValueError):
+    """task.id / executionId 不能安全用作 `.venvs/<key>` 目录名。"""
 
 # AC-03a / NFR-04：zip 下载体积上限（与 admin 上传侧 200MB 限制同值，CON-03）
 # 已收口为 Settings.package_download_max_bytes（env PACKAGE_DOWNLOAD_MAX_BYTES
@@ -2546,6 +2522,51 @@ def _package_download_headers(url: str) -> dict[str, str]:
 # 同值同语义（初始请求 + 至多 5 跳，第 6 个重定向响应即报 too many redirects）。
 _DOWNLOAD_MAX_REDIRECTS = 5
 
+#: scheme → 默认端口（origin 归一用）。
+_DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
+def _url_origin(url: str) -> Optional[tuple[str, str, int]]:
+    """URL 的 origin = (scheme, host, port)，端口按 scheme 补默认值。
+
+    task-18（Round 3，安全收口）：重定向是否保留 ``Authorization: Bearer`` 的
+    判据从 **hostname** 升级为 **origin**，与 node ``lib/download.ts::urlOrigin``
+    逐字节同语义（跨端契约，两处必须同批改）。旧判据的两个真实缺口：
+
+      1. **同主机换端口**：``https://a:443`` → ``http://a:8080`` 的 hostname
+         相同，旧判据保留 token —— 而 8080 上可能是同机另一个租户/进程；
+      2. **https → http 降级**：hostname 相同即保留 token，凭据以**明文**回传。
+
+    新语义只有一条规则：**同 origin 才保留，跨 origin 一律剥离**。http→https
+    的「升级」同样剥离（不设特例）：升级本身不证明目标可信，而多剥一个 token
+    的代价只是目标回 401。
+
+    返回 None 表示无法解析（缺 scheme/host 或非法端口）——调用方按**跨 origin**
+    处理（fail-closed，剥 token）。
+    """
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or '').lower()
+    if scheme not in _DEFAULT_PORTS:
+        return None
+    host = parsed.hostname
+    if not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:  # 非法端口（如 :abc）——不猜，按不可解析处理
+        return None
+    return scheme, host.lower(), port if port is not None else _DEFAULT_PORTS[scheme]
+
+
+def _same_origin(a: str, b: str) -> bool:
+    """两个 URL 是否同 origin（scheme + host + port）；任一不可解析 ⇒ False。"""
+    origin_a = _url_origin(a)
+    origin_b = _url_origin(b)
+    return origin_a is not None and origin_a == origin_b
+
 
 class _DownloadTargetDenied(Exception):
     """R85：下载目标被拒（承载 host，供调用方拼各自语境的文案）。"""
@@ -2678,7 +2699,6 @@ async def _download_package(url: str, dest: Path, *,
                             try:
                                 next_url = urljoin(current_url, location)
                                 _hostname = urlsplit(next_url).hostname
-                                _prev_hostname = urlsplit(current_url).hostname
                             except ValueError:
                                 raise RuntimeError(
                                     '包下载失败：重定向地址不合法'
@@ -2713,10 +2733,12 @@ async def _download_package(url: str, dest: Path, *,
                                     '包下载失败：重定向地址指向受限网络'
                                     f'（{_denied.host}）'
                                 ) from None
-                            # node lib/download.ts 同语义：跨 host 剥离 Authorization
-                            # （共享令牌绝不泄漏给非 admin 目标），同 host 保留续传。
-                            if current_headers.get('Authorization') and (
-                                _hostname != _prev_hostname
+                            # task-18：node lib/download.ts 同语义——**同 origin
+                            # 才保留**（scheme+host+port），跨 origin 一律剥离。
+                            # 旧判据只比 hostname：同主机换端口、https→http 降级
+                            # 都会把共享令牌带过去（后者明文回传凭据）。
+                            if current_headers.get('Authorization') and not _same_origin(
+                                next_url, current_url
                             ):
                                 current_headers = {
                                     k: v for k, v in current_headers.items()
@@ -2757,6 +2779,42 @@ def _remove_quietly(path: Path) -> None:
         pass
 
 
+# 任务日志**文件**的创建/收敛权限，与 executor-node `file-logger.ts` 的
+# `LOG_FILE_MODE = 0o600` 同值同语义（node 侧见 LOG_DIR_MODE/LOG_FILE_MODE 注释）。
+# python 侧日志直接落在 `<work_dir>/<executionId>/<executionId>.log`，目录由
+# `run_task` 的 `os.chmod(work_dir, 0o700)` 收紧；文件此前一直是 `open(..., 'a')`
+# ——按 `0o666 & ~umask`（通常 0644）创建，同机其它用户/被复制出去的备份可读。
+LOG_FILE_MODE = 0o600
+
+
+def _open_task_log_append(log_file: Path):
+    """以 0600 打开任务日志（追加写），**既有旧文件也在首次写时收紧**。
+
+    为什么不能只给 `open(..., 'a')` 传 mode：POSIX `open(2)` 的 mode 只在**创建**
+    时生效，升级前已落盘的 0644 旧文件不会被改动；`os.open` 的 mode 还受 umask
+    削减（umask 077 之外都还好，但 0777 这种极端值会把它抹成 000）。因此：
+      1. `os.open(..., O_CREAT|O_APPEND, 0o600)` 负责新建；
+      2. `os.fchmod(fd, 0o600)` 在**每个 fd** 上收敛一次——对旧文件生效、不受
+         umask 影响，且作用在已打开的 inode 上（没有「chmod 路径 → 被换掉」的
+         TOCTOU 窗口）。
+    与 node `ensureLogFileMode`（首次写 chmod 0600）同语义；这里每次 open 做一次
+    而非进程内记忆，是因为每个执行只 open 一两次（prepare note + 流式落盘），
+    一次 fchmod 的开销可忽略，却顺带覆盖「文件被外部替换/重建」的边角。
+
+    Windows：`os.fchmod` 不存在（POSIX-only），跳过收紧但照常打开——与 node
+    `process.platform === 'win32'` 跳过 chmod 的守卫一致（NTFS 的 ACL 才是权限
+    事实源，POSIX mode 无意义）。
+    """
+    fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, LOG_FILE_MODE)
+    try:
+        os.fchmod(fd, LOG_FILE_MODE)
+    except AttributeError:  # pragma: no cover - win32 无 fchmod：跳过收紧，不刷日志
+        pass
+    except OSError as chmod_err:  # pragma: no cover - 受限 FS（FAT/exFAT 等）
+        logger.warning('chmod task log failed (non-critical): %s', chmod_err)
+    return os.fdopen(fd, 'a', encoding='utf-8')
+
+
 def _emit_prepare_note(work_dir: Path, execution_id: str, message: str) -> None:
     """把 prepare 阶段的一句话同时写进**执行日志文件**与模块 logger。
 
@@ -2773,7 +2831,7 @@ def _emit_prepare_note(work_dir: Path, execution_id: str, message: str) -> None:
     """
     logger.info('%s', message)
     try:
-        with open(work_dir / f'{execution_id}.log', 'a', encoding='utf-8') as handle:
+        with _open_task_log_append(work_dir / f'{execution_id}.log') as handle:
             handle.write(f'[prepare] {message}\n')
     except OSError:
         pass  # best-effort：日志落盘失败不改变任务语义
@@ -2848,7 +2906,24 @@ def _derive_task_key(req: ExecuteRequest) -> str:
     校验在 run_task 里显式拒绝，绝不让任务提供的字符串以任何形式进入路径。
     """
     task = req.task if isinstance(req.task, dict) else {}
-    key = str(task.get('id') or req.executionId)
+    raw_id = task.get('id')
+    used_fallback = not raw_id
+    key = str(raw_id or req.executionId)
+    # 第十一轮审计 R6（P0/P1）：key 是 `.venvs/<key>` 目录名与锁键，必须在这里
+    # **唯一一处**校验。task.id 走安全 slug 白名单；空 id 回落 executionId 是既有
+    # 语义，沿用协议闸允许的字符集（含点号）。非法 id 抛 UnsafeTaskKeyError，由
+    # _run_and_callback 的既有失败通道转 failed 回调——绝不进入 run_task/建目录。
+    if used_fallback:
+        if not SAFE_EXECUTION_ID_RE.fullmatch(key):
+            raise UnsafeTaskKeyError(
+                f'无效的 executionId（不能安全用作 .venvs 目录名）：{key!r}'
+            )
+    elif not TASK_KEY_PATTERN.fullmatch(key):
+        raise UnsafeTaskKeyError(
+            f'无效的 task.id（期望 1-128 位字母/数字/下划线/连字符，'
+            f'且必须字母或数字开头；不允许路径分隔符、点号、盘符、NUL、'
+            f'空白或 ..）：{key!r}'
+        )
     # VENY-KEY-ALIAS（本轮审计）：snake_case 别名必须与 run_task 的
     # `runtimeVersion ?? runtime_version` 同读（executor-node 的
     # `venvDirName(taskId, declaredVersion)` 同样吃两个别名）。
@@ -3074,6 +3149,7 @@ def accept_execution(
     req: ExecuteRequest,
     traceparent: Optional[str] = None,
     slot_pre_reserved: bool = False,
+    attempt_seq: Optional[int] = None,
 ) -> dict:
     """领取核心：容量预检 + 重复领取守卫 + 登记 + 后台执行（原 POST /execute
     主体；ARCH-32 抽取供 pull 循环复用）。被拒抛 ExecutionRejected。
@@ -3136,31 +3212,20 @@ def accept_execution(
     # req.task 由外层反序列化模型透传，畸形载荷（协议向量）下可能不是
     # dict——手检对非 dict 形态跳过，交给后面的协议闸门以 400 拒收。
     #
-    # R2-1/P1b·A5：**只校验被选中的那个键**（契约 `timeoutPrecedence` 的
-    # `ignoredAliasesAreNotValidated: true` + `rule: "canonical-first"`）。
-    #
-    # 改前（本批之前）：**逐键全校验** —— 三个别名里**任何一个**非零值越界都
-    # 400。而 node 侧是「首现键生效、只校验解析出的那一个」。后果：
-    #   载荷 {"timeoutSeconds": 60, "timeout": 999999}
-    #     · node → 取 60 ⇒ **200**
-    #     · python（改前）→ 第二个键越界 ⇒ **400**
-    # 即一个**根本不会被使用**的旁键能让整个请求被拒 —— 用户改了个无关字段就
-    # 被拒，排查成本极高。
-    #
-    # 改后：按契约的优先级取**第一个存在的键**，只对它做 1..86400 边界校验；
-    # 旁键**忽略且不校验**（不报错、不 warn）。
-    #
-    # 与 node 的差异说明（如实）：node 的 `resolveTaskTimeoutRaw` 是
-    # `rec.timeoutSeconds ?? rec.timeout_seconds ?? rec.timeout`（`??` 链），
-    # 语义上等价于「正名优先」，但它是**巧合产物**而非声明过的规则；契约现在
-    # 把顺序写死（`timeoutPrecedence.order`），两侧都按它实现。
+    # R2-1/P1b·A5 + runtime-parity：**只校验被选中的那个键**（契约
+    # `timeoutPrecedence` 的 `rule: canonical-first` +
+    # `ignoredAliasesAreNotValidated: true`）。第一存在的键获胜，旁键忽略
+    # （不改运行时 task、不校验、不报错、不 warn），两侧同规则。
     _task_for_timeout = req.task if isinstance(req.task, dict) else {}
-    _selected_timeout = None
-    for _timeout_key in _TIMEOUT_PRECEDENCE:
-        _candidate = _task_for_timeout.get(_timeout_key)
-        if _candidate is not None:
-            _selected_timeout = _candidate
-            break
+    _selected_timeout_key = next(
+        (k for k in _TIMEOUT_PRECEDENCE
+         if _task_for_timeout.get(k) is not None),
+        None,
+    )
+    _selected_timeout = (
+        _task_for_timeout.get(_selected_timeout_key)
+        if _selected_timeout_key is not None else None
+    )
     # 0 = 显式不限时（放行）；None/缺省 = 回落执行器默认（放行）。
     if _selected_timeout is not None and _selected_timeout != 0:
         if not isinstance(_selected_timeout, int) or isinstance(_selected_timeout, bool) \
@@ -3259,7 +3324,25 @@ def accept_execution(
         #
         # 注意 `task` 在外层 FastAPI 模型里是 `Dict[str, Any]`，值原样透传，故
         # 这里的 strict 是唯一能拦住 `task.timeoutSeconds: "300"` 的一层。
-        ProtocolExecuteRequest.model_validate(req.model_dump(), strict=True)
+        # 协议闸喂**规范化副本**：非选中 timeout 键已剥掉，schema 不会替
+        # 被忽略的旁键报错（与 node 侧 taskForTimeoutProtocolValidation 同规则）。
+        # 原始 req.task 不变，运行时仍按选中键取值。
+        _validation_payload = req.model_dump()
+        if isinstance(req.task, dict):
+            _validation_payload['task'] = {
+                k: v for k, v in req.task.items()
+                if k not in _TIMEOUT_PRECEDENCE or k == _selected_timeout_key
+            }
+        # 派发世代 attemptSeq 是顶层可选键，但本文件的 ExecuteRequest 是
+        # 「消费面模型」（字段面刻意只有 executionId/task/params/secrets），
+        # 入口 execute() 从 raw body 读出后作为独立参数传到此处。node 侧
+        # 对整个 body 做 zod 校验（execute.ts:894），非法世代在 accept 期 400；
+        # 若这里只验 req.model_dump()，字符串/bool 等畸形世代会绕过 strict
+        # schema，被 _safe_attempt_seq 静默洗成「未派」，两端结论分叉。
+        # 缺席（None）时不塞键——与引入该键前的载荷逐字节一致。
+        if attempt_seq is not None:
+            _validation_payload['attemptSeq'] = attempt_seq
+        ProtocolExecuteRequest.model_validate(_validation_payload, strict=True)
     except ValidationError as exc:
         first = exc.errors()[0]
         where = '.'.join(str(p) for p in first['loc']) or '(root)'
@@ -3288,6 +3371,9 @@ def accept_execution(
             400,
             f'执行 {req.executionId} 已在本执行器上活跃',
         )
+    # 派发世代：只在传入有限整数时记入上下文；旧中台不派该键 ⇒ 终态回调
+    # 不新增 attemptSeq，行为与引入前逐字节一致。
+    entry.attempt_seq = _safe_attempt_seq(attempt_seq)
 
     # OBS-01: 记录派发载荷的 W3C traceparent（HTTP 路由取请求头、pull 路径取
     # 载荷字段；缺省=无追踪），注入任务 env AUTOFLOW_TRACE_ID 并随回调回传关联。
@@ -3312,7 +3398,20 @@ def accept_execution(
 
 async def execute(req: ExecuteRequest, request: Request = None):
     tp = request.headers.get('traceparent') if request is not None else None
+    # 派发世代是顶层可选键；本文件的 ExecuteRequest 是「消费面模型」（字段面
+    # 由真实消费点决定，见类注释），不改它的字段集。Starlette 已经缓存了请求
+    # body，这里再读一次不会二次消费；拿不到（直连调用/测试替身）就当未派。
+    raw_attempt_seq = None
+    if request is not None and hasattr(request, 'json'):
+        try:
+            raw_body = await request.json()
+            if isinstance(raw_body, dict):
+                raw_attempt_seq = raw_body.get('attemptSeq')
+        except Exception:
+            raw_attempt_seq = None
     try:
+        if raw_attempt_seq is not None:
+            return accept_execution(req, tp, attempt_seq=raw_attempt_seq)
         return accept_execution(req, tp)
     except ExecutionRejected as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
@@ -3405,11 +3504,14 @@ router.add_api_route(
 
 
 async def reject_pulled_execution(execution_id: str, reason: str,
-                                  traceparent: Optional[str] = None) -> None:
+                                  traceparent: Optional[str] = None,
+                                  attempt_seq: Optional[int] = None) -> None:
     """ARCH-32: pull 载荷领取被拒时补发 failed 回调——admin 侧不留僵尸
-    RUNNING 行（既有 stale sweep 之前先收敛；fail-open 不抛出）。"""
+    RUNNING 行（既有 stale sweep 之前先收敛；fail-open 不抛出）。本路径
+    未登记 live entry，派发世代由调用方从原始 pull 载荷显式传入。"""
     try:
         token = await get_current_token()
+        _attempt_seq = _safe_attempt_seq(attempt_seq)
         await _send_callback_with_retry(
             build_admin_api_url('/executions/callback'),
             {
@@ -3428,6 +3530,7 @@ async def reject_pulled_execution(execution_id: str, reason: str,
                 # 的收敛回调也要能被归到正确执行器行。
                 **_executor_callback_identity(),
                 **({'traceparent': traceparent} if traceparent else {}),
+                **({'attemptSeq': _attempt_seq} if _attempt_seq is not None else {}),
             },
             token,
         )
@@ -3517,6 +3620,7 @@ def enqueue_callback(payload: dict) -> None:
     """Enqueue a terminal callback for batched delivery (node pushCallback
     parity). De-dupes by executionId: a later terminal result for the same
     execution supersedes an earlier queued one."""
+    payload = _stamp_attempt_seq_from_live(payload)
     _validate_callback_payload(payload)
     execution_id = payload.get('executionId')
     with _live_callback_lock:
@@ -3646,21 +3750,29 @@ async def _flush_live_callbacks() -> int:
 # ---------------------------------------------------------------------------
 
 # E-05 (P2): replay rounds before dead-lettering. 轮数上限只防毒丸文件（永不可达
-# 的回调被无限重发占满磁盘），真正的保护是"时长型预算"——下方指数退避（base 1s，
+# 的回调被无限重发占满磁盘），真正的保护是"时长型预算"——下方指数退避（base 5s，
 # cap 600s）配 150 轮上限，实算时长预算：
-#   Σ_{k=0..149} min(1s·2^k, 600s) = 1023s + 140×600s = 85023s ≈ 23.6h
+#   Σ_{k=0..149} min(5s·2^k, 600s) = 635s + 143×600s = 86435s ≈ 24.0h
 # 足以覆盖 admin 的滚动升级窗口（期间 admin 完全不可达、回调只能排队）。
-# node 侧 base 5s/cap 600s/150 轮 ≈ 24.0h，两侧同量级。
+# node 侧 base 5s/cap 600s/150 轮同值 ⇒ 两侧逐字同量级（R14/task-53 前 python 是
+# base 1s ≈ 23.6h，与本注释自称的「与 node 对齐」不符）。
 CALLBACK_FILE_MAX_RETRIES = 150           # replay rounds before dead-lettering
 CALLBACK_FILE_MAX_SIZE_BYTES = 64 * 1024 * 1024   # oversized payload guard
 CALLBACK_RETRY_SWEEP_INTERVAL_SECONDS = 1.0
 CALLBACK_DRAIN_TIMEOUT_SECONDS = 10.0    # node stopCallbackThread drain cap
 # E2/E-05: per-file exponential backoff between replay rounds (base * 2**retries,
-# capped at 600s). Base 1s matches node's fresh-failure cadence; later rounds
-# back off instead of hammering a down admin-api every second. cap 60→600 (node
-# parity) 覆盖 admin 滚动升级窗口；dead-letter 轮数上限只防毒丸文件，时长预算
-# 约 24h 量级。
-CALLBACK_REPLAY_BACKOFF_BASE_SECONDS = 1.0
+# capped at 600s). cap 60→600 (node parity) 覆盖 admin 滚动升级窗口；
+# dead-letter 轮数上限只防毒丸文件，时长预算约 24h 量级。
+#
+# R14/task-53：base 1.0 → 5.0，与 node ``CALLBACK_REPLAY_BACKOFF_BASE_MS`` 统一。
+# 定夺依据（不是「为了整齐」）：两端重放的是**同一个** POST /executions/callback、
+# 同一个 150 轮 / cap 600s 预算、同样 1s 一轮的扫描周期 ⇒ 语义逐字等价，没有
+# 任何「python 的重放更便宜/更急」的理由。旧注释写「Base 1s matches node's
+# fresh-failure cadence」是**过期的**：node 在 E-05 里已把 1s 改 5s（原固定 1s
+# 间隔被判定为对 down admin 的无效猛打）。1s 的问题在多文件积压时最明显——
+# admin 侧回调桶是 60/min/执行器，1s 一轮 × N 个文件会持续顶住恢复中的中台。
+# 5s 只推迟前几轮（5/10/20/40/80/160/320s），尾部由同一个 600s cap 兜住。
+CALLBACK_REPLAY_BACKOFF_BASE_SECONDS = 5.0
 CALLBACK_REPLAY_BACKOFF_MAX_SECONDS = 600.0
 DEAD_LETTER_COUNT_CACHE_TTL_SECONDS = 60.0
 
@@ -3788,7 +3900,7 @@ def _persist_giving_up(payload: dict, url: str) -> None:
     must never escalate into the caller's terminal path — the result was
     already reported as lost in the logs at that point."""
     try:
-        _persist_failed_callback(payload, url)
+        _persist_failed_callback(_stamp_attempt_seq_from_live(payload), url)
     except Exception as exc:  # pragma: no cover - defensive
         logger.error('Callback persistence failed: %s', exc)
 
@@ -3894,8 +4006,9 @@ def _replay_backoff_elapsed(filepath: Path, meta: dict, retries: int) -> bool:
     expired. The last-attempt timestamp is the .meta ``updatedAt`` (or the
     original ``persistedAt``, or the file mtime as a last resort); base*2**n
     grows with the failure count and is capped so a long backlog still
-    cycles (node has no gate — it resends every second; the base is chosen
-    so a fresh failure keeps that cadence while exhausted files slow down)."""
+    cycles. node 侧 ``retryFailedCallbacks`` 有同一道门控（base 5s/cap 600s），
+    R14/task-53 起两侧 base 同值 5s（旧注释「node has no gate — it resends
+    every second」是 E-05 之前的描述，已过期）。"""
     now_ms = time.time() * 1000
     last_attempt_ms = None
     for key in ('updatedAt', 'persistedAt'):
@@ -4320,12 +4433,14 @@ async def stop_callback_retry_task() -> None:
         pass
 
 
-async def _push_killed_callback(executionId: str) -> None:
+async def _push_killed_callback(executionId: str,
+                               attempt_seq: Optional[int] = None) -> None:
     """E4: push the terminal killed callback for an execution that never got
     a live process (queued/prepare stage). The kill endpoint already marked
     ``killed_callback_pushed`` and removed the registry entry; the background
     ``_run_and_callback`` sees the flag and skips its own callback, so admin
-    receives exactly one terminal result."""
+    receives exactly one terminal result. ``attempt_seq`` is passed explicitly
+    because the live entry is already gone at this point."""
     admin_api_url = _get_admin_api_url()
     if not admin_api_url:
         return
@@ -4338,10 +4453,43 @@ async def _push_killed_callback(executionId: str) -> None:
         # ADR-017 阶段 3 / 协议 v6：被杀的终态回调同样盖章行身份。
         **_executor_callback_identity(),
     }
+    if attempt_seq is not None:
+        payload['attemptSeq'] = attempt_seq
     # O-20: enqueue into the batch queue and flush inline — the kill endpoint
     # (and its tests) expect the terminal result delivered-or-persisted here.
     enqueue_callback(payload)
     await _flush_live_callbacks()
+
+
+#: 收尾 flush 的等待上限（秒）。RT-LOG 的 5 处收尾原本是
+#: `asyncio.create_task(final_flush())` —— fire-and-forget，事件循环一关
+#: （`asyncio.run` 返回 / 进程退出）这个任务就被取消在 connect_tcp 里，
+#: httpx 的协程没人 await ⇒ RuntimeWarning 被 pytest 的 `filterwarnings=error`
+#: 升级成 teardown ERROR，随机归罪到无关用例（R13 实测整套 5 次红 4 次；
+#: R12 pristine 基线同样复现）。收尾 flush 本来就有 5s 的推送超时，
+#: 这里给 2s 上限：正常路径毫秒级完成，异常路径最多多等 2s 也不会丢日志
+#: （未发完的片由 pusher 自己的丢弃记账留 marker）。
+_FLUSH_ON_EXIT_TIMEOUT_SECONDS = 2.0
+
+
+async def _flush_log_stream_bounded(pusher) -> None:
+    """有界地等待收尾 flush；失败/超时只记 debug，绝不向上抛。
+
+    语义与原来的 fire-and-forget **一致**（都不影响任务的终态返回），区别只在
+    于「把协程跑完再返回」而不是「扔给事件循环后不管」——后者在事件循环关闭时
+    会留下未 await 的 connect_tcp 协程，被 warnings-as-errors 抓成 flake。
+    """
+    try:
+        # 用 `asyncio.timeout`（3.11+）而不是 `wait_for`：后者是本仓多个用例的
+        # 观测点（`captured['wait_for_timeouts']` 记录任务执行等待的预算），
+        # 收尾 flush 的等待不该混进那个序列里。
+        async with asyncio.timeout(_FLUSH_ON_EXIT_TIMEOUT_SECONDS):
+            await pusher.final_flush()
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        logger.debug('[execute] final log-stream flush timed out after %.1fs',
+                     _FLUSH_ON_EXIT_TIMEOUT_SECONDS)
+    except Exception as err:  # noqa: BLE001 - 收尾尽力而为
+        logger.debug('[execute] final log-stream flush failed: %s', err)
 
 
 def _spawn_background(coro) -> None:
@@ -4380,12 +4528,18 @@ async def kill_execution(executionId: str):
         return _kill_body(True)
 
     # 排队/prepare（尚未 spawn）：立刻收尾——推送一次 killed 回调（后台任务，
-    # 不阻塞 admin 的 3s 超时）并摘除注册表；run_task 的 cancelled 检查点会让
-    # 后台流程静默退出，绝不双发回调、绝不双释放容量（decrement 仍归
-    # _run_and_callback 的 finally 所有）。
+    # 不阻塞 admin 的 3s 超时）、摘除注册表，并**立即归还容量槽位**。
+    # 旧实现把 decrement 全押在后台 _run_and_callback 的 finally 上，而后台
+    # 任务要等 _get_task_lock(task_id)（同任务串行）才进 run_task——若同任务
+    # 前一个执行还在跑，kill 后槽位会长期挂在账本上， Heartbeat 报满、admin
+    # 停止派发，直到前一个执行结束。现在 kill 即释放（幂等标志防止 finally
+    # 重复扣减）：
     if not entry.killed_callback_pushed:
         entry.killed_callback_pushed = True
-        _spawn_background(_push_killed_callback(executionId))
+        _spawn_background(_push_killed_callback(executionId, entry.attempt_seq))
+    if not entry.slot_released:
+        entry.slot_released = True
+        sched.decrement_running()
     unregister_live_execution(executionId)
     return _kill_body(True)
 
@@ -4430,12 +4584,23 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
     # only — the terminal callback POSTs after release, mirroring node where
     # the worker slot is freed by onComplete before the callback thread
     # delivers.
-    task_id = _derive_task_key(req)
-    if entry is not None:
+    # 第十一轮审计 R6（P0/P1）：非法 task.id 必须在进入 per-task 锁 / run_task
+    # 之前就被截住。用 executionId 作为占位锁键（只是 dict 键，不进路径），把异常
+    # 交给下方既有 `except Exception` 失败通道 → failed 回调；绝不抛未捕获 500，
+    # 也不留下 live 注册条目（finally 的 unregister 照常执行）。
+    task_key_error: Exception | None = None
+    try:
+        task_id = _derive_task_key(req)
+    except UnsafeTaskKeyError as exc:
+        task_id = req.executionId
+        task_key_error = exc
+    if entry is not None and task_key_error is None:
         entry.task_id = task_id
     try:
         async with _get_task_lock(task_id):
             try:
+                if task_key_error is not None:
+                    raise task_key_error
                 result = await run_task(req, entry)
                 payload = {
                     'executionId': req.executionId,
@@ -4453,7 +4618,7 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 # reason（admin inferFailureReason 兜底，旧语义不变）
                 if not result.get('success'):
                     reason = _refine_failure_reason(str(result.get('errorMessage') or ''))
-                    if reason:
+                    if reason is not None:
                         payload['failureReason'] = reason
                 # FR-12/AC-12a（python_task_multiversion）：解释器失败的结构化
                 # 留痕。只有任务侧真的产出了 result（解释器获取失败）才挂上——
@@ -4484,11 +4649,23 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 if entry is not None and entry.traceparent:
                     payload['traceparent'] = entry.traceparent
                 # BUG-10: prepare 阶段异常（git/venv/pip/uv）细分类
-                reason = _refine_failure_reason(str(exc))
-                if reason:
+                # EXEC-02 / P2-6：prepare 超时等显式 catch 自带结构化码时优先——
+                # 执行器在发生地就知道归因，不让文本二次猜测把它覆盖掉。
+                reason = getattr(exc, 'failure_reason', None)
+                if reason is None:
+                    reason = _refine_failure_reason(str(exc))
+                if reason is not None:
                     payload['failureReason'] = reason
             finally:
-                sched.decrement_running()
+                if entry is not None and entry.slot_released:
+                    # E4-kill：kill 端点已在排队/prepare 路径立即释放槽位，
+                    # 这里绝不重复 decrement_running（并发下会吃掉别的任务
+                    # 的槽位；counter 的 max(0,...) 只防下溢不防误扣）。
+                    pass
+                else:
+                    if entry is not None:
+                        entry.slot_released = True
+                    sched.decrement_running()
 
         if entry is not None and entry.killed_callback_pushed:
             # E4: the kill endpoint already pushed the terminal killed callback
@@ -4655,6 +4832,36 @@ async def _run_uv(args: list[str], timeout_seconds: float, *, env: dict[str, str
             else:
                 truncated = True
 
+    # 非正常终止（超时 / 取消）的统一收尾。shield 让内部 gather 在外层被
+    # 取消时依旧存活，所以两个 task 都必须主动 cancel 并 gather 回收；uv
+    # 还会 spawn 下载/解包的孙进程，只 cancel 不算收尸——必须整树杀 + reap，
+    # 否则孤儿继续写共享 venv。取消与超时在资源泄漏上等价，两条分支共用
+    # 这一份，避免只改一处再次漂移。
+    drain_task = None
+    wait_task = None
+
+    async def _abort_and_reap() -> None:
+        nonlocal drain_task, wait_task
+        # 清理本身每一步都吞异常（含 CancelledError），绝不覆盖原始异常。
+        for task in (drain_task, wait_task):
+            if task is not None:
+                try:
+                    task.cancel()
+                except BaseException:  # noqa: BLE001 - best effort
+                    pass
+        try:
+            await asyncio.gather(drain_task, wait_task, return_exceptions=True)
+        except BaseException:
+            pass
+        try:
+            await _kill_process_tree(proc)
+        except BaseException:
+            pass
+        try:
+            await proc.wait()
+        except BaseException:  # noqa: BLE001 - reap 失败不掩盖原始取消/超时
+            pass
+
     try:
         drain_task = asyncio.ensure_future(_drain())
         wait_task = asyncio.ensure_future(proc.wait())
@@ -4666,20 +4873,10 @@ async def _run_uv(args: list[str], timeout_seconds: float, *, env: dict[str, str
                 timeout=timeout_seconds,
             )
         except asyncio.TimeoutError:
-            drain_task.cancel()
-            wait_task.cancel()
-            try:
-                await asyncio.gather(drain_task, wait_task, return_exceptions=True)
-            except BaseException:
-                pass
-            await _kill_process_tree(proc)
-            try:
-                await proc.wait()
-            except Exception:
-                pass
+            await _abort_and_reap()
             raise
         except BaseException:
-            wait_task.cancel()
+            await _abort_and_reap()
             raise
     except asyncio.TimeoutError:
         raise
@@ -4771,6 +4968,7 @@ async def ensure_venv(
     *,
     python_version: str | None = None,
     should_cancel: Optional[Callable[[], bool]] = None,
+    venvs_root: Path | None = None,
 ) -> Path:
     """Create/reuse a virtual environment with uv and install dependencies. Returns python executable path.
 
@@ -4800,6 +4998,18 @@ async def ensure_venv(
     """
     # Validate before spawning even the venv phase. This keeps malformed or
     # credential-bearing registry configuration out of every uv subprocess.
+    # 第十一轮审计 R6（P0/P1）：在任何 fs 操作（existsSync/rmtree）之前断言
+    # venv_dir 是 `.venvs` 的直接子目录——run_task 已断言一次，这里保证
+    # ensure_venv 未来被其它调用方复用时失败清理也不会递归删到外部目录。
+    if venvs_root is not None:
+        _resolved_venvs_root = Path(venvs_root).resolve()
+        _resolved_venv_dir = venv_dir.resolve()
+        if _resolved_venv_dir.parent != _resolved_venvs_root \
+                or _resolved_venv_dir.name != venv_dir.name:
+            raise UnsafeTaskKeyError(
+                f'不安全的 venv 目录：{venv_dir} 解析为 {_resolved_venv_dir}，'
+                f'不是 {_resolved_venvs_root} 的直接子目录'
+            )
     registry_url = _validate_registry_url(settings.pypi_registry_url)
     # DEEP-AUDIT B·2.2：可选附加索引（PYPI_EXTRA_INDEX_URL）——设置时以
     # --extra-index-url 追加，让「私有源 + 官方源」同时可见（缓解私有源
@@ -4953,7 +5163,10 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
     resolved = work_dir.resolve()
     if not str(resolved).startswith(str(base) + os.sep) and resolved != base:
         raise HTTPException(status_code=400, detail='无效的 executionId：检测到路径穿越')
-    work_dir.mkdir(parents=True, exist_ok=True)
+    # 与 node `ensureLogDir`（mkdirSync(..., {mode: LOG_DIR_MODE}) + chmod）同款：
+    # mkdir 的 mode 受 umask 削减，故仍在其后补一次 chmod——既覆盖 umask 极端值，
+    # 也覆盖「升级前已存在的 0755 旧目录」。日志文件就落在这个目录里。
+    work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     # S6/Q11: 0o700 权限收紧。NETOPT-6⑩ 注释如实化：同 UID 下 chmod **挡不住
     # 兄弟任务读本目录**（执行器进程与所有任务进程同一属主，DAC 对同 UID
     # 无隔离意义）；bwrap profile 的 `--ro-bind / /` 更是把其余任务目录只读
@@ -5477,6 +5690,17 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # (_derive_task_key) — `.venvs/<id>` vs `.venvs/<id>-3.7` — so a
             # declared-version change can never reuse the old venv (AC-16a).
             venv_dir = Path(settings.work_dir) / '.venvs' / task_id
+            # 第十一轮审计 R6（P0/P1）防御纵深：即使上面的键校验被短路/未来重构
+            # 绕过，也绝不让拼接后的目录逃出 `.venvs`。resolve() 后必须是该根的直接
+            # 子目录且末段与 task_id 逐字一致；违反即抛出，走 _run_and_callback 的
+            # 既有失败通道（与非法 requirements 同族，不是未捕获 500）。
+            venvs_root = (Path(settings.work_dir) / '.venvs').resolve()
+            resolved_venv_dir = venv_dir.resolve()
+            if resolved_venv_dir.parent != venvs_root or resolved_venv_dir.name != task_id:
+                raise UnsafeTaskKeyError(
+                    f'不安全的 venv 目录：{venv_dir} 解析为 {resolved_venv_dir}，'
+                    f'不是 {venvs_root} 的直接子目录'
+                )
             # E6: ensure_venv mutates .venvs/<task_id> — its only production
             # call site is here inside run_task, which only runs under the
             # per-task lock from _run_and_callback, so venv creation/install
@@ -5487,6 +5711,8 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                     venv_dir, requirements, python_version=runtime_version,
                     # A-5：kill 已下达时中断 venv/依赖安装，静默收敛。
                     should_cancel=lambda: _prepare_cancelled(entry),
+                    # 第十一轮审计 R6：ensure_venv 内部所有 rmtree 前的最后一道根断言。
+                    venvs_root=Path(settings.work_dir) / '.venvs',
                 )
             except _PrepareCancelled:
                 # A-5：kill 在 venv/依赖安装阶段下达——killed 回调已由 kill
@@ -5669,7 +5895,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
             # - file buffer is flushed in batches, not per line.
             nonlocal streamed_bytes
             nonlocal file_truncated, file_disabled, lines_since_flush
-            with open(log_file, 'a', encoding='utf-8') as lf:
+            with _open_task_log_append(log_file) as lf:
                 async for raw_line in proc.stdout:  # type: ignore[union-attr]
                     line = raw_line.decode('utf-8', errors='replace')
                     streamed_bytes += len(raw_line)
@@ -5724,11 +5950,20 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         # 进程挂住仍会触发既有的 TimeoutError → 杀树分支。node 侧同场景由
         # routes/execute.ts 的 setTimeout 兜底树杀覆盖，本修即两端对齐。
         proc_wait_task = asyncio.ensure_future(proc.wait())
+        # R13（flake 修复）：`shield(gather(...))` 里的 gather future 必须留引用。
+        # 超时分支 cancel 了被 gather 的两个子任务 ⇒ 这个 gather future 以
+        # CancelledError 结束，但**没有任何人 await 它**（外层等的是 shield 的
+        # 包装 future）⇒ asyncio 在 GC 时打 "_GatheringFuture exception was never
+        # retrieved" 并抛未取回的 connect_tcp 协程警告，被 pytest 的
+        # `filterwarnings = error` 升级成 teardown ERROR，随机归罪到无关用例
+        # （实测整套 5 次里 4 次红，R12 pristine 基线同样复现）。这里在超时/取消
+        # 分支显式取回它的结果，把悬挂引用消灭在源头。
+        inner_gather = asyncio.gather(stream_task, proc_wait_task)
         try:
             # E-02: timeout=0（不限时）→ wait_for(None) 即无限等待——不设执
             # 行等待超时，TimeoutError 杀树分支对不限时任务不可达。
             await asyncio.wait_for(
-                asyncio.shield(asyncio.gather(stream_task, proc_wait_task)),
+                asyncio.shield(inner_gather),
                 timeout=None if timeout == 0 else timeout,
             )
         except asyncio.TimeoutError:
@@ -5740,9 +5975,14 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
                 await asyncio.gather(stream_task, proc_wait_task, return_exceptions=True)
             except BaseException:
                 pass
+            # R13：取回被 shield 包住的 gather 的结局，避免悬挂 future 警告。
+            try:
+                await inner_gather
+            except BaseException:
+                pass
             # RT-LOG: Fire-and-forget final flush of log stream pusher on timeout
             if log_stream_pusher:
-                asyncio.create_task(log_stream_pusher.final_flush())
+                await _flush_log_stream_bounded(log_stream_pusher)
             raise
         except BaseException:
             # 流/等待其一抛出（如日志文件打不开、外层取消）——回收兄弟 waiter，
@@ -5754,7 +5994,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
 
         # RT-LOG: Fire-and-forget final flush of log stream pusher before building callback logs
         if log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
 
         # S4-C2：内存超限 → 树已被杀，必须按**内存文案**终态化。若放任走到下面
         # 的 `returncode != 0` 分支，用户看到的是「进程以退出码 -9 结束」——内存
@@ -5803,7 +6043,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         await _kill_process_tree(proc)
         # RT-LOG: Fire-and-forget final flush of log stream pusher on timeout exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         try:
             # Reap the killed child so its transport is finalized on a live
             # loop (otherwise it lingers until GC after the loop closed).
@@ -5825,7 +6065,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         logging.exception('HTTP error during task execution')
         # RT-LOG: Fire-and-forget final flush of log stream pusher on HTTP exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         return {
             'success': False,
             'logs': '',
@@ -5837,7 +6077,7 @@ async def run_task(req: ExecuteRequest, entry: Optional['_LiveExecution'] = None
         logging.exception('Unexpected error during task execution')
         # RT-LOG: Fire-and-forget final flush of log stream pusher on general exception
         if 'log_stream_pusher' in locals() and log_stream_pusher:
-            asyncio.create_task(log_stream_pusher.final_flush())
+            await _flush_log_stream_bounded(log_stream_pusher)
         # P1（executor 一致性审计）：意外异常路径的进程树收尸。典型场景——
         # 单行 stdout 超过 StreamReader limit 抛 ValueError：旧实现只返回失败
         # 载荷，子进程仍活着且占着 live 槽位（心跳持续上报、admin 留僵尸

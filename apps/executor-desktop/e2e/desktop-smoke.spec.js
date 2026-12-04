@@ -11,6 +11,8 @@
 //     --config=e2e/playwright.config.js e2e/desktop-smoke.spec.js
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
+// Round17：递归收集桥面（含 acfConsole.* 嵌套方法），防"加到嵌套对象里顶层键不变"的假绿。
+const { collectBridgeSurface } = require('./bridge-surface.js');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 
@@ -47,6 +49,7 @@ function launchApp(extraEnv = {}) {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
       LC_ALL: 'zh_CN.UTF-8',
+      ACF_FORCE_WIZARD: '1',
       ...extraEnv,
     },
   });
@@ -80,6 +83,17 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
 
   test('preload 桥可用：config:get 脱敏（token 恒 ******）且通道白名单不漂移', async () => {
     const userData = tmpUserData();
+    // 脱敏断言要有牙：预置一份**非空 token** 的隔离配置。CI 的干净 userData
+    // 下 electron-store defaults 给的是空 token，getAllMasked() 回 ''——旧断言
+    // 同时允许 '' 时那条分支恒过，"token 恒 ******"名不副实。写入后主进程的
+    // migratePlaintextToken 会把它转成密文（safeStorage 可用时），但读面
+    // getAllMasked() 对任何非空 token 一律回 TOKEN_MASK，故这里硬断言 ******。
+    // 仅落在本用例独占的 tmp userData，不触碰开发者真实配置。
+    fs.mkdirSync(userData, { recursive: true });
+    fs.writeFileSync(
+      path.join(userData, 'config.json'),
+      JSON.stringify({ executorToken: 'e2e-secret-must-never-cross-bridge' }),
+    );
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
       const win = await app.firstWindow();
@@ -87,21 +101,27 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       // 桥对象必须存在（contextBridge.exposeInMainWorld('electronAPI')）
       const hasBridge = await win.evaluate(() => typeof window.electronAPI === 'object');
       expect(hasBridge).toBe(true);
-      // 读面脱敏：config:get 与既有 getAllMasked 语义一致（空 token → ''，
-      // 非空 token → ******，绝无明文回传）
+      // 读面脱敏：config:get 走 main 的 config:get → getAllMasked()，
+      // 非空 token 必须恒 ******（明文/密文都不得过桥）。
       const cfg = await win.evaluate(() => window.electronAPI.getConfig());
       expect(cfg).toBeTruthy();
+      expect(cfg.executorToken).toBe('******');
       for (const key of ['executorToken', 'token']) {
         if (key in cfg) {
           expect(['', '******'], `${key} 必须脱敏（空或掩码），不得明文`).toContain(cfg[key]);
         }
       }
       // 通道白名单：preload 暴露的通道与 src/preload/index.ts 对齐（防悄悄新增透传）
+      // Round17 守卫加固：**递归收集防嵌套绕过**。旧实现 `Object.keys(top)` 只取
+      // 顶层键；Round2 起 acfConsole 是嵌套对象，往里加任何方法顶层键集合都不变，
+      // 白名单恒绿（守卫名存实亡）。现改为递归收集 parent.child 形式的方法名，
+      // 深度 ≤2：顶层保留所有键，第二层只收 typeof === 'function' 的可枚举方法，
+      // 第三层不展开。新增任何桥方法都会让下面的精确相等断言变红。
       // DSK-05：补 downloadUpdate / onUpdateProgress（autoDownload=false 下的
       // 显式下载入口与独立进度通道）。
       // python_task_multiversion：补 getPythonEnvStatus（设置页「Python 运行环境」
       // 的诊断面——只读回报实际生效的 uv / 解释器池路径，不写配置、不下发凭据）。
-      const channels = await win.evaluate(() => Object.keys(window.electronAPI).sort());
+      const channels = (await win.evaluate(collectBridgeSurface)).sort();
       // N-10 复核：本白名单**早已漂移**（此 job 是 PR/dispatch 门控，develop push 不跑，
       // 故长期无人发现）。实测运行时 41 个通道，白名单只列了 32 个——漏掉
       // deleteAppRelease / getAgentStatus / getRunningApps / openAppFolder /
@@ -124,24 +144,47 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       // → updater:cancel-download（electron-updater 6.x 原生 CancellationToken
       // 中断在途下载）；对应主进程 handler 已落地。
       //
+      // 波2 B5（桌面体验升级）再补 2 个：applyTheme / saveTheme。
+      // 深色三态（light/dark/system）的渲染层立即应用与持久化通道，
+      // handler 见 main/ipc-handlers.ts 的 registerThemeHandlers（theme:apply / theme:save）。
+      //
       // 教训：本地 `dist/` 是**上一次 build 的产物**，直接跑 e2e 会漏掉「新增但
       // 未重建」的通道（本地 41 vs CI 44 vs 实际 48）。改动 preload 后必须
       // `npm run build` 再跑本用例，否则白名单会以过期运行时为准。
+      //
+      // run 46136854131（2026-11-28）再补 3 个：bootTheme / onAgentLiveEvent /
+      // openWorkbench。三者都已在 src/preload/index.ts 落地，且 CI job 在
+      // test:e2e 前跑 `npm run build`（ci.yml 的 Build main + renderer + executor
+      // bundle），所以 Windows 产物里确实暴露这 3 个键：bootTheme 是 P3 首帧
+      // 防闪的同步主题快照（值而非函数，值域已收窄）；onAgentLiveEvent 订阅
+      // agent:live-event（工作台/状态页共用推流）；openWorkbench 走 ADR-044 的
+      // workbench:open。与前面几轮同属"实现已落地、白名单没跟上"，补进来后
+      // 仍保持"新增即红"——下次加通道而不改这里，本用例继续红。
       expect(channels).toEqual(
         [
-          'cancelUpdateDownload',
-          'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'deleteAppRelease',
-          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'getAgentStatus', 'getAutoLaunch',
+          'applyTheme', 'bootTheme',
+          'acfConsole', 'cancel', 'cancelUpdateDownload',
+          // Round17：递归收集后的嵌套方法（旧 Object.keys 守卫看不到这些键）
+          'acfConsole.assignSop', 'acfConsole.decideApproval',
+          'acfConsole.getSession', 'acfConsole.getSystemConfig',
+          'acfConsole.listExecutors', 'acfConsole.listMyExecutors',
+          'acfConsole.listPendingApprovals', 'acfConsole.listProjects',
+          'acfConsole.listSopDrafts', 'acfConsole.login', 'acfConsole.logout',
+          'acfConsole.publishSop', 'acfConsole.registerForUser',
+          'acfConsole.requestBinding', 'acfConsole.testConnection',
+          'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
+          'deleteSession',
+          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportSession', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
-          'getLocalIPs', 'getPythonEnvStatus', 'getRunningApps', 'getStatus', 'getTodayLogs',
-          'getWindowState', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'minimizeWindow',
-          'onConfigChanged', 'onHistoryChanged', 'onLogLine',
+          'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs',
+          'getWindowState', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
+          'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLocalAgentEvent', 'onLogLine',
           'onStatusChange', 'onSwitchTab', 'onUpdateAvailable', 'onUpdateDownloaded',
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
-          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'readAppLog', 'readLog', 'revealExecLog',
-          'saveAndCloseWizard', 'saveConfig', 'setAutoLaunch', 'startExecutor',
-          'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
+          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'probeLocalProviders', 'probeConnection', 'purgeSession', 'readAppLog', 'readRecentWorkspaces', 'readLog', 'readWorkspaceFile', 'renameSession', 'revealWorkspacePath', 'restoreSession', 'revealExecLog', 'revertFile', 'rewindToCheckpoint',
+          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'softDeleteSession', 'startApp', 'startExecutor',
+          'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
         ].sort(),
       );
     } finally {
@@ -182,6 +225,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
   });
 
   test('主窗口按工作区放大，支持最大化并记住调整后的尺寸', async () => {
+    // Xwayland 无 WM 的合成器上首帧/窗口事件可达 30s（历史真机量化 ~28s 环境税），
+    // 30s 默认超时会把环境慢误报成功能回归；这里显式放宽，断言一字不改。
+    test.setTimeout(90_000);
     const userData = tmpUserData();
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {

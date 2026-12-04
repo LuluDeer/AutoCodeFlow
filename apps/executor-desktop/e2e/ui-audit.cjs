@@ -61,7 +61,7 @@ function parseRgb(str) {
   const app = await electron.launch({
     executablePath: ELECTRON_BIN,
     args: [APP_ENTRY],
-    env: { ...process.env, ELECTRON_USER_DATA_DIR: userData },
+    env: { ...process.env, ELECTRON_USER_DATA_DIR: userData, ACF_FORCE_WIZARD: '1' },
   });
 
   const allIssues = [];

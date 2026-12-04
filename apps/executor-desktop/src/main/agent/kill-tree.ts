@@ -209,23 +209,46 @@ export function spawnDetached(command: string, args: string[], opts: { cwd: stri
 export function killTree(pid: number): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return Promise.resolve(false);
   if (process.platform === 'win32') {
-    return execFilePromise('taskkill', ['/pid', String(pid), '/T', '/F']);
+    return execFilePromise('taskkill', ['/pid', String(pid), '/T', '/F'], pid);
   }
   return killProcessGroup(pid);
 }
 
-function execFilePromise(cmd: string, args: string[]): Promise<boolean> {
+/**
+ * 与编码 / 语言无关的存活探测：信号 0 不发信号，只探进程是否存在。
+ * Windows 上 taskkill 的「找不到进程」报错按本地编码（中文区 GBK）输出，
+ * 经 execFile 按 utf8 解码成乱码，文案正则不可靠；ESRCH 才是跨语言的
+ * 「不存在」信号。EPERM 等权限错误不抛 ESRCH → 视为仍存活，交回退出码判定。
+ */
+export function pidExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+function execFilePromise(cmd: string, args: string[], pid: number): Promise<boolean> {
   return new Promise((resolve) => {
     execFile(cmd, args, { windowsHide: true, timeout: 5000 }, (err, _stdout, stderr) => {
       if (!err) {
         resolve(true);
         return;
       }
-      // 「进程不存在」是成功语义（树已自行退出）；其它失败（拒绝访问、
-      // taskkill 不可用、被超时杀掉）如实上报——超时路径的击杀失败绝不能
-      // 被静默当成「已终止」。
-      const msg = `${err instanceof Error ? err.message : String(err)} ${stderr ?? ''}`.toLowerCase();
-      resolve(/no process|not found|不存在|找不到|cannot find/.test(msg));
+      // 「进程不存在」是成功语义（树已自行退出）。先用与编码无关的存活探测
+      // 判定；探测确认不存在 → true。仍存活时再区分真实失败（拒绝访问、
+      // taskkill 不可用、被超时杀掉）——超时路径的击杀失败绝不能被静默
+      // 当成「已终止」。
+      if (!pidExists(pid)) {
+        resolve(true);
+        return;
+      }
+      const exitCode = (err as NodeJS.ErrnoException & { exitCode?: number }).exitCode;
+      // 退出码 128 = taskkill 找不到进程（本机实测）；英文 locale 文案正则兜底。
+      // 中文区 GBK 乱码不进正则匹配——靠上面的存活探测兜底，不靠猜编码。
+      const msg = `${err instanceof Error ? err.message : String(err)} ${stderr ?? ''} ${_stdout ?? ''}`.toLowerCase();
+      resolve(exitCode === 128 || /no process|not found|cannot find/.test(msg));
     });
   });
 }
@@ -264,11 +287,15 @@ function killProcessGroup(pid: number): Promise<boolean> {
 export function spawnWithTreeTimeout(
   command: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; recordFile?: string },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; recordFile?: string; signal?: AbortSignal },
   timeoutMs: number,
   onChunk?: (buf: Buffer, isErr: boolean) => void,
 ): Promise<{ exitCode: number | null; timedOut: boolean; killed: boolean; errorMessage: string | null }> {
   return new Promise((resolve) => {
+    if (opts.signal?.aborted) {
+      resolve({ exitCode: null, timedOut: false, killed: true, errorMessage: 'aborted' });
+      return;
+    }
     let child: ChildProcess;
     try {
       child = spawnDetached(command, args, opts);
@@ -298,6 +325,7 @@ export function spawnWithTreeTimeout(
       }
     };
     let timedOut = false;
+    let aborted = false;
     let killed = false;
     let settled = false;
     let errorMessage: string | null = null;
@@ -313,8 +341,13 @@ export function spawnWithTreeTimeout(
     let graceTimer: NodeJS.Timeout | null = null;
     const KILL_GRACE_MS = 5_000;
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const triggerTreeKill = (reason: 'timeout' | 'abort'): void => {
+      if (settled) return;
+      if (reason === 'timeout') timedOut = true;
+      else {
+        aborted = true;
+        errorMessage = errorMessage ?? 'aborted';
+      }
       // killed 语义 = 「终止信号已发出」（同步置位）。异步等待 killTree 完成
       // 会与 close 事件竞速：taskkill /F 后进程以 exit code 1 触发 close，
       // 若先走 finish 会拿到 killed=false / exitCode=1 的失真快照。
@@ -323,23 +356,31 @@ export function spawnWithTreeTimeout(
         // 击杀真实失败（EPERM/权限/工具缺失）≠ 已死即成功：树可能仍在跑。
         // errorMessage 进试跑结果（→ LLM 上下文/证据日志），上层据此判断
         // 「这个工作区的产物不可信」，而不是在树偷跑时还当正常超时处理。
-        if (!ok) {
+        if (!ok && reason === 'timeout') {
           errorMessage = errorMessage ?? 'kill failed: process tree may still be alive (kill signal was not delivered)';
         }
       });
-      graceTimer = setTimeout(() => {
-        graceTimer = null;
-        errorMessage = 'kill grace expired: child stdout/stderr destroyed (escaped process may hold the pipe)';
-        try {
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-        } catch { /* 尽力而为 */ }
-        // destroy 不保证触发 child 'close'（stdio 引用计数是实现细节）——
-        // 显式落定，finish 的 settled 幂等让两条路径天然安全。
-        finish(null);
-      }, KILL_GRACE_MS);
-      graceTimer.unref?.();
-    }, timeoutMs);
+      if (graceTimer === null) {
+        graceTimer = setTimeout(() => {
+          graceTimer = null;
+          if (reason === 'timeout') {
+            errorMessage = 'kill grace expired: child stdout/stderr destroyed (escaped process may hold the pipe)';
+          }
+          try {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+          } catch { /* 尽力而为 */ }
+          // destroy 不保证触发 child 'close'（stdio 引用计数是实现细节）——
+          // 显式落定，finish 的 settled 幂等让两条路径天然安全。
+          finish(null);
+        }, reason === 'abort' ? 1_000 : KILL_GRACE_MS);
+        graceTimer.unref?.();
+      }
+    };
+
+    const timer = setTimeout(() => triggerTreeKill('timeout'), timeoutMs);
+    const onAbort = (): void => triggerTreeKill('abort');
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (b: Buffer) => onChunk?.(b, false));
     child.stderr?.on('data', (b: Buffer) => onChunk?.(b, true));
@@ -348,14 +389,15 @@ export function spawnWithTreeTimeout(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       if (graceTimer !== null) {
         clearTimeout(graceTimer);
         graceTimer = null;
       }
       unregister();
-      // 超时强杀下进程可能以任意退出码触发 close（Windows taskkill /F → 1）
-      // ——退出码已无意义，归 null（调用方以 timedOut 判定，不是 exitCode）
-      resolve({ exitCode: timedOut ? null : exitCode, timedOut, killed, errorMessage });
+      // 超时或取消强杀下进程可能以任意退出码触发 close（Windows taskkill /F → 1）
+      // ——退出码已无意义，归 null（调用方以 timedOut / aborted 判定，不是 exitCode）
+      resolve({ exitCode: timedOut || aborted ? null : exitCode, timedOut, killed, errorMessage });
     };
 
     child.on('error', (err) => {

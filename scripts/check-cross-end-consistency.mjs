@@ -23,6 +23,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { makeFixtureRepo, reportCases } from "./lib/guard-selftest.mjs";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 printCoverageBanner(import.meta.url, "push");
 
@@ -397,6 +398,6 @@ function main(argv) {
   return 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === HERE) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

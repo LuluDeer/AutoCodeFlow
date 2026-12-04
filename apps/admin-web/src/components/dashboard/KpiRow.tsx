@@ -1,0 +1,152 @@
+/**
+ * 区1 KPI 行（V5）：四张等宽指标卡 = 标签 + 单一数值 + 脚注 + 迷你趋势。
+ *
+ * 数据诚实性口径不变：
+ *   · summary 读失败 ⇒ 所有派生值显示 `—`（不画 0%）；
+ *   · successRate === 0 且读到 ⇒ 照常显示 0%（控制组不被吞）。
+ *
+ * 视觉：`.cx-grid` 内 4 × `.cx-kpi.cx-col-3`；前 3 张挂 `ui09-kpi-stat`
+ * （UI-09 窄屏降字号钉子），第 4 张「在线执行器」是全局口径，不挂该锚点。
+ * 旧版的 96.4% 圆环与重复数字已移除；成功率只出现一次，口径写在脚注。
+ */
+import {
+  CheckCircleOutlined, ClockCircleOutlined, GlobalOutlined, ThunderboltOutlined,
+} from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { groupDigits } from '../../utils/number-format';
+import type { DailyTrend } from '../../api/metrics';
+import { CHART_COLORS } from '../../theme/tokens';
+import KpiSparkline, { buildSparklineData } from './KpiSparkline';
+import PageSkeleton from '../PageSkeleton';
+import '../../i18n';
+
+/** 跨页共享缓存的快照可能缺字段，这里只取最小面。 */
+export interface KpiSummary {
+  successRate?: number;
+  todayRuns?: number;
+  totalTasks?: number;
+  totalExecutors?: number;
+  onlineExecutors?: number;
+  executions?: { total?: number; running?: number; success?: number; failed?: number };
+}
+
+export interface KpiRowProps {
+  summary: KpiSummary | undefined;
+  summaryLoading: boolean;
+  summaryError: unknown;
+  schedulerStats?: { totalScheduledTasks: number } | undefined;
+  /** 7 天趋势（父页面已请求，queryKey 与主趋势图共用，无新增请求）。 */
+  sparkTrend: DailyTrend[] | undefined;
+  /** 全局 summary：只供「在线执行器」这一个全局口径数字使用，不注入项目口径。 */
+  globalSummary?: KpiSummary;
+}
+
+/** 读失败统一占位（不是 0，也不是空字符串）。 */
+const UNKNOWN = '—';
+
+/** 千分位固定 en-US：与 antd Statistic 的默认分组符保持一致，避免随界面语言漂移。 */
+function formatCount(value: number | null | undefined): string {
+  return value == null ? UNKNOWN : groupDigits(value);
+}
+
+export default function KpiRow({
+  summary, summaryLoading, summaryError, sparkTrend, globalSummary, schedulerStats,
+}: KpiRowProps) {
+  const { t } = useTranslation();
+  const s = summary;
+  const readFailed = Boolean(summaryError);
+
+  const totalExec = s?.executions?.total ?? 0;
+  const todayRuns = s?.todayRuns ?? totalExec;
+  const runningCount = s?.executions?.running ?? 0;
+  const execSuccess = s?.executions?.success ?? 0;
+  const execFailed = s?.executions?.failed ?? 0;
+  const successRate = s?.successRate;
+  // 后端 successRate 已是百分数（91.7 = 91.7%），只做一位小数收口。
+  const successPercent = successRate == null ? null : Math.round(successRate * 10) / 10;
+  const successText = readFailed || successPercent == null ? UNKNOWN : `${successPercent}%`;
+  const online = globalSummary?.onlineExecutors;
+  const totalExecutors = globalSummary?.totalExecutors;
+  const onlineText = `${formatCount(online)} / ${formatCount(totalExecutors)}`;
+  const offlineText = online != null && totalExecutors != null
+    ? t('dashboard.kpi.offline', { count: Math.max(totalExecutors - online, 0) })
+    : null;
+
+  const assessedSchedules = schedulerStats?.totalScheduledTasks;
+  const scheduledText = t('dashboard.kpi.scheduled', {
+    count: readFailed ? UNKNOWN : formatCount(assessedSchedules),
+  });
+
+  const runSpark = buildSparklineData(sparkTrend, 7);
+  const sparkHasData = runSpark.some(p => p.value > 0);
+
+  if (summaryLoading && !s) {
+    return <PageSkeleton variant="cards" rows={4} />;
+  }
+
+  return (
+    <div className="cx-grid" data-testid="dashboard-situation-strip">
+      <div className="cx-kpi cx-col-3" data-testid="kpi-success-rate">
+        <div className="cx-kpi-label">
+          <CheckCircleOutlined />
+          <span>{t('dashboard.successRate')}</span>
+        </div>
+        <div className="cx-kpi-value">
+          <span className="ui09-kpi-stat">{successText}</span>
+        </div>
+        <div className="cx-kpi-foot">
+          {t('dashboard.success', { count: readFailed ? UNKNOWN : formatCount(execSuccess) })}
+          {' · '}
+          {t('dashboard.failed', { count: readFailed ? UNKNOWN : formatCount(execFailed) })}
+        </div>
+        <div className="cx-kpi-spark">
+          <KpiSparkline color={CHART_COLORS.success} hasData={sparkHasData} data={runSpark} />
+        </div>
+      </div>
+
+      <div className="cx-kpi cx-col-3" data-testid="kpi-today-runs">
+        <div className="cx-kpi-label">
+          <ThunderboltOutlined />
+          <span>{t('dashboard.kpi.todayRuns')}</span>
+        </div>
+        <div className="cx-kpi-value">
+          <span className="ui09-kpi-stat">{readFailed ? UNKNOWN : formatCount(todayRuns)}</span>
+        </div>
+        <div className="cx-kpi-foot">{scheduledText}</div>
+        <div className="cx-kpi-spark">
+          <KpiSparkline color={CHART_COLORS.success} hasData={sparkHasData} data={runSpark} />
+        </div>
+      </div>
+
+      <div className="cx-kpi cx-col-3" data-testid="kpi-running">
+        <div className="cx-kpi-label">
+          <ClockCircleOutlined />
+          <span>{t('dashboard.kpi.running')}</span>
+        </div>
+        <div className="cx-kpi-value">
+          <span className="ui09-kpi-stat">{readFailed ? UNKNOWN : formatCount(runningCount)}</span>
+        </div>
+        <div className="cx-kpi-foot">{t('console.dash.flowHint')}</div>
+        <div className="cx-kpi-spark">
+          <KpiSparkline color={CHART_COLORS.concurrent} hasData={sparkHasData} data={runSpark} />
+        </div>
+      </div>
+
+      <div className="cx-kpi cx-col-3">
+        <div className="cx-kpi-label">
+          <GlobalOutlined />
+          <span>{t('dashboard.kpi.onlineExecutors')}</span>
+        </div>
+        <div className="cx-kpi-value">{onlineText}</div>
+        <div className="cx-kpi-foot">
+          {offlineText ? <span>{offlineText}</span> : null}
+          {offlineText ? <span className="dash5-foot-sep">·</span> : null}
+          <span>{t('console.dash.fleetHint')}</span>
+        </div>
+        <div className="cx-kpi-spark">
+          <KpiSparkline color={CHART_COLORS.cpu} hasData={sparkHasData} data={runSpark} />
+        </div>
+      </div>
+    </div>
+  );
+}

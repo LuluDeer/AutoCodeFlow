@@ -45,6 +45,19 @@ export const JSON_CONTENT = (data: unknown) => ({
 });
 
 /**
+ * 逐字 JSON 出参：只给 export_task 这类「后端已剔除 secrets + 工具承诺 verbatim
+ * round-trip」的出口使用。`GET /tasks/:id/export` 在后端已按 SEC-02 三处约定
+ * （select:false + DTO 排除 + maskReadSurface）保证无 secret 材料，普通业务参数
+ * （PASSWORD / API_KEY 这类键名）必须原样回传，否则 import_task 回传时会把
+ * `[redacted]` 写进任务，造成数据损坏。
+ *
+ * 不可用于一般工具出参：其它 17 个工具继续用 JSON_CONTENT 保留本地脱敏兜底。
+ */
+export const JSON_CONTENT_VERBATIM = (data: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+});
+
+/**
  * 错误面统一口径：HTTP 失败由 apiRequest 抛错、MCP SDK 转成
  * isError:true + error.message；而「参数可解析但语义无效」的用法错误
  * （未知模板/未知应用名/缺二选一 id）发生在 handler 内部——也必须带
@@ -72,13 +85,19 @@ export const JSON_ERROR = (data: unknown) => ({
  */
 export const REDACTION_SENTINEL = '[redacted]';
 
-/** 在任意嵌套结构里找 `[redacted]`，返回首个命中路径（无命中 → null）。 */
+/**
+ * 在任意嵌套结构里找 `[redacted]`，返回首个命中路径（无命中 → null）。
+ *
+ * 深度上限是递归帧护栏（无 seen 表），因此超过 12 层时**不能**返回 null：
+ * 那等于断言「深层没有哨兵」，而调用方会据此放行写入。fail-closed 返回一个
+ * `<depth-limit>` 路径标记，让 rejectRedactionSentinel 明确拒绝这个载荷。
+ */
 export function findRedactionSentinel(
   value: unknown,
   path = '$',
   depth = 0,
 ): string | null {
-  if (depth > 12) return null;
+  if (depth > 12) return `${path}<depth-limit>`;
   if (typeof value === 'string') {
     return value.includes(REDACTION_SENTINEL) ? path : null;
   }
@@ -237,11 +256,14 @@ export const UUID_PATH_ID = z.string().uuid();
  * 校验侧：list-tasks-query.dto.ts:120/135/143；create-task.dto.ts:71/72/114/269
  * （UpdateTaskDto = PartialType(CreateTaskDto)，继承同一批 @IsEnum）。
  *
- * 刻意**不**收紧的两处（收紧即造缺陷）：
+ * 刻意**不**收紧的一处（收紧即造缺陷）：
  *  - `sop_list.status`：后端是裸 `@Query("status") status?: string`
- *    （apps/admin-api/src/modules/sop/sop.controller.ts:224），没有枚举可对齐；
- *  - `update_application.status`：PUT 透传语义已由 tools.test.ts 钉死
- *    （"INACTIVE" 原样转发）。
+ *    （apps/admin-api/src/modules/sop/sop.controller.ts:224），没有枚举可对齐。
+ *
+ * R22/task-90 修正：`update_application.status` 原先也被列在这里（理由只是
+ * `tools.test.ts` 把 "INACTIVE" 原样转发钉死了）——但对账核实后端
+ * `UpdateApplicationDto.status` 是 `@IsEnum(ApplicationStatus)`，只收
+ * active/deploying/failed；"INACTIVE" 必 400。已收窄为 z.enum，旧断言同步改掉。
  */
 export const TASK_STATUS = z.enum(["active", "paused", "deleted"]);
 export const EXECUTION_STATUS = z.enum([
@@ -255,6 +277,11 @@ export const EXECUTION_STATUS = z.enum([
   "cancelled",
 ]);
 export const TASK_TRIGGER_TYPE = z.enum(["cron", "fixed_rate", "api", "manual"]);
+/**
+ * fixed_rate 周期上限（秒）：与 admin-api `create-task.dto.ts` 的同一常量对齐。
+ * 双重约束：int4 列上界与 Node setInterval / Redis PEXPIRE 的 int32 毫秒回绕。
+ */
+export const TASK_FIXED_RATE_MAX_SECONDS = 2_147_483;
 export const TASK_RUNTIME = z.enum(["python", "node", "shell"]);
 export const EXECUTE_MODE = z.enum(["single", "broadcast"]);
 export const AGENT_SESSION_KIND = z.enum([
@@ -435,11 +462,13 @@ export function textWithin(max: number, message?: string) {
 // ---------------------------------------------------------------------------
 // R115：**字节**口径的上限（与 R111 的「码点」口径区分开）
 //
-// 后端有两处约束是按 **UTF-8 字节**算的，不是字符数：
+// 后端有三处约束是按 **UTF-8 字节**算的，不是字符数：
 //   · `DEPLOYMENT_ENV_MAX_KEYS=50` / `DEPLOYMENT_ENV_VALUE_MAX_BYTES=4096`
 //     （app-deployment.dto.ts:24-25；键**和**值各算字节，见 :39-40）；
 //   · `TASK_PARAMS_MAX_BYTES=65_536`（task/params-size.util.ts:15，
-//     用 `Buffer.byteLength(JSON.stringify(params))` 算，见 :21-27）。
+//     用 `Buffer.byteLength(JSON.stringify(params))` 算，见 :21-27）；
+//   · `APPLICATION_MANIFEST_MAX_BYTES=65_536`（application.dto.ts:26，
+//     `ApplicationManifestSizeConstraint` 对 JSON 序列化体积封顶）。
 //
 // 所以这里**不能**用 `z.string().max(...)` 或 `JSON.stringify(x).length`：
 // 前者数码元、后者数 UTF-16 单元，中文/emoji 场景下都与字节数差一截 ——
@@ -452,6 +481,9 @@ export const DEPLOYMENT_ENV_VALUE_MAX_BYTES = 4096;
 
 /** 任务 params 的序列化体积上限（逐字对齐 task/params-size.util.ts:15）。 */
 export const TASK_PARAMS_MAX_BYTES = 65_536;
+
+/** 应用 manifest 的序列化体积上限（逐字对齐 application.dto.ts:26）。 */
+export const APPLICATION_MANIFEST_MAX_BYTES = 65_536;
 
 /** `str` 的 UTF-8 字节数（与后端 `Buffer.byteLength(s, "utf8")` 同口径）。 */
 export function utf8ByteLength(value: string): number {
@@ -486,6 +518,21 @@ export function deploymentEnvWithinLimits() {
       message:
         `env must have at most ${DEPLOYMENT_ENV_MAX_KEYS} keys, and every key/value ` +
         `string must be at most ${DEPLOYMENT_ENV_VALUE_MAX_BYTES} UTF-8 bytes`,
+    },
+  );
+}
+
+/** 应用 manifest：JSON 序列化后 UTF-8 字节 ≤65536（不可序列化按超限处理）。 */
+export function applicationManifestWithinLimits() {
+  return z.record(z.string(), z.unknown()).refine(
+    (manifest) => {
+      const bytes = jsonByteLength(manifest);
+      return bytes !== null && bytes <= APPLICATION_MANIFEST_MAX_BYTES;
+    },
+    {
+      message:
+        `manifest must serialize to at most ${APPLICATION_MANIFEST_MAX_BYTES} UTF-8 bytes ` +
+        `(and must be JSON-serializable)`,
     },
   );
 }

@@ -52,7 +52,13 @@ export default function DeployExecutorOption({ executor }: { executor: ExecutorP
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0' }}>
-      <Badge status={executor.status === 'online' ? 'success' : 'default'} />
+      {/* A11Y：纯 status Badge 没有文本/可访问名，读屏完全播报不出在线态。
+          对齐 ExecutorPackagesPage 的既有写法：role=img + aria-label。 */}
+      <Badge
+        status={executor.status === 'online' ? 'success' : 'default'}
+        role="img"
+        aria-label={executor.status === 'online' ? t('execList.status.online') : t('execList.status.offline')}
+      />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 500, fontSize: 13}}>{executor.appName}</div>
         <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{executor.address}</div>
@@ -60,7 +66,8 @@ export default function DeployExecutorOption({ executor }: { executor: ExecutorP
       {/* aria-label 挂整句：hover-only 的 Tooltip 对读屏/触屏不可达，而**
           「这个数字是已占槽位还是实际在跑」正是最容易误会的一点。 */}
       <Tooltip title={t('appDeploy.executor.capacityTip')}>
-        <div style={{ width: 80, textAlign: 'right' }} aria-label={capacityLabel}>
+        {/* generic div 上的 aria-label 读屏不可靠：补 role=img 才形成可访问名。 */}
+        <div role="img" aria-label={capacityLabel} style={{ width: 80, textAlign: 'right' }}>
           <div style={{ fontSize: 11, color: token.colorTextTertiary }}>
             {t('appDeploy.executor.taskCount', { occupied: occupiedSlots, capacity: capacitySlots })}
           </div>

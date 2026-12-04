@@ -1,0 +1,45 @@
+{
+  // 2026-12-02 测试提速（docs/audit/optimization-2026-12-01/test-suite.md §3.1 + P1）：
+  // jest **只转译、不逐文件类型检查**。
+  //
+  // 病：ts-jest 默认把每个 spec 当独立编译单元做完整 TS 语义检查。admin-api 有 630+ 个
+  // suite、其中 57% 的 suite 自身只跑 <1s（§2.2 地板效应），成本几乎全在「每个文件启动
+  // 一次类型检查器」上。实测本机 `--maxWorkers=4` 全量：类型检查模式 466s → 本文件模式
+  // 一个数量级地降到两位数秒级（口径与数字见 docs/atlas/07-testing/README.md 的
+  // 「admin-api 单测：转译模式与类型门分工」一节，那是唯一维护点）。
+  //
+  // 机理：`isolatedModules` 让 ts-jest 走 `ts.transpileModule` 的单文件快路径，
+  // 不做跨文件语义分析 ⇒ 类型检查**不在 jest 里发生**，改由 `npm run typecheck:specs`
+  // （`tsc -p tsconfig.spec.json --noEmit`，覆盖 `src/**/*.ts` 全部 spec）承担，CI 的
+  // admin-api-test job 有显式一步。分工是实测的：spec 里写 `const x: number = "s"`
+  // ⇒ typecheck:specs exit 2 点名 file:line，而同一份代码 jest 仍绿。
+  //
+  // 为什么单独建文件而不是给 ts-jest 传 `{ isolatedModules: true }`：
+  // ts-jest 对该选项会告警并要求写进 tsconfig；独立文件也避免污染 tsconfig.json
+  // （生产构建）与 tsconfig.spec.json（纯类型检查）。
+  //
+  // 只覆盖三个键，其余（module: commonjs / target ES2021 / emitDecoratorMetadata /
+  // experimentalDecorators / esModuleInterop / sourceMap / skipLibCheck）全部 **extends 继承**——
+  // 模块解析与路径映射因此与改造前逐字相同（本工程无 baseUrl/paths，走 node 解析）。
+  // emitDecoratorMetadata 必须保持打开：NestJS 的 DI 读 `design:paramtypes`，
+  // 关掉或走错编译路径会让 206 处 `Test.createTestingModule` 全红（已实测全量全绿）。
+  //
+  // 语义限制：isolatedModules 不支持 const enum / export = / 命名空间合并的跨文件用法。
+  // 实测 `grep -rn "const enum" apps/admin-api/src` 无真实用法（唯一命中是变量名
+  // enumValues），故对现有代码零影响；这类语法一旦引入，症状是「typecheck 绿、运行时
+  // 值缺失」，评审时留意（tsconfig.spec.json 的 noEmit 检查抓不到，因为它是合法的 TS）。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "isolatedModules": true,
+    // rootDir 是**承重项**，别顺手删：TypeScript 6 起，`extends` 带 `declaration`/`outDir`
+    // 而本文件只覆盖单个文件编译面时，ts-jest 读配置会直接 `error TS5011: The common source
+    // directory … is './test'. The 'rootDir' setting must be explicitly set`（实测：去掉它
+    // ⇒ 634 个 suite 全部「Test suite failed to run」，一条用例都不跑）。写 "." 即
+    // apps/admin-api 根，与改造前 ts-jest 的取值一致。
+    "rootDir": ".",
+    // 这两个是为「万一有哪条路径真的创建了 Program」兜底：不让 jest 往 ./dist 写
+    // .d.ts / 往仓库写 *.tsbuildinfo（tsconfig.json 里 declaration/incremental 都是 true）。
+    "declaration": false,
+    "incremental": false
+  }
+}

@@ -54,6 +54,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { config } from './config';
 import { logger } from './logger';
+import { assertDirectChildPath } from './path-safety';
 import { runCommand } from './run-command';
 import type { RunCommandOptions, RunCommandResult } from './run-command';
 import { buildChildEnv } from './env-whitelist';
@@ -607,18 +608,22 @@ export function resolveStartPython(opts: {
  */
 export async function prewarmPythonInterpreterCache(
   deps: PythonVenvDeps = {},
+  signal?: AbortSignal,
 ): Promise<void> {
   await Promise.all([
     (async () => {
       try {
-        await (deps.discoverInstalled ?? discoverInstalled)();
+        // R5（task-25）：`uv python list` 有 30s 预算——停机时必须能掐断，
+        // 否则 drain 会卡在这一次探测上（与 resolveDeployInterpreter 同一条）。
+        await (deps.discoverInstalled ?? discoverInstalled)({ signal });
       } catch (err) {
         logger.warn(`[python-venv] interpreter pool prewarm failed: ${errText(err)}`);
       }
     })(),
     (async () => {
       try {
-        await (deps.probeToolchain ?? probeToolchain)();
+        // R5（task-25）：工具链探测同样受约束（4 个 `--version` 子进程）。
+        await (deps.probeToolchain ?? probeToolchain)({ signal });
       } catch (err) {
         logger.warn(`[python-venv] toolchain prewarm failed: ${errText(err)}`);
       }
@@ -639,6 +644,13 @@ export interface EnsurePythonVenvOptions {
   envVars?: Record<string, string>;
   /** `runCommand` 的工作目录（deploy 侧为 release 目录）。 */
   cwd?: string;
+  /**
+   * 防路径穿越（第十一轮审计 R6）：设置时 `venvDir` 必须是该目录的**直接
+   * 子目录**，否则在解析解释器/任何文件操作（含失败时的递归删除）之前拒绝。
+   * 任务执行链的 `.venvs/<key>` 调用方应传 `<workDir>/.venvs`；deploy 的
+   * `<releaseDir>/.venv` 形态不传（其目录名固定、不经任务载荷）。
+   */
+  allowedParentDir?: string;
   signal?: AbortSignal;
   deps?: PythonVenvDeps;
 }
@@ -671,6 +683,10 @@ export interface PythonVenvResult {
 export async function ensurePythonVenv(
   opts: EnsurePythonVenvOptions,
 ): Promise<PythonVenvResult> {
+  // 防路径穿越：必须在任何 fs 操作（existsSync / rmSync）与 uv 解析之前。
+  if (opts.allowedParentDir) {
+    assertDirectChildPath(opts.allowedParentDir, opts.venvDir, 'venv');
+  }
   const deps = opts.deps ?? {};
   const platform = deps.platform ?? process.platform;
   const exists = deps.exists ?? fs.existsSync;

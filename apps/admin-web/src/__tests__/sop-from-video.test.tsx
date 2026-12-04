@@ -14,6 +14,12 @@ import { filterProvidersForPurpose } from '../pages/settings/ai-provider-filter'
 import { aiApi } from '../api/ai';
 import { sopsApi } from '../api/sops';
 
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
+
 vi.mock('../api/ai', () => ({
   aiApi: {
     listProviders: vi.fn(),
@@ -206,6 +212,27 @@ describe("SopFromVideoPage —— 会话式编写", () => {
     );
     // 保存成功后标记会话（不自动发布）
     await waitFor(() => expect(aiApi.markSopSessionSaved).toHaveBeenCalledWith('sess-1'));
+    expect(navigateMock).toHaveBeenCalledWith('/sops?sop=sop-1');
+  });
+
+  it("保存草稿后用返回 id 接深链，特殊字符按 URL 规则编码", async () => {
+    const specialId = 'sop/1?x=2&y=3';
+    vi.mocked(aiApi.getSopSession).mockResolvedValue(draftedSession as never);
+    vi.mocked(sopsApi.draft).mockResolvedValue({ id: specialId } as never);
+
+    render(
+      <MemoryRouter initialEntries={['/sops/from-video?session=sess-1']}>
+        <SopFromVideoPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByText('保存为草稿'));
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith(
+        `/sops?sop=${encodeURIComponent(specialId)}`,
+      ),
+    );
+    expect(aiApi.markSopSessionSaved).toHaveBeenCalledWith('sess-1');
   });
 
   it("URL 带 session 时续跑（刷新/换设备不丢上下文）", async () => {
@@ -217,6 +244,60 @@ describe("SopFromVideoPage —— 会话式编写", () => {
     );
     expect(await screen.findByText('报表最终发到哪里？')).toBeTruthy();
     expect(aiApi.getSopSession).toHaveBeenCalledWith('sess-1');
+  });
+
+  it("续跑拿到空响应：收敛为「失败 + 重试」，不得永久停在恢复中", async () => {
+    // 网关 204/空体 ⇒ getSopSession **resolve** 出 null（不是 reject）。旧实现
+    // `setSession(null)` 后 `pendingResume` 永真 ⇒ 页面永久停在「正在恢复上次会话…」，
+    // 既没有错误信息也没有重试入口（只能整页刷新）。
+    vi.mocked(aiApi.getSopSession).mockResolvedValueOnce(null as never);
+    render(
+      <MemoryRouter initialEntries={['/sops/from-video?session=sess-1']}>
+        <SopFromVideoPage />
+      </MemoryRouter>,
+    );
+
+    const errBox = await screen.findByTestId('state-error');
+    expect(errBox.textContent).toContain('会话恢复失败');
+    // 反证锚点：这里必须是收敛后的错误态，不是转圈。
+    expect(screen.queryByTestId('sop-session-resuming')).toBeNull();
+    expect(screen.queryByTestId('sop-session-resuming-upload')).toBeNull();
+    // 失败态禁止新会话上传入口（否则员工重传 → 重复费用）
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+
+    // 唯一可恢复路径：重试；成功后进入会话
+    vi.mocked(aiApi.getSopSession).mockResolvedValueOnce(askSession as never);
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    expect(await screen.findByText('报表最终发到哪里？')).toBeTruthy();
+    expect(screen.queryByTestId('state-error')).toBeNull();
+  });
+
+  it("新建会话后不回读同一会话：刚拿到的上下文不被空响应覆盖", async () => {
+    vi.mocked(aiApi.uploadVideo).mockResolvedValue({
+      id: 'm-1',
+      name: 'demo.mp4',
+      mime: 'video/mp4',
+      sizeBytes: 10,
+    } as never);
+    vi.mocked(aiApi.createSopSession).mockResolvedValue(askSession as never);
+    render(
+      <MemoryRouter>
+        <SopFromVideoPage />
+      </MemoryRouter>,
+    );
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(['v'], 'demo.mp4', { type: 'video/mp4' })] },
+    });
+
+    expect(await screen.findByText('报表最终发到哪里？')).toBeTruthy();
+    // URL 刚被写入同一个 id ⇒ 不得再 `getSopSession`：旧实现会立刻回读，而回读
+    // 拿到空体时把刚建好的会话覆盖成 null，聊天区永远停在「正在恢复…」。
+    await waitFor(() => expect(aiApi.createSopSession).toHaveBeenCalled());
+    expect(aiApi.getSopSession).not.toHaveBeenCalled();
+    expect(screen.getByText('发送')).toBeTruthy();
+    expect(screen.queryByTestId('sop-session-resuming')).toBeNull();
   });
 });
 

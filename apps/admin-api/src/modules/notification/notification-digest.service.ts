@@ -17,10 +17,12 @@
  *   紧急措辞（原因分布恰恰证明这是持续性故障而非偶发）。
  * - 窗口：`NOTIFICATION_FAILURE_DIGEST_MINUTES`（默认 10；0 = 关闭，回退
  *   逐条即时发送的既有行为）。
- * - 状态存 Redis（hash + TTL），跨实例一致：HSETNX start 恰有一个实例拿到
- *   开窗权并挂 flush 定时器；flush 走 Lua 原子取窗（HGETALL+DEL 单脚本，
- *   GETDEL 语义——A-7），拿到空集的并发 flush 自然跳过；record 侧对「无
- *   start 字段的孤儿存活窗」补接管 flush 定时器（并发交错的兜底）。
+ * - 状态存 Redis（hash + TTL），跨实例一致：record 走**单 Lua 原子写窗**
+ *   （HSETNX start + TTL + 计数 + 上下文，TOCTOU 复核不再需要——R7），
+ *   HSETNX 恰有一个实例拿到开窗权并挂 flush 定时器；flush 走 Lua 原子取窗
+ *   （HGETALL+DEL 单脚本，GETDEL 语义——A-7），拿到空集的并发 flush 自然跳过；
+ *   旧版本遗留的「无 start 字段的孤儿存活窗」由下一次 record 的 HSETNX 补写
+ *   start 并接管 flush 定时器。
  * - fail-open 三层：Redis 不可用 / 记录失败 / flush 发送失败，一律降级为
  *   警告日志（flush 路径附 NOTIFICATION_FAILED 审计兜底），绝不影响任务
  *   主链，也绝不让窗口"吞掉"告警（record 失败时调用方回退逐条发送）。
@@ -80,7 +82,7 @@ export const DIGEST_ESCALATION_THRESHOLD = 5;
 export const DIGEST_KEY_PREFIX = "acf:notif:digest:win:";
 
 /**
- * flush 所需的 Redis 命令面（结构化类型：ioredis 天然满足，测试用内存替身）。
+ * record/flush 所需的 Redis 命令面（结构化类型：ioredis 天然满足，测试用内存替身）。
  * 不直接依赖 Redis 实例类型，单测无需真实连接。
  */
 export interface DigestRedisClient {
@@ -92,6 +94,16 @@ export interface DigestRedisClient {
   expire(key: string, seconds: number): Promise<number>;
   hgetall(key: string): Promise<Record<string, string>>;
   del(key: string): Promise<number>;
+  /**
+   * R7: 单 Lua 脚本入口（ioredis 原生支持）。recordFailure 的写窗必须一次
+   * EVAL 完成；仅测试替身/特殊客户端可以缺席——缺席时 record 按 fail-open
+   * bypass 处理，绝不退回 9 条命令的 TOCTOU 序列。
+   */
+  eval?(
+    script: string,
+    numKeys: number,
+    ...args: Array<string | number>
+  ): Promise<unknown>;
 }
 
 @Injectable()
@@ -202,35 +214,24 @@ export class NotificationDigestService implements OnModuleDestroy {
     try {
       const client = this.rawClient();
       if (!client) return "bypass";
-
-      // 开窗：HSETNX 原子裁决——恰好一个实例拿到 1 并挂 flush 定时器
-      // （跨实例唯一 flusher；实例崩溃则该窗静默过期，下一窗自愈）。
-      const opened = await client.hsetnx(key, "start", String(Date.now()));
-      if (opened === 1) {
-        this.scheduleFlush(rec.taskId, windowMs);
-      } else {
-        // A-7: hsetnx 返回 0 有两种可能——① 窗口正常存活（带 start，开窗
-        // 实例持有 flush 定时器）；② 本记录的 hsetnx 恰好排在上一窗 flush 的
-        // 删窗之前、而后续写入又落在删窗之后：键被重建为**无 start 的孤儿窗**，
-        // 无人挂 flush → 该批失败永不汇总（丢失路径）。探测 start 字段，缺失
-        // 即接管 flush 责任（多实例同抢 scheduleFlush 无害——幂等覆盖）。
-        const start = await client.hget(key, "start");
-        if (start === null || start === undefined) {
-          this.logger.warn(
-            `digest window for task ${rec.taskId} has no start field (orphan after a racing flush) — adopting flush duty`,
-          );
-          this.scheduleFlush(rec.taskId, windowMs);
-        }
+      const evalFn = client.eval;
+      if (typeof evalFn !== "function") {
+        throw new Error(
+          "摘要聚合：Redis 客户端不支持 EVAL（无法原子记录失败）",
+        );
       }
-      // TTL 兜底：flush 丢失（实例崩溃）时残留窗最多活 2 个窗口期。
-      await client.expire(key, Math.ceil((windowMs * 2) / 1000));
 
-      await client.hincrby(key, "count", 1);
-      await client.hincrby(key, `r:${rec.failureReason}`, 1);
-      // 上下文快照：首条记录定路由（后续覆盖无妨——同任务配置本就一致）。
-      await client.hset(
+      // R7: 单 Lua 原子写窗——开窗判定、TTL、计数、上下文、lastSeen/firstSeen
+      // 一次往返完成。脚本返回 { opened, count }：opened=1 表示本实例拿到开窗权
+      // （含旧版本遗留的无 start 孤儿窗——HSETNX 会补写 start 并返回 1）。
+      const result = (await evalFn.call(
+        client,
+        NotificationDigestService.RECORD_FAILURE_LUA,
+        1,
         key,
-        "ctx",
+        String(Date.now()),
+        String(Math.ceil((windowMs * 2) / 1000)),
+        `r:${rec.failureReason}`,
         JSON.stringify({
           taskName: rec.taskName,
           alarmEmail: rec.alarmEmail,
@@ -238,9 +239,21 @@ export class NotificationDigestService implements OnModuleDestroy {
           runbook: rec.runbook,
           applicationId: rec.applicationId,
         }),
-      );
-      await client.hset(key, "lastError", rec.errorSummary.slice(0, 500));
-      await client.hset(key, "lastExecutionId", rec.executionId);
+        rec.errorSummary.slice(0, 500),
+        rec.executionId,
+      )) as unknown;
+      const [openedRaw, countRaw] = Array.isArray(result) ? result : [];
+      const opened = Number(openedRaw) === 1;
+      const count = Number(countRaw);
+      if (!Number.isFinite(count) || count < 1) {
+        throw new Error(`摘要聚合：记录返回的计数非法（${String(countRaw)}）`);
+      }
+      if (opened) {
+        // 跨实例唯一 flusher：实例崩溃则该窗静默过期，下一窗自愈。
+        this.scheduleFlush(rec.taskId, windowMs);
+      }
+      // opened=0 且 count>1 = 健康存活窗（另一个实例持有 timer）；无 start
+      // 的孤儿窗在 HSETNX 处会返回 1，已走上方接管（TOCTOU 已由 Lua 消除）。
       return "aggregated";
     } catch (err: unknown) {
       this.logger.warn(
@@ -263,6 +276,43 @@ export class NotificationDigestService implements OnModuleDestroy {
     timer.unref?.();
     this.timers.set(taskId, timer);
   }
+
+  /**
+   * R7: recordFailure 的单次往返写窗脚本。
+   *
+   * ## 为什么是 Lua 而不是 pipeline
+   *
+   * pipeline 只把 9 条命令打包成**一次网络往返**，不提供跨命令原子性——
+   * Redis 保证单条命令原子，但 pipeline 批次中的命令仍可被其他客户端的命令
+   * 插入。旧实现的两次 `HGET start` 正是在补「读→写」之间被 flush 的
+   * HGETALL+DEL 插队造成的 TOCTOU/孤儿窗（A-7）。Lua 在 Redis 内作为**一个
+   * 不可分割的执行单元**运行：开窗判定、TTL 刷新、计数与上下文写入之间不可
+   * 能插入 DEL，所以两次复核读可以删除，9 次往返收敛为 1 次。
+   *
+   * ## 语义逐项对齐旧实现
+   *
+   * - `HSETNX start` = 首个失败时间（firstSeen；保留 `start` 字段名兼容 A-7
+   *   与滚动升级期间的旧实例），首条记录另写显式别名 `firstSeen`；
+   * - 每条记录写 `lastSeen`；
+   * - `EXPIRE` 每次记录都执行（滑动 TTL = 窗口×2 秒，崩溃残留最多活 2 个窗口）；
+   * - `HINCRBY count` / `HINCRBY r:<reason>` 各 +1；
+   * - `HSET ctx/lastError/lastExecutionId` 覆盖式写最新值（ctx 为路由快照）。
+   *
+   * 返回 `{ opened, count }`：opened=1 表示本实例拿到开窗权（需挂 flush
+   * 定时器），count 为当前窗口累计数。单 key 脚本，Redis Cluster 下由
+   * KEYS[1] 决定槽位；不要在脚本里访问第二个 key。
+   */
+  private static readonly RECORD_FAILURE_LUA = `
+local opened = redis.call('HSETNX', KEYS[1], 'start', ARGV[1])
+if opened == 1 then
+  redis.call('HSET', KEYS[1], 'firstSeen', ARGV[1])
+end
+redis.call('HSET', KEYS[1], 'lastSeen', ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+local count = redis.call('HINCRBY', KEYS[1], 'count', 1)
+redis.call('HINCRBY', KEYS[1], ARGV[3], 1)
+redis.call('HSET', KEYS[1], 'ctx', ARGV[4], 'lastError', ARGV[5], 'lastExecutionId', ARGV[6])
+return {opened, count}`;
 
   /**
    * A-7: flush 的 Lua 原子取窗脚本——HGETALL 与 DEL 在同一原子单元内执行

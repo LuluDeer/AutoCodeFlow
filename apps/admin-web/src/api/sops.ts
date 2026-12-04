@@ -1,5 +1,6 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
+import { parseCollectionResponse, parsePageResponse, type PageEnvelope } from './pagination';
 
 /**
  * P5/P6：SOP 协议 API（对齐 admin-api sop.controller.ts，全 ADMIN-only）。
@@ -68,6 +69,12 @@ export interface SopAssignment {
   capabilitySnapshotJson: Record<string, unknown> | null;
   permissionProfileAtPull: string | null;
   assignedBy: string;
+  /** 机器验收状态（切片 D1）：null=迁移前存量行，无验收语义。 */
+  verificationStatus: 'unverified' | 'passed' | 'failed' | 'unclear' | null;
+  /** 验收复核会话锚；spawn 失败 fail-closed 路径为 null。 */
+  verificationSessionId: string | null;
+  /** 验收结论落定时间（unverified 恒为 null）。 */
+  verificationCheckedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,8 +117,10 @@ export interface AssignableExecutor {
 }
 
 export const sopsApi = {
-  list: (params?: { status?: string; page?: number; pageSize?: number }) =>
-    client.get('/sop', { params }) as Promise<{ items: Sop[]; total: number }>,
+  list: async (params?: { status?: string; page?: number; pageSize?: number }): Promise<PageEnvelope<Sop>> => {
+    const body: unknown = await client.get('/sop', { params });
+    return parsePageResponse<Sop>(body, { module: 'sops.list', endpoint: '/sop' });
+  },
   /**
    * R280：跨 SOP、**待人工答复**的升级澄清（`resolution = escalated_to_human` 且所属
    * 指派未终态）。收件箱第九个小节与顶栏「待答复澄清」计数共用这一个读面。
@@ -137,11 +146,16 @@ export const sopsApi = {
    *
    * `limit` 非法值（`abc`/`-5`/`9999`）后端安全回落，仍 200；本模块只传正数。
    */
-  pendingClarifications: (limit?: number, signal?: AbortSignal) =>
-    client.get('/sop/clarifications/pending', {
+  pendingClarifications: async (limit?: number, signal?: AbortSignal): Promise<SopPendingClarificationsResponse> => {
+    const body: unknown = await client.get('/sop/clarifications/pending', {
       params: { limit: limit ?? 100 },
       ...(signal ? { signal } : {}),
-    }) as Promise<SopPendingClarificationsResponse>,
+    });
+    return parseCollectionResponse<components['schemas']['SopPendingClarificationItemDto']>(body, {
+      module: 'sops.pendingClarifications',
+      endpoint: '/sop/clarifications/pending',
+    }) as SopPendingClarificationsResponse;
+  },
   /**
    * R286：滞留 blocked 工单（`status='blocked'` 且超过 `hours` 未推进）。
    *
@@ -189,12 +203,17 @@ export const sopsApi = {
    * 「窗口由谁定」只有一个答案：**调用点**（`api/inbox.ts` 传常量）。这样即使
    * 服务端默认值将来漂移，本前端也不会静默跟随。
    */
-  laggingAssignments: (hours?: number, signal?: AbortSignal) =>
-    client.get('/sop/assignments/lagging', {
+  laggingAssignments: async (hours?: number, signal?: AbortSignal): Promise<components['schemas']['SopAssignmentLagResponseDto']> => {
+    const body: unknown = await client.get('/sop/assignments/lagging', {
       // 不传就不带这个参数：让「谁决定窗口」只由**调用点**回答一次。
       params: hours === undefined ? {} : { hours },
       ...(signal ? { signal } : {}),
-    }) as Promise<components['schemas']['SopAssignmentLagResponseDto']>,
+    });
+    return parseCollectionResponse<components['schemas']['SopAssignmentLagItemDto']>(body, {
+      module: 'sops.laggingAssignments',
+      endpoint: '/sop/assignments/lagging',
+    }) as components['schemas']['SopAssignmentLagResponseDto'];
+  },
   get: (id: string) => client.get(`/sop/${id}`) as Promise<Sop>,
   draft: (data: {
     slug: string;

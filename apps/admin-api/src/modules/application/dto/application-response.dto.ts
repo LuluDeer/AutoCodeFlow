@@ -21,6 +21,27 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
  * 也不该出现在**对外契约文档**里（契约是给第三方照着写的，写明一个永不返回的
  * 密钥字段只会误导）。字段与 `ApplicationService.maskReadSurface` 的输出对齐：
  * `env` 的 secret 类键在读面被掩码为 `***`。
+ *
+ * ## R1 / R1-2：列表读面（`GET /applications`）的裁剪语义
+ *
+ * 本 DTO 同时用于列表与详情，但有**两处**只在列表成立、消费方必须知道：
+ *
+ * ① **`manifest` 在列表只回 `{ tasks }`**（完整 manifest 走详情
+ *    `GET /applications/:id`）。列表 SQL 只投影 `app.manifest -> 'tasks'`
+ *    这一子路径，包/文件清单等其余 jsonb 内容不搬（行均体积的大头）。故列表
+ *    行的 `manifest` 形状是 `{ tasks: [...] }` 或 `null`（无 tasks / manifest
+ *    为空），**不会**是详情里那份完整对象。仓库内唯一读列表行 manifest 的
+ *    消费点（`ApplicationListPage.defaultRunModeFor`）只读 `manifest.tasks`。
+ * ② **列表有硬上限 500 行**（`ApplicationService.APPLICATION_LIST_LIMIT`，
+ *    按 `createdAt DESC` 截断；`env` 同样不进列表——见
+ *    `LIST_EXCLUDED_COLUMNS`）。超限时**响应体形状不变**（信封里仍是裸数组，
+ *    不会变成 `{ rows, truncated }`——那是破坏性契约变更），截断事实走响应头：
+ *      · `X-Result-Truncated: 1` —— 命中上限，还有更老的应用未返回；
+ *      · `X-Result-Limit: 500` —— 命中时的上限值（UI 直出「仅显示前 N 条」，
+ *        不必在前端手抄常量，避免后端调上限后 UI 撒谎）；
+ *      · 两个头都**缺席** ⇒ 全量已返回（旧客户端忽略头即旧行为，零破坏）。
+ *    服务端另有 `logger.warn("应用列表触顶 500 行…")` 一条，供无前端场景排查。
+ *    判定以 `take(limit + 1)` 探测：库里恰好 500 行时不算截断，不假报。
  */
 export class ApplicationResponseDto {
   @ApiProperty({ description: "应用 ID（uuid）" })
@@ -67,6 +88,8 @@ export class ApplicationResponseDto {
     type: Object,
     description: "部署清单（jsonb）",
   })
+  // R1：列表里只含 `{ tasks }`（或 null），完整 manifest 只在详情
+  // `GET /applications/:id` —— 见类头「列表读面的裁剪语义」①。
   manifest: Record<string, unknown> | null;
 
   @ApiPropertyOptional({
@@ -318,9 +341,37 @@ export class AppReleaseRowDto {
   operatorSource: "deployments.operator" | "application_versions.createdBy";
 
   @ApiProperty({
+    nullable: true,
     description: "operator 为 null 时的原因（RELEASE_OPERATOR_MISSING_REASON）",
   })
   operatorMissingReason: string;
+
+  @ApiProperty({
+    nullable: true,
+    format: "uuid",
+    description:
+      "生成该版本快照的来源部署行 id；纯部署行取最近一次部署行 id（深链命中键之一）",
+  })
+  sourceDeploymentId: string | null;
+
+  @ApiProperty({
+    description:
+      "application_versions.status（released/deploying/failed）；纯部署行时为部署状态字符串",
+  })
+  status: string;
+
+  @ApiProperty({
+    nullable: true,
+    format: "date-time",
+    description: "版本行创建时刻（快照诞生时间）；纯部署行时为部署完成时刻",
+  })
+  createdAt: string | null;
+
+  @ApiProperty({
+    description:
+      "是否由部署记录合成（应用从未为本次部署保存版本快照，如心跳先到的竞态）",
+  })
+  synthetic: boolean;
 
   @ApiProperty({
     type: () => [AppReleaseDeviceDto],
