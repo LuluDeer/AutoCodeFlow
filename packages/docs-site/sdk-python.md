@@ -17,7 +17,7 @@ pip install --index-url http://<registry-pypi-host>/simple autoflow-sdk
 ```
 
 <!-- x-release-please-version -->
-当前 2.3.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
+当前 2.4.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
 
 > **Glue 脚本口径**：Glue 脚本走系统运行时、**不安装** `requirements`；需要 SDK
 > 时必须在脚本里显式引入 `from autoflow_sdk import ...`。下面每段用到 `ctx.*` 的
@@ -162,7 +162,7 @@ config = TaskConfig(
 
 `TaskContext`、`get_logger`、`HttpClient`、`AsyncHttpClient`、`HttpClientError`、
 `TaskResult`、`ExecuteRequest`、`ExecuteResult`、`TaskConfig`、`CallbackClient`、
-`CallbackDisabledError`（`autoflow_sdk.__version__` 当前 `2.3.0`）。<!-- x-release-please-version -->
+`CallbackDisabledError`（`autoflow_sdk.__version__` 当前 `2.4.0`）。<!-- x-release-please-version -->
 
 ## 下一步
 

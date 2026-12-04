@@ -1,5 +1,49 @@
 # Changelog
 
+## [2.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.3.0...v2.4.0) (2026-12-04)
+
+
+### Features
+
+* **acf-cli:** 广播执行目标展示与状态着色 ([8e1ae3e](https://github.com/LuluDeer/AutoCodeFlow/commit/8e1ae3efb4f8d1f3cad460eecdc5a31d27107911))
+* **capability,agent,ai,mcp:** 6-agent 并行落地 N3/N13/N14/N17/N19/N27 消费层 ([967aa7f](https://github.com/LuluDeer/AutoCodeFlow/commit/967aa7fba623830188ce138badacaee0064bcdfe))
+* **capability,mcp:** 2-agent 并行接线 N24/N25 + N27 注释纠错 ([adf6dfb](https://github.com/LuluDeer/AutoCodeFlow/commit/adf6dfbdddf9376da368efc519ca0082248c5a64))
+* **ci:** 真机验收接进 CI（admin-web-browser-e2e）+ 接线守卫 ([91ec0fd](https://github.com/LuluDeer/AutoCodeFlow/commit/91ec0fd7cdb92bf9eafc48285a5e678eda7208d0))
+* **executor-desktop:** retryable 升到真机级 + 桌面端独立 i18n 守卫 ([5fa26a9](https://github.com/LuluDeer/AutoCodeFlow/commit/5fa26a909daa18e5304550c4a788632a040a16f1))
+* **executors:** config reload, slot release, capability negotiation, and dev tools ([76f2ee8](https://github.com/LuluDeer/AutoCodeFlow/commit/76f2ee80c1aa97e023d196dd330128fa92fd70d9))
+* **guards,docs:** e2e 迁移就绪守卫 + 两份开发文档状态事实核查纠偏 ([9709151](https://github.com/LuluDeer/AutoCodeFlow/commit/97091519658c3d6d0a47f249406f8552a2b2a0b1))
+* **guards:** MCP 对账扩到下限/枚举/正则 + e2e 守卫识别非 push 条件 ([94e63af](https://github.com/LuluDeer/AutoCodeFlow/commit/94e63af3a3a0b619a9c3778399a590c88ddfbf30))
+* **guards:** MCP 对账扩到字节上限/嵌套 DTO/query 幽灵参数 + 桌面通知深链 ([41a45c8](https://github.com/LuluDeer/AutoCodeFlow/commit/41a45c867fd5ee63aa79675a5bf45d607a09b9da))
+* **guards:** MCP 工具 schema ↔ admin DTO 自动对账（抓 R20 两个真错 + 15 处缺上限） ([136288e](https://github.com/LuluDeer/AutoCodeFlow/commit/136288e5fe2848a4deb3d0494830e3f3e4a47aa7))
+* **mcp:** support slug in sop_get to match agent and REST surfaces ([19d5d29](https://github.com/LuluDeer/AutoCodeFlow/commit/19d5d29cdc1a230d92c07657f633642e00fde00f))
+* **platform:** harden desktop bridge, MCP surface and CLI docs ([af4260a](https://github.com/LuluDeer/AutoCodeFlow/commit/af4260adc46db2d8813e8506154712d628d06707))
+* **web,api:** 业务人员身份可达——GCO §5 旅程对用户开放 ([f60c018](https://github.com/LuluDeer/AutoCodeFlow/commit/f60c018b99b9bffd54441a03b4e0400da08df514))
+* **workbench,capability,im:** 工作台改造 P0-P3 基线（方案卡/能力注册表/Scope链/IM前置/审计归因） ([b1905e6](https://github.com/LuluDeer/AutoCodeFlow/commit/b1905e61fc4da4f28f15a42218dcbbdd5353bbde))
+
+
+### Bug Fixes
+
+* **admin-web:** 消除业务用户 ADMIN-only 403 死路并统一角色导航 ([04e6d2a](https://github.com/LuluDeer/AutoCodeFlow/commit/04e6d2ac0e0611793cccad529c24636f1f6ca12c))
+* **ci:** remove silently-ignored Jest --retryTimes flag, add CLI flag guard ([4b7f850](https://github.com/LuluDeer/AutoCodeFlow/commit/4b7f850816da509276f8be7169ec8638d37b86f8))
+* **ci:** unify admin-api TypeScript declaration with lockfile ([c967dd8](https://github.com/LuluDeer/AutoCodeFlow/commit/c967dd8f14859cfa019a5a4550ca7fb447fd23b8))
+* **ci:** 守卫链接线与 CI-only 红灯修复 ([0b5b15c](https://github.com/LuluDeer/AutoCodeFlow/commit/0b5b15cbb326b00b068d87af671583c0a78a5fd0))
+* **ci:** 收口 develop CI 12 个失败 job（含两轮 Windows 遗漏） ([027fec5](https://github.com/LuluDeer/AutoCodeFlow/commit/027fec5251e66e64158503266526b5ba1aaffbf8))
+* **cli:** align artifact commands and tests with current contracts ([71c8f46](https://github.com/LuluDeer/AutoCodeFlow/commit/71c8f46ca4ef050f3ccd125db57b1c8b32ddd5df))
+* **deps:** overrides 清除剩余 glob/tar 漏洞（19→0，dev-only 传递依赖） ([01468aa](https://github.com/LuluDeer/AutoCodeFlow/commit/01468aaae5d1b6d5bbce8f24b395a05609014c8d))
+* **deps:** 消除 45 条 Dependabot 告警中的可修项（6 个 lockfile 同 major 升级） ([0aa66a9](https://github.com/LuluDeer/AutoCodeFlow/commit/0aa66a96bdcda133280be1803a50ffd0b03c94e4))
+* **desktop:** 真机返修——历史页日志查看器关闭后焦点归还到触发按钮 ([da23517](https://github.com/LuluDeer/AutoCodeFlow/commit/da235178a0f389756c81c49398b20cc938041170))
+* **docs,a11y:** correct SDK TaskResult example and SavedViewsBar accessibility ([a90993a](https://github.com/LuluDeer/AutoCodeFlow/commit/a90993a6a1cab4af00a53fd611ecfeabb1804e12))
+* **executor-node:** install bash in alpine runtime image for shell tasks ([719018b](https://github.com/LuluDeer/AutoCodeFlow/commit/719018bf225b6be9b2b637eef9ccb7ebf17be998))
+* **guards:** macOS/Node 26 下「入口判定恒假」导致的守卫自检假绿 ([96b0a6e](https://github.com/LuluDeer/AutoCodeFlow/commit/96b0a6ecdd08864af05cbd772a9d046da59f928c))
+* **guards:** strip-comments 不识别正则字面量（同族缺陷第三次）——238 个文件被误伤 ([e2b5d76](https://github.com/LuluDeer/AutoCodeFlow/commit/e2b5d76a7a1bab054822d475819d2a456b8323a3))
+* **mcp-server:** agent 工具与 admin DTO 契约漂移（4001 字必 400 + 幽灵参数静默丢弃） ([bbb2ff7](https://github.com/LuluDeer/AutoCodeFlow/commit/bbb2ff79a90b374ef265dbabd53115c6e5ea98f7))
+* **mcp:** close redaction fail-open and export/import sentinel round-trip ([ed5f357](https://github.com/LuluDeer/AutoCodeFlow/commit/ed5f357a70dd99016f40d7a5684709abcc513442))
+* **platform:** make dev 在 macOS bash 3.2 下不再起不来 ([bd6dad2](https://github.com/LuluDeer/AutoCodeFlow/commit/bd6dad21973cae2b182464af2ceb110f8f4a1781))
+* **sdk,admin-api:** close 3xx callback escape and two validation gaps ([79c0614](https://github.com/LuluDeer/AutoCodeFlow/commit/79c06149e7917d4765740afeb88bc618e0c20dc8))
+* **sop,mcp:** expose assignment paging instead of silently truncating at 100 ([a4d5755](https://github.com/LuluDeer/AutoCodeFlow/commit/a4d5755ff814445ca9287c7178ea6187751347e7))
+* **web-types:** align updatedApp response fields and fix pairing guard ([3a2e6eb](https://github.com/LuluDeer/AutoCodeFlow/commit/3a2e6eb5efc49b92acf3d0294bd28d5e7968cfc5))
+* **web,mcp:** gate owner-only UI actions and report executor list truncation ([e7bdcf0](https://github.com/LuluDeer/AutoCodeFlow/commit/e7bdcf06d1b64695887d7bf3cd57777dd00be7c3))
+
 ## [2.3.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.2.0...v2.3.0) (2026-11-22)
 
 
