@@ -1,11 +1,13 @@
 # AutoCodeFlow 自动化应用开发 Skill
 
-> **受众**：用 AI 助手开发自动化应用的开发者 · **状态**：稳定 · **最后核对**：2026-11-02
+> **受众**：用 AI 助手开发自动化应用的开发者 · **状态**：稳定 · **最后核对**：2026-12-04
 
 > 给 AI agent 的平台侧原始规范。完整流程：写代码 → 打包 zip → 上传应用 → 建任务 → 迭代 → 验证。
 >
-> **本文档与 `.qoder/skills/acf-python-task-package/SKILL.md` 同源同口径**，字段名以 `apps/admin-api/src/modules/task/dto/create-task.dto.ts`
-> 与 `apps/executor-python/manifest.py` 为唯一事实来源。**不要凭记忆或旧文档编造字段名**——见「[常见错误字段名对照](#常见错误字段名对照必读)」。
+> **分工**：本篇是**全流程教程**（Step 1-6，含平台地址、鉴权、curl 示例）。
+> 需要字段级契约时以 [`docs/skills/python-task-package/SKILL.md`](skills/python-task-package/SKILL.md)
+> 与 `apps/executor-python/manifest.py`、`apps/admin-api/src/modules/task/dto/create-task.dto.ts` 为准。
+> 两份内容若有冲突，以代码与本篇「[常见错误字段名对照](#常见错误字段名对照必读)」为准，并回来修正另一份。
 
 ---
 
