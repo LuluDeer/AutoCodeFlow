@@ -299,10 +299,7 @@ const UPDATE_TASK_SCHEMA = {
         .describe(
           "Markdown runbook shown on the task page and attached to failure notifications.",
         ),
-      projectId: z
-        .string()
-        .uuid()
-        .nullable()
+      projectId: UUID_PATH_ID.nullable()
         .optional()
         .describe(
           "Owning project id (null = unassigned). Changing it changes the task's visibility and write authorisation scope.",

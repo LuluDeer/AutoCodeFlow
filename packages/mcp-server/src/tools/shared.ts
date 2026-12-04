@@ -232,8 +232,20 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
  * application/app-deployment/executor/project 主键均为 @PrimaryGeneratedColumn("uuid")。
  * 此前裸 z.string() 直接拼进 /tasks/:id 路径，畸形值（../、斜杠、编码穿越）可造成
  * 路径穿越；统一收窄为 UUID，非法值在 MCP SDK 入站校验层即拒（不到网络层）。
+ *
+ * TASK-PROJ-01（MCP 侧同源缺陷）：白名单的意图是「UUID 形状」而不是 RFC 4122
+ * 版本位。AutoCodeFlow 默认项目 id `00000000-0000-0000-0000-000000000001`
+ * 的 version 位是 0，`z.string().uuid()` 会校验版本位/variant 位（不是纯形状），
+ * 从而把这个普通用户唯一/最常见的项目拒绝在 SDK 入站校验层。这里与后端
+ * `@IsUuidShape`（apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts）
+ * 逐字同口径：只校验 8-4-4-4-12 十六进制形状，不限定 version/variant 位；
+ * `../`、斜杠、`urn:uuid:`、花括号、空串等仍全部拒绝——防路径穿越的边界没有放松。
  */
-export const UUID_PATH_ID = z.string().uuid();
+const UUID_SHAPE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export const UUID_PATH_ID = z
+  .string()
+  .regex(UUID_SHAPE, "Expected a UUID-shaped id");
 
 /**
  * R107-A1（MCP 输入面审计）：**枚举型入参的入站白名单**。

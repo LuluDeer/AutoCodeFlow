@@ -209,6 +209,43 @@ describe("update_task：CreateTaskDto 的写面字段不能缺", () => {
   });
 });
 
+describe("UUID 路径 id 只校验形状，不校验 RFC 4122 版本位（默认项目 version=0）", () => {
+  const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
+  const taskId = "33333333-3333-4333-8333-333333333333";
+
+  it("get_project_members 接受默认项目 id 并把原值拼进路径（旧实现 z.string().uuid() 必红）", async () => {
+    await invoke(tools, "get_project_members", {
+      projectId: DEFAULT_PROJECT_ID,
+    });
+    expect(call.mock.calls[0][0]).toBe("GET");
+    expect(call.mock.calls[0][1]).toBe(`/projects/${DEFAULT_PROJECT_ID}/members`);
+  });
+
+  it("update_task.projectId 接受默认项目 id 并进入 PATCH body（旧实现 z.string().uuid() 必红）", async () => {
+    await invoke(tools, "update_task", {
+      taskId,
+      projectId: DEFAULT_PROJECT_ID,
+    });
+    expect(call.mock.calls[0][0]).toBe("PATCH");
+    expect(call.mock.calls[0][1]).toBe(`/tasks/${taskId}`);
+    expect(bodyOf(call)).toEqual({ projectId: DEFAULT_PROJECT_ID });
+  });
+
+  it("反证：路径穿越 / urn / 花括号 / 空串仍被 SDK 入站拒绝，且不会发起调用", async () => {
+    for (const bad of [
+      "../etc/passwd",
+      "urn:uuid:00000000-0000-0000-0000-000000000001",
+      "{00000000-0000-0000-0000-000000000001}",
+      "",
+    ]) {
+      await expect(
+        invoke(tools, "get_project_members", { projectId: bad }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+});
+
 describe("create_application：审批门与互斥组在创建时就该可设", () => {
   it("approvalRequired:true 必须发出去（漏了 = 第二人审批被静默取消）", async () => {
     await invoke(tools, "create_application", {
