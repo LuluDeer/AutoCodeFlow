@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import ts from 'typescript';
 import { PASSWORD_RULE_LABEL_KEYS } from '../utils/passwordPolicy';
+import { RETRYABLE_ERROR_OPTIONS } from '../pages/retry-policy';
 
 const SRC = join(__dirname, '..');
 const LOCALES = join(SRC, 'locales');
@@ -582,6 +583,24 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
       expect(rest.en.has(key), `rest.en 缺 ${key}（英文 /users 会闪裸 key）`).toBe(true);
       expect(settings.zh.has(key), `settings.zh 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
       expect(settings.en.has(key), `settings.en 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
+    }
+  });
+
+  // 盲点守卫（2026-12-05 真栈 UX 审查 P1）：TaskForm 与 TaskDetail 共用重试策略词表，
+  // 放 rest 才能两条路由都可用。RETRYABLE_ERROR_OPTIONS 的 labelKey 由
+  // TaskFormExecutorSection 以 `t(o.labelKey)` 动态求值，graphNeeds 抽不到；而
+  // taskForm 单元只在 /tasks/new 与 /tasks/:id/edit 的 gate 装载、taskDetail 单元只在
+  // /tasks/:id 的 gate 装载——任一侧单独定义都会让另一条路由闪裸 key。这里绕过
+  // graphNeeds，直接拿常量表的键逐条钉住「在 rest.zh/en、且不在 taskDetail.zh/en」。
+  it('TaskForm/TaskDetail 共用重试策略词表在 rest（auth shell）且不在 taskDetail', () => {
+    const rest = sets.get('rest')!;
+    const taskDetail = sets.get('taskDetail')!;
+    expect(RETRYABLE_ERROR_OPTIONS, 'RETRYABLE_ERROR_OPTIONS 不应为空').toHaveLength(13);
+    for (const { labelKey } of RETRYABLE_ERROR_OPTIONS) {
+      expect(rest.zh.has(labelKey), `rest.zh 缺 ${labelKey}（/tasks/new 会闪裸 key）`).toBe(true);
+      expect(rest.en.has(labelKey), `rest.en 缺 ${labelKey}（英文 /tasks/new 会闪裸 key）`).toBe(true);
+      expect(taskDetail.zh.has(labelKey), `taskDetail.zh 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
+      expect(taskDetail.en.has(labelKey), `taskDetail.en 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
     }
   });
 
