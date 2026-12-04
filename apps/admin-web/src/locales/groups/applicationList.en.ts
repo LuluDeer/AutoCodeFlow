@@ -114,6 +114,7 @@ export default {
   'appList.statsUnavailable.detailToggle': 'View technical details',
   'appList.statsUnavailable.retry': 'Retry statistics',
   'appList.statsUnavailable.title': 'Auxiliary statistics are unavailable. The application list still works normally.',
+  'appList.statsUnknown': 'Count unknown',
   'appList.status.active': 'Active',
   'appList.status.deploying': 'Deploying',
   'appList.status.failed': 'Failed',

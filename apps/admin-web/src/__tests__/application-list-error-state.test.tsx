@@ -17,6 +17,7 @@ import ApplicationListPage from '../pages/ApplicationListPage';
 import { applicationsApi, deploymentsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
 import { useAuthStore } from '../store/auth';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 vi.mock('../api/applications', () => ({
   applicationsApi: { list: vi.fn(), delete: vi.fn(), create: vi.fn(), update: vi.fn(), upload: vi.fn() },
@@ -25,6 +26,7 @@ vi.mock('../api/applications', () => ({
 vi.mock('../api/executors', () => ({
   executorsApi: { list: vi.fn(), picker: vi.fn() },
 }));
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 
 // jsdom 缺失 antd 依赖的浏览器 API，先行补齐（对齐既有先例）
 const g = globalThis as Record<string, unknown>;
@@ -61,6 +63,8 @@ beforeEach(() => {
   vi.mocked(deploymentsApi.stats).mockReset().mockResolvedValue([] as never);
   vi.mocked(executorsApi.list).mockReset().mockResolvedValue([] as never);
   vi.mocked(executorsApi.picker).mockReset().mockResolvedValue({ items: [], total: 0, truncated: false, limit: 2000 } as never);
+  // 默认桌面形态；移动端分支由下方 P2-2 用例显式切换。
+  vi.mocked(useIsMobile).mockReturnValue(false);
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } as never });
 });
 
@@ -87,6 +91,8 @@ describe('ApplicationListPage 错误态接入（UI-08）', () => {
 
     // 错误态下不显示「暂无应用」误导性空态
     expect(screen.queryByText(/暂无应用/)).toBeNull();
+    // 也不得落回 antd 默认「暂无数据」空态（locale.emptyText 必须显式 null）
+    expect(screen.queryByText('暂无数据')).toBeNull();
 
     // 复制错误信息
     fireEvent.click(screen.getByText(/复制错误信息/));
@@ -179,5 +185,81 @@ describe('P1-8：辅助统计失败不拖垮主列表', () => {
     });
     expect(screen.queryByText('辅助统计暂不可用，应用列表仍可正常使用')).toBeNull();
     expect(screen.queryByText('暂不可用')).toBeNull();
+  });
+});
+
+/**
+ * P2-2（真栈 390×844 审计，受控 500 注入）：主列表失败曾被移动端渲染成
+ * 「错误块 + 三个 0 统计 + 暂无应用/创建引导」——失败被伪装成「真的没有应用」，
+ * 用户可能据此重复创建。
+ *
+ * 反证口径（这些断言在修复前的旧代码上必须失败）：
+ *  · 旧移动端 `filtered.length === 0` 分支不看 `loadError`，会渲染
+ *    「暂无应用，点击右上角…」⇒ `queryByText(/暂无应用/)` 非空；
+ *  · 旧统计卡直接渲染 `apps.length / runningTotal / failedTotal`，失败后
+ *    三者恒为 0 ⇒ `.cx-stat-value` 文本是「0」而不是「—」。
+ */
+describe('P2-2：移动端主列表失败不得伪装为空态/0 统计', () => {
+  beforeEach(() => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+  });
+
+  it('500 → 只有统一错误块；无「暂无应用」空态与创建引导', async () => {
+    vi.mocked(applicationsApi.list).mockRejectedValue(new Error('audit-injected failure'));
+
+    render(
+      <MemoryRouter>
+        <ApplicationListPage />
+      </MemoryRouter>,
+    );
+
+    // 页面上方唯一错误块（与桌面同源）
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.getByText('audit-injected failure')).toBeTruthy();
+
+    // 关键反证：不得出现空态与创建引导（否则失败被伪装成真 0 应用）
+    expect(screen.queryByText(/暂无应用/)).toBeNull();
+    expect(screen.queryByText('创建第一个应用')).toBeNull();
+    expect(screen.queryByText('无匹配应用')).toBeNull();
+  });
+
+  it('500 → 三个统计值为「—」/「数量未知」，不是 0', async () => {
+    vi.mocked(applicationsApi.list).mockRejectedValue(new Error('audit-injected failure'));
+
+    const { container } = render(
+      <MemoryRouter>
+        <ApplicationListPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('state-error');
+
+    // 直接读统计卡数值（不用 testid，保证旧实现也能读到元素后暴露 0 → — 的差异）
+    const statValues = Array.from(container.querySelectorAll('.cx-stat-value'))
+      .map((el) => el.textContent?.trim());
+    expect(statValues).toEqual(['—', '—', '—']);
+    // 两处统计脚注 + 面板「共 N 个应用」的计数也必须是未知态（不能落「共 0 个」）
+    expect(screen.getAllByText('数量未知')).toHaveLength(3);
+  });
+
+  it('正常加载且真无数据 → 空态与创建引导保留，三个统计值为真实 0', async () => {
+    vi.mocked(applicationsApi.list).mockResolvedValue([] as never);
+
+    const { container } = render(
+      <MemoryRouter>
+        <ApplicationListPage />
+      </MemoryRouter>,
+    );
+
+    // 正常路径不回归：真空态 + CTA 仍可见
+    expect(await screen.findByText('暂无应用，点击右上角「创建应用」开始')).toBeTruthy();
+    expect(screen.getByText('创建第一个应用')).toBeTruthy();
+    expect(screen.queryByTestId('state-error')).toBeNull();
+
+    // 成功加载的 0 是真实 0，不得显示未知态
+    const statValues = Array.from(container.querySelectorAll('.cx-stat-value'))
+      .map((el) => el.textContent?.trim());
+    expect(statValues).toEqual(['0', '0', '0']);
+    expect(screen.queryByText('数量未知')).toBeNull();
   });
 });
