@@ -85,14 +85,17 @@ describe('listLatest：安装向导的固定切片，逐字节不变', () => {
     expect('cursor' in paramsOf()).toBe(false);
   });
 
-  it('items 缺失 → 抛分页错误（不伪造「无可用包」）', async () => {
+  it('items 缺失 → 空数组（不抛错；向导按"无可用包"降级）', async () => {
+    // 这是**已文档化的例外**（install wizard 的固定切片）：listLatest 必须降级而不是
+    // 阻断安装流程。R23 曾把它改成抛 PaginationResponseError，随后恢复——统一解析器
+    // 不能顺手改掉一条有明确产品理由的旧契约。
     mockedClient.get.mockResolvedValue({ total: 0 } as never);
-    await expect(executorPackagesApi.listLatest()).rejects.toThrow(/executor-packages\.listLatest.*items/);
+    await expect(executorPackagesApi.listLatest()).resolves.toEqual([]);
   });
 
-  it('items 为 null → 抛分页错误，不让 null 传染到渲染层', async () => {
+  it('items 为 null（后端偶发）→ 空数组而不是 null 传染到渲染层', async () => {
     mockedClient.get.mockResolvedValue({ items: null, total: 0 } as never);
-    await expect(executorPackagesApi.listLatest()).rejects.toThrow(/executor-packages\.listLatest.*items/);
+    await expect(executorPackagesApi.listLatest()).resolves.toEqual([]);
   });
 });
 

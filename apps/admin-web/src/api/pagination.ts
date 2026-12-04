@@ -57,6 +57,15 @@ export interface CollectionEnvelope<T> {
 export interface PageParseOptions {
   /** 依次尝试的 items 字段；默认 `['items']`。兼容 users 的 `list` 与 deployments 的 `data`。 */
   itemsKeys?: ItemsKey[];
+  /**
+   * **仅限已文档化的降级读面**：`items` 缺失/null 时返回 `[]` 而不是抛错。
+   * 目前只有 `executorPackages.listLatest` 用它——它是安装向导的固定切片，
+   * 既有契约明确要求「向导按『无可用包』降级，不阻断安装流程」
+   * （`executor-packages-keyset-api.test.ts` 的 describe 标题就叫
+   * 「listLatest：安装向导的固定切片，逐字节不变」）。
+   * **不要**给分页列表端点打开这个开关：那正是 R22/R23 在治的「静默假空态」。
+   */
+  lenientItems?: boolean;
 }
 
 /** 把任意值描述成人能读的「实际类型」，用于错误上下文。 */
@@ -119,6 +128,15 @@ function extractItems<T>(
   throw new PaginationResponseError(context.module, field, 'array', undefined);
 }
 
+/** 宽松取 items：仅 `lenientItems` 用（见 PageParseOptions.lenientItems 的约束）。 */
+function extractItemsLenient<T>(record: Record<string, unknown>, keys: ItemsKey[]): T[] {
+  for (const key of keys) {
+    const value = record[key];
+    if (Array.isArray(value)) return value as T[];
+  }
+  return [];
+}
+
 function assertNonNegativeInteger(
   record: Record<string, unknown>,
   field: string,
@@ -166,7 +184,9 @@ export function parsePageResponse<T>(
   options: PageParseOptions = {},
 ): PageEnvelope<T> {
   const record = asRecord(input, context);
-  const items = extractItems<T>(record, context, options.itemsKeys ?? ['items']);
+  const items = options.lenientItems
+    ? extractItemsLenient<T>(record, options.itemsKeys ?? ['items'])
+    : extractItems<T>(record, context, options.itemsKeys ?? ['items']);
   const total = assertNonNegativeInteger(record, 'total', context);
   if (total === undefined) {
     throw new PaginationResponseError(context.module, 'total', 'non-negative integer', undefined);

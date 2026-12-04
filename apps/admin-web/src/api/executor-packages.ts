@@ -161,10 +161,13 @@ export const executorPackagesApi = {
     const body: unknown = await client.get('/executor-packages', {
       params: { page: 1, pageSize: 100, status: 'active' },
     });
-    return parsePageResponse<ExecutorPackage>(body, {
-      module: 'executor-packages.listLatest',
-      endpoint: '/executor-packages',
-    }).items;
+    return parsePageResponse<ExecutorPackage>(
+      body,
+      { module: 'executor-packages.listLatest', endpoint: '/executor-packages' },
+      // 安装向导的固定切片：契约要求「无可用包」时向导降级而不是阻断安装流程。
+      // 这是**已文档化的例外**，不要扩散到分页列表端点（见 PageParseOptions.lenientItems）。
+      { lenientItems: true },
+    ).items;
   },
 
   /** 获取单个安装包详情 */
