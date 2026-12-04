@@ -5,6 +5,29 @@
 > 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
 > **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
 
+## 本次交接（2026-12-04 · Round 23 收口：统一分页解析器 + 第三次复核仍在守卫上找到两条 P1）
+
+**方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
+
+**Round 23 收口（已提交，本机真跑）**
+- 守卫链 **143/143 段**。admin-web **479 files / 3,701 passed**；`packages/mcp-server` **14 files / 399 passed**；executor-desktop `test:main` / `test:renderer` 0、真机 e2e **30 passed**。admin-api / executor-node / executor-python 本轮零改动，沿用 R21 基线（657 suites/10,417、87 suites/2,244、2,474 collected/2,469 passed）。
+- **统一分页响应解析器（结构性收口）**：R22 只在 tasks 修了「`200 + {}` 被当空列表」；R23 确认全仓 **32 处 / 16 文件**同型缺口，建 `src/api/pagination.ts` 三个解析器（page / cursor / collection），**32 处逐处归类**（13 处分页读取、14 处加载兜底、2 处本地数组、3 处注释），27 个分页读取点全部兜住。错误信息带模块名 + 字段 + 期望 + 实际类型。
+- **一处「顺手改掉旧契约」被当场拦下（值得记）**：解析器最初把 `executorPackages.listLatest` 的「`items` 缺失 → `[]`」也改成抛错，而那条旧契约的 describe 标题就叫「**安装向导的固定切片，逐字节不变**」——是**有明确产品理由的降级**（向导按「无可用包」降级而不是阻断安装流程）。已恢复为 `lenientItems: true` 的**显式例外**并在接口注释里写清「不要扩散到分页列表端点」。**统一化不能顺手改掉有理由的旧行为。**
+- **第三次独立复核（仍是守卫的问题）**：复核人这次给出两条**新的 P1**，都是「一行改动即永久假绿」的形态：① `check-admin-web-e2e-wired` 的 `readConfig` 只认行首 `testMatch:`，**单行 `defineConfig` / `...base` / 不可解析 `testIgnore` 三种形态实测 31/31 全绿（只跑 1 个 spec 也绿）——一次 prettier 折叠即失效**；② `check-mcp-admin-dto-reconcile` 的 `kind:"local"` 豁免 `why` 无最小长度、无数量棘轮、不核对后端路由 ⇒ **`textWithin(4000)→8000` + 一行 JSON 即可关灯**。
+- **两条 P1 收口**：P1-A 改为**静态结构解析**（不执行配置——实测 `require` 对组合式 config 报 `ERR_MODULE_NOT_FOUND`，且执行 webServer 有副作用），支持单行/多行/`module.exports`/`...base`，动态值或缺失 ⇒ **结构红**，`configCovers(null)` 恒 false；P1-B 加四项判据（`why ≥24` 且含关键词、`MAX_LOCAL_TOOLS=1` + 身份 allowlist、**controller 路由 token 核对**、`PAIR_FLOORS` 冻结）。selftest e2e 25→**26**、MCP 27→**33**。
+- **MCP 对账扩三面**：UTF-8 字节上限（首跑抓出 `create_application.manifest`/`update_application.manifest` **无上限**）、嵌套 DTO 一级属性、query 幽灵参数（从 controller 方法签名解析 `@Query("x")`，抓出 3 条映射元数据缺口）。不一致数 0 → 8 → 2 → 0。
+- **桌面端第二轮**：① `sendSync` 被 sender 闸拒绝时未写 `event.returnValue` ⇒ **关窗进托盘后重开白屏**（渲染进程永久阻塞）；② 托盘「查看状态」只 focus 不切页签；③ 窄窗历史抽屉缺 `role=dialog`/`aria-modal` + 焦点首尾闭环（与 admin-web R18 同型，直接对齐其修法）。R23 又补：新窗通知深链丢失（`pendingDeepLink` + `did-finish-load` 补发 + preload 单槽缓冲）、托盘 `test.skip` 传染（拆成「白屏回归任何环境都跑」+「托盘重开才 skip」）。
+
+**Round 23 未收口（Round 24 任务板）**
+- **`executor-packages.listLatest` 的 `lenientItems` 是显式例外**——若将来有人把它扩散到分页端点，就是回退。
+- **自定义 validator 全维度不自动对账**（`@IsTaskName` 等 7 种）；`import_task`/`create_task_from_template` 的嵌套/透传 payload 不做属性级；嵌套 DTO 仅一层。
+- **`local` 路由核对按工具名实词匹配**（未来新增 local 工具且名字无实词时主要靠身份冻结）。
+- **静态解析对条件式/运行时计算的 `testMatch` 会结构红**（安全侧，但不支持动态配置）。
+- **交付计划滞后**：`commit-split-plan.md` 覆盖到 `36387072`，其后的交付/收口提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前纳入。
+- **桌面**：崩溃恢复重载只保留历史页签、不重放深链对象；e2e 的「点通知」是调用回调而非真实系统通知中心。
+
+---
+
 ## 本次交接（2026-12-04 · Round 22 收口：web 假空态/61s 错误态、MCP 对账扩下限与枚举、桌面托盘重开白屏、103 提交交付计划）
 
 **方向来源**：用户要求以项目负责人身份持续编排模块负责人 → worker agent，推进修复/优化/重构/治理/拓展/新增；总 agent 数不限，但必须考虑设备性能与并发冲突。台账见 [ORCHESTRATION-LEDGER.md](ORCHESTRATION-LEDGER.md)。
