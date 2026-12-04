@@ -128,8 +128,6 @@ export default {
   'taskDetail.stat.nextRunSkippedTooltip': 'The next scheduled trigger falls inside a maintenance window: the scheduler skips it (no execution record is created and nothing is caught up), and firing resumes once the window closes.',
   'taskDetail.stat.nextRunTooltip': 'Next fire time computed from the current expression (browser local time)',
   'taskDetail.stat.nextRunUnknownWindow': 'In window? Timezone unknown · planned {{time}}',
-  'taskDetail.state.paused': 'Paused',
-  'taskDetail.state.running': 'Running',
   'taskDetail.stats.avgDuration': 'Avg Duration',
   'taskDetail.stats.caliberHint': 'Scope: all executions (not just the latest 20). Success rate = succeeded / all; failed = failed + timeout (manual kills excluded). Latest-20 success rate: {{recent}}%',
   'taskDetail.stats.failed': 'Failed Count',

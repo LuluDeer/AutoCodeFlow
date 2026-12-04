@@ -629,11 +629,15 @@ export default function TaskDetailPage() {
       />
 
       {/* 页头状态行：独立一行（不再塞进 description）。放行 flex-wrap，375px 下
-          自身换行即可，不会推动上面的操作区。 */}
+          自身换行即可，不会推动上面的操作区。
+          2026-12-04 真栈审查：这里原先把 active 渲染成「运行中」(taskDetail.state.running)，
+          与列表页/依赖图节点的「已启用」不一致，且「运行中」会被读成"有执行在跑"
+          （manual 任务停在「运行中 · 未在调度」）。SEMANTIC-01 的口径是 active =
+          调度启用态 ⇒ 统一走 taskList.status.* 同一词表（DAG 节点/列表早已如此）。 */}
       <div className="cdp-head-meta">
         <Badge
           status={isActive ? 'success' : isPaused ? 'warning' : 'default'}
-          text={isActive ? t('taskDetail.state.running') : isPaused ? t('taskDetail.state.paused') : (taskStatusLabels[task.status] ?? task.status)}
+          text={taskStatusLabels[task.status] ?? task.status}
         />
         <TaskScheduleTags task={task} isActive={isActive} />
         {task.description && <span className="cdp-head-meta-text">{task.description}</span>}

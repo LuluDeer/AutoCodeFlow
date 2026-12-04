@@ -128,8 +128,6 @@ export default {
   'taskDetail.stat.nextRunSkippedTooltip': '该任务的下一次计划触发落在维护窗口内：调度器会跳过它（不建执行记录、不补跑），窗口关闭后恢复正常。',
   'taskDetail.stat.nextRunTooltip': '按当前表达式推算的下次触发时刻（浏览器本地时区）',
   'taskDetail.stat.nextRunUnknownWindow': '窗口内？时区未知 · 原计划 {{time}}',
-  'taskDetail.state.paused': '已暂停',
-  'taskDetail.state.running': '运行中',
   'taskDetail.stats.avgDuration': '平均耗时',
   'taskDetail.stats.caliberHint': '统计口径：全部历史执行（非仅最近 20 次）。成功率 = 成功 / 全部；失败 = 失败 + 超时（人工终止不计入失败率）。最近 20 次成功率：{{recent}}%',
   'taskDetail.stats.failed': '失败次数',

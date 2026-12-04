@@ -159,9 +159,21 @@ const REMOVED_BY_R20_DEAD_GUIDE = [
   'onboarding.taskCreated.title',
 ] as const;
 
+/**
+ * 2026-12-04 真栈 UX 审查：任务详情页头状态改走 `taskList.status.*` 同一词表
+ * （active 由「运行中」纠正为「已启用」，与列表页/DAG 节点一致），
+ * `taskDetail.state.running/paused` 两键随之零引用删除。与既有死键同口径登记，
+ * 反向断言仍钉住「它们确实不在单元里」。
+ */
+const REMOVED_BY_R25_STATUS_WORDING = [
+  'taskDetail.state.paused',
+  'taskDetail.state.running',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
+  ...REMOVED_BY_R25_STATUS_WORDING,
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

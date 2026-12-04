@@ -13,6 +13,40 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 凌晨 · 真栈移动端 UX 收口 + develop CI 两红）
+
+**为什么是这一轮**：长期目标要求「页面排版布局交互的升级体验」持续推进。前几轮把大量精力放在正确性/守卫，视觉与交互只在静态测试里锚定；这轮把真栈跑起来（PG/Redis 已在，`admin-api:3105` + `vite:5177`），按 1440/1024/768/390 四个视口逐页截图 + 控制台/请求失败/横向溢出扫描，再对确认的缺陷做根因修复。截图与探针脚本在 `artifacts/ux-audit-2026-12-04/`（`/artifacts/` 已忽略）。
+
+**移动端两个"通用规则误伤组件"的根因（真栈 390×844 实测）**
+
+1. **antd Switch 被撑成高胶囊**：`acf-responsive.css` 的 `@media (max-width:768px)` 里 `button { min-height: var(--acf-touch-target) }` 命中 antd Switch 的 `<button role="switch">`，28×16 的小开关变成 **28×44**，滑块与轨道错位（任务卡片、通知设置、审计"稳定翻页"均可见）。修复：同 media 块内给 `.ant-switch` / `.ant-switch.ant-switch-small` 显式 min-height（22 / 16），其余 button 触控最小高度不变。
+2. **KPI 迷你趋势线溢出卡片**：同块 `.recharts-responsive-container { min-height:200px }` 是给主图的，却把 `.cx-kpi-spark`（固定 34px）里的 sparkline 撑到 **325×200** —— 每张 KPI 卡 157px 高，四条弧线跨卡重叠（+166px）。修复：`.cx-kpi-spark/.dash5-spark .recharts-responsive-container` 收回到父容器高度；主图仍保留 200/300 下界。
+
+复验（同一真栈）：Switch `28x16`、sparkline 容器 `325x34`、每卡溢出 `-13px`（含内边距，不再跨卡）；`after-mobile-*.png` 对照 `mobile-*.png`。
+
+**两处"同一事实两种说法/两种格式"**
+
+3. **执行详情页头时间**：`description` 直接拼后端 ISO，显示 `2026-12-04T14:34:13.845Z`，与下方信息卡的 `2026/12/4 22:34:13` 割裂；改用 `formatDateTime`（locale 跟随 i18n，空值同一 FALLBACK）。
+4. **任务详情 active 文案**：页头写「运行中」，列表页/DAG 节点早就统一为「已启用」（SEMANTIC-01）——manual 任务会同时出现「运行中 · 未在调度」，被读成"有执行在跑"。页头改走 `taskStatusLabels`（`taskList.status.*`），`taskDetail.state.running/paused` 两键零引用删除。
+
+**测试（反证口径写进用例注释）**
+- 新增 `src/__tests__/mobile-controls-css.test.ts`：postcss 结构守卫 —— 显式例外必须存在（Switch ≤24/18px；sparkline 例外 <100px），同时钉住主图仍为 200px、通用 button 最小高度仍在，避免"删通用规则换绿"和"全局削弱主图"；文件/@media 解析为空直接结构红。
+- `design-audit-shard-a-detail.test.tsx` 补 active 用例（断言「已启用」且不出现「运行中」）。
+- `execution-detail-ui05.test.tsx` 补页头时间用例（出现本地化时间、不出现 ISO 原文）。
+- i18n：两个死键登记进 `i18n-route-units` 的 REMOVED 许可清单（反向断言仍钉住不在单元里）；`i18n-orphans` 通过。
+- `task-detail-webhook-busy.test.tsx`：页头也显示「已启用」后原 `getByText` 产生歧义，改为只断言 webhook 状态 Tag（`.ant-tag`）唯一。
+
+**验证分级（最高一级：真栈浏览器）**：390/768 真栈实测尺寸与截图；`admin-web` 全量 vitest **482 文件全绿**；`tsc -b`、变更文件 eslint、`lint:i18n` 通过；`check:size-caps`、`check:guards-wired` 通过。
+
+**develop CI 两红（run 47367211407）一起修掉**
+- `desktop-bundle-drift`：`0851cebc` 的注释级改动也会改变 `executor-node/src` 语义摘要 → `npm run digest:regen` 回填，并按纪律 `npm run build:executor` 重打，字节行更新为 `5b4494e5…  index.js`（未改逻辑，本地 `check-desktop-bundle-drift` 绿）。
+- `check-migrations`：job 里的 main-guard 点名 `scripts/capture-docs-screenshots.mjs`「无 export 的可执行脚本未登记豁免」→ 在 `scripts/script-main-guard-exempt.json` 登记（241 脚本扫描通过，覆盖率自检 36 例仍全绿）。
+
+**没做/留给下一轮**
+- 未把移动端断言加到 Playwright e2e：`e2e-ui09-mobile.spec.js` 依赖真栈与 5176 端口，CI 不常跑；本轮用 postcss 结构守卫 + 真栈人工取证，若后续把 e2e 接入 CI 再补尺寸断言。
+- 列表页时间格式仍不统一（任务列表 `12/04 23:50`、SOP/审计 `2026/12/4 23:50:13`）。属产品口径选择（紧凑 vs 完整），需先定"列表/详情/导出"三档规范再改，避免只改一处造成新的不一致。
+- 执行记录 `/executions?page=999` 已有「当前页无数据（共 N 条）+ 回到第一页」诚实兜底，未动。
+
 ## 本次交接（2026-12-04 续 · 截图真栈重拍 + 文件覆盖式核对）
 
 **为什么是这一轮**：用户指出「文档过久了，很多功能模块页面早就新增了」，并纠正了一个事实错误——本机 Docker 可用（`~/.docker/bin/docker`，`infra-postgres-1` / `infra-redis-1` 已跑 46h healthy）。于是从「静态核对」推进到**真栈跑起来重拍截图**，并把「新增页面/文件没进文档」做成可复跑的核对方法。
