@@ -723,6 +723,16 @@
   - `UUID_SHAPE` 与后端 `isUuidShape` 跨包自动比对未做；
   - 本地 develop 未 push；3 代码提交待交付复核。
 
+### Round 37 — 2026-12-05（UUID 形状跨包契约守卫）
+
+- 输入：MCP `UUID_SHAPE` 与后端 `is-uuid-shape.decorator.ts` 两份独立正则；默认项目 version=0 缺陷源于双份维护漂移。
+- 结果（Round 37 收口，1 个代码提交 `8b1b1735`）：
+  - 导出 MCP `UUID_SHAPE`；新增 `uuid-shape-contract.test.ts` 逐字比较两处正则，并对默认项目/nil/v4/v7/variant 异常与路径穿越/urn/花括号/空串做双实现探针；STC-144 登记，source-text 144 条全登记。
+- **验证**：契约测试 2 passed（旧实现 2 failed）；MCP 全量 **404 passed / 15 files**；typecheck、check-source-text-contracts、diff-check 均 exit 0。验证为单测/源码文本级别。
+- 本轮未收口（进 Round 38）：
+  - 若未来改为共享包导入，需删除 STC-144 并重签守卫；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

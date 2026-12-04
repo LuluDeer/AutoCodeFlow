@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 16 轮 · UUID 形状跨包契约守卫）
+
+**为什么是这一轮**：R35 已把 MCP 的 UUID 校验统一到形状正则，但该正则与后端 `apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts` 的 `UUID_SHAPE` 是两份独立维护的文本。默认项目 ID 的 version=0 缺陷正是这种双份维护漏出来的；本轮用源码文本契约把两者逐字钉死，防止任意一侧放宽/收紧后再次产生「MCP 放行、后端拒绝」或反向漂移。
+
+**修复（`8b1b1735`）**
+- `packages/mcp-server/src/tools/shared.ts`：导出 `UUID_SHAPE`（原为模块内私有）。
+- 新增 `packages/mcp-server/src/__tests__/uuid-shape-contract.test.ts`：
+  - 读后端正则字面量，断言与 MCP `UUID_SHAPE` 逐字相同；
+  - 对默认项目 `000...001`、nil、v4、v7、variant 非 8-9ab、`../`、`urn:uuid:`、花括号、空串做双实现探针；
+  - 旧实现上默认项目/探测必红（Zod `invalid_format format:"uuid"`）。
+- `scripts/source-text-contracts.json`：登记 **STC-144**（P2 keep-and-accept，reads 后端 decorator，reviewBy 2027-06-30）；source-text 主跑 144 条全登记。
+
+**验证**
+- `npx vitest run src/__tests__/uuid-shape-contract.test.ts`：2 passed；旧实现 2 failed。
+- `packages/mcp-server` 全量：**404 passed / 15 test files**；`npm run typecheck` exit 0。
+- `node scripts/check-source-text-contracts.mjs` exit 0：spec 144 条全登记、guard 48 条。
+- `git diff --check` exit 0；本轮为单测/源码文本契约级别，无真实后端集成。
+
+**没做/留给下一轮**
+- `UUID_SHAPE` 与后端已通过源码文本契约同口径；若未来改成从共享包导入，需同步删除 STC-144 并重签守卫。
+- 其它 MCP 字段的后端存在性/授权仍由 admin-api 校验。
+- 本地 `develop` 领先 `origin/develop` **61 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 15 轮 · MCP UUID 收口 + 执行器包移动卡片）
 
 **为什么是这一轮**：R34 只修 `UUID_PATH_ID`，`mutexGroupId` / deployment `executorId` 仍有裸 `.uuid()`；同时 `/executor-packages` 390 下仍是桌面 1090px 横向表，只剩包名/版本/操作可见。两条都是「同类问题未收口」。
