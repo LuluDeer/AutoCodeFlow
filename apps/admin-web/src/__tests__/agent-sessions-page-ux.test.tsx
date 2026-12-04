@@ -164,6 +164,23 @@ describe('AgentSessionsPage URL 同步（URL-SYNC-01）', () => {
   });
 });
 
+describe('AgentSessionsPage incident 标题', () => {
+  it('列表把 incident 标题里的 taskId 换成 taskName', async () => {
+    const incident = sessionOf('s-incident', 'failed');
+    incident.title = '执行失败 × 3（task-1，近 5 分钟）';
+    incident.triggerSource = 'event:execution.failed';
+    incident.contextJson = {
+      aggregated: true,
+      samples: [{ taskId: 'task-1', taskName: 'demo-hello-fixed', errorMessage: 'SSRF 拒绝' }],
+    };
+    vi.mocked(agentApi.list).mockResolvedValue({ items: [incident], total: 1 });
+
+    renderPage();
+    expect(await screen.findByText('执行失败 × 3（demo-hello-fixed，近 5 分钟）')).toBeTruthy();
+    expect(screen.queryByText(/task-1/)).toBeNull();
+  });
+});
+
 describe('AgentSessionsPage 错误态与空态（UI-16）', () => {
   it('首屏加载失败 → 页内 StateError（重试入口），重试后恢复', async () => {
     vi.mocked(agentApi.list)

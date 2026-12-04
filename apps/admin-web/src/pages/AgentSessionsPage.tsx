@@ -46,6 +46,8 @@ import AgentSessionOutcome from '../components/AgentSessionOutcome';
 import AgentStepProgress from '../components/AgentStepProgress';
 import { useAgentSessionDetail } from '../hooks/useAgentSessionDetail';
 import { isSessionPathSegment } from '../utils/agentSessionUrl';
+import { incidentTitleWithTaskName, isIncident } from '../utils/incident';
+import { isModelRouteBlockedError } from '../utils/model-route-error';
 import { agentApi } from '../api/agent';
 // SOPS-TIME-01：startedAt 列与 SopsPage 同走 formatDateTime（locale 感知 + 空值 '—'）
 import { formatDateTime } from '../utils/timeFormat';
@@ -663,7 +665,7 @@ export default function AgentSessionsPage() {
     {
       title: t('agents.col.title'),
       ellipsis: true,
-      render: (_, s) => <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>,
+      render: (_, s) => <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>,
     },
     {
       title: t('agents.col.kind'),
@@ -844,7 +846,7 @@ export default function AgentSessionsPage() {
         <Space size={4} wrap>
           {statusTag(s.status, t)}
           {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>
+          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
         </Space>
       ),
     },
@@ -1067,7 +1069,7 @@ export default function AgentSessionsPage() {
               <Card key={s.id} size="small">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>
-                    {s.title ?? agentKindLabel(s.kind, t)}
+                    {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
                   </Text>
                 </div>
                 {/* QUEUE-PAGES-V5：状态与审批提醒在同一行、标题之下——此前它们
@@ -1151,7 +1153,7 @@ export default function AgentSessionsPage() {
       )}
 
       <Drawer
-        title={detail ? (detail.title ?? `${agentKindLabel(detail.kind, t)} · ${detail.id.slice(0, 8)}`) : t('agents.detailHeading')}
+        title={detail ? (detail.title ? incidentTitleWithTaskName(detail, detail.title) : `${agentKindLabel(detail.kind, t)} · ${detail.id.slice(0, 8)}`) : t('agents.detailHeading')}
         // antd 6：width 已并入 size（number|string|'large'|'default'）——
         // 窄屏 '100%' 满宽，桌面 920px 固定宽
         size={isMobile ? '100%' : 920}
@@ -1193,7 +1195,11 @@ export default function AgentSessionsPage() {
             <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />
             {/* R171 体量压缩：单文本 Paragraph 5 行折 1 行（等价；本文件基线只减不增）。 */}
             {detail.waitingFor && <Paragraph><Text type="warning">⏳ {detail.waitingFor}</Text></Paragraph>}
-            {detail.errorMessage && <Paragraph><Text type="danger">{detail.errorMessage}</Text></Paragraph>}
+            {/* incident 会话的 errorMessage 是「AI 复盘为什么没跑」，不是事件原因；
+                原因由 AgentSessionOutcome 从 context.samples 呈现，避免误导。 */}
+            {detail.errorMessage
+              && !(isIncident(detail) && isModelRouteBlockedError(detail.errorMessage))
+              && <Paragraph><Text type="danger">{detail.errorMessage}</Text></Paragraph>}
             <AgentSessionOutcome session={detail} />
             {stalledOnly && detailState === 'ready' && <AgentStepProgress steps={steps} />}
             <Tabs

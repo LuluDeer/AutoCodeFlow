@@ -13,6 +13,32 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 2 轮续 · 收件箱/Agent 会话：incident 原因不再被「模型未配」顶替）
+
+**为什么是这一轮**：上一段修完工作台后，真栈 `inbox` 的「Agent 会话失败」列表仍有 42 条行，副标题全是「AI 路由不可用/未配置…」。实际事件却是 SSRF 拒绝、执行器离线——用户看到的「原因」和真正要处理的事完全无关。
+
+**根因**：`/agent/sessions?status=failed` 里的这些行是 **incident 聚合会话**（`kind=incident`、`createdBy=system:event:execution.failed`）。它们的 `errorMessage` 记录的是「AI 复盘为什么没跑」，真正的事件原因在 `contextJson.samples[*]`：`execution.failed` 带 `errorMessage`，`executor.offline` 只有 `address` / `appName`。
+
+**改动**
+- 新增 `utils/incident.ts`：只认 `context.aggregated === true`；`incidentCause` 从样本取原因（离线事件不回落会话 `errorMessage`）、`incidentTitleWithTaskName` 把标题里的 taskId 换成 taskName、`formatIncidentCause` 统一 120 字截断。
+- 新增 `utils/model-route-error.ts`，`workbench/error-guidance.ts` 改为复用，避免两处正则漂移。
+- `InboxPage`：行标题去 taskId；副标题优先「事件原因」，再附注「AI 复盘未运行 / 复盘失败」。
+- `AgentSessionOutcome`：incident 详情新增「事件原因」区（原因 + 聚合条数 + 复盘未运行注）；标签文案由调用方渲染，**不在工具里写死某一 i18n 单元的 key**——收件箱与 Agent 会话分属两个路由单元，写死会让另一条路由显示裸 key（`i18n-route-units` 会红）。
+- `AgentSessionsPage`：桌面行、移动卡片、详情抽屉标题都走 `incidentTitleWithTaskName`；incident 且 `errorMessage` 是模型路由错误时不再当红色错误展示。
+- 新增 `agents.executorOffline[WithApp]` 两条词条；`inbox.*` 同义文案保留（两单元不能互相引用）。
+
+**验证分级（最高一级：真栈浏览器）**
+- 真栈深链实测 `?session=<id>&status=failed`（1440 / 390）：
+  - `execution.failed` incident：`执行失败 × 3（demo-hello-fixed，近 5 分钟）` + 「事件原因：URL host 192.168.1.229 在拒绝名单内…」+「本次聚合了 3 条事件」+「AI 复盘未运行（模型未接入）」；
+  - `executor.offline` incident：`执行器 192.168.1.229:8102 离线（demo-mac-mini）`；
+  - 390 横向溢出 0、无 pageerror；抽屉标题不再出现 taskId。
+- `admin-web` 全量 vitest **484 文件 / 3731 passed / 1 skipped** 全绿；新增/扩展 `agent-session-incident-outcome.test.tsx`（5 例）、`agent-sessions-page-ux.test.tsx`（+1 例标题替换）、`inbox-failures.test.tsx`（27 例）。
+- `tsc -b`、`lint`（0 error）、`lint:i18n`（动态键守卫通过）、`check:size-caps`、`check:guards-wired`、`test:docs` 通过。
+
+**没做/留给下一轮**
+- `InboxPage` 与 `AgentSessionsPage` 各有一份「AI 复盘未运行」文案（`inbox.failed.analysisSkipped` / `agents.analysisSkipped`）。这是路由单元隔离的必然重复，暂不合并；若要做单一事实源，应放进 shell 单元。
+- incident 行仍没有独立「原因」列，原因只在副标题/详情；列表信息密度是否再加一列需结合窄屏评估。
+
 ## 本次交接（2026-12-05 第 2 轮 · 工作台会话可读性：连通状态 / 归因前缀 / 失败指引）
 
 **为什么是这一轮**：上一轮收掉移动端样式误伤后，继续在真栈（`admin-api:3105` + `vite:5177`）按 1440×900 / 390×844 审查 `workbench`、`agent-sessions`、`artifacts`、`inbox` 四页，并**真实发送一条指令**走完「建会话 → 失败」链路。四页无横向溢出/console 错误/失败请求，但工作台暴露了三个「用户看得见、说不清」的问题（截图与探针在 `artifacts/ux-audit-r2-2026-12-05/`）。

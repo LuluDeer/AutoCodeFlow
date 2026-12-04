@@ -4,6 +4,7 @@
 
 export default {
   'agents.actorSystem': 'system ({{name}})',
+  'agents.analysisSkipped': 'AI review did not run (no model route)',
   'agents.answerHeading': 'Agent response',
   'agents.approval.argsEmpty': 'No arguments recorded (legacy approval)',
   'agents.approval.collapse': 'Collapse',
@@ -94,9 +95,13 @@ export default {
   'agents.empty': 'No agent sessions yet',
   'agents.empty.noMatch': 'No matching sessions',
   'agents.exportFailed': 'Export failed',
+  'agents.executorOfflineWithApp': 'Executor {{address}} is offline ({{app}})',
+  'agents.executorOffline': 'Executor {{address}} is offline',
   'agents.exportTranscript': 'Export transcript',
   'agents.filter.kind': 'Filter by kind',
   'agents.filter.status': 'Filter by status',
+  'agents.incidentCauseHeading': 'Incident cause',
+  'agents.incidentSamples': '{{count}} events were aggregated; the latest cause is shown above.',
   'agents.invalidSessionLink': 'This session link is malformed. Close the details and select a session from the list.',
   'agents.live.truncated': 'Truncated · has more',
   'agents.loadFailed': 'Failed to load agent sessions',

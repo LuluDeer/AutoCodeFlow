@@ -4,6 +4,7 @@
 
 export default {
   'agents.actorSystem': '系统（{{name}}）',
+  'agents.analysisSkipped': 'AI 复盘未运行（模型未接入）',
   'agents.answerHeading': 'Agent 答复',
   'agents.approval.argsEmpty': '未记录入参（旧审批单）',
   'agents.approval.collapse': '收起',
@@ -94,9 +95,13 @@ export default {
   'agents.empty': '暂无 Agent 会话',
   'agents.empty.noMatch': '没有匹配的会话',
   'agents.exportFailed': '导出失败',
+  'agents.executorOfflineWithApp': '执行器 {{address}} 离线（{{app}}）',
+  'agents.executorOffline': '执行器 {{address}} 离线',
   'agents.exportTranscript': '导出转录',
   'agents.filter.kind': '按类型筛选',
   'agents.filter.status': '按状态筛选',
+  'agents.incidentCauseHeading': '事件原因',
+  'agents.incidentSamples': '本次聚合了 {{count}} 条事件，以上为最近一条的原因。',
   'agents.invalidSessionLink': '会话链接的格式不正确。请关闭详情，从列表重新选择会话。',
   'agents.live.truncated': '已截断 · 还有更多',
   'agents.loadFailed': 'Agent 会话列表加载失败',
