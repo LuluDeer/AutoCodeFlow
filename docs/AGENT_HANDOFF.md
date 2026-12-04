@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 4 轮 · 执行器/任务表单/列表三态收口 + C 组真栈审计）
+
+**为什么是这一轮**：R3 的 B 组留下一条 P2-3（执行器卡片空/错态），同时继续扩展真栈审计面到 R3 未覆盖的「SOP / 任务 / 执行记录 / 产物库」四页及三个下钻面。C 组只读审计（`artifacts/ux-audit-r4-2026-12-05/report-c.md`，63 张截图）发现 P0 0、P1 0、P2 3；本轮连同 B 组 P2-3 与 lead 复核新发现的一条任务表单裸 key 一起修掉。
+
+**修复（5 个提交）**
+- `58d875d7` **B 组 P2-3 · /executors 卡片空/错态**：加载失败时卡片视图不再渲染「无匹配执行器 + 安装第一个」（错误块已在上方），页头/面板在线数改「数量未知（加载失败）」；真空机群显示「暂无执行器」，有筛选才显示「无匹配执行器」；表格错误态也不落 antd 默认「暂无数据」。
+- `a488367f` **lead 复核发现 · 任务表单裸 key**：`RETRYABLE_ERROR_OPTIONS` 的 13 个 `taskForm.retryable.*` 词条散在 `taskDetail` 单元，`/tasks/new`、`/tasks/:id/edit` 的 gate 只有 `taskForm` ⇒ 真栈「执行器策略 → 可重试错误类型」下拉显示裸 key。11 个剩余键迁入 `rest`（auth shell），补 13 键定点守卫（rest 必含、taskDetail 不得重复）。
+- `0be0d1c4` **C 组 P2-1/P2-3 · /executions**：500 时不再同时显示「执行记录加载失败」与「暂无执行记录/前往任务列表」，底栏分页器一并隐藏；`?pageSize=999` 在 URL 初始/URL 同步/保存视图/分页 onChange 四个入口统一钳制到 1..100（越界回落 20），不再把后端英文校验错误铺到页面。
+- `240c416c` **C 组 P2-2/P2-3 · /artifacts**：消费 `totalPages`：390 越界显示「当前页无数据（共 N 条产物）+ 回到第一页」，1440 自动钳制到末页，分页器在 `total > 0` 时渲染；`?pageSize=999` 同样钳制。真实空库与筛选无匹配文案不变。
+- `7f46d67a` **C 组 P2-3 · /tasks**：`?pageSize=999` 在初始 state/URL→state/请求边界/保存视图/分页 onChange 五处统一 clamp 到 1..100（越界回落 20），不再触发后端 400。
+
+**验证分级（最高一级：真栈浏览器）**
+- 每处修复均有 1440/390 真栈前后截图与量测；C 组覆盖 `/sops`、`/tasks`、`/executions`、`/artifacts` + 任务详情/执行详情/SOP Drawer，页面级横向溢出 0、console/pageerror 0、无裸 key。
+- 定向测试：C 组三页 `executions-page`/`artifacts-page`/`task-list-deep` + 相关 keyset/deeplink 共 **5 文件 / 83 passed**；执行器空态 4 文件 **55 passed**；重试词表 `i18n-route-units` + `retry-policy` **43 passed**。
+- `npm run build`（含 `tsc -b`）exit 0；`lint:i18n` exit 0；`check-size-caps` selftest 47/47 + main 3082 文件 exit 0。
+- admin-web 全量 vitest：**487 files / 3,770 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 1440/390 各 19 路由）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- C 组未覆盖的边界：`/sops` 未做 500 注入（源码 loadError 门控已核对）；`/artifacts` 预览/下载因真实库 0 行未做真实文件验证；SOP Drawer Escape 首次时序问题属脚本取证，不是产品缺陷。
+- `graphNeeds` 通用动态键盲点仍只有 `PasswordStrengthMeter` / `RETRYABLE_ERROR_OPTIONS` 两个定点守卫；后续同类组件需系统性补。
+- 本地 `develop` 继续领先 `origin/develop` **25 个提交**（本轮 6 个：5 修复 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 3 轮 · 真栈 UX 审计 R3：3×P1 + 5×P2 修复，两条并行审计线收口）
 
 **为什么是这一轮**：上一轮收口 incident 展示后，本轮不预设缺陷，改用「只读审计 agent 按用户路径扫真栈」的方式找问题。A 组审「设置 9 tab + 用户 + 审计 + 通知」，B 组审「任务模板/能力/激活统计/执行器包/应用/执行器/项目」，均按 1440×900 与 390×844 双视口实测。报告在 `artifacts/ux-audit-r3-2026-12-05/report-a.md` / `report-b.md`（本机验证证据，`/artifacts/` 已忽略）。合计发现 P0 0、P1 3（含 lead 复核时发现的 AI 编辑器全空）、P2 6。

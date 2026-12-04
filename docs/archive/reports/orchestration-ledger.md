@@ -575,6 +575,20 @@
   - `AgentSessionsPage` 非注释行距基线仅余 17 行；后续再增需继续外提。
   - 本地 `develop` 仍领先 origin；push 前按交付计划复核本轮 8 个提交。
 
+### Round 25 — 2026-12-05（执行器/任务表单/列表三态收口 + C 组真栈审计）
+
+- 输入：R24 的 B 组 P2-3（执行器卡片空/错态）+ R3 未覆盖的 SOP/任务/执行记录/产物库审计面。
+- 结果（Round 25 收口，5 个提交 `58d875d7` / `a488367f` / `0be0d1c4` / `240c416c` / `7f46d67a`）：
+  - **C 组只读真栈审计**：`/sops`、`/tasks`、`/executions`、`/artifacts` + 任务详情/执行详情/SOP Drawer，1440/390 双视口、63 张截图；P0 0、P1 0、P2 3（执行记录错误态与空态同屏、产物库越界假空态（合成数据复现，真实库 0 行）、三页 `?pageSize=999` 直接把后端英文校验错误铺到页面）。
+  - **B 组 P2-3 收口**：执行器卡片加载失败不再渲染「无匹配执行器+安装第一个」，页头/面板改「数量未知（加载失败）」；真空机群「暂无执行器」、筛选无匹配「无匹配执行器」。
+  - **lead 复核发现的任务表单裸 key**：`RETRYABLE_ERROR_OPTIONS` 13 个 `taskForm.retryable.*` 词条散在 `taskDetail`，`/tasks/new` 的 gate 只有 `taskForm` ⇒ 「执行器策略 → 可重试错误类型」显示裸 key；11 个键迁入 rest，补 13 键定点守卫。
+  - **列表三页 P2**：`ExecutionsPage` 错误态 null 化 + 分页器隐藏 + pageSize 四入口 clamp；`ArtifactsPage` `totalPages` 越界三态 + pageSize clamp；`TaskListPage` pageSize 五入口 clamp。
+- **验证**：定向 `executions-page`/`artifacts-page`/`task-list-deep` + keyset/deeplink **5 文件 / 83 passed**；执行器空态 4 文件 55 passed；重试词表 43 passed；`npm run build`（tsc）exit 0；`lint:i18n` exit 0；`check-size-caps` selftest 47/47 + main 3082 文件 exit 0；admin-web 全量 vitest **487 files / 3,770 passed / 1 skipped（build 后，全绿）**；真栈路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 26）：
+  - `/sops` 未做 500 注入（loadError 源码核对通过）；`/artifacts` 预览/下载真实文件验证需真实产物数据。
+  - `graphNeeds` 动态键盲点仍只有两个定点守卫（PasswordStrengthMeter / RETRYABLE_ERROR_OPTIONS），未系统重写图算法。
+  - 本地 develop 未 push；本轮 5 个提交待交付计划复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
