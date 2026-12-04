@@ -1,12 +1,12 @@
 # 任务域页面（pages-tasks）
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/pages/TaskListPage.tsx、TaskFormPage.tsx、TaskDetailPage.tsx、TaskTemplatesPage.tsx
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/pages/TaskListPage.tsx、TaskFormPage.tsx、TaskDetailPage.tsx、TaskTemplatesPage.tsx
 
 ## 职责
 
-覆盖任务全生命周期 UI：列表与批量操作、创建/编辑表单（重试/超时/依赖/维护窗口/执行器策略）、任务详情（执行记录/版本/Glue/AI）、模板库。四页合计约 2486 行，是 admin-web 最大的业务域。
+覆盖任务全生命周期 UI：列表与批量操作、创建/编辑表单（重试/超时/依赖/维护窗口/执行器策略）、任务详情（执行记录/版本/Glue/AI）、模板库。四页合计约 3852 行，是 admin-web 最大的业务域。
 
-## TaskListPage.tsx（502 行，路由 /tasks）
+## TaskListPage.tsx（1033 行，路由 /tasks）
 
 - 职责：任务表格（分页 + 名称/状态/触发类型筛选）、批量操作、新建/编辑/详情跳转
 - 依赖：
@@ -19,7 +19,7 @@
   - 错误经 `getErrMsg`（utils/error.ts）透出 toast
 - 测试：task-list-deep
 
-## TaskFormPage.tsx（1321 行，路由 /tasks/new 与 /tasks/:id/edit）
+## TaskFormPage.tsx（1129 行，路由 /tasks/new 与 /tasks/:id/edit）
 
 - 职责：全站最大页面，创建/编辑任务表单
 - 依赖 api：`tasksApi`、`executorsApi`（执行器/分组下拉）、`applicationsApi`（应用归属）、`taskTemplatesApi`（另存为模板）
@@ -37,7 +37,7 @@
   - PATCH 语义「缺省=保留旧值」：清空类字段必须显式发 null（N28 教训，各域模块 applyXxxPayload 收口）
 - 测试：task-form-page / task-form-affinity / task-form-save-as-template / task-form-ui06 / task-template-prefill / task-template-affinity-roundtrip
 
-## TaskDetailPage.tsx（673 行，路由 /tasks/:id）
+## TaskDetailPage.tsx（1265 行，路由 /tasks/:id）
 
 - 职责：任务详情——基本信息与状态行（含调度器健康 Tag）、启停/触发/编辑、执行记录列表（跳执行详情）、统计卡、版本历史与回滚、Glue 在线编辑、维护窗口展示、AI 能力
 - 依赖 api：
@@ -51,7 +51,7 @@
   - 维护窗口展示（task-detail-maintenance 测试）
 - 测试：task-detail-maintenance / task-dag-chain-trigger（DAG 图「从根触发整条链」）
 
-## TaskTemplatesPage.tsx（164 行，路由 /task-templates）
+## TaskTemplatesPage.tsx（425 行，路由 /task-templates）
 
 - 职责：模板库（CORE-03）——列表、从模板一键实例化任务、删除
 - 依赖：`taskTemplatesApi` + `useTaskTemplates`（api/queries.ts）

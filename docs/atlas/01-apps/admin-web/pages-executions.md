@@ -1,12 +1,12 @@
 # 执行域页面（pages-executions）
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/pages/ExecutionsPage.tsx、ExecutionDetailPage.tsx
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/pages/ExecutionsPage.tsx、ExecutionDetailPage.tsx、pages/executions/
 
 ## 职责
 
 执行记录的两个入口面：全局执行列表（跨任务）与单次执行详情（日志流/时间线/重试链/产物/报告）。这是 admin-web 实时性要求最高的域——SSE 日志流 + 终态推送 + 轮询兜底三套机制并存。
 
-## ExecutionsPage.tsx（335 行，路由 /executions）
+## ExecutionsPage.tsx（1142 行，路由 /executions）
 
 - 职责：全局执行记录表——分页 + 筛选（status/taskName/executorAddress/startTime/endTime）、终止（kill）、跳转执行详情/任务详情
 - 数据面：
@@ -17,9 +17,15 @@
   - 事件到达 → `invalidateExecutionData`——列表页数据形状是「分页+筛选后的行集」，终态载荷只有单行 id 级信息，invalidate（标记 stale → 活跃 observer 立即重取）是正确粒度；终态刷新 <3s 验收由此承担
   - SSE live 时 15s 轮询空转（invalidate 已即时刷新，轮询 refetch 在 staleTime 内被去重）；断线时轮询自动成为唯一新鲜度来源
   - 连接状态 connecting / live / reconnecting 外露（页面状态点）
+- 子组件（`pages/executions/`，V5 页面体量收口）：
+  - `execTableColumns.tsx`：列定义（桌面表格）
+  - `mobileCards.tsx`：窄屏卡片布局（同一份数据的移动端呈现，不是另一个数据源）
+  - `FailureDiagnosisCard.tsx` + `diagnosis.ts`：失败分类与建议动作（与 utils 的 runbook 分层）
+  - `PagingModePopover.tsx`：分页模式切换
+  - `execViewFilters.ts` / `statusFilter.ts` / `execColumns.ts` / `execBatchReport.ts`：筛选与批量报告纯逻辑
 - 测试：executions-page / use-executions-stream / use-metrics-stream / queries.abort-signal
 
-## ExecutionDetailPage.tsx（1024 行，路由 /tasks/:taskId/executions/:execId）
+## ExecutionDetailPage.tsx（621 行，路由 /tasks/:taskId/executions/:execId）
 
 注意：路由挂在 tasks 前缀下（复用任务参数结构），按业务域归入本篇。
 

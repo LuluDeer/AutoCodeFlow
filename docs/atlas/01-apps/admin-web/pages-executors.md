@@ -1,12 +1,12 @@
 # 执行器与应用域页面（pages-executors）
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/pages/Executor*.tsx、AppDeploymentPage.tsx、Application*.tsx
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/pages/Executor*.tsx、AppDeploymentPage.tsx、Application*.tsx
 
 ## 职责
 
 覆盖执行器侧全部 UI：执行器列表（实时状态）/详情/安装向导/安装包管理，以及应用（Application）分组、部署升级与 DEP-04 审批。应用域与部署 api 同文件（api/applications.ts），故两域并入本篇。
 
-## ExecutorListPage.tsx（426 行，路由 /executors）
+## ExecutorListPage.tsx（834 行，路由 /executors）
 
 - 职责：执行器卡片/表格双视图（ViewToggle）、分组过滤（GroupFilterBar）、批量操作条（BatchActionBar）、实时状态覆盖
 - 数据面：
@@ -15,7 +15,7 @@
   - `isLive=false` 时轮询兜底并提示降级（list 接口始终是状态语义的事实源，SSE 只做覆盖加速）
 - 测试：executor-list-page / executor-ui07
 
-## ExecutorDetailPage.tsx（576 行，路由 /executors/:id）
+## ExecutorDetailPage.tsx（978 行，路由 /executors/:id）
 
 - 职责：单执行器详情与治理动作
 - 操作（executorsApi，方法名已核实）：
@@ -27,7 +27,7 @@
 - 数据面：`useExecutorDetail` / `useExecutorMetrics`（30s 轮询）/ `useExecutorExecutions`（分页执行历史）
 - 测试：executor-detail-highrisk（高风险操作门控）/ executor-detail-trend
 
-## ExecutorInstallWizardPage.tsx（723 行，路由 /executors/install，RequireAdmin）
+## ExecutorInstallWizardPage.tsx（1088 行，路由 /executors/install，RequireAdmin）
 
 - 职责：分步安装向导——选择类型/平台 → 一键安装命令 → 关联安装包 → 引导完成注册
 - 依赖 api：
@@ -35,7 +35,7 @@
   - `executorPackagesApi.listLatest`：拉 active 包列表（按 createdAt 倒序最多 100 条），由前端按 类型+平台 匹配最新——后端 GET /executor-packages/latest 单类型单结果，无法一次取全部类型（源码注释明示此取舍）
 - RBAC（R5）：install-cmd 与 executor-shared-token 接口本身 ADMIN-only，路由级 RequireAdmin
 
-## ExecutorPackagesPage.tsx（423 行，路由 /executor-packages，RequireAdmin）
+## ExecutorPackagesPage.tsx（1050 行，路由 /executor-packages，RequireAdmin）
 
 - 职责：安装包管理
 - 操作（executorPackagesApi）：
@@ -47,7 +47,7 @@
 - 依赖：`executorPackagesApi` 全套 + `executorsApi`（推送目标执行器列表）
 - 测试：executor-packages-error-state
 
-## AppDeploymentPage.tsx（624 行，路由内跳转页，无独立顶层路由）
+## AppDeploymentPage.tsx（1035 行，路由内跳转页，无独立顶层路由）
 
 - 职责：应用部署工作台
 - 操作（deploymentsApi）：
@@ -58,12 +58,12 @@
 - 权限：审批按钮按 `useAuthStore` 角色显隐
 - 测试：app-deployment-approval / app-deployment-race
 
-## ApplicationListPage.tsx（662 行，路由 /applications）
+## ApplicationListPage.tsx（1209 行，路由 /applications）
 
 - 职责：应用 CRUD（create/update/delete）、zip 上传（upload，FormData）、webhook 注册、任务同步（syncTasks，返回 registeredCount）、一键升级（upgradeAll，返回 total/succeeded/failed）、部署入口
 - 错误态：StateError 呈现（application-list-error-state 测试）；RBAC 行为有 application-list-rbac 测试
 
-## ApplicationDetailPage.tsx（718 行，路由 /applications/:id）
+## ApplicationDetailPage.tsx（1721 行，路由 /applications/:id）
 
 - 职责：应用概览与版本治理
 - 要点：

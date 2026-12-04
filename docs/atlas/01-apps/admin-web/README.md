@@ -1,10 +1,10 @@
 # admin-web 应用总览
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web
 
 ## 一句话定位
 
-admin-web 是 AutoCodeFlow 的 **React 管理台前端**：任务/模板管理、执行记录与实时日志、执行器与安装包管理、应用部署、用户/审计/通知/系统设置，全部经 axios 调 admin-api（默认经 Vite 代理到 `http://localhost:3105`，全局前缀 `/api`）。
+admin-web 是 AutoCodeFlow 的 **React 管理台前端**，同时承载两条主线：业务人员从**工作台**把目标送进 SOP 管线（待办、产物、项目视图同属这条线），管理员在同一壳层里管任务/模板、执行与日志、执行器与安装包、应用部署、SOP 与会话、能力注册表、用户/审计/通知/系统设置。所有请求经 axios 调 admin-api（默认经 Vite 代理到 `http://localhost:3105`，全局前缀 `/api`）。
 
 ## 技术栈与版本（摘自 apps/admin-web/package.json）
 
@@ -41,51 +41,74 @@ E2E（Playwright）无独立 npm script，见 [e2e-and-conventions.md](e2e-and-c
 apps/admin-web/
 ├── src/
 │   ├── main.tsx            入口：QueryClientProvider + ThemedProviders + RouterProvider + ErrorBoundary
-│   ├── router.tsx          全部路由（lazy + Suspense）
-│   ├── api/                axios 封装 + 18 个资源 API 模块 + queries.ts（TanStack Query 薄层）
+│   ├── router.tsx          全部路由（lazy + i18n 单元合并装载 + RouteErrorBoundary）
+│   ├── routes/             route-registry.ts（路由描述符、角色可见性、侧栏分组）
+│   ├── api/                axios 封装 + 资源 API 模块 + queries.ts（TanStack Query 薄层）
 │   ├── store/auth.ts       鉴权 zustand store（persist 到 localStorage 'autoflow-auth'）
-│   ├── hooks/              SSE 流 hooks（useMetricsStream/useExecutionsStream/useExecutorLive）+ useDebounce
-│   ├── layouts/MainLayout.tsx  侧边栏 + 头部 + 命令面板 + Outlet
-│   ├── pages/              19 个页面（含 audit/、settings/ 子目录）+ 8 个非页面域逻辑模块
+│   ├── hooks/              SSE 流 hooks + useDebounce + 表单引用数据缓存
+│   ├── layouts/            MainLayout（侧栏/头部/命令面板）+ buildShellMenu.tsx（IA-v2 分组）
+│   ├── pages/              30 个页面级组件（含 audit/、settings/、executor-install/ 等子目录）
 │   ├── components/         公共组件（CommandPalette/PageHeader/StateError/守卫/编辑器/DAG 图等）
 │   ├── theme/              设计令牌 tokens.ts + 主题 store + ThemeProviders
-│   ├── i18n/ + locales/    i18next 初始化 + zh/en 扁平 key 字典
+│   ├── i18n/ + locales/    i18next 初始化 + 按路由分包词条单元 + zh/en 扁平 key 字典
 │   ├── styles/ + index.css 全局样式与 a11y 焦点样式
-│   ├── utils/              10 个纯函数工具（日志分级/时间线/触发预览/优先级等）
+│   ├── utils/              纯函数工具（日志分级/时间线/触发预览/优先级/agent-label 等）
 │   └── types/generated/    openapi-typescript 生成物（勿手改，CI 校验 drift）
-├── e2e/                    Playwright 用例（auth/navigation/pages/functional 等 6 个 spec）
-├── e2e-full.spec.js        全场景 E2E（601 行，独立配置 playwright.e2e.config.js）
+├── e2e/                    Playwright 用例（auth/navigation/pages/functional 等 spec）
+├── e2e-full.spec.js        全场景 E2E（独立配置 playwright.e2e.config.js）
 └── vite.config.ts          端口/代理/manualChunks/vitest 配置
 ```
 
-## 路由总表（核实于 src/router.tsx，全部 lazy + PageFallback Suspense）
+## 路由总表（核实于 src/router.tsx）
+
+32 条路由，全部 lazy。除 `/login` 与 `/auth/sso/complete` 外都挂在 `PrivateRoute + MainLayout` 下；标 **Admin** 的额外包一层 `RequireAdmin`。
 
 | 路径 | 页面组件 | 守卫 |
 |---|---|---|
-| `/login` | LoginPage | 无（公开） |
-| `/` (index) | 重定向 → `/dashboard` | PrivateRoute |
-| `*` | NotFoundPage | PrivateRoute（挂 MainLayout 下） |
+| `/login` | LoginPage（含 TOTP 第二步） | 公开 |
+| `/auth/sso/complete` | SsoCompletePage | 公开（token 经 `#fragment` 回传） |
+| `/` (index) | `RoleHomeRedirect` → **`/workbench`** | PrivateRoute |
+| `*` | NotFoundPage | PrivateRoute |
 | `/dashboard` | DashboardPage | PrivateRoute |
 | `/tasks` | TaskListPage | PrivateRoute |
 | `/task-templates` | TaskTemplatesPage | PrivateRoute |
-| `/tasks/new` | TaskFormPage | PrivateRoute |
+| `/tasks/new`、`/tasks/:id/edit` | TaskFormPage | PrivateRoute |
 | `/tasks/:id` | TaskDetailPage | PrivateRoute |
-| `/tasks/:id/edit` | TaskFormPage | PrivateRoute |
 | `/tasks/:taskId/executions/:execId` | ExecutionDetailPage | PrivateRoute |
 | `/executions` | ExecutionsPage | PrivateRoute |
+| `/artifacts` | ArtifactsPage | PrivateRoute |
+| `/inbox` | InboxPage | PrivateRoute |
 | `/executors` | ExecutorListPage | PrivateRoute |
-| `/executors/install` | ExecutorInstallWizardPage | PrivateRoute + **RequireAdmin** |
+| `/executors/install` | ExecutorInstallWizardPage | PrivateRoute + **Admin** |
 | `/executors/:id` | ExecutorDetailPage | PrivateRoute |
-| `/users` | UserManagementPage | PrivateRoute + **RequireAdmin** |
+| `/executor-packages` | ExecutorPackagesPage | PrivateRoute + **Admin** |
 | `/registry` | RegistryPage | PrivateRoute |
+| `/applications`、`/applications/:id` | ApplicationListPage / ApplicationDetailPage | PrivateRoute |
+| `/sops` | SopsPage | PrivateRoute + **Admin** |
+| `/sops/from-video` | SopFromVideoPage | PrivateRoute + **Admin** |
+| `/workbench` | WorkbenchPage | PrivateRoute |
+| `/agent-sessions` | AgentSessionsPage | PrivateRoute + **Admin** |
+| `/capabilities` | CapabilitiesPage | PrivateRoute + **Admin** |
+| `/activation-stats` | ActivationStatsPage | PrivateRoute + **Admin** |
+| `/projects`、`/projects/:id` | ProjectsPage / ProjectDetailPage | PrivateRoute |
+| `/users` | UserManagementPage | PrivateRoute + **Admin** |
 | `/settings` | settings/index（6 个 Tab） | PrivateRoute |
-| `/notifications` | NotificationSettingsPage | PrivateRoute + **RequireAdmin** |
-| `/audit` | audit/index | PrivateRoute + **RequireAdmin** |
-| `/applications` | ApplicationListPage | PrivateRoute |
-| `/applications/:id` | ApplicationDetailPage | PrivateRoute |
-| `/executor-packages` | ExecutorPackagesPage | PrivateRoute + **RequireAdmin** |
+| `/notifications` | NotificationSettingsPage | PrivateRoute + **Admin** |
+| `/audit` | audit/index | PrivateRoute + **Admin** |
 
-菜单侧边栏（MainLayout，6 组 12 项）对普通用户隐藏 ADMIN-only 四项：`/executor-packages`、`/audit`、`/users`、`/notifications`。详见 [routing-and-auth.md](routing-and-auth.md)。
+## 侧边栏信息架构（IA-v2，2026-11-30）
+
+管理员侧栏 = **工作台**（独立叶子）+ **4 个业务域**，顺序即使用动线；非管理员只看到平级业务入口，不暴露任何管理域。分组定义在 `src/routes/route-registry.ts` 的 `ADMIN_SHELL_GROUPS`。
+
+| 域 | 路径 | 说明 |
+|---|---|---|
+| 工作台（叶子） | `/workbench` | 业务人员自然语言入口，也是登录后首屏（两角色同落此处） |
+| 执行中心 | `/dashboard`、`/inbox`、`/executions`、`/tasks`、`/artifacts`、`/agent-sessions` | 总览 → 待办 → 执行记录 → 任务 → 产物 → 会话 |
+| SOP 与模板 | `/sops`、`/task-templates` | SOP 定义与任务模板同域 |
+| 资源 | `/executors`、`/registry`、`/applications`、`/executor-packages` | 能跑 SOP 的机器、注册能力、已部署应用 |
+| 系统 | `/settings`、`/users`、`/notifications`、`/audit`、`/projects`、`/capabilities`、`/activation-stats` | 管理与治理面（原「治理」已并入，不再单列一级） |
+
+深链向导页（如 `/executors/install`、`/sops/from-video`）`shellVisible=[]`，不进侧栏，仍可由 ⌘K 命令面板直达。详见 [routing-and-auth.md](routing-and-auth.md)。
 
 ## 与 admin-api 的对接方式
 
@@ -98,6 +121,6 @@ apps/admin-web/
 
 ## 相关文档
 
-- 页面拆解：[pages-tasks.md](pages-tasks.md) / [pages-executors.md](pages-executors.md) / [pages-executions.md](pages-executions.md) / [pages-system.md](pages-system.md)
-- 基础设施：[api-layer.md](api-layer.md) / [store-and-hooks.md](store-and-hooks.md) / [components-and-layout.md](components-and-layout.md) / [routing-and-auth.md](routing-and-auth.md)
+- 页面拆解：[pages-tasks.md](pages-tasks.md) / [pages-executions.md](pages-executions.md) / [pages-executors.md](pages-executors.md) / [pages-business.md](pages-business.md) / [pages-governance.md](pages-governance.md) / [pages-system.md](pages-system.md)
+- 基础设施：[api-layer.md](api-layer.md) / [store-and-hooks.md](store-and-hooks.md) / [components-and-layout.md](components-and-layout.md) / [routing-and-auth.md](routing-and-auth.md) / [domain-modules.md](domain-modules.md)
 - 流程参照：[任务生命周期](../../04-flows/task-lifecycle.md)、[执行回调](../../04-flows/execution-callback.md)、[新增前端页面流程](../../08-workflows/add-new-web-page.md)

@@ -1,6 +1,6 @@
 # 状态管理（store/）与自定义 hooks
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/store/auth.ts、src/hooks/、src/theme/store.ts、src/api/queries.ts、src/main.tsx
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/store/auth.ts、src/hooks/、src/theme/store.ts、src/api/queries.ts、src/main.tsx
 
 ## 状态管理方案（以代码为准）
 
@@ -10,7 +10,7 @@
 2. **@tanstack/react-query**（^5.101.0）：服务端状态唯一层。全局默认在 `main.tsx` 的 QueryClient（ARCH-26，注释明示理由）：`staleTime: 30_000`（对齐原 Dashboard 30s 轮询节奏）、`retry: 2`、`refetchOnWindowFocus: false`（多 Tab 并开防请求风暴）、refetchOnReconnect 默认 true。
 3. **ahooks useRequest**：存量页面的请求/轮询层，与 React Query 共存（渐进迁移路线，源码注释即路线图）。
 
-## store/auth.ts（55 行）
+## store/auth.ts（108 行）
 
 - 形状：`token` / `refreshToken` / `user`（AuthUser: id/username/email?/role?）+ `_hasHydrated`；actions：setToken / setRefreshToken / setAuth / setUser / logout / setHasHydrated。
 - persist（zustand/middleware）：storage 为 localStorage，key `autoflow-auth`；`partialize` 持久化 token/refreshToken/user（刷新后首个请求即带有效 Authorization，过期由 401→refresh 路径兜底）；`onRehydrateStorage` 置 `_hasHydrated`。
@@ -22,7 +22,7 @@
 - `mode: 'light' | 'dark' | 'system'` 三态 + `resolvedMode` 推导值（main.tsx algorithm 选择与 index.css data-theme 同步唯一应依赖的值）；`cycleMode()` 循环切换（MainLayout 头部按钮）。
 - system 态 `matchMedia('(prefers-color-scheme: dark)')` 订阅，`_subscribed` 做订阅去重；`applyThemeAttribute` / `subscribeSystemTheme` / `selectResolvedTheme` 导出；`wireThemeSync()` 在 main.tsx 模块加载期接线一次（配合 index.html 头部 THEME_INIT_SCRIPT 同键名，防首帧闪白）。
 
-## src/api/queries.ts（380 行）：React Query 薄层
+## src/api/queries.ts（1358 行）：React Query 薄层
 
 queryKey 工厂（层级常量前缀，防 invalidate 前后缀对不上）：`queryKeys.metrics / executions / scheduler / tasks / executors / taskTemplates`，如 `executions.detail(taskId, execId)`、`tasks.allForDag`。
 

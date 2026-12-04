@@ -1,32 +1,48 @@
 # api/ 请求层拆解
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/api
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/api
 
 ## 职责
 
 src/api/ 是前端唯一出网点：
 
 - `client.ts` 提供 axios 实例：鉴权注入、信封剥壳、401 刷新、安全方法重试、错误 toast
-- 其余 18 个文件按资源拆分 API 模块（方法名即后端 REST 面的镜像）
+- **26 个**文件按资源拆分 API 模块（方法名即后端 REST 面的镜像）
 - `queries.ts` 提供 TanStack Query 薄层 hooks 与 queryKey 工厂（详见 [store-and-hooks.md](store-and-hooks.md)）
+- 基础设施文件：`pagination.ts`（统一分页响应解析器）、`sse.ts` / `sse-client.ts`、`queryClient.ts`、`desktop-bridge.ts`
 
-全部 20 个文件共约 2138 行。
+全部 35 个文件共约 10692 行。
 
 ## 关键文件
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `client.ts` | 155 | axios 实例 + 拦截器 + token 刷新 + API 环境切换 |
-| `queries.ts` | 380 | queryKey 工厂 + useQuery hooks + invalidate 辅助 |
-| `tasks.ts` | 428 | 任务/执行/日志/版本/批量/调度器统计（含分页聚合 listAllTasks） |
-| `applications.ts` | 175 | 应用 CRUD + 版本历史 + releases + deploymentsApi（DEP-04 审批） |
-| `executors.ts` | 145 | 执行器列表/详情/指标/分组/标签/换 token/删/reload-config/安装命令 |
-| `metrics.ts` | 102 | Dashboard 汇总：summary/trend/executors/failures/scheduler |
-| `executor-packages.ts` | 116 | 安装包 list/upload/push/download/deprecate/activate |
-| `event-subscriptions.ts` | 98 | 事件订阅 CRUD + 死信分页/重放 |
-| `config.ts` | 70 | 系统配置 CRUD + 历史/回滚 + 执行器共享 Token |
-| `registry.ts` | 63 | PyPI/npm 双私服浏览 |
-| 其余 | — | users(40)/notifications(64)/ai(55)/api-keys(32)/artifacts(62)/execution-reports(54)/task-templates(33)/auth(47)/logout(19) |
+| `inbox.ts` | 1704 | 待办收件箱聚合：小节独立装载、批准/拒绝/接管恢复、失败小节保留 error 态 |
+| `queries.ts` | 1358 | queryKey 工厂 + useQuery hooks + invalidate 辅助 |
+| `tasks.ts` | 1181 | 任务/执行/日志/版本/批量/调度器统计（含分页聚合 listAllTasks） |
+| `client.ts` | 590 | axios 实例 + 拦截器 + token 刷新 + API 环境切换 |
+| `applications.ts` | 539 | 应用 CRUD + 版本历史 + releases + deploymentsApi（DEP-04 审批）+ 部署事件 |
+| `executors.ts` | 516 | 执行器列表/详情/指标/分组/标签/换 token/删/reload-config/安装命令 |
+| `agent.ts` | 417 | Agent 会话、步、工具调用、审批 |
+| `backlog.ts` | 403 | 积压/卡住会话轮询 |
+| `sse-client.ts` | 372 | SSE 客户端（退避重建） |
+| `sops.ts` | 309 | SOP 定义/版本/发布/指派 |
+| `workbench.ts` | 303 | 工作台会话与提交 |
+| `ai.ts` | 294 | AI provider 配置/测试 + 失败根因 + 视频转 SOP |
+| `executor-packages.ts` | 247 | 安装包 list/upload/push/download/deprecate/activate |
+| `audit.ts` | 233 | 审计日志查询 |
+| `pagination.ts` | 229 | page / cursor / collection 三种分页响应解析器（32 处调用点收口） |
+| `projects.ts` | 211 | 项目、成员角色、项目统计 |
+| `capabilities.ts` | 188 | 能力注册表 CRUD + resolve + dump |
+| `capability-activation.ts` | 141 | 激活日志/统计/配额/价格 |
+| `metrics.ts` | 140 | Dashboard 汇总：summary/trend/executors/failures/scheduler |
+| `artifacts.ts` | 128 | 产物库查询与下载 |
+| `event-subscriptions.ts` | 107 | 事件订阅 CRUD + 死信分页/重放 |
+| `config.ts` | 97 | 系统配置 CRUD + 历史/回滚 + 执行器共享 Token |
+| `users.ts` | 96 | 用户 CRUD |
+| `task-templates.ts` | 95 | 任务模板 |
+| `registry.ts` | 46 | PyPI/npm 双私服浏览 |
+| 其余 | — | ai 之外的小模块见上方排序：notifications(68) / execution-reports(54) / auth(53) / api-keys(48) / executionBatch(43) / logout(19) |
 
 ## 机制（client.ts，逐条核实）
 

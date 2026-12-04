@@ -1,6 +1,6 @@
 # E2E 测试与前端开发约定
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/e2e/、e2e-full.spec.js、playwright*.config.*、package.json、vite.config.ts、.env.example
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/e2e/、e2e-full.spec.js、playwright*.config.*、package.json、vite.config.ts、.env.example
 
 ## E2E（Playwright）
 

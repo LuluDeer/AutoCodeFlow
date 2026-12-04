@@ -1,8 +1,8 @@
 # 公共组件、布局、主题与 i18n
 
-> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-09-13 · 对应代码: apps/admin-web/src/components/、src/layouts/、src/theme/、src/i18n/、src/locales/、src/styles/、src/index.css
+> 所属: docs/atlas/01-apps/admin-web · 最后核对: 2026-12-04 · 对应代码: apps/admin-web/src/components/、src/layouts/、src/theme/、src/i18n/、src/locales/、src/styles/、src/index.css
 
-## layouts/MainLayout.tsx（604 行）
+## layouts/MainLayout.tsx（858 行）
 
 - 结构：antd Layout
   - Sider：220px、可折叠；折叠态持久化 localStorage `autoflow-sider-collapsed`（读取用导出的 `readCollapsedPreference`）
