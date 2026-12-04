@@ -122,6 +122,7 @@
 | [audit/round20-commit-review.md](audit/round20-commit-review.md) | **Round 20 独立复核（R1–R19 95 提交）**：反证抽查 8 条、execute/deploy 外提逐字比对、4 条守卫的扫描面反证、3 处基线重签复算与测试改动甄别；结论为 0 P0 / 3 P1（守卫可被静默绕过）/ 5 P2，P1 修完前暂不 push |
 | [audit/round21-review-2.md](audit/round21-review-2.md) | **Round 21 第二次独立复核（P1 修复复验）**：三条守卫各自构造绕过夹具复验（timestamp 文件级自豁免/字符串内 ALLOW、e2e step 级 `if:` 与 YAML 等价写法、shared-lib 空声明）；复核 `72c7a111`/`bbb2ff79`/`a7ee2328`/`cca7d78c`；结论为 e2e 守卫仍有一条 P1 未收口，暂不 push |
 | [audit/round23-review-3.md](audit/round23-review-3.md) | **Round 23 第三次独立复核（R21/R22 守卫复验 + R22 四提交）**：四条守卫各造绕过夹具（e2e `CI-SKIP-NONPUSH` 门控有效但 `readConfig` 单行/组合式 config 会全绿、MCP 对账 `kind:"local"` 一行即关灯、timestamp 模板内联 ISO 未覆盖、shared-lib 命名空间 import 只判有导出）；`f4dd72f1`/`94e63af3`/`25333c86` 修复本身站得住，`b0f940b9` 数字可复现但缺 R22 的 7 个提交；结论为 2 条 P1（守卫可被静默关灯）修完前暂不 push |
+| [audit/round24-commit-reconciliation.md](audit/round24-commit-reconciliation.md) | **push 前全量对账（R24 / task-98）**：逐条核验 38 条被改写的历史提交（树全部一致）、空提交 / 完全回退 / 对象完整性四项检查、文档轮次一致性，以及 push 前的两个建议 |
 | [ui-audit/FINAL.md](ui-audit/FINAL.md) | **全中台 UI 审计 · 收口报告（2026-12-01）**：最终验收数字（296/296 浏览器审计行、前端单测、tsc、i18n、体量棘轮）与未达标项 |
 | [ui-audit/summary.md](ui-audit/summary.md) | 全中台 UI 审计 · 浏览器审计摘要（37 页 × 4 视口 × 2 主题 = 296 次访问；逐判定项失败行计数与明细） |
 | [VERIFY-MATRIX.md](VERIFY-MATRIX.md) | 真机验证矩阵（按变更类型必跑） |
