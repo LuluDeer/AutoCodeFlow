@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 34 轮 · 执行器详情移动卡片整卡点击）
+
+**为什么是这一轮**：R33 移动卡片只有任务名 Link 能进入执行详情，桌面 Table 支持整行点击；补整卡点击，让移动端操作路径与桌面一致。
+
+**功能（`25f058bd`）**
+- `ExecutorExecutionsMobileList` 新增可选 `onOpen?: (row: ExecutorExecution) => void`：
+  - Card 整卡可点击（cursor:pointer）；
+  - 点击任务名 Link / 按钮时不重复触发整卡导航（closest('a, button') 守卫）。
+- `ExecutorDetailPage` 传入 `onOpen={(row) => navigate('/tasks/${row.taskId}/executions/${row.id}')}`。
+- `executor-detail-mobile.test.tsx` 新增整卡点击进入执行详情用例（4 passed）。
+
+**验证**
+- `executor-detail-mobile.test.tsx` **4 passed**；`tsc -b` exit 0。
+- `check-size-caps` exit 0；`git diff --check` 干净。
+- admin-web 全量 vitest：**491 files / 3,827 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- AppDeployment 移动卡片整卡点击/详情入口仍按操作列按钮，未做整卡导航（当前有审批/停止等按钮，整卡点击语义易冲突）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **97 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 33 轮 · 执行器详情执行历史移动卡片）
 
 **为什么是这一轮**：R32 基线确认后，`ExecutorDetailPage` 的「执行历史」仍是桌面 Table（scroll.x=780），390 下横向滚动；这是详情页最后一块高频列表。

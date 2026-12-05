@@ -911,6 +911,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
 
+### Round 54 — 2026-12-05（执行器详情移动卡片整卡点击）
+
+- 输入：R53 移动卡片仅任务名 Link 可进入执行详情，桌面整行可点击。
+- 结果（Round 54 收口，1 个代码提交 `25f058bd`）：
+  - `ExecutorExecutionsMobileList` 增加可选 `onOpen` 与整卡点击（链接/按钮事件守卫）；页面传入 navigate；新增整卡点击用例。
+- **验证**：executor-detail-mobile 4 passed；tsc/size 绿；全量 admin-web **491 files / 3,827 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 55）：
+  - AppDeployment 移动卡片整卡点击语义仍由操作按钮承担；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
