@@ -13,7 +13,7 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
-## 本次交接（2026-12-05 第 36 轮 · 应用详情任务 Tab 移动卡片）
+## 本次交接（2026-12-05 第 37 轮 · 应用详情任务 Tab 移动卡片）
 
 **为什么是这一轮**：R35 基线/守卫全绿后，`ApplicationDetailPage` 的 TasksTab 仍是桌面 Table（virtual + scroll.y=400），390 下除任务名外列被挤压；页面本身已顶体量棘轮，必须外提组件才能安全移动化。
 
@@ -37,7 +37,7 @@
 - ApplicationDetailPage 的 VersionHistory / Releases / DeploymentEvents 仍为桌面 Table（下一批切片）。
 - 769–819 中间宽度未逐档验证。
 - 完整 guard：**143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
-- 本地 `develop` 领先 `origin/develop` **103 个提交**（本轮 4 个：1 代码 + 1 守卫登记 + 2 docs），未 push。
+- 本地 `develop` 领先 `origin/develop` **104 个提交**（本轮 5 个：1 代码 + 1 守卫登记 + 3 docs），未 push。
 
 ## 本次交接（2026-12-05 第 35 轮 · 注册中心移动分页回归 + 完整守卫）
 

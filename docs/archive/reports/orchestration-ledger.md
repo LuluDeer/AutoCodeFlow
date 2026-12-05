@@ -933,7 +933,7 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 测试提交待交付复核。
 
-### Round 56 — 2026-12-05（应用详情任务 Tab 移动卡片）
+### Round 57 — 2026-12-05（应用详情任务 Tab 移动卡片）
 
 - 输入：`ApplicationDetailPage` TasksTab 桌面 Table virtual/scroll.y=400，390 列被挤压；页面已顶体量棘轮。
 - 结果（Round 56 收口，1 个代码 + 1 守卫登记 + 2 docs 提交 `0ab56bf2` / `37d48c15` / `4d69f0f9`）：
