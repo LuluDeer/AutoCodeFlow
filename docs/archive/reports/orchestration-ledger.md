@@ -1453,6 +1453,16 @@
 - **验证终态**：guard 146/146；admin-web 498 files/3887 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/sdk/i18n/size/STC 绿。
 - 本轮未收口（进 Round 119）：软删中间态数据一致性缺口；跨页同义词待产品拍板；SDK 文档简写残留；本地 develop 未 push。
 
+### Round 121 — 2026-12-05（MCP 文档语义/参数 + 软删中间态读面兜底）
+
+- 输入：3 个并行 agent（get_exec 文档 / SDK 参数表 / 软删中间态）。
+  - `fix-get-exec-doc`：get_execution 语义改「日志已剥离（R112）」，2 行。
+  - `audit-sdk-param-table`：compare_task_versions 两版本 ID 必填、list_executions 补 pageSize/page?，3 行参数列。
+  - `audit-soft-delete-gap`：软删两步非原子，中间态可被 ?status=deleted 命中；读面恒假谓词封死（方案 B），396 passed。
+- 集成：两个 docs agent 并发改同一对文件不同行无冲突；size 7451→7488 重签、STC-120 同步；交接文档残留描述更新。
+- **验证终态**：guard 146/146；admin-api 396 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC/atlas 绿。
+- 本轮未收口（进 Round 121）：软删写原子化（方案 A）未做；SDK 语义列无机器守卫；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

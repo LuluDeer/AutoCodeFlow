@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 101 轮 · MCP 文档语义/参数 + 软删中间态读面兜底）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| get_execution 文档语义 | `fix-get-exec-doc`：**语义漂移** —— 两篇文档仍写「执行详情+日志+AI 分析」，实现 R112 已剥离日志（返回 logsStripped+note，日志交由 get_execution_logs）；改 2 行语义列 | mcp-tools.md + mcp-server.md |
+| SDK 工具表参数审计 | `audit-sdk-param-table`：**2 处可证漂移** —— compare_task_versions 两版本 ID 均必填（文档误标可选）、list_executions 漏 pageSize/page 必填性错；改 3 行参数列 | 两 docs 参数列 |
+| 软删中间态审计 | `audit-soft-delete-gap`：**真实一致性缺口** —— remove() 两步非原子（status=DELETED 与 softDelete 分离），中间态 status=deleted+deletedAt=NULL 可被 `?status=deleted` 命中（三条列表分支都被 p.status 覆盖 Not(DELETED) 基线）；裁决方案 B 读面兜底 | task.service.ts + 2 spec（396 passed） |
+
+**集成（lead 亲自处理）**
+- 两个 docs agent 并发改同一对文件但**不同行**（语义列 vs 参数列），git diff 逐行核对无冲突；get-exec agent 提醒的 AGENT_HANDOFF 残留描述我已同步更新。
+- 软删修复：`GET /tasks?status=deleted` 现返回空集（恒假谓词），详情仍 404；size 7451→7488 重签（+37 反证测试行，写明回滚值）、STC-120 specLine 2466→2543。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-api 396 passed（3 suites）；coverage 4 端绿；19×2 烟测 exit 0；docs/mcp-doc-params/i18n/size/STC/atlas 全绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- 软删写路径仍非原子（方案 A 未采纳）：中间态仍可在 DB 存在，raw SQL 消费方可能看到；读面已封、库内一致性未根治。
+- SDK 参数列/语义列无机器守卫覆盖，`check:mcp-doc-params` 只守 mcp-tools.md 参数列 4 工具；未来同类漂移靠人工。
+- `get_execution` 的 logsStripped/note 仅在响应含 logs 键时注入（当前 findOne 全列路径稳定含该键）。
+- 本地 `develop` 领先 `origin/develop` **223 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 99 轮 · 审批态 UX bug + SDK 文档真实性）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
