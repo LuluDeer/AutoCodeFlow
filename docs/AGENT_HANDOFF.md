@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 31 轮 · 项目详情最近失败/活动移动卡片）
+
+**为什么是这一轮**：`/projects/:id` 的两张「最近失败 / 最近活动」桌面 Table 分别 `scroll.x 860 / 640`，390 下只能看第一列；详情页移动端此前无结构级降级。
+
+**功能（`3ff49685`）**
+- 新增 `project-detail/ProjectRecentMobileList.tsx`（泛型，`T extends {id:string}`）：
+  - 每行 Card，按 `columns` 逐列复用 `column.render(value,row,index)`；status Tag / failureReason 本地化 / 时间 / 耗时与桌面同源；
+  - 支持 dataIndex 字符串/数字/路径数组；空数组 Empty；无请求、无动作。
+- `ProjectDetailPage` 接 `useIsMobile()`，最近失败/最近活动两个区块 ≤768 用卡片、桌面 Table 原样；统计格/请求/错误态未动。
+- `project-detail-page.test.tsx` 增加移动端两列表 + 移动空态用例。
+
+**验证**
+- `project-detail-page.test.tsx` **5 passed**；`tsc -b` exit 0。
+- 真栈 390/768：两张 mobile list、`.ant-table` 0、`任务甲`/`boom 脚本异常`/`任务乙` 可见、页面溢出 0；1440：桌面 2 表、mobile list 不存在。截图 `fix-project-detail-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：ProjectDetailPage nonComment **306** / 最长函数 **294** / 分支密度 **18**，均低于阈值；`ProjectRecentMobileList` 89/64/16.9；size exit 0。
+- admin-web 全量 vitest：**490 files / 3,823 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动卡片只读、无操作入口；详情页其他区域未动。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **91 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 30 轮 · 应用部署列表移动卡片）
 
 **为什么是这一轮**：R29 guard 已全绿，`AppDeploymentPage` 仍是 `/applications/:id?tab=deployments` 的桌面 Table（scroll.x 795），390 只能看三列的一小截；操作列虽已 fixed right，但体验仍是横向滚动。补结构级移动卡片。

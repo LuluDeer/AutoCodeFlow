@@ -874,6 +874,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
 
+### Round 51 — 2026-12-05（项目详情最近失败/活动移动卡片）
+
+- 输入：`/projects/:id` 最近失败/最近活动 Table scroll.x 860/640，390 只能看第一列。
+- 结果（Round 51 收口，1 个代码提交 `3ff49685`）：
+  - 新增 `ProjectRecentMobileList` 泛型卡片组件（复用 columns.render），ProjectDetailPage ≤768 两区块切换；新增移动/空态测试。
+- **验证**：project-detail 5 passed；真栈 390/768/1440；ProjectDetailPage 306/294/18 低于阈值；size 绿；全量 admin-web **490 files / 3,823 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 52）：
+  - 移动卡片只读无操作；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
