@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 48 轮 · 价目表设置移动卡片）
+
+**为什么是这一轮**：设置区「价目表」表 `scroll.x=770`，390 下 provider/model/price 等列需横向滚动；价目表是成本看板的配置入口，移动端应能直接核对。
+
+**功能（`fd36f567`）**
+- 新增 `settings/PriceMobileList`：
+  - 按桌面 `columns` 逐列复用 `render`（提供方、模型、方向、每百万 Token 单价、币种）；
+  - `data-testid="price-mobile-list"`；loading PageSkeleton cards、Empty；只读无请求。
+- `PriceSettings` 接 `useIsMobile()`：≤768 卡片，桌面 Table（price-table / scroll.x 770）原样；新增/覆盖 Modal 与诚实标注不动。
+- `price-settings.test.tsx` 增加移动价目卡用例（**8 passed**）。
+
+**验证**
+- `price-settings.test.tsx` **8 passed**；`tsc -b` exit 0。
+- `check-size-caps` 3104 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,841 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动卡片不展示 antd Table 的 `price-row` 测试标记（只读展示）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **128 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 47 轮 · 安全设置会话移动卡片）
 
 **为什么是这一轮**：设置区「安全」的登录会话表 `scroll.x=748`，390 下设备/登录时间/吊销动作需要横向滚动；会话管理是账号安全高频入口。

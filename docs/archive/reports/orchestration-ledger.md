@@ -1052,6 +1052,16 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；2 代码提交待交付复核。
 
+### Round 68 — 2026-12-05（价目表设置移动卡片）
+
+- 输入：PriceSettings 价目表 scroll.x=770，390 横向滚动。
+- 结果（Round 68 收口，1 个代码提交 `fd36f567`）：
+  - 新增 PriceMobileList（复用 columns.render），PriceSettings ≤768 卡片、桌面 Table 原样；price-settings 8 passed。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 69）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
