@@ -1522,6 +1522,16 @@
 - **验证终态**：guard 146/146；admin 30 passed；烟测 exit 0；docs/api-error/size/STC 绿。
 - 本轮未收口（进 Round 133）：DB 级幂等根治（两处同构，第一优先）；findReviewSession 分页漏查边界；SSE 仅单测级；本地 develop 未 push。
 
+### Round 135 — 2026-12-06（DB 级幂等根治两处同构）
+
+- 输入：3 个并行 agent（session DB 幂等 / sop DB 幂等 / 迁移一致性审计）。
+  - `fix-session-dedup-db`：0206 reviewKey 部分唯一索引+23505 回读，真库 e2e 5/5（抓出并修回填 SQL 缺陷）。
+  - `fix-sop-dedup-db`：0207 convertKey 部分唯一索引+23505 命中，真库 e2e 3/3；lead 裁决否决隐式 entity 钩子、改显式透传 sop.service。
+  - `audit-migration-consistency`：93 字段+11 索引一致，零改动。
+- 集成连锁：PLAN-CLAIMS 登记 163 迁移、atlas/infra 迁移数、头注同步、size 重签(4 项)、constant-time 8 处豁免、pg-timezone 豁免、测试库真跑迁移(163=163)。
+- **验证终态**：guard 146/146；真库 PG 8/8；admin 84 passed；coverage 4 端绿；烟测 exit 0。
+- 本轮未收口（进 Round 135）：不同 sessionId 重复 convert 待业务裁决；历史重复会话不清理；0206 索引 CONCURRENTLY；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 115 轮 · DB 级幂等根治（两处同构））
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| agent_sessions DB 幂等 | `fix-session-dedup-db`：**第 3 级真库验证** —— 迁移 0206 加 `reviewKey varchar(64)` + 部分唯一索引（仅 sop_review，长度前缀 canonical sha256），create 撞 23505 ⇒ 按 reviewKey 回读幂等命中；真 PG e2e 5/5（含迁移回填 CTE 真库抓出并修复 SQL 缺陷：ranked 层漏 select createdAt） | migration 0206 + entity + service + spec + e2e |
+| sops convert DB 幂等 | `fix-sop-dedup-db`：**第 3 级真库验证** —— 迁移 0207 加 `convertKey varchar(160)` + 部分唯一索引（键 `convert:<sessionId>`），draft 传 key、23505 ⇒ 按 key 回读胜者；真 PG e2e 3/3（两独立实例并发同 sessionId 只一行 base、drop 索引后双行反证、up/up/down/down/up 可逆重放）；**lead 裁决否决 AsyncLocalStorage+@BeforeInsert 隐式方案，改授权多改 sop.service.ts 显式透传** | migration 0207 + entity + sop.service + convert service + spec + e2e |
+| 迁移一致性审计 | `audit-migration-consistency`：93 字段 + 11 索引双向一致、零改动；近 14 天无「加字段漏 migration」 | 无（check-index-drift/check-agent-index-names 绿） |
+
+**集成（lead 亲自处理大量连锁守卫）**
+- 两个 migration 时间戳 agent 无权改 docs → 我在 `docs/PLAN-CLAIMS.md` 补 0206/0207 登记（check-migrations 163 全注册）；atlas 迁移数 161→163、infra-doc 161→163；release-approval 头注「方案 B 未实施」→ 改为 0206 已根治。
+- **size 棘轮**：agent-session service 多项重签（1189→1262、branchDensity 26.7→26.9、exports 22→23）+ spec（1213→1350），写明回滚值。
+- **constant-time 守卫**：新 e2e/spec 里 8 处 Nest DI token 判别被误判凭据比较 → 加带理由的 `constant-time-exempt`。
+- **pg-session-timezone**：新 e2e 的 2 处 `new DataSource` 登记 test-fixture 豁免。
+- **e2e-migration-readiness**：测试库台账 161≠代码 163 → 真跑 `npm run migration:run`（发现 data-source 读 `DB_*` 而非 `TYPEORM_*`，用正确变量重跑）→ 台账 163 一致。
+- **验证终态**：完整守卫 **146/146 全绿**；真库 e2e 8/8（两迁移各 5/5+3/3）；admin 84 passed；coverage 4 端绿；19×2 烟测 exit 0。
+- 3 agent 中 2 个真库级修复、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 同一审批从**不同 workbench sessionId** 再次 convert 仍可能两份草稿（convertKey 按 sessionId），业务上是否按 approvalKey 去重需裁决。
+- 历史重复 sop_review 会话：0206 回填只标最早一条，其余保持 NULL（不清理存量），不再产生新分叉。
+- 0206 建索引未用 CONCURRENTLY（事务内）→ 低频表短暂写锁，未在生产规模验证；0207 需先跑迁移再发服务代码，否则 INSERT 撞 42703。
+- 本地 `develop` 领先 `origin/develop` **241 个提交**（本轮 7 个：2 集成 + 4 守卫同步 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 113 轮 · 多 pod 申请去重 + convert 幂等）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
