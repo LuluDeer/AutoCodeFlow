@@ -819,6 +819,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 46 — 2026-12-05（通知静默规则移动端卡片）
+
+- 输入：`/notifications?tab=silences` 静默规则列表 5 列 scroll.x 900，390 下横向滚动；旧 UI-09 只隐藏两列。
+- 结果（Round 46 收口，1 个代码提交 `95aef2e0`）：
+  - `SilenceRulesPanel` ≤768 卡片（维度/渠道/截止/创建人/说明/删除 + 剩余/过期 Tag），桌面 Table 保留；UI09 旧断言同步。
+- **验证**：notification-silences 10 + ui09 26 passed；真栈 390/768/1440、页面溢出 0；size 3091 文件；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 47）：
+  - 移动静默列表未分页（桌面 pageSize 10）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 26 轮 · 通知静默规则移动端卡片）
+
+**为什么是这一轮**：`/notifications?tab=silences` 的静默规则列表仍是 5 列表格（scroll.x 900），390 下只能横向滚动；UI-09 旧策略只隐藏「剩余时间/创建人」两列，仍不够。补卡片列表，完成通知设置移动化最后一块。
+
+**功能（`95aef2e0`）**
+- `SilenceRulesPanel` 增加 `useIsMobile()`：≤768 渲染 `silence-mobile-list`：
+  - 每条 Card：维度（global/task/application + id）、渠道、截止时间、创建人、说明、删除（Popconfirm）；剩余时间以蓝色 Tag / 已过期红色显示；
+  - 桌面 Table 原样保留；loading/error/empty、创建表单、渠道配置均未动。
+- `ui09-mobile-round3-admin.test.tsx` 的静默规则旧「两列隐藏」断言同步为 mobile list + 无 `.ant-table`。
+
+**验证**
+- `notification-silences.test.tsx` **10 passed** + `ui09-mobile-round3-admin.test.tsx` **26 passed**。
+- 真栈 390/844 / 768/1024：silence-mobile-list 存在、`.ant-table` 0、页面溢出 0、`发布窗口静默` 可见；1440：桌面 1 表、mobile list 不存在。截图 `fix-notif-silence-390.png` / `-768.png` / `-1440.png`。
+- `check-size-caps` 3091 文件 exit 0；admin-web 全量 vitest：**489 files / 3,819 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动静默列表暂未分页（桌面 pageSize 10）；规则多时列表会较长。
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **80 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 25 轮 · 执行器包状态 Tag 单一来源）
 
 **为什么是这一轮**：R24 已把 `fmtBytes` / `shortUploader` 收敛到 `package-meta`，但状态 Tag 仍有页面 `STATUS_TAG` 与移动 `statusTag` 两份；状态枚举变更（如新增状态）会再次漂移。把四态映射收敛为 `packageStatusTags(t)`，页面/卡片共用。
