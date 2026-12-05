@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 79 轮 · 并行编排：任务表单选项 + 种子严格 + 有数据全站审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 任务表单超长任务名选项 | `fix-taskform-option-tooltip`：**真实缺陷** —— ReactNode label 无自动 title（rc-select 只对字符串回填），给 option 对象加 `title: opt.name`（仓库既有 app-options 同款）；反证修复前红/后绿 | `TaskFormExecutorSection.tsx` + 测试（12 passed） |
+| 种子上传降级口径 | `fix-seed-upload-strict`：**裁决 A 严格** —— 移除纯 JSON fallback，upload 失败记 appFailed 并非零退出，杜绝「app 建成但抽屉空」假绿；新增 appSeedSummary 统一计数 | `demo-seed.mjs` + selftest（30 assertions，含 mock 500 反证） |
+| 有数据状态全站审计 | `audit-web-with-data`：**全绿** —— 24 页面（19 路由 + 5 有数据详情）390×844 doc/body overflow=0、无 pageerror/裸 key/4xx；截图 11 张 `withdata-*.png` | 只读审计，零代码改动 |
+
+**集成验收（lead）**
+- **size 棘轮冲突处理**：taskform agent 的 8 行改动（7 行注释）把该文件推过基线 455/451；我压缩注释为行内、净增 0 行，size 重回绿、测试仍过——并行集成时必须核对体量棘轮。
+- **集成冲突前置发现**：守卫链首跑 101/146 size-caps 红，定位到上述棘轮；修复后重跑 146/146 全绿。
+- 全量 admin-web：**496 files / 3,868 passed / 1 skipped，全绿**；19×2 路由烟测 exit 0；seed selftest 30 passed。
+- 我逐张目视复核有数据截图（withdata-app-versions 等）：demo-app 版本卡片正常、无溢出。
+- 3 agent 中 2 个发现真实问题、1 个全绿确认——保持高效并行节奏。
+
+**没做/留给下一轮**
+- 任务名 tooltip 是浏览器原生 hover，触屏/a11y 无悬停；如需对等需 antd Tooltip 包裹（会动选项 DOM 层级/选择器，风险高）。
+- 种子严格模式的历史半建应用（旧 fallback 留下的无版本 demo-app）幂等复用时仍按成功计；如需复核版本行需加 GET versions 依赖，另开切片。
+- 有数据审计观察项（非缺陷）：应用详情 tab 条在 390 下靠 `overflow-x:auto` 横向滑动（后两个 tab 默认屏外，发现性偏弱）；`/settings?tab=config` 真为空（0 条配置，非假空态）。
+- 本地 `develop` 领先 `origin/develop` **179 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 77 轮 · 并行编排：截断同类三处 + demo 收尾）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：

@@ -1313,6 +1313,20 @@
   - TaskForm 下拉超长任务名未修；
   - 本地 develop 未 push。
 
+### Round 99 — 2026-12-05（并行编排：任务表单选项 + 种子严格 + 有数据全站审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 棘轮修复）。
+  - `fix-taskform-option-tooltip`：ReactNode label 无自动 title，加 title=opt.name（反证有牙，12 passed）。
+  - `fix-seed-upload-strict`：裁决 A 严格，移除纯 JSON fallback，upload 失败非零退出（30 assertions）。
+  - `audit-web-with-data`：24 页面 390×844 全绿（overflow 0 / 无 pageerror / 裸 key / 4xx），11 张截图。
+- 集成关键：首跑 guard 101/146 size-caps 红（taskform 注释推过基线 455/451）；lead 压缩注释净增 0 行修复，重跑 146/146 全绿。
+- 集成提交 `8fe7de4d`（任务表单）+ `5dabbac4`（种子）。
+- **验证**：全量 496 files/3,868 passed；guard 146/146；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 99）：
+  - 触屏/a11y tooltip 对等未做；
+  - 历史半建应用幂等复核未做；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
