@@ -3126,6 +3126,15 @@ jobs:
       - name: Main-process selftests (48 files, incl. agent host/journal)
         working-directory: apps/executor-desktop
         run: npm run test:main
+      # PRELOAD-BUNDLE-SELFTEST：bundle-preload.cjs 的 --selftest（4 条反证）上轮
+      # 加了却从未被任何门禁执行；守卫主跑在 build:main 每次构建必跑，但自检本体
+      # 是死代码。本 job 已 npm ci 桌面依赖（esbuild 在 apps/executor-desktop/
+      # node_modules），纯内存夹具不碰 dist，零新增构建依赖。保持上一步的
+      # `run: npm run test:main` 逐字不变（check-desktop-selftests-wired 按该行判据）。
+      # 与本地 test:guards:selftests 的 check:preload-bundle:selftest 两面同跑。
+      - name: Preload bundle selftest (4 counter-examples)
+        working-directory: apps/executor-desktop
+        run: node scripts/bundle-preload.cjs --selftest
       - name: Renderer selftests (design tokens, a11y, IPC anchors, security posture)
         working-directory: apps/executor-desktop
         run: npm run test:renderer
