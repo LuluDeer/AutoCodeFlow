@@ -1641,6 +1641,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；api-error/appendix/size/STC/typecheck/consumer/事件 spec 全绿。
 - 本轮未收口（进 Round 157）：事件契约文档/UI 同步；outbox 真库 e2e；consumer 嵌套目录；本地 develop 未 push。
 
+### Round 159 — 2026-12-06（事件类型生成物同步 + outbox 真库验证）
+
+- 输入：3 个并行 agent（事件类型同步 / outbox e2e / 生成物审计）。
+  - `fix-event-type-sync`：openapi.json enum + api-types.ts 重生成补 killed/online（43 passed，幂等）。
+  - `verify-outbox-e2e`：真库 e2e 3/3（event_outbox 落库+真 HTTP+HMAC 签名，第 3 级）。
+  - `audit-generated-docs`：12 类生成物全一致零改动，定位 api-types 域陈旧根因。
+- 集成：lead 修 DTO 描述硬编码 4 事件 + openapi-en-map 同步+重生成；constant-time 2 处 DI token 豁免。
+- **验证终态**：guard 146/146；烟测 exit 0；STC/size/docs/wired/api-i18n/e2e-mig 绿。
+- 本轮未收口（进 Round 159）：outbox 补投/退避/死信未覆盖；api-reference 不校验 enum 新鲜度；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

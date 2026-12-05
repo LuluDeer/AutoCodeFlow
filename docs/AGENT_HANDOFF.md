@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 139 轮 · 事件类型生成物同步 + outbox 真库验证）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 事件类型生成物同步 | `fix-event-type-sync`：后端事实源 SUBSCRIBABLE_EVENTS 已含 6 项（上轮扩展），但 openapi.json enum 仅 4 项（根因）→ 重生成 openapi.json + api-types.ts（union 4→6，含 execution.killed/executor.online）；43 passed + openapi:export 幂等 hash 一致 | openapi.json + api-types.ts |
+| outbox 真库 e2e | `verify-outbox-e2e`：**验收升到第 3 级真库** —— 真 PG 独立 schema + 真 DomainEventBus + 真 OutboundEventDispatcher + 真 HTTP 接收器；3 用例全绿（execution.killed/executor.online 真落 event_outbox 行 + 真 HTTP 投递 + HMAC 签名逐字匹配；viaRelay 跳过分支验证） | `test/outbound-event-dispatch.e2e-spec.ts`（3 passed） |
+| 生成物一致性审计 | `audit-generated-docs`：抽查 12 类生成物（error-codes/appendix/atlas/protocol/classifiers/install-script/vscode/openapi-i18n/response-schema/categories 等）全部一致、零改动；定位 api-types 域真陈旧并报告（交 fix-event-type-sync） | 无 |
+
+**集成（lead 亲自处理）**
+- 事件类型 agent 报告残留：DTO 描述硬编码「4 事件」与枚举 6 项矛盾 → 我改 `event-subscription-response.dto.ts` 描述 + 同步 `openapi-en-map.json` + 重生成两级（api-i18n 绿）。
+- **constant-time 守卫**：新 e2e 替身 2 处 `token === DI_TOKEN` 被误判凭据比较 → 加带理由豁免（Nest DI token 判别非凭据），3 passed 复绿。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；STC/size/docs/guards-wired/api-i18n/e2e-migration-readiness 全绿；openapi:export + gen:api-types 幂等。
+- 3 agent 中 2 个修复真实缺口、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- outbox 补投/退避/死信路径未覆盖（刻意未调 onModuleInit 避免 5s 扫描赛跑）；arch31-outbox-duplication selftest 需 docker+另起进程（违反不重启服务）未跑。
+- 生成物观察盲区：check:api-reference --check 只校验路径集合，不校验 openapi.json enum 描述新鲜度，靠 gen:api-types 双 diff 闸兜底。
+- 本地 `develop` 领先 `origin/develop` **273 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 137 轮 · 事件出站断链 + status 440/440）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
