@@ -899,6 +899,18 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；本轮仅交接文档提交。
 
+### Round 53 — 2026-12-05（执行器详情执行历史移动卡片）
+
+- 输入：`ExecutorDetailPage` 执行历史 Table scroll.x=780，390 横向滚动。
+- 结果（Round 53 收口，1 个代码 + 1 docs 提交 `baa41081` / atlas）：
+  - 新增 `ExecutorExecutionsMobileList`（复用 execColumns.render），页面 ≤768 切换；3 测试通过。
+  - 新测试后 atlas admin-web 文件数 476→477 已同步。
+- **验证**：executor-detail 3 + 相关 16 files/96 tests；真栈 390/768/1440；ExecutorDetailPage 765/858 低于 871/997；size 绿；全量 admin-web **491 files / 3,826 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 54）：
+  - 移动卡片整卡点击未接入；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,30 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 33 轮 · 执行器详情执行历史移动卡片）
+
+**为什么是这一轮**：R32 基线确认后，`ExecutorDetailPage` 的「执行历史」仍是桌面 Table（scroll.x=780），390 下横向滚动；这是详情页最后一块高频列表。
+
+**功能（`baa41081`）**
+- 新增 `ExecutorExecutionsMobileList`：
+  - 按 `execColumns` 逐列复用 `column.render(value,row,index)`（任务名 Link / 状态 Badge / 开始时间 / 时长 / 退出码 / 错误摘要与桌面同源）；
+  - `data-testid="executor-executions-mobile-list"`；loading PageSkeleton cards、空态 Empty、底部 Pagination pageSize 20；不新增请求/动作。
+- `ExecutorDetailPage` 接 `useIsMobile()`，仅执行历史 Card 内移动卡片/桌面 Table 切换；桌面列、scroll、onRow、分页、空态原样。
+- 新增 `executor-detail-mobile.test.tsx` 3 例（移动列表/空态/桌面回归）。
+
+**验证**
+- `executor-detail-mobile.test.tsx` **3 passed**；相关 executor 测试 **16 files / 96 tests passed**；`tsc -b` exit 0。
+- 真栈 390/768：mobile list 3 卡片、`.ant-table` 0、页面溢出 0、任务名/错误/状态可见；1440：桌面 1 表、mobile list 不存在。截图 `fix-exec-detail-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：ExecutorDetailPage nonComment **765** / 最长函数 **858**，低于 baseline 871/997；`check-size-caps` exit 0。
+- admin-web 全量 vitest：**491 files / 3,826 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- 新增测试后 atlas admin-web 文件数 476→477，已同步 `docs/atlas/07-testing/README.md`，`check:atlas-counts` exit 0。
+
+**没做/留给下一轮**
+- 移动卡片仅任务名 Link 可进入执行详情，整卡点击未接入；桌面仍保留整行点击。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **95 个提交**（本轮 3 个：1 代码 + 2 docs），未 push。
+
 ## 本次交接（2026-12-05 第 32 轮 · 全平台回归基线复核）
 
 **为什么是这一轮**：R31 完成了最后一处已知列表/详情移动卡片改造，但最近 10 轮多为 UI 与文档改动，尚未在同一时点复核 admin-api / executor-node / executor-python / desktop / CLI / MCP 的运行时基线。本轮做一次全平台回归，确认没有跨包漂移，再决定后续切片。
