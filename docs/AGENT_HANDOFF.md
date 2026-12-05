@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 25 轮 · 执行器包状态 Tag 单一来源）
+
+**为什么是这一轮**：R24 已把 `fmtBytes` / `shortUploader` 收敛到 `package-meta`，但状态 Tag 仍有页面 `STATUS_TAG` 与移动 `statusTag` 两份；状态枚举变更（如新增状态）会再次漂移。把四态映射收敛为 `packageStatusTags(t)`，页面/卡片共用。
+
+**重构（`a2bb19c2`）**
+- `package-meta.ts` 新增 `packageStatusTags(t)`（active/deprecated/uploading/deleted 四态颜色与文案）。
+- `ExecutorPackagesPage` 删除本地 `STATUS_TAG`，改用 `packageStatusTags`；移动卡片删除本地 `statusTag`，未知状态由调用方 `?? { color:'default', label: status }` 兜底。
+- `package-meta.test.ts` 增加状态映射断言。
+
+**验证**
+- package-meta + executor-packages-error 定向 **13 passed**；`tsc -b` exit 0。
+- `check-size-caps` 3091 文件 exit 0。
+- admin-web 全量 vitest：**489 files / 3,819 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **78 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 24 轮 · 注册中心移动分页对齐）
 
 **为什么是这一轮**：R23 的移动卡片列表一次渲染全部包，桌面 Table 仍按 pageSize=20 分页；包量大时移动端会明显变长，且与桌面口径不一致。补客户端分页。
