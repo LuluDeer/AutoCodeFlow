@@ -81,7 +81,12 @@ function toUrl(host: string): string {
 }
 
 /** 形态解析规则类：按内嵌 IPv4 判定（ipv4Mapped / ipv4Compatible / nat64 / sixtofour）。 */
-const FORM_RULES = new Set(["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"]);
+const FORM_RULES = new Set([
+  "ipv4Mapped",
+  "ipv4Compatible",
+  "nat64",
+  "sixtofour",
+]);
 
 /** IPv6 展开成 8 个 16 位整数（支持双冒号压缩写法与内嵌点分十进制）。 */
 function expandIpv6(a: string): number[] | null {
@@ -89,14 +94,30 @@ function expandIpv6(a: string): number[] | null {
   const ipIdx = parts.findIndex((x) => x.includes("."));
   if (ipIdx >= 0) {
     const oct = parts[ipIdx].split(".").map(Number);
-    if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-    parts[ipIdx] = `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
+    if (
+      oct.length !== 4 ||
+      oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+    )
+      return null;
+    parts[ipIdx] =
+      `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
     return expandIpv6(parts.join(":"));
   }
   const [head, tail] = a.split("::"); // allowed-literal: IPv6 压缩分隔符，非契约地址
-  const hs = head ? head.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
-  const ts = tail ? tail.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
-  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  const hs = head
+    ? head
+        .split(":")
+        .filter(Boolean)
+        .map((x) => parseInt(x, 16))
+    : [];
+  const ts = tail
+    ? tail
+        .split(":")
+        .filter(Boolean)
+        .map((x) => parseInt(x, 16))
+    : [];
+  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff))
+    return null;
   const fill = 8 - hs.length - ts.length;
   if (fill < 0) return null;
   return [...hs, ...Array(fill).fill(0), ...ts];
@@ -110,11 +131,28 @@ function embeddedIpv4(host: string, cls: string): string | null {
   }
   const g = expandIpv6(host);
   if (!g) return null;
-  const hex = (hi: number, lo: number) => `${g[hi] >> 8}.${g[hi] & 0xff}.${g[lo] >> 8}.${g[lo] & 0xff}`;
-  if (cls === "ipv4Compatible" && g.slice(0, 6).every((n) => n === 0)) return hex(6, 7);
-  if (cls === "nat64" && g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((n) => n === 0)) return hex(6, 7);
+  const hex = (hi: number, lo: number) =>
+    `${g[hi] >> 8}.${g[hi] & 0xff}.${g[lo] >> 8}.${g[lo] & 0xff}`;
+  if (cls === "ipv4Compatible" && g.slice(0, 6).every((n) => n === 0))
+    return hex(6, 7);
+  if (
+    cls === "nat64" &&
+    g[0] === 0x64 &&
+    g[1] === 0xff9b &&
+    g.slice(2, 6).every((n) => n === 0)
+  )
+    return hex(6, 7);
   if (cls === "sixtofour" && g[0] === 0x2002) return hex(1, 2);
-  if (cls === "ipv4Mapped" && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) return hex(6, 7);
+  if (
+    cls === "ipv4Mapped" &&
+    g[0] === 0 &&
+    g[1] === 0 &&
+    g[2] === 0 &&
+    g[3] === 0 &&
+    g[4] === 0 &&
+    g[5] === 0xffff
+  )
+    return hex(6, 7);
   return null;
 }
 

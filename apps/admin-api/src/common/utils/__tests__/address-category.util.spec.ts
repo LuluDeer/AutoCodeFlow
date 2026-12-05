@@ -127,7 +127,8 @@ describe("地址分类纯函数 · 表驱动（期望值逐字来自契约）", 
     const mismatches: string[] = [];
     for (const [cls, def] of Object.entries(networkPolicy.addresses)) {
       // 解析规则类（非独立受限类别）：按内嵌 IPv4 判定，见下方专例，不走 endLabels 映射。
-      if (["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"].includes(cls)) continue;
+      if (["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"].includes(cls))
+        continue;
       const expected = networkPolicy.categories.endLabels.admin[cls];
       for (const example of def.examples ?? []) {
         // 主机名形态（localhost / foo.localhost）不是 IP 字面量 ⇒ 不进分类器
