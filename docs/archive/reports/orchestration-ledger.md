@@ -1273,6 +1273,19 @@
   - contract-and-selftest.md 40 vs 45 计数漂移未修；
   - 本地 develop 未 push。
 
+### Round 93 — 2026-12-05（并行编排：selftest 清单修复 + 两审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-selftest-doc`：contract-and-selftest.md 40→45（组成 37+2+1→41+3+1，补 5 glob 成员），README:271 同步；45 文件逐一核实。
+  - `audit-midwidth-visual`：800px 6 场景真机复核，doc/body/弹窗/抽屉横向溢出全 0、pageerror 0，6 张截图，零改动。
+  - `audit-cross-const`：5 端点 pageSize 前后端一致（MAX100/默认20），events/releases @Max200 良性不对称，零改动。
+- 集成提交 `bf34b526`。
+- **验证**：check:atlas-counts / test:docs exit 0；守卫 146/146 与全量 495 files/3,863 passed 沿用上一轮（本轮仅文档）。
+- 本轮未收口（进 Round 93）：
+  - atlas 第 13 数字点守卫待另开切片；
+  - ApplicationDetail 抽屉深链因 DB 无应用未真机取证；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

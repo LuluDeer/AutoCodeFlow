@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 73 轮 · 并行编排：selftest 清单修复 + 两审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| selftest 清单计数修复 | `fix-selftest-doc`：**漂移属实**（文档 40 / 实跑 45）→ 更新 contract-and-selftest.md 组成拆解（37+2+1→41+3+1，补 5 个新增 glob 成员，45 文件逐一核实 missing=0），README:271 同步 45 | 2 个 atlas 文档，22+/14- |
+| 中间态 800px 视觉复核 | `audit-midwidth-visual`：**无溢出** —— 6 场景（应用列表/详情尝试/执行对比 Modal/任务版本 Drawer/版本 diff/配置表）doc+body overflow=0、弹窗/抽屉内横向滚动容器=0、pageerror=0 | 6 张截图 `midwidth-*.png`，零代码改动 |
+| 跨包 pageSize 常量审计 | `audit-cross-const`：**抽样 5 端点全一致** —— 前端 parsePageSize MAX=100/默认20 与后端 PageQueryDto @Max(100)/20 对齐；events/releases @Max(200) 属良性不对称（前端固定 20）；零改动 | 无（静态源码级） |
+
+**集成验收（lead）**
+- 我逐张目视复核关键截图：执行对比 Modal 在 800px 下布局正常、状态标签「失败」本地化生效；配置表无横向溢出。
+- selftest 修复：45 个文件逐一核实，check:atlas-counts（12 数字点含 45）与 test:docs exit 0。
+- 3 agent 中 2 个诚实报告「一致/无溢出、无需改动」，只有文档漂移切片有实质产出。
+- 本轮仅文档改动，无产品代码；完整守卫上一轮 146/146、全量 495 files/3,863 passed，未重复跑。
+
+**没做/留给下一轮**
+- 文档审计建议：check:atlas-counts 新增第 13 数字点钉住 contract-and-selftest.md 的组成算式（41+3+1=45），需改守卫脚本，另开切片。
+- 视觉审计缺口：DB 无 applications 记录，ApplicationDetail 版本 Drawer 深链打开态未真机取证；配置表空态未触发宽字段横滚分支。
+- 执行对比 Modal 在 900px 视口纵向偏高（966px），需纵向滚动——本轮只判横向，未作结论。
+- 本地 `develop` 领先 `origin/develop` **170 个提交**（本轮 2 个：1 文档 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 71 轮 · 并行编排：CI 豁免清零 + 两审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
