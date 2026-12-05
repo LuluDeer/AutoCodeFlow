@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 58 轮 · 系统配置移动分页）
+
+**为什么是这一轮**：R57 移动配置卡片一次渲染全部配置项，而桌面 Table 仍按 pageSize=20 分页；配置项多时移动端会过长，且与桌面口径不一致。
+
+**修复（`9115f192`）**
+- `ConfigMobileList` 增加本地分页：
+  - `pageRows = rows.slice((currentPage-1)*20, currentPage*20)`；
+  - 超过 20 条渲染 `Pagination size="small" showSizeChanger={false}`，并 clamp 当前页；
+  - 桌面 Table 分页不变。
+
+**验证**
+- `tsc -b` exit 0；`check-size-caps` 3108 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,843 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动配置卡片未补 21 条分页单测（UI09 现有 2 行用例 + clamp 逻辑）。
+- 本地 `develop` 领先 `origin/develop` **144 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 57 轮 · 系统配置移动卡片）
 
 **为什么是这一轮**：设置区「系统配置」主表 `scroll.x=820`，390 下键/值/操作之外的类型/标签/说明需要横向滚动；它是设置区最后一张未移动化的主表。
