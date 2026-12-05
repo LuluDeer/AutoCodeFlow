@@ -1592,6 +1592,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；sdk/cli/docs/actions/yaml/release/renderer 守卫全绿。
 - 本轮未收口（进 Round 147）：CLI atlas flag 无机器守卫；desktop 凭据键 selftest 缺失；CI 产物 parity 一次性审计；本地 develop 未 push。
 
+### Round 149 — 2026-12-06（守卫补强三连）
+
+- 输入：3 个并行 agent（CLI flag 守卫 / Web Storage 禁令 / CI 产物 parity）。
+  - `fix-cli-flag-guard`：check-cli-doc-flags 扩到 atlas（10/10），修 template use --params→--body、executor get 补 --json。
+  - `fix-desktop-storage-guard`：renderer selftest 第五轴 Web Storage 凭据键禁令（5 反证，无真实凭据落盘）。
+  - `fix-ci-artifact-parity`：ci-chain-parity 内嵌产物名/needs parity（16/16，10 workflow 绿）。
+- 集成：size 重签 renderer.selftest 1883→1929/35.3→35.8；package 注释 9→16 例。
+- **验证终态**：guard 146/146；烟测 exit 0；cli/renderer/parity/size/STC 全绿。
+- 本轮未收口（进 Round 149）：CLI 子命令级 flag 盲区；Web Storage 动态键漏报；CI flow-map/跨 workflow 边界；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

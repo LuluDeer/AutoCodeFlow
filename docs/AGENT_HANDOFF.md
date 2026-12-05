@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 129 轮 · 守卫补强三连）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| CLI atlas flag 守卫 | `fix-cli-flag-guard`：`check-cli-doc-flags` 扫描面扩到 `docs/atlas/05-interfaces/cli.md`（原只 6 onboarding 文档），表格 flag ⊆ 实现注册单向检查（宁漏报不误红）；补事实源 `.requiredOption()` 解析；顺手修 `template use --params`→`--body`（隐藏漂移）、`executor get` 补 `--json`；10/10 自检 | check-cli-doc-flags.mjs + cli.md |
+| desktop Web Storage 禁令 | `fix-desktop-storage-guard`：renderer selftest 加第五轴 E「Web Storage 凭据键禁令」——扫描所有 setItem 键名（字面量/常量/模板静态前缀），凭据词（token/apiKey/secret/password 等）命中即红，UI 状态词（tokenVisible）豁免；5 条真逻辑反证（含常量间接）有效，未发现真实凭据落 Web Storage | renderer.selftest.mjs（+68） |
+| CI 产物 parity 守卫 | `fix-ci-artifact-parity`：`check-ci-chain-parity` 内嵌产物/needs parity 判据（不新增 chain 段避免自指）——静态 download name 必须有同 workflow upload、needs 指向已定义 job；表达式/跨 run/外部消费跳过；7 条新反证（拼错名/悬空 needs/表达式跳过等），16/16 自检；当前 10 workflow 绿（11 上传/2 下载/10 needs） | ci-chain-parity-guard.mjs |
+
+**集成（lead 亲自处理）**
+- size 基线重签：renderer.selftest.mjs 1883→1929(+46)、branchDensity 35.3→35.8（第五轴必要成本，写明回滚值）；package.json 的 `//check:ci-chain-parity` 注释 9→16 例同步。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；cli-doc-flags/renderer.selftest/ci-chain-parity/size/STC 全绿。
+- 3 agent 均发现真实缺口并补强（2 守卫 + 1 文档），无零改动。
+
+**没做/留给下一轮**
+- CLI 守卫父命令级集合不区分子命令（apps.ts 同时有 executor/executors，写回错误形态仍不红）；只防写错不防漏记；两列表 flag 不在扫描面。
+- Web Storage 第五轴保守漏报：动态键/跨文件常量/括号赋值不覆盖。
+- CI parity 是行级文本解析（flow-map/锚点跳过），跨 workflow 消费有意不在闭包内。
+- 本地 `develop` 领先 `origin/develop` **260 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 127 轮 · desktop 安全 + CLI 文档 + CI 依赖链）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
