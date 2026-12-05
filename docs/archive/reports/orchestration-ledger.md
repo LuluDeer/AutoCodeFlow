@@ -1236,6 +1236,19 @@
   - ExecutionCompare 顶部 Statistic 仍裸 token；
   - 本地 develop 未 push。
 
+### Round 87 — 2026-12-05（并行编排：CI 覆盖 + UUID 收紧 + 裸 token）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `audit-ci-guard-parity`：发现任何 workflow 都不跑 test:guards:chain，两个 chain-only 守卫 CI 裸奔；ci.yml 补 2 step 直调 npm script。
+  - `audit-uuid-tighten`：裁决 A —— mutexGroupId/executorId 改 RFC_UUID_ID 与后端 @IsUUID() 对齐（16 探针 0 差异），6 新用例，test:mcp 410 passed。
+  - `audit-bare-token`：ExecutionCompare Statistic/triggerType 裸 token 走 execs.status.*/triggerLabel 唯一事实源，4 passed。
+- 集成提交 `0b73090f`（CI）+ `5b671520`（UUID+web）。
+- **验证**：admin-web 495 files/3,863 passed；test:mcp 410 passed；guard 145/145；actions-pinned 127 use 全 SHA；workflow-yaml 10 workflow 绿；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 87）：
+  - CI 系统性根因（chain 段无 CI 调用者守卫）未消除；
+  - 同模式 UUID 字段仍未收紧；
+  - 本地 develop 未 push；2 集成提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

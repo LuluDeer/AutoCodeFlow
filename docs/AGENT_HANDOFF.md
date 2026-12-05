@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 67 轮 · 并行编排：CI 覆盖 + UUID 收紧 + 裸 token）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| CI 守卫覆盖审计 | `audit-ci-guard-parity`：**发现明确缺口** —— 任何 workflow 都不跑 `test:guards:chain`，两个 chain-only 守卫（mcp-doc-params / execution-status-enum）CI 完全不跑（本地绿、CI 不设防）；补 2 个 step 直调 npm script | `.github/workflows/ci.yml` +12 行；actions-pinned/workflow-yaml 绿 |
+| MCP UUID 收紧裁决 | `audit-uuid-tighten`：**裁决 A 实施** —— mutexGroupId/executorId 从宽松 `UUID_PATH_ID` 改 `RFC_UUID_ID`（zod .uuid()，与后端 @IsUUID() 16 探针 0 差异），v0/非标准 variant 入站拒绝；UUID_PATH_ID 保留给默认项目 | shared.ts + tools.ts + deployment-deploy.ts + 6 新用例；test:mcp 410 passed |
+| 裸枚举 token 残余 | `audit-bare-token`：ExecutionCompare 顶部 Statistic + triggerType 裸 token 改走 `execs.status.*` 静态键表 / `triggerLabel()` 唯一事实源；antd Statistic formatter 渲染 Tag；反证有牙 | ExecutionCompare.tsx + 测试（4 passed） |
+
+**集成验收（lead）**
+- UUID agent 改了 mcp-server 源码，CI agent 特别提醒需重跑相关守卫：我复测 `check:mcp-doc-params`（15/15 + 4 工具对账）、`check:execution-status-enum`（9/9 + 8⊆7）、`check:interface-maps` 全绿。
+- 全量 admin-web：**495 files / 3,863 passed / 1 skipped，全绿**；test:mcp **410 passed**。
+- 完整 `test:guards:repo`：**145/145 段全绿**；`actions-pinned`（127 use 全 SHA）、`workflow-yaml`（10 workflow 可解析）绿。
+- 19×2 路由烟测 exit 0。
+- CI 审计产出「本地 chain × CI 覆盖」对照表：145 段中 7 段零 CI 覆盖 → 补 2 段后剩 5 段（均为辅助库自检，保守未动）。
+
+**没做/留给下一轮**
+- CI 系统性根因未消除：未来「文件名不带 check- 前缀、只进 chain」的守卫仍会 CI 裸奔；彻底修需新增「chain 每段在 CI 有调用者」结构守卫，另开切片。
+- 同模式 UUID 字段仍未收紧（executor.ts / turnaround-tools.ts / update_task.executorId / registerMutexTools.groupId），超出本切片范围。
+- 本地 `develop` 领先 `origin/develop` **163 个提交**（本轮 3 个），未 push。
+
 ## 本次交接（2026-12-05 第 65 轮 · 并行编排：枚举守卫升级 + 两收口）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
