@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 43 轮 · 应用详情移动化后完整守卫）
+
+**为什么是这一轮**：R37–42 连续对 ApplicationDetail 的 Tasks / DeploymentEvents / VersionHistory / Releases 做移动化与分页，涉及多处源码文本守卫和体量棘轮；本轮在同一工作树重跑完整 `test:guards:repo`，确认没有累积性守卫漂移，再进入下一功能切片。
+
+**结果**
+- 完整 `test:guards:repo`：**143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+- 上一轮 admin-web 全量：**492 files / 3,836 passed / 1 skipped**；本轮无产品代码改动，未重复跑全量。
+- 本轮仅一次交接文档提交；未新增/修改业务代码。
+
+**没做/留给下一轮**
+- ApplicationDetailPage 的移动化已覆盖 Tasks/DeploymentEvents/VersionHistory/Releases；剩余可做 release 深链自动滚动定位的视觉复核。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **115 个提交**（本轮 1 个交接文档），未 push。
+
 ## 本次交接（2026-12-05 第 42 轮 · 版本历史移动分页）
 
 **为什么是这一轮**：R39 的移动版本历史一次渲染全部版本，而桌面 Table 仍按 pageSize=20 分页；版本多时移动端页面过长，且操作按钮可能把性能拖慢。
