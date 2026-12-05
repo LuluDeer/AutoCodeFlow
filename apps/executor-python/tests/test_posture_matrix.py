@@ -1,10 +1,10 @@
-# posture-addresses: 25
+# posture-addresses: 31
 """R68：python 端的**姿态矩阵表驱动 spec**（`networkPolicy` 逐类 × 开关两态）。
 
-// posture-addresses: 25
+// posture-addresses: 31
 （上面这行是给机器守卫 `scripts/check-posture-matrix-tables.mjs` 读的计数标记：
 它的正则只认 C 系的 `//` 注释形式；python 的注释是 `#`，故首行给人类读的
-`# posture-addresses: 25`、docstring 内给守卫读的 `// posture-addresses: 25`，
+`# posture-addresses: 31`、docstring 内给守卫读的 `// posture-addresses: 31`，
 两处同数，契约变了要一起改。）
 
 ## 为什么有这一份
@@ -15,7 +15,7 @@
 node 走 `categoryAllowed(...)`、python 走 `host_safety_verdict(...)`），
 所以「真跑」必须发生在**各端自己的 runner** 里；仓内元守卫
 `scripts/check-posture-matrix-tables.mjs` 只保证「三端各有一张同源同量的表」
-（本文件首行的 `posture-addresses: 25` 就是它读条数的机器可读标记）。
+（本文件首行的 `posture-addresses: 31` 就是它读条数的机器可读标记）。
 
 ## 本文件的纪律
 
@@ -68,7 +68,7 @@ EXAMPLE_COUNT = sum(len(v[0]) for v in CONTRACT_CLASSES.values())
 EXAMPLE_TO_CLASS = {
     example: class_name
     for class_name, (examples, _) in CONTRACT_CLASSES.items()
-    if class_name != 'ipv4Mapped'
+    if class_name not in ('ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour')
     for example in examples
 }
 
@@ -81,23 +81,37 @@ def _is_ip_literal(host: str) -> bool:
     return True
 
 
-def _inner_ipv4(mapped: str) -> str:
-    """映射形态的内嵌 IPv4 字面量（契约 ipv4Mapped 的规则）。"""
+def _inner_ipv4(mapped: str, class_name: str = 'ipv4Mapped') -> str:
+    """形态解析规则的内嵌 IPv4 字面量（ipv4Mapped / ipv4Compatible / nat64 / sixtofour）。"""
     try:
-        return str(ipaddress.IPv6Address(mapped).ipv4_mapped)
+        ip = ipaddress.IPv6Address(mapped)
+        if class_name in ('ipv4Mapped', 'ipv4Compatible'):
+            if class_name == 'ipv4Mapped' or ip.ipv4_mapped is not None:
+                inner = ip.ipv4_mapped
+            else:
+                # ::/96 IPv4-compatible：末 32 位
+                packed = ip.packed
+                inner = ipaddress.IPv4Address(packed[12:16]) if packed[:12] == bytes(12) else None
+            return str(inner) if inner is not None else ''
+        if class_name == 'nat64':
+            packed = ip.packed
+            return str(ipaddress.IPv4Address(packed[12:16])) if packed[:4] == b'\x00\x64\xff\x9b' and packed[4:12] == bytes(8) else ''
+        if class_name == 'sixtofour':
+            packed = ip.packed
+            return str(ipaddress.IPv4Address(packed[2:6])) if packed[:2] == b'\x20\x02' else ''
     except (ValueError, ipaddress.AddressValueError):
         return ''
+    return ''
 
 
 def _expected(class_name: str, example: str):
     """该示例**应当**得到的 (类别, 开关下是否放行) —— 全部由契约推导。
 
-    `ipv4Mapped` 例外：契约写「**完全按内嵌 IPv4 判定**」⇒ 它的示例的期望类别
-    是**内嵌 IPv4 所属的类**（映射形态的内嵌私网 ⇒ `privateIPv4`，故开关开启时放行），
-    而不是 `ipv4Mapped` 这个标签本身。内嵌 IPv4 不在任何类的 examples 里 ⇒ 公网。
+    `ipv4Mapped`/`ipv4Compatible`/`nat64`/`sixtofour` 都是形态解析规则：按内嵌
+    IPv4 判定 ⇒ 期望类别是内嵌 IPv4 所属的类，而非该形态标签本身。
     """
-    if class_name == 'ipv4Mapped':
-        inner = _inner_ipv4(example)
+    if class_name in ('ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour'):
+        inner = _inner_ipv4(example, class_name)
         inner_class = EXAMPLE_TO_CLASS.get(inner)
         if inner_class is None:
             return None, False          # 内嵌公网 ⇒ 不受限
@@ -116,7 +130,7 @@ PARAM_CASES = [
 
 def test_case_count_matches_contract():
     """守卫：条数与契约实测一致（否则下面的参数化是「少跑了几条」）。"""
-    assert EXAMPLE_COUNT == 25, (
+    assert EXAMPLE_COUNT == 31, (
         f'契约 networkPolicy.addresses.*.examples 实测 {EXAMPLE_COUNT} 条，'
         '与首行声明的 posture-addresses 不符 —— 契约变了要同步声明与本用例'
     )

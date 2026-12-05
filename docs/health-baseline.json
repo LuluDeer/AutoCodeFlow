@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03",
+  "generatedAt": "2026-12-05",
   "steps": [
     {
       "label": "admin-api 全量（默认环境，`npx jest --coverage`；完整 args 见 `scripts/coverage-snapshot.mjs` 的 `ENDS[\"admin-api\"]`）",
@@ -66,15 +66,15 @@
       "code": 0,
       "signal": null,
       "summary": {
-        "passed": 1988,
+        "passed": 2552,
         "failed": 0,
         "errors": 0,
-        "skipped": 3,
-        "total": 1991,
-        "coveragePct": 87.31
+        "skipped": 5,
+        "total": 2557,
+        "coveragePct": 89.27
       },
-      "secs": 251,
-      "measuredAt": "2026-11-21T09:47:04Z"
+      "secs": 163,
+      "measuredAt": "2026-12-05T10:12:48Z"
     },
     {
       "label": "全链 `npm run test:guards:repo`",
@@ -89,12 +89,12 @@
     }
   ],
   "metrics": {
-    "segments": 136,
+    "segments": 146,
     "segmentsForm": "pointer",
     "segmentsSource": "scripts/guards-chain-steps.json",
     "gaps": 0,
     "blocked": 0,
-    "sizeEntries": 99,
+    "sizeEntries": 98,
     "migrations": 161
   }
 }
