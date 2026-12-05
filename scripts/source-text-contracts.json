@@ -2490,6 +2490,27 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R14/R15 后续：默认项目 version=0 曾被 MCP z.string().uuid() 拒绝；两包的正则无法互相 import，源码文本契约是唯一零依赖的跨包同口径手段。脆弱度已实测：正则字面量格式改动会按 needle/解析失败红，需与后端同步维护。"
+    },
+    {
+      "id": "STC-145",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/execution-status-enum-contract.test.ts",
+      "specLine": 25,
+      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "reads": [
+        "apps/admin-api/src/modules/task/entities/task-execution.entity.ts",
+        "apps/admin-web/src/pages/ExecutorDetailPage.tsx",
+        "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx",
+        "apps/admin-web/src/pages/ExecutionsPage.tsx",
+        "apps/admin-web/src/pages/ExecutionDetailPage.tsx",
+        "apps/admin-web/src/components/ExecutionCompare.tsx"
+      ],
+      "asserts": "从后端 task-execution.entity.ts 的 ExecutionStatus 枚举源码读值集合，断言后端值 ⊆ 6 份前端手写状态映射（status-color 两表 + ExecutorDetailPage + ExecutionsTab + ExecutionsPage + ExecutionDetailPage）；含后端新增值⇒红反证与 i18n 键存在性",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "前端手写 enum→文案/色映射无其它机器守卫（check:enum-drift 只管 admin-api enum⊆PG enum）；ExecutionStatus.WAITING 曾在 4 处前端映射缺失而全守卫绿，故用源码文本契约从后端 entity 事实源反查前端覆盖，正则格式漂移会按 needle/解析失败红。"
     }
   ],
   "discipline": [
