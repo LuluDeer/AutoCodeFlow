@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 32 轮 · 全平台回归基线复核）
+
+**为什么是这一轮**：R31 完成了最后一处已知列表/详情移动卡片改造，但最近 10 轮多为 UI 与文档改动，尚未在同一时点复核 admin-api / executor-node / executor-python / desktop / CLI / MCP 的运行时基线。本轮做一次全平台回归，确认没有跨包漂移，再决定后续切片。
+
+**验证结果（同机、同一工作树）**
+- admin-api：`npm run test:api` **658 suites / 10,426 tests passed，9 skipped，2 suites skipped，exit 0**（41s）。
+- executor-node：`npm run test:node` **87 suites / 2,244 tests passed，14 skipped，2 suites skipped，exit 0**。
+- executor-python：`npm run test:python` **exit 0，coverage 89.25%**（阈值 86%）。
+- executor-desktop：`npm run test:desktop` **exit 0**（main selftests + renderer selftests，含 R-UX/T1-T4 等）。
+- CLI：**19 files / 485 tests passed**；MCP：**15 files / 404 tests passed**，合并 exit 0。
+- admin-web 全量上一轮为 **490 files / 3,823 passed / 1 skipped**；完整 guard 上一轮 **143/143**。
+- 本轮**无产品代码改动**，只记录基线；不重复制造无意义 diff。
+
+**没做/留给下一轮**
+- 仍无 `ExecutorDetailPage` 执行历史移动卡片（下一优先 UI 切片）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **92 个提交**（本轮 1 个交接文档提交），未 push。
+
 ## 本次交接（2026-12-05 第 31 轮 · 项目详情最近失败/活动移动卡片）
 
 **为什么是这一轮**：`/projects/:id` 的两张「最近失败 / 最近活动」桌面 Table 分别 `scroll.x 860 / 640`，390 下只能看第一列；详情页移动端此前无结构级降级。

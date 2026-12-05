@@ -885,6 +885,20 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 52 — 2026-12-05（全平台回归基线复核）
+
+- 输入：R31 后已知列表/详情移动化收口，需同机复核跨包测试基线。
+- 结果（Round 52 收口，无产品代码改动，仅交接记录）：
+  - admin-api 658 suites / 10,426 passed（9 skipped，2 suites skipped）；
+  - executor-node 87 suites / 2,244 passed（14 skipped，2 suites skipped）；
+  - executor-python exit 0，coverage 89.25%；
+  - executor-desktop exit 0；CLI 19 files/485 + MCP 15 files/404；
+  - admin-web 490 files/3,823 passed（上一轮）；guard 143/143（上一轮）。
+- 本轮未收口（进 Round 53）：
+  - ExecutorDetailPage 执行历史移动卡片仍是候选；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；本轮仅交接文档提交。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
