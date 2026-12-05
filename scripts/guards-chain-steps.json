@@ -150,6 +150,7 @@
     "npm run check:e2e-migration-readiness",
     "npm run test:agent",
     "npm run test:sop",
-    "npm run test:dev-supervisor"
+    "npm run test:dev-supervisor",
+    "npm run check:ci-chain-parity"
   ]
 }

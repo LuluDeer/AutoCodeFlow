@@ -1450,6 +1450,12 @@ jobs:
       # 「守卫的守卫」在重构中退化成子串匹配。
       - name: Guards-wired guard itself has teeth (selftest)
         run: node scripts/check-guards-wired.mjs --selftest
+      # CI 链段调用者守卫（自举）：任何 workflow 都不跑 test:guards:chain，CI 是逐条
+      # npm run check:*。没有这条守卫，「文件名不带 check-/agent-、只加进 chain」的
+      # 守卫会在 CI 静默裸奔（已发生 2 次：mcp-doc-params / execution-status-enum）。
+      # 本 step 既跑守卫自身，也是新 chain 段 `npm run check:ci-chain-parity` 的 CI 调用者。
+      - name: Chain segments all have CI callers
+        run: npm run check:ci-chain-parity
       # desktop 的 selftest 必须被 test:main 执行：48 个文件里曾有 2 个（browser / package-candidate）
       # 从未在 CI 跑过，而它们的头注都写着「Run via: npm run test:main」——文档说它跑，实际不跑。
       # T4：--selftest 反证「npm run test:main:subset 被当成跑了 test:main」（前缀误配）、
