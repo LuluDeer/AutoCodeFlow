@@ -13,6 +13,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 55 轮 · AI 提供方移动卡片回归）
+
+**为什么是这一轮**：R49 的 AI 提供方移动卡片只有桌面 27 例，未钉死移动分支；本轮补 `ai-providers-mobile-list` 结构断言，防止回退成 900px 桌面表。
+
+**测试（`7840b8a7`）**
+- `settings.ai-providers-branches.test.tsx` 增加移动用例：matchMedia 命中 768，断言 `ai-providers-mobile-list`、`Qwen VL` 可见、`.ant-table` 不存在；
+- `settings.ai-providers-branches.test.tsx` **16 passed**。
+
+**验证**
+- `settings.ai-providers-branches.test.tsx` **16 passed**；`tsc`/size 沿用上一轮。
+- admin-web 全量 vitest：**492 files / 3,843 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 设置区所有已移动化页面的移动断言已覆盖 API Keys / 安全 / 价目表 / AI / 遥测。
+- 本地 `develop` 领先 `origin/develop` **139 个提交**（本轮 2 个：1 测试 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 54 轮 · 遥测移动卡片回归）
 
 **为什么是这一轮**：R50 遥测移动卡片只有桌面 15 例，未钉死移动分支；本轮补一条移动结构断言，防止 `telemetry-mobile-list` 被回退成表格。

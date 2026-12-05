@@ -1122,6 +1122,16 @@
   - AI provider 移动卡片仍缺独立移动测试；
   - 本地 develop 未 push；1 测试提交待交付复核。
 
+### Round 75 — 2026-12-05（AI 提供方移动卡片回归）
+
+- 输入：R49 AI 提供方移动卡片无独立移动断言。
+- 结果（Round 75 收口，1 个测试提交 `7840b8a7`）：
+  - settings.ai-providers-branches 增加 ai-providers-mobile-list 断言；16 passed。
+- **验证**：全量 admin-web **492 files / 3,843 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 76）：
+  - 设置区移动断言已覆盖 API Keys/安全/价目/AI/遥测；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
