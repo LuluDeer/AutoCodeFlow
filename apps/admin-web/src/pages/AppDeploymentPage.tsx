@@ -13,8 +13,12 @@ import { Table,
   Form,
   Input,
   theme } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import RolloutModal, { InstallExecutorButton } from './app-deployments/RolloutModal';
 import RejectDeploymentModal from './app-deployments/RejectDeploymentModal';
+// MOBILE-CARD-01：≤768px 部署列表改卡片视图（桌面 Table 的 scroll.x=795 在 390 下
+// 只能看见三列的一小截）。卡片复用本页 columns 的 render，动作逻辑不分叉。
+import AppDeploymentsMobileList from './app-deployments/AppDeploymentsMobileList';
 // task-42：页头运行数只统计当前页——徽标显式标注「本页」，分母用服务端 total。
 import DeploymentCountBadge from './app-deployments/DeploymentCountBadge';
 import { message } from '../utils/toast';
@@ -29,6 +33,7 @@ import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import DeployModeFields from '../components/DeployModeFields';
 import { executorsApi, ExecutorPickerItem, Executor } from '../api/executors';
 import { useExecutorNames } from '../hooks/useExecutorNames';
+import { useIsMobile } from '../hooks/useIsMobile';
 // §8.3 工单 10：行 id 是阶段 3 的稳定身份（同址多行时「名字+地址」不再唯一）。
 import { shortExecutorRowId } from '../utils/executorRowId';
 import { isStopNotDelivered } from '../utils/backend-contracts';
@@ -137,6 +142,7 @@ export default function AppDeploymentPage({
   appEntrypoint?: string;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const { token } = theme.useToken(); // F-15：分隔线/浅填充走 antd token（暗色自适应）
   const statusConfig = STATUS_CONFIG(t);
   const approvalConfig = APPROVAL_CONFIG(t);
@@ -550,7 +556,7 @@ export default function AppDeploymentPage({
     setDeployModalOpen(true);
   };
 
-  const columns = [
+  const columns: ColumnsType<AppDeployment> = [
     {
       title: t('appDeploy.col.executor'),
       key: 'executor',
@@ -600,6 +606,7 @@ export default function AppDeploymentPage({
     },
     {
       title: t('appDeploy.col.status'),
+      key: 'status',
       dataIndex: 'status',
       width: 120,
       render: (s: string, r: AppDeployment) => {
@@ -675,6 +682,7 @@ export default function AppDeploymentPage({
     },
     {
       title: t('appDeploy.col.actions'),
+      key: 'actions',
       width: 245,
       fixed: 'right' as const,
       render: (_: unknown, r: AppDeployment) => {
@@ -814,7 +822,9 @@ export default function AppDeploymentPage({
           <Text strong>{t('appDeploy.title')}</Text>
           {total > 0 && <DeploymentCountBadge running={deployments.filter((d) => d.status === 'running').length} total={total} />}
         </Space>
-        <Space>
+        {/* MOBILE-CARD-01：390 下「刷新/升级所有/新建部署/申请」四个按钮一行放不下——
+            内层 Space 自身也要 wrap，否则父行换行后按钮仍会在 Space 内部溢出被裁切。 */}
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={fetchAll}>{t('appDeploy.action.refresh')}</Button>
           {/* R2 §4.4：入口放宽为「存在可覆盖或可 opt-in 的行」——stopped-only 的
               应用也能从弹窗勾选「包含已停止」走升级；全在途/无部署行仍隐藏。 */}
@@ -902,6 +912,16 @@ export default function AppDeploymentPage({
             </Button>
           </Tooltip>
         </Empty>
+      ) : isMobile ? (
+        <AppDeploymentsMobileList
+          rows={deployments}
+          columns={columns}
+          loading={loading}
+          page={page}
+          pageSize={20}
+          total={total}
+          onPageChange={(p) => setPage(p)}
+        />
       ) : (
         <Table
           rowKey="id"
