@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 97 轮 · 状态标签裸 token + 两包 C0 收敛 + DTO 22 字段）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 状态标签一致性审计 | `audit-state-labels`：抽查 5 状态族，3 族一致；**Workbench 侧确认漏状态裸 token** —— agent session `aborted`/`budget_exceeded` 与 tool `denied`/`circuit_open`/`timeout`/`in_flight` 原落 default 显示裸 token；补映射复用 agent-label 既有键（零改 locale） | statusLabel.ts + 2 spec（16 passed） |
+| admin-web C0 判据收敛 | `fix-web-c0-unify`：TemplateUseDialog(gu)/TaskFormBasicSection(u) 两处副本 → 新建 `utils/control-chars.ts` 单一源（u + gu 派生），字符类仅剩 util 一处 | 新 util + spec（30 passed） |
+| DTO 其余字段 C0 校验 | `fix-dto-c0-rest`：4 DTO **22 字段**加 `IsControlCharFree`（复用唯一判据，零第二份正则）；跳过已有严格格式校验字段（mutexGroupId 等） | 4 DTO + 3 spec（87 passed） |
+
+**集成（lead 亲自处理连锁）**
+- **全量测试暴露的单 agent 盲点**：状态标签 agent 只跑目标 spec 绿，但全量 `i18n-route-units` 红——Workbench 是 entry 静态图首屏依赖，其 6 个新键在 `shared` 单元而守卫要求物理在 `shell`（首帧会闪 raw key）。我按守卫提示把 6 键从 shared **物理迁移**到 shell（zh/en），而非复制到 shell（跨文件重复键守卫会红）。中途脚本两次误插入破坏 shell 文件，从 `git diff` 恢复六行原文后正确重建。
+- **size 棘轮**：TaskFormBasicSection 325→326（+1 import 行）重签并写明回滚值。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **498 files / 3,886 passed / 1 skipped**（全量，非单 agent 局部）；coverage 4 端绿；19×2 烟测 exit 0；docs/i18n/ufl/enum/atlas 绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- `tasks.status.deleted` 后端有值但前端无标签（未确认用户可见）；跨页文案措辞差异（succeeded/waiting_input 等）需改 locale，超 agent 范围。
+- C0 判据跨包仍有 admin-api `control-chars.ts`、executor-node `sanitize-log-text.ts`、admin-web `control-chars.ts` 三份（各包内单一，彻底统一需新建共享 package）。
+- 嵌套对象（env/manifest）内字符串未覆盖 C0；DTO 已有严格格式校验字段（UUID 等）无需重复。
+- 本地 `develop` 领先 `origin/develop` **219 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 95 轮 · retry-chain i18n + C0 判据单一源 + 日志最后残留）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

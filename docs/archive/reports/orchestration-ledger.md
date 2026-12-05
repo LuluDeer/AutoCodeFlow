@@ -1431,6 +1431,18 @@
   - DTO 其它字段靠输出侧兜底；
   - 本地 develop 未 push。
 
+### Round 117 — 2026-12-05（状态标签裸 token + 两包 C0 收敛 + DTO 22 字段）
+
+- 输入：3 个并行 agent（状态标签审计 / admin-web C0 收敛 / DTO 其余字段）。
+  - `audit-state-labels`：5 状态族抽查，Workbench 6 状态裸 token 修（statusLabel.ts + 2 spec，16 passed）。
+  - `fix-web-c0-unify`：admin-web 两处副本 → utils/control-chars.ts 单一源（30 passed）。
+  - `fix-dto-c0-rest`：4 DTO 22 字段加 IsControlCharFree（87 passed）。
+- 集成关键：全量测试暴露单 agent 盲点——6 状态键在 shared 但 entry 静态图要求 shell；物理迁移 shared→shell（非复制，跨文件重复键守卫会红）；size 325→326 重签。
+- **验证终态**：guard 146/146；admin-web 498 files/3886 passed（全量）；coverage 4 端绿；烟测 exit 0；docs/i18n/enum/atlas 绿。
+- 本轮未收口（进 Round 117）：
+  - tasks.status.deleted 无前端标签；跨页文案措辞差异；
+  - C0 判据跨包三份（各包内单一）；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
