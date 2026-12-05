@@ -344,6 +344,7 @@ export default {
   'sysSettings.config.col.tag': '标签',
   'sysSettings.config.col.type': '类型',
   'sysSettings.config.col.value': '值',
+  'sysSettings.config.empty': '暂无配置项',
   'sysSettings.config.count': '共 {{count}} 项',
   'sysSettings.config.delete': '删除',
   'sysSettings.config.deleteAdminOnly': '仅管理员可删除配置',

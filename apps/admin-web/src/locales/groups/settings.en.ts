@@ -344,6 +344,7 @@ export default {
   'sysSettings.config.col.tag': 'Tag',
   'sysSettings.config.col.type': 'Type',
   'sysSettings.config.col.value': 'Value',
+  'sysSettings.config.empty': 'No configuration entries',
   'sysSettings.config.count': '{{count}} items total',
   'sysSettings.config.delete': 'Delete',
   'sysSettings.config.deleteAdminOnly': 'Only admins can delete config',

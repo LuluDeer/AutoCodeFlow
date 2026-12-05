@@ -258,20 +258,19 @@ afterEach(() => {
 
 // ───────────────── settings/index（系统配置 Tab）─────────────────
 describe('UI-09 R3 settings 系统配置 375px 产物', () => {
-  it('移动端：类型/标签/说明三列挂 ui09-hide-mobile 类（键/值/操作保留）', async () => {
+  it('移动端：系统配置改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
-    const th = document.querySelectorAll('th.ui09-hide-mobile');
-    expect(th.length).toBe(3);
-    // 双端挂类：数据行单元格同步（2 行 × 3 列）
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(6);
+    expect(screen.getByTestId('system-config-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   // UX-WALK 2026-10 防回归：此前配置表无 scroll 属性——375px 下按定宽列
   // min-content(~520px) 溢出且被祖先 overflow:hidden 裁剪、无滚动条，值列不可达。
   // 修复：值列声明 width 180 + scroll.x 820（antd 自建横滚容器，对齐全站先例）。
   // jsdom 无布局引擎，钉「配置声明」；像素级由真 Chromium 375 走查复测承担。
-  it('移动端：配置表声明 scroll.x=820 横滚，值列有 width（375px 可达）', async () => {
+  it('桌面：配置表声明 scroll.x=820 横滚，值列有 width', async () => {
+    stubMatchMedia(false);
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
     const table = document.querySelector('.ant-table table') as HTMLTableElement;

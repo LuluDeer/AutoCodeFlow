@@ -29,6 +29,8 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
+import ConfigMobileList from './ConfigMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { aiApi, SaveAiConfigPayload } from '../../api/ai';
 import { agentApi } from '../../api/agent';
 import { showApiError, isFormValidationError } from '../../utils/error';
@@ -464,6 +466,7 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
 // ─── System Config Tab ────────────────────────────────────────────────────────
 function SystemConfigTab() {
   const [editTarget, setEditTarget] = useState<SystemConfig | null | 'new'>();
+  const isMobile = useIsMobile();
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   const qc = useQueryClient();
   const isAdmin = useIsAdmin();
@@ -589,21 +592,30 @@ function SystemConfigTab() {
           onRetry={() => { void refetch(); }}
         />
       ) : (
-        <Table
-          loading={isLoading}
-          dataSource={list}
-          rowKey="id"
-          columns={cols}
-          size="small"
-          pagination={{ pageSize: 20, showTotal: (n) => t('sysSettings.config.count', { count: n }) }}
-          // UX-WALK 2026-10：此前无 scroll 属性——375px 下表格按定宽列 min-content
-          // （~520px）溢出，祖先链全 overflow:visible 被外层 hidden 裁剪且无滚动条，
-          // 值/类型/标签/说明列移动端不可达。补 scroll.x 走 antd 自建横滚容器
-          // （对齐全站其他表与本页 HistoryModal scroll.x=640 先例；R7-F 的
-          // ui09-hide-mobile 列级隐藏不受影响）。820 = 定宽列 700 + 说明列弹性下限 120，
-          // 新增/加宽定宽列时同步上调（ui09-mobile-round3-admin 契约测试钉住）。
-          scroll={{ x: 820 }}
-        />
+        isMobile ? (
+          <ConfigMobileList
+            rows={list}
+            columns={cols}
+            loading={isLoading}
+            emptyText={t('sysSettings.config.empty')}
+          />
+        ) : (
+          <Table
+            loading={isLoading}
+            dataSource={list}
+            rowKey="id"
+            columns={cols}
+            size="small"
+            pagination={{ pageSize: 20, showTotal: (n) => t('sysSettings.config.count', { count: n }) }}
+            // UX-WALK 2026-10：此前无 scroll 属性——375px 下表格按定宽列 min-content
+            // （~520px）溢出，祖先链全 overflow:visible 被外层 hidden 裁剪且无滚动条，
+            // 值/类型/标签/说明列移动端不可达。补 scroll.x 走 antd 自建横滚容器
+            // （对齐全站其他表与本页 HistoryModal scroll.x=640 先例；R7-F 的
+            // ui09-hide-mobile 列级隐藏不受影响）。820 = 定宽列 700 + 说明列弹性下限 120，
+            // 新增/加宽定宽列时同步上调（ui09-mobile-round3-admin 契约测试钉住）。
+            scroll={{ x: 820 }}
+          />
+        )
       )}
       {editTarget != null && (
         <EditModal
