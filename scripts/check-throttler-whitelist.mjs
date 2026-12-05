@@ -11,7 +11,7 @@
 // `/executors/config` 与 `/executors/:address/terminal-states` 两条真实机器面
 // 路由漏在白名单外。人的记性不是判据，静态对账才是。
 //
-// 判据（四条，缺一即红）：
+// 判据（五条，缺一即红）：
 //   ① **源码锚点存在**：白名单常量仍叫 EXECUTOR_MACHINE_PATH_PATTERNS、仍由
 //      isExecutorMachinePath 消费——守卫被重命名/重构时本脚本必须红，而不是
 //      因为找不到字面量就静默放行（"0 个匹配 → 0 个缺失"的永真陷阱）。
@@ -26,6 +26,13 @@
 //      `x-executor-address` 头从此可信（按地址而非 IP 计桶），等于把
 //      SEC-THROTTLE-BUCKET 关掉的绕过面又打开一条。前缀匹配还会掩盖真的漏登记
 //      （写成 `/executors` 就能"覆盖"全部执行器路由，对账永远绿）。
+//   ⑤ **起始锚定纪律（RT-LOG 残留，2026-12-06）**：每条正则都必须以 `^` 起头；
+//      存量未锚定者必须在 START_ANCHOR_EXEMPTIONS 里逐条签字（why + owner +
+//      reviewBy）才放行。尾部 `$` 只保证"以这段结尾"，不保证"从哪儿开始"——
+//      于是 `/\/executions\/[^/]+\/logs$/` 会把人操作面
+//      `/api/tasks/executions/:id/logs` 一并划进机器面（RT-LOG 实证：换头换桶
+//      重开 SEC-THROTTLE-BUCKET 绕过面）。ARTIFACT 的 `:name` 同形尾段同理。
+//      新增/改写任何未锚定正则若不登记即红——登记是复查承诺，不是永久豁免。
 //
 // ## T4（第 4 轮守卫自检审计）修掉的假绿
 //
@@ -97,6 +104,82 @@ const CONSUMER_FN = "isExecutorMachinePath";
  * 永久绿。下界按实测值的 8/10 取：容忍合并同类项，不容忍口径失效。
  */
 export const MIN_WHITELIST_PATTERNS = 8;
+
+/**
+ * 起始锚定豁免登记（ratchet）。判据⑤ 默认要求每条正则以 `^` 起头；2026-12-06
+ * 逐条核对当前 11 条后确认：9 条历史存量只以 `$` 锚定尾部，但其中 8 条是**无
+ * 路径参数的固定尾段**（controller 里没有人操作面共享该尾段），1 条
+ * （terminal-states）虽有参数但人操作面无同形尾段。它们与 RT-LOG / ARTIFACT
+ * 那两条"含参数且人操作面确有同形尾段"的正则不同类，属于经核对的存量而非
+ * 漏锚。**显式签字**（why + owner + reviewBy）后才放行；新增/改写任何未锚定
+ * 正则若不在此表一律红——登记是复查承诺，不许靠"默认不报"静默过去。
+ *
+ * key 用正则 `.source` 全文：改一个字符就掉出登记 ⇒ 红（fail-closed）。
+ */
+export const START_ANCHOR_EXEMPTIONS = [
+  {
+    sources: [
+      String.raw`\/executions\/callback$`,
+      String.raw`\/executors\/register$`,
+      String.raw`\/executors\/heartbeat$`,
+      String.raw`\/executors\/pull$`,
+      String.raw`\/executors\/command-result$`,
+      String.raw`\/executors\/offline$`,
+      String.raw`\/executors\/token$`,
+      String.raw`\/executors\/config$`,
+    ],
+    why:
+      "固定尾段、无路径参数（不含 [^/]+）：逐条核对 executor/task controller，" +
+      "人操作面不存在以这些固定段结尾的路由；与含路径参数且人操作面共享尾部的 " +
+      "RT-LOG/ARTIFACT 两条不同类。尾部 $ 已排除前缀误配（config-history 不会被命中）。",
+    owner: "owner-throttle-anchor",
+    reviewBy: "2027-06-30",
+  },
+  {
+    sources: [String.raw`\/executors\/[^/]+\/terminal-states$`],
+    why:
+      "含路径参数，但人操作面没有 /executors/:address/terminal-states 同形尾段：" +
+      "该路由在 executor.controller 上是 @Public + @WriteGuard(scope=token) 的死信" +
+      "对账机器面，不与 JWT 人操作面共享尾部。将来若新增同形尾部的用户路由必须补 ^。",
+    owner: "owner-throttle-anchor",
+    reviewBy: "2027-06-30",
+  },
+];
+
+/**
+ * 校验豁免登记表本身：每条都要有 why/owner/reviewBy，日期合法且未过期。
+ * 结构错 = 判据本身不可信（豁免无法被安全应用），与"真实漏锚"分开报。
+ */
+function collectExemptedSources(exemptions, structure) {
+  const exempted = new Set();
+  const today = new Date().toISOString().slice(0, 10);
+  for (const [i, entry] of exemptions.entries()) {
+    const tag = `第 ${i + 1} 条`;
+    if (!Array.isArray(entry?.sources) || entry.sources.length === 0) {
+      structure.push(`起始锚定豁免登记 ${tag} 没有 sources —— 空登记等于没有登记。`);
+      continue;
+    }
+    if (
+      !String(entry.why ?? "").trim() ||
+      !String(entry.owner ?? "").trim() ||
+      !String(entry.reviewBy ?? "").trim()
+    ) {
+      structure.push(
+        `起始锚定豁免登记 ${tag} 缺 why/owner/reviewBy —— 没人负责、没人复查的豁免等于没有。`,
+      );
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(entry.reviewBy ?? ""))) {
+      structure.push(`起始锚定豁免登记 ${tag} 的 reviewBy=${entry.reviewBy} 不是 YYYY-MM-DD。`);
+    } else if (entry.reviewBy < today) {
+      structure.push(
+        `起始锚定豁免登记 ${tag} 的 reviewBy=${entry.reviewBy} 已过期 —— ` +
+          `到期没人处理 = 这张表已经没人看。`,
+      );
+    }
+    for (const source of entry.sources) exempted.add(source);
+  }
+  return exempted;
+}
 
 /**
  * 执行器 → 中台的**入站机器面**路由清单（与出站调用点一一对应）。
@@ -274,6 +357,23 @@ export function validateWhitelistSource(source, knownRoutes = KNOWN_EXECUTOR_MAC
     }
   }
 
+  // ⑤ 起始锚定纪律：只以 `$` 收尾的正则在任意路径上做"尾部搜索"——人操作面
+  //    只要共享同一段尾部就会被划进机器面（`x-executor-address` 在那里重新可信，
+  //    换头换桶重开 SEC-THROTTLE-BUCKET 绕过面）。RT-LOG 的 executions/:id/logs
+  //    与 ARTIFACT 的 executions/:id/artifacts/:name 就是实证。默认要求 `^` 起头；
+  //    存量未锚定者必须在 START_ANCHOR_EXEMPTIONS 里逐条签字才放行。
+  const exemptedSources = collectExemptedSources(START_ANCHOR_EXEMPTIONS, structure);
+  for (const re of usable) {
+    if (re.source.startsWith("^") || exemptedSources.has(re.source)) continue;
+    errors.push(
+      `白名单正则 /${re.source}/ 未以 ^ 锚定起始 —— 只做尾部匹配会让共享尾部的` +
+        `人操作面路由（如 /api/tasks/executions/:id/logs）被误划进机器面，` +
+        `x-executor-address 在那里重新可信（换头换桶绕过 SEC-THROTTLE-BUCKET）。` +
+        `请补起始 ^（形如 \`^\\/(?:api\\/)?...$\`），或在 START_ANCHOR_EXEMPTIONS ` +
+        `逐条登记 why/owner/reviewBy。`,
+    );
+  }
+
   // ② 已知机器面全命中
   for (const route of knownRoutes) {
     if (!usable.some((re) => re.test(route.path))) {
@@ -293,7 +393,7 @@ export function validateWhitelistSource(source, knownRoutes = KNOWN_EXECUTOR_MAC
  * 扫真实守卫文件。
  *
  * @param {string} [root]
- * @returns {{errors: string[], structure: string[], stats: {patterns: number, routes: number}}}
+ * @returns {{errors: string[], structure: string[], stats: {patterns: number, routes: number, startAnchored: number, exempted: number}}}
  */
 export function check(root = DEFAULT_ROOT) {
   const errors = [];
@@ -304,15 +404,26 @@ export function check(root = DEFAULT_ROOT) {
       `事实源缺失：${GUARD_FILE} —— 守卫文件不在，白名单无从对账（路径改名/包被移走` +
         `都会这样，不是「同源」）。`,
     );
-    return { errors, structure, stats: { patterns: 0, routes: 0 } };
+    return { errors, structure, stats: { patterns: 0, routes: 0, startAnchored: 0, exempted: 0 } };
   }
   const source = readFileSync(abs, "utf8");
   const result = validateWhitelistSource(source);
   const extracted = extractWhitelistPatterns(source);
+  const patterns = extracted?.patterns ?? [];
+  const exemptSet = new Set(START_ANCHOR_EXEMPTIONS.flatMap((e) => e.sources ?? []));
+  const startAnchored = patterns.filter((p) => p && p.source.startsWith("^")).length;
+  const exempted = patterns.filter(
+    (p) => p && !p.source.startsWith("^") && exemptSet.has(p.source),
+  ).length;
   return {
     errors: result.errors,
     structure: [...structure, ...result.structure],
-    stats: { patterns: extracted?.patterns.length ?? 0, routes: KNOWN_EXECUTOR_MACHINE_ROUTES.length },
+    stats: {
+      patterns: patterns.length,
+      routes: KNOWN_EXECUTOR_MACHINE_ROUTES.length,
+      startAnchored,
+      exempted,
+    },
   };
 }
 
@@ -339,7 +450,8 @@ export function run({ root = DEFAULT_ROOT } = {}) {
   }
   console.log(
     `✓ 限流白名单同源检查通过（${stats.routes} 条机器面路由全部覆盖，` +
-      `${stats.patterns} 条白名单正则均以 $ 锚定尾部）`,
+      `${stats.patterns} 条白名单正则均以 $ 锚定尾部，` +
+      `起始锚定 ${stats.startAnchored}/${stats.patterns}，其余 ${stats.exempted} 条已签字豁免）`,
   );
   return 0;
 }
@@ -355,10 +467,10 @@ function argValue(argv, flag) {
   return null;
 }
 
-/** 与真实守卫逐字同源的 10 条正则（`String.raw` 保留反斜杠）。 */
+/** 与真实守卫逐字同源的 11 条正则（`String.raw` 保留反斜杠）。 */
 const PATTERN_SOURCES = [
   String.raw`\/executions\/callback$`,
-  String.raw`\/executions\/[^/]+\/logs$`,
+  String.raw`^\/(?:api\/)?executions\/[^/]+\/logs$`,
   String.raw`\/executors\/register$`,
   String.raw`\/executors\/heartbeat$`,
   String.raw`\/executors\/pull$`,
@@ -367,6 +479,7 @@ const PATTERN_SOURCES = [
   String.raw`\/executors\/token$`,
   String.raw`\/executors\/config$`,
   String.raw`\/executors\/[^/]+\/terminal-states$`,
+  String.raw`^\/(?:api\/)?executions\/[^/]+\/artifacts\/[^/]+$`,
 ];
 
 /** 造守卫源码：`patterns` 是正则源串数组；`constName` 可改（验证锚点判据）。 */
@@ -411,9 +524,15 @@ export function selftest() {
     });
   };
 
-  subprocess("① 合规守卫（10 条已锚定正则覆盖全部已知路由）→ 绿", tree(), {
+  subprocess("① 合规守卫（11 条正则：2 条起止双锚、9 条签字豁免，覆盖全部已知路由）→ 绿", tree(), {
     code: 0,
-    contains: ["限流白名单同源检查通过", "10 条机器面路由全部覆盖", "均以 $ 锚定尾部"],
+    contains: [
+      "限流白名单同源检查通过",
+      "10 条机器面路由全部覆盖",
+      "均以 $ 锚定尾部",
+      "起始锚定 2/11",
+      "其余 9 条已签字豁免",
+    ],
     absent: ["结构错误", "未通过"],
   });
 
@@ -502,6 +621,59 @@ export function selftest() {
     contains: ["结构错误", `事实源缺失：${GUARD_FILE}`],
     absent: ["限流白名单同源检查通过", "ENOENT", "Error:"],
   });
+
+  subprocess(
+    "⑩ 【反证·去掉起始锚定】RT-LOG 正则去掉 ^（回到审计前的只锚尾部形态）→ 红",
+    tree({
+      source: guardSource({
+        patterns: PATTERN_SOURCES.map((p) =>
+          p.includes("executions\\/[^/]+\\/logs$") ? String.raw`\/executions\/[^/]+\/logs$` : p,
+        ),
+      }),
+    }),
+    {
+      code: 1,
+      contains: ["未以 ^ 锚定起始", "共享尾部", "START_ANCHOR_EXEMPTIONS"],
+      absent: ["限流白名单同源检查通过"],
+    },
+  );
+
+  subprocess(
+    "⑪ 【反证·撤销豁免】未锚定正则改写一个字符（掉出豁免登记）→ 红（fail-closed）",
+    tree({
+      source: guardSource({
+        patterns: PATTERN_SOURCES.map((p) =>
+          p === String.raw`\/executors\/config$` ? String.raw`\/executors\/configs$` : p,
+        ),
+      }),
+    }),
+    {
+      code: 1,
+      contains: ["未以 ^ 锚定起始", "configs$"],
+      absent: ["限流白名单同源检查通过"],
+    },
+  );
+
+  subprocess(
+    "⑫ 【全锚定】11 条都补 ^（含可选 /api 前缀）→ 绿（新判据不误红）",
+    tree({
+      source: guardSource({
+        patterns: PATTERN_SOURCES.map((p) =>
+          p.startsWith("^") ? p : p.replace(/^\\\//, String.raw`^\/(?:api\/)?`),
+        ),
+      }),
+    }),
+    {
+      code: 0,
+      contains: [
+        "限流白名单同源检查通过",
+        "11 条白名单正则均以 $ 锚定尾部",
+        "起始锚定 11/11",
+        "其余 0 条已签字豁免",
+      ],
+      absent: ["结构错误", "未通过", "未以 ^ 锚定起始"],
+    },
+  );
 
   const failed = reportCases(cases, { title: "check-throttler-whitelist selftest" });
   if (failed > 0) process.exit(1);

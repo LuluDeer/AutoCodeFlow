@@ -491,13 +491,27 @@ export const EXECUTOR_CODES = {
     zh: "没有找到可推送的目标执行器",
     en: "No target executor was found to push to",
   },
+  /**
+   * 错误码 status 审计（R183 判据补漏）：**500，不是 503**。
+   *
+   * 与同域的 `EXECUTOR_INSTALL_CMD_NOT_CONFIGURED` 是同一语义——`ADMIN_API_URL`
+   * **没配**（本码）或**配错**（下面的 `..._INVALID`），属服务端配置缺失，
+   * 「重试能不能好」的答案是**不能**（要改部署配置才行）⇒ 按 R183 立的判据
+   * 「能 → 503；不能 → 500」应取 500。
+   *
+   * R178 把「无可用执行器」族统一到 503 时把这两条**配置错误**码连带设成 503；
+   * 但 503 在 R183 之后单列 `status_class="5xx-temporary"`、不进「服务端故障率」
+   * 告警，真配错了反而**永远不告警**（R183 修 install-cmd 时记录的正是这个代价）。
+   * 与上方 `EXECUTOR_PACKAGE_PUSH_NO_TARGETS`（503、下一次心跳即上线）**刻意不同**。
+   * 文案不变，只改状态码。
+   */
   EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED: {
-    status: 503,
+    status: 500,
     zh: "未配置 ADMIN_API_URL，无法推送执行器包",
     en: "ADMIN_API_URL is not configured; cannot push the executor package",
   },
   EXECUTOR_PACKAGE_PUSH_URL_INVALID: {
-    status: 503,
+    status: 500,
     zh: "ADMIN_API_URL 必须是不含查询串与片段（fragment）的绝对 HTTP(S) 基础 URL",
     en: "ADMIN_API_URL must be an absolute HTTP(S) base URL without a query string or fragment",
   },
