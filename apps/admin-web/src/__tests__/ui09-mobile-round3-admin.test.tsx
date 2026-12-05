@@ -438,11 +438,11 @@ describe('UI-09 R3 EventSubscriptionsSettings 375px 产物', () => {
 
 // ─────────────────────── SecuritySettings ───────────────────────
 describe('UI-09 R3 SecuritySettings 375px 产物', () => {
-  it('移动端：会话表 IP/是否当前两列挂 ui09-hide-mobile 类（本机标识由操作列承担）', async () => {
+  it('移动端：会话列表改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<SecuritySettings />);
     expect(await screen.findByText('Firefox · Linux')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(4);
+    expect(screen.getByTestId('security-sessions-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('移动端：会话卡卡头操作 Space wrap（刷新/批量吊销换行不挤压标题）', async () => {
