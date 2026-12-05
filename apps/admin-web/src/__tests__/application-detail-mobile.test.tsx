@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+/**
+ * 应用详情 · 关联任务 Tab 移动端卡片视图（owner-web-appdetail-tasks）。
+ *
+ * ## 反证（旧代码必红）
+ *
+ * 改动前 `TasksTab` 没有任何 `isMobile` 分支：390/768 下仍渲染桌面
+ * `<Table virtual scroll={{ y: 400 }}>`，且不存在 `app-detail-tasks-mobile-list`。
+ * 本文件把 `useIsMobile` 依赖的 `(max-width: 768px)` 媒体查询桩设为命中，
+ * 断言移动列表存在、`.ant-table` 不存在、任务名 Link/状态/触发/运行时可见——
+ * 旧实现会渲染 `.ant-table` 且没有移动列表，第一条断言即失败。
+ *
+ * ## 桌面回归
+ *
+ * >768px 时仍渲染桌面 Table（virtual/scroll.y 行为不变），且不渲染移动列表。
+ *
+ * mock 口径对齐 `application-detail.test.tsx`（applicationsApi / tasksApi / aiApi
+ * + AppDeploymentPage 整页替身），避免子资源请求噪音。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import ApplicationDetailPage from '../pages/ApplicationDetailPage';
+import { applicationsApi, type Application } from '../api/applications';
+import { tasksApi, type Task } from '../api/tasks';
+import { useAuthStore } from '../store/auth';
+
+vi.mock('../api/applications', () => ({
+  applicationsApi: {
+    get: vi.fn(),
+    update: vi.fn(),
+    syncTasks: vi.fn(),
+    getVersionHistory: vi.fn(),
+    getReleases: vi.fn(),
+    getDeploymentEvents: vi.fn(),
+    setCurrentVersion: vi.fn(),
+    deployVersion: vi.fn(),
+  },
+  deploymentsApi: { list: vi.fn() },
+}));
+vi.mock('../api/tasks', () => ({
+  tasksApi: { list: vi.fn() },
+}));
+vi.mock('../api/ai', () => ({
+  aiApi: { analyzeApp: vi.fn() },
+}));
+vi.mock('../pages/AppDeploymentPage', () => ({
+  default: () => <div data-testid="app-deployment-mock">deployments-mock</div>,
+}));
+
+const mockedApps = vi.mocked(applicationsApi, true);
+const mockedTasks = vi.mocked(tasksApi, true);
+
+// jsdom 缺失 antd 依赖的浏览器 API（仓库既有测试同款 shim）。
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+const originalMatchMedia = window.matchMedia;
+
+/**
+ * 只让 `useIsMobile` 的 `(max-width: 768px)` 查询命中，其余 antd 响应式查询
+ * 保持 false——否则会把 antd 的 xs/md 断点也一起打乱。
+ */
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: matches && query.includes('max-width: 768px'),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const appFixture: Application = {
+  id: 'app-1',
+  name: 'demo-app',
+  version: '1.2.0',
+  runtime: 'python',
+  status: 'active',
+  description: '演示应用',
+  gitRepo: 'https://github.com/acme/demo.git',
+  gitBranch: 'main',
+  gitCommit: 'abcdef1234567890',
+  entrypoint: 'src/main.py',
+  createdAt: '2026-09-01T08:00:00Z',
+  updatedAt: '2026-09-07T08:00:00Z',
+};
+
+const taskFixture: Task = {
+  id: 'task-1',
+  name: 'demo 任务',
+  runtime: 'python',
+  entrypoint: 'src/main.py',
+  status: 'active',
+  triggerType: 'cron',
+  cronExpression: '0 2 * * *',
+  maxRetry: 3,
+  timeout: 300,
+  createdAt: '2026-09-01T08:00:00Z',
+  updatedAt: '2026-09-07T08:00:00Z',
+};
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/applications/app-1']}>
+      <Routes>
+        <Route path="/applications/:id" element={<ApplicationDetailPage />} />
+        <Route path="/applications" element={<div>app-list-mock</div>} />
+        <Route path="/tasks/new" element={<div>task-form-mock</div>} />
+        <Route path="/tasks/:id" element={<div>task-detail-mock</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+/** 打开「关联任务」Tab（antd Tabs 懒挂载，点击后才渲染 TasksTab）。 */
+async function openTasksTab() {
+  await screen.findAllByText('demo-app');
+  fireEvent.click(screen.getByText('关联任务'));
+}
+
+beforeEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
+  mockedApps.get.mockResolvedValue(appFixture);
+  mockedTasks.list.mockResolvedValue({ items: [taskFixture], total: 1, page: 1, pageSize: 20 });
+  mockedApps.getVersionHistory.mockResolvedValue([] as never);
+  mockedApps.getReleases.mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 } as never);
+  mockedApps.getDeploymentEvents.mockResolvedValue({ data: [], total: 0, page: 1 } as never);
+});
+
+afterEach(() => {
+  cleanup();
+  window.matchMedia = originalMatchMedia;
+});
+
+describe('ApplicationDetailPage 关联任务 · 移动端卡片（≤768px）', () => {
+  it('渲染 app-detail-tasks-mobile-list、不渲染 .ant-table，任务名 Link/状态/触发/运行时可见', async () => {
+    setViewportMobile(true);
+    renderPage();
+    await openTasksTab();
+
+    const list = await screen.findByTestId('app-detail-tasks-mobile-list');
+    // 反证：旧代码（无 isMobile 分支）在 390/768 仍渲染桌面 Table，且无此容器。
+    expect(document.querySelector('.ant-table')).toBeNull();
+
+    // 任务名列 render：react-router Link（真实 href，可点）。
+    const nameLink = within(list).getByRole('link', { name: 'demo 任务' });
+    expect(nameLink.getAttribute('href')).toBe('/tasks/task-1');
+
+    // 状态列 render：active → 「运行中」Badge。
+    expect(within(list).getByText('运行中')).toBeTruthy();
+    // 触发列 render：cron → 「Cron」Tag。
+    expect(within(list).getByText('Cron')).toBeTruthy();
+    // 运行时列 render：python → 「Python」Tag。
+    expect(within(list).getByText('Python')).toBeTruthy();
+  });
+
+  it('移动分页复用页面 fetchTasks（pageSize=20，翻页发第 2 页请求）', async () => {
+    setViewportMobile(true);
+    mockedTasks.list.mockResolvedValue({ items: [taskFixture], total: 21, page: 1, pageSize: 20 });
+    renderPage();
+    await openTasksTab();
+
+    const list = await screen.findByTestId('app-detail-tasks-mobile-list');
+    const page2 = list.querySelector('.ant-pagination-item-2') as HTMLElement;
+    expect(page2).toBeTruthy();
+    fireEvent.click(page2.querySelector('a') ?? page2);
+
+    await waitFor(() => {
+      expect(mockedTasks.list).toHaveBeenCalledWith(
+        expect.objectContaining({ applicationId: 'app-1', page: 2, pageSize: 20 }),
+        expect.any(AbortSignal),
+      );
+    });
+  });
+
+  it('桌面断点（>768px）仍渲染桌面 Table，不渲染移动列表', async () => {
+    setViewportMobile(false);
+    renderPage();
+    await openTasksTab();
+
+    expect(await screen.findByText('demo 任务')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeTruthy();
+    expect(screen.queryByTestId('app-detail-tasks-mobile-list')).toBeNull();
+  });
+
+  it('移动端读取失败保持错误态（StateError，不退化成空态/空卡片）', async () => {
+    setViewportMobile(true);
+    mockedTasks.list.mockRejectedValue({ response: { status: 500 } });
+    renderPage();
+    await openTasksTab();
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.queryByTestId('app-detail-tasks-mobile-list')).toBeNull();
+  });
+});
