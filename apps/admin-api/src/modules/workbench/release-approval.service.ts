@@ -222,6 +222,36 @@ function buildReleasePreview(args: ReleaseApprovalArgs): string {
 export class ReleaseApprovalService {
   /** 进程内幂等缓存：同一发布申请复用同一 sessionId ⇒ 同一 approvalKey。 */
   private readonly sessionByRequestKey = new Map<string, string>();
+  /**
+   * 同一申请键的进程内串行锁：会话「查缓存/查库 → 建 → 写缓存」必须整体互斥。
+   * 两个并发首次申请若都读到「无」，check-then-create 会各自建一个 sop_review
+   * 会话 ⇒ 两个 sessionId ⇒ 两个 approvalKey，同一发布被拆成两张审批单。
+   * 值为一条 Promise 链；最后一个持有者释放后移除，避免 map 无界增长。
+   */
+  private readonly sessionLocks = new Map<string, Promise<void>>();
+
+  /** 按 key 串行执行 task；不同 key 互不阻塞。 */
+  private async withSessionLock<T>(
+    key: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const prior = this.sessionLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chain = prior.then(() => current);
+    this.sessionLocks.set(key, chain);
+    await prior;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.sessionLocks.get(key) === chain) {
+        this.sessionLocks.delete(key);
+      }
+    }
+  }
   /** ADR-045：approvalKey → 本次发布的锚定参数（系统代理发布时取回）。进程内快路径；
    *  未命中时走审批单 + 会话 contextJson 持久化恢复，并做 argsDigest 对账。 */
   private readonly argsByApprovalKey = new Map<string, ReleaseApprovalArgs>();
@@ -245,7 +275,10 @@ export class ReleaseApprovalService {
   async requestRelease(
     input: RequestReleaseInput,
   ): Promise<{ approvalKey: string; sessionId: string }> {
-    if (!this.approvals || !this.sessions || !this.policy) {
+    const approvals = this.approvals;
+    const sessions = this.sessions;
+    const policy = this.policy;
+    if (!approvals || !sessions || !policy) {
       throw new Error(
         "release-approval: approvals/sessions/policy 端口未装配，申请被拒绝",
       );
@@ -257,7 +290,7 @@ export class ReleaseApprovalService {
       contentHash: input.contentHash,
       ...(input.bump !== undefined ? { bump: input.bump } : {}),
     };
-    const fingerprint = this.policy.currentFingerprint();
+    const fingerprint = policy.currentFingerprint();
     if (!fingerprint) {
       throw new Error(
         "release-approval: 当前策略指纹不可读，发布申请被拒绝（fail-closed）",
@@ -271,41 +304,43 @@ export class ReleaseApprovalService {
       input.contentHash,
       input.bump ?? null,
     ]);
-    let sessionId = this.sessionByRequestKey.get(key);
-    if (!sessionId && this.sessions.findReviewSession) {
-      const found = await this.sessions.findReviewSession({
-        createdBy,
-        sopId: input.sopId,
-        cardHash: input.cardHash,
-        contentHash: input.contentHash,
-      });
-      if (found?.id) sessionId = found.id;
-    }
-    if (!sessionId) {
-      const session = await this.sessions.create({
-        kind: RELEASE_SESSION_KIND,
-        triggerSource: "workbench.release-approval",
-        createdBy,
-        title: `方案卡发布复核 ${input.cardHash}`,
-        scope: { sops: [input.sopId] },
-        context: {
+    // 并发首次申请必须串行：进程内缓存与 findReviewSession 都是「先读再建」，
+    // 不互斥就会建出两个会话。锁只覆盖会话解析，审批单落库仍由 approvalKey
+    // 的唯一约束兜底（同键重试吞掉 23505）。
+    const sessionId = await this.withSessionLock(key, async () => {
+      let existingId = this.sessionByRequestKey.get(key);
+      if (!existingId && sessions.findReviewSession) {
+        const found = await sessions.findReviewSession({
+          createdBy,
           sopId: input.sopId,
           cardHash: input.cardHash,
           contentHash: input.contentHash,
-          ...(input.bump !== undefined ? { bump: input.bump } : {}),
-        },
-      });
-      sessionId = session.id;
-    }
-    this.sessionByRequestKey.set(key, sessionId);
+        });
+        if (found?.id) existingId = found.id;
+      }
+      if (!existingId) {
+        const session = await sessions.create({
+          kind: RELEASE_SESSION_KIND,
+          triggerSource: "workbench.release-approval",
+          createdBy,
+          title: `方案卡发布复核 ${input.cardHash}`,
+          scope: { sops: [input.sopId] },
+          context: {
+            sopId: input.sopId,
+            cardHash: input.cardHash,
+            contentHash: input.contentHash,
+            ...(input.bump !== undefined ? { bump: input.bump } : {}),
+          },
+        });
+        existingId = session.id;
+      }
+      this.sessionByRequestKey.set(key, existingId);
+      return existingId;
+    });
 
-    const approvalKey = this.approvals.buildKey(
-      sessionId,
-      RELEASE_TOOL_NAME,
-      args,
-    );
+    const approvalKey = approvals.buildKey(sessionId, RELEASE_TOOL_NAME, args);
     this.argsByApprovalKey.set(approvalKey, args);
-    await this.approvals.request({
+    await approvals.request({
       approvalKey,
       sessionId,
       toolName: RELEASE_TOOL_NAME,

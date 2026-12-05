@@ -1924,11 +1924,11 @@ export class ApplicationService implements OnModuleInit {
         const msg = err instanceof Error ? err.message : String(err);
         if (isTaskAlreadyExistsError(err)) {
           this.logger.warn(
-            `Task "${taskDef.id || taskDef.name}" already exists, skipping`,
+            `Task "${sanitizeLogText(String((taskDef.id || taskDef.name) ?? ""))}" already exists, skipping`,
           );
         } else {
           this.logger.error(
-            `Failed to register task "${taskDef.name}": ${msg}`,
+            `Failed to register task "${sanitizeLogText(String(taskDef.name ?? ""))}": ${sanitizeLogText(msg)}`,
           );
         }
       }

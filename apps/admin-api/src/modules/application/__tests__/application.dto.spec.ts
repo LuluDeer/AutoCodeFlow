@@ -386,3 +386,114 @@ describe("写面 C0/Cf 纵深（第三批）：env 键与值", () => {
     ).rejects.toThrow(BadRequestException);
   });
 });
+
+/**
+ * C0 审计（manifest 嵌套写面纵深）：manifest 是自由形状 jsonb，此前只有 64KB
+ * 总量闸，任意嵌套字符串里的 C0/Cf 未在写面拦截。消费侧实证：除了已修的
+ * healthCheck.path（拼进探活 URL 后原样入日志/落库 failureReason），
+ * manifest.tasks[].name/.id 还会经 POST /applications/:id/sync-tasks →
+ * registerManifestTasks 的失败分支原样插值进 logger（application.service.ts
+ * `Task "${taskDef.name}" already exists` / `Failed to register task ...`）。
+ * 这里钉住：任意深度的字符串叶子（含对象键）含 C0/Cf → 400；中文 / emoji /
+ * URL / 占位符 ${VAR} 等合法值仍通过；P3-2 的 64KB 总量语义保持不变。
+ */
+describe("写面 C0/Cf 纵深（第四批）：manifest 递归", () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+
+  const validateCreate = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: CreateApplicationDto,
+    }) as Promise<CreateApplicationDto>;
+  const validateUpdate = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: UpdateApplicationDto,
+    }) as Promise<UpdateApplicationDto>;
+
+  const base = { name: "my-app", version: "1.0.0", runtime: "node" };
+  // LF / CR / ESC / NUL 四类 C0，另加双向格式符 U+202E（Cf）。
+  const bad = [
+    "line\nbreak",
+    "carriage\rreturn",
+    "\x1b[31m",
+    "\x00nul",
+    "rtl\u202eevil",
+  ];
+
+  it.each(bad)(
+    "manifest.tasks[].name（深层嵌套）含 C0/Cf %j → 400（create + patch）",
+    async (v) => {
+      const manifest = { tasks: [{ name: v, entrypoint: "main.py" }] };
+      await expect(validateCreate({ ...base, manifest })).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(validateUpdate({ manifest })).rejects.toThrow(
+        BadRequestException,
+      );
+    },
+  );
+
+  it("manifest.tasks[].id 与 healthCheck.path 含 C0/Cf → 400", async () => {
+    await expect(
+      validateCreate({
+        ...base,
+        manifest: { tasks: [{ id: "bad\u202eid", name: "ok" }] },
+      }),
+    ).rejects.toThrow(BadRequestException);
+    // 写面也拦 healthCheck.path（消费侧 parseManifestHealthCheck 仍是独立兜底）。
+    await expect(
+      validateCreate({
+        ...base,
+        manifest: { healthCheck: { path: "/health\n[fake]" } },
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("深层嵌套数组 / 对象键含 C0/Cf → 400", async () => {
+    await expect(
+      validateCreate({
+        ...base,
+        manifest: { deep: { layers: [{ values: ["ok", "bad\nvalue"] }] } },
+      }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      validateCreate({
+        ...base,
+        manifest: { deep: { layers: [{ "bad\nkey": "ok" }] } },
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("合法 manifest 仍通过（中文 / emoji / URL / 占位符 / 空格 / 深层嵌套）", async () => {
+    const manifest = {
+      runtime: "node",
+      entrypoint: "dist/main.js",
+      healthCheck: { path: "/health", port: 8080, interval: 5000 },
+      params: {
+        名称: "中文值",
+        图标: "😀 🚀",
+        URL: "https://example.com/a?b=1&c=2",
+      },
+      tasks: [
+        {
+          id: "task-1",
+          name: "中文任务 🚀",
+          env: { TEMPLATE: "${VAR}", WITH_SPACES: "a b c" },
+        },
+      ],
+      deep: { layers: [{ values: ["ok", "still ok"] }] },
+    };
+    await expect(validateCreate({ ...base, manifest })).resolves.toBeTruthy();
+    await expect(validateUpdate({ manifest })).resolves.toBeTruthy();
+  });
+
+  it("P3-2 语义不变：>64KB 仍由体积闸拒绝，干净的大 manifest 通过", async () => {
+    await expect(
+      validateCreate({ ...base, manifest: { blob: "x".repeat(66_000) } }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      validateCreate({ ...base, manifest: { blob: "x".repeat(60_000) } }),
+    ).resolves.toBeTruthy();
+  });
+});

@@ -117,6 +117,49 @@ export class ApplicationManifestSizeConstraint implements ValidatorConstraintInt
   }
 }
 
+/**
+ * C0 审计（manifest 嵌套写面纵深）：manifest 是自由形状 jsonb，此前只有
+ * 64KB 总量闸，任意嵌套字符串值里的 C0/Cf 未在写面拦截。实证的消费点不止
+ * healthCheck.path（已有消费侧闸）：`POST /applications/:id/sync-tasks` →
+ * `syncTasksFromManifest` 取 `app.manifest.tasks[]`，`registerManifestTasks`
+ * 失败分支把 `taskDef.name/.id` **原样插值**进 logger（application.service.ts
+ * 的 `Task "${taskDef.name}" already exists` / `Failed to register task
+ * "${taskDef.name}": ${msg}`）——其中 name 带 C0/Cf 还能经 Task 写面校验被拒、
+ * 稳定触发该日志。故在写面递归拒掉所有字符串叶子（含对象键）里的 C0/Cf。
+ *
+ * 判据复用 `CONTROL_CHARS_RE` 单一事实源（与 IsControlCharFree / env 闸 /
+ * 输出侧 sanitizeLogText 共用），**不另写第二份正则**。与 P3-2 的体积闸并列、
+ * 职责不重叠：64KB 总量语义仍由 ApplicationManifestSizeConstraint 负责，本
+ * 约束只管控制字符；非对象形态交给 @IsObject/@IsOptional，非字符串叶子跳过。
+ * WeakSet 仅防循环引用导致递归爆栈（循环形态由体积闸拒绝），中文 / emoji /
+ * URL / 占位符 ${VAR} 等合法值照常通过。
+ */
+@ValidatorConstraint({
+  name: "applicationManifestControlCharFree",
+  async: false,
+})
+export class ApplicationManifestControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return this.walk(value, new WeakSet<object>());
+  }
+
+  private walk(node: unknown, seen: WeakSet<object>): boolean {
+    if (typeof node === "string") return !CONTROL_CHARS_RE.test(node);
+    if (node === null || typeof node !== "object") return true;
+    if (seen.has(node)) return true; // 循环引用由体积闸拒绝；这里只防递归爆栈
+    seen.add(node);
+    for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+      if (CONTROL_CHARS_RE.test(key)) return false;
+      if (!this.walk(val, seen)) return false;
+    }
+    return true;
+  }
+
+  defaultMessage(): string {
+    return "manifest 的键和嵌套字符串值不能包含换行、控制符等不可见字符（C0/Cf）";
+  }
+}
+
 export class CreateApplicationDto {
   @ApiProperty({
     maxLength: 100,
@@ -186,6 +229,8 @@ export class CreateApplicationDto {
   @IsObject()
   // P3-2：manifest 载荷体积闸（见常量注释）。
   @Validate(ApplicationManifestSizeConstraint)
+  // C0 审计：manifest 任意嵌套字符串/键的 C0/Cf 写面纵深（判据复用顶部单一正则）。
+  @Validate(ApplicationManifestControlCharFreeConstraint)
   manifest?: Record<string, any>;
   @ApiPropertyOptional({ type: Object })
   @IsOptional()
