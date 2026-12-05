@@ -676,6 +676,7 @@ export default function AppDeploymentPage({
     {
       title: t('appDeploy.col.actions'),
       width: 245,
+      fixed: 'right' as const,
       render: (_: unknown, r: AppDeployment) => {
         // DEP-04: 待审批行——出口只有审批三动作（后端对 upgrade/stop 返回 409）
         if (r.approvalStatus === 'pending_approval') {
