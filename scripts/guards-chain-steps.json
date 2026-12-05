@@ -130,6 +130,7 @@
     "npm run check:coverage-floor",
     "npm run check:mcp-error-hints",
     "npm run check:mcp-admin-dto-reconcile",
+    "npm run check:mcp-doc-params",
     "npm run lint:api",
     "npm run lint:node",
     "npm run lint:web",

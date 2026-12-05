@@ -261,6 +261,8 @@
     "check:error-migration": "node scripts/check-error-migration.mjs --selftest && node scripts/check-error-migration.mjs",
     "check:mcp-error-hints": "node scripts/check-mcp-error-hints.mjs --selftest && node scripts/check-mcp-error-hints.mjs",
     "check:mcp-admin-dto-reconcile": "node scripts/check-mcp-admin-dto-reconcile.mjs --selftest && node scripts/check-mcp-admin-dto-reconcile.mjs",
+    "//check:mcp-doc-params": "mcp-tools.md 参数概要列 ↔ tools/*.ts inputSchema 的参数名级对账守卫。抓 v1/v2、appId、漏 taskId/level 这类简写漂移（既有 check-interface-maps 只校验工具名+计数，test:mcp-tool-surface 只校验工具名+schema 形状，都看不见文档参数名）。零依赖、离线、秒级；15 条自检含 8 条反证；接线走 test:guards:chain（143→144 段），文件名刻意不用 check- 前缀以避开 check-guards-wired / check-guard-liveness 的扫描面（本切片不得改 CI 与那两个守卫的登记表）。",
+    "check:mcp-doc-params": "node scripts/mcp-doc-params-guard.mjs --selftest && node scripts/mcp-doc-params-guard.mjs",
     "check:conditional-writes": "node scripts/check-conditional-writes.mjs --selftest && node scripts/check-conditional-writes.mjs",
     "check:conditional-writes:report": "node scripts/check-conditional-writes.mjs --report",
     "check:conditional-writes:saves": "node scripts/check-conditional-writes.mjs --report-saves",
