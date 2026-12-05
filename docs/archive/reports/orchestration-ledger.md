@@ -731,7 +731,7 @@
 - **验证**：契约测试 2 passed（旧实现 2 failed）；MCP 全量 **404 passed / 15 files**；typecheck、check-source-text-contracts、diff-check 均 exit 0。验证为单测/源码文本级别。
 - 本轮未收口（进 Round 38）：
   - 若未来改为共享包导入，需删除 STC-144 并重签守卫；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 38 — 2026-12-05（能力用量页移动端卡片）
 
@@ -742,7 +742,7 @@
 - 本轮未收口（进 Round 39）：
   - QuotaStatusPanel 非空行时移动端表格仍可能横向溢出；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 39 — 2026-12-05（配额状态面板移动端卡片）
 
@@ -753,7 +753,7 @@
 - **验证**：真栈 390/768 quota-mobile-list 存在、`.ant-table` 0、`7 / 10` 可见、溢出 0；1440 桌面 3 表；size 3090 文件；全量 admin-web **488 files / 3,812 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 40）：
   - 769–819 中间宽度未逐档验证；金额异常详情长文本未折叠；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 40 — 2026-12-05（执行器包移动批量选择）
 
@@ -764,7 +764,7 @@
 - 本轮未收口（进 Round 41）：
   - 移动端无全选/反选入口；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 41 — 2026-12-05（执行器包移动列表全选）
 
@@ -774,7 +774,7 @@
 - **验证**：executor-packages-error-state 10 passed；i18n 4112 静态键 / zh-en 5103；size 3090 文件；全量 admin-web **488 files / 3,814 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 42）：
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 42 — 2026-12-05（执行器包展示工具单一来源）
 
@@ -785,7 +785,7 @@
 - 本轮未收口（进 Round 43）：
   - `statusTag` 仍有两份；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 43 — 2026-12-05（注册中心页移动卡片）
 
@@ -797,7 +797,7 @@
 - 本轮未收口（进 Round 44）：
   - 移动卡片未分页（桌面 pageSize 20）；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 44 — 2026-12-05（注册中心移动分页对齐）
 
@@ -807,7 +807,7 @@
 - **验证**：tsc exit 0；RegistryPage 419/366/163/9.6 低阈值；size 3091 文件；全量 admin-web **489 files / 3,818 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 45）：
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 45 — 2026-12-05（执行器包状态 Tag 单一来源）
 
@@ -817,7 +817,7 @@
 - **验证**：package-meta + error 定向 13 passed；size 3091 文件；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 46）：
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 46 — 2026-12-05（通知静默规则移动端卡片）
 
@@ -828,7 +828,7 @@
 - 本轮未收口（进 Round 47）：
   - 移动静默列表未分页（桌面 pageSize 10）；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 47 — 2026-12-05（通知静默移动分页对齐）
 
@@ -838,7 +838,7 @@
 - **验证**：notification-silences 10 + ui09 26 passed；tsc/size 通过；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 48）：
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 48 — 2026-12-05（应用部署表操作列固定）
 
@@ -849,7 +849,7 @@
 - 本轮未收口（进 Round 49）：
   - AppDeployment 无完整移动卡片视图；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 49 — 2026-12-05（测试规模 atlas 计数同步）
 
@@ -883,7 +883,7 @@
 - 本轮未收口（进 Round 52）：
   - 移动卡片只读无操作；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 52 — 2026-12-05（全平台回归基线复核）
 
@@ -920,7 +920,7 @@
 - 本轮未收口（进 Round 55）：
   - AppDeployment 移动卡片整卡点击语义仍由操作按钮承担；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 55 — 2026-12-05（注册中心移动分页回归 + 完整守卫）
 
@@ -954,7 +954,7 @@
 - 本轮未收口（进 Round 59）：
   - VersionHistory / Releases 仍桌面 Table；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 59 — 2026-12-05（应用详情版本历史移动卡片）
 
@@ -965,7 +965,7 @@
 - 本轮未收口（进 Round 60）：
   - Releases 版本表仍桌面 Table；移动版本列表未分页；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 60 — 2026-12-05（应用详情版本追溯移动卡片）
 
@@ -976,7 +976,7 @@
 - 本轮未收口（进 Round 61）：
   - 移动卡片未接入 release deep-link 锚点滚动高亮；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 61 — 2026-12-05（版本追溯移动卡片深链高亮）
 
@@ -987,7 +987,7 @@
 - 本轮未收口（进 Round 62）：
   - 移动卡片未做自动滚动定位（依赖页面层 id）；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 62 — 2026-12-05（版本历史移动分页）
 
@@ -997,7 +997,7 @@
 - **验证**：tsc/size 绿；全量 admin-web **492 files / 3,836 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
 - 本轮未收口（进 Round 63）：
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码提交待交付复核。
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ### Round 63 — 2026-12-05（应用详情移动化后完整守卫）
 
@@ -1008,6 +1008,17 @@
   - Release 深链自动滚动定位视觉复核；
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 64 — 2026-12-05（任务详情执行记录移动卡片）
+
+- 输入：TaskDetailPage 执行记录 Tab scroll.x=960，390 横向滚动。
+- 结果（Round 64 收口，2 个代码提交 `9646fe8f` / `63c7e325`）：
+  - ExecutionsTab ≤768 复用 ExecMobileCard，状态映射与产物归属选择同源；桌面 Table 原样。
+  - `/tasks/:id` gate 补 `executions` 词条单元，修复 i18n 路由覆盖（24 passed）。
+- **验证**：task-detail-artifact-ownership 3 passed；全部 task-detail 12 files/41 tests；tsc/size 绿；全量 admin-web **492 files / 3,837 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 65）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
 
 ## 5. 模块后续队列（滚动维护）
 

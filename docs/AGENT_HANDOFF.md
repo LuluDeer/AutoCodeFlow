@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 44 轮 · 任务详情执行记录移动卡片）
+
+**为什么是这一轮**：`TaskDetailPage` 的「执行记录」Tab 仍用 `scroll.x=960` 桌面 Table（任务名/状态/开始时间等关键列），390 下需横向滚动；执行记录是值班手机最常看的页面之一。
+
+**功能（`9646fe8f`）**
+- `task-detail/ExecutionsTab.tsx` 接入 `useIsMobile()`：
+  - ≤768 复用现有 `ExecMobileCard`（任务名/状态 Badge/触发/执行器/时间/错误摘要/终止/详情），状态映射由 `STATUS_LABEL` + `EXECUTION_BADGE_STATUS` 组合；
+  - 卡片 checkbox 同步 `selectedExecId`，产物块归属仍按选中行（翻页重置语义不变）；
+  - 底部 Pagination 复用 `execPage`/`EXEC_PAGE_SIZE`/`onExecPageChange`；
+  - 桌面 Table（含 radio rowSelection）原样。
+- `task-detail-artifact-ownership.test.tsx` 增加移动卡片用例，测试 render 包 MemoryRouter（Link 需要）。
+- `router.tsx` 的 `/tasks/:id` gate 补 `executions` 词条单元：ExecMobileCard 引入 `execs.*` 键，否则进页面会闪 raw key（i18n-route-units 24 passed）。
+
+**验证**
+- `task-detail-artifact-ownership.test.tsx` **3 passed**；全部 `task-detail-*` **12 files / 41 tests passed**；`i18n-route-units` **24 passed**；`tsc -b` exit 0。
+- `check-size-caps` 3101 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,837 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- ExecutionsPage 已有独立移动卡片；本页复用时未重复实现批量选择（任务详情按产物归属单选）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **118 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 43 轮 · 应用详情移动化后完整守卫）
 
 **为什么是这一轮**：R37–42 连续对 ApplicationDetail 的 Tasks / DeploymentEvents / VersionHistory / Releases 做移动化与分页，涉及多处源码文本守卫和体量棘轮；本轮在同一工作树重跑完整 `test:guards:repo`，确认没有累积性守卫漂移，再进入下一功能切片。
