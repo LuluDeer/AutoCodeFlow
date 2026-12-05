@@ -86,4 +86,14 @@ describe('ExecutionsTab 产物归属', () => {
     expect(document.querySelector('.ant-table')).toBeNull();
     expect(within(list).getAllByTestId('executions-mobile-card').length).toBe(2);
   });
+
+  it('移动卡片勾选第二行切换产物归属', async () => {
+    setViewportMobile(true);
+    renderTab();
+    const list = await screen.findByTestId('task-executions-mobile-list');
+    const checkboxes = within(list).getAllByRole('checkbox');
+    expect(checkboxes.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(checkboxes[1]);
+    await waitFor(() => expect(screen.getByTestId('artifacts-exec').textContent).toBe('exec-22'));
+  });
 });
