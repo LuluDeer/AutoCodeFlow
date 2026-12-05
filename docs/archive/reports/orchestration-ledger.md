@@ -1030,6 +1030,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 测试提交待交付复核。
 
+### Round 66 — 2026-12-05（API Keys 设置移动卡片）
+
+- 输入：设置区 API Keys 表 scroll.x=1036，390 横向滚动。
+- 结果（Round 66 收口，2 个代码提交 `6db90614` / `119fee13`）：
+  - 新增 ApiKeysMobileList（复用 columns.render），ApiKeysSettings ≤768 卡片、桌面 Table 原样；新增 apiKeys.empty 词条与移动用例。
+  - `119fee13`：同步 ui09-mobile-round3-admin 的旧 API Keys 两列隐藏断言为 apikey-mobile-list。
+- **验证**：api-keys-settings 7 passed；i18n 4113/5104；size 3102 文件；全量 admin-web **492 files / 3,839 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 67）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

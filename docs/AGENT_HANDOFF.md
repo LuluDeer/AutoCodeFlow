@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 46 轮 · API Keys 设置移动卡片）
+
+**为什么是这一轮**：设置区 API Keys 表 `scroll.x=1036`，390 下名称/Scope/操作等列需要横向滚动；API Key 管理是 CI/CD 接入的安全入口，移动端应可直接查看前缀/状态并吊销/删除。
+
+**功能（`6db90614`）**
+- 新增 `settings/ApiKeysMobileList`：
+  - 按桌面 `columns` 逐列复用 `render`（名称、keyPrefix、Scope、过期、最后使用、状态、吊销/删除）；
+  - `data-testid="apikey-mobile-list"`；loading PageSkeleton cards、Empty；无请求/动作复制。
+- `ApiKeysSettings` 接 `useIsMobile()`：≤768 卡片、桌面 Table（`apikey-table` / scroll.x 1036 / fixed right）原样。
+- 新增 `apiKeys.empty` zh/en 词条；`api-keys-settings.test.tsx` 增加移动用例。
+
+**验证**
+- `api-keys-settings.test.tsx` **7 passed**；`ui09-mobile-round3-admin.test.tsx` 同步 API Keys 移动断言（26 passed）；`tsc -b` exit 0；`lint:i18n` exit 0（静态键 4113 / zh-en 5104）。
+- `check-size-caps` 3102 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,839 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 移动卡片按全部 columns 展示（含 `lastUsedAt`）；桌面 ui09 隐藏策略不变。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **123 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 45 轮 · 任务详情移动产物归属回归）
 
 **为什么是这一轮**：R44 移动执行卡片复用了 `ExecMobileCard` 的 checkbox，但此前只断言卡片渲染，没有钉死「勾选第二行 → 产物块切到该执行」这一移动端核心归属语义；补测试防止未来把 checkbox 与 `selectedExecId` 脱钩。
