@@ -1361,7 +1361,7 @@
       "id": "STC-079",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/design-audit-shard-b.ux.test.ts",
-      "specLine": 25,
+      "specLine": 27,
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
         "apps/admin-web/src/pages/AppDeploymentPage.tsx",
@@ -1376,7 +1376,8 @@
         "apps/admin-web/src/pages/settings/index.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
-        "apps/admin-web/src/index.css"
+        "apps/admin-web/src/index.css",
+        "apps/admin-web/src/pages/application-detail/TasksTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1392,7 +1393,8 @@
       "specLine": 29,
       "needle": "const APP = stripComments(readFileSync(join(SRC, 'pages/ApplicationDetailPage.tsx'), 'utf-8'));",
       "reads": [
-        "pages/ApplicationDetailPage.tsx"
+        "pages/ApplicationDetailPage.tsx",
+        "pages/application-detail/TasksTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
