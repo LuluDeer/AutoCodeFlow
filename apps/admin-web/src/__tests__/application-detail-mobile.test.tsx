@@ -268,4 +268,35 @@ describe('ApplicationDetailPage 关联任务 · 移动端卡片（≤768px）', 
     expect(within(list).getByRole('button', { name: '设为当前版本' })).toBeTruthy();
     expect(within(list).getByRole('button', { name: '下发到设备' })).toBeTruthy();
   });
+
+  it('移动版本追溯：版本表渲染卡片列表（复用 releases columns）', async () => {
+    setViewportMobile(true);
+    mockedApps.getReleases.mockResolvedValue({
+      data: [{
+        id: 'rel-1',
+        version: '1.1.0',
+        gitCommit: 'abcdef1234567890',
+        deploymentStatus: 'deployed',
+        triggerType: 'manual',
+        executorAddress: '10.0.0.1:3001',
+        deployedAt: '2026-09-07T08:00:00Z',
+        createdAt: '2026-09-07T08:00:00Z',
+        devices: [],
+        operator: 'root',
+        synthetic: false,
+        deploymentCount: 1,
+        status: 'released',
+        sourceDeploymentId: 'dep-1',
+      }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    } as never);
+    renderPage();
+    await screen.findAllByText('demo-app');
+    fireEvent.click(screen.getByText('版本追溯'));
+    const list = await screen.findByTestId('releases-mobile-list');
+    expect(within(list).getByText('1.1.0')).toBeTruthy();
+    expect(within(list).getByText('root')).toBeTruthy();
+  });
 });

@@ -51,6 +51,7 @@ import AppDeploymentPage from './AppDeploymentPage';
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
 import TasksTab from './application-detail/TasksTab';
 import DeploymentEventsMobileList from './application-detail/DeploymentEventsMobileList';
+import ReleasesMobileList from './application-detail/ReleasesMobileList';
 import VersionHistoryMobileList from './application-detail/VersionHistoryMobileList';
 import { useDeployModalData } from './application-detail/useDeployModalData';
 // R7/task-32：AI 子域提到页面级（依赖路由 id + 序号守卫），Tab 退化为渲染面。
@@ -1215,10 +1216,11 @@ function ReleasesTab({ resource, eventsResource, locator }: {
   const {
     rows, total, page, loading, error, truncated, retainedButTruncated, fetchReleases,
   } = resource;
+  const isMobile = useIsMobile();
 
   const hitKey = findDeployLocatorMatch(rows, locator);
   useEffect(() => { if (!loading && hitKey) scrollToSectionWhenReady(deploymentRowDomId(hitKey)); }, [loading, hitKey]);
-  const columns = [
+  const columns: ColumnsType<AppReleaseRow> = [
     {
       title: t('appDetail.col.version'), dataIndex: 'version', width: 150,
       render: (v: string | null, r: AppReleaseRow) => (
@@ -1403,6 +1405,17 @@ function ReleasesTab({ resource, eventsResource, locator }: {
         />
       )}
       <Card variant="borderless" extra={<Button icon={<ReloadOutlined />} size="small" onClick={() => fetchReleases(page)}>{t('appDetail.refresh')}</Button>}>
+        {isMobile ? (
+          <ReleasesMobileList
+            rows={rows}
+            columns={columns}
+            loading={loading}
+            page={page}
+            total={total}
+            onPageChange={(p) => void fetchReleases(p)}
+            emptyText={t('appDetail.releases.empty')}
+          />
+        ) : (
         <Table<AppReleaseRow>
         rowKey={(r) => r.id ?? r.latestDeploymentId ?? `${r.version ?? 'unknown'}-${r.createdAt ?? 'none'}`}
         onRow={(r) => deployRowProps(r, hitKey, token.colorWarningBg)}
@@ -1416,6 +1429,7 @@ function ReleasesTab({ resource, eventsResource, locator }: {
         pagination={{ current: page, pageSize: 20, total, showTotal: (n) => t('appDetail.count', { count: n }), onChange: (p) => fetchReleases(p) }}
         locale={{ emptyText: t('appDetail.releases.empty') }}
         />
+        )}
       </Card>
       {/* R4（§4.1A）：事件流区块（不可变动作追溯）——锚点 id 供截断告警条跳转 */}
       <div id="app-deployment-events">
