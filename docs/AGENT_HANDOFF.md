@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 131 轮 · 限流绕桶修复 + QA-08 全量回滚演练）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 限流配置审计 | `audit-throttle-config`：抽查 15 处档位全一致、白名单 10 路由无过期，**1 真实安全缺陷** —— RT-LOG 白名单正则仅尾部锚定，把 `/api/tasks/executions/:id/logs`（JWT 人操作面）误划机器面，可换 `x-executor-address` 头换桶绕过；改起始锚定 `^/(?:api/)?executions/...` + 反证（回退旧正则即红：tracker 从 IP 变成 executor:xxx） | guard.ts + spec（21+10 passed） |
+| 回滚演练审计 | `audit-revert-drill`：**QA-08 drill 只 revert 最新 1 条**（0206-AddAgentSessionReviewDedup 的 down 从未真跑，其 SHA256 回填+partial index DROP 未演练）→ 新增 nightly「revert ALL 163 migrations then re-run」步骤 + check-workflow-yaml 判据（循环包 migration:revert）；保留 PR/push 单步 revert | ci.yml + check-workflow-yaml.mjs |
+| 包体积审计 | `audit-bundle-size`：8 近期新增组件全懒加载/守卫覆盖、零改动 —— first-paint 1.11MB（上界 1.95MB），重件（GlueEditor 2.7MB/LineChart 365KB）全留 lazy chunk；22+28 passed | 无 |
+
+**集成（lead 亲自处理）**
+- **shell-multibyte 守卫**：新增 CI 步骤里 `$total）` 裸变量紧跟中文括号（macOS bash 3.2 非 UTF-8 locale 下变量吞多字节首字节 → unbound variable）→ `check-shell-multibyte --fix` 自动修 `${total}）`，76 文件 0 违规。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；throttler-whitelist/workflow-yaml/release-config/actions-pinned/shell-multibyte/size/STC 全绿。
+- 3 agent 中 2 个发现真实安全/CI 缺陷并修、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- `check-throttler-whitelist.mjs` 只校验尾部 `$`、不校验起始锚定——这类「共享尾部人操作面误划机器面」只能靠 spec 拦截；ADR-015 pull 60/min（实 600/min）文档陈旧。
+- QA-08 nightly 全量 revert 未本地端到端跑 163×（只结构验证），首次 nightly 可能暴露历史 down 潜伏缺陷；PR/push 仍只测最新 1 条。
+- 包体积上界 1.95MB 余量 0.84MB，中等新共享 chunk 可能累积需人工审阅。
+- 本地 `develop` 领先 `origin/develop` **263 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 129 轮 · 守卫补强三连）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

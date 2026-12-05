@@ -1602,6 +1602,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；cli/renderer/parity/size/STC 全绿。
 - 本轮未收口（进 Round 149）：CLI 子命令级 flag 盲区；Web Storage 动态键漏报；CI flow-map/跨 workflow 边界；本地 develop 未 push。
 
+### Round 151 — 2026-12-06（限流绕桶修复 + QA-08 全量回滚演练）
+
+- 输入：3 个并行 agent（限流配置 / 回滚演练 / 包体积）。
+  - `audit-throttle-config`：15 处档位一致，1 真实安全缺陷（RT-LOG 正则仅尾部锚定致人操作面换头绕桶）→ 起始锚定+反证（21+10 passed）。
+  - `audit-revert-drill`：QA-08 drill 只 revert 最新 1 条（0206 down 从未真跑）→ nightly 全量 163 down/up + workflow-yaml 判据。
+  - `audit-bundle-size`：8 组件全懒加载零改动（first-paint 1.11MB/上界 1.95MB）。
+- 集成：shell-multibyte —fix 修 `$total）`→`${total}）`（macOS bash 3.2 陷阱）。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/workflow/release/actions/shell/size/STC 全绿。
+- 本轮未收口（进 Round 151）：throttler 守卫不校验起始锚定；nightly 全量 revert 未本地端到端；包体积余量；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
