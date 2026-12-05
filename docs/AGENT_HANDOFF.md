@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 61 轮 · 并行编排：版本列表 + 两审计）
+
+**编排（用户要求「高效并行编排」）**：lead 定位/切分/集成，一次并行 3 个独立 agent，各自 CodeGraph 先探查、自验证、精确边界、禁 commit，且「现状已正确就不为改而改」：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 任务详情版本历史 Drawer「版本列表」移动化 | `feat-version-list-mobile`：新增 VersionListMobile，复用 buildVersionColumns 同一份 render 与勾选对比语义（按点击顺序 append 保 from/to），抽屉 ≤768 卡片、桌面 Table 原样 | `VersionListMobile.tsx` + `TaskDetailPage.tsx` + 测试（6 passed） |
+| python 数值契约（TTL / pull 吞吐）审计 | `audit-py-numeric-contract`：**一致无漂移**（python config.py 与 admin 契约同为 30d 上限、parseInt 前缀、钳[1,30]；pull 退避与 node 同源），已有测试充分，零改动 | 无（TTL spec 21 passed、pull parity 188 passed） |
+| CLI/SDK 文档真实性审计 | `audit-sdk-docs`：**文档与代码一致、守卫全绿**（MCP 63 工具双向零差集；CLI 74 命令/19 flag 零幻觉；SDK 63 围栏），零改动 | 无（守卫 check:cli-doc / check:sdk-docs-truthfulness / test:mcp-tool-surface 全 exit 0） |
+
+**集成验收（lead）**
+- 逐文件审 diff：版本卡片复用桌面列 render、勾选顺序与 diff from/to 语义一致，无逻辑分叉；baseline 未改（TaskDetailPage 1017/1003 ≤ 1039/1012）。
+- 全量 admin-web：`npm run build` + vitest **493 files / 3,849 passed / 1 skipped，全绿**。
+- 完整 `test:guards:repo`：**143/143 段全绿**；19×2 路由烟测 exit 0；`test:docs` exit 0。
+- 3 个审计/功能 agent 中 2 个诚实报告「无需改动」，避免无意义 diff。
+
+**没做/留给下一轮**
+- SDK 文档 `mcp-tools.md` 参数概要列仍有 informal 简写（v1/v2 vs versionId1/2、appId vs applicationId 等），按「极小改动」边界未改；如需参数级机器精确可另开切片。
+- 本地 `develop` 领先 `origin/develop` **150 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 60 轮 · 并行编排三切片）
 
 **编排方式（用户要求「高效一点编排 agent」）**：lead 只做定位/切分/集成验收，一次并行派 3 个独立 agent，各自 CodeGraph 先探查、自验证、精确文件边界、禁止 commit：

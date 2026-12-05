@@ -1184,6 +1184,18 @@
   - 版本历史抽屉「版本列表」仍桌面 Table；
   - 本地 develop 未 push；1 集成提交待交付复核。
 
+### Round 81 — 2026-12-05（并行编排：版本列表 + 两审计）
+
+- 输入：延续并行编排模式，lead 定位/切分/集成，一次 3 个独立 agent。
+  - `feat-version-list-mobile`：Drawer 版本列表 ≤768 卡片，复用 buildVersionColumns 与勾选对比语义；TaskDetailPage 1017/1003 ≤ 1039/1012。
+  - `audit-py-numeric-contract`：python TTL/pull 契约一致、测试充分，零改动（TTL 21 + pull 188 passed）。
+  - `audit-sdk-docs`：CLI/SDK/MCP 文档与代码一致、守卫全绿，零改动。
+- 集成提交 `1dc32965`：3 files（+161/-1）。
+- **验证**：全量 493 files/3,849 passed；guard 143/143；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 82）：
+  - mcp-tools.md 参数概要列 informal 简写（如需参数级精确另开切片）；
+  - 本地 develop 未 push；1 集成提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
