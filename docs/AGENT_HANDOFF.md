@@ -13,6 +13,32 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 36 轮 · 应用详情任务 Tab 移动卡片）
+
+**为什么是这一轮**：R35 基线/守卫全绿后，`ApplicationDetailPage` 的 TasksTab 仍是桌面 Table（virtual + scroll.y=400），390 下除任务名外列被挤压；页面本身已顶体量棘轮，必须外提组件才能安全移动化。
+
+**功能（`0ab56bf2`）**
+- 将 `TasksTab` 完整外提到 `pages/application-detail/TasksTab.tsx`：
+  - 桌面 Table `virtual` / `scroll.y=400` / 服务端分页 pageSize=20 原样；
+  - `buildTaskColumns(t)` 唯一列定义，移动卡片逐格复用 `render`（任务名 Link/状态 Badge/触发 Tag/运行时 Tag）；
+  - ≤768 `app-detail-tasks-mobile-list` 卡片 + Pagination；错误/空态/加载语义保持。
+- `ApplicationDetailPage` 只 import 新组件，页面 nonComment 1376→**1299**（baseline 1376）、function 330→**248**。
+- 两处源码型守卫（D-P2-02b / D-P2-10 / UX-05①④）随实现迁移改读 `TasksTab.tsx`，没有放宽断言。
+
+**验证**
+- `application-detail-mobile.test.tsx` **4 passed**；8 个相关 application-detail 测试 **51 passed**；`tsc -b` exit 0。
+- 真栈 390/768：mobile list、`.ant-table` 0、任务 Link/运行中/Cron/Python 可见、页面溢出 0；1440 桌面表、mobile list 不存在。截图 `fix-appdetail-tasks-390.png` / `-768.png` / `-1440.png`。
+- 体量：ApplicationDetailPage 1299/248（≤1376/330）；TasksTab 210/72；`check-size-caps` 3098 文件 exit 0。
+- 新增测试后 atlas admin-web 文件数 477→478，已同步 `docs/atlas/07-testing/README.md`，`check:atlas-counts` exit 0。
+- admin-web 全量 vitest：**492 files / 3,832 passed / 1 skipped（全绿，build 后）**。
+- `check:source-text-contracts` 修复：**61/61 自检通过、144 条登记**（STC-079/080 reads 补 `pages/application-detail/TasksTab.tsx`，STC-079 specLine 25→27）。
+
+**没做/留给下一轮**
+- ApplicationDetailPage 的 VersionHistory / Releases / DeploymentEvents 仍为桌面 Table（下一批切片）。
+- 769–819 中间宽度未逐档验证。
+- 完整 guard：**143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+- 本地 `develop` 领先 `origin/develop` **103 个提交**（本轮 4 个：1 代码 + 1 守卫登记 + 2 docs），未 push。
+
 ## 本次交接（2026-12-05 第 35 轮 · 注册中心移动分页回归 + 完整守卫）
 
 **为什么是这一轮**：R24 的 Registry 移动卡片分页只有实现没有直接回归用例；本轮补 21 包分页断言，并在 R31–34 的移动化改动后重跑完整守卫链，确认没有守卫回归。

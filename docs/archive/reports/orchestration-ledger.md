@@ -872,7 +872,7 @@
 - 本轮未收口（进 Round 51）：
   - 移动卡片不展示 runMode/deployedAt 次要列；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
 
 ### Round 51 — 2026-12-05（项目详情最近失败/活动移动卡片）
 
@@ -909,7 +909,7 @@
 - 本轮未收口（进 Round 54）：
   - 移动卡片整卡点击未接入；
   - 769–819 中间宽度未逐档验证；
-  - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
 
 ### Round 54 — 2026-12-05（执行器详情移动卡片整卡点击）
 
@@ -932,6 +932,18 @@
   - ApplicationDetailPage 多张桌面 Table 未移动化；
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 56 — 2026-12-05（应用详情任务 Tab 移动卡片）
+
+- 输入：`ApplicationDetailPage` TasksTab 桌面 Table virtual/scroll.y=400，390 列被挤压；页面已顶体量棘轮。
+- 结果（Round 56 收口，1 个代码 + 1 守卫登记 + 2 docs 提交 `0ab56bf2` / `37d48c15` / `4d69f0f9`）：
+  - `TasksTab` 外提到 `pages/application-detail/TasksTab.tsx`，桌面行为保留、≤768 卡片复用列 render；ApplicationDetailPage 1299/248 降于 baseline 1376/330。
+  - D-P2-02b / D-P2-10 / UX-05 源码守卫随实现迁移读新文件，断言未放宽。
+- **验证**：application-detail-mobile 4 passed + 相关 8 files/51 tests；真栈 390/768/1440；size 3098 文件；全量 admin-web **492 files / 3,832 passed / 1 skipped（build 后，全绿）**；`check:source-text-contracts` 61/61 自检、144 条登记；完整 guard **143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+- 本轮未收口（进 Round 57）：
+  - VersionHistory/Releases/DeploymentEvents 仍为桌面 Table；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
 
 ## 5. 模块后续队列（滚动维护）
 
