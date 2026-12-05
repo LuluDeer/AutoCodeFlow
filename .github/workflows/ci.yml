@@ -2078,6 +2078,17 @@ jobs:
       # 自检，无需网络与 admin-api；bash 在 ubuntu runner 原生可用。
       - name: install.sh artifact sha256 selftest (E-P2-P6)
         run: bash scripts/install-artifact-sha256.selftest.sh
+      # ── Tier A（fix-ci-remainder 审计 / ci-chain-parity 补接线）────────────
+      # 这 3 段此前挂在 scripts/ci-chain-parity-guard.mjs 的 EXEMPTIONS 下
+      # （理由「辅助库自检、CI 无独立调用者」）。上轮 fix-ci-remainder 审计评为
+      # Tier A：有检出力、零依赖、秒级，应补 CI 调用者。补上后 EXEMPTIONS 同步删这 3 条，
+      # 否则陈旧豁免 ⇒ 红。三段均为已存在的 npm script，不引入新依赖 / action。
+      - name: Private-IP judge selftest (Tier A)
+        run: npm run check:private-ip
+      - name: Strip-comments + regex-literal selftest (Tier A)
+        run: npm run check:strip-comments
+      - name: Health-snapshot selftest (Tier A)
+        run: npm run test:health-snapshot-selftest
 
   # ── A4（DEEP_REVIEW §七）：消费方路由面快照守卫（零依赖 node 脚本）──────
   # mcp-server 与 acf-cli 各自硬编码 70+ 条 admin-api 路由字符串，与 openapi

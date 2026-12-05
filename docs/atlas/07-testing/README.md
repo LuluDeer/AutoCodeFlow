@@ -1,11 +1,12 @@
 # 测试体系总览
-> 所属: docs/atlas/07-testing · 最后核对: 2026-12-02 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-05 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
 
 > **本页数字由 `node scripts/check-atlas-counts.mjs --update` 机械维护**（它只改数字、不动文字）。
 > 判据带 **±5% 容差**（`--tolerance`，默认 5%；`--tolerance 0` 恢复旧的精确相等）：偏差超容差才红。
 > 另有两条独立判据：**表格 ↔ 命令旁必须精确相等**（文档内部自洽，永不放宽）；
 > **单调指标（spec 文件数 / 用例数）不得大于现场值**（领先于现实只能是编的）。
 > ⇒ 新增几十个 spec **不会**让本页红；把 7,000 写成 700 才会。
+> **表头日期口径**：`规模（2026-12-05 人工复核）` 中的日期是**最近一次人工复核日**；数字由 `check:atlas-counts` 守卫持续核对、`--update` 机械写入（只动数字不动文字），不随该日期单独采样。下方复核命令段的「采样时点 2026-11-25」是静态点数的口径说明（工作区在动、以命令输出为准），不是复核日。
 
 ## 测试金字塔（各层定位）
 
@@ -21,7 +22,7 @@
             └─────────────────────────────┘
 ```
 
-| 层 | 位置 | 规模（2026-11-25 静态核实） | 运行命令 |
+| 层 | 位置 | 规模（2026-12-05 人工复核） | 运行命令 |
 |---|---|---|---|
 | admin-api 单测 | `apps/admin-api/src/**/__tests__`（633 个 `*.spec.ts`） | jest，`it/test` 9361 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（6 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |

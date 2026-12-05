@@ -24,8 +24,13 @@
  * 只展开 `npm|pnpm|yarn run`；`npm test` 别名不展开（方向是「少匹配」，宁可误红）。
  * `$GITHUB_WORKSPACE/` / `./` 前缀归一；深度上限 10 + 按 script 名环检测。
  *
- * ## 豁免（EXEMPTIONS，只有上轮确认的 5 段辅助库自检）
+ * ## 豁免（EXEMPTIONS，只保留 2 段边际价值低的辅助库自检）
  *
+ * 上轮确认的 5 段里，check:private-ip / check:strip-comments /
+ * test:health-snapshot-selftest 经 fix-ci-remainder 审计评为 Tier A（有检出力、
+ * 零依赖、秒级），已在 ci.yml 的 check-migrations job 补 CI 调用者并从本表删除；
+ * 余下 check:guard-harness（纯 selftest harness 自身）与 test:dev-supervisor
+ * （4.18s，涉及 ps/信号，共享 runner 轻微抖动风险）保留豁免。
  * 每条**必须**带 `owner` / `reviewBy` / `reason`；`reviewBy` 过期 ⇒ 红（腐烂即红）；
  * 豁免段一旦有了 CI 调用者 ⇒ 陈旧豁免 ⇒ 红（逼人删掉它）。
  * `ACF_CI_CHAIN_PARITY_EXEMPTIONS`（JSON 环境变量）**仅给 `--selftest` 注入夹具用**，
@@ -53,31 +58,13 @@ const WORKFLOWS_REL = ".github/workflows";
 const MAX_DEPTH = 10;
 const ENV_EXEMPTIONS = "ACF_CI_CHAIN_PARITY_EXEMPTIONS";
 
-/** 上轮 audit 确认的 5 段辅助库自检（CI 无独立调用者，本地 chain 覆盖即可）。 */
+/** 上轮 audit 确认保留的 2 段辅助库自检（CI 无独立调用者，本地 chain 覆盖即可）。 */
 export const EXEMPTIONS = {
   "check:guard-harness": {
     owner: "guard-ci-chain-parity",
     reviewBy: "2027-03-05",
     reason:
       "scripts/lib/guard-selftest.selftest.mjs 是 selftest harness 自身的离线自检（退出码/文本断言/夹具清理），不是独立判据；每个用它的守卫已在 CI 间接执行 harness。",
-  },
-  "check:private-ip": {
-    owner: "guard-ci-chain-parity",
-    reviewBy: "2027-03-05",
-    reason:
-      "scripts/lib/private-ip.selftest.mjs 是私网判定共用库的纯函数自检，判据本体由调用它的 SSRF 守卫在 CI 覆盖。",
-  },
-  "check:strip-comments": {
-    owner: "guard-ci-chain-parity",
-    reviewBy: "2027-03-05",
-    reason:
-      "scripts/lib/strip-comments.selftest.mjs + regex-literal.selftest.mjs 是注释剥离/正则字面量共用库自检，判据本体由调用它们的守卫在 CI 覆盖。",
-  },
-  "test:health-snapshot-selftest": {
-    owner: "guard-ci-chain-parity",
-    reviewBy: "2027-03-05",
-    reason:
-      "scripts/health-snapshot.selftest.mjs 是健康快照格式的离线夹具自检；主判据 health-snapshot.mjs 已在 CI 被调用。",
   },
   "test:dev-supervisor": {
     owner: "guard-ci-chain-parity",
@@ -494,7 +481,7 @@ export function run({ root = REPO_ROOT, env = process.env, today } = {}) {
 const SELF = fileURLToPath(import.meta.url);
 const EXEMPT_NAMES = Object.keys(EXEMPTIONS);
 
-/** 夹具：5 个豁免段恒定在链里 + 自定义段；脚本文件不真实存在（判据只看文本）。 */
+/** 夹具：2 个豁免段恒定在链里 + 自定义段；脚本文件不真实存在（判据只看文本）。 */
 function fixtureFiles({ steps = [], scripts = {}, stepsYaml, extraFiles = {}, exemptScripts = {} } = {}) {
   const allSteps = [
     ...EXEMPT_NAMES.map((n) => `npm run ${n}`),
@@ -568,7 +555,7 @@ export function selftest() {
 
   // ① 正例：4 种覆盖形态全绿（文件直调 / npm 闭包 / working-directory eslint / 子项目 wrapper）
   subprocess(
-    "① 正例：四种调用形态 + 5 豁免 → 绿",
+    "① 正例：四种调用形态 + 2 豁免 → 绿",
     fixtureFiles({ ...HAPPY, scripts: { ...HAPPY.scripts, proxy: "node scripts/wrapper-proxy.mjs" } }),
     { code: 0, contains: ["✔ chain 每段在 CI 都有调用者"] },
   );
