@@ -226,6 +226,30 @@ PROTOCOL_NETWORK_POLICY = json.loads(r"""
       ],
       "allowedUnderPrivateNetwork": false,
       "$comment": "**R2-1/R5（2026-11-04，Lead 裁定 Q-A ①）新增本类。**\n\n## 为什么必须显式登记（此前是「契约沉默区」⇒ 两侧各自解释 ⇒ 可利用绕过）\n\n契约此前**没有**这一类 ⇒ 两侧对同一形态给出**相反结论**：\n  · **executor-node**（`src/lib/ssrf-guard.ts` 的 `classifyRestrictedIpv6`）：映射形态**一律归 `reserved` ⇒ 拒绝**；\n  · **executor-python**（`apps/executor-python/network_policy.py`）：按 `ipaddress` 的 `ipv4_mapped` **还原成 IPv4 后按 IPv4 属性判** ⇒ `::ffff:8.8.8.8` 判成公网**放行**。\n\n⇒ 两侧对**同一形态**给出相反结论（node 拒 / python 放行）⇒ 「同一份载荷在两台执行器上一个跑一个拒」。\n\n## 本类的规则（Lead 裁定：**完全按内嵌 IPv4 判定**）\n\n把 `::ffff:<IPv4>` 的内嵌 IPv4 取出来，按 `addresses` 里**那七类**的规则判：\n  · 内嵌 `169.254.169.254`（云元数据）⇒ `linkLocal` ⇒ **拒**（任何开关状态下）\n  · 内嵌 `127.0.0.1` ⇒ `loopback` ⇒ **拒**\n  · 内嵌 `100.64.0.1` ⇒ `cgnat` ⇒ **拒**\n  · 内嵌 `10.0.0.1` ⇒ `privateIPv4` ⇒ 开关**开启**时放行（与裸 `10.0.0.1` 同档）\n  · 内嵌 `8.8.8.8`（**公网**）⇒ 不属七类 ⇒ **放行**\n\n⇒ **本类不是「第八个受限类别」，而是「映射形态的解析规则」**：内嵌 IPv4 属哪一类就用哪一类；内嵌是**公网**则放行。本类在 `addresses` 里的 `allowedUnderPrivateNetwork: false` 表示**「映射形态本身」不构成一个独立的白名单豁免** —— 它只是解析规则。\n\n## ⚠️ 与 node 现状的差异（**本批要改的是 python，不是 node**）\n\nnode 现口径 = 映射形态**一律归 `reserved`** ⇒ 连内嵌公网（`::ffff:8.8.8.8`）也拒。本契约取「**完全按内嵌 IPv4 判定**」⇒ **内嵌公网放行**。⇒ **两侧都要改**：node 的 `classifyRestrictedIpv6` 要把映射形态改为「按内嵌 IPv4 分类」（不再一律 `reserved`）；python 侧**保持**其现有判定（它本来就是按内嵌 IPv4 判）⇒ **python 运行时行为不变**。\n\n⇒ **净行为变更只有一处**：node 侧 `::ffff:8.8.8.8` 由**拒**变**放行**（内嵌公网）；`::ffff:169.254.169.254` 等受限内嵌在两侧**本就都拒**（node 一律 reserved、python 按 linkLocal 判）⇒ **无变化**。"
+    },
+    "ipv4Compatible": {
+      "description": "IPv4-compatible IPv6（`::/96`，十六进制内嵌写法）—— 形态解析规则：按内嵌 IPv4 判定。本矩阵覆盖：`::7f00:1`（内嵌 127.0.0.1 ⇒ loopback，恒拒）、`::0a00:0001`（内嵌 10.0.0.1 ⇒ privateIPv4，仅开关放行）。",
+      "examples": [
+        "::7f00:1",
+        "::0a00:0001"
+      ],
+      "$comment": "本轮只登记**受限向量**：内嵌公网样本（如 `::0808:0808`）在 node 侧走 `embedded() ?? reserved` ⇒ 恒拒，而 admin 修复后按内嵌 IPv4 判 ⇒ 放行；该保守程度差异由 lead 裁决本轮不统一，故不入矩阵（避免把已知分歧变成守卫红）。本条**不写** `allowedUnderPrivateNetwork`（一个布尔表达不了同一形态内不同例子的结论差异），期望类别逐条写在 description，与 `ipv4Mapped` 同属形态解析规则。"
+    },
+    "nat64": {
+      "description": "NAT64 翻译前缀（`64:ff9b::/96`）—— 形态解析规则：按内嵌 IPv4 判定。本矩阵覆盖：`64:ff9b::7f00:1`（内嵌 127.0.0.1 ⇒ loopback，恒拒）、`64:ff9b::0a00:1`（内嵌 10.0.0.1 ⇒ privateIPv4，仅开关放行）。",
+      "examples": [
+        "64:ff9b::7f00:1",
+        "64:ff9b::0a00:1"
+      ],
+      "$comment": "同 `ipv4Compatible`：只登记受限向量；内嵌公网样本的本轮口径分歧见 lead 裁决，不入矩阵；不写 `allowedUnderPrivateNetwork`。"
+    },
+    "sixtofour": {
+      "description": "6to4 前缀（`2002::/16`，内嵌 IPv4 在高 32 位）—— 形态解析规则：按内嵌 IPv4 判定。本矩阵覆盖：`2002:7f00:1::`（内嵌 127.0.0.1 ⇒ loopback，恒拒）、`2002:0a00:1::`（内嵌 10.0.0.1 ⇒ privateIPv4，仅开关放行）。",
+      "examples": [
+        "2002:7f00:1::",
+        "2002:0a00:1::"
+      ],
+      "$comment": "同 `ipv4Compatible`：只登记受限向量；内嵌公网样本的本轮口径分歧见 lead 裁决，不入矩阵；不写 `allowedUnderPrivateNetwork`。"
     }
   },
   "categories": {
