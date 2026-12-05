@@ -148,8 +148,11 @@ function makeHarness(
   };
   const moduleRef = {
     get: (token: unknown) => {
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AgentSessionService) return sessions;
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AgentApprovalsService) return approvals;
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AuditService) return audit;
       return null;
     },
