@@ -92,7 +92,7 @@
 | 命令 | 作用 | 关键选项 |
 |---|---|---|
 | `executor list` | 执行器列表 | `--json` |
-| `executor get <id>` | 详情（配置/状态/指标） | — |
+| `executor get <id>` | 详情（配置/状态/指标） | `--json` |
 | `executor rotate <nameOrId>` | 轮换 token（ADMIN；新 token 只显示一次） | `--reason`（≤200 字符入审计）；**需 `-y/--yes`**（不可逆且 token 只回显一次） |
 | `executor offline <nameOrId>` | 标记离线（ADMIN；不打断运行中任务，用于崩溃残留） | — |
 
@@ -162,7 +162,7 @@
 | 命令 | 作用 | 关键选项 |
 |---|---|---|
 | `acf template list` | 列出任务模板 | `--json` |
-| `acf template use <id>` | 用模板实例化任务 | `--name` `--params '<json>'` |
+| `acf template use <id>` | 用模板实例化任务 | `--name` `--body '<json>'` |
 
 ## 常见坑
 

@@ -24,6 +24,17 @@
  * 只展开 `npm|pnpm|yarn run`；`npm test` 别名不展开（方向是「少匹配」，宁可误红）。
  * `$GITHUB_WORKSPACE/` / `./` 前缀归一；深度上限 10 + 按 script 名环检测。
  *
+ * ## 附加判据（同一 workflow 闭包内产物 parity / needs 目标）
+ *
+ *   ④ `actions/download-artifact` 的**静态** `with.name` 必须在本 workflow 的
+ *      `actions/upload-artifact` 静态 `with.name` 集合里 —— 未来拼写漂移自动红；
+ *   ⑤ job 的 `needs` 目标必须指向本 workflow 已定义的 job —— 防悬空。
+ *
+ * ④/⑤ 与本脚本①~③**共用 script 名 + CI caller**（`npm run check:ci-chain-parity`），
+ * 不往 chain 加新段 —— 本守卫自己就是 chain 末段，新增段会自指红。
+ * 表达式名（`${{ }}`）/ 跨 workflow run 下载（`workflow:` / `run_id:`、非 actions 下载 action）/
+ * 无静态 name 一律跳过；保守方向是「少判，不误红」。
+ *
  * ## 豁免（EXEMPTIONS，只保留 2 段边际价值低的辅助库自检）
  *
  * 上轮确认的 5 段里，check:private-ip / check:strip-comments /
@@ -273,6 +284,151 @@ export function execSignatures(text, dir0, root, baseScripts, seen = new Set()) 
 
 const sigKey = (sig) => `${sig.dir}|${sig.exe}`;
 
+// ─────────────── workflow 内产物 parity / needs 目标（同一 workflow 闭包） ───────────────
+
+/** YAML 行缩进（空格数）。 */
+const yamlIndent = (line) => line.length - line.trimStart().length;
+
+/**
+ * 单 workflow 自洽判据（纯文本，不跑 CI）：
+ *   ① `actions/download-artifact` 的**静态** `with.name` 必须在本 workflow 的
+ *      `actions/upload-artifact` `with.name` 集合里 —— 拼写漂移即刻红；
+ *   ② job 的 `needs` 目标必须指向**本 workflow 已定义**的 job —— 防悬空。
+ *
+ * 保守跳过（宁可少判，不误红）：
+ *   - name 含 `${{`（表达式名静态不可解析，如 admin-web-ux-e2e-${{ matrix.mode }}）；
+ *   - 非 `actions/download-artifact` 的下载 action（跨 workflow run 的外部消费）；
+ *   - `with:` 里出现 `workflow:` / `run_id:` / `run-id:`（跨 run 下载，名字不归本 workflow）；
+ *   - download 没有静态 `name:`（下载全部 / pattern:，无可比名字）；
+ *   - `needs` 里的表达式同跳（GitHub 实际不允许，留作防御）。
+ *
+ * 返回 { problems, uploads, downloads, jobs, needs }：problems 是**违规**（红），
+ * 不是判据瞎了；结构错误（workflow 目录读不到）由 analyze.problems 负责。
+ */
+export function checkWorkflowArtifactParity(yamlText, rel = "") {
+  const lines = stripYamlComments(yamlText).split(/\r?\n/);
+  const where = (lineNo) => `${rel || "workflow"}:${lineNo}`;
+  const problems = [];
+  const uploads = new Set();
+  const downloads = [];
+  const jobs = new Set();
+  const needs = [];
+
+  // step 边界：uses 行向上找最近的 `^\s*- `（可能就是 uses 行自身），
+  // 向下找首个缩进回退行。with: 与 uses: 同缩进，with.name 再深一级。
+  const stepBounds = (idx, ind) => {
+    let start = idx;
+    for (let j = idx - 1; j >= 0 && j >= idx - 30; j -= 1) {
+      if (lines[j].trim() === "") continue;
+      if (yamlIndent(lines[j]) >= ind) continue;
+      if (/^\s*-\s/.test(lines[j])) start = j;
+      break;
+    }
+    let end = lines.length;
+    for (let j = idx + 1; j < lines.length; j += 1) {
+      if (lines[j].trim() === "") continue;
+      if (yamlIndent(lines[j]) < ind) {
+        end = j;
+        break;
+      }
+    }
+    return [start, end];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /^\s*uses:\s*actions\/(upload|download)-artifact(?:@\S+)?\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const kind = m[1];
+    const ind = yamlIndent(lines[i]);
+    const [start, end] = stepBounds(i, ind);
+    let name = null;
+    let external = false;
+    let withIdx = -1;
+    for (let j = start; j < end; j += 1) {
+      if (yamlIndent(lines[j]) === ind && /^with:\s*$/.test(lines[j].trim())) {
+        withIdx = j;
+        break;
+      }
+    }
+    if (withIdx >= 0) {
+      for (let j = withIdx + 1; j < end; j += 1) {
+        const line = lines[j];
+        if (line.trim() === "" || yamlIndent(line) <= ind) continue;
+        const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line.trim());
+        if (!kv) continue;
+        if (kv[1] === "name") name = kv[2].trim().replace(/^["']|["']$/g, "");
+        if (/^(?:workflow|run[_-]?id)$/.test(kv[1])) external = true;
+      }
+    }
+    if (kind === "upload") {
+      if (name && !name.includes("${{")) uploads.add(name);
+      continue;
+    }
+    // download：只有「同 run + 静态名」才可比；其余一律跳过。
+    if (!name || name.includes("${{") || external) continue;
+    downloads.push({ name, line: i + 1 });
+  }
+
+  // jobs 定义 @`jobs:` 块内缩进 +2；needs @job 缩进 +4（标量 / [a,b] / 块列表）。
+  const jobsAt = lines.findIndex((l) => /^jobs:\s*$/.test(l));
+  if (jobsAt >= 0) {
+    const base = yamlIndent(lines[jobsAt]);
+    let cur = null;
+    for (let i = jobsAt + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (line.trim() === "") continue;
+      const ind = yamlIndent(line);
+      if (ind <= base) break;
+      const jm = ind === base + 2 ? /^([A-Za-z_][A-Za-z0-9_-]*):\s*$/.exec(line.trim()) : null;
+      if (jm) {
+        cur = jm[1];
+        jobs.add(cur);
+        continue;
+      }
+      if (!cur || ind !== base + 4) continue;
+      const nm = /^needs:\s*(.*)$/.exec(line.trim());
+      if (!nm || nm[1].includes("${{")) continue;
+      const raw = nm[1].trim();
+      let targets = [];
+      if (raw.startsWith("[")) {
+        targets = raw
+          .slice(1, raw.lastIndexOf("]"))
+          .split(",")
+          .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+          .filter(Boolean);
+      } else if (raw) {
+        targets = [raw.replace(/^["']|["']$/g, "")];
+      } else {
+        for (let j = i + 1; j < lines.length; j += 1) {
+          const next = lines[j];
+          if (next.trim() === "") continue;
+          if (yamlIndent(next) <= base + 4) break;
+          const item = /^-\s+(.+)$/.exec(next.trim());
+          if (!item) break;
+          targets.push(item[1].trim().replace(/^["']|["']$/g, ""));
+        }
+      }
+      needs.push({ job: cur, line: i + 1, targets });
+    }
+  }
+
+  for (const { name, line } of downloads) {
+    if (!uploads.has(name)) {
+      problems.push(
+        `${where(line)} 的 download-artifact 静态名 "${name}" 不在本 workflow 的 upload-artifact 名集合里（产物名漂移）`,
+      );
+    }
+  }
+  for (const { job, line, targets } of needs) {
+    for (const target of targets) {
+      if (!jobs.has(target)) {
+        problems.push(`${where(line)} job "${job}" 的 needs 目标 "${target}" 未在本 workflow 定义（悬空 needs）`);
+      }
+    }
+  }
+  return { problems, uploads: [...uploads], downloads, jobs: [...jobs], needs };
+}
+
 // ───────────────────────────── 核心分析 ─────────────────────────────
 
 /** 环境变量注入的豁免表（仅 selftest）；坏 JSON ⇒ 结构错误。 */
@@ -292,6 +448,8 @@ export function exemptionsFromEnv(env = process.env) {
  */
 export function analyze({ root = REPO_ROOT, exemptions = EXEMPTIONS, today } = {}) {
   const problems = [];
+  const artifactProblems = [];
+  const artifactFacts = { uploads: 0, downloads: 0, needs: 0 };
   let steps;
   let scripts;
   let wfNames = [];
@@ -318,7 +476,7 @@ export function analyze({ root = REPO_ROOT, exemptions = EXEMPTIONS, today } = {
   if (!Array.isArray(steps) || steps.length === 0) {
     problems.push(`${CHAIN_STEPS_REL} 缺 steps 或为空 —— 链事实源损坏`);
   }
-  if (problems.length > 0) return { problems, chain: [], covered: [], uncovered: [], exempted: [], exemptProblems: [], wfCount: wfNames.length };
+  if (problems.length > 0) return { problems, artifactProblems, artifactFacts, chain: [], covered: [], uncovered: [], exempted: [], exemptProblems: [], wfCount: wfNames.length };
 
   // chain 段解析 + script 存在性（与 run-guards-chain.mjs 同一 fail-closed 纪律）
   const chain = [];
@@ -339,7 +497,7 @@ export function analyze({ root = REPO_ROOT, exemptions = EXEMPTIONS, today } = {
       chain.push(name);
     }
   }
-  if (problems.length > 0) return { problems, chain, covered: [], uncovered: [], exempted: [], exemptProblems: [], wfCount: wfNames.length };
+  if (problems.length > 0) return { problems, artifactProblems, artifactFacts, chain, covered: [], uncovered: [], exempted: [], exemptProblems: [], wfCount: wfNames.length };
 
   // CI 调用面：raw run 段 + npm 传递闭包；三种判据各收一份集合。
   const ciNpm = new Set();
@@ -347,6 +505,12 @@ export function analyze({ root = REPO_ROOT, exemptions = EXEMPTIONS, today } = {
   const ciSigs = new Set();
   for (const name of wfNames) {
     const text = readFileSync(join(root, WORKFLOWS_REL, name), "utf8");
+    // 产物 parity / needs 目标：与本守卫共用脚本 + CI caller，不新增 chain 段（防自指红）。
+    const parity = checkWorkflowArtifactParity(text, `${WORKFLOWS_REL}/${name}`);
+    artifactProblems.push(...parity.problems);
+    artifactFacts.uploads += parity.uploads.length;
+    artifactFacts.downloads += parity.downloads.length;
+    artifactFacts.needs += parity.needs.reduce((n, item) => n + item.targets.length, 0);
     for (const { body, wd } of runBlocksWithWd(text)) {
       const expanded = expandNpm([body], scripts, root, wd);
       for (const n of npmNames(expanded)) ciNpm.add(n);
@@ -427,6 +591,8 @@ export function analyze({ root = REPO_ROOT, exemptions = EXEMPTIONS, today } = {
 
   return {
     problems,
+    artifactProblems,
+    artifactFacts,
     chain,
     covered,
     uncovered: bare,
@@ -456,7 +622,18 @@ export function run({ root = REPO_ROOT, env = process.env, today } = {}) {
     `ci-chain-parity: ${a.chain.length} 段 / ${a.covered.length} 有 CI 调用者 / ` +
       `${a.exempted.length} 豁免 / ${a.uncovered.length} 裸奔（${a.wfCount} 个 workflow）`,
   );
+  console.log(
+    `ci-artifact-parity: ${a.artifactFacts.uploads} 静态上传名 / ${a.artifactFacts.downloads} 静态下载名 / ` +
+      `${a.artifactFacts.needs} needs 目标（同一 workflow 闭包；表达式/外部消费跳过）`,
+  );
   let bad = 0;
+  if (a.artifactProblems.length > 0) {
+    console.error(`\n✖ workflow 产物名 / needs 目标不自洽（${a.artifactProblems.length} 条）：`);
+    for (const p of a.artifactProblems) console.error(`  · ${p}`);
+    console.error("  修法：同一 workflow 内补 upload-artifact 同名产物，或修正 download-artifact 的 name；");
+    console.error("        needs 指向本 workflow 已定义的 job（跨 workflow run 消费请显式声明 workflow/run_id）。");
+    bad += 1;
+  }
   if (a.exemptProblems.length > 0) {
     console.error(`\n✖ 豁免腐烂（${a.exemptProblems.length} 条）：`);
     for (const p of a.exemptProblems) console.error(`  · ${p}`);
@@ -473,6 +650,7 @@ export function run({ root = REPO_ROOT, env = process.env, today } = {}) {
   }
   if (bad > 0) return 1;
   console.log("✔ chain 每段在 CI 都有调用者（直调 / 脚本文件 / 同目录同类工具 / 传递闭包）");
+  console.log("✔ 静态 download-artifact 名均有同 workflow 的 upload 对应、needs 均指向已定义 job");
   return 0;
 }
 
@@ -649,6 +827,105 @@ export function selftest() {
     { "package.json": noChain["package.json"], ".github/workflows/ci.yml": noChain[".github/workflows/ci.yml"] },
     { code: 2, contains: ["guards-chain-steps.json"] },
   );
+
+  // ── 产物 parity / needs 目标（⑩~⑮）：与本守卫共用 script + CI caller，不新增 chain 段 ──
+  const artifactFixture = ({
+    uploadName = "admin-web-dist",
+    downloadName = "admin-web-dist",
+    needsTarget = "build",
+    withUpload = true,
+    withName = true,
+    downloadExtra = [],
+    extraFiles = {},
+  } = {}) => {
+    const wf = [
+      "name: artifact-fixture",
+      "on: push",
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      ...(withUpload
+        ? [
+            "      - name: upload",
+            "        uses: actions/upload-artifact@v4",
+            "        with:",
+            `          name: ${uploadName}`,
+            "          path: dist",
+          ]
+        : ["      - run: echo no-upload"]),
+      "  consume:",
+      `    needs: ${needsTarget}`,
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      ...[
+        "      - name: download",
+        "        uses: actions/download-artifact@v4",
+        "        with:",
+        ...(withName ? [`          name: ${downloadName}`] : ["          pattern: '*'"]),
+        "          path: dist",
+        ...downloadExtra,
+      ],
+    ].join("\n") + "\n";
+    return { ...fixtureFiles(), ".github/workflows/ci.yml": wf, ...extraFiles };
+  };
+  const uploadOnlyWf = [
+    "name: other",
+    "on: push",
+    "jobs:",
+    "  other-build:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/upload-artifact@v4",
+    "        with:",
+    "          name: admin-web-dist",
+    "          path: dist",
+  ].join("\n") + "\n";
+
+  // ⑩ 正例：同 workflow 静态产物名 parity + needs 有效 ⇒ 绿（当前 10 workflow 同形态）
+  subprocess("⑩ 产物名 + needs 正例 ⇒ 绿", artifactFixture(), {
+    code: 0,
+    contains: ["✔ 静态 download-artifact 名均有同 workflow 的 upload"],
+  });
+
+  // ⑪ 反证：download 名拼写漂移 ⇒ 红（未来漂移自动发现）
+  subprocess("⑪ download-artifact 名拼错 ⇒ 红", artifactFixture({ downloadName: "admin-web-dst" }), {
+    code: 1,
+    contains: ["download-artifact 静态名", "admin-web-dst", "产物名漂移"],
+  });
+
+  // ⑫ 反证：needs 指向未定义 job ⇒ 红（悬空）
+  subprocess("⑫ needs 指向未定义 job ⇒ 红", artifactFixture({ needsTarget: "buld" }), {
+    code: 1,
+    contains: ["needs 目标", "buld", "悬空 needs"],
+  });
+
+  // ⑬ 表达式名（matrix 展开）跳过 ⇒ 绿（保守不误红）
+  subprocess(
+    "⑬ 表达式产物名跳过 ⇒ 绿",
+    artifactFixture({ downloadName: "admin-web-ux-e2e-${{ matrix.mode }}" }),
+    { code: 0, contains: ["✔ 静态 download-artifact 名均有同 workflow 的 upload"] },
+  );
+
+  // ⑭ 跨 workflow run 下载（外部消费，with.workflow）跳过 ⇒ 绿（保守不误红）
+  subprocess(
+    "⑭ 跨 workflow run 下载跳过 ⇒ 绿",
+    artifactFixture({ downloadName: "external-only-artifact", downloadExtra: ["          workflow: other.yml"] }),
+    { code: 0, contains: ["✔ 静态 download-artifact 名均有同 workflow 的 upload"] },
+  );
+
+  // ⑮ 上传在别的 workflow ⇒ 不算本 workflow 的 parity ⇒ 红（闭包边界）
+  subprocess(
+    "⑮ 别的 workflow 的上传不算本 workflow parity ⇒ 红",
+    artifactFixture({ withUpload: false, extraFiles: { ".github/workflows/other.yml": uploadOnlyWf } }),
+    { code: 1, contains: ["download-artifact 静态名", "产物名漂移"] },
+  );
+
+  // ⑯ 无静态 name（pattern 下载全部）跳过 ⇒ 绿（无可比名字，不误红）
+  subprocess("⑯ pattern 下载（无静态 name）跳过 ⇒ 绿", artifactFixture({ withName: false }), {
+    code: 0,
+    contains: ["✔ 静态 download-artifact 名均有同 workflow 的 upload"],
+  });
 
   return reportCases(cases, { title: "ci-chain-parity selftest" });
 }
