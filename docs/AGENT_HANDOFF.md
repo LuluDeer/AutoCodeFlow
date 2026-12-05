@@ -13,6 +13,34 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 83 轮 · 覆盖率棘轮转绿：两轮并行补测）
+
+**背景**：上一轮 `check:coverage-floor` 红——admin-api 快照过期，真跑后 92.51% < 基线 92.89%；刷新 node/web 快照后 node 也暴露 87.7% < 88.83%。两个棘轮都是 14 天累积下降，非单轮引入。
+
+**第一轮并行（3 agent，补 admin-api 132 行缺口）**
+- `cov-i18n-cli`：api-i18n.ts / migration-lock-cli.ts 两个 0% 文件 → 100%（18 tests）
+- `cov-adapters`：reachability-probe / release-policy 适配器 15%/21% → 100%（12 tests）
+- `cov-constraint-ctrl`：secret-key-map / mutex-group / health 三文件 → 100%（28 tests）
+- 7 spec / 58 tests 全绿；admin-api 92.51%→**92.76%**，仍差 0.13pt。
+
+**三端快照刷新**：`coverage:api` / `coverage:node` / `coverage:web` 全部真跑（非 skip-heavy），measuredAt 更新到今天。node 真跑暴露 87.7% < 88.83%（1.13pt）。
+
+**第二轮并行（4 agent，admin-api 剩余 + node）**
+- `cov-zipguard`：admin-api zip-guard.util 73.1%→**97.59%**（+61 行，31 tests）
+- `cov-asyncstdout`：admin-api async-stdout.util 34.5%→**100%**（+38 行，14 tests）
+- `cov-node-selftest`：node deploy-app-start.selftest + shared-cache-lock 两个 0%→**100%**（+151 行，13 tests）
+- `cov-node-util`：node zip-guard 75.8%→98.75% + config 63.8%→100%（+110 行，60 tests）
+
+**集成验收（lead）**
+- 真跑全量 `coverage:api` = **93.04%**（≥92.89%）、`coverage:node` = **92.15%**（≥88.83%）；`check:coverage-floor` **4 端全绿（可上调 7 处）**——**棘轮彻底转绿**。
+- 集成插曲：`lint:api` 在守卫链 127/146 报 26 个 prettier 错 + 2 处 require 规则（新 spec 格式）；`eslint --fix` 自动修 24 处，2 处测试内动态 require 加带理由的行内豁免；9 suites / 103 tests 复跑全绿。
+- 完整守卫 **146/146 段全绿**；19×2 路由烟测 exit 0；`test:docs` exit 0。
+
+**没做/留给下一轮**
+- 覆盖率 4 端均有「可上调」余量（admin-api 93.04 vs floor 92.89 等），棘轮上调需评审签字，本轮未动。
+- 本轮无产品代码改动，全是测试 + 覆盖率快照 + lint 格式。
+- 本地 `develop` 领先 `origin/develop` **186 个提交**（本轮 3 个：2 测试集成 + 1 lint + 1 交接，含多笔），未 push。
+
 ## 本次交接（2026-12-05 第 81 轮 · 并行编排：tab 提示 + 种子复核 + 分页确认）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：

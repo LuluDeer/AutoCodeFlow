@@ -1340,6 +1340,17 @@
   - admin-api 覆盖率补 0.38pt 为第一优先；
   - 本地 develop 未 push。
 
+### Round 103 — 2026-12-05（覆盖率棘轮转绿：两轮并行补测）
+
+- 输入：上轮 check:coverage-floor 红——admin-api 92.51%<92.89%，node 真跑 87.7%<88.83%（14 天累积）。
+- 第一轮 3 agent 补 admin-api 7 个低覆盖文件（i18n/CLI/两适配器/3 个 constraint-ctrl），58 tests，92.51→92.76%。
+- 三端快照真跑刷新（coverage:api/node/web，非 skip-heavy）；node 暴露 1.13pt 缺口。
+- 第二轮 4 agent：cov-zipguard（+61 行）、cov-asyncstdout（+38 行）、cov-node-selftest（+151 行）、cov-node-util（+110 行）。
+- **验证**：coverage:api 93.04%、coverage:node 92.15%，check:coverage-floor 4 端全绿（可上调 7 处）；guard 146/146；19×2 烟测 exit 0；test:docs exit 0。
+- 集成插曲：lint:api prettier 26 错 → eslint --fix + 2 处带理由豁免，103 tests 复绿。
+- 集成提交：7 admin-api spec + 4 node spec + lint 修复 + 覆盖率快照。
+- 本轮未收口（进 Round 103）：本地 develop 未 push；棘轮上调需评审。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
