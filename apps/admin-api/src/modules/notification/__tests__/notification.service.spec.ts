@@ -327,10 +327,10 @@ describe("NotificationService", () => {
     });
   });
 
-  // 可观测性补齐轮：fan-out 的 per-channel 投递结果计数
-  // （autoflow_notification_delivery_total{channel,result}）。fail-open
-  // 语义不变——埋点只记计数，不改变返回与控制流。
-  describe("sendToChannels — delivery outcome counters", () => {
+  // 可观测性补齐轮：投递结果计数（autoflow_notification_delivery_total{channel,result}）。
+  // WEBHOOK-METRIC: 覆盖扇出、sendWebhook 直发与 testChannel 诊断三条出站路径。
+  // fail-open 语义不变——埋点只记计数，不改变返回与控制流。
+  describe("delivery outcome counters (fan-out / direct webhook / diagnostic test)", () => {
     // 模块级计数跨用例/文件共享，进入本组用例前显式重置保证隔离。
     beforeEach(() => {
       resetRuntimeMetrics();
@@ -424,13 +424,60 @@ describe("NotificationService", () => {
       warnSpy.mockRestore();
     });
 
-    it("sendWebhook direct path is not fan-out counted", async () => {
+    // WEBHOOK-METRIC 反证：旧钉子断言「sendWebhook 直发不计数」，正是绕过点本身。
+    // quota.maybeAlert 配了 URL 时走的就是这条路径（业务告警主路径），必须计入。
+    it("sendWebhook direct path IS counted — success records exactly once", async () => {
       webhook.send.mockResolvedValue("sent");
       await expect(
         service.sendWebhook(payload, "https://hooks.example.com/x"),
       ).resolves.toBe("sent");
+      expect(deliveryCount("webhook", "success")).toBe(1);
+      expect(deliveryCount("webhook", "failure")).toBe(0);
+      expect(deliveryCount("webhook", "blocked")).toBe(0);
+    });
+
+    it("sendWebhook channel-reported 'failed' records exactly one failure", async () => {
+      webhook.send.mockResolvedValue("failed");
+      await expect(
+        service.sendWebhook(payload, "https://hooks.example.com/x"),
+      ).resolves.toBe("failed");
+      expect(deliveryCount("webhook", "failure")).toBe(1);
+      expect(deliveryCount("webhook", "success")).toBe(0);
+    });
+
+    it("sendWebhook SSRF-blocked records 'blocked' before surfacing the error", async () => {
+      const errSpy = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => {});
+      webhook.send.mockResolvedValue("blocked");
+      await expect(
+        service.sendWebhook(payload, "http://127.0.0.1:9999/hook"),
+      ).rejects.toThrow(BadRequestException);
+      expect(deliveryCount("webhook", "blocked")).toBe(1);
       expect(deliveryCount("webhook", "success")).toBe(0);
       expect(deliveryCount("webhook", "failure")).toBe(0);
+      errSpy.mockRestore();
+    });
+
+    // 裁决反证：testChannel 是人工诊断，不进业务指标；且不得偷加未登记的
+    // source label（会破坏 /metrics 渲染）。全渠道各发一次，计数必须全为 0。
+    it("testChannel diagnostic sends are NOT counted in the business metric", async () => {
+      const allChannels: Array<[string, { send: jest.Mock }]> = [
+        ["email", email],
+        ["slack", slack],
+        ["dingtalk", dingtalk],
+        ["wecom", wecom],
+        ["webhook", webhook],
+        ["feishu", feishu],
+      ];
+      for (const [, channel] of allChannels)
+        channel.send.mockResolvedValue("sent");
+      for (const [name] of allChannels) {
+        await expect(service.testChannel(payload, name as any)).resolves.toBe(
+          "sent",
+        );
+      }
+      expect(deliveryLabels()).toEqual([]);
     });
 
     // ── R33-A1 复现 ────────────────────────────────────────────────

@@ -638,6 +638,58 @@ describe("ApplicationController upload — APP-002", () => {
     });
   });
 
+  // LOG-INJ: zip 内 manifest.json 的 runtime/entrypoint 来自文件内容、不经过 DTO
+  // 校验，旧实现原样拼进日志可伪造整行（如 runtime="node\n2026-01-01 [fake]..."）。
+  it("LOG-INJ: manifest 回填日志不因 runtime/entrypoint 的控制字符伪造行", async () => {
+    process.env.API_BASE_URL = "https://api.example.com";
+    const logSpy = jest
+      .spyOn(Logger.prototype, "log")
+      .mockImplementation(() => undefined);
+    const manifest = JSON.stringify({
+      runtime: "node\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+      entrypoint: "dist/main.js\r[fake] success",
+    });
+    fs.writeFileSync(
+      stagedPath,
+      buildZip([
+        { name: "manifest.json", data: Buffer.from(manifest) },
+        { name: "main.js", data: Buffer.from("console.log(1)") },
+      ]),
+    );
+    rename.mockImplementation(async (from: any, to: any) => {
+      realMkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+    });
+    const sha = shaOfStaged();
+
+    await controller.upload(
+      { originalname: "app.zip", path: stagedPath } as Express.Multer.File,
+      { name: "my-app" } as any,
+      adminUser,
+    );
+
+    const parsed = logSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("Parsed manifest.json"));
+    expect(parsed.length).toBeGreaterThan(0);
+    for (const m of parsed) {
+      expect(m).not.toMatch(/[\r\n]/);
+      expect(m).not.toContain("[fake] ADMIN deleted all");
+      expect(m).not.toContain("[fake] success");
+    }
+    // 净化只在日志层：落库值仍是文件里的原文。
+    expect(svc.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtime: "node\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+      }),
+      adminUser,
+    );
+    fs.rmSync(path.dirname(landedPathFor(sha)), {
+      recursive: true,
+      force: true,
+    });
+  });
+
   it("fails fast with an explicit error when API_BASE_URL is not configured", async () => {
     delete process.env.API_BASE_URL;
     const errorSpy = jest

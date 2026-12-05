@@ -173,3 +173,23 @@ describe("R217 · 日志三态（静默 / log / warn）", () => {
     expect(calls[0].msg).toContain("人工介入");
   });
 });
+
+describe("CRON-GUARD · @Cron 顶层闸（热区解锁）", () => {
+  it("handleBacklogAutoReenqueue 顶层包 guardedCron：委托体 reject 不外抛且 warn 记栈", async () => {
+    const { svc } = makeService({ backlogged: [] });
+    const warns: string[] = [];
+    const logger = (svc as unknown as { logger: { warn: (m: string) => void } })
+      .logger;
+    logger.warn = (m: string) => warns.push(m);
+    // 闸本在 runCronBody() 内；这里让委托体直接 reject，专门验证顶层新增的闸。
+    jest
+      .spyOn(svc, "runCronBody")
+      .mockRejectedValueOnce(new Error("PG failover"));
+
+    await expect(svc.handleBacklogAutoReenqueue()).resolves.toBeUndefined();
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain("CRON-GUARD");
+    expect(warns[0]).toContain("handleBacklogAutoReenqueue");
+    expect(warns[0]).toContain("PG failover");
+  });
+});

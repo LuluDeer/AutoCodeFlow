@@ -558,7 +558,7 @@ export class ApplicationController {
               manifestRuntime = manifestParsed.runtime;
             }
             this.logger.log(
-              `Parsed manifest.json from uploaded package for ${name}: runtime=${manifestRuntime ?? "-"} entrypoint=${manifestEntrypoint ?? "-"}`,
+              `Parsed manifest.json from uploaded package for ${firstLineOf(name)}: runtime=${firstLineOf(manifestRuntime ?? "-")} entrypoint=${firstLineOf(manifestEntrypoint ?? "-")}`,
             );
           }
         }

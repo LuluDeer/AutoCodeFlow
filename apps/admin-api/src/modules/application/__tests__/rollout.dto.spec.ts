@@ -1,5 +1,6 @@
 import {
   canaryBatchSize,
+  ManifestHealthCheckDto,
   parseManifestHealthCheck,
   RolloutStrategyDto,
   UpgradeAllDto,
@@ -95,6 +96,34 @@ describe("rollout.dto（DEP-02/03）", () => {
         parseManifestHealthCheck({ healthCheck: { path: "/h", port: 99999 } })
           ?.port,
       ).toBeNull();
+    });
+
+    /** C0 审计反证：嵌套 manifest.healthCheck.path 是唯一会**原样**进日志的
+     *  manifest 子值（拼进 url 后日志插值，且经 failBatch reason 落库）。
+     *  这里钉住消费闸拒绝 C0/Cf，并对照合法 path 不受影响。 */
+    it("反证：path 含 C0/Cf（LF/CR/ESC/NUL/Cf）→ null，不进探活日志", () => {
+      const evilPaths = [
+        "/health\nINJECTED",
+        "/health\rINJECTED",
+        "/health\u001b[31m",
+        "/health\u0000",
+        "/health\u202e",
+      ];
+      for (const path of evilPaths) {
+        expect(parseManifestHealthCheck({ healthCheck: { path } })).toBeNull();
+      }
+      // 对照：合法 path 仍照常解析（不是一刀切全拒）
+      expect(
+        parseManifestHealthCheck({ healthCheck: { path: "/health" } }),
+      ).not.toBeNull();
+    });
+
+    it("ManifestHealthCheckDto.path 含 C0/Cf → class-validator 拒绝", async () => {
+      const dto = plainToInstance(ManifestHealthCheckDto, {
+        path: "/he\u001balth",
+      });
+      const errors = await validate(dto);
+      expect(errors.some((e) => e.property === "path")).toBe(true);
     });
   });
 

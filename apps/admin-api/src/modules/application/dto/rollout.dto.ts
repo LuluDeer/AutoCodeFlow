@@ -12,6 +12,9 @@ import {
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
+// C0/Cf 判据单一事实源：与写面 @IsControlCharFree / 输出侧 sanitizeLogText 共用。
+import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
+import { IsControlCharFree } from "./application.dto";
 
 /**
  * DEP-03: 应用 manifest 的 healthCheck 声明（DEP-02 灰度批次的探活依据）。
@@ -28,6 +31,7 @@ import { Type } from "class-transformer";
 export class ManifestHealthCheckDto {
   /** 探活路径，如 "/health"。必填。 */
   @IsString()
+  @IsControlCharFree()
   path: string;
 
   /** 应用监听端口。缺省=复用执行器地址端口。 */
@@ -146,7 +150,18 @@ export function parseManifestHealthCheck(
   const hc = (manifest as Record<string, unknown>).healthCheck;
   if (!hc || typeof hc !== "object") return null;
   const raw = hc as Record<string, unknown>;
-  if (typeof raw.path !== "string" || !raw.path.startsWith("/")) return null;
+  // C0/Cf 消费闸：path 是 manifest.healthCheck 的嵌套用户可控字符串，会被
+  // 拼进探活 URL，而该 URL 在灰度日志里是**原样插值**的（
+  // app-deployment-rollout.collaborator.ts 的 "Health probe passed/failed
+  // ...: ${url}" 与 failBatch 的 reason → logger + failureReason 落库）。
+  // new URL() 只在出站请求时归一化 \n/\x1b，本地 url 变量仍带裸控制字符 ⇒
+  // 日志注入。与 path 缺失/非字符串同口径：非法即返回 null（无健康检查）。
+  if (
+    typeof raw.path !== "string" ||
+    !raw.path.startsWith("/") ||
+    CONTROL_CHARS_RE.test(raw.path)
+  )
+    return null;
   const port =
     typeof raw.port === "number" &&
     Number.isInteger(raw.port) &&

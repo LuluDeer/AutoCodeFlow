@@ -34,6 +34,7 @@ import { InjectQueue } from "@nestjs/bullmq";
 import type { Queue } from "bullmq";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
+import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { AGENT_QUEUE_NAME, type AgentJobData } from "./agent.processor";
 import { AgentBacklogService } from "./agent-backlog.service";
 import { AgentBacklogReenqueueClaim } from "./agent-backlog-reenqueue-claim";
@@ -96,7 +97,14 @@ export class AgentBacklogAutoReenqueueService {
   @Cron("0 5,15,25,35,45,55 * * * *")
   async handleBacklogAutoReenqueue(): Promise<void> {
     if (this.leaderGate && !this.leaderGate.isLeader) return;
-    await this.runCronBody();
+    // CRON-GUARD：闸本在 runCronBody() 的 try/catch 内，文本判据看不到委托体的闸。
+    // 按 sweepAggregator 同构补一层顶层 guardedCron：语义不变、双保险，且让本
+    // @Cron 进入 check-cron-guard 的强制面（热区解锁后排除面已清零）。
+    await guardedCron(
+      "agent.handleBacklogAutoReenqueue",
+      this.logger,
+      () => this.runCronBody(),
+    );
   }
 
   /**

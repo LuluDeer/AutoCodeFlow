@@ -485,10 +485,8 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
           : ((result.value ?? "sent") as ChannelDeliveryStatus);
       // 可观测性补齐：per-channel 投递结果计数。fail-open 语义不变：
       // 只记计数，不影响返回值与控制流。
-      recordRuntime("autoflow_notification_delivery_total", {
-        channel: name,
-        result: mapDeliveryResultLabel(status),
-      });
+      // WEBHOOK-METRIC: 埋点收口到 recordDelivery，和 sendWebhook 单一事实源。
+      this.recordDelivery(name, status);
       delivery[name] = status;
       if (result.status === "rejected") {
         const msg =
@@ -641,6 +639,28 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return out;
+  }
+
+  /**
+   * WEBHOOK-METRIC: 出站投递计数的单一事实来源。
+   *
+   * autoflow_notification_delivery_total{channel,result} 只允许这一处写点；
+   * sendToChannels（扇出）与 sendWebhook（quota 告警等带 URL 直发）都必须经此，
+   * 否则「所有出站都进统一计数」的口径会被直发路径悄悄绕过——quota.maybeAlert
+   * 在配了 URL 时恰好走 sendWebhook，是业务告警的实际主路径。
+   * result 一律经 mapDeliveryResultLabel 派生，与返回值 / A-1 审计同口径。
+   *
+   * 刻意不覆盖 testChannel：它是人工诊断（admin-web「测试发送」），没有业务
+   * 告警语义；计入会污染业务指标。也不能就地加 source:"test" label——该计数器
+   * 的 labelNames 固定在 runtime-metrics.ts（["channel","result"]），渲染侧按它
+   * 注册 prom-client Counter，多出的 label 会在 /metrics 渲染时抛错；扩 labelNames
+   * 属于本次不许触碰的 metrics 文件与 size/STC 基线范围。故诊断流量不落地此计数。
+   */
+  private recordDelivery(channel: string, status: ChannelDeliveryStatus): void {
+    recordRuntime("autoflow_notification_delivery_total", {
+      channel,
+      result: mapDeliveryResultLabel(status),
+    });
   }
 
   async testChannel(
@@ -1217,6 +1237,9 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     url: string,
   ): Promise<ChannelDeliveryStatus> {
     const status = await this.webhook.send(payload, url);
+    // WEBHOOK-METRIC: 业务出站（quota.maybeAlert 配 URL 时的主路径）必须进统一计数。
+    // 在 blocked 抛错前先记，blocked 与扇出路径一样落成 result="blocked"。
+    this.recordDelivery("webhook", status);
     if (status === "blocked") {
       throw new AppError(ErrorCode.NOTIFICATION_WEBHOOK_BLOCKED, { url });
     }
