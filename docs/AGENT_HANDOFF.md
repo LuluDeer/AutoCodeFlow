@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 77 轮 · 并行编排：截断同类三处 + demo 收尾）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 死信 payload 截断 | `fix-deadletter-trunc`：**安全决策——保持截断**（后端未脱敏、payload 含 taskName/logHead/aiAnalysis、无详情入口）→ 不改渲染行为，加安全决策注释 + 不泄露反证（完整 payload 不进 DOM/title）；25+57 passed | `EventSubscriptionsSettings.tsx` + 测试 |
+| 会话步骤摘要截断 | `fix-agentsession-trunc`：**真实缺陷修复** —— buildStepColumns 内容列 ellipsis 自动 title 取 200 字截断串、无详情入口；关掉 rc-table 原生 title、全文交给 Text ellipsis.tooltip；2 passed + 反证（回退源码⇒2 FAIL） | `AgentSessionsPage.tsx` + 新测试 |
+| demo.sh 收尾文案 | `fix-demo-sh-summary`：消费 ACF_SEED_SUMMARY 新增的 apps/appFailed/expectedApps 三键，收尾显示 `3/3 task + 3/3 SOP + 1/1 app`，app 未达标与 SOP 同权非零退出；demo.selftest 补 3 反证 | `demo.sh` + `demo.selftest.sh` |
+
+**集成验收（lead）**
+- 逐个复核三处判断：死信 payload 的安全决策正确（不为「修复可用性」而泄露敏感字段）；会话步骤修法正确（antd 6.7 ColumnType.ellipsis 无 tooltip 属性，必须用 Typography Text 承载）；demo.sh 按键精确解析、追加式新键不破既有。
+- 各切片测试：事件订阅 25 + 关联 57 / agent-sessions 12 files 78 / demo.selftest 全绿。
+- 全量 admin-web：**496 files / 3,867 passed / 1 skipped，全绿**；守卫 **146/146 段全绿**；19×2 路由烟测 exit 0；`bash -n demo.sh` 绿。
+- 3 agent 中 1 个发现真实缺陷、1 个做安全裁决保持现状、1 个补数据验收口径——均为负责任产出。
+
+**没做/留给下一轮**
+- 死信 payload 完整查看需后端提供脱敏视图 + 带权限详情 Drawer（后端/locale 范围）。
+- TaskFormExecutorSection 下拉超长任务名仍无 tooltip（rc-select 选项渲染改动风险高）。
+- 本地 `develop` 领先 `origin/develop` **176 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 75 轮 · 并行编排：atlas 第13点 + 种子补齐 + 截断修复）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：

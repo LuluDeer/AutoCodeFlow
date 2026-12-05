@@ -1300,6 +1300,19 @@
   - 种子上传失败降级口径待裁决；
   - 本地 develop 未 push。
 
+### Round 97 — 2026-12-05（并行编排：截断同类三处 + demo 收尾）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-deadletter-trunc`：死信 payload 未脱敏且含敏感字段，安全决策保持 80 字截断 + 不泄露反证（25+57 passed）。
+  - `fix-agentsession-trunc`：会话步骤摘要列 ellipsis 自动 title 截断缺陷，改 Text ellipsis.tooltip 全文（2 passed，反证有牙）。
+  - `fix-demo-sh-summary`：demo.sh 收尾补 app 计数（3/3 task+3/3 SOP+1/1 app）并纳入就位断言，selftest 3 反证。
+- 集成提交 `cf574f64`（截断）+ `8de89b4f`（demo）。
+- **验证**：全量 496 files/3,867 passed；guard 146/146；19×2 烟测 exit 0；bash -n 绿。
+- 本轮未收口（进 Round 97）：
+  - 死信 payload 完整查看需后端脱敏视图 + 权限 Drawer；
+  - TaskForm 下拉超长任务名未修；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
