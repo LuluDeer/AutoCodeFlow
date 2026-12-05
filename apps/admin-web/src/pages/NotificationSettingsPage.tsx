@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Form, Input, Switch, Button, Space, Tabs, Divider, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme } from 'antd';
+import { Card, Form, Input, Switch, Button, Space, Tabs, Divider, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme, Pagination } from 'antd';
 import { message } from '../utils/toast';
 import { CheckCircleFilled, CloseCircleFilled, InfoCircleOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -362,6 +362,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
   const { t } = useTranslation();
   const scope: SilenceScope = Form.useWatch('scope', form) ?? 'global';
   const isMobile = useIsMobile();
+  const [mobilePage, setMobilePage] = useState(1);
 
   const fmtEndTime = (v: string | null): string =>
     v ? formatDateTime(v) : t('notif.silence.never');
@@ -386,6 +387,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     queryFn: ({ signal }) => silencesApi.list(signal),
     enabled: active,
   });
+  const mobileRuleItems = (silences ?? []).slice((mobilePage - 1) * 10, mobilePage * 10);
 
   // F-16：useRequest → useMutation。
   const createRuleMut = useMutation({
@@ -557,7 +559,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
             {!loading && (silences ?? []).length === 0 ? (
               <div className="cx-empty"><p className="cx-empty-title">{t('notif.silence.empty')}</p></div>
             ) : null}
-            {(silences ?? []).map((rule) => {
+            {mobileRuleItems.map((rule) => {
               const remaining = fmtRemaining(rule.endTime);
               const channel = rule.channelType
                 ? CHANNEL_LABELS(t)[rule.channelType] ?? rule.channelType
@@ -603,6 +605,9 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
                 </Card>
               );
             })}
+            {(silences ?? []).length > 10 ? (
+              <Pagination size="small" current={mobilePage} pageSize={10} total={(silences ?? []).length} showSizeChanger={false} onChange={setMobilePage} />
+            ) : null}
           </div>
         ) : (
           <Table
