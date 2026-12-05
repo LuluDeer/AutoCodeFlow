@@ -269,6 +269,23 @@ describe('ApplicationDetailPage 关联任务 · 移动端卡片（≤768px）', 
     expect(within(list).getByRole('button', { name: '下发到设备' })).toBeTruthy();
   });
 
+  it('移动版本历史分页：21 条按 20 条切片，Page 2 可见第 21 个', async () => {
+    setViewportMobile(true);
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      ...versionFixture,
+      id: `ver-${i}`,
+      version: `1.${i}.0`,
+    }));
+    mockedApps.getVersionHistory.mockResolvedValue(many as never);
+    renderPage();
+    await openVersionsTab();
+    const list = await screen.findByTestId('app-detail-versions-mobile-list');
+    expect(within(list).getByText('1.0.0')).toBeTruthy();
+    expect(within(list).queryByText('1.20.0')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('1.20.0')).toBeTruthy();
+  });
+
   it('移动版本追溯：版本表渲染卡片列表（复用 releases columns）', async () => {
     setViewportMobile(true);
     mockedApps.getReleases.mockResolvedValue({

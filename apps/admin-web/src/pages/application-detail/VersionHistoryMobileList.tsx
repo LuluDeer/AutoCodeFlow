@@ -6,8 +6,8 @@
  * 状态 Tag / 执行器 / 部署时间 / 操作按钮），不复制枚举映射；只读展示，不新增
  * 请求/动作。
  */
-import { Fragment, type ReactNode } from 'react';
-import { Card, Empty } from 'antd';
+import { Fragment, useState, type ReactNode } from 'react';
+import { Card, Empty, Pagination } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { VersionHistoryEntry } from '../../api/applications';
 import PageSkeleton from '../../components/PageSkeleton';
@@ -39,6 +39,11 @@ export default function VersionHistoryMobileList({
   loading,
   emptyText,
 }: VersionHistoryMobileListProps) {
+  const [page, setPage] = useState(1);
+  const maxPage = Math.max(1, Math.ceil(records.length / 20));
+  const currentPage = Math.min(page, maxPage);
+  const pageRecords = records.slice((currentPage - 1) * 20, currentPage * 20);
+
   if (loading && records.length === 0) {
     return (
       <div data-testid="app-detail-versions-mobile-list">
@@ -55,7 +60,7 @@ export default function VersionHistoryMobileList({
       {records.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
       ) : (
-        records.map((record, index) => {
+        pageRecords.map((record, index) => {
           const recordKey = getVersionKey(record);
           return (
             <Card
@@ -100,6 +105,18 @@ export default function VersionHistoryMobileList({
           );
         })
       )}
+      {records.length > 20 ? (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
+          <Pagination
+            size="small"
+            current={currentPage}
+            pageSize={20}
+            total={records.length}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
