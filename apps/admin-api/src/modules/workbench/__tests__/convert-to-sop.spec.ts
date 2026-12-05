@@ -21,7 +21,10 @@ import { AgentSessionService } from "../../agent/runtime/agent-session.service";
 import { AgentApprovalsService } from "../../agent/runtime/agent-approvals.service";
 import { AuditService } from "../../audit/audit.service";
 import { rebuildCardFromInput } from "../preview-validator";
-import { ConvertToSopService } from "../convert-to-sop.service";
+import {
+  ConvertToSopService,
+  buildSopConvertKey,
+} from "../convert-to-sop.service";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const REVIEW_ID = "22222222-2222-4222-8222-222222222222";
@@ -55,15 +58,22 @@ function makeHarness(
     approvalRows?: Array<{ toolName: string; status: string; scope: string }>;
     reviewSession?: { id: string; contextJson: Record<string, unknown> } | null;
     existingSlugs?: string[];
+    /** 注入 draft 的落库异常（用于反证 23505 幂等命中分支）。 */
+    draftError?: unknown;
+    /** convertKey → 既有 SOP 行（模拟 DB 唯一索引回读到的胜者）。 */
+    existingByConvertKey?: Record<string, Record<string, unknown> | null>;
     steps?: Array<{ seq: number; role: string; content: string | null }>;
   } = {},
 ) {
-  const draft = jest.fn(async (input: Record<string, unknown>) => ({
-    id: "sop-new-1",
-    status: "draft",
-    slug: input.slug,
-    ...input,
-  }));
+  const draft = jest.fn(async (input: Record<string, unknown>) => {
+    if (options.draftError !== undefined) throw options.draftError;
+    return {
+      id: "sop-new-1",
+      status: "draft",
+      slug: input.slug,
+      ...input,
+    };
+  });
   const publish = jest.fn(async () => {
     throw new Error("publish must never be called by convert-to-sop");
   });
@@ -93,6 +103,10 @@ function makeHarness(
         return { slug };
       }
       throw new AppError(ErrorCode.SOP_NOT_FOUND, { sopId: slug });
+    }),
+    getByConvertKey: jest.fn(async (key: string) => {
+      const rows = options.existingByConvertKey ?? {};
+      return rows[key] ?? null;
     }),
     draft,
     publish,
@@ -184,6 +198,8 @@ describe("ConvertToSopService — workbench 会话转 SOP 草稿（切片 E1）"
     expect(input.title).toBe("方案卡：Weekly status report");
     expect(input.createdBy).toBe("user:42");
     expect(input.applicationId).toBeNull();
+    // DB 级幂等键：随 draft 一起落库，跨进程/重启复用同一 sessionId。
+    expect(input.convertKey).toBe(buildSopConvertKey(SESSION_ID));
     const body = String(input.bodyMarkdown);
     expect(body).toContain("## 目标");
     expect(body).toContain(GOAL);
@@ -326,5 +342,63 @@ describe("ConvertToSopService — workbench 会话转 SOP 草稿（切片 E1）"
     });
     const result = await h.call({ cadence: "weekly" });
     expect(result.slug).toBe(`workbench-${real.cardHash.slice(0, 8)}`);
+  });
+
+  // ── DB 级幂等（owner-sop-dedup-db）：进程内缓存之外的兜底反证 ──────────────
+  it("draft 撞 23505 ⇒ 按 convertKey 回读既有草稿并返回（不建 base-2）", async () => {
+    const convertKey = buildSopConvertKey(SESSION_ID);
+    const winner = {
+      id: "sop-winner-1",
+      slug: "weekly-status-report",
+      status: "draft",
+    };
+    const h = makeHarness({
+      // 模拟进程重启/多 pod：内存缓存丢失，既有 base 已占用 ⇒ 本次尝试 base-2。
+      existingSlugs: ["weekly-status-report"],
+      draftError: Object.assign(
+        new Error("duplicate key value violates unique constraint"),
+        { code: "23505", constraint: "uq_sops_convertKey" },
+      ),
+      existingByConvertKey: { [convertKey]: winner },
+    });
+
+    const result = await h.call(SAME_CARD_INPUT);
+
+    expect(result).toEqual({
+      slug: "weekly-status-report",
+      sopId: "sop-winner-1",
+      status: "draft",
+      published: false,
+      deeplink: "/sops?sop=sop-winner-1",
+    });
+    // 只尝试了一次 draft；落库尝试的是 base-2，返回的胜者却是 base。
+    expect(h.draft).toHaveBeenCalledTimes(1);
+    expect((h.draft.mock.calls[0][0] as Record<string, unknown>).slug).toBe(
+      "weekly-status-report-2",
+    );
+    expect(h.sops.getByConvertKey).toHaveBeenCalledWith(convertKey);
+    expect(h.publish).not.toHaveBeenCalled();
+    // 幂等命中不是新的成功落库事实，不留新的成功审计。
+    expect(h.audit.log).not.toHaveBeenCalled();
+  });
+
+  it("23505 但按 convertKey 查不到既有行 ⇒ 原错上抛，绝不伪装成功", async () => {
+    const err = Object.assign(new Error("duplicate key"), {
+      code: "23505",
+      constraint: "uq_sops_slug",
+    });
+    const h = makeHarness({ draftError: err, existingByConvertKey: {} });
+    await expect(h.call(SAME_CARD_INPUT)).rejects.toBe(err);
+    expect(h.sops.getByConvertKey).toHaveBeenCalledWith(
+      buildSopConvertKey(SESSION_ID),
+    );
+    expect(h.audit.log).not.toHaveBeenCalled();
+  });
+
+  it("非 23505 的 draft 异常直接上抛，不查 convertKey", async () => {
+    const err = new Error("db down");
+    const h = makeHarness({ draftError: err });
+    await expect(h.call(SAME_CARD_INPUT)).rejects.toBe(err);
+    expect(h.sops.getByConvertKey).not.toHaveBeenCalled();
   });
 });

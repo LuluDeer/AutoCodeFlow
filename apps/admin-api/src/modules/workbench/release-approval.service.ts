@@ -35,7 +35,7 @@ import { sopContentHash, type SopFrontMatter } from "../sop/sop-frontmatter";
  *
  * 并发边界（如实）：进程内 withSessionLock 只互斥单进程；跨 pod 的 findReviewSession
  * 是「先读再建」，两个 pod 同时读空仍会各建一个会话（冷启动窗口）。第二请求在第一个
- * 会话提交后到达时能被复用；彻底消除同时首请的重复需 DB 唯一约束（方案 B，未实施）。
+ * 会话提交后到达时能被复用；同时首请的重复由 1790000000206（agent_sessions.reviewKey 部分唯一索引 + 23505 回读幂等）在 DB 层根治。
  *
  * ADR-045 发布锚点持久化：args 随 sop_review 会话的 contextJson 落库；重启/多实例下
  * 进程内 argsByApprovalKey 丢失时，按 approvalKey → AgentApproval(sessionId,argsDigest)

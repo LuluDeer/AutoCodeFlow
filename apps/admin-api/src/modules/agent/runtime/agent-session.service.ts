@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { UserRole } from "../../users/entities/user.entity";
 import { Cron } from "@nestjs/schedule";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -54,6 +55,13 @@ import {
 } from "./agent-unique-violation.util";
 /** 本文件的短别名（仅为了让调用点落在 print width 内）。 */
 const EVENT_SEQ_UQ = AGENT_UNIQUE_CONSTRAINTS.eventSeq;
+/**
+ * owner-session-dedup-db：sop_review 去重索引名。名字以**迁移**为准
+ * （1790000000206 的 `uq_agent_sessions_reviewKey`）。刻意不在
+ * `AGENT_UNIQUE_CONSTRAINTS` 里加键：那个 util 与本行都属既有测试面，本切片
+ * 只拥有 service，故用本地常量（避免越界改 util 及其 spec）。
+ */
+const REVIEW_KEY_UQ = "uq_agent_sessions_reviewKey";
 
 /**
  * P2：会话生命周期与持久化。
@@ -155,6 +163,68 @@ export interface CreateSessionInput {
   budget?: AgentBudget;
   /** G4 发起人（`user:<username>` / `system:<cron|event>`；缺省 NULL=未知）。 */
   createdBy?: string | null;
+}
+
+/**
+ * owner-session-dedup-db：sop_review 会话的确定性去重键（64 位小写 hex）。
+ *
+ * 字段集合与 `findReviewSessionByKey` / `ReleaseApprovalService.requestRelease`
+ * 的申请键**逐字一致**：`(createdBy, sopId, cardHash, contentHash, bump)`；
+ * bump 缺省与 null 都归一化为空串，与 findReviewSessionByKey 的
+ * `String(ctx.bump ?? "") === (key.bump ?? "")` 同口径。
+ *
+ * 编码：`parts.map(p => `${Buffer.byteLength(p,"utf8")}:${p}`).join("|")` 后
+ * sha256。**长度前缀**消除分隔符歧义；用 UTF-8 字节长度（不是 JS `.length`）
+ * 才能与迁移 1790000000206 回填 SQL 的 `octet_length()` 逐字相同。
+ *
+ * 返回 null = 不参与去重（缺字段 / 类型不对 / bump 非法）；此时 create 行为
+ * 与引入本列之前完全一致，其它 kind 一行都不受影响。
+ */
+export function computeReviewKey(input: {
+  createdBy: string | null | undefined;
+  context: Record<string, unknown> | null | undefined;
+}): string | null {
+  const { createdBy, context } = input;
+  if (
+    typeof createdBy !== "string" ||
+    createdBy.length === 0 ||
+    context == null ||
+    typeof context !== "object" ||
+    Array.isArray(context)
+  ) {
+    return null;
+  }
+  const { sopId, cardHash, contentHash, bump } = context;
+  if (
+    typeof sopId !== "string" ||
+    sopId.length === 0 ||
+    typeof cardHash !== "string" ||
+    cardHash.length === 0 ||
+    typeof contentHash !== "string" ||
+    contentHash.length === 0
+  ) {
+    return null;
+  }
+  if (
+    bump !== undefined &&
+    bump !== null &&
+    bump !== "patch" &&
+    bump !== "minor" &&
+    bump !== "major"
+  ) {
+    return null;
+  }
+  const parts = [
+    createdBy,
+    sopId,
+    cardHash,
+    contentHash,
+    typeof bump === "string" ? bump : "",
+  ];
+  const canonical = parts
+    .map((p) => `${Buffer.byteLength(p, "utf8")}:${p}`)
+    .join("|");
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
 /** 追加一步的输入。 */
@@ -664,6 +734,16 @@ export class AgentSessionService {
   // ── 创建与查询 ──────────────────────────────────────────────────
 
   async create(input: CreateSessionInput): Promise<AgentSession> {
+    // owner-session-dedup-db：只有 sop_review 且四个锚点齐全才算去重键。
+    // 用**原始 input.context**（redactContextForStorage 只剥凭据键，四个锚点
+    // 均保留），保证与 findReviewSessionByKey 比较 contextJson 的口径一致。
+    const reviewKey =
+      input.kind === "sop_review"
+        ? computeReviewKey({
+            createdBy: input.createdBy,
+            context: input.context,
+          })
+        : null;
     const session = this.sessions.create({
       kind: input.kind,
       status: "pending",
@@ -679,6 +759,8 @@ export class AgentSessionService {
       // 同一段文本——否则投影切上读路径的那一天，模型看到的上下文会静默地从明文
       // 变成 `[REDACTED]`。
       contextJson: redactContextForStorage(input.context),
+      // owner-session-dedup-db：部分唯一索引的实施面（见实体列注释）。
+      reviewKey,
       // 作用域缺省为空对象而非 null：闸门统一按「有 scope 且为空 = 不可操作
       // 任何资源」处理，比 null（表示"未指定，按不限处理"）更安全。
       scopeJson: input.scope ?? {},
@@ -688,7 +770,29 @@ export class AgentSessionService {
       totalTokensOut: 0,
       totalToolCalls: 0,
     });
-    const saved = await this.sessions.save(session);
+    let saved: AgentSession;
+    try {
+      saved = await this.sessions.save(session);
+    } catch (err: unknown) {
+      // owner-session-dedup-db：23505 = 另一 pod 已建同一 sop_review 会话。
+      // 归因按**约束名**（R9 util 口径）：撞别的唯一索引不得吞；读不到名字时
+      // 仍要求「按 reviewKey 真能查到既有行」才认作幂等命中，否则原样抛出。
+      // 命中后直接返回既有行——不记创建日志、不追加 session_context_recorded
+      // 事件：本次没有新建会话，旁路事件必须与行数一一对应。
+      if (reviewKey !== null && isOwnUniqueViolation(err, REVIEW_KEY_UQ)) {
+        const existing = await this.sessions.findOne({
+          where: { reviewKey },
+        });
+        if (existing) {
+          this.logger.log(
+            `Agent session dedup hit: id=${existing.id} kind=${existing.kind} ` +
+              `reviewKey=${reviewKey}`,
+          );
+          return existing;
+        }
+      }
+      throw err;
+    }
     this.logger.log(
       `Agent session created: id=${saved.id} kind=${saved.kind} trigger=${saved.triggerSource}`,
     );
@@ -804,17 +908,19 @@ export class AgentSessionService {
    * 在 `sop_review` 会话里定位既有会话，供 RELEASE_SESSIONS_PORT.findReviewSession 适配。
    *
    * 为什么在内存里筛 contextJson 而不是加 SQL 谓词/生成列：`contextJson` 是 jsonb，
-   * 列形态随 kind 而异（见 entity 注释），为单一编排场景加 DB 唯一约束（方案 B）
-   * 需要生成列 + 条件 insert + migration，代价与风险都高；sop_review 是低频小表，
-   * 这里复用 `list` 的既有分页读面（按 createdAt DESC，最近新建的会话必在第一页；
-   * pageSize 上限 100 与 convert-to-sop.service.ts 的 findReviewSessionBySop 同口径）。
+   * 列形态随 kind 而异（见 entity 注释）。本读面的**并发安全**现在由
+   * `create()` 写入的 `reviewKey` + 迁移 1790000000206 的 partial 唯一索引兜底：
+   * 两个 pod 同时读空并各自 create 时，输的一路撞 23505 后按 reviewKey 回读
+   * 赢家行，最终只有一个会话/approvalKey。这里保留「按 contextJson 精确匹配」
+   * 的读口径（含 bump），与申请键/回填口径一致，不改成按 reviewKey 查——
+   * 两者互为交叉校验：口径漂移会立刻表现为 23505 后查不到行而原样抛出。
    *
    * 字段来源与可靠性：requestRelease 的 create input 把四个锚点 + bump 原样写进 context；
    * `redactContextForStorage` 只剥凭据类键名，sopId(uuid)/cardHash(16 hex)/contentHash
    * (sha256 64 hex，preserveDigests 保留)/bump 均不被改写，故精确字符串比较成立。
    *
-   * 边界：本方法只提供「读后复用」，不提供跨进程互斥——两个 pod 同时读空仍会各建一个
-   * 会话（进程内锁只在单进程有效）；彻底的冷启动并发去重需要 DB 唯一约束（方案 B）。
+   * 边界：本方法只提供「读后复用」，不提供跨进程互斥——互斥已下沉到 DB
+   * 唯一约束（见 `create()` 的 23505 幂等分支）；冷启动同刻首请由 DB 定胜负。
    */
   async findReviewSessionByKey(key: {
     createdBy: string;
