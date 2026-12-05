@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 59 轮 · 系统配置移动分页回归）
+
+**为什么是这一轮**：R58 加了 ConfigMobileList 20 条分页，但没有用例钉住切片/翻页；本轮补 21 条数据用例，防分页阈值或 Page 2 行为被改坏。
+
+**测试（`b4a67748`）**
+- `ui09-mobile-round3-admin.test.tsx` 增加：21 条配置 → 移动列表首屏 `config.0`、不出现 `config.20`；点 Page 2 后 `config.20` 可见；
+- 该文件 **27 passed**。
+
+**验证**
+- `ui09-mobile-round3-admin.test.tsx` **27 passed**；`tsc`/size 沿用上一轮。
+- admin-web 全量 vitest：**492 files / 3,844 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 设置区移动化 + 分页 + 回归测试已形成闭环。
+- 本地 `develop` 领先 `origin/develop` **146 个提交**（本轮 2 个：1 测试 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 58 轮 · 系统配置移动分页）
 
 **为什么是这一轮**：R57 移动配置卡片一次渲染全部配置项，而桌面 Table 仍按 pageSize=20 分页；配置项多时移动端会过长，且与桌面口径不一致。
