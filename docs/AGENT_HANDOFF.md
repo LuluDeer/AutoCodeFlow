@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 71 轮 · 并行编排：CI 豁免清零 + 两审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| CI 剩余豁免清零 | `fix-ci-exemptions`：把 3 段 Tier A 自检（private-ip / strip-comments / health-snapshot）补进 CI，EXEMPTIONS 同步 5→2（调用者 141→144，0 裸奔），selftest 文案同步 | `.github/workflows/ci.yml` + `ci-chain-parity-guard.mjs` |
+| executor-node 数值契约审计 | `audit-node-numeric`：**一致无漂移** —— LOG_RETENTION_DAYS 三端默认 7/上限 30/钳[1,30]/parseInt 前缀同口径；PULL_* 与 python scheduler.py ×1000 相等、算法同构 → 零改动 | 无（5 suites / 103 tests passed） |
+| 文档计数新鲜度审计 | `audit-doc-freshness`：check:atlas-counts 实跑绿（12 数字点在容差内），未跑 --update/未动数字；表头复核日 2026-11-25→2026-12-05 + 说明「数字由守卫持续核对」；frontmatter 同步 | `docs/atlas/07-testing/README.md` 3 行 |
+
+**集成验收（lead）**
+- 新 CI parity 守卫主跑从「141/5/0」变「**144/2/0**」（调用者/豁免/裸奔），恰印证上轮 fix-ci-remainder 的 Tier A 评估；selftest 9/9 有牙。
+- 全量 admin-web：**495 files / 3,863 passed / 1 skipped，全绿**；完整守卫 **146/146 段全绿**；19×2 路由烟测 exit 0。
+- `check:actions-pinned`（127 use 全 SHA）、`check:workflow-yaml`（10 workflow）绿；`test:docs` exit 0。
+- 3 agent 中 2 个诚实报告「一致/已绿、无需改动」，只有 CI 豁免切片有实质产出。
+
+**没做/留给下一轮**
+- 文档审计发现 `contract-and-selftest.md`（及 README:270）写 selftest 40 个、实跑 45，需重排组成表且无守卫可验，按「非低风险」未改；如要求文档精确可另开切片。
+- CI 剩余 2 段豁免（`check:guard-harness` / `test:dev-supervisor`）带复审日 2027-03-05，保留 chain-only。
+- 本地 `develop` 领先 `origin/develop` **168 个提交**（本轮 1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 69 轮 · 并行编排：UUID 剩余收紧 + CI 链守卫根治）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：

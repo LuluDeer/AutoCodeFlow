@@ -1261,6 +1261,18 @@
   - 3 段辅助库自检已列正式豁免（非补 CI），如需 100% parity 另开切片；
   - 本地 develop 未 push。
 
+### Round 91 — 2026-12-05（并行编排：CI 豁免清零 + 两审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-ci-exemptions`：3 段 Tier A 自检补进 CI，ci-chain-parity 豁免 5→2（调用者 141→144，0 裸奔）；selftest 文案同步。
+  - `audit-node-numeric`：node LOG_RETENTION_DAYS / PULL_* 三端一致、零改动（5 suites/103 tests）。
+  - `audit-doc-freshness`：atlas 计数绿、日期陈旧→更新复核日 2026-12-05（数字不动）；发现 selftest 40 vs 45 漂移（非低风险未改）。
+- 集成提交 `496b7a29`。
+- **验证**：全量 495 files/3,863 passed；guard 146/146（144/2/0）；actions-pinned/workflow-yaml/test:docs 绿；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 91）：
+  - contract-and-selftest.md 40 vs 45 计数漂移未修；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
