@@ -1476,6 +1476,10 @@ jobs:
       # 「守卫的守卫」在重构中退化成子串匹配。
       - name: Guards-wired guard itself has teeth (selftest)
         run: node scripts/check-guards-wired.mjs --selftest
+      # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
+      # 本地 caller 已进 test:guards:repo，此 step 是 CI 面（check-guards-wired 要求双面都真跑）。
+      - name: Event catalog parity
+        run: npm run check:event-catalog-parity
       # CI 链段调用者守卫（自举）：任何 workflow 都不跑 test:guards:chain，CI 是逐条
       # npm run check:*。没有这条守卫，「文件名不带 check-/agent-、只加进 chain」的
       # 守卫会在 CI 静默裸奔（已发生 2 次：mcp-doc-params / execution-status-enum）。

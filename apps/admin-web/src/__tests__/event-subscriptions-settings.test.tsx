@@ -11,7 +11,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import EventSubscriptionsSettings, { subscriptionFailureStats, isValidWebhookUrl, WEBHOOK_URL_MAX_LENGTH } from '../pages/settings/EventSubscriptionsSettings';
-import { eventSubscriptionsApi, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import { eventSubscriptionsApi, EVENT_TYPE_OPTIONS, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import i18n from '../i18n';
 
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/event-subscriptions')>();
@@ -505,5 +506,41 @@ describe('事件订阅写控件属主可见性', () => {
     await screen.findByTestId(`dead-letter-replay-${systemDeadId}`);
     expectWriteControls(systemSubId, systemDeadId, true);
     expect(screen.getByTestId('sub-create')).toBeTruthy();
+  });
+});
+
+describe('事件类型选项目录（前后端一致性反证）', () => {
+  it('选项列表为 6 项且含新增的 execution.killed / executor.online（改回 4 项即红）', () => {
+    expect(EVENT_TYPE_OPTIONS.map((o) => o.value)).toEqual([
+      'execution.completed',
+      'execution.failed',
+      'execution.killed',
+      'executor.offline',
+      'executor.online',
+      'deployment.completed',
+    ]);
+  });
+
+  it('新增事件在 zh/en 字典均有词条（非裸 value 兜底）', () => {
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'zh' })).toBe('执行终止（execution.killed）');
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'zh' })).toBe('执行器上线（executor.online）');
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'en' })).toBe('Execution killed (execution.killed)');
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'en' })).toBe('Executor online (executor.online)');
+  });
+
+  it('切到 en 后，新建表单下拉里新事件标签为英文', async () => {
+    await i18n.changeLanguage('en');
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByTestId('sub-create'));
+      await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+      await act(async () => {
+        fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
+      });
+      expect(await screen.findByText('Execution killed (execution.killed)')).toBeTruthy();
+      expect(await screen.findByText('Executor online (executor.online)')).toBeTruthy();
+    } finally {
+      await i18n.changeLanguage('zh');
+    }
   });
 });

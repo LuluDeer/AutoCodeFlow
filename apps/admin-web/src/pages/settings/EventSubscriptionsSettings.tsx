@@ -113,7 +113,9 @@ function eventTypeLabel(v: string): string {
 const EVENT_TYPE_T_KEY: Record<string, string> = {
   'execution.completed': 'eventSub.eventType.executionCompleted',
   'execution.failed': 'eventSub.eventType.executionFailed',
+  'execution.killed': 'eventSub.eventType.executionKilled',
   'executor.offline': 'eventSub.eventType.executorOffline',
+  'executor.online': 'eventSub.eventType.executorOnline',
   'deployment.completed': 'eventSub.eventType.deploymentCompleted',
 };
 
@@ -545,7 +547,7 @@ export default function EventSubscriptionsSettings() {
     {
       title: t('eventSub.col.eventTypes'), dataIndex: 'eventTypes', key: 'eventTypes',
       // UI 打磨：事件类型 Tag 群整排渲染在窄列会挤爆一行——折叠为前 3 个 + `+N`，
-      // 其余项收进 Tooltip（值域目前 ≤4 个事件，N 一般 ≤1；后端契约可增，故不写死）。
+      // 其余项收进 Tooltip（值域目前 ≤6 个事件，N 随订阅而定；后端契约可增，故不写死）。
       render: (v: string[]) => {
         const list = v ?? [];
         const shown = list.slice(0, 3);
