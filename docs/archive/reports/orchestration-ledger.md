@@ -1405,6 +1405,19 @@
   - DTO 写面 C0 校验仅 Task.name 有；
   - 本地 develop 未 push。
 
+### Round 113 — 2026-12-05（日志注入全站点收口 + DTO 写面 C0）
+
+- 输入：3 个并行 agent（日志注入残留 / DTO 写面 C0 / i18n 硬编码审计）。
+  - `fix-log-inj-final`：6 站点全部可利用，admin 4 处 + node 3 处接入 sanitizeLogText（新增 node 本地 null-safe util）；admin 179 + node 65 passed。
+  - `fix-dto-c0`：4 DTO 6 字段加 IsControlCharFree（单一判据复用），webhook 补 MaxLength；45+161 passed。
+  - `audit-i18n-hardcode`：19 移动组件 AST 级零裸文案；发现 retry-chain.ts 9 处基线内中文。
+- 集成连锁：4 个 size 基线重签（安全测试增长）、2 处 STC 漂移同步、atlas 计数 update、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 497 files/3873 passed；admin 224 + node 65 passed；coverage 4 端绿；烟测 exit 0；docs/api-error/i18n/ufl 绿。
+- 本轮未收口（进 Round 113）：
+  - 日志注入最后残留 3 处非枚举站点；DTO 其它字段；三份正则未收敛；
+  - retry-chain.ts 中文待改 baseline；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

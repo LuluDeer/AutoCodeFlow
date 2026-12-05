@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 93 轮 · 日志注入全站点收口 + DTO 写面 C0）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 日志注入残留收口 | `fix-log-inj-final`：**6 站点全部真实可利用** —— admin-api 4 处（application.service/notification.service/email.channel）+ executor-node 3 处（update-package/artifacts）接入 sanitizeLogText（新增 node 本地等价 util，null-safe）；反证含 URL 解码 `%0A/%0D/%1B` 与文件名控制字符 | 2 util + 4 实现 + 多 spec（admin 179 + node 65 passed） |
+| DTO 写面 C0 校验 | `fix-dto-c0`：4 DTO 6 字段加 `@IsControlCharFree`（复用 DTO 层唯一一份正则，不复制）；webhook appName 补 `@MaxLength(100)`；中文/emoji/空格合法值仍通过 | 4 DTO + 3 spec（45+161 passed） |
+| i18n 硬编码文案审计 | `audit-i18n-hardcode`：19 个移动卡片组件 AST 级复核**零裸文案**（用户可见全走 `t()`/props/后端）→ 零改动；发现 `pages/retry-chain.ts` 9 处基线内硬编码中文 | 无 |
+
+**集成（lead 亲自处理连锁）**
+- **size 棘轮裁决**：4 个 admin-api 文件被安全反证测试推过基线 → 重签 1864→1965 等，why 写明「安全测试必要增长 + 回滚值」。
+- **STC 漂移**：application.service.spec.ts（507→553）与 artifacts.spec.ts（345→392）因插入安全测试致 needle 漂移 → 同步 specLine。
+- **atlas 计数**：executor-node 新增 4 spec/65 tests 使 spec 88→93、it 1470→1549 → `check-atlas-counts --update` 同步。
+- **bundle 摘要**：executor-node 新增 `sanitize-log-text.ts` 等源码 → `digest:regen` 回填。
+- **验证终态**：完整守卫 **146/146 段全绿**；admin-web **497 files / 3,873 passed / 1 skipped**；admin 224 passed、node 65 passed；coverage 4 端绿；19×2 烟测 exit 0；docs/api-error-format/i18n/user-facing-language 绿。
+- 3 agent 中 2 个发现真实缺陷并修复、1 个零改动确认。
+
+**没做/留给下一轮**
+- 日志注入最后残留：`application.service.ts:645/648` superseded 文件清理、`artifacts.ts:292` 读目录错误、`notification/channel-config.store.ts:90` 同类插值（均非枚举站点）。
+- DTO 同批其它字段（`webhook version/gitCommit`、包 version/checksum、通知 content/taskName 等）仍只有 `@IsString/@MaxLength`，靠输出侧兜底。
+- 三份同判据正则（task-name / log util / DTO 层）未收敛单一事实源。
+- `pages/retry-chain.ts` 9 处硬编码中文在 i18n 基线内，英文界面显示中文（需改 baseline，本轮未授权）。
+- 本地 `develop` 领先 `origin/develop` **213 个提交**（本轮 4 个：2 集成 + 2 同步 + 交接），未 push。
+
 ## 本次交接（2026-12-05 第 91 轮 · C0 日志净化收敛 + 新守卫接线）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
