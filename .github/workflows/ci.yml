@@ -521,7 +521,7 @@ jobs:
             | wc -l | tr -d ' ')
           echo "QA-08 revert-all: $total migrations"
           [ "$total" -gt 1 ] \
-            || { echo "::error::migration 扫描面塌方（$total）—— 拒绝把 0/1 条当全量演练"; exit 1; }
+            || { echo "::error::migration 扫描面塌方（${total}）—— 拒绝把 0/1 条当全量演练"; exit 1; }
           for i in $(seq 1 "$total"); do
             out=$(npm run migration:revert 2>&1) \
               || { echo "$out"; echo "::error::revert #$i failed"; exit 1; }
