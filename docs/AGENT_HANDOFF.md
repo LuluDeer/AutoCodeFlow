@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 28 轮 · 应用部署表操作列固定）
+
+**为什么是这一轮**：`AppDeploymentPage` 操作列 width 245，表格 scroll.x 795；在 390/769 等窄视口横向滚动时操作列不在首屏，部署审批/停止入口要多滑一屏才能看到。补 `fixed:'right'` 与其它资源表一致。
+
+**修复（`740417c1`）**
+- `AppDeploymentPage` 的 `appDeploy.col.actions` 增加 `fixed: 'right' as const`（列宽 245 不变）。
+- 桌面 Table 其它列、DEP-04 审批动作、部署/停止/升级/删除逻辑均未动。
+
+**验证**
+- `tsc -b` exit 0；`check-size-caps` 3091 文件 exit 0。
+- admin-web 全量 vitest：**489 files / 3,819 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- AppDeployment 仍无移动卡片视图（当前仅隐藏 runMode/deployedAt 两列 + 横向滚动）；如需像资源页一样完整卡片化需另开切片。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **84 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 27 轮 · 通知静默移动分页对齐）
 
 **为什么是这一轮**：R46 静默规则移动卡片一次渲染全部规则，桌面 Table 仍按 pageSize 10 分页；规则多时移动端会明显变长，且与桌面口径不一致。

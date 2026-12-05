@@ -840,6 +840,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 48 — 2026-12-05（应用部署表操作列固定）
+
+- 输入：`AppDeploymentPage` 操作列 width 245，窄视口横向滚动时不在首屏。
+- 结果（Round 48 收口，1 个代码提交 `740417c1`）：
+  - `appDeploy.col.actions` 增加 `fixed:'right'`；列宽与动作逻辑不变。
+- **验证**：tsc/size 通过；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 49）：
+  - AppDeployment 无完整移动卡片视图；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
