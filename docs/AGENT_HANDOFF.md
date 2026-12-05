@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 52 轮 · 开发栈恢复与路由烟测）
+
+**为什么是这一轮**：R49/R50 的路由烟测因 admin-api 3105 退出连续失败；本轮在确认 PG/Redis 仍在后，恢复 admin-api 与 Vite（5177），补跑 19×2 路由烟测，避免把「服务没起」当成产品缺陷。
+
+**操作**
+- 启动 `apps/admin-api` 的 `npm run start:dev`（3105，后台 managed job）；
+- 启动 `apps/admin-web` 的 `npm run dev -- --port 5177`（原 `npm run dev` 默认 5176；按验收脚本的 5177 显式指定）；
+- 路由烟测：**19 routes × 2 视口（1440/390）全部执行，exit 0**；无 pageerror、无横向溢出、无裸 key；仅 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**验证**
+- 上一轮 admin-web 全量：**492 files / 3,841 passed / 1 skipped**；完整 guard 上一轮 **143/143**；本轮仅服务恢复/烟测，无产品代码改动。
+- 本地 `develop` 领先 `origin/develop`（本轮仅 1 个交接文档；最终计数见下），未 push。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证。
+- 开发服务目前作为后台 job 保持运行；若需释放端口可停止。
+- 本地 `develop` 领先 `origin/develop` **134 个提交**，未 push。
+
 ## 本次交接（2026-12-05 第 51 轮 · 设置移动化后完整守卫）
 
 **为什么是这一轮**：R46–50 连续对 API Keys / 安全会话 / 价目表 / AI 提供方 / 遥测授权做移动化，并调整了 `source-size-baseline.json`（删除 AI 页面条目、ratchet 99→98）；本轮重跑完整守卫，确认基线收缩与新增组件没有累积性漂移。
