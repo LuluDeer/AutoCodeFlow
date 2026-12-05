@@ -247,6 +247,11 @@ function DeadLetterSection({
   const cols: ColumnsType<EventSubscriptionDeadLetter> = [
     { title: t('eventSub.deadLetter.col.event'), dataIndex: 'eventType', width: 180, render: (v: string) => <Tag>{eventTypeLabel(v)}</Tag> },
     {
+      // 安全决策（audit-truncation）：payload **故意**保持 80 字截断，不加
+      // ellipsis.tooltip 全文。后端 listDeadLetters 直返原始实体行、未脱敏，
+      // data 可含 taskName / errorMessage / logHead / aiAnalysis 等用户与任务
+      // 内容；且本组件没有死信详情入口可复用。全文 tooltip 会把这些内容挂到
+      // 任意悬停上。反证测试见 event-subscriptions-settings.test.tsx。
       title: t('eventSub.deadLetter.col.payload'), dataIndex: 'payload', ellipsis: true, minWidth: 180,
       render: (v: Record<string, unknown>) => (
         <Text code style={{ fontSize: 12 }}>{JSON.stringify(v).slice(0, 80)}</Text>

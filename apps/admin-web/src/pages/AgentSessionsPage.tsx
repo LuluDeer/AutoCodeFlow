@@ -306,10 +306,18 @@ function buildStepColumns(t: import('i18next').TFunction): ColumnsType<AgentStep
     },
     {
       title: t('agents.col.content'),
-      ellipsis: true,
-      render: (_, s) => (
-        <Text style={{ fontSize: 12 }}>{(s.summary ?? s.content ?? '').slice(0, 200)}</Text>
-      ),
+      // rc-table 的 ellipsis 自动 title 取自渲染后的截断串（这里只有 200 字），
+      // hover 读不到完整摘要；关掉原生 title，全文交给下方 Text 的 ellipsis.tooltip。
+      // 反证用例：__tests__/agent-sessions-step-content-tooltip.test.tsx。
+      ellipsis: { showTitle: false },
+      render: (_, s) => {
+        const full = s.summary ?? s.content ?? '';
+        return (
+          <Text style={{ fontSize: 12 }} ellipsis={{ tooltip: full }}>
+            {full.slice(0, 200)}
+          </Text>
+        );
+      },
     },
     {
       title: t('agents.col.model'),

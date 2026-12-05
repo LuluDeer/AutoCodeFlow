@@ -247,6 +247,41 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     expect(screen.getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
   });
 
+  it('死信 payload 安全截断（audit-truncation 反证）：敏感字段不进入 DOM/title/全文 tooltip', async () => {
+    // 后端 listDeadLetters 未脱敏：data 可含 taskName / errorMessage / logHead /
+    // aiAnalysis 等用户与任务内容，全文 tooltip 会把它们挂到任意悬停上。
+    const sensitive = 'SENSITIVE_TASK_CONTENT_MUST_NOT_LEAK';
+    const payload = {
+      event: 'execution.failed',
+      occurredAt: '2026-01-01T00:00:00.000Z',
+      schemaVersion: 1,
+      data: {
+        taskName: sensitive,
+        errorMessage: sensitive,
+        logHead: sensitive,
+        aiAnalysis: sensitive,
+      },
+    };
+    mocked.listDeadLetters.mockResolvedValue({
+      data: [deadLetterRow({ payload })],
+      total: 1,
+    });
+    renderPage();
+    const table = await screen.findByTestId('dead-letter-table');
+    const full = JSON.stringify(payload);
+    await waitFor(() => expect(table.textContent).toContain(full.slice(0, 40)));
+
+    // 正证：仍展示既定 80 字截断前缀（行为未回归）
+    expect(table.textContent).toContain(full.slice(0, 80));
+    // 反证：完整 payload 与敏感尾段不得以任何形式出现在 UI（含 antd ellipsis 自动 title）
+    expect(document.body.textContent).not.toContain(sensitive);
+    expect(document.body.textContent).not.toContain(full);
+    const titles = Array.from(document.querySelectorAll('[title]')).map(
+      (el) => el.getAttribute('title') ?? '',
+    );
+    expect(titles.some((title) => title.includes(sensitive))).toBe(false);
+  });
+
   it('死信 replay：确认后调 replay；ok=true 提示成功并刷新死信', async () => {
     mocked.replayDeadLetter.mockResolvedValue({ ok: true });
     renderPage();
