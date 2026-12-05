@@ -233,3 +233,285 @@ describe("installAsyncStdout — 真实文件场景（子进程）", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });
+
+/**
+ * 注入式桩用例：jest 的 stdout/stderr 通常是管道，installAsyncStdout 会短路，
+ * 「真正安装后」的分支（sink 错误、有界丢弃、排空、恢复）在默认环境永远跑不到。
+ * 这里把 process.stdout / process.stderr 临时替换为 constructor.name 为
+ * SyncWriteStream 的桩，并 stub 真正的 fs 模块（util 的 `import * as fs` 会编译成
+ * __importStar 的活 getter，必须改 require("fs") 本体才生效），从而在进程内
+ * 真实执行安装后的每条路径——不依赖 dist 是否构建。
+ */
+describe("installAsyncStdout — 注入 SyncWriteStream 桩覆盖安装后分支", () => {
+  const nodeFs: typeof fs = require("fs");
+  const prevEnv = process.env.LOG_ASYNC_STDOUT;
+
+  let stdoutDescriptor: PropertyDescriptor | undefined;
+  let stderrDescriptor: PropertyDescriptor | undefined;
+  let fakeStdout: NodeJS.WriteStream;
+  let fakeStderr: NodeJS.WriteStream;
+  let originalStdoutWrite: NodeJS.WriteStream["write"];
+  let originalStderrWrite: NodeJS.WriteStream["write"];
+  let exitListenerCountBefore: number;
+  let sinks: Array<{
+    writableLength: number;
+    write: jest.Mock;
+    end: jest.Mock;
+    on: jest.Mock;
+    emitError: (err: Error) => void;
+  }>;
+  let state: ReturnType<typeof installAsyncStdout>;
+  let writeSyncSpy: jest.SpyInstance;
+  let createWriteStreamSpy: jest.SpyInstance;
+
+  const makeSink = () => {
+    const handlers: Record<string, Array<(err?: unknown) => void>> = {};
+    const sink = {
+      writableLength: 0,
+      write: jest.fn((_chunk: unknown, _enc?: unknown, _cb?: unknown) => {
+        const done = typeof _enc === "function" ? _enc : _cb;
+        if (typeof done === "function") done();
+        return true;
+      }),
+      end: jest.fn(),
+      on: jest.fn((event: string, fn: (err?: unknown) => void) => {
+        (handlers[event] ||= []).push(fn);
+        return sink;
+      }),
+      emitError(err: Error) {
+        for (const fn of handlers["error"] || []) fn(err);
+      },
+    };
+    return sink;
+  };
+
+  const makeSyncStream = () =>
+    ({
+      constructor: { name: "SyncWriteStream" },
+      write: jest.fn(() => true),
+    }) as unknown as NodeJS.WriteStream;
+
+  const asyncMessages = () =>
+    writeSyncSpy.mock.calls
+      .map((call) => String(call[1]))
+      .filter((msg) => msg.includes("async-"));
+
+  beforeEach(() => {
+    exitListenerCountBefore = process.listeners("exit").length;
+    stdoutDescriptor = Object.getOwnPropertyDescriptor(process, "stdout");
+    stderrDescriptor = Object.getOwnPropertyDescriptor(process, "stderr");
+    fakeStdout = makeSyncStream();
+    fakeStderr = makeSyncStream();
+    originalStdoutWrite = fakeStdout.write;
+    originalStderrWrite = fakeStderr.write;
+    Object.defineProperty(process, "stdout", {
+      value: fakeStdout,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(process, "stderr", {
+      value: fakeStderr,
+      configurable: true,
+      writable: true,
+    });
+
+    sinks = [];
+    createWriteStreamSpy = jest
+      .spyOn(nodeFs, "createWriteStream")
+      .mockImplementation(((_p: unknown, _o: unknown) => {
+        const sink = makeSink();
+        sinks.push(sink);
+        return sink as never;
+      }) as never);
+    writeSyncSpy = jest
+      .spyOn(nodeFs, "writeSync")
+      .mockImplementation((() => 0) as never);
+
+    process.env.LOG_ASYNC_STDOUT = "true";
+    state = null;
+  });
+
+  afterEach(() => {
+    if (state) {
+      try {
+        state.restore();
+      } catch {
+        /* 清理尽力而为 */
+      }
+      state = null;
+    }
+    createWriteStreamSpy.mockRestore();
+    writeSyncSpy.mockRestore();
+    if (stdoutDescriptor) {
+      Object.defineProperty(process, "stdout", stdoutDescriptor);
+    }
+    if (stderrDescriptor) {
+      Object.defineProperty(process, "stderr", stderrDescriptor);
+    }
+    if (prevEnv === undefined) {
+      delete process.env.LOG_ASYNC_STDOUT;
+    } else {
+      process.env.LOG_ASYNC_STDOUT = prevEnv;
+    }
+  });
+
+  it("桩上完成安装：两流 write 被替换、建两个 sink、注册排空钩子并报到", () => {
+    state = installAsyncStdout();
+
+    expect(state).not.toBeNull();
+    expect(state.installed).toEqual(["stderr", "stdout"]);
+    expect(createWriteStreamSpy).toHaveBeenCalledTimes(2);
+    expect(createWriteStreamSpy).toHaveBeenNthCalledWith(
+      1,
+      "",
+      expect.objectContaining({ fd: 2, autoClose: false }),
+    );
+    expect(createWriteStreamSpy).toHaveBeenNthCalledWith(
+      2,
+      "",
+      expect.objectContaining({ fd: 1, autoClose: false }),
+    );
+    expect(fakeStdout.write).not.toBe(originalStdoutWrite);
+    expect(fakeStderr.write).not.toBe(originalStderrWrite);
+    expect(process.listeners("exit").length).toBe(exitListenerCountBefore + 1);
+    expect(process.listeners("beforeExit").length).toBeGreaterThan(0);
+    expect(
+      asyncMessages().some((m) =>
+        m.includes("[async-stdout] installed for: stderr, stdout"),
+      ),
+    ).toBe(true);
+  });
+
+  it("幂等：安装后重复调用直接返回同一状态，不重复替换 write", () => {
+    const first = installAsyncStdout();
+    state = first;
+    const writeAfterFirst = fakeStdout.write;
+
+    const second = installAsyncStdout();
+
+    expect(second).toBe(first);
+    expect(fakeStdout.write).toBe(writeAfterFirst);
+    expect(createWriteStreamSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("sink 自身 error 走原始 fd 告警，rawWrite 失败时也不递归/不抛出", () => {
+    state = installAsyncStdout();
+
+    sinks[0].emitError(new Error("disk boom"));
+    expect(
+      asyncMessages().some((m) =>
+        m.includes("[async-stderr] sink error: disk boom"),
+      ),
+    ).toBe(true);
+
+    // 让最后手段通道本身失败：catch 分支必须吞掉异常
+    writeSyncSpy.mockImplementationOnce(() => {
+      throw new Error("EIO");
+    });
+    expect(() => sinks[1].emitError(new Error("second boom"))).not.toThrow();
+  });
+
+  it("正常写入按 Node write 契约把 chunk/encoding/cb 透传给 sink", () => {
+    state = installAsyncStdout();
+    const stdoutSink = sinks[1];
+    const cbA = jest.fn();
+    const cbB = jest.fn();
+
+    expect(fakeStdout.write("plain")).toBe(true);
+    expect(fakeStdout.write("with-enc", "utf8")).toBe(true);
+    expect(fakeStdout.write("with-fn-enc", cbA)).toBe(true);
+    expect(fakeStdout.write("with-cb", "utf8", cbB)).toBe(true);
+
+    expect(stdoutSink.write).toHaveBeenNthCalledWith(
+      1,
+      "plain",
+      undefined,
+      undefined,
+    );
+    expect(stdoutSink.write).toHaveBeenNthCalledWith(
+      2,
+      "with-enc",
+      "utf8",
+      undefined,
+    );
+    expect(stdoutSink.write).toHaveBeenNthCalledWith(3, "with-fn-enc", cbA);
+    expect(stdoutSink.write).toHaveBeenNthCalledWith(4, "with-cb", "utf8", cbB);
+    expect(cbA).toHaveBeenCalledTimes(1);
+    expect(cbB).toHaveBeenCalledTimes(1);
+    expect(state.dropped()).toBe(0);
+  });
+
+  it("积压超 MAX_BUFFERED_BYTES：丢弃计数、首条/每万条告警、回调不丢、返回 true", async () => {
+    state = installAsyncStdout();
+    const stdoutSink = sinks[1];
+    stdoutSink.writableLength = MAX_BUFFERED_BYTES + 1;
+
+    expect(fakeStdout.write("overflow")).toBe(true);
+    expect(state.dropped()).toBe(1);
+    expect(
+      asyncMessages().some(
+        (m) => m.includes("sink backlog") && m.includes("dropped 1 log line(s)"),
+      ),
+    ).toBe(true);
+
+    // 再丢到 10000：触发「每 1 万条」告警
+    for (let i = 0; i < 9_999; i += 1) {
+      fakeStdout.write("overflow");
+    }
+    expect(state.dropped()).toBe(10_000);
+    expect(
+      asyncMessages().some((m) => m.includes("dropped 10000 log line(s)")),
+    ).toBe(true);
+    // 丢弃分支绝不写 sink
+    expect(stdoutSink.write).not.toHaveBeenCalled();
+
+    // 回调必须在 nextTick 上兑现，避免调用方永久等待
+    const cbAsEncoding = jest.fn();
+    const cbAsThird = jest.fn();
+    fakeStdout.write("overflow", cbAsEncoding);
+    fakeStdout.write("overflow", "utf8", cbAsThird);
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    expect(cbAsEncoding).toHaveBeenCalledTimes(1);
+    expect(cbAsThird).toHaveBeenCalledTimes(1);
+    expect(state.dropped()).toBe(10_002);
+  });
+
+  it("exit / beforeExit 排空所有 sink，单个 end 抛错不影响其它 sink", () => {
+    state = installAsyncStdout();
+    const flush = process.listeners("exit").slice(-1)[0];
+    const beforeExitFlush = process.listeners("beforeExit").slice(-1)[0];
+    expect(typeof flush).toBe("function");
+    expect(beforeExitFlush).toBe(flush);
+
+    sinks[0].end.mockImplementationOnce(() => {
+      throw new Error("end boom");
+    });
+    expect(() => flush(0)).not.toThrow();
+    expect(() => beforeExitFlush(0)).not.toThrow();
+    expect(sinks[0].end).toHaveBeenCalled();
+    expect(sinks[1].end).toHaveBeenCalled();
+  });
+
+  it("restore 还原两流 write、摘掉钩子、清空 WeakMap（end 抛错也吞掉）", () => {
+    state = installAsyncStdout();
+    const installedState = state;
+    sinks[1].end.mockImplementationOnce(() => {
+      throw new Error("cleanup boom");
+    });
+
+    state.restore();
+    state = null;
+
+    expect(fakeStdout.write).toBe(originalStdoutWrite);
+    expect(fakeStderr.write).toBe(originalStderrWrite);
+    expect(sinks[0].end).toHaveBeenCalled();
+    expect(sinks[1].end).toHaveBeenCalled();
+    expect(process.listeners("exit").length).toBe(exitListenerCountBefore);
+
+    // WeakMap 条目已删除 → 可重新安装
+    const reinstalled = installAsyncStdout();
+    expect(reinstalled).not.toBeNull();
+    expect(reinstalled).not.toBe(installedState);
+    state = reinstalled;
+  });
+});
