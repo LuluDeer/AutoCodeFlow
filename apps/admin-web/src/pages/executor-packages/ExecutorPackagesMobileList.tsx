@@ -44,7 +44,7 @@ import type { ExecutorPackage } from '../../api/executor-packages';
 import PageSkeleton from '../../components/PageSkeleton';
 import { formatDateTime } from '../../utils/timeFormat';
 import { runtimeLabel } from '../../utils/runtime-label';
-import { formatPackageBytes, shortUploader } from './package-meta';
+import { formatPackageBytes, packageStatusTags, shortUploader } from './package-meta';
 
 const { Text } = Typography;
 
@@ -79,20 +79,6 @@ export interface ExecutorPackagesMobileListProps {
   onNext?: () => void;
   hasFilters?: boolean;
   onClearFilters?: () => void;
-}
-
-/** 状态 Tag 与桌面表格同一份枚举映射（活跃 / 已弃用 / 上传中 / 已删除）。 */
-function statusTag(
-  status: string,
-  t: (key: string) => string,
-): { color: string; label: string } {
-  const map: Record<string, { color: string; label: string }> = {
-    active: { color: 'green', label: t('execPkg.status.active') },
-    deprecated: { color: 'orange', label: t('execPkg.status.deprecated') },
-    uploading: { color: 'blue', label: t('execPkg.status.uploading') },
-    deleted: { color: 'red', label: t('execPkg.status.deleted') },
-  };
-  return map[status] ?? { color: 'default', label: status };
 }
 
 export default function ExecutorPackagesMobileList({
@@ -164,7 +150,7 @@ export default function ExecutorPackagesMobileList({
         )
       ) : (
         packages.map((pkg) => {
-          const status = statusTag(pkg.status, t);
+          const status = packageStatusTags(t)[pkg.status] ?? { color: 'default', label: pkg.status };
           const deprecating = pkg.status === 'active';
           return (
             <Card key={pkg.id} size="small" data-testid={`exec-pkg-mobile-card-${pkg.id}`}>

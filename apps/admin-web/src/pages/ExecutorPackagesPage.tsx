@@ -57,19 +57,10 @@ interface PushResult { executorId: string; address: string; success: boolean; er
 // （本文件体量在 source-size-baseline 顶格，新增逻辑不再往里加行）。
 import UploadPackageModal from './executor-packages/UploadPackageModal';
 import ExecutorPackagesMobileList from './executor-packages/ExecutorPackagesMobileList';
-import { formatPackageBytes, packageTypeOptions, shortUploader } from './executor-packages/package-meta';
+import { formatPackageBytes, packageStatusTags, packageTypeOptions, shortUploader } from './executor-packages/package-meta';
 
 /** 服务端分页固定每页 20 条（桌面 Table 与移动卡片共用）。 */
 const PAGE_SIZE = 20;
-
-// B-9：补后端真实枚举 uploading（executor-package.entity.ts:19）——此前缺失，
-// 上传中的包被渲染成裸 token，状态筛选也筛不出「上传中」。
-const STATUS_TAG = (t: (k: string) => string): Record<string, { color: string; label: string }> => ({
-  active: { color: 'green', label: t('execPkg.status.active') },
-  deprecated: { color: 'orange', label: t('execPkg.status.deprecated') },
-  uploading: { color: 'blue', label: t('execPkg.status.uploading') },
-  deleted: { color: 'red', label: t('execPkg.status.deleted') },
-});
 
 /**
  * §2.1 keyset 分页的前端状态：游标**栈** + 当前索引。
@@ -161,7 +152,7 @@ export default function ExecutorPackagesPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
-  const statusTags = STATUS_TAG(t);
+  const statusTags = packageStatusTags(t);
   // 包类型选项的展示名走 i18n（复用 install.type.* 既有词条；筛选与上传弹窗共用）。
   const typeOptions = packageTypeOptions(t);
   const [rows, setRows] = useState<ExecutorPackage[]>([]);

@@ -88,3 +88,15 @@ export function shortUploader(v: string): string {
   const m = /^agent:sop:([0-9a-f-]{8})/i.exec(v);
   return m ? `agent:sop:${m[1]}` : v;
 }
+
+/** 执行器包状态 → 展示 Tag（桌面表格与移动卡片共用同一份枚举映射）。 */
+export function packageStatusTags(
+  t: (k: string) => string,
+): Record<string, { color: string; label: string }> {
+  return {
+    active: { color: 'green', label: t('execPkg.status.active') },
+    deprecated: { color: 'orange', label: t('execPkg.status.deprecated') },
+    uploading: { color: 'blue', label: t('execPkg.status.uploading') },
+    deleted: { color: 'red', label: t('execPkg.status.deleted') },
+  };
+}
