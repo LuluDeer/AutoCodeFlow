@@ -1208,6 +1208,20 @@
   - mcp-doc-params-guard 仅 4 工具、未进 CI；
   - 本地 develop 未 push；2 集成提交待交付复核。
 
+### Round 83 — 2026-12-05（并行审计：枚举漂移修复 + 两审计）
+
+- 输入：延续并行编排，3 个独立审计 agent（lead 定位/切分/集成）。
+  - `audit-enum-contract`：**发现真实漂移** —— 后端 ExecutionStatus.WAITING 在 4 处前端手写映射缺失，补齐 status-color/ExecutorDetailPage/ExecutionsTab + ExecutionCompare 收敛唯一事实源；新增从后端 entity 读枚举的契约测试（10 passed，反证有牙）。
+  - `audit-false-empty`：34 页面 + ~10 组件无假空态残留，零改动。
+  - `audit-i18n-rawkey`：lint:i18n 全绿，436 文件 AST 扫显示位裸 key=0，零改动。
+- 集成：新 spec 读源码触发 STC 判据⑥ ⇒ 新增 STC-145 登记 reads；STC 61/61、145 条全绿。
+- 集成提交 `d102718d`（enum 修复）+ `2c36c8a8`（STC）。
+- **验证**：全量 495 files/3,861 passed；enum/interface 守卫 exit 0；本地 eslint 5 文件 exit 0；19×2 烟测 exit 0；guard 重跑 144/144 全绿；test:docs exit 0。
+- 本轮未收口（进 Round 84）：
+  - 枚举契约测试需 CI 跑 test:web 才有牙齿（升级 script 守卫另开切片）；
+  - ExecutionCompare 状态标签裸 token 未本地化；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
