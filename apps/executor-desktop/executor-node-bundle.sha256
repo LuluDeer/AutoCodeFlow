@@ -824,5 +824,5 @@ dc6480ddbf857556cdd6bec6099be4b7298c9f0aea2383510b081a2a1328b341  index.js
 #   按当前源码重打并回填，避免把半途状态固化进清单。
 #   ① = `--print`（66 个输入文件）；② = 本机 macOS arm64 / node 26.14.0 / ncc 0.45.0
 #   真实重打（bundle 4622kB）后 `shasum -a 256`。
-source-digest: 1bfa1c228cea4e745922205d33d05b2c54b75b7188c033ed3268ab3b8fcfb917
+source-digest: 3e3977e3d9de15c84edc0eea345077e107a976354ce9e4fac35826d333758c3c
 5b4494e5a57a854c82ab53012d27e98a5be14a41a559b17fe928fb0a32e9b401  index.js
