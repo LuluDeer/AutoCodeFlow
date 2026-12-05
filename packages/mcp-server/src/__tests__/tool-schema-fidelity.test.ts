@@ -324,6 +324,108 @@ describe("RFC UUID 入站收紧：mutexGroupId / executorId 对齐后端 @IsUUID
   });
 });
 
+/**
+ * 第二批 UUID 收紧：**逐字段核对后端事实源后只收紧真正 @IsUUID() 的字段**。
+ * 后端宽松的字段（ParseUuidShapePipe / 裸 @Param / @IsString）刻意不动，
+ * 最后一条用例把这些"保持宽松"的决定也钉死，防止后续审计为改而改。
+ */
+describe("RFC UUID 入站收紧（第二批）：只动后端 @IsUUID() 的字段", () => {
+  const V0 = "00000000-0000-0000-0000-000000000001"; // 默认项目 id（version=0）
+  const BAD_VARIANT = "aaaa0000-0000-4000-0000-000000000002"; // variant 非 8/9/a/b
+  const V4 = "22222222-2222-4222-8222-222222222222";
+  const TASK_ID = "33333333-3333-4333-8333-333333333333";
+  const APP_ID = "44444444-4444-4444-8444-444444444444";
+
+  it("create_task.executorId：CreateTaskDto @IsUUID() —— v0/非标准 variant 入站即拒，v4 进 POST body", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "create_task", {
+          name: "uuid-check", triggerType: "manual", executorId: bad,
+        }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    await invoke(tools, "create_task", {
+      name: "uuid-check", triggerType: "manual", executorId: V4,
+    });
+    expect(bodyOf(call)).toMatchObject({ executorId: V4 });
+  });
+
+  it("list_artifacts.taskId / applicationId：ListArtifactRowsDto @IsUUID() —— 怪形状入站即拒，v4 进查询串", async () => {
+    for (const key of ["taskId", "applicationId"] as const) {
+      for (const bad of [V0, BAD_VARIANT]) {
+        await expect(
+          invoke(tools, "list_artifacts", { [key]: bad, page: 1, pageSize: 20 }),
+        ).rejects.toThrow();
+      }
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    await invoke(tools, "list_artifacts", {
+      taskId: TASK_ID, applicationId: APP_ID, page: 1, pageSize: 20,
+    });
+    expect(call.mock.calls[0][1]).toContain(`taskId=${TASK_ID}`);
+    expect(call.mock.calls[0][1]).toContain(`applicationId=${APP_ID}`);
+  });
+
+  it("update_task.executorId：继承 @IsUUID() —— 怪形状入站即拒，v4/null 仍进 PATCH body", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "update_task", { taskId: TASK_ID, executorId: bad }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    await invoke(tools, "update_task", { taskId: TASK_ID, executorId: V4 });
+    expect(bodyOf(call)).toEqual({ executorId: V4 });
+
+    // null = 清除钉定：后端 @IsOptional() 对 null 短路，入站必须放行
+    await invoke(tools, "update_task", { taskId: TASK_ID, executorId: null });
+    expect(bodyOf(call, 1)).toEqual({ executorId: null });
+  });
+
+  it("projectId 保持宽松：create_task / update_task 的 projectId 仍接受 v0（守住默认项目）", async () => {
+    await invoke(tools, "create_task", {
+      name: "default-project", triggerType: "manual", projectId: V0,
+    });
+    expect(bodyOf(call)).toMatchObject({ projectId: V0 });
+
+    await invoke(tools, "update_task", { taskId: TASK_ID, projectId: V0 });
+    expect(bodyOf(call, 1)).toEqual({ projectId: V0 });
+  });
+
+  it("后端宽松字段保持 UUID_PATH_ID：v0 仍放行（executor 路径/task 路径/session 路径/executionId/applicationId）", async () => {
+    // GET /executors/:id → ParseUuidShapePipe；GET /:id/metrics → 裸 @Param
+    await invoke(tools, "get_executor", { executorId: V0 });
+    expect(call.mock.calls[0][1]).toBe(`/executors/${V0}`);
+    await invoke(tools, "get_executor_metrics", { executorId: V0 });
+    expect(call.mock.calls[1][1]).toBe(`/executors/${V0}/metrics`);
+    // DELETE /tasks/:id → ParseUuidShapePipe
+    await invoke(tools, "delete_task", { taskId: V0 });
+    expect(call.mock.calls[2][1]).toBe(`/tasks/${V0}`);
+    // GET /tasks/executions/:execId/artifacts → 裸 @Param("execId")
+    await invoke(tools, "list_artifacts", { executionId: V0, page: 1, pageSize: 20 });
+    expect(call.mock.calls[3][1]).toBe(`/tasks/executions/${V0}/artifacts`);
+    // POST /agent/sessions/:id/messages → ParseUuidShapePipe
+    await invoke(tools, "send_agent_message", { sessionId: V0, content: "hi" });
+    expect(call.mock.calls[4][1]).toBe(`/agent/sessions/${V0}/messages`);
+    // POST /agent/sessions/:id/cancel → ParseUuidShapePipe（agent-interaction.controller.ts:133）
+    await invoke(tools, "cancel_agent_session", { sessionId: V0 });
+    expect(call.mock.calls[5][1]).toBe(`/agent/sessions/${V0}/cancel`);
+    // POST /agent/sessions/:id/approvals/:key/grant → 裸 @Param("id")（agent.controller.ts:970）
+    await invoke(tools, "decide_agent_approval", {
+      sessionId: V0, approvalKey: "k1", decision: "grant",
+    });
+    expect(call.mock.calls[6][1]).toBe(`/agent/sessions/${V0}/approvals/k1/grant`);
+    // CreateTaskDto.applicationId 只有 @IsString() —— 后端本就宽松
+    await invoke(tools, "create_task", {
+      name: "loose-app-id", triggerType: "manual", applicationId: V0,
+    });
+    expect(bodyOf(call, 7)).toMatchObject({ applicationId: V0 });
+  });
+});
+
 describe("create_application：审批门与互斥组在创建时就该可设", () => {
   it("approvalRequired:true 必须发出去（漏了 = 第二人审批被静默取消）", async () => {
     await invoke(tools, "create_application", {
