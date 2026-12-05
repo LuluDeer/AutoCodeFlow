@@ -473,6 +473,123 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
     }
   });
 
+  // ─── 起始锚定全面化（owner-throttle-full-anchor，2026-12-06）───────────────
+  //
+  // 本轮把此前 9 条只锚尾部的存量正则统一改为 `^\/(?:api\/)?...$`。只锚尾部时，
+  // 任何以同一固定尾段 / 同形参数尾段结尾的路径都会被 `re.test` 命中，包括人操作面
+  // 构造路径——那样 x-executor-address 在那里重新可信，换头换桶绕过面重开。
+  // 下面对 9 条逐条钉住「人面不命中 + 机器面带/不带 /api 都命中」，并断言 11 条
+  // 正则本身 ^/$ 双锚（不靠 START_ANCHOR_EXEMPTIONS 签字放行）。
+  const FULL_ANCHOR_CASES = [
+    {
+      name: "executions/callback",
+      machine: "/api/executions/callback",
+      bare: "/executions/callback",
+      human: ["/api/tasks/executions/callback", "/tasks/executions/callback"],
+    },
+    {
+      name: "executors/register",
+      machine: "/api/executors/register",
+      bare: "/executors/register",
+      human: ["/api/users/executors/register", "/users/executors/register"],
+    },
+    {
+      name: "executors/heartbeat",
+      machine: "/api/executors/heartbeat",
+      bare: "/executors/heartbeat",
+      human: [
+        "/api/monitor/executors/heartbeat",
+        "/monitor/executors/heartbeat",
+      ],
+    },
+    {
+      name: "executors/pull",
+      machine: "/api/executors/pull",
+      bare: "/executors/pull",
+      human: ["/api/tasks/executors/pull", "/tasks/executors/pull"],
+    },
+    {
+      name: "executors/command-result",
+      machine: "/api/executors/command-result",
+      bare: "/executors/command-result",
+      human: [
+        "/api/executions/exec-1/executors/command-result",
+        "/executions/exec-1/executors/command-result",
+      ],
+    },
+    {
+      name: "executors/offline",
+      machine: "/api/executors/offline",
+      bare: "/executors/offline",
+      human: ["/api/admin/executors/offline", "/admin/executors/offline"],
+    },
+    {
+      name: "executors/token",
+      machine: "/api/executors/token",
+      bare: "/executors/token",
+      human: ["/api/auth/executors/token", "/auth/executors/token"],
+    },
+    {
+      name: "executors/config",
+      machine: "/api/executors/config",
+      bare: "/executors/config",
+      human: [
+        "/api/settings/executors/config",
+        "/api/executors/config-history",
+        "/settings/executors/config",
+      ],
+    },
+    {
+      name: "executors/:addr/terminal-states",
+      machine: "/api/executors/RPA5:8002/terminal-states",
+      bare: "/executors/RPA5:8002/terminal-states",
+      human: [
+        "/api/tasks/executors/RPA5:8002/terminal-states",
+        "/tasks/executors/RPA5:8002/terminal-states",
+      ],
+    },
+  ];
+
+  it("11 条正则 ^/$ 双锚；9 条新锚定的机器面路由带/不带 /api 前缀仍命中", () => {
+    // 逐条断言而非「至少有一条匹配」——任何一条漏锚都会在这里红。
+    for (const re of EXECUTOR_MACHINE_PATH_PATTERNS) {
+      expect({
+        source: re.source,
+        startAnchored: re.source.startsWith("^"),
+        endAnchored: re.source.endsWith("$"),
+      }).toEqual({ source: re.source, startAnchored: true, endAnchored: true });
+    }
+    for (const c of FULL_ANCHOR_CASES) {
+      expect({
+        name: c.name,
+        path: c.machine,
+        ok: isExecutorMachinePath(c.machine),
+      }).toEqual({ name: c.name, path: c.machine, ok: true });
+      expect({
+        name: c.name,
+        path: c.bare,
+        ok: isExecutorMachinePath(c.bare),
+      }).toEqual({ name: c.name, path: c.bare, ok: true });
+    }
+  });
+
+  it("全锚定反证：9 条共享尾部的人操作面构造路径不命中机器面，头仍被忽略", async () => {
+    for (const c of FULL_ANCHOR_CASES) {
+      for (const path of c.human) {
+        expect({
+          name: c.name,
+          path,
+          ok: isExecutorMachinePath(path),
+          tracker: await callTracker({
+            ip: "198.51.100.9",
+            path,
+            headers: { "x-executor-address": "exec-a:8002" },
+          }),
+        }).toEqual({ name: c.name, path, ok: false, tracker: "198.51.100.9" });
+      }
+    }
+  });
+
   // ─── 运行时漏登记告警（PLAN-SECURITY-HARDENING §1.2）─────────────────────
   it("模板收敛：具体路径 → 可登记的正则模板", () => {
     expect(

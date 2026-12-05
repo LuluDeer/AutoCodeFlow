@@ -1408,6 +1408,14 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | `500` | 服务器内部错误（含上传时 `API_BASE_URL` 未配置的 fail-fast） |
 | `503` | **服务暂时不可用、稍后重试**：① SSE 日志流并发超限（单 execution 4 / 全局 64）；② **暂时没有可用执行器**（机队容量暂时耗尽 / 候选机暂时全离线 / 目标机暂时满载）——见下节 |
 
+**配置类错误 = 500（不是 503：配置错误不可通过重试自愈）**
+
+| `errorCode` | HTTP 状态 | 说明 |
+|-------------|-----------|------|
+| `APP_UPLOAD_BASE_URL_NOT_CONFIGURED` | 500 | 上传目标 `API_BASE_URL` 未配置（fail-fast） |
+| `EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED` | 500 | 执行器包推送 URL 未配置 |
+| `EXECUTOR_PACKAGE_PUSH_URL_INVALID` | 500 | 执行器包推送 URL 非法 |
+
 ### 「暂时没有可用执行器」= 503（R178 口径统一）
 
 **行为变更**（2026-11-08）：这一族失败的 HTTP 状态此前**不统一**——选机路径是 503，

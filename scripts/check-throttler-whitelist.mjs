@@ -117,33 +117,8 @@ export const MIN_WHITELIST_PATTERNS = 8;
  * key 用正则 `.source` 全文：改一个字符就掉出登记 ⇒ 红（fail-closed）。
  */
 export const START_ANCHOR_EXEMPTIONS = [
-  {
-    sources: [
-      String.raw`\/executions\/callback$`,
-      String.raw`\/executors\/register$`,
-      String.raw`\/executors\/heartbeat$`,
-      String.raw`\/executors\/pull$`,
-      String.raw`\/executors\/command-result$`,
-      String.raw`\/executors\/offline$`,
-      String.raw`\/executors\/token$`,
-      String.raw`\/executors\/config$`,
-    ],
-    why:
-      "固定尾段、无路径参数（不含 [^/]+）：逐条核对 executor/task controller，" +
-      "人操作面不存在以这些固定段结尾的路由；与含路径参数且人操作面共享尾部的 " +
-      "RT-LOG/ARTIFACT 两条不同类。尾部 $ 已排除前缀误配（config-history 不会被命中）。",
-    owner: "owner-throttle-anchor",
-    reviewBy: "2027-06-30",
-  },
-  {
-    sources: [String.raw`\/executors\/[^/]+\/terminal-states$`],
-    why:
-      "含路径参数，但人操作面没有 /executors/:address/terminal-states 同形尾段：" +
-      "该路由在 executor.controller 上是 @Public + @WriteGuard(scope=token) 的死信" +
-      "对账机器面，不与 JWT 人操作面共享尾部。将来若新增同形尾部的用户路由必须补 ^。",
-    owner: "owner-throttle-anchor",
-    reviewBy: "2027-06-30",
-  },
+  // 2026-12-06：11 条正则已全部改为 ^/(?:api/)? 双锚形态（彻底消除签字豁免），
+  // 空表 = 任何未锚定正则都会即时红（fail-closed）。历史 9 条豁免随彻底锚定移除。
 ];
 
 /**
@@ -469,16 +444,16 @@ function argValue(argv, flag) {
 
 /** 与真实守卫逐字同源的 11 条正则（`String.raw` 保留反斜杠）。 */
 const PATTERN_SOURCES = [
-  String.raw`\/executions\/callback$`,
+  String.raw`^\/(?:api\/)?executions\/callback$`,
   String.raw`^\/(?:api\/)?executions\/[^/]+\/logs$`,
-  String.raw`\/executors\/register$`,
-  String.raw`\/executors\/heartbeat$`,
-  String.raw`\/executors\/pull$`,
-  String.raw`\/executors\/command-result$`,
-  String.raw`\/executors\/offline$`,
-  String.raw`\/executors\/token$`,
-  String.raw`\/executors\/config$`,
-  String.raw`\/executors\/[^/]+\/terminal-states$`,
+  String.raw`^\/(?:api\/)?executors\/register$`,
+  String.raw`^\/(?:api\/)?executors\/heartbeat$`,
+  String.raw`^\/(?:api\/)?executors\/pull$`,
+  String.raw`^\/(?:api\/)?executors\/command-result$`,
+  String.raw`^\/(?:api\/)?executors\/offline$`,
+  String.raw`^\/(?:api\/)?executors\/token$`,
+  String.raw`^\/(?:api\/)?executors\/config$`,
+  String.raw`^\/(?:api\/)?executors\/[^/]+\/terminal-states$`,
   String.raw`^\/(?:api\/)?executions\/[^/]+\/artifacts\/[^/]+$`,
 ];
 
@@ -524,14 +499,14 @@ export function selftest() {
     });
   };
 
-  subprocess("① 合规守卫（11 条正则：2 条起止双锚、9 条签字豁免，覆盖全部已知路由）→ 绿", tree(), {
+  subprocess("① 合规守卫（11 条正则全部起止双锚、0 豁免，覆盖全部已知路由）→ 绿", tree(), {
     code: 0,
     contains: [
       "限流白名单同源检查通过",
       "10 条机器面路由全部覆盖",
       "均以 $ 锚定尾部",
-      "起始锚定 2/11",
-      "其余 9 条已签字豁免",
+      "起始锚定 11/11",
+      "其余 0 条已签字豁免",
     ],
     absent: ["结构错误", "未通过"],
   });
@@ -567,7 +542,7 @@ export function selftest() {
   subprocess(
     "④ 【反证·注释算数】把 /executors/config 那条注释掉 → 红（注释里的正则不算登记）",
     tree({
-      source: guardSource().replace("  /\\/executors\\/config$/,\n", "  // /\\/executors\\/config$/,\n"),
+      source: guardSource().replace("  /^\\/(?:api\\/)?executors\\/config$/,\n", "  // /^\\/(?:api\\/)?executors\\/config$/,\n"),
     }),
     {
       code: 1,
@@ -608,7 +583,7 @@ export function selftest() {
 
   subprocess(
     "⑧ 【反证·抽取静默跳过】正则行写法失配（行尾带注释）→ 结构红，不是「全部覆盖」",
-    tree({ source: guardSource().replace("  /\\/executors\\/token$/,", "  /\\/executors\\/token$/, // 换取令牌") }),
+    tree({ source: guardSource().replace("  /^\\/(?:api\\/)?executors\\/token$/,", "  /^\\/(?:api\\/)?executors\\/token$/, // 换取令牌") }),
     {
       code: 1,
       contains: ["结构错误", "抽取口径与源码风格失配", "executors\\/token$/"],
@@ -639,17 +614,17 @@ export function selftest() {
   );
 
   subprocess(
-    "⑪ 【反证·撤销豁免】未锚定正则改写一个字符（掉出豁免登记）→ 红（fail-closed）",
+    "⑪ 【反证·config 去掉起始锚定】全锚定守卫中 config 正则退回仅尾部锚定 → 红（0 豁免，fail-closed）",
     tree({
       source: guardSource({
         patterns: PATTERN_SOURCES.map((p) =>
-          p === String.raw`\/executors\/config$` ? String.raw`\/executors\/configs$` : p,
+          p === String.raw`^\/(?:api\/)?executors\/config$` ? String.raw`\/executors\/config$` : p,
         ),
       }),
     }),
     {
       code: 1,
-      contains: ["未以 ^ 锚定起始", "configs$"],
+      contains: ["未以 ^ 锚定起始", "config$"],
       absent: ["限流白名单同源检查通过"],
     },
   );

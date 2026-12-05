@@ -21,8 +21,17 @@
  *    文档**多写**一个不存在的字段，比少写更糟（客户端会去读一个永远是 `undefined` 的字段）；
  * ③（**结构**）两侧都要能解析出**非空**键集合 —— 解析出空集时判**结构红**
  *    （不是判「一致」：那会让「正则失效」伪装成「零差异全绿」）。
+ * ④（**status 对账**）文档里**显式声明**了 status 的错误码
+ *    （第 2 列是 3 位状态码的表格行；以及 `### …= 503（…）` 节级声明 + 正文里的
+ *    `…（**500**）` 例外），必须与 `apps/admin-api/src/common/errors/catalog/*.ts`
+ *    的 `status` 字段相等。文档**没声明**的码不校验：宁可漏报不可误红。
  *
  * ⚠️ 只锚**字段名**，不锚示例值的具体内容（值本来就可以随便举例）。
+ * ⚠️ status **不**用命名前缀推导：实测 `_NOT_FOUND` 有 11 个反例
+ *    （`PINNED_EXECUTOR_NOT_FOUND`=500、`EXECUTOR_APP_NAME_NOT_FOUND`=503…），
+ *    `_NOT_CONFIGURED` 也有 2 个（`OIDC_NOT_CONFIGURED`=409、
+ *    `NOTIFICATION_ALERT_WEBHOOK_NOT_CONFIGURED`=503）—— 前缀规则会**误红**，
+ *    故只认文档里写死的 status 声明，不做「语义合理性」推断。
  *
  * ## 用法
  *   node scripts/check-api-error-format.mjs              # 判据（门禁用）
@@ -33,6 +42,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
+import { readCatalog } from "./lib/error-catalog.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 
 /** 本脚本自身的绝对路径 —— 黑盒 selftest 用 runGuard(SELF, ...) 起真子进程。 */
@@ -41,6 +51,12 @@ const HERE = dirname(SELF);
 
 export const FILTER_REL = "apps/admin-api/src/common/filters/http-exception.filter.ts";
 export const DOC_REL = "docs/api-reference.md";
+
+/** 后端码表分片目录（status 的真值源，与 gen/check-error-i18n 同一路径）。 */
+export const CATALOG_DIR = "apps/admin-api/src/common/errors/catalog";
+
+/** main 打印的覆盖计数；末条 selftest 钉住它 == 用例数，防「改用例不改 banner」。 */
+export const COVERAGE_CASES = 11;
 
 /** 文档里「错误响应格式」小节的标题锚点（改标题会让判据结构红——这是有意的）。 */
 export const DOC_HEADING = "**错误响应格式：**";
@@ -105,6 +121,49 @@ export function parseDocKeys(md) {
   return keys.length > 0 ? keys : null;
 }
 
+/**
+ * 从文档里抽**显式写死的** `错误码 → status` 声明，返回 `Map<code, status>`。
+ * 解析不出任何声明 ⇒ 返回 `null`（由调用方判结构红，不静默变成「零差异全绿」）。
+ *
+ * 两种已落地的声明形态（都不靠命名前缀猜）：
+ *   ① 表格行 `| \`PROJECT_NOT_FOUND\` | 404 | … |` —— 第 2 列就是 3 位 status；
+ *   ② 节级声明 `### 「暂时没有可用执行器」= 503（…）` —— 该节下方 code 表的**全部码**
+ *      取该 status，正文里的 `` `CODE`（**500**） `` 是显式例外，覆盖节级值。
+ *      （表首列可能一行写两个码，如 `NO_AVAILABLE_EXECUTOR` / `EXECUTOR_OFFLINE`。）
+ *
+ * ⚠️ 只认这两种**文档明确断言**的形态：全仓 440 个码里只有这些有文档真值，
+ * 其余码不校验。宁可漏报，也不能靠前缀规则误红。
+ */
+export function parseDocStatuses(md) {
+  const text = String(md ?? "");
+  const out = new Map();
+
+  // ① 结构化表格行：首列回引号包住的大写码，第二列是 3 位数字。
+  const rowRe = /^\|\s*`([A-Z][A-Z0-9_]*)`\s*\|\s*(\d{3})\s*\|/gm;
+  for (const m of text.matchAll(rowRe)) out.set(m[1], Number(m[2]));
+
+  // ② 节级 `= NNN` 声明 + 紧随的码表 + 正文例外。
+  const headingRe = /^#{3,4}[^\n]*?=\s*(\d{3})\b[^\n]*$/gm;
+  for (const h of text.matchAll(headingRe)) {
+    const tail = text.slice(h.index + h[0].length);
+    const nextAt = tail.search(/\n#{2,4}\s|<!--/);
+    const section = nextAt < 0 ? tail : tail.slice(0, nextAt);
+    const status = Number(h[1]);
+    for (const line of section.split("\n")) {
+      if (!/^\|/.test(line)) continue;
+      const firstCell = line.split("|")[1] ?? "";
+      for (const cm of firstCell.matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
+        out.set(cm[1], status);
+      }
+    }
+    // 显式例外：`CODE`（**500**）—— 必须是 bold 数字，避免误吃普通描述。
+    for (const em of section.matchAll(/`([A-Z][A-Z0-9_]*)`（\*\*(\d{3})\*\*/g)) {
+      out.set(em[1], Number(em[2]));
+    }
+  }
+  return out.size > 0 ? out : null;
+}
+
 export function check({ root }) {
   const problems = [];
   const structure = [];
@@ -120,8 +179,9 @@ export function check({ root }) {
     return { problems, structure };
   }
 
+  const docText = readFileSync(docPath, "utf8");
   const codeKeys = parseFilterKeys(readFileSync(filterPath, "utf8"));
-  const docKeys = parseDocKeys(readFileSync(docPath, "utf8"));
+  const docKeys = parseDocKeys(docText);
 
   if (!codeKeys || codeKeys.length === 0) {
     structure.push(
@@ -155,7 +215,43 @@ export function check({ root }) {
     }
   }
 
-  return { problems, structure, codeKeys, docKeys };
+  // ④ status 对账：只核对文档**显式声明**的码，不用命名前缀猜其余 400+ 个码。
+  const docStatuses = parseDocStatuses(docText);
+  if (!docStatuses) {
+    structure.push(
+      `从 ${DOC_REL} 解析出 0 条 status 声明 —— ` +
+        `结构化表格（\`| \`CODE\` | 404 | …|\`）或节级 \`= NNN\` 声明被删/改形。` +
+        `判结构红（不是判「一致」：否则 status 判据会静默失效全绿）。`,
+    );
+    return { problems, structure, codeKeys, docKeys };
+  }
+  let catalog;
+  try {
+    catalog = readCatalog(root, CATALOG_DIR);
+  } catch (e) {
+    structure.push(
+      `读不到后端码表 ${CATALOG_DIR}/*.ts：${e && e.message} —— status 的真值源缺失，判据瞎了。`,
+    );
+    return { problems, structure, codeKeys, docKeys };
+  }
+  for (const [code, docStatus] of docStatuses) {
+    const def = catalog.get(code);
+    if (!def) {
+      problems.push(
+        `${DOC_REL} 声明 \`${code}\` status=${docStatus}，但 ${CATALOG_DIR} 码表里没有这个码 —— ` +
+          `文档在说一个不存在的错误码；改文档声明或补码表定义，不要两边各留一半。`,
+      );
+      continue;
+    }
+    if (def.status !== docStatus) {
+      problems.push(
+        `${DOC_REL} 声明 \`${code}\` status=${docStatus}，但 ${CATALOG_DIR} 码表是 status=${def.status} —— ` +
+          `文档与码表 status 漂移：码表是 status 真值源，确认真值后同步文档（配置类错误应是 500 而非 503）。`,
+      );
+    }
+  }
+
+  return { problems, structure, codeKeys, docKeys, statusCount: docStatuses.size };
 }
 
 // ── selftest ────────────────────────────────────────────────────────────────
@@ -171,8 +267,11 @@ export function check({ root }) {
  * ⚠️ 本守卫 main 的 `--root` 是**空格分离形态**（`argv.indexOf("--root")` +
  * `argv[rootIdx+1]`），不是 `--root=<dir>`，夹具一律用 `args: ["--root", dir]`。
  *
- * 六个夹具场景与旧版逐条对应（一致 / 文档缺字段 / 文档多字段 / 标题漂移结构红 /
- * 过滤器正则失效结构红 / 嵌套对象不算顶层键），语义不变，只改「怎么调」。
+ * 六个旧场景仍逐条对应（一致 / 文档缺字段 / 文档多字段 / 标题漂移结构红 /
+ * 过滤器正则失效结构红 / 嵌套对象不算顶层键），另加五条 status 对账反证：
+ * ⑦ 码表 status 改坏 500→503（前轮真事故的复发形态）⇒ 红；
+ * ⑧ 文档 status 声明改坏 ⇒ 红；⑨ 文档声明了码表里不存在的码 ⇒ 红；
+ * ⑩ 码表分片丢失 ⇒ 结构红（判据瞎了不能绿）；⑪ 覆盖计数钉住用例数。
  */
 function selftest() {
   const cases = [];
@@ -181,7 +280,11 @@ function selftest() {
   /** 起一个真子进程跑本脚本 CLI，断言退出码 + stdout/stderr 观测文本。 */
   const subprocess = (name, files, expectations) => {
     push(name, () => {
-      const repo = makeFixtureRepo(files, { prefix: "api-error-format-selftest-" });
+      const all = { ...BASE_FILES, ...files };
+      for (const [rel, content] of Object.entries(all)) {
+        if (content === null || content === undefined) delete all[rel]; // 显式删夹具文件
+      }
+      const repo = makeFixtureRepo(all, { prefix: "api-error-format-selftest-" });
       try {
         expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
           ...expectations,
@@ -202,7 +305,7 @@ function selftest() {
       timestamp: new Date().toISOString(),
       path: request.url,
     });`;
-  const DOC_OK = `${DOC_HEADING}
+  const FIELD_DOC = `${DOC_HEADING}
 
 \`\`\`json
 {
@@ -217,6 +320,50 @@ function selftest() {
 \`\`\`
 `;
 
+  // 文档 status 声明：覆盖「表格行」与「节级 = NNN + 正文例外」两种已落地形态。
+  const STATUS_DOC = `
+## 常见错误码
+
+| \`errorCode\` | HTTP 状态 | 说明 |
+|---|---|---|
+| \`PROJECT_NOT_FOUND\` | 404 | 项目 id 不存在 |
+| \`EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED\` | 500 | 执行器包推送 URL 未配置 |
+| \`EXECUTOR_PACKAGE_PUSH_URL_INVALID\` | 500 | 执行器包推送 URL 非法 |
+
+### 「暂时没有可用执行器」= 503（R178 口径统一）
+
+| \`errorCode\` | 语义 | 产生点 |
+|---|---|---|
+| \`NO_DISPATCHABLE_EXECUTOR\` | 所有候选执行器都离线或达到容量上限 | \`executor.service.ts\` |
+
+**唯一的例外**：\`PINNED_EXECUTOR_NOT_FOUND\`（**500**）—— 永久性的。
+`;
+  const DOC_OK = FIELD_DOC + STATUS_DOC;
+
+  /** 与真码表同形的最小分片（parseCatalog 认这个缩进/引号/字段顺序）。 */
+  const catalogFixture = (entries) =>
+    `import type { ErrorCodeDef } from "../error-code-def";\n\nexport const CODES = {\n` +
+    entries
+      .map(
+        ({ code, status }) =>
+          `  ${code}: {\n    status: ${status},\n    zh: "文案 ${code}",\n    en: 'Text ${code}',\n  },`,
+      )
+      .join("\n") +
+    `\n};\n`;
+  const CATALOG_PATH = `${CATALOG_DIR}/common.ts`;
+  const STATUS_CODES = [
+    { code: "PROJECT_NOT_FOUND", status: 404 },
+    { code: "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED", status: 500 },
+    { code: "EXECUTOR_PACKAGE_PUSH_URL_INVALID", status: 500 },
+    { code: "NO_DISPATCHABLE_EXECUTOR", status: 503 },
+    { code: "PINNED_EXECUTOR_NOT_FOUND", status: 500 },
+  ];
+  const BASE_FILES = {
+    [FILTER_REL]: FILTER_OK,
+    [DOC_REL]: DOC_OK,
+    [CATALOG_PATH]: catalogFixture(STATUS_CODES),
+  };
+
   // 与旧版逐条对应的四个变异夹具（判据语义不变，只改成写进临时仓库树）。
   const docMissing = DOC_OK.replace('  "errorCode": "X",\n', "");
   const docExtra = DOC_OK.replace('  "path": "/p"', '  "path": "/p",\n  "traceId": "bogus"');
@@ -224,18 +371,34 @@ function selftest() {
   const filterNoJson = "export const x = 1;";
   const filterNested = FILTER_OK.replace("params,", "params: { inner: 1 },");
 
+  // status 反证夹具：改坏码表（前轮 PUSH_URL 配置错误 500→503 的复发形态）、
+  // 改坏文档声明、文档声明码表里没有的码、以及码表分片整目录丢失。
+  const catalogConfigWrong = catalogFixture(
+    STATUS_CODES.map((e) =>
+      e.code === "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED" ? { ...e, status: 503 } : e,
+    ),
+  );
+  const docStatusFlipped = DOC_OK.replace(
+    "| `PROJECT_NOT_FOUND` | 404 |",
+    "| `PROJECT_NOT_FOUND` | 400 |",
+  );
+  const docCodeUnknown = DOC_OK.replace(
+    "| `EXECUTOR_PACKAGE_PUSH_URL_INVALID` | 500 |",
+    "| `EXECUTOR_PACKAGE_PUSH_URL_INVALID_TYPO` | 500 |",
+  );
+
   subprocess(
-    "① 两侧一致 ⇒ CLI exit 0 + ✔（正例控制组，无假红）",
-    { [FILTER_REL]: FILTER_OK, [DOC_REL]: DOC_OK },
+    "① 两侧一致（字段 + status）⇒ CLI exit 0 + ✔（正例控制组，无假红）",
+    {},
     {
       code: 0,
-      contains: ["✔ API 错误响应格式", "COVERAGE_CASES: 6"],
+      contains: ["✔ API 错误响应格式", `COVERAGE_CASES: ${COVERAGE_CASES}`],
       absent: ["✖ API 错误响应格式"],
     },
   );
   subprocess(
     "② 文档缺 errorCode ⇒ CLI exit 1 + 报「缺字段 errorCode」（problems 红分支）",
-    { [FILTER_REL]: FILTER_OK, [DOC_REL]: docMissing },
+    { [DOC_REL]: docMissing },
     {
       code: 1,
       contains: ["✖ API 错误响应格式与文档不一致", '缺字段 `errorCode`'],
@@ -244,7 +407,7 @@ function selftest() {
   );
   subprocess(
     "③ 文档多写 traceId ⇒ CLI exit 1 + 报「不产出这个字段」（problems 红分支）",
-    { [FILTER_REL]: FILTER_OK, [DOC_REL]: docExtra },
+    { [DOC_REL]: docExtra },
     {
       code: 1,
       contains: ["✖ API 错误响应格式与文档不一致", "traceId", "不产出这个字段"],
@@ -253,7 +416,7 @@ function selftest() {
   );
   subprocess(
     "④ 标题被改 ⇒ CLI exit 1 + 报解析出 0 个字段（结构红分支）",
-    { [FILTER_REL]: FILTER_OK, [DOC_REL]: docRenamed },
+    { [DOC_REL]: docRenamed },
     {
       code: 1,
       contains: ["✖ API 错误响应格式守卫结构错误", "解析出 0 个字段"],
@@ -262,7 +425,7 @@ function selftest() {
   );
   subprocess(
     "⑤ 过滤器无 response.status(...).json ⇒ CLI exit 1 + 报解析出 0 个响应字段（结构红分支）",
-    { [FILTER_REL]: filterNoJson, [DOC_REL]: DOC_OK },
+    { [FILTER_REL]: filterNoJson },
     {
       code: 1,
       contains: ["✖ API 错误响应格式守卫结构错误", "解析出 0 个响应字段"],
@@ -271,13 +434,61 @@ function selftest() {
   );
   subprocess(
     "⑥ 嵌套对象不算顶层键 ⇒ CLI exit 0 + ✔（inner 未混入字段表）",
-    { [FILTER_REL]: filterNested, [DOC_REL]: DOC_OK },
+    { [FILTER_REL]: filterNested },
     {
       code: 0,
       contains: ["✔ API 错误响应格式"],
       absent: ["✖ API 错误响应格式", "inner"],
     },
   );
+  subprocess(
+    "⑦ 码表把 PUSH_URL 配置错误改回 503 ⇒ CLI exit 1 + 报 status 漂移（反证：当前 500 是绿的）",
+    { [CATALOG_PATH]: catalogConfigWrong },
+    {
+      code: 1,
+      contains: [
+        "✖ API 错误响应格式与文档不一致",
+        "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED",
+        "status=500",
+        "status=503",
+      ],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑧ 文档 status 声明 404→400 ⇒ CLI exit 1 + 报 status 漂移（反证：当前 404 是绿的）",
+    { [DOC_REL]: docStatusFlipped },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式与文档不一致", "PROJECT_NOT_FOUND", "status=400", "status=404"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑨ 文档声明码表里不存在的码 ⇒ CLI exit 1 + 报「码表里没有这个码」",
+    { [DOC_REL]: docCodeUnknown },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式与文档不一致", "INVALID_TYPO", "码表里没有这个码"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑩ 码表分片丢失 ⇒ CLI exit 1 + 报结构红（真值源瞎了不能绿）",
+    { [CATALOG_PATH]: null },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式守卫结构错误", "读不到后端码表"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  push("⑪ 覆盖计数钉住用例数 ⇒ 改用例必须同步 banner（防假覆盖）", () => {
+    if (COVERAGE_CASES !== cases.length) {
+      throw new Error(
+        `COVERAGE_CASES=${COVERAGE_CASES} 但 selftest 用例数=${cases.length} —— 改用例必须同步 banner`,
+      );
+    }
+  });
 
   const failed = reportCases(cases, { title: "check-api-error-format selftest" });
   return failed === 0 ? 0 : 1;
@@ -303,7 +514,7 @@ if (isMain) {
     console.error(`✖ check-api-error-format 运行失败：${e && e.message}`);
     process.exit(2);
   }
-  console.log("COVERAGE_CASES: 6");
+  console.log(`COVERAGE_CASES: ${COVERAGE_CASES}`);
   if (res.structure.length > 0) {
     console.error("✖ API 错误响应格式守卫结构错误（判据本身不可信）：");
     for (const s of res.structure) console.error(`  · ${s}`);
@@ -315,7 +526,8 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    `✔ API 错误响应格式：文档与过滤器一致（${res.codeKeys.length} 个字段：${res.codeKeys.join(" / ")}）。`,
+    `✔ API 错误响应格式：文档与过滤器一致（${res.codeKeys.length} 个字段：${res.codeKeys.join(" / ")}；` +
+      `${res.statusCount} 条 status 声明与码表一致）。`,
   );
   process.exit(0);
 }
