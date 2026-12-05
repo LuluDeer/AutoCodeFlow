@@ -19,6 +19,8 @@
  *
  * 卡片每格调用 `cols` 中对应执行列的 `render`（状态 Tag、失败分类标签、时长格式化、
  * 差异高亮全在同一处），不是复制格式化逻辑；桌面用例断言 `.ant-table` 仍在。
+ * 状态 Tag 的文案走 `execs.status.*` 静态键（见组件内 EXEC_STATUS_LABELS），测试基线
+ * 语言为 zh：success/failed 应显示「成功 / 失败」，不再是枚举裸 token。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
@@ -97,9 +99,14 @@ describe('执行对比移动端卡片视图（390/768，MOBILE-CARD-01）', () =
     // 反证：旧实现（无 mobile 分支）在 390 仍渲染桌面 Table —— 本断言即失败点。
     expect(document.querySelector('.ant-table')).toBeNull();
 
-    // 关键值：两张执行卡都在，状态 Tag 走 cols 原 render（success / failed 各一）。
-    expect(within(list).getAllByText('success').length).toBe(1);
-    expect(within(list).getAllByText('failed').length).toBe(1);
+    // 关键值：两张执行卡都在，状态 Tag 走 cols 原 render，文案取自 execs.status.*
+    // （测试基线语言 zh：success→成功、failed→失败）。
+    expect(within(list).getAllByText('成功').length).toBe(1);
+    expect(within(list).getAllByText('失败').length).toBe(1);
+    // 反证（ENUM-LABEL）：任一处 Tag 改回裸 String(val)/v，上面两条立即变红；
+    // 再显式钉死裸 token 不得出现在卡片列表里（顶部 Statistic 不在 list 范围内）。
+    expect(within(list).queryByText('success')).toBeNull();
+    expect(within(list).queryByText('failed')).toBeNull();
     // 触发方式同样来自 cols 的 formatCompareValue（非复制格式化）：每张卡一行。
     expect(within(list).getAllByText('manual').length).toBe(2);
   });

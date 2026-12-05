@@ -18,6 +18,25 @@ import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 const { Text } = Typography;
 
 /**
+ * ENUM-LABELS：执行状态 → `execs.status.*` 本地化文案。
+ *
+ * i18n 守卫只认**字面量键**，`t('execs.status.' + val)` 这种动态键会被拦（并引入
+ * 裸 key 风险），故把后端 ExecutionStatus 全集（pending/running/waiting/success/
+ * failed/timeout/killed/cancelled）逐一写成静态键，与 ExecutionsPage 的 STATUS_MAP
+ * 同口径。未知值由调用方回退原 token，语义与 failureReasonLabel 的兜底一致。
+ */
+const EXEC_STATUS_LABELS = (t: (key: string) => string): Record<string, string> => ({
+  pending: t('execs.status.pending'),
+  running: t('execs.status.running'),
+  waiting: t('execs.status.waiting'),
+  success: t('execs.status.success'),
+  failed: t('execs.status.failed'),
+  timeout: t('execs.status.timeout'),
+  killed: t('execs.status.killed'),
+  cancelled: t('execs.status.cancelled'),
+});
+
+/**
  * MOBILE-CARD-01：移动卡片复用桌面列 render 的窄类型。
  * 卡片只读列定义里的 render / title，格式化逻辑仍只有桌面列一处，杜绝复制。
  */
@@ -69,6 +88,7 @@ interface ExecutionCompareModalProps {
  */
 export function ExecutionCompareModal({ open, onClose, executions, compareIds }: ExecutionCompareModalProps) {
   const { t } = useTranslation();
+  const statusLabels = EXEC_STATUS_LABELS(t);
   // F-15（DEEP_REVIEW 0ef3bbe）：状态语义色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   // MOBILE-CARD-01：≤768px 做结构级降级——对比表改紧凑卡片列表，桌面 Table 原样。
@@ -109,7 +129,8 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
           const val = exec?.[record.key as keyof TaskExecution];
           if (record.key === 'status') {
             const color = EXECUTION_TAG_COLOR[String(val)] ?? 'default';
-            return <Tag color={color}>{String(val ?? '—')}</Tag>;
+            const status = String(val ?? '—');
+            return <Tag color={color}>{statusLabels[status] ?? status}</Tag>;
           }
           // P2-3：失败分类显示本地化标签（未知值在 failureReasonLabel 内回退原 token），
           // 差异高亮仍由下方统一逻辑按原始值集合计算。
@@ -231,6 +252,7 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
 
 export default function ExecutionCompare({ executions }: ExecutionCompareProps) {
   const { t } = useTranslation();
+  const statusLabels = EXEC_STATUS_LABELS(t);
   // MOBILE-CARD-01：默认导出入口同样在 ≤768px 降级（虽为兼容保留的孤儿入口）。
   const isMobile = useIsMobile();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -241,7 +263,7 @@ export default function ExecutionCompare({ executions }: ExecutionCompareProps) 
     { title: t('execCompare.table.id'), dataIndex: 'id', key: 'id', width: 280, render: (v: string) => <Text copyable={{ text: v }}>{v.slice(0, 8)}...</Text> },
     { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => {
       const color = EXECUTION_TAG_COLOR[v] ?? 'default';
-      return <Tag color={color}>{v}</Tag>;
+      return <Tag color={color}>{statusLabels[v] ?? v}</Tag>;
     }},
     { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType' },
     { title: t('execCompare.table.startTime'), dataIndex: 'startTime', key: 'startTime', render: (v: string) => v ? formatDateTime(v) : '—' },
