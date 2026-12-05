@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 42 轮 · 版本历史移动分页）
+
+**为什么是这一轮**：R39 的移动版本历史一次渲染全部版本，而桌面 Table 仍按 pageSize=20 分页；版本多时移动端页面过长，且操作按钮可能把性能拖慢。
+
+**修复（`f4e78344`）**
+- `VersionHistoryMobileList` 增加本地分页：
+  - `pageRecords = records.slice((currentPage-1)*20, currentPage*20)`；
+  - 超过 20 条渲染 `Pagination size="small" showSizeChanger={false}`，并 clamp 当前页防止删除/刷新后越界；
+  - 无请求，桌面 Table 分页不变。
+- `application-detail-mobile.test.tsx` 增加 21 条分页用例（Page 2 显示第 21 个版本；**8 passed**）。
+
+**验证**
+- `application-detail-mobile.test.tsx` **8 passed**；`tsc -b` exit 0。
+- `check-size-caps` exit 0。
+- admin-web 全量 vitest：**492 files / 3,836 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- VersionHistory 移动操作仍复用桌面按钮（确认弹窗等语义一致）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **114 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 41 轮 · 版本追溯移动卡片深链高亮）
 
 **为什么是这一轮**：R40 的移动版本卡片已展示完整版本信息，但桌面 `ReleasesTab` 的 `onRow` 会把深链命中的版本行挂 `id`/class/背景高亮并滚动定位；移动卡片此前没有对等语义，深链打开时用户不知道定位到哪一行。
