@@ -1141,6 +1141,16 @@
   - settings/index 系统配置主表移动卡片候选；
   - 本地 develop 未 push；本轮仅交接文档。
 
+### Round 77 — 2026-12-05（系统配置移动卡片）
+
+- 输入：settings/index 系统配置主表 scroll.x=820，390 横向滚动。
+- 结果（Round 77 收口，1 个代码提交 `69430dc9`）：
+  - 新增 ConfigMobileList（复用 cols.render），SystemConfigTab ≤768 卡片、桌面 Table 原样；UI09 旧断言改为移动卡片+桌面回归。
+- **验证**：ui09 26 passed；tsc/i18n/size 绿；全量 admin-web **492 files / 3,843 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 78）：
+  - 移动配置卡片未分页；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

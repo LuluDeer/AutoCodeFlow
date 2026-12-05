@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 57 轮 · 系统配置移动卡片）
+
+**为什么是这一轮**：设置区「系统配置」主表 `scroll.x=820`，390 下键/值/操作之外的类型/标签/说明需要横向滚动；它是设置区最后一张未移动化的主表。
+
+**功能（`69430dc9`）**
+- 新增 `settings/ConfigMobileList`：按桌面 `cols` 逐列复用 `render`（键/值/类型/标签/说明/编辑历史删除）；`data-testid="system-config-mobile-list"`；loading/Empty。
+- `SystemConfigTab` 接 `useIsMobile()`：≤768 卡片，桌面 Table（scroll.x=820）原样；编辑/历史/删除/日志保留提示不动。
+- 新增 `sysSettings.config.empty` 中英词条。
+- `ui09-mobile-round3-admin` 的旧「三列隐藏 + 移动横滚」断言改为移动卡片 + 桌面 820 回归（26 passed）。
+
+**验证**
+- `ui09-mobile-round3-admin.test.tsx` **26 passed**；`tsc -b` exit 0；`lint:i18n` exit 0。
+- `check-size-caps` 3108 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,843 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动配置卡片未做本地分页（桌面 pageSize 20）；配置项多时可按需补。
+- 本地 `develop` 领先 `origin/develop` **142 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 56 轮 · 设置移动化后完整守卫与烟测）
 
 **为什么是这一轮**：R49–55 完成设置区五个移动化页面及回归测试，并新增/调整了 size 基线与 i18n 词条；本轮在恢复后的开发栈上重跑完整守卫与 19×2 路由烟测。
