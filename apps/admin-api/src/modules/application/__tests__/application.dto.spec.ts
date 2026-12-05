@@ -173,3 +173,145 @@ describe("写面 C0/Cf 纵深：应用名/描述与 webhook appName", () => {
     ).rejects.toThrow(BadRequestException);
   });
 });
+
+/**
+ * C0 审计（第二批，写面纵深）：应用元数据 version / runtime / git 相关字段 /
+ * entrypoint / packageUrl、上传面 runtime/version、Update.webhookSecret 与 webhook 的
+ * version/gitCommit/gitBranch 此前只有 @IsString/@MaxLength，C0/Cf 可透传。
+ * 判据仍是 application.dto.ts 文件顶部那一份 IsControlCharFree（最终收敛到
+ * common/utils/control-chars 的单一正则）；URL / 版本号等合法值按 Unicode
+ * 属性判字符类别，不受影响。输出侧 sanitizeLogText 仍是独立兜底。
+ */
+describe("写面 C0/Cf 纵深（第二批）：应用元数据与 webhook version/git*", () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+
+  const validateApp = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: CreateApplicationDto,
+    }) as Promise<CreateApplicationDto>;
+  const validateUpdate = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: UpdateApplicationDto,
+    }) as Promise<UpdateApplicationDto>;
+  const validateUpload = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: UploadApplicationDto,
+    }) as Promise<UploadApplicationDto>;
+  const validateWebhook = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: AppReleaseWebhookDto,
+    }) as Promise<AppReleaseWebhookDto>;
+
+  const base = { name: "my-app", version: "1.0.0", runtime: "node" };
+  const baseWebhook = { appName: "my-app", version: "1.2.3" };
+  // LF / CR / ESC / NUL 四类 C0，另加双向格式符 U+202E（Cf）。
+  const bad = [
+    "line\nbreak",
+    "carriage\rreturn",
+    "\x1b[31m",
+    "\x00nul",
+    "rtl\u202eevil",
+  ];
+  const good = ["中文", "😀 emoji", "with spaces"];
+
+  const appFields = [
+    "version",
+    "runtime",
+    "gitRepo",
+    "gitBranch",
+    "gitCommit",
+    "entrypoint",
+    "packageUrl",
+  ] as const;
+
+  it.each(appFields)(
+    "CreateApplicationDto.%s 含 C0/Cf → 400",
+    async (field) => {
+      for (const v of bad) {
+        await expect(validateApp({ ...base, [field]: v })).rejects.toThrow(
+          BadRequestException,
+        );
+      }
+    },
+  );
+
+  it.each(appFields)("CreateApplicationDto.%s 合法值仍通过", async (field) => {
+    for (const v of good) {
+      await expect(validateApp({ ...base, [field]: v })).resolves.toBeTruthy();
+    }
+  });
+
+  it("gitRepo / packageUrl 合法 URL（含 query）仍通过", async () => {
+    const url = "https://example.com/a/b.git?ref=main&x=1";
+    await expect(validateApp({ ...base, gitRepo: url })).resolves.toBeTruthy();
+    await expect(
+      validateApp({ ...base, packageUrl: url }),
+    ).resolves.toBeTruthy();
+  });
+
+  it("UpdateApplicationDto.webhookSecret 含 C0/Cf → 400（空串仍可关闭）", async () => {
+    for (const v of bad) {
+      await expect(validateUpdate({ webhookSecret: v })).rejects.toThrow(
+        BadRequestException,
+      );
+    }
+    await expect(validateUpdate({ webhookSecret: "" })).resolves.toBeTruthy();
+    await expect(
+      validateUpdate({ webhookSecret: "s3cr3t 值" }),
+    ).resolves.toBeTruthy();
+  });
+
+  it.each(["runtime", "version"] as const)(
+    "UploadApplicationDto.%s 含 C0/Cf → 400",
+    async (field) => {
+      for (const v of bad) {
+        await expect(
+          validateUpload({ name: "pkg", [field]: v }),
+        ).rejects.toThrow(BadRequestException);
+      }
+    },
+  );
+
+  it("UploadApplicationDto runtime/version 合法值仍通过", async () => {
+    for (const v of good) {
+      await expect(
+        validateUpload({ name: "pkg", runtime: v, version: v }),
+      ).resolves.toBeTruthy();
+    }
+  });
+
+  it.each(["version", "gitCommit", "gitBranch"] as const)(
+    "AppReleaseWebhookDto.%s 含 C0/Cf → 400",
+    async (field) => {
+      for (const v of bad) {
+        await expect(
+          validateWebhook({ ...baseWebhook, [field]: v }),
+        ).rejects.toThrow(BadRequestException);
+      }
+    },
+  );
+
+  it("AppReleaseWebhookDto version/gitCommit/gitBranch 合法值仍通过", async () => {
+    for (const v of good) {
+      await expect(
+        validateWebhook({
+          ...baseWebhook,
+          version: v,
+          gitCommit: v,
+          gitBranch: v,
+        }),
+      ).resolves.toBeTruthy();
+    }
+    await expect(
+      validateWebhook({
+        ...baseWebhook,
+        gitCommit: "a".repeat(40),
+        gitBranch: "feature/中文-🚀",
+      }),
+    ).resolves.toBeTruthy();
+  });
+});

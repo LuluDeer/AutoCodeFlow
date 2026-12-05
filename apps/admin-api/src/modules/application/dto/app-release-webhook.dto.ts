@@ -12,16 +12,19 @@ export class AppReleaseWebhookDto {
 
   @ApiProperty({ description: "新版本号，例如 1.2.3" })
   @IsString()
+  @IsControlCharFree()
   version: string;
 
   @ApiPropertyOptional({ description: "Git 提交 SHA" })
   @IsString()
   @IsOptional()
+  @IsControlCharFree()
   gitCommit?: string;
 
   @ApiPropertyOptional({ description: "Git 分支" })
   @IsString()
   @IsOptional()
+  @IsControlCharFree()
   gitBranch?: string;
 
   @ApiPropertyOptional({

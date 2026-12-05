@@ -25,6 +25,15 @@ export function sessionStatusLabel(t: Translate, status: string): string {
       return t('workbench.session.status.failed');
     case 'waiting_input':
       return t('workbench.session.status.waiting_input');
+    // ENUM-LABEL-PARITY：后端 AgentSession.status 还有两个非 happy-path 终态
+    // （agent-session.entity.ts 的 AGENT_SESSION_STATUSES 共 7 值），此前本表缺席 ⇒
+    // rail / 面板 / 时间线渲染成「状态：aborted」这类裸 token。复用 agents.status.*
+    // ——agent-label.ts 是该枚举的读面唯一事实源，shared 单元在已登录壳层已装载，
+    // zh/en 齐备；AgentSessionsPage 同状态同文案，不再两处词表各说各话。
+    case 'aborted':
+      return t('agents.status.aborted');
+    case 'budget_exceeded':
+      return t('agents.status.budgetExceeded');
     // 会话停在「等你处置审批单」：复用审批单的待审批文案。C-12 D1 —— 该分支原先只
     // 存在于 WorkbenchSessionRail 的私有副本里，导致同一状态在 rail 与面板/时间线
     // 出现两种文案（面板侧会走下面 default 的「状态：waiting_approval」兜底）。
@@ -53,6 +62,19 @@ export function toolStatusLabel(t: Translate, status: string): string {
     case 'error':
     case 'failed':
       return t('workbench.tool.status.error');
+    // ENUM-LABEL-PARITY：AgentToolCall.status 真实后端取值还有 denied / circuit_open /
+    // timeout / in_flight（agent-tool-call.entity.ts），此前一律落 default ⇒
+    // 「状态：denied」裸 token，而 statusTone 早已把这些值染成 error / warning 色，
+    // 颜色说"失败"、文案却是裸英文，用户无从判断。复用 agents.toolStatus.*
+    // （同 agent-label.ts 事实源、shared 单元、zh/en 齐备），与 AgentSessionsPage 同文案。
+    case 'denied':
+      return t('agents.toolStatus.denied');
+    case 'circuit_open':
+      return t('agents.toolStatus.circuitOpen');
+    case 'timeout':
+      return t('agents.toolStatus.timeout');
+    case 'in_flight':
+      return t('agents.toolStatus.inFlight');
     default:
       return t('statusLabel.status.unknown', { status });
   }

@@ -6,6 +6,7 @@ import { taskTemplatesApi, type TaskTemplate } from '../api/task-templates';
 import { queryKeys } from '../api/queries';
 import { showApiError } from '../utils/error';
 import { message } from '../utils/toast';
+import { CONTROL_CHARS_GLOBAL_RE } from '../utils/control-chars';
 import ManifestParamsFields from './template-use/ManifestParamsFields';
 import RawParamsEditor from './template-use/RawParamsEditor';
 import {
@@ -19,7 +20,6 @@ import {
 
 /** 与 admin-api `TASK_NAME_MAX_LENGTH` 对齐（DB varchar(255)，按码点计）。 */
 const TASK_NAME_MAX_LENGTH = 255;
-const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]/gu;
 
 function localStamp(now: Date): string {
   const pad = (n: number): string => String(n).padStart(2, '0');
@@ -28,7 +28,7 @@ function localStamp(now: Date): string {
 
 function defaultTaskName(templateName: string, now: Date = new Date()): string {
   const suffix = `-${localStamp(now)}`;
-  const base = templateName.replace(CONTROL_CHARS_RE, ' ').trim() || 'task';
+  const base = templateName.replace(CONTROL_CHARS_GLOBAL_RE, ' ').trim() || 'task';
   const room = Math.max(TASK_NAME_MAX_LENGTH - Array.from(suffix).length, 1);
   const head = Array.from(base).slice(0, room).join('').trim() || 'task';
   return `${head}${suffix}`;

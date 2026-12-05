@@ -38,6 +38,7 @@ import {
   type InterpreterFleetAdvisory,
 } from '../../pages/executor-mode';
 import type { AppOptionSource } from '../../hooks/useTaskFormReferenceData';
+import { CONTROL_CHARS_RE } from '../../utils/control-chars';
 
 const { Text } = Typography;
 
@@ -161,7 +162,7 @@ export default function TaskFormBasicSection({
                   return Promise.reject(new Error(t('taskForm.field.name.trimmed')));
                 }
                 // 控制字符（含换行/制表符）：会进日志行与通知标题，伪造结构
-                if (/[\p{Cc}\p{Cf}]/u.test(value)) {
+                if (CONTROL_CHARS_RE.test(value)) {
                   return Promise.reject(new Error(t('taskForm.field.name.controlChars')));
                 }
                 // 长度按**码点**计，与后端 TASK_NAME_MAX_LENGTH 及 PG

@@ -110,6 +110,7 @@ export class CreateApplicationDto {
     description: "应用版本号（上限对齐 UploadApplicationDto.version）",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(50)
   version: string;
@@ -120,6 +121,7 @@ export class CreateApplicationDto {
     description: "运行时类型（上限对齐 UploadApplicationDto.runtime）",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(50)
   runtime: string;
@@ -128,19 +130,24 @@ export class CreateApplicationDto {
   // DTO 层收口，防异常载荷落库进列表读面）。gitRepo/packageUrl 是 URL 形态
   // （2048 对 URL 宽裕）；gitCommit 允许完整 sha256（64）加余量；entrypoint
   // 对齐 CreateDeploymentDto.startCommand 的 2000。
+  // C0 审计：以下自由文本字段同样补写面纵深，判据复用文件顶部的唯一
+  // decorator；URL / 版本号等合法值不含 \p{Cc}/\p{Cf}，不会被误伤。
   @ApiPropertyOptional({ maxLength: 2048 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2048)
   gitRepo?: string;
   @ApiPropertyOptional({ maxLength: 255 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(255)
   gitBranch?: string;
   @ApiPropertyOptional({ maxLength: 128 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(128)
   gitCommit?: string;
   @ApiPropertyOptional({ type: Object })
@@ -158,11 +165,13 @@ export class CreateApplicationDto {
   @ApiPropertyOptional({ maxLength: 2000 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2000)
   entrypoint?: string;
   @ApiPropertyOptional({ maxLength: 2048 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2048)
   packageUrl?: string;
 
@@ -207,6 +216,7 @@ export class UpdateApplicationDto extends PartialType(CreateApplicationDto) {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(256)
   webhookSecret?: string;
 }
@@ -234,6 +244,7 @@ export class UploadApplicationDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(50)
   runtime?: string;
 
@@ -250,6 +261,7 @@ export class UploadApplicationDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(50)
   version?: string;
 }

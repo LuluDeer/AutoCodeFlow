@@ -19,6 +19,7 @@ export class SendNotificationDto {
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   taskName?: string;
 
   @ApiProperty({ required: false })
@@ -29,6 +30,7 @@ export class SendNotificationDto {
 
   @ApiProperty()
   @IsString()
+  @IsControlCharFree()
   content: string;
 
   @ApiProperty({ required: false, type: [String], enum: AlertChannel })
@@ -40,11 +42,13 @@ export class SendNotificationDto {
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   webhookUrl?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   taskId?: string;
 }
 
@@ -79,6 +83,7 @@ export class SendTestDto {
 
   @ApiProperty({ description: "测试通知内容" })
   @IsString()
+  @IsControlCharFree()
   content: string;
 }
 

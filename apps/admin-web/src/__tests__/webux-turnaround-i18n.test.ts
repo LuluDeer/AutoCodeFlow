@@ -14,6 +14,7 @@ import zh from '../locales/zh';
 import en from '../locales/en';
 import {
   sessionStatusLabel,
+  toolStatusLabel,
   routeErrorLabel,
   artifactPreviewErrorLabel,
 } from '../components/workbench/statusLabel';
@@ -39,6 +40,37 @@ describe('统一状态文案', () => {
     expect(sessionStatusLabel(t, 'running')).toBe('Running');
     expect(sessionStatusLabel(t, 'waiting_input')).toBe('Waiting for input');
     expect(sessionStatusLabel(t, 'waiting_approval')).toBe('Pending');
+  });
+
+  /**
+   * ENUM-LABEL-PARITY 反证：后端 AGENT_SESSION_STATUSES 的 aborted / budget_exceeded
+   * 之前不在本表 ⇒ sessionStatusLabel 走 default 渲染「状态：aborted」裸 token。
+   * 断言两语言都命中 agents.status.* 的真实文案，且不是原 token。
+   */
+  it('会话状态 aborted / budget_exceeded 有真实标签，不裸 token', async () => {
+    await setLanguage('zh');
+    expect(sessionStatusLabel(t, 'aborted')).toBe('已中止');
+    expect(sessionStatusLabel(t, 'budget_exceeded')).toBe('预算超限');
+    expect(sessionStatusLabel(t, 'aborted')).not.toContain('aborted');
+    expect(sessionStatusLabel(t, 'budget_exceeded')).not.toContain('budget_exceeded');
+    await setLanguage('en');
+    expect(sessionStatusLabel(t, 'aborted')).toBe('Aborted');
+    expect(sessionStatusLabel(t, 'budget_exceeded')).toBe('Budget exceeded');
+    expect(sessionStatusLabel(t, 'aborted')).not.toContain('aborted');
+  });
+
+  /** 同上，工具状态 denied/circuit_open/timeout/in_flight 曾落 unknown 兜底。 */
+  it('工具状态 denied / circuit_open / timeout / in_flight 有真实标签，不裸 token', async () => {
+    await setLanguage('zh');
+    expect(toolStatusLabel(t, 'denied')).toBe('已拒绝');
+    expect(toolStatusLabel(t, 'circuit_open')).toBe('已熔断');
+    expect(toolStatusLabel(t, 'timeout')).toBe('已超时');
+    expect(toolStatusLabel(t, 'in_flight')).toBe('已发起（结果未知）');
+    await setLanguage('en');
+    expect(toolStatusLabel(t, 'denied')).toBe('Denied');
+    expect(toolStatusLabel(t, 'circuit_open')).toBe('Circuit open');
+    expect(toolStatusLabel(t, 'timeout')).toBe('Timed out');
+    expect(toolStatusLabel(t, 'in_flight')).toBe('In flight (result unknown)');
   });
 
   it('HTTP 403/404/500/503 statusText 转成用户可读文案', async () => {
@@ -128,5 +160,61 @@ describe('会话栏状态文案（rail 消费模块，不再自带副本）', ()
 
     expect(screen.getByText('Pending')).toBeTruthy();
     expect(screen.getByText('Status: teleporting')).toBeTruthy();
+  });
+});
+
+/**
+ * ENUM-LABEL-PARITY 渲染层反证：直接把后端真值 aborted / budget_exceeded 喂给会话栏。
+ * 漏映射时这里会渲染「状态：aborted」/「Status: budget_exceeded」裸 token；
+ * 修复后断言拿到与 AgentSessionsPage 同源的中文/英文标签。
+ */
+describe('会话栏补漏状态（aborted / budget_exceeded）', () => {
+  const SESSIONS = [
+    {
+      sessionId: '33333333-3333-4333-8333-333333333333',
+      title: '已中止的会话',
+      kind: 'chat',
+      status: 'aborted',
+      createdAt: null,
+    },
+    {
+      sessionId: '44444444-4444-4444-8444-444444444444',
+      title: '预算超限的会话',
+      kind: 'chat',
+      status: 'budget_exceeded',
+      createdAt: null,
+    },
+  ];
+
+  const renderRail = () => render(createElement(WorkbenchSessionRail, {
+    sessions: SESSIONS,
+    state: 'ready',
+    error: null,
+    activeId: null,
+    onNew: () => {},
+    onStarter: () => {},
+    onRestore: () => {},
+    onReload: () => {},
+  }));
+
+  it('中文渲染真实标签而非裸 token', async () => {
+    await setLanguage('zh');
+    renderRail();
+
+    expect(screen.getByText('已中止')).toBeTruthy();
+    expect(screen.getByText('预算超限')).toBeTruthy();
+    expect(screen.queryByText('状态：aborted')).toBeNull();
+    expect(screen.queryByText('状态：budget_exceeded')).toBeNull();
+    expect(document.body.textContent).not.toContain('budget_exceeded');
+  });
+
+  it('英文渲染真实标签而非裸 token', async () => {
+    await setLanguage('en');
+    renderRail();
+
+    expect(screen.getByText('Aborted')).toBeTruthy();
+    expect(screen.getByText('Budget exceeded')).toBeTruthy();
+    expect(screen.queryByText('Status: aborted')).toBeNull();
+    expect(screen.queryByText('Status: budget_exceeded')).toBeNull();
   });
 });

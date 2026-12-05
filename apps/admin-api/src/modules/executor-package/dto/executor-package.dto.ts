@@ -36,6 +36,7 @@ export class CreateExecutorPackageDto {
     description: "包版本",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(64)
   version: string;
@@ -53,6 +54,7 @@ export class CreateExecutorPackageDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(128)
   platform?: string;
 
@@ -65,12 +67,14 @@ export class CreateExecutorPackageDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(64)
   checksum?: string;
 
   @ApiPropertyOptional({ description: "包描述" })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   description?: string;
 }
 
