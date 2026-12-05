@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 62 轮 · 并行编排：对比视图 + 文档/守卫）
+
+**编排（lead 定位/切分/集成，一次 3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 执行对比视图移动化 | `feat-compare-mobile`：**确有移动需求**（CodeGraph 证 0 调用的是孤儿入口，真实使用方 ExecutionsPage.tsx:1152 无 isMobile 门禁；弹窗 scroll.x=140+n*200，n≥2 必横向溢出）→ 两入口 ≤768 卡片，复用列 render，桌面 Table 原样 | `ExecutionCompare.tsx` + `execution-compare.test.tsx`（5 passed） |
+| MCP 工具文档参数精确化 | `fix-mcp-doc-params`：4 处简写偏差属实（v1/v2→versionId1/2、补 taskId、补 level、appId→applicationId），文档改精确参数名 + 新增参数名对账守卫（15 自检/8 反证），守卫链 143→144 | `mcp-tools.md` + `mcp-doc-params-guard.mjs` + package.json/guards-chain-steps.json |
+| MCP↔DTO 对账守卫审计 | `audit-mcp-dto-guard`：**守卫已存在且更强**（check-mcp-admin-dto-reconcile 全 63 工具/239 参数、9 维判据含幽灵参数双向比对、33/33 selftest、已接线 chain），新建属零新增检出力的重复 → 采纳 A 零改动 | 无 |
+
+**集成验收（lead）**
+- 审 diff：对比卡片两入口都复用桌面列 render、无逻辑分叉；文档 4 行改精确参数名，守卫有反证。
+- 全量 admin-web：`npm run build` + vitest **494 files / 3,851 passed / 1 skipped，全绿**。
+- 完整 `test:guards:repo`：**144/144 段全绿**（首跑撞上 SDK agent 写 chain 的中间态 144 解析/143 执行，待其完成后重跑稳定 144/144）。
+- 19×2 路由烟测 exit 0；`test:docs` exit 0。
+- 本轮 3 agent 中 1 个诚实报告「守卫已存在、无需重复」，避免重复造轮子。
+
+**没做/留给下一轮**
+- `mcp-doc-params-guard` 只覆盖 4 工具，其余行 informal 简写无机器保护；且守卫仅在本地链生效、未进 CI（脚本刻意不用 check- 前缀以避开 CI 接线守卫）。若要 CI 也守需另开切片。
+- 本地 `develop` 领先 `origin/develop` **153 个提交**（本轮 3 个：1 对比 + 1 守卫 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 61 轮 · 并行编排：版本列表 + 两审计）
 
 **编排（用户要求「高效并行编排」）**：lead 定位/切分/集成，一次并行 3 个独立 agent，各自 CodeGraph 先探查、自验证、精确边界、禁 commit，且「现状已正确就不为改而改」：

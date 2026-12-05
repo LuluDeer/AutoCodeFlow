@@ -1196,6 +1196,18 @@
   - mcp-tools.md 参数概要列 informal 简写（如需参数级精确另开切片）；
   - 本地 develop 未 push；1 集成提交待交付复核。
 
+### Round 82 — 2026-12-05（并行编排：对比视图 + 文档/守卫）
+
+- 输入：延续并行编排，一次 3 个独立 agent（lead 定位/切分/集成）。
+  - `feat-compare-mobile`：ExecutionCompare 两入口 ≤768 卡片，复用列 render；5 passed。
+  - `fix-mcp-doc-params`：mcp-tools.md 4 工具参数精确化 + mcp-doc-params-guard（15 自检/8 反证），守卫链 143→144。
+  - `audit-mcp-dto-guard`：check-mcp-admin-dto-reconcile 已存在且更强（63 工具/9 维判据/33 selftest/已接线），采纳 A 零改动。
+- 集成提交 `58d615d1`（对比）+ `da690e23`（守卫）。
+- **验证**：全量 494 files/3,851 passed；guard 144/144（首跑撞 chain 写入中间态，稳定后重跑绿）；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 83）：
+  - mcp-doc-params-guard 仅 4 工具、未进 CI；
+  - 本地 develop 未 push；2 集成提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
