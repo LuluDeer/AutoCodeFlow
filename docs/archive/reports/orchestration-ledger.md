@@ -1327,6 +1327,19 @@
   - 历史半建应用幂等复核未做；
   - 本地 develop 未 push。
 
+### Round 101 — 2026-12-05（并行编排：tab 提示 + 种子复核 + 覆盖率棘轮红）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 真机验证）。
+  - `fix-appdetail-tabs`：390 tab 横滑提示（cx-res-tabs--scroll-hint + 右侧 28px 渐变遮罩，仅 ≤819px），真机验证生效，23 passed。
+  - `audit-stale-seed-app`：复用应用查 GET versions，无版本行重传补快照或记 appFailed，33 assertions。
+  - `fix-config-mobile-page`：配置卡片分页已覆盖（Round 78），零改动。
+- 集成提交 `bee3b6d2`（tab）+ `cab4cc78`（种子+覆盖率快照）。
+- **验证**：全量 496 files/3,868 passed；size 绿；19×2 烟测 exit 0；真机 tab 提示截图确认。
+- **阻塞项（下一轮第一优先）**：guard 122/146 `check:coverage-floor` 红——admin-api 快照过期 336h，真跑 coverage:api 实测 92.51% < 基线 92.89%（14 天累积下降，非本轮引入）。未擅自下调棘轮，快照已刷新。
+- 本轮未收口（进 Round 101）：
+  - admin-api 覆盖率补 0.38pt 为第一优先；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

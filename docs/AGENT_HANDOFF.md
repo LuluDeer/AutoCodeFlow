@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 81 轮 · 并行编排：tab 提示 + 种子复核 + 分页确认）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 应用详情 tab 条发现性 | `fix-appdetail-tabs`：**值得改** —— 真机审计发现 390 下 tab 横滑无提示；加 `cx-res-tabs--scroll-hint` 修饰类 + resource-pages-v5.css 右侧 28px 渐变遮罩（仅 ≤819px）；不改 tab key/顺序/路由 | ApplicationDetailPage.tsx + CSS（23 passed） |
+| 历史半建应用幂等复核 | `audit-stale-seed-app`：**API 可用、低风险、已实施** —— 复用分支查 GET versions，无版本行则重传补快照（healed）或记 appFailed，杜绝旧 fallback 留下的无版本 app 假绿 | demo-seed.mjs + selftest（33 assertions） |
+| 配置卡片移动端分页 | `fix-config-mobile-page`：**已覆盖、零改动** —— ConfigMobileList 已有 20 条切片 + clamp + Pagination + 21 条反证（Round 78 补过） | 无 |
+
+**集成验收（lead）**
+- **真机验证 tab 提示**：用真 Chromium 在 390 下打开 `/applications/:id`，实测 `::after` 渐变 28px、`overflow-x:auto`、doc overflow=0，截图 `tab-scroll-hint-390.png` 目视确认渐隐提示生效。
+- 全量 admin-web：**496 files / 3,868 passed / 1 skipped**；seed selftest 33 passed；`size-caps` 绿。
+- **覆盖率棘轮红（下一轮第一优先）**：守卫链 122/146 `check:coverage-floor` 红——admin-api 快照恰好卡在 336h（14 天）边界过期。我按守卫指引真跑 `npm run coverage:api`，实测 **92.51% < 基线 92.89%**（差 0.38pt），是过去 14 天多个 admin-api 功能提交累积的真实覆盖率下降，**不是本轮切片引入**。我**未擅自下调棘轮**，快照已回写（新鲜 measuredAt）。补测试或评审下调需独立切片。
+- 其余守卫 145/146 通过；19×2 路由烟测 exit 0。
+
+**没做/留给下一轮（按优先级）**
+1. **admin-api 覆盖率补回 0.38pt**（92.51%→92.89%）——下一轮第一优先；补测试或评审下调 floor，勿用 skip-heavy 洗日期。
+2. 任务名 tooltip 触屏/a11y 对等未做；种子补传后未二次复核版本行（下次 seed 会再查，不假绿）。
+3. 本地 `develop` 领先 `origin/develop` **182 个提交**（本轮 3 个：3 集成），未 push。
+
 ## 本次交接（2026-12-05 第 79 轮 · 并行编排：任务表单选项 + 种子严格 + 有数据全站审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
