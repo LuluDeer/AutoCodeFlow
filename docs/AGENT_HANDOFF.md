@@ -13,6 +13,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 54 轮 · 遥测移动卡片回归）
+
+**为什么是这一轮**：R50 遥测移动卡片只有桌面 15 例，未钉死移动分支；本轮补一条移动结构断言，防止 `telemetry-mobile-list` 被回退成表格。
+
+**测试（`9e8311ea`）**
+- `telemetry-settings.test.tsx` 增加移动用例：matchMedia 命中 768，断言 `telemetry-mobile-list` 存在、`inst-alpha` 可见、`.ant-table` 不存在；
+- `telemetry-settings.test.tsx` **16 passed**。
+
+**验证**
+- `telemetry-settings.test.tsx` **16 passed**；`tsc`/size 沿用上一轮。
+- admin-web 全量 vitest：**492 files / 3,842 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- AI 提供方移动卡片仍缺独立移动测试（R49 只有桌面 27 例）。
+- 本地 `develop` 领先 `origin/develop` **137 个提交**（本轮 2 个：1 测试 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 53 轮 · 769–819 中间宽度复核）
 
 **为什么是这一轮**：769–819 一直作为「未逐档验证」挂在交接里——这是移动断点（≤768）与桌面 Sider 自动折叠（769–991）交界的敏感区。R52 恢复开发栈后，本轮用真实 Chromium 逐档验证。
