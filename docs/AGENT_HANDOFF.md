@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 121 轮 · blob 双 toast + task-sort 反证 + preload 双产物门禁）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| blob 双 toast | `fix-blob-toast`：**双弹根因** —— 拦截器对 blob 4xx 弹通用 toast+打标于 Blob，但解析出的新错误对象不带标 → showApiError 再弹具体；方案 A-a：blob 4xx 不弹通用 toast、状态文案挂 reject.message 供无解析器消费者兜底；3 反证（blob 有/无解析器、非 blob 回归） | client.ts + client.test.ts（65 passed） |
+| task-sort 反证 | `fix-task-sort-guard`：补「非法 sortBy→400」专测 —— 3 载荷（DROP TABLE/__proto__/OR 1=1）断言 errorCode=TASK_SORT_FIELD_INVALID、allowed 含全部 13 键、QueryBuilder 未调用；此前零非法 sortBy 反证 | task.service.spec.ts（344 passed） |
+| build 产物一致性 | `audit-build-artifacts`：5 app+python build/start 入口全一致，但**1 确认缺口** —— bundle-preload.cjs 只检 index.js 不检第二份 workbench.js（D1 事故根因：清理循环删 workbench.js ⇒ 真机白屏、selftest 仍绿）；抽 OUTPUTS 单一源 + findOutputProblems 双产物门禁 + 4 selftest，新旧对照旧绿新红 | bundle-preload.cjs |
+
+**集成（lead 亲自处理）**
+- task.service.spec +41 行反证触发 size 棘轮（7554→7595）与 STC-120 needle 漂移（2618→2672）→ 重签/同步并写明回滚值。
+- bundle-preload 是 .cjs（不在 check-*.mjs 扫描面）、selftest 未接线不触发 check-guards-wired 判红——已实测 wired/main/deskwired 守卫全绿；守卫本体在 build:main 路径每次构建必跑，非死代码。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **500 files / 3,897 passed / 1 skipped**；19×2 烟测 exit 0；docs/i18n/size/STC/wired 全绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- blob 消费者中不用 showApiError 的（如 useArtifactPreview 图片预览 inline error）现在不再收到拦截器 toast（方案 A-a 既定取舍）。
+- `parseSopMediaApiError` 仍不传播 __toastedByClient（根因未动）；若恢复 blob 通用 toast 会双弹重现。
+- TASK_SORT_WHITELIST 实测 13 键（审计记录写 14 键），测试用 toContain 非相等，补第 14 键仍通过。
+- bundle-preload selftest 未接 test:guards:chain/CI（守卫本体在 build 路径必跑）；executor-node tsconfig include 把 *.spec.ts 编进 dist（死文件）。
+- 本地 `develop` 领先 `origin/develop` **250 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 119 轮 · SOPS 媒体错误统一 + 部署因果 + SQL 注入审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

@@ -1552,6 +1552,16 @@
 - **验证终态**：guard 146/146；admin-web 500 files/3894 passed；烟测 exit 0；docs/i18n/size/STC/web-type 双守卫绿。
 - 本轮未收口（进 Round 139）：SOPS 双 toast；TASK_SORT_WHITELIST 反证缺失；python 嵌套 IPv4 标签差异；本地 develop 未 push。
 
+### Round 141 — 2026-12-06（blob 双 toast + task-sort 反证 + preload 门禁）
+
+- 输入：3 个并行 agent（blob toast / task-sort / build 产物）。
+  - `fix-blob-toast`：blob 4xx 不弹通用 toast、状态文案挂 reject.message，3 反证（65 passed）。
+  - `fix-task-sort-guard`：非法 sortBy 3 载荷反证（344 passed，不进 QueryBuilder）。
+  - `audit-build-artifacts`：5 app build/start 一致；补 bundle-preload 双产物门禁（D1 白屏根因，4 selftest）。
+- 集成：size 7554→7595 重签、STC-120 2618→2672 同步；wired/main/deskwired 守卫绿（.cjs selftest 不接线不红）。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；docs/i18n/size/STC 绿。
+- 本轮未收口（进 Round 141）：blob 无解析器消费者 toast 取舍；TASK_SORT 键数 13 vs 14；bundle-preload selftest 未接线；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
