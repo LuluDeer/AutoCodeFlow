@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 111 轮 · 审批真库并发 + 申请侧去重 + manifest 递归 C0）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 审批真 PG 并发验证 | `verify-approval-pg`：**验收升到第 3 级真实进程内集成** —— 新建 e2e，3 条 Promise.all 真并发：同键两次 decide(approve)⇒恰 1 成功/1 次 409、DB 一行 granted；两次 request⇒同一 id（裸 insert 实测 23505）；两次 consume⇒恰 1 true，3 tests PASS（连跑 3 次稳定） | `test/approval-concurrency.e2e-spec.ts` |
+| 申请侧会话去重 | `audit-release-req-dedup`：**并发窗口确认可复现** —— requestRelease 是 check-then-create 且生产 `RELEASE_SESSIONS_PORT` 未实现 findReviewSession（只有进程内 Map 一道）；加 per-key Promise 串行锁 + 反证（修复前并发建 2 会话红、修复后同键同 sessionId），51 passed | release-approval.service.ts + spec |
+| manifest 递归 C0 | `audit-manifest-c0`：**发现第二个泄漏点** —— tasks[].name/.id 经 sync-tasks 的「already exists / failed to register」日志原样插值；加递归 C0 闸（WeakSet 防环、复用 CONTROL_CHARS_RE）覆盖所有嵌套字符串，9 反证（72 passed） | application.dto.ts + spec |
+
+**集成（lead 亲自处理残留）**
+- manifest agent 报告 zip/git 部署路径绕过 DTO（直接 service 写 manifest），tasks[].name 仍可经 sync-tasks 进日志 → 我在 `registerManifestTasks` 的两处日志插值用已有 `sanitizeLogText` 包住（含 id/name/msg），89 passed，补上输出侧兜底。
+- **requestRelease 多 pod 去重我裁决本轮不仓促实现**：生产装配 findReviewSession 缺席 + 无 DB 唯一约束，彻底修需 migration + 端口接线 + contextJson 查询，复杂度/风险高；进程内锁已修正单进程并发（真实收益），多 pod 风险明确列为下一轮第一优先。
+- **验证终态**：完整守卫 **146/146 全绿**；admin 83 passed + 89 passed + 真库 PG 3 passed；coverage 4 端绿；19×2 烟测 exit 0；docs/api-error/size/STC 绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮（按优先级）**
+1. **requestRelease 多 pod 去重**（下一轮第一优先）：需 ① 生产装配 `RELEASE_SESSIONS_PORT.findReviewSession`（按 kind/createdBy/contextJson 查 DB），② migration 加 (kind, createdBy, contextHash) 唯一约束/条件 insert；进程内锁仅单进程有效，多 pod 仍可建两会话两 approvalKey。
+2. `ConvertToSopService.convert` 同样 check-then-create（slugExists→建 draft），并发可产重复草稿。
+3. 审批真库用例未走 HTTP 层（409 断在 AppError.getStatus()），事件 sink 未覆盖；夹具 schema 非逐字跑迁移。
+4. 本地 `develop` 领先 `origin/develop` **234 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 109 轮 · 审计面对称 + env C0 纵深 + 审批幂等确认）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

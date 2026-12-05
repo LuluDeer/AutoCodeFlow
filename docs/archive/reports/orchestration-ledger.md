@@ -1502,6 +1502,16 @@
 - **验证终态**：guard 146/146；admin 159+11 passed；烟测 exit 0；docs/api-error/size/STC 绿。
 - 本轮未收口（进 Round 129）：审批真 PG 并发未实测；申请侧去重缺失；manifest 嵌套 C0 总量封顶；本地 develop 未 push。
 
+### Round 131 — 2026-12-06（审批真库并发 + 申请侧去重 + manifest 递归 C0）
+
+- 输入：3 个并行 agent（审批 PG 并发 / 申请侧去重 / manifest C0）。
+  - `verify-approval-pg`：真库 3 并发用例（decide/request/consume 各恰一赢），验收升第 3 级。
+  - `audit-release-req-dedup`：requestRelease check-then-create 并发窗口修复（per-key Promise 锁），51 passed；多 pod 失效为残留。
+  - `audit-manifest-c0`：tasks[].name/.id 第二泄漏点，递归 C0 闸 + 9 反证（72 passed）。
+- 集成：lead 补 registerManifestTasks 输出侧 sanitizeLogText（89 passed）；裁决多 pod 去重留下一轮（复杂度/风险高）。
+- **验证终态**：guard 146/146；admin 83+89 passed；真库 PG 3 passed；烟测 exit 0；docs/api-error/size/STC 绿。
+- 本轮未收口（进 Round 131）：requestRelease 多 pod 去重（第一优先）；convert 重复草稿；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
