@@ -315,3 +315,74 @@ describe("写面 C0/Cf 纵深（第二批）：应用元数据与 webhook versio
     ).resolves.toBeTruthy();
   });
 });
+
+/**
+ * C0 审计（env 嵌套写面）：env 是 Record<string,string>，P3-2 只闸键数/体积，
+ * 不闸控制字符。env 值可含 CRLF/ESC/NUL 与双向格式符 U+202E，落库 jsonb 后虽
+ * 由读面掩码 + 输出侧 sanitizeLogText 兜底，但写面无拦是纵深缺口。这里钉住：
+ * 键/值含 C0/Cf → 400；中文 / emoji / URL / 占位符 ${VAR} 等合法值仍通过；
+ * P3-2 的 50 键 / 单值 4KB 语义保持不变（体积闸继续负责）。
+ */
+describe("写面 C0/Cf 纵深（第三批）：env 键与值", () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+
+  const validateCreate = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: CreateApplicationDto,
+    }) as Promise<CreateApplicationDto>;
+  const validateUpdate = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: UpdateApplicationDto,
+    }) as Promise<UpdateApplicationDto>;
+
+  const base = { name: "my-app", version: "1.0.0", runtime: "node" };
+  // LF / CR / ESC / NUL 四类 C0，另加双向格式符 U+202E（Cf）。
+  const bad = [
+    "line\nbreak",
+    "carriage\rreturn",
+    "\x1b[31m",
+    "\x00nul",
+    "rtl\u202eevil",
+  ];
+
+  it.each(bad)("env value 含 C0/Cf %j → 400（create + patch）", async (v) => {
+    await expect(validateCreate({ ...base, env: { KEY: v } })).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(validateUpdate({ env: { KEY: v } })).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it.each(bad)("env key 含 C0/Cf %j → 400", async (v) => {
+    await expect(
+      validateCreate({ ...base, env: { [v]: "value" } }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("env 合法值仍通过（中文 / emoji / URL / 占位符 / 空格）", async () => {
+    const env = {
+      中文键: "中文值",
+      EMOJI: "😀 🚀",
+      URL: "https://example.com/a?b=1&c=2",
+      TEMPLATE: "${VAR}",
+      WITH_SPACES: "a b c",
+    };
+    await expect(validateCreate({ ...base, env })).resolves.toBeTruthy();
+    await expect(validateUpdate({ env })).resolves.toBeTruthy();
+  });
+
+  it("P3-2 语义不变：50 键 / 单值 4KB 仍由体积闸拒绝", async () => {
+    const tooManyKeys = Object.fromEntries(
+      Array.from({ length: 51 }, (_, i) => [`K${i}`, "v"]),
+    );
+    await expect(validateCreate({ ...base, env: tooManyKeys })).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(
+      validateCreate({ ...base, env: { BIG: "x".repeat(4097) } }),
+    ).rejects.toThrow(BadRequestException);
+  });
+});

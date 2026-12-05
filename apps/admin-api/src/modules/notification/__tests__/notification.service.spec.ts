@@ -246,6 +246,185 @@ describe("NotificationService", () => {
     });
   });
 
+  // ============================================================================
+  // WEBHOOK-AUDIT: sendWebhook 直发失败（quota.maybeAlert 配 URL 时的主路径）
+  // 此前只有 recordDelivery + maybeAlert 的 warn，审计面零痕迹。这里钉住：
+  // 失败/被拦 → 一条与扇出同款的 NOTIFICATION_FAILED；成功 → 零审计噪声；
+  // 审计写失败 → warn 可见且不外抛；扇出路径不因此重复落证。
+  // ============================================================================
+  describe("sendWebhook — 直发失败的 NOTIFICATION_FAILED 审计收口", () => {
+    /** 编译带 AuditService 桩的独立模块（渠道桩必须取自同一模块实例）。 */
+    const makeDirectServiceWithAudit = async (audit: unknown) => {
+      const module = await Test.createTestingModule({
+        providers: [
+          NotificationService,
+          { provide: WecomChannel, useFactory: mockChannel },
+          { provide: DingtalkChannel, useFactory: mockChannel },
+          { provide: EmailChannel, useFactory: mockChannel },
+          { provide: SlackChannel, useFactory: mockChannel },
+          { provide: WebhookChannel, useFactory: mockChannel },
+          { provide: FeishuChannel, useFactory: mockChannel },
+          { provide: AuditService, useValue: audit },
+        ],
+      }).compile();
+      return {
+        svc: module.get(NotificationService),
+        hook: module.get(WebhookChannel) as { send: jest.Mock },
+      };
+    };
+    const payload = {
+      title: "Task failed: t",
+      content: "boom",
+      level: "error" as const,
+    };
+
+    it("渠道自报 failed → 一条 NOTIFICATION_FAILED（同 detail 骨架），原状态返回不抛错", async () => {
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("failed");
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+
+      await expect(
+        svc.sendWebhook(payload, "https://hooks.example.com/x"),
+      ).resolves.toBe("failed");
+
+      expect(auditLog).toHaveBeenCalledTimes(1);
+      expect(auditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "NOTIFICATION_FAILED",
+          detail: expect.objectContaining({
+            title: payload.title,
+            level: payload.level,
+            channels: ["webhook"],
+            results: { webhook: "failed" },
+            failures: expect.arrayContaining([
+              expect.stringContaining("channel reported 'failed'"),
+            ]),
+          }),
+        }),
+      );
+      warnSpy.mockRestore();
+    });
+
+    it("SSRF blocked → 抛 AppError 之前先落一条 NOTIFICATION_FAILED", async () => {
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("blocked");
+      const errSpy = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => {});
+
+      await expect(
+        svc.sendWebhook(payload, "http://127.0.0.1:9999/hook"),
+      ).rejects.toThrow(BadRequestException);
+      expect(auditLog).toHaveBeenCalledTimes(1);
+      expect(auditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "NOTIFICATION_FAILED",
+          detail: expect.objectContaining({
+            results: { webhook: "blocked" },
+            failures: expect.arrayContaining([
+              expect.stringContaining("blocked by SSRF guard"),
+            ]),
+          }),
+        }),
+      );
+      errSpy.mockRestore();
+    });
+
+    it("成功送达 → 不落审计（不放大审计噪声）", async () => {
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("sent");
+
+      await expect(
+        svc.sendWebhook(payload, "https://hooks.example.com/x"),
+      ).resolves.toBe("sent");
+      expect(auditLog).not.toHaveBeenCalled();
+    });
+
+    it("审计写入抛错 → warn 可见且绝不外抛（failed 仍返回原状态）", async () => {
+      const auditLog = jest.fn().mockRejectedValue(new Error("audit db down"));
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("failed");
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+
+      await expect(
+        svc.sendWebhook(payload, "https://hooks.example.com/x"),
+      ).resolves.toBe("failed");
+      expect(auditLog).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("NOTIFICATION_FAILED 审计兜底写入失败"),
+      );
+      warnSpy.mockRestore();
+    });
+
+    it("审计写入抛错且渠道 blocked → 仍抛原 AppError，不被审计错误顶替", async () => {
+      const auditLog = jest.fn().mockRejectedValue(new Error("audit db down"));
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("blocked");
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      const errSpy = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => {});
+
+      await expect(
+        svc.sendWebhook(payload, "http://127.0.0.1:9999/hook"),
+      ).rejects.toThrow(BadRequestException);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("NOTIFICATION_FAILED 审计兜底写入失败"),
+      );
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    });
+
+    it("扇出路径仍只落一条审计（直发收口不重复计数）", async () => {
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      const { svc, hook } = await makeDirectServiceWithAudit({
+        log: auditLog,
+      });
+      hook.send.mockResolvedValue("failed");
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+
+      await svc.sendToChannels(payload, ["webhook" as any]);
+
+      expect(auditLog).toHaveBeenCalledTimes(1);
+      expect(auditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "NOTIFICATION_FAILED",
+          resource: "notification_fanout",
+        }),
+      );
+      warnSpy.mockRestore();
+    });
+
+    it("auditService 缺席（@Optional）时直发失败仅降级为原状态，不抛错", async () => {
+      // 外层 beforeEach 的模块未装配 AuditService——正好覆盖 @Optional 降级面。
+      webhook.send.mockResolvedValue("failed");
+      await expect(
+        service.sendWebhook(payload, "https://hooks.example.com/x"),
+      ).resolves.toBe("failed");
+    });
+  });
+
   describe("sendToChannels — webhook channel", () => {
     it("should call webhook.send when WEBHOOK channel is included", async () => {
       webhook.send.mockResolvedValue(undefined);

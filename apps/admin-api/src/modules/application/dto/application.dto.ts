@@ -57,6 +57,37 @@ export function IsControlCharFree(validationOptions?: ValidationOptions) {
 }
 
 /**
+ * C0 审计（env 嵌套写面）：env 是 `Record<string,string>`，值会落库 jsonb +
+ * 读面掩码 + 推执行器。当前无日志插值路径（靠输出侧 sanitizeLogText 兜底），
+ * 但 env 值可含 CRLF/ESC，将来新增日志即泄漏——属纵深防御缺口，在 DTO 写面
+ * 入口把每个键/值的 C0/Cf 直接拒掉。
+ *
+ * 判据复用 `CONTROL_CHARS_RE` 单一事实源（与上面的标量字段、Task.name 写面、
+ * 输出侧净化共用同一字符类），**不另写第二份正则**。与 P3-2 的
+ * DeploymentEnvSizeConstraint 并列：本约束只管控制字符，50 键/单值 4KB 语义
+ * 仍由体积闸负责；非对象形态交给 @IsObject/@IsOptional 把关，非字符串值交给
+ * 体积闸的 typeof 检查，均不重复报错。
+ */
+@ValidatorConstraint({ name: "envControlCharFree", async: false })
+export class EnvControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return true; // 形态交给 @IsObject/@IsOptional 把关
+    }
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      // Object.entries 的 key 恒为 string；val 的非 string 形态由体积闸拒绝。
+      if (CONTROL_CHARS_RE.test(key)) return false;
+      if (typeof val === "string" && CONTROL_CHARS_RE.test(val)) return false;
+    }
+    return true;
+  }
+
+  defaultMessage(): string {
+    return "env 的键和值不能包含换行、控制符等不可见字符（C0/Cf）";
+  }
+}
+
+/**
  * P3-2（2026-10-25 审计）：manifest 载荷体积红线（对照 CreateDeploymentDto
  * A-11 的 env 闸同口径）。manifest 是自由形状 jsonb（healthCheck 等嵌套对象、
  * 值不全是字符串，不能直接复用 DeploymentEnvSizeConstraint），故按序列化后
@@ -161,6 +192,8 @@ export class CreateApplicationDto {
   @IsObject()
   // P3-2：env 与部署面同口径（50 键/单值 4KB，A-11）。
   @Validate(DeploymentEnvSizeConstraint)
+  // C0 审计：env 键/值嵌套写面的 C0/Cf 纵深，判据复用 CONTROL_CHARS_RE。
+  @Validate(EnvControlCharFreeConstraint)
   env?: Record<string, string>;
   @ApiPropertyOptional({ maxLength: 2000 })
   @IsOptional()

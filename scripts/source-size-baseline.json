@@ -518,10 +518,10 @@
     "apps/admin-api/src/modules/notification/__tests__/notification.service.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1768,
-      "why": "2026-11-20 R284-A 重签（原 maxLines=1529）：新增 7 例验收测试，钉住「被静默必须留痕」——①audit 真的落一条且参数含 taskId+silence.id/scope ②指标 level 计数 +1 ③把 debug 通道静音（等价 LOG_LEVEL=info）后 audit 仍可查 ④7 个早退点全覆盖 ⑤未被静默时两条落痕都不出现 ⑥审计写失败仍记指标且 warn 可见；另加一条登记表↔写点零漂移断言。首跑登记因由（非注释行超阈值）已被本次更大量取代。 | 【2026-12-05 R78 日志注入收口重签】通知 title CRLF/C0 注入反证（安全测试增长，回滚值 1712）。 | 【2026-12-05 R85 重签】sendWebhook metric 统一反证（回滚值 1728）。",
+      "maxLines": 1923,
+      "why": "2026-11-20 R284-A 重签（原 maxLines=1529）：新增 7 例验收测试，钉住「被静默必须留痕」——①audit 真的落一条且参数含 taskId+silence.id/scope ②指标 level 计数 +1 ③把 debug 通道静音（等价 LOG_LEVEL=info）后 audit 仍可查 ④7 个早退点全覆盖 ⑤未被静默时两条落痕都不出现 ⑥审计写失败仍记指标且 warn 可见；另加一条登记表↔写点零漂移断言。首跑登记因由（非注释行超阈值）已被本次更大量取代。 | 【2026-12-05 R78 日志注入收口重签】通知 title CRLF/C0 注入反证（安全测试增长，回滚值 1712）。 | 【2026-12-05 R85 重签】sendWebhook metric 统一反证（回滚值 1728）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 失败审计 7 条反证（回滚值 1768）。",
       "ceiling": {
-        "nonCommentLines": 1768,
+        "nonCommentLines": 1923,
         "functionLines": 19,
         "ctorParams": 0,
         "exports": 0,
@@ -554,10 +554,10 @@
     "apps/admin-api/src/modules/notification/notification.service.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 841,
-      "why": "2026-11-20 R284-A 重签（原 maxLines=753）：把 7 处「被静默 ⇒ 只 logger.debug 早退」改成统一的 handleSilenced 落痕路径（指标 autoflow_notification_silenced_total{level} + 审计 notification.silenced 带 taskId/level/silence.id/scope），并把 isSilenced 的匹配判据抽成 findMatchingSilence 以取回命中的规则对象（公开签名与匹配规则逐字不变）。净增是真实代码不是注释：7 个调用点 + 一个带 best-effort 审计的方法。branchDensity 29.9→30.5 同源（审计失败降级分支 + 规则对象判空）。原登记因由（ctorParams=10）仍成立。 | 【2026-12-05 R78 日志注入收口重签】sendAll title 接入 sanitizeLogText（安全修复，回滚值 836）。 | 【2026-12-05 R85 重签】recordDelivery 抽取 + sendWebhook metric 收口（回滚值 837）。",
+      "maxLines": 865,
+      "why": "2026-11-20 R284-A 重签（原 maxLines=753）：把 7 处「被静默 ⇒ 只 logger.debug 早退」改成统一的 handleSilenced 落痕路径（指标 autoflow_notification_silenced_total{level} + 审计 notification.silenced 带 taskId/level/silence.id/scope），并把 isSilenced 的匹配判据抽成 findMatchingSilence 以取回命中的规则对象（公开签名与匹配规则逐字不变）。净增是真实代码不是注释：7 个调用点 + 一个带 best-effort 审计的方法。branchDensity 29.9→30.5 同源（审计失败降级分支 + 规则对象判空）。原登记因由（ctorParams=10）仍成立。 | 【2026-12-05 R78 日志注入收口重签】sendAll title 接入 sanitizeLogText（安全修复，回滚值 836）。 | 【2026-12-05 R85 重签】recordDelivery 抽取 + sendWebhook metric 收口（回滚值 837）。 | 【2026-12-05 R86 审计面对称重签】sendWebhook 直发 NOTIFICATION_FAILED 审计收口（回滚值 841）。",
       "ceiling": {
-        "nonCommentLines": 841,
+        "nonCommentLines": 865,
         "functionLines": 182,
         "ctorParams": 10,
         "exports": 8,

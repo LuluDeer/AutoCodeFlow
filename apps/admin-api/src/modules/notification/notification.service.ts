@@ -1240,6 +1240,37 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     // WEBHOOK-METRIC: 业务出站（quota.maybeAlert 配 URL 时的主路径）必须进统一计数。
     // 在 blocked 抛错前先记，blocked 与扇出路径一样落成 result="blocked"。
     this.recordDelivery("webhook", status);
+    // WEBHOOK-AUDIT: 直发失败（渠道自报 failed / blocked 抛错前）补 NOTIFICATION_FAILED
+    // 审计，与 sendToChannels 的 A-1 兜底同 action、同 detail 骨架（title/level/
+    // channels/results/failures）——不新增 action（审计 action 白名单守卫只认已登记
+    // 字面量）。只补直发：扇出自己已有 A-1 审计且不经过本方法，故不会重复落证。
+    // auditService @Optional（存量模块未装配时整体旁路）；写入失败 try/catch 后只
+    // warn ——与扇出同款，绝不把审计兜底的失败二次抛回主链（blocked 仍抛原来的
+    // AppError，failed 仍按原状态返回）。title 走 sanitizeOutbound 与扇出 A-5 同口径。
+    if (status === "failed" || status === "blocked") {
+      try {
+        const safe = this.sanitizeOutbound(payload);
+        await this.auditService?.log({
+          action: "NOTIFICATION_FAILED",
+          resource: "notification_webhook",
+          detail: {
+            title: safe.title,
+            level: safe.level,
+            channels: ["webhook"],
+            results: { webhook: status },
+            failures: [
+              status === "blocked"
+                ? "webhook: delivery blocked by SSRF guard"
+                : "webhook: delivery failed (channel reported 'failed')",
+            ],
+          },
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `NOTIFICATION_FAILED 审计兜底写入失败（webhook 直发失败，此为唯一落痕）: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     if (status === "blocked") {
       throw new AppError(ErrorCode.NOTIFICATION_WEBHOOK_BLOCKED, { url });
     }

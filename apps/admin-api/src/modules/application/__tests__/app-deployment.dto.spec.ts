@@ -30,6 +30,34 @@ describe("app-deployment.dto（A-11 尺寸闸）", () => {
       expect(errors).toHaveLength(0);
     });
 
+    it("env 键/值含 C0/Cf 控制字符 → 拒绝（与 Application.env 同口径）", async () => {
+      for (const bad of [
+        "line\nbreak",
+        "carriage\rreturn",
+        "\x1b[31m",
+        "\x00nul",
+        "rtl\u202eevil",
+      ]) {
+        const asValue = buildCreate({ env: { KEY: bad } });
+        const valueErrors = await validate(asValue, {
+          skipMissingProperties: true,
+        });
+        expect(valueErrors.find((e) => e.property === "env")).toBeDefined();
+        const asKey = buildCreate({ env: { [bad]: "v" } });
+        const keyErrors = await validate(asKey, {
+          skipMissingProperties: true,
+        });
+        expect(keyErrors.find((e) => e.property === "env")).toBeDefined();
+      }
+      // 合法值（含中文/emoji/占位符）仍通过。
+      const ok = buildCreate({
+        env: { NAME: "中文🚀", URL: "https://x/y?a=1", PLACEHOLDER: "${VAR}" },
+      });
+      expect(await validate(ok, { skipMissingProperties: true })).toHaveLength(
+        0,
+      );
+    });
+
     it(`超过 ${DEPLOYMENT_ENV_MAX_KEYS} 个键 → 拒绝`, async () => {
       const env: Record<string, string> = {};
       for (let i = 0; i <= DEPLOYMENT_ENV_MAX_KEYS; i++) {
