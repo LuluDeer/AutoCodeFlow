@@ -799,6 +799,54 @@ export class AgentSessionService {
     return { items, total };
   }
 
+  /**
+   * ADR-045 多 pod 发布复核去重：按 (createdBy, sopId, cardHash, contentHash, bump)
+   * 在 `sop_review` 会话里定位既有会话，供 RELEASE_SESSIONS_PORT.findReviewSession 适配。
+   *
+   * 为什么在内存里筛 contextJson 而不是加 SQL 谓词/生成列：`contextJson` 是 jsonb，
+   * 列形态随 kind 而异（见 entity 注释），为单一编排场景加 DB 唯一约束（方案 B）
+   * 需要生成列 + 条件 insert + migration，代价与风险都高；sop_review 是低频小表，
+   * 这里复用 `list` 的既有分页读面（按 createdAt DESC，最近新建的会话必在第一页；
+   * pageSize 上限 100 与 convert-to-sop.service.ts 的 findReviewSessionBySop 同口径）。
+   *
+   * 字段来源与可靠性：requestRelease 的 create input 把四个锚点 + bump 原样写进 context；
+   * `redactContextForStorage` 只剥凭据类键名，sopId(uuid)/cardHash(16 hex)/contentHash
+   * (sha256 64 hex，preserveDigests 保留)/bump 均不被改写，故精确字符串比较成立。
+   *
+   * 边界：本方法只提供「读后复用」，不提供跨进程互斥——两个 pod 同时读空仍会各建一个
+   * 会话（进程内锁只在单进程有效）；彻底的冷启动并发去重需要 DB 唯一约束（方案 B）。
+   */
+  async findReviewSessionByKey(key: {
+    createdBy: string;
+    sopId: string;
+    cardHash: string;
+    contentHash: string;
+    bump?: "patch" | "minor" | "major";
+  }): Promise<{ id: string } | null> {
+    const { items } = await this.list({
+      kind: "sop_review",
+      page: 1,
+      pageSize: 100,
+    });
+    const hit = items.find((row) => {
+      const ctx = row.contextJson;
+      return (
+        row.createdBy === key.createdBy &&
+        ctx != null &&
+        typeof ctx === "object" &&
+        !Array.isArray(ctx) &&
+        String(ctx.sopId ?? "") === key.sopId &&
+        String(ctx.cardHash ?? "") === key.cardHash &&
+        String(ctx.contentHash ?? "") === key.contentHash &&
+        // bump 不是 findReviewSession 的原始 key，但 requestRelease 的
+        // approvalKey/argsDigest 含 bump：不比会复用错 bump 的会话 ⇒ 重启恢复
+        // 时 rebuildArgsFromContext 重建出的 digest 与审批单不符而 fail-closed。
+        String(ctx.bump ?? "") === (key.bump ?? "")
+      );
+    });
+    return hit ? { id: hit.id } : null;
+  }
+
   /** 子会话（P6 澄清链）。 */
   async findChildren(parentSessionId: string): Promise<AgentSession[]> {
     return this.sessions.find({

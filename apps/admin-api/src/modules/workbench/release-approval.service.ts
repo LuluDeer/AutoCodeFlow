@@ -27,10 +27,15 @@ import { sopContentHash, type SopFrontMatter } from "../sop/sop-frontmatter";
  * approvalKey = buildKey(sessionId, 'sop_publish', args) 是确定性的，但 sessionId 来自
  * 真 SessionService.create 的 UUID。为让重复申请命中同一张单，本服务：
  *   ① 进程内按 (createdBy,sopId,cardHash,contentHash,bump) 缓存 sessionId；
- *   ② 端口可选实现 findReviewSession（建议主控用 AgentSessionService.list({kind:
- *      'sop_review'}) 按 createdBy + contextJson 过滤适配），跨进程/重启复用同一会话。
- * 两者都缺席时每次新建会话——approvalKey 不同，但 request 的唯一约束仍保证不会
- * 出现「同一发布被批两次」（只是会多一张待批单，绝不放大发布权）。
+ *   ② 端口可选实现 findReviewSession（生产已由 workbench.module.ts 装配，走
+ *      AgentSessionService.findReviewSessionByKey：list({kind:'sop_review'}) +
+ *      内存按 createdBy/contextJson 精确匹配），跨进程/重启复用同一会话。
+ *      两者都缺席时每次新建会话——approvalKey 不同，但 request 的唯一约束仍保证不会
+ *      出现「同一发布被批两次」（只是会多一张待批单，绝不放大发布权）。
+ *
+ * 并发边界（如实）：进程内 withSessionLock 只互斥单进程；跨 pod 的 findReviewSession
+ * 是「先读再建」，两个 pod 同时读空仍会各建一个会话（冷启动窗口）。第二请求在第一个
+ * 会话提交后到达时能被复用；彻底消除同时首请的重复需 DB 唯一约束（方案 B，未实施）。
  *
  * ADR-045 发布锚点持久化：args 随 sop_review 会话的 contextJson 落库；重启/多实例下
  * 进程内 argsByApprovalKey 丢失时，按 approvalKey → AgentApproval(sessionId,argsDigest)
@@ -103,6 +108,12 @@ export interface ReleaseSessionsPort {
     sopId: string;
     cardHash: string;
     contentHash: string;
+    /**
+     * 与 requestRelease 的 sessionId 缓存键同口径：approvalKey/argsDigest 含 bump，
+     * 只按前四字段复用会把不同 bump 的申请指到同一会话，重启恢复时 digest 对账失败。
+     * 可选以兼容既有只认四字段的测试替身。
+     */
+    bump?: ReleaseApprovalArgs["bump"];
   }): Promise<{ id: string } | null>;
   /** 可选：按 id 读回 sop_review 会话的 contextJson（重启恢复 args 用）。 */
   findById?(
@@ -315,6 +326,7 @@ export class ReleaseApprovalService {
           sopId: input.sopId,
           cardHash: input.cardHash,
           contentHash: input.contentHash,
+          bump: input.bump,
         });
         if (found?.id) existingId = found.id;
       }

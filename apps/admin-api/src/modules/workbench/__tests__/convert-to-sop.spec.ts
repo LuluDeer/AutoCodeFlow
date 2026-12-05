@@ -284,6 +284,30 @@ describe("ConvertToSopService — workbench 会话转 SOP 草稿（切片 E1）"
     );
   });
 
+  it("并发两次 convert 同一会话（同一审批）⇒ 只建一份草稿：slug 相同、draft 只调 1 次", async () => {
+    const h = makeHarness();
+    // 同一 tick 发起两次：没有串行化 + 结果缓存时，slugExists→draft 的
+    // check-then-create 窗口会让两次调用都走到 draft（各建一份，或落成
+    // base 与 base-2 两份）。这是前轮审计残留竞态的反证。
+    const [first, second] = await Promise.all([
+      h.call(SAME_CARD_INPUT),
+      h.call(SAME_CARD_INPUT),
+    ]);
+
+    expect(first.slug).toBe("weekly-status-report");
+    expect(second.slug).toBe(first.slug);
+    expect(second.sopId).toBe(first.sopId);
+    expect(h.draft).toHaveBeenCalledTimes(1);
+    expect((h.draft.mock.calls[0][0] as Record<string, unknown>).slug).toBe(
+      "weekly-status-report",
+    );
+
+    // 串行重复调用（非并发）同样命中进程内缓存，不二次落库。
+    const third = await h.call(SAME_CARD_INPUT);
+    expect(third.slug).toBe(first.slug);
+    expect(h.draft).toHaveBeenCalledTimes(1);
+  });
+
   it("纯中文 goal ⇒ slug 回落 cardHash 前缀（sop slug 契约 ^[a-z0-9][a-z0-9-]{0,127}$）", async () => {
     const cnGoal = "每周汇总项目状态";
     // 锚点用「该 goal+cadence 的真重建 hash」——与 commit 写入 context 的口径一致。

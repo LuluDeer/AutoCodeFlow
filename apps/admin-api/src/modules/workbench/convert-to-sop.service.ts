@@ -83,6 +83,44 @@ export class ConvertToSopService {
     private readonly moduleRef?: ModuleRef | null,
   ) {}
 
+  /**
+   * convert 幂等：与 release-approval.service 的 withSessionLock 同构——进程内
+   * 按会话 key 串行，命中结果缓存直接返回首次草稿。
+   *
+   * 为何必须「锁 + 缓存」一起做：slugExists→draft 是 check-then-create。只串行
+   * 不缓存时，第二个调用在锁内会看到 base 已被占用、转而去建 base-2，仍产出
+   * 两份草稿；缓存把「同一会话的重复/并发 convert」塌缩为一次落库、同一 slug。
+   *
+   * 边界：仅单进程有效；多 pod / 重启仍需 DB 级幂等键兜底（见交付说明）。
+   */
+  private readonly convertLocks = new Map<string, Promise<void>>();
+  private readonly convertResults = new Map<
+    string,
+    WorkbenchConvertSessionResult
+  >();
+
+  private async withConvertLock<T>(
+    key: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const prior = this.convertLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chain = prior.then(() => current);
+    this.convertLocks.set(key, chain);
+    await prior;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.convertLocks.get(key) === chain) {
+        this.convertLocks.delete(key);
+      }
+    }
+  }
+
   private sessionsRef(): AgentSessionService | null {
     try {
       return (
@@ -168,8 +206,25 @@ export class ConvertToSopService {
       .join("\n");
   }
 
-  /** 主转换流程。所有闸门 fail-closed；成功只产 draft，绝不发布。 */
+  /**
+   * 主转换入口（幂等）。同一 sessionId 的并发/重复调用在进程内串行：命中
+   * 结果缓存直接返回首次草稿——slug 相同、draft 只落一次，绝不产生 base-2。
+   */
   async convert(
+    input: WorkbenchConvertSessionInput,
+  ): Promise<WorkbenchConvertSessionResult> {
+    const key = input.sessionId;
+    return this.withConvertLock(key, async () => {
+      const cached = this.convertResults.get(key);
+      if (cached) return cached;
+      const result = await this.convertUnlocked(input);
+      this.convertResults.set(key, result);
+      return result;
+    });
+  }
+
+  /** 真正的转换实现：所有闸门 fail-closed；成功只产 draft，绝不发布。 */
+  private async convertUnlocked(
     input: WorkbenchConvertSessionInput,
   ): Promise<WorkbenchConvertSessionResult> {
     const sessions = this.requireSessions();
