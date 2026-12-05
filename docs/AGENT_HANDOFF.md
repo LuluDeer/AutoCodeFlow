@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 107 轮 · cron 热区解锁 + webhook metric + 嵌套 C0）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| cron 热区解锁 | `fix-cron-hotzone`：**排除面清零** —— 删 modules/agent 整条排除（理由过期：写「4 cron 中 sweepAggregator 仍无闸」，实际 6 个且已修），MIN 20→28、fixture 同步；`handleBacklogAutoReenqueue` 闸在委托体内被文本判据误判裸 → 补顶层 guardedCron 双保险；29 cron 全纳入 | check-cron-guard.mjs + service + spec（11 passed） |
+| sendWebhook metric 统一 | `fix-webhook-metric`：**配额告警主路径此前系统性漏报** —— sendWebhook（QuotaService.maybeAlert 调用）直发绕过 sendToChannels 的 delivery metric；抽 `recordDelivery` 单一事实源共用；testChannel 裁决不计入（诊断流量、加 label 会破坏 Prometheus 注册） | notification.service.ts + spec（89 passed） |
+| 嵌套对象 C0 审计 | `audit-nested-c0`：抽查 8 类，**1 个真实泄漏** —— manifest.healthCheck.path 的 C0 经 buildProbeUrl 进日志+落库；加 `@IsControlCharFree` + 消费闸；其余 7 类安全（env 走 JSON.stringify/掩码、通知 config 已净化等） | rollout.dto.ts + spec（15 passed） |
+
+**集成（lead 亲自处理残留中危）**
+- 嵌套 C0 agent 报告 `application.controller.ts:561` 的 zip manifest runtime/entrypoint 原样进日志（不经过 DTO，agent 文件边界外）→ 我用已有 `firstLineOf` 包住三个插值 + 补反证测试（manifest 含 CRLF ⇒ 日志无伪造行、落库值仍原文），39 passed。
+- 3 个 size 基线重签（安全测试增长写明回滚值）；lint:api 一处 prettier（guardedCron 调用）→ `eslint --fix`，11 passed 复绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin 166 passed + controller 39 passed；cron-guard 绿（29 cron 全有闸）；docs/test:alerts/size/STC 绿；19×2 烟测 exit 0。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- cron 文本判据本质边界：仍看不到「闸在委托体内」形态，未来新增需人工包一层（脚本头注+selftest⑧ 已钉）。
+- sendWebhook 直发路径未写 `NOTIFICATION_FAILED` 审计（maybeAlert 有 warn 兜底）；渠道若违反 fail-open 直接抛错则该次不计 metric（当前渠道均返回状态）。
+- `CreateApplicationDto.env` 写面无嵌套 C0 闸（当前无日志插值，靠输出侧）。
+- 本地 `develop` 领先 `origin/develop` **229 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 105 轮 · 软删真库验收 + cron 裸奔修复）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

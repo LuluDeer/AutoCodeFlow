@@ -1482,6 +1482,16 @@
 - **验证终态**：guard 146/146；真库 PG 2 passed；cron 33；通知 192；coverage 4 端绿；烟测 exit 0；docs/i18n/cron/alerts/size/STC/actions 绿。
 - 本轮未收口（进 Round 125）：cron 排除理由过期待 hot zone 解锁；通知重试非幂等；本地 develop 未 push。
 
+### Round 127 — 2026-12-05（cron 热区解锁 + webhook metric + 嵌套 C0）
+
+- 输入：3 个并行 agent（cron 热区 / webhook metric / 嵌套 C0）。
+  - `fix-cron-hotzone`：排除面清零、29 cron 全纳入、handleBacklogAutoReenqueue 补顶层闸（11 passed）。
+  - `fix-webhook-metric`：sendWebhook 配额告警纳入统一 delivery metric（抽 recordDelivery 单一源），testChannel 裁决不计；89 passed。
+  - `audit-nested-c0`：8 类嵌套对象抽查，manifest.healthCheck.path 泄漏修复；7 类安全。
+- 集成：lead 补 zip manifest 日志注入反证（firstLineOf + 39 passed）；3 size 基线重签；lint prettier 修复。
+- **验证终态**：guard 146/146；admin 166+39 passed；cron-guard 29 全有闸；烟测 exit 0；docs/alerts/size/STC 绿。
+- 本轮未收口（进 Round 127）：cron 委托体内闸文本盲区；sendWebhook 审计面不对称；env 无嵌套 C0 闸；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
