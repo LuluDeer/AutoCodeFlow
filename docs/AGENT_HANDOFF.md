@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 135 轮 · 限流彻底双锚 + 反枚举 + status 守卫）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 限流正则彻底双锚 | `fix-throttle-full-anchor`：9 条仅尾部锚定正则全改 `^/(?:api/)?...$`（与 RT-LOG/ARTIFACT 同构），11/11 双锚；23 passed（逐条断言共享尾部人操作面路径不命中）；**需 lead 同步守卫豁免表** | guard.ts + spec |
+| SOP_EXECUTOR 反枚举 | `audit-sop-executor-status`：`SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS` 用 403 表「不存在」暗示资源存在但无权 → 改 404（鉴权另有 JwtAuthGuard+@Roles(ADMIN)，403 与授权无关）；前端按 errorCode 翻译文案不变；38+50 passed | catalog/application.ts + spec |
+| 错误码 status 守卫 | `fix-error-status-guard`：check-api-error-format 加判据④「文档 status 声明↔码表」（方案 A 可行 19→22 条声明；方案 B 前缀推断实测误红 37 反例，否决）；selftest 6→11（改坏码表/文档 status⇒红）；补 3 条配置类 status=500 文档声明 | check-api-error-format.mjs + api-reference.md |
+
+**集成（lead 亲自处理复杂守卫同步）**
+- 限流 agent 无权改守卫脚本 → 我同步 `check-throttler-whitelist.mjs`：清空 9 条 `START_ANCHOR_EXEMPTIONS`（11/11 全锚定、0 豁免）、fixture `PATTERN_SOURCES` 全改双锚、selftest ① 期望 11/11、⑪ 从「撤销豁免」改为「去 ^ ⇒ 红」、④/⑧ 的 `.replace` 目标改新形态（两轮转义错误后修正）。守卫 12/12 绿。
+- `check:api-error-format` 22 条 status 声明与码表一致、error-i18n 440 码绿、size/STC 绿、61 passed（guard + sop spec）。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；throttler/api-error/error-i18n/size/STC 全绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- 错误码 status 守卫只覆盖 22/440 码（5%），未声明码漂移不报；全覆盖需 440 行文档或独立 status 登记表（新文件）。
+- limit 限流正则 9 条豁免已清零（彻底解决），2027-06-30 复审压力随之消失。
+- SOP_EXECUTOR 外部/裸 API 消费者若硬编码 403 分支会变化（仓内无此类消费者）。
+- 本地 `develop` 领先 `origin/develop` **268 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 133 轮 · 限流锚定守卫 + 错误码误分类）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
@@ -31,7 +53,7 @@
 **没做/留给下一轮**
 - 限流守卫仍有 9 条仅尾部锚定（签字豁免，2027-06-30 到期复审）；彻底修法（11 条全改 `^/(?:api/)?` 形态）selftest 已证可行，需守卫 owner 跟进。
 - `check:api-error-format` 只校验字段集合、不校验 status 值，文档↔码表 status 一致性无机器守卫。
-- `SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS` 用 403 表达「执行器不存在」（反枚举问题），留独立项。
+- `SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS` 403→404 反枚举修复已落地（Round 134）。
 - shell 守卫按行文本匹配，单引号/注释中的 `$var：` 会误报（保守方向，当前无例）。
 - 本地 `develop` 领先 `origin/develop` **266 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
 

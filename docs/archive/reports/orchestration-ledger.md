@@ -1622,6 +1622,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/shell/size/STC 全绿。
 - 本轮未收口（进 Round 153）：9 条限流正则待彻底锚定；api-error status 无机器守卫；SOP_EXECUTOR 403 反枚举；本地 develop 未 push。
 
+### Round 155 — 2026-12-06（限流彻底双锚 + 反枚举 + status 守卫）
+
+- 输入：3 个并行 agent（限流双锚 / SOP_EXECUTOR / status 守卫）。
+  - `fix-throttle-full-anchor`：9 条正则全改 ^/(?:api/)? 双锚（11/11），23 passed。
+  - `audit-sop-executor-status`：SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS 403→404 反枚举（38+50 passed）。
+  - `fix-error-status-guard`：check-api-error-format 加 status 对账（22 条声明，11 selftest；前缀推断方案否决）。
+- 集成：lead 同步 check-throttler-whitelist 豁免表清空+fixture+selftest（两轮转义修正），12/12 绿。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/size/STC 全绿。
+- 本轮未收口（进 Round 155）：status 守卫只覆盖 22/440 码；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
