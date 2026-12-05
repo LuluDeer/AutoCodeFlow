@@ -147,18 +147,65 @@ export const RESTRICTED_FALLBACK_RISK = "restricted";
  * · `ipv4Mapped`（`::ffff:<IPv4>`）：契约 description 明确「**完全按内嵌 IPv4 判定**」⇒
  *   按内嵌地址在契约里**属于哪一类**再套该类的 `allowedUnderPrivateNetwork`（不猜、不看实现）。
  */
+const FORM_RULES = new Set(["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"]);
+
+/** 把形态解析规则的地址还原成内嵌 IPv4 点分十进制（与三端实现同口径）。 */
+function embeddedIpv4(addr, cat) {
+  const a = String(addr).replace(/^\[|\]$/g, "").toLowerCase();
+  if (cat === "ipv4Mapped") return a.replace(/^::ffff:/, "");
+  // 十六进制形态统一先展开 IPv6 的 8 组，再按形态取内嵌 32 位。
+  const groups = expandIpv6(a);
+  if (!groups) return "";
+  const hex = (hi, lo) => `${groups[hi] >> 8}.${groups[hi] & 0xff}.${groups[lo] >> 8}.${groups[lo] & 0xff}`;
+  if (cat === "ipv4Compatible") {
+    if (groups.slice(0, 6).every((g) => g === 0)) return hex(6, 7);
+    return "";
+  }
+  if (cat === "nat64") {
+    if (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)) return hex(6, 7);
+    return "";
+  }
+  if (cat === "sixtofour") {
+    if (groups[0] === 0x2002) return hex(1, 2);
+    return "";
+  }
+  return "";
+}
+
+/** IPv6 展开为 8 个 16 位整数（支持 :: 压缩），失败返回 null。 */
+function expandIpv6(a) {
+  if (a.includes(".")) {
+    // 内嵌点分十进制写法（如 ::ffff:127.0.0.1）先转成十六进制组
+    const parts = a.split(":");
+    const ipIdx = parts.findIndex((x) => x.includes("."));
+    if (ipIdx >= 0) {
+      const oct = parts[ipIdx].split(".").map(Number);
+      if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+      parts[ipIdx] = ((oct[0] << 8) | oct[1]).toString(16) + ":" + ((oct[2] << 8) | oct[3]).toString(16);
+      return expandIpv6(parts.join(":"));
+    }
+  }
+  const [head, tail] = a.split("::");
+  const hs = head ? head.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  const ts = tail ? tail.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  const fill = 8 - hs.length - ts.length;
+  if (fill < 0) return null;
+  return [...hs, ...Array(fill).fill(0), ...ts];
+}
+
 function expectedForAddress(addr, cat, catMap, on) {
-  if (cat !== "ipv4Mapped") {
+  if (!FORM_RULES.has(cat)) {
     return on && catMap[cat]?.allowedUnderPrivateNetwork === true;
   }
-  const embedded = addr.replace(/^::ffff:/i, "");
+  const embedded = embeddedIpv4(addr, cat);
   for (const [k, v] of Object.entries(catMap)) {
-    if (k === "ipv4Mapped") continue;
+    if (FORM_RULES.has(k)) continue;
     if ((v.examples ?? []).some((e) => String(e) === embedded)) {
       return on && v.allowedUnderPrivateNetwork === true;
     }
   }
-  // 内嵌地址未出现在契约任何「受限」类别里 ⇒ 它属公网（契约的类别表是**受限面**清单）⇒ 放行
+  // 内嵌地址未出现在契约任何「受限」类别里 ⇒ 它属公网 ⇒ 放行
   return true;
 }
 

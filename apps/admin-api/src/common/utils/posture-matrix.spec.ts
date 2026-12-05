@@ -1,4 +1,4 @@
-// posture-addresses: 25
+// posture-addresses: 31
 /**
  * R68（meta 守卫 `check:posture-matrix-tables` 的 admin 端）：**姿态矩阵表驱动**。
  *
@@ -9,7 +9,7 @@
  *     **唯一**效果是放行 `privateIPv4`，其余类别在任何开关状态下都拒；
  *   · `metadataAddresses.addresses` —— 云元数据端点**任何 posture × 任何开关**都拒。
  *
- * 本表把契约里的**每一条示例地址**（25 条）逐条喂给 admin 的**真实闸层**
+ * 本表把契约里的**每一条示例地址**（31 条）逐条喂给 admin 的**真实闸层**
  * （`assertAndPinHttpUrl`，它同时承载 `policy: 'executor'` 与 `'webhook'` 两个姿态），
  * 断言「放行/拒绝」与契约逐条一致。
  *
@@ -18,7 +18,7 @@
  * meta 守卫的判据 (c) 明令：表里不得出现契约地址的字面量副本 —— 写死一份就等于
  * 造「第二个事实源」，契约加了地址而这里没跟，表会静默变窄（守卫抓不到）。
  * 所以：**唯一来源是 `packages/executor-protocol/protocol.json`**，读取路径在
- * `CONTRACT` 常量里，条数由 `// posture-addresses: 25` 声明并被下面的用例反查。
+ * `CONTRACT` 常量里，条数由 `// posture-addresses: 31` 声明并被下面的用例反查。
  *
  * ## 与 R66 的关系
  *
@@ -80,18 +80,48 @@ function toUrl(host: string): string {
   return `http://${h}/probe`;
 }
 
-/** 内嵌 IPv4：契约对 `ipv4Mapped` 的规定是「完全按内嵌 IPv4 判定」。 */
-function embeddedIpv4(host: string): string | null {
-  const idx = host.lastIndexOf(":");
-  if (idx < 0) return null;
-  const tail = host.slice(idx + 1);
-  return /^\d+\.\d+\.\d+\.\d+$/.test(tail) ? tail : null;
+/** 形态解析规则类：按内嵌 IPv4 判定（ipv4Mapped / ipv4Compatible / nat64 / sixtofour）。 */
+const FORM_RULES = new Set(["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"]);
+
+/** IPv6 展开成 8 个 16 位整数（支持 :: 压缩与内嵌点分十进制）。 */
+function expandIpv6(a: string): number[] | null {
+  const parts = a.toLowerCase().split(":");
+  const ipIdx = parts.findIndex((x) => x.includes("."));
+  if (ipIdx >= 0) {
+    const oct = parts[ipIdx].split(".").map(Number);
+    if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    parts[ipIdx] = `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
+    return expandIpv6(parts.join(":"));
+  }
+  const [head, tail] = a.split("::");
+  const hs = head ? head.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  const ts = tail ? tail.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  const fill = 8 - hs.length - ts.length;
+  if (fill < 0) return null;
+  return [...hs, ...Array(fill).fill(0), ...ts];
 }
 
-/** 某个示例地址归属的契约类别（`ipv4Mapped` 折叠到内嵌那一类）。 */
+/** 从形态地址还原内嵌 IPv4 点分十进制。 */
+function embeddedIpv4(host: string, cls: string): string | null {
+  if (cls === "ipv4Mapped" && host.includes(".")) {
+    const tail = host.slice(host.lastIndexOf(":") + 1);
+    return /^\d+\.\d+\.\d+\.\d+$/.test(tail) ? tail : null;
+  }
+  const g = expandIpv6(host);
+  if (!g) return null;
+  const hex = (hi: number, lo: number) => `${g[hi] >> 8}.${g[hi] & 0xff}.${g[lo] >> 8}.${g[lo] & 0xff}`;
+  if (cls === "ipv4Compatible" && g.slice(0, 6).every((n) => n === 0)) return hex(6, 7);
+  if (cls === "nat64" && g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((n) => n === 0)) return hex(6, 7);
+  if (cls === "sixtofour" && g[0] === 0x2002) return hex(1, 2);
+  if (cls === "ipv4Mapped" && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) return hex(6, 7);
+  return null;
+}
+
+/** 某个示例地址归属的契约类别（形态解析规则折叠到内嵌那一类）。 */
 function classOf(cls: string, host: string): AddressClass | null {
-  if (cls !== "ipv4Mapped") return classes[cls] ?? null;
-  const inner = embeddedIpv4(host);
+  if (!FORM_RULES.has(cls)) return classes[cls] ?? null;
+  const inner = embeddedIpv4(host, cls);
   if (!inner) return null;
   for (const c of Object.values(classes)) {
     if ((c.examples ?? []).includes(inner)) return c;
@@ -131,13 +161,13 @@ describe("admin 姿态矩阵 · 契约逐条地址 × policy × 开关（R68）"
   });
 
   it("表里覆盖的地址条数与 `// posture-addresses` 声明一致（防表静默变窄）", () => {
-    expect(cases).toHaveLength(25);
+    expect(cases).toHaveLength(31);
     expect(new Set(cases.map(([, h]) => h)).size).toBe(cases.length);
   });
 
   for (const policy of ["executor", "webhook"] as const) {
     for (const allowPrivate of [false, true]) {
-      it(`policy=${policy} · 开关 ${allowPrivate ? "on" : "off"} · 25 条逐条符合契约`, async () => {
+      it(`policy=${policy} · 开关 ${allowPrivate ? "on" : "off"} · 31 条逐条符合契约`, async () => {
         const wrong: string[] = [];
         for (const [cls, host] of cases) {
           const expected = contractAllows(cls, host, allowPrivate);

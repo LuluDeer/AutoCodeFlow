@@ -1,4 +1,4 @@
-// posture-addresses: 25
+// posture-addresses: 31
 /**
  * R68 表驱动姿态矩阵（node 端）—— 契约 → 两个出站面，逐地址 × 开关 on/off。
  *
@@ -123,7 +123,7 @@ const gitRepoVerdict = (value: string, allow: boolean): 'PASS' | 'DENY' => {
 
 describe('R68 posture matrix（node）：契约地址 × 开关两态 × 两个出站面', () => {
   it('表条数与首行声明一致，且等于契约实测条数（契约改了这里会红）', () => {
-    const declared = 25; // 与首行 `// posture-addresses: 25` 同源；契约新增条目时两处一起改
+    const declared = 31; // 与首行 `// posture-addresses: 31` 同源；契约新增条目时两处一起改
     expect(ROWS.length).toBe(declared);
     // 覆盖率自检：契约里每个类别都至少被取到一条，别悄悄少读一类。
     expect(new Set(ROWS.map((r) => r.category)).size).toBe(
@@ -213,7 +213,7 @@ describe('R68 posture matrix（node）：契约地址 × 开关两态 × 两个�
 // 自己拼开关语义 ⇒ 跨端判据没法用同一种调用形态比三端（admin 侧已是一个
 // `evaluateOutboundPosture({risk, metadata, allowPrivateNetwork})` 入口）。
 // 本组判据两件事：
-//   ① 契约 25 条示例 × 开关两态 —— `verdictForAddress` 的结论与契约一致；
+//   ① 契约 31 条示例 × 开关两态 —— `verdictForAddress` 的结论与契约一致；
 //   ② 与**真实闸**（`assertSafeHttpUrl` + gitRepo 面）对同一批地址 × 两态逐条同判。
 // ---------------------------------------------------------------------------
 describe('R82: verdictForAddress 与契约/真实闸逐条等价', () => {
@@ -241,7 +241,7 @@ describe('R82: verdictForAddress 与契约/真实闸逐条等价', () => {
     },
   );
 
-  // 与真实闸逐条同判（≥10 地址把契约 25 条都覆盖，另加 3 条**非契约**形态）。
+  // 与真实闸逐条同判（≥10 地址把契约 31 条都覆盖，另加 3 条**非契约**形态）。
   // 一律用**无方括号**形态：`asUrlHost` 会按需补方括号（重复加会变成非法 URL）。
   // 注：契约里已有的地址（如 `::ffff:8.8.8.8`、`fd00:ec2::254`）一律从 `ROWS` 来，
   // 这里**不再抄副本**；`localhost.localdomain` 不是契约地址，只是它的**子串**里
