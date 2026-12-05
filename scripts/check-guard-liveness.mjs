@@ -198,6 +198,14 @@ export const COVERED_DEFAULT = [
 
 /** 未覆盖清单：逐条 `reason + owner + review_by`，过期红、腐烂红、已覆盖还赖着红。 */
 export const UNCOVERED_REGISTRY = {
+  "check-event-catalog-parity.mjs": {
+    reason:
+      "14 条判据全部在 --selftest 的真子进程夹具里执行（父进程只派发 selftest/main），" +
+      "V8 覆盖统计只看主进程 ⇒ collect/evaluate 判据函数被误判为死判据。" +
+      "主跑已双面接线：test:guards:repo 本地 caller + ci.yml Event catalog parity step。",
+    owner: "owner-event-catalog-guard",
+    review_by: "2027-06-30",
+  },
   [SELF_SCRIPT]: {
     reason: "自指递归：本守卫若覆盖自己，V8 子进程会再拉起本守卫形成翻倍/死循环",
     owner: "guard-smith",
