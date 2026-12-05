@@ -1418,6 +1418,19 @@
   - retry-chain.ts 中文待改 baseline；
   - 本地 develop 未 push。
 
+### Round 115 — 2026-12-05（retry-chain i18n + C0 判据单一源 + 日志最后残留）
+
+- 输入：3 个并行 agent（retry i18n / C0 正则收敛 / 日志最后残留）。
+  - `fix-retry-chain-i18n`：9 处中文全用户可见，改 i18n.t(key,{lng}) + 4 组 zh/en key + 删基线 9 条；22 passed。
+  - `fix-c0-regex-unify`：三份同判据字符类逐字同但标志差异必要，新建 control-chars.ts 单一源（u/gu 派生）；92 passed。
+  - `fix-log-inj-last`：3 处可利用性判断，superseded 清理与 artifacts 错误可利用、channel-config 为 latent 防御；102+36 passed。
+- 集成关键：C0 守卫加「声明面解析」跟随 import 事实源（无假绿注释、10/10）；2 size 基线重签、STC-136 同步、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 497 files/3874 passed；admin 149 + node 36 passed；coverage 4 端绿；烟测 exit 0；docs/i18n/ufl/atlas 绿。
+- 本轮未收口（进 Round 115）：
+  - 前端/executor-node 3 处 C0 副本未收敛（禁改范围）；
+  - DTO 其它字段靠输出侧兜底；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

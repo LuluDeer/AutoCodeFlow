@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 95 轮 · retry-chain i18n + C0 判据单一源 + 日志最后残留）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| retry-chain i18n | `fix-retry-chain-i18n`：**9 处全用户可见文案** —— 改文件内 `i18n.t(key,{lng})`（不改 `nextPendingRetryAt` 公开签名、调用方零改动）；新增 4 组 key × zh/en + pendingAlert `$t` 前缀迁 locale；删 i18n-scan 基线 9 条 accepted；英文反证 | retry-chain.ts + 2 locale + baseline + spec（22 passed） |
+| C0 判据收敛 | `fix-c0-regex-unify`：三份同判据（task-name / log util / DTO）字符类逐字相同但标志不同（u vs gu，gu 的 g 供 replace、u 版带 g 会 lastIndex 误判）→ 新建 `control-chars.ts` 单一事实源，导出 `CONTROL_CHARS_RE`(u)/`CONTROL_CHARS_GLOBAL_RE`(gu) 派生 | 新 util + 3 处改 import + spec（92 passed） |
+| 日志注入最后残留 | `fix-log-inj-last`：3 处可利用性判断 —— application.service superseded 清理（%0A/%0D/%1B 经 decodeURIComponent 透传、可达）与 artifacts.ts readdir 错误可利用；channel-config.store 为 latent（白名单+无生产调用者）仍防御性接入 | 3 实现 + 3 spec（102+36 passed） |
+
+**集成（lead 亲自处理连锁）**
+- **C0 守卫判据跟随事实源**：正则收敛后 `check-log-sanitization.mjs` 用源码文本扫 util 找不到 `\p{Cc}` ⇒ 我给守卫加「声明面解析」：把 canonical 文件 `import from "./relative"` 的本地源文件纳入证据面，selftest 夹具无 import 行为不变——10/10 绿且**无假绿注释**。
+- **size 棘轮**：2 个 admin-api 文件被安全测试推过基线 → 重签 1965→2012、1273→1275（why 写明理由+回滚值）；STC-136 specLine 392→417 同步；bundle 摘要回填。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **497 files / 3,874 passed / 1 skipped**；admin 149 + node 36 passed；coverage 4 端绿；19×2 烟测 exit 0；docs/i18n/ufl/atlas 绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- C0 判据全仓还有 3 处副本（前端 TemplateUseDialog / TaskFormBasicSection、executor-node sanitize-log-text）在禁止范围未收敛。
+- DTO 同批其它字段（webhook version/gitCommit、包 checksum、通知 content/taskName 等）仍靠输出侧兜底。
+- 日志注入已无已知活跃站点；channel-config.store 为纵深防御（无生产调用者）。
+- 本地 `develop` 领先 `origin/develop` **216 个提交**（本轮 3 个：1 集成 + 1 同步 + 1 交接，每笔含多文件），未 push。
+
 ## 本次交接（2026-12-05 第 93 轮 · 日志注入全站点收口 + DTO 写面 C0）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
