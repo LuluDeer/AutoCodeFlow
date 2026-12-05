@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 35 轮 · 注册中心移动分页回归 + 完整守卫）
+
+**为什么是这一轮**：R24 的 Registry 移动卡片分页只有实现没有直接回归用例；本轮补 21 包分页断言，并在 R31–34 的移动化改动后重跑完整守卫链，确认没有守卫回归。
+
+**测试（`d7a1fa3c`）**
+- `registry-page.test.tsx` 新增「21 个包按 20 条切片、Page 2 可见 pkg-20」用例；`registry-page.test.tsx` **15 passed**。
+
+**验证**
+- 完整 `test:guards:repo`：**143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+- admin-web 全量 vitest：**491 files / 3,828 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- 本轮无产品代码改动；新增的仅是分页回归测试。
+
+**没做/留给下一轮**
+- ApplicationDetailPage 仍有多个桌面 Table（tasks/version/releases/events）未移动化；下一优先切片。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **99 个提交**（本轮 2 个：1 测试 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 34 轮 · 执行器详情移动卡片整卡点击）
 
 **为什么是这一轮**：R33 移动卡片只有任务名 Link 能进入执行详情，桌面 Table 支持整行点击；补整卡点击，让移动端操作路径与桌面一致。
