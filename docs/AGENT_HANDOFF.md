@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 137 轮 · 事件出站断链 + status 440/440）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| consumer routes 审计 | `audit-consumer-routes`：**30 文件全覆盖、零改动** —— MCP 15（tools.ts+14 tools/*.ts）+ CLI 15（commands/*.ts）全在扫描面，63 MCP + 68 CLI 路由全命中 openapi 323 组合；近 14 天 3 新 consumer 均在目录内；非递归 readdir 是未来嵌套目录的观察项 | 无（test:consumer-routes 9/9 绿） |
+| 错误码 status 扩面 | `expand-status-registry`：新建 `scripts/error-status-registry.json`（440 码 {code,status} 快照棘轮，8 分片），check-api-error-format 加判据⑤逐码对账（缺/多/漂移均红）+ `--gen-registry`（保留 changes 理由、幂等）；覆盖 22/440→**440/440**，selftest 11→17（未声明码改坏也红、结构红） | 注册表 + check-api-error-format.mjs |
+| 事件编排审计 | `audit-event-orchestration`：抽查 11 事件 + seq 路径，9 一致、**2 出站断链** —— `execution.killed`（有发布+payload 注释称可复用失败消费路径，但不在可订阅目录/订阅表 ⇒ kill 终态永不到订阅方）、`executor.online`（死事件零消费）；补入 SUBSCRIBABLE_EVENTS + dispatcher 订阅；反证先红后绿（4 断言） | event-subscription.util.ts + dispatcher + 2 spec（45 passed） |
+
+**集成（lead 亲自验收）**
+- 三个切片改动互不相干；check-api-error-format 440 码全覆盖绿、gen-api-reference-appendix --check 绿、size/STC/typecheck:specs 绿、事件 45 passed、consumer-routes 绿。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0。
+- 3 agent 中 2 个修复真实缺口、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 事件新增可订阅类型是向后兼容契约扩展，但对外文档/订阅 UI 未同步（禁止范围）；真 event_outbox 落库未验（内存替身级），建议补跑 arch31-outbox e2e。
+- status 注册表是快照棘轮（变更需人工同步+理由），changes 理由语义靠评审；consumer routes 非递归扫描（未来嵌套目录需扩面）。
+- 本地 `develop` 领先 `origin/develop` **270 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 135 轮 · 限流彻底双锚 + 反枚举 + status 守卫）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

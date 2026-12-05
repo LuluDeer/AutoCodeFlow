@@ -1632,6 +1632,15 @@
 - **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/size/STC 全绿。
 - 本轮未收口（进 Round 155）：status 守卫只覆盖 22/440 码；本地 develop 未 push。
 
+### Round 157 — 2026-12-06（事件出站断链 + status 440/440）
+
+- 输入：3 个并行 agent（consumer routes / status 扩面 / 事件编排）。
+  - `audit-consumer-routes`：30 文件全覆盖零改动（63 MCP+68 CLI 路由全命中 openapi）。
+  - `expand-status-registry`：新建 440 码 status 注册表快照棘轮，check-api-error-format 17 selftest，覆盖 22/440→440/440。
+  - `audit-event-orchestration`：11 事件中 2 出站断链（execution.killed/executor.online）补订阅（45 passed，反证有牙）。
+- **验证终态**：guard 146/146；烟测 exit 0；api-error/appendix/size/STC/typecheck/consumer/事件 spec 全绿。
+- 本轮未收口（进 Round 157）：事件契约文档/UI 同步；outbox 真库 e2e；consumer 嵌套目录；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
