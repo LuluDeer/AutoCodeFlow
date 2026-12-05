@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 50 轮 · 遥测授权设置移动卡片）
+
+**为什么是这一轮**：设置区「遥测授权」安装列表仍是 `scroll.x=700` 桌面 Table，390 下 installId/授权状态/时间/来源需要横向滚动；这是隐私授权核对入口。
+
+**功能（`530d3747`）**
+- 新增 `settings/TelemetryMobileList`：按桌面 `columns` 逐列复用 `render`（installId、optIn、时间、来源）；`data-testid="telemetry-mobile-list"`；loading/Empty；只读无请求。
+- `TelemetrySettings` 接 `useIsMobile()`：≤768 卡片，桌面 Table（scroll.x 700）原样；总闸/覆盖率/重授权逻辑不动。
+- `telemetry-settings.test.tsx` 既有 **15 passed** 保持；新增移动分支未单独加断言（下一轮可补）。
+
+**验证**
+- `telemetry-settings.test.tsx` **15 passed**；`tsc -b` exit 0；`check-size-caps` 3107 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,841 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 移动卡片未补独立移动测试（现有桌面 15 例 + 结构复用）。
+- 769–819 中间宽度未逐档验证。
+- 路由烟测：**未运行成功**（admin-api 3105 仍退出，ECONNREFUSED）；沿用上一轮如实记录。
+- 本地 `develop` 领先 `origin/develop` **132 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 49 轮 · AI 提供方设置移动卡片）
 
 **为什么是这一轮**：设置区「模型接入与分配」提供方表 `scroll.x=900`，390 下 provider/model/baseUrl/动作需要横向滚动；这是 AI 配置主入口。

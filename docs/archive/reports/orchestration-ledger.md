@@ -1072,6 +1072,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 70 — 2026-12-05（遥测授权设置移动卡片）
+
+- 输入：TelemetrySettings 安装表 scroll.x=700，390 横向滚动。
+- 结果（Round 70 收口，1 个代码提交 `530d3747`）：
+  - 新增 TelemetryMobileList（复用 columns.render），TelemetrySettings ≤768 卡片、桌面 Table 原样；telemetry-settings 15 passed。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测未跑通（admin-api 3105 退出）。
+- 本轮未收口（进 Round 71）：
+  - 移动卡片未补独立移动测试；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
