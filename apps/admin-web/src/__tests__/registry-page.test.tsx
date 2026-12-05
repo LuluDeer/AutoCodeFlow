@@ -260,6 +260,19 @@ describe('RegistryPage 移动卡片列表（MOBILE-CARD-01）', () => {
   });
 });
 
+  it('移动 PyPI 分页：21 个包按 20 条切片，第 2 页可见第 21 个', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    mockedRegistry.listPypiPackages.mockResolvedValue(
+      Array.from({ length: 21 }, (_, i) => `pkg-${i}`),
+    );
+    renderPage();
+    await screen.findByTestId('registry-pypi-mobile-list');
+    expect(screen.getByText('pkg-0')).toBeTruthy();
+    expect(screen.queryByText('pkg-20')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('pkg-20')).toBeTruthy();
+  });
+
 describe('RegistryPage — A7 上传面收敛（管理员专属）', () => {
   it('普通用户：上传按钮禁用，点击不打开上传 Modal', async () => {
     useAuthStore.setState({ user: { id: 2, username: 'alice', role: 'user' } });
