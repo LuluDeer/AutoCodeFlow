@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 69 轮 · 并行编排：UUID 剩余收紧 + CI 链守卫根治）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| MCP 同模式 UUID 剩余收紧 | `fix-mcp-uuid-rest`：逐字段核对后端事实源，**只改 4 个后端 `@IsUUID()` 字段**（create_task.executorId / list_artifacts.taskId+applicationId / update_task.executorId），其余后端宽松或路径管道字段保留、projectId v0 例外守住；5 新用例 | turnaround-tools.ts + task-update.ts + spec；test:mcp **415 passed** |
+| CI chain 段调用者结构守卫 | `guard-ci-chain-parity`：**根治系统性缺口** —— 新增守卫断言 chain 每段在 CI 有调用者（直调/脚本文件/传递闭包），9 自检含 4 反证；5 段辅助库自检带 owner/reviewBy 豁免（过期即红）；自举进 CI | `ci-chain-parity-guard.mjs` + package.json + chain 145→146 + ci.yml；全链 146/146 |
+| CI 剩余 5 段评估 | `fix-ci-remainder`：**纯评估零改动**（lead 为避免 ci.yml 写入冲突，让该 agent 降级）——5 段中 3 段有检出力建议补 CI（private-ip/strip-comments/health-snapshot），1 段纯辅助库 selftest 保留，1 段涉及信号抖动列 Tier B | 无（评估结论） |
+
+**集成验收（lead）**
+- 冲突规避：两个 agent 原本都要改 ci.yml/package.json，我及时把 `fix-ci-remainder` 降级为纯评估，写入权归 `guard-ci-chain-parity` 独占，避免并发覆盖。
+- 新 CI 链守卫自举：既是 chain 尾段（146/146），又是 CI step；主跑 `146 段 / 141 有 CI 调用者 / 5 豁免 / 0 裸奔`，与上轮审计完全吻合。
+- 全量 admin-web：**495 files / 3,863 passed / 1 skipped**；test:mcp **415 passed**。
+- 完整 `test:guards:repo`：**146/146 段全绿**；19×2 路由烟测 exit 0。
+- UUID 收紧逐字段核对后端事实源，是「不为改而改」的范例（15 个字段只改 4 个）。
+
+**没做/留给下一轮**
+- CI 剩余 3 段有检出力的辅助库自检（private-ip/strip-comments/health-snapshot）上轮建议补 CI，本轮因新结构守卫把它们列为正式豁免（带复审日）而没补；若要求 100% parity 可另开切片。
+- `applicationId` 后端仅 `@IsString()`，畸形串到 service/DB 才失败，属后端宽松面，MCP 未超范围收紧。
+- 本地 `develop` 领先 `origin/develop` **166 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 67 轮 · 并行编排：CI 覆盖 + UUID 收紧 + 裸 token）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：

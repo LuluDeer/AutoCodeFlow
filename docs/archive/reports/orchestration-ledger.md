@@ -1249,6 +1249,18 @@
   - 同模式 UUID 字段仍未收紧；
   - 本地 develop 未 push；2 集成提交待交付复核。
 
+### Round 89 — 2026-12-05（并行编排：UUID 剩余收紧 + CI 链守卫根治）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 冲突规避）。
+  - `fix-mcp-uuid-rest`：逐字段核对后端事实源，15 字段只改 4 个后端 @IsUUID() 字段为 RFC_UUID_ID；projectId v0 例外与后端宽松字段保留；5 新用例，test:mcp 415 passed。
+  - `guard-ci-chain-parity`：新增 ci-chain-parity-guard 根治「chain-only 守卫 CI 裸奔」，146 段 141 调用者/5 豁免/0 裸奔，9 自检含 4 反证；自举进 CI，段数 145→146。
+  - `fix-ci-remainder`：为避免与 guard agent 同改 ci.yml，lead 令其降级纯评估；5 段评估结论产出，零改动。
+- 集成提交 `6c382f72`（UUID rest）+ `d9fe2bd0`（CI 链守卫）。
+- **验证**：全量 495 files/3,863 passed；test:mcp 415 passed；guard 146/146；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 89）：
+  - 3 段辅助库自检已列正式豁免（非补 CI），如需 100% parity 另开切片；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
