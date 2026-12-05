@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 89 轮 · 日志注入防护 + 畸形数据白屏防御）
+
+**编排（lead 定位/切分/集成，3 个独立审计 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 日志注入审计 | `audit-log-injection`：**发现真实缺陷** —— 公开 webhook handler 把 `dto.appName/version/gitCommit` 与 delivery 头原样进 NestJS Logger，CRLF 可伪造整行日志误导审计；7 处复用 `firstLineOf` 归一 + 3 反证（临时去掉防护⇒红） | application.controller.ts + spec（38 passed） |
+| 错误码 i18n 审计 | `audit-error-i18n`：**440 码双向一致**（catalog/gen.zh/gen.en 各 440，零缺失/孤儿）→ 零改动 | 无（check:error-i18n 13/13 绿） |
+| 前端错误边界审计 | `audit-error-boundary`：**发现 2 处白屏缺陷** —— ExecutionCompare/ConfigMobileList 对 null 行直接 `.id` 抛错；加安全过滤 + 反证 | 2 组件 + 2 spec（33 passed） |
+
+**集成（lead 亲自处理）**
+- **修复完整闭环**：error-boundary agent 报告 `settings/index.tsx:560` 的 `SystemConfigTab` 会在 null 元素上**先于** ConfigMobileList 崩溃（使刚加的防御不可达）→ 我用可选链 `c?.key` 补上，确保防御真正生效。
+- **size 棘轮裁决**：日志注入的 3 条安全反证测试把 application.controller.spec.ts 推过基线 1014→1094（+80）→ 我重签基线并在 why 写明「安全防御测试的必要增长，非放宽判据 + 回滚值」，而非牺牲测试可读性。
+- 集成插曲：lint:api 报 1 处 prettier（长模板字符串）→ `eslint --fix` 自动修，38 passed 复绿。
+- **验证终态**：完整守卫 **146/146 段全绿**；admin-web **496 files / 3,871 passed / 1 skipped**；coverage 4 端绿；19×2 烟测 exit 0；test:docs exit 0。
+- 3 agent 中 1 个「已覆盖零改动」、2 个发现并修复真实缺陷。
+
+**没做/留给下一轮**
+- 日志注入另有 6 处站点（application.service / scheduler / email.channel / executor-node update-package / artifacts）仍 raw 记录用户可控名称，建议统一 `sanitizeLogText` 后逐站点收敛；`firstLineOf` 只处理 CRLF，C0 控制字符（\x1b/\x00 等）仍可能影响终端/ELK。
+- error-boundary 残留：ExecutionCompare default export（孤儿入口）、VersionListMobile/VersionDiffMobile/ExecMobileCard 的 null 行仍会抛错（正常链路不可达，风险低）。
+- 本地 `develop` 领先 `origin/develop` **205 个提交**（本轮 3 个：2 修复集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 87 轮 · SSRF 口径统一 + 非标准 IPv4 fail-closed）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
