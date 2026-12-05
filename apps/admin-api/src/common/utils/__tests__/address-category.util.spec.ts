@@ -126,7 +126,8 @@ describe("地址分类纯函数 · 表驱动（期望值逐字来自契约）", 
   it("契约的每条示例地址 ⇒ 分类结果 = 契约类别经映射后的 admin 粗标签", () => {
     const mismatches: string[] = [];
     for (const [cls, def] of Object.entries(networkPolicy.addresses)) {
-      if (cls === "ipv4Mapped") continue; // 契约规定按内嵌 IPv4 判定，见下方专例
+      // 解析规则类（非独立受限类别）：按内嵌 IPv4 判定，见下方专例，不走 endLabels 映射。
+      if (["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"].includes(cls)) continue;
       const expected = networkPolicy.categories.endLabels.admin[cls];
       for (const example of def.examples ?? []) {
         // 主机名形态（localhost / foo.localhost）不是 IP 字面量 ⇒ 不进分类器
@@ -717,5 +718,82 @@ describe("R89 · 内置兜底映射与契约生成物逐字一致", () => {
       "private-lan",
       "private-lan",
     ]);
+  });
+});
+
+/**
+ * P1 SSRF 修复：**NAT64(64:ff9b::/96) / 6to4(2002::/16)** 内嵌 IPv4 折叠。
+ *
+ * ## 背景（真跑审计发现的缺陷）
+ * `normalizeIpLiteral()` 原先只折 mapped/compatible，漏了 NAT64 与 6to4 ⇒
+ * `64:ff9b::7f00:1` / `2002:7f00:1::`（内嵌回环 127.0.0.1）被 admin 判 `public`
+ * 放行，而 node `classifyRestrictedIpv6` 拒 ⇒ IPv6-only/NAT64 部署下 SSRF 绕过。
+ *
+ * ## 期望值口径（与 node 正确实现对齐，不从 admin 实现反推）
+ * · NAT64 前缀 `64:ff9b::/96` 固定六组，内嵌 IPv4 在末两组；
+ * · 6to4 `2002::/16` 内嵌 IPv4 在 groups[1]/groups[2]（`2002:xx:xx::` 的 xx:xx），
+ *   与 mapped 的位置不同；
+ * · 折叠后内嵌受限 ⇒ 拒，内嵌公网 ⇒ 仍 `public` 放行（不新增放行路径）。
+ */
+describe("P1 · NAT64 / 6to4 内嵌 IPv4 折叠（SSRF 反证）", () => {
+  it("NAT64 内嵌回环 64:ff9b::7f00:1 ⇒ 折回 127.0.0.1，判 loopback 拒", () => {
+    const addr = "64:ff9b::7f00:1";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress(addr, TABLES).category).toBe("loopback");
+    expect(addressSegmentId(addr, TABLES)).toBe("ipv4-loopback");
+  });
+
+  it("6to4 内嵌回环 2002:7f00:1:: ⇒ 折回 127.0.0.1，判 loopback 拒", () => {
+    const addr = "2002:7f00:1::";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress(addr, TABLES).category).toBe("loopback");
+    expect(addressSegmentId(addr, TABLES)).toBe("ipv4-loopback");
+  });
+
+  it("NAT64 内嵌私网/链路本地同样折回并按 IPv4 段表拒（非只针对回环）", () => {
+    expect(normalizeIpLiteral("64:ff9b::a00:1", TABLES)).toBe("10.0.0.1");
+    expect(classifyAddress("64:ff9b::a00:1", TABLES).category).toBe(
+      "private-lan",
+    );
+    expect(normalizeIpLiteral("64:ff9b::a9fe:1", TABLES)).toBe("169.254.0.1");
+    expect(classifyAddress("64:ff9b::a9fe:1", TABLES).category).toBe(
+      "link-local",
+    );
+  });
+
+  it("6to4 内嵌公网 2002:0808:0808:: ⇒ 仍 public 放行（不能开成 deny-all）", () => {
+    const addr = "2002:0808:0808::";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress(addr, TABLES).category).toBe("public");
+    expect(addressSegmentId(addr, TABLES)).toBeNull();
+  });
+
+  it("NAT64 内嵌公网 64:ff9b::0808:0808 ⇒ 仍 public 放行", () => {
+    const addr = "64:ff9b::0808:0808";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress(addr, TABLES).category).toBe("public");
+    expect(addressSegmentId(addr, TABLES)).toBeNull();
+  });
+
+  it("不误伤：`::` 与 `::1` 保持 IPv6 语义（不被当作 IPv4-compatible 折叠）", () => {
+    expect(normalizeIpLiteral("::", TABLES)).toBe("::");
+    expect(normalizeIpLiteral("::1", TABLES)).toBe("::1");
+    expect(classifyAddress("::", TABLES).category).toBe("unspecified");
+    expect(classifyAddress("::1", TABLES).category).toBe("loopback");
+  });
+
+  it("不回归：mapped / compatible 两种既有形态折叠结论不变", () => {
+    expect(normalizeIpLiteral("::ffff:127.0.0.1", TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress("::ffff:127.0.0.1", TABLES).category).toBe(
+      "loopback",
+    );
+    expect(normalizeIpLiteral("::ffff:169.254.169.254", TABLES)).toBe(
+      "169.254.169.254",
+    );
+    expect(classifyAddress("::ffff:169.254.169.254", TABLES).category).toBe(
+      "link-local",
+    );
+    expect(normalizeIpLiteral("::7f00:1", TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress("::7f00:1", TABLES).category).toBe("loopback");
   });
 });

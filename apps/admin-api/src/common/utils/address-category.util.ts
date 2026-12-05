@@ -204,11 +204,21 @@ export function classifyMetadataAddress(
 }
 
 /**
- * 把 IPv4-mapped / IPv4-compatible 字面量折回内嵌 IPv4（admin 侧 `normalizeIpForClassification`
- * 的**纯逻辑副本**，逐字等价）。
+ * 把 IPv4 内嵌形态的字面量折回内嵌 IPv4（admin 侧 `normalizeIpForClassification`
+ * 的**纯逻辑副本**，与 node `classifyRestrictedIpv6` 的四种形态口径对齐）。
  *
  * 为什么需要：`::ffff:169.254.169.254` 若不折回内嵌 IPv4，IPv4 规则全部落空 ⇒
  * 该地址会被归成 `public`（可放行）——那是一条绕过整张地址表的门。
+ *
+ * 四种内嵌形态（与 node `address-category.ts::classifyRestrictedIpv6` 逐条对齐）：
+ *   ① IPv4-mapped       `::ffff:0:0/96`  → 内嵌 IPv4 在 groups[6]/groups[7]；
+ *   ② IPv4-compatible   `::/96`          → 内嵌 IPv4 在 groups[6]/groups[7]；
+ *   ③ NAT64             `64:ff9b::/96`   → 内嵌 IPv4 在 groups[6]/groups[7]；
+ *   ④ 6to4              `2002::/16`      → 内嵌 IPv4 在 groups[1]/groups[2]
+ *      （⚠ 位置与 mapped 不同：按 node 口径取 `2002:xx:xx::` 的 xx:xx）。
+ *
+ * 安全语义：折叠后交给 IPv4 段表判定 —— 内嵌受限（含 loopback）⇒ 拒；
+ * 内嵌公网仍 `public` 放行（不新增放行路径，只是把原本漏网的受限形态纳入判定）。
  */
 export function normalizeIpLiteral(
   addr: string,
@@ -217,20 +227,24 @@ export function normalizeIpLiteral(
   if (tables.isIP(addr) !== 6) return addr;
   const groups = parseIpv6Groups(addr);
   if (!groups) return addr;
-  const highZeros =
-    groups[0] === 0 &&
-    groups[1] === 0 &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0;
-  const isMapped = highZeros && groups[5] === 0xffff; // ::ffff:0:0/96
+  const [a, b, c, d, e, f] = groups;
+  const highZeros = a === 0 && b === 0 && c === 0 && d === 0 && e === 0;
+  const isMapped = highZeros && f === 0xffff; // ::ffff:0:0/96
   // ::/96 IPv4-compatible：只在真的内嵌了 IPv4 时才改写
   // （groups[6] 非零（形如 ::7f00:1） 或文本里有点分四段（::127.0.0.1））。
   // `::` 与 `::1` 保持 IPv6 语义（环回/未指定的处理依赖它）。
   const isCompat =
-    highZeros && groups[5] === 0 && (groups[6] !== 0 || addr.includes("."));
-  if (!isMapped && !isCompat) return addr;
-  const v4 = ((groups[6] << 16) | groups[7]) >>> 0;
+    highZeros && f === 0 && (groups[6] !== 0 || addr.includes("."));
+  // NAT64 `64:ff9b::/96`：前缀六组固定，内嵌 IPv4 在末两组（与 mapped 同位置）。
+  const isNat64 =
+    a === 0x64 && b === 0xff9b && c === 0 && d === 0 && e === 0 && f === 0;
+  // 6to4 `2002::/16`：内嵌 IPv4 在 groups[1]/groups[2]（⚠ 与 mapped 位置不同）。
+  const is6to4 = a === 0x2002;
+  if (!isMapped && !isCompat && !isNat64 && !is6to4) return addr;
+  // 6to4 的内嵌 IPv4 取 groups[1]/groups[2]；其余三种取 groups[6]/groups[7]。
+  const hi = is6to4 ? b : groups[6];
+  const lo = is6to4 ? c : groups[7];
+  const v4 = ((hi << 16) | lo) >>> 0;
   return [
     (v4 >>> 24) & 255,
     (v4 >>> 16) & 255,

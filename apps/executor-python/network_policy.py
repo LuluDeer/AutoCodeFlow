@@ -215,6 +215,15 @@ def classify_restricted_ipv6(ipv6_raw: str) -> Optional[RestrictedCategory]:
         # IPv4-mapped（::ffff:0:0/96）—— 契约 `networkPolicy.addresses.ipv4Mapped`：
         # **完全按内嵌 IPv4 判定**（Lead 裁定 Q-A ①）⇒ 内嵌公网 ⇒ 不受限（放行）。
         return classify_restricted_ipv4(str(ip.ipv4_mapped))
+    # IPv4-compatible（::/96）/ NAT64（64:ff9b::/96）—— 与 node 侧四种折叠形态对齐。
+    # `ipaddress` 没有 `ipv4_compatible` / `nat64` 现成属性，直接从 16 字节里取低 32 位
+    # 还原内嵌 IPv4 后复用同一套分类（与上面的 mapped / 下面的 6to4 完全同口径）。
+    # `::`（全零）与 `::1` 已在上面由 is_unspecified / is_loopback 先判掉，不会落到这里。
+    packed = ip.packed
+    ipv4_compatible = packed[:12] == b"\x00" * 12
+    nat64 = packed[:4] == b"\x00\x64\xff\x9b" and packed[4:12] == b"\x00" * 8
+    if ipv4_compatible or nat64:
+        return classify_restricted_ipv4(str(ipaddress.IPv4Address(packed[12:16])))
     if getattr(ip, "sixtofour", None) is not None:
         # 6to4（2002::/16）：内嵌 IPv4，同样按内嵌判
         return classify_restricted_ipv4(str(ip.sixtofour))
