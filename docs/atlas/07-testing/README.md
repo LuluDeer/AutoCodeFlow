@@ -27,7 +27,7 @@
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（6 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
 | executor-node | `apps/executor-node/src`（88 个 `*.spec.ts`） | jest，`it/test` 1470 处（静态） | `npm run test:node` |
 | executor-python | `apps/executor-python/tests/`（85 个 `test_*.py`） | pytest，`def test_` 1249 个（静态；另有 180 处 `async def test_` 未计入此列；R18 后实测 1429 含 async） | `npm run test:python` |
-| admin-web | `apps/admin-web/src/__tests__/`（475 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
+| admin-web | `apps/admin-web/src/__tests__/`（476 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
 | packages（JS） | acf-cli 19 文件 / mcp-server 14 文件 / node-sdk 6 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
 | registry-pypi | `apps/registry-pypi/tests/` | pytest，164 个 `def test_` | `npm run test:pypi` |
@@ -50,7 +50,7 @@ find apps/executor-node/src -name '*.spec.ts' | wc -l                           
 grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1470
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 85
 grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1249（async def 另 180）
-find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 475
+find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 476
 find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 19
 find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 14
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 6
