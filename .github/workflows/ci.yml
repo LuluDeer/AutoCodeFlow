@@ -1476,6 +1476,12 @@ jobs:
       # 「守卫的守卫」在重构中退化成子串匹配。
       - name: Guards-wired guard itself has teeth (selftest)
         run: node scripts/check-guards-wired.mjs --selftest
+      # zh 翻译质量守卫：判据与 apps/admin-web/src/__tests__/i18n-zh-translation-quality.test.ts
+      # 同源，但那份 spec 只在 test:web（vitest）里跑——若 test:web 被跳过就无人发现
+      # 「整句英文被原样复制进 zh 词条」。这里把零依赖 CLI 形态接到 CI 守卫面，
+      # 与本地 test:guards:repo 双面同跑；自检随 npm script 一并执行（--selftest && 主跑）。
+      - name: zh translation quality guard (no untranslated-English residue)
+        run: npm run check:i18n-zh-translation
       # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
       # 本地 caller 已进 test:guards:repo，此 step 是 CI 面（check-guards-wired 要求双面都真跑）。
       - name: Event catalog parity

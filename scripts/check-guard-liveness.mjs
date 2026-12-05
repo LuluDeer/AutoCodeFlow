@@ -140,6 +140,7 @@ export const COVERED_DEFAULT = [
   "check-failure-classifiers.mjs",
   "check-failure-reasons.mjs",
   "check-handwritten-copies.mjs",
+  "check-i18n-zh-translation.mjs",
   "check-image-pinned.mjs",
   "check-index-drift.mjs",
   "check-infra-doc-counts.mjs",
