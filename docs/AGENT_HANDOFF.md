@@ -34,7 +34,7 @@
 - ExecutionCompare 顶部汇总卡 `<Statistic value={exec.status}>` 仍裸枚举 token（不在本切片范围）。
 - 本地 `develop` 领先 `origin/develop` **159 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
 
-## 本次交接（2026-12-05 第 64 轮 · 并行审计：枚举漂移修复 + 两审计）
+## 本次交接（2026-12-05 第 63 轮 · 并行审计：枚举漂移修复 + 两审计）
 
 **编排（lead 定位/切分/集成，一次 3 个独立审计 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
 
