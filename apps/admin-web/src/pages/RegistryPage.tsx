@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card } from 'antd';
+import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card, Pagination } from 'antd';
 import { message } from '../utils/toast';
 import {
   UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined,
@@ -50,12 +50,14 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
   const registryBase = registryBaseUrl();
   const [form] = Form.useForm();
   const [uploading, setUploading] = useState(false);
+  const [mobilePage, setMobilePage] = useState(1);
 
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'pypi'],
     queryFn: ({ signal }) => registryApi.listPypiPackages(signal),
   });
+  const mobilePageItems = packages.slice((mobilePage - 1) * 20, mobilePage * 20);
 
   const handleUpload = async (values: { name: string; version: string; file?: { originFileObj?: File }[] }) => {
     // normFileList 已将字段值收敛为 UploadFile[]（见 utils/upload.ts）。
@@ -135,7 +137,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
           // 在 390 下体验割裂；卡片只保留包名与安装命令（复制 payload 与桌面
           // 列一致，仍含 index-url），每包一张 Card。
           <div data-testid="registry-pypi-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {packages.map((name) => (
+            {mobilePageItems.map((name) => (
               <Card key={name} size="small">
                 <Text code>{name}</Text>
                 <div style={{ marginTop: 6 }}>
@@ -150,6 +152,9 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
                 </div>
               </Card>
             ))}
+            {packages.length > 20 ? (
+              <Pagination size="small" current={mobilePage} pageSize={20} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
+            ) : null}
           </div>
         ) : (
           <Table
@@ -213,11 +218,13 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 改渲染卡片列表（桌面保留原 Table）。
   const isMobile = useIsMobile();
+  const [mobilePage, setMobilePage] = useState(1);
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'npm'],
     queryFn: ({ signal }) => registryApi.listNpmPackages(signal),
   });
+  const mobilePageItems = packages.slice((mobilePage - 1) * 20, mobilePage * 20);
 
   const columns = [
     { title: t('registry.col.name'), dataIndex: 'name', key: 'name', render: (n: string) => <Text code>{n}</Text> },
@@ -287,7 +294,7 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
           // MOBILE-CARD-01：同 PyPI——窄屏用卡片替代 720px 表格；name + latest
           // 为一行，description 空则整行省略，安装命令保留复制。
           <div data-testid="registry-npm-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {packages.map((pkg) => (
+            {mobilePageItems.map((pkg) => (
               <Card key={pkg.name} size="small">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <Text code style={{ minWidth: 0, wordBreak: 'break-all' }}>{pkg.name}</Text>
@@ -320,6 +327,9 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
                 </div>
               </Card>
             ))}
+            {packages.length > 20 ? (
+              <Pagination size="small" current={mobilePage} pageSize={20} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
+            ) : null}
           </div>
         ) : (
           <Table
