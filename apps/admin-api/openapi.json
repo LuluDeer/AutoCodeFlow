@@ -3324,6 +3324,7 @@
         "properties": {
           "appName": {
             "description": "应用名称",
+            "maxLength": 100,
             "type": "string",
             "x-i18n-en": "Application name"
           },
@@ -5395,7 +5396,9 @@
               "enum": [
                 "execution.completed",
                 "execution.failed",
+                "execution.killed",
                 "executor.offline",
+                "executor.online",
                 "deployment.completed"
               ],
               "type": "string"
@@ -6554,7 +6557,7 @@
             "x-i18n-en": "Whether delivery is enabled"
           },
           "eventTypes": {
-            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / executor.offline / deployment.completed",
+            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
             "example": [
               "execution.failed"
             ],
@@ -6562,7 +6565,7 @@
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Subscribed event name (stable catalog, append-only): execution.completed / execution.failed / executor.offline / deployment.completed"
+            "x-i18n-en": "Subscribed event name (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed"
           },
           "id": {
             "description": "订阅 UUID",

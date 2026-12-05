@@ -7150,7 +7150,7 @@ export interface components {
              *       "execution.failed"
              *     ]
              */
-            eventTypes: ("execution.completed" | "execution.failed" | "executor.offline" | "deployment.completed")[];
+            eventTypes: ("execution.completed" | "execution.failed" | "execution.killed" | "executor.offline" | "executor.online" | "deployment.completed")[];
             /** @description HMAC 签名密钥。省略则由服务端生成 32 字节十六进制密钥（仅在创建响应中返回一次，之后不再展示）。 */
             secret?: string;
             /**
@@ -7619,7 +7619,7 @@ export interface components {
             /** @description 是否启用投递 */
             enabled: boolean;
             /**
-             * @description 订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / executor.offline / deployment.completed
+             * @description 订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed
              * @example [
              *       "execution.failed"
              *     ]

@@ -2203,5 +2203,6 @@
   "设置定时环境巡检开关（写入中台系统配置）": "Set the scheduled environment inspection toggle (writes to the platform system config)",
   "读取定时环境巡检开关（中台优先 / env 兜底）": "Read the scheduled environment inspection toggle (platform config first / env fallback)",
   "按操作动作精确过滤（枚举值，走索引快路径）": "Filter by exact action (enum value; uses the index fast path)",
-  "按操作动作子串过滤（走全表扫描，仅自由输入时使用）": "Filter by action substring (full-table scan; only for free-text input)"
+  "按操作动作子串过滤（走全表扫描，仅自由输入时使用）": "Filter by action substring (full-table scan; only for free-text input)",
+  "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed": "Subscribed event name (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed"
 }
