@@ -1017,7 +1017,7 @@ export default function ExecutionsPage() {
                 </Empty>
                 )
               ) : (
-                executions.map((r) => (
+                executions.filter((r): r is TaskExecution => r != null).map((r) => (
                   <ExecMobileCard
                     key={r.id}
                     row={r}

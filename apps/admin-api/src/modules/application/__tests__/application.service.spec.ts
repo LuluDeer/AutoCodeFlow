@@ -1,6 +1,6 @@
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import fs from "fs";
 import * as path from "path";
 import { ApplicationService } from "../application.service";
@@ -232,6 +232,39 @@ describe("ApplicationService", () => {
 
       expect(result.name).toBe("test-app");
       expect(result.status).toBe(ApplicationStatus.ACTIVE);
+    });
+
+    it("LOG-INJ 反证：注入名里的换行/ESC/NUL 不伪造第二条日志、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      try {
+        const evilName = "evil\nERROR: forged admin login\x1b[2J\x00";
+        appRepo.findOne.mockResolvedValue(null);
+        appRepo.save.mockResolvedValue({
+          id: "1",
+          name: evilName,
+          status: ApplicationStatus.ACTIVE,
+        });
+
+        await service.create({
+          name: evilName,
+          version: "1.0.0",
+          runtime: "node",
+        });
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const created = messages.find((m) =>
+          m.startsWith("Application created:"),
+        );
+        expect(created).toBeDefined();
+        expect(created).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(created).toContain(
+          "evil\\nERROR: forged admin login\\x1b[2J\\x00",
+        );
+        // 伪造的 ERROR 行不是一条独立日志记录
+        expect(messages.some((m) => m.startsWith("ERROR: forged"))).toBe(false);
+      } finally {
+        logSpy.mockRestore();
+      }
     });
 
     it("should throw ConflictException when name already exists", async () => {
@@ -531,6 +564,30 @@ describe("ApplicationService", () => {
 
       await service.remove("1");
       expect(appRepo.remove).toHaveBeenCalledWith(app);
+    });
+
+    it("LOG-INJ 反证：删除日志里的应用名不伪造行、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      try {
+        const evilName = "evil\r\nERROR: forged delete\x1b[31m\x0b";
+        appRepo.findOne.mockResolvedValue({ id: "1", name: evilName });
+        appRepo.remove.mockResolvedValue(undefined);
+
+        await service.remove("1");
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const removed = messages.find((m) =>
+          m.startsWith("Application removed:"),
+        );
+        expect(removed).toBeDefined();
+        expect(removed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(removed).toContain(
+          "evil\\r\\nERROR: forged delete\\x1b[31m\\x0b",
+        );
+        expect(messages.some((m) => m.startsWith("ERROR: forged"))).toBe(false);
+      } finally {
+        logSpy.mockRestore();
+      }
     });
 
     // R18/R9c: deleting an application should best-effort unlink the local

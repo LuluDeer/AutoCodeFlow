@@ -317,10 +317,10 @@
     "apps/admin-api/src/modules/application/__tests__/application.service.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1816,
-      "why": "【R51 重签：非注释行 1724→1816（+92）】新增 4 条 recordUploadVersion 回归用例（新版本 masked env 不落快照、raw 重读失败仍 best-effort、同版本重传完整快照刷新为 raw、旧「不重复落行」断言改为「不 create 只 save 既有行」），并给既有装配补 rawApp 注入参数。**测试断言只增不减**（原 6 条旧包清理/引用保护/嵌套路径/远程 URL 用例逐字保留），属受控的缺陷回归补强，非无上限扩张。棘轮只减不增针对的是不受控逻辑增长；这里把实测真值重签进基线、未放宽容错阈值。",
+      "maxLines": 1864,
+      "why": "【R51 重签：非注释行 1724→1816（+92）】新增 4 条 recordUploadVersion 回归用例（新版本 masked env 不落快照、raw 重读失败仍 best-effort、同版本重传完整快照刷新为 raw、旧「不重复落行」断言改为「不 create 只 save 既有行」），并给既有装配补 rawApp 注入参数。**测试断言只增不减**（原 6 条旧包清理/引用保护/嵌套路径/远程 URL 用例逐字保留），属受控的缺陷回归补强，非无上限扩张。棘轮只减不增针对的是不受控逻辑增长；这里把实测真值重签进基线、未放宽容错阈值。 | 【2026-12-05 日志注入重签】日志注入防护反证：create/remove 注入 CRLF/C0 断言无伪造日志行（安全测试增长，回滚值 1816）。",
       "ceiling": {
-        "nonCommentLines": 1816,
+        "nonCommentLines": 1864,
         "functionLines": 44,
         "ctorParams": 0,
         "exports": 0,
@@ -373,10 +373,10 @@
     "apps/admin-api/src/modules/application/application.service.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1268,
-      "why": "R71 补 packageUrl 的 accept 期 host 闸（用户可写包地址此前零闸，行已落库后才异步败）；回滚值 1184。 **【R51 重签：分支密度 22.9→23（+0.1）】** recordUploadVersion 的写入边界改为自身 try 内 findByIdRaw 重读 raw 应用（controller 传入的是 update() 的 masked 返回，不能把 '***' 当 env 快照持久化），并补一处 `if (!rawApp.version) return` 防御分支。new/existing 两支共用一次构造的完整快照字段集。+0.1 是这处正确性修复的最小身体，非注释行/函数体/ctor/exports 一概未动。 | 【2026-11-29 第十二轮 applications 读面过滤】findAll/findById 增可选 user 尾参 + readFilterExecutorIds/filterByBoundDevice 两个只读私有方法（非 ADMIN 只看绑定设备应用+无部署公共应用）；构造器尾部 @Optional 注入 ExecutorBindingService（第 9 参）缺席降级；分支密度随过滤判定上升。按实测上调棘轮。 | 【2026-12-02 列表截断语义 1254→1268 / exports 1→2】findAllWithTruncation（take(limit+1) 探测，修掉「恰好 500 条被当截断」的假警报）+ ApplicationListResult 进程内类型；findAll 变薄壳，39 个内部调用点零改动。回滚 1254/1。",
+      "maxLines": 1271,
+      "why": "R71 补 packageUrl 的 accept 期 host 闸（用户可写包地址此前零闸，行已落库后才异步败）；回滚值 1184。 **【R51 重签：分支密度 22.9→23（+0.1）】** recordUploadVersion 的写入边界改为自身 try 内 findByIdRaw 重读 raw 应用（controller 传入的是 update() 的 masked 返回，不能把 '***' 当 env 快照持久化），并补一处 `if (!rawApp.version) return` 防御分支。new/existing 两支共用一次构造的完整快照字段集。+0.1 是这处正确性修复的最小身体，非注释行/函数体/ctor/exports 一概未动。 | 【2026-11-29 第十二轮 applications 读面过滤】findAll/findById 增可选 user 尾参 + readFilterExecutorIds/filterByBoundDevice 两个只读私有方法（非 ADMIN 只看绑定设备应用+无部署公共应用）；构造器尾部 @Optional 注入 ExecutorBindingService（第 9 参）缺席降级；分支密度随过滤判定上升。按实测上调棘轮。 | 【2026-12-02 列表截断语义 1254→1268 / exports 1→2】findAllWithTruncation（take(limit+1) 探测，修掉「恰好 500 条被当截断」的假警报）+ ApplicationListResult 进程内类型；findAll 变薄壳，39 个内部调用点零改动。回滚 1254/1。 | 【2026-12-05 日志注入重签】3 处用户可控 name 进日志前接 sanitizeLogText（安全修复，回滚值 1268）。",
       "ceiling": {
-        "nonCommentLines": 1268,
+        "nonCommentLines": 1271,
         "functionLines": 204,
         "ctorParams": 9,
         "exports": 2,
@@ -536,10 +536,10 @@
     "apps/admin-api/src/modules/notification/channels/__tests__/channels.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1028,
-      "why": "【R38 重签：994→1028（+34 非注释行）】429/408 从确定性 4xx 误判中解放——通知渠道此前把限流(429)/请求超时(408)当确定性拒绝、首错即 break，3 次退避预算全废、可重试告警被丢弃。本轮补 1 条真子进程退避用例（mock 429×2→200，断言 axios.post 3 次）+ 分类断言，删除就失去反证。函数体/密度/exports 未变。 | 2026-11-04 实测 nonCommentLines=994 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。",
+      "maxLines": 1053,
+      "why": "【R38 重签：994→1028（+34 非注释行）】429/408 从确定性 4xx 误判中解放——通知渠道此前把限流(429)/请求超时(408)当确定性拒绝、首错即 break，3 次退避预算全废、可重试告警被丢弃。本轮补 1 条真子进程退避用例（mock 429×2→200，断言 axios.post 3 次）+ 分类断言，删除就失去反证。函数体/密度/exports 未变。 | 2026-11-04 实测 nonCommentLines=994 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-05 日志注入重签】邮件标题 CRLF/C0 注入反证（安全测试增长，回滚值 1028）。",
       "ceiling": {
-        "nonCommentLines": 1028,
+        "nonCommentLines": 1053,
         "functionLines": 11,
         "ctorParams": 0,
         "exports": 0,

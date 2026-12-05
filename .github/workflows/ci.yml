@@ -1456,6 +1456,9 @@ jobs:
       # 本 step 既跑守卫自身，也是新 chain 段 `npm run check:ci-chain-parity` 的 CI 调用者。
       - name: Chain segments all have CI callers
         run: npm run check:ci-chain-parity
+      # C0 日志净化自检（审计新增守卫；自检须本地与 CI 两面都真跑，见 //selftest-wiring）。
+      - name: Log sanitization guard selftest
+        run: node scripts/check-log-sanitization.mjs --selftest
       # desktop 的 selftest 必须被 test:main 执行：48 个文件里曾有 2 个（browser / package-candidate）
       # 从未在 CI 跑过，而它们的头注都写着「Run via: npm run test:main」——文档说它跑，实际不跑。
       # T4：--selftest 反证「npm run test:main:subset 被当成跑了 test:main」（前缀误配）、

@@ -11,6 +11,10 @@ import {
   NotificationPayload,
 } from "./base.channel";
 import { ChannelConfigStore } from "../channel-config.store";
+// 日志注入防线：通知标题来自 POST /notification/send 的 title 或
+// Alertmanager labels.alertname（仅 @IsString/无控制字符校验），
+// sanitizeOutbound 只做凭据脱敏，进单行日志前必须净化 C0/Cf。
+import { sanitizeLogText } from "../../../common/utils/execution-summary.util";
 
 @Injectable()
 export class EmailChannel extends BaseChannel implements OnModuleDestroy {
@@ -181,7 +185,7 @@ export class EmailChannel extends BaseChannel implements OnModuleDestroy {
           text: p.content,
         });
       });
-      this.logger.log(`[Email] sent: ${p.title} -> ${to}`);
+      this.logger.log(`[Email] sent: ${sanitizeLogText(p.title)} -> ${to}`);
       return "sent";
     } catch (error) {
       // R150-A1（轴2）：括号里是失败原因分类（http_4xx/http_5xx/3xx/timeout/

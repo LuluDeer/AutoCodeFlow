@@ -49,16 +49,19 @@ export default function VersionListMobile({
   emptyText,
   compareHint,
 }: VersionListMobileProps) {
+  // 畸形数据防御：后端 versions 偶发含 null 元素（异常形状）；直接读 row.id /
+  // row.version 会抛错 ⇒ 整页白屏。先滤掉空元素，再沿用原有勾选/渲染口径。
+  const rows = versions.filter((v): v is TaskVersion => v != null);
   const toggle = (id: string, checked: boolean) => {
     onSelectChange(checked
       ? [...selectedRowKeys, id]
       : selectedRowKeys.filter((key) => key !== id));
   };
-  const allChecked = versions.length > 0 && selectedRowKeys.length === versions.length;
+  const allChecked = rows.length > 0 && selectedRowKeys.length === rows.length;
 
   return (
     <div data-testid="version-list-mobile" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {versions.length === 0 ? (
+      {rows.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
       ) : (
         <>
@@ -68,12 +71,12 @@ export default function VersionListMobile({
               checked={allChecked}
               indeterminate={selectedRowKeys.length > 0 && !allChecked}
               disabled={selectDisabled}
-              onChange={(e) => onSelectChange(e.target.checked ? versions.map((v) => v.id) : [])}
+              onChange={(e) => onSelectChange(e.target.checked ? rows.map((v) => v.id) : [])}
               aria-label={compareHint}
             />
             <Text type="secondary" style={{ fontSize: 12 }}>{compareHint}</Text>
           </Space>
-          {versions.map((row, index) => (
+          {rows.map((row, index) => (
             <Card key={row.id} size="small" data-testid={`version-list-mobile-${row.id}`}>
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                 <Checkbox

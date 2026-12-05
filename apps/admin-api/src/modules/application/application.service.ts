@@ -70,6 +70,9 @@ import { ErrorCode } from "../../common/errors/error-codes";
 // Round6 应用读面过滤：按当前用户绑定设备收口。只新增 @Optional 尾参，
 // 生产由 ApplicationModule → ExecutorModule(export) 注入；单测缺席即降级。
 import { ExecutorBindingService } from "../executor/executor-binding.service";
+// 日志注入防线：应用名由用户经 DTO 直接写入（仅 @IsString/@MaxLength，
+// 无控制字符校验），进单行日志前必须净化。
+import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 
 /** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
 type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
@@ -876,7 +879,9 @@ export class ApplicationService implements OnModuleInit {
       ownerUserId: user?.id ?? null,
     });
     const saved = await this.repo.save(app);
-    this.logger.log(`Application created: ${saved.name} (${saved.id})`);
+    this.logger.log(
+      `Application created: ${sanitizeLogText(saved.name)} (${saved.id})`,
+    );
     // D3-B-P1-2: 创建落证（applicationId + 操作人）。
     await this.writeAudit({
       userId: user?.id,
@@ -1133,7 +1138,7 @@ export class ApplicationService implements OnModuleInit {
         this.logger.warn(`Failed to delete package file ${toDelete}: ${msg}`);
       }
     }
-    this.logger.log(`Application removed: ${app.name}`);
+    this.logger.log(`Application removed: ${sanitizeLogText(app.name)}`);
     // D3-B-P1-2: 删除落证（applicationId + 操作人 + 名称）。
     await this.writeAudit({
       userId: user?.id,

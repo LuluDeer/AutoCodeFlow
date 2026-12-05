@@ -152,7 +152,7 @@ export default function ExecutionsTab({
   // P1：产物块必须显式绑定一行执行，不能用「当前页第 0 条」当归属（翻页后指代全变）。
   const [selectedExecId, setSelectedExecId] = useState<string | null>(null);
   useEffect(() => setSelectedExecId(null), [execPage]);
-  const artifactExecution = executions.find((e) => e.id === selectedExecId) ?? executions[0];
+  const artifactExecution = executions.find((e) => e?.id === selectedExecId) ?? executions.find((e) => e != null);
 
   // UI-09：375px 可用性——关键列=状态/开始时间/错误/操作；触发/执行器/耗时为
   // 次要列窄屏收起（CSS 侧 .ui09-hide-mobile 双保险），scroll.x 横向滚动兜底。
@@ -273,7 +273,7 @@ export default function ExecutionsTab({
           )}
           {isMobile ? (
             <div data-testid="task-executions-mobile-list">
-              {executions.map((row) => (
+              {executions.filter((row): row is TaskExecution => row != null).map((row) => (
                 <ExecMobileCard
                   key={row.id}
                   row={row}
