@@ -1020,6 +1020,16 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；2 代码待交付复核。
 
+### Round 65 — 2026-12-05（任务详情移动产物归属回归）
+
+- 输入：R44 移动执行卡片只测渲染，未钉死 checkbox → selectedExecId → artifacts 归属链。
+- 结果（Round 65 收口，1 个测试提交 `a5083231`）：
+  - task-detail-artifact-ownership 增加移动勾选第二行切换产物用例；4 passed。
+- **验证**：tsc/size 沿用上一轮；全量 admin-web **492 files / 3,838 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 66）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 45 轮 · 任务详情移动产物归属回归）
+
+**为什么是这一轮**：R44 移动执行卡片复用了 `ExecMobileCard` 的 checkbox，但此前只断言卡片渲染，没有钉死「勾选第二行 → 产物块切到该执行」这一移动端核心归属语义；补测试防止未来把 checkbox 与 `selectedExecId` 脱钩。
+
+**测试（`a5083231`）**
+- `task-detail-artifact-ownership.test.tsx` 增加移动卡片勾选用例：点击第二行 checkbox 后 `artifacts-exec` 从 `exec-21` 切到 `exec-22`；
+- `task-detail-artifact-ownership.test.tsx` **4 passed**。
+
+**验证**
+- 全部 `task-detail-*` 相关测试通过；`tsc`/size 绿（上一轮已知）。
+- admin-web 全量 vitest：**492 files / 3,838 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **120 个提交**（本轮 2 个：1 测试 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 44 轮 · 任务详情执行记录移动卡片）
 
 **为什么是这一轮**：`TaskDetailPage` 的「执行记录」Tab 仍用 `scroll.x=960` 桌面 Table（任务名/状态/开始时间等关键列），390 下需横向滚动；执行记录是值班手机最常看的页面之一。
