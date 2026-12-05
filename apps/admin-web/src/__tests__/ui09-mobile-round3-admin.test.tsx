@@ -343,11 +343,11 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
 
 // ─────────────────────── ApiKeysSettings ───────────────────────
 describe('UI-09 R3 ApiKeysSettings 375px 产物', () => {
-  it('移动端：前缀/最后使用两列挂 ui09-hide-mobile 类（名称/Scope/过期/状态/操作保留）', async () => {
+  it('移动端：API Keys 改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<ApiKeysSettings />);
     await screen.findByText('ci-deploy');
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(4);
+    expect(screen.getByTestId('apikey-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：一次性密钥复制按钮可访问名可读（复制密钥），复制/警示图标纯装饰', async () => {
