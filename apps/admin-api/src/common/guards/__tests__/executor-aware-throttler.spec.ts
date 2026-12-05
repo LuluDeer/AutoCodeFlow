@@ -294,6 +294,43 @@ describe("ExecutorAwareThrottlerGuard — SEC-THROTTLE-BUCKET", () => {
     );
   });
 
+  it("RT-LOG 反证：人操作面执行日志路由**不**认该头（共享 /logs 尾部不得重开换头换桶）", async () => {
+    // task.controller 的两条 JWT 人操作面路由与机器面 POST /executions/:id/logs
+    // 共享尾部：GET /api/tasks/executions/:execId/logs（兼容别名）与
+    // GET /api/tasks/:id/executions/:execId/logs。只做尾部锚定会把它们也划进
+    // 机器面，客户端自带的 x-executor-address 在那里重新可信 ⇒ 换头换桶。
+    for (const path of [
+      "/api/tasks/executions/exec-1/logs",
+      "/api/tasks/task-1/executions/exec-1/logs",
+      "/tasks/executions/exec-1/logs",
+    ]) {
+      expect({
+        path,
+        ok: isExecutorMachinePath(path),
+        tracker: await callTracker({
+          ip: "198.51.100.8",
+          path,
+          headers: { "x-executor-address": "exec-a:8002" },
+        }),
+      }).toEqual({ path, ok: false, tracker: "198.51.100.8" });
+    }
+    // 机器面本身不受影响：带/不带全局 api 前缀都仍按执行器分桶。
+    for (const path of [
+      "/api/executions/exec-1/logs",
+      "/executions/exec-1/logs",
+    ]) {
+      expect({
+        path,
+        ok: isExecutorMachinePath(path),
+        tracker: await callTracker({
+          ip: "198.51.100.8",
+          path,
+          headers: { "x-executor-address": "exec-a:8002" },
+        }),
+      }).toEqual({ path, ok: true, tracker: "executor:exec-a:8002" });
+    }
+  });
+
   // ─── 路径归一化 ──────────────────────────────────────────────────────────
   it("归一化剥离 query / 尾斜杠 / 缺失前导斜杠", () => {
     expect(normalizeThrottlePath({ path: "/api/auth/login" })).toBe(

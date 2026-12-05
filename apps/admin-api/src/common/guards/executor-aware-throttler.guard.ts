@@ -91,7 +91,15 @@ export const EXECUTOR_MACHINE_PATH_PATTERNS: readonly RegExp[] = [
   // RT-LOG 增量日志上报：POST /executions/:id/logs（id 是路径参数，故用
   // 「任意单段 + /logs 结尾」而非固定段——路径参数不含 `/`，不会越权到
   // 别的端点）。
-  /\/executions\/[^/]+\/logs$/,
+  //
+  // **起始锚定 `^\/(?:api\/)?` 必需**（与下方 ARTIFACT-THROTTLE 同因）：人操作面
+  // 有两条 JWT 路由共享同一个路径尾部——task.controller 的
+  // `GET /api/tasks/executions/:execId/logs`（兼容别名）与
+  // `GET /api/tasks/:id/executions/:execId/logs`。只做尾部锚定会把它们一并划进
+  // 机器面，客户端自带的 `x-executor-address` 在那里重新可信 ⇒ 换头换桶，
+  // 重开 SEC-THROTTLE-BUCKET 绕过面。`/api` 前缀可选：req.path 是否带全局
+  // 前缀取决于部署形态，两种都要能命中。
+  /^\/(?:api\/)?executions\/[^/]+\/logs$/,
   /\/executors\/register$/,
   /\/executors\/heartbeat$/,
   /\/executors\/pull$/,

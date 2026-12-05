@@ -411,6 +411,30 @@ export function check({ root = REPO_ROOT } = {}) {
     );
   }
 
+  // ── 判据③：QA-08 revert drill 必须覆盖**每一个** migration 的 down() ──
+  // 2026-12 事故形态：drill 只 `migration:revert` 一次（仅最新一条 0207），
+  // 同批新增的 0206（回填 + partial unique index，down = DROP INDEX + DROP
+  // COLUMN）永远轮不到 ⇒ 真实缺陷。这里不解析 YAML 结构，只钉住一条可证伪
+  // 的文本不变量：只要 ci.yml 里存在 QA-08 revert drill，就必须有一个
+  // for/while 循环包住 `migration:revert`（逐条覆盖全部迁移），否则红。
+  const ciIndex = files.indexOf(".github/workflows/ci.yml");
+  if (ciIndex >= 0) {
+    const ci = texts[ciIndex];
+    const hasDrill = /QA-08[^\n]*drill[^\n]*revert/i.test(ci);
+    if (hasDrill) {
+      const revertsAll =
+        /for\s+\w+\s+in\s+\$\(seq[\s\S]{0,800}migration:revert/i.test(ci) ||
+        /while[^\n]*\bdo\b[\s\S]{0,800}migration:revert/i.test(ci);
+      if (!revertsAll) {
+        errors.push(
+          ".github/workflows/ci.yml QA-08 revert drill 只 revert 最新一条 migration；" +
+            "同批新增（如 0206）或事后修改的非最新 down() 永不执行 —— " +
+            "必须在 run 块里用 for/while 循环逐条 migration:revert 覆盖全部迁移。",
+        );
+      }
+    }
+  }
+
   // ── 判据①：语法层（**真解析器**，逐个文件）─────────────────────
   const parser = detectParser(root);
   if (!parser) {
@@ -657,6 +681,40 @@ function selftest() {
       code: 4,
       contains: ["不能同时用"],
     });
+  });
+
+  // ⑭ QA-08 revert drill 只 revert 一条 ⇒ 红（2026-12 事故形态：0206 漏覆盖）
+  add("⑭ QA-08 revert drill 只 revert 最新一条 ⇒ 红", () => {
+    const { result, cleanup } = runOn({
+      ".github/workflows/ci.yml":
+        "name: ci\non: [push]\njobs:\n  admin-api-migrations:\n    runs-on: ubuntu-24.04\n    steps:\n" +
+        "      - name: 'QA-08 drill - revert latest then re-run'\n" +
+        "        run: npm run migration:revert\n",
+    });
+    try {
+      expectExit(result, { code: 1, contains: ["只 revert 最新一条"] });
+    } finally {
+      cleanup();
+    }
+  });
+
+  // ⑮ QA-08 revert drill 用循环逐条 revert ⇒ 绿（全量 down/up 覆盖）
+  add("⑮ QA-08 revert drill 循环覆盖全部迁移 ⇒ 绿", () => {
+    const { result, cleanup } = runOn({
+      ".github/workflows/ci.yml":
+        "name: ci\non: [push]\njobs:\n  admin-api-migrations:\n    runs-on: ubuntu-24.04\n    steps:\n" +
+        "      - name: 'QA-08 drill - revert ALL then re-run'\n" +
+        "        run: |\n" +
+        "          for i in $(seq 1 3); do\n" +
+        "            npm run migration:revert\n" +
+        "          done\n" +
+        "          npm run migration:run\n",
+    });
+    try {
+      expectExit(result, { code: 0 });
+    } finally {
+      cleanup();
+    }
   });
 
   const failed = reportCases(cases, { title: "check-workflow-yaml" });

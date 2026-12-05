@@ -15,8 +15,8 @@ on:
   # 它此前同为 PR 门控，结果 6/6 develop push 全 skip、长期无人发现地腐烂。
   workflow_dispatch:
   # QA-08：每日 03:20 UTC（R134 由月度改为 nightly）跑一次跨版本迁移演练（迁移链空库全量 + 二次幂等 +
-  # 实体同步漂移检查 + revert 单步回滚）；主 jobs 由 `if: github.event_name != 'schedule'`
-  # 旁路，仅迁移演练与冒烟套件运行。
+  # 实体同步漂移检查 + revert 单步回滚 + nightly 全量 down/up 演练）；主 jobs 由
+  # `if: github.event_name != 'schedule'` 旁路，仅迁移演练与冒烟套件运行。
   schedule:
     # R134：**nightly 而不是 monthly** —— 月度采样对偶发 flake 几乎没有诊断价值（月度一年仅 12 个样本、
     # 且大概率错过复发窗口）；nightly 一年 365 个样本，且不阻断合并 + 只在 schedule 触发 ⇒ 约 20 分钟/天，可接受。
@@ -452,6 +452,9 @@ jobs:
       # 「down() 写了但从没在日常 CI 跑过」的防复发缺口（R433 发现）。
       # revert 掉最新迁移后立即 re-run 恢复：job 结束时 DB 状态与全链一致；
       # 本 job 之后无依赖 DB 的 step（typecheck 在前、不依赖 DB）。
+      # ⚠️ 单步 revert **只覆盖最新一条**（当前 0207）。同批新增的非最新迁移
+      # （如 0206 的回填 + partial unique index down）或事后被修改的旧 down
+      # 永远轮不到 ⇒ 由下方 nightly 的「revert ALL」步补齐，PR/push 保持秒级。
       # ① 迁移链 ↔ 实体定义漂移检查（migration:generate 必须产出空迁移，
       #    否则说明实体与迁移链脱节——历史真机轮抓过迁移链断裂，此为防复发闸）
       #    仍保持 schedule only（下方 if 不动）：秒级之外的漂移检查按每日 schedule 跑。
@@ -505,6 +508,29 @@ jobs:
             || { echo "::error::revert did not execute a reverse SQL side effect (down() may be a no-op)"; exit 1; }
           npm run migration:run
           echo "revert + re-run OK：down 路径可达且有副作用"
+      - name: QA-08 drill — revert ALL migrations then re-run (schedule only)
+        # 单步 revert 只跑最新一条 down；本步在 nightly 逐条 revert 到零，
+        # 再一次性 run 回全链，确保**每一个** migration 的 down() 都被真实执行
+        # （0206 这类同批新增但非最新的回填/部分唯一索引迁移由此被覆盖）。
+        # 只在 schedule 跑：空库上逐条 revert 约分钟级，不拖慢 PR/push。
+        if: github.event_name == 'schedule'
+        working-directory: apps/admin-api
+        run: |
+          total=$(find src/migrations -maxdepth 1 -name '*.ts' \
+            ! -name '*.spec.ts' ! -name '*.d.ts' ! -name 'Qa08DriftCheck*' \
+            | wc -l | tr -d ' ')
+          echo "QA-08 revert-all: $total migrations"
+          [ "$total" -gt 1 ] \
+            || { echo "::error::migration 扫描面塌方（$total）—— 拒绝把 0/1 条当全量演练"; exit 1; }
+          for i in $(seq 1 "$total"); do
+            out=$(npm run migration:revert 2>&1) \
+              || { echo "$out"; echo "::error::revert #$i failed"; exit 1; }
+            plain=$(printf '%s\n' "$out" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
+            printf '%s' "$plain" | grep -qE 'DELETE FROM "migrations"' \
+              || { echo "::error::revert #$i did not delete a migration record (down() may be a no-op)"; exit 1; }
+          done
+          npm run migration:run
+          echo "revert-all + re-run OK：$total 个 down() 全部真实执行，DB 恢复全链"
 
   # ── 依赖安全审计：prod 依赖链 moderate 及以上红灯（SEC-06）────────
   # ① 门槛从 high 升到 moderate：moderate 已是可利用 DoS 级（如
