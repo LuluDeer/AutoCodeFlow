@@ -6,7 +6,7 @@
  *  3. 会话列表渲染设备摘要/当前标记 + 吊销按钮/吊销其他按钮接线。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SecuritySettings, { summarizeUserAgent } from '../pages/settings/SecuritySettings';
 import { authApi } from '../api/auth';
@@ -41,6 +41,15 @@ if (!window.matchMedia) {
     addListener: () => {}, removeListener: () => {},
     addEventListener: () => {}, removeEventListener: () => {},
     dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const originalMatchMedia = window.matchMedia;
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
 
@@ -88,6 +97,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.matchMedia = originalMatchMedia;
 });
 
 describe('SEC-03 summarizeUserAgent（设备摘要纯函数）', () => {
@@ -218,5 +228,13 @@ describe('SEC-03 会话列表', () => {
     fireEvent.click(screen.getByRole('button', { name: '验证并开启' }));
     await waitFor(() => expect(authApi.totpEnable).toHaveBeenCalledWith('287082'));
     expect(await screen.findByText('动态码错误')).toBeTruthy();
+  });
+
+  it('移动端渲染会话卡片列表而非桌面表格', async () => {
+    setViewportMobile(true);
+    renderSecurity();
+    const list = await screen.findByTestId('security-sessions-mobile-list');
+    expect(await within(list).findByText('Chrome · Windows')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

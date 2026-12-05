@@ -26,6 +26,8 @@ import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import SessionsMobileList from './SessionsMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   PASSWORD_MIN_LENGTH,
   PASSWORD_RULE_DIGIT,
@@ -367,6 +369,7 @@ export function PasswordCard() {
  */
 export function SessionsCard() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   // F-15（DEEP_REVIEW 0ef3bbe）：设备图标次要色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   const qc = useQueryClient();
@@ -502,17 +505,26 @@ export function SessionsCard() {
           onRetry={() => { void refetch(); }}
         />
       ) : (
-        <Table
-          loading={isLoading}
-          dataSource={sessions ?? []}
-          rowKey="id"
-          columns={cols}
-          size="small"
-          // UI 打磨：设备列改为弹性（最小 240），其余定宽合计 508 → 748，窄屏防溢出
-          scroll={{ x: 748 }}
-          pagination={false}
-          locale={{ emptyText: t('security.session.empty') }}
-        />
+        isMobile ? (
+          <SessionsMobileList
+            rows={sessions ?? []}
+            columns={cols}
+            loading={isLoading}
+            emptyText={t('security.session.empty')}
+          />
+        ) : (
+          <Table
+            loading={isLoading}
+            dataSource={sessions ?? []}
+            rowKey="id"
+            columns={cols}
+            size="small"
+            // UI 打磨：设备列改为弹性（最小 240），其余定宽合计 508 → 748，窄屏防溢出
+            scroll={{ x: 748 }}
+            pagination={false}
+            locale={{ emptyText: t('security.session.empty') }}
+          />
+        )
       )}
       <Descriptions column={1} size="small" style={{ marginTop: 12 }}>
         <Descriptions.Item label={t('security.session.noteLabel')}>
