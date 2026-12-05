@@ -51,6 +51,7 @@ import AppDeploymentPage from './AppDeploymentPage';
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
 import TasksTab from './application-detail/TasksTab';
 import DeploymentEventsMobileList from './application-detail/DeploymentEventsMobileList';
+import VersionHistoryMobileList from './application-detail/VersionHistoryMobileList';
 import { useDeployModalData } from './application-detail/useDeployModalData';
 // R7/task-32：AI 子域提到页面级（依赖路由 id + 序号守卫），Tab 退化为渲染面。
 import { useAppHealthAnalysis, type AppHealthAnalysisResource } from './application-detail/useAppHealthAnalysis';
@@ -688,6 +689,7 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
   const { records, loading, loadError, fetchVersions } = resource;
   const isAdmin = useIsAdmin();
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   // ── R1 §4.2「下发到设备」弹窗状态 ───────────────────────────────────
   // R171：数据装载 + **序号守卫**抽进 useDeployModalData（便于对守卫本身写竞态测试，
@@ -777,6 +779,112 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
     }
   };
 
+  const versionColumns: ColumnsType<VersionRecord> = [
+    {
+      title: t('appDetail.col.version'), dataIndex: 'version', width: 140,
+      render: (v: string | null, r: VersionRecord) => (
+        <Space size={4}>
+          {v ? <Tag color="blue">{v}</Tag> : <Tag>{t('appDetail.unknown')}</Tag>}
+          {(r.deployCount ?? 1) > 1 && (
+            <Tooltip title={t('appDetail.deployedTimes', { count: r.deployCount })}>
+              <Tag color="default" style={{ fontSize: 11 }}>{t('appDetail.times', { count: r.deployCount })}</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
+    },
+    { title: t('appDetail.col.commit'), dataIndex: 'commit', width: 100, render: (v: string | null) => v ? <Text code>{v.slice(0, 8)}</Text> : '—' },
+    {
+      title: t('appDetail.history.col.status'), dataIndex: 'status', width: 116,
+      render: (v: string) => (
+        // UX-06：状态列此前渲染裸枚举（released / deploying / failed…）。
+        <Tag color={{ released: 'green', running: 'green', stopped: 'default', failed: 'red', deploying: 'blue' }[v] || 'default'}>
+          {releaseStatusLabel(v, t) || '—'}
+        </Tag>
+      ),
+    },
+    {
+      title: t('appDetail.col.executor'),
+      dataIndex: 'executorAddress',
+      ellipsis: true,
+      // 用户报障（中台看不出是哪个执行器）：与 ReleasesTab 同口径——解析
+      // 可读名，解析不到如实回落地址。
+      render: (v: string | null) => {
+        const name = nameOf({ executorAddress: v });
+        if (!name) return v || '—';
+        return (
+          <Tooltip title={v ?? undefined}>
+            <span>{name}</span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: t('appDetail.col.deployedAt'), dataIndex: 'deployedAt', width: 170,
+      render: (_: string | null, r: VersionRecord) => {
+        const deployedAt = r.createdAt ?? r.deployedAt;
+        return deployedAt ? formatDateTime(deployedAt) : '—';
+      },
+    },
+    {
+      title: t('appDetail.col.actions'), width: 176, align: 'center' as const,
+      // P3-6（UI 审计）：1280px 视口下列头「Actions」折行——表头单元格
+      // 禁止换行（列宽 176 足够容纳单行标题与两枚动作按钮）。
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }),
+      render: (_: unknown, record: VersionRecord) => {
+        const currentRecord =
+          records.find(r => r.version === app.version && (!app.gitCommit || !r.commit || r.commit === app.gitCommit)) ??
+          records.find(r => r.version === app.version);
+        const key = getVersionKey(record);
+        const isCurrent = currentRecord && getVersionKey(currentRecord) === key;
+        // P1-14：旧判据 `!!record.id && record.status !== 'released'` 对 legacy
+        // 行（id 恒为 null）永远 false——即使该行 failed/deploying 也能点回滚，
+        // 与后端 legacy 路径的守卫（无 deployedVersion 则 400）脱节。
+        // 对齐后端：仅已发布版本可操作；legacy 行无版本快照 id，两个新动作
+        // 均不支持（旧 rollback alias 仍可在服务端处理，UI 不再暴露）。
+        const notReleased = record.id
+          ? record.status !== 'released'
+          : !record.version || ['failed', 'deploying', 'upgrading', 'pending'].includes(record.status);
+        const hasSnapshot = !!record.id;
+        const disabled = !hasSnapshot || notReleased || !isAdmin;
+        const tooltip = !hasSnapshot
+          ? t('appDetail.history.noSnapshot')
+          : notReleased
+            ? t('appDetail.history.actionReleasedOnly')
+            : !isAdmin
+              ? t('appDetail.history.actionAdminOnly')
+              : undefined;
+        if (isCurrent) return <Tag color="green">{t('appDetail.history.currentVersion')}</Tag>;
+        // R1 §4.2：安全动作（设为当前版本，默认色）+ 危险动作（下发到设备，
+        // danger 色）分立，恢复记录面不再隐式重启全部实例。
+        return (
+          <Space size={4}>
+            <Tooltip title={tooltip}>
+              <Button
+                size="small"
+                disabled={disabled}
+                loading={settingKey === key}
+                onClick={() => hasSnapshot && handleSetCurrent(key, record)}
+              >
+                {t('appDetail.history.setCurrent')}
+              </Button>
+            </Tooltip>
+            <Tooltip title={tooltip}>
+              <Button
+                size="small"
+                danger
+                disabled={disabled}
+                onClick={() => hasSnapshot && openDeployModal(record)}
+              >
+                {t('appDetail.history.deploy')}
+              </Button>
+            </Tooltip>
+          </Space>
+        );
+      },
+    },
+  ];
+
   return (
     <Card variant="borderless" extra={<Button icon={<ReloadOutlined />} size="small" onClick={fetchVersions}>{t('appDetail.refresh')}</Button>}>
       {loadError ? (
@@ -786,114 +894,17 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
           onRetry={fetchVersions}
           title={t('appDetail.history.loadFail')}
         />
+      ) : isMobile ? (
+        <VersionHistoryMobileList
+          records={records}
+          columns={versionColumns}
+          loading={loading}
+          emptyText={t('appDetail.history.empty')}
+        />
       ) : (
       <Table<VersionRecord>
         rowKey={(record) => getVersionKey(record)}
-        columns={[
-          {
-            title: t('appDetail.col.version'), dataIndex: 'version', width: 140,
-            render: (v: string | null, r: VersionRecord) => (
-              <Space size={4}>
-                {v ? <Tag color="blue">{v}</Tag> : <Tag>{t('appDetail.unknown')}</Tag>}
-                {(r.deployCount ?? 1) > 1 && (
-                  <Tooltip title={t('appDetail.deployedTimes', { count: r.deployCount })}>
-                    <Tag color="default" style={{ fontSize: 11 }}>{t('appDetail.times', { count: r.deployCount })}</Tag>
-                  </Tooltip>
-                )}
-              </Space>
-            ),
-          },
-          { title: t('appDetail.col.commit'), dataIndex: 'commit', width: 100, render: (v: string | null) => v ? <Text code>{v.slice(0, 8)}</Text> : '—' },
-          {
-            title: t('appDetail.history.col.status'), dataIndex: 'status', width: 116,
-            render: (v: string) => (
-              // UX-06：状态列此前渲染裸枚举（released / deploying / failed…）。
-              <Tag color={{ released: 'green', running: 'green', stopped: 'default', failed: 'red', deploying: 'blue' }[v] || 'default'}>
-                {releaseStatusLabel(v, t) || '—'}
-              </Tag>
-            ),
-          },
-          {
-            title: t('appDetail.col.executor'),
-            dataIndex: 'executorAddress',
-            ellipsis: true,
-            // 用户报障（中台看不出是哪个执行器）：与 ReleasesTab 同口径——解析
-            // 可读名，解析不到如实回落地址。
-            render: (v: string | null) => {
-              const name = nameOf({ executorAddress: v });
-              if (!name) return v || '—';
-              return (
-                <Tooltip title={v ?? undefined}>
-                  <span>{name}</span>
-                </Tooltip>
-              );
-            },
-          },
-          {
-            title: t('appDetail.col.deployedAt'), dataIndex: 'deployedAt', width: 170,
-            render: (_: string | null, r: VersionRecord) => {
-              const deployedAt = r.createdAt ?? r.deployedAt;
-              return deployedAt ? formatDateTime(deployedAt) : '—';
-            },
-          },
-          {
-            title: t('appDetail.col.actions'), width: 176, align: 'center' as const,
-            // P3-6（UI 审计）：1280px 视口下列头「Actions」折行——表头单元格
-            // 禁止换行（列宽 176 足够容纳单行标题与两枚动作按钮）。
-            onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }),
-            render: (_: unknown, record: VersionRecord) => {
-              const currentRecord =
-                records.find(r => r.version === app.version && (!app.gitCommit || !r.commit || r.commit === app.gitCommit)) ??
-                records.find(r => r.version === app.version);
-              const key = getVersionKey(record);
-              const isCurrent = currentRecord && getVersionKey(currentRecord) === key;
-              // P1-14：旧判据 `!!record.id && record.status !== 'released'` 对 legacy
-              // 行（id 恒为 null）永远 false——即使该行 failed/deploying 也能点回滚，
-              // 与后端 legacy 路径的守卫（无 deployedVersion 则 400）脱节。
-              // 对齐后端：仅已发布版本可操作；legacy 行无版本快照 id，两个新动作
-              // 均不支持（旧 rollback alias 仍可在服务端处理，UI 不再暴露）。
-              const notReleased = record.id
-                ? record.status !== 'released'
-                : !record.version || ['failed', 'deploying', 'upgrading', 'pending'].includes(record.status);
-              const hasSnapshot = !!record.id;
-              const disabled = !hasSnapshot || notReleased || !isAdmin;
-              const tooltip = !hasSnapshot
-                ? t('appDetail.history.noSnapshot')
-                : notReleased
-                  ? t('appDetail.history.actionReleasedOnly')
-                  : !isAdmin
-                    ? t('appDetail.history.actionAdminOnly')
-                    : undefined;
-              if (isCurrent) return <Tag color="green">{t('appDetail.history.currentVersion')}</Tag>;
-              // R1 §4.2：安全动作（设为当前版本，默认色）+ 危险动作（下发到设备，
-              // danger 色）分立，恢复记录面不再隐式重启全部实例。
-              return (
-                <Space size={4}>
-                  <Tooltip title={tooltip}>
-                    <Button
-                      size="small"
-                      disabled={disabled}
-                      loading={settingKey === key}
-                      onClick={() => hasSnapshot && handleSetCurrent(key, record)}
-                    >
-                      {t('appDetail.history.setCurrent')}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title={tooltip}>
-                    <Button
-                      size="small"
-                      danger
-                      disabled={disabled}
-                      onClick={() => hasSnapshot && openDeployModal(record)}
-                    >
-                      {t('appDetail.history.deploy')}
-                    </Button>
-                  </Tooltip>
-                </Space>
-              );
-            },
-          },
-        ]}
+        columns={versionColumns}
         dataSource={records}
         loading={loading} size="small"
         // UI 打磨：固定列合计 590 + 双动作列 176 + executor 弹性列最小宽，补 scroll.x 防窄屏挤压

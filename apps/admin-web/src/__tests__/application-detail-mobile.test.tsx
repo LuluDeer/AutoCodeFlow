@@ -123,6 +123,19 @@ const eventFixture = {
   createdAt: '2026-09-07T08:00:00Z',
 };
 
+/** 非当前版本行（1.1.0 ≠ app.version 1.2.0）⇒ 操作列渲染两枚可用按钮。 */
+const versionFixture = {
+  id: 'ver-1',
+  deploymentId: 'dep-1',
+  version: '1.1.0',
+  commit: 'abcdef1234567890',
+  status: 'released',
+  deployedAt: '2026-09-05T08:00:00Z',
+  createdAt: '2026-09-05T08:00:00Z',
+  executorAddress: '10.0.0.1:3001',
+  deployCount: 1,
+};
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={['/applications/app-1']}>
@@ -140,6 +153,12 @@ function renderPage() {
 async function openTasksTab() {
   await screen.findAllByText('demo-app');
   fireEvent.click(screen.getByText('关联任务'));
+}
+
+/** 打开「版本历史」Tab（antd Tabs 懒挂载，点击后才渲染 VersionHistoryTab）。 */
+async function openVersionsTab() {
+  await screen.findAllByText('demo-app');
+  fireEvent.click(screen.getByText('版本历史'));
 }
 
 beforeEach(() => {
@@ -228,5 +247,25 @@ describe('ApplicationDetailPage 关联任务 · 移动端卡片（≤768px）', 
     const list = await screen.findByTestId('deployment-events-mobile-list');
     expect(within(list).getByText('1.2.0')).toBeTruthy();
     expect(within(list).getByText('root')).toBeTruthy();
+  });
+
+  it('移动版本历史：渲染卡片列表、版本 Tab 下无 .ant-table，版本/状态/操作按钮可见', async () => {
+    setViewportMobile(true);
+    mockedApps.getVersionHistory.mockResolvedValue([versionFixture] as never);
+    renderPage();
+    await openVersionsTab();
+
+    const list = await screen.findByTestId('app-detail-versions-mobile-list');
+    // 反证：旧代码（无 isMobile 分支）在版本 Tab 下仍渲染桌面 Table（scroll.x=880），
+    // 且不存在 app-detail-versions-mobile-list —— 第一条断言即失败，.ant-table 也会存在。
+    expect(document.querySelector('.ant-table')).toBeNull();
+
+    // 版本列 render：1.1.0 版本 Tag（等待数据落地，避免命中加载骨架）。
+    expect(await within(list).findByText('1.1.0')).toBeTruthy();
+    // 状态列 render：released → 「已发布」Tag（releaseStatusLabel）。
+    expect(within(list).getByText('已发布')).toBeTruthy();
+    // 操作列 render：设为当前版本 / 下发到设备 两枚按钮（非当前版本行）。
+    expect(within(list).getByRole('button', { name: '设为当前版本' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: '下发到设备' })).toBeTruthy();
   });
 });
