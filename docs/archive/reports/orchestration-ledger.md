@@ -978,6 +978,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 61 — 2026-12-05（版本追溯移动卡片深链高亮）
+
+- 输入：R60 移动版本卡片无桌面 onRow 的深链 id/高亮语义。
+- 结果（Round 61 收口，1 个代码提交 `dbc8c6a2`）：
+  - ReleasesMobileList 接收 hitKey/highlightBg，Card 复用 deployRowProps 的 id/class/style；ReleasesTab 传 hitKey + token.colorWarningBg。
+- **验证**：application-detail-mobile 7 passed；tsc/size 绿；全量 admin-web **492 files / 3,835 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 62）：
+  - 移动卡片未做自动滚动定位（依赖页面层 id）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

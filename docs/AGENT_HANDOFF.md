@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 41 轮 · 版本追溯移动卡片深链高亮）
+
+**为什么是这一轮**：R40 的移动版本卡片已展示完整版本信息，但桌面 `ReleasesTab` 的 `onRow` 会把深链命中的版本行挂 `id`/class/背景高亮并滚动定位；移动卡片此前没有对等语义，深链打开时用户不知道定位到哪一行。
+
+**功能（`dbc8c6a2`）**
+- `ReleasesMobileList` 增加可选 `hitKey` / `highlightBg`：
+  - 每张 Card 通过 `deployRowProps(row, hitKey, highlightBg)` 复用桌面的 `id`、`deploy-hit` class 与背景高亮；
+  - 未命中时为空对象，不影响普通卡片。
+- `ReleasesTab` 传入当前 `hitKey` 与 `token.colorWarningBg`；桌面 Table 的 `onRow` 原样保留。
+- `tsc -b` exit 0；`check-size-caps` exit 0。
+
+**验证**
+- `application-detail-mobile.test.tsx` **7 passed**（上一轮用例仍全绿）；`tsc`/size 通过。
+- admin-web 全量 vitest：**492 files / 3,835 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动卡片未做自动滚动定位（桌面只挂 id，`scrollToSectionWhenReady` 仍按 id 工作；实际滚动在页面层）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **112 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 40 轮 · 应用详情版本追溯移动卡片）
 
 **为什么是这一轮**：R39 完成版本历史后，版本追溯（ReleasesTab）的版本表仍是 `scroll.x=1130` 桌面 Table；390 下版本/部署状态/执行器/设备/操作者大面积横向滚动。该表只读，适合卡片化。
