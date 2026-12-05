@@ -298,6 +298,12 @@ export default function LoginPage() {
                 htmlType="submit"
                 block
                 loading={loading}
+                // A11Y（本轮审计）：antd v6 的 loading 只加转圈图标 + 吞掉点击，
+                // 既不下发原生 disabled，也不带 aria-busy/aria-disabled——读屏
+                // 用户在请求在途时点按按钮得不到任何「忙/不可提交」提示。这里
+                // 显式挂 aria-busy，让 AT 播报忙碌态（不移除 Tab 焦点，避免
+                // 焦点丢失；antd 已确保 loading 期间不会重复提交）。
+                aria-busy={loading}
                 style={{
                   height: 44,
                   borderRadius: 10,
