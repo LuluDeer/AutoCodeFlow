@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 99 轮 · 审批态 UX bug + SDK 文档真实性）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| deleted task 语义审计 | `audit-deleted-task`：**读面不可达、零改动** —— 软删同时写 status=DELETED + deletedAt，TypeORM 自动过滤 + `findOne` 显式 Not(DELETED) + 前端不发 status=deleted；404 空态已有 spec 钉住 | 无 |
+| 跨页状态文案审计 | `audit-status-wording`：4 组对照，**3 组有意差异不改**（succeeded/waiting_input 场景不同、审批单长文案被 spec 钉住），**1 组真实 UX bug 已修** —— Workbench 把 `awaiting_approval` 工具状态误显示「进行中/Running」，而实际是被审批闸门挡住未执行 | shell 2 键 + statusLabel + 反证（12 passed） |
+| SDK 文档真实性审计 | `audit-sdk-docs-fresh`：抽查 8 工具/命令，**2 处漂移已修** —— mcp-server.md 漏 `get_execution_logs.level`（R9 加入从未同步）、Node SDK failureReason 仍称「薄客户端」（实现已白名单早拒抛 TypeError） | 2 docs 文件 |
+
+**集成（lead 亲自处理）**
+- 状态文案 agent 把新键落 shell（Workbench 属 entry 静态图）而非 shared——吸取上轮 shared→shell 迁移教训，本轮无 i18n-route-units 失败；全量 admin-web **498 files / 3,887 passed** 一次通过。
+- **验证终态**：完整守卫 **146/146 全绿**；coverage 4 端绿；19×2 烟测 exit 0；docs/mcp-doc-params/sdk-docs-truthfulness/i18n/size/STC 全绿。
+- 3 agent 中 1 个「读面已过滤、零改动」、2 个发现真实缺陷并修复。
+
+**没做/留给下一轮**
+- 软删失败中间态（status=deleted 但 deletedAt=NULL，代码标注「需人工核对」）可被 `?status=deleted` 返回——详情仍 404、UI 不发该查询，故不可达，但属真实数据一致性缺口。
+- 跨页同义词差异（succeeded/waiting_input）若产品要求全平台单一词表需拍板；session 层 waiting_approval→Pending 与 AgentSessionsPage Awaiting approval 未对齐。
+- SDK 文档残留：mcp-server.md 工具表简写（compare_task_versions 两版本 ID/list_executions pageSize）、两处 `get_execution` 仍写返回日志（R112 已剥离）——无机器守卫覆盖。
+- 本地 `develop` 领先 `origin/develop` **221 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 97 轮 · 状态标签裸 token + 两包 C0 收敛 + DTO 22 字段）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

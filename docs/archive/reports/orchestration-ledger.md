@@ -1443,6 +1443,16 @@
   - tasks.status.deleted 无前端标签；跨页文案措辞差异；
   - C0 判据跨包三份（各包内单一）；本地 develop 未 push。
 
+### Round 119 — 2026-12-05（审批态 UX bug + SDK 文档真实性）
+
+- 输入：3 个并行 agent（deleted task / 跨页文案 / SDK 文档）。
+  - `audit-deleted-task`：软删读面不可达（status+deletedAt 双标记+TypeORM 过滤+404）→ 零改动。
+  - `audit-status-wording`：4 组对照，3 组有意差异不改，1 组真实 UX bug（awaiting_approval 误显示「进行中」）修 + 反证（12 passed）。
+  - `audit-sdk-docs-fresh`：8 工具抽查，2 处漂移修（get_execution_logs level、Node failureReason 白名单）。
+- 集成：状态文案 agent 新键落 shell（吸取上轮 shared→shell 迁移教训），全量一次绿。
+- **验证终态**：guard 146/146；admin-web 498 files/3887 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/sdk/i18n/size/STC 绿。
+- 本轮未收口（进 Round 119）：软删中间态数据一致性缺口；跨页同义词待产品拍板；SDK 文档简写残留；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
