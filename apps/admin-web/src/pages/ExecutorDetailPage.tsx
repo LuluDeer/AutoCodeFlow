@@ -426,7 +426,7 @@ export default function ExecutorDetailPage() {
   type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
   const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string }> => ({
     pending:   { badge: 'default',    label: t('executorDetail.status.pending') },
-    running:   { badge: 'processing', label: t('executorDetail.status.running') },
+    running:   { badge: 'processing', label: t('executorDetail.status.running') }, waiting:  { badge: 'warning',    label: t('execs.status.waiting') },
     success:   { badge: 'success',    label: t('executorDetail.status.success') },
     failed:    { badge: 'error',      label: t('executorDetail.status.failed') },
     timeout:   { badge: 'warning',    label: t('executorDetail.status.timeout') },

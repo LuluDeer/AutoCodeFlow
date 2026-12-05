@@ -11,6 +11,9 @@ import { formatDurationShort, formatDateTime } from '../utils/timeFormat';
 // python_task_multiversion（P2-3）：failureReason 行与 Dashboard 共用标签映射，
 // 不再走通用格式化器露出 interpreter_unavailable 这类裸枚举。
 import { failureReasonLabel } from '../utils/failure-reason-label';
+// ENUM-CONTRACT：状态色只认 utils/status-color 的唯一事实源（含后端
+// ExecutionStatus.WAITING），不再在本组件复刻 ternary —— 后端加值不会再漏改这里。
+import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 
 const { Text } = Typography;
 
@@ -105,7 +108,7 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
         render: (_: unknown, record: { metric: string; key: string }) => {
           const val = exec?.[record.key as keyof TaskExecution];
           if (record.key === 'status') {
-            const color = val === 'success' ? 'green' : val === 'failed' ? 'red' : 'default';
+            const color = EXECUTION_TAG_COLOR[String(val)] ?? 'default';
             return <Tag color={color}>{String(val ?? '—')}</Tag>;
           }
           // P2-3：失败分类显示本地化标签（未知值在 failureReasonLabel 内回退原 token），
@@ -237,7 +240,7 @@ export default function ExecutionCompare({ executions }: ExecutionCompareProps) 
   const columns = [
     { title: t('execCompare.table.id'), dataIndex: 'id', key: 'id', width: 280, render: (v: string) => <Text copyable={{ text: v }}>{v.slice(0, 8)}...</Text> },
     { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => {
-      const color = v === 'success' ? 'green' : v === 'failed' ? 'red' : v === 'running' ? 'blue' : 'default';
+      const color = EXECUTION_TAG_COLOR[v] ?? 'default';
       return <Tag color={color}>{v}</Tag>;
     }},
     { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType' },

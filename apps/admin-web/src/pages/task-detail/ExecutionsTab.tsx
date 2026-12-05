@@ -79,7 +79,7 @@ const { Text } = Typography;
 
 /** 执行状态 → 本地化文案（页面原 `STATUS_LABEL`，随列定义一并外提）。 */
 const STATUS_LABEL = (t: (k: string) => string): Record<string, string> => ({
-  pending: t('taskDetail.status.pending'), running: t('taskDetail.status.running'), success: t('taskDetail.status.success'),
+  pending: t('taskDetail.status.pending'), running: t('taskDetail.status.running'), waiting: t('execs.status.waiting'), success: t('taskDetail.status.success'),
   failed: t('taskDetail.status.failed'), timeout: t('taskDetail.status.timeout'), killed: t('taskDetail.status.killed'), cancelled: t('taskDetail.status.cancelled'),
 });
 
