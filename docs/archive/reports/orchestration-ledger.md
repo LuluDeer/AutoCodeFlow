@@ -956,6 +956,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 59 — 2026-12-05（应用详情版本历史移动卡片）
+
+- 输入：`VersionHistoryTab` 桌面 Table scroll.x=880，390 横向滚动。
+- 结果（Round 59 收口，1 个代码提交 `e2f43c78`）：
+  - 新增 `VersionHistoryMobileList`（复用 versionColumns.render），页面内分支保留 VersionHistoryTab 本体；桌面 Table 原样。
+- **验证**：application-detail-mobile 6 passed；相关 8 files/53 tests；ApplicationDetailPage 1325/258 低于 1376/330；size 绿；全量 admin-web **492 files / 3,834 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 60）：
+  - Releases 版本表仍桌面 Table；移动版本列表未分页；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
