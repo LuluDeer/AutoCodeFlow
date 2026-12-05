@@ -31,7 +31,7 @@
 **没做/留给下一轮**
 - 软删失败中间态（status=deleted 但 deletedAt=NULL，代码标注「需人工核对」）可被 `?status=deleted` 返回——详情仍 404、UI 不发该查询，故不可达，但属真实数据一致性缺口。
 - 跨页同义词差异（succeeded/waiting_input）若产品要求全平台单一词表需拍板；session 层 waiting_approval→Pending 与 AgentSessionsPage Awaiting approval 未对齐。
-- SDK 文档残留：mcp-server.md 工具表简写（compare_task_versions 两版本 ID/list_executions pageSize）、两处 `get_execution` 仍写返回日志（R112 已剥离）——无机器守卫覆盖。
+- SDK 文档残留：参数列无机器守卫覆盖（本轮已手工修正 compare_task_versions/list_executions 参数列、get_execution 语义列；写面语义列仍无自动核对）。
 - 本地 `develop` 领先 `origin/develop` **221 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
 
 ## 本次交接（2026-12-05 第 97 轮 · 状态标签裸 token + 两包 C0 收敛 + DTO 22 字段）

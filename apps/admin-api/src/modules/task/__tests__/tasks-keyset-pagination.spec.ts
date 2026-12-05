@@ -472,6 +472,57 @@ describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
       expect(res.items).toHaveLength(4);
     });
 
+    it("软删中间态（status=deleted + deletedAt=NULL）在 OFFSET / keyset 两条读面都取不到", async () => {
+      // 构造 remove() 两步之间可能残留的中间态行：status 已写为 deleted，
+      // deletedAt 仍为空。本假仓库不建模 deletedAt，故任何 DELETED 行即等价于
+      // 该中间态——TypeORM 自动软删过滤只挡 deletedAt 非空，必须靠显式
+      // status != DELETED 兜底。
+      const ghost: Row = {
+        id: "ghost-deleted-0000-4000-8000-000000000000",
+        name: "ghost-deleted",
+        status: TaskStatus.DELETED,
+        runtime: TaskRuntime.PYTHON,
+        applicationId: null,
+        projectId: null,
+        description: null,
+        secrets: null,
+        createdAt: SAME_INSTANT,
+      };
+      rowset = [...makeRows(), ghost];
+      await build();
+
+      // 不带显式 status：两条分支都靠 Not(DELETED) 基线挡住中间态
+      const offset: any = await service.findAll({ page: 1, pageSize: 20 });
+      expect(offset.total).toBe(9);
+      expect(offset.items.map((r: Row) => r.id)).not.toContain(ghost.id);
+
+      const keyset: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        cursor: "",
+      });
+      expect(keyset.total).toBe(9);
+      expect(keyset.items.map((r: Row) => r.id)).not.toContain(ghost.id);
+
+      // 显式 ?status=deleted：读面兜底退化为安全空集，中间态行同样取不到
+      const offsetDeleted: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        status: TaskStatus.DELETED,
+      });
+      expect(offsetDeleted.total).toBe(0);
+      expect(offsetDeleted.items).toHaveLength(0);
+
+      const keysetDeleted: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        cursor: "",
+        status: TaskStatus.DELETED,
+      });
+      expect(keysetDeleted.total).toBe(0);
+      expect(keysetDeleted.items).toHaveLength(0);
+    });
+
     it("q 关键字过滤在 keyset 分支同样生效（数组 where 经 qb.where 传入后未被游标条件覆盖）", async () => {
       const res: any = await service.findAll({
         page: 1,

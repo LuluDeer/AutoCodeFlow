@@ -891,6 +891,45 @@ describe("TaskService (__tests__)", () => {
         NotFoundException,
       );
     });
+
+    it("读面兜底：status=DELETED + deletedAt=NULL 的中间态行在详情读面取不到（404）", async () => {
+      // 构造 remove() 两步之间可能残留的中间态：status 已写为 deleted，
+      // deletedAt 仍为空——TypeORM 的自动软删过滤此时挡不住它，只能靠
+      // 显式 status: Not(DELETED) 兜底。
+      const intermediate = {
+        id: "intermediate-deleted",
+        name: "half-deleted",
+        status: TaskStatus.DELETED,
+        deletedAt: null,
+      };
+      // 模拟 Repository.findOne：显式 Not(DELETED) 先排除该行。
+      taskRepo.findOne.mockImplementation(async (opts: any) => {
+        const op = opts?.where?.status;
+        if (
+          op &&
+          typeof op === "object" &&
+          op.type === "not" &&
+          op.value === TaskStatus.DELETED
+        ) {
+          return null;
+        }
+        return intermediate;
+      });
+
+      await expect(service.findOne(intermediate.id)).rejects.toThrow(
+        NotFoundException,
+      );
+      // 详情读面必须始终带 status != DELETED 兜底（不依赖 deletedAt）。
+      expect(taskRepo.findOne).toHaveBeenCalledWith({
+        where: {
+          id: intermediate.id,
+          status: expect.objectContaining({
+            type: "not",
+            value: TaskStatus.DELETED,
+          }),
+        },
+      });
+    });
   });
 
   describe("findAll", () => {
@@ -1197,6 +1236,40 @@ describe("TaskService (__tests__)", () => {
       expect(taskQb.orderBy).toHaveBeenCalledWith("task.name", "ASC");
       expect(taskQb.skip).toHaveBeenCalledWith(5);
       expect(taskQb.take).toHaveBeenCalledWith(5);
+    });
+
+    describe("软删中间态读面兜底（status=DELETED + deletedAt=NULL 不外泄）", () => {
+      it("OFFSET 分支：?status=deleted 不得用精确等值命中中间态行", async () => {
+        taskRepo.findAndCount.mockResolvedValue([[], 0]);
+        await service.findAll({
+          page: 1,
+          pageSize: 10,
+          status: TaskStatus.DELETED,
+        } as any);
+        const { where } = taskRepo.findAndCount.mock.calls[0][0];
+        // status 是非空列，IsNull() 恒不命中 ⇒ 中间态行进不了结果集与 total
+        expect(where.status).toEqual(
+          expect.objectContaining({ type: "isNull" }),
+        );
+      });
+
+      it("lastStatus 分支：显式 status=deleted 走恒假谓词，不得精确等值命中", async () => {
+        const { taskQb } = stubLastStatusQb();
+        await service.findAll({
+          page: 1,
+          pageSize: 10,
+          lastStatus: "success",
+          status: TaskStatus.DELETED,
+        } as any);
+        expect(taskQb.where).not.toHaveBeenCalledWith(
+          "task.status = :__status",
+          { __status: TaskStatus.DELETED },
+        );
+        expect(taskQb.where).toHaveBeenCalledWith(
+          "task.status = :__deleted AND task.status != :__deleted",
+          { __deleted: TaskStatus.DELETED },
+        );
+      });
     });
 
     it("P2-18 沿革：fields=lastStatus（幽灵列）现在直接 400", async () => {

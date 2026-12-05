@@ -101,8 +101,8 @@ acf config show                                    # 打印配置文件路径
 
 | 工具 | 参数概要 | 语义（→ REST 端点） |
 |---|---|---|
-| list_executions | taskId?, status?, 分页 | 执行列表（GET /tasks/executions/all） |
-| get_execution | executionId | 执行详情+日志+AI 分析（GET /tasks/executions/:execId） |
+| list_executions | taskId?, status?, page?, pageSize? | 执行列表（GET /tasks/executions/all） |
+| get_execution | executionId | 执行详情 + AI 分析（若有）；日志已剥离（logsStripped），用 get_execution_logs 分页（GET /tasks/executions/:execId） |
 | analyze_execution | taskId, executionId | AI 根因分析（POST …/analyze） |
 | get_execution_stats | taskId | 成功率/均时长/近 20 次（GET /tasks/:id/stats） |
 | suggest_schedule | taskId | AI 建议 cron（POST /tasks/:id/suggest-schedule） |

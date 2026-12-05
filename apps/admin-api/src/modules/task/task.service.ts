@@ -1944,8 +1944,9 @@ export class TaskService implements OnModuleInit {
    * 变更（例如新加一个 `triggerType` 过滤）都必须记得改三遍——漏一处就是"某个
    * 端点悄悄不过滤"，而这类缺陷在 mock 掉 API 层的单测里全是绿的。故只留一份。
    *
-   * 语义（与提取前逐字节一致）：
-   *   · 基线 `status != DELETED`；显式 `p.status` 精确等值**替换**基线；
+   * 语义：
+   *   · 基线 `status != DELETED`；显式 `p.status`（除 `DELETED` 外）精确等值
+   *     **替换**基线；显式 `status=DELETED` 走"恒不命中"谓词——见方法内注；
    *   · `q`（name OR description）走**数组 where**（TypeORM 数组 = 元素间 OR、
    *     元素内 AND）；无 q 时保持单对象 where，既有路径逐字节不变。
    *     NETOPT-3⑤：ILIKE 的 `_`/`%` 一律转义按字面量匹配。
@@ -1960,7 +1961,17 @@ export class TaskService implements OnModuleInit {
     const base: Record<string, unknown> = {
       status: Not(TaskStatus.DELETED),
     };
-    if (p.status) base.status = p.status as TaskStatus;
+    if (p.status) {
+      // 读面兜底（SOFT-DELETE-READ-GUARD）：`status=DELETED` 的行绝不从列表读面
+      // 外泄——尤其 remove() 两步之间可能残留「status=deleted + deletedAt=NULL」
+      // 的中间态（softDelete 失败且补偿写未命中时，TypeORM 的自动软删过滤挡不住
+      // deletedAt=NULL）。status 是非空列，IsNull() 恒不命中 ⇒ 该筛选退化为安全
+      // 空集；其余状态仍是精确等值替换基线，既有 `?status=active/paused` 语义不变。
+      base.status =
+        p.status === TaskStatus.DELETED
+          ? (IsNull() as never)
+          : (p.status as TaskStatus);
+    }
     if (p.name) base.name = ILike(`%${escapeLikePattern(p.name)}%`);
     const nameFilter = base.name as never;
     // 等值过滤：runtime / triggerType / applicationId 同构，逐列写入 base。
@@ -2338,8 +2349,9 @@ export class TaskService implements OnModuleInit {
   /**
    * P2-18: findAll 的 lastStatus 分支（QueryBuilder 版）。
    *
-   * 语义对齐 findAndCount 路径的全部约定——status!=DELETED 基线（显式 status
-   * 时精确等值替换基线，同 `where.status = p.status` 的覆盖语义）、name ILIKE、
+   * 语义对齐 findAndCount 路径的全部约定——status!=DELETED 基线（显式非 DELETED
+   * status 时精确等值替换基线；显式 status=DELETED 走恒假谓词，见方法内注）、
+   * name ILIKE、
    * runtime/applicationId 等值、projectId "default"→(IS NULL OR 默认项目)、
    * F-03 排序白名单与方向归一、F-10 投影、分页 skip/take、SEC-02 脱敏后处理
    * （maskListSecrets 同段共用）——仅多一个 EXISTS 子查询：
@@ -2378,8 +2390,15 @@ export class TaskService implements OnModuleInit {
     const qb = this.taskRepo.createQueryBuilder("task");
 
     // where 基线与过滤项逐项镜像 findAndCount 路径
-    if (p.status) {
+    if (p.status && p.status !== TaskStatus.DELETED) {
       qb.where("task.status = :__status", { __status: p.status });
+    } else if (p.status === TaskStatus.DELETED) {
+      // 与 findAndCount/keyset 共用 buildTaskListWhere 的读面兜底同口径：
+      // 显式 status=deleted 也必须取不到「status=deleted + deletedAt=NULL」的
+      // 中间态行。恒假谓词（同一非空列既等于又不等于 DELETED）⇒ 安全空集。
+      qb.where("task.status = :__deleted AND task.status != :__deleted", {
+        __deleted: TaskStatus.DELETED,
+      });
     } else {
       qb.where("task.status != :__deleted", { __deleted: TaskStatus.DELETED });
     }
