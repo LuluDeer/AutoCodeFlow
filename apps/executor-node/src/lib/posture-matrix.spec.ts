@@ -73,7 +73,7 @@ const METADATA = policy.metadataAddresses.addresses.map((entry) =>
  */
 const FORM_RULES = new Set(['ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour']);
 
-/** IPv6 展开成 8 个 16 位整数（支持 :: 压缩与内嵌点分十进制）。 */
+/** IPv6 展开成 8 个 16 位整数（支持双冒号压缩写法与内嵌点分十进制）。 */
 function expandIpv6(value: string): number[] | null {
   const parts = value.toLowerCase().split(':');
   const ipIdx = parts.findIndex((x) => x.includes('.'));
@@ -83,7 +83,7 @@ function expandIpv6(value: string): number[] | null {
     parts[ipIdx] = `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
     return expandIpv6(parts.join(':'));
   }
-  const [head, tail] = value.split('::');
+  const [head, tail] = value.split('::'); // allowed-literal: IPv6 压缩分隔符，非契约地址
   const hs = head ? head.split(':').filter(Boolean).map((x) => parseInt(x, 16)) : [];
   const ts = tail ? tail.split(':').filter(Boolean).map((x) => parseInt(x, 16)) : [];
   if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
