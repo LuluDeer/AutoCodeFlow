@@ -368,7 +368,7 @@ export default {
   'sysSettings.config.logRetentionAdd': 'Create it (30 days)',
   'sysSettings.config.logRetentionDesc': 'Execution log retention in days (runtime config; takes precedence over LOG_RETENTION_DAYS)',
   'sysSettings.config.logRetentionHint': 'Log retention is configurable from this page',
-  'sysSettings.config.logRetentionHintDesc': 'Create a config entry `logRetention.days` (type number, in days) to change how long execution logs are kept. It takes precedence over the LOG_RETENTION_DAYS env var and applies from the next cleanup run (daily 03:30) — no restart needed.',
+  'sysSettings.config.logRetentionHintDesc': 'Create a config entry "logRetention.days" (type number, in days) to change how long execution logs are kept. It takes precedence over the LOG_RETENTION_DAYS env var and applies from the next cleanup run (daily 03:30) — no restart needed.',
   'sysSettings.config.type.boolean': 'Boolean',
   'sysSettings.config.type.json': 'JSON',
   'sysSettings.config.type.number': 'Number',

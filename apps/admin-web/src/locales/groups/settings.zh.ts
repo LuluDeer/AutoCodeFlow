@@ -368,7 +368,7 @@ export default {
   'sysSettings.config.logRetentionAdd': '新建并设为 30 天',
   'sysSettings.config.logRetentionDesc': '执行日志保留天数（运行期配置，优先于 LOG_RETENTION_DAYS）',
   'sysSettings.config.logRetentionHint': '日志保留期可在界面上配置',
-  'sysSettings.config.logRetentionHintDesc': '新建配置项 `logRetention.days`（number 类型，单位天）即可即时改变执行日志的保留天数，优先级高于环境变量 LOG_RETENTION_DAYS；改完下一轮清理（每日 03:30）生效，无需重启。',
+  'sysSettings.config.logRetentionHintDesc': '新建配置项 「logRetention.days」（number 类型，单位天）即可即时改变执行日志的保留天数，优先级高于环境变量 LOG_RETENTION_DAYS；改完下一轮清理（每日 03:30）生效，无需重启。',
   'sysSettings.config.type.boolean': '布尔',
   'sysSettings.config.type.json': 'JSON',
   'sysSettings.config.type.number': '数字',
