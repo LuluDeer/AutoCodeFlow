@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, theme, Alert } from 'antd';
+import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, theme, Alert, Checkbox } from 'antd';
 import { message } from '../utils/toast';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { TaskExecution } from '../api/tasks';
 // F-35（DEEP_REVIEW 0ef3bbe）：时长格式统一走 utils/timeFormat（含小时档），
 // 删除本文件内与 ExecutorDetailPage 逐字节重复的内联实现。
@@ -12,6 +13,17 @@ import { formatDurationShort, formatDateTime } from '../utils/timeFormat';
 import { failureReasonLabel } from '../utils/failure-reason-label';
 
 const { Text } = Typography;
+
+/**
+ * MOBILE-CARD-01：移动卡片复用桌面列 render 的窄类型。
+ * 卡片只读列定义里的 render / title，格式化逻辑仍只有桌面列一处，杜绝复制。
+ */
+type MobileCol = {
+  title: React.ReactNode;
+  dataIndex: keyof TaskExecution;
+  key: string;
+  render?: (value: unknown, record: TaskExecution) => React.ReactNode;
+};
 
 const HIGHLIGHT_KEYS = new Set(['params', 'exitCode', 'duration', 'failureReason']);
 
@@ -56,6 +68,8 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：状态语义色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
+  // MOBILE-CARD-01：≤768px 做结构级降级——对比表改紧凑卡片列表，桌面 Table 原样。
+  const isMobile = useIsMobile();
   const selectedExecutions = executions.filter(e => compareIds.includes(e.id));
   if (selectedExecutions.length === 0) return null;
 
@@ -131,6 +145,13 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
     { metric: t('execCompare.metric.errorMessage'), key: 'errorMessage' },
   ];
 
+  // MOBILE-CARD-01：移动卡片的每一格直接调用 cols 中对应执行列的 render——
+  // 状态 Tag、失败分类标签、时长格式化、差异高亮全部同源，不复制格式化逻辑。
+  const cellOf = (id: string, key: string): React.ReactNode => {
+    const col = cols.find(c => c.key === id) as { render?: (v: unknown, r: { metric: string; key: string }) => React.ReactNode } | undefined;
+    return col?.render?.(undefined, { metric: '', key }) ?? '—';
+  };
+
   return (
     <Modal
       title={t('execCompare.title')}
@@ -165,21 +186,50 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
           </Col>
         ))}
       </Row>
-      <Table
-        columns={cols}
-        dataSource={rows}
-        rowKey="metric"
-        pagination={false}
-        size="small"
-        // UI 打磨：列宽合计超过 Modal 可用宽时横向滚动，不再挤压表头
-        scroll={{ x: 140 + availableIds.length * 200 }}
-      />
+      {isMobile ? (
+        /* MOBILE-CARD-01：390px 下对比表 scroll.x = 140 + n*200 必然横向溢出
+           （n≥2 即 ≥540），改紧凑卡片列表；每格仍走上面 cols 的 render。 */
+        <div data-testid="execution-compare-mobile" className="acf-compare-mobile-list">
+          {availableIds.map(id => (
+            <Card
+              key={id}
+              size="small"
+              title={cols.find(c => c.key === id)?.title}
+              style={{ marginBottom: 12 }}
+            >
+              {rows.map(row => (
+                <div
+                  key={row.key}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, padding: '4px 0' }}
+                >
+                  <Text type="secondary" style={{ flex: '0 0 auto' }}>{row.metric}</Text>
+                  <span style={{ minWidth: 0, textAlign: 'right', whiteSpace: 'pre-wrap' }}>
+                    {cellOf(id, row.key)}
+                  </span>
+                </div>
+              ))}
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Table
+          columns={cols}
+          dataSource={rows}
+          rowKey="metric"
+          pagination={false}
+          size="small"
+          // UI 打磨：列宽合计超过 Modal 可用宽时横向滚动，不再挤压表头
+          scroll={{ x: 140 + availableIds.length * 200 }}
+        />
+      )}
     </Modal>
   );
 }
 
 export default function ExecutionCompare({ executions }: ExecutionCompareProps) {
   const { t } = useTranslation();
+  // MOBILE-CARD-01：默认导出入口同样在 ≤768px 降级（虽为兼容保留的孤儿入口）。
+  const isMobile = useIsMobile();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -222,13 +272,45 @@ export default function ExecutionCompare({ executions }: ExecutionCompareProps) 
         </Button>
       </Space>
 
-      <Table
-        rowKey="id"
-        columns={columns}
-        dataSource={executions}
-        rowSelection={rowSelection}
-        pagination={{ pageSize: 10 }}
-      />
+      {isMobile ? (
+        /* MOBILE-CARD-01：兼容入口的移动卡片——勾选沿用桌面 rowSelection 的同一份
+           selectedIds；每格复用 columns 的 render，不复制格式化。 */
+        <div data-testid="execution-compare-mobile-picker" className="acf-compare-mobile-list">
+          {(executions as TaskExecution[]).map(row => (
+            <Card
+              key={row.id}
+              size="small"
+              title={
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Checkbox
+                    checked={selectedIds.includes(row.id)}
+                    onChange={(e) => setSelectedIds(ids => e.target.checked
+                      ? [...ids, row.id]
+                      : ids.filter(x => x !== row.id))}
+                  />
+                  {(columns as MobileCol[])[0].render?.(row.id, row)}
+                </span>
+              }
+              style={{ marginBottom: 12 }}
+            >
+              {(columns as MobileCol[]).slice(1).map(col => (
+                <div key={col.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0' }}>
+                  <Text type="secondary">{col.title}</Text>
+                  <span>{col.render ? col.render(row[col.dataIndex], row) : String(row[col.dataIndex] ?? '')}</span>
+                </div>
+              ))}
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Table
+          rowKey="id"
+          columns={columns}
+          dataSource={executions}
+          rowSelection={rowSelection}
+          pagination={{ pageSize: 10 }}
+        />
+      )}
 
       <ExecutionCompareModal
         open={compareOpen}
