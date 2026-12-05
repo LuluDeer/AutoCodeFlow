@@ -8,10 +8,14 @@ import {
   aggregateSopPages,
   API_PAGE_SIZE,
   aggregatePages,
+  buildDemoZip,
   CONNECTION_ENV_ALIASES,
   DEFAULT_BASE_URL,
   DEFAULT_USERNAME,
+  DEMO_APP_NAME,
+  DEMO_APP_VERSION,
   DEMO_SOP_COUNT,
+  demoAppDefs,
   demoSopDefs,
   demoTaskDefs,
   findExisting,
@@ -20,6 +24,7 @@ import {
   pageCount,
   resolveConnectionArgs,
   resolveOption,
+  seedApplications,
   sopPageCount,
   triggerTargets,
   unwrap,
@@ -54,6 +59,26 @@ test("findExisting 命中同名任务（幂等复用依据）", () => {
   const tasks = [{ name: "demo-hello-fixed", id: "t1" }];
   assert.equal(findExisting(tasks, "demo-hello-fixed").id, "t1");
   assert.equal(findExisting(tasks, "nope"), undefined);
+});
+
+test("演示应用定义：demo- 前缀 + version/runtime 最小字段（深链取证前置）", () => {
+  const defs = demoAppDefs();
+  assert.equal(defs.length, 1);
+  assert.equal(defs[0].name, DEMO_APP_NAME);
+  assert.ok(defs[0].name.startsWith("demo-"), defs[0].name);
+  assert.equal(defs[0].version, DEMO_APP_VERSION);
+  assert.ok(defs[0].runtime && defs[0].description);
+});
+
+test("buildDemoZip 产出结构合法的最小 zip（local + CD + EOCD 魔数）", () => {
+  const buf = buildDemoZip();
+  assert.equal(buf.readUInt32LE(0), 0x04034b50);
+  const eocd = buf.subarray(buf.length - 22);
+  assert.equal(eocd.readUInt32LE(0), 0x06054b50);
+  assert.equal(eocd.readUInt16LE(10), 1); // 1 entry
+  // EOCD 的 CD size 必须含条目名——写成 46（只算中央头）就是坏 zip，上传会被 zip-guard 拒。
+  assert.equal(eocd.readUInt32LE(12), 46 + Buffer.byteLength("manifest.json"));
+  assert.equal(eocd.readUInt32LE(16), 30 + Buffer.byteLength("manifest.json") + Buffer.byteLength('{"runtime":"node","entrypoint":"index.js"}'));
 });
 
 // ── 连接参数解析（CLI > env 别名 > 默认）──
@@ -399,6 +424,61 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
     /missing items/,
   );
 });
+
+// ── 应用种子：mock fetch 真跑 seedApplications，断言 seed 后 /api/applications ≥1 ──
+// 不连真实服务（对齐 demo-failure-seed.selftest 的假传输层口径），但走的是
+// 种子真实代码路径：GET 列表 → upload 建应用+版本 → 再 GET 复核 → 二次幂等。
+{
+  const originalFetch = globalThis.fetch;
+  let apps = [];
+  const uploads = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const u = new URL(url);
+    const method = options.method ?? "GET";
+    if (u.pathname === "/api/applications" && method === "GET") {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ code: 0, message: "ok", data: apps }),
+      };
+    }
+    if (u.pathname === "/api/applications/upload" && method === "POST") {
+      uploads.push(options);
+      const app = { id: "app-seeded", ...demoAppDefs()[0] };
+      apps = [app];
+      return {
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify({ code: 0, message: "ok", data: app }),
+      };
+    }
+    throw new Error(`unexpected ${method} ${u.pathname}`);
+  };
+  try {
+    const seeded = await seedApplications("http://mock.admin", "test-token");
+    assert.equal(seeded.length, 1);
+    assert.equal(seeded[0].id, "app-seeded");
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].headers.Authorization, "Bearer test-token");
+    assert.ok(uploads[0].body instanceof FormData, "upload 必须是 multipart");
+
+    // 核心判据：seed 后 /api/applications 返回 ≥1 条（深链不再被重定向）。
+    const listed = await listAll("http://mock.admin", "/api/applications", "test-token", {
+      paginated: false,
+    });
+    assert.ok(listed.length >= 1, `expected >=1 application, got ${listed.length}`);
+    assert.equal(listed[0].name, DEMO_APP_NAME);
+
+    // 幂等：二次 seed 复用同名应用，不再重复 POST。
+    const again = await seedApplications("http://mock.admin", "test-token");
+    assert.equal(again[0].reused, true);
+    assert.equal(uploads.length, 1);
+    passed += 1;
+    console.log("  ok - seedApplications 后 /api/applications ≥1 条，且二次 seed 幂等复用");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
 
 console.log(`\n${passed} assertions passed`);
 process.exit(0);
