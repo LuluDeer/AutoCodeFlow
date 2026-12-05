@@ -30,6 +30,7 @@ export interface ExecutorExecutionsMobileListProps {
   page: number;
   total: number;
   onPageChange: (page: number) => void;
+  onOpen?: (row: ExecutorExecution) => void;
   emptyText: ReactNode;
 }
 
@@ -54,6 +55,7 @@ export default function ExecutorExecutionsMobileList({
   page,
   total,
   onPageChange,
+  onOpen,
   emptyText,
 }: ExecutorExecutionsMobileListProps) {
   if (loading && rows.length === 0) {
@@ -75,7 +77,17 @@ export default function ExecutorExecutionsMobileList({
         )
       ) : (
         rows.map((row, index) => (
-          <Card key={row.id} size="small" data-testid={`executor-executions-mobile-card-${row.id}`}>
+          <Card
+            key={row.id}
+            size="small"
+            data-testid={`executor-executions-mobile-card-${row.id}`}
+            style={onOpen ? { cursor: 'pointer' } : undefined}
+            onClick={(event) => {
+              // 任务名本身是 Link：点链接/按钮时不要重复触发整卡导航。
+              if ((event.target as HTMLElement).closest('a, button')) return;
+              onOpen?.(row);
+            }}
+          >
             <div
               style={{
                 display: 'grid',

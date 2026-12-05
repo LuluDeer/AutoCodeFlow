@@ -803,6 +803,7 @@ export default function ExecutorDetailPage() {
             page={execPage}
             total={executions?.total ?? 0}
             onPageChange={setExecPage}
+            onOpen={(row) => navigate(`/tasks/${row.taskId}/executions/${row.id}`)}
             emptyText={executionsError ? null : t('executorDetail.history.emptyList')}
           />
         ) : (

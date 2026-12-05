@@ -16,7 +16,7 @@
  * 保证桌面列定义与移动卡片同源。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ExecutorDetailPage from '../pages/ExecutorDetailPage';
@@ -209,5 +209,13 @@ describe('ExecutorDetailPage 执行历史移动端卡片视图（390/768）', ()
     await screen.findByText('备份任务');
     expect(document.querySelector('.ant-table')).toBeTruthy();
     expect(screen.queryByTestId('executor-executions-mobile-list')).toBeNull();
+  });
+
+  it('点击卡片空白区域进入执行详情（与桌面整行点击对等）', async () => {
+    setViewportMobile(true);
+    renderPage();
+    const card = await screen.findByTestId('executor-executions-mobile-card-exec-1');
+    fireEvent.click(card);
+    expect(await screen.findByText('execution-detail-mock')).toBeTruthy();
   });
 });
