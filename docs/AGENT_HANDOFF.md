@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 125 轮 · 保留期连坐删除 + 真栈复核）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 保留期策略审计 | `audit-retention-policy`：抽查 **17 个保留期家族 + 29 cron**，1 个真实数据丢失缺陷 —— `agent-media-retention.service.ts` 用 `oldestMtimeMs` 决定目录回收，8 天前旧媒体会让当晚新回传截图连坐删除（与 A-10 同根因）；改 `newestMtimeMs` + 反证（新回传拉回旧目录、超期后仍清理），16 passed | service + spec |
+| 幂等键覆盖审计 | `audit-idempotency-keys`：**11 处至少一次投递操作均有防护、零改动** —— webhook deliveries/执行回调/outbox/产物上传/通知聚合/漏斗事件/agent 终态/积压补入队等，全有唯一约束/条件写/CAS | 无（静态探查） |
+| 真栈关键路径复核 | `audit-live-paths`：390×844 走 4 路径（任务详情版本历史/diff、执行失败诊断、应用版本追溯、配置预填 Modal），13 快照全 doc/body overflow=0、pageerror=0、裸 key=0、API 4xx=0；P2=1（配置提示把 Markdown 反引号当纯文本） | 14 截图 |
+
+**集成（lead 亲自处理）**
+- 真栈 P2 修复：settings.zh/en 的 logRetentionHintDesc 把反引号改为「」/""（antd Alert 不解析 Markdown），23 passed。
+- **typecheck:specs 既存错误**：agent 报告 task.service.spec.ts:1011/1029 的 `getResponse().params` TS2339（前几轮类型断言累积）→ 我改断言为 `getResponse(): object` + 局部强转，typecheck:specs 绿；eslint --fix 拆行 +2 → size 基线 7595→7597 重签。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **500 files / 3,897 passed**；16+23 passed；19×2 烟测 exit 0；coverage 4 端绿；cron-guard/STC/i18n/docs 绿。
+- 3 agent 中 2 个审计（1 修复 1 零改动）、1 个真栈验证。
+
+**没做/留给下一轮**
+- 保留期文档陈旧（deployment.md 的 7d 与 admin 30d、steps 30→90、tool_calls 90→30+180），属文档侧滞后，不建议反向收紧代码。
+- 幂等残留：出站 webhook 的 deliveryId 去重依赖订阅方、Redis 锁 fail-open 是设计取舍。
+- 真栈低置信观察：版本追溯「操作人」显示原始 ID `1`（疑似种子数据）。
+- 本地 `develop` 领先 `origin/develop` **255 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 123 轮 · node 产物清理 + preload 接线 + 配置文档校准）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

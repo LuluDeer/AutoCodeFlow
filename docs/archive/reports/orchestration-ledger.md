@@ -1572,6 +1572,16 @@
 - **验证终态**：guard 146/146；admin-web 500 files/3897 passed；node 2399 passed；烟测 exit 0；coverage 绿。
 - 本轮未收口（进 Round 143）：Attempt #N of M 口径；preload 未进 chain；本地 develop 未 push。
 
+### Round 145 — 2026-12-06（保留期连坐删除 + 真栈复核）
+
+- 输入：3 个并行 agent（保留期 / 幂等键 / 真栈路径）。
+  - `audit-retention-policy`：17 保留期家族+29 cron，1 真实数据丢失缺陷（agent media oldestMtimeMs 连坐删新回传）→ newestMtimeMs+反证，16 passed。
+  - `audit-idempotency-keys`：11 处至少一次投递操作全幂等，零改动。
+  - `audit-live-paths`：390×844 4 路径 13 快照全绿（overflow/pageerror/裸 key/API 4xx=0），P2 配置提示反引号。
+- 集成：lead 修配置提示 Markdown 反引号；typecheck:specs 既存 TS2339（getResponse().params）修复 + size 7595→7597 重签。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；coverage 绿。
+- 本轮未收口（进 Round 145）：保留期文档陈旧；幂等投递依赖订阅方；版本追溯操作人 ID；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
