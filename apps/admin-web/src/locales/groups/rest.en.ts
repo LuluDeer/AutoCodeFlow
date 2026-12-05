@@ -31,6 +31,7 @@ export default {
   'audit.resource.notification_channel': 'Notification channel',
   'audit.resource.notification_digest': 'Notification digest',
   'audit.resource.notification_fanout': 'Notification fanout',
+  'audit.resource.notification_webhook': 'Notification webhook (direct)',
   'audit.resource.notification_silence': 'Notification silence',
   'audit.resource.project': 'Project',
   'audit.resource.project_member': 'Project member',

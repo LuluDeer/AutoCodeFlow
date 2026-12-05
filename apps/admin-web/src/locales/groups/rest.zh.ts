@@ -31,6 +31,7 @@ export default {
   'audit.resource.notification_channel': '通知渠道',
   'audit.resource.notification_digest': '通知摘要',
   'audit.resource.notification_fanout': '通知分发',
+  'audit.resource.notification_webhook': '通知 Webhook 直发',
   'audit.resource.notification_silence': '通知静默',
   'audit.resource.project': '项目',
   'audit.resource.project_member': '项目成员',
