@@ -292,4 +292,36 @@ describe('TaskDetailPage 版本历史 Drawer（A5）', () => {
     const diffCard = screen.getByText('版本差异').closest('.ant-card');
     expect(diffCard?.querySelector('.ant-table')).toBeNull();
   });
+
+  it('≤768px 移动端：版本列表走卡片（版本号 / 回滚入口可见），列表子树内无 Table', async () => {
+    // 反证（旧代码必红）：抽屉里版本列表此前**无条件**是
+    // `<Table rowKey="id" columns={versionColumns}>`，既没有 isMobile 分支，也没有
+    // data-testid="version-list-mobile"。若分支未接 / 写反：
+    // ① getByTestId('version-list-mobile') 直接抛错（旧代码无该 testid）；
+    // ② 版本号 / 回滚按钮落在 .ant-table 内 ⇒ closest('.ant-table') 非 null；
+    // ③ mobile.querySelector('.ant-table') 非 null。
+    // .ant-table 断言收窄到版本列表子树：diff 卡片已移动化，且本用例不触发对比。
+    setMobileViewport(true);
+    vi.mocked(tasksApi.versions).mockReset().mockResolvedValue([
+      makeVersion({ id: 'ver-2', version: 'v2', createdBy: 'bob', createdAt: '2026-09-02T08:00:00Z' }),
+      makeVersion({ id: 'ver-1', version: 'v1', createdBy: 'alice' }),
+    ] as never);
+
+    renderPage();
+    await openDrawer();
+
+    // 先等版本行真正挂载（列表容器在 loading 阶段也会以空态存在）。
+    expect(await screen.findByText('v2')).toBeTruthy();
+    const mobile = screen.getByTestId('version-list-mobile');
+    expect(screen.getByText('v1')).toBeTruthy();
+    expect(screen.getByText('bob')).toBeTruthy();
+    expect(screen.getByText('alice')).toBeTruthy();
+    expect(screen.getByTestId('version-rollback-v2')).toBeTruthy();
+    expect(screen.getByTestId('version-rollback-v1')).toBeTruthy();
+    // 逐行一张卡（rowKey="id" 的语义保持不变）。
+    expect(mobile.querySelectorAll('[data-testid^="version-list-mobile-"]').length).toBe(2);
+    expect(mobile.querySelector('.ant-table')).toBeNull();
+    expect(screen.getByText('v2').closest('.ant-table')).toBeNull();
+    expect(screen.getByTestId('version-rollback-v2').closest('.ant-table')).toBeNull();
+  });
 });

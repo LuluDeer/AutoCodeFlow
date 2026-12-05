@@ -108,6 +108,8 @@ import '../styles/detail-pages-v5.css';
 import { buildVersionColumns, buildDiffRows } from './task-detail/version-view-models';
 // ≤768px：diff 卡片 Table → 卡片列表；桌面 Table 共用 buildDiffColumns，逐字不变。
 import VersionDiffMobile, { buildDiffColumns } from './task-detail/VersionDiffMobile';
+// ≤768px：版本列表 Table → 卡片列表；桌面 Table 与卡片共用 buildVersionColumns。
+import VersionListMobile from './task-detail/VersionListMobile';
 // R151（F3）：「执行记录」Tab 的整块 UI + 列定义外提到本文件（页面在体量棘轮顶格，
 // 只剩 2 行余量 ⇒ 错误分支无处可放）。整块逐字搬移 + **新增错误态**（读取失败 ⇒
 // 错误块 + 重试，绝不说「暂无执行记录」）；props 全显式，本模块不持有 state、不发请求。
@@ -1190,12 +1192,19 @@ export default function TaskDetailPage() {
             setVersions([]) + toast ⇒ 抽屉立刻显示下面的空态「暂无版本记录」，与
             「这个任务真的没有版本」同形；用户在最需要回滚的那一刻会据此放弃，
             而事实是「没读到」。失败态给 StateError + 重试（loadVersions），
-            只有**真空数组**才落到空态。 */}
+            只有**真空数组**才落到空态。≤768px 时列表走 VersionListMobile 卡片，勾选仍走同一份 pickedVersionIds（顺序即 compare 的 from/to）。 */}
         {versionsError !== null ? (
           <StateError
             error={versionsError}
             onRetry={loadVersions}
             title={t('taskDetail.version.loadFail')}
+          />
+        ) : isMobile ? (
+          <VersionListMobile
+            versions={versions} columns={versionColumns}
+            selectedRowKeys={pickedVersionIds} selectDisabled={diffLoading}
+            onSelectChange={setPickedVersionIds}
+            emptyText={t('taskDetail.version.empty')} compareHint={t('taskDetail.version.compareHint')}
           />
         ) : (
         <Table<TaskVersion>
