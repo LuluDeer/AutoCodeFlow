@@ -704,7 +704,9 @@ export class ApplicationController {
     // 使"应用不存在"与"secret/签名错误"不可区分，防止应用名枚举。
     const targetApp = await this.svc.findByNameWithSecret(dto.appName);
     if (!targetApp) {
-      logger.warn(`Webhook: no application found with name "${firstLineOf(dto.appName)}"`);
+      logger.warn(
+        `Webhook: no application found with name "${firstLineOf(dto.appName)}"`,
+      );
       throw new AppError(ErrorCode.APP_WEBHOOK_AUTH_FAILED);
     }
 
