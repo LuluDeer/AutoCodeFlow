@@ -158,6 +158,31 @@ describe('artifacts.collectArtifacts', () => {
       warn.mockRestore();
     }
   });
+
+  // LOG-INJ 反证（collectArtifacts 的「无法读取」分支）：workDir 与 stat 错误
+  // 文本都可能带控制字符，两者进单行日志前必须转义。
+  it('LOG-INJ 反证：目录读取失败日志不伪造日志行、不残留控制字符', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    const statSpy = jest.spyOn(fs.promises, 'stat').mockRejectedValue(
+      Object.assign(new Error('EACCES: denied\nFAKE-ERR\r\x1b[31m'), {
+        code: 'EACCES',
+      }),
+    );
+    try {
+      const evilWorkDir = path.join(tmp, 'work\nFAKE\r\x1b[2J');
+      expect(await collectArtifacts(evilWorkDir)).toEqual([]);
+      const msgs = warn.mock.calls.map((c) => String(c[0]));
+      const failed = msgs.find((m) => m.includes('无法读取'));
+      expect(failed).toBeDefined();
+      expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(failed).toContain('work\\nFAKE\\r\\x1b[2J/artifacts');
+      expect(failed).toContain('denied\\nFAKE-ERR\\r\\x1b[31m');
+      expect(msgs.some((m) => m.startsWith('FAKE'))).toBe(false);
+    } finally {
+      statSpy.mockRestore();
+      warn.mockRestore();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -17,11 +17,11 @@ import {
 import { ApplicationStatus } from "../entities/application.entity";
 // P3-2（2026-10-25 审计）：env 载荷闸与部署面同口径（A-11：50 键/单值 4KB）。
 import { DeploymentEnvSizeConstraint } from "./app-deployment.dto";
+import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
 
 /**
- * C0/Cf 写面纵深防御（C0 审计）：判据与 `task/dto/task-name.constraint.ts` 的
- * `CONTROL_CHARS_RE` 逐字同源——C0/DEL/C1 由 `\p{Cc}` 覆盖，双向控制符
- * （U+202E 等可伪造 RTL 显示）由 `\p{Cf}` 覆盖。该判据在本 DTO 层只写这一处，
+ * C0/Cf 写面纵深防御（C0 审计）：判据复用 `common/utils/control-chars` 的单一
+ * 事实源 `CONTROL_CHARS_RE`（与 Task.name 写面、输出侧日志净化共用同一字符类）。
  * webhook / executor-package / notification 的字段直接复用本 decorator，避免
  * 每个字段各写一份正则导致漂移；输出侧 `sanitizeLogText` 仍是独立兜底，本
  * 校验不替代它。
@@ -30,7 +30,6 @@ import { DeploymentEnvSizeConstraint } from "./app-deployment.dto";
  * description/title 等自由文本字段可以直接复用，中文 / emoji / 空格照常通过。
  * 非字符串交给 `@IsString` / `@IsOptional` 处理，这里不重复报错。
  */
-const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]/u;
 
 @ValidatorConstraint({ name: "isControlCharFree", async: false })
 export class IsControlCharFreeConstraint implements ValidatorConstraintInterface {

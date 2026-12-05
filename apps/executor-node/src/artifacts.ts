@@ -292,7 +292,9 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
     // ENOENT：没有产物目录是正常情况（旧 existsSync 分支同语义，不告警）。
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return [];
-    logger.warn(`artifacts: 无法读取 ${dir}: ${String(err)}`);
+    logger.warn(
+      `artifacts: 无法读取 ${sanitizeLogText(dir)}: ${sanitizeLogText(String(err))}`,
+    );
     return [];
   }
 

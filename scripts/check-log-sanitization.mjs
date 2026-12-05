@@ -122,6 +122,30 @@ function evidenceFor(body) {
 }
 
 /**
+ * 判据声明面：canonical 文件自身 + 它 `import ... from "./relative"` 的本地源文件。
+ * 正则判据可被收敛到同目录 util（如 control-chars.ts），证据面必须跟随事实源，
+ * 否则「判据迁走后 util 注释里留字面量假绿」与「判据迁走后误红」并存。
+ * selftest 夹具是没有 import 的纯文本 ⇒ 退化为自身，行为不变。
+ */
+function declarationSurface(root, src, absPath) {
+  let surface = src;
+  const re = /(?:import|export)[^;]*?from\s*["'](\.[^"']+)["']/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const spec = m[1];
+    let target = resolve(dirname(absPath), spec);
+    if (!existsSync(target)) {
+      // 允许省略扩展名（TS 常见写法）。
+      for (const ext of [".ts", ".js", ".mjs", "/index.ts"]) {
+        if (existsSync(target + ext)) { target = target + ext; break; }
+      }
+    }
+    if (existsSync(target) && target !== absPath) surface += "\n" + readFileSync(target, "utf8");
+  }
+  return surface;
+}
+
+/**
  * 只读检查。
  * @returns {{ errors: string[], residual: string[], meta: object }}
  */
@@ -150,7 +174,7 @@ export function check(root = REPO_ROOT, { strict = false } = {}) {
   } else {
     // 正则常量可能声明在函数体之前；把整文件作为「声明面」做 CC/Cf 证据判定，
     // 但函数体单独验 escape 语义，避免「文件里有正则但函数没用它」的假绿。
-    const fileEv = evidenceFor(utilSrc);
+    const fileEv = evidenceFor(declarationSurface(root, utilSrc, utilPath));
     const bodyEv = evidenceFor(canonical.body);
     if (!fileEv.cc || !fileEv.cf) {
       errors.push(

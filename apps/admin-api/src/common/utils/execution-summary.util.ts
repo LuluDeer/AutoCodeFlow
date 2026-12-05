@@ -15,6 +15,7 @@
  * 数字：告警摘要与事件 `logHead` 都只用于「一眼看出是哪类问题」，长度越界对
  * 两处都无信息增量。
  */
+import { CONTROL_CHARS_GLOBAL_RE } from "./control-chars";
 
 /**
  * 终态摘要硬上限（字符）。`logHead` 与 `errorSummary` 共用此值。
@@ -61,11 +62,10 @@ export function firstLineOf(text: string): string {
  * 因此统一转成**可见的转义文本**而不是删除：既消除控制语义，又保留排障信息
  * （`a\nb` 变成字面 `a\\nb`，值班同学仍能看出原文有换行）。
  *
- * 判据与 `task-name.constraint.ts` 的名称写面校验同源：C0/DEL/C1 由 `\p{Cc}`
- * 覆盖，双向控制符（U+202E 等可伪造 RTL 显示）由 `\p{Cf}` 覆盖。
+ * 判据复用 `common/utils/control-chars` 的单一事实源：写面 `.test()` 与此处
+ * `.replace()` 共用同一字符类，输出侧仅取带 `g` 的派生常量。
  * 不做截断——长度口径由各调用点/上游约束决定，本函数只做「控制字符 → 可读」。
  */
-const LOG_CONTROL_CHAR_RE = /[\p{Cc}\p{Cf}]/gu;
 
 function escapeLogControlChar(ch: string): string {
   switch (ch) {
@@ -85,7 +85,7 @@ function escapeLogControlChar(ch: string): string {
 }
 
 export function sanitizeLogText(text: string): string {
-  return text.replace(LOG_CONTROL_CHAR_RE, escapeLogControlChar);
+  return text.replace(CONTROL_CHARS_GLOBAL_RE, escapeLogControlChar);
 }
 
 /**

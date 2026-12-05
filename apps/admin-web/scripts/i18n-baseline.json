@@ -2,17 +2,6 @@
   "accepted": {
     "i18n/index.ts": [
       "中文"
-    ],
-    "pages/retry-chain.ts": [
-      "无法估算具体时间",
-      "无法估算具体时间",
-      "$t(retryChain.eta.current) · 存在等待中的重试执行（Attempt #{{attempt}}）——按 retryDelay 指数退避+jitter 排队，到点自动开跑。",
-      "约",
-      "约",
-      "约",
-      "秒后",
-      "分钟后",
-      "小时后"
     ]
   }
 }

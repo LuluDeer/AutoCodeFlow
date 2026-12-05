@@ -2340,14 +2340,14 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 392,
+      "specLine": 417,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"
       ],
       "asserts": "读 artifacts.ts 源码文本，断言「机器面地址头只从 executorAddressHeaderFor() 取值，不得另写 executorAddressPublic / EXECUTOR_ADDRESS 分支」——这是防第三份构造点的静态不变量，属代码形态断言，运行时无法替代。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。 【2026-12-05 R78 安全反证测试插入后 345→392，同步 specLine；needle 未变。】",
+      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。 【2026-12-05 R78 安全反证测试插入后 345→392，同步 specLine；needle 未变。】 【2026-12-05 R79 artifacts.spec.ts 注入反证插行 392→417，同步 specLine；needle 未变。】",
       "owner": "lead",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged"

@@ -2023,6 +2023,62 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
       expect(saved.id).toBe("v-existing");
     });
 
+    // LOG-INJ 反证：旧包 URL 的 %0A/%0D/%1B 经 resolveLocalPackagePath 的
+    // decodeURIComponent 还原成真实控制字符后进入 filePath，superseded 清理的
+    // 两条日志必须转义而非伪造日志行。
+    it("LOG-INJ 反证：superseded 包清理日志不伪造日志行、不残留控制字符", async () => {
+      const unlinkSpy = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      const evilUrl =
+        "http://api.example.com/uploads/packages/Demo%0AForged%0D%1Bpkg.zip";
+      const versionRepo = {
+        findOne: jest.fn().mockImplementation(() =>
+          Promise.resolve({
+            id: "v-existing",
+            snapshot: { packageUrl: evilUrl },
+          }),
+        ),
+        save: jest.fn(),
+        create: jest.fn(),
+        createQueryBuilder: jest.fn(() => ({
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          getCount: jest.fn().mockResolvedValue(0),
+        })),
+      };
+      const svc = await buildWithVersionRepo(versionRepo);
+
+      await svc.recordUploadVersion(app, { id: 7 });
+
+      const logs = logSpy.mock.calls.map((c) => String(c[0]));
+      const removed = logs.find((m) =>
+        m.includes("Removed superseded package file"),
+      );
+      expect(removed).toBeDefined();
+      expect(removed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(removed).toContain("Demo\\nForged\\r\\x1bpkg.zip");
+      expect(logs.some((m) => m.startsWith("Forged"))).toBe(false);
+
+      // 失败分支：错误 message 同样带控制字符，必须和 filePath 一起转义。
+      unlinkSpy.mockRejectedValue(
+        new Error("unlink failed\nFAKE-WARN\r\x1b[31m"),
+      );
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      await svc.recordUploadVersion(app, { id: 7 });
+
+      const warns = warnSpy.mock.calls.map((c) => String(c[0]));
+      const failed = warns.find((m) =>
+        m.includes("Failed to clean superseded package file"),
+      );
+      expect(failed).toBeDefined();
+      expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(failed).toContain("Demo\\nForged\\r\\x1bpkg.zip");
+      expect(failed).toContain("unlink failed\\nFAKE-WARN\\r\\x1b[31m");
+      expect(warns.some((m) => m.startsWith("FAKE-WARN"))).toBe(false);
+    });
+
     it("快照失败只 warn，不抛（best-effort：绝不阻断上传主链）", async () => {
       const versionRepo = {
         findOne: jest.fn().mockResolvedValue(null),

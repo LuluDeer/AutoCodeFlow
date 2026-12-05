@@ -642,11 +642,13 @@ export class ApplicationService implements OnModuleInit {
       // R5a：内容寻址嵌套路径删除后回收空 <sha>/<appId> 目录（best-effort，
       // 见 reclaimEmptyPackageDirs 头注；旧扁平文件无嵌套父目录，helper 自判跳过）。
       await this.reclaimEmptyPackageDirs(filePath);
-      this.logger.log(`Removed superseded package file: ${filePath}`);
+      this.logger.log(
+        `Removed superseded package file: ${sanitizeLogText(filePath)}`,
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(
-        `Failed to clean superseded package file ${filePath}: ${msg}`,
+        `Failed to clean superseded package file ${sanitizeLogText(filePath)}: ${sanitizeLogText(msg)}`,
       );
     }
   }
