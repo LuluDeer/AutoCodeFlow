@@ -1572,6 +1572,34 @@ export class TaskService implements OnModuleInit {
     return work(this.taskRepo, this.versionRepo);
   }
 
+  /**
+   * SOFTDEL-TX-01：软删两步（status 迁移 + softDelete）的**同一事务边界**。
+   *
+   * 与 `runTaskCreateWrite` 完全同款兼容范式：生产装配恒有真 DataSource ⇒
+   * 两步从**同一个事务 manager** 取仓储、同生共死（任一步抛错整事务回滚，
+   * status 不会停在 DELETED 而 deletedAt 为空的中间态）；既有内存替身单测
+   * （`dataSource.transaction` 为不执行回调的 jest.fn()）回落到直调
+   * `this.taskRepo`，保留旧装配形态与全部断言口径。
+   *
+   * `inTransaction` 交回调用方：真事务里第二步失败**只抛错**（回滚交给 DB，
+   * 不再发补偿 UPDATE）；直调回落里没有 DB 事务，仍由调用方按旧口径条件回滚。
+   */
+  private async runTaskSoftDeleteWrite<T>(
+    work: (taskRepo: Repository<Task>, inTransaction: boolean) => Promise<T>,
+  ): Promise<T> {
+    if (typeof this.dataSource?.transaction === "function") {
+      let executed = false;
+      const result = await this.dataSource.transaction(async (manager) => {
+        executed = true;
+        return work(manager.getRepository(Task), true);
+      });
+      // 真 DataSource 必然执行回调。单测里 transaction 只是空桩（不调用回调）
+      // 时回落，避免 work 从未执行、remove 静默返回成功。
+      if (executed) return result;
+    }
+    return work(this.taskRepo, false);
+  }
+
   async create(dto: CreateTaskDto, user?: { id: number } | null) {
     // FEAT-RENAME：名称的服务层守卫。
     //
@@ -2834,7 +2862,8 @@ export class TaskService implements OnModuleInit {
   }
 
   /**
-   * R49-A1（S1 · ADR-026 规则 1/2/3/4）：删除 = **条件状态迁移 + 独立软删**。
+   * R49-A1（S1 · ADR-026 规则 1/2/3/4）+ SOFTDEL-TX-01：删除 =
+   * **同一事务内的条件状态迁移 + 独立软删**。
    *
    * ## 判定一：哪些状态可删（按现有业务，不收严）
    *
@@ -2845,16 +2874,19 @@ export class TaskService implements OnModuleInit {
    *   · deleted 不是可删起点：findByIdRaw 已把它当"不存在"（404），且行谓词里
    *     还有 `deletedAt IS NULL`，已软删的行永远不可能被"再删一次"写成别的值。
    *
-   * ## 判定二：两步之间第二步失败，要不要补偿
+   * ## 判定二：两步之间第二步失败，原子性怎么保证（SOFTDEL-TX-01）
    *
-   * 要。失败中间态是 `status='deleted' 且 deletedAt IS NULL`——TypeORM 读面
-   * 看得见这一行（deletedAt 为空）、而 status 说它已删除，是全仓最容易被误当成
-   * "脏数据已由运维清理"的形态。故第二步失败时**条件回滚** status 到进入本方法
-   * 时观察到的起点（`WHERE status='deleted' AND deletedAt IS NULL`）：
-   *   · 回滚谓词 from=deleted 保证不会覆盖并发推进（例如另一个 remove 已成功
-   *     软删 → deletedAt 非空 → 回滚命中 0，保留赢家结果）；
-   *   · 回滚本身失败只记 error（best-effort），行会停在上述中间态，日志里有
-   *     明确文案供人工核对——此时不再二次尝试，避免把并发结果踩回去。
+   * 旧实现「先 transitionTaskStatus(to DELETED) 再 taskRepo.softDelete(id)」
+   * 没有事务包裹：第二步失败或进程崩溃 ⇒ 行停在 `status='deleted' 且
+   * deletedAt IS NULL` 的中间态（TypeORM 读面看得见、status 却说已删除，最易
+   * 被误当成"已由运维清理"）。本轮把两步放进**同一个 `dataSource.transaction`**
+   * （`runTaskSoftDeleteWrite`）：status 写与 softDelete 都从同一 manager 取
+   * 仓储，任一步抛错整事务回滚 ⇒ status 写自动撤销，**不留中间态**。
+   *
+   * 兼容回落（仅替身单测：`dataSource.transaction` 是不执行回调的空桩）里仍
+   * 保留旧的条件回滚：`WHERE status='deleted' AND deletedAt IS NULL`，from=deleted
+   * 保证不覆盖并发赢家；回滚失败只记 error（best-effort）。生产恒走真事务，
+   * 不依赖补偿。
    *
    * 顺序为什么是"先状态、后软删"：第一步的谓词要求 `deletedAt IS NULL`，
    * 软删一旦先做，条件状态写就必然命中 0（永远写不进去）。
@@ -2866,40 +2898,53 @@ export class TaskService implements OnModuleInit {
     await this.assertCanWriteProjectAware(t, user);
     // Stop schedule immediately without waiting for reload
     this.schedulerService.stop(id);
-    // 第一步：只写 status 一列；判据（可删起点集合 + 软删过滤）在数据库行谓词上。
-    const applied = await this.transitionTaskStatus(id, {
-      from: [TaskStatus.ACTIVE, TaskStatus.PAUSED],
-      to: TaskStatus.DELETED,
-    });
-    if (!applied) {
-      // 规则 3：命中 0 = 并发收敛（行已被别的 remove 软删，或状态已被移出可删
-      // 集合）。与"顺序执行时第二次 remove"同解：404，绝不再按旧快照写回。
-      this.logger.warn(
-        `remove ${id}: status 已被并发迁移或行已软删，跳过写入以保留并发结果`,
+
+    // SOFTDEL-TX-01：两步同事务。真 DataSource 从同一 manager 取仓储，任一步
+    // 抛错整事务回滚（status 自动撤销）；替身单测回落到直调 this.taskRepo。
+    await this.runTaskSoftDeleteWrite(async (taskRepo, inTransaction) => {
+      // 第一步：只写 status 一列；判据（可删起点集合 + 软删过滤）在数据库行谓词上。
+      const applied = await this.transitionTaskStatus(
+        id,
+        {
+          from: [TaskStatus.ACTIVE, TaskStatus.PAUSED],
+          to: TaskStatus.DELETED,
+        },
+        taskRepo,
       );
-      throw new AppError("TASK_NOT_FOUND", { taskId: id });
-    }
-    // 第二步：DB-001 —— 独立写入 TypeORM 软删除列，此后 Repository
-    // find/findOne 自动排除该行；status='deleted' 保留以兼容 raw query 消费方。
-    try {
-      await this.taskRepo.softDelete(id);
-    } catch (err) {
-      // 补偿：把 status 条件回滚到进入本方法时观察到的起点（判据见方法注释）
-      const rolledBack = await this.transitionTaskStatus(id, {
-        from: TaskStatus.DELETED,
-        to: t.status,
-      });
-      if (!rolledBack) {
-        this.logger.error(
-          `remove ${id}: softDelete 失败后 status 回滚未命中（行已被并发推进），该行可能停在 status=deleted 且 deletedAt 为空，需人工核对`,
-        );
-      } else {
+      if (!applied) {
+        // 规则 3：命中 0 = 并发收敛（行已被别的 remove 软删，或状态已被移出可删
+        // 集合）。与"顺序执行时第二次 remove"同解：404，绝不再按旧快照写回。
         this.logger.warn(
-          `remove ${id}: softDelete 失败，已把 status 条件回滚为 ${t.status} 以消除中间态`,
+          `remove ${id}: status 已被并发迁移或行已软删，跳过写入以保留并发结果`,
         );
+        throw new AppError("TASK_NOT_FOUND", { taskId: id });
       }
-      throw err;
-    }
+      // 第二步：DB-001 —— 独立写入 TypeORM 软删除列，此后 Repository
+      // find/findOne 自动排除该行；status='deleted' 保留以兼容 raw query 消费方。
+      try {
+        await taskRepo.softDelete(id);
+      } catch (err) {
+        // 真事务：抛错即整事务回滚，status 写自动撤销⇒无需（也不应）再发补偿写。
+        // 直调回落（无 DB 事务）：仍按旧口径条件回滚到进入时的起点，避免中间态。
+        if (!inTransaction) {
+          const rolledBack = await this.transitionTaskStatus(
+            id,
+            { from: TaskStatus.DELETED, to: t.status },
+            taskRepo,
+          );
+          if (!rolledBack) {
+            this.logger.error(
+              `remove ${id}: softDelete 失败后 status 回滚未命中（行已被并发推进），该行可能停在 status=deleted 且 deletedAt 为空，需人工核对`,
+            );
+          } else {
+            this.logger.warn(
+              `remove ${id}: softDelete 失败，已把 status 条件回滚为 ${t.status} 以消除中间态`,
+            );
+          }
+        }
+        throw err;
+      }
+    });
     return { deleted: true };
   }
 
@@ -2934,11 +2979,16 @@ export class TaskService implements OnModuleInit {
       from: TaskStatus | readonly TaskStatus[];
       to: TaskStatus;
     },
+    /**
+     * 写入使用的仓储。默认 `this.taskRepo`（pause/resume 等既有调用方零改动）；
+     * 软删路径显式传入事务 manager 的仓储，保证 status 写与 softDelete 同事务。
+     */
+    repo: Repository<Task> = this.taskRepo,
   ): Promise<boolean> {
     const rawFrom = transition.from;
     const fromStatuses: TaskStatus[] =
       typeof rawFrom === "string" ? [rawFrom] : [...rawFrom];
-    const qb = this.taskRepo
+    const qb = repo
       .createQueryBuilder()
       .update(Task)
       .set({

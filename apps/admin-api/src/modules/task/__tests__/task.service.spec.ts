@@ -2017,6 +2017,81 @@ describe("TaskService (__tests__)", () => {
       expect(taskRepo.save).not.toHaveBeenCalled();
       expect(taskRepo.softDelete).toHaveBeenCalledWith("1");
     });
+
+    it("SOFTDEL-TX-01: 两步走同一事务；softDelete 抛错⇒整事务回滚，status 不是 DELETED", async () => {
+      const task = {
+        id: "tx-1",
+        name: "t",
+        status: TaskStatus.ACTIVE,
+        deletedAt: null,
+      };
+      taskRepo.findOne.mockResolvedValue(task);
+
+      // 模拟 DB 事务语义：写先落到 working 副本，仅回调正常返回才提交到
+      // committed；任一步抛错则 working 被丢弃（= rollback）。
+      const committed: Record<string, any> = { ...task };
+      let working: Record<string, any> = { ...committed };
+      let statusWrites = 0;
+      let softDeleteWrites = 0;
+      const txTaskRepo = {
+        createQueryBuilder: jest.fn(() => {
+          let patch: Record<string, unknown> | null = null;
+          const qb: Record<string, jest.Mock> = {
+            update: jest.fn().mockReturnThis(),
+            set: jest.fn((p: Record<string, unknown>) => {
+              patch = p;
+              return qb;
+            }),
+            where: jest.fn().mockReturnThis(),
+            andWhere: jest.fn().mockReturnThis(),
+            execute: jest.fn(async () => {
+              statusWrites += 1;
+              if (patch) Object.assign(working, patch);
+              return { affected: 1 };
+            }),
+          };
+          return qb;
+        }),
+        softDelete: jest.fn(async () => {
+          softDeleteWrites += 1;
+          working.deletedAt = new Date("2026-12-05T00:00:00.000Z");
+          throw new Error("soft-delete boom (tx)");
+        }),
+      };
+      let txEntered = false;
+      dataSource.transaction.mockImplementation(async (fn: any) => {
+        txEntered = true;
+        working = { ...committed };
+        try {
+          const out = await fn({
+            getRepository: jest.fn((target: unknown) =>
+              target === Task ? txTaskRepo : makeRepo(),
+            ),
+          });
+          Object.assign(committed, working); // commit 点：抛错走不到这里
+          return out;
+        } catch (err) {
+          throw err; // rollback：working 丢弃，committed 原样保留
+        }
+      });
+
+      await expect(service.remove("tx-1")).rejects.toThrow(
+        "soft-delete boom (tx)",
+      );
+
+      // 边界证据：确实进了事务，且两步都打在事务 manager 的仓储上
+      expect(txEntered).toBe(true);
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(statusWrites).toBe(1);
+      expect(softDeleteWrites).toBe(1);
+      expect(taskRepo.softDelete).not.toHaveBeenCalled();
+      expect(taskRepo.createQueryBuilder).not.toHaveBeenCalled();
+      // 反证：整事务回滚，status 未写成 DELETED，deletedAt 也未被软删
+      expect(committed.status).toBe(TaskStatus.ACTIVE);
+      expect(committed.deletedAt).toBeNull();
+      // 真事务里不再发补偿写（回滚交给 DB），否则会多一次 status UPDATE
+      expect(txTaskRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("trigger", () => {
