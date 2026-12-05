@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 113 轮 · 多 pod 申请去重 + convert 幂等）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 多 pod 申请去重 | `fix-release-multipod`：**生产端口缺陷** —— RELEASE_SESSIONS_PORT 生产装配只有 create/findById、没有 findReviewSession（只在测试替手里），跨 pod 无法复用会话；生产装配惰性 findReviewSession + AgentSessionService.findReviewSessionByKey（list(kind=sop_review) + 内存按 createdBy/contextJson 四锚点+bump 精确匹配）；bump 纳入匹配防重启恢复 digest 失配；101 passed（两实例并发只建 1 会话/1 approvalKey） | workbench.module.ts + agent-session.service.ts + release-approval.service.ts + spec |
+| convert 草稿幂等 | `fix-convert-dedup`：**并发双草稿确认** —— slugExists→draft 的 check-then-create，DB 唯一约束只挡同 slug、挡不住 base/base-2 两个不同 slug；加 per-key 串行锁 + 成功结果缓存（与上轮 requestRelease 同构），反证修复前并发 draft 2 次红、修复后 1 次绿 | convert-to-sop.service.ts + spec（10 passed） |
+| SSE 流健壮性审计 | `audit-sse-stream`：**7 处流处理均健壮、零改动** —— 4 SSE 控制器 abort 清理、slot 幂等 release、写失败吞错+error 帧、finalFlush/Redis relay 全 .catch、无未 await async 回调、背压字节闸；Node 26 实测断连 write 不抛错 | 无（44+391+45 passed） |
+
+**集成（lead 亲自处理）**
+- agent-session.service.ts 因新增 findReviewSessionByKey（+27 行、branchDensity 25.6→26.7）触发 size 棘轮 → 重签两项并写明回滚值。
+- **两个同构残留我裁决本轮不再扩张到 migration**：requestRelease 与 convert 的进程内锁+findReviewSession 已显著缩小跨 pod 窗口，但「冷启动两 pod 同刻都读空」仍需 DB 唯一约束（生成列 hash + 条件 insert + migration）根治——风险/复杂度高，留独立切片并列出具体路径。
+- **验证终态**：完整守卫 **146/146 全绿**；admin 30 passed（3 suites，含 port-wiring/convert/release-approval）；coverage 4 端绿；19×2 烟测 exit 0；docs/api-error/size/STC 绿。
+- 3 agent 中 2 个修复真实问题、1 个全面审计零改动。
+
+**没做/留给下一轮（按优先级）**
+1. **DB 级幂等根治**（两处同构）：requestRelease 需 `agent_sessions` 上加 (kind, createdBy, contextHash) 生成列+唯一约束+条件 insert；convert 需 sop 上加 convert 来源/审批键列+唯一约束。均需 migration + 迁移测试 + 真两 pod e2e。
+2. findReviewSessionByKey 用 `list(pageSize:100)` + 内存筛：极端高压下若 100 个更新的 sop_review 会话挤出目标会漏查（低频表，风险低）。
+3. SSE 残留（保守未改）：res.write 未等 drain、streamLogs done()/send() abort 后写 socket（有存量 spec 钉住）；仅单测级、未真 nginx/PG 集成。
+4. 本地 `develop` 领先 `origin/develop` **236 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 111 轮 · 审批真库并发 + 申请侧去重 + manifest 递归 C0）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
