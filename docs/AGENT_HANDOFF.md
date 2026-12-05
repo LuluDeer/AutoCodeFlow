@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 24 轮 · 注册中心移动分页对齐）
+
+**为什么是这一轮**：R23 的移动卡片列表一次渲染全部包，桌面 Table 仍按 pageSize=20 分页；包量大时移动端会明显变长，且与桌面口径不一致。补客户端分页。
+
+**修复（`8171cb93`）**
+- `RegistryPage` 的 PyPI/NPM 移动卡片按 20 条切片（`mobilePageItems`），超过 20 条时渲染 `Pagination size="small" showSizeChanger={false}`；切页仅切本地切片，不发新请求。
+- 桌面 Table `pagination={{ pageSize: 20 }}` 未动；loading/error/empty、命令卡、上传/发布 Modal 未动。
+
+**验证**
+- `registry-page.test.tsx` **14 passed**；`tsc -b` exit 0。
+- `check-size-caps` 3091 文件 exit 0（RegistryPage 419 行/366 非注释/163 函数/9.6 分支）。
+- admin-web 全量 vitest：**489 files / 3,818 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动分页只覆盖 Registry；其它长列表若未分页按各自页面评估。
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **76 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 23 轮 · 注册中心页移动卡片）
 
 **为什么是这一轮**：`/registry` 的 PyPI / NPM 两个 Tab 此前都是桌面 Table（PyPI scroll.x 460、NPM 720）；390 下横向滚动体验与其它已移动化的资源页不一致。补同款移动卡片。
