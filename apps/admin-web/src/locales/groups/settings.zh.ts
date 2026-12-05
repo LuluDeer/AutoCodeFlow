@@ -43,6 +43,7 @@ export default {
   'aiProviders.routes.video': '视频理解（转 SOP）',
   'aiProviders.save': '保存',
   'aiProviders.saved': '已保存',
+  'aiProviders.empty': '暂无 AI 提供方',
   'aiProviders.title': '模型接入与分配',
   'aiProviders.videoNo': '不支持',
   'aiProviders.videoYes': '支持',

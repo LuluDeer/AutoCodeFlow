@@ -43,6 +43,7 @@ export default {
   'aiProviders.routes.video': 'Video understanding (SOP)',
   'aiProviders.save': 'Save',
   'aiProviders.saved': 'Saved',
+  'aiProviders.empty': 'No AI providers yet',
   'aiProviders.title': 'Model providers & assignment',
   'aiProviders.videoNo': 'No',
   'aiProviders.videoYes': 'Yes',

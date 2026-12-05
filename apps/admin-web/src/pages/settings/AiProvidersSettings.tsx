@@ -15,18 +15,19 @@ import {
   Space,
   Switch,
   Table,
-  Tag,
   Typography,
 } from 'antd';
 import type { FormInstance } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { buildAiProviderColumns } from './aiProviderColumns';
 import { filterProvidersForPurpose } from './ai-provider-filter';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
 import { message } from '../../utils/toast';
 import { showApiError, isFormValidationError } from '../../utils/error';
 // WEB-5：页内原位错误态标准块（UI-16）——与 ApiKeys/EventSubscriptions/
 // Security 三个同目录子页同一形态，「读失败」不再伪装成「空」。
 import StateError from '../../components/StateError';
+import AiProvidersMobileList from './AiProvidersMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   aiApi,
   type AiProviderAdminView,
@@ -47,6 +48,7 @@ import {
  */
 export default function AiProvidersSettings() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [data, setData] = useState<AiProviderAdminView | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -139,72 +141,7 @@ export default function AiProvidersSettings() {
   const providers = data?.providers ?? [];
   const routes = data?.routes;
 
-  const columns: ColumnsType<AiProviderView> = [
-    {
-      title: t('aiProviders.col.id'),
-      dataIndex: 'id',
-      width: 150,
-      render: (id: string, row) => (
-        <Space size={4} wrap>
-          {row.label ? <Typography.Text strong>{row.label}</Typography.Text> : null}
-          <Typography.Text code>{id}</Typography.Text>
-          {row.legacy ? <Tag color="default">{t('aiProviders.legacy')}</Tag> : null}
-        </Space>
-      ),
-    },
-    { title: t('aiProviders.col.model'), dataIndex: 'model', width: 160 },
-    { title: 'baseUrl', dataIndex: 'baseUrl', ellipsis: true },
-    {
-      title: t('aiProviders.col.video'),
-      dataIndex: 'supportsVideo',
-      width: 108,
-      render: (v: boolean) => (
-        <Tag color={v ? 'green' : 'default'}>
-          {v ? t('aiProviders.videoYes') : t('aiProviders.videoNo')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('aiProviders.col.key'),
-      dataIndex: 'hasApiKey',
-      width: 108,
-      render: (v: boolean) => (
-        <Tag color={v ? 'blue' : 'orange'}>
-          {v ? t('aiProviders.keyConfigured') : t('aiProviders.keyMissing')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('aiProviders.col.status'),
-      dataIndex: 'enabled',
-      width: 108,
-      render: (v: boolean) => (v ? t('aiProviders.enabled') : t('aiProviders.disabled')),
-    },
-    {
-      title: t('aiProviders.col.actions'),
-      width: 150,
-      render: (_v, row) => (
-        <Space size={4}>
-          <Button size="small" icon={<EditOutlined aria-hidden />} onClick={() => openEditor(row)}>
-            {t('aiProviders.edit')}
-          </Button>
-          <Button
-            size="small"
-            danger
-            icon={<DeleteOutlined aria-hidden />}
-            onClick={() => {
-              Modal.confirm({
-                title: t('aiProviders.deleteConfirm', { id: row.id }),
-                onOk: () => remove(row.id),
-              });
-            }}
-          >
-            {t('aiProviders.delete')}
-          </Button>
-        </Space>
-      ),
-    },
-  ];
+  const columns = buildAiProviderColumns(t, openEditor, remove);
 
   const routeSelect = (purpose: AiPurpose, options: AiProviderView[]) => (
     <Col xs={24} md={8} key={purpose}>
@@ -261,14 +198,23 @@ export default function AiProvidersSettings() {
             />
           )}
 
-          <Table
-            rowKey="id"
-            size="small"
-            pagination={false}
-            dataSource={providers}
-            columns={columns}
-            scroll={{ x: 900 }}
-          />
+          {isMobile ? (
+            <AiProvidersMobileList
+              rows={providers}
+              columns={columns}
+              loading={loading}
+              emptyText={t('aiProviders.empty')}
+            />
+          ) : (
+            <Table
+              rowKey="id"
+              size="small"
+              pagination={false}
+              dataSource={providers}
+              columns={columns}
+              scroll={{ x: 900 }}
+            />
+          )}
 
           <Divider />
           <Typography.Title level={5}>{t('aiProviders.routes.title')}</Typography.Title>
