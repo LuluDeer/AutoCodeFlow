@@ -22,7 +22,7 @@
  * utils/agent-label.ts 哲学；词表以 src/api/config.ts DTO 为准）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../pages/settings';
@@ -263,6 +263,21 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
     expect(screen.getByTestId('system-config-mobile-list')).toBeTruthy();
     expect(document.querySelector('.ant-table')).toBeNull();
+  });
+
+  it('移动分页：21 条配置按 20 条切片，Page 2 可见第 21 条', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      ...configRows[0],
+      id: 100 + i,
+      key: `config.${i}`,
+    }));
+    vi.mocked(configApi.findAll).mockResolvedValue(many as never);
+    renderPage(<SettingsPage />, '/settings?tab=config');
+    const list = await screen.findByTestId('system-config-mobile-list');
+    expect(await within(list).findByText('config.0')).toBeTruthy();
+    expect(within(list).queryByText('config.20')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('config.20')).toBeTruthy();
   });
 
   // UX-WALK 2026-10 防回归：此前配置表无 scroll 属性——375px 下按定宽列
