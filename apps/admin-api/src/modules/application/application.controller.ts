@@ -78,6 +78,10 @@ import * as path from "path";
 import { createHash, createHmac } from "crypto";
 // FEAT-21: HMAC 校验收敛到共享纯函数（与 alerts / 任务 webhook 同源）
 import { verifyWebhookSignature } from "../../common/utils/webhook-hmac.util";
+// LOG-INJ：webhook 是 @Public 端点，dto.* / delivery 头全由调用方控制；把它们
+// 原样拼进 NestJS Logger 会随 \r\n 伪造出带正常前缀的整行日志（审计误导）。
+// 复用既有的 firstLineOf 归一为单行，不新增第二套口径。
+import { firstLineOf } from "../../common/utils/execution-summary.util";
 import type { Request, Response } from "express";
 import { ConfigService } from "@nestjs/config";
 import { RedisLockService } from "../../common/services/redis-lock.service";
@@ -700,7 +704,7 @@ export class ApplicationController {
     // 使"应用不存在"与"secret/签名错误"不可区分，防止应用名枚举。
     const targetApp = await this.svc.findByNameWithSecret(dto.appName);
     if (!targetApp) {
-      logger.warn(`Webhook: no application found with name "${dto.appName}"`);
+      logger.warn(`Webhook: no application found with name "${firstLineOf(dto.appName)}"`);
       throw new AppError(ErrorCode.APP_WEBHOOK_AUTH_FAILED);
     }
 
@@ -709,7 +713,7 @@ export class ApplicationController {
     // have a webhookSecret and callers must sign the raw body with a timestamp.
     if (!targetApp.webhookSecret) {
       logger.warn(
-        `Webhook: app "${dto.appName}" has no webhookSecret configured`,
+        `Webhook: app "${firstLineOf(dto.appName)}" has no webhookSecret configured`,
       );
       throw new AppError(ErrorCode.APP_WEBHOOK_AUTH_FAILED);
     }
@@ -723,7 +727,7 @@ export class ApplicationController {
     );
     if (failure) {
       logger.warn(
-        `Webhook: signature verification failed (${failure}) for app "${dto.appName}"`,
+        `Webhook: signature verification failed (${failure}) for app "${firstLineOf(dto.appName)}"`,
       );
       throw new AppError(ErrorCode.APP_WEBHOOK_AUTH_FAILED);
     }
@@ -744,7 +748,7 @@ export class ApplicationController {
         });
         if (!claim.claimed) {
           logger.log(
-            `Release webhook: duplicate delivery "${delivery}" for "${dto.appName}" ` +
+            `Release webhook: duplicate delivery "${firstLineOf(String(delivery))}" for "${firstLineOf(dto.appName)}" ` +
               `(first received ${claim.receivedAt?.toISOString() ?? "unknown"}); skipped version update/rollout`,
           );
           return {
@@ -785,7 +789,7 @@ export class ApplicationController {
       try {
         if (!(await this.replayGuard.setIfAbsent(key, 10 * 60_000))) {
           logger.warn(
-            `Release webhook: duplicate delivery suppressed for "${dto.appName}"`,
+            `Release webhook: duplicate delivery suppressed for "${firstLineOf(dto.appName)}"`,
           );
           return { deduplicated: true } as never;
         }
@@ -811,7 +815,7 @@ export class ApplicationController {
       { systemBypass: true },
     );
     logger.log(
-      `Release webhook: ${dto.appName} → v${dto.version} (commit=${dto.gitCommit?.slice(0, 8) ?? "n/a"})`,
+      `Release webhook: ${firstLineOf(dto.appName)} → v${firstLineOf(dto.version)} (commit=${firstLineOf(dto.gitCommit?.slice(0, 8) ?? "n/a")})`,
     );
 
     // Optionally trigger rolling upgrade on all RUNNING deployments
@@ -831,7 +835,7 @@ export class ApplicationController {
       );
       triggeredDeployments = running.length;
       logger.log(
-        `Triggered upgrade on ${triggeredDeployments} running deployment(s) for "${dto.appName}"`,
+        `Triggered upgrade on ${triggeredDeployments} running deployment(s) for "${firstLineOf(dto.appName)}"`,
       );
     }
 

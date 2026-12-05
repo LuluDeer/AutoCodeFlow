@@ -26,6 +26,7 @@ import { render, screen, cleanup, fireEvent, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../pages/settings';
+import ConfigMobileList from '../pages/settings/ConfigMobileList';
 import ApiKeysSettings from '../pages/settings/ApiKeysSettings';
 import EventSubscriptionsSettings from '../pages/settings/EventSubscriptionsSettings';
 import SecuritySettings from '../pages/settings/SecuritySettings';
@@ -258,6 +259,32 @@ afterEach(() => {
 
 // ───────────────── settings/index（系统配置 Tab）─────────────────
 describe('UI-09 R3 settings 系统配置 375px 产物', () => {
+  // 畸形数据防御（后端 items 偶发含 null 元素）：修复前 ConfigMobileList 的
+  // `rows.map(row => <Card key={row.id}>)` 直接读 null.id ⇒ 整页白屏。
+  // 本用例在原代码必红；修复后空元素被跳过、有效行照常渲染。
+  it('系统配置：后端返回含 null 元素的畸形数组时不白屏，有效配置仍渲染', () => {
+    // 直接渲染组件隔离验证：SystemConfigTab 自身也读 c.key（settings/index.tsx:560），
+    // 属本次切片之外，故不从整页入口注入。
+    const columns = [
+      { title: '键', dataIndex: 'key', key: 'key' },
+      { title: '值', dataIndex: 'value', key: 'value' },
+    ];
+    // 反证：修复前 `rows.map(row => <Card key={row.id}>)` 读 null.id ⇒ 抛错白屏。
+    expect(() => render(
+      <ConfigMobileList
+        rows={[null, ...configRows] as never}
+        columns={columns as never}
+        loading={false}
+        emptyText="无配置"
+      />,
+    )).not.toThrow();
+    const list = screen.getByTestId('system-config-mobile-list');
+    expect(within(list).getByText('runtime.mode')).toBeTruthy();
+    // 畸形元素不产生空卡片，有效行数量与原始行数一致
+    expect(list.querySelectorAll('[data-testid^="system-config-mobile-card-"]').length)
+      .toBe(configRows.length);
+  });
+
   it('移动端：系统配置改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();

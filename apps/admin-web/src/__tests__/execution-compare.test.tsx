@@ -154,6 +154,21 @@ describe('顶部汇总卡：状态文案与颜色唯一事实源', () => {
   });
 });
 
+describe('畸形数据防御：后端 items 含 null 元素不白屏', () => {
+  it('executions 含 null 元素时跳过空元素，正常执行仍可对比', () => {
+    setViewportMobile(false);
+    // 反证：修复前 `executions.filter(e => compareIds.includes(e.id))` 在 null 元素上
+    // 抛 TypeError: Cannot read properties of null (reading 'id') ⇒ 整页白屏。
+    // 本断言在原代码必红；修复后空元素被跳过，有效行照常渲染。
+    expect(() => renderModal([null, exec('e1'), exec('e2', { status: 'failed' })], ['e1', 'e2'])).not.toThrow();
+    expect(document.querySelector('.ant-table')).toBeTruthy();
+    // 顶部汇总卡也渲染状态 Tag，需限定在对比表内断言（同既有 mobile 用例口径）
+    const table = document.querySelector('.ant-table') as HTMLElement;
+    expect(within(table).getAllByText('成功').length).toBe(1);
+    expect(within(table).getAllByText('失败').length).toBe(1);
+  });
+});
+
 describe('源码层反证：裸 token 不得回潮', () => {
   const SRC = readFileSync(join(__dirname, '../components/ExecutionCompare.tsx'), 'utf-8');
 

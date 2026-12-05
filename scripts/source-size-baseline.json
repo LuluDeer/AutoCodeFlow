@@ -299,10 +299,10 @@
     "apps/admin-api/src/modules/application/__tests__/application.controller.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1014,
-      "why": "R71 上传流声明可信来源后的断言参数补齐；回滚值 1010",
+      "maxLines": 1094,
+      "why": "R71 上传流声明可信来源后的断言参数补齐；回滚值 1010。 | 【2026-12-05 日志注入 P2 重签 1014→1094（+80）】webhook 是 @Public 端点，dto.appName/version/gitCommit 与 delivery 头用户可控，原样进 NestJS Logger 可用 CRLF 伪造整行日志（误导审计）。新增 3 条反证测试覆盖未命中应用/签名失败/成功发布三分支（临时去掉 firstLineOf ⇒ 测试红，已实测）。属安全防御测试的必要增长，非放宽判据；回滚：移除 3 条 LOG-INJ 用例 ⇒ 条目回落 1014。",
       "ceiling": {
-        "nonCommentLines": 1014,
+        "nonCommentLines": 1094,
         "functionLines": 27,
         "ctorParams": 0,
         "exports": 0,

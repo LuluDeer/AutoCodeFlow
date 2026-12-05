@@ -104,7 +104,10 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
   const statusLabels = EXEC_STATUS_LABELS(t);
   // MOBILE-CARD-01：≤768px 做结构级降级——对比表改紧凑卡片列表，桌面 Table 原样。
   const isMobile = useIsMobile();
-  const selectedExecutions = executions.filter(e => compareIds.includes(e.id));
+  // 畸形数据防御：后端 items 偶发含 null 元素（异常形状）时，直接读 e.id 会抛错
+  // ⇒ 整页白屏。先滤掉空元素，再沿用 R190「缺失执行不渲染列」的既有口径。
+  const safeExecutions = executions.filter((e): e is TaskExecution => e != null);
+  const selectedExecutions = safeExecutions.filter(e => compareIds.includes(e.id));
   if (selectedExecutions.length === 0) return null;
 
   /**
@@ -123,7 +126,7 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
    * ② 但**也不静默丢弃** —— 少了几条要明说（否则用户以为「你只对比了 3 条」而其实选了 5 条，
    *    这又是另一种假事实）。
    */
-  const availableIds = compareIds.filter(id => executions.some(e => e.id === id));
+  const availableIds = compareIds.filter(id => safeExecutions.some(e => e.id === id));
   const missingCount = compareIds.length - availableIds.length;
 
   const cols = [

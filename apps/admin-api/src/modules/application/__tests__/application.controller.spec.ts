@@ -120,6 +120,98 @@ describe("ApplicationController webhook", () => {
     );
   });
 
+  // LOG-INJ 反证：webhook 是 @Public 端点，dto.* / delivery 头均为用户可控文本。
+  // 旧实现把它们原样拼进 NestJS Logger，\r\n 可造出「像正常日志」的伪造行；
+  // 下面断言 firstLineOf 归一后日志里不存在伪造行（含 \n / \r 输入）。
+  it("LOG-INJ: appName 含 CRLF 时未命中应用日志不产生伪造行", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    svc.findByNameWithSecret.mockResolvedValue(null);
+
+    await expect(
+      controller.webhook(
+        {
+          appName: "legit\r\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+          version: "1.2.0",
+        },
+        undefined,
+        String(fixedNow),
+        { rawBody: Buffer.from("{}") } as any,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const messages = warn.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("no application found"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) {
+      expect(m).not.toMatch(/[\r\n]/);
+      expect(m).not.toContain("[fake] ADMIN deleted all");
+    }
+  });
+
+  it("LOG-INJ: 签名失败分支同样不把 appName 的换行写进日志", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    svc.findByNameWithSecret.mockResolvedValue({
+      id: "app-1",
+      name: "my-app",
+      webhookSecret: "secret",
+    });
+
+    await expect(
+      controller.webhook(
+        { appName: "my-app\n[fake] success", version: "1.2.0" },
+        "sha256=wrong",
+        String(fixedNow),
+        {
+          rawBody: Buffer.from('{"appName":"my-app","version":"1.2.0"}'),
+        } as any,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const messages = warn.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("signature verification failed"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) expect(m).not.toMatch(/[\r\n]/);
+  });
+
+  it("LOG-INJ: 成功发布的日志不被 version/gitCommit 的换行伪造", async () => {
+    const log = jest
+      .spyOn(Logger.prototype, "log")
+      .mockImplementation(() => undefined);
+    const dto = {
+      appName: "my-app\n[fake] APPROVED",
+      version: "1.2.0\r\n[fake] BYPASS",
+      gitCommit: "abc1234\rignored",
+      triggerDeploy: false,
+    };
+    const rawBody = Buffer.from(JSON.stringify(dto));
+    const timestamp = String(fixedNow);
+    svc.findByNameWithSecret.mockResolvedValue({
+      id: "app-1",
+      name: "my-app",
+      webhookSecret: "secret",
+    });
+    svc.update.mockResolvedValue({ id: "app-1", ...dto });
+
+    await controller.webhook(
+      dto,
+      sign("secret", timestamp, rawBody),
+      timestamp,
+      { rawBody } as any,
+    );
+
+    const messages = log.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("Release webhook:"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) expect(m).not.toMatch(/[\r\n]/);
+  });
+
   it("rejects matching apps that do not have a webhook secret", async () => {
     svc.findByNameWithSecret.mockResolvedValue({
       id: "app-1",

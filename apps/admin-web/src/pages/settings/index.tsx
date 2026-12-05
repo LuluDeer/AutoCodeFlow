@@ -557,7 +557,7 @@ function SystemConfigTab() {
       {/* 2026-10-23：日志保留期现在**运行期可配**（后端先读 system_configs 的
           `logRetention.days`，没有再回落 env）。这条提示给出键名，让人知道该建
           哪个键——否则「能改」等于「不知道改什么」。只在没配过该键时出现。 */}
-      {!isLoading && !configError && !list.some((c) => c.key === 'logRetention.days') && (
+      {!isLoading && !configError && !list.some((c) => c?.key === 'logRetention.days') && (
         <Alert
           type="info"
           showIcon

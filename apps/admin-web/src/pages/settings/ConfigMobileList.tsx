@@ -37,11 +37,14 @@ export default function ConfigMobileList({
   emptyText,
 }: ConfigMobileListProps) {
   const [page, setPage] = useState(1);
-  const maxPage = Math.max(1, Math.ceil(rows.length / 20));
+  // 畸形数据防御：后端偶发返回含 null 元素的数组（异常形状）时，直接读 row.id
+  // 会抛错 ⇒ 整页白屏。先滤掉空元素，分页/空态/列渲染统一走这份安全列表。
+  const safeRows = rows.filter((row): row is SystemConfig => row != null);
+  const maxPage = Math.max(1, Math.ceil(safeRows.length / 20));
   const currentPage = Math.min(page, maxPage);
-  const pageRows = rows.slice((currentPage - 1) * 20, currentPage * 20);
+  const pageRows = safeRows.slice((currentPage - 1) * 20, currentPage * 20);
 
-  if (loading && rows.length === 0) {
+  if (loading && safeRows.length === 0) {
     return (
       <div data-testid="system-config-mobile-list">
         <PageSkeleton variant="cards" />
@@ -54,7 +57,7 @@ export default function ConfigMobileList({
       data-testid="system-config-mobile-list"
       style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
     >
-      {rows.length === 0 ? (
+      {safeRows.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
       ) : (
         pageRows.map((row, index) => (
@@ -93,13 +96,13 @@ export default function ConfigMobileList({
           </Card>
         ))
       )}
-      {rows.length > 20 ? (
+      {safeRows.length > 20 ? (
         <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
           <Pagination
             size="small"
             current={currentPage}
             pageSize={20}
-            total={rows.length}
+            total={safeRows.length}
             showSizeChanger={false}
             onChange={setPage}
           />
