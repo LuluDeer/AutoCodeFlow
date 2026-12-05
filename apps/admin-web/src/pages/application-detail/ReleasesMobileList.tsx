@@ -10,6 +10,7 @@ import { Card, Empty, Pagination } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { AppReleaseRow } from '../../api/applications';
 import PageSkeleton from '../../components/PageSkeleton';
+import { deployRowProps } from './deploy-deeplink';
 
 export interface ReleasesMobileListProps {
   rows: AppReleaseRow[];
@@ -18,6 +19,9 @@ export interface ReleasesMobileListProps {
   page: number;
   total: number;
   onPageChange: (page: number) => void;
+  /** release 深链命中的版本 key；卡片复用桌面 deployRowProps 的高亮/锚点语义。 */
+  hitKey?: string | null;
+  highlightBg?: string;
   emptyText: ReactNode;
 }
 
@@ -41,6 +45,8 @@ export default function ReleasesMobileList({
   page,
   total,
   onPageChange,
+  hitKey,
+  highlightBg,
   emptyText,
 }: ReleasesMobileListProps) {
   if (loading && rows.length === 0) {
@@ -60,7 +66,12 @@ export default function ReleasesMobileList({
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
       ) : (
         rows.map((row, index) => (
-          <Card key={row.id ?? row.latestDeploymentId ?? `${row.version ?? 'unknown'}-${row.createdAt ?? 'none'}`} size="small" data-testid="releases-mobile-card">
+          <Card
+            key={row.id ?? row.latestDeploymentId ?? `${row.version ?? 'unknown'}-${row.createdAt ?? 'none'}`}
+            size="small"
+            data-testid="releases-mobile-card"
+            {...deployRowProps(row, hitKey ?? null, highlightBg)}
+          >
             <div
               style={{
                 display: 'grid',

@@ -1413,6 +1413,8 @@ function ReleasesTab({ resource, eventsResource, locator }: {
             page={page}
             total={total}
             onPageChange={(p) => void fetchReleases(p)}
+            hitKey={hitKey}
+            highlightBg={token.colorWarningBg}
             emptyText={t('appDetail.releases.empty')}
           />
         ) : (
