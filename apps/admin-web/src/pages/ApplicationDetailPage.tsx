@@ -26,6 +26,7 @@ import {
   Statistic,
   Alert,
   theme } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 import {
   ArrowLeftOutlined, ReloadOutlined, GithubOutlined,
@@ -49,9 +50,11 @@ import AppDeploymentPage from './AppDeploymentPage';
 // 真空态/截断态的区分都在新文件里，页面只留调用与状态。
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
 import TasksTab from './application-detail/TasksTab';
+import DeploymentEventsMobileList from './application-detail/DeploymentEventsMobileList';
 import { useDeployModalData } from './application-detail/useDeployModalData';
 // R7/task-32：AI 子域提到页面级（依赖路由 id + 序号守卫），Tab 退化为渲染面。
 import { useAppHealthAnalysis, type AppHealthAnalysisResource } from './application-detail/useAppHealthAnalysis';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { resolveDeployLocator, findDeployLocatorMatch, getVersionKey, deployRowProps, deploymentRowDomId, type DeployLocatorTarget } from './application-detail/deploy-deeplink';
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import { useTranslation } from 'react-i18next';
@@ -990,6 +993,7 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
     events, total, page, loading, error,
     eventTypeFilter, timeRange, setEventTypeFilter, setTimeRange, fetchEvents,
   } = resource;
+  const isMobile = useIsMobile();
 
   if (error) {
     // 事件流加载失败不拖垮版本表：区块内降级 StateError（重试 + 复制）。
@@ -1006,7 +1010,7 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
     );
   }
 
-  const eventColumns = [
+  const eventColumns: ColumnsType<AppDeploymentEventRow> = [
     {
       title: t('appDetail.events.col.time'),
       dataIndex: 'createdAt',
@@ -1145,23 +1149,35 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
       )}
       data-testid="events-card"
     >
-      <Table<AppDeploymentEventRow>
-        rowKey={(e) => e.id}
-        columns={eventColumns}
-        dataSource={events}
-        loading={loading}
-        size="small"
-        scroll={{ x: 920 }}
-        data-testid="deployment-events-table"
-        pagination={{
-          current: page,
-          pageSize: 20,
-          total,
-          showTotal: (n) => t('appDetail.count', { count: n }),
-          onChange: (p) => fetchEvents(p, eventTypeFilter, timeRange),
-        }}
-        locale={{ emptyText: t('appDetail.events.empty') }}
-      />
+      {isMobile ? (
+        <DeploymentEventsMobileList
+          rows={events}
+          columns={eventColumns}
+          loading={loading}
+          page={page}
+          total={total}
+          onPageChange={(p) => void fetchEvents(p, eventTypeFilter, timeRange)}
+          emptyText={t('appDetail.events.empty')}
+        />
+      ) : (
+        <Table<AppDeploymentEventRow>
+          rowKey={(e) => e.id}
+          columns={eventColumns}
+          dataSource={events}
+          loading={loading}
+          size="small"
+          scroll={{ x: 920 }}
+          data-testid="deployment-events-table"
+          pagination={{
+            current: page,
+            pageSize: 20,
+            total,
+            showTotal: (n) => t('appDetail.count', { count: n }),
+            onChange: (p) => fetchEvents(p, eventTypeFilter, timeRange),
+          }}
+          locale={{ emptyText: t('appDetail.events.empty') }}
+        />
+      )}
     </Card>
   );
 }

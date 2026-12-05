@@ -109,6 +109,20 @@ const taskFixture: Task = {
   updatedAt: '2026-09-07T08:00:00Z',
 };
 
+const eventFixture = {
+  id: 'ev-1',
+  applicationId: 'app-1',
+  deploymentId: 'dep-1',
+  executorId: 'ex-1',
+  executorAddress: '10.0.0.1:3001',
+  eventType: 'deploy',
+  deployedVersion: '1.2.0',
+  triggerType: 'manual',
+  operator: 'root',
+  detail: {},
+  createdAt: '2026-09-07T08:00:00Z',
+};
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={['/applications/app-1']}>
@@ -203,5 +217,16 @@ describe('ApplicationDetailPage 关联任务 · 移动端卡片（≤768px）', 
 
     expect(await screen.findByTestId('state-error')).toBeTruthy();
     expect(screen.queryByTestId('app-detail-tasks-mobile-list')).toBeNull();
+  });
+
+  it('移动版本追溯：部署事件渲染卡片列表（只读，不复制枚举映射）', async () => {
+    setViewportMobile(true);
+    mockedApps.getDeploymentEvents.mockResolvedValue({ data: [eventFixture], total: 1, page: 1, pageSize: 20 } as never);
+    renderPage();
+    await screen.findAllByText('demo-app');
+    fireEvent.click(screen.getByText('版本追溯'));
+    const list = await screen.findByTestId('deployment-events-mobile-list');
+    expect(within(list).getByText('1.2.0')).toBeTruthy();
+    expect(within(list).getByText('root')).toBeTruthy();
   });
 });
