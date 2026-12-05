@@ -86,6 +86,11 @@
       "file": "apps/admin-api/src/modules/task/__tests__/dependency-fanout-sql.spec.ts",
       "kind": "unit-fixture",
       "reason": "离线单测夹具：只 `buildMetadatas()` + 真实 QueryBuilder 生成 SQL，连接从不建立"
+    },
+    {
+      "file": "apps/admin-api/test/sop-convert-dedup.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：独立 schema 自建连接池只造/清自己的行；两处 DataSource 分别是 up/down 可逆重放与并发去重验证，均不碰生产表、不写 business/naive 时间列"
     }
   ]
 }
