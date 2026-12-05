@@ -1007,7 +1007,9 @@ describe("TaskService (__tests__)", () => {
           getResponse(): object;
         };
         expect(err.errorCode).toBe("TASK_SORT_FIELD_INVALID");
-        const body = err.getResponse() as { params?: { sortBy?: string; allowed?: string } };
+        const body = err.getResponse() as {
+          params?: { sortBy?: string; allowed?: string };
+        };
         expect(body.params?.sortBy).toBe(sortBy);
         // allowed 是逗号串（TASK_SORT_WHITELIST.join(", ")）——逐键断言，
         // 既证明合法键列表确实回给调用方，也钉住白名单不被悄悄缩水。
