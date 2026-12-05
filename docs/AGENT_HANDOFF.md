@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 127 轮 · desktop 安全 + CLI 文档 + CI 依赖链）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| desktop 渲染安全审计 | `audit-desktop-security`：**11 处均安全、零改动** —— renderer 零 dangerouslySetInnerHTML/eval/innerHTML（R102-A1 四轴通过）、preload 通道白名单与归一、5 类 Web Storage 键无凭据、token 走 IPC+掩码 | 无（renderer.selftest 绿） |
+| CLI 命令真实性审计 | `audit-cli-truth`：抽查 8 高频命令，7 一致、**1 漂移** —— `cli.md` 把 `app deploy-version` 写成 `-e/--executor <id>`（实现只有 `--executors <id1,id2>` 逗号分隔），对齐实现与既有 spec | cli.md 1 行 |
+| CI 依赖链审计 | `audit-git-workflow`：**5 组依赖链全一致、零改动** —— admin-web-dist 产物名/路径/needs 匹配、Playwright cache key 前缀一致、docs-site/release/release-desktop 串行正确；14 上传 2 下载 0 漂移、0 悬空 needs | 无（actions-pinned/workflow-yaml/release-config 绿） |
+
+**集成（lead 亲自验收）**
+- 本轮仅 1 个文档改动（CLI flag），无产品代码变更；全量测试沿用上轮绿（500 files / 3,897 passed）。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；sdk-docs-truthfulness/cli-doc/test:docs/actions-pinned/workflow-yaml/release-config/renderer.selftest 全绿。
+- 3 agent 中 1 个修复真实文档漂移、2 个全面审计零改动——保持「不为改而改」纪律。
+
+**没做/留给下一轮**
+- CLI 残留：`cli.md:95` executor get 漏记 `--json`（漏记非错写）；sdk-guide.md:14 引用行号过时；atlas 命令表格的 flag 对账无机器守卫（check-cli-doc 刻意不判子命令选项）。
+- desktop 残留：R102-A1 A 轴正则不覆盖 `.innerHTML +=`（当前零使用，属未来回归面）；无专门 selftest 断言「禁止凭据类 Web Storage 键名」。
+- CI 残留：11 个上传产物无 workflow 内下载方（人工/外部消费，仓内无断言）；admin-web-lighthouse 声明 needs build 但自行 build（注释偏差，非缺陷）。
+- 本地 `develop` 领先 `origin/develop` **258 个提交**（本轮 2 个：1 文档 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 125 轮 · 保留期连坐删除 + 真栈复核）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

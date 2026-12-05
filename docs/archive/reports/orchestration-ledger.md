@@ -1582,6 +1582,16 @@
 - **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；coverage 绿。
 - 本轮未收口（进 Round 145）：保留期文档陈旧；幂等投递依赖订阅方；版本追溯操作人 ID；本地 develop 未 push。
 
+### Round 147 — 2026-12-06（desktop 安全 + CLI 文档 + CI 依赖链）
+
+- 输入：3 个并行 agent（desktop 安全 / CLI 真实性 / CI 依赖链）。
+  - `audit-desktop-security`：11 处均安全，零改动（renderer.selftest 绿）。
+  - `audit-cli-truth`：8 命令抽查，cli.md 的 app deploy-version flag 漂移修正（1 行）。
+  - `audit-git-workflow`：5 组依赖链全一致，零改动（actions-pinned/workflow-yaml/release-config 绿）。
+- 本轮仅 1 文档改动，无产品代码变更；全量测试沿用上轮绿。
+- **验证终态**：guard 146/146；烟测 exit 0；sdk/cli/docs/actions/yaml/release/renderer 守卫全绿。
+- 本轮未收口（进 Round 147）：CLI atlas flag 无机器守卫；desktop 凭据键 selftest 缺失；CI 产物 parity 一次性审计；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
