@@ -56,6 +56,7 @@ export default {
   'apiKeys.col.name': 'Name',
   'apiKeys.col.scope': 'Scope',
   'apiKeys.col.status': 'Status',
+  'apiKeys.empty': 'No API keys yet',
   'apiKeys.create': 'New API Key',
   'apiKeys.createFail': 'Failed to create API Key',
   'apiKeys.delete': 'Delete',

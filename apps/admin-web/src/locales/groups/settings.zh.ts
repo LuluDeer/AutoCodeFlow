@@ -56,6 +56,7 @@ export default {
   'apiKeys.col.name': '名称',
   'apiKeys.col.scope': '权限范围',
   'apiKeys.col.status': '状态',
+  'apiKeys.empty': '暂无 API Key',
   'apiKeys.create': '新建 API Key',
   'apiKeys.createFail': '创建 API Key 失败',
   'apiKeys.delete': '删除',
