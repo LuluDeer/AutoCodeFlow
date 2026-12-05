@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 91 轮 · C0 日志净化收敛 + 新守卫接线）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 日志注入站点收敛 | `fix-log-injection-rest`：**3 站点真实可利用** —— 新增 `sanitizeLogText`（`\p{Cc}\p{Cf}` → 可见转义，保留内容），接入 application.service ×2 / email.channel；让 `firstLineOf` 两分支过净化，**顺带兜住 8 处越界 webhook + logHeadOf** | util + 2 实现 + 3 spec（174 passed） |
+| C0 控制字符审计 | `audit-log-c0`：修后风险 中→**低-中**；新增只读守卫 `check-log-sanitization.mjs`（10/10 自检含 6 反证、传递闭包判定不误报）；写面只有 Task.name 拦 C0 | 新守卫脚本 |
+| 残留白屏修复 | `fix-mobile-null-guards`：VersionListMobile/ExecMobileCard 真实可达 null 行 → 过滤；VersionDiffMobile/ExecutionCompare 孤儿入口不可达 → 跳过 | 2 组件 + 新 spec（2 passed，反证有牙） |
+
+**集成（lead 亲自处理连锁）**
+- **修复完整闭环**：mobile-null agent 报告父页面 `ExecutionsPage.tsx:1022`/`ExecutionsTab.tsx:278` 先读 `key={row.id}` 会在子组件守卫前崩溃 → 我加父页面 `.filter(row != null)` + artifactExecution 可选链，防御才可达（与上轮 SystemConfigTab 同类）。
+- **新守卫双面接线**：C0 守卫是 `check-` 前缀且未接线 → `check-guards-wired` 红；我按提示接 package.json script + test:guards:selftests + ci.yml guards job，wired 绿。
+- **liveness 登记**：新守卫主跑为只读报告型（V8 统计不到判据函数）→ 登记 UNCOVERED_REGISTRY（reason/owner/reviewBy），liveness 91.8% 绿。
+- **size 棘轮裁决**：3 个 admin-api 文件被安全反证测试推过基线 → 重签 1014→1094 等，why 写明「安全测试必要增长、非放宽判据 + 回滚值」。
+- **STC 漂移**：application.service.spec.ts 插入 3 用例使 STC-064 needle 从 473→507 → 同步 specLine。
+- **验证终态**：完整守卫 **146/146 段全绿**；admin-web **497 files / 3,873 passed / 1 skipped**；coverage 4 端绿；19×2 烟测 exit 0；test:docs / actions-pinned / workflow-yaml 绿。
+
+**没做/留给下一轮**
+- 日志注入残留：`application.service.ts:897/898/1133`、`notification.service.ts:385` 同源插值未净化；executor-node `update-package.ts:126`/`artifacts.ts:307,316` 越界未修；DTO 写面仅 Task.name 拦 C0。
+- 白屏残留：`VersionDiffMobile`（正常链路不可达 null）、ExecutionCompare 孤儿入口（0 调用者）。
+- 本地 `develop` 领先 `origin/develop` **209 个提交**（本轮多笔：3 修复 + 6 集成 + 交接），未 push。
+
 ## 本次交接（2026-12-05 第 89 轮 · 日志注入防护 + 畸形数据白屏防御）
 
 **编排（lead 定位/切分/集成，3 个独立审计 agent，各自 CodeGraph、精确边界、禁 commit）**：

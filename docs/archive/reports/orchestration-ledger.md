@@ -1392,6 +1392,19 @@
   - error-boundary 残留 3 组件（正常链路不可达）；
   - 本地 develop 未 push。
 
+### Round 111 — 2026-12-05（C0 日志净化收敛 + 新守卫接线）
+
+- 输入：3 个并行 agent（日志注入收敛 / C0 审计 / 白屏残留）。
+  - `fix-log-injection-rest`：新增 sanitizeLogText（Cc/Cf→可见转义），firstLineOf 两分支过净化（兜住 8 处 webhook），3 站点接入；174 passed。
+  - `audit-log-c0`：风险 中→低-中；新增 check-log-sanitization.mjs（10/10 自检含 6 反证）。
+  - `fix-mobile-null-guards`：VersionListMobile/ExecMobileCard null 过滤（2 passed，反证有牙）。
+- 集成连锁：lead 补 ExecutionsPage/ExecutionsTab 父页面 filter 让组件防御可达；新守卫双面接线（guards-wired 绿）+ liveness 登记（91.8%）；3 个 size 基线重签（安全测试增长）；STC-064 specLine 473→507。
+- **验证终态**：guard 146/146；admin-web 497 files/3873 passed；coverage 4 端绿；烟测 exit 0；docs/actions/yaml 绿。
+- 本轮未收口（进 Round 111）：
+  - 日志注入残留（application.service 3 处、notification.service、executor-node 2 处）；
+  - DTO 写面 C0 校验仅 Task.name 有；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
