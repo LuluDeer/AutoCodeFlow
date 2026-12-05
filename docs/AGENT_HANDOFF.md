@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 123 轮 · node 产物清理 + preload 接线 + 配置文档校准）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| executor-node 产物清理 | `fix-node-tsconfig-exclude`：spec 编入证据（src 93 spec.ts → dist 48 spec.js 死文件）→ tsconfig.exclude 加 `src/**/*.spec.ts`；清空 dist 重建后 spec.js **48→0**、其余 79 .js 完好；jest/ts-jest 不受 exclude 影响（2 spec PASS）；bundle 摘要输入集合未变（guard 绿，无需回填） | tsconfig.json |
+| preload selftest 接线 | `fix-preload-selftest-wiring`：上轮 bundle-preload.cjs selftest 是「守卫全绿但自检死代码」——check-guards-wired 只扫 check-/agent-*.mjs（.cjs 不在面）；双面接线：本地 test:guards:selftests + CI desktop-selftests job 独立 step（避桌面依赖进通用 selftests job）；踩坑 check-desktop-selftests-wired 要求 `npm run test:main` 逐字，回退为独立 step | package.json + ci.yml |
+| 配置默认值审计 | `audit-config-defaults`：抽查 5 配置项，2 一致（logRetention.days=30、pageSize=20/100），**3 漂移** —— LOG_RETENTION_DAYS 文档漏上限 [1,30]（已修）、maxRetry 文档反了、VITE_APP_TITLE 死键；改 2 文档 | env-vars.md + deployment.md |
+
+**集成（lead 亲自处理 agent 残留）**
+- node agent 残留 `.selftest.ts`（如 deploy-app-start.selftest.js）仍被编入 dist → 我加 `src/**/*.selftest.ts` 到 exclude，重建后 selftest.js 0 个、bundle guard 仍绿。
+- config agent 残留 2 处明确文档错误 → 我修 sdk-guide.md 的 `maxRetry` 表述（0=不重试，1=最多 1 次尝试，与 `attempts=Math.max(1,maxRetry)` 一致）+ 删 e2e-and-conventions.md 的 VITE_APP_TITLE 死键；api-reference 的 `Attempt #N of M`（maxRetry=0 时显示 `#1 of 0`）属 UI 语义需产品决策，留报告。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **500 files / 3,897 passed**；executor-node **2,399 passed**；19×2 烟测 exit 0；coverage 4 端绿；wired/selftests-wired/yaml/actions/size/STC 全绿。
+- 3 agent 均发现真实问题并修复，无零改动。
+
+**没做/留给下一轮**
+- `api-reference.md` 的 `Attempt #N of M` 在 maxRetry=0 时显示 `#1 of 0`（attempts=1 但 M=0），需产品/前端决策修正口径。
+- blob 无解析器消费者不再收到拦截器 toast（方案 A-a 取舍）；parseSopMediaApiError 不传播 __toastedByClient。
+- preload selftest 未进 guards-chain-steps.json（本地主门禁 test:guards 已覆盖、CI 已覆盖，刻意避免 chain→CI parity 耦合）。
+- 本地 `develop` 领先 `origin/develop` **252 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 121 轮 · blob 双 toast + task-sort 反证 + preload 双产物门禁）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

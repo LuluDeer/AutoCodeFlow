@@ -1562,6 +1562,16 @@
 - **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；docs/i18n/size/STC 绿。
 - 本轮未收口（进 Round 141）：blob 无解析器消费者 toast 取舍；TASK_SORT 键数 13 vs 14；bundle-preload selftest 未接线；本地 develop 未 push。
 
+### Round 143 — 2026-12-06（node 产物清理 + preload 接线 + 配置文档校准）
+
+- 输入：3 个并行 agent（node tsconfig / preload 接线 / 配置文档）。
+  - `fix-node-tsconfig-exclude`：tsconfig exclude spec（dist spec.js 48→0，jest 不受影响，bundle 摘要不变）。
+  - `fix-preload-selftest-wiring`：bundle-preload.cjs selftest 双面接线（本地 test:guards:selftests + CI desktop-selftests），独立 step 避桌面依赖污染。
+  - `audit-config-defaults`：5 配置项抽查，LOG_RETENTION_DAYS 上限文档补全，maxRetry/VITE_APP_TITLE 残留报告。
+- 集成：lead 补 selftest.ts exclude（selftest.js 0）、修 maxRetry 表述 + 删 VITE_APP_TITLE 死键；Attempt #N of M off-by-one 留产品决策。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；node 2399 passed；烟测 exit 0；coverage 绿。
+- 本轮未收口（进 Round 143）：Attempt #N of M 口径；preload 未进 chain；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
