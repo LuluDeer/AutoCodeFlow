@@ -100,10 +100,8 @@ export class AgentBacklogAutoReenqueueService {
     // CRON-GUARD：闸本在 runCronBody() 的 try/catch 内，文本判据看不到委托体的闸。
     // 按 sweepAggregator 同构补一层顶层 guardedCron：语义不变、双保险，且让本
     // @Cron 进入 check-cron-guard 的强制面（热区解锁后排除面已清零）。
-    await guardedCron(
-      "agent.handleBacklogAutoReenqueue",
-      this.logger,
-      () => this.runCronBody(),
+    await guardedCron("agent.handleBacklogAutoReenqueue", this.logger, () =>
+      this.runCronBody(),
     );
   }
 
