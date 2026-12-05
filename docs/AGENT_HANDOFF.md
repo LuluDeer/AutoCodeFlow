@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 109 轮 · 审计面对称 + env C0 纵深 + 审批幂等确认）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| sendWebhook 审计面 | `fix-webhook-audit`：**口径不对称修复** —— 直发路径（QuotaService.maybeAlert 主路径）失败未写 NOTIFICATION_FAILED 审计，扇出路径已有；补同 action/detail 骨架的审计（resource=notification_webhook 区分），@Optional 缺席旁路+写失败 warn；7 反证（96 passed） | notification.service.ts + spec |
+| env 嵌套 C0 闸 | `fix-env-c0`：Create/UpdateApplicationDto.env 原本只有 P3-2 体积闸、无 C0 检查 → 新增 `EnvControlCharFreeConstraint`（复用 CONTROL_CHARS_RE 单一源，键/值都查），12 反证（63 passed） | application.dto.ts + spec |
+| 审批幂等审计 | `audit-approval-idempotency`：**13 入口均幂等、零改动** —— 条件 UPDATE（WHERE status IN）+ affected=0→409、唯一约束 23505 幂等命中、consume 谓词钉 granted 与 cancel 钉 pending 互斥；真 PG 并发未实测（属推断） | 无（8 suites/109 passed） |
+
+**集成（lead 亲自处理 agent 报告的残留）**
+- env-c0 agent 报告 `CreateDeploymentDto.env`（app-deployment.dto.ts）仍无 C0 闸、超其文件边界 → 我在 `DeploymentEnvSizeConstraint` 内复用 `CONTROL_CHARS_RE` 补键/值检查（一处改覆盖两个 env 字段）+ 反证测试（11 passed），口径与 Application.env 一致。
+- 2 个 size 基线重签（notification 审计增长）；STC/API-error-format 绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin 159 passed + app-deployment 11 passed；docs/api-error/size/STC 绿；19×2 烟测 exit 0。
+- 3 agent 中 2 个修复真实问题、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 审批幂等的真 PG 并发未实测（唯一约束/条件 UPDATE 在真实并发下行为属推断）；申请侧 `requestRelease` 会话复用无 DB 级去重、convert 下游可产重复草稿（均超本切片范围）。
+- sendWebhook `skipped` 不落审计（正常显式 URL 不会 skipped）；直发 detail 不含 URL（隐私口径，与扇出一致）；blocked 直发落审计/扇出不落属有意差异。
+- manifest 任意嵌套值 C0 仍仅总量封顶（上轮只修 healthCheck.path 特定泄漏）。
+- 本地 `develop` 领先 `origin/develop` **233 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 107 轮 · cron 热区解锁 + webhook metric + 嵌套 C0）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

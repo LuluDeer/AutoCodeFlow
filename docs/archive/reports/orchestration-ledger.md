@@ -1492,6 +1492,16 @@
 - **验证终态**：guard 146/146；admin 166+39 passed；cron-guard 29 全有闸；烟测 exit 0；docs/alerts/size/STC 绿。
 - 本轮未收口（进 Round 127）：cron 委托体内闸文本盲区；sendWebhook 审计面不对称；env 无嵌套 C0 闸；本地 develop 未 push。
 
+### Round 129 — 2026-12-05（审计面对称 + env C0 纵深 + 审批幂等确认）
+
+- 输入：3 个并行 agent（webhook 审计 / env C0 / 审批幂等）。
+  - `fix-webhook-audit`：sendWebhook 直发失败补 NOTIFICATION_FAILED 审计（96 passed）。
+  - `fix-env-c0`：Application.env 加 C0/Cf 写面闸（63 passed）。
+  - `audit-approval-idempotency`：13 审批入口均幂等，零改动（109 passed）。
+- 集成：lead 补 CreateDeploymentDto.env 的 C0 闸（复用 CONTROL_CHARS_RE，11 passed）；2 size 基线重签。
+- **验证终态**：guard 146/146；admin 159+11 passed；烟测 exit 0；docs/api-error/size/STC 绿。
+- 本轮未收口（进 Round 129）：审批真 PG 并发未实测；申请侧去重缺失；manifest 嵌套 C0 总量封顶；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
