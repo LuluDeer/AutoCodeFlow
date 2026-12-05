@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 103 轮 · 软删事务原子化 + MCP 文档守卫扩面）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 软删事务原子化 | `fix-softdel-atomic`：**根因修复** —— remove 两步（status=DELETED + softDelete）原非原子；新增 `runTaskSoftDeleteWrite` 沿用同文件既有兼容范式（真 DataSource 走事务、单测空桩回落直调），`transitionTaskStatus` 加可选 repo 参数让 status 写走事务 manager；softDelete 抛错回滚（不再发补偿写），360 passed | task.service.ts + spec |
+| MCP 文档守卫扩面 | `fix-mcpdoc-guard-scope`：扫描面从 mcp-tools.md(4 工具)扩到 +mcp-server.md(5 工具)共 **9 工具**，25 自检含 13 反证（真文档副本改坏参数⇒红）；语义列机器不可判定，登记人工维护 | mcp-doc-params-guard.mjs +242/−16 |
+| 任务状态转换审计 | `audit-task-transitions`：**11 入口防护均正确、零改动** —— transitionTaskStatus 行谓词/remove/pause/resume/trigger/webhook/DAG/scheduler/前端按钮全核对；deleted 不可迁移/不可 trigger（404）、PAUSED 手动触发是产品决策 F-10 | 无 |
+
+**集成（lead 亲自处理）**
+- 软删 agent 的 `transitionTaskStatus` 可选 repo 参数略超字面范围，我逐行核对：默认值保证其它调用方零改动、已纳入事务仓储才能原子化，确认接受。
+- **size 棘轮**：task.service.spec 7488→7554（+66 反证）、task.service.ts 3065→3082（+17 事务 helper）重签并写明回滚值；STC-120 specLine 2543→2618；package.json 的 `//check:mcp-doc-params` 注释同步（15→25 自检、扩面 9 工具）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **498 files / 3,887 passed**；软删 360 passed；coverage 4 端绿；19×2 烟测 exit 0；docs/i18n/size/STC/mcp-doc 全绿。
+- 3 agent 中 2 个修复真实问题、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 软删真事务回滚正确性目前停在「单测/内存替身」级（working/committed 双副本模拟），未做真 PG 进程内集成；建议补真库用例升级验收级别。
+- 单测兼容回落路径（dataSource.transaction 为空桩）仍走两次写+条件补偿（非原子），生产恒有真 DataSource 不走此路。
+- MCP 文档语义列仍人工维护、未来漂移靠人工；package.json 的 `//check:mcp-doc-params` 注释已本轮同步。
+- 本地 `develop` 领先 `origin/develop` **225 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 101 轮 · MCP 文档语义/参数 + 软删中间态读面兜底）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

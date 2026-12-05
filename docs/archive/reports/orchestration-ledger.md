@@ -1463,6 +1463,16 @@
 - **验证终态**：guard 146/146；admin-api 396 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC/atlas 绿。
 - 本轮未收口（进 Round 121）：软删写原子化（方案 A）未做；SDK 语义列无机器守卫；本地 develop 未 push。
 
+### Round 123 — 2026-12-05（软删事务原子化 + MCP 文档守卫扩面）
+
+- 输入：3 个并行 agent（软删事务 / MCP 守卫扩面 / 状态转换审计）。
+  - `fix-softdel-atomic`：remove 两步纳入同一 dataSource.transaction（兼容范式+可选 repo 参数），softDelete 抛错回滚，360 passed。
+  - `fix-mcpdoc-guard-scope`：扫描面 4→9 工具（mcp-tools 4 + mcp-server 5），25 自检含 13 反证，语义列人工维护。
+  - `audit-task-transitions`：11 入口防护均正确，零改动。
+- 集成：size 2 基线重签、STC-120 同步、package 注释同步（15→25/9 工具）；可选 repo 参数范围扩展经逐行核对接受。
+- **验证终态**：guard 146/146；admin-web 498 files/3887 passed；软删 360 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC 绿。
+- 本轮未收口（进 Round 123）：软删真 PG 事务回滚未做（单测级）；语义列人工维护；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
