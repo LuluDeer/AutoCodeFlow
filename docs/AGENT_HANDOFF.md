@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 87 轮 · SSRF 口径统一 + 非标准 IPv4 fail-closed）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| SSRF 公网内嵌口径统一 | `fix-ssrf-public-align`：上轮留痕分歧（node 类别分类器拒 / admin+python 放）→ 统一到「按内嵌 IPv4 判」，node 三形态去 `?? "reserved"` 兜底；protocol 3 形态各加公网样本，矩阵 **31→34** | node address-category + 21 反证 + protocol.json |
+| python 非标准 IPv4 | `fix-python-octal`：**裁决 B fail-closed** —— `0177.0.0.1` 等 python 解析成公网而 WHATWG 归一成回环（跨端目标漂移）→ 前置守卫归 reserved 拒；5 处出口统一 | network_policy.py + test（120 passed） |
+| 端点权限矩阵审计 | `audit-authz-matrix`：抽查 38 端点（24 核心操作型）**均正确**，无缺失/错误门禁 → 零改动 | 无（check-route-authz-matrix 绿） |
+
+**集成（lead 亲自处理连锁）**
+- agent 越界报备：node posture spec 31→34 不在其授权清单但属必跑测试 → 我确认合理；它未改的 admin/python posture 声明 31→34 由我同步。三端 posture spec 全绿（node 242 / admin 6 / python 120）。
+- protocol 34 字面量后生成物重跑 `gen:protocol`、bundle 语义摘要重打 `digest:regen`（与上一轮同类连锁）。
+- **验证终态**：SSRF parity **34 字面量三端零豁免一致**；cross-end **92 格 × 3 端一致**；完整守卫 **146/146 全绿**；coverage-floor 4 端绿；admin-web **496 files / 3,869 passed**；19×2 烟测 exit 0；test:docs exit 0。
+- 上轮留痕的「公网内嵌口径分歧」本轮彻底闭环（统一到放行）；限于「受限向量仍全拒」的安全底线。
+
+**没做/留给下一轮**
+- 类别标签差异仍在：python 非标准 IPv4 归 `reserved`、node 归一后归 `loopback`，**决策一致（都拒）**、标签不统一（非安全绕过）。
+- `project-role` scope 11 处语义弱于 ownership（ADR-013 待产品拍板），有 `assertCanOperate` + interceptor 兜底，非本轮缺陷。
+- 本地 `develop` 领先 `origin/develop` **202 个提交**（本轮多笔：3 修复 + 3 集成 + 交接），未 push。
+
 ## 本次交接（2026-12-05 第 85 轮 · P1 SSRF 三端对齐 + 连锁守卫修复）
 
 **编排（lead 定位/切分/集成，3 个审计 agent + 3 个修复 agent，各自 CodeGraph 探查、精确边界、禁 commit）**：

@@ -1366,6 +1366,19 @@
   - python octal 解析与 WHATWG 归一不一致；
   - 本地 develop 未 push。
 
+### Round 107 — 2026-12-05（SSRF 口径统一 + 非标准 IPv4 fail-closed）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-ssrf-public-align`：node 三形态去 reserved 兜底，统一按内嵌 IPv4 判；protocol 31→34；21 反证。
+  - `fix-python-octal`：裁决 B fail-closed，非标准 IPv4（0177/0x/整数/短式）归 reserved 拒，防跨端目标漂移；120 passed。
+  - `audit-authz-matrix`：38 端点权限抽查均正确，零改动。
+- 集成连锁：agent 越界报备的 node posture 31→34 确认合理，我补 admin/python posture 同步；protocol 生成物重跑、bundle 摘要重打。
+- **验证终态**：SSRF 34 字面量三端零豁免；cross-end 92 格；guard 146/146；coverage 4 端绿；admin-web 496 files/3869 passed；烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 107）：
+  - 类别标签差异（python reserved / node loopback，决策一致）；
+  - project-role 11 处弱于 ownership 待产品拍板；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
