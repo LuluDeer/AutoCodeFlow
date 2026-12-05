@@ -981,6 +981,60 @@ describe("TaskService (__tests__)", () => {
       expect(result.items).toHaveLength(2);
     });
 
+    // F-03 / audit-sql-injection 残留反证：sortBy 是唯一由客户端自由提供的
+    // 排序键，白名单校验必须挡在 QueryBuilder 装配之前。三种载荷分别覆盖
+    // 拼 SQL、原型污染、括号闭合注入；守卫一旦缺失，它们会原样进 order 对象
+    // 并被 TypeORM 拼进 ORDER BY。
+    it.each(["name; DROP TABLE tasks--", "__proto__", "createdAt) OR 1=1--"])(
+      "非法 sortBy=%s → 400(TASK_SORT_FIELD_INVALID)，allowed 含白名单且不进 QB",
+      async (sortBy) => {
+        // 独立 orderBy 探针：任何进入 QueryBuilder 的分支都会被它记录。
+        const orderBy = jest.fn();
+        taskRepo.createQueryBuilder.mockReturnValue({ orderBy } as any);
+
+        let caught: unknown;
+        try {
+          await service.findAll({ page: 1, pageSize: 10, sortBy } as any);
+        } catch (err) {
+          caught = err;
+        }
+
+        // AppError(TASK_SORT_FIELD_INVALID, status=400) 经 STATUS_TO_EXCEPTION
+        // 挂到 BadRequestException 原型上 ⇒ instanceof 成立。
+        expect(caught).toBeInstanceOf(BadRequestException);
+        const err = caught as BadRequestException & {
+          errorCode?: string;
+          getResponse(): { params?: { sortBy?: string; allowed?: string } };
+        };
+        expect(err.errorCode).toBe("TASK_SORT_FIELD_INVALID");
+        const body = err.getResponse();
+        expect(body.params?.sortBy).toBe(sortBy);
+        // allowed 是逗号串（TASK_SORT_WHITELIST.join(", ")）——逐键断言，
+        // 既证明合法键列表确实回给调用方，也钉住白名单不被悄悄缩水。
+        for (const key of [
+          "id",
+          "name",
+          "status",
+          "runtime",
+          "runtimeVersion",
+          "triggerType",
+          "timeout",
+          "maxRetry",
+          "priority",
+          "lastTriggerTime",
+          "estimatedDurationSec",
+          "createdAt",
+          "updatedAt",
+        ]) {
+          expect(body.params?.allowed).toContain(key);
+        }
+        // 反证核心：守卫必须在装配查询之前抛错。
+        expect(taskRepo.findAndCount).not.toHaveBeenCalled();
+        expect(taskRepo.createQueryBuilder).not.toHaveBeenCalled();
+        expect(orderBy).not.toHaveBeenCalled();
+      },
+    );
+
     it("passes name ILike filter when name param is provided", async () => {
       taskRepo.findAndCount.mockResolvedValue([
         [{ id: "1", name: "my-job" }],

@@ -2074,7 +2074,7 @@
       "id": "STC-120",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/task/__tests__/task.service.spec.ts",
-      "specLine": 2618,
+      "specLine": 2672,
       "needle": "const src = [\"task.service.ts\", \"execution-read.collaborator.ts\"]",
       "reads": [
         "apps/admin-api/src/modules/task/task.service.ts",
@@ -2082,7 +2082,7 @@
       ],
       "asserts": "【双向】source guard — ① 负向：四字段（taskName|executorAddress|name|q）不得出现裸 `%${p.<field>}%` 插值（NETOPT-3⑤ ILIKE 元字符当通配符）；② 正向：四字段都必须以 `escapeLikePattern(p.<field>)` 形态存在。读 task.service.ts + execution-read.collaborator.ts **两文件拼接**。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "**2026-11-04 已修（本条债销账）**：原「半恒真」缺陷（B4 第一刀把 taskName/executorAddress 搬进 execution-read.collaborator.ts，而本 guard 只读 task.service.ts ⇒ 四字段只剩 name/q 有牙）已由 `2b6b87cb`+`a05d25e7` 修复：改**两文件拼接** + **补正向断言**（少一个字段立刻红 / 把 escapeLikePattern 误删回去也红）。**并且发现更深的缺陷**：原负向断言在本仓**一直是恒真的**（它搜未修复的裸形态，而代码早已改成 escapeLikePattern ⇒ 恒无命中 ⇒ 判据空转），已由正向断言补上。变异验过：把协作者的 escapeLikePattern 改回裸插值 ⇒ 行为用例 + 本源守卫同时红。⚠️ 删掉任一文件读取 ⇒ 该文件字段立刻查不到 ⇒ 正向断言红，不要因为'另一个文件看起来无关'就简化。 【2026-12-05 R82 软删反证插行 2466→2543，同步 specLine；needle 未变。】 【2026-12-05 R83 软删事务反证插行 2543→2618，同步 specLine；needle 未变。】",
+      "dispositionNote": "**2026-11-04 已修（本条债销账）**：原「半恒真」缺陷（B4 第一刀把 taskName/executorAddress 搬进 execution-read.collaborator.ts，而本 guard 只读 task.service.ts ⇒ 四字段只剩 name/q 有牙）已由 `2b6b87cb`+`a05d25e7` 修复：改**两文件拼接** + **补正向断言**（少一个字段立刻红 / 把 escapeLikePattern 误删回去也红）。**并且发现更深的缺陷**：原负向断言在本仓**一直是恒真的**（它搜未修复的裸形态，而代码早已改成 escapeLikePattern ⇒ 恒无命中 ⇒ 判据空转），已由正向断言补上。变异验过：把协作者的 escapeLikePattern 改回裸插值 ⇒ 行为用例 + 本源守卫同时红。⚠️ 删掉任一文件读取 ⇒ 该文件字段立刻查不到 ⇒ 正向断言红，不要因为'另一个文件看起来无关'就简化。 【2026-12-05 R82 软删反证插行 2466→2543，同步 specLine；needle 未变。】 【2026-12-05 R83 软删事务反证插行 2543→2618，同步 specLine；needle 未变。】 【2026-12-06 R92 sortBy 反证插行 2618→2672，同步 specLine；needle 未变。】",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
