@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 49 轮 · AI 提供方设置移动卡片）
+
+**为什么是这一轮**：设置区「模型接入与分配」提供方表 `scroll.x=900`，390 下 provider/model/baseUrl/动作需要横向滚动；这是 AI 配置主入口。
+
+**功能（`c5db82ba`）**
+- 新增 `settings/AiProvidersMobileList`：按桌面 `columns` 逐列复用 `render`（标签/id、模型、baseUrl、视频、Key、状态、编辑/删除）；`data-testid="ai-providers-mobile-list"`；loading/Empty。
+- 将列定义外提为 `settings/aiProviderColumns.tsx`（`buildAiProviderColumns(t, openEditor, remove)`），AiProvidersSettings 只保留状态/请求与渲染；≤768 卡片、桌面 Table 原样。
+- 新增 `aiProviders.empty` 中英词条。
+- 页面从 304 行/303 nonComment 降至 **249**，`source-size-baseline.json` 删除该条目并把 `$ratchet.maxEntries` 99→98（合法收紧）。
+
+**验证**
+- AI provider 相关 4 个测试文件 **27 passed**；`tsc -b` exit 0；`lint:i18n` exit 0（静态键 4114 / zh-en 5105）。
+- `check-size-caps` 3106 文件、基线条目 98、exit 0。
+- admin-web 全量 vitest：**492 files / 3,841 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 移动卡片不展示 Table 的 data-testid；桌面表格结构不变。
+- 769–819 中间宽度未逐档验证。
+- 路由烟测：**未运行成功**（admin-api 3105 已退出，脚本 `ECONNREFUSED 127.0.0.1:3105`）；不冒充通过，待服务恢复后补跑。
+- 本地 `develop` 领先 `origin/develop` **130 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 48 轮 · 价目表设置移动卡片）
 
 **为什么是这一轮**：设置区「价目表」表 `scroll.x=770`，390 下 provider/model/price 等列需横向滚动；价目表是成本看板的配置入口，移动端应能直接核对。

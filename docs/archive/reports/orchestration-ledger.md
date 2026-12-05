@@ -1062,6 +1062,16 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 69 — 2026-12-05（AI 提供方设置移动卡片）
+
+- 输入：AiProvidersSettings 提供方表 scroll.x=900，390 横向滚动；页面受 303 行基线棘轮。
+- 结果（Round 69 收口，1 个代码提交 `c5db82ba`）：
+  - 新增 AiProvidersMobileList；列定义外提 aiProviderColumns；页面降至 249 行并移除对应基线条目（ratchet 99→98）。
+- **验证**：AI provider 4 files/27 tests；i18n 4114/5105；size 3106 文件、基线条目 98；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测未跑通（admin-api 3105 退出，ECONNREFUSED）。
+- 本轮未收口（进 Round 70）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
