@@ -126,6 +126,46 @@ def is_localhost_synonym(host: str) -> bool:
     )
 
 
+# 非标准 IPv4 写法（八进制 / 十六进制 / 整数 / 短式）：WHATWG `new URL()` 会归一，
+# Python `ipaddress` 全拒（ValueError）⇒ 落到 `socket.getaddrinfo`，而各 OS 解析器
+# 行为**不一致**（本机实测 `0177.0.0.1` → 177.0.0.1 公网，admin/node 的 WHATWG
+# 却归一成 127.0.0.1 回环）⇒ 同一 URL 在不同执行器打到不同目标（跨端行为漂移）。
+# 处置：**统一拒绝**这些写法（fail-closed），与 node「归一后按回环拒」的净效果
+# 一致（都拒），但不依赖 OS 解析器、也不改变 python 的实际建连目标语义。
+_DEC_LABEL_RE = re.compile(r"^[0-9]+$")
+_HEX_LABEL_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
+
+
+def _is_nonstandard_ipv4(host: str) -> bool:
+    """host 是否为**非标准 IPv4 写法**（八进制首段 / 0x 十六进制 / 整数 / 短式）。
+
+    仅当「整个字符串形似数字 IP」时命中；域名 / IPv6 / 回环专用名一律不识别。
+    规范化写法（4 段十进制、无前导 0、每段 0..255）不算非标准 ⇒ 仍走原路径。
+
+    反证：`0177.0.0.1` / `0x7f000001` / `2130706433` / `127.1` 命中；
+    `127.0.0.1` / `8.8.8.8` / `localhost` / `example.com` / `::ffff:7f00:1` 不命中。
+    """
+    name = (host or "").strip().strip("[]").strip()
+    if not name:
+        return False
+    if name.endswith("."):  # FQDN 绝对名尾点（与 localhost 同款归一）
+        name = name[:-1]
+    parts = name.split(".")
+    if not 1 <= len(parts) <= 4:
+        return False
+    for part in parts:
+        if _DEC_LABEL_RE.match(part) or _HEX_LABEL_RE.match(part):
+            continue
+        return False  # 含字母 / 冒号 / 其它字符 ⇒ 不是数字 IP 形态
+    # 标准点分四段：4 段、十进制、无前导 0（"0" 本身合法）、每段 <= 255。
+    if len(parts) == 4 and all(
+        _DEC_LABEL_RE.match(p) and (p == "0" or not p.startswith("0")) and int(p) <= 255
+        for p in parts
+    ):
+        return False
+    return True
+
+
 def _restricted_ip(ip: "ipaddress._BaseAddress") -> bool:
     """该 IP 是否属于契约列出的受限类别之一。
 
@@ -259,6 +299,8 @@ def classify_restricted_address(host_raw: str) -> Optional[RestrictedCategory]:
     host = (host_raw or "").strip().strip("[]").lower()
     if not host:
         return None
+    if _is_nonstandard_ipv4(host_raw):
+        return "reserved"   # 非标准 IPv4 写法：fail-closed（见 helper 注释）
     # R08/ADR-029：元数据恒拒（先于一切分类；`reserved` 在任何开关状态都拒）
     if is_metadata_address(host):
         return "reserved"
@@ -320,6 +362,8 @@ def host_safety_verdict(
     """
     name = (host or "").strip().strip("[]").lower()
     if not name:
+        return True, "reserved", False
+    if _is_nonstandard_ipv4(host):
         return True, "reserved", False
     if is_localhost_synonym(name):
         return True, "loopback", False
@@ -446,6 +490,8 @@ def host_denied_under_policy(
     name = (host or "").strip().strip("[]").lower()
     if not name:
         return True                      # fail-closed（与 host_safety_verdict 同口径）
+    if _is_nonstandard_ipv4(host):
+        return True                      # 非标准 IPv4 写法：fail-closed
     if is_localhost_synonym(name):
         return True                      # loopback：任何开关状态都拒
 
@@ -520,13 +566,19 @@ def verdict_for_address(addr: str, allow_private_network: bool) -> dict:
     ```
 
     `reason` 取值：`metadata-table` / `loopback-name` / `public` /
-    `restricted-class` / `allowed-private-ipv4` / `empty-host` / `dns-required`。
+    `restricted-class` / `allowed-private-ipv4` / `empty-host` / `dns-required` /
+    `nonstandard-ipv4`（非标准 IPv4 写法，fail-closed 拒）。
     """
     raw = (addr or "").strip()
     name = raw.strip("[]").strip()
     if not name:
         return {"allowed": False, "category": None, "metadata": False,
                 "reason": "empty-host"}
+
+    # ⓪ 非标准 IPv4 写法：fail-closed（一律拒，见上方 helper 注释）。
+    if _is_nonstandard_ipv4(name):
+        return {"allowed": False, "category": "reserved", "metadata": False,
+                "reason": "nonstandard-ipv4"}
 
     # ① 恒拒表优先（ADR-029：任何 posture × 任何开关都 DENY）
     if is_metadata_address(name):
@@ -575,6 +627,8 @@ def validated_addresses(
     name = (host or "").strip().strip("[]").lower()
     if not name:
         return []
+    if _is_nonstandard_ipv4(host):
+        return []                      # 非标准 IPv4 写法：fail-closed
     if is_localhost_synonym(name):
         return []                      # 回环专用名：任何开关都拒（DNS 无关）
     try:

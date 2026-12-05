@@ -311,7 +311,8 @@ export function classifyRestrictedIpv4(
  *     （契约把云元数据整体归 linkLocal；ULA 段也是不可路由的本地地址）
  *   · `ff00::/8` → multicast
  *   · `::` → unspecified
- *   · IPv4-mapped / NAT64 / 6to4 → 递归分类内嵌 IPv4
+ *   · IPv4-mapped / IPv4-compatible / NAT64 / 6to4 → 递归分类内嵌 IPv4
+ *     （内嵌公网 ⇒ null 放行；内嵌受限 ⇒ 内嵌 IPv4 所属的那一类）
  *   · 其余按位判定为受限者 → reserved
  */
 export function classifyRestrictedIpv6(
@@ -338,6 +339,14 @@ export function classifyRestrictedIpv6(
   // ⚠️ **改前**：映射形态**一律归 `reserved`** ⇒ 连内嵌公网（`::ffff:8.8.8.8`）
   // 也拒。⇒ **本次是 node 侧的行为变更**（放宽，见报告的行为变更表）。
   // 改动的**动机**是让两侧与契约一致：python 侧本来就是「按内嵌 IPv4 判」。
+  //
+  // 本轮（owner-ssrf-public-align）把同一口径铺到其余三个形态：
+  // R2-1 已为 mapped 确立「按内嵌 IPv4 判」；compatible / NAT64 / 6to4 同属
+  // 「形态解析规则」，没有理由例外。node 的布尔闸 `isRestrictedIpv6Groups`
+  // 对这四种内嵌公网**早已放行**（只有受限内嵌才 true）——本分类器此前
+  // `embedded() ?? "reserved"` 的兜底是保守的「第二口径」，与 admin/python
+  // 相左。移除兜底后：**内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类**，
+  // 四种形态完全同构。受限向量（如 `::7f00:1` → loopback）仍全部拒绝。
   const embedded = (): RestrictedCategory | null =>
     classifyRestrictedIpv4(
       `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`,
@@ -347,14 +356,14 @@ export function classifyRestrictedIpv6(
     return embedded(); // 内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类
   }
   if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0) {
-    return embedded() ?? "reserved";
+    return embedded(); // 内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类
   }
   if (a === 0x64 && b === 0xff9b && c === 0 && d === 0 && e === 0 && f === 0) {
-    return embedded() ?? "reserved";
+    return embedded(); // 同上
   }
   // 2002::/16 6to4：内嵌 IPv4
   if (a === 0x2002) {
-    return classifyRestrictedIpv4(`${b >> 8}.${b & 0xff}.${c >> 8}.${c & 0xff}`, metadata) ?? "reserved";
+    return classifyRestrictedIpv4(`${b >> 8}.${b & 0xff}.${c >> 8}.${c & 0xff}`, metadata); // 同上
   }
   if ((a & 0xffc0) === 0xfe80) return "linkLocal"; // fe80::/10
   if ((a & 0xfe00) === 0xfc00) return "linkLocal"; // fc00::/7 ULA（含 fd00:ec2::254）

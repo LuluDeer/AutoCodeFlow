@@ -1,10 +1,10 @@
-# posture-addresses: 31
+# posture-addresses: 34
 """R68：python 端的**姿态矩阵表驱动 spec**（`networkPolicy` 逐类 × 开关两态）。
 
-// posture-addresses: 31
+// posture-addresses: 34
 （上面这行是给机器守卫 `scripts/check-posture-matrix-tables.mjs` 读的计数标记：
 它的正则只认 C 系的 `//` 注释形式；python 的注释是 `#`，故首行给人类读的
-`# posture-addresses: 31`、docstring 内给守卫读的 `// posture-addresses: 31`，
+`# posture-addresses: 34`、docstring 内给守卫读的 `// posture-addresses: 34`，
 两处同数，契约变了要一起改。）
 
 ## 为什么有这一份
@@ -15,7 +15,7 @@
 node 走 `categoryAllowed(...)`、python 走 `host_safety_verdict(...)`），
 所以「真跑」必须发生在**各端自己的 runner** 里；仓内元守卫
 `scripts/check-posture-matrix-tables.mjs` 只保证「三端各有一张同源同量的表」
-（本文件首行的 `posture-addresses: 31` 就是它读条数的机器可读标记）。
+（本文件首行的 `posture-addresses: 34` 就是它读条数的机器可读标记）。
 
 ## 本文件的纪律
 
@@ -130,7 +130,7 @@ PARAM_CASES = [
 
 def test_case_count_matches_contract():
     """守卫：条数与契约实测一致（否则下面的参数化是「少跑了几条」）。"""
-    assert EXAMPLE_COUNT == 31, (
+    assert EXAMPLE_COUNT == 34, (
         f'契约 networkPolicy.addresses.*.examples 实测 {EXAMPLE_COUNT} 条，'
         '与首行声明的 posture-addresses 不符 —— 契约变了要同步声明与本用例'
     )

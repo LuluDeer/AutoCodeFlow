@@ -178,3 +178,75 @@ def test_existing_bracketed_and_zone_normalization_unchanged():
     """方括号 / zone id 归一化的既有决策不变。"""
     for host, restricted in [("[::1]", True), ("fe80::1%eth0", True), ("localhost", True)]:
         assert np.host_is_restricted(host) is restricted, host
+
+
+# ---------------------------------------------------------------------------
+# 非标准 IPv4 写法（八进制 / 十六进制 / 整数 / 短式）fail-closed 反证
+# ---------------------------------------------------------------------------
+# WHATWG `new URL()` 会把它们归一成 127.0.0.1（回环 ⇒ admin/node 拒）；
+# Python `ipaddress` 全拒（ValueError）后落到 `socket.getaddrinfo`，而各 OS
+# 解析器行为不一致 —— 本机实测 `0177.0.0.1` → 177.0.0.1（**公网**）⇒ python
+# 侧判为公网并放行 ⇒ 同一 URL 在不同执行器上打到不同目标（跨端行为漂移）。
+# 修复口径：**显式拒绝**（fail-closed），不依赖 OS 解析器、不改变建连语义。
+NONSTANDARD_IPV4 = [
+    "0177.0.0.1",     # 八进制首段（WHATWG→127.0.0.1；本机 getaddrinfo→177.0.0.1 公网）
+    "0x7f000001",     # 十六进制整数
+    "2130706433",     # 十进制整数
+    "127.1",          # 短式（a.b）
+]
+
+
+@pytest.mark.parametrize("host", NONSTANDARD_IPV4)
+def test_nonstandard_ipv4_rejected_by_all_entry_points(host):
+    """四条探针在 python 侧每个决策出口一律拒。
+
+    反证：删掉 `_is_nonstandard_ipv4` 守卫 ⇒ `0177.0.0.1` 落 DNS →
+    177.0.0.1（公网）⇒ host_is_restricted=False，本用例转红。
+    """
+    assert np._is_nonstandard_ipv4(host) is True, host
+    assert np.classify_restricted_address(host) == "reserved", host
+    verdict = np.host_safety_verdict(host)
+    assert verdict == (True, "reserved", False), (host, verdict)
+    assert np.host_is_restricted(host) is True, host
+    assert np.host_is_restricted_with_category(host) == (True, "reserved"), host
+    for allow_private in (False, True):
+        assert np.host_denied_under_policy(host, allow_private) is True, (host, allow_private)
+        assert np.category_allowed("reserved", allow_private) is False, (host, allow_private)
+        assert np.verdict_for_address(host, allow_private) == {
+            "allowed": False, "category": "reserved",
+            "metadata": False, "reason": "nonstandard-ipv4",
+        }, (host, allow_private)
+    assert np.validated_addresses(host, True) == [], host
+
+
+@pytest.mark.parametrize("host", NONSTANDARD_IPV4)
+@pytest.mark.parametrize("allow_private", (False, True))
+def test_nonstandard_ipv4_denied_even_when_dns_returns_public(host, allow_private):
+    """守卫必须**先于解析**：即使注入的 resolver 返回公网答案也仍拒。
+
+    反证：若只靠 getaddrinfo 的结果分类，注入公网 resolver ⇒ `0177.0.0.1`
+    被当成公网放行 ⇒ 本用例转红 —— 这正是跨端目标漂移的根因。
+    """
+    def public_resolver(name):
+        return ["8.8.8.8"]
+
+    assert np.host_safety_verdict(host, resolver=public_resolver) == (True, "reserved", False)
+    assert np.host_denied_under_policy(host, allow_private, resolver=public_resolver) is True
+    assert np.validated_addresses(host, allow_private, resolver=public_resolver) == []
+
+
+@pytest.mark.parametrize("host", [
+    "127.0.0.1", "192.168.1.1", "8.8.8.8", "1.1.1.1", "0.0.0.0",
+    "localhost", "foo.localhost", "example.com", "::1", "::ffff:7f00:1",
+    "fe80::1%eth0", "[::1]", "100.100.100.200",
+])
+def test_canonical_forms_not_flagged_as_nonstandard(host):
+    """规范写法 / 域名 / IPv6 / 恒拒地址不得被误判为非标准 IPv4（防过度修复）。"""
+    assert np._is_nonstandard_ipv4(host) is False, host
+
+
+def test_nonstandard_ipv4_variants():
+    """其它 WHATWG 会归一的写法也拒（大写 0X / 点分十六进制 / 前导 0 / 尾点 / 三段短式）。"""
+    for host in ("0X7F000001", "0x7f.0.0.1", "010.0.0.1", "0177.0.0.1.", "127.0.1"):
+        assert np._is_nonstandard_ipv4(host) is True, host
+        assert np.host_is_restricted(host) is True, host

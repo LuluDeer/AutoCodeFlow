@@ -1,4 +1,4 @@
-// posture-addresses: 31
+// posture-addresses: 34
 /**
  * R68（meta 守卫 `check:posture-matrix-tables` 的 admin 端）：**姿态矩阵表驱动**。
  *
@@ -18,7 +18,7 @@
  * meta 守卫的判据 (c) 明令：表里不得出现契约地址的字面量副本 —— 写死一份就等于
  * 造「第二个事实源」，契约加了地址而这里没跟，表会静默变窄（守卫抓不到）。
  * 所以：**唯一来源是 `packages/executor-protocol/protocol.json`**，读取路径在
- * `CONTRACT` 常量里，条数由 `// posture-addresses: 31` 声明并被下面的用例反查。
+ * `CONTRACT` 常量里，条数由 `// posture-addresses: 34` 声明并被下面的用例反查。
  *
  * ## 与 R66 的关系
  *
@@ -199,13 +199,13 @@ describe("admin 姿态矩阵 · 契约逐条地址 × policy × 开关（R68）"
   });
 
   it("表里覆盖的地址条数与 `// posture-addresses` 声明一致（防表静默变窄）", () => {
-    expect(cases).toHaveLength(31);
+    expect(cases).toHaveLength(34);
     expect(new Set(cases.map(([, h]) => h)).size).toBe(cases.length);
   });
 
   for (const policy of ["executor", "webhook"] as const) {
     for (const allowPrivate of [false, true]) {
-      it(`policy=${policy} · 开关 ${allowPrivate ? "on" : "off"} · 31 条逐条符合契约`, async () => {
+      it(`policy=${policy} · 开关 ${allowPrivate ? "on" : "off"} · 34 条逐条符合契约`, async () => {
         const wrong: string[] = [];
         for (const [cls, host] of cases) {
           const expected = contractAllows(cls, host, allowPrivate);
