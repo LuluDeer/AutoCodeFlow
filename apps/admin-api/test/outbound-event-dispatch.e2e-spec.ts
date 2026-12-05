@@ -247,7 +247,9 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
   // 先声明再赋值：moduleRef 的令牌解析要在两个实例都构造完之后才可能发生。
   const moduleRef = {
     get(token: symbol): unknown {
+      // constant-time-exempt: Nest DI token 判别（moduleRef.get 替身），非凭据比较
       if (token === OUTBOX_DISPATCHER_TOKEN) return outbox;
+      // constant-time-exempt: Nest DI token 判别（moduleRef.get 替身），非凭据比较
       if (token === OUTBOUND_DISPATCHER_TOKEN) return dispatcher;
       return null;
     },
