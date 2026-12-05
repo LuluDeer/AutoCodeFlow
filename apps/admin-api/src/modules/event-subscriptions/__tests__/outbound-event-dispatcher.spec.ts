@@ -597,4 +597,57 @@ describe("C5 ④· secret 仍然正确地带到签名里", () => {
       await h.destroy();
     }
   });
+
+  describe("反证：已发布事件必须有出站消费方（execution.killed / executor.online）", () => {
+    it("execution.killed 经总线 emit 后投递给订阅方（旧实现未订阅 ⇒ 本用例红）", async () => {
+      const h = await makeHarness();
+      try {
+        h.subRepo.state.rows = [makeSub({ eventTypes: ["execution.killed"] })];
+
+        h.bus.emit(DOMAIN_EVENTS.EXECUTION_KILLED, {
+          executionId: "exec-kill-contract-1",
+          taskId: "task-contract-1",
+          taskName: "kill-contract",
+          status: "killed",
+          failureReason: "KILLED",
+          finishedAt: "2026-12-06T00:00:00.000Z",
+        });
+        await until(() => axiosPost.mock.calls.length === 1);
+
+        expect(axiosPost).toHaveBeenCalledTimes(1);
+        const [url, body, config] = axiosPost.mock.calls[0];
+        expect(url).toBe("https://ci.example.com/hooks");
+        expect(config.headers["X-AutoCodeFlow-Event"]).toBe("execution.killed");
+        expect(JSON.parse(String(body)).data.executionId).toBe(
+          "exec-kill-contract-1",
+        );
+      } finally {
+        await h.destroy();
+      }
+    });
+
+    it("executor.online 经总线 emit 后投递给订阅方（旧实现死事件 ⇒ 本用例红）", async () => {
+      const h = await makeHarness();
+      try {
+        h.subRepo.state.rows = [makeSub({ eventTypes: ["executor.online"] })];
+
+        h.bus.emit(DOMAIN_EVENTS.EXECUTOR_ONLINE, {
+          executorId: "executor-contract-1",
+          appName: "app-contract",
+          address: "http://10.0.0.5:8080",
+          occurredAt: "2026-12-06T00:00:00.000Z",
+        });
+        await until(() => axiosPost.mock.calls.length === 1);
+
+        expect(axiosPost).toHaveBeenCalledTimes(1);
+        const [, body, config] = axiosPost.mock.calls[0];
+        expect(config.headers["X-AutoCodeFlow-Event"]).toBe("executor.online");
+        expect(JSON.parse(String(body)).data.executorId).toBe(
+          "executor-contract-1",
+        );
+      } finally {
+        await h.destroy();
+      }
+    });
+  });
 });

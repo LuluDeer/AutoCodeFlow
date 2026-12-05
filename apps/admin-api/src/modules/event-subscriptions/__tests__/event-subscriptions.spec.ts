@@ -27,6 +27,7 @@ import {
   OUTBOX_DISPATCHER_TOKEN,
 } from "../outbound-event-dispatcher.service";
 import {
+  isSubscribableEvent,
   subscriptionMatches,
   SUBSCRIBABLE_EVENTS,
 } from "../event-subscription.util";
@@ -131,11 +132,19 @@ describe("FEAT-07 event-subscription.util", () => {
     expect(subscriptionMatches(null, "execution.failed")).toBe(false);
   });
 
-  it("可订阅事件目录含四类事件", () => {
+  it("可订阅事件目录含六类事件（含已发布但此前无消费方的 killed/online）", () => {
     expect(SUBSCRIBABLE_EVENTS).toContain("execution.failed");
     expect(SUBSCRIBABLE_EVENTS).toContain("executor.offline");
     expect(SUBSCRIBABLE_EVENTS).toContain("deployment.completed");
     expect(SUBSCRIBABLE_EVENTS).toContain("execution.completed");
+    // 反证：两者早有 emit 点和完整 payload，旧目录缺项 ⇒ 出站侧死事件。
+    expect(SUBSCRIBABLE_EVENTS).toContain("execution.killed");
+    expect(SUBSCRIBABLE_EVENTS).toContain("executor.online");
+  });
+
+  it("isSubscribableEvent 接受 killed/online（订阅 CRUD 与派发过滤同一口径）", () => {
+    expect(isSubscribableEvent("execution.killed")).toBe(true);
+    expect(isSubscribableEvent("executor.online")).toBe(true);
   });
 });
 

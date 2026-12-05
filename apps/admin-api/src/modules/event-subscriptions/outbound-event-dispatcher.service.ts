@@ -328,10 +328,17 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     registerSubscriptionSnapshotInvalidator(this);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_COMPLETED);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_FAILED);
+    // 管理员 kill 终态：与 failed 同为 ExecutionTerminalEventPayload，经 dispatch()
+    // 的 viaRelay 守卫去重（否则多副本双投）。此前只 emit 不订阅，emitKilledEvent
+    // 载荷注释承诺的「FEAT-07 出站派发器可复用」从未兑现。
+    this.subscribe(DOMAIN_EVENTS.EXECUTION_KILLED);
     // FEAT-07 补的发布点：executor.service 三路 OFFLINE 翻转 /
     // app-deployment.service 心跳确认 RUNNING 落库后 emit。总线同刻无发布点
     // 时订阅是纯 no-op，发布点补上即自动生效。
     this.subscribe(DOMAIN_EVENTS.EXECUTOR_OFFLINE);
+    // NETOPT-G P1-6：executor.online 与 offline 同形对称，发布点刻意只在真实
+    // 跃迁 emit（避免 30s 心跳打爆 outbox）；缺此订阅则它是无消费方的死事件。
+    this.subscribe(DOMAIN_EVENTS.EXECUTOR_ONLINE);
     this.subscribe(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED);
   }
 

@@ -25,6 +25,12 @@
  *    （第 2 列是 3 位状态码的表格行；以及 `### …= 503（…）` 节级声明 + 正文里的
  *    `…（**500**）` 例外），必须与 `apps/admin-api/src/common/errors/catalog/*.ts`
  *    的 `status` 字段相等。文档**没声明**的码不校验：宁可漏报不可误红。
+ * ⑤（**登记表全覆盖**）`scripts/error-status-registry.json` 是 440 码 status 的
+ *    **棘轮快照**（单一事实源快照）。码表里**每一个**码的 status 都必须与登记表
+ *    逐码一致 —— 漏一码 / 多一码 / status 漂移，任一都红。这把 ④ 的 22/440（5%）
+ *    覆盖扩到 440/440（100%）。登记表**不是自动跟随**：任何 status 变更都必须人工
+ *    同步登记表，并在 `changes` 里记理由，`--gen-registry` 只重生快照、diff 必须人审
+ *    （与 size baseline 同款棘轮）。
  *
  * ⚠️ 只锚**字段名**，不锚示例值的具体内容（值本来就可以随便举例）。
  * ⚠️ status **不**用命名前缀推导：实测 `_NOT_FOUND` 有 11 个反例
@@ -37,12 +43,13 @@
  *   node scripts/check-api-error-format.mjs              # 判据（门禁用）
  *   node scripts/check-api-error-format.mjs --selftest   # 验证判据本身有齿
  *   node scripts/check-api-error-format.mjs --root <dir> # 指定仓库根（自检夹具用）
+ *   node scripts/check-api-error-format.mjs --gen-registry # 从码表重生登记表快照（保留 changes，diff 需人审）
  */
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
-import { readCatalog } from "./lib/error-catalog.mjs";
+import { readCatalog, parseCatalog, countDeclaredEntries } from "./lib/error-catalog.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 
 /** 本脚本自身的绝对路径 —— 黑盒 selftest 用 runGuard(SELF, ...) 起真子进程。 */
@@ -55,8 +62,12 @@ export const DOC_REL = "docs/api-reference.md";
 /** 后端码表分片目录（status 的真值源，与 gen/check-error-i18n 同一路径）。 */
 export const CATALOG_DIR = "apps/admin-api/src/common/errors/catalog";
 
+/** 440 码 status 的棘轮登记表快照（单一事实源快照，人工同步 + changes 记理由）。 */
+export const REGISTRY_REL = "scripts/error-status-registry.json";
+export const REGISTRY_SCHEMA = "error-status-registry/v1";
+
 /** main 打印的覆盖计数；末条 selftest 钉住它 == 用例数，防「改用例不改 banner」。 */
-export const COVERAGE_CASES = 11;
+export const COVERAGE_CASES = 17;
 
 /** 文档里「错误响应格式」小节的标题锚点（改标题会让判据结构红——这是有意的）。 */
 export const DOC_HEADING = "**错误响应格式：**";
@@ -164,6 +175,181 @@ export function parseDocStatuses(md) {
   return out.size > 0 ? out : null;
 }
 
+// ── 登记表（棘轮快照）────────────────────────────────────────────────────────
+/**
+ * 按分片读取码表，返回 `Map<分片名, Array<{code,status}>>`（码名排序）。
+ *
+ * 与 `readCatalog` 共用 `parseCatalog` 口径，并做同样的「解析数 == 声明数」交叉校验：
+ * 少解析一条即抛错，绝不静默生成一份残缺登记表（残缺快照会让全覆盖判据假绿）。
+ */
+export function readCatalogByFragment(root) {
+  const dir = join(root, CATALOG_DIR);
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"))
+    .sort();
+  if (files.length === 0) {
+    throw new Error(`分片目录 ${CATALOG_DIR} 下没有 .ts 文件——码表分片丢失`);
+  }
+  const out = new Map();
+  const seen = new Set();
+  for (const f of files) {
+    const src = readFileSync(join(dir, f), "utf8");
+    const parsed = parseCatalog(src);
+    if (parsed.size !== countDeclaredEntries(src)) {
+      throw new Error(`${f} 解析出 ${parsed.size} 条但源码声明 ${countDeclaredEntries(src)} 条——解析口径失配`);
+    }
+    const codes = [];
+    for (const [code, def] of parsed) {
+      if (seen.has(code)) throw new Error(`码 ${code} 在多个分片重复定义（${f}）`);
+      seen.add(code);
+      codes.push({ code, status: def.status });
+    }
+    codes.sort((a, b) => a.code.localeCompare(b.code));
+    out.set(f.replace(/\.ts$/, ""), codes);
+  }
+  return out;
+}
+
+/**
+ * 读取并校验登记表，返回扁平 `Map<code, status>`。任何结构问题都**抛错**（由调用方
+ * 判结构红），不静默降级成「零差异全绿」——这是 size-baseline 棘轮的命门。
+ */
+export function loadRegistry(root) {
+  const p = join(root, REGISTRY_REL);
+  if (!existsSync(p)) {
+    throw new Error(`读不到登记表 ${REGISTRY_REL} —— 文件被删/改名；全覆盖判据瞎了`);
+  }
+  let json;
+  try {
+    json = JSON.parse(readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new Error(`登记表 ${REGISTRY_REL} 不是合法 JSON：${e && e.message}`);
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    throw new Error(`登记表 ${REGISTRY_REL} 顶层不是对象`);
+  }
+  if (json.schema !== REGISTRY_SCHEMA) {
+    throw new Error(`登记表 schema=${JSON.stringify(json.schema)}，应为 ${REGISTRY_SCHEMA}——格式已变`);
+  }
+  if (!json.fragments || typeof json.fragments !== "object" || Array.isArray(json.fragments)) {
+    throw new Error(`登记表 ${REGISTRY_REL} 缺 fragments 对象`);
+  }
+  const map = new Map();
+  let fragCount = 0;
+  for (const [frag, node] of Object.entries(json.fragments)) {
+    if (!node || !Array.isArray(node.codes)) {
+      throw new Error(`登记表分片 ${frag} 缺 codes 数组`);
+    }
+    fragCount += 1;
+    for (const item of node.codes) {
+      const code = item && item.code;
+      const status = item && item.status;
+      if (
+        typeof code !== "string" ||
+        !/^[A-Z][A-Z0-9_]*$/.test(code) ||
+        !Number.isInteger(status) ||
+        status < 100 ||
+        status > 599
+      ) {
+        throw new Error(`登记表分片 ${frag} 有非法条目：${JSON.stringify(item)}（需 {code, 三位 status}）`);
+      }
+      if (map.has(code)) throw new Error(`登记表重复码 ${code}（分片 ${frag}）——合并会静默覆盖`);
+      map.set(code, status);
+    }
+  }
+  if (map.size === 0) throw new Error(`登记表 ${REGISTRY_REL} 解析出 0 条——结构红`);
+  const changes = json.changes ?? [];
+  if (!Array.isArray(changes)) throw new Error(`登记表 changes 不是数组`);
+  for (const c of changes) {
+    if (
+      !c ||
+      typeof c.code !== "string" ||
+      !Number.isInteger(c.from) ||
+      !Number.isInteger(c.to) ||
+      typeof c.reason !== "string" ||
+      c.reason.trim() === ""
+    ) {
+      throw new Error(
+        `登记表 changes 条目缺字段或理由为空（需 {code,from,to,reason}）：${JSON.stringify(c)}`,
+      );
+    }
+  }
+  return { map, count: map.size, fragCount, changes };
+}
+
+/**
+ * 从码表逐码对账登记表（全覆盖 440/440）。漂移即红，并提示「同步登记表 + changes 记理由」。
+ */
+export function checkRegistry(root, catalog) {
+  const problems = [];
+  const structure = [];
+  let registry;
+  try {
+    registry = loadRegistry(root);
+  } catch (e) {
+    structure.push(`登记表 ${REGISTRY_REL} 不可信：${e && e.message}`);
+    return { problems, structure };
+  }
+  for (const [code, def] of catalog) {
+    const reg = registry.map.get(code);
+    if (reg === undefined) {
+      problems.push(
+        `${REGISTRY_REL} 登记表缺码 \`${code}\`（码表 status=${def.status}）—— 新增码必须登记：` +
+          `同步登记表并在 changes 记理由（node scripts/check-api-error-format.mjs --gen-registry）。`,
+      );
+    } else if (reg !== def.status) {
+      problems.push(
+        `${REGISTRY_REL} 与码表 status 漂移：\`${code}\` 登记表=${reg}、码表=${def.status} —— ` +
+          `确认真值后同步登记表，并在 changes 记 {code,from,to,reason} 理由` +
+          `（--gen-registry 可重生快照，但 diff 必须人审；登记表是棘轮，不自动跟随）。`,
+      );
+    }
+  }
+  for (const [code, status] of registry.map) {
+    if (!catalog.has(code)) {
+      problems.push(
+        `${REGISTRY_REL} 登记表多码 \`${code}\`（status=${status}）—— 码表里已无此码，删除登记条目（或恢复码表定义）。`,
+      );
+    }
+  }
+  return { problems, structure, registryCount: registry.count, fragCount: registry.fragCount };
+}
+
+/** 从码表重生登记表快照（保留已有 changes），供人工棘轮更新。 */
+export function generateRegistry(root) {
+  const byFrag = readCatalogByFragment(root);
+  let changes = [];
+  const p = join(root, REGISTRY_REL);
+  if (existsSync(p)) {
+    try {
+      const prev = JSON.parse(readFileSync(p, "utf8"));
+      if (Array.isArray(prev?.changes)) changes = prev.changes;
+    } catch {
+      // 旧文件坏掉就丢弃 changes 重生；守卫随后会要求补齐理由。
+    }
+  }
+  const fragments = {};
+  let count = 0;
+  for (const [frag, codes] of byFrag) {
+    fragments[frag] = { codes: codes.map(({ code, status }) => ({ code, status })) };
+    count += codes.length;
+  }
+  const registry = {
+    schema: REGISTRY_SCHEMA,
+    title: "后端错误码 status 登记表（棘轮快照）",
+    source: `${CATALOG_DIR}/*.ts`,
+    notice: [
+      "本文件是后端码表 status 的单一事实源快照，由 scripts/check-api-error-format.mjs 判据⑤逐码对账（440/440 全覆盖）。",
+      "它是棘轮、不是自动跟随：任何 status 变更都必须人工同步这里并在 changes 记理由，否则 check:api-error-format 红。",
+      "重生快照：node scripts/check-api-error-format.mjs --gen-registry（保留 changes）；diff 必须人审。",
+    ],
+    changes,
+    fragments,
+  };
+  writeFileSync(p, JSON.stringify(registry, null, 2) + "\n", "utf8");
+  return { count, fragCount: byFrag.size };
+}
+
 export function check({ root }) {
   const problems = [];
   const structure = [];
@@ -251,7 +437,20 @@ export function check({ root }) {
     }
   }
 
-  return { problems, structure, codeKeys, docKeys, statusCount: docStatuses.size };
+  // ⑤ 登记表逐码全覆盖对账（440/440）：码表每个码的 status 必须与登记表一致。
+  const reg = checkRegistry(root, catalog);
+  structure.push(...reg.structure);
+  problems.push(...reg.problems);
+
+  return {
+    problems,
+    structure,
+    codeKeys,
+    docKeys,
+    statusCount: docStatuses.size,
+    registryCount: reg.registryCount,
+    catalogCount: catalog.size,
+  };
 }
 
 // ── selftest ────────────────────────────────────────────────────────────────
@@ -272,6 +471,10 @@ export function check({ root }) {
  * ⑦ 码表 status 改坏 500→503（前轮真事故的复发形态）⇒ 红；
  * ⑧ 文档 status 声明改坏 ⇒ 红；⑨ 文档声明了码表里不存在的码 ⇒ 红；
  * ⑩ 码表分片丢失 ⇒ 结构红（判据瞎了不能绿）；⑪ 覆盖计数钉住用例数。
+ * 登记表全覆盖（判据⑤）另加五条：⑫ 文档未声明的码 status 改坏 ⇒ 红（证明 440
+ * 全覆盖不靠文档声明）；⑬ 同步登记表 + changes 理由 ⇒ 绿；⑭ 登记表缺码 ⇒ 红；
+ * ⑮ 登记表多码 ⇒ 红；⑯ changes 理由为空 ⇒ 结构红；⑰ 登记表文件被删 ⇒ 结构红
+ * （不能靠删快照绕过棘轮）。
  */
 function selftest() {
   const cases = [];
@@ -357,11 +560,23 @@ function selftest() {
     { code: "EXECUTOR_PACKAGE_PUSH_URL_INVALID", status: 500 },
     { code: "NO_DISPATCHABLE_EXECUTOR", status: 503 },
     { code: "PINNED_EXECUTOR_NOT_FOUND", status: 500 },
+    // 文档未声明的码：证明判据⑤的全覆盖不依赖文档 status 声明（22/440 的盲区）。
+    { code: "UNDECLARED_BOOKKEEPING_CODE", status: 418 },
   ];
+  /** 登记表夹具：codes 与当前码表逐码一致；makeFixtureRepo 会把对象写成 JSON。 */
+  const registryFixture = (codes) => ({
+    schema: REGISTRY_SCHEMA,
+    title: "selftest fixture",
+    source: `${CATALOG_DIR}/*.ts`,
+    changes: [],
+    fragments: { common: { codes } },
+  });
+  const REGISTRY_CODES = STATUS_CODES.map(({ code, status }) => ({ code, status }));
   const BASE_FILES = {
     [FILTER_REL]: FILTER_OK,
     [DOC_REL]: DOC_OK,
     [CATALOG_PATH]: catalogFixture(STATUS_CODES),
+    [REGISTRY_REL]: registryFixture(REGISTRY_CODES),
   };
 
   // 与旧版逐条对应的四个变异夹具（判据语义不变，只改成写进临时仓库树）。
@@ -386,6 +601,37 @@ function selftest() {
     "| `EXECUTOR_PACKAGE_PUSH_URL_INVALID` | 500 |",
     "| `EXECUTOR_PACKAGE_PUSH_URL_INVALID_TYPO` | 500 |",
   );
+
+  // 登记表反证夹具：改坏「文档未声明」码的 status（证明 440 全覆盖不靠文档声明）、
+  // 同步登记表 + changes 理由（应转绿）、登记表缺码 / 多码、changes 理由为空（结构红）。
+  const catalogUndeclaredWrong = catalogFixture(
+    STATUS_CODES.map((e) =>
+      e.code === "UNDECLARED_BOOKKEEPING_CODE" ? { ...e, status: 409 } : e,
+    ),
+  );
+  const syncedCodes = REGISTRY_CODES.map((e) =>
+    e.code === "UNDECLARED_BOOKKEEPING_CODE" ? { ...e, status: 409 } : e,
+  );
+  const registrySynced = registryFixture(syncedCodes);
+  registrySynced.changes = [
+    {
+      code: "UNDECLARED_BOOKKEEPING_CODE",
+      from: 418,
+      to: 409,
+      reason: "selftest 反证：演示同步登记表 + 记理由后转绿",
+    },
+  ];
+  const registryMissingCode = registryFixture(
+    REGISTRY_CODES.filter((e) => e.code !== "UNDECLARED_BOOKKEEPING_CODE"),
+  );
+  const registryExtraCode = registryFixture([
+    ...REGISTRY_CODES,
+    { code: "GHOST_REMOVED_CODE", status: 200 },
+  ]);
+  const registryNoReason = registryFixture(REGISTRY_CODES);
+  registryNoReason.changes = [
+    { code: "UNDECLARED_BOOKKEEPING_CODE", from: 418, to: 409, reason: "   " },
+  ];
 
   subprocess(
     "① 两侧一致（字段 + status）⇒ CLI exit 0 + ✔（正例控制组，无假红）",
@@ -489,6 +735,65 @@ function selftest() {
       );
     }
   });
+  subprocess(
+    "⑫ 文档未声明的码 status 改坏 ⇒ CLI exit 1 + 报登记表漂移（证明全覆盖不靠文档 22 条）",
+    { [CATALOG_PATH]: catalogUndeclaredWrong },
+    {
+      code: 1,
+      contains: [
+        "✖ API 错误响应格式与文档不一致",
+        "UNDECLARED_BOOKKEEPING_CODE",
+        "status 漂移",
+        "登记表",
+      ],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑬ 同步登记表 + changes 理由 ⇒ CLI exit 0 + ✔（棘轮更新后转绿，且覆盖计数可见）",
+    { [CATALOG_PATH]: catalogUndeclaredWrong, [REGISTRY_REL]: registrySynced },
+    {
+      code: 0,
+      contains: ["✔ API 错误响应格式", "6/6 码全覆盖"],
+      absent: ["✖ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑭ 登记表缺码（新增码未登记）⇒ CLI exit 1 + 报「登记表缺码」",
+    { [REGISTRY_REL]: registryMissingCode },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式与文档不一致", "UNDECLARED_BOOKKEEPING_CODE", "登记表缺码"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑮ 登记表多码（码表已删码）⇒ CLI exit 1 + 报「登记表多码」",
+    { [REGISTRY_REL]: registryExtraCode },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式与文档不一致", "GHOST_REMOVED_CODE", "登记表多码"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑯ changes 理由为空 ⇒ CLI exit 1 + 结构红（status 变更必须带理由）",
+    { [REGISTRY_REL]: registryNoReason },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式守卫结构错误", "理由为空"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
+  subprocess(
+    "⑰ 登记表文件被删 ⇒ CLI exit 1 + 结构红（不能靠删快照绕过棘轮）",
+    { [REGISTRY_REL]: null },
+    {
+      code: 1,
+      contains: ["✖ API 错误响应格式守卫结构错误", "读不到登记表"],
+      absent: ["✔ API 错误响应格式"],
+    },
+  );
 
   const failed = reportCases(cases, { title: "check-api-error-format selftest" });
   return failed === 0 ? 0 : 1;
@@ -506,6 +811,18 @@ if (isMain) {
   if (rootIdx >= 0 && !root) {
     console.error("--root 需要一个目录参数");
     process.exit(2);
+  }
+  if (argv.includes("--gen-registry")) {
+    try {
+      const info = generateRegistry(root);
+      console.log(
+        `✔ 已重生登记表 ${REGISTRY_REL}：${info.fragCount} 分片 / ${info.count} 码（changes 已保留；diff 必须人审）。`,
+      );
+      process.exit(0);
+    } catch (e) {
+      console.error(`✖ 生成登记表失败：${e && e.message}`);
+      process.exit(2);
+    }
   }
   let res;
   try {
@@ -527,9 +844,7 @@ if (isMain) {
   }
   console.log(
     `✔ API 错误响应格式：文档与过滤器一致（${res.codeKeys.length} 个字段：${res.codeKeys.join(" / ")}；` +
-      `${res.statusCount} 条 status 声明与码表一致）。`,
+      `${res.statusCount} 条文档 status 声明一致；登记表覆盖 ${res.registryCount}/${res.catalogCount} 码全覆盖）。`,
   );
   process.exit(0);
 }
-
-void readdirSync;
