@@ -851,6 +851,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 49 — 2026-12-05（测试规模 atlas 计数同步）
+
+- 输入：完整 `test:guards:repo` 第 28/143 条 `check:atlas-counts` 红：测试规模表过期（mcp-server 13→14、admin-api 632→633/it 9352→9361、admin-web 466→475）。
+- 结果（Round 49 收口，1 个 docs 提交 `b49c9999`）：
+  - 用 `check-atlas-counts --update` 机械同步 12 个数字点（表格 + 复核命令旁）；只改数字。
+- **验证**：`test:guards:repo` **143/143 全绿（解析 143 / 执行 143 / diff 空）**；`test:docs` exit 0；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。admin-web 全量上一轮 489 files/3819 passed，本轮未重复。
+- 本轮未收口（进 Round 50）：
+  - AppDeploymentPage 仍无完整移动卡片视图；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 docs 提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

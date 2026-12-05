@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 29 轮 · 测试规模 atlas 计数同步）
+
+**为什么是这一轮**：本轮首次跑完整 `test:guards:repo` 时在第 28/143 条 `check:atlas-counts` 红：`docs/atlas/07-testing/README.md` 的测试规模表自 2026-11-25 未随近期新增测试更新，其中 **mcp-server 仍写 13，实际 14**（STC-144 新增 `uuid-shape-contract.test.ts`）；admin-api 632→633 / it 9352→9361、admin-web 466→475 也一并漂移。这不是文档小瑕疵，是仓库「文档真实性」守卫真正拦下的回归。
+
+**修复（`b49c9999`）**
+- 用守卫自带 `node scripts/check-atlas-counts.mjs --update` 机械同步 **12 个数字点**（表格 + 复核命令旁各一处）：
+  - admin-api spec 633 / it 9361；admin-web 测试文件 475；mcp-server 14；
+  - 其余 633/9361/88/1470/85/1249/475/45/19/14/6/164 与现场一致。
+- 只改数字，表格结构/命令/标题未动；`check:atlas-counts` 重新 exit 0。
+
+**验证**
+- `npm run test:guards:repo`：**143/143 段全部通过，解析 143/执行 143，diff 空**（首次运行 28/143 失败 → 修复后全绿）。
+- `npm run test:docs` exit 0；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 `/api/projects` 429）。
+- admin-web 全量 vitest 上一轮为 **489 files / 3,819 passed / 1 skipped**；本轮仅 docs，不重复跑 admin-web 全量。
+
+**没做/留给下一轮**
+- `AppDeploymentPage` 仍无完整移动卡片视图；可作下一 UI 切片。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **86 个提交**（本轮 2 个：1 docs + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 28 轮 · 应用部署表操作列固定）
 
 **为什么是这一轮**：`AppDeploymentPage` 操作列 width 245，表格 scroll.x 795；在 390/769 等窄视口横向滚动时操作列不在首屏，部署审批/停止入口要多滑一屏才能看到。补 `fixed:'right'` 与其它资源表一致。
