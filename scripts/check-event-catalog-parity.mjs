@@ -36,6 +36,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainEntry } from "./lib/script-entry.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_DEFAULT = resolve(dirname(SELF), "..");
@@ -556,7 +557,7 @@ function main() {
   }
 }
 
-main();
+if (isMainEntry(import.meta.url)) main();
 
 // 供 selftest / 未来复用：显式导出纯判据（主跑仍走 main()）。
 export { collect, evaluate };
