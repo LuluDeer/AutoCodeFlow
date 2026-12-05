@@ -1,6 +1,7 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Card, Descriptions, Table, Badge, Button, Modal, Form, Input, InputNumber, Select, Statistic, Row, Col, Progress, Typography, Empty, Tooltip, Space, Alert, Result, theme, Divider, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
@@ -40,6 +41,9 @@ import { useThemeStore, selectResolvedTheme } from '../theme/store';
 import { CHART_COLORS, SEMANTIC_TEXT } from '../theme/tokens';
 // 基础信息面板外提（本页棘轮已顶格；该块六组「未上报 ≠ 0」三态判据是页内分支最密的一段）
 import ExecutorBaseInfoCard from './executors/ExecutorBaseInfoCard';
+// 执行历史 ≤768px 结构级降级：Table → 卡片列表（桌面表格列定义原样复用）
+import ExecutorExecutionsMobileList from './executor-detail/ExecutorExecutionsMobileList';
+import { useIsMobile } from '../hooks/useIsMobile';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 // R149-F2：页内标准错误块 + 重试入口（与 ExecutorPackagesPage/SopsPage 同一件）
@@ -136,6 +140,8 @@ export default function ExecutorDetailPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
+  // MOBILE-CARD-01：≤768px 时执行历史由 Table 切换为卡片列表（结构级降级）。
+  const isMobile = useIsMobile();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   // W2 对齐 → N-02③（ADR-013 2026-10-02 温和下放）：编辑/配置热更新对
@@ -428,7 +434,7 @@ export default function ExecutorDetailPage() {
     cancelled: { badge: 'default',    label: t('executorDetail.status.cancelled') },
   });
   const statusMap = STATUS_MAP(t);
-  const execColumns = [
+  const execColumns: ColumnsType<ExecutorExecution> = [
     // U10: 补任务名/退出码列，行点击直达执行详情页
     { title: t('executorDetail.history.col.task'), dataIndex: 'taskName', key: 'taskName', ellipsis: true, minWidth: 175, render: (v: string | undefined, r: ExecutorExecution) => (
       // F-33（DEEP_REVIEW 0ef3bbe）：原 <a onClick> 无 href——键盘不可达、读屏不识别；
@@ -789,26 +795,38 @@ export default function ExecutorDetailPage() {
         {executionsError !== null && (
           <StateError error={executionsError} title={t('executorDetail.history.loadFailList')} onRetry={() => void refetchExecutions()} style={{ marginBottom: 16 }} />
         )}
-        <Table
-          rowKey="id"
-          columns={execColumns}
-          dataSource={executions?.items ?? []}
-          loading={loadingExecutions}
-          // UI 打磨：固定列合计 430 + 两个弹性列（任务名/错误摘要）最小 ≈175 → 窄屏横向滚动兜底
-          scroll={{ x: 780 }}
-          onRow={(r: ExecutorExecution) => ({
-            onClick: () => navigate(`/tasks/${r.taskId}/executions/${r.id}`),
-            style: { cursor: 'pointer' },
-          })}
-          pagination={{
-            total: executions?.total,
-            pageSize: 20,
-            current: execPage,
-            onChange: (page) => setExecPage(page),
-            showTotal: (total) => t('executorDetail.history.total', { total }),
-          }}
-          locale={{ emptyText: executionsError ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('executorDetail.history.emptyList')} /> }}
-        />
+        {isMobile ? (
+          <ExecutorExecutionsMobileList
+            rows={executions?.items ?? []}
+            columns={execColumns}
+            loading={loadingExecutions}
+            page={execPage}
+            total={executions?.total ?? 0}
+            onPageChange={setExecPage}
+            emptyText={executionsError ? null : t('executorDetail.history.emptyList')}
+          />
+        ) : (
+          <Table
+            rowKey="id"
+            columns={execColumns}
+            dataSource={executions?.items ?? []}
+            loading={loadingExecutions}
+            // UI 打磨：固定列合计 430 + 两个弹性列（任务名/错误摘要）最小 ≈175 → 窄屏横向滚动兜底
+            scroll={{ x: 780 }}
+            onRow={(r: ExecutorExecution) => ({
+              onClick: () => navigate(`/tasks/${r.taskId}/executions/${r.id}`),
+              style: { cursor: 'pointer' },
+            })}
+            pagination={{
+              total: executions?.total,
+              pageSize: 20,
+              current: execPage,
+              onChange: (page) => setExecPage(page),
+              showTotal: (total) => t('executorDetail.history.total', { total }),
+            }}
+            locale={{ emptyText: executionsError ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('executorDetail.history.emptyList')} /> }}
+          />
+        )}
       </Card>
 
       <Modal title={t('executorDetail.editModal.title')} open={editOpen} onCancel={() => setEditOpen(false)} onOk={() => editForm.submit()} confirmLoading={updating}>
