@@ -4,7 +4,8 @@
  * 界面无任何归属标识 → 用户会把第 21 条的产物当成第 1 条的下载。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import ExecutionsTab from '../pages/task-detail/ExecutionsTab';
 import type { TaskExecution } from '../api/tasks';
 
@@ -30,6 +31,7 @@ const rows = [21, 22].map((n) => ({
 
 function renderTab() {
   return render(
+    <MemoryRouter>
     <ExecutionsTab
       executions={rows}
       execTotal={40}
@@ -44,11 +46,21 @@ function renderTab() {
       killingId={null}
       onOpenDetail={vi.fn()}
       nameOf={() => null}
-    />,
+    />
+    </MemoryRouter>,
   );
 }
 
+const originalMatchMedia = window.matchMedia;
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
 beforeEach(() => cleanup());
+afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 describe('ExecutionsTab 产物归属', () => {
   it('第 2 页产物标识与当前页首行 id 一致（不再指向跨页缓存）', async () => {
@@ -65,5 +77,13 @@ describe('ExecutionsTab 产物归属', () => {
     expect(radios.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(radios[1]);
     await waitFor(() => expect(screen.getByTestId('artifacts-exec').textContent).toBe('exec-22'));
+  });
+
+  it('移动端渲染执行卡片列表而非桌面表格', async () => {
+    setViewportMobile(true);
+    renderTab();
+    const list = await screen.findByTestId('task-executions-mobile-list');
+    expect(document.querySelector('.ant-table')).toBeNull();
+    expect(within(list).getAllByTestId('executions-mobile-card').length).toBe(2);
   });
 });
