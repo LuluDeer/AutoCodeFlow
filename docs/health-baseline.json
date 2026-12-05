@@ -12,10 +12,10 @@
         "testsFailed": 0,
         "testsSkipped": 0,
         "testsTotal": 8077,
-        "coveragePct": 92.89
+        "coveragePct": 92.51
       },
       "secs": 164,
-      "measuredAt": "2026-11-21T08:53:14Z"
+      "measuredAt": "2026-12-05T09:05:43Z"
     },
     {
       "label": "admin-api 全量（`SELFTEST_SKIP_ENV_FILE=1`，夹具干净态）",

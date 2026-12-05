@@ -13,7 +13,8 @@
  *      platform 验收锚点引用步骤 2 建的任务 id——教程 05 的零配置演示包）
  *   5) 创建 1 个演示应用（demo-app，幂等按 name 复用）：走上传端点落
  *      application_versions 快照 ⇒ 应用详情深链 /applications/:id?tab=versions
- *      的版本追溯抽屉有真实数据可取证；上传不可用时退回纯 JSON 建应用
+ *      的版本追溯抽屉有真实数据可取证；上传失败即硬失败，不降级纯 JSON 建应用；
+ *      复用既有 app 时先查 :id/versions，无版本行视为 incomplete 并重传补快照
  *   6) 打印摘要与后续操作提示
  *
  * 用法：
@@ -594,10 +595,35 @@ export function buildDemoZip() {
 }
 
 /**
+ * 复用既有 app 前的「版本行存在性」校验（抽屉空假绿的收口）。
+ *
+ * GET /api/applications/:id/versions 与应用详情抽屉同源（返回已持久化版本
+ * 快照，历史数据回退到部署记录）：空数组 ⇒ 抽屉无数据 ⇒ 视为 incomplete。
+ * 该端点只读、类级 JwtAuthGuard、无分页/无限流，与 upload 同一套 token 即可。
+ * 非 2xx 或信封里不是数组一律 false（fail-closed：宁可重传也不假绿）。
+ * @returns {Promise<boolean>} 是否至少有一条版本行
+ */
+export async function hasAppVersions(baseUrl, token, appId) {
+  const res = await apiFetch(
+    baseUrl,
+    `/api/applications/${encodeURIComponent(String(appId))}/versions`,
+    { token },
+  );
+  if (!res.ok) return false;
+  const rows = unwrap(res.data);
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+/**
  * 幂等播种演示应用：按 name 复用（与 tasks/sops 同一口径）。
  * 唯一建应用路径是 upload（建应用 + 落 application_versions 版本快照）。
  * 上传失败 = 硬失败：不降级为纯 JSON 建应用（那会留下「抽屉无版本行」的
  * 假成功），该 app 计入 appFailed、不计入 apps；下次重跑仍会重试上传。
+ *
+ * 复用分支不能「名字在就算成功」：旧 fallback 可能在真实库留下无版本 app，
+ * 命中即复用会让抽屉空着却永久假绿。复用前先查 GET :id/versions（抽屉同源
+ * 端点）：有版本行才复用；无版本行走同一条 upload 补快照（同名 app 幂等复用
+ * 并 recordUploadVersion），补不成则计入 appFailed。
  */
 export async function seedApplications(baseUrl, token) {
   const existingApps = await listAll(baseUrl, "/api/applications", token, { paginated: false });
@@ -605,9 +631,27 @@ export async function seedApplications(baseUrl, token) {
   for (const def of demoAppDefs()) {
     const existing = findExisting(existingApps, def.name);
     if (existing) {
-      console.log(`[demo-seed] application exists, reusing: ${def.name}`);
-      results.push({ def, id: existing.id, reused: true });
-      continue;
+      let hasVersions;
+      try {
+        hasVersions = await hasAppVersions(baseUrl, token, existing.id);
+      } catch (err) {
+        // 读面异常不能当成功——否则又是「app 在、抽屉空」的假绿。
+        console.error(
+          `[demo-seed] ${def.name} version check error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        results.push({ def, id: null, reused: false, failed: true });
+        continue;
+      }
+      if (hasVersions) {
+        console.log(`[demo-seed] application exists with version rows, reusing: ${def.name}`);
+        results.push({ def, id: existing.id, reused: true });
+        continue;
+      }
+      // 旧 fallback 留下的无版本 app 不能按成功计。走同一条 upload 路径补快照：
+      // upload 对同名 app 幂等复用并 recordUploadVersion；补不成落到下方 appFailed。
+      console.log(
+        `[demo-seed] ${def.name} exists but has no version rows — re-uploading to fill snapshot`,
+      );
     }
 
     let app = null;
@@ -652,8 +696,15 @@ export async function seedApplications(baseUrl, token) {
       continue;
     }
 
-    console.log(`[demo-seed] application created: ${def.name} (${app?.id})`);
-    results.push({ def, id: app?.id, reused: false });
+    console.log(
+      `[demo-seed] application ${existing ? "repaired" : "created"}: ${def.name} (${app?.id})`,
+    );
+    results.push({
+      def,
+      id: app?.id,
+      reused: false,
+      ...(existing ? { healed: true } : {}),
+    });
   }
   return results;
 }

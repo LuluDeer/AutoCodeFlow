@@ -21,6 +21,7 @@ import {
   demoTaskDefs,
   findExisting,
   findSop,
+  hasAppVersions,
   listAll,
   pageCount,
   resolveConnectionArgs,
@@ -432,6 +433,8 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
 {
   const originalFetch = globalThis.fetch;
   let apps = [];
+  let versions = {}; // appId -> 版本行；upload 后落快照
+  let versionChecks = 0;
   const uploads = [];
   globalThis.fetch = async (url, options = {}) => {
     const u = new URL(url);
@@ -443,10 +446,21 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
         text: async () => JSON.stringify({ code: 0, message: "ok", data: apps }),
       };
     }
+    const versionMatch = u.pathname.match(/^\/api\/applications\/([^/]+)\/versions$/);
+    if (versionMatch && method === "GET") {
+      versionChecks += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ code: 0, message: "ok", data: versions[versionMatch[1]] ?? [] }),
+      };
+    }
     if (u.pathname === "/api/applications/upload" && method === "POST") {
       uploads.push(options);
       const app = { id: "app-seeded", ...demoAppDefs()[0] };
       apps = [app];
+      versions[app.id] = [{ id: "v-1", version: DEMO_APP_VERSION }];
       return {
         ok: true,
         status: 201,
@@ -473,12 +487,13 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
     assert.ok(listed.length >= 1, `expected >=1 application, got ${listed.length}`);
     assert.equal(listed[0].name, DEMO_APP_NAME);
 
-    // 幂等：二次 seed 复用同名应用，不再重复 POST。
+    // 幂等：二次 seed 复用同名应用，不再重复 POST；复用前确实查了版本行。
     const again = await seedApplications("http://mock.admin", "test-token");
     assert.equal(again[0].reused, true);
     assert.equal(uploads.length, 1);
+    assert.ok(versionChecks >= 1, "复用分支必须查版本行，不能只靠名字命中");
     passed += 1;
-    console.log("  ok - seedApplications 后 /api/applications ≥1 条，且二次 seed 幂等复用");
+    console.log("  ok - seedApplications 后 /api/applications ≥1 条，且二次 seed 幂等复用（带版本校验）");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -540,6 +555,126 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
     assert.ok(errors.some((e) => /no version snapshot/.test(e)), "必须显式说明无版本快照");
     passed += 1;
     console.log("  ok - upload 500 反证：appFailed>0 / apps<expected，不降级建无版本 app");
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+  }
+}
+
+// 版本行存在性校验：信封/裸数组、空数组、非数组、非 2xx 一律 fail-closed。
+{
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const json = (data, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(data),
+  });
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    const u = new URL(url);
+    if (u.pathname.endsWith("/no-versions/versions")) return json({ code: 0, message: "ok", data: [] });
+    if (u.pathname.endsWith("/with-versions/versions"))
+      return json({ code: 0, message: "ok", data: [{ version: DEMO_APP_VERSION }] });
+    if (u.pathname.endsWith("/bare-versions/versions")) return json([{ version: DEMO_APP_VERSION }]);
+    if (u.pathname.endsWith("/bad-shape/versions")) return json({ code: 0, message: "ok", data: {} });
+    if (u.pathname.endsWith("/error/versions")) return json({ code: 500, message: "nope" }, 500);
+    throw new Error(`unexpected ${u.pathname}`);
+  };
+  try {
+    assert.equal(await hasAppVersions("http://mock.admin", "t", "no-versions"), false);
+    assert.equal(await hasAppVersions("http://mock.admin", "t", "with-versions"), true);
+    assert.equal(await hasAppVersions("http://mock.admin", "t", "bare-versions"), true);
+    assert.equal(await hasAppVersions("http://mock.admin", "t", "bad-shape"), false);
+    assert.equal(await hasAppVersions("http://mock.admin", "t", "error"), false);
+    assert.ok(calls[0].url.includes("/api/applications/no-versions/versions"));
+    assert.equal(calls[0].options.headers.Authorization, "Bearer t");
+    passed += 1;
+    console.log("  ok - hasAppVersions：信封/裸数组解析，空数组/非数组/非 2xx 均 fail-closed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 反证①：findExisting 命中「无版本行」的旧 app ⇒ 不得按成功复用，必须重传补快照。
+{
+  const originalFetch = globalThis.fetch;
+  const uploads = [];
+  let versionRows = []; // 旧 fallback 留下的无版本 app
+  const staleApp = { id: "app-stale", ...demoAppDefs()[0] };
+  const json = (data, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(data),
+  });
+  globalThis.fetch = async (url, options = {}) => {
+    const u = new URL(url);
+    const method = options.method ?? "GET";
+    if (u.pathname === "/api/applications" && method === "GET") {
+      return json({ code: 0, message: "ok", data: [staleApp] });
+    }
+    if (/^\/api\/applications\/[^/]+\/versions$/.test(u.pathname) && method === "GET") {
+      return json({ code: 0, message: "ok", data: versionRows });
+    }
+    if (u.pathname === "/api/applications/upload" && method === "POST") {
+      uploads.push(options);
+      versionRows = [{ id: "v-healed", version: DEMO_APP_VERSION }]; // upload 落版本快照
+      return json({ code: 0, message: "ok", data: staleApp }, 201);
+    }
+    throw new Error(`unexpected ${method} ${u.pathname}`);
+  };
+  try {
+    const seeded = await seedApplications("http://mock.admin", "test-token");
+    const counts = appSeedSummary(seeded);
+    assert.equal(uploads.length, 1, "无版本 app 必须重传补快照");
+    assert.equal(seeded[0].failed, undefined, "补快照成功不得记失败");
+    assert.equal(seeded[0].healed, true, "补快照成功应标记 healed");
+    assert.equal(counts.apps, demoAppDefs().length);
+    assert.equal(counts.appFailed, 0);
+    passed += 1;
+    console.log("  ok - 命中无版本 app：重传补快照（healed），不假绿复用");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 反证②：命中无版本 app 且补快照的 upload 500 ⇒ 非零（appFailed），杜绝假绿。
+{
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const errors = [];
+  const staleApp = { id: "app-stale", ...demoAppDefs()[0] };
+  const json = (data, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(data),
+  });
+  globalThis.fetch = async (url, options = {}) => {
+    const u = new URL(url);
+    const method = options.method ?? "GET";
+    if (u.pathname === "/api/applications" && method === "GET") {
+      return json({ code: 0, message: "ok", data: [staleApp] });
+    }
+    if (/^\/api\/applications\/[^/]+\/versions$/.test(u.pathname) && method === "GET") {
+      return json({ code: 0, message: "ok", data: [] });
+    }
+    if (u.pathname === "/api/applications/upload" && method === "POST") {
+      return json({ code: 500, message: "upload rejected" }, 500);
+    }
+    throw new Error(`unexpected ${method} ${u.pathname}`);
+  };
+  console.error = (...args) => {
+    errors.push(args.join(" "));
+  };
+  try {
+    const seeded = await seedApplications("http://mock.admin", "test-token");
+    const counts = appSeedSummary(seeded);
+    assert.equal(seeded[0].failed, true, "补快照 upload 500 必须记失败");
+    assert.ok(counts.appFailed > 0, `appFailed 必须 >0，实际 ${counts.appFailed}`);
+    assert.ok(counts.apps < demoAppDefs().length, "apps 必须 <expected");
+    assert.ok(errors.some((e) => /no version snapshot/.test(e)), "必须显式说明无版本快照");
+    passed += 1;
+    console.log("  ok - 命中无版本 app + upload 500：appFailed>0 / apps<expected（非零）");
   } finally {
     globalThis.fetch = originalFetch;
     console.error = originalError;
