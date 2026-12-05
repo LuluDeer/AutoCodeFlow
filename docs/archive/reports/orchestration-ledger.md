@@ -967,6 +967,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 60 — 2026-12-05（应用详情版本追溯移动卡片）
+
+- 输入：ReleasesTab 版本表 scroll.x=1130，390 横向滚动；表只读。
+- 结果（Round 60 收口，1 个代码提交 `71120f57`）：
+  - 新增 `ReleasesMobileList`（复用 ReleasesTab.columns.render），ReleasesTab ≤768 卡片、桌面 Table 原样。
+- **验证**：application-detail-mobile 7 passed；tsc/size 绿；全量 admin-web **492 files / 3,835 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 61）：
+  - 移动卡片未接入 release deep-link 锚点滚动高亮；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

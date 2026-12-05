@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 40 轮 · 应用详情版本追溯移动卡片）
+
+**为什么是这一轮**：R39 完成版本历史后，版本追溯（ReleasesTab）的版本表仍是 `scroll.x=1130` 桌面 Table；390 下版本/部署状态/执行器/设备/操作者大面积横向滚动。该表只读，适合卡片化。
+
+**功能（`71120f57`）**
+- 新增 `ReleasesMobileList`：
+  - 按 `ReleasesTab.columns` 逐列复用 `render`（版本 Tag / synthetic / 部署状态 / 触发 / 执行器 / 时间 / 设备徽标 / operator），不复制状态映射；
+  - `data-testid="releases-mobile-list"`；loading PageSkeleton cards、Empty、Pagination pageSize 20；只读。
+- `ReleasesTab` 接 `useIsMobile()`：≤768 卡片、桌面 Table（`releases-table`）原样；截断告警/事件流/深链定位不动。
+- `application-detail-mobile.test.tsx` 增加移动版本追溯用例（**7 passed**）。
+
+**验证**
+- `application-detail-mobile.test.tsx` **7 passed**；`tsc -b` exit 0。
+- `check-size-caps` exit 0；ApplicationDetailPage 当前仍低于 1376/330（本轮 `check-size` 实测）。
+- admin-web 全量 vitest：**492 files / 3,835 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动版本列表已按 20 条分页；更深的发布定位/滚动高亮仍只走桌面 onRow（移动卡片未接入锚点定位）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **110 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 39 轮 · 应用详情版本历史移动卡片）
 
 **为什么是这一轮**：R38 完成事件流后，版本历史 Tab 仍是 `scroll.x=880` 桌面 Table；390 下版本/状态/执行器/操作列都需要横向滚动。页面仍在体量基线内，采用页面内分支 + 外提卡片列表，避免额外源码守卫迁移。
