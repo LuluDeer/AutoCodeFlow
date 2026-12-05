@@ -247,6 +247,15 @@ export const UNCOVERED_REGISTRY = {
     owner: "guard-smith",
     review_by: "2026-12-31",
   },
+  "check-log-sanitization.mjs": {
+    reason:
+      "只读报告型守卫：主跑默认只打印 C0 净化覆盖报告（2 处观察点、0 残留），" +
+      "--strict 才对残留转红；核心判据在 --selftest 的 10 条用例（含 6 条反证），" +
+      "已双面接线 test:guards:selftests + ci.yml guards job。V8 子进程统计不到主跑的判据函数，" +
+      "故登记为未覆盖而非伪造覆盖计数。",
+    owner: "owner-security-logging",
+    review_by: "2027-06-30",
+  },
 };
 
 /** 事实源：实际存在的 `scripts/check-*.mjs`（动态列，不用手写分母）。 */
