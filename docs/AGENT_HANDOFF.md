@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 47 轮 · 安全设置会话移动卡片）
+
+**为什么是这一轮**：设置区「安全」的登录会话表 `scroll.x=748`，390 下设备/登录时间/吊销动作需要横向滚动；会话管理是账号安全高频入口。
+
+**功能（`ccd355e6`）**
+- 新增 `settings/SessionsMobileList`：
+  - 按桌面 `cols` 逐列复用 `render`（设备摘要、IP、登录时间、当前标记、吊销/本机）；
+  - `data-testid="security-sessions-mobile-list"`；loading PageSkeleton cards、Empty；无请求。
+- `SessionsCard` 接 `useIsMobile()`：≤768 卡片，桌面 Table（scroll.x=748）原样；吊销其他全部/刷新/说明区不动。
+- `security-settings.test.tsx` 增加移动会话列表用例（**13 passed**）。
+
+**验证**
+- `security-settings.test.tsx` **13 passed**；`ui09-mobile-round3-admin.test.tsx` 同步安全会话移动断言（26 passed）；`tsc -b` exit 0。
+- `check-size-caps` 3103 文件 exit 0。
+- admin-web 全量 vitest：**492 files / 3,840 passed / 1 skipped（全绿，build 后）**。
+
+**没做/留给下一轮**
+- 移动卡片会展示 IP/当前标记（桌面 ui09 隐藏策略不变）。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **126 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 46 轮 · API Keys 设置移动卡片）
 
 **为什么是这一轮**：设置区 API Keys 表 `scroll.x=1036`，390 下名称/Scope/操作等列需要横向滚动；API Key 管理是 CI/CD 接入的安全入口，移动端应可直接查看前缀/状态并吊销/删除。

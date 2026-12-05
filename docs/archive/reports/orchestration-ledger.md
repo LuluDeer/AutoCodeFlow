@@ -1041,6 +1041,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；2 代码提交待交付复核。
 
+### Round 67 — 2026-12-05（安全设置会话移动卡片）
+
+- 输入：SecuritySettings 会话表 scroll.x=748，390 横向滚动。
+- 结果（Round 67 收口，2 个代码提交 `ccd355e6` / `faf4ebb7`）：
+  - 新增 SessionsMobileList（复用 cols.render），SessionsCard ≤768 卡片、桌面 Table 原样；security-settings 13 passed。
+  - `faf4ebb7`：同步 ui09-mobile-round3-admin 的旧安全会话两列隐藏断言为 security-sessions-mobile-list。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,840 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 68）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
