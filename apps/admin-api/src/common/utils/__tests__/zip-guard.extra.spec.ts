@@ -60,7 +60,9 @@ const cdOff = (z: Buffer): number => z.readUInt32LE(eocd(z) + 16);
 
 /** A small, valid inner archive used as a nested `*.zip` member. */
 function innerZip(): Buffer {
-  return buildZip([{ name: "inner.txt", data: Buffer.from("hello from inner") }]);
+  return buildZip([
+    { name: "inner.txt", data: Buffer.from("hello from inner") },
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -69,7 +71,10 @@ function innerZip(): Buffer {
 
 describe("zip-guard.util — on-disk assertZipFileSafe: happy paths", () => {
   it("正常磁盘包：读取 EOCD+CD 后返回正确汇总（流式路径全程）", () => {
-    const summary = assertZipFileSafe(onDisk(buildBenignZip(), "benign"), LIMITS);
+    const summary = assertZipFileSafe(
+      onDisk(buildBenignZip(), "benign"),
+      LIMITS,
+    );
     expect(summary.entries).toBe(2);
     expect(summary.totalUncompressed).toBeGreaterThan(0);
     expect(summary.totalCompressed).toBeGreaterThan(0);
@@ -124,10 +129,7 @@ describe("zip-guard.util — on-disk assertZipFileSafe: fail-closed", () => {
   it("尾部无 EOCD 签名 → unparseable", () => {
     expectViolation(
       () =>
-        assertZipFileSafe(
-          onDisk(Buffer.alloc(100, 0x41), "no-eocd"),
-          LIMITS,
-        ),
+        assertZipFileSafe(onDisk(Buffer.alloc(100, 0x41), "no-eocd"), LIMITS),
       "unparseable",
     );
   });
@@ -160,7 +162,9 @@ describe("zip-guard.util — on-disk assertZipFileSafe: fail-closed", () => {
   });
 
   it("CD 文件名长度越界 → unparseable", () => {
-    const z = Buffer.from(buildZip([{ name: "a.txt", data: Buffer.from("hi") }]));
+    const z = Buffer.from(
+      buildZip([{ name: "a.txt", data: Buffer.from("hi") }]),
+    );
     z.writeUInt16LE(0xffff, cdOff(z) + 28); // nameLen overruns cd buffer
     expectViolation(
       () => assertZipFileSafe(onDisk(z, "name-overrun"), LIMITS),
@@ -169,7 +173,9 @@ describe("zip-guard.util — on-disk assertZipFileSafe: fail-closed", () => {
   });
 
   it("CD 遍历终点与 EOCD 声明大小不一致 → unparseable", () => {
-    const z = Buffer.from(buildZip([{ name: "a.txt", data: Buffer.from("hi") }]));
+    const z = Buffer.from(
+      buildZip([{ name: "a.txt", data: Buffer.from("hi") }]),
+    );
     z.writeUInt16LE(16, cdOff(z) + 30); // forged extraLen advances `off`
     expectViolation(
       () => assertZipFileSafe(onDisk(z, "size-mismatch"), LIMITS),
@@ -186,8 +192,7 @@ describe("zip-guard.util — on-disk assertZipFileSafe: aggregate limits", () =>
   it("条目数超限 → too_many_entries", () => {
     const one = resolveZipGuardLimits({ ...LIMITS, maxEntries: 1 });
     expectViolation(
-      () =>
-        assertZipFileSafe(onDisk(buildBenignZip(), "too-many"), one),
+      () => assertZipFileSafe(onDisk(buildBenignZip(), "too-many"), one),
       "too_many_entries",
     );
   });
@@ -266,7 +271,10 @@ describe("zip-guard.util — nested zip fail-closed branches", () => {
         declaredUncompressed: 4096,
       },
     ]);
-    const tight = resolveZipGuardLimits({ ...LIMITS, maxNestedInflateBytes: 1024 });
+    const tight = resolveZipGuardLimits({
+      ...LIMITS,
+      maxNestedInflateBytes: 1024,
+    });
     expectViolation(
       () => assertZipFileSafe(onDisk(outer, "nested-large"), tight),
       "nested_zip_too_large",
@@ -282,7 +290,10 @@ describe("zip-guard.util — nested zip fail-closed branches", () => {
         declaredUncompressed: 4096,
       },
     ]);
-    const tight = resolveZipGuardLimits({ ...LIMITS, maxNestedInflateBytes: 1024 });
+    const tight = resolveZipGuardLimits({
+      ...LIMITS,
+      maxNestedInflateBytes: 1024,
+    });
     expectViolation(() => assertZipSafe(outer, tight), "nested_zip_too_large");
   });
 
@@ -391,9 +402,7 @@ describe("zip-guard.util — nested zip fail-closed branches", () => {
 
   it("不支持的压缩方法（bzip2/lzma）→ 内层不可定位（磁盘 + 内存）", () => {
     const makeOuter = () =>
-      buildZip([
-        { name: "inner.zip", data: innerZip(), method: 12 },
-      ]);
+      buildZip([{ name: "inner.zip", data: innerZip(), method: 12 }]);
     expectViolation(
       () => assertZipFileSafe(onDisk(makeOuter(), "bad-method"), LIMITS),
       "unparseable",
@@ -416,13 +425,17 @@ describe("zip-guard.util — nested zip fail-closed branches", () => {
 
 describe("zip-guard.util — in-memory parse leftovers", () => {
   it("CD 记录签名损坏 → parseCentralDirectory unparseable", () => {
-    const z = Buffer.from(buildZip([{ name: "a.txt", data: Buffer.from("hi") }]));
+    const z = Buffer.from(
+      buildZip([{ name: "a.txt", data: Buffer.from("hi") }]),
+    );
     z.writeUInt32LE(0xdeadbeef, cdOff(z));
     expectViolation(() => parseCentralDirectory(z), "unparseable");
   });
 
   it("CD 文件名越界 → parseCentralDirectory unparseable", () => {
-    const z = Buffer.from(buildZip([{ name: "a.txt", data: Buffer.from("hi") }]));
+    const z = Buffer.from(
+      buildZip([{ name: "a.txt", data: Buffer.from("hi") }]),
+    );
     z.writeUInt16LE(0xffff, cdOff(z) + 28);
     expectViolation(() => parseCentralDirectory(z), "unparseable");
   });

@@ -27,9 +27,10 @@ describe("HealthController 未覆盖端点（health/detailed/live/services/metri
 
   beforeEach(() => {
     service = {
-      getPublicHealth: jest
-        .fn()
-        .mockResolvedValue({ status: "healthy", timestamp: "2026-01-01T00:00:00Z" }),
+      getPublicHealth: jest.fn().mockResolvedValue({
+        status: "healthy",
+        timestamp: "2026-01-01T00:00:00Z",
+      }),
       getFullHealth: jest
         .fn()
         .mockResolvedValue({ status: "healthy", components: {} }),

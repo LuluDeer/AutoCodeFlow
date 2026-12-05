@@ -27,16 +27,18 @@ describe("migration-lock-cli (migration mutex entry)", () => {
 
   const exitCodes: Array<string | number | undefined> = [];
   const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
-  const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  const warnSpy = jest
+    .spyOn(console, "warn")
+    .mockImplementation(() => undefined);
   const errorSpy = jest
     .spyOn(console, "error")
     .mockImplementation(() => undefined);
-  const exitSpy = jest.spyOn(process, "exit").mockImplementation(
-    (code?: string | number) => {
+  const exitSpy = jest
+    .spyOn(process, "exit")
+    .mockImplementation((code?: string | number) => {
       exitCodes.push(code);
       return undefined as never;
-    },
-  );
+    });
 
   /**
    * 重新加载 CLI 一次，返回执行器拿到的 options。
@@ -80,6 +82,7 @@ describe("migration-lock-cli (migration mutex entry)", () => {
         jest.doMock("../common/utils/migration-runner.util", () => ({
           runMigrationsWithAdvisoryLock: mockRun,
         }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports -- CLI 入口需动态 require 以在 doMock 后触发模块副作用
         require("../migration-lock-cli");
       });
     } finally {

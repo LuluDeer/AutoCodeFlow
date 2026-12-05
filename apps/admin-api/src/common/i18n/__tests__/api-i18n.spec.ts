@@ -104,7 +104,10 @@ describe("API-I18N · api-i18n helpers", () => {
   describe("readI18nEn", () => {
     it("happy path（value）：读取 schema 属性上的裸字符串英文", () => {
       expect(
-        readI18nEn({ description: "执行器地址", [I18N_EN_KEY]: "Executor address" }),
+        readI18nEn({
+          description: "执行器地址",
+          [I18N_EN_KEY]: "Executor address",
+        }),
       ).toBe("Executor address");
     });
 
@@ -137,11 +140,19 @@ describe("API-I18N · api-i18n helpers", () => {
     });
 
     it("边界：对象形态扩展键但字段缺失 / 扩展键类型异常 → null", () => {
-      expect(readI18nEn({ [I18N_EN_KEY]: { summary: "S" } }, "description")).toBeNull();
-      expect(readI18nEn({ [I18N_EN_KEY]: "bare string" }, "summary")).toBeNull();
-      expect(readI18nEn({ [I18N_EN_KEY]: { summary: "  " } }, "summary")).toBeNull();
+      expect(
+        readI18nEn({ [I18N_EN_KEY]: { summary: "S" } }, "description"),
+      ).toBeNull();
+      expect(
+        readI18nEn({ [I18N_EN_KEY]: "bare string" }, "summary"),
+      ).toBeNull();
+      expect(
+        readI18nEn({ [I18N_EN_KEY]: { summary: "  " } }, "summary"),
+      ).toBeNull();
       // 运行时传入非法 kind（类型参数被绕过）：不命中任何镜像键 → null
-      expect(readI18nEn({ [I18N_EN_KEY]: { summary: "S" } }, "bogus" as "value")).toBeNull();
+      expect(
+        readI18nEn({ [I18N_EN_KEY]: { summary: "S" } }, "bogus" as "value"),
+      ).toBeNull();
     });
   });
 });

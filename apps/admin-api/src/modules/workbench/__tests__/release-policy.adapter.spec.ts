@@ -14,9 +14,10 @@ jest.mock("../../agent/runtime/agent-approvals.service", () => ({
   computeApprovalPolicyFingerprint: jest.fn(),
 }));
 
-const mockedFingerprint = computeApprovalPolicyFingerprint as jest.MockedFunction<
-  typeof computeApprovalPolicyFingerprint
->;
+const mockedFingerprint =
+  computeApprovalPolicyFingerprint as jest.MockedFunction<
+    typeof computeApprovalPolicyFingerprint
+  >;
 
 const KEY = {
   write: "agent.policy.writeRequiresApproval",

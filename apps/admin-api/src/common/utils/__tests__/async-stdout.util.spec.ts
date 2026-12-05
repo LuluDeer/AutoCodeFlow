@@ -243,6 +243,7 @@ describe("installAsyncStdout — 真实文件场景（子进程）", () => {
  * 真实执行安装后的每条路径——不依赖 dist 是否构建。
  */
 describe("installAsyncStdout — 注入 SyncWriteStream 桩覆盖安装后分支", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 需真实 fs 对象供 spy 替换（命名空间导入在 esModuleInterop 下是活 getter，spy 无效）
   const nodeFs: typeof fs = require("fs");
   const prevEnv = process.env.LOG_ASYNC_STDOUT;
 
@@ -450,7 +451,8 @@ describe("installAsyncStdout — 注入 SyncWriteStream 桩覆盖安装后分支
     expect(state.dropped()).toBe(1);
     expect(
       asyncMessages().some(
-        (m) => m.includes("sink backlog") && m.includes("dropped 1 log line(s)"),
+        (m) =>
+          m.includes("sink backlog") && m.includes("dropped 1 log line(s)"),
       ),
     ).toBe(true);
 
