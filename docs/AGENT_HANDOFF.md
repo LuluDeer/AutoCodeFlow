@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 60 轮 · 并行编排三切片）
+
+**编排方式（用户要求「高效一点编排 agent」）**：lead 只做定位/切分/集成验收，一次并行派 3 个独立 agent，各自 CodeGraph 先探查、自验证、精确文件边界、禁止 commit：
+
+| 切片 | agent 结论 | 改动 |
+|---|---|---|
+| 任务详情版本 diff 表移动化 | `feat-diff-mobile`：列定义/formatDiffValue 外提为 `buildDiffColumns`，桌面 Table 与移动卡片共用同一份 render；≤768 卡片 | `VersionDiffMobile.tsx` + `TaskDetailPage.tsx` + 版本历史测试（5 passed） |
+| 执行器列表移动三态（P2-3）审计 | `audit-executor-states`：**现状已正确**（error→StateError/loading→骨架/真空→空态，ExecutorCardGrid 抑制错误时空态），不为改而改，只补回归 | 新增 `executor-list-mobile.test.tsx` 3 例（三态全绿） |
+| 审批重放参数保真审计 | `audit-replay-params`：**已覆盖且全绿**（agent-runtime.service.spec 5/5，原始 args 逐字保真、取不到原文收敛 error 不执行），实现位于 agent/ 非 task/，未越界 | 无改动 |
+
+**集成验收（lead）**
+- 逐文件审查 diff：列定义外提后桌面行为逐字不变，无逻辑分叉；baseline 未改（TaskDetailPage 1009/996 ≤ 1039/1012）。
+- 全量 admin-web：`npm run build` + vitest **493 files / 3,848 passed / 1 skipped，全绿**。
+- 完整 `test:guards:repo`：**143/143 段全绿**。
+- 路由烟测：19×2 exit 0，无 pageerror/溢出/裸 key（仅 `/api/projects` 429）。
+- `git diff --check` 干净。
+
+**没做/留给下一轮**
+- 版本历史抽屉里「版本列表」自身仍是桌面 Table（diff 卡片已移动，列表未）；如需抽屉级全移动需另开切片。
+- 本地 `develop` 领先 `origin/develop` **148 个提交**（本轮 1 集成提交），未 push。
+
 ## 本次交接（2026-12-05 第 59 轮 · 系统配置移动分页回归）
 
 **为什么是这一轮**：R58 加了 ConfigMobileList 20 条分页，但没有用例钉住切片/翻页；本轮补 21 条数据用例，防分页阈值或 Page 2 行为被改坏。

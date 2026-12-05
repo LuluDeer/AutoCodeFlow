@@ -1171,6 +1171,19 @@
   - 设置区移动化闭环完成；
   - 本地 develop 未 push；1 测试提交待交付复核。
 
+### Round 80 — 2026-12-05（并行编排三切片）
+
+- 输入：用户要求「高效一点编排 agent 推进」。
+- 编排：lead 定位/切分/集成，一次并行 3 个独立 agent（各自 CodeGraph 探查、自验证、精确边界、禁 commit）。
+  - `feat-diff-mobile`：版本 diff 列定义/formatDiffValue 外提为 buildDiffColumns，桌面/移动共用 render；TaskDetailPage 1009/996 ≤ 基线 1039/1012。
+  - `audit-executor-states`：执行器移动三态**现状已正确**，不为改而改，补 3 例回归。
+  - `audit-replay-params`：审批重放参数保真**已覆盖全绿**（agent-runtime.service.spec 5/5），无改动。
+- 集成提交 `f9b30ab8`：4 files（+351/-38）。
+- **验证**：全量 493 files/3,848 passed；guard 143/143；19×2 烟测 exit 0；diff-check 干净。
+- 本轮未收口（进 Round 81）：
+  - 版本历史抽屉「版本列表」仍桌面 Table；
+  - 本地 develop 未 push；1 集成提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
