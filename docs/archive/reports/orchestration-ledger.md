@@ -830,6 +830,16 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 47 — 2026-12-05（通知静默移动分页对齐）
+
+- 输入：R46 静默卡片一次渲染全部规则，桌面 pageSize 10。
+- 结果（Round 47 收口，1 个代码提交 `155163a6`）：
+  - `SilenceRulesPanel` 移动卡片按 10 条切片并渲染 Pagination；桌面 pageSize 10 不变。
+- **验证**：notification-silences 10 + ui09 26 passed；tsc/size 通过；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 48）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

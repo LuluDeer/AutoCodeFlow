@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 27 轮 · 通知静默移动分页对齐）
+
+**为什么是这一轮**：R46 静默规则移动卡片一次渲染全部规则，桌面 Table 仍按 pageSize 10 分页；规则多时移动端会明显变长，且与桌面口径不一致。
+
+**修复（`155163a6`）**
+- `SilenceRulesPanel` 移动卡片按 10 条切片（`mobileRuleItems`），超过 10 条时渲染 `Pagination size="small" showSizeChanger={false}`；切页只切本地切片，不发新请求。
+- 桌面 Table `pagination.pageSize=10` 未动；创建表单/错误/空态/渠道配置不变。
+
+**验证**
+- `notification-silences.test.tsx` **10 passed** + `ui09-mobile-round3-admin.test.tsx` **26 passed**；`tsc -b` exit 0。
+- `check-size-caps` 3091 文件 exit 0。
+- admin-web 全量 vitest：**489 files / 3,819 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **82 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 26 轮 · 通知静默规则移动端卡片）
 
 **为什么是这一轮**：`/notifications?tab=silences` 的静默规则列表仍是 5 列表格（scroll.x 900），390 下只能横向滚动；UI-09 旧策略只隐藏「剩余时间/创建人」两列，仍不够。补卡片列表，完成通知设置移动化最后一块。
