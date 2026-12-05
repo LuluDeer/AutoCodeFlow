@@ -263,6 +263,8 @@
     "check:mcp-admin-dto-reconcile": "node scripts/check-mcp-admin-dto-reconcile.mjs --selftest && node scripts/check-mcp-admin-dto-reconcile.mjs",
     "//check:mcp-doc-params": "mcp-tools.md 参数概要列 ↔ tools/*.ts inputSchema 的参数名级对账守卫。抓 v1/v2、appId、漏 taskId/level 这类简写漂移（既有 check-interface-maps 只校验工具名+计数，test:mcp-tool-surface 只校验工具名+schema 形状，都看不见文档参数名）。零依赖、离线、秒级；15 条自检含 8 条反证；接线走 test:guards:chain（143→144 段），文件名刻意不用 check- 前缀以避开 check-guards-wired / check-guard-liveness 的扫描面（本切片不得改 CI 与那两个守卫的登记表）。",
     "check:mcp-doc-params": "node scripts/mcp-doc-params-guard.mjs --selftest && node scripts/mcp-doc-params-guard.mjs",
+    "//check:execution-status-enum": "ENUM-CONTRACT：后端 ExecutionStatus 值集合 ⊆ 前端 6 份手写映射顶层键（status-color 两张表 + 4 个页面）。把原 vitest 用例的判据搬成零依赖 node 守卫，接进 test:guards:chain 让 shell 层也能抓前端映射漂移（waiting 曾漏 3 处）。9 条自检含 8 条反证（后端加值 / 删前端 waiting 均为真子进程级红）；接线走 test:guards:chain（144→145 段），文件名刻意不用 check- 前缀以避开 check-guards-wired / check-guard-liveness 的扫描面（本切片不得改 CI 与那两个守卫的登记表）。",
+    "check:execution-status-enum": "node scripts/execution-status-enum-guard.mjs --selftest && node scripts/execution-status-enum-guard.mjs",
     "check:conditional-writes": "node scripts/check-conditional-writes.mjs --selftest && node scripts/check-conditional-writes.mjs",
     "check:conditional-writes:report": "node scripts/check-conditional-writes.mjs --report",
     "check:conditional-writes:saves": "node scripts/check-conditional-writes.mjs --report-saves",
