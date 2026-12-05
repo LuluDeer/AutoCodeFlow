@@ -73,6 +73,21 @@ describe('统一状态文案', () => {
     expect(toolStatusLabel(t, 'in_flight')).toBe('In flight (result unknown)');
   });
 
+  /**
+   * owner-status-wording 反证：tool `awaiting_approval` 曾被并进 running 分组，
+   * 工作台据此把一个被审批闸门挡住、根本没执行的工具显示成「进行中/Running」，
+   * 与 AgentSessionsPage 的「待审批/Awaiting approval」互相矛盾。把 case 挪回
+   * running 分组即两语言同时变红。
+   */
+  it('工具 awaiting_approval 与 AgentSessionsPage 同为待审批，不再显示「进行中」', async () => {
+    await setLanguage('zh');
+    expect(toolStatusLabel(t, 'awaiting_approval')).toBe('待审批');
+    expect(toolStatusLabel(t, 'awaiting_approval')).not.toBe('进行中');
+    await setLanguage('en');
+    expect(toolStatusLabel(t, 'awaiting_approval')).toBe('Awaiting approval');
+    expect(toolStatusLabel(t, 'awaiting_approval')).not.toBe('Running');
+  });
+
   it('HTTP 403/404/500/503 statusText 转成用户可读文案', async () => {
     await setLanguage('zh');
     expect(routeErrorLabel(t, 403)).toBe('没有访问权限');

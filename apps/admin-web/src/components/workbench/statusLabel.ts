@@ -57,8 +57,16 @@ export function toolStatusLabel(t: Translate, status: string): string {
       return t('workbench.tool.status.ok');
     case 'running':
     case 'pending':
-    case 'awaiting_approval':
       return t('workbench.tool.status.running');
+    // 跨页措辞一致性（owner-status-wording）：awaiting_approval 是「工具调用已
+    // 挂起、等人工审批」，不是「进行中」。此前被并进 running 分组 ⇒ 工作台把
+    // 一个被闸门挡住、根本没有执行的工具显示成「进行中/Running」，与
+    // AgentSessionsPage 的 agents.toolStatus.awaitingApproval（待审批/Awaiting
+    // approval）互相矛盾。键必须落在 shell 单元——Workbench 属 entry 静态图，
+    // 首屏只能用 shell 词条（shared 的 agents.toolStatus.awaitingApproval 会
+    // 在首帧闪 raw key）。
+    case 'awaiting_approval':
+      return t('workbench.tool.status.awaitingApproval');
     case 'error':
     case 'failed':
       return t('workbench.tool.status.error');

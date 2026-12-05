@@ -288,6 +288,7 @@ export default {
   'workbench.session.status.succeeded': 'Completed',
   'workbench.session.status.waiting_input': 'Waiting for input',
   'workbench.tool.status.error': 'Failed',
+  'workbench.tool.status.awaitingApproval': 'Awaiting approval',
   'workbench.tool.status.ok': 'Success',
   'workbench.tool.status.running': 'Running',
   'agents.status.aborted': 'Aborted',
