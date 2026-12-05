@@ -8,6 +8,7 @@ import {
   aggregateSopPages,
   API_PAGE_SIZE,
   aggregatePages,
+  appSeedSummary,
   buildDemoZip,
   CONNECTION_ENV_ALIASES,
   DEFAULT_BASE_URL,
@@ -461,6 +462,9 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].headers.Authorization, "Bearer test-token");
     assert.ok(uploads[0].body instanceof FormData, "upload 必须是 multipart");
+    const counts = appSeedSummary(seeded);
+    assert.equal(counts.apps, demoAppDefs().length, "upload 成功必须计入 apps");
+    assert.equal(counts.appFailed, 0, "upload 成功不得计入 appFailed");
 
     // 核心判据：seed 后 /api/applications 返回 ≥1 条（深链不再被重定向）。
     const listed = await listAll("http://mock.admin", "/api/applications", "test-token", {
@@ -477,6 +481,68 @@ test("SOP 分页聚合：total 对账 + 唯一 id；缺失/重复显式失败", 
     console.log("  ok - seedApplications 后 /api/applications ≥1 条，且二次 seed 幂等复用");
   } finally {
     globalThis.fetch = originalFetch;
+  }
+}
+
+// 反证：upload 被环境拒绝（500）⇒ 硬失败，不降级建「无版本快照」的 app。
+// 钉住 ACF_SEED_SUMMARY 计数口径：appFailed>0 / apps<expectedApps，
+// demo.sh 的 app 就位断言据此非零退出（杜绝「app 建成但抽屉空」假绿）。
+{
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const errors = [];
+  let listCalls = 0;
+  let plainCreateCalls = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    const u = new URL(url);
+    const method = options.method ?? "GET";
+    if (u.pathname === "/api/applications" && method === "GET") {
+      listCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ code: 0, message: "ok", data: [] }),
+      };
+    }
+    if (u.pathname === "/api/applications/upload" && method === "POST") {
+      return {
+        ok: false,
+        status: 500,
+        text: async () => JSON.stringify({ code: 500, message: "upload rejected" }),
+      };
+    }
+    if (u.pathname === "/api/applications" && method === "POST") {
+      plainCreateCalls += 1;
+      return {
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify({ code: 0, message: "ok", data: { id: "should-not-exist" } }),
+      };
+    }
+    throw new Error(`unexpected ${method} ${u.pathname}`);
+  };
+  console.error = (...args) => {
+    errors.push(args.join(" "));
+  };
+  try {
+    const seeded = await seedApplications("http://mock.admin", "test-token");
+    const counts = appSeedSummary(seeded);
+    const expectedApps = demoAppDefs().length;
+
+    assert.equal(seeded.length, 1);
+    assert.equal(seeded[0].failed, true, "upload 500 必须记为失败");
+    assert.equal(seeded[0].id, null, "失败不得留下 app id");
+    assert.ok(counts.appFailed > 0, `appFailed 必须 >0，实际 ${counts.appFailed}`);
+    assert.ok(counts.apps < expectedApps, `apps 必须 <expected(${expectedApps})，实际 ${counts.apps}`);
+    assert.equal(plainCreateCalls, 0, "严格模式不得降级为纯 JSON 建应用");
+    assert.equal(listCalls, 1, "只做一次幂等列表");
+    assert.ok(errors.some((e) => /upload .* failed \(500\)/.test(e)), "必须显式报错 upload 500");
+    assert.ok(errors.some((e) => /no version snapshot/.test(e)), "必须显式说明无版本快照");
+    passed += 1;
+    console.log("  ok - upload 500 反证：appFailed>0 / apps<expected，不降级建无版本 app");
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
   }
 }
 

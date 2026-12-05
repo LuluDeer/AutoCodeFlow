@@ -595,8 +595,9 @@ export function buildDemoZip() {
 
 /**
  * 幂等播种演示应用：按 name 复用（与 tasks/sops 同一口径）。
- * 主路径走 upload（建应用 + 落版本快照）；上传端点不可用时退回纯 JSON 建应用
- * （深链仍可达，但抽屉无版本行——日志如实说明，不让 seed 静默假绿）。
+ * 唯一建应用路径是 upload（建应用 + 落 application_versions 版本快照）。
+ * 上传失败 = 硬失败：不降级为纯 JSON 建应用（那会留下「抽屉无版本行」的
+ * 假成功），该 app 计入 appFailed、不计入 apps；下次重跑仍会重试上传。
  */
 export async function seedApplications(baseUrl, token) {
   const existingApps = await listAll(baseUrl, "/api/applications", token, { paginated: false });
@@ -631,34 +632,43 @@ export async function seedApplications(baseUrl, token) {
       if (res.ok) {
         app = unwrap(data);
       } else {
-        console.warn(
+        console.error(
           `[demo-seed] upload ${def.name} failed (${res.status}): ${JSON.stringify(data).slice(0, 200)}`,
         );
       }
     } catch (err) {
-      console.warn(
+      console.error(
         `[demo-seed] upload ${def.name} error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
     if (!app) {
-      // 兜底：纯 JSON 建应用（无版本快照，但 /applications/:id 深链可用）。
-      console.warn(`[demo-seed] ${def.name} falling back to plain create (no version snapshot)`);
-      const res = await apiFetch(baseUrl, "/api/applications", { method: "POST", token, body: def });
-      if (!res.ok) {
-        console.error(
-          `[demo-seed] create ${def.name} failed (${res.status}): ${JSON.stringify(res.data).slice(0, 300)}`,
-        );
-        results.push({ def, id: null, reused: false, failed: true });
-        continue;
-      }
-      app = unwrap(res.data);
+      // 严格模式：不降级建应用。无版本快照的 app 等于演示抽屉为空，按失败计；
+      // 不落半个 app 也保证下次 seed 不会误当成「已存在」而永久假绿。
+      console.error(
+        `[demo-seed] ${def.name} not seeded: upload failed, no version snapshot (hard failure)`,
+      );
+      results.push({ def, id: null, reused: false, failed: true });
+      continue;
     }
 
     console.log(`[demo-seed] application created: ${def.name} (${app?.id})`);
     results.push({ def, id: app?.id, reused: false });
   }
   return results;
+}
+
+/**
+ * ACF_SEED_SUMMARY.apps / appFailed 的唯一计数口径。
+ * 单独导出便于 selftest 用「upload 500」反证钉住：无版本快照的 app 必须
+ * 计入 appFailed 且不计入 apps，demo.sh 就位断言据此非零退出。
+ */
+export function appSeedSummary(seededApps) {
+  const rows = Array.isArray(seededApps) ? seededApps : [];
+  return {
+    apps: rows.filter((r) => !r.failed).length,
+    appFailed: rows.filter((r) => r.failed).length,
+  };
 }
 
 /**
@@ -840,8 +850,9 @@ async function main() {
   // ── 应用种子（demo-app，application detail / 版本抽屉深链取证）──
   // 上传端点同时建应用 + 落 application_versions 快照；幂等按 name 复用。
   const seededApps = await seedApplications(baseUrl, token);
-  summary.apps = seededApps.filter((r) => !r.failed).length;
-  summary.appFailed = seededApps.filter((r) => r.failed).length;
+  const appCounts = appSeedSummary(seededApps);
+  summary.apps = appCounts.apps;
+  summary.appFailed = appCounts.appFailed;
 
   // ── SOP 种子（demo-sop- 前缀，N-08）──
   // 三条演示 SOP：draft → 无版本才 publish（幂等：发布态不动、工作副本
