@@ -1286,6 +1286,20 @@
   - ApplicationDetail 抽屉深链因 DB 无应用未真机取证；
   - 本地 develop 未 push。
 
+### Round 95 — 2026-12-05（并行编排：atlas 第13点 + 种子补齐 + 截断修复）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 真机复验）。
+  - `guard-atlas-13`：check-atlas-counts 新增第 13 数字点（45 声明 + 组成算式精确核对，--update 不碰），48/48 selftest 含 4 反证。
+  - `audit-seed-data`：主 demo seed 缺 application 覆盖（根因），补 demo-app + 版本快照（upload 端点、幂等），29 assertions。
+  - `audit-truncation`：抽查 15 处截断+tooltip，发现并修复 ExecutorCardGrid 指纹 tooltip 缺陷，反证 10 passed。
+- 集成提交 `7bd06097`（截断）+ `4b2b4398`（守卫+种子）。
+- **集成真机复验**：真跑 demo:seed（apps:1）后 800/390 真 Chromium 打开 /applications/:id?tab=versions，doc/body overflow=0、无 pageerror，截图 appdrawer-seed-*.png —— 上轮 ApplicationDetail 抽屉覆盖缺口闭环。
+- **验证**：全量 495 files/3,864 passed；guard 146/146；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 95）：
+  - 3 处截断同类未修（死信 payload / summary / 下拉任务名）；
+  - 种子上传失败降级口径待裁决；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 75 轮 · 并行编排：atlas 第13点 + 种子补齐 + 截断修复）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| atlas 第 13 数字点守卫 | `guard-atlas-13`：新增独立判据钉住 contract-and-selftest.md 声明 45 与组成算式（41+3+1 / 18+12+15），精确相等不用容差，--update 不碰（人工维护）；48/48 selftest（+4 反证） | `check-atlas-counts.mjs` +212 行 |
+| 种子数据补齐 | `audit-seed-data`：**根因是主 demo seed 缺 application 覆盖**（非幂等跳过）→ 补 demo-app 应用+版本快照（走 upload 端点产出快照、幂等复用），selftest 29 passed | `demo-seed.mjs` + `demo-seed.selftest.mjs` + scripts.md |
+| 截断一致性审计 | `audit-truncation`：抽查 15 处「截断+tooltip」，**发现 1 个真实缺陷** —— ExecutorCardGrid 指纹 slice(0,12) 的 ellipsis 无 tooltip（hover 只显截断值），表格视图同字段是对的；修复+反证 10 passed | `ExecutorCardGrid.tsx` + 测试 |
+
+**集成验收（lead）**
+- 按种子 agent 裁决点，真跑 `npm run demo:seed`（apps:1, appFailed:0）后，用真 Chromium 复验 `/applications/:id?tab=versions`：800px 桌面表 / 390px 移动卡片，doc/body overflow=0、无 pageerror，截图 `appdrawer-seed-{mid,mobile}.png`——**上轮视觉审计的 ApplicationDetail 抽屉覆盖缺口闭环**；我逐张目视确认 390 卡片布局正常。
+- 各切片测试：seed 29 / seed-failure 15 / exec-audit 10 / atlas 48 selftest 全绿。
+- 全量 admin-web：**495 files / 3,864 passed / 1 skipped**；守卫 **146/146 段全绿**；19×2 路由烟测 exit 0；test:docs exit 0。
+- 3 agent 中 1 个发现真实缺陷、1 个补全数据缺口、1 个加固守卫——均有实质产出。
+
+**没做/留给下一轮**
+- 截断审计另发现 3 处同类未修（EventSubscriptionsSettings 死信 payload、AgentSessionsPage summary、TaskForm 下拉超长任务名），超 1-2 文件上限/需产品决策，未改。
+- 种子上传端点若环境拒绝上传会降级为纯 JSON 建应用（抽屉为空），当前真跑成功；如需「版本行必须存在」硬失败需另开切片。
+- `demo.sh` 收尾文案仍只报 tasks/SOPs（不在 agent 授权范围）。
+- 本地 `develop` 领先 `origin/develop` **173 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 73 轮 · 并行编排：selftest 清单修复 + 两审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
