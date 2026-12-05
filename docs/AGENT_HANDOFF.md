@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 30 轮 · 应用部署列表移动卡片）
+
+**为什么是这一轮**：R29 guard 已全绿，`AppDeploymentPage` 仍是 `/applications/:id?tab=deployments` 的桌面 Table（scroll.x 795），390 只能看三列的一小截；操作列虽已 fixed right，但体验仍是横向滚动。补结构级移动卡片。
+
+**功能（`b702de12`）**
+- 新增 `app-deployments/AppDeploymentsMobileList.tsx`：
+  - 每行 Card：执行器列（可读名/地址/版本/失败详情）+ 状态列 + 操作列；三个单元格直接复用页面 `columns` 的 render，**不复制**审批/停止/删除逻辑；
+  - `data-testid="app-deploy-mobile-list"`；loading 用 PageSkeleton cards、空态 Empty；底部 Pagination 复用页面 page/pageSize/total。
+- `AppDeploymentPage`：接 `useIsMobile()`，≤768 卡片、桌面 Table 原样；页头操作 `Space wrap` 修复 390 按钮裁切。
+- 新增 `app-deployment-mobile.test.tsx` 2 例（移动卡片 + 桌面回归）。
+
+**验证**
+- `app-deployment-mobile.test.tsx` **2 passed**；相关既有 app-deployment/ui09 测试 20 files / 92 passed；`tsc -b` exit 0。
+- 真栈（真实 Vite + 3105 + Chromium，目标读面桩）390/768：mobile list 1、`.ant-table` 0、页面溢出 0；1440：桌面 1 表；截图 `fix-app-deploy-mobile-390.png` / `-768.png` / `-1440.png`。
+- 体量：AppDeploymentPage nonComment **882** / 最长函数 **914**，低于 baseline 919/933；check-size-caps exit 0。
+- admin-web 全量 vitest：**490 files / 3,821 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+- 新增测试后 atlas admin-web 文件数 475→476，`docs/atlas/07-testing/README.md` 已同步（`952347b6`），`check:atlas-counts` exit 0。
+- 完整 guard：**143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+
+**没做/留给下一轮**
+- 移动卡片不重复展示桌面 `runMode` / `deployedAt` 次要列（有意的移动取舍）。
+- 769–819 中间宽度未逐档验证（hook/CSS 同为 768 断点）。
+- 本地 `develop` 领先 `origin/develop` **89 个提交**（本轮 3 个：1 代码 + 2 docs），未 push。
+
 ## 本次交接（2026-12-05 第 29 轮 · 测试规模 atlas 计数同步）
 
 **为什么是这一轮**：本轮首次跑完整 `test:guards:repo` 时在第 28/143 条 `check:atlas-counts` 红：`docs/atlas/07-testing/README.md` 的测试规模表自 2026-11-25 未随近期新增测试更新，其中 **mcp-server 仍写 13，实际 14**（STC-144 新增 `uuid-shape-contract.test.ts`）；admin-api 632→633 / it 9352→9361、admin-web 466→475 也一并漂移。这不是文档小瑕疵，是仓库「文档真实性」守卫真正拦下的回归。

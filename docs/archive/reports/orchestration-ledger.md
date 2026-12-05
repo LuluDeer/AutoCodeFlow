@@ -862,6 +862,18 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 docs 提交待交付复核。
 
+### Round 50 — 2026-12-05（应用部署列表移动卡片）
+
+- 输入：`AppDeploymentPage`（应用详情 deployments Tab）390 仍桌面 Table scroll.x 795。
+- 结果（Round 50 收口，1 个代码 + 1 docs 提交 `b702de12` / `952347b6`）：
+  - 新增 `AppDeploymentsMobileList` 卡片（复用桌面 columns 的 render，动作零分叉），页面 ≤768 分支；页头操作 Space wrap；新增 2 例移动/桌面测试。
+  - 新测试使 atlas admin-web 文件数 475→476，机械同步 docs/atlas/07-testing/README.md。
+- **验证**：定向 20 files/92 tests + 2 passed；真栈 390/768/1440；AppDeploymentPage 882/914 低于 baseline 919/933；size 绿；全量 admin-web **490 files / 3,821 passed / 1 skipped（build 后，全绿）**；完整 guard **143/143 段全绿（解析 143 / 执行 143 / diff 空）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 51）：
+  - 移动卡片不展示 runMode/deployedAt 次要列；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 docs 待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
