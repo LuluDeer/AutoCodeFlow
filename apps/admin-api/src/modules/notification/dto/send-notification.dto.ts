@@ -2,6 +2,8 @@ import { IsArray, IsIn, IsOptional, IsString } from "class-validator";
 import { ApiProperty } from "@nestjs/swagger";
 import { AlertChannel, AlertLevel } from "../notification.service";
 import { ChannelDeliveryStatus } from "../channels/base.channel";
+// 写面 C0/Cf 判据只在 application.dto.ts 定义一次，这里直接复用。
+import { IsControlCharFree } from "../../application/dto/application.dto";
 
 /**
  * N22: body for POST /api/notification/send — the task-side reporting entry
@@ -22,6 +24,7 @@ export class SendNotificationDto {
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   title?: string;
 
   @ApiProperty()
@@ -71,6 +74,7 @@ export class SendTestDto {
 
   @ApiProperty({ description: "测试通知标题" })
   @IsString()
+  @IsControlCharFree()
   title: string;
 
   @ApiProperty({ description: "测试通知内容" })

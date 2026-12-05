@@ -192,7 +192,7 @@ export class EmailChannel extends BaseChannel implements OnModuleDestroy {
       // network/unknown）——状态契约仍是 "failed"，但日志必须能区分"该改配置"
       // 与"该等对端恢复"与"该查链路"。
       this.logger.error(
-        `[Email] send failed after retries (${classifyDeliveryFailure(error)}): ${error instanceof Error ? error.message : String(error)}`,
+        `[Email] send failed after retries (${classifyDeliveryFailure(error)}): ${sanitizeLogText(error instanceof Error ? error.message : String(error))}`,
       );
       return "failed";
     }

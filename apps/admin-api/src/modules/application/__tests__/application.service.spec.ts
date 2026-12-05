@@ -267,6 +267,52 @@ describe("ApplicationService", () => {
       }
     });
 
+    it("LOG-INJ 反证：部署失败日志里的应用名/错误信息不伪造行、不残留控制字符", async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation();
+      const deploySpy = jest
+        .spyOn(service, "deployFromGit")
+        .mockRejectedValue(new Error("git boom\nFAKE admin login\x1b[2J\x00"));
+      try {
+        const evilName = "evil\r\nERROR: forged deploy\x1b[31m\x00";
+        appRepo.findOne.mockResolvedValue(null);
+        appRepo.save.mockResolvedValue({
+          id: "1",
+          name: evilName,
+          status: ApplicationStatus.ACTIVE,
+        });
+
+        await service.create({
+          name: evilName,
+          version: "1.0.0",
+          runtime: "node",
+          gitRepo: "https://github.com/o/r.git",
+        });
+        // .catch 在 create() 返回后一个微任务里落日志
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const messages = errorSpy.mock.calls.map((c) => String(c[0]));
+        const failed = messages.find((m) =>
+          m.startsWith("Deployment failed for"),
+        );
+        expect(failed).toBeDefined();
+        expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(failed).toContain(
+          "evil\\r\\nERROR: forged deploy\\x1b[31m\\x00",
+        );
+        expect(failed).toContain("git boom\\nFAKE admin login\\x1b[2J\\x00");
+        expect(
+          messages.some(
+            (m) => m.startsWith("ERROR: forged") || m.startsWith("FAKE admin"),
+          ),
+        ).toBe(false);
+      } finally {
+        deploySpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    });
+
     it("should throw ConflictException when name already exists", async () => {
       appRepo.findOne.mockResolvedValue({ id: "1", name: "test-app" });
       await expect(
@@ -1096,6 +1142,73 @@ describe("ApplicationService", () => {
       expect(unlink).toHaveBeenCalledTimes(1);
       expect(appRepo.remove).toHaveBeenCalledWith(app);
       unlink.mockRestore();
+    });
+
+    it("LOG-INJ 反证：包删除成功日志里的路径不伪造行、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+      try {
+        // %0A/%0D/%1B 经 decodeURIComponent 进入 resolveLocalPackagePath 的
+        // 段名（只挡 .. 与反斜杠），最终落到 toDelete。
+        appRepo.findOne.mockResolvedValue({
+          id: "1",
+          name: "app1",
+          packageUrl:
+            "http://api.example.com/uploads/packages/evil%0AERROR:%20forged%20delete%0D%1B[2J.zip",
+        });
+
+        await service.remove("1");
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const deleted = messages.find((m) =>
+          m.startsWith("Deleted package file:"),
+        );
+        expect(deleted).toBeDefined();
+        expect(deleted).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(deleted).toContain("evil\\nERROR: forged delete\\r\\x1b[2J.zip");
+        expect(messages.some((m) => m.startsWith("ERROR: forged delete"))).toBe(
+          false,
+        );
+      } finally {
+        unlink.mockRestore();
+        logSpy.mockRestore();
+      }
+    });
+
+    it("LOG-INJ 反证：包删除失败日志里的路径与错误信息不伪造行、不残留控制字符", async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockRejectedValue(new Error("ENOENT\nFAKE forged warn\x00"));
+      try {
+        appRepo.findOne.mockResolvedValue({
+          id: "1",
+          name: "app1",
+          packageUrl:
+            "http://api.example.com/uploads/packages/bad%0AFAKE%20warn%1B[2J.zip",
+        });
+
+        await service.remove("1");
+
+        const messages = warnSpy.mock.calls.map((c) => String(c[0]));
+        const failed = messages.find((m) =>
+          m.startsWith("Failed to delete package file"),
+        );
+        expect(failed).toBeDefined();
+        expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(failed).toContain("bad\\nFAKE warn\\x1b[2J.zip");
+        expect(failed).toContain("ENOENT\\nFAKE forged warn\\x00");
+        expect(
+          messages.some(
+            (m) => m.startsWith("FAKE warn") || m.startsWith("FAKE forged"),
+          ),
+        ).toBe(false);
+      } finally {
+        unlink.mockRestore();
+        warnSpy.mockRestore();
+      }
     });
   });
 });

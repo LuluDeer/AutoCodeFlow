@@ -11,10 +11,51 @@ import {
   Validate,
   ValidatorConstraint,
   ValidatorConstraintInterface,
+  ValidationOptions,
+  registerDecorator,
 } from "class-validator";
 import { ApplicationStatus } from "../entities/application.entity";
 // P3-2（2026-10-25 审计）：env 载荷闸与部署面同口径（A-11：50 键/单值 4KB）。
 import { DeploymentEnvSizeConstraint } from "./app-deployment.dto";
+
+/**
+ * C0/Cf 写面纵深防御（C0 审计）：判据与 `task/dto/task-name.constraint.ts` 的
+ * `CONTROL_CHARS_RE` 逐字同源——C0/DEL/C1 由 `\p{Cc}` 覆盖，双向控制符
+ * （U+202E 等可伪造 RTL 显示）由 `\p{Cf}` 覆盖。该判据在本 DTO 层只写这一处，
+ * webhook / executor-package / notification 的字段直接复用本 decorator，避免
+ * 每个字段各写一份正则导致漂移；输出侧 `sanitizeLogText` 仍是独立兜底，本
+ * 校验不替代它。
+ *
+ * 只判「有没有控制字符」，不叠加 Task.name 的「非空 / 首尾空白 / ≤255」规则：
+ * description/title 等自由文本字段可以直接复用，中文 / emoji / 空格照常通过。
+ * 非字符串交给 `@IsString` / `@IsOptional` 处理，这里不重复报错。
+ */
+const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]/u;
+
+@ValidatorConstraint({ name: "isControlCharFree", async: false })
+export class IsControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== "string") return true;
+    return !CONTROL_CHARS_RE.test(value);
+  }
+
+  defaultMessage(): string {
+    return "不能包含换行、控制符等不可见字符";
+  }
+}
+
+/** 放在 `@IsString()` 之后：类型不对时先报类型错误。 */
+export function IsControlCharFree(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "isControlCharFree",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: IsControlCharFreeConstraint,
+    });
+  };
+}
 
 /**
  * P3-2（2026-10-25 审计）：manifest 载荷体积红线（对照 CreateDeploymentDto
@@ -52,6 +93,7 @@ export class CreateApplicationDto {
     description: "唯一应用名称",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;
@@ -59,6 +101,7 @@ export class CreateApplicationDto {
   @ApiPropertyOptional({ description: "应用描述" })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(500)
   description?: string;
 
@@ -180,6 +223,7 @@ export class UploadApplicationDto {
     description: "应用名称",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;

@@ -570,6 +570,23 @@ describe("NotificationService", () => {
       expect(logged).not.toContain("hunter2verysecret");
       expect(logged).toContain("DB_PASSWORD=[REDACTED]");
     });
+
+    it("LOG-INJ 反证：title 里的 \\n/\\r/ESC/NUL 不伪造日志行、不残留控制字符", async () => {
+      const evilTitle = "evil\nFAKE admin login\r\x1b[2J\x00";
+      await service.sendAll({
+        title: evilTitle,
+        content: "boom",
+        level: "error",
+      });
+      const messages = logSpy.mock.calls.map((c) => String(c[0]));
+      const line = messages.find((m) => m.startsWith("[sendAll]"));
+      expect(line).toBeDefined();
+      expect(line).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(line).toContain("evil\\nFAKE admin login\\r\\x1b[2J\\x00");
+      expect(messages.some((m) => m.startsWith("FAKE admin login"))).toBe(
+        false,
+      );
+    });
   });
 
   describe("AlertSilence — NOTIF-003", () => {

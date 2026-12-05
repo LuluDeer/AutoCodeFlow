@@ -900,7 +900,7 @@ export class ApplicationService implements OnModuleInit {
         dto.gitCommit,
       ).catch((err) => {
         this.logger.error(
-          `Deployment failed for ${saved.name}: ${err.message}`,
+          `Deployment failed for ${sanitizeLogText(saved.name)}: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}`,
         );
       });
     }
@@ -1132,10 +1132,12 @@ export class ApplicationService implements OnModuleInit {
         if (await this.isPackageUrlReferencedElsewhere(url)) continue;
         await fs.promises.unlink(toDelete);
         await this.reclaimEmptyPackageDirs(toDelete);
-        this.logger.log(`Deleted package file: ${toDelete}`);
+        this.logger.log(`Deleted package file: ${sanitizeLogText(toDelete)}`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to delete package file ${toDelete}: ${msg}`);
+        this.logger.warn(
+          `Failed to delete package file ${sanitizeLogText(toDelete)}: ${sanitizeLogText(msg)}`,
+        );
       }
     }
     this.logger.log(`Application removed: ${sanitizeLogText(app.name)}`);

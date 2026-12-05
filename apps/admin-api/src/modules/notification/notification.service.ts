@@ -34,6 +34,8 @@ import {
 import { AuditService } from "../audit/audit.service";
 // A-5: 出站正文脱敏（与 ai.service sanitizeLogs 同源正则，见 util 头注）
 import { sanitizeNotificationText } from "./sanitize-notification-text.util";
+// 日志注入：title 用户可控，进单行日志前净化控制字符。
+import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -382,7 +384,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
       AlertChannel.FEISHU,
     ];
     this.logger.log(
-      `[sendAll] channels=${channels.join(",")} title=${payload.title} level=${payload.level} content=${this.buildContentDigest(payload.content)}`,
+      `[sendAll] channels=${channels.join(",")} title=${sanitizeLogText(payload.title)} level=${payload.level} content=${this.buildContentDigest(payload.content)}`,
     );
     // Fan out to all channels; individual failures are caught inside sendToChannels
     return this.sendToChannels(payload, channels);

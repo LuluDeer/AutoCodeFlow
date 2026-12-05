@@ -6,6 +6,9 @@ import { logger } from './logger';
 import { getAllAdminUrls, getCurrentAdminUrl, failover } from './admin-client';
 import { getCurrentToken, forceTokenRefresh } from './middleware/auth';
 import { executorAddressHeaderFor } from './callback';
+// 日志注入：文件名来自磁盘目录项（POSIX 下可含 \n/\r/\x1b/\x00），
+// 进单行日志前净化控制字符；JSON.stringify 分支本身已安全，保持不变。
+import { sanitizeLogText } from './sanitize-log-text';
 
 /**
  * FEAT-05: 执行产物（artifacts）收集与上传 —— executor-node 侧。
@@ -304,7 +307,7 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
       const st = await fs.promises.stat(abs);
       if (!st.isFile()) continue;
       if (st.size > MAX_ARTIFACT_SIZE) {
-        logger.warn(`artifacts: 跳过超限文件 ${name} (${st.size} bytes)`);
+        logger.warn(`artifacts: 跳过超限文件 ${sanitizeLogText(name)} (${st.size} bytes)`);
         continue;
       }
       if (!SAFE_NAME_RE.test(name)) {
@@ -313,7 +316,7 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
       }
       items.push({ name, size: st.size, sha256: await sha256OfFile(abs), absPath: abs });
     } catch (err) {
-      logger.warn(`artifacts: 处理 ${name} 失败: ${String(err)}`);
+      logger.warn(`artifacts: 处理 ${sanitizeLogText(name)} 失败: ${sanitizeLogText(String(err))}`);
     }
   }
   return items;
