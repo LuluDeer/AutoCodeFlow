@@ -13,10 +13,13 @@ import i18n from '../i18n';
  * 只复制本地化 ⇒ 排障时找不到那段英文；只复制原文 ⇒ 又回到 R82 修掉的
  * 「界面中文、报错英文」问题。两份并列、各出现一次。
  *
- * ## 不重复的三种情形（都只给一份）
+ * ## 文案只给一份的两种情形
  *
- * · 没有原文（无 `errorCode` / `message` 缺失）⇒ 只有本地化文案，拼空行是纯噪音；
- * · 原文与本地化**逐字相同**（未知码回落 message 的情形）⇒ 拼两遍等于重复。
+ * · 没有原文（`message` 缺失）⇒ 只有本地化文案，拼空行是纯噪音；
+ * · 原文与本地化**逐字相同**（未知码回落 message 的情形）⇒ 文案拼两遍等于重复，
+ *   只给一份；但 `[errorCode]` 标记**必须留下**——码本身是语言中立的机器标识，
+ *   正是排障要 grep 的东西。后端先上新码、前端字典还没跟上的滚动升级窗口里，
+ *   这条路径是 errorCode 唯一可能露出的地方，连标记一起丢等于「无法排障」。
  *
  * ## 原文的标记
  *
@@ -36,9 +39,13 @@ export function buildErrorCopyText(
 ): string {
   const base = (localized ?? '').trim();
   const original = (raw ?? '').trim();
-  // 无原文，或原文与本地化一模一样 ⇒ 只复制一份（不许重复）
-  if (!original || original === base) return base;
   const marker = typeof errorCode === 'string' && errorCode.trim() ? `[${errorCode.trim()}] ` : '';
+  // 无原文 ⇒ 只给本地化文案，拼空行是纯噪音（保持原行为）。
+  if (!original) return base;
+  // 原文与本地化逐字相同 ⇒ 文案只给一份（不重复），但保留 errorCode 标记：
+  // 未知码回落 message 时，码是排障要 grep 的唯一线索，不能随着去掉重复文案
+  // 一起被吞掉。
+  if (original === base) return `${marker}${base}`;
   return `${base}\n\n${marker}${original}`;
 }
 

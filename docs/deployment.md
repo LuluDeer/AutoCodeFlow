@@ -1,6 +1,6 @@
 # 部署指南
 
-> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-05
 
 ## 目录
 
@@ -472,20 +472,31 @@ cp .env.example .env
 nano .env
 ```
 
-### 第 3 步：启动所有服务
+### 第 3 步：执行数据库迁移（必须先于服务启动）
 
-```bash
-docker compose up -d
-```
-
-### 第 4 步：执行数据库迁移
+> **顺序硬约束**：数据库迁移必须**先于**新版本服务代码启动/发布完成。凡「加列即写」
+> 类迁移（如 0206 `agent_sessions.reviewKey`、0207 `sops.convertKey`），新服务
+> 代码在 INSERT 时就会带上新列；若先起新服务、后跑迁移，迁移窗口内的写入会撞
+> `42703 undefined column`（列尚未创建）。列可空只解决存量行回填，**不豁免**这条
+> 顺序约束。旧服务不写新列，因此「旧服务在跑 + 迁移先行」是安全窗口；反向的
+> 「新服务在跑 + 迁移未跑」必然踩坑。`deploy.sh` 已按此顺序实现（备份 → 迁移 →
+> 启动 → 健康门，源码 `deploy.sh:1147` 明确「迁移发生在 ⑦ start 之前」），手工
+> 部署必须对齐同一顺序。该约束覆盖所有「加列即写」迁移，不逐条列出。
 
 > 容器镜像无 ts-node，必须用 `:prod` 入口（`node dist/migration-lock-cli.js`）；
 > 不带 `:prod` 的 npm script 依赖 ts-node（devDependencies），容器内必然
 > `ts-node: not found`。下同。
 
 ```bash
-docker compose exec admin-api npm run migration:run:prod
+# run --rm 在「全新部署（admin-api 尚未运行）」与「存量升级」两种场景都可用，
+# 与 deploy.sh 的迁移步骤同形；exec 仅适用于 admin-api 已在运行且用的是目标镜像。
+docker compose run --rm -T admin-api npm run migration:run:prod
+```
+
+### 第 4 步：启动所有服务
+
+```bash
+docker compose up -d
 ```
 
 ### 第 5 步：验证服务状态
