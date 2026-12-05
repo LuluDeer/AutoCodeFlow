@@ -1859,6 +1859,18 @@ jobs:
           node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
           node scripts/check-mcp-admin-dto-reconcile.mjs
 
+      # ── 本地 chain-only 守卫补进 CI（owner-ci-guard-parity，2026-12-05）──────
+      # 这两个守卫的**脚本文件名刻意不带 check- 前缀**（mcp-doc-params-guard.mjs /
+      # execution-status-enum-guard.mjs），因此不在 check-guards-wired /
+      # check-guard-liveness 的扫描面里；此前只在本地 test:guards:chain
+      # （guards-chain-steps.json 第 133/134 行，链段 144/145）真跑，CI 从不执行
+      # —— 本地绿、CI 不设防。两条都是零依赖、离线、秒级（自检 15/9 例 + 主跑），
+      # 这里直接调 npm script 与本地链保持单一定义，不引入新依赖/新服务/新 action。
+      - name: MCP doc params vs tool schema guard (chain-only → CI)
+        run: npm run check:mcp-doc-params
+      - name: ExecutionStatus enum vs frontend mappings guard (chain-only → CI)
+        run: npm run check:execution-status-enum
+
       - name: Cross-end posture consistency guard (R83)
         run: npm run check:cross-end-consistency
 
