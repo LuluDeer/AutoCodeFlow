@@ -10,6 +10,7 @@ import { getErrMsg, showApiError } from '../utils/error';
 // D-P2-09（设计审计 2026-09-22）：时间格式化统一走 formatDateTime（与全站同源）。
 import { formatDateTime } from '../utils/timeFormat';
 import { useTranslation } from 'react-i18next';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuthStore, isAdminUser } from '../store/auth';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
@@ -360,6 +361,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
   const [form] = Form.useForm();
   const { t } = useTranslation();
   const scope: SilenceScope = Form.useWatch('scope', form) ?? 'global';
+  const isMobile = useIsMobile();
 
   const fmtEndTime = (v: string | null): string =>
     v ? formatDateTime(v) : t('notif.silence.never');
@@ -549,6 +551,59 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
         {/* UI-16：列表请求失败 → 页内错误块（重试=refresh），不落「暂无静默规则」误导空态 */}
         {error ? (
           <StateError error={error} title={t('notif.silence.loadFail')} onRetry={refresh} />
+        ) : isMobile ? (
+          <div data-testid="silence-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {loading && (silences ?? []).length === 0 ? <Spin /> : null}
+            {!loading && (silences ?? []).length === 0 ? (
+              <div className="cx-empty"><p className="cx-empty-title">{t('notif.silence.empty')}</p></div>
+            ) : null}
+            {(silences ?? []).map((rule) => {
+              const remaining = fmtRemaining(rule.endTime);
+              const channel = rule.channelType
+                ? CHANNEL_LABELS(t)[rule.channelType] ?? rule.channelType
+                : t('notif.silence.channel.all');
+              const scopeText = rule.scope === 'global'
+                ? t('notif.silence.scope.global')
+                : rule.scope === 'task'
+                  ? `${t('notif.silence.scope.task')} ${rule.taskId ?? '—'}`
+                  : `${t('notif.silence.scope.application')} ${rule.applicationId ?? '—'}`;
+              return (
+                <Card key={rule.id} size="small">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{scopeText}</span>
+                    <Tag color={remaining ? 'blue' : rule.endTime ? 'red' : 'default'} style={{ marginInlineEnd: 0 }}>
+                      {remaining ?? (rule.endTime ? t('notif.silence.expired') : '—')}
+                    </Tag>
+                  </div>
+                  <div style={{ marginTop: 6, fontSize: 12, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 10px' }}>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('notif.silence.col.channel')}</span>
+                    <span>{channel}</span>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('notif.silence.col.endTime')}</span>
+                    <span>{fmtEndTime(rule.endTime)}</span>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('notif.silence.col.createdBy')}</span>
+                    <span>{rule.createdBy ?? '—'}</span>
+                    {rule.reason ? (
+                      <>
+                        <span style={{ color: 'var(--chart-axis-text)' }}>{t('notif.silence.col.reason')}</span>
+                        <span style={{ overflowWrap: 'anywhere' }}>{rule.reason}</span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <Popconfirm
+                      title={t('notif.silence.deleteConfirm')}
+                      description={t('notif.silence.deleteConfirmDesc')}
+                      okText={t('notif.silence.delete')}
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => removeRule(rule.id)}
+                    >
+                      <Button size="small" danger>{t('notif.silence.delete')}</Button>
+                    </Popconfirm>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
         ) : (
           <Table
             loading={loading}

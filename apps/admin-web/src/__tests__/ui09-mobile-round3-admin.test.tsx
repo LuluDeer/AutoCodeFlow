@@ -475,11 +475,11 @@ describe('UI-09 R3 SecuritySettings 375px 产物', () => {
 
 // ────────────────── NotificationSettingsPage（静默规则 Tab）──────────────────
 describe('UI-09 R3 NotificationSettingsPage 静默规则 375px 产物', () => {
-  it('移动端：剩余时间/创建人两列挂 ui09-hide-mobile 类', async () => {
+  it('移动端：静默规则改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<NotificationSettingsPage />, '/notifications?tab=silences');
     expect(await screen.findByText('发布窗口静默')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(2);
+    expect(screen.getByTestId('silence-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：模板面板信息触发图标纯装饰（aria-hidden）', async () => {
