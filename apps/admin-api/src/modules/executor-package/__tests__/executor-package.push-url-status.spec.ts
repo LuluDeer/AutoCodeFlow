@@ -29,20 +29,26 @@ const CONFIG_CODES = [
 ] as const;
 
 describe("push 面 ADMIN_API_URL 配置错误 = 500（不可自愈，不是 503）", () => {
-  it.each(CONFIG_CODES)("① %s 码表 status 是 500（重试无用 ⇒ 不该是 503）", (code) => {
-    expect(ERROR_CATALOG[code].status).toBe(500);
-  });
+  it.each(CONFIG_CODES)(
+    "① %s 码表 status 是 500（重试无用 ⇒ 不该是 503）",
+    (code) => {
+      expect(ERROR_CATALOG[code].status).toBe(500);
+    },
+  );
 
-  it.each(CONFIG_CODES)("② %s 抛出 InternalServerErrorException（500）", (code) => {
-    const err = new AppError(code);
-    expect(err.getStatus()).toBe(500);
-    expect(err).toBeInstanceOf(InternalServerErrorException);
-  });
+  it.each(CONFIG_CODES)(
+    "② %s 抛出 InternalServerErrorException（500）",
+    (code) => {
+      const err = new AppError(code);
+      expect(err.getStatus()).toBe(500);
+      expect(err).toBeInstanceOf(InternalServerErrorException);
+    },
+  );
 
   it("③ 文案逐字不变（只换状态码，不改对外提示）", () => {
-    expect(new AppError("EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED").message).toMatch(
-      /未配置 ADMIN_API_URL/,
-    );
+    expect(
+      new AppError("EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED").message,
+    ).toMatch(/未配置 ADMIN_API_URL/);
     expect(new AppError("EXECUTOR_PACKAGE_PUSH_URL_INVALID").message).toMatch(
       /ADMIN_API_URL/,
     );
