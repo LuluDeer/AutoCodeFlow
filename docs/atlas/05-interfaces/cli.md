@@ -84,7 +84,7 @@
 | `app upload <zip>` | multipart 上传应用包（按名称 upsert；`.zip` 校验在服务端） | `--name`（必填）`--runtime` `--version <v>`（**不被根 --version 劫持**）`--json` |
 | `app upgrade-all <appId>` | 全量/灰度滚动升级（受理≠完成，异步推进） | `--strategy all\|canary` `--percentage <n>` `--version <v>`（定向灰度/渐进回滚）；**`all`（缺省）需 `-y/--yes`**（动全量，非交互缺则码 2），canary 无门 |
 | `app set-current-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作一**：只切中台当前版本指针，不碰任何设备（可对 stopped/离线版本执行；幂等） | `--json` |
-| `app deploy-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作二**：按执行器点名下发指定版本（缺省=全部 RUNNING 行；无部署行/不可下发执行器进 skipped 明细不报错） | `-e/--executor <id>`（可多次） `--json` |
+| `app deploy-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作二**：按执行器点名下发指定版本（缺省=全部 RUNNING 行；无部署行/不可下发执行器进 skipped 明细不报错） | `--executors <id1,id2>`（逗号分隔；**没有** `-e/--executor`，重复传只取最后一个值）`--json` |
 | `app deploy <id>` | 部署到执行器 | `--env <json>` 坏 JSON → 码 2（本地 payload，请求不发出） |
 
 ### executor（4）— commands/executors.ts
