@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 141 轮 · 事件 UI 同步 + 7 面守卫 + outbox 补投真库）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 事件 UI 选项同步 | `fix-event-ui-options`：前端 `EVENT_TYPE_OPTIONS`(api/event-subscriptions.ts) 与 `EVENT_TYPE_T_KEY` 原仅 4 项，新事件裸显 value → 补 killed/online 至 6 项 + zh/en 词条 + UI 注释≤6；**lead 裁决否决 alias 就地补齐方案**（会造两处目录不一致），授权直改 api 常量保持事实源单一；28+58 passed | api/event-subscriptions.ts + UI + 2 locale + spec |
+| 7 面事件目录守卫 | `fix-event-catalog-guard`：新建零依赖 `check-event-catalog-parity.mjs`，严格解析 7 面（后端 SUBSCRIBABLE_EVENTS / api-types union / 前端 OPTIONS / T_KEY / zh / en / openapi enum），断言集合一致（缺/多/重复均红点名）；14 条真子进程反证；接线 package.json + test:guards:repo + **lead 补 ci.yml step** | 新守卫 + package.json + ci.yml |
+| outbox 补投/死信真库 | `verify-outbox-retry-e2e`：**第 3 级真库** —— 发现 OutboxDispatcher.scanOnce() 是 public 自带 claim，无需定时器/fake timers；2 用例全绿（失败退避 attempts+1+HMAC+真 HTTP、达上限 21 次死信落库+不再投递）；澄清成功路径不递增 attempts（真实代码语义） | `test/outbox-retry-deadletter.e2e-spec.ts`（2 passed） |
+
+**集成（lead 亲自处理多处接线连锁）**
+- 授权调整：UI agent 原方案会造事实源分裂 → 否决并授权直改 api 常量，确保守卫 7 面一致可绿。
+- CI caller 补齐：守卫 agent 无权改 ci.yml（check-guards-wired 红）→ 我在 guards job 加 `Event catalog parity` step，wired 绿。
+- **main-guard**：新脚本顶层裸 `main()` → 改 `isMainEntry(import.meta.url)` 包裹；**guard-liveness**：判据在 selftest 真子进程执行（V8 统计不到主进程）→ 带 reason/owner/reviewBy 登记未覆盖清单（91% 绿）。
+- **验证终态**：完整守卫 **146/146 全绿**（含新守卫 7 面一致 6 事件）；admin-web **500 files / 3,900 passed**；19×2 烟测 exit 0；event-catalog / wired / main-guard / liveness / i18n / size / STC 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- outbox 5s 定时器触发本身未覆盖（用 public scanOnce 验同一状态机）；死信补投扫描真实 interval 未跑。
+- 事件目录守卫解析器钉住现有声明形态（重命名/改写会结构红 fail-closed）；只校验事件名集合与映射完整性，不校验文案质量。
+- 前端事件 Tag 折叠阈值前 3+N（6 项下 N>1），既有设计未改。
+- 本地 `develop` 领先 `origin/develop` **277 个提交**（本轮 4 个：3 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 139 轮 · 事件类型生成物同步 + outbox 真库验证）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

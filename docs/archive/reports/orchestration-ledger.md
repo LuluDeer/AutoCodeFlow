@@ -1651,6 +1651,15 @@
 - **验证终态**：guard 146/146；烟测 exit 0；STC/size/docs/wired/api-i18n/e2e-mig 绿。
 - 本轮未收口（进 Round 159）：outbox 补投/退避/死信未覆盖；api-reference 不校验 enum 新鲜度；本地 develop 未 push。
 
+### Round 161 — 2026-12-06（事件 UI 同步 + 7 面守卫 + outbox 补投真库）
+
+- 输入：3 个并行 agent（事件 UI 选项 / 7 面目录守卫 / outbox 补投）。
+  - `fix-event-ui-options`：前端 OPTIONS/T_KEY/i18n 补 killed+online（lead 否决 alias 方案，授权直改 api 事实源；28+58 passed）。
+  - `fix-event-catalog-guard`：新建零依赖 7 面一致性守卫（14 反证），lead 补 ci.yml caller、main-guard 包裹、liveness 登记。
+  - `verify-outbox-retry-e2e`：第 3 级真库 2/2（失败退避+死信落库+HMAC+真 HTTP）。
+- **验证终态**：guard 146/146（含新守卫）；admin-web 500 files/3900 passed；烟测 exit 0。
+- 本轮未收口（进 Round 161）：outbox 5s 定时器未覆盖；事件守卫解析器形态耦合；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
