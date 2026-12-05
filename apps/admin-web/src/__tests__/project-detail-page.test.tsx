@@ -45,6 +45,22 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** 按现有 useIsMobile 实现模拟断点：只有 `(max-width: 768px)` 命中。 */
+function installMatchMedia(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: q === '(max-width: 768px)' ? matches : false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+installMatchMedia(false);
+
 const entityFixture = {
   id: 'p-1',
   name: 'Alpha',
@@ -108,7 +124,10 @@ beforeEach(() => {
   mockedProjects.summary.mockReset().mockResolvedValue(makeSummary());
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  installMatchMedia(false);
+});
 
 /** 取某张统计卡的内容文本（标题 → 最近的 .ant-statistic-content）。 */
 function cardContent(title: string): string {
@@ -133,6 +152,33 @@ describe('ProjectDetailPage（P1-2 项目详情统计）', () => {
     expect(cardContent('近 7 天失败率')).toBe('25%');
     // 失败原因走本地化标签（script_error → 脚本错误）
     expect(screen.getByText('脚本错误')).toBeTruthy();
+  });
+
+  // 反证：改造前 ProjectDetailPage 只有桌面 Table 分支——本用例会渲染出 `.ant-table`，
+  // 且两个移动列表 testid 都查不到，断言必然先红；不是「实现什么就断言什么」的镜像。
+  it('移动端（≤768px）→ 两张卡片列表取代桌面 Table', async () => {
+    installMatchMedia(true);
+    renderPage();
+
+    expect(await screen.findByTestId('project-recent-failures-mobile')).toBeTruthy();
+    expect(screen.getByTestId('project-recent-activity-mobile')).toBeTruthy();
+    expect(document.querySelectorAll('.ant-table')).toHaveLength(0);
+    expect(screen.getByText('任务甲')).toBeTruthy();
+    expect(screen.getByText('boom 脚本异常')).toBeTruthy();
+    expect(screen.getByText('任务乙')).toBeTruthy();
+  });
+
+  it('移动端空态：两张列表各自用 Empty 渲染文案', async () => {
+    installMatchMedia(true);
+    mockedProjects.summary.mockReset().mockResolvedValue(
+      makeSummary({ recentFailures: [], recentExecutions: [] }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('近期没有失败或超时的执行')).toBeTruthy();
+    expect(screen.getByText('近期没有执行记录')).toBeTruthy();
+    expect(document.querySelectorAll('.ant-empty')).toHaveLength(2);
+    expect(document.querySelectorAll('.ant-table')).toHaveLength(0);
   });
 
   it('failureRate 为 null（窗口内无执行）→ 显示「暂无数据」，不渲染 0%', async () => {
