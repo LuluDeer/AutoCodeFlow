@@ -290,4 +290,10 @@ export default {
   'workbench.tool.status.error': 'Failed',
   'workbench.tool.status.ok': 'Success',
   'workbench.tool.status.running': 'Running',
+  'agents.status.aborted': 'Aborted',
+  'agents.status.budgetExceeded': 'Budget exceeded',
+  'agents.toolStatus.circuitOpen': 'Circuit open',
+  'agents.toolStatus.denied': 'Denied',
+  'agents.toolStatus.inFlight': 'In flight (result unknown)',
+  'agents.toolStatus.timeout': 'Timed out',
 } as const;
