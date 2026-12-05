@@ -1473,6 +1473,15 @@
 - **验证终态**：guard 146/146；admin-web 498 files/3887 passed；软删 360 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC 绿。
 - 本轮未收口（进 Round 123）：软删真 PG 事务回滚未做（单测级）；语义列人工维护；本地 develop 未 push。
 
+### Round 125 — 2026-12-05（软删真库验收 + cron 裸奔修复）
+
+- 输入：3 个并行 agent（真 PG 验证 / cron 审计 / 通知通道审计）。
+  - `verify-softdel-pg`：新增真库 e2e（PG 触发器注入 softDelete 失败，断言 updatedAt 逐字未变证明真回滚），2 tests PASS，验收升到第 3 级真实进程内集成。
+  - `audit-cron-guards`：29 cron 审计，1 个裸奔 sweepAggregator 包 guardedCron（33 passed）。
+  - `audit-alert-channels`：6 通道均正确，零改动（192 passed）。
+- **验证终态**：guard 146/146；真库 PG 2 passed；cron 33；通知 192；coverage 4 端绿；烟测 exit 0；docs/i18n/cron/alerts/size/STC/actions 绿。
+- 本轮未收口（进 Round 125）：cron 排除理由过期待 hot zone 解锁；通知重试非幂等；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

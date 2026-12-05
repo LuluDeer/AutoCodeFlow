@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 105 轮 · 软删真库验收 + cron 裸奔修复）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 软删真 PG 集成验证 | `verify-softdel-pg`：**验收升级到第 3 级真实进程内集成** —— 新增 e2e spec，真 PG + 真 TypeORM + 真 TaskService，用 BEFORE UPDATE 触发器在 softDelete SQL 层注入失败；断言回滚后 status 仍 ACTIVE、deletedAt NULL、**updatedAt 逐字未变**（只有真 DB 事务回滚才能保持）——2 tests PASS | `test/task-soft-delete-tx.e2e-spec.ts` |
+| cron 防护审计 | `audit-cron-guards`：29 个 @Cron 全覆盖，23 强制面全有闸；**找到 1 个真实裸奔** —— `sweepAggregator()`（rt-5 已记录、因 hot zone 被守卫排除）无异常闸 → 包 guardedCron + 抽 body，反证 mock sweep 抛错⇒不 exit/记 CRON-GUARD warn | agent-trigger.service.ts + spec（33 passed） |
+| 通知通道审计 | `audit-alert-channels`：**6 通道均正确、零改动** —— email/webhook/slack/dingtalk/wecom/feishu 失败均有分类日志+统一 metric+重试；R33-A1 修复了旧「自报 failed 全记 success」低估 | 无（3 suites/192 passed） |
+
+**集成（lead 亲自处理）**
+- 真库 e2e 是本轮最高价值产出：把软删事务从「单测/内存替身」升到「真实进程内集成」，并用 updatedAt 逐字相等证明**真 DB 回滚**而非补偿式 UPDATE。
+- 各切片验证：真库 PG 2 passed、cron 33 passed、通知 192 passed、test:alerts 绿；size/STC/actions-pinned 全绿（新 e2e 在 test/ 目录不触发体量棘轮）。
+- **验证终态**：完整守卫 **146/146 全绿**；coverage 4 端绿；19×2 烟测 exit 0；docs/mcp/i18n/cron-guard/alerts/size/STC/actions 全绿。
+- 3 agent 中 2 个修复/升级验收、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- cron 排除理由文本过期（脚本称「4 cron 中 sweepAggregator 仍无闸」，现 6 个且已修）；hot zone 解锁后须删排除并重跑，届时 `handleBacklogAutoReenqueue` 的文本判据假阳性需决策是否包一层 guardedCron（脚本在 CI/guard 禁改范围）。
+- 通知重试非幂等（无 idempotency key），修它要改线缆契约+对端配合；`sendWebhook`/`testChannel` 绕过统一 metric/审计（渠道自身有日志，非静默）。
+- 真库 e2e harness 依赖 `dependency-fanout-real-pg.helpers` 的窄替身（schedulerService.stop stub 等），不在被测路径。
+- 本地 `develop` 领先 `origin/develop` **227 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-05 第 103 轮 · 软删事务原子化 + MCP 文档守卫扩面）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
