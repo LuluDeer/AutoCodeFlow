@@ -12,8 +12,9 @@
  *     恒拒表（`isMetadataAddress`）、组合规则（`categoryAllowed`），以及
  *     两个出站面的入口 —— 下载面 `assertSafeHttpUrl` 与 gitRepo 面
  *     `assertGitRepoNetworkPolicy`；
- *   · 期望值**不手写**：一律由契约的 `allowedUnderPrivateNetwork` 推出
- *     （`ipv4Mapped` 按契约自述「完全按内嵌 IPv4 判定」递归推导）。
+ *   · 期望值**不手写**：一律由契约的 `allowedUnderPrivateNetwork` 推出；四个
+ *     形态解析规则类（`ipv4Mapped` / `ipv4Compatible` / `nat64` / `sixtofour`）
+ *     先折叠到内嵌 IPv4 所属的契约类别，再套该类的 `allowedUnderPrivateNetwork`。
  *
  * 判据分工：本文件管「每个面/每个地址/每种开关的结论」，`ssrf-posture-parity.spec.ts`
  * 管「两个面互相同判 + 解析不了的主机形态不得 fail-open」。
@@ -66,16 +67,64 @@ const METADATA = policy.metadataAddresses.addresses.map((entry) =>
   String(entry).split('/')[0].trim(),
 );
 
-/** 契约自述：`ipv4Mapped` 完全按内嵌 IPv4 判定 ⇒ 递归到内嵌地址所属类别。 */
-function embeddedCategory(value: string): RestrictedCategory | null {
-  const tail = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(value);
-  return tail ? isRestrictedAddressForPolicy(tail[1]) : null;
+/**
+ * 形态解析规则类：按内嵌 IPv4 判定，与 admin 侧 `posture-matrix.spec.ts` 同构。
+ * 期望一律折叠到内嵌 IPv4 所属的契约类别，不写字面量地址。
+ */
+const FORM_RULES = new Set(['ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour']);
+
+/** IPv6 展开成 8 个 16 位整数（支持 :: 压缩与内嵌点分十进制）。 */
+function expandIpv6(value: string): number[] | null {
+  const parts = value.toLowerCase().split(':');
+  const ipIdx = parts.findIndex((x) => x.includes('.'));
+  if (ipIdx >= 0) {
+    const oct = parts[ipIdx].split('.').map(Number);
+    if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    parts[ipIdx] = `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
+    return expandIpv6(parts.join(':'));
+  }
+  const [head, tail] = value.split('::');
+  const hs = head ? head.split(':').filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  const ts = tail ? tail.split(':').filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  const fill = 8 - hs.length - ts.length;
+  if (fill < 0) return null;
+  return [...hs, ...Array(fill).fill(0), ...ts];
+}
+
+/** 从形态地址还原内嵌 IPv4 点分十进制（点分与十六进制写法都覆盖）。 */
+function embeddedIpv4(value: string, category: string): string | null {
+  if (category === 'ipv4Mapped' && value.includes('.')) {
+    const tail = value.slice(value.lastIndexOf(':') + 1);
+    return /^\d+\.\d+\.\d+\.\d+$/.test(tail) ? tail : null;
+  }
+  const groups = expandIpv6(value);
+  if (!groups) return null;
+  const hex = (hi: number, lo: number) =>
+    `${groups[hi] >> 8}.${groups[hi] & 0xff}.${groups[lo] >> 8}.${groups[lo] & 0xff}`;
+  if (category === 'ipv4Compatible' && groups.slice(0, 6).every((g) => g === 0)) return hex(6, 7);
+  if (category === 'nat64' && groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)) return hex(6, 7);
+  if (category === 'sixtofour' && groups[0] === 0x2002) return hex(1, 2);
+  if (category === 'ipv4Mapped' && groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) return hex(6, 7);
+  return null;
+}
+
+/** 某个示例的期望类别：形态规则折叠到内嵌 IPv4 所属契约类；内嵌公网 ⇒ null。 */
+function classOf(category: string, value: string): RestrictedCategory | null {
+  if (!FORM_RULES.has(category)) return category as RestrictedCategory;
+  const inner = embeddedIpv4(value, category);
+  if (!inner) return null;
+  for (const [key, meta] of Object.entries(policy.addresses)) {
+    if (FORM_RULES.has(key)) continue;
+    if ((meta.examples ?? []).includes(inner)) return key as RestrictedCategory;
+  }
+  return null;
 }
 
 interface Row {
   category: string;
   value: string;
-  /** 该条目的**期望类别**（ipv4Mapped 递归到内嵌 IPv4 的类别；null = 公网）。 */
+  /** 该条目的**期望类别**（形态规则折叠到内嵌 IPv4 的类别；null = 公网）。 */
   expectedCategory: RestrictedCategory | null;
   /** 开关开启时是否应放行。 */
   allowedOn: boolean;
@@ -86,8 +135,7 @@ interface Row {
 const ROWS: Row[] = Object.entries(policy.addresses).flatMap(([category, meta]) =>
   (meta.examples ?? []).map((example) => {
     const value = String(example);
-    const expectedCategory =
-      category === 'ipv4Mapped' ? embeddedCategory(value) : (category as RestrictedCategory);
+    const expectedCategory = classOf(category, value);
     // 公网地址（分类为 null）恒放行；其余类别开关关闭时一律拒。
     const allowedOn =
       expectedCategory === null
@@ -136,7 +184,7 @@ describe('R68 posture matrix（node）：契约地址 × 开关两态 × 两个�
     ({ value, expectedCategory, allowedOn, allowedOff, allow }) => {
       const want = allow ? (allowedOn ? 'PASS' : 'DENY') : (allowedOff ? 'PASS' : 'DENY');
 
-      // ① 分类器：归到契约声明的类别（ipv4Mapped 归内嵌 IPv4 的类别）。
+      // ① 分类器：归到契约声明的类别（形态规则归内嵌 IPv4 的类别）。
       expect({ value, category: isRestrictedAddressForPolicy(value) }).toEqual({
         value,
         category: expectedCategory,
