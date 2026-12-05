@@ -1532,6 +1532,16 @@
 - **验证终态**：guard 146/146；真库 PG 8/8；admin 84 passed；coverage 4 端绿；烟测 exit 0。
 - 本轮未收口（进 Round 135）：不同 sessionId 重复 convert 待业务裁决；历史重复会话不清理；0206 索引 CONCURRENTLY；本地 develop 未 push。
 
+### Round 137 — 2026-12-06（部署顺序反序修正 + errorCode + 契约审计）
+
+- 输入：3 个并行 agent（部署顺序 / errorCode 展示 / python 契约）。
+  - `audit-deploy-order`：3 处部署文档反序修正（迁移先行，防 42703）+ check-docs deploy-order 判据。
+  - `audit-errorcode-display`：buildErrorCopyText 保留 [errorCode] 标记（26 passed+反证）。
+  - `audit-python-contracts`：5 契约面全一致、零改动（213 passed）。
+- 集成：全量测试暴露跨多轮盲点——notification_webhook 审计 resource 未同步前端选项清单，补选项+locale（21 passed）。
+- **验证终态**：guard 146/146；admin-web 498 files/3888 passed；烟测 exit 0；docs/i18n/size/STC 绿。
+- 本轮未收口（进 Round 137）：development.md 42703 因果说明缺失；SopsPage blob 吞错；python 嵌套非标准 IPv4 标签差异；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

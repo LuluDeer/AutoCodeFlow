@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 117 轮 · 部署顺序反序修正 + errorCode + 契约审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 部署顺序审计 | `audit-deploy-order`：**3 处真实反序** —— deployment.md 与 operations.md 两 runbook 写「起服务→迁移」，而 `deploy.sh:1147` 事实源是迁移先行（照抄会撞「加列即写」42703）；改迁移先行 + 补因果说明 + `check-docs` 新增 deploy-order 判据（4 例自检） | deployment.md + operations.md + check-docs + selftest |
+| errorCode 展示审计 | `audit-errorcode-display`：抽查 8 错误路径，**1 个确认缺陷** —— `buildErrorCopyText` 在 `raw===localized` 时连 `[errorCode]` 标记一起丢（滚动升级窗口唯一露出路径）；修后保留标记，26 passed + 反证 | admin-web/src/utils/error.ts + spec |
+| python 契约审计 | `audit-python-contracts`：**5 契约面全一致、零改动** —— env 转发/failureReason/SSRF 四形态+非标准 IPv4/TTL 30d/类别表，213 passed；上轮 SSRF 修复 python 已同步（34/34 标签零差异） | 无 |
+
+**集成（lead 亲自处理全量测试暴露的盲点）**
+- errorCode agent 只跑目标 spec 绿，但全量 `audit-action-labels.test.ts` 红——前几轮 `fix-webhook-audit` 新增的 `notification_webhook` 审计 resource 未同步前端选项清单（跨多轮盲点）。我在 resourceOptions.ts + zh/en locale 补 `notification_webhook`，21 passed、全量绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **498 files / 3,888 passed / 1 skipped**；19×2 烟测 exit 0；docs/infra-doc-counts/i18n/size/STC 绿。
+- 3 agent 中 2 个修复真实问题、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 部署顺序：`development.md` / `deployment-and-ci.md` 顺序本对但无 42703 因果说明（受 2 文档上限）；归档文档旧结论「列可空⇒任意顺序安全」易误读。
+- `SopsPage.tsx:517-518` `catch { message.error(...) }` 吞错（blob 响应拿不到 errorCode，属双 toast 问题）。
+- python 非标准 IPv4 嵌套形态（如 `::ffff:0177.0.0.1`）标签三端不同但净效果都拒；localhost.evil.com python 更严（安全方向）。
+- 本地 `develop` 领先 `origin/develop` **244 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 115 轮 · DB 级幂等根治（两处同构））
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
