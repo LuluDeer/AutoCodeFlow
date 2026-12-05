@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 133 轮 · 限流锚定守卫 + 错误码误分类）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 限流守卫补强 | `fix-throttle-anchor-guard`：check-throttler-whitelist 原只校验尾部 `$` → 新增判据⑤「起始锚定纪律」（每条正则默认须 `^`，否则红），9 条当前仅尾部锚定的固定尾段正则以 `START_ANCHOR_EXEMPTIONS` 带 owner/reviewBy 签字豁免（fail-closed：改写/新增未锚定正则掉出登记即红）；selftest 9→12（去 `^`⇒红、撤销豁免⇒红、全锚定⇒绿） | check-throttler-whitelist.mjs |
+| shell 多字节覆盖审计 | `audit-shell-multibyte`：**76 文件全覆盖、零改动** —— 守卫 target set 与 git 跟踪 66 .sh+10 workflow 精确 diff 为空、无 SKIP_DIRS 漏扫；用真 bash 3.2 + ISO8859-1 locale 实证各形态（裸 `$x（` 抓到、`${x}` 安全、case 内同样抓、`$y"（x）"` 安全不报） | 无 |
+| 错误码目录审计 | `audit-error-catalog`：抽查 12 码，9 组一致、**1 组误分类** —— R178 把 `EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED`/`_INVALID` 连带设成 503（配置错误重试永不成功，且 503 归入 `5xx-temporary` 不进服务端故障告警），按仓库 R183 判据改 500；反证在旧码表（503）下必红 | catalog/executor.ts + 新 spec（6 passed） |
+
+**集成（lead 亲自处理）**
+- lint:api 报 9 处 prettier（新 spec 格式）→ `eslint --fix` 自动修，6 passed 复绿。
+- **验证终态**：完整守卫 **146/146 全绿**；19×2 烟测 exit 0；throttler-whitelist(12/12)/api-error-format/error-i18n/shell-multibyte/size/STC 全绿。
+- 3 agent 中 2 个补强真实缺口、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 限流守卫仍有 9 条仅尾部锚定（签字豁免，2027-06-30 到期复审）；彻底修法（11 条全改 `^/(?:api/)?` 形态）selftest 已证可行，需守卫 owner 跟进。
+- `check:api-error-format` 只校验字段集合、不校验 status 值，文档↔码表 status 一致性无机器守卫。
+- `SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS` 用 403 表达「执行器不存在」（反枚举问题），留独立项。
+- shell 守卫按行文本匹配，单引号/注释中的 `$var：` 会误报（保守方向，当前无例）。
+- 本地 `develop` 领先 `origin/develop` **266 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 131 轮 · 限流绕桶修复 + QA-08 全量回滚演练）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

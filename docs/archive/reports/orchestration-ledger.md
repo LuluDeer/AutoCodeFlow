@@ -1612,6 +1612,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；throttler/workflow/release/actions/shell/size/STC 全绿。
 - 本轮未收口（进 Round 151）：throttler 守卫不校验起始锚定；nightly 全量 revert 未本地端到端；包体积余量；本地 develop 未 push。
 
+### Round 153 — 2026-12-06（限流锚定守卫 + 错误码误分类）
+
+- 输入：3 个并行 agent（限流守卫 / shell 多字节 / 错误码目录）。
+  - `fix-throttle-anchor-guard`：check-throttler-whitelist 加起始锚定判据⑤（12/12，9 条签字豁免 fail-closed）。
+  - `audit-shell-multibyte`：76 文件全覆盖零改动（真 bash 3.2 实证各形态）。
+  - `audit-error-catalog`：12 码抽查，PUSH_URL_NOT_CONFIGURED/INVALID 从 503→500（配置错误应进故障告警），反证有牙（6 passed）。
+- 集成：lint:api 9 处 prettier `eslint --fix`。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/shell/size/STC 全绿。
+- 本轮未收口（进 Round 153）：9 条限流正则待彻底锚定；api-error status 无机器守卫；SOP_EXECUTOR 403 反枚举；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
