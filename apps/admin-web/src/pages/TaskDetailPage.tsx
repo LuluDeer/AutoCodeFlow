@@ -106,6 +106,8 @@ import '../styles/detail-pages-v5.css';
 // 纯声明 + 依赖全显式参数，照 `pages/task-list-columns.tsx` 的先例；**不进任何 hook**
 // （hook 只管数据与请求）——判断见新文件头注与 `useTaskVersionRollback` 的「刻意未搬」。
 import { buildVersionColumns, buildDiffRows } from './task-detail/version-view-models';
+// ≤768px：diff 卡片 Table → 卡片列表；桌面 Table 共用 buildDiffColumns，逐字不变。
+import VersionDiffMobile, { buildDiffColumns } from './task-detail/VersionDiffMobile';
 // R151（F3）：「执行记录」Tab 的整块 UI + 列定义外提到本文件（页面在体量棘轮顶格，
 // 只剩 2 行余量 ⇒ 错误分支无处可放）。整块逐字搬移 + **新增错误态**（读取失败 ⇒
 // 错误块 + 重试，绝不说「暂无执行记录」）；props 全显式，本模块不持有 state、不发请求。
@@ -154,17 +156,6 @@ const CODE_SOURCE_T_KEY: Record<string, string> = {
   git: 'taskForm.field.codeSource.git',
   glue: 'taskForm.field.codeSource.glue',
   application_zip: 'taskForm.field.codeSource.applicationZip',
-};
-
-/**
- * A5（第二轮审计）：版本 diff 单元格值渲染。快照值既有标量也有 jsonb 结构
- * （dependencies / retryableErrors / alarmChannels…），标量原样、结构 JSON
- * 序列化；undefined（旧快照缺键）显示 "-"。
- */
-const formatDiffValue = (v: unknown): string => {
-  if (v === undefined) return '—';
-  if (typeof v === 'string') return v;
-  return JSON.stringify(v) ?? '—';
 };
 
 // D-P2-02a（设计审计）：任务级状态（active/paused/inactive/failed）复用 taskList.status.*
@@ -536,6 +527,9 @@ export default function TaskDetailPage() {
   // 与 `pages/task-list-columns.tsx` 同形态）——列/行的每一行逐字未改。
   const versionColumns = buildVersionColumns({ t, isAdmin, setRollbackTarget });
   const diffRows = buildDiffRows(versionDiff);
+  // diff 三列已外提到 VersionDiffMobile.tsx（页面原内联数组逐字搬移）：桌面 Table
+  // 与移动卡片列表共用同一份列定义/render，避免两处真相。
+  const diffColumns = buildDiffColumns(t, token.colorSuccess);
 
   // P1-7：页头动作分级——唯一主按钮=立即触发；低频/写面次级动作收进「更多」下拉；
   // 删除（不可逆）独立成危险分组，与主/次级动作以竖分隔线隔开，二次确认写清影响范围。
@@ -1172,7 +1166,13 @@ export default function TaskDetailPage() {
               />
             }
           >
-            {diffRows.length === 0 ? (
+            {isMobile ? (
+              <VersionDiffMobile
+                rows={diffRows}
+                columns={diffColumns}
+                emptyText={t('taskDetail.version.diff.empty')}
+              />
+            ) : diffRows.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskDetail.version.diff.empty')} />
             ) : (
               <Table
@@ -1181,32 +1181,7 @@ export default function TaskDetailPage() {
                 pagination={false}
                 dataSource={diffRows}
                 scroll={{ x: 560 }}
-                columns={[
-                  {
-                    title: t('taskDetail.version.diff.key'),
-                    dataIndex: 'key',
-                    width: 170,
-                    render: (k: string) => <Text code style={{ fontSize: 13 }}>{k}</Text>,
-                  },
-                  {
-                    title: t('taskDetail.version.diff.old'),
-                    dataIndex: 'old',
-                    render: (v: unknown) => (
-                      <Text type="danger" style={{ fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                        {formatDiffValue(v)}
-                      </Text>
-                    ),
-                  },
-                  {
-                    title: t('taskDetail.version.diff.new'),
-                    dataIndex: 'new',
-                    render: (v: unknown) => (
-                      <Text style={{ fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all', color: token.colorSuccess }}>
-                        {formatDiffValue(v)}
-                      </Text>
-                    ),
-                  },
-                ]}
+                columns={diffColumns}
               />
             )}
           </Card>
