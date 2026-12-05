@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 119 轮 · SOPS 媒体错误统一 + 部署因果 + SQL 注入审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| SOPS 媒体错误 | `fix-sops-media-error`：**blob 错误吞掉** —— `viewMedia` 用 responseType:blob，拦截器拿不到 JSON errorCode，调用方裸 catch 显示泛化文案；新增 `parseSopMediaApiError`（兼容 Blob/err.response.data/err.data 三形态）转成同形错误对象，调用方 `showApiError` 全站口径；88 passed + 反证 | api/sops.ts + SopsPage + 2 spec |
+| 部署因果补充 | `fix-deploy-doc-causal`：development.md / deployment-and-ci.md 顺序本对但缺 42703 因果 → 补 blockquote（加列即写迁移须迁移先行、列可空不豁免），与上轮 deployment.md 口径一致 | 2 docs |
+| SQL 注入审计 | `audit-sql-injection`：**15 处动态 SQL 均安全、零改动** —— orderBy 白名单、分区名严格正则、`$n` 占位符、命名参数、LIKE 全绑定；561 passed | 无 |
+
+**集成（lead 亲自处理 agent 报告的残留 + 守卫连锁）**
+- SOPS agent 报告同页 `AssignmentClarificationsList.tsx:59` 另一处 viewer 仍裸 catch → 我补 `showApiError` import 并替换（去掉无用 message import），让修复完整，6 passed。
+- **两类 web-type 基线登记**：新类型 `SopMediaApiError`（blob 解析视图模型，无后端 schema）触发 `check:web-type-drift` 与 `check:web-type-field-drift` 双红 → 分别在 allowlist/notPairs 带 reason/owner/reviewBy 登记，两守卫绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **500 files / 3,894 passed / 1 skipped**（全量，非局部）；19×2 烟测 exit 0；docs/infra-doc-counts/i18n/size/STC/web-type 双守卫绿。
+- 3 agent 中 2 个修复真实问题、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- SOPS 双 toast 仍在：client 拦截器对 blob 4xx 先弹通用状态文案，showApiError 再弹具体文案（彻底去重需改 client.ts，超范围）。
+- `TASK_SORT_WHITELIST` 缺「非法 sortBy→400」反证 spec；`buildRunningTaskCountFloorExpr` 字符串拼接 SQL 构造器当前只传数字，未来传字符串会重开注入面。
+- python 非标准 IPv4 嵌套形态标签差异（净效果都拒）。
+- 本地 `develop` 领先 `origin/develop` **247 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 117 轮 · 部署顺序反序修正 + errorCode + 契约审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

@@ -1542,6 +1542,16 @@
 - **验证终态**：guard 146/146；admin-web 498 files/3888 passed；烟测 exit 0；docs/i18n/size/STC 绿。
 - 本轮未收口（进 Round 137）：development.md 42703 因果说明缺失；SopsPage blob 吞错；python 嵌套非标准 IPv4 标签差异；本地 develop 未 push。
 
+### Round 139 — 2026-12-06（SOPS 媒体错误统一 + 部署因果 + SQL 注入审计）
+
+- 输入：3 个并行 agent（SOPS 媒体错误 / 部署因果 / SQL 注入审计）。
+  - `fix-sops-media-error`：blob 错误解析（parseSopMediaApiError）+ showApiError 全站口径，88 passed+反证。
+  - `fix-deploy-doc-causal`：development.md / deployment-and-ci.md 补 42703 因果说明。
+  - `audit-sql-injection`：15 处动态 SQL 均安全，零改动（561 passed）。
+- 集成：lead 补 AssignmentClarificationsList 第二处 viewer；SopMediaApiError 双 web-type 基线登记（allowlist/notPairs）。
+- **验证终态**：guard 146/146；admin-web 500 files/3894 passed；烟测 exit 0；docs/i18n/size/STC/web-type 双守卫绿。
+- 本轮未收口（进 Round 139）：SOPS 双 toast；TASK_SORT_WHITELIST 反证缺失；python 嵌套 IPv4 标签差异；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
