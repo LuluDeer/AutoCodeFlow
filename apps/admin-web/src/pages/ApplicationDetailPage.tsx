@@ -1612,7 +1612,7 @@ export default function ApplicationDetailPage() {
       </div>
 
       <Tabs
-        className="cx-res-tabs"
+        className="cx-res-tabs cx-res-tabs--scroll-hint"
         activeKey={activeTab}
         onChange={(key) => setActiveTab(key)}
         destroyOnHidden={false}
