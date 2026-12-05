@@ -13,6 +13,30 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 85 轮 · P1 SSRF 三端对齐 + 连锁守卫修复）
+
+**编排（lead 定位/切分/集成，3 个审计 agent + 3 个修复 agent，各自 CodeGraph 探查、精确边界、禁 commit）**：
+
+**审计阶段**：3 个独立审计 agent（desktop a11y / 登录页 a11y / SSRF 三端矩阵）：
+- `audit-desktop-a11y`：21 组件抽查，2 处 placeholder-only input 无 aria-label → 修复（console-gate selftest 5/5）
+- `audit-login-a11y`：登录 loading 按钮无 aria-busy → 修复（13 passed，反证有牙）
+- `audit-ssrf-matrix`：**发现 P1 安全缺陷** —— admin NAT64/6to4、python IPv4-compatible/NAT64 误判 public 放行（可 SSRF 绕过内网），node 正确
+
+**修复阶段**：3 个 owner 并行修 P1（lead 裁决：只登记受限向量入矩阵，公网内嵌保守程度分歧不统一）：
+- `fix-admin-ssrf-ipv6`：admin `normalizeIpLiteral` 补 NAT64/6to4 折叠（44 passed）
+- `fix-python-ssrf-ipv6`：python `classify_restricted_ipv6` 补 compatible/NAT64（59 passed，无新放行路径）
+- `fix-ssrf-contract`：protocol 新增 3 形态、矩阵 25→31、修 NODE_PROBE IPv4-first 误判
+
+**集成（lead 亲自处理连锁反应，这是本轮重点）**
+- contract 变更触发**多处下游**：node git-repo spec 键集合、admin addresses 遍历 spec、三端 posture matrix 期望推导（25→31 + 4 形态按内嵌 IPv4 求允许性）、cross-end consistency 守卫、protocol 生成物、bundle 语义摘要、python 覆盖率快照、prettier lint（26→10→0）、LoginPage size 棘轮（函数体压缩净增 0）——**逐一定位、逐一修复、逐一验证**。
+- **验证终态**：完整守卫 **146/146 段全绿**；SSRF parity 31 字面量三端零豁免一致；cross-end 86 格 × 3 端一致；coverage-floor 4 端绿；admin-web 496 files/3,869 passed；19×2 烟测 exit 0；test:docs exit 0。
+- P1 安全缺陷已从「可绕过内网」修到三端对齐，这是本轮最高价值产出。
+
+**没做/留给下一轮**
+- 已知口径分歧（本轮裁决不统一）：compatible/NAT64/6to4 的**内嵌公网**样本，node 类别分类器拒（reserved）/admin+python 放行；不在 31 条矩阵内，守卫无覆盖。
+- python octal IPv4 解析与 WHATWG 归一不一致（`0177.0.0.1`→177.0.0.1 vs 127.0.0.1），不构成内网绕过。
+- 本地 `develop` 领先 `origin/develop` **198 个提交**（本轮 11 个：多笔修复+集成+交接），未 push。
+
 ## 本次交接（2026-12-05 第 83 轮 · 覆盖率棘轮转绿：两轮并行补测）
 
 **背景**：上一轮 `check:coverage-floor` 红——admin-api 快照过期，真跑后 92.51% < 基线 92.89%；刷新 node/web 快照后 node 也暴露 87.7% < 88.83%。两个棘轮都是 14 天累积下降，非单轮引入。

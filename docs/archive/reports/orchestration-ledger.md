@@ -1351,6 +1351,21 @@
 - 集成提交：7 admin-api spec + 4 node spec + lint 修复 + 覆盖率快照。
 - 本轮未收口（进 Round 103）：本地 develop 未 push；棘轮上调需评审。
 
+### Round 105 — 2026-12-05（P1 SSRF 三端对齐 + 连锁守卫修复）
+
+- 输入：并行审计 3 agent（desktop a11y / 登录 a11y / SSRF 矩阵）。
+  - desktop a11y：21 组件抽查，2 处 placeholder-only input 补 aria-label。
+  - 登录 a11y：loading 按钮补 aria-busy（反证有牙，13 passed）。
+  - SSRF 矩阵：**发现 P1** —— admin NAT64/6to4、python compatible/NAT64 误判 public 放行，node 正确。
+- 修复 3 agent：admin normalizeIpLiteral 补折叠（44 passed）、python classify_restricted_ipv6 补两支（59 passed）、contract 新增 3 形态矩阵 25→31 + NODE_PROBE 修复。
+- Lead 裁决：只登记受限向量，公网内嵌保守程度分歧不统一。
+- **集成连锁修复（本轮重点）**：contract 变更触发 node git-repo spec / admin addresses 遍历 / 三端 posture 期望(25→31+4形态) / cross-end 守卫 / protocol 生成物 / bundle 摘要 / python 覆盖率快照 / prettier lint / LoginPage size 棘轮——逐一修复验证。
+- **验证终态**：guard 146/146；SSRF 31 字面量三端零豁免；cross-end 86格×3端；coverage 4 端绿；admin-web 496 files/3869 passed；烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 105）：
+  - 公网内嵌样本口径分歧（node 拒 / admin+python 放）未统一、无守卫覆盖；
+  - python octal 解析与 WHATWG 归一不一致；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
