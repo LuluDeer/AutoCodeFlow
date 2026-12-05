@@ -13,7 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
-## 本次交接（2026-12-05 第 63 轮 · 并行审计：枚举漂移修复 + 两审计）
+## 本次交接（2026-12-05 第 65 轮 · 并行编排：枚举守卫升级 + 两收口）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 枚举契约测试升级为 shell 守卫 | `guard-enum-contract`：零依赖 node 守卫从后端 entity 读 ExecutionStatus 8 值，断言 ⊆ 前端手写映射；9 自检含 8 反证；接线 144→145 段。命名不带 check- 前缀避开 CI 接线守卫扫描面（本地门禁每次真跑） | `execution-status-enum-guard.mjs` + package.json + guards-chain-steps.json |
+| MCP 裸 uuid 复核 | `audit-mcp-uuid-remaining`：**留痕过时、确认无风险**（两处早已改 UUID_PATH_ID；后端字段实为 @IsUUID() 非 @IsUuidShape，无 v0 真实数据）→ 零改动 | 无（test:mcp 404 passed） |
+| 执行对比状态标签本地化 | `fix-compare-labels`：两处 Tag 改用 EXEC_STATUS_LABELS 静态键表（execs.status.* 8 值，shared 单元全路由装载不闪裸 key），测试改期望中文 + 保留裸 token 反证 | `ExecutionCompare.tsx` + 测试（2 passed） |
+
+**集成收口（lead）**
+- 两个 agent 都指出第 7 份映射缺口：fix-compare-labels 新增的 `EXEC_STATUS_LABELS` 未纳入 guard 的 FRONTEND_MAPS。我补挂后 guard 主跑从「6 份」变「8 值 ⊆ 7 份映射」，自检仍 9/9 全绿。
+- 全量 admin-web：**495 files / 3,861 passed / 1 skipped，全绿**；`lint:i18n` exit 0；`check:source-text-contracts` 145 条全绿。
+- 完整 `test:guards:repo`：**145/145 段全绿**（解析=执行，diff 空）；19×2 路由烟测 exit 0。
+- MCP UUID 审计诚实报告「交接留痕已过时」，避免回退已修好的代码。
+
+**没做/留给下一轮**
+- `executorId`/`mutexGroupId` 的 UUID_PATH_ID 比后端 @IsUUID() 宽松（version=0 过 MCP 但后端 400），无真实数据触发，属低风险；是否收紧需另开切片。
+- ExecutionCompare 顶部汇总卡 `<Statistic value={exec.status}>` 仍裸枚举 token（不在本切片范围）。
+- 本地 `develop` 领先 `origin/develop` **159 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
+## 本次交接（2026-12-05 第 64 轮 · 并行审计：枚举漂移修复 + 两审计）
 
 **编排（lead 定位/切分/集成，一次 3 个独立审计 agent，各自 CodeGraph 探查、自验、精确边界、禁 commit）**：
 

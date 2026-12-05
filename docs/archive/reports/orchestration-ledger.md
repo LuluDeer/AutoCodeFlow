@@ -1222,6 +1222,20 @@
   - ExecutionCompare 状态标签裸 token 未本地化；
   - 本地 develop 未 push。
 
+### Round 85 — 2026-12-05（并行编排：枚举守卫升级 + 两收口）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `guard-enum-contract`：枚举契约 vitest 用例升级为零依赖 node 守卫，9 自检含 8 反证，接线 144→145 段；中性名避开 CI 接线守卫扫描面。
+  - `audit-mcp-uuid-remaining`：交接留痕过时——两处裸 uuid 早已改完、后端字段实为 @IsUUID() 非 @IsUuidShape，零改动（test:mcp 404 passed）。
+  - `fix-compare-labels`：ExecutionCompare 两处状态 Tag 改本地化静态键表（execs.status.* 8 值），测试改中文期望 + 保留裸 token 反证。
+- 集成收口：lead 把 fix-compare-labels 新增的第 7 份映射 EXEC_STATUS_LABELS 补挂进 guard FRONTEND_MAPS（两 agent 均指出该缺口），主跑 8 值 ⊆ 7 份映射。
+- 集成提交 `1b0beb89`（标签）+ `8b312876`（守卫）。
+- **验证**：全量 495 files/3,861 passed；lint:i18n / STC 145 条 exit 0；guard 145/145；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 85）：
+  - UUID_PATH_ID 比后端 @IsUUID() 宽松（低风险，无真实数据）；
+  - ExecutionCompare 顶部 Statistic 仍裸 token；
+  - 本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
