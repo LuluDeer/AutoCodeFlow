@@ -514,8 +514,10 @@ export default function SopsPage() {
     if (!id) return;
     try {
       await sopsApi.viewMedia(id);
-    } catch {
-      message.error(t('sops.mediaViewFailed'));
+    } catch (err: unknown) {
+      // MEDIA-ERR-01：viewMedia 已把 blob 错误体解析成带 errorCode 的对象；
+      // 走 showApiError 与全站同口径（本地化文案 / 后端 message），不再吞成泛化提示。
+      showApiError(err, t('sops.mediaViewFailed'));
     }
   }, [t]);
 

@@ -116,6 +116,68 @@ export interface AssignableExecutor {
   agentCapabilities: string[];
 }
 
+/**
+ * MEDIA-ERR-01：blob 请求的错误体到不了 client 响应拦截器的解析路径。
+ *
+ * `responseType:'blob'` 时 `err.response.data` 是 Blob 而非 JSON，拦截器里的
+ * `translateByErrorCode(errBody)` / `pickBusinessMessage(...)` 恒拿不到东西，只能
+ * 退回通用 HTTP 状态文案（`http.error.404` 等），后端带回来的 `errorCode` 与
+ * 业务 `message` 被吞掉——用户只看到泛化「查看失败」，排障无从下手。
+ *
+ * 这里在 api 层把 Blob 还原成与正常 JSON 错误体**同形**的对象，再交给调用方
+ * `showApiError` 统一口径（有码走本地化字典、无码回落 message）。兼容两种 reject
+ * 形态：拦截器 reject 的 `err.response.data`（即 Blob 本身），以及未过拦截器时
+ * 的 axios 原始 error（`err.response.data` / `err.data` 为 Blob）。解析不出来
+ * （网络错误、非 JSON 的错误页）返回 null，由 viewMedia 原样抛出交给兜底。
+ */
+export interface SopMediaApiError {
+  errorCode?: string;
+  message?: string;
+  params?: Record<string, unknown>;
+  /** 保留 HTTP 状态，供 isNotFoundError 等按码分支使用（拦截器打在 reject 值上）。 */
+  __status?: number;
+}
+
+function findErrorBlob(err: unknown): Blob | null {
+  if (err instanceof Blob) return err;
+  if (err !== null && typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    const nested = (obj['response'] as { data?: unknown } | undefined)?.data ?? obj['data'];
+    if (nested instanceof Blob) return nested;
+  }
+  return null;
+}
+
+export async function parseSopMediaApiError(err: unknown): Promise<SopMediaApiError | null> {
+  const blob = findErrorBlob(err);
+  if (!blob) return null;
+  try {
+    const parsed: unknown = JSON.parse(await blob.text());
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const body = parsed as Record<string, unknown>;
+    const errorCode = typeof body['errorCode'] === 'string' ? body['errorCode'] : undefined;
+    const message = typeof body['message'] === 'string' ? body['message'] : undefined;
+    if (!errorCode && !message) return null;
+    const params =
+      body['params'] !== null && typeof body['params'] === 'object' && !Array.isArray(body['params'])
+        ? (body['params'] as Record<string, unknown>)
+        : undefined;
+    const rawStatus = err !== null && typeof err === 'object'
+      ? ((err as { __status?: unknown }).__status ??
+         (err as { response?: { status?: unknown } }).response?.status)
+      : undefined;
+    return {
+      ...(errorCode ? { errorCode } : {}),
+      ...(message ? { message } : {}),
+      ...(params ? { params } : {}),
+      ...(typeof rawStatus === 'number' ? { __status: rawStatus } : {}),
+    };
+  } catch {
+    // 非 JSON（网关 HTML 错误页等）/ text() 读取失败：交回原始错误，不伪造结构。
+    return null;
+  }
+}
+
 export const sopsApi = {
   list: async (params?: { status?: string; page?: number; pageSize?: number }): Promise<PageEnvelope<Sop>> => {
     const body: unknown = await client.get('/sop', { params });
@@ -299,9 +361,18 @@ export const sopsApi = {
    * 与 artifacts 的 download() 同一写法；浏览器能内联显示 png/webm）。
    */
   viewMedia: async (mediaId: string): Promise<void> => {
-    const blob = await client.get<Blob>(`/sop/media/${mediaId}`, {
-      responseType: 'blob',
-    } as never);
+    let blob: Blob;
+    try {
+      blob = await client.get<Blob>(`/sop/media/${mediaId}`, {
+        responseType: 'blob',
+      } as never);
+    } catch (err: unknown) {
+      // MEDIA-ERR-01：错误体是 Blob，拦截器读不到 errorCode；手动解析后以同形对象
+      // 抛出，调用方 showApiError 才能按码取本地化文案（与全站错误口径一致）。
+      const apiErr = await parseSopMediaApiError(err);
+      if (apiErr) throw apiErr;
+      throw err;
+    }
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener');
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
