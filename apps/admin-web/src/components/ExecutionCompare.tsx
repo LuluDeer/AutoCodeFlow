@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, theme, Alert, Checkbox } from 'antd';
+import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, Alert, Checkbox } from 'antd';
 import { message } from '../utils/toast';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -11,6 +11,8 @@ import { formatDurationShort, formatDateTime } from '../utils/timeFormat';
 // python_task_multiversion（P2-3）：failureReason 行与 Dashboard 共用标签映射，
 // 不再走通用格式化器露出 interpreter_unavailable 这类裸枚举。
 import { failureReasonLabel } from '../utils/failure-reason-label';
+// triggerLabel：触发方式复用 utils/trigger-label 的唯一事实源（不再露出 manual 等裸 token）。
+import { triggerLabel } from '../utils/trigger-label';
 // ENUM-CONTRACT：状态色只认 utils/status-color 的唯一事实源（含后端
 // ExecutionStatus.WAITING），不再在本组件复刻 ternary —— 后端加值不会再漏改这里。
 import { EXECUTION_TAG_COLOR } from '../utils/status-color';
@@ -35,6 +37,17 @@ const EXEC_STATUS_LABELS = (t: (key: string) => string): Record<string, string> 
   killed: t('execs.status.killed'),
   cancelled: t('execs.status.cancelled'),
 });
+
+/**
+ * ENUM-LABELS / ENUM-COLOR：对比表单元格与顶部汇总卡共用同一状态渲染口径——
+ * 文案取 `execs.status.*`（调用方预建静态键，i18n 守卫不会失明），颜色取
+ * `EXECUTION_TAG_COLOR`（与重试链/项目页同事实源）；未知值回退原 token / 中性色。
+ * 汇总卡不再写 `success ? 绿 : failed ? 红 : 主色` 的 ternary，避免后端加值时漂移。
+ */
+function statusTag(status: unknown, labels: Record<string, string>): React.ReactNode {
+  const key = String(status ?? '—');
+  return <Tag color={EXECUTION_TAG_COLOR[key] ?? 'default'}>{labels[key] ?? key}</Tag>;
+}
 
 /**
  * MOBILE-CARD-01：移动卡片复用桌面列 render 的窄类型。
@@ -89,8 +102,6 @@ interface ExecutionCompareModalProps {
 export function ExecutionCompareModal({ open, onClose, executions, compareIds }: ExecutionCompareModalProps) {
   const { t } = useTranslation();
   const statusLabels = EXEC_STATUS_LABELS(t);
-  // F-15（DEEP_REVIEW 0ef3bbe）：状态语义色走 antd token，暗色主题自适应。
-  const { token } = theme.useToken();
   // MOBILE-CARD-01：≤768px 做结构级降级——对比表改紧凑卡片列表，桌面 Table 原样。
   const isMobile = useIsMobile();
   const selectedExecutions = executions.filter(e => compareIds.includes(e.id));
@@ -127,15 +138,14 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
         width: 200,
         render: (_: unknown, record: { metric: string; key: string }) => {
           const val = exec?.[record.key as keyof TaskExecution];
-          if (record.key === 'status') {
-            const color = EXECUTION_TAG_COLOR[String(val)] ?? 'default';
-            const status = String(val ?? '—');
-            return <Tag color={color}>{statusLabels[status] ?? status}</Tag>;
-          }
+          // 状态：文案与颜色都走 statusTag（汇总卡同源），不再各写一份。
+          if (record.key === 'status') return statusTag(val, statusLabels);
           // P2-3：失败分类显示本地化标签（未知值在 failureReasonLabel 内回退原 token），
-          // 差异高亮仍由下方统一逻辑按原始值集合计算。
+          // triggerType 复用 triggerLabel（manual → 手动），差异高亮仍按原始值集合计算。
           let display: string;
-          if (record.key === 'failureReason') {
+          if (record.key === 'triggerType') {
+            display = triggerLabel(typeof val === 'string' ? val : null, t) || '—';
+          } else if (record.key === 'failureReason') {
             display = failureReasonLabel(typeof val === 'string' ? val : null, t) || '—';
           } else {
             display = formatCompareValue(record.key, val);
@@ -203,7 +213,10 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
               <Statistic
                 title={t('execCompare.stat.status')}
                 value={exec.status}
-                styles={{ content: { color: exec.status === 'success' ? token.colorSuccess : exec.status === 'failed' ? token.colorError : token.colorPrimary, fontSize: 16 } }}
+                // antd 会把 value 直接 String() 化（React 节点 ⇒ [object Object]），
+                // 故走 formatter 渲染 Tag：文案/颜色与对比表同源于 statusTag。
+                formatter={(value) => statusTag(value, statusLabels)}
+                styles={{ content: { fontSize: 16 } }}
               />
               <Statistic title={t('execCompare.stat.duration')} value={exec.duration ?? 0} suffix="ms" />
             </Card>
@@ -261,11 +274,8 @@ export default function ExecutionCompare({ executions }: ExecutionCompareProps) 
 
   const columns = [
     { title: t('execCompare.table.id'), dataIndex: 'id', key: 'id', width: 280, render: (v: string) => <Text copyable={{ text: v }}>{v.slice(0, 8)}...</Text> },
-    { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => {
-      const color = EXECUTION_TAG_COLOR[v] ?? 'default';
-      return <Tag color={color}>{statusLabels[v] ?? v}</Tag>;
-    }},
-    { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType' },
+    { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => statusTag(v, statusLabels) },
+    { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType', render: (v: string) => triggerLabel(v, t) || '—' },
     { title: t('execCompare.table.startTime'), dataIndex: 'startTime', key: 'startTime', render: (v: string) => v ? formatDateTime(v) : '—' },
     { title: t('execCompare.table.duration'), dataIndex: 'duration', key: 'duration', render: (v: number) => v ?? '—' },
   ];

@@ -248,6 +248,31 @@ export const UUID_PATH_ID = z
   .regex(UUID_SHAPE, "Expected a UUID-shaped id");
 
 /**
+ * RFC 4122 UUID 入站白名单：版本位与 variant 位都校验，与后端 DTO 原生
+ * `@IsUUID()` 同口径。
+ *
+ * 与 `UUID_PATH_ID` 的分工（**不要把两者混用**）：
+ *  - `UUID_PATH_ID` 只校验 8-4-4-4-12 十六进制**形状**，必须留给 `projectId`：
+ *    默认项目 `00000000-0000-0000-0000-000000000001` 的 version 位是 0，后端对
+ *    该字段用自定义 `@IsUuidShape` 特意放行（见上方注释）。
+ *  - `RFC_UUID_ID` 用于**没有这种历史主键**的引用字段，后端对应 DTO 是原生
+ *    `@IsUUID()`：`CreateApplicationDto.mutexGroupId` /
+ *    `UpdateApplicationDto`（application.dto.ts）、`CreateDeploymentDto.executorId`
+ *    （app-deployment.dto.ts）。它们引用的是 `@PrimaryGeneratedColumn("uuid")`
+ *    生成的普通 id（v4）。
+ *
+ * 此前这两处复用 `UUID_PATH_ID`，导致 v0 / variant 非 8-9-a-b 的形状过 MCP
+ * 校验、到后端才吃 400（"MCP 收了但后端 400" 的不一致体验）。入站即拒，
+ * 错误在 SDK 解析层返回，不发网络请求。
+ *
+ * 对齐性实测：zod 4.6.x 的 `.uuid()` 与 class-validator 13 / validator 13.15.x
+ * 的 `isUUID()` 在 v1-v5 / v7 / v8 / nil / v0 / 非标准 variant / urn / 花括号 /
+ * 空串 / 超长 / 变短上结论逐项一致（0 处差异）——注意后端装饰器注释里"v7
+ * 不认"是旧版 validator 的经验事实，当前 installed 版本已认。
+ */
+export const RFC_UUID_ID = z.string().uuid("Expected an RFC 4122 UUID");
+
+/**
  * R107-A1（MCP 输入面审计）：**枚举型入参的入站白名单**。
  *
  * 这些字段此前是裸 `z.string()` + 只把枚举写进描述里 —— 值域实际只有后端

@@ -21,9 +21,13 @@
  * 差异高亮全在同一处），不是复制格式化逻辑；桌面用例断言 `.ant-table` 仍在。
  * 状态 Tag 的文案走 `execs.status.*` 静态键（见组件内 EXEC_STATUS_LABELS），测试基线
  * 语言为 zh：success/failed 应显示「成功 / 失败」，不再是枚举裸 token。
+ * 顶部汇总卡 Statistic 与对比表共用 statusTag：文案同源、颜色同取 EXECUTION_TAG_COLOR
+ * （不含 success/failed ternary）；触发方式列复用 triggerLabel（manual → 手动）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { ExecutionCompareModal } from '../components/ExecutionCompare';
 
@@ -107,8 +111,10 @@ describe('执行对比移动端卡片视图（390/768，MOBILE-CARD-01）', () =
     // 再显式钉死裸 token 不得出现在卡片列表里（顶部 Statistic 不在 list 范围内）。
     expect(within(list).queryByText('success')).toBeNull();
     expect(within(list).queryByText('failed')).toBeNull();
-    // 触发方式同样来自 cols 的 formatCompareValue（非复制格式化）：每张卡一行。
-    expect(within(list).getAllByText('manual').length).toBe(2);
+    // 触发方式同样来自 cols 的 render（triggerLabel 唯一事实源）：manual → 手动。
+    // 反证：若把 render 去掉/改回裸 String(val)，这里立即变红。
+    expect(within(list).getAllByText('手动').length).toBe(2);
+    expect(within(list).queryByText('manual')).toBeNull();
   });
 
   it('② 桌面断点（>768）：桌面 Table 原样，不渲染移动列表', () => {
@@ -117,5 +123,47 @@ describe('执行对比移动端卡片视图（390/768，MOBILE-CARD-01）', () =
 
     expect(document.querySelector('.ant-table')).toBeTruthy();
     expect(screen.queryByTestId('execution-compare-mobile')).toBeNull();
+  });
+});
+
+describe('顶部汇总卡：状态文案与颜色唯一事实源', () => {
+  it('① Statistic 状态走 execs.status.* + EXECUTION_TAG_COLOR，不再裸 token / ternary', () => {
+    setViewportMobile(false);
+    // waiting 是旧 ternary 的盲点：它只认 success/failed，其余一律落 colorPrimary。
+    renderModal(
+      [exec('e1', { status: 'success' }), exec('e2', { status: 'waiting' })],
+      ['e1', 'e2'],
+    );
+
+    const statusStats = Array.from(document.querySelectorAll('.ant-statistic')).filter(
+      (node) => node.querySelector('.ant-statistic-title')?.textContent === '状态',
+    );
+    expect(statusStats.length).toBe(2);
+    const contentOf = (node: Element) => node.querySelector('.ant-statistic-content')?.textContent ?? '';
+
+    // 文案：成功 / 互斥排队中（execs.status.* 静态键），裸 token 不得出现。
+    expect(contentOf(statusStats[0])).toContain('成功');
+    expect(contentOf(statusStats[1])).toContain('互斥排队中');
+    expect(contentOf(statusStats[0])).not.toContain('success');
+    expect(contentOf(statusStats[1])).not.toContain('waiting');
+
+    // 颜色：Tag class 直接取自 EXECUTION_TAG_COLOR（success→green、waiting→orange）。
+    // 旧实现写 style color 的 ternary，没有 ant-tag-* 类；waiting 还会错误地落主色 ⇒ 反证红点。
+    expect(statusStats[0].querySelector('.ant-tag-green')).toBeTruthy();
+    expect(statusStats[1].querySelector('.ant-tag-orange')).toBeTruthy();
+  });
+});
+
+describe('源码层反证：裸 token 不得回潮', () => {
+  const SRC = readFileSync(join(__dirname, '../components/ExecutionCompare.tsx'), 'utf-8');
+
+  it('① Statistic 不再裸渲染 value、triggerType 复用 triggerLabel 唯一事实源', () => {
+    // antd 会把非 formatter 的 value 直接 String() 化 ⇒ 富文本必须走 formatter。
+    expect(SRC).toContain('formatter={(value) => statusTag(value, statusLabels)}');
+    // 旧形态：`value={exec.status}` 裸 token + `exec.status === 'success' ? 绿 : ...` ternary。
+    expect(SRC).not.toMatch(/exec\.status === '(success|failed)'/);
+    expect(SRC).toContain("from '../utils/trigger-label'");
+    expect(SRC).toContain('triggerLabel(v, t)');
+    expect(SRC).toContain('EXECUTION_TAG_COLOR[key]');
   });
 });

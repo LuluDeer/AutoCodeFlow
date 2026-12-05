@@ -42,6 +42,7 @@ import {
   registerSopTools,
   registerTurnaroundTools,
 } from "../tools";
+import { RFC_UUID_ID, UUID_PATH_ID } from "../tools/shared";
 
 function setup() {
   const tools = new Map<string, RegisteredTool>();
@@ -243,6 +244,83 @@ describe("UUID 路径 id 只校验形状，不校验 RFC 4122 版本位（默认
       ).rejects.toThrow();
     }
     expect(call).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 后端 DTO 的 `mutexGroupId` / `executorId` 是原生 `@IsUUID()`（不是上面那条
+ * `@IsUuidShape`）——形状校验放过去只会在后端吃 400。这里钉死两件事：
+ *   ① 怪形状在 **SDK 入站解析层**就拒，不发网络请求；
+ *   ② `UUID_PATH_ID` 保持不变，默认项目 version=0 仍走宽松形状。
+ */
+describe("RFC UUID 入站收紧：mutexGroupId / executorId 对齐后端 @IsUUID()", () => {
+  const V0 = "00000000-0000-0000-0000-000000000001"; // 默认项目 id 的形状（version=0）
+  const BAD_VARIANT = "aaaa0000-0000-4000-0000-000000000002"; // variant 非 8/9/a/b
+  const V4 = "22222222-2222-4222-8222-222222222222";
+  const appId = "11111111-1111-4111-8111-111111111111";
+
+  it("共享常量分工：RFC_UUID_ID 拒 v0/非标准 variant，UUID_PATH_ID 仍放行 projectId", () => {
+    expect(RFC_UUID_ID.safeParse(V0).success).toBe(false);
+    expect(RFC_UUID_ID.safeParse(BAD_VARIANT).success).toBe(false);
+    expect(RFC_UUID_ID.safeParse(V4).success).toBe(true);
+    expect(UUID_PATH_ID.safeParse(V0).success).toBe(true);
+  });
+
+  it("create_application.mutexGroupId: 怪形状入站即拒，不发 POST", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "create_application", {
+          name: "payments", version: "1.0.0", runtime: "node", mutexGroupId: bad,
+        }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("create_application.mutexGroupId: v4 正常进入 POST body", async () => {
+    await invoke(tools, "create_application", {
+      name: "payments", version: "1.0.0", runtime: "node", mutexGroupId: V4,
+    });
+    expect(bodyOf(call)).toMatchObject({ mutexGroupId: V4 });
+  });
+
+  it("update_application.mutexGroupId: 同口径——怪形状拒、v4 放行", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "update_application", { applicationId: appId, mutexGroupId: bad }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    await invoke(tools, "update_application", { applicationId: appId, mutexGroupId: V4 });
+    expect(bodyOf(call)).toEqual({ mutexGroupId: V4 });
+  });
+
+  it("deploy_application.executorId: 怪形状入站即拒，v4 放行", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "deploy_application", { applicationId: appId, executorId: bad }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    call.mockResolvedValueOnce({ id: "d1", status: "running", executorId: V4 });
+    await invoke(tools, "deploy_application", { applicationId: appId, executorId: V4 });
+    expect(bodyOf(call)).toMatchObject({ executorId: V4 });
+  });
+
+  it("deploy_app.executorId: 同口径（两条部署工具不能一松一紧）", async () => {
+    for (const bad of [V0, BAD_VARIANT]) {
+      await expect(
+        invoke(tools, "deploy_app", { appName: "payments", executorId: bad }),
+      ).rejects.toThrow();
+    }
+    expect(call).not.toHaveBeenCalled();
+
+    call.mockResolvedValueOnce([{ id: appId, name: "payments" }]);
+    call.mockResolvedValueOnce({ id: "d2", status: "running", executorId: V4 });
+    await invoke(tools, "deploy_app", { appName: "payments", executorId: V4 });
+    expect(bodyOf(call, 1)).toMatchObject({ executorId: V4 });
   });
 });
 
