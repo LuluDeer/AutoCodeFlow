@@ -787,6 +787,18 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码提交待交付复核。
 
+### Round 43 — 2026-12-05（注册中心页移动卡片）
+
+- 输入：`/registry` PyPI/NPM 双 Tab 仍为桌面 Table（460/720px 横向）。
+- 结果（Round 43 收口，2 个代码提交 `15572e3b` / `ebd407e1`）：
+  - PypiTab/NpmTab ≤768 卡片列表（包名/版本/描述 + 安装命令复制），桌面 Table 保留；14 tests passed。
+  - `ebd407e1`：同步更新 ui09-mobile-round3-admin 的旧「npm 两列隐藏」断言为 mobile list + 无 `.ant-table`。
+- **验证**：真栈 390/768/1440 截图、页面溢出 0；RegistryPage 419 行/366 非注释/163 函数/9.6 分支均低阈值；size 3091 文件；全量 admin-web **489 files / 3,818 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 44）：
+  - 移动卡片未分页（桌面 pageSize 20）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

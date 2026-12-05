@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 23 轮 · 注册中心页移动卡片）
+
+**为什么是这一轮**：`/registry` 的 PyPI / NPM 两个 Tab 此前都是桌面 Table（PyPI scroll.x 460、NPM 720）；390 下横向滚动体验与其它已移动化的资源页不一致。补同款移动卡片。
+
+**功能（`15572e3b`）**
+- `RegistryPage` 的 `PypiTab` / `NpmTab` 各接 `useIsMobile()`：
+  - PyPI `registry-pypi-mobile-list`：每包 Card（包名 code + `pip install <name>` 可复制，复制 payload 仍含 index-url）；
+  - NPM `registry-npm-mobile-list`：name + latest Tag + description 省略 + `npm install <name>` 可复制；
+  - 桌面 Table / ui09-hide-mobile 列 / 命令配置卡 / 上传发布 Modal 不动。
+- 测试 `registry-page.test.tsx`：默认 `useIsMobile=false`；新增 mobile PyPI 用例（旧代码无 mobile branch 必红）。
+
+**验证**
+- `registry-page.test.tsx` **14 passed**；旧代码反证 `Unable to find registry-pypi-mobile-list`。
+- 真栈 390/768：PyPI/NPM mobile list 存在、`.ant-table` 0、页面溢出 0；1440 桌面表正常、mobile list 不存在。截图 `fix-registry-mobile-390.png` / `-768.png` / `-1440.png`（含 NPM 补充）。
+- 体量：RegistryPage 总行 419 / 非注释 366 / 最长函数 163 / 分支密度 9.6，均低阈值；`check-size-caps` 3091 文件 exit 0。
+- admin-web 全量 vitest：**489 files / 3,818 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- 移动卡片暂未分页（桌面 Table 仍 pageSize 20）；包量大时移动列表会较长，可后续补 Pagination。
+- 769–819 中间宽度未逐档验证（>768 仍桌面表）。
+- 本地 `develop` 领先 `origin/develop` **74 个提交**（本轮 3 个：2 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 22 轮 · 执行器包展示工具单一来源）
 
 **为什么是这一轮**：R21 的移动卡片与桌面表格各自维护 `fmtBytes` / `shortUploader` 两份实现，未来字节格式或 agent 上传者规则一旦调整就会漂移。把展示工具收敛到 `package-meta.ts`，同时给纯函数补单测。
