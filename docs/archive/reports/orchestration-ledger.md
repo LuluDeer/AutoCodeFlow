@@ -945,6 +945,17 @@
   - 769–819 中间宽度未逐档验证；
   - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
 
+### Round 58 — 2026-12-05（应用详情部署事件移动卡片）
+
+- 输入：应用详情「版本追溯」事件流 Table scroll.x=920，390 关键列被挤压。
+- 结果（Round 58 收口，1 个代码提交 `ee0aae77`）：
+  - 新增 `DeploymentEventsMobileList`（复用 eventColumns.render），DeploymentEventsTable ≤768 卡片、桌面 Table 原样；新增移动事件用例。
+- **验证**：application-detail-mobile 5 passed；tsc/size 绿；全量 admin-web **492 files / 3,833 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 59）：
+  - VersionHistory / Releases 仍桌面 Table；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

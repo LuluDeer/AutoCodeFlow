@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-05 第 38 轮 · 应用详情部署事件移动卡片）
+
+**为什么是这一轮**：R37 完成 TasksTab 后，应用详情「版本追溯」下的部署事件流仍是 `scroll.x=920` 桌面 Table；390 下事件类型/摘要等关键列被横向挤压。事件流只读，适合卡片化。
+
+**功能（`ee0aae77`）**
+- 新增 `DeploymentEventsMobileList`：
+  - 按 `eventColumns` 逐列复用 `render`（时间、类型 Tag、执行器、版本、操作者、摘要），不复制枚举映射；
+  - `data-testid="deployment-events-mobile-list"`；loading PageSkeleton cards、Empty、Pagination pageSize 20；只读，无请求/动作。
+- `DeploymentEventsTable` 接 `useIsMobile()`：≤768 事件卡片，桌面 Table（`deployment-events-table`）原样；错误/筛选/时间范围/重试语义不变。
+- `application-detail-mobile.test.tsx` 增加移动「版本追溯」事件流用例（5 passed）。
+
+**验证**
+- `application-detail-mobile.test.tsx` **5 passed**；`tsc -b` exit 0。
+- `check-size-caps` exit 0。
+- admin-web 全量 vitest：**492 files / 3,833 passed / 1 skipped（全绿，build 后）**。
+- 路由烟测（真栈 19×2）：无 pageerror、无横向溢出、无裸 key；仅移动端快速重载触发 `/api/projects` 429（全局限流 60/min，非页面缺陷）。
+
+**没做/留给下一轮**
+- VersionHistory（版本历史）与 Releases（版本表）仍为桌面 Table，下一批切片。
+- 769–819 中间宽度未逐档验证。
+- 本地 `develop` 领先 `origin/develop` **106 个提交**（本轮 2 个：1 代码 + 1 文档），未 push。
+
 ## 本次交接（2026-12-05 第 37 轮 · 应用详情任务 Tab 移动卡片）
 
 **为什么是这一轮**：R35 基线/守卫全绿后，`ApplicationDetailPage` 的 TasksTab 仍是桌面 Table（virtual + scroll.y=400），390 下除任务名外列被挤压；页面本身已顶体量棘轮，必须外提组件才能安全移动化。
