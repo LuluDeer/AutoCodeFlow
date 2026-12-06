@@ -184,6 +184,34 @@ describe('ArtifactsPage 下载反馈', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  // 反证：修复前本页下载按钮无 loading/disabled、handler 无闸门，同一 tick 的两次
+  // 点击会飞出两个请求（同页 ArtifactsList/PreviewModal 都有 busy 闸门，唯独本页漏了）。
+  it('同一行连点两次只发一次下载请求（同步闸门挡住同一 tick 的第二击）', async () => {
+    let releaseFirst!: () => void;
+    vi.mocked(artifactsApi.downloadArtifact).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+    const btn = await screen.findByRole('button', { name: /下载/ });
+
+    fireEvent.click(btn);
+    // 第一发尚未 settle，第二击必须被同步闸门短路
+    fireEvent.click(btn);
+
+    expect(artifactsApi.downloadArtifact).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      releaseFirst();
+    });
+  });
+
   it('client 已打标并弹具体错误时，页面 catch 不再补泛化 toast', async () => {
     const specific = '产物对象已被清理';
     const errorSpy = vi

@@ -59,6 +59,30 @@ import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
 
+/**
+ * 下载连点保护：同一次执行内产物名唯一，但本页是跨执行聚合视图，故按行 id 去重。
+ * 与 `useTaskDefinitionExport` 的 `inFlightRef` 同口径——用**同步**闸门而非 state：
+ * state 要等下一次渲染才可见，同一 tick 的两次 click 会读到同一个旧闭包、飞出两个
+ * 请求；Set 在第一次调用即写入，第二次立刻短路，finally 释放（含失败路径）。
+ * 放在模块级还有一层好处：主组件函数体已顶到 size-caps 的 299/300，不能再增行。
+ */
+const inFlightDownloads = new Set<string>();
+async function runArtifactDownload(
+  row: ArtifactRow,
+  t: ReturnType<typeof useTranslation>['t'],
+): Promise<void> {
+  if (inFlightDownloads.has(row.id)) return;
+  inFlightDownloads.add(row.id);
+  try {
+    await artifactsApi.downloadArtifact(row.executionId, row.name);
+    message.success(t('artifactLibrary.preview.downloadOk'));
+  } catch (err: unknown) {
+    showApiError(err, t('artifacts.downloadFail'));
+  } finally {
+    inFlightDownloads.delete(row.id);
+  }
+}
+
 interface ArtifactFilterBarProps {
   applicationId?: string;
   taskId?: string;
@@ -442,14 +466,8 @@ export default function ArtifactsPage() {
 
   const resetPage = () => setPage(1);
 
-  const handleDownload = async (row: ArtifactRow) => {
-    try {
-      await artifactsApi.downloadArtifact(row.executionId, row.name);
-      message.success(t('artifactLibrary.preview.downloadOk'));
-    } catch (err: unknown) {
-      showApiError(err, t('artifacts.downloadFail'));
-    }
-  };
+  // 连点保护见模块级 runArtifactDownload 的同步 Set 闸门（state 闸门挡不住同一 tick 的第二击）。
+  const handleDownload = (row: ArtifactRow) => { void runArtifactDownload(row, t); };
 
   const handleCopyLink = async (row: ArtifactRow) => {
     const url = `${window.location.origin}${executionDeepLink(row)}`;

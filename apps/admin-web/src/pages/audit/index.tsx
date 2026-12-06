@@ -13,6 +13,7 @@ import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit
 import type { AuditLog } from '../../api/audit';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
+import { showApiError } from '../../utils/error';
 
 /**
  * R6：把「动作过滤器」拆成两种语义。
@@ -463,7 +464,8 @@ export default function AuditLogPage() {
     resetCursorStack(stablePaging);
   };
 
-  // A-12: 导出 CSV（携带当前已应用的 filters；失败 toast 由 client 拦截器统一弹）
+  // A-12: 导出 CSV（携带当前已应用的 filters）。blob 4xx 在 client 拦截器里只把
+  // 错误文案挂到 reject 值、刻意不弹（MEDIA-TOAST-01），本层必须 showApiError 兜底。
   const [exporting, setExporting] = useState(false);
   const handleExport = async () => {
     setExporting(true);
@@ -473,8 +475,8 @@ export default function AuditLogPage() {
       ) as typeof filters;
       await exportAuditCsv({ ...exportRest, ...splitActionFilter(filters) } as typeof filters);
       message.success(t('audit.export.ok'));
-    } catch {
-      /* client 拦截器已弹错误 toast */
+    } catch (err: unknown) {
+      showApiError(err, t('stateError.requestFailed'));
     } finally {
       setExporting(false);
     }

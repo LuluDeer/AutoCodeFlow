@@ -15,8 +15,8 @@
  * 是好的，只有外部导航才暴露。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ExecutionsPage from '../pages/ExecutionsPage';
 import { tasksApi } from '../api/tasks';
@@ -182,6 +182,122 @@ describe('ExecutionsPage 外部深链（URL-SYNC-02）', () => {
     await waitFor(() => {
       expect(mockedTasks.allExecutions.mock.calls.length).toBeGreaterThan(0);
       expect(lastCall()?.page).toBe(1);
+    });
+  });
+});
+
+/**
+ * URL 枚举参数健壮性回归（前轮 audit-url-params-robustness 的同型残留）。
+ *
+ * 反证对象：AllExecutionsQueryDto.runtime 挂 @IsEnum(TaskRuntime)
+ * （python/node/shell），畸形值必吃 400 让整页落错误态；triggerType 与 status
+ * 虽是自由字符串，原型污染键/bogus 同样不该原样进请求。修复前
+ * `searchParams.get('runtime') || undefined` 从 URL 取出后原样进 GET
+ * `/tasks/executions/all`。断言落在**请求边界**（api.allExecutions 入参），
+ * 不读源码文本：畸形值不进请求、合法值与后端枚举全值深链不回归。
+ */
+describe('ExecutionsPage URL 枚举参数白名单（反证）', () => {
+  beforeEach(() => {
+    mockedTasks.allExecutions.mockReset();
+    mockedTasks.allExecutions.mockResolvedValue(pageFixture([]));
+  });
+  afterEach(() => cleanup());
+
+  /** 首帧 + URL→state 二次同步发出的所有请求参数；逐条断言，避免只看最后一次漏掉首帧。 */
+  const sentParams = () =>
+    mockedTasks.allExecutions.mock.calls.map(
+      ([params]) =>
+        (params ?? {}) as { runtime?: string; triggerType?: string; status?: string },
+    );
+
+  /** 外部改 URL 的按钮：复现组件已挂载时被写入畸形枚举（URL→state 第二入口）。 */
+  function UrlMutator() {
+    const [, setSearchParams] = useSearchParams();
+    return (
+      <button
+        type="button"
+        data-testid="mutate-enum-url"
+        onClick={() => setSearchParams({ runtime: '<script>', triggerType: 'evil', status: 'bogus' })}
+      >
+        mutate-enum
+      </button>
+    );
+  }
+
+  it('畸形值 + 原型污染键不进 GET /tasks/executions/all（不会触发后端 400）', async () => {
+    renderPage('/executions?runtime=__proto__&triggerType=constructor&status=bogus');
+    await waitFor(() => expect(mockedTasks.allExecutions).toHaveBeenCalled());
+    await waitFor(() => {
+      const params = sentParams();
+      expect(params.length).toBeGreaterThan(0);
+      expect(
+        params.every(
+          (p) => p.runtime === undefined && p.triggerType === undefined && p.status === undefined,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('合法深链原样透传，枚举语义不回归', async () => {
+    renderPage('/executions?runtime=node&triggerType=cron&status=failed');
+    await waitFor(() => {
+      expect(
+        sentParams().some(
+          (p) => p.runtime === 'node' && p.triggerType === 'cron' && p.status === 'failed',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it.each(['python', 'node', 'shell'])('runtime 后端枚举全值仍可深链：%s', async (runtime) => {
+    renderPage(`/executions?runtime=${runtime}`);
+    await waitFor(() => {
+      expect(sentParams().some((p) => p.runtime === runtime)).toBe(true);
+    });
+  });
+
+  it.each([
+    'cron', 'fixed_rate', 'api', 'manual', // TaskTriggerType 枚举全值
+    'misfire', 'dependency', 'rollback', 'webhook', 'agent', // 执行行实测值
+  ])('triggerType 全值仍可深链：%s', async (triggerType) => {
+    renderPage(`/executions?triggerType=${triggerType}`);
+    await waitFor(() => {
+      expect(sentParams().some((p) => p.triggerType === triggerType)).toBe(true);
+    });
+  });
+
+  it.each([
+    'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+  ])('status 后端枚举全值仍可深链：%s', async (status) => {
+    renderPage(`/executions?status=${status}`);
+    await waitFor(() => {
+      expect(sentParams().some((p) => p.status === status)).toBe(true);
+    });
+  });
+
+  it('URL→state 二次同步也归一：外部改 URL 成畸形值不会让请求带坏枚举', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/executions']}>
+          <Routes>
+            <Route path="/executions" element={<><UrlMutator /><ExecutionsPage /></>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(mockedTasks.allExecutions).toHaveBeenCalled());
+    act(() => {
+      document.querySelector<HTMLButtonElement>('[data-testid="mutate-enum-url"]')!.click();
+    });
+    await waitFor(() => {
+      const params = sentParams();
+      expect(params.length).toBeGreaterThan(0);
+      expect(
+        params.every(
+          (p) => p.runtime === undefined && p.triggerType === undefined && p.status === undefined,
+        ),
+      ).toBe(true);
     });
   });
 });

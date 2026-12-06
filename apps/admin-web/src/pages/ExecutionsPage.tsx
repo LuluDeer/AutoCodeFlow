@@ -116,8 +116,9 @@ const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStat
  * varchar（与任务调度枚举不同套值域），取值来自各触发入口实测写入：
  * cron（调度 cron slot）/ fixed_rate（周期）/ misfire（调度补偿）/ manual（手动与
  * API-Key 落行）/ dependency（依赖扇出）/ rollback（回滚重放）/ webhook / agent。
- * 标签走 triggerLabel：已知值本地化，未知值回退原始 token；下拉未列出的取值仍可
- * 由深链 URL 传入并精确匹配（后端不做白名单拦截）。
+ * 标签走 triggerLabel：已知值本地化，未知值回退原始 token。深链只接受下方
+ * TRIGGER_TYPE_PARAM_VALUES 白名单内的取值——挡住原型污染键/畸形值，已知值仍
+ * 原样透传并精确匹配。
  */
 const TRIGGER_OPTIONS = [
   'cron',
@@ -129,6 +130,38 @@ const TRIGGER_OPTIONS = [
   'webhook',
   'agent',
 ] as const;
+
+/**
+ * URL 枚举参数白名单（深链健壮性，与 TaskListPage 的 normalizeEnumParam 同口径）。
+ *
+ * 取后端枚举全值（不是 UI 下拉子集），保证当前所有能返回 200 的深链语义不变，
+ * 只挡会 400 / 畸形的值：
+ *  · runtime = TaskRuntime（admin-api task.entity.ts）：python / node / shell。
+ *    AllExecutionsQueryDto.runtime 挂 @IsEnum，bogus 值必吃 400 让整页落错误态。
+ *  · triggerType = 执行行自由 varchar 的实测八值（即上方 TRIGGER_OPTIONS），
+ *    并兼容任务调度枚举 TaskTriggerType 的 api；白名单不缩窄任何已知取值。
+ *  · status = ExecutionStatus 八值；statuses 仍走既有 parseStatusFilter 拆逗号，
+ *    这里只对拆分后的每个 token 过白名单，failed,timeout 多值语义不变。
+ * 用数组 includes 而非对象查表：__proto__ / constructor 等原型键天然不命中。
+ */
+const RUNTIME_PARAM_VALUES: readonly string[] = ['python', 'node', 'shell'];
+const TRIGGER_TYPE_PARAM_VALUES: readonly string[] = [
+  'cron', 'fixed_rate', 'api', 'manual',
+  'misfire', 'dependency', 'rollback', 'webhook', 'agent',
+];
+const STATUS_PARAM_VALUES: readonly string[] = [
+  'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+];
+
+/** 白名单命中才透传，非法/缺失/原型键一律回落 undefined（= 不带该筛选）。 */
+function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | undefined {
+  return typeof raw === 'string' && allowed.includes(raw) ? raw : undefined;
+}
+
+/** 仍走既有 parseStatusFilter，只丢白名单外的 token；逗号多值语义不变。 */
+function normalizeStatusFilter(value: string | undefined): string[] {
+  return parseStatusFilter(value).filter((status) => STATUS_PARAM_VALUES.includes(status));
+}
 
 /** CSV 单元格转义：逗号/引号/换行任一出现即整体加引号，内部引号翻倍（RFC 4180）。 */
 function csvCell(value: string | number | null | undefined): string {
@@ -243,11 +276,11 @@ export default function ExecutionsPage() {
   // page 与 pageSize 同口径：深链、URL→state、视图回填、请求边界都过唯一闸门。
   const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
-  const [statuses, setStatuses] = useState<string[]>(() => parseStatusFilter(searchParams.get('status') ?? undefined));
+  const [statuses, setStatuses] = useState<string[]>(() => normalizeStatusFilter(searchParams.get('status') ?? undefined));
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [executorFilter, setExecutorFilter] = useState(() => searchParams.get('executor') || '');
-  const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => searchParams.get('runtime') || undefined);
-  const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => searchParams.get('triggerType') || undefined);
+  const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('runtime'), RUNTIME_PARAM_VALUES));
+  const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('triggerType'), TRIGGER_TYPE_PARAM_VALUES));
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
   // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
   // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
@@ -464,11 +497,11 @@ export default function ExecutionsPage() {
       // 上界），这里是 URL→state 的唯一入口，必须再钳一次，否则首帧归一化会被覆盖。
       page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
       pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
-      status: (v) => { setStatuses(parseStatusFilter(v)); resetCursorStack(stablePaging); },
+      status: (v) => { setStatuses(normalizeStatusFilter(v)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
       executor: (v) => { setExecutorFilter(v); resetCursorStack(stablePaging); },
-      runtime: (v) => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); },
-      triggerType: (v) => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); },
+      runtime: (v) => { setRuntimeFilter(normalizeEnumParam(v, RUNTIME_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
+      triggerType: (v) => { setTriggerTypeFilter(normalizeEnumParam(v, TRIGGER_TYPE_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
       startTime: applyUrlTimeSide('start'),
       endTime: applyUrlTimeSide('end'),
     },

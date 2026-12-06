@@ -614,6 +614,36 @@ describe('A-12 审计 CSV 导出', () => {
     });
     successSpy.mockRestore();
   });
+
+  // 反证：blob 4xx 的 toast 由页面兜底负责（client.ts MEDIA-TOAST-01 明确不弹）。
+  // 修复前 catch 是空的 ⇒ 用户点导出失败后零提示；修复后必须走 showApiError。
+  it('导出请求失败 → showApiError 兜底弹错，不静默', async () => {
+    const errorSpy = vi
+      .spyOn(message, 'error')
+      .mockImplementation((() => undefined) as never);
+    const successSpy = vi
+      .spyOn(message, 'success')
+      .mockImplementation((() => undefined) as never);
+    renderPage();
+    await screen.findByText('创建任务');
+
+    mockedClient.get.mockImplementation((async (url: unknown) => {
+      if (String(url).startsWith('/audit/export')) {
+        // 模拟拦截器对 blob 错误的 reject：文案挂在 message 上但没弹过 toast
+        throw { message: '权限不足，无法导出', __status: 403 };
+      }
+      return { data: [makeLog({})], total: 1 };
+    }) as never);
+
+    fireEvent.click(findBtn(document.body, '导出CSV')!);
+
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith('权限不足，无法导出');
+    });
+    expect(successSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+    successSpy.mockRestore();
+  });
 });
 
 // ─── R67-A1: action 过滤器 = 可发现下拉（GET /audit/actions 供选项）──────────
