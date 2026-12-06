@@ -78,6 +78,18 @@ function usageColor(token: AntdToken, value: number, warn = 60, danger = 80): st
   return token.colorSuccess;
 }
 
+/**
+ * NUM-02：摘要头负载百分比的安全钳制（与 ResourceMetricList 同口径）。
+ * 后端 cpuUsage/memUsage 无 0–100 校验（心跳 DTO 仅 ApiPropertyOptional），
+ * 越界值会直接渲染成 "120%"；非有限值经 `?? 0` 拦不住，会渲染成 "NaN%"。
+ * 二者统一钳到 [0,100]，非有限值回落 0；正常区间逐字不变。
+ */
+function safeUsagePercent(value: number | null | undefined): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, n));
+}
+
 /** FEAT-04: 折线图 X 轴刻度——按小时:分钟显示（样本桶距 15 分钟起） */
 function trendTickFormatter(iso: string): string {
   const d = new Date(iso);
@@ -375,6 +387,11 @@ export default function ExecutorDetailPage() {
   // 活性区（最后心跳/运行中执行）在 UI 标注快照语义。
   const liveCpu = metrics?.current?.cpuUsage ?? executor.cpuUsage ?? 0;
   const liveMem = metrics?.current?.memUsage ?? executor.memUsage ?? 0;
+  // NUM-02：摘要头与 ResourceMetricList 同一钳制口径；原始 liveCpu/liveMem
+  // 仍供下方 Progress/antd 自钳路径使用，不改其语义。
+  const cpuPct = safeUsagePercent(liveCpu);
+  const memPct = safeUsagePercent(liveMem);
+  const loadPct = Math.max(cpuPct, memPct);
   // E-01-RPT（生产实证：RPA5 恒显「当前运行任务 1/10」「活性上报 0 条，与运行
   // 计数 1 不一致」，而设备上无任务在跑）：
   //
@@ -605,11 +622,11 @@ export default function ExecutorDetailPage() {
         </div>
         <div className="cx-res-summary-cell">
           <span className="cx-res-summary-label">{t('resPg.execDetail.summary.load')}</span>
-          <span className={`cx-res-summary-value${liveCpu > 80 || liveMem > 80 ? ' cx-res-summary-value--danger' : liveCpu > 60 || liveMem > 60 ? ' cx-res-summary-value--warn' : ''}`}>
-            {`${Math.max(liveCpu, liveMem).toFixed(0)}%`}
+          <span className={`cx-res-summary-value${loadPct > 80 ? ' cx-res-summary-value--danger' : loadPct > 60 ? ' cx-res-summary-value--warn' : ''}`}>
+            {`${loadPct.toFixed(0)}%`}
           </span>
           <span className="cx-res-summary-foot">
-            {t('resPg.execDetail.summary.loadHint', { cpu: `${liveCpu.toFixed(0)}%`, mem: `${liveMem.toFixed(0)}%` })}
+            {t('resPg.execDetail.summary.loadHint', { cpu: `${cpuPct.toFixed(0)}%`, mem: `${memPct.toFixed(0)}%` })}
           </span>
         </div>
         <div className="cx-res-summary-cell">
