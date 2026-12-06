@@ -454,7 +454,9 @@ export default function TaskDetailPage() {
   };
 
   const handleDelete = async () => {
-    try { await tasksApi.delete(id!); message.success(t('taskDetail.deleted')); nav('/tasks'); }
+    // 缓存一致性：删除是任务面写操作，与 TaskListPage 行内删除同口径——跳转前
+    // 必须失效任务/执行/统计三面，否则列表缓存 30s staleTime 内仍展示已删任务。
+    try { await tasksApi.delete(id!); message.success(t('taskDetail.deleted')); refreshTask(); nav('/tasks'); }
     catch (err: unknown) { showApiError(err, t('taskDetail.deleteFail')); }
   };
 

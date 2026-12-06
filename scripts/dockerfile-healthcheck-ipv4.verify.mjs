@@ -29,6 +29,7 @@ export const REPO_ROOT = resolve(dirname(SELF), "..");
 export const TARGETS = [
   { dockerfile: "apps/admin-web/Dockerfile", service: "admin-web" },
   { dockerfile: "apps/executor-node/Dockerfile", service: "executor-node" },
+  { dockerfile: "apps/admin-api/Dockerfile", service: "admin-api" },
 ];
 const COMPOSE_REL = "docker-compose.yml";
 
@@ -122,9 +123,11 @@ function fixture(overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), "df-hc-"));
   mkdirSync(join(dir, "apps", "admin-web"), { recursive: true });
   mkdirSync(join(dir, "apps", "executor-node"), { recursive: true });
+  mkdirSync(join(dir, "apps", "admin-api"), { recursive: true });
   const dockerfiles = {
     "apps/admin-web/Dockerfile": "FROM nginx:alpine\nHEALTHCHECK CMD wget -qO- http://127.0.0.1/health || exit 1\n",
     "apps/executor-node/Dockerfile": "FROM node:24-alpine\nHEALTHCHECK CMD wget -qO- http://127.0.0.1:8002/health || exit 1\n",
+    "apps/admin-api/Dockerfile": "FROM node:24-alpine\nHEALTHCHECK CMD wget -qO- http://127.0.0.1:3105/api/health/live || exit 1\n",
     ...overrides,
   };
   for (const [rel, body] of Object.entries(dockerfiles)) {
@@ -140,6 +143,9 @@ function fixture(overrides = {}) {
       "  executor-node:",
       "    healthcheck:",
       "      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8002/health']",
+      "  admin-api:",
+      "    healthcheck:",
+      "      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3105/api/health/live']",
       "",
     ].join("\n"),
   );

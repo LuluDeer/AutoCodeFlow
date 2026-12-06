@@ -1457,7 +1457,7 @@
       "id": "STC-084",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/i18n-key-parity.test.ts",
-      "specLine": 215,
+      "specLine": 257,
       "needle": "const src = readFileSync(resolve(localesDir, file), 'utf-8');",
       "reads": [
         "locales/zh.ts",
@@ -1469,7 +1469,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
+      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 【2026-12-06 R105 占位符判据⑤新增 +77 行致 needle 215→257，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-085",

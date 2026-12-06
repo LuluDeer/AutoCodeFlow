@@ -647,7 +647,9 @@ export default function TaskListPage() {
       const created = await tasksApi.create(
         payload as components["schemas"]["CreateTaskDto"],
       );
-      message.success(t('taskList.cloned', { name: cloneName }));
+      // 缓存一致性：克隆即创建任务，与 useTaskFormSubmit 的 create 分支同口径——
+      // 跳详情前失效任务/执行/统计三面，否则返回列表时 30s 内看不到新副本。
+      message.success(t('taskList.cloned', { name: cloneName })); refresh();
       nav(`/tasks/${created.id}`);
     } catch (err: unknown) {
       showApiError(err, t('taskList.cloneFail'));
