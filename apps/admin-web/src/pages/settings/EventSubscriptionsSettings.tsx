@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card,
   Table,
   Button,
@@ -415,27 +415,39 @@ function SubscriptionFormModal(props: {
     },
   });
 
+  // FORM-IDEM（audit-form-validate-race 残留）：confirmLoading={createMut.isPending}
+  // 要到 await validateFields() 之后才置位 ⇒ 校验在途连点会各建一个订阅（一次性
+  // secret 回显也跟着发两次）。同步 ref 锁在入口判定，外层 try/finally 覆盖
+  // 「校验失败静默 return」与 mutateAsync 失败等所有提前 return。
+  const submitLockRef = useRef(false);
+
   const handleOk = async () => {
-    // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
-    // 裸 await 会让它变成**浮空 rejection**。与全仓既有写法一致
-    // （TaskFormPage:620 / settings/index.tsx:655）：校验错误静默返回。
-    let values: {
-      url: string;
-      eventTypes: string[];
-      secret?: string;
-      enabled: boolean;
-    };
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch (err) {
-      if (isFormValidationError(err)) return;
-      throw err;
-    }
-    if (editing) {
-      await updateMut.mutateAsync({ id: editing.id, values });
-    } else {
-      await createMut.mutateAsync(values);
-      form.resetFields();
+      // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
+      // 裸 await 会让它变成**浮空 rejection**。与全仓既有写法一致
+      // （TaskFormPage:620 / settings/index.tsx:655）：校验错误静默返回。
+      let values: {
+        url: string;
+        eventTypes: string[];
+        secret?: string;
+        enabled: boolean;
+      };
+      try {
+        values = await form.validateFields();
+      } catch (err) {
+        if (isFormValidationError(err)) return;
+        throw err;
+      }
+      if (editing) {
+        await updateMut.mutateAsync({ id: editing.id, values });
+      } else {
+        await createMut.mutateAsync(values);
+        form.resetFields();
+      }
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

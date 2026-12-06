@@ -19,7 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder，
 // 对齐 projects-page.test.tsx 的双重保险口径）
-import { Modal } from 'antd';
+import { Modal, Form } from 'antd';
 import UserManagementPage from '../pages/UserManagementPage';
 import { usersApi } from '../api/users';
 import type { User } from '../api/users';
@@ -659,5 +659,59 @@ describe('UserManagementPage page 深链上限（后端 @Max(10000)）', () => {
 
     expect(pagesOfCalls()[0]).toBe(10000);
     expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：新建用户的 loading 来自
+ * `createMutation.isPending`，要到 `validateFields()` 之后才置位 ⇒ 校验在途
+ * 连点会各建一个用户。把 validateFields 挂起模拟「同一帧双击」：无同步 ref 锁
+ * 时两次点击都会进入处理函数；有锁时只有第一次能进入。控制组在同一弹窗实例上
+ * 再提交一次（首次 create 故意失败，Modal 不关闭），证明锁在 finally 释放。
+ */
+describe('UserManagementPage 新建用户提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「创建」只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mockedUsers.create.mockRejectedValueOnce(new Error('用户名已存在'));
+    mockedUsers.create.mockResolvedValue(makeUser({}) as never);
+    try {
+      renderPage();
+      await screen.findByText('alice');
+      fireEvent.click(screen.getByText('新建用户'));
+
+      // 两次点击都落在校验在途窗口：loading={createMutation.isPending} 此刻仍为 false
+      fireEvent.click(findBtn(document.body, '创建')!);
+      fireEvent.click(findBtn(document.body, '创建')!);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(mockedUsers.create).toHaveBeenCalledTimes(1));
+      // 首次 create 失败 ⇒ Modal 保持打开（onSuccess 才关闭）⇒ 控制组复用同一实例
+      await screen.findAllByText('用户名已存在');
+
+      // 控制组：同一弹窗、同一 createSubmitLockRef，锁已在 finally 释放 ⇒ 仍能再提交
+      fireEvent.click(findBtn(document.body, '创建')!);
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(mockedUsers.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

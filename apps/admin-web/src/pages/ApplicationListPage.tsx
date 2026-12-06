@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Table,
   Button,
   Space,
@@ -516,8 +516,14 @@ export default function ApplicationListPage() {
     await fetchQuickDeployExecutors();
   };
 
+  // FORM-IDEM（audit-form-validate-race 残留）：quickDeploying 要到 validateFields
+  // 之后才置位 ⇒ 校验在途连点会各发一次 deploy。同步 ref 锁在入口判定（React state
+  // 批处理挡不住同一帧连点），复用既有 finally 释放；loading 语义与错误提示不变。
+  const quickDeployLockRef = useRef(false);
+
   const handleQuickDeploy = async () => {
-    if (!quickDeployApp) return;
+    if (!quickDeployApp || quickDeployLockRef.current) return;
+    quickDeployLockRef.current = true;
     try {
       const values = await quickDeployForm.validateFields();
       setQuickDeploying(true);
@@ -545,6 +551,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.deployFail'));
     } finally {
       setQuickDeploying(false);
+      quickDeployLockRef.current = false;
     }
   };
 

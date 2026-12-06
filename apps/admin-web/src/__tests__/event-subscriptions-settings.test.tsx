@@ -13,6 +13,7 @@ import { useAuthStore } from '../store/auth';
 import EventSubscriptionsSettings, { subscriptionFailureStats, isValidWebhookUrl, WEBHOOK_URL_MAX_LENGTH } from '../pages/settings/EventSubscriptionsSettings';
 import { eventSubscriptionsApi, EVENT_TYPE_OPTIONS, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
 import { Modal as confirmModal } from '../utils/modal';
+import { Form } from 'antd';
 import i18n from '../i18n';
 
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
@@ -600,6 +601,74 @@ describe('事件类型选项目录（前后端一致性反证）', () => {
       expect(await screen.findByText('Executor online (executor.online)')).toBeTruthy();
     } finally {
       await i18n.changeLanguage('zh');
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：订阅弹窗的 confirmLoading 来自
+ * `createMut.isPending`，要到 `await validateFields()` 之后才置位 ⇒ 校验在途连点会
+ * 各建一个订阅（且一次性 secret 回显会被触发两次）。挂起 validateFields 模拟同帧双击。
+ * 控制组：首次 create 故意失败（onSuccess 不执行 ⇒ Modal 不关闭），同一实例再提交，
+ * 证明外层 try/finally 已在提前 return / 失败路径释放锁。
+ */
+describe('事件订阅提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<{
+      resolve: (v: unknown) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  const values = {
+    url: 'https://ci.example.com/hooks',
+    eventTypes: ['execution.failed'],
+    enabled: true,
+  };
+
+  it('挂起 validateFields → 连点两次只放行一次校验；校验失败提前 return 后解锁可再提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mocked.create.mockResolvedValue({
+      subscription: subRow({ id: 'e2222222-2222-4222-8222-222222222222' }),
+      generatedSecret: 'a'.repeat(64),
+    });
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByTestId('sub-create'));
+
+      // 两次点击都落在校验在途窗口：confirmLoading={createMut.isPending} 此刻仍为 false
+      fireEvent.click(screen.getByText('创 建'));
+      fireEvent.click(screen.getByText('创 建'));
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      // 放行校验但以表单校验错误 reject ⇒ handleOk 提前 return（不发 create），
+      // Modal 保持打开（onSuccess 未调用）⇒ 控制组复用同一实例验证 finally 解锁。
+      const validationError = { errorFields: [{ name: ['url'], errors: ['invalid'] }] };
+      await act(async () => {
+        pending.splice(0).forEach((p) => p.reject(validationError));
+      });
+      expect(mocked.create).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText('创 建'));
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      await act(async () => {
+        pending.splice(0).forEach((p) => p.resolve(values));
+      });
+      await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(1));
+    } finally {
+      spy.mockRestore();
     }
   });
 });

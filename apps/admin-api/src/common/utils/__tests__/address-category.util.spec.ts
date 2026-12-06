@@ -190,8 +190,23 @@ describe("独立锚定：契约的 allowedUnderPrivateNetwork 字段 ⇒ webhook
 
   it("每个契约示例地址的放行结论 = f(契约类别的 allowedUnderPrivateNetwork)", () => {
     const mismatches: string[] = [];
+    // 形态解析规则类（ipv4Mapped / ipv4Compatible / nat64 / sixtofour）：契约
+    // **刻意不写** `allowedUnderPrivateNetwork`（protocol.json 各类 `$comment` 明确
+    // 「一个布尔表达不了同一形态内不同例子的结论差异」）——它们是「按内嵌 IPv4
+    // 判定」的解析规则，不是独立的受限类别。⇒ 本条按**类别级布尔**推导的断言
+    // 对它们不适用；其期望改由下方「内嵌 IPv4 折叠等价」逐条核对（与契约
+    // description 的「内嵌公网 ⇒ 恒放行 / 内嵌受限 ⇒ 那一类」逐字一致）。
+    // 历史缺陷：本条原先只跳 ipv4Mapped，把另外三类**缺省字段**误读成 `false`
+    // （= 恒拒），于是内嵌公网样本 ::0808:0808 / 64:ff9b::0808:0808 /
+    // 2002:0808:808:: 被误判为「期望拒」。那不是实现放宽，是期望口径错。
+    const FORM_RULE_CATEGORIES = new Set([
+      "ipv4Mapped",
+      "ipv4Compatible",
+      "nat64",
+      "sixtofour",
+    ]);
     for (const [cls, def] of Object.entries(networkPolicy.addresses)) {
-      if (cls === "ipv4Mapped") continue;
+      if (FORM_RULE_CATEGORIES.has(cls)) continue;
       const expected = def.allowedUnderPrivateNetwork === true;
       for (const example of def.examples ?? []) {
         if (isIP(example) === 0) continue;
@@ -205,6 +220,27 @@ describe("独立锚定：契约的 allowedUnderPrivateNetwork 字段 ⇒ webhook
         if (allowed !== (expected || cls === "public")) {
           mismatches.push(
             `${cls} ${example}: 期望 ${expected}，实测 ${allowed}`,
+          );
+        }
+      }
+    }
+    // 形态解析规则类：期望 = 「完全按内嵌 IPv4 判定」——折叠后的内嵌 IPv4
+    // 分类必须与形态地址本身的分类逐条相同（内嵌公网 ⇒ public 放行；内嵌
+    // loopback / privateIPv4 / linkLocal ⇒ 对应受限类拒）。逐条核对，避免把
+    // 「跳过类别级断言」误当成「放弃覆盖」——受限内嵌样本仍必须被拒。
+    for (const cls of FORM_RULE_CATEGORIES) {
+      for (const example of networkPolicy.addresses[cls]?.examples ?? []) {
+        if (isIP(example) === 0) continue;
+        const embedded = normalizeIpLiteral(example, TABLES);
+        if (isIP(embedded) !== 4) {
+          mismatches.push(`${cls} ${example}: 折叠后不是 IPv4（${embedded}）`);
+          continue;
+        }
+        const got = classifyAddress(example, TABLES).category;
+        const want = classifyAddress(embedded, TABLES).category;
+        if (got !== want) {
+          mismatches.push(
+            `${cls} ${example}: 期望(内嵌 ${embedded}) ${want}，实测 ${got}`,
           );
         }
       }
@@ -796,6 +832,11 @@ describe("P1 · NAT64 / 6to4 内嵌 IPv4 折叠（SSRF 反证）", () => {
     );
     expect(normalizeIpLiteral("::7f00:1", TABLES)).toBe("127.0.0.1");
     expect(classifyAddress("::7f00:1", TABLES).category).toBe("loopback");
+    // ipv4Compatible 内嵌公网 ::0808:0808 ⇒ 8.8.8.8 ⇒ public 放行
+    // （契约 description 逐字：「内嵌 8.8.8.8 ⇒ 公网，恒放行」；与上方 NAT64 /
+    // 6to4 的内嵌公网样本同档）——正是本轮被误判成「期望拒」的那条。
+    expect(normalizeIpLiteral("::0808:0808", TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress("::0808:0808", TABLES).category).toBe("public");
   });
 });
 

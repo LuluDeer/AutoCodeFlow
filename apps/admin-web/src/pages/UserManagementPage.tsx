@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Table,
   Button,
   Space,
@@ -323,28 +323,35 @@ export default function UserManagementPage() {
     [createForm],
   );
 
-  const handleCreateSubmit = useCallback(() => {
-    // UI-15：validateFields 的 rejection 必须有消费方——校验失败由 Form 自带
-    // 红字呈现（isFormValidationError 分支静默），其余异常兜底 toast，
-    // 消除 QA-03 记录的 unhandled rejection 前科。
-    createForm
-      .validateFields()
-      .then((values) => {
-        if (editing) {
-          const dto: UpdateUserDto = {
-            username: values.username,
-            email: values.email,
-            role: values.role,
-          };
-          updateMutation.mutate({ id: editing.id, dto });
-        } else {
-          createMutation.mutate(values as CreateUserDto);
-        }
-      })
-      .catch((err: unknown) => {
-        if (isFormValidationError(err)) return;
-        showApiError(err, t('users.submitFail'));
-      });
+  // FORM-IDEM：校验 await 窗口用同步 ref 挡连点（finally 释放，覆盖提前 return）。
+  const createSubmitLockRef = useRef(false);
+  const handleCreateSubmit = useCallback(async () => {
+    if (createSubmitLockRef.current) return;
+    createSubmitLockRef.current = true;
+    try {
+      // UI-15：validateFields 的 rejection 有消费方——校验失败由 Form 红字呈现
+      // （isFormValidationError 静默），其余异常兜底 toast，消除 unhandled rejection。
+      await createForm
+        .validateFields()
+        .then((values) => {
+          if (editing) {
+            const dto: UpdateUserDto = {
+              username: values.username,
+              email: values.email,
+              role: values.role,
+            };
+            updateMutation.mutate({ id: editing.id, dto });
+          } else {
+            createMutation.mutate(values as CreateUserDto);
+          }
+        })
+        .catch((err: unknown) => {
+          if (isFormValidationError(err)) return;
+          showApiError(err, t('users.submitFail'));
+        });
+    } finally {
+      createSubmitLockRef.current = false;
+    }
   }, [createForm, editing, createMutation, updateMutation, t]);
 
   const handleResetPwd = useCallback(
