@@ -1718,6 +1718,16 @@
 - **验证终态**：guard 146/146；admin-web 503 files/3919 passed；烟测 exit 0。
 - 本轮未收口（进 Round 173）：blob 60s revoke/window.open 仍 await 后；本地 develop 未 push。
 
+### Round 175 — 2026-12-06（releases 分页上限 + MCP 文案 + 表单幂等）
+
+- 输入：3 个并行 agent（分页上限 / MCP 错误 / 表单幂等）。
+  - `audit-page-bounds`：CLI 可透传 page=99999 致深 OFFSET → ListReleasesQueryDto.page 补 @Max(10000)（5 passed）。
+  - `audit-mcp-errors`：2 处模糊错误文案补可操作建议（416 passed，错误码语义不变）。
+  - `audit-form-idempotency`：AppDeployment deploy/apply + AiProviders save 校验窗口双击 → submitLockRef（8 passed 反证）。
+- 集成：size 重签 tools.test.ts 2436→2446、STC-101 2429→2456、lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 503 files/3921 passed；mcp 416 passed；烟测 exit 0。
+- 本轮未收口（进 Round 175）：前端深链 page>10000；settings 校验窗口；MCP 文案守卫不核质量；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

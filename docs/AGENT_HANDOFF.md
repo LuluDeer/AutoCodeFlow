@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 155 轮 · releases 分页上限 + MCP 文案 + 表单幂等）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 分页上限审计 | `audit-page-bounds`：抽查 8 处，**1 真实可达缺陷** —— `ListReleasesQueryDto.page` 原仅 `@Min(1)` 无上限，CLI `acf app releases --page 99999` 可透传 ⇒ 深 OFFSET 全表 COUNT；补 `@Max(10000)` + ApiProperty maximum + 反证（5 passed，10001/99999⇒400），对齐 pagination NETOPT-3④ | app-release.dto.ts + 新 spec |
+| MCP 错误提示审计 | `audit-mcp-errors`：11 工具/错误面，9 清晰、**2 模糊** —— `deploy_app` unknown app 未说 appName 需精确匹配+未指 list_applications；`get_execution` 空载荷未点名 executionId/下一步；补可操作文案但**错误码语义不变**（4 处断言，416 passed） | deployment-deploy.ts + task-execution.ts + tools.test.ts |
+| 表单提交幂等审计 | `audit-form-idempotency`：8 表单，**2 真实重复提交**（校验 await 窗口内按钮尚无 loading）—— AppDeployment deploy/apply、AiProviders save；用仓内既有 `submitLockRef` 纪律加同步锁+finally（8 passed，反证回退源码即红） | AppDeploymentPage + AiProvidersSettings + 2 spec |
+
+**集成（lead 亲自处理）**
+- size 重签 tools.test.ts 2436→2446（MCP 反证 +10 行）；STC-101 specLine 2429→2456。
+- lint:api 一处 prettier（新 spec）→ `eslint --fix`，5 passed 复绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **503 files / 3,921 passed / 1 skipped**；test:mcp **416 passed**；19×2 烟测 exit 0；size/STC/mcp-error/api-error 全绿。
+- 3 agent 均发现真实缺陷并修复，无零改动。
+
+**没做/留给下一轮**
+- 前端深链 `?page=99999`（TaskList/Executions/Projects 等）仍只校验 >0 会拿 400；`exec-page-clamp` total>200000 时页数超 10000；workbench/dead-letters DTO page 无上限但 CLI/MCP 不可达。
+- settings/index.tsx 的 EditModal/AI 配置是同型校验窗口缺口（未修）；handleApprove/Cancel 无显式同步锁。
+- MCP `check:mcp-error-hints` 不核文案质量（单测兜底）；api.ts 非已知码无 retryable 标签。
+- 本地 `develop` 领先 `origin/develop` **294 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 153 轮 · SOPS 弹窗拦截 + 字段长度对齐 + CI 缓存审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
