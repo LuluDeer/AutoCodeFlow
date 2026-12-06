@@ -42,6 +42,17 @@ import { CONTROL_CHARS_RE } from '../../utils/control-chars';
 
 const { Text } = Typography;
 
+/**
+ * 依赖声明条目的前端硬上限——镜像后端 `CreateTaskDto.requirements` 的
+ * `@ArrayMaxSize(50)`（`apps/admin-api/src/modules/task/dto/create-task.dto.ts`）。
+ *
+ * 本控件是 `mode="tags"`（任意键打标签），不像 `mode="multiple"` 受选项数
+ * 天然约束：用户可连敲 51 条依赖，此前一路透传到后端吃裸 400。用 antd
+ * Select 的 `maxCount` 在控件层挡住第 51 条，前后端口径一致；常量导出供
+ * 契约反证测试直接比对后端上限。
+ */
+export const TASK_REQUIREMENTS_MAX_COUNT = 50;
+
 export default function TaskFormBasicSection({
   form,
   isEdit,
@@ -275,6 +286,7 @@ export default function TaskFormBasicSection({
             open={false}
             suffix={null}
             tokenSeparators={[]}
+            maxCount={TASK_REQUIREMENTS_MAX_COUNT}
           />
         </Form.Item>
 

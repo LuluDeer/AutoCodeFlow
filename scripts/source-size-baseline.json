@@ -791,13 +791,13 @@
     "apps/admin-web/src/components/task-form/TaskFormBasicSection.tsx": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 326,
-      "why": "2026-11-04 实测 functionLines=352 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-05 R80 C0 判据收敛重签 325→326（+1 import 行，内联正则改复用本地 util）；回滚：删该 import 并恢复内联正则 ⇒ 325。】",
+      "maxLines": 328,
+      "why": "2026-11-04 实测 functionLines=352 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-12-05 R80 C0 判据收敛重签 325→326（+1 import 行，内联正则改复用本地 util）；回滚：删该 import 并恢复内联正则 ⇒ 325。】 | 【2026-12-06 R127 requirements maxCount=50 前端上限镜像重签 nonCommentLines 326→328、functionLines 352→353、exports 1→2（新增导出 TASK_REQUIREMENTS_MAX_COUNT）；回滚值 326/352/1。】",
       "ceiling": {
-        "nonCommentLines": 326,
-        "functionLines": 352,
+        "nonCommentLines": 328,
+        "functionLines": 353,
         "ctorParams": 0,
-        "exports": 1,
+        "exports": 2,
         "branchDensity": 8.3
       },
       "firstRun": {

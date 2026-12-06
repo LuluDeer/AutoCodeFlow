@@ -30,7 +30,7 @@ import {
 } from './store';
 // TOAST-01：把 App 上下文的 message 实例注册给 utils/toast（静态 message
 // 不吃主题的收口，见 toast.ts 头注释）
-import { registerMessageApi } from '../utils/toast';
+import { registerMessageApi, unregisterMessageApi } from '../utils/toast';
 // MODAL-01：同理把 App 上下文的 modal 实例注册给 utils/modal（静态
 // Modal.confirm 不吃主题/locale，见 modal.ts 头注释）
 import { registerModalApi } from '../utils/modal';
@@ -207,6 +207,10 @@ function MessageApiBridge(): null {
   const { message } = App.useApp();
   useEffect(() => {
     registerMessageApi(message);
+    // 卸载即撤销：否则根级 ErrorBoundary 接住渲染错误、<App> 整树卸载后，
+    // appApi 仍指向已失效的 hook 实例（holderRef=null → antd no-op），
+    // ErrorFallback 的复制失败提示与迟到的请求错误 toast 会全部静默。
+    return () => unregisterMessageApi(message);
   }, [message]);
   return null;
 }
