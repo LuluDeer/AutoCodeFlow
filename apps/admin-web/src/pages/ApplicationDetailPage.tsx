@@ -603,7 +603,13 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
     });
   }, [app, form]);
 
+  // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各发一次
+  // update（真机即重复 PATCH / 版本号冲突）。同步 ref 在入口判定，finally 覆盖
+  // 校验失败提前 return 等所有出口；loading 语义与错误提示不变。
+  const settingsSubmitLockRef = useRef(false);
   const handleSave = async () => {
+    if (settingsSubmitLockRef.current) return;
+    settingsSubmitLockRef.current = true;
     try {
       const values = await form.validateFields();
       setSaving(true);
@@ -620,7 +626,10 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
       // 去重，与 client.ts 拦截器的全局 toast 连弹两条；二是把后端给出的具体
       // 拒因（如版本号冲突 409）吞成一句"保存失败"。
       showApiError(err, t('appDetail.settings.saveFail'));
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+      settingsSubmitLockRef.current = false;
+    }
   };
 
   return (

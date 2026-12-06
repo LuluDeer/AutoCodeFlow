@@ -331,7 +331,13 @@ export default function ApplicationListPage() {
   };
 
   // MUTEX-01：内联建组——建组成功后自动选中新组，用户无需再翻下拉。
+  // FORM-IDEM：groupSaving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个
+  // 互斥组（真机即重复组 + 唯一名冲突）。同步 ref 在入口判定（state 批处理挡不住
+  // 同帧连点），复用既有 finally 释放；loading 语义与错误提示不变。
+  const groupSubmitLockRef = useRef(false);
   const handleGroupSave = async () => {
+    if (groupSubmitLockRef.current) return;
+    groupSubmitLockRef.current = true;
     try {
       const values = await groupForm.validateFields();
       setGroupSaving(true);
@@ -352,6 +358,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.mutexGroup.saveFail'));
     } finally {
       setGroupSaving(false);
+      groupSubmitLockRef.current = false;
     }
   };
 
