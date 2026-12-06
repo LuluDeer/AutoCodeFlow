@@ -1750,7 +1750,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2429,
+      "specLine": 2456,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -1760,7 +1760,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。"
+      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。 【2026-12-06 R109 MCP 错误文案反证插行 2429→2456，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-102",

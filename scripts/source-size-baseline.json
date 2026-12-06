@@ -1779,10 +1779,10 @@
     "packages/mcp-server/src/__tests__/tools.test.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 2436,
-      "why": "【R50 重签：2244→2275（+31）】list_dead_letters 截断信号两条用例（501>2→truncated=true、config 失败→null 降级）；删除即失去反证。 | 【R43 重签：2221→2244（+23 非注释行）】MCP sop_get slug 分支测试（slug 编码路径、二选一双红）+ sop_assignments_pending 尾部 ? 断言随 R40 路径形态修正；删除即失去反证。函数体/密度未变。 | 【R40 重签：2181→2221（+40 非注释行）】MCP sop_assignments_pending 分页用例：验证 offset/limit 分页、truncated/pendingTotal 报告，删除即失去反证。函数体/密度未变。 | 2026-11-04 实测 nonCommentLines=2181 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】新增 6 个高杠杆 MCP 工具（create_task/delete_task/list_artifacts/send_agent_message/cancel_agent_session/decide_agent_approval）的注册与 schema 保真回归用例，nonCommentLines 2275→2436；测试文件，不改生产密度/函数体。",
+      "maxLines": 2446,
+      "why": "【R50 重签：2244→2275（+31）】list_dead_letters 截断信号两条用例（501>2→truncated=true、config 失败→null 降级）；删除即失去反证。 | 【R43 重签：2221→2244（+23 非注释行）】MCP sop_get slug 分支测试（slug 编码路径、二选一双红）+ sop_assignments_pending 尾部 ? 断言随 R40 路径形态修正；删除即失去反证。函数体/密度未变。 | 【R40 重签：2181→2221（+40 非注释行）】MCP sop_assignments_pending 分页用例：验证 offset/limit 分页、truncated/pendingTotal 报告，删除即失去反证。函数体/密度未变。 | 2026-11-04 实测 nonCommentLines=2181 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-27 空降大改造轮重签】新增 6 个高杠杆 MCP 工具（create_task/delete_task/list_artifacts/send_agent_message/cancel_agent_session/decide_agent_approval）的注册与 schema 保真回归用例，nonCommentLines 2275→2436；测试文件，不改生产密度/函数体。 | 【2026-12-06 R109 MCP 错误文案反证 +10 行重签 2436→2446；回滚值 2436。】",
       "ceiling": {
-        "nonCommentLines": 2436,
+        "nonCommentLines": 2446,
         "functionLines": 25,
         "ctorParams": 0,
         "exports": 0,

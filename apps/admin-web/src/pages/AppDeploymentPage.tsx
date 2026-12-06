@@ -161,6 +161,11 @@ export default function AppDeploymentPage({
   const [loadError, setLoadError] = useState<unknown>(null); // UI-16：列表加载失败的错误态（页内呈现 + 重试入口，替代纯 toast）
   const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  // FORM-IDEM-01：confirmLoading={deploying} 只在 `await deployForm.validateFields()`
+  // 之后才置位；校验在途那一帧按钮尚无 loading，快速连点会各自走到
+  // deploymentsApi.deploy/apply（与 TaskFormPage UIUX-F-43 同款缺口）。同步 ref
+  // 锁在入口判定——React state 异步批处理挡不住同一帧内的连点。
+  const deploySubmitLockRef = useRef(false);
   const [upgradingAll, setUpgradingAll] = useState(false);
   const [rolloutModalOpen, setRolloutModalOpen] = useState(false); // P1-9：全部升级的灰度策略选择（Popconfirm 装不下 Radio，改 Modal）
   const [rolloutStrategy, setRolloutStrategy] = useState<'full' | 'canary'>('full');
@@ -298,6 +303,8 @@ export default function AppDeploymentPage({
   }, [deployments, fetchDeployments]);
 
   const handleDeploy = async () => {
+    if (deploySubmitLockRef.current) return;
+    deploySubmitLockRef.current = true;
     try {
       const values = await deployForm.validateFields();
       setDeploying(true);
@@ -316,12 +323,15 @@ export default function AppDeploymentPage({
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.deployFail'));
     } finally {
+      deploySubmitLockRef.current = false;
       setDeploying(false);
     }
   };
 
   // Round5 DF：申请部署到他人设备——后端强制冻结为待审批行，不 push。
   const handleApply = async () => {
+    if (deploySubmitLockRef.current) return;
+    deploySubmitLockRef.current = true;
     try {
       const values = await deployForm.validateFields();
       const executorId: string | undefined = values.executorId || values.executorIdManual || undefined;
@@ -342,6 +352,7 @@ export default function AppDeploymentPage({
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.applyFail'));
     } finally {
+      deploySubmitLockRef.current = false;
       setDeploying(false);
     }
   };

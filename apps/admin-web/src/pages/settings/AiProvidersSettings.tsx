@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -52,6 +52,11 @@ export default function AiProvidersSettings() {
   const [data, setData] = useState<AiProviderAdminView | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // FORM-IDEM-02：Modal 的 confirmLoading={saving} 要到 `await validateFields()`
+  // 之后才置位；校验在途那一帧 OK 按钮仍可点，连续两次会各发一次 saveProvider。
+  // 同步 ref 锁覆盖这个窗口（React state 批处理挡不住同一帧连点），与
+  // TaskFormPage 的 submitLockRef 同款纪律。
+  const saveLockRef = useRef(false);
   const [editing, setEditing] = useState<Partial<SaveAiProviderPayload> | null>(null);
   const [form] = Form.useForm<SaveAiProviderPayload>();
   /**
@@ -95,28 +100,34 @@ export default function AiProvidersSettings() {
   };
 
   const save = async () => {
-    // 表单校验的 reject 不是「请求错误」——它带 errorFields，且 antd 会自行在
-    // 表单上标红。此前 `validateFields()` 裸 await（reject 逃出 try/catch）⇒
-    // 校验失败变成**浮空 rejection**（仓内 [ACF][unhandledRejection] 上报器会记它）。
-    // 处置与全仓既有写法一致（TaskFormPage:620 / TaskDetailPage:347 /
-    // settings/index.tsx:655）：校验错误**静默返回**（错误已在表单上可见），
-    // 只有真实请求错误才走 showApiError。
-    let values: SaveAiProviderPayload;
+    if (saveLockRef.current) return;
+    saveLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch (err) {
-      if (isFormValidationError(err)) return;
-      throw err;
-    }
-    setSaving(true);
-    try {
-      setData(await aiApi.saveProvider(values));
-      message.success(t('aiProviders.saved'));
-      setEditing(null);
-    } catch (err) {
-      showApiError(err);
+      // 表单校验的 reject 不是「请求错误」——它带 errorFields，且 antd 会自行在
+      // 表单上标红。此前 `validateFields()` 裸 await（reject 逃出 try/catch）⇒
+      // 校验失败变成**浮空 rejection**（仓内 [ACF][unhandledRejection] 上报器会记它）。
+      // 处置与全仓既有写法一致（TaskFormPage:620 / TaskDetailPage:347 /
+      // settings/index.tsx:655）：校验错误**静默返回**（错误已在表单上可见），
+      // 只有真实请求错误才走 showApiError。
+      let values: SaveAiProviderPayload;
+      try {
+        values = await form.validateFields();
+      } catch (err) {
+        if (isFormValidationError(err)) return;
+        throw err;
+      }
+      setSaving(true);
+      try {
+        setData(await aiApi.saveProvider(values));
+        message.success(t('aiProviders.saved'));
+        setEditing(null);
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setSaving(false);
+      }
     } finally {
-      setSaving(false);
+      saveLockRef.current = false;
     }
   };
 

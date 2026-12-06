@@ -225,7 +225,9 @@ export function registerDeploymentDeployTools(
       const app = rows.find((a) => a?.name === appName);
       if (!app?.id) {
         return JSON_ERROR({
-          error: `Application "${appName}" not found`,
+          error:
+            `Application "${appName}" not found — appName must exactly match a registered application name; ` +
+            "list the exact names with list_applications and retry",
           available: rows.map((a) => a?.name).filter(Boolean),
         });
       }
