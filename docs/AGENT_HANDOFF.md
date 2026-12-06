@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 221 轮 · aria-live 3 处收敛 + 排序/配置审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| aria-live 剩余收敛 | `fix-aria-live-rest`：前轮 6 处残留挑 3 —— BatchActionBar 批量按钮、ExecutionsPage 全量导出、WorkbenchShell 流 chip → 视觉隐藏 role=status aria-live=polite 播报区 + aria-busy（文案与可见/既有 locale 同源，无新 key）；48 passed 反证含**防刷屏**（同态 rerender 文本节点不变）；踩坑：antd 静态 confirm holder 离场 modal 跨用例残留抢点击 → 测试顺序调整。剩 3 处 | 3 组件 + 3 spec |
+| 表格排序稳定性审计 | `audit-table-sort`：抽查 5 表格，全一致 —— TaskList 已删本地 sorter（cursor+sortBy 400 契约登记 D6）、其余是客户端分页下对全量 dataSource 本地排序（不误导）、截断均有可见 Alert；零改动 | 无（40 passed） |
+| 配置变更审计完整性 | `audit-config-audit-coverage`：抽查 8 配置写路径（upsert/batchUpsert/remove/rollback×2/token/secret），action 全已登记、detail 只元数据无值无 secret 明文、精确键集合 spec 钉死契约；零改动 | 无（70 passed） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **511 files / 4,050 passed / 1 skipped**；aria 48 passed；19×2 烟测 exit 0；size/STC/lint:web/audit-actions-doc 全绿。
+- 3 agent 中 1 个修复真实播报缺失、2 个全面审计零改动。
+
+**没做/留给下一轮**
+- aria-live 剩 3 处：AgentSessionsPage.exportTranscript（maxLines=1024 仅 4 行余量，播报区需 15 行，需等价压缩或外提才安全）、AppDeploymentPage 部署状态（轮询刷屏风险需先定播报口径）、liveBannerModel 恢复实时（需核实播报通道）。
+- 排序残留：ApplicationList 500 上限/Executor listLimit 截断的「已加载子集内全局排序」非 DB 全量（有 Alert 明示）；D6 cursor+sortBy 契约冲突未决。
+- 配置审计残留：config.md:72 文档过期（仍写不写审计表）；R83 口径 userId 恒 null；batchUpsert 事务回滚后审计行可能已持久化（静态分析）。
+- 本地 `develop` 领先 `origin/develop` **364 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 219 轮 · AI provider 并发锁 + aria-live + 死信分页）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

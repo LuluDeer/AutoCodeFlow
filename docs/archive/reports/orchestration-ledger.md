@@ -2037,6 +2037,15 @@
 - **验证终态**：guard 146/146；admin-web 511 files/4047 passed；烟测 exit 0。
 - 本轮未收口（进 Round 239）：advisory lock 连接池死锁边界；6 处 aria-live 残留；本地 develop 未 push。
 
+### Round 241 — 2026-12-06（aria-live 3 处收敛 + 排序/配置审计）
+
+- 输入：3 个并行 agent（aria-live / 表格排序 / 配置审计）。
+  - `fix-aria-live-rest`：批量按钮/全量导出/流 chip 补 role=status+aria-busy（48 passed 防刷屏），剩 3 处。
+  - `audit-table-sort`：5 表格排序一致零改动（40 passed）。
+  - `audit-config-audit-coverage`：8 配置写路径审计完整零改动（70 passed）。
+- **验证终态**：guard 146/146；admin-web 511 files/4050 passed；烟测 exit 0。
+- 本轮未收口（进 Round 241）：aria-live 剩 3 处（size 余量/刷屏口径）；D6 排序契约；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
