@@ -20,6 +20,7 @@ import {
 import { DEFAULT_PROJECT_ID } from "../project/project.entity";
 import { ExecutionReport } from "../metrics/entities/execution-report.entity";
 import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
 // NETOPT-3⑤：LIKE 元字符转义（getAllExecutions 的 taskName/executorAddress
 // 两个 ILIKE 必须走它，否则 `_`/`%` 被当通配符、搜索结果静默变宽）。
 import { escapeLikePattern } from "../audit/audit.service";
@@ -125,6 +126,34 @@ function applyExecutionStatusToQueryBuilder(
     qb.andWhere("e.status = :status", { status: statuses[0] });
   else if (statuses.length > 1)
     qb.andWhere("e.status IN (:...statuses)", { statuses });
+}
+
+/**
+ * 时间窗一致性闸：startTime <= endTime（闭区间，与 audit / capability-activation
+ * 同款 400 语义）。
+ *
+ * 修复前 startTime>endTime 会生成 `e.createdAt >= late AND e.createdAt <= early`
+ * 这种永假谓词，`getAllExecutions` / `getAllExecutionsByKeyset` /
+ * `streamExecutionsCsv` 三条共用 applyAllExecutionsFilters 的路径**静默回空**，
+ * 用户会把「时间写反」误读成「这段没有执行记录」。这里在共享装配点 fail-closed
+ * 抛 VALIDATION_FAILED(400)，让调用方在任何查库动作之前就退出。
+ *
+ * 比较口径与下游逐字一致：ISO 8601 串解析成 UTC 瞬时再比毫秒数；非法串解析出
+ * Invalid Date（NaN）时不在此报错（DTO 的 @IsISO8601 已拦，内部直调保持原有
+ * 下游语义）。startTime==endTime 是合法的闭区间同一时刻，不误报。
+ */
+function assertValidExecutionWindow(
+  startTime?: string,
+  endTime?: string,
+): void {
+  if (!startTime || !endTime) return;
+  const fromMs = new Date(startTime).getTime();
+  const toMs = new Date(endTime).getTime();
+  if (!Number.isNaN(fromMs) && !Number.isNaN(toMs) && fromMs > toMs) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "startTime 不能晚于 endTime",
+    });
+  }
 }
 
 /**
@@ -548,6 +577,11 @@ export class ExecutionRead {
     write: (chunk: string) => Promise<void>,
     options: { limit?: number; signal?: AbortSignal } = {},
   ): Promise<{ rows: number; truncated: boolean }> {
+    // 表头一旦写出，响应就已提交，那时再抛 400 客户端只会拿到 200 + 半截 CSV。
+    // 故流式路径在写第一行之前**先复用同一把闸**（与下面共享装配点的校验同口径，
+    // 只是提前到响应提交前；重复校验幂等且无副作用）。
+    assertValidExecutionWindow(filters?.startTime, filters?.endTime);
+
     const cap = EXECUTION_EXPORT_ROW_CAP;
     const requested = options.limit;
     // 只允许调小（契约见 ExportExecutionsQueryDto.limit）：>硬顶一律归一，
@@ -642,6 +676,10 @@ export class ExecutionRead {
       triggerType?: string;
     },
   ): void {
+    // 三条路径共用的唯一装配点：先过时间窗一致性闸，倒挂区间直接 400，
+    // 后面的 andWhere / 查库一律不发生。
+    assertValidExecutionWindow(p.startTime, p.endTime);
+
     // R281：status 接受逗号分隔多值（见 applyExecutionStatusToQueryBuilder）。
     // 本处是 `getAllExecutions`/`getAllExecutionsByKeyset`/`streamExecutionsCsv`
     // **三条路径共用**的唯一装配，改这里即三入口同时生效。
