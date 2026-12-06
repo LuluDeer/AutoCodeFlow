@@ -157,6 +157,8 @@ export default function AppDeploymentPage({
   const [pickerExecutors, setPickerExecutors] = useState<ExecutorPickerItem[]>([]); // {id,appName,address} 子集后，本页**不再拉 list() 全列**——首屏双请求归一。
   // picker 超限状态（truncated=true 时非 null）——下拉内必须渲染显式告警。
   const [pickerTruncated, setPickerTruncated] = useState<{ total: number; limit: number } | null>(null);
+  // 执行器 picker 是下拉/名字解析的辅助读面：它失败只让候选空态，主列表照常渲染。
+  const [pickerError, setPickerError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null); // UI-16：列表加载失败的错误态（页内呈现 + 重试入口，替代纯 toast）
   const [deployModalOpen, setDeployModalOpen] = useState(false);
@@ -225,19 +227,25 @@ export default function AppDeploymentPage({
     const seq = ++fetchSeq.current;
     const loadSeq = ++loadingSeq.current;
     setLoading(true);
+    setPickerError(null);
+    let pickerFailed: unknown = null;
     try {
-      // 执行器侧只走 picker() 轻读面：部署下拉候选、占用判断与 useExecutorNames
-      // 的部署行可读名解析都吃这份 6 列数据（list() 全列已不再请求）。
+      // 执行器 picker 只服务下拉候选/名字解析：单点失败降级为空候选，
+      // 主列表（本页核心数据）必须照常渲染，绝不被这一路连带打成整页错误。
       const [deps, picker] = await Promise.all([
         deploymentsApi.list(applicationId, page),
-        executorsApi.picker(),
+        Promise.resolve(executorsApi.picker()).catch((error: unknown) => {
+          pickerFailed = error;
+          return { items: [], total: 0, truncated: false, limit: 0 } as Awaited<ReturnType<typeof executorsApi.picker>>;
+        }),
       ]);
       if (seq !== fetchSeq.current) return; // 已有更新的请求/卸载，丢弃过期响应
       setDeployments(deps.items ?? deps.data ?? []);
       setTotal(deps.total);
       setPickerExecutors(picker.items);
       setPickerTruncated(picker.truncated ? { total: picker.total, limit: picker.limit } : null);
-      // UI-16：加载成功后清除上一次的页内错误态
+      // UI-16：主列表加载成功即清错；picker 的失败留在独立错误位呈现。
+      setPickerError(pickerFailed);
       setLoadError(null);
     } catch (err: unknown) {
       if (seq !== fetchSeq.current) return;
@@ -868,7 +876,8 @@ export default function AppDeploymentPage({
         </Space>
       </div>
 
-      {onlineExecutors.length === 0 && (
+      {/* picker 读失败时「无可用执行器」是谎言（机器可能有，只是没拉到）——让位给下方错误态 */}
+      {onlineExecutors.length === 0 && !pickerError && (
         <Alert
           type="warning"
           title={t('appDeploy.alert.noExecutorTitle')}
@@ -888,6 +897,14 @@ export default function AppDeploymentPage({
               ? t('appDeploy.alert.pendingApprovalAdmin', { count: pendingApprovalCount })
               : t('appDeploy.alert.pendingApprovalOwner')
           }
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+
+      {pickerError ? (
+        <StateError
+          error={pickerError}
+          onRetry={() => void fetchAll()}
           style={{ marginBottom: 16 }}
         />
       ) : null}

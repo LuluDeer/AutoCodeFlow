@@ -251,6 +251,36 @@ describe("AuditService", () => {
       );
     });
 
+    // 反证：修复前 startTime>endTime 生成 `>= late AND <= early` 永假谓词，
+    // findAll 静默回空页——用户会把「时间写反」误读成「这段没有审计日志」。
+    it("startTime>endTime → 400 VALIDATION_FAILED，不查库（反证：修复前静默空结果）", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+
+      const err = await service
+        .findAll({
+          startTime: "2026-02-15T00:00:00.000Z",
+          endTime: "2026-02-01T00:00:00.000Z",
+        })
+        .catch((e: unknown) => e);
+      expect((err as { errorCode: string }).errorCode).toBe(
+        "VALIDATION_FAILED",
+      );
+      expect((err as { getStatus(): number }).getStatus()).toBe(400);
+      // QueryBuilder 在共享装配之前构造，但任何真实查询都不得发起。
+      expect(qbMock.getMany).not.toHaveBeenCalled();
+      expect(qbMock.clone).not.toHaveBeenCalled();
+    });
+
+    it("startTime==endTime（闭区间同一时刻）仍合法，不误报 400", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+      const instant = "2026-02-01T00:00:00.000Z";
+      await expect(
+        service.findAll({ startTime: instant, endTime: instant }),
+      ).resolves.toBeDefined();
+    });
+
     it("does not add username/time filters when absent", async () => {
       const qbMock = makeQb();
       (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
@@ -385,6 +415,23 @@ describe("AuditService", () => {
       expect(csv).toContain("id,");
       expect(csv).toContain("action");
       expect(csv).toContain("username");
+    });
+
+    // 反证：startTime>endTime 在 exportCsv 路径同样 400（共享 applyAuditFilters），
+    // 修复前会导出一个只有表头的「空 CSV」，运维会误以为该时段无审计记录。
+    it("startTime>endTime → 400 VALIDATION_FAILED，导出路径同样拒绝", async () => {
+      const qb = makeExportQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qb);
+      const err = await service
+        .exportCsv({
+          startTime: "2026-02-15T00:00:00.000Z",
+          endTime: "2026-02-01T00:00:00.000Z",
+        })
+        .catch((e: unknown) => e);
+      expect((err as { errorCode: string }).errorCode).toBe(
+        "VALIDATION_FAILED",
+      );
+      expect(qb.getRawMany).not.toHaveBeenCalled();
     });
 
     it("serializes a log row correctly", async () => {

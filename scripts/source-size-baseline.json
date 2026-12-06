@@ -865,10 +865,10 @@
       "owner": "guard-smith",
       "review_by": "2026-12-15",
       "maxLines": 919,
-      "why": "2026-11-04 实测 nonCommentLines=919、functionLines=925 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 第十一轮跨用户部署授权】新增属主集合判定（executorsApi.mine）、申请部署到他人设备弹窗与待授权态；纯判据内联于主组件，按实测上调 functionLines 棘轮。",
+      "why": "2026-11-04 实测 nonCommentLines=919、functionLines=925 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 第十一轮跨用户部署授权】新增属主集合判定（executorsApi.mine）、申请部署到他人设备弹窗与待授权态；纯判据内联于主组件，按实测上调 functionLines 棘轮。 | 【2026-12-06 R138 picker 错误隔离 functionLines 933→942；回滚值 933。】",
       "ceiling": {
         "nonCommentLines": 919,
-        "functionLines": 933,
+        "functionLines": 942,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 16.4

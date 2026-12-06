@@ -17,6 +17,8 @@ import {
   decodeNumericKeysetCursor,
   nextNumericKeysetCursor,
 } from "../../common/utils/keyset-cursor.util";
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
 
 /**
  * SEC-10: append-only 语义开关——迁移 1790000000006 给 audit_logs 加了
@@ -669,6 +671,23 @@ export class AuditService {
     options: AuditFilterOptions,
   ): void {
     const { action, resource, resourceId, userId } = options;
+
+    // 时间窗一致性闸：startTime <= endTime（闭区间，与 artifacts.listArtifactRows
+    // 同款 400 语义）。修复前 startTime>endTime 会生成 `createdAt >= late AND
+    // createdAt <= early` 这种永假谓词，findAll / exportCsv / findAllByKeyset 三条
+    // 路径全部**静默返回空结果**，用户会误以为「这个时间段没有审计日志」。
+    // 这里在三条路径共用的唯一装配点 fail-closed，错误可见且不查库。
+    // 比较口径与下游一致：ISO 8601 串解析成 UTC 瞬时再比毫秒数；非法串由 DTO 的
+    // @IsCalendarDate 拦截，这里不额外扩大语义（Invalid Date 不参与比较）。
+    if (options.startTime && options.endTime) {
+      const fromMs = new Date(options.startTime).getTime();
+      const toMs = new Date(options.endTime).getTime();
+      if (!Number.isNaN(fromMs) && !Number.isNaN(toMs) && fromMs > toMs) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: "startTime 不能晚于 endTime",
+        });
+      }
+    }
 
     // ── action：等值快路径（R6）────────────────────────────────────────────
     //
