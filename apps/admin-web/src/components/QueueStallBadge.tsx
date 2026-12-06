@@ -145,7 +145,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
     <Tooltip
       title={[
         state.reason === "paused"
-          ? t("agents.queueStall.pausedHint")
+          ? t("agents.queueStall.pausedHint", { pending: state.pendingJobs })
           : // ⚠️ R211：`workers === 0` **只有在 `workersKnown` 时才是事实**。
             //   不是事实时**不得**说「没有 worker」（那是把回落值当观测结论），
             //   改成「观测不到 worker」—— 措辞差异就是「确有其事」与「不知道」的差异。

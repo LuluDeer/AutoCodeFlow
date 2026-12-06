@@ -130,4 +130,28 @@ describe('R205 · 队列停摆徽标', () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(container.textContent ?? '').toBe('');
   });
+
+  it('⑧ 反证：paused 分支必须把 pending 传给 {{pending}}（漏传 ⇒ 用户看到裸占位符）', () => {
+    // `agents.queueStall.pausedHint` 的 zh/en 词条都含 `{{pending}}`（判据⑤只保证
+    // 两侧占位符一致，不保证调用方真传了）。相邻的 noWorkerHint / workerUnknownHint
+    // 都传了 `{ pending: state.pendingJobs }`，唯独 paused 分支曾漏传 ⇒ i18next
+    // 不替换，直接把「且有 {{pending}} 个任务在等」原文显示给用户。
+    // ⚠️ 同 ⑥：antd Tooltip 内容在测试环境懒挂载，逐字断言不稳定 ⇒ 用源码判据
+    //    钉住「调用点实参」这一唯一稳定可观察形态：修前必红、修后必绿。
+    const zh = readFileSync(
+      join(__dirname, '..', 'locales', 'groups', 'shared.zh.ts'),
+      'utf8',
+    );
+    expect(zh).toMatch(/'agents\.queueStall\.pausedHint':\s*'[^']*\{\{pending\}\}/);
+
+    const src = readFileSync(
+      join(__dirname, '..', 'components', 'QueueStallBadge.tsx'),
+      'utf8',
+    );
+    const call = src.match(
+      /t\(\s*["']agents\.queueStall\.pausedHint["']\s*,\s*\{([^{}]*)\}\s*\)/,
+    );
+    expect(call, 'pausedHint 调用必须带插值 options 对象').not.toBeNull();
+    expect(call?.[1]).toMatch(/\bpending\s*:\s*state\.pendingJobs\b/);
+  });
 });
