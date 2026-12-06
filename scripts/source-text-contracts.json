@@ -1444,14 +1444,15 @@
       "specLine": 110,
       "needle": "const mainSrc = readFileSync(join(__dirname, '..', 'main.tsx'), 'utf8');",
       "reads": [
-        "apps/admin-web/src/main.tsx"
+        "apps/admin-web/src/main.tsx",
+        "apps/admin-web/src/bootstrap-errors.ts"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
+      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 【2026-12-06 R129 bootstrap 提前，spec 新增读取 apps/admin-web/src/bootstrap-errors.ts；补 reads。】"
     },
     {
       "id": "STC-084",
