@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 153 轮 · SOPS 弹窗拦截 + 字段长度对齐 + CI 缓存审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| blob URL 生命周期审计 | `audit-blob-lifecycle`：抽查 11 处，10 合理、**1 真实缺陷** —— `viewMedia` 的 `window.open(url,'_blank','noopener')` 中 `noopener` 让 `window.open` 恒返回 null（MDN），弹窗被拦截时无反馈+URL 挂 60s；改手动 `opener=null` + 拦截即 revoke+`MEDIA_POPUP_BLOCKED` 哨兵（8+59 passed，反证有牙） | api/sops.ts + spec |
+| schema 边界审计 | `audit-schema-bounds`：8 字段边界全一致、零改动（name 255/timeout 0..86400/maxRetry 0..10/pageSize 1..100 等 DTO↔前端↔服务三方对账）；**报告 1 缺口** —— `MaintenanceWindowDto.description` DTO `@MaxLength(200)` 但前端 Input 无 maxLength、openapi 无 maxLength ⇒ 前端放行 300 字后端 400 | 无（lead 集成时修） |
+| CI 缓存键审计 | `audit-ci-cache-keys`：抽查 8 缓存配置全一致、零改动 —— 50 处 cache-dependency-path 全存在、唯一 actions/cache 的 key/restore-keys 前缀匹配、无双缓存；11 上传产物无下载方属人工消费 | 无（actions-pinned/workflow-yaml 绿） |
+
+**集成（lead 亲自处理 agent 报告缺口）**
+- schema 缺口：`TaskFormTriggerSection.tsx` 的 description Input 加 `maxLength={200}` + DTO 的 `@ApiPropertyOptional` 补 `maxLength: 200` → `openapi:export` + `gen:api-types` 重生成（openapi 契约可发现上限，89 passed、api-i18n 2448 节点绿）。
+- lint:api 一处 prettier（DTO 行宽）→ `eslint --fix`，重导出 openapi 无语义变化。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **503 files / 3,919 passed / 1 skipped**；19×2 烟测 exit 0；size/STC/lint:web/api-error/api-i18n/protocol-sync 全绿。
+- 3 agent 中 2 个审计零改动（各报告 1 可修残留）、1 个修复真实可用性缺陷。
+
+**没做/留给下一轮**
+- blob 残留：60s revoke 保持（blob 已在内存、风险低）；`window.open` 仍在 await 后可能拦截（已提示用户，未做同页降级）；opener=null 有极短窗口（自有 blob 无脚本）。
+- schema 其它字段一致；CI 多 lockfile 共 key 轻微低效（非缺陷）。
+- 本地 `develop` 领先 `origin/develop` **291 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 151 轮 · 下载文件名净化 + API 文档 TOC）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

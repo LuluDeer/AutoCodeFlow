@@ -1708,6 +1708,16 @@
 - **验证终态**：guard 146/146；admin-web 503 files/3917 passed；烟测 exit 0。
 - 本轮未收口（进 Round 171）：sops 延迟 revoke；TOC 锚点拼写不校；deploy whitelistStartEnv；本地 develop 未 push。
 
+### Round 173 — 2026-12-06（SOPS 弹窗拦截 + 字段长度对齐 + CI 缓存审计）
+
+- 输入：3 个并行 agent（blob 生命周期 / schema 边界 / CI 缓存）。
+  - `audit-blob-lifecycle`：11 处，viewMedia noopener 致 window.open 恒 null（拦截无反馈）→ 手动 opener=null+拦截哨兵（8+59 passed）。
+  - `audit-schema-bounds`：8 字段一致零改动，报 MaintenanceWindowDto.description 前端/openapi 缺 maxLength 200。
+  - `audit-ci-cache-keys`：8 缓存配置全一致零改动。
+- 集成：lead 补前端 maxLength=200 + DTO ApiProperty maxLength + 重生成 openapi/types（89 passed）；lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 503 files/3919 passed；烟测 exit 0。
+- 本轮未收口（进 Round 173）：blob 60s revoke/window.open 仍 await 后；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
