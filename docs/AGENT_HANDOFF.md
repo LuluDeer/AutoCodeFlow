@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 179 轮 · 严格日期接线 + artifact 清理 + Drawer 焦点）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 严格日期剩余接线 | `fix-date-remaining`：前轮 IsCalendarDate 剩 11 处，本轮把 execution-query（4 处 startTime/endTime）+ capability-activation（4 处 from/to）共 8 处 `@IsISO8601→IsCalendarDate`（ApiProperty 描述不动）；86 passed 真 ValidationPipe 反证（2026-02-30/2026-13-01⇒400，闰年/带时区合法⇒通过） | execution-query.dto.ts + activation-query.dto.ts + 2 spec |
+| artifact tmp 泄漏修复 | `fix-artifact-tmp-leak`：前轮留 `artifacts.service.saveArtifact` 同款 tmp 泄漏，但**CodeGraph 核对发现该方法无 repo.save**（索引行由终态回调 syncArtifactIndexRows 写入）→ 按 ai-media 范式 try/catch 包 writeFile→rename→logger.log，catch unlink(tmp)+if(published)unlink(full)，用 logger 抛错注入覆盖发布后失败分支（已注明非字面 repo.save，不扩大文件边界）；84 passed，3 反证回退即红 | artifacts.service.ts + spec |
+| Drawer 焦点陷阱审计 | `audit-focus-trap`：抽查 8 浮层，**1 真实缺陷** —— 全局 ModalFocusTrap 只覆盖 `.ant-modal`，而 `@rc-component/drawer` 与 dialog 共用同一 useLockFocus，Drawer 无捕获层兜底、Tab 环逸出背景一次 → 选择器扩 `.ant-modal, .ant-drawer`（topVisibleModal→topVisibleOverlay）；40 passed，反证回退选择器即红 | ModalFocusTrap.tsx + spec |
+
+**集成（lead 亲自验收）**
+- **裁决**：artifact agent 报 saveArtifact 无 repo.save 与任务书不符 → 我确认其事实核对正确，否决虚构 DB 写点，同意用 logger 抛错注入覆盖发布后分支，不放宽文件边界。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **505 files / 3,969 passed / 1 skipped**；后端 102 + 焦点 4 passed；19×2 烟测 exit 0；size/STC/lint/typecheck 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 严格日期剩 3 处：app-deployment.dto since/until(2)、task-definition-import.dto exportedAt(1，仅供参考、优先级最低)。
+- artifact 最大残留：终态回调 syncArtifactIndexRows 的 DB 写发生在上传之后，若 insert 失败文件已 publish 且无 DB 行（须改 collaborator 或加持久化写点）；并发同名上传失败方 unlink(full) 理论可删对方文件（同 ai-media 语义）。
+- Drawer 焦点仅 jsdom L2 验证，未重跑真浏览器 e2e（建议补 Drawer Tab 序列 L4）。
+- 本地 `develop` 领先 `origin/develop` **320 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 177 轮 · 严格日期 + SSE 停连 + 临时文件泄漏）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
