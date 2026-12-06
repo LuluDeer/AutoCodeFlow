@@ -1022,7 +1022,9 @@ export default function TaskDetailPage() {
         onCancel={() => setTriggerModalOpen(false)}
         onOk={handleTriggerConfirm}
         okText={t('taskDetail.trigger')}
-        okButtonProps={{ loading: triggering, icon: <ThunderboltOutlined /> }}
+        // A11Y: antd v6 okButton loading 只转圈+吞点击，不下发 aria-busy；
+        // 触发执行在途期间读屏无「忙」提示，显式暴露（语义随 triggering）。
+        okButtonProps={{ loading: triggering, icon: <ThunderboltOutlined />, 'aria-busy': triggering }}
         cancelText={t('taskDetail.cancel')}
         width={520}
         destroyOnHidden

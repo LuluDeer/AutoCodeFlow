@@ -891,7 +891,9 @@ export default function ExecutorDetailPage() {
         onOk={() => rotateForm.submit()}
         confirmLoading={rotating}
         okText={t('executorDetail.rotate.confirmOk')}
-        okButtonProps={{ danger: true }}
+        // A11Y: antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy；读屏在
+        // 旧令牌立即失效的轮换在途期间无「忙」提示，故显式暴露（语义随 rotating）。
+        okButtonProps={{ danger: true, 'aria-busy': rotating }}
         cancelText={t('executorDetail.cancel')}
         width={520}
         destroyOnHidden
@@ -932,7 +934,9 @@ export default function ExecutorDetailPage() {
         onOk={() => removeForm.submit()}
         confirmLoading={removing}
         okText={t('executorDetail.remove.confirmOk')}
-        okButtonProps={{ danger: true }}
+        // A11Y: 不可逆删除在途期间读屏无「忙」提示（antd v6 loading 不带
+        // aria-busy），显式暴露；语义随 removing，loading 行为不变。
+        okButtonProps={{ danger: true, 'aria-busy': removing }}
         cancelText={t('executorDetail.cancel')}
         width={520}
         destroyOnHidden

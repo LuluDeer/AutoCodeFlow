@@ -1084,10 +1084,10 @@
       "owner": "guard-smith",
       "review_by": "2026-12-15",
       "maxLines": 1001,
-      "why": "2026-11-04 实测 nonCommentLines=996、functionLines=1062 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。",
+      "why": "2026-11-04 实测 nonCommentLines=996、functionLines=1062 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。 | 【2026-12-06 R113 发布 Modal aria-busy 修复 functionLines 1062→1064(+2)；回滚值 1062。】",
       "ceiling": {
         "nonCommentLines": 1001,
-        "functionLines": 1062,
+        "functionLines": 1064,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 15.6

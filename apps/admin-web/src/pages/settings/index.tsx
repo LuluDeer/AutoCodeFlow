@@ -254,6 +254,29 @@ function TokenSection() {
 }
 
 // ─── Config Edit Modal ────────────────────────────────────────────────────────
+/**
+ * A11Y-OVERLAY-01：条件挂载 Modal 的焦点归还。
+ *
+ * EditModal / HistoryModal 由父组件 `{flag && <Modal open …>}` 条件挂载，关闭即
+ * 整棵卸载。@rc-component/dialog 的 `focusTriggerAfterClose` 只在 `doClose()`
+ * （visible→false 的 effect / 退出动画结束）里归还焦点，卸载路径不经过它
+ * ⇒ 焦点掉到 body，键盘用户丢失位置。挂载时记住 activeElement（行内触发按钮），
+ * 卸载时归还；isConnected 判活，避免触发行被刷新替换后聚焦到游离节点。
+ */
+function useRestoreTriggerFocus() {
+  const triggerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    return () => {
+      const el = triggerRef.current;
+      triggerRef.current = null;
+      if (el?.isConnected) el.focus();
+    };
+  }, []);
+}
+
 interface EditModalProps {
   record: SystemConfig | null;
   onClose: () => void;
@@ -261,6 +284,7 @@ interface EditModalProps {
 }
 
 function EditModal({ record, onClose, onSaved }: EditModalProps) {
+  useRestoreTriggerFocus();
   const [form] = Form.useForm();
   const isNew = !record;
   const { t } = useTranslation();
@@ -354,6 +378,7 @@ function EditModal({ record, onClose, onSaved }: EditModalProps) {
 
 // ─── Config History Drawer ────────────────────────────────────────────────────
 function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () => void }) {
+  useRestoreTriggerFocus();
   // SEC-CFG-01 收紧 GET /config/history 为 ADMIN-only 后，本查询同样不做 enabled
   // 门控：非管理员本就不渲染「回滚」按钮（既有用例钉住），但仍可打开历史抽屉
   // 看到只读记录；服务端 403 由下方 historyError 呈现。

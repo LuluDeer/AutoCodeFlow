@@ -1189,6 +1189,8 @@ export default function SopsPage() {
         onOk={() => void submitPublish()}
         onCancel={() => setPublishTarget(null)}
         confirmLoading={publishing}
+        // A11Y: antd v6 confirmLoading 不下发 aria-busy，发布在途读屏需显式「忙」提示。
+        okButtonProps={{ 'aria-busy': publishing }}
         width={560}
         okText={t('sops.publish.confirmBtn')}
       >
