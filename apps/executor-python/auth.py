@@ -23,6 +23,18 @@ def _get_static_token() -> str:
     进 os.environ——Docker 部署（真环境变量）一直正常，但裸机只配 .env 时
     静态 token 静默为空，REQUIRE_TOKEN=true 下注册/心跳全 401。
     优先级：真环境变量（容器/fixture 覆盖语义不变）> settings（.env）> 空。
+
+    ⚠️ 与 executor-node 的**有效**顺序对齐（2026-12-06 实测核对）：
+    node `middleware/auth.ts::readStaticToken` 先读 `process.env.EXECUTOR_SHARED_TOKEN`
+    再读 `process.env.EXECUTOR_SECRET`，而 `main.ts` 启动时用 `dotenv.config()`
+    把 `.env` 合并进 `process.env`（同名真 env 优先、不覆盖）⇒ node 的有效
+    顺序是「(env 或 .env) SHARED → (env 或 .env) SECRET → --token」。
+    本函数的 `env SHARED → settings SHARED → env SECRET → settings SECRET`
+    正是同一语义（pydantic-settings 的 env 源对每个字段优先于 dotenv 源）。
+    **不要**改成「env SHARED → env SECRET → settings SHARED → settings SECRET」：
+    那会让「.env SHARED + 真 env SECRET」场景 python 选 SECRET、node 选
+    SHARED，重新制造跨端 401 漂移（回归钉：
+    `tests/test_static_token_priority_parity.py`）。
     """
     return (
         os.environ.get('EXECUTOR_SHARED_TOKEN')

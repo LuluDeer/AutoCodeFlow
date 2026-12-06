@@ -3,6 +3,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import {
   Alert,
   Button,
+  Card,
   DatePicker,
   Progress,
   Table,
@@ -21,6 +22,8 @@ import {
 import i18n from '../i18n';
 import { costReasonLabel } from '../utils/cost-reason-label';
 import PageHeader from '../components/PageHeader';
+import { useIsMobile } from '../hooks/useIsMobile';
+import ActivationStatsMobileCards from './activation-stats/ActivationStatsMobileCards';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
 
@@ -103,6 +106,35 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
     queryFn: () => getQuotaStatus(windowDays),
   });
   const rows = data ?? [];
+  const isMobile = useIsMobile();
+
+  const statusOf = (row: QuotaStatusRow): QuotaStatusRow['status'] | 'unknown' =>
+    row.unit === 'amount' ? amountQuotaStatus(row) : row.status;
+  const usageText = (row: QuotaStatusRow): string => {
+    if (row.unit !== 'amount') return `${row.usage} / ${row.hardLimit}`;
+    const amount = usableAmount(row);
+    const limit = usableAmountLimit(row);
+    return amount === null || limit === null
+      ? '—'
+      : `${formatAmount(row, amount)} / ${formatAmount(row, limit)}`;
+  };
+  const gateNode = (row: QuotaStatusRow) => {
+    if (row.unit !== 'amount') {
+      return <span className="sys-muted">{t('activation.quota.byCount')}</span>;
+    }
+    const amount = usableAmount(row);
+    if (amount === null) {
+      return (
+        <div className="sys-form-row">
+          <span className="cx-pill cx-pill--warning">
+            {t('activation.quota.amountUnavailable')}
+          </span>
+          <span className="sys-muted">{amountUnavailableDetail(row, t)}</span>
+        </div>
+      );
+    }
+    return <span className="sys-mono">{formatAmount(row, amount)}</span>;
+  };
 
   const columns: ColumnsType<QuotaStatusRow> = [
     {
@@ -116,29 +148,19 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
       title: t('activation.quota.col.status'),
       dataIndex: 'status',
       key: 'status',
-      render: (_value, row) => {
-        const status = row.unit === 'amount' ? amountQuotaStatus(row) : row.status;
-        return (
-          <Tag
-            color={QUOTA_STATUS_COLOR[status] ?? 'default'}
-            data-testid="quota-status-badge"
-          >
-            {quotaStatusLabel(t, status)}
-          </Tag>
-        );
-      },
+      render: (_value, row) => (
+        <Tag
+          color={QUOTA_STATUS_COLOR[statusOf(row)] ?? 'default'}
+          data-testid="quota-status-badge"
+        >
+          {quotaStatusLabel(t, statusOf(row))}
+        </Tag>
+      ),
     },
     {
       title: t('activation.quota.col.usage'),
       key: 'usage',
-      render: (_value, row) => {
-        if (row.unit !== 'amount') return `${row.usage} / ${row.hardLimit}`;
-        const amount = usableAmount(row);
-        const limit = usableAmountLimit(row);
-        return amount === null || limit === null
-          ? '—'
-          : `${formatAmount(row, amount)} / ${formatAmount(row, limit)}`;
-      },
+      render: (_value, row) => usageText(row),
     },
     {
       title: t('activation.quota.col.unit'),
@@ -149,23 +171,7 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
     {
       title: t('activation.quota.col.gate'),
       key: 'gate',
-      render: (_value, row) => {
-        if (row.unit !== 'amount') {
-          return <span className="sys-muted">{t('activation.quota.byCount')}</span>;
-        }
-        const amount = usableAmount(row);
-        if (amount === null) {
-          return (
-            <div className="sys-form-row">
-              <span className="cx-pill cx-pill--warning">
-                {t('activation.quota.amountUnavailable')}
-              </span>
-              <span className="sys-muted">{amountUnavailableDetail(row, t)}</span>
-            </div>
-          );
-        }
-        return <span className="sys-mono">{formatAmount(row, amount)}</span>;
-      },
+      render: (_value, row) => gateNode(row),
     },
   ];
 
@@ -200,12 +206,43 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
           </div>
         ) : null}
         {!error && rows.length > 0 ? (
-          <Table<QuotaStatusRow>
-            rowKey={(row) => `${row.scope}:${row.target}:${row.unit ?? 'invocations'}`}
-            columns={columns}
-            dataSource={rows}
-            pagination={false}
-          />
+          isMobile ? (
+            <div
+              data-testid="quota-mobile-list"
+              style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px' }}
+            >
+              {rows.map((row) => (
+                <Card
+                  key={`${row.scope}:${row.target}:${row.unit ?? 'invocations'}`}
+                  size="small"
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <span className="sys-mono" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      {row.scope} / {row.target}
+                    </span>
+                    <Tag color={QUOTA_STATUS_COLOR[statusOf(row)] ?? 'default'}>
+                      {quotaStatusLabel(t, statusOf(row))}
+                    </Tag>
+                  </div>
+                  <div style={{ marginTop: 6, fontSize: 12, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 10px' }}>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('activation.quota.col.usage')}</span>
+                    <span>{usageText(row)}</span>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('activation.quota.col.unit')}</span>
+                    <span>{row.unit ?? 'invocations'}</span>
+                    <span style={{ color: 'var(--chart-axis-text)' }}>{t('activation.quota.col.gate')}</span>
+                    <span>{gateNode(row)}</span>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <Table<QuotaStatusRow>
+              rowKey={(row) => `${row.scope}:${row.target}:${row.unit ?? 'invocations'}`}
+              columns={columns}
+              dataSource={rows}
+              pagination={false}
+            />
+          )
         ) : null}
       </div>
     </section>
@@ -218,6 +255,8 @@ function QuotaStatusPanel({ windowDays }: { windowDays: number }) {
  */
 export default function ActivationStatsPage() {
   const { t } = useTranslation();
+  // ≤768px：两张宽表横向藏列（390 实测 497 > 364），切移动卡片列表。
+  const isMobile = useIsMobile();
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [
     dayjs().subtract(DEFAULT_DAYS - 1, 'day').startOf('day'),
     dayjs().endOf('day'),
@@ -402,38 +441,42 @@ export default function ActivationStatsPage() {
       ) : null}
 
       {data && !empty ? (
-        <div className="cx-grid">
-          <section className="cx-card cx-col-7">
-            <div className="cx-card-head">
-              <div>
-                <h2 className="cx-card-title">{t('activation.byCapability')}</h2>
+        isMobile ? (
+          <ActivationStatsMobileCards data={data} />
+        ) : (
+          <div className="cx-grid">
+            <section className="cx-card cx-col-7">
+              <div className="cx-card-head">
+                <div>
+                  <h2 className="cx-card-title">{t('activation.byCapability')}</h2>
+                </div>
               </div>
-            </div>
-            <div className="cx-card-body cx-card-body--table">
-              <Table<ActivationStatsEntry>
-                rowKey="capabilityKey"
-                columns={capabilityColumns}
-                dataSource={data.byCapability}
-                pagination={false}
-              />
-            </div>
-          </section>
-          <section className="cx-card cx-col-5">
-            <div className="cx-card-head">
-              <div>
-                <h2 className="cx-card-title">{t('activation.byProject')}</h2>
+              <div className="cx-card-body cx-card-body--table">
+                <Table<ActivationStatsEntry>
+                  rowKey="capabilityKey"
+                  columns={capabilityColumns}
+                  dataSource={data.byCapability}
+                  pagination={false}
+                />
               </div>
-            </div>
-            <div className="cx-card-body cx-card-body--table">
-              <Table<ActivationProjectStat>
-                rowKey={(record) => record.projectId ?? t('activation.unassigned')}
-                columns={projectColumns}
-                dataSource={data.byProject}
-                pagination={false}
-              />
-            </div>
-          </section>
-        </div>
+            </section>
+            <section className="cx-card cx-col-5">
+              <div className="cx-card-head">
+                <div>
+                  <h2 className="cx-card-title">{t('activation.byProject')}</h2>
+                </div>
+              </div>
+              <div className="cx-card-body cx-card-body--table">
+                <Table<ActivationProjectStat>
+                  rowKey={(record) => record.projectId ?? t('activation.unassigned')}
+                  columns={projectColumns}
+                  dataSource={data.byProject}
+                  pagination={false}
+                />
+              </div>
+            </section>
+          </div>
+        )
       ) : null}
 
       {quotaVisible ? <QuotaStatusPanel windowDays={windowDays} /> : null}

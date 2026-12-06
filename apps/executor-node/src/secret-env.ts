@@ -40,6 +40,27 @@ import { ENV_WHITELIST } from './env-whitelist';
 const SAFE_SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
+ * 原型链特殊键名：**必须**在闸门拒绝（上一轮 parity 审计实测的 node 单端残差）。
+ *
+ * `__proto__` 作为 secret 名时，旧闸门两个条件都放行，但
+ * `env['__proto__'] = value` 在普通对象上只会调用 `Object.prototype` 的 setter：
+ * **字符串值被静默忽略、不产生自有属性**，该 secret 就此丢失。用户脚本报
+ * 「缺少凭据」而平台配置明明存在——正是本模块头注释要消灭的失败形态。
+ * （python 侧是普通 dict，`env['__proto__'] = value` 能正常注入，更凸显这是
+ * node 对象模型的单端问题。）
+ *
+ * `constructor` / `prototype` 与 `__proto__` 同属「对象原型语义」名字族：它们在
+ * 普通对象上赋值虽然能产生自有属性，但 env 一旦被下游展开/合并
+ * （`Object.assign`、泛型深合并、脱敏器）就可能命中与普通键不同的原型语义。
+ * 三个名字一并拒绝，宁可 skipped + warn 也**不**让凭据以不确定形态丢失。
+ *
+ * ⚠️ 这是 **node 单端更严**的收敛方向（与 python 对齐需要 python 侧也拒绝；
+ * 本轮只改 node，先保证 node 不再静默丢凭据）。全部按**大写**归一，与
+ * `RESERVED_SECRET_NAMES` 同一口径（Windows 环境名大小写不敏感）。
+ */
+const UNSAFE_OBJECT_KEYS = new Set(['__PROTO__', 'CONSTRUCTOR', 'PROTOTYPE']);
+
+/**
  * 保留名：**不得**由 secret 占用。
  *
  * 三个来源：
@@ -60,6 +81,17 @@ const SAFE_SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * 后者是解释器自身的行为开关（PYTHONIOENCODING / PYTHONUTF8 / PYTHONPATH /
  * PYTHONSTARTUP…，执行器为保证日志编码正确**必须**独占，见 execute.ts 的
  * I18N-01 段）。
+ *
+ * ## VIRTUAL_ENV：刻意**不**列入保留名（已登记的单端差异）
+ *
+ * python 的 `_ENV_WHITELIST` 会转发 `VIRTUAL_ENV`（venv 激活标记），因此 python
+ * 的注入闸门单独拒绝该名。node 的 `ENV_WHITELIST` **不**转发它——protocol.json
+ * 的 `envForward.runtimeOnly` 只把它登记给 executor-python，理由是 node 没有
+ * 消费者。故这里刻意不把它加入 `RESERVED_SECRET_NAMES`：加了会让 node 单端更严，
+ * 制造一个原本不存在的新分叉。该不对称由
+ * `apps/executor-python/tests/test_secret_env_parity.py` 的 `KNOWN_ASYMMETRY`
+ * 钉住（node=True / python=False）；node 若未来开始转发它，必须同步加进保留名
+ * 并更新该登记。
  */
 const RESERVED_SECRET_NAMES = new Set<string>(
   [
@@ -81,7 +113,9 @@ const RESERVED_SECRET_NAMES = new Set<string>(
 export function isInjectableSecretName(name: string): boolean {
   if (!SAFE_SECRET_NAME_RE.test(name)) return false;
   const upper = name.toUpperCase();
-  if (RESERVED_SECRET_NAMES.has(upper)) return false;
+  // 原型特殊键与保留名同一道闸：前者不是平台变量，但作为 env 键会因对象原型
+  // 语义静默丢失（`__proto__`）或行为不确定（`constructor`/`prototype`）。
+  if (RESERVED_SECRET_NAMES.has(upper) || UNSAFE_OBJECT_KEYS.has(upper)) return false;
   if (upper.startsWith('AUTOFLOW_')) return false;
   if (upper.startsWith('PYTHON')) return false;
   return true;

@@ -24,6 +24,7 @@ export default {
   'appDeploy.alert.noExecutorTitle': '无可用执行器',
   'appDeploy.alert.pendingApprovalAdmin': '有 {{count}} 个部署请求等待审批（第二人规则：提交者本人不能审批）',
   'appDeploy.alert.pendingApprovalOwner': '有部署请求正在等待设备属主或管理员审批，批准后才会派发到执行器',
+  'appDeploy.announce.more': '等 {{count}} 条',
   'appDeploy.approval.approved': '已批准',
   'appDeploy.approval.cancelled': '已撤销',
   'appDeploy.approval.pending': '待审批',

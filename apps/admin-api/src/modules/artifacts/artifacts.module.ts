@@ -6,6 +6,7 @@ import { ExecutorModule } from "../executor/executor.module";
 import { SystemConfigModule } from "../config/config.module";
 import { ArtifactsService } from "./artifacts.service";
 import { ArtifactsController } from "./artifacts.controller";
+import { ArtifactUploadAuthGuard } from "./artifact-upload-auth.guard";
 import { ArtifactsRetentionService } from "./artifacts-retention.service";
 // ARTIFACTS-INDEX-46: 产物元数据索引表（GET /artifacts 查询面 + 回调写点双轨写）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
@@ -21,7 +22,11 @@ import { AuditModule } from "../audit/audit.module";
     AuditModule,
   ],
   controllers: [ArtifactsController],
-  providers: [ArtifactsService, ArtifactsRetentionService],
+  providers: [
+    ArtifactsService,
+    ArtifactsRetentionService,
+    ArtifactUploadAuthGuard,
+  ],
   exports: [ArtifactsService],
 })
 export class ArtifactsModule {}

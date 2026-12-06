@@ -448,7 +448,7 @@ export default function TaskFormExecutorSection({
             placeholder={t('taskForm.field.upstreamDependencies.placeholder')}
             options={dependencyCandidates
               .map((opt) => ({
-                value: opt.id,
+                value: opt.id, title: opt.name, // F-11: ReactNode label 无自动 title；显式给全文（名称上限 255 会被 CSS 截断）
                 // F-11（本轮审计）：超长任务名在下拉面板溢出——label 用与表格
                 // 侧既有形态同款的 ellipsis 截断（maxWidth + nowrap +
                 // textOverflow）。content 容器（.ant-select-item-option-content）

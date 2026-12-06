@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError, AxiosHeaders, CanceledError, type AxiosAdapter } from 'axios';
 import { message } from 'antd';
 import { client, getApiBaseUrl, __resetToastDedupe } from '../api/client';
+import { sopsApi } from '../api/sops';
+import { showApiError } from '../utils/error';
 import { logoutRemote } from '../api/logout';
 import { useAuthStore } from '../store/auth';
 import { setLanguage } from '../i18n';
@@ -232,6 +234,25 @@ describe('NETOPT-7① canceled requests bypass retry and toast', () => {
   });
 });
 
+// ABORT-TOAST（纵深防御）：client.ts:441 拦截器已对取消静默；但页面 catch 只要漏
+// 一次 abort/seq guard 直接 showApiError(err)，取消仍会被误弹成「请求失败」。
+// showApiError 是错误 toast 的统一出口，必须自身识别取消——口径与拦截器一致。
+describe('ABORT-TOAST: showApiError 对取消请求静默，普通错误照常弹', () => {
+  it.each([
+    ['CanceledError (axios.isCancel)', () => new CanceledError('canceled')],
+    ['AxiosError{code:ERR_CANCELED}', () => new AxiosError('canceled', AxiosError.ERR_CANCELED)],
+    ['DOMException{name:AbortError}', () => new DOMException('aborted', 'AbortError')],
+  ])('%s ⇒ 不弹 toast', (_name, makeErr) => {
+    showApiError(makeErr());
+    expect(message.error).not.toHaveBeenCalled();
+  });
+
+  it('普通 Error ⇒ 仍弹（反证：守卫没有把所有错误一并吞掉）', () => {
+    showApiError(new Error('network broken'));
+    expect(message.error).toHaveBeenCalledExactlyOnceWith('network broken');
+  });
+});
+
 describe('401 refresh and DR-04 logout race', () => {
   it.each(['get', 'post'])('$0 still replays after a successful 401 refresh', async (method) => {
     adapter.mockImplementationOnce(failure(401));
@@ -392,5 +413,76 @@ describe('LANG-ERR-01: 拦截器 toast 按 errorCode 本地化', () => {
     adapter.mockImplementation(failWithBody(409, { message: '该应用正在部署中，请先停止' }));
     await expect(client.get('/tasks', { adapter })).rejects.toBeDefined();
     expect(message.error).toHaveBeenCalledExactlyOnceWith('该应用正在部署中，请先停止', 4);
+  });
+});
+
+// MEDIA-TOAST-01（blob 双 toast 残留）：拦截器对 blob 4xx 弹通用 http.error.<status>
+// 并打 __toastedByClient，但 sops.parseSopMediaApiError 解析出的新对象不带标，
+// 页面 showApiError 再弹一条具体文案 → 用户看到两条。这里用真实拦截器 + 真实
+// 解析器 + 真实 showApiError（只 mock 传输层）钉住「一次失败只有一条 toast」。
+describe('MEDIA-TOAST-01: blob 4xx 单条 toast（非 blob 通用 toast 不回归）', () => {
+  const originalAdapter = client.defaults.adapter;
+  const blobFailure = (body: unknown): AxiosAdapter => async (config) => {
+    throw new AxiosError('Request failed', undefined, config, undefined, {
+      config, status: 404, statusText: 'Not Found', headers: new AxiosHeaders(),
+      data: new Blob([JSON.stringify(body)], { type: 'application/json' }),
+    });
+  };
+
+  beforeEach(() => {
+    // viewMedia 生产不传 adapter，替换实例默认值把 mock 传输层注入进去。
+    client.defaults.adapter = adapter;
+  });
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+  });
+
+  it('blob 4xx → 拦截器不弹通用、不打标；viewMedia 解析后 showApiError 只弹一条具体文案', async () => {
+    await setLanguage('zh');
+    adapter.mockImplementation(blobFailure({
+      errorCode: 'SOP_MEDIA_NOT_FOUND', message: 'Media m-missing not found', params: { id: 'm-missing' },
+    }));
+
+    const caught = await sopsApi.viewMedia('m-missing').then(
+      () => { throw new Error('should reject'); },
+      (err: unknown) => err,
+    );
+    // 解析出的同形对象不带标（若带标，showApiError 会静默，反证见下）。
+    expect(caught).toMatchObject({ errorCode: 'SOP_MEDIA_NOT_FOUND', __status: 404 });
+    expect((caught as Record<string, unknown>)['__toastedByClient']).toBeUndefined();
+
+    showApiError(caught);
+    // 反证：修复前这里是两条——'请求的资源不存在'（通用）+ '媒体 m-missing 不存在'（具体）。
+    expect(message.error).toHaveBeenCalledTimes(1);
+    expect(message.error).toHaveBeenCalledExactlyOnceWith('媒体 m-missing 不存在');
+  });
+
+  it('blob 4xx 无解析器时：showApiError 兜底弹同一条状态文案（不丢提示、不双弹）', async () => {
+    await setLanguage('zh');
+    adapter.mockImplementation(blobFailure({ message: 'Media gone' }));
+
+    const raw = await client.get<Blob>('/sop/media/m-1', { adapter, responseType: 'blob' }).then(
+      () => { throw new Error('should reject'); },
+      (err: unknown) => err,
+    );
+    // blob 响应本层既不弹也不打标——唯一一条提示交给页面兜底。
+    expect((raw as Record<string, unknown>)['__toastedByClient']).toBeUndefined();
+    expect(message.error).not.toHaveBeenCalled();
+
+    showApiError(raw);
+    expect(message.error).toHaveBeenCalledExactlyOnceWith('请求的资源不存在');
+  });
+
+  it('回归：非 blob 4xx → 拦截器仍弹一条通用 toast，页面 showApiError 不再补弹', async () => {
+    adapter.mockImplementation(failure(404));
+
+    const raw = await client.get('/tasks', { adapter }).then(
+      () => { throw new Error('should reject'); },
+      (err: unknown) => err,
+    );
+    expect((raw as Record<string, unknown>)['__toastedByClient']).toBe(true);
+
+    showApiError(raw);
+    expect(message.error).toHaveBeenCalledExactlyOnceWith('HTTP 404', 4);
   });
 });

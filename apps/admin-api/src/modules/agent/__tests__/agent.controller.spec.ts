@@ -19,6 +19,8 @@ function harness(
     steps?: unknown[];
     /** decide 后重读到的会话（默认与 requireById 快照相同）。 */
     freshSession?: Partial<AgentSession> | null;
+    /** detail 的子会话（默认空）。 */
+    children?: Partial<AgentSession>[];
     approval?: unknown;
     decideResult?: unknown;
   } = {},
@@ -36,6 +38,7 @@ function harness(
     // 数据审计 #2：恢复前检查上下文是否已被保留期清理（默认有步骤）
     listSteps: jest.fn(async () => opts.steps ?? [{ id: "st-1" }]),
     listToolCalls: jest.fn(async () => [{ id: "tc-1", toolName: "get_task" }]),
+    findChildren: jest.fn(async () => opts.children ?? []),
   };
   const queue = {
     add: jest.fn(async () => undefined),
@@ -274,5 +277,76 @@ describe("AgentController · resume 状态防线（B-8）", () => {
       },
     );
     expect(h.approvals.consume).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * R-RL-01（响应 DTO 投影反证）：`reviewKey` 是 sop_review 会话的服务端去重键，
+ * 实体头注明确「不进 DTO/前端」，AgentSessionDto 也未声明。读面一旦直接回传
+ * TypeORM 实体（全局 ClassSerializerInterceptor 只裁 @Exclude 字段，此列无），
+ * 该键就随响应明文出网。下面两条断言钉住列表与详情都不含它。
+ */
+describe("AgentController · 读面响应不回显 reviewKey（R-RL-01）", () => {
+  const REVIEW_KEY =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  it("GET /agent/sessions/:id —— session 与 children 都不含 reviewKey，其余字段保留", async () => {
+    const h = harness(
+      {
+        ...baseSession,
+        reviewKey: REVIEW_KEY,
+        title: "复核会话",
+      } as Partial<AgentSession>,
+      {
+        children: [
+          {
+            id: "s-child",
+            kind: "sop_review",
+            reviewKey: "child-review-key",
+          } as Partial<AgentSession>,
+        ],
+      },
+    );
+
+    const out = (await h.ctl.detail("s-1")) as {
+      session: Record<string, unknown>;
+      children: Record<string, unknown>[];
+    };
+
+    expect(out.session).not.toHaveProperty("reviewKey");
+    expect(JSON.stringify(out)).not.toContain(REVIEW_KEY);
+    expect(out.session.id).toBe("s-1");
+    expect(out.session.title).toBe("复核会话");
+    expect(out.children).toHaveLength(1);
+    expect(out.children[0]).not.toHaveProperty("reviewKey");
+    expect(out.children[0].id).toBe("s-child");
+  });
+
+  it("GET /agent/sessions —— 分页 items 不含 reviewKey，total 不变", async () => {
+    const { ctl, sessions } = harness({
+      ...baseSession,
+      reviewKey: REVIEW_KEY,
+    });
+    sessions.list.mockResolvedValue({
+      items: [
+        { ...baseSession, reviewKey: REVIEW_KEY },
+        { ...baseSession, id: "s-2", reviewKey: "another-review-key" },
+      ],
+      total: 2,
+    });
+
+    const out = (await ctl.list()) as {
+      items: Record<string, unknown>[];
+      total: number;
+    };
+
+    expect(out.total).toBe(2);
+    expect(out.items).toHaveLength(2);
+    for (const item of out.items) {
+      expect(item).not.toHaveProperty("reviewKey");
+    }
+    expect(JSON.stringify(out)).not.toContain(REVIEW_KEY);
+    expect(out.items[0].id).toBe("s-1");
+    expect(out.items[1].id).toBe("s-2");
   });
 });

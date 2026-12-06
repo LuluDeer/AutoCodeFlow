@@ -2057,18 +2057,18 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
 }
 
-// ── R102-A1：渲染层 + preload 桥安全审计（四轴判据）────────────────────────
+// ── R102-A1：渲染层 + preload 桥安全审计（五轴判据）────────────────────────
 // 背景（必读）：R86-A1 给主进程加了 IPC sender 白名单闸——只接受**本应用
 // 页面**的**主 frame**。推论很关键：渲染层**内部**的代码执行（XSS、注入的
 // HTML、恶意链接）恰好落在闸的允许集合里，那道闸不拦它。于是渲染层自身
-// （HTML sink / CSP / 桥暴露面 / 外链）成了主要剩余攻击面，本节把四轴钉成
+// （HTML sink / CSP / 桥暴露面 / 外链 / Web Storage 凭据键）成了主要剩余攻击面，本节把五轴钉成
 // 可回归的判据。
 //
 // 判据形态：源码扫描 + 纯函数行为。全部在裸 node 下可跑（不需要 Electron /
 // 浏览器），与既有 SEC-DSK-01、4.2 反 XSS 守卫同一哲学：接线守卫看源码形态，
 // 行为闸看纯函数。
 //
-// 四轴：
+// 五轴：
 //  A. XSS sink：全 renderer 源**零** HTML 注入 / 零字符串求值（增量回归防线——
 //     此前只有 UpdateBanner 一处被钉，其余 20+ 文件裸奔）；
 //  B. CSP：connect-src 不得放开任意 host（裸 scheme），只留 loopback 供 dev HMR；
@@ -2076,6 +2076,9 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 //     字符串参数一律过 preload/bridge-args 归一（fail-closed）；
 //  D. 外链：渲染层零 href / window.open / 用户可控 URL 点击（打开动作只经
 //     IPC → 主进程白名单校验后 shell.openPath）。
+//  E. Web Storage 凭据键：setItem 键名（含 const / 对象属性常量间接传入）不得
+//     命中 token/apiKey/secret/password/credential/authorization；按词段边界
+//     匹配，UI 状态后缀（tokenVisible 等）豁免，宁漏报不误红。
 {
   /** 递归收集目录下的 TS/TSX 源码（跳过 node_modules / 构建产物 dist）。 */
   const collectSources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -2310,6 +2313,67 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
         );
       }
     }
+  }
+
+  // ── E 轴：Web Storage 凭据键禁令 ────────────────────────────────────
+  // A/B/C/D 证明了「XSS 能力不存在、CSP 收敛、桥面收敛、外链不存在」，但
+  // 「凭据会不会被写进 localStorage/sessionStorage」此前没有专门断言。本轴
+  // 扫 .setItem( 的键名（含 const 常量、对象属性常量间接传入），命中凭据类
+  // 词即红；判据保守：按驼峰/分隔符词段边界匹配，UI 状态后缀不误判。
+  const CRED_SEQS = [['token'], ['api', 'key'], ['secret'], ['password'], ['credential'], ['authorization']];
+  const UI_SUFFIX = new Set(['visible', 'shown', 'hidden', 'show', 'hide', 'enabled', 'disabled',
+    'required', 'label', 'placeholder', 'hint', 'field', 'input', 'display', 'toggle', 'state',
+    'status', 'icon', 'text', 'tip', 'button', 'checkbox', 'switch', 'active', 'selected']);
+  const segs = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter(Boolean).map((x) => x.toLowerCase());
+  const isCredentialKey = (key) => {
+    const a = segs(key);
+    for (let i = 0; i < a.length; i++) for (const seq of CRED_SEQS) {
+      if (!seq.every((s, j) => a[i + j] === s)) continue;
+      const after = a[i + seq.length];
+      if (!after || !UI_SUFFIX.has(after)) return true;
+    }
+    return false;
+  };
+  const keyConstants = (code) => {
+    const c = new Map(), o = new Map();
+    for (const m of code.matchAll(/\bconst\s+([\w$]+)\s*(?::[^=]+)?=\s*(['"])([^'"]*)\2/g)) c.set(m[1], m[3]);
+    for (const m of code.matchAll(/\bconst\s+([\w$]+)\s*(?::[^=]+)?=\s*\{([\s\S]*?)\}/g))
+      for (const p of m[2].matchAll(/([\w$]+)\s*:\s*(['"])([^'"]*)\2/g)) o.set(m[1] + '.' + p[1], p[3]);
+    return { c, o };
+  };
+  const resolveKey = (expr, consts) => {
+    const e = expr.trim();
+    let m;
+    if ((m = /^(['"])([^'"]*)\1$/.exec(e))) return m[2];
+    if ((m = /^`([\s\S]*?)`$/.exec(e))) return m[1].replace(/\$\{[^}]*\}/g, '');
+    if (/^[\w$]+$/.test(e)) return consts.c.get(e) ?? null;
+    if ((m = /^([\w$]+)\.([\w$]+)$/.exec(e))) return consts.o.get(m[1] + '.' + m[2]) ?? null;
+    return null;
+  };
+  const scanStorageCredKeys = (code) => {
+    const consts = keyConstants(code), bad = [];
+    for (const m of code.matchAll(/\.setItem\s*\(\s*([^,)]+)/g)) {
+      const key = resolveKey(m[1], consts);
+      if (key !== null && isCredentialKey(key)) bad.push({ key, index: m.index });
+    }
+    return bad;
+  };
+  // 反证（真执行纯函数）：注入凭据键必红，UI 状态键 / 现网合法键不误判。
+  for (const [src, want, msg] of [
+    ["localStorage.setItem('authToken','x')", 1, '注入 authToken 必须判红'],
+    ["const K='apiKey';sessionStorage.setItem(K,'x')", 1, '常量间接 apiKey 必须判红'],
+    ["localStorage.setItem('tokenVisible','1')", 0, 'tokenVisible 状态键不得误判'],
+    ["localStorage.setItem('autoflow-executor-tab','x')", 0, '现网合法键不得误判'],
+  ]) {
+    const got = scanStorageCredKeys(src).length;
+    if (got !== want) throw new Error('R102-A1/E: 反证失败——' + msg + '（得到 ' + got + '）');
+  }
+  for (const { file, code } of rendererSources) {
+    const bad = scanStorageCredKeys(code);
+    if (bad.length) throw new Error(
+      'R102-A1/E: 渲染层 Web Storage 凭据键 "' + bad[0].key + '"（' + rel(file) + ':' +
+      lineOf(code, bad[0].index) + '）——凭据不得写 localStorage/sessionStorage');
   }
 }
 
@@ -2562,4 +2626,4 @@ await import('./local-agent/workbench-ux.selftest.mjs');
   }
 }
 
-console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload four-axis audit (theme sync sendSync whitelist), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');
+console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload five-axis audit (theme sync sendSync whitelist + Web Storage credential-key ban), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');

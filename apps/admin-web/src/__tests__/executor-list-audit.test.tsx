@@ -37,6 +37,24 @@ vi.mock('../api/client', () => ({
   client: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
+// 截断一致性反证：jsdom 无真实布局，antd Typography 的 ellipsis Tooltip 会因
+// 检测不到溢出而 disabled，hover 打不开。以受控替身把 Tooltip 的 title 暴露到
+// data 属性（不注入文本节点，避免干扰既有 getByText 断言），仅用于捕获断言。
+vi.mock('antd/es/tooltip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd/es/tooltip')>();
+  return {
+    ...actual,
+    default: ({ title, children }: { title?: ReactNode; children?: ReactNode }) => (
+      <>
+        {children}
+        {title != null && (
+          <span data-testid="antd-tooltip-captured" data-title={typeof title === 'string' ? title : ''} />
+        )}
+      </>
+    ),
+  };
+});
+
 // jsdom 缺失 antd 依赖的浏览器 API（既有先例 shim）
 const g = globalThis as Record<string, unknown>;
 if (!g.ResizeObserver) {
@@ -161,6 +179,22 @@ describe('B-7 卡片视图徽标与表格视图对齐', () => {
     renderGrid(makeExecutor({}), { empty: true, emptyExtra: <button type="button">清除筛选</button> });
     expect(screen.getByText('无匹配执行器')).toBeTruthy();
     expect(screen.getByText('清除筛选')).toBeTruthy();
+  });
+
+  it('指纹短 ID 的 tooltip 是完整指纹而非已截断的 12 位（与表格视图同口径）', () => {
+    const full = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
+    renderGrid(makeExecutor({ deviceFingerprint: full }));
+    // 卡片概览态按约定只渲染 12 位短指纹
+    const shortNode = screen.getByText((_, el) =>
+      !!el && el.classList.contains('ant-typography') && (el.textContent ?? '').includes(full.slice(0, 12)),
+    );
+    expect((shortNode.textContent ?? '').includes(full)).toBe(false);
+
+    // 反证：tooltip 的 title 必须是**完整**指纹。修复前 ellipsis 未配 tooltip，
+    // 捕获不到；修复后 title 用完整值（antd 自动 title 取 children 只会有 12 位）。
+    const tips = screen.getAllByTestId('antd-tooltip-captured')
+      .map((n) => n.getAttribute('data-title') ?? '');
+    expect(tips.some((v) => v.includes(full))).toBe(true);
   });
 });
 

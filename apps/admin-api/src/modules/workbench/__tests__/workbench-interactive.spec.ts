@@ -285,6 +285,52 @@ describe("chat-session — owner 校验与审批四眼", () => {
     }
   });
 
+  it("ERR-CONTRACT：AGENT_SESSION_NOT_FOUND 两条 404 分支都带 sessionId，不留裸占位", async () => {
+    const h = makeInteractiveHarness(`user:${USER.id}`);
+    const controller = new WorkbenchSessionController(h.port);
+
+    // 分支一：会话不存在（findById → null）。
+    h.findById.mockResolvedValueOnce(null as never);
+    let notFound: AppError | null = null;
+    try {
+      await controller.postMessage(SESSION_ID, { content: "继续" }, USER);
+    } catch (err) {
+      notFound = err as AppError;
+    }
+    // 注意：AppError 构造后会按 status 把原型改挂到 NotFoundException，
+    // 故 `instanceof AppError` 为假（见 app-error-prototype.spec.ts）——按
+    // errorCode/params/message 断言，而不是按类名。
+    expect(notFound).not.toBeNull();
+    expect((notFound as AppError).errorCode).toBe("AGENT_SESSION_NOT_FOUND");
+    expect((notFound as AppError).getStatus()).toBe(404);
+    expect((notFound as AppError).params).toEqual({ sessionId: SESSION_ID });
+
+    // 分支二：他人会话（越权与不存在统一 404，但参数不得丢）。
+    let crossOwner: AppError | null = null;
+    try {
+      await controller.postMessage(SESSION_ID, { content: "继续" }, OTHER);
+    } catch (err) {
+      crossOwner = err as AppError;
+    }
+    expect(crossOwner).not.toBeNull();
+    expect((crossOwner as AppError).errorCode).toBe(
+      (notFound as AppError).errorCode,
+    );
+    expect((crossOwner as AppError).getStatus()).toBe(
+      (notFound as AppError).getStatus(),
+    );
+    expect((crossOwner as AppError).params).toEqual({ sessionId: SESSION_ID });
+
+    // 反证：码表文案含 {{sessionId}}，漏传参时 renderZh 会把占位原样留在
+    // message（前端 i18n 同理渲染裸占位）。补齐后 message 必须是插值后的
+    // 人读文案，且绝不出现 `{{` —— 该断言在旧实现（传 `{}`）下必然失败。
+    for (const err of [notFound as AppError, crossOwner as AppError]) {
+      expect(err.message).toContain(SESSION_ID);
+      expect(err.message).not.toContain("{{");
+      expect(err.message).toBe(`Agent 会话 ${SESSION_ID} 不存在`);
+    }
+  });
+
   it("取消会话委托 requestAbort；owner 校验通过", async () => {
     const h = makeInteractiveHarness(`user:${USER.id}`);
     const controller = new WorkbenchSessionController(h.port);

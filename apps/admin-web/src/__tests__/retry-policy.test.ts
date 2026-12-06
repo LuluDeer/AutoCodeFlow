@@ -226,4 +226,28 @@ describe('P2：PENDING 行 ETA 文案', () => {
     expect(i18n.t('execDetail.retry.pendingAlert', { attempt: 1 })).toContain('in ~30s');
     await i18n.changeLanguage(prev);
   });
+
+  it('反证：切 en 后 ETA 与 pendingAlert 都是英文，不含任何中文', async () => {
+    const prev = i18n.language;
+    const chain = [
+      { execId: 'a', retryCount: 0, status: 'failed' },
+      { execId: 'b', retryCount: 1, status: 'pending', startTime: '2026-11-30T03:00:30Z' },
+    ];
+    nextPendingRetryAt(chain as never, now);
+    await i18n.changeLanguage('en');
+
+    const eta = i18n.t('retryChain.eta.current');
+    const alert = i18n.t('execDetail.retry.pendingAlert', { attempt: 1 });
+    expect(eta).toBe(en['retryChain.eta.seconds'].replace('{{sec}}', '30'));
+    expect(eta).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(alert).toContain(eta);
+    expect(alert).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // 无法估算分支同样不得把中文漏进英文界面
+    nextPendingRetryAt([{ execId: 'b', retryCount: 1, status: 'pending' }] as never, now);
+    expect(i18n.t('retryChain.eta.current')).toBe(en['retryChain.eta.unavailable']);
+    expect(i18n.t('execDetail.retry.pendingAlert', { attempt: 1 })).not.toMatch(/[\u4e00-\u9fff]/);
+
+    await i18n.changeLanguage(prev);
+  });
 });

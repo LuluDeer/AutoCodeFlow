@@ -27,6 +27,19 @@ import { APP_VERSION } from '../version';
 
 const { Title, Text } = Typography;
 
+/**
+ * 仅允许站内绝对路径回跳：按 origin 比对，而非只查 `//` 前缀——WHATWG URL 把
+ * `/\evil.com` 也当协议相对 URL（反斜杠归一化成斜杠），会绕过纯字符串前缀判断。
+ */
+function isSameOriginRedirect(raw: string | null): raw is string {
+  if (!raw?.startsWith('/')) return false;
+  try {
+    return new URL(raw, window.location.origin).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export default function LoginPage() {
   const nav = useNavigate();
   // UI-10：文案走 i18n key，中英切换即时生效（示范页；全站逐步迁移）
@@ -78,7 +91,7 @@ export default function LoginPage() {
     // 再由 RoleHomeRedirect 在 role 落定后决定首页，避免把 ADMIN 首帧送进 /workbench。
     const redirect = new URLSearchParams(window.location.search).get('redirect');
     const roleHome = res.user?.role ? homePathForRole(res.user.role) : '/';
-    nav(redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : roleHome, { replace: true });
+    nav(isSameOriginRedirect(redirect) ? redirect : roleHome, { replace: true });
   };
 
   const handleLogin = async (values: { username: string; password: string }) => {
@@ -297,7 +310,7 @@ export default function LoginPage() {
                 type="primary"
                 htmlType="submit"
                 block
-                loading={loading}
+                loading={loading} aria-busy={loading} // A11Y: antd loading 无 aria-busy，读屏无「忙」提示
                 style={{
                   height: 44,
                   borderRadius: 10,

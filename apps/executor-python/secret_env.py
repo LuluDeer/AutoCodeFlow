@@ -18,7 +18,8 @@ openai 认 ``OPENAI_API_KEY``）更无从改写。
 ``PATH`` 或 ``PYTHONIOENCODING`` 的 secret 会覆盖执行器赖以工作的环境（PATH
 被覆盖后子进程连解释器都找不到，任务以与凭据无关的形态失败，极难定位）。
 
-故：白名单式校验（``[A-Za-z_][A-Za-z0-9_]*``）+ 保留名拒绝。
+故：白名单式校验（``[A-Za-z_][A-Za-z0-9_]*``）+ 保留名拒绝 + 原型语义键名拒绝
+（``__proto__`` / ``constructor`` / ``prototype``，与 node / admin 三端同判）。
 """
 from __future__ import annotations
 
@@ -79,6 +80,18 @@ _RESERVED_SECRET_NAMES: Set[str] = {
     'EXECUTION_CALLBACK_SECRET',
 }
 
+# 原型语义键名：与 node 的 ``UNSAFE_OBJECT_KEYS``、admin 的 ``UNSAFE_OBJECT_KEYS``
+# **同集**（全部按大写比对）。node 在普通对象上执行 ``env['__proto__'] = value``
+# 会被 ``Object.prototype`` 的 setter 静默吞掉——字符串值不产生自有属性，凭据就此
+# 丢失；``constructor`` / ``prototype`` 同属对象原型语义名字族，env 被下游
+# ``Object.assign`` / 深合并 / 脱敏器展开时行为不确定。
+#
+# python 的 dict 没有原型链语义，这三个名字本可以正常注入；但「同一个任务在平台
+# 保存成功、在两种执行器上得到不同判定」本身就是要消灭的缺陷，故 python 侧也拒绝。
+# 刻意**不并入** ``_RESERVED_SECRET_NAMES``：那是三端强制同集的「平台保留环境变量
+# 名」集合，混入会让保留名同集断言假红（见 tests/test_secret_env_parity.py）。
+_UNSAFE_OBJECT_KEYS: Set[str] = {'__PROTO__', 'CONSTRUCTOR', 'PROTOTYPE'}
+
 
 def is_injectable_secret_name(name: str) -> bool:
     """该 secret 名是否可用于「按原名注入」。
@@ -91,6 +104,8 @@ def is_injectable_secret_name(name: str) -> bool:
         return False
     upper = name.upper()
     if upper in _RESERVED_SECRET_NAMES:
+        return False
+    if upper in _UNSAFE_OBJECT_KEYS:
         return False
     # AUTOFLOW_ 是 params 的命名空间（secret 占用会与 params 互相覆盖，语义不明）
     if upper.startswith('AUTOFLOW_'):

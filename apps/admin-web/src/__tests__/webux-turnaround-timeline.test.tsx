@@ -3,7 +3,7 @@
  * 验收级别：单测 / 内存替身（直接喂 detail，不触网）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { setLanguage } from '../i18n';
 import WorkbenchTimeline from '../components/workbench/WorkbenchTimeline';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
@@ -92,5 +92,43 @@ describe('主时间线内联审批', () => {
     expect(screen.getByTestId('workbench-approval-card')).toBeTruthy();
     expect(screen.queryByTestId('workbench-approval-command')).toBeNull();
     expect(document.body.textContent).not.toContain('unknown command');
+  });
+});
+
+/**
+ * ENUM-LABEL-PARITY 渲染层反证：工具状态 denied / circuit_open 是真实后端取值
+ * （AGENT_TOOL_CALL_STATUSES），此前 toolStatusLabel 落 default ⇒ ToolCard 上
+ * 显示「状态：denied」裸 token，而 statusTone 已把它染成 error 色。
+ */
+describe('工具状态缺漏不再裸 token', () => {
+  const detail = {
+    ...baseDetail,
+    toolCalls: [
+      { id: 'tc-denied', toolName: 'terminal_send', status: 'denied' } as never,
+      { id: 'tc-open', toolName: 'file_read', status: 'circuit_open' } as never,
+    ],
+  };
+
+  const renderExpanded = () => {
+    renderTimeline(detail);
+    // 工具卡在「执行过程」折叠面板里，先展开再断言（Collapse 未展开时 children 不进 DOM）。
+    fireEvent.click(screen.getByText('执行过程'));
+  };
+
+  it('中文渲染 agents.toolStatus.* 文案', () => {
+    renderExpanded();
+    expect(screen.getByText('已拒绝')).toBeTruthy();
+    expect(screen.getByText('已熔断')).toBeTruthy();
+    expect(screen.queryByText('状态：denied')).toBeNull();
+    expect(document.body.textContent).not.toContain('circuit_open');
+  });
+
+  it('英文渲染同源英文文案', async () => {
+    await setLanguage('en');
+    renderTimeline(detail);
+    fireEvent.click(screen.getByText('Execution details'));
+    expect(screen.getByText('Denied')).toBeTruthy();
+    expect(screen.getByText('Circuit open')).toBeTruthy();
+    expect(screen.queryByText('Status: denied')).toBeNull();
   });
 });

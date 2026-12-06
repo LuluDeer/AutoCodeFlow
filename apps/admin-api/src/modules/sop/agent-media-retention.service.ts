@@ -23,9 +23,14 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  *
  * ## 形态（对齐 ArtifactsRetentionService 的维护任务先例）
  * · 每日一次 @Cron + LeaderGateService 门禁（多实例不重复删）；
- * · 目录粒度回收：`<assignmentId>/` 内最旧文件 mtime 早于保留期 → 整目录
- *   删除 + 同 assignmentId 的 DB 行删除（磁盘与清单同步，不留「下载 404」
- *   的僵尸行）；
+ * · 目录粒度回收：`<assignmentId>/` 内**最新**文件 mtime 早于保留期 →
+ *   整目录删除 + 同 assignmentId 的 DB 行删除（磁盘与清单同步，不留
+ *   「下载 404」的僵尸行）。判据刻意取最新而非最旧 mtime：A-10 在
+ *   artifacts-retention 已实测——按最旧 mtime 会让持续回传媒体的长指派被
+ *   首份旧文件连坐，当晚连同刚上传的新鲜截图/录屏及其 DB 行一起删掉；
+ *   uploadMedia 对指派状态不设限（澄清期 blocked 正是要发截图的场景），
+ *   这个窗口真实存在。取最新 mtime 只在「目录内所有文件均已超期」时回收，
+ *   保守方向与数据治理一致；
  * · best-effort：单目录失败只记日志跳过，绝不阻断其余目录；删除幂等。
  * · 保留期：`AGENT_MEDIA_RETENTION_DAYS`（默认 7，roadmap §11 决策值；
  *   ARCH-27——经 configuration.ts 的 agent.mediaRetentionDays 收口后读取，
@@ -91,8 +96,8 @@ export class AgentMediaRetentionService {
       const dir = path.join(root, entry);
       try {
         if (!statSync(dir).isDirectory()) continue;
-        const oldest = this.oldestMtimeMs(dir);
-        if (oldest !== null && oldest < cutoffMs) {
+        const newest = this.newestMtimeMs(dir);
+        if (newest !== null && newest < cutoffMs) {
           await fs.promises.rm(dir, { recursive: true, force: true });
           // 磁盘已回收 → DB 行同步删（目录名即 assignmentId 的分层结构）
           await this.mediaRepo.delete({ assignmentId: entry });
@@ -108,15 +113,24 @@ export class AgentMediaRetentionService {
     return removed;
   }
 
-  /** 目录内最旧文件 mtime（毫秒）；空目录/不可读回退目录自身 mtime。 */
-  private oldestMtimeMs(dir: string): number | null {
+  /**
+   * 目录内**最新**文件 mtime（毫秒）；空目录/不可读回退目录自身 mtime。
+   *
+   * 与 artifacts-retention 的 A-10 同款口径：目录粒度回收的判据必须是
+   * 「整目录在保留期内无任何更新」，任一新鲜文件都足以让目录继续存活。
+   * 旧版取最旧 mtime，长指派里新回传的媒体会被首份旧文件连坐删除。
+   */
+  private newestMtimeMs(dir: string): number | null {
     const st = statSync(dir);
     if (!st.isDirectory()) return null;
-    let oldest = st.mtimeMs;
+    // 只看**文件** mtime：目录自身 mtime 会被删旧文件/chmod 等无关操作刷新，
+    // 混进来会把已整体超期的目录的保留期无端续一轮。空目录无文件可判定，
+    // 才回退目录自身 mtime（既有语义不变）。
+    let newest: number | null = null;
     for (const f of readdirSync(dir)) {
       const fst = statSync(path.join(dir, f));
-      if (fst.mtimeMs < oldest) oldest = fst.mtimeMs;
+      if (newest === null || fst.mtimeMs > newest) newest = fst.mtimeMs;
     }
-    return oldest;
+    return newest ?? st.mtimeMs;
   }
 }

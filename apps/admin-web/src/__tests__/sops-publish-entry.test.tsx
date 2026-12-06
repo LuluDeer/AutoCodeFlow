@@ -12,7 +12,7 @@
  *     （代理标识，本身可读）原样保留；空值回落 '—'。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import '../i18n';
 import SopsPage from '../pages/SopsPage';
@@ -154,6 +154,29 @@ describe('SOP-PUBLISH-UI-01 发布入口', () => {
     await waitFor(() => expect(vi.mocked(sopsApi.list).mock.calls.length).toBeGreaterThan(1));
     await waitFor(() => expect(vi.mocked(sopsApi.versions).mock.calls.length).toBeGreaterThan(1));
     expect(sopsApi.publish).toHaveBeenCalledTimes(1);
+  });
+
+  // A11Y 反证：antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy；
+  // pending promise 固定窗口钉住发布按钮 false→true→false。
+  it('A11Y：发布确认按钮在途时暴露 aria-busy，请求结束后复位', async () => {
+    type PublishResult = Awaited<ReturnType<typeof sopsApi.publish>>;
+    let failPublish!: (reason?: unknown) => void;
+    vi.mocked(sopsApi.publish).mockReset().mockImplementation(
+      () => new Promise<PublishResult>((_resolve, reject) => { failPublish = reject; }),
+    );
+    renderPage();
+    await openDetail('demo');
+    fireEvent.click(screen.getByTestId('sop-publish-demo'));
+    await screen.findByText('发布 SOP「demo」');
+    const okBtn = screen.getByText('确认发布').closest('button')!;
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failPublish(Object.assign(new Error('publish failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
   });
 
   it('changelog 留空 → 不发 changelog 字段（后端落 null）', async () => {

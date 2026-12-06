@@ -540,6 +540,65 @@ export function checkReleaseNotesSections(root = REPO_ROOT) {
   return errors;
 }
 
+/**
+ * DOC-DEPLOY-ORDER（2026-12-05）：部署/升级文档必须与 deploy.sh 同序——
+ * **迁移先于服务启动**（deploy.sh:1147 明写「迁移发生在 ⑦ start 之前」）。
+ * 为什么单列一条：0206 `agent_sessions.reviewKey` / 0207 `sops.convertKey`
+ * 这类「加列即写」迁移，新服务 INSERT 立即带新列；文档若把「起服务」写在
+ * 「跑迁移」前面，值班照抄就会撞 `42703 undefined column`。此前两处文档
+ * （deployment.md 快速部署、operations.md 两个升级 runbook）正是反序且无判据。
+ * 只盯顺序，不替文档写内容；判据面为空同样红（不许静默绿）。
+ */
+export function checkDeployOrderDocs(root = REPO_ROOT) {
+  const errors = [];
+  const read = (rel) => {
+    const p = path.join(root, rel);
+    return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+  };
+
+  const dep = read("docs/deployment.md");
+  if (!dep) {
+    errors.push("docs/deployment.md 缺失 —— 部署顺序判据面为空（不许静默绿）");
+  } else {
+    const mig = dep.match(/^### 第 (\d+) 步：执行数据库迁移/m);
+    const start = dep.match(/^### 第 (\d+) 步：启动所有服务/m);
+    if (!mig || !start) {
+      errors.push("docs/deployment.md 未同时定位到「执行数据库迁移」与「启动所有服务」步骤 —— 顺序判据定位失败");
+    } else if (Number(mig[1]) >= Number(start[1])) {
+      errors.push(
+        `docs/deployment.md：迁移(第${mig[1]}步) 晚于 启动服务(第${start[1]}步) —— 加列即写迁移反序会撞 42703`,
+      );
+    }
+  }
+
+  const ops = read("docs/operations.md");
+  if (!ops) {
+    errors.push("docs/operations.md 缺失 —— 升级顺序判据面为空（不许静默绿）");
+  } else {
+    for (const heading of ["### 标准升级步骤", "### 升级步骤（低峰期执行"]) {
+      const at = ops.indexOf(heading);
+      if (at < 0) {
+        errors.push(`docs/operations.md 缺少「${heading}」小节 —— 顺序判据定位失败`);
+        continue;
+      }
+      const fence = ops.slice(at + heading.length).match(/```bash\n([\s\S]*?)```/);
+      if (!fence) {
+        errors.push(`docs/operations.md「${heading}」下无 bash 步骤块 —— 顺序判据定位失败`);
+        continue;
+      }
+      const body = fence[1];
+      const migAt = body.indexOf("migration:run:prod");
+      const startAt = body.indexOf("up -d --build admin-api");
+      if (migAt < 0 || startAt < 0) {
+        errors.push(`docs/operations.md「${heading}」未同时出现迁移与 admin-api 启动命令 —— 判据面不完整`);
+      } else if (migAt > startAt) {
+        errors.push(`docs/operations.md「${heading}」先启动服务后跑迁移 —— 加列即写迁移会撞 42703`);
+      }
+    }
+  }
+  return errors;
+}
+
 const CHECKS = {
   links: { run: checkLinks, label: "死链" },
   orphans: { run: checkOrphans, label: "孤儿文档" },
@@ -548,6 +607,7 @@ const CHECKS = {
   "readme-sync": { run: checkReadmeSync, label: "README 三语切片" },
   "adr-structure": { run: checkAdrStructure, label: "ADR 结构断言" },
   "release-notes": { run: checkReleaseNotesSections, label: "发版公告五节" },
+  "deploy-order": { run: checkDeployOrderDocs, label: "部署迁移顺序" },
 };
 
 /**

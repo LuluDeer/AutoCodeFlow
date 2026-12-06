@@ -272,4 +272,28 @@ describe('F-11 依赖下拉选项 ellipsis（超长任务名截断）', () => {
     expect(opt.style.textOverflow).toBe('ellipsis');
     expect(opt.style.overflow).toBe('hidden');
   }, 30_000);
+
+  it('超长任务名：选项 title=全文（ellipsis 截断后仍可读全文）', async () => {
+    mockRouteParams = {}; // 创建态（无需任务回填，依赖候选由 listAll 提供）
+    // 后端任务名上限 255 码点；造一个远超 320px 截断阈值的长名做反证夹具。
+    const longName = `超长上游任务名-${'A'.repeat(80)}`;
+    vi.mocked(tasksApi.listAll).mockReset().mockResolvedValue({
+      items: [{ id: UPSTREAM_ID, name: longName }], total: 1, page: 1, pageSize: 100,
+    } as never);
+    renderPage();
+    await screen.findByPlaceholderText('daily-report');
+
+    const depSel = itemByLabel(/上游依赖/).querySelector('.ant-select') as HTMLElement;
+    fireEvent.mouseDown(depSel);
+    const opt = await screen.findByText(longName, {
+      selector: '.ant-select-item-option-content span',
+    });
+    // 文本节点本身仍是全名（CSS 截断只影响视觉），悬停途径靠选项的 title。
+    expect(opt.textContent).toBe(longName);
+    // 反证点：修复前 label 是 ReactNode，rc-select 不回填 title ⇒
+    // 超长名在下拉里被截断后没有任何方式读到全文（别名清单只在选中后可见）。
+    const optionEl = opt.closest('.ant-select-item-option') as HTMLElement | null;
+    expect(optionEl).not.toBeNull();
+    expect(optionEl!.getAttribute('title')).toBe(longName);
+  }, 30_000);
 });

@@ -16,7 +16,7 @@
 | 列名 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | uuid (generated) | PK | — |
-| `applicationId` | varchar (inferred) | — | — |
+| `applicationId` | uuid NOT NULL | FK → `applications.id`，ON DELETE CASCADE | 2026-12-06 真库核对 `confdeltype='c'`；应用硬删会级联删除事件历史（决策待定，见 [application 模块页](../../01-apps/admin-api/modules/application.md)） |
 | `deploymentId` | uuid | nullable | 触发本事件的部署行 id |
 | `executorId` | inferred | nullable | — |
 | `executorAddress` | inferred | nullable | — |

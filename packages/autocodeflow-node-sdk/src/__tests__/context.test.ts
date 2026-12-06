@@ -468,6 +468,26 @@ describe('TaskContext', () => {
       expect((items[0].logs as string).length).toBe(LOGS_MAX_LENGTH);
     });
 
+    // 上限口径与 admin DTO / python SDK 对齐：validator.js `isLength` 与 py
+    // `len()` 都按 Unicode **码点** 计数，而 JS `.slice()` 按 UTF-16 码元——
+    // 512k 个 emoji 会被误截成 256k，且奇偶边界可能切裂 surrogate pair
+    //（JSON 往返后变 U+FFFD）。下面两条在旧 `.slice()` 实现下必红。
+    it('reportSuccess truncates summary by code points, never splitting a surrogate pair', async () => {
+      const ctx = ctxWithPost();
+      const emoji = '😀';
+      await ctx.reportSuccess({ summary: emoji.repeat(LOGS_MAX_LENGTH + 10) });
+      const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
+      expect(items[0].logs).toBe(emoji.repeat(LOGS_MAX_LENGTH));
+    });
+
+    it('reportFailure truncates errorMessage by code points, never splitting a surrogate pair', async () => {
+      const ctx = ctxWithPost();
+      const emoji = '😀';
+      await ctx.reportFailure(emoji.repeat(ERROR_MESSAGE_MAX_LENGTH + 1));
+      const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
+      expect(items[0].errorMessage).toBe(emoji.repeat(ERROR_MESSAGE_MAX_LENGTH));
+    });
+
     it('shorthands surface the disabled-client rejection instead of swallowing it', async () => {
       // Disabled client: credentials absent → the real HttpClient must reject.
       const disabled = TaskContext.create({

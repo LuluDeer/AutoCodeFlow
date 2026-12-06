@@ -15,6 +15,7 @@
  * 数字：告警摘要与事件 `logHead` 都只用于「一眼看出是哪类问题」，长度越界对
  * 两处都无信息增量。
  */
+import { CONTROL_CHARS_GLOBAL_RE } from "./control-chars";
 
 /**
  * 终态摘要硬上限（字符）。`logHead` 与 `errorSummary` 共用此值。
@@ -35,14 +36,56 @@ export const EXECUTION_SUMMARY_MAX_CHARS = 500;
  * 逐字符扫描而非 `split("\n")`：输入最大 512KB，`split` 会为**全部**行分配
  * 子串（数万个）只为取 `[0]`；本函数在首个行终止符处即停止，成本与首行长度
  * 成正比（与 rt-3「别为大字符串做全量派生」同一纪律）。
+ *
+ * 安全口径（日志注入审计补强）：返回值再过一遍 {@link sanitizeLogText}。
+ * 本函数的所有调用点都是**单行日志**（终态摘要 `logHead`、公开 webhook 的
+ * `dto.appName` 日志），首行截断只能防「伪造新行」，挡不住 `\x1b`/`\x00`/
+ * `\x0b`/`\x0c` 等 C0 控制字符在终端/ELK 渲染时被消费。对可读文本是恒等变换，
+ * 既有摘要行为不变；有控制字符时转成可见转义，语义见 {@link sanitizeLogText}。
  */
 export function firstLineOf(text: string): string {
   for (let i = 0; i < text.length; i++) {
     const ch = text.charCodeAt(i);
     // 10 = \n, 13 = \r
-    if (ch === 10 || ch === 13) return text.slice(0, i);
+    if (ch === 10 || ch === 13) return sanitizeLogText(text.slice(0, i));
   }
-  return text;
+  return sanitizeLogText(text);
+}
+
+/**
+ * 日志注入防线：**任意用户文本进单行日志前**的净化（保留可读内容）。
+ *
+ * `firstLineOf` 只拦 `\r`/`\n`：它保证不伪造新行，但 `\x1b`（ANSI 转义 /
+ * 终端控制）、`\x00`（部分日志管道按 NUL 截断）、`\x0b` / `\x0c`（垂直制表 /
+ * 换页）等 C0 控制字符仍会原样落进日志，在终端、ELK/Kibana 渲染时被结构性
+ * 消费（清屏、伪造字段、截断后续内容）。这些字符不是「某种语言的合法字符」，
+ * 因此统一转成**可见的转义文本**而不是删除：既消除控制语义，又保留排障信息
+ * （`a\nb` 变成字面 `a\\nb`，值班同学仍能看出原文有换行）。
+ *
+ * 判据复用 `common/utils/control-chars` 的单一事实源：写面 `.test()` 与此处
+ * `.replace()` 共用同一字符类，输出侧仅取带 `g` 的派生常量。
+ * 不做截断——长度口径由各调用点/上游约束决定，本函数只做「控制字符 → 可读」。
+ */
+
+function escapeLogControlChar(ch: string): string {
+  switch (ch) {
+    case "\n":
+      return "\\n";
+    case "\r":
+      return "\\r";
+    case "\t":
+      return "\\t";
+    default:
+      break;
+  }
+  const cp = ch.codePointAt(0) ?? 0;
+  return cp <= 0xff
+    ? `\\x${cp.toString(16).padStart(2, "0")}`
+    : `\\u${cp.toString(16).padStart(4, "0")}`;
+}
+
+export function sanitizeLogText(text: string): string {
+  return text.replace(CONTROL_CHARS_GLOBAL_RE, escapeLogControlChar);
 }
 
 /**

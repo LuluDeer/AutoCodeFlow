@@ -4,12 +4,12 @@
  *
  *   ① 票据进 `?ticket=`，access token 不再进 URL（这是本改动的全部意义）；
  *   ② 每次建流（含自动重连）都**现换一枚**——票据只有 30s，复用旧值必然 401；
- *   ③ 换票失败（401 / 网络）与断线同处理：退避重试，而不是直接建一个必然
- *      失败的连接；
+ *   ③ 换票失败：网络/5xx 抖动按退避重试（而不是直接建一个必然失败的连接）；
+ *      HTTP 401/403 认证失败则停止重连（确定性故障，不再反复打换票/refresh）；
  *   ④ 换票期间组件卸载 → 丢弃票据，不再建流（避免泄漏一条幽灵长连接）。
  *
  * ③ ④ 是本改动引入的**新失败模式**：换票让建流从同步变成异步，这两条边界
- * 不钉住就会退化成「卸载后仍有连接」「401 时疯狂重连」。
+ * 不钉住就会退化成「卸载后仍有连接」「认证失效时无限重连」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createSseClient } from '../api/sse-client';
@@ -105,6 +105,67 @@ describe('SSE 短效票据（A5）', () => {
     expect(FakeEventSource.instances).toHaveLength(0);
 
     await vi.advanceTimersByTimeAsync(35);
+    expect(fetchTicket.mock.calls.length).toBeGreaterThan(1);
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('换票 401（认证失败）→ 停止重连，不再反复打换票接口', async () => {
+    vi.useFakeTimers();
+    const fetchTicket = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Unauthorized'), { response: { status: 401 } }),
+    );
+    createSseClient({
+      baseUrl: 'http://api',
+      path: '/metrics/stream',
+      fetchTicket,
+      base: 10,
+      cap: 10,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(fetchTicket).toHaveBeenCalledTimes(1);
+    expect(FakeEventSource.instances).toHaveLength(0);
+
+    // 远超退避窗口仍不再重试（修前每 10ms 换一次票，5s 内会打上百次）
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchTicket).toHaveBeenCalledTimes(1);
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('换票 403（认证失败）→ 同样停止重连', async () => {
+    vi.useFakeTimers();
+    const fetchTicket = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { response: { status: 403 } }),
+    );
+    createSseClient({
+      baseUrl: 'http://api',
+      path: '/metrics/stream',
+      fetchTicket,
+      base: 10,
+      cap: 10,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchTicket).toHaveBeenCalledTimes(1);
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('换票 503（服务端抖动）→ 仍按退避重试，错误分类不过宽', async () => {
+    vi.useFakeTimers();
+    const fetchTicket = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Service Unavailable'), { response: { status: 503 } }),
+    );
+    createSseClient({
+      baseUrl: 'http://api',
+      path: '/metrics/stream',
+      fetchTicket,
+      base: 10,
+      cap: 10,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(35);
+
     expect(fetchTicket.mock.calls.length).toBeGreaterThan(1);
     expect(FakeEventSource.instances).toHaveLength(0);
   });

@@ -34,6 +34,22 @@ export const DB_READ_REPLICA_URL_SCHEMA = Joi.string()
   .uri({ scheme: ["postgres", "postgresql"] })
   .allow("")
   .optional();
+
+// DB_POOL_SIZE 的 Joi schema 同样抽为命名导出，供 spec 直接 import 同一对象
+// 断言（防注册面与测试漂移，先例同 DB_READ_REPLICA_URL_SCHEMA）。
+//
+// 最小值 2 而不是 1：`SystemConfigService.withAdvisoryLock` 从池中独占 1 条
+// 连接持 `pg_advisory_lock`，锁内回调的写还需再借 1 条池连接；pool=1 会在
+// 运行时连接池自锁（无 acquire timeout 时永久挂起，默认 5s 下报
+// `timeout exceeded when trying to connect`）。fail-fast 优于运行期挂起。
+export const DB_POOL_SIZE_SCHEMA = Joi.number()
+  .integer()
+  .min(2)
+  .default(20)
+  .messages({
+    "number.min":
+      "[AutoFlow] DB_POOL_SIZE 必须 ≥ 2：配置注册表的 advisory lock 会独占 1 条数据库连接，锁内写还需 1 条；pool=1 会在运行时连接池自锁（挂起或 5s 超时），故启动即拒绝。",
+  });
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
 import { TaskModule } from "./modules/task/task.module";
@@ -117,7 +133,7 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
         LOG_ASYNC_STDOUT: Joi.string().valid("true", "false").default("true"),
         // ARCH-27: 此前 configuration.ts 读取但未注册（审计缺口）。
         APP_PROTOCOL: Joi.string().default("http"),
-        DB_POOL_SIZE: Joi.number().integer().min(1).default(20),
+        DB_POOL_SIZE: DB_POOL_SIZE_SCHEMA,
         // ARCH-27: executor 心跳参数此前未注册（审计缺口）。
         EXECUTOR_HEARTBEAT_INTERVAL: Joi.number()
           .integer()
