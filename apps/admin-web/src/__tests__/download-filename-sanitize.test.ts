@@ -17,6 +17,10 @@ import { client } from '../api/client';
 import { artifactsApi } from '../api/artifacts';
 import { executorPackagesApi } from '../api/executor-packages';
 
+// 用动态字符码构造，避免测试夹具里的控制字符正则触发 no-control-regex / no-useless-escape lint。
+const C0_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+const DANGEROUS_FILENAME_CHARS = new RegExp(`[/\\\\${String.fromCharCode(13)}${String.fromCharCode(10)}${C0_RANGE}]`);
+
 vi.mock('../api/client', () => ({
   client: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
@@ -68,7 +72,7 @@ describe('下载路径 a.download 文件名净化', () => {
     expect(names).toHaveLength(1);
     const name = names[0]!;
     // 路径分隔符与 C0 控制字符必须消失
-    expect(name).not.toMatch(/[\/\\\r\n\x00-\x1f\x7f]/);
+    expect(name).not.toMatch(DANGEROUS_FILENAME_CHARS);
     // 前导点不能保留（避免隐藏文件 / 特殊路径语义）
     expect(name).not.toMatch(/^\.+/);
     // 资源：create 出来的 blob URL 必须被 revoke
@@ -80,7 +84,7 @@ describe('下载路径 a.download 文件名净化', () => {
 
     expect(names).toHaveLength(1);
     const name = names[0]!;
-    expect(name).not.toMatch(/[\/\\\r\n\x00-\x1f\x7f]/);
+    expect(name).not.toMatch(DANGEROUS_FILENAME_CHARS);
     expect(name).not.toMatch(/^\.+/);
     expect(revokeSpy).toHaveBeenCalledWith('blob:mock-download');
   });
