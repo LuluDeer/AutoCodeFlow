@@ -2059,6 +2059,19 @@
 - 验收级别：a11y 为 jsdom 组件级（含防刷屏反证）、分页为内存替身；真实读屏器与真实 PG 未验，浏览器冒烟未跑。
 - 本轮未收口（进 Round 243）：播报原语剩余 3 处抄写面；停止动作播报口径未决；chip key 同空间；task/app-deployment 服务层 clamp（size 顶格）；本地 develop 未 push。
 
+### Round 243 — 2026-12-06（mcp-server 凭据剥除绕过 + python/node 对等 + DB 三方漂移 + python 三缺陷）
+
+- 输入：4 个并行 agent（mcp 剥除 / secrets 对等 / DB 漂移 / a11y 收尾）+ 1 个 lead 追加油漆收尾。
+  - `audit-mcp-redact`：`SENSITIVE_KEYS` 精确匹配致 19 变体 17 漏（`access_token`/`client_secret`/`x-api-key`…），改归一化判据（小写去非字母数字 + 包含式词干 + 按词干位置敏感元信息例外）；lead 复核抓到 `passwordInput`/`apiKeyInput`/`tokenInput` 新漏剥 → 收紧为「例外只对 token/secret、input/output 只允许前缀」，22 变体 0 漏（422 mcp tests）。
+  - `audit-secret-parity`：84 语料 + 3,662 fuzz 真跑 node 实现 ⇒ 仅 `VIRTUAL_ENV` 分叉且 python 更严 ⇒ python 源码零改动；新增 823 行 / 210 参数化 parity spec。
+  - `audit-db-schema-drift`：真 PG 核对 —— `app_deployment_events.applicationId` CASCADE **真缺陷且可达**（无软删 + `repo.remove` 硬删 + 回滚事务实测级联）→ 产品决策；迁移注释 SET NULL→CASCADE 修正；`taskId nullable:true` 指控被推翻（真库 is_nullable=NO）。
+  - `fix-a11y-final`：最后 2 处视觉隐藏播报样式收敛；`liveBannerModel` 服务端 chip key 撞固定键（React duplicate key 真告警反证）+ 空状态尾随分隔符（8 用例）。
+  - `fix-python-defects`（lead 追加）：chunked 超限 500/400→413（异常组递归 + 计数覆盖，真实 uvicorn 验证）；`test_switch_posture_flag_retired` HEAD 既有红灯修（形态解析规则逐类断言）；`auth.py` 优先级**驳回 lead 修法**（node `dotenv.config()` 合并 `.env` ⇒ 两端已等价）。
+- 集成：lead 反证 `redact.ts` 元信息例外的新漏剥面并要求收紧；不采信任务书的跨端顺序结论，避免 401 漂移。
+- **验证终态**：守卫 146/146；mcp 422 passed；admin-web 515 files/4,081 passed；python 2,821 passed/89.56% cov；size/docs/lint/typecheck/migration 守卫全绿。
+- 验收级别：mcp 单测+静态、python 真实 ASGI/uvicorn、DB 真实 PG introspection、a11y jsdom。
+- 本轮未收口（进 Round 244）：MCP 错误通道值级清洗；应用硬删 CASCADE 产品决策；`__proto__`/`VIRTUAL_ENV` 跨端残差；两处 openapi 文档漂移；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

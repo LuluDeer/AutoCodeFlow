@@ -19,6 +19,9 @@ import { Anchor, Grid, Typography, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import { LAYOUT_TOKENS } from '../../theme/tokens';
+// A11Y：视觉隐藏播报区的唯一一份样式（components/a11y/SrAnnouncement）。
+// 本处保留自有 div：既有 spec 断言的是该节点的 DOM 层级与 aria 口径。
+import { VISUALLY_HIDDEN_STYLE } from '../a11y/SrAnnouncement';
 
 export interface TaskFormAnchorItem {
   key: string;
@@ -184,19 +187,13 @@ export default function TaskFormNavRail({ anchorItems, announcement, completionP
           }}
         />
       </nav>
-      {/* UI-12：校验失败播报通道（视觉隐藏；视觉反馈由 message + 锚点滚动承担） */}
+      {/* UI-12：校验失败播报通道（视觉隐藏；视觉反馈由 message + 锚点滚动承担）。
+          样式取共享契约（components/a11y/SrAnnouncement），DOM 层级保持不变。 */}
       <div
         role="status"
         aria-live="polite"
         data-testid="task-form-validation-announcement"
-        style={{
-          position: 'absolute',
-          width: 1,
-          height: 1,
-          overflow: 'hidden',
-          clip: 'rect(0 0 0 0)',
-          whiteSpace: 'nowrap',
-        }}
+        style={VISUALLY_HIDDEN_STYLE}
       >
         {announcement}
       </div>

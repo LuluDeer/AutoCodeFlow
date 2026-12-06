@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 223 轮 · mcp-server 凭据剥除绕过修复 + 三方对等/DB 漂移审计 + python 三缺陷）
+
+**编排（lead 定位/切分/集成，4 个切片 + 2 个收尾，各自 CodeGraph/精确边界/禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| mcp-server 凭据剥除 | `audit-mcp-redact`：`SENSITIVE_KEYS` 是**精确匹配** ⇒ 19 个变体键**17 个漏剥**（`access_token`/`refresh_token`/`client_secret`/`private_key`/`webhook_secret`/`x-api-key`…），同一键名在 `env` 子键里却因另一条正则被剥（两条判据相反 = 缺陷本体）。改**归一化判据**（小写+去非字母数字 → 包含式词干 → 按词干位置敏感的元信息例外），修后 22 变体 0 漏 | `redact.ts` + 180 行测试 |
+| python ↔ node secrets 对等 | `audit-secret-parity`：84 条语料 + 3,662 条 fuzz **真跑 node 实现**逐条比对 ⇒ 仅 `VIRTUAL_ENV` 一条分叉且 **python 更严** ⇒ **python 源码零改动**；新增 823 行 / 210 参数化用例的 parity spec（三层 node oracle） | 1 spec（零源码改动） |
+| DB schema 三方漂移 | `audit-db-schema-drift`：真 PG `pg_constraint`/`information_schema` 核对 —— ① `app_deployment_events.applicationId` **外键 CASCADE 是真缺陷且可达**（Application 无软删、`remove()` 走 `repo.remove` 硬删；回滚事务实测事件 before=1→after=0）⇒ 列入产品决策；② 迁移注释写 `SET NULL`、实际 CASCADE ⇒ **改注释**；③ 「`taskId nullable:true` 与 NOT NULL 矛盾」**被推翻**（真库 `is_nullable=NO`，三方一致，零改动） | 1 注释 + 5 文档 |
+| a11y 收尾 + chip key | `fix-a11y-final`：最后 2 处视觉隐藏播报样式收敛；`liveBannerModel` 两个真缺陷 —— 服务端 `tc.key==='status'` 与固定键撞车（反证抓到 React `Encountered two children with the same key` 真实告警）+ 空状态尾随 `·`；8 用例 | 4 文件 + 1 spec |
+| python 三缺陷（lead 追加） | `fix-python-defects`：① `request_size_limit` chunked 超限返回 500/400，应为 413（异常组递归展开 + 计数覆盖下游响应），**真实 uvicorn 进程验证**；② `test_switch_posture_flag_retired` 是 **HEAD 既有红灯**（`ipv4Compatible/nat64/sixtofour` 属形态解析规则，按内嵌 IPv4 逐类断言），修后 12 passed；③ `auth.py` 优先级**驳回 lead 修法**——查证 node `dotenv.config()` 把 `.env` 合并进 `process.env`，两端实际等价，按 lead 改法反而制造 401 漂移 ⇒ 只加 docstring + 11 条 parity 回归 | 3 文件 + 2 spec |
+
+**集成（lead 亲自处理）**
+- 复核 `redact.ts` 时**发现并反证了新漏剥面**：元信息例外把 `passwordInput`/`apiKeyInput`/`secretInput`/`privateKeyInput`/`tokenInput` 判成「元信息键」原样放行（`ts-node` 实测全返回 `LEAK_ME`）。要求改为「**按词干白名单 + 位置敏感**」：例外只对 `token`/`secret` 生效，`input`/`output` 只允许做**前缀**（`inputTokens` 放行、`tokenInput` 必剥）、`secret` 只允许 `name/type/label/kind` 后缀。修后 8 个反向键全 `[redacted]`、14 个真实计数字段仍放行（出处逐条钉在注释里）。
+- 跨端顺序类结论**不采信任务书**：python agent 用 node 真实源码 + ts-node 实跑推翻了我的「优先级不一致」判断，避免了一次会造成跨端 401 漂移的改动。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- mcp-server：**15 files / 422 passed**；admin-web 全量 **515 files / 4,081 passed / 1 skipped**；python 全量 **2,821 passed / 5 skipped，coverage 89.56%**（≥86）。
+- size caps 绿（3,175 文件 / 99 基线条目不变）；`check:docs` 绿；lint:web 0 error（30 存量 warn）/ lint:api 0 error / typecheck:web 0；`check:migrations` / `check:migration-symmetry` / `check:index-drift` 绿。
+- **验收级别如实声明**：mcp 剥除为**单测/内存替身 + 静态探查**；python 大小限制为**真实进程内 ASGI + 真实 uvicorn 进程**；DB 为**真实 PG 只读 introspection + 回滚事务内级联实测**；a11y 为 **jsdom 组件级**。真实读屏器/浏览器未验。
+
+**没做/留给下一轮**
+- **MCP 错误通道仍未走 `redactSensitive`**（`withStructuredToolErrors` 的 text + `structuredContent.params`）：上游文案会回显含凭据的 URL（如 `GIT_REPO_URL_CREDENTIALS` 的 `{{url}}`）⇒ 建议下一轮做值级清洗（`scheme://user:pass@host` userinfo 打码 + params 复用剥除）。
+- **产品决策待定**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（选项 A1 SET NULL / A2 RESTRICT / A3 显式接受现状，代价已写进 `docs/atlas/01-apps/admin-api/modules/application.md`）。
+- python 侧登记残差：`__proto__` 在 node 侧静默丢凭据（建议 `Object.create(null)`）；`VIRTUAL_ENV` 两端分叉（python 更严，待 node 补）；secrets 值类型建议协议收紧为 `record<string,string>`。
+- DB 另两处文档漂移未动（需重生成 openapi）：`app-deployment.controller.ts:185` 的「事件表无外键」文案、`er-core.md` 的 `tasks.applicationId` 无外键说法。
+- a11y 剩余**非播报** sr-only 抄写面：NavRail 状态点、CommandPalette。
+- 本地 `develop` 领先 `origin/develop` **366 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-06 第 222 轮 · a11y 播报最后 3 处收口 + 分页钳制类审计 + 两处既有红灯）
 
 **编排（lead 定位/切分/集成，5 个独立 agent，各自 CodeGraph、精确文件边界、禁 commit）**：

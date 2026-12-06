@@ -12,13 +12,18 @@
  * 一份常量——同一原语被抄了 5 份，改样式或改 `aria-live` 口径只改一半。这里收成
  * 一份契约：
  *   · 需要完整组件形态（纯播报区、常驻）⇒ `<SrAnnouncement>`；
- *   · 已经自己渲染 span、只想统一样式（BatchActionBar / ExecutionsPage）⇒
- *     `style={VISUALLY_HIDDEN_STYLE}`，**不要**为了换样式去动 DOM 层级。
+ *   · 已经自己渲染 span / div、只想统一样式（BatchActionBar / ExecutionsPage /
+ *     ExecutionsBatchKillButton / TaskFormNavRail）⇒ `style={VISUALLY_HIDDEN_STYLE}`，
+ *     **不要**为了换样式去动 DOM 层级。
  *
- * 边界：仓内仍有更早的抄写面（`components/executions/ExecutionsBatchKillButton.tsx`、
- * `components/task-form/TaskFormNavRail.tsx` 等）不在本轮点名范围、尚未迁移；后续
- * 迁到本模块时直接取组件或常量，不要再抄第六份。另外 WorkbenchShell 的流状态
- * chip 是**可见**状态（`role="status"` 就地播报），不是视觉隐藏区，刻意未改。
+ * 边界：本轮已把最后两处**播报区**抄写面收口——
+ * `components/executions/ExecutionsBatchKillButton.tsx`、
+ * `components/task-form/TaskFormNavRail.tsx` 的校验/进度播报区都改为取
+ * `VISUALLY_HIDDEN_STYLE`（DOM 层级与 aria 口径逐字未动，既有 spec 照旧断言）。
+ * 仓内仍有两处**非播报**用途的 sr-only 抄写面（TaskFormNavRail 的状态点语义文本
+ * `visuallyHidden`、CommandPalette 的 `SR_ONLY_STYLE`）：它们不承载 `aria-live`，
+ * 不属于本原语的契约面，刻意未动。另外 WorkbenchShell 的流状态 chip 是**可见**
+ * 状态（`role="status"` 就地播报），不是视觉隐藏区，同样刻意未改。
  *
  * ## 为什么必须常驻 DOM（不能条件渲染）
  *
