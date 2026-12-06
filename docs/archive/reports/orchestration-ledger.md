@@ -1921,6 +1921,16 @@
 - **验证终态**：guard 146/146；admin-web 509 files/4017 passed；烟测 exit 0。
 - 本轮未收口（进 Round 215）：bootstrap 真机 E2E；markdown URL 白名单；LIKE 转义语义；本地 develop 未 push。
 
+### Round 217 — 2026-12-06（LIKE 字面前缀 + 深链/重试审计）
+
+- 输入：3 个并行 agent（LIKE 转义 / 深链恢复 / 重试退避）。
+  - `audit-like-escape`：config.getByPrefix LIKE 未转义 %/_ 致搜索变宽 → escapeLikePattern（50+11 passed 反证）。
+  - `audit-deeplink-recovery`：9 深链全有 404/403 降级零改动。
+  - `audit-retry-backoff`：8 重试点退避合理零改动（153 passed）。
+- 集成：size 首登 config.service.spec + ratchet 98→99；烟测首因 api 3105 未运行失败，启动服务后 exit 0。
+- **验证终态**：guard 146/146；烟测 exit 0（服务恢复）；size/STC/lint:api 绿。
+- 本轮未收口（进 Round 217）：executor-package 通配保留；outbox 确定性失败重试；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

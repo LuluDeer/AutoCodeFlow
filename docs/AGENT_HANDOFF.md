@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 197 轮 · LIKE 字面前缀 + 深链/重试审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| LIKE 通配符转义审计 | `audit-like-escape`：抽查 11 LIKE 点，**1 真实语义缺陷** —— `config.getByPrefix` 的 `LIKE :prefix`（`?prefix=` 用户输入）未转义 `%`/`_`，搜 `ai.%` 命中全部 `ai.*`、搜 `app._` 命中 `app.X` → 复用 `escapeLikePattern` 字面匹配（PG 反斜杠默认转义、TypeORM 协议绑定无需显式 ESCAPE）；50+11 passed 反证；executor-package `?name=` 有明确「保留通配行为」注释，按不为改而改未动 | config.service.ts + spec |
+| 深链失效恢复审计 | `audit-deeplink-recovery`：抽查 9 深链（SOP/执行/任务/workbench/部署定位/应用详情/agent会话/SOP续跑/收件箱），404/403 全有明确降级（回列表+toast/页内 StateError），重试入口齐全，零改动 | 无（18 passed） |
+| 重试退避一致性审计 | `audit-retry-backoff`：抽查 8 重试点（LLM/23505 append/outbox/执行重试/通知渠道/Node SDK/task processor/Python 回调），退避整体合理 —— LLM/执行重试同时具备上限+抖动+有界次数+结构化分类；无抖动的 3 处都有硬上界无惊群条件；零改动 | 无（153 passed） |
+
+**集成（lead 亲自处理）**
+- **size 棘轮**：config.service.spec 首登基线（939 > 全局阈值 900），新条目需 owner/review_by + `$ratchet.maxEntries` 98→99（记录式棘轮，加条目必须显式上调）→ 补齐三项后绿。
+- **环境问题**：烟测首次 exit 1 因 admin-api 3105 未运行（ECONNREFUSED，非代码回归）→ 启动 admin-api(start:dev)+admin-web(5177) 后重跑 exit 0（429 `/api/projects` 为已知限流噪音）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-api 50+11 passed；19×2 烟测 exit 0（服务恢复后）；size/STC/lint:api 全绿。
+- 3 agent 中 1 个修复真实搜索语义缺陷、2 个全面审计零改动。
+
+**没做/留给下一轮**
+- LIKE 残留：executor-package `?name=` 仍支持通配（刻意保留既有行为，需产品决策改字面）；fleet 标签未转义 LIKE 有内存精确兜底但放大候选池（500 Top-K）。
+- 重试残留：outbox 确定性失败（SSRF/4xx）仍走 20 次行级退避（~100min），需改派发聚合契约区分 transient/deterministic；执行重试 `retryDelay=86400s×maxRetry=10` 尾延迟可达数十天（入参各有 @Max）。
+- 深链残留：部署定位目标被删无显式 toast（中性降级，补提示需 locale）。
+- 本地 `develop` 领先 `origin/develop` **340 个提交**（本轮 2 个：1 集成 + 1 交接），未 push；**服务已启动（api 3105 / web 5177）**。
+
 ## 本次交接（2026-12-06 第 195 轮 · 启动早期错误处理 + XSS/SQL 审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
