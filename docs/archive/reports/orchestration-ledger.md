@@ -1678,6 +1678,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0；size/STC/cron/i18n/infra/wired/liveness/yaml/docker-verify 全绿。
 - 本轮未收口（进 Round 165）：docker 无运行时验证；verify 守卫未接线；cron 并发待产品；本地 develop 未 push。
 
+### Round 167 — 2026-12-06（探针同族漏改 + 占位符守卫 + 缓存失效）
+
+- 输入：3 个并行 agent（Dockerfile 安全 / i18n 占位符 / query cache）。
+  - `audit-dockerfile-security`：5 Dockerfile 全符合基线零改动，报告 admin-api 探针同族漏改。
+  - `audit-i18n-placeholders`：721 键 0 漂移 + 常驻判据⑤（15/15）。
+  - `audit-query-cache`：TaskDetail 删除/TaskList 克隆补 invalidate（2 反证，67 passed）。
+- 集成：lead 修 admin-api 探针 + 扩 TARGETS 至 3（7/7）；STC-084 specLine 215→257。
+- **验证终态**：guard 146/146；admin-web 502 files/3912 passed；烟测 exit 0。
+- 本轮未收口（进 Round 167）：admin-web root master；AppDeployment inbox 失效；i18n 格式后缀；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

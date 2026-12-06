@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 147 轮 · 探针同族漏改 + 占位符守卫 + 缓存失效）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| Dockerfile 安全基线审计 | `audit-dockerfile-security`：5 个一方 Dockerfile 全符合基线、零改动（4/5 非 root，admin-web root master 是 nginx 官方绑 :80 模式有据例外）；**报告同族残留** —— admin-api Dockerfile HEALTHCHECK 仍 `localhost`（busybox→::1），上轮守卫 TARGETS 只覆盖 admin-web/executor-node | 无（lead 集成时修） |
+| i18n 占位符一致性 | `audit-i18n-placeholders`：全量 33 组/5114 键/721 带占位符键，zh/en 占位符集合 **0 漂移**；但无常驻守卫 → 在 `i18n-key-parity.test.ts` 加判据⑤（改名/单侧/数量差能抓，顺序空白不误报），15/15 | i18n-key-parity.test.ts |
+| Query 缓存失效审计 | `audit-query-cache`：抽查 8 类写操作，**2 个真实失效缺口** —— TaskDetailPage 删除任务、TaskListPage 克隆任务后仅 `nav` 未 invalidate ⇒ 列表缓存 30s 内陈旧；补 `refreshTask()`/`refresh()` + 反证（回退源码即红），67 passed | TaskDetailPage + TaskListPage + 新 spec |
+
+**集成（lead 亲自处理 agent 残留）**
+- dockerfile agent 报告的 admin-api 探针同族漏改 → 我改 `localhost`→`127.0.0.1` 并把 `dockerfile-healthcheck-ipv4.verify.mjs` 的 TARGETS 扩到 3（含 fixture 的 mkdir/compose healthcheck 同步，7/7 绿）。
+- **STC-084 needle 漂移**：i18n-key-parity.test.ts 加 77 行致 needle 215→257 → 同步 specLine。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **502 files / 3,912 passed / 1 skipped**（两个新 spec 已收集）；19×2 烟测 exit 0；docker-verify 7/7、i18n 15/15、size/STC/IMG/INFRA 全绿。
+- 3 agent 中 1 个审计零改动（但报告了可修残留）、2 个修复真实缺口。
+
+**没做/留给下一轮**
+- admin-web 镜像 master root 运行（nginx 官方式），彻底非 root 需改 listen 端口 + compose/K8s securityContext，跨多写域；apt/apk 包未钉版（基础镜像 digest 已钉）。
+- AppDeploymentPage 部署只本地 refresh 未 invalidateInbox（审批目标多非当前用户，未确认为缺口）；系统配置 upsert 不失效 config-history。
+- i18n 占位符判据按 `{{...}}` 整体取名（i18next 格式后缀 `{{count, number}}` 当前无）；不校验 `t(key, vars)` 实参。
+- 本地 `develop` 领先 `origin/develop` **283 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 145 轮 · 镜像探针 IPv4 + 翻译守卫接线 + cron 注释）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
