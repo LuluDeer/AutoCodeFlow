@@ -1,10 +1,10 @@
 # config 模块 — 系统配置与配置历史
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/config
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-06 · 对应代码: apps/admin-api/src/modules/config
 
 ## 职责
 
-运行期**数据库态**键值配置（区别于 `.env` 静态配置）：键值 CRUD、批量写入、值类型校验、密文掩码、变更历史（config_history）与回滚。典型键如 `executor.sharedToken`（执行器共享 token）。模块导出名是 `SystemConfigModule`。
+运行期**数据库态**键值配置（区别于 `.env` 静态配置）：键值 CRUD、批量写入、值类型校验、密文掩码、变更历史（config_history）、审计留痕（audit_logs）与回滚。典型键如 `executor.sharedToken`（执行器共享 token）。模块导出名是 `SystemConfigModule`。
 
 ## 目录结构与关键文件
 
@@ -48,11 +48,15 @@ upsert(dto, {userId, username, ipAddress})
   → repo.upsert（conflictPaths: ["key"]，值未变则跳过更新）
   → recordHistory：写 config_history（action=create|update，新旧值 +
     valueType/isSecret 元数据快照 + 操作人 + IP，WIKI-OPT-2）
-remove → 先记 action=delete 历史（含被删行 valueType/isSecret）→ repo.remove
+  → safeAudit：写 audit_logs（config.create|config.update；detail 只元数据，
+    不含值/secret 明文；失败只 logger.error、不阻断配置生效）
+remove → safeAudit(config.delete) → 记 action=delete 历史（含被删行
+  valueType/isSecret）→ repo.remove
 rollback(historyId) → 按 action 分派：update/create 恢复旧值；delete 恢复被删条目
   （行已删除时 valueType/isSecret 优先取历史行持久化的元数据，存量 NULL 行
   回退默认 "string"/false，WIKI-OPT-2）；回滚本身再写一条 action=rollback 的
-  历史（FEAT-08）
+  历史（FEAT-08），并复用 config.update / config.delete 写审计（detail 带
+  historyId / viaRollback）
 batchUpsert(items) → **单数据库事务**承载整批（每条的配置写入 + 历史写入，
   事务内一律走事务级 manager 仓储），任一项失败整体回滚不留部分写入
   （WIKI-OPT-2；单条 upsert 保持原语义不强制事务）
@@ -69,7 +73,11 @@ batchUpsert(items) → **单数据库事务**承载整批（每条的配置写�
   - `common/utils/verify-executor-token.util.ts`：执行器 token 校验回退
   - [executor.md](executor.md)：executor.controller/service
   - [ai.md](ai.md)（规划中）、artifacts（产物）、executor-package、task/execution-callback.controller
-- **依赖 [audit.md](audit.md) 不成立**：配置变更走自己的 `config_history`，不写审计表（两套记录线语义不同，见 [audit.md](audit.md)）。
+- **与 [audit.md](audit.md) 的关系（R83 起，2026-12-06 核对）**：配置写路径**同时**落两条记录线，二者语义不同、并存：
+  - `config_history`：**值级**变更史（新旧值 + valueType/isSecret + 操作人 + IP；每键 50 条、受保留期清理），回答「值从什么变成什么」；
+  - `audit_logs`：append-only 操作留痕（`config.create` / `config.update` / `config.delete`；回滚复用 update/delete 并以 `detail.viaRollback` / `historyId` 标记），回答「谁在什么时候动了哪个键」，不可改删。
+  - 审计经 `@Optional() AuditService` 注入（`config.service.ts` 的 `safeAudit`）：写失败只 `logger.error` 记录、**不阻断配置生效**（fail-open）；`detail` 只含元数据（`valueType` / `isSecret` / `valueLength` / `previousValueLength` / `maskSentinelResolved`，回滚另带 `historyId` / `viaRollback`），**不含配置值、不含 secret 明文**。审计行 `userId` 为 null（R83 既有口径），操作者身份以 `config_history` 为准。
+  - `scripts/check-audit-actions-doc.mjs` 依赖本文件 `action: "<域>.<动作>"` 字面量收集 action 清单；新增写路径必须写字面量、不能三元拼串（否则守卫与 audit.md 清单同时漏记）。
 - **与 `.env`/configuration.ts 的分工**：进程引导必需项（DB/JWT/Redis 等）在 `src/config/configuration.ts` + Joi，改它们要重启；本模块是业务运行期可热改的键值。env 变量清单见 [../../06-infra/README.md](../../../06-infra/README.md)（规划中）。
 
 ## 常见改动场景
@@ -88,5 +96,5 @@ batchUpsert(items) → **单数据库事务**承载整批（每条的配置写�
 ## 相关文档
 
 - 执行器共享 token 的消费方：[executor.md](executor.md)、[api-keys.md](api-keys.md)
-- 审计（另一条记录线）：[audit.md](audit.md)
+- 配置写路径的 append-only 审计（与 `config_history` 并存的另一条记录线）：[audit.md](audit.md)
 - env 配置面：[../../06-infra/README.md](../../../06-infra/README.md)（规划中）

@@ -522,6 +522,86 @@ describe("N15 · query 过滤器", () => {
   });
 });
 
+describe("PAGINATION-BOUNDS · query 分页钳制（内部直调不受 DTO 约束）", () => {
+  /** 3 行、createdAt 递增：cap-2 最新 ⇒ DESC 第一页是 cap-2。 */
+  async function seed3() {
+    const repo = makeRepo();
+    const service = svcOf(repo);
+    for (const key of ["cap-0", "cap-1", "cap-2"]) {
+      await service.record({
+        capabilityKey: key,
+        parameters: {},
+        result: "success",
+      });
+    }
+    repo.rows[0].createdAt = new Date("2026-11-01T00:00:00.000Z");
+    repo.rows[1].createdAt = new Date("2026-11-02T00:00:00.000Z");
+    repo.rows[2].createdAt = new Date("2026-11-03T00:00:00.000Z");
+    return { repo, service };
+  }
+
+  // 反证：修复前 `page = options.page ?? 1`，0/负数原样进入
+  // `skip=(page-1)*pageSize`（-20 之类），NaN 则穿透 Math.min 直达 take。
+  it("page=0 / 负数 / NaN ⇒ 等价第 1 页，skip 不为负", async () => {
+    for (const bad of [0, -5, Number.NaN]) {
+      const { repo, service } = await seed3();
+      const findAndCount = jest.spyOn(repo, "findAndCount");
+      const res = await service.query({ page: bad, pageSize: 2 });
+      const call = findAndCount.mock.calls[0][0] as {
+        skip: number;
+        take: number;
+      };
+      expect(call.skip).toBe(0);
+      expect(call.take).toBe(2);
+      expect(res.page).toBe(1);
+      expect(res.list.map((r) => r.capabilityKey)).toEqual(["cap-2", "cap-1"]);
+    }
+  });
+
+  // 反证：修复前 pageSize 只有上界 `Math.min(...,100)`，负数/NaN 直达 LIMIT。
+  it("pageSize=0 / 负数 ⇒ 钳到 1；NaN ⇒ 回落 20", async () => {
+    const { repo, service } = await seed3();
+    const findAndCount = jest.spyOn(repo, "findAndCount");
+    for (const [bad, expected] of [
+      [0, 1],
+      [-3, 1],
+      [Number.NaN, 20],
+    ] as const) {
+      findAndCount.mockClear();
+      const res = await service.query({ pageSize: bad });
+      const call = findAndCount.mock.calls[0][0] as {
+        skip: number;
+        take: number;
+      };
+      expect(call.take).toBe(expected);
+      expect(res.pageSize).toBe(expected);
+    }
+  });
+
+  it("正常 page=2 仍返回第 2 页切片（防过度钳制把分页压成 1 页）", async () => {
+    const { service } = await seed3();
+    const res = await service.query({ page: 2, pageSize: 1 });
+    expect(res.page).toBe(2);
+    expect(res.total).toBe(3);
+    expect(res.totalPages).toBe(3);
+    expect(res.list.map((r) => r.capabilityKey)).toEqual(["cap-1"]);
+  });
+
+  it("超大 page / pageSize 封顶 10000 / 100（防深 OFFSET 与超大页）", async () => {
+    const { repo, service } = await seed3();
+    const findAndCount = jest.spyOn(repo, "findAndCount");
+    const res = await service.query({ page: 1e9, pageSize: 1e9 });
+    const call = findAndCount.mock.calls[0][0] as {
+      skip: number;
+      take: number;
+    };
+    expect(call.skip).toBe((10000 - 1) * 100);
+    expect(call.take).toBe(100);
+    expect(res.page).toBe(10000);
+    expect(res.pageSize).toBe(100);
+  });
+});
+
 describe("N15 · stats 聚合", () => {
   it("按 capabilityKey 汇总 count + success/failure/blocked，按 project 汇总", async () => {
     const repo = makeRepo();

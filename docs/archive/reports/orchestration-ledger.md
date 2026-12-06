@@ -2046,6 +2046,19 @@
 - **验证终态**：guard 146/146；admin-web 511 files/4050 passed；烟测 exit 0。
 - 本轮未收口（进 Round 241）：aria-live 剩 3 处（size 余量/刷屏口径）；D6 排序契约；本地 develop 未 push。
 
+### Round 242 — 2026-12-06（a11y 播报最后 3 处收口 + 分页钳制类审计 + 两处既有红灯）
+
+- 输入：5 个并行 agent（导出播报 / 部署状态播报 / 恢复实时 / 分页钳制审计 / 播报原语收敛）。
+  - `fix-agent-export-announce`：页面贴 cap ⇒ 外提 `TranscriptExportButton`（1020→1016 非注释行）+ aria-busy + 常驻播报区（复用 `feedback.loading.ariaLabel`，零新增 key）。
+  - `fix-deploy-status-announce`：3s 轮询防刷屏口径 =「只在状态**迁移**时播一次」（首拍不播/同拍合并≤3 条/无迁移不写 state），纯 diff 外提 `deploymentAnnouncement.ts`（12 用例）。
+  - `fix-live-banner-resume`：`chips.length===1 && !body` 时 `return null` 使「恢复实时」播报随 DOM 卸载 ⇒ 常驻播报区 + ref 记迁移（8 用例，旧条件反证 4 红）。
+  - `audit-page-clamp-doc`：22 个分页点逐行结论；真缺口 4 处 + tool-binder 6 工具边界（模型自由 JSON 绕开 DTO）；lead 要求把 5 份重复钳制收敛为 `pagination-bounds.util.ts`；修 config.md/audit.md 文档漂移。
+  - `refactor-sr-announcement`：视觉隐藏 live region 抄写面收敛成 `components/a11y/SrAnnouncement.tsx`，5 处迁移；WorkbenchShell 经核实是可见 chip，零改动（纠正 lead 假设）。
+- 集成（lead）：i18n 标点守卫红（字面量 `；` 做 join）→ 走 `common.listSep.semicolon`；**两处既有红灯**用 clean-HEAD worktree 复现后修测试漂移（cost-conversion `from>to` 已收紧为 400；executor-package 7 例 503→500 因错误目录刻意改回 500）。
+- **验证终态**：守卫 146/146；admin-web **514 files/4,073 passed**；admin-api **677 suites/10,859 passed**（修前 7 红）；size/lint/typecheck/consumer-routes 全绿。
+- 验收级别：a11y 为 jsdom 组件级（含防刷屏反证）、分页为内存替身；真实读屏器与真实 PG 未验，浏览器冒烟未跑。
+- 本轮未收口（进 Round 243）：播报原语剩余 3 处抄写面；停止动作播报口径未决；chip key 同空间；task/app-deployment 服务层 clamp（size 顶格）；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

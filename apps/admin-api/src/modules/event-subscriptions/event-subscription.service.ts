@@ -8,6 +8,10 @@ import { createHash } from "node:crypto";
 // 既有单测装配未提供时降级为仅日志）。
 import { AuditService } from "../audit/audit.service";
 import { assertSafeHttpUrl } from "../../common/utils/safe-http.util";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 // A2-B: 属主校验的运行时证据落点
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { EventSubscription } from "./entities/event-subscription.entity";
@@ -384,11 +388,12 @@ export class EventSubscriptionService {
     if (!sub)
       throw new AppError(ErrorCode.EVENT_SUBSCRIPTION_NOT_FOUND, { id });
     this.assertCanManage(sub, user);
-    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safeLimit = clampPageSize(limit);
     // PAGINATION-BOUNDS: DTO 的 @Max(10000) 只守 HTTP 入口；直调 service 的
     // 路径（内部调用/脚本）同样要封顶，否则 page 大数会生成深 OFFSET +
-    // findAndCount 全量 COUNT，且 (page-1)*limit 越过 int32。两侧都钳。
-    const safePage = Math.min(10000, Math.max(1, page));
+    // findAndCount 全量 COUNT，且 (page-1)*limit 越过 int32。两侧都钳；
+    // 口径统一在 pagination-bounds.util（本处是该口径的原始参考实现）。
+    const safePage = clampPage(page);
     const [data, total] = await this.deadLetterRepo.findAndCount({
       where: { subscriptionId: id },
       order: { createdAt: "DESC" },

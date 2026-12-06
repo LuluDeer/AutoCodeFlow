@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 222 轮 · a11y 播报最后 3 处收口 + 分页钳制类审计 + 两处既有红灯）
+
+**编排（lead 定位/切分/集成，5 个独立 agent，各自 CodeGraph、精确文件边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| Agent 导出转录播报 | `fix-agent-export-announce`：页面贴 size cap（1020/1024）⇒ 按钮外提成 `apps/admin-web/src/pages/agent-sessions/TranscriptExportButton.tsx`（页面 nonCommentLines **1020→1016**），按钮 `aria-busy` + 常驻播报区复用既有 `feedback.loading.ariaLabel`（**零新增 key**）；3 用例，反证「条件挂载」「每次新组件类型」均转红 | 1 新组件 + 1 spec + 页面 -5 行 |
+| 部署状态迁移播报 | `fix-deploy-status-announce`：难点是**防 3s 轮询刷屏**，口径定为「只在行状态**迁移**时播一次」——①in-flight→终态 ②首次出现且 in-flight ③两侧都在 in-flight；首拍不播（否则念一遍历史）；同拍多条合并 ≤3 条 + 「等 N 条」；**无迁移的拍不写 state**。纯 diff 外提 `apps/admin-web/src/pages/app-deployment/deploymentAnnouncement.ts`，页面只接线（functionLines 942 顶格未升） | 1 新模块 + 12 用例 + 1 locale 键对 |
+| 恢复实时播报缺口 | `fix-live-banner-resume`：`chips.length===1 && !body` 时整条 `return null`，而 `polling→live` 恰好落此分支 ⇒ 播报区随 DOM 卸载，「已恢复实时」永不播。改常驻播报区 + ref 记迁移（`liveBannerModel` 纯函数签名/返回形状不动）；8 用例，反证：改回旧条件 4 红 | 1 组件 + 8 用例 |
+| 分页 `page` 未钳制类审计 | `audit-page-clamp-doc`：admin-api 22 个分页点逐行结论表；真缺口 **4 处**（capability-activation、audit OFFSET/keyset、execution-read ×2）+ **tool-binder 6 个 agent 工具边界**（模型自由 JSON 绕开 DTO 是真可达路径）；已正确 9 处零改动。lead 要求把 5 份重复钳制收敛成 `apps/admin-api/src/common/utils/pagination-bounds.util.ts`（`clampPage`∈[1,10000]/`clampPageSize`∈[1,100]，非有限数视同未传）；顺带修 `docs/atlas/01-apps/admin-api/modules/config.md`/`docs/atlas/01-apps/admin-api/modules/audit.md` 文档漂移（配置变更**同时**落 `config_history` 与 `audit_logs`，`@Optional` fail-open，detail 只元数据） | 1 util + 2 spec + 6 文件 + 2 文档 |
+| 播报原语收敛 | `refactor-sr-announcement`：视觉隐藏 live region 样式被抄 6 份（本轮又新增 3 份）⇒ 新建 `apps/admin-web/src/components/a11y/SrAnnouncement.tsx`（`VISUALLY_HIDDEN_STYLE` + `<SrAnnouncement>`，`data-testid`/`role`/`aria-live` 逐字不变），收敛 **5 处**。**WorkbenchShell 经核实是可见 chip 不是本原语 → 零改动**（纠正 lead 的错误假设，套隐藏样式会破坏可见状态） | 1 新原语 + 5 处收敛 |
+
+**集成（lead 亲自处理，均为真缺陷不是收尾噪音）**
+- **i18n 标点守卫红**：`deploymentAnnouncement.ts` 用字面量 `；` 做 `.join()` 分隔符 —— `i18n-punctuation-guard` 判据②命中即红、**无基线豁免**（英文界面会渲染 `a；b`）。改走 `t('common.listSep.semicolon')`（zh `；` / en `; `）+ 假 t 补映射。
+- **两处既有红灯**（`git worktree` 在 clean HEAD `981fd880` 复现，证明**非本轮引入**；此前几轮只跑 web+守卫，未跑 admin-api 全量，故一直没暴露）：
+  - `apps/admin-api/src/modules/capability-activation/__tests__/cost-conversion-integration.spec.ts` ⑮：期望 `from>to` 静默空统计，但代码早已收紧为 400 `VALIDATION_FAILED`（同模块 service.spec 就是按 400 钉的）⇒ 改写为「`from>to` → 400 且不查库」+「合法窗口无匹配行 → 仍 `NO_TOKEN_SAMPLE`/null」，原意图不丢。
+  - `apps/admin-api/src/modules/executor-package/__tests__/executor-package.service.spec.ts` 7 例：期望 503，但错误目录 `EXECUTOR_PACKAGE_PUSH_URL_*` 已**刻意**改回 500（503 单列 `5xx-temporary`、不进服务端故障率告警，真配错反而永不告警）⇒ 更新期望并注明口径来源。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- admin-web 全量：**514 files / 4,073 passed / 1 skipped**（基线 511/4,050，+3 新 spec）。
+- admin-api 全量：**677 suites / 10,859 passed / 9 skipped**（修前 7 红 → 0）。
+- 守卫链：**146/146 全绿**；size caps 绿（3,174 文件、99 基线条目不变）；lint:web 0 error（30 条存量 warn）/ lint:api 0 error / typecheck:web 0；consumer-routes 绿（MCP 63 + CLI 68 全命中 323 组合）。
+- **验收级别如实声明**：a11y 三处为 **jsdom 组件级**（含防刷屏反证）；分页钳制为 **内存替身单测**。**真实读屏器（VoiceOver/NVDA）与真实 PG 均未验**，浏览器级冒烟本轮未跑。
+
+**没做/留给下一轮**
+- 播报原语剩余抄写面未迁移：`ExecutionsBatchKillButton.tsx`、`TaskFormNavRail.tsx`、`CommandPalette.tsx`。
+- 部署播报产品口径未决：用户主动停止（`running→stopped`）当前不播；语言切换后已播文本保留旧语言到下次迁移。
+- `liveBannerModel` 报告的可诊断缺口（未改）：chip `key` 与服务端 `tc.key/a.key` 同空间（潜在 duplicate-key）；tool status 空串会渲染尾随分隔符。
+- 分页钳制遗留：`task.service` / `app-deployment.service` 服务层未加（两文件 size 顶格），当前靠 tool-binder 边界关闭**唯一可达路径**；keyset `take(pageSize+1)` 未统一。
+- 本地 `develop` 领先 `origin/develop` **365 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-06 第 221 轮 · aria-live 3 处收敛 + 排序/配置审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

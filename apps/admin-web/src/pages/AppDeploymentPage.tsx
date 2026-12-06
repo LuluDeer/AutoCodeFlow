@@ -21,6 +21,10 @@ import RejectDeploymentModal from './app-deployments/RejectDeploymentModal';
 import AppDeploymentsMobileList from './app-deployments/AppDeploymentsMobileList';
 // task-42：页头运行数只统计当前页——徽标显式标注「本页」，分母用服务端 total。
 import DeploymentCountBadge from './app-deployments/DeploymentCountBadge';
+// A11Y：部署状态迁移的礼貌播报（纯 diff + 薄 hook 外提，避免本页体量棘轮）。
+import { useDeploymentAnnouncement } from './app-deployment/deploymentAnnouncement';
+// A11Y：视觉隐藏播报区取全仓唯一实现（components/a11y/SrAnnouncement）。
+import { SrAnnouncement } from '../components/a11y/SrAnnouncement';
 import { message } from '../utils/toast';
 import {
   RocketOutlined, StopOutlined, ReloadOutlined, PlusOutlined,
@@ -147,6 +151,7 @@ export default function AppDeploymentPage({
   const statusConfig = STATUS_CONFIG(t);
   const approvalConfig = APPROVAL_CONFIG(t);
   const [deployments, setDeployments] = useState<AppDeployment[]>([]);
+  const statusAnnouncement = useDeploymentAnnouncement(deployments, t);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   // 执行器选择器数据源（GET /executors/picker 轻读面，6 列）：部署下拉候选、
@@ -187,7 +192,6 @@ export default function AppDeploymentPage({
   const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
   const [applyMode, setApplyMode] = useState(false);
   const [applyDone, setApplyDone] = useState(false);
-
   // 用户报障（中台「执行器」列只有 IP:端口）：执行器可读名解析。
   // **复用 fetchAll 已拉的 pickerExecutors**（不传参即自拉——这里必须传，
   // 否则同一页面会重复请求 /executors，破坏 F-34 的「首屏拉一次、轮询拍不重拉」
@@ -832,7 +836,7 @@ export default function AppDeploymentPage({
   ];
 
   return (
-    <div>
+    <div><SrAnnouncement testId="app-deploy-status-announcement">{statusAnnouncement}</SrAnnouncement>
       {/* UI-09 第三轮：标题行 + 操作行允许换行（flexWrap + gap）——375px 下
           「部署实例/计数徽标」与「刷新/升级所有/新建部署」放不下一行，窄屏
           操作行折到标题下方（对齐 PageHeader 的 flexWrap 惯例），桌面端不受影响。 */}

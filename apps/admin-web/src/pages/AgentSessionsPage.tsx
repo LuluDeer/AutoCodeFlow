@@ -17,12 +17,7 @@ import {
   theme,
 } from 'antd';
 import { message } from '../utils/toast';
-import {
-  DownloadOutlined,
-  PlayCircleOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { PlayCircleOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 // URL-SYNC-01：筛选/分页同步 URL（对齐 TaskListPage/ExecutionsPage 先例）——
 // 刷新、后退、分享链接不丢状态。
@@ -82,6 +77,8 @@ import {
 import { commitNumber, createBacklogRowCache, startBacklogProbe, useRowsState } from '../api/backlog';
 import { usePendingApprovalSessionIds } from './agent-sessions/pendingApprovals';
 import { AgentSessionLiveBanner } from './agent-sessions/liveBannerModel';
+// 导出转录按钮已外提（本文件 size-caps 顶格；含常驻 aria-live 播报区）
+import TranscriptExportButton from './agent-sessions/TranscriptExportButton';
 import type {
   AgentApproval,
   AgentBudget,
@@ -1241,7 +1238,7 @@ export default function AgentSessionsPage() {
                 <Tag>{detail.triggerSource}</Tag>
                 {detail.createdBy && <Tag color="blue">{t('agents.createdBy', { actor: actorLabel(detail.createdBy, t) })}</Tag>}
                 <Text type="secondary">{usageOf(detail, t)}</Text>
-                <Button size="small" icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportTranscript()}>{t('agents.exportTranscript')}</Button>
+                <TranscriptExportButton loading={exporting} onExport={() => void exportTranscript()} />
               </Space>
             </Paragraph>
             <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />

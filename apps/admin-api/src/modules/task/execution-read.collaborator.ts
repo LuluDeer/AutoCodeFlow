@@ -24,6 +24,11 @@ import { ErrorCode } from "../../common/errors/error-codes";
 // NETOPT-3⑤：LIKE 元字符转义（getAllExecutions 的 taskName/executorAddress
 // 两个 ILIKE 必须走它，否则 `_`/`%` 被当通配符、搜索结果静默变宽）。
 import { escapeLikePattern } from "../audit/audit.service";
+// PAGINATION-BOUNDS：分页钳制口径的唯一实现（见 util 头注）。
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 
 /** `ExecutionStatus` 的运行时取值集合（模块加载时构造一次，避免每请求重建）。 */
 const EXECUTION_STATUS_SET: ReadonlySet<string> = new Set(
@@ -263,6 +268,10 @@ export class ExecutionRead {
     if (p.cursor !== undefined && p.cursor !== null) {
       return this.getExecutionsByKeyset(taskId, p, p.cursor);
     }
+    // PAGINATION-BOUNDS: 见 pagination-bounds.util 头注——内部直调
+    // （agent 工具 list_executions）不受 DTO 约束，OFFSET 分支必须再钳。
+    const page = clampPage(p.page);
+    const pageSize = clampPageSize(p.pageSize);
 
     const where: Record<string, unknown> = {
       taskId,
@@ -285,14 +294,14 @@ export class ExecutionRead {
       // （0.3.x 时代靠 FindOptionsSelectByString 勉强可用），改用对象形态，
       // 列名仍由元数据运行时派生（见 execution-list-projection.ts）。
       select: executionListSelectMap(this.deps.execRepo),
-      skip: (p.page - 1) * p.pageSize,
-      take: p.pageSize,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
       // FIX-5.3: id 决胜键——createdAt 非唯一（同刻批量提交/同任务并发行），
       // 单键排序下 OFFSET 翻页会漏行/重行（与 scheduler stale sweep 翻页同
       // 教训——该处已加决胜键，读端点此前未同步）。
       order: { createdAt: "DESC", id: "DESC" },
     });
-    return paginate(list, total, p.page, p.pageSize);
+    return paginate(list, total, page, pageSize);
   }
 
   /**
@@ -490,6 +499,10 @@ export class ExecutionRead {
     if (p.cursor !== undefined && p.cursor !== null) {
       return this.getAllExecutionsByKeyset(p, p.cursor);
     }
+    // PAGINATION-BOUNDS: 同 getExecutions——内部直调（agent 工具
+    // list_executions）不受 DTO 约束，OFFSET 分支必须再钳。
+    const page = clampPage(p.page);
+    const pageSize = clampPageSize(p.pageSize);
 
     // DB-003: 原 getRawAndEntities + getCount 会产生 3 条 SQL（raw 页查询、
     // entities 页查询、count），executions 被全表扫描两次。改为：
@@ -507,8 +520,8 @@ export class ExecutionRead {
       // 无决胜键会漏行/重行）。
       .orderBy("e.createdAt", "DESC")
       .addOrderBy("e.id", "DESC")
-      .skip((p.page - 1) * p.pageSize)
-      .take(p.pageSize);
+      .skip((page - 1) * pageSize)
+      .take(pageSize);
 
     // 过滤条件：与 keyset 分支**共用同一份**装配（见 applyAllExecutionsFilters）
     this.applyAllExecutionsFilters(qb, p);
@@ -516,7 +529,7 @@ export class ExecutionRead {
     const [list, total] = await qb.getManyAndCount();
 
     const items = await this.backfillExecutionTaskNames(list);
-    return paginate(items, total, p.page, p.pageSize);
+    return paginate(items, total, page, pageSize);
   }
 
   /**

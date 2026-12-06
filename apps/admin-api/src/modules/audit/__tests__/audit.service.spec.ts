@@ -77,6 +77,37 @@ describe("AuditService", () => {
       expect(countQb.getCount).toHaveBeenCalled();
     });
 
+    // PAGINATION-BOUNDS：DTO 的 @Min/@Max 只守 HTTP 入口；agent 工具
+    // list_audit_logs 等内部调用直调 findAll。反证：修复前 page=0/-5 会让
+    // OFFSET 变负、NaN 会穿透 Math.min 直达 skip/take。
+    it("PAGINATION-BOUNDS: page=0/-5/NaN ⇒ skip 0；pageSize 负数/NaN 双向钳制", async () => {
+      for (const bad of [0, -5, Number.NaN]) {
+        const qbMock = makeQb();
+        (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+        await service.findAll({ page: bad, pageSize: 10 });
+        expect(qbMock.skip).toHaveBeenCalledWith(0);
+        expect(qbMock.take).toHaveBeenCalledWith(10);
+      }
+      for (const [bad, expected] of [
+        [0, 1],
+        [-3, 1],
+        [Number.NaN, 20],
+      ] as const) {
+        const qbMock = makeQb();
+        (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+        await service.findAll({ pageSize: bad });
+        expect(qbMock.take).toHaveBeenCalledWith(expected);
+      }
+    });
+
+    it("PAGINATION-BOUNDS: 超大 page/pageSize 封顶 10000/100", async () => {
+      const qbMock = makeQb();
+      (repo as any).createQueryBuilder = jest.fn().mockReturnValue(qbMock);
+      await service.findAll({ page: 1e9, pageSize: 1e9 });
+      expect(qbMock.skip).toHaveBeenCalledWith((10000 - 1) * 100);
+      expect(qbMock.take).toHaveBeenCalledWith(100);
+    });
+
     // R6：OFFSET 分支的两条查询必须**并行**，且 count 侧不带分页谓词。
     it("R6: count 与页查询并行（改造前 getManyAndCount 串行）", async () => {
       const qbMock = makeQb();

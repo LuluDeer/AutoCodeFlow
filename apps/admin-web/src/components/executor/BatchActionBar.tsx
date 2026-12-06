@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { Button, Space, Tooltip, Typography, theme } from 'antd';
 import { ControlOutlined, DeleteOutlined, KeyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { VISUALLY_HIDDEN_STYLE } from '../a11y/SrAnnouncement';
 import type { Executor } from '../../api/executors';
 import {
   confirmBatchReloadConfig,
@@ -121,19 +122,14 @@ export default function BatchActionBar({ selected, isAdmin, onDone, onTokenSumma
       {/* A11Y-ASYNC-03：三个批量动作共用 batchLoading，antd v6 的 loading 只转圈、
           不会重读按钮名。补一条礼貌播报通道（形态同 ExecutionsBatchKillButton）：
           文字取既有「加载中」键，与可见 loading 状态同源；结束清空。不刷屏由
-          React 对相同字符串不重写文本节点保证。 */}
+          React 对相同字符串不重写文本节点保证。视觉隐藏样式取
+          components/a11y/SrAnnouncement 的唯一一份（本处保留自有 span：既有
+          spec 断言的是本节点的 DOM 层级，不为换样式改结构）。 */}
       <span
         role="status"
         aria-live="polite"
         data-testid="executor-batch-announcement"
-        style={{
-          position: 'absolute',
-          width: 1,
-          height: 1,
-          overflow: 'hidden',
-          clip: 'rect(0 0 0 0)',
-          whiteSpace: 'nowrap',
-        }}
+        style={VISUALLY_HIDDEN_STYLE}
       >
         {batchLoading ? t('feedback.loading.ariaLabel') : ''}
       </span>

@@ -19,6 +19,10 @@ import {
 } from "../../common/utils/keyset-cursor.util";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 
 /**
  * SEC-10: append-only 语义开关——迁移 1790000000006 给 audit_logs 加了
@@ -402,7 +406,7 @@ export class AuditService {
       return this.findAllByKeyset(options, options.cursor);
     }
 
-    const { page = 1, pageSize = 20 } = options;
+    const { page, pageSize } = options;
     const qb = this.repo
       .createQueryBuilder("log")
       // A-8: createdAt 同值碰撞（同事务批量写）下仅按时间排序会让翻页重复/
@@ -413,8 +417,12 @@ export class AuditService {
     // 过滤条件：与 exportCsv / keyset 分支**共用同一份**装配（见 applyAuditFilters）。
     this.applyAuditFilters(qb, options);
 
-    // Q12: cap pageSize to prevent full-table scans regardless of caller input
-    const safePageSize = Math.min(pageSize, 100);
+    // PAGINATION-BOUNDS: DTO 的 @Min/@Max 只守 HTTP 入口；内部调用方
+    // （agent 工具 list_audit_logs 直调本方法、脚本等）不受 class-validator
+    // 约束。口径统一在 pagination-bounds.util（page 1..10000 / pageSize 1..100，
+    // 非有限数视同未传）。
+    const safePage = clampPage(page);
+    const safePageSize = clampPageSize(pageSize);
 
     // R6：COUNT 与页查询**并行**（改造前 `getManyAndCount()` 是串行的）。
     //
@@ -436,7 +444,7 @@ export class AuditService {
     const countQb = qb.clone();
     const [data, total] = await Promise.all([
       qb
-        .skip((page - 1) * safePageSize)
+        .skip((safePage - 1) * safePageSize)
         .take(safePageSize)
         .getMany(),
       countQb.getCount(),
@@ -559,7 +567,9 @@ export class AuditService {
     const cursor =
       rawCursor === "" ? null : decodeNumericKeysetCursor(rawCursor);
 
-    const safePageSize = Math.min(options.pageSize ?? 20, 100);
+    // PAGINATION-BOUNDS: 同 OFFSET 分支——keyset 只消费 pageSize，仍要钳
+    // 下界/NaN（负数 LIMIT 会被 PG 拒绝），上限与 OFFSET 分支共用同一 util（100）。
+    const safePageSize = clampPageSize(options.pageSize);
 
     const qb = this.repo
       .createQueryBuilder("log")

@@ -1,6 +1,6 @@
 # audit 模块 — 审计日志
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-11-03 · 对应代码: apps/admin-api/src/modules/audit
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-06 · 对应代码: apps/admin-api/src/modules/audit
 
 ## 职责
 
@@ -113,9 +113,9 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 - `detail` 只放 id、状态迁移两端、长度这类**事实**，**不放正文**（澄清问题/答复/交付结果/密钥）。
 ## 与其他模块的关系
 
-- **被广泛依赖（被依赖方）**：auth、users、api-keys、application、executor、notification、task 各 controller/service/processor 均注入 `AuditService`（`AuditModule` 仅依赖 TypeORM，无反向依赖，不会成环）。
+- **被广泛依赖（被依赖方）**：auth、users、api-keys、application、executor、notification、task、config（`@Optional` fail-open）等 controller/service/processor 均注入 `AuditService`（`AuditModule` 仅依赖 TypeORM，无反向依赖，不会成环）。
 - **依赖数据层**：`TypeOrmModule.forFeature([AuditLog])` + `DataSource`（bypass 事务用）；实体细节见 [../../03-data/README.md](../../../03-data/README.md)（规划中）。
-- **与 [config.md](config.md) 的区别**：config 模块有自己的 `config_history`（配置值变更史），不是本表；审计表面向"操作动作"，不存值前后镜像以外的配置语义。
+- **与 [config.md](config.md) 的关系**：config 模块的 `config_history` 是**值级**变更史（新旧值 + valueType/isSecret + 操作人），**不是本表**；但配置写路径**同时**经 `safeAudit` 写本表（`config.create` / `config.update` / `config.delete`，回滚复用 update/delete 并以 `detail.viaRollback` / `historyId` 标记）。两套记录线并存、语义不同：`config_history` 回答「值从什么变成什么」，`audit_logs` 回答「谁在什么时候动了哪个键」（append-only、不可改删）。
 
 ## 常见改动场景
 
@@ -127,5 +127,5 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 ## 相关文档
 
 - 认证/用户/API Key 三个主要写入方：[auth.md](auth.md) / [users.md](users.md) / [api-keys.md](api-keys.md)
-- 系统配置历史（另一条记录线）：[config.md](config.md)
+- 系统配置历史（config_history，与配置审计并存的另一条记录线）：[config.md](config.md)
 - 安全模型：[../../04-flows/security-model.md](../../../04-flows/security-model.md)

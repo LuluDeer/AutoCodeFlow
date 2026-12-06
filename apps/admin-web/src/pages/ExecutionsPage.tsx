@@ -38,6 +38,9 @@ import { formatDateTime, formatDuration } from '../utils/timeFormat';
 import { useExecutorNames } from '../hooks/useExecutorNames';
 import { ExecutionCompareModal, COMPARE_MAX } from '../components/ExecutionCompare';
 import PageHeader from '../components/PageHeader';
+// A11Y：视觉隐藏播报区的唯一一份样式（components/a11y/SrAnnouncement）。
+// 本处保留自有 span：既有 spec 断言的是该节点的 DOM 层级与 aria 口径。
+import { VISUALLY_HIDDEN_STYLE } from '../components/a11y/SrAnnouncement';
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
 import StateError from '../components/StateError';
@@ -832,19 +835,13 @@ export default function ExecutionsPage() {
             </Tooltip>
             {/* A11Y-ASYNC-04：全量导出可能几十秒。message.loading 是瞬时 toast，
                 读屏用户错过后没有可回访的在途状态。播报文案与 toast 同源（同一
-                键），视觉隐藏、礼貌播报；结束清空。 */}
+                键），视觉隐藏、礼貌播报；结束清空。样式取共享契约
+                （components/a11y/SrAnnouncement），DOM 层级保持不变。 */}
             <span
               role="status"
               aria-live="polite"
               data-testid="execs-export-all-announcement"
-              style={{
-                position: 'absolute',
-                width: 1,
-                height: 1,
-                overflow: 'hidden',
-                clip: 'rect(0 0 0 0)',
-                whiteSpace: 'nowrap',
-              }}
+              style={VISUALLY_HIDDEN_STYLE}
             >
               {exportingAll ? t('execs.exportAll.running') : ''}
             </span>

@@ -12,6 +12,10 @@ import {
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PaginatedEnvelope, paginate } from "../../common/dto/pagination.dto";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 import { CreateActivationDto } from "./dto/create-activation.dto";
 import {
   ActivationOutcome,
@@ -295,8 +299,11 @@ export class CapabilityActivationService {
     options: ActivationQueryOptions,
   ): Promise<PaginatedEnvelope<CapabilityActivationLog>> {
     assertValidWindow(options.from, options.to);
-    const page = options.page ?? 1;
-    const pageSize = Math.min(options.pageSize ?? 20, 100);
+    // PAGINATION-BOUNDS：DTO 只守 HTTP 入口；本方法接收普通 options
+    // interface，内部直调（其它 service / 脚本 / agent 工具）不受
+    // class-validator 约束。钳制口径统一在 pagination-bounds.util。
+    const page = clampPage(options.page);
+    const pageSize = clampPageSize(options.pageSize);
     const where: FindOptionsWhere<CapabilityActivationLog> = {};
 
     if (options.capabilityKey !== undefined)
