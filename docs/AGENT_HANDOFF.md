@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 169 轮 · 幂等 P3 落地 + P1/P2 可行性裁决）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| P3 并发重名 409 | `fix-duplicate-409`：复用 task.create 范式（`isUniqueViolation`+`uniqueConstraintName`）但**严格按约束名精确相等分流**（别的 23505 原样透传，不放宽 util 头注点名的严格副本契约）；application.name→`APPLICATION_NAME_EXISTS`(409)、capability.key→`RESOURCE_EXISTS`(409，catalog 无专属码)；124 passed 反证（含别的约束不误吞） | application.service.ts + capability.service.ts + 2 spec |
+| P1 事件订阅幂等可行性 | `audit-sub-idem`：**技术可行但产品语义不成立，零改动** —— 实测 PG16 `md5`/`jsonb_out` 均 IMMUTABLE、表达式唯一索引合法、合法场景（同 URL 不同 eventTypes）不误伤；但 5 个决定性障碍：生成式 secret 重试丢失（推翻「secret 仅创建可见」）、去重删行会 cascade 删死信资产（NETOPT-8）、update 无 23505→500、cap 检查在 insert 前、migration 登记/e2e 边界 | 无（41 passed）；建议显式客户端幂等键+TTL 账本表 |
+| P2 AI-SOP 会话幂等可行性 | `audit-aisop-idem`：**无天然键+需产品决策，零改动** —— DTO 仅 mediaId/providerId/hint，无 requestId；首轮 LLM 在 create 内行插入后（技术上可跳过），但同用户同视频合法多会话（不同 hint/provider/重开），键语义须产品裁决；建议 A（DTO requestId+部分唯一索引+23505 读回跳过 LLM）或 B（扩展 IdempotencyService 存 session id） | 无（54 passed） |
+
+**集成（lead 亲自处理棘轮与格式）**
+- size 重签 2 文件（spec 2036→2090、service 1279→1297，含 eslint --fix prettier 展开）、STC-064 592→652；lint:api 5 处 prettier → `eslint --fix`。
+- **conditional-writes 棘轮**：守卫抓出整行 save 34→33（create 的 save 加 try/catch 后静态识别少一处）→ 按下调基线并写明「仍创建路径、无状态覆盖风险」。
+- **验证终态**：完整守卫 **146/146 全绿**；124 passed；19×2 烟测 exit 0；size/STC/lint:api/typecheck:specs/api-error/conditional-writes 全绿。
+- 3 agent 中 1 个落地 P3 修复、2 个完成高价值可行性裁决（均正确零改动）。
+
+**没做/留给下一轮（P1/P2 需 lead 升级为产品契约决策）**
+- P1 API Key create（明文一次性回显，需幂等记录存加密明文）；P1 事件订阅（首选显式 Idempotency-Key+TTL 账本表，保留生成式 secret）；P2 AI-SOP（DTO requestId + 23505 读回跳过 LLM）。
+- P3 残留：applications_name_key 由迁移 DDL+PG 命名规则推导（无 psql 实测）；capability 预检 400 / 并发 409 状态不一致（需 catalog 专属码）。
+- 本地 `develop` 领先 `origin/develop` **310 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 167 轮 · Workbench 会话 URL scheme 白名单）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

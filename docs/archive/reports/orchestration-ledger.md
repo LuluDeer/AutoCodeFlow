@@ -1786,6 +1786,16 @@
 - **验证终态**：guard 146/146；admin-web 504 files/3959 passed；烟测 exit 0。
 - 本轮未收口（进 Round 187）：P1 API Key/订阅幂等、P2 AI-SOP、P3 application/capability 409、WorkbenchTimeline URL、本地 develop 未 push。
 
+### Round 189 — 2026-12-06（幂等 P3 落地 + P1/P2 可行性裁决）
+
+- 输入：3 个并行 agent（P3 409 / P1 订阅幂等 / P2 AI-SOP 幂等）。
+  - `fix-duplicate-409`：application/capability create 23505→409 严格按约束名分流（124 passed 反证）。
+  - `audit-sub-idem`：技术可行但 5 产品障碍（secret 丢失/死信 cascade/update 500/cap 顺序/migration 边界）→ 零改动。
+  - `audit-aisop-idem`：无天然键+需产品决策 → 零改动（建议 requestId+跳过 LLM）。
+- 集成：size 重签 2 文件、STC-064 652、lint prettier、conditional-writes 基线 34→33。
+- **验证终态**：guard 146/146；124 passed；烟测 exit 0。
+- 本轮未收口（进 Round 189）：P1 API Key/订阅、P2 AI-SOP 需产品契约决策；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
