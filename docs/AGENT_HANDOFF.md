@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 213 轮 · 权限 Roles 判据 + 日期区间 + Promise.all）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 权限 Roles 级别判据 | `fix-authz-role-level`：前轮残留「守卫只校验权限有无不校验级别」→ 新增 `adminRoleViolations()` **快照棘轮**（登记当前 105 个已知非 public 管理面写端点，不用自指筛选避免降级变绿），class-ADMIN controller 新端点自动覆盖，`ADMIN,USER` 合法开放与 public 机器面不误红；6 反证（注入 @Roles(USER)/仅 JWT/端点消失均红）；35 passed | write-guard-coverage.spec.ts |
+| 日期区间校验审计 | `audit-date-range`：5 域 9 读路径时区全一致（ISO→UTC），**from>to 仅 artifacts 拒绝、其余静默空** → audit.service（3 路径共用 applyAuditFilters）+ capability-activation.service（query/stats）加 `start<=end` 闸，违反 400 VALIDATION_FAILED，from==to 不误报；98 passed 反证；executions/app-deployments 为残留 | 2 service + 2 spec |
+| Promise.all 错误处理审计 | `audit-promise-all`：抽查 14 处，12 合理、**2 部分失败缺陷** —— AppDeploymentPage 部署列表被 picker 失败拖垮（→ picker.catch 降级空候选+独立 pickerError）、WorkbenchComposer 一个坏文件丢整批（→ allSettled）；10+56 passed 反证 | 2 前端 + 2 spec |
+
+**集成（lead 亲自处理回归）**
+- **UI16 回归**：Promise.all 改动后 `ui16-state-error.test.tsx` 失败——根因是 `executorsApi.picker()` 测试 mock 返回 undefined，直接 `.catch()` 抛 TypeError 抢在 list reject 前 → 用 `Promise.resolve(executorsApi.picker()).catch(...)` 包裹（健壮性改进，也防御非 Promise 形态）；UI16 13 passed、全量 510 files/4041 passed。
+- size 重签 AppDeploymentPage functionLines 933→942；lint:api 两处 prettier 修复。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,041 passed / 1 skipped**；API 86 + 前端 10 passed；19×2 烟测 exit 0。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 日期区间残留：executions(3 路径)/app-deployments 的 since>until 仍未校验（受 1-2 文件上限）；from==to 传仅日期时闭区间近乎空（语义待定）。
+- Promise.all 残留：SopsPage 单行 assignment 明细失败仍清空整批 clars/media。
+- 权限判据残留：快照外新增管理端点不自动覆盖（刻意漏报）；@Public 绕过由 sibling 守卫兜。
+- 本地 `develop` 领先 `origin/develop` **356 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 211 轮 · 表单双击清零 + 权限/lazy 审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
