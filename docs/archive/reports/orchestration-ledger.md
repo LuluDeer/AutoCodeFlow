@@ -1766,6 +1766,16 @@
 - **验证终态**：guard 146/146；admin-web 504 files/3949 passed；烟测 exit 0。
 - 本轮未收口（进 Round 183）：~27 aria-busy 按钮；无 catalog action 的写面；本地 develop 未 push。
 
+### Round 185 — 2026-12-06（keyset 投影丢页 + redirect 反斜杠绕过）
+
+- 输入：3 个并行 agent（keyset 游标 / open redirect / 定时器清理）。
+  - `audit-keyset-cursor`：6 端点，?fields= 投影致游标列缺失静默丢页 → SQL 恒取回+浅拷贝剔除（38 passed 反证）。
+  - `audit-open-redirect`：10 导航，LoginPage ?redirect= 的 /\evil.com 反斜杠绕过 → new URL().origin 比对（14 passed 5 反证）。
+  - `audit-timer-cleanup`：22 定时器全有 cleanup 零改动。
+- 集成：task.service 基线重签 3082→3095。
+- **验证终态**：guard 146/146；admin-web 504 files/3954 passed；烟测 exit 0。
+- 本轮未收口（进 Round 185）：keyset 真 PG 验证；WorkbenchSessionPanel reviewUrl；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

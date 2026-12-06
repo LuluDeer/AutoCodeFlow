@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 165 轮 · keyset 投影丢页 + redirect 反斜杠绕过）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| keyset 游标审计 | `audit-keyset-cursor`：6 端点 + 1 工具，5 一致、**1 真实缺陷** —— `task.service.findAllByKeyset` 的 `?fields=` 投影可不含 createdAt/id，TypeORM partial select 只补虚拟主键不补 createdAt ⇒ `nextKeysetCursor` 返回 null、hasMore=true 却下发末页游标，客户端静默丢后续页（旧 spec 内存替身不模拟投影剔除被掩盖）；SQL 恒取回游标列+浅拷贝剔除（不污染仓储对象），38+208+344 passed，反证回退即红 | task.service.ts + spec |
+| open redirect 审计 | `audit-open-redirect`：10 处 URL 导航，9 安全、**1 真实缺陷** —— `LoginPage ?redirect=` 的 `startsWith('/') && !startsWith('//')` 可被 `/\evil.com` 绕过（WHATWG URL 反斜杠归一化为斜杠）；React Router v7 虽抛 External navigation 兜底但应用不变式被破+登录卡住 → 改 `new URL(raw, origin).origin` 比对（5 反证含 `\`/`//`/`javascript:`，71 passed） | LoginPage.tsx + spec |
+| 定时器清理审计 | `audit-timer-cleanup`：18 单元/22 定时器全有 cleanup（clearInterval/clearTimeout + alive/visibility/stopped/AbortController 守卫），零改动；SecuritySettings 跳转 timer 无 cleanup 但副作用是 location.href 非 setState，不构成泄漏 | 无（25 passed） |
+
+**集成（lead 亲自验收）**
+- task.service 非注释行 3082→3095（+13，投影修复必要成本）→ 重签基线写明回滚值。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,954 passed / 1 skipped**；keyset 38 + redirect 14 passed；19×2 烟测 exit 0；size/STC/lint:web/typecheck:specs 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- keyset 本轮为单测/内存替身级，建议发布前真 PG + 真 TypeORM 跑 `?fields=name&cursor=` 多页；`encode/decodeCompositeCursor` 生产调用方 0（死代码）。
+- redirect 残留：WorkbenchSessionPanel 的 `reviewUrl`/`downloadUrl` 来自后端 session 数据直接进 `<a href>`（非 URL 参数驱动，需另切片）。
+- 本地 `develop` 领先 `origin/develop` **305 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 163 轮 · 破坏性操作 aria-busy + 焦点归还 + 审计动作文档）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
