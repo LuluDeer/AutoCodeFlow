@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 161 轮 · 回滚审计 + Modal aria-busy）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 配置回滚审计 | `audit-config-rollback`：抽查 8 回滚场景，7 正确（404 fail-closed / 幂等 / 运行期立即生效 / 密钥 `***` 拒绝等），**1 真实缺陷** —— `rollback` 完全不写 `audit_logs`（只有会被 50 条/键清理的 `config_history`）；两个成功出口补 `safeAudit`（复用已登记 `config.update`/`config.delete` + `detail.viaRollback` 标记，避免新 action 触发 audit.md/locale 连锁）；54 passed，反证删 safeAudit⇒3 红 | config.service.ts + spec |
+| aria-busy 缺口收敛 | `fix-aria-busy-rest`：抽查 8+ `confirmLoading`/`loading` 按钮，**2 异步写**补 aria-busy —— RejectDeploymentModal 拒绝、RolloutModal 全量升级（OK 按钮 `okButtonProps['aria-busy']`，反证走 reject 失败路径保按钮挂载避免 stale node）；纯 `okButtonProps={{danger:true}}` Popconfirm 无在途窗口保守不改；20 passed | 2 组件 + 2 spec |
+| 时间戳一致性审计 | `audit-event-timestamps`：抽查 8 生成点口径全一致、零改动 —— DB `timestamptz`、事件载荷 UTC ISO 8601、回调耗时 epoch ms、日志日键三方 UTC；前端 `new Date(iso).toISOString()` 同口径 | 无（23+7 passed） |
+
+**集成（lead 亲自验收）**
+- 配置回滚审计选择「复用现有 action + viaRollback 标记」而非新造 `config.rollback`，规避 check-audit-actions-doc（97 action 不变）与 locale 连锁——低风险裁决。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,943 passed / 1 skipped**；回滚 54 + aria 20 passed；19×2 烟测 exit 0；size/STC/lint:web/audit-actions-doc 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- aria-busy 同类残留：TemplateUseDialog、AgentSessionCreateModal、ExecutorDetailPage 三处高危操作、TaskDetailPage 触发、SopsPage 发布、ApplicationListPage 三处等仍只靠 loading。
+- 回滚审计复用 `config.update`/`config.delete`，操作者身份靠 config_history 的 userId（审计行 `userId:null` 是 R83 既有口径）。
+- 时间戳残留：通知正文本地时区 `toLocaleString()`（纯展示、前端不解析）；python 结构化日志格式 `+0800`（带偏移无歧义）。
+- 本地 `develop` 领先 `origin/develop` **301 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 159 轮 · 剩余 3 页 page + watchdog 钳 + aria-busy）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

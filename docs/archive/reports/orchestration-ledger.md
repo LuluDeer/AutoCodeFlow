@@ -1747,6 +1747,15 @@
 - **验证终态**：guard 146/146；admin-web 504 files/3941 passed；node 2405 passed；烟测 exit 0。
 - 本轮未收口（进 Round 179）：Modal.confirmLoading aria-busy；python fail-fast 哲学差异；本地 develop 未 push。
 
+### Round 181 — 2026-12-06（回滚审计 + Modal aria-busy）
+
+- 输入：3 个并行 agent（配置回滚 / aria-busy / 时间戳）。
+  - `audit-config-rollback`：8 场景，rollback 不写审计 → 两出口补 safeAudit（复用 config.update/delete + viaRollback，54 passed 反证）。
+  - `fix-aria-busy-rest`：RejectDeployment/Rollout OK 按钮 aria-busy（20 passed 反证）。
+  - `audit-event-timestamps`：8 时间点三端口径一致零改动。
+- **验证终态**：guard 146/146；admin-web 504 files/3943 passed；烟测 exit 0。
+- 本轮未收口（进 Round 181）：多处 aria-busy 同类缺口；回滚审计操作者身份；通知本地时区；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
