@@ -115,7 +115,9 @@ describe('artifacts.collectArtifacts', () => {
 
   // LOG-INJ 反证：文件名来自目录项，POSIX 下可含 \n/\r/\x1b。
   // 超限分支与 stat 失败分支都必须把它们转义成可见文本。
-  it('LOG-INJ 反证：超限文件名不伪造日志行、不残留控制字符', async () => {
+  // Windows 文件系统不允许文件名含 \n/\r 等控制字符（create 直接 ENOENT），
+  // 该形态在 win32 上无法构造；净化逻辑由 POSIX CI 与单测覆盖。
+  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：超限文件名不伪造日志行、不残留控制字符', async () => {
     const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
     try {
       const evilName = 'big\nFAKE forged warn\r\x1b[2J.bin';
@@ -138,7 +140,7 @@ describe('artifacts.collectArtifacts', () => {
     }
   });
 
-  it('LOG-INJ 反证：stat 失败分支的文件名不伪造日志行、不残留控制字符', async () => {
+  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：stat 失败分支的文件名不伪造日志行、不残留控制字符', async () => {
     const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
     try {
       const evilName = 'broken\nFAKE forged\r\x1b[31m.link';

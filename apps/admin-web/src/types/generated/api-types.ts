@@ -7188,7 +7188,7 @@ export interface components {
             /** @description 仅作范围记录（isSilenced 在渠道扇出前判定，无法按渠道裁剪投递，NETOPT-5① 如实化）；取值须为已注册渠道类型 */
             channelType?: string;
             /**
-             * @description 静默时长（分钟，1..5256000=10 年）；缺省走系统默认 TTL（P3-1 上界）
+             * @description 静默时长（分钟，1..5256000=10 年）。缺省 = 永不过期（永久静默）：不传时 endTime 落 NULL，规则一直生效直到显式 DELETE；调用方应显式传值
              * @example 60
              */
             durationMinutes?: number;
