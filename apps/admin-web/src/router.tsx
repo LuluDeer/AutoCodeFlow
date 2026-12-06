@@ -93,7 +93,7 @@ export const router = createBrowserRouter(
         // CORE-03: 任务模板（从模板一键克隆 config 生成任务草稿）
         { path: 'task-templates', element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')) },
         { path: 'tasks/new', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
-        { path: 'tasks/:id', element: gatedPage(['taskDetail'], () => import('./pages/TaskDetailPage')) },
+        { path: 'tasks/:id', element: gatedPage(['taskDetail', 'executions'], () => import('./pages/TaskDetailPage')) },
         { path: 'tasks/:id/edit', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
         {
           path: 'tasks/:taskId/executions/:execId',

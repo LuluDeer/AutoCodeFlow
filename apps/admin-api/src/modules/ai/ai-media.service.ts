@@ -117,23 +117,46 @@ export class AiMediaService {
     const dir = path.dirname(abs);
     await fs.promises.mkdir(dir, { recursive: true });
     const tmp = path.join(dir, `.tmp-${crypto.randomBytes(6).toString("hex")}`);
-    await fs.promises.writeFile(tmp, input.buf);
-    // 原子发布：下载端只可能看到完整文件
-    await fs.promises.rename(tmp, abs);
+    // 临时文件生命周期：writeFile 半途失败会留下 .tmp 半截文件，rename 失败
+    // 同样留下 tmp；更要命的是 repo.save 失败（事务回滚）时，已 publish 的
+    // 文件没有任何 DB 行指向它——保留期清理只扫有行的目录，扫不到这个孤儿。
+    // 三条路径统一收干净再抛原始异常（对齐 external-agent-bypass 的写法）。
+    let published = false;
+    try {
+      await fs.promises.writeFile(tmp, input.buf);
+      // 原子发布：下载端只可能看到完整文件
+      await fs.promises.rename(tmp, abs);
+      published = true;
 
-    const row = await this.repo.save(
-      this.repo.create({
-        name,
-        mime: mimeForFileName(name),
-        sizeBytes: input.buf.length,
-        storedPath,
-        uploadedBy: input.uploadedBy,
-      }),
-    );
-    this.logger.log(
-      `AI media stored: id=${row.id} name=${name} bytes=${row.sizeBytes} by=${input.uploadedBy}`,
-    );
-    return row;
+      const row = await this.repo.save(
+        this.repo.create({
+          name,
+          mime: mimeForFileName(name),
+          sizeBytes: input.buf.length,
+          storedPath,
+          uploadedBy: input.uploadedBy,
+        }),
+      );
+      this.logger.log(
+        `AI media stored: id=${row.id} name=${name} bytes=${row.sizeBytes} by=${input.uploadedBy}`,
+      );
+      return row;
+    } catch (err) {
+      // tmp 可能已随 rename 消失、或从未落盘；清理失败不得覆盖原始异常。
+      try {
+        await fs.promises.unlink(tmp);
+      } catch {
+        /* noop */
+      }
+      if (published) {
+        try {
+          await fs.promises.unlink(abs);
+        } catch {
+          /* noop */
+        }
+      }
+      throw err;
+    }
   }
 
   async findById(id: string): Promise<AiMedia | null> {

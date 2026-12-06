@@ -16,7 +16,8 @@
  *
  * ## 判据
  *
- * - 开发：仍是 `devUrl` 前缀（那是 Vite dev server，天然单一来源）；
+ * - 开发：`devUrl` 的 **origin 全等**（不是前缀——`http://localhost:5173.evil.tld`
+ *   这类主机名伪装必须被拒绝，复用 `safeOrigin` 的同源口径）；
  * - 生产：只允许**本应用入口页本身**（`pathToFileURL(RENDERER_INDEX)`），忽略 `#hash` 与 `?query`
  *   （SPA 路由用 hash，属于同一页面）；
  * - 其它一切（`file://` 其它路径、`http(s):`、`javascript:`、`data:`、解析失败）**一律拒绝** —— fail-closed。
@@ -24,6 +25,8 @@
  * 比较用 `URL` 归一后的字符串而不是原始文本：`file:///C:/x/../y` 与 Windows 大小写差异都会被归一，
  * 避免「文本不等但实际同一文件」被误杀，也避免「文本相同但实际不同」被误放。
  */
+
+import { safeOrigin } from './ipc-sender-guard';
 
 export interface NavigationPolicy {
   /** 开发模式的 dev server 基址（`VITE_DEV_SERVER_URL`）；为空表示生产形态。 */
@@ -54,8 +57,11 @@ export function isAllowedNavigation(
   if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
   const devUrl = policy.devUrl ?? null;
   if (devUrl) {
-    // dev 形态：只认 dev server 前缀（生产分支不应在这种情况下生效）。
-    return rawUrl.startsWith(devUrl);
+    // dev 形态：只认与 dev server **同源**的页面（生产分支不应在这种情况下生效）。
+    // 前缀判定会把 `http://localhost:5173.evil.tld` 判成可信（经典主机名伪装）。
+    const expected = safeOrigin(devUrl);
+    const actual = safeOrigin(rawUrl);
+    return expected !== null && actual !== null && actual === expected;
   }
   const renderer = policy.rendererFileUrl ?? null;
   if (!renderer) return false;

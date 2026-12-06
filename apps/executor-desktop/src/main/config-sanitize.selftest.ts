@@ -480,12 +480,12 @@ function main(): void {
         const next = rest.indexOf('ipcMain.handle(');
         return next >= 0 ? rest.slice(0, next) : rest;
       };
-      for (const name of ['config:save', 'config:save-and-close-wizard']) {
-        assert.ok(
-          handlerBlock(name).includes('sanitizeConfigInput('),
-          `SYNC: ${name} 未调用 sanitizeConfigInput——消毒通道被绕过`,
-        );
-      }
+      const saveImpl = ipc.slice(ipc.indexOf('async function handleConfigSave('));
+      assert.ok(saveImpl.includes('sanitizeConfigInput(') &&
+        handlerBlock('config:save').includes('handleConfigSave(') &&
+        handlerBlock('config:save-and-close-wizard').includes('sanitizeConfigInput('),
+        'SYNC: 两条保存链路必须经 sanitizeConfigInput（config:save 经 handleConfigSave）',
+      );
     }
 
     console.log('config-sanitize selftest: all assertions passed (NaN→default, clamp, shape guards)');

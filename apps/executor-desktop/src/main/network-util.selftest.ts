@@ -12,6 +12,9 @@
  *  ③ 未知识别为 `未知错误` 而不是把原文回显。
  */
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as path from 'node:path';
 import {
   describeConnectionError,
   describeConnectionMessage,
@@ -19,8 +22,14 @@ import {
   isUnusableIPv4,
   listLocalIPv4s,
 } from './network-util';
+// P2-1：config:test-connection 的目标判定与真实探测行为（目标白名单）。
+import { testAdminApiConnection } from './connection-probe';
+import {
+  classifyHostname,
+  evaluateConnectionTestUrl,
+} from './security-policy';
 
-function main(): void {
+async function main(): Promise<void> {
   // ① 已知 errno 的稳定文案
   const refused = describeConnectionError('ECONNREFUSED');
   assert.ok(refused.includes('连接被拒绝'), 'ECONNREFUSED 应说清“被拒绝”');
@@ -113,9 +122,126 @@ function main(): void {
     assert.ok(!isUnusableIPv4(ip), `listLocalIPv4s 返回了不可用地址 ${ip}`);
   }
 
+  // ── ⑤ P2-1：config:test-connection 的 SSRF 式探测闸 ────────────────
+  //
+  // 反证形态：把任意 http(s) URL 直接丢给 http.get，等于把「连得上/超时/
+  // 状态码」变成内网/端口扫描器。下面三组断言分别钉住：
+  //   a) 未保存目标拒绝 loopback/私网/link-local/元数据（含 URL 归一化形态）；
+  //   b) 已保存 adminApiUrl 的 origin 永远放行（正常私网部署不被误伤）；
+  //   c) 真实 loopback server：已保存目标能连通，未保存目标在发请求前被拒，
+  //      且错误文案不回显地址（R89 防 oracle 性质保持）。
+  {
+    const saved = 'http://192.168.1.10:3105';
+    const allowedCases = [
+      ['http://192.168.1.10:3105', saved],
+      ['http://192.168.1.10:3105/prefix', saved],
+      ['https://admin.example.com/api', ''],
+      ['https://admin.example.com/api', null],
+    ] as const;
+    for (const [url, savedUrl] of allowedCases) {
+      assert.strictEqual(
+        evaluateConnectionTestUrl(url, savedUrl).allowed,
+        true,
+        `P2-1: 合法目标必须放行 ${url}（saved=${String(savedUrl)}）`,
+      );
+    }
+    const blockedCases = [
+      'http://127.0.0.1:6379',
+      'http://localhost:3001',
+      'http://[::1]:3001',
+      'http://10.0.0.5',
+      'http://172.16.0.1',
+      'http://192.168.1.11',
+      'http://169.254.169.254/latest/meta-data',
+      'http://2130706433', // URL 归一化成 127.0.0.1
+      'http://0x7f.0.0.1', // 同上
+      'http://[::ffff:127.0.0.1]', // IPv4-mapped IPv6
+      'http://100.64.0.1', // CGNAT / Tailscale 段
+      'http://198.18.0.1', // Clash fake-ip
+      'ftp://admin.example.com',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'http://user:pass@admin.example.com',
+      '',
+    ];
+    for (const url of blockedCases) {
+      assert.strictEqual(
+        evaluateConnectionTestUrl(url, saved).allowed,
+        false,
+        `P2-1: 未保存目标必须拒绝 ${url}`,
+      );
+    }
+    // 分类器单测（URL 归一化后仍要识别）：IPv6 / 元数据 / 公网。
+    for (const [host, category] of [
+      ['127.0.0.1', 'loopback'],
+      ['::1', 'loopback'],
+      ['::ffff:7f00:1', 'loopback'],
+      ['10.1.2.3', 'private'],
+      ['172.20.0.1', 'private'],
+      ['192.168.0.1', 'private'],
+      ['169.254.169.254', 'metadata'],
+      ['fe80::1', 'link-local'],
+      ['fd00::1', 'private'],
+      ['8.8.8.8', 'public'],
+    ] as const) {
+      assert.strictEqual(classifyHostname(host), category, `P2-1 host 分类错误: ${host}`);
+    }
+
+    // SYNC：handler 必须把**已保存** adminApiUrl 与当前 locale 传给探测实现；
+    // 只传 url 会让「已保存 origin 豁免私网」永远失效（未保存目标全被拒），
+    // 或让文案不随界面语言。
+    const ipc = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'),
+      'utf-8',
+    );
+    const start = ipc.indexOf("ipcMain.handle('config:test-connection'");
+    assert.ok(start >= 0, 'SYNC: 找不到 config:test-connection handler');
+    const rest = ipc.slice(start);
+    const block = rest.slice(0, rest.indexOf('ipcMain.handle(', 10));
+    assert.ok(block.includes('testAdminApiConnection('), 'SYNC: handler 未调用 testAdminApiConnection');
+    assert.ok(
+      block.includes("configStore.get('adminApiUrl')"),
+      'SYNC: handler 必须传已保存 adminApiUrl（否则私网正常部署无法测试）',
+    );
+    assert.ok(block.includes('currentUiLocale()'), 'SYNC: handler 必须传当前界面语言');
+
+    // 真实 loopback server：已保存目标可通、未保存目标被拒且不泄漏地址。
+    let requests = 0;
+    const server = http.createServer((_req, res) => {
+      requests += 1;
+      res.statusCode = 200;
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object', 'P2-1: 测试 server 未拿到端口');
+    if (address && typeof address === 'object') {
+      const localUrl = `http://127.0.0.1:${address.port}`;
+      try {
+        const okResult = await testAdminApiConnection(localUrl, localUrl);
+        assert.strictEqual(okResult.ok, true, 'P2-1: 已保存 origin 的 loopback 必须可测试');
+        assert.match(okResult.message, /连接成功|Connected/);
+        const requestsBeforeBlocked = requests;
+        const blocked = await testAdminApiConnection(localUrl, '');
+        assert.strictEqual(blocked.ok, false, 'P2-1: 未保存目标不得发起 loopback 探测');
+        assert.strictEqual(requests, requestsBeforeBlocked, 'P2-1: 被拒目标必须零网络请求（反证：不是连完再报错）');
+        for (const leak of ['127.0.0.1', String(address.port)]) {
+          assert.ok(
+            !blocked.message.includes(leak),
+            `P2-1: 拒绝文案不得回显地址/端口（防 oracle）: ${blocked.message}`,
+          );
+        }
+        const badProtocol = await testAdminApiConnection('ftp://admin.example.com', '');
+        assert.match(badProtocol.message, /仅支持|Unsupported/);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  }
+
   console.log(
-    'network-util selftest: all assertions passed (connection error matrix, no-address-echo, address filtering/ranking)',
+    'network-util selftest: all assertions passed (connection error matrix, no-address-echo, address filtering/ranking, P2-1 target allowlist)',
   );
 }
 
-main();
+void main();

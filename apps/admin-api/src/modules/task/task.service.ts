@@ -1572,6 +1572,34 @@ export class TaskService implements OnModuleInit {
     return work(this.taskRepo, this.versionRepo);
   }
 
+  /**
+   * SOFTDEL-TX-01：软删两步（status 迁移 + softDelete）的**同一事务边界**。
+   *
+   * 与 `runTaskCreateWrite` 完全同款兼容范式：生产装配恒有真 DataSource ⇒
+   * 两步从**同一个事务 manager** 取仓储、同生共死（任一步抛错整事务回滚，
+   * status 不会停在 DELETED 而 deletedAt 为空的中间态）；既有内存替身单测
+   * （`dataSource.transaction` 为不执行回调的 jest.fn()）回落到直调
+   * `this.taskRepo`，保留旧装配形态与全部断言口径。
+   *
+   * `inTransaction` 交回调用方：真事务里第二步失败**只抛错**（回滚交给 DB，
+   * 不再发补偿 UPDATE）；直调回落里没有 DB 事务，仍由调用方按旧口径条件回滚。
+   */
+  private async runTaskSoftDeleteWrite<T>(
+    work: (taskRepo: Repository<Task>, inTransaction: boolean) => Promise<T>,
+  ): Promise<T> {
+    if (typeof this.dataSource?.transaction === "function") {
+      let executed = false;
+      const result = await this.dataSource.transaction(async (manager) => {
+        executed = true;
+        return work(manager.getRepository(Task), true);
+      });
+      // 真 DataSource 必然执行回调。单测里 transaction 只是空桩（不调用回调）
+      // 时回落，避免 work 从未执行、remove 静默返回成功。
+      if (executed) return result;
+    }
+    return work(this.taskRepo, false);
+  }
+
   async create(dto: CreateTaskDto, user?: { id: number } | null) {
     // FEAT-RENAME：名称的服务层守卫。
     //
@@ -1944,8 +1972,9 @@ export class TaskService implements OnModuleInit {
    * 变更（例如新加一个 `triggerType` 过滤）都必须记得改三遍——漏一处就是"某个
    * 端点悄悄不过滤"，而这类缺陷在 mock 掉 API 层的单测里全是绿的。故只留一份。
    *
-   * 语义（与提取前逐字节一致）：
-   *   · 基线 `status != DELETED`；显式 `p.status` 精确等值**替换**基线；
+   * 语义：
+   *   · 基线 `status != DELETED`；显式 `p.status`（除 `DELETED` 外）精确等值
+   *     **替换**基线；显式 `status=DELETED` 走"恒不命中"谓词——见方法内注；
    *   · `q`（name OR description）走**数组 where**（TypeORM 数组 = 元素间 OR、
    *     元素内 AND）；无 q 时保持单对象 where，既有路径逐字节不变。
    *     NETOPT-3⑤：ILIKE 的 `_`/`%` 一律转义按字面量匹配。
@@ -1960,7 +1989,17 @@ export class TaskService implements OnModuleInit {
     const base: Record<string, unknown> = {
       status: Not(TaskStatus.DELETED),
     };
-    if (p.status) base.status = p.status as TaskStatus;
+    if (p.status) {
+      // 读面兜底（SOFT-DELETE-READ-GUARD）：`status=DELETED` 的行绝不从列表读面
+      // 外泄——尤其 remove() 两步之间可能残留「status=deleted + deletedAt=NULL」
+      // 的中间态（softDelete 失败且补偿写未命中时，TypeORM 的自动软删过滤挡不住
+      // deletedAt=NULL）。status 是非空列，IsNull() 恒不命中 ⇒ 该筛选退化为安全
+      // 空集；其余状态仍是精确等值替换基线，既有 `?status=active/paused` 语义不变。
+      base.status =
+        p.status === TaskStatus.DELETED
+          ? (IsNull() as never)
+          : (p.status as TaskStatus);
+    }
     if (p.name) base.name = ILike(`%${escapeLikePattern(p.name)}%`);
     const nameFilter = base.name as never;
     // 等值过滤：runtime / triggerType / applicationId 同构，逐列写入 base。
@@ -2195,8 +2234,18 @@ export class TaskService implements OnModuleInit {
     // F-10 投影（QB 形态：task.<col> 列表）——白名单校验已在 findAll 前置段完成，
     // secrets 永不可能出现在 select 内。不投影时 qb 实体化全部列，与
     // findAndCount 的默认投影一致（含 secrets，随后由 maskListSecrets 脱敏）。
+    //
+    // ⚠️ 游标续页的边界：keyset 必须能从本页最后一行取到 (createdAt, id)。
+    // TypeORM 对 partial select 只自动补**虚拟**主键（hydrate 后即剔除），
+    // createdAt 更不会自动补——若 ?fields= 未请求这两列，rows 里就没有它们，
+    // nextKeysetCursor 会返回 null；此时 hasMore=true 却下发「末页」游标，
+    // 客户端静默少翻所有后续页。故 SQL 恒取两列，编完游标后再从响应剔除未
+    // 请求的那几列，保持 ?fields= 的投影契约（与不带 cursor 时逐键一致）。
     if (select) {
-      qb.select(Object.keys(select).map((col) => `task.${col}`));
+      const projected = Object.keys(select).map((col) => `task.${col}`);
+      if (!select.createdAt) projected.push("task.createdAt");
+      if (!select.id) projected.push("task.id");
+      qb.select(projected);
     }
 
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
@@ -2209,9 +2258,23 @@ export class TaskService implements OnModuleInit {
     const list = hasMore ? rows.slice(0, p.pageSize) : rows;
     this.maskListSecrets(list, select);
     await this.attachLastExecutionSummary(list);
-    return paginate(list, total, 1, p.pageSize, {
+    // 游标必须先编（依赖 createdAt/id，此时还在），再把 ?fields= 未请求的
+    // 游标列从响应里剔除——否则投影契约被破坏（多出未请求的列）。
+    // 用浅拷贝而非原地 delete：仓储可能复用行对象引用（内存替身即如此），
+    // 原地删会污染下一次查询的入参，且 paginate 返回的就是同一批对象。
+    const nextCursor = hasMore ? nextKeysetCursor(list) : null;
+    let responseList = list;
+    if (select) {
+      responseList = list.map((t) => {
+        const clone = { ...t } as Partial<Task> & Record<string, unknown>;
+        if (!select.createdAt) delete clone.createdAt;
+        if (!select.id) delete clone.id;
+        return clone as Task;
+      });
+    }
+    return paginate(responseList, total, 1, p.pageSize, {
       // 还有下一页 → 用本页最后一行编游标；否则显式 null（末页标记）。
-      nextCursor: hasMore ? nextKeysetCursor(list) : null,
+      nextCursor,
     });
   }
 
@@ -2338,8 +2401,9 @@ export class TaskService implements OnModuleInit {
   /**
    * P2-18: findAll 的 lastStatus 分支（QueryBuilder 版）。
    *
-   * 语义对齐 findAndCount 路径的全部约定——status!=DELETED 基线（显式 status
-   * 时精确等值替换基线，同 `where.status = p.status` 的覆盖语义）、name ILIKE、
+   * 语义对齐 findAndCount 路径的全部约定——status!=DELETED 基线（显式非 DELETED
+   * status 时精确等值替换基线；显式 status=DELETED 走恒假谓词，见方法内注）、
+   * name ILIKE、
    * runtime/applicationId 等值、projectId "default"→(IS NULL OR 默认项目)、
    * F-03 排序白名单与方向归一、F-10 投影、分页 skip/take、SEC-02 脱敏后处理
    * （maskListSecrets 同段共用）——仅多一个 EXISTS 子查询：
@@ -2378,8 +2442,15 @@ export class TaskService implements OnModuleInit {
     const qb = this.taskRepo.createQueryBuilder("task");
 
     // where 基线与过滤项逐项镜像 findAndCount 路径
-    if (p.status) {
+    if (p.status && p.status !== TaskStatus.DELETED) {
       qb.where("task.status = :__status", { __status: p.status });
+    } else if (p.status === TaskStatus.DELETED) {
+      // 与 findAndCount/keyset 共用 buildTaskListWhere 的读面兜底同口径：
+      // 显式 status=deleted 也必须取不到「status=deleted + deletedAt=NULL」的
+      // 中间态行。恒假谓词（同一非空列既等于又不等于 DELETED）⇒ 安全空集。
+      qb.where("task.status = :__deleted AND task.status != :__deleted", {
+        __deleted: TaskStatus.DELETED,
+      });
     } else {
       qb.where("task.status != :__deleted", { __deleted: TaskStatus.DELETED });
     }
@@ -2815,7 +2886,8 @@ export class TaskService implements OnModuleInit {
   }
 
   /**
-   * R49-A1（S1 · ADR-026 规则 1/2/3/4）：删除 = **条件状态迁移 + 独立软删**。
+   * R49-A1（S1 · ADR-026 规则 1/2/3/4）+ SOFTDEL-TX-01：删除 =
+   * **同一事务内的条件状态迁移 + 独立软删**。
    *
    * ## 判定一：哪些状态可删（按现有业务，不收严）
    *
@@ -2826,16 +2898,19 @@ export class TaskService implements OnModuleInit {
    *   · deleted 不是可删起点：findByIdRaw 已把它当"不存在"（404），且行谓词里
    *     还有 `deletedAt IS NULL`，已软删的行永远不可能被"再删一次"写成别的值。
    *
-   * ## 判定二：两步之间第二步失败，要不要补偿
+   * ## 判定二：两步之间第二步失败，原子性怎么保证（SOFTDEL-TX-01）
    *
-   * 要。失败中间态是 `status='deleted' 且 deletedAt IS NULL`——TypeORM 读面
-   * 看得见这一行（deletedAt 为空）、而 status 说它已删除，是全仓最容易被误当成
-   * "脏数据已由运维清理"的形态。故第二步失败时**条件回滚** status 到进入本方法
-   * 时观察到的起点（`WHERE status='deleted' AND deletedAt IS NULL`）：
-   *   · 回滚谓词 from=deleted 保证不会覆盖并发推进（例如另一个 remove 已成功
-   *     软删 → deletedAt 非空 → 回滚命中 0，保留赢家结果）；
-   *   · 回滚本身失败只记 error（best-effort），行会停在上述中间态，日志里有
-   *     明确文案供人工核对——此时不再二次尝试，避免把并发结果踩回去。
+   * 旧实现「先 transitionTaskStatus(to DELETED) 再 taskRepo.softDelete(id)」
+   * 没有事务包裹：第二步失败或进程崩溃 ⇒ 行停在 `status='deleted' 且
+   * deletedAt IS NULL` 的中间态（TypeORM 读面看得见、status 却说已删除，最易
+   * 被误当成"已由运维清理"）。本轮把两步放进**同一个 `dataSource.transaction`**
+   * （`runTaskSoftDeleteWrite`）：status 写与 softDelete 都从同一 manager 取
+   * 仓储，任一步抛错整事务回滚 ⇒ status 写自动撤销，**不留中间态**。
+   *
+   * 兼容回落（仅替身单测：`dataSource.transaction` 是不执行回调的空桩）里仍
+   * 保留旧的条件回滚：`WHERE status='deleted' AND deletedAt IS NULL`，from=deleted
+   * 保证不覆盖并发赢家；回滚失败只记 error（best-effort）。生产恒走真事务，
+   * 不依赖补偿。
    *
    * 顺序为什么是"先状态、后软删"：第一步的谓词要求 `deletedAt IS NULL`，
    * 软删一旦先做，条件状态写就必然命中 0（永远写不进去）。
@@ -2847,40 +2922,53 @@ export class TaskService implements OnModuleInit {
     await this.assertCanWriteProjectAware(t, user);
     // Stop schedule immediately without waiting for reload
     this.schedulerService.stop(id);
-    // 第一步：只写 status 一列；判据（可删起点集合 + 软删过滤）在数据库行谓词上。
-    const applied = await this.transitionTaskStatus(id, {
-      from: [TaskStatus.ACTIVE, TaskStatus.PAUSED],
-      to: TaskStatus.DELETED,
-    });
-    if (!applied) {
-      // 规则 3：命中 0 = 并发收敛（行已被别的 remove 软删，或状态已被移出可删
-      // 集合）。与"顺序执行时第二次 remove"同解：404，绝不再按旧快照写回。
-      this.logger.warn(
-        `remove ${id}: status 已被并发迁移或行已软删，跳过写入以保留并发结果`,
+
+    // SOFTDEL-TX-01：两步同事务。真 DataSource 从同一 manager 取仓储，任一步
+    // 抛错整事务回滚（status 自动撤销）；替身单测回落到直调 this.taskRepo。
+    await this.runTaskSoftDeleteWrite(async (taskRepo, inTransaction) => {
+      // 第一步：只写 status 一列；判据（可删起点集合 + 软删过滤）在数据库行谓词上。
+      const applied = await this.transitionTaskStatus(
+        id,
+        {
+          from: [TaskStatus.ACTIVE, TaskStatus.PAUSED],
+          to: TaskStatus.DELETED,
+        },
+        taskRepo,
       );
-      throw new AppError("TASK_NOT_FOUND", { taskId: id });
-    }
-    // 第二步：DB-001 —— 独立写入 TypeORM 软删除列，此后 Repository
-    // find/findOne 自动排除该行；status='deleted' 保留以兼容 raw query 消费方。
-    try {
-      await this.taskRepo.softDelete(id);
-    } catch (err) {
-      // 补偿：把 status 条件回滚到进入本方法时观察到的起点（判据见方法注释）
-      const rolledBack = await this.transitionTaskStatus(id, {
-        from: TaskStatus.DELETED,
-        to: t.status,
-      });
-      if (!rolledBack) {
-        this.logger.error(
-          `remove ${id}: softDelete 失败后 status 回滚未命中（行已被并发推进），该行可能停在 status=deleted 且 deletedAt 为空，需人工核对`,
-        );
-      } else {
+      if (!applied) {
+        // 规则 3：命中 0 = 并发收敛（行已被别的 remove 软删，或状态已被移出可删
+        // 集合）。与"顺序执行时第二次 remove"同解：404，绝不再按旧快照写回。
         this.logger.warn(
-          `remove ${id}: softDelete 失败，已把 status 条件回滚为 ${t.status} 以消除中间态`,
+          `remove ${id}: status 已被并发迁移或行已软删，跳过写入以保留并发结果`,
         );
+        throw new AppError("TASK_NOT_FOUND", { taskId: id });
       }
-      throw err;
-    }
+      // 第二步：DB-001 —— 独立写入 TypeORM 软删除列，此后 Repository
+      // find/findOne 自动排除该行；status='deleted' 保留以兼容 raw query 消费方。
+      try {
+        await taskRepo.softDelete(id);
+      } catch (err) {
+        // 真事务：抛错即整事务回滚，status 写自动撤销⇒无需（也不应）再发补偿写。
+        // 直调回落（无 DB 事务）：仍按旧口径条件回滚到进入时的起点，避免中间态。
+        if (!inTransaction) {
+          const rolledBack = await this.transitionTaskStatus(
+            id,
+            { from: TaskStatus.DELETED, to: t.status },
+            taskRepo,
+          );
+          if (!rolledBack) {
+            this.logger.error(
+              `remove ${id}: softDelete 失败后 status 回滚未命中（行已被并发推进），该行可能停在 status=deleted 且 deletedAt 为空，需人工核对`,
+            );
+          } else {
+            this.logger.warn(
+              `remove ${id}: softDelete 失败，已把 status 条件回滚为 ${t.status} 以消除中间态`,
+            );
+          }
+        }
+        throw err;
+      }
+    });
     return { deleted: true };
   }
 
@@ -2915,11 +3003,16 @@ export class TaskService implements OnModuleInit {
       from: TaskStatus | readonly TaskStatus[];
       to: TaskStatus;
     },
+    /**
+     * 写入使用的仓储。默认 `this.taskRepo`（pause/resume 等既有调用方零改动）；
+     * 软删路径显式传入事务 manager 的仓储，保证 status 写与 softDelete 同事务。
+     */
+    repo: Repository<Task> = this.taskRepo,
   ): Promise<boolean> {
     const rawFrom = transition.from;
     const fromStatuses: TaskStatus[] =
       typeof rawFrom === "string" ? [rawFrom] : [...rawFrom];
-    const qb = this.taskRepo
+    const qb = repo
       .createQueryBuilder()
       .update(Task)
       .set({
@@ -5188,6 +5281,12 @@ export class TaskService implements OnModuleInit {
   }
 
   async getVersions(taskId: string): Promise<TaskVersion[]> {
+    // SOFTDEL-READ-GUARD: 版本列表是任务的**关联读面**——详情 findOne、
+    // exportDefinition 均已排除已软删任务，其配置快照同样不得经本端点继续
+    // 可见。findByIdRaw 的判据（status != DELETED + Repository 自动排除
+    // deletedAt 非空）与详情读面同口径；命中 0 抛 TASK_NOT_FOUND，与"任务
+    // 不存在"同形，不泄漏该任务曾存在。
+    await this.findByIdRaw(taskId);
     // O-7：版本表无上限拉取会随历史版本数线性膨胀；固定取最近 100 条
     // （已按 createdAt DESC），避免长尾任务一次性把全部版本读入内存。
     return this.versionRepo.find({
@@ -5227,6 +5326,10 @@ export class TaskService implements OnModuleInit {
     versionId1: string,
     versionId2: string,
   ): Promise<Record<string, { old: unknown; new: unknown }>> {
+    // SOFTDEL-READ-GUARD: 与 getVersions 同口径——差异读面亦不得暴露已软删
+    // 任务的快照（getVersion 只按 versionId/taskId 查版本行，本身不校验任务
+    // 可见性，且被回滚/内部调用复用，故守卫放在本读面入口而非 getVersion）。
+    await this.findByIdRaw(taskId);
     const v1 = await this.getVersion(taskId, versionId1);
     const v2 = await this.getVersion(taskId, versionId2);
 

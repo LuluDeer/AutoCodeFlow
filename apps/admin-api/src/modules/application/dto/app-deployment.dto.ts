@@ -6,7 +6,6 @@ import {
   IsUUID,
   IsInt,
   IsIn,
-  IsISO8601,
   MaxLength,
   Min,
   Max,
@@ -16,8 +15,10 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { RunMode } from "../entities/app-deployment.entity";
 import { AppDeploymentEventType } from "../entities/app-deployment-event.entity";
+import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
 
 /**
  * A-11: env 载荷体积红线。
@@ -43,14 +44,17 @@ export class DeploymentEnvSizeConstraint implements ValidatorConstraintInterface
       ([key, val]) =>
         typeof val === "string" &&
         Buffer.byteLength(key, "utf8") <= DEPLOYMENT_ENV_VALUE_MAX_BYTES &&
-        Buffer.byteLength(val, "utf8") <= DEPLOYMENT_ENV_VALUE_MAX_BYTES,
+        Buffer.byteLength(val, "utf8") <= DEPLOYMENT_ENV_VALUE_MAX_BYTES &&
+        // C0/Cf 写面纵深：与 Application.env 同口径（单一事实源 CONTROL_CHARS_RE）。
+        !CONTROL_CHARS_RE.test(key) &&
+        !CONTROL_CHARS_RE.test(val),
     );
   }
 
   defaultMessage(): string {
     return (
       `env must have at most ${DEPLOYMENT_ENV_MAX_KEYS} keys, and every key/value ` +
-      `string must be at most ${DEPLOYMENT_ENV_VALUE_MAX_BYTES} bytes`
+      `string must be at most ${DEPLOYMENT_ENV_VALUE_MAX_BYTES} bytes and free of control characters`
     );
   }
 }
@@ -224,7 +228,7 @@ export class ListDeploymentEventsQueryDto {
     description: "起始时间（ISO 8601）；半开区间含头：createdAt >= since",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   since?: string;
 
   /** 半开区间不含尾：createdAt < until（ISO 8601）——按天滚窗可无缝衔接。 */
@@ -232,6 +236,6 @@ export class ListDeploymentEventsQueryDto {
     description: "结束时间（ISO 8601）；半开区间不含尾：createdAt < until",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   until?: string;
 }

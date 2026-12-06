@@ -544,6 +544,36 @@ describe("R281 · status 多值过滤（parseExecutionStatusFilter + SQL 形状�
       ]);
     });
   });
+
+  describe("时间窗一致性闸（startTime <= endTime，3 路径共用装配）", () => {
+    const late = "2026-02-15T00:00:00.000Z";
+    const early = "2026-02-01T00:00:00.000Z";
+    const expectBadWindow = (e: unknown) => {
+      expect((e as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
+      expect((e as { getStatus(): number }).getStatus()).toBe(400);
+    };
+    // prettier-ignore
+    it.each([
+      ["OFFSET", () => service.getAllExecutions({ page: 1, pageSize: 20, startTime: late, endTime: early })], ["keyset", () => service.getAllExecutions({ page: 1, pageSize: 20, startTime: late, endTime: early, cursor: "" })],
+      ["CSV", () => service.streamExecutionsCsv({ startTime: late, endTime: early }, jest.fn())],
+    ])("startTime>endTime（%s 路径）→ 400 不查库", async (_label, run) => {
+      expectBadWindow(await run().catch((e: unknown) => e));
+      expect(qb.getManyAndCount).not.toHaveBeenCalled(); expect(qb.getMany).not.toHaveBeenCalled();
+    });
+    it("startTime==endTime 闭区间同一时刻仍合法", async () => {
+      const instant = "2026-02-01T00:00:00.000Z";
+      await expect(
+        service.getAllExecutions({
+          page: 1,
+          pageSize: 20,
+          startTime: instant,
+          endTime: instant,
+        }),
+      ).resolves.toBeDefined();
+      // prettier-ignore
+      expect(qb.andWhere).toHaveBeenCalledWith("e.createdAt >= :startTime", { startTime: instant });
+    });
+  });
 });
 
 /**

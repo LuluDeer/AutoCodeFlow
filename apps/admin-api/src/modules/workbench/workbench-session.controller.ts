@@ -81,14 +81,21 @@ export class WorkbenchSessionController {
     private readonly convertToSop?: WorkbenchConvertToSopPort | null,
   ) {}
 
-  /** ADMIN 任意会话；USER 仅自己的（createdBy = user:<id> 或 user:<username>）。 */
+  /** ADMIN 任意会话；USER 仅自己的（createdBy = user:<id> 或 user:<username>）。
+   *
+   * ERR-CONTRACT：`AGENT_SESSION_NOT_FOUND` 的码表文案含 `{{sessionId}}`，本仓
+   * 其余 5 处抛点都传 `{ sessionId }`。这里此前传 `{}`，renderZh 会把占位原样
+   * 留在 message（前端 i18n 同样渲出裸 `{{sessionId}}`）——用户读到「Agent 会话
+   * {{sessionId}} 不存在」。路由 id 是调用方自己给出的，回带不构成枚举泄漏。
+   */
   private assertOwner(
     session: { createdBy?: string | null } | null,
     user: { id: number | string; username?: string; role?: string } | undefined,
+    sessionId: string,
   ): void {
     if (!session) {
-      // 防枚举：不存在与越权统一 404。
-      throw new AppError("AGENT_SESSION_NOT_FOUND", {});
+      // 防枚举：不存在与越权统一 404（码与 status 都不分叉，只补齐插值参数）。
+      throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId });
     }
     if ((user as { role?: string } | undefined)?.role === UserRole.ADMIN)
       return;
@@ -98,7 +105,7 @@ export class WorkbenchSessionController {
       user?.username ? `user:${user.username}` : null,
     ].filter((value): value is string => value !== null);
     if (!session.createdBy || !identities.includes(session.createdBy)) {
-      throw new AppError("AGENT_SESSION_NOT_FOUND", {});
+      throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId });
     }
   }
 
@@ -215,7 +222,7 @@ export class WorkbenchSessionController {
   ): Promise<void> {
     const port = this.requirePort();
     const session = await port.findById(id);
-    this.assertOwner(session, user);
+    this.assertOwner(session, user, id);
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
@@ -246,7 +253,7 @@ export class WorkbenchSessionController {
   ): Promise<WorkbenchSessionActionResponseDto> {
     const port = this.requirePort();
     const session = await port.findById(id);
-    this.assertOwner(session, user);
+    this.assertOwner(session, user, id);
     const content = String(dto.content ?? "").trim();
     if (!content) {
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
@@ -300,7 +307,7 @@ export class WorkbenchSessionController {
   ): Promise<WorkbenchSessionActionResponseDto> {
     const port = this.requirePort();
     const session = await port.findById(id);
-    this.assertOwner(session, user);
+    this.assertOwner(session, user, id);
     const cancelled = await port.requestAbort(id, `user:${Number(user?.id)}`);
     return { ok: cancelled, sessionId: id };
   }
@@ -381,7 +388,7 @@ export class WorkbenchSessionController {
     }
     // withdraw 是创建者撤回自己的待批单 ⇒ 走 owner 校验；
     // grant/deny 是审批动作 ⇒ 审批人按定义不是创建者（四眼），不能先做 owner 校验。
-    if (decision === "withdraw") this.assertOwner(session, user);
+    if (decision === "withdraw") this.assertOwner(session, user, id);
     const isAdmin =
       (user as { role?: string } | undefined)?.role === UserRole.ADMIN;
     if (decision !== "withdraw" && !isAdmin) {

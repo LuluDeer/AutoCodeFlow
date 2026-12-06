@@ -61,7 +61,7 @@ export type { TaskEnv, TaskResult, LogEntry, LogLevel } from './types';
 | 成功/失败上报 | `reportSuccess/reportFailure` | `report_success/report_failure` |
 | 错误/日志截断 | 4096 / 512000（同名常量） | 4096 / 512000（同值常量） |
 | 客户端禁用降级 | `http.enabled` + `disabledReason` | `callback.enabled` + `disabled_reason` |
-| failureReason 校验 | 薄客户端，交 admin DTO 校验 | **客户端白名单校验，非法值 raise ValueError**（刻意分歧，见 docs/sdk-guide.md） |
+| failureReason 校验 | **客户端白名单早拒（12 项，与 py 同源），非法值同步抛 TypeError**（NETOPT-F P3-2，见 docs/sdk-guide.md） | **客户端白名单早拒，非法值 raise ValueError**（见 docs/sdk-guide.md） |
 | executorAddress | 自动盖章（N27） | 自动盖章（N27） |
 
 ## 与其他组件的关系

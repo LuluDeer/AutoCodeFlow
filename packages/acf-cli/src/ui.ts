@@ -40,8 +40,15 @@ export const EXIT_CODES = {
  * 本地参数/负载层面的用法错误。与服务端拒绝区分开，让脚本能区分
  * 「我的命令写错了（2）」和「服务端没答应（1）」。命令层抛出本类型，
  * exitCodeFor 统一识别，不需要每个 catch 各自判断。
+ *
+ * R-AUDIT-CLI：本地错误此前只有 exit code（2）没有稳定 errorCode，`--json`
+ * 失败体里只能靠 message 判断。后端错误都有稳定码；本地错误统一用
+ * `CLI_USAGE_ERROR`（不是后端 catalog 里的码，不会被误当服务端拒绝），
+ * 让脚本用 `'errorCode' in payload` 的既有约定也能区分「本地用法错误」。
  */
-export class UsageError extends Error {}
+export class UsageError extends Error {
+  readonly errorCode = 'CLI_USAGE_ERROR';
+}
 
 /**
  * 颜色函数类型。chalk 6 把实例类型导出为 `ChalkInstance`（同模块的 `Chalk`
@@ -311,14 +318,16 @@ export function exitCodeFor(e: unknown): number {
  * 只有后继 token 确实是 JSON 载荷时才把它当取值跳过，否则仍按开关处理。
  */
 const VALUE_TAKING_OPTIONS: ReadonlySet<string> = new Set([
-  '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-s',
-  '--action', '--api-url', '--application', '--body', '--code',
-  '--description', '--end-time', '--env', '--executor', '--executors',
-  '--file', '--from-line', '--ids', '--json', '--kind', '--keyword', '--language',
-  '--limit', '--name', '--note', '--output', '--page', '--page-size',
-  '--params', '--password', '--reason', '--resource', '--runtime', '--scope',
-  '--search', '--start-command', '--start-time', '--status', '--strategy',
-  '--tail', '--token', '--url', '--user', '--user-id', '--username', '--version',
+  '-a', '-e', '-f', '-k', '-m', '-n', '-o', '-p', '-q', '-s',
+  '--action', '--action-like', '--api-url', '--application', '--body', '--code',
+  '--description', '--end-time', '--env', '--execution', '--executor', '--executors',
+  '--expires', '--ext', '--file', '--from', '--from-line', '--ids', '--json',
+  '--kind', '--keyword', '--language', '--limit', '--max-bytes', '--max-concurrent',
+  '--name', '--note', '--output', '--page', '--page-size', '--params', '--password',
+  '--percentage', '--query', '--reason', '--resource', '--run-mode', '--runtime',
+  '--scope', '--search', '--start-command', '--start-time', '--status', '--strategy',
+  '--tail', '--task', '--to', '--token', '--url', '--user', '--user-id', '--username',
+  '--version', '--wait-timeout',
 ]);
 
 /**
@@ -412,6 +421,7 @@ function writeStderrSyncLine(line: string): void {
 export function apiErrorToJson(
   scope: string,
   e: unknown,
+  opts: { exitCode?: number } = {},
 ): Record<string, unknown> {
   const info = extractApiErrorInfo(e);
   const category = classifyErrorCode(info.errorCode);
@@ -422,8 +432,27 @@ export function apiErrorToJson(
   if (info.params !== undefined) payload['params'] = info.params;
   payload['message'] =
     info.message ?? (e instanceof Error ? e.message : String(e));
-  payload['exitCode'] = exitCodeFor(e);
+  // `exitCode` 默认与进程真实退出码同源；异步收尾路径若显式决定用别的码
+  //（例如 SSE 断流固定 4 = 网络类），用 opts.exitCode 覆盖以保证两者一致。
+  payload['exitCode'] = opts.exitCode ?? exitCodeFor(e);
   return payload;
+}
+
+/**
+ * 写一行与 `emitError` 完全同 schema 的 JSON 错误到 stderr，但**不退出**。
+ *
+ * 用于「已经决定置 `process.exitCode` 而不是同步终止」的异步收尾路径：
+ * `task trigger --wait` 超时（轮询窗口耗尽，执行仍在跑）与 `exec tail` 的
+ * 流异常（流已 end/error，事件循环会自然收尾）。这些路径调用 `emitError`
+ * 会 `process.exit`，既改变既有「让收尾路径走完」的语义，也会让测试里的
+ * exit 桩把错误出口变成异常。人读模式仍由调用方保持原逐字文案。
+ */
+export function emitErrorJson(
+  scope: string,
+  e: unknown,
+  opts: { exitCode?: number } = {},
+): void {
+  writeStderrSyncLine(JSON.stringify(apiErrorToJson(scope, e, opts)));
 }
 
 /**
@@ -447,7 +476,7 @@ export function emitError(
     if (opts.spinner) opts.spinner.stop?.();
     // P3（本轮）：同步写 fd 2 而不是 console.error —— 见 writeStderrSyncLine
     // 的注释（管道/文件下未 flush 的尾部会被下面的 exit 丢掉）。
-    writeStderrSyncLine(JSON.stringify(apiErrorToJson(scope, e)));
+    emitErrorJson(scope, e);
   } else {
     if (opts.spinner) {
       opts.spinner.fail?.(scope);
@@ -462,8 +491,19 @@ export function emitError(
 /**
  * 本地用法错误出口（不涉及 API 调用）。第二条提示固定指向 `--help`——
  * 每个叶子命令的帮助里都有示例，用户不需要去翻文档。
+ *
+ * R-AUDIT-CLI：README 承诺「`--json` 调用的失败输出是 stderr 上的一行 JSON」。
+ * 本出口此前无条件走人读两行，`acf mutex update <id> --json`（空 patch）这类
+ * 用法错误就破坏机读契约。JSON 模式下改走与 `emitError` 相同的结构化错误体
+ * （stdout 保持空白），退出码仍是 2；人读模式逐字节不变。
  */
 export function emitUsageError(message: string): never {
+  if (isJsonInvocation()) {
+    writeStderrSyncLine(
+      JSON.stringify(apiErrorToJson('Usage error', new UsageError(message))),
+    );
+    process.exit(EXIT_CODES.USAGE);
+  }
   console.error(chalk.red(`✗ ${message}`));
   console.error(chalk.gray("Run the command with '--help' to see usage and examples."));
   process.exit(EXIT_CODES.USAGE);
@@ -525,7 +565,10 @@ export async function confirmDestructive(
     rl.close();
   }
   if (!/^y(es)?$/i.test(answer)) {
-    console.log(chalk.yellow('Aborted.'));
+    // R-AUDIT-CLI：`--json` 下 stdout 只能有 JSON（主动放弃时可以为空，
+    // 但不能出现 "Aborted." 这行人读文本）；人读模式保持原 stdout 口径。
+    if (isJsonInvocation()) process.stderr.write(chalk.yellow('Aborted.\n'));
+    else console.log(chalk.yellow('Aborted.'));
     return false;
   }
   return true;

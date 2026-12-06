@@ -266,6 +266,24 @@ describe('SopsPage UX 边界（首载失败态 / 草稿标题必填）', () => {
     expect(screen.queryByTestId('state-error')).toBeNull();
   });
 
+  it('首次加载失败 → 桌面底栏整体不渲染（不得显示「共 0 条」+ 分页器）', async () => {
+    // 反证：旧代码 `cx-panel-foot` 无条件渲染，而失败时 total 仍是初始值 0
+    // ⇒ 「共 0 条」与 `.ant-pagination` 同时在场，把读失败伪装成「确实没有 SOP」。
+    // 本条对旧代码必红（两条存在性断言）。
+    vi.mocked(sopsApi.list).mockReset().mockRejectedValueOnce(new Error('network down'));
+
+    render(
+      <MemoryRouter>
+        <SopsPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.queryByText('共 0 条')).toBeNull();
+    expect(document.querySelector('.cx-panel-foot')).toBeNull();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+  });
+
   it('新建草稿：标题为空时先行拦截，不发 draft 请求（后端 title 无 @IsNotEmpty）', async () => {
     render(
       <MemoryRouter>

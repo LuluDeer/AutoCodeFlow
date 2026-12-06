@@ -150,9 +150,12 @@ const out = [];
 for (const a of addrs) {
   let cat = null;
   try {
-    const host = a.includes(":") ? a : a;
-    cat = m.classifyRestrictedIpv4(host);
-    if (!cat && host.includes(":")) cat = m.classifyRestrictedIpv6(host);
+    // 含冒号的地址先走 IPv6 分类：IPv4 分类器用 parseInt 取点分首段，
+    // 0:0:0:0:0:ffff:127.0.0.1 的首段 0 会被误判成 unspecified ⇒
+    // 一旦 IPv4-first 拿到非 null，IPv6 分类就永远没机会跑。
+    // IPv6 分类对含冒号的地址是权威口径（内嵌形态按内嵌 IPv4 递归）；
+    // 内嵌公网返回 null（放行），此时也不能再回退到 IPv4 分类器（同样会误判）。
+    cat = a.includes(":") ? m.classifyRestrictedIpv6(a) : m.classifyRestrictedIpv4(a);
   } catch (e) { cat = "ERROR:" + e.message; }
   out.push({ addr: a, category: cat });
 }

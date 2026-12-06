@@ -43,6 +43,7 @@ import { StablePagingSwitch } from '../components/StablePagingSwitch';
 import { Empty as AntEmpty } from 'antd';
 // B-4：包名搜索防抖——复用既有 useDebounce hook（CommandPalette 同源）
 import { useDebounce } from '../hooks/useDebounce';
+import { useIsMobile } from '../hooks/useIsMobile';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
 import '../styles/resource-pages-v5.css';
@@ -55,38 +56,11 @@ interface PushResult { executorId: string; address: string; success: boolean; er
 // R139：扩展名 / 大小上限与上传弹窗一起外提到 pages/executor-packages/
 // （本文件体量在 source-size-baseline 顶格，新增逻辑不再往里加行）。
 import UploadPackageModal from './executor-packages/UploadPackageModal';
-import { packageTypeOptions } from './executor-packages/package-meta';
+import ExecutorPackagesMobileList from './executor-packages/ExecutorPackagesMobileList';
+import { formatPackageBytes, packageStatusTags, packageTypeOptions, shortUploader } from './executor-packages/package-meta';
 
-// B-9：补后端真实枚举 uploading（executor-package.entity.ts:19）——此前缺失，
-// 上传中的包被渲染成裸 token，状态筛选也筛不出「上传中」。
-const STATUS_TAG = (t: (k: string) => string): Record<string, { color: string; label: string }> => ({
-  active: { color: 'green', label: t('execPkg.status.active') },
-  deprecated: { color: 'orange', label: t('execPkg.status.deprecated') },
-  uploading: { color: 'blue', label: t('execPkg.status.uploading') },
-  deleted: { color: 'red', label: t('execPkg.status.deleted') },
-});
-
-function fmtBytes(b?: number) {
-  if (!b) return '—';
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
- * 「上传者」列的可读化（导出供测试）。
- *
- * 该字段有两个来源，长度差一个数量级：
- *   · 真人上传 → `admin`（用户名，短）；
- *   · 执行器 Agent 自动产包 → `agent:sop:<executorUuid>`（46 字符）。
- * 后者在 100px 列里会被折成 4 行，把行高撑开。这里保留**可辨认的前缀**
- * （`agent:sop:` + uuid 前 8 位），完整值由调用方放进 tooltip。
- */
-export function shortUploader(v: string): string {
-  const m = /^agent:sop:([0-9a-f-]{8})/i.exec(v);
-  if (m) return `agent:sop:${m[1]}`;
-  return v;
-}
+/** 服务端分页固定每页 20 条（桌面 Table 与移动卡片共用）。 */
+const PAGE_SIZE = 20;
 
 /**
  * §2.1 keyset 分页的前端状态：游标**栈** + 当前索引。
@@ -121,11 +95,64 @@ const initialCursorStack = (
   firstPageCursor: string | undefined,
 ): CursorStack => ({ stack: [firstPageCursor ?? null], index: 0 });
 
+/** 包列表空态：筛选无匹配 ≠ 从未上传，后者才引导上传，前者只提供清除筛选。 */
+function PackageListEmpty({ hasFilters, onClear }: { hasFilters: boolean; onClear: () => void }) {
+  const { t } = useTranslation();
+  if (!hasFilters) {
+    return <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty')} />;
+  }
+  return (
+    <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty.noMatch')}>
+      <Button type="link" size="small" onClick={onClear}>{t('execPkg.clearFilters')}</Button>
+    </AntEmpty>
+  );
+}
+
+type PackagesTableProps = {
+  columns: ColumnsType<ExecutorPackage>; rows: ExecutorPackage[]; loading: boolean; loadError: unknown;
+  selectedIds: string[]; onSelectionChange: (ids: string[]) => void; page: number; total: number;
+  stablePaging: boolean; onPageChange: (page: number) => void; hasFilters: boolean; onClearFilters: () => void;
+};
+
+/**
+ * 桌面 Table（原 JSX 原样外提）。
+ *
+ * 本页主函数体在 size-cap 基线顶格（functionLines=929），移动卡片分支必须
+ * 独占预算，故把桌面表格整体外提。输出与迁移前一致：列、选择、scroll、
+ * 页码（keyset 模式整体隐藏）、空态骨架与筛选空态的语义全部保留。
+ */
+function PackagesTable({
+  columns, rows, loading, loadError, selectedIds, onSelectionChange,
+  page, total, stablePaging, onPageChange, hasFilters, onClearFilters,
+}: PackagesTableProps) {
+  const { t } = useTranslation();
+  return (
+    <Table<ExecutorPackage>
+      rowKey="id" columns={columns} dataSource={rows} size="small"
+      rowSelection={{ selectedRowKeys: selectedIds, onChange: (keys) => onSelectionChange(keys as string[]) }}
+      loading={loading}
+      scroll={{ x: 1090 }}
+      pagination={stablePaging ? false : {
+        current: page, pageSize: PAGE_SIZE, total, onChange: onPageChange,
+        showTotal: (totalCount) => t('execPkg.countRows', { count: totalCount }),
+      }}
+      locale={{
+        emptyText: loading && rows.length === 0 ? <PageSkeleton variant="table" rows={4} />
+          : loadError ? null : <PackageListEmpty hasFilters={hasFilters} onClear={onClearFilters} />,
+      }}
+    />
+  );
+}
+
+/**
+ * R5 缺陷（D 组 P2-4）：读失败 ≠ 0 个包——错误块在场时卡头计数改报「数量未知」，
+ * 不再用「共 0 个包」把失败伪装成空库（真·空库仍显示「共 0 个包」）。
+ */
 export default function ExecutorPackagesPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：浅填充走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
-  const statusTags = STATUS_TAG(t);
+  const statusTags = packageStatusTags(t);
   // 包类型选项的展示名走 i18n（复用 install.type.* 既有词条；筛选与上传弹窗共用）。
   const typeOptions = packageTypeOptions(t);
   const [rows, setRows] = useState<ExecutorPackage[]>([]);
@@ -145,7 +172,7 @@ export default function ExecutorPackagesPage() {
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 20;
+  const isMobile = useIsMobile();
 
   /**
    * §2.1「稳定翻页」开关——默认**关闭**。
@@ -606,6 +633,9 @@ export default function ExecutorPackagesPage() {
     }
   };
 
+  const changePage = (p: number) => { setPage(p); resetCursorStack(stablePaging); };
+  const clearFilters = () => { setSearch(''); setTypeFilter(''); setStatusFilter(''); setPage(1); resetCursorStack(stablePaging); };
+
   const columns: ColumnsType<ExecutorPackage> = [
     {
       title: t('execPkg.col.name'), dataIndex: 'name',
@@ -636,7 +666,7 @@ export default function ExecutorPackagesPage() {
       title: t('execPkg.col.size'), dataIndex: 'fileSize', width: 90,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
-      render: (v?: number) => fmtBytes(v),
+      render: (v?: number) => formatPackageBytes(v),
     },
     {
       title: t('execPkg.col.status'), dataIndex: 'status', width: 100,
@@ -707,6 +737,18 @@ export default function ExecutorPackagesPage() {
     },
   ];
 
+  // 移动卡片列表的 props 聚合：主函数体在 size-cap 基线顶格，集中为一个小对象
+  // 让 render 分支保持最小行数；回调仍是桌面表格同一组 handler，行为零分叉。
+  const mobileListProps = {
+    packages: rows, loading, loadError: loadError === null ? null : getErrMsg(loadError, t('execPkg.loadFail')),
+    downloadingId, togglingId, onDownload: handleDownload, onPush: handleOpenPush,
+    onToggleStatus: handleStatusToggle, onDelete: handleDelete,
+    selectedIds, onSelectionChange: setSelectedIds,
+    page, pageSize: PAGE_SIZE, total, onPageChange: changePage,
+    stablePaging, canPrev: cursorState.index > 0, canNext, onPrev: goPrev, onNext: goNext,
+    hasFilters: Boolean(search || typeFilter || statusFilter), onClearFilters: clearFilters,
+  };
+
   return (
     <div className="cx-page cx-list-page cx-res-page">
       {/* UI-03/UI-08：页头标准化（原 Typography.Title+操作区迁入 PageHeader） */}
@@ -740,7 +782,7 @@ export default function ExecutorPackagesPage() {
             <p className="cx-card-sub">{t('resPg.execPkg.panelSub')}</p>
           </div>
           <div className="cx-card-tools">
-            <span className="cx-res-count">{t('resPg.execPkg.countOf', { count: total })}</span>
+            <span className="cx-res-count">{loadError !== null ? t('resPg.execPkg.countUnknown') : t('resPg.execPkg.countOf', { count: total })}</span>
           </div>
         </div>
 
@@ -827,49 +869,24 @@ export default function ExecutorPackagesPage() {
         </div>
 
         <div className="cx-card-body cx-card-body--table">
-      <Table<ExecutorPackage>
-        rowKey="id" columns={columns} dataSource={rows} size="small"
-        rowSelection={{
-          selectedRowKeys: selectedIds,
-          onChange: (keys) => setSelectedIds(keys as string[]),
-        }}
-        // UI 打磨：loading 直传——此前恒 false，翻页/刷新期间无任何反馈；
-        // 首屏 emptyText 骨架（UI-08）原样保留
-        loading={loading}
-        // 2026-10-23：上传者列 100→130（`agent:sop:<uuid8>` 要放得下），
-        // scroll.x 同步 1060→1090，保持「列宽合计 = 横向滚动阈值」这条口径。
-        scroll={{ x: 1090 }}
-        // §2.1：两种分页形态**互斥**——这是本页最关键的一处语义切换。
-        //
-        // keyset 模式（开关打开）下 `pagination={false}`：游标分页没有"第 N 页"
-        // 这个概念，页码器必须**整体消失**而不是留在原地。若只禁用它、或保留
-        // 页码却把 current 硬钉在 1，用户点「第 5 页」会被告知"在第 1 页"，
-        // 或更糟——页码变了但列表没变（静默错乱）。宁可没有页码，也不能给一个
-        // 骗人的页码。翻页改由表格下方自绘的「上一页 / 下一页」承担。
-        //
-        // OFFSET 模式（开关关闭）保持原样，逐字节不变。
-        pagination={stablePaging ? false : {
-          current: page, pageSize: PAGE_SIZE, total,
-          // §2.1：pageSize/页码变更同样要重置游标栈——每页条数变了，旧的
-          // (createdAt,id) 游标与新的切片边界不再对应。
-          onChange: (p) => { setPage(p); resetCursorStack(stablePaging); },
-          showTotal: (totalCount) => t('execPkg.countRows', { count: totalCount }),
-        }}
-        locale={{
-          // UI-08：首屏加载（无数据）以骨架屏替代表格 Spin；错误态不误显示空态
-          emptyText: loading && rows.length === 0
-            ? <PageSkeleton variant="table" rows={4} />
-            : loadError
-              ? null
-              : <AntEmpty image={AntEmpty.PRESENTED_IMAGE_SIMPLE} description={t('execPkg.empty')} />,
-        }}
-      />
+      {/* MOBILE-CARD-01：≤768px 用卡片列表（桌面 1090px 横向表在 390px 下只剩
+          包名/版本/操作可见）；>768px 仍渲染原桌面 Table。 */}
+      {isMobile ? (
+        <ExecutorPackagesMobileList {...mobileListProps} />
+      ) : (
+        <PackagesTable
+          columns={columns} rows={rows} loading={loading} loadError={loadError}
+          selectedIds={selectedIds} onSelectionChange={setSelectedIds} page={page} total={total}
+          stablePaging={stablePaging} onPageChange={changePage}
+          hasFilters={Boolean(search || typeFilter || statusFilter)} onClearFilters={clearFilters}
+        />
+      )}
 
       {/* §2.1：keyset 模式的自绘分页器。
           游标分页只有「下一页」令牌，没有「上一页」令牌——上一页靠游标栈回退，
           故这里**只有两个按钮，没有页码、没有页码跳转**（见上方 pagination 注释）。
           关闭开关时整块不渲染（`stablePaging ?`），旧页面形态零变化。 */}
-      {stablePaging ? (
+      {stablePaging && !isMobile ? (
         <div
           style={{
             marginTop: 16,

@@ -658,7 +658,7 @@ export const APPLICATION_CODES = {
     en: "The clarification does not belong to this assignment",
   },
   SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS: {
-    status: 403,
+    status: 404,
     zh: "执行器 {{address}} 不存在",
     en: "Executor {{address}} does not exist",
   },

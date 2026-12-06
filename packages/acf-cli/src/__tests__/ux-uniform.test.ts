@@ -66,12 +66,21 @@ vi.mock('../config.js', () => ({
   showConfig: vi.fn(),
 }));
 
+// R-AUDIT-CLI：confirmDestructive 的 TTY 分支需要可驱动的 readline。
+vi.mock('readline/promises', () => ({
+  createInterface: () => ({
+    question: vi.fn().mockResolvedValue('n'),
+    close: vi.fn(),
+    on: vi.fn(),
+  }),
+}));
+
 import { CommanderError } from 'commander';
 // index.ts 有 main-guard：import 只构建命令树，不触发 parseAsync。
 import { program, parseErrorExitCode } from '../index.js';
 import { post } from '../client.js';
 import pkg from '../../package.json' with { type: 'json' };
-import { EXIT_CODES, exitCodeFor, emitError, emitUsageError, UsageError } from '../ui.js';
+import { EXIT_CODES, exitCodeFor, emitError, emitUsageError, UsageError, confirmDestructive } from '../ui.js';
 import { maskEcho } from '../commands/login.js';
 
 beforeEach(() => {
@@ -272,6 +281,33 @@ describe('emitError：统一错误出口', () => {
       expect(out).toContain('Cannot read file: x.js');
       expect(out).toContain("--help");
     } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  // R-AUDIT-CLI：`--json` 下 stdout 只能有 JSON。主动放弃确认在旧实现里
+  // console.log('Aborted.') 会污染 stdout；TTY + 非 y 回答必须改走 stderr，
+  // 人读路径保持 stdout（同文件上方既有断言）。
+  it('confirmDestructive：--json 下 Aborted 走 stderr，stdout 保持空白', async () => {
+    const original = process.argv;
+    process.argv = ['node', 'acf', 'app', 'upgrade-all', 'a1', '--json'];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err: string[] = [];
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((s: unknown) => {
+      err.push(String(s));
+      return true;
+    }) as never);
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    try {
+      expect(await confirmDestructive('Delete?', {})).toBe(false);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(err.join('')).toContain('Aborted.');
+    } finally {
+      if (tty) Object.defineProperty(process.stdin, 'isTTY', tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+      process.argv = original;
+      logSpy.mockRestore();
       errSpy.mockRestore();
     }
   });

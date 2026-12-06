@@ -460,6 +460,75 @@ describe('AuditLogPage 空态（QA-03 / UI-08）', () => {
   });
 });
 
+// ─── R5：审计主查询 500 ≠ 空库（真栈 1440/390 均复现）────────────────────────
+describe('AuditLogPage 错误态（R5：加载失败不伪装成空数据）', () => {
+  /**
+   * 主列表请求 500；`/audit/actions` 正常返回（页面顶部动作下拉的独立 query）。
+   *
+   * 反证：修复前移动端 `rows.length === 0` 分支与桌面 `locale.emptyText` 都
+   * 没有 `error` 门控，`tablePagination` / 自绘 pager 也未关闭——因此错误块
+   * 下面会同时出现「暂无审计记录」或「共 0 条 / 上一页 / 下一页」。下面这些
+   * `queryBy* === null` 的断言在旧代码上必红。
+   */
+  function mockAuditListFailure() {
+    mockedClient.get.mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.reject(new Error('audit list failure'));
+    }) as never);
+  }
+
+  /** 模拟 390px 视口：useIsMobile 的 `(max-width: 768px)` 命中。 */
+  function useMobileViewport() {
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 768px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  it('桌面 1440：只显示错误块，不渲染「暂无审计记录 / 暂无数据 / 共 0 条」与页码器', async () => {
+    mockAuditListFailure();
+    renderPage();
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    // 旧代码：locale.emptyText 无 error 门控 → 该文案与错误块同屏。
+    expect(screen.queryByText('暂无审计记录')).toBeNull();
+    expect(screen.queryByText('暂无数据')).toBeNull();
+    // 旧代码：tablePagination 未在错误态关闭 → showTotal 渲染「共 0 条」。
+    expect(screen.queryByText('共 0 条')).toBeNull();
+    expect(findBtn(document.body, '上一页')).toBeNull();
+    expect(findBtn(document.body, '下一页')).toBeNull();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+  });
+
+  it('移动端 390：只显示错误块，不渲染空态与「共 0 条 / 上一页 / 下一页」', async () => {
+    const originalMatchMedia = window.matchMedia;
+    useMobileViewport();
+    try {
+      mockAuditListFailure();
+      renderPage();
+
+      expect(await screen.findByTestId('state-error')).toBeTruthy();
+      // 旧代码：移动端 rows.length === 0 分支无 error 门控 → 「暂无审计记录」。
+      expect(screen.queryByText('暂无审计记录')).toBeNull();
+      expect(screen.queryByText('暂无数据')).toBeNull();
+      // 旧代码：自绘 pager 的左侧总数 + 上一页/下一页在错误态照常渲染。
+      expect(screen.queryByText('共 0 条')).toBeNull();
+      expect(findBtn(document.body, '上一页')).toBeNull();
+      expect(findBtn(document.body, '下一页')).toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+});
+
 // ─── A-12: 导出 CSV 入口（GET /audit/export 携带当前 filters，ADMIN-only）───
 describe('A-12 审计 CSV 导出', () => {
   const g = globalThis as Record<string, unknown>;
@@ -543,6 +612,36 @@ describe('A-12 审计 CSV 导出', () => {
     await waitFor(() => {
       expect(lastExportQuery()).toBe('/audit/export');
     });
+    successSpy.mockRestore();
+  });
+
+  // 反证：blob 4xx 的 toast 由页面兜底负责（client.ts MEDIA-TOAST-01 明确不弹）。
+  // 修复前 catch 是空的 ⇒ 用户点导出失败后零提示；修复后必须走 showApiError。
+  it('导出请求失败 → showApiError 兜底弹错，不静默', async () => {
+    const errorSpy = vi
+      .spyOn(message, 'error')
+      .mockImplementation((() => undefined) as never);
+    const successSpy = vi
+      .spyOn(message, 'success')
+      .mockImplementation((() => undefined) as never);
+    renderPage();
+    await screen.findByText('创建任务');
+
+    mockedClient.get.mockImplementation((async (url: unknown) => {
+      if (String(url).startsWith('/audit/export')) {
+        // 模拟拦截器对 blob 错误的 reject：文案挂在 message 上但没弹过 toast
+        throw { message: '权限不足，无法导出', __status: 403 };
+      }
+      return { data: [makeLog({})], total: 1 };
+    }) as never);
+
+    fireEvent.click(findBtn(document.body, '导出CSV')!);
+
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith('权限不足，无法导出');
+    });
+    expect(successSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
     successSpy.mockRestore();
   });
 });

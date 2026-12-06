@@ -19,11 +19,18 @@ import { formatDateTime, formatDuration } from '../utils/timeFormat';
 // P3 审计：执行状态 → Tag color 单一事实源
 import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 import { failureReasonLabel } from '../utils/failure-reason-label';
+import { useIsMobile } from '../hooks/useIsMobile';
+import ProjectRecentMobileList from './project-detail/ProjectRecentMobileList';
 import '../i18n';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
 
 const { Text } = Typography;
+
+/** 桌面 Table 的空态节点；移动端卡片列表用同一份 locale 文案自行渲染 Empty。 */
+function recentEmpty(description: string) {
+  return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={description} />;
+}
 
 /**
  * P1-2：项目详情页（`/projects/:id`）。
@@ -50,6 +57,7 @@ export default function ProjectDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   const entityQuery = useQuery({
     queryKey: queryKeys.projects.detail(id),
@@ -279,57 +287,63 @@ export default function ProjectDetailPage() {
         ))}
       </div>
 
-      <section className="cx-card">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('projects.detail.recentFailures.title')}</h2>
+      {isMobile ? (
+        <ProjectRecentMobileList
+          title={t('projects.detail.recentFailures.title')}
+          rows={failures}
+          columns={failureColumns}
+          emptyText={t('projects.detail.recentFailures.empty')}
+          testId="project-recent-failures-mobile"
+        />
+      ) : (
+        <section className="cx-card">
+          <div className="cx-card-head">
+            <div>
+              <h2 className="cx-card-title">{t('projects.detail.recentFailures.title')}</h2>
+            </div>
           </div>
-        </div>
-        <div className="cx-card-body cx-card-body--table sys-table-flush">
-          <Table<ProjectSummaryRecentFailure>
-            rowKey="id"
-            size="small"
-            columns={failureColumns}
-            dataSource={failures}
-            scroll={{ x: 860 }}
-            pagination={false}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t('projects.detail.recentFailures.empty')}
-                />
-              ),
-            }}
-          />
-        </div>
-      </section>
+          <div className="cx-card-body cx-card-body--table sys-table-flush">
+            <Table<ProjectSummaryRecentFailure>
+              rowKey="id"
+              size="small"
+              columns={failureColumns}
+              dataSource={failures}
+              scroll={{ x: 860 }}
+              pagination={false}
+              locale={{ emptyText: recentEmpty(t('projects.detail.recentFailures.empty')) }}
+            />
+          </div>
+        </section>
+      )}
 
-      <section className="cx-card">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('projects.detail.recentActivity.title')}</h2>
+      {isMobile ? (
+        <ProjectRecentMobileList
+          title={t('projects.detail.recentActivity.title')}
+          rows={activity}
+          columns={activityColumns}
+          emptyText={t('projects.detail.recentActivity.empty')}
+          testId="project-recent-activity-mobile"
+        />
+      ) : (
+        <section className="cx-card">
+          <div className="cx-card-head">
+            <div>
+              <h2 className="cx-card-title">{t('projects.detail.recentActivity.title')}</h2>
+            </div>
           </div>
-        </div>
-        <div className="cx-card-body cx-card-body--table sys-table-flush">
-          <Table<ProjectSummaryRecentExecution>
-            rowKey="id"
-            size="small"
-            columns={activityColumns}
-            dataSource={activity}
-            scroll={{ x: 640 }}
-            pagination={false}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t('projects.detail.recentActivity.empty')}
-                />
-              ),
-            }}
-          />
-        </div>
-      </section>
+          <div className="cx-card-body cx-card-body--table sys-table-flush">
+            <Table<ProjectSummaryRecentExecution>
+              rowKey="id"
+              size="small"
+              columns={activityColumns}
+              dataSource={activity}
+              scroll={{ x: 640 }}
+              pagination={false}
+              locale={{ emptyText: recentEmpty(t('projects.detail.recentActivity.empty')) }}
+            />
+          </div>
+        </section>
+      )}
     </div>
   );
 }

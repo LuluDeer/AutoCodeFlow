@@ -68,6 +68,13 @@
   }
 
   .ant-btn-sm { min-height: 40px; }
+  /* 反例收口（2026-12-04 真栈 390px 实测）：antd Switch 渲染成
+     `<button role="switch">`，会吃到上面 `button { min-height: 44px }` —— 一个
+     28×16 的小开关被撑成 28×44 的高胶囊，滑块与轨道错位，在任务卡片/通知设置
+     里看起来像"坏掉的开关"。开关按自身尺寸渲染（命中区仍 ≥28×16，且外层
+     Tooltip/label 可点），其它 `button` 的触控最小高度不受影响。 */
+  .ant-switch { min-height: 22px; }
+  .ant-switch.ant-switch-small { min-height: 16px; }
   .ant-table-tbody .ant-btn { margin: var(--acf-space-1); }
   .ant-card-body { padding: var(--acf-space-4) !important; }
   .ant-card-head { min-height: 48px !important; padding: 0 var(--acf-space-4) !important; }
@@ -149,6 +156,12 @@
   .ant-steps-item-description { display: none; }
 
   .recharts-responsive-container { min-height: 200px; max-height: 300px; }
+  /* KPI 迷你趋势线（`.cx-kpi-spark` 固定 34px / `.dash5-spark`）是装饰图，
+     不是主图：吃上面的 200px 最小高度后会**溢出卡片**——2026-12-04 真栈
+     390px 实测每张 KPI 卡 157px 高，内部容器却 200px，四条弧线跨卡重叠。
+     这里让迷你图跟随其 34px 容器，主图仍保留 200/300 的移动端尺寸。 */
+  .cx-kpi-spark .recharts-responsive-container,
+  .dash5-spark .recharts-responsive-container { min-height: 0; max-height: 100%; }
   .recharts-text { font-size: var(--acf-font-xs) !important; }
   .recharts-legend-wrapper { overflow-x: auto; padding-bottom: var(--acf-space-2); }
   .recharts-tooltip-wrapper { max-width: calc(100vw - 48px); }

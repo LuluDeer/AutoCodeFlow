@@ -1,8 +1,12 @@
 import { spawn, ChildProcess } from 'child_process';
 import { StringDecoder } from 'string_decoder';
+import { buildChildEnv } from './env-whitelist';
 
 export interface RunCommandOptions {
   cwd?: string;
+  /** 子进程环境。**省略时不是继承 process.env**，而是 SEC-01 白名单 +
+   *  git/代理/CA 的受控 passthrough（见 defaultCommandEnv）；调用方不得把
+   *  整个 process.env 直接传进来。 */
   env?: NodeJS.ProcessEnv;
   timeout?: number;
   shell?: boolean;
@@ -17,6 +21,45 @@ export interface RunCommandResult {
   status: number | null;
   stdout: string;
   stderr: string;
+}
+
+/**
+ * `runCommand` 的默认子进程环境 = SEC-01 白名单（`buildChildEnv()`）+ git
+ * 传输/凭据链路的少量宿主变量。
+ *
+ * 为什么必须有默认值：`spawn` 的 `env` 缺省是**继承整个 process.env**。调用方
+ * 一旦忘记传 `env`（当前是 `git-cache.ts` 的 `runGit` 与 `deploy.ts` 的
+ * git clone/checkout），git 子进程就会拿到 `EXECUTOR_SHARED_TOKEN` /
+ * `EXECUTOR_SECRET` / `NPM_REGISTRY_TOKEN` 以及宿主 `NODE_OPTIONS` /
+ * `LD_PRELOAD` / `DYLD_*` 等可劫持子进程的变量——这与 SEC-01 的「子进程只
+ * 看白名单」纪律相反（`buildChildEnv` 自己挡不住「不传 env」这条路径）。
+ *
+ * 为什么不直接把 `SSH_AUTH_SOCK` 等加进 `ENV_WHITELIST`：那份清单是协议级
+ * `envForward` 事实源（改动需三端同步），而这是 **runCommand 的实现默认值**、
+ * 只服务 git 这类 prepare 子进程，不应扩大任务子进程的转发面。代理/CA 变量
+ * 也在这里显式保留，避免收紧默认 env 后破坏企业代理与自签 CA 的部署。
+ */
+const COMMAND_ENV_PASSTHROUGH = [
+  // SSH / git askpass / git transport
+  'SSH_AUTH_SOCK', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE',
+  'GIT_ASKPASS', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_PROXY_COMMAND',
+  'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM',
+  'GIT_TERMINAL_PROMPT',
+  // HTTP(S) proxy（git/curl 两者都认大小写变体）
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+  // 自定义 CA / 关闭校验（运维显式配置，非任务载荷）
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE',
+  'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'GIT_SSL_NO_VERIFY',
+] as const;
+
+function defaultCommandEnv(): NodeJS.ProcessEnv {
+  const env = buildChildEnv();
+  for (const key of COMMAND_ENV_PASSTHROUGH) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
 }
 
 /** Kill a child process and — on POSIX — its entire process group.
@@ -38,7 +81,12 @@ export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'S
     // the pid tree so a killed task cannot orphan its own spawns.
     // /F is forced (no graceful path exists for console trees on Windows).
     try {
-      spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      // W-24 同款：spawn 的失败（ENOENT/EACCES）是异步 'error' 事件，try/catch
+      // 接不到；没有监听器时 EventEmitter 会抛成 uncaughtException，单个任务的
+      // 超时/abort 就能打死整个执行器。这里只防止进程崩溃，真正的兜底仍是下方
+      // 的 child.kill（taskkill 不可用时至少杀掉直接子进程）。
+      killer.on('error', () => { /* fall back to the direct kill below */ });
     } catch (_) {
       /* taskkill unavailable — fall back to direct kill only */
     }
@@ -101,8 +149,18 @@ export function runCommand(
     // 孙进程成为孤儿。摘掉后仍由本函数自己的 onAbort → killProcessTree 收整树。
     // POSIX 必须逐字保持原行为：负 pid 组杀在组长先死后仍能回收整组，且既有
     // 用例依赖 Node 侧的 AbortError 时序。
-    const spawnOpts: RunCommandOptions = { ...opts };
+    const spawnOpts: RunCommandOptions = { ...opts, env: opts.env ?? defaultCommandEnv() };
     if (process.platform === 'win32') delete spawnOpts.signal;
+    // W-25b：`timeout` 也不能交给 Node 的 spawn。Node 内部对 `options.timeout`
+    // 的处理与 signal 同源（lib/child_process.js 的 killChildProcess），只对
+    // **直接子进程**发 killSignal；本函数真正的超时收尾是下面的
+    // `setTimeout → killProcessTree(SIGKILL)`（POSIX 负 pid 组杀 / win32
+    // taskkill /T /F）。若两套定时器同时存在，Node 的先注册、先触发：win32
+    // 上组长先死会让随后的 taskkill 找不到可枚举的进程树（W-25 同款孤儿
+    // 窗口）；POSIX 上直接子进程收到 SIGTERM 后若正常退出，`close` 会先到并
+    // clearTimeout，本函数的组杀反而被跳过，孙进程可留在原进程组里。因此
+    // 只保留本函数自己的定时器（超时语义原本就是「树杀」）。
+    delete spawnOpts.timeout;
     const child = spawn(argvSpec.cmd, argvSpec.args, {
       ...spawnOpts,
       detached: process.platform !== 'win32',

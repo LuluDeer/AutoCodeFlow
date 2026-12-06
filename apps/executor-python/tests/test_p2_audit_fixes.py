@@ -18,6 +18,11 @@ from fastapi.testclient import TestClient
 import scheduler as scheduler_module
 from config import settings
 
+try:  # Python 3.11+：内建异常组
+    _ExceptionGroup = ExceptionGroup
+except NameError:  # pragma: no cover - Python 3.10（README 声明的最低版本）
+    from exceptiongroup import ExceptionGroup as _ExceptionGroup
+
 
 def _create_mock_response(status_code: int = 200) -> httpx.Response:
     request = httpx.Request('POST', 'http://test.com')
@@ -308,3 +313,172 @@ class TestRequestBodySizeLimit:
     def test_2mb_limit_constant_matches_node(self):
         from request_size_limit import MAX_BODY_BYTES
         assert MAX_BODY_BYTES == 2 * 1024 * 1024
+
+    # ------------------------------------------------------------------
+    # 2026-12-06 回归：chunked（无 Content-Length）超限必须 413
+    #
+    # 旧行为两道坑：
+    #   ① 纯 Starlette 下游：`_BodyTooLarge` 被 BaseHTTPMiddleware 的 anyio
+    #      TaskGroup 包成 ExceptionGroup ⇒ `except _BodyTooLarge` 捕获不到 ⇒ 500；
+    #   ② 真实 /api/execute：FastAPI body 解析把读取异常统一吞成 400
+    #      （"There was an error parsing the body"）⇒ 中间件根本看不到异常。
+    # 期望：两条路径都是 413，且超限即停止读取（node 侧同载荷即 413）。
+    # ------------------------------------------------------------------
+
+    @pytest.mark.asyncio
+    async def test_chunked_oversize_rejected_413_and_stops_early(self):
+        """真实 /api/execute：chunked 3MB ⇒ 413，且已读字节 < 声明载荷。"""
+        from main import app
+
+        chunk = b'x' * (256 * 1024)
+        total = 3 * 1024 * 1024
+        consumed = {'bytes': 0}
+
+        async def chunked_body():
+            while consumed['bytes'] < total:
+                consumed['bytes'] += len(chunk)
+                yield chunk
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url='http://testserver') as client:
+            resp = await client.post(
+                '/api/execute',
+                content=chunked_body(),
+                headers={
+                    'Authorization': 'Bearer testsecret',
+                    'Content-Type': 'application/json',
+                },
+            )
+
+        assert resp.status_code == 413, resp.text
+        detail = resp.json()['detail']
+        assert '请求体超过' in detail
+        assert consumed['bytes'] < total, (
+            f'已读 {consumed["bytes"]} / {total} 字节 —— 超限后仍在继续读取'
+        )
+        # 响应里的 received 是**服务端**计数：也必须 < 声明载荷（不是把整包读完才拒）。
+        import re
+        match = re.search(r'received ≈ (\d+)', detail)
+        assert match is not None, detail
+        assert int(match.group(1)) < total, (
+            f'服务端计数 {match.group(1)} / {total} —— 未在读 body 时提前短路'
+        )
+
+    @pytest.mark.asyncio
+    async def test_chunked_under_limit_passes(self, monkeypatch):
+        """chunked 合法载荷（<2MB）照常透传到 accept（中间件零误伤）。"""
+        import routers.execute as execute_module
+        from main import app
+
+        monkeypatch.setattr(execute_module, '_run_and_callback',
+                            _noop_run_and_callback)
+        monkeypatch.setattr(scheduler_module, 'get_running_count', lambda: 0)
+        monkeypatch.setattr(execute_module.settings, 'work_dir',
+                            '/tmp/acf-p2-10-workdir')
+
+        payload = {'executionId': 'exec-p2-10-chunked-ok',
+                   'task': {'runtime': 'python'}}
+        body = json.dumps(payload).encode()
+        chunks = [body[i:i + 4096] for i in range(0, len(body), 4096)]
+
+        async def chunked_body():
+            for part in chunks:
+                yield part
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url='http://testserver') as client:
+            resp = await client.post(
+                '/api/execute',
+                content=chunked_body(),
+                headers={
+                    'Authorization': 'Bearer testsecret',
+                    'Content-Type': 'application/json',
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['status'] == 'accepted'
+
+    @pytest.mark.asyncio
+    async def test_nested_exception_group_mapped_to_413(self):
+        """纯 Starlette 下游：嵌套 ExceptionGroup 里的 _BodyTooLarge 也要转 413。
+
+        旧实现只 `except _BodyTooLarge` ⇒ 异常组冒到 ServerErrorMiddleware ⇒ 500。
+        本用例同时反证「只展开一层」不够：anyio 的包装可能嵌套多层。
+        """
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+
+        from request_size_limit import _BodyTooLarge, RequestSizeLimitMiddleware
+
+        async def boom(request):
+            inner = _ExceptionGroup('inner', [_BodyTooLarge(4242)])
+            raise _ExceptionGroup('outer', [inner])
+
+        app = Starlette(routes=[Route('/boom', boom, methods=['POST'])])
+        app.add_middleware(RequestSizeLimitMiddleware, max_bytes=2 * 1024 * 1024)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url='http://testserver') as client:
+            resp = await client.post('/boom', content=b'{}')
+
+        assert resp.status_code == 413, resp.text
+        assert '4242' in resp.json()['detail']
+
+    def test_find_body_too_large_recurses_and_rejects_other_groups(self):
+        """helper 递归找叶子；不含 _BodyTooLarge 的异常组返回 None（由 dispatch 原样 reraise）。"""
+        from request_size_limit import _BodyTooLarge, _find_body_too_large
+
+        found = _find_body_too_large(
+            _ExceptionGroup('a', [_ExceptionGroup('b', [_BodyTooLarge(7)])])
+        )
+        assert isinstance(found, _BodyTooLarge)
+        assert found.received == 7
+        assert _find_body_too_large(_ExceptionGroup('a', [ValueError('other')])) is None
+
+    @staticmethod
+    def _request_probe():
+        from starlette.requests import Request
+
+        scope = {
+            'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
+            'method': 'POST', 'scheme': 'http', 'path': '/probe',
+            'raw_path': b'/probe', 'query_string': b'', 'root_path': '',
+            'headers': [], 'server': ('testserver', 80),
+            'client': ('127.0.0.1', 12345),
+        }
+
+        async def empty_receive():
+            return {'type': 'http.request', 'body': b'', 'more_body': False}
+
+        return Request(scope, empty_receive)
+
+    @pytest.mark.asyncio
+    async def test_dispatch_maps_bare_body_too_large(self):
+        """`_BodyTooLarge` 直接冒到 dispatch（无异常组包装）时也转 413。"""
+        from request_size_limit import _BodyTooLarge, RequestSizeLimitMiddleware
+
+        middleware = RequestSizeLimitMiddleware(app=None)
+
+        async def call_next(_request):
+            raise _BodyTooLarge(99)
+
+        resp = await middleware.dispatch(self._request_probe(), call_next)
+        assert resp.status_code == 413
+        assert '99' in resp.body.decode('utf-8')
+
+    @pytest.mark.asyncio
+    async def test_dispatch_reraises_unrelated_exception_group(self):
+        """不含 `_BodyTooLarge` 的异常组原样抛出（不把无关故障改写成 413）。"""
+        from request_size_limit import RequestSizeLimitMiddleware
+
+        middleware = RequestSizeLimitMiddleware(app=None)
+
+        async def call_next(_request):
+            raise _ExceptionGroup('outer', [ValueError('boom')])
+
+        with pytest.raises(_ExceptionGroup):
+            await middleware.dispatch(self._request_probe(), call_next)

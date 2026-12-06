@@ -438,3 +438,53 @@ describe("SOP 媒体落盘：异步写入 + rename 原子发布（WEB-IO-01）",
     expect(stored.sizeBytes).toBe(5);
   });
 });
+
+/**
+ * 临时文件生命周期反证（上组只挡住「可见的半截文件」）：tmp 是点开头的隐藏文件，
+ * 过去失败路径完全不清理它；更严重的是 repo.save 失败（事务回滚）时，已 rename
+ * 的文件没有任何 DB 行指向它——保留期清理按 assignmentId 整目录删「有行」的目录，
+ * 永远扫不到这个孤儿。两条失败路径都必须把目录收成空。
+ */
+describe("SopMediaService.save · 失败后临时文件生命周期（无主文件回收）", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("writeFile 半途失败 → .tmp 半截文件被清理（连隐藏文件也不留）", async () => {
+    const write = jest.spyOn(fs.promises, "writeFile") as jest.SpyInstance;
+    write.mockImplementation(async (p: unknown) => {
+      // 真造出半截 tmp 再抛错——mockRejectedValue 根本没落盘，测不出泄漏
+      fs.writeFileSync(p as string, Buffer.from("PARTIAL"));
+      throw new Error("EIO mid-write");
+    });
+
+    await expect(
+      svc.save({
+        assignmentId: ASG,
+        name: "shot.png",
+        buf: bytes("PNGDATA"),
+        uploadedBy: "e-1",
+      }),
+    ).rejects.toThrow("EIO mid-write");
+
+    const dir = path.join(root, ASG);
+    // 关键：这里不像 WEB-IO-01 那条只查「非点开头」的可见文件——无主 tmp 正是
+    // 点开头的，必须是零条目。
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("repo.save 失败（事务回滚）→ 已发布文件被删除，不留无主孤儿", async () => {
+    repo.save.mockRejectedValueOnce(new Error("DB rolled back"));
+
+    await expect(
+      svc.save({
+        assignmentId: ASG,
+        name: "shot.png",
+        buf: bytes("PNGDATA"),
+        uploadedBy: "e-1",
+      }),
+    ).rejects.toThrow("DB rolled back");
+
+    const dir = path.join(root, ASG);
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
+  });
+});

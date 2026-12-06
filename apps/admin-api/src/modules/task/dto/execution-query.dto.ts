@@ -2,7 +2,6 @@ import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   IsEnum,
-  IsISO8601,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -12,6 +11,7 @@ import {
   MaxLength,
   Min,
 } from "class-validator";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { PaginationDto } from "../../../common/dto/pagination.dto";
 import { LOG_LEVEL_VALUES } from "../log-level.util";
 import { TaskRuntime } from "../entities/task.entity";
@@ -101,7 +101,7 @@ export class AllExecutionsQueryDto extends PaginationDto {
     description: "仅返回在该时刻及之后创建的执行（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   startTime?: string;
 
   /** ISO 8601 timestamp; admin-web sends dayjs .toISOString() values. */
@@ -109,7 +109,7 @@ export class AllExecutionsQueryDto extends PaginationDto {
     description: "仅返回在该时刻及之前创建的执行（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   endTime?: string;
 
   /**
@@ -242,7 +242,7 @@ export class ExportExecutionsQueryDto {
     description: "仅返回在该时刻及之后创建的执行（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   startTime?: string;
 
   /** ISO 8601 timestamp; 与列表端点同为 `createdAt` 范围（不是 endTime 列）。 */
@@ -250,7 +250,7 @@ export class ExportExecutionsQueryDto {
     description: "仅返回在该时刻及之前创建的执行（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   endTime?: string;
 
   /**

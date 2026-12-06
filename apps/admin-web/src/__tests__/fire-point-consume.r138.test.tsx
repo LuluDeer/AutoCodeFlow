@@ -19,7 +19,7 @@
  * `undefined` ⇒ ① 变红。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import TaskListPage from '../pages/TaskListPage';
@@ -254,5 +254,26 @@ describe('任务详情页：A6b 复选框', () => {
     fireEvent.click(await screen.findByRole('button', { name: /立即触发/ }));
     expect(await screen.findByText('运行时参数（可选）')).toBeTruthy();
     expect(firePointCheckbox()).toBeNull();
+  });
+
+  // A11Y 反证：antd v6 okButton loading 只转圈+吞点击，不下发 aria-busy；
+  // pending promise 固定窗口钉住触发按钮 false→true→false。
+  it('A11Y：触发确认按钮在途时暴露 aria-busy，请求结束后复位', async () => {
+    type TriggerResult = Awaited<ReturnType<typeof tasksApi.trigger>>;
+    let failTrigger!: (reason?: unknown) => void;
+    vi.mocked(tasksApi.trigger).mockImplementation(
+      () => new Promise<TriggerResult>((_resolve, reject) => { failTrigger = reject; }),
+    );
+    renderDetail(makeTask());
+    fireEvent.click(await screen.findByRole('button', { name: /立即触发/ }));
+    const okBtn = modalFooterButton('ok')!;
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    clickTriggerOk();
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failTrigger(Object.assign(new Error('trigger failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
   });
 });

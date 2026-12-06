@@ -288,7 +288,7 @@ export default function TaskFormTriggerSection({
                   </div>
                   <div style={{ flex: '1 1 140px', minWidth: 0 }}>
                     <Form.Item name={[field.name, 'description']} noStyle>
-                      <Input placeholder={t('taskForm.window.descPlaceholder')} style={{ width: '100%' }} />
+                      <Input placeholder={t('taskForm.window.descPlaceholder')} maxLength={200} style={{ width: '100%' }} />
                     </Form.Item>
                   </div>
                   <Button

@@ -1,11 +1,12 @@
 # 测试体系总览
-> 所属: docs/atlas/07-testing · 最后核对: 2026-12-02 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-05 · 对应代码: package.json（根）、.github/workflows/ci.yml、apps/*/（各应用测试）、scripts/、apps/admin-web/e2e/legacy/
 
 > **本页数字由 `node scripts/check-atlas-counts.mjs --update` 机械维护**（它只改数字、不动文字）。
 > 判据带 **±5% 容差**（`--tolerance`，默认 5%；`--tolerance 0` 恢复旧的精确相等）：偏差超容差才红。
 > 另有两条独立判据：**表格 ↔ 命令旁必须精确相等**（文档内部自洽，永不放宽）；
 > **单调指标（spec 文件数 / 用例数）不得大于现场值**（领先于现实只能是编的）。
 > ⇒ 新增几十个 spec **不会**让本页红；把 7,000 写成 700 才会。
+> **表头日期口径**：`规模（2026-12-05 人工复核）` 中的日期是**最近一次人工复核日**；数字由 `check:atlas-counts` 守卫持续核对、`--update` 机械写入（只动数字不动文字），不随该日期单独采样。下方复核命令段的「采样时点 2026-11-25」是静态点数的口径说明（工作区在动、以命令输出为准），不是复核日。
 
 ## 测试金字塔（各层定位）
 
@@ -21,14 +22,14 @@
             └─────────────────────────────┘
 ```
 
-| 层 | 位置 | 规模（2026-11-25 静态核实） | 运行命令 |
+| 层 | 位置 | 规模（2026-12-05 人工复核） | 运行命令 |
 |---|---|---|---|
-| admin-api 单测 | `apps/admin-api/src/**/__tests__`（632 个 `*.spec.ts`） | jest，`it/test` 9352 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
+| admin-api 单测 | `apps/admin-api/src/**/__tests__`（654 个 `*.spec.ts`） | jest，`it/test` 9651 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（6 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
-| executor-node | `apps/executor-node/src`（88 个 `*.spec.ts`） | jest，`it/test` 1470 处（静态） | `npm run test:node` |
-| executor-python | `apps/executor-python/tests/`（85 个 `test_*.py`） | pytest，`def test_` 1249 个（静态；另有 180 处 `async def test_` 未计入此列；R18 后实测 1429 含 async） | `npm run test:python` |
-| admin-web | `apps/admin-web/src/__tests__/`（466 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
-| packages（JS） | acf-cli 19 文件 / mcp-server 13 文件 / node-sdk 6 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
+| executor-node | `apps/executor-node/src`（93 个 `*.spec.ts`） | jest，`it/test` 1561 处（静态） | `npm run test:node` |
+| executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1304 个（静态；另有 180 处 `async def test_` 未计入此列；R18 后实测 1429 含 async） | `npm run test:python` |
+| admin-web | `apps/admin-web/src/__tests__/`（500 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
+| packages（JS） | acf-cli 20 文件 / mcp-server 15 文件 / node-sdk 6 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
 | registry-pypi | `apps/registry-pypi/tests/` | pytest，164 个 `def test_` | `npm run test:pypi` |
 | 契约测试 | [contract-and-selftest.md](contract-and-selftest.md) | 四端共享 `contract.json` | 随各包测试运行 |
@@ -44,15 +45,15 @@
 采样时点 2026-11-25，工作区在动，数字会跟着变，请以命令输出为准）：
 
 ```bash
-find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 632
-grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9352
-find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 88
-grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1470
-ls apps/executor-python/tests/test_*.py | wc -l                                             # 85
-grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1249（async def 另 180）
-find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 466
-find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 19
-find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 13
+find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 654
+grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9651
+find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 93
+grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1561
+ls apps/executor-python/tests/test_*.py | wc -l                                             # 88
+grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1304（async def 另 180）
+find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 500
+find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 20
+find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 15
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 6
 grep -rhoE '^\s*def test_' apps/registry-pypi/tests | wc -l                                 # 164
 ls scripts/*selftest* | wc -l                                                               # 45（含守卫 check-desktop-selftests-wired.mjs）
@@ -267,7 +268,7 @@ npx vitest run --shard=1/4 --coverage --maxWorkers=4                # 复现上�
 
 守卫与普通测试的差别：它**读仓库事实**、**打印判据**、**用退出码表态**，而且必须被门禁**真的跑到**。
 加一个守卫很便宜，接进两面才是让它生效的那一步——漏接是**完全静默**的（脚本存在、本地能跑、README 可能还写着它，CI 从不执行）。
-判据型的 `check-*.mjs` 现 **91** 个（`scripts/` 下 **89** 个 + `scripts/docs/` 下 **2** 个：`check-docs.mjs` / `check-doc-style.mjs`），加上 `scripts/*selftest*` **40** 个自测文件（组成见 [contract-and-selftest.md](contract-and-selftest.md)），都归本文这一节管。
+判据型的 `check-*.mjs` 现 **91** 个（`scripts/` 下 **89** 个 + `scripts/docs/` 下 **2** 个：`check-docs.mjs` / `check-doc-style.mjs`），加上 `scripts/*selftest*` **45** 个自测文件（组成见 [contract-and-selftest.md](contract-and-selftest.md)），都归本文这一节管。
 （上一版这里写的是「44 个 / 28 个」—— 那是 **2026-10-30 → 11-01** 的快照。）
 （口径注：三个「守卫数量」**分母不同、不可互相替换** ——
 ① 本行的 **91** = `check-guards-wired` 自报的「91 个 `check-*.mjs` 全部被 CI 执行」那个口径

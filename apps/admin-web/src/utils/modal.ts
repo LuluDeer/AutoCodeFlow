@@ -32,6 +32,21 @@ export function registerModalApi(api: ModalHookAPI): void {
 }
 
 /**
+ * 桥卸载时撤销注册（根级 ErrorBoundary 接住渲染错误 → <App> 整树卸载）。
+ *
+ * 为什么必须撤销：antd 6 的 `App.useApp().modal` 是 hook 实例，holder 随
+ * `<App>` 一起卸载后 `holderRef.current` 变 null，之后再调用只会命中 antd
+ * 的 no-op 分支（开发态一条 warning + 空 promise），用户完全无感。撤销后
+ * `appApiOr()` 回退到静态 Modal——它自带 document.body holder，不依赖任何
+ * React context，启动早期 / 崩溃后依然可见。
+ *
+ * 身份比对：旧桥的迟到 cleanup 不得抹掉新桥刚注册的实例（StrictMode 重挂）。
+ */
+export function unregisterModalApi(api: ModalHookAPI): void {
+  if (appApi === api) appApi = null;
+}
+
+/**
  * 与 antd 静态 Modal 同形的出口。
  *
  * `confirm` / `info` / `success` / `error` / `warning` 五个命令式方法全部

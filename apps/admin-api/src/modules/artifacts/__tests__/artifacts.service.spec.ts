@@ -229,6 +229,87 @@ describe("ArtifactsService（FEAT-05）", () => {
     });
   });
 
+  /**
+   * 临时文件生命周期反证（对齐 ai-media/sop-media 同款）：saveArtifact 是
+   * tmp 写 + rename 原子发布，失败路径过去完全不清理——writeFile 半途失败留
+   * `.tmp-` 半截、rename 失败留 tmp，发布后的登记失败则留下无 DB 行指向的
+   * 无主孤儿（保留期清理只扫有行的目录）。三条路径必须收干净再抛原始异常。
+   */
+  describe("saveArtifact —— 失败后清理临时文件 / 无主孤儿", () => {
+    const buf = Buffer.from("artifact-bytes");
+    const save = () => svc.saveArtifact(EXEC_ID, "clip.bin", buf);
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("writeFile 失败（未发布）→ unlink(tmp)，rename 不发生；清理失败不覆盖原始异常", async () => {
+      jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "writeFile").mockRejectedValue(new Error("EIO"));
+      const rename = jest
+        .spyOn(fs.promises, "rename")
+        .mockResolvedValue(undefined);
+      // 清理本身也失败：必须吞掉，对外仍抛原始 EIO。
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockRejectedValue(new Error("cleanup failed"));
+
+      await expect(save()).rejects.toThrow("EIO");
+      expect(rename).not.toHaveBeenCalled();
+      expect(unlink).toHaveBeenCalledTimes(1);
+      expect(String(unlink.mock.calls[0][0])).toMatch(/\.tmp-/);
+    });
+
+    it("rename 失败 → unlink(tmp)，不留半截文件", async () => {
+      jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined);
+      jest
+        .spyOn(fs.promises, "rename")
+        .mockRejectedValue(new Error("rename failed"));
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+
+      await expect(save()).rejects.toThrow("rename failed");
+      expect(unlink).toHaveBeenCalledTimes(1);
+      expect(String(unlink.mock.calls[0][0])).toMatch(/\.tmp-/);
+    });
+
+    it("发布后登记失败 → unlink(已发布文件)，不留无主孤儿", async () => {
+      jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "rename").mockResolvedValue(undefined);
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+      // saveArtifact 自身没有 repo.save 写点（索引行由终态回调落库）。
+      // 用 logger.log 抛错模拟"发布后失败"分支，等价于 ai-media 里 repo.save 失败的位置。
+      jest.spyOn(Logger.prototype, "log").mockImplementationOnce(() => {
+        throw new Error("DB rolled back");
+      });
+
+      await expect(save()).rejects.toThrow("DB rolled back");
+      // tmp 已随 rename 消失（unlink 失败被吞），仍必须删掉已 publish 的文件
+      expect(unlink).toHaveBeenCalledTimes(2);
+      const cleaned = unlink.mock.calls.map(([p]) => String(p));
+      expect(cleaned.some((p) => !p.includes(".tmp-"))).toBe(true);
+    });
+
+    it("成功路径 → 不 unlink（不误删已发布文件）", async () => {
+      jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined);
+      jest.spyOn(fs.promises, "rename").mockResolvedValue(undefined);
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+
+      await expect(save()).resolves.toEqual({
+        name: "clip.bin",
+        size: buf.length,
+        sha256: sha(buf),
+      });
+      expect(unlink).not.toHaveBeenCalled();
+    });
+  });
+
   describe("verifyUploadAuth（复用回调鉴权形态）", () => {
     it("执行行不存在 → NotFound", async () => {
       findOne.mockResolvedValue(null);
