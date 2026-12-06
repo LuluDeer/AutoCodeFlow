@@ -2027,6 +2027,16 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4045 passed；烟测 exit 0。
 - 本轮未收口（进 Round 237）：ai.provider 并发丢更新；游标行删除提前结束；成功率 clamp；本地 develop 未 push。
 
+### Round 239 — 2026-12-06（AI provider 并发锁 + aria-live + 死信分页）
+
+- 输入：3 个并行 agent（provider 并发 / aria-live / 分页边界）。
+  - `fix-ai-provider-concurrency`：RMW 无锁并发丢更新 → config.service advisory lock（FNV-1a key，447 passed 交错反证）。
+  - `audit-aria-live`：批量终止/Dashboard SSE chip 补 role=status aria-live+aria-busy（2+52 passed）。
+  - `audit-page-total-boundary`：死信列表 page 无上限致 offset 超 int32 → @Max(10000)+safePage（47 passed）。
+- 集成：lint prettier 修复；size/STC 绿。
+- **验证终态**：guard 146/146；admin-web 511 files/4047 passed；烟测 exit 0。
+- 本轮未收口（进 Round 239）：advisory lock 连接池死锁边界；6 处 aria-live 残留；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

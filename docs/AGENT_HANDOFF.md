@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 219 轮 · AI provider 并发锁 + aria-live + 死信分页）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| AI provider 并发丢更新修复 | `fix-ai-provider-concurrency`：前轮残留 —— saveProvider/deleteProvider 是 loadProviders()→upsert() 跨请求 RMW 无锁，并发编辑丢更新 → `config.service` 新增 `withAdvisoryLock`（FNV-1a int4 key + pg_advisory_lock/unlock + QueryRunner 释放，持锁同一 master 连接读绕过 TTL cache/只读 lag，锁失败 fail-closed）；ai.service 锁内 loadProviders；447 passed 交错反证（第二笔排队、最终含两者）；无 schema 变更 | config.service.ts + ai.service.ts + spec |
+| ARIA live 播报审计 | `audit-aria-live`：抽查 8 异步状态，**2 播报缺失** —— 批量终止进度无 aria-live/aria-busy（→视觉隐藏 role=status aria-live=polite + 按钮 aria-busy，polite 避免逐台打断）、Dashboard SSE 重连 chip 纯视觉（→role=status aria-live=polite）；2+52 passed 反证 | 2 前端 + spec |
+| 分页边界审计 | `audit-page-total-boundary`：抽查 10 分页端点，9 安全、**1 缺陷** —— 死信列表 page 仅 @Min(1) 无上限，service 只钳下界，`?page=99999999` → skip=9,999,999,800 > int32 → 补 @Max(10000)+safePage 双向钳制；47 passed 反证 | 4 文件（dto/service/2 spec） |
+
+**集成（lead 亲自处理）**
+- lint:api 多处 prettier（新 advisory lock 代码）→ eslint --fix；size/STC 绿（agent 曾临时加 config.service.spec 测试触发棘轮，已完整还原到 HEAD，未动 baseline）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **511 files / 4,047 passed / 1 skipped**（新 spec 已收集）；API 118 + ARIA 2 passed；19×2 烟测 exit 0；size/STC/lint/typecheck 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 并发残留：advisory lock 占专用连接，DB_POOL_SIZE=1 会与 holder 的 upsert 抢连接死锁（默认 20 安全，彻底修需把写搬进同一 QueryRunner 事务）；未做真 PG 双进程并发 E2E。
+- aria-live 残留：6 处异步状态无完整播报（BatchActionBar/导出中/转录导出/部署状态/liveBanner 恢复实时/Workbench 流 chip），受 1-2 文件上限未修；部署全量 live 需防轮询刷屏。
+- 分页残留：capability-activation.service 无 service 级 page 钳制（HTTP DTO 已封顶）；ListWorkbenchInteractiveSessionsQueryDto 无 @Max 但无消费方。
+- 本地 `develop` 领先 `origin/develop` **362 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 217 轮 · 资源指标精度 + 并发/游标审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
