@@ -1815,6 +1815,15 @@
 - **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
 - 本轮未收口（进 Round 193）：register executor.online 事件语义；批量轮询/toast 残留；本地 develop 未 push。
 
+### Round 195 — 2026-12-06（全局响应 no-store）
+
+- 输入：3 个并行 agent（缓存头 / DTO 转换 / 通知权限）。
+  - `audit-cache-headers`：全局无 no-store → ResponseInterceptor prologue 统一 no-store（不覆盖端点，7 passed 反证）。
+  - `audit-dto-transform`：14 DTO/48 转换零改动，报 @IsISO8601 接受 2026-02-30 系统性 fail-open。
+  - `audit-notification-permission`：8 通知点全合规零改动。
+- **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
+- 本轮未收口（进 Round 195）：@IsISO8601 fail-open；/uploads 静态层缓存头；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

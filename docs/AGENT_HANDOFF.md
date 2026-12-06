@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 175 轮 · 全局响应 no-store）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| API 缓存头审计 | `audit-cache-headers`：**1 系统性缺陷** —— ResponseInterceptor 只包信封、helmet 不设 Cache-Control，全仓此前无任何全局/端点 no-store ⇒ 敏感 JSON（auth/users/config/api-keys/订阅详情/audit）可被浏览器/CDN 缓存，登出后仍可读；SSE 端点自设 no-cache、ai-media private——正确但非敏感 JSON 保护 → 在 ResponseInterceptor prologue 统一 `Cache-Control: no-store`，带存在性守卫不覆盖端点已设头；7 passed 反证（回退即红） | response.interceptor.ts + spec |
+| DTO 转换一致性审计 | `audit-dto-transform`：14 DTO / 48 处 @Transform/@Type 程序化交叉核对，7 处 @ValidateNested 全配 @Type、所有 @Type(()=>Number) 有 @IsInt/@IsNumber 兜底，零改动；**报 1 系统性 fail-open** —— `@IsISO8601()` 实测接受 `2026-02-30`（validator.js isISO8601=true，new Date 归一到 3/2），影响 10+ DTO 的 from/to 过滤窗口 | 无（193 passed）；待裁决 |
+| 通知权限降级审计 | `audit-notification-permission`：8 通知点全合规、零改动 —— 全仓 `notification.*` 0 处、错误统一走 message→utils/toast 桥、antd 6 role=alert 库层保证、无静默吞错 | 无（32 passed） |
+
+**集成（lead 亲自验收）**
+- 缓存头修复对 SSE（no-cache）与 ai-media（private,no-store）采用「已有头不覆盖」守卫，避免破坏端点语义——低风险裁决。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **505 files / 3,964 passed / 1 skipped**；缓存 7 passed；19×2 烟测 exit 0；size/STC/lint:api/typecheck:specs 全绿。
+- 3 agent 中 1 个修复真实安全缺陷、2 个全面审计零改动（1 个报系统性 fail-open）。
+
+**没做/留给下一轮**
+- `@IsISO8601()` 接受不存在日期（2026-02-30）系统性 fail-open：需自定义 ValidateBy 校验器对齐 10+ DTO，参考 keyset-cursor.util.ts 的显式拒绝先例（产品/契约决策）。
+- 缓存残留：/uploads 静态层（在 Nest 之外）无 no-store，需 nginx/静态层另行设定；SSE 用 no-cache 而非 no-store（任务口径允许）。
+- 本地 `develop` 领先 `origin/develop` **316 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 173 轮 · 批量失败项保留）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
