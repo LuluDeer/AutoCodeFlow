@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 201 轮 · 死信清理索引 + AbortError + 渲染封顶）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| outbox 索引覆盖审计 | `audit-outbox-indexes`：event_outbox 本表 claim（partial idx，教科书式匹配）/终态回写/retention 索引覆盖完整；**1 真实缺陷** —— `event_outbox_dead_letters` 的 retention 按 `deadLetteredAt < cutoff` 过滤但表上只有 `outboxId`/`createdAt` 索引，PG 无法替代 ⇒ 每日清理全表扫 → 新迁移 0208 加 CONCURRENTLY 索引（expand-only 零回填，down 对称 DROP）；5 passed 反证 | entity + migration + spec |
+| AbortError toast 抑制 | `fix-abort-error-toast`：前轮信号透传残留 —— `showApiError` 不识别取消请求，未来 catch 漏 abort guard 仍弹假「请求失败」→ 新增 `isCanceledRequest`（isCancel/ERR_CANCELED/AbortError 三形态）置于 `__toastedByClient` 去重前直接 return；**不改 getErrMsg**（46 调用方含错误复制，纯文案语义）；63+25 passed 反证 | error.ts + client.test.ts |
+| 列表渲染虚拟化审计 | `audit-list-virtualization`：抽查 9 渲染点，8 有界（执行/审计/产物分页、LogWindow 已虚拟滚动、CommandPalette 组内截断、WorkbenchTimeline steps 后端 slice(-50)）；**1 无界缺陷** —— toolCalls 后端 listToolCalls 无 limit + 前端全量 map（每 ToolCard 含 Collapse+2 pre）→ 前端 `slice(-最近50)` + `+N` 明示、toolCallCount 报真总数；66 passed 反证 | WorkbenchTimeline.tsx + spec |
+
+**集成（lead 亲自处理 migration 连锁）**
+- **migration 0208 连锁**：agent 报 `check-migrations` 红（未登记 PLAN-CLAIMS）→ 我在迁移分配表补 0208 行；atlas 文档迁移计数 163→164 + 止 migration 名更新（deployment-and-ci.md 同步）；测试库 autoflow_test 执行 `migration:run`（DB_* env）回填 ledger 163→164，`check:e2e-migration-readiness` 绿。
+- lint:api 一处 prettier（migration 格式）→ eslint --fix。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,026 passed / 1 skipped**；migration 5 + 前端 66 passed；19×2 烟测 exit 0；size/STC/lint/migrations/atlas/e2e-readiness 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 索引残留：claim 的 nextAttemptAt/leaseUntil 残余过滤（迁移 0076 明确延期第二 partial index）；createdAt 死信索引疑无用；未做真 PG EXPLAIN 实测。
+- AbortError 残留：仅识别三形态取消信号，自定义 seq 哨兵需调用方自 guard；不解决状态竞态。
+- 渲染残留：approvalItems/steps 后端查询无 limit 且前端全量 map（审批截断有功能风险，需单独评估）；后端 listToolCalls 无 limit。
+- 本地 `develop` 领先 `origin/develop` **344 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 199 轮 · outbox 确定性失败 + signal 透传 + watchdog 钳制）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

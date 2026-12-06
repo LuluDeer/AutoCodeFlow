@@ -1941,6 +1941,16 @@
 - **验证终态**：guard 146/146；admin-web 509 files/4019 passed；烟测 exit 0。
 - 本轮未收口（进 Round 219）：outbox 部分确定性失败；AbortError 识别；FSIZE 漂移；本地 develop 未 push。
 
+### Round 221 — 2026-12-06（死信清理索引 + AbortError + 渲染封顶）
+
+- 输入：3 个并行 agent（outbox 索引 / AbortError / 列表渲染）。
+  - `audit-outbox-indexes`：死信表 retention 按 deadLetteredAt 无索引全表扫 → 迁移 0208 CONCURRENTLY 索引（5 passed）。
+  - `fix-abort-error-toast`：showApiError 识别三形态取消请求不弹假 toast（63+25 passed 反证）。
+  - `audit-list-virtualization`：WorkbenchTimeline toolCalls 无界渲染 → slice(-50)+N（66 passed）。
+- 集成：lead 处理 migration 0208 连锁（PLAN-CLAIMS 登记、atlas 163→164、测试库迁移回填）、lint 修复。
+- **验证终态**：guard 146/146；admin-web 510 files/4026 passed；烟测 exit 0。
+- 本轮未收口（进 Round 221）：claim 残余过滤；seq 哨兵；approvalItems 渲染；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
