@@ -4,7 +4,7 @@
  * 金额可得、invocations 三态徽标、空态与错误 Alert 各自钉住。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ActivationStatsPage from '../pages/ActivationStatsPage';
 import {
@@ -13,11 +13,13 @@ import {
   type ActivationStats,
   type QuotaStatusRow,
 } from '../api/capability-activation';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 vi.mock('../api/capability-activation', () => ({
   getActivationStats: vi.fn(),
   getQuotaStatus: vi.fn(),
 }));
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn(() => false) }));
 
 vi.mock('antd', async (importOriginal) => {
   const actual = await importOriginal<typeof import('antd')>();
@@ -64,6 +66,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  vi.mocked(useIsMobile).mockReturnValue(false);
   vi.mocked(getActivationStats).mockReset().mockResolvedValue(STATS_SAMPLE);
   vi.mocked(getQuotaStatus).mockReset().mockResolvedValue([]);
 });
@@ -203,5 +206,16 @@ describe('配额状态面板', () => {
     expect(alert.className).toContain('ant-alert-warning');
     expect(alert.className).not.toContain('ant-alert-success');
     expect(alert.textContent).toContain('成本金额不可用');
+  });
+
+  it('移动端配额行渲染卡片而非表格', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(getQuotaStatus).mockResolvedValue([INVOCATION_ROW('cap-a', 'warn', 7)]);
+    renderPage();
+
+    const list = await screen.findByTestId('quota-mobile-list');
+    expect(within(list).getByText('capability / cap-a')).toBeTruthy();
+    expect(within(list).getByText('7 / 10')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

@@ -14,17 +14,9 @@
 import type { TaskExecution } from '../api/tasks';
 import i18n from '../i18n';
 
-// P2：ETA 文案走运行时资源注册（locales 由主控独占，不改字典文件）。
-// 组件调用的现有 key 前置 $t(retryChain.eta.current)，由 nextPendingRetryAt 写入。
-const INITIAL_ETA = { zh: '无法估算具体时间', en: 'ETA unavailable' };
-i18n.addResourceBundle('zh', 'translation', {
-  'retryChain.eta.current': INITIAL_ETA.zh,
-  'execDetail.retry.pendingAlert': '$t(retryChain.eta.current) · 存在等待中的重试执行（Attempt #{{attempt}}）——按 retryDelay 指数退避+jitter 排队，到点自动开跑。',
-}, true, true);
-i18n.addResourceBundle('en', 'translation', {
-  'retryChain.eta.current': INITIAL_ETA.en,
-  'execDetail.retry.pendingAlert': '$t(retryChain.eta.current) · A retry execution is pending (Attempt #{{attempt}}) — queued with exponential backoff + jitter by retryDelay; it will start automatically when due.',
-}, true, true);
+// P2：ETA 文案走字典 key（事实源在 src/locales/groups/execDetail.{zh,en}.ts），
+// 不再在源码里写死中文。组件仍读现有 key：pendingAlert 前置 $t(retryChain.eta.current)，
+// 由 nextPendingRetryAt 按双语分别取词条后写入该 key。
 
 /** 重试链上一行的形状（含派生的展示字段） */
 export interface RetryChainLink {
@@ -166,14 +158,18 @@ export function pendingRetryEtaMs(
   return Math.max(0, created + gap - now);
 }
 
-function etaLabels(ms: number | null): { zh: string; en: string } {
-  if (ms === null) return { zh: '无法估算具体时间', en: 'ETA unavailable' };
+/**
+ * 取 ETA 文案。本函数只负责「毫秒 → 选哪个 key + 插值参数」的判定，
+ * 语言字面量全部由 i18n 从 locales（zh/en 成对）解析，源码不写死中文。
+ */
+function etaLabel(ms: number | null, lng: 'zh' | 'en'): string {
+  if (ms === null) return i18n.t('retryChain.eta.unavailable', { lng });
   const sec = Math.max(0, Math.round(ms / 1000));
-  if (sec < 60) return { zh: `约 ${sec} 秒后`, en: `in ~${sec}s` };
+  if (sec < 60) return i18n.t('retryChain.eta.seconds', { sec, lng });
   const min = Math.round(sec / 60);
-  if (min < 60) return { zh: `约 ${min} 分钟后`, en: `in ~${min} min` };
+  if (min < 60) return i18n.t('retryChain.eta.minutes', { min, lng });
   const hr = Math.round(min / 60);
-  return { zh: `约 ${hr} 小时后`, en: `in ~${hr} h` };
+  return i18n.t('retryChain.eta.hours', { hr, lng });
 }
 
 /** 命中链上首个 PENDING 行；同步把当前 ETA 文案推给展示层的 i18n key。 */
@@ -182,8 +178,12 @@ export function nextPendingRetryAt(
   now: number = Date.now(),
 ): RetryChainLink | null {
   const pending = chain.find((l) => l.status === 'pending') ?? null;
-  const labels = etaLabels(pending ? pendingRetryEtaMs(chain, now) : null);
-  i18n.addResourceBundle('zh', 'translation', { 'retryChain.eta.current': labels.zh }, true, true);
-  i18n.addResourceBundle('en', 'translation', { 'retryChain.eta.current': labels.en }, true, true);
+  const ms = pending ? pendingRetryEtaMs(chain, now) : null;
+  i18n.addResourceBundle('zh', 'translation', {
+    'retryChain.eta.current': etaLabel(ms, 'zh'),
+  }, true, true);
+  i18n.addResourceBundle('en', 'translation', {
+    'retryChain.eta.current': etaLabel(ms, 'en'),
+  }, true, true);
   return pending;
 }

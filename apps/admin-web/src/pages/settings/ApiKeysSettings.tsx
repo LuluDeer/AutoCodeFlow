@@ -27,6 +27,8 @@ import { useTranslation } from 'react-i18next';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
 import StateError from '../../components/StateError';
+import ApiKeysMobileList from './ApiKeysMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import type { ColumnsType } from 'antd/es/table';
 
 const { Text, Paragraph } = Typography;
@@ -137,6 +139,7 @@ function CreateResultModal(props: {
 
 export default function ApiKeysSettings() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const qc = useQueryClient();
   const [form] = Form.useForm();
   const [createOpen, setCreateOpen] = useState(false);
@@ -328,19 +331,28 @@ export default function ApiKeysSettings() {
           onRetry={() => { void refetchKeys(); }}
         />
       ) : (
-        <Table
-          rowKey="id"
-          size="small"
-          columns={columns}
-          dataSource={keys}
-          loading={isLoading}
-          // 与列表宽合计一致（220+130+150+165+165+110+96）；tableLayout=fixed 让
-          // 上面写死的列宽成为权威，宽屏下不再由某一列吞掉全部剩余宽度。
-          tableLayout="fixed"
-          scroll={{ x: 1036 }}
-          pagination={false}
-          data-testid="apikey-table"
-        />
+        isMobile ? (
+          <ApiKeysMobileList
+            rows={keys}
+            columns={columns}
+            loading={isLoading}
+            emptyText={t('apiKeys.empty')}
+          />
+        ) : (
+          <Table
+            rowKey="id"
+            size="small"
+            columns={columns}
+            dataSource={keys}
+            loading={isLoading}
+            // 与列表宽合计一致（220+130+150+165+165+110+96）；tableLayout=fixed 让
+            // 上面写死的列宽成为权威，宽屏下不再由某一列吞掉全部剩余宽度。
+            tableLayout="fixed"
+            scroll={{ x: 1036 }}
+            pagination={false}
+            data-testid="apikey-table"
+          />
+        )
       )}
 
       <Modal

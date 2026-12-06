@@ -65,14 +65,85 @@ describe("response envelope contract (NETOPT-10-2)", () => {
   });
 });
 
+/**
+ * SEC(cache-headers) 反证：修复前 ResponseInterceptor 只包信封、从不设置任何
+ * Cache-Control，auth/users/config/api-keys/event-subscriptions/audit 等敏感
+ * JSON 端点因此可被浏览器/CDN 缓存（登出后仍能从缓存读到他人数据）。
+ * 下面两条用例在修复前必然失败（headers["Cache-Control"] === undefined）。
+ */
+describe("response cache-control header (SEC/cache-headers)", () => {
+  it("每个信封响应都被钉死 Cache-Control: no-store", async () => {
+    const headers = await runAndCaptureHeaders();
+    expect(headers["Cache-Control"]).toBe("no-store");
+  });
+
+  it("端点/上游已声明 Cache-Control 时不覆盖（SSE no-cache、媒体 private,no-store 自管）", async () => {
+    const headers = await runAndCaptureHeaders({ "Cache-Control": "no-cache" });
+    expect(headers["Cache-Control"]).toBe("no-cache");
+  });
+
+  it("响应替身缺少 setHeader/getHeader 时信封逻辑不受影响（守卫健壮性）", async () => {
+    const minimalCtx = {
+      switchToHttp: () => ({
+        getResponse: () => ({ statusCode: 200 }),
+        getRequest: () => ({}),
+      }),
+    } as unknown as ExecutionContext;
+    const interceptor = new ResponseInterceptor();
+    const next: CallHandler = { handle: () => of({ marker: 1 }) };
+    const out = await new Promise<Record<string, unknown>>((ok, fail) => {
+      interceptor.intercept(minimalCtx, next).subscribe({
+        next: (v) => ok(v as Record<string, unknown>),
+        error: fail,
+      });
+    });
+    expect(out).toEqual({ code: 200, message: "success", data: { marker: 1 } });
+  });
+});
+
 /** 构造最小 ExecutionContext：ResponseInterceptor 只读 response.statusCode。 */
 function makeContext(statusCode: number): ExecutionContext {
   return {
     switchToHttp: () => ({
-      getResponse: () => ({ statusCode }),
+      getResponse: () => ({
+        statusCode,
+        setHeader(_name: string, _value: string): void {},
+        getHeader(_name: string): string | undefined {
+          return undefined;
+        },
+      }),
       getRequest: () => ({}),
     }),
   } as unknown as ExecutionContext;
+}
+
+/** 驱动一次拦截器并记录它写出的响应头，用于缓存头断言。 */
+function runAndCaptureHeaders(
+  initial: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...initial };
+  const ctx = {
+    switchToHttp: () => ({
+      getResponse: () => ({
+        statusCode: 200,
+        setHeader(name: string, value: string) {
+          headers[name] = value;
+        },
+        getHeader(name: string) {
+          return headers[name];
+        },
+      }),
+      getRequest: () => ({}),
+    }),
+  } as unknown as ExecutionContext;
+  const interceptor = new ResponseInterceptor();
+  const next: CallHandler = { handle: () => of({ ok: true }) };
+  return new Promise((resolvePromise, reject) => {
+    interceptor.intercept(ctx, next).subscribe({
+      next: () => resolvePromise(headers),
+      error: reject,
+    });
+  });
 }
 
 /** 驱动拦截器跑一个 handler 返回值，返回最终包装后的对象。 */

@@ -4,6 +4,7 @@ import {
   AGENT_CONTEXT_FOLD_LEDGER_MAX,
   AgentSessionService,
   AppendStepRejectedError,
+  computeReviewKey,
   safeTokenCount,
 } from "../agent-session.service";
 import {
@@ -152,6 +153,152 @@ describe("AgentSessionService · 创建与查询", () => {
         },
       }),
     );
+  });
+
+  it("create：只有 sop_review + 四锚点齐全才写 reviewKey（64 hex，bump 参与）", async () => {
+    const context = {
+      sopId: "sop-1",
+      cardHash: "card-1",
+      contentHash: "hash-1",
+      bump: "minor" as const,
+    };
+    const h = harness();
+    await h.svc.create({
+      kind: "sop_review",
+      triggerSource: "workbench.release-approval",
+      createdBy: "user:alice",
+      context,
+    });
+    const written = (h.sessions.create as jest.Mock).mock.calls[0][0];
+    expect(written.reviewKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(written.reviewKey).toBe(
+      computeReviewKey({ createdBy: "user:alice", context }),
+    );
+
+    const h2 = harness();
+    await h2.svc.create({
+      kind: "sop_review",
+      triggerSource: "workbench.release-approval",
+      createdBy: "user:alice",
+      context: { ...context, bump: "major" },
+    });
+    expect(
+      (h2.sessions.create as jest.Mock).mock.calls[0][0].reviewKey,
+    ).not.toBe(written.reviewKey);
+  });
+
+  it("create：其它 kind / 锚点缺失 / bump 非法一律 reviewKey=null（零行为变化）", async () => {
+    const cases: Array<Parameters<AgentSessionService["create"]>[0]> = [
+      { kind: "incident", triggerSource: "manual" },
+      {
+        kind: "incident",
+        triggerSource: "manual",
+        createdBy: "user:alice",
+        context: {
+          sopId: "sop-1",
+          cardHash: "card-1",
+          contentHash: "hash-1",
+        },
+      },
+      {
+        kind: "sop_review",
+        triggerSource: "manual",
+        createdBy: "user:alice",
+        context: { sopId: "sop-1", cardHash: "card-1" },
+      },
+      {
+        kind: "sop_review",
+        triggerSource: "manual",
+        createdBy: null,
+        context: {
+          sopId: "sop-1",
+          cardHash: "card-1",
+          contentHash: "hash-1",
+        },
+      },
+      {
+        kind: "sop_review",
+        triggerSource: "manual",
+        createdBy: "user:alice",
+        context: {
+          sopId: "sop-1",
+          cardHash: "card-1",
+          contentHash: "hash-1",
+          bump: "invalid",
+        },
+      },
+    ];
+    for (const input of cases) {
+      const h = harness();
+      await h.svc.create(input);
+      expect(
+        (h.sessions.create as jest.Mock).mock.calls[0][0].reviewKey,
+      ).toBeNull();
+    }
+  });
+
+  it("create：23505 命中 reviewKey 唯一索引 ⇒ 按 reviewKey 回读既有会话（幂等）", async () => {
+    const h = harness({ id: "existing-sop-review" });
+    const context = {
+      sopId: "sop-1",
+      cardHash: "card-1",
+      contentHash: "hash-1",
+    };
+    const dup = Object.assign(new Error("duplicate key"), {
+      code: "23505",
+      constraint: "uq_agent_sessions_reviewKey",
+    });
+    (h.sessions.save as jest.Mock).mockRejectedValueOnce(dup);
+    const appendSpy = jest.spyOn(h.svc as never, "tryAppendEvent");
+
+    const out = await h.svc.create({
+      kind: "sop_review",
+      triggerSource: "workbench.release-approval",
+      createdBy: "user:alice",
+      context,
+    });
+
+    expect(out).toEqual({ id: "existing-sop-review" });
+    expect(h.sessions.findOne).toHaveBeenCalledWith({
+      where: {
+        reviewKey: computeReviewKey({
+          createdBy: "user:alice",
+          context,
+        }),
+      },
+    });
+    // 本次没有新建会话 ⇒ 不能多记一条 session_context_recorded 事件。
+    expect(appendSpy).not.toHaveBeenCalled();
+  });
+
+  it("create：23505 撞**别的**约束 / 查不到行 ⇒ 原样抛出（反证）", async () => {
+    const context = {
+      sopId: "sop-1",
+      cardHash: "card-1",
+      contentHash: "hash-1",
+    };
+    const input = {
+      kind: "sop_review" as const,
+      triggerSource: "workbench.release-approval",
+      createdBy: "user:alice",
+      context,
+    };
+    const other = Object.assign(new Error("other unique"), {
+      code: "23505",
+      constraint: "uq_something_else",
+    });
+    const h = harness({ id: "existing-sop-review" });
+    (h.sessions.save as jest.Mock).mockRejectedValueOnce(other);
+    await expect(h.svc.create(input)).rejects.toBe(other);
+    expect(h.sessions.findOne).not.toHaveBeenCalled();
+
+    // 约束名缺失（unknown）时只有真能按 reviewKey 查到行才吞，否则照样抛。
+    const unknown = Object.assign(new Error("unknown constraint"), {
+      code: "23505",
+    });
+    const h2 = harness(null);
+    (h2.sessions.save as jest.Mock).mockRejectedValueOnce(unknown);
+    await expect(h2.svc.create(input)).rejects.toBe(unknown);
   });
 
   it("requireById：找不到抛 NotFound", async () => {

@@ -2,7 +2,7 @@ import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DataSource, QueryFailedError, IsNull, Or, In } from "typeorm";
+import { DataSource, QueryFailedError, IsNull, Or, In, Not } from "typeorm";
 import { getQueueToken } from "@nestjs/bullmq";
 import {
   BadRequestException,
@@ -891,6 +891,45 @@ describe("TaskService (__tests__)", () => {
         NotFoundException,
       );
     });
+
+    it("读面兜底：status=DELETED + deletedAt=NULL 的中间态行在详情读面取不到（404）", async () => {
+      // 构造 remove() 两步之间可能残留的中间态：status 已写为 deleted，
+      // deletedAt 仍为空——TypeORM 的自动软删过滤此时挡不住它，只能靠
+      // 显式 status: Not(DELETED) 兜底。
+      const intermediate = {
+        id: "intermediate-deleted",
+        name: "half-deleted",
+        status: TaskStatus.DELETED,
+        deletedAt: null,
+      };
+      // 模拟 Repository.findOne：显式 Not(DELETED) 先排除该行。
+      taskRepo.findOne.mockImplementation(async (opts: any) => {
+        const op = opts?.where?.status;
+        if (
+          op &&
+          typeof op === "object" &&
+          op.type === "not" &&
+          op.value === TaskStatus.DELETED
+        ) {
+          return null;
+        }
+        return intermediate;
+      });
+
+      await expect(service.findOne(intermediate.id)).rejects.toThrow(
+        NotFoundException,
+      );
+      // 详情读面必须始终带 status != DELETED 兜底（不依赖 deletedAt）。
+      expect(taskRepo.findOne).toHaveBeenCalledWith({
+        where: {
+          id: intermediate.id,
+          status: expect.objectContaining({
+            type: "not",
+            value: TaskStatus.DELETED,
+          }),
+        },
+      });
+    });
   });
 
   describe("findAll", () => {
@@ -941,6 +980,62 @@ describe("TaskService (__tests__)", () => {
       // R-21（DEFERRED-CROSS-SCOPE）: 双键保留，此处断言 canonical items
       expect(result.items).toHaveLength(2);
     });
+
+    // F-03 / audit-sql-injection 残留反证：sortBy 是唯一由客户端自由提供的
+    // 排序键，白名单校验必须挡在 QueryBuilder 装配之前。三种载荷分别覆盖
+    // 拼 SQL、原型污染、括号闭合注入；守卫一旦缺失，它们会原样进 order 对象
+    // 并被 TypeORM 拼进 ORDER BY。
+    it.each(["name; DROP TABLE tasks--", "__proto__", "createdAt) OR 1=1--"])(
+      "非法 sortBy=%s → 400(TASK_SORT_FIELD_INVALID)，allowed 含白名单且不进 QB",
+      async (sortBy) => {
+        // 独立 orderBy 探针：任何进入 QueryBuilder 的分支都会被它记录。
+        const orderBy = jest.fn();
+        taskRepo.createQueryBuilder.mockReturnValue({ orderBy } as any);
+
+        let caught: unknown;
+        try {
+          await service.findAll({ page: 1, pageSize: 10, sortBy } as any);
+        } catch (err) {
+          caught = err;
+        }
+
+        // AppError(TASK_SORT_FIELD_INVALID, status=400) 经 STATUS_TO_EXCEPTION
+        // 挂到 BadRequestException 原型上 ⇒ instanceof 成立。
+        expect(caught).toBeInstanceOf(BadRequestException);
+        const err = caught as BadRequestException & {
+          errorCode?: string;
+          getResponse(): object;
+        };
+        expect(err.errorCode).toBe("TASK_SORT_FIELD_INVALID");
+        const body = err.getResponse() as {
+          params?: { sortBy?: string; allowed?: string };
+        };
+        expect(body.params?.sortBy).toBe(sortBy);
+        // allowed 是逗号串（TASK_SORT_WHITELIST.join(", ")）——逐键断言，
+        // 既证明合法键列表确实回给调用方，也钉住白名单不被悄悄缩水。
+        for (const key of [
+          "id",
+          "name",
+          "status",
+          "runtime",
+          "runtimeVersion",
+          "triggerType",
+          "timeout",
+          "maxRetry",
+          "priority",
+          "lastTriggerTime",
+          "estimatedDurationSec",
+          "createdAt",
+          "updatedAt",
+        ]) {
+          expect(body.params?.allowed).toContain(key);
+        }
+        // 反证核心：守卫必须在装配查询之前抛错。
+        expect(taskRepo.findAndCount).not.toHaveBeenCalled();
+        expect(taskRepo.createQueryBuilder).not.toHaveBeenCalled();
+        expect(orderBy).not.toHaveBeenCalled();
+      },
+    );
 
     it("passes name ILike filter when name param is provided", async () => {
       taskRepo.findAndCount.mockResolvedValue([
@@ -1197,6 +1292,40 @@ describe("TaskService (__tests__)", () => {
       expect(taskQb.orderBy).toHaveBeenCalledWith("task.name", "ASC");
       expect(taskQb.skip).toHaveBeenCalledWith(5);
       expect(taskQb.take).toHaveBeenCalledWith(5);
+    });
+
+    describe("软删中间态读面兜底（status=DELETED + deletedAt=NULL 不外泄）", () => {
+      it("OFFSET 分支：?status=deleted 不得用精确等值命中中间态行", async () => {
+        taskRepo.findAndCount.mockResolvedValue([[], 0]);
+        await service.findAll({
+          page: 1,
+          pageSize: 10,
+          status: TaskStatus.DELETED,
+        } as any);
+        const { where } = taskRepo.findAndCount.mock.calls[0][0];
+        // status 是非空列，IsNull() 恒不命中 ⇒ 中间态行进不了结果集与 total
+        expect(where.status).toEqual(
+          expect.objectContaining({ type: "isNull" }),
+        );
+      });
+
+      it("lastStatus 分支：显式 status=deleted 走恒假谓词，不得精确等值命中", async () => {
+        const { taskQb } = stubLastStatusQb();
+        await service.findAll({
+          page: 1,
+          pageSize: 10,
+          lastStatus: "success",
+          status: TaskStatus.DELETED,
+        } as any);
+        expect(taskQb.where).not.toHaveBeenCalledWith(
+          "task.status = :__status",
+          { __status: TaskStatus.DELETED },
+        );
+        expect(taskQb.where).toHaveBeenCalledWith(
+          "task.status = :__deleted AND task.status != :__deleted",
+          { __deleted: TaskStatus.DELETED },
+        );
+      });
     });
 
     it("P2-18 沿革：fields=lastStatus（幽灵列）现在直接 400", async () => {
@@ -1943,6 +2072,81 @@ describe("TaskService (__tests__)", () => {
       expect(taskWrites()[0].status).toBe(TaskStatus.DELETED);
       expect(taskRepo.save).not.toHaveBeenCalled();
       expect(taskRepo.softDelete).toHaveBeenCalledWith("1");
+    });
+
+    it("SOFTDEL-TX-01: 两步走同一事务；softDelete 抛错⇒整事务回滚，status 不是 DELETED", async () => {
+      const task = {
+        id: "tx-1",
+        name: "t",
+        status: TaskStatus.ACTIVE,
+        deletedAt: null,
+      };
+      taskRepo.findOne.mockResolvedValue(task);
+
+      // 模拟 DB 事务语义：写先落到 working 副本，仅回调正常返回才提交到
+      // committed；任一步抛错则 working 被丢弃（= rollback）。
+      const committed: Record<string, any> = { ...task };
+      let working: Record<string, any> = { ...committed };
+      let statusWrites = 0;
+      let softDeleteWrites = 0;
+      const txTaskRepo = {
+        createQueryBuilder: jest.fn(() => {
+          let patch: Record<string, unknown> | null = null;
+          const qb: Record<string, jest.Mock> = {
+            update: jest.fn().mockReturnThis(),
+            set: jest.fn((p: Record<string, unknown>) => {
+              patch = p;
+              return qb;
+            }),
+            where: jest.fn().mockReturnThis(),
+            andWhere: jest.fn().mockReturnThis(),
+            execute: jest.fn(async () => {
+              statusWrites += 1;
+              if (patch) Object.assign(working, patch);
+              return { affected: 1 };
+            }),
+          };
+          return qb;
+        }),
+        softDelete: jest.fn(async () => {
+          softDeleteWrites += 1;
+          working.deletedAt = new Date("2026-12-05T00:00:00.000Z");
+          throw new Error("soft-delete boom (tx)");
+        }),
+      };
+      let txEntered = false;
+      dataSource.transaction.mockImplementation(async (fn: any) => {
+        txEntered = true;
+        working = { ...committed };
+        try {
+          const out = await fn({
+            getRepository: jest.fn((target: unknown) =>
+              target === Task ? txTaskRepo : makeRepo(),
+            ),
+          });
+          Object.assign(committed, working); // commit 点：抛错走不到这里
+          return out;
+        } catch (err) {
+          throw err; // rollback：working 丢弃，committed 原样保留
+        }
+      });
+
+      await expect(service.remove("tx-1")).rejects.toThrow(
+        "soft-delete boom (tx)",
+      );
+
+      // 边界证据：确实进了事务，且两步都打在事务 manager 的仓储上
+      expect(txEntered).toBe(true);
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(statusWrites).toBe(1);
+      expect(softDeleteWrites).toBe(1);
+      expect(taskRepo.softDelete).not.toHaveBeenCalled();
+      expect(taskRepo.createQueryBuilder).not.toHaveBeenCalled();
+      // 反证：整事务回滚，status 未写成 DELETED，deletedAt 也未被软删
+      expect(committed.status).toBe(TaskStatus.ACTIVE);
+      expect(committed.deletedAt).toBeNull();
+      // 真事务里不再发补偿写（回滚交给 DB），否则会多一次 status UPDATE
+      expect(txTaskRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -6644,7 +6848,8 @@ describe("TaskService (__tests__)", () => {
       const newSnapshot = versionRepo.create.mock.calls[0][0].snapshot;
       expect(newSnapshot.dependencies).toEqual({ "dep-b": "task-b" });
 
-      // ② compareVersions：依赖链差异可见
+      // ② compareVersions：依赖链差异可见（SOFTDEL-READ-GUARD: 先过任务可见性）
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       versionRepo.findOne
         .mockResolvedValueOnce({
           id: "v1",
@@ -6694,6 +6899,8 @@ describe("TaskService (__tests__)", () => {
         snapshot: { name: "new", timeout: 30 },
       };
       versionRepo.findOne.mockResolvedValueOnce(v1).mockResolvedValueOnce(v2);
+      // SOFTDEL-READ-GUARD: 读面先校验任务可见性
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const diff = await service.compareVersions("t1", "v1", "v2");
       expect(diff).toHaveProperty("name");
       expect(diff.name).toEqual({ old: "old", new: "new" });
@@ -6710,8 +6917,17 @@ describe("TaskService (__tests__)", () => {
         snapshot: { ...snap },
       };
       versionRepo.findOne.mockResolvedValueOnce(v1).mockResolvedValueOnce(v2);
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const diff = await service.compareVersions("t1", "v1", "v2");
       expect(Object.keys(diff)).toHaveLength(0);
+    });
+
+    it("SOFTDEL-READ-GUARD: 已软删任务的版本对比不可读（404，且版本仓储未被查询）", async () => {
+      taskRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.compareVersions("t1", "v1", "v2"),
+      ).rejects.toMatchObject({ errorCode: "TASK_NOT_FOUND" });
+      expect(versionRepo.findOne).not.toHaveBeenCalled();
     });
   });
 
@@ -7270,14 +7486,29 @@ describe("TaskService (__tests__)", () => {
         { id: "v1", taskId: "t1" },
       ];
       versionRepo.find.mockResolvedValue(versions);
+      // SOFTDEL-READ-GUARD: 读面先校验任务可见性
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const result = await service.getVersions("t1");
       expect(result).toEqual(versions);
+      expect(taskRepo.findOne).toHaveBeenCalledWith({
+        where: { id: "t1", status: Not(TaskStatus.DELETED) },
+      });
       expect(versionRepo.find).toHaveBeenCalledWith({
         where: { taskId: "t1" },
         order: { createdAt: "DESC" },
         // O-7: 版本历史有界拉取（最近 100 条）
         take: 100,
       });
+    });
+
+    it("SOFTDEL-READ-GUARD: 已软删任务的版本列表不可读（404，且版本仓储未被查询）", async () => {
+      // findByIdRaw 的 findOne 判据含 status != DELETED + Repository 自动排除
+      // deletedAt ⇒ 已软删行命中 0（此处以 null 模拟），必须 404。
+      taskRepo.findOne.mockResolvedValue(null);
+      await expect(service.getVersions("t1")).rejects.toMatchObject({
+        errorCode: "TASK_NOT_FOUND",
+      });
+      expect(versionRepo.find).not.toHaveBeenCalled();
     });
   });
 

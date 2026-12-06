@@ -107,14 +107,63 @@ pass "seed 计数走 ACF_SEED_SUMMARY（收尾不再写死条数）"
 SEED_STAT_SRC="$(sed -n '/^seed_stat() {/,/^}/p' scripts/demo.sh)"
 [[ -n "$SEED_STAT_SRC" ]] || fail "demo.sh 没有 seed_stat 解析函数"
 SEED_LOG="$STUB/seed.log"
-printf '%s\n' 'ACF_SEED_SUMMARY {"tasks":3,"tasksFailed":0,"expectedTasks":3,"sops":2,"sopFailed":1,"sopSkipped":0,"expectedSops":3}' >"$SEED_LOG"
+# 新键 apps/appFailed/expectedApps 是追加式进 JSON 的；三个值互不相等，
+# 钉住「按 key 精确匹配」——apps 不得误匹配 appFailed / expectedApps，既有键也不受影响。
+printf '%s\n' 'ACF_SEED_SUMMARY {"tasks":3,"tasksFailed":0,"expectedTasks":3,"sops":2,"sopFailed":1,"sopSkipped":0,"expectedSops":3,"apps":0,"appFailed":1,"expectedApps":2}' >"$SEED_LOG"
 { printf '%s\n' "$SEED_STAT_SRC";
-  printf '%s\n' 'printf "%s/%s/%s/%s" "$(seed_stat tasks)" "$(seed_stat sops)" "$(seed_stat sopFailed)" "$(seed_stat expectedSops)"';
+  printf '%s\n' 'printf "%s/%s/%s/%s/%s/%s/%s" "$(seed_stat tasks)" "$(seed_stat sops)" "$(seed_stat sopFailed)" "$(seed_stat expectedSops)" "$(seed_stat apps)" "$(seed_stat appFailed)" "$(seed_stat expectedApps)"';
 } >"$STUB/seed-stat.sh"
 got="$(SEED_LOG="$SEED_LOG" bash "$STUB/seed-stat.sh")"
-[[ "$got" == "3/2/1/3" ]] \
-  || fail "seed_stat 解析错误：得到 '$got'（期望 3/2/1/3；tasks 不得误匹配 tasksFailed）"
-pass "seed 计数解析（tasks≠tasksFailed，失败数如实取出）"
+[[ "$got" == "3/2/1/3/0/1/2" ]] \
+  || fail "seed_stat 解析错误：得到 '$got'（期望 3/2/1/3/0/1/2；tasks 不得误匹配 tasksFailed，apps 不得误匹配 appFailed/expectedApps）"
+pass "seed 计数解析（tasks≠tasksFailed、apps≠appFailed/expectedApps，失败数如实取出）"
+
+# ── app 计数验收：收尾要打印 app 计数，且不符 ⇒ 非零退出 ────────────────
+# 上轮 audit-seed-data 给主 seed 补了 demo-app，ACF_SEED_SUMMARY 追加了
+# apps/appFailed/expectedApps。收尾必须把「1 app」纳入完整验收口径：
+#   · 显示：seed 行打印 app 就位数/期望数
+#   · 断言：appFailed>0 或 apps<expectedApps ⇒ DEMO_INCOMPLETE ⇒ exit 1
+# 把 demo.sh 的 seed_stat 函数 + 收尾区块原样抽出，喂伪造 summary，
+# 用真代码（不是副本）验证「显示」与「红」，避免守卫改了却没牙的假绿。
+SUMMARY_SRC="$(sed -n '/^# ── summary/,$p' scripts/demo.sh)"
+[[ -n "$SUMMARY_SRC" ]] || fail "demo.sh 找不到收尾区块（# ── summary 锚点变了？）"
+grep -q 'expectedApps' <<<"$SUMMARY_SRC" || fail "demo.sh 收尾未读 expectedApps（app 计数未纳入验收）"
+grep -q 'appFailed' <<<"$SUMMARY_SRC" || fail "demo.sh 收尾未读 appFailed（app 失败未纳入断言）"
+{
+  printf '%s\n' "$SEED_STAT_SRC"
+  printf '%s\n' "$SUMMARY_SRC"
+} >"$STUB/summary-test.sh"
+
+run_summary() {
+  DO_SEED=1 SEED_LOG="$1" SEED_RC=0 \
+  WEB_PORT=8088 API_PORT=3105 ADMIN_PW=test \
+    bash "$STUB/summary-test.sh" 2>&1
+}
+SUMMARY_BASE='"tasks":3,"tasksFailed":0,"expectedTasks":3,"sops":3,"sopFailed":0,"sopSkipped":0,"expectedSops":3'
+
+# ① 全就位 ⇒ 绿，且收尾文案打印 app 计数（反证：不是一律红）。
+printf 'ACF_SEED_SUMMARY {%s,"apps":1,"appFailed":0,"expectedApps":1}\n' "$SUMMARY_BASE" >"$STUB/seed-appok.log"
+if out="$(run_summary "$STUB/seed-appok.log")"; then
+  grep -q '1/1 demo app' <<<"$out" || fail "收尾未打印 app 就位数：$out"
+else
+  fail "app 全就位却非零退出（app 断言误杀）：$out"
+fi
+pass "app 全就位 ⇒ 收尾打印 1/1 app 且绿灯"
+
+# ② appFailed>0 ⇒ 红（与 SOP 未达标同权）。
+printf 'ACF_SEED_SUMMARY {%s,"apps":0,"appFailed":1,"expectedApps":1}\n' "$SUMMARY_BASE" >"$STUB/seed-appfail.log"
+if out="$(run_summary "$STUB/seed-appfail.log")"; then
+  fail "appFailed>0 却零退出（app 失败未纳入验收）：$out"
+fi
+grep -q '应用未全部 seed' <<<"$out" || fail "app 失败未给出说明：$out"
+pass "appFailed>0 ⇒ 非零退出（app 失败纳入验收）"
+
+# ③ apps<expectedApps（失败数 0 但就位数少）⇒ 红。
+printf 'ACF_SEED_SUMMARY {%s,"apps":0,"appFailed":0,"expectedApps":1}\n' "$SUMMARY_BASE" >"$STUB/seed-appmiss.log"
+if out="$(run_summary "$STUB/seed-appmiss.log")"; then
+  fail "apps<expectedApps 却零退出（app 缺条目未纳入验收）：$out"
+fi
+pass "apps<expectedApps ⇒ 非零退出（app 缺条目纳入验收）"
 
 # ── desktop demo 三脚本：必须先判 tsc 依赖，不许走 npx 联网 ─────────────
 for f in scripts/demo-desktop-gui.sh scripts/demo-desktop-agent.sh scripts/demo-desktop-agent-diagnose.sh; do

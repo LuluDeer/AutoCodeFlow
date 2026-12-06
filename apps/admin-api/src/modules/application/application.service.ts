@@ -67,12 +67,32 @@ import { NotificationService } from "../notification/notification.service";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+// P3 duplicate-409：23505 判据与约束名读取统一走 common util（task.create 范式）。
+// 严格按约束名分流——只把 applications.name 的冲突归因为重名，别的唯一冲突透传。
+import {
+  isUniqueViolation,
+  uniqueConstraintName,
+} from "../../common/utils/pg-unique-violation.util";
 // Round6 应用读面过滤：按当前用户绑定设备收口。只新增 @Optional 尾参，
 // 生产由 ApplicationModule → ExecutorModule(export) 注入；单测缺席即降级。
 import { ExecutorBindingService } from "../executor/executor-binding.service";
+// 日志注入防线：应用名由用户经 DTO 直接写入（仅 @IsString/@MaxLength，
+// 无控制字符校验），进单行日志前必须净化。
+import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 
 /** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
 type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
+
+/**
+ * P3 duplicate-409：`applications.name` 的 UNIQUE 约束名。
+ *
+ * 证据：`migrations/1717473142684-AddApplicationAndTaskFields.ts:20` 建表时内联
+ * `"name" VARCHAR NOT NULL UNIQUE`；PG 对**内联列 UNIQUE** 自动命名为
+ * `<table>_<column>_key` ⇒ `applications_name_key`（应用 schema 由迁移生成，
+ * `synchronize=false`）。只用这个名字归因重名 409——别的 23505 一律透传，
+ * 遵守 util 头注「any other unique violation must not be misreported」契约。
+ */
+const APPLICATION_NAME_UNIQUE_CONSTRAINT = "applications_name_key";
 
 /**
  * R1-2（截断信号）：`GET /applications` 列表的**进程内**结果——行数组 + 截断
@@ -466,10 +486,20 @@ export class ApplicationService implements OnModuleInit {
    * not mutated (TypeORM reuses identity-mapped objects across requests).
    */
   /** R1/QA1: not private — AppDeploymentService reuses it to mask the
-   *  nested application relation it returns alongside deployment rows. */
+   *  nested application relation it returns alongside deployment rows.
+   *
+   *  SENSITIVE-READ: 凭据防线在 HTTP 出站口收口——除 env 的 secret 类键外，
+   *  还**丢弃** `webhookSecret`（select:false 的 HMAC 密钥）。两条入站路径都会
+   *  把它带进待返回对象：PATCH 的 patch 明文 spread 进 saved，以及误用显式
+   *  addSelect 的查询；只靠「默认不加载」挡不住。用解构丢弃而非置 null，
+   *  保持「未加载就不出现」的原语义（ApplicationResponseDto 该字段可选）。 */
   maskReadSurface(app: Application): Application {
-    if (!app.env || typeof app.env !== "object") return app;
-    return { ...app, env: this.maskEnvForRead(app.env) as any };
+    const { webhookSecret: _unusedSecret, ...rest } = app as Application & {
+      webhookSecret?: string | null;
+    };
+    void _unusedSecret;
+    if (!app.env || typeof app.env !== "object") return rest as Application;
+    return { ...rest, env: this.maskEnvForRead(app.env) as any } as Application;
   }
 
   /** QA1: mask secret-class keys of an arbitrary env record for HTTP read
@@ -639,11 +669,13 @@ export class ApplicationService implements OnModuleInit {
       // R5a：内容寻址嵌套路径删除后回收空 <sha>/<appId> 目录（best-effort，
       // 见 reclaimEmptyPackageDirs 头注；旧扁平文件无嵌套父目录，helper 自判跳过）。
       await this.reclaimEmptyPackageDirs(filePath);
-      this.logger.log(`Removed superseded package file: ${filePath}`);
+      this.logger.log(
+        `Removed superseded package file: ${sanitizeLogText(filePath)}`,
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(
-        `Failed to clean superseded package file ${filePath}: ${msg}`,
+        `Failed to clean superseded package file ${sanitizeLogText(filePath)}: ${sanitizeLogText(msg)}`,
       );
     }
   }
@@ -875,8 +907,27 @@ export class ApplicationService implements OnModuleInit {
       // NF-03: 创建即落 owner（含 ADMIN 创建——可追溯，为 AUTH-02 读面预铺）
       ownerUserId: user?.id ?? null,
     });
-    const saved = await this.repo.save(app);
-    this.logger.log(`Application created: ${saved.name} (${saved.id})`);
+    let saved: Application;
+    try {
+      // adr-026-exempt: 创建 INSERT —— entity 来自 repo.create，无前置状态可断言。
+      saved = await this.repo.save(app);
+    } catch (err) {
+      // 并发同名 TOCTOU：findByName 预检之后撞 applications.name 的唯一约束 → 409。
+      // 严格判据：先认 23505，再按约束名精确匹配；命中别的唯一索引/主键时不吞，
+      // 原样抛出交给全局 filter（避免把别的冲突误报成「应用名已存在」）。
+      if (
+        isUniqueViolation(err) &&
+        uniqueConstraintName(err) === APPLICATION_NAME_UNIQUE_CONSTRAINT
+      ) {
+        throw new AppError(ErrorCode.APPLICATION_NAME_EXISTS, {
+          name: dto.name,
+        });
+      }
+      throw err;
+    }
+    this.logger.log(
+      `Application created: ${sanitizeLogText(saved.name)} (${saved.id})`,
+    );
     // D3-B-P1-2: 创建落证（applicationId + 操作人）。
     await this.writeAudit({
       userId: user?.id,
@@ -895,12 +946,15 @@ export class ApplicationService implements OnModuleInit {
         dto.gitCommit,
       ).catch((err) => {
         this.logger.error(
-          `Deployment failed for ${saved.name}: ${err.message}`,
+          `Deployment failed for ${sanitizeLogText(saved.name)}: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}`,
         );
       });
     }
 
-    return saved;
+    // SENSITIVE-READ: 与 findById/update 同一出站掩码——create 的 201 响应
+    // 此前直接回 save() 的实体，用户提交的 env secret 类键明文随响应出站。
+    // saved 里的 DB 值保持明文（部署推送要用），只在此处投影掩码副本。
+    return this.maskReadSurface(saved);
   }
 
   /**
@@ -1127,13 +1181,15 @@ export class ApplicationService implements OnModuleInit {
         if (await this.isPackageUrlReferencedElsewhere(url)) continue;
         await fs.promises.unlink(toDelete);
         await this.reclaimEmptyPackageDirs(toDelete);
-        this.logger.log(`Deleted package file: ${toDelete}`);
+        this.logger.log(`Deleted package file: ${sanitizeLogText(toDelete)}`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to delete package file ${toDelete}: ${msg}`);
+        this.logger.warn(
+          `Failed to delete package file ${sanitizeLogText(toDelete)}: ${sanitizeLogText(msg)}`,
+        );
       }
     }
-    this.logger.log(`Application removed: ${app.name}`);
+    this.logger.log(`Application removed: ${sanitizeLogText(app.name)}`);
     // D3-B-P1-2: 删除落证（applicationId + 操作人 + 名称）。
     await this.writeAudit({
       userId: user?.id,
@@ -1915,11 +1971,11 @@ export class ApplicationService implements OnModuleInit {
         const msg = err instanceof Error ? err.message : String(err);
         if (isTaskAlreadyExistsError(err)) {
           this.logger.warn(
-            `Task "${taskDef.id || taskDef.name}" already exists, skipping`,
+            `Task "${sanitizeLogText(String((taskDef.id || taskDef.name) ?? ""))}" already exists, skipping`,
           );
         } else {
           this.logger.error(
-            `Failed to register task "${taskDef.name}": ${msg}`,
+            `Failed to register task "${sanitizeLogText(String(taskDef.name ?? ""))}": ${sanitizeLogText(msg)}`,
           );
         }
       }

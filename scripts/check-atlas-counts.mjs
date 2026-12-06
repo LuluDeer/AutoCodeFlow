@@ -10,7 +10,7 @@
  *   · 同文件模块索引表：列了 **21** 行，而 `src/modules` 下有 **22** 个真实模块（漏了 `agent`）；
  *   · `atlas/README.md`：「7 个应用」→ 实际 7 ✓（这条是对的，守卫照样钉住它）。
  *
- * 判据（七项，均带规模下界）：
+ * 判据（八项；①–⑦ 均带规模下界）：
  *   ① 迁移数与**首尾文件名**必须与磁盘一致；
  *   ② 模块索引表的行必须**恰好等于** `src/modules` 下的真实模块集合（排除 `__tests__`）：
  *      漏行 = 真实模块没文档；多行 = 文档还在写一个已经不存在的模块；
@@ -29,6 +29,10 @@
  *      四行此前无守卫，数字从头烂到尾（文档停在 commit 92cfafa6 的现场：acf-cli 12 文件、
  *      registry-pypi 157 处，实测已 13 / 164）。文档缺这四条复核命令时**先补命令再纳入判据**，
  *      不许只把数字塞进判据而没有出处。
+ *   ⑧ 第 13 数字点：`docs/atlas/07-testing/contract-and-selftest.md` 的 selftest 清单总数
+ *      （精确等于 `ls scripts/*selftest* | wc -l`）与组成算式（`41 + 3 + 1 = 45`）必须自洽。
+ *      这是**另一篇文档**里的**人工维护**声明：组成项（自测脚本/守卫本体/json）靠人工分类，
+ *      机器推不出来，故 `--update` 不覆盖本点——守卫只红，不自改。
  *
  * ## ⑥⑦ 为什么必须存在（第 22 轮的反证）
  *
@@ -77,7 +81,8 @@
  *   --update  ：把 ⑥⑦ 的 12 个数字点**就地**写回 `docs/atlas/07-testing/README.md`
  *               （表格里的数字 + 复核命令旁的 `# 数字`）——**只改数字，不改任何文字**
  *               （标题、命令、表格结构一律不动）。覆盖范围**仅限 ⑥⑦ 的 12 个数字点**，
- *               ①②③④⑤ 守护的是别的文档，本模式不碰它们。
+ *               ①②③④⑤ 守护的是别的文档，本模式不碰它们；
+ *               ⑧（第 13 数字点 / contract-and-selftest.md）为**人工维护**，本模式也不碰。
  *
  * ## `--update` 的安全阀：为什么「解析失败 ⇒ 一行都不写」是硬要求
  *
@@ -131,6 +136,18 @@ export const MIN_E2E_TESTS = 10;
 
 /** ⑥⑦ 的文档：测试数字表 + 「上表数字的复核命令」代码块。 */
 export const TESTING_DOC = "docs/atlas/07-testing/README.md";
+/**
+ * 第 13 数字点的文档：`contract-and-selftest.md` 里的 selftest 清单总数与组成算式。
+ * 与 ⑥⑦ 的 12 个数字点**并列但独立**：不在 `TEST_CLAIMS` 里，也不进 `--update` 的写回范围。
+ */
+export const CONTRACT_DOC = "docs/atlas/07-testing/contract-and-selftest.md";
+/** 清单标题里的总数：`## scripts/ 下 *selftest* 清单（45 个，`ls …` 核实）`。整行定点解析。 */
+export const SELFTEST_TOTAL_RE = /^## scripts\/ 下 \*selftest\* 清单（(\d+) 个，/m;
+/**
+ * 组成算式：`41 + 3 + 1 = 45` / `18 + 12 + 15 = 45`。同一篇里可能有多个，逐个校验
+ * （「任一个算式的三项之和 ≠ 它自己写的总数」即红）；一个都解析不到 = 结构红。
+ */
+export const SELFTEST_SUM_RE = /(?<!\d)(\d+)\s*\+\s*(\d+)\s*\+\s*(\d+)\s*=\s*(\d+)(?!\d)/g;
 /**
  * ⑦ 的下界：文档至少要给出 12 个「数字 + 复核命令」点（= `TEST_CLAIMS` 的全量）。
  * 代码块被删/被截断时，⑦ 不会「零命中 → 一句 ✔」，而是直接红（防「只写数不写出处」）。
@@ -1324,7 +1341,113 @@ export function checkTestingCommands(root) {
   };
 }
 
-/** 七项判据的聚合；`root` 是仓库根（selftest 传 fixture 树）。 */
+/* ── 第 13 数字点：`contract-and-selftest.md` 的 selftest 总数 + 组成算式 ───── */
+
+/**
+ * 钉住 `contract-and-selftest.md` 声明的 selftest 总数与组成算式。
+ *
+ * ## 为什么是独立的第 13 点，而不是塞进 `TEST_CLAIMS`
+ *
+ * ⑥⑦ 的 12 个点全在 `07-testing/README.md` 的**表格 + 复核命令块**里，`--update` 靠
+ * 「表格数字 ↔ 命令旁 `# 数字`」两个落点机械同步。本点声明在**另一篇文档**里，且
+ * 组成项（41 自测脚本 / 3 守卫本体 / 1 json）是**人工分类**，`ls scripts/*selftest*`
+ * 算不出「哪几个算守卫本体」。硬塞进 `TEST_CLAIMS` 会让 `--update` 找不到落点而全线拒绝，
+ * 或逼出一个「把总数改对、组成项照旧」的半截写 —— 那样 `41+3+1=46` 反而更错。
+ *
+ * ⇒ 本点**人工维护、守卫只红不自改**：`--update` 不碰 `contract-and-selftest.md`。
+ *
+ * ## 判据（两类漂移 + 结构红）
+ *
+ *   ① **总数 vs 现场**：标题 `（45 个…）` 必须**精确等于** `ls scripts/*selftest* | wc -l`
+ *      （复用 `collectTestFacts().scriptsSelftestFiles`，与 ⑦ 同一口径）。**不用 ±5% 容差**：
+ *      这篇文档是人工核对的清单摘要，不是随开发天天漂的测试计数；容差会把「44 vs 45」
+ *      放过去，正是本点要抓的「文档写 40 但现场 45」那一类。
+ *   ② **算式自洽**：每处 `a + b + c = d` 必须有 `a+b+c === d` 且 `d === 标题总数`。
+ *      抓「组成算式和不等于总数」——包括只改总数不改算式、或只改算式不改总数。
+ *   ③ **结构红**：标题行 / 算式解析不到（句子被改写、算式被删）即红，不允许「零命中 → 永真绿」。
+ */
+export function checkContractSelftestCount(root) {
+  const doc = readText(join(root, CONTRACT_DOC));
+  if (doc === null) return docMissing(CONTRACT_DOC);
+
+  const { facts, problems } = collectTestFacts(root);
+  if (problems.length > 0) {
+    return {
+      ok: false,
+      out: [
+        ...problems,
+        "  第 13 数字点的事实源与 ⑦ 同源（`ls scripts/*selftest*`）——现场算不出来时不猜数。",
+      ],
+    };
+  }
+  const actual = facts.scriptsSelftestFiles;
+
+  const total = locateTableNumber(doc, SELFTEST_TOTAL_RE);
+  if (total.error) {
+    return {
+      ok: false,
+      out: [
+        `✖ 第 13 数字点：${CONTRACT_DOC} 的 selftest 清单标题总数${total.error}。`,
+        "  形状必须是：`## scripts/ 下 *selftest* 清单（<N> 个，`ls scripts/*selftest* | wc -l` 核实）`。",
+        "  标题被改写 ≠ 数字没问题；本点人工维护，`--update` 不代改。",
+      ],
+    };
+  }
+  if (total.value !== actual) {
+    return {
+      ok: false,
+      out: [
+        `✖ selftest 总数自述与实际不符：${CONTRACT_DOC} 写「${total.value}」，` +
+          `现场 \`ls scripts/*selftest* | wc -l\` =「${actual}」。`,
+        "  修法：人工改 `contract-and-selftest.md` 的清单标题、总数与组成算式（一起对齐）；",
+        "  组成项靠人工分类，机器推不出来，故 `--update` 不覆盖本点——守卫只红，不自改。",
+      ],
+    };
+  }
+
+  const sums = [...doc.matchAll(new RegExp(SELFTEST_SUM_RE.source, SELFTEST_SUM_RE.flags))];
+  if (sums.length === 0) {
+    return {
+      ok: false,
+      out: [
+        `✖ 第 13 数字点：解析不到任何「a + b + c = <总数>」组成算式（${CONTRACT_DOC}）——结构红。`,
+        "  算式被删/被改写后总数就没人交叉核对，本点不能永真变绿。",
+        "  修法：把 `41 + 3 + 1 = 45` 这类算式原样留下（数字随现场人工同步），不要改守卫。",
+      ],
+    };
+  }
+  const badSums = [];
+  for (const m of sums) {
+    const parts = m.slice(1, 4).map(Number);
+    const claimed = Number(m[4]);
+    const lhs = parts[0] + parts[1] + parts[2];
+    if (lhs !== claimed) {
+      badSums.push(`「${m[0].trim()}」：左边 ${parts.join(" + ")} = ${lhs} ≠ 右边 ${claimed}`);
+    }
+    if (claimed !== total.value) {
+      badSums.push(`「${m[0].trim()}」：右边 ${claimed} ≠ 标题总数 ${total.value}`);
+    }
+  }
+  if (badSums.length > 0) {
+    return {
+      ok: false,
+      out: [
+        "✖ selftest 组成算式不自洽（同一篇文档里算式与总数必须对得上）：",
+        ...badSums.map((b) => "  · " + b),
+        "  修法：人工改文档——让每个算式的三项之和等于它自己写的总数，且等于清单标题总数；",
+        "  `--update` 不覆盖本点（组成项靠人工分类，机器推不出来）。",
+      ],
+    };
+  }
+  return {
+    ok: true,
+    note:
+      `✔ selftest 总数自述一致：${total.value} 个（\`ls scripts/*selftest* | wc -l\` = ${actual}）；` +
+      `组成算式 ${sums.map((m) => m[0].trim()).join("；")} 左右相等且等于总数（人工维护，--update 不碰）。`,
+  };
+}
+
+/** 八项判据（①–⑧，其中 ⑧ 为第 13 数字点）的聚合；`root` 是仓库根（selftest 传 fixture 树）。 */
 export function check(root, { tolerancePct = DEFAULT_TOLERANCE_PCT, today = Date.now() } = {}) {
   const todayDay = Math.floor(today / 86_400_000);
   const gapProblems = validateKnownGaps(KNOWN_GAPS, todayDay);
@@ -1345,6 +1468,8 @@ export function check(root, { tolerancePct = DEFAULT_TOLERANCE_PCT, today = Date
     checkE2eCaseCount(root),
     checkTestingTable(root, { tolerancePct }),
     checkTestingCommands(root),
+    // 第 13 数字点：另一篇文档的 selftest 总数 + 组成算式；人工维护，--update 不碰。
+    checkContractSelftestCount(root),
   ];
 }
 
@@ -1552,6 +1677,28 @@ const testingDoc = ({ values = {}, cmdNumbers = {}, drop = [], omitCommands = fa
   return lines.join("\n");
 };
 
+/**
+ * 第 13 数字点的 fixture：`contract-and-selftest.md` 的最小形态，照抄真文档里被钉住的
+ * 两处措辞（清单标题总数 + `a + b + c = d` 组成算式）。
+ *
+ * fixture 现场是 6 个 selftest 文件（`TESTING_FIXTURE.scriptsSelftestFiles`），所以
+ * 默认总数 6 / 算式 `2 + 3 + 1 = 6`。反证用 `total` 造「文档 vs 现场」漂移、
+ * 用 `sums` 造「算式和不等于总数」，两者互不掩盖。
+ */
+const contractDoc = ({
+  total = TESTING_FIXTURE.scriptsSelftestFiles,
+  sums = [`2 + 3 + 1 = ${total}`],
+} = {}) =>
+  [
+    "# 契约测试与自测脚本",
+    "",
+    `## scripts/ 下 *selftest* 清单（${total} 个，\`ls scripts/*selftest* | wc -l\` 核实）`,
+    "",
+    `> 组成（逐一对应，合计 ${total}）：**2 个自测脚本** ＋ **3 个守卫本体** ＋ **1 个非脚本**。`,
+    ...sums.map((s) => `> ${s}。`),
+    "",
+  ].join("\n");
+
 /** 生成 `n` 条 `it(` 声明的 spec 源（行首允许缩进——与 `grep -rhoE '^\s*(it|test)\('` 同口径）。 */
 const specCases = (n) =>
   `${Array.from({ length: n }, (_, i) => `  it('case ${i + 1}', () => {});`).join("\n")}\n`;
@@ -1602,6 +1749,7 @@ function atlasTree({
   e2e,
   e2eSpecs = E2E_FIXTURE,
   testing,
+  contract,
   testingFiles = TESTING_FILES,
   extra = {},
   drop = [],
@@ -1617,13 +1765,15 @@ function atlasTree({
   files[E2E_DOC] = e2e ?? e2eDoc();
   Object.assign(files, testingFiles);
   files[TESTING_DOC] = testing ?? testingDoc();
+  files[CONTRACT_DOC] = contract ?? contractDoc();
   Object.assign(files, extra);
   for (const d of drop) delete files[d];
   return files;
 }
 
 /**
- * 自检：30 条用例，全部 `spawn` 真脚本（`--root` 指向 fixture 树），断言退出码与关键文本。
+ * 自检：全部用例都 `spawn` 真脚本（`--root` 指向 fixture 树），断言退出码与关键文本。
+ * ㊺–㊽ 是第 13 数字点的反证：总数漂移、算式不成立、控制组、结构红（㊼ 是控制组）。
  *
  * 旧版**没有 selftest**：四段 IIFE 用模块级 `process.cwd()` 实扫真仓库，`process.exit(1)`
  * 是唯一的红通道，没人验证它还在；而「数字前缀误配」「模块表只查漏」这两处假绿
@@ -1667,6 +1817,8 @@ export function selftest() {
       "测试数字在门槛内（容差 5%",
       // ⑦：12 个数字点各带一条复核命令（`__pycache__/*.pyc` 与 async def 不计数）
       "复核命令与数字一一对应：12 个数字点各带一条可执行命令",
+      // 第 13 数字点：contract-and-selftest.md 的总数 + 组成算式
+      "selftest 总数自述一致：6 个",
     ],
     absent: ["✖"],
   });
@@ -2270,6 +2422,54 @@ export function selftest() {
     if (KNOWN_GAPS.length === 0) throw new Error("登记表不应为空（否则这条机制从没被真实数据验证过）");
   });
 
+  // ── 第 13 数字点（contract-and-selftest.md）的反证（㊺–㊽）─────────────────
+  // 两类漂移各自**隔离**验证：㊺ 让文档内部自洽但总数过期（只该【总数】红），
+  // ㊻ 让总数正确但算式不成立（只该【算式】红），㊼ 是控制组（证明不是恒红），
+  // ㊽ 是结构红（算式被删掉 ≠ 数字没问题）。
+  subprocess(
+    "㊺ 【第 13 数字点·反证·总数】文档写 5（算式内部自洽）、现场 6 ⇒ 红并点名两值",
+    atlasTree({ contract: contractDoc({ total: 5, sums: ["2 + 2 + 1 = 5"] }) }),
+    {
+      code: 1,
+      contains: ["selftest 总数自述与实际不符", "写「5」", "=「6」"],
+      absent: ["selftest 总数自述一致", "组成算式不自洽"],
+    },
+  );
+
+  subprocess(
+    "㊻ 【第 13 数字点·反证·算式】总数对（6）但 2 + 3 + 1 = 7 ⇒ 红（和 ≠ 总数）",
+    atlasTree({ contract: contractDoc({ total: 6, sums: ["2 + 3 + 1 = 7"] }) }),
+    {
+      code: 1,
+      contains: [
+        "selftest 组成算式不自洽",
+        "左边 2 + 3 + 1 = 6 ≠ 右边 7",
+        "右边 7 ≠ 标题总数 6",
+      ],
+      absent: ["selftest 总数自述与实际不符", "selftest 总数自述一致"],
+    },
+  );
+
+  subprocess(
+    "㊼ 【第 13 数字点·控制组】总数 6 + 算式 2 + 3 + 1 = 6 ⇒ 绿（证明 ㊺/㊻ 不是恒红）",
+    atlasTree(),
+    {
+      code: 0,
+      contains: ["selftest 总数自述一致：6 个", "2 + 3 + 1 = 6 左右相等且等于总数"],
+      absent: ["✖"],
+    },
+  );
+
+  subprocess(
+    "㊽ 【第 13 数字点·结构红】组成算式被整段删掉 ⇒ 红（不是「总数对就绿」）",
+    atlasTree({ contract: contractDoc({ sums: [] }) }),
+    {
+      code: 1,
+      contains: ["解析不到任何「a + b + c = <总数>」组成算式", "结构红"],
+      absent: ["selftest 总数自述一致"],
+    },
+  );
+
   const failed = reportCases(cases, { title: "check-atlas-counts selftest" });
   if (failed > 0) process.exit(1);
 }
@@ -2344,6 +2544,10 @@ if (isMain) {
       console.log(
         "     若你是因【方向层】（文档值 > 现场值 = 假设性膨胀）才跑它，请先确认**现场值本身没漂**" +
           "（测量命令的语义漂移不会被本守卫发现，见 knownGap atlas-count-commands-not-self-verified）。",
+      );
+      console.log(
+        "  ℹ️ 第 13 数字点（docs/atlas/07-testing/contract-and-selftest.md 的 selftest 总数 + 组成算式）" +
+          "为**人工维护**：组成项靠人工分类，机器推不出来，本命令不覆盖——守卫只红不自改。",
       );
       process.exit(0);
     }

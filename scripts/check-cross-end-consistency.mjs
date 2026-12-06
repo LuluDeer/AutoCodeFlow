@@ -31,12 +31,50 @@ const HERE = fileURLToPath(import.meta.url);
 export const REPO_ROOT = resolve(dirname(HERE), "..");
 export const CONTRACT_REL = "packages/executor-protocol/protocol.json";
 
+/** 形态解析规则类：按内嵌 IPv4 判定（与 check-posture-matrix-tables 同构）。 */
+const FORM_RULES = new Set(["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"]);
+
+/** IPv6 展开成 8 个 16 位整数（支持双冒号压缩写法与内嵌点分十进制）。 */
+function expandIpv6(a) {
+  const parts = String(a).toLowerCase().split(":");
+  const ipIdx = parts.findIndex((x) => x.includes("."));
+  if (ipIdx >= 0) {
+    const oct = parts[ipIdx].split(".").map(Number);
+    if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    parts[ipIdx] = `${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
+    return expandIpv6(parts.join(":"));
+  }
+  const [head, tail] = String(a).split("::"); // allowed-literal: IPv6 压缩分隔符，非契约地址
+  const hs = head ? head.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  const ts = tail ? tail.split(":").filter(Boolean).map((x) => parseInt(x, 16)) : [];
+  if ([...hs, ...ts].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  const fill = 8 - hs.length - ts.length;
+  if (fill < 0) return null;
+  return [...hs, ...Array(fill).fill(0), ...ts];
+}
+
+/** 从形态地址还原内嵌 IPv4 点分十进制。 */
+function embeddedIpv4(addr, cat) {
+  if (cat === "ipv4Mapped" && String(addr).includes(".")) {
+    return String(addr).replace(/^::ffff:/i, "");
+  }
+  const g = expandIpv6(addr);
+  if (!g) return null;
+  const hex = (hi, lo) => `${g[hi] >> 8}.${g[hi] & 0xff}.${g[lo] >> 8}.${g[lo] & 0xff}`;
+  if (cat === "ipv4Compatible" && g.slice(0, 6).every((n) => n === 0)) return hex(6, 7);
+  if (cat === "nat64" && g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((n) => n === 0)) return hex(6, 7);
+  if (cat === "sixtofour" && g[0] === 0x2002) return hex(1, 2);
+  if (cat === "ipv4Mapped" && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) return hex(6, 7);
+  return null;
+}
+
 /** 契约期望（全部来自契约字段）。 */
 export function expectedFor(addr, cat, catMap, on) {
-  if (cat !== "ipv4Mapped") return on && catMap[cat]?.allowedUnderPrivateNetwork === true;
-  const embedded = addr.replace(/^::ffff:/i, "");
+  if (!FORM_RULES.has(cat)) return on && catMap[cat]?.allowedUnderPrivateNetwork === true;
+  const embedded = embeddedIpv4(addr, cat);
+  if (!embedded) return true;
   for (const [k, v] of Object.entries(catMap)) {
-    if (k === "ipv4Mapped") continue;
+    if (FORM_RULES.has(k)) continue;
     if ((v.examples ?? []).some((e) => String(e) === embedded)) {
       return on && v.allowedUnderPrivateNetwork === true;
     }

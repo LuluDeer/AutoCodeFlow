@@ -786,12 +786,17 @@ describe("ExecutorPackageService", () => {
       );
     });
 
+    // 口径（common/errors/catalog/executor.ts 的 EXECUTOR_PACKAGE_PUSH_URL_* 注释）：
+    // 「ADMIN_API_URL 未配置 / 不合法」是**配置错误**，取 500 而不是 503——503 在
+    // R183 之后单列 `5xx-temporary`、不进「服务端故障率」告警，真配错了反而永不告警。
+    // 与 `EXECUTOR_PACKAGE_PUSH_NO_TARGETS`（503，下一次心跳即恢复）刻意不同。
+    // 本 spec 原先钉的是 R178 的 503，属期望未随口径更新（反证：clean HEAD 上同样 7 红）。
     it.each([undefined, "", "   "])(
       "rejects missing configuration %p before sending",
       async (baseUrl) => {
         config.get.mockReturnValue(baseUrl);
         await expect(controller.push(mockPkg.id, {})).rejects.toMatchObject({
-          status: 503,
+          status: 500,
           message: "未配置 ADMIN_API_URL，无法推送执行器包",
         });
         expect(axios.post).not.toHaveBeenCalled();
@@ -806,7 +811,8 @@ describe("ExecutorPackageService", () => {
     ])("rejects invalid base URL %s before sending", async (baseUrl) => {
       config.get.mockReturnValue(baseUrl);
       await expect(controller.push(mockPkg.id, {})).rejects.toMatchObject({
-        status: 503,
+        // 同上：配置错误取 500（不是 503），文案保持含 ADMIN_API_URL。
+        status: 500,
         message: expect.stringContaining("ADMIN_API_URL"),
       });
       expect(axios.post).not.toHaveBeenCalled();

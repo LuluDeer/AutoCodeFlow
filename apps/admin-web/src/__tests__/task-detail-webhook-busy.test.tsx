@@ -156,7 +156,10 @@ describe('TaskDetailPage webhook 防重复提交（webhookBusy 互斥）', () =>
       initialGet.resolve({ enabled: false, url: '' });
       await initialGet.promise;
     });
-    expect(screen.getByText('已启用')).toBeTruthy();
+    // 2026-12-04：页头状态也统一成「已启用」（原「运行中」）后，页面上会出现
+    // 两处「已启用」（页头 Badge + webhook Tag）。这里只断言 webhook 状态 Tag。
+    const enabledTags = () => screen.getAllByText('已启用').filter((el) => el.classList.contains('ant-tag'));
+    expect(enabledTags().length).toBe(1);
     expect(rotateButton().disabled).toBe(true);
 
     // 写后发起的刷新 GET 落定：状态仍为 enabled，互斥解除
@@ -165,7 +168,7 @@ describe('TaskDetailPage webhook 防重复提交（webhookBusy 互斥）', () =>
       await refreshGet.promise;
     });
     await waitFor(() => expect(rotateButton().disabled).toBe(false));
-    expect(screen.getByText('已启用')).toBeTruthy();
+    expect(enabledTags().length).toBe(1);
     expect(screen.queryByText('Webhook 状态读取失败')).toBeNull();
     expect(tasksApi.webhookStatus).toHaveBeenCalledTimes(2);
     expect(tasksApi.webhookEnable).toHaveBeenCalledTimes(1);

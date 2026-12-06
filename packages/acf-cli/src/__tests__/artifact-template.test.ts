@@ -42,12 +42,18 @@ vi.mock('chalk', () => ({
 // fs/promises 的 writeFile。写盘载荷仍需断言：捕获进可变状态。
 const writeFileState = vi.hoisted(() => ({
   calls: [] as Array<{ dest: string; data: Buffer }>,
+  failNext: null as Error | null,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
     writeFile: async (dest: string, data: Uint8Array | string) => {
+      if (writeFileState.failNext) {
+        const err = writeFileState.failNext;
+        writeFileState.failNext = null;
+        throw err;
+      }
       writeFileState.calls.push({
         dest: String(dest),
         data: Buffer.from(typeof data === 'string' ? data : data),
@@ -89,6 +95,7 @@ beforeEach(() => {
   mockedGetRaw.mockReset();
   mockedPost.mockReset();
   writeFileState.calls.length = 0;
+  writeFileState.failNext = null;
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
@@ -112,7 +119,7 @@ describe('acf artifact', () => {
       '--json',
     ]);
     expect(mockedGet).toHaveBeenCalledWith('/artifacts', {
-      page: '1',
+      page: 1,
       pageSize: 20,
       taskId: 'task-1',
       applicationId: undefined,
@@ -175,6 +182,40 @@ describe('acf artifact', () => {
       writeFileState.calls.length = 0;
     }
   });
+
+  // R-AUDIT-CLI 报告项 C：本地写盘失败此前走 emitError 的 generic 分支
+  //（exit 1），与同类 `task export -o` 的 UsageError（exit 2）不一致。
+  // 本地文件层错误不是「服务端拒绝」，退出码必须能区分。
+  it('download 本地写失败 → 用法错误码 2（与 task export -o 对齐），不是 1', async () => {
+    mockedGetRaw.mockResolvedValue({ data: new Uint8Array([1]), headers: {} });
+    writeFileState.failNext = new Error('EACCES: permission denied');
+    const stderr: string[] = [];
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(((...args: unknown[]) => {
+      stderr.push(args.map((x) => String(x)).join(' '));
+    }) as never);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    try {
+      await expect(
+        run('artifact', artifactCommand, [
+          'download',
+          'exec-1',
+          'report.csv',
+          '-o',
+          '/tmp/report.csv',
+        ]),
+      ).rejects.toThrow(/process\.exit\(2\)/);
+      expect(stderr.join('')).toContain('Cannot write artifact file');
+      // 下载请求本身已经发出（服务端成功、本地落盘失败），不是「请求没发」。
+      expect(mockedGetRaw).toHaveBeenCalledWith(
+        '/tasks/executions/exec-1/artifacts/report.csv',
+      );
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
 });
 
 describe('acf template', () => {
@@ -199,5 +240,28 @@ describe('acf template', () => {
       params: { KEY: 'v' },
       name: 'nightly',
     });
+  });
+
+  // R-AUDIT-CLI：parseJsonObject 抛的是 UsageError（本地用法错误，码 2），
+  // 但它此前在 action 的 try/catch 之外，逃到 index.ts 的兜底 catch 后
+  // 被当作 generic Error 以码 1 退出。本用例是修复的反证：必须码 2、不发请求。
+  it('use --body 坏 JSON → 用法错误码 2（不是 1），请求不发出', async () => {
+    const stderr: string[] = [];
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(((...args: unknown[]) => {
+      stderr.push(args.map((x) => String(x)).join(' '));
+    }) as never);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    try {
+      await expect(
+        run('template', templateCommand, ['use', 'tpl-1', '--name', 'nightly', '--body', '{bad}']),
+      ).rejects.toThrow(/process\.exit\(2\)/);
+      expect(stderr.join('')).toContain('Invalid --body JSON');
+      expect(mockedPost).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 });

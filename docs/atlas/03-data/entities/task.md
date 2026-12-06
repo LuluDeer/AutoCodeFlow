@@ -80,7 +80,7 @@
 
 ## 关系
 
-- **被引用**：[task_executions](task-execution.md).`taskId` → `tasks.id`，DB 实际约束为 FK `FK_task_executions_taskId` **ON DELETE CASCADE**（迁移 `1717473142679`，注意实体装饰器写的是 `SET NULL`，以迁移为准）；[task_versions](task-version.md).`taskId` 仅字符串引用（无 FK）。
+- **被引用**：[task_executions](task-execution.md).`taskId` → `tasks.id`，DB 实际约束为 FK `FK_task_executions_taskId` **ON DELETE CASCADE**（迁移 `1717473142679`；实体装饰器已对齐为 CASCADE，2026-12-06 真库核对 `confdeltype='c'`）；[task_versions](task-version.md).`taskId` 仅字符串引用（无 FK）。
 - **引用**：`projects`（FK SET NULL）、`applications`（`@ManyToOne` SET NULL，字符串引用避免循环导入）。
 
 ## 生命周期与写入方

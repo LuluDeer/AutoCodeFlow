@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import pkg from '../package.json';
 import { logger } from './logger';
@@ -74,6 +75,22 @@ function envFloat(name: string, fallback: number): number {
   if (raw === '') return fallback;
   const v = Number(raw);
   return Number.isFinite(v) ? v : fallback;
+}
+
+/** ENV-BOOL：布尔 env 的统一口径（对齐 executor-python 的 pydantic `bool`）。
+ *  背景：同一份 `.env` 写 `EXECUTOR_PULL_MODE=TRUE` 时，python 侧（pydantic）
+ *  开 pull、node 侧（`=== 'true'`）仍是 push——同一开关跨端行为分叉。
+ *  口径：大小写不敏感，兼容 pydantic 全套真值 `true/1/yes/on/t/y`；
+ *  假值 `false/0/no/off/f/n`；空串/未设置/未识别值回落 fallback（保守，
+ *  不因拼写错误擅自把开关拨到与默认相反的一侧）。
+ *  注意 pydantic 对 surrounding 空格会 ValidationError；这里 trim 是宽松超集
+ *  （运维多写空格不会让 node 静默落回 push），不属于跨端方向性漂移。 */
+function envBool(name: string, fallback = false): boolean {
+  const raw = (process.env[name] ?? '').trim().toLowerCase();
+  if (raw === '') return fallback;
+  if (['true', '1', 'yes', 'on', 't', 'y'].includes(raw)) return true;
+  if (['false', '0', 'no', 'off', 'f', 'n'].includes(raw)) return false;
+  return fallback;
 }
 
 /** 2026-10-24 安全审计轮收口：正整数 env 解析——NaN/0/负数一律回落默认。
@@ -486,7 +503,7 @@ export const config = {
   // ARCH-32（ADR-015）: pull 派发模式——true 时执行器不依赖入站可达（NAT 内
   // 部署），改经 POST /executors/pull 长轮询取件；register 自报 dispatchMode
   // 'pull'，admin 侧据此走队列传输分支。默认 false = push 行为逐字节不变。
-  pullMode: process.env.EXECUTOR_PULL_MODE === 'true',
+  pullMode: envBool('EXECUTOR_PULL_MODE'),
   // ---------------------------------------------------------------------
   // 2026-12-03（第十一轮①，PULL-CADENCE）：pull 取件节拍（对齐 executor-python
   // scheduler.py 的 `_PULL_ERROR_BACKOFF_* / _PULL_EMPTY_BACKOFF_*`）。
@@ -543,9 +560,13 @@ export const config = {
   // （SandboxUnavailable），绝不静默降级为直跑。
   taskSandbox: (process.env.TASK_SANDBOX || '').trim().toLowerCase(),
   // 内存看门狗采样间隔（毫秒，默认 2000）。测试/调试可调小。
-  taskMemoryWatchdogIntervalMs: parseInt(
-    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000',
-    10,
+  // 与 executor-python config.py 同源：钳到 >= 100ms（MIN_INTERVAL_MS），
+  // 防止 TASK_MEMORY_WATCHDOG_INTERVAL_MS=0/NaN/负数退化成 1ms 忙轮询、饿死任务 IO。
+  taskMemoryWatchdogIntervalMs: Math.max(
+    100,
+    Number.isFinite(parseInt(process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000', 10))
+      ? parseInt(process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000', 10)
+      : 2000,
   ),
   // ---------------------------------------------------------------------
   // L-3：任务子进程 POSIX 硬资源上限（对齐 executor-python sandbox.py 的
@@ -581,6 +602,95 @@ export const config = {
     return raw;
   },
 };
+
+/**
+ * P2-D（本轮审计）：WORK_DIR 的属主/权限启动校验。
+ *
+ * 缺口：默认 `WORK_DIR=/tmp/autocodeflow/tasks` 落在共享 /tmp 下，旧实现
+ * 首次 `mkdirSync` 前不做任何检查——同机其他用户可以先预置同名目录（或
+ * 软链）并保留写权限，随后执行器把自己的任务目录建在对方可写/可替换的
+ * 目录里，跨用户即可预置 `glue_script.*` / `.tmp` 等落点（与 P2-C 的
+ * symlink 写穿是同一条攻击链的两端）。
+ *
+ * 口径（最小、不阻断合法既有目录）：
+ *   - 目录不存在 → 以 0700 创建；
+ *   - 末级路径是 symlink → 拒绝（与 execute.ts `validateExecutionWorkDir`
+ *     既有的「基础工作目录不能是符号链接」同口径，避免两处一收一放）；
+ *   - 存在但不是目录 → 拒绝；
+ *   - POSIX：owner 必须是当前 euid；组/其他位非 0 → chmod 0700 修正并 warn
+ *     （修正失败则拒绝，不能带着其他用户可写的目录继续跑）；
+ *   - Windows：跳过 owner/mode（NTFS 不暴露 POSIX 语义），只做存在性/类型
+ *     与 symlink/junction 检查。
+ *
+ * 幂等缓存：按 `path.resolve` 后的路径缓存成功结果，每进程/每个 WORK_DIR
+ * 只 stat 一次；`/config/reload` 热切换 WORK_DIR 后下一次调用校验新路径。
+ * 失败不缓存——修复目录后下一次调用可重试。
+ */
+const validatedWorkDirs = new Set<string>();
+
+export function ensureWorkDirSafe(workDir: string = config.workDir): string {
+  const resolved = path.resolve(workDir);
+  if (validatedWorkDirs.has(resolved)) return resolved;
+
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(resolved);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw new Error(
+        `WORK_DIR 无法访问：${resolved}（${err instanceof Error ? err.message : String(err)}）`,
+      );
+    }
+    try {
+      fs.mkdirSync(resolved, { recursive: true, mode: 0o700 });
+    } catch (mkdirErr) {
+      throw new Error(
+        `WORK_DIR 创建失败：${resolved}（${mkdirErr instanceof Error ? mkdirErr.message : String(mkdirErr)}）`,
+      );
+    }
+    stats = fs.lstatSync(resolved);
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `WORK_DIR 不能是符号链接（拒绝跟随到工作目录外）：${resolved}`,
+    );
+  }
+  if (typeof stats.isDirectory === 'function' && !stats.isDirectory()) {
+    throw new Error(`WORK_DIR 不是目录：${resolved}`);
+  }
+
+  if (process.platform !== 'win32') {
+    const euid = typeof process.geteuid === 'function' ? process.geteuid() : undefined;
+    if (
+      typeof euid === 'number' &&
+      typeof stats.uid === 'number' &&
+      stats.uid !== euid
+    ) {
+      throw new Error(
+        `WORK_DIR 属主不安全：${resolved} 的 uid=${stats.uid}，执行器 uid=${euid}；` +
+          '请改为执行器用户所有（其他用户所有的目录可被预置/替换任务落点）',
+      );
+    }
+    const mode = stats.mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      logger.warn(
+        `[WORK_DIR] ${resolved} 权限 ${mode.toString(8)} 对组/其他用户开放，` +
+          '正在收紧为 700（P2-D）',
+      );
+      try {
+        fs.chmodSync(resolved, 0o700);
+      } catch (chmodErr) {
+        throw new Error(
+          `WORK_DIR 权限过宽且无法收紧：${resolved}（${chmodErr instanceof Error ? chmodErr.message : String(chmodErr)}）`,
+        );
+      }
+    }
+  }
+
+  validatedWorkDirs.add(resolved);
+  return resolved;
+}
 
 // EXE-VER-1: 执行器版本上报源（register 与心跳共用，单一定义处）。
 // 升级执行器 = 重新安装 artifact / 重跑 install-cmd，版本随之跟进；

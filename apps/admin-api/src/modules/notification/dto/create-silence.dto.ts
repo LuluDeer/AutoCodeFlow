@@ -77,10 +77,13 @@ export class CreateSilenceDto {
   @ApiPropertyOptional({
     example: 60,
     description:
-      "静默时长（分钟，1..5256000=10 年）；缺省走系统默认 TTL（P3-1 上界）",
+      "静默时长（分钟，1..5256000=10 年）。缺省 = 永不过期（永久静默）：" +
+      "不传时 endTime 落 NULL，规则一直生效直到显式 DELETE；调用方应显式传值",
     minimum: 1,
     maximum: 5256000,
   })
+  // P3（2026-12-07 审计）：缺省不传 ≠ 系统默认 TTL——service.create 会把
+  // durationMinutes/endTime 都落 NULL，即永久静默；需要到期请显式传值。
   @IsOptional()
   @IsNumber()
   @Min(1)

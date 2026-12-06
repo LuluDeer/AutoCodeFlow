@@ -154,7 +154,15 @@ function StreamChip({ status }: { status: MetricsStreamStatus }) {
   const badge = streamStatusBadge(status);
   return (
     <Tooltip title={t('dashboard.stream.tooltip', { status: t(badge.labelKey) })}>
-      <span className="cx-chip dash5-stream-chip" data-testid="metrics-stream-status">
+      <span
+        className="cx-chip dash5-stream-chip"
+        data-testid="metrics-stream-status"
+        // A11Y-ASYNC-02：SSE 断线→重连→恢复是异步状态变化；此前 chip 只是
+        // 一处纯视觉文案，读屏用户听不到「重连中」。role=status + polite
+        // 让状态变化被播报且不打断当前操作（文案本身可见，不新增 locale 键）。
+        role="status"
+        aria-live="polite"
+      >
         <span
           className={`cx-dot${status === 'live' ? ' cx-dot--live' : ''}`}
           style={{ background: badge.color }}

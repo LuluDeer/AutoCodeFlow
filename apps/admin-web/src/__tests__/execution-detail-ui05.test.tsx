@@ -20,6 +20,7 @@ import { artifactsApi } from '../api/artifacts';
 import ExecutionDetailPage from '../pages/ExecutionDetailPage';
 import { failureRunbookAction, RUNBOOK_ACTION_T_KEY } from '../pages/failure-runbook';
 import { buildLogSearchSegments, splitLineByKeyword } from '../utils/log-search';
+import { formatDateTime } from '../utils/timeFormat';
 
 // 隔离 api 层（对齐既有 execution-detail-* 测试先例）。
 vi.mock('../api/tasks', () => ({
@@ -294,5 +295,18 @@ describe('UI-05: 纯函数（failure-runbook / log-search）', () => {
     expect(segs[1].segments.some((s) => s.hit && s.text === 'keyword')).toBe(true);
     // 保真
     expect(segs.map((s) => s.segments.map((p) => p.text).join('')).join('\n')).toBe(logs);
+  });
+});
+
+describe('页头时间格式（2026-12-04 真栈审查）', () => {
+  it('startTime 按界面语言本地化渲染，不出现后端 ISO 原文', async () => {
+    // 修复前：description 直接拼 `${data.startTime}` ⇒ 页头出现
+    // `2026-12-04T14:34:13.845Z`，与下方信息卡的本地时间割裂。
+    const iso = '2026-12-04T14:34:13.845Z';
+    mockExecution({ startTime: iso });
+    renderPage();
+    await screen.findByText(/line-2 with keyword/);
+    expect(document.body.textContent).toContain(formatDateTime(iso));
+    expect(document.body.textContent).not.toContain(iso);
   });
 });

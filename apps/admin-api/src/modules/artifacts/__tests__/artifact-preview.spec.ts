@@ -70,6 +70,29 @@ describe("ArtifactsService.previewArtifact（有界读取）", () => {
     expect(r.truncated).toBe(false);
   });
 
+  /**
+   * 反证：非法 UTF-8 的 `.log`（执行器日志里很常见的二进制污染）此前从尾部
+   * 逐字节 `subarray + toString` 回退找字符边界，256 KiB 实测阻塞事件循环
+   * ~38s（O(n²)），单个预览请求即可打满单线程 API。改成一次解码 + 首个
+   * U+FFFD 截断后，本用例必须在 Jest 默认 5s 内完成。
+   */
+  it("非法 UTF-8 的 256KiB 文本预览为线性截断（旧实现会超时）", async () => {
+    const name = "binary.log";
+    const payload = Buffer.alloc(262_144, 0xff);
+    fs.writeFileSync(path.join(root, execId, name), payload);
+
+    const startedAt = Date.now();
+    const r = await service.previewArtifact(execId, name, payload.length);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(r.kind).toBe("text");
+    // 首个字节就是非法 UTF-8 → 与旧实现一致：content 为空串。
+    expect(r.content).toBe("");
+    expect(r.truncated).toBe(false);
+    // 新实现通常 <10ms；2s 只为覆盖极慢 CI，旧实现 ~38s 必红。
+    expect(elapsedMs).toBeLessThan(2_000);
+  });
+
   it("文件不存在抛 ARTIFACT_NOT_FOUND", async () => {
     await expect(
       service.previewArtifact(execId, "missing.log"),

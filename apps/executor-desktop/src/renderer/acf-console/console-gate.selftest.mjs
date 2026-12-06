@@ -191,4 +191,16 @@ test('④ 配置下拉常用 key 可填充查询框', () => {
   assert.equal(vm.applyConfigKeyPreset('agent.budget.maxSteps', ''), 'agent.budget.maxSteps');
 });
 
+test('⑤ 审批理由 / SOP 执行器 ID 输入框具备 aria-label（不靠 placeholder 当无障碍名）', () => {
+  const adminApproval = render(approvals.default, approvalProps(true));
+  const reasonInput = adminApproval.match(/<input[^>]*placeholder="acfConsole\.approval\.reasonPlaceholder"[^>]*>/)?.[0] ?? '';
+  assert.ok(reasonInput, '审批理由输入框未渲染');
+  assert.match(reasonInput, /aria-label="acfConsole\.approval\.reasonPlaceholder"/, '审批理由输入框缺 aria-label');
+
+  const adminSop = render(sop.default, sopProps(true));
+  const executorInput = adminSop.match(/<input[^>]*data-testid="acfc-sop-executor-id-sop-1"[^>]*>/)?.[0] ?? '';
+  assert.ok(executorInput, 'SOP 执行器 ID 输入框未渲染');
+  assert.match(executorInput, /aria-label="acfConsole\.sop\.executorId"/, 'SOP 执行器 ID 输入框缺 aria-label');
+});
+
 console.log(`console-gate selftest ok (${passed} cases)`);

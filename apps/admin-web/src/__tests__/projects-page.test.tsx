@@ -3,11 +3,11 @@
  * R3 追加：服务端分页（信封 mock）+ URL-SYNC-01（深链初始源/状态回写/默认值不写入）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder）
-import { Modal } from 'antd';
+import { Modal, Form } from 'antd';
 import ProjectsPage from '../pages/ProjectsPage';
 import { projectsApi, type ProjectViewRow } from '../api/projects';
 import { usersApi } from '../api/users';
@@ -65,6 +65,26 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+/**
+ * useIsMobile 的 matchMedia 桩（对齐 ui09-mobile-round3-content 先例）：
+ * mobile 模式只命中 `(max-width: 768px)`，桌面模式全不命中——antd 内部的
+ * 响应式断点查询保持原样，不会因为这里返回 true 而改变组件结构。
+ *
+ * 每个用例开始都由 beforeEach 重置为桌面，避免移动端用例污染后续断言。
+ */
+function stubMatchMedia(isMobile: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: isMobile && q.includes('max-width: 768px'),
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 function makeProject(overrides: Partial<ProjectViewRow> = {}): ProjectViewRow {
   return {
     id: '00000000-0000-0000-0000-000000000001',
@@ -80,16 +100,16 @@ function makeProject(overrides: Partial<ProjectViewRow> = {}): ProjectViewRow {
 /** 后端分页信封（paginate() 形状；list/items 双键是 R-21 遗留）。 */
 function makePage(
   rows: ProjectViewRow[],
-  opts: { total?: number; page?: number; pageSize?: number } = {},
+  opts: { total?: number; page?: number; pageSize?: number; totalPages?: number } = {},
 ) {
-  const { total = rows.length, page = 1, pageSize = 20 } = opts;
+  const { total = rows.length, page = 1, pageSize = 20, totalPages = Math.ceil(total / pageSize) } = opts;
   return {
     list: rows,
     items: rows,
     total,
     page,
     pageSize,
-    totalPages: Math.ceil(total / pageSize),
+    totalPages,
   };
 }
 
@@ -104,6 +124,8 @@ const renderPage = (initialEntry = '/projects') =>
 
 beforeEach(() => {
   authState.user = null;
+  // 默认桌面；移动端用例在 render 前自行 stubMatchMedia(true)。
+  stubMatchMedia(false);
   const rows = [
     makeProject(),
     makeProject({
@@ -392,6 +414,11 @@ describe('ProjectsPage 服务端分页（R3）', () => {
   });
 
   it('深链 ?page=2 以 URL 为初始源（非法深链 ?page=abc 回落默认 1 并洗净 URL）', async () => {
+    // 修链：越界钳制上线后，page=2 必须是**真实存在的页**（total=25 ⇒ 2 页），
+    // 否则会被诚实地钳回第 1 页；本用例只锁「URL 初始源」，故给足页数。
+    vi.mocked(projectsApi.listPaged).mockReset().mockResolvedValue(
+      makePage([makeProject()], { total: 25 }),
+    );
     renderWithRouter('/projects?page=2');
     await screen.findByText('Default');
     await waitFor(() =>
@@ -417,6 +444,10 @@ describe('ProjectsPage 服务端分页（R3）', () => {
   // `project` 是 MainLayout 项目切换器消费的全局上下文（不是本页筛选），首帧
   // 回写就把它清掉会让选择器回落「全部项目」；`keep` 等其它键同理。
   it('URL 回写保留 project 等其它键（函数式更新，不整体替换）', async () => {
+    // 同上：page=2 需要两页数据，否则越界钳制会把 page 从 URL 抹掉。
+    vi.mocked(projectsApi.listPaged).mockReset().mockResolvedValue(
+      makePage([makeProject()], { total: 25 }),
+    );
     const router = renderWithRouter('/projects?project=default&keep=me&page=2');
     expect(await screen.findByText('Default')).toBeTruthy();
     await waitFor(() => {
@@ -451,6 +482,105 @@ describe('ProjectsPage 服务端分页（R3）', () => {
         1, 20, expect.anything(), 'Alpha',
       ),
     );
+  });
+});
+
+// ─── 页码越界（B 组审计 390×844 / 1440）─────────────────────────────────────
+//
+// 真栈缺陷：库里有 1 个项目时打开 `/projects?page=999`，后端如实返回
+// `total=1 / list=[]`；移动端分支只在 `rows.length > 0` 时渲染分页器，空态描述
+// 又只看 `debouncedSearch` ⇒ 显示「暂无项目 / 创建第一个项目」，既否认已有数据，
+// 也没有回退入口。本组钉移动端三态 + 桌面端按 totalPages 的越界钳制。
+describe('ProjectsPage 页码越界（B 组审计 390×844 / 1440）', () => {
+  /** 独立 router：可断言「回到第一页」/自动钳制后的最终 URL。 */
+  function renderProjectsRouter(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/projects', element: <ProjectsPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return router;
+  }
+
+  it('有数据但深链 ?page=999：显示「当前页无数据」+「回到第一页」，不谎报空库', async () => {
+    // 反证口径（在修复前的旧代码上必须红）：
+    //   · 旧代码空态描述只看 debouncedSearch（此处为空）⇒ 固定渲染
+    //     `projects.empty`「暂无项目」+「创建第一个项目」；
+    //   · 分页器只在 rows.length > 0 时渲染 ⇒ 越界页没有任何回退入口。
+    //   故下面「含越界文案 / 不含空库文案 / 点击回第 1 页后出现项目卡」三条
+    //   在旧代码上分别红在第 1、2、3 条（第 3 条连按钮都取不到）。
+    stubMatchMedia(true);
+    authState.user = { id: 1, role: 'admin' };
+    vi.mocked(projectsApi.listPaged).mockReset().mockImplementation(async (p) =>
+      p === 999
+        ? makePage([], { total: 1, page: 999 })
+        : makePage([makeProject()], { total: 1, page: 1 }),
+    );
+    const router = renderProjectsRouter('/projects?page=999');
+
+    expect(await screen.findByText('当前页无数据（共 1 个项目）')).toBeTruthy();
+    expect(screen.queryByText('暂无项目')).toBeNull();
+    expect(screen.queryByText('创建第一个项目')).toBeNull();
+    // 确实是移动端卡片分支（不是桌面表格在兜底）
+    expect(document.querySelector('.ant-table')).toBeNull();
+    expect(projectsApi.listPaged).toHaveBeenLastCalledWith(999, 20, expect.anything());
+
+    fireEvent.click(screen.getByRole('button', { name: '回到第一页' }));
+    await waitFor(() =>
+      expect(projectsApi.listPaged).toHaveBeenLastCalledWith(1, 20, expect.anything()),
+    );
+    expect(await screen.findByText('Default')).toBeTruthy();
+    // 保留 URL-SYNC-01 既有语义：回到默认值即从 URL 删除 page，而不是写 page=1
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('真·空库（total=0）仍显示「暂无项目」+「创建第一个项目」，不误判为越界', async () => {
+    stubMatchMedia(true);
+    authState.user = { id: 1, role: 'admin' };
+    vi.mocked(projectsApi.listPaged).mockReset().mockResolvedValue(makePage([], { total: 0 }));
+
+    renderProjectsRouter('/projects');
+
+    expect(await screen.findByText('暂无项目')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /创建第一个项目/ })).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+  });
+
+  it('搜索无结果优先走 search.emptyResult，不误判为越界', async () => {
+    stubMatchMedia(true);
+    vi.mocked(projectsApi.listPaged).mockReset().mockResolvedValue(makePage([], { total: 0 }));
+
+    renderProjectsRouter('/projects?q=不存在');
+
+    expect(await screen.findByText('没有匹配该关键字的项目')).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
+  });
+
+  it('桌面端 1440：?page=999 数据到达后按 totalPages 钳制到末页，最终显示项目行', async () => {
+    // 反证口径（旧代码必红）：antd 分页器把越界 current 视觉夹到第 1 页但不触发
+    // onChange ⇒ 页面停在 page=999；表格空体 +「暂无项目」+ 页脚「共 1 个项目」
+    // 同屏矛盾，Default 行永远不出现。本用例断言最终 listPaged 回到第 1 页
+    // 且项目行可见；旧代码没有钳制 effect，这两条都会红。
+    stubMatchMedia(false);
+    vi.mocked(projectsApi.listPaged).mockReset().mockImplementation(async (p) =>
+      p === 999
+        ? makePage([], { total: 1, page: 999, totalPages: 1 })
+        : makePage([makeProject()], { total: 1, page: 1, totalPages: 1 }),
+    );
+    const router = renderProjectsRouter('/projects?page=999');
+
+    expect(await screen.findByText('Default')).toBeTruthy();
+    await waitFor(() =>
+      expect(projectsApi.listPaged).toHaveBeenLastCalledWith(1, 20, expect.anything()),
+    );
+    expect(screen.queryByText('暂无项目')).toBeNull();
+    // URL 同步 hook 既有行为：回到默认页即删除 page 参数
+    await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 });
 
@@ -638,6 +768,88 @@ describe('ProjectsPage 项目增删改（PROJECT-CRUD-01）', () => {
     }
     for (const btn of (await screen.findAllByRole('button', { name: /删除/ })) as HTMLButtonElement[]) {
       expect(btn.disabled).toBe(true);
+    }
+  });
+});
+
+// ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
+describe('ProjectsPage page 深链上限（后端 @Max(10000)）', () => {
+  const pagesOfCalls = () =>
+    vi.mocked(projectsApi.listPaged).mock.calls.map((call) => call[0] as number);
+
+  it('?page=99999 → 首帧 listPaged page=10000，全程无 >10000 请求', async () => {
+    // 反证口径（旧代码必红）：旧初始 state 只有 `Number.isInteger(p) && p > 0`
+    // 校验，?page=99999 原样进 projectsApi.listPaged → 真栈后端 400。
+    renderPage('/projects?page=99999');
+
+    await waitFor(() => expect(pagesOfCalls().length).toBeGreaterThan(0));
+    // 等桌面端 totalPages 钳制 effect 与可能的二次请求落定。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pagesOfCalls()[0]).toBe(10000);
+    expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：`saving` 要到
+ * `validateFields().then` 里才置位 ⇒ 校验在途连点会各建一个项目（真机即
+ * 重复行 + 唯一名冲突）。挂起 validateFields 模拟同一帧双击：无同步 ref 锁时
+ * 两次点击都会进入 handleSubmit，有锁时只有第一次进入。控制组：首次 create
+ * 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。
+ * toast 用 findAllByText，规避跨用例残留的 antd 通知串扰。
+ */
+describe('ProjectsPage 新建项目提交幂等（FORM-IDEM 反证）', () => {
+  const modalOkBtn = (): HTMLButtonElement =>
+    Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次保存只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    authState.user = { id: 1, role: 'admin' };
+    vi.mocked(projectsApi.create).mockRejectedValueOnce(new Error('首次创建失败'));
+    vi.mocked(projectsApi.create).mockResolvedValue({} as never);
+    try {
+      renderPage();
+      await screen.findByText('Default');
+      fireEvent.click(screen.getByRole('button', { name: /新建项目/ }));
+      expect(await screen.findByText('新建项目', { selector: '.ant-modal-title' })).toBeTruthy();
+      fireEvent.change(screen.getByPlaceholderText('例如：数据平台组'), {
+        target: { value: '数据平台组' },
+      });
+      const okBtn = modalOkBtn();
+
+      // 两次点击都落在校验在途窗口：loading={saving} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: '数据平台组' }));
+      await waitFor(() => expect(projectsApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次创建失败')).length).toBeGreaterThan(0);
+
+      // 控制组：首次失败 ⇒ setModalOpen(false) 未执行 ⇒ 同实例再提交证明 finally 解锁
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: '数据平台组' }));
+      await waitFor(() => expect(projectsApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
     }
   });
 });

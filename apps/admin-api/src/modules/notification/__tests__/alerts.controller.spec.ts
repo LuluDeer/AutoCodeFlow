@@ -11,6 +11,7 @@ import {
 } from "@nestjs/common";
 import { AlertsController } from "../alerts.controller";
 import { NotificationService } from "../notification.service";
+import { ALERT_WEBHOOK_MAX_ALERTS } from "../dto/alertmanager-webhook.dto";
 import { Task } from "../../task/entities/task.entity";
 
 const SECRET = "test-alert-webhook-secret";
@@ -445,6 +446,66 @@ describe("AlertsController webhook body validation (F-53, supertest 真实管道
     expect(res.status).toBe(400);
     expect(res.body.errorCode).toBe("VALIDATION_FAILED");
     expect(notificationService.sendAll).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ARRAY-LIMIT 反证：alerts[] 此前只钉形状、不钉条数。1 MiB 请求体可塞进
+   * 数万个极小告警对象（如 {"status":"firing"}），每个都跑一遍
+   * @ValidateNested + 映射层 section 拼接，构成 CPU/内存放大面。
+   * 超限必须 400 VALIDATION_FAILED（detail 点名 alerts），且零外发。
+   */
+  it("alerts 超过上限 → 400 VALIDATION_FAILED，零扇出", async () => {
+    const rawBody = Buffer.from(
+      JSON.stringify({
+        status: "firing",
+        alerts: Array.from({ length: ALERT_WEBHOOK_MAX_ALERTS + 1 }, () => ({
+          status: "firing",
+        })),
+      }),
+    );
+    const timestamp = String(Date.now());
+
+    const res = await request(app.getHttpServer())
+      .post("/alerts/webhook")
+      .set("X-AutoCodeFlow-Timestamp", timestamp)
+      .set("X-Hub-Signature-256", signOf(timestamp, rawBody))
+      .set("Content-Type", "application/json")
+      .send(rawBody.toString("utf8"));
+
+    expect(res.status).toBe(400);
+    expect(res.body.errorCode).toBe("VALIDATION_FAILED");
+    expect(String(res.body.params?.detail)).toContain("alerts");
+    expect(notificationService.sendAll).not.toHaveBeenCalled();
+  });
+
+  /** 边界不误伤：恰好等于上限的合法 group 仍全量映射并扇出一次。 */
+  it("alerts 恰好等于上限 → 201，全部告警进入通知正文", async () => {
+    notificationService.sendAll.mockResolvedValue({ wecom: "sent" });
+    const rawBody = Buffer.from(
+      JSON.stringify({
+        status: "firing",
+        alerts: Array.from({ length: ALERT_WEBHOOK_MAX_ALERTS }, (_, i) => ({
+          status: "firing",
+          labels: { alertname: "BULK", index: String(i) },
+        })),
+      }),
+    );
+    const timestamp = String(Date.now());
+
+    const res = await request(app.getHttpServer())
+      .post("/alerts/webhook")
+      .set("X-AutoCodeFlow-Timestamp", timestamp)
+      .set("X-Hub-Signature-256", signOf(timestamp, rawBody))
+      .set("Content-Type", "application/json")
+      .send(rawBody.toString("utf8"));
+
+    expect(res.status).toBe(201);
+    expect(res.body.ok).toBe(true);
+    expect(notificationService.sendAll).toHaveBeenCalledTimes(1);
+    const arg = notificationService.sendAll.mock.calls[0][0];
+    expect(arg.content.split("### [firing] BULK").length - 1).toBe(
+      ALERT_WEBHOOK_MAX_ALERTS,
+    );
   });
 
   // SEC-R3-4：同一签名在窗内重复到达 → 不再二次全渠道扇出。

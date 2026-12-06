@@ -22,6 +22,7 @@ import {
   checkAdrStructure,
   checkReleaseNotesSections,
   RELEASE_NOTES_SECTIONS,
+  checkDeployOrderDocs,
 } from "./check-docs.mjs";
 import { expectRequiredFixtures } from "../lib/guard-selftest.mjs";
 
@@ -639,6 +640,77 @@ const ADR_REQUIRED_SECTIONS = ["动机", "方案", "影响面", "回滚", "分�
     const errors = checkReleaseNotesSections(dir);
     assert.equal(errors.length > 0, true, "围栏里的假标题被当真 ⇒ 判据有洞");
     assert.match(errors.join("\n"), /自检清单/);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+// ── DOC-DEPLOY-ORDER：部署顺序判据 ──────────────────────────────────────
+{
+  const name = "部署顺序正例：两处文档均迁移先行 ⇒ 绿";
+  try {
+    const dir = fixture({
+      "docs/deployment.md":
+        "### 第 3 步：执行数据库迁移\n```bash\ndocker compose run --rm -T admin-api npm run migration:run:prod\n```\n" +
+        "### 第 4 步：启动所有服务\n```bash\ndocker compose up -d\n```\n",
+      "docs/operations.md":
+        "### 标准升级步骤\n> 约束\n```bash\ndocker compose run --rm -T admin-api npm run migration:run:prod\n" +
+        "docker compose up -d --build admin-api\n```\n" +
+        "### 升级后验证\nx\n" +
+        "### 升级步骤（低峰期执行，预计 10~30 分钟）\n> 约束\n```bash\n" +
+        "docker compose run --rm -T admin-api npm run migration:run:prod\n" +
+        "docker compose up -d --build admin-api\n```\n" +
+        "### 回滚\ny\n",
+    });
+    assert.deepEqual(checkDeployOrderDocs(dir), []);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "部署顺序反例①：deployment.md 先起服务后迁移 ⇒ 红";
+  try {
+    const dir = fixture({
+      "docs/deployment.md":
+        "### 第 3 步：启动所有服务\n```bash\ndocker compose up -d\n```\n" +
+        "### 第 4 步：执行数据库迁移\n```bash\ndocker compose exec admin-api npm run migration:run:prod\n```\n",
+    });
+    const errors = checkDeployOrderDocs(dir);
+    assert.equal(errors.some((e) => e.includes("deployment.md") && e.includes("42703")), true);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "部署顺序反例②：operations.md 两个 runbook 反序 ⇒ 两处各红一次";
+  try {
+    const bad = (heading) =>
+      `${heading}\n\`\`\`bash\ndocker compose up -d --build admin-api\n` +
+      `docker compose exec admin-api npm run migration:run:prod\n\`\`\`\n`;
+    const dir = fixture({
+      "docs/deployment.md": "### 第 3 步：执行数据库迁移\n### 第 4 步：启动所有服务\n",
+      "docs/operations.md":
+        bad("### 标准升级步骤") + bad("### 升级步骤（低峰期执行，预计 10~30 分钟）"),
+    });
+    const errors = checkDeployOrderDocs(dir);
+    assert.equal(errors.filter((e) => e.includes("operations.md")).length, 2);
+    passed += 1;
+  } catch (err) {
+    failures.push([name, err]);
+  }
+}
+
+{
+  const name = "部署顺序反例③：步骤标题消失 ⇒ 定位失败红（不许静默绿）";
+  try {
+    const dir = fixture({ "docs/deployment.md": "没有任何步骤标题\n" });
+    const errors = checkDeployOrderDocs(dir);
+    assert.equal(errors.some((e) => e.includes("定位失败")), true);
     passed += 1;
   } catch (err) {
     failures.push([name, err]);

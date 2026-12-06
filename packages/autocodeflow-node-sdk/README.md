@@ -58,14 +58,18 @@ export default async function main() {
 try {
   await doWork();
 } catch (e) {
-  await ctx.http.post('/api/executions/callback', [
-    {
-      executionId: ctx.executionId,
-      status: 'failed',
-      errorMessage: String(e),
-      failureReason: 'script_error', // timeout / killed / unknown 等
-    },
-  ]);
+  // 旧版执行器不注入回调凭证；不判 enabled 直接 post，disabled client 会把
+  // 原始错误替换成 HttpClientDisabledError（catch 里再抛，任务失败原因失真）。
+  if (ctx.http.enabled) {
+    await ctx.http.post('/api/executions/callback', [
+      {
+        executionId: ctx.executionId,
+        status: 'failed',
+        errorMessage: String(e),
+        failureReason: 'script_error', // timeout / killed / unknown 等
+      },
+    ]);
+  }
   return ctx.failure('work failed');
 }
 ```

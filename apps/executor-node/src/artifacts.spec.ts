@@ -20,6 +20,7 @@ import {
   isRetryableArtifactStatus,
   maskExecutorAddress,
   MAX_ARTIFACT_COUNT,
+  MAX_ARTIFACT_SIZE,
   parseRetryAfterMs,
 } from './artifacts';
 import { executorAddressHeaderFor } from './callback';
@@ -110,6 +111,81 @@ describe('artifacts.collectArtifacts', () => {
       writeArt(tmp, `f${String(i).padStart(3, '0')}.bin`, Buffer.from('z'));
     }
     expect((await collectArtifacts(tmp)).length).toBe(MAX_ARTIFACT_COUNT);
+  });
+
+  // LOG-INJ 反证：文件名来自目录项，POSIX 下可含 \n/\r/\x1b。
+  // 超限分支与 stat 失败分支都必须把它们转义成可见文本。
+  // Windows 文件系统不允许文件名含 \n/\r 等控制字符（create 直接 ENOENT），
+  // 该形态在 win32 上无法构造；净化逻辑由 POSIX CI 与单测覆盖。
+  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：超限文件名不伪造日志行、不残留控制字符', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    try {
+      const evilName = 'big\nFAKE forged warn\r\x1b[2J.bin';
+      const a = artifactsDirFor(tmp);
+      fs.mkdirSync(a, { recursive: true });
+      const p = path.join(a, evilName);
+      fs.writeFileSync(p, '');
+      // 稀疏文件：逻辑大小 > 100MB，但不实际占盘。
+      fs.truncateSync(p, MAX_ARTIFACT_SIZE + 1);
+
+      expect(await collectArtifacts(tmp)).toEqual([]);
+      const msgs = warn.mock.calls.map((c) => String(c[0]));
+      const skipped = msgs.find((m) => m.includes('跳过超限文件'));
+      expect(skipped).toBeDefined();
+      expect(skipped).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(skipped).toContain('big\\nFAKE forged warn\\r\\x1b[2J.bin');
+      expect(msgs.some((m) => m.startsWith('FAKE forged warn'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：stat 失败分支的文件名不伪造日志行、不残留控制字符', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    try {
+      const evilName = 'broken\nFAKE forged\r\x1b[31m.link';
+      const a = artifactsDirFor(tmp);
+      fs.mkdirSync(a, { recursive: true });
+      // 悬空符号链接：readdir 能看到名字，但 stat 抛 ENOENT → 走 catch 分支。
+      fs.symlinkSync(path.join(tmp, 'does-not-exist'), path.join(a, evilName));
+
+      expect(await collectArtifacts(tmp)).toEqual([]);
+      const msgs = warn.mock.calls.map((c) => String(c[0]));
+      const failed = msgs.find((m) => m.includes('处理'));
+      expect(failed).toBeDefined();
+      expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(failed).toContain('broken\\nFAKE forged\\r\\x1b[31m.link');
+      expect(msgs.some((m) => m.startsWith('FAKE forged'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // LOG-INJ 反证（collectArtifacts 的「无法读取」分支）：workDir 与 stat 错误
+  // 文本都可能带控制字符，两者进单行日志前必须转义。
+  it('LOG-INJ 反证：目录读取失败日志不伪造日志行、不残留控制字符', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    const statSpy = jest.spyOn(fs.promises, 'stat').mockRejectedValue(
+      Object.assign(new Error('EACCES: denied\nFAKE-ERR\r\x1b[31m'), {
+        code: 'EACCES',
+      }),
+    );
+    try {
+      const evilWorkDir = path.join(tmp, 'work\nFAKE\r\x1b[2J');
+      expect(await collectArtifacts(evilWorkDir)).toEqual([]);
+      const msgs = warn.mock.calls.map((c) => String(c[0]));
+      const failed = msgs.find((m) => m.includes('无法读取'));
+      expect(failed).toBeDefined();
+      expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      // Windows 的 path.join 用反斜杠；只归一化 artifacts 前的路径分隔符，
+      // 不碰 sanitize 产物里的字面 `\\n`/`\\r`/`\\x1b`（它们是转义后的文本）。
+      expect(String(failed).replace(/\\artifacts/g, '/artifacts')).toContain('work\\nFAKE\\r\\x1b[2J/artifacts');
+      expect(failed).toContain('denied\\nFAKE-ERR\\r\\x1b[31m');
+      expect(msgs.some((m) => m.startsWith('FAKE'))).toBe(false);
+    } finally {
+      statSpy.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
 

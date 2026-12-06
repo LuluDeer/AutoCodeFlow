@@ -47,10 +47,13 @@ import {
   blockedHours,
   loadInbox,
   sortInboxItemsByWaitingSince,
+  truncateFailureReason,
   type InboxItem,
   type InboxSectionKey,
   type InboxSections,
 } from '../api/inbox';
+import { formatIncidentCause, incidentCause, incidentTitleWithTaskName } from '../utils/incident';
+import { isModelRouteBlockedError } from '../utils/model-route-error';
 
 const { Text, Paragraph } = Typography;
 
@@ -99,7 +102,9 @@ const READONLY_SECTIONS: ReadonlySet<InboxSectionKey> = new Set([
  * R280：澄清行的标题是执行器的**原始疑问**，可能是空串（`question` 未记录）——
  * 空标题会被读成「标题渲染坏了」，所以这里显式说「未记录原文」而不是留白。
  */
+/** incident 行标题：uuid → 任务名（见 utils/incident）。 */
 function inboxTitleText(item: InboxItem, t: ReturnType<typeof useTranslation>['t']): string {
+  if (item.section === 'agentFailures') return incidentTitleWithTaskName(item.session, item.title);
   if (item.section === 'sopClarifications' && !item.title.trim()) {
     return t('inbox.sop.noQuestion');
   }
@@ -129,7 +134,27 @@ function inboxSubtitleText(item: InboxItem, t: ReturnType<typeof useTranslation>
   }
   // R279/D4：失败原因**必须一眼可见**。会话没记 errorMessage 时明确说出来——
   // 留白会被读成「没有原因」和「读取失败」中不确切的那一个。
-  if (item.section === 'agentFailures') return item.subtitle ?? t('inbox.failed.noReason');
+  //
+  // 事件触发的 incident 会话（`kind=incident`，`context.aggregated=true`）另当别论：
+  // 它的 `errorMessage` 是「AI 复盘自己为什么没跑」（如模型路由未配置），
+  // 真正要处置的原因在 `context.samples[*].errorMessage`（例如 SSRF 拒绝）。
+  // 直接把会话错误铺在行里，会把「执行被 SSRF 拦了」读成「AI 路由没配」——一条
+  // 数字对、结论错的假事实。这里优先样本原因，会话错误只作「复盘失败」附注。
+  if (item.section === 'agentFailures') {
+    const cause = incidentCause(item.session);
+    if (!cause) return item.subtitle ?? t('inbox.failed.noReason');
+    const base = t('inbox.failed.incidentCause', { message: formatIncidentCause(cause, (address, appName) => (appName
+      ? t('inbox.failed.executorOfflineWithApp', { address, app: appName })
+      : t('inbox.failed.executorOffline', { address }))) });
+    const agentError = item.session?.errorMessage?.trim();
+    if (!agentError) return base;
+    if (isModelRouteBlockedError(agentError)) {
+      return `${base} · ${t('inbox.failed.analysisSkipped')}`;
+    }
+    return `${base} · ${t('inbox.failed.analysisFailed', {
+      message: truncateFailureReason(agentError, 60) ?? agentError.slice(0, 60),
+    })}`;
+  }
   // R280：`SOP 名 · 第 N 轮`。SOP 名读不到（`sopName: null`）⇒ 「（未命名 SOP）」，
   // **绝不退回 uuid**——一串十六进制对运营没有任何信息量，还会被误读成「已定位」。
   if (item.section === 'sopClarifications') {

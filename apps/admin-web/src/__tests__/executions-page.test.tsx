@@ -582,3 +582,68 @@ describe('F-48 越界页文案', () => {
     expect(screen.queryByText(/当前页无数据/)).toBeNull();
   });
 });
+
+// ── P2-1 / P2-3（report-c 真栈审计）：错误态与空态互斥 + pageSize 深链钳制 ──
+describe('ExecutionsPage 加载失败与 pageSize 边界（P2-1 / P2-3）', () => {
+  it('P2-1 桌面：加载失败只显示统一错误块，不渲染空态/引导/底栏分页', async () => {
+    // 反证：旧实现没有 error 门控——同一屏会同时出现「执行记录加载失败」
+    // 与「暂无执行记录 / 前往任务列表」，底栏还渲染 .ant-pagination；本用例必红。
+    mockedTasks.allExecutions.mockRejectedValue(new Error('服务器内部错误'));
+    renderPage();
+
+    expect(await screen.findByText('执行记录加载失败')).toBeTruthy();
+    expect(screen.queryByText('暂无执行记录')).toBeNull();
+    expect(screen.queryByText('前往任务列表')).toBeNull();
+    expect(screen.queryByText('暂无数据')).toBeNull();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+    expect(document.querySelector('.lpx-pager')).toBeNull();
+    // F-44 既有语义保留：错误态左侧不显示「共 0 条」
+    expect(screen.getByTestId('executions-total').textContent).toBe('');
+  });
+
+  it('P2-1 移动端：加载失败不渲染卡片空态与上一页/下一页（旧代码必红）', async () => {
+    // 反证：旧实现 ≤768px 分支在 error 时仍走 executions.length === 0 →
+    // 渲染「暂无执行记录」+「前往任务列表」，底栏 .lpx-pager 也在；本用例必红。
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((q: string) => ({
+      matches: q === '(max-width: 768px)',
+      media: q,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      mockedTasks.allExecutions.mockRejectedValue(new Error('服务器内部错误'));
+      renderPage();
+
+      expect(await screen.findByText('执行记录加载失败')).toBeTruthy();
+      expect(screen.queryByText('暂无执行记录')).toBeNull();
+      expect(screen.queryByText('前往任务列表')).toBeNull();
+      expect(document.querySelector('.lpx-pager')).toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('P2-3 ?pageSize=999：首帧即钳制为 20，不把 999 发给后端（旧代码必红）', async () => {
+    // 反证：旧实现只校验 Number.isInteger(ps) && ps > 0，999 会原样进入首个
+    // 列表请求（真实后端 400「参数校验失败：pageSize must not be greater than
+    // 100」）；本用例断言所有请求的 pageSize 均为 20，旧代码必红。
+    mockedTasks.allExecutions.mockResolvedValue(pageFixture([exec({})]));
+    renderPage('/executions?pageSize=999');
+
+    expect((await screen.findAllByText(/备份\s*任务/)).length).toBeGreaterThanOrEqual(1);
+    await waitFor(() => {
+      expect(mockedTasks.allExecutions).toHaveBeenCalled();
+      const sizes = mockedTasks.allExecutions.mock.calls.map(
+        ([params]) => (params as { pageSize?: number } | undefined)?.pageSize,
+      );
+      expect(sizes.every((size) => size === 20)).toBe(true);
+    });
+    expect(screen.queryByText(/参数校验失败/)).toBeNull();
+    expect(screen.queryByText('执行记录加载失败')).toBeNull();
+  });
+});

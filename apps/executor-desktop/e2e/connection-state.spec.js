@@ -63,9 +63,16 @@ test.describe('中台连接状态真机链路', () => {
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 15_000 });
 
-      // ① 真 IPC 写 adminApiUrl：URL 带 token 查询，验证脱敏只留 protocol+host
-      const adminUrl = `http://127.0.0.1:${stub.port}/api/admin?token=${SECRET_TOKEN}`;
+      // ① 真 IPC 写 adminApiUrl：
+      //   先验证「带 token 查询串的 URL」被语义闸拒绝（P2-2：adminApiUrl 不允许
+      //   query/hash/userinfo，防 token 被写进配置再随请求带出）；
+      //   再用合法 URL 保存，验证面板脱敏只留 protocol+host。
       const curCfg = await win.evaluate(() => window.electronAPI.getConfig());
+      const rejected = await win.evaluate(({ c, url }) => window.electronAPI.saveConfig({
+        ...c, adminApiUrl: url,
+      }), { c: curCfg, url: `http://127.0.0.1:${stub.port}/api/admin?token=${SECRET_TOKEN}` });
+      expect(rejected.ok).toBe(false);
+      const adminUrl = `http://127.0.0.1:${stub.port}/api/admin`;
       const saved = await win.evaluate(({ c, url, token }) => window.electronAPI.saveConfig({
         ...c, adminApiUrl: url, executorToken: token,
       }), { c: curCfg, url: adminUrl, token: SECRET_TOKEN });

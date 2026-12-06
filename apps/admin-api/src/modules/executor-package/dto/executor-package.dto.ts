@@ -17,6 +17,8 @@ import {
 } from "../executor-package.entity";
 import { PaginationDto } from "../../../common/dto/pagination.dto";
 import { ApiProperty, ApiPropertyOptional, PartialType } from "@nestjs/swagger";
+// 写面 C0/Cf 判据只在 application.dto.ts 定义一次，这里直接复用。
+import { IsControlCharFree } from "../../application/dto/application.dto";
 
 export class CreateExecutorPackageDto {
   @ApiProperty({
@@ -24,6 +26,7 @@ export class CreateExecutorPackageDto {
     description: "包名称",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(255)
   name: string;
@@ -33,6 +36,7 @@ export class CreateExecutorPackageDto {
     description: "包版本",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(64)
   version: string;
@@ -50,6 +54,7 @@ export class CreateExecutorPackageDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(128)
   platform?: string;
 
@@ -62,12 +67,14 @@ export class CreateExecutorPackageDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(64)
   checksum?: string;
 
   @ApiPropertyOptional({ description: "包描述" })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   description?: string;
 }
 

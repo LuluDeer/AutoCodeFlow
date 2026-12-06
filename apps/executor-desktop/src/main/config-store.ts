@@ -290,6 +290,35 @@ export const TOKEN_MASK = '******';
 const TOKEN_MASKS = new Set([TOKEN_MASK, '']);
 
 /**
+ * P2-A 同规则（local-agent/provider.ts 的 providerBaseUrlOrigin）：baseUrl 的
+ * origin 归一（scheme + host + port）。`new URL().origin` 自动折叠默认端口并把
+ * host 转小写；路径 / query / fragment 不参与比较。仅接受 http(s)，其余（含
+ * 非法 URL）返回 ''，调用方按「origin 已变化」fail-closed 处理。
+ *
+ * 为什么在 config-store 内联一份而不 import local-agent/provider：config-store
+ * 是 Electron 主进程模块，且 workspace-hub.selftest 会用 require shim 直接加载
+ * 本文件源码；反向 import provider 会给裸 Node selftest 增加运行期依赖（provider
+ * 还牵连 agent/runtime），破坏其隔离面。两份实现的边界由各自 selftest 钉住。
+ */
+function providerBaseUrlOrigin(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+/** 只有两边都能解析且 origin 全等才算同源；任一非法都按 origin 变更处理。 */
+function isSameProviderOrigin(a: unknown, b: unknown): boolean {
+  const left = providerBaseUrlOrigin(a);
+  const right = providerBaseUrlOrigin(b);
+  return left !== '' && left === right;
+}
+
+/**
  * S-2（audit-r4）：严格加密模式的开关。
  * 设 EXECUTOR_REQUIRE_ENCRYPTED_TOKEN=1/true 后，token **不得**以明文落盘：
  * 无 OS keyring（典型 Linux 无桌面/gnome-keyring 未运行）时 save() 跳过 token
@@ -382,6 +411,16 @@ export class ConfigStore {
    * stored as-is (ADR-012 degraded posture, warn once via token-crypto).
    */
   save(config: Partial<AppConfig>): void {
+    // P2（本轮）：provider 白名单先整体校验再写任何键。否则 config:import 的
+    // 标量字段（adminApiUrl 等）已先落盘、直到最后的 setter 才发现 apiKeyEnc
+    // 是明文——用户看到「导入失败」，磁盘却已被部分改写。校验失败时整次 save
+    // 不产生任何写入（provider 列表的原子性至少与本闸覆盖的字段一致）。
+    const nextProviders = Object.prototype.hasOwnProperty.call(config, 'localAgentProviders')
+      ? this.sanitizeLocalAgentProviders(
+          (config.localAgentProviders ?? []) as LocalAgentProviderRecord[],
+          this.getLocalAgentProviders(),
+        )
+      : null;
     for (const [k, v] of Object.entries(config)) {
       if (k === 'executorToken' && typeof v === 'string') {
         if (v === '') {
@@ -416,8 +455,8 @@ export class ConfigStore {
       }
       this.store.set(k as keyof AppConfig, v);
     }
-    if (Object.prototype.hasOwnProperty.call(config, 'localAgentProviders')) {
-      this.setLocalAgentProviders(config.localAgentProviders ?? []);
+    if (nextProviders !== null) {
+      this.store.set('localAgentProviders', nextProviders);
     }
     if (Object.prototype.hasOwnProperty.call(config, 'acfConsoleSession')) {
       const session = config.acfConsoleSession;
@@ -438,11 +477,20 @@ export class ConfigStore {
   }
 
   /**
-   * Raw write for main-process internal fields (autoStart etc.). Secret
-   * writes go through save(), which owns the encrypt/mask branch table —
-   * this method must never receive executorToken material.
+   * Raw write for main-process internal fields (autoStart etc.). Secret /
+   * whitelist keys go through their dedicated writers (save /
+   * setLocalAgentProviders / setAcfConsoleSession); the guard below enforces
+   * that at runtime instead of trusting the caller.
    */
   setRaw<K extends keyof AppConfig>(key: K, value: AppConfig[K]): void {
+    // P2（本轮）：把「凭据/白名单键必须走专用写入方法」从注释升级为运行时闸。
+    // setRaw 是公开泛型入口，若不拦，未来任何调用方都能绕过 setLocalAgentProviders
+    // 的 apiKeyEnc 写入闸或 save() 的 executorToken 加密分支。
+    if (key === 'executorToken' || key === 'localAgentProviders' || key === 'acfConsoleSession') {
+      throw new Error(
+        `${String(key)} 必须经专用写入方法（save / setLocalAgentProviders / setAcfConsoleSession），禁止 setRaw 绕过`,
+      );
+    }
     // electron-store 12（底层 conf 14）收紧了 set 的泛型：value 必须是
     // `Exclude<T[Key], undefined>`。AppConfig 含可选字段（uiLanguage? 等），
     // 于是 `AppConfig[K]` 在 K 未收窄时是含 undefined 的联合，直接传会 TS2769。
@@ -465,41 +513,104 @@ export class ConfigStore {
       .map((p) => ({ ...p }));
   }
 
-  /** L-CORE：本地 provider 白名单写入（逐字段消毒；空/非法条目直接丢弃）。 */
-  setLocalAgentProviders(providers: LocalAgentProviderRecord[]): void {
-    const existing = this.getLocalAgentProviders();
-    const cleaned: LocalAgentProviderRecord[] = (Array.isArray(providers) ? providers : [])
-      .filter((p): p is LocalAgentProviderRecord => !!p && typeof p === 'object')
-      .map((p) => {
-        const id = typeof p.id === 'string' ? p.id.trim().slice(0, 120) : '';
-        const baseUrl = typeof p.baseUrl === 'string' ? p.baseUrl.trim().slice(0, 2_000) : '';
-        const model = typeof p.model === 'string' ? p.model.trim().slice(0, 200) : '';
-        if (!id || !baseUrl || !model) return null;
-        const rec: LocalAgentProviderRecord = {
-          id,
-          label: typeof p.label === 'string' && p.label.trim() ? p.label.trim().slice(0, 120) : id,
-          baseUrl,
-          model,
-          enabled: p.enabled !== false,
-        };
-        // constant-time-exempt: 比较的是掩码哨兵常量而非密钥本身，仅判定「是否保留旧信封」，不涉及秘密值
-        if (p.apiKeyEnc === TOKEN_MASK) {
-          // getAllMasked() 回写：掩码 = 保留旧信封。
-          const prev = existing.find((e) => e.id === id);
-          if (prev?.apiKeyEnc) rec.apiKeyEnc = prev.apiKeyEnc;
-        } else if (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc) {
+  /**
+   * L-CORE/P2：provider 白名单的**唯一映射与写入闸**（setLocalAgentProviders 与
+   * save() 共用；调用方拿不到未经此闸的记录）。
+   *
+   * apiKeyEnc 的接受形态：
+   *   ① 空串 / undefined             —— 清空该 provider 的密钥；
+   *   ② TOKEN_MASK（`******`）        —— 前端掩码回写 = 保留已存信封；
+   *   ③ isValueEncrypted() === true   —— safeStorage 信封，原样透传（不二次加密）。
+   *
+   * 其它非空字符串一律**拒绝**并给可读错误。这里刻意选「拒绝」而不是
+   * 「encryptToken 后静默写入」：config:import 的文件是外部输入，调用方意图
+   * 无法判定；静默加密会把「导入了明文配置」这一事实掩盖掉（用户以为迁移成功，
+   * 实际密钥来源/完整性无从核对）。宁可让导入失败并提示重新输入 API Key。
+   *
+   * ADR-012 兼容例外：本机 safeStorage 不可用且未开
+   * EXECUTOR_REQUIRE_ENCRYPTED_TOKEN 时，local-agent/provider.ts 的
+   * saveLocalProvider 按既有降级姿态会交来明文（无 keyring 的 Linux 离线机器
+   * 必须还能保存 provider）。这里只在「确实无法加密」时保留该明文并 warn；
+   * 一旦加密能力可用，明文仍被拒绝——不把降级当成绕过写入闸的通用后门。
+   *
+   * P2-A 同规则：掩码只允许在同 origin 的 baseUrl 上复用旧密钥；origin
+   * （scheme + host + port）变化时拒绝，避免旧 Bearer key 被发往新 host。
+   */
+  private sanitizeLocalAgentProviders(
+    providers: LocalAgentProviderRecord[],
+    existing: LocalAgentProviderRecord[],
+  ): LocalAgentProviderRecord[] {
+    const cleaned: LocalAgentProviderRecord[] = [];
+    for (const p of Array.isArray(providers) ? providers : []) {
+      if (!p || typeof p !== 'object') continue;
+      const id = typeof p.id === 'string' ? p.id.trim().slice(0, 120) : '';
+      const baseUrl = typeof p.baseUrl === 'string' ? p.baseUrl.trim().slice(0, 2_000) : '';
+      const model = typeof p.model === 'string' ? p.model.trim().slice(0, 200) : '';
+      if (!id || !baseUrl || !model) continue;
+      const rec: LocalAgentProviderRecord = {
+        id,
+        label: typeof p.label === 'string' && p.label.trim() ? p.label.trim().slice(0, 120) : id,
+        baseUrl,
+        model,
+        enabled: p.enabled !== false,
+      };
+      if (p.apiKeyEnc !== undefined && typeof p.apiKeyEnc !== 'string') {
+        throw new Error(
+          `provider「${id}」的 apiKeyEnc 类型非法：只接受 enc:ss: 加密信封、掩码或空值`,
+        );
+      }
+      // constant-time-exempt: 比较的是公开掩码哨兵常量而非密钥本身，仅判定「是否保留旧信封」，不涉及秘密值
+      if (p.apiKeyEnc === TOKEN_MASK) {
+        // getAllMasked() 回写：掩码 = 保留旧信封。
+        const prev = existing.find((e) => e.id === id);
+        if (prev?.apiKeyEnc) {
+          // P2-A 同规则（local-agent/provider.ts 的 saveLocalProvider）：掩码
+          // 表示「沿用旧密钥」，baseUrl 的 origin 一变就绝不能再把旧 Bearer key
+          // 发往新 host。拒绝保存并给可读错误（不静默丢 key，也不迁移 key）。
+          if (!isSameProviderOrigin(prev.baseUrl, baseUrl)) {
+            throw new Error(
+              `provider「${id}」baseUrl 变更后需重新输入 API Key（掩码不能跨 origin 复用旧密钥）`,
+            );
+          }
+          rec.apiKeyEnc = prev.apiKeyEnc;
+        }
+      } else if (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc !== '') {
+        if (isValueEncrypted(p.apiKeyEnc)) {
+          // 已是 enc:ss: 信封：原样透传，绝不二次加密。
+          rec.apiKeyEnc = p.apiKeyEnc;
+        } else {
+          // 疑似明文。先探测本机是否具备加密能力：具备 ⇒ 拒绝（见方法头注的
+          // 「拒绝优先」理由）；不具备且非严格模式 ⇒ ADR-012 降级姿态。
+          const encrypted = encryptToken(p.apiKeyEnc);
+          if (encrypted !== null || isStrictTokenEncryption()) {
+            throw new Error(
+              `provider「${id}」的 apiKeyEnc 必须是 enc:ss: 加密信封或掩码；拒绝明文落盘（请通过 provider 保存流程重新输入 API Key）`,
+            );
+          }
+          log.warn(
+            `[L-CORE] provider ${id} 的 apiKeyEnc 以明文落盘：本机 safeStorage 不可用（ADR-012 降级姿态）`,
+          );
           rec.apiKeyEnc = p.apiKeyEnc;
         }
-        if (Number.isFinite(p.temperature)) {
-          rec.temperature = Math.min(2, Math.max(0, Number(p.temperature)));
-        }
-        if (Number.isFinite(p.maxTokens)) {
-          rec.maxTokens = Math.min(128_000, Math.max(1, Math.floor(Number(p.maxTokens))));
-        }
-        return rec;
-      })
-      .filter((p): p is LocalAgentProviderRecord => p !== null)
-      .slice(0, 50);
+      }
+      if (Number.isFinite(p.temperature)) {
+        rec.temperature = Math.min(2, Math.max(0, Number(p.temperature)));
+      }
+      if (Number.isFinite(p.maxTokens)) {
+        rec.maxTokens = Math.min(128_000, Math.max(1, Math.floor(Number(p.maxTokens))));
+      }
+      cleaned.push(rec);
+    }
+    return cleaned.slice(0, 50);
+  }
+
+  /**
+   * L-CORE：本地 provider 白名单写入（逐字段消毒；空/非法条目直接丢弃；
+   * 明文 apiKeyEnc / 跨 origin 掩码按写入闸抛错，见 sanitizeLocalAgentProviders）。
+   */
+  setLocalAgentProviders(providers: LocalAgentProviderRecord[]): void {
+    const existing = this.getLocalAgentProviders();
+    const cleaned = this.sanitizeLocalAgentProviders(providers, existing);
     this.store.set('localAgentProviders', cleaned);
   }
 

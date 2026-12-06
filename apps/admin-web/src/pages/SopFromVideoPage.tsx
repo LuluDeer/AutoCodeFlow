@@ -231,56 +231,62 @@ export default function SopFromVideoPage() {
     }
   };
 
+  // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一份草稿
+  // （重复 SOP 行 + 会话被重复标记）。同步 ref 在入口判定，外层 try/finally 覆盖
+  // 无 session / 校验失败两条提前 return；loading 语义与错误提示不变。
+  const draftSubmitLockRef = useRef(false);
   const saveDraft = async () => {
-    if (!session) return;
-    /**
-     * R139 / P3-3：`validateFields()` 校验不通过时是 **reject**，必须被消费。
-     *
-     * 旧实现是裸 `await form.validateFields()`：reject 直接逃出本函数 ⇒ 变成
-     * 常驻 `unhandledRejection`（`main.tsx` 的全局兜底会打
-     * `[admin-web][unhandled-rejection]`，线上错误聚合每次校验失败多一条）。
-     * 全仓 `validateFields` 调用点只剩本处未消费（R92 修过设置页 4 处）。
-     *
-     * 处置与全站一致：**校验错误不是请求错误**——不发请求、不走 `showApiError`；
-     * 字段标红是主提示，这里再补一条动作级可见提示（同页 `send()` 对「空输入」
-     * 的处理口径），让用户知道"点了但没保存"而不是以为页面卡了。
-     */
-    let values: {
-      title: string;
-      slug: string;
-      bodyMarkdown: string;
-      frontMatterYaml: string;
-    };
+    if (draftSubmitLockRef.current) return;
+    draftSubmitLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch {
-      message.warning(t('sopFromVideo.draft.invalid'));
-      return;
-    }
-    setSaving(true);
-    setSavedMarkError(null);
-    try {
-      const created = await sopsApi.draft({
-        slug: values.slug,
-        title: values.title,
-        frontMatterYaml: values.frontMatterYaml,
-        bodyMarkdown: values.bodyMarkdown,
-      });
+      if (!session) return;
+      /**
+       * R139 / P3-3：`validateFields()` 校验不通过时是 **reject**，必须被消费。
+       *
+       * 旧实现是裸 `await form.validateFields()`：reject 直接逃出本函数 ⇒ 变成
+       * 常驻 `unhandledRejection`。处置与全站一致：**校验错误不是请求错误**——
+       * 不发请求、不走 `showApiError`；字段标红是主提示，这里再补一条动作级
+       * 可见提示，让用户知道"点了但没保存"，而不是以为页面卡了。
+       */
+      let values: {
+        title: string;
+        slug: string;
+        bodyMarkdown: string;
+        frontMatterYaml: string;
+      };
       try {
-        await aiApi.markSopSessionSaved(session.id);
-      } catch (err: unknown) {
-        // 草稿已创建但会话状态没同步：不能吞掉（否则下次从历史会话进来仍是
-        // 「进行中」，员工会再保存一遍生成重复 SOP）。保留错误态 + 非阻断提示。
-        setSavedMarkError(err);
-        showApiError(err, t('sops.savedMarkFailed'));
-        message.warning(t('sops.savedMarkRetryHint'));
+        values = await form.validateFields();
+      } catch {
+        message.warning(t('sopFromVideo.draft.invalid'));
+        return;
       }
-      message.success(t('sopFromVideo.saved'));
-      navigate(`/sops?sop=${encodeURIComponent(created.id)}`);
-    } catch (err) {
-      showApiError(err);
+      setSaving(true);
+      setSavedMarkError(null);
+      try {
+        const created = await sopsApi.draft({
+          slug: values.slug,
+          title: values.title,
+          frontMatterYaml: values.frontMatterYaml,
+          bodyMarkdown: values.bodyMarkdown,
+        });
+        try {
+          await aiApi.markSopSessionSaved(session.id);
+        } catch (err: unknown) {
+          // 草稿已创建但会话状态没同步：不能吞掉（否则下次从历史会话进来仍是
+          // 「进行中」，员工会再保存一遍生成重复 SOP）。保留错误态 + 非阻断提示。
+          setSavedMarkError(err);
+          showApiError(err, t('sops.savedMarkFailed'));
+          message.warning(t('sops.savedMarkRetryHint'));
+        }
+        message.success(t('sopFromVideo.saved'));
+        navigate(`/sops?sop=${encodeURIComponent(created.id)}`);
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setSaving(false);
+      }
     } finally {
-      setSaving(false);
+      draftSubmitLockRef.current = false;
     }
   };
 

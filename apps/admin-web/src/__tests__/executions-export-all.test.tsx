@@ -25,7 +25,7 @@
  * mock api 模块（而非 axios 拦截器）+ QueryClientProvider + antd 浏览器 API shim。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ExecutionsPage from '../pages/ExecutionsPage';
@@ -329,5 +329,40 @@ describe('「导出当前页」回归：语义未被本轮改动', () => {
       else (URL as unknown as Record<string, unknown>).revokeObjectURL = origRevoke;
       successSpy.mockRestore();
     }
+  });
+});
+
+// A11Y-ASYNC-04：全量导出是几十秒级的在途状态，message.loading toast 会被
+// 后续提示冲掉。反证：① 状态变化 ⇒ role=status 文字更新（与 toast 同源）；
+// ② 同态重渲染不重播；③ 结束清空；按钮暴露 aria-busy。
+describe('「导出全部」读屏播报', () => {
+  it('在途播报「正在下载…」+ aria-busy；同态不刷屏；结束清空', async () => {
+    let resolveExport: () => void = () => {};
+    mockedTasks.exportExecutions.mockReturnValue(
+      new Promise<void>((resolve) => { resolveExport = resolve; }),
+    );
+    renderPage();
+    await screen.findByText('成功');
+
+    const live = screen.getByTestId('execs-export-all-announcement');
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    expect(live.textContent).toBe('');
+
+    fireEvent.click(findBtn(document.body, '导出全部')!);
+    await waitFor(() => expect(live.textContent).toContain('正在下载'));
+    const btn = findBtn(document.body, '导出全部')!;
+    expect(btn.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelectorAll('[data-testid="execs-export-all-announcement"]').length).toBe(1);
+    const announcedNode = live.firstChild;
+
+    // 同态重渲染（点「刷新」触发一次无害的状态提交）：播报文本节点不得改写。
+    fireEvent.click(findBtn(document.body, '刷新')!);
+    await waitFor(() => expect(live.firstChild).toBe(announcedNode));
+    expect(live.textContent).toContain('正在下载');
+
+    await act(async () => { resolveExport(); });
+    await waitFor(() => expect(live.textContent).toBe(''));
+    expect(findBtn(document.body, '导出全部')!.getAttribute('aria-busy')).toBe('false');
   });
 });

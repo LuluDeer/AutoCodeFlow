@@ -13,6 +13,7 @@ import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit
 import type { AuditLog } from '../../api/audit';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
+import { showApiError } from '../../utils/error';
 
 /**
  * R6：把「动作过滤器」拆成两种语义。
@@ -248,6 +249,20 @@ function resourceIdHref(
   return null;
 }
 
+/**
+ * R5：审计主查询失败时，空态与分页必须由同一个 `error` 门控关掉。
+ *
+ * 修复前移动端 `rows.length === 0` 分支与桌面 `locale.emptyText` 都没有
+ * `error` 门控，`tablePagination` / 自绘 pager 也未关闭——错误块下面会同时
+ * 出现「暂无审计记录」或「共 0 条 / 上一页 / 下一页」，把请求失败误报成
+ * 「确实没有审计记录」。以下两个模块级纯函数是仅有的三态分流点：
+ * 错误 → 空态 null / 分页 `active:false`。
+ */
+const auditPagerState = (error: unknown, stablePaging: boolean, cursorIndex: number, nextCursor: string | null, isMobile: boolean, page: number, total: number) => error ? { active: false, prevDisabled: true, nextDisabled: true } : stablePaging ? { active: true, prevDisabled: cursorIndex === 0, nextDisabled: nextCursor === null } : { active: isMobile, prevDisabled: page <= 1, nextDisabled: page * AUDIT_PAGE_SIZE >= total };
+
+/** R5：错误态返回 null（antd 显式 null 才能屏掉默认「暂无数据」），移动端与桌面共用。 */
+const auditEmptyNode = (error: unknown, isLoading: boolean, emptyText: string) => error ? null : isLoading ? <PageSkeleton variant="table" rows={3} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />;
+
 export default function AuditLogPage() {
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
@@ -395,9 +410,8 @@ export default function AuditLogPage() {
   const rows = data?.data ?? [];
   const total = data?.total ?? 0;
   const nextCursor: string | null = stablePaging ? (data?.nextCursor ?? null) : null;
-  const pager = stablePaging
-    ? { active: true, prevDisabled: cursorState.index === 0, nextDisabled: nextCursor === null }
-    : { active: isMobile, prevDisabled: page <= 1, nextDisabled: page * AUDIT_PAGE_SIZE >= total };
+  // R5：错误态不渲染自绘分页器（左侧「共 N 条」随底栏一起消失，0 不是真实计数）。
+  const pager = auditPagerState(error, stablePaging, cursorState.index, nextCursor, isMobile, page, total);
 
   /**
    * 下一页：把刚拿到的游标压栈并前进一格（无游标或到末页时不动）。
@@ -450,7 +464,8 @@ export default function AuditLogPage() {
     resetCursorStack(stablePaging);
   };
 
-  // A-12: 导出 CSV（携带当前已应用的 filters；失败 toast 由 client 拦截器统一弹）
+  // A-12: 导出 CSV（携带当前已应用的 filters）。blob 4xx 在 client 拦截器里只把
+  // 错误文案挂到 reject 值、刻意不弹（MEDIA-TOAST-01），本层必须 showApiError 兜底。
   const [exporting, setExporting] = useState(false);
   const handleExport = async () => {
     setExporting(true);
@@ -460,8 +475,8 @@ export default function AuditLogPage() {
       ) as typeof filters;
       await exportAuditCsv({ ...exportRest, ...splitActionFilter(filters) } as typeof filters);
       message.success(t('audit.export.ok'));
-    } catch {
-      /* client 拦截器已弹错误 toast */
+    } catch (err: unknown) {
+      showApiError(err, t('stateError.requestFailed'));
     } finally {
       setExporting(false);
     }
@@ -496,7 +511,7 @@ export default function AuditLogPage() {
    * "换页大小 + 旧游标"的切片错位；即便如此仍显式重置栈，避免将来加了
    * size changer 时漏掉这条纪律。
    */
-  const tablePagination: false | TablePaginationConfig = stablePaging
+  const tablePagination: false | TablePaginationConfig = stablePaging || error
     ? false
     : {
         current: page,
@@ -757,11 +772,7 @@ export default function AuditLogPage() {
            操作码/UUID 列完全不可读。卡片按首查信息组织：操作+结果 / 操作人·IP /
            资源+资源ID / 时间 / 详情。分页沿用表格的服务端分页（page/pageSize）。 */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {rows.length === 0 ? (
-            isLoading
-              ? <PageSkeleton variant="table" rows={3} />
-              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('audit.empty')} />
-          ) : (
+          {rows.length === 0 ? auditEmptyNode(error, isLoading, t('audit.empty')) : (
             rows.map((r: AuditLog) => {
               const labelKey = ACTION_LABEL_KEYS[r.action];
               const href = resourceIdHref(r.resource, r.resourceId, r.detail);
@@ -822,9 +833,7 @@ export default function AuditLogPage() {
         scroll={{ x: 966 }}
         dataSource={rows}
         locale={{
-          emptyText: isLoading
-            ? <PageSkeleton variant="table" rows={3} />
-            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('audit.empty')} />,
+          emptyText: auditEmptyNode(error, isLoading, t('audit.empty')),
         }}
         // §2.1：两种分页形态**互斥**——这是本页最关键的一处语义切换。
         //

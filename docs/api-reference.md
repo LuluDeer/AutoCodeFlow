@@ -47,6 +47,7 @@
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
 - [常见错误码](#常见错误码)
+  - [「暂时没有可用执行器」= 503（R178 口径统一）](#暂时没有可用执行器-503r178-口径统一)
 - [补充端点（由 openapi.json 生成，勿手改）](#补充端点由-openapijson-生成勿手改)
 
 ---
@@ -1407,6 +1408,14 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | `429` | 请求频率超限（全局限流 60 次/分钟；登录/刷新有独立更严格限流） |
 | `500` | 服务器内部错误（含上传时 `API_BASE_URL` 未配置的 fail-fast） |
 | `503` | **服务暂时不可用、稍后重试**：① SSE 日志流并发超限（单 execution 4 / 全局 64）；② **暂时没有可用执行器**（机队容量暂时耗尽 / 候选机暂时全离线 / 目标机暂时满载）——见下节 |
+
+**配置类错误 = 500（不是 503：配置错误不可通过重试自愈）**
+
+| `errorCode` | HTTP 状态 | 说明 |
+|-------------|-----------|------|
+| `APP_UPLOAD_BASE_URL_NOT_CONFIGURED` | 500 | 上传目标 `API_BASE_URL` 未配置（fail-fast） |
+| `EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED` | 500 | 执行器包推送 URL 未配置 |
+| `EXECUTOR_PACKAGE_PUSH_URL_INVALID` | 500 | 执行器包推送 URL 非法 |
 
 ### 「暂时没有可用执行器」= 503（R178 口径统一）
 
