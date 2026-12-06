@@ -685,7 +685,9 @@ export default function ExecutorListPage() {
           <BatchActionBar
             selected={selectedExecutors}
             isAdmin={isAdmin}
-            onDone={() => setSelectedRowKeys([])}
+            // B-13：部分失败时把选中集收敛为失败台（与任务批量 reportBatch 同
+            // 口径），用户可直接重试失败项；全成功入参 [] ⇒ 清空选择。
+            onDone={(failedIds?: string[]) => setSelectedRowKeys(failedIds ?? [])}
             onTokenSummary={setTokenResult}
           />
         </div>
