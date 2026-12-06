@@ -23,6 +23,7 @@ import {
   TASK_TRIGGER_TYPE,
   TIMEOUT_ACTION,
   TASK_STATUS,
+  RFC_UUID_ID,
   UUID_PATH_ID,
   rejectRedactionSentinel,
   taskParamsWithinLimits,
@@ -192,7 +193,10 @@ const CREATE_TASK_SCHEMA = {
   priority: TASK_PRIORITY.optional().describe(
     "Task priority: 1 (LOW) | 2 (NORMAL) | 3 (HIGH) | 4 (CRITICAL) or uppercase label",
   ),
-  executorId: UUID_PATH_ID.optional().describe(
+  // CreateTaskDto.executorId 是原生 @IsUUID()（create-task.dto.ts:467），
+  // 不是下面 projectId 那种 @IsUuidShape —— v0 / 非标准 variant 形状到后端
+  // 必吃 400，故在 SDK 入站解析层就拒（RFC_UUID_ID）。
+  executorId: RFC_UUID_ID.optional().describe(
     "Pin the task to a specific executor ID (UUID)",
   ),
   executorGroup: z
@@ -321,10 +325,14 @@ export function registerTurnaroundTools(
       executionId: UUID_PATH_ID.optional().describe(
         "Execution ID (UUID). When provided, returns that execution's artifact manifest directly.",
       ),
-      taskId: UUID_PATH_ID.optional().describe(
+      // GET /artifacts 的查询过滤器走 ListArtifactRowsDto，taskId/applicationId
+      // 都是 @IsUUID()（artifact-index.dto.ts:29/38）——v0 / 非标准 variant
+      // 必被后端 400，入站即拒。executionId 走的是无管道的路径参数
+      // （artifacts.controller.ts:265 @Param("execId")），保持 UUID_PATH_ID。
+      taskId: RFC_UUID_ID.optional().describe(
         "Filter artifact index by task ID (UUID)",
       ),
-      applicationId: UUID_PATH_ID.optional().describe(
+      applicationId: RFC_UUID_ID.optional().describe(
         "Filter artifact index by application ID (UUID)",
       ),
       q: textWithin(100)

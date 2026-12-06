@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 import { NotificationChannelConfig } from "./entities/notification-channel-config.entity";
 
 /**
@@ -86,8 +87,9 @@ export class ChannelConfigStore {
     this.enabledFlags.delete(key);
     if (!this.repo) return;
     void this.repo.delete(key).catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e);
       this.logger.warn(
-        `[channel-config] DB delete failed for ${key}: ${e instanceof Error ? e.message : String(e)}`,
+        `[channel-config] DB delete failed for ${sanitizeLogText(key)}: ${sanitizeLogText(msg)}`,
       );
     });
   }

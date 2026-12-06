@@ -29,6 +29,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tasksApi, Task, type BatchItemResult } from '../api/tasks';
 import { useTasksList, invalidateTaskData, usePauseTask, useResumeTask } from '../api/queries';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -81,6 +82,10 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
   return loading && count === 0 && !error;
 }
 
+/**
+ * P2-3（C 组真栈审计）：pageSize 合法域 1..100 与后端 PageQueryDto @Max(100) 对齐。
+ * 解析统一走 utils/pageSize 的 parsePageSize（R25/R26 曾因各页各写一套而漂移）。
+ */
 type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string; color: string }> => ({
   active: { badge: 'success', label: t('taskList.status.active'), color: 'green' },
@@ -94,6 +99,26 @@ const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeS
 // STATUS_CONFIG 的 inactive/failed 是遗留显示映射，塞进下拉会 400；「失败任务」
 // 走同栏「最近执行」的 lastStatus=failed（与实体 status 正交）。
 const TASK_STATUS_FILTER_VALUES = ['active', 'paused'] as const;
+
+/**
+ * URL 枚举参数白名单（深链健壮性）。
+ *
+ * 后端 `ListTasksQueryDto` 对 status / triggerType / lastStatus 挂的是 `@IsEnum`，
+ * 非法值直接 400。此前这三项从 `?status=` / `?trigger=` / `?lastStatus=` 取出后
+ * 原样进请求，一个手改或过期分享链接就能把列表页打成错误态。白名单取**后端枚举
+ * 全值**（不是 UI 下拉子集），保证当前所有能返回 200 的深链语义不变，只挡 400 值。
+ * 用数组 `includes` 而非对象查表，`__proto__` / `constructor` 等原型键天然不命中。
+ */
+const TASK_STATUS_PARAM_VALUES = ['active', 'paused', 'deleted'] as const;
+const TASK_TRIGGER_PARAM_VALUES = ['manual', 'cron', 'fixed_rate', 'api'] as const;
+const LAST_STATUS_PARAM_VALUES = [
+  'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+] as const;
+
+/** 白名单命中才透传，非法/缺失/原型键一律回落 undefined（= 不带该筛选）。 */
+function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | undefined {
+  return typeof raw === 'string' && allowed.includes(raw) ? raw : undefined;
+}
 
 const TRIGGER_LABEL = (t: (k: string) => string): Record<string, string> => ({
   manual: t('taskList.trigger.manual'), cron: t('taskList.trigger.cron'), fixed_rate: t('taskList.trigger.fixed_rate'), dependency: t('taskList.trigger.dependency'),
@@ -173,11 +198,11 @@ export default function TaskListPage() {
   // （与 ExecutionsPage 同一约定：q/status/trigger/page/pageSize）。
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(() => searchParams.get('status') || undefined);
-  const [triggerFilter, setTriggerFilter] = useState<string | undefined>(() => searchParams.get('trigger') || undefined);
+  const [statusFilter, setStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('status'), TASK_STATUS_PARAM_VALUES));
+  const [triggerFilter, setTriggerFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('trigger'), TASK_TRIGGER_PARAM_VALUES));
   // P2-18（生产审查）：最近一次执行结果筛选——值班最常问"哪些任务上次跑挂了"。
   // 后端契约：GET /tasks 新增 lastStatus 查询参数（@IsEnum(ExecutionStatus)）。
-  const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => searchParams.get('lastStatus') || undefined);
+  const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('lastStatus'), LAST_STATUS_PARAM_VALUES));
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const [triggerTarget, setTriggerTarget] = useState<{ id: string; name: string; defaultParams?: Record<string, unknown> } | null>(null);
   const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
@@ -198,14 +223,9 @@ export default function TaskListPage() {
   // 保存筛选视图（快照当前筛选 / 分页口径；会话内激活态不持久化）
   const taskViews = useSavedViews<TaskListViewFilters>('autoflow-tasklist-views:v1', isTaskListViewFilters);
 
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 ? ps : 20;
-  });
+  // page 与 pageSize 同口径：深链、URL→state、视图回填、请求边界都过唯一闸门。
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
+  const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
 
   // 搜索防抖：输入框即时回显 search，列表查询跟随 debounced 值，避免每击键发请求
   const debouncedSearch = useDebounce(search);
@@ -289,19 +309,21 @@ export default function TaskListPage() {
     },
     {
       page: 1,
-      pageSize: 20,
+      pageSize: DEFAULT_PAGE_SIZE,
       status: undefined,
       q: '',
       trigger: undefined,
       lastStatus: undefined,
     },
     {
-      page: (v) => { setPage(v); resetCursorStack(stablePaging); },
-      pageSize: (v) => { setPageSize(v); resetCursorStack(stablePaging); },
-      status: (v) => { setStatusFilter(v); resetCursorStack(stablePaging); },
+      // P2-3：URL→state 方向也必须钳制——parseUrlState 只校验正整数，不挡上界；
+      // page/pageSize 都在这里过闸门，越界深链不会回写进 state 再触发第二次请求。
+      page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
+      pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
+      status: (v) => { setStatusFilter(normalizeEnumParam(v, TASK_STATUS_PARAM_VALUES)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
-      trigger: (v) => { setTriggerFilter(v); resetCursorStack(stablePaging); },
-      lastStatus: (v) => { setLastStatusFilter(v); resetCursorStack(stablePaging); },
+      trigger: (v) => { setTriggerFilter(normalizeEnumParam(v, TASK_TRIGGER_PARAM_VALUES)); resetCursorStack(stablePaging); },
+      lastStatus: (v) => { setLastStatusFilter(normalizeEnumParam(v, LAST_STATUS_PARAM_VALUES)); resetCursorStack(stablePaging); },
     },
   );
 
@@ -309,8 +331,10 @@ export default function TaskListPage() {
   const { backendProjectId } = useProjectFilter();
 
   const { data, isLoading: loading, error, refetch } = useTasksList({
-    page,
-    pageSize,
+    page: parsePage(page), // 请求边界兜底：任何 state 写入路径都发不出 page>10000
+    // P2-3：请求边界再兜一层——无论 state 从哪条路径被写入，GET /tasks 只可能收到
+    // 1..100 的 pageSize，杜绝把后端英文校验错误暴露到页面错误态。
+    pageSize: parsePageSize(pageSize),
     // 搜索框承诺「搜索任务名、描述」→ 必须发 q（name OR description）。
     // 此前错发 name（只搜任务名），按描述搜索恒为空且不报错。
     q: debouncedSearch || undefined,
@@ -641,7 +665,9 @@ export default function TaskListPage() {
       const created = await tasksApi.create(
         payload as components["schemas"]["CreateTaskDto"],
       );
-      message.success(t('taskList.cloned', { name: cloneName }));
+      // 缓存一致性：克隆即创建任务，与 useTaskFormSubmit 的 create 分支同口径——
+      // 跳详情前失效任务/执行/统计三面，否则返回列表时 30s 内看不到新副本。
+      message.success(t('taskList.cloned', { name: cloneName })); refresh();
       nav(`/tasks/${created.id}`);
     } catch (err: unknown) {
       showApiError(err, t('taskList.cloneFail'));
@@ -688,8 +714,8 @@ export default function TaskListPage() {
     setStatusFilter(f.status);
     setTriggerFilter(f.trigger);
     setLastStatusFilter(f.lastStatus);
-    setPage(f.page);
-    setPageSize(f.pageSize);
+    setPage(parsePage(f.page));
+    setPageSize(parsePageSize(f.pageSize));
     resetCursorStack(stablePaging);
     taskViews.activate(view.id);
   };
@@ -948,6 +974,8 @@ export default function TaskListPage() {
         </div>
 
         {/* 底栏：左侧真实总数（错误态不出计数），右侧分页。
+            D 组 P2-4：error 非空时右侧分页器整体不渲染——「1 / 20 条/页」会把
+            兜底 total=0 伪装成事实，与上方「任务列表加载失败」自相矛盾。
             §2.1：keyset 模式的自绘分页器（桌面表格与移动端卡片**共用**——两者是
             同一份数据的两种渲染，分页器必须一致）。游标分页只有「下一页」令牌，
             没有「上一页」令牌——上一页靠游标栈回退，故只有两个按钮，没有页码跳转。 */}
@@ -955,7 +983,7 @@ export default function TaskListPage() {
           <span className="cx-panel-foot-info" data-testid="tasklist-total">
             {error ? '' : t('taskList.count', { count: total })}
           </span>
-          {stablePaging ? (
+          {error ? null : stablePaging ? (
             <span className="lpx-pager">
               <Button
                 size="small"
@@ -990,7 +1018,8 @@ export default function TaskListPage() {
               showTotal={undefined}
               onChange={(p, ps) => {
                 setPage(p);
-                setPageSize(ps ?? 20);
+                // P2-3 防御：antd 选项通常 ≤100，但 onChange 的 ps 不能假设来源可信。
+                setPageSize(parsePageSize(ps));
                 if (ps !== undefined && ps !== pageSize) resetCursorStack(stablePaging);
               }}
             />

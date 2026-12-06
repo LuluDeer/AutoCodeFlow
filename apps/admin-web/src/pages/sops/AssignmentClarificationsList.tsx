@@ -1,7 +1,7 @@
 import { Button, Tag, Tooltip, Typography, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { sopsApi, type SopAssignment, type SopClarification, type SopMedia } from '../../api/sops';
-import { message } from '../../utils/toast';
+import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { sopClarResolutionLabel, sopMediaKindLabel } from '../../utils/sop-label';
 import {
@@ -56,7 +56,7 @@ export default function AssignmentClarificationsList({
                 <div key={m.id} style={{ marginTop: 4 }}>
                   <Button
                     size="small"
-                    onClick={() => void sopsApi.viewMedia(m.id).catch(() => message.error(t('sops.mediaViewFailed')))}
+                    onClick={() => void sopsApi.viewMedia(m.id).catch((err) => showApiError(err, t('sops.mediaViewFailed')))}
                   >
                     {t('sops.mediaView')}
                   </Button>

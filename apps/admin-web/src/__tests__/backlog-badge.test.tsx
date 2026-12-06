@@ -92,4 +92,17 @@ describe('R203 · 积压徽标', () => {
     await waitFor(() => expect(document.body.textContent).toContain('3'));
     expect(document.body.textContent).not.toContain('3+');
   });
+
+  it('⑥ ABORT-CONSISTENCY：signal 必须透传到 api 层，卸载时被 abort（反证：不透传 ⇒ 在途请求泄漏）', async () => {
+    let captured: AbortSignal | undefined;
+    backloggedCount.mockImplementation((signal?: AbortSignal) => {
+      captured = signal;
+      return new Promise(() => {}); // 保持在途：卸载时请求尚未返回
+    });
+    const { unmount } = render(<BacklogBadge onJump={() => {}} />);
+
+    await waitFor(() => expect(captured).toBeInstanceOf(AbortSignal));
+    unmount();
+    expect(captured?.aborted).toBe(true);
+  });
 });

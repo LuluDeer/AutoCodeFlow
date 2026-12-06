@@ -110,6 +110,24 @@ version 快照在发版/部署链路写入 application_versions，rollback 由�
 | `webhook-delivery-retention.service.ts` | 88 | webhook 投递账本的保留期清理（分批删除） |
 | `task-already-exists.util.ts` | 94 | 按错误码判定「任务已存在」的稳定判据（文本匹配仅兜底） |
 
+## 决策待定：应用硬删时部署事件历史随 CASCADE 消失（2026-12-06 真库核对）
+
+`app_deployment_events` 是 append-only 部署事件历史（迁移 `1790000000062-AddAppDeploymentEvents.ts`），其 `applicationId` 外键对 `applications(id)` 为 `ON DELETE CASCADE`。三方一致：实体 `app-deployment-event.entity.ts:61` 的 `@ManyToOne(..., { onDelete: "CASCADE" })`、迁移 SQL、真库 `pg_constraint.confdeltype='c'`（约束 `FK_app_deployment_events_applicationId`）。
+
+**可达性（不是「只软删所以不可达」的潜在风险）**：`Application` 实体没有 `@DeleteDateColumn`，真库 `applications` 表也没有任何 deleted/removed/archived 列（`application_status_enum` 只有 active/deploying/failed，且该表无触发器/规则），`ApplicationService.remove()` 走 `this.repo.remove(app)` 的硬 DELETE（2026-12-06 在回滚事务里用同一 `repo.remove` 实测：应用行与事件行同时消失，未提交）。因此 `DELETE /api/applications/:id` 会真实触发级联：该应用全部 `app_deployment_events` 与 `app_deployments`、`application_versions`、`executor_app_versions` 一起消失；`tasks.applicationId` 与 `execution_artifacts.applicationId` 为 `ON DELETE SET NULL`（任务/产物行保留）。
+
+**为什么算冲突**：类注释与迁移头注释都写明「事件是历史，必须比行活得久」（针对 `deploymentId` 刻意不建 FK），但应用行删除会连事件一起删；`audit_logs` 只留下 `application.delete` 一条审计（应用名在 detail），事件级动作流（谁在何时 deploy/upgrade/stop/remove）全部丢失。读面 `getEventsByApp` 以 `applicationId` 为唯一入口，即便未来改 SET NULL，孤儿事件也没有读入口。
+
+**选项与代价**（本轮不改 schema、不改装饰器；改实体不会同步到已建库，生产 `synchronize=false`）：
+
+| 选项 | 做法 | 代价 |
+|---|---|---|
+| A. 保留历史：`applicationId` 改可空 + `ON DELETE SET NULL` | 新迁移改列与约束；事件行存活 | 事件失去应用身份（需在 `detail` 冗余应用名），且要新增「按已删应用查历史」读面；`applicationId` NOT NULL 假设的查询/索引/实体需同步改 |
+| B. 保留历史：改 `ON DELETE RESTRICT` | 有事件的应用不可硬删 | 需先实现归档/迁移事件或应用改软删，否则删除已部署应用直接外键报错（409/500），与现有 `remove()` 硬删语义冲突 |
+| C. 维持现状：显式接受「应用删除 = 事件历史删除」 | 零 schema 改动 | 与 append-only/追溯目标冲突；需在迁移头注释、实体注释与产品文档写明这是有意行为，避免后续审计再次误判 |
+
+> 决策前不改 `onDelete` 装饰器：改了也不会同步到已建库（生产 `synchronize=false`），只会让实体与迁移/真库产生新的三方漂移。
+
 ## 相关文档
 
 - 执行器：[executor.md](executor.md)；项目归属：[project.md](project.md)；审计：[audit.md](audit.md)

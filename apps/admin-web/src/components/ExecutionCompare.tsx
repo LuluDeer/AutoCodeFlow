@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, theme, Alert } from 'antd';
+import { Card, Table, Tag, Button, Space, Typography, Row, Col, Statistic, Modal, Alert, Checkbox } from 'antd';
 import { message } from '../utils/toast';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { TaskExecution } from '../api/tasks';
 // F-35（DEEP_REVIEW 0ef3bbe）：时长格式统一走 utils/timeFormat（含小时档），
 // 删除本文件内与 ExecutorDetailPage 逐字节重复的内联实现。
@@ -10,8 +11,54 @@ import { formatDurationShort, formatDateTime } from '../utils/timeFormat';
 // python_task_multiversion（P2-3）：failureReason 行与 Dashboard 共用标签映射，
 // 不再走通用格式化器露出 interpreter_unavailable 这类裸枚举。
 import { failureReasonLabel } from '../utils/failure-reason-label';
+// triggerLabel：触发方式复用 utils/trigger-label 的唯一事实源（不再露出 manual 等裸 token）。
+import { triggerLabel } from '../utils/trigger-label';
+// ENUM-CONTRACT：状态色只认 utils/status-color 的唯一事实源（含后端
+// ExecutionStatus.WAITING），不再在本组件复刻 ternary —— 后端加值不会再漏改这里。
+import { EXECUTION_TAG_COLOR } from '../utils/status-color';
 
 const { Text } = Typography;
+
+/**
+ * ENUM-LABELS：执行状态 → `execs.status.*` 本地化文案。
+ *
+ * i18n 守卫只认**字面量键**，`t('execs.status.' + val)` 这种动态键会被拦（并引入
+ * 裸 key 风险），故把后端 ExecutionStatus 全集（pending/running/waiting/success/
+ * failed/timeout/killed/cancelled）逐一写成静态键，与 ExecutionsPage 的 STATUS_MAP
+ * 同口径。未知值由调用方回退原 token，语义与 failureReasonLabel 的兜底一致。
+ */
+const EXEC_STATUS_LABELS = (t: (key: string) => string): Record<string, string> => ({
+  pending: t('execs.status.pending'),
+  running: t('execs.status.running'),
+  waiting: t('execs.status.waiting'),
+  success: t('execs.status.success'),
+  failed: t('execs.status.failed'),
+  timeout: t('execs.status.timeout'),
+  killed: t('execs.status.killed'),
+  cancelled: t('execs.status.cancelled'),
+});
+
+/**
+ * ENUM-LABELS / ENUM-COLOR：对比表单元格与顶部汇总卡共用同一状态渲染口径——
+ * 文案取 `execs.status.*`（调用方预建静态键，i18n 守卫不会失明），颜色取
+ * `EXECUTION_TAG_COLOR`（与重试链/项目页同事实源）；未知值回退原 token / 中性色。
+ * 汇总卡不再写 `success ? 绿 : failed ? 红 : 主色` 的 ternary，避免后端加值时漂移。
+ */
+function statusTag(status: unknown, labels: Record<string, string>): React.ReactNode {
+  const key = String(status ?? '—');
+  return <Tag color={EXECUTION_TAG_COLOR[key] ?? 'default'}>{labels[key] ?? key}</Tag>;
+}
+
+/**
+ * MOBILE-CARD-01：移动卡片复用桌面列 render 的窄类型。
+ * 卡片只读列定义里的 render / title，格式化逻辑仍只有桌面列一处，杜绝复制。
+ */
+type MobileCol = {
+  title: React.ReactNode;
+  dataIndex: keyof TaskExecution;
+  key: string;
+  render?: (value: unknown, record: TaskExecution) => React.ReactNode;
+};
 
 const HIGHLIGHT_KEYS = new Set(['params', 'exitCode', 'duration', 'failureReason']);
 
@@ -54,9 +101,13 @@ interface ExecutionCompareModalProps {
  */
 export function ExecutionCompareModal({ open, onClose, executions, compareIds }: ExecutionCompareModalProps) {
   const { t } = useTranslation();
-  // F-15（DEEP_REVIEW 0ef3bbe）：状态语义色走 antd token，暗色主题自适应。
-  const { token } = theme.useToken();
-  const selectedExecutions = executions.filter(e => compareIds.includes(e.id));
+  const statusLabels = EXEC_STATUS_LABELS(t);
+  // MOBILE-CARD-01：≤768px 做结构级降级——对比表改紧凑卡片列表，桌面 Table 原样。
+  const isMobile = useIsMobile();
+  // 畸形数据防御：后端 items 偶发含 null 元素（异常形状）时，直接读 e.id 会抛错
+  // ⇒ 整页白屏。先滤掉空元素，再沿用 R190「缺失执行不渲染列」的既有口径。
+  const safeExecutions = executions.filter((e): e is TaskExecution => e != null);
+  const selectedExecutions = safeExecutions.filter(e => compareIds.includes(e.id));
   if (selectedExecutions.length === 0) return null;
 
   /**
@@ -75,7 +126,7 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
    * ② 但**也不静默丢弃** —— 少了几条要明说（否则用户以为「你只对比了 3 条」而其实选了 5 条，
    *    这又是另一种假事实）。
    */
-  const availableIds = compareIds.filter(id => executions.some(e => e.id === id));
+  const availableIds = compareIds.filter(id => safeExecutions.some(e => e.id === id));
   const missingCount = compareIds.length - availableIds.length;
 
   const cols = [
@@ -90,14 +141,14 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
         width: 200,
         render: (_: unknown, record: { metric: string; key: string }) => {
           const val = exec?.[record.key as keyof TaskExecution];
-          if (record.key === 'status') {
-            const color = val === 'success' ? 'green' : val === 'failed' ? 'red' : 'default';
-            return <Tag color={color}>{String(val ?? '—')}</Tag>;
-          }
+          // 状态：文案与颜色都走 statusTag（汇总卡同源），不再各写一份。
+          if (record.key === 'status') return statusTag(val, statusLabels);
           // P2-3：失败分类显示本地化标签（未知值在 failureReasonLabel 内回退原 token），
-          // 差异高亮仍由下方统一逻辑按原始值集合计算。
+          // triggerType 复用 triggerLabel（manual → 手动），差异高亮仍按原始值集合计算。
           let display: string;
-          if (record.key === 'failureReason') {
+          if (record.key === 'triggerType') {
+            display = triggerLabel(typeof val === 'string' ? val : null, t) || '—';
+          } else if (record.key === 'failureReason') {
             display = failureReasonLabel(typeof val === 'string' ? val : null, t) || '—';
           } else {
             display = formatCompareValue(record.key, val);
@@ -131,6 +182,13 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
     { metric: t('execCompare.metric.errorMessage'), key: 'errorMessage' },
   ];
 
+  // MOBILE-CARD-01：移动卡片的每一格直接调用 cols 中对应执行列的 render——
+  // 状态 Tag、失败分类标签、时长格式化、差异高亮全部同源，不复制格式化逻辑。
+  const cellOf = (id: string, key: string): React.ReactNode => {
+    const col = cols.find(c => c.key === id) as { render?: (v: unknown, r: { metric: string; key: string }) => React.ReactNode } | undefined;
+    return col?.render?.(undefined, { metric: '', key }) ?? '—';
+  };
+
   return (
     <Modal
       title={t('execCompare.title')}
@@ -158,39 +216,69 @@ export function ExecutionCompareModal({ open, onClose, executions, compareIds }:
               <Statistic
                 title={t('execCompare.stat.status')}
                 value={exec.status}
-                styles={{ content: { color: exec.status === 'success' ? token.colorSuccess : exec.status === 'failed' ? token.colorError : token.colorPrimary, fontSize: 16 } }}
+                // antd 会把 value 直接 String() 化（React 节点 ⇒ [object Object]），
+                // 故走 formatter 渲染 Tag：文案/颜色与对比表同源于 statusTag。
+                formatter={(value) => statusTag(value, statusLabels)}
+                styles={{ content: { fontSize: 16 } }}
               />
               <Statistic title={t('execCompare.stat.duration')} value={exec.duration ?? 0} suffix="ms" />
             </Card>
           </Col>
         ))}
       </Row>
-      <Table
-        columns={cols}
-        dataSource={rows}
-        rowKey="metric"
-        pagination={false}
-        size="small"
-        // UI 打磨：列宽合计超过 Modal 可用宽时横向滚动，不再挤压表头
-        scroll={{ x: 140 + availableIds.length * 200 }}
-      />
+      {isMobile ? (
+        /* MOBILE-CARD-01：390px 下对比表 scroll.x = 140 + n*200 必然横向溢出
+           （n≥2 即 ≥540），改紧凑卡片列表；每格仍走上面 cols 的 render。 */
+        <div data-testid="execution-compare-mobile" className="acf-compare-mobile-list">
+          {availableIds.map(id => (
+            <Card
+              key={id}
+              size="small"
+              title={cols.find(c => c.key === id)?.title}
+              style={{ marginBottom: 12 }}
+            >
+              {rows.map(row => (
+                <div
+                  key={row.key}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, padding: '4px 0' }}
+                >
+                  <Text type="secondary" style={{ flex: '0 0 auto' }}>{row.metric}</Text>
+                  <span style={{ minWidth: 0, textAlign: 'right', whiteSpace: 'pre-wrap' }}>
+                    {cellOf(id, row.key)}
+                  </span>
+                </div>
+              ))}
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Table
+          columns={cols}
+          dataSource={rows}
+          rowKey="metric"
+          pagination={false}
+          size="small"
+          // UI 打磨：列宽合计超过 Modal 可用宽时横向滚动，不再挤压表头
+          scroll={{ x: 140 + availableIds.length * 200 }}
+        />
+      )}
     </Modal>
   );
 }
 
 export default function ExecutionCompare({ executions }: ExecutionCompareProps) {
   const { t } = useTranslation();
+  const statusLabels = EXEC_STATUS_LABELS(t);
+  // MOBILE-CARD-01：默认导出入口同样在 ≤768px 降级（虽为兼容保留的孤儿入口）。
+  const isMobile = useIsMobile();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
   const columns = [
     { title: t('execCompare.table.id'), dataIndex: 'id', key: 'id', width: 280, render: (v: string) => <Text copyable={{ text: v }}>{v.slice(0, 8)}...</Text> },
-    { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => {
-      const color = v === 'success' ? 'green' : v === 'failed' ? 'red' : v === 'running' ? 'blue' : 'default';
-      return <Tag color={color}>{v}</Tag>;
-    }},
-    { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType' },
+    { title: t('execCompare.table.status'), dataIndex: 'status', key: 'status', render: (v: string) => statusTag(v, statusLabels) },
+    { title: t('execCompare.table.triggerType'), dataIndex: 'triggerType', key: 'triggerType', render: (v: string) => triggerLabel(v, t) || '—' },
     { title: t('execCompare.table.startTime'), dataIndex: 'startTime', key: 'startTime', render: (v: string) => v ? formatDateTime(v) : '—' },
     { title: t('execCompare.table.duration'), dataIndex: 'duration', key: 'duration', render: (v: number) => v ?? '—' },
   ];
@@ -222,13 +310,45 @@ export default function ExecutionCompare({ executions }: ExecutionCompareProps) 
         </Button>
       </Space>
 
-      <Table
-        rowKey="id"
-        columns={columns}
-        dataSource={executions}
-        rowSelection={rowSelection}
-        pagination={{ pageSize: 10 }}
-      />
+      {isMobile ? (
+        /* MOBILE-CARD-01：兼容入口的移动卡片——勾选沿用桌面 rowSelection 的同一份
+           selectedIds；每格复用 columns 的 render，不复制格式化。 */
+        <div data-testid="execution-compare-mobile-picker" className="acf-compare-mobile-list">
+          {(executions as TaskExecution[]).map(row => (
+            <Card
+              key={row.id}
+              size="small"
+              title={
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Checkbox
+                    checked={selectedIds.includes(row.id)}
+                    onChange={(e) => setSelectedIds(ids => e.target.checked
+                      ? [...ids, row.id]
+                      : ids.filter(x => x !== row.id))}
+                  />
+                  {(columns as MobileCol[])[0].render?.(row.id, row)}
+                </span>
+              }
+              style={{ marginBottom: 12 }}
+            >
+              {(columns as MobileCol[]).slice(1).map(col => (
+                <div key={col.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0' }}>
+                  <Text type="secondary">{col.title}</Text>
+                  <span>{col.render ? col.render(row[col.dataIndex], row) : String(row[col.dataIndex] ?? '')}</span>
+                </div>
+              ))}
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Table
+          rowKey="id"
+          columns={columns}
+          dataSource={executions}
+          rowSelection={rowSelection}
+          pagination={{ pageSize: 10 }}
+        />
+      )}
 
       <ExecutionCompareModal
         open={compareOpen}

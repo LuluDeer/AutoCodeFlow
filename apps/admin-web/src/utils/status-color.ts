@@ -22,15 +22,19 @@
 /** Badge `status` 词表（antd BadgeProps['status']，不含响应式 success 处理） */
 export type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 
-/** 执行状态 → Badge status（TaskDetailPage 执行列表；原 STATUS_COLOR 原值迁移） */
+/**
+ * 执行状态 → Badge status（TaskDetailPage 执行列表；原 STATUS_COLOR 原值迁移）。
+ * `waiting` = 后端 ExecutionStatus.WAITING（互斥排队态，迁移 1790000000044）；
+ * 早于迁移合入写死的这份表漏了该值，排队的执行在消费点回退中性色/裸 token。
+ */
 export const EXECUTION_BADGE_STATUS: Record<string, BadgeStatus> = {
-  pending: 'default', running: 'processing', success: 'success',
+  pending: 'default', running: 'processing', success: 'success', waiting: 'warning',
   failed: 'error', timeout: 'warning', killed: 'error', cancelled: 'default',
 };
 
 /** 执行状态 → Tag color（ExecutionRetryChain 重试链；原 RETRY_STATUS_COLOR 原值迁移） */
 export const EXECUTION_TAG_COLOR: Record<string, string> = {
-  pending: 'default', running: 'processing', success: 'green',
+  pending: 'default', running: 'processing', success: 'green', waiting: 'orange',
   failed: 'red', timeout: 'orange', killed: 'volcano', cancelled: 'default',
 };
 

@@ -69,7 +69,7 @@ export default function RejectDeploymentModal({ target, onClose, onWritten }: Re
       onCancel={() => { form.resetFields(); onClose(); }}
       confirmLoading={rejecting}
       okText={t('appDeploy.reject.confirm')}
-      okButtonProps={{ danger: true, icon: <CloseOutlined /> }}
+      okButtonProps={{ danger: true, icon: <CloseOutlined />, 'aria-busy': rejecting }} // A11Y: antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy
       width={540}
     >
       {target && (

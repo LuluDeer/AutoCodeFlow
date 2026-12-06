@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card,
   Table,
   Button,
@@ -43,6 +43,7 @@ import StateError from '../../components/StateError';
 // SUB-SCOPE-01：新建订阅收紧为 ADMIN-only（后端 @Roles）。前端据此隐藏入口，
 // 避免非管理员点了才吃 403（与 ApiKeysSettings / 设置页其他 Tab 同款「不可见或禁用」先例）。
 import { useAuthStore, isAdminUser } from '../../store/auth';
+import { useIsMobile } from '../../hooks/useIsMobile';
 
 const { Text, Paragraph } = Typography;
 
@@ -108,11 +109,26 @@ function eventTypeLabel(v: string): string {
   return found ? found.value : v;
 }
 
+/**
+ * 死信订阅切换按钮的 host 文案：列表来自后端，系统级订阅可能由配置/迁移写入，
+ * url 未必经过前端/后端 @IsUrl 校验。无条件 new URL() 在畸形 url 上抛
+ * Invalid URL ⇒ 整页挂载失败；解析失败原样回显，便于用户识别并编辑。
+ */
+function subscriptionHostLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 /** 事件目录 i18n key：Select 选项 label 走翻译，未知值原样兜底。 */
 const EVENT_TYPE_T_KEY: Record<string, string> = {
   'execution.completed': 'eventSub.eventType.executionCompleted',
   'execution.failed': 'eventSub.eventType.executionFailed',
+  'execution.killed': 'eventSub.eventType.executionKilled',
   'executor.offline': 'eventSub.eventType.executorOffline',
+  'executor.online': 'eventSub.eventType.executorOnline',
   'deployment.completed': 'eventSub.eventType.deploymentCompleted',
 };
 
@@ -246,9 +262,17 @@ function DeadLetterSection({
   const cols: ColumnsType<EventSubscriptionDeadLetter> = [
     { title: t('eventSub.deadLetter.col.event'), dataIndex: 'eventType', width: 180, render: (v: string) => <Tag>{eventTypeLabel(v)}</Tag> },
     {
+      // 安全决策（audit-truncation）：payload **故意**保持 80 字截断，不加
+      // ellipsis.tooltip 全文。后端 listDeadLetters 直返原始实体行、未脱敏，
+      // data 可含 taskName / errorMessage / logHead / aiAnalysis 等用户与任务
+      // 内容；且本组件没有死信详情入口可复用。全文 tooltip 会把这些内容挂到
+      // 任意悬停上。反证测试见 event-subscriptions-settings.test.tsx。
       title: t('eventSub.deadLetter.col.payload'), dataIndex: 'payload', ellipsis: true, minWidth: 180,
       render: (v: Record<string, unknown>) => (
-        <Text code style={{ fontSize: 12 }}>{JSON.stringify(v).slice(0, 80)}</Text>
+        // v 可能缺失（后端 JSON 序列化丢弃 undefined 字段）：旧写法
+        // JSON.stringify(undefined) → undefined，紧接 .slice 抛 TypeError ⇒
+        // 整页被路由错误边界替换。缺失时落安全占位，与下方时间列的 '—' 同口径。
+        <Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 80) ?? '—'}</Text>
       ),
     },
     { title: t('eventSub.deadLetter.col.error'), dataIndex: 'error', ellipsis: true, minWidth: 160 },
@@ -274,6 +298,7 @@ function DeadLetterSection({
           data-testid={`dead-letter-replay-${record.id}`}
           disabled={!canReplayExpanded}
           loading={replayingId === record.id}
+          aria-busy={replayingId === record.id}
           onClick={() => expandedId && handleReplay(expandedId, record)}
         >
           {t('eventSub.deadLetter.replay')}
@@ -303,7 +328,7 @@ function DeadLetterSection({
             type={expandedId === sub.id ? 'primary' : 'default'}
             onClick={() => setExpandedId(sub.id)}
           >
-            {new URL(sub.url).host}
+            {subscriptionHostLabel(sub.url)}
           </Button>
         ))}
       </Space>
@@ -390,27 +415,39 @@ function SubscriptionFormModal(props: {
     },
   });
 
+  // FORM-IDEM（audit-form-validate-race 残留）：confirmLoading={createMut.isPending}
+  // 要到 await validateFields() 之后才置位 ⇒ 校验在途连点会各建一个订阅（一次性
+  // secret 回显也跟着发两次）。同步 ref 锁在入口判定，外层 try/finally 覆盖
+  // 「校验失败静默 return」与 mutateAsync 失败等所有提前 return。
+  const submitLockRef = useRef(false);
+
   const handleOk = async () => {
-    // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
-    // 裸 await 会让它变成**浮空 rejection**。与全仓既有写法一致
-    // （TaskFormPage:620 / settings/index.tsx:655）：校验错误静默返回。
-    let values: {
-      url: string;
-      eventTypes: string[];
-      secret?: string;
-      enabled: boolean;
-    };
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch (err) {
-      if (isFormValidationError(err)) return;
-      throw err;
-    }
-    if (editing) {
-      await updateMut.mutateAsync({ id: editing.id, values });
-    } else {
-      await createMut.mutateAsync(values);
-      form.resetFields();
+      // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
+      // 裸 await 会让它变成**浮空 rejection**。与全仓既有写法一致
+      // （TaskFormPage:620 / settings/index.tsx:655）：校验错误静默返回。
+      let values: {
+        url: string;
+        eventTypes: string[];
+        secret?: string;
+        enabled: boolean;
+      };
+      try {
+        values = await form.validateFields();
+      } catch (err) {
+        if (isFormValidationError(err)) return;
+        throw err;
+      }
+      if (editing) {
+        await updateMut.mutateAsync({ id: editing.id, values });
+      } else {
+        await createMut.mutateAsync(values);
+        form.resetFields();
+      }
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -493,6 +530,7 @@ function SubscriptionFormModal(props: {
 export default function EventSubscriptionsSettings() {
   const qc = useQueryClient();
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<EventSubscription | null>(null);
   // SUB-SCOPE-01：新建仅 ADMIN；已有行按后端 assertCanManage（ADMIN 或属主）
@@ -538,7 +576,7 @@ export default function EventSubscriptionsSettings() {
     {
       title: t('eventSub.col.eventTypes'), dataIndex: 'eventTypes', key: 'eventTypes',
       // UI 打磨：事件类型 Tag 群整排渲染在窄列会挤爆一行——折叠为前 3 个 + `+N`，
-      // 其余项收进 Tooltip（值域目前 ≤4 个事件，N 一般 ≤1；后端契约可增，故不写死）。
+      // 其余项收进 Tooltip（值域目前 ≤6 个事件，N 随订阅而定；后端契约可增，故不写死）。
       render: (v: string[]) => {
         const list = v ?? [];
         const shown = list.slice(0, 3);
@@ -659,6 +697,15 @@ export default function EventSubscriptionsSettings() {
           columns={columns}
           dataSource={subscriptions}
           loading={isLoading}
+          // 移动端 390 实测：无 scroll.x 时表格按 350px（80+140+130 定宽列）撑开，
+          // 溢出 332px 的卡片内容区且 .ant-table-content 不可滚动（overflow-x:visible）。
+          // 定宽列 80+140+130=350 + eventTypes/url 两个弹性列各 205 → 760；与死信表
+          // 的 scroll.x=860 同口径。
+          // 仅移动端启用：rc-table 的「空数据 + scroll.x」占位层（.ant-table-expanded-row-fixed）
+          // 负 margin 取 antd small 令牌 8px，而本页 td 内边距是主题 14px，占位层会比
+          // 表宽多 6px——1440 空表凭空出现横向滚动条（实测 scrollWidth 1140 > 1134）。
+          // 桌面容器 1134 > 760 本就不需要滚动；移动端才挂 scroll.x。
+          scroll={isMobile ? { x: 760 } : undefined}
           pagination={false}
           data-testid="sub-table"
         />

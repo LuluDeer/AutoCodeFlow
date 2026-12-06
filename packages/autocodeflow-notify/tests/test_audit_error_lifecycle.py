@@ -109,3 +109,80 @@ class TestFailureIsClassifiable:
             await client.aclose()
         assert client.last_error is None
         assert client.last_status_code == 200
+        assert client.last_results == {}
+
+    @pytest.mark.asyncio
+    async def test_success_exposes_per_channel_results(self, respx_mock, client):
+        """V2 响应体里的逐渠道回执不能丢：all-failed 仍是 2xx/True，
+        但调用方必须能从 last_results 看到 failed/blocked。"""
+        respx_mock.post(URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "results": {"slack": "failed", "email": "sent"},
+                },
+            )
+        )
+        try:
+            assert await client.notify("t", "m") is True
+        finally:
+            await client.aclose()
+        assert client.last_results == {"slack": "failed", "email": "sent"}
+
+    @pytest.mark.asyncio
+    async def test_invalid_channel_clears_previous_delivery_state(
+        self, respx_mock, client
+    ):
+        """一次失败/成功的排障状态不能泄漏到下一次参数校验失败的调用。"""
+        respx_mock.post(URL).mock(
+            return_value=httpx.Response(
+                200, json={"results": {"email": "sent"}}
+            )
+        )
+        try:
+            assert await client.notify("t", "m") is True
+            assert client.last_results == {"email": "sent"}
+            with pytest.raises(ValueError, match="carrier-pigeon"):
+                await client.notify("t", "m", channels=["carrier-pigeon"])
+        finally:
+            await client.aclose()
+        assert client.last_results == {}
+        assert client.last_error is None
+        assert client.last_status_code is None
+
+
+class TestAdminApiUrlResolution:
+    """Credential/routing boundary: executors inject AUTOFLOW_ADMIN_API_URL
+    (possibly with the global /api prefix) into task subprocesses; the default
+    constructor must use it instead of a hard-coded localhost address."""
+
+    def test_default_base_url_prefers_executor_injected_env(self, monkeypatch):
+        monkeypatch.setenv("AUTOFLOW_ADMIN_API_URL", "http://admin-internal:3105/api")
+        client = NotifyClient()
+        assert client._base == "http://admin-internal:3105"
+
+    def test_explicit_admin_api_url_wins_over_env(self, monkeypatch):
+        monkeypatch.setenv("AUTOFLOW_ADMIN_API_URL", "http://admin-internal:3105")
+        client = NotifyClient(admin_api_url="http://explicit:3105/api/")
+        assert client._base == "http://explicit:3105"
+
+    def test_no_env_falls_back_to_localhost(self, monkeypatch):
+        monkeypatch.delenv("AUTOFLOW_ADMIN_API_URL", raising=False)
+        client = NotifyClient()
+        assert client._base == "http://localhost:3105"
+
+    @pytest.mark.asyncio
+    async def test_env_derived_base_reaches_notification_endpoint(
+        self, respx_mock, monkeypatch
+    ):
+        monkeypatch.setenv("AUTOFLOW_ADMIN_API_URL", "http://admin-internal:3105/api")
+        route = respx_mock.post(
+            "http://admin-internal:3105/api/notification/send"
+        ).mock(return_value=httpx.Response(200, json={}))
+        client = NotifyClient()
+        try:
+            assert await client.notify("t", "m") is True
+        finally:
+            await client.aclose()
+        assert route.called

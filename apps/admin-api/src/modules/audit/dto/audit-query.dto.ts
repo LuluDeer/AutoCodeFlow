@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsISO8601, IsIn, IsInt, IsOptional, IsString } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString } from "class-validator";
 import { Type } from "class-transformer";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { PaginationDto } from "../../../common/dto/pagination.dto";
 
 /**
@@ -83,7 +84,7 @@ export class AuditQueryDto extends PaginationDto {
     description: "仅返回在该时刻及之后创建的日志（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   startTime?: string;
 
   /** ISO 8601 timestamp; admin-web sends dayjs .toISOString() values. */
@@ -91,7 +92,7 @@ export class AuditQueryDto extends PaginationDto {
     description: "仅返回在该时刻及之前创建的日志（ISO 8601）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   endTime?: string;
 
   /**

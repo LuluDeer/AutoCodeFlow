@@ -35,6 +35,7 @@ import type { ExecutorPackage } from '../api/executor-packages';
 import { executorsApi } from '../api/executors';
 import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 // 页面消费的具名导出 + 本 spec 直测 listLatest 所需的 api 对象。
 // `executorPackagesApi.list` 不是页面用的那个（页面走 listPackages），
@@ -54,6 +55,7 @@ vi.mock('../api/executor-packages', () => ({
 vi.mock('../api/executors', () => ({
   executorsApi: { list: vi.fn() },
 }));
+vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn(() => false) }));
 
 // jsdom 缺失 antd 依赖的浏览器 API（既有先例 shim）
 const g = globalThis as Record<string, unknown>;
@@ -135,6 +137,7 @@ async function enableStablePaging() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(useIsMobile).mockReturnValue(false);
   vi.mocked(listPackages).mockResolvedValue(offsetFixture([packageRow()]));
   vi.mocked(executorsApi.list).mockResolvedValue([]);
 });
@@ -416,3 +419,19 @@ describe('ExecutorPackagesPage keyset：游标必须在改筛选时重置（重�
  * `executor-packages-keyset-api.test.ts` 里做（那里只 mock `api/client`）——
  * 拆开是为了让这一条断言的是**真实实现**，而不是我自己的 mock。
  */
+
+
+describe('ExecutorPackagesPage keyset：移动端分页语义', () => {
+  it('移动端开启稳定翻页后不渲染数字页码，改用自绘上一页/下一页', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.mocked(listPackages).mockResolvedValue(keysetFixture([packageRow()], 'CURSOR_PKG_2'));
+    render(<ExecutorPackagesPage />);
+    await screen.findByTestId('exec-pkg-mobile-list');
+    await enableStablePaging();
+
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+    await waitFor(() => expect(pagerBtn('下一页').disabled).toBe(false));
+    fireEvent.click(pagerBtn('下一页'));
+    await waitFor(() => expect(lastParams().cursor).toBe('CURSOR_PKG_2'));
+  });
+});

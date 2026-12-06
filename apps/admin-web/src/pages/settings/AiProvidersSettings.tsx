@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -15,17 +15,19 @@ import {
   Space,
   Switch,
   Table,
-  Tag,
   Typography,
 } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import type { FormInstance } from 'antd';
+import { buildAiProviderColumns } from './aiProviderColumns';
 import { filterProvidersForPurpose } from './ai-provider-filter';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
 import { message } from '../../utils/toast';
 import { showApiError, isFormValidationError } from '../../utils/error';
 // WEB-5：页内原位错误态标准块（UI-16）——与 ApiKeys/EventSubscriptions/
 // Security 三个同目录子页同一形态，「读失败」不再伪装成「空」。
 import StateError from '../../components/StateError';
+import AiProvidersMobileList from './AiProvidersMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   aiApi,
   type AiProviderAdminView,
@@ -46,9 +48,15 @@ import {
  */
 export default function AiProvidersSettings() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [data, setData] = useState<AiProviderAdminView | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // FORM-IDEM-02：Modal 的 confirmLoading={saving} 要到 `await validateFields()`
+  // 之后才置位；校验在途那一帧 OK 按钮仍可点，连续两次会各发一次 saveProvider。
+  // 同步 ref 锁覆盖这个窗口（React state 批处理挡不住同一帧连点），与
+  // TaskFormPage 的 submitLockRef 同款纪律。
+  const saveLockRef = useRef(false);
   const [editing, setEditing] = useState<Partial<SaveAiProviderPayload> | null>(null);
   const [form] = Form.useForm<SaveAiProviderPayload>();
   /**
@@ -83,47 +91,43 @@ export default function AiProvidersSettings() {
   }, [load]);
 
   const openEditor = (row?: AiProviderView) => {
-    setEditing(row ? { ...row, apiKey: '***' } : { enabled: true, supportsVideo: false });
-    form.setFieldsValue(
-      row
-        ? { ...row, apiKey: '***' }
-        : {
-            id: '',
-            label: '',
-            baseUrl: '',
-            model: '',
-            maxTokens: 4096,
-            timeoutMs: 60000,
-            supportsVideo: false,
-            enabled: true,
-            apiKey: '',
-          },
-    );
+    // 只改状态，不碰 form：此刻 Modal 内的 <Form> 还没挂载（见 FormPrefill）。
+    // 编辑态 apiKey 固定为掩码 ***：读面只有 hasApiKey，保存时 ***/空 = 不修改密钥。
+    setEditing(row ? { ...row, apiKey: '***' } : {
+      id: '', label: '', baseUrl: '', model: '',
+      maxTokens: 4096, timeoutMs: 60000, supportsVideo: false, enabled: true, apiKey: '',
+    });
   };
 
   const save = async () => {
-    // 表单校验的 reject 不是「请求错误」——它带 errorFields，且 antd 会自行在
-    // 表单上标红。此前 `validateFields()` 裸 await（reject 逃出 try/catch）⇒
-    // 校验失败变成**浮空 rejection**（仓内 [ACF][unhandledRejection] 上报器会记它）。
-    // 处置与全仓既有写法一致（TaskFormPage:620 / TaskDetailPage:347 /
-    // settings/index.tsx:655）：校验错误**静默返回**（错误已在表单上可见），
-    // 只有真实请求错误才走 showApiError。
-    let values: SaveAiProviderPayload;
+    if (saveLockRef.current) return;
+    saveLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch (err) {
-      if (isFormValidationError(err)) return;
-      throw err;
-    }
-    setSaving(true);
-    try {
-      setData(await aiApi.saveProvider(values));
-      message.success(t('aiProviders.saved'));
-      setEditing(null);
-    } catch (err) {
-      showApiError(err);
+      // 表单校验的 reject 不是「请求错误」——它带 errorFields，且 antd 会自行在
+      // 表单上标红。此前 `validateFields()` 裸 await（reject 逃出 try/catch）⇒
+      // 校验失败变成**浮空 rejection**（仓内 [ACF][unhandledRejection] 上报器会记它）。
+      // 处置与全仓既有写法一致（TaskFormPage:620 / TaskDetailPage:347 /
+      // settings/index.tsx:655）：校验错误**静默返回**（错误已在表单上可见），
+      // 只有真实请求错误才走 showApiError。
+      let values: SaveAiProviderPayload;
+      try {
+        values = await form.validateFields();
+      } catch (err) {
+        if (isFormValidationError(err)) return;
+        throw err;
+      }
+      setSaving(true);
+      try {
+        setData(await aiApi.saveProvider(values));
+        message.success(t('aiProviders.saved'));
+        setEditing(null);
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setSaving(false);
+      }
     } finally {
-      setSaving(false);
+      saveLockRef.current = false;
     }
   };
 
@@ -148,72 +152,7 @@ export default function AiProvidersSettings() {
   const providers = data?.providers ?? [];
   const routes = data?.routes;
 
-  const columns: ColumnsType<AiProviderView> = [
-    {
-      title: t('aiProviders.col.id'),
-      dataIndex: 'id',
-      width: 150,
-      render: (id: string, row) => (
-        <Space size={4} wrap>
-          {row.label ? <Typography.Text strong>{row.label}</Typography.Text> : null}
-          <Typography.Text code>{id}</Typography.Text>
-          {row.legacy ? <Tag color="default">{t('aiProviders.legacy')}</Tag> : null}
-        </Space>
-      ),
-    },
-    { title: t('aiProviders.col.model'), dataIndex: 'model', width: 160 },
-    { title: 'baseUrl', dataIndex: 'baseUrl', ellipsis: true },
-    {
-      title: t('aiProviders.col.video'),
-      dataIndex: 'supportsVideo',
-      width: 108,
-      render: (v: boolean) => (
-        <Tag color={v ? 'green' : 'default'}>
-          {v ? t('aiProviders.videoYes') : t('aiProviders.videoNo')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('aiProviders.col.key'),
-      dataIndex: 'hasApiKey',
-      width: 108,
-      render: (v: boolean) => (
-        <Tag color={v ? 'blue' : 'orange'}>
-          {v ? t('aiProviders.keyConfigured') : t('aiProviders.keyMissing')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('aiProviders.col.status'),
-      dataIndex: 'enabled',
-      width: 108,
-      render: (v: boolean) => (v ? t('aiProviders.enabled') : t('aiProviders.disabled')),
-    },
-    {
-      title: t('aiProviders.col.actions'),
-      width: 150,
-      render: (_v, row) => (
-        <Space size={4}>
-          <Button size="small" icon={<EditOutlined aria-hidden />} onClick={() => openEditor(row)}>
-            {t('aiProviders.edit')}
-          </Button>
-          <Button
-            size="small"
-            danger
-            icon={<DeleteOutlined aria-hidden />}
-            onClick={() => {
-              Modal.confirm({
-                title: t('aiProviders.deleteConfirm', { id: row.id }),
-                onOk: () => remove(row.id),
-              });
-            }}
-          >
-            {t('aiProviders.delete')}
-          </Button>
-        </Space>
-      ),
-    },
-  ];
+  const columns = buildAiProviderColumns(t, openEditor, remove);
 
   const routeSelect = (purpose: AiPurpose, options: AiProviderView[]) => (
     <Col xs={24} md={8} key={purpose}>
@@ -230,6 +169,13 @@ export default function AiProvidersSettings() {
     </Col>
   );
 
+  /*
+   * 编辑器回填时机（缺陷复盘，2026-12）：openEditor 只写 editing 状态；
+   * 真正的 setFieldsValue 由 Modal 内容里的 <FormPrefill> 在 Form 挂载后执行。
+   * 原因：Modal 关闭态被 destroyOnHidden 销毁，rc-dialog 首次打开要先经历一次
+   * 「animatedVisible=false → 返回 null」的提交，Form 下一提交才挂载；点击处理器
+   * 里同步写值会打在未连接实例上（antd 告警 + StrictMode 下值被重置回空）。
+   */
   return (
     <Card
       style={{ marginTop: 16 }}
@@ -263,14 +209,23 @@ export default function AiProvidersSettings() {
             />
           )}
 
-          <Table
-            rowKey="id"
-            size="small"
-            pagination={false}
-            dataSource={providers}
-            columns={columns}
-            scroll={{ x: 900 }}
-          />
+          {isMobile ? (
+            <AiProvidersMobileList
+              rows={providers}
+              columns={columns}
+              loading={loading}
+              emptyText={t('aiProviders.empty')}
+            />
+          ) : (
+            <Table
+              rowKey="id"
+              size="small"
+              pagination={false}
+              dataSource={providers}
+              columns={columns}
+              scroll={{ x: 900 }}
+            />
+          )}
 
           <Divider />
           <Typography.Title level={5}>{t('aiProviders.routes.title')}</Typography.Title>
@@ -294,8 +249,11 @@ export default function AiProvidersSettings() {
         cancelText={t('aiProviders.cancel')}
         confirmLoading={saving}
         destroyOnHidden
+        styles={{ body: { maxHeight: 'calc(100dvh - 240px)', overflowY: 'auto' } }}
       >
         <Form form={form} layout="vertical" preserve={false}>
+          {/* 挂载后回填：Form 已连接、字段已注册（见 FormPrefill 注释） */}
+          <FormPrefill form={form} values={editing} />
           <Form.Item
             name="id"
             label={t('aiProviders.field.id')}
@@ -347,4 +305,28 @@ export default function AiProvidersSettings() {
       </Modal>
     </Card>
   );
+}
+
+/**
+ * 回填桥：把初值写入 form 的时机推迟到 **Form 真正挂载之后**。
+ *
+ * 为什么不能放在 `openEditor()` 里同步写（原实现）：Modal 关闭态被
+ * `destroyOnHidden` 销毁，`@rc-component/dialog` 的 `DialogWrap` 首次打开时
+ * `animatedVisible` 仍是 false（`useState(visible)`），那一提交直接返回 null，
+ * Form 要到下一次提交才挂载——同步 `setFieldsValue` 打在未连接的实例上，
+ * 既触发 `Instance created by useForm is not connected` 告警，值也会在
+ * 开发态 StrictMode 重挂载 Field 时被 `preserve={false}` 重置回空。
+ *
+ * 为什么也不能放在父组件的 `useEffect([editing])` 里：父 effect 与
+ * `DialogWrap` 的 `setAnimatedVisible(true)` 同属第一次提交，仍早于 Form 挂载。
+ *
+ * 放进 Form 子树后：它挂载 ⇒ Form 已连接、字段已注册，`setFieldsValue`
+ * 才会稳定落到输入框上（StrictMode 下重挂载也会再执行一次）。
+ */
+function FormPrefill({ form, values }: {
+  form: FormInstance<SaveAiProviderPayload>;
+  values: Partial<SaveAiProviderPayload> | null;
+}) {
+  useEffect(() => { if (values) form.setFieldsValue(values); }, [form, values]);
+  return null;
 }

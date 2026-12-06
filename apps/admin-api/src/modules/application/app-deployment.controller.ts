@@ -182,7 +182,7 @@ export class AppDeploymentController {
   @Get("applications/:appId/events")
   @ApiOperation({
     description:
-      "R4（部署模型评审 2026-10-23 §4.1A）：不可变部署事件流（append-only）。每个部署域写动作一行短事实快照（事件类型/版本事实/操作人）；事件无 UPDATE/DELETE 路径，remove 事件比部署行活得久（事件表无外键）。分页默认 50、上限 200，按 createdAt 倒序。事件 detail 由写入侧保证不含 env 密钥",
+      "R4（部署模型评审 2026-10-23 §4.1A）：不可变部署事件流（append-only）。每个部署域写动作一行短事实快照（事件类型/版本事实/操作人）；事件无 UPDATE/DELETE 路径，remove 事件比部署行活得久（deploymentId 刻意不建外键：跨表松耦合、保留历史）。applicationId 有外键且 ON DELETE CASCADE——删除应用会连带删除该应用的全部事件历史（决策待定，见 docs/atlas/01-apps/admin-api/modules/application.md「决策待定」节）。分页默认 50、上限 200，按 createdAt 倒序。事件 detail 由写入侧保证不含 env 密钥",
     summary: "列出应用的部署事件流（不可变动作追溯）",
   })
   @ApiOkResponse({

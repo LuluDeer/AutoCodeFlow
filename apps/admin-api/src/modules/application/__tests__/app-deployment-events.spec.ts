@@ -661,6 +661,44 @@ describe("AppDeploymentService 部署事件（R4 §4.1A）", () => {
       expect(new Date(lt.value).toISOString()).toBe("2026-10-24T00:00:00.000Z"); // 不含尾
     });
 
+    // 反证：修复前 since>until 生成 MoreThanOrEqual(late) AND LessThan(early)
+    // 永假谓词，findAndCount 静默回空页——调用方无法区分「时间写反」与
+    // 「这段真的没有部署事件」。现在必须 400 且不查库。
+    it("since>until → 400 VALIDATION_FAILED，不查库（反证：修复前静默空页）", async () => {
+      const err = await service
+        .getEventsByApp("app-1", 1, 50, {
+          since: "2026-10-24T00:00:00Z",
+          until: "2026-10-01T00:00:00Z",
+        })
+        .catch((e: unknown) => e);
+      expect((err as { errorCode: string }).errorCode).toBe(
+        "VALIDATION_FAILED",
+      );
+      expect((err as { getStatus(): number }).getStatus()).toBe(400);
+      expect(eventRepo.findAndCount).not.toHaveBeenCalled();
+    });
+
+    // 半开区间 [since, until)：since==until 是合法的空窗口（按天滚窗前后两段
+    // 端点相接、不重不漏），不能当倒挂误拒。
+    it("since==until（半开区间空窗口）仍合法，不误报 400", async () => {
+      eventRepo.findAndCount.mockResolvedValue([[], 0]);
+      const instant = "2026-10-10T00:00:00Z";
+      await expect(
+        service.getEventsByApp("app-1", 1, 50, {
+          since: instant,
+          until: instant,
+        }),
+      ).resolves.toEqual({ data: [], total: 0, page: 1, pageSize: 50 });
+      const range = eventRepo.findAndCount.mock.calls[0][0].where.createdAt;
+      expect(range.type).toBe("and");
+      expect(new Date(range.value[0].value).toISOString()).toBe(
+        new Date(instant).toISOString(),
+      );
+      expect(new Date(range.value[1].value).toISOString()).toBe(
+        new Date(instant).toISOString(),
+      );
+    });
+
     it("边界：only since / only until / 组合 eventType+区间", async () => {
       eventRepo.findAndCount.mockResolvedValue([[], 0]);
 
@@ -923,7 +961,7 @@ describe("ListDeploymentEventsQueryDto 校验（R4）", () => {
     }
   });
 
-  it("since > until 的倒挂区间：DTO 层不拦（返回空页如实表达「区间内无事件」）", async () => {
+  it("since > until 的倒挂区间：DTO 层不拦（跨字段顺序由 service 的 fail-closed 闸负责）", async () => {
     const dto = plainToInstance(ListDeploymentEventsQueryDto, {
       since: "2026-10-24T00:00:00Z",
       until: "2026-10-01T00:00:00Z",

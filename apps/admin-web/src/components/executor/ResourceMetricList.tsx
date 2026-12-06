@@ -33,7 +33,10 @@ interface MetricRowProps {
 }
 
 function MetricRow({ label, value, unreportedText, unreportedTip }: MetricRowProps) {
-  if (value == null) {
+  // NUM-01：NaN / Infinity 不满足 `== null`，旧判据会放进渲染分支，产出
+  // "NaN%" / "Infinity%" 文本与无效 `width:NaN%`。与 null/undefined 同走
+  // 「未上报」诚实占位，绝不伪造 0%（也不伪造 NaN%）。
+  if (value == null || !Number.isFinite(value)) {
     const text = (
       <span className="cx-res-metric-value cx-res-metric-value--muted">{unreportedText}</span>
     );
@@ -56,7 +59,10 @@ function MetricRow({ label, value, unreportedText, unreportedTip }: MetricRowPro
           style={{ width: `${pct}%`, display: 'block' }}
         />
       </span>
-      <span className="cx-res-metric-value">{value.toFixed(0)}%</span>
+      {/* NUM-01：数值文本与进度条共用 pct（已钳到 [0,100]），此前文本用
+          原始 value 而进度条用 pct，同一指标出现「条 100% / 字 120%」的
+          自相矛盾；正常 0–100 区间输出逐字不变。 */}
+      <span className="cx-res-metric-value">{pct.toFixed(0)}%</span>
     </div>
   );
 }

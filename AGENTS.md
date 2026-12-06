@@ -6,14 +6,31 @@
 
 在需要**理解、定位、追踪或修改**任何代码之前，禁止先 grep / find / 逐个 Read 文件。先查 CodeGraph，按以下优先级：
 
+### 1.0 中文自然语言需求：先语义检索拿候选文件
+
+`codegraph explore` 是**词法**匹配，不是语义：实测 `codegraph explore "任务超时之后怎么重试和退避"` → 0 命中，而 `"retry backoff timeout"` → 55 个符号。需求以中文描述出现时，先跑本地语义检索：
+
+```bash
+make sem Q="任务超时之后怎么重试和退避" EN="retry backoff timeout jitter"
+# 等价：python3 scripts/sem-search.py "..." --en "..." -k 8
+```
+
+- 本地 `Qwen3-Embedding-0.6b`（LM Studio，`http://127.0.0.1:1234`），实测 Recall@5 0.71 / Recall@10 0.86（带英文关键词最优）。
+- 索引来自 `.codegraph/codegraph.db` 的符号表（含大文件分片）。**查询前自动增量刷新**：只重算 `modified_at` 变化的文件，通常 < 5s；文件删除也会同步清掉。
+- **改完代码后先 `make sem-sync`**（`codegraph sync` + 增量重建，见第 2 条）。脚本发现源文件比库新时会打印 `⚠ ... 先跑 make sem-sync`，看到就照做。
+- `make sem-index` 只重建语义索引（增量）；需要推倒重来用 `python3 scripts/sem-search.py build --full`。
+- **语义检索只给候选文件，不做精确定位**：拿到路径后必须用 `codegraph node/explore` 或 Read 确认符号、调用方和测试。
+- LM Studio 未启动时先 `lms server start`；不可用则退回下方 CodeGraph / grep 路径。
+
+
 1. **MCP 工具（首选）**：`codegraph_explore`
    - 一次调用即可拿到相关符号的逐字源码 + 调用路径（含 grep 跟不到的动态分发）。
    - 1.6.x 默认**只向客户端暴露 `codegraph_explore` 一个工具**：`codegraph_node/search/callers/callees/impact/files/status` 仍然可用，但默认不列在工具表里（它们返回的内容已并入 explore）。确实需要单独工具时，用 `CODEGRAPH_MCP_TOOLS=explore,node,callers` 之类的环境变量按需放开，或直接用下面的 CLI 等价命令。
    - 若工具存在但处于 deferred 状态，先用工具搜索按名字 `codegraph` 找到它，再加载调用，不要因为没在默认工具列表里就跳过。
-   - `projectPath` 通常**直接省略**：1.6.x 的 `codegraph_explore` 必填参数只有 `query`，省略即用本会话默认项目/当前索引，不必每次找根目录。仅当查询第二个代码库、或 MCP server 根目录本身没有索引时才传，此时用 `pwd` 现场取本仓库根目录绝对路径（本机 `/data/project/AutoCodeFlow`），不要写死旧机器路径。
+   - `projectPath` 通常**直接省略**：1.6.x 的 `codegraph_explore` 必填参数只有 `query`，省略即用本会话默认项目/当前索引，不必每次找根目录。仅当查询第二个代码库、或 MCP server 根目录本身没有索引时才传，此时用 `pwd` 现场取本仓库根目录绝对路径（本机 `/Users/zou/project/AutoCodeFlow`），不要写死旧机器路径。
    - 它返回的源码视为已 Read，不要重复打开同一文件。
 2. **CLI 兜底（MCP 不可用时，始终可用）**：`codegraph` 已在 PATH 中（`$HOME/.local/bin/codegraph` 软链指向本机版本，并已加入 nvm bin），在任意子目录/新会话里**直接执行即可，不需要 find/which 找位置**。在仓库根目录执行
-   - 先 `codegraph --version`（应输出 `1.6.2`）确认可用；若 `command not found` 才排查 PATH，不要每次探查都去找二进制路径
+   - 先 `codegraph --version`（应输出 `1.6.7`）确认可用；若 `command not found` 才排查 PATH，不要每次探查都去找二进制路径
    - `codegraph explore "<符号名/文件名/自然语言问题>"` — 与 MCP 同输出，**默认第一选择**
    - `codegraph node <符号>` — 单符号源码 + caller/callee 链；`codegraph node <文件> --symbols-only` 看文件符号表，`--offset/--limit` 按行号读文件
    - `codegraph query <关键字>` — 只定位符号（比 explore 便宜，适合确认拼写/路径）
@@ -25,12 +42,27 @@
 
 ## 2. 保持索引新鲜
 
-- 1.6.x 带后台 watcher，文件落盘后约 2 秒自动增量同步，`codegraph status` 会列出 pending 文件。**不要再例行 `codegraph sync`**。
-- 只在 watcher 不生效时手动同步：`CODEGRAPH_NO_DAEMON=1`、沙箱/只读文件系统、或 CI 脚本里需要前置同步。
-  - `codegraph sync` — 增量；`codegraph index` — 全量重建（换 CLI 版本后若提示「built by an earlier version」就跑一次）。
-- 开工前若怀疑索引过期，先 `codegraph status` 确认 `Index is up to date`；索引被锁住时用 `codegraph unlock`。
+- **不要假设 watcher 在跑**。先 `codegraph daemons` 确认：返回 `No CodeGraph daemons running` 时，文件改动不会自动进库，一律按手动模式处理。沙箱、只读文件系统、MCP 进程僵死都会导致这种状态。
+- **改完代码后跑 `codegraph sync`**（增量，秒级）；要连语义索引一起刷新用 `make sem-sync`。
+- `codegraph status` 看 pending 文件数；索引被锁住时 `codegraph unlock`。
+- `codegraph index` — 全量重建（换 CLI 版本后若提示「built by an earlier version」就跑一次）。
 - 升级 CLI：`codegraph upgrade`（`--check` 只检查不安装）。升级后重启 MCP 客户端，否则仍在跑旧版服务。
 - `.codegraph/` 是本机索引，**不要提交**（已被 `.codegraph/.gitignore` 忽略）。
+
+## 2.5 改完代码：跑 `make check`
+
+不要凭感觉挑测试。`make check` 按改动文件收缩，通常 15~30 秒：
+
+```bash
+make check                                   # 用工作区未提交改动
+make check FILES="apps/admin-api/src/x.ts"   # 指定文件（逗号分隔）
+make check NO_SYNC=1                         # 跳过 codegraph sync
+```
+
+依次做四件事：`codegraph sync` → 受影响包 `tsc --noEmit`（跨 3 个以上包自动转全量，实测 18s）→ 改动文件 `eslint` → 同目录或 `__tests__` 下名字相邻的测试。
+
+- **不要用 `codegraph affected` 决定测试范围**：它按传递依赖扩散，单文件改动也会返回 200+ 个测试（实测 admin-api 527 个），等于全量。
+- 汇报时按 4.4 条标级别：`make check` 只到「单测」这一级，不证明真实进程集成和浏览器路径。
 
 ## 3. 子 agent 派发要求
 

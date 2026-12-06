@@ -7,6 +7,8 @@
 - 轴 2：DatabaseConfig.build() 是 check-then-set，无锁。并发首次调用会
   创建两个 engine，其中一个永不 dispose（连接池泄漏），并且存在
   "_engine 已赋值但 _session_factory 仍是 None" 的可见窗口。
+- 轴 3：模块级 ``_default_config()`` 的 lazy check-then-set 与轴 2 同型：
+  并发首次 ``get_session()`` 会创建两个 config/engine，输的一方池泄漏。
 """
 from __future__ import annotations
 
@@ -145,3 +147,53 @@ class TestBuildIsThreadSafe:
             "None — DatabaseSession would crash with TypeError"
         )
         racy_factory()  # 修前：None 不可调用
+
+
+class TestDefaultConfigIsThreadSafe:
+    """轴 3：模块级默认 config 的 lazy check-then-set 也必须是原子的。
+
+    与 build() 同一类竞态：两个线程首次调用 get_session() 各自创建
+    DatabaseConfig（每个又绑定一个 engine），后赋值者覆盖前者；前者的连接池
+    失去可释放引用。修前 from_env 会被调用两次。
+    """
+
+    def test_concurrent_first_use_creates_one_config(self, monkeypatch):
+        old_default = conn_mod._DEFAULT_CONFIG
+        conn_mod._DEFAULT_CONFIG = None
+        calls: list[int] = []
+
+        def slow_from_env(cls):
+            calls.append(1)
+            time.sleep(0.05)  # 放大 check-then-set 的竞态窗口
+            return DatabaseConfig(url="postgresql://localhost:5432/audit")
+
+        monkeypatch.setattr(
+            conn_mod.DatabaseConfig, "from_env", classmethod(slow_from_env)
+        )
+        barrier = threading.Barrier(2)
+        results: list[DatabaseConfig] = []
+        errors: list[BaseException] = []
+
+        def worker():
+            barrier.wait()
+            try:
+                results.append(conn_mod._default_config())
+            except BaseException as exc:  # pragma: no cover - 竞态失败时才走到
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        try:
+            assert not errors, f"_default_config() raised under concurrency: {errors}"
+            assert len(calls) == 1, (
+                f"from_env() called {len(calls)} times; the losing config's engine "
+                "is never disposed (pool leak)"
+            )
+            assert len(results) == 2
+            assert results[0] is results[1]
+        finally:
+            conn_mod._DEFAULT_CONFIG = old_default

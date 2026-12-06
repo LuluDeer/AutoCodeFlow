@@ -415,6 +415,25 @@ describe('LogStreamPusher（R164-A1：与 python 侧契约对齐）', () => {
     const lines = mockedPost.mock.calls.map((_, i) => bodyOf(i)).flatMap((b) => b.lines);
     expect(lines).toEqual(['tail-out', 'tail-err']);
   });
+
+  it('R164 超长无换行单行：半行缓冲有上限，按一行发出并截断（防 OOM）', async () => {
+    // 改前：addOutput 只按 \n 切分并保留尾部半行。子进程若持续输出一个
+    // 没有换行的巨型行（base64 / 单行 JSON dump），partial 会一路涨到
+    // OOM；要等 finalFlush 才成行，而此时内存峰值已经发生。
+    const pusher = new LogStreamPusher('exec-huge-partial');
+    const huge = 'x'.repeat(ADMIN_LOG_LINE_MAX_CHARS + 100);
+    pusher.addOutput(huge, 'stdout');
+
+    // 反证关键断言：addOutput 返回后缓冲必须已经被截住（改前这里是 512100 字符）。
+    const partials = (pusher as unknown as { partials: Map<string, string> }).partials;
+    expect(partials.get('stdout') ?? '').toHaveLength(0);
+
+    await pusher.finalFlush();
+    const lines = mockedPost.mock.calls.map((_, i) => bodyOf(i)).flatMap((b) => b.lines);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].length).toBeLessThanOrEqual(ADMIN_LOG_LINE_MAX_CHARS);
+    expect(lines[0]).toContain('log line clipped');
+  });
 });
 
 describe('R164-A1 推送超时与 python 侧对齐', () => {

@@ -84,7 +84,7 @@
 | `app upload <zip>` | multipart 上传应用包（按名称 upsert；`.zip` 校验在服务端） | `--name`（必填）`--runtime` `--version <v>`（**不被根 --version 劫持**）`--json` |
 | `app upgrade-all <appId>` | 全量/灰度滚动升级（受理≠完成，异步推进） | `--strategy all\|canary` `--percentage <n>` `--version <v>`（定向灰度/渐进回滚）；**`all`（缺省）需 `-y/--yes`**（动全量，非交互缺则码 2），canary 无门 |
 | `app set-current-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作一**：只切中台当前版本指针，不碰任何设备（可对 stopped/离线版本执行；幂等） | `--json` |
-| `app deploy-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作二**：按执行器点名下发指定版本（缺省=全部 RUNNING 行；无部署行/不可下发执行器进 skipped 明细不报错） | `-e/--executor <id>`（可多次） `--json` |
+| `app deploy-version <appId> <versionId>` | **R1/4.2 回滚拆分·动作二**：按执行器点名下发指定版本（缺省=全部 RUNNING 行；无部署行/不可下发执行器进 skipped 明细不报错） | `--executors <id1,id2>`（逗号分隔；**没有** `-e/--executor`，重复传只取最后一个值）`--json` |
 | `app deploy <id>` | 部署到执行器 | `--env <json>` 坏 JSON → 码 2（本地 payload，请求不发出） |
 
 ### executor（4）— commands/executors.ts
@@ -92,7 +92,7 @@
 | 命令 | 作用 | 关键选项 |
 |---|---|---|
 | `executor list` | 执行器列表 | `--json` |
-| `executor get <id>` | 详情（配置/状态/指标） | — |
+| `executor get <id>` | 详情（配置/状态/指标） | `--json` |
 | `executor rotate <nameOrId>` | 轮换 token（ADMIN；新 token 只显示一次） | `--reason`（≤200 字符入审计）；**需 `-y/--yes`**（不可逆且 token 只回显一次） |
 | `executor offline <nameOrId>` | 标记离线（ADMIN；不打断运行中任务，用于崩溃残留） | — |
 
@@ -162,7 +162,7 @@
 | 命令 | 作用 | 关键选项 |
 |---|---|---|
 | `acf template list` | 列出任务模板 | `--json` |
-| `acf template use <id>` | 用模板实例化任务 | `--name` `--params '<json>'` |
+| `acf template use <id>` | 用模板实例化任务 | `--name` `--body '<json>'` |
 
 ## 常见坑
 

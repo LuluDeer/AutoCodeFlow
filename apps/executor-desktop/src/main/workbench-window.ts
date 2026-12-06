@@ -50,6 +50,7 @@ import {
   workbenchFallbackHtml,
   writeWorkbenchBounds,
 } from './workbench-window-helpers';
+import { isHttpsSameOrigin } from './security-policy';
 
 /** 生产构建时第二个 preload 的产物路径（bundle-preload.cjs 单文件 esbuild）。 */
 export const WORKBENCH_PRELOAD_PATH = path.join(__dirname, '../preload/workbench.js');
@@ -136,7 +137,19 @@ export function isAllowedWorkbenchUrl(raw: unknown, baseUrl: string): boolean {
 }
 
 /**
- * 工作台窗口的 webPreferences —— 四项安全配置的唯一事实源（selftest 逐项钉住）。
+ * P2-4：`setWindowOpenHandler` 交给系统浏览器的**唯一**允许集。
+ *
+ * 只允许配置中台 origin（从 `adminApiUrl` 推导的 `workbenchUrl`）的 **https**
+ * 目标；其它主机/协议一律 deny 并记日志。不能复用 `isAllowedWorkbenchUrl`
+ * （那个允许 http，因为内网中台常是 http；但把 http 链接交给系统浏览器会
+ * 放大中间人/降级面，openExternal 必须 https-only）。
+ */
+export function isAllowedWorkbenchExternalUrl(raw: unknown, baseUrl: string): boolean {
+  return isHttpsSameOrigin(raw, baseUrl);
+}
+
+/**
+ * 工作台窗口的 webPreferences —— 六项安全配置的唯一事实源（selftest 逐项钉住）。
  * `partition` 与 `preload` 是它与四页 `sharedWebPreferences()` 的两处硬差异。
  */
 export function buildWorkbenchWebPreferences(
@@ -149,6 +162,9 @@ export function buildWorkbenchWebPreferences(
     nodeIntegration: false,
     // SEC-DSK-01：显式沙箱；preload 是自包含单文件（esbuild），无相对 require。
     sandbox: true,
+    // SEC-DSK-P3：显式写死两项 Electron 安全默认值，不依赖默认值。
+    webSecurity: true,
+    allowRunningInsecureContent: false,
     // webview tag 全局关闭（window-manager:128 / :209-213），这里再显式关一次，
     // 工作台页面只能通过主进程 loadURL 导航，不能挂任意 <webview>。
     webviewTag: false,
@@ -272,18 +288,20 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   });
   win.webContents.setWindowOpenHandler((details) => {
     const { url } = details;
-    // 仅用户点击且目标为 https 的外链交给系统浏览器；脚本触发的 window.open
-    // 与非 https 协议一律 deny（主 frame 导航仍锁中台同源，见 will-navigate）。
-    if (details.disposition === 'foreground-tab' || details.disposition === 'new-window') {
-      try {
-        const parsed = new URL(url);
-        if (parsed.protocol === 'https:') {
-          void import('electron').then(({ shell }) => shell.openExternal(url)).catch((err: unknown) => {
-            logger.warn(`[workbench] openExternal failed: ${err instanceof Error ? err.message : String(err)}`);
-          });
-          return { action: 'deny' };
-        }
-      } catch { /* 非法 URL 落到下方 deny */ }
+    // `details.disposition` 只是**打开方式的 UX 信号**（foreground-tab /
+    // new-window），由渲染进程提供，**不是安全边界**——真正的边界是下面
+    // `isAllowedWorkbenchExternalUrl` 的 https + 配置中台同源白名单。
+    // 仅用户点击且目标为配置中台 origin 的 https 外链交给系统浏览器；脚本触发
+    // 的 window.open、任意其它主机与非 https 协议一律 deny（主 frame 导航仍锁
+    // 中台同源，见 will-navigate）。
+    if (
+      (details.disposition === 'foreground-tab' || details.disposition === 'new-window') &&
+      isAllowedWorkbenchExternalUrl(url, workbenchUrl)
+    ) {
+      void import('electron').then(({ shell }) => shell.openExternal(url)).catch((err: unknown) => {
+        logger.warn(`[workbench] openExternal failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      return { action: 'deny' };
     }
     logger.warn(`[workbench] blocked window.open to ${url}`);
     return { action: 'deny' };

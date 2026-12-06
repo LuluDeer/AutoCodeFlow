@@ -598,3 +598,60 @@ describe('TaskListPage 列契约（P1-1 首屏治理防回归）', () => {
     expect(content!.style.overflowX).toBe('auto');
   });
 });
+
+// ─── P2-3（C 组真栈审计）：pageSize 深链钳制 1..100 ───────────────────────
+// 反证（旧代码必红）：旧实现只校验 `ps > 0`，`/tasks?pageSize=999` 的初始 state
+// 与 useUrlStateSync 的 URL→state 回写都会保留 999，tasksApi.list 因此收到 999；
+// 真栈后端随即 400「参数校验失败：pageSize must not be greater than 100」并把
+// 英文校验文案铺到页面错误态。下面的「所有请求 pageSize 必须是 20」断言在修复
+// 前必然失败，不是照着新实现写的同义反复。
+describe('TaskListPage pageSize 深链钳制（P2-3 真栈审计）', () => {
+  const pageSizeOfCalls = () =>
+    mockedTasks.list.mock.calls.map(
+      (call) => (call[0] as { pageSize?: number } | undefined)?.pageSize,
+    );
+
+  it('/tasks?pageSize=999 → 所有 GET /tasks 请求均为 pageSize=20，列表正常且无校验错误', async () => {
+    renderPage('/tasks?pageSize=999');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    // 等 URL→state effect 与潜在的第二条查询落定：旧代码会追加一条 pageSize=999。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(mockedTasks.list.mock.calls.length).toBeGreaterThan(0);
+    expect(pageSizeOfCalls()).toEqual(pageSizeOfCalls().map(() => 20));
+    expect(screen.queryByText(/参数校验失败/)).toBeNull();
+    expect(screen.queryByText(/pageSize must not be greater than 100/)).toBeNull();
+  });
+
+  it('/tasks?pageSize=20 正常路径不回归 → pageSize 保持 20 且两条任务都渲染', async () => {
+    renderPage('/tasks?pageSize=20');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    expect(pageSizeOfCalls()).toEqual(pageSizeOfCalls().map(() => 20));
+    expect(screen.getByText('备份任务')).toBeTruthy();
+    expect(screen.getByText('巡检任务')).toBeTruthy();
+  });
+});
+
+describe('TaskListPage page 深链上限（后端 @Max(10000)）', () => {
+  const pageOfCalls = () =>
+    mockedTasks.list.mock.calls.map(
+      (call) => (call[0] as { page?: number } | undefined)?.page,
+    );
+
+  it('?page=99999 → 所有 GET /tasks 请求的 page 都 ≤10000，首帧即 10000', async () => {
+    renderPage('/tasks?page=99999');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    // 等 URL→state effect 与可能的二次请求落定：旧代码会原样发 99999。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pageOfCalls().length).toBeGreaterThan(0);
+    expect(pageOfCalls()[0]).toBe(10000);
+    expect(pageOfCalls().every((p) => (p ?? 1) <= 10000)).toBe(true);
+  });
+
+  it('?page=abc → 回落 1，不回归合法深链', async () => {
+    renderPage('/tasks?page=abc');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    expect(pageOfCalls().every((p) => (p ?? 1) === 1)).toBe(true);
+  });
+});

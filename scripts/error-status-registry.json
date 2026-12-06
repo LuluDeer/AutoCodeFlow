@@ -1,0 +1,1805 @@
+{
+  "schema": "error-status-registry/v1",
+  "title": "后端错误码 status 登记表（棘轮快照）",
+  "source": "apps/admin-api/src/common/errors/catalog/*.ts",
+  "notice": [
+    "本文件是后端码表 status 的单一事实源快照，由 scripts/check-api-error-format.mjs 判据⑤逐码对账（440/440 全覆盖）。",
+    "它是棘轮、不是自动跟随：任何 status 变更都必须人工同步这里并在 changes 记理由，否则 check:api-error-format 红。",
+    "重生快照：node scripts/check-api-error-format.mjs --gen-registry（保留 changes）；diff 必须人审。"
+  ],
+  "changes": [],
+  "fragments": {
+    "application": {
+      "codes": [
+        {
+          "code": "AI_CONFIG_NUMBER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AI_DRAFT_FRONTMATTER_INVALID",
+          "status": 502
+        },
+        {
+          "code": "AI_DRAFT_UNPARSABLE",
+          "status": 502
+        },
+        {
+          "code": "AI_MEDIA_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "AI_MEDIA_NAME_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AI_MEDIA_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AI_MEDIA_PATH_ESCAPED",
+          "status": 500
+        },
+        {
+          "code": "AI_MEDIA_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "AI_MEDIA_TYPE_NOT_ALLOWED",
+          "status": 400
+        },
+        {
+          "code": "AI_MEDIA_URL_SCHEME_NOT_ALLOWED",
+          "status": 500
+        },
+        {
+          "code": "AI_PROVIDER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AI_PROVIDER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AI_SOP_NO_INPUT",
+          "status": 400
+        },
+        {
+          "code": "AI_SOP_QUESTIONS_EXHAUSTED",
+          "status": 400
+        },
+        {
+          "code": "AI_SOP_SESSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AI_SOP_TURN_IN_PROGRESS",
+          "status": 409
+        },
+        {
+          "code": "AI_SOP_VIDEO_LIMIT",
+          "status": 400
+        },
+        {
+          "code": "AI_VIDEO_LINK_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "AI_VIDEO_MODEL_UNAVAILABLE",
+          "status": 400
+        },
+        {
+          "code": "APP_DEPLOYMENT_ALREADY_HANDLED",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_ALREADY_IN_FLIGHT",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_AWAITING_APPROVAL",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_AWAITING_APPROVAL_DELETE",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_CANCEL_NOT_REQUESTER",
+          "status": 403
+        },
+        {
+          "code": "APP_DEPLOYMENT_CONCURRENT_MODIFICATION",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APP_DEPLOYMENT_NOT_PENDING_APPROVAL",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_SECOND_PERSON_REQUIRED",
+          "status": 403
+        },
+        {
+          "code": "APP_DEPLOYMENT_STILL_IN_FLIGHT",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_STILL_RUNNING",
+          "status": 409
+        },
+        {
+          "code": "APP_DEPLOYMENT_STOP_IN_FLIGHT",
+          "status": 409
+        },
+        {
+          "code": "APP_ROLLBACK_DEPLOYMENT_NO_VERSION",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLBACK_DEPLOYMENT_OTHER_APP",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLBACK_VERSION_NO_NUMBER",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLBACK_VERSION_NOT_RELEASED",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLBACK_VERSION_OTHER_APP",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLOUT_VERSION_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "APP_ROLLOUT_VERSION_NOT_RELEASED",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_BASE_URL_NOT_CONFIGURED",
+          "status": 500
+        },
+        {
+          "code": "APP_UPLOAD_FILE_MISSING",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_MALWARE_DETECTED",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_NAME_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_NOT_ZIP",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_NOT_ZIP_ARCHIVE",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_PAYLOAD_MISSING",
+          "status": 400
+        },
+        {
+          "code": "APP_UPLOAD_SCANNER_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "APP_UPLOAD_ZIP_GUARD_REJECTED",
+          "status": 400
+        },
+        {
+          "code": "APP_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APP_WEBHOOK_AUTH_FAILED",
+          "status": 401
+        },
+        {
+          "code": "APPLICATION_HAS_IN_FLIGHT_DEPLOYMENT",
+          "status": 409
+        },
+        {
+          "code": "APPLICATION_HAS_NO_OWNER",
+          "status": 403
+        },
+        {
+          "code": "APPLICATION_NAME_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "APPLICATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPLICATION_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "ARTIFACT_COUNT_LIMIT_REACHED",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_EXECUTION_ID_INVALID",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_FILE_MISSING",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_NAME_INVALID",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ARTIFACT_PATH_INVALID",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_SHA256_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "ARTIFACT_UPLOAD_REQUIRES_EXECUTOR_TOKEN",
+          "status": 403
+        },
+        {
+          "code": "CONFIG_BOOLEAN_VALUE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "CONFIG_HISTORY_NO_ROLLBACK_VALUE",
+          "status": 400
+        },
+        {
+          "code": "CONFIG_HISTORY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CONFIG_HISTORY_SECRET_MASK_ROLLBACK",
+          "status": 400
+        },
+        {
+          "code": "CONFIG_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CONFIG_JSON_VALUE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "CONFIG_NUMBER_VALUE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "CONFIG_VALUE_TYPE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EVENT_OUTBOUND_SSRF_BLOCKED",
+          "status": 500
+        },
+        {
+          "code": "EVENT_OUTBOUND_SUBSCRIPTIONS_LOAD_FAILED",
+          "status": 500
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_DEAD_LETTER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_EVENT_TYPE_UNKNOWN",
+          "status": 400
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_PRIVATE_NETWORK_REQUIRES_ADMIN",
+          "status": 403
+        },
+        {
+          "code": "EVENT_SUBSCRIPTION_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_ADDRESS_FORMAT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_ADDRESS_PORT_OUT_OF_RANGE",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_CREDENTIAL_INVALID",
+          "status": 401
+        },
+        {
+          "code": "EXECUTOR_HEARTBEAT_NO_EXECUTOR",
+          "status": 401
+        },
+        {
+          "code": "EXECUTOR_HEARTBEAT_TOKEN_INVALID",
+          "status": 401
+        },
+        {
+          "code": "EXECUTOR_HEARTBEAT_TOKEN_MISSING",
+          "status": 401
+        },
+        {
+          "code": "EXECUTOR_HOST_BLOCKED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_HOST_DNS_LOOKUP_FAILED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_HOST_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_URL_CREDENTIALS",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_URL_HOST_MISSING",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_URL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_URL_PROTOCOL_NOT_HTTP",
+          "status": 400
+        },
+        {
+          "code": "GIT_BRANCH_NAME_INVALID",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_HOST_BLOCKED",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_HOST_DNS_LOOKUP_FAILED",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_HOST_MISSING",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_HOST_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_URL_CREDENTIALS",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_URL_FORM_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_URL_FORMAT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_URL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "GIT_REPO_URL_PASSWORD",
+          "status": 400
+        },
+        {
+          "code": "GIT_REV_PARSE_FAILED",
+          "status": 400
+        },
+        {
+          "code": "MUTEX_GROUP_HAS_APPLICATIONS",
+          "status": 409
+        },
+        {
+          "code": "MUTEX_GROUP_NAME_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "MUTEX_GROUP_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "NOTIFICATION_ALERT_AUTH_FAILED",
+          "status": 401
+        },
+        {
+          "code": "NOTIFICATION_ALERT_NOT_DELIVERED",
+          "status": 502
+        },
+        {
+          "code": "NOTIFICATION_ALERT_PAYLOAD_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_ALERT_PAYLOAD_UNMAPPED",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_ALERT_WEBHOOK_NOT_CONFIGURED",
+          "status": 503
+        },
+        {
+          "code": "NOTIFICATION_CHANNEL_UNKNOWN",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_CONFIG_OVERRIDE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_APPLICATION_ID_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_CHANNEL_TYPE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_DURATION_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_LEVEL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_SCOPE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_TASK_ID_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_SILENCE_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "NOTIFICATION_WEBHOOK_BLOCKED",
+          "status": 400
+        },
+        {
+          "code": "SOP_ALREADY_DEPRECATED",
+          "status": 409
+        },
+        {
+          "code": "SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS",
+          "status": 409
+        },
+        {
+          "code": "SOP_ASSIGN_EXECUTOR_REQUIRED",
+          "status": 403
+        },
+        {
+          "code": "SOP_ASSIGNMENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_ASSIGNMENT_NOT_FOUND_FOR_CLARIFICATION",
+          "status": 404
+        },
+        {
+          "code": "SOP_ASSIGNMENT_NOT_OWNED_BY_EXECUTOR",
+          "status": 403
+        },
+        {
+          "code": "SOP_ASSIGNMENT_TERMINAL",
+          "status": 400
+        },
+        {
+          "code": "SOP_ASSIGNMENT_TERMINAL_CLARIFICATION",
+          "status": 400
+        },
+        {
+          "code": "SOP_CLARIFICATION_AMENDMENT_MISSING",
+          "status": 400
+        },
+        {
+          "code": "SOP_CLARIFICATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_CLARIFICATION_NOT_IN_ASSIGNMENT",
+          "status": 404
+        },
+        {
+          "code": "SOP_CLARIFICATION_NOT_IN_ASSIGNMENT_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SOP_CLARIFICATION_NOT_REPLIED",
+          "status": 400
+        },
+        {
+          "code": "SOP_CLARIFICATION_QUESTION_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "SOP_CLARIFICATION_RESOLUTION_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_CLARIFICATION_ROUND_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "SOP_COLLAB_ADDRESS_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_AGENT_SOP_CAPABILITY_MISSING",
+          "status": 403
+        },
+        {
+          "code": "SOP_COLLAB_ASSIGNMENT_ID_AND_QUESTION_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_CAPABILITIES_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_CLARIFICATION_ID_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_EXECUTOR_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_COLLAB_EXECUTOR_TOKEN_INVALID",
+          "status": 401
+        },
+        {
+          "code": "SOP_COLLAB_FILE_FIELD_MISSING",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_MESSAGE_CONTENT_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_MESSAGE_CONTENT_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_MESSAGE_ROLE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_MESSAGES_COUNT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_STATUS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_COLLAB_TOOLS_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "SOP_CONTENT_MISSING",
+          "status": 400
+        },
+        {
+          "code": "SOP_CONTENT_UNCHANGED",
+          "status": 400
+        },
+        {
+          "code": "SOP_EXECUTOR_CAPABILITY_MISSING",
+          "status": 403
+        },
+        {
+          "code": "SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS",
+          "status": 404
+        },
+        {
+          "code": "SOP_JSON_FIELD_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_ASSIGNMENT_ID_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_FILE_MISSING",
+          "status": 404
+        },
+        {
+          "code": "SOP_MEDIA_NAME_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_MEDIA_REF_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_REF_KIND_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_REF_URL_NOT_PLATFORM",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_REF_URL_TOO_LONG",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_REFS_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_STORAGE_PATH_ESCAPED",
+          "status": 400
+        },
+        {
+          "code": "SOP_MEDIA_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "SOP_NOT_DEPRECATED",
+          "status": 409
+        },
+        {
+          "code": "SOP_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_NOT_PUBLISHED",
+          "status": 400
+        },
+        {
+          "code": "SOP_SLUG_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SOP_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SOP_VERSION_NOT_SEMVER",
+          "status": 400
+        },
+        {
+          "code": "SSRF_CREDENTIALS_IN_URL",
+          "status": 400
+        },
+        {
+          "code": "SSRF_HOST_DENIED",
+          "status": 400
+        },
+        {
+          "code": "SSRF_HOST_DENIED_PINNED",
+          "status": 400
+        },
+        {
+          "code": "SSRF_HOST_DNS_LOOKUP_FAILED",
+          "status": 400
+        },
+        {
+          "code": "SSRF_HOST_MISSING",
+          "status": 400
+        },
+        {
+          "code": "SSRF_HOST_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "SSRF_PROTOCOL_NOT_HTTP",
+          "status": 400
+        },
+        {
+          "code": "SSRF_RESOLVED_TO_BLOCKED_ADDRESS",
+          "status": 400
+        },
+        {
+          "code": "SSRF_RESOLVED_TO_BLOCKED_ADDRESS_PINNED",
+          "status": 400
+        },
+        {
+          "code": "SSRF_URL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_RUNTIME_ALREADY_REGISTERED",
+          "status": 500
+        },
+        {
+          "code": "WRITE_GUARD_ASSERTION_MISSING",
+          "status": 500
+        }
+      ]
+    },
+    "auth": {
+      "codes": [
+        {
+          "code": "ACCESS_TOKEN_TYPE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "ACCOUNT_DISABLED",
+          "status": 403
+        },
+        {
+          "code": "ACCOUNT_INACTIVE",
+          "status": 401
+        },
+        {
+          "code": "ACCOUNT_LOCKED",
+          "status": 423
+        },
+        {
+          "code": "API_KEY_DELETE_ACTIVE_FORBIDDEN",
+          "status": 409
+        },
+        {
+          "code": "API_KEY_INVALID",
+          "status": 401
+        },
+        {
+          "code": "API_KEY_JWT_ONLY_SURFACE",
+          "status": 401
+        },
+        {
+          "code": "API_KEY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "API_KEY_QUOTA_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "API_KEY_QUOTA_REACHED",
+          "status": 429
+        },
+        {
+          "code": "API_KEY_SCOPE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "CURRENT_PASSWORD_INCORRECT",
+          "status": 400
+        },
+        {
+          "code": "CURRENT_PASSWORD_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EMAIL_TAKEN",
+          "status": 409
+        },
+        {
+          "code": "INVALID_CREDENTIALS",
+          "status": 401
+        },
+        {
+          "code": "INVALID_TOTP_CODE",
+          "status": 401
+        },
+        {
+          "code": "INVALID_USERNAME_OR_PASSWORD",
+          "status": 401
+        },
+        {
+          "code": "LOGIN_LOCKED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ACCOUNT_DISABLED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ACCOUNT_NOT_LINKED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ALG_UNSUPPORTED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_AUDIENCE_MISMATCH",
+          "status": 401
+        },
+        {
+          "code": "OIDC_AUTOBIND_DENIED",
+          "status": 403
+        },
+        {
+          "code": "OIDC_CLAIMS_INCOMPLETE",
+          "status": 401
+        },
+        {
+          "code": "OIDC_CODE_EXCHANGE_FAILED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_CONFIG_INCOMPLETE",
+          "status": 400
+        },
+        {
+          "code": "OIDC_DISCOVERY_FAILED",
+          "status": 400
+        },
+        {
+          "code": "OIDC_DISCOVERY_INCOMPLETE",
+          "status": 400
+        },
+        {
+          "code": "OIDC_ID_TOKEN_EXPIRED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ID_TOKEN_IAT_FUTURE",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ID_TOKEN_MALFORMED",
+          "status": 401
+        },
+        {
+          "code": "OIDC_ISSUER_MISMATCH",
+          "status": 401
+        },
+        {
+          "code": "OIDC_JIT_PROFILE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "OIDC_JWKS_EMPTY",
+          "status": 401
+        },
+        {
+          "code": "OIDC_KID_NOT_FOUND",
+          "status": 401
+        },
+        {
+          "code": "OIDC_NONCE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "OIDC_NOT_CONFIGURED",
+          "status": 409
+        },
+        {
+          "code": "OIDC_SIGNATURE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "OIDC_STATE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "OIDC_STATE_MISMATCH",
+          "status": 401
+        },
+        {
+          "code": "OIDC_SUB_ALREADY_BOUND",
+          "status": 401
+        },
+        {
+          "code": "OIDC_TOKEN_NO_ID_TOKEN",
+          "status": 401
+        },
+        {
+          "code": "PASSWORD_NEEDS_DIGIT",
+          "status": 400
+        },
+        {
+          "code": "PASSWORD_NEEDS_SPECIAL",
+          "status": 400
+        },
+        {
+          "code": "PASSWORD_NEEDS_UPPERCASE",
+          "status": 400
+        },
+        {
+          "code": "PASSWORD_TOO_SHORT",
+          "status": 400
+        },
+        {
+          "code": "REFRESH_TOKEN_INVALID",
+          "status": 401
+        },
+        {
+          "code": "REFRESH_TOKEN_MISSING_JTI",
+          "status": 401
+        },
+        {
+          "code": "REFRESH_TOKEN_REVOKED",
+          "status": 401
+        },
+        {
+          "code": "REFRESH_TOKEN_TYPE_INVALID",
+          "status": 401
+        },
+        {
+          "code": "SESSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SESSION_REVOKED",
+          "status": 401
+        },
+        {
+          "code": "TOKEN_USER_NOT_FOUND",
+          "status": 401
+        },
+        {
+          "code": "TOTP_ALREADY_ENABLED",
+          "status": 409
+        },
+        {
+          "code": "TOTP_DISABLE_CONFIRMATION_REQUIRED",
+          "status": 401
+        },
+        {
+          "code": "TOTP_ENABLE_CODE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TOTP_NOT_ENABLED",
+          "status": 409
+        },
+        {
+          "code": "TOTP_SECRET_MISSING",
+          "status": 400
+        },
+        {
+          "code": "TOTP_SECRET_NOT_STAGED",
+          "status": 409
+        },
+        {
+          "code": "TOTP_SETUP_ALREADY_ENABLED",
+          "status": 400
+        },
+        {
+          "code": "USER_ACTIVE_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "USER_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "USER_ID_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "USER_LAST_ADMIN",
+          "status": 409
+        },
+        {
+          "code": "USER_LAST_ADMIN_CANNOT_DELETE",
+          "status": 400
+        },
+        {
+          "code": "USER_LAST_ADMIN_CANNOT_DEMOTE",
+          "status": 400
+        },
+        {
+          "code": "USER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "USER_NOT_FOUND_FOR_PASSWORD_CHANGE",
+          "status": 400
+        },
+        {
+          "code": "USER_NOT_VISIBLE",
+          "status": 403
+        },
+        {
+          "code": "USER_ROLE_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "USER_SELF_DELETE",
+          "status": 409
+        },
+        {
+          "code": "USER_SELF_DELETE_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "USER_SELF_DISABLE_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "USER_UPDATE_SELF_ONLY",
+          "status": 403
+        },
+        {
+          "code": "USER_VIEW_SELF_ONLY",
+          "status": 403
+        },
+        {
+          "code": "USERNAME_TAKEN",
+          "status": 409
+        }
+      ]
+    },
+    "capability": {
+      "codes": [
+        {
+          "code": "CAPABILITY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "common": {
+      "codes": [
+        {
+          "code": "CORS_ORIGIN_NOT_ALLOWED",
+          "status": 403
+        },
+        {
+          "code": "DEPENDENCY_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_DOWNLOAD_UNAUTHORIZED",
+          "status": 401
+        },
+        {
+          "code": "INTERNAL_ERROR",
+          "status": 500
+        },
+        {
+          "code": "INVALID_VALUE_FORMAT",
+          "status": 400
+        },
+        {
+          "code": "METRICS_ENDPOINT_DISABLED",
+          "status": 404
+        },
+        {
+          "code": "METRICS_STREAM_LIMIT_REACHED",
+          "status": 503
+        },
+        {
+          "code": "RATE_LIMITED",
+          "status": 429
+        },
+        {
+          "code": "RELATED_RESOURCE_NOT_FOUND",
+          "status": 422
+        },
+        {
+          "code": "RESOURCE_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "VALIDATION_FAILED",
+          "status": 400
+        },
+        {
+          "code": "VALIDATION_FAILED_NO_DETAIL",
+          "status": 400
+        }
+      ]
+    },
+    "executor": {
+      "codes": [
+        {
+          "code": "AGENT_APPROVAL_ALREADY_DECIDED",
+          "status": 409
+        },
+        {
+          "code": "AGENT_APPROVAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_APPROVAL_SELF_DENIED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_APPROVAL_SESSION_MISMATCH",
+          "status": 409
+        },
+        {
+          "code": "AGENT_BACKLOG_CHECK_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "AGENT_QUEUE_IDLE_CHECK_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "AGENT_QUEUE_STALL_CHECK_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "AGENT_SESSION_ALREADY_RUNNING",
+          "status": 409
+        },
+        {
+          "code": "AGENT_SESSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_SESSION_PENDING_APPROVAL",
+          "status": 409
+        },
+        {
+          "code": "AGENT_TOOL_EXECUTOR_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_TOOL_EXECUTOR_TARGET_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "AGENT_TOOL_MUTEX_GROUP_PATCH_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "BROADCAST_DISPATCH_ALL_FAILED",
+          "status": 500
+        },
+        {
+          "code": "EXECUTOR_ADDRESS_TAKEN",
+          "status": 409
+        },
+        {
+          "code": "EXECUTOR_AGENT_CAPABILITY_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_APP_NAME_NOT_FOUND",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_ARTIFACT_MISSING",
+          "status": 404
+        },
+        {
+          "code": "EXECUTOR_COMMAND_RESULT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_COMMAND_RESULT_NOT_OWNED",
+          "status": 403
+        },
+        {
+          "code": "EXECUTOR_CONFIG_PUSH_REJECTED",
+          "status": 502
+        },
+        {
+          "code": "EXECUTOR_CONFIG_PUSH_REJECTED_FIRST",
+          "status": 502
+        },
+        {
+          "code": "EXECUTOR_CONFIG_PUSH_UNREACHABLE",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_INSTALL_CMD_NOT_CONFIGURED",
+          "status": 500
+        },
+        {
+          "code": "EXECUTOR_MAX_CONCURRENT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_METADATA_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EXECUTOR_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EXECUTOR_OFFLINE",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_OFFLINE_CONFIG_PUSH",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_EXT_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_FILE_MISSING",
+          "status": 404
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_FILE_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_NOT_ARCHIVE",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_PUSH_NO_TARGETS",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_PUSH_URL_INVALID",
+          "status": 500
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_PUSH_URL_NOT_CONFIGURED",
+          "status": 500
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_SCANNER_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_STORAGE_PATH_ESCAPED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_UPLOAD_CONTENT_MISSING",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_VIRUS_DETECTED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PACKAGE_ZIP_GUARD_REJECTED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_PULL_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EXECUTOR_REGISTER_FIELD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_SHARED_TOKEN_UNCONFIGURED",
+          "status": 401
+        },
+        {
+          "code": "EXECUTOR_TOKEN_APP_NAME_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_VERSION_TOO_LOW",
+          "status": 403
+        },
+        {
+          "code": "INVALID_EXECUTOR_TOKEN",
+          "status": 401
+        },
+        {
+          "code": "NO_AVAILABLE_EXECUTOR",
+          "status": 503
+        },
+        {
+          "code": "NO_AVAILABLE_EXECUTOR_FOR_SELECTION",
+          "status": 503
+        },
+        {
+          "code": "NO_BROADCAST_EXECUTOR",
+          "status": 503
+        },
+        {
+          "code": "NO_DISPATCHABLE_EXECUTOR",
+          "status": 503
+        },
+        {
+          "code": "NO_EXECUTOR_CAPACITY_AVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "NO_EXECUTOR_INTERPRETER_MISMATCH",
+          "status": 503
+        },
+        {
+          "code": "NO_EXECUTOR_MATCHING_FILTERS",
+          "status": 503
+        },
+        {
+          "code": "PACKAGE_URL_APPLICATION_ID_MISSING",
+          "status": 500
+        },
+        {
+          "code": "PACKAGE_URL_APPLICATION_NOT_FOUND",
+          "status": 500
+        },
+        {
+          "code": "PACKAGE_URL_NOT_CONFIGURED",
+          "status": 500
+        },
+        {
+          "code": "PACKAGE_URL_REPO_UNAVAILABLE",
+          "status": 500
+        },
+        {
+          "code": "PINNED_EXECUTOR_AT_CAPACITY",
+          "status": 503
+        },
+        {
+          "code": "PINNED_EXECUTOR_NOT_FOUND",
+          "status": 500
+        },
+        {
+          "code": "PINNED_EXECUTOR_OFFLINE",
+          "status": 503
+        },
+        {
+          "code": "REGISTRY_CONNECTION_CLOSED",
+          "status": 502
+        },
+        {
+          "code": "REGISTRY_FILE_TYPE_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "REGISTRY_PACKAGE_NAME_INVALID",
+          "status": 400
+        },
+        {
+          "code": "REGISTRY_PACKAGE_VERSION_INVALID",
+          "status": 400
+        },
+        {
+          "code": "REGISTRY_UPLOAD_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "REGISTRY_UPLOAD_FAILED",
+          "status": 502
+        },
+        {
+          "code": "REGISTRY_UPLOAD_FIELDS_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "REGISTRY_UPLOAD_REDIRECTED",
+          "status": 502
+        },
+        {
+          "code": "REGISTRY_UPLOAD_TIMEOUT",
+          "status": 504
+        },
+        {
+          "code": "REGISTRY_UPLOAD_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "REGISTRY_UPSTREAM_FAILED",
+          "status": 502
+        },
+        {
+          "code": "REGISTRY_UPSTREAM_TIMEOUT",
+          "status": 504
+        },
+        {
+          "code": "TASK_SECRET_DECRYPT_FAILED",
+          "status": 500
+        }
+      ]
+    },
+    "project": {
+      "codes": [
+        {
+          "code": "PROJECT_ACCESS_DENIED",
+          "status": 403
+        },
+        {
+          "code": "PROJECT_DEFAULT_IMMUTABLE",
+          "status": 404
+        },
+        {
+          "code": "PROJECT_INVALID_ROLE",
+          "status": 400
+        },
+        {
+          "code": "PROJECT_NAME_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "PROJECT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "PROJECT_NOT_MEMBER",
+          "status": 404
+        },
+        {
+          "code": "PROJECT_ROLE_UNAVAILABLE",
+          "status": 503
+        }
+      ]
+    },
+    "task": {
+      "codes": [
+        {
+          "code": "EXECUTION_CALLBACK_ADDRESS_NOT_FOUND",
+          "status": 401
+        },
+        {
+          "code": "EXECUTION_CALLBACK_ADDRESS_REQUIRED",
+          "status": 401
+        },
+        {
+          "code": "EXECUTION_CALLBACK_ADDRESS_TOKEN_INVALID",
+          "status": 401
+        },
+        {
+          "code": "EXECUTION_CALLBACK_BATCH_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTION_CALLBACK_BATCH_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "EXECUTION_CALLBACK_TOKEN_INVALID",
+          "status": 401
+        },
+        {
+          "code": "EXECUTION_CALLBACK_TOKEN_MISSING",
+          "status": 401
+        },
+        {
+          "code": "EXECUTION_CALLBACK_TOKEN_WRONG_EXECUTION",
+          "status": 401
+        },
+        {
+          "code": "TASK_ALREADY_PAUSED",
+          "status": 400
+        },
+        {
+          "code": "TASK_BLOCK_STRATEGY_REJECTED",
+          "status": 409
+        },
+        {
+          "code": "TASK_BROADCAST_MUTEX_INCOMPATIBLE",
+          "status": 400
+        },
+        {
+          "code": "TASK_CIRCULAR_DEPENDENCY",
+          "status": 400
+        },
+        {
+          "code": "TASK_CODE_SOURCE_APPLICATION_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "TASK_CODE_SOURCE_EXCLUSIVE",
+          "status": 400
+        },
+        {
+          "code": "TASK_CODE_SOURCE_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "TASK_CODE_SOURCE_RUNTIME_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "TASK_CODE_SOURCE_ZIP_REQUIRES_APPLICATION",
+          "status": 400
+        },
+        {
+          "code": "TASK_CRON_FIELD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_DEPENDENCY_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "TASK_DEPENDENCY_TOO_DEEP",
+          "status": 400
+        },
+        {
+          "code": "TASK_ENQUEUE_FAILED",
+          "status": 500
+        },
+        {
+          "code": "TASK_EXECUTION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_EXECUTION_SCOPE_UNKNOWN",
+          "status": 403
+        },
+        {
+          "code": "TASK_EXECUTION_TERMINAL",
+          "status": 400
+        },
+        {
+          "code": "TASK_EXPORT_SECRET_LEAK",
+          "status": 409
+        },
+        {
+          "code": "TASK_FIRE_POINT_ALREADY_CONSUMED",
+          "status": 409
+        },
+        {
+          "code": "TASK_FIRE_POINT_NOT_CRON",
+          "status": 400
+        },
+        {
+          "code": "TASK_FIRE_POINT_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "TASK_GLUE_SOURCE_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "TASK_HAS_NO_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TASK_ID_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "TASK_IDEMPOTENCY_KEY_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_IDEMPOTENCY_KEY_REUSED",
+          "status": 409
+        },
+        {
+          "code": "TASK_IDEMPOTENCY_REPLAY",
+          "status": 409
+        },
+        {
+          "code": "TASK_IMPORT_NAME_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "TASK_LOG_STREAM_LIMIT",
+          "status": 429
+        },
+        {
+          "code": "TASK_LOG_STREAM_LIMIT_GLOBAL",
+          "status": 503
+        },
+        {
+          "code": "TASK_LOG_STREAM_LIMIT_PER_EXECUTION",
+          "status": 503
+        },
+        {
+          "code": "TASK_NAME_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "TASK_NAME_TAKEN",
+          "status": 409
+        },
+        {
+          "code": "TASK_NAME_UNAVAILABLE",
+          "status": 400
+        },
+        {
+          "code": "TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TASK_NOT_PAUSED",
+          "status": 400
+        },
+        {
+          "code": "TASK_OPERATE_SCOPE_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TASK_OPERATE_VIEWER_READONLY",
+          "status": 403
+        },
+        {
+          "code": "TASK_PIN_BROADCAST_EXCLUSIVE",
+          "status": 400
+        },
+        {
+          "code": "TASK_PINNED_VERSION_GONE",
+          "status": 500
+        },
+        {
+          "code": "TASK_PROJECT_ASSIGN_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "TASK_PROJECT_ASSIGN_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "TASK_PROJECT_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "TASK_PROJECT_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "TASK_PROJECTION_FIELD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_REQUIREMENT_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "TASK_REQUIREMENT_OPTION_LIKE",
+          "status": 400
+        },
+        {
+          "code": "TASK_ROLLBACK_NAME_TAKEN",
+          "status": 409
+        },
+        {
+          "code": "TASK_RUNTIME_VERSION_REQUIRES_PYTHON",
+          "status": 400
+        },
+        {
+          "code": "TASK_RUNTIME_VERSION_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "TASK_SORT_FIELD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_TEMPLATE_CONFIG_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_TEMPLATE_CONFIG_NOT_OBJECT",
+          "status": 400
+        },
+        {
+          "code": "TASK_TEMPLATE_INSTANTIATE_NAME_TAKEN",
+          "status": 409
+        },
+        {
+          "code": "TASK_TEMPLATE_KEY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "TASK_TEMPLATE_LEGACY_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "TASK_TEMPLATE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_TEMPLATE_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TASK_TEMPLATE_OFFICIAL_READONLY",
+          "status": 403
+        },
+        {
+          "code": "TASK_TEMPLATE_PAYLOAD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "TASK_TRIGGER_CONCURRENT",
+          "status": 409
+        },
+        {
+          "code": "TASK_TRIGGER_CRON_CONFIG_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "TASK_TRIGGER_FIXED_RATE_CONFIG_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "TASK_UPDATE_STALE",
+          "status": 409
+        },
+        {
+          "code": "TASK_VERSION_ID_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_WEBHOOK_AUTH_FAILED",
+          "status": 401
+        },
+        {
+          "code": "TASK_WEBHOOK_PARAMS_NOT_OBJECT",
+          "status": 400
+        },
+        {
+          "code": "TASK_WEBHOOK_PARAMS_TOO_LARGE",
+          "status": 400
+        }
+      ]
+    },
+    "workbench": {
+      "codes": [
+        {
+          "code": "WORKBENCH_APPROVAL_DECISION_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "WORKBENCH_CONVERT_APPROVAL_NOT_CONSUMED",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_CONVERT_CARD_DRIFT",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_CONVERT_NO_COMMIT",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_RUN_DRAFT_FORBIDDEN",
+          "status": 403
+        }
+      ]
+    }
+  }
+}

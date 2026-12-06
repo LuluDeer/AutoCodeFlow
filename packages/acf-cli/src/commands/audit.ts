@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
+import { pageOption } from '../args.js';
 import { emitError } from '../ui.js';
 
 // Field names aligned with the AuditLog entity
@@ -39,14 +40,14 @@ export function auditCommand(): Command {
     .option('--username <username>', 'Filter by operator username (fuzzy match)')
     .option('--start-time <iso>', 'Only entries created at/after this time (ISO 8601, e.g. 2026-01-01T00:00:00Z)')
     .option('--end-time <iso>', 'Only entries created at/before this time (ISO 8601)')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size (max 100)', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size (max 100)', pageOption('--page-size'), 20)
     // 第四轮审计（--json 补面）：对齐 task list 的 ECO-02 CI 消费面
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(async (opts: {
       json?: boolean;
-      page?: string;
-      pageSize?: string;
+      page: number;
+      pageSize: number;
       action?: string;
       actionLike?: string;
       resource?: string;

@@ -114,6 +114,7 @@ export default {
   'appList.statsUnavailable.detailToggle': '查看技术详情',
   'appList.statsUnavailable.retry': '重试统计',
   'appList.statsUnavailable.title': '辅助统计暂不可用，应用列表仍可正常使用',
+  'appList.statsUnknown': '数量未知',
   'appList.status.active': '正常',
   'appList.status.deploying': '部署中',
   'appList.status.failed': '失败',

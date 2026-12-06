@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ValidationPipe,
 } from "@nestjs/common";
 import { TaskService } from "../task.service";
 import { UserRole } from "../../users/entities/user.entity";
@@ -396,5 +397,54 @@ describe("TaskService — 任务定义导出/导入（E-1）", () => {
         expect(createdDto[key]).toEqual(value);
       }
     });
+  });
+});
+
+/**
+ * E-1 exportedAt 标着「仅供参考」，但它仍是 ImportTaskDto 的声明字段，必须
+ * 参与真实 ValidationPipe 校验（否则坏日期静默通过，成为 fail-open 缺口）。
+ * 这里用「其余字段全合法、只把 exportedAt 写坏」的 body 证明它确实参与：
+ * 不存在日历日期 → 400；闰年/普通日期/带时区偏移 → 通过。
+ * 管道配置与 main.ts 全局一致（whitelist + forbidNonWhitelisted + transform）。
+ */
+describe("ImportTaskDto exportedAt（仅供参考字段仍参与校验，真实 ValidationPipe）", () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+  });
+
+  // schemaVersion 与 task 均为合法值——唯一变量是 exportedAt
+  const body = (exportedAt: string) => ({
+    schemaVersion: "1",
+    exportedAt,
+    task: { name: "nightly", triggerType: "api" },
+  });
+
+  const validateImport = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: ImportTaskDto,
+    }) as Promise<ImportTaskDto>;
+
+  it.each(["2026-02-30", "2026-13-01"])(
+    "rejects exportedAt=%s with 400 (proves the reference-only field is validated)",
+    async (value) => {
+      await expect(validateImport(body(value))).rejects.toThrow(
+        BadRequestException,
+      );
+    },
+  );
+
+  it("accepts legal exportedAt: leap day / plain day / timezone offset", async () => {
+    expect((await validateImport(body("2028-02-29"))).exportedAt).toBe(
+      "2028-02-29",
+    );
+    expect((await validateImport(body("2026-02-28"))).exportedAt).toBe(
+      "2026-02-28",
+    );
+    expect(
+      (await validateImport(body("2026-02-28T23:00:00-05:00"))).exportedAt,
+    ).toBe("2026-02-28T23:00:00-05:00");
   });
 });

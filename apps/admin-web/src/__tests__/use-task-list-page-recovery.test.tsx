@@ -48,4 +48,10 @@ describe('useTaskListPageRecovery', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(params.setPage).not.toHaveBeenCalled();
   });
+
+  it('total 远超 200000 条时末页封顶 10000（钳位不发越界请求）', async () => {
+    const params = args({ page: 200_000, pageSize: 20, total: 20 * 200_000 });
+    renderHook(() => useTaskListPageRecovery(params));
+    await waitFor(() => expect(params.setPage).toHaveBeenCalledWith(10000));
+  });
 });

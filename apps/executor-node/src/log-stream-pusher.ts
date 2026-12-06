@@ -315,10 +315,20 @@ export class LogStreamPusher {
     if (!output) return;
     const text = (this.partials.get(stream) ?? '') + output;
     const segments = text.split('\n');
-    this.partials.set(stream, segments.pop() ?? '');
+    let tail = segments.pop() ?? '';
     for (const segment of segments) {
       this.addLine(segment.endsWith('\r') ? segment.slice(0, -1) : segment);
     }
+    // 超长无换行单行：半行缓冲没有天然上限（子进程可以一直不输出 \n），
+    // 放任它增长就是每执行 OOM 的口子。到单行上限即按一行发出（addLine
+    // 会按 ADMIN_LOG_LINE_MAX_CHARS 截断并留 marker），缓冲归零；后续
+    // 内容作为新行，语义与 executor-desktop child-line-splitter 的
+    // MAX_PENDING_LINE_BYTES 溢出处理一致。
+    if (tail.length > ADMIN_LOG_LINE_MAX_CHARS) {
+      this.addLine(tail.endsWith('\r') ? tail.slice(0, -1) : tail);
+      tail = '';
+    }
+    this.partials.set(stream, tail);
   }
 
   /**

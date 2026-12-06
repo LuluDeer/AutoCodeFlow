@@ -9,6 +9,8 @@
  *   · 登录失败渲染页内 role=alert 错误块（此前只有瞬时 toast）；P3-3 起失败后
  *     清空密码框并聚焦（用户名保留），焦点给到重输位置而非错误块
  *   · 进入 TOTP 阶段：标题/aria-labelledby 同步切换，焦点进入动态码输入框
+ *   · 登录请求在途时提交按钮暴露 aria-busy（antd v6 loading 不带此语义），
+ *     请求结束后复位——读屏用户能感知「忙/不可提交」
  *
  * 断言纪律：全部为行为断言（getByRole / aria 属性 / focus 归属 / 键盘事件），
  * 无快照、无「元素存在即通过」。零新增依赖。
@@ -139,6 +141,31 @@ describe('UI-12 LoginPage — 表单语义', () => {
     await user.keyboard('pw123456{Enter}');
     await waitFor(() => expect(authApi.login).toHaveBeenCalledTimes(1));
     expect(mockNav).toHaveBeenCalledWith('/', { replace: true });
+  });
+
+  it('登录请求在途时提交按钮暴露 aria-busy，请求结束后复位（loading 态可访问）', async () => {
+    // 用可控的挂起 Promise 固定「在途」窗口，避免依赖真实网络/定时器
+    let resolveLogin!: (value: unknown) => void;
+    vi.mocked(authApi.login).mockImplementation(
+      () => new Promise((resolve) => { resolveLogin = resolve; }) as never,
+    );
+    renderLogin();
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw123456' } });
+    submitLoginForm();
+
+    const submit = screen.getByRole('button', { name: /登\s*录/ });
+    // 在途：读屏应能感知按钮处于忙碌态（antd v6 的 loading 只转圈+吞点击，
+    // 不下发 disabled/aria-disabled/aria-busy，原生实现无任何 AT 提示）
+    await waitFor(() => expect(submit.getAttribute('aria-busy')).toBe('true'));
+
+    resolveLogin({
+      accessToken: 'at',
+      refreshToken: 'rt',
+      user: { id: 1, username: 'alice' },
+    });
+    // 结束：忙碌态复位，避免读屏一直停在「忙」而不告知结果
+    await waitFor(() => expect(submit.getAttribute('aria-busy')).toBe('false'));
   });
 });
 

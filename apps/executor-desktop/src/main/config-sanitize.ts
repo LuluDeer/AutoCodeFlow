@@ -64,7 +64,14 @@ export const NUMBER_FIELDS: readonly NumberFieldRule[] = [
   { key: 'interpreterDownloadTimeoutMs', fallback: 0, min: 0, max: 86_400_000 },
 ];
 
-/** 纯字符串字段：非字符串一律回落 ''（不得把 null/object 送进 store）。 */
+/**
+ * 纯字符串字段：非字符串一律回落 ''（不得把 null/object 送进 store）。
+ *
+ * 注意：这里只做「类型归一」。`adminApiUrl` / `uvPath` 的**语义校验**在
+ * config-write-policy.ts（前者 URL 形状/危险段，后者 fs 存在/常规文件/可执行），
+ * 由 config:save、向导保存与配置导入三条写路径共用；消毒层保持无 fs 依赖，
+ * 裸 Node selftest 才能直接驱动。
+ */
 export const STRING_FIELDS: readonly string[] = [
   'adminApiUrl',
   'executorName',

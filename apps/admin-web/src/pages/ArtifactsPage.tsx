@@ -10,7 +10,7 @@
  * 入口：侧栏「自动化 → 产物库」、命令面板；任务详情 / 应用详情的「查看全部产物」
  * 携带 taskId / applicationId 深链预填筛选。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   DatePicker,
@@ -33,7 +33,7 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../api/queries';
@@ -44,6 +44,7 @@ import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import { copyText } from '../utils/clipboard';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { message } from '../utils/toast';
 import {
   ARTIFACT_EXTENSION_FILTERS,
@@ -58,7 +59,29 @@ import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
 
-const DEFAULT_PAGE_SIZE = 20;
+/**
+ * 下载连点保护：同一次执行内产物名唯一，但本页是跨执行聚合视图，故按行 id 去重。
+ * 与 `useTaskDefinitionExport` 的 `inFlightRef` 同口径——用**同步**闸门而非 state：
+ * state 要等下一次渲染才可见，同一 tick 的两次 click 会读到同一个旧闭包、飞出两个
+ * 请求；Set 在第一次调用即写入，第二次立刻短路，finally 释放（含失败路径）。
+ * 放在模块级还有一层好处：主组件函数体已顶到 size-caps 的 299/300，不能再增行。
+ */
+const inFlightDownloads = new Set<string>();
+async function runArtifactDownload(
+  row: ArtifactRow,
+  t: ReturnType<typeof useTranslation>['t'],
+): Promise<void> {
+  if (inFlightDownloads.has(row.id)) return;
+  inFlightDownloads.add(row.id);
+  try {
+    await artifactsApi.downloadArtifact(row.executionId, row.name);
+    message.success(t('artifactLibrary.preview.downloadOk'));
+  } catch (err: unknown) {
+    showApiError(err, t('artifacts.downloadFail'));
+  } finally {
+    inFlightDownloads.delete(row.id);
+  }
+}
 
 interface ArtifactFilterBarProps {
   applicationId?: string;
@@ -351,8 +374,11 @@ export default function ArtifactsPage() {
   const isMobile = useIsMobile();
 
   // ── URL 双向同步：筛选与分页都进地址栏，支持从详情页深链预填 ──────────────
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [searchParams] = useSearchParams();
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
+  const [pageSize, setPageSize] = useState(() =>
+    parsePageSize(searchParams.get('pageSize')),
+  );
   const [applicationId, setApplicationId] = useState<string | undefined>();
   const [taskId, setTaskId] = useState<string | undefined>();
   const [q, setQ] = useState<string | undefined>();
@@ -373,8 +399,8 @@ export default function ArtifactsPage() {
       ext: undefined,
     },
     {
-      page: (v) => setPage(Number(v)),
-      pageSize: (v) => setPageSize(Number(v)),
+      page: (v) => setPage(parsePage(v)),
+      pageSize: (v) => setPageSize(parsePageSize(v)),
       applicationId: (v) => setApplicationId(v || undefined),
       taskId: (v) => setTaskId(v || undefined),
       q: (v) => setQ(v || undefined),
@@ -385,7 +411,8 @@ export default function ArtifactsPage() {
   );
 
   const indexQuery = {
-    page,
+    // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
+    page: parsePage(page),
     pageSize,
     applicationId: applicationId || undefined,
     taskId: taskId || undefined,
@@ -422,20 +449,25 @@ export default function ArtifactsPage() {
   const list = indexPage?.items ?? [];
   // 真实总数：直接读后端过滤后的 total，不再用「本页行数 == pageSize」猜下一页。
   const total = indexPage?.total ?? 0;
+  const totalPages = indexPage?.totalPages;
   const hasFilters = Boolean(
     applicationId || taskId || q?.trim() || from || to || ext,
   );
+  // 有数据但当前页越界（深链 ?page=999）不是空库：文案与出口都要区分。
+  const outOfRange =
+    totalPages !== undefined && totalPages >= 1 && page > totalPages;
+  // 桌面端分页器会把越界 current 视觉夹到末页却不触发 onChange；数据到达后主动
+  // 钳制到 totalPages。移动端保留「当前页无数据 + 回到第一页」出口（同 ProjectsPage）。
+  useEffect(() => {
+    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isMobile, page, totalPages]);
 
   const resetPage = () => setPage(1);
 
-  const handleDownload = async (row: ArtifactRow) => {
-    try {
-      await artifactsApi.downloadArtifact(row.executionId, row.name);
-      message.success(t('artifactLibrary.preview.downloadOk'));
-    } catch (err: unknown) {
-      showApiError(err, t('artifacts.downloadFail'));
-    }
-  };
+  // 连点保护见模块级 runArtifactDownload 的同步 Set 闸门（state 闸门挡不住同一 tick 的第二击）。
+  const handleDownload = (row: ArtifactRow) => { void runArtifactDownload(row, t); };
 
   const handleCopyLink = async (row: ArtifactRow) => {
     const url = `${window.location.origin}${executionDeepLink(row)}`;
@@ -473,20 +505,30 @@ export default function ArtifactsPage() {
     resetPage();
   };
 
-  const renderEmpty = () => (
-    <Empty
-      image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={
-        hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')
-      }
-    >
-      {hasFilters && (
-        <Button type="link" size="small" onClick={clearAllFilters}>
-          {t('artifactLibrary.clearFilters')}
+  const renderEmpty = () =>
+    outOfRange ? (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('artifactLibrary.empty.outOfRange', { count: total })}
+      >
+        <Button type="primary" onClick={() => setPage(1)}>
+          {t('artifactLibrary.backToFirstPage')}
         </Button>
-      )}
-    </Empty>
-  );
+      </Empty>
+    ) : (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={
+          hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')
+        }
+      >
+        {hasFilters && (
+          <Button type="link" size="small" onClick={clearAllFilters}>
+            {t('artifactLibrary.clearFilters')}
+          </Button>
+        )}
+      </Empty>
+    );
 
   // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
   // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
@@ -597,7 +639,7 @@ export default function ArtifactsPage() {
           <span className="cx-panel-foot-info" data-testid="artifacts-total">
             {isError ? '' : t('artifactLibrary.total', { count: total })}
           </span>
-          {list.length > 0 && !isError ? (
+          {total > 0 && !isError ? (
             <Pagination
               current={page}
               pageSize={pageSize}
@@ -608,7 +650,7 @@ export default function ArtifactsPage() {
               showTotal={undefined}
               onChange={(nextPage, nextPageSize) => {
                 setPage(nextPage);
-                setPageSize(nextPageSize);
+                setPageSize(parsePageSize(nextPageSize));
               }}
             />
           ) : null}

@@ -33,7 +33,12 @@ import {
 // @Optional 先例同 silenceStore：存量测试模块未装配 AuditModule 时降级为仅日志。
 import { AuditService } from "../audit/audit.service";
 // A-5: 出站正文脱敏（与 ai.service sanitizeLogs 同源正则，见 util 头注）
-import { sanitizeNotificationText } from "./sanitize-notification-text.util";
+import {
+  sanitizeNotificationPayload,
+  sanitizeNotificationText,
+} from "./sanitize-notification-text.util";
+// 日志注入：title 用户可控，进单行日志前净化控制字符。
+import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -382,7 +387,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
       AlertChannel.FEISHU,
     ];
     this.logger.log(
-      `[sendAll] channels=${channels.join(",")} title=${payload.title} level=${payload.level} content=${this.buildContentDigest(payload.content)}`,
+      `[sendAll] channels=${channels.join(",")} title=${sanitizeLogText(payload.title)} level=${payload.level} content=${this.buildContentDigest(payload.content)}`,
     );
     // Fan out to all channels; individual failures are caught inside sendToChannels
     return this.sendToChannels(payload, channels);
@@ -483,10 +488,8 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
           : ((result.value ?? "sent") as ChannelDeliveryStatus);
       // 可观测性补齐：per-channel 投递结果计数。fail-open 语义不变：
       // 只记计数，不影响返回值与控制流。
-      recordRuntime("autoflow_notification_delivery_total", {
-        channel: name,
-        result: mapDeliveryResultLabel(status),
-      });
+      // WEBHOOK-METRIC: 埋点收口到 recordDelivery，和 sendWebhook 单一事实源。
+      this.recordDelivery(name, status);
       delivery[name] = status;
       if (result.status === "rejected") {
         const msg =
@@ -580,11 +583,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
    * sendToChannels 与 applyChannelTemplates 的渲染副本统一走这里。
    */
   private sanitizeOutbound(p: NotificationPayload): NotificationPayload {
-    return {
-      ...p,
-      title: sanitizeNotificationText(p.title),
-      content: sanitizeNotificationText(p.content),
-    };
+    return sanitizeNotificationPayload(p);
   }
 
   /**
@@ -641,25 +640,50 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
+  /**
+   * WEBHOOK-METRIC: 出站投递计数的单一事实来源。
+   *
+   * autoflow_notification_delivery_total{channel,result} 只允许这一处写点；
+   * sendToChannels（扇出）与 sendWebhook（quota 告警等带 URL 直发）都必须经此，
+   * 否则「所有出站都进统一计数」的口径会被直发路径悄悄绕过——quota.maybeAlert
+   * 在配了 URL 时恰好走 sendWebhook，是业务告警的实际主路径。
+   * result 一律经 mapDeliveryResultLabel 派生，与返回值 / A-1 审计同口径。
+   *
+   * 刻意不覆盖 testChannel：它是人工诊断（admin-web「测试发送」），没有业务
+   * 告警语义；计入会污染业务指标。也不能就地加 source:"test" label——该计数器
+   * 的 labelNames 固定在 runtime-metrics.ts（["channel","result"]），渲染侧按它
+   * 注册 prom-client Counter，多出的 label 会在 /metrics 渲染时抛错；扩 labelNames
+   * 属于本次不许触碰的 metrics 文件与 size/STC 基线范围。故诊断流量不落地此计数。
+   */
+  private recordDelivery(channel: string, status: ChannelDeliveryStatus): void {
+    recordRuntime("autoflow_notification_delivery_total", {
+      channel,
+      result: mapDeliveryResultLabel(status),
+    });
+  }
+
   async testChannel(
     payload: NotificationPayload,
     channel: AlertChannel,
     configOverride?: Record<string, string>,
   ): Promise<ChannelDeliveryStatus> {
+    // P2: 人工测试发送与 sendToChannels 同口径——出站 title/content 先脱敏，
+    // 否则测试通道会把 secret 形态字符串原样发到目标渠道。
+    const safe = this.sanitizeOutbound(payload);
     switch (channel) {
       case AlertChannel.EMAIL:
-        return this.email.send(payload, configOverride);
+        return this.email.send(safe, configOverride);
       case AlertChannel.SLACK:
-        return this.slack.send(payload, configOverride);
+        return this.slack.send(safe, configOverride);
       case AlertChannel.DINGTALK:
-        return this.dingtalk.send(payload, configOverride);
+        return this.dingtalk.send(safe, configOverride);
       case AlertChannel.WECOM:
-        return this.wecom.send(payload, configOverride);
+        return this.wecom.send(safe, configOverride);
       case AlertChannel.WEBHOOK:
-        return this.webhook.send(payload, undefined, configOverride);
+        return this.webhook.send(safe, undefined, configOverride);
       // NF-05: 飞书测试发送（R2 per-call override 语义与既有 webhook 渠道一致）
       case AlertChannel.FEISHU:
-        return this.feishu.send(payload, configOverride);
+        return this.feishu.send(safe, configOverride);
       default:
         return "skipped";
     }
@@ -1214,7 +1238,44 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     payload: NotificationPayload,
     url: string,
   ): Promise<ChannelDeliveryStatus> {
-    const status = await this.webhook.send(payload, url);
+    // P2: 直发路径也必须走 A-5 出站脱敏——此前只有失败审计用了 safe 副本，
+    // 实际发送仍是原始 payload；secret 形态字符串会原样进第三方 webhook。
+    const safe = this.sanitizeOutbound(payload);
+    const status = await this.webhook.send(safe, url);
+    // WEBHOOK-METRIC: 业务出站（quota.maybeAlert 配 URL 时的主路径）必须进统一计数。
+    // 在 blocked 抛错前先记，blocked 与扇出路径一样落成 result="blocked"。
+    this.recordDelivery("webhook", status);
+    // WEBHOOK-AUDIT: 直发失败（渠道自报 failed / blocked 抛错前）补 NOTIFICATION_FAILED
+    // 审计，与 sendToChannels 的 A-1 兜底同 action、同 detail 骨架（title/level/
+    // channels/results/failures）——不新增 action（审计 action 白名单守卫只认已登记
+    // 字面量）。只补直发：扇出自己已有 A-1 审计且不经过本方法，故不会重复落证。
+    // auditService @Optional（存量模块未装配时整体旁路）；写入失败 try/catch 后只
+    // warn ——与扇出同款，绝不把审计兜底的失败二次抛回主链（blocked 仍抛原来的
+    // AppError，failed 仍按原状态返回）。title 与出站 payload 共用同一个已脱敏
+    // 副本（safe），保证「发出去的内容」与「审计留证」同口径。
+    if (status === "failed" || status === "blocked") {
+      try {
+        await this.auditService?.log({
+          action: "NOTIFICATION_FAILED",
+          resource: "notification_webhook",
+          detail: {
+            title: safe.title,
+            level: safe.level,
+            channels: ["webhook"],
+            results: { webhook: status },
+            failures: [
+              status === "blocked"
+                ? "webhook: delivery blocked by SSRF guard"
+                : "webhook: delivery failed (channel reported 'failed')",
+            ],
+          },
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `NOTIFICATION_FAILED 审计兜底写入失败（webhook 直发失败，此为唯一落痕）: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     if (status === "blocked") {
       throw new AppError(ErrorCode.NOTIFICATION_WEBHOOK_BLOCKED, { url });
     }

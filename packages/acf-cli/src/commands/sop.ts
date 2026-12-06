@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
+import { pageOption } from '../args.js';
 import { emitError, statusColor } from '../ui.js';
 
 // Field names aligned with the Sop entity
@@ -24,11 +25,11 @@ export function sopCommand(): Command {
   cmd.command('list')
     .description('List SOP definitions (newest update first)')
     .option('--status <status>', 'Filter by SOP status (draft | published | deprecated)')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size (max 100)', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size (max 100)', pageOption('--page-size'), 20)
     // --json 补面（本轮 UX 统一）：对齐 audit list 的信封直出口径
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (opts: { status?: string; page?: string; pageSize?: string; json?: boolean }) => {
+    .action(async (opts: { status?: string; page: number; pageSize: number; json?: boolean }) => {
       const spinner = ora('Fetching SOPs…').start();
       try {
         const data = await get<{ items: Sop[]; total: number }>('/sop', {
