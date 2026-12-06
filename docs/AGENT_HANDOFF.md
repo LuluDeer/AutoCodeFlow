@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 199 轮 · outbox 确定性失败 + signal 透传 + watchdog 钳制）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| outbox 确定性失败分类 | `audit-outbox-deterministic`：**前轮 P1 落地** —— `deliverOnce` 对 SSRF/4xx 抛确定性失败但 `deliverOnceAndRecord` 吞成 false → 走 20 次退避(~100min) → 新增 `isDeterministicDeliveryFailure` 分类 + 未投达者全为确定性时立即死信；**关键陷阱**：AppError 构造时 setPrototypeOf 成 InternalServerErrorException.prototype，`instanceof AppError` 恒 false，必须按自有 `errorCode` 判别（反证钉死）；58+40 passed | outbound-event-dispatcher.service.ts + outbox-dispatcher.service.ts + 2 spec |
+| 请求取消一致性审计 | `audit-abort-consistency`：抽查 10 取消点，**2 signal 未透传** —— BacklogBadge/QueueStallBadge 轮询创建 signal 但 `fn()` 未传（API 支持 signal），卸载后请求仍在途 → `fn(signal)`；14 passed 反证（卸载后 signal.aborted=true）；3 个 badge 的 API 无 signal 参数为残留 | BacklogBadge.tsx + QueueStallBadge.tsx + 2 spec |
+| executor 资源限制审计 | `audit-exec-resource-limits`：抽查 8 限制点，7 一致，**1 真实漂移** —— node `startMemoryWatchdog` 函数无 interval 钳制（配置层钳了），传 0/NaN 会让 setInterval 退化成 1ms 忙轮询烤死事件循环（python 双层钳制+注释明示此坑）→ 函数入口钳≥100ms/NaN回落2000ms；11+14 passed 反证 | memory-watchdog.ts + spec |
+
+**集成（lead 亲自处理）**
+- size 重签 outbox-dispatcher.spec（947→1002，+55 行反证）；lint:api 一处 prettier → eslint --fix；memory-watchdog.ts 是 bundle 输入 → digest:regen 回填。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **509 files / 4,019 passed / 1 skipped**；outbox 58 + watchdog 11 + signal 14 passed；19×2 烟测 exit 0；size/STC/lint:web/lint:api/typecheck 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- outbox 残留：部分成功+部分确定性失败仍走 20 次退避（需跨轮持久化跳过已确定性失败订阅）；确定性+transient 混合保守走退避；未跑真 PG e2e。
+- signal 残留：showApiError 不识别 AbortError/CanceledError（未来新增 catch 漏 guard 仍可能假 toast）；3 badge API 无 signal 参数。
+- 资源残留：FSIZE node 默认不设 vs python 4096MB（有意漂移需产品决策）；NOFILE/CPU 无上界钳制；node rlimit 失败静默无信号。
+- 本地 `develop` 领先 `origin/develop` **342 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 197 轮 · LIKE 字面前缀 + 深链/重试审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

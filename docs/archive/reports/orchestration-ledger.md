@@ -1931,6 +1931,16 @@
 - **验证终态**：guard 146/146；烟测 exit 0（服务恢复）；size/STC/lint:api 绿。
 - 本轮未收口（进 Round 217）：executor-package 通配保留；outbox 确定性失败重试；本地 develop 未 push。
 
+### Round 219 — 2026-12-06（outbox 确定性失败 + signal 透传 + watchdog 钳制）
+
+- 输入：3 个并行 agent（outbox 分类 / 请求取消 / 资源限制）。
+  - `audit-outbox-deterministic`：SSRF/4xx 确定性失败原 20 次退避 → isDeterministicDeliveryFailure 立即死信（58+40 passed，instanceof AppError 恒 false 陷阱）。
+  - `audit-abort-consistency`：BacklogBadge/QueueStallBadge signal 未透传 → fn(signal)（14 passed）。
+  - `audit-exec-resource-limits`：node startMemoryWatchdog 无 interval 钳制致 1ms 忙轮询 → 钳≥100ms（11+14 passed）。
+- 集成：size 重签 outbox.spec、lint 修复、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 509 files/4019 passed；烟测 exit 0。
+- 本轮未收口（进 Round 219）：outbox 部分确定性失败；AbortError 识别；FSIZE 漂移；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
