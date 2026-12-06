@@ -1911,6 +1911,16 @@
 - **验证终态**：guard 146/146；admin-web 509 files/4016 passed；烟测 exit 0。
 - 本轮未收口（进 Round 213）：模块求值期白屏；AgentSession 其它内部列；本地 develop 未 push。
 
+### Round 215 — 2026-12-06（启动早期错误处理 + XSS/SQL 审计）
+
+- 输入：3 个并行 agent（bootstrap / XSS / SQL 注入）。
+  - `fix-bootstrap-early`：bootstrap-errors.ts 作为 main.tsx 首个 import（ESM 顺序硬保证），覆盖模块求值期白屏（12 passed）。
+  - `audit-dangerous-html`：全仓生产代码零 HTML 注入 sink（AST+React 转义）零改动。
+  - `audit-native-sql-inject`：14 处原生 SQL 全参数化/白名单零改动。
+- 集成：STC-083 reads 补 bootstrap-errors.ts。
+- **验证终态**：guard 146/146；admin-web 509 files/4017 passed；烟测 exit 0。
+- 本轮未收口（进 Round 215）：bootstrap 真机 E2E；markdown URL 白名单；LIKE 转义语义；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 195 轮 · 启动早期错误处理 + XSS/SQL 审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 启动早期错误处理 | `fix-bootstrap-early`：前轮残留「模块求值期白屏」—— main.tsx 的 react/antd/router 静态 import 在 handler 安装前求值，求值时抛错则无横幅 → 新建零依赖 `bootstrap-errors.ts`（import + installGlobalErrorHandlers()），作为 main.tsx **第一个 import**（ESM 按 import 出现顺序深度优先求值），移除原显式调用；12 passed 静态判据（首个 import 必须是 bootstrap、早于所有第三方） | bootstrap-errors.ts + main.tsx + spec |
+| XSS / innerHTML 审计 | `audit-dangerous-html`：抽查 8 处富文本点，全仓生产代码**零 HTML 注入 sink** —— Markdown 走结构化 AST + React 子节点渲染（React 构造层转义，比事后 DOMPurify 更保守），无 dangerouslySetInnerHTML/marked 直连；已有 XSS 反证 spec（script/img onerror 以字面文本呈现）；零改动 | 无（13 passed） |
+| 原生 SQL 注入审计 | `audit-native-sql-inject`：抽查 14 处原生 SQL（keyset/审计 ILIKE/排序/DDL 分区/migrations），全参数化（`$1`/`:param`）+ 白名单（TASK_SORT_WHITELIST 13 项）+ 形状校验（分区名合法日历日）+ LIKE 转义；零改动 | 无（53 passed） |
+
+**集成（lead 亲自处理）**
+- STC-083 reads 漏登记（新 spec 读 bootstrap-errors.ts）→ 补 reads 含两文件；STC 绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **509 files / 4,017 passed / 1 skipped**；bootstrap 12 passed；19×2 烟测 exit 0；size/STC/lint:web/tsc 全绿。
+- 3 agent 中 1 个修复真实白屏缺口、2 个全面安全审计零改动。
+
+**没做/留给下一轮**
+- bootstrap 残留：反证为静态源码判据非真机端到端；新增测试对 import 写法有结构性依赖。
+- XSS 残留：若 markdown.ts 将来加链接/图片语法须补 URL 白名单（复用 safeSessionHref 口径）。
+- SQL 残留：executor-package/config.getByPrefix 的 LIKE 未转义 `%`/`_`（语义问题非注入，搜索变宽）；未做真 PG 进程内集成。
+- 本地 `develop` 领先 `origin/develop` **338 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 193 轮 · Modal 桥 + 全局错误横幅 + reviewKey）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
