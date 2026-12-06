@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 163 轮 · 破坏性操作 aria-busy + 焦点归还 + 审计动作文档）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| aria-busy 批量收敛 | `fix-aria-batch`：按破坏性风险排序，**4 个高危异步写**补 aria-busy —— ExecutorDetail 删除/轮换 Token、TaskDetail 触发执行、Sops 发布（Modal `okButtonProps['aria-busy']`）；纯 `okButtonProps={{danger:true}}` 无在途窗口保守不改；34 passed 反证（走 reject 失败路径保按钮挂载） | 3 组件 + 3 spec |
+| 审计动作完整性审计 | `audit-audit-actions`：抽查 8 类写操作均有审计、零改动（task 删/批量删、executor 删/轮换、user CRUD、apikey 吊销、SOP 发布、webhook 禁用）；**报告守卫盲区** —— `task.webhook_enable`/`webhook_rotate` 经 `issueSecret(action 变量)` 写审计但守卫三种 scanner 按设计扫不到，文档也未登记 | 无（lead 集成时补文档） |
+| 焦点管理审计 | `audit-focus-management`：抽查 9 浮层，**2 真实缺陷（同文件）** —— settings EditModal/HistoryModal 用 `{flag && <Modal open>}` 条件挂载，关闭即卸载绕过 antd `focusTriggerAfterClose`（rc-dialog 焦点归还在 doClose、卸载无清理），焦点掉 `<body>`；加 `useRestoreTriggerFocus()` 挂载记 activeElement/卸载 focus（73 passed，反证修复前焦点真丢） | settings/index.tsx + spec |
+
+**集成（lead 亲自处理）**
+- 审计动作文档：确认 `issueSecret` 确用 action 变量写审计（`safeAudit({ action })`），守卫单向校验「代码⊆文档」且动态拼装按设计 fail-open → 我补 `audit.md` 的 `task.webhook_enable`/`webhook_rotate` 两项 + 头部计数 97→99（守卫代码侧仍 97）。
+- SopsPage functionLines 1062→1064（注释压缩后 +2）→ 重签基线，写明回滚值。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,949 passed / 1 skipped**；56 切片 spec + audit-doc 绿；19×2 烟测 exit 0。
+- 3 agent 中 2 个修复真实缺口、1 个全面审计零改动（但报告 1 文档缺口）。
+
+**没做/留给下一轮**
+- aria-busy 剩余 ~27 个按钮（ExecutorDetail 配置热更/离线、TemplateUse、AgentSessionCreate、InboxPage 等）；CreateResultModal 条件卸载焦点归还语义不明确。
+- 审计盲区：`executor.set-offline`、auth TOTP、AI provider、mutex-group 等无 catalog action 可复用，未就地补审计（需新 action + 文档/locale）。
+- 本地 `develop` 领先 `origin/develop` **303 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 161 轮 · 回滚审计 + Modal aria-busy）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
