@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 189 轮 · 数组上限 DoS + 日志 OOM）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 数组上限一致性审计 | `audit-array-limits`：抽查 8 数组字段，5 有上限；**3 处 DoS 面** —— AlertmanagerWebhookDto.alerts 无上限（外部 HMAC webhook + ValidateNested each + 拼无上界 content）、SendNotificationDto.channels×2 无上限（1MiB 体可塞数万枚举值跑 @IsIn/模板循环）→ 补 @ArrayMaxSize(1000)/(6，绑定 AlertChannel 枚举)；43 passed 反证（超限 400+零扇出、恰好上限通过） | 2 DTO + 2 spec |
+| executor 日志缓冲审计 | `audit-executor-log-buffer`：抽查 8 缓冲点，**2 真实 OOM 缺陷** —— node/python `log-stream-pusher.addOutput` 半行缓冲无上限（无换行超长 stdout 撑爆内存，desktop child-line-splitter 早有同款守卫但两端漏了）→ 512k 提前成行+marker（addLine 截断）；39+34 passed 反证（回退即红）。验收级别单测，未做真 OOM 复现 | log-stream-pusher.ts/.py + 2 spec |
+| rowKey 唯一性审计 | `audit-rowkey-uniqueness`：抽查 9 表 rowKey 全 `"id"` 唯一，全仓无 `rowKey="taskId"` 误用；ArtifactsList 用 name（单次执行内唯一）合规；零改动 | 无 |
+
+**集成（lead 亲自处理）**
+- lint:api 几处 prettier（新 DTO spec import/断言）→ `eslint --fix`。
+- **bundle 摘要**：executor-node/src/log-stream-pusher.ts 是 bundle 输入 → digest:regen 回填。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **506 files / 4,001 passed / 1 skipped**；后端 43 + node 39 + python 34 passed；19×2 烟测 exit 0；size/STC/lint/api-error/typecheck 全绿。
+- 3 agent 中 2 个修复真实 DoS/OOM 缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 数组残留：create-task.dto 5 个 simple-array 字段（retryableErrors/alarmChannels/executorTags 等）无上限；import-manifest 的 capabilities/entrypoints；sop-collab/workbench.rewind 数组字段。
+- 日志残留：file-logger.ts:371 用 UTF-16 .length 判 8MiB 而字节记账用 UTF-8（CJK 约 3x 标称，不丢日志）；未做真 OOM 长跑验证。
+- rowKey 残留：另 ~46 处 rowKey 未逐一验证（RegistryPage/CapabilitiesPage 等）。
+- 本地 `develop` 领先 `origin/develop` **332 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 187 轮 · 执行枚举归一 + 下载竞态）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

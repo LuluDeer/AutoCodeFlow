@@ -1881,6 +1881,16 @@
 - **验证终态**：guard 146/146；admin-web 506 files/4001 passed（破 4000）；烟测 exit 0。
 - 本轮未收口（进 Round 207）：非 URL 路径畸形 status；同步 revoke；413 errorCode；本地 develop 未 push。
 
+### Round 209 — 2026-12-06（数组上限 DoS + 日志 OOM）
+
+- 输入：3 个并行 agent（数组上限 / 日志缓冲 / rowKey）。
+  - `audit-array-limits`：alerts/channels 3 处无上限 DoS → @ArrayMaxSize(1000/6)（43 passed 反证）。
+  - `audit-executor-log-buffer`：node/python addOutput 半行缓冲无上限 OOM → 512k 提前成行（39+34 passed 反证）。
+  - `audit-rowkey-uniqueness`：9 表 rowKey 全唯一零改动。
+- 集成：lint prettier、bundle 摘要回填（log-stream-pusher 变更）。
+- **验证终态**：guard 146/146；admin-web 506 files/4001 passed；后端 43+node 39+python 34；烟测 exit 0。
+- 本轮未收口（进 Round 209）：simple-array 字段上限；file-logger UTF-16 记账；~46 rowKey；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
