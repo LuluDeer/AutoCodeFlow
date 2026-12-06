@@ -250,6 +250,12 @@ export class SystemConfigService implements OnModuleInit {
    * 本地缓存，也绕开读写分离下的只读副本延迟（副本 lag 会让"fresh 读"照样
    * 读到旧值），且不额外占用连接池。
    *
+   * 注意：只有 `read` 复用持锁连接；锁内**写**（如 `systemConfig.upsert`）走
+   * 服务自身的池仓储，需要**额外 1 条连接**——因此 `DB_POOL_SIZE` 最小值为 2
+   * （启动期 fail-fast 见 configuration.ts 的 resolveDbPoolSize 与 app.module.ts
+   * 的 DB_POOL_SIZE_SCHEMA）。每个执行中的锁操作各占 1 条持锁连接，锁内写再占
+   * 1 条；并发 N 个锁操作最坏 ≈ 2N 条连接（含同键等待者）。
+   *
    * ## 失败语义
    * - 拿锁失败：抛错，回调不执行（fail-closed，绝不退化成无锁 RMW）；
    * - 回调抛错：锁在 finally 释放，错误原样上抛；

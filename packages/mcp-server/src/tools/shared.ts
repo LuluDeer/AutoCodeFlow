@@ -12,8 +12,12 @@
  *   ② 顶层声明补 `export`（原来是模块私有，现在要给 `tools.ts` 与各工具组用）。
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-// R110：出参凭据剥除（防御纵深）。
-import { redactSensitive } from "../redact.js";
+// R110：出参凭据剥除（防御纵深）；R147：错误通道再加值级 URL userinfo 打码。
+import {
+  redactSensitive,
+  redactUrlUserInfo,
+  redactUrlUserInfoDeep,
+} from "../redact.js";
 import { z } from "zod";
 
 export type ApiCall = <T = unknown>(
@@ -179,6 +183,44 @@ export function extractToolErrorInfo(
 }
 
 /**
+ * R147：错误机读面的**两层清洗**。
+ *
+ * - 键级：`params` 递归过 `redactSensitive`（`token`/`password`/`secret`… 的键值剥除）；
+ * - 值级：再递归对字符串叶子做 URL userinfo 打码（`https://u:p@h/x` →
+ *   `https://[redacted]@h/x`），因为凭据也常以**值**的形态出现。
+ *
+ * `errorCode` **保留原值**（它不是凭据，且是 MCP 契约里供客户端分支的稳定码）。
+ * `redactSensitive` / `redactUrlUserInfoDeep` 都返回新结构，不会改到 api.ts 挂在
+ * Error 上的原 params。
+ */
+function redactToolErrorStructuredContent(
+  info: ToolErrorStructuredContent,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (info.errorCode !== undefined) out.errorCode = info.errorCode;
+  if (info.params !== undefined) {
+    out.params = redactUrlUserInfoDeep(redactSensitive(info.params));
+  }
+  return out;
+}
+
+/**
+ * 无码错误仍走 MCP SDK 的默认转换（`err.message` → text）。若 message 含 URL
+ * userinfo，直接 rethrow 原错误会把凭据送进 SDK 文案；这里换成**同一文案、已打码**
+ * 的错误。不含 URL 时调用方原样 rethrow，行为零变化。
+ */
+function maskErrorMessage(err: unknown, text: string): Error {
+  const source = err instanceof Error ? err : new Error(String(err));
+  const masked = new Error(text, { cause: source });
+  masked.name = source.name;
+  if (source.stack) {
+    // 函数式替换：text 里的 `$&` 等模式不能被当成替换引用。
+    masked.stack = source.stack.replace(source.message, () => text);
+  }
+  return masked;
+}
+
+/**
  * R31-E2: 在**注册边界**给每个工具错误补上 structuredContent。
  *
  * 为什么不改 handler 内部：既有约 20 个用例钉住「HTTP 错误 -> handler 抛错 ->
@@ -189,6 +231,9 @@ export function extractToolErrorInfo(
  *   structuredContent }`，text 仍是 `err.message`（与 MCP SDK 的默认转换逐字节
  *   一致），客户端读 structuredContent 就能按码分支；
  * - 不带码的错 → 原样 rethrow，交给 MCP SDK 走既有路径（完全无变化）。
+ *
+ * R147：text 与 structuredContent.params 在保持上述形状的前提下加**唯一一种**
+ * 最小变换 —— URL userinfo 打码；其余文本逐字不变。
  */
 export function withStructuredToolErrors(server: McpServer): McpServer {
   return new Proxy(server, {
@@ -207,17 +252,24 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
             return await (handler as (...a: unknown[]) => unknown)(...handlerArgs);
           } catch (err) {
             const info = extractToolErrorInfo(err);
-            if (!info) throw err;
+            const rawMessage = err instanceof Error ? err.message : String(err);
+            const text = redactUrlUserInfo(rawMessage);
+            if (!info) {
+              // 无码错误：文案没变时原样 rethrow（既有路径逐字节不变）；
+              // 仅当确有 URL userinfo 需打码时，换成同文案的干净错误对象。
+              if (text === rawMessage) throw err;
+              throw maskErrorMessage(err, text);
+            }
             return {
               content: [
                 {
                   type: "text" as const,
                   // 与 MCP SDK 的默认错误转换同款文案，只在此之上附加机读面。
-                  text: err instanceof Error ? err.message : String(err),
+                  text,
                 },
               ],
               isError: true as const,
-              structuredContent: info as Record<string, unknown>,
+              structuredContent: redactToolErrorStructuredContent(info),
             };
           }
         };

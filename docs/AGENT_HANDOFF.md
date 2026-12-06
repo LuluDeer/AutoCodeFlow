@@ -13,6 +13,38 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 224 轮 · MCP 错误通道值级清洗 + DB 池死锁验证 + OpenAPI 契约/守卫）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| MCP 错误通道值级清洗 | `fix-mcp-error-redact`：`withStructuredToolErrors` 的 `content[0].text`（`err.message`）与 `structuredContent.params` **都没过剥除** —— 440 个错误码里 197 个带占位符（183 值型/14 纯枚举）、31 个自由文本、**12 个 URL/repo 码**（其中 3 个上游已 `stripUserinfo`）会原样进 LLM 上下文。修：params 递归过 `redactSensitive`（键级）+ text 的 `scheme://user:pass@host` **userinfo 打码**（值级，host/path/query 保留、幂等、线性无回溯） | `redact.ts` +90 / `shared.ts` +62 / 12 用例 |
+| executor-node 跨端残差 | `fix-node-secret-residual`：`__proto__` 作为 secret 名时闸门放行但普通对象赋值被 `Object.prototype` setter 吞掉 ⇒ **静默丢凭据**（正是该模块要消灭的失败形态）。修：`UNSAFE_OBJECT_KEYS` 闸门拒绝 `__proto__/constructor/prototype`（node 单端更严，skipped+warn 可观测）；`VIRTUAL_ENV` 核实 node **不转发** ⇒ 刻意不加保留名（加了反而制造新分叉），结论写进注释 | 2 文件 + 9 用例 + digest regen |
+| DB 池死锁验证 | `fix-advisory-pool`：**真 PG 探针证实** `DB_POOL_SIZE=1` 时 `withAdvisoryLock` 自锁 —— runner 独占唯一连接，锁内 `upsert` 等第二条 ⇒ 无 timeout 时永久挂起（`DEADLOCK_CONFIRMED` 3001ms），默认 5s 配置下报 `timeout exceeded when trying to connect`（错误指不到根因）；pool=2 对照 8ms 完成。修：**fail-fast**（Joi `.min(2)` + `resolveDbPoolSize` 可操作报错），新增真实 PG 回归 spec（独立 schema、`DB_HOST` 门控自动 skip） | 4 文件 + 2 spec |
+| OpenAPI 契约与守卫 | `fix-openapi-contract`：修正「事件表无外键」错误文案（实为 `deploymentId` 刻意无 FK、`applicationId` 有 FK CASCADE）；`check:api-reference` 新增 **enum 新鲜度**判据（源码 `export enum` ↔ openapi enum 节点，24 处映射逐值一致、覆盖 13/21，8 个映射不明确不猜），含两条反证（缺值红 / 多值红） | 5 文件 + 守卫增强 |
+
+**集成（lead 亲自处理，均为本轮的跨轮回归）**
+- **node 变严 → python parity spec 红**：`test_secret_env_parity.py` 的静态重建器、`VIRTUAL_ENV` 全文断言（node 注释现在会提到它）、以及 live 探针 `const judgments = {}`（`judgments['__proto__']` 同样被原型 setter 吞掉，报成 `None`）→ 修重建器 + 加 `UNSAFE_OBJECT_KEYS` 解析 + 探针改 `Object.create(null)` + 登记 3 条「node 更严」不对称（213 passed）。
+- **admin-api 三端 parity spec 红**：`secret-key-map.parity.spec.ts` 的 `src.indexOf("RESERVED_SECRET_NAMES")` 命中了新注释，把 3 项的原型键集合误当保留名集合（`nodeReservedNames().size` 32→3）→ 改 `indexOf("const RESERVED_SECRET_NAMES")` + 新增「node 侧原型语义键名更严」登记用例（12→10 passed）。
+- **openapi 英文映射残留中文**：映射值里写了 `section 决策待定` ⇒ `swagger-i18n-real-spec` 的「英文侧不含中文」红 → 改 `'Decision pending'` 并重新 `openapi:export`；顺带把 openapi 的**历史漂移**一并收敛（notification DTO 的 `maxItems`/描述、`page.maximum=10000` 等此前源码已改但未导出）。
+- **两处守卫登记**：新真实 PG 夹具加 `pg-session-timezone-wiring-exemptions.json` 豁免；spec 门控 `E2E_DB_DATABASE` 是孤儿（CI 从不赋值）→ 改 `DB_DATABASE`（CI 多处已提供）。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **678 suites / 10,870 passed / 11 skipped**；admin-web **515 files / 4,081 passed / 1 skipped**；mcp-server **434 passed**；executor-node **2,448 passed / 14 skipped**；python 全量 **exit 0 / coverage 89.56%**（≥86）。
+- size caps 绿（99 基线条目不变）、`check:api-reference`（枚举 24 处 + 279 路径）、docs、lint（api/web/mcp 0 error）、typecheck（api/web）、consumer-routes 全绿。
+- **验收级别如实声明**：DB 池为**真实 PG 进程内集成**（真连接池 + pg_locks + 回滚清理）；MCP 为**真实 MCP Client/Server 进程内往返** + 单测；node/python 为单测/子进程实证；a11y 不涉本轮。真实浏览器/读屏未验。
+
+**没做/留给下一轮**
+- **产品决策仍待定**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（A1 SET NULL / A2 RESTRICT / A3 显式接受，见 `docs/atlas/01-apps/admin-api/modules/application.md`）。
+- **MCP 值级清洗的固有边界**：自由文本里裸写的 token / `Authorization: Bearer ...` / 无 `scheme://` 形态的密钥打不了码（无法与普通词元安全区分）；scp-like `git@host:path`、`jdbc:` 无 `//` 的 DSN、被 JSON 转义拆开的 URL 不匹配。
+- **python 侧未同步 node 的 `__proto__` 拒绝**：python 是普通 dict 无此问题，但 admin-api DTO 仍放行这三个名字（node 会在执行期 skipped+warn）——若要三端一致需在 admin DTO 与 python 同步拒绝并更新 protocol `secrets.vectors`。
+- `DB_POOL_SIZE` 显式配 1 的既有部署会**启动失败**（有意 fail-fast）；`task.service` / `app-deployment.service` 的服务层 clamp 仍未加（size 顶格）。
+- `check:api-reference` 的 8 个 enum 因映射不明确未纳入硬校验（DeploymentStatus / RolloutState / DeploymentTriggerType / ExecutorStatus / ExecutorOfflineReason / ExecutorType / ExecutionFailureReason / TaskPriority）。
+- a11y 剩余**非播报** sr-only 抄写面：NavRail 状态点、CommandPalette。
+- 本地 `develop` 领先 `origin/develop` **367 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-06 第 223 轮 · mcp-server 凭据剥除绕过修复 + 三方对等/DB 漂移审计 + python 三缺陷）
 
 **编排（lead 定位/切分/集成，4 个切片 + 2 个收尾，各自 CodeGraph/精确边界/禁 commit）**：

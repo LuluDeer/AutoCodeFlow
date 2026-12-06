@@ -2481,12 +2481,13 @@
       "AlertmanagerWebhookDto": {
         "properties": {
           "alerts": {
-            "description": "告警列表（空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝）",
+            "description": "告警列表（1..1000 条；空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝，超限为 400 VALIDATION_FAILED）",
             "items": {
               "$ref": "#/components/schemas/AlertmanagerAlertDto"
             },
+            "maxItems": 1000,
             "type": "array",
-            "x-i18n-en": "Alert list (empty or missing alerts are rejected by the controller mapping layer with 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY)"
+            "x-i18n-en": "Alert list (1..1000 items; empty arrays or missing values are rejected by the controller mapping layer with 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY, and over-limit with 400 VALIDATION_FAILED)"
           },
           "commonAnnotations": {
             "description": "公共注解",
@@ -12588,6 +12589,7 @@
       "SendNotificationDto": {
         "properties": {
           "channels": {
+            "description": "渠道列表（最多 6 个已注册渠道）",
             "items": {
               "enum": [
                 "email",
@@ -12599,7 +12601,9 @@
               ],
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 6,
+            "type": "array",
+            "x-i18n-en": "Channel list (at most 6 registered channels)"
           },
           "content": {
             "type": "string"
@@ -12670,7 +12674,7 @@
       "SendTestDto": {
         "properties": {
           "channels": {
-            "description": "要扇出的渠道（取值域 = 已注册渠道枚举）",
+            "description": "要扇出的渠道（取值域 = 已注册渠道枚举，最多 6 个）",
             "items": {
               "enum": [
                 "email",
@@ -12682,8 +12686,9 @@
               ],
               "type": "string"
             },
+            "maxItems": 6,
             "type": "array",
-            "x-i18n-en": "Channels to fan out to (value domain = the registered channel enum)"
+            "x-i18n-en": "Channels to fan out to (value domain = the registered channel enum, at most 6)"
           },
           "content": {
             "description": "测试通知内容",
@@ -19767,7 +19772,7 @@
     },
     "/app-deployments/applications/{appId}/events": {
       "get": {
-        "description": "R4（部署模型评审 2026-10-23 §4.1A）：不可变部署事件流（append-only）。每个部署域写动作一行短事实快照（事件类型/版本事实/操作人）；事件无 UPDATE/DELETE 路径，remove 事件比部署行活得久（事件表无外键）。分页默认 50、上限 200，按 createdAt 倒序。事件 detail 由写入侧保证不含 env 密钥",
+        "description": "R4（部署模型评审 2026-10-23 §4.1A）：不可变部署事件流（append-only）。每个部署域写动作一行短事实快照（事件类型/版本事实/操作人）；事件无 UPDATE/DELETE 路径，remove 事件比部署行活得久（deploymentId 刻意不建外键：跨表松耦合、保留历史）。applicationId 有外键且 ON DELETE CASCADE——删除应用会连带删除该应用的全部事件历史（决策待定，见 docs/atlas/01-apps/admin-api/modules/application.md「决策待定」节）。分页默认 50、上限 200，按 createdAt 倒序。事件 detail 由写入侧保证不含 env 密钥",
         "operationId": "AppDeploymentController_listApplicationEvents",
         "parameters": [
           {
@@ -19863,7 +19868,7 @@
           "App Deployment"
         ],
         "x-i18n-en": {
-          "description": "R4 (deployment model review 2026-10-23 4.1A): immutable deployment event stream (append-only). Each deployment-domain write action produces one short fact snapshot row (event type / version fact / operator); events have no UPDATE/DELETE path, and remove events outlive the deployment row (the event table has no foreign key to it). Paginated, default 50 / max 200, ordered by createdAt descending. The write side guarantees event detail never contains env secrets",
+          "description": "R4 (deployment model review 2026-10-23 4.1A): immutable deployment event stream (append-only). Each deployment-domain write action produces one short fact snapshot row (event type / version fact / operator); events have no UPDATE/DELETE path, and remove events outlive the deployment row (deploymentId deliberately has no foreign key: loose cross-table coupling and history retention). applicationId has a foreign key with ON DELETE CASCADE — deleting an application cascades to all of its event history (decision pending; see docs/atlas/01-apps/admin-api/modules/application.md, section 'Decision pending'). Paginated, default 50 / max 200, ordered by createdAt descending. The write side guarantees event detail never contains env secrets",
           "summary": "List an application's deployment event stream (immutable action trail)"
         }
       }
@@ -20772,6 +20777,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 10000,
               "type": "number"
             }
           },
@@ -23706,6 +23712,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 10000,
               "minimum": 1,
               "type": "number"
             }

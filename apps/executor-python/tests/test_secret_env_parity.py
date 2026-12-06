@@ -200,6 +200,31 @@ KNOWN_ASYMMETRY: list[tuple[str, bool, bool, str]] = [
         False,
         '大小写归一后同 VIRTUAL_ENV（python 用 upper() 查表，node 用 toUpperCase()）。',
     ),
+    # 2026-12-06 R244：node 侧修掉「__proto__ 静默丢凭据」的单端残差——闸门显式
+    # 拒绝原型语义键名。python 是普通 dict，三个名字都能正常注入 ⇒ 本组不对称
+    # 方向为 **node 更严**（与 VIRTUAL_ENV 的「python 更严」相反）。
+    # 若未来 python 也拒绝（或 node 回退），删除对应登记。
+    (
+        '__proto__',
+        False,
+        True,
+        'node 更严：__proto__ 在普通对象上赋值会被 Object.prototype setter 吞掉'
+        '（字符串值静默丢失、无自有属性），故 node 闸门拒绝并 skipped+warn；'
+        'python 是普通 dict，能正常注入。',
+    ),
+    (
+        'constructor',
+        False,
+        True,
+        'node 更严：与 __proto__ 同属对象原型语义名字族，env 被下游合并时行为不确定，'
+        '一并拒绝；python dict 无此语义。',
+    ),
+    (
+        'prototype',
+        False,
+        True,
+        'node 更严：同 constructor/__proto__，原型语义键名族一并拒绝；python dict 无此语义。',
+    ),
 ]
 
 _CORPUS_BY_NAME: dict[str, bool] = {row[0]: row[1] for row in PARITY_CORPUS}
@@ -287,8 +312,26 @@ def _node_effective_reserved_names() -> frozenset[str]:
 _JS_SAFE_NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 
 
+@lru_cache(maxsize=1)
+def _node_unsafe_object_keys() -> frozenset[str]:
+    """R244：node 侧「原型语义键名」闸门（``UNSAFE_OBJECT_KEYS``，大写归一）。
+
+    这一集合不是平台变量，而是 node 对象模型的单端问题：普通对象上
+    ``env['__proto__'] = v`` 会被 Object.prototype setter 吞掉（静默丢凭据）。
+    解析失败即说明 node 侧规则结构变了，必须同步本重建器与 KNOWN_ASYMMETRY。
+    """
+    src = _NODE_SECRET_ENV.read_text(encoding='utf-8')
+    decl = src.index('const UNSAFE_OBJECT_KEYS')
+    names = _extract_set_literal(src, decl)
+    assert len(names) == 3, (
+        'node UNSAFE_OBJECT_KEYS 解析异常（期望 3 项：__proto__/constructor/prototype）——'
+        '结构变了就显式修守卫，别静默通过'
+    )
+    return frozenset(n.upper() for n in names)
+
+
 def _node_judgment(name: str) -> bool:
-    """按 node 真实规则（src/secret-env.ts:81-88）重建的判定。"""
+    """按 node 真实规则（src/secret-env.ts 的 isInjectableSecretName）重建的判定。"""
     if not isinstance(name, str):
         # node 的键来自 Object.entries（恒为 string）；非字符串键是契约外形态。
         return False
@@ -296,6 +339,8 @@ def _node_judgment(name: str) -> bool:
         return False
     upper = name.upper()
     if upper in _node_effective_reserved_names():
+        return False
+    if upper in _node_unsafe_object_keys():
         return False
     if upper.startswith('AUTOFLOW_'):
         return False
@@ -439,11 +484,18 @@ class TestNodeSideOracle:
         assert 'RESERVED_SECRET_NAMES.has(upper)' in body
         assert "startsWith('AUTOFLOW_')" in body
         assert "startsWith('PYTHON')" in body
-        # ④ VIRTUAL_ENV 不得出现在 node 源码里：出现即说明 node 已采纳该规则，
-        #    本文件的「已知不对称」登记必须删除。
-        assert 'VIRTUAL_ENV' not in src, (
-            'node 源码出现 VIRTUAL_ENV——若 node 已补上这条规则，'
+        # ④ VIRTUAL_ENV 不得出现在 node 的**判定函数体**里：出现即说明 node 已采纳
+        #    该规则，本文件的「已知不对称」登记必须删除。
+        #    （R244 起 node 源码的注释会解释「刻意不采纳」，故只能查函数体，不能查全文。）
+        assert 'VIRTUAL_ENV' not in body, (
+            'node 判定函数体出现 VIRTUAL_ENV——若 node 已补上这条规则，'
             '请删除 KNOWN_ASYMMETRY 里对应登记（届时两侧应完全同判）'
+        )
+        # ⑤ R244：node 侧新增「原型语义键名」闸门（__proto__/constructor/prototype），
+        #    本文件 KNOWN_ASYMMETRY 登记为 node 更严；标记消失说明规则被回退。
+        assert 'UNSAFE_OBJECT_KEYS' in body, (
+            'node 判定函数体缺少 UNSAFE_OBJECT_KEYS 闸门——原型语义键名残差可能回退，'
+            '请同步 KNOWN_ASYMMETRY 的 __proto__/constructor/prototype 登记'
         )
 
     def test_python_source_structure_markers(self):
@@ -710,7 +762,10 @@ _LIVE_PROBE_JS = """
 const fs = require('fs');
 const impl = require(NODE_IMPL_PATH);
 const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const judgments = {};
+// R244：必须用 null-prototype —— 普通对象上 `judgments['__proto__'] = false` 会被
+// Object.prototype setter 吞掉，探针会把「node 拒绝」报成「缺失（None）」，
+// 与本文件要验证的残差同类。
+const judgments = Object.create(null);
 for (const name of input.names) judgments[name] = impl.isInjectableSecretName(name);
 const env = {};
 const skipped = impl.injectSecretEnv(env, input.secrets);
@@ -813,9 +868,11 @@ class TestLiveNodeImplementation:
             'node 真跑的契约外值序列化与登记的期望不符（JS String() 语义变了？）'
         )
 
-        # ⑥ 极端键名 __proto__：node 的 plain object 赋值不产生自有属性，
-        #    闸门却放行——登记为 node 侧残差（修法：null-prototype env 或闸门拒绝）。
-        assert out['protoSkipped'] == []
+        # ⑥ 极端键名 __proto__：R244 起 node 闸门拒绝（旧行为是静默丢失、skipped 为空），
+        #    python 是普通 dict 仍能注入 ⇒ 登记为 node 更严的已知不对称。
+        assert out['protoSkipped'] == ['__proto__'], (
+            'node 未拒绝 __proto__——「静默丢凭据」残差可能回退'
+        )
         assert out['protoKeys'] == ['OK']
         py_proto_env: dict[str, str] = {}
         py_proto_skipped = inject_secret_env(py_proto_env, {'__proto__': 'v', 'OK': 'x'})

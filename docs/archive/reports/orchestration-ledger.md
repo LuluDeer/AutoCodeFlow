@@ -2072,6 +2072,18 @@
 - 验收级别：mcp 单测+静态、python 真实 ASGI/uvicorn、DB 真实 PG introspection、a11y jsdom。
 - 本轮未收口（进 Round 244）：MCP 错误通道值级清洗；应用硬删 CASCADE 产品决策；`__proto__`/`VIRTUAL_ENV` 跨端残差；两处 openapi 文档漂移；本地 develop 未 push。
 
+### Round 244 — 2026-12-07（MCP 错误通道值级清洗 + DB 池死锁验证 + OpenAPI 契约/守卫）
+
+- 输入：4 个并行 agent（MCP 错误通道 / node 残差 / DB 池 / OpenAPI）。
+  - `fix-mcp-error-redact`：`withStructuredToolErrors` 的 text 与 `structuredContent.params` 未过剥除（440 码中 197 带占位符、12 个 URL 码）→ params 键级剥除 + text 的 URL userinfo 值级打码（幂等/线性）。
+  - `fix-node-secret-residual`：`__proto__` 静默丢凭据 → `UNSAFE_OBJECT_KEYS` 闸门拒绝 `__proto__/constructor/prototype`；`VIRTUAL_ENV` 核实 node 不转发 ⇒ 不加保留名（避免新分叉）。
+  - `fix-advisory-pool`：真 PG 证实 `DB_POOL_SIZE=1` 时 advisory lock 自锁（DEADLOCK_CONFIRMED 3001ms；pool=2 8ms）→ fail-fast `.min(2)` + `resolveDbPoolSize` + 真实 PG 回归 spec。
+  - `fix-openapi-contract`：修「事件表无外键」文案（deploymentId 无 FK / applicationId CASCADE）；`check:api-reference` 增 enum 新鲜度判据（24 处映射、13/21 覆盖、2 条反证）。
+- 集成（lead）：node 变严引发 2 处跨端 parity spec 红（python 静态重建器 + live 探针 `judgments={}` 的原型 setter；admin-api 解析器命中注释）→ 修重建器并登记「node 更严」不对称；openapi 英文映射残留「决策待定」→ 重新导出并顺带收敛 openapi 历史漂移；补 2 处守卫登记（pg 时区豁免、孤儿门控 `E2E_DB_DATABASE`→`DB_DATABASE`）。
+- **验证终态**：守卫 146/146；admin-api 678 suites/10,870 passed；admin-web 515 files/4,081 passed；mcp 434；node 2,448；python exit 0/89.56% cov；size/docs/lint/typecheck/api-reference/consumer-routes 全绿。
+- 验收级别：DB 真实 PG 进程内集成；MCP 真实 Client/Server 往返；其余单测/子进程。
+- 本轮未收口（进 Round 245）：应用硬删 CASCADE 产品决策；MCP 自由文本裸 token 边界；admin DTO + python 未同步 `__proto__` 拒绝；`check:api-reference` 8 个未映射 enum；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

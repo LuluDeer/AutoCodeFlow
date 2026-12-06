@@ -312,3 +312,93 @@ export function redactSensitive(value: unknown, depth = 0, seen = new WeakSet<ob
   }
   return out;
 }
+
+/**
+ * R147（错误通道值级清洗）：**文本里 URL userinfo 的打码**。
+ *
+ * ## 为什么键级 `redactSensitive` 不够
+ *
+ * 键级只能识别「键名像凭据」的值；凭据还会以**值**的形态出现：
+ * `https://user:pass@host/repo.git`、`postgres://u:p@db/x`、`ssh://git@host/x`。
+ * 上游错误文案会回显请求值（`GIT_REPO_URL_CREDENTIALS` 的 `{{url}}`、
+ * `SSRF_CREDENTIALS_IN_URL` 的 `{{url}}`…），这些值会随 `content[0].text`
+ * **逐字节**进入 LLM 上下文。故错误通道在 text 与 params 两个面都做这一种最小变换。
+ *
+ * ## 判据（为什么不是「把整段文本过键级剥除」）
+ *
+ * 整段文本若按 JSON 键级处理，正常排障文案会被打乱（`token: ...` 之类的说明句
+ * 也会被剥）。这里只认 **URL 的 userinfo 段**：
+ *
+ *  - 形状：`scheme://userinfo@`。`scheme` 只要求 `[a-z][a-z0-9+.-]*` —— **不设白名单**：
+ *    仓库真实出现过的 scheme 有 http/https、ssh、git+ssh、postgres/postgresql
+ *    （含 postgresql+psycopg2）、redis/rediss、mongodb、mysql、amqp、socks5/socks5h
+ *    （`grep -rhoE '[a-z][a-z0-9+.-]*://[^/[:space:]"'\`]*@' apps packages scripts` 实测），
+ *    白名单只会漏掉未来协议，而统一按 URL 语法处理不会误伤「无 userinfo」的普通 URL。
+ *  - `userinfo` 取 `//` 之后到 `@` 的**最长**片段（`[^\s/?#\[\],;]+`）：`/`、`?`、`#`
+ *    一出现就说明已进入 path/query/fragment，不能跨过去吃普通文本里的邮箱；排除
+ *    `[`/`]` 让已打码的 `[redacted]` 天然不匹配（幂等），排除 `,`/`;` 防「URL 后紧跟
+ *    逗号分隔的邮箱」被连读成 userinfo。
+ *  - 只替换 userinfo 为 `[redacted]`，**host/port/path/query/hash 逐字保留**。
+ *  - `mailto:a@b.com`（无 `//`）与文本里裸写的 `user@example.com`（无 scheme）不命中。
+ *
+ * ## 性能
+ *
+ * 正则形如 `([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@`：字符类后只接一个 `@`，
+ * **无嵌套量词、无回溯爆炸**；每个字符最多被消费/回退常数次。`redactUrlUserInfo`
+ * 对不含 `@` 的字符串走 `includes('@')` 快路径，100KB 错误消息 + JSON 片段直接返回。
+ *
+ * ## 已知边界（无法靠正则安全覆盖）
+ *
+ *  - 裸写的 token / password（没有 `scheme://` 形态）不打码——无法与普通词元区分，
+ *    整段熵判会误伤正常排障文本（sanitize-secrets 的教训），不在本层做。
+ *  - 原始 `@` 出现在 userinfo（非法 URL 形态，如 `https://u:p@ss@host/x`）会按
+ *    「最后一个 @ 之前都是 userinfo」打码，host 可能保留残缺片段；属于恶意/畸形
+ *    输入，错误文案本身已不可解析。
+ *  - scp-like `git@host:path`（无 `//`）不匹配：这种形态结构上不能带密码，且
+ *    用户名不是凭据。
+ */
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@/gi;
+
+/** 文本里的 URL userinfo → `[redacted]`；无 `@` 走快路径（长文本保护）。 */
+export function redactUrlUserInfo(text: string): string {
+  if (!text.includes('@')) return text;
+  return text.replace(
+    URL_USERINFO_RE,
+    (whole: string, scheme: string, userinfo: string) => {
+      // `[redacted]` 已被字符类排除；这里兜住外部传入的编码形态（`%5B...%5D`）。
+      if (userinfo.toLowerCase() === '%5bredacted%5d') return whole;
+      return `${scheme}${REDACTED}@`;
+    },
+  );
+}
+
+/**
+ * 对任意嵌套结构里的**字符串叶子**做 URL userinfo 打码（返回新结构，不改原值）。
+ *
+ * 用于 `structuredContent.params`：先经 `redactSensitive` 做键级剥除，再走本函数
+ * 做值级打码。深度/环护栏与 `redactSensitive` 同口径（超深整枝 `[depth-limit]`，
+ * 环 `[circular]`），保证病态载荷不会把错误通道打挂，也不会原样放行深层字符串。
+ */
+export function redactUrlUserInfoDeep(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (typeof value === 'string') return redactUrlUserInfo(value);
+  if (depth > MAX_DEPTH) {
+    return value !== null && typeof value === 'object' ? DEPTH_LIMIT : value;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[circular]';
+    seen.add(value);
+    return value.map((item) => redactUrlUserInfoDeep(item, depth + 1, seen));
+  }
+  if (!isPlainObject(value)) return value;
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    out[key] = redactUrlUserInfoDeep(raw, depth + 1, seen);
+  }
+  return out;
+}

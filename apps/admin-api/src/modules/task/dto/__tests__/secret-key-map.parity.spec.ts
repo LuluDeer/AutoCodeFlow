@@ -102,7 +102,9 @@ function extractSetLiteral(src: string, from: number): string[] {
 /** executor-node 的保留名集合（含 `...ENV_WHITELIST` 展开）。 */
 function nodeReservedNames(): Set<string> {
   const src = readFileSync(NODE_SECRET_ENV, "utf-8");
-  const decl = src.indexOf("RESERVED_SECRET_NAMES");
+  // 必须定位**声明** `const RESERVED_SECRET_NAMES`——R244 起 UNSAFE_OBJECT_KEYS 的
+  // 注释会提到这个名字，用首次出现会把 3 项的原型键集合误当成保留名集合。
+  const decl = src.indexOf("const RESERVED_SECRET_NAMES");
   expect(decl).toBeGreaterThan(-1);
   const names = extractSetLiteral(src, decl);
   // 白名单是以展开语法引用的（`...ENV_WHITELIST`），字符串条目里看不见——
@@ -120,6 +122,22 @@ function nodeReservedNames(): Set<string> {
     names.push(...extractSetLiteral(wlSrc, declAt));
   }
   return new Set(names.map((n) => n.toUpperCase()));
+}
+
+/**
+ * R244：executor-node 的「原型语义键名」闸门（`UNSAFE_OBJECT_KEYS`）。
+ *
+ * 这三个名字不是平台变量，而是 node 对象模型的单端问题：普通对象上
+ * `env['__proto__'] = v` 会被 Object.prototype setter 吞掉（静默丢凭据），
+ * 故 node 闸门拒绝并 skipped+warn。admin-api / python 是普通 dict/map，仍放行
+ * ⇒ 登记为「node 更严」的已知差异（见下方用例），**不要**把它算进保留名集合
+ * （否则「两个执行器的保留名集合内容相同」会假红）。
+ */
+function nodeUnsafeObjectKeys(): Set<string> {
+  const src = readFileSync(NODE_SECRET_ENV, "utf-8");
+  const decl = src.indexOf("const UNSAFE_OBJECT_KEYS");
+  expect(decl).toBeGreaterThan(-1);
+  return new Set(extractSetLiteral(src, decl).map((n) => n.toUpperCase()));
 }
 
 /** executor-python 的保留名集合。 */
@@ -206,6 +224,21 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
         !upper.startsWith("AUTOFLOW_") &&
         !upper.startsWith("PYTHON");
       expect({ sample, adminSays }).toEqual({ sample, adminSays: pySays });
+    }
+  });
+
+  it("node 侧原型语义键名更严（登记的三端已知差异，防回退/扩散）", () => {
+    const nodeUnsafe = nodeUnsafeObjectKeys();
+    // 默认 sort 按码位：大写字母（0x41-0x5A）在前，下划线（0x5F）在后。
+    expect([...nodeUnsafe].sort()).toEqual([
+      "CONSTRUCTOR",
+      "PROTOTYPE",
+      "__PROTO__",
+    ]);
+    for (const sample of ["__proto__", "constructor", "prototype"]) {
+      // admin-api 与 python 仍放行（普通 dict/map 无语义问题）；node 拒绝。
+      expect(isInjectableSecretKey(sample)).toBe(true);
+      expect(nodeUnsafe.has(sample.toUpperCase())).toBe(true);
     }
   });
 

@@ -6,7 +6,14 @@
  * 任何一处新增面时漏一次，凭据就会经 `JSON_CONTENT` **直接进 LLM 上下文**。
  */
 import { describe, expect, it } from 'vitest';
-import { DEPTH_LIMIT, REDACTED, redactSensitive } from '../redact.js';
+import {
+  DEPTH_LIMIT,
+  REDACTED,
+  redactSensitive,
+  redactUrlUserInfo,
+  redactUrlUserInfoDeep,
+} from '../redact.js';
+import { withStructuredToolErrors } from '../tools/shared.js';
 
 /** 把含敏感叶子的对象包 levels 层：敏感对象恰好落在 depth = levels。 */
 function nestSecrets(levels: number, value: string): Record<string, unknown> {
@@ -302,5 +309,219 @@ describe('SEC-MCP-REDACT 变体键名（归一化判据）', () => {
     expect(out.env.PRIVATE_HOST).toBe('10.0.0.5');
     expect(out.env.ACCESS_TOKEN).toBe(REDACTED);
     expect(out.env.PRIVATE_KEY).toBe(REDACTED);
+  });
+});
+
+/**
+ * R147：错误通道的**值级**清洗（URL userinfo 打码）。
+ *
+ * 键级 `redactSensitive` 只能看键名；凭据以值形态出现时必须靠这一层。
+ * 判据的核心是「只动 userinfo」：host/port/path/query 全部保留（排障信息不丢），
+ * 普通 URL / 邮箱 / 已打码文本都不许误伤。
+ */
+describe('R147 URL userinfo 打码', () => {
+  it('(a) https://user:pass@host → userinfo 打码，host/path 不变', () => {
+    expect(redactUrlUserInfo('https://user:pass@git.example.com/repo.git')).toBe(
+      'https://[redacted]@git.example.com/repo.git',
+    );
+  });
+
+  it('(b) ssh://git@host（无密码形态）也打码用户名', () => {
+    expect(redactUrlUserInfo('ssh://git@host/x')).toBe(
+      'ssh://[redacted]@host/x',
+    );
+  });
+
+  it('(c) 普通 URL（无 @）逐字节不变', () => {
+    const plain = 'https://git.example.com/repo.git?ref=main#readme';
+    expect(redactUrlUserInfo(plain)).toBe(plain);
+  });
+
+  it('(d) 邮箱不误伤：mailto: 与文本里的裸邮箱', () => {
+    expect(redactUrlUserInfo('mailto:a@b.com')).toBe('mailto:a@b.com');
+    const text = 'contact user@example.com or admin@example.org for access';
+    expect(redactUrlUserInfo(text)).toBe(text);
+    // 同一段里「普通 URL + 邮箱」并存：URL 不变、邮箱不变。
+    const mixed = 'see https://example.com/a?x=1 and user@example.com';
+    expect(redactUrlUserInfo(mixed)).toBe(mixed);
+  });
+
+  it('(e) 幂等：对已打码文本再跑一次不变', () => {
+    const once = redactUrlUserInfo(
+      'https://u:p@h/x and ssh://git@host/y',
+    );
+    expect(once).toBe('https://[redacted]@h/x and ssh://[redacted]@host/y');
+    expect(redactUrlUserInfo(once)).toBe(once);
+    // 外部传入的编码形态同样不二次处理。
+    expect(redactUrlUserInfo('https://%5Bredacted%5D@host/x')).toBe(
+      'https://%5Bredacted%5D@host/x',
+    );
+  });
+
+  it('仓库真实出现的其它 scheme（postgres/redis/git+ssh）也覆盖，host/port/path/query 全保留', () => {
+    expect(
+      redactUrlUserInfo('postgres://u:p@db.internal:5432/app?sslmode=require'),
+    ).toBe('postgres://[redacted]@db.internal:5432/app?sslmode=require');
+    expect(redactUrlUserInfo('redis://:s3cret@cache:6379/0')).toBe(
+      'redis://[redacted]@cache:6379/0',
+    );
+    expect(redactUrlUserInfo('git+ssh://git@git.example.com:22/o/r.git')).toBe(
+      'git+ssh://[redacted]@git.example.com:22/o/r.git',
+    );
+    expect(redactUrlUserInfo('mongodb://u:p@mongo:27017/db')).toBe(
+      'mongodb://[redacted]@mongo:27017/db',
+    );
+  });
+
+  it('userinfo 里含特殊字符（raw @ / 冒号 / 百分号）时按最后一个 @ 收口', () => {
+    expect(redactUrlUserInfo('https://u:p@ss@host/x')).toBe(
+      'https://[redacted]@host/x',
+    );
+    expect(redactUrlUserInfo('https://user%40name:pa%3Ass@host/x')).toBe(
+      'https://[redacted]@host/x',
+    );
+  });
+
+  it('(h) 100KB 无 @ 输入不超时（fast path，且长邮箱文本也不超时）', () => {
+    const noAt = 'E'.repeat(100 * 1024);
+    let started = performance.now();
+    expect(redactUrlUserInfo(noAt)).toBe(noAt);
+    expect(performance.now() - started).toBeLessThan(100);
+
+    // 不走 fast path 的对照：约 100KB 的邮箱文本（无 scheme）也不得超时。
+    const emails = 'user@example.com '.repeat(6000);
+    started = performance.now();
+    expect(redactUrlUserInfo(emails)).toBe(emails);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+});
+
+describe('R147 错误通道两层清洗（withStructuredToolErrors）', () => {
+  type ToolResult = {
+    content: Array<{ type: string; text: string }>;
+    isError?: boolean;
+    structuredContent?: Record<string, unknown>;
+  };
+
+  /** 与 tools.test.ts 同形的假 server：注册走 withStructuredToolErrors 包装。 */
+  function setupErrorTool(err: Error): (
+    args: Record<string, unknown>,
+  ) => Promise<ToolResult> {
+    const handlers = new Map<
+      string,
+      (args: Record<string, unknown>) => Promise<ToolResult>
+    >();
+    const fakeServer = {
+      tool: (
+        name: string,
+        _description: string,
+        _schema: Record<string, unknown>,
+        handler: (args: Record<string, unknown>) => Promise<ToolResult>,
+      ) => {
+        handlers.set(name, handler);
+      },
+    };
+    const wrapped = withStructuredToolErrors(fakeServer as never);
+    wrapped.tool('boom', '总是抛带码错误', {}, async () => {
+      throw err;
+    });
+    return handlers.get('boom')!;
+  }
+
+  it('(f) params：url userinfo 打码、token 被剥、tokenCount 保留、errorCode 原值', async () => {
+    const params = {
+      url: 'https://u:p@h/x',
+      token: 'T',
+      tokenCount: 5,
+    };
+    const err = Object.assign(
+      new Error(
+        'API error (400): Git repository URL must not embed credentials: https://u:p@h/x',
+      ),
+      { errorCode: 'GIT_REPO_URL_CREDENTIALS', params },
+    );
+    const handler = setupErrorTool(err);
+    const r = await handler({});
+
+    expect(r.isError).toBe(true);
+    // text 只做 URL userinfo 打码，其它文案逐字保留。
+    expect(r.content).toEqual([
+      {
+        type: 'text',
+        text: 'API error (400): Git repository URL must not embed credentials: https://[redacted]@h/x',
+      },
+    ]);
+    expect(r.structuredContent).toEqual({
+      errorCode: 'GIT_REPO_URL_CREDENTIALS',
+      params: {
+        url: 'https://[redacted]@h/x',
+        token: '[redacted]',
+        tokenCount: 5,
+      },
+    });
+    // 不改原对象（api.ts 仍持有原始 params）。
+    expect(params).toEqual({
+      url: 'https://u:p@h/x',
+      token: 'T',
+      tokenCount: 5,
+    });
+  });
+
+  it('(g) 嵌套 params / 数组 params 递归清洗', async () => {
+    const err = Object.assign(
+      new Error('API error (400): bad request'),
+      {
+        errorCode: 'VALIDATION_FAILED',
+        params: {
+          request: { url: 'postgres://u:p@db/x', token: 'T' },
+          attempts: [
+            { url: 'ssh://git@host/repo.git', tokenCount: 2 },
+            { nested: { password: 'P', url: 'https://a:b@b.example/y' } },
+          ],
+          tokenCount: 9,
+        },
+      },
+    );
+    const handler = setupErrorTool(err);
+    const r = await handler({});
+
+    expect(r.structuredContent).toEqual({
+      errorCode: 'VALIDATION_FAILED',
+      params: {
+        request: { url: 'postgres://[redacted]@db/x', token: '[redacted]' },
+        attempts: [
+          { url: 'ssh://[redacted]@host/repo.git', tokenCount: 2 },
+          { nested: { password: '[redacted]', url: 'https://[redacted]@b.example/y' } },
+        ],
+        tokenCount: 9,
+      },
+    });
+  });
+
+  it('无码错误：无 URL 时原错误对象原样抛出；含 URL 时换成同文案的干净错误', async () => {
+    const plain = new Error('API error (500): boom');
+    const handlerPlain = setupErrorTool(plain);
+    await expect(handlerPlain({})).rejects.toBe(plain);
+
+    const leaking = new Error(
+      'fetch failed for https://user:pass@internal.example/api',
+    );
+    const handlerLeaking = setupErrorTool(leaking);
+    await expect(handlerLeaking({})).rejects.toThrow(
+      'fetch failed for https://[redacted]@internal.example/api',
+    );
+  });
+
+  it('redactUrlUserInfoDeep 独立使用时也递归且不改原对象', () => {
+    const input = { a: ['https://u:p@h/x'], b: { c: 'ssh://git@host/y' } };
+    const out = redactUrlUserInfoDeep(input) as Record<string, unknown>;
+    expect(out).toEqual({
+      a: ['https://[redacted]@h/x'],
+      b: { c: 'ssh://[redacted]@host/y' },
+    });
+    expect(input).toEqual({
+      a: ['https://u:p@h/x'],
+      b: { c: 'ssh://git@host/y' },
+    });
   });
 });
