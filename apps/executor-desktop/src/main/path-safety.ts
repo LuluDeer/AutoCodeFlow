@@ -108,3 +108,20 @@ export function resolveRealDirectoryInside(
   }
   return { ok: true, realPath: realTarget };
 }
+
+/**
+ * P3：任务日志「今天」分片目录的打开目标。
+ *
+ * `openTaskLogFolder` 此前只校验 `logsBase`；`logs/<日期>` 若被换成指向 `.app`
+ * 的符号链接，`shell.openPath` 会直接启动应用包。这里对 todayDir 做
+ * `lstat().isDirectory()` + realpath containment（复用
+ * `resolveRealDirectoryInside`）；软链 / 普通文件 / 缺失 / 越界一律回落
+ * `logsBase`——宁可只打开日志根，也不打开可执行 bundle。
+ */
+export function resolveTaskLogDir(logsBase: string, now: Date = new Date()): string {
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const todayDir = path.join(logsBase, `${now.getFullYear()}-${month}-${day}`);
+  const verdict = resolveRealDirectoryInside(logsBase, todayDir);
+  return verdict.ok ? verdict.realPath : logsBase;
+}

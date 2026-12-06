@@ -558,6 +558,76 @@ class TestClientLifecycle:
         assert c.is_closed
 
 
+class TestUrlJoining:
+    """base_url/path 拼接必须恰好一个斜杠，且不能吞掉 base path。"""
+
+    @pytest.mark.asyncio
+    async def test_relative_path_without_leading_slash_stays_under_base_path(
+        self, respx_mock
+    ):
+        route = respx_mock.get("http://api.example.com/api/data").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client = AutoFlowHttpClient(
+            base_url="http://api.example.com/api",
+            retry_config=RetryConfig(max_retries=0),
+        )
+        try:
+            resp = await client.get("data")
+        finally:
+            await client.aclose()
+        assert resp.status_code == 200
+        assert route.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_doubled_leading_slash_is_normalised(self, respx_mock):
+        route = respx_mock.get("http://api.example.com/data").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client = AutoFlowHttpClient(
+            base_url="http://api.example.com/",
+            retry_config=RetryConfig(max_retries=0),
+        )
+        try:
+            resp = await client.get("//data")
+        finally:
+            await client.aclose()
+        assert resp.status_code == 200
+        assert route.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_query_string_in_path_is_preserved(self, respx_mock):
+        route = respx_mock.get("http://api.example.com/api/data?x=1").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client = AutoFlowHttpClient(
+            base_url="http://api.example.com/api",
+            retry_config=RetryConfig(max_retries=0),
+        )
+        try:
+            resp = await client.get("/data?x=1")
+        finally:
+            await client.aclose()
+        assert resp.status_code == 200
+        assert route.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_absolute_url_overrides_base(self, respx_mock):
+        route = respx_mock.get("http://other.example.com/data").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client = AutoFlowHttpClient(
+            base_url="http://api.example.com",
+            retry_config=RetryConfig(max_retries=0),
+        )
+        try:
+            resp = await client.get("http://other.example.com/data")
+        finally:
+            await client.aclose()
+        assert resp.status_code == 200
+        assert route.call_count == 1
+
+
 # ---------------------------------------------------------------------------
 # R31-E2: 稳定错误码透出（admin-api 错误体 { code, message, errorCode, params }）
 # ---------------------------------------------------------------------------

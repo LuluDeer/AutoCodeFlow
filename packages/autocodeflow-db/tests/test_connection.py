@@ -31,6 +31,59 @@ class TestDatabaseConfig:
 
     @patch("autocodeflow_db.connection.create_engine")
     @patch("autocodeflow_db.connection.sessionmaker")
+    def test_bare_postgres_url_uses_declared_psycopg2_driver(
+        self, mock_sessionmaker, mock_create_engine
+    ):
+        """SQLAlchemy 2.1 defaults bare postgresql:// to psycopg (v3), but the
+        package only declares psycopg2-binary.  The engine URL must therefore
+        pin +psycopg2 before create_engine resolves the dialect."""
+        mock_create_engine.return_value = MagicMock()
+        mock_sessionmaker.return_value = MagicMock()
+
+        DatabaseConfig(url="postgresql://user:pass@db.example.com:5432/app").build()
+
+        assert (
+            mock_create_engine.call_args.args[0]
+            == "postgresql+psycopg2://user:pass@db.example.com:5432/app"
+        )
+
+    @patch("autocodeflow_db.connection.create_engine")
+    @patch("autocodeflow_db.connection.sessionmaker")
+    def test_explicit_driver_url_is_not_rewritten(
+        self, mock_sessionmaker, mock_create_engine
+    ):
+        mock_create_engine.return_value = MagicMock()
+        mock_sessionmaker.return_value = MagicMock()
+
+        DatabaseConfig(url="postgresql+psycopg://user:pass@db.example.com/app").build()
+
+        assert (
+            mock_create_engine.call_args.args[0]
+            == "postgresql+psycopg://user:pass@db.example.com/app"
+        )
+
+    def test_real_engine_resolves_to_psycopg2_dialect(self):
+        """No network: create_engine only resolves the installed DBAPI here."""
+        cfg = DatabaseConfig(url="postgresql://user:pass@localhost:5432/db")
+        engine, _ = cfg.build()
+        try:
+            assert engine.dialect.driver == "psycopg2"
+        finally:
+            cfg.dispose()
+
+    def test_repr_redacts_dsn_password(self):
+        cfg = DatabaseConfig(
+            url="postgresql://user:supersecret@db.example.com:5432/app"
+        )
+        rendered = repr(cfg)
+        assert "supersecret" not in rendered
+        assert "supersecret" not in str(cfg)
+        assert "user:***@db.example.com:5432/app" in rendered
+        # Other useful fields remain visible for debugging.
+        assert "pool_size=2" in rendered
+
+    @patch("autocodeflow_db.connection.create_engine")
+    @patch("autocodeflow_db.connection.sessionmaker")
     def test_build_creates_engine_once(self, mock_sessionmaker, mock_create_engine):
         mock_engine = MagicMock()
         mock_create_engine.return_value = mock_engine
@@ -55,7 +108,7 @@ class TestDatabaseConfig:
         cfg.build()
 
         mock_create_engine.assert_called_once_with(
-            cfg.url,
+            "postgresql+psycopg2://localhost:5432/autocodeflow",
             pool_size=10,
             max_overflow=20,
             echo=True,
@@ -187,7 +240,7 @@ class TestGetSession:
         session_obj = get_session(cfg)
         assert isinstance(session_obj, DatabaseSession)
         mock_create_engine.assert_called_once_with(
-            "postgresql://custom:pw@db/test",
+            "postgresql+psycopg2://custom:pw@db/test",
             pool_size=2,
             max_overflow=0,
             echo=False,
@@ -236,7 +289,7 @@ class TestFromEnv:
         session_obj = get_session()
         assert isinstance(session_obj, DatabaseSession)
         mock_create_engine.assert_called_once_with(
-            "postgresql://envuser:envpw@envhost:6543/envdb",
+            "postgresql+psycopg2://envuser:envpw@envhost:6543/envdb",
             pool_size=2,
             max_overflow=0,
             echo=False,
@@ -262,7 +315,7 @@ class TestFromEnv:
         cfg = DatabaseConfig(url="postgresql://explicit@db/one")
         get_session(cfg)
         called_url = mock_create_engine.call_args[0][0]
-        assert called_url == "postgresql://explicit@db/one"
+        assert called_url == "postgresql+psycopg2://explicit@db/one"
         dispose_engine()
 
 

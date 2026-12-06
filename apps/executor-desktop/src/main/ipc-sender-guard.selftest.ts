@@ -23,6 +23,11 @@ import {
   isTrustedSenderUrl,
   safeOrigin,
 } from './ipc-sender-guard';
+import {
+  MAX_CLIPBOARD_TEXT_LENGTH,
+  validateBooleanArg,
+  validateClipboardText,
+} from './ipc-input-guards';
 
 const RENDERER_INDEX = path.join(os.tmpdir(), 'acf-audit', 'dist', 'renderer', 'index.html');
 const RENDERER_DIR = path.dirname(RENDERER_INDEX);
@@ -341,6 +346,60 @@ const readMain = (name: string): string => fs.readFileSync(path.join(repoMain, n
   assert.ok(
     /\/T', '\/F', '\/PID'/.test(readMain('executor-process.ts')),
     'SYNC: win32 强杀必须是 taskkill /T /F（进程树），不得退化为单进程 kill',
+  );
+}
+
+// ── 7. P3 入参闸：主进程侧类型/长度（不依赖 preload 归一）──────────────
+{
+  // clipboard:write-text —— 1 MiB 边界行为
+  assert.deepStrictEqual(validateClipboardText('hello'), { ok: true, value: 'hello' });
+  assert.strictEqual(validateClipboardText('').ok, true, '空串是合法内容（复制空文本）');
+  assert.strictEqual(
+    validateClipboardText('a'.repeat(MAX_CLIPBOARD_TEXT_LENGTH)).ok,
+    true,
+    '恰好 1 MiB 必须接受',
+  );
+  const tooLong = validateClipboardText('a'.repeat(MAX_CLIPBOARD_TEXT_LENGTH + 1));
+  assert.strictEqual(tooLong.ok, false, '1 MiB + 1 必须拒绝');
+  if (!tooLong.ok) assert.match(tooLong.error, /1 MiB/, '拒绝文案必须可读');
+  for (const bad of [null, undefined, 42, {}, ['x']]) {
+    assert.strictEqual(validateClipboardText(bad).ok, false, `非字符串必须拒绝: ${String(bad)}`);
+  }
+  // 与 preload 的常量同值（两处各自有闸，值漂移会让 UI 提示与实际行为不一致）
+  assert.strictEqual(MAX_CLIPBOARD_TEXT_LENGTH, 1024 * 1024);
+  const bridgeArgs = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'preload', 'bridge-args.ts'),
+    'utf8',
+  );
+  assert.ok(
+    /MAX_CLIPBOARD_ARG\s*=\s*1024\s*\*\s*1024/.test(bridgeArgs),
+    'preload MAX_CLIPBOARD_ARG 必须与主进程上限同为 1 MiB',
+  );
+
+  // autolaunch:set —— 只认严格 boolean（"false" 真值串的历史缺陷反证）
+  assert.deepStrictEqual(validateBooleanArg(true, 'autolaunch:set'), { ok: true, value: true });
+  assert.deepStrictEqual(validateBooleanArg(false, 'autolaunch:set'), { ok: true, value: false });
+  for (const bad of ['false', 'true', 1, 0, null, undefined, {}]) {
+    const verdict = validateBooleanArg(bad, 'autolaunch:set');
+    assert.strictEqual(verdict.ok, false, `非布尔必须拒绝: ${String(bad)}`);
+  }
+
+  // 接线钉子：两个 handler 必须真的调用上面的闸（而不是只做 TS 类型声明）。
+  const ipc = readMain('ipc-handlers.ts');
+  const handlerBlock = (name: string): string => {
+    const start = ipc.indexOf(`ipcMain.handle('${name}'`);
+    assert.ok(start >= 0, `SYNC: 找不到 handler ${name}`);
+    const rest = ipc.slice(start + `ipcMain.handle('${name}'`.length);
+    const next = rest.indexOf('ipcMain.handle(');
+    return next >= 0 ? rest.slice(0, next) : rest;
+  };
+  assert.ok(
+    handlerBlock('clipboard:write-text').includes('validateClipboardText(text)'),
+    'clipboard:write-text 必须调用 validateClipboardText（主进程侧闸）',
+  );
+  assert.ok(
+    handlerBlock('autolaunch:set').includes("validateBooleanArg(enable, 'autolaunch:set')"),
+    'autolaunch:set 必须调用 validateBooleanArg（拒绝非布尔真值串）',
   );
 }
 

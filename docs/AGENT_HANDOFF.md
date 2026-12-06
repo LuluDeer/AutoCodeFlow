@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 227 轮 · desktop 密钥落盘闸 + P3 硬化 + executor-node 命令面 3×P1 + Python SDK 5 修）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| desktop 密钥落盘平行路径 | `fix-desktop-configstore`：`setLocalAgentProviders` 原本接受任意非空串作 `apiKeyEnc`（`config:import` 可明文落盘）⇒ 写入闸只接受 空/掩码/`enc:ss:` 信封，明文**拒绝**（不静默加密，避免掩盖“导入了明文配置”）；掩码跨 origin 按 P2-A 同规则拒绝；`setRaw` 对敏感键拒绝；`save()` 先整体校验再写（防部分写入）。ADR-012 无 keyring 降级例外保留 | 3 文件 |
+| desktop P3 硬化 | `fix-desktop-p3`：6 项 —— `webSecurity:true`/`allowRunningInsecureContent:false` 显式；dev 导航改 **origin 全等**（`localhost:5173.evil.tld` 不再命中）；`openTaskLogFolder` 对 `todayDir` 做 realpath+`isDirectory`（防符号链接到 `.app`）；`clipboard:write-text` 主进程 1 MiB 上限；`autolaunch:set` 严格 boolean；`assignmentId` ≤256 | 11 文件 + 1 新模块 |
+| executor-node 命令面 | `audit-node-command`：**3 个 P1** —— ① `spawnOpts.timeout` 与自带的 tree-kill 双定时器竞态（win32 组长先死使 `taskkill /T` 找不到树）⇒ 删除 Node 内部 timeout，只保留自己的组杀；② `runCommand` 不传 env 时继承整个 `process.env`，**git 子进程可读到 `EXECUTOR_SHARED_TOKEN`**（真实子进程复现 `leaked=true`）⇒ 新增 `defaultCommandEnv()` 白名单 + git SSH/代理/CA 受控透传；③ win32 `taskkill` 异步 `error` 无监听 ⇒ uncaughtException 可打死执行器 ⇒ 加监听。真实子进程反证（`$(touch …)` 载荷不解释、孙进程消失、env 不泄漏） | 4 文件 |
+| Python SDK | `audit-py-sdk`：5 修 —— ① **P1** SQLAlchemy 2.1 默认选 psycopg3 而包只装 psycopg2 ⇒ `DatabaseConfig.build()` 直接 `ModuleNotFoundError`（裸 `postgresql://` 未强制 `+psycopg2`）；② `DatabaseConfig.__repr__` 泄漏 DSN 明文密码；③ 模块级默认 config 并发首建双 engine；④ `Retry-After: inf` ⇒ `asyncio.sleep(inf)` 永不返回；⑤ `base_url` 拼接丢斜杠（`/api`+`data` → `/apidata`） | 7 文件 |
+
+**集成（lead 亲自处理）**
+- `check:desktop-bundle-drift` 中途因 executor-node 改动报红 —— agent 已 `digest:regen`，最终 `check:desktop-bundle-drift` 11/11 绿（78 输入 + 25 输入）。
+- 其余无跨轮回归：守卫链一次通过。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- executor-node **92 suites / 2,452 passed / 14 skipped**；`autocodeflow-http` **65 passed**；`autocodeflow-db` **35 passed**。
+- desktop `test:desktop` exit 0（93 main + 31 renderer selftest）+ `check:desktop-bundle-drift` 绿；`lint:desktop` / `typecheck:desktop` 绿。
+- size caps 绿（99 基线条目不变）、docs 绿。
+- **本轮未跑 admin-web / admin-api / executor-python / acf-cli / mcp 全量**：这些包本轮零改动。
+- **验收级别如实声明**：executor-node 为**真实子进程 + 真实文件系统（macOS/POSIX）**；desktop 为 **Node selftest（真临时 FS）**，未启真 Electron；Python SDK 为单测/内存替身（respx + SQLite），无真实网络/TLS/PG。
+
+**没做/留给下一轮**
+- **架构级 P1（只报告）**：共享 executor 上所有任务/应用以同一 OS UID 运行，`TASK_SANDBOX` 默认 `''` ⇒ 同 UID 任务可读 `/proc/<executor>/environ`、写 `~/.ssh`、`.venvs`；`startCommand` 来源仅共享 token 鉴权，无 per-user 绑定。只能靠 per-tenant executor / 独立 UID / bwrap/cgroup 解决。
+- **executor-node P2**：`startApp` 的 node/python entrypoint 无 realpath containment；deploy 的 `gitRepo` 无 `assertGitRepoNetworkPolicy`（SSRF）+ 错误文案可能回显 URL userinfo；`detached+setsid` 可逃逸进程组；git checkout symlink 写穿；`WORK_DIR` 无 owner/mode 校验。
+- **Python SDK 报告项**：`max_retry_after_sec` 默认无上限（`Retry-After: 3600` 等一小时）、`timeout_sec=None` 会关闭全部超时、DB `connect_timeout`/`application_name` 未设、HTTP 连接池上限不可配、README 版本头仍是 0.3.2（代码 0.3.3）。
+- **产品决策**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（A1/A2/A3）；`localAgent:createSession` 是否允许手输任意 `workspaceRoot`；`config:save` origin 变更需不需要二次确认契约。
+- 本地 `develop` 领先 `origin/develop` **371 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-07 第 226 轮 · desktop 安全 P2 两批 + 五端 secret 键一致 + CLI 分页/JSON 收口）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

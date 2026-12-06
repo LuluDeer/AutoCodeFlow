@@ -45,9 +45,10 @@
 """
 from __future__ import annotations
 
+import logging
+import math
 import random
 import time
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -262,12 +263,23 @@ class _WaitWithRetryAfter:
 
     @staticmethod
     def _parse_retry_after(value: str) -> Optional[float]:
-        """Parse Retry-After as delta-seconds or HTTP-date; None on failure."""
+        """Parse Retry-After as delta-seconds or HTTP-date; None on failure.
+
+        RFC 9110's delta-seconds is a non-negative finite number.  ``float()``
+        happily accepts ``"inf"``/``"1e999"``/``"nan"``; passing an infinite
+        wait to ``asyncio.sleep`` hangs the task forever, so reject every
+        non-finite/negative value here rather than trusting the header.
+        """
         value = value.strip()
         try:
-            return float(value)
+            parsed = float(value)
         except ValueError:
             pass
+        else:
+            if math.isfinite(parsed) and parsed >= 0:
+                return parsed
+            logger.warning("Ignoring invalid Retry-After header: %r", value)
+            return None
         try:
             dt = parsedate_to_datetime(value)
             if dt.tzinfo is None:
@@ -463,6 +475,25 @@ class AutoFlowHttpClient:
                 request=raw.request,
             )
 
+    def _build_url(self, path: str) -> str:
+        """Join ``base_url`` and ``path`` with exactly one separator.
+
+        The old ``f"{base_url}{path}"`` turned a relative path without a
+        leading slash (``get("data")``) into ``http://hostdata`` and a doubled
+        slash (``get("//data")``) into ``http://host//data``.  Absolute URLs
+        are passed through unchanged so callers can override the base; a
+        query-only path keeps the base as-is.
+        """
+        if not self.base_url:
+            return path
+        if not path:
+            return self.base_url
+        if path.startswith(("http://", "https://")):
+            return path
+        if path.startswith("?"):
+            return f"{self.base_url}{path}"
+        return f"{self.base_url}/{path.lstrip('/')}"
+
     async def _request(
         self, method: str, path: str, data: Any = None, headers: dict[str, str] | None = None
     ) -> httpx.Response:
@@ -478,7 +509,7 @@ class AutoFlowHttpClient:
         if self._breaker.is_open:
             raise CircuitBreakerOpenError()
 
-        url = f"{self.base_url}{path}" if self.base_url else path
+        url = self._build_url(path)
 
         async def _do() -> httpx.Response:
             # PK-09(1): 复用实例级 AsyncClient（连接池）。

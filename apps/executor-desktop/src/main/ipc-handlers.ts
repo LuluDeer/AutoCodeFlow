@@ -53,6 +53,10 @@ import {
   hasAllowedLogExtension,
   isValidExecutionId,
 } from './path-domain';
+// P3：主进程侧 IPC 入参的最后一道类型/长度闸（preload 归一不保护非正常桥路径）。
+import { validateBooleanArg, validateClipboardText } from './ipc-input-guards';
+// P3：日志日期分片的 realpath containment（todayDir 可能是符号链接）。
+import { resolveTaskLogDir } from './path-safety';
 // F-22（UIUX 审计 2026-10-25）：log:read / apps:log:read 首读的尾窗扫描——
 // 纯 Node 模块（log-tail.selftest 直接驱动真实现），与游标口径的对齐论证
 // 见该模块头注。
@@ -261,10 +265,10 @@ export async function openTaskLogFolder(): Promise<{ ok: boolean; path?: string;
   if (!fs.existsSync(logsBase)) {
     return { ok: false, error: '日志目录尚不存在（还没有执行过任务）' };
   }
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const todayDir = path.join(logsBase, today);
-  const target = fs.existsSync(todayDir) ? todayDir : logsBase;
+  // P3：只校验 logsBase 不够——`logs/<日期>` 若被换成指向 `.app` 的符号链接，
+  // shell.openPath 会直接启动应用包。resolveTaskLogDir 对 todayDir 做
+  // lstat().isDirectory() + realpath containment，不满足则回落 logsBase。
+  const target = resolveTaskLogDir(logsBase);
   const err = await shell.openPath(target);
   return { ok: !err, path: target, error: err || undefined };
 }
@@ -757,7 +761,11 @@ export function registerIpcHandlers(): void {
   // navigator.clipboard 在非安全上下文 / 权限受限时可能为 undefined 或
   // writeText reject（静默失败），而 Electron clipboard 永远可用。
   ipcMain.handle('clipboard:write-text', (_event, text: unknown) => {
-    clipboard.writeText(typeof text === 'string' ? text : String(text ?? ''));
+    // P3：主进程自己再判一次类型/上限——preload 的 1 MiB 只保护正常桥路径，
+    // 超长或非字符串直接拒绝（不截断、不 String() 强转）。
+    const verdict = validateClipboardText(text);
+    if (!verdict.ok) return { ok: false, error: verdict.error };
+    clipboard.writeText(verdict.value);
     return { ok: true };
   });
 
@@ -1190,12 +1198,15 @@ export function registerIpcHandlers(): void {
   // ── 开机自启 ──────────────────────────────────────────
   ipcMain.handle('autolaunch:get', async () => getAutoLaunchEnabled());
 
-  ipcMain.handle('autolaunch:set', async (_event, enable: boolean) => {
+  ipcMain.handle('autolaunch:set', async (_event, enable: unknown) => {
+    // P3：运行时只认严格 boolean——`"false"` / 1 这类真值串绝不能把自启打开。
+    const verdict = validateBooleanArg(enable, 'autolaunch:set');
+    if (!verdict.ok) return { ok: false, error: verdict.error };
     // DEV-AUTOLAUNCH：返回是否真实生效。开发模式拒绝写入（返回 false），
     // 配置与 IPC 结果必须一致——否则设置页开关会停留在「已开启」，
     // 重启后却弹出 Electron 帮助页（裸 electron.exe 自启）。
-    const applied = await setAutoLaunchEnabled(enable);
-    if (applied) configStore.save({ autoStart: enable });
+    const applied = await setAutoLaunchEnabled(verdict.value);
+    if (applied) configStore.save({ autoStart: verdict.value });
     trayManager.rebuildMenu();
     return { ok: applied };
   });

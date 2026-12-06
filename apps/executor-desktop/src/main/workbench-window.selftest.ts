@@ -6,7 +6,7 @@
  *     只有真的把 channel 加回去才会红（变异反证见回报）。 mutation-residue-ok: 说明反证判据非残留变异体
  *  2. loadURL / URL 守卫白名单 —— 拒绝 javascript:/file:/data:/任意 host，
  *     只保留配置的中台同源 http(s) 守卫；已退役的导航 invoke 不再 exposed。
- *  3. 独立 session partition + 四项 webPreferences 安全配置逐项断言，
+ *  3. 独立 session partition + 六项 webPreferences 安全配置逐项断言，
  *     并与四页 sharedWebPreferences() 的 defaultSession 形态做差异断言。
  *
  * Run via: npm run test:main（新增条目由主控集成）
@@ -32,6 +32,7 @@ import {
   isTrustedSenderUrl,
   type RawIpcMainLike,
 } from './ipc-sender-guard';
+import { normalizeAssignmentId } from './ipc-input-guards';
 
 const ROOT = path.join(__dirname, '..');
 const PRELOAD_SRC = path.join(ROOT, 'src', 'preload', 'workbench.ts');
@@ -219,6 +220,14 @@ function check(label: string, fn: () => void): void {
   check('contextIsolation:true', () => assert.strictEqual(prefs.contextIsolation, true));
   check('nodeIntegration:false', () => assert.strictEqual(prefs.nodeIntegration, false));
   check('webviewTag:false', () => assert.strictEqual(prefs.webviewTag, false));
+  check('webSecurity:true 显式存在（不依赖 Electron 默认值）', () => {
+    assert.strictEqual(prefs.webSecurity, true);
+    assert.ok('webSecurity' in prefs, 'webSecurity 必须显式写出');
+  });
+  check('allowRunningInsecureContent:false 显式存在（不依赖 Electron 默认值）', () => {
+    assert.strictEqual(prefs.allowRunningInsecureContent, false);
+    assert.ok('allowRunningInsecureContent' in prefs, 'allowRunningInsecureContent 必须显式写出');
+  });
   check('sandbox:true 且 preload 指向独立 workbench.js', () => {
     assert.strictEqual(prefs.sandbox, true);
     assert.ok(String(prefs.preload).replace(/\\/g, '/').endsWith('/preload/workbench.js'));
@@ -246,6 +255,34 @@ function check(label: string, fn: () => void): void {
     assert.ok(!block.includes('partition:'), '四页不得被工作台 partition 污染');
     assert.ok(block.includes('PRELOAD_PATH'), '四页仍走全量桥');
     assert.ok(source.includes("path.join(__dirname, '../preload/index.js')"));
+    // P3：四页与工作台同口径，显式写死 webSecurity / allowRunningInsecureContent。
+    assert.ok(block.includes('webSecurity: true'), '四页必须显式 webSecurity:true');
+    assert.ok(
+      block.includes('allowRunningInsecureContent: false'),
+      '四页必须显式 allowRunningInsecureContent:false',
+    );
+  });
+}
+
+// ── 3b. P3：cancelAgentAssignment 的 assignmentId 长度闸 ────────────────
+{
+  check('assignmentId ≤256 接受、257/空串/非字符串拒绝（asString 口径，不截断）', () => {
+    const atLimit = 'a'.repeat(256);
+    assert.deepStrictEqual(normalizeAssignmentId(atLimit), { ok: true, value: atLimit });
+    assert.strictEqual(normalizeAssignmentId(undefined).ok, true, 'undefined 表示取消当前全部指派');
+    for (const bad of ['a'.repeat(257), '', null, 42, {}, ['x']]) {
+      assert.strictEqual(
+        normalizeAssignmentId(bad).ok,
+        false,
+        `非法 assignmentId 必须拒绝: ${String(bad).slice(0, 20)}`,
+      );
+    }
+    // 接线钉子：handler 必须实际使用该闸（而不是只在 preload 侧）。
+    const ipcSource = fs.readFileSync(IPC_SRC, 'utf8');
+    assert.ok(
+      ipcSource.includes('normalizeAssignmentId(assignmentId)'),
+      'workbench-ipc 必须对 assignmentId 调用 normalizeAssignmentId',
+    );
   });
 }
 

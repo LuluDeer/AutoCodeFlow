@@ -2108,6 +2108,18 @@
 - 验收级别：desktop Node selftest（真临时 FS + 真 loopback socket）、CLI 真实子进程 + HTTP stub、其余单测/jsdom。
 - 本轮未收口（进 Round 247）：`config-store.setLocalAgentProviders` 掩码 key 平行路径；`createSession` 任意 workspaceRoot 产品决策；config origin 变更需二次确认契约；desktop P3 清单；本地 develop 未 push（+1 用户侧 devx 提交）。
 
+### Round 247 — 2026-12-07（desktop 密钥落盘闸 + P3 硬化 + executor-node 命令面 3×P1 + Python SDK 5 修）
+
+- 输入：4 个并行 agent（desktop config-store / desktop P3 / executor-node 命令面 / Python SDK）。
+  - `fix-desktop-configstore`：`setLocalAgentProviders` 接受任意串作 `apiKeyEnc`（import 可明文落盘）⇒ 只接受 空/掩码/`enc:ss:`，明文拒绝；掩码跨 origin 拒绝；`setRaw` 敏感键拒绝；`save()` 先校验后写。
+  - `fix-desktop-p3`：webSecurity 显式、dev 导航 origin 全等、日志目录 realpath、clipboard 1MiB、autolaunch 严格 boolean、assignmentId ≤256。
+  - `audit-node-command`：①`spawnOpts.timeout` 双定时器竞态 → 删除；②`runCommand` 继承全 env ⇒ git 子进程可读 `EXECUTOR_SHARED_TOKEN`（真实复现）→ `defaultCommandEnv()` 白名单；③win32 `taskkill` error 无监听 → uncaught。真实子进程反证。架构级 P1（共享 UID）只报告。
+  - `audit-py-sdk`：SQLAlchemy 2.1 psycopg3 默认致 `build()` ModuleNotFoundError（P1）、DSN 密码进 repr、默认 config 并发双 engine、`Retry-After: inf` 挂死、`base_url` 拼接丢斜杠。
+- 集成：bundl-drift 因 executor-node 改动需 digest:regen（已由 agent 完成，最终 11/11 绿）；守卫一次通过。
+- **验证终态**：守卫 146/146；executor-node 92 suites/2,452 passed；lib-http 65；lib-db 35；desktop test:desktop exit 0 + drift 绿；size/docs/lint/typecheck 全绿。admin-web/admin-api/executor-python/acf-cli/mcp 本轮零改动未跑全量。
+- 验收级别：executor-node 真实子进程 + 真实 FS；desktop Node selftest；Python SDK 单测/内存替身。
+- 本轮未收口（进 Round 248）：共享 executor 同 UID 架构 P1；executor-node P2（startApp 路径闸/gitRepo SSRF/setsid 逃逸/symlink 写穿）；Python SDK 报告项；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

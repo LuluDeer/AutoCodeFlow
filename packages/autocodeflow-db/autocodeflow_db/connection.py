@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Generator, Optional
 
 from sqlalchemy import create_engine, Engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,42 @@ DATABASE_URL_ENV = "DATABASE_URL"
 #: 从 build() 拿到 (engine, None)，随后 DatabaseSession 里 self._factory()
 #: 直接 TypeError。
 _BUILD_LOCK = threading.Lock()
+
+#: R134-A1 同型缺口：模块级默认 config 的 lazy check-then-set 也要串行化。
+#: 否则两个线程首次调用 get_session() 会各建一个 DatabaseConfig（各自
+#: DatabaseSession 又各建 engine），后赋值者覆盖前者，前者的连接池失去
+#: 可释放引用——与 build() 修复前同一类泄漏。
+_DEFAULT_CONFIG_LOCK = threading.Lock()
+
+
+def _sqlalchemy_url(url: str) -> str:
+    """Make the psycopg2 driver explicit for bare ``postgresql://`` URLs.
+
+    SQLAlchemy 2.1 changed the default DBAPI for the bare ``postgresql://``
+    scheme to psycopg (v3).  This package declares ``psycopg2-binary`` as its
+    PostgreSQL driver, so a standard ``DATABASE_URL=postgresql://...`` would
+    otherwise fail at ``create_engine`` with ``ModuleNotFoundError: No module
+    named 'psycopg'``.  Explicit driver URLs (``postgresql+psycopg2://``,
+    ``postgresql+psycopg://``) are left untouched so callers can still choose
+    their own installed driver.
+    """
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
+
+
+def _redact_dsn(url: str) -> str:
+    """Render a DSN for ``repr``/logs without exposing the password.
+
+    ``make_url(...).render_as_string(hide_password=True)`` is SQLAlchemy's
+    native masking (it also handles IPv6/percent-encoded userinfo).  The
+    fallback must never raise from ``repr`` and must never echo a malformed
+    DSN that may itself contain credentials.
+    """
+    try:
+        return make_url(url).render_as_string(hide_password=True)
+    except Exception:  # noqa: BLE001 - repr must never raise
+        return "<invalid DSN>"
 
 
 @dataclass
@@ -71,6 +108,21 @@ class DatabaseConfig:
     _engine: Optional[Engine] = field(default=None, init=False, repr=False)
     _session_factory: Optional[sessionmaker] = field(default=None, init=False, repr=False)
 
+    def __repr__(self) -> str:
+        """Config repr with the DSN password redacted.
+
+        ``@dataclass`` would otherwise include the raw ``url`` (and therefore
+        any embedded password) in logs/tracebacks.  Keep the useful shape and
+        pool fields, but render ``url`` through SQLAlchemy's password-hidden
+        form.
+        """
+        return (
+            f"{type(self).__name__}(url={_redact_dsn(self.url)!r}, "
+            f"pool_size={self.pool_size!r}, pool_overflow={self.pool_overflow!r}, "
+            f"echo={self.echo!r}, pool_recycle={self.pool_recycle!r}, "
+            f"statement_timeout_ms={self.statement_timeout_ms!r})"
+        )
+
     @classmethod
     def from_env(cls) -> "DatabaseConfig":
         """Build a config from the ``DATABASE_URL`` environment variable.
@@ -92,7 +144,7 @@ class DatabaseConfig:
             with _BUILD_LOCK:
                 if self._engine is None:
                     engine = create_engine(
-                        self.url,
+                        _sqlalchemy_url(self.url),
                         pool_size=self.pool_size,
                         max_overflow=self.pool_overflow,
                         echo=self.echo,
@@ -181,9 +233,13 @@ _DEFAULT_CONFIG: Optional[DatabaseConfig] = None
 
 def _default_config() -> DatabaseConfig:
     global _DEFAULT_CONFIG
-    if _DEFAULT_CONFIG is None:
-        _DEFAULT_CONFIG = DatabaseConfig.from_env()
-    return _DEFAULT_CONFIG
+    cfg = _DEFAULT_CONFIG
+    if cfg is None:
+        with _DEFAULT_CONFIG_LOCK:
+            if _DEFAULT_CONFIG is None:
+                _DEFAULT_CONFIG = DatabaseConfig.from_env()
+            cfg = _DEFAULT_CONFIG
+    return cfg
 
 
 def get_session(config: Optional[DatabaseConfig] = None) -> DatabaseSession:
@@ -212,6 +268,7 @@ def dispose_engine(config: Optional[DatabaseConfig] = None) -> None:
     if config is not None:
         config.dispose()
         return
-    if _DEFAULT_CONFIG is not None:
-        _DEFAULT_CONFIG.dispose()
-        _DEFAULT_CONFIG = None
+    with _DEFAULT_CONFIG_LOCK:
+        if _DEFAULT_CONFIG is not None:
+            _DEFAULT_CONFIG.dispose()
+            _DEFAULT_CONFIG = None

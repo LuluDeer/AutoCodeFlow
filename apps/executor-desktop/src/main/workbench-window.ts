@@ -149,7 +149,7 @@ export function isAllowedWorkbenchExternalUrl(raw: unknown, baseUrl: string): bo
 }
 
 /**
- * 工作台窗口的 webPreferences —— 四项安全配置的唯一事实源（selftest 逐项钉住）。
+ * 工作台窗口的 webPreferences —— 六项安全配置的唯一事实源（selftest 逐项钉住）。
  * `partition` 与 `preload` 是它与四页 `sharedWebPreferences()` 的两处硬差异。
  */
 export function buildWorkbenchWebPreferences(
@@ -162,6 +162,9 @@ export function buildWorkbenchWebPreferences(
     nodeIntegration: false,
     // SEC-DSK-01：显式沙箱；preload 是自包含单文件（esbuild），无相对 require。
     sandbox: true,
+    // SEC-DSK-P3：显式写死两项 Electron 安全默认值，不依赖默认值。
+    webSecurity: true,
+    allowRunningInsecureContent: false,
     // webview tag 全局关闭（window-manager:128 / :209-213），这里再显式关一次，
     // 工作台页面只能通过主进程 loadURL 导航，不能挂任意 <webview>。
     webviewTag: false,
