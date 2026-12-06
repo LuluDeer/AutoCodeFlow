@@ -150,11 +150,48 @@ export function isRestrictedHost(hostname: string, metadata: readonly string[]):
   return isRestrictedAddressForPolicy(hostname, metadata) !== null;
 }
 
+/**
+ * 非标准 IPv4 写法检测（八进制首段 / `0x` 十六进制 / 整数 / 短式）。
+ *
+ * 与 python `network_policy.py::_is_nonstandard_ipv4` **逐字同判**（三端对齐）。
+ *
+ * 为什么必须有：WHATWG `new URL()` 会把 `0x7f000001` / `2130706433` / `127.1`
+ * 归一成 `127.0.0.1`，但 **scp-like / ssh git URL 不走 WHATWG** —— `gitRepoHost()`
+ * 取到的是原始字符串；而 OS 解析器对这些写法的行为**各平台不一致**（本机实测
+ * `0x7f000001` / `2130706433` / `127.1` → 127.0.0.1，`0177.0.0.1` → 177.0.0.1）。
+ * python 侧一律 fail-closed 归 `reserved`；本侧此前 `classifyRestrictedIpv4`
+ * 按点分段（非 4 段即 `null` = 公网）⇒ gitRepo 闸放行可连回环的地址（实测
+ * `git@2130706433:repo.git` 同步/异步闸都放行）。对齐 python：一律归 `reserved`。
+ */
+function isNonStandardIpv4(host: string): boolean {
+  const name = String(host ?? "")
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (!name) return false;
+  const parts = name.split(".");
+  if (parts.length < 1 || parts.length > 4) return false;
+  const isDec = (s: string): boolean => /^[0-9]+$/.test(s);
+  const isHex = (s: string): boolean => /^0[xX][0-9a-fA-F]+$/.test(s);
+  if (!parts.every((p) => isDec(p) || isHex(p))) return false;
+  // 标准点分四段：4 段、十进制、无前导 0（"0" 本身合法）、每段 <= 255。
+  if (
+    parts.length === 4 &&
+    parts.every(
+      (p) => isDec(p) && (p === "0" || !p.startsWith("0")) && Number(p) <= 255,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isRestrictedIpv4(ip: string, metadata: readonly string[]): boolean {
   // R68：契约恒拒表（metadataAddresses）必须先判 —— 此前这里漏了，导致
   // `192.0.0.192`（R09 追加的 Oracle 元数据）在布尔视图里判「不受限」，
   // 而分类器判 `reserved`。布尔视图与分类器必须同判（见 posture-matrix.spec）。
   if (isMetadataAddress(ip, metadata)) return true;
+  if (isNonStandardIpv4(ip)) return true; // 非标准写法 fail-closed（与 classifyRestrictedIpv4 同判）
 
   // Split into octets
   const parts = ip.split('.');
@@ -281,6 +318,9 @@ export function classifyRestrictedIpv4(
 ): RestrictedCategory | null {
   // R09（2026-11-05，ADR-029 §7）：契约 metadataAddresses 命中 ⇒ 归 reserved（任何开关都拒）。
   if (isMetadataAddress(ip, metadata)) return "reserved";
+  // 非标准 IPv4 写法（0x7f000001 / 2130706433 / 0177.0.0.1 / 127.1）一律
+  // fail-closed 归 reserved —— 与 python `_is_nonstandard_ipv4` 逐字同判。
+  if (isNonStandardIpv4(ip)) return "reserved";
 
   const parts = ip.split(".");
   if (parts.length !== 4) return null;

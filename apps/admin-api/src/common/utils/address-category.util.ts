@@ -335,6 +335,41 @@ export function addressSegmentId(
 }
 
 /**
+ * 非标准 IPv4 写法检测（八进制首段 / `0x` 十六进制 / 整数 / 短式）。
+ *
+ * 与 python `network_policy.py::_is_nonstandard_ipv4`、node
+ * `address-category.ts::isNonStandardIpv4` **逐字同判**（三端对齐）。
+ *
+ * 为什么必须有：`node:net.isIP` 对这些形态返回 0 ⇒ 本分类器原本归 `null`
+ * （公网），但 OS 解析器可能把它们解析到回环（本机实测 `0x7f000001` /
+ * `2130706433` / `127.1` → 127.0.0.1）。虽然既有 guard 调用点都在分类前经
+ * `new URL()` 归一或 DNS 复核兜住，但**分类器本身说 public 与 SSRF 拦截行为
+ * 不一致** ⇒ 对齐 python 的 fail-closed，一律归 `reserved`（恒拒）。
+ */
+function isNonStandardIpv4(addr: string): boolean {
+  const name = String(addr ?? "")
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (!name) return false;
+  const parts = name.split(".");
+  if (parts.length < 1 || parts.length > 4) return false;
+  const isDec = (s: string): boolean => /^[0-9]+$/.test(s);
+  const isHex = (s: string): boolean => /^0[xX][0-9a-fA-F]+$/.test(s);
+  if (!parts.every((p) => isDec(p) || isHex(p))) return false;
+  // 标准点分四段：4 段、十进制、无前导 0（"0" 本身合法）、每段 <= 255。
+  if (
+    parts.length === 4 &&
+    parts.every(
+      (p) => isDec(p) && (p === "0" || !p.startsWith("0")) && Number(p) <= 255,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * 地址分类（admin 侧 `classifyAddressRisk` 的纯逻辑副本，逐字等价）。
  *
  * @param addr 地址字面量（IPv4 / IPv6 / IPv4-mapped / IPv4-compatible）
@@ -344,6 +379,11 @@ export function classifyAddress(
   addr: string,
   tables: AddressCategoryTables,
 ): AddressClassification {
+  // 非标准 IPv4 写法 fail-closed（先于 isIP：isIP 对这些形态返回 0）。
+  // 与 python `_is_nonstandard_ipv4` / node `isNonStandardIpv4` 同判。
+  if (isNonStandardIpv4(addr)) {
+    return { category: "reserved", metadata: false, segmentId: null };
+  }
   if (!tables.isIP(addr)) {
     return { category: null, metadata: false, segmentId: null };
   }

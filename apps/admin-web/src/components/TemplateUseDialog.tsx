@@ -99,34 +99,41 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
 
   const handleConfirm = async () => {
     if (!template || submittingRef.current) return;
-    let values: { name?: string; params?: Record<string, unknown> };
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    const name = (values.name ?? '').trim();
-    if (!name) return;
-
-    const params = useRawEditor ? parseRawParams() : (values.params ?? {});
-    if (!params) return;
-
+    // FORM-IDEM：submittingRef 此前只在 await validateFields() 之后才置位 ⇒
+    // 校验在途窗口连点两次会各自通过入口判定、各发一次 instantiate。同步 ref
+    // 锁前移到入口（React state 批处理挡不住同一帧连点），与 TaskFormPage 的
+    // submitLockRef 同款纪律；外层 try/finally 覆盖所有提前 return，避免永久拒服。
     submittingRef.current = true;
-    setSubmitting(true);
     try {
-      const created = await taskTemplatesApi.instantiate(
-        template.id,
-        buildInstantiateOverlay(name, params),
-      );
-      message.success(t('templates.useDialog.created', { name: created.name ?? name }));
-      close();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
-      onCreated(created.id, created.name ?? name);
-    } catch (err: unknown) {
-      showApiError(err, t('templates.useDialog.fail'));
+      let values: { name?: string; params?: Record<string, unknown> };
+      try {
+        values = await form.validateFields();
+      } catch {
+        return;
+      }
+      const name = (values.name ?? '').trim();
+      if (!name) return;
+
+      const params = useRawEditor ? parseRawParams() : (values.params ?? {});
+      if (!params) return;
+
+      setSubmitting(true);
+      try {
+        const created = await taskTemplatesApi.instantiate(
+          template.id,
+          buildInstantiateOverlay(name, params),
+        );
+        message.success(t('templates.useDialog.created', { name: created.name ?? name }));
+        close();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+        onCreated(created.id, created.name ?? name);
+      } catch (err: unknown) {
+        showApiError(err, t('templates.useDialog.fail'));
+      } finally {
+        setSubmitting(false);
+      }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
     }
   };
 

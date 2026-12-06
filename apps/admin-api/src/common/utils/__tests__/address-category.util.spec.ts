@@ -798,3 +798,38 @@ describe("P1 · NAT64 / 6to4 内嵌 IPv4 折叠（SSRF 反证）", () => {
     expect(classifyAddress("::7f00:1", TABLES).category).toBe("loopback");
   });
 });
+
+// ── 本轮（owner-ip-cat）：非标准 IPv4 写法的三端分类对齐反证 ──────────────────
+//
+// python `network_policy.py::_is_nonstandard_ipv4` 对这些形态一律 fail-closed
+// 归 `reserved`；admin 此前因 `node:net.isIP` 返回 0 而归 `null`（= public），
+// 与「SSRF guard 实际拒绝」不一致，也与另外两端不一致。本机实测
+// `0x7f000001` / `2130706433` / `127.1` 的 DNS 结果都是 127.0.0.1（回环）。
+// 修复：address-category.util.ts 加同款检测 → `reserved`（恒拒），三端同判。
+describe("非标准 IPv4 写法 fail-closed（三端对齐：python / node / admin）", () => {
+  const forms = ["0x7f000001", "2130706433", "0177.0.0.1", "127.1"];
+
+  it.each(forms)(
+    "classifyAddress(%s) ⇒ reserved（不是 public/null）",
+    (addr) => {
+      expect(classifyAddress(addr, TABLES).category).toBe("reserved");
+      // 旧入口 classifyAddressRisk 与纯函数必须同判（委托无行为变化）
+      expect(classifyAddressRisk(addr)).toBe("reserved");
+      expect(classifyAddress(addr, TABLES).metadata).toBe(false);
+    },
+  );
+
+  it("反证：标准点分四段不受影响", () => {
+    expect(classifyAddress("127.0.0.1", TABLES).category).toBe("loopback");
+    expect(classifyAddress("8.8.8.8", TABLES).category).toBe("public");
+    expect(classifyAddress("0.0.0.0", TABLES).category).toBe("unspecified");
+  });
+
+  it("反证：主机名 / IPv6 / IPv4-mapped 不被误判为非标准 IPv4", () => {
+    expect(classifyAddress("localhost", TABLES).category).toBeNull();
+    expect(classifyAddress("::1", TABLES).category).toBe("loopback");
+    expect(classifyAddress("::ffff:127.0.0.1", TABLES).category).toBe(
+      "loopback",
+    );
+  });
+});
