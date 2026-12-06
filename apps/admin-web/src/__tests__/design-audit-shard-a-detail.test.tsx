@@ -3,7 +3,8 @@
  *
  * D-P2-03：timeout=0（不限时）此前显示 '-'。改为渲染「不限时」。
  * D-P2-02a：状态行 Badge 在 failed/inactive 时落裸英文 token——复用
- *  taskList.status.* 映射显示中文状态。
+ *  taskList.status.* 映射显示中文状态。2026-12-04 真栈审查补 active：
+ *  页头曾用「运行中」表达「已启用」，与列表页口径冲突，现同走 taskList.status.*。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
@@ -101,6 +102,17 @@ describe('D-P2-03: timeout=0 渲染「不限时」而非 "-"', () => {
 });
 
 describe('D-P2-02a: 状态行 Badge 在 failed/inactive 时显示中文状态', () => {
+  // 2026-12-04 真栈审查补：active 曾渲染「运行中」（taskDetail.state.running），
+  // 与列表页/DAG 节点的「已启用」不一致，也会被读成"有执行在跑"（manual 任务
+  // 显示「运行中 · 未在调度」）。统一到 taskList.status.* 同一词表。
+  it('active 状态显示「已启用」，不显示「运行中」', async () => {
+    vi.mocked(tasksApi.get).mockResolvedValue({ ...BASE_TASK, status: 'active' } as never);
+    renderDetail();
+    await waitFor(() => expect(screen.getAllByText('timeout-job').length).toBeGreaterThan(0));
+    expect(screen.getByText('已启用')).toBeTruthy();
+    expect(screen.queryByText('运行中')).toBeNull();
+  });
+
   it('failed 状态显示「失败」，不裸出 failed', async () => {
     vi.mocked(tasksApi.get).mockResolvedValue({ ...BASE_TASK, status: 'failed' } as never);
     renderDetail();

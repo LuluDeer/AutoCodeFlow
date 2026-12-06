@@ -397,28 +397,36 @@ describe("成本线 P1 · convertToAmount 接进 stats 顶层 dualBasis", () => 
     expect(call[1]?.toISOString()).toBe(toISO);
   });
 
-  it("⑮ 空窗（from>to / 无匹配行）→ 空数组 → NO_TOKEN_SAMPLE + null，不报错", async () => {
-    const reversed = makeWindowTokenSamples((from, to) =>
-      from && to && from.getTime() > to.getTime()
-        ? []
-        : [row("p1", "m1", 1_000_000, 0)],
-    );
+  // 口径已收紧（对齐 capability-activation.service.spec 的「stats from>to → 400」）：
+  // from>to 不再算「空窗」，而是任何 QB 构造前的 400——静默返回空统计会与「真的
+  // 没有激活」混淆。本条保留原意图（无匹配行 ⇒ NO_TOKEN_SAMPLE + null），
+  // 但把「空窗」的构造改成**合法窗口 + 空样本**，from>to 单独断言 400。
+  it("⑮ 空窗（合法窗口无匹配行）→ NO_TOKEN_SAMPLE + null；from>to → 400 不报空统计", async () => {
     const prices = () => makePrices([cfg("p1", "m1", "in", 2)]);
-    const svc = svcOf(makeRepo(), prices(), reversed);
+    const svc = svcOf(
+      makeRepo(),
+      prices(),
+      makeWindowTokenSamples(() => []),
+    );
+
+    const err = await svc
+      .stats({
+        from: "2026-06-30T00:00:00.000Z",
+        to: "2026-06-01T00:00:00.000Z",
+      })
+      .catch((e: unknown) => e);
+    expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
+
+    // 合法窗口但无匹配行 → 空数组 → 仍走缺样本口径（原意图保留）。
     const { dualBasis } = await svc.stats({
-      from: "2026-06-30T00:00:00.000Z",
-      to: "2026-06-01T00:00:00.000Z",
+      from: "2026-06-01T00:00:00.000Z",
+      to: "2026-06-30T00:00:00.000Z",
     });
     expect(dualBasis!.priceReason).toBe("NO_TOKEN_SAMPLE");
     expect(dualBasis!.currencyValue).toBeNull();
 
     // 单边窗口无匹配行同样标缺（不误当成全局样本）。
-    const noMatch = svcOf(
-      makeRepo(),
-      prices(),
-      makeWindowTokenSamples(() => []),
-    );
-    const single = await noMatch.stats({ from: "2026-06-01T00:00:00.000Z" });
+    const single = await svc.stats({ from: "2026-06-01T00:00:00.000Z" });
     expect(single.dualBasis!.priceReason).toBe("NO_TOKEN_SAMPLE");
     expect(single.dualBasis!.currencyValue).toBeNull();
   });

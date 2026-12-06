@@ -71,3 +71,32 @@ export const MAX_PACKAGE_SIZE_BYTES = 500 * 1024 * 1024;
 export function extensionsFor(type: string | undefined): string {
   return (type && PACKAGE_ACCEPT[type]) || PACKAGE_ACCEPT_FALLBACK;
 }
+
+/** 与执行器包表格/卡片一致的字节格式化（空值显示「—」）。 */
+export function formatPackageBytes(b?: number): string {
+  if (!b) return '—';
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * 「上传者」可读化：agent 自动产包 `agent:sop:<executorUuid>` 截到 uuid 前 8 位，
+ * 完整值由调用方放进 tooltip；普通用户名原样返回。
+ */
+export function shortUploader(v: string): string {
+  const m = /^agent:sop:([0-9a-f-]{8})/i.exec(v);
+  return m ? `agent:sop:${m[1]}` : v;
+}
+
+/** 执行器包状态 → 展示 Tag（桌面表格与移动卡片共用同一份枚举映射）。 */
+export function packageStatusTags(
+  t: (k: string) => string,
+): Record<string, { color: string; label: string }> {
+  return {
+    active: { color: 'green', label: t('execPkg.status.active') },
+    deprecated: { color: 'orange', label: t('execPkg.status.deprecated') },
+    uploading: { color: 'blue', label: t('execPkg.status.uploading') },
+    deleted: { color: 'red', label: t('execPkg.status.deleted') },
+  };
+}

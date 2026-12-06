@@ -29,6 +29,31 @@ function stringifyError(error: unknown): string {
   }
 }
 
+/**
+ * Truncate a string to at most `maxCodePoints` Unicode code points.
+ *
+ * Admin-api's `@MaxLength` (validator.js `isLength`) and Python's `len()` both
+ * count **code points**, while JavaScript's `String.prototype.slice()` counts
+ * UTF-16 code units. Using `slice()` here under-fills the allowed budget for
+ * astral characters (an emoji consumes two units) and can cut a surrogate pair
+ * in half, which JSON then round-trips as U+FFFD. Walk by code point instead;
+ * `for...of` iterates a string by code point, so a pair is never split.
+ *
+ * Fast path: `value.length` (code units) >= code points, so a string whose
+ * code-unit length is already within the cap needs no rewrite.
+ */
+function truncateByCodePoints(value: string, maxCodePoints: number): string {
+  if (value.length <= maxCodePoints) return value;
+  let out = '';
+  let count = 0;
+  for (const ch of value) {
+    if (count >= maxCodePoints) break;
+    out += ch;
+    count += 1;
+  }
+  return out;
+}
+
 /** Options for `TaskContext.reportSuccess()` (ECO-01, mirrors the python SDK's
  *  `report_success(summary=..., duration_ms=...)` keywords). */
 export interface ReportSuccessOptions {
@@ -432,7 +457,7 @@ export class TaskContext {
       status: 'success',
       ...this.callbackAddressField(),
     };
-    if (summary) item.logs = summary.slice(0, LOGS_MAX_LENGTH);
+    if (summary) item.logs = truncateByCodePoints(summary, LOGS_MAX_LENGTH);
     if (durationMs !== undefined) item.durationMs = durationMs;
     return this.http.post('/api/executions/callback', [item]);
   }
@@ -457,11 +482,14 @@ export class TaskContext {
     const item: Record<string, unknown> = {
       executionId: this.env.executionId,
       status: 'failed',
-      errorMessage: stringifyError(error).slice(0, ERROR_MESSAGE_MAX_LENGTH),
+      errorMessage: truncateByCodePoints(
+        stringifyError(error),
+        ERROR_MESSAGE_MAX_LENGTH,
+      ),
       failureReason,
       ...this.callbackAddressField(),
     };
-    if (summary) item.logs = summary.slice(0, LOGS_MAX_LENGTH);
+    if (summary) item.logs = truncateByCodePoints(summary, LOGS_MAX_LENGTH);
     if (durationMs !== undefined) item.durationMs = durationMs;
     return this.http.post('/api/executions/callback', [item]);
   }

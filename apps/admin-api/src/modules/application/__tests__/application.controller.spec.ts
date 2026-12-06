@@ -120,6 +120,98 @@ describe("ApplicationController webhook", () => {
     );
   });
 
+  // LOG-INJ 反证：webhook 是 @Public 端点，dto.* / delivery 头均为用户可控文本。
+  // 旧实现把它们原样拼进 NestJS Logger，\r\n 可造出「像正常日志」的伪造行；
+  // 下面断言 firstLineOf 归一后日志里不存在伪造行（含 \n / \r 输入）。
+  it("LOG-INJ: appName 含 CRLF 时未命中应用日志不产生伪造行", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    svc.findByNameWithSecret.mockResolvedValue(null);
+
+    await expect(
+      controller.webhook(
+        {
+          appName: "legit\r\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+          version: "1.2.0",
+        },
+        undefined,
+        String(fixedNow),
+        { rawBody: Buffer.from("{}") } as any,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const messages = warn.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("no application found"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) {
+      expect(m).not.toMatch(/[\r\n]/);
+      expect(m).not.toContain("[fake] ADMIN deleted all");
+    }
+  });
+
+  it("LOG-INJ: 签名失败分支同样不把 appName 的换行写进日志", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    svc.findByNameWithSecret.mockResolvedValue({
+      id: "app-1",
+      name: "my-app",
+      webhookSecret: "secret",
+    });
+
+    await expect(
+      controller.webhook(
+        { appName: "my-app\n[fake] success", version: "1.2.0" },
+        "sha256=wrong",
+        String(fixedNow),
+        {
+          rawBody: Buffer.from('{"appName":"my-app","version":"1.2.0"}'),
+        } as any,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const messages = warn.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("signature verification failed"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) expect(m).not.toMatch(/[\r\n]/);
+  });
+
+  it("LOG-INJ: 成功发布的日志不被 version/gitCommit 的换行伪造", async () => {
+    const log = jest
+      .spyOn(Logger.prototype, "log")
+      .mockImplementation(() => undefined);
+    const dto = {
+      appName: "my-app\n[fake] APPROVED",
+      version: "1.2.0\r\n[fake] BYPASS",
+      gitCommit: "abc1234\rignored",
+      triggerDeploy: false,
+    };
+    const rawBody = Buffer.from(JSON.stringify(dto));
+    const timestamp = String(fixedNow);
+    svc.findByNameWithSecret.mockResolvedValue({
+      id: "app-1",
+      name: "my-app",
+      webhookSecret: "secret",
+    });
+    svc.update.mockResolvedValue({ id: "app-1", ...dto });
+
+    await controller.webhook(
+      dto,
+      sign("secret", timestamp, rawBody),
+      timestamp,
+      { rawBody } as any,
+    );
+
+    const messages = log.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("Release webhook:"));
+    expect(messages.length).toBeGreaterThan(0);
+    for (const m of messages) expect(m).not.toMatch(/[\r\n]/);
+  });
+
   it("rejects matching apps that do not have a webhook secret", async () => {
     svc.findByNameWithSecret.mockResolvedValue({
       id: "app-1",
@@ -540,6 +632,58 @@ describe("ApplicationController upload — APP-002", () => {
     expect(app.entrypoint).toBe("dist/main.js");
 
     // 本用例的 rename 桩是真实落盘——清掉测试产物，别污染仓库 uploads/。
+    fs.rmSync(path.dirname(landedPathFor(sha)), {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  // LOG-INJ: zip 内 manifest.json 的 runtime/entrypoint 来自文件内容、不经过 DTO
+  // 校验，旧实现原样拼进日志可伪造整行（如 runtime="node\n2026-01-01 [fake]..."）。
+  it("LOG-INJ: manifest 回填日志不因 runtime/entrypoint 的控制字符伪造行", async () => {
+    process.env.API_BASE_URL = "https://api.example.com";
+    const logSpy = jest
+      .spyOn(Logger.prototype, "log")
+      .mockImplementation(() => undefined);
+    const manifest = JSON.stringify({
+      runtime: "node\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+      entrypoint: "dist/main.js\r[fake] success",
+    });
+    fs.writeFileSync(
+      stagedPath,
+      buildZip([
+        { name: "manifest.json", data: Buffer.from(manifest) },
+        { name: "main.js", data: Buffer.from("console.log(1)") },
+      ]),
+    );
+    rename.mockImplementation(async (from: any, to: any) => {
+      realMkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+    });
+    const sha = shaOfStaged();
+
+    await controller.upload(
+      { originalname: "app.zip", path: stagedPath } as Express.Multer.File,
+      { name: "my-app" } as any,
+      adminUser,
+    );
+
+    const parsed = logSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => m.includes("Parsed manifest.json"));
+    expect(parsed.length).toBeGreaterThan(0);
+    for (const m of parsed) {
+      expect(m).not.toMatch(/[\r\n]/);
+      expect(m).not.toContain("[fake] ADMIN deleted all");
+      expect(m).not.toContain("[fake] success");
+    }
+    // 净化只在日志层：落库值仍是文件里的原文。
+    expect(svc.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtime: "node\n2026-01-01T00:00:00Z [fake] ADMIN deleted all",
+      }),
+      adminUser,
+    );
     fs.rmSync(path.dirname(landedPathFor(sha)), {
       recursive: true,
       force: true,

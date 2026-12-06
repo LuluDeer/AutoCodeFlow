@@ -34,6 +34,9 @@ import { showApiError } from '../utils/error';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
+import { useIsMobile } from '../hooks/useIsMobile';
+import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
+import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -68,7 +71,7 @@ interface CapabilityTableCardProps {
   onTransfer: (cap: Capability) => void;
 }
 
-/** 列表卡片：刷新 / 新建 / 错误提示 / 能力表格（含 ADMIN 操作列）。 */
+/** 列表卡片：刷新 / 新建 / 错误提示 / 桌面表格或 ≤768 移动卡片列表（含 ADMIN 操作）。 */
 function CapabilityTableCard({
   capabilities,
   isLoading,
@@ -84,6 +87,7 @@ function CapabilityTableCard({
   onTransfer,
 }: CapabilityTableCardProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   return (
     <>
       {error ? (
@@ -116,6 +120,19 @@ function CapabilityTableCard({
           </div>
         </div>
         <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            <CapabilitiesMobileList
+              capabilities={capabilities}
+              isLoading={isLoading}
+              error={error}
+              admin={admin}
+              busyId={busyId}
+              onEdit={onEdit}
+              onToggle={onToggle}
+              onRemove={onRemove}
+              onTransfer={onTransfer}
+            />
+          ) : (
           <Table<Capability>
             data-testid="capabilities-table"
             rowKey="id"
@@ -189,6 +206,7 @@ function CapabilityTableCard({
                       title: t('capabilities.col.actions'),
                       key: 'actions',
                       width: 250,
+                      fixed: 'right' as const,
                       render: (_: unknown, row: Capability) => (
                         <Space size={4} wrap>
                           <Button
@@ -246,6 +264,7 @@ function CapabilityTableCard({
                 : []),
             ]}
           />
+          )}
         </div>
       </section>
     </>
@@ -497,6 +516,7 @@ function CapabilityDumpCard({
   listUnavailable: boolean;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [dumpKey, setDumpKey] = useDefaultCapabilityKey(capabilities);
   const [dumpProjectText, setDumpProjectText] = useState('');
   const [dumpPrivateText, setDumpPrivateText] = useState('');
@@ -599,6 +619,9 @@ function CapabilityDumpCard({
           <Alert type="error" showIcon title={dumpError} style={{ marginTop: 12 }} />
         ) : null}
         {dumpResult ? (
+          isMobile ? (
+            <CapabilitiesDumpMobileList rows={dumpResult.dump} />
+          ) : (
           <Table<CapabilityDump['dump'][number]>
             data-testid="dump-table"
             style={{ marginTop: 14 }}
@@ -646,6 +669,7 @@ function CapabilityDumpCard({
               },
             ]}
           />
+          )
         ) : null}
       </div>
     </section>

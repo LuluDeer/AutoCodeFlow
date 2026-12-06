@@ -18,6 +18,7 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { resolveTaskLogDir } from './path-safety';
 
 // ── SYNC：与 src/main/ipc-handlers.ts log:read 的日期分片枚举等价实现 ──
 // NETOPT-E P3-1: 副本随生产去 slice——NETOPT-D P3-1 已去掉 SCAN_LIMIT=60 魔数
@@ -122,6 +123,70 @@ try {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── P3：openTaskLogFolder 的 todayDir realpath containment ─────────────
+// 只校验 logsBase 时，`logs/<日期>` 若被换成指向 `.app` 的符号链接，
+// shell.openPath 会启动应用包。resolveTaskLogDir 必须回落 logsBase。
+{
+  const openDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-openlog-'));
+  const date = new Date(2026, 11, 7); // 2026-12-07（本地时区，与实现同口径）
+  try {
+    const normalLogs = path.join(openDir, 'logs-normal');
+    const normalShard = path.join(normalLogs, '2026-12-07');
+    fs.mkdirSync(normalShard, { recursive: true });
+    assert.strictEqual(
+      resolveTaskLogDir(normalLogs, date),
+      fs.realpathSync(normalShard),
+      '正常日期目录必须返回其 realpath（可打开）',
+    );
+
+    const symlinkLogs = path.join(openDir, 'logs-symlink');
+    fs.mkdirSync(symlinkLogs, { recursive: true });
+    const evilApp = path.join(openDir, 'Evil.app');
+    fs.mkdirSync(evilApp, { recursive: true });
+    fs.symlinkSync(evilApp, path.join(symlinkLogs, '2026-12-07'), 'junction');
+    assert.strictEqual(
+      resolveTaskLogDir(symlinkLogs, date),
+      symlinkLogs,
+      '符号链接 todayDir 必须回落 logsBase，绝不能打开 .app',
+    );
+
+    const missingLogs = path.join(openDir, 'logs-missing');
+    fs.mkdirSync(missingLogs, { recursive: true });
+    assert.strictEqual(
+      resolveTaskLogDir(missingLogs, date),
+      missingLogs,
+      '今日目录尚不存在时回落 logsBase',
+    );
+
+    const fileLogs = path.join(openDir, 'logs-file');
+    fs.mkdirSync(fileLogs, { recursive: true });
+    fs.writeFileSync(path.join(fileLogs, '2026-12-07'), 'not a directory');
+    assert.strictEqual(
+      resolveTaskLogDir(fileLogs, date),
+      fileLogs,
+      '同名普通文件必须回落 logsBase',
+    );
+  } finally {
+    fs.rmSync(openDir, { recursive: true, force: true });
+  }
+
+  // 接线钉子：openTaskLogFolder 必须使用该 containment 结果。
+  const ipcSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'),
+    'utf-8',
+  );
+  const openIdx = ipcSource.indexOf('export async function openTaskLogFolder');
+  assert.ok(openIdx !== -1, 'SYNC: 找不到 openTaskLogFolder');
+  const openBody = ipcSource.slice(
+    openIdx,
+    ipcSource.indexOf('\n}', openIdx),
+  );
+  assert.ok(
+    openBody.includes('resolveTaskLogDir(logsBase)'),
+    'SYNC: openTaskLogFolder 必须经 resolveTaskLogDir 做 todayDir containment',
+  );
+}
+
 // ── SYNC GUARD：确认 log:read 的日志解析在扫描前先过滤日期分片。
 // 若有人把 filter 改回裸 readdirSync 全条目（P2-2 回归），这里立即变红。
 //
@@ -182,4 +247,4 @@ assert.ok(
   'SYNC: 副本 listDateShards 出现 slice(0,N)（与生产去 slice 漂移）',
 );
 
-console.log('log-read-date-scan selftest: all assertions passed (4 scenarios + sync guard)');
+console.log('log-read-date-scan selftest: all assertions passed (4 scenarios + todayDir containment + sync guard)');

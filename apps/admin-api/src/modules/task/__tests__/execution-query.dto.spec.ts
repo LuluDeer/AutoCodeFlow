@@ -2,6 +2,7 @@ import { ValidationPipe, BadRequestException } from "@nestjs/common";
 import {
   AllExecutionsQueryDto,
   ExecutionLogsQueryDto,
+  ExportExecutionsQueryDto,
   TaskExecutionsQueryDto,
 } from "../dto/execution-query.dto";
 import { ListTasksQueryDto } from "../dto/list-tasks-query.dto";
@@ -165,6 +166,38 @@ describe("AllExecutionsQueryDto (GET /tasks/executions/all)", () => {
     );
   });
 
+  // 日历有效性反证：@IsISO8601() 只验形状，2026-02-30 这类不存在的日期
+  // 会被 new Date() 静默归一到 03-02，让 startTime/endTime 过滤窗口平移而
+  // 毫无报错。接线 @IsCalendarDate() 后必须 400（走真实 ValidationPipe）。
+  it.each(["startTime", "endTime"])(
+    "rejects calendar-invalid %s=2026-02-30 (400, no silent window shift)",
+    async (field) => {
+      await expect(validate({ [field]: "2026-02-30" })).rejects.toThrow(
+        BadRequestException,
+      );
+    },
+  );
+
+  it.each([
+    "2026-02-30T00:00:00.000Z",
+    "2026-02-30T00:00:00+08:00",
+    "2026-02-29", // 2026 非闰年
+  ])("rejects calendar-invalid timestamp %s (400)", async (value) => {
+    await expect(validate({ startTime: value })).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it.each([
+    "2028-02-29T00:00:00.000Z", // 闰年
+    "2026-02-28T23:00:00-05:00", // 带偏移；UTC 已跨到 03-01，字面日期合法
+    "2026-02-28T00:00:00+08:00",
+  ])("accepts calendar-valid timestamp %s", async (value) => {
+    const result = await validate({ startTime: value, endTime: value });
+    expect(result.startTime).toBe(value);
+    expect(result.endTime).toBe(value);
+  });
+
   // §2.1 游标分页推广：cursor 必须**通过白名单**（否则全局
   // forbidNonWhitelisted 会把它打成 400，加性参数根本用不了）。
   it("§2.1: accepts the additive `cursor` query param (whitelist)", async () => {
@@ -198,6 +231,47 @@ describe("AllExecutionsQueryDto (GET /tasks/executions/all)", () => {
     // （"请从第一页重新开始"），而不是 "cursor must be …"。
     const result = await validate({ cursor: "!!!not-base64!!!" });
     expect(result.cursor).toBe("!!!not-base64!!!");
+  });
+});
+
+describe("ExportExecutionsQueryDto (GET /tasks/executions/export)", () => {
+  const validate = (value: object) =>
+    pipe.transform(value, {
+      type: "query",
+      metatype: ExportExecutionsQueryDto,
+    }) as Promise<ExportExecutionsQueryDto>;
+
+  it.each(["startTime", "endTime"])(
+    "rejects calendar-invalid %s=2026-02-30 (400, no silent window shift)",
+    async (field) => {
+      await expect(validate({ [field]: "2026-02-30" })).rejects.toThrow(
+        BadRequestException,
+      );
+    },
+  );
+
+  it.each([
+    "2026-02-30T00:00:00.000Z",
+    "2026-02-29T00:00:00+08:00", // 2026 非闰年，带偏移同样归一
+  ])("rejects calendar-invalid timestamp %s (400)", async (value) => {
+    await expect(validate({ endTime: value })).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it.each([
+    "2028-02-29T00:00:00.000Z", // 闰年
+    "2026-02-28T23:00:00-05:00", // 带时区偏移
+  ])("accepts calendar-valid timestamp %s", async (value) => {
+    const result = await validate({ startTime: value, endTime: value });
+    expect(result.startTime).toBe(value);
+    expect(result.endTime).toBe(value);
+  });
+
+  it("keeps the ISO-format gate (not-a-date still rejected)", async () => {
+    await expect(validate({ startTime: "not-a-date" })).rejects.toThrow(
+      BadRequestException,
+    );
   });
 });
 

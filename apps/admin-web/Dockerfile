@@ -34,7 +34,10 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
 
 # O-1: 内置健康探针（与 compose 的 healthcheck 同参；compose 定义优先）
+# 2026-12-06 体检补漏：busybox wget 把 localhost 解析到 ::1，而 nginx.conf 只
+# `listen 80`（IPv4）⇒ 独立 docker run / K8s 形态下本探针恒 connection refused
+# （R8/handoff-2026-10-01 同因；compose 的 healthcheck 早已改 127.0.0.1，此处漏改）。
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-  CMD wget -qO- http://localhost/health || exit 1
+  CMD wget -qO- http://127.0.0.1/health || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

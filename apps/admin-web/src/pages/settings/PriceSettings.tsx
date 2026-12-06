@@ -36,6 +36,8 @@ import {
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import StateError from '../../components/StateError';
+import PriceMobileList from './PriceMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 // MODAL-01 同源：本页只用 <Modal> JSX，命令式确认框不在此出现。
 // i18n 实例在树内由 useTranslation 读取；显式导入确保单测直渲时词表已装载。
 import '../../i18n';
@@ -45,6 +47,7 @@ const PRICE_QUERY_KEY = ['capability-prices'] as const;
 
 export default function PriceSettings() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const qc = useQueryClient();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
@@ -155,21 +158,30 @@ export default function PriceSettings() {
             }}
           />
         ) : (
-          <Table<PricingConfig>
-            rowKey={(row) => `${row.provider}/${row.model}/${row.direction}`}
-            size="small"
-            columns={columns}
-            dataSource={prices}
-            loading={isLoading}
-            pagination={false}
-            tableLayout="fixed"
-            scroll={{ x: 770 }}
-            locale={{ emptyText: <Empty description={t('priceSettings.empty')} /> }}
-            // antd v6 的 onRow 类型只列 HTMLAttributes，data-* 是运行时合法属性——
-            // 断言到 HTMLAttributes 以便把验收依赖的 testid 透传到 <tr>。
-            onRow={() => ({ 'data-testid': 'price-row' } as unknown as HTMLAttributes<HTMLTableRowElement>)}
-            data-testid="price-table"
-          />
+          isMobile ? (
+            <PriceMobileList
+              rows={prices}
+              columns={columns}
+              loading={isLoading}
+              emptyText={t('priceSettings.empty')}
+            />
+          ) : (
+            <Table<PricingConfig>
+              rowKey={(row) => `${row.provider}/${row.model}/${row.direction}`}
+              size="small"
+              columns={columns}
+              dataSource={prices}
+              loading={isLoading}
+              pagination={false}
+              tableLayout="fixed"
+              scroll={{ x: 770 }}
+              locale={{ emptyText: <Empty description={t('priceSettings.empty')} /> }}
+              // antd v6 的 onRow 类型只列 HTMLAttributes，data-* 是运行时合法属性——
+              // 断言到 HTMLAttributes 以便把验收依赖的 testid 透传到 <tr>。
+              onRow={() => ({ 'data-testid': 'price-row' } as unknown as HTMLAttributes<HTMLTableRowElement>)}
+              data-testid="price-table"
+            />
+          )
         )}
       </Card>
 

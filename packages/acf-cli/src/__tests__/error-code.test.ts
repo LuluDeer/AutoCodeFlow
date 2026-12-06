@@ -18,7 +18,7 @@ import {
   messageFromData,
 } from '../error-code.js';
 import { formatApiError } from '../client.js';
-import { EXIT_CODES, apiErrorToJson, emitError, exitCodeFor, isJsonInvocation } from '../ui.js';
+import { EXIT_CODES, apiErrorToJson, emitError, emitUsageError, exitCodeFor, isJsonInvocation, UsageError } from '../ui.js';
 
 /**
  * PKG-02（本轮）：`--json` 的错误行改为**同步**写 fd 2（ui.ts 的
@@ -400,6 +400,13 @@ describe('--json 失败输出：结构化错误体（含 errorCode）', () => {
     expect(isJsonInvocation(['node', 'acf', 'task', 'list', '--page=2', '--json'])).toBe(true);
     // 开关后紧跟其他开关（--wait --json）仍是 JSON 模式
     expect(isJsonInvocation(['node', 'acf', 'task', 'trigger', 't1', '--wait', '--json'])).toBe(true);
+    // R-AUDIT-CLI：后续新增的取值型选项也必须登记，否则其值恰为 --json 时
+    // 探针会把整条命令误翻成 JSON 错误面（漏登记的反证）。
+    expect(isJsonInvocation(['node', 'acf', 'task', 'trigger', 't1', '--wait-timeout', '--json'])).toBe(false);
+    expect(isJsonInvocation(['node', 'acf', 'mutex', 'create', '--max-concurrent', '--json'])).toBe(false);
+    expect(isJsonInvocation(['node', 'acf', 'audit', 'list', '--action-like', '--json'])).toBe(false);
+    expect(isJsonInvocation(['node', 'acf', 'artifact', 'list', '-q', '--json'])).toBe(false);
+    expect(isJsonInvocation(['node', 'acf', 'apikey', 'create', '--expires', '--json'])).toBe(false);
   });
 
   it('spinner 在 JSON 模式用 stop() 收尾（不用 fail(scope) 污染 stderr）', () => {
@@ -424,5 +431,50 @@ describe('--json 失败输出：结构化错误体（含 errorCode）', () => {
       message: '已存在',
       exitCode: EXIT_CODES.GENERIC,
     });
+  });
+
+  // R-AUDIT-CLI：本地 UsageError 此前没有 errorCode，脚本只能靠 message 判断；
+  // 与后端错误统一 schema 后固定为 CLI_USAGE_ERROR（不是后端 catalog 码），
+  // 退出码仍由 exitCodeFor 给 2。
+  it('本地 UsageError：--json 错误体带稳定 errorCode=CLI_USAGE_ERROR、exitCode=2', () => {
+    const payload = apiErrorToJson('Boom', new UsageError('bad payload'));
+    expect(payload).toEqual({
+      ok: false,
+      scope: 'Boom',
+      errorCode: 'CLI_USAGE_ERROR',
+      message: 'bad payload',
+      exitCode: EXIT_CODES.USAGE,
+    });
+    expect(() => emitError('Boom', new UsageError('bad payload'), { json: true })).toThrow(
+      /process\.exit\(2\)/,
+    );
+    expect(JSON.parse(stderr[0])).toMatchObject({
+      errorCode: 'CLI_USAGE_ERROR',
+      exitCode: EXIT_CODES.USAGE,
+    });
+  });
+
+  // R-AUDIT-CLI：README 承诺所有 --json 失败都是 stderr 一行 JSON。
+  // emitUsageError（缺参/非法取值/本地 payload 错误）此前走人类可读两行，
+  // 这条反证确保它和 emitError 共用同一台机读出口（stdout 保持空白）。
+  it('emitUsageError --json：stderr 单行 JSON、stdout 无输出、退出码 2', () => {
+    const original = process.argv;
+    process.argv = ['node', 'acf', 'mutex', 'update', 'id', '--json'];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(() => emitUsageError('Nothing to update')).toThrow(/process\.exit\(2\)/);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(stderr).toHaveLength(1);
+      expect(JSON.parse(stderr[0])).toEqual({
+        ok: false,
+        scope: 'Usage error',
+        errorCode: 'CLI_USAGE_ERROR',
+        message: 'Nothing to update',
+        exitCode: EXIT_CODES.USAGE,
+      });
+    } finally {
+      process.argv = original;
+      logSpy.mockRestore();
+    }
   });
 });

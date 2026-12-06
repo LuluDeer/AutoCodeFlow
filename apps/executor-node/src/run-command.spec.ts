@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import { spawn } from 'child_process';
-import { runCommand } from './run-command';
+import { killProcessTree, runCommand } from './run-command';
 
 jest.mock('child_process', () => ({
   spawn: jest.fn(),
@@ -118,6 +118,32 @@ describe('runCommand abort semantics (NETOPT-E P3)', () => {
       stdout: '',
       stderr: 'spawn uv ENOENT',
     });
+  });
+});
+
+// W-24b（本轮审计）：win32 的 taskkill 是异步 spawn；ENOENT/EACCES 只能经
+// 'error' 事件出来，旧实现的 try/catch 接不到 → 任意任务超时都可能以未捕获
+// 异常打死整个执行器。回归锁：错误必须被吞掉，且直接子进程的兜底 kill 仍执行。
+describe('killProcessTree win32 taskkill error (W-24b)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+
+  it('swallows taskkill spawn errors instead of crashing the executor', () => {
+    const proc = fakeProc();
+    const killer = fakeProc();
+    mockSpawn.mockReturnValue(killer);
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(() => killProcessTree(proc as any)).not.toThrow();
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'taskkill',
+        ['/T', '/F', '/PID', '4242'],
+        { stdio: 'ignore' },
+      );
+      expect(() => killer.emit('error', new Error('spawn taskkill ENOENT'))).not.toThrow();
+      expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    }
   });
 });
 
@@ -288,6 +314,95 @@ describe('runCommand prepare-phase rlimit wrapping (P2-6)', () => {
 
     expect(captured![0]).toBe('git');
     expect(captured![1]).toEqual(['clone', 'x']);
+  });
+});
+
+// W-25b（本轮审计）：`timeout` 与 `signal` 同属「Node 内部只杀直接子进程」的
+// 选项。把它交给 spawn 会先于本函数的 killProcessTree 定时器触发，win32 上
+// 组长先死导致 taskkill /T 找不到树、POSIX 上 SIGTERM 正常退出会 clearTimeout
+// 跳过组杀。回归锁：spawn 不得收到 timeout，但本函数自己的定时器必须仍然树杀。
+describe('runCommand timeout ownership (W-25b)', () => {
+  it('never hands timeout to Node spawn', async () => {
+    const proc = fakeProc();
+    mockSpawn.mockReturnValue(proc);
+
+    const promise = runCommand('npm', ['install'], { timeout: 5_000 });
+    const opts = mockSpawn.mock.calls[0][2] as { timeout?: number; signal?: AbortSignal };
+    expect(opts.timeout).toBeUndefined();
+    expect(opts.signal).toBeUndefined();
+    proc.emit('close', 0);
+    await expect(promise).resolves.toEqual({ status: 0, stdout: '', stderr: '' });
+  });
+
+  it('still tree-kills via its own timeout timer', async () => {
+    jest.useFakeTimers();
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      const proc = fakeProc();
+      mockSpawn.mockReturnValue(proc);
+      const promise = runCommand('git', ['fetch'], { timeout: 1_000 });
+      jest.advanceTimersByTime(1_000);
+      if (process.platform !== 'win32') {
+        expect(killSpy).toHaveBeenCalledWith(-4242, 'SIGKILL');
+      } else {
+        expect(mockSpawn).toHaveBeenCalledWith(
+          'taskkill',
+          ['/T', '/F', '/PID', '4242'],
+          { stdio: 'ignore' },
+        );
+      }
+      proc.emit('close', null);
+      await expect(promise).resolves.toEqual({ status: null, stdout: '', stderr: '' });
+    } finally {
+      killSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+});
+
+// SEC-01（本轮审计）：runCommand 的 env 缺省值不能是 `spawn` 的「继承整个
+// process.env」。git-cache/deploy 的 git 调用此前没传 env，git 子进程因此
+// 直接拿到执行器令牌与宿主 NODE_OPTIONS/LD_PRELOAD/DYLD_*。
+describe('runCommand default child env (SEC-01)', () => {
+  const keys = [
+    'EXECUTOR_SHARED_TOKEN', 'EXECUTOR_SECRET', 'NPM_REGISTRY_TOKEN',
+    'NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES',
+    'SSH_AUTH_SOCK', 'HTTPS_PROXY',
+  ] as const;
+
+  it('forwards only the whitelist plus git transport vars, never executor secrets/loader vars', async () => {
+    const saved: Partial<Record<(typeof keys)[number], string | undefined>> = {};
+    for (const key of keys) saved[key] = process.env[key];
+    process.env.EXECUTOR_SHARED_TOKEN = 'top-secret';
+    process.env.EXECUTOR_SECRET = 'legacy-secret';
+    process.env.NPM_REGISTRY_TOKEN = 'npm-secret';
+    process.env.NODE_OPTIONS = '--require /tmp/hook.js';
+    process.env.LD_PRELOAD = '/tmp/hook.so';
+    process.env.DYLD_INSERT_LIBRARIES = '/tmp/hook.dylib';
+    process.env.SSH_AUTH_SOCK = '/tmp/agent.sock';
+    process.env.HTTPS_PROXY = 'http://proxy.internal:3128';
+    try {
+      const proc = fakeProc();
+      mockSpawn.mockReturnValue(proc);
+      const promise = runCommand('git', ['fetch'], {});
+      const env = (mockSpawn.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env;
+      expect(env.EXECUTOR_SHARED_TOKEN).toBeUndefined();
+      expect(env.EXECUTOR_SECRET).toBeUndefined();
+      expect(env.NPM_REGISTRY_TOKEN).toBeUndefined();
+      expect(env.NODE_OPTIONS).toBeUndefined();
+      expect(env.LD_PRELOAD).toBeUndefined();
+      expect(env.DYLD_INSERT_LIBRARIES).toBeUndefined();
+      expect(env.PATH).toBeDefined();
+      expect(env.SSH_AUTH_SOCK).toBe('/tmp/agent.sock');
+      expect(env.HTTPS_PROXY).toBe('http://proxy.internal:3128');
+      proc.emit('close', 0);
+      await expect(promise).resolves.toEqual({ status: 0, stdout: '', stderr: '' });
+    } finally {
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
   });
 });
 

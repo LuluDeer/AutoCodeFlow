@@ -400,6 +400,13 @@ JSON:"""
     @staticmethod
     def _parse_response(text: str) -> AnalysisResult:
         """Parse AI JSON response into AnalysisResult."""
+        # Input boundary: ``_call_ai`` hands us whatever the provider put in
+        # ``choices[0].message.content`` — a malformed 200 can carry null, an
+        # object or an array. Coerce once so the fallback path below always
+        # slices a string (``{"x": 1}[:500]`` raises TypeError and used to
+        # escape the parse-failure handler).
+        if not isinstance(text, str):
+            text = "" if text is None else str(text)
         try:
             # Extract JSON from response (may have markdown fences)
             text = AIAnalyzer._strip_code_fence(text.strip())

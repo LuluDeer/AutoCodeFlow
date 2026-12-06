@@ -390,6 +390,60 @@ describe('R279 ③ 行数据：errorMessage 可见且深链到会话详情', () 
     expect(row.getByText('会话未记录失败原因')).toBeTruthy();
   });
 
+  it('incident 聚合会话：先给事件原因，AI 复盘失败只作附注（不把「SSRF 拦截」说成「模型未配置」）', async () => {
+    const agentError = 'AI 路由不可用/未配置（模型未实际调用：content 为空且 tokens 为 0）';
+    const item = failureItem('incident-1', agentError);
+    item.title = '执行失败 × 3（task-1，近 5 分钟）';
+    item.session = failedSession('incident-1', agentError, {
+      kind: 'incident',
+      triggerSource: 'event:execution.failed',
+      contextJson: {
+        aggregated: true,
+        eventType: 'execution.failed',
+        eventCount: 3,
+        samples: [
+          { taskId: 'task-1', taskName: 'demo-hello-fixed', errorMessage: 'URL host 192.168.1.229 在拒绝名单内（私有/回环/链路本地）' },
+        ],
+      },
+    }) as never;
+    vi.mocked(loadInbox).mockResolvedValue(
+      sections(ready('agentFailures', [item], { total: 1, rowTotal: 1, returned: 1, windowHours: 24 })),
+    );
+    renderPage();
+    const row = within(await screen.findByTestId('inbox-row-agentFailures'));
+    const body = (await screen.findByTestId('inbox-row-agentFailures')).textContent ?? '';
+    expect(body).toContain('执行失败 × 3（demo-hello-fixed，近 5 分钟）');
+    expect(body).not.toContain('task-1');
+    expect(body).toContain('事件原因：URL host 192.168.1.229 在拒绝名单内');
+    expect(body).toContain('AI 复盘未运行（模型未接入）');
+    // 原始会话错误不再冒充事件原因。
+    expect(body).not.toContain('AI 路由不可用/未配置（模型未实际调用');
+    expect(row).toBeTruthy();
+  });
+
+  it('executor.offline 事件样本没有 errorMessage ⇒ 用地址/应用名说原因，不退回 AI 复盘错误', async () => {
+    const agentError = 'AI 路由不可用/未配置（模型未实际调用：content 为空且 tokens 为 0）';
+    const item = failureItem('incident-2', agentError);
+    item.session = failedSession('incident-2', agentError, {
+      kind: 'incident',
+      triggerSource: 'event:executor.offline',
+      contextJson: {
+        aggregated: true,
+        eventType: 'executor.offline',
+        eventCount: 1,
+        samples: [{ address: '192.168.1.229:8102', appName: 'demo-mac-mini' }],
+      },
+    }) as never;
+    vi.mocked(loadInbox).mockResolvedValue(
+      sections(ready('agentFailures', [item], { total: 1, rowTotal: 1, returned: 1, windowHours: 24 })),
+    );
+    renderPage();
+    const body = (await screen.findByTestId('inbox-row-agentFailures')).textContent ?? '';
+    expect(body).toContain('事件原因：执行器 192.168.1.229:8102 离线（demo-mac-mini）');
+    expect(body).toContain('AI 复盘未运行（模型未接入）');
+    expect(body).not.toContain('AI 路由不可用/未配置（模型未实际调用');
+  });
+
   it('超长 errorMessage 截断到 120 字符 + 省略号（省略号是「后面还有」的证据）', () => {
     const long = 'E'.repeat(500);
     const cut = truncateFailureReason(long);

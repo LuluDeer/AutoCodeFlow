@@ -102,24 +102,10 @@ test.describe('工作区文件注入真机链路', () => {
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 15_000 });
 
-      // ① 真 IPC 读取：正文与落盘逐字一致
-      const good = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'ctx.txt' }), workspace);
-      expect(good.ok).toBe(true);
-      expect(good.data.content).toBe(FILE_BODY);
-      expect(good.data.path).toBe('ctx.txt');
-
-      // ② 边界：>256KB（默认 64KB 上限）/ 软链 / 绝对路径 全部被拒
-      const huge = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'huge.txt' }), workspace);
-      expect(huge.ok).toBe(false);
-      if (symlinkOk) {
-        const link = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'link.txt' }), workspace);
-        expect(link.ok).toBe(false);
-      }
-      const outsidePath = path.join(os.tmpdir(), 'acf-ctx-outside.txt');
-      const absolute = await win.evaluate(({ ws, abs }) => window.electronAPI.readWorkspaceFile({
-        workspaceRoot: ws, relPath: abs,
-      }), { ws: workspace, abs: outsidePath });
-      expect(absolute.ok).toBe(false);
+      // ① 未登记为可信根的临时目录必须被拒（P2-B：无 sessionId 时 workspaceRoot
+      //    只能取 recentWorkspaces / 会话记录 / 本次 pickWorkspace 白名单）。
+      const direct = await win.evaluate((ws) => window.electronAPI.readWorkspaceFile({ workspaceRoot: ws, relPath: 'ctx.txt' }), workspace);
+      expect(direct.ok).toBe(false);
 
       // ③ 配 stub provider + 建会话（真 IPC，workspaceRoot 为临时真实目录）
       const curCfg = await win.evaluate(() => window.electronAPI.getConfig());
@@ -136,9 +122,25 @@ test.describe('工作区文件注入真机链路', () => {
       expect(created.ok).toBe(true);
       const sessionId = created.data.id;
 
+      // ② 边界（经 sessionId 走会话记录里的可信根）：
+      //    >256KB（默认 64KB 上限）/ 软链 / 绝对路径 全部被拒
+      const huge = await win.evaluate((id) => window.electronAPI.readWorkspaceFile({ sessionId: id, path: 'huge.txt' }), sessionId);
+      expect(huge.ok).toBe(false);
+      if (symlinkOk) {
+        const link = await win.evaluate((id) => window.electronAPI.readWorkspaceFile({ sessionId: id, path: 'link.txt' }), sessionId);
+        expect(link.ok).toBe(false);
+      }
+      const outsidePath = path.join(os.tmpdir(), 'acf-ctx-outside.txt');
+      const absolute = await win.evaluate(({ id, abs }) => window.electronAPI.readWorkspaceFile({
+        sessionId: id, path: abs,
+      }), { id: sessionId, abs: outsidePath });
+      expect(absolute.ok).toBe(false);
+
       // ④ 经 sessionId 再读一次（真 IPC 走 resolveIpcWorkspaceRoot），构造注入文案
       const viaSession = await win.evaluate((id) => window.electronAPI.readWorkspaceFile({ sessionId: id, path: 'ctx.txt' }), sessionId);
       expect(viaSession.ok).toBe(true);
+      expect(viaSession.data.content).toBe(FILE_BODY);
+      expect(viaSession.data.path).toBe('ctx.txt');
       const injectedMessage = `参考工作区文件：ctx.txt（已注入 ${viaSession.data.content.length} 字符）\n`
         + `<workspace-file path="ctx.txt">\n${viaSession.data.content}\n</workspace-file>`;
 

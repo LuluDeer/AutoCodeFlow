@@ -1,6 +1,7 @@
 import type { components } from '../types/generated/api-types';
 import { client } from './client';
 import { parsePageResponse } from './pagination';
+import { sanitizeExportFilename } from './tasks';
 
 export interface ExecutorPackage {
   id: string;
@@ -214,7 +215,10 @@ export const executorPackagesApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename ?? `executor-package-${id}`;
+    // originalFilename 由上传方提供（后端明确视为 user-controlled），objectURL
+    // 下载下浏览器不读 Content-Disposition，这里必须自行净化后写入 a.download，
+    // 否则 `../../` / C0 控制字符会原样落到用户保存文件名上。
+    a.download = sanitizeExportFilename(filename) || `executor-package-${id}`;
     document.body.appendChild(a);
     a.click();
     a.remove();

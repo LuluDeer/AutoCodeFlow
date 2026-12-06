@@ -863,6 +863,36 @@ describe("SystemConfigService", () => {
   });
 
   describe("getByPrefix", () => {
+    /** 模拟 PG LIKE 的默认反斜杠转义，用来断言"字面值只匹配字面值"。 */
+    const likeMatches = (pattern: string, value: string): boolean => {
+      let re = "^";
+      for (let i = 0; i < pattern.length; i++) {
+        const ch = pattern[i];
+        if (ch === "\\") {
+          // 转义后的下一个字符按字面量处理
+          re += (pattern[++i] ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          continue;
+        }
+        if (ch === "%") re += ".*";
+        else if (ch === "_") re += ".";
+        else re += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      }
+      return new RegExp(`${re}$`, "s").test(value);
+    };
+
+    /** 取 getByPrefix 绑定的 LIKE 模式串。 */
+    const boundPattern = async (prefix: string): Promise<string> => {
+      const qb = {
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([]),
+      };
+      repo.createQueryBuilder.mockReturnValue(qb);
+      await service.getByPrefix(prefix);
+      const [, params] = qb.where.mock.calls[0] as [string, { prefix: string }];
+      return params.prefix;
+    };
+
     it("should query configs by prefix", async () => {
       const configs = [{ key: "app.name" }] as SystemConfig[];
       const qb = {
@@ -876,6 +906,38 @@ describe("SystemConfigService", () => {
         prefix: "app.%",
       });
       expect(result).toEqual(configs);
+    });
+
+    it("普通前缀不变（不误伤既有 app. / ai. 查询）", async () => {
+      expect(await boundPattern("app.")).toBe("app.%");
+      expect(await boundPattern("ai.openai")).toBe("ai.openai%");
+    });
+
+    it("字面 % 被转义：搜 ai.% 只命中字面前缀，不命中 ai.<任意>", async () => {
+      const pattern = await boundPattern("ai.%");
+      expect(pattern).toBe("ai.\\%%");
+      // 反证：旧写法 `${prefix}%` 得到 `ai.%%`，会命中任意 ai.* 键。
+      expect(likeMatches("ai.%%", "ai.openaiBaseUrl")).toBe(true);
+      expect(likeMatches(pattern, "ai.openaiBaseUrl")).toBe(false);
+      expect(likeMatches(pattern, "ai.%")).toBe(true);
+      expect(likeMatches(pattern, "ai.%extra")).toBe(true);
+    });
+
+    it("字面 _ 被转义：搜 app._ 不命中 app.X", async () => {
+      const pattern = await boundPattern("app._");
+      expect(pattern).toBe("app.\\_%");
+      expect(likeMatches("app._%", "app.X")).toBe(true); // 旧写法
+      expect(likeMatches(pattern, "app.X")).toBe(false);
+      expect(likeMatches(pattern, "app._x")).toBe(true);
+      expect(likeMatches(pattern, "app.zx")).toBe(false);
+    });
+
+    it("反斜杠先转义：`a\\%` 前缀只匹配字面反斜杠+百分号", async () => {
+      const pattern = await boundPattern("a\\%");
+      // \ → \\（先），% → \%，再补尾部 % ⇒ a\\\%%
+      expect(pattern).toBe("a\\\\\\%%");
+      expect(likeMatches(pattern, "a\\%")).toBe(true);
+      expect(likeMatches(pattern, "a\\XYZ")).toBe(false);
     });
   });
 

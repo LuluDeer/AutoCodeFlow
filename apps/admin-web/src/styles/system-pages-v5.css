@@ -298,6 +298,24 @@
   }
 }
 
+/* 折行后 antd 的 ink-bar 仍按单行导航条测量 y 坐标：768px 真栈实测
+   settings 的绿线落在第二行「TTFV 授权」下方、notifications 落在「飞书」
+   下方，而 active tab 在第一行（真实截图见
+   artifacts/ux-audit-r6-2026-12-05/shots/e-768x1024-settings.png）。
+   ink-bar 无法表达「多行里的哪一行」，故窄屏隐藏它，把激活下划线画在
+   active tab 自身底部（box-shadow 不改变盒高，避免折行抖动）。 */
+@media (max-width: 819px) {
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar,
+  .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+    display: none;
+  }
+
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active,
+  .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active {
+    box-shadow: inset 0 -2px 0 var(--cx-accent);
+  }
+}
+
 .sysnotif-desc {
   display: block;
   margin-bottom: 12px;

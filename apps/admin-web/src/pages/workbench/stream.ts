@@ -10,6 +10,7 @@ import type {
   WorkbenchStep,
   WorkbenchToolCall,
 } from './types';
+import { stripActorPrefix } from './format';
 
 export type WorkbenchStreamStatus = 'connecting' | 'live' | 'polling';
 
@@ -63,8 +64,8 @@ function parseStep(value: unknown): WorkbenchStep | null {
   return {
     seq: value.seq,
     role: value.role,
-    ...(content !== null ? { content } : {}),
-    ...(preview !== null ? { contentPreview: preview } : {}),
+    ...(content !== null ? { content: stripActorPrefix(value.role, content) } : {}),
+    ...(preview !== null ? { contentPreview: stripActorPrefix(value.role, preview) } : {}),
     ...(typeof value.createdAt === 'string' ? { createdAt: value.createdAt } : {}),
   };
 }
@@ -344,8 +345,8 @@ function normalizeDurableEvent(parsed: Record<string, unknown>): WorkbenchDeltaF
           out.step = {
             seq: stepSeq,
             role,
-            ...(content ? { content } : {}),
-            ...(preview ? { contentPreview: preview } : {}),
+            ...(content ? { content: stripActorPrefix(role, content) } : {}),
+            ...(preview ? { contentPreview: stripActorPrefix(role, preview) } : {}),
           };
         }
       }

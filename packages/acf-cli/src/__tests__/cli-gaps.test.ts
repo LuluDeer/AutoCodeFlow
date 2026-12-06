@@ -534,7 +534,7 @@ describe('acf apikey', () => {
     expect(mockedPost).not.toHaveBeenCalled();
   });
 
-  it.each(['0', 'abc', '9999'])('create --expires %s 非法 → 参数解析错误，请求不发出', async (bad) => {
+  it.each(['0', 'abc', '9999', '3.5', '10abc'])('create --expires %s 非法 → 参数解析错误，请求不发出', async (bad) => {
     const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       await expect(
@@ -783,7 +783,7 @@ describe('acf app upgrade-all', () => {
 
     const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      for (const bad of ['0', '101', 'abc']) {
+      for (const bad of ['0', '101', 'abc', '50.5', '50abc']) {
         await expect(
           run(appsCommand(), `app upgrade-all app1 --strategy canary --percentage ${bad}`),
         ).rejects.toThrow();
@@ -1024,7 +1024,7 @@ describe('acf deploy list / remove', () => {
     });
     const logs = captureStdout();
     await run(deployCommand(), 'deploy list');
-    expect(mockedGet).toHaveBeenCalledWith('/app-deployments', { page: '1', pageSize: '20' });
+    expect(mockedGet).toHaveBeenCalledWith('/app-deployments', { page: 1, pageSize: 20 });
     expect(logs.join('\n')).toContain('table(1)');
   });
 
@@ -1033,7 +1033,7 @@ describe('acf deploy list / remove', () => {
     mockedGet.mockResolvedValueOnce(data);
     const logs = captureStdout();
     await run(deployCommand(), 'deploy list app9 -n 50 --json');
-    expect(mockedGet).toHaveBeenCalledWith('/app-deployments', { applicationId: 'app9', page: '1', pageSize: '50' });
+    expect(mockedGet).toHaveBeenCalledWith('/app-deployments', { applicationId: 'app9', page: 1, pageSize: 50 });
     const line = logs.find((l) => l.startsWith('{'));
     expect(JSON.parse(line as string)).toEqual(data);
   });
@@ -1269,7 +1269,7 @@ describe('acf approval', () => {
     mockedGet.mockResolvedValueOnce({ data: rows, total: 2 });
     const logs = captureStdout();
     await run(approvalCommand(), 'approval list');
-    expect(mockedGet).toHaveBeenCalledWith('/app-deployments/approvals/pending', { page: '1', pageSize: '20' });
+    expect(mockedGet).toHaveBeenCalledWith('/app-deployments/approvals/pending', { page: 1, pageSize: 20 });
     expect(logs.join('\n')).toContain('table(2)');
   });
 
@@ -1278,8 +1278,8 @@ describe('acf approval', () => {
     captureStdout();
     await run(approvalCommand(), 'approval list --status rejected --application app-9 -p 2 -n 50');
     expect(mockedGet).toHaveBeenCalledWith('/app-deployments', {
-      page: '2',
-      pageSize: '50',
+      page: 2,
+      pageSize: 50,
       applicationId: 'app-9',
       approvalStatus: 'rejected',
     });

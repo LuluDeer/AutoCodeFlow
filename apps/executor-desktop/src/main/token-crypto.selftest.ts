@@ -5,13 +5,20 @@
  * Electron safeStorage does not exist in a plain Node process, so the whole
  * surface is exercised through the setSafeStorageLoader() injection seam with
  * a mock adapter covering the three ADR-012 postures: available / unavailable
- * / decrypt-failure. ConfigStore itself needs Electron (app.getPath), so the
- * store-level behavior is asserted through a minimal harness that replicates
- * the save() branch table against the same helper functions.
+ * / decrypt-failure. ConfigStore itself needs Electron (app.getPath); the
+ * save()/mask branch table earlier in this file is asserted through a minimal
+ * equivalent harness, and the P2 write-gate section at the end loads the REAL
+ * config-store.ts via typescript.transpileModule + a require shim (same pattern
+ * as workspace-hub.selftest.ts) so setLocalAgentProviders() is executed as
+ * shipped, not re-implemented.
  *
  * Run via: npm run test:main
  */
 import * as assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import ts from 'typescript';
 import {
   ENC_PREFIX,
   decryptToken,
@@ -61,6 +68,98 @@ function brokenKeyAdapter(): SafeStorageLike {
     encryptString: (plain: string) => Buffer.from(`OK:${plain}`, 'utf-8'),
     decryptString: () => { throw new Error('keyring key changed'); },
   };
+}
+
+/** config-store.ts 的 electron-store 替身：内存 Map + 记录每次写入。 */
+interface FakeStoreOptions {
+  defaults?: Record<string, unknown>;
+}
+
+class FakeStore {
+  data: Record<string, unknown>;
+  writes: Array<[string, unknown]> = [];
+  constructor(options?: FakeStoreOptions) {
+    this.data = { ...(options?.defaults ?? {}) };
+  }
+  get(key: string): unknown { return this.data[key]; }
+  set(key: string, value: unknown): void {
+    this.data[key] = value;
+    this.writes.push([key, value]);
+  }
+  get store(): Record<string, unknown> { return { ...this.data }; }
+}
+
+const storeRef: { current: FakeStore | null } = { current: null };
+function makeStore(options?: FakeStoreOptions): FakeStore {
+  storeRef.current = new FakeStore(options);
+  return storeRef.current;
+}
+
+interface ConfigStoreLike {
+  save(config: Record<string, unknown>): void;
+  setLocalAgentProviders(providers: unknown[]): void;
+  getLocalAgentProviders(): Array<Record<string, unknown>>;
+  setRaw(key: string, value: unknown): void;
+  get(key: string): unknown;
+}
+
+interface ConfigStoreModule {
+  ConfigStore: new () => ConfigStoreLike;
+}
+
+/**
+ * 加载真实 config-store.ts：transpile 成 CJS + require shim 注入假 electron /
+ * electron-store / logger 等顶层依赖（与 workspace-hub.selftest.ts 同款）。
+ * token-crypto 用真实模块，因此 safeStorage mock / 加密往返与生产同源。
+ */
+function loadConfigStoreModule(): ConfigStoreModule {
+  const root = path.dirname(process.argv[1] ?? __filename);
+  const candidates = [
+    path.resolve(root, 'config-store.ts'),
+    path.resolve(root, '..', 'src', 'main', 'config-store.ts'),
+  ];
+  const sourcePath = candidates.find((candidate) => {
+    try {
+      readFileSync(candidate, 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!sourcePath) {
+    throw new Error(`token-crypto selftest: 找不到 config-store.ts（试过 ${candidates.join(', ')}）`);
+  }
+  const source = readFileSync(sourcePath, 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+    fileName: 'config-store.ts',
+  }).outputText;
+  const shim = (spec: string): unknown => {
+    if (spec === 'electron-store') return makeStore;
+    if (spec === 'electron') return { app: { getPath: () => tmpdir() } };
+    if (spec === 'os') return { hostname: () => 'selftest' };
+    if (spec === 'path') return path;
+    if (spec === './logger' || spec === '../logger') {
+      return { warn: () => {}, info: () => {}, error: () => {} };
+    }
+    if (spec === './token-crypto') return { encryptToken, decryptToken, isValueEncrypted };
+    if (spec === './config-recovery') {
+      return {
+        createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({
+          store: createStore(),
+        }),
+        hardenConfigFilePermissions: () => false,
+      };
+    }
+    throw new Error(`token-crypto selftest: config-store 未注入依赖 ${spec}`);
+  };
+  const mod: { exports: ConfigStoreModule } = { exports: {} as ConfigStoreModule };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, shim);
+  return mod.exports;
 }
 
 function main(): void {
@@ -213,6 +312,166 @@ function main(): void {
   setSafeStorageLoader(unavailableAdapter);
   {
     assert.equal(encryptToken('strict-plain'), null, '6d non-strict keeps legacy null semantics');
+  }
+
+  configStoreWriteGateCases();
+}
+
+/**
+ * P2 写入闸反证（独立函数：主函数体保持 < 300 行的体量上限）。
+ * 真实 config-store.ts 经 loadConfigStoreModule() 加载，非分支表复刻。
+ */
+function configStoreWriteGateCases(): void {
+  const MASK = '******';
+  // ── 7. ConfigStore 写入闸（真实 config-store.ts，非分支表复刻）──────────
+  //    P2：setLocalAgentProviders 的 apiKeyEnc 只允许 空/掩码/enc:ss: 信封；
+  //    掩码跨 origin 复用按 P2-A 同规则拒绝；save() 的 provider 预校验保证
+  //    config:import 不会先写标量再因 provider 明文报错（部分落盘）。
+  const { ConfigStore } = loadConfigStoreModule();
+  const fresh = (): { cfg: ConfigStoreLike; store: FakeStore } => {
+    const cfg = new ConfigStore();
+    const store = storeRef.current;
+    if (!store) throw new Error('token-crypto selftest: fake electron-store 未构造');
+    return { cfg, store };
+  };
+  const providerRecord = (
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    id: 'p1',
+    label: 'p1',
+    baseUrl: 'https://api.example.com/v1',
+    model: 'm',
+    enabled: true,
+    ...overrides,
+  });
+
+  // 7a. 明文 apiKeyEnc ⇒ 拒绝且 store 完全不变（JSON 里不出现明文）
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const oldEnvelope = encryptToken('sk-old-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: oldEnvelope })]);
+    const before = JSON.stringify(store.get('localAgentProviders'));
+    assert.throws(
+      () => cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: 'sk-plaintext' })]),
+      /apiKeyEnc.*加密信封|拒绝明文落盘/,
+      '7a 明文 apiKeyEnc 必须被拒绝',
+    );
+    assert.equal(JSON.stringify(store.get('localAgentProviders')), before, '7a 拒绝后 provider 列表原样保留');
+    assert.equal(JSON.stringify(store.data).includes('sk-plaintext'), false, '7a store 中不得出现明文');
+    assert.throws(
+      () => cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: 42 })]),
+      /apiKeyEnc 类型非法/,
+      '7a 非字符串 apiKeyEnc 也必须拒绝',
+    );
+    assert.equal(JSON.stringify(store.get('localAgentProviders')), before, '7a 类型非法同样不写 store');
+  }
+
+  // 7b. 掩码哨兵：同 origin 允许并保留旧信封；跨 origin 拒绝且不变
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const oldEnvelope = encryptToken('sk-origin-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: oldEnvelope })]);
+    // 默认端口归一 + 路径变化 = 同 origin，允许复用。
+    cfg.setLocalAgentProviders([providerRecord({
+      baseUrl: 'https://api.example.com:443/v2',
+      model: 'm2',
+      apiKeyEnc: MASK,
+    })]);
+    const sameOrigin = cfg.getLocalAgentProviders()[0];
+    assert.equal(sameOrigin.apiKeyEnc, oldEnvelope, '7b 同 origin 掩码复用旧信封');
+    assert.equal(sameOrigin.baseUrl, 'https://api.example.com:443/v2', '7b 同 origin 允许更新 baseUrl');
+    const beforeReject = JSON.stringify(store.get('localAgentProviders'));
+    assert.throws(
+      () => cfg.setLocalAgentProviders([providerRecord({
+        baseUrl: 'https://evil.example.com/v1',
+        apiKeyEnc: MASK,
+      })]),
+      /baseUrl 变更后需重新输入 API Key/,
+      '7b 跨 origin 掩码必须拒绝',
+    );
+    assert.equal(JSON.stringify(store.get('localAgentProviders')), beforeReject, '7b 拒绝后列表原样保留');
+  }
+
+  // 7c. enc:ss: 信封：原样透传，绝不二次加密
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const envelope = encryptToken('sk-envelope-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: envelope })]);
+    cfg.setLocalAgentProviders([providerRecord({ model: 'm2', apiKeyEnc: envelope })]);
+    const rec = cfg.getLocalAgentProviders()[0];
+    assert.equal(rec.apiKeyEnc, envelope, '7c 信封原样透传（不二次加密）');
+    assert.equal((rec.apiKeyEnc as string).startsWith(ENC_PREFIX), true, '7c 仍是单个 enc:ss: 信封');
+    assert.equal(JSON.stringify(store.get('localAgentProviders')).includes('sk-envelope-secret'), false, '7c 明文字段不落盘');
+  }
+
+  // 7d. undefined / '' ⇒ 清空允许
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg } = fresh();
+    const envelope = encryptToken('sk-clear-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: envelope })]);
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: '' })]);
+    assert.equal('apiKeyEnc' in cfg.getLocalAgentProviders()[0], false, '7d 空串清空');
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: envelope })]);
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: undefined })]);
+    assert.equal('apiKeyEnc' in cfg.getLocalAgentProviders()[0], false, '7d undefined 清空');
+  }
+
+  // 7e. save() 的 provider 预校验：失败时同批标量也不得落盘（config:import 路径）
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const envelope = encryptToken('sk-keep-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: envelope })]);
+    const beforeAdmin = store.get('adminApiUrl');
+    const beforeProviders = JSON.stringify(store.get('localAgentProviders'));
+    assert.throws(
+      () => cfg.save({
+        adminApiUrl: 'https://changed.example.com',
+        localAgentProviders: [providerRecord({ apiKeyEnc: 'sk-plaintext-import' })],
+      }),
+      /apiKeyEnc.*加密信封|拒绝明文落盘/,
+      '7e save() 遇到明文 provider key 必须拒绝',
+    );
+    assert.equal(store.get('adminApiUrl'), beforeAdmin, '7e 失败时 adminApiUrl 不得落盘（无部分写入）');
+    assert.equal(JSON.stringify(store.get('localAgentProviders')), beforeProviders, '7e provider 列表不变');
+    assert.equal(JSON.stringify(store.data).includes('sk-plaintext-import'), false, '7e 导入明文不得进 store');
+  }
+
+  // 7f. executor token 写路径：save() 对明文先加密；信封/掩码不二次加密；空串清空
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    cfg.save({ executorToken: 'sk-exec-plaintext' });
+    const stored = store.get('executorToken') as string;
+    assert.ok(stored.startsWith(ENC_PREFIX), '7f executorToken 明文经 save() 加密');
+    assert.equal(JSON.stringify(store.data).includes('sk-exec-plaintext'), false, '7f store 不含明文 token');
+    assert.equal(decryptToken(stored), 'sk-exec-plaintext', '7f 加密后可解回');
+    cfg.save({ executorToken: MASK });
+    assert.equal(store.get('executorToken'), stored, '7f 掩码回写保留原 token');
+    cfg.save({ executorToken: stored });
+    assert.equal(store.get('executorToken'), stored, '7f 已加密 token 透传（不二次加密）');
+    cfg.save({ executorToken: '' });
+    assert.equal(store.get('executorToken'), '', '7f 空串清空');
+    assert.throws(() => cfg.setRaw('executorToken', 'sk-raw'), /executorToken.*save/, '7f setRaw 不得绕过 token 加密');
+    assert.equal(store.get('executorToken'), '', '7f 被拒的 setRaw 不写 store');
+    assert.throws(() => cfg.setRaw('localAgentProviders', []), /专用写入方法/, '7f setRaw 不得绕过 provider 写入闸');
+  }
+
+  // 7g. ADR-012 降级路径不被新闸误伤：无 keyring 且非严格模式时允许明文 provider key
+  //     （与 executorToken 的降级姿态一致；有 keyring 时 7a 已证明明文必被拒）。
+  {
+    setSafeStorageLoader(unavailableAdapter);
+    const { cfg } = fresh();
+    cfg.setLocalAgentProviders([providerRecord({ id: 'degraded', apiKeyEnc: 'sk-degraded-plain' })]);
+    assert.equal(
+      cfg.getLocalAgentProviders()[0].apiKeyEnc,
+      'sk-degraded-plain',
+      '7g ADR-012 降级保留明文（无 keyring 离线机不会卡死）',
+    );
   }
 
   setSafeStorageLoader(null);

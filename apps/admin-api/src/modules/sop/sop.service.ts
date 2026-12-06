@@ -190,6 +190,12 @@ export interface DraftSopInput {
   bodyMarkdown?: string;
   applicationId?: string | null;
   createdBy: string;
+  /**
+   * convert-to-sop 来源唯一键（可选；非 convert 路径不传 ⇒ 落 NULL）。
+   * 与 uq_sops_convertKey 部分唯一索引配套：同一来源只允许一份草稿。
+   * 只在**新建**草稿时写入；既有 slug 的编辑路径不覆写（归属键不可变）。
+   */
+  convertKey?: string | null;
   /** R41-A1：审计上下文（可选——内部/工具调用不传即只记 actor）。 */
   audit?: SopAuditContext;
 }
@@ -380,6 +386,9 @@ export class SopService {
         : null,
       bodyMarkdown: input.bodyMarkdown ?? null,
       createdBy: input.createdBy,
+      // DB 级幂等键：只在此处（新建草稿）写入。并发的第二次 convert 会撞
+      // uq_sops_convertKey 的 23505，由调用方 convert-to-sop.service 回读胜者。
+      convertKey: input.convertKey ?? null,
     });
     const savedSop = await this.sops.save(sop);
     // R41-A1：起草落审计（正文只记长度——SOP 正文可能含业务数据）。
@@ -2199,6 +2208,17 @@ export class SopService {
     const sop = await this.sops.findOne({ where: { slug } });
     if (!sop) throw new AppError(ErrorCode.SOP_NOT_FOUND, { sopId: slug });
     return sop;
+  }
+
+  /**
+   * convert-to-sop 幂等命中回读：按来源唯一键取既有草稿，不存在返回 null。
+   *
+   * 刻意不抛 SOP_NOT_FOUND——23505 之后「查不到胜者」是异常分支，应由调用方
+   * 把原 23505 继续上抛，而不是被包装成 404 掩盖写入竞态。
+   */
+  async getByConvertKey(convertKey: string): Promise<Sop | null> {
+    if (!convertKey) return null;
+    return this.sops.findOne({ where: { convertKey } });
   }
 
   async listVersions(sopId: string): Promise<SopVersion[]> {

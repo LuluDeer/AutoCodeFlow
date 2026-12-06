@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { setLanguage } from '../i18n';
 import WorkbenchCenter from '../pages/workbench/WorkbenchCenter';
@@ -14,6 +14,15 @@ import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
 
 const sessionStartChat = vi.hoisted(() => vi.fn());
+// IMAGE-FALLBACK 反证用：产物图片 blob 替身（不改其它 artifactsApi 能力）
+const imageFetchBlob = vi.hoisted(() => vi.fn());
+vi.mock('../api/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/artifacts')>();
+  return {
+    ...actual,
+    artifactsApi: { ...actual.artifactsApi, fetchBlob: imageFetchBlob },
+  };
+});
 const formFixture = vi.hoisted(() => ({
   goal: '',
   setGoal: vi.fn(),
@@ -235,5 +244,63 @@ describe('工作台 UX：空态可输入 + V4 对话工作区可达性', () => {
     expect(screen.getByTestId('mobile-rail-fixture')).toBeTruthy();
     expect(shell.textContent ?? '').not.toContain('rail fixture content');
     expect(screen.getByTestId('workbench-composer-input')).toBeTruthy();
+  });
+});
+
+/**
+ * IMAGE-FALLBACK 反证：工作台图片预览此前给 antd <Image> 传 blob URL 却无 onError/fallback。
+ * 产物 kind 只按扩展名判定，blob 不是可解码图片时 rc-image 仅加 rc-image-error 类、
+ * 浏览器留破图且无任何错误反馈。反证基线：删掉 WorkbenchInspector 的 <Image onError>
+ * ⇒ 「错误 Alert 出现 / 破图移除」两条断言必红。
+ * 验收级别：单测 / DOM（jsdom + 内存替身，不触网）。
+ */
+describe('IMAGE-FALLBACK — 工作台图片预览解码失败降级', () => {
+  const DETAIL_WITH_IMAGE = {
+    sessionId: 's-img-fallback',
+    kind: 'chat',
+    status: 'running',
+    steps: [],
+    toolCalls: [],
+    approvalItems: [],
+    artifacts: [{
+      id: 'a-img-1',
+      name: 'not-an-image.png',
+      size: 8,
+      previewUrl: '/tasks/executions/exec-img-1/artifacts/not-an-image.png',
+    }],
+  } as unknown as WorkbenchSessionDetail;
+
+  beforeEach(() => {
+    imageFetchBlob.mockReset();
+    imageFetchBlob.mockResolvedValue(new Blob(['not really a png'], { type: 'image/png' }));
+  });
+
+  it('图片解码失败 → onError 收敛到错误 Alert，破图被移除', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    (URL as unknown as Record<string, unknown>).createObjectURL = () => 'blob:broken-image';
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = () => {};
+    try {
+      render(<MemoryRouter><WorkbenchInspector detail={DETAIL_WITH_IMAGE} /></MemoryRouter>);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workbench-artifact-preview'));
+      });
+
+      await waitFor(() => {
+        expect(document.querySelector('img.cxwb-preview-image')).toBeTruthy();
+      });
+      const img = document.querySelector('img.cxwb-preview-image') as HTMLImageElement;
+
+      // 浏览器解码失败：触发 img 的 error（无 onError 时此事件无人处理，UI 仅剩破图）
+      await act(async () => {
+        fireEvent.error(img);
+      });
+
+      await waitFor(() => expect(screen.getByText('产物预览失败')).toBeTruthy());
+      expect(document.querySelector('img.cxwb-preview-image')).toBeNull();
+    } finally {
+      (URL as unknown as Record<string, unknown>).createObjectURL = originalCreate;
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke;
+    }
   });
 });

@@ -196,3 +196,44 @@ describe('部署模态执行器下拉：数据源 = GET /executors/picker', () =
     expect(document.body.textContent).not.toContain('2500');
   });
 });
+
+/**
+ * 反证：picker（辅助读面）失败不得拖垮主列表。旧实现 Promise.all 一处 reject
+ * ⇒ 部署行一条都渲染不出来，页面只剩错误态；且空 picker 会谎报「无可用执行器」。
+ */
+describe('执行器 picker 部分失败：主列表不被拖垮', () => {
+  it('picker reject → 部署行照常渲染、独立错误块可重试，且不谎报无执行器', async () => {
+    vi.mocked(deploymentsApi.list).mockResolvedValue({
+      data: [{
+        id: 'd1',
+        applicationId: 'app-1',
+        executorAddress: '10.0.0.1',
+        status: 'running',
+        runMode: 'daemon',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      }],
+      total: 1,
+    } as never);
+    vi.mocked(executorsApi.picker).mockRejectedValueOnce(new Error('picker 网络中断'));
+
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    // 主数据（本页核心）照常出现
+    await waitFor(() => expect(screen.getByText('10.0.0.1')).toBeTruthy());
+    // picker 的失败单独呈现；空候选不谎报「无可用执行器」
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="state-error"]')).toBeTruthy();
+    });
+    expect(document.body.textContent ?? '').not.toContain('无可用执行器');
+
+    // 重试后 picker 恢复：错误块消失
+    vi.mocked(executorsApi.picker).mockResolvedValue({
+      items: [pickerItem('1')], total: 1, truncated: false, limit: 2000,
+    } as never);
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="state-error"]')).toBeNull();
+    });
+  });
+});

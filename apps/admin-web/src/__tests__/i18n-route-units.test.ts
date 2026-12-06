@@ -13,10 +13,13 @@
 // 走查。产物字节断言覆盖「首屏到底下了多少词条」，路由覆盖断言覆盖「进页面时词条
 // 是否已就绪」的静态可达性；真机（慢网冷缓存、切语言、SSO 回调）仍属浏览器级验证。
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
 import ts from 'typescript';
+import { PASSWORD_RULE_LABEL_KEYS } from '../utils/passwordPolicy';
+import { RETRYABLE_ERROR_OPTIONS } from '../pages/retry-policy';
 
 const SRC = join(__dirname, '..');
 const LOCALES = join(SRC, 'locales');
@@ -159,9 +162,31 @@ const REMOVED_BY_R20_DEAD_GUIDE = [
   'onboarding.taskCreated.title',
 ] as const;
 
+/**
+ * 2026-12-04 真栈 UX 审查：任务详情页头状态改走 `taskList.status.*` 同一词表
+ * （active 由「运行中」纠正为「已启用」，与列表页/DAG 节点一致），
+ * `taskDetail.state.running/paused` 两键随之零引用删除。与既有死键同口径登记，
+ * 反向断言仍钉住「它们确实不在单元里」。
+ */
+const REMOVED_BY_R25_STATUS_WORDING = [
+  'taskDetail.state.paused',
+  'taskDetail.state.running',
+] as const;
+
+/**
+ * 2026-12-05 真栈交互审查（第 2 轮）：工作台顶栏连通 chip 由二态
+ * （实时/离线）改为三态（连接中/实时/轮询），无会话时不再渲染。
+ * 「离线」既没有对应状态也误导用户（平台并未离线），零引用删除。
+ */
+const REMOVED_BY_R26_STREAM_CHIP = [
+  'workbench.v2.offline',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
+  ...REMOVED_BY_R25_STATUS_WORDING,
+  ...REMOVED_BY_R26_STREAM_CHIP,
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */
@@ -283,6 +308,36 @@ function resolveModule(fromFile: string, spec: string): string | null {
 }
 
 /**
+ * 深收集（2026-12-05）：从给定文件递归收集 `parseSource(file).literals`，
+ * 沿 `statics` 里可解析的相对 import/export 递归（`export * from './keys'` 同样
+ * 记在 statics）。barrel（index.ts 再导出）会把常量表藏在第二层，旧实现只跟
+ * 直接 import 一层时整表漏键。
+ *
+ * `visited`/`files` 防环，`literalClosureCache` 按入口缓存字面量并集——同一张
+ * 常量表被多个动态键文件复用时只解析一次。
+ */
+const literalClosureCache = new Map<string, Set<string>>();
+
+function collectLiteralsDeep(entry: string): Set<string> {
+  const cached = literalClosureCache.get(entry);
+  if (cached) return cached;
+  const files = new Set<string>();
+  const visit = (file: string) => {
+    if (files.has(file)) return;
+    files.add(file);
+    for (const spec of parseSource(file).statics) {
+      const dep = resolveModule(file, spec);
+      if (dep) visit(dep);
+    }
+  };
+  visit(entry);
+  const literals = new Set<string>();
+  for (const file of files) for (const literal of parseSource(file).literals) literals.add(literal);
+  literalClosureCache.set(entry, literals);
+  return literals;
+}
+
+/**
  * 静态可达图。词条文件本身不算「归属」——`locales/**` 是被查对象，不是消费方。
  *
  * F1b（2026-12-02）起页面本身就是**图入口**：router.tsx 的 `gatedPage` 直接持有
@@ -321,12 +376,25 @@ function graphNeeds(entry: string, dictKeys: Set<string>): Set<string> {
       // 动态键（查表/模板拼键）：用「本文件里所有形如 i18n key 的字面量」做保守解析，
       // 命中词典即计入；文件内一个字面量都没命中时退回全图字面量（跨文件常量表，
       // 如 MainLayout 的 ROUTE_BY_PATH / buildShellMenu 的路由描述符）。
+      //
+      // 盲点修复（2026-12-05）：**直接 import 的键表**必须一并检查。动态调用文件往往
+      // 在本地还有静态键命中（hit>0），旧逻辑因此不会回退全图，导致 passwordPolicy.ts /
+      // retry-policy.ts 这类 labelKey 常量表整表漏掉（已造成 users 密码规则、taskForm
+      // 重试词表两条 P1）。只收 dictKeys 里存在的字符串，普通 dotted 字面量不会误报。
+      //
+      // 深收集（2026-12-05）：常量表可能经 barrel（index.ts `export * from './keys'`）
+      // 再暴露——只跟直接 import 一层会漏，因此这里用递归闭包而不是单层 literals。
       let hit = 0;
       for (const l of p.literals) {
         if (dictKeys.has(l)) {
           add(l);
           hit += 1;
         }
+      }
+      for (const s of p.statics) {
+        const t = resolveModule(f, s);
+        if (!t) continue;
+        for (const l of collectLiteralsDeep(t)) add(l);
       }
       if (hit === 0) {
         allLiterals ??= [...seen].flatMap((g) => parseSource(g).literals);
@@ -509,6 +577,8 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
     const wiring = routeWiring();
     expect(wiring.length, 'router.tsx 路由表解析失败（守卫失效）').toBeGreaterThanOrEqual(28);
     const shell = sets.get('shell')!.zh;
+    // shared/rest 是 AUTH_SHELL_UNITS：已登录壳层（MainLayout）挂载前就绪，登录后的
+    // 所有路由都装载，必须计入 allowed（否则 /users 等共用组件的跨单元键会误报缺失）。
     const authShell = new Set([...sets.get('shared')!.zh, ...sets.get('rest')!.zh]);
     const problems: string[] = [];
     for (const route of wiring) {
@@ -521,6 +591,9 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
       expect(needs.size, `${route.path} 一个键都没抽到（守卫失效）`).toBeGreaterThanOrEqual(0);
       const declared = new Set<string>();
       for (const u of route.units) {
+        // shared/rest 由上面的 authShell 统一计入：若这里再从 route.units 收一遍，
+        // 嵌套路由继承的 shared/rest 会把 authShell 完全掩盖（去掉它测试也不红）。
+        if (u === 'shared' || u === 'rest') continue;
         const set = sets.get(u);
         if (!set) {
           problems.push(`${route.path}: gate 声明了不存在的单元 ${u}`);
@@ -528,16 +601,123 @@ describe('F1 i18n 分包：首帧不闪 raw key（路由覆盖）', () => {
         }
         for (const k of set.zh) declared.add(k);
       }
-      const missing = [...needs].filter((k) => !shell.has(k) && !declared.has(k)).sort();
+      const missing = [...needs]
+        .filter((k) => !shell.has(k) && !authShell.has(k) && !declared.has(k))
+        .sort();
       if (missing.length) {
         problems.push(
           `${route.path}(${route.importer}) 缺 ${missing.length} 键，例：${missing.slice(0, 4).join(',')}`,
         );
       }
-      void authShell;
     }
     expect(problems, `路由 gate 覆盖不足（进页面会看到 raw key）：\n${problems.join('\n')}`).toEqual([]);
   }, 180_000);
+
+  // 盲点守卫（2026-12-05 真栈 UX 审查 P1）：PasswordStrengthMeter 的规则清单走
+  // `PASSWORD_RULE_LABEL_KEYS` 动态查表；graphNeeds 对「文件里有动态键调用、但本地
+  // 已有静态键命中」的文件不会回退到全图字面量，因此 `/users` 的 gate 只装 users 时
+  // 这 4 个键一个都抽不到（真栈表现：硬加载 /users 后新建用户/重置密码的规则清单显示
+  // 裸 key；/settings?tab=security 因 settings 单元在场而正常）。这里绕过 graphNeeds，
+  // 直接拿键表的值做结构断言，钉住「键到底落在哪个单元」。
+  //
+  // 为什么放 rest：PasswordStrengthMeter 是 users 与 settings 共用的组件，rest 属于
+  // AUTH_SHELL_UNITS（登录壳层所有路由都装载），而 settings 单元只在 /settings 路由的
+  // gate 里。放 rest 才能保证任一入口都取得到，且不会把整页 settings 文案塞进 /users。
+  it('PasswordStrengthMeter 规则键在 rest（auth shell）且不在 settings（补动态键盲点）', () => {
+    const rest = sets.get('rest')!;
+    const settings = sets.get('settings')!;
+    const keys = Object.values(PASSWORD_RULE_LABEL_KEYS);
+    expect(keys, 'PASSWORD_RULE_LABEL_KEYS 不应为空').toHaveLength(4);
+    for (const key of keys) {
+      expect(rest.zh.has(key), `rest.zh 缺 ${key}（/users 会闪裸 key）`).toBe(true);
+      expect(rest.en.has(key), `rest.en 缺 ${key}（英文 /users 会闪裸 key）`).toBe(true);
+      expect(settings.zh.has(key), `settings.zh 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
+      expect(settings.en.has(key), `settings.en 不应再定义 ${key}（重复定义会与 rest 漂移）`).toBe(false);
+    }
+  });
+
+  // 盲点守卫（2026-12-05 真栈 UX 审查 P1）：TaskForm 与 TaskDetail 共用重试策略词表，
+  // 放 rest 才能两条路由都可用。RETRYABLE_ERROR_OPTIONS 的 labelKey 由
+  // TaskFormExecutorSection 以 `t(o.labelKey)` 动态求值，graphNeeds 抽不到；而
+  // taskForm 单元只在 /tasks/new 与 /tasks/:id/edit 的 gate 装载、taskDetail 单元只在
+  // /tasks/:id 的 gate 装载——任一侧单独定义都会让另一条路由闪裸 key。这里绕过
+  // graphNeeds，直接拿常量表的键逐条钉住「在 rest.zh/en、且不在 taskDetail.zh/en」。
+  it('TaskForm/TaskDetail 共用重试策略词表在 rest（auth shell）且不在 taskDetail', () => {
+    const rest = sets.get('rest')!;
+    const taskDetail = sets.get('taskDetail')!;
+    expect(RETRYABLE_ERROR_OPTIONS, 'RETRYABLE_ERROR_OPTIONS 不应为空').toHaveLength(13);
+    for (const { labelKey } of RETRYABLE_ERROR_OPTIONS) {
+      expect(rest.zh.has(labelKey), `rest.zh 缺 ${labelKey}（/tasks/new 会闪裸 key）`).toBe(true);
+      expect(rest.en.has(labelKey), `rest.en 缺 ${labelKey}（英文 /tasks/new 会闪裸 key）`).toBe(true);
+      expect(taskDetail.zh.has(labelKey), `taskDetail.zh 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
+      expect(taskDetail.en.has(labelKey), `taskDetail.en 不应再定义 ${labelKey}（重复定义会与 rest 漂移）`).toBe(false);
+    }
+  });
+
+  // 防回退（2026-12-05 P1 盲点）：`/tasks/new` 的页面图必须能从**直接 import 的键表**
+  // 抽到 RETRYABLE_ERROR_OPTIONS 的 labelKey。TaskFormExecutorSection 以 `t(o.labelKey)`
+  // 动态求值、且本地还有其它静态键命中，旧 graphNeeds 因此不会看它 import 的
+  // retry-policy.ts 常量表。
+  // 旧 graphNeeds 在此返回 false（盲点）；taskForm 路由必须通过 auth shell 拿到这些键。
+  // 这些键定义在 rest（AUTH_SHELL_UNITS），不在 taskForm 单元，所以本用例同时钉住
+  // graphNeeds 的常量表解析与路由覆盖里 authShell 的 allowed 语义。
+  it('/tasks/new 图能解析出重试策略常量表的 labelKey（防 graphNeeds 动态键盲点回退）', () => {
+    const route = routeWiring().find((r) => r.path === 'tasks/new' || r.path === '/tasks/new');
+    expect(route, 'router.tsx 找不到 /tasks/new 路由（守卫失效）').toBeTruthy();
+    expect(route!.module, '/tasks/new 不是 lazy 装载（守卫失效）').toBeTruthy();
+    const needs = graphNeeds(route!.module!, dictKeys);
+    const requiredKeys = RETRYABLE_ERROR_OPTIONS.map((o) => o.labelKey).filter(
+      (k) => k === 'taskForm.retryable.packageFetch' || k === 'taskForm.retryable.interpreterUnavailable',
+    );
+    expect(requiredKeys, 'RETRYABLE_ERROR_OPTIONS 缺少预期的 labelKey（常量表被改坏）').toHaveLength(2);
+    for (const key of requiredKeys) {
+      expect(
+        needs.has(key),
+        `旧 graphNeeds 在此返回 false（盲点）；taskForm 路由必须通过 auth shell 拿到这些键：${key}`,
+      ).toBe(true);
+    }
+  });
+
+  // 深收集守卫（2026-12-05）：上一轮只补了「动态键文件直接 import 的 literals」，已知
+  // 边界是只跟一层；常量表经 barrel（`export * from './keys'`）再暴露时仍会整表漏掉。
+  // 这里用合成夹具钉住深收集：entry -> barrel -> keys。entry 本地还有静态键命中
+  // （hit>0），旧实现不会退回全图字面量，因此只有真正递归才能把 keys.ts 的键收进来。
+  it('深收集穿透 barrel：常量表经 re-export 后 graphNeeds 仍能抽到 labelKey', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'i18n-graph-'));
+    try {
+      writeFileSync(
+        join(tmp, 'keys.ts'),
+        "export const LABELS = { k: 'fixture.retryable.packageFetch' };\n",
+        'utf-8',
+      );
+      writeFileSync(join(tmp, 'barrel.ts'), "export * from './keys';\n", 'utf-8');
+      writeFileSync(
+        join(tmp, 'entry.ts'),
+        [
+          "import { LABELS } from './barrel';",
+          'const labelKey = LABELS.k;',
+          't(labelKey);',
+          "t('fixture.local.key');",
+          '',
+        ].join('\n'),
+        'utf-8',
+      );
+      const needs = graphNeeds(
+        join(tmp, 'entry.ts'),
+        new Set(['fixture.retryable.packageFetch', 'fixture.local.key']),
+      );
+      // 本地静态键命中：旧实现的 hit>0，确认不会走「全图字面量」回退掩盖问题。
+      expect(needs.has('fixture.local.key'), '本地静态键都没抽到（夹具失效）').toBe(true);
+      // barrel 第二层的常量表键：旧实现只跟直接 import 一层（barrel.ts 自身没有 dotted
+      // 字面量）时必红——这正是本用例的变异反证点。
+      expect(
+        needs.has('fixture.retryable.packageFetch'),
+        '深收集没有穿透 barrel：常量表经 re-export 后仍漏键',
+      ).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 
   it('每个需要词条的路由都真的挂了 gatedPage（漏挂 = 进页面才补，必闪）', () => {
     const wiring = routeWiring();

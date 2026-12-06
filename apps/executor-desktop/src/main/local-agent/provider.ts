@@ -70,6 +70,30 @@ function cleanModel(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim().slice(0, 200) : '';
 }
 
+/**
+ * P2-A：baseUrl 的 origin 归一（scheme + host + port）。`new URL().origin` 会自动
+ * 折叠默认端口（`https://a.com` 与 `https://a.com:443` 同为 `https://a.com`）并把
+ * host 转小写；路径 / query / fragment 不参与比较。仅接受 http(s)，其余（含非法
+ * URL）返回 ''，调用方按「origin 已变化」fail-closed 处理。
+ */
+export function providerBaseUrlOrigin(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+/** 只有两边都能解析且 origin 全等才算同源；任一非法都按 origin 变更处理。 */
+export function isSameProviderOrigin(a: unknown, b: unknown): boolean {
+  const left = providerBaseUrlOrigin(a);
+  const right = providerBaseUrlOrigin(b);
+  return left !== '' && left === right;
+}
+
 function normalizeNumber(raw: unknown, min: number, max: number): number | undefined {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
   return Math.min(max, Math.max(min, raw));
@@ -112,6 +136,8 @@ export function getProviderViews(store: LocalProviderConfigStore): LocalProvider
 /**
  * 保存 provider：apiKey 明文只在内存中存在，落盘前用 safeStorage 加密；
  * 掩码哨兵表示“不修改已有密钥”，空串表示“清空”。
+ * P2-A：掩码 / 未提供 key 只在 baseUrl 同 origin 时允许复用旧信封；origin
+ * 变更（scheme/host/port）一律要求重新输入 API Key，避免旧 key 被发往新 host。
  */
 export function saveLocalProvider(
   store: LocalProviderConfigStore,
@@ -129,8 +155,18 @@ export function saveLocalProvider(
   const existing = list.find((p) => p.id === id);
   let apiKeyEnc = existing?.apiKeyEnc;
   const key = input.config.apiKey;
+  // P2-A（安全审计）：掩码哨兵 / 未提供 apiKey 都表示「复用旧密钥」。但 baseUrl
+  // 的 origin 一旦变化，旧 Bearer key 绝不能被带到新 host——否则只要保存一次
+  // 恶意 baseUrl，下一次 LLM 请求就把旧 key 发给攻击者。这里选择拒绝保存并给
+  // 可读错误（不静默丢 key，也不迁移 key）；显式传新 key 或空串清空仍可保存。
+  // constant-time-exempt: API_KEY_MASK 是公开的掩码哨兵（'******'）而非凭据值；此处只判断「前端是否回传掩码」
+  const keepsExistingKey = (key === undefined || key === API_KEY_MASK) && !!existing?.apiKeyEnc;
+  if (keepsExistingKey && !isSameProviderOrigin(existing?.baseUrl, baseUrl)) {
+    throw new Error('baseUrl 变更后需重新输入 API Key');
+  }
   if (key === '') {
     apiKeyEnc = undefined;
+    // constant-time-exempt: 同上，与公开掩码哨兵比较，非凭据值比较
   } else if (typeof key === 'string' && key !== API_KEY_MASK) {
     // ADR-012 兼容姿态：无 keyring 时 encryptToken 返回 null，按契约「保留明文
     // + warn once」存原文（decryptToken 对无 enc:ss: 前缀的值原样返回，可读）。

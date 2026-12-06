@@ -472,6 +472,57 @@ describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
       expect(res.items).toHaveLength(4);
     });
 
+    it("软删中间态（status=deleted + deletedAt=NULL）在 OFFSET / keyset 两条读面都取不到", async () => {
+      // 构造 remove() 两步之间可能残留的中间态行：status 已写为 deleted，
+      // deletedAt 仍为空。本假仓库不建模 deletedAt，故任何 DELETED 行即等价于
+      // 该中间态——TypeORM 自动软删过滤只挡 deletedAt 非空，必须靠显式
+      // status != DELETED 兜底。
+      const ghost: Row = {
+        id: "ghost-deleted-0000-4000-8000-000000000000",
+        name: "ghost-deleted",
+        status: TaskStatus.DELETED,
+        runtime: TaskRuntime.PYTHON,
+        applicationId: null,
+        projectId: null,
+        description: null,
+        secrets: null,
+        createdAt: SAME_INSTANT,
+      };
+      rowset = [...makeRows(), ghost];
+      await build();
+
+      // 不带显式 status：两条分支都靠 Not(DELETED) 基线挡住中间态
+      const offset: any = await service.findAll({ page: 1, pageSize: 20 });
+      expect(offset.total).toBe(9);
+      expect(offset.items.map((r: Row) => r.id)).not.toContain(ghost.id);
+
+      const keyset: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        cursor: "",
+      });
+      expect(keyset.total).toBe(9);
+      expect(keyset.items.map((r: Row) => r.id)).not.toContain(ghost.id);
+
+      // 显式 ?status=deleted：读面兜底退化为安全空集，中间态行同样取不到
+      const offsetDeleted: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        status: TaskStatus.DELETED,
+      });
+      expect(offsetDeleted.total).toBe(0);
+      expect(offsetDeleted.items).toHaveLength(0);
+
+      const keysetDeleted: any = await service.findAll({
+        page: 1,
+        pageSize: 20,
+        cursor: "",
+        status: TaskStatus.DELETED,
+      });
+      expect(keysetDeleted.total).toBe(0);
+      expect(keysetDeleted.items).toHaveLength(0);
+    });
+
     it("q 关键字过滤在 keyset 分支同样生效（数组 where 经 qb.where 传入后未被游标条件覆盖）", async () => {
       const res: any = await service.findAll({
         page: 1,
@@ -611,14 +662,52 @@ describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
       expect(res.total).toBe(rowset.length);
     });
 
-    it("F-10 投影在 keyset 分支也生效（?fields= 只选白名单列）", async () => {
-      await service.findAll({
+    it("F-10 投影在 keyset 分支也生效（?fields= 只选白名单列；游标列恒额外取回）", async () => {
+      const res: any = await service.findAll({
         page: 1,
         pageSize: 2,
         cursor: "",
         fields: "id,name",
       });
-      expect(state.lastKeysetSelect).toEqual(["task.id", "task.name"]);
+      // 修复前 select 只有 [id,name]：TypeORM 不补 createdAt，rows 无该列，
+      // nextKeysetCursor 返回 null → hasMore=true 却下发末页游标（静默漏页）。
+      expect(state.lastKeysetSelect).toEqual([
+        "task.id",
+        "task.name",
+        "task.createdAt",
+      ]);
+      expect(typeof res.nextCursor).toBe("string");
+      // 投影契约：已请求的保留，未请求的游标列不泄漏到响应。
+      expect(res.list[0]).toHaveProperty("id");
+      expect(res.list[0]).toHaveProperty("name");
+      expect(res.list[0]).not.toHaveProperty("createdAt");
+    });
+
+    it("反证：?fields= 完全不含 id/createdAt 时仍能翻完所有页（不静默截断）", async () => {
+      const seen: string[] = [];
+      let cursor = "";
+      // 最多 rowset.length+2 轮，防止缺陷实现下死循环/停滞。
+      for (let i = 0; i < rowset.length + 2; i++) {
+        const res: any = await service.findAll({
+          page: 1,
+          pageSize: 2,
+          cursor,
+          fields: "name", // 两列游标键都未请求——真实生产里 rows 拿不到它们
+        });
+        // 根因反证：SQL 必须把两列取回来，否则翻页在第二页就断。
+        expect(state.lastKeysetSelect).toContain("task.createdAt");
+        expect(state.lastKeysetSelect).toContain("task.id");
+        for (const item of res.list) {
+          expect(item).not.toHaveProperty("id");
+          expect(item).not.toHaveProperty("createdAt");
+          seen.push(item.name);
+        }
+        cursor = res.nextCursor;
+        if (cursor === null) break;
+      }
+      // 修复前：第一页 nextCursor 就是 null，seen 只有 2 条。
+      expect(seen).toHaveLength(rowset.length);
+      expect(new Set(seen).size).toBe(rowset.length);
     });
   });
 

@@ -8,8 +8,13 @@
  * `buildFailureDiagnosisText`）。
  *
  * 纯搬移：`data-testid`（failure-diagnosis-card / diagfail-*）、i18n key、
- * 图标、`Tag` 颜色推导（`failureReasonColor`）、旧浏览器 `execCommand` 兜底
- * 路径、toast 文案全部逐字保留；页面侧只把同一批 props 传进来。
+ * 图标、`Tag` 颜色推导（`failureReasonColor`）、toast 文案全部逐字保留；
+ * 页面侧只把同一批 props 传进来。
+ *
+ * CLIP-BF（本轮剪贴板审计）：原本地 `legacyCopy` 仅在 `navigator.clipboard`
+ * **缺失**时降级 execCommand；API 存在但 `writeText` 被拒（权限/焦点/旧内核
+ * 半实现）时直接报错、不降级——与全站统一 `copyText` 的契约不一致。现改走
+ * `copyText`（缺失与 reject 两条路径都降级 execCommand），按真实返回值反馈。
  */
 import { Button, Card, Space, Tag, Typography } from 'antd';
 import {
@@ -24,6 +29,7 @@ import {
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '../../utils/toast';
+import { copyText } from '../../utils/clipboard';
 import {
   buildFailureDiagnosisText,
   failureReasonColor,
@@ -76,18 +82,6 @@ export default function FailureDiagnosisCard({
   const { t } = useTranslation();
   const [copyFeedback, setCopyFeedback] = useState<'ok' | 'error' | null>(null);
 
-  function legacyCopy(text: string): void {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    if (!ok) throw new Error('clipboard execCommand returned false');
-  }
-
   async function copyDiagnosis(): Promise<void> {
     const text = buildFailureDiagnosisText({
       errorCode,
@@ -99,15 +93,13 @@ export default function FailureDiagnosisCard({
       timeText,
       aiAnalysis,
     }, t);
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        legacyCopy(text);
-      }
+    // CLIP-BF：统一封装覆盖「clipboard 缺失」与「writeText reject」两条降级路径，
+    // 返回是否真正写入；不再本地复制一份只处理其中一种的兜底逻辑。
+    const ok = await copyText(text);
+    if (ok) {
       setCopyFeedback('ok');
       message.success(t('diagfail.copied'));
-    } catch {
+    } else {
       setCopyFeedback('error');
       message.error(t('diagfail.copyFailed'));
     }

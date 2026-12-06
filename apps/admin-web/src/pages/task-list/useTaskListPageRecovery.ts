@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { MAX_PAGE_NUMBER } from '../../utils/pageSize';
 
 /**
  * TaskListPage 的分页状态回收（服务端 OFFSET 分页）。
@@ -38,7 +39,10 @@ export function useTaskListPageRecovery({
   cursorIndex,
   setPage,
 }: TaskListPageRecoveryArgs): void {
-  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  // 末页按 total 推导，但必须与后端 `PageQueryDto.page` 的 @Max(10000) 同口径：
+  // total > 200,000 时 ceil(total/pageSize) 会越过 10000，钳位反而把越界页写进
+  // state 并让下一次请求吃 400。先算末页再封顶，与 exec-page-clamp 一致。
+  const maxPage = Math.min(Math.max(1, Math.ceil(total / pageSize)), MAX_PAGE_NUMBER);
   useEffect(() => {
     if (!stablePaging && !loading && !error && total > 0 && page > maxPage) setPage(maxPage);
   }, [stablePaging, loading, error, total, page, maxPage, setPage]);

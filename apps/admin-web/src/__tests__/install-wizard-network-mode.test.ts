@@ -90,6 +90,7 @@ describe('P0-9: 安装向导的网络模式（NAT/内网可达性）', () => {
     // 两侧执行器的 config 必须真的读这个键，否则向导教了个没人认的变量——
     // 与历史上 EXECUTOR_NAME 那次是同一种病（见 install-wizard-env-vars.test.ts）。
     const nodeConfig = read('apps/executor-node/src/config.ts');
-    expect(nodeConfig).toContain('process.env.EXECUTOR_PULL_MODE');
+    // 读取形态可变（直接 process.env.X 或 envBool('X') 工具），只要键名真实出现即可。
+    expect(nodeConfig).toMatch(/EXECUTOR_PULL_MODE/);
   });
 });

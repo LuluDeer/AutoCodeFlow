@@ -22,10 +22,11 @@
  * utils/agent-label.ts 哲学；词表以 src/api/config.ts DTO 为准）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../pages/settings';
+import ConfigMobileList from '../pages/settings/ConfigMobileList';
 import ApiKeysSettings from '../pages/settings/ApiKeysSettings';
 import EventSubscriptionsSettings from '../pages/settings/EventSubscriptionsSettings';
 import SecuritySettings from '../pages/settings/SecuritySettings';
@@ -258,20 +259,60 @@ afterEach(() => {
 
 // ───────────────── settings/index（系统配置 Tab）─────────────────
 describe('UI-09 R3 settings 系统配置 375px 产物', () => {
-  it('移动端：类型/标签/说明三列挂 ui09-hide-mobile 类（键/值/操作保留）', async () => {
+  // 畸形数据防御（后端 items 偶发含 null 元素）：修复前 ConfigMobileList 的
+  // `rows.map(row => <Card key={row.id}>)` 直接读 null.id ⇒ 整页白屏。
+  // 本用例在原代码必红；修复后空元素被跳过、有效行照常渲染。
+  it('系统配置：后端返回含 null 元素的畸形数组时不白屏，有效配置仍渲染', () => {
+    // 直接渲染组件隔离验证：SystemConfigTab 自身也读 c.key（settings/index.tsx:560），
+    // 属本次切片之外，故不从整页入口注入。
+    const columns = [
+      { title: '键', dataIndex: 'key', key: 'key' },
+      { title: '值', dataIndex: 'value', key: 'value' },
+    ];
+    // 反证：修复前 `rows.map(row => <Card key={row.id}>)` 读 null.id ⇒ 抛错白屏。
+    expect(() => render(
+      <ConfigMobileList
+        rows={[null, ...configRows] as never}
+        columns={columns as never}
+        loading={false}
+        emptyText="无配置"
+      />,
+    )).not.toThrow();
+    const list = screen.getByTestId('system-config-mobile-list');
+    expect(within(list).getByText('runtime.mode')).toBeTruthy();
+    // 畸形元素不产生空卡片，有效行数量与原始行数一致
+    expect(list.querySelectorAll('[data-testid^="system-config-mobile-card-"]').length)
+      .toBe(configRows.length);
+  });
+
+  it('移动端：系统配置改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
-    const th = document.querySelectorAll('th.ui09-hide-mobile');
-    expect(th.length).toBe(3);
-    // 双端挂类：数据行单元格同步（2 行 × 3 列）
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(6);
+    expect(screen.getByTestId('system-config-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
+  });
+
+  it('移动分页：21 条配置按 20 条切片，Page 2 可见第 21 条', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      ...configRows[0],
+      id: 100 + i,
+      key: `config.${i}`,
+    }));
+    vi.mocked(configApi.findAll).mockResolvedValue(many as never);
+    renderPage(<SettingsPage />, '/settings?tab=config');
+    const list = await screen.findByTestId('system-config-mobile-list');
+    expect(await within(list).findByText('config.0')).toBeTruthy();
+    expect(within(list).queryByText('config.20')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('config.20')).toBeTruthy();
   });
 
   // UX-WALK 2026-10 防回归：此前配置表无 scroll 属性——375px 下按定宽列
   // min-content(~520px) 溢出且被祖先 overflow:hidden 裁剪、无滚动条，值列不可达。
   // 修复：值列声明 width 180 + scroll.x 820（antd 自建横滚容器，对齐全站先例）。
   // jsdom 无布局引擎，钉「配置声明」；像素级由真 Chromium 375 走查复测承担。
-  it('移动端：配置表声明 scroll.x=820 横滚，值列有 width（375px 可达）', async () => {
+  it('桌面：配置表声明 scroll.x=820 横滚，值列有 width', async () => {
+    stubMatchMedia(false);
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
     const table = document.querySelector('.ant-table table') as HTMLTableElement;
@@ -343,11 +384,11 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
 
 // ─────────────────────── ApiKeysSettings ───────────────────────
 describe('UI-09 R3 ApiKeysSettings 375px 产物', () => {
-  it('移动端：前缀/最后使用两列挂 ui09-hide-mobile 类（名称/Scope/过期/状态/操作保留）', async () => {
+  it('移动端：API Keys 改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<ApiKeysSettings />);
     await screen.findByText('ci-deploy');
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(4);
+    expect(screen.getByTestId('apikey-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：一次性密钥复制按钮可访问名可读（复制密钥），复制/警示图标纯装饰', async () => {
@@ -438,11 +479,11 @@ describe('UI-09 R3 EventSubscriptionsSettings 375px 产物', () => {
 
 // ─────────────────────── SecuritySettings ───────────────────────
 describe('UI-09 R3 SecuritySettings 375px 产物', () => {
-  it('移动端：会话表 IP/是否当前两列挂 ui09-hide-mobile 类（本机标识由操作列承担）', async () => {
+  it('移动端：会话列表改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<SecuritySettings />);
     expect(await screen.findByText('Firefox · Linux')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(4);
+    expect(screen.getByTestId('security-sessions-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('移动端：会话卡卡头操作 Space wrap（刷新/批量吊销换行不挤压标题）', async () => {
@@ -475,11 +516,11 @@ describe('UI-09 R3 SecuritySettings 375px 产物', () => {
 
 // ────────────────── NotificationSettingsPage（静默规则 Tab）──────────────────
 describe('UI-09 R3 NotificationSettingsPage 静默规则 375px 产物', () => {
-  it('移动端：剩余时间/创建人两列挂 ui09-hide-mobile 类', async () => {
+  it('移动端：静默规则改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<NotificationSettingsPage />, '/notifications?tab=silences');
     expect(await screen.findByText('发布窗口静默')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(2);
+    expect(screen.getByTestId('silence-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：模板面板信息触发图标纯装饰（aria-hidden）', async () => {
@@ -521,12 +562,12 @@ describe('UI-09 R3 RegistryPage 375px 产物', () => {
     }
   });
 
-  it('移动端：npm 表最新版本/描述两列挂 ui09-hide-mobile 类（包名/安装命令保留）', async () => {
+  it('移动端：npm 改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
     renderPage(<RegistryPage />);
     fireEvent.click(await screen.findByRole('tab', { name: /npm/ }));
     expect(await screen.findByText('demo-npm')).toBeTruthy();
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(2);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(2);
+    expect(screen.getByTestId('registry-npm-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('a11y：npm 安装命令复制按钮可访问名同口径（复制命令）', async () => {
