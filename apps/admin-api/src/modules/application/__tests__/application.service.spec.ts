@@ -340,6 +340,72 @@ describe("ApplicationService", () => {
         service.create({ name: "test-app", version: "1.0.0", runtime: "node" }),
       ).rejects.toThrow("已存在");
     });
+
+    // P3 duplicate-409 反证：findByName 预检通过之后、save 撞 applications.name
+    // 唯一约束（并发同名 TOCTOU）⇒ 409 APPLICATION_NAME_EXISTS，而非裸 500。
+    it("create：并发同名撞 applications_name_key → 409 APPLICATION_NAME_EXISTS（非 500）", async () => {
+      const e = Object.assign(
+        new Error(
+          'duplicate key value violates unique constraint "applications_name_key"',
+        ),
+        { code: "23505", constraint: "applications_name_key" },
+      );
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce(e);
+
+      const promise = service.create({
+        name: "raced-app",
+        version: "1.0.0",
+        runtime: "node",
+      });
+      await expect(promise).rejects.toMatchObject({
+        errorCode: "APPLICATION_NAME_EXISTS",
+      });
+      await expect(promise).rejects.toBeInstanceOf(ConflictException);
+      await expect(promise).rejects.toMatchObject({
+        params: { name: "raced-app" },
+      });
+    });
+
+    // 判据复用证据：某些 TypeORM/驱动版本把 code 与 constraint 挂在 driverError
+    // 上；shared util 对两处都做回落，漏掉任一处就会把并发重名判成裸 500。
+    it("create：23505 挂在 driverError 上时同样转 409", async () => {
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce({
+        message:
+          'duplicate key value violates unique constraint "applications_name_key"',
+        driverError: { code: "23505", constraint: "applications_name_key" },
+      });
+
+      await expect(
+        service.create({
+          name: "raced-app",
+          version: "1.0.0",
+          runtime: "node",
+        }),
+      ).rejects.toMatchObject({ errorCode: "APPLICATION_NAME_EXISTS" });
+    });
+
+    // 反证：别的唯一冲突（不同约束名）不得被吞成「应用名已存在」——
+    // 严格判据契约要求原样抛出，交给全局 filter 按真实错误归因。
+    it("create：别的 23505（非 applications_name_key）原样透传，不误报重名", async () => {
+      const foreign = Object.assign(
+        new Error(
+          'duplicate key value violates unique constraint "some_other_uq"',
+        ),
+        { code: "23505", constraint: "some_other_uq" },
+      );
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce(foreign);
+
+      await expect(
+        service.create({
+          name: "raced-app",
+          version: "1.0.0",
+          runtime: "node",
+        }),
+      ).rejects.toBe(foreign);
+    });
   });
 
   describe("update", () => {

@@ -67,6 +67,12 @@ import { NotificationService } from "../notification/notification.service";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+// P3 duplicate-409：23505 判据与约束名读取统一走 common util（task.create 范式）。
+// 严格按约束名分流——只把 applications.name 的冲突归因为重名，别的唯一冲突透传。
+import {
+  isUniqueViolation,
+  uniqueConstraintName,
+} from "../../common/utils/pg-unique-violation.util";
 // Round6 应用读面过滤：按当前用户绑定设备收口。只新增 @Optional 尾参，
 // 生产由 ApplicationModule → ExecutorModule(export) 注入；单测缺席即降级。
 import { ExecutorBindingService } from "../executor/executor-binding.service";
@@ -76,6 +82,17 @@ import { sanitizeLogText } from "../../common/utils/execution-summary.util";
 
 /** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
 type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
+
+/**
+ * P3 duplicate-409：`applications.name` 的 UNIQUE 约束名。
+ *
+ * 证据：`migrations/1717473142684-AddApplicationAndTaskFields.ts:20` 建表时内联
+ * `"name" VARCHAR NOT NULL UNIQUE`；PG 对**内联列 UNIQUE** 自动命名为
+ * `<table>_<column>_key` ⇒ `applications_name_key`（应用 schema 由迁移生成，
+ * `synchronize=false`）。只用这个名字归因重名 409——别的 23505 一律透传，
+ * 遵守 util 头注「any other unique violation must not be misreported」契约。
+ */
+const APPLICATION_NAME_UNIQUE_CONSTRAINT = "applications_name_key";
 
 /**
  * R1-2（截断信号）：`GET /applications` 列表的**进程内**结果——行数组 + 截断
@@ -890,7 +907,24 @@ export class ApplicationService implements OnModuleInit {
       // NF-03: 创建即落 owner（含 ADMIN 创建——可追溯，为 AUTH-02 读面预铺）
       ownerUserId: user?.id ?? null,
     });
-    const saved = await this.repo.save(app);
+    let saved: Application;
+    try {
+      // adr-026-exempt: 创建 INSERT —— entity 来自 repo.create，无前置状态可断言。
+      saved = await this.repo.save(app);
+    } catch (err) {
+      // 并发同名 TOCTOU：findByName 预检之后撞 applications.name 的唯一约束 → 409。
+      // 严格判据：先认 23505，再按约束名精确匹配；命中别的唯一索引/主键时不吞，
+      // 原样抛出交给全局 filter（避免把别的冲突误报成「应用名已存在」）。
+      if (
+        isUniqueViolation(err) &&
+        uniqueConstraintName(err) === APPLICATION_NAME_UNIQUE_CONSTRAINT
+      ) {
+        throw new AppError(ErrorCode.APPLICATION_NAME_EXISTS, {
+          name: dto.name,
+        });
+      }
+      throw err;
+    }
     this.logger.log(
       `Application created: ${sanitizeLogText(saved.name)} (${saved.id})`,
     );
