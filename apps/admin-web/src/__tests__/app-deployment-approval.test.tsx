@@ -5,7 +5,7 @@
  * 本文件断言 UI 消费面。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import AppDeploymentPage from '../pages/AppDeploymentPage';
 import { deploymentsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
@@ -114,6 +114,25 @@ describe('AppDeploymentPage 部署审批流（DEP-04）', () => {
     fireEvent.click(await screen.findByText('批准'));
     await waitFor(() => expect(vi.mocked(deploymentsApi.approve)).toHaveBeenCalledWith('dep-1'));
     expect(vi.mocked(deploymentsApi.list).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  // A11Y 反证：antd v6 的 loading 不带 aria-busy，读屏在异步审批期间无
+  // 「忙」提示（与 a11y-login-page.test.tsx 同一口径）。
+  it('A11Y：批准请求在途时按钮暴露 aria-busy，结束后复位', async () => {
+    type ApproveResult = Awaited<ReturnType<typeof deploymentsApi.approve>>;
+    let resolveApprove!: (value: ApproveResult) => void;
+    vi.mocked(deploymentsApi.approve).mockImplementation(
+      () => new Promise<ApproveResult>((resolve) => { resolveApprove = resolve; }),
+    );
+    mockList([pendingDep()]);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    const approveBtn = (await screen.findByText('批准')).closest('button')!;
+    expect(approveBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(approveBtn);
+    await waitFor(() => expect(approveBtn.getAttribute('aria-busy')).toBe('true'));
+    await act(async () => { resolveApprove(dep() as ApproveResult); });
+    await waitFor(() => expect(approveBtn.getAttribute('aria-busy')).toBe('false'));
   });
 
   it('第二人规则：提交者本人的请求，批准/拒绝禁用且出现撤回入口', async () => {

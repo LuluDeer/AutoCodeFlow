@@ -715,7 +715,7 @@ export default function AppDeploymentPage({
                   size="small"
                   type="primary"
                   icon={<CheckOutlined />}
-                  loading={actingId === r.id}
+                  loading={actingId === r.id} aria-busy={actingId === r.id}
                   disabled={approvalDisabled}
                   onClick={() => handleApprove(r.id)}
                 >
@@ -739,7 +739,7 @@ export default function AppDeploymentPage({
                   onConfirm={() => handleCancel(r.id)}
                   okText={t('appDeploy.action.cancel')}
                 >
-                  <Button size="small" icon={<UndoOutlined />} loading={actingId === r.id}>
+                  <Button size="small" icon={<UndoOutlined />} loading={actingId === r.id} aria-busy={actingId === r.id}>
                     {t('appDeploy.action.withdraw')}
                   </Button>
                 </Popconfirm>

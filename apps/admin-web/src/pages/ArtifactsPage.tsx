@@ -44,7 +44,7 @@ import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import { copyText } from '../utils/clipboard';
 import { showApiError } from '../utils/error';
-import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { message } from '../utils/toast';
 import {
   ARTIFACT_EXTENSION_FILTERS,
@@ -58,12 +58,6 @@ import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
 import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
-
-/** 页面初始值同步读 URL（合法正整数），避免首帧把深链参数误删。 */
-function initialPage(raw: string | null): number {
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : 1;
-}
 
 interface ArtifactFilterBarProps {
   applicationId?: string;
@@ -357,7 +351,7 @@ export default function ArtifactsPage() {
 
   // ── URL 双向同步：筛选与分页都进地址栏，支持从详情页深链预填 ──────────────
   const [searchParams] = useSearchParams();
-  const [page, setPage] = useState(() => initialPage(searchParams.get('page')));
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() =>
     parsePageSize(searchParams.get('pageSize')),
   );
@@ -381,7 +375,7 @@ export default function ArtifactsPage() {
       ext: undefined,
     },
     {
-      page: (v) => setPage(Number(v)),
+      page: (v) => setPage(parsePage(v)),
       pageSize: (v) => setPageSize(parsePageSize(v)),
       applicationId: (v) => setApplicationId(v || undefined),
       taskId: (v) => setTaskId(v || undefined),
@@ -393,7 +387,8 @@ export default function ArtifactsPage() {
   );
 
   const indexQuery = {
-    page,
+    // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
+    page: parsePage(page),
     pageSize,
     applicationId: applicationId || undefined,
     taskId: taskId || undefined,

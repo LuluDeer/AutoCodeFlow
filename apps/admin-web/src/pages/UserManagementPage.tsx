@@ -28,7 +28,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, type User, type CreateUserDto, type UpdateUserDto } from '../api/users';
 import { isFormValidationError, showApiError } from '../utils/error';
-import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 // P1-1：读当前登录用户——自己那行的启用开关置灰（后端 400 兜底）
 import { useAuthStore } from '../store/auth';
 // 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
@@ -121,11 +121,8 @@ export default function UserManagementPage() {
   const { token } = theme.useToken();
   const [searchText, setSearchText] = useState(() => searchParams.get('q') || '');
   // URL-SYNC-01：page/pageSize 以 URL 为初始源；非法深链值（?page=abc、负数）
-  // 回落默认值，不空屏不报错。
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
+  // 回落默认值，不空屏不报错；page 超 10000 钳到上界（后端 @Max(10000)）。
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() =>
     // URL-SYNC-01：pageSize 钳制 1..100（后端 @Max(100)）——越界回落默认 20，
     // 否则 UI 显示「999 条/页」而 API 层悄悄钳到 100/20，口径不一致。
@@ -160,7 +157,8 @@ export default function UserManagementPage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['users', page, pageSize, debouncedSearch],
     queryFn: ({ signal }) =>
-      usersApi.list(page, pageSize, signal, debouncedSearch || undefined),
+      // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
+      usersApi.list(parsePage(page), pageSize, signal, debouncedSearch || undefined),
   });
 
   const users: User[] = data?.items ?? [];
@@ -181,7 +179,7 @@ export default function UserManagementPage() {
   useUrlStateSync(
     { page, pageSize, q: debouncedSearch },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, q: '' },
-    { page: setPage, pageSize: (v) => setPageSize(parsePageSize(v)), q: setSearchText },
+    { page: (v) => setPage(parsePage(v)), pageSize: (v) => setPageSize(parsePageSize(v)), q: setSearchText },
   );
 
   // Reset to page 1 when search text changes（后端按新 search 重新分页）

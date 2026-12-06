@@ -14,7 +14,7 @@
  * api 层 mock（usersApi）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder，
@@ -640,5 +640,24 @@ describe('UserManagementPage 页码越界 / pageSize 钳制（R5 真栈缺陷）
       expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
     );
     expect(screen.queryByText(/999/)).toBeNull();
+  });
+});
+
+// ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
+describe('UserManagementPage page 深链上限（后端 @Max(10000)）', () => {
+  const pagesOfCalls = () =>
+    mockedUsers.list.mock.calls.map((call) => call[0] as number);
+
+  it('?page=99999 → 首帧 list page=10000，全程无 >10000 请求', async () => {
+    // 反证口径（旧代码必红）：旧初始 state 与 URL→state setter 只有 `>0`
+    // 校验，?page=99999 原样进 usersApi.list → 真栈后端 400。
+    renderPage('/users?page=99999');
+
+    await waitFor(() => expect(pagesOfCalls().length).toBeGreaterThan(0));
+    // 等 URL→state effect 与可能的二次请求落定。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pagesOfCalls()[0]).toBe(10000);
+    expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
   });
 });

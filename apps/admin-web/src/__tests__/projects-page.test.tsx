@@ -3,7 +3,7 @@
  * R3 追加：服务端分页（信封 mock）+ URL-SYNC-01（深链初始源/状态回写/默认值不写入）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder）
@@ -769,5 +769,24 @@ describe('ProjectsPage 项目增删改（PROJECT-CRUD-01）', () => {
     for (const btn of (await screen.findAllByRole('button', { name: /删除/ })) as HTMLButtonElement[]) {
       expect(btn.disabled).toBe(true);
     }
+  });
+});
+
+// ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
+describe('ProjectsPage page 深链上限（后端 @Max(10000)）', () => {
+  const pagesOfCalls = () =>
+    vi.mocked(projectsApi.listPaged).mock.calls.map((call) => call[0] as number);
+
+  it('?page=99999 → 首帧 listPaged page=10000，全程无 >10000 请求', async () => {
+    // 反证口径（旧代码必红）：旧初始 state 只有 `Number.isInteger(p) && p > 0`
+    // 校验，?page=99999 原样进 projectsApi.listPaged → 真栈后端 400。
+    renderPage('/projects?page=99999');
+
+    await waitFor(() => expect(pagesOfCalls().length).toBeGreaterThan(0));
+    // 等桌面端 totalPages 钳制 effect 与可能的二次请求落定。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pagesOfCalls()[0]).toBe(10000);
+    expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
   });
 });

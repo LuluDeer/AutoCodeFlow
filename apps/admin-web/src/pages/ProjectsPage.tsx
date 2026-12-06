@@ -34,7 +34,7 @@ import { isAdminUser, useAuthStore } from '../store/auth';
 // 直接导入 message，与本仓约定不符。
 import { message } from '../utils/toast';
 import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
-import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
 // 新建/编辑弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
@@ -369,10 +369,7 @@ export default function ProjectsPage() {
   // 回落默认值，不空屏不报错。上限 100 与后端钳制纪律一致。
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() =>
     parsePageSize(searchParams.get('pageSize')),
   );
@@ -390,9 +387,11 @@ export default function ProjectsPage() {
       // 无关键字时不传第 4 参 q：保持既有 3 参调用形状，避免显式 undefined
       // 落到 mock 调用参数里把既有用例的 toHaveBeenLastCalledWith 顶成多参不匹配。
       const q = debouncedSearch || undefined;
+      // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
+      const safePage = parsePage(page);
       return q
-        ? projectsApi.listPaged(page, pageSize, signal, q)
-        : projectsApi.listPaged(page, pageSize, signal);
+        ? projectsApi.listPaged(safePage, pageSize, signal, q)
+        : projectsApi.listPaged(safePage, pageSize, signal);
     },
   });
   const rows: ProjectViewRow[] = projectsQuery.data?.list ?? [];

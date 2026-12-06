@@ -676,3 +676,34 @@ describe('executor-node runtime hardening configs (round 11)', () => {
     expect(config.logFlushShutdownTimeoutMs).toBe(100);
   });
 });
+
+describe('executor-node config taskMemoryWatchdogIntervalMs (R111 clamp)', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+    delete process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('defaults to 2000 when unset', async () => {
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBe(2000);
+  });
+
+  it.each(['0', '-1', 'abc', '1'])('clamps invalid/small value %s to >= 100ms', async (raw) => {
+    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS = raw;
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBeGreaterThanOrEqual(100);
+  });
+
+  it('keeps a valid large value', async () => {
+    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS = '5000';
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBe(5000);
+  });
+});

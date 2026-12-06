@@ -6,7 +6,7 @@
  * taskId / q / from / to / ext 过滤，total 为过滤后真实总数。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import ArtifactsPage from '../pages/ArtifactsPage';
 import { useAllTasksForNames, useArtifactsIndex, useApplicationsList } from '../api/queries';
@@ -515,5 +515,43 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
     ).toBe(true);
     // 非法值归一后等于默认值，URL 不再保留 pageSize
     await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+});
+
+// ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
+describe('ArtifactsPage page 深链上限（后端 @Max(10000)）', () => {
+  function renderDeepLink(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/artifacts', element: <ArtifactsPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+  const pagesOfCalls = () =>
+    vi.mocked(useArtifactsIndex).mock.calls.map(
+      ([query]) => (query as { page?: number }).page ?? 1,
+    );
+
+  it('?page=99999 → 首帧查询 page=10000，全程无 >10000 请求', async () => {
+    // 反证口径（旧代码必红）：旧 initialPage 与 URL→state setter 只有 `>0`
+    // 校验，?page=99999 会原样进入 useArtifactsIndex 查询，真栈后端随即 400。
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW], 20 * 20),
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+    renderDeepLink('/artifacts?page=99999');
+
+    expect(await screen.findByText('report.csv')).toBeTruthy();
+    // 等 URL→state effect 与可能的二次请求落定：旧代码会原样发 99999。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pagesOfCalls().length).toBeGreaterThan(0);
+    expect(pagesOfCalls()[0]).toBe(10000);
+    expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
   });
 });

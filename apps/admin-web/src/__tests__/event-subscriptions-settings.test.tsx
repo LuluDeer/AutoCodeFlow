@@ -12,6 +12,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import EventSubscriptionsSettings, { subscriptionFailureStats, isValidWebhookUrl, WEBHOOK_URL_MAX_LENGTH } from '../pages/settings/EventSubscriptionsSettings';
 import { eventSubscriptionsApi, EVENT_TYPE_OPTIONS, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import { Modal as confirmModal } from '../utils/modal';
 import i18n from '../i18n';
 
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
@@ -357,6 +358,33 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
       ),
     );
     expect(await screen.findByText('network reset')).toBeTruthy();
+  });
+
+  // A11Y 反证：antd v6 的 loading 只加 spinner / disabled，不带 aria-busy，
+  // 读屏在异步重放期间无「忙」提示（与 a11y-login-page.test.tsx 同一口径）。
+  it('A11Y：死信 replay 在途时按钮暴露 aria-busy，请求结束后复位', async () => {
+    let resolveReplay!: (value: { ok: boolean }) => void;
+    mocked.replayDeadLetter.mockImplementation(
+      () => new Promise<{ ok: boolean }>((resolve) => { resolveReplay = resolve; }),
+    );
+    // 直接触发确认回调：antd 静态 Modal.confirm 的 body holder 会跨用例残留，
+    // 点 DOM 会误中点旧 onOk；spy 掉 confirm 只针对本用例的回调，消除串扰。
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm').mockImplementation((props) => {
+      void (props.onOk as (() => void) | undefined)?.();
+      return { destroy() {}, update() {} } as unknown as ReturnType<typeof confirmModal.confirm>;
+    });
+    try {
+      renderPage();
+      const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+      expect(replayBtn.getAttribute('aria-busy')).toBe('false');
+      await act(async () => { fireEvent.click(replayBtn); });
+      // 请求在途：spinner/disabled 之外必须有 AT 可读的 busy 语义
+      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('true'));
+      await act(async () => { resolveReplay({ ok: true }); });
+      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('false'));
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 
   it('删除订阅请求 reject → 错误 toast（UI-15）', async () => {

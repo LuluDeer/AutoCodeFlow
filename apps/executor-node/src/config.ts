@@ -543,9 +543,13 @@ export const config = {
   // （SandboxUnavailable），绝不静默降级为直跑。
   taskSandbox: (process.env.TASK_SANDBOX || '').trim().toLowerCase(),
   // 内存看门狗采样间隔（毫秒，默认 2000）。测试/调试可调小。
-  taskMemoryWatchdogIntervalMs: parseInt(
-    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000',
-    10,
+  // 与 executor-python config.py 同源：钳到 >= 100ms（MIN_INTERVAL_MS），
+  // 防止 TASK_MEMORY_WATCHDOG_INTERVAL_MS=0/NaN/负数退化成 1ms 忙轮询、饿死任务 IO。
+  taskMemoryWatchdogIntervalMs: Math.max(
+    100,
+    Number.isFinite(parseInt(process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000', 10))
+      ? parseInt(process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS || '2000', 10)
+      : 2000,
   ),
   // ---------------------------------------------------------------------
   // L-3：任务子进程 POSIX 硬资源上限（对齐 executor-python sandbox.py 的

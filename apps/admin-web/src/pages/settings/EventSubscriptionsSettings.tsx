@@ -298,6 +298,7 @@ function DeadLetterSection({
           data-testid={`dead-letter-replay-${record.id}`}
           disabled={!canReplayExpanded}
           loading={replayingId === record.id}
+          aria-busy={replayingId === record.id}
           onClick={() => expandedId && handleReplay(expandedId, record)}
         >
           {t('eventSub.deadLetter.replay')}
