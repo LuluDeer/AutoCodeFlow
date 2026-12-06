@@ -65,6 +65,33 @@ describe("AuditQueryDto", () => {
     );
   });
 
+  // 严格日历日期（fail-open 反证）：@IsISO8601() 单独挂时接受 2026-02-30，
+  // new Date(...) 随后静默归一到 03-02 ⇒ 审计时间窗被平移且无报错。
+  it("rejects startTime=2026-02-30 with 400 (no silent window shift)", async () => {
+    await expect(validate({ startTime: "2026-02-30" })).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it("rejects endTime=2026-02-29 in a non-leap year with 400", async () => {
+    await expect(validate({ endTime: "2026-02-29" })).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it("accepts 2026-02-28 / leap-day 2028-02-29 / a legal timezone offset", async () => {
+    const plain = await validate({ startTime: "2026-02-28" });
+    expect(plain.startTime).toBe("2026-02-28");
+
+    const leap = await validate({ endTime: "2028-02-29" });
+    expect(leap.endTime).toBe("2028-02-29");
+
+    const offset = await validate({
+      startTime: "2026-02-28T23:00:00-05:00",
+    });
+    expect(offset.startTime).toBe("2026-02-28T23:00:00-05:00");
+  });
+
   // AUTH-05: the (resource, resourceId) pair filter rides the same whitelist
   // — declared fields pass, undeclared ones still 400 (W4 discipline kept).
   it("AUTH-05: accepts resourceId and passes the whitelist", async () => {
