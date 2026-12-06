@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 185 轮 · URL 参数归一 + python 配置拉取行定位）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 事务回滚完整性审计 | `audit-transaction-rollback`：抽查 23 事务块（3 手工 queryRunner + 20 TypeORM 托管）回滚/释放/提前 return 全正确、零改动；手工三块 catch rollback+finally release、托管块全程事务 manager 无外层误用 | 无（静态探查级，未做真 PG 故障注入） |
+| URL 参数健壮性审计 | `audit-url-params-robustness`：抽查 15 解析点，**1 真实缺陷** —— `TaskListPage` 的 status/trigger/lastStatus 从 URL 原样透传，`?status=__proto__&trigger=constructor` 原型污染键进 GET /tasks 触后端 @IsEnum 400 → 新增 `normalizeEnumParam` 白名单（取后端枚举全值保合法深链语义），首帧+URL→state 两处归一；4+24 passed 反证 | TaskListPage.tsx + 新 spec |
+| 配置热更新一致性审计 | `audit-config-reload-consistency`：8 路径抽查，7 一致、**1 真实传播缺陷** —— python `config_pull` 缺 `executorId`（与 node pull.ts:314 及 python 自身 register/heartbeat 惯例不对称），同址多行+指纹采集失败歧义态下 admin 抛 404、python 永远停在旧 configVersion（跨实例版本分裂）→ 追加 `&executorId=<quote(id)>`；12+96+69 passed 反证 | config_pull.py + spec |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **506 files / 3,976 passed / 1 skipped**（新 spec 已收集）；python 12 passed；19×2 烟测 exit 0；size/STC/lint:web/config-reload-parity 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- URL 残留：ExecutionsPage `?runtime=` 同型枚举缺陷（第二文件未修）；超长 q 无上限（产品未定口径）；session/templateId/applicationId 无形状校验（畸形值走 API 400 不崩溃）。
+- 配置残留：Redis PUBLISH 失败仅 debug 日志+TTL 兜底（既有取舍）；推模式 reload 失败由前端重试；本次只覆盖 python 拉取行定位，部署后需先 register 落盘实例 id。
+- 事务残留：静态探查级，未做真 PG 故障注入/连接泄漏实测；migration-runner advisory-lock 未审。
+- 本地 `develop` 领先 `origin/develop` **327 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 183 轮 · i18n 插值 + 图片降级 + 真库分页验证）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
