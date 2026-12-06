@@ -2208,5 +2208,6 @@
   "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed": "Subscribed event name (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
   "渠道列表（最多 6 个已注册渠道）": "Channel list (at most 6 registered channels)",
   "要扇出的渠道（取值域 = 已注册渠道枚举，最多 6 个）": "Channels to fan out to (value domain = the registered channel enum, at most 6)",
-  "告警列表（1..1000 条；空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝，超限为 400 VALIDATION_FAILED）": "Alert list (1..1000 items; empty arrays or missing values are rejected by the controller mapping layer with 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY, and over-limit with 400 VALIDATION_FAILED)"
+  "告警列表（1..1000 条；空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝，超限为 400 VALIDATION_FAILED）": "Alert list (1..1000 items; empty arrays or missing values are rejected by the controller mapping layer with 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY, and over-limit with 400 VALIDATION_FAILED)",
+  "静默时长（分钟，1..5256000=10 年）。缺省 = 永不过期（永久静默）：不传时 endTime 落 NULL，规则一直生效直到显式 DELETE；调用方应显式传值": "Silence duration in minutes (1..5256000 = 10 years). Default = never expires (permanent silence): when omitted, endTime is stored as NULL and the rule stays active until an explicit DELETE; callers should pass a value explicitly"
 }

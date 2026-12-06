@@ -36,9 +36,7 @@ import {
 /** 与 helper 的 180s 对齐（helper 在模块加载时已设置，这里只是显式声明）。 */
 jest.setTimeout(180_000);
 
-type Settled<T> =
-  | { ok: true; value: T }
-  | { ok: false; reason: unknown };
+type Settled<T> = { ok: true; value: T } | { ok: false; reason: unknown };
 
 /** 用 Promise.all 制造真并发，同时保留每路的成功/失败结果（不用 allSettled 以免 lib 依赖）。 */
 function settle<T>(p: Promise<T>): Promise<Settled<T>> {
@@ -138,7 +136,9 @@ describe("Agent approvals · real PG concurrency (approvalKey)", () => {
     // 条件 UPDATE WHERE status='pending' 的 CAS：真 PG 下只能有一个 affected=1。
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
-    expect(errorCodeOf(losers[0].reason)).toBe("AGENT_APPROVAL_ALREADY_DECIDED");
+    expect(errorCodeOf(losers[0].reason)).toBe(
+      "AGENT_APPROVAL_ALREADY_DECIDED",
+    );
     expect(httpStatusOf(losers[0].reason)).toBe(409);
     expect(winners[0].value.status).toBe("granted");
 

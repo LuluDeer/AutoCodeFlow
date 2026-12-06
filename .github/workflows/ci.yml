@@ -502,7 +502,7 @@ jobs:
           # INSERT INTO / DELETE FROM 其它表；只有 SELECT/日志仍是 no-op。
           reverse=$(printf '%s' "$collapsed" \
             | sed -E 's/DELETE FROM "migrations"//g' \
-            | grep -oE 'DROP (TABLE|INDEX|COLUMN|CONSTRAINT|TYPE|VIEW|FUNCTION|TRIGGER|SCHEMA|SEQUENCE|EXTENSION) IF EXISTS|ALTER TABLE|UPDATE .* SET|INSERT INTO|DELETE FROM' \
+            | grep -oE 'DROP (TABLE|INDEX|COLUMN|CONSTRAINT|TYPE|VIEW|FUNCTION|TRIGGER|SCHEMA|SEQUENCE|EXTENSION)( CONCURRENTLY)? IF EXISTS|ALTER TABLE|UPDATE .* SET|INSERT INTO|DELETE FROM' \
             || true)
           [ -n "$reverse" ] \
             || { echo "::error::revert did not execute a reverse SQL side effect (down() may be a no-op)"; exit 1; }

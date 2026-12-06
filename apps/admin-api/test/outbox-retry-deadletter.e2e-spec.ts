@@ -193,7 +193,11 @@ interface OutboxRow {
   id: string;
   eventId: string;
   eventType: string;
-  payload: { event?: string; deliveryId?: string; data?: Record<string, unknown> };
+  payload: {
+    event?: string;
+    deliveryId?: string;
+    data?: Record<string, unknown>;
+  };
   dispatchedAt: Date | null;
   attempts: number;
   nextAttemptAt: Date | null;
@@ -255,7 +259,9 @@ async function readOutboxDeadLetters(outboxId: string): Promise<
   );
 }
 
-async function readSubscriptionDeadLetters(subscriptionId: string): Promise<
+async function readSubscriptionDeadLetters(
+  subscriptionId: string,
+): Promise<
   { id: string; subscriptionId: string; eventType: string; attempts: number }[]
 > {
   return db.query(
@@ -290,14 +296,12 @@ describe("Outbox retry / backoff / dead-letter · real PG", () => {
   let subService: EventSubscriptionService;
   let dispatcher: OutboundEventDispatcher;
   let outbox: OutboxDispatcher;
-  let receiver:
-    | {
-        server: Server;
-        okUrl: string;
-        failUrl: string;
-        requests: ReceivedRequest[];
-      }
-    | null = null;
+  let receiver: {
+    server: Server;
+    okUrl: string;
+    failUrl: string;
+    requests: ReceivedRequest[];
+  } | null = null;
 
   // DI 替身只解析两个令牌；两个实例先声明后赋值（同上一轮 e2e）。
   const moduleRef = {
@@ -365,7 +369,9 @@ describe("Outbox retry / backoff / dead-letter · real PG", () => {
     dispatcher?.onModuleDestroy();
     outbox?.onModuleDestroy();
     if (receiver) {
-      await new Promise<void>((resolve) => receiver!.server.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        receiver!.server.close(() => resolve()),
+      );
     }
     await teardownFixtureDb();
   });
@@ -411,7 +417,9 @@ describe("Outbox retry / backoff / dead-letter · real PG", () => {
     expect(failReqs[failReqs.length - 1].headers["x-hub-signature-256"]).toBe(
       expectedSignature(
         sub.secret,
-        String(failReqs[failReqs.length - 1].headers["x-autocodeflow-timestamp"]),
+        String(
+          failReqs[failReqs.length - 1].headers["x-autocodeflow-timestamp"],
+        ),
         failReqs[failReqs.length - 1].body,
       ),
     );
@@ -421,10 +429,10 @@ describe("Outbox retry / backoff / dead-letter · real PG", () => {
       `UPDATE "event_outbox" SET "nextAttemptAt" = $1 WHERE id = $2`,
       [new Date(Date.now() - 1_000), id],
     );
-    await db.query(
-      `UPDATE "event_subscriptions" SET url = $1 WHERE id = $2`,
-      [receiver!.okUrl, sub.id],
-    );
+    await db.query(`UPDATE "event_subscriptions" SET url = $1 WHERE id = $2`, [
+      receiver!.okUrl,
+      sub.id,
+    ]);
     dispatcher.invalidateCache();
 
     // ── 第 2 次扫描：接收器 200 ⇒ 全数送达 ⇒ markDispatched 回写终态 ──

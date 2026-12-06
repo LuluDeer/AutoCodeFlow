@@ -5498,12 +5498,12 @@
             "x-i18n-en": "Recorded as scope only (isSilenced is evaluated before channel fan-out, so deliveries cannot be trimmed per channel; NETOPT-5 (1) made explicit); the value must be a registered channel type"
           },
           "durationMinutes": {
-            "description": "静默时长（分钟，1..5256000=10 年）；缺省走系统默认 TTL（P3-1 上界）",
+            "description": "静默时长（分钟，1..5256000=10 年）。缺省 = 永不过期（永久静默）：不传时 endTime 落 NULL，规则一直生效直到显式 DELETE；调用方应显式传值",
             "example": 60,
             "maximum": 5256000,
             "minimum": 1,
             "type": "number",
-            "x-i18n-en": "Silence duration (minutes, 1..5256000 = 10 years); defaults to the system TTL (P3-1 upper bound)"
+            "x-i18n-en": "Silence duration in minutes (1..5256000 = 10 years). Default = never expires (permanent silence): when omitted, endTime is stored as NULL and the rule stays active until an explicit DELETE; callers should pass a value explicitly"
           },
           "level": {
             "description": "仅静默该级别（精确匹配，非「及以下」）；空 = 全部级别",

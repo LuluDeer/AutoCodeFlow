@@ -175,7 +175,9 @@ describe('artifacts.collectArtifacts', () => {
       const failed = msgs.find((m) => m.includes('无法读取'));
       expect(failed).toBeDefined();
       expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
-      expect(failed).toContain('work\\nFAKE\\r\\x1b[2J/artifacts');
+      // Windows 的 path.join 用反斜杠；只归一化 artifacts 前的路径分隔符，
+      // 不碰 sanitize 产物里的字面 `\\n`/`\\r`/`\\x1b`（它们是转义后的文本）。
+      expect(String(failed).replace(/\\artifacts/g, '/artifacts')).toContain('work\\nFAKE\\r\\x1b[2J/artifacts');
       expect(failed).toContain('denied\\nFAKE-ERR\\r\\x1b[31m');
       expect(msgs.some((m) => m.startsWith('FAKE'))).toBe(false);
     } finally {

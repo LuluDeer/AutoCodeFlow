@@ -240,9 +240,11 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
   let bus: DomainEventBus;
   let dispatcher: OutboundEventDispatcher;
   let outbox: OutboxDispatcher;
-  let receiver:
-    | { server: Server; url: string; requests: ReceivedRequest[] }
-    | null = null;
+  let receiver: {
+    server: Server;
+    url: string;
+    requests: ReceivedRequest[];
+  } | null = null;
 
   // 先声明再赋值：moduleRef 的令牌解析要在两个实例都构造完之后才可能发生。
   const moduleRef = {
@@ -313,7 +315,9 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
   afterAll(async () => {
     dispatcher?.onModuleDestroy();
     if (receiver) {
-      await new Promise<void>((resolve) => receiver!.server.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        receiver!.server.close(() => resolve()),
+      );
     }
     await teardownFixtureDb();
   });
@@ -350,9 +354,7 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
     expect(row.eventId).toMatch(/^execution\.killed:[0-9a-f-]{36}$/);
     expect(row.payload.event).toBe("execution.killed");
     expect(row.payload.schemaVersion).toBe(EVENT_SCHEMA_VERSION);
-    expect(row.payload.deliveryId).toMatch(
-      /^execution\.killed:[0-9a-f-]{36}$/,
-    );
+    expect(row.payload.deliveryId).toMatch(/^execution\.killed:[0-9a-f-]{36}$/);
     expect(row.payload.data).toMatchObject(raw);
     expect(row.attempts).toBe(0);
     expect(row.deadLettered).toBe(false);
@@ -395,7 +397,9 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
       const stillPending = await readOutboxRows(eventName);
       const mine = stillPending.find((r) => r.id === row.id)!;
       expect(mine.dispatchedAt).toBeNull();
-      console.warn("[outbound-e2e] 真 HTTP 投递断言未覆盖（无 RFC1918 地址）。");
+      console.warn(
+        "[outbound-e2e] 真 HTTP 投递断言未覆盖（无 RFC1918 地址）。",
+      );
     }
   });
 
@@ -444,9 +448,7 @@ describe("Outbound event dispatch · real PG outbox landing", () => {
     expect(row.eventType).toBe("executor.online");
     expect(row.eventId).toMatch(/^executor\.online:[0-9a-f-]{36}$/);
     expect(row.payload.event).toBe("executor.online");
-    expect(row.payload.deliveryId).toMatch(
-      /^executor\.online:[0-9a-f-]{36}$/,
-    );
+    expect(row.payload.deliveryId).toMatch(/^executor\.online:[0-9a-f-]{36}$/);
     expect(row.payload.data).toMatchObject(raw);
     expect(row.attempts).toBe(0);
     expect(row.deadLettered).toBe(false);
