@@ -76,6 +76,22 @@ function envFloat(name: string, fallback: number): number {
   return Number.isFinite(v) ? v : fallback;
 }
 
+/** ENV-BOOL：布尔 env 的统一口径（对齐 executor-python 的 pydantic `bool`）。
+ *  背景：同一份 `.env` 写 `EXECUTOR_PULL_MODE=TRUE` 时，python 侧（pydantic）
+ *  开 pull、node 侧（`=== 'true'`）仍是 push——同一开关跨端行为分叉。
+ *  口径：大小写不敏感，兼容 pydantic 全套真值 `true/1/yes/on/t/y`；
+ *  假值 `false/0/no/off/f/n`；空串/未设置/未识别值回落 fallback（保守，
+ *  不因拼写错误擅自把开关拨到与默认相反的一侧）。
+ *  注意 pydantic 对 surrounding 空格会 ValidationError；这里 trim 是宽松超集
+ *  （运维多写空格不会让 node 静默落回 push），不属于跨端方向性漂移。 */
+function envBool(name: string, fallback = false): boolean {
+  const raw = (process.env[name] ?? '').trim().toLowerCase();
+  if (raw === '') return fallback;
+  if (['true', '1', 'yes', 'on', 't', 'y'].includes(raw)) return true;
+  if (['false', '0', 'no', 'off', 'f', 'n'].includes(raw)) return false;
+  return fallback;
+}
+
 /** 2026-10-24 安全审计轮收口：正整数 env 解析——NaN/0/负数一律回落默认。
  * 与 envInt 的差异：envInt 把 0/负值保留给调用方钳制（各语义不同），而
  * 体积上限这类配置的 0/负数没有合法语义（0 = 解除上限、负数 = 全部拒绝），
@@ -486,7 +502,7 @@ export const config = {
   // ARCH-32（ADR-015）: pull 派发模式——true 时执行器不依赖入站可达（NAT 内
   // 部署），改经 POST /executors/pull 长轮询取件；register 自报 dispatchMode
   // 'pull'，admin 侧据此走队列传输分支。默认 false = push 行为逐字节不变。
-  pullMode: process.env.EXECUTOR_PULL_MODE === 'true',
+  pullMode: envBool('EXECUTOR_PULL_MODE'),
   // ---------------------------------------------------------------------
   // 2026-12-03（第十一轮①，PULL-CADENCE）：pull 取件节拍（对齐 executor-python
   // scheduler.py 的 `_PULL_ERROR_BACKOFF_* / _PULL_EMPTY_BACKOFF_*`）。

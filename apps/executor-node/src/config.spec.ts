@@ -192,6 +192,61 @@ describe('executor-node config allowPrivateNetwork (E-04 escape hatch)', () => {
   );
 });
 
+// ENV-BOOL 反证：executor-python 的 `executor_pull_mode: bool`（pydantic）按
+// `TRUE/True/1/yes/on/t/y` 开 pull，node 侧此前只认严格小写 'true'。同一份
+// `.env` 写 `EXECUTOR_PULL_MODE=TRUE`，python executor 进入 pull 而 node
+// executor 仍是 push——注册自报的 dispatchMode 相反，NAT 部署下 node 端永远
+// 收不到任务。此块钉住 node 与 pydantic 的取值口径一致。
+describe('executor-node config pullMode (ENV-BOOL cross-end parity)', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+    delete process.env.EXECUTOR_PULL_MODE;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('defaults to false (push) when unset', async () => {
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(false);
+  });
+
+  it('treats empty string as false (push)', async () => {
+    process.env.EXECUTOR_PULL_MODE = '';
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(false);
+  });
+
+  // 反证组：修复前这 9 个值在 node 侧全部得到 false（push），与 python 相反。
+  it.each(['true', 'TRUE', 'True', '1', 'yes', 'YES', 'on', 't', 'y'])(
+    'accepts %s as pull mode enabled (matches executor-python pydantic bool)',
+    async (value) => {
+      process.env.EXECUTOR_PULL_MODE = value;
+      const { config } = await import('./config');
+      expect(config.pullMode).toBe(true);
+    },
+  );
+
+  it.each(['false', 'FALSE', '0', 'no', 'off', 'n', 'typo-value'])(
+    'treats %s as disabled (push)',
+    async (value) => {
+      process.env.EXECUTOR_PULL_MODE = value;
+      const { config } = await import('./config');
+      expect(config.pullMode).toBe(false);
+    },
+  );
+
+  it('trims surrounding whitespace before deciding', async () => {
+    process.env.EXECUTOR_PULL_MODE = '  TRUE  ';
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(true);
+  });
+});
+
 // AUTOFLOW-API-URL-01：任务 env 注入的 admin 基址优先级必须与 executor-python
 // 的 `admin_api.get_admin_api_base_url()` 逐条对齐（external > internal > default），
 // 也与本仓 `middleware/auth.ts::getAdminApiUrl` 同序——同一进程对"admin 在哪"

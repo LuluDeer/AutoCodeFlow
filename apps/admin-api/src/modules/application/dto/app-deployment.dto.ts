@@ -6,7 +6,6 @@ import {
   IsUUID,
   IsInt,
   IsIn,
-  IsISO8601,
   MaxLength,
   Min,
   Max,
@@ -16,6 +15,7 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { RunMode } from "../entities/app-deployment.entity";
 import { AppDeploymentEventType } from "../entities/app-deployment-event.entity";
 import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
@@ -228,7 +228,7 @@ export class ListDeploymentEventsQueryDto {
     description: "起始时间（ISO 8601）；半开区间含头：createdAt >= since",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   since?: string;
 
   /** 半开区间不含尾：createdAt < until（ISO 8601）——按天滚窗可无缝衔接。 */
@@ -236,6 +236,6 @@ export class ListDeploymentEventsQueryDto {
     description: "结束时间（ISO 8601）；半开区间不含尾：createdAt < until",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   until?: string;
 }
