@@ -1806,6 +1806,15 @@
 - **验证终态**：guard 146/146；admin-web 504 files/3960 passed；烟测 exit 0。
 - 本轮未收口（进 Round 191）：执行端点任务可见性；429 退避；本地 develop 未 push。
 
+### Round 193 — 2026-12-06（批量失败项保留）
+
+- 输入：3 个并行 agent（批量恢复 / 时间本地化 / 心跳一致性）。
+  - `audit-batch-error-recovery`：3 执行器批量路径部分失败清空选中 → onDone 传 failedIds 收敛（4 反证+58 passed）。
+  - `audit-time-localization`：12 时间显示全本地化零改动（76 passed）。
+  - `audit-heartbeat-consistency`：11 心跳路径全一致零改动，报 register 恢复不发 executor.online 缺口（49+18 passed）。
+- **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
+- 本轮未收口（进 Round 193）：register executor.online 事件语义；批量轮询/toast 残留；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

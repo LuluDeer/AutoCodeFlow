@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 173 轮 · 批量失败项保留）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 批量操作错误恢复审计 | `audit-batch-error-recovery`：抽查 7 路径/10 入口，4 完整、**3 执行器批量路径同缺陷** —— 热更/轮换/移除部分成功时无条件 `onDone()` 清空全部选中，失败台无法一键重试（明细 toast 有，缺失败项保留）→ `onDone` 改传 `failedIds`、ExecutorListPage 收敛为失败 id（可选参数保持旧调用点零改动）；4 反证+58 passed | batchActions.tsx + ExecutorListPage.tsx + 新 spec |
+| 时间本地化审计 | `audit-time-localization`：12 处时间显示全本地化、零改动 —— pages/components 内裸调 `toLocale*` 0 处、ALLOWLIST 空、唯一 `toLocaleTimeString(currentLocale())` 是守卫豁免的仅时刻形态；440 错误码三方一致 | 无（76 passed，user-facing-language 绿） |
+| 心跳状态一致性审计 | `audit-heartbeat-consistency`：11 路径全一致、零改动 —— 无乐观锁是明确设计决策（超卖由原子 SQL 下限兜住）、offline→online 由 wasOnline 快照幂等、stale cutoff 90s+2 次确认≈150s 无误判；**报告 1 事件语义缺口** —— register 从 OFFLINE→ONLINE 不发 executor.online（stale 判死后重新注册订阅方收不到恢复信号） | 无（49+18 passed） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **505 files / 3,964 passed / 1 skipped**（新 spec 已收集）；批量 4+58 passed；19×2 烟测 exit 0；size/STC/lint:web/tsc 全绿。
+- 3 agent 中 1 个修复真实恢复缺陷、2 个全面审计零改动（1 个报事件语义缺口待裁决）。
+
+**没做/留给下一轮**
+- 心跳缺口：register OFFLINE→ONLINE 补发 executor.online（需产品裁决事件语义；executor.service.ts 已顶格 size-caps 禁改，需专门切片）。
+- 批量残留：执行器批量无即时列表失效（仅 30s 轮询）、失败原因 toast 只前 3 条、批量终止部分失败保留全部原选中（低严重度）。
+- 本地 `develop` 领先 `origin/develop` **314 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 171 轮 · 软删除版本隔离 + 403 判定）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
