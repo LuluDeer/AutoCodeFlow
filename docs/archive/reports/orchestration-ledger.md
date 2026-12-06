@@ -1871,6 +1871,16 @@
 - **验证终态**：guard 146/146；admin-web 506 files/3976 passed；python 12；烟测 exit 0。
 - 本轮未收口（进 Round 205）：ExecutionsPage runtime 枚举；Redis PUBLISH 失败；真 PG 故障注入；本地 develop 未 push。
 
+### Round 207 — 2026-12-06（执行枚举归一 + 下载竞态）
+
+- 输入：3 个并行 agent（执行枚举 / 下载竞态 / body limit）。
+  - `fix-exec-enum-params`：ExecutionsPage runtime/triggerType/status 白名单（54 passed 23 反证，纠正 triggerType 非 @IsEnum）。
+  - `audit-download-race`：audit CSV 静默失败+ArtifactsPage 无连点锁 → showApiError+inFlightDownloads（55 passed 反证）。
+  - `audit-body-limits`：9 上传端点全正确零改动（纠正全局 1mb 非 100kb）。
+- 集成：lead 排查两 agent 同现 ExecutionsPage.tsx 冲突（实为互补无冲突）。
+- **验证终态**：guard 146/146；admin-web 506 files/4001 passed（破 4000）；烟测 exit 0。
+- 本轮未收口（进 Round 207）：非 URL 路径畸形 status；同步 revoke；413 errorCode；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

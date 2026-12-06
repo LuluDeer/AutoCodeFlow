@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 187 轮 · 执行枚举归一 + 下载竞态）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| ExecutionsPage 枚举收敛 | `fix-exec-enum-params`：前轮 URL 健壮性残留 `?runtime=`/`?triggerType=`/`status` 原样透传 → 复用 normalizeEnumParam 白名单（首帧+URL→state 两处）；**纠正任务书前提** —— triggerType 实为 `@IsString @MaxLength(64)` 自由串非 @IsEnum，白名单取 9 值并集（含 misfire/dependency/rollback/webhook/agent）避免挡掉 UI 合法值；status 既有 parseStatusFilter 只 split 无白名单，一并逐 token 白名单；54 passed（23 反证） | ExecutionsPage.tsx + spec |
+| 下载竞态审计 | `audit-download-race`：抽查 9 下载路径，**2 真实缺陷** —— ① audit CSV 导出空 catch（`client.ts` blob 4xx 不弹 toast 的过时注释）静默失败 → showApiError；② ArtifactsPage 下载无连点锁（同页 ArtifactsList/PreviewModal 都有 busy 闸门）→ 模块级 `inFlightDownloads` Set 同步闸门（因主函数 299/300 顶 size-caps，抽取模块级）；55 passed 反证 | ArtifactsPage.tsx + audit/index.tsx + 2 spec |
+| body limit 审计 | `audit-body-limits`：抽查 9 上传/大 payload 端点全正确、零改动；**纠正任务书前提** —— 全局非 100kb 而是 main.ts 显式 1mb（注册在 app.init 前、body-parser 跳过已解析体），7 multer 上传各有独立 limit + 服务层同值复核，超限经 PayloadTooLargeException→413 非 500 | 无 |
+
+**集成（lead 亲自裁决）**
+- **冲突排查**：两个切片都在工作树出现 ExecutionsPage.tsx，但 download-race agent 明确未碰它（仅改 ArtifactsPage/audit）；git diff 确认只有 normalizeEnumParam（枚举收敛）与 inFlightDownloads（下载锁，在 ArtifactsPage）分属不同文件，互补无冲突。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **506 files / 4,001 passed / 1 skipped**（首次突破 4000）；切片 85 passed；19×2 烟测 exit 0；size/STC/lint:web/tsc 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动（2 个纠正了任务书错误前提）。
+
+**没做/留给下一轮**
+- ExecutionsPage 残留：保存视图回填/localStorage 视图的畸形 status 未归一（非 URL 路径）；白名单静态数组需随后端枚举同步。
+- 下载残留：6+ API helper 在 a.click 后同步 revokeObjectURL（Chrome 安全、Firefox/Safari 大文件可能中断，跨文件共性问题）；ArtifactsPage 锁无视觉 loading 态（守 size-caps）。
+- body limit 残留：413 响应 errorCode=null + 框架英文文案（multer 先于服务层拦截使目录码不可达，需改 filter）。
+- 本地 `develop` 领先 `origin/develop` **329 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 185 轮 · URL 参数归一 + python 配置拉取行定位）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
