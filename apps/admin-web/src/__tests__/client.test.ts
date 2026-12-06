@@ -234,6 +234,25 @@ describe('NETOPT-7① canceled requests bypass retry and toast', () => {
   });
 });
 
+// ABORT-TOAST（纵深防御）：client.ts:441 拦截器已对取消静默；但页面 catch 只要漏
+// 一次 abort/seq guard 直接 showApiError(err)，取消仍会被误弹成「请求失败」。
+// showApiError 是错误 toast 的统一出口，必须自身识别取消——口径与拦截器一致。
+describe('ABORT-TOAST: showApiError 对取消请求静默，普通错误照常弹', () => {
+  it.each([
+    ['CanceledError (axios.isCancel)', () => new CanceledError('canceled')],
+    ['AxiosError{code:ERR_CANCELED}', () => new AxiosError('canceled', AxiosError.ERR_CANCELED)],
+    ['DOMException{name:AbortError}', () => new DOMException('aborted', 'AbortError')],
+  ])('%s ⇒ 不弹 toast', (_name, makeErr) => {
+    showApiError(makeErr());
+    expect(message.error).not.toHaveBeenCalled();
+  });
+
+  it('普通 Error ⇒ 仍弹（反证：守卫没有把所有错误一并吞掉）', () => {
+    showApiError(new Error('network broken'));
+    expect(message.error).toHaveBeenCalledExactlyOnceWith('network broken');
+  });
+});
+
 describe('401 refresh and DR-04 logout race', () => {
   it.each(['get', 'post'])('$0 still replays after a successful 401 refresh', async (method) => {
     adapter.mockImplementationOnce(failure(401));

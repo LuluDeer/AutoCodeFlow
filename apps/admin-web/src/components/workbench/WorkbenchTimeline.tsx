@@ -36,6 +36,19 @@ import type {
 
 const { Text } = Typography;
 
+/**
+ * 「过程」区工具调用的渲染上限（防御性渲染封顶）。
+ *
+ * 后端 `AgentSessionService.listToolCalls()` 没有 take/limit，实时增量
+ * `mergeToolCall()` 也不封顶——长会话里 `detail.toolCalls` 可以无界增长；
+ * 而每个 ToolCard 带一个 Collapse + 两段 <pre>，无上限 `.map()` 会把 DOM 撑爆。
+ *
+ * 渲染层只保留最近 MAX_RENDERED_TOOL_CALLS 条；头部计数仍报真实总数
+ * （优先 toolCallCount），被隐藏条数以 `+N` 明示——不新增 locale key，
+ * 与后端 steps 的 `slice(-50)` 及 WorkbenchPage 的历史截断提示同一口径。
+ */
+const MAX_RENDERED_TOOL_CALLS = 50;
+
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
 
 type ApprovalWithCall = WorkbenchApprovalItem & { callId?: string | null };
@@ -302,6 +315,8 @@ export default function WorkbenchTimeline({
     ? assistantSteps.filter((s) => stripActorPrefix('assistant', s.content || s.contentPreview || '').trim())
     : assistantSteps;
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
+  const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
+  const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
   const conclusionText = typeof detail.conclusion === 'string'
@@ -448,14 +463,17 @@ export default function WorkbenchTimeline({
                         {processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
                       </Text>
                       <Text type="secondary" className="cxwb-msg-time">
-                        {t('workbench.timeline.tools', { count: detail.toolCalls.length })}
+                        {t('workbench.timeline.tools', { count: detail.toolCallCount ?? detail.toolCalls.length })}
+                        {hiddenToolCalls > 0 ? (
+                          <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
+                        ) : null}
                       </Text>
                     </span>
                   ),
                   children: (
                     <div className="cxwb-fold-body">
                       {processSteps.map((step) => <StepCard key={step.seq} step={step} />)}
-                      {detail.toolCalls.map((call, idx) => (
+                      {renderedToolCalls.map((call, idx) => (
                         <ToolCard key={call.id ?? `${call.toolName}-${idx}`} call={call} />
                       ))}
                     </div>
