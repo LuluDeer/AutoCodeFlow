@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 230 轮 · develop 首次推送 + CI 红灯两批修复 + 11 个 dependabot PR 合并）
+
+**背景与决策**：本地 `develop` 领先 `origin/develop` **373 个提交**（origin 停在 12-04 `a1d5a833`），origin 上 12 个 PR（11 dependabot + 1 release-please）全红，但红点均为**旧基线继承**（`check-migrations` 的 `capture-docs-screenshots.mjs` 未登记、`desktop-bundle-drift` 等本地早已修）。判断：**先推 develop、修 CI，再处理依赖 PR**（依赖 PR 基于旧 develop，先合会冲突且不解决基线）；release-please 指向 main，单独处理。
+
+**推送与修复（两批）**
+- `b57e29ae`（373 提交）→ CI run 47692585354：**9 红**。
+- `8a7386f0`：admin-api-test ×4（`test/approval-concurrency.e2e-spec.ts` 等 3 个 e2e spec 的 prettier 漂移——CI 的 `npm run lint` 覆盖 `src+test`，本地 `lint:api` 只看 `src`）→ eslint --fix；api-types-drift（`CreateSilenceDto.durationMinutes` 新描述缺英文映射）→ `openapi-en-map.json` + 重导出；desktop-bundle-drift（源码改动只回填 source-digest、未重打 bundle 字节哈希）→ `npm run build:executor` 重打（`5b4494e5…` → `6608cb36…`）；admin-api-migrations（QA-08 正则不识别 `DROP INDEX CONCURRENTLY IF EXISTS`）→ 正则加 `( CONCURRENTLY)?`；windows-node-tests（LOG-INJ 用例用含 `\n/\r` 文件名，Windows 无法创建）→ win32 skip；R19 mock 路径未归一化 → 两边 `path.resolve`；desktop-e2e-smoke（connection-state 的带 token query URL 被新语义闸拒绝、ctx-file-injection 的未登记 root 被 P2-B 白名单拒）→ 断言被拒 + 改走合法 URL / sessionId；admin-web browser-stub（换页滚动复位是异步 useEffect）→ `expect.poll`。
+- `744ead8c`：补跑 `gen:api-types`；Windows 剩余两处；→ **CI run 47698148323 success（develop 首次全绿）**。
+
+**PR 批量处理**
+- `gh pr update-branch` 把 10 个 develop dependabot PR rebase 到最新 develop；确认无失败后全部 squash-merge（#218-#228）。
+- `#224`（executor-node dev-deps）唯一真实红：依赖变更改变 ncc 产物字节 ⇒ 取 CI 重打的 **actual `f1c322c9…`** 回填 `executor-node-bundle.sha256`（分支提交 `bf71028f`）后合并。
+- 合并态 CI run 47703591167 仅 `admin-web-coverage` 假红：Vite 升级后不再产出 `preload-helper` chunk，而守卫无条件要求它存在 ⇒ 改为**仅当首屏资源 >24（用掉预留名额）时才要求**（`216cd2ab`，判据牙齿不变）。
+- 合并态 CI run 47707258077 仅 `check-migrations` 红：`first-paint` 测试行数变化使 STC-081 `specLine` 漂移（272→293）⇒ 本轮修正。
+
+**验证终态**：CI run 47698148323（`744ead8c`）**success**；合并后最终 run 由本轮最后一次推送触发，待观察（预期只余 STC 修正）。
+**遗留**：`#229`（minimatch，target main）与 `#217`（release-please，target main）未动；main 仍在 `a1d5a833`，develop 已含全部 11 个依赖升级。
+**本地**：`develop` 与 `origin/develop` 同步（含本轮 CI 修复提交），未 push 到 main。
+
 ## 本次交接（2026-12-07 第 229 轮 · notification P2 批次 + artifacts 2×P1 + node SDK/notify/ai 审计）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

@@ -1407,7 +1407,7 @@
       "id": "STC-081",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/first-paint-no-unused-vendor.test.ts",
-      "specLine": 272,
+      "specLine": 293,
       "needle": "const cfg = readFileSync(join(__dirname, '..', '..', 'vite.config.ts'), 'utf-8');",
       "reads": [
         "apps/admin-web/vite.config.ts",

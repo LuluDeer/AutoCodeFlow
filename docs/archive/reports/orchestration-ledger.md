@@ -2144,6 +2144,14 @@
 - 验收级别：artifacts/notification 单测+真实临时目录；node SDK 真实进程内 HTTP；notify/ai 单测。
 - 本轮未收口（进 Round 250）：artifacts P2（并发计数/413 映射/API Key 归一/容量配额）；notification 默认 TTL 产品决策；node SDK P3 清单；notify 超时/鉴权口径；共享 executor 同 UID 架构 P1；本地 develop 未 push。
 
+### Round 250 — 2026-12-07（develop 首次推送 + CI 红灯两批修复 + 11 个 dependabot PR 合并）
+
+- 背景：本地 develop 领先 origin 373 提交；origin 12 个 PR 全红但均为旧基线继承。决策：先推 develop 修 CI，再处理依赖 PR。
+- 推送 `b57e29ae` → CI 9 红；`8a7386f0` 修：3 个 admin-api e2e spec prettier、openapi en 映射、bundle 重打、QA-08 `CONCURRENTLY` 正则、windows LOG-INJ skip + R19 mock 归一化、desktop e2e 两例适配、web e2e poll；`744ead8c` 补 gen:api-types + windows 剩余 → **run 47698148323 success**（首次全绿）。
+- PR：10 个 develop dependabot PR update-branch 后全部 squash-merge；#224 取 CI actual `f1c322c9…` 回填 bundle manifest 后合并；合并态 admin-web-coverage 因 Vite 不再产出 preload-helper 假红 → `216cd2ab` 改为仅资源 >24 时才要求；STC-081 specLine 272→293 随本轮修正。
+- 遗留：#229/#217 均 target main 未动；main 仍在 a1d5a833。
+- 验证：首次全绿 run 成功；最终 run 待最后一推确认。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
