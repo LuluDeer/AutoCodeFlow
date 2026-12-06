@@ -180,6 +180,32 @@ describe("TaskController.trigger — Idempotency-Key（G10）", () => {
     ).rejects.toMatchObject({ errorCode: "TASK_IDEMPOTENCY_KEY_INVALID" });
   });
 
+  it("【反证·有牙】头存在但为空/纯空白 → 400 INVALID，不静默跳过幂等", async () => {
+    const { controller, taskService, idempotency } = make({
+      ok: false,
+      reason: "replay",
+    });
+    for (const bad of ["", "   "]) {
+      await expect(
+        controller.trigger("task-1", {} as never, user, req, bad),
+      ).rejects.toMatchObject({ errorCode: "TASK_IDEMPOTENCY_KEY_INVALID" });
+    }
+    // 反证核心：旧实现 `if (idemKey && ...)` 把空头当「没带键」→ 直接触发，
+    // 幂等被静默跳过（重试可重复落库）。新实现必须既不触发也不 claim。
+    expect(taskService.trigger).not.toHaveBeenCalled();
+    expect(idempotency.claim).not.toHaveBeenCalled();
+  });
+
+  it("控制组：根本没带 Idempotency-Key 头 → 行为不变，照常触发且不 claim", async () => {
+    const { controller, taskService, idempotency } = make({
+      ok: true,
+      release: jest.fn().mockResolvedValue(undefined),
+    });
+    await controller.trigger("task-1", {} as never, user, req);
+    expect(idempotency.claim).not.toHaveBeenCalled();
+    expect(taskService.trigger).toHaveBeenCalledTimes(1);
+  });
+
   it("触发失败释放幂等键（允许客户端重试）", async () => {
     const release = jest.fn().mockResolvedValue(undefined);
     const { controller, taskService } = make({ ok: true, release });

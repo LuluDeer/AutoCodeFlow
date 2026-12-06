@@ -1,3 +1,7 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 describe('executor-node config admin API URLs', () => {
   const originalEnv = process.env;
 
@@ -190,6 +194,61 @@ describe('executor-node config allowPrivateNetwork (E-04 escape hatch)', () => {
       expect(config.allowPrivateNetwork).toBe(false);
     },
   );
+});
+
+// ENV-BOOL 反证：executor-python 的 `executor_pull_mode: bool`（pydantic）按
+// `TRUE/True/1/yes/on/t/y` 开 pull，node 侧此前只认严格小写 'true'。同一份
+// `.env` 写 `EXECUTOR_PULL_MODE=TRUE`，python executor 进入 pull 而 node
+// executor 仍是 push——注册自报的 dispatchMode 相反，NAT 部署下 node 端永远
+// 收不到任务。此块钉住 node 与 pydantic 的取值口径一致。
+describe('executor-node config pullMode (ENV-BOOL cross-end parity)', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+    delete process.env.EXECUTOR_PULL_MODE;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('defaults to false (push) when unset', async () => {
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(false);
+  });
+
+  it('treats empty string as false (push)', async () => {
+    process.env.EXECUTOR_PULL_MODE = '';
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(false);
+  });
+
+  // 反证组：修复前这 9 个值在 node 侧全部得到 false（push），与 python 相反。
+  it.each(['true', 'TRUE', 'True', '1', 'yes', 'YES', 'on', 't', 'y'])(
+    'accepts %s as pull mode enabled (matches executor-python pydantic bool)',
+    async (value) => {
+      process.env.EXECUTOR_PULL_MODE = value;
+      const { config } = await import('./config');
+      expect(config.pullMode).toBe(true);
+    },
+  );
+
+  it.each(['false', 'FALSE', '0', 'no', 'off', 'n', 'typo-value'])(
+    'treats %s as disabled (push)',
+    async (value) => {
+      process.env.EXECUTOR_PULL_MODE = value;
+      const { config } = await import('./config');
+      expect(config.pullMode).toBe(false);
+    },
+  );
+
+  it('trims surrounding whitespace before deciding', async () => {
+    process.env.EXECUTOR_PULL_MODE = '  TRUE  ';
+    const { config } = await import('./config');
+    expect(config.pullMode).toBe(true);
+  });
 });
 
 // AUTOFLOW-API-URL-01：任务 env 注入的 admin 基址优先级必须与 executor-python
@@ -674,5 +733,111 @@ describe('executor-node runtime hardening configs (round 11)', () => {
     expect(config.logFlushMaxRounds).toBe(1);
     expect(config.logFlushTimeBudgetMs).toBe(50);
     expect(config.logFlushShutdownTimeoutMs).toBe(100);
+  });
+});
+
+describe('executor-node config taskMemoryWatchdogIntervalMs (R111 clamp)', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+    delete process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('defaults to 2000 when unset', async () => {
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBe(2000);
+  });
+
+  it.each(['0', '-1', 'abc', '1'])('clamps invalid/small value %s to >= 100ms', async (raw) => {
+    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS = raw;
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBeGreaterThanOrEqual(100);
+  });
+
+  it('keeps a valid large value', async () => {
+    process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS = '5000';
+    const { config } = await import('./config');
+    expect(config.taskMemoryWatchdogIntervalMs).toBe(5000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P2-D：WORK_DIR 属主/权限校验（ensureWorkDirSafe）
+// ---------------------------------------------------------------------------
+describe('executor-node config ensureWorkDirSafe (P2-D WORK_DIR owner/mode)', () => {
+  const itPosix = process.platform === 'win32' ? it.skip : it;
+  const tempDirs: string[] = [];
+
+  function makeTempDir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-p2d-'));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('creates a missing WORK_DIR and hardens it to 0700', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const root = makeTempDir();
+    const dir = path.join(root, 'nested', 'tasks');
+
+    expect(ensureWorkDirSafe(dir)).toBe(path.resolve(dir));
+    const stats = fs.statSync(dir);
+    expect(stats.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') {
+      expect(stats.mode & 0o777).toBe(0o700);
+    }
+  });
+
+  itPosix('tightens group/other-accessible existing dir to 0700 and warns', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const { logger } = await import('./logger');
+    const dir = makeTempDir();
+    fs.chmodSync(dir, 0o777);
+    const warn = jest.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
+
+    ensureWorkDirSafe(dir);
+
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('P2-D'));
+  });
+
+  itPosix('rejects a symlink WORK_DIR (does not follow it)', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const root = makeTempDir();
+    const real = path.join(root, 'real');
+    fs.mkdirSync(real, { mode: 0o700 });
+    const link = path.join(root, 'link');
+    fs.symlinkSync(real, link, 'dir');
+
+    expect(() => ensureWorkDirSafe(link)).toThrow(/符号链接/);
+  });
+
+  itPosix('rejects a WORK_DIR owned by another uid', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const dir = makeTempDir();
+    const current = typeof process.geteuid === 'function' ? process.geteuid() : 0;
+    jest.spyOn(process, 'geteuid').mockReturnValue(current + 10_000);
+
+    expect(() => ensureWorkDirSafe(dir)).toThrow(/属主/);
+  });
+
+  it('rejects a regular file used as WORK_DIR', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const file = path.join(makeTempDir(), 'not-a-dir');
+    fs.writeFileSync(file, 'x');
+
+    expect(() => ensureWorkDirSafe(file)).toThrow(/不是目录/);
   });
 });

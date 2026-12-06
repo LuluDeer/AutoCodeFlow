@@ -49,6 +49,9 @@ export default function ExecMobileCard({
   onKill,
   onOpen,
 }: ExecMobileCardProps) {
+  // 畸形数据防御：后端 items 偶发含 null 元素（异常形状）；本卡片被直接渲染时
+  // 读 r.status / r.id 会抛错 ⇒ 整页白屏。空元素不渲染，有效行口径逐字不变。
+  if (!r) return null;
   const cfg = statusMap[r.status] ?? { badge: 'default' as BadgeStatus, label: r.status };
   const executor = nameOf(r) ?? r.executorAddress;
   const timeText = r.startTime

@@ -140,6 +140,14 @@ export interface AgentBudget {
 @Index("idx_agent_sessions_kind_createdAt", ["kind", "createdAt"])
 // P6：按父会话反查子会话（执行器 Agent 的澄清链）
 @Index("idx_agent_sessions_parentSessionId", ["parentSessionId"])
+// owner-session-dedup-db：sop_review 发布复核的去重键。**partial 唯一**——
+// 只对写入 reviewKey 的行生效；其它 kind / 字段不全 / 存量行均为 NULL 不参与。
+// 与迁移 1790000000206 的 `uq_agent_sessions_reviewKey` 逐字对应（名字/列/唯一性/
+// 谓词），check-index-drift 比对名称/表/列序/唯一性。
+@Index("uq_agent_sessions_reviewKey", ["reviewKey"], {
+  unique: true,
+  where: '"reviewKey" IS NOT NULL',
+})
 export class AgentSession {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -182,6 +190,20 @@ export class AgentSession {
    */
   @Column({ type: "jsonb", nullable: true })
   contextJson: Record<string, unknown> | null;
+
+  /**
+   * owner-session-dedup-db：`sop_review` 会话的确定性发布复核去重键
+   * （sha256 小写 hex，64 位）。由 `AgentSessionService.create` 对
+   * `(createdBy, sopId, cardHash, contentHash, bump)` 计算；口径见迁移
+   * 1790000000206 头注，与 `findReviewSessionByKey` 的字段集合一致。
+   *
+   * NULL = 不参与去重（其它 kind / 锚点字段不全 / 存量行）。唯一性由 partial
+   * 索引 `uq_agent_sessions_reviewKey` 保证：两个 pod 冷启动同刻建同一复核会话
+   * 时，后写的一路撞 23505，服务侧按本列回读既有会话 ⇒ 只有一个 approvalKey。
+   * 本列不进 DTO/前端，纯服务端去重基础设施。
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  reviewKey: string | null;
 
   /**
    * 作用域约束（设计文档 03 §5.3）：本会话允许操作哪些 application /

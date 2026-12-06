@@ -988,8 +988,10 @@ export class TaskController {
   ) {
     let releaseClaim: (() => Promise<void>) | null = null;
     const idemKey = idempotencyKey?.trim();
-    if (idemKey && this.idempotency) {
-      if (!IdempotencyService.isValidKey(idemKey)) {
+    // 只要客户端带了 Idempotency-Key 头就必须校验：空串/纯空白是非法键，
+    // 不能与「根本没带键」混为一谈而静默跳过幂等——那等于没有幂等。
+    if (this.idempotency && idempotencyKey !== undefined) {
+      if (!idemKey || !IdempotencyService.isValidKey(idemKey)) {
         throw new AppError("TASK_IDEMPOTENCY_KEY_INVALID");
       }
       const claimed = await this.idempotency.claim(

@@ -12,7 +12,7 @@
  *     存在 stopped 未覆盖时给 info 提示。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, waitFor, screen, fireEvent } from '@testing-library/react';
+import { render, cleanup, waitFor, screen, fireEvent, act } from '@testing-library/react';
 import AppDeploymentPage from '../pages/AppDeploymentPage';
 import { deploymentsApi, applicationsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
@@ -77,6 +77,27 @@ describe('R2 §4.4 upgrade-all 覆盖面显式化', () => {
   });
 
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  // A11Y 反证：antd v6 的 confirmLoading 只转圈+吞点击，不下发 aria-busy，
+  // 读屏在升级在途期间无「忙」提示（与 a11y-login-page.test.tsx 同一口径）。
+  it('A11Y：升级请求在途时确认按钮暴露 aria-busy，结束后复位', async () => {
+    type UpgradeResult = Awaited<ReturnType<typeof applicationsApi.upgradeAll>>;
+    let failUpgrade!: (reason?: unknown) => void;
+    vi.mocked(applicationsApi.upgradeAll).mockImplementation(
+      () => new Promise<UpgradeResult>((_resolve, reject) => { failUpgrade = reject; }),
+    );
+    await openRolloutModal();
+
+    const okBtn = screen.getByRole('button', { name: /确\s*认\s*升\s*级|Confirm upgrade/ });
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failUpgrade(Object.assign(new Error('upgrade failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
+  });
 
   it('zh/en 双语都有覆盖面提示/开关/跳过原因键', async () => {
     const zh = (await import('../locales/zh')).default as Record<string, string>;

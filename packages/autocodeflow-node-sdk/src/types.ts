@@ -88,7 +88,13 @@ export interface TaskEnv {
 }
 
 /**
- * The value returned (and reported back to the Admin API) by a task handler.
+ * The value returned by a task handler.
+ *
+ * IMPORTANT: executor-node runs task scripts as child processes and captures
+ * their stdout/stderr; it does **not** read this return value. `output` /
+ * `message` / `logs` are therefore caller-facing convenience fields, not an
+ * automatic reporting channel — use `ctx.http` (or `ctx.logger`, whose output
+ * goes to stdout) for data that must reach the Admin API.
  */
 export interface TaskResult {
   /** Whether the task completed successfully */

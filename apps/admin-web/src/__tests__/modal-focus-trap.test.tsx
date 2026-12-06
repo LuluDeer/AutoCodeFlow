@@ -40,6 +40,52 @@ describe('R18 ModalFocusTrap', () => {
     cleanup();
   });
 
+  it('Drawer：Tab 到末尾后焦点回到抽屉内，不得落到 body（rc useLockFocus 同款兜底）', () => {
+    render(
+      <>
+        <ModalFocusTrap />
+        <div className="ant-drawer">
+          <button type="button">drawer-first</button>
+          <button type="button">drawer-last</button>
+        </div>
+      </>,
+    );
+    const first = screenButton('drawer-first');
+    const last = screenButton('drawer-last');
+
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+
+    first.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    cleanup();
+  });
+
+  it('焦点已落到 body 时：Tab/Shift+Tab 从浮层首尾闭合（浏览器漏一拍形态）', () => {
+    render(
+      <>
+        <ModalFocusTrap />
+        <div className="ant-drawer">
+          <button type="button">lost-first</button>
+          <button type="button">lost-last</button>
+        </div>
+      </>,
+    );
+    const first = screenButton('lost-first');
+    const last = screenButton('lost-last');
+
+    document.body.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+
+    document.body.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    cleanup();
+  });
+
   it('没有 .ant-modal 时不接管 Tab（焦点留在原处）', () => {
     render(
       <>

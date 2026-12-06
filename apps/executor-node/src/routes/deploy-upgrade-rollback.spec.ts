@@ -57,6 +57,7 @@ import { buildDeploymentPaths, deployRouter, runningApps, resetDaemonRestartStat
 import * as downloadLib from '../lib/download';
 import * as runCommandLib from '../run-command';
 import { buildToolchainForTest, seedToolchainForTest, invalidateToolchain } from '../toolchain';
+import { __setGitRepoDnsResolverForTest } from '../git-repo-dns-resolver';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
 const mockCp = childProcess as jest.Mocked<typeof childProcess>;
@@ -132,6 +133,8 @@ describe('EN-01 升级失败：软链与进程必须一起回滚', () => {
     jest.clearAllMocks();
     resetDaemonRestartState();
     mockPost.mockResolvedValue({ data: {} });
+    // P2-B：/api/deploy 的 gitRepo DNS 闸可注入；固定公网 TEST-NET-1，避免真实 DNS。
+    __setGitRepoDnsResolverForTest(async () => ['192.0.2.1']);
     seedToolchainForTest(
       buildToolchainForTest({ node: { path: 'node', source: 'host', verified: true, version: 'v24.0.0' } }),
     );
@@ -150,6 +153,7 @@ describe('EN-01 升级失败：软链与进程必须一起回滚', () => {
   afterEach(async () => {
     runningApps.clear();
     invalidateToolchain();
+    __setGitRepoDnsResolverForTest(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 

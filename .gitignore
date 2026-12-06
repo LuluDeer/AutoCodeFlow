@@ -76,6 +76,7 @@ apps/executor-*/tasks/
 # 工具运行时文件
 .codegraph/
 .zcode/
+.semindex/
 .env.isolated
 *.pid
 

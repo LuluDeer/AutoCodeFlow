@@ -40,6 +40,9 @@ import { assertSafeHttpUrl } from '../lib/ssrf-guard';
 import { isSafePathSegment } from '../safe-path';
 // URL 脱敏（log-safe-url 先例，与 deploy.ts/execute.ts 的 redactUrl 同一正则）。
 import { redactUrl } from '../redact-url';
+// 日志注入：name/version/downloadUrl 均来自请求体，redactUrl 只去凭据，
+// 不处理 \n/\r/\x1b 等控制字符，进单行日志前统一净化。
+import { sanitizeLogText } from '../sanitize-log-text';
 // P10（executor 包版本收敛）：checksum 验证通过后落 manifest，供心跳
 // installedPackages 扫描（installed-packages.ts 是本文件落盘事实的读面）。
 import {
@@ -123,7 +126,7 @@ updatePackageRouter.post('/update-package', async (req: Request, res: Response) 
   updateInProgress = true;
   // 与 deploy.ts/execute.ts 的 redactUrl 同款：downloadUrl 可携带 user:token@
   // 形式的内嵌凭据（私服下载地址），原文落日志即泄漏。
-  logger.info(`[update-package] Received update request: ${body.name}@${body.version} from ${redactUrl(body.downloadUrl)}`);
+  logger.info(`[update-package] Received update request: ${sanitizeLogText(body.name)}@${sanitizeLogText(body.version)} from ${sanitizeLogText(redactUrl(body.downloadUrl))}`);
 
   // Respond immediately — the actual update runs async. E-43: `mode` states
   // the real capability (download-only, no in-place apply) so an operator or

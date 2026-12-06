@@ -38,7 +38,7 @@ export class EventSubscriptionResponseDto {
     items: { type: "string" },
     example: ["execution.failed"],
     description:
-      "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / executor.offline / deployment.completed",
+      "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
   })
   eventTypes: string[];
 

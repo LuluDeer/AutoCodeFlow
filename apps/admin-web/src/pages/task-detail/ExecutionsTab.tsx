@@ -51,6 +51,7 @@ import {
   Button,
   Card,
   Empty,
+  Pagination,
   Popconfirm,
   Space,
   Table,
@@ -70,13 +71,15 @@ import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/
 import { EXECUTION_BADGE_STATUS } from '../../utils/status-color';
 import ArtifactsList from '../../components/ArtifactsList';
 import StateError from '../../components/StateError';
+import ExecMobileCard, { type ExecCardStatus } from '../executions/mobileCards';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { EXEC_PAGE_SIZE } from './exec-page-clamp';
 
 const { Text } = Typography;
 
 /** 执行状态 → 本地化文案（页面原 `STATUS_LABEL`，随列定义一并外提）。 */
 const STATUS_LABEL = (t: (k: string) => string): Record<string, string> => ({
-  pending: t('taskDetail.status.pending'), running: t('taskDetail.status.running'), success: t('taskDetail.status.success'),
+  pending: t('taskDetail.status.pending'), running: t('taskDetail.status.running'), waiting: t('execs.status.waiting'), success: t('taskDetail.status.success'),
   failed: t('taskDetail.status.failed'), timeout: t('taskDetail.status.timeout'), killed: t('taskDetail.status.killed'), cancelled: t('taskDetail.status.cancelled'),
 });
 
@@ -139,10 +142,17 @@ export default function ExecutionsTab({
 }: ExecutionsTabProps) {
   const { t } = useTranslation();
   const statusLabels = STATUS_LABEL(t);
+  const isMobile = useIsMobile();
+  const mobileStatusMap: Record<string, ExecCardStatus> = Object.fromEntries(
+    Object.entries(statusLabels).map(([status, label]) => [
+      status,
+      { badge: EXECUTION_BADGE_STATUS[status] ?? 'default', label },
+    ]),
+  );
   // P1：产物块必须显式绑定一行执行，不能用「当前页第 0 条」当归属（翻页后指代全变）。
   const [selectedExecId, setSelectedExecId] = useState<string | null>(null);
   useEffect(() => setSelectedExecId(null), [execPage]);
-  const artifactExecution = executions.find((e) => e.id === selectedExecId) ?? executions[0];
+  const artifactExecution = executions.find((e) => e?.id === selectedExecId) ?? executions.find((e) => e != null);
 
   // UI-09：375px 可用性——关键列=状态/开始时间/错误/操作；触发/执行器/耗时为
   // 次要列窄屏收起（CSS 侧 .ui09-hide-mobile 双保险），scroll.x 横向滚动兜底。
@@ -261,6 +271,34 @@ export default function ExecutionsTab({
               <ArtifactsList execId={artifactExecution.id} />
             </div>
           )}
+          {isMobile ? (
+            <div data-testid="task-executions-mobile-list">
+              {executions.filter((row): row is TaskExecution => row != null).map((row) => (
+                <ExecMobileCard
+                  key={row.id}
+                  row={row}
+                  t={t}
+                  statusMap={mobileStatusMap}
+                  nameOf={nameOf}
+                  selected={row.id === (selectedExecId ?? artifactExecution?.id)}
+                  killingId={killingId}
+                  onSelectChange={(id, checked) => setSelectedExecId(checked ? id : null)}
+                  onKill={(r) => onKill(r.id)}
+                  onOpen={(r) => onOpenDetail(r.id)}
+                />
+              ))}
+              {execTotal > 0 ? (
+                <Pagination
+                  size="small"
+                  current={execPage}
+                  pageSize={EXEC_PAGE_SIZE}
+                  total={execTotal}
+                  showSizeChanger={false}
+                  onChange={onExecPageChange}
+                />
+              ) : null}
+            </div>
+          ) : (
           <Table<TaskExecution>
             rowKey="id"
             columns={execColumns}
@@ -285,6 +323,7 @@ export default function ExecutionsTab({
             }}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskDetail.noExecutions')} /> }}
           />
+          )}
         </>
       )}
     </Card>

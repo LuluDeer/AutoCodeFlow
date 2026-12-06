@@ -35,6 +35,8 @@ import { ModuleRef } from "@nestjs/core";
 import { normalizeSopSlug } from "../ai/ai-json";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
+import type { Sop } from "../sop/entities/sop.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { SopService } from "../sop/sop.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
@@ -64,6 +66,20 @@ const BODY_STEPS_MAX = 20;
 /** 单条步骤正文在草稿中的截断长度（完整正文仍留在会话时间线里）。 */
 const BODY_STEP_CLIP = 200;
 
+/**
+ * convert 来源唯一键前缀。sessionId 是 UUID、不可变、每次 convert 入参恒在，
+ * 比从「哪张consumed审批单」派生更稳定（同一复核会话可能有多张 consumed 单，
+ * 取哪张有歧义）。加前缀让这列一眼可辨来源，也避免与其他来源的键碰撞。
+ *
+ * 对应 sops.convertKey varchar(160) + uq_sops_convertKey 部分唯一索引。
+ */
+const SOP_CONVERT_KEY_PREFIX = "convert:";
+
+/** 由工作台会话 id 派生跨进程/重启复用的 convert 幂等键。 */
+export function buildSopConvertKey(sessionId: string): string {
+  return `${SOP_CONVERT_KEY_PREFIX}${sessionId}`;
+}
+
 export type {
   WorkbenchConvertSessionInput,
   WorkbenchConvertSessionResult,
@@ -82,6 +98,46 @@ export class ConvertToSopService {
     @InjectDecorator(ModuleRef)
     private readonly moduleRef?: ModuleRef | null,
   ) {}
+
+  /**
+   * convert 幂等：与 release-approval.service 的 withSessionLock 同构——进程内
+   * 按会话 key 串行，命中结果缓存直接返回首次草稿。
+   *
+   * 为何必须「锁 + 缓存」一起做：slugExists→draft 是 check-then-create。只串行
+   * 不缓存时，第二个调用在锁内会看到 base 已被占用、转而去建 base-2，仍产出
+   * 两份草稿；缓存把「同一会话的重复/并发 convert」塌缩为一次落库、同一 slug。
+   *
+   * 边界：仅单进程有效；多 pod / 进程重启的兜底由 `sops.convertKey` 的部分
+   * 唯一索引承担（draft 写键 → 23505 → 按 convertKey 回读胜者），二者是纵深
+   * 防御关系，不是二选一。
+   */
+  private readonly convertLocks = new Map<string, Promise<void>>();
+  private readonly convertResults = new Map<
+    string,
+    WorkbenchConvertSessionResult
+  >();
+
+  private async withConvertLock<T>(
+    key: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const prior = this.convertLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chain = prior.then(() => current);
+    this.convertLocks.set(key, chain);
+    await prior;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.convertLocks.get(key) === chain) {
+        this.convertLocks.delete(key);
+      }
+    }
+  }
 
   private sessionsRef(): AgentSessionService | null {
     try {
@@ -168,8 +224,40 @@ export class ConvertToSopService {
       .join("\n");
   }
 
-  /** 主转换流程。所有闸门 fail-closed；成功只产 draft，绝不发布。 */
+  /**
+   * 主转换入口（幂等）。进程内按 sessionId 串行 + 结果缓存；跨进程/重启由
+   * `sops.convertKey` 的部分唯一索引兜底——重复 convert 即使算出 base-2 也不会
+   * 留下第二行（23505 后回读同一 convertKey 的胜者草稿）。
+   */
   async convert(
+    input: WorkbenchConvertSessionInput,
+  ): Promise<WorkbenchConvertSessionResult> {
+    const key = input.sessionId;
+    return this.withConvertLock(key, async () => {
+      const cached = this.convertResults.get(key);
+      if (cached) return cached;
+      const result = await this.convertUnlocked(input);
+      this.convertResults.set(key, result);
+      return result;
+    });
+  }
+
+  /** SOP 行 → convert 响应（正常落库与 23505 幂等命中共用同一映射）。 */
+  private resultOf(
+    sop: Pick<Sop, "id" | "slug">,
+  ): WorkbenchConvertSessionResult {
+    return {
+      slug: sop.slug,
+      sopId: sop.id,
+      status: "draft",
+      published: false,
+      // SopsPage 现行深链契约是 ?sop=<id>（resolveSopDeepLink 只解析 sop 参数）。
+      deeplink: `/sops?sop=${encodeURIComponent(String(sop.id))}`,
+    };
+  }
+
+  /** 真正的转换实现：所有闸门 fail-closed；成功只产 draft，绝不发布。 */
+  private async convertUnlocked(
     input: WorkbenchConvertSessionInput,
   ): Promise<WorkbenchConvertSessionResult> {
     const sessions = this.requireSessions();
@@ -294,19 +382,48 @@ export class ConvertToSopService {
 
     // ⑧ 草稿落库：与 POST /api/sop 完全同源（同一 draft 方法、同一校验、同一审计）。
     //    归属当前用户；绝不调 publish——status 恒为 draft。
-    const saved = await this.sops.draft({
-      slug,
-      title: payload.title,
-      frontMatterYaml: payload.frontMatterYaml,
-      bodyMarkdown,
-      applicationId: null,
-      createdBy: `user:${userId}`,
-      audit: {
-        userId: Number.isFinite(userId) ? userId : null,
-        username: input.user?.username ?? null,
-        ip: input.ip ?? null,
-      },
-    });
+    //    同时写入 convertKey：跨进程/重启后同一会话再次 convert 时，即便 slug
+    //    已分配到 base-N，DB 部分唯一索引也会把第二次 INSERT 挡在 23505。
+    let saved: Sop;
+    try {
+      saved = await this.sops.draft({
+        slug,
+        title: payload.title,
+        frontMatterYaml: payload.frontMatterYaml,
+        bodyMarkdown,
+        applicationId: null,
+        createdBy: `user:${userId}`,
+        convertKey: buildSopConvertKey(input.sessionId),
+        audit: {
+          userId: Number.isFinite(userId) ? userId : null,
+          username: input.user?.username ?? null,
+          ip: input.ip ?? null,
+        },
+      });
+    } catch (err: unknown) {
+      // DB 级幂等命中：唯一冲突后按 convertKey 回读**胜者草稿**并返回。
+      // 不重试 draft、不新建 base-N；查不到胜者则原错上抛（绝不伪装成功）。
+      // 只认 23505：slug 唯一冲突（与其他会话/人工草稿撞名）也会走到这里，
+      // 但那类冲突按 convertKey 查不到属于本次会话的行，仍会如实抛出。
+      if (isUniqueViolation(err)) {
+        const existing = await this.sops.getByConvertKey(
+          buildSopConvertKey(input.sessionId),
+        );
+        if (existing) {
+          this.logger.log(
+            JSON.stringify({
+              event: "workbench.convert_to_sop.idempotent_hit",
+              sessionId: input.sessionId,
+              attemptedSlug: slug,
+              sopId: existing.id,
+              slug: existing.slug,
+            }),
+          );
+          return this.resultOf(existing);
+        }
+      }
+      throw err;
+    }
 
     // ⑨ 转换留痕（旁路纪律：审计失败只 warn，绝不把一次已成功的转换升级成 5xx）。
     try {
@@ -343,14 +460,7 @@ export class ConvertToSopService {
       }),
     );
 
-    return {
-      slug: saved.slug,
-      sopId: saved.id,
-      status: "draft",
-      published: false,
-      // SopsPage 现行深链契约是 ?sop=<id>（resolveSopDeepLink 只解析 sop 参数）。
-      deeplink: `/sops?sop=${encodeURIComponent(String(saved.id))}`,
-    };
+    return this.resultOf(saved);
   }
 
   /** 在 sop_review 会话中定位该 sop 的发布复核会话（contextJson.sopId 匹配）。 */

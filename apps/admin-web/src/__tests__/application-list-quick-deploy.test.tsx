@@ -21,6 +21,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Form } from 'antd';
 
 const { mockSuccess, mockInfo, mockError } = vi.hoisted(() => ({
   mockSuccess: vi.fn(),
@@ -340,5 +341,59 @@ describe('快速部署执行器下拉：picker 失败原位重试', () => {
     await waitFor(() => expect(executorsApi.picker).toHaveBeenCalledTimes(2));
     // 重试后错误依旧在位（不闪没），用户可继续重试
     expect(modal.querySelector('[data-testid="state-error"]')).toBeTruthy();
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：快速部署的 loading 来自
+ * `quickDeploying`，要到 `validateFields()` 之后才置位 ⇒ 校验在途连点会各发
+ * 一次 deploy（真机上就是两次部署/两条部署单）。挂起 validateFields 模拟同帧双击。
+ * 控制组：首次 deploy 故意失败（Modal 不关闭），同一实例再次提交证明 finally 解锁。
+ */
+describe('快速部署提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  const submitValues = { executorId: undefined, runMode: 'once' };
+
+  it('挂起 validateFields → 连点两次只 deploy 一次；解锁后可再次部署', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(deploymentsApi.deploy).mockRejectedValueOnce(new Error('首次部署失败'));
+    vi.mocked(deploymentsApi.deploy).mockResolvedValue({ id: 'dep-1', status: 'running' } as never);
+    try {
+      renderPage();
+      await screen.findByText('refund-sync');
+      fireEvent.click(screen.getByText(/新建部署|Deploy/).closest('button') ?? screen.getByText(/新建部署|Deploy/));
+      const confirm = await screen.findByRole('button', { name: /创建部署|Create deployment/ });
+
+      // 两次点击都落在校验在途窗口：loading={quickDeploying} 此刻仍为 false
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve(submitValues));
+      await waitFor(() => expect(deploymentsApi.deploy).toHaveBeenCalledTimes(1));
+      // 首次 deploy 失败 ⇒ setQuickDeployApp(null) 未执行 ⇒ 控制组复用同一弹窗实例
+
+      fireEvent.click(confirm);
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve(submitValues));
+      await waitFor(() => expect(deploymentsApi.deploy).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

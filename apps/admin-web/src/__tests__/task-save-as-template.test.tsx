@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskDetailPage from '../pages/TaskDetailPage';
 import { tasksApi } from '../api/tasks';
@@ -266,5 +267,56 @@ describe('遗留 P1-5：非管理员禁用「保存为模板」与「AI 建议�
     );
     expect(aiItem).toBeTruthy();
     expect(aiItem!.classList.contains('ant-dropdown-menu-item-disabled')).toBe(true);
+  });
+});
+
+/**
+ * FORM-IDEM 反证：「保存为模板」的 `tplSaving` 要到 `validateFields()` 之后才置位 ⇒
+ * 校验在途连点会各建一个模板（重复配置）。挂起 validateFields 模拟同一帧双击；
+ * 控制组首次 create 故意失败（catch 分支弹 toast、Modal 不关闭），同实例再提交
+ * 证明 finally 解锁（覆盖 errorFields 提前 return 与请求失败两条路径）。
+ * toast 断言用 findAllByText，避免跨用例残留串扰。
+ */
+describe('TaskDetailPage「保存为模板」提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(taskTemplatesApi.create).mockRejectedValueOnce(new Error('首次保存失败'));
+    vi.mocked(taskTemplatesApi.create).mockResolvedValue({} as never);
+    try {
+      await openTplModal();
+
+      // 两次点击都落在校验在途窗口：loading={tplSaving} 此刻仍为 false
+      fireEvent.click(screen.getByTestId('tpl-save-confirm'));
+      fireEvent.click(screen.getByTestId('tpl-save-confirm'));
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'nightly-report 模板' }));
+      await waitFor(() => expect(taskTemplatesApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次保存失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setTplModalOpen(false) 未执行 ⇒ 控制组复用同一弹窗实例
+
+      fireEvent.click(screen.getByTestId('tpl-save-confirm'));
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ name: 'nightly-report 模板' }));
+      await waitFor(() => expect(taskTemplatesApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

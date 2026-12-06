@@ -1,4 +1,5 @@
 import { client } from './client';
+import { sanitizeExportFilename } from './tasks';
 import type { components } from '../types/generated/api-types';
 import { parsePageResponse, type PageEnvelope } from './pagination';
 
@@ -80,7 +81,9 @@ export const artifactsApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = name;
+    // 产物名来自执行回调清单（后端视为不可信文件名），objectURL 下载下浏览器
+    // 不读 Content-Disposition，故在此净化路径分隔符与 C0 控制字符。
+    a.download = sanitizeExportFilename(name) || 'artifact';
     document.body.appendChild(a);
     a.click();
     a.remove();

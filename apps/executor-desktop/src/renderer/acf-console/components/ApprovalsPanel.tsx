@@ -74,6 +74,7 @@ export default function ApprovalsPanel({
                     className="acfc-input"
                     value={denyReasons[item.identity] ?? ''}
                     placeholder={t('acfConsole.approval.reasonPlaceholder')}
+                    aria-label={t('acfConsole.approval.reasonPlaceholder')}
                     onChange={(e) => onDenyReasonChange(item.identity, e.target.value)}
                     disabled={Boolean(rowBusy)}
                   />

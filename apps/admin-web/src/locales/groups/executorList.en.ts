@@ -128,6 +128,7 @@ export default {
   'execList.res.disk': 'Disk',
   'execList.res.mem': 'Mem',
   'execList.searchPlaceholder': 'Search name, address, group',
+  'execList.statsUnknown': 'Count unknown (load failed)',
   'execList.statusAll': 'All statuses',
   'execList.table.count': '{{count}} records',
   'execList.tasks.both': '{{running}}/{{max}} tasks',

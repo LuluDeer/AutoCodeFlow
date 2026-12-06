@@ -598,6 +598,70 @@ describe("FEAT-19 OutboxDispatcher", () => {
   });
 
   describe("死信阈值", () => {
+    it("P1 反证：全部订阅确定性失败 → 立即终败，attempts=1、无退避、不再重试 20 次", async () => {
+      const row = makeRow({ attempts: 0, leaseToken: "claim-token" });
+      dataSourceMock.query.mockResolvedValueOnce([[row], 1]);
+      subRepoMock.find.mockResolvedValue([
+        { id: "s1", eventTypes: ["execution.failed"] },
+      ]);
+      dispatcherMock.deliverToSubscribers.mockResolvedValueOnce({
+        targetCount: 1,
+        deliveredCount: 0,
+        deadLetteredCount: 0,
+        deterministicFailureCount: 1,
+      });
+
+      await outbox.scanOnce();
+
+      // 立即死信：attempts 只 +1，不再累积到 MAX_OUTBOX_ATTEMPTS（旧行为 20 次≈100min）
+      expect(dlRepoMock.save).toHaveBeenCalledTimes(1);
+      expect(dlRepoMock.save.mock.calls[0][0]).toMatchObject({
+        outboxId: row.id,
+        attempts: 1,
+        lastError: expect.stringContaining("deterministically"),
+      });
+      const finalize = outboxRepoMock.update.mock.calls[0][1] as {
+        deadLettered?: boolean;
+        nextAttemptAt?: unknown;
+        leaseToken?: unknown;
+      };
+      expect(finalize).toMatchObject({
+        deadLettered: true,
+        nextAttemptAt: null,
+        leaseToken: null,
+      });
+      expect(dispatcherMock.deadLetterToSubscribers).toHaveBeenCalledTimes(1);
+    });
+
+    it("P1 反证：混合确定性+transient 失败仍走退避（保守边界，不误伤可重试错误）", async () => {
+      const row = makeRow({ attempts: 0, leaseToken: "claim-token" });
+      dataSourceMock.query.mockResolvedValueOnce([[row], 1]);
+      subRepoMock.find.mockResolvedValue([
+        { id: "s1", eventTypes: ["execution.failed"] },
+        { id: "s2", eventTypes: ["execution.failed"] },
+      ]);
+      // 1 个成功、1 个确定性失败：未投达者虽全是确定性的，但仍有成功订阅——
+      // 跨轮跳过确定性订阅需要持久化状态，本轮保守地保持原退避语义。
+      dispatcherMock.deliverToSubscribers.mockResolvedValueOnce({
+        targetCount: 2,
+        deliveredCount: 1,
+        deadLetteredCount: 0,
+        deterministicFailureCount: 1,
+      });
+
+      await outbox.scanOnce();
+
+      expect(dlRepoMock.save).not.toHaveBeenCalled();
+      expect(dispatcherMock.deadLetterToSubscribers).not.toHaveBeenCalled();
+      expect(outboxRepoMock.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: row.id }),
+        expect.objectContaining({
+          attempts: 1,
+          nextAttemptAt: expect.any(Date),
+        }),
+      );
+    });
+
     it(`超过 ${MAX_OUTBOX_ATTEMPTS} 次：落 event_outbox_dead_letters + deadLettered 终态`, async () => {
       const row = makeRow({ attempts: MAX_OUTBOX_ATTEMPTS });
       dataSourceMock.query.mockResolvedValueOnce([[row], 1]);

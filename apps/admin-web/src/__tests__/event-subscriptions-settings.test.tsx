@@ -11,7 +11,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import EventSubscriptionsSettings, { subscriptionFailureStats, isValidWebhookUrl, WEBHOOK_URL_MAX_LENGTH } from '../pages/settings/EventSubscriptionsSettings';
-import { eventSubscriptionsApi, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import { eventSubscriptionsApi, EVENT_TYPE_OPTIONS, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import { Modal as confirmModal } from '../utils/modal';
+import { Form } from 'antd';
+import i18n from '../i18n';
 
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/event-subscriptions')>();
@@ -247,6 +250,72 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     expect(screen.getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
   });
 
+  it('死信 payload 安全截断（audit-truncation 反证）：敏感字段不进入 DOM/title/全文 tooltip', async () => {
+    // 后端 listDeadLetters 未脱敏：data 可含 taskName / errorMessage / logHead /
+    // aiAnalysis 等用户与任务内容，全文 tooltip 会把它们挂到任意悬停上。
+    const sensitive = 'SENSITIVE_TASK_CONTENT_MUST_NOT_LEAK';
+    const payload = {
+      event: 'execution.failed',
+      occurredAt: '2026-01-01T00:00:00.000Z',
+      schemaVersion: 1,
+      data: {
+        taskName: sensitive,
+        errorMessage: sensitive,
+        logHead: sensitive,
+        aiAnalysis: sensitive,
+      },
+    };
+    mocked.listDeadLetters.mockResolvedValue({
+      data: [deadLetterRow({ payload })],
+      total: 1,
+    });
+    renderPage();
+    const table = await screen.findByTestId('dead-letter-table');
+    const full = JSON.stringify(payload);
+    await waitFor(() => expect(table.textContent).toContain(full.slice(0, 40)));
+
+    // 正证：仍展示既定 80 字截断前缀（行为未回归）
+    expect(table.textContent).toContain(full.slice(0, 80));
+    // 反证：完整 payload 与敏感尾段不得以任何形式出现在 UI（含 antd ellipsis 自动 title）
+    expect(document.body.textContent).not.toContain(sensitive);
+    expect(document.body.textContent).not.toContain(full);
+    const titles = Array.from(document.querySelectorAll('[title]')).map(
+      (el) => el.getAttribute('title') ?? '',
+    );
+    expect(titles.some((title) => title.includes(sensitive))).toBe(false);
+  });
+
+  it('死信 payload 缺失（畸形数据）反证：format 不抛 TypeError、整页不挂载失败', async () => {
+    // 反证（渲染异常，非数据畸形 null 行）：DTO 标 payload required，但 JSON 序列化
+    // 会丢弃 undefined 字段，后端偶发返回缺该键的死信行。旧实现
+    // JSON.stringify(undefined) → undefined，紧接 .slice(0, 80) 抛 TypeError ⇒
+    // 事件订阅整页被路由错误边界替换（用户看到错误页而非列表）。
+    mocked.listDeadLetters.mockResolvedValue({
+      data: [deadLetterRow({ payload: undefined as never })],
+      total: 1,
+    });
+    renderPage();
+    const table = await screen.findByTestId('dead-letter-table');
+    await waitFor(() => expect(table.textContent).toContain('execution.failed'));
+    // 缺失 payload 以安全占位呈现（不再把 undefined 当字符串渲染）
+    expect(table.textContent).not.toContain('JSON.stringify');
+    expect(document.body.textContent).not.toContain('TypeError');
+  });
+
+  it('订阅 URL 畸形反证：死信订阅切换按钮的 new URL() 不抛错、整页不挂载失败', async () => {
+    // 反证（format 函数抛错）：订阅列表来自后端，系统级订阅可能由配置/迁移写入，
+    // url 未必经过前端校验。旧实现 new URL(sub.url).host 无条件执行 ⇒
+    // Invalid URL TypeError ⇒ 事件订阅整页挂载失败。
+    mocked.list.mockResolvedValue([
+      subRow(),
+      subRow({ id: '33333333-3333-4333-8333-333333333333', url: 'not-a-valid-url' }),
+    ]);
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('dead-letter-table')).toBeTruthy());
+    // 畸形 URL 原样落到按钮文案（safe host 兜底），页面仍可用
+    expect(screen.getAllByText('not-a-valid-url').length).toBeGreaterThanOrEqual(1);
+  });
+
   it('死信 replay：确认后调 replay；ok=true 提示成功并刷新死信', async () => {
     mocked.replayDeadLetter.mockResolvedValue({ ok: true });
     renderPage();
@@ -290,6 +359,33 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
       ),
     );
     expect(await screen.findByText('network reset')).toBeTruthy();
+  });
+
+  // A11Y 反证：antd v6 的 loading 只加 spinner / disabled，不带 aria-busy，
+  // 读屏在异步重放期间无「忙」提示（与 a11y-login-page.test.tsx 同一口径）。
+  it('A11Y：死信 replay 在途时按钮暴露 aria-busy，请求结束后复位', async () => {
+    let resolveReplay!: (value: { ok: boolean }) => void;
+    mocked.replayDeadLetter.mockImplementation(
+      () => new Promise<{ ok: boolean }>((resolve) => { resolveReplay = resolve; }),
+    );
+    // 直接触发确认回调：antd 静态 Modal.confirm 的 body holder 会跨用例残留，
+    // 点 DOM 会误中点旧 onOk；spy 掉 confirm 只针对本用例的回调，消除串扰。
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm').mockImplementation((props) => {
+      void (props.onOk as (() => void) | undefined)?.();
+      return { destroy() {}, update() {} } as unknown as ReturnType<typeof confirmModal.confirm>;
+    });
+    try {
+      renderPage();
+      const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+      expect(replayBtn.getAttribute('aria-busy')).toBe('false');
+      await act(async () => { fireEvent.click(replayBtn); });
+      // 请求在途：spinner/disabled 之外必须有 AT 可读的 busy 语义
+      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('true'));
+      await act(async () => { resolveReplay({ ok: true }); });
+      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('false'));
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 
   it('删除订阅请求 reject → 错误 toast（UI-15）', async () => {
@@ -470,5 +566,109 @@ describe('事件订阅写控件属主可见性', () => {
     await screen.findByTestId(`dead-letter-replay-${systemDeadId}`);
     expectWriteControls(systemSubId, systemDeadId, true);
     expect(screen.getByTestId('sub-create')).toBeTruthy();
+  });
+});
+
+describe('事件类型选项目录（前后端一致性反证）', () => {
+  it('选项列表为 6 项且含新增的 execution.killed / executor.online（改回 4 项即红）', () => {
+    expect(EVENT_TYPE_OPTIONS.map((o) => o.value)).toEqual([
+      'execution.completed',
+      'execution.failed',
+      'execution.killed',
+      'executor.offline',
+      'executor.online',
+      'deployment.completed',
+    ]);
+  });
+
+  it('新增事件在 zh/en 字典均有词条（非裸 value 兜底）', () => {
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'zh' })).toBe('执行终止（execution.killed）');
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'zh' })).toBe('执行器上线（executor.online）');
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'en' })).toBe('Execution killed (execution.killed)');
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'en' })).toBe('Executor online (executor.online)');
+  });
+
+  it('切到 en 后，新建表单下拉里新事件标签为英文', async () => {
+    await i18n.changeLanguage('en');
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByTestId('sub-create'));
+      await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+      await act(async () => {
+        fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
+      });
+      expect(await screen.findByText('Execution killed (execution.killed)')).toBeTruthy();
+      expect(await screen.findByText('Executor online (executor.online)')).toBeTruthy();
+    } finally {
+      await i18n.changeLanguage('zh');
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：订阅弹窗的 confirmLoading 来自
+ * `createMut.isPending`，要到 `await validateFields()` 之后才置位 ⇒ 校验在途连点会
+ * 各建一个订阅（且一次性 secret 回显会被触发两次）。挂起 validateFields 模拟同帧双击。
+ * 控制组：首次 create 故意失败（onSuccess 不执行 ⇒ Modal 不关闭），同一实例再提交，
+ * 证明外层 try/finally 已在提前 return / 失败路径释放锁。
+ */
+describe('事件订阅提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<{
+      resolve: (v: unknown) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  const values = {
+    url: 'https://ci.example.com/hooks',
+    eventTypes: ['execution.failed'],
+    enabled: true,
+  };
+
+  it('挂起 validateFields → 连点两次只放行一次校验；校验失败提前 return 后解锁可再提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mocked.create.mockResolvedValue({
+      subscription: subRow({ id: 'e2222222-2222-4222-8222-222222222222' }),
+      generatedSecret: 'a'.repeat(64),
+    });
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByTestId('sub-create'));
+
+      // 两次点击都落在校验在途窗口：confirmLoading={createMut.isPending} 此刻仍为 false
+      fireEvent.click(screen.getByText('创 建'));
+      fireEvent.click(screen.getByText('创 建'));
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      // 放行校验但以表单校验错误 reject ⇒ handleOk 提前 return（不发 create），
+      // Modal 保持打开（onSuccess 未调用）⇒ 控制组复用同一实例验证 finally 解锁。
+      const validationError = { errorFields: [{ name: ['url'], errors: ['invalid'] }] };
+      await act(async () => {
+        pending.splice(0).forEach((p) => p.reject(validationError));
+      });
+      expect(mocked.create).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText('创 建'));
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      await act(async () => {
+        pending.splice(0).forEach((p) => p.resolve(values));
+      });
+      await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(1));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

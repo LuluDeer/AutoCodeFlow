@@ -18,29 +18,30 @@
  *
  * 深链 `?page=5` 的入口在页面初始化时调用 `parseExecPage`（只认正整数，
  * 非法/缺省回落 1）——与列表页 `parseUrlState` 的数字口径一致。
+ *
+ * 页码上限与后端 `PageQueryDto.page` 的 `@Max(10000)` 对齐：解析、钳位、
+ * 由 total 推出的末页三处都封顶 10000，total > 200,000 时也不会产生
+ * `ceil(total / 20) > 10000` 的越界页码（否则请求必吃 400）。归一化复用
+ * `utils/pageSize` 的 `parsePage`，与 TaskListPage/ExecutionsPage 同口径。
  */
+
+import { MAX_PAGE_NUMBER, parsePage } from '../../utils/pageSize';
 
 /** 执行记录每页条数：页面查询、分页器与钳位共用同一常量（禁止各写 20）。 */
 export const EXEC_PAGE_SIZE = 20;
 
-/** 把任意输入归一成合法页码（非有限值 / 小于 1 ⇒ 1；小数向下取整）。 */
-function normalizeExecPage(page: number): number {
-  return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
-}
-
-/** 末页页码（total ≤ 0 也至少 1 页：空任务停在第 1 页，不出现第 0 页）。 */
+/** 末页页码（total ≤ 0 也至少 1 页；后端上限 10000 封顶）。 */
 function execMaxPage(total: number): number {
   if (!Number.isFinite(total) || total <= 0) return 1;
-  return Math.max(1, Math.ceil(total / EXEC_PAGE_SIZE));
+  return Math.min(Math.max(1, Math.ceil(total / EXEC_PAGE_SIZE)), MAX_PAGE_NUMBER);
 }
 
-/** 把页码钳到 `[1, ceil(total / pageSize)]`（纯函数；越界时严格变小）。 */
+/** 把页码钳到 `[1, min(ceil(total / pageSize), 10000)]`（纯函数；越界时严格变小）。 */
 export function clampExecPage(page: number, total: number): number {
-  return Math.min(normalizeExecPage(page), execMaxPage(total));
+  return Math.min(parsePage(page), execMaxPage(total));
 }
 
-/** 从 URL search 串解析深链页码：`?page=5` ⇒ 5；非法/缺省 ⇒ 1。 */
+/** 从 URL search 串解析深链页码：`?page=5` ⇒ 5；越界 ⇒ 10000；非法/缺省 ⇒ 1。 */
 export function parseExecPage(search: string): number {
-  const raw = new URLSearchParams(search).get('page');
-  return raw === null || raw.trim() === '' ? 1 : normalizeExecPage(Number(raw));
+  return parsePage(new URLSearchParams(search).get('page'));
 }

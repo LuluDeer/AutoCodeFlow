@@ -24,6 +24,7 @@ import {
   TASK_TRIGGER_TYPE,
   TIMEOUT_ACTION,
   UUID_PATH_ID,
+  RFC_UUID_ID,
   rejectRedactionSentinel,
   taskParamsWithinLimits,
   taskSecretsMap,
@@ -162,9 +163,13 @@ const UPDATE_TASK_SCHEMA = {
       priority: TASK_PRIORITY.optional().describe(
         "Task priority: 1 (LOW) | 2 (NORMAL, default) | 3 (HIGH) | 4 (CRITICAL) — integers, or the uppercase labels LOW/NORMAL/HIGH/CRITICAL. Lowercase labels and numeric strings are rejected (backend @IsEnum).",
       ),
-      executorId: z
-        .string()
-        .nullable()
+      // UpdateTaskDto = PartialType(CreateTaskDto)，executorId 继承
+      // CreateTaskDto.executorId 的原生 @IsUUID()（create-task.dto.ts:467）。
+      // 此前裸 z.string() 让 v0 / 非标准 variant 形状过 MCP、到后端才吃
+      // 400（tools.test.ts 的 "update_task error passthrough" 用例正是钉住
+      // 这条后端 400 事实）——入站即拒。nullable 保留：executorId: null
+      // 是「清除钉定」的合法语义（@IsOptional() 对 null 短路）。
+      executorId: RFC_UUID_ID.nullable()
         .optional()
         .describe(
           "Pin the task to this executor ID (uuid). Pass null to remove an existing pin. Mutually exclusive with executeMode=broadcast.",
@@ -299,10 +304,7 @@ const UPDATE_TASK_SCHEMA = {
         .describe(
           "Markdown runbook shown on the task page and attached to failure notifications.",
         ),
-      projectId: z
-        .string()
-        .uuid()
-        .nullable()
+      projectId: UUID_PATH_ID.nullable()
         .optional()
         .describe(
           "Owning project id (null = unassigned). Changing it changes the task's visibility and write authorisation scope.",

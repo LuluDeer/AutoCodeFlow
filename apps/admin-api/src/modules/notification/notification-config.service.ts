@@ -3,6 +3,8 @@ import { ConfigService } from "@nestjs/config";
 import { NotificationService, AlertChannel } from "./notification.service";
 import { ChannelConfigStore } from "./channel-config.store";
 import { ChannelDeliveryStatus } from "./channels/base.channel";
+// P2: 测试发送与 sendToChannels 共用同一份出站脱敏实现。
+import { sanitizeNotificationPayload } from "./sanitize-notification-text.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -98,80 +100,82 @@ export class NotificationConfigService implements OnModuleInit {
     if (channel) this.store.set(key, channel.config, channel.enabled);
   }
 
+  /**
+   * P3（2026-12-07 审计）: env 只按 configuration.ts **实际注册的 flat 键**读。
+   *
+   * configuration.ts 的 notification 段只有 `slackWebhook` / `dingtalkWebhook` /
+   * `wecomWebhook` / `feishuWebhook` / `feishuSecret` + `email.*`，没有
+   * `notification.<channel>.enabled` / `.webhookUrl`（也不存在
+   * `notification.email.password`）。旧实现读嵌套键，导致纯 env 部署：
+   *   · GET /notification/channels 显示各渠道 disabled/空配置；
+   *   · sendTest 因 channel.enabled=false 全部跳过；
+   *   · 但 sendAll 仍能经各渠道自己的 env fallback 发出（观察与行为不一致）。
+   * 现按「env 有可用凭据即视为启用」播种读面与 ChannelConfigStore；DB 中
+   * 保存过的配置仍会在 hydrateFromPersisted 覆盖本段（saved > env）。
+   */
   private loadFromEnv() {
-    // Load from environment variables if configured
-    const emailEnabled = this.configService.get<boolean>(
-      "notification.email.enabled",
-    );
-    const slackEnabled = this.configService.get<boolean>(
-      "notification.slack.enabled",
-    );
-    const dingtalkEnabled = this.configService.get<boolean>(
-      "notification.dingtalk.enabled",
-    );
-    const wecomEnabled = this.configService.get<boolean>(
-      "notification.wecom.enabled",
-    );
-
-    if (emailEnabled) {
+    const emailHost =
+      this.configService.get<string>("notification.email.host") || "";
+    const emailUser =
+      this.configService.get<string>("notification.email.user") || "";
+    const emailTo =
+      this.configService.get<string>("notification.email.to") || "";
+    if (emailHost && emailUser && emailTo) {
       const email = this.channelConfigs.get("email")!;
       email.enabled = true;
       email.config = {
-        host: this.configService.get<string>("notification.email.host") || "",
-        port:
-          this.configService.get<string>("notification.email.port") || "587",
-        user: this.configService.get<string>("notification.email.user") || "",
+        host: emailHost,
+        port: String(
+          this.configService.get<number>("notification.email.port") ?? 465,
+        ),
+        user: emailUser,
+        // env 键是 `notification.email.pass`（EMAIL_PASS），渠道配置面字段名
+        // 仍是 `password`（admin-web 表单形状）。
         password:
-          this.configService.get<string>("notification.email.password") || "",
+          this.configService.get<string>("notification.email.pass") || "",
         from: this.configService.get<string>("notification.email.from") || "",
-        to: this.configService.get<string>("notification.email.to") || "",
+        to: emailTo,
       };
     }
 
-    if (slackEnabled) {
+    const slackWebhook =
+      this.configService.get<string>("notification.slackWebhook") || "";
+    if (slackWebhook) {
       const slack = this.channelConfigs.get("slack")!;
       slack.enabled = true;
       slack.config = {
-        webhookUrl:
-          this.configService.get<string>("notification.slack.webhookUrl") || "",
-        channel:
-          this.configService.get<string>("notification.slack.channel") ||
-          "#alerts",
+        webhookUrl: slackWebhook,
+        // 该键无 env 对应项，保留既有默认值（仅读面展示用，发送不依赖）。
+        channel: "#alerts",
       };
     }
 
-    if (dingtalkEnabled) {
+    const dingtalkWebhook =
+      this.configService.get<string>("notification.dingtalkWebhook") || "";
+    if (dingtalkWebhook) {
       const dingtalk = this.channelConfigs.get("dingtalk")!;
       dingtalk.enabled = true;
-      dingtalk.config = {
-        webhookUrl:
-          this.configService.get<string>("notification.dingtalk.webhookUrl") ||
-          "",
-      };
+      dingtalk.config = { webhookUrl: dingtalkWebhook };
     }
 
-    if (wecomEnabled) {
+    const wecomWebhook =
+      this.configService.get<string>("notification.wecomWebhook") || "";
+    if (wecomWebhook) {
       const wecom = this.channelConfigs.get("wecom")!;
       wecom.enabled = true;
-      wecom.config = {
-        webhookUrl:
-          this.configService.get<string>("notification.wecom.webhookUrl") || "",
-      };
+      wecom.config = { webhookUrl: wecomWebhook };
     }
 
     // NF-05: 飞书 env 回退（与 slack/dingtalk/wecom 同形态；secret 可选）。
-    const feishuEnabled = this.configService.get<boolean>(
-      "notification.feishu.enabled",
-    );
-    if (feishuEnabled) {
+    const feishuWebhook =
+      this.configService.get<string>("notification.feishuWebhook") || "";
+    if (feishuWebhook) {
       const feishu = this.channelConfigs.get("feishu")!;
       feishu.enabled = true;
       feishu.config = {
-        webhookUrl:
-          this.configService.get<string>("notification.feishu.webhookUrl") ||
-          "",
+        webhookUrl: feishuWebhook,
         secret:
-          this.configService.get<string>("notification.feishu.secret") || "",
+          this.configService.get<string>("notification.feishuSecret") || "",
       };
     }
 
@@ -466,7 +470,13 @@ export class NotificationConfigService implements OnModuleInit {
     results?: Record<string, ChannelDeliveryStatus>;
   }> {
     const { channels, title, content } = data;
-    const payload = { title, content, level: "info" as const };
+    // P2: 与 sendToChannels A-5 同口径——测试发送同样不得把 secret 形态
+    // 字符串原样发给目标渠道。
+    const payload = sanitizeNotificationPayload({
+      title,
+      content,
+      level: "info" as const,
+    });
 
     try {
       // V2 (round-7): channels no longer throw on SSRF blocks / transport

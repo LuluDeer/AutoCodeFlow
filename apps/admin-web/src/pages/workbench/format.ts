@@ -79,6 +79,19 @@ export function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+/**
+ * 后端把用户消息按 `[user:<id>] 正文` 落库，供多轮转录归因。
+ * 这段前缀是内部口径，不能原样进聊天气泡、预览或「重试」回填——
+ * 否则用户会看到自己的话前面挂着 `[user:1]`，重试还会把前缀再发回模型。
+ * 只剥 user step 的首行前缀；assistant/tool 正文里形如方括号的内容一概不动。
+ */
+const ACTOR_PREFIX = /^\[user:[^\]\n]{1,64}\]\s+/;
+
+export function stripActorPrefix(role: string, text: string): string {
+  if (role !== 'user') return text;
+  return text.replace(ACTOR_PREFIX, '');
+}
+
 /** Resolve (execId, name) from a backend artifact preview/download URL. */
 export function parseArtifactUrl(
   artifact: { previewUrl?: string | null; downloadUrl?: string | null },

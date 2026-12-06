@@ -71,13 +71,13 @@ packages/mcp-server/
 | `get_task` | taskId | 任务详情（脚本源、cron、超时、依赖） |
 | `trigger_task` | taskId, params? | 手动触发；**无 executorId 参数**（DTO 白名单会 400，执行器绑定是任务级字段） |
 | `update_task` | taskId + PATCH 字段（含 executorId 可置 null、executeMode、executorGroup/Tags 等） | 部分更新；executorId 与 broadcast 互斥（400） |
-| `list_task_versions` / `rollback_task_version` / `compare_task_versions` | taskId[, versionId(s)] | 版本史 / 回滚 / 字段级 diff |
-| `list_executions` | taskId?/status?/page | 列执行（status: pending/running/success/failed/timeout/killed/cancelled） |
-| `get_execution` | executionId | 执行详情+日志+AI 分析 |
+| `list_task_versions` / `rollback_task_version` / `compare_task_versions` | taskId（三者必填）；rollback 另需 versionId；compare 另需 versionId1, versionId2（均必填） | 版本史 / 回滚 / 字段级 diff |
+| `list_executions` | taskId?/status?/page?/pageSize? | 列执行（status: pending/running/success/failed/timeout/killed/cancelled） |
+| `get_execution` | executionId | 执行详情 + AI 分析（若有）；日志已剥离，用 `get_execution_logs` 分页 |
 | `analyze_execution` | taskId, executionId | 触发 AI 失败分析 |
 | `get_execution_stats` | taskId | 成功率/平均时长/近 20 次 |
 | `suggest_schedule` | taskId | AI 建议 cron |
-| `get_execution_logs` | executionId, fromLine, limit(≤2000) | 行分页日志 |
+| `get_execution_logs` | executionId, fromLine?, limit?(≤2000), level? | 行分页日志（level 可选 ERROR/WARN/INFO/DEBUG，设置后 fromLine 为过滤后序号） |
 | `kill_execution` | taskId, executionId | 强杀（路由 task-scoped 所以要 taskId） |
 | `retry_execution` | taskId, executionId, params? | 重跑=新建执行（admin-api 无原生 retry 端点），自动回放原执行 params（NF-06） |
 | `pause_task` / `resume_task` | taskId | 停/恢复排程（不影响进行中执行） |

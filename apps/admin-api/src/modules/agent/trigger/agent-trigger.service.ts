@@ -21,6 +21,9 @@ import { DomainEventBus } from "../../../common/services/domain-event-bus.servic
 import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
 import type { ExecutionTerminalEventPayload } from "../../../common/events/domain-events";
 import type { AgentSessionKind } from "../entities/agent-session.entity";
+// CRON-GUARD：@nestjs/schedule 不 await cron 回调，方法体裸奔时一次瞬态错误
+// 就变成 unhandledRejection → main.ts 的 gracefulFatalShutdown → 整实例 exit(1)。
+import { guardedCron } from "../../../common/utils/cron-guard.util";
 // 中台可写巡检开关（DB 优先、env 兜底）。SystemConfigService 为 @Optional 尾参：
 // 既有 spec/装配按位置注入 6 参，插在中间会整体错位（同 AgentController 的多处教训）。
 import { SystemConfigService } from "../../config/config.service";
@@ -579,8 +582,16 @@ export class AgentTriggerService implements OnModuleInit, OnModuleDestroy {
 
   /** 清理过期聚合桶（定时，防内存泄漏）。 */
   @Cron("0 */10 * * * *")
-  sweepAggregator(): void {
+  async sweepAggregator(): Promise<void> {
     if (!this.isLeader()) return;
+    // CRON-GUARD：顶层异常闸（rt-6 审计：本方法曾是 modules/agent 下唯一裸奔的 @Cron）。
+    await guardedCron("agent.sweepAggregator", this.logger, () =>
+      this.sweepAggregatorBody(),
+    );
+  }
+
+  /** sweepAggregator 的函数体（与 @Cron 方法分开的唯一目的：可测 + 被异常闸包裹）。 */
+  private sweepAggregatorBody(): void {
     const removed = this.aggregator.sweep();
     if (removed > 0) {
       this.logger.debug(`Aggregator swept ${removed} expired bucket(s)`);

@@ -12,6 +12,10 @@ import {
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PaginatedEnvelope, paginate } from "../../common/dto/pagination.dto";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 import { CreateActivationDto } from "./dto/create-activation.dto";
 import {
   ActivationOutcome,
@@ -146,6 +150,27 @@ function toDate(value: string): Date {
 }
 
 /**
+ * 时间窗一致性闸：from <= to（闭区间，与 artifacts.listArtifactRows 同款 400 语义）。
+ *
+ * 修复前 from>to 时 `Between(from,to)` / `applyWindow` 生成 `>= late AND <= early`
+ * 这种永假谓词，**静默返回空结果**——用户会以为「这段时间没有激活记录」，而实际
+ * 是参数写反了。这里 fail-closed 抛 VALIDATION_FAILED(400)，让错误可见。
+ *
+ * 比较口径与下游完全一致：ISO 8601 串先解析成 UTC 瞬时再比毫秒数。非法串解析出
+ * Invalid Date（NaN）时不在此报错（保持原有下游/DTO 处理语义），避免扩大改动面。
+ */
+function assertValidWindow(from?: string, to?: string): void {
+  if (!from || !to) return;
+  const fromMs = toDate(from).getTime();
+  const toMs = toDate(to).getTime();
+  if (!Number.isNaN(fromMs) && !Number.isNaN(toMs) && fromMs > toMs) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "from 不能晚于 to",
+    });
+  }
+}
+
+/**
  * N15：运行时能力激活日志服务。
  *
  * **append-only 是代码层契约**：本服务只暴露 `record`（INSERT）+ `query`/`stats`
@@ -273,8 +298,12 @@ export class CapabilityActivationService {
   async query(
     options: ActivationQueryOptions,
   ): Promise<PaginatedEnvelope<CapabilityActivationLog>> {
-    const page = options.page ?? 1;
-    const pageSize = Math.min(options.pageSize ?? 20, 100);
+    assertValidWindow(options.from, options.to);
+    // PAGINATION-BOUNDS：DTO 只守 HTTP 入口；本方法接收普通 options
+    // interface，内部直调（其它 service / 脚本 / agent 工具）不受
+    // class-validator 约束。钳制口径统一在 pagination-bounds.util。
+    const page = clampPage(options.page);
+    const pageSize = clampPageSize(options.pageSize);
     const where: FindOptionsWhere<CapabilityActivationLog> = {};
 
     if (options.capabilityKey !== undefined)
@@ -313,6 +342,7 @@ export class CapabilityActivationService {
   async stats(
     options: { from?: string; to?: string } = {},
   ): Promise<ActivationStats> {
+    assertValidWindow(options.from, options.to);
     const capQb = this.repo
       .createQueryBuilder("log")
       .select("log.capabilityKey", "capabilityKey")

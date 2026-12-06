@@ -115,6 +115,7 @@ import {
 import { invalidateToolchain } from '../toolchain';
 import { config } from '../config';
 import { logger } from '../logger';
+import { __setGitRepoDnsResolverForTest } from '../git-repo-dns-resolver';
 
 const app = express();
 app.use(express.json());
@@ -196,6 +197,8 @@ describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
     postMock.mockClear();
     resetDeployAbortForTest();
     invalidateToolchain();
+    // P2-B：/api/deploy 的 gitRepo DNS 闸可注入；固定公网 TEST-NET-1，避免真实 DNS。
+    __setGitRepoDnsResolverForTest(async () => ['192.0.2.1']);
   });
 
   afterEach(() => {
@@ -209,6 +212,7 @@ describe('deploy 中断收口（真实进程 + 真实 fs）', () => {
     }
     invalidateToolchain();
     resetDeployAbortForTest();
+    __setGitRepoDnsResolverForTest(null);
   });
 
   /** 建一个只含指定可执行 stub 的 bin 目录并前置到 PATH。 */

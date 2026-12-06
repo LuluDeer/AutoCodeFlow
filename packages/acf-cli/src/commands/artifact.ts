@@ -15,7 +15,8 @@ import { Command } from 'commander';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import { get, getRaw, type RawResponse } from '../client.js';
-import { emitError, emitUsageError, UsageError } from '../ui.js';
+import { intOption, pageOption } from '../args.js';
+import { emitError, UsageError } from '../ui.js';
 
 interface ArtifactRow {
   id?: string;
@@ -48,19 +49,6 @@ interface ArtifactPreview {
   content: string | null;
 }
 
-function intOption(flag: string, min: number, max?: number): (v: string) => number {
-  return (v: string): number => {
-    const n = /^\d+$/.test(v) ? Number(v) : Number.NaN;
-    if (!Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
-      emitUsageError(
-        `${flag} must be an integer ${max === undefined ? `>= ${min}` : `between ${min} and ${max}`} (got "${v}")`,
-      );
-      throw new UsageError('unreachable');
-    }
-    return n;
-  };
-}
-
 /** Safe display filename: strip path separators and control characters. */
 export function safeArtifactFileName(raw: string): string {
   return raw.replace(/[/\\\u0000-\u001f]/g, '_');
@@ -84,8 +72,8 @@ export function artifactCommand(): Command {
     .option('--from <iso>', 'createdAt lower bound (ISO-8601, inclusive)')
     .option('--to <iso>', 'createdAt upper bound (ISO-8601, inclusive)')
     .option('--mine', 'Only artifacts for tasks owned by the caller')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Items per page (1-100, default 20)', (v) => intOption('--page-size', 1, 100)(v), 20)
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Items per page (default 20; the server enforces the endpoint cap)', pageOption('--page-size'), 20)
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(
       async (opts: {
@@ -97,7 +85,7 @@ export function artifactCommand(): Command {
         from?: string;
         to?: string;
         mine?: boolean;
-        page: string;
+        page: number;
         pageSize: number;
         json?: boolean;
       }) => {
@@ -170,9 +158,7 @@ export function artifactCommand(): Command {
     .description(
       'Preview a bounded artifact payload (text inline; image/binary metadata only)',
     )
-    .option('--max-bytes <n>', 'Preview byte budget (default 65536, max 262144)', (v) =>
-      intOption('--max-bytes', 1, 262144)(v),
-    )
+    .option('--max-bytes <n>', 'Preview byte budget (default 65536, max 262144)', intOption('--max-bytes', 1, 262144))
     .option('--json', 'Emit the raw preview DTO as JSON')
     .action(
       async (
@@ -227,7 +213,15 @@ export function artifactCommand(): Command {
           return;
         }
         const fs = await import('node:fs/promises');
-        await fs.writeFile(dest, Buffer.from(res.data));
+        try {
+          await fs.writeFile(dest, Buffer.from(res.data));
+        } catch (err) {
+          // 本地文件层错误 = 用法/环境错误（退出码 2），与服务端下载失败（1）
+          // 分开——与 `acf task export -o` 的既有口径一致（tasks.ts）。
+          throw new UsageError(
+            `Cannot write artifact file: ${dest} (${err instanceof Error ? err.message : String(err)})`,
+          );
+        }
         const sha = res.headers['x-sha256'];
         console.log(
           chalk.green(`✔ downloaded ${name} → ${dest}`) +

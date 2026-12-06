@@ -21,6 +21,21 @@ export function registerMessageApi(api: MessageInstance): void {
   appApi = api;
 }
 
+/**
+ * 桥卸载时撤销注册（根级 ErrorBoundary 接住渲染错误 → <App> 整树卸载）。
+ *
+ * 为什么必须撤销：antd 6 的 `App.useApp().message` 是 hook 实例，holder 随
+ * `<App>` 一起卸载后 `holderRef.current` 变 null，之后再调用只会命中 antd
+ * 的 no-op 分支（开发态一条 warning + 空 promise），用户完全无感。撤销后
+ * `api()` 回退到静态 message——它自带 document.body holder，不依赖任何
+ * React context，启动早期 / 崩溃后依然可见。
+ *
+ * 身份比对：旧桥的迟到 cleanup 不得抹掉新桥刚注册的实例（StrictMode 重挂）。
+ */
+export function unregisterMessageApi(api: MessageInstance): void {
+  if (appApi === api) appApi = null;
+}
+
 function api(): MessageInstance {
   return appApi ?? antdMessage;
 }

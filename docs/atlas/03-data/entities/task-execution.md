@@ -64,7 +64,7 @@
 | `idx_task_executions_executor_id_running` | `(executorId, startTime)` **部分索引** `WHERE "status" = 'running'`（迁移 `1790000000055`，`CREATE INDEX CONCURRENTLY` + `transaction = false`） | **ADR-017 阶段 3**：重启恢复的查询形态改为 `executorId = $1 AND status='running' ORDER BY startTime`——地址在同址多行并存时不再唯一，恢复必须按行身份走 |
 | FK `FK_task_executions_taskId` | 迁移 `1717473142679-TaskExecutionForeignKey.ts`：`taskId` → `tasks.id` **ON DELETE CASCADE**（附带 taskId 列 varchar→uuid 转换与 `IDX_task_executions_taskId` 索引） | 防孤儿执行记录 |
 
-> ⚠️ 实体装饰器 `@ManyToOne("Task", …, { onDelete: "SET NULL" })` 与迁移的 CASCADE 不一致——TypeORM `synchronize` 恒为 false（见 [migrations.md](../migrations.md)），DB 实际行为以迁移为准：任务物理删除时执行记录**级联删除**。
+> ✅ 2026-12-06 三方核对：实体 `@ManyToOne("Task", …, { onDelete: "CASCADE", nullable: true })` 与迁移 `1717473142679` 的 `ON DELETE CASCADE`、真库 `pg_constraint.confdeltype='c'` 一致（实体注释 PK-10 记录此前的 `SET NULL` 误声明已修正）。`@Column() taskId` 是 NOT NULL（真库 `is_nullable='NO'`）；关系上的 `nullable: true` 只影响实体侧读形态，TypeORM 元数据里 join column 仍为 `isNullable=false`（`@Column()` 声明优先），不会让 `migration:generate` 生成 DROP NOT NULL。现行 `TaskService.remove` 走 `softDelete`（UPDATE），所以该 CASCADE 在常规路径不可达；`synchronize` 恒为 false（见 [migrations.md](../migrations.md)），DB 实际行为以迁移为准。
 
 ## 关系
 

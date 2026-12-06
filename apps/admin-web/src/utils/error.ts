@@ -1,6 +1,10 @@
 // TOAST-01：错误 toast 与全站同走 utils/toast 出口（App 实例优先，暗色主题
 // 下样式正确）；仅此一处 import，供 showApiError 使用。
 import { message } from './toast';
+// ABORT-TOAST：与 api/client.ts 响应拦截器同一判据（client.ts 的 axios.isCancel），
+// 在错误 toast 的统一出口再兜一层取消请求——调用方漏写 abort/seq guard 时也不
+// 会把 CanceledError 误弹成「请求失败」。命名导入即 axios 默认实例上的 isCancel。
+import { isCancel } from 'axios';
 // N-04：兜底文案走 i18n（defaultMsg 是 toast 直出用户面，不能内联中文）。
 import i18n from '../i18n';
 
@@ -13,10 +17,13 @@ import i18n from '../i18n';
  * 只复制本地化 ⇒ 排障时找不到那段英文；只复制原文 ⇒ 又回到 R82 修掉的
  * 「界面中文、报错英文」问题。两份并列、各出现一次。
  *
- * ## 不重复的三种情形（都只给一份）
+ * ## 文案只给一份的两种情形
  *
- * · 没有原文（无 `errorCode` / `message` 缺失）⇒ 只有本地化文案，拼空行是纯噪音；
- * · 原文与本地化**逐字相同**（未知码回落 message 的情形）⇒ 拼两遍等于重复。
+ * · 没有原文（`message` 缺失）⇒ 只有本地化文案，拼空行是纯噪音；
+ * · 原文与本地化**逐字相同**（未知码回落 message 的情形）⇒ 文案拼两遍等于重复，
+ *   只给一份；但 `[errorCode]` 标记**必须留下**——码本身是语言中立的机器标识，
+ *   正是排障要 grep 的东西。后端先上新码、前端字典还没跟上的滚动升级窗口里，
+ *   这条路径是 errorCode 唯一可能露出的地方，连标记一起丢等于「无法排障」。
  *
  * ## 原文的标记
  *
@@ -36,9 +43,13 @@ export function buildErrorCopyText(
 ): string {
   const base = (localized ?? '').trim();
   const original = (raw ?? '').trim();
-  // 无原文，或原文与本地化一模一样 ⇒ 只复制一份（不许重复）
-  if (!original || original === base) return base;
   const marker = typeof errorCode === 'string' && errorCode.trim() ? `[${errorCode.trim()}] ` : '';
+  // 无原文 ⇒ 只给本地化文案，拼空行是纯噪音（保持原行为）。
+  if (!original) return base;
+  // 原文与本地化逐字相同 ⇒ 文案只给一份（不重复），但保留 errorCode 标记：
+  // 未知码回落 message 时，码是排障要 grep 的唯一线索，不能随着去掉重复文案
+  // 一起被吞掉。
+  if (original === base) return `${marker}${base}`;
   return `${base}\n\n${marker}${original}`;
 }
 
@@ -145,6 +156,26 @@ export function translateByErrorCode(data: {
 }
 
 /**
+ * ABORT-TOAST（纵深防御）：识别「主动取消」而非「请求失败」的 throw 值。
+ *
+ * 口径与 api/client.ts:441 响应拦截器一致：
+ *   · `axios.isCancel(err)` —— CanceledError / CancelToken（内部即 `__CANCEL__===true`）；
+ *   · `err.code === 'ERR_CANCELED'` —— AbortController 在传输层 abort 时 axios/xhr 的形态。
+ * 另补 DOM AbortController / fetch 生态（TanStack Query 等）直接抛出的
+ * `DOMException{name:'AbortError'}`：它不带 `__CANCEL__`/`code`，只能按 name 兜住。
+ *
+ * 为什么必须在 showApiError 自身兜底：client.ts 拦截器虽已对取消静默，但页面
+ * catch 只要漏一次 `if (signal.aborted) return` / seq guard，就会把取消交给
+ * showApiError；这里是所有错误 toast 的唯一出口，兜住才不会弹假「请求失败」。
+ */
+function isCanceledRequest(err: unknown): boolean {
+  if (isCancel(err)) return true;
+  if (err === null || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; name?: unknown };
+  return e.code === 'ERR_CANCELED' || e.name === 'AbortError';
+}
+
+/**
  * DUP-TOAST（本轮审计）：api/client.ts 的响应拦截器已对常见 HTTP 错误（403/
  * 404/409/429/5xx/网络错误）统一弹过一次 toast，并在 reject 值上打了
  * `__toastedByClient` 标（reject 形态是 `err.response?.data || err`——标打在
@@ -155,6 +186,9 @@ export function translateByErrorCode(data: {
  * fallback 语义与 getErrMsg 的 defaultMsg 一致：不传时回退「操作失败」。
  */
 export function showApiError(err: unknown, fallback?: string): void {
+  // ABORT-TOAST：取消请求不是故障——先于 __toastedByClient 去重判定拦下，
+  // 保证未来任何直接 showApiError(err) 的 catch 都不会弹假「请求失败」。
+  if (isCanceledRequest(err)) return;
   if (
     err !== null &&
     typeof err === 'object' &&
