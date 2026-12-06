@@ -2234,8 +2234,18 @@ export class TaskService implements OnModuleInit {
     // F-10 投影（QB 形态：task.<col> 列表）——白名单校验已在 findAll 前置段完成，
     // secrets 永不可能出现在 select 内。不投影时 qb 实体化全部列，与
     // findAndCount 的默认投影一致（含 secrets，随后由 maskListSecrets 脱敏）。
+    //
+    // ⚠️ 游标续页的边界：keyset 必须能从本页最后一行取到 (createdAt, id)。
+    // TypeORM 对 partial select 只自动补**虚拟**主键（hydrate 后即剔除），
+    // createdAt 更不会自动补——若 ?fields= 未请求这两列，rows 里就没有它们，
+    // nextKeysetCursor 会返回 null；此时 hasMore=true 却下发「末页」游标，
+    // 客户端静默少翻所有后续页。故 SQL 恒取两列，编完游标后再从响应剔除未
+    // 请求的那几列，保持 ?fields= 的投影契约（与不带 cursor 时逐键一致）。
     if (select) {
-      qb.select(Object.keys(select).map((col) => `task.${col}`));
+      const projected = Object.keys(select).map((col) => `task.${col}`);
+      if (!select.createdAt) projected.push("task.createdAt");
+      if (!select.id) projected.push("task.id");
+      qb.select(projected);
     }
 
     // 多取一行：用"有没有第 N+1 行"判断 hasMore，避免额外的 exists 查询。
@@ -2248,9 +2258,23 @@ export class TaskService implements OnModuleInit {
     const list = hasMore ? rows.slice(0, p.pageSize) : rows;
     this.maskListSecrets(list, select);
     await this.attachLastExecutionSummary(list);
-    return paginate(list, total, 1, p.pageSize, {
+    // 游标必须先编（依赖 createdAt/id，此时还在），再把 ?fields= 未请求的
+    // 游标列从响应里剔除——否则投影契约被破坏（多出未请求的列）。
+    // 用浅拷贝而非原地 delete：仓储可能复用行对象引用（内存替身即如此），
+    // 原地删会污染下一次查询的入参，且 paginate 返回的就是同一批对象。
+    const nextCursor = hasMore ? nextKeysetCursor(list) : null;
+    let responseList = list;
+    if (select) {
+      responseList = list.map((t) => {
+        const clone = { ...t } as Partial<Task> & Record<string, unknown>;
+        if (!select.createdAt) delete clone.createdAt;
+        if (!select.id) delete clone.id;
+        return clone as Task;
+      });
+    }
+    return paginate(responseList, total, 1, p.pageSize, {
       // 还有下一页 → 用本页最后一行编游标；否则显式 null（末页标记）。
-      nextCursor: hasMore ? nextKeysetCursor(list) : null,
+      nextCursor,
     });
   }
 

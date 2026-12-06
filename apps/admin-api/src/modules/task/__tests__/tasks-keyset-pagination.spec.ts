@@ -662,14 +662,52 @@ describe("§2.1 TaskService.findAll — OFFSET / keyset 双路径", () => {
       expect(res.total).toBe(rowset.length);
     });
 
-    it("F-10 投影在 keyset 分支也生效（?fields= 只选白名单列）", async () => {
-      await service.findAll({
+    it("F-10 投影在 keyset 分支也生效（?fields= 只选白名单列；游标列恒额外取回）", async () => {
+      const res: any = await service.findAll({
         page: 1,
         pageSize: 2,
         cursor: "",
         fields: "id,name",
       });
-      expect(state.lastKeysetSelect).toEqual(["task.id", "task.name"]);
+      // 修复前 select 只有 [id,name]：TypeORM 不补 createdAt，rows 无该列，
+      // nextKeysetCursor 返回 null → hasMore=true 却下发末页游标（静默漏页）。
+      expect(state.lastKeysetSelect).toEqual([
+        "task.id",
+        "task.name",
+        "task.createdAt",
+      ]);
+      expect(typeof res.nextCursor).toBe("string");
+      // 投影契约：已请求的保留，未请求的游标列不泄漏到响应。
+      expect(res.list[0]).toHaveProperty("id");
+      expect(res.list[0]).toHaveProperty("name");
+      expect(res.list[0]).not.toHaveProperty("createdAt");
+    });
+
+    it("反证：?fields= 完全不含 id/createdAt 时仍能翻完所有页（不静默截断）", async () => {
+      const seen: string[] = [];
+      let cursor = "";
+      // 最多 rowset.length+2 轮，防止缺陷实现下死循环/停滞。
+      for (let i = 0; i < rowset.length + 2; i++) {
+        const res: any = await service.findAll({
+          page: 1,
+          pageSize: 2,
+          cursor,
+          fields: "name", // 两列游标键都未请求——真实生产里 rows 拿不到它们
+        });
+        // 根因反证：SQL 必须把两列取回来，否则翻页在第二页就断。
+        expect(state.lastKeysetSelect).toContain("task.createdAt");
+        expect(state.lastKeysetSelect).toContain("task.id");
+        for (const item of res.list) {
+          expect(item).not.toHaveProperty("id");
+          expect(item).not.toHaveProperty("createdAt");
+          seen.push(item.name);
+        }
+        cursor = res.nextCursor;
+        if (cursor === null) break;
+      }
+      // 修复前：第一页 nextCursor 就是 null，seen 只有 2 条。
+      expect(seen).toHaveLength(rowset.length);
+      expect(new Set(seen).size).toBe(rowset.length);
     });
   });
 
