@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 217 轮 · 资源指标精度 + 并发/游标审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 数字展示精度审计 | `audit-number-precision`：抽查 10 统计展示点，8 健壮、**2 真实缺陷** —— ① ResourceMetricList 进度条用 clamp 后 pct 但文本用原始 value（「条100%/字120%」矛盾、NaN%）；② ExecutorDetailPage 摘要头 `?? 0` 拦不住 NaN/越界 → 复用 clamp 的 pct + `safeUsagePercent()`（有限性+[0,100]）；14+41 passed 反证 | ResourceMetricList.tsx + ExecutorDetailPage.tsx + spec |
+| 事务隔离级别审计 | `audit-tx-isolation`：抽查 8 类并发事务（11 实现：fire point CAS/审批指纹/依赖 claim/计数自增/最后管理员 FOR UPDATE 等），全有原子保护，PG READ COMMITTED 足够无需 SERIALIZABLE，零改动 | 无（38 passed）；报 ai.service provider 编辑无锁残留 |
+| 分页游标稳定性审计 | `audit-cursor-stability`：抽查 5 keyset 实现，row-value 比较 `(createdAt,id)<(…)`、ORDER BY 方向一致、无 OFFSET 混入、解码严格，全稳定零改动 | 无（185 passed） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,045 passed / 1 skipped**；数字 14+41 passed；19×2 烟测 exit 0；size/STC/lint:web/tsc 全绿。
+- 3 agent 中 1 个修复真实可见缺陷、2 个全面审计零改动。
+
+**没做/留给下一轮**
+- 并发残留：`ai.service.ts` saveProvider/deleteProvider 跨请求 read-modify-write 无事务/行锁，并发编辑丢更新（修需 config.service 暴露事务 API + 2 份 spec harness，超边界）。
+- 游标残留：5 处游标行被删则提前结束（空页，不重不错但理论漏看其后行，已标注「已知且有意」）；审计 id 是 int4 但游标解码接受超长十进制（文档精度问题）。
+- 数字残留：KpiRow/TaskDetail 成功率依赖后端 0–100 契约无显式 clamp；AI 建议 successRate 单位语义待后端确认。
+- 本地 `develop` 领先 `origin/develop` **360 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 215 轮 · 时间窗倒挂收敛 + 查询/级联审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

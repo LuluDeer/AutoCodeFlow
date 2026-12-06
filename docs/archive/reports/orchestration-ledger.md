@@ -2018,6 +2018,15 @@
 - **验证终态**：guard 146/146；后端 82+79 passed；烟测 exit 0。
 - 本轮未收口（进 Round 235）：部署事件 CASCADE 产品裁决；migration 注释漂移；本地 develop 未 push。
 
+### Round 237 — 2026-12-06（资源指标精度 + 并发/游标审计）
+
+- 输入：3 个并行 agent（数字精度 / 事务隔离 / 游标稳定）。
+  - `audit-number-precision`：ResourceMetricList 条100%/字120%+NaN%、ExecutorDetail 摘要头 ??0 拦不住 NaN → safeUsagePercent（14+41 passed）。
+  - `audit-tx-isolation`：8 类并发事务隔离足够零改动（报 ai.provider 编辑无锁残留）。
+  - `audit-cursor-stability`：5 keyset 游标稳定零改动（185 passed）。
+- **验证终态**：guard 146/146；admin-web 510 files/4045 passed；烟测 exit 0。
+- 本轮未收口（进 Round 237）：ai.provider 并发丢更新；游标行删除提前结束；成功率 clamp；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
