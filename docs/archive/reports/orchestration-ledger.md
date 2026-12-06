@@ -2096,6 +2096,18 @@
 - 验收级别：desktop 为 Node selftest（electron stub）；CLI 真实子进程 + 本地 HTTP stub；其余单测。
 - 本轮未收口（进 Round 246）：desktop P2 清单 18 项；admin-web/mcp 第四端同步；CLI `--page` 体系与流式 `--json`；应用硬删 CASCADE 产品决策；本地 develop 未 push。
 
+### Round 246 — 2026-12-07（desktop 安全 P2 两批 + 五端 secret 键一致 + CLI 分页/JSON 收口）
+
+- 输入：4 个并行 agent（desktop local-agent / 第四端 secret / CLI 分页 JSON / desktop ipc-handlers）。
+  - `fix-desktop-localagent`：`saveProvider` 掩码 key 复用 + baseUrl 改写 ⇒ 旧 key 可发往新 host → origin 校验（默认端口归一、fail-closed）+ 拒绝保存；无 sessionId 的 `workspaceRoot` 任意 root → 系统目录黑名单 + 可信白名单（recentWorkspaces/会话记录/lastPicked）；修 `rewind.selftest` flake。
+  - `fix-secret-fourth-end`：admin-web `unsafeObjectKey` + mcp `taskSecretsMap` `z.preprocess` 前置校验（zod record 会先吞 `__proto__`）；五端 21 语料一致，无第六处镜像。
+  - `fix-cli-page-json`：`args.ts` 共享 `intOption/pageOption` 接入 9 命令（非法值 exit 2 不发请求）；`exec tail --json` NDJSON 契约 + 3 个流式错误码；`artifact download` 本地写失败 exit 1→2。
+  - `fix-desktop-ipc`：test-connection SSRF 收敛（已保存 origin 放行 / 公网字面量 + DNS 复核）、config:save adminApiUrl/uvPath 语义闸、open-folder 改 showItemInFolder、openExternal origin 全等、诊断 knownSecrets 纳入解密值。
+- 集成（lead）：`check:constant-time` 2 处公开掩码哨兵比较 → 加豁免理由；`check:atlas-counts` mcp 测试文件 14→15 → `--update` 同步；`check:script-main-guard` 用户新增 `scripts/check.mjs` → 登记豁免。
+- **验证终态**：守卫 146/146；admin-web 515 files/4,090 passed；cli 20 files/542；mcp 16 files/444；desktop test:desktop exit 0 + wired 23/23；size/docs/lint(4)/typecheck 全绿。admin-api/executor-node/python 本轮零改动未跑全量。
+- 验收级别：desktop Node selftest（真临时 FS + 真 loopback socket）、CLI 真实子进程 + HTTP stub、其余单测/jsdom。
+- 本轮未收口（进 Round 247）：`config-store.setLocalAgentProviders` 掩码 key 平行路径；`createSession` 任意 workspaceRoot 产品决策；config origin 变更需二次确认契约；desktop P3 清单；本地 develop 未 push（+1 用户侧 devx 提交）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -102,4 +102,27 @@ describe('--json 失败出口：stderr 一行 JSON 完整落地（PKG-02）', ()
     });
     expect(stderr).not.toContain('Usage:');
   }, 90_000);
+
+  // R-AUDIT-CLI 报告项 A：--page / --page-size 的解析层拒绝也必须遵守
+  // `--json` 的单行 JSON 契约（commander parse 阶段 → main-guard 的
+  // emitUsageError，和缺参同一条出口）。
+  it('真实子进程 --json 非法 --page：stderr 一行 JSON、stdout 空、退出码 2', async () => {
+    const { code, stdout, stderr } = await runCli(['task', 'list', '--page', 'abc', '--json']);
+    expect(code).toBe(2);
+    expect(stdout).toBe('');
+    const jsonLines = stderr
+      .split('\n')
+      .filter((l) => l.trim().length > 0)
+      .filter((l) => l.trim().startsWith('{'));
+    expect(jsonLines).toHaveLength(1);
+    const payload = JSON.parse(jsonLines[0]) as {
+      ok: boolean;
+      errorCode: string;
+      exitCode: number;
+      message: string;
+    };
+    expect(payload).toMatchObject({ ok: false, errorCode: 'CLI_USAGE_ERROR', exitCode: 2 });
+    expect(payload.message).toContain('--page');
+    expect(stderr).not.toContain('Usage:');
+  }, 90_000);
 });

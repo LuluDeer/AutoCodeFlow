@@ -26,6 +26,10 @@ import {
   quarantineCorruptConfigFile,
   validateWorkDirForSave,
 } from './config-recovery';
+// P2-2：config:save 的 adminApiUrl / uvPath 语义闸（纯策略 + fs 校验）
+import { evaluateConfigWritePolicy } from './config-write-policy';
+import { validateAdminApiUrl } from './security-policy';
+import { validateUvPathForSave } from './path-safety';
 
 /** 断言辅助：verdict 必须失败且 error 文案含关键字。 */
 function assertRejected(
@@ -40,6 +44,92 @@ function assertRejected(
       `${message}：错误文案应含「${keyword}」，实际「${verdict.error}」`,
     );
   }
+}
+
+function checkConfigWritePolicy(dir: string): void {
+  // ── 8b. P2-2：config:save 的 adminApiUrl / uvPath 语义闸（类型对了也不能收）──
+  {
+    // adminApiUrl：绝对 http(s)、无 userinfo/query/hash；私网与 localhost 是
+    // 正常部署形态必须放行；169.254（含 .169.254 元数据）必须拒绝。
+    for (const good of [
+      'http://192.168.1.10:3105',
+      'https://admin.example.com/base',
+      'http://localhost:3001',
+      'http://[::1]:3001',
+      '',
+    ]) {
+      assert.strictEqual(validateAdminApiUrl(good).ok, true, `adminApiUrl 合法值被拒: ${good}`);
+    }
+    for (const [bad, pattern] of [
+      ['https://user:pass@evil.example.com', /userinfo/],
+      ['http://169.254.169.254', /链路本地|元数据/],
+      ['http://169.254.10.10', /链路本地|元数据/],
+      ['ftp://admin.example.com', /http\/https/],
+      ['relative/path', /绝对 http/],
+      ['https://admin.example.com?x=1', /query/],
+      ['https://admin.example.com#x', /hash/],
+    ] as const) {
+      const verdict = validateAdminApiUrl(bad);
+      assert.strictEqual(verdict.ok, false, `adminApiUrl 非法值未被拒: ${bad}`);
+      if (!verdict.ok) assert.match(verdict.error, pattern, `错误文案必须可读: ${bad}`);
+    }
+
+    // uvPath：绝对路径 + 存在 + 常规文件 + 可执行；目录/相对/不存在给可读错误。
+    const uvBin = path.join(dir, 'uv-bin');
+    fs.writeFileSync(uvBin, '#!/bin/sh\necho uv\n');
+    fs.chmodSync(uvBin, 0o755);
+    assert.strictEqual(validateUvPathForSave(uvBin).ok, true, '绝对路径的可执行文件必须允许');
+    assert.strictEqual(validateUvPathForSave('').ok, true, '空串 = 使用内置 uv，必须允许');
+    for (const [bad, pattern] of [
+      ['relative/uv', /绝对路径/],
+      [dir, /常规文件/],
+      [path.join(dir, 'not-exist-uv'), /不存在/],
+    ] as const) {
+      const verdict = validateUvPathForSave(bad);
+      assert.strictEqual(verdict.ok, false, `uvPath 非法值未被拒: ${bad}`);
+      if (!verdict.ok) assert.match(verdict.error, pattern, `uvPath 错误文案必须可读: ${bad}`);
+    }
+    // 不过度限制：/bin/sh 存在且可执行 → 按「只要可执行即可」的既定口径放行。
+    if (process.platform !== 'win32' && fs.existsSync('/bin/sh')) {
+      assert.strictEqual(
+        validateUvPathForSave('/bin/sh').ok,
+        true,
+        'uvPath 只要可执行即可，不得强求文件名必须是 uv（/bin/sh 反证不过度限制）',
+      );
+    }
+
+    // 拒绝即不落盘（反证：调用方若无视 ok，非法 adminApiUrl 会进 store）。
+    {
+      const store: Record<string, unknown> = { adminApiUrl: 'https://old.example.com' };
+      const rejected = evaluateConfigWritePolicy({
+        patch: { adminApiUrl: 'https://user:pass@evil.example.com' },
+        before: store,
+      });
+      if (rejected.ok) Object.assign(store, rejected.patch);
+      assert.strictEqual(rejected.ok, false, '非法 adminApiUrl 必须被策略拒绝');
+      assert.strictEqual(store.adminApiUrl, 'https://old.example.com', '策略拒绝后不得有任何键落盘');
+    }
+
+    // origin 变更：现有 config:save 契约没有确认通道 → 允许但必须留 warning。
+    {
+      const changed = evaluateConfigWritePolicy({
+        patch: { adminApiUrl: 'https://new.example.com' },
+        before: { adminApiUrl: 'https://old.example.com' },
+      });
+      assert.strictEqual(changed.ok, true, 'origin 变更按产品契约保留（无确认通道）');
+      assert.strictEqual(changed.warnings.length, 1, 'origin 变更必须产生一条 warn');
+      assert.match(changed.warnings[0], /origin changed/);
+      assert.match(changed.warnings[0], /old\.example\.com/);
+      assert.match(changed.warnings[0], /new\.example\.com/);
+      const sameOrigin = evaluateConfigWritePolicy({
+        patch: { adminApiUrl: 'https://old.example.com/another-path' },
+        before: { adminApiUrl: 'https://old.example.com' },
+      });
+      assert.strictEqual(sameOrigin.ok, true);
+      assert.deepStrictEqual(sameOrigin.warnings, [], '同 origin 改 path 不告警');
+    }
+  }
+
 }
 
 function main(): void {
@@ -239,6 +329,8 @@ function main(): void {
       assert.ok(!validateWorkDirForSave('acf-relative').ok, '真实 fs 下相对路径必须被拒');
     }
 
+    checkConfigWritePolicy(dir);
+
     // ── 9. 接线守卫：config-store / ipc-handlers / crash-guard 的锚点 ───
     {
       const storeSrc = fs.readFileSync(
@@ -264,6 +356,20 @@ function main(): void {
       assert.ok(
         ipcSrc.includes('validateWorkDirForSave'),
         'P3-5: config:save 必须对变化的 workDir 做落盘前校验',
+      );
+      // P2-2：两条保存链路都必须过语义闸（向导首设不能绕过 adminApiUrl/uvPath 校验）。
+      const handlerBlock = (name: string): string => {
+        const start = ipcSrc.indexOf(`ipcMain.handle('${name}'`);
+        assert.ok(start >= 0, `SYNC: 找不到 handler ${name}`);
+        const rest = ipcSrc.slice(start + `ipcMain.handle('${name}'`.length);
+        const next = rest.indexOf('ipcMain.handle(');
+        return next >= 0 ? rest.slice(0, next) : rest;
+      };
+      assert.ok(
+        handlerBlock('config:save').includes('handleConfigSave(') &&
+          /async function handleConfigSave[\s\S]*?applyConfigWritePolicy\(/.test(ipcSrc) &&
+          handlerBlock('config:save-and-close-wizard').includes('applyConfigWritePolicy('),
+        'SYNC: 两条保存链路必须过 evaluateConfigWritePolicy（config:save 经 handleConfigSave）',
       );
       const guardSrc = fs.readFileSync(
         path.join(__dirname, '..', 'src', 'main', 'crash-guard.ts'),

@@ -189,6 +189,13 @@ try {
       './revert': { revertChangeFragment: () => ({ ok: true }) },
       './connection': { connectionService: () => ({}) },
       './workspace': { listWorkspaceFiles: () => [], readWorkspaceFile: () => ({}) },
+      // P2-B 新增：ipc.ts 的 workspaceRoot 信任策略模块。本用例只驱动
+      // revealWorkspacePath（不经过该策略），按纯函数桩注入即可。
+      './workspace-root-policy': {
+        collectTrustedWorkspaceRoots: async () => [],
+        isSystemRootPath: () => false,
+        resolveNoSessionWorkspaceRoot: (raw) => path.resolve(String(raw)),
+      },
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
     });
     // 主进程注册面强制要求传入 sender 闸产物（GuardedIpcMain）；本用例只驱动

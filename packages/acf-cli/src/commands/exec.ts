@@ -22,11 +22,20 @@ import axios from 'axios';
 import chalk from 'chalk';
 import { get, post, normalizeApiBase } from '../client.js';
 import { getApiUrl } from '../config.js';
-import { emitError, EXIT_CODES } from '../ui.js';
+import { emitError, emitErrorJson, EXIT_CODES } from '../ui.js';
 // 失败原因 → 可操作建议（与 task trigger --wait 的出口同源，见 tasks.ts）。
 import { FAILURE_REASON_HINTS } from './tasks.js';
 
 const TERMINAL = new Set(['success', 'failed', 'timeout', 'killed', 'cancelled']);
+
+/**
+ * 构造带稳定码的本地流错误（`apiErrorToJson` 从 `Error.errorCode` 取码）。
+ * 码以 `CLI_` 开头，和后端 catalog 的码不会混淆——脚本可据此区分
+ * 「流断了/静默了」与「服务端拒绝」。
+ */
+function localStreamError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { errorCode: code });
+}
 
 export interface SseMessage {
   event: string;
@@ -173,9 +182,13 @@ export function execCommand(): Command {
         const url = `${base}/tasks/${exec.taskId}/executions/${execId}/logs/stream?ticket=${encodeURIComponent(ticket)}`;
         const res = await axios.get(url, { responseType: 'stream', timeout: 0 });
 
-        process.stderr.write(
-          chalk.gray(`[tail] following execution ${execId} (status: ${exec.status ?? 'unknown'}) — Ctrl+C to detach\n`),
-        );
+        // --json：stderr 只留给「单行 JSON 错误」，进度/收尾人读行不写
+        //（否则流异常路径的 stderr 会是「进度行 + JSON」两行，破坏机读契约）。
+        if (!opts.json) {
+          process.stderr.write(
+            chalk.gray(`[tail] following execution ${execId} (status: ${exec.status ?? 'unknown'}) — Ctrl+C to detach\n`),
+          );
+        }
         // NETOPT-2②：done 帧是「日志流完整收尾」的唯一判据。此前 stream
         // 'end' 一律 process.exit(0)——服务端/网络在 done 帧之前断流（反代
         // 超时、进程重启）时，tail 静默以 0 退出，CI 里 `acf exec tail … &&
@@ -185,7 +198,7 @@ export function execCommand(): Command {
         const parser = createSseParser((msg) => {
           if (msg.event === 'done') {
             sawDone = true;
-            process.stderr.write(chalk.gray('[tail] done\n'));
+            if (!opts.json) process.stderr.write(chalk.gray('[tail] done\n'));
             process.exit(0);
           }
           if (msg.event !== 'message') return;
@@ -195,8 +208,13 @@ export function execCommand(): Command {
               (opts.json ? JSON.stringify({ line }) : String(line)) + '\n',
             );
           } catch {
-            // 非 JSON data 帧按原文输出
-            process.stdout.write(msg.data + '\n');
+            // 非 JSON data 帧：人读模式按原文输出；`--json` 下 stdout 只允许
+            // JSON（本命令的契约是 NDJSON，每行 `{ line }`）。原文会污染
+            // `| jq`，但不该丢日志——按既有 schema 包成 `{ line: "<原文>" }`，
+            // 读 `.line` 的消费者无需改动，非 JSON 内容也仍可获取。
+            process.stdout.write(
+              opts.json ? JSON.stringify({ line: msg.data }) + '\n' : msg.data + '\n',
+            );
           }
         });
 
@@ -209,11 +227,19 @@ export function execCommand(): Command {
         const armIdleTimer = (): void => {
           if (idleTimer) clearTimeout(idleTimer);
           idleTimer = setTimeout(() => {
-            process.stderr.write(
-              chalk.red(
-                `[tail] no data frame for ${IDLE_TIMEOUT_MS / 1000}s — the stream went silent; retry \`acf exec tail ${execId}\`.\n`,
-              ),
-            );
+            const message =
+              `[tail] no data frame for ${IDLE_TIMEOUT_MS / 1000}s — the stream went silent; ` +
+              `retry \`acf exec tail ${execId}\`.`;
+            if (opts.json) {
+              // 网络类失败（exit 4）：stderr 只留单行 JSON，stdout 保持干净。
+              emitErrorJson(
+                'tail stream idle timeout',
+                localStreamError('CLI_EXEC_STREAM_IDLE_TIMEOUT', message),
+                { exitCode: EXIT_CODES.NETWORK },
+              );
+            } else {
+              process.stderr.write(chalk.red(`${message}\n`));
+            }
             process.exit(EXIT_CODES.NETWORK);
           }, IDLE_TIMEOUT_MS);
           // unref：看门狗不得阻止进程在无其他活动句柄时退出（生产上流挂死
@@ -243,18 +269,31 @@ export function execCommand(): Command {
           }
           // 断流且没有 done 帧：执行可能仍在运行。用 exitCode 赋值而非
           // process.exit(1)，让事件循环自然收尾（流已 end，无挂起句柄）。
-          process.stderr.write(
-            chalk.red(
-              '[tail] log stream interrupted before a done frame — the execution may still be running. Retry with `acf exec tail ' +
-                execId +
-                '`.\n',
-            ),
-          );
+          // --json 下 stderr 也必须是单行 JSON（exitCode 字段与真实退出码同源）。
+          const message =
+            '[tail] log stream interrupted before a done frame — the execution may still be running. ' +
+            `Retry with \`acf exec tail ${execId}\`.`;
+          if (opts.json) {
+            emitErrorJson(
+              'tail log stream interrupted',
+              localStreamError('CLI_EXEC_STREAM_INTERRUPTED', message),
+              { exitCode: EXIT_CODES.NETWORK },
+            );
+          } else {
+            process.stderr.write(chalk.red(`${message}\n`));
+          }
           process.exitCode = EXIT_CODES.NETWORK;
         });
         stream.on('error', (err: Error) => {
           clearIdleTimer();
-          process.stderr.write(chalk.red(`[tail] stream error: ${err.message}\n`));
+          if (opts.json) {
+            emitErrorJson(
+              'tail stream error',
+              localStreamError('CLI_EXEC_STREAM_ERROR', `[tail] stream error: ${err.message}`),
+            );
+          } else {
+            process.stderr.write(chalk.red(`[tail] stream error: ${err.message}\n`));
+          }
           process.exit(1);
         });
       } catch (e: unknown) {

@@ -26,6 +26,12 @@ import { localAgentService } from './service';
 import { revertChangeFragment } from './revert';
 import { connectionService } from './connection';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
+import {
+  collectTrustedWorkspaceRoots,
+  isSystemRootPath,
+  resolveNoSessionWorkspaceRoot,
+  type TrustedWorkspaceRootSources,
+} from './workspace-root-policy';
 import { probeLocalProviders } from './provider';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -82,11 +88,26 @@ function localAgentRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export interface IpcWorkspaceRootDeps extends TrustedWorkspaceRootSources {
+  getSession: (id: string) => Promise<{ workspaceRoot?: string } | null>;
+}
+
 /**
  * workspaceRoot 解析：优先会话记录（权威），renderer 可传 root/workspaceRoot
- * 但必须 resolve 后一致；无 sessionId 时直接用传入的绝对路径（bridge 形状）。
+ * 但必须 resolve 后一致；**无 sessionId 时必须命中可信 root 白名单**（优先取
+ * ConfigStore.recentWorkspaces，其次已有会话记录的 workspaceRoot），并拒绝系统
+ * 目录根。renderer 现传的路径只能用来「命中」白名单，不能自己成为信任依据。
+ *
+ * P2-B（2026-12-07 主进程安全审计）：旧实现无 sessionId 时直接返回 renderer
+ * 传入的任意绝对路径，配合 workspace.ts 的调用方自选 root containment，
+ * `{workspaceRoot:'/', path:'etc/passwd'}` 可读任意 ≤64KB 文件。
+ *
+ * `deps` 仅 selftest 注入替身；生产调用不传，走真实 ConfigStore / service。
  */
-async function resolveIpcWorkspaceRoot(value: unknown): Promise<string> {
+export async function resolveIpcWorkspaceRoot(
+  value: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<string> {
   const input: Record<string, unknown> = typeof value === 'string'
     ? { workspaceRoot: value }
     : localAgentRecord(value);
@@ -94,15 +115,28 @@ async function resolveIpcWorkspaceRoot(value: unknown): Promise<string> {
   const rawRoot = [input.workspaceRoot, input.root]
     .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
   if (sessionId) {
-    const session = await localAgentService.getSession(sessionId);
+    const session = await (deps?.getSession ?? ((id: string) => localAgentService.getSession(id)))(sessionId);
     if (!session?.workspaceRoot) throw new Error('invalid session');
     if (rawRoot && path.resolve(rawRoot) !== path.resolve(session.workspaceRoot)) {
       throw new Error('workspaceRoot mismatch');
     }
+    // 防御纵深：即使历史会话记录里是系统目录根，也不允许经会话通道读。
+    if (isSystemRootPath(session.workspaceRoot)) {
+      throw new Error('workspaceRoot is a protected system directory');
+    }
     return session.workspaceRoot;
   }
   if (!rawRoot) throw new Error('invalid workspaceRoot');
-  return rawRoot;
+  const trustedRoots = await collectTrustedWorkspaceRoots({
+    getRecentWorkspaces: deps?.getRecentWorkspaces
+      ?? (() => {
+        const recent = recentWorkspaceStore()?.getRecentWorkspaces() ?? [];
+        return lastPickedWorkspace ? [lastPickedWorkspace, ...recent] : recent;
+      }),
+    listSessions: deps?.listSessions
+      ?? ((options) => localAgentService.listSessions(options)),
+  });
+  return resolveNoSessionWorkspaceRoot(rawRoot, trustedRoots);
 }
 
 function localAgentStringList(
@@ -220,6 +254,8 @@ type RecentWorkspaceStore = {
 };
 let recentWorkspaceStoreCache: RecentWorkspaceStore | null = null;
 let recentWorkspaceStoreResolved = false;
+/** 本次进程内 pickWorkspace 的结果：即使 ConfigStore 落盘失败，也属于可信来源。 */
+let lastPickedWorkspace = '';
 
 function recentWorkspaceStore(): RecentWorkspaceStore | null {
   if (recentWorkspaceStoreResolved) return recentWorkspaceStoreCache;
@@ -384,6 +420,8 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
       const picked = result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
       // 选目录成功即记录到主进程配置；配置故障不阻断 pick 本身。
       if (picked) {
+        // 本次 pick 的结果本身就是可信 root（进程内兜底，防 ConfigStore 落盘失败）。
+        lastPickedWorkspace = path.resolve(picked);
         try {
           recentWorkspaceStore()?.touchRecentWorkspace(picked);
         } catch (err) {

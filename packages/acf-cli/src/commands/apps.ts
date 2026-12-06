@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import * as path from 'path';
 import { get, post, put, del, ANALYZE_TIMEOUT_MS, UPLOAD_TIMEOUT_MS } from '../client.js';
+import { intOption, pageOption } from '../args.js';
 import { emitError, emitUsageError, statusColor, UsageError, confirmDestructive } from '../ui.js';
 
 interface Application {
@@ -532,16 +533,7 @@ export function appsCommand(): Command {
     .option(
       '--percentage <n>',
       'Canary first-batch percentage, int 1-100 (default 50 — first batch = ceil(N × p%), at least 1)',
-      (v: string) => {
-        // R-AUDIT-CLI：`Number.parseInt('50.9')` → 50、`parseInt('50abc')` → 50，
-        // 非法百分比被静默截断成合法值。严格十进制整数（同 tasks.ts intOption）。
-        const raw = v.trim();
-        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-        if (!Number.isInteger(n) || n < 1 || n > 100) {
-          throw new InvalidArgumentError('must be an integer between 1 and 100');
-        }
-        return n;
-      },
+      intOption('--percentage', 1, 100),
     )
     .option(
       '--version <version>',
@@ -781,11 +773,11 @@ export function appsCommand(): Command {
   // acf app deployments [appId]
   cmd.command('deployments [appId]')
     .description('List deployments (optionally filtered by application)')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size', pageOption('--page-size'), 20)
     // --json 补面（本轮 UX 统一）：列表/信封形态 → 单行紧凑 JSON
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (appId, opts: { page?: string; pageSize?: string; json?: boolean }) => {
+    .action(async (appId, opts: { page: number; pageSize: number; json?: boolean }) => {
       const spinner = ora('Fetching deployments…').start();
       try {
         // app-deployment.service.findAll returns `{ data, total }`
@@ -882,11 +874,11 @@ export function appsCommand(): Command {
   const RETAINED_BUT_TRUNCATED_MAX = 10;
   cmd.command('releases <appId>')
     .description('List unified release history (version × latest deployment) for an application — the modern DEP-01 view; `app versions` is the legacy alias')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size (max 200, default 50)', '50')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size (max 200, default 50)', pageOption('--page-size'), 50)
     // --json 补面（UX 统一）：列表/信封形态 → 单行紧凑 JSON
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (appId: string, opts: { page?: string; pageSize?: string; json?: boolean }) => {
+    .action(async (appId: string, opts: { page: number; pageSize: number; json?: boolean }) => {
       const spinner = ora('Fetching releases…').start();
       try {
         // getReleases returns `{ data, total, page, pageSize, truncated, retainedButTruncated }`

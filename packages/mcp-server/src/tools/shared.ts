@@ -468,8 +468,9 @@ export const MAINTENANCE_WINDOW_ITEM = z
  * 覆盖），因为**逐键合并语义在后端**（task.service.ts:2288-2299 applyPatch）
  * ——MCP 若在客户端替后端合并，必须先拿到明文旧值，而读路径永久脱敏
  * （叶子恒 ******），客户端合并必然错。键名规则逐字复述
- * secret-key-map.constraint.ts（合法环境变量名 + 保留名黑名单 +
- * AUTOFLOW_/PYTHON 前缀禁用），把后端的 400 提前到入站层。
+ * secret-key-map.constraint.ts（合法环境变量名 + 保留名黑名单 + 原型语义键名
+ * `__proto__`/`constructor`/`prototype` + AUTOFLOW_/PYTHON 前缀禁用），把后端的
+ * 400 提前到入站层。
  */
 export const RESERVED_SECRET_NAMES = new Set(
   [
@@ -483,24 +484,60 @@ export const RESERVED_SECRET_NAMES = new Set(
     "EXECUTOR_SHARED_TOKEN", "EXECUTOR_SECRET", "EXECUTION_CALLBACK_SECRET",
   ].map((n) => n.toUpperCase()),
 );
+/**
+ * 原型语义键名（全部按大写比对）：与 admin-api / executor-node / executor-python
+ * 的 `UNSAFE_OBJECT_KEYS` 同集。刻意不并进 `RESERVED_SECRET_NAMES`——后者是
+ * "平台保留的环境变量名"，三端强制同集；本组是"对象模型语义"闸门。
+ * `__proto__` 在 node 普通对象上赋值会被 Object.prototype setter 静默吞掉
+ * （凭据丢失）；`constructor` / `prototype` 同属对象原型语义名字族，一并拒绝。
+ */
+export const UNSAFE_OBJECT_KEYS = new Set(
+  ["__PROTO__", "CONSTRUCTOR", "PROTOTYPE"].map((n) => n.toUpperCase()),
+);
 export const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 单个 secret 键名的问题描述；null = 可用（与 admin-api `describeSecretKeyProblem`
+ * 同判定序：形状 → 保留名 → 原型语义键名 → AUTOFLOW_ → PYTHON）。
+ */
+export function describeTaskSecretKeyProblem(key: string): string | null {
+  if (!SECRET_NAME_RE.test(key)) {
+    return `secret key "${key}" is not a valid environment variable name (must match [A-Za-z_][A-Za-z0-9_]*)`;
+  }
+  const upper = key.toUpperCase();
+  if (RESERVED_SECRET_NAMES.has(upper)) {
+    return `secret key "${key}" is a platform-reserved environment variable name`;
+  }
+  if (UNSAFE_OBJECT_KEYS.has(upper)) {
+    return `secret key "${key}" conflicts with object prototype semantics (__proto__/constructor/prototype are special key names); choose a different credential key name`;
+  }
+  if (upper.startsWith("AUTOFLOW_")) {
+    return `secret key "${key}" uses the AUTOFLOW_ prefix (reserved for task params)`;
+  }
+  if (upper.startsWith("PYTHON")) {
+    return `secret key "${key}" uses the PYTHON prefix (interpreter behavior switches)`;
+  }
+  return null;
+}
+
 export const taskSecretsMap = () =>
-  z.record(z.string(), z.unknown()).superRefine((secrets, ctx) => {
-    for (const key of Object.keys(secrets)) {
-      const upper = key.toUpperCase();
-      let problem: string | null = null;
-      if (!SECRET_NAME_RE.test(key)) {
-        problem = `secret key "${key}" is not a valid environment variable name (must match [A-Za-z_][A-Za-z0-9_]*)`;
-      } else if (RESERVED_SECRET_NAMES.has(upper)) {
-        problem = `secret key "${key}" is a platform-reserved environment variable name`;
-      } else if (upper.startsWith("AUTOFLOW_")) {
-        problem = `secret key "${key}" uses the AUTOFLOW_ prefix (reserved for task params)`;
-      } else if (upper.startsWith("PYTHON")) {
-        problem = `secret key "${key}" uses the PYTHON prefix (interpreter behavior switches)`;
+  // 键名校验必须发生在 `z.record` 之前：zod 的 record 解析会先构造输出对象，
+  // `__proto__` 赋值会触发 Object.prototype setter 而被静默丢掉——若只写在
+  // 内层 superRefine，`{"__proto__":"x"}` 在 refine 里根本看不见（实测）。
+  // z.preprocess 的输入就是原始对象，能在任何键被丢弃前逐个检查；JSON Schema
+  // 输出仍与 z.record 相同（type=object, additionalProperties=true）。
+  z.preprocess(
+    (value, ctx) => {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        for (const key of Object.keys(value)) {
+          const problem = describeTaskSecretKeyProblem(key);
+          if (problem) ctx.addIssue({ code: "custom", message: problem });
+        }
       }
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    }
-  });
+      return value;
+    },
+    z.record(z.string(), z.unknown()),
+  );
 
 /**
  * R111-A1（MCP 入参**字符串长度**审计）：按**码点**计数的字符串上限。

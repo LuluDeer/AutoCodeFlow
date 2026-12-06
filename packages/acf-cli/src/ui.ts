@@ -421,6 +421,7 @@ function writeStderrSyncLine(line: string): void {
 export function apiErrorToJson(
   scope: string,
   e: unknown,
+  opts: { exitCode?: number } = {},
 ): Record<string, unknown> {
   const info = extractApiErrorInfo(e);
   const category = classifyErrorCode(info.errorCode);
@@ -431,8 +432,27 @@ export function apiErrorToJson(
   if (info.params !== undefined) payload['params'] = info.params;
   payload['message'] =
     info.message ?? (e instanceof Error ? e.message : String(e));
-  payload['exitCode'] = exitCodeFor(e);
+  // `exitCode` 默认与进程真实退出码同源；异步收尾路径若显式决定用别的码
+  //（例如 SSE 断流固定 4 = 网络类），用 opts.exitCode 覆盖以保证两者一致。
+  payload['exitCode'] = opts.exitCode ?? exitCodeFor(e);
   return payload;
+}
+
+/**
+ * 写一行与 `emitError` 完全同 schema 的 JSON 错误到 stderr，但**不退出**。
+ *
+ * 用于「已经决定置 `process.exitCode` 而不是同步终止」的异步收尾路径：
+ * `task trigger --wait` 超时（轮询窗口耗尽，执行仍在跑）与 `exec tail` 的
+ * 流异常（流已 end/error，事件循环会自然收尾）。这些路径调用 `emitError`
+ * 会 `process.exit`，既改变既有「让收尾路径走完」的语义，也会让测试里的
+ * exit 桩把错误出口变成异常。人读模式仍由调用方保持原逐字文案。
+ */
+export function emitErrorJson(
+  scope: string,
+  e: unknown,
+  opts: { exitCode?: number } = {},
+): void {
+  writeStderrSyncLine(JSON.stringify(apiErrorToJson(scope, e, opts)));
 }
 
 /**
@@ -456,7 +476,7 @@ export function emitError(
     if (opts.spinner) opts.spinner.stop?.();
     // P3（本轮）：同步写 fd 2 而不是 console.error —— 见 writeStderrSyncLine
     // 的注释（管道/文件下未 flush 的尾部会被下面的 exit 丢掉）。
-    writeStderrSyncLine(JSON.stringify(apiErrorToJson(scope, e)));
+    emitErrorJson(scope, e);
   } else {
     if (opts.spinner) {
       opts.spinner.fail?.(scope);

@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, put, del } from '../client.js';
+import { intOption } from '../args.js';
 import { emitError, emitUsageError, confirmDestructive } from '../ui.js';
 
 /**
@@ -49,20 +50,6 @@ function parseScope(v: string): string {
     throw new InvalidArgumentError(`must be one of: ${SCOPES.join(' | ')}`);
   }
   return v;
-}
-
-/** `--max-concurrent` 解析：1..100 的整数（与后端 @Min/@Max 同界）。 */
-function parseMaxConcurrent(v: string): number {
-  // R-AUDIT-CLI：`Number.parseInt('2.5')` → 2、`parseInt('2abc')` → 2，
-  // 非法并发值会被静默截断。严格十进制整数（同 tasks.ts intOption）。
-  const raw = v.trim();
-  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isInteger(n) || n < 1 || n > MAX_CONCURRENT_CEILING) {
-    throw new InvalidArgumentError(
-      `must be an integer between 1 and ${MAX_CONCURRENT_CEILING}`,
-    );
-  }
-  return n;
 }
 
 /**
@@ -135,7 +122,7 @@ export function mutexCommand(): Command {
     .option(
       '--max-concurrent <n>',
       `Concurrent runs allowed per device (1-${MAX_CONCURRENT_CEILING}, default 1 = serial)`,
-      parseMaxConcurrent,
+      intOption('--max-concurrent', 1, MAX_CONCURRENT_CEILING),
     )
     .option(
       '--scope <scope>',
@@ -191,7 +178,7 @@ export function mutexCommand(): Command {
     .option(
       '--max-concurrent <n>',
       `New per-device concurrency (1-${MAX_CONCURRENT_CEILING})`,
-      parseMaxConcurrent,
+      intOption('--max-concurrent', 1, MAX_CONCURRENT_CEILING),
     )
     .option('--scope <scope>', 'New scope: device | global', parseScope)
     .option('--description <text>', 'New description (max 500 chars)')

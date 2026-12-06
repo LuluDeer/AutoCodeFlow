@@ -22,11 +22,12 @@ import { collectReleaseAppNames, applyRecoveredAppNames } from './app-name-recov
 import {
   uninstallApp,
   resolveReleaseDir,
-  resolveAppRoot,
   canDeleteRelease,
   resolveDeploymentIdForRelease,
   readCurrentReleaseKey,
   deleteReleaseDir,
+  resolveOpenableAppDirectory,
+  resolveOpenableReleaseDirectory,
 } from './app-uninstall';
 // 轮 #7（桌面轴）：uv PATH 探测与「工作目录可写性」判定的真实现抽到
 // diag-probes.ts——零 electron 依赖，selftest 才能直接驱动真行为；本文件只做接线。
@@ -69,6 +70,8 @@ import { resolveBundledUvPath, resolveInterpretersDir } from './executor-process
 import { classifyUvResolution } from './uv-paths';
 import { listLocalIPv4s } from './network-util';
 import { sanitizeConfigInput } from './config-sanitize';
+import { evaluateConfigWritePolicy } from './config-write-policy';
+import { testAdminApiConnection } from './connection-probe';
 import { parseThemeMode, registerThemeHandlers } from './theme-bridge';
 // P3-5：config:save 的 workDir 落盘前校验（纯决策层，注入 fs 可自检）。
 import { validateWorkDirForSave } from './config-recovery';
@@ -80,6 +83,7 @@ import {
   LOG_EXPORT_MAX_BYTES,
   buildConfigExportPayload,
   buildDiagnosticReport,
+  collectDiagnosticKnownSecrets,
   configExportFileName,
   diagnosticReportFileName,
   execLogExportFileName,
@@ -99,8 +103,8 @@ import { sweepAppReleases } from './release-retention';
 import log, { applyLogLevel } from './logger';
 // SEC-IPC-SENDER（R86-A1 轴 1）：渲染层 → 主进程 IPC 的 sender 白名单闸。
 import { createGuardedIpcMain } from './ipc-sender-guard';
-// R89：连接失败文案归一（只回错误码，不回显解析后的地址）。
-import { describeConnectionError, describeConnectionMessage } from './network-util';
+// R89：连接探测实现已外提 connection-probe.ts（含目标白名单与不回显
+// err.message 的防 oracle 逻辑，size-caps 只减不增）。
 // R105：破坏性通道的主进程二次确认（渲染层的 ConfirmBar 拦不住注入脚本）。
 // F-27：确认文案双语——zh/en 同源存放在 destructive-actions 的 policy 上。
 import { CONFIRM_CANCELED, confirmDestructive } from './destructive-actions';
@@ -674,6 +678,67 @@ async function finalizeConfigSave(
  */
 const uvPathProbe = createUvPathProbe();
 
+const isPlainConfig = (cfg: unknown): cfg is Record<string, unknown> =>
+  cfg !== null && typeof cfg === 'object' && !Array.isArray(cfg);
+
+/** P2-2：config:save 的完整写路径（消毒 → 语义闸 → workDir 校验 → 落盘 → 收尾）。 */
+async function handleConfigSave(cfg: unknown): Promise<Record<string, unknown>> {
+
+  if (!isPlainConfig(cfg)) {
+    return { ok: false, error: 'invalid config payload' };
+  }
+  // 字段 diff 基线：保存**前**的已落盘配置。只有"必须重启子进程才生效"的
+  // 字段真正变化时才考虑重启执行器（见 EXECUTOR_RESTART_REQUIRED_FIELDS）。
+  const configBefore = configStore.getAll();
+  // UX-DSK-NUM：写入前消毒。渲染层的 number input 清空后会送来 NaN（IPC
+  // 序列化成 null），直接进 electron-store 会撞 ajv 的 `must be number`
+  // 校验并**整次抛出**——此时同批次的其它修改已部分写入，UI 却只显示一句
+  // "保存失败"，用户无从判断哪些存了。消毒后再写：非法值回落默认，
+  // 越界值钳制，保存必定完整成功。
+  const safeCfg = sanitizeConfigInput(cfg);
+  // P2-2：adminApiUrl / uvPath 的语义闸（类型对了也不能直接收）。
+  // 拒绝时任何键都不落盘；origin 变更没有确认通道，按 policy 的 warnings 记日志。
+  const policy = applyConfigWritePolicy(safeCfg, configBefore);
+  if (!policy.ok) {
+    log.warn(`config:save rejected: ${policy.error}`);
+    return { ok: false, error: policy.error };
+  }
+  // P3-5：workDir **变化**时落盘前校验（绝对路径 + 存在/可写，不存在则
+  // 尽力创建）。只在变化时校验：存量坏目录不该把用户改其它字段的保存一并
+  // 堵死（那类问题由执行器自身日志暴露）；不合格以 400 形态回 IPC，
+  // 渲染层显示 saveRejected 错误行，任何键都不落盘。
+  if ('workDir' in safeCfg && safeCfg.workDir !== configBefore.workDir) {
+    const verdict = validateWorkDirForSave(safeCfg.workDir);
+    if (!verdict.ok) {
+      log.warn(`config:save rejected workDir: ${verdict.error}`);
+      return { ok: false, error: verdict.error };
+    }
+  }
+  configStore.save(policy.patch);
+  // 热同步 / 重启征询等收尾与 config:import 共用同一实现（见
+  // finalizeConfigSave 注——两处各写一遍必然漂移）。
+  // 渲染层在调用本通道前已用 ConfirmBar 确认过「会重启执行器」；
+  // 不再二次弹原生对话框（见 finalizeConfigSave 的 options 注释）。
+  const outcome = await finalizeConfigSave(configBefore, { restartConfirmed: true });
+  if (outcome.reloadError) return { ok: true, reloadError: outcome.reloadError };
+  if (outcome.restartDeferred) return { ok: true, restartDeferred: true };
+  return { ok: true };
+}
+
+/**
+ * P2-2：所有配置写路径（config:save / 向导 / 配置导入）共用的语义闸收口。
+ * 失败时调用方必须**不落盘**；origin 变更的 warning 由这里统一写日志
+ * （现有 IPC 返回契约没有「二次确认」通道，见 config-write-policy.ts 头注）。
+ */
+function applyConfigWritePolicy(
+  patch: Record<string, unknown>,
+  before: AppConfig,
+): { ok: true; patch: Record<string, unknown> } | { ok: false; error: string } {
+  const policy = evaluateConfigWritePolicy({ patch, before });
+  for (const warning of policy.warnings) log.warn(warning);
+  return policy.ok ? { ok: true, patch: policy.patch } : { ok: false, error: policy.error };
+}
+
 export function registerIpcHandlers(): void {
   // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge。
   registerThemeHandlers(ipcMain, { setResolvedTheme: (t) => windowManager.setResolvedTheme(t), saveThemeConfig: (t) => configStore.save({ theme: t }) });
@@ -709,43 +774,7 @@ export function registerIpcHandlers(): void {
   // values. An array (or nested object carrying getters) would otherwise
   // reach electron-store's dot-notation setter and throw deep inside the
   // store — reject the shape up front.
-  const isPlainConfig = (cfg: unknown): boolean =>
-    cfg !== null && typeof cfg === 'object' && !Array.isArray(cfg);
-
-  ipcMain.handle('config:save', async (_event, cfg) => {
-    if (!isPlainConfig(cfg)) {
-      return { ok: false, error: 'invalid config payload' };
-    }
-    // 字段 diff 基线：保存**前**的已落盘配置。只有"必须重启子进程才生效"的
-    // 字段真正变化时才考虑重启执行器（见 EXECUTOR_RESTART_REQUIRED_FIELDS）。
-    const configBefore = configStore.getAll();
-    // UX-DSK-NUM：写入前消毒。渲染层的 number input 清空后会送来 NaN（IPC
-    // 序列化成 null），直接进 electron-store 会撞 ajv 的 `must be number`
-    // 校验并**整次抛出**——此时同批次的其它修改已部分写入，UI 却只显示一句
-    // "保存失败"，用户无从判断哪些存了。消毒后再写：非法值回落默认，
-    // 越界值钳制，保存必定完整成功。
-    const safeCfg = sanitizeConfigInput(cfg);
-    // P3-5：workDir **变化**时落盘前校验（绝对路径 + 存在/可写，不存在则
-    // 尽力创建）。只在变化时校验：存量坏目录不该把用户改其它字段的保存一并
-    // 堵死（那类问题由执行器自身日志暴露）；不合格以 400 形态回 IPC，
-    // 渲染层显示 saveRejected 错误行，任何键都不落盘。
-    if ('workDir' in safeCfg && safeCfg.workDir !== configBefore.workDir) {
-      const verdict = validateWorkDirForSave(safeCfg.workDir);
-      if (!verdict.ok) {
-        log.warn(`config:save rejected workDir: ${verdict.error}`);
-        return { ok: false, error: verdict.error };
-      }
-    }
-    configStore.save(safeCfg);
-    // 热同步 / 重启征询等收尾与 config:import 共用同一实现（见
-    // finalizeConfigSave 注——两处各写一遍必然漂移）。
-    // 渲染层在调用本通道前已用 ConfirmBar 确认过「会重启执行器」；
-    // 不再二次弹原生对话框（见 finalizeConfigSave 的 options 注释）。
-    const outcome = await finalizeConfigSave(configBefore, { restartConfirmed: true });
-    if (outcome.reloadError) return { ok: true, reloadError: outcome.reloadError };
-    if (outcome.restartDeferred) return { ok: true, restartDeferred: true };
-    return { ok: true };
-  });
+  ipcMain.handle('config:save', (_event, cfg) => handleConfigSave(cfg));
 
   ipcMain.handle('config:save-and-close-wizard', async (_event, cfg) => {
     if (!isPlainConfig(cfg)) {
@@ -756,7 +785,14 @@ export function registerIpcHandlers(): void {
     const configBefore = configStore.getAll();
     // 与 config:save 同一个消毒通道（向导的端口输入框同样可能被清空）。
     const safeCfg = sanitizeConfigInput(cfg);
-    configStore.save({ ...safeCfg, configured: true });
+    // P2-2：向导同样要过 adminApiUrl / uvPath 语义闸——否则首设链路可绕过
+    // config:save 的校验，把执行器 token 指向任意中台。
+    const wizardPolicy = applyConfigWritePolicy(safeCfg, configBefore);
+    if (!wizardPolicy.ok) {
+      log.warn(`config:save-and-close-wizard rejected: ${wizardPolicy.error}`);
+      return { ok: false, error: wizardPolicy.error };
+    }
+    configStore.save({ ...wizardPolicy.patch, configured: true });
     applyLogLevel(configStore.get('logLevel'));
     log.info('Wizard complete, config saved');
     // P1-1：向导改写配置后广播 config:changed —— 主窗（配置页常驻挂载、
@@ -921,7 +957,13 @@ export function registerIpcHandlers(): void {
       // 与「保存配置」同链路：既有消毒通道 → ConfigStore.save（掩码/空
       // token 已在 parseImportedConfig 剥离；真实 token 经 save 的加密分支
       // 落盘）；热同步/重启征询走共享的 finalizeConfigSave。
-      configStore.save(sanitizeConfigInput(parsed.payload));
+      // P2-2：导入文件是任意外部内容，同样要过 adminApiUrl / uvPath 语义闸。
+      const importPolicy = applyConfigWritePolicy(
+        sanitizeConfigInput(parsed.payload),
+        configBefore,
+      );
+      if (!importPolicy.ok) return { ok: false, error: importPolicy.error };
+      configStore.save(importPolicy.patch);
       log.info(`config imported from ${filePath}`);
       const outcome = await finalizeConfigSave(configBefore);
       if (outcome.reloadError) return { ok: true, reloadError: outcome.reloadError };
@@ -935,9 +977,15 @@ export function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('config:test-connection', async (_event, url: string) => {
-    return testAdminApiConnection(url);
-  });
+  ipcMain.handle('config:test-connection', async (_event, url: string) =>
+    // P2-1：除协议外还要过目标白名单（已保存 origin 豁免私网；未保存目标
+    // 拒绝 loopback/私网/link-local/元数据）。绝不回显 err.message。
+    testAdminApiConnection(
+      url,
+      configStore.get('adminApiUrl') as string | undefined,
+      currentUiLocale(),
+    ),
+  );
 
   // ── PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告导出 ────────────────────────
   // 报障时的第一句话永远是「把日志发我」——但日志里没有版本、没有配置、
@@ -1472,7 +1520,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('apps:open-folder', async (_event, appId: string) => {
     // 渲染层传的是 apps:list 里的 appId，但仍须走同一套白名单+containment
     // 校验（R13 姿态）：绝不把渲染层给的字符串直接交给 shell。
-    const resolved = resolveAppRoot(
+    // P2-3：解析器额外要求 lstat().isDirectory() + realpath containment，
+    // 且 appId 已拒绝 .app/.exe/.bat/.cmd/.lnk 后缀；再用 showItemInFolder
+    // （只定位、不执行）而不是 openPath——即使目录被替换为 .app bundle 也不会启动。
+    const resolved = resolveOpenableAppDirectory(
       configStore.get('workDir') as string | undefined,
       appId,
     );
@@ -1480,21 +1531,15 @@ export function registerIpcHandlers(): void {
       log.warn(`apps:open-folder rejected: ${String(appId)} (${resolved.error})`);
       return { ok: false, error: resolved.error };
     }
-    if (!fs.existsSync(resolved.appRoot)) {
-      return { ok: false, error: '应用目录不存在（可能已被删除）' };
-    }
-    // shell.openPath 对**目录**是「用资源管理器打开」，不是执行——与
-    // log:open-file 的 .bat/.exe 风险不同：这里的路径已由 resolveAppRoot
-    // 钉死为 <workDir>/apps/<白名单段>，无法指向可执行文件。
-    const err = await shell.openPath(resolved.appRoot);
-    return { ok: !err, error: err || undefined };
+    shell.showItemInFolder(resolved.path);
+    return { ok: true };
   });
 
   // 打开某个 release 目录（用户想直接看部署进去的文件/日志）
   ipcMain.handle(
     'apps:open-release-folder',
     async (_event, appId: string, releaseKey: string) => {
-      const resolved = resolveReleaseDir(
+      const resolved = resolveOpenableReleaseDirectory(
         configStore.get('workDir') as string | undefined,
         appId,
         releaseKey,
@@ -1505,11 +1550,8 @@ export function registerIpcHandlers(): void {
         );
         return { ok: false, error: resolved.error };
       }
-      if (!fs.existsSync(resolved.releaseDir)) {
-        return { ok: false, error: '该版本目录不存在（可能已被删除）' };
-      }
-      const err = await shell.openPath(resolved.releaseDir);
-      return { ok: !err, error: err || undefined };
+      shell.showItemInFolder(resolved.path);
+      return { ok: true };
     },
   );
 
@@ -1963,11 +2005,11 @@ async function collectDiagnosticInputs(now: Date): Promise<DiagnosticInputs> {
     },
     workDir,
     recentLogs,
-    // 已知凭据真值：让自由文本（日志行/错误消息）里的 token 也被抹掉。
-    // getAll() 的 token 可能是 enc:ss: 信封也可能是明文——两种都是真凭据。
-    knownSecrets: [cfg.executorToken].filter(
-      (v): v is string => typeof v === 'string' && v.trim() !== '',
-    ),
+    // 已知凭据真值：让自由文本（日志行/错误消息）里的 token 与 provider
+    // apiKey 也被抹掉。P2-5：必须传**解密后**的明文——getAll() 的
+    // executorToken 通常是 enc:ss: 信封，直接当 knownSecret 匹配不到日志里的
+    // 明文；localAgentProviders[].apiKeyEnc 同理。解密失败由 helper 跳过。
+    knownSecrets: collectDiagnosticKnownSecrets(cfg, decryptToken),
   };
 }
 
@@ -2010,48 +2052,6 @@ async function probeWorkDir(dir: string): Promise<DiagnosticWorkDirInfo> {
   return out;
 }
 
-function testAdminApiConnection(url: string): Promise<{ ok: boolean; message: string }> {
-  return new Promise((resolve) => {
-    try {
-      const parsed = new URL(`${url}/api/health`);
-      // R24: pick the transport module and default port from the protocol —
-      // https used to be dialed over plain http:80 and always failed.
-      const isHttps = parsed.protocol === 'https:';
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        resolve({ ok: false, message: describeConnectionMessage({ kind: 'unsupportedProtocol', protocol: parsed.protocol }, currentUiLocale()) });
-        return;
-      }
-      const transport = (isHttps ? https : http) as typeof http;
-      const req = transport.get(
-        {
-          hostname: parsed.hostname,
-          port: parsed.port || (isHttps ? 443 : 80),
-          path: `${parsed.pathname}${parsed.search}`,
-          timeout: 5_000,
-        },
-        (res) => {
-          res.resume();
-          if (res.statusCode === 200) {
-            resolve({ ok: true, message: describeConnectionMessage({ kind: 'ok', statusCode: res.statusCode }, currentUiLocale()) });
-          } else {
-            resolve({ ok: false, message: describeConnectionMessage({ kind: 'httpStatus', statusCode: res.statusCode }, currentUiLocale()) });
-          }
-        },
-      );
-      // R89：只回**稳定的错误码文案**，不回显 err.message —— Node 的消息里带解析后的地址
-      // （`connect ECONNREFUSED 192.168.1.5:3105`），等于把这条通道变成 DNS/内网探测器。
-      req.on('error', (err) =>
-        resolve({ ok: false, message: describeConnectionError((err as NodeJS.ErrnoException).code, currentUiLocale()) }),
-      );
-      req.on('timeout', () => {
-        req.destroy();
-        resolve({ ok: false, message: describeConnectionMessage({ kind: 'timeout' }, currentUiLocale()) });
-      });
-    } catch (err: unknown) {
-      resolve({ ok: false, message: describeConnectionMessage({ kind: 'invalidUrl', detail: err instanceof Error ? err.message : String(err) }, currentUiLocale()) });
-    }
-  });
-}
 
 /**
  * B-9/B-11：向导完成后的启动判定——等待"首个健康信号"，并做一次带共享令牌

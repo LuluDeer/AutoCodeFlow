@@ -21,6 +21,7 @@ import {
   WORKBENCH_SENDER_FLAG,
   WORKBENCH_SESSION_PARTITION,
   buildWorkbenchWebPreferences,
+  isAllowedWorkbenchExternalUrl,
   isAllowedWorkbenchUrl,
   isWorkbenchSender,
   normalizePartition,
@@ -148,6 +149,61 @@ function check(label: string, fn: () => void): void {
     ]) {
       assert.ok(!isAllowedWorkbenchUrl(bad, workbenchUrl), `非白名单 URL 必须拒绝: ${JSON.stringify(bad)}`);
     }
+  });
+
+  // P2-4：openExternal 白名单（只允许配置中台 origin + https-only）。
+  check('P2-4 openExternal 只允许配置中台 origin 的 https URL', () => {
+    const workbenchUrl = resolveWorkbenchUrl('https://admin.example.local:3105');
+    for (const ok of [
+      'https://admin.example.local:3105/login',
+      'https://admin.example.local:3105/artifacts?x=1#top',
+      workbenchUrl,
+    ]) {
+      assert.ok(isAllowedWorkbenchExternalUrl(ok, workbenchUrl), `同源 https 必须放行: ${ok}`);
+    }
+    for (const bad of [
+      'http://admin.example.local:3105/login', // https-only：同 host 的 http 也拒
+      'https://evil.example.org/login',
+      'https://admin.example.local:3105.evil.tld/',
+      'https://admin.example.local:3106/login', // 端口不同 = origin 不同
+      'javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x',
+      '', null, undefined, 42,
+    ]) {
+      assert.ok(
+        !isAllowedWorkbenchExternalUrl(bad, workbenchUrl),
+        `P2-4 非白名单 URL 必须拒绝: ${JSON.stringify(bad)}`,
+      );
+    }
+    // 配置里是 http 中台时，https 升级不算同源（scheme 不同）——按 origin 全等拒绝。
+    assert.strictEqual(
+      isAllowedWorkbenchExternalUrl(
+        'https://admin.example.local:3105/login',
+        resolveWorkbenchUrl('http://admin.example.local:3105'),
+      ),
+      false,
+      'http 配置下不得把 https 链接当作同源放行（origin 全等）',
+    );
+  });
+
+  // P2-4 SYNC：handler 真的接入白名单；disposition 只作 UX 判断（不是安全边界）。
+  check('P2-4 setWindowOpenHandler 接入 isAllowedWorkbenchExternalUrl', () => {
+    const source = fs.readFileSync(WINDOW_SRC, 'utf8');
+    const start = source.indexOf('setWindowOpenHandler');
+    assert.ok(start >= 0, '找不到 setWindowOpenHandler');
+    const block = source.slice(start, source.indexOf('will-attach-webview', start));
+    assert.ok(
+      block.includes('isAllowedWorkbenchExternalUrl(url, workbenchUrl)'),
+      'openExternal 必须经 isAllowedWorkbenchExternalUrl（配置中台 origin + https）',
+    );
+    assert.ok(block.includes('details.disposition'), '保留 disposition 的 UX 分支');
+    assert.ok(
+      block.includes('shell.openExternal'),
+      '允许分支仍走系统浏览器',
+    );
+    assert.ok(
+      !block.includes("parsed.protocol === 'https:'"),
+      '旧「任意 https 主机」判据必须被替换——不能留有第二套白名单',
+    );
   });
 }
 

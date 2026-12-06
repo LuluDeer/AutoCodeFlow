@@ -1,8 +1,9 @@
-import { Command, InvalidArgumentError } from 'commander';
+import { Command } from 'commander';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, del } from '../client.js';
+import { intOption } from '../args.js';
 import { emitError, emitUsageError, confirmDestructive } from '../ui.js';
 
 /**
@@ -37,17 +38,7 @@ export function apikeysCommand(): Command {
     .option(
       '--expires <days>',
       'Expires in N days (1-3650; default: never expires)',
-      (v: string) => {
-        // R-AUDIT-CLI：`Number.parseInt('3.5')` → 3、`parseInt('10abc')` → 10，
-        // 用户写错单位会被静默截断成另一个过期天数。只接受纯十进制整数
-        //（与 tasks.ts intOption / artifact.ts intOption 同口径）。
-        const raw = v.trim();
-        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-        if (!Number.isInteger(n) || n < 1 || n > 3650) {
-          throw new InvalidArgumentError('must be an integer between 1 and 3650 (days)');
-        }
-        return n;
-      },
+      intOption('--expires', 1, 3650),
     )
     .option('--json', 'Emit raw JSON (CI-consumable; includes the one-time plaintext)')
     .action(async (opts: { name: string; scope: string; expires?: number; json?: boolean }) => {

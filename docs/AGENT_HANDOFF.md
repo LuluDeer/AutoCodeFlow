@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 226 轮 · desktop 安全 P2 两批 + 五端 secret 键一致 + CLI 分页/JSON 收口）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| desktop local-agent 安全 | `fix-desktop-localagent`：**P2-A** `saveProvider` 掩码 key 复用 + `baseUrl` 可改写 ⇒ 旧 Bearer key 会被发往新 host；加 `providerBaseUrlOrigin`/`isSameProviderOrigin`（默认端口归一、fail-closed），origin 变化且掩码/未提供 key ⇒ **拒绝保存 + 可读错误**（不静默丢 key）。**P2-B** 无 `sessionId` 时 `workspaceRoot` 接受任意绝对路径（可读 `/etc/passwd`）⇒ 新增 `workspace-root-policy.ts`（系统目录黑名单 + 可信白名单 = `recentWorkspaces` + 会话记录 + 本次 `pickWorkspace`），`workspace.ts` 补第二道兜底。另修 `rewind.selftest` 既有 flake（5/10→10/10） | 7 文件 |
+| 五端 secret 键一致 | `fix-secret-fourth-end`：admin-web `secretKeyPolicy` 新增 `unsafeObjectKey`（行内红字复用既有 `secretsEditor.keyError.reserved`，**零新增 locale key**）+ mcp `taskSecretsMap` 改 `z.preprocess` 前置校验（zod record 会先静默丢掉 `__proto__`，内层 `superRefine` 实测无效）。五端 21 条语料矩阵一致；排查确认**无第六处镜像** | 6 文件 |
+| CLI 分页/JSON 收口 | `fix-cli-page-json`：新增 `args.ts` 共享 `intOption/pageOption`（严格 `/^\d+$/` + safe integer），**9 个命令**接入（非法值 exit 2、请求不发出）；`exec tail --json` 明确 NDJSON 契约（非 JSON SSE 帧包成 `{"line":...}`）+ 3 个流式错误码（stream error 1 / interrupted 4 / idle timeout 4）；`task trigger --wait --json` 超时结构化；`artifact download` 本地写失败 exit 1→2 | 20 文件 |
+| desktop ipc-handlers 安全 | `fix-desktop-ipc`：P2-1 `test-connection` SSRF（已保存 origin 放行；未保存只允许公网字面量 + DNS 复核，拒 loopback/私网/link-local/元数据/CGNAT）；P2-2 `config:save` 的 adminApiUrl/uvPath 语义闸（抽 `config-write-policy.ts`，三条写路径共用）；P2-3 `apps:open-folder` 改 `shell.showItemInFolder` + `isDirectory` + 拒绝 `.app/.exe/.bat/.cmd/.lnk`；P2-4 `openExternal` 收紧为 https + 中台 origin 全等；P2-5 诊断 `knownSecrets` 纳入**解密后**的 token/provider key（只作 scrub 输入，不落日志） | 4 新模块 + 12 文件 |
+
+**集成（lead 亲自处理）**
+- `check:constant-time` 红 2 处：`export-flows.ts` 与 `provider.ts` 拿 `***` 公开掩码哨兵做 `===` 比较 ⇒ 加 `constant-time-exempt: 与公开掩码哨兵比较，非凭据值` 理由（不是放宽判据）。
+- `check:atlas-counts` 红：`docs/atlas/07-testing/README.md` 的 mcp-server 测试文件 14→15 ⇒ 用 `--update` 机械同步（顺带把 admin-api/executor-node/python/admin-web 的历史计数一起对齐）。
+- `check:script-main-guard` 红：用户新增的 `scripts/check.mjs`（`make check` 入口）无 export 未登记 ⇒ 在 `scripts/script-main-guard-exempt.json` 登记豁免。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-web **515 files / 4,090 passed / 1 skipped**；acf-cli **20 files / 542 passed**；mcp-server **16 files / 444 passed**；desktop `test:desktop` exit 0 + `check:desktop-selftests-wired` 23/23 + `typecheck:desktop` 绿。
+- size caps 绿（99 基线条目不变）、docs、lint（desktop/web/cli/mcp）、typecheck 全绿。
+- **本轮未跑 admin-api / executor-node / executor-python 全量**：这三个包本轮零改动（上轮刚全绿），仅在守卫链内跑其静态检查。
+- **验收级别如实声明**：desktop 为 **Node selftest（含真实临时文件系统 + 真实 loopback socket）**，未启真 Electron/真机；CLI 为**真实 CLI 子进程 + 本地 HTTP stub**；其余单测/jsdom。真实浏览器/读屏未验。
+
+**没做/留给下一轮**
+- **desktop 剩余 P2/P3**：`config-store.ts` 的 `setLocalAgentProviders` 仍可能在 baseUrl 变化时复用掩码 `apiKeyEnc`（与 P2-A 同规则，文件不在本轮范围）；`localAgent:createSession` 仍接受任意 `workspaceRoot`（产品决策：是否允许手输）；`config:save` origin 变更只能 `log.warn`（返回契约无「二次确认」通道）；P3：`webSecurity` 未显式写、dev 分支 `startsWith` 前缀判定、`openTaskLogFolder` 未 realpath、`clipboard:write-text` 主进程无上限、`autolaunch:set` 非布尔、`acfConsole:getSystemConfig` 任意 key。
+- **MCP 值级清洗边界**：自由文本裸 token / `Authorization: Bearer` / 无 `scheme://` 形态。
+- **产品决策**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（A1/A2/A3）。
+- 本地 `develop` 领先 `origin/develop` **370 个提交**（本轮 2 个：1 个集成 + 1 个用户侧 `feat(devx): 中文语义检索 + make check`），未 push。
+- 用户侧 `ed623f88` 已包含 `AGENTS.md` / `Makefile` / `.gitignore` / `scripts/sem-search.py` / `scripts/check.mjs`；本轮为其 `check.mjs` 在 `script-main-guard-exempt.json` 登记的豁免与该提交自洽。
+
 ## 本次交接（2026-12-07 第 225 轮 · 三端 __proto__ 一致拒绝 + api-reference 枚举 21/21 + desktop IPC 安全 + CLI 契约）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
