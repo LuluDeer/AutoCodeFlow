@@ -17,6 +17,11 @@ import { cachedToolchain, describeToolchain, isDesktopHost, probeToolchain } fro
 import type { ResolvedTool } from '../toolchain';
 import { downloadFile } from '../lib/download';
 import { assertSafeHttpUrl } from '../lib/ssrf-guard';
+import {
+  assertGitRepoNetworkPolicyResolved,
+} from '../git-repo-network-policy';
+import { checkGitRepoCredentials } from '../git-repo-credentials';
+import { gitRepoDnsResolver } from '../git-repo-dns-resolver';
 // 2026-10-31：包下载同源改写（与 execute.ts 同一条规则、同一个实现）。
 // 见下方 packageUrl 分支的说明——deploy 此前**漏接**了这个改写。
 import { rewritePackageUrlToAdminBase } from '../admin-api-url';
@@ -334,6 +339,65 @@ function normalizeStartEntrypoint(value: unknown, runtime: string): string | nul
   }
   // 默认入口即使文件暂未落盘也给出确定值：startApp 会在 spawn 时明确报 ENOENT。
   return APP_START_DEFAULT_ENTRYPOINTS[runtime]?.[0] ?? null;
+}
+
+/**
+ * P2-A（executor-node 审计 2026-12）：node/python 启动入口的**路径闸**。
+ *
+ * `normalizeStartEntrypoint` 只服务 `/app-start` 的磁盘重建，判据是
+ * `isSafePathSegment`（单段文件名）。它**不能直接复用到 startApp**：合法的
+ * `dist/main.js` 会被它拒掉；而 `/api/deploy` 的 entrypoint 此前完全不经过它，
+ * 原样进 `args=[entrypoint]`——`../../../etc/foo.js` 会以 deployDir 为 cwd
+ * 指到目录外可读的 JS/Python 文件（路径面扩大）。
+ *
+ * 这里按「相对 deployDir 解析 + 双分隔符 `..` 段拒绝 + realpath containment」
+ * 三件事独立判定，既保住 `dist/main.js` 与 Windows `dist\\main.js`，也挡住
+ * 绝对路径越界与符号链接/junction 逃逸。文件不存在时放行（默认入口或损坏的
+ * release 由 spawn 给出明确 ENOENT；没有可执行目标）。
+ */
+function resolveStartEntrypointForSpawn(
+  entrypoint: unknown,
+  deployDir: string,
+  runtime: string,
+): string {
+  const requested = typeof entrypoint === 'string' ? entrypoint.trim() : '';
+  const defaultValue = APP_START_DEFAULT_ENTRYPOINTS[runtime]?.[0] ?? '';
+  const effective = requested || defaultValue;
+  const received = JSON.stringify(entrypoint);
+  if (!effective) {
+    throw new Error(`拒绝启动应用：${runtime} 没有可用的 entrypoint（收到的值：${received}）`);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(effective)) {
+    throw new Error(`拒绝启动应用：entrypoint 不得包含控制字符（收到的值：${received}）`);
+  }
+  // 同时按 `/` 与 `\` 切段：Windows 分隔符在 POSIX 上也是文件名的一部分，但
+  // `..\\..\\evil` 无论跑在哪个平台都必须按穿越拒绝（与 findUnsafeZipEntries 同口径）。
+  if (effective.split(/[\\/]+/).includes('..')) {
+    throw new Error(`拒绝启动应用：entrypoint 不得包含 ".." 路径片段（收到的值：${received}）`);
+  }
+  const root = path.resolve(deployDir);
+  const target = path.resolve(root, effective);
+  if (!isInside(target, root)) {
+    throw new Error(`拒绝启动应用：entrypoint 必须位于部署目录内（deployDir=${root}，收到的值：${received}）`);
+  }
+  if (!fs.existsSync(target)) {
+    return effective;
+  }
+  let realTarget: string;
+  let realRoot: string;
+  try {
+    realTarget = fs.realpathSync(target);
+    realRoot = fs.realpathSync(root);
+  } catch {
+    throw new Error(`拒绝启动应用：无法解析 entrypoint 的真实路径（收到的值：${received}）`);
+  }
+  if (!isInside(realTarget, realRoot)) {
+    throw new Error(
+      `拒绝启动应用：entrypoint 经真实路径解析后落在部署目录之外` +
+        `（deployDir=${realRoot}，收到的值：${received}）`,
+    );
+  }
+  return effective;
 }
 
 function whitelistStartEnv(...metas: Array<Record<string, unknown> | null>): Record<string, string> {
@@ -1029,6 +1093,11 @@ function startApp(
   envVars: Record<string, string>,
   runtimeVersion?: string | null,
 ): void {
+  // P2-A：node/python 的 entrypoint 是**文件路径**（不是 shell 命令串），在 spawn
+  // 之前必须过 deployDir containment；shell 分支由 validateShellEntrypoint 负责。
+  if (['python', 'node', 'nodejs'].includes(runtime)) {
+    entrypoint = resolveStartEntrypointForSpawn(entrypoint, deployDir, runtime);
+  }
   // SEC: whitelist env only — same trust boundary as task execution. The app
   // and its children get the task/env whitelist plus its own envVars, never
   // the executor's secrets (EXECUTOR_SHARED_TOKEN / EXECUTOR_SECRET).
@@ -1265,6 +1334,21 @@ function validatePackageUrl(packageUrl: string): string | null {
   } catch (e) {
     return e instanceof Error ? e.message : 'packageUrl 不是合法的 URL';
   }
+}
+
+/**
+ * P2-B（executor-node 审计 2026-12）：对 git 的 stderr 文本做 URL userinfo 打码。
+ *
+ * `redactUrl`（src/redact-url.ts）只替换**第一个** `//userinfo@` 且是单次
+ * `replace`；git 的失败输出可能同时回显多个 URL，故这里用全局版本。只打码
+ * userinfo，scheme/host/port/path 原样保留——错误仍可诊断（知道连的是哪台机、
+ * 哪个仓库），但 `user:token@` 不再落日志/心跳/审计。
+ *
+ * 正则与 packages/mcp-server/src/redact.ts 的 `redactUrlUserInfo` 同源；
+ * 打码值用 `***`，与 executor 侧 `redactUrl` 的既有形态一致。
+ */
+function redactUrlUserInfoInText(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@/gi, '$1***@');
 }
 
 function normalizeReleasePart(value: string | null | undefined, fallback: string): string {
@@ -1647,6 +1731,14 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
     if (/^-/.test(gitRepo) || !/^(https?:\/\/|git@|ssh:\/\/)/i.test(gitRepo)) {
       return res.status(400).json({ error: `无效的 gitRepo URL：${gitRepo}` });
     }
+    // P2-B（executor-node 审计 2026-12）：与 execute.ts 同一顺序的凭据闸。
+    // 必须先于网络策略闸：后者的拒绝文案会带原始 gitRepo，若 URL 内嵌
+    // `user:token@` 就会在 400 文案里原样回显（R234/R235 的实测教训）。
+    // http(s) 的 userinfo 与 ssh 的 password 一律拒绝；scp-like 结构上无密码。
+    const credentialError = checkGitRepoCredentials(gitRepo);
+    if (credentialError) {
+      return res.status(400).json({ error: credentialError });
+    }
     const branch = gitBranch || 'main';
     if (
       /^-/.test(branch) ||
@@ -1678,6 +1770,20 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
   // let（非 const）：下方 resolveReleasePaths 可能因目标目录已存在而换用带唯一
   // 后缀的新 release 目录，catch 块与后续步骤都要用换过之后的路径。
   let paths = buildDeploymentPaths(config.workDir, appId, deploymentId, version);
+
+  // P2-B（executor-node 审计 2026-12）：gitRepo 的 DNS 级 SSRF 闸——与 execute.ts
+  // 路由入口同位置、同判据（`assertGitRepoNetworkPolicyResolved`：内部先跑
+  // `assertGitRepoNetworkPolicy` 的同步 IP/localhost 判定，再对主机名做 DNS 解析
+  // 并逐地址过契约分类）。放在应答之前 = accept 期：私网/loopback/link-local/
+  // 元数据目标不会先拿 200、再在 clone 阶段才失败。可注入解析器只用于测试，
+  // 生产恒为真实 DNS。
+  if (gitRepo) {
+    try {
+      await assertGitRepoNetworkPolicyResolved(gitRepo, {}, gitRepoDnsResolver);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  }
 
   // Acknowledge immediately; deploy runs async
   res.json({ ok: true, deploymentId });
@@ -1847,7 +1953,14 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
           'git', cloneArgs,
           { cwd: paths.extractDir, timeout: 120_000, signal: deployAbort.signal },
         );
-        if (cloneR.status !== 0) throw new Error(cloneR.stderr?.toString() || 'git clone 执行失败');
+        if (cloneR.status !== 0) {
+          // P2-B（executor-node 审计 2026-12）：stderr 可能回显完整 URL（含
+          // `user:token@`）。只打码 userinfo，host/path 保留，错误仍可诊断。
+          const stderr = cloneR.stderr?.toString().trim();
+          throw new Error(
+            stderr ? `git clone 执行失败：${redactUrlUserInfoInText(stderr)}` : 'git clone 执行失败',
+          );
+        }
 
         if (gitCommit) {
           const coR = await runCommand('git', ['checkout', gitCommit], { cwd: paths.extractDir, timeout: 30_000, signal: deployAbort.signal });

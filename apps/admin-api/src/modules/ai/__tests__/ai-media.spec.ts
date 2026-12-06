@@ -149,3 +149,69 @@ describe("openStream —— 路径越界 fail-closed", () => {
     });
   });
 });
+
+/**
+ * 临时文件生命周期反证：save 是 tmp 写 + rename 原子发布，但失败路径过去
+ * 完全不清理——writeFile 半途失败留 `.tmp-` 半截、rename 失败留 tmp，最严重的是
+ * repo.save 失败（事务回滚）后已发布文件没有任何 DB 行指向它，保留期清理只按
+ * 有行的目录整删，扫不到这个孤儿。三种失败都必须收干净再抛原始异常。
+ */
+describe("save —— 失败后清理临时文件 / 无主孤儿", () => {
+  const save = () =>
+    svc.save({
+      name: "clip.mp4",
+      buf: Buffer.from("video-bytes"),
+      uploadedBy: "user:1",
+    });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("writeFile 失败 → unlink(tmp)，rename 与登记都不发生", async () => {
+    jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+    jest.spyOn(fs.promises, "writeFile").mockRejectedValue(new Error("EIO"));
+    const rename = jest
+      .spyOn(fs.promises, "rename")
+      .mockResolvedValue(undefined);
+    const unlink = jest
+      .spyOn(fs.promises, "unlink")
+      .mockResolvedValue(undefined);
+
+    await expect(save()).rejects.toThrow("EIO");
+    expect(rename).not.toHaveBeenCalled();
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(String(unlink.mock.calls[0][0])).toMatch(/\.tmp-/);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("rename 失败 → unlink(tmp)，不留半截文件", async () => {
+    jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+    jest.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined);
+    jest
+      .spyOn(fs.promises, "rename")
+      .mockRejectedValue(new Error("rename failed"));
+    const unlink = jest
+      .spyOn(fs.promises, "unlink")
+      .mockResolvedValue(undefined);
+
+    await expect(save()).rejects.toThrow("rename failed");
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(String(unlink.mock.calls[0][0])).toMatch(/\.tmp-/);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("repo.save 失败（事务回滚）→ unlink(已发布文件)，不留无主孤儿", async () => {
+    jest.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+    jest.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined);
+    jest.spyOn(fs.promises, "rename").mockResolvedValue(undefined);
+    const unlink = jest
+      .spyOn(fs.promises, "unlink")
+      .mockResolvedValue(undefined);
+    (repo.save as jest.Mock).mockRejectedValueOnce(new Error("DB rolled back"));
+
+    await expect(save()).rejects.toThrow("DB rolled back");
+    // tmp 已随 rename 消失（unlink 失败被吞），仍必须删掉已 publish 的文件
+    expect(unlink).toHaveBeenCalledTimes(2);
+    const cleaned = unlink.mock.calls.map(([p]) => String(p));
+    expect(cleaned.some((p) => !p.includes(".tmp-"))).toBe(true);
+  });
+});

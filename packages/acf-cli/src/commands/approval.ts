@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
+import { pageOption } from '../args.js';
 import { emitError, emitUsageError, statusColor } from '../ui.js';
 
 /**
@@ -116,11 +117,11 @@ export function approvalCommand(): Command {
     )
     .option('-s, --status <status>', 'pending (default) | approved | rejected | cancelled', 'pending')
     .option('-a, --application <appId>', 'Filter by application ID')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size (max 100)', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size (max 100)', pageOption('--page-size'), 20)
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(
-      async (opts: { status: string; application?: string; page: string; pageSize: string; json?: boolean }) => {
+      async (opts: { status: string; application?: string; page: number; pageSize: number; json?: boolean }) => {
         if (!(LIST_STATUSES as readonly string[]).includes(opts.status)) {
           emitUsageError(`Unknown approval status "${opts.status}" — expected one of: ${LIST_STATUSES.join(' | ')}`);
         }

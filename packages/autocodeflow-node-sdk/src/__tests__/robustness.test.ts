@@ -104,8 +104,13 @@ describe('R191 终态回调的单次等待上限', () => {
   const retry = { maxWaitMs: 30_000 };
 
   it('回调通道封顶 5s', () => {
-    expect(effectiveRetryMaxWaitMs('/api/executions/callback', 'POST', retry)).toBe(5_000);
-    expect(effectiveRetryMaxWaitMs('/api/executions/callback?batch=2', 'POST', retry)).toBe(5_000);
+    expect(CALLBACK_MAX_WAIT_MS).toBe(5_000);
+    expect(effectiveRetryMaxWaitMs('/api/executions/callback', 'POST', retry)).toBe(
+      CALLBACK_MAX_WAIT_MS,
+    );
+    expect(effectiveRetryMaxWaitMs('/api/executions/callback?batch=2', 'POST', retry)).toBe(
+      CALLBACK_MAX_WAIT_MS,
+    );
   });
 
   it('回调通道不受更小上限影响（取更小者）', () => {

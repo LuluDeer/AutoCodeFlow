@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { agentSessionTab } from '../utils/agentSessionUrl';
+import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
 
 function positiveInt(raw: string | null, fallback: number, max: number): number {
   const n = Number(raw);
@@ -11,7 +12,7 @@ function positiveInt(raw: string | null, fallback: number, max: number): number 
  * queue multiple functional updates the way React state setters do. */
 export function useAgentListUrlState() {
   const [params, setParams] = useSearchParams();
-  const pageSize = positiveInt(params.get('pageSize'), 20, 100);
+  const pageSize = parsePageSize(params.get('pageSize'));
   const patch = (fields: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(fields)) {
@@ -27,10 +28,13 @@ export function useAgentListUrlState() {
     stalledOnly: params.get('stalled') === '1',
     sessionId: params.get('session'), tab: agentSessionTab(params.get('tab')),
     approvalKey: params.get('tab') === 'approvals' ? params.get('approvalKey') : null,
-    paginate: (page: number, size: number) => patch({
-      page: page > 1 && size === pageSize ? String(page) : undefined,
-      pageSize: size === 20 ? undefined : String(size),
-    }),
+    paginate: (page: number, size: number) => {
+      const nextSize = parsePageSize(size);
+      return patch({
+        page: page > 1 && nextSize === pageSize ? String(page) : undefined,
+        pageSize: nextSize === DEFAULT_PAGE_SIZE ? undefined : String(nextSize),
+      });
+    },
     filterKind: (kind?: string) => patch({ kind, page: undefined }),
     filterStatus: (status?: string) => patch({ status, stalled: undefined, page: undefined }),
     showStalled: () => patch({ stalled: '1', status: undefined, page: undefined }),

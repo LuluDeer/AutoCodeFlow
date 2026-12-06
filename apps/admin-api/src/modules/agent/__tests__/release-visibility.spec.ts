@@ -80,6 +80,7 @@ function harness(options: {
       if (token === ReleaseApprovalService) {
         return options.releaseAvailable === false ? undefined : release;
       }
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AuditService) {
         return options.auditAvailable === false ? undefined : audit;
       }

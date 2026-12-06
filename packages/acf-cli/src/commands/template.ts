@@ -91,7 +91,18 @@ export function templateCommand(): Command {
     .option('--json', 'Emit the created task as JSON')
     .action(async (id: string, opts: { name?: string; body?: string; json?: boolean }) => {
       if (!opts.name) emitUsageError('Missing required --name <name>');
-      const overrides = opts.body ? parseJsonObject(opts.body, '--body JSON') : {};
+      // R-AUDIT-CLI：parseJsonObject 抛的是 UsageError（本地用法错误，码 2）。
+      // 此前它在 action 的 try/catch 之外，异常逃到 index.ts 的兜底 catch，
+      // 被当成「非 commander 异常」以码 1 退出——与 README「JSON 解析失败 → 2」
+      // 相反。收进本命令的错误出口，UsageError 由 exitCodeFor 映射为 2。
+      let overrides: Record<string, unknown> = {};
+      if (opts.body) {
+        try {
+          overrides = parseJsonObject(opts.body, '--body JSON');
+        } catch (e: unknown) {
+          emitError('Failed to create task from template', e);
+        }
+      }
       const spinner = ora('Creating task from template…').start();
       try {
         const task = await post<InstantiatedTask>(`/task-templates/${id}/instantiate`, {

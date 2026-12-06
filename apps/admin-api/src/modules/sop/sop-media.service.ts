@@ -116,31 +116,54 @@ export class SopMediaService {
       dir,
       `.${diskName}.tmp-${crypto.randomBytes(6).toString("hex")}`,
     );
-    await fs.promises.writeFile(tmp, input.buf);
-    await fs.promises.rename(tmp, abs);
+    // 临时文件生命周期：writeFile 半途失败留下 tmp 半截文件，rename 失败同理；
+    // repo.save 失败（事务回滚）时已发布文件没有任何 DB 行指向它，而保留期清理
+    // 只按 assignmentId 整目录删**有行**的目录，扫不到这个孤儿。三条路径统一
+    // 收干净再抛原始异常（对齐 external-agent-bypass.atomicWrite）。
+    let published = false;
+    try {
+      await fs.promises.writeFile(tmp, input.buf);
+      await fs.promises.rename(tmp, abs);
+      published = true;
 
-    const row = await this.mediaRepo.save(
-      this.mediaRepo.create({
-        assignmentId: input.assignmentId,
+      const row = await this.mediaRepo.save(
+        this.mediaRepo.create({
+          assignmentId: input.assignmentId,
+          name,
+          mime: input.mime ?? null,
+          sizeBytes: input.buf.length,
+          storedPath,
+          uploadedBy: input.uploadedBy,
+        }),
+      );
+      this.logger.log(
+        `Agent media stored: id=${row.id} assignment=${input.assignmentId} name=${name} bytes=${input.buf.length}`,
+      );
+      return {
+        id: row.id,
         name,
         mime: input.mime ?? null,
         sizeBytes: input.buf.length,
-        storedPath,
-        uploadedBy: input.uploadedBy,
-      }),
-    );
-    this.logger.log(
-      `Agent media stored: id=${row.id} assignment=${input.assignmentId} name=${name} bytes=${input.buf.length}`,
-    );
-    return {
-      id: row.id,
-      name,
-      mime: input.mime ?? null,
-      sizeBytes: input.buf.length,
-      // 指向真实存在的下载端点（见 StoredMedia.mediaPath 注释；R35-A1）：
-      // SOP 管理面的 @Get("media/:mediaId")，全局前缀 api ⇒ /api/sop/media/<id>。
-      mediaPath: `/api/sop/media/${row.id}`,
-    };
+        // 指向真实存在的下载端点（见 StoredMedia.mediaPath 注释；R35-A1）：
+        // SOP 管理面的 @Get("media/:mediaId")，全局前缀 api ⇒ /api/sop/media/<id>。
+        mediaPath: `/api/sop/media/${row.id}`,
+      };
+    } catch (err) {
+      // tmp 可能已随 rename 消失、或从未落盘；清理失败不得覆盖原始异常。
+      try {
+        await fs.promises.unlink(tmp);
+      } catch {
+        /* noop */
+      }
+      if (published) {
+        try {
+          await fs.promises.unlink(abs);
+        } catch {
+          /* noop */
+        }
+      }
+      throw err;
+    }
   }
 
   /** 读元数据（下载端点先取它定位盘上文件）。 */

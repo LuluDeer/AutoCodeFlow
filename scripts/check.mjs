@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+/**
+ * make check —— 改动后的统一验收门。
+ *
+ * 为什么需要：仓库里 lint:all / typecheck:all / test:unit 都是七八个包串行全量，
+ * 改一行代码时 agent 不知道该跑哪个，实际结果就是漏跑。这里按「改动文件」收缩：
+ *
+ *   1. codegraph sync        —— 先把索引追上工作区（本机 watcher 不保证在跑）
+ *   2. 受影响包 typecheck     —— 只跑改动落在哪个包；跨 3 个以上包才退回全量
+ *   3. 改动文件 lint          —— eslint 只跑这些文件，秒级
+ *   4. 相邻测试               —— 同目录 foo.spec.ts / __tests__/*foo* ，规模可控
+ *
+ * 注意：不要用 `codegraph affected` 决定测试范围。它按传递依赖扩散，单文件改动
+ * 也会返回 200+ 个测试（实测 admin-api 527 个），等于全量，跑不动。
+ *
+ * 用法：
+ *   node scripts/check.mjs                       # 用工作区未提交改动
+ *   node scripts/check.mjs --files a.ts,b.ts     # 指定文件
+ *   node scripts/check.mjs --no-test             # 只做 sync + typecheck + lint
+ *   node scripts/check.mjs --all                 # 全量 typecheck
+ */
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const ROOT = path.resolve(import.meta.dirname, '..')
+const args = process.argv.slice(2)
+const has = (f) => args.includes(f)
+const val = (f) => {
+  const i = args.indexOf(f)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+const C = {
+  dim: (s) => `\x1b[2m${s}\x1b[0m`,
+  red: (s) => `\x1b[31m${s}\x1b[0m`,
+  green: (s) => `\x1b[32m${s}\x1b[0m`,
+  yellow: (s) => `\x1b[33m${s}\x1b[0m`,
+  bold: (s) => `\x1b[1m${s}\x1b[0m`,
+}
+
+// 包 -> 类型检查命令（带 --noEmit 的只读命令，不污染构建产物）
+const PKGS = [
+  { dir: 'apps/admin-api', tc: [['npx', 'tsc', '--noEmit', '-p', 'tsconfig.json'], ['npx', 'tsc', '-p', 'tsconfig.spec.json', '--noEmit']], test: ['npx', 'jest'] },
+  { dir: 'apps/admin-web', tc: [['npx', 'tsc', '-b', '--pretty', 'false']], test: ['npx', 'vitest', 'run'] },
+  { dir: 'apps/executor-node', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'jest'] },
+  { dir: 'apps/executor-desktop', tc: [['npx', 'tsc', '-p', 'tsconfig.json', '--noEmit']], test: null,
+    // 该包按进程分三套 eslint 配置，不能用默认配置跑
+    lint: (rels) => {
+      const g = { main: [], renderer: [], worker: [] }
+      for (const r of rels) {
+        if (r.startsWith('src/renderer/')) g.renderer.push(r)
+        else if (r.startsWith('src/agent-worker/')) g.worker.push(r)
+        else g.main.push(r)
+      }
+      const cmds = []
+      if (g.main.length) cmds.push(['npx', 'eslint', '-c', 'eslint.main.config.js', ...g.main])
+      if (g.renderer.length) cmds.push(['npx', 'eslint', '-c', 'eslint.renderer.config.js', ...g.renderer])
+      if (g.worker.length) cmds.push(['npx', 'eslint', '-c', 'eslint.worker.config.js', ...g.worker])
+      return cmds
+    } },
+  { dir: 'packages/acf-cli', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'vitest', 'run'] },
+  { dir: 'packages/mcp-server', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'vitest', 'run'] },
+  { dir: 'packages/autocodeflow-node-sdk', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'jest'] },
+]
+
+const CODE_EXT = /\.(ts|tsx|mjs|cjs|js|jsx|py)$/
+const TEST_RE = /\.(spec|test)\.(ts|tsx|mjs|js|jsx)$|__tests__\//
+
+function sh(cmd, cwd, label) {
+  const t = Date.now()
+  process.stdout.write(C.dim(`\n$ ${[cmd[0], ...cmd.slice(1)].join(' ')}  (${cwd.replace(ROOT + '/', '')})\n`))
+  const r = spawnSync(cmd[0], cmd.slice(1), { cwd, stdio: 'inherit', env: process.env })
+  return { ok: r.status === 0, ms: Date.now() - t, label }
+}
+
+function changedFiles() {
+  const spec = val('--files')
+  if (spec) return spec.split(',').map((s) => s.trim()).filter(Boolean)
+  const out = spawnSync('git', ['-C', ROOT, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8' })
+  return out.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+}
+
+function pkgOf(file) {
+  return PKGS.find((p) => file === p.dir || file.startsWith(p.dir + '/'))
+}
+
+function adjacentTests(file) {
+  const abs = path.join(ROOT, file)
+  if (!fs.existsSync(abs)) return []
+  const dir = path.dirname(abs)
+  // 改的就是测试本身：直接跑它
+  if (TEST_RE.test(file)) return [file]
+  const base = path.basename(file).replace(CODE_EXT, '')
+  const cands = ['.spec.ts', '.test.ts', '.spec.tsx', '.test.tsx', '.spec.mjs', '.test.mjs']
+    .map((ext) => path.join(dir, base + ext))
+  // __tests__ 可能在同级、上一级，甚至 src/ 根下
+  let d = dir
+  for (let i = 0; i < 3; i++) {
+    const td = path.join(d, '__tests__')
+    if (fs.existsSync(td)) {
+      for (const f of fs.readdirSync(td)) if (f.includes(base) && TEST_RE.test(f)) cands.push(path.join(td, f))
+    }
+    const parent = path.dirname(d)
+    if (parent === d || !parent.startsWith(ROOT)) break
+    d = parent
+  }
+  return [...new Set(cands)].filter((p) => fs.existsSync(p)).map((p) => path.relative(ROOT, p))
+}
+
+const files = changedFiles().filter((f) => fs.existsSync(path.join(ROOT, f)))
+if (!files.length) {
+  console.log(C.yellow('没有检测到改动文件（git diff HEAD 为空）。用 --files 指定。'))
+  process.exit(0)
+}
+
+const codeFiles = files.filter((f) => CODE_EXT.test(f))
+const pkgs = [...new Set(codeFiles.map(pkgOf).filter(Boolean))]
+console.log(C.bold(`\n改动 ${files.length} 个文件，其中代码 ${codeFiles.length} 个，涉及 ${pkgs.length} 个包`))
+for (const p of pkgs) console.log(C.dim(`  ${p.dir}`))
+
+const results = []
+
+// 1. codegraph sync
+if (!has('--no-sync')) {
+  results.push(sh(['codegraph', 'sync'], ROOT, 'codegraph sync'))
+}
+
+// 2. typecheck
+const tcTargets = has('--all') || pkgs.length >= 3 ? PKGS : pkgs
+for (const p of tcTargets) {
+  p.tc.forEach((cmd, i) => {
+    const tag = p.tc.length > 1 ? `typecheck ${p.dir} (${i + 1}/${p.tc.length})` : `typecheck ${p.dir}`
+    results.push(sh(cmd, path.join(ROOT, p.dir), tag))
+  })
+}
+
+// 3. lint 改动文件（按包分组，避免 eslint 跨包配置冲突）
+if (!has('--no-lint')) {
+  const byPkg = new Map()
+  for (const f of codeFiles) {
+    const p = pkgOf(f)
+    if (!p) continue
+    const rel = path.relative(p.dir, f)
+    if (!byPkg.has(p.dir)) byPkg.set(p.dir, [])
+    byPkg.get(p.dir).push(rel)
+  }
+  for (const [dir, rels] of byPkg) {
+    const p = PKGS.find((x) => x.dir === dir)
+    const cmds = p && p.lint
+      ? p.lint(rels)
+      : [['npx', 'eslint', '--no-error-on-unmatched-pattern', ...rels]]
+    for (const cmd of cmds) results.push(sh(cmd, path.join(ROOT, dir), `lint ${dir}`))
+  }
+}
+
+// 4. 相邻测试
+if (!has('--no-test')) {
+  const byPkg = new Map()
+  for (const f of codeFiles) {
+    const p = pkgOf(f)
+    if (!p || !p.test) continue
+    for (const t of adjacentTests(f)) {
+      if (!byPkg.has(p.dir)) byPkg.set(p.dir, [])
+      byPkg.get(p.dir).push(path.relative(p.dir, t))
+    }
+  }
+  for (const [dir, tests] of byPkg) {
+    const p = PKGS.find((x) => x.dir === dir)
+    results.push(sh([...p.test, ...new Set(tests)], path.join(ROOT, dir), `test ${dir}`))
+  }
+  if (!byPkg.size) console.log(C.dim('\n没有找到与改动相邻的测试文件，已跳过。'))
+}
+
+// 汇总
+const failed = results.filter((r) => !r.ok)
+console.log(C.bold('\n──────── 结果 ────────'))
+for (const r of results) {
+  const mark = r.ok ? C.green('PASS') : C.red('FAIL')
+  console.log(`${mark}  ${String(r.ms).padStart(6)}ms  ${r.label}`)
+}
+console.log(failed.length
+  ? C.red(`\n${failed.length}/${results.length} 项失败`)
+  : C.green(`\n全部 ${results.length} 项通过`))
+process.exit(failed.length ? 1 : 0)

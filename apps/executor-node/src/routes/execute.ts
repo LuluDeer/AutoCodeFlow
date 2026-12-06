@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
 import { config } from '../config';
+import { ensurePrivateDirInsideWorkDir, writeFileInsideWorkDir, ensureWorkDirForExecution, safeArtifactsDirForEnv } from '../workspace';
 import {
   SAFE_EXECUTION_ID_KEY_PATTERN,
   deriveExecutionTaskId,
@@ -977,8 +978,8 @@ async function startExecutionInBackground(
       // kill 在移交前到达：后台流程不启动，收尾由 kill 端点负责。
       return;
     }
+    ensureWorkDirForExecution();
     const workDir = path.join(config.workDir, executionId);
-    fs.mkdirSync(workDir, { recursive: true });
     // S6/Q11: 0o700 权限收紧。P3-17（本轮审计，对齐 executor-python
     // execute.py:3531-3537 的如实注释，注释互指）：**同 UID 下 chmod 挡不住
     // 兄弟任务读本目录**——执行器进程与所有任务进程同一属主，DAC 对同 UID
@@ -988,7 +989,10 @@ async function startExecutionInBackground(
     // **篡改**兄弟目录；但不承诺"读不到"。真正的跨任务读隔离需要 per-task
     // uid 映射（user namespace 内逐任务映射独立 uid），属行为变更，列残差待
     // 拍板（python 侧同款残差）。
-    try { fs.chmodSync(workDir, 0o700); } catch (_) { /* ignore on unsupported filesystems */ }
+    //
+    // P2-C：目录创建也走受限路径——旧的 mkdirSync(recursive) + chmodSync 会
+    // 跟随预置的 <WORK_DIR>/<executionId> 软链，把 chmod 打到 workDir 外。
+    ensurePrivateDirInsideWorkDir(config.workDir, workDir, 0o700);
     // symlink 检查在 mkdir 之前无法覆盖"dirent 恰在检查与 mkdir 之间被替换"
     // 的 TOCTOU 窗口，这里在真正使用前复查一次。
     const guardError = validateExecutionWorkDir(workDir, config.workDir);
@@ -1344,8 +1348,9 @@ async function prepareExecution(
     } else {
       throw new Error(`不支持的 glue 语言：${glueLanguage}`);
     }
-    fs.writeFileSync(glueFile, glueSource, 'utf-8');
-    fs.chmodSync(glueFile, 0o755);
+    // P2-C：恶意 git repo 可在检出内容里带 glue_script.* 软链，旧的
+    // writeFileSync/chmodSync 会跟随到 workDir 外；改走不跟随软链的落盘。
+    writeFileInsideWorkDir(workDir, glueFile, glueSource, 0o755);
     logPrepare(`Glue script written to ${glueFile} (${glueSource.length} bytes)`);
     actualEntrypoint = actualRuntime === 'shell' ? glueFile : path.basename(glueFile);
     actualRequirements = [];  // Glue scripts use system runtime, no per-task deps
@@ -1442,10 +1447,10 @@ function buildExecutionEnv(ctx: {
   // 恰与 python 侧「可被 TTL 清扫回收」同一句承诺）。失败 best-effort：
   // 建不出来沿用继承值（与 python 的 non-critical 同款降级）。
   {
-    const taskTmpDir = path.join(workDir, '.tmp');
     try {
-      fs.mkdirSync(taskTmpDir, { recursive: true });
-      fs.chmodSync(taskTmpDir, 0o700);
+      // P2-C：.tmp 可能被预置为指向 workDir 外的软链（git 检出即可携带）；
+      // 旧的 mkdirSync(recursive)+chmodSync 会跟随并改掉外部目录权限。
+      const taskTmpDir = ensurePrivateDirInsideWorkDir(workDir, path.join(workDir, '.tmp'), 0o700);
       env['TMPDIR'] = taskTmpDir;
       env['TEMP'] = taskTmpDir;
       env['TMP'] = taskTmpDir;
@@ -1607,13 +1612,11 @@ function buildExecutionEnv(ctx: {
 
   // FEAT-05: 预建产物目录约定 <workDir>/artifacts/，注入 AUTOFLOW_ARTIFACTS_DIR，
   // 任务把交付物写此目录即被收集上传。best-effort，失败不阻断。
+  // P2-C：artifacts 同样是 repo 可预置的软链落点——拒绝跟随；若确认是软链，
+  // 不能把该路径注入任务 env（否则任务会直接写外部目录）。
   const artifactsDir = artifactsDirFor(workDir);
-  try {
-    fs.mkdirSync(artifactsDir, { recursive: true });
-  } catch (e) {
-    logger.warn(`create artifacts dir failed (non-critical): ${String(e)}`);
-  }
-  env['AUTOFLOW_ARTIFACTS_DIR'] = artifactsDir;
+  const exposedArtifactsDir = safeArtifactsDirForEnv(workDir, artifactsDir);
+  if (exposedArtifactsDir) env['AUTOFLOW_ARTIFACTS_DIR'] = exposedArtifactsDir;
 
   // OBS-01: 把 dispatch 请求的 W3C traceparent 头透传为任务 env（任务代码
   // 可读 AUTOFLOW_TRACE_ID 做下游关联）。在 params 注入之后（用户参数不可
@@ -2004,20 +2007,27 @@ function writeExecMeta(executionId: string, data: Record<string, unknown>): void
   const prev = execMetaWriteQueues.get(executionId) ?? Promise.resolve();
   const run = prev.then(() => {
     try {
+      // P2-C：meta 目录与 meta 文件同样是 writeFileSync 落点——旧实现遇
+      // `meta -> /outside` 或 `<id>.json.tmp -> /outside` 会跟随软链。meta
+      // 根在共享 WORK_DIR 下（同 UID 的任务可写），必须按 workDir 栅栏收口。
+      ensureWorkDirForExecution();
       const metaDir = path.join(config.workDir, 'meta');
-      fs.mkdirSync(metaDir, { recursive: true });
+      ensurePrivateDirInsideWorkDir(config.workDir, metaDir, 0o700);
       const metaFile = path.join(metaDir, `${executionId}.json`);
       const existing = fs.existsSync(metaFile)
         ? JSON.parse(fs.readFileSync(metaFile, 'utf-8'))
         : {};
       const tmp = `${metaFile}.tmp`;
+      const payload = JSON.stringify({ ...existing, ...data }, null, 2);
+      // 先写 tmp（wx/no-follow）；tmp 写入失败不能落入下面的「直接写主文件」
+      // 降级——那只为 rename 失败准备，且必须是主文件真实路径而非软链目标。
+      writeFileInsideWorkDir(metaDir, tmp, payload, 0o600);
       try {
-        fs.writeFileSync(tmp, JSON.stringify({ ...existing, ...data }, null, 2), 'utf-8');
         fs.renameSync(tmp, metaFile);
       } catch (tmpErr) {
         // P3-15 降级路径：rename 不可用（跨设备等罕见 FS）时退回直接写主文件
         // ——原子性让位于可用性，与旧实现等价但不丢字段合并。
-        fs.writeFileSync(metaFile, JSON.stringify({ ...existing, ...data }, null, 2), 'utf-8');
+        writeFileInsideWorkDir(metaDir, metaFile, payload, 0o600);
         void tmpErr;
       } finally {
         try { fs.unlinkSync(tmp); } catch { /* renamed or already gone */ }

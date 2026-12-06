@@ -11,7 +11,11 @@
  *   3) 触发 demo-fragile 与 demo-cron-report 各一次（fixed_rate 会自行跑起来）
  *   4) 起草并发布 3 条演示 SOP（demo-sop- 前缀，幂等：按 slug 查找，已发布不再动；
  *      platform 验收锚点引用步骤 2 建的任务 id——教程 05 的零配置演示包）
- *   5) 打印摘要与后续操作提示
+ *   5) 创建 1 个演示应用（demo-app，幂等按 name 复用）：走上传端点落
+ *      application_versions 快照 ⇒ 应用详情深链 /applications/:id?tab=versions
+ *      的版本追溯抽屉有真实数据可取证；上传失败即硬失败，不降级纯 JSON 建应用；
+ *      复用既有 app 时先查 :id/versions，无版本行视为 incomplete 并重传补快照
+ *   6) 打印摘要与后续操作提示
  *
  * 用法：
  *   node scripts/demo-seed.mjs --base-url http://localhost:3105 \
@@ -26,13 +30,14 @@
  * 输出契约：正常跑完时最后一行必为机器可读计数（demo.sh 据此打印收尾文案，
  * 不解析任何人类可读文案）：
  *   ACF_SEED_SUMMARY {"tasks":3,"tasksFailed":0,"expectedTasks":3,
- *                     "sops":3,"sopFailed":0,"sopSkipped":0,"expectedSops":3}
+ *                     "sops":3,"sopFailed":0,"sopSkipped":0,"expectedSops":3,
+ *                     "apps":1,"appFailed":0,"expectedApps":1}
  * 任一条任务创建失败、或任一 SOP 未真正就位（draft/publish 失败、因缺平台
- * 锚点被整批跳过）时退出码为 1——收尾不会再出现「3 SOP 已 seed」而 SOP
- * 页面为空的情况。
+ * 锚点被整批跳过）、或演示应用未建成时退出码为 1——收尾不会再出现
+ * 「3 SOP 已 seed」而 SOP 页面为空、「app 已 seed」而应用列表为空的情况。
  *
- * 卸载：脚本创建的任务都在 demo- 前缀、SOP 都在 demo-sop- 前缀下，
- * `acf task delete` / UI 删除即可。
+ * 卸载：脚本创建的任务都在 demo- 前缀、SOP 都在 demo-sop- 前缀下、
+ * 演示应用为 demo-app，`acf task delete` / UI 删除即可。
  */
 import process from "node:process";
 
@@ -51,6 +56,14 @@ export const DEFAULT_USERNAME = "admin";
  * 无法回答「少了 / 本该有几条」。selftest 断言两者相等，改一处忘另一处会红。
  */
 export const DEMO_SOP_COUNT = 3;
+
+/**
+ * 演示应用（ApplicationDetail 深链 / 版本追溯抽屉取证的最小种子）。
+ * 名字带 demo- 前缀便于幂等复用与清理；version 必填——上传端点用它落
+ * application_versions 快照，抽屉才有真实版本行可看。
+ */
+export const DEMO_APP_NAME = `${DEMO_PREFIX}app`;
+export const DEMO_APP_VERSION = "1.0.0";
 
 /**
  * 环境变量别名表：flag → 候选 env（越靠前越优先）。
@@ -492,6 +505,224 @@ export async function listAll(baseUrl, path, token, { paginated = true } = {}) {
 }
 
 /**
+ * 演示应用定义（最小字段：能撑起 ApplicationDetail 概览 + ?tab=versions 抽屉）。
+ * 单独导出便于 selftest 钉住 shape，也便于失败计数报 expectedApps。
+ */
+export function demoAppDefs() {
+  return [
+    {
+      name: DEMO_APP_NAME,
+      version: DEMO_APP_VERSION,
+      runtime: "node",
+      description: "[demo] 应用详情/版本追溯演示应用（seed 幂等，版本 1.0.0 由上传落快照）",
+    },
+  ];
+}
+
+// ── 最小 zip 生成器（零依赖，structurally-valid：local + CD + EOCD）───────────
+// 上传端点 POST /api/applications/upload 是公开 API 里唯一「建应用 + 同时落
+// application_versions 快照」的路径（见 application.controller.ts:627/654）。
+// 没有直接建版本的 JSON 端点，故种子用这段纯字节构造的 zip 走上传。
+// 算法与 admin-api 测试夹具 zip-samples.ts:buildZip 同构，stored(method 0)
+// 单条目 manifest.json，比例 1.0、1 条，必过 SEC-05 zip-guard 默认闸。
+const ZIP_CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+function zipCrc32(buf) {
+  let c = 0 ^ -1;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = (c >>> 8) ^ ZIP_CRC_TABLE[(c ^ buf[i]) & 0xff];
+  }
+  return (c ^ -1) >>> 0;
+}
+
+/** 产出只含 manifest.json 的最小合法 zip（Buffer），供 seed 上传。 */
+export function buildDemoZip() {
+  const nameBuf = Buffer.from("manifest.json", "utf8");
+  const data = Buffer.from('{"runtime":"node","entrypoint":"index.js"}', "utf8");
+  const crc = zipCrc32(data);
+
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); // PK\x03\x04
+  local.writeUInt16LE(20, 4); // version needed
+  local.writeUInt16LE(0, 6); // flags
+  local.writeUInt16LE(0, 8); // stored
+  local.writeUInt16LE(0, 10); // time
+  local.writeUInt16LE(0x21, 12); // date: 1980-01-01
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(nameBuf.length, 26);
+  local.writeUInt16LE(0, 28); // extra len
+
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0); // PK\x01\x02
+  cd.writeUInt16LE(20, 4); // version made by
+  cd.writeUInt16LE(20, 6); // version needed
+  cd.writeUInt16LE(0, 8); // flags
+  cd.writeUInt16LE(0, 10); // stored
+  cd.writeUInt16LE(0, 12); // time
+  cd.writeUInt16LE(0x21, 14); // date
+  cd.writeUInt32LE(crc, 16);
+  cd.writeUInt32LE(data.length, 20);
+  cd.writeUInt32LE(data.length, 24);
+  cd.writeUInt16LE(nameBuf.length, 28);
+  cd.writeUInt16LE(0, 30); // extra len
+  cd.writeUInt16LE(0, 32); // comment len
+  cd.writeUInt16LE(0, 34); // disk start
+  cd.writeUInt16LE(0, 36); // internal attrs
+  cd.writeUInt32LE(0, 38); // external attrs
+  cd.writeUInt32LE(0, 42); // local header offset
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // PK\x05\x06
+  eocd.writeUInt16LE(0, 4); // disk
+  eocd.writeUInt16LE(0, 6); // CD disk
+  eocd.writeUInt16LE(1, 8); // entries this disk
+  eocd.writeUInt16LE(1, 10); // total entries
+  eocd.writeUInt32LE(cd.length + nameBuf.length, 12); // CD size (含条目名，缺了=坏 zip)
+  eocd.writeUInt32LE(local.length + nameBuf.length + data.length, 16); // CD offset
+  eocd.writeUInt16LE(0, 20); // comment len
+
+  return Buffer.concat([local, nameBuf, data, cd, nameBuf, eocd]);
+}
+
+/**
+ * 复用既有 app 前的「版本行存在性」校验（抽屉空假绿的收口）。
+ *
+ * GET /api/applications/:id/versions 与应用详情抽屉同源（返回已持久化版本
+ * 快照，历史数据回退到部署记录）：空数组 ⇒ 抽屉无数据 ⇒ 视为 incomplete。
+ * 该端点只读、类级 JwtAuthGuard、无分页/无限流，与 upload 同一套 token 即可。
+ * 非 2xx 或信封里不是数组一律 false（fail-closed：宁可重传也不假绿）。
+ * @returns {Promise<boolean>} 是否至少有一条版本行
+ */
+export async function hasAppVersions(baseUrl, token, appId) {
+  const res = await apiFetch(
+    baseUrl,
+    `/api/applications/${encodeURIComponent(String(appId))}/versions`,
+    { token },
+  );
+  if (!res.ok) return false;
+  const rows = unwrap(res.data);
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+/**
+ * 幂等播种演示应用：按 name 复用（与 tasks/sops 同一口径）。
+ * 唯一建应用路径是 upload（建应用 + 落 application_versions 版本快照）。
+ * 上传失败 = 硬失败：不降级为纯 JSON 建应用（那会留下「抽屉无版本行」的
+ * 假成功），该 app 计入 appFailed、不计入 apps；下次重跑仍会重试上传。
+ *
+ * 复用分支不能「名字在就算成功」：旧 fallback 可能在真实库留下无版本 app，
+ * 命中即复用会让抽屉空着却永久假绿。复用前先查 GET :id/versions（抽屉同源
+ * 端点）：有版本行才复用；无版本行走同一条 upload 补快照（同名 app 幂等复用
+ * 并 recordUploadVersion），补不成则计入 appFailed。
+ */
+export async function seedApplications(baseUrl, token) {
+  const existingApps = await listAll(baseUrl, "/api/applications", token, { paginated: false });
+  const results = [];
+  for (const def of demoAppDefs()) {
+    const existing = findExisting(existingApps, def.name);
+    if (existing) {
+      let hasVersions;
+      try {
+        hasVersions = await hasAppVersions(baseUrl, token, existing.id);
+      } catch (err) {
+        // 读面异常不能当成功——否则又是「app 在、抽屉空」的假绿。
+        console.error(
+          `[demo-seed] ${def.name} version check error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        results.push({ def, id: null, reused: false, failed: true });
+        continue;
+      }
+      if (hasVersions) {
+        console.log(`[demo-seed] application exists with version rows, reusing: ${def.name}`);
+        results.push({ def, id: existing.id, reused: true });
+        continue;
+      }
+      // 旧 fallback 留下的无版本 app 不能按成功计。走同一条 upload 路径补快照：
+      // upload 对同名 app 幂等复用并 recordUploadVersion；补不成落到下方 appFailed。
+      console.log(
+        `[demo-seed] ${def.name} exists but has no version rows — re-uploading to fill snapshot`,
+      );
+    }
+
+    let app = null;
+    try {
+      const form = new FormData();
+      form.append("file", new Blob([buildDemoZip()], { type: "application/zip" }), "demo-app.zip");
+      form.append("name", def.name);
+      form.append("runtime", def.runtime);
+      form.append("version", def.version);
+      const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/applications/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      const text = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+      if (res.ok) {
+        app = unwrap(data);
+      } else {
+        console.error(
+          `[demo-seed] upload ${def.name} failed (${res.status}): ${JSON.stringify(data).slice(0, 200)}`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        `[demo-seed] upload ${def.name} error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    if (!app) {
+      // 严格模式：不降级建应用。无版本快照的 app 等于演示抽屉为空，按失败计；
+      // 不落半个 app 也保证下次 seed 不会误当成「已存在」而永久假绿。
+      console.error(
+        `[demo-seed] ${def.name} not seeded: upload failed, no version snapshot (hard failure)`,
+      );
+      results.push({ def, id: null, reused: false, failed: true });
+      continue;
+    }
+
+    console.log(
+      `[demo-seed] application ${existing ? "repaired" : "created"}: ${def.name} (${app?.id})`,
+    );
+    results.push({
+      def,
+      id: app?.id,
+      reused: false,
+      ...(existing ? { healed: true } : {}),
+    });
+  }
+  return results;
+}
+
+/**
+ * ACF_SEED_SUMMARY.apps / appFailed 的唯一计数口径。
+ * 单独导出便于 selftest 用「upload 500」反证钉住：无版本快照的 app 必须
+ * 计入 appFailed 且不计入 apps，demo.sh 就位断言据此非零退出。
+ */
+export function appSeedSummary(seededApps) {
+  const rows = Array.isArray(seededApps) ? seededApps : [];
+  return {
+    apps: rows.filter((r) => !r.failed).length,
+    appFailed: rows.filter((r) => r.failed).length,
+  };
+}
+
+/**
  * SOP 列表的页数（{items,total} 形态：无 totalPages/pageSize 元数据，页数由
  * total 推导——与 tasks 端点全元数据形态不同，故不走 pageCount 的严格校验）。
  */
@@ -576,6 +807,9 @@ async function main() {
     sopFailed: 0,
     sopSkipped: 0,
     expectedSops: DEMO_SOP_COUNT,
+    apps: 0,
+    appFailed: 0,
+    expectedApps: demoAppDefs().length,
   };
 
   console.log(`[demo-seed] admin-api: ${baseUrl}`);
@@ -664,6 +898,13 @@ async function main() {
     }
   }
 
+  // ── 应用种子（demo-app，application detail / 版本抽屉深链取证）──
+  // 上传端点同时建应用 + 落 application_versions 快照；幂等按 name 复用。
+  const seededApps = await seedApplications(baseUrl, token);
+  const appCounts = appSeedSummary(seededApps);
+  summary.apps = appCounts.apps;
+  summary.appFailed = appCounts.appFailed;
+
   // ── SOP 种子（demo-sop- 前缀，N-08）──
   // 三条演示 SOP：draft → 无版本才 publish（幂等：发布态不动、工作副本
   // 不覆盖——演示期间的人工改动不回滚）。指派不做：需要 agent 执行器在
@@ -739,16 +980,21 @@ async function main() {
   summary.sops = sops.length;
 
   const sopLines = sops.map(({ slug, id }) => `    - ${slug} (${id})`).join("\n");
-  const incomplete = summary.tasksFailed > 0 || summary.sopFailed > 0 || summary.sopSkipped > 0;
+  const incomplete =
+    summary.tasksFailed > 0 ||
+    summary.sopFailed > 0 ||
+    summary.sopSkipped > 0 ||
+    summary.appFailed > 0;
   console.log(`
 [demo-seed] done. Open the admin web URL printed by scripts/demo.sh (demo default http://localhost:8088) and check:
   - 执行记录（demo-fragile 应有一条 failed，含失败分类与错误信息）
   - demo-hello-fixed 将每 15s 产生一条成功执行
   - 任务详情页的「依赖 DAG」/ 配置历史 / 通知设置可继续演示
+  - 应用详情 ${DEMO_APP_NAME}：/applications/<id>?tab=versions 版本追溯抽屉（${summary.apps}/${summary.expectedApps} 条）
   - SOP 页面 ${summary.sops}/${summary.expectedSops} 条 demo-sop- 前缀的演示 SOP：
 ${sopLines || "    （无——见上方 sop 相关报错）"}
     教程：docs/tutorials/05-sop-agent-demo.md（指派/执行/GUI 演示的步骤与前置）
-卸载：删除 demo- 前缀任务与 demo-sop- 前缀 SOP 即可。`);
+卸载：删除 demo- 前缀任务、demo-sop- 前缀 SOP 与 ${DEMO_APP_NAME} 应用即可。`);
 
   // 机器可读计数：demo.sh 只认这一行（不解析任何人类可读文案），
   // 所以「文案说成功但实际没有」的情况不可能再出现。
@@ -758,7 +1004,8 @@ ${sopLines || "    （无——见上方 sop 相关报错）"}
     console.error(
       `[demo-seed] 未全部就位：tasks ${summary.tasks}/${summary.expectedTasks}` +
         `（失败 ${summary.tasksFailed}），sops ${summary.sops}/${summary.expectedSops}` +
-        `（失败 ${summary.sopFailed}，跳过 ${summary.sopSkipped}）`,
+        `（失败 ${summary.sopFailed}，跳过 ${summary.sopSkipped}），apps ${summary.apps}/${summary.expectedApps}` +
+        `（失败 ${summary.appFailed}）`,
     );
     console.error("[demo-seed] 按实际计数非零退出；修好上面的报错后重跑本脚本即可补齐（幂等，已有资源复用）");
     process.exitCode = 1;

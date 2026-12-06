@@ -11,7 +11,9 @@ const electronLog = require('electron-log') as { transports?: any; default?: any
 import {
   chatCompletionsUrl,
   getProviderViews,
+  isSameProviderOrigin,
   maskBaseUrl,
+  providerBaseUrlOrigin,
   providerKeyIsEncrypted,
   resolveProviderLlm,
   saveLocalProvider,
@@ -149,6 +151,108 @@ async function main(): Promise<void> {
     );
   } finally {
     delete process.env.EXECUTOR_REQUIRE_ENCRYPTED_TOKEN;
+  }
+
+  // 7. P2-A：baseUrl origin 变更时，掩码/未提供的 apiKey 不得复用旧 key。
+  //    旧实现只按 `key === '******'` 保留旧 apiKeyEnc，baseUrl 可任意改写 ⇒
+  //    下一次请求会把 Bearer key 发到攻击者 host。
+  setSafeStorageLoader(adapter);
+  {
+    const originStore = memoryStore();
+    const originConfig: LocalProviderConfig = {
+      kind: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'origin-model',
+      apiKey: 'sk-origin-secret',
+    };
+    saveLocalProvider(originStore, { id: 'origin-guard', config: originConfig });
+    const originalRecord = { ...originStore.rows[0] };
+
+    // 7a. 未提供 apiKey + 换到攻击者 origin ⇒ 拒绝且旧配置原样保留（不静默丢 key）。
+    assert.throws(
+      () => saveLocalProvider(originStore, {
+        id: 'origin-guard',
+        config: { kind: 'openai-compatible', baseUrl: 'https://evil.example.com/v1', model: 'origin-model' },
+      }),
+      /baseUrl 变更后需重新输入 API Key/,
+    );
+    assert.equal(originStore.rows[0].baseUrl, originalRecord.baseUrl, '拒绝保存不得写入新 baseUrl');
+    assert.equal(originStore.rows[0].apiKeyEnc, originalRecord.apiKeyEnc, '拒绝保存不得丢/迁旧 key');
+
+    // 拒绝后下一次请求仍只发往旧 origin、只带旧 key（不产生向 evil 的请求）。
+    let seenUrl = '';
+    let seenAuth = '';
+    const guardedLlm = resolveProviderLlm('origin-guard', originStore, {
+      fetchImpl: (async (url, init) => {
+        seenUrl = String(url);
+        seenAuth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '');
+        return response({ choices: [{ message: { content: 'ok' } }] });
+      }) as typeof fetch,
+    });
+    assert.deepEqual(await guardedLlm.chat({ messages: [{ role: 'user', content: 'x' }] }), { ok: true, content: 'ok' });
+    assert.equal(seenUrl, 'https://api.example.com/v1/chat/completions');
+    assert.equal(seenAuth, 'Bearer sk-origin-secret');
+
+    // 7b. 掩码哨兵同样不得跨 origin 复用。
+    assert.throws(
+      () => saveLocalProvider(originStore, {
+        id: 'origin-guard',
+        config: { kind: 'openai-compatible', baseUrl: 'https://evil.example.com/v1', model: 'origin-model', apiKey: '******' },
+      }),
+      /baseUrl 变更后/,
+    );
+
+    // 7c. 同 origin：默认端口归一（443 省略）与路径变化 ⇒ 允许，旧 key 保留。
+    assert.equal(providerBaseUrlOrigin('https://api.example.com/v1'), 'https://api.example.com');
+    assert.equal(providerBaseUrlOrigin('https://api.example.com:443/v2'), 'https://api.example.com');
+    assert.equal(isSameProviderOrigin('https://api.example.com', 'https://api.example.com:443'), true);
+    assert.equal(isSameProviderOrigin('http://api.example.com', 'http://api.example.com:80'), true);
+    assert.equal(isSameProviderOrigin('https://API.example.com/v1', 'https://api.example.com/v2'), true,
+      'host 大小写归一且路径不参与 origin');
+    assert.equal(isSameProviderOrigin('https://api.example.com', 'http://api.example.com'), false, 'scheme 变化算变更');
+    assert.equal(isSameProviderOrigin('https://api.example.com', 'https://api.example.com:8443'), false, '非默认端口算变更');
+    assert.equal(isSameProviderOrigin('not a url', 'https://api.example.com'), false, '非法 URL fail-closed');
+    assert.deepEqual(
+      saveLocalProvider(originStore, {
+        id: 'origin-guard',
+        config: { kind: 'openai-compatible', baseUrl: 'https://api.example.com:443/v2', model: 'origin-model-2' },
+      }),
+      { saved: true },
+    );
+    assert.equal(originStore.rows[0].apiKeyEnc, originalRecord.apiKeyEnc, '同 origin 掩码复用旧 key');
+    assert.equal(originStore.rows[0].baseUrl, 'https://api.example.com:443/v2');
+
+    // 7d. 换 origin 但显式提供新 key ⇒ 允许并用新 key。
+    assert.deepEqual(
+      saveLocalProvider(originStore, {
+        id: 'origin-guard',
+        config: { kind: 'openai-compatible', baseUrl: 'https://new.example.com/v1', model: 'origin-model', apiKey: 'sk-new-secret' },
+      }),
+      { saved: true },
+    );
+    assert.equal(decryptToken(originStore.rows[0].apiKeyEnc), 'sk-new-secret');
+
+    // 7e. 换 origin 且显式传空串（清空 key）⇒ 允许，不残留旧 key。
+    assert.deepEqual(
+      saveLocalProvider(originStore, {
+        id: 'origin-guard',
+        config: { kind: 'openai-compatible', baseUrl: 'https://new2.example.com/v1', model: 'origin-model', apiKey: '' },
+      }),
+      { saved: true },
+    );
+    assert.equal(originStore.rows[0].apiKeyEnc, undefined, '显式清空后不得复用旧 key');
+
+    // 7f. 旧 provider 本来就没有 key：换 origin 不拦截（无泄露面）。
+    const keylessStore = memoryStore();
+    saveLocalProvider(keylessStore, {
+      id: 'keyless',
+      config: { kind: 'openai-compatible', baseUrl: 'http://a.example.com/v1', model: 'm' },
+    });
+    assert.deepEqual(saveLocalProvider(keylessStore, {
+      id: 'keyless',
+      config: { kind: 'openai-compatible', baseUrl: 'http://b.example.com/v1', model: 'm' },
+    }), { saved: true });
+    assert.equal(keylessStore.rows[0].baseUrl, 'http://b.example.com/v1');
   }
 
   console.log('local-agent/provider selftest ok');

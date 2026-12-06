@@ -91,6 +91,18 @@ export function sseReconnectBackoffMs(
   return Math.min(ms, cap);
 }
 
+/**
+ * 换票失败的错误分类：只有携带 HTTP 401/403 响应码的才是确定性认证失败，
+ * 必须停止重连——否则会话失效期间会按 3→6→…→30s 反复打换票/refresh 接口。
+ *
+ * 只认 axios 错误体上的 `response.status`（数字）。测试桩/自定义 fetchTicket
+ * 抛出的普通 `Error('401')` 没有该字段，仍按瞬时故障退避重试（既有契约不变）。
+ */
+function isAuthFailure(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return status === 401 || status === 403;
+}
+
 export interface CreateSseClientOptions {
   /** SSE 基地址（不含尾斜杠），与 axios client 同源 */
   baseUrl: string;
@@ -205,9 +217,17 @@ export function createSseClient(options: CreateSseClientOptions): SseClient {
   };
 
   /** 换票失败或断线后的统一退避重试（A5：换票是一次网络请求，可能失败）。 */
-  const scheduleReconnect = () => {
+  const scheduleReconnect = (authFailure = false) => {
     if (closed || paused) return;
     if (!reconnect) {
+      setStatus('reconnecting');
+      return;
+    }
+    if (authFailure) {
+      // 认证失败是确定性故障：停掉工厂自管的退避重连，不再反复打换票/refresh。
+      // 保留 'reconnecting' 状态——queries.ts 的 sseFallbackRefetchInterval 只在
+      // 'live' 停轮询，其余态自动恢复 30s 兜底（可见性不变）；reconnect:false
+      // 的自管消费方也照旧收到该信号自行接管恢复。
       setStatus('reconnecting');
       return;
     }
@@ -234,14 +254,15 @@ export function createSseClient(options: CreateSseClientOptions): SseClient {
     let ticket: string;
     try {
       ticket = await fetchTicket();
-    } catch {
-      // 换票失败（401 / 网络 / 后端未就绪）与断线同处理：退避重连。
+    } catch (err: unknown) {
+      // 换票失败：网络抖动 / 后端未就绪 ⇒ 退避重连；HTTP 401/403 ⇒ 认证失败，
+      // 确定性故障，停止重连（否则会话失效期间反复刷换票/refresh 接口）。
       // W3：只提示**首次**失败（换票请求已跳过全局 toast，见 fetchTicketSilently）。
       if (!ticketErrorNotified && !closed && !paused) {
         ticketErrorNotified = true;
         antMessage.error(i18n.t('sse.ticketFailed'), 4);
       }
-      scheduleReconnect();
+      scheduleReconnect(isAuthFailure(err));
       return;
     }
     // 换票期间被 close（组件卸载）/ 被隐藏（后台标签）→ 丢弃票据，不再建流。

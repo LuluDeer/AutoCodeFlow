@@ -106,6 +106,10 @@ function sharedWebPreferences(): Electron.WebPreferences {
     // SEC-DSK-01：显式开启沙箱。Electron ≥20 默认已开，但显式写出可防
     // 未来 Electron 版本默认值变化 / 配置被无意改动时静默退化。
     sandbox: true,
+    // SEC-DSK-P3：显式写死两项 Electron 安全默认值（与 sandbox 同理，防未来
+    // 版本默认值变化 / 配置被误改时静默退化）。
+    webSecurity: true,
+    allowRunningInsecureContent: false,
     // 渲染层不需要 webview 标签；显式关闭标签注入面（配合 will-attach-webview）
     webviewTag: false,
     devTools: true,

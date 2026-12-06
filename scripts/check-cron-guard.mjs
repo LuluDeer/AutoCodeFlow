@@ -71,23 +71,20 @@ export const SCHEDULER_REL = "apps/admin-api/src/modules/scheduler/scheduler.ser
 const GUARD_CALL = /\b(?:guardedCron|guardTick)\s*\(/;
 const TRY_OPEN = /(?<![\w$.])try\s*\{/g;
 
-/** 扫不到这么多就是扫描器坏了（当前 21 个方法体 + 4 个显式排除）。 */
-export const MIN_EXPECTED_CRONS = 20;
+/** 扫不到这么多就是扫描器坏了（热区解锁后当前 29 个方法体，排除面 0）。 */
+export const MIN_EXPECTED_CRONS = 28;
 
 /**
  * **显式排除清单**（不是静默跳过）。
  *
  * 每一项都必须带理由，并被打印出来——「排除」和「漏扫」在本仓是两个概念：
- * 后者是缺陷，前者是待办。缺了 visible 打印，未来没人会想起来这 4 个 @Cron
- * 从未被这条守卫覆盖过。
+ * 后者是缺陷，前者是待办。
+ *
+ * 2026-12-05（owner-cron-hotzone）：`modules/agent/**` 热区解锁，按旧理由的要求
+ * 删掉该条，让全部 6 个 @Cron 进入强制面（sweepAggregator 已由 audit-cron-guards
+ * 包闸；handleBacklogAutoReenqueue 顶层补 guardedCron 后同样纳入）。排除面清零。
  */
-export const EXCLUDED_PREFIXES = [
-  {
-    prefix: "apps/admin-api/src/modules/agent/",
-    reason:
-      "modules/agent/** 待热区解锁后纳入（该目录正由并发 agent 修改，本守卫的强制面暂不覆盖；解锁后**必须**删掉本条并让扫描变红——按现状该目录 4 个 @Cron 中 sweepAggregator 仍无闸，审计 rt-5 已记）",
-  },
-];
+export const EXCLUDED_PREFIXES = [];
 
 /**
  * 方法体里是否有**真正吞掉异常**的 `try/catch`。
@@ -297,8 +294,8 @@ const guardedMethod = (name, indent = "  ") => [
 const serviceClass = (methods, className = "FillerService") =>
   [`class ${className} {`, ...methods.flat(), "}", ""].join("\n");
 
-/** 22 个合规方法 ≈ 真实规模（下界 20）。 */
-const fillerService = (count = 22) =>
+/** 28 个合规方法 ≈ 热区解锁后的真实规模（下界 28）。 */
+const fillerService = (count = 28) =>
   serviceClass(
     Array.from({ length: count }, (_, i) => guardedMethod(`sweep${String(i).padStart(2, "0")}`)),
     "CoreService",
@@ -319,7 +316,7 @@ const schedulerService = ({ delegates = true } = {}) =>
 
 const CASE_FILE = `${SRC_REL}/modules/task/scan.service.ts`;
 
-/** 造一棵 fixture 仓库树（默认：22 个合规方法 + 一个合规的 case 文件 + scheduler）。 */
+/** 造一棵 fixture 仓库树（默认：28 个合规方法 + 一个合规的 case 文件 + scheduler）。 */
 function cronTree({
   extra = {},
   filler = fillerService(),
@@ -364,9 +361,9 @@ export function selftest() {
     });
   };
 
-  subprocess("① 干净树：22 个 try/catch + 1 个 guardedCron → 绿（报出总数与排除面）", cronTree(), {
+  subprocess("① 干净树：28 个 try/catch + 1 个 guardedCron → 绿（报出总数与排除面）", cronTree(), {
     code: 0,
-    contains: ["@Cron 顶层异常闸齐备：23 个方法体全部有闸", "排除面 0 个"],
+    contains: ["@Cron 顶层异常闸齐备：29 个方法体全部有闸", "排除面 0 个"],
     absent: ["✖"],
   });
 
@@ -496,13 +493,13 @@ export function selftest() {
     }),
     {
       code: 0,
-      contains: ["23 个方法体全部有闸"],
-      absent: ["24 个方法体", "✖"],
+      contains: ["29 个方法体全部有闸"],
+      absent: ["30 个方法体", "✖"],
     },
   );
 
   subprocess(
-    "⑦ 排除面（modules/agent/**）→ 绿，且**打印**排除项与理由（不是静默跳过）",
+    "⑦ 【热区解锁】agent 目录裸奔 cron 纳入强制面 → 红（排除面清零，不再豁免）",
     cronTree({
       extra: {
         [`${SRC_REL}/modules/agent/trigger/agent-trigger.service.ts`]: serviceClass(
@@ -519,37 +516,40 @@ export function selftest() {
       },
     }),
     {
-      code: 0,
+      code: 1,
       contains: [
-        "显式排除",
-        "apps/admin-api/src/modules/agent/",
-        "待热区解锁后纳入",
-        "排除面 1 个",
+        "1 个 @Cron 方法体没有顶层异常闸",
+        "modules/agent/trigger/agent-trigger.service.ts:2  sweepAggregator",
+        "整个方法体裸奔",
       ],
-      absent: ["✖"],
+      absent: ["顶层异常闸齐备", "显式排除"],
     },
   );
 
   subprocess(
-    "⑧ 【反证·排除面外溢】同样的代码放在 agent 之外的模块 → 红",
+    "⑧ 【反证·委托体内闸】@Cron 只委托 runCronBody()（闸在委托体内）→ 文本判据判红（故顶层须包 guardedCron）",
     cronTree({
       extra: {
-        [`${SRC_REL}/modules/agent-trigger/agent-trigger.service.ts`]: serviceClass(
+        [`${SRC_REL}/modules/agent/runtime/agent-backlog-auto-reenqueue.service.ts`]: serviceClass(
           [
             [
-              '  @Cron("0 */10 * * * *")',
-              "  sweepAggregator() {",
-              "    this.aggregator.sweep();",
+              '  @Cron("0 5,15,25,35,45,55 * * * *")',
+              "  async handleBacklogAutoReenqueue() {",
+              "    await this.runCronBody();",
               "  }",
             ],
           ],
-          "AgentTriggerService",
+          "AgentBacklogAutoReenqueueService",
         ),
       },
     }),
     {
       code: 1,
-      contains: ["modules/agent-trigger/agent-trigger.service.ts:2  sweepAggregator"],
+      contains: [
+        "1 个 @Cron 方法体没有顶层异常闸",
+        "modules/agent/runtime/agent-backlog-auto-reenqueue.service.ts:2  handleBacklogAutoReenqueue",
+        "整个方法体裸奔",
+      ],
       absent: ["顶层异常闸齐备"],
     },
   );

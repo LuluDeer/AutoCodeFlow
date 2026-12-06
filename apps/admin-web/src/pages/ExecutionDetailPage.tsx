@@ -13,6 +13,7 @@ import {
   invalidateExecutionData,
 } from '../api/queries';
 import { getErrMsg, showApiError } from '../utils/error';
+import { formatDateTime } from '../utils/timeFormat';
 import { hasAiAnalysis } from '../utils/ai-analysis-result';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -285,7 +286,11 @@ export default function ExecutionDetailPage() {
             <Tag color={status.color}>{status.label}</Tag>
           </Space>
         }
-        description={data?.startTime ? `#${execId?.slice(0, 8)} · ${data.startTime}` : `#${execId?.slice(0, 8)}`}
+        // 2026-12-04 真栈审查：这里原先直接渲染后端 ISO 原文
+        // （`2026-12-04T14:34:13.845Z`），与下方信息卡的本地时间
+        // （`2026/12/4 22:34:13`）割裂，也让页头出现界面语言无关的 T/Z 形态。
+        // 统一走 formatDateTime（locale 跟随 i18n），空值走同一 FALLBACK。
+        description={data?.startTime ? `#${execId?.slice(0, 8)} · ${formatDateTime(data.startTime)}` : `#${execId?.slice(0, 8)}`}
         breadcrumb={[
           { title: t('execDetail.breadcrumb.executions'), to: '/executions' },
           // UI-09：超长不可断任务名（构建号/英文长名）会撑破面包屑（li

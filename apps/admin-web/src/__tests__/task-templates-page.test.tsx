@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskTemplatesPage from '../pages/TaskTemplatesPage';
 import { taskTemplatesApi, type TaskTemplate } from '../api/task-templates';
@@ -373,5 +374,90 @@ describe('TaskTemplatesPage 模板管理按钮属主门控（对齐后端 assert
     expectCanManage(await manageCard('他人模板'), true);
     expectCanManage(await manageCard('无主模板'), true);
     expectCanManage(await manageCard('官方模板'), false);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（新表单 audit-form-validate-race）：TemplateUseDialog /
+ * TemplateEditModal 是 P1-5 新增的两个弹窗表单，入口判定此前都晚于
+ * `await validateFields()`（前者把 submittingRef 置位放在校验后，后者用 React
+ * state `submitting` 判定）。把校验故意挂起，模拟「校验在途快速双击」：无同步
+ * ref 锁时每次点击都会各自走到 instantiate / update；有锁时只有第一次进入。
+ * 控制组证明锁在 finally 释放（编辑弹窗首次提交失败后 Modal 保持打开，复用同
+ * 一实例；使用弹窗成功后重新打开），不是永久拒绝服务。
+ */
+describe('模板弹窗提交幂等（FORM-IDEM 反证）', () => {
+  /** 挂起所有 Form 实例的 validateFields；resolve 收集在 pending 里供测试放行。 */
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('使用模板：校验在途连点两次只发一次 instantiate；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    try {
+      renderPage();
+      const dialog = await openUseModal();
+      const ok = within(dialog).getByRole('button', { name: '创建任务' });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={submitting} 此刻仍为 false。
+      fireEvent.click(ok);
+      fireEvent.click(ok);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'prod-backup' }));
+      await waitFor(() => expect(taskTemplatesApi.instantiate).toHaveBeenCalledTimes(1));
+
+      // 控制组：close() 在 finally 路径释放锁，重新打开后仍能再提交。
+      const dialog2 = await openUseModal();
+      const ok2 = within(dialog2).getByRole('button', { name: '创建任务' });
+      fireEvent.click(ok2);
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: 'prod-backup' }));
+      await waitFor(() => expect(taskTemplatesApi.instantiate).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('编辑模板：校验在途连点两次只发一次 update；失败解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(taskTemplatesApi.update).mockReset().mockRejectedValueOnce(
+      Object.assign(new Error('boom'), { response: { data: { message: '首次保存失败' } } }),
+    ).mockResolvedValue({} as never);
+    try {
+      renderPage();
+      const card = await manageCard('我的自定义模板');
+      fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+      const dialog = await screen.findByRole('dialog');
+      const save = within(dialog).getByRole('button', { name: /保\s*存/ });
+
+      // 两次点击都落在校验在途窗口：loading={submitting} 此刻仍为 false。
+      fireEvent.click(save);
+      fireEvent.click(save);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: '我的自定义模板', configText: '{}' }));
+      await waitFor(() => expect(taskTemplatesApi.update).toHaveBeenCalledTimes(1));
+
+      // 控制组：首次失败 ⇒ Modal 保持打开、同一实例锁已在 finally 释放 ⇒ 仍能再提交。
+      fireEvent.click(save);
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: '我的自定义模板', configText: '{}' }));
+      await waitFor(() => expect(taskTemplatesApi.update).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

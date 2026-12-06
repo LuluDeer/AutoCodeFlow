@@ -52,7 +52,7 @@ import { artifactCommand } from './commands/artifact.js';
 import { templateCommand } from './commands/template.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
 import { applyExamples } from './help.js';
-import { EXIT_CODES, interruptExit } from './ui.js';
+import { EXIT_CODES, emitError, emitUsageError, interruptExit, isJsonInvocation } from './ui.js';
 // 版本号单一事实源：直接读 package.json，而不是硬编码字面量。
 //
 // 原实现写死 `.version('1.0.0')`，而 package.json 是 `version-guard` 与
@@ -196,7 +196,17 @@ function applyParseErrorBehavior(cmd: Command): void {
   cmd.exitOverride();
   cmd.showHelpAfterError();
   cmd.configureOutput({
-    outputError: (str, write) => write(chalk.red(str)),
+    outputError: (str, write) => {
+      // R-AUDIT-CLI：`--json` 调用在解析期（缺参/未知命令/未知选项/非法取值）
+      // 也必须遵守「stderr 一行 JSON」契约。这里先吞掉 commander 的人读
+      // error 行与随后的整页 help，由 main-guard 的 catch 统一产出 JSON。
+      if (isJsonInvocation()) return;
+      write(chalk.red(str));
+    },
+    writeErr: (str) => {
+      if (isJsonInvocation()) return;
+      process.stderr.write(str);
+    },
   });
   for (const sub of cmd.commands) applyParseErrorBehavior(sub);
 }
@@ -226,8 +236,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   program.parseAsync(process.argv).catch((e: unknown) => {
     if (e instanceof CommanderError) {
       // error 行与 help 已由 commander 经 outputError/print 写出，这里只做
-      // 退出码映射，不重复打印。
+      // 退出码映射，不重复打印。R-AUDIT-CLI：`--json` 模式下 commander 的
+      // 输出已被 applyParseErrorBehavior 吞掉，这里补一行结构化错误（exit 2）。
+      if (e.exitCode !== 0 && isJsonInvocation()) {
+        emitUsageError(e.message.replace(/^error:\s*/, ''));
+      }
       process.exit(parseErrorExitCode(e));
+    }
+    // R-AUDIT-CLI：action 之外的未捕获异常同样遵守 `--json` 的机读错误契约
+    //（此前只打 `Error: …` 人读行，stdout 虽干净但 stderr 无法被脚本解析）。
+    if (isJsonInvocation()) {
+      emitError('CLI failed', e, { json: true });
     }
     console.error(chalk.red('Error:'), e instanceof Error ? e.message : String(e));
     process.exit(EXIT_CODES.GENERIC);

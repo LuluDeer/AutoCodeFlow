@@ -108,6 +108,35 @@ export interface OutboxDispatcherLike {
 }
 
 /**
+ * 确定性投递失败判别（P1：避免 SSRF/4xx 被当 transient 退避 20 次 ≈100min）。
+ *
+ * 覆盖两类不可重试错误：
+ * - SSRF 守卫拒绝（含无效 URL）：`deliverOnce` 抛
+ *   `AppError(EVENT_OUTBOUND_SSRF_BLOCKED)`。⚠️ AppError 构造时把原型改成了
+ *   `InternalServerErrorException.prototype`（status=500），故 `instanceof AppError`
+ *   恒为 false——只能按 `errorCode` **自有属性**判别。
+ * - 订阅方 4xx（400/401/403/404/409/410/422…）：请求本身不会被重试修好。
+ *   408（请求超时）与 429（限流）保留为 transient，仍交 outbox 退避重试。
+ */
+export function isDeterministicDeliveryFailure(err: unknown): boolean {
+  if (
+    (err as { errorCode?: unknown } | null | undefined)?.errorCode ===
+    ErrorCode.EVENT_OUTBOUND_SSRF_BLOCKED
+  ) {
+    return true;
+  }
+  const status = (err as { response?: { status?: unknown } } | null | undefined)
+    ?.response?.status;
+  return (
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
+
+/**
  * Aggregate outcome of one outbox redelivery pass.  A dead letter counts as
  * settled only when its persistence succeeded; persistence failures remain
  * explicitly visible to the outbox caller so the source row stays retryable.
@@ -121,6 +150,12 @@ export interface DeliveryAggregate {
    * 聚合消费面的接口稳定。
    */
   deadLetteredCount: number;
+  /**
+   * 本轮因确定性失败（SSRF/无效 URL/订阅方 4xx）未投达的订阅数。
+   * 仅在 >0 时出现，保持既有聚合返回形状稳定（多处 `toEqual` 精确断言）。
+   * 扫描器据此立即终败该行，而不是把不可重试错误退避 20 次。
+   */
+  deterministicFailureCount?: number;
 }
 
 // ─── C5（P1，api-perf.md）: 订阅快照缓存 / 有界并发 / 单次派发预算 ──────────────
@@ -328,10 +363,17 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     registerSubscriptionSnapshotInvalidator(this);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_COMPLETED);
     this.subscribe(DOMAIN_EVENTS.EXECUTION_FAILED);
+    // 管理员 kill 终态：与 failed 同为 ExecutionTerminalEventPayload，经 dispatch()
+    // 的 viaRelay 守卫去重（否则多副本双投）。此前只 emit 不订阅，emitKilledEvent
+    // 载荷注释承诺的「FEAT-07 出站派发器可复用」从未兑现。
+    this.subscribe(DOMAIN_EVENTS.EXECUTION_KILLED);
     // FEAT-07 补的发布点：executor.service 三路 OFFLINE 翻转 /
     // app-deployment.service 心跳确认 RUNNING 落库后 emit。总线同刻无发布点
     // 时订阅是纯 no-op，发布点补上即自动生效。
     this.subscribe(DOMAIN_EVENTS.EXECUTOR_OFFLINE);
+    // NETOPT-G P1-6：executor.online 与 offline 同形对称，发布点刻意只在真实
+    // 跃迁 emit（避免 30s 心跳打爆 outbox）；缺此订阅则它是无消费方的死事件。
+    this.subscribe(DOMAIN_EVENTS.EXECUTOR_ONLINE);
     this.subscribe(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED);
   }
 
@@ -500,9 +542,14 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     targets: EventSubscription[],
     eventName: string,
     payload: ReturnType<typeof buildEventPayload>,
-  ): Promise<{ deliveredCount: number; budgetExceeded: number }> {
+  ): Promise<{
+    deliveredCount: number;
+    budgetExceeded: number;
+    deterministicFailureCount: number;
+  }> {
     const outcomes = new Array<boolean>(targets.length).fill(false);
     const settled = new Array<boolean>(targets.length).fill(false);
+    let deterministicFailureCount = 0;
     let cursor = 0;
     let completed = 0;
     let budgetExceeded = 0;
@@ -516,12 +563,13 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
         while (cursor < targets.length) {
           const idx = cursor;
           cursor += 1;
-          const ok = await this.deliverOnceAndRecord(
+          const result = await this.deliverOnceAndRecord(
             targets[idx],
             eventName,
             payload,
           );
-          outcomes[idx] = ok;
+          outcomes[idx] = result.ok;
+          if (result.deterministic) deterministicFailureCount += 1;
           settled[idx] = true;
           completed += 1;
           if (completed === targets.length) resolveAll();
@@ -557,27 +605,31 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     return {
       deliveredCount: outcomes.filter(Boolean).length,
       budgetExceeded,
+      deterministicFailureCount,
     };
   }
 
-  /** 首投一次 + 成功统计。失败上抛（调用方聚合；重试归 outbox 扫描器）。 */
+  /** 首投一次 + 成功统计；失败吞掉交调用方聚合（重试归 outbox 扫描器）。 */
   private async deliverOnceAndRecord(
     sub: EventSubscription,
     eventName: string,
     payload: ReturnType<typeof buildEventPayload>,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; deterministic: boolean }> {
     try {
+      // 只把 deliverOnce 的失败计入投递结果：safeRecordSuccess 内部已 fail-open，
+      // 它的 DB 抖动是 transient 统计问题，不得被误标成确定性投递失败（P1）。
       await this.deliverOnce(sub, eventName, payload);
-      await this.safeRecordSuccess(sub);
-      return true;
     } catch (err: unknown) {
+      const deterministic = isDeterministicDeliveryFailure(err);
       this.logger.warn(
-        `Outbound delivery failed for subscription ${sub.id} (${eventName}): ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `Outbound delivery failed for subscription ${sub.id} (${eventName})${
+          deterministic ? " [deterministic — not retryable]" : ""
+        }: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return false;
+      return { ok: false, deterministic };
     }
+    await this.safeRecordSuccess(sub);
+    return { ok: true, deterministic: false };
   }
 
   /** 单次投递：SSRF 复核（订阅 url 可能被并发 PATCH，出站前再验一次）→ 签名 POST。 */
@@ -701,15 +753,14 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       return { targetCount: 0, deliveredCount: 0, deadLetteredCount: 0 };
     }
     // C5: 与快速路径同款有界并发 + 总预算（补投不再一次性打满下游）。
-    const { deliveredCount } = await this.deliverToTargets(
-      targets,
-      eventName,
-      payload,
-    );
+    const { deliveredCount, deterministicFailureCount } =
+      await this.deliverToTargets(targets, eventName, payload);
     return {
       targetCount: targets.length,
       deliveredCount,
       deadLetteredCount: 0,
+      // 仅确定性失败时附带：保持既有聚合形状稳定（多处 `toEqual` 精确断言）。
+      ...(deterministicFailureCount > 0 ? { deterministicFailureCount } : {}),
     };
   }
 

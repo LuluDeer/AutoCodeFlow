@@ -288,7 +288,7 @@ describe('acf app releases (DEP-01 modern read surface)', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(mockedGet).toHaveBeenCalledWith('/applications/a1/releases', { page: '1', pageSize: '50' });
+    expect(mockedGet).toHaveBeenCalledWith('/applications/a1/releases', { page: 1, pageSize: 50 });
     // cli-table3 mock 的 toString 只回 table(N)，行内容不可见——表格形态断言即可
     expect(logs.join('\n')).toContain('table(1)');
   });
@@ -302,7 +302,7 @@ describe('acf app releases (DEP-01 modern read surface)', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(mockedGet).toHaveBeenCalledWith('/applications/a1/releases', { page: '1', pageSize: '200' });
+    expect(mockedGet).toHaveBeenCalledWith('/applications/a1/releases', { page: 1, pageSize: 200 });
     const line = logs.find((l) => l.startsWith('{'));
     expect(JSON.parse(line as string)).toEqual(data);
   });
@@ -402,8 +402,8 @@ describe('acf app deployments (P2 contract fix)', () => {
     });
     await run(appsCommand(), 'app deployments');
     expect(mockedGet).toHaveBeenCalledWith('/app-deployments', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
     });
   });
 
@@ -412,8 +412,8 @@ describe('acf app deployments (P2 contract fix)', () => {
     await run(appsCommand(), 'app deployments a1');
     expect(mockedGet).toHaveBeenCalledWith('/app-deployments', {
       applicationId: 'a1',
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
     });
   });
 });
@@ -458,8 +458,8 @@ describe('acf task list (P2 contract fix)', () => {
     mockedGet.mockResolvedValueOnce({ list: [], total: 0, page: 1, pageSize: 20 });
     await run(tasksCommand(), 'task list -k foo');
     expect(mockedGet).toHaveBeenCalledWith('/tasks', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       status: undefined,
       name: 'foo',
     });
@@ -469,8 +469,8 @@ describe('acf task list (P2 contract fix)', () => {
     mockedGet.mockResolvedValueOnce({ list: [], total: 0, page: 1, pageSize: 20 });
     await run(tasksCommand(), 'task list --search nightly');
     expect(mockedGet).toHaveBeenCalledWith('/tasks', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       status: undefined,
       name: undefined,
       q: 'nightly',
@@ -481,8 +481,8 @@ describe('acf task list (P2 contract fix)', () => {
     mockedGet.mockResolvedValueOnce({ list: [], total: 0, page: 1, pageSize: 20 });
     await run(tasksCommand(), 'task list -k foo --search bar');
     expect(mockedGet).toHaveBeenCalledWith('/tasks', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       status: undefined,
       name: 'foo',
       q: 'bar',
@@ -630,7 +630,7 @@ describe('acf task executions (N10)', () => {
     mockedGet.mockResolvedValueOnce({ list: [], total: 0 });
     await run(tasksCommand(), 'task executions t1');
     expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', {
-      pageSize: '10',
+      pageSize: 10,
       page: 1,
     });
     const params = mockedGet.mock.calls.at(-1)![1] as Record<string, unknown>;
@@ -1009,8 +1009,8 @@ describe('acf audit list', () => {
       'audit list --action task --username admin --start-time 2026-01-01T00:00:00Z --end-time 2026-02-01T00:00:00Z --user-id 1 --resource task',
     );
     expect(mockedGet).toHaveBeenCalledWith('/audit', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       action: 'task',
       resource: 'task',
       userId: '1',
@@ -1024,8 +1024,8 @@ describe('acf audit list', () => {
     mockedGet.mockResolvedValueOnce({ data: [], total: 0 });
     await run(auditCommand(), 'audit list');
     expect(mockedGet).toHaveBeenCalledWith('/audit', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       action: undefined,
       resource: undefined,
       userId: undefined,
@@ -1296,8 +1296,8 @@ describe('acf sop list', () => {
     });
     await run(sopCommand(), 'sop list --status published --page 2 --page-size 10');
     expect(mockedGet).toHaveBeenCalledWith('/sop', {
-      page: '2',
-      pageSize: '10',
+      page: 2,
+      pageSize: 10,
       status: 'published',
     });
   });
@@ -1306,8 +1306,8 @@ describe('acf sop list', () => {
     mockedGet.mockResolvedValueOnce({ items: [], total: 0 });
     await run(sopCommand(), 'sop list');
     expect(mockedGet).toHaveBeenCalledWith('/sop', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       status: undefined,
     });
   });
@@ -1353,8 +1353,8 @@ describe('acf agent sessions', () => {
     });
     await run(agentCommand(), 'agent sessions --kind incident --status waiting_input');
     expect(mockedGet).toHaveBeenCalledWith('/agent/sessions', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       kind: 'incident',
       status: 'waiting_input',
     });
@@ -1364,8 +1364,8 @@ describe('acf agent sessions', () => {
     mockedGet.mockResolvedValueOnce({ items: [], total: 0 });
     await run(agentCommand(), 'agent sessions');
     expect(mockedGet).toHaveBeenCalledWith('/agent/sessions', {
-      page: '1',
-      pageSize: '20',
+      page: 1,
+      pageSize: 20,
       kind: undefined,
       status: undefined,
     });
@@ -1559,10 +1559,10 @@ describe('acf mutex（互斥组命令组）', () => {
     expect(mockedPost).not.toHaveBeenCalled();
   });
 
-  it('create：--max-concurrent 超出 1..100 被拒（与后端 @Min/@Max 同界）', async () => {
+  it.each(['101', '2.5', '2abc'])('create：--max-concurrent 非法值 %s 被拒（与后端 @Min/@Max 同界）', async (bad) => {
     const { program, parseErrorExitCode } = await import('../index.js');
     const err = await program
-      .parseAsync(['node', 'acf', 'mutex', 'create', '--name', 'x', '--max-concurrent', '101'], {
+      .parseAsync(['node', 'acf', 'mutex', 'create', '--name', 'x', '--max-concurrent', bad], {
         from: 'node',
       })
       .then(() => null)

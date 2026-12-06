@@ -95,20 +95,20 @@ acf config show                                    # 打印配置文件路径
 |---|---|---|
 | list_task_versions | taskId | 配置版本历史（GET /tasks/:id/versions） |
 | rollback_task_version | taskId, versionId | 版本回滚（POST …/rollback） |
-| compare_task_versions | taskId, v1, v2 | 版本字段级 diff |
+| compare_task_versions | taskId, versionId1, versionId2 | 版本字段级 diff（GET /tasks/:taskId/versions/:versionId1/compare/:versionId2；三个参数均必填） |
 
 ### Task 域 — registerTaskExecutionTools（8 个）
 
 | 工具 | 参数概要 | 语义（→ REST 端点） |
 |---|---|---|
-| list_executions | taskId?, status?, 分页 | 执行列表（GET /tasks/executions/all） |
-| get_execution | executionId | 执行详情+日志+AI 分析（GET /tasks/executions/:execId） |
+| list_executions | taskId?, status?, page?, pageSize? | 执行列表（GET /tasks/executions/all） |
+| get_execution | executionId | 执行详情 + AI 分析（若有）；日志已剥离（logsStripped），用 get_execution_logs 分页（GET /tasks/executions/:execId） |
 | analyze_execution | taskId, executionId | AI 根因分析（POST …/analyze） |
 | get_execution_stats | taskId | 成功率/均时长/近 20 次（GET /tasks/:id/stats） |
 | suggest_schedule | taskId | AI 建议 cron（POST /tasks/:id/suggest-schedule） |
-| get_execution_logs | executionId, fromLine?, limit? | 日志行分页（GET /tasks/executions/:execId/logs） |
+| get_execution_logs | executionId, fromLine?, limit?, level? | 日志行分页（GET /tasks/executions/:execId/logs；level 可选 ERROR/WARN/INFO/DEBUG，设置后 fromLine 变为过滤后序号） |
 | kill_execution | taskId, executionId | 强杀运行中执行（POST …/kill；需 taskId 因路由是 task 作用域） |
-| retry_execution | executionId | 经手动触发路径**新建**一次执行（无原生 retry 端点，非续跑） |
+| retry_execution | taskId, executionId, params? | 经手动触发路径**新建**一次执行（无原生 retry 端点，非续跑；taskId 与 executionId 均必填） |
 
 ### Task 域 — registerTaskOperationTools（4 个）
 
@@ -148,7 +148,7 @@ acf config show                                    # 打印配置文件路径
 
 | 工具 | 参数概要 | 语义 |
 |---|---|---|
-| list_deployments | appId?, 分页 | 部署列表 |
+| list_deployments | applicationId?, page?, pageSize? | 部署列表（GET /app-deployments；applicationId 可选过滤） |
 | deploy_application | applicationId, executorId?, runMode?, env?, startCommand? | 部署；executorId 空=自动选最低负载在线执行器；开启审批的应用返回 `pending_approval` |
 | deploy_app | appName（按名解析）… | 同上，按名称部署（GET /applications 解析 id） |
 

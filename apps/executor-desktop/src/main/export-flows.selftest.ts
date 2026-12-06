@@ -585,7 +585,7 @@ function main(): void {
     assert.ok(logBlock.includes('logExportTooLarge('), 'SYNC: history:export-log 必须做大文件拦截');
     // 保存收尾链必须被 config:save 与 config:import 共用（两处各写一遍必然漂移）
     const saveBlock = handlerBlock('config:save');
-    assert.ok(saveBlock.includes('finalizeConfigSave('), 'SYNC: config:save 必须走共享的 finalizeConfigSave');
+    assert.ok(saveBlock.includes('handleConfigSave(') && /async function handleConfigSave[\s\S]*?finalizeConfigSave\(/.test(ipc), 'SYNC: config:save 必须经 handleConfigSave 并走共享的 finalizeConfigSave');
     assert.ok(importBlock.includes('finalizeConfigSave('), 'SYNC: config:import 必须走共享的 finalizeConfigSave');
     assert.ok(
       /async function finalizeConfigSave\(/.test(ipc),

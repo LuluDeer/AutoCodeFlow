@@ -31,6 +31,7 @@ import { z } from "zod";
 import {
   JSON_CONTENT,
   JSON_ERROR,
+  RFC_UUID_ID,
   UUID_PATH_ID,
   deploymentEnvWithinLimits,
   textWithin,
@@ -86,9 +87,7 @@ export function registerDeploymentDeployTools(
       // 非 id 原样发给后端，而后端在 executor 不存在时**静默改投**最低负载的
       // 另一台（app-deployment.service.ts:1339-1358 只 warn 一句）——代码被装到
       // 用户没想到的机器上，响应里只有一个陌生 id，很容易被当成"正常自动选择"。
-      executorId: z
-        .string()
-        .uuid()
+      executorId: RFC_UUID_ID
         .optional()
         .describe(
           "Target executor ID (uuid). Omit to auto-select the lowest-load online executor. If the id no longer exists the backend re-selects another executor — the response then carries executorReassigned=true.",
@@ -197,9 +196,7 @@ export function registerDeploymentDeployTools(
       // 非 id 原样发给后端，而后端在 executor 不存在时**静默改投**最低负载的
       // 另一台（app-deployment.service.ts:1339-1358 只 warn 一句）——代码被装到
       // 用户没想到的机器上，响应里只有一个陌生 id，很容易被当成"正常自动选择"。
-      executorId: z
-        .string()
-        .uuid()
+      executorId: RFC_UUID_ID
         .optional()
         .describe(
           "Target executor ID (uuid). Omit to auto-select the lowest-load online executor. If the id no longer exists the backend re-selects another executor — the response then carries executorReassigned=true.",
@@ -228,7 +225,9 @@ export function registerDeploymentDeployTools(
       const app = rows.find((a) => a?.name === appName);
       if (!app?.id) {
         return JSON_ERROR({
-          error: `Application "${appName}" not found`,
+          error:
+            `Application "${appName}" not found — appName must exactly match a registered application name; ` +
+            "list the exact names with list_applications and retry",
           available: rows.map((a) => a?.name).filter(Boolean),
         });
       }

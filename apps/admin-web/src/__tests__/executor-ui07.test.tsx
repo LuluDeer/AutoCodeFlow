@@ -22,7 +22,7 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-libra
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ExecutorListPage from '../pages/ExecutorListPage';
-import { runBatch } from '../components/executor/BatchActionBar';
+import BatchActionBar, { runBatch } from '../components/executor/BatchActionBar';
 import ViewToggle, { readViewMode, writeViewMode } from '../components/executor/ViewToggle';
 import { groupBuckets } from '../components/executor/GroupFilterBar';
 import { executorStatsToMap, mergeStreamOverlay } from '../hooks/useExecutorLive';
@@ -294,6 +294,53 @@ describe('UI-07 ③ runBatch 逐台结果聚合', () => {
     const failed = summary.outcomes.find((o) => !o.ok)!;
     expect(failed.executor.id).toBe('b');
     expect(failed.error).toContain('网络错误');
+  });
+});
+
+// A11Y-ASYNC-03：批量条在途是用户主动触发的异步编排。反证三件事：
+// ① 状态变化 ⇒ role=status 区域文字更新；② 同态重渲染不重播（不刷屏）；
+// ③ 结束清空。按钮 aria-busy 与可见 loading 同源。
+// 置于 Modal 驱动用例之前：antd 静态 confirm holder 的离场动画会跨用例残留。
+describe('UI-07 ③ 批量操作条读屏播报', () => {
+  it('在途播报「加载中」+ aria-busy；同态不刷屏；结束清空', async () => {
+    let settle: () => void = () => {};
+    mockedExecutors.reloadConfig.mockImplementation(
+      () => new Promise((resolve) => { settle = () => resolve(undefined); }),
+    );
+    const selected = [makeExecutor({ id: 'ex-1', appName: 'alpha', status: 'online' })];
+    const { rerender } = render(
+      <BatchActionBar selected={selected} isAdmin onDone={vi.fn()} />,
+    );
+
+    const live = screen.getByTestId('executor-batch-announcement');
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    expect(live.textContent).toBe('');
+
+    fireEvent.click(findBtn(document.body, '批量配置热更新')!);
+    await screen.findAllByText(/批量配置热更新（1 台在线）/);
+    await act(async () => {
+      fireEvent.click(findBtn(document.body, '确认推送')!);
+    });
+    await waitFor(() => expect(live.textContent).toContain('加载中'));
+    expect(findBtn(document.body, '批量配置热更新')!.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelectorAll('[data-testid="executor-batch-announcement"]').length).toBe(1);
+    const announcedNode = live.firstChild;
+
+    // 同态重渲染：文字节点原样保留 ⇒ 读屏不会重复播报。
+    rerender(
+      <BatchActionBar
+        selected={[makeExecutor({ id: 'ex-1', appName: 'alpha', status: 'online' })]}
+        isAdmin
+        onDone={vi.fn()}
+      />,
+    );
+    expect(live.firstChild).toBe(announcedNode);
+    expect(live.textContent).toContain('加载中');
+
+    await act(async () => { settle(); });
+    await waitFor(() => expect(live.textContent).toBe(''));
+    expect(findBtn(document.body, '批量配置热更新')!.getAttribute('aria-busy')).toBe('false');
   });
 });
 

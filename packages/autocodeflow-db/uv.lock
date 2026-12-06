@@ -8,7 +8,7 @@ resolution-markers = [
 
 [[package]]
 name = "autocodeflow-db"
-version = "0.3.1"
+version = "0.3.3"
 source = { editable = "." }
 dependencies = [
     { name = "psycopg2-binary" },

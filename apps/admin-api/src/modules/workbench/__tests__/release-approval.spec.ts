@@ -218,6 +218,29 @@ describe("ReleaseApprovalService · requestRelease（建单）", () => {
     expect(approvals.repo.save).toHaveBeenCalledTimes(2);
   });
 
+  it("并发两次申请（首次无缓存）：只建一个 sop_review 会话、只产一个 approvalKey", async () => {
+    const approvals = makeApprovals();
+    const sessions = makeSessions();
+    const svc = new ReleaseApprovalService(
+      approvals.port,
+      sessions.port,
+      makeSops().port,
+      makePolicy(),
+    );
+
+    // 两个请求同时进入 requestRelease：进程内缓存与 findReviewSession 在两者
+    // 都读到「无」时，check-then-create 的窗口会让它们各建一个会话。
+    const [a, b] = await Promise.all([
+      svc.requestRelease(REQUEST),
+      svc.requestRelease(REQUEST),
+    ]);
+
+    expect(a.sessionId).toBe(b.sessionId);
+    expect(a.approvalKey).toBe(b.approvalKey);
+    expect(sessions.port.create).toHaveBeenCalledTimes(1);
+    expect(approvals.rows).toHaveLength(1);
+  });
+
   it("端口缺席：requestRelease 抛错，不建单", async () => {
     const svc = new ReleaseApprovalService(null, null, null, null);
     await expect(svc.requestRelease(REQUEST)).rejects.toThrow(/端口未装配/);

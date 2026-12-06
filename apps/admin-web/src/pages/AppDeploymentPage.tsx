@@ -13,10 +13,18 @@ import { Table,
   Form,
   Input,
   theme } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import RolloutModal, { InstallExecutorButton } from './app-deployments/RolloutModal';
 import RejectDeploymentModal from './app-deployments/RejectDeploymentModal';
+// MOBILE-CARD-01：≤768px 部署列表改卡片视图（桌面 Table 的 scroll.x=795 在 390 下
+// 只能看见三列的一小截）。卡片复用本页 columns 的 render，动作逻辑不分叉。
+import AppDeploymentsMobileList from './app-deployments/AppDeploymentsMobileList';
 // task-42：页头运行数只统计当前页——徽标显式标注「本页」，分母用服务端 total。
 import DeploymentCountBadge from './app-deployments/DeploymentCountBadge';
+// A11Y：部署状态迁移的礼貌播报（纯 diff + 薄 hook 外提，避免本页体量棘轮）。
+import { useDeploymentAnnouncement } from './app-deployment/deploymentAnnouncement';
+// A11Y：视觉隐藏播报区取全仓唯一实现（components/a11y/SrAnnouncement）。
+import { SrAnnouncement } from '../components/a11y/SrAnnouncement';
 import { message } from '../utils/toast';
 import {
   RocketOutlined, StopOutlined, ReloadOutlined, PlusOutlined,
@@ -29,6 +37,7 @@ import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import DeployModeFields from '../components/DeployModeFields';
 import { executorsApi, ExecutorPickerItem, Executor } from '../api/executors';
 import { useExecutorNames } from '../hooks/useExecutorNames';
+import { useIsMobile } from '../hooks/useIsMobile';
 // §8.3 工单 10：行 id 是阶段 3 的稳定身份（同址多行时「名字+地址」不再唯一）。
 import { shortExecutorRowId } from '../utils/executorRowId';
 import { isStopNotDelivered } from '../utils/backend-contracts';
@@ -137,10 +146,12 @@ export default function AppDeploymentPage({
   appEntrypoint?: string;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const { token } = theme.useToken(); // F-15：分隔线/浅填充走 antd token（暗色自适应）
   const statusConfig = STATUS_CONFIG(t);
   const approvalConfig = APPROVAL_CONFIG(t);
   const [deployments, setDeployments] = useState<AppDeployment[]>([]);
+  const statusAnnouncement = useDeploymentAnnouncement(deployments, t);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   // 执行器选择器数据源（GET /executors/picker 轻读面，6 列）：部署下拉候选、
@@ -151,10 +162,17 @@ export default function AppDeploymentPage({
   const [pickerExecutors, setPickerExecutors] = useState<ExecutorPickerItem[]>([]); // {id,appName,address} 子集后，本页**不再拉 list() 全列**——首屏双请求归一。
   // picker 超限状态（truncated=true 时非 null）——下拉内必须渲染显式告警。
   const [pickerTruncated, setPickerTruncated] = useState<{ total: number; limit: number } | null>(null);
+  // 执行器 picker 是下拉/名字解析的辅助读面：它失败只让候选空态，主列表照常渲染。
+  const [pickerError, setPickerError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null); // UI-16：列表加载失败的错误态（页内呈现 + 重试入口，替代纯 toast）
   const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  // FORM-IDEM-01：confirmLoading={deploying} 只在 `await deployForm.validateFields()`
+  // 之后才置位；校验在途那一帧按钮尚无 loading，快速连点会各自走到
+  // deploymentsApi.deploy/apply（与 TaskFormPage UIUX-F-43 同款缺口）。同步 ref
+  // 锁在入口判定——React state 异步批处理挡不住同一帧内的连点。
+  const deploySubmitLockRef = useRef(false);
   const [upgradingAll, setUpgradingAll] = useState(false);
   const [rolloutModalOpen, setRolloutModalOpen] = useState(false); // P1-9：全部升级的灰度策略选择（Popconfirm 装不下 Radio，改 Modal）
   const [rolloutStrategy, setRolloutStrategy] = useState<'full' | 'canary'>('full');
@@ -174,7 +192,6 @@ export default function AppDeploymentPage({
   const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
   const [applyMode, setApplyMode] = useState(false);
   const [applyDone, setApplyDone] = useState(false);
-
   // 用户报障（中台「执行器」列只有 IP:端口）：执行器可读名解析。
   // **复用 fetchAll 已拉的 pickerExecutors**（不传参即自拉——这里必须传，
   // 否则同一页面会重复请求 /executors，破坏 F-34 的「首屏拉一次、轮询拍不重拉」
@@ -214,19 +231,25 @@ export default function AppDeploymentPage({
     const seq = ++fetchSeq.current;
     const loadSeq = ++loadingSeq.current;
     setLoading(true);
+    setPickerError(null);
+    let pickerFailed: unknown = null;
     try {
-      // 执行器侧只走 picker() 轻读面：部署下拉候选、占用判断与 useExecutorNames
-      // 的部署行可读名解析都吃这份 6 列数据（list() 全列已不再请求）。
+      // 执行器 picker 只服务下拉候选/名字解析：单点失败降级为空候选，
+      // 主列表（本页核心数据）必须照常渲染，绝不被这一路连带打成整页错误。
       const [deps, picker] = await Promise.all([
         deploymentsApi.list(applicationId, page),
-        executorsApi.picker(),
+        Promise.resolve(executorsApi.picker()).catch((error: unknown) => {
+          pickerFailed = error;
+          return { items: [], total: 0, truncated: false, limit: 0 } as Awaited<ReturnType<typeof executorsApi.picker>>;
+        }),
       ]);
       if (seq !== fetchSeq.current) return; // 已有更新的请求/卸载，丢弃过期响应
       setDeployments(deps.items ?? deps.data ?? []);
       setTotal(deps.total);
       setPickerExecutors(picker.items);
       setPickerTruncated(picker.truncated ? { total: picker.total, limit: picker.limit } : null);
-      // UI-16：加载成功后清除上一次的页内错误态
+      // UI-16：主列表加载成功即清错；picker 的失败留在独立错误位呈现。
+      setPickerError(pickerFailed);
       setLoadError(null);
     } catch (err: unknown) {
       if (seq !== fetchSeq.current) return;
@@ -292,6 +315,8 @@ export default function AppDeploymentPage({
   }, [deployments, fetchDeployments]);
 
   const handleDeploy = async () => {
+    if (deploySubmitLockRef.current) return;
+    deploySubmitLockRef.current = true;
     try {
       const values = await deployForm.validateFields();
       setDeploying(true);
@@ -310,12 +335,15 @@ export default function AppDeploymentPage({
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.deployFail'));
     } finally {
+      deploySubmitLockRef.current = false;
       setDeploying(false);
     }
   };
 
   // Round5 DF：申请部署到他人设备——后端强制冻结为待审批行，不 push。
   const handleApply = async () => {
+    if (deploySubmitLockRef.current) return;
+    deploySubmitLockRef.current = true;
     try {
       const values = await deployForm.validateFields();
       const executorId: string | undefined = values.executorId || values.executorIdManual || undefined;
@@ -336,6 +364,7 @@ export default function AppDeploymentPage({
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.applyFail'));
     } finally {
+      deploySubmitLockRef.current = false;
       setDeploying(false);
     }
   };
@@ -550,7 +579,7 @@ export default function AppDeploymentPage({
     setDeployModalOpen(true);
   };
 
-  const columns = [
+  const columns: ColumnsType<AppDeployment> = [
     {
       title: t('appDeploy.col.executor'),
       key: 'executor',
@@ -600,6 +629,7 @@ export default function AppDeploymentPage({
     },
     {
       title: t('appDeploy.col.status'),
+      key: 'status',
       dataIndex: 'status',
       width: 120,
       render: (s: string, r: AppDeployment) => {
@@ -675,7 +705,9 @@ export default function AppDeploymentPage({
     },
     {
       title: t('appDeploy.col.actions'),
+      key: 'actions',
       width: 245,
+      fixed: 'right' as const,
       render: (_: unknown, r: AppDeployment) => {
         // DEP-04: 待审批行——出口只有审批三动作（后端对 upgrade/stop 返回 409）
         if (r.approvalStatus === 'pending_approval') {
@@ -695,7 +727,7 @@ export default function AppDeploymentPage({
                   size="small"
                   type="primary"
                   icon={<CheckOutlined />}
-                  loading={actingId === r.id}
+                  loading={actingId === r.id} aria-busy={actingId === r.id}
                   disabled={approvalDisabled}
                   onClick={() => handleApprove(r.id)}
                 >
@@ -719,7 +751,7 @@ export default function AppDeploymentPage({
                   onConfirm={() => handleCancel(r.id)}
                   okText={t('appDeploy.action.cancel')}
                 >
-                  <Button size="small" icon={<UndoOutlined />} loading={actingId === r.id}>
+                  <Button size="small" icon={<UndoOutlined />} loading={actingId === r.id} aria-busy={actingId === r.id}>
                     {t('appDeploy.action.withdraw')}
                   </Button>
                 </Popconfirm>
@@ -804,7 +836,7 @@ export default function AppDeploymentPage({
   ];
 
   return (
-    <div>
+    <div><SrAnnouncement testId="app-deploy-status-announcement">{statusAnnouncement}</SrAnnouncement>
       {/* UI-09 第三轮：标题行 + 操作行允许换行（flexWrap + gap）——375px 下
           「部署实例/计数徽标」与「刷新/升级所有/新建部署」放不下一行，窄屏
           操作行折到标题下方（对齐 PageHeader 的 flexWrap 惯例），桌面端不受影响。 */}
@@ -813,7 +845,9 @@ export default function AppDeploymentPage({
           <Text strong>{t('appDeploy.title')}</Text>
           {total > 0 && <DeploymentCountBadge running={deployments.filter((d) => d.status === 'running').length} total={total} />}
         </Space>
-        <Space>
+        {/* MOBILE-CARD-01：390 下「刷新/升级所有/新建部署/申请」四个按钮一行放不下——
+            内层 Space 自身也要 wrap，否则父行换行后按钮仍会在 Space 内部溢出被裁切。 */}
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={fetchAll}>{t('appDeploy.action.refresh')}</Button>
           {/* R2 §4.4：入口放宽为「存在可覆盖或可 opt-in 的行」——stopped-only 的
               应用也能从弹窗勾选「包含已停止」走升级；全在途/无部署行仍隐藏。 */}
@@ -846,7 +880,8 @@ export default function AppDeploymentPage({
         </Space>
       </div>
 
-      {onlineExecutors.length === 0 && (
+      {/* picker 读失败时「无可用执行器」是谎言（机器可能有，只是没拉到）——让位给下方错误态 */}
+      {onlineExecutors.length === 0 && !pickerError && (
         <Alert
           type="warning"
           title={t('appDeploy.alert.noExecutorTitle')}
@@ -866,6 +901,14 @@ export default function AppDeploymentPage({
               ? t('appDeploy.alert.pendingApprovalAdmin', { count: pendingApprovalCount })
               : t('appDeploy.alert.pendingApprovalOwner')
           }
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+
+      {pickerError ? (
+        <StateError
+          error={pickerError}
+          onRetry={() => void fetchAll()}
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -901,6 +944,16 @@ export default function AppDeploymentPage({
             </Button>
           </Tooltip>
         </Empty>
+      ) : isMobile ? (
+        <AppDeploymentsMobileList
+          rows={deployments}
+          columns={columns}
+          loading={loading}
+          page={page}
+          pageSize={20}
+          total={total}
+          onPageChange={(p) => setPage(p)}
+        />
       ) : (
         <Table
           rowKey="id"

@@ -17,6 +17,24 @@ import {
 } from "../../../common/utils/safe-http.util";
 import { ChannelConfigStore } from "../channel-config.store";
 import { redactUrlForLog } from "./log-safe-url.util";
+// P3: 成功日志的 title 用户可控，进单行日志前净化控制字符。
+import { sanitizeLogText } from "../../../common/utils/execution-summary.util";
+
+/**
+ * P2: 飞书 text 消息的纯文本转义。
+ *
+ * 飞书 text 消息支持 `<at user_id="all">所有人</at>` mention 语法（官方
+ * 「文本消息的 @ 用法」）；告警 title/content 里若原样出现该标签，会被飞书
+ * 解释成 @所有人/指定人，构成通知注入。出站前把尖括号转成 HTML 实体，
+ * 标签即作为可见文本展示。控制字符剔除保留 \t \n \r（排版语义），其余
+ * C0/DEL 一律删除——避免不可见字符污染群消息。
+ */
+function escapeFeishuText(input: string): string {
+  return input
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+}
 
 /**
  * NF-05: 飞书（Lark）自定义机器人渠道（open.feishu.cn 自定义机器人 webhook）。
@@ -126,7 +144,10 @@ export class FeishuChannel extends BaseChannel {
           {
             ...(signed ?? {}),
             msg_type: "text",
-            content: { text: `${p.title}\n${p.content}` },
+            // P2: 只转义飞书 text 分支——<at> mention 标签在此会被解释。
+            content: {
+              text: `${escapeFeishuText(p.title)}\n${escapeFeishuText(p.content)}`,
+            },
           },
           // R3: maxRedirects=0 — refuse 3xx so the validated first hop
           // is the only hop applied.
@@ -137,7 +158,7 @@ export class FeishuChannel extends BaseChannel {
           },
         );
       });
-      this.logger.log(`[Feishu] sent: ${p.title}`);
+      this.logger.log(`[Feishu] sent: ${sanitizeLogText(p.title)}`);
       return "sent";
     } catch (error) {
       // R150-A1（轴2）：括号里是失败原因分类（http_4xx/http_5xx/3xx/timeout/

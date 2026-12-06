@@ -7,7 +7,8 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { get, post, put, patch, del, ANALYZE_TIMEOUT_MS } from '../client.js';
-import { emitError, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
+import { intOption, pageOption } from '../args.js';
+import { emitError, emitErrorJson, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
 
 interface Task {
   id: string;
@@ -130,27 +131,6 @@ export function readStdin(stream: NodeJS.ReadableStream = process.stdin): Promis
   });
 }
 
-/**
- * R192-A1：数值旗标的**严格**解析器。
- *
- * 旧实现用 `parseInt(v, 10) || 默认值`（--tail/--from-line）与裸字符串直传
- * （--limit）：写错单位/打错字（`--tail 5o`、`--from-line 1O0`）会被静默吞成
- * 默认值或 NaN，请求照发、用户拿到**另一页日志**却以为是自己要的那页。与本文件
- * `trigger --wait-timeout` 的既有纪律一致：非法值在 commander 层报用法错误
- * （退出码 2），请求不发出。
- */
-function intOption(flag: string, min: number, max?: number): (v: string) => number {
-  return (v: string): number => {
-    const raw = String(v).trim();
-    const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
-      const range = max === undefined ? `>= ${min}` : `between ${min} and ${max}`;
-      throw new InvalidArgumentError(`${flag} must be an integer ${range} (got "${v}")`);
-    }
-    return n;
-  };
-}
-
 export function tasksCommand(): Command {
   const cmd = new Command('task').description('Manage tasks');
 
@@ -160,8 +140,8 @@ export function tasksCommand(): Command {
     .option('-s, --status <status>', 'Filter by status (active|paused)')
     .option('-k, --keyword <keyword>', 'Search by NAME only (sent as the `name` query param; backward-compatible channel)')
     .option('--search <keyword>', 'Search across name AND description (sent as the `q` query param — what the console search box sends; combined with --keyword both must match)')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Items per page', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Items per page', pageOption('--page-size'), 20)
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     .action(async (opts) => {
       const spinner = ora('Fetching tasks…').start();
@@ -310,7 +290,7 @@ export function tasksCommand(): Command {
   // acf task executions <id>
   cmd.command('executions <id>')
     .description('List recent executions for a task')
-    .option('-n, --limit <n>', 'Number of results', '10')
+    .option('-n, --limit <n>', 'Number of results (1-100)', intOption('--limit', 1, 100), 10)
     // --json 补面（本轮 UX 统一）：对齐 task list 的 ECO-02 CI 消费面
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     // correctness #3：广播扇出目标集合（`broadcastTargetIds`）已从**列表投影**
@@ -326,7 +306,7 @@ export function tasksCommand(): Command {
       '--show-broadcast',
       'Show the broadcast fan-out target count (broadcast:N) — costs one detail request per broadcast row',
     )
-    .action(async (id, opts: { limit?: string; json?: boolean; showBroadcast?: boolean }) => {
+    .action(async (id, opts: { limit?: number; json?: boolean; showBroadcast?: boolean }) => {
       const spinner = ora('Fetching executions…').start();
       try {
         // 后端 PaginationDto 只认 page/pageSize——不发送 `limit`，
@@ -1283,19 +1263,29 @@ async function pollExecution(
   // `acf task trigger <id> --wait && …` 对任何超过等待上限的真实长任务假绿。
   // 与上方失败终态的 CLI-EXIT-01 语义对齐：置 exitCode=1，并明示执行仍在
   // 运行、如何继续观察（exec tail）或放宽等待上限（--wait-timeout）。
-  spinner.fail(`Timed out waiting for execution after ${waitTimeoutSeconds}s`);
   if (opts.json) {
     // --json 下超时也只留 stderr：stdout 要么是干净的最终 JSON，要么什么都没有
-    // （此处确实没有终态可输出——超时意味着没有终态）。
-    process.stderr.write(
-      chalk.red(
-        `The execution is still running — no terminal status within ${waitTimeoutSeconds}s. ` +
-          `Follow it later with 'acf exec tail ${execId}' or raise --wait-timeout.\n`,
+    // （此处确实没有终态可输出——超时意味着没有终态）。且 stderr 必须是**单行
+    // JSON 错误**（与 emitError 同 schema：ok/scope/message/exitCode/errorCode），
+    // 不能是这行此前的人类可读文案——脚本 `2> err.json` 要能直接 parse。
+    // spinner 先 stop（不是 fail）：fail 会写 "✖ Timed out…" 人读行，混进
+    // 只有一行 JSON 的机读错误面（emitError 的 json 分支同一处理）。
+    spinner.stop();
+    emitErrorJson(
+      'Waiting for execution timed out',
+      Object.assign(
+        new Error(
+          `The execution is still running — no terminal status within ${waitTimeoutSeconds}s. ` +
+            `Follow it later with 'acf exec tail ${execId}' or raise --wait-timeout.`,
+        ),
+        { errorCode: 'CLI_EXECUTION_WAIT_TIMEOUT' },
       ),
+      { exitCode: 1 },
     );
     process.exitCode = 1;
     return;
   }
+  spinner.fail(`Timed out waiting for execution after ${waitTimeoutSeconds}s`);
   console.error(
     chalk.red(
       `The execution is still running — no terminal status within ${waitTimeoutSeconds}s. ` +

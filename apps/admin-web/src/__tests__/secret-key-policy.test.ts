@@ -11,6 +11,7 @@ import {
   findInvalidSecretKeys,
   SECRET_KEY_NAME_RE,
   RESERVED_SECRET_NAMES,
+  UNSAFE_OBJECT_KEYS,
   SECRET_KEY_PROBLEM_T_KEYS,
 } from '../utils/secretKeyPolicy';
 
@@ -37,6 +38,41 @@ describe('describeSecretKeyProblemKind（与后端 describeSecretKeyProblem 同�
     expect(describeSecretKeyProblemKind('TASK_ID')).toBe('reserved');
   });
 
+  it('对象原型语义键名（大小写不敏感，镜像后端 UNSAFE_OBJECT_KEYS）→ unsafeObjectKey', () => {
+    // 与 admin-api / executor-node / executor-python / mcp 同一组语料；
+    // admin-api/node/python 由 secret-key-map.parity.spec.ts 钉住，mcp 由
+    // packages/mcp-server/src/__tests__/secret-key-map.test.ts 钉住。
+    for (const key of [
+      '__proto__',
+      'constructor',
+      'prototype',
+      '__PROTO__',
+      'Constructor',
+      'Prototype',
+    ]) {
+      expect(describeSecretKeyProblemKind(key), key).toBe('unsafeObjectKey');
+    }
+  });
+
+  it('原型语义是精确集合而非子串：constructor_id / my_prototype 等相似名仍合法', () => {
+    for (const key of [
+      'constructor_id',
+      'my_prototype',
+      'prototype_id',
+      '__proto',
+      'CONSTRUCTOR_ID',
+      'PrototypeFactory',
+    ]) {
+      expect(describeSecretKeyProblemKind(key), key).toBeNull();
+    }
+  });
+
+  it('原型语义判定序在保留名之后、AUTOFLOW_/PYTHON 前缀之前（与后端一致）', () => {
+    // 三个键均通过形状与保留名检查，命中独立集合后才被归为 unsafeObjectKey
+    expect(UNSAFE_OBJECT_KEYS.size).toBe(3);
+    expect(describeSecretKeyProblemKind('__proto__')).toBe('unsafeObjectKey');
+  });
+
   it('AUTOFLOW_ 前缀 → autoflowPrefix（params 命名空间）', () => {
     expect(describeSecretKeyProblemKind('AUTOFLOW_TOKEN')).toBe('autoflowPrefix');
     expect(describeSecretKeyProblemKind('autoflow_x')).toBe('autoflowPrefix');
@@ -60,10 +96,17 @@ describe('describeSecretKeyProblemKind（与后端 describeSecretKeyProblem 同�
     expect(SECRET_KEY_NAME_RE.source).toBe('^[A-Za-z_][A-Za-z0-9_]*$');
   });
 
-  it('四类问题都映射到已登记的 i18n 键（双语词条存在性由 lint:i18n 守卫）', () => {
+  it('五类问题都映射到已登记的 i18n 键（双语词条存在性由 lint:i18n 守卫）', () => {
+    expect(Object.keys(SECRET_KEY_PROBLEM_T_KEYS).sort()).toEqual(
+      ['autoflowPrefix', 'invalidName', 'pythonPrefix', 'reserved', 'unsafeObjectKey'].sort(),
+    );
     for (const key of Object.values(SECRET_KEY_PROBLEM_T_KEYS)) {
       expect(key.startsWith('secretsEditor.keyError.')).toBe(true);
     }
+    // 本轮禁止改 locales：原型语义类别复用既有 reserved 词条（文案结论同为「不能作为凭据键」）
+    expect(SECRET_KEY_PROBLEM_T_KEYS.unsafeObjectKey).toBe(
+      SECRET_KEY_PROBLEM_T_KEYS.reserved,
+    );
   });
 });
 
@@ -95,6 +138,19 @@ describe('findInvalidSecretKeys（提交载荷闸门，与后端同键集合口�
       'reserved',
       'autoflowPrefix',
       'pythonPrefix',
+    ]);
+  });
+
+  it('原型语义键名在载荷闸门同样拦下（JSON.parse 才产生自有 __proto__ 键）', () => {
+    // 对象字面量 `{ __proto__: "x" }` 设置的是原型而不是自有键，必须用 JSON.parse
+    // 构造真实攻击面；这也对齐后端 Object.keys(value) 的扫描口径。
+    const payload = JSON.parse(
+      '{"__proto__":"a","constructor":"b","prototype":"c","constructor_id":"ok","my_prototype":"ok2"}',
+    ) as Record<string, unknown>;
+    expect(findInvalidSecretKeys(payload)).toEqual([
+      { key: '__proto__', problem: 'unsafeObjectKey' },
+      { key: 'constructor', problem: 'unsafeObjectKey' },
+      { key: 'prototype', problem: 'unsafeObjectKey' },
     ]);
   });
 });

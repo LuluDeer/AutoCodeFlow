@@ -149,6 +149,31 @@ describe('ReinitApprovalButton 点击路径', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it('⑤b 反证：client 拦截器真实 reject 形态（.response 已剥、挂 __status）也走 403 专用提示', async () => {
+    const onDone = vi.fn();
+    // api/client.ts 的响应拦截器 reject 的是 `err.response?.data || err`——
+    // 原始 error 的 .response 已剥掉，并在该对象上挂数字型 `__status`。
+    // ⑤ 只覆盖了「直接传 axios 原始 error」的形态；这里补真实路径的反证：
+    // 若 isForbidden 只读 response.status / response.data.statusCode，
+    // 本用例会退化成 getErrMsg 透传 'Forbidden resource'（正是组件注释要挡的框架样板串）。
+    mockedAudit.requestReleaseRetry.mockRejectedValue({
+      statusCode: 403,
+      message: 'Forbidden resource',
+      error: 'Forbidden',
+      __status: 403,
+      __toastedByClient: true,
+    });
+    renderButton(onDone);
+    await clickConfirmed();
+    await waitFor(() => expect(mockedMessage.error).toHaveBeenCalledTimes(1));
+    expect(mockedMessage.error).toHaveBeenCalledWith(expect.stringContaining('无权限'));
+    expect(mockedMessage.error).not.toHaveBeenCalledWith(
+      expect.stringContaining('Forbidden resource'),
+    );
+    expect(mockedMessage.success).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('⑥ loading 中按钮禁用，重复点击不再发第二个请求', async () => {
     let resolve!: (value: unknown) => void;
     mockedAudit.requestReleaseRetry.mockImplementation(

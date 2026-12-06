@@ -236,6 +236,50 @@ function isRealSecret(value: unknown): boolean {
 }
 
 /**
+ * P2-5：收集诊断报告的 `knownSecrets`——**解密后**的 executor token 与每个
+ * local provider 的 apiKey。
+ *
+ * 旧实现只把 `cfg.executorToken`（通常是 `enc:ss:` 密文）交给 scrub：日志里
+ * 出现的明文 token 与 provider apiKey 完全匹配不到，子串级脱敏形同虚设。
+ * 这里用调用方注入的 decrypt（生产侧 = token-crypto.decryptToken）把每个值
+ * 解成明文；解密失败（抛错 / 返回空 / 仍是掩码）一律跳过、绝不抛——诊断是
+ * 排障最后手段，不能因为一把解不开的密钥让整份报告失败。
+ *
+ * 返回值只作为 `buildDiagnosticReport` 的输入，报告与日志里绝不出现明文
+ * （由 buildDiagnosticReport 的三层脱敏兜底；selftest 对二者做反证）。
+ */
+export function collectDiagnosticKnownSecrets(
+  cfg: object,
+  decrypt: (value: string) => string,
+): string[] {
+  const source = cfg as Record<string, unknown>;
+  const secrets = new Set<string>();
+  const add = (raw: unknown): void => {
+    // constant-time-exempt: 与公开的导出掩码哨兵（'******'）做等值判断，比较对象不是凭据本身，无时序侧信道语义
+    if (typeof raw !== 'string' || raw.trim() === '' || raw === EXPORT_TOKEN_MASK) return;
+    let plain: string;
+    try {
+      plain = decrypt(raw);
+    } catch {
+      return; // 解密失败 = 跳过该条，绝不把异常抛给诊断链路
+    }
+    if (typeof plain === 'string' && plain !== '' && plain !== EXPORT_TOKEN_MASK) {
+      secrets.add(plain);
+    }
+  };
+  add(source.executorToken);
+  const providers = source.localAgentProviders;
+  if (Array.isArray(providers)) {
+    for (const provider of providers) {
+      if (provider && typeof provider === 'object') {
+        add((provider as Record<string, unknown>).apiKeyEnc);
+      }
+    }
+  }
+  return [...secrets];
+}
+
+/**
  * 对任意字符串做**子串级**凭据抹除：把已知的凭据真值（若有）从文本里替换掉。
  *
  * 为什么需要：日志行与错误消息是自由文本，token 完全可能被某条 `Bearer xxx`

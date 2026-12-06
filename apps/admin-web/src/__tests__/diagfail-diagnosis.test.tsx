@@ -170,6 +170,34 @@ describe('FAILDIAG-01 页首失败诊断', () => {
     });
   });
 
+  /**
+   * CLIP-BF 反证：writeText 存在但被拒（权限/焦点/旧内核半实现）时必须降级
+   * execCommand。旧实现只在 `navigator.clipboard` 缺失时走 legacyCopy，reject
+   * 时直接报「复制失败」——本用例会因 execCommand 未被调用且反馈为失败而红。
+   */
+  it('writeText 被拒时降级 execCommand 并给出成功反馈（反证）', async () => {
+    writeText.mockRejectedValueOnce(new Error('NotAllowedError'));
+    const execCommand = vi.fn<(commandId: string) => boolean>().mockReturnValue(true);
+    const original = document.execCommand;
+    (document as unknown as { execCommand: unknown }).execCommand = execCommand;
+    try {
+      renderPage();
+      const card = await screen.findByTestId('failure-diagnosis-card');
+      await act(async () => {
+        fireEvent.click(within(card).getByTestId('diagfail-copy'));
+      });
+
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+      await vi.waitFor(() => {
+        expect(within(card).getByTestId('diagfail-copy-feedback').textContent)
+          .toBe(diagfailZh['diagfail.copied']);
+      });
+    } finally {
+      (document as unknown as { execCommand: unknown }).execCommand = original;
+    }
+  });
+
   it('未知 token 保留完整错误码，原因文案不被吞', async () => {
     const token = 'some_new_reason_token';
     vi.mocked(tasksApi.execution).mockResolvedValue({

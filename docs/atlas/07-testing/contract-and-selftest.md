@@ -1,5 +1,5 @@
 # 契约测试与自测脚本
-> 所属: docs/atlas/07-testing · 最后核对: 2026-11-07 · 对应代码: packages/contract-fixtures/、scripts/*selftest*（40 个）、docs/VERIFY-MATRIX.md、docs/archive/plans/windows-testing-plan.md
+> 所属: docs/atlas/07-testing · 最后核对: 2026-12-05 · 对应代码: packages/contract-fixtures/、scripts/*selftest*（45 个）、docs/VERIFY-MATRIX.md、docs/archive/plans/windows-testing-plan.md
 
 ## 契约测试：contract-fixtures 的四个消费测试
 
@@ -29,20 +29,24 @@
 - 新增客户端包 → 消费同一份 `contract.json`，不要另造样例（见 [testing-conventions](testing-conventions.md)）。
 - 仅改某端内部实现、向量全绿 → 不动 fixture。
 
-## scripts/ 下 *selftest* 清单（40 个，`ls scripts/*selftest* | wc -l` 核实）
+## scripts/ 下 *selftest* 清单（45 个，`ls scripts/*selftest* | wc -l` 核实）
 
-> **2026-11-07 实跑**口径：`ls scripts/*selftest* | wc -l` = **40**（上一版写「27 个」是 **2026-10-30** 的快照）。
-> 组成：**37 个自测脚本** ＋ **2 个守卫本体**（`check-desktop-selftests-wired.mjs` / `check-race-selftests-wired.mjs`
+> **2026-12-05 实跑**口径：`ls scripts/*selftest* | wc -l` = **45**（上一版写「40 个」是 **2026-11-07** 的快照，再上一版「27 个」是 **2026-10-30**；本轮新增 5 个 glob 成员）。
+> 组成（逐一对应，合计 45）：**41 个自测脚本** ＋ **3 个守卫本体**
+> （`check-desktop-selftests-wired.mjs` / `check-race-selftests-wired.mjs` / `check-selftests-wired.mjs`
 > ——名字含 `selftests` 才落进这个 glob）＋ **1 个非脚本**（`race-selftests-parent-exempt.json`，父脚本豁免表）。
-> 下面两张表按「门禁级 / 工具自检」列 15 个；其余 12 个见本节末尾「其余工具自检（12 个）」。
+> 41 + 3 + 1 = 45。
+> 下面两张表按「门禁级 / 工具自检」列 **18 个** glob 成员（另 `check-migrations.mjs --selftest` 靠标志触发、文件名不含 selftest，不是 glob 成员，不计入 45）；其余 **12 个**见本节末尾「其余工具自检（12 个）」；剩下 **15 个**（3 守卫本体 + 1 json + 11 个 R11–R18 真机回归）见下方提示。18 + 12 + 15 = 45。
 >
-> ⚠️ **这张清单本身不完整**：另有 **12 个 glob 成员未列进下面三张表**（`check-brand-drift.selftest.mjs`、
-> `check-race-selftests-wired.mjs`、`deploy-rollback.selftest.sh`、`executor-protocol-layer-race-selftest.mjs`、
-> `executor-register-race-selftest.mjs`、`executor-token-cross-instance-selftest.mjs`、
-> `executor-token-idempotency-selftest.mjs`、`health-snapshot.selftest.mjs`、`heartbeat-dispatch-race-selftest.mjs`、
-> `run-heartbeat-race-selftest.mjs`、`run-pg-race-selftests.mjs`、`verify-smoke-selftest.sh`）——
-> 它们多数是 R11–R18 新增的**真机并发/幂等**回归（需要 docker + 真 PG，分钟级）。
-> 其中 `executor-protocol-layer-race` **有 npm script（`test:executor-protocol-layer-race`）但没进任何链** ⇒ **「存在但永不执行」**（这正是 `check-race-selftests-wired` 守的那类腐烂）；`heartbeat-dispatch-race` **在 `test:guards:selftests` 链内**，但**整个 `test:guards:selftests` 本身不进 `test:guards:chain`**（`check-race-selftests-wired.mjs` 的输出已明写「父脚本接线：test:guards:selftests 未进链，**显式豁免**：含 heartbeat-dispatch-race 恒红项（R18-B 活缺陷，20/20 轮违反 oversell）；修复属 apps/** 写域」）；`health-snapshot.selftest.mjs` / `verify-smoke-selftest.sh` 连 npm script 都没有。
+> ⚠️ **下面三张表之外还有 15 个 glob 成员**（逐类列全，不再遗漏）：
+> - **3 个守卫本体**：`check-desktop-selftests-wired.mjs`（`npm run check:desktop-selftests-wired`）、`check-race-selftests-wired.mjs`（`npm run check:race-selftests-wired`）、`check-selftests-wired.mjs`（`npm run check:selftests-wired`，R251「`.selftest.` 命名即接线契约」）。
+> - **1 个非脚本**：`race-selftests-parent-exempt.json`（父脚本豁免表）。
+> - **11 个未入表自测**（多数是 R11–R18 新增的**真机并发/幂等**回归，需 docker + 真 PG，分钟级）：`check-brand-drift.selftest.mjs`、
+>   `deploy-rollback.selftest.sh`、`executor-protocol-layer-race-selftest.mjs`、`executor-register-race-selftest.mjs`、
+>   `executor-token-cross-instance-selftest.mjs`、`executor-token-idempotency-selftest.mjs`、`health-snapshot.selftest.mjs`、
+>   `heartbeat-dispatch-race-selftest.mjs`、`run-heartbeat-race-selftest.mjs`、`run-pg-race-selftests.mjs`、
+>   `verify-smoke-selftest.sh`。
+>   其中 `executor-protocol-layer-race` **有 npm script（`test:executor-protocol-layer-race`）但没进任何链** ⇒ **「存在但永不执行」**（这正是 `check-race-selftests-wired` 守的那类腐烂）；`heartbeat-dispatch-race` **在 `test:guards:selftests` 链内**，但**整个 `test:guards:selftests` 本身不进 `test:guards:chain`**（`check-race-selftests-wired.mjs` 的输出已明写「父脚本接线：test:guards:selftests 未进链，**显式豁免**：含 heartbeat-dispatch-race 恒红项（R18-B 活缺陷，20/20 轮违反 oversell）；修复属 apps/** 写域」）；`health-snapshot.selftest.mjs` / `verify-smoke-selftest.sh` 连 npm script 都没有。
 
 ### 独立真机/契约门禁（跑真实进程或真实配置）
 
@@ -61,13 +65,17 @@
 
 | 脚本 | 一句话 | 运行命令 |
 |---|---|---|
-| `check-migrations.mjs --selftest` | check-migrations.mjs 判据自检（临时目录构造迁移/注册表矩阵） | `node scripts/check-migrations.mjs --selftest`（CI `check-migrations` job 内先跑自检再跑判据） |
+| `check-migrations.mjs --selftest` | check-migrations.mjs 判据自检（临时目录构造迁移/注册表矩阵；**靠 `--selftest` 标志触发、文件名不含 selftest，不是 `scripts/*selftest*` glob 成员，不计入 45**） | `node scripts/check-migrations.mjs --selftest`（CI `check-migrations` job 内先跑自检再跑判据） |
 | `audit-verify.selftest.mjs` | audit-verify.mjs 纯函数自检（零 DB），CI 私服审计链的判据侧 | `node scripts/audit-verify.selftest.mjs` |
 | `chaos-drill.selftest.sh` | chaos-drill.sh 纯函数自检 + `bash -n` 语法检查（QA-06 混沌演练的判据侧） | `bash scripts/chaos-drill.selftest.sh` |
 | `demo-seed.selftest.mjs` | demo-seed.mjs 纯函数自检 | `npm run demo:seed:selftest` |
 | `demo-failure-seed.selftest.mjs` | demo-failure-seed.mjs 纯函数自检 | `npm run demo:failure:seed:selftest` |
 | `load-test.selftest.mjs` | 压测工具判据自检（百分位/终态重复判定/429 退避/错误分类/envelope/参数边界） | `node scripts/load-test.selftest.mjs` |
 | `micro-benchmark.selftest.mjs` | 微基准脚本自检 | `npm run bench:micro:selftest` |
+| `check-live-probes-intact.selftest.mjs` | `check-live-probes-intact.mjs` 的真子进程 CLI 黑盒自检（只 spawn 真 CLI 断言退出码，补进程内 `--selftest` 漏掉的 main 退出码分支） | `npm run check:live-probes-intact`（或 `node scripts/check-live-probes-intact.selftest.mjs`） |
+| `demo-headless-agent.selftest.mjs` | `demo:headless-agent` 的 workDir 清理契约自检（零依赖静态文本锚点，删清理即转红；R251 新接线） | `npm run check:demo-headless-agent-selftest` |
+| `dev-supervisor.selftest.sh` | `make dev` 监工的多服务并行 / 整组回收 / 信号转发 15 条断言（防 bash 3.2 `wait -n` 回归） | `npm run test:dev-supervisor` |
+| `verify-e2e-migration-readiness.selftest.sh` | E2E 迁移就绪守卫的「有牙」自检（假 pg stub + 可控迁移数，4 例断言退出码/文本，不连真库） | `npm run check:e2e-migration-readiness` |
 
 ### 其余工具自检（12 个，补齐上面的清单；命令已对根 `package.json` / ci.yml 核实）
 

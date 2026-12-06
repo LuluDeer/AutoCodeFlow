@@ -147,6 +147,7 @@ export default function SopPanel({
                     className="acfc-input"
                     value={input.executorId}
                     placeholder={t('acfConsole.sop.executorIdPlaceholder')}
+                    aria-label={t('acfConsole.sop.executorId')}
                     data-testid={`acfc-sop-executor-id-${item.id}`}
                     data-prefilled={input.executorId ? 'true' : undefined}
                     onChange={(e) => onAssignInputChange(item.id, 'executorId', e.target.value)}
