@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 171 轮 · 软删除版本隔离 + 403 判定）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 软删除读路径隔离审计 | `audit-soft-delete-isolation`：全仓（排除 node_modules）仅 `task.entity.ts` 一个 `@DeleteDateColumn` 实体、12 条读路径；11 条隔离正确（Repository 默认过滤 deletedAt + `status: Not(DELETED)` 兜中间态、唯一 withDeleted 是有意主键占位）。**1 真实缺陷** —— `getVersions`/`compareVersions` 可读已软删任务的配置快照（详情/导出已挡、版本端点漏挡）→ 入口加 `findByIdRaw` 可见性守卫（346 passed，2 反证） | task.service.ts + spec |
+| 错误码前端消费审计 | `audit-errorcode-consumption`：抽查 6 码，440 catalog ↔ 440 zh ↔ 440 en 双向差集 0；**1 真实缺陷** —— `ReinitApprovalButton.isForbidden` 只读 axios `err.response.status`，但 client 拦截器 reject `err.response.data`+顶层 `__status` ⇒ 403 分支恒 false、用户看框架样板串 `Forbidden resource`（与此前 isNotFoundError P1-3 同型）→ 补顶层 __status/statusCode/errorCode 判定（11 passed 反证） | ReinitApprovalButton.tsx + spec |
+| Webhook 签名审计 | `audit-webhook-signature`：抽查 14 签名点全安全、零改动 —— 出站 dispatcher + 4 入站 webhook + executor callback/OIDC/媒体直链/执行器鉴权等均 timingSafeEqual + 长度短路、±5min 时间窗 + replayGuard、轮换期候选密钥数组；全仓 `<凭据> === <凭据>` 0 处（仅 checker/test） | 无（61 passed，check:constant-time 绿） |
+
+**集成（lead 亲自处理）**
+- size 重签 2 文件（task.service.spec 7597→7618、task.service 3095→3097，软删守卫必要成本）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,960 passed / 1 skipped**；软删 346 + 403 11 passed；19×2 烟测 exit 0；size/STC/constant-time/lint:web/lint:api/typecheck:specs 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 软删残留：`getExecutionStats`/`getExecution` 按 taskId 读执行行未显式校验任务可见性（返回执行记录非任务对象，是否补守卫需裁决）。
+- 403 残留：429 拦截器显式不重试、上层未实现退避（既有设计）；`errorCode==='FORBIDDEN'` 无 catalog 码（死分支无害）。
+- 签名残留（均非缺陷）：IM webhook 无 nonce（无持久副作用）、Redis replayGuard fail-open（可用性取舍）、webhook 密钥无双接受窗口（保守选择）。
+- 本地 `develop` 领先 `origin/develop` **312 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 169 轮 · 幂等 P3 落地 + P1/P2 可行性裁决）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

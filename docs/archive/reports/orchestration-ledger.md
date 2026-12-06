@@ -1796,6 +1796,16 @@
 - **验证终态**：guard 146/146；124 passed；烟测 exit 0。
 - 本轮未收口（进 Round 189）：P1 API Key/订阅、P2 AI-SOP 需产品契约决策；本地 develop 未 push。
 
+### Round 191 — 2026-12-06（软删除版本隔离 + 403 判定）
+
+- 输入：3 个并行 agent（软删除隔离 / 错误码消费 / webhook 签名）。
+  - `audit-soft-delete-isolation`：12 读路径，getVersions/compareVersions 可读已软删任务快照 → findByIdRaw 守卫（346 passed）。
+  - `audit-errorcode-consumption`：6 码抽查，ReinitApprovalButton isForbidden 读错 axios 路径恒 false → 补 __status（11 passed 反证）。
+  - `audit-webhook-signature`：14 签名点全安全零改动（61 passed，constant-time 绿）。
+- 集成：size 重签 task.service.spec/task.service。
+- **验证终态**：guard 146/146；admin-web 504 files/3960 passed；烟测 exit 0。
+- 本轮未收口（进 Round 191）：执行端点任务可见性；429 退避；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
