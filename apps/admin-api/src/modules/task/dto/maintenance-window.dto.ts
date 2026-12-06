@@ -36,7 +36,10 @@ export class MaintenanceWindowDto {
   @IsCron5Field()
   end: string;
 
-  @ApiPropertyOptional({ description: "窗口用途说明（展示/日志用）", maxLength: 200 })
+  @ApiPropertyOptional({
+    description: "窗口用途说明（展示/日志用）",
+    maxLength: 200,
+  })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
