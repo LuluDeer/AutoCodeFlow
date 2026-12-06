@@ -10536,6 +10536,7 @@
         "properties": {
           "description": {
             "description": "窗口用途说明（展示/日志用）",
+            "maxLength": 200,
             "type": "string",
             "x-i18n-en": "Window purpose note (for display/logging)"
           },

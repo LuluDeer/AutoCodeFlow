@@ -178,6 +178,13 @@ export async function parseSopMediaApiError(err: unknown): Promise<SopMediaApiEr
   }
 }
 
+/**
+ * 弹窗被拦截时的哨兵：故意不带 `message` / `errorCode`，让调用方既有的
+ * `showApiError(err, t('sops.mediaViewFailed'))` 走 `getErrMsg` 的 fallback
+ * 分支显示本地化文案（无需新增 locale key，也不改调用方）。
+ */
+const MEDIA_POPUP_BLOCKED = Object.freeze({ popupBlocked: true });
+
 export const sopsApi = {
   list: async (params?: { status?: string; page?: number; pageSize?: number }): Promise<PageEnvelope<Sop>> => {
     const body: unknown = await client.get('/sop', { params });
@@ -374,7 +381,17 @@ export const sopsApi = {
       throw err;
     }
     const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener');
+    // 不传 'noopener' 特性串：MDN 明确 noopener 会让 window.open **恒返回 null**，
+    // 那样就无法区分「打开成功」与「被弹窗拦截」。改为拿到 WindowProxy 后手动
+    // 断开 opener，隔离语义不变，同时可检测拦截。
+    const opened = window.open(url, '_blank');
+    if (!opened) {
+      // 弹窗被拦截：这个 URL 没有任何消费者，立即释放（旧实现要等 60s 定时器），
+      // 并把哨兵交给调用方既有的 showApiError 兜底提示，避免用户点了没反应。
+      URL.revokeObjectURL(url);
+      throw MEDIA_POPUP_BLOCKED;
+    }
+    opened.opener = null;
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
 };

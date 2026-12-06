@@ -107,3 +107,83 @@ describe('MEDIA-ERR-01 — blob 错误体解析', () => {
     await expect(sopsApi.viewMedia('m-1')).rejects.toBe(htmlBlob);
   });
 });
+
+/**
+ * BLOB-LIFECYCLE 反证：viewMedia 的 objectURL 生命周期。
+ *
+ * 旧实现 `window.open(url, '_blank', 'noopener')` + `setTimeout(revoke, 60_000)`
+ * 有两个可证伪的缺陷：
+ *   ① noopener 让 window.open **恒返回 null**（MDN），弹窗被拦截时既无法检测、
+ *      也不会立即释放 URL，用户点了没反应还要等 60s 才回收；
+ *   ② 没有把失败交给调用方既有 showApiError 的本地化兜底。
+ * 修复后应：拦截即同步 revoke + reject 哨兵（getErrMsg 回落既有 locale key）；
+ * 打开成功则保留隔离（opener=null）并在 60s 后释放。
+ *
+ * 反证基线：恢复 window.open 的 noopener 特性串或删掉 `if (!opened)` 分支 ⇒
+ * 下面两例必红。
+ */
+describe('viewMedia — 弹窗拦截兜底与 blob URL 释放', () => {
+  const FALLBACK = '查看媒体失败（测试兜底文案）';
+  const ORIGINAL_CREATE = URL.createObjectURL;
+  const ORIGINAL_REVOKE = URL.revokeObjectURL;
+  const ORIGINAL_OPEN = window.open;
+
+  let revokeSpy: ReturnType<typeof vi.fn>;
+  let openSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(client.get).mockReset();
+    revokeSpy = vi.fn();
+    openSpy = vi.fn();
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => 'blob:mock-media');
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = revokeSpy;
+    window.open = openSpy as unknown as typeof window.open;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    // 恢复浏览器/jsdom 原生 API，避免污染同文件其它用例。
+    (URL as unknown as Record<string, unknown>).createObjectURL = ORIGINAL_CREATE;
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = ORIGINAL_REVOKE;
+    window.open = ORIGINAL_OPEN;
+  });
+
+  it('【弹窗拦截】立即 revoke objectURL、不挂 60s 定时器，并抛可本地化兜底的哨兵', async () => {
+    openSpy.mockReturnValue(null);
+    vi.mocked(client.get).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
+
+    let caught: unknown;
+    try {
+      await sopsApi.viewMedia('m-blocked');
+    } catch (err: unknown) {
+      caught = err;
+    }
+
+    // ① 拦截被识别：不传 noopener 特性串（MDN：noopener 恒返回 null，无法检测）。
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith('blob:mock-media', '_blank');
+    // ② 立即释放，且没有挂 60s 定时器（快进 61s 仍只有这一次）。
+    expect(revokeSpy).toHaveBeenCalledExactlyOnceWith('blob:mock-media');
+    vi.advanceTimersByTime(61_000);
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    // ③ 哨兵无 message/errorCode ⇒ showApiError(err, fallback) 走 getErrMsg 的
+    //    fallback 分支（页面两个调用方都传了 t('sops.mediaViewFailed')）。
+    expect(caught).toMatchObject({ popupBlocked: true });
+    expect(getErrMsg(caught, FALLBACK)).toBe(FALLBACK);
+  });
+
+  it('【打开成功】断开 opener 保留隔离，60s 后释放 blob URL', async () => {
+    const fakeWin = { opener: window } as unknown as Window;
+    openSpy.mockReturnValue(fakeWin);
+    vi.mocked(client.get).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
+
+    await expect(sopsApi.viewMedia('m-ok')).resolves.toBeUndefined();
+
+    // 不再依赖 noopener 特性串，手动置空 opener 达到同等隔离。
+    expect(fakeWin.opener).toBeNull();
+    // 60s 内不提前 revoke（慢加载媒体不会中途失效），到点才释放。
+    expect(revokeSpy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(revokeSpy).toHaveBeenCalledExactlyOnceWith('blob:mock-media');
+  });
+});
