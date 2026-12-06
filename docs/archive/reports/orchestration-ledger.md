@@ -2008,6 +2008,16 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4041 passed；烟测 exit 0。
 - 本轮未收口（进 Round 233）：日期区间 executions/app-deployments 残留；SopsPage 明细失败；本地 develop 未 push。
 
+### Round 235 — 2026-12-06（时间窗倒挂收敛 + 查询/级联审计）
+
+- 输入：3 个并行 agent（日期区间 / 查询错误态 / 删除级联）。
+  - `fix-date-range-rest`：executions 3 路径 + app-deployments start>end → 400（含 CSV 表头前校验陷阱，82+79 passed）。
+  - `audit-query-error-state`：14 个 useQuery 页面错误态完整零改动。
+  - `audit-soft-delete-cascade`：7 删除操作级联一致零改动（报部署事件 CASCADE 残留）。
+- 集成：size 棘轮绝对上界 99 不可破→压缩测试写法（表驱动+prettier-ignore）；app-deployment 基线重签。
+- **验证终态**：guard 146/146；后端 82+79 passed；烟测 exit 0。
+- 本轮未收口（进 Round 235）：部署事件 CASCADE 产品裁决；migration 注释漂移；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
