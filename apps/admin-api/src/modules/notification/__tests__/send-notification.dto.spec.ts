@@ -1,5 +1,9 @@
 import { BadRequestException, ValidationPipe } from "@nestjs/common";
-import { SendNotificationDto, SendTestDto } from "../dto/send-notification.dto";
+import {
+  SendNotificationDto,
+  SendTestDto,
+  NOTIFICATION_CHANNELS_MAX_SIZE,
+} from "../dto/send-notification.dto";
 import { AlertChannel } from "../notification.service";
 
 /**
@@ -143,5 +147,64 @@ describe("通知 content/taskName/webhookUrl/taskId C0/Cf 写面校验", () => {
         validateTest({ ...testBase, content: v }),
       ).resolves.toBeTruthy();
     }
+  });
+});
+
+/**
+ * ARRAY-LIMIT 反证：两个 channels[] 此前只有 @IsArray + @IsIn(each)，元素数
+ * 无上限。admin-web NotificationSettingsPage 的多选来自 GET /notification/channels，
+ * 最多就是 6 个已注册渠道；超出枚举长度的元素必是冗余/异常输入（service 的
+ * `channels.includes(...)` 扇出也对它们无操作）。超限 → 400，经全局
+ * HttpExceptionFilter 映射为可读的 VALIDATION_FAILED + detail 点名 channels。
+ */
+describe("通知 channels[] 数组上限（写面 DoS 反证）", () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+  const validateSend = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: SendNotificationDto,
+    }) as Promise<SendNotificationDto>;
+  const validateTest = (value: object) =>
+    pipe.transform(value, {
+      type: "body",
+      metatype: SendTestDto,
+    }) as Promise<SendTestDto>;
+
+  const allChannels = Object.values(AlertChannel);
+
+  it("上限 = 已注册渠道数 = 6（email/dingtalk/wecom/slack/webhook/feishu，前后端口径一致）", () => {
+    expect(NOTIFICATION_CHANNELS_MAX_SIZE).toBe(6);
+    expect(allChannels).toHaveLength(6);
+  });
+
+  it("SendNotificationDto.channels 超限 → 400，detail 点名 channels", async () => {
+    const channels = Array.from(
+      { length: NOTIFICATION_CHANNELS_MAX_SIZE + 1 },
+      () => AlertChannel.EMAIL,
+    );
+    const err = await validateSend({ content: "c", channels }).catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(
+      JSON.stringify((err as BadRequestException).getResponse()),
+    ).toContain("channels");
+  });
+
+  it("SendTestDto.channels 超限 → 400", async () => {
+    const channels = Array.from(
+      { length: NOTIFICATION_CHANNELS_MAX_SIZE + 1 },
+      () => AlertChannel.EMAIL,
+    );
+    await expect(
+      validateTest({ channels, title: "t", content: "c" }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("恰好全选所有渠道不被误伤（两个 DTO 都通过）", async () => {
+    await expect(
+      validateSend({ content: "c", channels: allChannels }),
+    ).resolves.toBeTruthy();
+    await expect(
+      validateTest({ channels: allChannels, title: "t", content: "c" }),
+    ).resolves.toBeTruthy();
   });
 });
