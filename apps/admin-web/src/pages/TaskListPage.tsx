@@ -29,7 +29,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tasksApi, Task, type BatchItemResult } from '../api/tasks';
 import { useTasksList, invalidateTaskData, usePauseTask, useResumeTask } from '../api/queries';
 import { showApiError } from '../utils/error';
-import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -203,10 +203,8 @@ export default function TaskListPage() {
   // 保存筛选视图（快照当前筛选 / 分页口径；会话内激活态不持久化）
   const taskViews = useSavedViews<TaskListViewFilters>('autoflow-tasklist-views:v1', isTaskListViewFilters);
 
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
+  // page 与 pageSize 同口径：深链、URL→state、视图回填、请求边界都过唯一闸门。
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
 
   // 搜索防抖：输入框即时回显 search，列表查询跟随 debounced 值，避免每击键发请求
@@ -298,9 +296,9 @@ export default function TaskListPage() {
       lastStatus: undefined,
     },
     {
-      page: (v) => { setPage(v); resetCursorStack(stablePaging); },
-      // P2-3：URL→state 方向也必须钳制——parseUrlState 只校验正整数，会把 999 回写进
-      // state 并触发第二次请求；此处 clamp 后非法深链在请求层不可能出现。
+      // P2-3：URL→state 方向也必须钳制——parseUrlState 只校验正整数，不挡上界；
+      // page/pageSize 都在这里过闸门，越界深链不会回写进 state 再触发第二次请求。
+      page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
       pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
       status: (v) => { setStatusFilter(v); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
@@ -313,7 +311,7 @@ export default function TaskListPage() {
   const { backendProjectId } = useProjectFilter();
 
   const { data, isLoading: loading, error, refetch } = useTasksList({
-    page,
+    page: parsePage(page), // 请求边界兜底：任何 state 写入路径都发不出 page>10000
     // P2-3：请求边界再兜一层——无论 state 从哪条路径被写入，GET /tasks 只可能收到
     // 1..100 的 pageSize，杜绝把后端英文校验错误暴露到页面错误态。
     pageSize: parsePageSize(pageSize),
@@ -696,7 +694,7 @@ export default function TaskListPage() {
     setStatusFilter(f.status);
     setTriggerFilter(f.trigger);
     setLastStatusFilter(f.lastStatus);
-    setPage(f.page);
+    setPage(parsePage(f.page));
     setPageSize(parsePageSize(f.pageSize));
     resetCursorStack(stablePaging);
     taskViews.activate(view.id);

@@ -27,7 +27,7 @@ import { useExecutionsList, invalidateExecutionData, sseFallbackRefetchInterval 
 import { SSE_STATUS_KEYS } from '../api/sse-client';
 import { useExecutionsStream } from '../hooks/useExecutionsStream';
 import { showApiError } from '../utils/error';
-import { DEFAULT_PAGE_SIZE, parsePageSize } from '../utils/pageSize';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -240,10 +240,8 @@ export default function ExecutionsPage() {
   // ② 刷新/分享页面后筛选与页码全部丢失。
   // P2-2：运行时 / 触发方式 / 时间范围起止也纳入 URL 同步（ISO 串），整组筛选可深链分享。
   const [searchParams] = useSearchParams();
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
+  // page 与 pageSize 同口径：深链、URL→state、视图回填、请求边界都过唯一闸门。
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
   const [statuses, setStatuses] = useState<string[]>(() => parseStatusFilter(searchParams.get('status') ?? undefined));
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
@@ -391,8 +389,8 @@ export default function ExecutionsPage() {
         setRuntimeFilter,
         setTriggerTypeFilter,
         setTimeRange,
-        setPage,
-        // 保存视图可能来自旧版本/被篡改的 localStorage：同样过 pageSize 闸门
+        setPage: (v) => setPage(parsePage(v)),
+        // 保存视图可能来自旧版本/被篡改的 localStorage：page/pageSize 都过闸门
         setPageSize: (v) => setPageSize(parsePageSize(v)),
       },
       view.filters,
@@ -462,9 +460,9 @@ export default function ExecutionsPage() {
     },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
     {
-      page: (v) => { setPage(v); resetCursorStack(stablePaging); },
-      // 外部深链可能带 ?pageSize=999（parseUrlState 只挡非正整数，不挡上限），
-      // 这里是 URL→state 的唯一入口，必须再钳制一次，否则首帧的归一化会被覆盖。
+      // 外部深链可能带 ?page=99999 / ?pageSize=999（parseUrlState 只挡非正整数，不挡
+      // 上界），这里是 URL→state 的唯一入口，必须再钳一次，否则首帧归一化会被覆盖。
+      page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
       pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
       status: (v) => { setStatuses(parseStatusFilter(v)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
@@ -492,7 +490,7 @@ export default function ExecutionsPage() {
   //     refetchInterval 在下一渲染周期重估（Dashboard 同款接线，无需额外状态）。
   const { data, isLoading: loading, error, refetch } = useExecutionsList(
     {
-      page,
+      page: parsePage(page), // 请求边界兜底：任何 state 写入路径都发不出 page>10000
       pageSize,
       status: formatStatusFilter(statuses),
       taskName: debouncedSearch || undefined,

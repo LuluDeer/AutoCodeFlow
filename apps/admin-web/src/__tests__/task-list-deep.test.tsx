@@ -631,3 +631,27 @@ describe('TaskListPage pageSize 深链钳制（P2-3 真栈审计）', () => {
     expect(screen.getByText('巡检任务')).toBeTruthy();
   });
 });
+
+describe('TaskListPage page 深链上限（后端 @Max(10000)）', () => {
+  const pageOfCalls = () =>
+    mockedTasks.list.mock.calls.map(
+      (call) => (call[0] as { page?: number } | undefined)?.page,
+    );
+
+  it('?page=99999 → 所有 GET /tasks 请求的 page 都 ≤10000，首帧即 10000', async () => {
+    renderPage('/tasks?page=99999');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    // 等 URL→state effect 与可能的二次请求落定：旧代码会原样发 99999。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pageOfCalls().length).toBeGreaterThan(0);
+    expect(pageOfCalls()[0]).toBe(10000);
+    expect(pageOfCalls().every((p) => (p ?? 1) <= 10000)).toBe(true);
+  });
+
+  it('?page=abc → 回落 1，不回归合法深链', async () => {
+    renderPage('/tasks?page=abc');
+    await screen.findAllByText(/备份\s*任务|巡检任务/);
+    expect(pageOfCalls().every((p) => (p ?? 1) === 1)).toBe(true);
+  });
+});

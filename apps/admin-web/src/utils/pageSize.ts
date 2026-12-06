@@ -1,5 +1,5 @@
 /**
- * 列表页 pageSize 解析的唯一事实源。
+ * 列表页分页参数（pageSize / page）解析的唯一事实源。
  *
  * 后端契约（`apps/admin-api/src/common/dto/pagination.dto.ts` 的 `PageQueryDto`）：
  * `pageSize` 必须是整数，`@Min(1)`、`@Max(100)`，默认 20。前端所有 pageSize
@@ -48,4 +48,37 @@ export function parsePageSize(
     : DEFAULT_PAGE_SIZE;
   const parsed = Number(raw);
   return isValidPageSize(parsed) ? parsed : safeFallback;
+}
+
+/** 后端 `PageQueryDto` 的 `@Max(10000)`：页码超过即非法请求（400）。 */
+export const MAX_PAGE_NUMBER = 10000;
+
+/** 页码解析选项；`max` 自身非法时回落 `MAX_PAGE_NUMBER`。 */
+export interface ParsePageOptions {
+  max?: number;
+}
+
+/**
+ * 页码（page）解析的唯一事实源——与 `parsePageSize` 同一份「URL/视图/请求」
+ * 口径，收敛各页曾各写一套 `Number.isInteger(p) && p > 0` 的无上限漂移。
+ *
+ * 后端 `PageQueryDto.page` 是 `@IsInt()`、`@Min(1)`、`@Max(10000)`：深链
+ * `?page=99999` 原样进请求必吃 400。与 pageSize 的差别在越界语义——
+ * page 是**有序位置**，越界有明确对应（末页），故钳到 `max` 而不是回落 1；
+ * 非法输入（非整数 / 缺省 / 0 / 负数 / 小数 / Infinity / NaN）才回落 1。
+ *
+ * · 合法整数（≥1）→ 原样返回，超过 `max` → 钳到 `max`；
+ * · 其余（`undefined` / `null` / `''` / `'abc'` / 0 / 负数 / 小数 /
+ *   `Infinity` / `NaN`）→ 1；
+ * · `max` 非法（<1 / 非整数 / NaN）→ 用 `MAX_PAGE_NUMBER`，避免把坏上界
+ *   继续传进请求。
+ */
+export function parsePage(
+  raw: unknown,
+  { max = MAX_PAGE_NUMBER }: ParsePageOptions = {},
+): number {
+  const safeMax = Number.isInteger(max) && max >= 1 ? max : MAX_PAGE_NUMBER;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) return 1;
+  return Math.min(parsed, safeMax);
 }

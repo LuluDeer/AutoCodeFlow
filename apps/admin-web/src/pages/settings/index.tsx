@@ -1,5 +1,5 @@
 /** ALLOW: 系统设置聚合所有管理域（AI/API Keys/安全/价格/遥测/Agent 触发器），拆分属独立重构任务。 */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card,
   Input,
   Button,
@@ -264,6 +264,11 @@ function EditModal({ record, onClose, onSaved }: EditModalProps) {
   const [form] = Form.useForm();
   const isNew = !record;
   const { t } = useTranslation();
+  // FORM-IDEM-03（audit-form-idempotency 残留）：confirmLoading={isPending} 要到
+  // await validateFields() 之后才置位；校验在途窗口 OK 按钮仍可点，快速双击会
+  // 各发一次 upsert。同步 ref 锁在入口判定（React state 批处理挡不住同一帧连点），
+  // finally 释放；与 TaskFormPage 的 submitLockRef 同款纪律。
+  const submitLockRef = useRef(false);
 
   const { mutateAsync: save, isPending } = useMutation({
     mutationFn: configApi.upsert,
@@ -279,23 +284,29 @@ function EditModal({ record, onClose, onSaved }: EditModalProps) {
   });
 
   const handleOk = async () => {
-    // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
-    // 裸 await 会让它变成**浮空 rejection**。与同文件 AI 配置段（:655）
-    // 及全仓既有写法一致：校验错误静默返回。
-    let vals: UpsertConfigPayload;
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      vals = await form.validateFields();
-    } catch (err) {
-      if (isFormValidationError(err)) return;
-      throw err;
-    }
-    // R92：save 是 mutateAsync ⇒ reject 时 promifse 浮空（Modal 的 footer onOk 同步调用、
-    // 不消费返回值）。失败反馈由 onError（showApiError）负责；Modal 保持打开由
-    // 受控 open + 只在 onSuccess 里 onSaved() 保证，故此处消费 rejection 即可。
-    try {
-      await save(vals);
-    } catch {
-      /* onError 已提示；此处仅消费 rejection */
+      // 表单校验的 reject 不是请求错误（带 errorFields，antd 已自行标红）——
+      // 裸 await 会让它变成**浮空 rejection**。与同文件 AI 配置段（:655）
+      // 及全仓既有写法一致：校验错误静默返回。
+      let vals: UpsertConfigPayload;
+      try {
+        vals = await form.validateFields();
+      } catch (err) {
+        if (isFormValidationError(err)) return;
+        throw err;
+      }
+      // R92：save 是 mutateAsync ⇒ reject 时 promifse 浮空（Modal 的 footer onOk 同步调用、
+      // 不消费返回值）。失败反馈由 onError（showApiError）负责；Modal 保持打开由
+      // 受控 open + 只在 onSuccess 里 onSaved() 保证，故此处消费 rejection 即可。
+      try {
+        await save(vals);
+      } catch {
+        /* onError 已提示；此处仅消费 rejection */
+      }
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -716,14 +727,26 @@ function AiConfigTab() {
   });
   const provider = Form.useWatch('provider', form);
 
+  // FORM-IDEM-03（audit-form-idempotency 残留）：loading={saving}（useMutation 的
+  // isPending）要到 save 调用时才置位，位于 await validateFields() 之后；校验
+  // 在途窗口「保存配置」按钮仍可点，快速双击会各发一次 saveConfig。同步 ref 锁
+  // 在入口判定、finally 释放；与 TaskFormPage 的 submitLockRef 同款纪律。
+  const submitLockRef = useRef(false);
+
   const handleSave = async () => {
-    // UI-15：保存失败反馈（rejection 在此消费，防 unhandled rejection）
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      const vals = await form.validateFields();
-      await save(vals as SaveAiConfigPayload);
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'errorFields' in err) return;
-      showApiError(err, t('sysSettings.ai.saveFail'));
+      // UI-15：保存失败反馈（rejection 在此消费，防 unhandled rejection）
+      try {
+        const vals = await form.validateFields();
+        await save(vals as SaveAiConfigPayload);
+      } catch (err: unknown) {
+        if (err && typeof err === 'object' && 'errorFields' in err) return;
+        showApiError(err, t('sysSettings.ai.saveFail'));
+      }
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

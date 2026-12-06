@@ -166,4 +166,22 @@ describe('ExecutionsPage 外部深链（URL-SYNC-02）', () => {
       expect(lastCall()?.endTime).toBe(to);
     });
   });
+
+  it('?page=99999 → 首帧请求 page=10000，全程不发 >10000 的请求', async () => {
+    renderPage('/executions?page=99999');
+    await waitFor(() => {
+      expect(mockedTasks.allExecutions.mock.calls.length).toBeGreaterThan(0);
+      expect(lastCall()?.page).toBe(10000);
+    });
+    const calls = mockedTasks.allExecutions.mock.calls;
+    expect(calls.every(([params]) => ((params as { page?: number })?.page ?? 1) <= 10000)).toBe(true);
+  });
+
+  it('?page=abc → 非法深链回落 1', async () => {
+    renderPage('/executions?page=abc');
+    await waitFor(() => {
+      expect(mockedTasks.allExecutions.mock.calls.length).toBeGreaterThan(0);
+      expect(lastCall()?.page).toBe(1);
+    });
+  });
 });
