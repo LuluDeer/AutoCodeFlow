@@ -283,6 +283,37 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     expect(titles.some((title) => title.includes(sensitive))).toBe(false);
   });
 
+  it('死信 payload 缺失（畸形数据）反证：format 不抛 TypeError、整页不挂载失败', async () => {
+    // 反证（渲染异常，非数据畸形 null 行）：DTO 标 payload required，但 JSON 序列化
+    // 会丢弃 undefined 字段，后端偶发返回缺该键的死信行。旧实现
+    // JSON.stringify(undefined) → undefined，紧接 .slice(0, 80) 抛 TypeError ⇒
+    // 事件订阅整页被路由错误边界替换（用户看到错误页而非列表）。
+    mocked.listDeadLetters.mockResolvedValue({
+      data: [deadLetterRow({ payload: undefined as never })],
+      total: 1,
+    });
+    renderPage();
+    const table = await screen.findByTestId('dead-letter-table');
+    await waitFor(() => expect(table.textContent).toContain('execution.failed'));
+    // 缺失 payload 以安全占位呈现（不再把 undefined 当字符串渲染）
+    expect(table.textContent).not.toContain('JSON.stringify');
+    expect(document.body.textContent).not.toContain('TypeError');
+  });
+
+  it('订阅 URL 畸形反证：死信订阅切换按钮的 new URL() 不抛错、整页不挂载失败', async () => {
+    // 反证（format 函数抛错）：订阅列表来自后端，系统级订阅可能由配置/迁移写入，
+    // url 未必经过前端校验。旧实现 new URL(sub.url).host 无条件执行 ⇒
+    // Invalid URL TypeError ⇒ 事件订阅整页挂载失败。
+    mocked.list.mockResolvedValue([
+      subRow(),
+      subRow({ id: '33333333-3333-4333-8333-333333333333', url: 'not-a-valid-url' }),
+    ]);
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('dead-letter-table')).toBeTruthy());
+    // 畸形 URL 原样落到按钮文案（safe host 兜底），页面仍可用
+    expect(screen.getAllByText('not-a-valid-url').length).toBeGreaterThanOrEqual(1);
+  });
+
   it('死信 replay：确认后调 replay；ok=true 提示成功并刷新死信', async () => {
     mocked.replayDeadLetter.mockResolvedValue({ ok: true });
     renderPage();

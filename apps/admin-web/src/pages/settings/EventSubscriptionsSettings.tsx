@@ -109,6 +109,19 @@ function eventTypeLabel(v: string): string {
   return found ? found.value : v;
 }
 
+/**
+ * 死信订阅切换按钮的 host 文案：列表来自后端，系统级订阅可能由配置/迁移写入，
+ * url 未必经过前端/后端 @IsUrl 校验。无条件 new URL() 在畸形 url 上抛
+ * Invalid URL ⇒ 整页挂载失败；解析失败原样回显，便于用户识别并编辑。
+ */
+function subscriptionHostLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 /** 事件目录 i18n key：Select 选项 label 走翻译，未知值原样兜底。 */
 const EVENT_TYPE_T_KEY: Record<string, string> = {
   'execution.completed': 'eventSub.eventType.executionCompleted',
@@ -256,7 +269,10 @@ function DeadLetterSection({
       // 任意悬停上。反证测试见 event-subscriptions-settings.test.tsx。
       title: t('eventSub.deadLetter.col.payload'), dataIndex: 'payload', ellipsis: true, minWidth: 180,
       render: (v: Record<string, unknown>) => (
-        <Text code style={{ fontSize: 12 }}>{JSON.stringify(v).slice(0, 80)}</Text>
+        // v 可能缺失（后端 JSON 序列化丢弃 undefined 字段）：旧写法
+        // JSON.stringify(undefined) → undefined，紧接 .slice 抛 TypeError ⇒
+        // 整页被路由错误边界替换。缺失时落安全占位，与下方时间列的 '—' 同口径。
+        <Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 80) ?? '—'}</Text>
       ),
     },
     { title: t('eventSub.deadLetter.col.error'), dataIndex: 'error', ellipsis: true, minWidth: 160 },
@@ -311,7 +327,7 @@ function DeadLetterSection({
             type={expandedId === sub.id ? 'primary' : 'default'}
             onClick={() => setExpandedId(sub.id)}
           >
-            {new URL(sub.url).host}
+            {subscriptionHostLabel(sub.url)}
           </Button>
         ))}
       </Space>

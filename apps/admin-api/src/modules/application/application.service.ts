@@ -469,10 +469,20 @@ export class ApplicationService implements OnModuleInit {
    * not mutated (TypeORM reuses identity-mapped objects across requests).
    */
   /** R1/QA1: not private — AppDeploymentService reuses it to mask the
-   *  nested application relation it returns alongside deployment rows. */
+   *  nested application relation it returns alongside deployment rows.
+   *
+   *  SENSITIVE-READ: 凭据防线在 HTTP 出站口收口——除 env 的 secret 类键外，
+   *  还**丢弃** `webhookSecret`（select:false 的 HMAC 密钥）。两条入站路径都会
+   *  把它带进待返回对象：PATCH 的 patch 明文 spread 进 saved，以及误用显式
+   *  addSelect 的查询；只靠「默认不加载」挡不住。用解构丢弃而非置 null，
+   *  保持「未加载就不出现」的原语义（ApplicationResponseDto 该字段可选）。 */
   maskReadSurface(app: Application): Application {
-    if (!app.env || typeof app.env !== "object") return app;
-    return { ...app, env: this.maskEnvForRead(app.env) as any };
+    const { webhookSecret: _unusedSecret, ...rest } = app as Application & {
+      webhookSecret?: string | null;
+    };
+    void _unusedSecret;
+    if (!app.env || typeof app.env !== "object") return rest as Application;
+    return { ...rest, env: this.maskEnvForRead(app.env) as any } as Application;
   }
 
   /** QA1: mask secret-class keys of an arbitrary env record for HTTP read
@@ -907,7 +917,10 @@ export class ApplicationService implements OnModuleInit {
       });
     }
 
-    return saved;
+    // SENSITIVE-READ: 与 findById/update 同一出站掩码——create 的 201 响应
+    // 此前直接回 save() 的实体，用户提交的 env secret 类键明文随响应出站。
+    // saved 里的 DB 值保持明文（部署推送要用），只在此处投影掩码副本。
+    return this.maskReadSurface(saved);
   }
 
   /**

@@ -234,6 +234,27 @@ describe("ApplicationService", () => {
       expect(result.status).toBe(ApplicationStatus.ACTIVE);
     });
 
+    // SENSITIVE-READ 反证：create 响应必须和读面共用同一套 env 掩码。
+    // 此前 create() 直接回 save() 的实体，env 里的 secret 类键明文随 201 出站。
+    it("SENSITIVE-READ: create 响应不回显 env secret 明文", async () => {
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockImplementation(async (e: any) => e);
+
+      const result = await service.create({
+        name: "secret-app",
+        version: "1.0.0",
+        runtime: "node",
+        env: { DB_PASSWORD: "super-secret-pw", LOG_LEVEL: "info" },
+      } as never);
+
+      expect(result.env?.DB_PASSWORD).toBe("***");
+      expect(result.env?.LOG_LEVEL).toBe("info");
+      // 掩码只在响应面：落库值仍是明文（执行器部署时要拿真值）
+      expect(appRepo.save.mock.calls[0][0].env.DB_PASSWORD).toBe(
+        "super-secret-pw",
+      );
+    });
+
     it("LOG-INJ 反证：注入名里的换行/ESC/NUL 不伪造第二条日志、不残留控制字符", async () => {
       const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
       try {
@@ -329,6 +350,24 @@ describe("ApplicationService", () => {
 
       const result = await service.update("1", { description: "updated" });
       expect(result.description).toBe("updated");
+    });
+
+    // SENSITIVE-READ 反证：PATCH 写入的 HMAC 密钥不得随响应明文回显。
+    // ApplicationResponseDto 契约写明 webhookSecret 在读面恒不出现/为 null；
+    // 此前 update() 把 patch 里的明文 spread 进 saved 再交给 maskReadSurface，
+    // 而后者只掩码 env，密钥原样出站。
+    it("SENSITIVE-READ: update 响应不回显 webhookSecret 明文", async () => {
+      appRepo.findOne.mockResolvedValue({ id: "1", name: "app1" });
+
+      const result = await service.update("1", {
+        webhookSecret: "hmac-super-secret",
+      } as never);
+
+      // 签名校验仍要用到明文：落库 patch 必须带它（不能一味抹掉）
+      const patch = appRepo.update.mock.calls[0][1];
+      expect(patch.webhookSecret).toBe("hmac-super-secret");
+      // 但 HTTP 响应不得回显
+      expect((result as any).webhookSecret).toBeUndefined();
     });
 
     // R1: update() must load the RAW row. If it went through the masked
