@@ -27,6 +27,7 @@ import { useExecutionsList, invalidateExecutionData, sseFallbackRefetchInterval 
 import { SSE_STATUS_KEYS } from '../api/sse-client';
 import { useExecutionsStream } from '../hooks/useExecutionsStream';
 import { showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -37,6 +38,9 @@ import { formatDateTime, formatDuration } from '../utils/timeFormat';
 import { useExecutorNames } from '../hooks/useExecutorNames';
 import { ExecutionCompareModal, COMPARE_MAX } from '../components/ExecutionCompare';
 import PageHeader from '../components/PageHeader';
+// A11Y：视觉隐藏播报区的唯一一份样式（components/a11y/SrAnnouncement）。
+// 本处保留自有 span：既有 spec 断言的是该节点的 DOM 层级与 aria 口径。
+import { VISUALLY_HIDDEN_STYLE } from '../components/a11y/SrAnnouncement';
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
 import StateError from '../components/StateError';
@@ -92,6 +96,12 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
   return loading && count === 0 && !error;
 }
 
+/**
+ * P2-3：pageSize 合法区间与后端契约（PageQueryDto @Min(1) @Max(100)）对齐。
+ * 深链 `?pageSize=999` 原样进请求会被后端 400 拒绝，整页落入错误态。
+ * 解析统一走 utils/pageSize 的 parsePageSize（R25/R26 曾因各页各写一套而漂移）。
+ */
+
 type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
 const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string }> => ({
   pending:   { badge: 'default',    label: t('execs.status.pending') },
@@ -109,8 +119,9 @@ const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStat
  * varchar（与任务调度枚举不同套值域），取值来自各触发入口实测写入：
  * cron（调度 cron slot）/ fixed_rate（周期）/ misfire（调度补偿）/ manual（手动与
  * API-Key 落行）/ dependency（依赖扇出）/ rollback（回滚重放）/ webhook / agent。
- * 标签走 triggerLabel：已知值本地化，未知值回退原始 token；下拉未列出的取值仍可
- * 由深链 URL 传入并精确匹配（后端不做白名单拦截）。
+ * 标签走 triggerLabel：已知值本地化，未知值回退原始 token。深链只接受下方
+ * TRIGGER_TYPE_PARAM_VALUES 白名单内的取值——挡住原型污染键/畸形值，已知值仍
+ * 原样透传并精确匹配。
  */
 const TRIGGER_OPTIONS = [
   'cron',
@@ -122,6 +133,38 @@ const TRIGGER_OPTIONS = [
   'webhook',
   'agent',
 ] as const;
+
+/**
+ * URL 枚举参数白名单（深链健壮性，与 TaskListPage 的 normalizeEnumParam 同口径）。
+ *
+ * 取后端枚举全值（不是 UI 下拉子集），保证当前所有能返回 200 的深链语义不变，
+ * 只挡会 400 / 畸形的值：
+ *  · runtime = TaskRuntime（admin-api task.entity.ts）：python / node / shell。
+ *    AllExecutionsQueryDto.runtime 挂 @IsEnum，bogus 值必吃 400 让整页落错误态。
+ *  · triggerType = 执行行自由 varchar 的实测八值（即上方 TRIGGER_OPTIONS），
+ *    并兼容任务调度枚举 TaskTriggerType 的 api；白名单不缩窄任何已知取值。
+ *  · status = ExecutionStatus 八值；statuses 仍走既有 parseStatusFilter 拆逗号，
+ *    这里只对拆分后的每个 token 过白名单，failed,timeout 多值语义不变。
+ * 用数组 includes 而非对象查表：__proto__ / constructor 等原型键天然不命中。
+ */
+const RUNTIME_PARAM_VALUES: readonly string[] = ['python', 'node', 'shell'];
+const TRIGGER_TYPE_PARAM_VALUES: readonly string[] = [
+  'cron', 'fixed_rate', 'api', 'manual',
+  'misfire', 'dependency', 'rollback', 'webhook', 'agent',
+];
+const STATUS_PARAM_VALUES: readonly string[] = [
+  'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+];
+
+/** 白名单命中才透传，非法/缺失/原型键一律回落 undefined（= 不带该筛选）。 */
+function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | undefined {
+  return typeof raw === 'string' && allowed.includes(raw) ? raw : undefined;
+}
+
+/** 仍走既有 parseStatusFilter，只丢白名单外的 token；逗号多值语义不变。 */
+function normalizeStatusFilter(value: string | undefined): string[] {
+  return parseStatusFilter(value).filter((status) => STATUS_PARAM_VALUES.includes(status));
+}
 
 /** CSV 单元格转义：逗号/引号/换行任一出现即整体加引号，内部引号翻倍（RFC 4180）。 */
 function csvCell(value: string | number | null | undefined): string {
@@ -233,19 +276,14 @@ export default function ExecutionsPage() {
   // ② 刷新/分享页面后筛选与页码全部丢失。
   // P2-2：运行时 / 触发方式 / 时间范围起止也纳入 URL 同步（ISO 串），整组筛选可深链分享。
   const [searchParams] = useSearchParams();
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 ? ps : 20;
-  });
-  const [statuses, setStatuses] = useState<string[]>(() => parseStatusFilter(searchParams.get('status') ?? undefined));
+  // page 与 pageSize 同口径：深链、URL→state、视图回填、请求边界都过唯一闸门。
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
+  const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
+  const [statuses, setStatuses] = useState<string[]>(() => normalizeStatusFilter(searchParams.get('status') ?? undefined));
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [executorFilter, setExecutorFilter] = useState(() => searchParams.get('executor') || '');
-  const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => searchParams.get('runtime') || undefined);
-  const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => searchParams.get('triggerType') || undefined);
+  const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('runtime'), RUNTIME_PARAM_VALUES));
+  const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('triggerType'), TRIGGER_TYPE_PARAM_VALUES));
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
   // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
   // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
@@ -387,8 +425,9 @@ export default function ExecutionsPage() {
         setRuntimeFilter,
         setTriggerTypeFilter,
         setTimeRange,
-        setPage,
-        setPageSize,
+        setPage: (v) => setPage(parsePage(v)),
+        // 保存视图可能来自旧版本/被篡改的 localStorage：page/pageSize 都过闸门
+        setPageSize: (v) => setPageSize(parsePageSize(v)),
       },
       view.filters,
     );
@@ -455,15 +494,17 @@ export default function ExecutionsPage() {
       startTime: timeRange?.[0]?.toISOString(),
       endTime: timeRange?.[1]?.toISOString(),
     },
-    { page: 1, pageSize: 20, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
+    { page: 1, pageSize: DEFAULT_PAGE_SIZE, status: undefined, q: '', executor: '', runtime: undefined, triggerType: undefined, startTime: undefined, endTime: undefined },
     {
-      page: (v) => { setPage(v); resetCursorStack(stablePaging); },
-      pageSize: (v) => { setPageSize(v); resetCursorStack(stablePaging); },
-      status: (v) => { setStatuses(parseStatusFilter(v)); resetCursorStack(stablePaging); },
+      // 外部深链可能带 ?page=99999 / ?pageSize=999（parseUrlState 只挡非正整数，不挡
+      // 上界），这里是 URL→state 的唯一入口，必须再钳一次，否则首帧归一化会被覆盖。
+      page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
+      pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
+      status: (v) => { setStatuses(normalizeStatusFilter(v)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
       executor: (v) => { setExecutorFilter(v); resetCursorStack(stablePaging); },
-      runtime: (v) => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); },
-      triggerType: (v) => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); },
+      runtime: (v) => { setRuntimeFilter(normalizeEnumParam(v, RUNTIME_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
+      triggerType: (v) => { setTriggerTypeFilter(normalizeEnumParam(v, TRIGGER_TYPE_PARAM_VALUES)); setPage(1); resetCursorStack(stablePaging); },
       startTime: applyUrlTimeSide('start'),
       endTime: applyUrlTimeSide('end'),
     },
@@ -485,7 +526,7 @@ export default function ExecutionsPage() {
   //     refetchInterval 在下一渲染周期重估（Dashboard 同款接线，无需额外状态）。
   const { data, isLoading: loading, error, refetch } = useExecutionsList(
     {
-      page,
+      page: parsePage(page), // 请求边界兜底：任何 state 写入路径都发不出 page>10000
       pageSize,
       status: formatStatusFilter(statuses),
       taskName: debouncedSearch || undefined,
@@ -785,12 +826,25 @@ export default function ExecutionsPage() {
                   icon={<DownloadOutlined />}
                   loading={exportingAll}
                   disabled={!isAdmin || exportingAll}
+                  aria-busy={exportingAll}
                   onClick={() => void handleExportAll()}
                 >
                   {t('execs.exportAll')}
                 </Button>
               </span>
             </Tooltip>
+            {/* A11Y-ASYNC-04：全量导出可能几十秒。message.loading 是瞬时 toast，
+                读屏用户错过后没有可回访的在途状态。播报文案与 toast 同源（同一
+                键），视觉隐藏、礼貌播报；结束清空。样式取共享契约
+                （components/a11y/SrAnnouncement），DOM 层级保持不变。 */}
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="execs-export-all-announcement"
+              style={VISUALLY_HIDDEN_STYLE}
+            >
+              {exportingAll ? t('execs.exportAll.running') : ''}
+            </span>
             <Button icon={<ReloadOutlined />} onClick={() => void refetch()}>{t('execs.refresh')}</Button>
           </>
         }
@@ -988,6 +1042,10 @@ export default function ExecutionsPage() {
                （勾选+任务名+状态 / 次要行 / 操作行），一屏 3 行信息。 */
             <div className="lpx-card-stack" style={{ padding: 12 }}>
               {shouldShowSkeleton(loading, error, executions.length) ? <LoadingList count={5} /> : executions.length === 0 ? (
+                /* P2-1：错误态由上方统一 StateError 承载——这里必须返回 null，
+                   否则「执行记录加载失败」与「暂无执行记录 / 前往任务列表」同屏，
+                   把「请求失败」误报成「确实没有数据」。 */
+                error ? null : (
                 /* 空态区分：筛选无匹配给「清除筛选」出口；真空态如实提示
                    （执行记录由任务触发产生，无直接创建入口可引导） */
                 <Empty
@@ -1004,8 +1062,9 @@ export default function ExecutionsPage() {
                     <Button type="link" size="small" onClick={() => nav('/tasks')}>{t('execs.guide.goToTasks')}</Button>
                   )}
                 </Empty>
+                )
               ) : (
-                executions.map((r) => (
+                executions.filter((r): r is TaskExecution => r != null).map((r) => (
                   <ExecMobileCard
                     key={r.id}
                     row={r}
@@ -1053,7 +1112,9 @@ export default function ExecutionsPage() {
               // 空态区分（与移动端卡片同口径）：筛选无匹配 ≠ 从未有过执行——
               // 前者给「清除筛选」出口，避免用户把筛选打空误读成"执行记录丢了"。
               // UI-08：首屏（无数据未出错）以骨架屏替代 Spin；翻页/刷新仍走表格 loading。
-              emptyText: shouldShowSkeleton(loading, error, executions.length) ? (
+              // P2-1：error 时返回 null——antd 以 `typeof emptyText !== 'undefined'`
+              // 判定，null 会真正屏蔽默认「暂无数据」，避免与页首错误块同屏。
+              emptyText: error ? null : shouldShowSkeleton(loading, error, executions.length) ? (
                 <LoadingTable rows={10} />
               ) : (
                 <Empty
@@ -1090,7 +1151,9 @@ export default function ExecutionsPage() {
           <span className="cx-panel-foot-info" data-testid="executions-total">
             {error ? '' : t('execs.count', { count: total })}
           </span>
-          {stablePaging || isMobile ? (
+          {/* P2-1：错误态不渲染任何分页器（桌面 Pagination / 移动端与 keyset 的
+              上一页·下一页）——错误块已提供重试入口，此处既无数据可翻又会误导。 */}
+          {error ? null : stablePaging || isMobile ? (
             <span className="lpx-pager">
               <Button
                 size="small"
@@ -1123,7 +1186,9 @@ export default function ExecutionsPage() {
               showTotal={undefined}
               onChange={(p, ps) => {
                 setPage(p);
-                setPageSize(ps ?? 20);
+                // antd 的 pageSize 选项本就 ≤100；此处仍统一过闸门，防止受控值
+                // 被异常输入（测试/未来自定义选项）带出契约区间。
+                setPageSize(parsePageSize(ps));
                 resetCursorStack(stablePaging);
               }}
             />

@@ -288,16 +288,17 @@ export default function WorkbenchComposer({
       return;
     }
     setAttachmentError(null);
-    try {
-      const read = await Promise.all(picked.map(async (file): Promise<ComposerAttachment> => ({
-        name: file.name,
-        size: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        content: await readFileContent(file),
-        source: 'file' as const,
-      })));
-      acceptAttachments(read);
-    } catch {
+    // 部分读取失败不该毁掉整批：读成功的照常挂载，失败项由既有错误位如实提示。
+    const settled = await Promise.allSettled(picked.map(async (file): Promise<ComposerAttachment> => ({
+      name: file.name,
+      size: file.size,
+      mimeType: file.type || 'application/octet-stream',
+      content: await readFileContent(file),
+      source: 'file' as const,
+    })));
+    const read = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const attached = acceptAttachments(read);
+    if (attached && read.length < picked.length) {
       setAttachmentError(t('workbench.attach.pickFailed'));
     }
   };

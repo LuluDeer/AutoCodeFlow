@@ -41,6 +41,16 @@ function responseDetail(err: unknown): string | null {
 function isForbidden(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const obj = err as Record<string, unknown>;
+  // api/client.ts 的响应拦截器 reject 的是 `err.response?.data || err`：原始
+  // error 的 .response 已剥掉，数字状态码改挂在 reject 值顶层的 `__status`
+  // （与 utils/error.isNotFoundError 同一约定，见 client.ts 的 P1-3 注释）。
+  // requestReleaseRetry 走的就是这个 client，所以真实 403 的形态是
+  // `{ statusCode: 403, message: 'Forbidden resource', __status: 403 }`——
+  // 若只读下方的 .response.status / .response.data.statusCode，分支恒 false，
+  // 用户会看到框架样板串 'Forbidden resource'（正是本函数要挡的东西）。
+  // 顶层 statusCode/errorCode 覆盖响应体即 reject 值的形态；旧 axios 原路径保留。
+  if (obj['__status'] === 403 || obj['statusCode'] === 403) return true;
+  if (String(obj['errorCode'] ?? '').toUpperCase() === 'FORBIDDEN') return true;
   const response = obj['response'];
   if (response && typeof response === 'object') {
     const meta = response as Record<string, unknown>;
@@ -52,7 +62,7 @@ function isForbidden(err: unknown): boolean {
       if (String(body['errorCode'] ?? '').toUpperCase() === 'FORBIDDEN') return true;
     }
   }
-  return String(obj['errorCode'] ?? '').toUpperCase() === 'FORBIDDEN';
+  return false;
 }
 
 /**

@@ -1,6 +1,7 @@
 /**
  * 执行器域已确证缺陷定向回归（#1 磁盘 / #2 批量 queued / #3 推送截断 /
- * #4 安装命令错误码 / #5 在线状态可访问名 / #6 任务计数未上报）。
+ * #4 安装命令错误码 / #5 在线状态可访问名 / #6 任务计数未上报 /
+ * #7 数字精度：百分比越界与 NaN/Infinity 兜底）。
  *
  * 只跑本文件：pnpm vitest run src/__tests__/executor-defects-fix.test.tsx
  */
@@ -12,6 +13,7 @@ import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 
 import DeployExecutorOption from '../components/executor/DeployExecutorOption';
+import ResourceMetricList from '../components/executor/ResourceMetricList';
 import {
   runBatch, reportReloadSummary, confirmBatchReloadConfig,
 } from '../components/executor/batchActions';
@@ -253,5 +255,63 @@ describe('#5 部署选项在线状态读屏可见', () => {
     expect(screen.getAllByRole('img').some(
       (n) => (n.getAttribute('aria-label') ?? '').includes('已占槽位'),
     )).toBe(true);
+  });
+});
+
+describe('#7 数字精度：百分比越界与 NaN/Infinity 兜底', () => {
+  it('【反证】资源指标条：NaN 走未上报占位，越界值与进度条同源钳到 [0,100]', () => {
+    wrap(<ResourceMetricList executor={makeExecutor({
+      cpuUsage: Number.NaN, memUsage: 120, diskUsage: -5,
+    })} />);
+
+    const values = Array.from(document.querySelectorAll('.cx-res-metric-value'))
+      .map((n) => n.textContent ?? '');
+    // CPU=NaN 不再渲染 "NaN%"；与 null/undefined 同走诚实占位（无百分号）。
+    expect(values[0]).not.toContain('NaN');
+    expect(values[0]).not.toContain('%');
+    // 内存 120 / 磁盘 -5：文本与进度条同一钳制口径（旧实现文本仍是 120%/-5%）。
+    expect(values[1]).toBe('100%');
+    expect(values[2]).toBe('0%');
+    const widths = Array.from(document.querySelectorAll('.cx-res-metric-fill'))
+      .map((n) => (n as HTMLElement).style.width);
+    expect(widths).toContain('100%');
+    expect(widths).toContain('0%');
+    expect(widths.join(' ')).not.toContain('NaN');
+  });
+
+  it('【正向】资源指标条：正常 0–100 区间逐字不变（无回归）', () => {
+    wrap(<ResourceMetricList executor={makeExecutor({
+      cpuUsage: 30, memUsage: 50, diskUsage: 70,
+    })} />);
+    const values = Array.from(document.querySelectorAll('.cx-res-metric-value'))
+      .map((n) => n.textContent ?? '');
+    expect(values).toEqual(['30%', '50%', '70%']);
+  });
+
+  it('【反证】详情页摘要头负载：NaN/越界值不渲染 NaN% / 120%', async () => {
+    vi.mocked(executorsApi.get).mockResolvedValue(makeExecutor({
+      cpuUsage: Number.NaN, memUsage: 120,
+    }));
+    wrap(
+      <Routes><Route path="/executors/:id" element={<ExecutorDetailPage />} /></Routes>,
+      '/executors/ex-1',
+    );
+    const head = await screen.findByTestId('executor-summary-head');
+    expect(head.textContent).not.toContain('NaN');
+    expect(head.textContent).not.toContain('120%');
+    expect(head.textContent).toContain('100%');
+  });
+
+  it('【正向】详情页摘要头负载：正常区间保持 max(cpu,mem) 口径', async () => {
+    vi.mocked(executorsApi.get).mockResolvedValue(makeExecutor({
+      cpuUsage: 12.5, memUsage: 40.1,
+    }));
+    wrap(
+      <Routes><Route path="/executors/:id" element={<ExecutorDetailPage />} /></Routes>,
+      '/executors/ex-1',
+    );
+    const head = await screen.findByTestId('executor-summary-head');
+    expect(head.textContent).toContain('40%');
+    expect(head.textContent).not.toContain('NaN');
   });
 });

@@ -150,11 +150,48 @@ export function isRestrictedHost(hostname: string, metadata: readonly string[]):
   return isRestrictedAddressForPolicy(hostname, metadata) !== null;
 }
 
+/**
+ * 非标准 IPv4 写法检测（八进制首段 / `0x` 十六进制 / 整数 / 短式）。
+ *
+ * 与 python `network_policy.py::_is_nonstandard_ipv4` **逐字同判**（三端对齐）。
+ *
+ * 为什么必须有：WHATWG `new URL()` 会把 `0x7f000001` / `2130706433` / `127.1`
+ * 归一成 `127.0.0.1`，但 **scp-like / ssh git URL 不走 WHATWG** —— `gitRepoHost()`
+ * 取到的是原始字符串；而 OS 解析器对这些写法的行为**各平台不一致**（本机实测
+ * `0x7f000001` / `2130706433` / `127.1` → 127.0.0.1，`0177.0.0.1` → 177.0.0.1）。
+ * python 侧一律 fail-closed 归 `reserved`；本侧此前 `classifyRestrictedIpv4`
+ * 按点分段（非 4 段即 `null` = 公网）⇒ gitRepo 闸放行可连回环的地址（实测
+ * `git@2130706433:repo.git` 同步/异步闸都放行）。对齐 python：一律归 `reserved`。
+ */
+function isNonStandardIpv4(host: string): boolean {
+  const name = String(host ?? "")
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (!name) return false;
+  const parts = name.split(".");
+  if (parts.length < 1 || parts.length > 4) return false;
+  const isDec = (s: string): boolean => /^[0-9]+$/.test(s);
+  const isHex = (s: string): boolean => /^0[xX][0-9a-fA-F]+$/.test(s);
+  if (!parts.every((p) => isDec(p) || isHex(p))) return false;
+  // 标准点分四段：4 段、十进制、无前导 0（"0" 本身合法）、每段 <= 255。
+  if (
+    parts.length === 4 &&
+    parts.every(
+      (p) => isDec(p) && (p === "0" || !p.startsWith("0")) && Number(p) <= 255,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isRestrictedIpv4(ip: string, metadata: readonly string[]): boolean {
   // R68：契约恒拒表（metadataAddresses）必须先判 —— 此前这里漏了，导致
   // `192.0.0.192`（R09 追加的 Oracle 元数据）在布尔视图里判「不受限」，
   // 而分类器判 `reserved`。布尔视图与分类器必须同判（见 posture-matrix.spec）。
   if (isMetadataAddress(ip, metadata)) return true;
+  if (isNonStandardIpv4(ip)) return true; // 非标准写法 fail-closed（与 classifyRestrictedIpv4 同判）
 
   // Split into octets
   const parts = ip.split('.');
@@ -281,6 +318,9 @@ export function classifyRestrictedIpv4(
 ): RestrictedCategory | null {
   // R09（2026-11-05，ADR-029 §7）：契约 metadataAddresses 命中 ⇒ 归 reserved（任何开关都拒）。
   if (isMetadataAddress(ip, metadata)) return "reserved";
+  // 非标准 IPv4 写法（0x7f000001 / 2130706433 / 0177.0.0.1 / 127.1）一律
+  // fail-closed 归 reserved —— 与 python `_is_nonstandard_ipv4` 逐字同判。
+  if (isNonStandardIpv4(ip)) return "reserved";
 
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
@@ -311,7 +351,8 @@ export function classifyRestrictedIpv4(
  *     （契约把云元数据整体归 linkLocal；ULA 段也是不可路由的本地地址）
  *   · `ff00::/8` → multicast
  *   · `::` → unspecified
- *   · IPv4-mapped / NAT64 / 6to4 → 递归分类内嵌 IPv4
+ *   · IPv4-mapped / IPv4-compatible / NAT64 / 6to4 → 递归分类内嵌 IPv4
+ *     （内嵌公网 ⇒ null 放行；内嵌受限 ⇒ 内嵌 IPv4 所属的那一类）
  *   · 其余按位判定为受限者 → reserved
  */
 export function classifyRestrictedIpv6(
@@ -338,6 +379,14 @@ export function classifyRestrictedIpv6(
   // ⚠️ **改前**：映射形态**一律归 `reserved`** ⇒ 连内嵌公网（`::ffff:8.8.8.8`）
   // 也拒。⇒ **本次是 node 侧的行为变更**（放宽，见报告的行为变更表）。
   // 改动的**动机**是让两侧与契约一致：python 侧本来就是「按内嵌 IPv4 判」。
+  //
+  // 本轮（owner-ssrf-public-align）把同一口径铺到其余三个形态：
+  // R2-1 已为 mapped 确立「按内嵌 IPv4 判」；compatible / NAT64 / 6to4 同属
+  // 「形态解析规则」，没有理由例外。node 的布尔闸 `isRestrictedIpv6Groups`
+  // 对这四种内嵌公网**早已放行**（只有受限内嵌才 true）——本分类器此前
+  // `embedded() ?? "reserved"` 的兜底是保守的「第二口径」，与 admin/python
+  // 相左。移除兜底后：**内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类**，
+  // 四种形态完全同构。受限向量（如 `::7f00:1` → loopback）仍全部拒绝。
   const embedded = (): RestrictedCategory | null =>
     classifyRestrictedIpv4(
       `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`,
@@ -347,14 +396,14 @@ export function classifyRestrictedIpv6(
     return embedded(); // 内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类
   }
   if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0) {
-    return embedded() ?? "reserved";
+    return embedded(); // 内嵌公网 ⇒ null（放行）；内嵌受限 ⇒ 那一类
   }
   if (a === 0x64 && b === 0xff9b && c === 0 && d === 0 && e === 0 && f === 0) {
-    return embedded() ?? "reserved";
+    return embedded(); // 同上
   }
   // 2002::/16 6to4：内嵌 IPv4
   if (a === 0x2002) {
-    return classifyRestrictedIpv4(`${b >> 8}.${b & 0xff}.${c >> 8}.${c & 0xff}`, metadata) ?? "reserved";
+    return classifyRestrictedIpv4(`${b >> 8}.${b & 0xff}.${c >> 8}.${c & 0xff}`, metadata); // 同上
   }
   if ((a & 0xffc0) === 0xfe80) return "linkLocal"; // fe80::/10
   if ((a & 0xfe00) === 0xfc00) return "linkLocal"; // fc00::/7 ULA（含 fd00:ec2::254）

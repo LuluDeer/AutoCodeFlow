@@ -382,6 +382,23 @@
   .cx-res-tabs > .ant-tabs-nav .ant-tabs-nav-more {
     display: none;
   }
+
+  /* 横滑发现性：应用详情本页 7 个 Tab 在 390 下后两个默认屏外（nav-wrap
+     scrollWidth≈494 > clientWidth≈366），overflow-x:auto 虽可横滑却没有任何
+     可见线索。右侧加一道渐变遮罩提示「后面还有」。只在本页挂了 --scroll-hint
+     修饰类的 Tabs 上生效，避免仅 2 个 Tab（不溢出）的注册表页出现误导性假提示；
+     pointer-events:none 不挡点击，不改 antd 激活态/顺序/跳转，桌面不渲染。 */
+  .cx-res-tabs--scroll-hint > .ant-tabs-nav::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    width: 28px;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--cx-surface));
+  }
 }
 
 /* ── 响应式 ───────────────────────────────────────────────────────────── */

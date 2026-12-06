@@ -162,6 +162,37 @@ describe('AgentSessionsPage URL 同步（URL-SYNC-01）', () => {
       });
     });
   });
+
+  it('非法深链 pageSize=999 → 回落 pageSize=20（共享 parsePageSize 口径）', async () => {
+    // 反证：旧实现 positiveInt(...,max 100) 会把它 clamp 成 100，而不是回落默认 20。
+    renderPage('/agent-sessions?pageSize=999');
+    await waitFor(() => {
+      expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({
+        kind: undefined,
+        status: undefined,
+        page: 1,
+        pageSize: 20,
+      });
+    });
+  });
+});
+
+describe('AgentSessionsPage incident 标题', () => {
+  it('列表把 incident 标题里的 taskId 换成 taskName', async () => {
+    const incident = sessionOf('s-incident', 'failed');
+    incident.title = '执行失败 × 3（task-1，近 5 分钟）';
+    incident.triggerSource = 'event:execution.failed';
+    incident.contextJson = {
+      aggregated: true,
+      samples: [{ taskId: 'task-1', taskName: 'demo-hello-fixed', errorMessage: 'SSRF 拒绝' }],
+    };
+    vi.mocked(agentApi.list).mockResolvedValue({ items: [incident], total: 1 });
+
+    renderPage();
+    expect(await screen.findByText('执行失败 × 3（demo-hello-fixed，近 5 分钟）')).toBeTruthy();
+    expect(screen.getByText('原因：SSRF 拒绝')).toBeTruthy();
+    expect(screen.queryByText(/task-1/)).toBeNull();
+  });
 });
 
 describe('AgentSessionsPage 错误态与空态（UI-16）', () => {
@@ -252,5 +283,80 @@ describe('Agent 会话定位', () => {
     expect(answer.textContent).toContain(full);
     expect(screen.getByRole('region', { name: '本次问题' }).textContent).toContain('Why?');
     expect(vi.mocked(agentApi.detail).mock.calls).toEqual([['off-page'], ['off-page']]);
+  });
+});
+
+/** 覆写 matchMedia 断点：useIsMobile 只认 '(max-width: 768px)'。 */
+function stubMatchMedia(mobile: boolean) {
+  vi.spyOn(window, 'matchMedia').mockImplementation(((query: string) => ({
+    matches: mobile && query === '(max-width: 768px)',
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia);
+}
+
+/**
+ * R5 真栈缺陷回归（错误态 / 页码越界）：
+ * 反证——旧代码 `emptyNode` 不看 `loadError`，桌面 `locale.emptyText` 与移动卡片
+ * `items.length===0` 都渲染「暂无 Agent 会话」，桌面底栏 Pagination 又无条件渲染；
+ * 旧代码也不区分「有数据但 page=999 越界」，同一个「暂无 Agent 会话」把越界说成空库。
+ * ⇒ 以下用例在旧代码上必红在「空态文案/分页器/越界提示」断言。
+ */
+describe('AgentSessionsPage 错误态 / 页码越界不与空态同屏（R5）', () => {
+  it('桌面：列表加载失败只显示错误块，不出现空态/默认暂无数据/分页器', async () => {
+    vi.mocked(agentApi.list).mockRejectedValue(new Error('注入失败-桌面'));
+    renderPage();
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.getByText('注入失败-桌面')).toBeTruthy();
+    expect(screen.queryByText('暂无 Agent 会话')).toBeNull();
+    expect(screen.queryByText('暂无数据')).toBeNull();
+    expect(screen.queryByText('共 0 条')).toBeNull();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+  });
+
+  it('移动：列表加载失败不把错误读成暂无会话', async () => {
+    stubMatchMedia(true);
+    vi.mocked(agentApi.list).mockRejectedValue(new Error('注入失败-移动'));
+    renderPage();
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.queryByText('暂无 Agent 会话')).toBeNull();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+  });
+
+  it('移动：?page=999 有数据但当前页无行 → 越界文案 + 回到第一页，点击后列表可见', async () => {
+    stubMatchMedia(true);
+    vi.mocked(agentApi.list).mockImplementation((params) => Promise.resolve(
+      params?.page === 999
+        ? { items: [], total: 357 }
+        : { items: [sessionOf('s-run', 'running')], total: 357 },
+    ));
+    renderPage('/agent-sessions?page=999');
+
+    expect(await screen.findByText('当前页无数据（共 357 个会话）')).toBeTruthy();
+    expect(screen.queryByText('暂无 Agent 会话')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '回到第一页' }));
+    expect(await screen.findByText('session-s-run')).toBeTruthy();
+    expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({ kind: undefined, status: undefined, page: 1, pageSize: 20 });
+  });
+
+  it('桌面：?page=999 有数据但当前页无行 → 越界提示，不谎报空库；回到第一页可见列表', async () => {
+    vi.mocked(agentApi.list).mockImplementation((params) => Promise.resolve(
+      params?.page === 999
+        ? { items: [], total: 357 }
+        : { items: [sessionOf('s-run', 'running')], total: 357 },
+    ));
+    renderPage('/agent-sessions?page=999');
+
+    expect(await screen.findByText('当前页无数据（共 357 个会话）')).toBeTruthy();
+    expect(screen.queryByText('暂无 Agent 会话')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '回到第一页' }));
+    expect(await screen.findByText('session-s-run')).toBeTruthy();
   });
 });

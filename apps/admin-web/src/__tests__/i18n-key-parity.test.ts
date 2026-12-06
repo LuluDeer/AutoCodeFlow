@@ -12,7 +12,7 @@
  * 拿到字符串、另一侧拿到对象——渲染出 `[object Object]` 或直接报错。这类
  * 「键在但结构不同」是单纯键集比对的盲区。
  *
- * ## 本守卫的判据（四条，全部双向）
+ * ## 本守卫的判据（五条，全部双向）
  *
  *  ① zh 有而 en 无 ⇒ 红（英文界面回退中文，静默中英混排）；
  *  ② en 有而 zh 无 ⇒ 红（zh 是 fallbackLng，缺则在两种语言下都可能裸 key）；
@@ -20,9 +20,13 @@
  *  ④ 字典源文件里同一键被**字面量写两次** ⇒ 红（JS 对象字面量后者静默覆盖
  *     前者，`Object.keys` 完全看不见——"3,310 条键"可能是 3,311 行键去掉一个
  *     重复）。这是 `toEqual` 那条判据结构上不可能发现的一类漂移。
+ *  ⑤ 同键两侧的插值占位符集合不一致（zh=`{{name}}` / en=`{{title}}`）⇒ 红：
+ *     键集、形态、重复键四条全绿，但运行时 `t(key, { name })` 在 en 侧取不到
+ *     `title`，插值得到 undefined/裸 `{{title}}`。这是纯键集比对的结构性盲区。
  *
- * 当前基线是 **0/0 差异、0 形态不一致**，所以本文件首跑即绿——它的价值是
- * "钉住"这个对齐状态：任何一边单方面加/删键、或把扁平键改成嵌套对象，立刻红。
+ * 当前基线是 **0/0 键差、0 形态不一致、0 占位符不一致**，所以本文件首跑即绿——
+ * 它的价值是"钉住"这个对齐状态：任何一边单方面加/删键、把扁平键改成嵌套对象、
+ * 或把插值变量名改错，立刻红。
  *
  * ## 报差异的形态：计数 + 前 N 条键名
  *
@@ -92,6 +96,37 @@ export function shapeMismatches(
     const a = shapeOf(left[key]);
     const b = shapeOf(right[key]);
     if (a !== b) out.push(`${key} (zh=${a}, en=${b})`);
+  }
+  return out;
+}
+
+/**
+ * ⑤：i18next 插值占位符集合 `{{var}}`。
+ *
+ * 空白兼容：`{{ name }}` 与 `{{name}}` 在 i18next 里等价，故 trim 后比较；
+ * 排序是为了让「两边书写顺序不同但集合相同」不算漂移。非字符串取值不参与
+ * （③ 已把形态不一致单独拦下，这里不重复报）。
+ */
+export function placeholdersOf(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  const out = new Set<string>();
+  for (const m of value.matchAll(/\{\{([^{}]*)\}\}/g)) out.add(m[1].trim());
+  return [...out].sort();
+}
+
+/** ⑤：两边都有的键里，占位符集合不一致的（含"只有一侧有占位符"）。 */
+export function placeholderMismatches(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): string[] {
+  const out: string[] = [];
+  for (const key of Object.keys(left).sort()) {
+    if (!(key in right)) continue;
+    const a = placeholdersOf(left[key]);
+    const b = placeholdersOf(right[key]);
+    if (a.length !== b.length || a.some((p, i) => p !== b[i])) {
+      out.push(`${key} (zh=[${a.join(', ')}], en=[${b.join(', ')}])`);
+    }
   }
   return out;
 }
@@ -185,6 +220,13 @@ describe('i18n 键集双向守卫：zh ↔ en 键集合严格相等', () => {
     expect(reportDiff('形态不一致', shapeMismatches(zhRec, enRec))).toBe('形态不一致：共 0 条');
   });
 
+  it('⑤ 同键两侧的插值占位符集合一致（{{name}} vs {{title}} ⇒ 运行时 undefined）', () => {
+    // 5114 键中 721 键带 {{var}}；任一侧改名/漏写/多写占位符都在这里转红。
+    expect(reportDiff('占位符不一致', placeholderMismatches(zhRec, enRec))).toBe(
+      '占位符不一致：共 0 条',
+    );
+  });
+
   it('字典取值形态单一：顶层键的值全是 string（嵌套/数组需先扩展本守卫）', () => {
     // 现状：运行时 3,738 个键（3,310 手写 + 428 生成）全部是 string。若将来有人引入嵌套对象承载复数/多形态
     // 文案，本断言会红——那是**提示**而不是缺陷：届时需要把 shapeOf 的比较
@@ -260,6 +302,38 @@ describe('守卫自身有牙（反证：绿不能是"正则/比较写错了 ⇒ 
     const right = { 'a.b': { nested: 'object' } as unknown as string };
     expect(Object.keys(left).sort()).toEqual(Object.keys(right).sort()); // 键集相同 ⇒ 前两条判据全绿
     expect(shapeMismatches(left, right)).toEqual(['a.b (zh=string, en=object)']);
+  });
+
+  it('⑤ 占位符改名能抓到：键集/形态/重复键全绿，只有这条转红', () => {
+    const left = { 'a.b': '你好，{{name}}' };
+    const right = { 'a.b': 'Hello, {{title}}' };
+    expect(Object.keys(left)).toEqual(Object.keys(right));
+    expect(shapeMismatches(left, right)).toEqual([]);
+    expect(placeholderMismatches(left, right)).toEqual([
+      'a.b (zh=[name], en=[title])',
+    ]);
+  });
+
+  it('⑤ 反向也有牙：一侧有占位符、另一侧没有，或数量不同，都算不一致', () => {
+    expect(placeholderMismatches({ 'a.b': '{{name}}' }, { 'a.b': 'plain text' })).toEqual([
+      'a.b (zh=[name], en=[])',
+    ]);
+    expect(placeholderMismatches({ 'a.b': 'plain text' }, { 'a.b': '{{name}}' })).toEqual([
+      'a.b (zh=[], en=[name])',
+    ]);
+    expect(placeholderMismatches({ 'a.b': '{{a}} {{b}}' }, { 'a.b': '{{a}}' })).toEqual([
+      'a.b (zh=[a, b], en=[a])',
+    ]);
+  });
+
+  it('⑤ 控制组：集合相同（顺序/空白不同）与两侧都无占位符都不误报', () => {
+    expect(
+      placeholderMismatches(
+        { 'a.b': '{{name}} / {{ count }}' },
+        { 'a.b': '{{count}} and {{ name }}' },
+      ),
+    ).toEqual([]);
+    expect(placeholderMismatches({ 'a.b': 'plain' }, { 'a.b': 'plain' })).toEqual([]);
   });
 
   it('④ 重复键能抓到（同键写两次，含"一行两键"形态）', () => {

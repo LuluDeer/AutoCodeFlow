@@ -78,6 +78,7 @@ import {
   assertAttestationShape,
   CapabilityService,
 } from "../capability.service";
+import { ERROR_CATALOG } from "../../../common/errors/error-codes";
 import {
   SUPPORTED_SOURCE_TYPES,
   type ExtendedSourceType,
@@ -249,6 +250,43 @@ describe("CapabilityService (ADR-040 / P1)", () => {
       scope: { mode: "supervised", guidance: "L2" },
       enabled: true,
     });
+  });
+
+  // P3 duplicate-409 反证：findOne 预检通过之后、save 撞 uq_capabilities_key
+  // （并发同 key TOCTOU）⇒ 409 RESOURCE_EXISTS，而非裸 500。
+  it("create：并发同 key 撞 uq_capabilities_key → 409（非 500）", async () => {
+    const repo = makeRepo();
+    const e = Object.assign(
+      new Error(
+        'duplicate key value violates unique constraint "uq_capabilities_key"',
+      ),
+      { code: "23505", constraint: "uq_capabilities_key" },
+    );
+    repo.save.mockRejectedValueOnce(e);
+
+    const caught = await svcOf(repo)
+      .create(dto() as never)
+      .catch((err) => err);
+    expect(caught).toMatchObject({ errorCode: "RESOURCE_EXISTS" });
+    // 本 spec 文件头注把 AppError 替身成最小 Error（无 getStatus）；故直接钉住
+    // 码表 status=409（不是 500），与上一条 errorCode 合起来证明「可读 409」。
+    expect(ERROR_CATALOG.RESOURCE_EXISTS.status).toBe(409);
+    expect(repo.save).toHaveBeenCalledTimes(1);
+  });
+
+  // 反证：别的唯一冲突（不同约束名）不得被吞成「资源已存在」——
+  // 严格判据契约要求原样抛出，不误报也不改变错误归因。
+  it("create：别的 23505（非 uq_capabilities_key）原样透传，不误报", async () => {
+    const repo = makeRepo();
+    const foreign = Object.assign(
+      new Error(
+        'duplicate key value violates unique constraint "some_other_uq"',
+      ),
+      { code: "23505", constraint: "some_other_uq" },
+    );
+    repo.save.mockRejectedValueOnce(foreign);
+
+    await expect(svcOf(repo).create(dto() as never)).rejects.toBe(foreign);
   });
 
   it("非法 key（大写/空格）拒绝 VALIDATION_FAILED", async () => {

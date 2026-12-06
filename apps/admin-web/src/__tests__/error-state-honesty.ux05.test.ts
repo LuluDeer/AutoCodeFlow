@@ -27,6 +27,8 @@ const SRC = join(__dirname, '..');
 const stripComments = (s: string) =>
   s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const APP = stripComments(readFileSync(join(SRC, 'pages/ApplicationDetailPage.tsx'), 'utf-8'));
+// TasksTab 外提：任务列表的失败态渲染/重试断言改读子文件。
+const TASKS_TAB = stripComments(readFileSync(join(SRC, 'pages/application-detail/TasksTab.tsx'), 'utf-8'));
 
 describe('UX-05 工具：isNotFoundError 只认 404', () => {
   it('axios 形态 404 → true', () => {
@@ -72,9 +74,9 @@ describe('UX-05 源码层：三处失败态必须在页内可见（带重试）'
     // 失败态 state 存在
     expect(APP).toContain('const [loadError, setLoadError] = useState<unknown>(null);');
     // 且列表渲染前先判失败态（否则空列表仍会被读成「暂无任务」）
-    expect(APP).toMatch(/loadError \? \([\s\S]{0,400}?<StateError/);
+    expect(TASKS_TAB).toMatch(/loadError \? \([\s\S]{0,400}?<StateError/);
     // 带重试入口
-    expect(APP).toMatch(/onRetry=\{\(\) => fetchTasks\(page\)\}/);
+    expect(TASKS_TAB).toMatch(/onRetry=\{\(\) => fetchTasks\(page\)\}/);
   });
 
   it('② VersionHistoryTab：失败渲染 StateError 并带重试，不再退化成空表', () => {
@@ -98,8 +100,8 @@ describe('UX-05 源码层：三处失败态必须在页内可见（带重试）'
   it('三处都引用 StateError 组件（页内错误态标准块，UI-08 契约）', () => {
     expect(APP).toContain("from '../components/StateError'");
     // 至少三处使用点（① ② ③）
-    const uses = APP.match(/<StateError/g) ?? [];
-    expect(uses.length).toBeGreaterThanOrEqual(3);
+    const uses = (APP.match(/<StateError/g) ?? []).length + (TASKS_TAB.match(/<StateError/g) ?? []).length;
+    expect(uses).toBeGreaterThanOrEqual(3);
   });
 
   it('失败态不再依赖会消失的 message 作为唯一反馈', () => {

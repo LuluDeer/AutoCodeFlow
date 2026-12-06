@@ -16,6 +16,8 @@ import {
 } from "../../../common/utils/safe-http.util";
 import { ChannelConfigStore } from "../channel-config.store";
 import { redactUrlForLog } from "./log-safe-url.util";
+// P3: 成功日志的 title 用户可控，进单行日志前净化控制字符。
+import { sanitizeLogText } from "../../../common/utils/execution-summary.util";
 
 @Injectable()
 export class WebhookChannel extends BaseChannel {
@@ -112,7 +114,9 @@ export class WebhookChannel extends BaseChannel {
       // R32-A2: 成功路径此前打**整条 URL**——dingtalk/wecom 形态的
       // `?access_token=`、企业微信 `?key=` 会逐条落进日志（其余渠道只打
       // title，本渠道是唯一的例外）。保留 host/path 供排障，凭据掩码。
-      this.logger.log(`[Webhook] sent: ${p.title} → ${redactUrlForLog(url_)}`);
+      this.logger.log(
+        `[Webhook] sent: ${sanitizeLogText(p.title)} → ${redactUrlForLog(url_)}`,
+      );
       return "sent";
     } catch (error) {
       // QA5: with maxRedirects:0 a 3xx lands here as a deterministic reject —

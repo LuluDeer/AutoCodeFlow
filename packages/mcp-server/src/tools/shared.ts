@@ -12,8 +12,12 @@
  *   ② 顶层声明补 `export`（原来是模块私有，现在要给 `tools.ts` 与各工具组用）。
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-// R110：出参凭据剥除（防御纵深）。
-import { redactSensitive } from "../redact.js";
+// R110：出参凭据剥除（防御纵深）；R147：错误通道再加值级 URL userinfo 打码。
+import {
+  redactSensitive,
+  redactUrlUserInfo,
+  redactUrlUserInfoDeep,
+} from "../redact.js";
 import { z } from "zod";
 
 export type ApiCall = <T = unknown>(
@@ -179,6 +183,44 @@ export function extractToolErrorInfo(
 }
 
 /**
+ * R147：错误机读面的**两层清洗**。
+ *
+ * - 键级：`params` 递归过 `redactSensitive`（`token`/`password`/`secret`… 的键值剥除）；
+ * - 值级：再递归对字符串叶子做 URL userinfo 打码（`https://u:p@h/x` →
+ *   `https://[redacted]@h/x`），因为凭据也常以**值**的形态出现。
+ *
+ * `errorCode` **保留原值**（它不是凭据，且是 MCP 契约里供客户端分支的稳定码）。
+ * `redactSensitive` / `redactUrlUserInfoDeep` 都返回新结构，不会改到 api.ts 挂在
+ * Error 上的原 params。
+ */
+function redactToolErrorStructuredContent(
+  info: ToolErrorStructuredContent,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (info.errorCode !== undefined) out.errorCode = info.errorCode;
+  if (info.params !== undefined) {
+    out.params = redactUrlUserInfoDeep(redactSensitive(info.params));
+  }
+  return out;
+}
+
+/**
+ * 无码错误仍走 MCP SDK 的默认转换（`err.message` → text）。若 message 含 URL
+ * userinfo，直接 rethrow 原错误会把凭据送进 SDK 文案；这里换成**同一文案、已打码**
+ * 的错误。不含 URL 时调用方原样 rethrow，行为零变化。
+ */
+function maskErrorMessage(err: unknown, text: string): Error {
+  const source = err instanceof Error ? err : new Error(String(err));
+  const masked = new Error(text, { cause: source });
+  masked.name = source.name;
+  if (source.stack) {
+    // 函数式替换：text 里的 `$&` 等模式不能被当成替换引用。
+    masked.stack = source.stack.replace(source.message, () => text);
+  }
+  return masked;
+}
+
+/**
  * R31-E2: 在**注册边界**给每个工具错误补上 structuredContent。
  *
  * 为什么不改 handler 内部：既有约 20 个用例钉住「HTTP 错误 -> handler 抛错 ->
@@ -189,6 +231,9 @@ export function extractToolErrorInfo(
  *   structuredContent }`，text 仍是 `err.message`（与 MCP SDK 的默认转换逐字节
  *   一致），客户端读 structuredContent 就能按码分支；
  * - 不带码的错 → 原样 rethrow，交给 MCP SDK 走既有路径（完全无变化）。
+ *
+ * R147：text 与 structuredContent.params 在保持上述形状的前提下加**唯一一种**
+ * 最小变换 —— URL userinfo 打码；其余文本逐字不变。
  */
 export function withStructuredToolErrors(server: McpServer): McpServer {
   return new Proxy(server, {
@@ -207,17 +252,24 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
             return await (handler as (...a: unknown[]) => unknown)(...handlerArgs);
           } catch (err) {
             const info = extractToolErrorInfo(err);
-            if (!info) throw err;
+            const rawMessage = err instanceof Error ? err.message : String(err);
+            const text = redactUrlUserInfo(rawMessage);
+            if (!info) {
+              // 无码错误：文案没变时原样 rethrow（既有路径逐字节不变）；
+              // 仅当确有 URL userinfo 需打码时，换成同文案的干净错误对象。
+              if (text === rawMessage) throw err;
+              throw maskErrorMessage(err, text);
+            }
             return {
               content: [
                 {
                   type: "text" as const,
                   // 与 MCP SDK 的默认错误转换同款文案，只在此之上附加机读面。
-                  text: err instanceof Error ? err.message : String(err),
+                  text,
                 },
               ],
               isError: true as const,
-              structuredContent: info as Record<string, unknown>,
+              structuredContent: redactToolErrorStructuredContent(info),
             };
           }
         };
@@ -232,8 +284,45 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
  * application/app-deployment/executor/project 主键均为 @PrimaryGeneratedColumn("uuid")。
  * 此前裸 z.string() 直接拼进 /tasks/:id 路径，畸形值（../、斜杠、编码穿越）可造成
  * 路径穿越；统一收窄为 UUID，非法值在 MCP SDK 入站校验层即拒（不到网络层）。
+ *
+ * TASK-PROJ-01（MCP 侧同源缺陷）：白名单的意图是「UUID 形状」而不是 RFC 4122
+ * 版本位。AutoCodeFlow 默认项目 id `00000000-0000-0000-0000-000000000001`
+ * 的 version 位是 0，`z.string().uuid()` 会校验版本位/variant 位（不是纯形状），
+ * 从而把这个普通用户唯一/最常见的项目拒绝在 SDK 入站校验层。这里与后端
+ * `@IsUuidShape`（apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts）
+ * 逐字同口径：只校验 8-4-4-4-12 十六进制形状，不限定 version/variant 位；
+ * `../`、斜杠、`urn:uuid:`、花括号、空串等仍全部拒绝——防路径穿越的边界没有放松。
  */
-export const UUID_PATH_ID = z.string().uuid();
+export const UUID_SHAPE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export const UUID_PATH_ID = z
+  .string()
+  .regex(UUID_SHAPE, "Expected a UUID-shaped id");
+
+/**
+ * RFC 4122 UUID 入站白名单：版本位与 variant 位都校验，与后端 DTO 原生
+ * `@IsUUID()` 同口径。
+ *
+ * 与 `UUID_PATH_ID` 的分工（**不要把两者混用**）：
+ *  - `UUID_PATH_ID` 只校验 8-4-4-4-12 十六进制**形状**，必须留给 `projectId`：
+ *    默认项目 `00000000-0000-0000-0000-000000000001` 的 version 位是 0，后端对
+ *    该字段用自定义 `@IsUuidShape` 特意放行（见上方注释）。
+ *  - `RFC_UUID_ID` 用于**没有这种历史主键**的引用字段，后端对应 DTO 是原生
+ *    `@IsUUID()`：`CreateApplicationDto.mutexGroupId` /
+ *    `UpdateApplicationDto`（application.dto.ts）、`CreateDeploymentDto.executorId`
+ *    （app-deployment.dto.ts）。它们引用的是 `@PrimaryGeneratedColumn("uuid")`
+ *    生成的普通 id（v4）。
+ *
+ * 此前这两处复用 `UUID_PATH_ID`，导致 v0 / variant 非 8-9-a-b 的形状过 MCP
+ * 校验、到后端才吃 400（"MCP 收了但后端 400" 的不一致体验）。入站即拒，
+ * 错误在 SDK 解析层返回，不发网络请求。
+ *
+ * 对齐性实测：zod 4.6.x 的 `.uuid()` 与 class-validator 13 / validator 13.15.x
+ * 的 `isUUID()` 在 v1-v5 / v7 / v8 / nil / v0 / 非标准 variant / urn / 花括号 /
+ * 空串 / 超长 / 变短上结论逐项一致（0 处差异）——注意后端装饰器注释里"v7
+ * 不认"是旧版 validator 的经验事实，当前 installed 版本已认。
+ */
+export const RFC_UUID_ID = z.string().uuid("Expected an RFC 4122 UUID");
 
 /**
  * R107-A1（MCP 输入面审计）：**枚举型入参的入站白名单**。
@@ -379,8 +468,9 @@ export const MAINTENANCE_WINDOW_ITEM = z
  * 覆盖），因为**逐键合并语义在后端**（task.service.ts:2288-2299 applyPatch）
  * ——MCP 若在客户端替后端合并，必须先拿到明文旧值，而读路径永久脱敏
  * （叶子恒 ******），客户端合并必然错。键名规则逐字复述
- * secret-key-map.constraint.ts（合法环境变量名 + 保留名黑名单 +
- * AUTOFLOW_/PYTHON 前缀禁用），把后端的 400 提前到入站层。
+ * secret-key-map.constraint.ts（合法环境变量名 + 保留名黑名单 + 原型语义键名
+ * `__proto__`/`constructor`/`prototype` + AUTOFLOW_/PYTHON 前缀禁用），把后端的
+ * 400 提前到入站层。
  */
 export const RESERVED_SECRET_NAMES = new Set(
   [
@@ -394,24 +484,60 @@ export const RESERVED_SECRET_NAMES = new Set(
     "EXECUTOR_SHARED_TOKEN", "EXECUTOR_SECRET", "EXECUTION_CALLBACK_SECRET",
   ].map((n) => n.toUpperCase()),
 );
+/**
+ * 原型语义键名（全部按大写比对）：与 admin-api / executor-node / executor-python
+ * 的 `UNSAFE_OBJECT_KEYS` 同集。刻意不并进 `RESERVED_SECRET_NAMES`——后者是
+ * "平台保留的环境变量名"，三端强制同集；本组是"对象模型语义"闸门。
+ * `__proto__` 在 node 普通对象上赋值会被 Object.prototype setter 静默吞掉
+ * （凭据丢失）；`constructor` / `prototype` 同属对象原型语义名字族，一并拒绝。
+ */
+export const UNSAFE_OBJECT_KEYS = new Set(
+  ["__PROTO__", "CONSTRUCTOR", "PROTOTYPE"].map((n) => n.toUpperCase()),
+);
 export const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 单个 secret 键名的问题描述；null = 可用（与 admin-api `describeSecretKeyProblem`
+ * 同判定序：形状 → 保留名 → 原型语义键名 → AUTOFLOW_ → PYTHON）。
+ */
+export function describeTaskSecretKeyProblem(key: string): string | null {
+  if (!SECRET_NAME_RE.test(key)) {
+    return `secret key "${key}" is not a valid environment variable name (must match [A-Za-z_][A-Za-z0-9_]*)`;
+  }
+  const upper = key.toUpperCase();
+  if (RESERVED_SECRET_NAMES.has(upper)) {
+    return `secret key "${key}" is a platform-reserved environment variable name`;
+  }
+  if (UNSAFE_OBJECT_KEYS.has(upper)) {
+    return `secret key "${key}" conflicts with object prototype semantics (__proto__/constructor/prototype are special key names); choose a different credential key name`;
+  }
+  if (upper.startsWith("AUTOFLOW_")) {
+    return `secret key "${key}" uses the AUTOFLOW_ prefix (reserved for task params)`;
+  }
+  if (upper.startsWith("PYTHON")) {
+    return `secret key "${key}" uses the PYTHON prefix (interpreter behavior switches)`;
+  }
+  return null;
+}
+
 export const taskSecretsMap = () =>
-  z.record(z.string(), z.unknown()).superRefine((secrets, ctx) => {
-    for (const key of Object.keys(secrets)) {
-      const upper = key.toUpperCase();
-      let problem: string | null = null;
-      if (!SECRET_NAME_RE.test(key)) {
-        problem = `secret key "${key}" is not a valid environment variable name (must match [A-Za-z_][A-Za-z0-9_]*)`;
-      } else if (RESERVED_SECRET_NAMES.has(upper)) {
-        problem = `secret key "${key}" is a platform-reserved environment variable name`;
-      } else if (upper.startsWith("AUTOFLOW_")) {
-        problem = `secret key "${key}" uses the AUTOFLOW_ prefix (reserved for task params)`;
-      } else if (upper.startsWith("PYTHON")) {
-        problem = `secret key "${key}" uses the PYTHON prefix (interpreter behavior switches)`;
+  // 键名校验必须发生在 `z.record` 之前：zod 的 record 解析会先构造输出对象，
+  // `__proto__` 赋值会触发 Object.prototype setter 而被静默丢掉——若只写在
+  // 内层 superRefine，`{"__proto__":"x"}` 在 refine 里根本看不见（实测）。
+  // z.preprocess 的输入就是原始对象，能在任何键被丢弃前逐个检查；JSON Schema
+  // 输出仍与 z.record 相同（type=object, additionalProperties=true）。
+  z.preprocess(
+    (value, ctx) => {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        for (const key of Object.keys(value)) {
+          const problem = describeTaskSecretKeyProblem(key);
+          if (problem) ctx.addIssue({ code: "custom", message: problem });
+        }
       }
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    }
-  });
+      return value;
+    },
+    z.record(z.string(), z.unknown()),
+  );
 
 /**
  * R111-A1（MCP 入参**字符串长度**审计）：按**码点**计数的字符串上限。

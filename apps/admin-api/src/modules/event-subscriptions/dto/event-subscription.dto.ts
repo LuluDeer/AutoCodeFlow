@@ -87,13 +87,19 @@ export class UpdateEventSubscriptionDto {
  * 死信列表分页（默认 20，上限 100——防大表拖库）。
  * B-8: 此前仅 @Type+@IsOptional——`?page=abc` 经 @Type 转成 NaN 后直通
  * service，`skip: NaN` 让 TypeORM 生成非法 SQL → 500。补 @IsInt/@Min/@Max
- * 在校验层 400 拒收；上限对齐 service 的 clamp 值（limit ≤ 100、page ≥ 1）。
+ * 在校验层 400 拒收；limit 上限对齐 service 的 clamp 值（≤ 100）。
+ *
+ * PAGINATION-BOUNDS: page 补 @Max(10000)——与 `PageQueryDto` / `ListDeploymentsQueryDto`
+ * 同口径。此前只有 @Min(1)，`?page=99999999` 可穿过校验落到
+ * `skip=(safePage-1)*safeLimit`（service 只钳下界），生成深 OFFSET + 全量 COUNT，
+ * OFFSET 还会越过 int32 上限；上限与 service 的 `safePage` 钳制一致。
  */
 export class ListDeadLettersQueryDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({ default: 1, minimum: 1, maximum: 10000 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(10000)
   @IsOptional()
   page?: number = 1;
 

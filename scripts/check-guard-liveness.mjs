@@ -140,6 +140,7 @@ export const COVERED_DEFAULT = [
   "check-failure-classifiers.mjs",
   "check-failure-reasons.mjs",
   "check-handwritten-copies.mjs",
+  "check-i18n-zh-translation.mjs",
   "check-image-pinned.mjs",
   "check-index-drift.mjs",
   "check-infra-doc-counts.mjs",
@@ -198,6 +199,14 @@ export const COVERED_DEFAULT = [
 
 /** 未覆盖清单：逐条 `reason + owner + review_by`，过期红、腐烂红、已覆盖还赖着红。 */
 export const UNCOVERED_REGISTRY = {
+  "check-event-catalog-parity.mjs": {
+    reason:
+      "14 条判据全部在 --selftest 的真子进程夹具里执行（父进程只派发 selftest/main），" +
+      "V8 覆盖统计只看主进程 ⇒ collect/evaluate 判据函数被误判为死判据。" +
+      "主跑已双面接线：test:guards:repo 本地 caller + ci.yml Event catalog parity step。",
+    owner: "owner-event-catalog-guard",
+    review_by: "2027-06-30",
+  },
   [SELF_SCRIPT]: {
     reason: "自指递归：本守卫若覆盖自己，V8 子进程会再拉起本守卫形成翻倍/死循环",
     owner: "guard-smith",
@@ -246,6 +255,15 @@ export const UNCOVERED_REGISTRY = {
     reason: "V8 实测 checkRepo 判据 count=0（死判据），需业务 owner 接线；不得靠 liveness-exempt 掩盖",
     owner: "guard-smith",
     review_by: "2026-12-31",
+  },
+  "check-log-sanitization.mjs": {
+    reason:
+      "只读报告型守卫：主跑默认只打印 C0 净化覆盖报告（2 处观察点、0 残留），" +
+      "--strict 才对残留转红；核心判据在 --selftest 的 10 条用例（含 6 条反证），" +
+      "已双面接线 test:guards:selftests + ci.yml guards job。V8 子进程统计不到主跑的判据函数，" +
+      "故登记为未覆盖而非伪造覆盖计数。",
+    owner: "owner-security-logging",
+    review_by: "2027-06-30",
   },
 };
 

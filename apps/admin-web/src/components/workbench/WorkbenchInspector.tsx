@@ -101,6 +101,12 @@ export default function WorkbenchInspector({
   const { t } = useTranslation();
   const [previewTarget, setPreviewTarget] = useState<WorkbenchArtifact | null>(null);
   const preview = useArtifactPreview(previewTarget);
+  /**
+   * IMAGE-FALLBACK：产物 kind 仅按扩展名判定，blob 可能不是可解码图片。
+   * 图片解码失败时 rc-image 无内置 fallback，会留破图；这里把 onError 收敛到既有错误态。
+   */
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  useEffect(() => { setImageLoadFailed(false); }, [preview.imageUrl]);
   const approvals: WorkbenchApprovalItem[] = detail?.approvalItems ?? [];
   const artifacts = detail?.artifacts ?? [];
   const hasPlan = Boolean(detail?.phase || detail?.waitingFor || detail?.conclusion);
@@ -204,7 +210,16 @@ export default function WorkbenchInspector({
                 {preview.data.content ?? ''}
               </pre>
             ) : preview.data.kind === 'image' && preview.imageUrl ? (
-              <Image src={preview.imageUrl} alt={previewTarget?.name} className="cxwb-preview-image" />
+              imageLoadFailed ? (
+                <Alert type="error" showIcon title={t('statusLabel.artifact.failed')} />
+              ) : (
+                <Image
+                  src={preview.imageUrl}
+                  alt={previewTarget?.name}
+                  className="cxwb-preview-image"
+                  onError={() => setImageLoadFailed(true)}
+                />
+              )
             ) : (
               <Alert type="info" showIcon title={t('workbench.artifact.binary')} />
             )}

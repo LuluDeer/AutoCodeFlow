@@ -130,8 +130,11 @@ describe('A7 契约对齐：networkPolicy.addresses 的七类与 protocol.json �
       'multicast',
       'reserved',
     ].sort();
-    // 契约 = 七类受限 + 一个解析规则类
-    expect(contractKeys).toEqual([...restrictedCategories, 'ipv4Mapped'].sort());
+    // 契约 = 七类受限 + 四个解析规则类（ipv4Mapped / ipv4Compatible / nat64 / sixtofour，
+    // 后三者为 SSRF P1 审计新增的内嵌 IPv4 形态，与 ipv4Mapped 同为解析规则而非独立受限类别）。
+    expect(contractKeys).toEqual(
+      [...restrictedCategories, 'ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour'].sort(),
+    );
     // 受限类别集合与实现侧一致
     const ourCategories = [
       'loopback',

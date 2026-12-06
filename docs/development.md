@@ -66,6 +66,11 @@ npm run migration:run
 cd ../..
 ```
 
+> **顺序硬约束**：迁移必须先于新服务代码启动。凡「加列即写」迁移（如 0206
+> `agent_sessions.reviewKey`、0207 `sops.convertKey`），新服务 INSERT 会显式带新列；
+> 先起服务后跑迁移 ⇒ 窗口内写入撞 `42703 undefined column`（列尚未创建）。列可空
+> 只解决存量行回填，**不豁免**此顺序。
+
 ### 5. 启动各服务（各开一个终端）
 
 ```bash

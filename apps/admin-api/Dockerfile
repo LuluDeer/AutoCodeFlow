@@ -32,6 +32,6 @@ EXPOSE 3105
 # O-1: 内置健康探针——独立 docker run / K8s 部署时编排器可感知就绪；
 # compose 中的 healthcheck 定义优先级更高，会覆盖本指令
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-  CMD wget -qO- http://localhost:3105/api/health/live || exit 1
+  CMD wget -qO- http://127.0.0.1:3105/api/health/live || exit 1
 
 CMD ["node", "dist/main.js"]

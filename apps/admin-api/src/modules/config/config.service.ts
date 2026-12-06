@@ -15,7 +15,7 @@ import { UpsertConfigDto } from "./dto/upsert-config.dto";
 // B-10: config_history 只增不删——retention 复用 outbox 每日 retention 的
 // 公共设施（cappedBatchedDelete 分批 + LeaderGate 门禁，ARCH-31 §5 铁律）。
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, escapeLikePattern } from "../audit/audit.service";
 import { cappedBatchedDelete } from "../../common/utils/capped-batched-delete.util";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
@@ -53,6 +53,9 @@ export const CONFIG_HISTORY_RETENTION_BATCH_SIZE = 5000;
  * configuration.ts 的缺省逐字节一致，避免两条默认值漂移。
  */
 export const SYSTEM_CONFIG_CACHE_TTL_DEFAULT_MS = 1000;
+
+/** 锁内读面：走持锁的同一条 master 连接，绕过缓存与只读副本。 */
+export type LockedConfigReader = (key: string) => Promise<SystemConfig | null>;
 
 @Injectable()
 export class SystemConfigService implements OnModuleInit {
@@ -216,6 +219,75 @@ export class SystemConfigService implements OnModuleInit {
   private notifyConfigChanged(key?: string): void {
     this.invalidateCache();
     void this.cacheSync?.publishInvalidate(key);
+  }
+
+  /**
+   * 按配置键派生的会话级 advisory lock 键（int4，pg_advisory_lock(bigint) 接受）。
+   *
+   * 用 FNV-1a 的 32 位变体：确定性、跨进程/跨语言一致、无需 DB 侧 hashtext()
+   * （从而不引入额外 SQL 往返）。同一 key ⇒ 同一整数 ⇒ 所有实例互斥；不同 key
+   * 之间不互相阻塞。键碰撞概率对本表的个位数配置键可忽略。
+   */
+  static advisoryLockKey(key: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < key.length; i += 1) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return hash | 0;
+  }
+
+  /**
+   * 跨实例互斥地执行一段 read-modify-write（AI provider 注册表的并发写口）。
+   *
+   * ## 为什么不用事务
+   * `system_configs` 是单配置行，读在 SystemConfigService（带缓存）、写在
+   * repo.upsert；跨请求的两读一写无法靠行级锁保护。migration-runner 已有
+   * `pg_try_advisory_lock` 先例，这里复用同一 PG 原语：`pg_advisory_lock`
+   * 是**会话级阻塞锁**，独占一条专用 QueryRunner 的连接，锁与解锁必然同会话。
+   * 锁内回调结束后才释放，故两个实例的两笔保存严格串行，后写基于先写的
+   * 已提交结果。回调收到 `read` 读面：走**持锁的同一条 master 连接**，既绕过
+   * 本地缓存，也绕开读写分离下的只读副本延迟（副本 lag 会让"fresh 读"照样
+   * 读到旧值），且不额外占用连接池。
+   *
+   * 注意：只有 `read` 复用持锁连接；锁内**写**（如 `systemConfig.upsert`）走
+   * 服务自身的池仓储，需要**额外 1 条连接**——因此 `DB_POOL_SIZE` 最小值为 2
+   * （启动期 fail-fast 见 configuration.ts 的 resolveDbPoolSize 与 app.module.ts
+   * 的 DB_POOL_SIZE_SCHEMA）。每个执行中的锁操作各占 1 条持锁连接，锁内写再占
+   * 1 条；并发 N 个锁操作最坏 ≈ 2N 条连接（含同键等待者）。
+   *
+   * ## 失败语义
+   * - 拿锁失败：抛错，回调不执行（fail-closed，绝不退化成无锁 RMW）；
+   * - 回调抛错：锁在 finally 释放，错误原样上抛；
+   * - 解锁失败：warn（与 migration-runner 同口径）——连接归还池前必须解锁，
+   *   否则其他实例会永久等待，这是需要人工介入的故障态。
+   */
+  async withAdvisoryLock<T>(
+    key: string,
+    run: (read: LockedConfigReader) => Promise<T>,
+  ): Promise<T> {
+    const lockKey = SystemConfigService.advisoryLockKey(key);
+    const runner = this.repo.manager.connection.createQueryRunner();
+    let locked = false;
+    const read: LockedConfigReader = async (configKey) =>
+      runner.manager.findOneBy(SystemConfig, { key: configKey });
+    try {
+      await runner.query("SELECT pg_advisory_lock($1)", [lockKey]);
+      locked = true;
+      return await run(read);
+    } finally {
+      try {
+        if (locked) {
+          await runner.query("SELECT pg_advisory_unlock($1)", [lockKey]);
+        }
+      } catch (err) {
+        this.logger.warn(
+          `pg_advisory_unlock(${lockKey}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        await runner.release();
+      }
+    }
   }
 
   async findOne(key: string): Promise<SystemConfig> {
@@ -495,6 +567,12 @@ export class SystemConfigService implements OnModuleInit {
    * 每次回滚本身写一条 action='rollback' 的历史（含操作者 userId/username/
    * ipAddress）。不走 this.upsert() 是因为它会再落一条 'update'/'create' 历史、
    * 把回滚伪装成普通修改，且其 description 入参会覆盖配置项描述。
+   *
+   * R83: 回滚同样是一次配置写，除 config_history 外还进 append-only 审计。
+   * 这里复用**已登记**的 config.update / config.delete 两个 action（而非新造
+   * config.rollback——那需要同步 audit.md 动作清单与前端 action 文案），回滚
+   * 语义由 detail.viaRollback + detail.historyId 精确定位；detail 只放元数据，
+   * 绝不放回滚前后的值。
    */
   async rollback(
     historyId: number,
@@ -524,6 +602,21 @@ export class SystemConfigService implements OnModuleInit {
             ...options,
           });
           await this.repo.remove(existing);
+          // R83: 回滚到 create = 删除配置行，必须进 append-only 审计。复用
+          // 已登记的 config.delete；回滚语义由 detail.viaRollback / historyId
+          // 标记。detail 只放元数据，不放值。
+          await this.safeAudit({
+            action: "config.delete",
+            resourceId: history.configKey,
+            detail: {
+              historyId,
+              viaRollback: true,
+              valueType: existing.valueType,
+              isSecret: existing.isSecret === true,
+              valueLength:
+                typeof existing.value === "string" ? existing.value.length : 0,
+            },
+          });
         }
         return { deleted: true };
       }
@@ -584,6 +677,24 @@ export class SystemConfigService implements OnModuleInit {
         isSecret: dto.isSecret ?? false,
         action: "rollback",
         ...options,
+      });
+
+      // R83: 回滚是一次配置写，必须进 append-only 审计。复用已登记的
+      // config.update，回滚语义由 detail.viaRollback / historyId 标记；
+      // detail 只放元数据，不放回滚前后的值。
+      await this.safeAudit({
+        action: "config.update",
+        resourceId: history.configKey,
+        detail: {
+          historyId,
+          viaRollback: true,
+          valueType: dto.valueType ?? "string",
+          isSecret: dto.isSecret ?? false,
+          valueLength:
+            typeof history.oldValue === "string" ? history.oldValue.length : 0,
+          previousValueLength:
+            typeof current?.value === "string" ? current.value.length : 0,
+        },
       });
 
       return this.repo.findOneBy({ key: history.configKey });
@@ -658,9 +769,16 @@ export class SystemConfigService implements OnModuleInit {
   }
 
   async getByPrefix(prefix: string): Promise<SystemConfig[]> {
+    // `prefix` 来自 GET /config?prefix=（@Query("prefix")），是"字面量前缀"
+    // 过滤，不是通配搜索。LIKE 里 `%`/`_` 是元字符：不转义时搜 `ai.%`
+    // 会命中所有 ai.* 键、搜 `app._` 会命中 app.X。绑定参数只消除了注入，
+    // 并不消除这一语义放大；与 audit/users/task 等 13 处共用同一转义工具。
+    // PG 的 LIKE 默认转义符就是反斜杠（参数走协议绑定，不经字符串字面量
+    // 解析，standard_conforming_strings 无关），故无需显式 ESCAPE 子句。
+    const escapedPrefix = escapeLikePattern(prefix);
     return this.repo
       .createQueryBuilder("c")
-      .where("c.key LIKE :prefix", { prefix: `${prefix}%` })
+      .where("c.key LIKE :prefix", { prefix: `${escapedPrefix}%` })
       .orderBy("c.key", "ASC")
       .getMany();
   }

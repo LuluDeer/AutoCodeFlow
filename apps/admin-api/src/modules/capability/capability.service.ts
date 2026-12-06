@@ -3,6 +3,12 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+// P3 duplicate-409：23505 判据与约束名读取统一走 common util（task.create 范式）。
+// 严格按约束名分流——只把 uq_capabilities_key 的冲突归为「资源已存在」，别的透传。
+import {
+  isUniqueViolation,
+  uniqueConstraintName,
+} from "../../common/utils/pg-unique-violation.util";
 import { AuditService } from "../audit/audit.service";
 import { UserRole } from "../users/entities/user.entity";
 import {
@@ -53,6 +59,14 @@ import type { DegradePath, ReachabilityCapability } from "./reachability";
 
 /** key 形态：小写字母/数字起头，1-128 位 [a-z0-9._-]。 */
 const KEY_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+
+/**
+ * P3 duplicate-409：`capabilities.key` 的 UNIQUE 约束名（迁移 1790000000103
+ * 显式命名 `uq_capabilities_key`）。只把这个约束的 23505 归为 409，别的唯一
+ * 冲突原样透传——遵守 util 头注「any other unique violation must not be
+ * misreported」的严格判据契约。
+ */
+const CAPABILITY_KEY_UNIQUE_CONSTRAINT = "uq_capabilities_key";
 
 const SCOPE_MODES = new Set(["managed", "supervised", "self_service"]);
 const GUIDANCE_RANK: Record<string, number> = { L1: 1, L2: 2, L3: 3 };
@@ -460,7 +474,22 @@ export class CapabilityService {
         fields.attestation as unknown as CapabilityAttestation | null,
     });
     // adr-026-exempt: 创建路径 INSERT —— entity 来自 repo.create，无前置状态可断言。
-    const saved = await this.repo.save(entity);
+    let saved: Capability;
+    try {
+      saved = await this.repo.save(entity);
+    } catch (err) {
+      // 并发同 key TOCTOU：findOne 预检之后撞 uq_capabilities_key → 409。
+      // catalog 暂无 CAPABILITY_*_EXISTS 码，用已登记的 23505 全局兜底码
+      // RESOURCE_EXISTS（common.ts:77，status=409）。严格按约束名分流：别的
+      // 23505（含其它唯一索引/主键）原样抛出，不吞、不误报成「资源已存在」。
+      if (
+        isUniqueViolation(err) &&
+        uniqueConstraintName(err) === CAPABILITY_KEY_UNIQUE_CONSTRAINT
+      ) {
+        throw new AppError(ErrorCode.RESOURCE_EXISTS);
+      }
+      throw err;
+    }
     await this.writeAudit("capability.create", saved, actor);
     // ARCH-21 时序：DB INSERT 成功之后才 emit（事件即既成事实）。
     this.emitCapabilityChanged(saved.key, "create");

@@ -189,9 +189,18 @@ try {
       './revert': { revertChangeFragment: () => ({ ok: true }) },
       './connection': { connectionService: () => ({}) },
       './workspace': { listWorkspaceFiles: () => [], readWorkspaceFile: () => ({}) },
+      // P2-B 新增：ipc.ts 的 workspaceRoot 信任策略模块。本用例只驱动
+      // revealWorkspacePath（不经过该策略），按纯函数桩注入即可。
+      './workspace-root-policy': {
+        collectTrustedWorkspaceRoots: async () => [],
+        isSystemRootPath: () => false,
+        resolveNoSessionWorkspaceRoot: (raw) => path.resolve(String(raw)),
+      },
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
     });
-    ipc.registerLocalAgentIpcHandlers();
+    // 主进程注册面强制要求传入 sender 闸产物（GuardedIpcMain）；本用例只驱动
+    // handler 的路径 containment，故传入 electron 桩的 ipcMain 记录 handler。
+    ipc.registerLocalAgentIpcHandlers(electronStub.ipcMain);
     const root = mkdtempSync(path.join(tmpdir(), 'result-util-'));
     try {
       mkdirSync(path.join(root, 'src'));

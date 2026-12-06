@@ -200,6 +200,9 @@ async function main(): Promise<void> {
         (await store.get(session.id))!.steps.some((s) => s.stepId === 'b3'),
         '③ 原会话对话保持不变',
       );
+      // forkSession 会异步启动分支会话的 runner；等它落定再清理临时目录，避免
+      // 后台 persist 在 store 已删除后抛「会话不存在」（既有 flake，偶发）。
+      await service.waitForRun(result.sessionId).catch(() => undefined);
     }
 
     // ── ④ 旧步无 stepId ⇒ invalid_input ────────────────────────────────────

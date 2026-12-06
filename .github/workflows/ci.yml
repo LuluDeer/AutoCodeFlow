@@ -15,8 +15,8 @@ on:
   # 它此前同为 PR 门控，结果 6/6 develop push 全 skip、长期无人发现地腐烂。
   workflow_dispatch:
   # QA-08：每日 03:20 UTC（R134 由月度改为 nightly）跑一次跨版本迁移演练（迁移链空库全量 + 二次幂等 +
-  # 实体同步漂移检查 + revert 单步回滚）；主 jobs 由 `if: github.event_name != 'schedule'`
-  # 旁路，仅迁移演练与冒烟套件运行。
+  # 实体同步漂移检查 + revert 单步回滚 + nightly 全量 down/up 演练）；主 jobs 由
+  # `if: github.event_name != 'schedule'` 旁路，仅迁移演练与冒烟套件运行。
   schedule:
     # R134：**nightly 而不是 monthly** —— 月度采样对偶发 flake 几乎没有诊断价值（月度一年仅 12 个样本、
     # 且大概率错过复发窗口）；nightly 一年 365 个样本，且不阻断合并 + 只在 schedule 触发 ⇒ 约 20 分钟/天，可接受。
@@ -452,6 +452,9 @@ jobs:
       # 「down() 写了但从没在日常 CI 跑过」的防复发缺口（R433 发现）。
       # revert 掉最新迁移后立即 re-run 恢复：job 结束时 DB 状态与全链一致；
       # 本 job 之后无依赖 DB 的 step（typecheck 在前、不依赖 DB）。
+      # ⚠️ 单步 revert **只覆盖最新一条**（当前 0207）。同批新增的非最新迁移
+      # （如 0206 的回填 + partial unique index down）或事后被修改的旧 down
+      # 永远轮不到 ⇒ 由下方 nightly 的「revert ALL」步补齐，PR/push 保持秒级。
       # ① 迁移链 ↔ 实体定义漂移检查（migration:generate 必须产出空迁移，
       #    否则说明实体与迁移链脱节——历史真机轮抓过迁移链断裂，此为防复发闸）
       #    仍保持 schedule only（下方 if 不动）：秒级之外的漂移检查按每日 schedule 跑。
@@ -499,12 +502,35 @@ jobs:
           # INSERT INTO / DELETE FROM 其它表；只有 SELECT/日志仍是 no-op。
           reverse=$(printf '%s' "$collapsed" \
             | sed -E 's/DELETE FROM "migrations"//g' \
-            | grep -oE 'DROP (TABLE|INDEX|COLUMN|CONSTRAINT|TYPE|VIEW|FUNCTION|TRIGGER|SCHEMA|SEQUENCE|EXTENSION) IF EXISTS|ALTER TABLE|UPDATE .* SET|INSERT INTO|DELETE FROM' \
+            | grep -oE 'DROP (TABLE|INDEX|COLUMN|CONSTRAINT|TYPE|VIEW|FUNCTION|TRIGGER|SCHEMA|SEQUENCE|EXTENSION)( CONCURRENTLY)? IF EXISTS|ALTER TABLE|UPDATE .* SET|INSERT INTO|DELETE FROM' \
             || true)
           [ -n "$reverse" ] \
             || { echo "::error::revert did not execute a reverse SQL side effect (down() may be a no-op)"; exit 1; }
           npm run migration:run
           echo "revert + re-run OK：down 路径可达且有副作用"
+      - name: QA-08 drill — revert ALL migrations then re-run (schedule only)
+        # 单步 revert 只跑最新一条 down；本步在 nightly 逐条 revert 到零，
+        # 再一次性 run 回全链，确保**每一个** migration 的 down() 都被真实执行
+        # （0206 这类同批新增但非最新的回填/部分唯一索引迁移由此被覆盖）。
+        # 只在 schedule 跑：空库上逐条 revert 约分钟级，不拖慢 PR/push。
+        if: github.event_name == 'schedule'
+        working-directory: apps/admin-api
+        run: |
+          total=$(find src/migrations -maxdepth 1 -name '*.ts' \
+            ! -name '*.spec.ts' ! -name '*.d.ts' ! -name 'Qa08DriftCheck*' \
+            | wc -l | tr -d ' ')
+          echo "QA-08 revert-all: $total migrations"
+          [ "$total" -gt 1 ] \
+            || { echo "::error::migration 扫描面塌方（${total}）—— 拒绝把 0/1 条当全量演练"; exit 1; }
+          for i in $(seq 1 "$total"); do
+            out=$(npm run migration:revert 2>&1) \
+              || { echo "$out"; echo "::error::revert #$i failed"; exit 1; }
+            plain=$(printf '%s\n' "$out" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
+            printf '%s' "$plain" | grep -qE 'DELETE FROM "migrations"' \
+              || { echo "::error::revert #$i did not delete a migration record (down() may be a no-op)"; exit 1; }
+          done
+          npm run migration:run
+          echo "revert-all + re-run OK：$total 个 down() 全部真实执行，DB 恢复全链"
 
   # ── 依赖安全审计：prod 依赖链 moderate 及以上红灯（SEC-06）────────
   # ① 门槛从 high 升到 moderate：moderate 已是可利用 DoS 级（如
@@ -1450,6 +1476,25 @@ jobs:
       # 「守卫的守卫」在重构中退化成子串匹配。
       - name: Guards-wired guard itself has teeth (selftest)
         run: node scripts/check-guards-wired.mjs --selftest
+      # zh 翻译质量守卫：判据与 apps/admin-web/src/__tests__/i18n-zh-translation-quality.test.ts
+      # 同源，但那份 spec 只在 test:web（vitest）里跑——若 test:web 被跳过就无人发现
+      # 「整句英文被原样复制进 zh 词条」。这里把零依赖 CLI 形态接到 CI 守卫面，
+      # 与本地 test:guards:repo 双面同跑；自检随 npm script 一并执行（--selftest && 主跑）。
+      - name: zh translation quality guard (no untranslated-English residue)
+        run: npm run check:i18n-zh-translation
+      # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
+      # 本地 caller 已进 test:guards:repo，此 step 是 CI 面（check-guards-wired 要求双面都真跑）。
+      - name: Event catalog parity
+        run: npm run check:event-catalog-parity
+      # CI 链段调用者守卫（自举）：任何 workflow 都不跑 test:guards:chain，CI 是逐条
+      # npm run check:*。没有这条守卫，「文件名不带 check-/agent-、只加进 chain」的
+      # 守卫会在 CI 静默裸奔（已发生 2 次：mcp-doc-params / execution-status-enum）。
+      # 本 step 既跑守卫自身，也是新 chain 段 `npm run check:ci-chain-parity` 的 CI 调用者。
+      - name: Chain segments all have CI callers
+        run: npm run check:ci-chain-parity
+      # C0 日志净化自检（审计新增守卫；自检须本地与 CI 两面都真跑，见 //selftest-wiring）。
+      - name: Log sanitization guard selftest
+        run: node scripts/check-log-sanitization.mjs --selftest
       # desktop 的 selftest 必须被 test:main 执行：48 个文件里曾有 2 个（browser / package-candidate）
       # 从未在 CI 跑过，而它们的头注都写着「Run via: npm run test:main」——文档说它跑，实际不跑。
       # T4：--selftest 反证「npm run test:main:subset 被当成跑了 test:main」（前缀误配）、
@@ -1859,6 +1904,18 @@ jobs:
           node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
           node scripts/check-mcp-admin-dto-reconcile.mjs
 
+      # ── 本地 chain-only 守卫补进 CI（owner-ci-guard-parity，2026-12-05）──────
+      # 这两个守卫的**脚本文件名刻意不带 check- 前缀**（mcp-doc-params-guard.mjs /
+      # execution-status-enum-guard.mjs），因此不在 check-guards-wired /
+      # check-guard-liveness 的扫描面里；此前只在本地 test:guards:chain
+      # （guards-chain-steps.json 第 133/134 行，链段 144/145）真跑，CI 从不执行
+      # —— 本地绿、CI 不设防。两条都是零依赖、离线、秒级（自检 15/9 例 + 主跑），
+      # 这里直接调 npm script 与本地链保持单一定义，不引入新依赖/新服务/新 action。
+      - name: MCP doc params vs tool schema guard (chain-only → CI)
+        run: npm run check:mcp-doc-params
+      - name: ExecutionStatus enum vs frontend mappings guard (chain-only → CI)
+        run: npm run check:execution-status-enum
+
       - name: Cross-end posture consistency guard (R83)
         run: npm run check:cross-end-consistency
 
@@ -2060,6 +2117,17 @@ jobs:
       # 自检，无需网络与 admin-api；bash 在 ubuntu runner 原生可用。
       - name: install.sh artifact sha256 selftest (E-P2-P6)
         run: bash scripts/install-artifact-sha256.selftest.sh
+      # ── Tier A（fix-ci-remainder 审计 / ci-chain-parity 补接线）────────────
+      # 这 3 段此前挂在 scripts/ci-chain-parity-guard.mjs 的 EXEMPTIONS 下
+      # （理由「辅助库自检、CI 无独立调用者」）。上轮 fix-ci-remainder 审计评为
+      # Tier A：有检出力、零依赖、秒级，应补 CI 调用者。补上后 EXEMPTIONS 同步删这 3 条，
+      # 否则陈旧豁免 ⇒ 红。三段均为已存在的 npm script，不引入新依赖 / action。
+      - name: Private-IP judge selftest (Tier A)
+        run: npm run check:private-ip
+      - name: Strip-comments + regex-literal selftest (Tier A)
+        run: npm run check:strip-comments
+      - name: Health-snapshot selftest (Tier A)
+        run: npm run test:health-snapshot-selftest
 
   # ── A4（DEEP_REVIEW §七）：消费方路由面快照守卫（零依赖 node 脚本）──────
   # mcp-server 与 acf-cli 各自硬编码 70+ 条 admin-api 路由字符串，与 openapi
@@ -3094,6 +3162,15 @@ jobs:
       - name: Main-process selftests (48 files, incl. agent host/journal)
         working-directory: apps/executor-desktop
         run: npm run test:main
+      # PRELOAD-BUNDLE-SELFTEST：bundle-preload.cjs 的 --selftest（4 条反证）上轮
+      # 加了却从未被任何门禁执行；守卫主跑在 build:main 每次构建必跑，但自检本体
+      # 是死代码。本 job 已 npm ci 桌面依赖（esbuild 在 apps/executor-desktop/
+      # node_modules），纯内存夹具不碰 dist，零新增构建依赖。保持上一步的
+      # `run: npm run test:main` 逐字不变（check-desktop-selftests-wired 按该行判据）。
+      # 与本地 test:guards:selftests 的 check:preload-bundle:selftest 两面同跑。
+      - name: Preload bundle selftest (4 counter-examples)
+        working-directory: apps/executor-desktop
+        run: node scripts/bundle-preload.cjs --selftest
       - name: Renderer selftests (design tokens, a11y, IPC anchors, security posture)
         working-directory: apps/executor-desktop
         run: npm run test:renderer

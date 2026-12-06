@@ -993,6 +993,13 @@
       "reason": "解析器选项：itemsKeys 覆盖（例如 inbox 用 data 而非 items），纯调用约定",
       "owner": "web-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/sops.ts",
+      "name": "SopMediaApiError",
+      "reason": "blob 错误解析视图模型：viewMedia 用 responseType=blob，拦截器拿不到 JSON；此类型描述前端从 blob 手工解析出的 {errorCode,message,params,__status}，无后端 DTO schema 可派生",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

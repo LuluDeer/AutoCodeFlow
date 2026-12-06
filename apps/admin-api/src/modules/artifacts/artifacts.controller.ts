@@ -8,8 +8,10 @@ import {
   Param,
   Put,
   Query,
+  Req,
   Res,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
@@ -33,6 +35,10 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { buildContentDisposition } from "../executor-package/executor-package.controller";
 import { ArtifactsService } from "./artifacts.service";
+import {
+  ArtifactUploadAuthGuard,
+  type ArtifactUploadRequest,
+} from "./artifact-upload-auth.guard";
 import { MAX_ARTIFACT_SIZE_BYTES } from "./artifacts.constants";
 // A-2: 下载成功路径的审计落证（@Optional 与 notification.service 同先例——
 // ArtifactsModule 生产装配 imports AuditModule，存量测试未提供时旁路）。
@@ -58,7 +64,8 @@ import {
 /**
  * FEAT-05：执行产物通道。
  *
- *  - 上传（机器对机器，`@Public` + 处理器内校验执行器凭据）：
+ *  - 上传（机器对机器，`@Public` + `ArtifactUploadAuthGuard` 在 body 解析前
+ *    校验凭据，handler 内保留裸调兜底）：
  *    PUT /api/executions/:execId/artifacts/:name
  *  - 下载 / 列表（管理台 JWT，全局 JwtAuthGuard；GCO §5 起任意登录用户可达，
  *    服务层按 tasks.ownerUserId / 项目 editor+ 角色收窄，无主产物恒不可见）：
@@ -121,6 +128,9 @@ export class ArtifactsController {
   ) {}
 
   @Public()
+  // 前置鉴权：guard 先于 FileInterceptor 执行，避免未认证请求先把 100MB
+  // multipart body 读进 memoryStorage（见 guard 头注）。
+  @UseGuards(ArtifactUploadAuthGuard)
   @WriteGuard("artifact", {
     scope: "token",
     reason: "执行器持 per-execution 回调令牌上传产物",
@@ -165,6 +175,7 @@ export class ArtifactsController {
     @Headers("authorization") auth: string | undefined,
     @Query("sha256") sha256: string | undefined,
     @UploadedFile() file?: Express.Multer.File,
+    @Req() req?: ArtifactUploadRequest,
   ) {
     // FileInterceptor 在 body 解析前接管 multipart；机器侧也可能直接 PUT 原始
     // 字节——两种形态统一要求携带名为 "file" 的字段。
@@ -172,8 +183,11 @@ export class ArtifactsController {
     if (!buf) {
       throw new AppError(ErrorCode.ARTIFACT_FILE_MISSING);
     }
-    // 凭据校验（内部会确认执行行存在）。
-    await this.svc.verifyUploadAuth(execId, auth);
+    // 生产路径由 ArtifactUploadAuthGuard 在 body 解析前完成校验并挂上执行行；
+    // 裸调 controller（单测/内部调用）没有 guard 时在这里补一次，保持旧语义。
+    if (!req?.artifactExecution) {
+      await this.svc.verifyUploadAuth(execId, auth);
+    }
     const stored = await this.svc.saveArtifact(
       execId,
       name,

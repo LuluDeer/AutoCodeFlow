@@ -14,12 +14,12 @@
  * api 层 mock（usersApi）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder，
 // 对齐 projects-page.test.tsx 的双重保险口径）
-import { Modal } from 'antd';
+import { Modal, Form } from 'antd';
 import UserManagementPage from '../pages/UserManagementPage';
 import { usersApi } from '../api/users';
 import type { User } from '../api/users';
@@ -85,6 +85,23 @@ function renderPage(initialEntry = '/users') {
   );
 }
 
+/**
+ * useIsMobile 的 matchMedia 桩：仅 `(max-width: 768px)` 命中移动端分支，
+ * 其余 antd 内部查询不命中（对齐 ui09-mobile-round3-content.test.tsx 先例）。
+ */
+function stubMatchMedia(isMobile: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: isMobile && q.includes('max-width: 768px'),
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
   (Array.from(root.querySelectorAll('button')) as HTMLButtonElement[]).find(
     (b) => (b.textContent ?? '').replace(/\s/g, '') === text,
@@ -127,6 +144,8 @@ async function cancelModalByTitle(titleText: string) {
 }
 
 beforeEach(() => {
+  // 移动端用例会改写 matchMedia：每个用例先恢复桌面默认，避免顺序串味
+  stubMatchMedia(false);
   mockedUsers.list.mockReset().mockResolvedValue({ items: usersFixture, list: usersFixture, total: 3, page: 1, pageSize: 20 });
   mockedUsers.create.mockReset();
   mockedUsers.update.mockReset();
@@ -513,5 +532,242 @@ describe('UserManagementPage 启用/禁用开关（P1-1）', () => {
       expect(mockedUsers.update).toHaveBeenCalled();
     });
     expect(mockedUsers.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── 页码越界 / pageSize 钳制（R5 真栈缺陷回归）──────────────────────────
+//
+// 反证口径（修复前的旧代码上本组必红）：
+//   · 旧代码 page/pageSize 只校验「正整数」，`?page=999` 原样进 state 并请求
+//     999；后端如实返回 items=[] / total=1。移动端空态只看 debouncedSearch，
+//     于是渲染「暂无用户」且没有任何分页入口；桌面分页 current 直接传 page，
+//     antd 只做视觉夹取、不触发 onChange ⇒「暂无用户 + 共 1 条」同屏矛盾。
+//   · 旧代码 `?pageSize=999` 原样进 state：UI 分页器显示「999 条/页」，请求虽被
+//     API 层夹到 100，但页面口径与真实请求不一致。
+// 故以下用例在旧代码上分别红在「越界文案/回到第一页/自动钳制/请求 pageSize=20」。
+describe('UserManagementPage 页码越界 / pageSize 钳制（R5 真栈缺陷）', () => {
+  /** 独立 router：可断言「回到第一页」/自动钳制后的最终 URL。 */
+  function renderUserRouter(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/users', element: <UserManagementPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return router;
+  }
+
+  it('390：?page=999 有数据但当前页无行 → 越界文案 + 回到第一页，不谎报空库', async () => {
+    stubMatchMedia(true);
+    const admin = makeUser({ id: 1, username: 'admin', role: 'admin' });
+    mockedUsers.list.mockReset().mockImplementation((p) =>
+      Promise.resolve(
+        p === 999
+          ? { items: [], list: [], total: 1, page: 999, pageSize: 20, totalPages: 1 }
+          : { items: [admin], list: [admin], total: 1, page: 1, pageSize: 20, totalPages: 1 },
+      ),
+    );
+    const router = renderUserRouter('/users?page=999');
+
+    expect(await screen.findByText('当前页无数据（共 1 名用户）')).toBeTruthy();
+    expect(screen.queryByText('暂无用户')).toBeNull();
+    // 确实是移动端卡片分支（不是桌面表格在兜底）
+    expect(document.querySelector('.ant-table')).toBeNull();
+    expect(mockedUsers.list).toHaveBeenLastCalledWith(999, 20, expect.anything(), undefined);
+
+    fireEvent.click(screen.getByRole('button', { name: '回到第一页' }));
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(await screen.findByText('admin')).toBeTruthy();
+    // URL-SYNC 既有语义：回到默认值即从 URL 删除 page，而不是写 page=1
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('真·空库（total=0）仍显示「暂无用户」，不误判为越界', async () => {
+    stubMatchMedia(true);
+    mockedUsers.list.mockReset().mockResolvedValue({
+      items: [], list: [], total: 0, page: 1, pageSize: 20, totalPages: 0,
+    });
+    renderUserRouter('/users');
+
+    expect(await screen.findByText('暂无用户')).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
+  });
+
+  it('搜索无匹配优先「没有匹配的用户」，不误判为越界', async () => {
+    stubMatchMedia(true);
+    mockedUsers.list.mockReset().mockResolvedValue({
+      items: [], list: [], total: 0, page: 1, pageSize: 20, totalPages: 0,
+    });
+    renderUserRouter('/users?q=zzz');
+
+    expect(await screen.findByText('没有匹配的用户')).toBeTruthy();
+    expect(screen.queryByText(/当前页无数据/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
+  });
+
+  it('1440：?page=999 数据到达后按 totalPages 钳制到末页，最终显示用户行', async () => {
+    stubMatchMedia(false);
+    const admin = makeUser({ id: 1, username: 'admin', role: 'admin' });
+    mockedUsers.list.mockReset().mockImplementation((p) =>
+      Promise.resolve(
+        p === 999
+          ? { items: [], list: [], total: 1, page: 999, pageSize: 20, totalPages: 1 }
+          : { items: [admin], list: [admin], total: 1, page: 1, pageSize: 20, totalPages: 1 },
+      ),
+    );
+    const router = renderUserRouter('/users?page=999');
+
+    expect(await screen.findByText('admin')).toBeTruthy();
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(screen.queryByText('暂无用户')).toBeNull();
+    // 回到默认页即删除 URL 中的 page 参数
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('?pageSize=999：回落 20（请求与分页器口径一致，不显示 999）', async () => {
+    stubMatchMedia(false);
+    renderUserRouter('/users?pageSize=999');
+
+    await waitFor(() =>
+      expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
+    );
+    expect(screen.queryByText(/999/)).toBeNull();
+  });
+});
+
+// ─── 后端 @Max(10000) 页号上限：深链 ?page=99999 不得把 400 引到页面 ───────
+describe('UserManagementPage page 深链上限（后端 @Max(10000)）', () => {
+  const pagesOfCalls = () =>
+    mockedUsers.list.mock.calls.map((call) => call[0] as number);
+
+  it('?page=99999 → 首帧 list page=10000，全程无 >10000 请求', async () => {
+    // 反证口径（旧代码必红）：旧初始 state 与 URL→state setter 只有 `>0`
+    // 校验，?page=99999 原样进 usersApi.list → 真栈后端 400。
+    renderPage('/users?page=99999');
+
+    await waitFor(() => expect(pagesOfCalls().length).toBeGreaterThan(0));
+    // 等 URL→state effect 与可能的二次请求落定。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+
+    expect(pagesOfCalls()[0]).toBe(10000);
+    expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：新建用户的 loading 来自
+ * `createMutation.isPending`，要到 `validateFields()` 之后才置位 ⇒ 校验在途
+ * 连点会各建一个用户。把 validateFields 挂起模拟「同一帧双击」：无同步 ref 锁
+ * 时两次点击都会进入处理函数；有锁时只有第一次能进入。控制组在同一弹窗实例上
+ * 再提交一次（首次 create 故意失败，Modal 不关闭），证明锁在 finally 释放。
+ */
+describe('UserManagementPage 新建用户提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「创建」只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mockedUsers.create.mockRejectedValueOnce(new Error('用户名已存在'));
+    mockedUsers.create.mockResolvedValue(makeUser({}) as never);
+    try {
+      renderPage();
+      await screen.findByText('alice');
+      fireEvent.click(screen.getByText('新建用户'));
+
+      // 两次点击都落在校验在途窗口：loading={createMutation.isPending} 此刻仍为 false
+      fireEvent.click(findBtn(document.body, '创建')!);
+      fireEvent.click(findBtn(document.body, '创建')!);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(mockedUsers.create).toHaveBeenCalledTimes(1));
+      // 首次 create 失败 ⇒ Modal 保持打开（onSuccess 才关闭）⇒ 控制组复用同一实例
+      await screen.findAllByText('用户名已存在');
+
+      // 控制组：同一弹窗、同一 createSubmitLockRef，锁已在 finally 释放 ⇒ 仍能再提交
+      fireEvent.click(findBtn(document.body, '创建')!);
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(mockedUsers.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（重置密码独立锁）：`resetPwdMutation.isPending` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各发一次重置。重置密码与新建用户
+ * 是两把**独立**的锁，互不串扰。挂起 validateFields 模拟同一帧双击；控制组首次
+ * update 故意失败（Modal 保持打开），同实例再提交证明 finally 解锁。
+ * toast 断言用 findAllByText，避免跨用例残留的 antd 通知串扰。
+ */
+describe('UserManagementPage 重置密码提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「确认重置」只 update 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mockedUsers.update.mockRejectedValueOnce(new Error('首次重置失败'));
+    mockedUsers.update.mockResolvedValue(makeUser({}) as never);
+    try {
+      renderPage();
+      await screen.findByText('alice');
+
+      const row = screen.getByText('alice').closest('tr') as HTMLElement;
+      fireEvent.click(findBtn(row, '重置密码')!);
+      await screen.findByPlaceholderText('请输入新密码');
+
+      // 两次点击都落在校验在途窗口：loading={resetPwdMutation.isPending} 此刻仍为 false
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      expect(pending).toHaveLength(1); // 第二次点击必须被独立 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ newPassword: 'NewPass1!' }));
+      await waitFor(() => expect(mockedUsers.update).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次重置失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setResetPwdModalOpen(false)（onSuccess）未执行 ⇒ 控制组复用同一实例
+
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ newPassword: 'NewPass1!' }));
+      await waitFor(() => expect(mockedUsers.update).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

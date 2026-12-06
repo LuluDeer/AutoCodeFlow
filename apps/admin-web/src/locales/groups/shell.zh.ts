@@ -289,6 +289,13 @@ export default {
   'workbench.session.status.succeeded': '已完成',
   'workbench.session.status.waiting_input': '等待补充信息',
   'workbench.tool.status.error': '失败',
+  'workbench.tool.status.awaitingApproval': '待审批',
   'workbench.tool.status.ok': '成功',
   'workbench.tool.status.running': '进行中',
+  'agents.status.aborted': '已中止',
+  'agents.status.budgetExceeded': '预算超限',
+  'agents.toolStatus.circuitOpen': '已熔断',
+  'agents.toolStatus.denied': '已拒绝',
+  'agents.toolStatus.inFlight': '已发起（结果未知）',
+  'agents.toolStatus.timeout': '已超时',
 } as const;

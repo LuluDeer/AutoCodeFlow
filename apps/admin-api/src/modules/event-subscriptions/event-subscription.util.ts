@@ -14,11 +14,20 @@ import { EVENT_SCHEMA_VERSION } from "../../common/events/domain-events";
  *   handleCallback winner 分支）。
  * - executor.offline / deployment.completed：本任务补的发布点（executor.service
  *   三处 OFFLINE 翻转 / app-deployment.service 部署终态落库后，均 fail-open）。
+ * - execution.killed：task.service.emitKilledEvent 已按 ExecutionTerminalEventPayload
+ *   发出，且其载荷注释明确声明「FEAT-07 出站派发器可复用同一条失败类消费路径」；
+ *   与 failed 同形、同样带 viaRelay 守卫，纳入目录才算兑现该契约（此前只 emit
+ *   不订阅 ⇒ 订阅方永远收不到 kill 终态）。
+ * - executor.online：executor.service.emitExecutorOnline 已按 offline 同形发出，
+ *   注释写明「给订阅方造成无意义扇出」「event_outbox 打爆」——发布点本就为订阅方
+ *   而设（且刻意只在真实跃迁 emit）；缺这一项目录则该事件没有任何消费方（死事件）。
  */
 export const SUBSCRIBABLE_EVENTS = [
   "execution.completed",
   "execution.failed",
+  "execution.killed",
   "executor.offline",
+  "executor.online",
   "deployment.completed",
 ] as const;
 
@@ -113,9 +122,10 @@ export interface OutboundEventEnvelope {
 }
 
 /**
- * 构造出站载荷。execution.* 来自 ExecutionTerminalEventPayload（ARCH-21
- * 契约原样透传）；executor.offline / deployment.completed 为本任务定义的
- * 形状（字段全为原始类型，与 domain-events.ts 设计约束一致）。
+ * 构造出站载荷。execution.*（completed / failed / killed）来自
+ * ExecutionTerminalEventPayload（ARCH-21 契约原样透传）；executor.offline /
+ * executor.online（同形对称）/ deployment.completed 为本任务定义的形状（字段全为
+ * 原始类型，与 domain-events.ts 设计约束一致）。
  */
 export function buildEventPayload(
   eventName: string,

@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { Form } from 'antd';
 import ApplicationDetailPage from '../pages/ApplicationDetailPage';
 import { applicationsApi, deploymentsApi, type Application, type VersionHistoryEntry } from '../api/applications';
 import { tasksApi, type Task } from '../api/tasks';
@@ -442,5 +443,76 @@ describe('ApplicationDetailPage 版本历史与双动作门控（R1 §4.2）', (
     // 部署行拉不到 = 无从安全勾选：错误如实上屏，且绝不下发
     // （弹窗 DOM 因 antd 关闭动画在 jsdom 不完成而残留，故不断言节点移除）
     expect(mockedApps.deployVersion).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：SettingsTab 的 `saving` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各发一次 update（真机即重复 PATCH /
+ * 版本号冲突）。挂起 validateFields 模拟同一帧双击：无同步 ref 锁时两次点击都进入
+ * handleSave，有锁时只有第一次进入。控制组：首次 update 故意失败（Tab 不卸载），
+ * 同实例再提交证明 finally 解锁。toast 断言用 findAllByText，规避跨用例残留。
+ */
+describe('ApplicationDetailPage 设置保存幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  function renderSettingsPage() {
+    return render(
+      <MemoryRouter initialEntries={['/applications/app-1?tab=settings']}>
+        <Routes>
+          <Route path="/applications/:id" element={<ApplicationDetailPage />} />
+          <Route path="/applications" element={<div>app-list-mock</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it('挂起 validateFields → 连点两次「保存修改」只 update 一次；解锁后可再次保存', async () => {
+    const { pending, spy } = hangValidateFields();
+    mockedApps.update.mockRejectedValueOnce(new Error('首次保存失败'));
+    mockedApps.update.mockResolvedValue(appFixture);
+    try {
+      renderSettingsPage();
+      await screen.findAllByText('demo-app');
+      const saveBtn = await waitFor(() => {
+        const b = Array.from(document.body.querySelectorAll('button')).find(
+          (x) => (x.textContent ?? '').replace(/\s/g, '') === '保存修改',
+        ) as HTMLButtonElement;
+        expect(b).toBeTruthy();
+        return b;
+      });
+      expect(saveBtn.disabled).toBe(false); // 管理员才可保存
+
+      // 两次点击都落在校验在途窗口：loading={saving} 此刻仍为 false
+      fireEvent.click(saveBtn);
+      fireEvent.click(saveBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ version: '1.2.0', runtime: 'python' }));
+      await waitFor(() => expect(mockedApps.update).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次保存失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ onUpdated 未触发、Tab 不卸载 ⇒ 控制组复用同一按钮实例
+
+      fireEvent.click(saveBtn);
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ version: '1.2.0', runtime: 'python' }));
+      await waitFor(() => expect(mockedApps.update).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

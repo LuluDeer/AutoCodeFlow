@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, del } from '../client.js';
+import { pageOption } from '../args.js';
 import { emitError, statusColor, confirmDestructive } from '../ui.js';
 
 interface Deployment {
@@ -56,11 +57,11 @@ export function deployCommand(): Command {
   // acf deploy list [appId] —— 与 apps.ts 的 `app deployments` 同源同契约。
   cmd.command('list [appId]')
     .description('List deployments (optionally filtered by application) — same data as: acf app deployments')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size', pageOption('--page-size'), 20)
     // --json 补面（UX 统一）：列表/信封形态 → 单行紧凑 JSON
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (appId, opts: { page?: string; pageSize?: string; json?: boolean }) => {
+    .action(async (appId, opts: { page: number; pageSize: number; json?: boolean }) => {
       const spinner = ora('Fetching deployments…').start();
       try {
         // app-deployment.service.findAll returns `{ data, total }`

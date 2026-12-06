@@ -49,7 +49,7 @@
 | `qa05-callback-tier-selftest.mjs` | QA-05 回调 10k/分钟档：探针执行器造 1000 个 RUNNING 执行 → 100×100 批量回调（`npm run test:qa05-callback-tier`） |
 
 ### 种子/演示数据
-`demo-seed.mjs`（demo- 前缀任务）、`demo-failure-seed.mjs`、各自 `.selftest.mjs`——需 admin-api 已启动。
+`demo-seed.mjs`（demo- 前缀任务 + demo-sop- 前缀 SOP + demo-app 演示应用，幂等按 name/slug 复用；应用走上传端点落版本快照）、`demo-failure-seed.mjs`、各自 `.selftest.mjs`——需 admin-api 已启动。
 
 ### 校验/门禁（零依赖或只读）
 | 脚本 | 说明 |

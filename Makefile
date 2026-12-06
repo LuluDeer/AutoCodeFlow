@@ -1,4 +1,4 @@
-.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck db-migrate db-seed logs status \
+.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck sem-index sem-sync sem check db-migrate db-seed logs status \
         demo demo-down demo-reset demo-desktop demo-desktop-agent demo-desktop-diagnose demo-headless-agent demo-ops-agent \
         deploy deploy-source deploy-dry-run doctor selftest-deploy
 
@@ -110,6 +110,20 @@ lint: ## 运行代码检查（等价 npm run lint:all）
 
 typecheck: ## 运行 TypeScript 类型检查（等价 npm run typecheck:all）
 	npm run typecheck:all
+
+sem-index: ## 重建中文语义索引（增量；需 LM Studio server：lms server start）
+	python3 scripts/sem-search.py build
+
+sem-sync: ## 先同步 codegraph 索引，再增量重建语义索引（刚改完代码后用）
+	codegraph sync
+	python3 scripts/sem-search.py build
+
+sem: ## 中文需求语义检索，用法：make sem Q="任务超时怎么重试" EN="retry backoff"
+	@test -n "$(Q)" || (echo '用法: make sem Q="中文需求" [EN="english keywords"]'; exit 1)
+	python3 scripts/sem-search.py "$(Q)" $(if $(EN),--en "$(EN)",) -k $(or $(K),8)
+
+check: ## 改动后的验收门：sync + 受影响包 typecheck + 改动文件 lint + 相邻测试
+	@node scripts/check.mjs $(if $(FILES),--files "$(FILES)",) $(if $(NO_SYNC),--no-sync,)
 
 # ── 数据库 ────────────────────────────────────────────────────
 db-migrate: ## 运行数据库迁移
