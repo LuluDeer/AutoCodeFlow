@@ -97,7 +97,7 @@ export default function RolloutModal({
       onCancel={onCancel}
       confirmLoading={upgradingAll}
       okText={t('appDeploy.action.confirmUpgrade')}
-      okButtonProps={{ icon: <UpCircleOutlined /> }}
+      okButtonProps={{ icon: <UpCircleOutlined />, 'aria-busy': upgradingAll }} // A11Y: antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy
       width={520}
     >
       <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>

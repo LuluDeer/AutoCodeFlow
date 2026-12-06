@@ -495,6 +495,12 @@ export class SystemConfigService implements OnModuleInit {
    * 每次回滚本身写一条 action='rollback' 的历史（含操作者 userId/username/
    * ipAddress）。不走 this.upsert() 是因为它会再落一条 'update'/'create' 历史、
    * 把回滚伪装成普通修改，且其 description 入参会覆盖配置项描述。
+   *
+   * R83: 回滚同样是一次配置写，除 config_history 外还进 append-only 审计。
+   * 这里复用**已登记**的 config.update / config.delete 两个 action（而非新造
+   * config.rollback——那需要同步 audit.md 动作清单与前端 action 文案），回滚
+   * 语义由 detail.viaRollback + detail.historyId 精确定位；detail 只放元数据，
+   * 绝不放回滚前后的值。
    */
   async rollback(
     historyId: number,
@@ -524,6 +530,21 @@ export class SystemConfigService implements OnModuleInit {
             ...options,
           });
           await this.repo.remove(existing);
+          // R83: 回滚到 create = 删除配置行，必须进 append-only 审计。复用
+          // 已登记的 config.delete；回滚语义由 detail.viaRollback / historyId
+          // 标记。detail 只放元数据，不放值。
+          await this.safeAudit({
+            action: "config.delete",
+            resourceId: history.configKey,
+            detail: {
+              historyId,
+              viaRollback: true,
+              valueType: existing.valueType,
+              isSecret: existing.isSecret === true,
+              valueLength:
+                typeof existing.value === "string" ? existing.value.length : 0,
+            },
+          });
         }
         return { deleted: true };
       }
@@ -584,6 +605,24 @@ export class SystemConfigService implements OnModuleInit {
         isSecret: dto.isSecret ?? false,
         action: "rollback",
         ...options,
+      });
+
+      // R83: 回滚是一次配置写，必须进 append-only 审计。复用已登记的
+      // config.update，回滚语义由 detail.viaRollback / historyId 标记；
+      // detail 只放元数据，不放回滚前后的值。
+      await this.safeAudit({
+        action: "config.update",
+        resourceId: history.configKey,
+        detail: {
+          historyId,
+          viaRollback: true,
+          valueType: dto.valueType ?? "string",
+          isSecret: dto.isSecret ?? false,
+          valueLength:
+            typeof history.oldValue === "string" ? history.oldValue.length : 0,
+          previousValueLength:
+            typeof current?.value === "string" ? current.value.length : 0,
+        },
       });
 
       return this.repo.findOneBy({ key: history.configKey });

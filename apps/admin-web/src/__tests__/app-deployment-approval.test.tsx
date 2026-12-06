@@ -135,6 +135,29 @@ describe('AppDeploymentPage 部署审批流（DEP-04）', () => {
     await waitFor(() => expect(approveBtn.getAttribute('aria-busy')).toBe('false'));
   });
 
+  // A11Y 反证：拒绝弹窗的 OK 按钮同样只靠 confirmLoading，读屏在途无「忙」提示。
+  it('A11Y：拒绝请求在途时确认按钮暴露 aria-busy，结束后复位', async () => {
+    type RejectResult = Awaited<ReturnType<typeof deploymentsApi.reject>>;
+    let failReject!: (reason?: unknown) => void;
+    vi.mocked(deploymentsApi.reject).mockImplementation(
+      () => new Promise<RejectResult>((_resolve, reject) => { failReject = reject; }),
+    );
+    mockList([pendingDep()]);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    fireEvent.click(await screen.findByText('拒绝'));
+    await screen.findByText('拒绝部署请求');
+    const okBtn = screen.getByRole('button', { name: /确\s*认\s*拒\s*绝/ });
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failReject(Object.assign(new Error('reject failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
+  });
+
   it('第二人规则：提交者本人的请求，批准/拒绝禁用且出现撤回入口', async () => {
     mockList([pendingDep({ approvalMeta: { requestedBy: 1, requestedByName: 'bob' } })]);
     render(<AppDeploymentPage applicationId="app-1" />);

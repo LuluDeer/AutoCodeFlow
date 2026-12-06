@@ -1,5 +1,8 @@
 /**
  * R83：配置写动作的审计（config.create / config.update / config.delete）。
+ * rollback 也是配置写：复用 config.update / config.delete，由 detail.viaRollback
+ * 与 detail.historyId 标记回滚来源（不新建 action，避免 audit.md 清单与前端
+ * action 文案漂出本切片边界）。
  *
  * 背景：`config` 模块此前**完全没有审计** —— 改一次 `executor.sharedToken` 只能靠
  * `config_history` 那条**会被保留期清理**的行回答「谁改的」；而 `audit_logs` 是 append-only、
@@ -10,7 +13,7 @@
  *  ② **detail 里没有值**（只有长度与元数据）——配置项的价值往往就在那个值里；
  *  ③ 审计抛错时配置写入**照常成功**，且 `logger.error` 有痕（fail-open，但绝不静默）。
  */
-import { Logger } from "@nestjs/common";
+import { Logger, NotFoundException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { SystemConfigService } from "../config.service";
@@ -44,6 +47,7 @@ const mockHistoryRepo = () => ({
   create: jest.fn((v: any) => v),
   save: jest.fn(async (v: any) => v),
   findOne: jest.fn(async () => null),
+  findOneBy: jest.fn(async () => null),
   find: jest.fn(async () => []),
   createQueryBuilder: jest.fn(() => ({
     delete: jest.fn().mockReturnThis(),
@@ -64,7 +68,7 @@ async function harness(auditService?: { log: jest.Mock }) {
       { provide: AuditService, useValue: audit },
     ],
   }).compile();
-  return { svc: module.get(SystemConfigService), repo, audit };
+  return { svc: module.get(SystemConfigService), repo, historyRepo, audit };
 }
 
 describe("R83 · 配置写动作落审计", () => {
@@ -156,6 +160,113 @@ describe("R83 · 配置写动作落审计", () => {
       h.svc.upsert({ key: "k1", value: "v1" } as any),
     ).resolves.toBeDefined();
     expect(h.repo.rows.get("k1").value).toBe("v1");
+    expect(errSpy).toHaveBeenCalled();
+    expect(String(errSpy.mock.calls[0][0])).toContain(
+      "config audit write failed",
+    );
+    errSpy.mockRestore();
+  });
+});
+
+describe("R83 · 配置回滚的审计（反证：删掉 rollback 里的 safeAudit 即红）", () => {
+  it("rollback（update 历史）落 config.update，detail 带 viaRollback/historyId 且不含值", async () => {
+    const h = await harness();
+    h.repo.rows.set("logRetention.days", {
+      key: "logRetention.days",
+      value: "30",
+      valueType: "number",
+      isSecret: false,
+      description: "d",
+    });
+    h.historyRepo.findOneBy.mockResolvedValue({
+      id: 77,
+      configKey: "logRetention.days",
+      oldValue: "7",
+      newValue: "30",
+      action: "update",
+    });
+
+    const result = await h.svc.rollback(77, { username: "admin" });
+
+    // 回滚本身生效：运行期读面下次 findOne 读到回滚值
+    expect(result).toMatchObject({ value: "7" });
+    const call = (h.audit.log as jest.Mock).mock.calls[0][0];
+    expect(call.action).toBe("config.update");
+    expect(call.resource).toBe("config");
+    expect(call.resourceId).toBe("logRetention.days");
+    expect(call.detail.viaRollback).toBe(true);
+    expect(call.detail.historyId).toBe(77);
+    // detail 只有元数据：值本身（7 / 30）不得进审计
+    expect(JSON.stringify(call.detail)).not.toContain('"7"');
+    expect(JSON.stringify(call.detail)).not.toContain('"30"');
+    // 审计之外，config_history 仍保留独立的 action='rollback' 留痕
+    expect(h.historyRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "rollback", newValue: "7" }),
+    );
+  });
+
+  it("rollback（create 历史 → 删除）落 config.delete，detail 带 viaRollback 且不含值", async () => {
+    const h = await harness();
+    h.repo.rows.set("smtp.password", {
+      key: "smtp.password",
+      value: "pw",
+      valueType: "string",
+      isSecret: true,
+    });
+    h.historyRepo.findOneBy.mockResolvedValue({
+      id: 88,
+      configKey: "smtp.password",
+      oldValue: null,
+      action: "create",
+    });
+
+    await h.svc.rollback(88);
+
+    const call = (h.audit.log as jest.Mock).mock.calls[0][0];
+    expect(call.action).toBe("config.delete");
+    expect(call.resourceId).toBe("smtp.password");
+    expect(call.detail.viaRollback).toBe(true);
+    expect(call.detail.historyId).toBe(88);
+    expect(JSON.stringify(call.detail)).not.toContain("pw");
+    expect(h.repo.rows.has("smtp.password")).toBe(false);
+    expect(h.repo.remove).toHaveBeenCalled();
+  });
+
+  it("rollback 到不存在的 historyId → 404 早退，不写审计也不写库", async () => {
+    const h = await harness();
+    h.historyRepo.findOneBy.mockResolvedValue(null);
+
+    await expect(h.svc.rollback(999)).rejects.toThrow(NotFoundException);
+
+    expect(h.audit.log).not.toHaveBeenCalled();
+    expect(h.repo.upsert).not.toHaveBeenCalled();
+    expect(h.historyRepo.save).not.toHaveBeenCalled();
+  });
+
+  it("rollback 的审计抛错 → 回滚仍生效，且 logger.error 有痕（fail-open）", async () => {
+    const boom = {
+      log: jest.fn(async () => {
+        throw new Error("audit down");
+      }),
+    };
+    const errSpy = jest
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+    const h = await harness(boom);
+    h.repo.rows.set("k", {
+      key: "k",
+      value: "new",
+      valueType: "string",
+      isSecret: false,
+    });
+    h.historyRepo.findOneBy.mockResolvedValue({
+      id: 99,
+      configKey: "k",
+      oldValue: "old",
+      action: "update",
+    });
+
+    await expect(h.svc.rollback(99)).resolves.toMatchObject({ value: "old" });
     expect(errSpy).toHaveBeenCalled();
     expect(String(errSpy.mock.calls[0][0])).toContain(
       "config audit write failed",
