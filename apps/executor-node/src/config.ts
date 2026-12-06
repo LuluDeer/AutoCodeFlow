@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import pkg from '../package.json';
 import { logger } from './logger';
@@ -601,6 +602,95 @@ export const config = {
     return raw;
   },
 };
+
+/**
+ * P2-D（本轮审计）：WORK_DIR 的属主/权限启动校验。
+ *
+ * 缺口：默认 `WORK_DIR=/tmp/autocodeflow/tasks` 落在共享 /tmp 下，旧实现
+ * 首次 `mkdirSync` 前不做任何检查——同机其他用户可以先预置同名目录（或
+ * 软链）并保留写权限，随后执行器把自己的任务目录建在对方可写/可替换的
+ * 目录里，跨用户即可预置 `glue_script.*` / `.tmp` 等落点（与 P2-C 的
+ * symlink 写穿是同一条攻击链的两端）。
+ *
+ * 口径（最小、不阻断合法既有目录）：
+ *   - 目录不存在 → 以 0700 创建；
+ *   - 末级路径是 symlink → 拒绝（与 execute.ts `validateExecutionWorkDir`
+ *     既有的「基础工作目录不能是符号链接」同口径，避免两处一收一放）；
+ *   - 存在但不是目录 → 拒绝；
+ *   - POSIX：owner 必须是当前 euid；组/其他位非 0 → chmod 0700 修正并 warn
+ *     （修正失败则拒绝，不能带着其他用户可写的目录继续跑）；
+ *   - Windows：跳过 owner/mode（NTFS 不暴露 POSIX 语义），只做存在性/类型
+ *     与 symlink/junction 检查。
+ *
+ * 幂等缓存：按 `path.resolve` 后的路径缓存成功结果，每进程/每个 WORK_DIR
+ * 只 stat 一次；`/config/reload` 热切换 WORK_DIR 后下一次调用校验新路径。
+ * 失败不缓存——修复目录后下一次调用可重试。
+ */
+const validatedWorkDirs = new Set<string>();
+
+export function ensureWorkDirSafe(workDir: string = config.workDir): string {
+  const resolved = path.resolve(workDir);
+  if (validatedWorkDirs.has(resolved)) return resolved;
+
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(resolved);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw new Error(
+        `WORK_DIR 无法访问：${resolved}（${err instanceof Error ? err.message : String(err)}）`,
+      );
+    }
+    try {
+      fs.mkdirSync(resolved, { recursive: true, mode: 0o700 });
+    } catch (mkdirErr) {
+      throw new Error(
+        `WORK_DIR 创建失败：${resolved}（${mkdirErr instanceof Error ? mkdirErr.message : String(mkdirErr)}）`,
+      );
+    }
+    stats = fs.lstatSync(resolved);
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `WORK_DIR 不能是符号链接（拒绝跟随到工作目录外）：${resolved}`,
+    );
+  }
+  if (typeof stats.isDirectory === 'function' && !stats.isDirectory()) {
+    throw new Error(`WORK_DIR 不是目录：${resolved}`);
+  }
+
+  if (process.platform !== 'win32') {
+    const euid = typeof process.geteuid === 'function' ? process.geteuid() : undefined;
+    if (
+      typeof euid === 'number' &&
+      typeof stats.uid === 'number' &&
+      stats.uid !== euid
+    ) {
+      throw new Error(
+        `WORK_DIR 属主不安全：${resolved} 的 uid=${stats.uid}，执行器 uid=${euid}；` +
+          '请改为执行器用户所有（其他用户所有的目录可被预置/替换任务落点）',
+      );
+    }
+    const mode = stats.mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      logger.warn(
+        `[WORK_DIR] ${resolved} 权限 ${mode.toString(8)} 对组/其他用户开放，` +
+          '正在收紧为 700（P2-D）',
+      );
+      try {
+        fs.chmodSync(resolved, 0o700);
+      } catch (chmodErr) {
+        throw new Error(
+          `WORK_DIR 权限过宽且无法收紧：${resolved}（${chmodErr instanceof Error ? chmodErr.message : String(chmodErr)}）`,
+        );
+      }
+    }
+  }
+
+  validatedWorkDirs.add(resolved);
+  return resolved;
+}
 
 // EXE-VER-1: 执行器版本上报源（register 与心跳共用，单一定义处）。
 // 升级执行器 = 重新安装 artifact / 重跑 install-cmd，版本随之跟进；

@@ -1,3 +1,7 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 describe('executor-node config admin API URLs', () => {
   const originalEnv = process.env;
 
@@ -760,5 +764,80 @@ describe('executor-node config taskMemoryWatchdogIntervalMs (R111 clamp)', () =>
     process.env.TASK_MEMORY_WATCHDOG_INTERVAL_MS = '5000';
     const { config } = await import('./config');
     expect(config.taskMemoryWatchdogIntervalMs).toBe(5000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P2-D：WORK_DIR 属主/权限校验（ensureWorkDirSafe）
+// ---------------------------------------------------------------------------
+describe('executor-node config ensureWorkDirSafe (P2-D WORK_DIR owner/mode)', () => {
+  const itPosix = process.platform === 'win32' ? it.skip : it;
+  const tempDirs: string[] = [];
+
+  function makeTempDir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-p2d-'));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('creates a missing WORK_DIR and hardens it to 0700', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const root = makeTempDir();
+    const dir = path.join(root, 'nested', 'tasks');
+
+    expect(ensureWorkDirSafe(dir)).toBe(path.resolve(dir));
+    const stats = fs.statSync(dir);
+    expect(stats.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') {
+      expect(stats.mode & 0o777).toBe(0o700);
+    }
+  });
+
+  itPosix('tightens group/other-accessible existing dir to 0700 and warns', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const { logger } = await import('./logger');
+    const dir = makeTempDir();
+    fs.chmodSync(dir, 0o777);
+    const warn = jest.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
+
+    ensureWorkDirSafe(dir);
+
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('P2-D'));
+  });
+
+  itPosix('rejects a symlink WORK_DIR (does not follow it)', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const root = makeTempDir();
+    const real = path.join(root, 'real');
+    fs.mkdirSync(real, { mode: 0o700 });
+    const link = path.join(root, 'link');
+    fs.symlinkSync(real, link, 'dir');
+
+    expect(() => ensureWorkDirSafe(link)).toThrow(/符号链接/);
+  });
+
+  itPosix('rejects a WORK_DIR owned by another uid', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const dir = makeTempDir();
+    const current = typeof process.geteuid === 'function' ? process.geteuid() : 0;
+    jest.spyOn(process, 'geteuid').mockReturnValue(current + 10_000);
+
+    expect(() => ensureWorkDirSafe(dir)).toThrow(/属主/);
+  });
+
+  it('rejects a regular file used as WORK_DIR', async () => {
+    const { ensureWorkDirSafe } = await import('./config');
+    const file = path.join(makeTempDir(), 'not-a-dir');
+    fs.writeFileSync(file, 'x');
+
+    expect(() => ensureWorkDirSafe(file)).toThrow(/不是目录/);
   });
 });

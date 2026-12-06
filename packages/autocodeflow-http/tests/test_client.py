@@ -72,6 +72,84 @@ class TestRetryConfig:
         assert cfg.safe_methods_only is False
 
 
+class TestTimeoutConfig:
+    """2026-12-07 Python SDK 审计：timeout_sec 必须为正有限秒数。
+
+    修前 ``timeout_sec=None`` 会原样进入 ``httpx.AsyncClient``，等于关闭全部
+    超时（挂死连接可把任务拖到外层杀掉）；0/负数会让请求立即超时，inf/nan
+    则会污染超时配置。统一在构造时拒绝，默认 30s 保持不变。
+    """
+
+    def test_default_timeout_is_30_seconds(self):
+        client = AutoFlowHttpClient()
+        assert client._timeout == 30.0
+
+    @pytest.mark.parametrize(
+        "bad", [None, 0, -1, float("inf"), float("-inf"), float("nan")]
+    )
+    def test_rejects_none_non_finite_and_non_positive(self, bad):
+        with pytest.raises(ValueError, match="timeout_sec"):
+            AutoFlowHttpClient(timeout_sec=bad)
+
+    def test_rejects_non_numeric(self):
+        with pytest.raises(ValueError, match="timeout_sec"):
+            AutoFlowHttpClient(timeout_sec="30")  # type: ignore[arg-type]
+
+    def test_accepts_positive_fractional_seconds(self):
+        client = AutoFlowHttpClient(timeout_sec=0.5)
+        assert client._timeout == 0.5
+
+
+class TestConnectionLimits:
+    """2026-12-07 Python SDK 审计：可选 httpx.Limits 透传 + 重建不丢失。"""
+
+    @patch("autocodeflow_http.client.httpx.AsyncClient")
+    def test_explicit_limits_passed_to_async_client(self, mock_async_client):
+        limits = httpx.Limits(max_connections=7, max_keepalive_connections=3)
+        fake = MagicMock()
+        fake.is_closed = False
+        mock_async_client.return_value = fake
+
+        client = AutoFlowHttpClient(base_url="http://api.example.com", limits=limits)
+        assert client._get_client() is fake
+        mock_async_client.assert_called_once_with(
+            timeout=30.0, trust_env=False, limits=limits
+        )
+
+    @patch("autocodeflow_http.client.httpx.AsyncClient")
+    def test_default_none_omits_limits_kwarg(self, mock_async_client):
+        """None 必须省略 kwarg（httpx 默认 100/20）；显式传 None 会崩。"""
+        fake = MagicMock()
+        fake.is_closed = False
+        mock_async_client.return_value = fake
+
+        client = AutoFlowHttpClient(base_url="http://api.example.com")
+        client._get_client()
+        mock_async_client.assert_called_once_with(timeout=30.0, trust_env=False)
+        assert "limits" not in mock_async_client.call_args.kwargs
+
+    @patch("autocodeflow_http.client.httpx.AsyncClient")
+    def test_limits_are_reapplied_after_close_and_rebuild(self, mock_async_client):
+        limits = httpx.Limits(max_connections=5, max_keepalive_connections=2)
+        first = MagicMock()
+        first.is_closed = False
+        first.aclose = AsyncMock()
+        second = MagicMock()
+        second.is_closed = False
+        second.aclose = AsyncMock()
+        mock_async_client.side_effect = [first, second]
+
+        client = AutoFlowHttpClient(base_url="http://api.example.com", limits=limits)
+        assert client._get_client() is first
+        # 模拟底层 client 被外部关闭 → 惰性重建新 client，Limits 仍须生效。
+        first.is_closed = True
+        assert client._get_client() is second
+        assert mock_async_client.call_count == 2
+        assert [
+            call.kwargs["limits"] for call in mock_async_client.call_args_list
+        ] == [limits, limits]
+
+
 class TestAutoFlowHttpClient:
     """Tests for AutoFlowHttpClient."""
 

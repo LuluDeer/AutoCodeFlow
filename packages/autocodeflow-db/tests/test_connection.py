@@ -183,6 +183,107 @@ class TestStatementTimeout:
         assert kwargs["connect_args"] == {"options": "-c statement_timeout=30000"}
 
 
+class TestOptionalConnectArgs:
+    """2026-12-07 Python SDK 审计：connect_timeout_sec / application_name。
+
+    默认 None 必须保持历史 connect_args 逐字节不变（硬要求）；显式设置后
+    才注入 libpq 参数；所有非法边界在构造时给出可读 ValueError。
+    """
+
+    @patch("autocodeflow_db.connection.create_engine")
+    @patch("autocodeflow_db.connection.sessionmaker")
+    def test_default_none_does_not_add_either_key(self, mock_sessionmaker, mock_create_engine):
+        mock_create_engine.return_value = MagicMock()
+        mock_sessionmaker.return_value = MagicMock()
+
+        DatabaseConfig().build()
+        connect_args = mock_create_engine.call_args.kwargs["connect_args"]
+        assert connect_args == {"options": "-c statement_timeout=30000"}
+        assert "connect_timeout" not in connect_args
+        assert "application_name" not in connect_args
+
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [
+            (0, 1),  # 最小 1 秒——0 不会被原样传给 libpq（0 = 无限等待）
+            (0.1, 1),
+            (1.0, 1),
+            (1.2, 2),
+            (2.0, 2),
+            (2.01, 3),
+        ],
+    )
+    def test_connect_timeout_rounds_up_to_integer_seconds(self, configured, expected):
+        cfg = DatabaseConfig(connect_timeout_sec=configured)
+        assert cfg._connect_args()["connect_timeout"] == expected
+
+    @patch("autocodeflow_db.connection.create_engine")
+    @patch("autocodeflow_db.connection.sessionmaker")
+    def test_explicit_values_reach_create_engine_connect_args(
+        self, mock_sessionmaker, mock_create_engine
+    ):
+        mock_create_engine.return_value = MagicMock()
+        mock_sessionmaker.return_value = MagicMock()
+
+        DatabaseConfig(
+            connect_timeout_sec=1.2, application_name="autocodeflow-task"
+        ).build()
+        connect_args = mock_create_engine.call_args.kwargs["connect_args"]
+        assert connect_args == {
+            "options": "-c statement_timeout=30000",
+            "connect_timeout": 2,
+            "application_name": "autocodeflow-task",
+        }
+
+    def test_non_postgres_url_omits_libpq_only_args(self):
+        cfg = DatabaseConfig(
+            url="sqlite:///local.db",
+            connect_timeout_sec=5,
+            application_name="autocodeflow-task",
+        )
+        assert cfg._connect_args() == {}
+
+    @pytest.mark.parametrize("value", [-1, -0.1, float("inf"), float("-inf"), float("nan")])
+    def test_invalid_statement_timeout_rejected(self, value):
+        with pytest.raises(ValueError, match="statement_timeout_ms"):
+            DatabaseConfig(statement_timeout_ms=value)
+
+    @pytest.mark.parametrize("value", [-1, -0.1, float("inf"), float("-inf"), float("nan")])
+    def test_invalid_connect_timeout_rejected(self, value):
+        with pytest.raises(ValueError, match="connect_timeout_sec"):
+            DatabaseConfig(connect_timeout_sec=value)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "x" * 65,
+            "任务",  # 非 ASCII
+            "a\nb",  # 控制字符
+            "a\tb",
+            "a\x00b",
+            "a\x7fb",  # DEL 不是可打印 ASCII
+        ],
+    )
+    def test_invalid_application_name_rejected(self, name):
+        with pytest.raises(ValueError, match="application_name"):
+            DatabaseConfig(application_name=name)
+
+    def test_application_name_boundary_64_printable_ascii_allowed(self):
+        name = "a" * 64
+        cfg = DatabaseConfig(application_name=name)
+        assert cfg.application_name == name
+
+    def test_repr_redacts_password_with_new_fields(self):
+        cfg = DatabaseConfig(
+            url="postgresql://user:supersecret@db.example.com:5432/app",
+            connect_timeout_sec=1.5,
+            application_name="autocodeflow-task",
+        )
+        rendered = repr(cfg)
+        assert "supersecret" not in rendered
+        assert "user:***@db.example.com:5432/app" in rendered
+
+
 class TestDatabaseSession:
     @patch("autocodeflow_db.connection.create_engine")
     @patch("autocodeflow_db.connection.sessionmaker")

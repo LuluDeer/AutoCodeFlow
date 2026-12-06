@@ -13,6 +13,35 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 228 轮 · deploy 路径/SSRF 闸 + workDir 防写穿 + Python SDK 可选参数 + notification 审计）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| deploy 路径与 SSRF | `fix-deploy-ssrf-path`：**P2-A** `startApp` 的 node/python 分支 entrypoint 无路径闸（`../../../etc/foo.js` 可指到 deployDir 外）⇒ 新增 `resolveStartEntrypointForSpawn`：双分隔符 `..` 段拒绝、`path.resolve` containment、存在时 realpath 校验符号链接、不存在放行交 ENOENT（不误伤 `dist/main.js` 多段入口）。**P2-B** `gitRepo` 无 SSRF 闸 + clone stderr 回显 userinfo ⇒ 照抄 `execute.ts` 口径（`checkGitRepoCredentials` → `assertGitRepoNetworkPolicyResolved`，accept 期 DNS 逐地址）+ `redactUrlUserInfoInText`。16 条回归（真实临时目录 + 真实符号链接） | 5 文件 |
+| workDir 防写穿 | `fix-exec-write-through`：**P2-C** 7 个写盘点（workDir/glue/`.tmp`/artifacts/meta）会跟随 symlink 写到 workDir 外（实测旧行为可改写外部文件）⇒ 新增 `workspace.ts` helpers（`ensurePrivateDirInsideWorkDir`/`writeFileInsideWorkDir`(`wx`+fchmod)/`safeArtifactsDirForEnv`），`execute.ts` 全量接线；`package.json` 写点补 `wx`。**P2-D** `WORK_DIR` 无 owner/mode 校验 ⇒ `ensureWorkDirSafe`（symlink 拒绝、非目录拒绝、uid 不符拒绝、`mode&077` 修正 0700+warn、按路径缓存） | 6 文件 + 1 新模块 |
+| Python SDK 可选参数 | `fix-py-sdk-params`：DB 增可选 `connect_timeout_sec`（ceil 到整数秒、最小 1）与 `application_name`（≤64 可打印 ASCII），**默认 None 不生成键**（逐字节不变）；`statement_timeout_ms` 负数/非有限拒绝。HTTP 增可选 `limits: httpx.Limits`；`timeout_sec=None/0/负数/inf/nan` 拒绝（全仓零 `None` 调用方）；`max_retry_after_sec` 默认保持 None + docstring 生产建议；README 版本头 0.3.2→0.3.3 | 6 文件 |
+| notification 审计 | `audit-notification`：**零改动（18 suites / 438 tests）**。Webhook 出站已有 `assertAndPinHttpUrl`（DNS 逐个校验 + IP pinning + `maxRedirects:0`）；入站 `POST /alerts/webhook` 已有 HMAC-SHA256 + ±5min + 常数时间 + 1MB body + 10 分钟 rawBody 去重；silence 匹配/清理齐备。报告 P2/P3：Feishu text 未转义 `<at>`、`sendWebhook`/`testChannel` 未走 `sanitizeOutbound`、5 个渠道成功日志直接打印 title、Slack/Feishu path 型凭据未掩（`OPEN-DECISIONS:95` 有意保留）、digest 无死信/重放、env 键映射与实际配置键不一致 | 无 |
+
+**集成（lead 亲自处理）**
+- **bundle digest 竞争**：两个 executor-node agent 各自跑过 `digest:regen`（先后写出 `434d0598…` / `b1035ae2…`）⇒ 我在全部改动落定后重跑 `digest:regen`，确认已是 `b1035ae2…`、79 个输入，`check:desktop-bundle-drift` 11/11 绿。
+- 守卫链一次通过（146/146）。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- executor-node **94 suites / 2,478 passed / 14 skipped**；`autocodeflow-http` **77 passed**；`autocodeflow-db` **62 passed**。
+- size caps 绿（99 基线条目不变）、docs、`lint`/`tsc --noEmit`（executor-node）、`lint:api` 全绿；bundle-drift 11/11。
+- **本轮未跑 admin-web / admin-api / executor-python / acf-cli / mcp / desktop 全量**：这些包本轮零改动（desktop 仅 `executor-node-bundle.sha256` 生成物）。
+- **验收级别如实声明**：executor-node 为**真实临时目录 + 真实符号链接 + Express 路由真实运行**（`child_process` 为 jest 替身）；Python SDK 为单测/内存替身（respx + mock engine + 真实 SQLite）；notification 为单测/内存替身。真实 Electron/读屏/真实 PG/真实外部 API 均未验。
+
+**没做/留给下一轮**
+- **notification P2/P3**：Feishu `<at>` mention 转义、`sendWebhook`/`testChannel` 补 `sanitizeOutbound`、渠道成功日志统一 `sanitizeLogText`、`CreateSilenceDto.durationMinutes` 缺省=永不过期与注释不符、env 键映射不一致。
+- **executor-node 架构级 P1（只报告）**：共享 executor 上任务/应用同 OS UID，`TASK_SANDBOX` 默认 `''`；`setsid`/双 fork 可逃逸进程组；`WORK_DIR` 校验在首次使用前而非启动期。
+- **Python SDK 边界**：`uv.lock` 版本漂移（http 0.3.0 / db 0.3.1 vs pyproject 0.3.3，需 `uv lock` 工具同步，勿手改）；`max_retry_after_sec` 默认仍无上限。
+- **产品决策**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（A1/A2/A3）；`localAgent:createSession` 任意 workspaceRoot；`config:save` origin 变更是否需二次确认。
+- 本地 `develop` 领先 `origin/develop` **372 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-07 第 227 轮 · desktop 密钥落盘闸 + P3 硬化 + executor-node 命令面 3×P1 + Python SDK 5 修）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

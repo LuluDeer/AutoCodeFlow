@@ -184,7 +184,16 @@ class ResponseTooLargeError(RuntimeError):
 
 @dataclass
 class RetryConfig:
-    """Configuration for HTTP retry behavior."""
+    """Configuration for HTTP retry behavior.
+
+    Production recommendation: set ``max_retry_after_sec`` explicitly (for
+    example ``300``) whenever the caller has its own scheduling/execution
+    budget. The default ``None`` is kept for backward compatibility: it honours
+    the server's ``Retry-After`` verbatim, so a proxy answering
+    ``Retry-After: 3600`` can park one logical request for an hour. Setting a
+    ceiling clamps that server-directed wait (and logs a warning) while
+    ``max_wait_sec`` continues to cap only our own exponential backoff.
+    """
     max_retries: int = 3
     min_wait_sec: float = 1.0
     max_wait_sec: float = 30.0
@@ -346,6 +355,35 @@ class CircuitBreaker:
             logger.warning(f"Circuit breaker opened after {self._failure_count} failures")
 
 
+def _validate_timeout_sec(value: float) -> float:
+    """Return a usable httpx timeout, rejecting unsafe sentinel values.
+
+    ``httpx.AsyncClient(timeout=None)`` disables every timeout — a hung
+    connection can then park a task until the outer executor kills it. Zero and
+    negative values make httpx time out immediately, and ``inf``/``nan`` poison
+    the timeout config in less obvious ways. The public contract is therefore
+    "one positive finite number of seconds"; invalid values fail fast at
+    construction with a readable ``ValueError``.
+    """
+    if value is None:
+        raise ValueError(
+            "timeout_sec must be a positive finite number of seconds; "
+            "None would disable all httpx timeouts"
+        )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            "timeout_sec must be a positive finite number of seconds, "
+            f"got {value!r}"
+        )
+    timeout = float(value)
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(
+            "timeout_sec must be a positive finite number of seconds, "
+            f"got {value!r}"
+        )
+    return timeout
+
+
 class AutoFlowHttpClient:
     """
     HTTP client with built-in retry, authentication, and circuit breaker.
@@ -353,6 +391,14 @@ class AutoFlowHttpClient:
     P3-6: 响应体默认按 ``max_response_bytes``（50MB，见
     ``DEFAULT_MAX_RESPONSE_BYTES``）流式封顶，超限中止读取并抛
     ``ResponseTooLargeError``；传 ``None`` 恢复"全量进内存"的旧行为。
+
+    ``timeout_sec`` 必须是正有限秒数（默认 30s）；``None``/0/负数/非有限值
+    在构造时抛 ``ValueError``——``None`` 会关闭全部 httpx 超时，任务可能
+    被挂死的连接一直拖住。
+
+    ``limits`` 原样透传给实例级 ``httpx.AsyncClient``（连接池上限）；``None``
+    保持 httpx 默认（100 max connections / 20 keep-alive），关闭后惰性重建
+    时仍沿用同一 ``Limits``。
 
     Usage::
 
@@ -368,13 +414,17 @@ class AutoFlowHttpClient:
         retry_config: Optional[RetryConfig] = None,
         circuit_breaker: Optional[CircuitBreaker] = None,
         max_response_bytes: Optional[int] = DEFAULT_MAX_RESPONSE_BYTES,
+        limits: Optional[httpx.Limits] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self._auth_token = auth_token
-        self._timeout = timeout_sec
+        self._timeout = _validate_timeout_sec(timeout_sec)
         self._retry = retry_config or RetryConfig()
         self._breaker = circuit_breaker or CircuitBreaker()
         self._max_response_bytes = max_response_bytes
+        # None = 不传 limits 给 httpx（保持其默认 100/20），而不是传 None
+        # （httpx 0.28 的 transport 会直接读 limits.max_connections 而崩）。
+        self._limits = limits
         # PK-09(1): 实例级 AsyncClient 单例（lazy init），实现连接池复用。
         # 此前每请求新建 AsyncClient → 零连接复用。初始化是 check-then-set，
         # 在 asyncio 单线程事件循环内原子（无需锁；见 _get_client）。
@@ -392,7 +442,15 @@ class AutoFlowHttpClient:
         不同的刻意策略，不是漏设。
         """
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=self._timeout, trust_env=False)
+            client_kwargs: dict[str, Any] = {
+                "timeout": self._timeout,
+                "trust_env": False,
+            }
+            # None 时省略该 kwarg：httpx 的默认 Limits 是 100/20；显式传
+            # limits=None 会让 transport 读 None.max_connections 而崩。
+            if self._limits is not None:
+                client_kwargs["limits"] = self._limits
+            self._client = httpx.AsyncClient(**client_kwargs)
         return self._client
 
     async def aclose(self) -> None:

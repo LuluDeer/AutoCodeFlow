@@ -2120,6 +2120,18 @@
 - 验收级别：executor-node 真实子进程 + 真实 FS；desktop Node selftest；Python SDK 单测/内存替身。
 - 本轮未收口（进 Round 248）：共享 executor 同 UID 架构 P1；executor-node P2（startApp 路径闸/gitRepo SSRF/setsid 逃逸/symlink 写穿）；Python SDK 报告项；应用硬删 CASCADE 产品决策；本地 develop 未 push。
 
+### Round 248 — 2026-12-07（deploy 路径/SSRF 闸 + workDir 防写穿 + Python SDK 可选参数 + notification 审计）
+
+- 输入：4 个并行 agent（deploy P2 / 写穿面 / Python SDK 参数 / notification 审计）。
+  - `fix-deploy-ssrf-path`：`startApp` node/python entrypoint 无路径闸 → 双分隔符 `..` + resolve containment + realpath 符号链接校验；`gitRepo` 无 SSRF 闸 → `checkGitRepoCredentials` + `assertGitRepoNetworkPolicyResolved`（accept 期 DNS 逐地址）+ clone stderr userinfo 打码；16 条回归。
+  - `fix-exec-write-through`：7 个写盘点跟随 symlink 写穿 → `workspace.ts` helpers（`wx`+fchmod+realpath）全量接线；`WORK_DIR` 无 owner/mode → `ensureWorkDirSafe`（symlink/uid/mode 校验 + 缓存）；真实 symlink 反证。
+  - `fix-py-sdk-params`：DB 可选 `connect_timeout_sec`/`application_name`（默认 None 不生成键）、`statement_timeout_ms` 负值拒绝；HTTP 可选 `limits`、`timeout_sec=None/0/负/inf/nan` 拒绝、`max_retry_after_sec` 文档化；README 版本头修正。
+  - `audit-notification`：**零改动**（18 suites/438 tests）；SSRF/HMAC/去重/silence 均已正确；报告 Feishu `<at>` 未转义、sendWebhook 未走 sanitizeOutbound、渠道日志打印 title 等 P2/P3。
+- 集成：两 agent 各跑过 digest:regen（434d0598 / b1035ae2）→ 最终重跑确认 `b1035ae2…`（79 输入）、drift 11/11 绿。
+- **验证终态**：守卫 146/146；executor-node 94 suites/2,478 passed；lib-http 77；lib-db 62；size/docs/lint(node+api)/tsc 全绿。admin-web/admin-api/executor-python/acf-cli/mcp/desktop 全量本轮未跑（零改动）。
+- 验收级别：executor-node 真实临时目录 + 真实 symlink + 真实 Express 路由（child_process 替身）；Python SDK 单测/内存替身；notification 单测。
+- 本轮未收口（进 Round 249）：notification P2/P3；共享 executor 同 UID 架构 P1；`uv.lock` 漂移；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
