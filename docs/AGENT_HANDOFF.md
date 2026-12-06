@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 191 轮 · requirements 上限 + toast 桥卸载）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 多选字段边界审计 | `audit-multiselect-bounds`：8 处 mode=multiple 全对齐；**1 同族缺陷** —— requirements（mode=tags）可手敲任意条，后端 @ArrayMaxSize(50) 无前端镜像，第 51 条必吃裸 400 → 加 `maxCount={50}`（导出常量镜像后端，控件层拦截无需改 locale）；4+116 passed 反证（前端常量==后端抽取值，漂移即红） | TaskFormBasicSection.tsx + spec |
+| message 容器挂载审计 | `audit-message-container`：抽查 8 错误入口，**1 真实静默缺陷** —— antd 6.7 `App.useApp().message` 是 hook 实例，<App> 卸载后 holderRef=null 调用直接 no-op；根级 ErrorBoundary 在 <App> 外，渲染崩溃后 ErrorFallback 复制提示/迟到 toast 全静默 → 新增 `unregisterMessageApi` 身份守卫 + MessageApiBridge effect cleanup，回落静态 API（静态 holder 自带 document.body，可靠）；87 passed 反证 | toast.ts + ThemeProviders.tsx + spec |
+| cron leader 锁审计 | `audit-cron-leader-lock`：29 个生产 @Cron 全有 leader 门禁（21 个 LeaderGateService Redis 锁 + 8 个 SchedulerService.isLeader），零改动；两套选举独立但每 cron 只挂一套不双跑；outbox scanTimer 用 FOR UPDATE SKIP LOCKED+租约安全；check-cron-leader-gate 绿 | 无（92+13 passed，真机双实例因 docker 不可用 SKIP） |
+
+**集成（lead 亲自处理）**
+- size 重签 TaskFormBasicSection（nonCommentLines 326→328、functionLines 352→353、exports 1→2，新增导出常量写明回滚值）。
+- **裁决**：message agent 提出 installGlobalErrorHandlers 无可见 UI 缺口 → 我指示作为残留上报不扩范围（守文件预算）；ModalApiBridge 同模式亦残留。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **508 files / 4,008 passed / 1 skipped**（两新 spec 已收集）；7 切片 spec + 87 passed；19×2 烟测 exit 0；size/STC/lint/tsc 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- message 残留：installGlobalErrorHandlers 仅 console（未捕获异常无可见 UI，需 DOM role=alert 横幅+去重）；utils/modal.ts 的 ModalApiBridge 同款无 cleanup；崩溃后静态 toast 失暗色/locale 样式（可见性优先取舍）。
+- cron 残留：fail-open（Redis 全挂）时 agent-trigger.scheduledWatch 非幂等会 N 倍耗 LLM 配额（scheduler fail-open 设计取舍）；leader failover ≤90s 双 leader 窗口（body 幂等无正确性问题）；真机双实例未跑。
+- 多选残留：存量 >50 requirements 任务回填不被 maxCount 截断（保守不静默丢数据）；通知渠道若新增第 7 个枚举硬编码 Checkbox 需同步。
+- 本地 `develop` 领先 `origin/develop` **334 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 189 轮 · 数组上限 DoS + 日志 OOM）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

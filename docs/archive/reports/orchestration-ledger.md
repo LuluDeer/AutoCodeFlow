@@ -1891,6 +1891,16 @@
 - **验证终态**：guard 146/146；admin-web 506 files/4001 passed；后端 43+node 39+python 34；烟测 exit 0。
 - 本轮未收口（进 Round 209）：simple-array 字段上限；file-logger UTF-16 记账；~46 rowKey；本地 develop 未 push。
 
+### Round 211 — 2026-12-06（requirements 上限 + toast 桥卸载）
+
+- 输入：3 个并行 agent（多选边界 / message 容器 / cron 锁）。
+  - `audit-multiselect-bounds`：8 多选对齐，requirements mode=tags 无上限 → maxCount=50（4+116 passed）。
+  - `audit-message-container`：MessageApiBridge 无 cleanup 致 App 卸载后 toast 静默 → unregisterMessageApi 身份守卫（87 passed）。
+  - `audit-cron-leader-lock`：29 @Cron 全有 leader 门禁零改动（92+13 passed）。
+- 集成：size 重签 TaskFormBasicSection；lead 裁决 installGlobalErrorHandlers 缺口作残留不扩范围。
+- **验证终态**：guard 146/146；admin-web 508 files/4008 passed；烟测 exit 0。
+- 本轮未收口（进 Round 211）：installGlobalErrorHandlers 可见 UI；ModalApiBridge；cron fail-open scheduledWatch；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
