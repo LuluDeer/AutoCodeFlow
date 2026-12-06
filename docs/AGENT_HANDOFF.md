@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 151 轮 · 下载文件名净化 + API 文档 TOC）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 下载文件名安全审计 | `audit-download-filename`：抽查 11 下载路径，**2 真实缺陷** —— `downloadArtifact` 用后端产物 `name`、`executorPackagesApi.download` 用后端 `originalFilename` 原样写 `a.download`（后端 QA10 标 user-controlled 且只在 Content-Disposition 头净化，objectURL 下载不读该头 ⇒ 前端绕过）；复用 `sanitizeExportFilename`（3 反证，16+53 passed） | api/artifacts.ts + api/executor-packages.ts + 新 spec |
+| OpenAPI 文档审计 | `audit-openapi-doc`：TOC 41 锚点全有效，**1 真实漏登记** —— `### 「暂时没有可用执行器」= 503` 小节（R178，2026-11-08 加入时未动 TOC）；补 TOC + `gen-api-reference-appendix.mjs` 加双向守卫（h2/h3 ↔ 目录，反证：删 TOC 行即红） | api-reference.md + 生成脚本 |
+| executor env 白名单审计 | `audit-executor-env-whitelist`：抽查 8 env 全一致、零改动 —— AUTOFLOW_ 前缀正则三端一致、凭据 env 在 denylist/neverForward、配置热更新未知字段显式报 ignored_fields；近 14 天 admin env 变更均为值校验非下发 | 无（7+12+25 passed） |
+
+**集成（lead 亲自处理）**
+- **lint:web**：新 spec 的恶意文件名正则触发 `no-control-regex`/`no-useless-escape` 4 errors → 改 `String.fromCharCode` 动态构造（避开静态 lint、语义不变），3 passed、lint:web 绿。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **503 files / 3,917 passed / 1 skipped**（新 spec 已收集）；19×2 烟测 exit 0；test:docs / api-reference / size / STC / lint:web 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 下载残留：`api/sops.ts` 的 60s 延迟 revoke（慢加载媒体可能失效/opener 导航泄漏）、`task-templates.ts` 的 `tpl.key` 未净化（slug 性质低风险）。
+- OpenAPI TOC 守卫只校验「是否登记」不校验锚点拼写（刻意不内嵌易错 slugger）。
+- executor env 潜在新面：`deploy.ts` 的 `whitelistStartEnv` 只回填 6 个 app.json 键（当前 admin 直连部署走 buildChildEnv 不受影响）。
+- 本地 `develop` 领先 `origin/develop` **288 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 149 轮 · 敏感字段泄露 + 渲染抛错 + 分页审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

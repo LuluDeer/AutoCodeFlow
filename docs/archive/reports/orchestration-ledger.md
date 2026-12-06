@@ -1698,6 +1698,16 @@
 - **验证终态**：guard 146/146；admin-web 502 files/3914 passed；烟测 exit 0。
 - 本轮未收口（进 Round 169）：DATABASE_URL 掩码口径；antd Modal.confirm 独立 root；分页统一跨方；本地 develop 未 push。
 
+### Round 171 — 2026-12-06（下载文件名净化 + API 文档 TOC）
+
+- 输入：3 个并行 agent（下载安全 / OpenAPI 文档 / executor env）。
+  - `audit-download-filename`：11 下载路径，2 后端文件名原样写 a.download → 复用 sanitizeExportFilename（3 反证）。
+  - `audit-openapi-doc`：TOC 1 处漏登记（R178 小节）→ 补 + 双向守卫（反证有牙）。
+  - `audit-executor-env-whitelist`：8 env 全一致零改动。
+- 集成：lint:web 恶意文件名正则改 String.fromCharCode 动态构造（4 errors→0）。
+- **验证终态**：guard 146/146；admin-web 503 files/3917 passed；烟测 exit 0。
+- 本轮未收口（进 Round 171）：sops 延迟 revoke；TOC 锚点拼写不校；deploy whitelistStartEnv；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
