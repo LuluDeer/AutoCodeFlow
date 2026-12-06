@@ -888,7 +888,7 @@ jobs:
       # 产物必须落在**同路径**（apps/admin-web/dist）：PERF-01 守卫按相对 root 的
       # `dist/index.html` 读，换个目录就等于没传——而它缺产物时是 skip 不是 fail。
       - name: Download build output (dist/)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: admin-web-dist
           path: apps/admin-web/dist
@@ -933,7 +933,7 @@ jobs:
       - run: npm ci
         working-directory: apps/admin-web
       - name: Download build output (dist/)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: admin-web-dist
           path: apps/admin-web/dist
