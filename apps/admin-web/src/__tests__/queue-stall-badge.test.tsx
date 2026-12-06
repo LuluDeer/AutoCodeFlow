@@ -154,4 +154,17 @@ describe('R205 · 队列停摆徽标', () => {
     expect(call, 'pausedHint 调用必须带插值 options 对象').not.toBeNull();
     expect(call?.[1]).toMatch(/\bpending\s*:\s*state\.pendingJobs\b/);
   });
+
+  it('⑨ ABORT-CONSISTENCY：signal 必须透传到 api 层，卸载时被 abort（反证：不透传 ⇒ 在途请求泄漏）', async () => {
+    let captured: AbortSignal | undefined;
+    queueStall.mockImplementation((signal?: AbortSignal) => {
+      captured = signal;
+      return new Promise(() => {}); // 保持在途：卸载时请求尚未返回
+    });
+    const { unmount } = render(<QueueStallBadge />);
+
+    await waitFor(() => expect(captured).toBeInstanceOf(AbortSignal));
+    unmount();
+    expect(captured?.aborted).toBe(true);
+  });
 });

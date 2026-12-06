@@ -36,6 +36,7 @@ import { EventSubscription } from "../entities/event-subscription.entity";
 import { EventSubscriptionDeadLetter } from "../entities/event-subscription-dead-letter.entity";
 import { EventSubscriptionService } from "../event-subscription.service";
 import {
+  isDeterministicDeliveryFailure,
   OUTBOUND_DISPATCHER_CLOCK,
   OUTBOUND_DELIVERY_CONCURRENCY,
   OutboundEventDispatcher,
@@ -43,6 +44,8 @@ import {
   type DispatcherClock,
 } from "../outbound-event-dispatcher.service";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
 
 jest.mock("axios", () => ({
   __esModule: true,
@@ -649,5 +652,68 @@ describe("C5 ④· secret 仍然正确地带到签名里", () => {
         await h.destroy();
       }
     });
+  });
+});
+
+describe("P1 反证：确定性失败分类与聚合标志", () => {
+  it("isDeterministicDeliveryFailure：SSRF AppError/4xx 为真；408/429/5xx/网络错误为 false", () => {
+    // SSRF 码对外 status=500：必须靠 errorCode 自有属性判别（instanceof AppError
+    // 恒 false——构造时原型被改成了 InternalServerErrorException.prototype）。
+    const ssrf = new AppError(ErrorCode.EVENT_OUTBOUND_SSRF_BLOCKED);
+    expect(ssrf instanceof AppError).toBe(false);
+    expect(ssrf.getStatus()).toBe(500);
+    expect(isDeterministicDeliveryFailure(ssrf)).toBe(true);
+    for (const status of [400, 401, 403, 404, 409, 410, 422]) {
+      expect(isDeterministicDeliveryFailure({ response: { status } })).toBe(
+        true,
+      );
+    }
+    for (const status of [408, 429, 500, 502, 503, 504]) {
+      expect(isDeterministicDeliveryFailure({ response: { status } })).toBe(
+        false,
+      );
+    }
+    expect(isDeterministicDeliveryFailure({ code: "ECONNREFUSED" })).toBe(
+      false,
+    );
+    expect(isDeterministicDeliveryFailure(new Error("down"))).toBe(false);
+  });
+
+  it("deliverToSubscribers：SSRF 失败带 deterministicFailureCount=1；transient 失败不带该字段", async () => {
+    const h = await makeHarness();
+    try {
+      h.subRepo.state.rows = [makeSub()];
+      axiosPost.mockRejectedValueOnce(
+        new AppError(ErrorCode.EVENT_OUTBOUND_SSRF_BLOCKED),
+      );
+      await expect(
+        h.dispatcher.deliverToSubscribers("execution.failed", {
+          event: "execution.failed",
+          occurredAt: "t",
+          data: {},
+        } as never),
+      ).resolves.toEqual({
+        targetCount: 1,
+        deliveredCount: 0,
+        deadLetteredCount: 0,
+        deterministicFailureCount: 1,
+      });
+
+      // 反证：网络错误是 transient，不得被标成确定性（否则会被立即死信）。
+      axiosPost.mockRejectedValueOnce({ code: "ECONNREFUSED" });
+      await expect(
+        h.dispatcher.deliverToSubscribers("execution.failed", {
+          event: "execution.failed",
+          occurredAt: "t",
+          data: {},
+        } as never),
+      ).resolves.toEqual({
+        targetCount: 1,
+        deliveredCount: 0,
+        deadLetteredCount: 0,
+      });
+    } finally {
+      await h.destroy();
+    }
   });
 });
