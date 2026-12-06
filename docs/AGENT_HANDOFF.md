@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 145 轮 · 镜像探针 IPv4 + 翻译守卫接线 + cron 注释）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| docker compose 审计 | `audit-docker-compose`：8 核心 + 4 profile 服务 depends_on/healthcheck/env 全对，**2 真实缺陷** —— admin-web 与 executor-node 的**镜像内置 HEALTHCHECK** 用 `localhost`（busybox wget→::1），而 nginx `listen 80` 与 node 服务均 IPv4-only ⇒ 独立 docker run / K8s 下探针恒 unhealthy（compose 同因早已修 127.0.0.1、镜像副本 2026-09-18 加入漏改）；改 127.0.0.1 + `dockerfile-healthcheck-ipv4.verify.mjs`（7 反证，刻意非 check- 前缀免接线判红） | 2 Dockerfile + verify 守卫 |
+| 翻译质量守卫接线 | `fix-translation-guard-wiring`：前轮 vitest-only 的质量判据 → 零依赖 `check-i18n-zh-translation.mjs`（复用判据，35 文件/5114 词条 import 闭包；4 反证含历史缺陷注入）；接 `lint:i18n` + test:guards:repo + ci.yml；**lead 裁决 liveness 登记方式**——实测判据 V8 count>0 走 COVERED_DEFAULT（非 UNCOVERED_REGISTRY） | check-i18n-zh-translation.mjs + package.json + ci.yml + liveness |
+| cron 错峰注释 | `fix-cron-stagger-comment`：funnel 注释「均错开」与事实不符（03:15=agent-media+executor_metrics、03:45=ai-media+artifacts 各 2 并发）→ 改「大多错开」并点明两处并发；**不改任何 cron 表达式**（改时刻需产品决策） | funnel-events-retention.service.ts |
+
+**集成（lead 亲自处理）**
+- liveness 接线裁决：agent 问 COVERED_DEFAULT vs UNCOVERED_REGISTRY → 我要求实测 V8 判据覆盖；结果 `dead: []` 走 COVERED_DEFAULT 加 1 行（91.1% 绿）。
+- docker verify 守卫刻意非 `check-` 前缀 → 不进 check-guards-wired 面，当前需手动跑（我在验收中已跑通）；裁决暂不接线（避免 ci-chain-parity 连锁）。
+- **验证终态**：完整守卫 **146/146 全绿**（含新翻译守卫 4/4）；19×2 烟测 exit 0；size/STC/cron/lint:i18n/infra-doc-counts/wired/liveness/workflow-yaml/docker-verify 全绿。
+- 3 agent 均发现真实缺陷并修复，无零改动。
+
+**没做/留给下一轮**
+- docker 环境不可用（`docker: command not found`），镜像探针改为静态验证，未做运行时 `docker compose config`；promtail `depends_on: [loki]` 短语法无 healthcheck 未改（推送失败会重试）。
+- dockerfile verify 守卫未接线（手动跑）；翻译质量两处判据并存（spec + 零守卫）需同步。
+- cron 03:15/03:45 并发是真实运行时行为，若需消除须产品决策改时刻。
+- 本地 `develop` 领先 `origin/develop` **281 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 143 轮 · i18n 翻译质量 + cron/路由 gate 审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

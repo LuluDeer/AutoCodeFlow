@@ -1669,6 +1669,15 @@
 - **验证终态**：guard 146/146；admin-web 501 files/3906 passed；烟测 exit 0；lint:i18n/cron/size/STC 全绿。
 - 本轮未收口（进 Round 163）：user-facing-language 对 locales 全盲；cron 裸时刻未标时区；路由多余声明未查；本地 develop 未 push。
 
+### Round 165 — 2026-12-06（镜像探针 IPv4 + 翻译守卫接线 + cron 注释）
+
+- 输入：3 个并行 agent（docker / 翻译接线 / cron 注释）。
+  - `audit-docker-compose`：8+4 服务配置全对，2 Dockerfile HEALTHCHECK localhost→::1 漏改修 127.0.0.1（7 反证守卫）。
+  - `fix-translation-guard-wiring`：零依赖 check-i18n-zh-translation（5114 词条，4 反证）接 lint:i18n/CI/内存 liveness COVERED_DEFAULT。
+  - `fix-cron-stagger-comment`：「均错开」注释改准确（03:15/03:45 各 2 并发，不改 cron）。
+- **验证终态**：guard 146/146；烟测 exit 0；size/STC/cron/i18n/infra/wired/liveness/yaml/docker-verify 全绿。
+- 本轮未收口（进 Round 165）：docker 无运行时验证；verify 守卫未接线；cron 并发待产品；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
