@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 167 轮 · Workbench 会话 URL scheme 白名单）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 会话面板 URL 审计 | `audit-session-panel-urls`：reviewUrl/downloadUrl 来自后端 session 数据直进 `<a href>`，后端虽自行构造安全相对路径、antd 自动补 rel，但**前端缺 scheme allowlist** 是真实纵深防御缺口（实测 React 19.3 只拦 `javascript:`、不拦 `data:`/`vbscript:`/`//host`/绝对外链）→ 新增 `safeSessionHref()` 仅放行单 `/` 站内相对路径、拒控制符/反斜杠（`/\host` 可被 WHATWG 拼成外链）；8 passed 反证 | WorkbenchSessionPanel.tsx + spec |
+| 错误重试语义审计 | `audit-retry-semantics`：抽查 9 api 模块全一致、零改动 —— 读面 GET 全走共享 client 的统一重试（安全方法+502/503/504+1 次 1s）、errorCode/params 透传、无双重试（Query 层 retry:false + 轮询 signal WeakSet） | 无（96 passed） |
+| 创建幂等键审计 | `audit-create-idempotency`：抽查 8 写操作，3 🟢（task/approval/agent-session 有唯一约束+23505 读回）、2 🟡（application/capability 有唯一约束但缺 23505→409）、**3 🔴**（API Key/事件订阅/AI-SOP 会话无服务端幂等，前端 confirmLoading 挡不住网络重试/脚本重放/多实例并发，分别带重复凭据/重复 webhook/重复 LLM 计费副作用）；**零改动** —— 正确修法需新增键语义+migration+产品决策，超出 agent 范围 | 无（41 passed）；报告 P1-P3 待办 |
+
+**集成（lead 亲自处理）**
+- lint:web：新 spec 的控制字符正则触发 `no-control-regex` → 与 R107 同类，改 `String.fromCharCode` 动态构造（语义等价），8 passed、lint:web 绿。
+- **裁决**：application/capability 的 23505→409 虽是 P3 小改动，但涉及模块既有严格约束名判据契约（helper 头注明确「不许误报、只认指定约束名」），不属 lead 顺手改的集成修复 → 留下一轮专门切片。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,959 passed / 1 skipped**；19×2 烟测 exit 0；size/STC/lint:web 全绿。
+- 3 agent 中 1 个修复真实安全缺口、2 个全面审计零改动（1 个报告 3 个 P1/P3 待办）。
+
+**没做/留给下一轮**
+- P1 API Key create：Idempotency-Key + 幂等记录表/加密明文 + 23505 读回（明文一次性回显，需产品确认）。
+- P1 事件订阅 create：表达式唯一索引 `(COALESCE(userId,0),url,md5(eventTypes::text))` + 存量去重 migration。
+- P2 AI-SOP 会话 create：request key 去重 + 重放跳过 LLM 计费轮次。
+- P3 application/capability：补 23505→409（用模块既有 `isUniqueViolationWithConstraint` 严格判据）。
+- WorkbenchTimeline.tsx:262 的 reviewUrl 仍无 scheme 校验（超本轮文件边界）；本地 `develop` 领先 `origin/develop` **307 个提交**，未 push。
+
 ## 本次交接（2026-12-06 第 165 轮 · keyset 投影丢页 + redirect 反斜杠绕过）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

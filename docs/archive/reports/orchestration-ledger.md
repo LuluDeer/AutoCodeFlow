@@ -1776,6 +1776,16 @@
 - **验证终态**：guard 146/146；admin-web 504 files/3954 passed；烟测 exit 0。
 - 本轮未收口（进 Round 185）：keyset 真 PG 验证；WorkbenchSessionPanel reviewUrl；本地 develop 未 push。
 
+### Round 187 — 2026-12-06（Workbench 会话 URL scheme 白名单）
+
+- 输入：3 个并行 agent（会话 URL / 错误重试 / 创建幂等）。
+  - `audit-session-panel-urls`：reviewUrl/downloadUrl 缺 scheme allowlist（React 19 只拦 javascript:）→ safeSessionHref（8 passed 反证）。
+  - `audit-retry-semantics`：9 模块错误重试语义一致零改动（96 passed）。
+  - `audit-create-idempotency`：8 写操作，3 🟢 + 2 🟡 + 3 🔴（API Key/订阅/AI-SOP 无服务端幂等），零改动报告 P1-P3。
+- 集成：lint:web 控制字符正则改 String.fromCharCode；裁决 application/capability 409 留专门切片。
+- **验证终态**：guard 146/146；admin-web 504 files/3959 passed；烟测 exit 0。
+- 本轮未收口（进 Round 187）：P1 API Key/订阅幂等、P2 AI-SOP、P3 application/capability 409、WorkbenchTimeline URL、本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
