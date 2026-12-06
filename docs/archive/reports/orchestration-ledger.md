@@ -1901,6 +1901,16 @@
 - **验证终态**：guard 146/146；admin-web 508 files/4008 passed；烟测 exit 0。
 - 本轮未收口（进 Round 211）：installGlobalErrorHandlers 可见 UI；ModalApiBridge；cron fail-open scheduledWatch；本地 develop 未 push。
 
+### Round 213 — 2026-12-06（Modal 桥 + 全局错误横幅 + reviewKey）
+
+- 输入：3 个并行 agent（Modal 桥 / 全局错误 UI / 响应 DTO 泄露）。
+  - `fix-modal-bridge`：ModalApiBridge 无 cleanup 致 App 卸载后 modal.confirm 静默 → unregisterModalApi 身份守卫（25 passed）。
+  - `fix-global-error-ui`：全局错误仅 console → 零依赖 DOM role=alert 横幅（11 passed 5 反证）。
+  - `audit-response-dto-leak`：10 读端点，agent-session reviewKey 裸实体泄露 → toSessionReadView（16+54 passed）。
+- 集成：lead 裁决 i18n 硬编码中文登记 accepted 基线；size 重签 agent.controller 1019→1030。
+- **验证终态**：guard 146/146；admin-web 509 files/4016 passed；烟测 exit 0。
+- 本轮未收口（进 Round 213）：模块求值期白屏；AgentSession 其它内部列；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 193 轮 · Modal 桥 + 全局错误横幅 + reviewKey）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| Modal 桥卸载兜底 | `fix-modal-bridge`：前轮 toast 桥修复的同构残留 —— ModalApiBridge 注册 App.useApp().modal 无 cleanup，<App> 卸载后 hook 实例 holderRef=null 致 modal.confirm 静默 → 新增 unregisterModalApi 身份守卫 + effect cleanup，回落静态 Modal（自带 body holder）；25 passed 反证（未挂载→静态/挂载中→实例/卸载后→静态） | modal.ts + ThemeProviders.tsx + spec |
+| 全局错误可见 UI | `fix-global-error-ui`：installGlobalErrorHandlers 原仅 console，未捕获异常无可见 UI → 零依赖 DOM role=alert 横幅（fixed 定位、关闭按钮、单例去重、ErrorBoundary 已接管则跳过），11 passed 5 反证；启动早期 React 挂载前可用 | installGlobalErrorHandlers.ts + spec |
+| 响应 DTO 泄露审计 | `audit-response-dto-leak`：抽查 10 读端点，9 已防护，**1 真实泄露** —— agent-session list/detail 裸 TypeORM 实体回显内部去重键 reviewKey（实体头注明确不进 DTO）→ toSessionReadView 显式投影仅剥 reviewKey；16+54 passed 反证 | agent.controller.ts + spec |
+
+**集成（lead 亲自处理）**
+- **i18n 冲突裁决**：全局错误横幅 2 处硬编码中文（启动早期零依赖不可 t()）被 i18n 守卫判红 → 按守卫头注给的合规路径登记 `i18n-baseline.json.accepted`（早期 bootstrap 不可本地化的内部兜底）+ 理由，i18n 绿。
+- size 重签 agent.controller.ts（1019→1030，reviewKey 投影 +11 行）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **509 files / 4,016 passed / 1 skipped**；agent 16+54 + UI 17 passed；19×2 烟测 exit 0；size/STC/lint:web/lint:api/typecheck 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 全局错误残留：真正「模块求值期」白屏无法覆盖（main.tsx 静态 import 在 handler 安装前求值，需提前到 bootstrap）；横幅单例去重丢失错误差异；ErrorBoundary DOM 契约变更可能重复/漏兜底。
+- reviewKey 残留：AgentSession 其它内部列（autoResumeCount/contextFoldLedger/toolCallId 等）随裸实体返回（非敏感运维数据，为免破坏消费未剥）；audit detail JSONB 写入侧无全局脱敏闸。
+- Modal 残留：静态兜底失暗色/locale 样式（可见性优先）。
+- 本地 `develop` 领先 `origin/develop` **336 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 191 轮 · requirements 上限 + toast 桥卸载）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
