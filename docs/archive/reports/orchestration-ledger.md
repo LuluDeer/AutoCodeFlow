@@ -1961,6 +1961,16 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4028 passed；跨端 SSRF 4 脚本绿；烟测 exit 0。
 - 本轮未收口（进 Round 223）：**P1 契约地址 3 条 spec 失败**；8 处表单双击；幂等 TTL 竞态；本地 develop 未 push。
 
+### Round 225 — 2026-12-06（契约地址口径 + 表单双击 + webhook 幂等）
+
+- 输入：3 个并行 agent（契约地址 / 表单批量 / webhook 幂等）。
+  - `fix-contract-address-categories`：P1 契约地址 3 条失败根因=测试期望口径错误（形态解析规则内嵌公网应放行），修测试推导不修实现（50/50 + 跨端绿）。
+  - `fix-form-double-submit-batch`：剩 11 处双击缺陷，修 UserManagement 创建/ApplicationList 快速部署/EventSubscriptions 创建 3 处（66 passed）。
+  - `audit-webhook-delivery`：8 webhook 路径 7 幂等完整、1 条 at-least-once 既定语义零改动（211 passed）。
+- 集成：修 treat toast 断言 findAllByText（跨用例残留）。
+- **验证终态**：guard 146/146；admin-web 510 files/4031 passed；烟测 exit 0。
+- 本轮未收口（进 Round 225）：8 处表单双击；webhook at-least-once/失败路径；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

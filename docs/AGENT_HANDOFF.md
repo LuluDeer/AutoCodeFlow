@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 205 轮 · 契约地址口径 + 表单双击 + webhook 幂等）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 契约地址分类对齐（P1 收口） | `fix-contract-address-categories`：**根因 = 测试期望口径错误，非实现 bug** —— 契约明确规定 ipv4Compatible/nat64/sixtofour 是「形态解析规则」而非受限类别（内嵌公网 8.8.8.8 ⇒ 恒放行），失败断言把缺省 `allowedUnderPrivateNetwork` 误算成 false、与同文件 P1 SSRF 专例自相矛盾 → 只修测试推导逻辑 + 逐条内嵌折叠等价核对（受限内嵌仍拒），**不改实现**（避免错误关闭合法公网拓扑）；50/50 + 跨端 2 脚本绿 | address-category.util.spec.ts |
+| 表单双击批量收敛 | `fix-form-double-submit-batch`：剩余 11 处同款校验窗口缺陷，按破坏性挑 3 处 —— UserManagementPage 创建用户、ApplicationListPage 快速部署、EventSubscriptionsSettings 创建订阅 → submitLockRef 入口同步判定 + try/finally 覆盖提前 return；66 passed 反证（修复前 3 用例均 `expected 1 got 2`）；仍剩 8 处 | 3 页面 + 3 spec |
+| Webhook 幂等审计 | `audit-webhook-delivery`：抽查 8 webhook 路径，7 幂等完整（出站 deliveryId/outbox 重投/死信重放/入站 app webhook 双层去重/Alertmanager/task/IM 读面）；1 条 notification WebChannel 为 at-least-once 既定语义（按内容哈希补键会误并独立告警丢警，违反 R183「绝不伪造幂等键」）→ 零改动 | 无（211 passed） |
+
+**集成（lead 亲自处理）**
+- 表单 spec 合并跑时 `user-management-page.test.tsx` 一条 toast 断言 `findByText('用户名已存在')` 因跨用例残留找到 2 个元素而红 → 改 `findAllByText`（仅测试脆弱性，非功能缺陷），66 passed。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,031 passed / 1 skipped**；契约地址 50/50 + 跨端 2 脚本绿；19×2 烟测 exit 0；size/STC/lint 全绿。
+- 3 agent 中 2 个修复真实缺口、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 表单残留 8 处：ProjectsPage、UserManagementPage.resetPwd、TaskDetailPage.saveAsTemplate、ApplicationListPage GroupSave/Submit/Upload、ApplicationDetailPage、SopFromVideoPage。
+- webhook 残留：notification Channel at-least-once 需调用方注入 deliveryId；app webhook 失败路径 update 抖动→7d/10min 不可重试（丢发布）；跨应用 delivery key 碰撞（appId 不参与键）；Alertmanager 部分渠道失败重试被抑制。
+- 本地 `develop` 领先 `origin/develop` **348 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 203 轮 · SSRF bypass + 幂等空键 + 模板双击）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
