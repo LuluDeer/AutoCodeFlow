@@ -8,7 +8,7 @@
  *  ① **跨工单答复防线**：`humanReply` 必须先确认澄清属于该指派，否则
  *     一个 ADMIN 拿着 A 工单的 id 就能答复 B 工单的澄清（跨工单串答复）。
  *  ② **指派目标解析**：`executorId` 与 `executorAddress` 二选一——地址查不到
- *     必须**如实拒绝**（Forbidden），不能退化成"没有目标也照派"；
+ *     必须**如实拒绝**（404 Not Found），不能退化成"没有目标也照派"；
  *     两者都缺也必须拒绝（此前这类"默认随便挑一台"是派发面最常见的错误来源）。
  *  ③ **编辑走工作副本语义**：`PATCH` 不得直接改 SOP 实体，而要经 `draft()`
  *     把标题/正文重写进工作副本——真身在不可变版本快照里；
@@ -329,15 +329,25 @@ describe("SopController —— 指派目标解析", () => {
     expect(h.calls.assign).toMatchObject({ executorId: "exec-by-addr" });
   });
 
-  it("地址查不到 → Forbidden，且**不落指派**（不得退化成随便派一台）", async () => {
+  it("地址查不到 → 404 NotFound（不泄露执行器存在性），且**不落指派**（不得退化成随便派一台）", async () => {
     const h = harness();
-    await expect(
-      h.controller.assign(
+    let thrown: unknown;
+    try {
+      await h.controller.assign(
         "sop-1",
         { executorAddress: "ghost:9999" } as never,
         user,
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+      );
+    } catch (err) {
+      thrown = err;
+    }
+    // 反枚举：403 暗示「资源存在但你无权」，会泄露执行器存在性；
+    // 「不存在」必须如实回 404。异常类随 status 映射（STATUS_TO_EXCEPTION）。
+    expect(thrown).toBeInstanceOf(NotFoundException);
+    expect((thrown as NotFoundException).getStatus()).toBe(404);
+    expect((thrown as AppError).errorCode).toBe(
+      ErrorCode.SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS,
+    );
     expect(h.sops.assign).not.toHaveBeenCalled();
   });
 

@@ -8,7 +8,7 @@
  *  ① 生产形态：入口页自身（含 hash/query）放行；**任何其它** file:// 拒绝；
  *  ② 生产形态：http(s) / javascript: / data: / 相对串 / 空串 一律拒绝（fail-closed）；
  *  ③ 归一化：`..` 路径段与百分号编码后仍指向入口页的放行；指向别处的拒绝；
- *  ④ dev 形态：只认 dev server 前缀，且此时**不**放行 file://。
+ *  ④ dev 形态：只认 dev server **origin 全等**（前缀伪装必须拒绝），且此时**不**放行 file://。
  */
 import * as assert from 'node:assert';
 import * as fs from 'fs';
@@ -63,15 +63,35 @@ function main(): void {
     false,
   );
 
-  // ④ dev 形态
+  // ④ dev 形态：origin 全等（同源任意路径放行）
   assert.equal(isAllowedNavigation('http://localhost:5173/', DEV), true);
   assert.equal(isAllowedNavigation('http://localhost:5173/index.html', DEV), true);
+  assert.equal(isAllowedNavigation('http://localhost:5173/some/route', DEV), true);
   assert.equal(
     isAllowedNavigation(RENDERER, DEV),
     false,
     'dev 形态下 file:// 不应被放行（生产判据不生效）',
   );
   assert.equal(isAllowedNavigation('http://localhost:5174/', DEV), false, '端口不同即不同来源');
+  // P3 反证：startsWith('http://localhost:5173') 会放行下列前缀伪装
+  for (const spoofed of [
+    'http://localhost:5173.evil.tld/',
+    'http://localhost:51730/',
+    'http://localhost:5173@evil.tld/',
+  ]) {
+    assert.equal(
+      isAllowedNavigation(spoofed, DEV),
+      false,
+      `前缀伪装 URL 必须拒绝: ${spoofed}`,
+    );
+  }
+  assert.equal(isAllowedNavigation('https://localhost:5173/', DEV), false, '协议不同必须拒绝');
+  assert.equal(isAllowedNavigation('http://127.0.0.1:5173/', DEV), false, 'host 不同必须拒绝');
+  assert.equal(
+    isAllowedNavigation('http://localhost:5173/', { devUrl: 'not-a-url', rendererFileUrl: null }),
+    false,
+    'devUrl 不可解析时必须 fail-closed',
+  );
 
   // 策略缺 rendererFileUrl 时必须 fail-closed（宁可白屏也不放行任意文件）
   assert.equal(isAllowedNavigation(RENDERER, { devUrl: null, rendererFileUrl: null }), false);
@@ -93,7 +113,7 @@ function main(): void {
     '不得回退到 startsWith(\'file://\') 的前缀判据',
   );
 
-  console.log('navigation-policy selftest: all assertions passed (prod pin + fail-closed + dev + wiring nails)');
+  console.log('navigation-policy selftest: all assertions passed (prod pin + fail-closed + dev origin equality + wiring nails)');
 }
 
 main();

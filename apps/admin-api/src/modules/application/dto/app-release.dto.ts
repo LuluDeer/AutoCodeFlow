@@ -95,11 +95,18 @@ export interface AppReleaseRow {
 
 /** DEP-01：/applications/:id/releases 查询参数（默认 50，上限 200，防全表）。 */
 export class ListReleasesQueryDto {
-  @ApiPropertyOptional({ default: 1 })
+  // PAGINATION-BOUNDS：page 补 @Max(10000)，对齐 PageQueryDto 的 NETOPT-3④
+  // 口径。此前本 DTO 只有 @Min(1)，而 acf-cli `app releases --page <n>` 是自由
+  // 字符串直透传（packages/acf-cli/src/commands/apps.ts），`/releases?page=99999`
+  // 会穿过校验层，落到 getReleases 的 `skip=(page-1)*pageSize` + findAndCount
+  // 全量 COUNT（app-deployment-release-view.collaborator.ts:197-205）——深 OFFSET
+  // 与全表游走正是该上限要封住的风险；pageSize 上限 200 既有，保持不变。
+  @ApiPropertyOptional({ default: 1, maximum: 10000 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(10000)
   page?: number = 1;
 
   @ApiPropertyOptional({ default: 50, maximum: 200 })

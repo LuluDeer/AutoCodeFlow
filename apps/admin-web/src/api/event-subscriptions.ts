@@ -69,7 +69,9 @@ export interface UpdateEventSubscriptionDto {
 export const EVENT_TYPE_OPTIONS = [
   { value: 'execution.completed' },
   { value: 'execution.failed' },
+  { value: 'execution.killed' },
   { value: 'executor.offline' },
+  { value: 'executor.online' },
   { value: 'deployment.completed' },
 ] as const;
 

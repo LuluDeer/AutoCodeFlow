@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsISO8601, IsIn, IsInt, IsOptional, IsString } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString } from "class-validator";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
   ACTIVATION_OUTCOMES,
@@ -60,12 +61,12 @@ export class ActivationQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ description: "仅返回 createdAt >= from（ISO 8601）" })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   from?: string;
 
   @ApiPropertyOptional({ description: "仅返回 createdAt <= to（ISO 8601）" })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   to?: string;
 }
 
@@ -73,11 +74,11 @@ export class ActivationQueryDto extends PageQueryDto {
 export class ActivationStatsQueryDto {
   @ApiPropertyOptional({ description: "仅统计 createdAt >= from（ISO 8601）" })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   from?: string;
 
   @ApiPropertyOptional({ description: "仅统计 createdAt <= to（ISO 8601）" })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   to?: string;
 }

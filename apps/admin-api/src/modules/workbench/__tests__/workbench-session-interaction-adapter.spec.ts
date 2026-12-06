@@ -97,7 +97,9 @@ function harness(
   const queue = { add: jest.fn(async () => ({})) };
   const moduleRef = {
     get: jest.fn((token: unknown) => {
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AgentSessionService) return sessions;
+      // constant-time-exempt: Nest DI token 判别（mock moduleRef.get），非凭据比较
       if (token === AgentApprovalsService) return approvals;
       if (token === AgentEventStreamService) return stream;
       if (token === getQueueToken(AGENT_QUEUE_NAME)) return queue;

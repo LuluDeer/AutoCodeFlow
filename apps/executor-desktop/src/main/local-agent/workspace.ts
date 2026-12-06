@@ -8,6 +8,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isSystemRootPath } from './workspace-root-policy';
 
 export const WORKSPACE_LIST_MAX = 200;
 export const WORKSPACE_FILE_MAX_BYTES = 2 * 1024 * 1024;
@@ -24,6 +25,10 @@ export interface WorkspaceFileRead {
 function resolveRoot(root: unknown): string {
   if (typeof root !== 'string' || !root.trim()) throw new Error('invalid workspace root');
   const resolved = path.resolve(root.trim());
+  // P2-B 防御纵深：白名单主闸在 IPC 层（workspace-root-policy），这里再拒一次
+  // 系统目录根——即使某条内部调用绕过 IPC（tool-preflight / runner），也绝不把
+  // `/`、`/etc` 当工作区根读。
+  if (isSystemRootPath(resolved)) throw new Error('workspace root is a protected system directory');
   let stat: fs.Stats;
   try {
     stat = fs.statSync(resolved);
@@ -31,6 +36,14 @@ function resolveRoot(root: unknown): string {
     throw new Error('workspace root does not exist');
   }
   if (!stat.isDirectory()) throw new Error('workspace root is not a directory');
+  // 符号链接指向系统目录时，字面路径可能不是黑名单项；用 realpath 真身再拒一次。
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(resolved);
+  } catch {
+    throw new Error('workspace root does not exist');
+  }
+  if (isSystemRootPath(realRoot)) throw new Error('workspace root is a protected system directory');
   return resolved;
 }
 

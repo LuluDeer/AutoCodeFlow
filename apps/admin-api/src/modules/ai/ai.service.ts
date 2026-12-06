@@ -6,7 +6,10 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import axios from "axios";
 import * as nodeCron from "node-cron";
-import { SystemConfigService } from "../config/config.service";
+import {
+  SystemConfigService,
+  type LockedConfigReader,
+} from "../config/config.service";
 import { AuditService } from "../audit/audit.service";
 import {
   isDeniedForUse,
@@ -291,9 +294,15 @@ export class AiService {
    * Resolve an AI config value: DB record (ai.<key>) takes precedence over
    * the environment-backed ConfigService value, which acts as a fallback.
    */
-  private async getAiConfig(key: string, defaultValue = ""): Promise<string> {
+  private async getAiConfig(
+    key: string,
+    defaultValue = "",
+    read?: LockedConfigReader,
+  ): Promise<string> {
     try {
-      const record = await this.systemConfig.findOne(`ai.${key}`);
+      const record = read
+        ? await read(`ai.${key}`)
+        : await this.systemConfig.findOne(`ai.${key}`);
       if (record?.value != null && record.value !== "") return record.value;
     } catch {
       // not in DB — fall through to env
@@ -532,13 +541,13 @@ export class AiService {
    * `ai.<id>ApiKey` 旧键。注册表 JSON 里**永不存密钥**——`system_configs` 的
    * 掩码是逐键语义，把 key 混进 JSON 等于让整条记录无法掩码。
    */
-  private async loadProviders(): Promise<{
+  private async loadProviders(read?: LockedConfigReader): Promise<{
     entries: AiProviderEntry[];
     keys: Record<string, string>;
     legacy: boolean;
     errors: string[];
   }> {
-    const raw = await this.getAiConfig("providers", "");
+    const raw = await this.getAiConfig("providers", "", read);
     const parsed = parseProvidersJson(raw);
 
     const [
@@ -552,18 +561,19 @@ export class AiService {
       ollamaHost,
       ollamaModel,
     ] = await Promise.all([
-      this.getAiConfig("openaiBaseUrl", "https://api.openai.com/v1"),
-      this.getAiConfig("openaiModel", "gpt-4o-mini"),
-      this.getAiConfig("openaiMaxTokens", "500"),
+      this.getAiConfig("openaiBaseUrl", "https://api.openai.com/v1", read),
+      this.getAiConfig("openaiModel", "gpt-4o-mini", read),
+      this.getAiConfig("openaiMaxTokens", "500", read),
       this.getAiConfig(
         "qwenBaseUrl",
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        read,
       ),
-      this.getAiConfig("qwenModel", "qwen-vl-max"),
-      this.getAiConfig("qwenMaxTokens", "4096"),
-      this.getAiConfig("qwenTimeoutMs", "120000"),
-      this.getAiConfig("ollamaHost", "http://localhost:11434"),
-      this.getAiConfig("ollamaModel", "llama3"),
+      this.getAiConfig("qwenModel", "qwen-vl-max", read),
+      this.getAiConfig("qwenMaxTokens", "4096", read),
+      this.getAiConfig("qwenTimeoutMs", "120000", read),
+      this.getAiConfig("ollamaHost", "http://localhost:11434", read),
+      this.getAiConfig("ollamaModel", "llama3", read),
     ]);
 
     const legacyEntries = legacyProviders({
@@ -590,6 +600,7 @@ export class AiService {
         const scoped = await this.getAiConfig(
           `providers.${entry.id}.apiKey`,
           "",
+          read,
         );
         if (scoped) {
           // SEC-02：注册表里的密钥行可能是 `enc:v1:` 信封（新写入）或明文
@@ -599,9 +610,9 @@ export class AiService {
         }
         // 旧键回落（只对三个内置 id 有意义）
         if (entry.id === "qwen")
-          keys[entry.id] = await this.getAiConfig("qwenApiKey", "");
+          keys[entry.id] = await this.getAiConfig("qwenApiKey", "", read);
         else if (entry.id === "openai")
-          keys[entry.id] = await this.getAiConfig("openaiApiKey", "");
+          keys[entry.id] = await this.getAiConfig("openaiApiKey", "", read);
       }),
     );
 
@@ -834,11 +845,20 @@ export class AiService {
       });
     }
 
-    const { entries } = await this.loadProviders();
-    await this.systemConfig.upsert({
-      key: "ai.providers",
-      value: serializeProviders(upsertProviderEntry(entries, normalized.entry)),
-      description: "AI provider 注册表（不含密钥）",
+    // 并发两笔保存（同实例 or 多副本）都必须串行做这段 read-modify-write：
+    // loadProviders 的默认缓存会把第二笔的读钉在旧值上 ⇒ 后写覆盖先写。
+    // advisory lock 按固定 key 跨实例互斥，锁内读走持锁的 master 连接
+    // （绕过缓存与只读副本），后写基于先写已提交的结果。密钥行是另一行，
+    // 留在锁外（无 RMW 竞争）。
+    await this.systemConfig.withAdvisoryLock("ai.providers", async (read) => {
+      const { entries } = await this.loadProviders(read);
+      await this.systemConfig.upsert({
+        key: "ai.providers",
+        value: serializeProviders(
+          upsertProviderEntry(entries, normalized.entry),
+        ),
+        description: "AI provider 注册表（不含密钥）",
+      });
     });
 
     // 「未提供」与「显式清空」必须分开：apiKey 是可选字段，省略它的 PUT
@@ -869,15 +889,19 @@ export class AiService {
 
   /** 删除一个 provider 条目（连同它的密钥行——孤儿密钥是纯负债）。 */
   async deleteProvider(id: string): Promise<void> {
-    const { entries } = await this.loadProviders();
-    const next = removeProviderEntry(entries, id);
-    if (next.length === entries.length) {
-      throw new AppError(ErrorCode.AI_PROVIDER_NOT_FOUND, { id });
-    }
-    await this.systemConfig.upsert({
-      key: "ai.providers",
-      value: serializeProviders(next),
-      description: "AI provider 注册表（不含密钥）",
+    // 同 saveProvider：注册表行的读-改-写必须跨请求/跨实例串行，否则并发
+    // 「保存 A + 删除 B」会互相覆盖（两次都从同一旧快照出发）。
+    await this.systemConfig.withAdvisoryLock("ai.providers", async (read) => {
+      const { entries } = await this.loadProviders(read);
+      const next = removeProviderEntry(entries, id);
+      if (next.length === entries.length) {
+        throw new AppError(ErrorCode.AI_PROVIDER_NOT_FOUND, { id });
+      }
+      await this.systemConfig.upsert({
+        key: "ai.providers",
+        value: serializeProviders(next),
+        description: "AI provider 注册表（不含密钥）",
+      });
     });
     try {
       await this.systemConfig.remove(`ai.providers.${id}.apiKey`);

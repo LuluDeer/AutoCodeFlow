@@ -75,6 +75,52 @@ describe('startMemoryWatchdog', () => {
     await jest.advanceTimersByTimeAsync(3000);
     expect(onExceed).not.toHaveBeenCalled();
   });
+
+  // 反证：executor-python 的 start_memory_watchdog 会把 interval 钳到
+  // MIN_INTERVAL_MS=100；node 旧实现把 0/负数/NaN/Infinity 原样喂给 setInterval，
+  // libuv 会归一成 1ms ⇒ 同步 /proc 递归采样把事件循环烤死。下面两例在旧实现上
+  // 必然红（50ms 内 sampler 已被调用多次）。
+  it.each([0, -5])('非法 intervalMs=%p 钳到 100ms 下限（不忙轮询）', async (bad) => {
+    const sampler: MemorySampler = {
+      sampleRssBytes: jest.fn().mockResolvedValue(1024),
+    };
+    const stop = startMemoryWatchdog({
+      pid: 11,
+      limitMb: 2,
+      sampler,
+      intervalMs: bad,
+      onExceed: jest.fn(),
+    });
+    try {
+      await jest.advanceTimersByTimeAsync(50);
+      expect(sampler.sampleRssBytes).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(50);
+      expect(sampler.sampleRssBytes).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([NaN, Infinity])('非有限 intervalMs=%p 回落 2000ms 默认值', async (bad) => {
+    const sampler: MemorySampler = {
+      sampleRssBytes: jest.fn().mockResolvedValue(1024),
+    };
+    const stop = startMemoryWatchdog({
+      pid: 12,
+      limitMb: 2,
+      sampler,
+      intervalMs: bad,
+      onExceed: jest.fn(),
+    });
+    try {
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(sampler.sampleRssBytes).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(sampler.sampleRssBytes).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe('linuxProcTreeSampler (4-2)', () => {

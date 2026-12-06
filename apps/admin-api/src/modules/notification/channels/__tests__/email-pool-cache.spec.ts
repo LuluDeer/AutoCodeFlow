@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
 import { EmailChannel } from "../email.channel";
@@ -95,5 +96,37 @@ describe("EmailChannel · SMTP 连接池缓存", () => {
     channel.onModuleDestroy();
     expect(close).toHaveBeenCalledTimes(1);
     expect(channel["transporterCache"].size).toBe(0);
+  });
+
+  it("LOG-INJ 反证：SMTP 失败原因里的 \\n/\\r/ESC/NUL 不伪造日志行、不残留控制字符", async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, "error").mockImplementation();
+    try {
+      // 400 是确定性 HTTP 拒绝，withRetry 立即 break，不引入 3s 退避。
+      const smtpError = Object.assign(
+        new Error("smtp\nFAKE forged error\r\x1b[31m\x00"),
+        { response: { status: 400 } },
+      );
+      const failingSend = jest.fn().mockRejectedValue(smtpError);
+      createTransport.mockReturnValue({
+        sendMail: failingSend,
+        close: jest.fn(),
+      });
+
+      const channel = new EmailChannel(cfg({}), store({ ...BASE }));
+      expect(await channel.send({ title: "t", content: "c" } as never)).toBe(
+        "failed",
+      );
+
+      const messages = errorSpy.mock.calls.map((c) => String(c[0]));
+      const line = messages.find((m) => m.includes("[Email] send failed"));
+      expect(line).toBeDefined();
+      expect(line).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(line).toContain("smtp\\nFAKE forged error\\r\\x1b[31m\\x00");
+      expect(messages.some((m) => m.startsWith("FAKE forged error"))).toBe(
+        false,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

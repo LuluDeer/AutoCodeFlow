@@ -225,6 +225,30 @@ describe('SecretsEditor 键名行内校验（F-7，镜像后端 IsSecretKeyMapCo
     expect(keys[keys.length - 1].className).toContain('ant-input-status-error');
   });
 
+  it.each(['__proto__', 'constructor', 'prototype'])(
+    '原型语义键名 %s 行内提示出现（复用既有 reserved 词条的「不能作为凭据键」结论）',
+    (badKey) => {
+      render(<Harness onEmit={() => undefined} />);
+      fireEvent.click(screen.getByText(/添加凭据|Add credential/));
+      const keys = keyInputs();
+      fireEvent.change(keys[keys.length - 1], { target: { value: badKey } });
+
+      expect(screen.getByText(/不能作为凭据键/)).toBeTruthy();
+      expect(keys[keys.length - 1].className).toContain('ant-input-status-error');
+    },
+  );
+
+  it('相似名 constructor_id / my_prototype 不显示红字（精确集合，不是子串）', () => {
+    render(<Harness onEmit={() => undefined} />);
+    fireEvent.click(screen.getByText(/添加凭据|Add credential/));
+    const keys = keyInputs();
+    for (const legalKey of ['constructor_id', 'my_prototype']) {
+      fireEvent.change(keys[keys.length - 1], { target: { value: legalKey } });
+      expect(keys[keys.length - 1].className).not.toContain('ant-input-status-error');
+    }
+    expect(screen.queryByText(/不能作为凭据键/)).toBeNull();
+  });
+
   it('合法键名不显示红字、输入框不带 error 状态', () => {
     render(<Harness onEmit={() => undefined} />);
     fireEvent.click(screen.getByText(/添加凭据|Add credential/));

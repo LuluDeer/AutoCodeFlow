@@ -174,6 +174,39 @@ describe('B-3 弃用/激活行级 pending', () => {
   });
 });
 
+// ── B 组审计 P2-1：筛选无匹配 ≠ 从未上传 ──────────────────────────────────
+// 反证：旧 emptyText 只判 loading/loadError；搜索 zzz-no-such-package 返回
+// {items:[],total:0} 时仍渲染「暂无包，点击「上传新包」添加第一个」——本用例
+// 会在旧代码上因找不到「没有匹配的安装包」而转红。修复后必须显示无匹配文案与
+// 清除筛选入口，且不得再出现引导重复上传的真空库文案。
+describe('B 组审计 P2-1：筛选无匹配不引导重复上传', () => {
+  it('搜索无命中显示「没有匹配的安装包」+ 清除筛选；清空后回到真空库文案', async () => {
+    vi.mocked(listPackages).mockResolvedValue({ items: [], total: 0 });
+    render(<ExecutorPackagesPage />);
+
+    // 真·空库：没有任何筛选时仍是「暂无包…」
+    expect(await screen.findByText(/暂无包/)).toBeTruthy();
+
+    const searchInput = screen.getByPlaceholderText('搜索包名…');
+    fireEvent.change(searchInput, { target: { value: 'zzz-no-such-package' } });
+    await waitFor(() => {
+      expect(listPackages).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'zzz-no-such-package' }),
+      );
+    });
+
+    // 筛选无命中：不得再出现「点击上传新包」的真空库引导
+    expect(await screen.findByText('没有匹配的安装包')).toBeTruthy();
+    expect(screen.queryByText(/暂无包/)).toBeNull();
+
+    // 清除筛选后恢复真空库文案
+    fireEvent.click(findBtn(document.body, '清除筛选')!);
+    await waitFor(() => expect((searchInput as HTMLInputElement).value).toBe(''));
+    expect(await screen.findByText(/暂无包/)).toBeTruthy();
+    expect(screen.queryByText('没有匹配的安装包')).toBeNull();
+  });
+});
+
 describe('B-4 包名搜索防抖', () => {
   it('键入不逐字符发请求：300ms 防抖后一次携带最新关键字', async () => {
     render(<ExecutorPackagesPage />);

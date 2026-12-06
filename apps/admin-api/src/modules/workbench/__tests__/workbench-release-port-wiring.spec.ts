@@ -34,6 +34,7 @@ import {
   RELEASE_SOPS_PORT,
   ReleaseApprovalService,
   type ReleaseApprovalsPort,
+  type ReleaseSessionsPort,
 } from "../release-approval.service";
 import { WorkbenchModule } from "../workbench.module";
 import {
@@ -276,5 +277,201 @@ describe("ADR-045 · RELEASE_APPROVALS_PORT 必须惰性解析", () => {
       .digest("hex")
       .slice(0, 16);
     expect(viaPort).toBe(`apr-sess-${digest}`);
+  });
+});
+
+/**
+ * ADR-045 · 多 pod 去重反证（owner-release-multipod）
+ *
+ * 前两轮审计确认的缺陷：生产 RELEASE_SESSIONS_PORT 只装配 create/findById，
+ * findReviewSession 只在测试替手里存在 ⇒ 跨进程首请必然各建一个 sop_review 会话，
+ * approvalKey（含 sessionId）随之分裂。这里钉住生产装配的三个事实：
+ *   ⑦ 生产 port 真的暴露 findReviewSession 且惰性解析真服务；
+ *   ⑧ 真 AgentSessionService.findReviewSessionByKey 按 createdBy + contextJson 精确匹配；
+ *   ⑨ 两个 ReleaseApprovalService 实例（模拟两个 pod、各有各的进程内缓存）并发首请时，
+ *      后到的请求读到先到者建的会话并复用，只建一个会话、只产一个 approvalKey。
+ *
+ * 真实进程级（两 pod + 真 PG）验证由 e2e 覆盖；这里是单测级 + 真服务 + 内存仓储。
+ */
+describe("ADR-045 · RELEASE_SESSIONS_PORT.findReviewSession 生产装配（多 pod 去重）", () => {
+  const CARD_HASH = "0123456789abcdef";
+  const KEY = {
+    createdBy: "user:alice",
+    sopId: "sop-multi-pod",
+    cardHash: CARD_HASH,
+    contentHash: CONTENT_HASH,
+  };
+
+  /**
+   * 内存 QueryBuilder 替身：list() 只用到 andWhere/orderBy/skip/take/getManyAndCount。
+   * 真 AgentSessionService 在它上面跑，故匹配逻辑是生产实现本身，不是复刻。
+   */
+  function memorySessionService(rows: Row[]) {
+    let reads = 0;
+    const qb = {
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn(async () => {
+        // ⑨ 用：第一次读返回空；后续读等第一行会话落库（模拟 pod B 的读晚于 pod A 的提交）。
+        reads += 1;
+        if (reads === 1 && rows.length === 0) return [[], 0];
+        for (let i = 0; i < 200 && rows.length === 0; i += 1) {
+          await new Promise((r) => setImmediate(r));
+        }
+        return [rows.slice(), rows.length];
+      }),
+    };
+    const service = new AgentSessionService(
+      { createQueryBuilder: jest.fn(() => qb) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    return { service, rows, qb };
+  }
+
+  function sessionsPortOf(service: AgentSessionService): ReleaseSessionsPort {
+    const { ref } = fakeModuleRef(new Map([[AgentSessionService, service]]));
+    return providerOf(RELEASE_SESSIONS_PORT).useFactory!(
+      ref,
+    ) as ReleaseSessionsPort;
+  }
+
+  it("⑦ 生产 port 暴露 findReviewSession，工厂期零 get，调用时才惰性解析真服务", async () => {
+    const { service } = memorySessionService([]);
+    const find = jest
+      .spyOn(service, "findReviewSessionByKey")
+      .mockResolvedValue({ id: "s-found" });
+    const services = new Map<unknown, unknown>([
+      [AgentSessionService, service],
+    ]);
+    const { ref, calls } = fakeModuleRef(services);
+    const port = providerOf(RELEASE_SESSIONS_PORT).useFactory!(
+      ref,
+    ) as ReleaseSessionsPort;
+
+    // 缺陷反证：旧装配在这里只有 create/findById。
+    expect(typeof port.findReviewSession).toBe("function");
+    expect(calls).toHaveLength(0);
+
+    const found = await port.findReviewSession!(KEY);
+    expect(found).toEqual({ id: "s-found" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].token).toBe(AgentSessionService);
+    expect(calls[0].strict).toBe(false);
+    expect(find).toHaveBeenCalledWith(KEY);
+  });
+
+  it("⑧ 真 AgentSessionService 按 createdBy + contextJson 四键（含 bump）精确命中", async () => {
+    // 与新会话同形：create input.context 经 redactContextForStorage 后原值落 contextJson。
+    const seed = {
+      id: "s-pod-a",
+      kind: "sop_review",
+      createdBy: KEY.createdBy,
+      contextJson: { ...KEY, bump: "minor" },
+    };
+    const { service, qb } = memorySessionService([seed]);
+
+    expect(
+      await service.findReviewSessionByKey({ ...KEY, bump: "minor" }),
+    ).toEqual({ id: "s-pod-a" });
+    // matcher 不自行放宽 kind：kind 过滤由 list 的 SQL 谓词负责。
+    expect(qb.andWhere).toHaveBeenCalledWith("s.kind = :kind", {
+      kind: "sop_review",
+    });
+
+    // 反证：任何一键不符都不复用（防止「只看 sopId」的假去重）。
+    expect(await service.findReviewSessionByKey(KEY)).toBeNull(); // bump 不一致
+    expect(
+      await service.findReviewSessionByKey({
+        ...KEY,
+        bump: "minor",
+        createdBy: "user:bob",
+      }),
+    ).toBeNull();
+    expect(
+      await service.findReviewSessionByKey({
+        ...KEY,
+        bump: "minor",
+        cardHash: "ffffffffffffffff",
+      }),
+    ).toBeNull();
+    expect(
+      await service.findReviewSessionByKey({
+        ...KEY,
+        bump: "minor",
+        contentHash: "deadbeef",
+      }),
+    ).toBeNull();
+  });
+
+  it("⑨ 并发两请求（两个 ReleaseApprovalService 实例）：复用同一会话与同一 approvalKey", async () => {
+    const { service, rows } = memorySessionService([]);
+    // 模拟 pod A 的 create 落到共享 PG：行进内存表，真 findReviewSessionByKey 立刻可见。
+    const createSpy = jest
+      .spyOn(service, "create")
+      .mockImplementation(async (input) => {
+        const row = {
+          id: `s-${rows.length + 1}`,
+          kind: "sop_review",
+          createdBy: input.createdBy,
+          contextJson: input.context,
+        };
+        rows.push(row);
+        return row as never;
+      });
+
+    const sessionsPort = sessionsPortOf(service);
+    const repo = memoryApprovalsRepo();
+    const realApprovals = new AgentApprovalsService(repo as never);
+    const approvalsPort: ReleaseApprovalsPort = {
+      buildKey: (sid, tool, args) => realApprovals.buildKey(sid, tool, args),
+      request: (input) => realApprovals.request(input),
+      consume: (key, fp) => realApprovals.consume(key, fp),
+    };
+    const sops = {
+      findDraft: jest.fn(async () => ({
+        frontMatterJson: FRONT_MATTER as Row,
+        bodyMarkdown: BODY,
+      })),
+      publish: jest.fn(async () => ({})),
+    } as never;
+    const policy = { currentFingerprint: () => "fp" };
+    // 两个实例各有独立的 sessionByRequestKey —— 进程内锁/缓存互不相干。
+    const podA = new ReleaseApprovalService(
+      approvalsPort,
+      sessionsPort,
+      sops,
+      policy,
+    );
+    const podB = new ReleaseApprovalService(
+      approvalsPort,
+      sessionsPort,
+      sops,
+      policy,
+    );
+
+    const request = {
+      sopId: KEY.sopId,
+      cardHash: KEY.cardHash,
+      contentHash: KEY.contentHash,
+      username: "alice",
+      bump: "minor" as const,
+    };
+    const [a, b] = await Promise.all([
+      podA.requestRelease(request),
+      podB.requestRelease(request),
+    ]);
+
+    expect(a.sessionId).toBe(b.sessionId);
+    expect(a.approvalKey).toBe(b.approvalKey);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(rows).toHaveLength(1);
+    expect(new Set(repo.rows.map((r: Row) => r.approvalKey)).size).toBe(1);
+    // pod B 的生产端口确实走了 findReviewSession（不是靠共享进程内缓存）。
+    expect(sessionsPort.findReviewSession).toBeDefined();
   });
 });

@@ -29,7 +29,10 @@ import {
  *    密钥、执行器注入的任务作用域变量（EXECUTION_ID/TASK_ID/TASK_NAME）；
  * 3. 不得以 `AUTOFLOW_` 开头（那是 params 的命名空间，占用会互相覆盖）；
  * 4. 不得以 `PYTHON` 开头（解释器行为开关，执行器必须独占——见 I18N-01：
- *    `PYTHONIOENCODING` 被覆盖会让中文日志重新变乱码）。
+ *    `PYTHONIOENCODING` 被覆盖会让中文日志重新变乱码）；
+ * 5. 不得使用对象原型语义键名 `__proto__` / `constructor` / `prototype`
+ *    （node 执行器在普通对象上写 `env['__proto__']` 会被 Object.prototype
+ *    setter 静默吞掉；python dict 本无此问题，但三端必须同判）。
  *
  * ## 为什么这里**不**直接 import 执行器的实现
  *
@@ -86,6 +89,25 @@ const RESERVED_SECRET_NAMES = new Set<string>(
   ].map((n) => n.toUpperCase()),
 );
 
+/**
+ * 原型语义键名（全部按大写比对）：与 executor-node 的 `UNSAFE_OBJECT_KEYS` 同集。
+ *
+ * `__proto__` 作为 secret 名时，node 的普通对象上 `env['__proto__'] = value`
+ * 只会触发 Object.prototype 的 setter —— 字符串值被静默忽略、不产生自有属性，
+ * 凭据就此丢失。`constructor` / `prototype` 同属对象原型语义名字族（env 被
+ * `Object.assign` / 深合并 / 脱敏器展开时行为不确定），一并拒绝。
+ *
+ * 刻意**不并进** `RESERVED_SECRET_NAMES`：后者是"平台保留的环境变量名"，三端
+ * 强制同集（见 `secret-key-map.parity.spec.ts` 的集合比对）；本组是"对象模型
+ * 语义"闸门，混入会让保留名同集断言假红。python 是普通 dict、本无该问题，但
+ * 三端必须同判——否则平台保存成功、执行器却给出不同判定。
+ */
+const UNSAFE_OBJECT_KEYS = new Set<string>([
+  "__PROTO__",
+  "CONSTRUCTOR",
+  "PROTOTYPE",
+]);
+
 /** 单个键名的问题描述；null = 可用。 */
 export function describeSecretKeyProblem(key: string): string | null {
   if (!SAFE_SECRET_NAME_RE.test(key)) {
@@ -94,6 +116,9 @@ export function describeSecretKeyProblem(key: string): string | null {
   const upper = key.toUpperCase();
   if (RESERVED_SECRET_NAMES.has(upper)) {
     return `"${key}" 是平台保留的环境变量名，不能作为凭据键`;
+  }
+  if (UNSAFE_OBJECT_KEYS.has(upper)) {
+    return `"${key}" 会与对象原型语义冲突（__proto__/constructor/prototype 是特殊键名），不能作为凭据键，请换一个名字`;
   }
   if (upper.startsWith("AUTOFLOW_")) {
     return `"${key}" 使用了 AUTOFLOW_ 前缀（平台参数命名空间），请改用别的键名`;

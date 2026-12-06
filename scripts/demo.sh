@@ -520,7 +520,7 @@ NODE
 
 # ── summary ──────────────────────────────────────────────────────────────
 # 收尾文案里的 seed 行只按 ACF_SEED_SUMMARY 的真实计数打印；解析不到就写
-# 「未知」，绝不回落成「3 tasks + 3 SOPs」。
+# 「未知」，绝不回落成「3 tasks + 3 SOPs + 1 app」。
 SEED_LINES=""
 DEMO_INCOMPLETE=0
 if (( DO_SEED )); then
@@ -531,11 +531,16 @@ if (( DO_SEED )); then
   SEED_SOP_FAILED="$(seed_stat sopFailed)"
   SEED_SOP_SKIPPED="$(seed_stat sopSkipped)"
   SEED_SOPS_EXPECTED="$(seed_stat expectedSops)"
-  if [[ -z "$SEED_TASKS" || -z "$SEED_SOPS" ]]; then
-    SEED_LINES="    - ⚠ seed 未打印 ACF_SEED_SUMMARY：实际 seed 了什么未知（以上方 seed 输出为准）"
+  # 应用计数与上轮 audit-seed-data 新增的 apps/appFailed/expectedApps 同口径读取；
+  # 「3 tasks + 3 SOPs + 1 app」是完整验收口径，缺 app 计数即视为未知。
+  SEED_APPS="$(seed_stat apps)"
+  SEED_APP_FAILED="$(seed_stat appFailed)"
+  SEED_APPS_EXPECTED="$(seed_stat expectedApps)"
+  if [[ -z "$SEED_TASKS" || -z "$SEED_SOPS" || -z "$SEED_APPS" ]]; then
+    SEED_LINES="    - ⚠ seed 未打印完整 ACF_SEED_SUMMARY（task/SOP/app 计数缺失）：实际 seed 了什么未知（以上方 seed 输出为准）"
     DEMO_INCOMPLETE=1
   else
-    SEED_LINES="    - ${SEED_TASKS}/${SEED_TASKS_EXPECTED} demo task(s) + ${SEED_SOPS}/${SEED_SOPS_EXPECTED} demo SOP(s) seeded"
+    SEED_LINES="    - ${SEED_TASKS}/${SEED_TASKS_EXPECTED} demo task(s) + ${SEED_SOPS}/${SEED_SOPS_EXPECTED} demo SOP(s) + ${SEED_APPS}/${SEED_APPS_EXPECTED} demo app(s) seeded"
     if (( SEED_TASKS_FAILED > 0 )); then
       SEED_LINES+="$(printf '\n%s' "    - ⚠ ${SEED_TASKS_FAILED} 个演示任务创建失败（任务页会缺条目）")"
       DEMO_INCOMPLETE=1
@@ -545,12 +550,18 @@ if (( DO_SEED )); then
       SEED_LINES+="$(printf '\n%s' "       补救：node scripts/demo-seed.mjs --base-url http://127.0.0.1:${API_PORT} --username admin --password 见上方 Password（幂等，已有资源复用）")"
       DEMO_INCOMPLETE=1
     fi
+    # app 未达标与 SOP 未达标同权：失败数>0 或就位数<期望数都要非零退出。
+    if (( SEED_APP_FAILED > 0 || SEED_APPS < SEED_APPS_EXPECTED )); then
+      SEED_LINES+="$(printf '\n%s' "    - ⚠ 应用未全部 seed：${SEED_APPS}/${SEED_APPS_EXPECTED} 就位（失败 ${SEED_APP_FAILED}）")"
+      SEED_LINES+="$(printf '\n%s' "       补救：node scripts/demo-seed.mjs --base-url http://127.0.0.1:${API_PORT} --username admin --password 见上方 Password（幂等，已有资源复用）")"
+      DEMO_INCOMPLETE=1
+    fi
   fi
   if [[ "$SEED_RC" != "0" ]]; then
     DEMO_INCOMPLETE=1
   fi
 else
-  SEED_LINES="    - seed skipped (--no-seed): 任务/SOP 均未预置"
+  SEED_LINES="    - seed skipped (--no-seed): 任务/SOP/应用均未预置"
 fi
 
 cat <<EOF
@@ -585,9 +596,9 @@ EOF
 if [[ -n "$SEED_LOG" ]]; then
   rm -f "$SEED_LOG"
 fi
-# 有未达标项：栈本身已起来（UI 可用），但「3 tasks + 3 SOPs」不成立 ⇒
+# 有未达标项：栈本身已起来（UI 可用），但「3 tasks + 3 SOPs + 1 app」不成立 ⇒
 # 按实际计数非零退出，别让 CI/脚本调用方把半成品当成功。
 if (( DEMO_INCOMPLETE )); then
-  echo "✗ demo 已启动，但上述项未达标（SOP 未全部 seed 等）——按实际计数以非零退出；补救命令见上方。" >&2
+  echo "✗ demo 已启动，但上述项未达标（SOP 未全部 seed、应用未全部就位等）——按实际计数以非零退出；补救命令见上方。" >&2
   exit 1
 fi

@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { Form } from 'antd';
 import SopFromVideoPage from '../pages/SopFromVideoPage';
 import AiProvidersSettings from '../pages/settings/AiProvidersSettings';
 import { filterProvidersForPurpose } from '../pages/settings/ai-provider-filter';
@@ -442,5 +443,67 @@ describe("AiProvidersSettings —— 接入与分配", () => {
       'cheap',
       'local',
     ]);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：`saving` 要到 validateFields
+ * 之后才置位 ⇒ 校验在途连点会各建一份草稿（重复 SOP 行 + 会话被重复标记）。
+ * 挂起 validateFields 模拟同一帧双击：无同步 ref 锁时两次点击都会进入 saveDraft，
+ * 有锁时只有第一次进入。控制组：首次 draft 故意失败，同实例再提交证明外层
+ * try/finally 覆盖了「校验失败 return」这条提前出口并释放锁。
+ * toast 用 findAllByText，规避跨用例残留的 antd 通知串扰。
+ */
+describe('SopFromVideoPage 保存草稿提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次只 draft 一次；解锁后可再次保存', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(aiApi.getSopSession).mockResolvedValue(draftedSession as never);
+    vi.mocked(sopsApi.draft).mockRejectedValueOnce(new Error('首次保存失败'));
+    vi.mocked(sopsApi.draft).mockResolvedValue({ id: 'sop-2' } as never);
+    try {
+      render(
+        <MemoryRouter initialEntries={['/sops/from-video?session=sess-1']}>
+          <SopFromVideoPage />
+        </MemoryRouter>,
+      );
+      const saveBtn = await screen.findByText('保存为草稿');
+
+      // 两次点击都落在校验在途窗口：loading={saving} 此刻仍为 false
+      fireEvent.click(saveBtn);
+      fireEvent.click(saveBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) =>
+        resolve({ title: '每日报表', slug: 'daily-report', bodyMarkdown: 'body', frontMatterYaml: '' }),
+      );
+      await waitFor(() => expect(sopsApi.draft).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次保存失败')).length).toBeGreaterThan(0);
+
+      // 控制组：首次 draft 失败未 navigate，页面仍在；锁已在 finally 释放
+      fireEvent.click(await screen.findByText('保存为草稿'));
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) =>
+        resolve({ title: '每日报表', slug: 'daily-report', bodyMarkdown: 'body', frontMatterYaml: '' }),
+      );
+      await waitFor(() => expect(sopsApi.draft).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

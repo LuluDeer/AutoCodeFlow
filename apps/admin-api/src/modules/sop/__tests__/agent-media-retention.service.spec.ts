@@ -52,8 +52,10 @@ describe("AgentMediaRetentionService.resolveRetentionDays（F-5b 配置收口）
 // P7b 清理任务本体：目录粒度回收 + DB 清单同步。
 //
 // 这些用例钉的是「媒体 TTL 清理到底删了谁」的四条真实不变量：
-//  ① 目录内**最旧**文件超龄 → 整目录删（不是删文件级），DB 同 assignmentId
-//     的行一起删（否则留「下载 404」的僵尸行）；
+//  ① 目录内**最新**文件超龄（=全部文件均超期）→ 整目录删（不是删文件级），
+//     DB 同 assignmentId 的行一起删（否则留「下载 404」的僵尸行）；
+//     反证：首份文件超龄但后来又有新回传 → 整目录连同 DB 行一起保留，
+//     不被旧文件连坐（A-10 同款；uploadMedia 对指派状态不设限）；
 //  ② 保留期是**严格小于**：恰好等于 cutoff 的目录必须留下（边界不多删一天）；
 //  ③ 只删过期、不动在途——同根下「有新鲜文件」的目录/空目录/游离文件一律保留；
 //  ④ best-effort：单目录失败只跳过、DB 删失败不阻断其余目录，绝不抛出。
@@ -66,6 +68,7 @@ describe("AgentMediaRetentionService.cleanupExpiredMedia（目录粒度 TTL 回�
   const A = "11111111-1111-1111-1111-111111111111";
   const B = "22222222-2222-2222-2222-222222222222";
   const C = "33333333-3333-3333-3333-333333333333";
+  const D = "44444444-4444-4444-4444-444444444444";
 
   let root: string;
   let mediaRepo: { delete: jest.Mock };
@@ -117,21 +120,41 @@ describe("AgentMediaRetentionService.cleanupExpiredMedia（目录粒度 TTL 回�
     jest.restoreAllMocks();
   });
 
-  it("① 最旧文件超龄 → 整目录删 + 同 assignmentId 的 DB 行同步删；新鲜目录原样保留", async () => {
-    // A：8 天前的旧文件 + 刚刚的新文件（最旧者决定整目录命运 → 删整目录）
+  it("① 全部文件超龄 → 整目录删 + 同 assignmentId 的 DB 行同步删；含新鲜回传的目录原样保留", async () => {
+    // A：8 天前的旧文件 + 刚刚的新回传（A-10：最新文件决定目录命运 → 保留）
     writeMedia(A, "old.png", 8);
     writeMedia(A, "fresh.png", 0);
+    // D：目录内所有文件都超龄 → 可回收
+    writeMedia(D, "old.png", 8);
     // B：全部新鲜（在途指派的证据）→ 必须留下
     writeMedia(B, "new.png", 1);
 
     const removed = await service.cleanupExpiredMedia(new Date());
 
     expect(removed).toBe(1);
-    expect(fs.existsSync(path.join(root, A))).toBe(false); // 整目录，不是删单文件
+    expect(fs.existsSync(path.join(root, A))).toBe(true); // 新回传不被旧文件连坐
+    expect(fs.existsSync(path.join(root, D))).toBe(false); // 整体超期才删
     expect(fs.existsSync(path.join(root, B))).toBe(true);
     expect(mediaRepo.delete).toHaveBeenCalledTimes(1);
-    expect(mediaRepo.delete).toHaveBeenCalledWith({ assignmentId: A });
+    expect(mediaRepo.delete).toHaveBeenCalledWith({ assignmentId: D });
+    expect(mediaRepo.delete).not.toHaveBeenCalledWith({ assignmentId: A });
     expect(mediaRepo.delete).not.toHaveBeenCalledWith({ assignmentId: B });
+  });
+
+  it("①反证：新鲜回传把旧目录从删除集里拉回；等它也超期后仍会被清理（不留永不清理的目录）", async () => {
+    const now = new Date();
+    writeMedia(A, "old.png", 30); // 首份媒体早已超期
+    writeMedia(A, "fresh.png", 0); // 澄清期新回传（uploadMedia 不限指派状态）
+
+    expect(await service.cleanupExpiredMedia(now)).toBe(0);
+    expect(fs.existsSync(path.join(root, A))).toBe(true);
+    expect(mediaRepo.delete).not.toHaveBeenCalled();
+
+    // 新回传也越过保留期 → 同一目录重新进入删除集（修复不是永久豁免）
+    const later = new Date(now.getTime() + 8 * DAY);
+    expect(await service.cleanupExpiredMedia(later)).toBe(1);
+    expect(fs.existsSync(path.join(root, A))).toBe(false);
+    expect(mediaRepo.delete).toHaveBeenCalledWith({ assignmentId: A });
   });
 
   it("② 保留期边界是严格小于：恰好等于 cutoff 的目录保留，早 1 秒才删", async () => {

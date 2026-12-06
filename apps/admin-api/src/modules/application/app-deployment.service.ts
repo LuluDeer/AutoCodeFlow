@@ -611,6 +611,27 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       DEPLOYMENT_EVENTS_MAX_PAGE_SIZE,
     );
     const safePage = Math.max(1, Math.trunc(Number(page)) || 1);
+    // 时间窗一致性闸：since <= until（半开区间 [since, until)，按天滚窗时
+    // 前一段的 until 就是后一段的 since，端点相接是合法空窗口，只拒绝倒挂）。
+    // 修复前 since>until 会生成 MoreThanOrEqual(late) AND LessThan(early)
+    // 永假谓词，findAndCount 静默回空页——调用方无法区分「时间写反」与
+    // 「这段真的没有部署事件」。fail-closed 抛 VALIDATION_FAILED(400)，且不查库。
+    // 比较口径与下游一致：ISO 串解析成 UTC 瞬时比毫秒数；Invalid Date 不在此
+    // 报错（DTO 的 @IsISO8601 已拦，内部直调保持原有下游语义）。
+    if (filters?.since && filters.until) {
+      const sinceMs = new Date(filters.since).getTime();
+      const untilMs = new Date(filters.until).getTime();
+      if (
+        !Number.isNaN(sinceMs) &&
+        !Number.isNaN(untilMs) &&
+        sinceMs > untilMs
+      ) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: "since 不能晚于 until",
+        });
+      }
+    }
+
     // 过滤键只在「有值」时进 where：缺省（不带参数）走与此前逐字节相同的
     // where: { applicationId }——加性变更，既有调用方行为不变。
     const where: FindOptionsWhere<AppDeploymentEvent> = { applicationId };

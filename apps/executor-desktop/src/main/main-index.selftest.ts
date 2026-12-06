@@ -255,12 +255,10 @@ function main(): void {
   {
     const saveIdx = ipcSrc.indexOf("ipcMain.handle('config:save'");
     assert.ok(saveIdx >= 0, 'CFG-SAVE: config:save handler 必须存在');
-    const saveBlock = ipcSrc.slice(
-      saveIdx,
-      ipcSrc.indexOf("ipcMain.handle('config:save-and-close-wizard'", saveIdx),
-    );
+    const saveBlock = ipcSrc.slice(saveIdx, ipcSrc.indexOf("ipcMain.handle('config:save-and-close-wizard'", saveIdx));
+    const saveImpl = ipcSrc.slice(ipcSrc.indexOf('async function handleConfigSave('));
     assert.ok(
-      saveBlock.includes('finalizeConfigSave(configBefore, { restartConfirmed: true })'),
+      saveBlock.includes('handleConfigSave(') && saveImpl.includes('finalizeConfigSave(configBefore, { restartConfirmed: true })'),
       'CFG-SAVE: config:save 必须把渲染层确认传下去（否则重复弹原生重启确认框）',
     );
     const importIdx = ipcSrc.indexOf("ipcMain.handle('config:import'");

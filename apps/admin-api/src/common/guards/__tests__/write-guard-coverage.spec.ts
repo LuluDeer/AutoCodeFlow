@@ -103,6 +103,8 @@ interface WriteEndpoint {
   method: RequestMethod;
   /** 该端点最终生效的角色（handler 优先于 class，与 RolesGuard 同序）。 */
   roles: UserRole[] | undefined;
+  /** class 级 @Roles——识别「管理面 controller」的稳定锚点（handler 覆写不会让它消失）。 */
+  classRoles: UserRole[] | undefined;
   isPublic: boolean;
   writeGuard: WriteGuardMetadata | undefined;
 }
@@ -137,6 +139,7 @@ function collectWriteEndpoints(): WriteEndpoint[] {
         roles:
           (Reflect.getMetadata(ROLES_KEY, handler) as UserRole[] | undefined) ??
           classRoles,
+        classRoles,
         isPublic:
           (Reflect.getMetadata(IS_PUBLIC_KEY, handler) as
             boolean | undefined) ??
@@ -199,6 +202,187 @@ const METHOD_NAME: Record<number, string> = {
   [RequestMethod.DELETE]: "DELETE",
 };
 
+/**
+ * 管理面写端点「角色级别」棘轮快照：当前生效 roles 含 ADMIN 的非 public 写端点。
+ *
+ * 为什么必须是显式清单，不能「扫到 ADMIN 再查 ADMIN」：后者是自指判据——端点一旦
+ * 被误改成 @Roles(USER) 就不再命中筛选条件，判据反而变绿。清单把「当前属于管理面」
+ * 钉在测试里，任何降级（仅 USER / 空 @Roles / 只剩 JWT）都会立刻红。
+ * 纪律：只登记已复核的存量；**新增**管理面端点不自动进清单 = 可接受漏报，但落在
+ * class 级 @Roles(ADMIN) controller 里的新端点由下面的 adminClass 分支自动覆盖。
+ */
+const ADMIN_WRITE_ENDPOINT_IDS: ReadonlySet<string> = new Set([
+  "AgentController.confirmExecution",
+  "AgentController.create",
+  "AgentController.decideApprovalByPhrase",
+  "AgentController.denyApproval",
+  "AgentController.grantApproval",
+  "AgentController.putTriggerConfig",
+  "AgentController.resume",
+  "AgentController.setTelemetryConsent",
+  "AgentController.steer",
+  "AgentInteractionController.cancel",
+  "AgentInteractionController.postMessage",
+  "AiController.assignRoute",
+  "AiController.deleteProvider",
+  "AiController.saveConfig",
+  "AiController.saveProvider",
+  "AiController.testConfig",
+  "AiMediaController.upload",
+  "AiSopDraftController.fromVideo",
+  "AiSopSessionController.create",
+  "AiSopSessionController.markSaved",
+  "AiSopSessionController.turn",
+  "AiSopSessionController.turnStream",
+  "ApiKeysController.rotate",
+  "ApiKeysController.setSpendLimit",
+  "AppDeploymentController.approve",
+  "AppDeploymentController.cancel",
+  "AppDeploymentController.deploy",
+  "AppDeploymentController.reject",
+  "AppDeploymentController.remove",
+  "AppDeploymentController.requestDeploy",
+  "AppDeploymentController.stop",
+  "AppDeploymentController.upgrade",
+  "ApplicationController.analyzeHealth",
+  "ApplicationController.create",
+  "ApplicationController.deployVersion",
+  "ApplicationController.remove",
+  "ApplicationController.rollback",
+  "ApplicationController.setCurrentVersion",
+  "ApplicationController.syncTasks",
+  "ApplicationController.update",
+  "ApplicationController.upgradeAll",
+  "ApplicationController.upload",
+  "CapabilityActivationController.setPrice",
+  "CapabilityActivationController.upsertQuota",
+  "CapabilityController.create",
+  "CapabilityController.remove",
+  "CapabilityController.transfer",
+  "CapabilityController.update",
+  "ConfigController.batchUpsert",
+  "ConfigController.generateExecutorSharedToken",
+  "ConfigController.remove",
+  "ConfigController.rollback",
+  "ConfigController.upsert",
+  "EventSubscriptionController.create",
+  "ExecutorController.removeExecutor",
+  "ExecutorController.rotateToken",
+  "ExecutorController.setOffline",
+  "ExecutorPackageController.activate",
+  "ExecutorPackageController.create",
+  "ExecutorPackageController.deprecate",
+  "ExecutorPackageController.push",
+  "ExecutorPackageController.remove",
+  "ExecutorPackageController.update",
+  "ImIdentityController.intake",
+  "ImIdentityController.scan",
+  "ImIdentityController.verifyBind",
+  "MutexGroupController.create",
+  "MutexGroupController.remove",
+  "MutexGroupController.update",
+  "NotificationConfigController.createSilence",
+  "NotificationConfigController.removeSilence",
+  "NotificationConfigController.send",
+  "NotificationConfigController.sendTest",
+  "NotificationConfigController.testChannel",
+  "NotificationConfigController.updateChannel",
+  "ProjectsController.addMember",
+  "ProjectsController.create",
+  "ProjectsController.remove",
+  "ProjectsController.removeMember",
+  "ProjectsController.update",
+  "ProjectsController.updateMember",
+  "RegistryController.uploadPypiPackage",
+  "ReleaseRetryController.requestReleaseRetry",
+  "ReleaseRetryController.retry",
+  "SopController.assign",
+  "SopController.cancelAssignment",
+  "SopController.cancelAssignments",
+  "SopController.deprecate",
+  "SopController.draft",
+  "SopController.humanReply",
+  "SopController.publish",
+  "SopController.restore",
+  "SopController.update",
+  "UsersController.create",
+  "UsersController.remove",
+  "WorkbenchController.commit",
+  "WorkbenchController.createSession",
+  "WorkbenchController.preview",
+  "WorkbenchController.projectPart",
+  "WorkbenchController.rewind",
+  "WorkbenchSessionController.cancelSession",
+  "WorkbenchSessionController.convertSessionToSop",
+  "WorkbenchSessionController.createChatSession",
+  "WorkbenchSessionController.decideApproval",
+  "WorkbenchSessionController.postMessage",
+]);
+
+/**
+ * 合法「纯 USER」管理面写端点的显式例外登记表（key = Controller.method）。当前为空。
+ * ADMIN,USER（workbench preview/commit 等业务人员开放面）本身含 ADMIN，天然合法，
+ * 不需要登记；只有真正去掉 ADMIN 的案例才写进来并说明「谁在真正授权」。
+ */
+const ADMIN_ROLE_OPT_OUT: Readonly<Record<string, string>> = {};
+
+/**
+ * 角色级别判据的纯函数：主断言与反证 selftest 共用同一份实现。
+ *
+ * 排除项（均为已复核的合法写法，避免误红）：
+ *  - @Public() 的机器面端点走 @WriteGuard(token/public) + HMAC/令牌，不过 RolesGuard，
+ *    空 @Roles 合法（如 ExecutorPackageController.pushResult）；
+ *  - @Roles(ADMIN, USER) 含 ADMIN，业务人员开放仍满足判据；
+ *  - class 级 @Roles(ADMIN) 下只有 @WriteGuard 的端点继承 class ADMIN，不会判红。
+ */
+function adminRoleViolations(
+  endpoints: ReadonlyArray<WriteEndpoint>,
+  registry: ReadonlySet<string>,
+  optOut: Readonly<Record<string, string>>,
+): string[] {
+  const violations: string[] = [];
+  const seen = new Set(endpoints.map((e) => e.id));
+  const inScope = new Set<string>();
+
+  for (const e of endpoints) {
+    if (e.isPublic) continue;
+    const adminClass = (e.classRoles ?? []).includes(UserRole.ADMIN);
+    if (!registry.has(e.id) && !adminClass) continue;
+    inScope.add(e.id);
+    if (optOut[e.id] !== undefined) continue;
+
+    const roles = e.roles ?? [];
+    if (!roles.includes(UserRole.ADMIN)) {
+      violations.push(
+        `${e.id}: 管理面写端点 roles 必须含 ADMIN（实际 ${
+          roles.length ? roles.join(",") : "空 @Roles/仅 JWT"
+        }）`,
+      );
+    }
+  }
+
+  // 双向对账：登记项消失/改名必须显式复核，不能靠删端点绕过判据。
+  for (const id of registry) {
+    if (!seen.has(id)) {
+      violations.push(`${id}: 登记的管理面写端点已消失/改名`);
+    }
+  }
+  // 双向对账：陈旧豁免（端点已不在管理面、或已恢复 ADMIN）必须清掉。
+  for (const [id, reason] of Object.entries(optOut)) {
+    if (!inScope.has(id)) {
+      violations.push(`${id}: ADMIN 角色豁免已失效（端点不在管理面扫描集中）`);
+    } else if (
+      (endpoints.find((e) => e.id === id)?.roles ?? []).includes(UserRole.ADMIN)
+    ) {
+      violations.push(`${id}: 端点已恢复 ADMIN，豁免应删除`);
+    }
+    if (reason.trim().length <= 12) {
+      violations.push(`${id}: ADMIN 角色豁免理由过短`);
+    }
+  }
+  return violations;
+}
+
 describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
   const endpoints = collectWriteEndpoints();
 
@@ -224,6 +408,105 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
       .map((e) => `${e.id} [${METHOD_NAME[e.method]}]`);
 
     expect(undeclared).toEqual([]);
+  });
+
+  it("管理面写端点角色级别：已知 ADMIN 端点不得降级为仅 USER/JWT", () => {
+    // 规模下界：清单/扫描器失效时不能变成永真断言。
+    expect(ADMIN_WRITE_ENDPOINT_IDS.size).toBeGreaterThanOrEqual(100);
+    const inScope = endpoints.filter(
+      (e) =>
+        !e.isPublic &&
+        (ADMIN_WRITE_ENDPOINT_IDS.has(e.id) ||
+          (e.classRoles ?? []).includes(UserRole.ADMIN)),
+    );
+    expect(inScope.length).toBeGreaterThanOrEqual(105);
+
+    // 合法写法不误红：@Roles(ADMIN, USER)（workbench preview/commit 等业务开放面）
+    // 含 ADMIN 即通过；public + @WriteGuard 的机器面端点不进扫描集。
+    expect(
+      adminRoleViolations(
+        endpoints,
+        ADMIN_WRITE_ENDPOINT_IDS,
+        ADMIN_ROLE_OPT_OUT,
+      ),
+    ).toEqual([]);
+  });
+
+  it("反证 selftest：注入 @Roles(USER) 管理写端点 ⇒ 红；合法 ADMIN,USER / @WriteGuard ⇒ 绿", () => {
+    const fake = (
+      id: string,
+      over: Partial<WriteEndpoint> = {},
+    ): WriteEndpoint => ({
+      id,
+      handler: {},
+      method: RequestMethod.POST,
+      roles: [UserRole.ADMIN],
+      classRoles: undefined,
+      isPublic: false,
+      writeGuard: undefined,
+      ...over,
+    });
+    const id = "FakeController.adminWrite";
+
+    // ① 清单内端点被改成仅 USER ⇒ 红（原判据只看「有无声明」会漏掉它）
+    expect(
+      adminRoleViolations(
+        [fake(id, { roles: [UserRole.USER] })],
+        new Set([id]),
+        {},
+      ),
+    ).toEqual([
+      expect.stringContaining(`${id}: 管理面写端点 roles 必须含 ADMIN`),
+    ]);
+
+    // ② 清单内端点只剩 JWT（空 @Roles / 无 roles）⇒ 红
+    expect(
+      adminRoleViolations([fake(id, { roles: undefined })], new Set([id]), {}),
+    ).toEqual([
+      expect.stringContaining(`${id}: 管理面写端点 roles 必须含 ADMIN`),
+    ]);
+
+    // ③ class 级 ADMIN 的新端点被 handler 覆写成 USER ⇒ 红（自动覆盖分支）
+    const cid = "FakeController2.newWrite";
+    expect(
+      adminRoleViolations(
+        [fake(cid, { classRoles: [UserRole.ADMIN], roles: [UserRole.USER] })],
+        new Set(),
+        {},
+      ),
+    ).toEqual([
+      expect.stringContaining(`${cid}: 管理面写端点 roles 必须含 ADMIN`),
+    ]);
+
+    // ④ ADMIN,USER 业务开放 ⇒ 绿（workbench preview/commit 的真实形态）
+    expect(
+      adminRoleViolations(
+        [fake(id, { roles: [UserRole.ADMIN, UserRole.USER] })],
+        new Set([id]),
+        {},
+      ),
+    ).toEqual([]);
+
+    // ⑤ @WriteGuard 机器面（public + 空 roles，class ADMIN）⇒ 绿
+    expect(
+      adminRoleViolations(
+        [
+          fake(id, {
+            classRoles: [UserRole.ADMIN],
+            roles: [],
+            isPublic: true,
+            writeGuard: { resource: "fake", scope: "token", reason: "HMAC" },
+          }),
+        ],
+        new Set([id]),
+        {},
+      ),
+    ).toEqual([]);
+
+    // ⑥ 登记端点被删/改名 ⇒ 红（不能靠删端点绕过判据）
+    expect(adminRoleViolations([], new Set([id]), {})).toEqual([
+      expect.stringContaining(`${id}: 登记的管理面写端点已消失/改名`),
+    ]);
   });
 
   it("@WriteGuard 元数据形状合法：resource 非空、scope 取值受控", () => {

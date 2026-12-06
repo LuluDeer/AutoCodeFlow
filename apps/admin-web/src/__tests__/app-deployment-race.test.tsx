@@ -7,6 +7,7 @@
  * 先返回），旧 page=1 响应晚于 page=2 落地 → 不得覆盖 page=2 的数据。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Form } from 'antd';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import AppDeploymentPage from '../pages/AppDeploymentPage';
 import { deploymentsApi } from '../api/applications';
@@ -163,5 +164,80 @@ describe('AppDeploymentPage 升级确认与防重复提交', () => {
     expect(deploymentsApi.upgrade).toHaveBeenCalledTimes(1);
 
     resolveUpgrade();
+  });
+});
+
+/**
+ * FORM-IDEM-01 反证：`confirmLoading={deploying}` 在 `await deployForm.validateFields()`
+ * 之后才置位。把校验故意挂起，模拟「校验在途时快速双击确认」——无 ref 锁时
+ * 两次点击各自进入 handleDeploy ⇒ 两次真实部署；有锁时只有一次。
+ */
+describe('AppDeploymentPage 部署提交幂等（FORM-IDEM-01）', () => {
+  it('校验在途连点两次确认只发一次 deploy；解锁后可重新部署', async () => {
+    vi.mocked(deploymentsApi.list).mockReset().mockResolvedValue({ data: [], total: 0 } as never);
+    vi.mocked(executorsApi.picker).mockReset().mockResolvedValue({
+      items: [{ id: 'e1', appName: '机器-1', address: '10.0.0.1:8001', status: 'online' }],
+      total: 1, truncated: false, limit: 2000,
+    } as never);
+    vi.mocked(deploymentsApi.deploy).mockReset().mockResolvedValue({} as never);
+
+    const originalUseForm = Form.useForm;
+    const pendingValidations: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof originalUseForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pendingValidations.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+
+    try {
+      renderPage();
+      const trigger = await waitFor(() => {
+        const btn = screen.getByRole('button', { name: /新建部署|Create deployment/ });
+        expect(btn.getAttribute('disabled')).toBeNull();
+        return btn;
+      });
+      fireEvent.click(trigger);
+      const ok = await waitFor(() => {
+        const btn = Array.from(
+          document.querySelectorAll('.ant-modal-footer .ant-btn-primary'),
+        ).pop() as HTMLButtonElement;
+        expect(btn).toBeTruthy();
+        return btn;
+      });
+
+      // 两次点击都落在校验在途窗口：确认键此时还没有 loading。
+      fireEvent.click(ok);
+      fireEvent.click(ok);
+      expect(pendingValidations).toHaveLength(1); // 第二次点击必须被 ref 锁挡掉
+
+      for (const resolve of pendingValidations.splice(0)) resolve({});
+      await waitFor(() => expect(deploymentsApi.deploy).toHaveBeenCalledTimes(1));
+
+      // 控制组：锁在 finally 释放，下一次部署仍能发出。
+      const trigger2 = await waitFor(() => {
+        const btn = screen.getByRole('button', { name: /新建部署|Create deployment/ });
+        expect(btn.getAttribute('disabled')).toBeNull();
+        return btn;
+      });
+      fireEvent.click(trigger2);
+      const ok2 = await waitFor(() => {
+        const btn = Array.from(
+          document.querySelectorAll('.ant-modal-footer .ant-btn-primary'),
+        ).pop() as HTMLButtonElement;
+        expect(btn).toBeTruthy();
+        return btn;
+      });
+      fireEvent.click(ok2);
+      expect(pendingValidations).toHaveLength(1);
+      pendingValidations.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(deploymentsApi.deploy).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

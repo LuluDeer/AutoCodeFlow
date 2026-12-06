@@ -215,13 +215,30 @@ describe("error response shape (isError on usage errors)", () => {
     expect(call).toHaveBeenCalledTimes(1); // only the GET /task-templates lookup
   });
 
-  it("deploy_app marks an unknown application name as an error but keeps the available list", async () => {
+  it("deploy_app marks an unknown application name as an error, keeps the available list and points at list_applications", async () => {
     call.mockResolvedValueOnce([{ id: "a2", name: "other" }]);
     const r = await tools.get("deploy_app")!.handler({ appName: "nope" });
     expect(r.isError).toBe(true);
     expect(parse(r).error).toMatch(/Application "nope" not found/);
+    expect(parse(r).error).toMatch(/appName/);
+    expect(parse(r).error).toMatch(/list_applications/);
     expect(parse(r).available).toEqual(["other"]);
     expect(call).toHaveBeenCalledTimes(1); // only the GET /applications lookup
+  });
+
+  it("get_execution empty payload is an error that names the param, code and next step", async () => {
+    // 反证：此前文案只有 "Execution not found (the API returned an empty payload)"，
+    // 没有下一步；LLM 拿到 errorCode/id 仍不知道该换 id 重试还是继续排查。
+    call.mockResolvedValueOnce(null);
+    const r = await tools
+      .get("get_execution")!
+      .handler({ executionId: "e-missing" });
+    expect(r.isError).toBe(true);
+    expect(parse(r).error).toMatch(/executionId/);
+    expect(parse(r).error).toMatch(/list_executions/);
+    expect(parse(r).error).toMatch(/404/);
+    expect(parse(r).errorCode).toBe("EXECUTION_NOT_FOUND");
+    expect(parse(r).executionId).toBe("e-missing");
   });
 
   it("sop_assignments_pending marks the missing-both-ids usage error", async () => {

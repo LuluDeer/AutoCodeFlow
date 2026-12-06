@@ -1,6 +1,7 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Card, Descriptions, Table, Badge, Button, Modal, Form, Input, InputNumber, Select, Statistic, Row, Col, Progress, Typography, Empty, Tooltip, Space, Alert, Result, theme, Divider, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
@@ -40,6 +41,9 @@ import { useThemeStore, selectResolvedTheme } from '../theme/store';
 import { CHART_COLORS, SEMANTIC_TEXT } from '../theme/tokens';
 // 基础信息面板外提（本页棘轮已顶格；该块六组「未上报 ≠ 0」三态判据是页内分支最密的一段）
 import ExecutorBaseInfoCard from './executors/ExecutorBaseInfoCard';
+// 执行历史 ≤768px 结构级降级：Table → 卡片列表（桌面表格列定义原样复用）
+import ExecutorExecutionsMobileList from './executor-detail/ExecutorExecutionsMobileList';
+import { useIsMobile } from '../hooks/useIsMobile';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 // R149-F2：页内标准错误块 + 重试入口（与 ExecutorPackagesPage/SopsPage 同一件）
@@ -72,6 +76,18 @@ function usageColor(token: AntdToken, value: number, warn = 60, danger = 80): st
   if (value >= danger) return token.colorError;
   if (value >= warn) return token.colorWarning;
   return token.colorSuccess;
+}
+
+/**
+ * NUM-02：摘要头负载百分比的安全钳制（与 ResourceMetricList 同口径）。
+ * 后端 cpuUsage/memUsage 无 0–100 校验（心跳 DTO 仅 ApiPropertyOptional），
+ * 越界值会直接渲染成 "120%"；非有限值经 `?? 0` 拦不住，会渲染成 "NaN%"。
+ * 二者统一钳到 [0,100]，非有限值回落 0；正常区间逐字不变。
+ */
+function safeUsagePercent(value: number | null | undefined): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, n));
 }
 
 /** FEAT-04: 折线图 X 轴刻度——按小时:分钟显示（样本桶距 15 分钟起） */
@@ -136,6 +152,8 @@ export default function ExecutorDetailPage() {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
+  // MOBILE-CARD-01：≤768px 时执行历史由 Table 切换为卡片列表（结构级降级）。
+  const isMobile = useIsMobile();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   // W2 对齐 → N-02③（ADR-013 2026-10-02 温和下放）：编辑/配置热更新对
@@ -369,6 +387,11 @@ export default function ExecutorDetailPage() {
   // 活性区（最后心跳/运行中执行）在 UI 标注快照语义。
   const liveCpu = metrics?.current?.cpuUsage ?? executor.cpuUsage ?? 0;
   const liveMem = metrics?.current?.memUsage ?? executor.memUsage ?? 0;
+  // NUM-02：摘要头与 ResourceMetricList 同一钳制口径；原始 liveCpu/liveMem
+  // 仍供下方 Progress/antd 自钳路径使用，不改其语义。
+  const cpuPct = safeUsagePercent(liveCpu);
+  const memPct = safeUsagePercent(liveMem);
+  const loadPct = Math.max(cpuPct, memPct);
   // E-01-RPT（生产实证：RPA5 恒显「当前运行任务 1/10」「活性上报 0 条，与运行
   // 计数 1 不一致」，而设备上无任务在跑）：
   //
@@ -420,7 +443,7 @@ export default function ExecutorDetailPage() {
   type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
   const STATUS_MAP = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string }> => ({
     pending:   { badge: 'default',    label: t('executorDetail.status.pending') },
-    running:   { badge: 'processing', label: t('executorDetail.status.running') },
+    running:   { badge: 'processing', label: t('executorDetail.status.running') }, waiting:  { badge: 'warning',    label: t('execs.status.waiting') },
     success:   { badge: 'success',    label: t('executorDetail.status.success') },
     failed:    { badge: 'error',      label: t('executorDetail.status.failed') },
     timeout:   { badge: 'warning',    label: t('executorDetail.status.timeout') },
@@ -428,7 +451,7 @@ export default function ExecutorDetailPage() {
     cancelled: { badge: 'default',    label: t('executorDetail.status.cancelled') },
   });
   const statusMap = STATUS_MAP(t);
-  const execColumns = [
+  const execColumns: ColumnsType<ExecutorExecution> = [
     // U10: 补任务名/退出码列，行点击直达执行详情页
     { title: t('executorDetail.history.col.task'), dataIndex: 'taskName', key: 'taskName', ellipsis: true, minWidth: 175, render: (v: string | undefined, r: ExecutorExecution) => (
       // F-33（DEEP_REVIEW 0ef3bbe）：原 <a onClick> 无 href——键盘不可达、读屏不识别；
@@ -599,11 +622,11 @@ export default function ExecutorDetailPage() {
         </div>
         <div className="cx-res-summary-cell">
           <span className="cx-res-summary-label">{t('resPg.execDetail.summary.load')}</span>
-          <span className={`cx-res-summary-value${liveCpu > 80 || liveMem > 80 ? ' cx-res-summary-value--danger' : liveCpu > 60 || liveMem > 60 ? ' cx-res-summary-value--warn' : ''}`}>
-            {`${Math.max(liveCpu, liveMem).toFixed(0)}%`}
+          <span className={`cx-res-summary-value${loadPct > 80 ? ' cx-res-summary-value--danger' : loadPct > 60 ? ' cx-res-summary-value--warn' : ''}`}>
+            {`${loadPct.toFixed(0)}%`}
           </span>
           <span className="cx-res-summary-foot">
-            {t('resPg.execDetail.summary.loadHint', { cpu: `${liveCpu.toFixed(0)}%`, mem: `${liveMem.toFixed(0)}%` })}
+            {t('resPg.execDetail.summary.loadHint', { cpu: `${cpuPct.toFixed(0)}%`, mem: `${memPct.toFixed(0)}%` })}
           </span>
         </div>
         <div className="cx-res-summary-cell">
@@ -789,26 +812,39 @@ export default function ExecutorDetailPage() {
         {executionsError !== null && (
           <StateError error={executionsError} title={t('executorDetail.history.loadFailList')} onRetry={() => void refetchExecutions()} style={{ marginBottom: 16 }} />
         )}
-        <Table
-          rowKey="id"
-          columns={execColumns}
-          dataSource={executions?.items ?? []}
-          loading={loadingExecutions}
-          // UI 打磨：固定列合计 430 + 两个弹性列（任务名/错误摘要）最小 ≈175 → 窄屏横向滚动兜底
-          scroll={{ x: 780 }}
-          onRow={(r: ExecutorExecution) => ({
-            onClick: () => navigate(`/tasks/${r.taskId}/executions/${r.id}`),
-            style: { cursor: 'pointer' },
-          })}
-          pagination={{
-            total: executions?.total,
-            pageSize: 20,
-            current: execPage,
-            onChange: (page) => setExecPage(page),
-            showTotal: (total) => t('executorDetail.history.total', { total }),
-          }}
-          locale={{ emptyText: executionsError ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('executorDetail.history.emptyList')} /> }}
-        />
+        {isMobile ? (
+          <ExecutorExecutionsMobileList
+            rows={executions?.items ?? []}
+            columns={execColumns}
+            loading={loadingExecutions}
+            page={execPage}
+            total={executions?.total ?? 0}
+            onPageChange={setExecPage}
+            onOpen={(row) => navigate(`/tasks/${row.taskId}/executions/${row.id}`)}
+            emptyText={executionsError ? null : t('executorDetail.history.emptyList')}
+          />
+        ) : (
+          <Table
+            rowKey="id"
+            columns={execColumns}
+            dataSource={executions?.items ?? []}
+            loading={loadingExecutions}
+            // UI 打磨：固定列合计 430 + 两个弹性列（任务名/错误摘要）最小 ≈175 → 窄屏横向滚动兜底
+            scroll={{ x: 780 }}
+            onRow={(r: ExecutorExecution) => ({
+              onClick: () => navigate(`/tasks/${r.taskId}/executions/${r.id}`),
+              style: { cursor: 'pointer' },
+            })}
+            pagination={{
+              total: executions?.total,
+              pageSize: 20,
+              current: execPage,
+              onChange: (page) => setExecPage(page),
+              showTotal: (total) => t('executorDetail.history.total', { total }),
+            }}
+            locale={{ emptyText: executionsError ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('executorDetail.history.emptyList')} /> }}
+          />
+        )}
       </Card>
 
       <Modal title={t('executorDetail.editModal.title')} open={editOpen} onCancel={() => setEditOpen(false)} onOk={() => editForm.submit()} confirmLoading={updating}>
@@ -872,7 +908,9 @@ export default function ExecutorDetailPage() {
         onOk={() => rotateForm.submit()}
         confirmLoading={rotating}
         okText={t('executorDetail.rotate.confirmOk')}
-        okButtonProps={{ danger: true }}
+        // A11Y: antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy；读屏在
+        // 旧令牌立即失效的轮换在途期间无「忙」提示，故显式暴露（语义随 rotating）。
+        okButtonProps={{ danger: true, 'aria-busy': rotating }}
         cancelText={t('executorDetail.cancel')}
         width={520}
         destroyOnHidden
@@ -913,7 +951,9 @@ export default function ExecutorDetailPage() {
         onOk={() => removeForm.submit()}
         confirmLoading={removing}
         okText={t('executorDetail.remove.confirmOk')}
-        okButtonProps={{ danger: true }}
+        // A11Y: 不可逆删除在途期间读屏无「忙」提示（antd v6 loading 不带
+        // aria-busy），显式暴露；语义随 removing，loading 行为不变。
+        okButtonProps={{ danger: true, 'aria-busy': removing }}
         cancelText={t('executorDetail.cancel')}
         width={520}
         destroyOnHidden

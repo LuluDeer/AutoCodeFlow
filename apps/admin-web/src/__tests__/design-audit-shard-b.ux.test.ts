@@ -35,6 +35,8 @@ const EXEC_INFO_CARD = stripComments(read('components/ExecutionInfoCard.tsx'));
 const RETRY_CHAIN = stripComments(read('components/ExecutionRetryChain.tsx'));
 const EXECUTOR_DETAIL = stripComments(read('pages/ExecutorDetailPage.tsx'));
 const APP_DETAIL = stripComments(read('pages/ApplicationDetailPage.tsx'));
+// TasksTab 外提后，任务列 runtimeLabel / showTotal 断言随实现迁移到子文件。
+const TASKS_TAB = stripComments(read('pages/application-detail/TasksTab.tsx'));
 const APP_LIST = stripComments(read('pages/ApplicationListPage.tsx'));
 const EXEC_PKG = stripComments(read('pages/ExecutorPackagesPage.tsx'));
 const NOTIF_SETTINGS = stripComments(read('pages/NotificationSettingsPage.tsx'));
@@ -92,7 +94,8 @@ describe('D-P2-02b: runtime/包类型读面走唯一事实源 runtimeLabel', () 
     expect(APP_LIST).not.toContain('<Tag color="blue">{v}</Tag>');
 
     expect(APP_DETAIL).toContain("runtimeLabel(app.runtime, t)");
-    expect(APP_DETAIL).toContain("runtimeLabel(v, t)");
+    expect(TASKS_TAB).toContain("runtimeLabel(v, t)");
+    expect(TASKS_TAB).toContain("from '../../utils/runtime-label'");
     expect(APP_DETAIL).toContain("from '../utils/runtime-label'");
 
     expect(EXEC_PKG).toContain("runtimeLabel(v, t)");
@@ -128,7 +131,7 @@ describe('D-P2-09: 手写 toLocaleString 统一为 formatDateTime', () => {
 describe('D-P2-10: 主表 / TasksTab 补 showTotal', () => {
   it('ApplicationListPage 主表与 ApplicationDetailPage TasksTab 均带 showTotal', () => {
     expect(APP_LIST).toMatch(/showTotal:\s*\(n\)\s*=>\s*t\('appList\.total'/);
-    expect(APP_DETAIL).toMatch(/showTotal:\s*\(n\)\s*=>\s*t\('appDetail\.tasks\.total'/);
+    expect(TASKS_TAB).toMatch(/showTotal:\s*\(n\)\s*=>\s*t\('appDetail\.tasks\.total'/);
   });
 });
 

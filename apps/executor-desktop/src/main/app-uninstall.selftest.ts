@@ -26,6 +26,8 @@ import {
   isSafeAppId,
   resolveAppRoot,
   resolveReleaseDir,
+  resolveOpenableAppDirectory,
+  resolveOpenableReleaseDirectory,
   canDeleteRelease,
   resolveDeploymentIdForRelease,
   readCurrentReleaseKey,
@@ -142,14 +144,97 @@ async function checkForgedRendererDeploymentId(): Promise<void> {
   console.log(`${CASE}: OK`);
 }
 
+function checkOpenableDirectories(workDir: string): void {
+  // appId 白名单与可执行后缀闸（.app bundle / .exe 预置目录不得被打开）。
+  assert.strictEqual(isSafeAppId(APP_A), true);
+  for (const bad of ['', '.', '..', 'a/b', 'a\\b', '../x', '/abs', null, 42]) {
+    assert.strictEqual(isSafeAppId(bad), false, `isSafeAppId 必须拒绝 ${String(bad)}`);
+  }
+  // P2-3：可执行后缀（大小写不敏感）一律拒绝——否则 `.app` bundle / `.exe`
+  // 预置目录会被 `apps:open-folder` 当成普通应用目录去 openPath。
+  for (const bad of ['evil.app', 'evil.EXE', 'evil.exe', 'evil.bat', 'evil.cmd', 'evil.lnk', 'a.APP']) {
+    assert.strictEqual(isSafeAppId(bad), false, `P2-3 可执行后缀必须拒绝: ${bad}`);
+  }
+  // ── P2-3：打开目录 = 真实目录 + realpath containment + 无执行后缀 ────
+  {
+    // 正常目录：返回规范化真实路径。
+    const normalApp = path.join(workDir, 'apps', 'normal-app');
+    fs.mkdirSync(normalApp, { recursive: true });
+    const opened = resolveOpenableAppDirectory(workDir, 'normal-app');
+    assert.strictEqual(opened.ok, true, 'P2-3 正常应用目录必须可打开');
+    if (opened.ok) assert.strictEqual(opened.path, fs.realpathSync(normalApp));
+
+    // 普通文件（例如预置的 evil.exe）即使 appId 不带上限后缀也不能打开。
+    fs.mkdirSync(path.join(workDir, 'apps'), { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'apps', 'plain-file'), 'not a dir');
+    const fileOpen = resolveOpenableAppDirectory(workDir, 'plain-file');
+    assert.strictEqual(fileOpen.ok, false, 'P2-3 非目录目标必须拒绝');
+    if (!fileOpen.ok) assert.match(fileOpen.error, /不是目录/);
+
+    // 符号链接指向 apps 之外：lstat 不是目录（或 realpath 越界）→ 拒绝。
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-open-outside-'));
+    const linkApp = path.join(workDir, 'apps', 'linked-app');
+    try {
+      fs.symlinkSync(outside, linkApp, process.platform === 'win32' ? 'junction' : 'dir');
+      const linked = resolveOpenableAppDirectory(workDir, 'linked-app');
+      assert.strictEqual(linked.ok, false, 'P2-3 指向外部的软链目录必须拒绝');
+    } finally {
+      try { fs.rmSync(linkApp, { recursive: true, force: true }); } catch { /* windows junction */ }
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+
+    // release：正常目录可打开；文件 / releases 软链越界必须拒绝。
+    const releaseApp = seedApp(workDir, 'release-app', ['1.0.0-dep']);
+    const releaseDir = path.join(releaseApp, 'releases', '1.0.0-dep');
+    const openedRelease = resolveOpenableReleaseDirectory(workDir, 'release-app', '1.0.0-dep');
+    assert.strictEqual(openedRelease.ok, true, 'P2-3 正常 release 目录必须可打开');
+    if (openedRelease.ok) assert.strictEqual(openedRelease.path, fs.realpathSync(releaseDir));
+
+    fs.writeFileSync(path.join(releaseApp, 'releases', 'file-release'), 'x');
+    assert.strictEqual(
+      resolveOpenableReleaseDirectory(workDir, 'release-app', 'file-release').ok,
+      false,
+      'P2-3 release 目标是文件时必须拒绝',
+    );
+
+    const outsideReleaseRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-release-outside-'));
+    try {
+      fs.mkdirSync(path.join(outsideReleaseRoot, '9.9.9-dep'), { recursive: true });
+      const releasesLink = path.join(releaseApp, 'releases-link');
+      fs.symlinkSync(outsideReleaseRoot, releasesLink, process.platform === 'win32' ? 'junction' : 'dir');
+      // 用两段 releaseKey 让中间组件经过软链：<releases-link>/9.9.9-dep
+      // 这里直接构造一个 app 变体，把 releases 目录换成软链更贴近真实攻击形态。
+      const evilApp = path.join(workDir, 'apps', 'evil-release-app');
+      fs.mkdirSync(evilApp, { recursive: true });
+      fs.symlinkSync(outsideReleaseRoot, path.join(evilApp, 'releases'), process.platform === 'win32' ? 'junction' : 'dir');
+      const escaped = resolveOpenableReleaseDirectory(workDir, 'evil-release-app', '9.9.9-dep');
+      assert.strictEqual(escaped.ok, false, 'P2-3 releases 软链指向外部必须拒绝（realpath containment）');
+      fs.rmSync(evilApp, { recursive: true, force: true });
+    } finally {
+      fs.rmSync(outsideReleaseRoot, { recursive: true, force: true });
+    }
+
+    // SYNC：两条「打开目录」handler 必须走新的解析器 + showItemInFolder；
+    // 旧 shell.openPath(appRoot/releaseDir) 判据不得回归。
+    const ipc = readMain('ipc-handlers.ts');
+    assert.ok(ipc.includes('resolveOpenableAppDirectory('), 'SYNC: apps:open-folder 未接 resolveOpenableAppDirectory');
+    assert.ok(
+      ipc.includes('resolveOpenableReleaseDirectory('),
+      'SYNC: apps:open-release-folder 未接 resolveOpenableReleaseDirectory',
+    );
+    assert.ok(ipc.includes('shell.showItemInFolder('), 'SYNC: 打开目录必须用 showItemInFolder（只定位不执行）');
+    assert.ok(
+      !/shell\.openPath\(\s*resolved\.(?:appRoot|releaseDir)\s*\)/.test(ipc),
+      'SYNC: 打开目录不得回退到 shell.openPath（可执行 .app/.exe）',
+    );
+  }
+
+}
+
 async function main(): Promise<void> {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-uninst-'));
   try {
     // ── 路径校验：白名单 + containment ────────────────────────────────
-    assert.strictEqual(isSafeAppId(APP_A), true);
-    for (const bad of ['', '.', '..', 'a/b', 'a\\b', '../x', '/abs', null, 42]) {
-      assert.strictEqual(isSafeAppId(bad), false, `isSafeAppId 必须拒绝 ${String(bad)}`);
-    }
     // 反证：即便 appId 过了白名单，解析结果也必须落在 <workDir>/apps 内。
     const okRoot = resolveAppRoot(workDir, APP_A);
     assert.strictEqual(okRoot.ok, true);
@@ -185,6 +270,8 @@ async function main(): Promise<void> {
         path.join(workDir, 'apps', APP_A, 'releases', '1.0.0', DEP_A1),
       );
     }
+
+    checkOpenableDirectories(workDir);
 
     await checkForgedRendererDeploymentId();
 

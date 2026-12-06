@@ -229,6 +229,29 @@ describe('AUTH-05 交接：单台轮换 Token 二次确认（reason 链路）', 
     expect(screen.queryAllByText('新Token（请妥善保存，关闭后不再显示）').length).toBeGreaterThanOrEqual(0);
   });
 
+  // A11Y 反证：antd v6 confirmLoading 只转圈+吞点击，不下发 aria-busy；读屏在
+  // 旧令牌立即失效的轮换在途期间无「忙」提示（与 a11y-login-page 同一口径）。
+  it('A11Y：轮换确认按钮在途时暴露 aria-busy，请求结束后复位', async () => {
+    type RotateResult = Awaited<ReturnType<typeof executorsApi.rotateToken>>;
+    let failRotate!: (reason?: unknown) => void;
+    mockedApi.rotateToken.mockImplementation(
+      () => new Promise<RotateResult>((_resolve, reject) => { failRotate = reject; }),
+    );
+    renderPage();
+    await screen.findAllByText('demo-executor');
+    fireEvent.click(findBtn(document.body, '轮换Token')!);
+    await screen.findByText('确认轮换 Token');
+    const okBtn = findBtn(document.body, '确认轮换')!;
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failRotate(Object.assign(new Error('rotate failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
+  });
+
   it('非 admin：轮换/删除入口不渲染（isAdmin 门控）', async () => {
     useAuthStore.setState({ user: { id: 2, username: 'dev', role: 'user' } });
     renderPage();
@@ -303,6 +326,29 @@ describe('AUTH-05 交接：单台删除执行器二次确认（reason 链路）'
       expect(screen.getByText('删除失败：删除失败：仍有关联执行记录')).toBeTruthy();
     });
     expect(screen.queryByText('executor-list-mock')).toBeNull();
+  });
+
+  // A11Y 反证：不可逆删除的确认按钮此前只靠 confirmLoading（转圈+吞点击），
+  // 读屏在在途期间无「忙」提示；pending promise 固定窗口钉住 false→true→false。
+  it('A11Y：删除确认按钮在途时暴露 aria-busy，请求结束后复位', async () => {
+    type RemoveResult = Awaited<ReturnType<typeof executorsApi.remove>>;
+    let failRemove!: (reason?: unknown) => void;
+    mockedApi.remove.mockImplementation(
+      () => new Promise<RemoveResult>((_resolve, reject) => { failRemove = reject; }),
+    );
+    renderPage();
+    await screen.findAllByText('demo-executor');
+    fireEvent.click(findBtn(document.body, '删除')!);
+    await screen.findByText('确认删除执行器');
+    const okBtn = findBtn(document.body, '确认删除')!;
+    expect(okBtn.getAttribute('aria-busy')).toBe('false');
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'));
+    // 失败路径不关弹窗：确认按钮保持挂载，可直接断言 aria-busy 复位。
+    await act(async () => {
+      failRemove(Object.assign(new Error('remove failed'), { __toastedByClient: true }));
+    });
+    await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('false'));
   });
 });
 

@@ -14,6 +14,12 @@ import { LessThan, Repository } from "typeorm";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上。
 import { AppError } from "../../../common/errors/app-error";
+// PAGINATION-BOUNDS：工具参数是模型给的自由 JSON，`num()` 只挡非有限数；
+// 分页值必须再按统一契约钳制（HTTP DTO 对这条内部直调路径不生效）。
+import {
+  clampPage,
+  clampPageSize,
+} from "../../../common/utils/pagination-bounds.util";
 import { AgentApiClient } from "./agent-api.client";
 import type { ToolInvokeContext } from "./agent-api.client";
 import { TaskService } from "../../task/task.service";
@@ -240,8 +246,8 @@ export class ToolBinderService implements OnModuleInit {
   private bindTaskTools(): void {
     this.api.register("list_tasks", async (args) => {
       const res = await this.tasks.findAll({
-        page: this.num(args.page, 1),
-        pageSize: this.num(args.pageSize, 20),
+        page: clampPage(this.num(args.page, 1)),
+        pageSize: clampPageSize(this.num(args.pageSize, 20)),
         status: args.status as string | undefined,
         name: args.name as string | undefined,
       } as never);
@@ -260,8 +266,8 @@ export class ToolBinderService implements OnModuleInit {
     this.api.register("list_executions", async (args) => {
       const taskId = args.taskId as string | undefined;
       const paging = {
-        page: this.num(args.page, 1),
-        pageSize: this.num(args.pageSize, 20),
+        page: clampPage(this.num(args.page, 1)),
+        pageSize: clampPageSize(this.num(args.pageSize, 20)),
         status: args.status as string | undefined,
       };
       const res = taskId
@@ -361,8 +367,8 @@ export class ToolBinderService implements OnModuleInit {
     this.api.register("sop_list", async (args) =>
       this.sops.list({
         status: args.status as string | undefined,
-        page: this.num(args.page, 1),
-        pageSize: this.num(args.pageSize, 20),
+        page: clampPage(this.num(args.page, 1)),
+        pageSize: clampPageSize(this.num(args.pageSize, 20)),
       }),
     );
 
@@ -734,16 +740,16 @@ export class ToolBinderService implements OnModuleInit {
     this.api.register("list_deployments", async (args) =>
       this.deployments.findAll(
         typeof args.applicationId === "string" ? args.applicationId : undefined,
-        this.num(args.page, 1),
-        this.num(args.pageSize, 20),
+        clampPage(this.num(args.page, 1)),
+        clampPageSize(this.num(args.pageSize, 20)),
       ),
     );
 
     this.api.register("list_pending_approvals", async (args) =>
       this.deployments.findAll(
         undefined,
-        this.num(args.page, 1),
-        this.num(args.pageSize, 20),
+        clampPage(this.num(args.page, 1)),
+        clampPageSize(this.num(args.pageSize, 20)),
         DeploymentApprovalStatus.PENDING_APPROVAL,
       ),
     );
@@ -849,8 +855,8 @@ export class ToolBinderService implements OnModuleInit {
       const audit = this.resolveAdjacent(AuditService, "list_audit_logs");
       const uid = Number(args.userId);
       return audit.findAll({
-        page: this.num(args.page, 1),
-        pageSize: this.num(args.pageSize, 20),
+        page: clampPage(this.num(args.page, 1)),
+        pageSize: clampPageSize(this.num(args.pageSize, 20)),
         ...(typeof args.action === "string" && args.action
           ? { action: args.action }
           : {}),

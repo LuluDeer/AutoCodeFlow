@@ -128,6 +128,7 @@ export default {
   'execList.res.disk': '磁盘',
   'execList.res.mem': '内存',
   'execList.searchPlaceholder': '搜索名称、地址、分组',
+  'execList.statsUnknown': '数量未知（加载失败）',
   'execList.statusAll': '全部状态',
   'execList.table.count': '共 {{count}} 条',
   'execList.tasks.both': '{{running}}/{{max}}任务',

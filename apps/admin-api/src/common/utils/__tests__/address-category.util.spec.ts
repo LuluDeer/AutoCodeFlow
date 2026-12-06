@@ -126,7 +126,9 @@ describe("地址分类纯函数 · 表驱动（期望值逐字来自契约）", 
   it("契约的每条示例地址 ⇒ 分类结果 = 契约类别经映射后的 admin 粗标签", () => {
     const mismatches: string[] = [];
     for (const [cls, def] of Object.entries(networkPolicy.addresses)) {
-      if (cls === "ipv4Mapped") continue; // 契约规定按内嵌 IPv4 判定，见下方专例
+      // 解析规则类（非独立受限类别）：按内嵌 IPv4 判定，见下方专例，不走 endLabels 映射。
+      if (["ipv4Mapped", "ipv4Compatible", "nat64", "sixtofour"].includes(cls))
+        continue;
       const expected = networkPolicy.categories.endLabels.admin[cls];
       for (const example of def.examples ?? []) {
         // 主机名形态（localhost / foo.localhost）不是 IP 字面量 ⇒ 不进分类器
@@ -188,8 +190,23 @@ describe("独立锚定：契约的 allowedUnderPrivateNetwork 字段 ⇒ webhook
 
   it("每个契约示例地址的放行结论 = f(契约类别的 allowedUnderPrivateNetwork)", () => {
     const mismatches: string[] = [];
+    // 形态解析规则类（ipv4Mapped / ipv4Compatible / nat64 / sixtofour）：契约
+    // **刻意不写** `allowedUnderPrivateNetwork`（protocol.json 各类 `$comment` 明确
+    // 「一个布尔表达不了同一形态内不同例子的结论差异」）——它们是「按内嵌 IPv4
+    // 判定」的解析规则，不是独立的受限类别。⇒ 本条按**类别级布尔**推导的断言
+    // 对它们不适用；其期望改由下方「内嵌 IPv4 折叠等价」逐条核对（与契约
+    // description 的「内嵌公网 ⇒ 恒放行 / 内嵌受限 ⇒ 那一类」逐字一致）。
+    // 历史缺陷：本条原先只跳 ipv4Mapped，把另外三类**缺省字段**误读成 `false`
+    // （= 恒拒），于是内嵌公网样本 ::0808:0808 / 64:ff9b::0808:0808 /
+    // 2002:0808:808:: 被误判为「期望拒」。那不是实现放宽，是期望口径错。
+    const FORM_RULE_CATEGORIES = new Set([
+      "ipv4Mapped",
+      "ipv4Compatible",
+      "nat64",
+      "sixtofour",
+    ]);
     for (const [cls, def] of Object.entries(networkPolicy.addresses)) {
-      if (cls === "ipv4Mapped") continue;
+      if (FORM_RULE_CATEGORIES.has(cls)) continue;
       const expected = def.allowedUnderPrivateNetwork === true;
       for (const example of def.examples ?? []) {
         if (isIP(example) === 0) continue;
@@ -203,6 +220,27 @@ describe("独立锚定：契约的 allowedUnderPrivateNetwork 字段 ⇒ webhook
         if (allowed !== (expected || cls === "public")) {
           mismatches.push(
             `${cls} ${example}: 期望 ${expected}，实测 ${allowed}`,
+          );
+        }
+      }
+    }
+    // 形态解析规则类：期望 = 「完全按内嵌 IPv4 判定」——折叠后的内嵌 IPv4
+    // 分类必须与形态地址本身的分类逐条相同（内嵌公网 ⇒ public 放行；内嵌
+    // loopback / privateIPv4 / linkLocal ⇒ 对应受限类拒）。逐条核对，避免把
+    // 「跳过类别级断言」误当成「放弃覆盖」——受限内嵌样本仍必须被拒。
+    for (const cls of FORM_RULE_CATEGORIES) {
+      for (const example of networkPolicy.addresses[cls]?.examples ?? []) {
+        if (isIP(example) === 0) continue;
+        const embedded = normalizeIpLiteral(example, TABLES);
+        if (isIP(embedded) !== 4) {
+          mismatches.push(`${cls} ${example}: 折叠后不是 IPv4（${embedded}）`);
+          continue;
+        }
+        const got = classifyAddress(example, TABLES).category;
+        const want = classifyAddress(embedded, TABLES).category;
+        if (got !== want) {
+          mismatches.push(
+            `${cls} ${example}: 期望(内嵌 ${embedded}) ${want}，实测 ${got}`,
           );
         }
       }
@@ -717,5 +755,122 @@ describe("R89 · 内置兜底映射与契约生成物逐字一致", () => {
       "private-lan",
       "private-lan",
     ]);
+  });
+});
+
+/**
+ * P1 SSRF 修复：**NAT64(64:ff9b::/96) / 6to4(2002::/16)** 内嵌 IPv4 折叠。
+ *
+ * ## 背景（真跑审计发现的缺陷）
+ * `normalizeIpLiteral()` 原先只折 mapped/compatible，漏了 NAT64 与 6to4 ⇒
+ * `64:ff9b::7f00:1` / `2002:7f00:1::`（内嵌回环 127.0.0.1）被 admin 判 `public`
+ * 放行，而 node `classifyRestrictedIpv6` 拒 ⇒ IPv6-only/NAT64 部署下 SSRF 绕过。
+ *
+ * ## 期望值口径（与 node 正确实现对齐，不从 admin 实现反推）
+ * · NAT64 前缀 `64:ff9b::/96` 固定六组，内嵌 IPv4 在末两组；
+ * · 6to4 `2002::/16` 内嵌 IPv4 在 groups[1]/groups[2]（`2002:xx:xx::` 的 xx:xx），
+ *   与 mapped 的位置不同；
+ * · 折叠后内嵌受限 ⇒ 拒，内嵌公网 ⇒ 仍 `public` 放行（不新增放行路径）。
+ */
+describe("P1 · NAT64 / 6to4 内嵌 IPv4 折叠（SSRF 反证）", () => {
+  it("NAT64 内嵌回环 64:ff9b::7f00:1 ⇒ 折回 127.0.0.1，判 loopback 拒", () => {
+    const addr = "64:ff9b::7f00:1";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress(addr, TABLES).category).toBe("loopback");
+    expect(addressSegmentId(addr, TABLES)).toBe("ipv4-loopback");
+  });
+
+  it("6to4 内嵌回环 2002:7f00:1:: ⇒ 折回 127.0.0.1，判 loopback 拒", () => {
+    const addr = "2002:7f00:1::";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress(addr, TABLES).category).toBe("loopback");
+    expect(addressSegmentId(addr, TABLES)).toBe("ipv4-loopback");
+  });
+
+  it("NAT64 内嵌私网/链路本地同样折回并按 IPv4 段表拒（非只针对回环）", () => {
+    expect(normalizeIpLiteral("64:ff9b::a00:1", TABLES)).toBe("10.0.0.1");
+    expect(classifyAddress("64:ff9b::a00:1", TABLES).category).toBe(
+      "private-lan",
+    );
+    expect(normalizeIpLiteral("64:ff9b::a9fe:1", TABLES)).toBe("169.254.0.1");
+    expect(classifyAddress("64:ff9b::a9fe:1", TABLES).category).toBe(
+      "link-local",
+    );
+  });
+
+  it("6to4 内嵌公网 2002:0808:0808:: ⇒ 仍 public 放行（不能开成 deny-all）", () => {
+    const addr = "2002:0808:0808::";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress(addr, TABLES).category).toBe("public");
+    expect(addressSegmentId(addr, TABLES)).toBeNull();
+  });
+
+  it("NAT64 内嵌公网 64:ff9b::0808:0808 ⇒ 仍 public 放行", () => {
+    const addr = "64:ff9b::0808:0808";
+    expect(normalizeIpLiteral(addr, TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress(addr, TABLES).category).toBe("public");
+    expect(addressSegmentId(addr, TABLES)).toBeNull();
+  });
+
+  it("不误伤：`::` 与 `::1` 保持 IPv6 语义（不被当作 IPv4-compatible 折叠）", () => {
+    expect(normalizeIpLiteral("::", TABLES)).toBe("::");
+    expect(normalizeIpLiteral("::1", TABLES)).toBe("::1");
+    expect(classifyAddress("::", TABLES).category).toBe("unspecified");
+    expect(classifyAddress("::1", TABLES).category).toBe("loopback");
+  });
+
+  it("不回归：mapped / compatible 两种既有形态折叠结论不变", () => {
+    expect(normalizeIpLiteral("::ffff:127.0.0.1", TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress("::ffff:127.0.0.1", TABLES).category).toBe(
+      "loopback",
+    );
+    expect(normalizeIpLiteral("::ffff:169.254.169.254", TABLES)).toBe(
+      "169.254.169.254",
+    );
+    expect(classifyAddress("::ffff:169.254.169.254", TABLES).category).toBe(
+      "link-local",
+    );
+    expect(normalizeIpLiteral("::7f00:1", TABLES)).toBe("127.0.0.1");
+    expect(classifyAddress("::7f00:1", TABLES).category).toBe("loopback");
+    // ipv4Compatible 内嵌公网 ::0808:0808 ⇒ 8.8.8.8 ⇒ public 放行
+    // （契约 description 逐字：「内嵌 8.8.8.8 ⇒ 公网，恒放行」；与上方 NAT64 /
+    // 6to4 的内嵌公网样本同档）——正是本轮被误判成「期望拒」的那条。
+    expect(normalizeIpLiteral("::0808:0808", TABLES)).toBe("8.8.8.8");
+    expect(classifyAddress("::0808:0808", TABLES).category).toBe("public");
+  });
+});
+
+// ── 本轮（owner-ip-cat）：非标准 IPv4 写法的三端分类对齐反证 ──────────────────
+//
+// python `network_policy.py::_is_nonstandard_ipv4` 对这些形态一律 fail-closed
+// 归 `reserved`；admin 此前因 `node:net.isIP` 返回 0 而归 `null`（= public），
+// 与「SSRF guard 实际拒绝」不一致，也与另外两端不一致。本机实测
+// `0x7f000001` / `2130706433` / `127.1` 的 DNS 结果都是 127.0.0.1（回环）。
+// 修复：address-category.util.ts 加同款检测 → `reserved`（恒拒），三端同判。
+describe("非标准 IPv4 写法 fail-closed（三端对齐：python / node / admin）", () => {
+  const forms = ["0x7f000001", "2130706433", "0177.0.0.1", "127.1"];
+
+  it.each(forms)(
+    "classifyAddress(%s) ⇒ reserved（不是 public/null）",
+    (addr) => {
+      expect(classifyAddress(addr, TABLES).category).toBe("reserved");
+      // 旧入口 classifyAddressRisk 与纯函数必须同判（委托无行为变化）
+      expect(classifyAddressRisk(addr)).toBe("reserved");
+      expect(classifyAddress(addr, TABLES).metadata).toBe(false);
+    },
+  );
+
+  it("反证：标准点分四段不受影响", () => {
+    expect(classifyAddress("127.0.0.1", TABLES).category).toBe("loopback");
+    expect(classifyAddress("8.8.8.8", TABLES).category).toBe("public");
+    expect(classifyAddress("0.0.0.0", TABLES).category).toBe("unspecified");
+  });
+
+  it("反证：主机名 / IPv6 / IPv4-mapped 不被误判为非标准 IPv4", () => {
+    expect(classifyAddress("localhost", TABLES).category).toBeNull();
+    expect(classifyAddress("::1", TABLES).category).toBe("loopback");
+    expect(classifyAddress("::ffff:127.0.0.1", TABLES).category).toBe(
+      "loopback",
+    );
   });
 });

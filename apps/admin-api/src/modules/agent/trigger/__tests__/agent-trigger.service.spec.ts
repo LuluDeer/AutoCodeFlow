@@ -359,7 +359,7 @@ describe("AgentTriggerService · 定时巡检（leader 门禁）", () => {
     const h = harness({ statsThrows: true });
     await h.svc.scheduledWatch();
     expect(h.sessions.create).not.toHaveBeenCalled();
-    h.svc.sweepAggregator();
+    await h.svc.sweepAggregator();
     expect(h.aggregator.bucketCount()).toBe(0); // sweep 未执行（无异常即未清）
   });
 
@@ -376,7 +376,7 @@ describe("AgentTriggerService · 定时巡检（leader 门禁）", () => {
     leader.aggregator.observe("executor.offline", "a", {}, 1);
     expect(leader.aggregator.bucketCount()).toBe(1);
     await new Promise((r) => setTimeout(r, 20));
-    leader.svc.sweepAggregator();
+    await leader.svc.sweepAggregator();
     expect(leader.aggregator.bucketCount()).toBe(0);
 
     const follower = harness({
@@ -385,8 +385,41 @@ describe("AgentTriggerService · 定时巡检（leader 门禁）", () => {
     });
     follower.aggregator.observe("executor.offline", "a", {}, 1);
     await new Promise((r) => setTimeout(r, 20));
-    follower.svc.sweepAggregator();
+    await follower.svc.sweepAggregator();
     expect(follower.aggregator.bucketCount()).toBe(1);
+  });
+
+  /**
+   * CRON-GUARD 反证（rt-6 审计）：sweepAggregator 曾是 modules/agent 下唯一裸奔的 @Cron。
+   * 瞬态错误（如桶表读超时）必须被顶层闸吞掉 —— 不 reject（否则 unhandledRejection →
+   * main.ts 的 gracefulFatalShutdown → 整实例 exit(1)）、不 process.exit、且 warn 带 cron 名。
+   */
+  it("sweepAggregator：sweep 抛错 → 不 reject、不 exit、warn 带 cron 名与原始栈", async () => {
+    const h = harness({ isLeader: true });
+    const boom = new Error("transient bucket store error");
+    jest.spyOn(h.aggregator, "sweep").mockImplementation(() => {
+      throw boom;
+    });
+    const exit = jest
+      .spyOn(process, "exit")
+      .mockImplementation((() => undefined) as never);
+    const warn = jest.spyOn(
+      (h.svc as unknown as { logger: Logger }).logger,
+      "warn",
+    );
+
+    try {
+      await expect(h.svc.sweepAggregator()).resolves.toBeUndefined();
+      expect(exit).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const msg = warn.mock.calls[0][0] as string;
+      expect(msg).toContain("CRON-GUARD");
+      expect(msg).toContain("agent.sweepAggregator");
+      expect(msg).toContain("transient bucket store error");
+    } finally {
+      exit.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
 

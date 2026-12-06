@@ -120,6 +120,34 @@ describe("ChannelConfigStore / NotificationConfigService — ARCH-31 跨实例�
       expect(() => bare.delete("webhook")).not.toThrow();
     });
 
+    // LOG-INJ 反证：key / DB 错误文本带控制字符时，失败日志必须转义。
+    it("LOG-INJ 反证：delete 的 DB 失败日志不伪造日志行、不残留控制字符", async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      try {
+        const repo = mockRepo({
+          delete: jest
+            .fn()
+            .mockRejectedValue(new Error("pg down\nFORGED\r\x1b[31m")),
+        });
+        const store = new ChannelConfigStore(repo as never);
+        store.delete("webhook\nFORGED-KEY\r\x1b[2J");
+        // delete 是 fire-and-forget：冲刷 catch 的微任务后再断言。
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const msgs = warnSpy.mock.calls.map((c) => String(c[0]));
+        const failed = msgs.find((m) => m.includes("DB delete failed"));
+        expect(failed).toBeDefined();
+        expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(failed).toContain("webhook\\nFORGED-KEY\\r\\x1b[2J");
+        expect(failed).toContain("pg down\\nFORGED\\r\\x1b[31m");
+        expect(msgs.some((m) => m.startsWith("FORGED"))).toBe(false);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
     it("刷新查询失败保持内存态（不因 DB 抖动丢配置）", async () => {
       const warnSpy = jest
         .spyOn(Logger.prototype, "warn")

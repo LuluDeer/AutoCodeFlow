@@ -5,6 +5,7 @@ import {
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from "class-validator";
+import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
 
 /**
  * 任务名（Task.name）的写面校验：**允许任意语言**，只拒绝真正有害的形态。
@@ -53,11 +54,8 @@ export function taskNameLength(value: string): number {
   return Array.from(value).length;
 }
 
-/**
- * 控制字符：C0（0x00-0x1F，含 \n \r \t \0）与 DEL（0x7F）。
- * 用 Unicode 属性转义表达，比列举转义序列更难写漏。
- */
-const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]/u;
+// 控制字符判据复用 common/utils/control-chars 的单一事实源（C0/DEL/C1 + 双向
+// 格式符），与 DTO 写面、日志净化输出侧共用同一字符类，不在本文件复制正则。
 
 /**
  * 返回该任务名不可用的原因；`null` = 可用。
