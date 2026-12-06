@@ -1817,10 +1817,10 @@
     "apps/admin-api/src/modules/agent/agent.controller.ts": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1019,
-      "why": "第65轮续(N8 steer 接线，Lead 集成重签)：实测 nonCommentLines=914(>硬上限 900)、最长函数 decideApproval@L637=94、branchDensity=16.5、exports=3，均在各自阈值内；新增 POST /sessions/:id/steer 端点 + SteerInboxService @Optional 末尾注入(N8)。回滚值：删除该端点后为既有 900 以下。 【第71轮(ADR-045 系统代理发布，Lead 重签)：decideApproval 批准 sop_publish 后经 ModuleRef 惰性取 ReleaseApprovalService 发布(+14 行，最长函数 decideApproval 94→108)+构造末尾 @Optional ModuleRef(+2)；既有配置四眼/phrase 禁用/审批 service 逐字不动，发布旁路失败只 warn。回滚值 914/94。】 【第71轮 prettier 折行 +2 行(929→931/108→110)，ADR-045 系统代理发布代码格式；回滚值 929/108。】 | 【2026-11-27 空降负责人第二轮重签】workbench 深链自批判定传 user.id、deny resume 原因透出、phrase/grant 统一判据；非注释行 931→947，函数体未增长。回滚值 931/110。 | 【2026-11-27 第二轮集成重签】resume 端点补 eventStream @Optional 与 reopen 成功后无参清理终态屏障；非注释行 947→957，函数体/exports 未增长。回滚值 947/110。 | 【2026-11-30 定时巡检可视化开关】新增 ADMIN-only GET/PUT /agent/trigger-config 两端点与请求/响应 DTO 引用；非注释行 957→1017，函数体/exports/密度未增长；按实测上调棘轮。回滚值 957/110。 | 【2026-12-01 集成重签：task-7 prettier 折行 +2（findOne 参数换行），非注释行 1017→1019；函数体/exports/密度未变。回滚值 1017。】",
+      "maxLines": 1030,
+      "why": "第65轮续(N8 steer 接线，Lead 集成重签)：实测 nonCommentLines=914(>硬上限 900)、最长函数 decideApproval@L637=94、branchDensity=16.5、exports=3，均在各自阈值内；新增 POST /sessions/:id/steer 端点 + SteerInboxService @Optional 末尾注入(N8)。回滚值：删除该端点后为既有 900 以下。 【第71轮(ADR-045 系统代理发布，Lead 重签)：decideApproval 批准 sop_publish 后经 ModuleRef 惰性取 ReleaseApprovalService 发布(+14 行，最长函数 decideApproval 94→108)+构造末尾 @Optional ModuleRef(+2)；既有配置四眼/phrase 禁用/审批 service 逐字不动，发布旁路失败只 warn。回滚值 914/94。】 【第71轮 prettier 折行 +2 行(929→931/108→110)，ADR-045 系统代理发布代码格式；回滚值 929/108。】 | 【2026-11-27 空降负责人第二轮重签】workbench 深链自批判定传 user.id、deny resume 原因透出、phrase/grant 统一判据；非注释行 931→947，函数体未增长。回滚值 931/110。 | 【2026-11-27 第二轮集成重签】resume 端点补 eventStream @Optional 与 reopen 成功后无参清理终态屏障；非注释行 947→957，函数体/exports 未增长。回滚值 947/110。 | 【2026-11-30 定时巡检可视化开关】新增 ADMIN-only GET/PUT /agent/trigger-config 两端点与请求/响应 DTO 引用；非注释行 957→1017，函数体/exports/密度未增长；按实测上调棘轮。回滚值 957/110。 | 【2026-12-01 集成重签：task-7 prettier 折行 +2（findOne 参数换行），非注释行 1017→1019；函数体/exports/密度未变。回滚值 1017。】 | 【2026-12-06 R128 reviewKey 泄露修复投影 +11 行重签 1019→1030；回滚值 1019。】",
       "ceiling": {
-        "nonCommentLines": 1019,
+        "nonCommentLines": 1030,
         "functionLines": 110,
         "ctorParams": 0,
         "exports": 3,

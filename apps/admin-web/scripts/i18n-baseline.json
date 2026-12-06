@@ -2,6 +2,10 @@
   "accepted": {
     "i18n/index.ts": [
       "中文"
+    ],
+    "utils/installGlobalErrorHandlers.ts": [
+      "页面加载出错，请刷新页面重试。",
+      "关闭错误提示"
     ]
   }
 }

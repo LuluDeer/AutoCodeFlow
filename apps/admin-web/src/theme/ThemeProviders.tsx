@@ -33,7 +33,7 @@ import {
 import { registerMessageApi, unregisterMessageApi } from '../utils/toast';
 // MODAL-01：同理把 App 上下文的 modal 实例注册给 utils/modal（静态
 // Modal.confirm 不吃主题/locale，见 modal.ts 头注释）
-import { registerModalApi } from '../utils/modal';
+import { registerModalApi, unregisterModalApi } from '../utils/modal';
 import ModalFocusTrap from '../components/ui/ModalFocusTrap';
 
 /**
@@ -222,6 +222,10 @@ function ModalApiBridge(): null {
   const { modal } = App.useApp();
   useEffect(() => {
     registerModalApi(modal);
+    // 卸载即撤销：否则根级 ErrorBoundary 接住渲染错误、<App> 整树卸载后，
+    // appApi 仍指向已失效的 hook 实例（holderRef=null → antd no-op），
+    // ErrorFallback 的重试确认与迟到的二次确认框会全部静默。
+    return () => unregisterModalApi(modal);
   }, [modal]);
   return null;
 }
