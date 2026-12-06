@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 177 轮 · 严格日期 + SSE 停连 + 临时文件泄漏）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 严格日历日期校验 | `fix-strict-date-validator`：前轮 @IsISO8601 接受 `2026-02-30` 系统性 fail-open → 新建 `IsCalendarDate()` 装饰器（@ValidatorConstraint 范式，日期段回读 `toISOString().slice(0,10)===seg`；刻意对日期段而非整条时间串比对，避免合法时区偏移被误判），接入 artifact-index.from/to + audit-query.startTime/endTime；36 passed 反证（前提反证 validator 默认确实 fail-open） | 新 constraint + 2 DTO + 3 spec |
+| SSE 重连退避审计 | `audit-sse-backoff`：抽查 6 SSE 路径，**1 真实缺陷** —— `sse-client` 通用 catch 把 401/403 也退避重连（认证失败无限打 /auth/sse-ticket+refresh；403 与另一 tab 轮换的 401 不重定向），退避 3s×2ⁿ 封顶 30s → 加 `isAuthFailure()`（仅认 axios response.status 401/403），认证失败只上报 reconnecting 不排定时器（靠 queries.ts 30s 轮询兜底）；82 passed，3 反证（401/403 停、503 仍重试） | sse-client.ts + spec |
+| 临时文件生命周期审计 | `audit-temp-file-lifecycle`：抽查 7 写入路径，4 正确 1 不适用、**2 真实泄漏** —— AI/SOP media `save()` 的 tmp 写+rename 失败不清理，且 repo.save 失败留无主文件（retention 只扫有 DB 行的目录，永不回收）→ try/catch unlink(tmp)+已发布文件（对齐 external-agent-bypass.atomicWrite 范式）；49 passed，5 反证（回退即红） | ai-media + sop-media + 2 spec |
+
+**集成（lead 亲自处理）**
+- lint:api 一处 prettier（临时文件 spec）→ `eslint --fix`。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **505 files / 3,967 passed / 1 skipped**；后端 85 + SSE 8 passed；19×2 烟测 exit 0；size/STC/lint/typecheck:specs 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- 严格日期剩余 11 处：execution-query(4) / capability-activation(4) / app-deployment(2) / task-definition-import(1)——同装饰器接线即可。
+- SSE 残留：auth 失败靠 30s 轮询兜底（需重新登录触发 hook 重挂载）；退避无抖动（多标签断流理论惊群）。
+- 临时文件残留：artifacts.service.saveArtifact 同款 tmp 泄漏（受 1-2 文件上限未修）；失败留空 UUID 目录、硬崩溃 `.tmp-` 需启动 stale sweep。
+- 本地 `develop` 领先 `origin/develop` **318 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 175 轮 · 全局响应 no-store）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

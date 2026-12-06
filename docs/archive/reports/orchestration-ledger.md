@@ -1824,6 +1824,16 @@
 - **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
 - 本轮未收口（进 Round 195）：@IsISO8601 fail-open；/uploads 静态层缓存头；本地 develop 未 push。
 
+### Round 197 — 2026-12-06（严格日期 + SSE 停连 + 临时文件泄漏）
+
+- 输入：3 个并行 agent（严格日期 / SSE 退避 / 临时文件）。
+  - `fix-strict-date-validator`：IsCalendarDate 装饰器拒 2026-02-30，接入 artifact/audit 2 DTO（36 passed）。
+  - `audit-sse-backoff`：sse-client 401/403 无限重连 → isAuthFailure 停连（82 passed，3 反证）。
+  - `audit-temp-file-lifecycle`：AI/SOP media save 失败留无主文件 → try/catch unlink（49 passed，5 反证）。
+- 集成：lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 505 files/3967 passed；后端 85+SSE 8；烟测 exit 0。
+- 本轮未收口（进 Round 197）：严格日期剩 11 处；artifact tmp 泄漏；SSE 轮询兜底；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
