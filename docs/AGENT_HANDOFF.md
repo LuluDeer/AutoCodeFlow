@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 207 轮 · 会话错误码漏参 + 表单双击 3 处）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 错误响应契约审计 | `audit-error-response-contract`：抽查 8 高频错误码的 status/params 与全局 filter 对齐，7 码一致；**1 真实缺陷** —— `AGENT_SESSION_NOT_FOUND` 文案含 `{{sessionId}}`，但 `workbench-session.controller.assertOwner` 的 2 条 404 分支（不存在/越权）传 `{}` ⇒ 用户见裸 `{{sessionId}}` → assertOwner 增 sessionId 参数、4 调用点传路由 id；20+71 passed 反证（断言 message 含真实 id 且不含 `{{`） | workbench-session.controller.ts + spec |
+| 表单双击批量 2 | `fix-form-double-batch2`：从剩余 8 处挑 3 高风险写操作 —— ApplicationList 整包上传（重复版本快照）、UserManagement 重置密码（独立锁）、TaskDetail 另存模板（含 errorFields 提前 return）→ submitLockRef 入口判定 + finally 覆盖；42 passed 反证；toast 用 findAllByText 规避串扰；size 压缩注释省行未动基线 | 3 页面 + 3 spec |
+| 焦点可见性审计 | `audit-focus-visibility`：抽查 9 类交互组件，全局 `:focus-visible` 覆盖 + 自定义 role div 全带 tabindex/键盘激活/focus 样式，`outline:none` 均有替代环；零改动 | 无（25 passed） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,034 passed / 1 skipped**；错误码 20+71 + 表单 42 passed；19×2 烟测 exit 0；size/STC/lint:web/lint:api/api-error-format 全绿。
+- 3 agent 中 2 个修复真实缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- 表单残留 5 处：ProjectsPage.handleSubmit、ApplicationListPage.GroupSave/Submit、ApplicationDetailPage.handleSave、SopFromVideoPage.saveDraft。
+- 错误响应残留：RESOURCE_EXISTS/RATE_LIMITED 的 params null/带值混用（模板无占位符，插值零影响）；workbench 越权 404 回带调用方 id（枚举面不变）。
+- 焦点残留：命令面板暗色主题 wrapper box-shadow 环对比度未单独量化（建议真机 Chromium 抽查）；`.cmd-palette-input` 死选择器。
+- 本地 `develop` 领先 `origin/develop` **350 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 205 轮 · 契约地址口径 + 表单双击 + webhook 幂等）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

@@ -1971,6 +1971,15 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4031 passed；烟测 exit 0。
 - 本轮未收口（进 Round 225）：8 处表单双击；webhook at-least-once/失败路径；本地 develop 未 push。
 
+### Round 227 — 2026-12-06（会话错误码漏参 + 表单双击 3 处）
+
+- 输入：3 个并行 agent（错误响应 / 表单双击 / 焦点可见性）。
+  - `audit-error-response-contract`：AGENT_SESSION_NOT_FOUND 2 处 404 漏传 sessionId → 裸 {{sessionId}} → assertOwner 补参（20+71 passed）。
+  - `fix-form-double-batch2`：ApplicationList 上传/UserManagement 重置密码/TaskDetail 另存模板 3 处双击 → submitLockRef（42 passed）。
+  - `audit-focus-visibility`：9 类交互组件焦点全可见零改动。
+- **验证终态**：guard 146/146；admin-web 510 files/4034 passed；烟测 exit 0。
+- 本轮未收口（进 Round 227）：5 处表单双击；params 混用；暗色焦点对比度；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
