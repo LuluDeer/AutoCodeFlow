@@ -823,12 +823,31 @@ export default function ExecutionsPage() {
                   icon={<DownloadOutlined />}
                   loading={exportingAll}
                   disabled={!isAdmin || exportingAll}
+                  aria-busy={exportingAll}
                   onClick={() => void handleExportAll()}
                 >
                   {t('execs.exportAll')}
                 </Button>
               </span>
             </Tooltip>
+            {/* A11Y-ASYNC-04：全量导出可能几十秒。message.loading 是瞬时 toast，
+                读屏用户错过后没有可回访的在途状态。播报文案与 toast 同源（同一
+                键），视觉隐藏、礼貌播报；结束清空。 */}
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="execs-export-all-announcement"
+              style={{
+                position: 'absolute',
+                width: 1,
+                height: 1,
+                overflow: 'hidden',
+                clip: 'rect(0 0 0 0)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {exportingAll ? t('execs.exportAll.running') : ''}
+            </span>
             <Button icon={<ReloadOutlined />} onClick={() => void refetch()}>{t('execs.refresh')}</Button>
           </>
         }

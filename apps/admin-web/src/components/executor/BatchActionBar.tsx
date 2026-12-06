@@ -79,6 +79,7 @@ export default function BatchActionBar({ selected, isAdmin, onDone, onTokenSumma
         icon={<ControlOutlined />}
         loading={batchLoading}
         disabled={batchLoading || online.length === 0}
+        aria-busy={batchLoading}
         onClick={() => confirmBatchReloadConfig({ executors: online, ...shared })}
       >
         {t('batchAction.batchReload')}
@@ -89,6 +90,7 @@ export default function BatchActionBar({ selected, isAdmin, onDone, onTokenSumma
         icon={<KeyOutlined />}
         loading={batchLoading}
         disabled={batchLoading}
+        aria-busy={batchLoading}
         onClick={() => confirmBatchRotateToken({ executors: selected, ...shared })}
       >
         {t('batchAction.batchRotate')}
@@ -104,6 +106,7 @@ export default function BatchActionBar({ selected, isAdmin, onDone, onTokenSumma
           icon={<DeleteOutlined />}
           loading={batchLoading}
           disabled={batchLoading || offline.length === 0}
+          aria-busy={batchLoading}
           data-testid="executor-batch-remove"
           onClick={() => confirmBatchRemoveExecutors({ executors: selected, ...shared })}
         >
@@ -115,6 +118,25 @@ export default function BatchActionBar({ selected, isAdmin, onDone, onTokenSumma
           {t('batchAction.onlineHint', { count: online.length })}
         </Text>
       )}
+      {/* A11Y-ASYNC-03：三个批量动作共用 batchLoading，antd v6 的 loading 只转圈、
+          不会重读按钮名。补一条礼貌播报通道（形态同 ExecutionsBatchKillButton）：
+          文字取既有「加载中」键，与可见 loading 状态同源；结束清空。不刷屏由
+          React 对相同字符串不重写文本节点保证。 */}
+      <span
+        role="status"
+        aria-live="polite"
+        data-testid="executor-batch-announcement"
+        style={{
+          position: 'absolute',
+          width: 1,
+          height: 1,
+          overflow: 'hidden',
+          clip: 'rect(0 0 0 0)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {batchLoading ? t('feedback.loading.ariaLabel') : ''}
+      </span>
     </Space>
   );
 }

@@ -114,6 +114,8 @@ export default function WorkbenchShell({
   ].filter(Boolean).join(' ');
 
   // 三态各自可读：连接中（建 SSE）/ 实时（直连）/ 轮询（降级）。无会话不显示。
+  // A11Y-ASYNC-05：chip 是可见状态且文字已随流变化，就地 role=status + aria-live
+  // （同 Dashboard 重连 chip 范式）；点与 title 不进播报，无需新 locale 键。
   const streamLabel = streamStatus === 'live'
     ? t('workbench.v2.live')
     : streamStatus === 'polling'
@@ -151,6 +153,8 @@ export default function WorkbenchShell({
                 data-testid="workbench-stream-chip"
                 data-status={streamStatus ?? undefined}
                 title={t('workbench.stream.statusHint')}
+                role="status"
+                aria-live="polite"
               >
                 <span className={`cx-dot ${streamDot}`} aria-hidden="true" />
                 {streamLabel}

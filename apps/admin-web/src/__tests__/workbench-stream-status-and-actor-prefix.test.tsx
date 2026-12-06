@@ -139,6 +139,30 @@ describe('顶栏连通 chip', () => {
     const chip = screen.getByTestId('workbench-stream-chip');
     expect(chip.textContent).toContain(label);
     expect(chip.getAttribute('data-status')).toBe(status);
+    // A11Y-ASYNC-05：三态 chip 就地可播报（同 Dashboard 重连 chip）。
+    expect(chip.getAttribute('role')).toBe('status');
+    expect(chip.getAttribute('aria-live')).toBe('polite');
+  });
+
+  // 反证：状态变化 ⇒ 播报文字更新；同态重渲染不重播；无会话时播报区不残留。
+  it('流状态切换更新播报文字，重复相同状态不刷新文本节点，无会话不渲染', () => {
+    const { rerender } = render(
+      <WorkbenchShell {...shellProps({ streamStatus: 'connecting' })} />,
+    );
+    const live = screen.getByTestId('workbench-stream-chip');
+    expect(live.textContent).toContain('连接中');
+    const announcedNode = live.lastChild;
+
+    rerender(<WorkbenchShell {...shellProps({ streamStatus: 'connecting' })} />);
+    expect(live.lastChild).toBe(announcedNode);
+    expect(live.textContent).toContain('连接中');
+
+    rerender(<WorkbenchShell {...shellProps({ streamStatus: 'live' })} />);
+    expect(live.textContent).toContain('实时');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+
+    rerender(<WorkbenchShell {...shellProps({ streamStatus: null })} />);
+    expect(screen.queryByTestId('workbench-stream-chip')).toBeNull();
   });
 });
 
