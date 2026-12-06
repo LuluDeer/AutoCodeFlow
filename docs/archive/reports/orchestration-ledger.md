@@ -1989,6 +1989,15 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4037 passed；烟测 exit 0。
 - 本轮未收口（进 Round 229）：剩 2 处表单双击；i18n 基线冻结；迁移 DROP COLUMN 固有语义；本地 develop 未 push。
 
+### Round 231 — 2026-12-06（表单双击清零 + 权限/lazy 审计）
+
+- 输入：3 个并行 agent（表单双击 / controller 权限 / lazy chunk）。
+  - `fix-form-double-zero`：最后 2 处 handleGroupSave/handleSave → submitLockRef（31 passed 变异验证），该类缺陷审计范围内清零。
+  - `audit-controller-authz`：8 controller 权限全一致零改动（92+20 passed）。
+  - `audit-lazy-preload`：8 lazy 路由加载兜底完整零改动（62 passed）。
+- **验证终态**：guard 146/146；admin-web 510 files/4039 passed；烟测 exit 0。
+- 本轮未收口（进 Round 231）：权限 Roles 级别判据；lazy 冷缓存预取；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

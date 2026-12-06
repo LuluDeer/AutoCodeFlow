@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 211 轮 · 表单双击清零 + 权限/lazy 审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 表单双击清零 | `fix-form-double-zero`：**最后 2 处** —— ApplicationListPage.handleGroupSave（建互斥组）、ApplicationDetailPage.handleSave（SettingsTab 更新），setSaving 均在 await validateFields 之后 → 独立 submitLockRef 入口判定+finally（覆盖 isFormValidationError 提前 return）；31 passed 反证（变异验证去掉锁即红）。**该类缺陷在审计范围内清零**（前几轮累计修 15+ 处） | 2 页面 + 2 spec |
+| controller 权限审计 | `audit-controller-authz`：抽查 8 高风险 controller（9 文件），写端点权限全一致 —— config/users/api-key/notification/executor/application/sop/workbench 的 @Roles/@Public/@WriteGuard 均合规，`@Roles(USER)` 单独出现在管理写端点 0 处；check:route-authz 320 路由绿；零改动 | 无（92+20 passed） |
+| lazy chunk 预加载审计 | `audit-lazy-preload`：抽查 8 lazy 路由/组件，全部 Suspense fallback（PageFallback skeleton / Spin）+ RouteErrorBoundary chunk 失败兜底（在线刷新/离线重试）+ loadPageWithUnits 并行装载；零改动 | 无（62 passed） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,039 passed / 1 skipped**；表单 31 passed；19×2 烟测 exit 0；size/STC/lint:web 全绿。
+- 3 agent 中 1 个修复真实缺陷（并清零一类缺陷）、2 个全面审计零改动。
+
+**没做/留给下一轮**
+- 权限残留：自动守卫只校验权限「有无」不校验 Roles 级别（误标 @Roles(USER) 不会红，建议加角色级别判据）；workbench.controller.ts:297 类注释「收紧 ADMIN」与实际 ADMIN,USER 不符（文档陈旧）。
+- lazy 残留：无 hover 预取（冷缓存首次切页有 Skeleton 等待非白屏）；两个浮层 fallback={null}；React.lazy rejection 按实例缓存需整页刷新。
+- 本地 `develop` 领先 `origin/develop` **354 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 209 轮 · 表单双击最后 3 处 + i18n/迁移审计）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
