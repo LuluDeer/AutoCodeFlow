@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 149 轮 · 敏感字段泄露 + 渲染抛错 + 分页审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 敏感字段泄露审计 | `audit-sensitive-leak`：抽查 8 读面，6 无泄露，**2 真实缺陷（同根因）** —— `POST /applications` 的 `create()` 直返 `repo.save()` 实体 ⇒ env.DB_PASSWORD 等 secret 明文随 201 出站；`PUT /applications/:id` 的 patch spread 含 webhookSecret ⇒ HMAC 密钥明文出站；均先写反证实红（收到明文）再修 `maskReadSurface` 收口（91+159 passed） | application.service.ts + spec |
+| 错误边界审计 | `audit-error-boundaries`：8 组件均在 ErrorBoundary/RouteErrorBoundary 子树下，但 **2 真实渲染抛错** —— `EventSubscriptionsSettings.tsx:259` 死信缺 payload 时 `JSON.stringify(undefined).slice` TypeError、`:314` 畸形 url `new URL()` ERR_INVALID_URL ⇒ 整页被错误页替换；改可选链 + try/catch（30+58 passed，反证有 TypeError 栈） | EventSubscriptionsSettings.tsx + spec |
+| 分页一致性审计 | `audit-pagination-consistency`：8 端点（tasks/executions/users/artifacts/audit/app-deployments/event-sub/sops）分页全一致、零改动 —— `paginate()` 六键 + `{data,total}` 历史契约前端已对齐、`total:null` 仅降级语义；`page @Max(10000)` 是刻意安全封顶 | 无 |
+
+**集成（lead 亲自处理）**
+- size 2 文件重签（安全测试 +24 行 / 修复 +4 行，写明回滚值）；STC-064 needle 553→592（敏感泄露反证插行）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **502 files / 3,914 passed / 1 skipped**；19×2 烟测 exit 0；size/STC/api-error-format/tsc 全绿。
+- 3 agent 中 2 个修复真实安全/稳定性缺陷、1 个全面审计零改动。
+
+**没做/留给下一轮**
+- `maskEnvForRead` 按正则 `/pass|secret|token|api[_-]?key/i` 掩码，`DATABASE_URL` 内含密码仍明文（既有 spec 钉住，既定设计）。
+- Telemetry/AiProviders/TaskMobileCard 无 null 元素过滤（边界接管，非白屏）；antd Modal.confirm 独立 React root 不受 ErrorBoundary 覆盖。
+- `{data,total}`→`{items,total}` 统一会破坏四方消费（admin-web/acf-cli/mcp-server），DEFERRED-CROSS-SCOPE。
+- 本地 `develop` 领先 `origin/develop` **285 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 147 轮 · 探针同族漏改 + 占位符守卫 + 缓存失效）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

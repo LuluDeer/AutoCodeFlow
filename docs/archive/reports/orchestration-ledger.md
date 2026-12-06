@@ -1688,6 +1688,16 @@
 - **验证终态**：guard 146/146；admin-web 502 files/3912 passed；烟测 exit 0。
 - 本轮未收口（进 Round 167）：admin-web root master；AppDeployment inbox 失效；i18n 格式后缀；本地 develop 未 push。
 
+### Round 169 — 2026-12-06（敏感字段泄露 + 渲染抛错 + 分页审计）
+
+- 输入：3 个并行 agent（敏感泄露 / 错误边界 / 分页）。
+  - `audit-sensitive-leak`：8 读面，2 真实泄露（POST /applications env secret、PUT webhookSecret）→ maskReadSurface 收口（91+159 passed）。
+  - `audit-error-boundaries`：8 组件在边界下，2 渲染抛错（JSON.stringify(undefined).slice、畸形 URL）→ 修（30+58 passed）。
+  - `audit-pagination-consistency`：8 端点分页全一致零改动。
+- 集成：size 重签 2 文件、STC-064 553→592。
+- **验证终态**：guard 146/146；admin-web 502 files/3914 passed；烟测 exit 0。
+- 本轮未收口（进 Round 169）：DATABASE_URL 掩码口径；antd Modal.confirm 独立 root；分页统一跨方；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
