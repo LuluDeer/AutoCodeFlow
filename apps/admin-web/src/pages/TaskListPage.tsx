@@ -100,6 +100,26 @@ const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeS
 // 走同栏「最近执行」的 lastStatus=failed（与实体 status 正交）。
 const TASK_STATUS_FILTER_VALUES = ['active', 'paused'] as const;
 
+/**
+ * URL 枚举参数白名单（深链健壮性）。
+ *
+ * 后端 `ListTasksQueryDto` 对 status / triggerType / lastStatus 挂的是 `@IsEnum`，
+ * 非法值直接 400。此前这三项从 `?status=` / `?trigger=` / `?lastStatus=` 取出后
+ * 原样进请求，一个手改或过期分享链接就能把列表页打成错误态。白名单取**后端枚举
+ * 全值**（不是 UI 下拉子集），保证当前所有能返回 200 的深链语义不变，只挡 400 值。
+ * 用数组 `includes` 而非对象查表，`__proto__` / `constructor` 等原型键天然不命中。
+ */
+const TASK_STATUS_PARAM_VALUES = ['active', 'paused', 'deleted'] as const;
+const TASK_TRIGGER_PARAM_VALUES = ['manual', 'cron', 'fixed_rate', 'api'] as const;
+const LAST_STATUS_PARAM_VALUES = [
+  'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+] as const;
+
+/** 白名单命中才透传，非法/缺失/原型键一律回落 undefined（= 不带该筛选）。 */
+function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | undefined {
+  return typeof raw === 'string' && allowed.includes(raw) ? raw : undefined;
+}
+
 const TRIGGER_LABEL = (t: (k: string) => string): Record<string, string> => ({
   manual: t('taskList.trigger.manual'), cron: t('taskList.trigger.cron'), fixed_rate: t('taskList.trigger.fixed_rate'), dependency: t('taskList.trigger.dependency'),
 });
@@ -178,11 +198,11 @@ export default function TaskListPage() {
   // （与 ExecutionsPage 同一约定：q/status/trigger/page/pageSize）。
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(() => searchParams.get('status') || undefined);
-  const [triggerFilter, setTriggerFilter] = useState<string | undefined>(() => searchParams.get('trigger') || undefined);
+  const [statusFilter, setStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('status'), TASK_STATUS_PARAM_VALUES));
+  const [triggerFilter, setTriggerFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('trigger'), TASK_TRIGGER_PARAM_VALUES));
   // P2-18（生产审查）：最近一次执行结果筛选——值班最常问"哪些任务上次跑挂了"。
   // 后端契约：GET /tasks 新增 lastStatus 查询参数（@IsEnum(ExecutionStatus)）。
-  const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => searchParams.get('lastStatus') || undefined);
+  const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('lastStatus'), LAST_STATUS_PARAM_VALUES));
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const [triggerTarget, setTriggerTarget] = useState<{ id: string; name: string; defaultParams?: Record<string, unknown> } | null>(null);
   const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
@@ -300,10 +320,10 @@ export default function TaskListPage() {
       // page/pageSize 都在这里过闸门，越界深链不会回写进 state 再触发第二次请求。
       page: (v) => { setPage(parsePage(v)); resetCursorStack(stablePaging); },
       pageSize: (v) => { setPageSize(parsePageSize(v)); resetCursorStack(stablePaging); },
-      status: (v) => { setStatusFilter(v); resetCursorStack(stablePaging); },
+      status: (v) => { setStatusFilter(normalizeEnumParam(v, TASK_STATUS_PARAM_VALUES)); resetCursorStack(stablePaging); },
       q: (v) => { setSearch(v); resetCursorStack(stablePaging); },
-      trigger: (v) => { setTriggerFilter(v); resetCursorStack(stablePaging); },
-      lastStatus: (v) => { setLastStatusFilter(v); resetCursorStack(stablePaging); },
+      trigger: (v) => { setTriggerFilter(normalizeEnumParam(v, TASK_TRIGGER_PARAM_VALUES)); resetCursorStack(stablePaging); },
+      lastStatus: (v) => { setLastStatusFilter(normalizeEnumParam(v, LAST_STATUS_PARAM_VALUES)); resetCursorStack(stablePaging); },
     },
   );
 
