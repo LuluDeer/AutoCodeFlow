@@ -181,12 +181,37 @@ export class ArtifactsService {
       dir,
       `.${name}.tmp-${crypto.randomBytes(6).toString("hex")}`,
     );
-    await fs.promises.writeFile(tmp, buf);
-    await fs.promises.rename(tmp, full);
-    this.logger.log(
-      `FEAT-05: stored artifact ${execId}/${name} (${buf.length} bytes, sha256=${sha256.slice(0, 12)}…)`,
-    );
-    return { name, size: buf.length, sha256 };
+    // 临时文件生命周期：writeFile 半途失败留下 tmp 半截文件，rename 失败同理；
+    // 更要命的是发布后的登记失败时，已 publish 的文件没有任何 DB 行指向它——
+    // 保留期清理只扫有行的目录，扫不到这个孤儿。三条路径统一收干净再抛原始
+    // 异常（对齐 ai-media/sop-media.save 与 external-agent-bypass.atomicWrite）。
+    let published = false;
+    try {
+      await fs.promises.writeFile(tmp, buf);
+      // 原子发布：下载端只可能看到完整文件
+      await fs.promises.rename(tmp, full);
+      published = true;
+
+      this.logger.log(
+        `FEAT-05: stored artifact ${execId}/${name} (${buf.length} bytes, sha256=${sha256.slice(0, 12)}…)`,
+      );
+      return { name, size: buf.length, sha256 };
+    } catch (err) {
+      // tmp 可能已随 rename 消失、或从未落盘；清理失败不得覆盖原始异常。
+      try {
+        await fs.promises.unlink(tmp);
+      } catch {
+        /* noop */
+      }
+      if (published) {
+        try {
+          await fs.promises.unlink(full);
+        } catch {
+          /* noop */
+        }
+      }
+      throw err;
+    }
   }
 
   /** 流式计算文件 sha256（不整文件入内存）。 */
