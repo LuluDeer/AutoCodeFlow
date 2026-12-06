@@ -54,9 +54,9 @@ describe("ListReleasesQueryDto page 上限（PAGINATION-BOUNDS）", () => {
   });
 
   it("反证：acf-cli 可透传的 page=99999 不再进到 getReleases 的深 OFFSET", async () => {
-    await expect(validateQuery({ page: "99999", pageSize: "50" })).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      validateQuery({ page: "99999", pageSize: "50" }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it("pageSize 既有上限 200 不变（pageSize=200 通过，201 被拒）", async () => {
