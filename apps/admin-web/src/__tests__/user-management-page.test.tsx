@@ -715,3 +715,59 @@ describe('UserManagementPage 新建用户提交幂等（FORM-IDEM 反证）', ()
     }
   });
 });
+
+/**
+ * FORM-IDEM 反证（重置密码独立锁）：`resetPwdMutation.isPending` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各发一次重置。重置密码与新建用户
+ * 是两把**独立**的锁，互不串扰。挂起 validateFields 模拟同一帧双击；控制组首次
+ * update 故意失败（Modal 保持打开），同实例再提交证明 finally 解锁。
+ * toast 断言用 findAllByText，避免跨用例残留的 antd 通知串扰。
+ */
+describe('UserManagementPage 重置密码提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「确认重置」只 update 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    mockedUsers.update.mockRejectedValueOnce(new Error('首次重置失败'));
+    mockedUsers.update.mockResolvedValue(makeUser({}) as never);
+    try {
+      renderPage();
+      await screen.findByText('alice');
+
+      const row = screen.getByText('alice').closest('tr') as HTMLElement;
+      fireEvent.click(findBtn(row, '重置密码')!);
+      await screen.findByPlaceholderText('请输入新密码');
+
+      // 两次点击都落在校验在途窗口：loading={resetPwdMutation.isPending} 此刻仍为 false
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      expect(pending).toHaveLength(1); // 第二次点击必须被独立 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ newPassword: 'NewPass1!' }));
+      await waitFor(() => expect(mockedUsers.update).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次重置失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setResetPwdModalOpen(false)（onSuccess）未执行 ⇒ 控制组复用同一实例
+
+      fireEvent.click(findBtn(document.body, '确认重置')!);
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ newPassword: 'NewPass1!' }));
+      await waitFor(() => expect(mockedUsers.update).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

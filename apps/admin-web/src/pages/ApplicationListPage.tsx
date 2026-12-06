@@ -441,7 +441,13 @@ export default function ApplicationListPage() {
     }
   };
 
+  // FORM-IDEM：uploading 要到 validateFields 之后才置位 ⇒ 校验在途连点会各传一次包
+  // （真机上就是重复版本/重复 application_versions 快照）。同步 ref 在入口判定，
+  // React state 批处理挡不住同一帧连点；复用既有 finally 释放，loading 语义不变。
+  const uploadSubmitLockRef = useRef(false);
   const handleUpload = async () => {
+    if (uploadSubmitLockRef.current) return;
+    uploadSubmitLockRef.current = true;
     try {
       const values = await uploadForm.validateFields();
       const formData = new FormData();
@@ -466,6 +472,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.uploadFail'));
     } finally {
       setUploading(false);
+      uploadSubmitLockRef.current = false;
     }
   };
 

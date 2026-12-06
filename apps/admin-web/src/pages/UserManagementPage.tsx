@@ -329,8 +329,7 @@ export default function UserManagementPage() {
     if (createSubmitLockRef.current) return;
     createSubmitLockRef.current = true;
     try {
-      // UI-15：validateFields 的 rejection 有消费方——校验失败由 Form 红字呈现
-      // （isFormValidationError 静默），其余异常兜底 toast，消除 unhandled rejection。
+      // UI-15：校验 rejection 有消费方——Form 红字呈现 / 异常兜底 toast，消除 unhandled rejection。
       await createForm
         .validateFields()
         .then((values) => {
@@ -363,29 +362,30 @@ export default function UserManagementPage() {
     [resetPwdForm],
   );
 
-  const handleResetPwdSubmit = useCallback(() => {
-    // UI-15：同 handleCreateSubmit——校验 rejection 有消费方，非校验异常兜底 toast。
-    resetPwdForm
-      .validateFields()
-      .then((values) => {
+  // FORM-IDEM：独立锁（不共用 createSubmitLockRef），校验 await 窗口挡连点；finally 释放。
+  const resetPwdSubmitLockRef = useRef(false);
+  const handleResetPwdSubmit = useCallback(async () => {
+    if (resetPwdSubmitLockRef.current) return;
+    resetPwdSubmitLockRef.current = true;
+    try {
+      // UI-15：校验 rejection 有消费方，非校验异常兜底 toast（同 handleCreateSubmit）。
+      await resetPwdForm.validateFields().then((values) => {
         if (!resetPwdUser) return;
-        resetPwdMutation.mutate({
-          id: resetPwdUser.id,
-          password: values.newPassword,
-        });
-      })
-      .catch((err: unknown) => {
+        resetPwdMutation.mutate({ id: resetPwdUser.id, password: values.newPassword });
+      }).catch((err: unknown) => {
         if (isFormValidationError(err)) return;
         showApiError(err, t('users.submitFail'));
       });
+    } finally {
+      resetPwdSubmitLockRef.current = false;
+    }
   }, [resetPwdForm, resetPwdUser, resetPwdMutation, t]);
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
 
-  // 桌面端：数据到达后把越界 page 真正钳到末页（antd 分页器只做视觉夹取，
-  // 不会触发 onChange，不主动 setPage 就会停在「暂无用户 + 共 1 条」的矛盾态）。
-  // 移动端不自动跳：保留「当前页无数据 + 回到第一页」的显式出口。
+  // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，
+  // 不主动 setPage 会停在「暂无用户 + 共 1 条」）；移动端保留「回到第一页」出口。
   useEffect(() => {
     if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) {
       setPage(totalPages);

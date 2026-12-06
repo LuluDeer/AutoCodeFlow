@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { Form } from 'antd';
 import ApplicationListPage from '../pages/ApplicationListPage';
 import { applicationsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
@@ -188,6 +189,68 @@ describe('ApplicationListPage 新建弹窗双列行响应式（UX-WALK R9 防回
       const input = modal.querySelector(`input[placeholder="${ph}"]`) as HTMLInputElement | null;
       expect(input).toBeTruthy();
       expect(input!.style.width).toBe('');
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：上传的 `uploading` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点各传一次包（真机即重复版本/
+ * 重复 application_versions 快照）。挂起 validateFields 模拟同一帧双击：
+ * 无同步 ref 锁时两次点击都会进入 handleUpload，有锁时只有第一次进入。
+ * 控制组：首次 upload 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。
+ * toast 断言用 findAllByText，避免跨用例残留的 antd 通知串扰。
+ */
+describe('ApplicationListPage 上传提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次只 upload 一次；解锁后可再次上传', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(applicationsApi.upload).mockRejectedValueOnce(new Error('首次上传失败'));
+    vi.mocked(applicationsApi.upload).mockResolvedValue({} as never);
+    const modalOkBtn = (): HTMLButtonElement =>
+      Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+    try {
+      renderPage();
+      await screen.findByText(/暂无应用/);
+
+      fireEvent.click(findBtn(document.body, '上传ZIP')!);
+      const okBtn = await waitFor(() => {
+        const b = modalOkBtn();
+        expect(b).toBeTruthy();
+        return b;
+      });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={uploading} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.upload).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次上传失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setUploadModalOpen(false) 未执行 ⇒ 控制组复用同一弹窗实例
+
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.upload).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
     }
   });
 });

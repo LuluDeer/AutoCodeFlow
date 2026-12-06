@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, type ReactNode } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense, type ReactNode } from 'react';
 import { Card,
   Descriptions,
   Tag,
@@ -310,8 +310,12 @@ export default function TaskDetailPage() {
 
   const taskStatusLabels = TASK_STATUS_LABEL(t);
 
+  // FORM-IDEM：tplSaving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个
+  // 模板（重复配置）。同步 ref 入口判定 + finally 释放，覆盖 errorFields 提前 return。
+  const tplSubmitLockRef = useRef(false);
   const handleSaveAsTemplate = async () => {
-    if (!task) return;
+    if (!task || tplSubmitLockRef.current) return;
+    tplSubmitLockRef.current = true;
     try {
       const values = await tplForm.validateFields();
       setTplSaving(true);
@@ -329,9 +333,8 @@ export default function TaskDetailPage() {
         queryKey: queryKeys.taskTemplates.list,
       });
     } catch (err: unknown) {
-      // validateFields 的 reject 是带 errorFields 的校验对象，不是请求错误——
-      // 仅对真正的请求失败弹 toast，表单校验错误由 Form 自带红字呈现。
-      // P2-F7：此前校验失败直接 return，键盘/读屏用户得不到任何反馈；补一条浮层。
+      // validateFields reject 是校验对象而非请求错误：表单红字呈现，仅真请求失败弹
+      // toast；P2-F7 补浮层供键盘/读屏用户反馈（此前校验失败静默 return）。
       if (err && typeof err === 'object' && 'errorFields' in err) {
         const fields = (err as { errorFields?: { errors?: string[] }[] }).errorFields ?? [];
         const first = fields[0]?.errors?.[0];
@@ -341,6 +344,7 @@ export default function TaskDetailPage() {
       showApiError(err, t('taskDetail.saveAsTemplateFail'));
     } finally {
       setTplSaving(false);
+      tplSubmitLockRef.current = false;
     }
   };
 
