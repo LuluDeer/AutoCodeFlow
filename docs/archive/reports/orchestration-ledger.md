@@ -1951,6 +1951,16 @@
 - **验证终态**：guard 146/146；admin-web 510 files/4026 passed；烟测 exit 0。
 - 本轮未收口（进 Round 221）：claim 残余过滤；seq 哨兵；approvalItems 渲染；本地 develop 未 push。
 
+### Round 223 — 2026-12-06（SSRF bypass + 幂等空键 + 模板双击）
+
+- 输入：3 个并行 agent（IP 分类 / 幂等消费 / 表单校验）。
+  - `audit-ip-categorization`：**真实 SSRF bypass** —— 非标准 IPv4（2130706433/0x7f000001）node/admin 判 public 放行、dns.lookup→127.0.0.1 → 移植 python fail-closed（跨端 4 脚本绿、122+311+35 passed）。
+  - `audit-idempotency-consumption`：空 Idempotency-Key 静默跳过去重 → 400（13 passed 反证）。
+  - `audit-form-validate-race`：10+ 表单同款校验窗口缺陷，修 TemplateUse/Edit 2 个（18+50 passed）。
+- 集成：size 重签 task.controller functionLines、lint 修复、bundle 摘要；裁决契约地址 spec 预先失败留专门切片。
+- **验证终态**：guard 146/146；admin-web 510 files/4028 passed；跨端 SSRF 4 脚本绿；烟测 exit 0。
+- 本轮未收口（进 Round 223）：**P1 契约地址 3 条 spec 失败**；8 处表单双击；幂等 TTL 竞态；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

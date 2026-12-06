@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 203 轮 · SSRF bypass + 幂等空键 + 模板双击）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| IP 地址分类边界审计 | `audit-ip-categorization`：**本轮最高价值 —— 真实 SSRF bypass** —— 非标准 IPv4 写法（`2130706433`/`0x7f000001`/`0177.0.0.1`/`127.1`）在 node/admin 判 public 放行（实测 gitRepo 闸放行 `git@2130706433:...` 且 `dns.lookup`→127.0.0.1），python fail-closed 归 reserved → 移植 python `_is_nonstandard_ipv4` 为 node/admin `isNonStandardIpv4()` 命中即 reserved；19 边界案例三端决策对齐，跨端 4 脚本绿（三端矩阵 34 向量零豁免/姿态 92 格×3 端）、122+311+35 passed | address-category.ts/.util.ts + 2 spec |
+| 幂等键消费语义审计 | `audit-idempotency-consumption`：5 项消费语义（重放 409/键作用域/TTL/fail-open/payload mismatch）全正确；**1 真实缺陷** —— `Idempotency-Key: ` 空/纯空白头被 falsy 判定静默跳过去重（违反 service 自身"非法键不静默忽略"注释）→ 区分未带头与带空头，空头 400 `TASK_IDEMPOTENCY_KEY_INVALID`；13 passed 反证 | task.controller.ts + spec |
+| 表单校验窗口审计 | `audit-form-validate-race`：抽查 10+ 表单，仅 5 受保护（前几轮修复），**新发现 10+ 处同款缺陷**；按纪律只修 2 个最明确新增页面（TemplateUseDialog/TemplateEditModal）——submitLockRef 前移到 await 之前、try/finally 覆盖所有提前 return；18+50 passed 反证 | 2 组件 + spec |
+
+**集成（lead 亲自处理）**
+- size 重签 task.controller.ts functionLines 77→79；lint:api 一处 prettier → eslint --fix；address-category.ts 是 bundle 输入 → digest:regen 回填。
+- **裁决**：IP agent 报 `address-category.util.spec.ts` 有一条**预先存在的失败**（`::0808:0808`/`64:ff9b::0808:0808`/`2002:0808:808::` 期望 deny 实测 allow，agent 已用移除改动复跑确认与本轮无关）——这属契约/实现对齐的独立 SSRF 家族问题，**不在本轮顺手改**（避免扩大范围引入风险），留专门切片。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,028 passed / 1 skipped**；node SSRF 122 + admin 幂等 13 + 模板 18+50 passed；跨端 SSRF 4 脚本全绿；19×2 烟测 exit 0。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- **P1 待办**：address-category.util.spec 3 条契约示例地址失败（映射/兼容/NAT64 内嵌公网地址的 deny/allow 口径），需专门切片对齐契约与实现。
+- 表单残留：8 处未修同款校验窗口缺陷（EventSubscriptions/Projects/UserManagement/TaskDetail/ApplicationList×4/ApplicationDetail/SopFromVideo 等），建议批量按 submitLockRef 范式收敛。
+- 幂等残留：空键 400 后客户端需感知；Redis 双往返 TTL 竞态（Lua 原子化可根治）；per-task scope 跨用户共用（产品取舍）。
+- 本地 `develop` 领先 `origin/develop` **346 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 201 轮 · 死信清理索引 + AbortError + 渲染封顶）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
