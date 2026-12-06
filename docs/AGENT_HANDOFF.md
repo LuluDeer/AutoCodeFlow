@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 159 轮 · 剩余 3 页 page + watchdog 钳 + aria-busy）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 剩余 3 页 page 上限 | `fix-remaining-page-cap`：ArtifactsPage/UserManagementPage/ProjectsPage 的 `Number + >0` 深链 `?page=99999` 会拿 400 → 复用现成 `parsePage(10000)`（首帧 state/URL setter/请求边界三处），3 spec 各 +1 反证（72 passed，回退源码即红） | 3 页面 + 3 spec |
+| executor-python 数值边界审计 | `audit-py-numeric-bounds`：8 数值契约（TTL 30d clamp[1,30]、并发 10/[1,10000]、pull 窗口、heartbeat 30/[5,60]、退避 base/max/jitter 等）三端全一致、零改动；**报告 1 可修残留** —— node `taskMemoryWatchdogIntervalMs` 无下界钳（NaN/0⇒1ms 忙轮询），python 钳 ≥100ms | 无（lead 集成时修） |
+| a11y 交互态审计 | `audit-a11y-interactive`：9 组件抽查，**2 真实缺陷** —— DeadLetter replay 按钮、AppDeployment 批准/撤回按钮的 loading 未暴露 `aria-busy`（读屏无「忙」提示，依 LoginPage 既有口径）；加 aria-busy + 反证（45 passed，5 连跑稳定）；**lead 告警的 TS 错误由该 agent 修正**（Awaited<ReturnType> 推导） | 2 组件 + 2 spec |
+
+**集成（lead 亲自处理）**
+- python agent 残留：node config.ts 的 `taskMemoryWatchdogIntervalMs` 加 `Math.max(100, ...)` 钳（与 python MIN_INTERVAL_MS 同源）+ 6 条反证（60 passed），防 1ms 忙轮询饿死任务 IO。
+- **bundle 摘要**：executor-node/src/config.ts 是 bundle 输入 → digest:regen 回填。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,941 passed / 1 skipped**；executor-node **2,405 passed**；19×2 烟测 exit 0；size/STC/lint:web/bundle 全绿。
+- 3 agent 中 2 个修复真实缺口、1 个全面审计零改动（但报告 1 可修残留）。
+
+**没做/留给下一轮**
+- a11y 残留：Modal.confirmLoading OK 按钮（RejectDeploymentModal/RolloutModal）、executions kill、task-list Switch 仍缺 aria-busy；message toast role=alert 属共享 util 未核。
+- python 残留：max_concurrent_tasks 非法值 python fail-fast vs node 回落 10（哲学差异）；并发上界 10000 无专门 parity 测试。
+- 本地 `develop` 领先 `origin/develop` **299 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 157 轮 · 前端 page 上限 + settings 提交锁 + 索引守卫盲点）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
