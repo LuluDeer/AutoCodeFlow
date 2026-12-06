@@ -7,7 +7,7 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder）
-import { Modal } from 'antd';
+import { Modal, Form } from 'antd';
 import ProjectsPage from '../pages/ProjectsPage';
 import { projectsApi, type ProjectViewRow } from '../api/projects';
 import { usersApi } from '../api/users';
@@ -788,5 +788,68 @@ describe('ProjectsPage page 深链上限（后端 @Max(10000)）', () => {
 
     expect(pagesOfCalls()[0]).toBe(10000);
     expect(pagesOfCalls().every((p) => p <= 10000)).toBe(true);
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：`saving` 要到
+ * `validateFields().then` 里才置位 ⇒ 校验在途连点会各建一个项目（真机即
+ * 重复行 + 唯一名冲突）。挂起 validateFields 模拟同一帧双击：无同步 ref 锁时
+ * 两次点击都会进入 handleSubmit，有锁时只有第一次进入。控制组：首次 create
+ * 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。
+ * toast 用 findAllByText，规避跨用例残留的 antd 通知串扰。
+ */
+describe('ProjectsPage 新建项目提交幂等（FORM-IDEM 反证）', () => {
+  const modalOkBtn = (): HTMLButtonElement =>
+    Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次保存只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    authState.user = { id: 1, role: 'admin' };
+    vi.mocked(projectsApi.create).mockRejectedValueOnce(new Error('首次创建失败'));
+    vi.mocked(projectsApi.create).mockResolvedValue({} as never);
+    try {
+      renderPage();
+      await screen.findByText('Default');
+      fireEvent.click(screen.getByRole('button', { name: /新建项目/ }));
+      expect(await screen.findByText('新建项目', { selector: '.ant-modal-title' })).toBeTruthy();
+      fireEvent.change(screen.getByPlaceholderText('例如：数据平台组'), {
+        target: { value: '数据平台组' },
+      });
+      const okBtn = modalOkBtn();
+
+      // 两次点击都落在校验在途窗口：loading={saving} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: '数据平台组' }));
+      await waitFor(() => expect(projectsApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次创建失败')).length).toBeGreaterThan(0);
+
+      // 控制组：首次失败 ⇒ setModalOpen(false) 未执行 ⇒ 同实例再提交证明 finally 解锁
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: '数据平台组' }));
+      await waitFor(() => expect(projectsApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

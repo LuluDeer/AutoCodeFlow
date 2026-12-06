@@ -254,3 +254,63 @@ describe('ApplicationListPage 上传提交幂等（FORM-IDEM 反证）', () => {
     }
   });
 });
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：主编辑弹窗的 `saving` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各发一次 create/update（真机即
+ * 重复 application 行）。挂起 validateFields 模拟同一帧双击：无同步 ref 锁时
+ * 两次点击都会进入 handleSubmit，有锁时只有第一次进入。控制组：首次 create
+ * 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。toast 用 findAllByText。
+ */
+describe('ApplicationListPage 主表单提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「确定」只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(applicationsApi.create).mockRejectedValueOnce(new Error('首次保存失败'));
+    vi.mocked(applicationsApi.create).mockResolvedValue({} as never);
+    const modalOkBtn = (): HTMLButtonElement =>
+      Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+    try {
+      renderPage();
+      await screen.findByText(/暂无应用/);
+      fireEvent.click(findBtn(document.body, '创建应用')!);
+      const okBtn = await waitFor(() => {
+        const b = modalOkBtn();
+        expect(b).toBeTruthy();
+        return b;
+      });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={saving} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次保存失败')).length).toBeGreaterThan(0);
+
+      // 控制组：首次失败 ⇒ setModalOpen(false) 未执行 ⇒ 同实例再提交证明 finally 解锁
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

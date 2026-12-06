@@ -445,15 +445,9 @@ export default function ProjectsPage() {
     // Round13-A：项目实体/统计的详情面（见上方注释）。函数式键去掉 id 段 ⇒ 前缀。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
-    // D-24 hotfix 补充（2026-11-03）：**删除项目**也会让「当前用户在各项目的角色」
-    // 变陈旧——`project_members` 的外键是 `ON DELETE CASCADE`
-    // （apps/admin-api/src/migrations/1790000000015-CreateProjectMembers.ts:32），
-    // 项目一删，成员行随之清理 ⇒ `GET /projects/me/roles` 的结果变了。
-    // 而 `['projects','list']` **不**前缀匹配 `['projects','me','roles']`（第二段不同）
-    // ⇒ 不显式失效的话，ExecutorDetailPage 的「编辑 / 配置热更」入口可见性
-    // 会停在删除前的快照（**保守方向**：多显示入口 → 可能点了才 403）。
-    // 新建/编辑项目不动成员关系，故只需删除路径失效——但本函数被三条路径共用，
-    // 统一失效最省心且不会漏（myRoles 的 staleTime 60s，代价可忽略）。
+    // D-24（2026-11-03）：删除项目 CASCADE 清 project_members ⇒ myRoles 变陈旧；
+    // `['projects','list']` 不前缀匹配 `['projects','me','roles']`（第二段不同），
+    // 不显式失效会让 ExecutorDetailPage 编辑入口停在旧快照；三路径共用，统一失效。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.myRoles });
   }, [queryClient]);
 
@@ -479,7 +473,13 @@ export default function ProjectsPage() {
    * （isFormValidationError 分支静默），其余异常兜底 toast——与
    * UserManagementPage.handleCreateSubmit 同款，消除 unhandled rejection。
    */
+  // FORM-IDEM：saving 要到 validateFields().then 里才置位 ⇒ 校验在途连点会各建一个
+  // 项目（真机即重复行 + 唯一名冲突）。同步 ref 在入口判定（state 批处理挡不住
+  // 同帧连点），finally / 校验失败 catch 两条出口都释放；loading 语义与提示不变。
+  const submitLockRef = useRef(false);
   const handleSubmit = useCallback(() => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     projectForm
       .validateFields()
       .then(async (values) => {
@@ -506,9 +506,11 @@ export default function ProjectsPage() {
           showApiError(err, editingProject ? t('projects.updateFail') : t('projects.createFail'));
         } finally {
           setSaving(false);
+          submitLockRef.current = false;
         }
       })
       .catch((err: unknown) => {
+        submitLockRef.current = false;
         if (isFormValidationError(err)) return;
         showApiError(err, t('projects.createFail'));
       });

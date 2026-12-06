@@ -417,7 +417,13 @@ export default function ApplicationListPage() {
     });
   };
 
+  // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个应用
+  // （真机即重复行）。同步 ref 在入口判定（state 批处理挡不住同帧连点），
+  // 复用既有 finally 释放；loading 语义与错误提示不变。
+  const submitLockRef = useRef(false);
   const handleSubmit = async () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       const values = await form.validateFields();
       setSaving(true);
@@ -438,6 +444,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.saveFail'));
     } finally {
       setSaving(false);
+      submitLockRef.current = false;
     }
   };
 
