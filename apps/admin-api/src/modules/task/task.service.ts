@@ -5281,6 +5281,12 @@ export class TaskService implements OnModuleInit {
   }
 
   async getVersions(taskId: string): Promise<TaskVersion[]> {
+    // SOFTDEL-READ-GUARD: 版本列表是任务的**关联读面**——详情 findOne、
+    // exportDefinition 均已排除已软删任务，其配置快照同样不得经本端点继续
+    // 可见。findByIdRaw 的判据（status != DELETED + Repository 自动排除
+    // deletedAt 非空）与详情读面同口径；命中 0 抛 TASK_NOT_FOUND，与"任务
+    // 不存在"同形，不泄漏该任务曾存在。
+    await this.findByIdRaw(taskId);
     // O-7：版本表无上限拉取会随历史版本数线性膨胀；固定取最近 100 条
     // （已按 createdAt DESC），避免长尾任务一次性把全部版本读入内存。
     return this.versionRepo.find({
@@ -5320,6 +5326,10 @@ export class TaskService implements OnModuleInit {
     versionId1: string,
     versionId2: string,
   ): Promise<Record<string, { old: unknown; new: unknown }>> {
+    // SOFTDEL-READ-GUARD: 与 getVersions 同口径——差异读面亦不得暴露已软删
+    // 任务的快照（getVersion 只按 versionId/taskId 查版本行，本身不校验任务
+    // 可见性，且被回滚/内部调用复用，故守卫放在本读面入口而非 getVersion）。
+    await this.findByIdRaw(taskId);
     const v1 = await this.getVersion(taskId, versionId1);
     const v2 = await this.getVersion(taskId, versionId2);
 

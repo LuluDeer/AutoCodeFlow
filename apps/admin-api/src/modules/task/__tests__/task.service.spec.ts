@@ -2,7 +2,7 @@ import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DataSource, QueryFailedError, IsNull, Or, In } from "typeorm";
+import { DataSource, QueryFailedError, IsNull, Or, In, Not } from "typeorm";
 import { getQueueToken } from "@nestjs/bullmq";
 import {
   BadRequestException,
@@ -6848,7 +6848,8 @@ describe("TaskService (__tests__)", () => {
       const newSnapshot = versionRepo.create.mock.calls[0][0].snapshot;
       expect(newSnapshot.dependencies).toEqual({ "dep-b": "task-b" });
 
-      // ② compareVersions：依赖链差异可见
+      // ② compareVersions：依赖链差异可见（SOFTDEL-READ-GUARD: 先过任务可见性）
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       versionRepo.findOne
         .mockResolvedValueOnce({
           id: "v1",
@@ -6898,6 +6899,8 @@ describe("TaskService (__tests__)", () => {
         snapshot: { name: "new", timeout: 30 },
       };
       versionRepo.findOne.mockResolvedValueOnce(v1).mockResolvedValueOnce(v2);
+      // SOFTDEL-READ-GUARD: 读面先校验任务可见性
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const diff = await service.compareVersions("t1", "v1", "v2");
       expect(diff).toHaveProperty("name");
       expect(diff.name).toEqual({ old: "old", new: "new" });
@@ -6914,8 +6917,17 @@ describe("TaskService (__tests__)", () => {
         snapshot: { ...snap },
       };
       versionRepo.findOne.mockResolvedValueOnce(v1).mockResolvedValueOnce(v2);
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const diff = await service.compareVersions("t1", "v1", "v2");
       expect(Object.keys(diff)).toHaveLength(0);
+    });
+
+    it("SOFTDEL-READ-GUARD: 已软删任务的版本对比不可读（404，且版本仓储未被查询）", async () => {
+      taskRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.compareVersions("t1", "v1", "v2"),
+      ).rejects.toMatchObject({ errorCode: "TASK_NOT_FOUND" });
+      expect(versionRepo.findOne).not.toHaveBeenCalled();
     });
   });
 
@@ -7474,14 +7486,29 @@ describe("TaskService (__tests__)", () => {
         { id: "v1", taskId: "t1" },
       ];
       versionRepo.find.mockResolvedValue(versions);
+      // SOFTDEL-READ-GUARD: 读面先校验任务可见性
+      taskRepo.findOne.mockResolvedValue({ id: "t1" });
       const result = await service.getVersions("t1");
       expect(result).toEqual(versions);
+      expect(taskRepo.findOne).toHaveBeenCalledWith({
+        where: { id: "t1", status: Not(TaskStatus.DELETED) },
+      });
       expect(versionRepo.find).toHaveBeenCalledWith({
         where: { taskId: "t1" },
         order: { createdAt: "DESC" },
         // O-7: 版本历史有界拉取（最近 100 条）
         take: 100,
       });
+    });
+
+    it("SOFTDEL-READ-GUARD: 已软删任务的版本列表不可读（404，且版本仓储未被查询）", async () => {
+      // findByIdRaw 的 findOne 判据含 status != DELETED + Repository 自动排除
+      // deletedAt ⇒ 已软删行命中 0（此处以 null 模拟），必须 404。
+      taskRepo.findOne.mockResolvedValue(null);
+      await expect(service.getVersions("t1")).rejects.toMatchObject({
+        errorCode: "TASK_NOT_FOUND",
+      });
+      expect(versionRepo.find).not.toHaveBeenCalled();
     });
   });
 
