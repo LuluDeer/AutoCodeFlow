@@ -277,6 +277,14 @@ class LogStreamPusher:
         self._partial = segments.pop()
         for segment in segments:
             await self.add_line(segment[:-1] if segment.endswith('\r') else segment)
+        # 超长无换行单行：半行缓冲没有天然上限（子进程可以一直不输出 \n），
+        # 放任它增长就是每执行 OOM 的口子。到单行上限即按一行发出（add_line
+        # 会按 ADMIN_LOG_LINE_MAX_CHARS 截断并留 marker），缓冲归零；后续
+        # 内容作为新行，语义与 node log-stream-pusher.ts addOutput 一致。
+        if len(self._partial) > ADMIN_LOG_LINE_MAX_CHARS:
+            tail = self._partial
+            self._partial = ''
+            await self.add_line(tail[:-1] if tail.endswith('\r') else tail)
 
     def _schedule_flush(self) -> None:
         """Schedule a flush if not already scheduled."""

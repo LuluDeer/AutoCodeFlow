@@ -19,6 +19,12 @@ import {
   unique: true,
 })
 @Index("idx_event_outbox_dead_letters_createdAt", ["createdAt"])
+// outbox 死信 retention（OutboxDispatcher.cleanupExpiredDeadLetters）按
+// `deadLetteredAt < cutoff` 取过期行；此前表上只有 outboxId(unique)/createdAt
+// 两个索引，没有任何以 deadLetteredAt 为前导列的索引 ⇒ 每日清理对死信表
+// 全表顺序扫。createdAt 与 deadLetteredAt 是不同列（虽取值接近），不能替代。
+// 补同名单列索引与查询谓词一一对应（迁移 1790000000208）。
+@Index("idx_event_outbox_dead_letters_deadLetteredAt", ["deadLetteredAt"])
 export class EventOutboxDeadLetter {
   @PrimaryGeneratedColumn("uuid")
   id: string;

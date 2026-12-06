@@ -1,6 +1,6 @@
 # 部署指南
 
-> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-05
 
 ## 目录
 
@@ -211,7 +211,7 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `LOG_STORAGE_DRIVER` | `db` | 执行日志存储：`db` 或 `s3`（`s3` 需启用 rustfs profile 并配置 `LOG_STORAGE_*` 与 `RUSTFS_SECRET_KEY`；`LOG_STORAGE_ACCESS_KEY`/`SECRET_KEY` 留空时自动跟随 `RUSTFS_*`） |
 | `LOG_STORAGE_ENDPOINT` | `rustfs:9000` | S3 兼容端点。服务端是 RustFS（Apache-2.0）；**客户端不变**，仍是 npm `minio` 包（通用 S3 SDK）。接云 S3/OSS 时改这里 + SSL/region |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | `autoflow` / - | RustFS 凭证（`--profile rustfs`）。**secret 无默认值**，缺失则容器启动失败；`LOG_STORAGE_*` 未显式配置时按此派生 |
-| `LOG_RETENTION_DAYS` | `7` | 执行器工作目录/日志 TTL 回收天数（下限 1） |
+| `LOG_RETENTION_DAYS` | `7` | 执行器工作目录/日志 TTL 回收天数；**可配域 `[1, 30]`**，0/负数钳到 1，`>30` 钳到 30 并 warn（上限 30 与 admin 死信对账窗口同源，避免死信活得比查询窗口长）；旧表述「下限 1」漏了上限，配 31d/999d 不会真的延长保留期 |
 | `TASK_EXECUTION_RETENTION_DAYS` | `90` | **`task_executions` 执行记录保留天数**（Q7 每日 02:00 cron，仅 cron Leader 执行）。⚠️ **硬删除且不可逆**：到期行连同其执行日志与 S3 日志对象一并回收，**没有归档表**——需要留存的历史必须在到期前自行导出。缺省 90 与硬编码时期行为一致；非法/零/负数一律回落 90（绝不让配错把 cutoff 推到未来而删空表）。调小=更早丢历史，调大=占更多磁盘 |
 | `SEC_SECRETS_KEY` | - | 任务级 secrets（tasks.secrets）落库加密密钥，32 字节 hex（`openssl rand -hex 32`）或 base64。留空 = 明文存储（启动 warn 一次，零破坏升级路径）；配置后写路径全加密（AES-256-GCM，`enc:v1:` 信封格式，明文/密文行可共存——存量行首次 update 自然转密文）。**生产环境必须配置并纳入密钥备份**：密钥丢失则密文 secrets 无法解密（任务派发报错，不静默裸跑）；轮换 = 更换 key 后对任务执行一次任意 update。**它同时是 TTFV 匿名 install_id 的 HMAC 派生密钥**：留空会让授权端点 503、漏斗 listener 静默跳过，北极星启用前必须配置；换 key 使历史 install_id 失效，见 [北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md) §1.2/§5.2 |
 | `ZIP_MAX_RATIO` | `100` | SEC-05 上传面 zip bomb 防护——解压比上限（中央目录声明的 uncompressed 总量 / compressed 总量），超出拒绝上传（400） |
@@ -472,20 +472,31 @@ cp .env.example .env
 nano .env
 ```
 
-### 第 3 步：启动所有服务
+### 第 3 步：执行数据库迁移（必须先于服务启动）
 
-```bash
-docker compose up -d
-```
-
-### 第 4 步：执行数据库迁移
+> **顺序硬约束**：数据库迁移必须**先于**新版本服务代码启动/发布完成。凡「加列即写」
+> 类迁移（如 0206 `agent_sessions.reviewKey`、0207 `sops.convertKey`），新服务
+> 代码在 INSERT 时就会带上新列；若先起新服务、后跑迁移，迁移窗口内的写入会撞
+> `42703 undefined column`（列尚未创建）。列可空只解决存量行回填，**不豁免**这条
+> 顺序约束。旧服务不写新列，因此「旧服务在跑 + 迁移先行」是安全窗口；反向的
+> 「新服务在跑 + 迁移未跑」必然踩坑。`deploy.sh` 已按此顺序实现（备份 → 迁移 →
+> 启动 → 健康门，源码 `deploy.sh:1147` 明确「迁移发生在 ⑦ start 之前」），手工
+> 部署必须对齐同一顺序。该约束覆盖所有「加列即写」迁移，不逐条列出。
 
 > 容器镜像无 ts-node，必须用 `:prod` 入口（`node dist/migration-lock-cli.js`）；
 > 不带 `:prod` 的 npm script 依赖 ts-node（devDependencies），容器内必然
 > `ts-node: not found`。下同。
 
 ```bash
-docker compose exec admin-api npm run migration:run:prod
+# run --rm 在「全新部署（admin-api 尚未运行）」与「存量升级」两种场景都可用，
+# 与 deploy.sh 的迁移步骤同形；exec 仅适用于 admin-api 已在运行且用的是目标镜像。
+docker compose run --rm -T admin-api npm run migration:run:prod
+```
+
+### 第 4 步：启动所有服务
+
+```bash
+docker compose up -d
 ```
 
 ### 第 5 步：验证服务状态

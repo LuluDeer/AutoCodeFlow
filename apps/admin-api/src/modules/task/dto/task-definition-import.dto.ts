@@ -1,12 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import {
-  IsISO8601,
-  IsIn,
-  IsObject,
-  IsOptional,
-  ValidateNested,
-} from "class-validator";
+import { IsIn, IsObject, IsOptional, ValidateNested } from "class-validator";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { CreateTaskDto } from "./create-task.dto";
 import { TASK_EXPORT_SCHEMA_VERSION } from "../task-definition.util";
 
@@ -29,7 +24,7 @@ export class ImportTaskDto {
   schemaVersion!: string;
 
   @ApiPropertyOptional({ description: "源导出物的 exportedAt（仅供参考）" })
-  @IsISO8601()
+  @IsCalendarDate()
   @IsOptional()
   exportedAt?: string;
 

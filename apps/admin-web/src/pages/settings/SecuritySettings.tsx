@@ -26,6 +26,8 @@ import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import SessionsMobileList from './SessionsMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   PASSWORD_MIN_LENGTH,
   PASSWORD_RULE_DIGIT,
@@ -367,6 +369,7 @@ export function PasswordCard() {
  */
 export function SessionsCard() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   // F-15（DEEP_REVIEW 0ef3bbe）：设备图标次要色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   const qc = useQueryClient();
@@ -455,7 +458,15 @@ export function SessionsCard() {
     },
   ];
 
+  // D 组 P2-4（真栈 500）：查询失败时 `sessions` 为 undefined，`others` 会被算成 0。
+  // 「读取失败」不等于「0 个其他会话」——文案必须显示明确未知（—）且保持禁用；
+  // 只有成功拿到列表时才展示真实数量（包括真实的 0）。
+  const othersUnknown = Boolean(sessionsError);
   const others = (sessions ?? []).filter((s) => !s.current).length;
+  const revokeOthersDisabled = othersUnknown || others === 0;
+  const revokeOthersLabel = othersUnknown
+    ? t('security.session.revokeOthersAllUnknown')
+    : t('security.session.revokeOthersAll', { count: others });
 
   return (
     <Card
@@ -469,7 +480,7 @@ export function SessionsCard() {
             description={t('security.session.revokeOthersConfirmDesc')}
             okText={t('security.session.revokeOthersOk')}
             okButtonProps={{ danger: true }}
-            disabled={others === 0}
+            disabled={revokeOthersDisabled}
             onConfirm={async () => {
               try {
                 await revokeOthers();
@@ -479,8 +490,8 @@ export function SessionsCard() {
               }
             }}
           >
-            <Button size="small" danger disabled={others === 0} loading={revokingOthers}>
-              {t('security.session.revokeOthersAll', { count: others })}
+            <Button size="small" danger disabled={revokeOthersDisabled} loading={revokingOthers}>
+              {revokeOthersLabel}
             </Button>
           </Popconfirm>
         </Space>
@@ -494,17 +505,26 @@ export function SessionsCard() {
           onRetry={() => { void refetch(); }}
         />
       ) : (
-        <Table
-          loading={isLoading}
-          dataSource={sessions ?? []}
-          rowKey="id"
-          columns={cols}
-          size="small"
-          // UI 打磨：设备列改为弹性（最小 240），其余定宽合计 508 → 748，窄屏防溢出
-          scroll={{ x: 748 }}
-          pagination={false}
-          locale={{ emptyText: t('security.session.empty') }}
-        />
+        isMobile ? (
+          <SessionsMobileList
+            rows={sessions ?? []}
+            columns={cols}
+            loading={isLoading}
+            emptyText={t('security.session.empty')}
+          />
+        ) : (
+          <Table
+            loading={isLoading}
+            dataSource={sessions ?? []}
+            rowKey="id"
+            columns={cols}
+            size="small"
+            // UI 打磨：设备列改为弹性（最小 240），其余定宽合计 508 → 748，窄屏防溢出
+            scroll={{ x: 748 }}
+            pagination={false}
+            locale={{ emptyText: t('security.session.empty') }}
+          />
+        )
       )}
       <Descriptions column={1} size="small" style={{ marginTop: 12 }}>
         <Descriptions.Item label={t('security.session.noteLabel')}>

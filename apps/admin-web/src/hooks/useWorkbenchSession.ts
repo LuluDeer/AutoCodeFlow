@@ -19,6 +19,7 @@ import type { CommitResult } from '../api/workbench';
 import type { WorkbenchSessionView } from '../components/workbench/WorkbenchSessionPanel';
 import type { WorkbenchStreamStatus } from '../pages/workbench/stream';
 import { useWorkbenchLiveSession } from './workbench/useWorkbenchLiveSession';
+import { stripActorPrefix } from '../pages/workbench/format';
 import type {
   WorkbenchApprovalDecision,
   WorkbenchCreateChatInput,
@@ -248,8 +249,8 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
     steps: (raw.steps ?? []).map((s) => ({
       seq: s.seq,
       role: s.role,
-      content: s.content ?? null,
-      contentPreview: s.contentPreview ?? null,
+      content: s.content == null ? null : stripActorPrefix(s.role, s.content),
+      contentPreview: s.contentPreview == null ? null : stripActorPrefix(s.role, s.contentPreview),
       createdAt: asIso(s.createdAt),
     })),
     toolCallCount: raw.toolCallCount,

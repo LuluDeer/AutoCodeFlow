@@ -34,9 +34,12 @@ export class FunnelEventsRetentionService {
   ) {}
 
   /**
-   * 每日 03:50：`0 15 3` agent-media、`0 30 3` log、`0 35 3` s3-log、
-   * `0 40 3` agent-session、`0 45 3` ai-media、`0 55 3` outbox、
-   * `0 5 4` config_history（方案参考）、`0 15 4` webhook 均错开。
+   * 每日 03:50：与相邻清理任务大多错开——`0 15 3` agent-media、
+   * `0 30 3` log、`0 35 3` s3-log、`0 40 3` agent-session、
+   * `0 45 3` ai-media、`0 55 3` outbox、`0 5 4` config_history（方案参考）、
+   * `0 15 4` webhook。整点布局并非全部错峰：03:15（agent-media +
+   * executor_metrics_history）、03:45（ai-media + artifacts）各有 2 个不同
+   * 资源的清理并发；本任务 03:50 自身不与上述清理任务重合。
    */
   @Cron("0 50 3 * * *")
   async handleDailyCleanup(): Promise<void> {

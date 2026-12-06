@@ -6,7 +6,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Modal } from '../utils/modal';
 import {
   Descriptions,
-  Badge,
   Card,
   Table,
   Button,
@@ -27,14 +26,15 @@ import {
   Statistic,
   Alert,
   theme } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 import {
-  ArrowLeftOutlined, SyncOutlined, ReloadOutlined, GithubOutlined,
+  ArrowLeftOutlined, ReloadOutlined, GithubOutlined,
   SaveOutlined, HistoryOutlined,
   RocketOutlined, RobotOutlined, FolderOpenOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   applicationsApi,
   Application,
@@ -49,9 +49,14 @@ import AppDeploymentPage from './AppDeploymentPage';
 // R150(F1)：「下发到设备」弹窗外提（本页体量顶格，零余量）——截断告警与
 // 真空态/截断态的区分都在新文件里，页面只留调用与状态。
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
+import TasksTab from './application-detail/TasksTab';
+import DeploymentEventsMobileList from './application-detail/DeploymentEventsMobileList';
+import ReleasesMobileList from './application-detail/ReleasesMobileList';
+import VersionHistoryMobileList from './application-detail/VersionHistoryMobileList';
 import { useDeployModalData } from './application-detail/useDeployModalData';
 // R7/task-32：AI 子域提到页面级（依赖路由 id + 序号守卫），Tab 退化为渲染面。
 import { useAppHealthAnalysis, type AppHealthAnalysisResource } from './application-detail/useAppHealthAnalysis';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { resolveDeployLocator, findDeployLocatorMatch, getVersionKey, deployRowProps, deploymentRowDomId, type DeployLocatorTarget } from './application-detail/deploy-deeplink';
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import { useTranslation } from 'react-i18next';
@@ -60,7 +65,7 @@ import '../styles/resource-pages-v5.css';
 import { isFormValidationError, isNotFoundError, showApiError } from '../utils/error';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 // UX-06：触发方式 / 版本状态的展示标签唯一事实源（此前直接渲染裸枚举）。
-import { triggerLabel, releaseStatusLabel, TRIGGER_COLOR } from '../utils/trigger-label';
+import { triggerLabel, releaseStatusLabel } from '../utils/trigger-label';
 // D-P2-02b（设计审计 2026-09-22）：runtime 读面走唯一事实源 runtimeLabel
 // （与筛选下拉同源；未知值回退原始 token）。
 import { runtimeLabel } from '../utils/runtime-label';
@@ -583,104 +588,6 @@ function OverviewTab({ app }: { app: Application }) {
   );
 }
 
-// ─── Tasks Tab ─────────────────────────────────────────────────────────────────
-/**
- * R6：任务 Tab 现在是纯渲染面——数据/翻页/取消都在页面级 `useApplicationTasks`
- * （依赖路由 id 而非主实体，见文件顶部 R6 注释）。原来的 `appId` prop 收敛进
- * resource：请求的 applicationId 与「创建任务」深链用的都是路由 id，不是主实体。
- */
-function TasksTab({ resource, syncing, onSync }: { resource: TasksResource; syncing: boolean; onSync: () => void }) {
-  const nav = useNavigate();
-  const { t } = useTranslation();
-  // 网络性能审计（2026-09-18）：任务列表从「pageSize:100 全量拉取 + 客户端翻页」
-  // 改为服务端分页（pageSize:20）——100 行无虚拟化渲染开销大，且应用内任务
-  // 超过 100 时旧逻辑直接丢失第 100 条之后的条目。分页与失败态语义随
-  // useApplicationTasks 一并迁移（UX-05：失败态落 state，不退化成「暂无任务」）。
-  const { appId, tasks, total, page, loading, loadError, fetchTasks } = resource;
-  const isAdmin = useIsAdmin();
-
-  return (
-    <Card
-      variant="borderless"
-      extra={
-        <Space>
-          <Tooltip title={isAdmin ? t('appDetail.tasks.syncTooltip') : t('appDetail.tasks.syncAdminOnly')}>
-            <Button loading={syncing} icon={<SyncOutlined />} onClick={onSync} size="small" disabled={!isAdmin}>{t('appDetail.tasks.sync')}</Button>
-          </Tooltip>
-          <Button type="primary" size="small" onClick={() => nav(`/tasks/new?applicationId=${appId}`)}>{t('appDetail.tasks.create')}</Button>
-          <Button icon={<ReloadOutlined />} size="small" onClick={() => fetchTasks(page)}>{t('appDetail.refresh')}</Button>
-        </Space>
-      }
-    >
-      {loadError ? (
-        // UX-05：读取失败必须与原位「暂无任务」区分——否则用户会把失败读成
-        // 「确实没有任务」并重复创建。
-        <StateError
-          error={loadError}
-          onRetry={() => fetchTasks(page)}
-          title={t('appDetail.tasks.loadFail')}
-        />
-      ) : tasks.length === 0 && !loading ? (
-        <Empty description={t('appDetail.tasks.empty')}>
-          <Button type="primary" size="small" onClick={() => nav(`/tasks/new?applicationId=${appId}`)}>{t('appDetail.tasks.createFirst')}</Button>
-        </Empty>
-      ) : (
-        <Table<Task>
-          columns={[
-            {
-              title: t('appDetail.tasks.col.name'),
-              dataIndex: 'name',
-              // O-19：virtual 滚动要求行高恒定——长任务名换行可变高会导致虚拟列表
-              // 行错位，故 name 列单行省略（antd ellipsis 自带 title tooltip，长名
-              // 悬停可见全文）。
-              ellipsis: true,
-              // F-33（DEEP_REVIEW 0ef3bbe）：原 <a onClick> 无 href（键盘不可达/读屏不识别），
-              // 改 react-router <Link>——渲染真实 href + SPA 跳转，视觉/行为不变。
-              render: (n: string, r: Task) => <Link to={`/tasks/${r.id}`}>{n}</Link>,
-            },
-            {
-              title: t('appDetail.tasks.col.status'), dataIndex: 'status', width: 116,
-              render: (s: string) => (
-                <Badge status={s === 'active' ? 'success' : s === 'paused' ? 'warning' : 'default'}
-                  text={s === 'active' ? t('appDetail.tasks.status.running') : s === 'paused' ? t('appDetail.tasks.status.paused') : s} />
-              ),
-            },
-            {
-              title: t('appDetail.tasks.col.trigger'), key: 'trigger', width: 90,
-              render: (_: unknown, r: Task) => (
-                // UX-06：此前直接渲染裸枚举（cron / fixed_rate / manual），
-                // 而同一张表的「状态」列已走 t()——中英混排且对非英语用户
-                // 不可读。收敛到 utils/trigger-label.ts 的唯一事实源。
-                <Tag color={TRIGGER_COLOR[r.triggerType] || 'default'}>
-                  {triggerLabel(r.triggerType, t) || '—'}
-                </Tag>
-              ),
-            },
-            { title: t('appDetail.tasks.col.runtime'), dataIndex: 'runtime', width: 80, render: (v: string) => v ? <Tag color="blue">{runtimeLabel(v, t)}</Tag> : '—' },
-          ]}
-          dataSource={tasks}
-          rowKey="id" loading={loading} size="small"
-          pagination={{
-            current: page,
-            pageSize: 20,
-            total,
-            showSizeChanger: false,
-            showTotal: (n) => t('appDetail.tasks.total', { count: n }),
-            // R6：页码由 useApplicationTasks 在发请求时同步置位（setPage 已迁入 hook）
-            onChange: (p) => fetchTasks(p),
-          }}
-          // O-19：高频任务表启用 antd 内置 virtual 滚动——固定视口高度 + 固定
-          // 行高（small≈39px × 10 行 ≈ 400），仅渲染可视区行。网络性能审计
-          // （2026-09-18）：API 已从 pageSize=100 全量改为服务端分页
-          // pageSize=20（见 fetchTasks），virtual 继续兜底单页渲染。
-          virtual
-          scroll={{ y: 400 }}
-        />
-      )}
-    </Card>
-  );
-}
-
 // ─── Settings Tab ─────────────────────────────────────────────────────────────
 function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Application) => void }) {
   const [form] = Form.useForm();
@@ -696,7 +603,13 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
     });
   }, [app, form]);
 
+  // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各发一次
+  // update（真机即重复 PATCH / 版本号冲突）。同步 ref 在入口判定，finally 覆盖
+  // 校验失败提前 return 等所有出口；loading 语义与错误提示不变。
+  const settingsSubmitLockRef = useRef(false);
   const handleSave = async () => {
+    if (settingsSubmitLockRef.current) return;
+    settingsSubmitLockRef.current = true;
     try {
       const values = await form.validateFields();
       setSaving(true);
@@ -713,7 +626,10 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
       // 去重，与 client.ts 拦截器的全局 toast 连弹两条；二是把后端给出的具体
       // 拒因（如版本号冲突 409）吞成一句"保存失败"。
       showApiError(err, t('appDetail.settings.saveFail'));
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+      settingsSubmitLockRef.current = false;
+    }
   };
 
   return (
@@ -783,6 +699,7 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
   const { records, loading, loadError, fetchVersions } = resource;
   const isAdmin = useIsAdmin();
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   // ── R1 §4.2「下发到设备」弹窗状态 ───────────────────────────────────
   // R171：数据装载 + **序号守卫**抽进 useDeployModalData（便于对守卫本身写竞态测试，
@@ -872,6 +789,112 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
     }
   };
 
+  const versionColumns: ColumnsType<VersionRecord> = [
+    {
+      title: t('appDetail.col.version'), dataIndex: 'version', width: 140,
+      render: (v: string | null, r: VersionRecord) => (
+        <Space size={4}>
+          {v ? <Tag color="blue">{v}</Tag> : <Tag>{t('appDetail.unknown')}</Tag>}
+          {(r.deployCount ?? 1) > 1 && (
+            <Tooltip title={t('appDetail.deployedTimes', { count: r.deployCount })}>
+              <Tag color="default" style={{ fontSize: 11 }}>{t('appDetail.times', { count: r.deployCount })}</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
+    },
+    { title: t('appDetail.col.commit'), dataIndex: 'commit', width: 100, render: (v: string | null) => v ? <Text code>{v.slice(0, 8)}</Text> : '—' },
+    {
+      title: t('appDetail.history.col.status'), dataIndex: 'status', width: 116,
+      render: (v: string) => (
+        // UX-06：状态列此前渲染裸枚举（released / deploying / failed…）。
+        <Tag color={{ released: 'green', running: 'green', stopped: 'default', failed: 'red', deploying: 'blue' }[v] || 'default'}>
+          {releaseStatusLabel(v, t) || '—'}
+        </Tag>
+      ),
+    },
+    {
+      title: t('appDetail.col.executor'),
+      dataIndex: 'executorAddress',
+      ellipsis: true,
+      // 用户报障（中台看不出是哪个执行器）：与 ReleasesTab 同口径——解析
+      // 可读名，解析不到如实回落地址。
+      render: (v: string | null) => {
+        const name = nameOf({ executorAddress: v });
+        if (!name) return v || '—';
+        return (
+          <Tooltip title={v ?? undefined}>
+            <span>{name}</span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: t('appDetail.col.deployedAt'), dataIndex: 'deployedAt', width: 170,
+      render: (_: string | null, r: VersionRecord) => {
+        const deployedAt = r.createdAt ?? r.deployedAt;
+        return deployedAt ? formatDateTime(deployedAt) : '—';
+      },
+    },
+    {
+      title: t('appDetail.col.actions'), width: 176, align: 'center' as const,
+      // P3-6（UI 审计）：1280px 视口下列头「Actions」折行——表头单元格
+      // 禁止换行（列宽 176 足够容纳单行标题与两枚动作按钮）。
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }),
+      render: (_: unknown, record: VersionRecord) => {
+        const currentRecord =
+          records.find(r => r.version === app.version && (!app.gitCommit || !r.commit || r.commit === app.gitCommit)) ??
+          records.find(r => r.version === app.version);
+        const key = getVersionKey(record);
+        const isCurrent = currentRecord && getVersionKey(currentRecord) === key;
+        // P1-14：旧判据 `!!record.id && record.status !== 'released'` 对 legacy
+        // 行（id 恒为 null）永远 false——即使该行 failed/deploying 也能点回滚，
+        // 与后端 legacy 路径的守卫（无 deployedVersion 则 400）脱节。
+        // 对齐后端：仅已发布版本可操作；legacy 行无版本快照 id，两个新动作
+        // 均不支持（旧 rollback alias 仍可在服务端处理，UI 不再暴露）。
+        const notReleased = record.id
+          ? record.status !== 'released'
+          : !record.version || ['failed', 'deploying', 'upgrading', 'pending'].includes(record.status);
+        const hasSnapshot = !!record.id;
+        const disabled = !hasSnapshot || notReleased || !isAdmin;
+        const tooltip = !hasSnapshot
+          ? t('appDetail.history.noSnapshot')
+          : notReleased
+            ? t('appDetail.history.actionReleasedOnly')
+            : !isAdmin
+              ? t('appDetail.history.actionAdminOnly')
+              : undefined;
+        if (isCurrent) return <Tag color="green">{t('appDetail.history.currentVersion')}</Tag>;
+        // R1 §4.2：安全动作（设为当前版本，默认色）+ 危险动作（下发到设备，
+        // danger 色）分立，恢复记录面不再隐式重启全部实例。
+        return (
+          <Space size={4}>
+            <Tooltip title={tooltip}>
+              <Button
+                size="small"
+                disabled={disabled}
+                loading={settingKey === key}
+                onClick={() => hasSnapshot && handleSetCurrent(key, record)}
+              >
+                {t('appDetail.history.setCurrent')}
+              </Button>
+            </Tooltip>
+            <Tooltip title={tooltip}>
+              <Button
+                size="small"
+                danger
+                disabled={disabled}
+                onClick={() => hasSnapshot && openDeployModal(record)}
+              >
+                {t('appDetail.history.deploy')}
+              </Button>
+            </Tooltip>
+          </Space>
+        );
+      },
+    },
+  ];
+
   return (
     <Card variant="borderless" extra={<Button icon={<ReloadOutlined />} size="small" onClick={fetchVersions}>{t('appDetail.refresh')}</Button>}>
       {loadError ? (
@@ -881,114 +904,17 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
           onRetry={fetchVersions}
           title={t('appDetail.history.loadFail')}
         />
+      ) : isMobile ? (
+        <VersionHistoryMobileList
+          records={records}
+          columns={versionColumns}
+          loading={loading}
+          emptyText={t('appDetail.history.empty')}
+        />
       ) : (
       <Table<VersionRecord>
         rowKey={(record) => getVersionKey(record)}
-        columns={[
-          {
-            title: t('appDetail.col.version'), dataIndex: 'version', width: 140,
-            render: (v: string | null, r: VersionRecord) => (
-              <Space size={4}>
-                {v ? <Tag color="blue">{v}</Tag> : <Tag>{t('appDetail.unknown')}</Tag>}
-                {(r.deployCount ?? 1) > 1 && (
-                  <Tooltip title={t('appDetail.deployedTimes', { count: r.deployCount })}>
-                    <Tag color="default" style={{ fontSize: 11 }}>{t('appDetail.times', { count: r.deployCount })}</Tag>
-                  </Tooltip>
-                )}
-              </Space>
-            ),
-          },
-          { title: t('appDetail.col.commit'), dataIndex: 'commit', width: 100, render: (v: string | null) => v ? <Text code>{v.slice(0, 8)}</Text> : '—' },
-          {
-            title: t('appDetail.history.col.status'), dataIndex: 'status', width: 116,
-            render: (v: string) => (
-              // UX-06：状态列此前渲染裸枚举（released / deploying / failed…）。
-              <Tag color={{ released: 'green', running: 'green', stopped: 'default', failed: 'red', deploying: 'blue' }[v] || 'default'}>
-                {releaseStatusLabel(v, t) || '—'}
-              </Tag>
-            ),
-          },
-          {
-            title: t('appDetail.col.executor'),
-            dataIndex: 'executorAddress',
-            ellipsis: true,
-            // 用户报障（中台看不出是哪个执行器）：与 ReleasesTab 同口径——解析
-            // 可读名，解析不到如实回落地址。
-            render: (v: string | null) => {
-              const name = nameOf({ executorAddress: v });
-              if (!name) return v || '—';
-              return (
-                <Tooltip title={v ?? undefined}>
-                  <span>{name}</span>
-                </Tooltip>
-              );
-            },
-          },
-          {
-            title: t('appDetail.col.deployedAt'), dataIndex: 'deployedAt', width: 170,
-            render: (_: string | null, r: VersionRecord) => {
-              const deployedAt = r.createdAt ?? r.deployedAt;
-              return deployedAt ? formatDateTime(deployedAt) : '—';
-            },
-          },
-          {
-            title: t('appDetail.col.actions'), width: 176, align: 'center' as const,
-            // P3-6（UI 审计）：1280px 视口下列头「Actions」折行——表头单元格
-            // 禁止换行（列宽 176 足够容纳单行标题与两枚动作按钮）。
-            onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }),
-            render: (_: unknown, record: VersionRecord) => {
-              const currentRecord =
-                records.find(r => r.version === app.version && (!app.gitCommit || !r.commit || r.commit === app.gitCommit)) ??
-                records.find(r => r.version === app.version);
-              const key = getVersionKey(record);
-              const isCurrent = currentRecord && getVersionKey(currentRecord) === key;
-              // P1-14：旧判据 `!!record.id && record.status !== 'released'` 对 legacy
-              // 行（id 恒为 null）永远 false——即使该行 failed/deploying 也能点回滚，
-              // 与后端 legacy 路径的守卫（无 deployedVersion 则 400）脱节。
-              // 对齐后端：仅已发布版本可操作；legacy 行无版本快照 id，两个新动作
-              // 均不支持（旧 rollback alias 仍可在服务端处理，UI 不再暴露）。
-              const notReleased = record.id
-                ? record.status !== 'released'
-                : !record.version || ['failed', 'deploying', 'upgrading', 'pending'].includes(record.status);
-              const hasSnapshot = !!record.id;
-              const disabled = !hasSnapshot || notReleased || !isAdmin;
-              const tooltip = !hasSnapshot
-                ? t('appDetail.history.noSnapshot')
-                : notReleased
-                  ? t('appDetail.history.actionReleasedOnly')
-                  : !isAdmin
-                    ? t('appDetail.history.actionAdminOnly')
-                    : undefined;
-              if (isCurrent) return <Tag color="green">{t('appDetail.history.currentVersion')}</Tag>;
-              // R1 §4.2：安全动作（设为当前版本，默认色）+ 危险动作（下发到设备，
-              // danger 色）分立，恢复记录面不再隐式重启全部实例。
-              return (
-                <Space size={4}>
-                  <Tooltip title={tooltip}>
-                    <Button
-                      size="small"
-                      disabled={disabled}
-                      loading={settingKey === key}
-                      onClick={() => hasSnapshot && handleSetCurrent(key, record)}
-                    >
-                      {t('appDetail.history.setCurrent')}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title={tooltip}>
-                    <Button
-                      size="small"
-                      danger
-                      disabled={disabled}
-                      onClick={() => hasSnapshot && openDeployModal(record)}
-                    >
-                      {t('appDetail.history.deploy')}
-                    </Button>
-                  </Tooltip>
-                </Space>
-              );
-            },
-          },
-        ]}
+        columns={versionColumns}
         dataSource={records}
         loading={loading} size="small"
         // UI 打磨：固定列合计 590 + 双动作列 176 + executor 弹性列最小宽，补 scroll.x 防窄屏挤压
@@ -1088,6 +1014,7 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
     events, total, page, loading, error,
     eventTypeFilter, timeRange, setEventTypeFilter, setTimeRange, fetchEvents,
   } = resource;
+  const isMobile = useIsMobile();
 
   if (error) {
     // 事件流加载失败不拖垮版本表：区块内降级 StateError（重试 + 复制）。
@@ -1104,7 +1031,7 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
     );
   }
 
-  const eventColumns = [
+  const eventColumns: ColumnsType<AppDeploymentEventRow> = [
     {
       title: t('appDetail.events.col.time'),
       dataIndex: 'createdAt',
@@ -1243,23 +1170,35 @@ function DeploymentEventsTable({ resource }: { resource: DeploymentEventsResourc
       )}
       data-testid="events-card"
     >
-      <Table<AppDeploymentEventRow>
-        rowKey={(e) => e.id}
-        columns={eventColumns}
-        dataSource={events}
-        loading={loading}
-        size="small"
-        scroll={{ x: 920 }}
-        data-testid="deployment-events-table"
-        pagination={{
-          current: page,
-          pageSize: 20,
-          total,
-          showTotal: (n) => t('appDetail.count', { count: n }),
-          onChange: (p) => fetchEvents(p, eventTypeFilter, timeRange),
-        }}
-        locale={{ emptyText: t('appDetail.events.empty') }}
-      />
+      {isMobile ? (
+        <DeploymentEventsMobileList
+          rows={events}
+          columns={eventColumns}
+          loading={loading}
+          page={page}
+          total={total}
+          onPageChange={(p) => void fetchEvents(p, eventTypeFilter, timeRange)}
+          emptyText={t('appDetail.events.empty')}
+        />
+      ) : (
+        <Table<AppDeploymentEventRow>
+          rowKey={(e) => e.id}
+          columns={eventColumns}
+          dataSource={events}
+          loading={loading}
+          size="small"
+          scroll={{ x: 920 }}
+          data-testid="deployment-events-table"
+          pagination={{
+            current: page,
+            pageSize: 20,
+            total,
+            showTotal: (n) => t('appDetail.count', { count: n }),
+            onChange: (p) => fetchEvents(p, eventTypeFilter, timeRange),
+          }}
+          locale={{ emptyText: t('appDetail.events.empty') }}
+        />
+      )}
     </Card>
   );
 }
@@ -1286,10 +1225,11 @@ function ReleasesTab({ resource, eventsResource, locator }: {
   const {
     rows, total, page, loading, error, truncated, retainedButTruncated, fetchReleases,
   } = resource;
+  const isMobile = useIsMobile();
 
   const hitKey = findDeployLocatorMatch(rows, locator);
   useEffect(() => { if (!loading && hitKey) scrollToSectionWhenReady(deploymentRowDomId(hitKey)); }, [loading, hitKey]);
-  const columns = [
+  const columns: ColumnsType<AppReleaseRow> = [
     {
       title: t('appDetail.col.version'), dataIndex: 'version', width: 150,
       render: (v: string | null, r: AppReleaseRow) => (
@@ -1474,6 +1414,19 @@ function ReleasesTab({ resource, eventsResource, locator }: {
         />
       )}
       <Card variant="borderless" extra={<Button icon={<ReloadOutlined />} size="small" onClick={() => fetchReleases(page)}>{t('appDetail.refresh')}</Button>}>
+        {isMobile ? (
+          <ReleasesMobileList
+            rows={rows}
+            columns={columns}
+            loading={loading}
+            page={page}
+            total={total}
+            onPageChange={(p) => void fetchReleases(p)}
+            hitKey={hitKey}
+            highlightBg={token.colorWarningBg}
+            emptyText={t('appDetail.releases.empty')}
+          />
+        ) : (
         <Table<AppReleaseRow>
         rowKey={(r) => r.id ?? r.latestDeploymentId ?? `${r.version ?? 'unknown'}-${r.createdAt ?? 'none'}`}
         onRow={(r) => deployRowProps(r, hitKey, token.colorWarningBg)}
@@ -1487,6 +1440,7 @@ function ReleasesTab({ resource, eventsResource, locator }: {
         pagination={{ current: page, pageSize: 20, total, showTotal: (n) => t('appDetail.count', { count: n }), onChange: (p) => fetchReleases(p) }}
         locale={{ emptyText: t('appDetail.releases.empty') }}
         />
+        )}
       </Card>
       {/* R4（§4.1A）：事件流区块（不可变动作追溯）——锚点 id 供截断告警条跳转 */}
       <div id="app-deployment-events">
@@ -1667,7 +1621,7 @@ export default function ApplicationDetailPage() {
       </div>
 
       <Tabs
-        className="cx-res-tabs"
+        className="cx-res-tabs cx-res-tabs--scroll-hint"
         activeKey={activeTab}
         onChange={(key) => setActiveTab(key)}
         destroyOnHidden={false}

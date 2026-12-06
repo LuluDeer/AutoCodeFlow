@@ -49,7 +49,7 @@
 | `FK_task_executions_taskId` | `task_executions.taskId` → `tasks.id` | **ON DELETE CASCADE** | 迁移 `1717473142679-TaskExecutionForeignKey.ts`（同迁移把 taskId 从 varchar 改 uuid） |
 | `tasks.projectId` | → `projects.id` | ON DELETE SET NULL | 迁移 `1790000000008-AddTaskProjectId.ts`（AUTH-01） |
 
-> ⚠️ `task-executions` 实体装饰器写 `onDelete: "SET NULL"`，与迁移 CASCADE 不一致；`synchronize` 恒关闭，DB 实际行为以迁移为准（任务物理删除 → 执行记录级联删除）。
+> ✅ 2026-12-06 三方核对：`task-executions` 实体装饰器已是 `onDelete: "CASCADE"`，与迁移 `1717473142679` 的 CASCADE、真库 `confdeltype='c'` 一致（此前「实体写 SET NULL」的漂移已由 PK-10 修正）；`synchronize` 恒关闭，DB 实际行为以迁移为准（任务物理删除 → 执行记录级联删除；现行删除路径是软删）。
 
 ## 关键索引（按读取路径）
 

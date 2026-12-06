@@ -148,6 +148,20 @@ function parseSinceParam(raw?: string): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
+/**
+ * R-RL-01（响应 DTO 投影）：`reviewKey` 是 sop_review 会话的**服务端去重键**
+ * （`AgentSession` 实体头注明确「本列不进 DTO/前端，纯服务端去重基础设施」，
+ * `AgentSessionDto` 亦未声明该列）。列表/详情此前直接回传 TypeORM 实体，而全局
+ * ClassSerializerInterceptor 只裁 `@Exclude()` 字段——`reviewKey` 无该装饰器 ⇒
+ * 去重键随会话行明文出网。这里只剥这一列，其余字段逐字保留，既有响应形状不变。
+ */
+function toSessionReadView(
+  session: AgentSession,
+): Omit<AgentSession, "reviewKey"> {
+  const { reviewKey: _reviewKey, ...view } = session;
+  return view;
+}
+
 export class CreateAgentSessionDto {
   @ApiProperty({ enum: AGENT_SESSION_KINDS as unknown as string[] })
   @IsString()
@@ -419,7 +433,7 @@ export class AgentController {
       since: parseSinceParam(since),
       viewer: user ?? null,
     });
-    return result;
+    return { ...result, items: result.items.map(toSessionReadView) };
   }
 
   /**
@@ -551,7 +565,12 @@ export class AgentController {
       this.sessions.listToolCalls(id),
       this.sessions.findChildren(id),
     ]);
-    return { session, steps, toolCalls, children };
+    return {
+      session: toSessionReadView(session),
+      steps,
+      toolCalls,
+      children: children.map(toSessionReadView),
+    };
   }
 
   /**

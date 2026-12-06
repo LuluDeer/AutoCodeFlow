@@ -173,7 +173,11 @@ export async function installNodeDependencies(ctx: DependencyInstallContext): Pr
     fs.mkdirSync(nodeModulesDir, { recursive: true });
     const pkgJson = path.join(nodeModulesDir, 'package.json');
     if (!fs.existsSync(pkgJson)) {
-      fs.writeFileSync(pkgJson, JSON.stringify({ name: `task-${ctx.taskId}`, version: '1.0.0' }));
+      // P2-C 同类落点：预置的 package.json 若是软链，writeFileSync 会写穿
+      // 到 .node_modules 外；wx 语义保证「不存在才创建、绝不跟随软链」。
+      fs.writeFileSync(pkgJson, JSON.stringify({ name: `task-${ctx.taskId}`, version: '1.0.0' }), {
+        flag: 'wx',
+      });
     }
     // S16: names were validated synchronously at /execute; re-check here in
     // case requirements arrived only via manifest.yaml.

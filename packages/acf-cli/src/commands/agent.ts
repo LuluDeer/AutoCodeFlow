@@ -3,6 +3,7 @@ import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get } from '../client.js';
+import { pageOption } from '../args.js';
 import { emitError, statusColor } from '../ui.js';
 
 // Field names aligned with the AgentSession entity
@@ -24,11 +25,11 @@ export function agentCommand(): Command {
     .description('List agent sessions (newest first; waiting_input = paused on a human decision)')
     .option('--kind <kind>', 'Filter by kind (ops_watch | incident | sop_authoring)')
     .option('--status <status>', 'Filter by status (pending | running | waiting_input | succeeded | failed | aborted)')
-    .option('-p, --page <n>', 'Page number', '1')
-    .option('-n, --page-size <n>', 'Page size (max 100)', '20')
+    .option('-p, --page <n>', 'Page number', pageOption('--page'), 1)
+    .option('-n, --page-size <n>', 'Page size (max 100)', pageOption('--page-size'), 20)
     // --json 补面（本轮 UX 统一）：对齐 audit list 的信封直出口径
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
-    .action(async (opts: { kind?: string; status?: string; page?: string; pageSize?: string; json?: boolean }) => {
+    .action(async (opts: { kind?: string; status?: string; page: number; pageSize: number; json?: boolean }) => {
       const spinner = ora('Fetching agent sessions…').start();
       try {
         const data = await get<{ items?: AgentSession[]; data?: AgentSession[]; total?: number }>(

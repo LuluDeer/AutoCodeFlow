@@ -1,6 +1,6 @@
 # autocodeflow-db
 
-> **版本与发布状态**：`0.3.2`（独立版本线，**暂未发布至公共 PyPI**，待评估接入发布矩阵；详见 `scripts/version-lines.json`）。
+> **版本与发布状态**：`0.3.3`（独立版本线，**暂未发布至公共 PyPI**，待评估接入发布矩阵；详见 `scripts/version-lines.json`）。
 
 AutoCodeFlow 任务脚本的数据库连接辅助库：基于 SQLAlchemy 2.0 + psycopg2 的
 PostgreSQL 会话管理，为短生命周期任务进程做了连接池收敛。

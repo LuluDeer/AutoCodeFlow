@@ -99,9 +99,16 @@ export function scanEntityIndexesFromFiles(files, srcDir, read = utf8) {
       const unique = /unique\s*:\s*true/.test(
         stmtTail.slice(0, stmtTail.indexOf(")") + 1 || undefined),
       );
-      // 归属：此前最近的 @Entity（无显式表名的 @Entity() 用 null 占位，
-      // 该实体无法比对，跳过）
-      const owner = [...entities].reverse().find((e) => e.at < im.index);
+      // 归属：@Index 与 @Entity 同属一个**类装饰器栈**，两者书写顺序在 TS 里
+      // 等价——@Index 可以写在 @Entity 之前（本仓 audit-log.entity.ts ×2、
+      // refresh-token.entity.ts ×2 共 4 条先例）。旧实现只找"此前最近的
+      // @Entity"，这些声明被赋 table=null，继而被 check() 的
+      // `if (!decl.table) continue` 静默跳过 ⇒ DDL 里不存在的死声明假绿。
+      // 改为取**距离最近的 @Entity**（前后皆可）；实体文件均为单类，
+      // 不存在跨类误配。无显式表名的 @Entity() 仍以 null 占位（无法比对）。
+      const owner = [...entities].sort(
+        (a, b) => Math.abs(a.at - im.index) - Math.abs(b.at - im.index),
+      )[0];
       out.push({
         indexName: name,
         table: owner ? owner.table : null,
@@ -459,6 +466,28 @@ export function selftest() {
     {
       code: 1,
       contains: ["idx_fx_ghost", "在迁移 DDL 中不存在", "synchronize=false 下这是死声明"],
+      absent: ["✔ 无漂移"],
+    },
+  );
+
+  // ⑪ @Index 写在 @Entity **之前**（合法的装饰器堆叠顺序）也必须归属该实体并
+  //    参与比对。旧实现只认"此前最近的 @Entity" ⇒ table=null 被静默跳过，
+  //    一条 DDL 里根本不存在的死声明会**假绿**（本仓 audit-log / refresh-token
+  //    共 4 条正是这种写法）。反证：修复前本用例绿（漏检），修复后必须红。
+  subprocess(
+    "⑪ @Index 在 @Entity 之前也必须比对（否则死声明静默漏检）→ 红",
+    driftTree({
+      entity:
+        `import { Entity, Index } from "typeorm";\n\n` +
+        `@Index("idx_fx_before_entity", ["c"])\n` +
+        `@Entity("fx_table")\n` +
+        `@Index("idx_fx_plain", ["a", "b"])\n` +
+        `@Index("uq_fx_unique", ["a"], { unique: true })\n` +
+        `export class Fx {}\n`,
+    }),
+    {
+      code: 1,
+      contains: ["idx_fx_before_entity", "在迁移 DDL 中不存在"],
       absent: ["✔ 无漂移"],
     },
   );

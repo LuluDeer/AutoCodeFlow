@@ -26,6 +26,7 @@
  * `remove` 同型（`try/catch + showApiError`），由 ② 代表。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Form } from 'antd';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import AiProvidersSettings from '../pages/settings/AiProvidersSettings';
 import { aiApi } from '../api/ai';
@@ -43,7 +44,12 @@ vi.mock('../api/ai', () => ({
 
 // 错误上报与成功提示都桩掉：本文件只关心「状态机是否走对分支」，
 // 不关心 toast 长什么样（那是 message 组件自己的测试）。
-vi.mock('../utils/error', () => ({ showApiError: vi.fn() }));
+vi.mock('../utils/error', () => ({
+  showApiError: vi.fn(),
+  // save() 的校验失败分支也要能跑（本文件的 mock 必须保留同模块全部导出）
+  isFormValidationError: (err: unknown) =>
+    !!err && typeof err === 'object' && 'errorFields' in err,
+}));
 vi.mock('../utils/toast', () => ({
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
@@ -176,5 +182,60 @@ describe('AiProvidersSettings 写操作分支', () => {
     // 关键断言：弹窗仍在（setEditing(null) 只在成功分支），表单内容没被清掉
     expect(document.querySelector('.ant-modal')).toBeTruthy();
     expect(message.success).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * FORM-IDEM-02 反证：`confirmLoading={saving}` 只在 `await validateFields()`
+ * 之后才置位。把校验故意挂起，模拟「校验在途时快速双击 OK」——无 ref 锁时
+ * 两次点击会各自进入 save() ⇒ 两次 saveProvider；有锁时只有一次。
+ * 末尾再放行一次校验，证明锁在 finally 释放、不是永久拒绝服务。
+ */
+describe('AiProvidersSettings 保存提交幂等', () => {
+  const saveOkButton = () =>
+    Array.from(document.querySelectorAll('.ant-modal-footer .ant-btn')).pop() as HTMLElement;
+
+  it('校验在途连点两次 OK 只发一次 saveProvider；解锁后可再次保存', async () => {
+    const originalUseForm = Form.useForm;
+    const pendingValidations: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof originalUseForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pendingValidations.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    mockedAi.saveProvider.mockResolvedValue(viewOf([provider('p-1', '主端点')]) as never);
+
+    try {
+      await renderLoaded();
+      fireEvent.click(screen.getAllByRole('button', { name: /编辑/ })[0]);
+      await waitFor(() => expect(document.querySelector('.ant-modal')).toBeTruthy());
+
+      // 两次点击都落在校验在途窗口：按钮此刻尚无 loading。
+      const ok = saveOkButton();
+      fireEvent.click(ok);
+      fireEvent.click(ok);
+      expect(pendingValidations).toHaveLength(1); // 第二次点击必须被 ref 锁挡掉
+
+      // 放行所有在途校验 ⇒ 实际发出的 saveProvider 次数就是进入 save() 的次数。
+      for (const resolve of pendingValidations.splice(0)) resolve({});
+      await waitFor(() => expect(mockedAi.saveProvider).toHaveBeenCalledTimes(1));
+
+      // 控制组：新挂载一份（不依赖弹窗关闭动画），锁已释放 ⇒ 仍能保存。
+      cleanup();
+      await renderLoaded();
+      fireEvent.click(screen.getAllByRole('button', { name: /编辑/ })[0]);
+      await waitFor(() => expect(document.querySelector('.ant-modal')).toBeTruthy());
+      fireEvent.click(saveOkButton());
+      expect(pendingValidations).toHaveLength(1);
+      pendingValidations.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(mockedAi.saveProvider).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

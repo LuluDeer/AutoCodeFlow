@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 
@@ -86,6 +87,81 @@ async def test_config_pull_unwraps_envelope_before_reload(monkeypatch):
     await config_pull._fetch_and_apply('v-new')
     assert client.post.call_args.kwargs['json'] == cfg
     assert config_pull._applied_config_version == 'v-new'
+
+
+@pytest.mark.asyncio
+async def test_config_pull_reports_persisted_instance_id(monkeypatch):
+    """configVersion 拉取必须像 pull/heartbeat 一样回传本地持久化的行 id。
+
+    反证：同址多行 + 指纹采集失败时，admin 的 authenticateMachineRequest 只认
+    自报 executorId 做候选行提示（还须该行 per-executor 令牌校验通过）。缺了
+    它 GET /executors/config 会落回歧义 → 404 → python 执行器永远停在旧
+    configVersion，而同形态的 node 执行器（pull.ts::maybePullConfig 已回传该
+    字段）却能收敛到新版本 —— 正是跨实例「版本分裂」。
+
+    raising=False 让本测试在修复前也能跑到 URL 断言并给出明确红：缺字段时
+    'executorId=' 不在 URL 里。
+    """
+    iid = 'abcdef01-2345-6789-abcd-ef0123456789'
+    monkeypatch.setattr(config_pull, 'get_executor_instance_id', lambda: iid, raising=False)
+
+    resp = MagicMock()
+    resp.json.return_value = {'configVersion': 'v-row-id'}
+    resp.raise_for_status = MagicMock()
+    local = MagicMock()
+    local.status_code = 200
+    local.json.return_value = {'updated_fields': []}
+    client = MagicMock()
+    client.post = AsyncMock(return_value=local)
+
+    async def fake_self_heal(_client, _method, url, **_kw):
+        urls.append(url)
+        return resp
+
+    async def fake_token():
+        return 'tok'
+
+    urls = []
+    monkeypatch.setattr(config_pull, 'request_with_self_heal', fake_self_heal)
+    monkeypatch.setattr(config_pull, 'get_current_token', fake_token)
+    monkeypatch.setattr(config_pull, '_unwrap_envelope', auth._unwrap_envelope)
+    monkeypatch.setattr('scheduler.get_http_client', lambda: client, raising=False)
+
+    await config_pull._fetch_and_apply('v-row-id')
+    assert len(urls) == 1
+    assert 'executorId=' + quote(iid) in urls[0]
+    assert config_pull._applied_config_version == 'v-row-id'
+
+
+@pytest.mark.asyncio
+async def test_config_pull_omits_instance_id_when_absent(monkeypatch):
+    """本地还没有持久化行 id（旧中台未下发）时键省略，行为与引入前逐字节一致。"""
+    monkeypatch.setattr(config_pull, 'get_executor_instance_id', lambda: None, raising=False)
+
+    resp = MagicMock()
+    resp.json.return_value = {}
+    resp.raise_for_status = MagicMock()
+    local = MagicMock()
+    local.status_code = 200
+    local.json.return_value = {'updated_fields': []}
+    client = MagicMock()
+    client.post = AsyncMock(return_value=local)
+    urls = []
+
+    async def fake_self_heal(_client, _method, url, **_kw):
+        urls.append(url)
+        return resp
+
+    async def fake_token():
+        return 'tok'
+
+    monkeypatch.setattr(config_pull, 'request_with_self_heal', fake_self_heal)
+    monkeypatch.setattr(config_pull, 'get_current_token', fake_token)
+    monkeypatch.setattr(config_pull, '_unwrap_envelope', auth._unwrap_envelope)
+    monkeypatch.setattr('scheduler.get_http_client', lambda: client, raising=False)
+
+    await config_pull._fetch_and_apply('v-no-id')
+    assert 'executorId' not in urls[0]
 
 
 # ---------------------------------------------------------------------------

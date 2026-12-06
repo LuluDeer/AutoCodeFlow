@@ -24,6 +24,7 @@ import {
   WORKBENCH_CHANNELS,
   type WorkbenchLog,
 } from './workbench-window';
+import { normalizeAssignmentId } from './ipc-input-guards';
 import type { WorkbenchPickedFile } from './workbench-window-helpers';
 import type { AgentLiveEvent } from './agent/agent-events';
 
@@ -69,10 +70,12 @@ export function registerWorkbenchIpcHandlers(deps: WorkbenchIpcDeps): void {
       throw new Error('workbench:cancelAgentAssignment: sender not allowed');
     }
     const cancel = requireDeps(deps.cancelAgentAssignment, 'workbench:cancelAgentAssignment');
-    if (assignmentId !== undefined && (typeof assignmentId !== 'string' || assignmentId.length === 0)) {
-      throw new Error('workbench:cancelAgentAssignment: invalid assignmentId');
+    // P3：assignmentId 走统一 asString 口径（非字符串/空串/超 256 拒绝，不截断）。
+    const assignment = normalizeAssignmentId(assignmentId);
+    if (!assignment.ok) {
+      throw new Error(`workbench:cancelAgentAssignment: ${assignment.error}`);
     }
-    return { ok: cancel(assignmentId as string | undefined) };
+    return { ok: cancel(assignment.value) };
   });
 
   workbenchIpc.handle(WORKBENCH_CHANNELS.pickLocalFiles, async (event) => {

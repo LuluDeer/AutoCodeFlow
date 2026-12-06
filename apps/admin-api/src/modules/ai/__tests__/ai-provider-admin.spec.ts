@@ -10,9 +10,12 @@
  *  · 没配 `SEC_SECRETS_KEY` 却写不进明文（= 降级面被改坏，存量部署升级即坏）。
  */
 import { Test, type TestingModule } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
 import { AiService } from "../ai.service";
 import { SystemConfigService } from "../../config/config.service";
+import { SystemConfig } from "../../config/entities/system-config.entity";
+import { ConfigHistory } from "../../config/entities/config-history.entity";
 
 jest.mock("axios");
 
@@ -38,6 +41,19 @@ async function harness(
   const systemConfig = {
     findOne: jest.fn(async (key: string) =>
       store.has(key) ? { key, value: store.get(key) } : null,
+    ),
+    // 单线程语义：立即执行回调，读面走同一份内存 store（锁的真实跨实例语义
+    // 在 config.service 侧验证）。
+    withAdvisoryLock: jest.fn(
+      async (
+        _key: string,
+        fn: (
+          read: (k: string) => Promise<{ key: string; value?: string } | null>,
+        ) => Promise<void>,
+      ) =>
+        fn(async (k: string) =>
+          store.has(k) ? { key: k, value: store.get(k) } : null,
+        ),
     ),
     upsert: jest.fn(async (dto: Record<string, unknown>) => {
       upserts.push(dto);
@@ -154,6 +170,129 @@ describe("saveProvider", () => {
     const same = registry.filter((e: { id: string }) => e.id === "qwen-vl");
     expect(same).toHaveLength(1);
     expect(same[0].model).toBe("qwen-vl-plus");
+  });
+});
+
+/**
+ * 并发反证（audit-tx-isolation 残留）：`saveProvider` / `deleteProvider` 对
+ * `ai.providers` 是跨请求 read-modify-write。修复前无锁 ⇒ 两笔保存都从同一
+ * 旧快照出发，后写整份覆盖先写（丢一条 provider）。
+ *
+ * 这里用 mock 精确制造危险交错：
+ *  ① 第一笔进入锁后，卡在第一次读（`ai.providers`）上；
+ *  ② 第二笔发起，必须**在锁外等待**（回调不得启动）；
+ *  ③ 放行第一笔读 ⇒ 它写完注册表；
+ *  ④ 第二笔拿到锁后从持锁 master 连接读到第一笔的结果 ⇒ 两笔都落库。
+ *
+ * 若锁被拿掉，第 ② 步第二笔会同时读旧快照，第 ④ 步写出的 JSON 只有第二笔
+ * —— 断言会失败。单线程行为由上面的既有用例覆盖（harness 里锁立即执行）。
+ */
+describe("provider 注册表并发写（advisory lock 反证）", () => {
+  it("两笔交错 saveProvider 都成功，最终注册表包含两者", async () => {
+    const store = new Map<string, string>();
+    let releaseFirstRead!: () => void;
+    const firstReadGate = new Promise<void>((resolve) => {
+      releaseFirstRead = resolve;
+    });
+
+    let lockDepth = 0;
+    let overlapViolation = false;
+    const lockReads: string[] = [];
+    let firstReadGated = false;
+    let firstCallbackStarted!: () => void;
+    const firstCallbackGate = new Promise<void>((resolve) => {
+      firstCallbackStarted = resolve;
+    });
+    let callbackStartedCount = 0;
+    // 真 advisory lock 的替身：锁住的是「回调执行权」，后到者在锁外排队，
+    // 前一个回调 return（或 throw）后才启动自己的回调。
+    let lockChain: Promise<unknown> = Promise.resolve();
+    const withAdvisoryLock = jest.fn(
+      async (
+        _key: string,
+        fn: (
+          read: (k: string) => Promise<{ key: string; value?: string } | null>,
+        ) => Promise<void>,
+      ): Promise<void> => {
+        const previous = lockChain;
+        let release!: () => void;
+        lockChain = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await previous;
+        if (lockDepth > 0) overlapViolation = true;
+        lockDepth += 1;
+        callbackStartedCount += 1;
+        if (callbackStartedCount === 1) firstCallbackStarted();
+        const read = async (k: string) => {
+          lockReads.push(k);
+          if (k === "ai.providers" && !firstReadGated) {
+            firstReadGated = true;
+            await firstReadGate;
+          }
+          return store.has(k) ? { key: k, value: store.get(k) } : null;
+        };
+        try {
+          return await fn(read);
+        } finally {
+          lockDepth -= 1;
+          release();
+        }
+      },
+    );
+
+    const systemConfig = {
+      findOne: jest.fn(async (key: string) =>
+        store.has(key) ? { key, value: store.get(key) } : null,
+      ),
+      withAdvisoryLock,
+      upsert: jest.fn(async (dto: { key: string; value?: string }) => {
+        store.set(dto.key, String(dto.value ?? ""));
+        return dto;
+      }),
+      remove: jest.fn(async (key: string) => {
+        store.delete(key);
+        return { deleted: true };
+      }),
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AiService,
+        {
+          provide: ConfigService,
+          useValue: { get: (_key: string, def?: unknown) => def },
+        },
+        { provide: SystemConfigService, useValue: systemConfig },
+      ],
+    }).compile();
+    const service = module.get(AiService);
+
+    const first = service.saveProvider({
+      ...validProvider,
+      id: "provider-a",
+    });
+    // 第一笔已进入回调并卡在第一次读（ai.providers）上。
+    await firstCallbackGate;
+    const second = service.saveProvider({
+      ...validProvider,
+      id: "provider-b",
+    });
+    // 第二笔不得在第一笔持锁期间启动回调，也不得先读到旧快照。
+    await Promise.resolve();
+    expect(systemConfig.withAdvisoryLock).toHaveBeenCalledTimes(2);
+    expect(callbackStartedCount).toBe(1);
+    expect(overlapViolation).toBe(false);
+    releaseFirstRead();
+    await Promise.all([first, second]);
+
+    const ids = JSON.parse(store.get("ai.providers") ?? "[]").map(
+      (e: { id: string }) => e.id,
+    );
+    expect(ids).toContain("provider-a");
+    expect(ids).toContain("provider-b");
+    // 锁内所有读都走持锁读面（master），而不是 findOne（缓存/副本）。
+    expect(lockReads).toContain("ai.providers");
+    expect(systemConfig.findOne).not.toHaveBeenCalled();
   });
 });
 
@@ -316,5 +455,98 @@ describe("provider apiKey 的 SEC-02 信封", () => {
     });
     // 且读路径不写库（双读是只读的：不会把存量明文顺手加密）
     expect(h.upserts).toHaveLength(0);
+  });
+});
+
+/**
+ * SystemConfigService.withAdvisoryLock 的契约（锁内读面 / 失败释放）：
+ * 与上面的 AiService 交错用例配套——前者证明 RMW 在锁内串行且读新值，
+ * 这里证明锁/解锁/释放严格配平、回调抛错也不留锁。
+ */
+describe("SystemConfigService.withAdvisoryLock", () => {
+  async function makeService() {
+    const queries: Array<{ sql: string; params?: unknown[] }> = [];
+    let released = 0;
+    const runner = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        queries.push({ sql, params });
+        return [];
+      }),
+      manager: { findOneBy: jest.fn() },
+      release: jest.fn(async () => {
+        released += 1;
+      }),
+    };
+    const configRepo = {
+      find: jest.fn(),
+      findOneBy: jest.fn(),
+      upsert: jest.fn(),
+      remove: jest.fn(),
+      manager: {
+        transaction: jest.fn(),
+        connection: { createQueryRunner: jest.fn(() => runner) },
+      },
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        SystemConfigService,
+        { provide: getRepositoryToken(SystemConfig), useValue: configRepo },
+        {
+          provide: getRepositoryToken(ConfigHistory),
+          useValue: {
+            findOneBy: jest.fn(),
+            save: jest.fn(),
+            create: jest.fn(),
+            createQueryBuilder: jest.fn(),
+          },
+        },
+      ],
+    }).compile();
+    return {
+      service: module.get<SystemConfigService>(SystemConfigService),
+      queries,
+      runner,
+      configRepo,
+      released: () => released,
+    };
+  }
+
+  it("锁 → 回调 → 解锁 → 释放，顺序与键固定；锁内读走持锁 master 连接", async () => {
+    const h = await makeService();
+    const row = { key: "ai.providers", value: "[]" } as SystemConfig;
+    h.runner.manager.findOneBy.mockResolvedValue(row);
+    const value = await h.service.withAdvisoryLock(
+      "ai.providers",
+      async (read) => {
+        expect(await read("ai.providers")).toBe(row);
+        return 42;
+      },
+    );
+    expect(value).toBe(42);
+    expect(h.queries.map((q) => q.sql)).toEqual([
+      "SELECT pg_advisory_lock($1)",
+      "SELECT pg_advisory_unlock($1)",
+    ]);
+    const key = SystemConfigService.advisoryLockKey("ai.providers");
+    expect(h.queries[0]?.params).toEqual([key]);
+    expect(h.queries[1]?.params).toEqual([key]);
+    expect(Number.isInteger(key)).toBe(true);
+    expect(h.configRepo.findOneBy).not.toHaveBeenCalled();
+    expect(h.released()).toBe(1);
+  });
+
+  it("回调抛错仍解锁并释放，错误原样上抛", async () => {
+    const h = await makeService();
+    const boom = new Error("boom");
+    await expect(
+      h.service.withAdvisoryLock("ai.providers", async () => {
+        throw boom;
+      }),
+    ).rejects.toBe(boom);
+    expect(h.queries.map((q) => q.sql)).toEqual([
+      "SELECT pg_advisory_lock($1)",
+      "SELECT pg_advisory_unlock($1)",
+    ]);
+    expect(h.released()).toBe(1);
   });
 });

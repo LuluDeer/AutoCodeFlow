@@ -4,6 +4,33 @@ import { resolveRequestTimeoutMs } from "../common/utils/artifact-upload-timeout
 import { EXECUTOR_PULL_WAIT_DEFAULT_MS } from "../common/utils/executor-pull-wait-contract.util";
 
 /**
+ * DB_POOL_SIZE 解析 + fail-fast（最小值 2）。
+ *
+ * 为什么不是 1：`SystemConfigService.withAdvisoryLock` 会从连接池**独占一条
+ * 连接**执行 `pg_advisory_lock`（session 级锁，回调返回前不归还）；而锁内回调
+ * 的写（如 AI provider 注册表的 `upsert`）走服务仓储，需要**再借一条**池连接。
+ * pool=1 时持锁 runner 占满唯一连接、锁内写等第二条连接 ⇒ 客户端连接池自锁：
+ * 未配置 acquire timeout 时永久挂起；本仓库默认 `connectionTimeoutMillis=5000`
+ * 时表现为约 5s 后 `timeout exceeded when trying to connect`（错误信息完全
+ * 指不到根因）。宁可启动失败，也不要在运行期挂起/超时。
+ *
+ * 并发边界：每个执行中的 `withAdvisoryLock`（含在 PG 上等待同一把锁的请求）
+ * 各占 1 条持锁连接，锁内写再占 1 条；N 个不同键最坏 ≈ 2N 条连接（同键等待
+ * 者各占 1 条时约 N+1 条），池容量应按实际并发留余量（默认 20）。
+ */
+export function resolveDbPoolSize(raw: string | undefined): number {
+  const poolSize = parseInt(raw || "20", 10);
+  if (!Number.isInteger(poolSize) || poolSize < 2) {
+    throw new Error(
+      `[AutoFlow] DB_POOL_SIZE 必须 ≥ 2（当前值: ${raw ?? "未设置"}）。` +
+        "配置注册表的 advisory lock 会独占 1 条数据库连接，锁内写还需 1 条；" +
+        "pool=1 会在运行时连接池自锁（挂起，或 5s 后 timeout exceeded when trying to connect），故启动即拒绝。",
+    );
+  }
+  return poolSize;
+}
+
+/**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
  *
  * 为什么需要这个函数而不是直接读一个 env：同一个上游在两侧的 URL 语义不同——
@@ -88,7 +115,7 @@ export default () => ({
     username: process.env.DB_USERNAME || "postgres",
     password: process.env.DB_PASSWORD || "",
     database: process.env.DB_DATABASE || "autocodeflow",
-    poolSize: parseInt(process.env.DB_POOL_SIZE || "20", 10),
+    poolSize: resolveDbPoolSize(process.env.DB_POOL_SIZE),
     // ARCH-006: synchronize 不再依赖 NODE_ENV 推断，改为显式 DB_SYNCHRONIZE 开关
     // （Joi 默认 "false"）；生产环境强制 false 并 warn，见文件尾的 fail-fast 校验块。
     // PERF-1（慢查询日志）：超过该毫秒数的语句由 TypeORM 记一条 warn

@@ -12,14 +12,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { Form } from 'antd';
 import ApplicationListPage from '../pages/ApplicationListPage';
-import { applicationsApi } from '../api/applications';
+import { applicationsApi, mutexGroupsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
 import { useAuthStore } from '../store/auth';
 
 vi.mock('../api/applications', () => ({
   applicationsApi: { list: vi.fn(), delete: vi.fn(), create: vi.fn(), update: vi.fn(), upload: vi.fn() },
   deploymentsApi: { list: vi.fn(), stats: vi.fn().mockResolvedValue([]), deploy: vi.fn() },
+  mutexGroupsApi: { list: vi.fn().mockResolvedValue([]), create: vi.fn() },
 }));
 vi.mock('../api/executors', () => ({
   executorsApi: { list: vi.fn(), picker: vi.fn() },
@@ -67,6 +69,8 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } as never });
   vi.mocked(applicationsApi.list).mockReset().mockResolvedValue([] as never);
   vi.mocked(applicationsApi.create).mockReset();
+  vi.mocked(mutexGroupsApi.list).mockReset().mockResolvedValue([] as never);
+  vi.mocked(mutexGroupsApi.create).mockReset();
   vi.mocked(executorsApi.list).mockReset().mockResolvedValue([] as never);
   vi.mocked(executorsApi.picker).mockReset().mockResolvedValue({ items: [], total: 0, truncated: false, limit: 2000 } as never);
 });
@@ -188,6 +192,205 @@ describe('ApplicationListPage 新建弹窗双列行响应式（UX-WALK R9 防回
       const input = modal.querySelector(`input[placeholder="${ph}"]`) as HTMLInputElement | null;
       expect(input).toBeTruthy();
       expect(input!.style.width).toBe('');
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：上传的 `uploading` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点各传一次包（真机即重复版本/
+ * 重复 application_versions 快照）。挂起 validateFields 模拟同一帧双击：
+ * 无同步 ref 锁时两次点击都会进入 handleUpload，有锁时只有第一次进入。
+ * 控制组：首次 upload 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。
+ * toast 断言用 findAllByText，避免跨用例残留的 antd 通知串扰。
+ */
+describe('ApplicationListPage 上传提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次只 upload 一次；解锁后可再次上传', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(applicationsApi.upload).mockRejectedValueOnce(new Error('首次上传失败'));
+    vi.mocked(applicationsApi.upload).mockResolvedValue({} as never);
+    const modalOkBtn = (): HTMLButtonElement =>
+      Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+    try {
+      renderPage();
+      await screen.findByText(/暂无应用/);
+
+      fireEvent.click(findBtn(document.body, '上传ZIP')!);
+      const okBtn = await waitFor(() => {
+        const b = modalOkBtn();
+        expect(b).toBeTruthy();
+        return b;
+      });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={uploading} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.upload).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次上传失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setUploadModalOpen(false) 未执行 ⇒ 控制组复用同一弹窗实例
+
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.upload).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：主编辑弹窗的 `saving` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各发一次 create/update（真机即
+ * 重复 application 行）。挂起 validateFields 模拟同一帧双击：无同步 ref 锁时
+ * 两次点击都会进入 handleSubmit，有锁时只有第一次进入。控制组：首次 create
+ * 故意失败（Modal 不关闭），同实例再提交证明 finally 解锁。toast 用 findAllByText。
+ */
+describe('ApplicationListPage 主表单提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「确定」只 create 一次；解锁后可再次提交', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(applicationsApi.create).mockRejectedValueOnce(new Error('首次保存失败'));
+    vi.mocked(applicationsApi.create).mockResolvedValue({} as never);
+    const modalOkBtn = (): HTMLButtonElement =>
+      Array.from(document.body.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+    try {
+      renderPage();
+      await screen.findByText(/暂无应用/);
+      fireEvent.click(findBtn(document.body, '创建应用')!);
+      const okBtn = await waitFor(() => {
+        const b = modalOkBtn();
+        expect(b).toBeTruthy();
+        return b;
+      });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={saving} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次保存失败')).length).toBeGreaterThan(0);
+
+      // 控制组：首次失败 ⇒ setModalOpen(false) 未执行 ⇒ 同实例再提交证明 finally 解锁
+      fireEvent.click(modalOkBtn());
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({ name: 'app-x' }));
+      await waitFor(() => expect(applicationsApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+/**
+ * FORM-IDEM 反证（audit-form-validate-race 残留）：内联建组的 `groupSaving` 要到
+ * `validateFields()` 之后才置位 ⇒ 校验在途连点会各建一个互斥组（真机即重复组 +
+ * 唯一名冲突；与主表单/上传/快速部署是**各自独立**的锁）。挂起 validateFields
+ * 模拟同一帧双击：无同步 ref 锁时两次点击都会进入 handleGroupSave，有锁时只有
+ * 第一次进入。控制组：首次 create 故意失败（Modal 不关闭），同实例再提交证明
+ * finally 解锁。toast 断言用 findAllByText，避免跨用例残留的 antd 通知串扰。
+ */
+describe('ApplicationListPage 建组提交幂等（FORM-IDEM 反证）', () => {
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('挂起 validateFields → 连点两次「确定」只 create 一次；解锁后可再次建组', async () => {
+    const { pending, spy } = hangValidateFields();
+    vi.mocked(mutexGroupsApi.create).mockRejectedValueOnce(new Error('首次建组失败'));
+    vi.mocked(mutexGroupsApi.create).mockResolvedValue({ id: 'group-new' } as never);
+    // 两个 Modal 同时在场：创建应用弹窗 + 内联建组弹窗，后者是最后挂载的 portal
+    const groupModalOkBtn = (): HTMLButtonElement => {
+      const modals = document.body.querySelectorAll('.ant-modal');
+      const groupModal = modals[modals.length - 1] as HTMLElement;
+      return Array.from(groupModal.querySelectorAll('.ant-modal-footer button')).pop() as HTMLButtonElement;
+    };
+    try {
+      renderPage();
+      await screen.findByText(/暂无应用/);
+
+      // 打开创建应用弹窗 → 点互斥组字段的「新建互斥组」（管理员才可见）
+      fireEvent.click(findBtn(document.body, '创建应用')!);
+      await screen.findByPlaceholderText('my-autocodeflow-app');
+      const newGroupBtn = await waitFor(() => {
+        const b = Array.from(document.body.querySelectorAll('button')).find(
+          (x) => x.title === '新建互斥组',
+        ) as HTMLButtonElement;
+        expect(b).toBeTruthy();
+        return b;
+      });
+      fireEvent.click(newGroupBtn);
+
+      const okBtn = await waitFor(() => {
+        const b = groupModalOkBtn();
+        expect(b).toBeTruthy();
+        return b;
+      });
+
+      // 两次点击都落在校验在途窗口：confirmLoading={groupSaving} 此刻仍为 false
+      fireEvent.click(okBtn);
+      fireEvent.click(okBtn);
+      expect(pending).toHaveLength(1); // 第二次点击必须被同步 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({ name: 'g1' }));
+      await waitFor(() => expect(mutexGroupsApi.create).toHaveBeenCalledTimes(1));
+      expect((await screen.findAllByText('首次建组失败')).length).toBeGreaterThan(0);
+      // 首次失败 ⇒ setGroupModalOpen(false) 未执行 ⇒ 控制组复用同一弹窗实例
+
+      fireEvent.click(groupModalOkBtn());
+      expect(pending).toHaveLength(1); // 锁已在 finally 释放
+      pending.splice(0).forEach((resolve) => resolve({ name: 'g1' }));
+      await waitFor(() => expect(mutexGroupsApi.create).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
     }
   });
 });

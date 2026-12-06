@@ -67,6 +67,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import SettingsPage from '../pages/settings/index';
@@ -906,5 +907,94 @@ describe('设置页：?tab= 深链与 Tab 切换', () => {
     expect(accountTab.getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('tab', { name: /执行器 Token/ })).toBeNull();
     expect(configApi.getExecutorToken).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * FORM-IDEM-03 反证（audit-form-idempotency 残留）：settings/index.tsx 两处提交入口
+ * ——配置编辑弹窗 `EditModal.handleOk` 与 AI 配置 `AiConfigTab.handleSave`——此前
+ * `confirmLoading={isPending}` / `loading={saving}` 都要在 `await validateFields()`
+ * 之后才置位。把校验故意挂起，模拟「校验在途快速双击」：无同步 ref 锁时每次点击
+ * 都会各自走到 API（两次 upsert / 两次 saveConfig）；有锁时只有第一次能进入。
+ *
+ * 控制组在同一组件实例上再做一次提交，证明锁在 `finally` 释放、不是永久拒绝服务：
+ * 编辑弹窗首次提交故意失败（Modal 保持打开、同一实例），第二次成功；AI 保存按钮
+ * 常驻，第一次成功后直接再点一次。
+ */
+describe('settings/index.tsx 提交幂等（FORM-IDEM-03 反证）', () => {
+  /** 挂起所有 Form 实例的 validateFields；resolve 收集在 pending 里供测试放行。 */
+  function hangValidateFields() {
+    const originalUseForm = Form.useForm;
+    const pending: Array<(v: unknown) => void> = [];
+    const mockUseForm = (...args: unknown[]) => {
+      const pair = originalUseForm(...(args as Parameters<typeof originalUseForm>));
+      const instance = pair[0] as unknown as Record<string, unknown>;
+      instance.validateFields = () =>
+        new Promise((resolve) => { pending.push(resolve as (v: unknown) => void); });
+      return pair;
+    };
+    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
+      mockUseForm as unknown as typeof Form.useForm,
+    );
+    return { pending, spy };
+  }
+
+  it('配置编辑弹窗：校验在途连点两次 OK 只发一次 upsert；解锁后可再次保存', async () => {
+    const { pending, spy } = hangValidateFields();
+    // 首次提交失败 ⇒ Modal 不关闭（onSaved 只在 onSuccess 调用）⇒ 控制组复用同一实例。
+    vi.mocked(configApi.upsert).mockRejectedValueOnce(
+      Object.assign(new Error('boom'), { response: { data: { message: '首次保存失败' } } }),
+    );
+    try {
+      renderSettings();
+      await openTab('系统配置');
+      const keyCell = await screen.findByText('feature.x');
+      const row = keyCell.closest('tr') as HTMLElement;
+      fireEvent.click(row.querySelector('button[aria-label="编辑此系统配置"]') as HTMLButtonElement);
+      await waitFor(() => expect(screen.getByText('编辑：feature.x')).toBeTruthy());
+
+      // 两次点击都落在校验在途窗口：confirmLoading={isPending} 此刻仍为 false。
+      fireEvent.click(modalSaveBtn());
+      fireEvent.click(modalSaveBtn());
+      expect(pending).toHaveLength(1); // 第二次点击必须被 ref 锁挡掉
+
+      // 放行校验 ⇒ 真正进入 save() 的次数就是进入 handleOk 的次数。
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(configApi.upsert).toHaveBeenCalledTimes(1));
+      expect(screen.getByText('编辑：feature.x')).toBeTruthy(); // 失败后 Modal 仍在
+
+      // 控制组：同一弹窗、同一 submitLockRef，锁已在 finally 释放 ⇒ 仍能再提交。
+      fireEvent.click(modalSaveBtn());
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(configApi.upsert).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('AI 配置保存：校验在途连点两次只发一次 saveConfig；解锁后可再次保存', async () => {
+    const { pending, spy } = hangValidateFields();
+    try {
+      renderSettings();
+      await openTab(/AI 配置/);
+      await screen.findByText('保存配置');
+
+      // 两次点击都落在校验在途窗口：loading={saving} 此刻仍为 false。
+      fireEvent.click(findBtn(document.body, '保存配置')!);
+      fireEvent.click(findBtn(document.body, '保存配置')!);
+      expect(pending).toHaveLength(1); // 第二次点击必须被 ref 锁挡掉
+
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(aiApi.saveConfig).toHaveBeenCalledTimes(1));
+
+      // 控制组：按钮常驻、同一组件实例，锁已释放 ⇒ 仍能再提交。
+      fireEvent.click(findBtn(document.body, '保存配置')!);
+      expect(pending).toHaveLength(1);
+      pending.splice(0).forEach((resolve) => resolve({}));
+      await waitFor(() => expect(aiApi.saveConfig).toHaveBeenCalledTimes(2));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

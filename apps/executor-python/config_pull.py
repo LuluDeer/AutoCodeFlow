@@ -23,6 +23,7 @@ from admin_api import build_admin_api_url
 from auth import get_current_token, request_with_self_heal, _unwrap_envelope
 from config import settings
 from device_identity import get_device_fingerprint
+from executor_instance_id import get_executor_instance_id
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +58,20 @@ async def _fetch_and_apply(admin_config_version: str) -> None:
         client = get_http_client()
         address = settings.executor_address_public or settings.executor_address
         fingerprint = get_device_fingerprint()
+        # 工单 11 / ADR-017 §3：与 node pull.ts::maybePullConfig 同口径——
+        # 同址多行 + 指纹采集失败时，admin 的 authenticateMachineRequest 只认
+        # 自报 executorId 做候选行提示（且须该行 per-executor 令牌校验通过）。
+        # 缺了它 GET /executors/config 落回歧义 404，python 执行器永远停在旧
+        # configVersion，而 node 执行器已回传该字段 → 跨实例版本分裂。
+        # 本地无记录时键省略（legacy 行为不变）。
+        instance_id = get_executor_instance_id()
         response = await request_with_self_heal(
             client,
             'get',
             build_admin_api_url(
                 f'/executors/config?address={quote(address)}'
                 + (f'&deviceFingerprint={quote(fingerprint)}' if fingerprint else '')
+                + (f'&executorId={quote(instance_id)}' if instance_id else '')
             ),
             token=token,
             timeout=10,

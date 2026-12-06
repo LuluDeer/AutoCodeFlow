@@ -17,12 +17,7 @@ import {
   theme,
 } from 'antd';
 import { message } from '../utils/toast';
-import {
-  DownloadOutlined,
-  PlayCircleOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { PlayCircleOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 // URL-SYNC-01：筛选/分页同步 URL（对齐 TaskListPage/ExecutionsPage 先例）——
 // 刷新、后退、分享链接不丢状态。
@@ -43,9 +38,12 @@ import '../styles/queue-pages-v5.css';
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import AgentSessionCreateModal from '../components/AgentSessionCreateModal';
 import AgentSessionOutcome from '../components/AgentSessionOutcome';
+import AgentIncidentCause from '../components/AgentIncidentCause';
 import AgentStepProgress from '../components/AgentStepProgress';
 import { useAgentSessionDetail } from '../hooks/useAgentSessionDetail';
 import { isSessionPathSegment } from '../utils/agentSessionUrl';
+import { incidentCause, incidentTitleWithTaskName, isIncident } from '../utils/incident';
+import { isModelRouteBlockedError } from '../utils/model-route-error';
 import { agentApi } from '../api/agent';
 // SOPS-TIME-01：startedAt 列与 SopsPage 同走 formatDateTime（locale 感知 + 空值 '—'）
 import { formatDateTime } from '../utils/timeFormat';
@@ -79,6 +77,8 @@ import {
 import { commitNumber, createBacklogRowCache, startBacklogProbe, useRowsState } from '../api/backlog';
 import { usePendingApprovalSessionIds } from './agent-sessions/pendingApprovals';
 import { AgentSessionLiveBanner } from './agent-sessions/liveBannerModel';
+// 导出转录按钮已外提（本文件 size-caps 顶格；含常驻 aria-live 播报区）
+import TranscriptExportButton from './agent-sessions/TranscriptExportButton';
 import type {
   AgentApproval,
   AgentBudget,
@@ -127,6 +127,23 @@ function usageOf(s: AgentSession, t: import('i18next').TFunction): string {
     tokens: s.totalTokensIn + s.totalTokensOut,
     tools: s.totalToolCalls,
   });
+}
+
+/** 列表空态：页码越界（有数据但当前页无行）先于筛选无匹配/真·空库；错误态由调用方返回 null。 */
+function AgentListEmpty({ outOfRange, hasFilters, total, onClear, onFirst }: {
+  outOfRange: boolean; hasFilters: boolean; total: number; onClear: () => void; onFirst: () => void;
+}) {
+  const { t } = useTranslation();
+  if (outOfRange) return (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty.outOfRange', { count: total })}>
+      <Button type="link" size="small" onClick={onFirst}>{t('agents.backToFirstPage')}</Button>
+    </Empty>
+  );
+  return (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasFilters ? t('agents.empty.noMatch') : t('agents.empty')}>
+      {hasFilters ? <Button type="link" size="small" onClick={onClear}>{t('agents.clearFilters')}</Button> : null}
+    </Empty>
+  );
 }
 
 /**
@@ -268,6 +285,80 @@ function ApprovalArgsCell({
  */
 function needsApprovalBadge(s: AgentSession, pendingIds: ReadonlySet<string> | null): boolean {
   return s.status === 'waiting_input' && pendingIds !== null && pendingIds.has(s.id);
+}
+
+/**
+ * size-caps：stepColumns / childColumns 都是纯列声明（只依赖 t、徽标集合与
+ * 选会话回调），外提后主函数只留一行调用；每次调用返回新数组，与搬迁前
+ * 「渲染时内联构造」行为一致。
+ */
+function buildStepColumns(t: import('i18next').TFunction): ColumnsType<AgentStep> {
+  return [
+    { title: '#', dataIndex: 'seq', width: 56 },
+    {
+      title: t('agents.col.role'),
+      dataIndex: 'role',
+      width: 90,
+      render: (v: string) => agentStepRoleLabel(v, t),
+    },
+    {
+      title: t('agents.col.content'),
+      // rc-table 的 ellipsis 自动 title 取自渲染后的截断串（这里只有 200 字），
+      // hover 读不到完整摘要；关掉原生 title，全文交给下方 Text 的 ellipsis.tooltip。
+      // 反证用例：__tests__/agent-sessions-step-content-tooltip.test.tsx。
+      ellipsis: { showTitle: false },
+      render: (_, s) => {
+        const full = s.summary ?? s.content ?? '';
+        return (
+          <Text style={{ fontSize: 12 }} ellipsis={{ tooltip: full }}>
+            {full.slice(0, 200)}
+          </Text>
+        );
+      },
+    },
+    {
+      title: t('agents.col.model'),
+      width: 150,
+      render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
+    },
+    { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
+    { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
+  ];
+}
+
+function buildChildColumns(
+  t: import('i18next').TFunction,
+  pendingApprovalIds: ReadonlySet<string> | null,
+  selectSession: (id?: string) => void,
+): ColumnsType<AgentSession> {
+  return [
+    {
+      title: t('agents.col.title'),
+      render: (_, s) => (
+        <Space size={4} wrap>
+          {statusTag(s.status, t)}
+          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
+          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: t('agents.col.kind'),
+      dataIndex: 'kind',
+      width: 120,
+      render: (v: string) => agentKindLabel(v, t),
+    },
+    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
+    {
+      title: t('sops.col.actions'),
+      width: 90,
+      render: (_, s) => (
+        <Button size="small" onClick={() => selectSession(s.id)}>
+          {t('sops.view')}
+        </Button>
+      ),
+    },
+  ];
 }
 
 /*
@@ -663,7 +754,17 @@ export default function AgentSessionsPage() {
     {
       title: t('agents.col.title'),
       ellipsis: true,
-      render: (_, s) => <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>,
+      render: (_, s) => {
+        const title = s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t);
+        return (
+          <div style={{ minWidth: 0 }}>
+            <Text strong ellipsis={{ tooltip: title }} style={{ display: 'block' }}>{title}</Text>
+            {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+              <AgentIncidentCause session={s} prefix />
+            </Text>}
+          </div>
+        );
+      },
     },
     {
       title: t('agents.col.kind'),
@@ -682,6 +783,7 @@ export default function AgentSessionsPage() {
     {
       title: t('sops.col.actions'),
       width: 90,
+      fixed: 'right' as const,
       render: (_, s) => (
         <Button size="small" onClick={() => selectSessionRef.current(s.id)}>
           {t('sops.view')}
@@ -690,29 +792,7 @@ export default function AgentSessionsPage() {
     },
   ], [t, pendingApprovalIds]);
 
-  const stepColumns: ColumnsType<AgentStep> = [
-    { title: '#', dataIndex: 'seq', width: 56 },
-    {
-      title: t('agents.col.role'),
-      dataIndex: 'role',
-      width: 90,
-      render: (v: string) => agentStepRoleLabel(v, t),
-    },
-    {
-      title: t('agents.col.content'),
-      ellipsis: true,
-      render: (_, s) => (
-        <Text style={{ fontSize: 12 }}>{(s.summary ?? s.content ?? '').slice(0, 200)}</Text>
-      ),
-    },
-    {
-      title: t('agents.col.model'),
-      width: 150,
-      render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
-    },
-    { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
-    { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
-  ];
+  const stepColumns = buildStepColumns(t);
 
   // 工具调用表列定义（含「结果」列与全文入参/异常）见 pages/agent-sessions/ToolColumns.tsx。
   const toolColumns = buildToolColumns(t);
@@ -837,34 +917,7 @@ export default function AgentSessionsPage() {
     },
   ];
 
-  const childColumns: ColumnsType<AgentSession> = [
-    {
-      title: t('agents.col.title'),
-      render: (_, s) => (
-        <Space size={4} wrap>
-          {statusTag(s.status, t)}
-          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ?? agentKindLabel(s.kind, t)}</Text>
-        </Space>
-      ),
-    },
-    {
-      title: t('agents.col.kind'),
-      dataIndex: 'kind',
-      width: 120,
-      render: (v: string) => agentKindLabel(v, t),
-    },
-    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
-    {
-      title: t('sops.col.actions'),
-      width: 90,
-      render: (_, s) => (
-        <Button size="small" onClick={() => selectSession(s.id)}>
-          {t('sops.view')}
-        </Button>
-      ),
-    },
-  ];
+  const childColumns = buildChildColumns(t, pendingApprovalIds, selectSession);
 
   // B-8：running 不在可恢复集合——后端对 running 会话的 resume 返回 409
   //（重复入队会产生双份推理循环副作用），前端同步隐藏入口。
@@ -949,20 +1002,13 @@ export default function AgentSessionsPage() {
     </Button>
   );
   const hasFilters = Boolean(kindFilter || statusFilter || stalledOnly || attentionKind);
-  // 空态区分（桌面表格 locale 与移动端卡片空态同源）：筛选无匹配给
-  //「清除筛选」出口；真空态如实提示。
-  const emptyNode = hasFilters ? (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty.noMatch')}>
-      <Button
-        type="link"
-        size="small"
-        onClick={clearFilters}
-      >
-        {t('agents.clearFilters')}
-      </Button>
-    </Empty>
-  ) : (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.empty')} />
+  // 页码越界不是空库：接口只回 items/total，按 pageSize 推导总页数；越界要有诚实提示与回退。
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageOutOfRange = page > totalPages && total > 0 && items.length === 0;
+  // 空态三态（桌面表格 locale 与移动端卡片空态同源）：错误态 → null（错误块已说明，
+  // 不能同时谎报「没有会话」）；越界 → 诚实提示 + 回到第一页；其余沿用筛选无匹配/真空态。
+  const emptyNode = loadError ? null : (
+    <AgentListEmpty outOfRange={pageOutOfRange} hasFilters={hasFilters} total={total} onClear={clearFilters} onFirst={() => paginate(1, pageSize)} />
   );
   // 积压探测有上限：分页可达不等于「已看到全部」。总数取端点 count，探测不完整时
   // 必须显式说明，避免 pageSize=20 的页面把 35 条积压说成 20 条。
@@ -1066,9 +1112,14 @@ export default function AgentSessionsPage() {
             items.map((s) => (
               <Card key={s.id} size="small">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                  <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>
-                    {s.title ?? agentKindLabel(s.kind, t)}
-                  </Text>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Text strong ellipsis style={{ display: 'block' }}>
+                      {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
+                    </Text>
+                    {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+                      <AgentIncidentCause session={s} prefix />
+                    </Text>}
+                  </div>
                 </div>
                 {/* QUEUE-PAGES-V5：状态与审批提醒在同一行、标题之下——此前它们
                     夹在标题右侧，窄屏下把标题挤成两行。状态走 `cx-pill`，与桌面
@@ -1135,7 +1186,7 @@ export default function AgentSessionsPage() {
               size="middle"
             />
           </div>
-          <div className="cx-panel-foot">
+          {loadError ? null : <div className="cx-panel-foot">
             <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
             <Pagination
               current={page}
@@ -1146,12 +1197,12 @@ export default function AgentSessionsPage() {
               onChange={paginate}
               onShowSizeChange={(_, size) => paginate(1, size)}
             />
-          </div>
+          </div>}
         </section>
       )}
 
       <Drawer
-        title={detail ? (detail.title ?? `${agentKindLabel(detail.kind, t)} · ${detail.id.slice(0, 8)}`) : t('agents.detailHeading')}
+        title={detail ? (detail.title ? incidentTitleWithTaskName(detail, detail.title) : `${agentKindLabel(detail.kind, t)} · ${detail.id.slice(0, 8)}`) : t('agents.detailHeading')}
         // antd 6：width 已并入 size（number|string|'large'|'default'）——
         // 窄屏 '100%' 满宽，桌面 920px 固定宽
         size={isMobile ? '100%' : 920}
@@ -1187,13 +1238,17 @@ export default function AgentSessionsPage() {
                 <Tag>{detail.triggerSource}</Tag>
                 {detail.createdBy && <Tag color="blue">{t('agents.createdBy', { actor: actorLabel(detail.createdBy, t) })}</Tag>}
                 <Text type="secondary">{usageOf(detail, t)}</Text>
-                <Button size="small" icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportTranscript()}>{t('agents.exportTranscript')}</Button>
+                <TranscriptExportButton loading={exporting} onExport={() => void exportTranscript()} />
               </Space>
             </Paragraph>
             <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />
             {/* R171 体量压缩：单文本 Paragraph 5 行折 1 行（等价；本文件基线只减不增）。 */}
             {detail.waitingFor && <Paragraph><Text type="warning">⏳ {detail.waitingFor}</Text></Paragraph>}
-            {detail.errorMessage && <Paragraph><Text type="danger">{detail.errorMessage}</Text></Paragraph>}
+            {/* incident 会话的 errorMessage 是「AI 复盘为什么没跑」，不是事件原因；
+                原因由 AgentSessionOutcome 从 context.samples 呈现，避免误导。 */}
+            {detail.errorMessage
+              && !(isIncident(detail) && isModelRouteBlockedError(detail.errorMessage))
+              && <Paragraph><Text type="danger">{detail.errorMessage}</Text></Paragraph>}
             <AgentSessionOutcome session={detail} />
             {stalledOnly && detailState === 'ready' && <AgentStepProgress steps={steps} />}
             <Tabs

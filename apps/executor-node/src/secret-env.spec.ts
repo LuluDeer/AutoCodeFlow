@@ -95,6 +95,62 @@ describe('SEC-02: secrets 按原名注入的名字闸门', () => {
     });
   });
 
+  describe('原型链特殊键名（node 单端更严：曾静默丢凭据）', () => {
+    // 上一轮 parity 审计实测：`__proto__` 在旧闸门放行，但 plain object 赋值
+    // 不产生自有属性 → 凭据静默丢失；python dict 则正常注入。这里把三个
+    // 原型语义名字一起钉住：一律进 skipped（可被调用方 warn），绝不静默丢失。
+    it.each(['__proto__', 'constructor', 'prototype'])('%s 被闸门拒绝', (name) => {
+      expect(isInjectableSecretName(name)).toBe(false);
+    });
+
+    it.each(['__proto__', 'constructor', 'prototype'])(
+      '%s 进 skipped 且不写入 env（Object.keys 无自有属性）',
+      (name) => {
+        const env: NodeJS.ProcessEnv = {};
+        // 必须用 JSON.parse：对象字面量里的 `__proto__:` 是设置原型，不会成为
+        // 自有键；真实载荷（pull 载荷 / /api/execute）就是 JSON。
+        const secrets = JSON.parse(
+          `{"${name}": "leak", "OK_SECRET": "yes"}`,
+        ) as Record<string, string>;
+        const skipped = injectSecretEnv(env, secrets);
+        expect(skipped).toEqual([name]);
+        expect(Object.keys(env)).toEqual(['OK_SECRET']);
+        expect(Object.prototype.hasOwnProperty.call(env, name)).toBe(false);
+        expect(env.OK_SECRET).toBe('yes');
+      },
+    );
+
+    it('大小写变体同样拒绝（Windows 环境名大小写不敏感口径）', () => {
+      for (const name of ['__PROTO__', 'Constructor', 'Prototype', 'PROTOTYPE']) {
+        expect(isInjectableSecretName(name)).toBe(false);
+      }
+    });
+
+    it('普通名写入仍是自有可枚举属性（回归）', () => {
+      const env: NodeJS.ProcessEnv = {};
+      injectSecretEnv(env, { GOOD_KEY: 'v', OTHER_KEY: 'w' });
+      expect(Object.keys(env).sort()).toEqual(['GOOD_KEY', 'OTHER_KEY']);
+      expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+    });
+  });
+
+  describe('VIRTUAL_ENV：已登记的单端不对称（node 不转发 ⇒ 不加入保留名）', () => {
+    // 对照 apps/executor-python/tests/test_secret_env_parity.py 的 KNOWN_ASYMMETRY：
+    // ('VIRTUAL_ENV', node_expected=True, python_expected=False)。python 的
+    // _ENV_WHITELIST 转发该键，故 python 闸门拒绝；node 的 ENV_WHITELIST 不含它
+    // （protocol.json envForward.runtimeOnly 仅登记给 executor-python，node 无消费者），
+    // 所以 node 保持放行——在这里加保留名反而会制造新的跨端分叉。
+    it('node 白名单不转发 VIRTUAL_ENV，闸门与注入行为保持一致', () => {
+      expect(ENV_WHITELIST.has('VIRTUAL_ENV')).toBe(false);
+      expect(isInjectableSecretName('VIRTUAL_ENV')).toBe(true);
+      expect(isInjectableSecretName('virtual_env')).toBe(true);
+      const env: NodeJS.ProcessEnv = {};
+      expect(injectSecretEnv(env, { VIRTUAL_ENV: '/opt/venv' })).toEqual([]);
+      expect(env.VIRTUAL_ENV).toBe('/opt/venv');
+      expect(Object.keys(env)).toEqual(['VIRTUAL_ENV']);
+    });
+  });
+
   describe('injectSecretEnv 的写入行为', () => {
     it('按原名写入，不做大小写变换、不加前缀', () => {
       const env: NodeJS.ProcessEnv = {};
@@ -105,6 +161,7 @@ describe('SEC-02: secrets 按原名注入的名字闸门', () => {
       expect(skipped).toEqual([]);
       expect(env.FEISHU_APP_ID).toBe('cli_abc');
       expect(env.FEISHU_APP_SECRET).toBe('sec_xyz');
+      expect(Object.keys(env).sort()).toEqual(['FEISHU_APP_ID', 'FEISHU_APP_SECRET']);
       // 关键反证：不得出现带前缀的形态
       expect(env.AUTOFLOW_FEISHU_APP_ID).toBeUndefined();
     });

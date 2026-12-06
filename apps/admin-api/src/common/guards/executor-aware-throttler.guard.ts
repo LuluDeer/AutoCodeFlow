@@ -84,20 +84,31 @@ import { ThrottlerGuard } from "@nestjs/throttler";
  * 逐条对应 executor-node `callback.ts` / `scheduler.ts` 与 executor-python
  * `routers/execute.py` / `scheduler.py` 的入站调用点；新增机器面端点时必须
  * 同步登记，否则该端点会静默退回按 IP 计数（多执行器同出口 NAT 下误杀）。
- * 模式以 `$` 锚定在归一化路径尾部（query 已剥离），不做前缀匹配。
+ * 模式统一以 `^\/(?:api\/)?` 起头、`$` 收尾（query 已剥离）：起始锚定防止共享
+ * 尾部的人操作面路由被误划进机器面——否则客户端自带的 x-executor-address 在那里
+ * 重新可信 ⇒ 换头换桶，重开 SEC-THROTTLE-BUCKET 绕过面；`/api` 前缀可选以兼容
+ * 两种部署形态（req.path 是否带全局前缀）。
  */
 export const EXECUTOR_MACHINE_PATH_PATTERNS: readonly RegExp[] = [
-  /\/executions\/callback$/,
+  /^\/(?:api\/)?executions\/callback$/,
   // RT-LOG 增量日志上报：POST /executions/:id/logs（id 是路径参数，故用
   // 「任意单段 + /logs 结尾」而非固定段——路径参数不含 `/`，不会越权到
   // 别的端点）。
-  /\/executions\/[^/]+\/logs$/,
-  /\/executors\/register$/,
-  /\/executors\/heartbeat$/,
-  /\/executors\/pull$/,
-  /\/executors\/command-result$/,
-  /\/executors\/offline$/,
-  /\/executors\/token$/,
+  //
+  // **起始锚定 `^\/(?:api\/)?` 必需**（与下方 ARTIFACT-THROTTLE 同因）：人操作面
+  // 有两条 JWT 路由共享同一个路径尾部——task.controller 的
+  // `GET /api/tasks/executions/:execId/logs`（兼容别名）与
+  // `GET /api/tasks/:id/executions/:execId/logs`。只做尾部锚定会把它们一并划进
+  // 机器面，客户端自带的 `x-executor-address` 在那里重新可信 ⇒ 换头换桶，
+  // 重开 SEC-THROTTLE-BUCKET 绕过面。`/api` 前缀可选：req.path 是否带全局
+  // 前缀取决于部署形态，两种都要能命中。
+  /^\/(?:api\/)?executions\/[^/]+\/logs$/,
+  /^\/(?:api\/)?executors\/register$/,
+  /^\/(?:api\/)?executors\/heartbeat$/,
+  /^\/(?:api\/)?executors\/pull$/,
+  /^\/(?:api\/)?executors\/command-result$/,
+  /^\/(?:api\/)?executors\/offline$/,
+  /^\/(?:api\/)?executors\/token$/,
   // ── SEC-THROTTLE-WHITELIST-GAP（2026-10-17 审计补漏）───────────────
   // 以下两条此前**漏登记**，而它们都是执行器机器面端点：executor-node
   // `pull.ts` 的配置热更新（GET /api/executors/config）与 `callback.ts` 的
@@ -109,8 +120,8 @@ export const EXECUTOR_MACHINE_PATH_PATTERNS: readonly RegExp[] = [
   // 两者均非人操作面：/executors/config 走 per-executor 令牌
   // （pullExecutorConfig 的 validateTokenByAddress），terminal-states 同款
   // （@WriteGuard scope=token），认头不扩大 SEC-THROTTLE-BUCKET 的绕过面。
-  /\/executors\/config$/,
-  /\/executors\/[^/]+\/terminal-states$/,
+  /^\/(?:api\/)?executors\/config$/,
+  /^\/(?:api\/)?executors\/[^/]+\/terminal-states$/,
   // ── ARTIFACT-THROTTLE（2026-12-02 executor-runtime 审计补漏）─────────────
   // 产物上传：执行器收尾时按文件 PUT /executions/:execId/artifacts/:name
   // （executor-node `artifacts.ts` / executor-python `artifacts.py`）。该路由

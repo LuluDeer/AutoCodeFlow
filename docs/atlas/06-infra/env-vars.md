@@ -94,7 +94,7 @@
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `LOG_LEVEL` | `info` | 各服务日志级别 |
-| `LOG_RETENTION_DAYS` | `7` | 执行器工作目录 TTL 清理（node 侧取 max(1, 值)） |
+| `LOG_RETENTION_DAYS` | `7` | 执行器工作目录/日志 TTL 回收天数；node 侧 `envInt` 解析后**钳到 `[1, 30]`**（上限 30 = admin 死信对账窗口 `DEAD_LETTER_TTL_MAX_DAYS`，`>30` 钳到 30 并 warn；旧表述「取 max(1, 值)」漏了上限，会让 31d/999d 被误认为生效） |
 | `LOG_STORAGE_DRIVER` | `db` | LOG-02：`db`=execution_log_lines；`s3`=RustFS（S3 兼容）gzip 对象（需 rustfs profile） |
 | `LOG_STORAGE_BUCKET/ENDPOINT/ACCESS_KEY/SECRET_KEY/USE_SSL` | `autoflow-logs` / `rustfs:9000` / 空（跟随 `RUSTFS_ACCESS_KEY`）/ 空（跟随 `RUSTFS_SECRET_KEY`）/ `false` | S3 驱动参数（客户端仍是 npm `minio`） |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | `autoflow` / **无默认（必填）** | rustfs profile 启动凭证（2026-10 起替代 `MINIO_ROOT_USER/PASSWORD`） |

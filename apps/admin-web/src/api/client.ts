@@ -547,6 +547,14 @@ client.interceptors.response.use(
     // W3：带 skipGlobalToast 的请求（SSE 换票）由调用方自己收敛提示节奏——
     // 这里不弹，但**仍打标**（否则页面 catch 的兜底提示会补一条，等于没跳过）。
     const skipGlobalToast = originalRequest.skipGlobalToast === true;
+    // MEDIA-TOAST-01（blob 双 toast 修复）：`responseType:'blob'` 的错误体是 Blob，
+    // 本层 translateByErrorCode / pickBusinessMessage 恒拿不到东西，只能弹
+    // http.error.<status> 通用文案；而 blob 调用方（如 sops.viewMedia）会把 Blob
+    // 解析成带 errorCode 的**新对象**再交 showApiError 弹具体文案。若本层先弹通用
+    // 并打标，解析出的新对象不带标 → 同一失败弹两条（通用状态 + 具体错误）。
+    // 因此 blob 4xx：本层不弹、不打标，把唯一一条提示交给页面兜底；
+    // 非 blob 的通用错误 toast 逐位不变（全站依赖，约 90 处）。
+    const isBlobResponse = originalRequest.responseType === 'blob';
     // Show a user-friendly toast for common HTTP errors (skip 401 which is handled above)
     if (status && status !== 401) {
       // F-1：HTTP 状态文案走 i18n（key: http.error.<code>），业务 message/error 仍优先。
@@ -576,8 +584,17 @@ client.interceptors.response.use(
         i18n.t(httpKey, { status });
       // TOAST-DEDUPE：同一次并发扇出会同时到达多条相同失败，只弹第一条。
       // 无论弹没弹都要打标（否则页面 catch 兜底补弹，去重失效）。
-      if (!skipGlobalToast && shouldShowToast(msg)) antMessage.error(msg, 4);
-      markToastedByClient(rejectValue);
+      // blob 4xx 是唯一例外：见上方 MEDIA-TOAST-01——这里弹+打标会和页面解析后
+      // 的具体文案形成双 toast。仍把状态文案挂到 reject 值上：没有解析器的调用方
+      // （下载/导出）走 showApiError 兜底时拿到的是同一条文案，提示不丢、也不双弹。
+      if (isBlobResponse) {
+        if (rejectValue !== null && typeof rejectValue === 'object') {
+          (rejectValue as Record<string, unknown>)['message'] = msg;
+        }
+      } else {
+        if (!skipGlobalToast && shouldShowToast(msg)) antMessage.error(msg, 4);
+        markToastedByClient(rejectValue);
+      }
     } else if (!err.response) {
       // Network error
       const netMsg = i18n.t('http.error.network');

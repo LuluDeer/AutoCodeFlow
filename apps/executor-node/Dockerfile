@@ -25,7 +25,11 @@ USER appuser
 EXPOSE 8002
 
 # O-1: 内置健康探针（独立 docker run / K8s 形态可用）
+# 2026-12-06 体检补漏：busybox wget 把 localhost 解析到 ::1，而服务默认绑
+# 127.0.0.1:8002（E-25；compose 显式 BIND_ADDRESS=0.0.0.0 也仍是 IPv4）⇒
+# 镜像自带探针恒 connection refused（2026-10-01 staging 实锤同因；compose 的
+# healthcheck 早已改 127.0.0.1，此处漏改）。
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-  CMD wget -qO- http://localhost:8002/health || exit 1
+  CMD wget -qO- http://127.0.0.1:8002/health || exit 1
 
 CMD ["node", "dist/main.js"]
