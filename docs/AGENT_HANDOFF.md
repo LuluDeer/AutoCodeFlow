@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 181 轮 · 严格日期全收口 + env 布尔跨端）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 严格日期全收口 | `fix-date-final3`：最后 3 处（app-deployment.since/until + task-definition-import.exportedAt）`@IsISO8601→IsCalendarDate`；实测 exportedAt 虽「仅供参考」但经 ValidationPipe 参与校验（坏日期真的 400）；**全仓 0 处真实 @IsISO8601 装饰器用法**（唯一在 is-calendar-date.constraint.ts 内部的格式闸复用）；32 passed | 2 DTO + 2 spec |
+| 剪贴板降级审计 | `audit-clipboard-fallback`：抽查 9 复制点，全站统一 `copyText`（writeText→catch→execCommand→boolean）已被 28 处调用；**1 缺陷** —— `FailureDiagnosisCard` 自带 legacyCopy 只在 clipboard API 缺失时降级、writeText reject（权限/焦点）时不降级直接报错 → 复用 copyText；20 passed 反证（回退即红） | FailureDiagnosisCard.tsx + spec |
+| env 布尔跨端审计 | `audit-env-boolean`：抽查 9 布尔 env，**1 真实跨端漂移** —— `EXECUTOR_PULL_MODE=TRUE` 时 python pydantic bool=True 进 pull、node 严格 `=== 'true'` 仍 push（NAT 部署 node 永远收不到任务）→ node 新增 `envBool`（trim+lower，真值 true/1/yes/on/t/y）兼容；79+29 passed，19 反证；另 2 漂移在授权范围外（REQUIRE_TOKEN、 EXECUTOR_ALLOW_PRIVATE_NETWORK） | config.ts + spec |
+
+**集成（lead 亲自处理）**
+- **测试契约修复**：envBool 改动使 `install-wizard-network-mode.test.ts` 的 `process.env.EXECUTOR_PULL_MODE` 字面量断言失败 → 实现正确（envBool 用 `envBool('X')`），放宽断言为键名匹配（`toMatch(/EXECUTOR_PULL_MODE/)`），6 passed。
+- **bundle 摘要**：executor-node/src/config.ts 是 bundle 输入 → digest:regen 回填。
+- lint:api 一处 prettier（import 顺序）→ `eslint --fix`。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **505 files / 3,970 passed / 1 skipped**；后端 32 + node 79 + 剪贴板 6 passed；19×2 烟测 exit 0。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- env 布尔残留：REQUIRE_TOKEN（python TRUE/1/yes/on fail-closed vs node 严格 true）、EXECUTOR_ALLOW_PRIVATE_NETWORK 三方不齐（admin-api 两处 safe-http.util.ts 旁路需同步）；真正统一需 packages/* 共享 envBool。
+- 剪贴板残留：execCommand 已废弃、沙箱仍可能失败（copyText 返回 false 如实报错）；仅细读 9 复制点。
+- 严格日期残留：两条陈旧注释（app-deployment.service.ts:620、artifacts.service.ts:531）仍写「@IsISO8601 拦下」，无权文件未改。
+- 本地 `develop` 领先 `origin/develop` **323 个提交**（本轮 3 个：2 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 179 轮 · 严格日期接线 + artifact 清理 + Drawer 焦点）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
