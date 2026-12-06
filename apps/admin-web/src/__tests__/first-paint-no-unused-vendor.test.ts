@@ -254,10 +254,16 @@ describe.skipIf(!hasBuild)('首屏 preload 白名单（PERF-01 monaco / WEB-1 re
     // 且 modulepreload ≤ 24 那条（不含 CSS/script）原样保留。
     const basenames = firstPaintBasenames();
     expect(basenames.length, `首屏资源 ${basenames.length} 条（>25）`).toBeLessThanOrEqual(25);
-    expect(
-      basenames.filter((f) => f.startsWith('preload-helper')),
-      '首屏资源数超限又找不到 preload-helper——说明多出来的不是它，请找出真正的新 chunk',
-    ).not.toEqual([]);
+    // 25 条上界里比旧的 24 条多出的那 1 个名额，只留给 preload-helper：
+    // 若资源数 ≤24，说明本轮产物根本没用到额外名额（如 bundler 升级后不再
+    // 产出该 helper chunk），不应要求它存在；一旦用到 25 条，多出来的仍必须
+    // 是 preload-helper，否则红——判据的牙不变。
+    if (basenames.length > 24) {
+      expect(
+        basenames.filter((f) => f.startsWith('preload-helper')),
+        '首屏资源数超限又找不到 preload-helper——说明多出来的不是它，请找真正的新 chunk',
+      ).not.toEqual([]);
+    }
   });
 
   it('壳层专属前缀的 chunk 不得进首屏（tabs-/modal-/skeleton- 例外，理由见注释）', () => {
