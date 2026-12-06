@@ -148,6 +148,14 @@ function renderTelemetry() {
   );
 }
 
+const originalMatchMedia = window.matchMedia;
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
 beforeEach(() => {
   // 每个用例回到 admin 主体，避免上一个非 admin 用例的 role 泄漏到后续用例。
   authState.user = { id: 1, role: 'admin' };
@@ -157,6 +165,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.matchMedia = originalMatchMedia;
   Modal.destroyAll();
   document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
   vi.clearAllMocks();
@@ -324,5 +333,13 @@ describe('R311 TTFV 授权设置', () => {
     expect(screen.queryByTestId('telemetry-coverage-alert')).toBeNull();
     expect(screen.queryByTestId('telemetry-reauthorize-btn')).toBeNull();
     expect(screen.queryByTestId('telemetry-coverage-value')).toBeNull();
+  });
+
+  it('移动端渲染遥测安装卡片列表而非桌面表格', async () => {
+    setViewportMobile(true);
+    renderTelemetry();
+    const list = await screen.findByTestId('telemetry-mobile-list');
+    expect(await within(list).findByText('inst-alpha')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

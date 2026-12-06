@@ -1,6 +1,6 @@
 # autocodeflow-http
 
-> **版本与发布状态**：`0.3.2`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
+> **版本与发布状态**：`0.3.3`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
 
 AutoCodeFlow 任务脚本的 HTTP 客户端库：内置**重试（tenacity）、Bearer 鉴权、
 熔断器（circuit breaker）**，基于 httpx 的异步实现。

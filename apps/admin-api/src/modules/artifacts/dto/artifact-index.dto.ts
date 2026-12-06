@@ -1,7 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsBoolean,
-  IsISO8601,
   IsIn,
   IsOptional,
   IsString,
@@ -9,6 +8,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { Transform, Type } from "class-transformer";
+import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import { ARTIFACT_EXTENSION_FILTERS } from "../artifacts.constants";
 
@@ -54,7 +54,7 @@ export class ListArtifactRowsDto extends PageQueryDto {
       "仅返回 createdAt >= 该时刻的产物（ISO-8601 闭区间起点；非法格式 400 VALIDATION_FAILED）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   @Type(() => String)
   from?: string;
 
@@ -64,7 +64,7 @@ export class ListArtifactRowsDto extends PageQueryDto {
       "仅返回 createdAt <= 该时刻的产物（ISO-8601 闭区间终点；from>to 400 VALIDATION_FAILED）",
   })
   @IsOptional()
-  @IsISO8601()
+  @IsCalendarDate()
   @Type(() => String)
   to?: string;
 

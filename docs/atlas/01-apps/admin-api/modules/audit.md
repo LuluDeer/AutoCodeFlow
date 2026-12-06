@@ -1,6 +1,6 @@
 # audit 模块 — 审计日志
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-11-03 · 对应代码: apps/admin-api/src/modules/audit
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-06 · 对应代码: apps/admin-api/src/modules/audit
 
 ## 职责
 
@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **97** 个 action / **20** 个域（2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
+共 **99** 个 action / **20** 个域（2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
 调用点——`auditHighRisk("executor.rotate_token" | "executor.delete" | "executor.install_cmd_viewed", …)`——
 一条都扫不到，于是「代码 73 / 表格 74」长期差一条、守卫照样绿；现在认第二个入口，两边应当**相等**。
 同轮还补了 camelCase：正则此前只认小写，5 个 camelCase action 一直是盲区）。
@@ -99,7 +99,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 | `registry` | `registry.npm.list` · `registry.pypi.upload` |
 | `sop` | `sop.assign` · `sop.assignment.cancel` · `sop.clarification.escalated` · `sop.clarify` · `sop.complete` · `sop.deprecate` · `sop.draft` · `sop.publish` · `sop.reply` · `sop.restore` · `sop.timeout.stalled` · `sop.timeout.unclaimed` · `sop.update` |
 | `subscription` | `subscription.create` · `subscription.deadLetter.delete` · `subscription.delete` · `subscription.update` |
-| `task` | `task.analyzeExecution` · `task.batch_delete` · `task.batch_pause` · `task.batch_resume` · `task.batch_trigger` · `task.create` · `task.delete` · `task.fire_point_consumed` · `task.import` · `task.killExecution` · `task.pause` · `task.resume` · `task.rollback` · `task.rollbackToVersion` · `task.trigger` · `task.trigger_api` · `task.trigger_dependency` · `task.trigger_webhook` · `task.update` · `task.updateGlue` · `task.webhook_disable` |
+| `task` | `task.analyzeExecution` · `task.batch_delete` · `task.batch_pause` · `task.batch_resume` · `task.batch_trigger` · `task.create` · `task.delete` · `task.fire_point_consumed` · `task.import` · `task.killExecution` · `task.pause` · `task.resume` · `task.rollback` · `task.rollbackToVersion` · `task.trigger` · `task.trigger_api` · `task.trigger_dependency` · `task.trigger_webhook` · `task.update` · `task.updateGlue` · `task.webhook_disable` · `task.webhook_enable` · `task.webhook_rotate` |
 | `task_template` | `task_template.delete` · `task_template.import` · `task_template.update` |
 | `user` | `user.create` · `user.delete` · `user.update` |
 | `workbench` | `workbench.rewind` |
@@ -113,9 +113,9 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 - `detail` 只放 id、状态迁移两端、长度这类**事实**，**不放正文**（澄清问题/答复/交付结果/密钥）。
 ## 与其他模块的关系
 
-- **被广泛依赖（被依赖方）**：auth、users、api-keys、application、executor、notification、task 各 controller/service/processor 均注入 `AuditService`（`AuditModule` 仅依赖 TypeORM，无反向依赖，不会成环）。
+- **被广泛依赖（被依赖方）**：auth、users、api-keys、application、executor、notification、task、config（`@Optional` fail-open）等 controller/service/processor 均注入 `AuditService`（`AuditModule` 仅依赖 TypeORM，无反向依赖，不会成环）。
 - **依赖数据层**：`TypeOrmModule.forFeature([AuditLog])` + `DataSource`（bypass 事务用）；实体细节见 [../../03-data/README.md](../../../03-data/README.md)（规划中）。
-- **与 [config.md](config.md) 的区别**：config 模块有自己的 `config_history`（配置值变更史），不是本表；审计表面向"操作动作"，不存值前后镜像以外的配置语义。
+- **与 [config.md](config.md) 的关系**：config 模块的 `config_history` 是**值级**变更史（新旧值 + valueType/isSecret + 操作人），**不是本表**；但配置写路径**同时**经 `safeAudit` 写本表（`config.create` / `config.update` / `config.delete`，回滚复用 update/delete 并以 `detail.viaRollback` / `historyId` 标记）。两套记录线并存、语义不同：`config_history` 回答「值从什么变成什么」，`audit_logs` 回答「谁在什么时候动了哪个键」（append-only、不可改删）。
 
 ## 常见改动场景
 
@@ -127,5 +127,5 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 ## 相关文档
 
 - 认证/用户/API Key 三个主要写入方：[auth.md](auth.md) / [users.md](users.md) / [api-keys.md](api-keys.md)
-- 系统配置历史（另一条记录线）：[config.md](config.md)
+- 系统配置历史（config_history，与配置审计并存的另一条记录线）：[config.md](config.md)
 - 安全模型：[../../04-flows/security-model.md](../../../04-flows/security-model.md)

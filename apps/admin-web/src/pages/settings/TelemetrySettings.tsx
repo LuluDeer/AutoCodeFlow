@@ -28,6 +28,8 @@ import { message } from '../../utils/toast';
 import { Modal as confirmModal } from '../../utils/modal';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
+import TelemetryMobileList from './TelemetryMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import '../../i18n';
 
 const { Text, Title } = Typography;
@@ -75,6 +77,7 @@ const COVERAGE_TAG_COLOR: Record<TelemetryStatus['coverage'], string> = {
 
 export default function TelemetrySettings() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const isAdmin = useAuthStore((s) => isAdminUser(s.user));
   const qc = useQueryClient();
   /** null = 无待确认操作；true/false = 待写入的 optIn 值（Popconfirm 的载荷）。 */
@@ -273,16 +276,25 @@ export default function TelemetrySettings() {
             </Popconfirm>
             <Text>{t('sysSettings.telemetry.switch')}</Text>
           </Space>
-          <Table<TelemetryInstall>
-            loading={isLoading}
-            dataSource={status?.installs ?? []}
-            rowKey="installId"
-            columns={columns}
-            size="small"
-            pagination={false}
-            scroll={{ x: 700 }}
-            locale={{ emptyText: t('sysSettings.telemetry.empty') }}
-          />
+          {isMobile ? (
+            <TelemetryMobileList
+              rows={status?.installs ?? []}
+              columns={columns}
+              loading={isLoading}
+              emptyText={t('sysSettings.telemetry.empty')}
+            />
+          ) : (
+            <Table<TelemetryInstall>
+              loading={isLoading}
+              dataSource={status?.installs ?? []}
+              rowKey="installId"
+              columns={columns}
+              size="small"
+              pagination={false}
+              scroll={{ x: 700 }}
+              locale={{ emptyText: t('sysSettings.telemetry.empty') }}
+            />
+          )}
         </>
       )}
     </Card>

@@ -51,6 +51,11 @@ ALWAYS_DENY_CLASSES = (
     'reserved',
 )
 
+#: 形态解析规则（不是独立类别）：`protocol.json` 的 description 明写「按内嵌
+#: IPv4 判定」，`categories.order` 里也没有它们。期望结论必须按内嵌 IPv4 算：
+#: 内嵌公网 ⇒ 放行；内嵌受限类别 ⇒ 按该类别的开关语义。
+FORM_CLASSES = ('ipv4Mapped', 'ipv4Compatible', 'nat64', 'sixtofour')
+
 
 def _find_protocol() -> pathlib.Path:
     here = pathlib.Path(__file__).resolve()
@@ -110,6 +115,29 @@ def _contract_examples(class_name: str):
     return ADDRESS_CLASSES[class_name]['examples']
 
 
+def _embedded_ipv4(example: str, class_name: str) -> str:
+    """从四种「形态解析规则」的示例里取出内嵌 IPv4 字面量（契约 description 规定）。
+
+    取不到返回空串（测试会断言非空，防止契约示例改写后本用例静默空转）。
+    """
+    try:
+        ip = ipaddress.IPv6Address(example.split('/')[0])
+    except ValueError:
+        return ''
+    packed = ip.packed
+    if class_name == 'ipv4Mapped':
+        return str(ip.ipv4_mapped) if ip.ipv4_mapped is not None else ''
+    if class_name == 'ipv4Compatible':
+        return str(ipaddress.IPv4Address(packed[12:16])) if packed[:12] == bytes(12) else ''
+    if class_name == 'nat64':
+        if packed[:4] == b'\x00\x64\xff\x9b' and packed[4:12] == bytes(8):
+            return str(ipaddress.IPv4Address(packed[12:16]))
+        return ''
+    if class_name == 'sixtofour':
+        return str(ipaddress.IPv4Address(packed[2:6])) if packed[:2] == b'\x20\x02' else ''
+    return ''
+
+
 @pytest.mark.parametrize('class_name', ALWAYS_DENY_CLASSES)
 def test_default_posture_denies_always_deny_classes_under_switch_on(
         class_name, monkeypatch):
@@ -145,13 +173,15 @@ def test_default_posture_allows_private_ipv4_under_switch_on(monkeypatch):
 def test_default_posture_denies_everything_under_switch_off(monkeypatch):
     """开关关闭（默认部署）：除公网外全拒。旧新姿态在这一档一致，回收不应改变它。
 
-    `ipv4Mapped` 类**不参与**本断言：契约对它的规则是「完全按内嵌 IPv4 判定」，
-    所以 `::ffff:8.8.8.8`（内嵌公网）在这一档**应当放行**。该类的语义由
-    `tests/test_network_policy_ipv4_mapped.py` 单独钉住。
+    四个**形态解析规则**（`FORM_CLASSES`）不参与本循环：契约描述它们是「按内嵌
+    IPv4 判定」，内嵌公网（如 `::0808:0808` ⇒ 8.8.8.8）在这一档**应当放行**，
+    不适用「一律拒」。它们由下面的
+    `test_default_posture_forms_follow_embedded_ipv4_under_switch_off` 逐类断言，
+    不是整段跳过。
     """
     monkeypatch.setattr(execute_module.settings, 'allow_private_network', False)
     for class_name, body in ADDRESS_CLASSES.items():
-        if class_name == 'ipv4Mapped':
+        if class_name in FORM_CLASSES:
             continue
         for example in body['examples']:
             if '%' in example:
@@ -162,6 +192,40 @@ def test_default_posture_denies_everything_under_switch_off(monkeypatch):
                 continue        # 主机名形态（localhost / foo.localhost）同样全拒
             assert _package_url_host_denied(example) is True, (
                 f'{class_name} 的示例 {example} 在开关关闭时被放行'
+            )
+
+
+def test_default_posture_forms_follow_embedded_ipv4_under_switch_off(monkeypatch):
+    """开关关闭时，四种形态解析规则**按内嵌 IPv4** 判定（不是独立类别）。
+
+    契约依据（`packages/executor-protocol/protocol.json`）：
+
+    * `networkPolicy.categories.order` 只列七个类别，**不含**这四个名字 ⇒ 它们
+      不是「第八~十一类」，而是 `addresses` 里的形态解析规则；
+    * `addresses.{ipv4Compatible,nat64,sixtofour}.description` 逐条写「按内嵌
+      IPv4 判定」，`ipv4Mapped` 写「**完全**按内嵌 IPv4 判定」；
+    * 期望结论因此是：内嵌 **公网** ⇒ 不属于七类受限 ⇒ **放行**（如
+      `::0808:0808` / `64:ff9b::0808:0808` / `2002:0808:808::` 的内嵌 8.8.8.8）；
+      内嵌 **私网** ⇒ `privateIPv4` ⇒ 开关关闭时**拒**；内嵌 loopback ⇒ 恒拒。
+    """
+    monkeypatch.setattr(execute_module.settings, 'allow_private_network', False)
+    category_order = PROTOCOL['networkPolicy']['categories']['order']
+    for class_name in FORM_CLASSES:
+        body = ADDRESS_CLASSES[class_name]
+        assert class_name not in category_order, (
+            f'{class_name} 出现在契约类别表里 —— 形态解析规则的判定口径需要重算'
+        )
+        assert '内嵌 IPv4' in body['description'], (
+            f'{class_name} 的契约描述不再声明「按内嵌 IPv4 判定」—— 本用例期望值失效'
+        )
+        for example in body['examples']:
+            inner = _embedded_ipv4(example, class_name)
+            assert inner, f'{class_name} 的示例 {example} 取不到内嵌 IPv4'
+            inner_category = classify_restricted_address(inner)
+            expected_denied = inner_category is not None  # 开关关闭：受限类别全拒，公网放行
+            assert _package_url_host_denied(example) is expected_denied, (
+                f'{class_name} 的示例 {example}（内嵌 {inner}，类别 {inner_category!r}）'
+                f'在开关关闭时应 denied={expected_denied}'
             )
 
 

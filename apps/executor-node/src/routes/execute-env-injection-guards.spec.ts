@@ -223,7 +223,9 @@ describe('R19 · 平台 env 的边界分支', () => {
     // 多出 D: 前缀而与生产逐字不等。
     const artifactsDir = path.join('/tmp/test-workdir', 'exec-env-artifacts-fail', 'artifacts');
     (mockFs.mkdirSync as jest.Mock).mockImplementation((p: fs.PathLike) => {
-      if (String(p) === artifactsDir) throw new Error('EACCES');
+      // workspace helper 会先 path.resolve 再 mkdir（win32 上会补盘符），
+      // 故与期望目录比较时必须两边都归一化。
+      if (path.resolve(String(p)) === path.resolve(artifactsDir)) throw new Error('EACCES');
       return undefined;
     });
     const env = await prepareEnv({

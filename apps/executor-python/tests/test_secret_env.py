@@ -112,6 +112,31 @@ class TestInjectableSecretName:
         """PYTHON* 前缀被拒绝——执行器必须独占日志编码开关（I18N-01）。"""
         assert is_injectable_secret_name(name) is False
 
+    @pytest.mark.parametrize('name', [
+        '__proto__', 'constructor', 'prototype',
+        '__PROTO__', 'Constructor', 'Prototype',
+    ])
+    def test_prototype_semantic_names_rejected(self, name):
+        """对象原型语义键名三端同拒。
+
+        python 的 dict 没有原型链语义、本可正常注入；但 node 在普通对象上写
+        ``env['__proto__']`` 会被 Object.prototype setter 静默吞值，admin 侧也要
+        在保存时挡住。三端必须给出同一个判定（见 test_secret_env_parity.py）。
+        """
+        assert is_injectable_secret_name(name) is False
+
+    def test_prototype_semantic_names_not_injected(self):
+        """行为级反证：三个原型语义键名都进 skipped，普通键照常写入。"""
+        env = {}
+        skipped = inject_secret_env(env, {
+            '__proto__': 'v',
+            'constructor': 'v',
+            'prototype': 'v',
+            'GOOD_KEY': 'ok',
+        })
+        assert sorted(skipped) == ['__proto__', 'constructor', 'prototype']
+        assert env == {'GOOD_KEY': 'ok'}
+
 
 class TestInjectSecretEnv:
     def test_injects_under_original_name(self):

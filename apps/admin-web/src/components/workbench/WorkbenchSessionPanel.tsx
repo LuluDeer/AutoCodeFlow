@@ -62,6 +62,26 @@ export function isTerminalSession(status: string): boolean {
   return isTerminalStatus(status);
 }
 
+/**
+ * 纵深防御：后端下发的 `reviewUrl` / `downloadUrl` 都是站内相对路径
+ * （`/agent-sessions?...` 与 `/api/tasks/executions/...`，见 admin-api
+ * workbench.controller.ts 的 reviewBase / artifactDownloadUrl），不经用户输入。
+ * 但若上游数据被污染或遭中间人篡改，裸 `<a href>` 可能变成 javascript:/data:
+ * 的 XSS 入口或外链钓鱼跳板，因此这里只放行以单个 `/` 开头的站内相对路径。
+ * 拒绝：非 `/` 开头（javascript:/data:/mailto:/绝对 URL）、`//host`（协议相对
+ * 外链），以及控制字符与反斜杠（URL 解析器会剥离前者、把后者当 `/`，可把
+ * 看似站内的路径拼成 `//host`）。
+ */
+export function safeSessionHref(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return undefined;
+  // 用动态字符码构造，避免控制字符正则触发 no-control-regex lint（语义等价）。
+  const CONTROL_OR_BACKSLASH = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}\\\\]`);
+  if (CONTROL_OR_BACKSLASH.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 /** 刷新恢复专用卡片：与 WorkbenchSessionAction 同构，但不依赖页面内表单锚点。 */
 export function WorkbenchSessionRestoreCard({
   sessionId, session, error, starting, onStart,
@@ -244,29 +264,32 @@ export default function WorkbenchSessionPanel({ session }: { session: WorkbenchS
           })}
           {approvalItems.length > 0 ? (
             <div style={{ marginTop: 4 }}>
-              {approvalItems.map((item) => (
-                <div
-                  key={item.approvalKey}
-                  data-testid="workbench-session-approval-item"
-                  style={{ fontSize: 12 }}
-                >
-                  <Typography.Text code>{item.toolName}</Typography.Text>
-                  {' · '}
-                  <Tag>{item.status}</Tag>
-                  {' · '}
-                  <Typography.Text code>{item.approvalKey}</Typography.Text>
-                  {item.reason ? ` · ${item.reason}` : ''}
-                  {item.reviewUrl ? (
-                    <Typography.Link
-                      href={item.reviewUrl}
-                      data-testid="workbench-session-approval-link"
-                      style={{ marginLeft: 8 }}
-                    >
-                      {item.status}
-                    </Typography.Link>
-                  ) : null}
-                </div>
-              ))}
+              {approvalItems.map((item) => {
+                const reviewHref = safeSessionHref(item.reviewUrl);
+                return (
+                  <div
+                    key={item.approvalKey}
+                    data-testid="workbench-session-approval-item"
+                    style={{ fontSize: 12 }}
+                  >
+                    <Typography.Text code>{item.toolName}</Typography.Text>
+                    {' · '}
+                    <Tag>{item.status}</Tag>
+                    {' · '}
+                    <Typography.Text code>{item.approvalKey}</Typography.Text>
+                    {item.reason ? ` · ${item.reason}` : ''}
+                    {reviewHref ? (
+                      <Typography.Link
+                        href={reviewHref}
+                        data-testid="workbench-session-approval-link"
+                        style={{ marginLeft: 8 }}
+                      >
+                        {item.status}
+                      </Typography.Link>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </div>
@@ -274,23 +297,26 @@ export default function WorkbenchSessionPanel({ session }: { session: WorkbenchS
           <Typography.Text type="secondary">{t('workbench.session.artifacts', { count: session.artifacts.length })}</Typography.Text>
           {session.artifacts.length > 0 ? (
             <div style={{ marginTop: 4 }}>
-              {session.artifacts.map((a) => (
-                <div key={a.id} style={{ fontSize: 12 }}>
-                  {a.downloadUrl ? (
-                    <Typography.Link
-                      href={a.downloadUrl}
-                      download={a.name}
-                      data-testid="workbench-session-artifact-link"
-                    >
-                      {a.name}
-                    </Typography.Link>
-                  ) : (
-                    <span>{a.name}</span>
-                  )}
-                  {' · '}
-                  {a.size}B
-                </div>
-              ))}
+              {session.artifacts.map((a) => {
+                const downloadHref = safeSessionHref(a.downloadUrl);
+                return (
+                  <div key={a.id} style={{ fontSize: 12 }}>
+                    {downloadHref ? (
+                      <Typography.Link
+                        href={downloadHref}
+                        download={a.name}
+                        data-testid="workbench-session-artifact-link"
+                      >
+                        {a.name}
+                      </Typography.Link>
+                    ) : (
+                      <span>{a.name}</span>
+                    )}
+                    {' · '}
+                    {a.size}B
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </div>

@@ -24,6 +24,7 @@ export default {
   'appDeploy.alert.noExecutorTitle': 'No executors available',
   'appDeploy.alert.pendingApprovalAdmin': '{{count}} deploy request(s) awaiting approval (two-person rule: the requester cannot approve)',
   'appDeploy.alert.pendingApprovalOwner': 'A deploy request is awaiting approval from the device owner or an administrator; it will be dispatched only after approval',
+  'appDeploy.announce.more': 'and {{count}} more',
   'appDeploy.approval.approved': 'Approved',
   'appDeploy.approval.cancelled': 'Cancelled',
   'appDeploy.approval.pending': 'Pending Approval',

@@ -181,6 +181,28 @@ describe('UI-03 折叠态与持久化', () => {
     expect(readCollapsedPreference()).toBe(true);
   });
 
+  it('769–991px 桌面窄屏自动折叠为 80px 图标栏，且不写用户偏好', async () => {
+    // E 组审计：769–991 仍走桌面壳层，220px 侧栏把内容区压到 549px。
+    // useIsMobile 的 768 查询必须为 false；仅 991 查询命中。
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 991px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+    renderLayout();
+    await waitFor(() => {
+      expect(screen.getByTestId('sider-toggle').getAttribute('aria-expanded')).toBe('false');
+    });
+    expect(screen.queryByText('AutoCodeFlow')).toBeNull();
+    // 自动折叠是运行态，不得污染用户的持久化偏好。
+    expect(readCollapsedPreference()).toBe(false);
+  });
+
   it('readMenuOpenKeys 过滤非法残留键并回退默认展开（执行中心 g-adm-exec）', () => {
     const validKeys = ['g-adm-exec', 'g-adm-sop', 'g-adm-res', 'g-adm-sys'];
     // 无持久化 → 默认展开业务主域「执行中心」

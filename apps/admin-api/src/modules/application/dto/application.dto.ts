@@ -11,10 +11,81 @@ import {
   Validate,
   ValidatorConstraint,
   ValidatorConstraintInterface,
+  ValidationOptions,
+  registerDecorator,
 } from "class-validator";
 import { ApplicationStatus } from "../entities/application.entity";
 // P3-2（2026-10-25 审计）：env 载荷闸与部署面同口径（A-11：50 键/单值 4KB）。
 import { DeploymentEnvSizeConstraint } from "./app-deployment.dto";
+import { CONTROL_CHARS_RE } from "../../../common/utils/control-chars";
+
+/**
+ * C0/Cf 写面纵深防御（C0 审计）：判据复用 `common/utils/control-chars` 的单一
+ * 事实源 `CONTROL_CHARS_RE`（与 Task.name 写面、输出侧日志净化共用同一字符类）。
+ * webhook / executor-package / notification 的字段直接复用本 decorator，避免
+ * 每个字段各写一份正则导致漂移；输出侧 `sanitizeLogText` 仍是独立兜底，本
+ * 校验不替代它。
+ *
+ * 只判「有没有控制字符」，不叠加 Task.name 的「非空 / 首尾空白 / ≤255」规则：
+ * description/title 等自由文本字段可以直接复用，中文 / emoji / 空格照常通过。
+ * 非字符串交给 `@IsString` / `@IsOptional` 处理，这里不重复报错。
+ */
+
+@ValidatorConstraint({ name: "isControlCharFree", async: false })
+export class IsControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== "string") return true;
+    return !CONTROL_CHARS_RE.test(value);
+  }
+
+  defaultMessage(): string {
+    return "不能包含换行、控制符等不可见字符";
+  }
+}
+
+/** 放在 `@IsString()` 之后：类型不对时先报类型错误。 */
+export function IsControlCharFree(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "isControlCharFree",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: IsControlCharFreeConstraint,
+    });
+  };
+}
+
+/**
+ * C0 审计（env 嵌套写面）：env 是 `Record<string,string>`，值会落库 jsonb +
+ * 读面掩码 + 推执行器。当前无日志插值路径（靠输出侧 sanitizeLogText 兜底），
+ * 但 env 值可含 CRLF/ESC，将来新增日志即泄漏——属纵深防御缺口，在 DTO 写面
+ * 入口把每个键/值的 C0/Cf 直接拒掉。
+ *
+ * 判据复用 `CONTROL_CHARS_RE` 单一事实源（与上面的标量字段、Task.name 写面、
+ * 输出侧净化共用同一字符类），**不另写第二份正则**。与 P3-2 的
+ * DeploymentEnvSizeConstraint 并列：本约束只管控制字符，50 键/单值 4KB 语义
+ * 仍由体积闸负责；非对象形态交给 @IsObject/@IsOptional 把关，非字符串值交给
+ * 体积闸的 typeof 检查，均不重复报错。
+ */
+@ValidatorConstraint({ name: "envControlCharFree", async: false })
+export class EnvControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return true; // 形态交给 @IsObject/@IsOptional 把关
+    }
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      // Object.entries 的 key 恒为 string；val 的非 string 形态由体积闸拒绝。
+      if (CONTROL_CHARS_RE.test(key)) return false;
+      if (typeof val === "string" && CONTROL_CHARS_RE.test(val)) return false;
+    }
+    return true;
+  }
+
+  defaultMessage(): string {
+    return "env 的键和值不能包含换行、控制符等不可见字符（C0/Cf）";
+  }
+}
 
 /**
  * P3-2（2026-10-25 审计）：manifest 载荷体积红线（对照 CreateDeploymentDto
@@ -46,12 +117,56 @@ export class ApplicationManifestSizeConstraint implements ValidatorConstraintInt
   }
 }
 
+/**
+ * C0 审计（manifest 嵌套写面纵深）：manifest 是自由形状 jsonb，此前只有
+ * 64KB 总量闸，任意嵌套字符串值里的 C0/Cf 未在写面拦截。实证的消费点不止
+ * healthCheck.path（已有消费侧闸）：`POST /applications/:id/sync-tasks` →
+ * `syncTasksFromManifest` 取 `app.manifest.tasks[]`，`registerManifestTasks`
+ * 失败分支把 `taskDef.name/.id` **原样插值**进 logger（application.service.ts
+ * 的 `Task "${taskDef.name}" already exists` / `Failed to register task
+ * "${taskDef.name}": ${msg}`）——其中 name 带 C0/Cf 还能经 Task 写面校验被拒、
+ * 稳定触发该日志。故在写面递归拒掉所有字符串叶子（含对象键）里的 C0/Cf。
+ *
+ * 判据复用 `CONTROL_CHARS_RE` 单一事实源（与 IsControlCharFree / env 闸 /
+ * 输出侧 sanitizeLogText 共用），**不另写第二份正则**。与 P3-2 的体积闸并列、
+ * 职责不重叠：64KB 总量语义仍由 ApplicationManifestSizeConstraint 负责，本
+ * 约束只管控制字符；非对象形态交给 @IsObject/@IsOptional，非字符串叶子跳过。
+ * WeakSet 仅防循环引用导致递归爆栈（循环形态由体积闸拒绝），中文 / emoji /
+ * URL / 占位符 ${VAR} 等合法值照常通过。
+ */
+@ValidatorConstraint({
+  name: "applicationManifestControlCharFree",
+  async: false,
+})
+export class ApplicationManifestControlCharFreeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return this.walk(value, new WeakSet<object>());
+  }
+
+  private walk(node: unknown, seen: WeakSet<object>): boolean {
+    if (typeof node === "string") return !CONTROL_CHARS_RE.test(node);
+    if (node === null || typeof node !== "object") return true;
+    if (seen.has(node)) return true; // 循环引用由体积闸拒绝；这里只防递归爆栈
+    seen.add(node);
+    for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+      if (CONTROL_CHARS_RE.test(key)) return false;
+      if (!this.walk(val, seen)) return false;
+    }
+    return true;
+  }
+
+  defaultMessage(): string {
+    return "manifest 的键和嵌套字符串值不能包含换行、控制符等不可见字符（C0/Cf）";
+  }
+}
+
 export class CreateApplicationDto {
   @ApiProperty({
     maxLength: 100,
     description: "唯一应用名称",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;
@@ -59,6 +174,7 @@ export class CreateApplicationDto {
   @ApiPropertyOptional({ description: "应用描述" })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(500)
   description?: string;
 
@@ -68,6 +184,7 @@ export class CreateApplicationDto {
     description: "应用版本号（上限对齐 UploadApplicationDto.version）",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(50)
   version: string;
@@ -78,6 +195,7 @@ export class CreateApplicationDto {
     description: "运行时类型（上限对齐 UploadApplicationDto.runtime）",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(50)
   runtime: string;
@@ -86,19 +204,24 @@ export class CreateApplicationDto {
   // DTO 层收口，防异常载荷落库进列表读面）。gitRepo/packageUrl 是 URL 形态
   // （2048 对 URL 宽裕）；gitCommit 允许完整 sha256（64）加余量；entrypoint
   // 对齐 CreateDeploymentDto.startCommand 的 2000。
+  // C0 审计：以下自由文本字段同样补写面纵深，判据复用文件顶部的唯一
+  // decorator；URL / 版本号等合法值不含 \p{Cc}/\p{Cf}，不会被误伤。
   @ApiPropertyOptional({ maxLength: 2048 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2048)
   gitRepo?: string;
   @ApiPropertyOptional({ maxLength: 255 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(255)
   gitBranch?: string;
   @ApiPropertyOptional({ maxLength: 128 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(128)
   gitCommit?: string;
   @ApiPropertyOptional({ type: Object })
@@ -106,21 +229,27 @@ export class CreateApplicationDto {
   @IsObject()
   // P3-2：manifest 载荷体积闸（见常量注释）。
   @Validate(ApplicationManifestSizeConstraint)
+  // C0 审计：manifest 任意嵌套字符串/键的 C0/Cf 写面纵深（判据复用顶部单一正则）。
+  @Validate(ApplicationManifestControlCharFreeConstraint)
   manifest?: Record<string, any>;
   @ApiPropertyOptional({ type: Object })
   @IsOptional()
   @IsObject()
   // P3-2：env 与部署面同口径（50 键/单值 4KB，A-11）。
   @Validate(DeploymentEnvSizeConstraint)
+  // C0 审计：env 键/值嵌套写面的 C0/Cf 纵深，判据复用 CONTROL_CHARS_RE。
+  @Validate(EnvControlCharFreeConstraint)
   env?: Record<string, string>;
   @ApiPropertyOptional({ maxLength: 2000 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2000)
   entrypoint?: string;
   @ApiPropertyOptional({ maxLength: 2048 })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(2048)
   packageUrl?: string;
 
@@ -165,6 +294,7 @@ export class UpdateApplicationDto extends PartialType(CreateApplicationDto) {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(256)
   webhookSecret?: string;
 }
@@ -180,6 +310,7 @@ export class UploadApplicationDto {
     description: "应用名称",
   })
   @IsString()
+  @IsControlCharFree()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;
@@ -191,6 +322,7 @@ export class UploadApplicationDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(50)
   runtime?: string;
 
@@ -207,6 +339,7 @@ export class UploadApplicationDto {
   })
   @IsOptional()
   @IsString()
+  @IsControlCharFree()
   @MaxLength(50)
   version?: string;
 }

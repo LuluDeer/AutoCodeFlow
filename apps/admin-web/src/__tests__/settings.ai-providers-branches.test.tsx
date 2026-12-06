@@ -64,7 +64,7 @@
  *     （既有 notification-silences / settings.history-rollback 注记同款）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import AiProvidersSettings from '../pages/settings/AiProvidersSettings';
 import { aiApi } from '../api/ai';
 
@@ -216,6 +216,14 @@ const selectCol = (purposeLabel: string): HTMLElement => {
   return col!;
 };
 
+const originalMatchMedia = window.matchMedia;
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
 beforeEach(() => {
   vi.mocked(aiApi.listProviders).mockReset().mockResolvedValue(view([providerRow()]) as never);
   vi.mocked(aiApi.saveProvider).mockReset().mockResolvedValue(view([providerRow()]) as never);
@@ -225,11 +233,13 @@ beforeEach(() => {
   // antd 内部引用成游离节点，后续 toast 会渲染进不可见节点（文件头陷阱注②）。
   document.body.querySelectorAll('.ant-message-notice').forEach((el) => el.remove());
 });
+afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 afterEach(() => {
   cleanup();
   document.body.querySelectorAll('.ant-message-notice').forEach((el) => el.remove());
 });
+afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 describe('AiProvidersSettings：编辑器打开/保存/取消', () => {
   it('① 新增：打开编辑器是空 id + 默认 maxTokens/timeoutMs（enabled 开、supportsVideo 关）', async () => {
@@ -576,5 +586,13 @@ describe('AiProvidersSettings：解析告警与行内形态', () => {
     expect(screen.getByText('未配置')).toBeTruthy();
     // 无 label 时回落显示 id（不渲染空标签）
     expect(screen.getByText('p-legacy')).toBeTruthy();
+  });
+
+  it('移动端渲染 provider 卡片列表而非桌面表格', async () => {
+    setViewportMobile(true);
+    render(<AiProvidersSettings />);
+    const list = await screen.findByTestId('ai-providers-mobile-list');
+    expect(await within(list).findByText('Qwen VL')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

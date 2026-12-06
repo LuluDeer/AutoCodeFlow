@@ -74,12 +74,9 @@ import {
 import * as downloadLib from '../lib/download';
 import * as runCommandLib from '../run-command';
 import { isExecutorShuttingDown } from '../shutdown-state';
+import { __setGitRepoDnsResolverForTest } from '../git-repo-dns-resolver';
 import { buildChildEnv as _buildChildEnv } from '../env-whitelist';
-import {
-  buildToolchainForTest,
-  seedToolchainForTest,
-  invalidateToolchain,
-} from '../toolchain';
+import { buildToolchainForTest, seedToolchainForTest, invalidateToolchain } from '../toolchain';
 import * as interpreters from '../interpreters';
 import type { InterpreterInfo } from '../interpreters';
 import { venvBinaries } from '../python-venv';
@@ -228,7 +225,13 @@ async function waitForDeploymentStatus(post: jest.Mock, status: string): Promise
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // P2-B：gitRepo 的 DNS 闸必须可注入——否则 example.com 解析到 fake-IP
+  // （RFC2544 段）时整组部署用例会随本机代理配置随机变红。
+  __setGitRepoDnsResolverForTest(async () => ['192.0.2.1']); // TEST-NET-1，公网非受限类
   (mockFs.existsSync as jest.Mock).mockReturnValue(false);
+  // P2-A：startApp 的 realpath containment 在 mock fs 下需要真实形态的返回值；
+  // 恒等映射足以表达“无符号链接”的既有用例，需要逃逸场景的用例自行覆写。
+  (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: string) => p);
   (mockFs.mkdirSync as jest.Mock).mockReturnValue(undefined);
   // 缺陷 1 起 node 部署也要经工具链解析：默认种下"宿主 node 实跑验真通过"，
   // 使**存量** node 用例的期望（`cmd === 'node'`）逐字节保持，只让专门测

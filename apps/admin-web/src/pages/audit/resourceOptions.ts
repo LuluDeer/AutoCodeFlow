@@ -40,6 +40,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: read
       'notification_channel',
       'notification_digest',
       'notification_fanout',
+      'notification_webhook',
       'notification_silence',
     ],
   },

@@ -22,7 +22,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '../MarkdownView';
-import { clip, formatTime, statusTone } from '../../pages/workbench/format';
+import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { approvalStatusLabel, sessionStatusLabel, toolStatusLabel } from './statusLabel';
 
@@ -35,6 +35,19 @@ import type {
 } from '../../pages/workbench/types-public';
 
 const { Text } = Typography;
+
+/**
+ * 「过程」区工具调用的渲染上限（防御性渲染封顶）。
+ *
+ * 后端 `AgentSessionService.listToolCalls()` 没有 take/limit，实时增量
+ * `mergeToolCall()` 也不封顶——长会话里 `detail.toolCalls` 可以无界增长；
+ * 而每个 ToolCard 带一个 Collapse + 两段 <pre>，无上限 `.map()` 会把 DOM 撑爆。
+ *
+ * 渲染层只保留最近 MAX_RENDERED_TOOL_CALLS 条；头部计数仍报真实总数
+ * （优先 toolCallCount），被隐藏条数以 `+N` 明示——不新增 locale key，
+ * 与后端 steps 的 `slice(-50)` 及 WorkbenchPage 的历史截断提示同一口径。
+ */
+const MAX_RENDERED_TOOL_CALLS = 50;
 
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
 
@@ -113,7 +126,9 @@ function toolDuration(call: WorkbenchToolCall): string | null {
  */
 function StepCard({ step }: { step: WorkbenchStep }) {
   const { t } = useTranslation();
-  const body = step.content || step.contentPreview || '';
+  // 最后一道防线：即使调用方直接喂了未归一化的快照（回放/测试），
+  // 也不让后端 `[user:<id>]` 归因前缀进气泡。
+  const body = stripActorPrefix(step.role, step.content || step.contentPreview || '');
   const isUser = step.role === 'user';
   const isAssistant = step.role === 'assistant';
   const dense = !isUser && !isAssistant;
@@ -294,8 +309,16 @@ export default function WorkbenchTimeline({
   const isTerminal = isTerminalStatus(detail.status);
   const userSteps = detail.steps.filter((s) => s.role === 'user');
   const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
+  // 失败会话里常有一个「空 assistant step」（模型没产出正文）。它只会在时间线里
+  // 渲染「（本步暂无正文）」，而真正的失败原因在顶部横幅——空步骤是噪声，不是信息。
+  const visibleAssistantSteps = detail.errorMessage
+    ? assistantSteps.filter((s) => stripActorPrefix('assistant', s.content || s.contentPreview || '').trim())
+    : assistantSteps;
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
+  const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
+  const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
   const lastUserStep = userSteps[userSteps.length - 1];
+  const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
@@ -383,8 +406,8 @@ export default function WorkbenchTimeline({
               showIcon
               title={detail.errorMessage}
               className="cxwb-timeline-alert"
-              action={lastUserStep?.content ? (
-                <Button size="small" onClick={() => onRetry(lastUserStep.content || '')}>
+              action={lastUserText ? (
+                <Button size="small" onClick={() => onRetry(lastUserText)}>
                   {t('workbench.action.retry')}
                 </Button>
               ) : undefined}
@@ -396,7 +419,7 @@ export default function WorkbenchTimeline({
 
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
           {lastUserStep ? <StepCard step={lastUserStep} /> : null}
-          {assistantSteps.length > 0 ? assistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {visibleAssistantSteps.length > 0 ? visibleAssistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
           {isTerminal && conclusionText ? (
             <div className="cxwb-msg">
               <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
@@ -440,14 +463,17 @@ export default function WorkbenchTimeline({
                         {processOpen ? t('workbench.timeline.collapse') : t('workbench.timeline.expand')}
                       </Text>
                       <Text type="secondary" className="cxwb-msg-time">
-                        {t('workbench.timeline.tools', { count: detail.toolCalls.length })}
+                        {t('workbench.timeline.tools', { count: detail.toolCallCount ?? detail.toolCalls.length })}
+                        {hiddenToolCalls > 0 ? (
+                          <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
+                        ) : null}
                       </Text>
                     </span>
                   ),
                   children: (
                     <div className="cxwb-fold-body">
                       {processSteps.map((step) => <StepCard key={step.seq} step={step} />)}
-                      {detail.toolCalls.map((call, idx) => (
+                      {renderedToolCalls.map((call, idx) => (
                         <ToolCard key={call.id ?? `${call.toolName}-${idx}`} call={call} />
                       ))}
                     </div>

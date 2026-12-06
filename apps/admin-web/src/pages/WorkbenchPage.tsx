@@ -10,8 +10,10 @@ import '../styles/workbench-v2.css';
 import '../styles/console-v5.css';
 import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert } from 'antd';
+import { Alert, Button } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
@@ -29,6 +31,7 @@ import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
+import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-guidance';
 import { LAYOUT_TOKENS } from '../theme/tokens';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
@@ -60,6 +63,42 @@ function cancelConfirmationText(t: import('i18next').TFunction) {
     okText: t('workbench.cancel.confirmOk'),
     cancelText: t('workbench.cancel.confirmCancel'),
   };
+}
+
+/**
+ * 会话列表首屏加载失败时的左栏：读不到 ≠ 0 条。
+ * 标题仍叫「会话」，但计数显示「—」，并保留错误说明与重试入口。
+ */
+function WorkbenchSessionRailError({ error, onReload }: { error: string | null; onReload: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="cxwb-rail-body wb-ux-rail" data-testid="workbench-rail">
+      <div className="cxwb-rail-head">
+        <div className="cxwb-rail-title-row">
+          <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
+          <div className="cxwb-rail-tools">
+            <span className="cxwb-rail-count" data-testid="workbench-rail-count">
+              {t('workbench.session.countUnknown')}
+            </span>
+            <Button
+              type="text"
+              icon={<ReloadOutlined aria-hidden />}
+              aria-label={t('workbench.session.reload')}
+              onClick={onReload}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
+        <div className="cxwb-rail-error">
+          <span>{error}</span>
+          <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
+            {t('workbench.session.reload')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function WorkbenchPage() {
@@ -231,13 +270,37 @@ export default function WorkbenchPage() {
       ? () => handleRetry(lastUserPrompt)
       : undefined;
 
+  // 技术错误串对普通用户不可执行：模型路由缺失时给出去配置的路径，
+  // 原串降为次要信息（仍保留给排障，后端文案不动）。
+  const errorKind = classifyWorkbenchError(aggregatedError);
+  const errorTitle = errorKind === 'no_model_route' ? t('workbench.error.noModelTitle') : undefined;
+  const errorDescription = errorKind === 'no_model_route' && aggregatedError ? (
+    <div className="cxwb-error-guide">
+      <span>{t('workbench.error.noModelDesc')}</span>
+      <Link className="cxwb-error-guide-link" to={MODEL_SETTINGS_PATH}>
+        {t('workbench.error.noModelConfigure')}
+      </Link>
+      <span className="cxwb-error-guide-raw">
+        {t('workbench.error.rawDetail', { message: aggregatedError })}
+      </span>
+    </div>
+  ) : undefined;
+
   // 顶栏口径：会话总数优先用分页 total，进行中按与左栏一致的活跃状态集统计。
+  // 会话列表首屏失败时 sessions 恒为空、total 恒为 0——那是「读不到」不是「没有」，
+  // 计数必须显示「—」而不是 0（与错误文案「这不代表没有历史会话」自洽）。
+  const sessionsUnknown = sessionCtl.sessionsState === 'error';
+  // 错误态用本地化「—」穿过 i18n 插值，渲染成「— 个会话 · — 个进行中」；
+  // WorkbenchShell 的计数 props 已放宽为 number | string，无需类型逃逸。
+  const unknownCount = t('workbench.session.countUnknown');
   const sessionCount = sessionCtl.sessionsTotal > 0 ? sessionCtl.sessionsTotal : sessionCtl.sessions.length;
   const activeCount = sessionCtl.sessions.filter(
     (item) => item.status === 'running' || item.status === 'waiting_input' || item.status === 'waiting_approval',
   ).length;
 
-  const rail = (
+  const rail = sessionsUnknown ? (
+    <WorkbenchSessionRailError error={sessionCtl.sessionsError} onReload={sessionCtl.reloadSessions} />
+  ) : (
     <WorkbenchSessionRail
       sessions={sessionCtl.sessions}
       state={sessionCtl.sessionsState}
@@ -305,12 +368,14 @@ export default function WorkbenchPage() {
           center={center}
           inspector={inspector}
           error={aggregatedError}
+          errorTitle={errorTitle}
+          errorDescription={errorDescription}
           onRetry={aggregatedRetry}
-          fallback={streamStatus === 'polling'}
+          fallback={!terminal && streamStatus === 'polling'}
           working={running}
-          live={streamStatus === 'live'}
-          sessionCount={sessionCount}
-          activeCount={activeCount}
+          streamStatus={sessionId && !terminal ? streamStatus : null}
+          sessionCount={sessionsUnknown ? unknownCount : sessionCount}
+          activeCount={sessionsUnknown ? unknownCount : activeCount}
           contextTitle={detail?.title?.trim() || null}
           inspectorRequest={inspectorRequest}
           pendingApprovals={detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0}

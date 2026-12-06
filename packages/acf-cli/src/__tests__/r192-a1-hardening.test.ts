@@ -572,3 +572,34 @@ describe('R192-A1 轴3：--json 调用失败时 stdout 保持干净、stderr 是
     expect(payload).toMatchObject({ ok: false, code: 500, message: 'internal', exitCode: 1 });
   });
 });
+
+// ---------------------------------------------------------------------------
+// R-AUDIT-CLI 报告项 B：task trigger --wait 超时的 --json 错误面
+// ---------------------------------------------------------------------------
+describe('R-AUDIT-CLI 报告项 B：trigger --wait 超时在 --json 下是单行 JSON', () => {
+  it('stderr 恰好一行 JSON（ok/scope/message/exitCode/errorCode），stdout 为空，exitCode=1', async () => {
+    const out = captureStdout();
+    const err = captureStderr();
+    mockedPost.mockResolvedValueOnce({ id: 'w9', status: 'running', createdAt: '2026-01-01T00:00:00Z' });
+    mockedGet.mockResolvedValue({ id: 'w9', status: 'running', createdAt: '2026-01-01T00:00:00Z' });
+    await run(tasksCommand(), 'task trigger t1 --wait --wait-timeout 1 --json');
+    expect(process.exitCode).toBe(1);
+    expect(out.join('')).toBe('');
+    expect(err).toHaveLength(1);
+    const payload = JSON.parse(err[0]!) as {
+      ok: boolean;
+      scope: string;
+      message: string;
+      exitCode: number;
+      errorCode: string;
+    };
+    expect(payload).toMatchObject({
+      ok: false,
+      scope: 'Waiting for execution timed out',
+      errorCode: 'CLI_EXECUTION_WAIT_TIMEOUT',
+      exitCode: 1,
+    });
+    expect(payload.message).toContain('still running');
+    expect(payload.message).toContain('acf exec tail w9');
+  }, 30_000);
+});

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { AppReleaseEntry } from './app-inventory';
+import { hasExecutableFileSuffix, resolveRealDirectoryInside } from './path-safety';
 
 /**
  * 本地卸载/删除已部署应用（用户报障：「无法撤销部署(删除)」）。
@@ -30,13 +31,20 @@ import type { AppReleaseEntry } from './app-inventory';
 /** 与 executor-node 的 isSafePathSegment 同口径：单段目录名，禁分隔符/遍历/绝对形式。 */
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 
+/**
+ * P2-3：白名单之外再拒绝可执行后缀。`foo.app`（macOS 上是目录）、`foo.exe`
+ * 等即使过了 `SAFE_SEGMENT_RE`，也不允许成为 appId / releaseKey 的一段——
+ * 否则 `<workDir>/apps/<appId>` 指向预置的 `.app` bundle 时，`shell.openPath`
+ * 可能把它启动。该判据同时覆盖「打开目录」与「卸载」两条链路。
+ */
 export function isSafeAppId(appId: unknown): appId is string {
   return (
     typeof appId === 'string' &&
     appId.length > 0 &&
     appId !== '.' &&
     appId !== '..' &&
-    SAFE_SEGMENT_RE.test(appId)
+    SAFE_SEGMENT_RE.test(appId) &&
+    !hasExecutableFileSuffix(appId)
   );
 }
 
@@ -97,6 +105,50 @@ export function resolveReleaseDir(
     return { ok: false, error: 'releaseKey 解析后落在 releases 目录之外' };
   }
   return { ok: true, releaseDir, appRoot: root.appRoot };
+}
+
+/**
+ * P2-3：`apps:open-folder` 的**可打开目录**解析。
+ *
+ * 与 `resolveAppRoot` 的纯路径校验相比多两层：`lstat().isDirectory()`（拒绝
+ * 预置的 `.app` bundle 之外的普通文件/符号链接）和 realpath containment
+ * （拒绝 apps 目录内指向外部的软链）。返回规范化后的真实路径，交给
+ * `shell.showItemInFolder`（只定位、不执行），不再用 `shell.openPath`。
+ */
+export function resolveOpenableAppDirectory(
+  workDir: string | undefined,
+  appId: unknown,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const root = resolveAppRoot(workDir, appId);
+  if (!root.ok) return root;
+  // resolveAppRoot 成功隐含 workDir 非空；appsRoot 是唯一允许的容器。
+  const appsRoot = path.resolve(workDir as string, 'apps');
+  const checked = resolveRealDirectoryInside(appsRoot, root.appRoot);
+  if (!checked.ok) return checked;
+  return { ok: true, path: checked.realPath };
+}
+
+/**
+ * P2-3：`apps:open-release-folder` 的可打开目录解析。
+ *
+ * release 目录必须真实存在于 `<appRoot>/releases` 之内（含两段 releaseKey
+ * 的中转软链）。同样只返回规范路径，由调用方 `showItemInFolder` 定位。
+ */
+export function resolveOpenableReleaseDirectory(
+  workDir: string | undefined,
+  appId: unknown,
+  releaseKey: unknown,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveReleaseDir(workDir, appId, releaseKey);
+  if (!resolved.ok) return resolved;
+  // 先确认 appRoot 本身在 <workDir>/apps 内且是真实目录（防 apps/<appId>
+  // 被预置为指向外部的软链），再以**它的真实路径**为容器校验 release。
+  const appsRoot = path.resolve(workDir as string, 'apps');
+  const appChecked = resolveRealDirectoryInside(appsRoot, resolved.appRoot);
+  if (!appChecked.ok) return appChecked;
+  const checked = resolveRealDirectoryInside(appChecked.realPath, resolved.releaseDir);
+  if (!checked.ok) return checked;
+  return { ok: true, path: checked.realPath };
 }
 
 /**
@@ -286,7 +338,14 @@ export async function uninstallApp(input: {
     if (!exists(appRoot)) {
       return { ok: true, mode: 'local' }; // 幂等：目录本就不存在
     }
-    removeDir(appRoot);
+    // P2-3 纵深：删除目标必须是 <workDir>/apps 内的真实目录（拒绝 apps/<appId>
+    // 指向外部的软链，避免 rm -rf 跟随到用户其它目录）。
+    const appsRoot = path.resolve(input.workDir as string, 'apps');
+    const checked = resolveRealDirectoryInside(appsRoot, appRoot);
+    if (!checked.ok) {
+      return { ok: false, mode: 'local', error: `拒绝删除：${checked.error}` };
+    }
+    removeDir(checked.realPath);
     return { ok: true, mode: 'local' };
   } catch (err) {
     return {

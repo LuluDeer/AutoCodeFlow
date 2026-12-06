@@ -17,6 +17,17 @@
  */
 import { execFile } from 'child_process';
 import * as fs from 'fs';
+import { logger } from './logger';
+
+/**
+ * 采样间隔默认值 / 下限（毫秒）——与 executor-python
+ * `task_memory_watchdog.py` 的 `DEFAULT_INTERVAL_MS` / `MIN_INTERVAL_MS` 同值。
+ * 下限不是"调优"而是资源护栏：Node 的 `setInterval(fn, 0/-n/NaN/Infinity)` 会被
+ * libuv 归一成 **1ms**，而本模块的 Linux 采样器在定时器回调里**同步**递归读
+ * /proc——一个笔误就能把执行器事件循环变成 CPU/IO 烤机，饿死同宿主所有并发任务。
+ */
+const DEFAULT_INTERVAL_MS = 2000;
+const MIN_INTERVAL_MS = 100;
 
 export interface MemorySampler {
   /** 返回 pid 进程树当前 RSS 总量（字节）。进程不存在返回 0。 */
@@ -110,7 +121,20 @@ export interface MemoryWatchdogOptions {
  * 退出；onExceed 的幂等由调用方保证（settled 守卫），超限后应立即 stop。
  */
 export function startMemoryWatchdog(opts: MemoryWatchdogOptions): () => void {
-  const intervalMs = opts.intervalMs ?? 2000;
+  // 函数层钳制（python 侧 start_memory_watchdog 同款；config 层虽已钳一次，
+  // 但本函数是导出的护栏入口，不能依赖每个调用方都先做校验）。非有限值回落到
+  // 2000ms 而不是"钳到 100ms"——Infinity 若原样透传，Node 同样会退化为 1ms。
+  const rawInterval = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
+  const intervalMs = Number.isFinite(rawInterval)
+    ? Math.max(MIN_INTERVAL_MS, rawInterval)
+    : DEFAULT_INTERVAL_MS;
+  if (intervalMs !== rawInterval) {
+    logger.warn(
+      `[memory-watchdog] intervalMs=${String(rawInterval)} is non-finite or below ` +
+        `the ${MIN_INTERVAL_MS}ms floor; clamped to ${intervalMs}ms ` +
+        `(a 1ms setInterval would busy-loop the event loop)`,
+    );
+  }
   const limitBytes = opts.limitMb * 1024 * 1024;
   const timer = setInterval(() => {
     void opts.sampler

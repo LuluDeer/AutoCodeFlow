@@ -104,6 +104,19 @@ test.describe('R21 真浏览器缺陷验收', () => {
     await page.locator('.ant-pagination-item-2').click();
     await expect(page.locator('.ant-pagination-item-2')).toHaveClass(/ant-pagination-item-active/);
     await expect(page.locator('.ant-table-tbody .ant-table-row')).toHaveCount(20, { timeout: 10_000 });
+    // 滚动复位是数据刷新后的异步副作用（useEffect），慢 runner 上可能晚于
+    // toHaveCount 一拍；用 poll 等首行进入视口，避免把竞态报成回归。
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const first = document.querySelector('.ant-table-tbody .ant-table-row');
+            const rect = first?.getBoundingClientRect();
+            return rect ? rect.top : null;
+          }),
+        { timeout: 5_000, message: '换页后首行应回到视口内（滚动复位未生效）' },
+      )
+      .toBeGreaterThanOrEqual(0);
     const measured = await page.evaluate(() => {
       const first = document.querySelector('.ant-table-tbody .ant-table-row');
       const rect = first?.getBoundingClientRect();

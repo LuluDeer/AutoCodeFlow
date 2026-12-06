@@ -137,3 +137,47 @@ describe('工作台附件：桌面桥与 Web 回退', () => {
     expect(serialized).not.toContain('onerror=alert(1)');
   });
 });
+
+/**
+ * 反证：浏览器 file input 批量读取时，单个文件读失败（FileReader.onerror）
+ * 不得连带丢弃同批其它可读文件——旧实现 Promise.all 一处 reject ⇒ 整批空手。
+ */
+describe('工作台附件：批量读取的部分失败降级', () => {
+  it('一个文件读失败 → 其余可读文件照常挂载，错误位如实提示', async () => {
+    const NativeFileReader = globalThis.FileReader;
+    class FailingReader {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      error = new Error('read denied');
+      result: string | null = null;
+      readAsText(file: File) {
+        this.result = 'text content';
+        queueMicrotask(() => {
+          if (file.name === 'bad.txt') this.onerror?.();
+          else this.onload?.();
+        });
+      }
+      readAsDataURL(file: File) { this.readAsText(file); }
+    }
+    (globalThis as unknown as { FileReader: unknown }).FileReader = FailingReader;
+    try {
+      render(<WorkbenchComposer onSend={vi.fn()} onCancel={vi.fn()} running={false} sending={false} />);
+      const input = openAttachments();
+      fireEvent.change(input, {
+        target: {
+          files: [
+            new File(['ok'], 'good.txt', { type: 'text/plain' }),
+            new File(['bad'], 'bad.txt', { type: 'text/plain' }),
+          ],
+        },
+      });
+
+      await screen.findByText('good.txt');
+      expect(screen.queryByText('bad.txt')).toBeNull();
+      const err = screen.getByTestId('workbench-composer-attach-error');
+      expect(err.textContent).toContain('本机文件选择失败');
+    } finally {
+      (globalThis as unknown as { FileReader: unknown }).FileReader = NativeFileReader;
+    }
+  });
+});

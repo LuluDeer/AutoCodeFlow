@@ -187,6 +187,42 @@ describe("ToolBinderService · 绑定完备性", () => {
     );
   });
 
+  // PAGINATION-BOUNDS：工具参数是模型给的自由 JSON，tool-registry 的
+  // `minimum: 1` 只是给模型看的 schema，运行时不做校验。反证：修复前
+  // `num()` 只挡非有限数，page=0/-5 原样直达 service 的
+  // `skip=(page-1)*pageSize`（负 OFFSET 被 PG 拒绝）。
+  it("PAGINATION-BOUNDS: 工具分页参数在内部 API 边界钳制", async () => {
+    const { api, tasks, sops } = harness();
+
+    await api.call("list_tasks", { page: 0, pageSize: -3 });
+    expect(tasks.findAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 1 }),
+    );
+    await api.call("list_tasks", { page: -5, pageSize: "abc" });
+    expect(tasks.findAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 20 }),
+    );
+    await api.call("list_tasks", { page: 1e9, pageSize: 1e9 });
+    expect(tasks.findAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 10000, pageSize: 100 }),
+    );
+
+    await api.call("list_executions", { taskId: "t-1", page: 0, pageSize: 0 });
+    expect(tasks.getExecutions).toHaveBeenLastCalledWith(
+      "t-1",
+      expect.objectContaining({ page: 1, pageSize: 1 }),
+    );
+    await api.call("list_executions", { page: -2, pageSize: -1 });
+    expect(tasks.getAllExecutions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 1 }),
+    );
+
+    await api.call("sop_list", { page: 0, pageSize: 0 });
+    expect(sops.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 1 }),
+    );
+  });
+
   it("list_tasks 输出紧凑投影（避免大实体被 2000 字符截断）", async () => {
     const { api, tasks } = harness();
     (tasks.findAll as jest.Mock).mockResolvedValueOnce({

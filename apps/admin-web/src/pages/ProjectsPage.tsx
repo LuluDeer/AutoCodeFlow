@@ -34,6 +34,7 @@ import { isAdminUser, useAuthStore } from '../store/auth';
 // 直接导入 message，与本仓约定不符。
 import { message } from '../utils/toast';
 import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
+import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
 // 新建/编辑弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
@@ -332,12 +333,22 @@ function useProjectsUrlSync(q: string, page: number, pageSize: number): void {
       const write = (key: string, value: string) => (value ? next.set(key, value) : next.delete(key));
       write('q', q);
       write('page', page !== 1 ? String(page) : '');
-      write('pageSize', pageSize !== 20 ? String(pageSize) : '');
+      write('pageSize', pageSize !== DEFAULT_PAGE_SIZE ? String(pageSize) : '');
       return next;
     }, { replace: true });
   }, [q, page, pageSize, setSearchParams]);
 }
 
+/**
+ * 移动端空态三态（B 组审计 390×844）：① 搜索无结果 → `projects.search.emptyResult`；
+ * ② 无搜索且 page > 1 且 total > 0 → **页码越界但库里有数据**，诚实报
+ * 「当前页无数据（共 N 个项目）」并给「回到第一页」；③ 真·空库才显示
+ * `projects.empty` + 「创建第一个项目」。缺陷形态：此前空态描述只看
+ * debouncedSearch，移动端分页器又只在 rows.length > 0 时渲染 ⇒ 库里有 1 个项目
+ * 时打开 `/projects?page=999` 显示「暂无项目 / 创建第一个项目」，既否认已有数据，
+ * 也没有回退入口（桌面端有分页器兜底）。内联而非抽组件：ProjectsPage 已顶到
+ * size-cap 基线，保持非注释行不增长。
+ */
 export default function ProjectsPage() {
   const { t } = useTranslation();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片）
@@ -358,14 +369,10 @@ export default function ProjectsPage() {
   // 回落默认值，不空屏不报错。上限 100 与后端钳制纪律一致。
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [page, setPage] = useState(() => {
-    const p = Number(searchParams.get('page'));
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
-  const [pageSize, setPageSize] = useState(() => {
-    const ps = Number(searchParams.get('pageSize'));
-    return Number.isInteger(ps) && ps > 0 && ps <= 100 ? ps : 20;
-  });
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
+  const [pageSize, setPageSize] = useState(() =>
+    parsePageSize(searchParams.get('pageSize')),
+  );
   // P1-2：关键字搜索（后端按名称/描述字面量模糊匹配）。输入框绑定即时值
   // `search` 保证回显，列表查询跟随防抖后的 `debouncedSearch`；q 进 URL 可分享。
   const [search, setSearch] = useState(() => searchParams.get('q')?.trim() ?? '');
@@ -380,13 +387,23 @@ export default function ProjectsPage() {
       // 无关键字时不传第 4 参 q：保持既有 3 参调用形状，避免显式 undefined
       // 落到 mock 调用参数里把既有用例的 toHaveBeenLastCalledWith 顶成多参不匹配。
       const q = debouncedSearch || undefined;
+      // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
+      const safePage = parsePage(page);
       return q
-        ? projectsApi.listPaged(page, pageSize, signal, q)
-        : projectsApi.listPaged(page, pageSize, signal);
+        ? projectsApi.listPaged(safePage, pageSize, signal, q)
+        : projectsApi.listPaged(safePage, pageSize, signal);
     },
   });
   const rows: ProjectViewRow[] = projectsQuery.data?.list ?? [];
   const total: number = projectsQuery.data?.total ?? 0;
+  const totalPages: number | undefined = projectsQuery.data?.totalPages;
+  // 越界（有数据但当前页无行）不是「空库」：空态文案必须区分（见上方空态注释）。
+  const outOfRange = page > 1 && total > 0 && rows.length === 0;
+  // 桌面端分页器把越界 current 视觉夹到末页却不触发 onChange（URL 仍 page=999、
+  // 行仍为 0），数据到达后主动钳制；移动端保留「当前页无数据 + 回到第一页」出口。
+  useEffect(() => {
+    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) setPage(totalPages);
+  }, [isMobile, page, totalPages]);
 
   // 关键字变化回到第 1 页（防抖值变了才触发，避免输入中途翻页）。
   // 挂载首次不重置：否则会把深链 ?page=2 打回第 1 页。
@@ -428,15 +445,9 @@ export default function ProjectsPage() {
     // Round13-A：项目实体/统计的详情面（见上方注释）。函数式键去掉 id 段 ⇒ 前缀。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
-    // D-24 hotfix 补充（2026-11-03）：**删除项目**也会让「当前用户在各项目的角色」
-    // 变陈旧——`project_members` 的外键是 `ON DELETE CASCADE`
-    // （apps/admin-api/src/migrations/1790000000015-CreateProjectMembers.ts:32），
-    // 项目一删，成员行随之清理 ⇒ `GET /projects/me/roles` 的结果变了。
-    // 而 `['projects','list']` **不**前缀匹配 `['projects','me','roles']`（第二段不同）
-    // ⇒ 不显式失效的话，ExecutorDetailPage 的「编辑 / 配置热更」入口可见性
-    // 会停在删除前的快照（**保守方向**：多显示入口 → 可能点了才 403）。
-    // 新建/编辑项目不动成员关系，故只需删除路径失效——但本函数被三条路径共用，
-    // 统一失效最省心且不会漏（myRoles 的 staleTime 60s，代价可忽略）。
+    // D-24（2026-11-03）：删除项目 CASCADE 清 project_members ⇒ myRoles 变陈旧；
+    // `['projects','list']` 不前缀匹配 `['projects','me','roles']`（第二段不同），
+    // 不显式失效会让 ExecutorDetailPage 编辑入口停在旧快照；三路径共用，统一失效。
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.myRoles });
   }, [queryClient]);
 
@@ -462,7 +473,13 @@ export default function ProjectsPage() {
    * （isFormValidationError 分支静默），其余异常兜底 toast——与
    * UserManagementPage.handleCreateSubmit 同款，消除 unhandled rejection。
    */
+  // FORM-IDEM：saving 要到 validateFields().then 里才置位 ⇒ 校验在途连点会各建一个
+  // 项目（真机即重复行 + 唯一名冲突）。同步 ref 在入口判定（state 批处理挡不住
+  // 同帧连点），finally / 校验失败 catch 两条出口都释放；loading 语义与提示不变。
+  const submitLockRef = useRef(false);
   const handleSubmit = useCallback(() => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     projectForm
       .validateFields()
       .then(async (values) => {
@@ -489,9 +506,11 @@ export default function ProjectsPage() {
           showApiError(err, editingProject ? t('projects.updateFail') : t('projects.createFail'));
         } finally {
           setSaving(false);
+          submitLockRef.current = false;
         }
       })
       .catch((err: unknown) => {
+        submitLockRef.current = false;
         if (isFormValidationError(err)) return;
         showApiError(err, t('projects.createFail'));
       });
@@ -732,13 +751,13 @@ export default function ProjectsPage() {
           {rows.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={debouncedSearch ? t('projects.search.emptyResult') : t('projects.empty')}
+              description={debouncedSearch ? t('projects.search.emptyResult') : outOfRange ? t('projects.empty.outOfRange', { count: total }) : t('projects.empty')}
             >
-              {isAdmin && !debouncedSearch && (
-                <Button type="primary" onClick={openCreate}>
-                  {t('projects.empty.createFirst')}
-                </Button>
-              )}
+              {outOfRange ? (
+                <Button type="primary" onClick={() => setPage(1)}>{t('projects.backToFirstPage')}</Button>
+              ) : isAdmin && !debouncedSearch ? (
+                <Button type="primary" onClick={openCreate}>{t('projects.empty.createFirst')}</Button>
+              ) : null}
             </Empty>
           ) : (
             rows.map((row) => {
@@ -821,7 +840,7 @@ export default function ProjectsPage() {
               showSizeChanger={false}
               onChange={(p, ps) => {
                 setPage(p);
-                setPageSize(ps);
+                setPageSize(parsePageSize(ps));
               }}
               style={{ alignSelf: 'flex-end' }}
             />
@@ -845,7 +864,9 @@ export default function ProjectsPage() {
           locale={{
             emptyText: debouncedSearch
               ? t('projects.search.emptyResult')
-              : t('projects.empty'),
+              : outOfRange
+                ? t('projects.empty.outOfRange', { count: total })
+                : t('projects.empty'),
           }}
           pagination={{
             current: page,
@@ -855,7 +876,7 @@ export default function ProjectsPage() {
             showTotal: (count) => t('projects.count', { count }),
             onChange: (p, ps) => {
               setPage(p);
-              setPageSize(ps);
+              setPageSize(parsePageSize(ps));
             },
           }}
         />

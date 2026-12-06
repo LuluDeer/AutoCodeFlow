@@ -185,6 +185,8 @@ interface OutboundDispatcherLike {
     targetCount: number;
     deliveredCount: number;
     deadLetteredCount: number;
+    /** P1：确定性失败订阅数（SSRF/无效 URL/4xx），仅在 >0 时出现。 */
+    deterministicFailureCount?: number;
   }>;
   /** 行终态时的订阅死信落运维面（逐订阅 fail-open）。 */
   deadLetterToSubscribers(
@@ -474,6 +476,34 @@ export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
         row.eventType,
         row.payload as never,
       );
+      // P1（audit-retry-backoff 残留）：确定性失败（SSRF/无效 URL/订阅方 4xx）
+      // 重试无意义。若本轮**未投达者全部**是确定性失败，立即终败该行，不再走
+      // MAX_OUTBOX_ATTEMPTS 次退避（~100min）。保守边界：混有 transient 失败
+      // 或预算超时时保持原重试语义——那类失败仍可能被后续扫描修好；确定性订阅
+      // 的跨轮跳过需要持久化状态，超出本次改动范围。
+      const deterministicFailureCount =
+        aggregate?.deterministicFailureCount ?? 0;
+      if (
+        aggregate !== undefined &&
+        deterministicFailureCount > 0 &&
+        aggregate.deliveredCount === 0 &&
+        aggregate.targetCount === deterministicFailureCount
+      ) {
+        this.logger.warn(
+          `Outbox row ${row.id} terminal on deterministic delivery failure ` +
+            `(${deterministicFailureCount}/${aggregate.targetCount} subscription(s)) — skipping retry backoff`,
+        );
+        await this.handleFailure(
+          row,
+          new Error(
+            "delivery failed deterministically (SSRF/4xx) — not retryable",
+          ),
+          targets,
+          dispatcher,
+          true,
+        );
+        return;
+      }
       const settled =
         aggregate !== undefined &&
         (aggregate.targetCount === 0 ||
@@ -525,19 +555,22 @@ export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** 失败路径：attempts+1、指数退避（封顶 5min）；超阈值落死信 + 行终态。 */
+  /** 失败路径：attempts+1、指数退避（封顶 5min）；超阈值或确定性失败时立即落死信 + 行终态。 */
   private async handleFailure(
     row: EventOutbox,
     err: unknown,
     targets?: EventSubscription[],
     dispatcher?: OutboundDispatcherLike,
+    immediate = false,
   ): Promise<void> {
     const message = (err instanceof Error ? err.message : String(err)).slice(
       0,
       1024,
     );
     const attempts = (row.attempts ?? 0) + 1;
-    if (attempts > MAX_OUTBOX_ATTEMPTS) {
+    // immediate=true 仅来自 processRow 的「全部未投达均为确定性失败」判定：
+    // 不可重试错误无需等 attempts 累积到阈值（保留 +1 以如实记录这一次失败）。
+    if (immediate || attempts > MAX_OUTBOX_ATTEMPTS) {
       this.logger.warn(
         `Outbox row ${row.id} (${row.eventType}) dead-lettered after ${attempts} attempts: ${message}`,
       );

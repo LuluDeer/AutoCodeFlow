@@ -119,4 +119,30 @@ describe('R5 AgentSessionsPage 列数组 useMemo', () => {
     const after = captured.tables[captured.tables.length - 1].columns;
     expect(after).toBe(before);
   });
+
+  it('操作列 fixed=right、width=90：横向滚动时仍贴右', async () => {
+    render(
+      <MemoryRouter>
+        <AgentSessionsPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('s-01');
+    await waitFor(() => expect(captured.tables.length).toBeGreaterThan(0));
+
+    const columns = captured.tables[captured.tables.length - 1].columns as Array<{
+      title?: string;
+      fixed?: string;
+      width?: number;
+    }>;
+    const actions = columns.find((c) => c.title === '操作');
+    expect(actions).toBeTruthy();
+    expect(actions!.fixed).toBe('right');
+    expect(actions!.width).toBe(90);
+
+    // 渲染侧：antd v6 右固定列的类名（旧版 -right 已更名为 -end）。
+    const actionTh = (Array.from(document.querySelectorAll('.ant-table-thead th')) as HTMLElement[])
+      .find((th) => (th.textContent ?? '').trim() === '操作');
+    expect(actionTh).toBeTruthy();
+    expect(actionTh!.className).toContain('ant-table-cell-fix-end');
+  });
 });

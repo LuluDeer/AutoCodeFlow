@@ -70,7 +70,9 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
       //   ⇒ 本徽标是**增强**功能，方法缺失时降级为「读不到」，不让页面因一个徽标崩掉。
       const fn = agentApi.queueStall;
       if (typeof fn !== "function") throw new Error("queueStall unavailable");
-      const r = await fn();
+      // ABORT-CONSISTENCY：effect 卸载时 abort 的 signal 必须透传到 api 层，
+      // 否则 abort() 只置位本地标记、在途 GET 仍占连接（泄漏）。api 签名支持 signal。
+      const r = await fn(signal);
       if (signal?.aborted) return;
       setState({
         stalled: r.stalled,
@@ -145,7 +147,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
     <Tooltip
       title={[
         state.reason === "paused"
-          ? t("agents.queueStall.pausedHint")
+          ? t("agents.queueStall.pausedHint", { pending: state.pendingJobs })
           : // ⚠️ R211：`workers === 0` **只有在 `workersKnown` 时才是事实**。
             //   不是事实时**不得**说「没有 worker」（那是把回落值当观测结论），
             //   改成「观测不到 worker」—— 措辞差异就是「确有其事」与「不知道」的差异。

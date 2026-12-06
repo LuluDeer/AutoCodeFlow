@@ -65,6 +65,20 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+// ≤768px 断点桩：useIsMobile 读 '(max-width: 768px)'；必须在 renderPage 之前切换。
+const setMobileViewport = (mobile: boolean) => {
+  window.matchMedia = ((q: string) => ({
+    matches: mobile && q === '(max-width: 768px)',
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+};
+
 const BASE_TASK = {
   id: 'task-1',
   name: 'windowed-job',
@@ -110,6 +124,7 @@ const openDrawer = async () => {
 
 beforeEach(() => {
   cleanup();
+  setMobileViewport(false); // 既有桌面用例确定性：默认非移动断点
   // 回滚是写面——页头写按钮统一 admin 门禁，这里以管理员身份渲染。
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   vi.mocked(tasksApi.get).mockReset().mockResolvedValue(BASE_TASK as never);
@@ -228,5 +243,85 @@ describe('TaskDetailPage 版本历史 Drawer（A5）', () => {
     expect(screen.queryByText('确认回滚到 v2 ？')).toBeTruthy();
 
     expect(screen.queryByText('确认回滚到 v2 ？')).toBeTruthy();
+  });
+
+  it('≤768px 移动端：diff 走卡片列表（键/旧值/新值可见），diff 卡片内无 Table', async () => {
+    // 反证（旧代码必红）：diffRows.length > 0 时旧代码**无条件**渲染
+    // `<Table columns={[...]}>`，页面没有 isMobile 分支。若分支未接或写反：
+    // ① findByTestId('version-diff-mobile') 直接超时；
+    // ② 'cronExpression' 会落在 .ant-table 内 ⇒ closest('.ant-table') 非 null；
+    // ③ diff 卡片内的 .ant-table 断言也会红。
+    // 注：抽屉上层「版本列表」自己的 Table 不属本刀（本用例只钉 diff 卡片），
+    // 故 .ant-table 断言收窄到 diff 卡片 / diff 文本子树，而非整个 document。
+    setMobileViewport(true);
+    vi.mocked(tasksApi.versions).mockReset().mockResolvedValue([
+      makeVersion({ id: 'ver-2', version: 'v2' }),
+      makeVersion({ id: 'ver-1', version: 'v1' }),
+    ] as never);
+    vi.mocked(tasksApi.compareVersions).mockReset().mockResolvedValue({
+      cronExpression: { old: '0 1 * * *', new: '0 2 * * *' },
+      timeout: { old: 120, new: 180 },
+    } as never);
+
+    renderPage();
+    await openDrawer();
+
+    expect(await screen.findByText('v2')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelectorAll('input.ant-checkbox-input').length).toBeGreaterThanOrEqual(3);
+    });
+    // checkbox[0] 是全选，跳过；勾选两行后对比。
+    const boxes = document.querySelectorAll('input.ant-checkbox-input');
+    fireEvent.click(boxes[1]);
+    fireEvent.click(boxes[2]);
+    fireEvent.click(screen.getByTestId('version-compare'));
+    expect(vi.mocked(tasksApi.compareVersions)).toHaveBeenCalledWith('task-1', 'ver-2', 'ver-1');
+
+    const mobile = await screen.findByTestId('version-diff-mobile');
+    // 两个 diff 键各成一张卡：键 / 旧值 / 新值全部可见。
+    expect(mobile.querySelectorAll('[data-testid^="version-diff-mobile-"]').length).toBe(2);
+    expect(screen.getByText('cronExpression')).toBeTruthy();
+    expect(screen.getByText('0 1 * * *')).toBeTruthy();
+    // 「0 2 * * *」同时是任务自身 cron 与 diff 新值——按计数断言。
+    expect(screen.getAllByText('0 2 * * *').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('120')).toBeTruthy();
+    expect(screen.getByText('180')).toBeTruthy();
+    // diff 卡片内没有 Table；键文本也不在 .ant-table 里。
+    expect(mobile.querySelector('.ant-table')).toBeNull();
+    expect(screen.getByText('cronExpression').closest('.ant-table')).toBeNull();
+    const diffCard = screen.getByText('版本差异').closest('.ant-card');
+    expect(diffCard?.querySelector('.ant-table')).toBeNull();
+  });
+
+  it('≤768px 移动端：版本列表走卡片（版本号 / 回滚入口可见），列表子树内无 Table', async () => {
+    // 反证（旧代码必红）：抽屉里版本列表此前**无条件**是
+    // `<Table rowKey="id" columns={versionColumns}>`，既没有 isMobile 分支，也没有
+    // data-testid="version-list-mobile"。若分支未接 / 写反：
+    // ① getByTestId('version-list-mobile') 直接抛错（旧代码无该 testid）；
+    // ② 版本号 / 回滚按钮落在 .ant-table 内 ⇒ closest('.ant-table') 非 null；
+    // ③ mobile.querySelector('.ant-table') 非 null。
+    // .ant-table 断言收窄到版本列表子树：diff 卡片已移动化，且本用例不触发对比。
+    setMobileViewport(true);
+    vi.mocked(tasksApi.versions).mockReset().mockResolvedValue([
+      makeVersion({ id: 'ver-2', version: 'v2', createdBy: 'bob', createdAt: '2026-09-02T08:00:00Z' }),
+      makeVersion({ id: 'ver-1', version: 'v1', createdBy: 'alice' }),
+    ] as never);
+
+    renderPage();
+    await openDrawer();
+
+    // 先等版本行真正挂载（列表容器在 loading 阶段也会以空态存在）。
+    expect(await screen.findByText('v2')).toBeTruthy();
+    const mobile = screen.getByTestId('version-list-mobile');
+    expect(screen.getByText('v1')).toBeTruthy();
+    expect(screen.getByText('bob')).toBeTruthy();
+    expect(screen.getByText('alice')).toBeTruthy();
+    expect(screen.getByTestId('version-rollback-v2')).toBeTruthy();
+    expect(screen.getByTestId('version-rollback-v1')).toBeTruthy();
+    // 逐行一张卡（rowKey="id" 的语义保持不变）。
+    expect(mobile.querySelectorAll('[data-testid^="version-list-mobile-"]').length).toBe(2);
+    expect(mobile.querySelector('.ant-table')).toBeNull();
+    expect(screen.getByText('v2').closest('.ant-table')).toBeNull();
+    expect(screen.getByTestId('version-rollback-v2').closest('.ant-table')).toBeNull();
   });
 });

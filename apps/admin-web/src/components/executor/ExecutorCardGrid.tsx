@@ -151,7 +151,16 @@ export interface ExecutorCardProps {
       {/* P1-4（ADR-017 阶段 3 复查补口）：与表格视图同源——地址在 pull 模式下只是
           标签（会漂移/会撞），指纹才是稳定身份，也是「冲突告警」唯一可关联的行标识。
           地址已上移到卡头第二行，这里只留指纹。 */}
-      <Text type="secondary" style={{ fontSize: 11, opacity: 0.75 }} ellipsis>
+      <Text
+        type="secondary"
+        style={{ fontSize: 11, opacity: 0.75 }}
+        ellipsis={{
+          // 截断一致性：卡片只显示 12 位短指纹，但 tooltip 必须给**完整**指纹，否则
+          // hover 看到的仍是已截断值（antd ellipsis 默认 title 取 children），完整
+          // 身份不可达——与同页表格视图 ExecutorListPage 指纹列的 tooltip 口径对齐。
+          tooltip: `${t('execList.fingerprintLabel')}: ${r.deviceFingerprint ?? t('execList.fingerprintMissing')}`,
+        }}
+      >
         {r.deviceFingerprint
           ? `${t('execList.fingerprintLabel')} ${r.deviceFingerprint.slice(0, 12)}`
           : t('execList.fingerprintMissing')}
@@ -239,18 +248,26 @@ interface ExecutorCardGridProps {
   staleTimeoutMs: number;
   /** B-7：空态动作（清除筛选/ADMIN 安装入口）——由父级注入，与表格空态同款 */
   emptyExtra?: ReactNode;
+  /** 列表加载失败：错误块由父级渲染，这里抑制空态避免「失败被读成无匹配」。 */
+  loadError?: unknown;
+  /** 空态描述；不传时保持 execCard.empty 兼容既有调用方。 */
+  emptyDescription?: string;
 }
 
 /** 网格容器：响应式三列（minmax 280px 自适应） */
 export function ExecutorCardGrid({
   executors, selectedIds, onToggleSelect, onOpenDetail, isAdmin, onReloadConfig, onRotateToken, staleTimeoutMs, emptyExtra,
+  loadError, emptyDescription,
 }: ExecutorCardGridProps) {
   const { t } = useTranslation();
   if (executors.length === 0) {
+    // P2-3：加载失败时页面上方已有统一错误块，不能再渲染空态（否则「失败」
+    // 被读成「无匹配/空机群」，还会引导重复安装）。
+    if (loadError) return null;
     // B-7：空态补动作入口（表格视图空态同款语义：筛选无匹配 → 清除筛选；
     // 机群确空 → ADMIN 安装第一个执行器）
     return (
-      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('execCard.empty')}>
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription ?? t('execCard.empty')}>
         {emptyExtra}
       </Empty>
     );

@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import TaskListPage from '../pages/TaskListPage';
 import ExecutionsPage from '../pages/ExecutionsPage';
-import { tasksApi } from '../api/tasks';
+import { tasksApi, type Task } from '../api/tasks';
 import { executorsApi } from '../api/executors';
 import { useAuthStore } from '../store/auth';
 
@@ -44,6 +44,19 @@ if (!window.matchMedia) {
 
 const testQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+const taskRow = (id: string, name: string): Task => ({
+  id,
+  name,
+  runtime: 'python',
+  entrypoint: 'main.py',
+  status: 'active',
+  triggerType: 'manual',
+  maxRetry: 0,
+  timeout: 60,
+  createdAt: '2026-12-05T03:00:00Z',
+  updatedAt: '2026-12-05T03:00:00Z',
+});
 
 function renderWithProviders(ui: React.ReactElement): void {
   render(
@@ -106,6 +119,36 @@ describe('F-44: TaskListPage 错误态区分「请求失败」与「空结果」
     await waitFor(() => expect(document.querySelector('[data-testid="state-error"]')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /重试|Retry/ }));
     await waitFor(() => expect(vi.mocked(tasksApi.list)).toHaveBeenCalledTimes(2));
+  });
+
+  /**
+   * D 组 P2-4（真栈 500 注入）：错误块下方不能再摆一个「1 / 20 条/页」。
+   * 反证：旧代码只清了左侧计数（error ? '' : ...），右侧 Pagination 仍按
+   * total=0 渲染；下面 `.ant-pagination` 为空的断言在旧代码上必红。
+   */
+  it('列表 500 → 底栏分页器整体退场，不出现「1 / 20 条/页」', async () => {
+    vi.mocked(tasksApi.list).mockReset().mockRejectedValue(new Error('injected 500') as never);
+    renderWithProviders(<TaskListPage />);
+
+    await waitFor(() => expect(document.querySelector('[data-testid="state-error"]')).toBeTruthy());
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+    expect(screen.queryByText(/条\/页/)).toBeNull();
+    expect(screen.queryByText('共 0 条')).toBeNull();
+  });
+
+  it('正常 3 条 → 底栏分页器仍在（错误门控不影响正常路径）', async () => {
+    vi.mocked(tasksApi.list).mockReset().mockResolvedValue({
+      items: [taskRow('t-1', '每日备份'), taskRow('t-2', '报表导出'), taskRow('t-3', '日志清理')],
+      total: 3,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+    } as never);
+    renderWithProviders(<TaskListPage />);
+
+    await waitFor(() => expect(screen.getByText('每日备份')).toBeTruthy());
+    expect(document.querySelector('.ant-pagination')).toBeTruthy();
+    expect(screen.getByText('共 3 条')).toBeTruthy();
   });
 });
 

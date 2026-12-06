@@ -1,3 +1,6 @@
+// BOOTSTRAP-EARLY：必须保持为第一个 import——ESM 先求值它再求值 react/antd 等，
+// 保证全局错误兜底在「模块求值期」白屏之前就装好（详见 ./bootstrap-errors）。
+import './bootstrap-errors';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
@@ -10,7 +13,6 @@ import { ThemedProviders, wireThemeSync } from './theme/ThemeProviders';
 // F-32（DEEP_REVIEW 0ef3bbe）：QueryClient 默认配置（含重试职责归一）抽到
 // api/queryClient.ts，便于单测断言默认值；main.tsx 只负责挂载。
 import { queryClient } from './api/queryClient';
-import { installGlobalErrorHandlers } from './utils/installGlobalErrorHandlers';
 // Global CSS: one cascade chain — tokens -> base -> components -> motion ->
 // responsive -> page-overrides. index.css keeps only guarded shell rules.
 import './index.css';
@@ -29,10 +31,6 @@ import './styles/console-lists-v5.css';
 
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();
-
-// D3-F-P2-1（深度工程审计 2026-09-22）：全局未捕获异常 / unhandledrejection
-// 兜底聚合（排障用），在渲染前接线，早于任何路由/事件回调。
-installGlobalErrorHandlers();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -19,3 +19,18 @@ import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 export function sanitizeNotificationText(input: string): string {
   return sanitizeSecrets(input);
 }
+
+/**
+ * A-5/P2: 出站通知载荷的 title/content 脱敏（同一份规则，避免发送路径各自
+ * 实现）。NotificationService.sanitizeOutbound（sendToChannels / sendWebhook /
+ * testChannel）与 NotificationConfigService.sendTest 共用本函数。
+ */
+export function sanitizeNotificationPayload<
+  T extends { title: string; content: string },
+>(payload: T): T {
+  return {
+    ...payload,
+    title: sanitizeNotificationText(payload.title),
+    content: sanitizeNotificationText(payload.content),
+  };
+}

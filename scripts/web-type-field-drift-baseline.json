@@ -794,6 +794,12 @@
       "reason": "R23 新增的分页解析器**前端包络/选项类型**（页签归一、三态游标、total 可 null 的降级读面、items 键名覆盖）。它们不是后端 DTO 的镜像，而是前端对「后端只给 items+total」这一现实做的归一模型；没有可配对的 components[\"schemas\"]，故进未配对集合。",
       "owner": "web-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/sops.ts\tSopMediaApiError",
+      "reason": "纯前端视图模型：viewMedia 用 responseType=blob，此类型描述前端从 blob 手工解析的错误对象 {errorCode,message,params,__status}，生成合同无同名 schema、无字段可比面",
+      "owner": "web-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

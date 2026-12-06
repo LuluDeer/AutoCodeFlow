@@ -143,8 +143,21 @@ export interface BatchConfirmParams {
   onSettle?: () => void;
   /** rotate 有成功台时回调（summary 含明文 token，结果弹窗一次性展示） */
   onTokenSummary?: (summary: BatchSummary) => void;
-  /** 汇总反馈完成后（批量条 onDone 清空选择） */
-  onDone?: () => void;
+  /**
+   * 汇总反馈完成后回调（批量条据此收口选中集）。
+   *
+   * 入参为**本轮失败台的 id**，与任务批量 reportBatch 的 failedIds 同口径：
+   *  - 全失败/部分失败 ⇒ 调用方把选中集收敛为这些 id，用户可直接重试失败台，
+   *    不会把已生效的成功台再跑一遍（rotate 尤其重要：重复轮换会作废旧 token）；
+   *  - 全成功 ⇒ 传 []，调用方清空选择（与旧行为一致）。
+   * 可选参数：旧调用方 `() => void` 无需改动，Web 批量条透传亦兼容。
+   */
+  onDone?: (failedIds?: string[]) => void;
+}
+
+/** 本轮失败台 id（runBatch 的 outcomes 逐台保留 executor，失败项不漏） */
+function failedExecutorIds(summary: BatchSummary): string[] {
+  return summary.outcomes.filter((o) => !o.ok).map((o) => o.executor.id);
 }
 
 /**
@@ -183,7 +196,7 @@ export function confirmBatchReloadConfig(params: BatchConfirmParams): void {
         );
         // pull v2 的 queued:true 不再被 fulfilled 一律报成功（与单机同口径）。
         reportReloadSummary(summary, t);
-        onDone?.();
+        onDone?.(failedExecutorIds(summary));
       } catch (err) {
         showApiError(err, t('batchAction.reloadFail'));
       } finally {
@@ -242,7 +255,7 @@ export function confirmBatchRotateToken(params: BatchConfirmParams): void {
           onTokenSummary?.(summary);
         }
         reportBatchSummary(summary, t('batchAction.batchRotate'), t);
-        onDone?.();
+        onDone?.(failedExecutorIds(summary));
       } catch (err) {
         // Round14-C：此前是裸「批量 Token 轮换失败」。这条路只在汇总/回调自身
         // 抛错时可达（runBatch 用 allSettled，逐台失败不进异常），但兜底文案
@@ -318,7 +331,7 @@ export function confirmBatchRemoveExecutors(params: BatchConfirmParams): void {
           t('batchAction.operateFail'),
         );
         reportBatchSummary(summary, t('batchAction.batchRemoveOk'), t);
-        onDone?.();
+        onDone?.(failedExecutorIds(summary));
       } catch (err) {
         showApiError(err, t('batchAction.removeFail'));
       } finally {

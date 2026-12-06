@@ -1,9 +1,9 @@
 # autocodeflow-ai
 
-> **版本与发布状态**：`0.3.2`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
+> **版本与发布状态**：`0.3.3`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
 
 AutoCodeFlow 任务脚本的 AI 分析辅助库：为任务失败日志提供**根因分析**
-（OpenAI / Ollama 后端，基于 openai SDK + httpx）。
+（OpenAI / Ollama 后端，基于 httpx 直连 OpenAI 兼容的 chat/completions 接口）。
 
 ## 特性
 
