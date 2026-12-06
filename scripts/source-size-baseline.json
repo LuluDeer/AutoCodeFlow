@@ -1835,6 +1835,15 @@
       "ceiling": {
         "nonCommentLines": 912
       }
+    },
+    "apps/admin-api/src/modules/config/__tests__/config.service.spec.ts": {
+      "maxLines": 939,
+      "why": "2026-12-06 R130 getByPrefix LIKE 字面匹配反证新登记 939。",
+      "ceiling": {
+        "nonCommentLines": 939
+      },
+      "owner": "owner-like-escape",
+      "review_by": "2027-06-30"
     }
   },
   "knownGaps": [
@@ -1858,7 +1867,7 @@
     }
   ],
   "$ratchet": {
-    "maxEntries": 98,
+    "maxEntries": 99,
     "note": "**条目上限 = 记录式棘轮**（与实际条目数**严格相等**）。为什么不是静态常量：静态常量只做上界检查、从不随条目减少而下调 ⇒ 合法删掉一条后可以**免费加另一条**，总数永远停在同一个数、棘轮永不收紧。⇒ 删条目必须同批下调本值；加条目必须显式上调（可见的、需要理由的评审动作）。`check-size-caps.mjs` 的 `MAX_BASELINE_ENTRIES` 保留为**绝对上界**，本值不得超过它。｜2026-11-28：+1（sop-collab.controller.ts 首登 912——D2/D1 接线后过全局阈值的既有协作面 controller，非新文件）"
   }
 }

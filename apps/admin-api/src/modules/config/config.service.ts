@@ -15,7 +15,7 @@ import { UpsertConfigDto } from "./dto/upsert-config.dto";
 // B-10: config_history 只增不删——retention 复用 outbox 每日 retention 的
 // 公共设施（cappedBatchedDelete 分批 + LeaderGate 门禁，ARCH-31 §5 铁律）。
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, escapeLikePattern } from "../audit/audit.service";
 import { cappedBatchedDelete } from "../../common/utils/capped-batched-delete.util";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
@@ -697,9 +697,16 @@ export class SystemConfigService implements OnModuleInit {
   }
 
   async getByPrefix(prefix: string): Promise<SystemConfig[]> {
+    // `prefix` 来自 GET /config?prefix=（@Query("prefix")），是"字面量前缀"
+    // 过滤，不是通配搜索。LIKE 里 `%`/`_` 是元字符：不转义时搜 `ai.%`
+    // 会命中所有 ai.* 键、搜 `app._` 会命中 app.X。绑定参数只消除了注入，
+    // 并不消除这一语义放大；与 audit/users/task 等 13 处共用同一转义工具。
+    // PG 的 LIKE 默认转义符就是反斜杠（参数走协议绑定，不经字符串字面量
+    // 解析，standard_conforming_strings 无关），故无需显式 ESCAPE 子句。
+    const escapedPrefix = escapeLikePattern(prefix);
     return this.repo
       .createQueryBuilder("c")
-      .where("c.key LIKE :prefix", { prefix: `${prefix}%` })
+      .where("c.key LIKE :prefix", { prefix: `${escapedPrefix}%` })
       .orderBy("c.key", "ASC")
       .getMany();
   }
