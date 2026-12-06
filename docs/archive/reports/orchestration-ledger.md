@@ -2132,6 +2132,18 @@
 - 验收级别：executor-node 真实临时目录 + 真实 symlink + 真实 Express 路由（child_process 替身）；Python SDK 单测/内存替身；notification 单测。
 - 本轮未收口（进 Round 249）：notification P2/P3；共享 executor 同 UID 架构 P1；`uv.lock` 漂移；应用硬删 CASCADE 产品决策；本地 develop 未 push。
 
+### Round 249 — 2026-12-07（notification P2 批次 + artifacts 2×P1 + node SDK/notify/ai 审计）
+
+- 输入：4 个并行 agent（notification P2 / artifacts / node SDK / notify+ai）。
+  - `fix-notification-p2`：Feishu text `<at>` 转义 + C0 剔除；`sanitizeOutbound` 抽成唯一实现并覆盖 sendWebhook/testChannel/sendTest；5 渠道成功日志 `sanitizeLogText`；silence 注释改事实；`loadFromEnv` 改读 flat 键（env 即 enabled）。
+  - `audit-artifacts`：**P1** 上传在鉴权前缓冲 100MB（@Public + memoryStorage）→ guard 先验令牌；**P1** preview UTF-8 回退 O(n²)（256KiB 实测 37,830ms）→ 一次 toString + U+FFFD 截断；路径/头/上限/鉴权核心零改动有据。
+  - `audit-node-sdk`：无 P1；P2 `.slice()` UTF-16 码元 vs DTO/Python 码点计数 → `truncateByCodePoints`；README/types 修正；真实本地 HTTP 探针验证重试语义。
+  - `audit-notify-ai`：notify base URL 改 env 优先 + `last_results` + 状态重置；ai `_parse_response` 非字符串防护；README/uv.lock 版本收口。
+- 集成：`uv lock` 同步 http (0.3.0→0.3.3) / db (0.3.1→0.3.3)，四个 Python 包 `uv lock --check` 全绿。
+- **验证终态**：守卫 146/146；admin-api 681 suites/10,882 passed；node-sdk 153；lib-notify 37；lib-ai 71；size/docs/lint/typecheck 全绿。admin-web/executor-node/executor-python/acf-cli/mcp/desktop 本轮零改动未跑全量。
+- 验收级别：artifacts/notification 单测+真实临时目录；node SDK 真实进程内 HTTP；notify/ai 单测。
+- 本轮未收口（进 Round 250）：artifacts P2（并发计数/413 映射/API Key 归一/容量配额）；notification 默认 TTL 产品决策；node SDK P3 清单；notify 超时/鉴权口径；共享 executor 同 UID 架构 P1；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

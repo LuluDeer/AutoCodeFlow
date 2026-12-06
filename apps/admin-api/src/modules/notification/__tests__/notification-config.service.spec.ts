@@ -58,6 +58,83 @@ describe("NotificationConfigService", () => {
     });
   });
 
+  // P3（2026-12-07 审计）：configuration.ts 只注册 flat env 键
+  // （notification.slackWebhook / dingtalkWebhook / wecomWebhook /
+  // feishuWebhook / feishuSecret + email.*）。旧 loadFromEnv 读
+  // notification.<channel>.enabled/.webhookUrl，纯 env 部署在 GET /channels
+  // 显示 disabled/空、sendTest 全部跳过，但 sendAll 仍能经渠道 env fallback
+  // 发出。这里用真实 flat 键形状反证读面已与发送面一致。
+  describe("env-only channel config (P3 flat keys)", () => {
+    it("GET /channels shows env-configured channels as enabled with webhookUrl", async () => {
+      const env: Record<string, unknown> = {
+        "notification.email.host": "smtp.example.com",
+        "notification.email.port": 465,
+        "notification.email.user": "bot@example.com",
+        "notification.email.pass": "smtp-pass",
+        "notification.email.from": "from@example.com",
+        "notification.email.to": "to@example.com",
+        "notification.slackWebhook": "https://hooks.slack.example/x",
+        "notification.dingtalkWebhook": "https://oapi.dingtalk.example/x",
+        "notification.wecomWebhook": "https://qy.wecom.example/x",
+        "notification.feishuWebhook": "https://open.feishu.example/x",
+        "notification.feishuSecret": "feishu-secret",
+      };
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          NotificationConfigService,
+          {
+            provide: ConfigService,
+            useValue: { get: jest.fn((key: string) => env[key]) },
+          },
+          { provide: NotificationService, useValue: { sendAll: jest.fn() } },
+          { provide: ChannelConfigStore, useValue: new ChannelConfigStore() },
+        ],
+      }).compile();
+      const svc = module.get(NotificationConfigService);
+      const store = module.get(ChannelConfigStore);
+
+      const byKey = new Map(svc.getAllChannels().map((c) => [c.key, c]));
+      expect(byKey.get("email")).toMatchObject({
+        enabled: true,
+        config: {
+          host: "smtp.example.com",
+          user: "bot@example.com",
+          to: "to@example.com",
+          // 读面脱敏，但非空证明 env password 已读入
+          password: "***",
+        },
+      });
+      expect(byKey.get("slack")).toMatchObject({
+        enabled: true,
+        config: { webhookUrl: "https://hooks.slack.example/x" },
+      });
+      expect(byKey.get("dingtalk")).toMatchObject({
+        enabled: true,
+        config: { webhookUrl: "https://oapi.dingtalk.example/x" },
+      });
+      expect(byKey.get("wecom")).toMatchObject({
+        enabled: true,
+        config: { webhookUrl: "https://qy.wecom.example/x" },
+      });
+      expect(byKey.get("feishu")).toMatchObject({
+        enabled: true,
+        config: {
+          webhookUrl: "https://open.feishu.example/x",
+          secret: "***",
+        },
+      });
+
+      // 发送面（ChannelConfigStore）与读面同源：env URL 已发布给渠道。
+      expect(store.get("slack")).toEqual({
+        webhookUrl: "https://hooks.slack.example/x",
+        channel: "#alerts",
+      });
+      expect(store.get("dingtalk")).toEqual({
+        webhookUrl: "https://oapi.dingtalk.example/x",
+      });
+    });
+  });
+
   describe("getChannel", () => {
     it("should return the channel for a known key", () => {
       const ch = service.getChannel("email");
@@ -330,6 +407,25 @@ describe("NotificationConfigService", () => {
       );
     });
 
+    // P2（2026-12-07 审计）：sendTest 与 sendAll 同口径，secret 形态字符串
+    // 在外发前必须已脱敏。
+    it("P2: sanitizes secret-shaped title/content before dispatch", async () => {
+      service.updateChannel("slack", { enabled: true });
+      const mockSlackSend = jest.fn().mockResolvedValue("sent");
+      (notificationService as any)["slack"] = { send: mockSlackSend };
+
+      await service.sendTest({
+        channels: ["slack"],
+        title: "token=abc123",
+        content: "password=abc123",
+      });
+
+      const sent = mockSlackSend.mock.calls[0][0];
+      expect(sent.title).toBe("token=[REDACTED]");
+      expect(sent.content).toBe("password=[REDACTED]");
+      expect(JSON.stringify(sent)).not.toContain("abc123");
+    });
+
     it("should return failure when channel send throws", async () => {
       service.updateChannel("wecom", { enabled: true });
       const mockWecomSend = jest
@@ -433,13 +529,11 @@ describe("NotificationConfigService", () => {
   describe("secret masking (N11)", () => {
     const buildService = async () => {
       const env: Record<string, unknown> = {
-        "notification.email.enabled": true,
         "notification.email.host": "smtp.example.com",
         "notification.email.user": "bot@example.com",
-        "notification.email.password": "s3cret-smtp",
-        "notification.slack.enabled": true,
-        "notification.slack.webhookUrl":
-          "https://hooks.slack.com/services/T/B/X",
+        "notification.email.to": "dest@example.com",
+        "notification.email.pass": "s3cret-smtp",
+        "notification.slackWebhook": "https://hooks.slack.com/services/T/B/X",
       };
       const module: TestingModule = await Test.createTestingModule({
         providers: [

@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 229 轮 · notification P2 批次 + artifacts 2×P1 + node SDK/notify/ai 审计）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| notification P2 批次 | `fix-notification-p2`：① Feishu text 未转义 ⇒ 通知里的 `<at user_id="all">` 会被当 mention @所有人 ⇒ `escapeFeishuText` 转义 `<`/`>` + 剔 C0（仅 Feishu text 分支）；② `sendWebhook`/`testChannel`/`sendTest` 三条路径绕过 `sanitizeOutbound` ⇒ 抽出 `sanitizeNotificationPayload` 作为唯一实现、四条路径统一；③ 5 个渠道成功日志直接打印 `p.title` ⇒ 统一 `sanitizeLogText`；④ `CreateSilenceDto.durationMinutes` 注释与「缺省=永久静默」不符 ⇒ **只改注释不改行为**；⑤ `loadFromEnv` 读了不存在的嵌套键（`notification.slack.enabled`）⇒ 改读 `configuration.ts` 实际注册的 flat 键（`notification.slackWebhook` 等），env 有凭据即 enabled | 10 源码 + 3 spec |
+| artifacts 模块审计 | `audit-artifacts`：**2 个 P1** —— ① 上传路由 `@Public` + `FileInterceptor(memoryStorage)` **在鉴权前缓冲 100MB**（未认证请求可打满 Node 堆）⇒ 新增 `ArtifactUploadAuthGuard` 在 guard 阶段先验执行器令牌（Nest 生命周期 guards→interceptors）；② `previewArtifact` 的 UTF-8 边界回退是 **O(n²)**（256 KiB 非法 UTF-8 实测 **37,830ms**，单请求可打满单线程）⇒ 一次 `toString` + 首个 `U+FFFD` 截断，<10ms。路径穿越/Content-Disposition/nosniff/大小上限/鉴权核心经审计**现状正确**（零改动，有依据） | 4 文件 + 3 spec |
+| node SDK 审计 | `audit-node-sdk`：**无 P1**。P2 修复：`summary`/`errorMessage` 用 `.slice()` 按 UTF-16 码元截断，而 admin DTO `@MaxLength` 与 Python `len()` 按**码点**计数（512k emoji 会被截半、surrogate pair 可切裂）⇒ `truncateByCodePoints`；另修 README 失败示例（`ctx.http.enabled` 判断）与 `TaskResult` 过时注释。超时/重试/退避/`Retry-After`/熔断/契约经真实本地 HTTP 探针验证（GET 503→200 两次、普通 POST 只一次、callback POST 两次） | 5 文件 |
+| notify/ai Python SDK | `audit-notify-ai`：notify ① 默认 base URL 固定 localhost ⇒ 改 env `AUTOFLOW_ADMIN_API_URL` 优先（兼容尾 `/api`）+ `last_results` 逐渠道回执 + 状态重置；ai ① `_parse_response` 对非字符串 `message.content` 会二次抛 `TypeError` ⇒ 统一转字符串降级 `invalid_response`。另修 README 版本头（0.3.2→0.3.3）与两个 `uv.lock` self-version | 7 文件 |
+
+**集成（lead 亲自处理）**
+- **`uv.lock` 版本线收口**：`autocodeflow-http` (0.3.0→0.3.3) 与 `autocodeflow-db` (0.3.1→0.3.3) 用 `uv lock` 工具同步（未手改）；四个 Python 包 `uv lock --check` 全部通过。
+- 守卫链一次通过（146/146）。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **681 suites / 10,882 passed / 11 skipped**；autocodeflow-node-sdk **6 suites / 153 passed**；lib-notify **37 passed**；lib-ai **71 passed**。
+- size caps 绿（99 基线条目不变）、docs、`lint:api`/`typecheck:api`、`lint:node-sdk`/`typecheck:node-sdk` 全绿；`uv lock --check` × 4 通过。
+- **本轮未跑 admin-web / executor-node / executor-python / acf-cli / mcp / desktop 全量**：这些包本轮零改动。
+- **验收级别如实声明**：artifacts/notification 为**单测/内存替身 + 真实临时目录**（未跑真实 PG/Nest e2e）；node SDK 为**真实进程内 HTTP 集成**（本地 Node server + dist 构建产物）；notify/ai 为单测/内存替身（respx）。真实外部渠道/真实 LLM/真实大文件均未验。
+
+**没做/留给下一轮**
+- **artifacts P2**：upload count 预检与写入非原子（并发可超 20）、满 20 时重传同名被拒、multer 超限 413 未映射 `ARTIFACT_TOO_LARGE`、`openArtifact` 的 stat→hash→stream 在并发覆盖时可能 Content-Length/hash 不一致、API Key 主体 `id ?? userId` 未归一（会 500）、`LOG_ARTIFACT_DIR` 指向共享目录时 retention 可能清非本模块目录、无总容量配额。
+- **notification 产品决策**：默认 silence TTL（当前缺省=永久静默）；Slack/Feishu path 型凭据是否掩码（会破坏「掩码回传保存」契约）。
+- **node SDK P3**：logger 环形缓冲只限条数不限字节、无级别过滤、退避不响应 AbortSignal、`AUTOFLOW_TRACE_ID` 未读、`durationMs`/`executionId` 无本地校验、`meta` 不脱敏、`package.json` 缺 `exports`、docs 写 Node ≥18 而 engines ≥20。
+- **notify/ai P2**：notify 客户端 10s 超时 < 服务端扇出最坏约 33s（假阴性）；`/api/notification/send` 是 ADMIN-only，任务代码的 `AUTOFLOW_CALLBACK_TOKEN` 不能调用（README 把 auth_token 写成可选）。
+- **架构级 P1（只报告）**：共享 executor 同 OS UID、`setsid` 逃逸进程组。
+- 本地 `develop` 领先 `origin/develop` **373 个提交**（本轮 1 个），未 push。
+
 ## 本次交接（2026-12-07 第 228 轮 · deploy 路径/SSRF 闸 + workDir 防写穿 + Python SDK 可选参数 + notification 审计）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

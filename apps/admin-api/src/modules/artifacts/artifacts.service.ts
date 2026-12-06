@@ -298,16 +298,15 @@ export class ArtifactsService {
         // toString 会产生 U+FFFD 替换符（3 字节），使预览反而超过上限，
         // 也可能让前端渲染出乱码方块。丢弃尾部残字节是正确语义。
         const read = buffer.subarray(0, bytesRead);
-        // 回退到不超过 maxBytes 的最后一个完整 UTF-8 字符边界：
-        // 逐字节试解码，遇到替换符 U+FFFD 就退回上一字节（多字节截半时
-        // toString 会产生 3 字节替换符，反而超过上限且前端显示乱码方块）。
-        let cut = read.length;
-        while (cut > 0) {
-          const candidate = read.subarray(0, cut).toString("utf8");
-          if (!candidate.includes("\uFFFD")) break;
-          cut--;
-        }
-        content = read.subarray(0, cut).toString("utf8");
+        // 回退到完整 UTF-8 字符边界：**一次**解码后从首个替换符处截断。
+        // 旧实现从尾部逐字节 `subarray + toString` 试解码（O(n²)）：256 KiB
+        // 非法 UTF-8 实测阻塞事件循环 ~38s，单个预览请求即可把 API 打成
+        // 不可用。语义不变（候选串含 U+FFFD 即从第一个替换符前截断），
+        // 复杂度降为 O(n)。
+        const decoded = read.toString("utf8");
+        const firstInvalid = decoded.indexOf("\uFFFD");
+        content =
+          firstInvalid === -1 ? decoded : decoded.slice(0, firstInvalid);
       } finally {
         await handle.close();
       }

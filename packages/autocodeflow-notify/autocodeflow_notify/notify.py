@@ -5,6 +5,7 @@ Allows task code to send notifications through the AutoCodeFlow admin API.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from enum import Enum
 from typing import Any, Optional
@@ -12,6 +13,30 @@ from typing import Any, Optional
 import httpx
 
 logger = logging.getLogger(__name__)
+
+#: Base URL used when neither an explicit argument nor the executor-injected
+#: ``AUTOFLOW_ADMIN_API_URL`` is available (local dev / standalone runs).
+DEFAULT_ADMIN_API_URL = "http://localhost:3105"
+
+
+def _normalise_admin_api_url(admin_api_url: Optional[str]) -> str:
+    """Resolve the admin API base URL, tolerating executor URL shapes.
+
+    Executors inject ``AUTOFLOW_ADMIN_API_URL`` into task subprocesses (both
+    executor-node and executor-python do). That value may already carry the
+    global ``/api`` prefix, while this client appends the full
+    ``/api/notification/send`` path — strip one trailing ``/api`` so the
+    request does not become ``/api/api/...``.
+    """
+    raw = (
+        admin_api_url
+        or os.environ.get("AUTOFLOW_ADMIN_API_URL")
+        or DEFAULT_ADMIN_API_URL
+    )
+    base = raw.strip().rstrip("/")
+    if base.endswith("/api"):
+        base = base[: -len("/api")].rstrip("/")
+    return base
 
 
 class NotifyChannel(str, Enum):
@@ -97,11 +122,13 @@ class NotifyClient:
 
     def __init__(
         self,
-        admin_api_url: str = "http://localhost:3105",
+        admin_api_url: Optional[str] = None,
         auth_token: Optional[str] = None,
         timeout: float = 10.0,
     ):
-        self._base = admin_api_url.rstrip("/")
+        # ``admin_api_url`` defaults to the executor-injected
+        # AUTOFLOW_ADMIN_API_URL, then to localhost for standalone runs.
+        self._base = _normalise_admin_api_url(admin_api_url)
         self._token = auth_token
         self._timeout = timeout
         # NETOPT-10-7: 实例级懒客户端（连接池复用）——任务收尾常见连续
@@ -113,6 +140,9 @@ class NotifyClient:
         # 状态码（网络层失败时 last_status_code 保持 None）。每次 notify() 重置。
         self.last_error: Optional[Exception] = None
         self.last_status_code: Optional[int] = None
+        # V2 response carries per-channel outcomes; expose them without
+        # changing the documented bool contract (2xx = accepted, not delivered).
+        self.last_results: dict[str, str] = {}
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -156,19 +186,23 @@ class NotifyClient:
 
         Returns True when the admin API accepted the request (2xx), False
         otherwise. Never raises for delivery problems (transport errors,
-        non-2xx) — check the return value to know whether the alert was
-        actually delivered, and read last_error / last_status_code to find
-        out *why* it was not.
+        non-2xx) — check the return value to know whether the request was
+        accepted (2xx), and read last_error / last_status_code to find out
+        *why* it was not. ``last_results`` carries the server's per-channel
+        outcomes (sent/failed/blocked/skipped) when the response provides them;
+        a 2xx can still contain failed channels.
 
         Invalid channels values raise ValueError **before** any I/O: a
         misspelt channel name is a programmer error, and silently returning
         False would send the caller looking at the network instead of its own
         argument.
         """
-        # R134-A1: 参数校验在 I/O 之前（纯函数，失败即抛，不进 try）。
-        channel_values = _normalise_channels(channels)
+        # 每次调用先清空排障面，参数校验失败也不残留上一次的失败/回执。
         self.last_error = None
         self.last_status_code = None
+        self.last_results = {}
+        # R134-A1: 参数校验在 I/O 之前（纯函数，失败即抛，不进 try）。
+        channel_values = _normalise_channels(channels)
         payload: dict = {
             "title": f"[{level.upper()}] {task_name}",
             "content": message,
@@ -199,6 +233,19 @@ class NotifyClient:
             return False
         self.last_status_code = resp.status_code
         if resp.is_success:
+            # V2 response: {"success": true, "results": {channel: status}}.
+            # A malformed/empty body must not turn a 2xx into a failure.
+            try:
+                body = resp.json()
+            except Exception:
+                body = None
+            if isinstance(body, dict):
+                results = body.get("results")
+                if isinstance(results, dict):
+                    self.last_results = {
+                        str(channel): str(status)
+                        for channel, status in results.items()
+                    }
             return True
         # R14: a non-2xx (401 invalid token, 400 invalid level/channels, ...)
         # used to be indistinguishable from success. Log it clearly and let
