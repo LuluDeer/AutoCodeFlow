@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 157 轮 · 前端 page 上限 + settings 提交锁 + 索引守卫盲点）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 前端 page 上限收敛 | `fix-frontend-page-cap`：新增 `parsePage(max=10000)`（对齐后端 @Max(10000)），接入 TaskListPage/ExecutionsPage 的请求边界 + `exec-page-clamp`（parseExecPage/clampExecPage/execMaxPage）+ useTaskListPageRecovery；深链 `?page=99999` 钳到 10000、total>20 万不再越界；**lead 授权扩围**到 exec-page-clamp/recovery（同根因，避免半截）；74 passed | pageSize.ts + 5 页面 + 3 spec |
+| settings 提交锁 | `fix-settings-submit-lock`：EditModal.handleOk / AiConfigTab.handleSave 的 `confirmLoading/loading` 在 `await validateFields()` 后才置位 ⇒ 校验窗口双击两次提交；用仓内既有 `submitLockRef` 纪律加同步锁+finally（30+37 passed，反证回退即红） | settings/index.tsx + spec |
+| 索引命名审计 | `audit-index-naming`：抽查 12 索引命名、90 条 @Index 与迁移逐字一致、无 63 字符截断风险；**1 守卫盲点** —— `@Index` 写在 `@Entity` 前被旧逻辑判 table:null 静默跳过（4 条中招）→ 改归属逻辑取最近 @Entity（前后皆可）+ 反证 ⑪；90/90 全比对 | check-index-drift.mjs |
+
+**集成（lead 亲自处理）**
+- 范围裁决：page-cap agent 报 exec-page-clamp 缺口在授权外 → 我授权扩围（同根因），避免留半截；其余 3 页（Artifacts/Users/Projects）的深链无上限列为残留。
+- settings/index.tsx 净 +14 行、AiConfigTab 函数体 307>300，但该文件无 baseline 条目、靠文件头既有 ALLOW 兜底，size-caps 绿（新增 1 处豁免命中，review 可见）。
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **504 files / 3,936 passed / 1 skipped**；19×2 烟测 exit 0；size/STC/index-drift/lint:web 全绿。
+- 3 agent 均发现真实缺口并修复，无零改动。
+
+**没做/留给下一轮**
+- ArtifactsPage/UserManagementPage/ProjectsPage 深链 `?page=99999` 仍发 400；共享 `parseUrlState` 只校验正整数（新页面需自行复用 parsePage）。
+- settings/index.tsx 注释陈旧行号（:655 写 AI handler 位置，实际 :736）；本切片未顺手修。
+- 索引命名风格不统一（IDX_/UQ_/ux_ 前缀、camelCase 列段、3 个唯一索引用 idx_），改需新迁移做 DB rename（运维动作）。
+- 本地 `develop` 领先 `origin/develop` **296 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 155 轮 · releases 分页上限 + MCP 文案 + 表单幂等）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
