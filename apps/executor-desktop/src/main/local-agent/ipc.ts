@@ -9,10 +9,18 @@
  *  - 主进程是唯一能拿完整 workspaceRoot / apiKey 的地方；返回 renderer 前由
  *    preload 再做字段白名单投影，这里只保证错误信息不携带凭据/绝对路径。
  *  - 错误文案一旦命中敏感模式即回落稳定错误码，绝不赌脱敏残留。
+ *  - SEC-IPC-SENDER（2026-12-07 主进程安全审计）：本模块的 28 个
+ *    `localAgent:*` 通道**必须**注册在 `ipc-handlers.ts` 的
+ *    `createGuardedIpcMain` 产物上。此前这里直接 `import { ipcMain } from
+ *    'electron'`，全部绕过 sender URL / 主 frame 白名单（能力面含任意
+ *    workspace 文件读、`shell.openPath`、provider 凭据写），是唯一的
+ *    raw ipcMain 注册模块。故签名强制接收 `GuardedIpcMain`，禁止再从
+ *    electron 导入 ipcMain；`ipc-sender-guard.selftest.ts` 有源码锚点反证。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { dialog, ipcMain, BrowserWindow, shell } from 'electron';
+import { dialog, BrowserWindow, shell } from 'electron';
+import type { GuardedIpcMain } from '../ipc-sender-guard';
 import log from '../logger';
 import { localAgentService } from './service';
 import { revertChangeFragment } from './revert';
@@ -226,8 +234,11 @@ function recentWorkspaceStore(): RecentWorkspaceStore | null {
   return recentWorkspaceStoreCache;
 }
 
-/** 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。 */
-export function registerLocalAgentIpcHandlers(): void {
+/**
+ * 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。
+ * `ipcMain` 必须是 `createGuardedIpcMain` 的产物——不接受 electron 原生 ipcMain。
+ */
+export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
   ipcMain.handle('localAgent:listSessions', () =>
     localAgentCall('listSessions', () => localAgentService.listSessions()),
   );

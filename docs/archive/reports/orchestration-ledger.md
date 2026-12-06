@@ -2084,6 +2084,18 @@
 - 验收级别：DB 真实 PG 进程内集成；MCP 真实 Client/Server 往返；其余单测/子进程。
 - 本轮未收口（进 Round 245）：应用硬删 CASCADE 产品决策；MCP 自由文本裸 token 边界；admin DTO + python 未同步 `__proto__` 拒绝；`check:api-reference` 8 个未映射 enum；本地 develop 未 push。
 
+### Round 245 — 2026-12-07（三端 __proto__ 一致拒绝 + api-reference 枚举 21/21 + desktop IPC 安全 + CLI 契约）
+
+- 输入：4 个并行 agent（三端一致性 / api-reference 枚举 / desktop 安全 / CLI 契约）。
+  - `fix-proto-consistency`：admin-api DTO 与 python 此前仍放行 `__proto__/constructor/prototype`（平台存得下、执行期被跳过）⇒ 三端统一拒绝 + 可读 400 文案 + protocol.json 3 条共享向量；删两处「node 更严」登记。
+  - `fix-api-ref-enums`：enum 新鲜度覆盖 **13/21 → 21/21（40 处映射）**；新增 D（手写数组，人工映射表）/E（Object.values 嵌套解包）形态，拒绝按值域自动猜（防假绿）；5 条反证（歧义→绿并入未覆盖）；外提两个 `api-reference-enum-*.mjs`。
+  - `audit-desktop-security`：**P1** 28 个 `localAgent:*` handler 走裸 `ipcMain`，绕过 sender 白名单（任意 workspace 文件读 / openPath / 凭据写）→ 改 `GuardedIpcMain` + mutation 反证；另出 18 项风险表（P2：任意 root 读、掩码 key 复用+baseUrl 改写、test-connection SSRF、明文降级…）；命令执行面零注入（12 处全 argv/无 shell:true）。
+  - `audit-acf-cli`：4 处 P2 修复（坏 JSON exit 1→2、本地 UsageError 稳定码 + --json 结构化、非法数字不再截断、isJsonInvocation 取值型补齐）；退出码/凭据零改动。
+- 集成：四切片无重叠、无跨轮回归；protocol 三项守卫全绿。遗留第四端 `admin-web/secretKeyPolicy` 与 mcp `taskSecretsMap` 旧口径。
+- **验证终态**：守卫 146/146；admin-api 678 suites/10,871；acf-cli 497；mcp 434；executor-node 2,448；python exit 0/89.57% cov；desktop test:desktop exit 0 + selftests-wired 23/23；api-reference 21/21；size/docs/lint(5)/typecheck(5)/consumer-routes 全绿。本轮未跑 admin-web 全量（无改动）。
+- 验收级别：desktop 为 Node selftest（electron stub）；CLI 真实子进程 + 本地 HTTP stub；其余单测。
+- 本轮未收口（进 Round 246）：desktop P2 清单 18 项；admin-web/mcp 第四端同步；CLI `--page` 体系与流式 `--json`；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

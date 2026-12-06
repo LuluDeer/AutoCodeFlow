@@ -1658,8 +1658,8 @@ export function registerIpcHandlers(): void {
   // 避免一处改了网卡筛选规则、另一处漂移。
   ipcMain.handle('network:local-ips', () => listLocalIPv4s());
 
-  // L-BRIDGE：本地 Agent 工作台 10 通道注册在独立文件（size-caps 只减不增）。
-  registerLocalAgentIpcHandlers();
+  // L-BRIDGE：本地 Agent 工作台通道注册在独立文件；SEC-IPC-SENDER：必须传闸产物 ipcMain。
+  registerLocalAgentIpcHandlers(ipcMain);
 
   // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
   registerAcfConsoleIpcHandlers();

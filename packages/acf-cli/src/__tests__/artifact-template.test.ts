@@ -200,4 +200,27 @@ describe('acf template', () => {
       name: 'nightly',
     });
   });
+
+  // R-AUDIT-CLI：parseJsonObject 抛的是 UsageError（本地用法错误，码 2），
+  // 但它此前在 action 的 try/catch 之外，逃到 index.ts 的兜底 catch 后
+  // 被当作 generic Error 以码 1 退出。本用例是修复的反证：必须码 2、不发请求。
+  it('use --body 坏 JSON → 用法错误码 2（不是 1），请求不发出', async () => {
+    const stderr: string[] = [];
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(((...args: unknown[]) => {
+      stderr.push(args.map((x) => String(x)).join(' '));
+    }) as never);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    try {
+      await expect(
+        run('template', templateCommand, ['use', 'tpl-1', '--name', 'nightly', '--body', '{bad}']),
+      ).rejects.toThrow(/process\.exit\(2\)/);
+      expect(stderr.join('')).toContain('Invalid --body JSON');
+      expect(mockedPost).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
 });

@@ -630,7 +630,7 @@ describe('acf task executions (N10)', () => {
     mockedGet.mockResolvedValueOnce({ list: [], total: 0 });
     await run(tasksCommand(), 'task executions t1');
     expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', {
-      pageSize: '10',
+      pageSize: 10,
       page: 1,
     });
     const params = mockedGet.mock.calls.at(-1)![1] as Record<string, unknown>;
@@ -1559,10 +1559,10 @@ describe('acf mutex（互斥组命令组）', () => {
     expect(mockedPost).not.toHaveBeenCalled();
   });
 
-  it('create：--max-concurrent 超出 1..100 被拒（与后端 @Min/@Max 同界）', async () => {
+  it.each(['101', '2.5', '2abc'])('create：--max-concurrent 非法值 %s 被拒（与后端 @Min/@Max 同界）', async (bad) => {
     const { program, parseErrorExitCode } = await import('../index.js');
     const err = await program
-      .parseAsync(['node', 'acf', 'mutex', 'create', '--name', 'x', '--max-concurrent', '101'], {
+      .parseAsync(['node', 'acf', 'mutex', 'create', '--name', 'x', '--max-concurrent', bad], {
         from: 'node',
       })
       .then(() => null)

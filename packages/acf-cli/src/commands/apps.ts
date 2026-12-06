@@ -533,7 +533,10 @@ export function appsCommand(): Command {
       '--percentage <n>',
       'Canary first-batch percentage, int 1-100 (default 50 — first batch = ceil(N × p%), at least 1)',
       (v: string) => {
-        const n = Number.parseInt(v, 10);
+        // R-AUDIT-CLI：`Number.parseInt('50.9')` → 50、`parseInt('50abc')` → 50，
+        // 非法百分比被静默截断成合法值。严格十进制整数（同 tasks.ts intOption）。
+        const raw = v.trim();
+        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
         if (!Number.isInteger(n) || n < 1 || n > 100) {
           throw new InvalidArgumentError('must be an integer between 1 and 100');
         }

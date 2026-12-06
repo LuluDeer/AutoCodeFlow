@@ -250,6 +250,35 @@ const readMain = (name: string): string => fs.readFileSync(path.join(repoMain, n
     /from '\.\/port-check'/.test(ipc),
     'SYNC: ipc-handlers.ts 必须 import \'./port-check\'',
   );
+
+  // (e) SEC-IPC-SENDER（2026-12-07 主进程安全审计）：local-agent 的 28 个
+  //     `localAgent:*` channel 曾经直接 import electron 的 ipcMain，全部绕过
+  //     本闸（能力面含任意 workspace 文件读 / shell.openPath / provider 凭据写）。
+  //     现在它必须只接收 GuardedIpcMain，且 ipc-handlers.ts 必须把闸产物传进去。
+  const localAgentIpc = readMain('local-agent/ipc.ts');
+  const localAgentElectronImport = localAgentIpc.match(/import\s*\{[^}]*\}\s*from\s*'electron';/);
+  assert.ok(localAgentElectronImport, 'SYNC: 找不到 local-agent/ipc.ts 的 electron import 语句');
+  assert.ok(
+    !/\bipcMain\b/.test(localAgentElectronImport![0]),
+    'SYNC: local-agent/ipc.ts 不得从 electron 导入 ipcMain（必须接收 GuardedIpcMain，否则绕过 sender 闸）',
+  );
+  assert.ok(
+    /export function registerLocalAgentIpcHandlers\(\s*ipcMain:\s*GuardedIpcMain\s*\)/.test(localAgentIpc),
+    'SYNC: registerLocalAgentIpcHandlers 必须显式接收 GuardedIpcMain',
+  );
+  const localAgentHandlerCount = (localAgentIpc.match(/ipcMain\.handle\(/g) ?? []).length;
+  assert.ok(
+    localAgentHandlerCount >= 28,
+    `SYNC: localAgent handler 注册数从 28 掉到 ${localAgentHandlerCount}——被静默删除？`,
+  );
+  assert.ok(
+    /registerLocalAgentIpcHandlers\(ipcMain\)/.test(ipc),
+    'SYNC: ipc-handlers.ts 必须把 createGuardedIpcMain 产出的 ipcMain 传给 registerLocalAgentIpcHandlers',
+  );
+  assert.ok(
+    !/registerLocalAgentIpcHandlers\(\s*\)/.test(ipc),
+    'SYNC: registerLocalAgentIpcHandlers() 无参调用 = 回到 raw ipcMain 绕过 sender 闸',
+  );
 }
 
 // ── 6. SYNC 钉子：轴 2（凭据不过桥）/ 轴 3（更新链）/ 轴 4（子进程）────

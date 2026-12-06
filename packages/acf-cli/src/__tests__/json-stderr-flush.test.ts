@@ -77,4 +77,29 @@ describe('--json 失败出口：stderr 一行 JSON 完整落地（PKG-02）', ()
     // JSON 里的 exitCode 与进程真实退出码同源
     expect(payload.exitCode).toBe(code);
   }, 90_000);
+
+  // R-AUDIT-CLI：解析期错误（缺参/未知命令/未知选项）此前走 commander 的
+  // 人读 error + 整页 help，`--json` 调用拿不到任何可 parse 的机读错误。
+  // 修复后 stdout 仍为空、stderr 一行 JSON、退出码 2。
+  it('真实子进程 --json 缺参：stderr 一行 JSON、stdout 空、退出码 2', async () => {
+    const { code, stdout, stderr } = await runCli(['task', 'get', '--json']);
+    expect(code).toBe(2);
+    expect(stdout).toBe('');
+    const jsonLines = stderr
+      .split('\n')
+      .filter((l) => l.trim().length > 0)
+      .filter((l) => l.trim().startsWith('{'));
+    expect(jsonLines).toHaveLength(1);
+    const payload = JSON.parse(jsonLines[0]) as {
+      ok: boolean;
+      errorCode: string;
+      exitCode: number;
+    };
+    expect(payload).toMatchObject({
+      ok: false,
+      errorCode: 'CLI_USAGE_ERROR',
+      exitCode: 2,
+    });
+    expect(stderr).not.toContain('Usage:');
+  }, 90_000);
 });

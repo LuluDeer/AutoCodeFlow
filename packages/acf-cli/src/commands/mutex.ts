@@ -53,7 +53,10 @@ function parseScope(v: string): string {
 
 /** `--max-concurrent` 解析：1..100 的整数（与后端 @Min/@Max 同界）。 */
 function parseMaxConcurrent(v: string): number {
-  const n = Number.parseInt(v, 10);
+  // R-AUDIT-CLI：`Number.parseInt('2.5')` → 2、`parseInt('2abc')` → 2，
+  // 非法并发值会被静默截断。严格十进制整数（同 tasks.ts intOption）。
+  const raw = v.trim();
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isInteger(n) || n < 1 || n > MAX_CONCURRENT_CEILING) {
     throw new InvalidArgumentError(
       `must be an integer between 1 and ${MAX_CONCURRENT_CEILING}`,

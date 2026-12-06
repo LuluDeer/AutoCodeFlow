@@ -310,7 +310,7 @@ export function tasksCommand(): Command {
   // acf task executions <id>
   cmd.command('executions <id>')
     .description('List recent executions for a task')
-    .option('-n, --limit <n>', 'Number of results', '10')
+    .option('-n, --limit <n>', 'Number of results (1-100)', intOption('--limit', 1, 100), 10)
     // --json 补面（本轮 UX 统一）：对齐 task list 的 ECO-02 CI 消费面
     .option('--json', 'Emit raw JSON (CI-consumable, no table)')
     // correctness #3：广播扇出目标集合（`broadcastTargetIds`）已从**列表投影**
@@ -326,7 +326,7 @@ export function tasksCommand(): Command {
       '--show-broadcast',
       'Show the broadcast fan-out target count (broadcast:N) — costs one detail request per broadcast row',
     )
-    .action(async (id, opts: { limit?: string; json?: boolean; showBroadcast?: boolean }) => {
+    .action(async (id, opts: { limit?: number; json?: boolean; showBroadcast?: boolean }) => {
       const spinner = ora('Fetching executions…').start();
       try {
         // 后端 PaginationDto 只认 page/pageSize——不发送 `limit`，

@@ -21,6 +21,7 @@ import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import {
   describeSecretKeyProblem,
+  IsSecretKeyMapConstraint,
   isInjectableSecretKey,
 } from "../secret-key-map.constraint";
 
@@ -127,11 +128,11 @@ function nodeReservedNames(): Set<string> {
 /**
  * R244：executor-node 的「原型语义键名」闸门（`UNSAFE_OBJECT_KEYS`）。
  *
- * 这三个名字不是平台变量，而是 node 对象模型的单端问题：普通对象上
+ * 这三个名字不是平台变量，而是对象原型语义闸门：普通对象上
  * `env['__proto__'] = v` 会被 Object.prototype setter 吞掉（静默丢凭据），
- * 故 node 闸门拒绝并 skipped+warn。admin-api / python 是普通 dict/map，仍放行
- * ⇒ 登记为「node 更严」的已知差异（见下方用例），**不要**把它算进保留名集合
- * （否则「两个执行器的保留名集合内容相同」会假红）。
+ * 故 node 闸门拒绝并 skipped+warn。2026-12-07 起 admin-api 与 python 也同判
+ * 拒绝（三端一致），但**不要**把它算进保留名集合——那是「平台保留环境变量名」
+ * 的三端同集断言，混入会让「两个执行器的保留名集合内容相同」假红。
  */
 function nodeUnsafeObjectKeys(): Set<string> {
   const src = readFileSync(NODE_SECRET_ENV, "utf-8");
@@ -144,6 +145,14 @@ function nodeUnsafeObjectKeys(): Set<string> {
 function pythonReservedNames(): Set<string> {
   const src = readFileSync(PY_SECRET_ENV, "utf-8");
   const decl = src.indexOf("_RESERVED_SECRET_NAMES");
+  expect(decl).toBeGreaterThan(-1);
+  return new Set(extractSetLiteral(src, decl).map((n) => n.toUpperCase()));
+}
+
+/** executor-python 的「原型语义键名」闸门（`_UNSAFE_OBJECT_KEYS`，与 node 同构）。 */
+function pythonUnsafeObjectKeys(): Set<string> {
+  const src = readFileSync(PY_SECRET_ENV, "utf-8");
+  const decl = src.indexOf("_UNSAFE_OBJECT_KEYS: Set[str]");
   expect(decl).toBeGreaterThan(-1);
   return new Set(extractSetLiteral(src, decl).map((n) => n.toUpperCase()));
 }
@@ -188,6 +197,10 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
     "PYTHONIOENCODING",
     "PYTHONUTF8",
     "PYTHONPATH",
+    // 原型语义键名（对象原型冲突，三端同拒）
+    "__proto__",
+    "constructor",
+    "prototype",
   ];
 
   it("解析出的保留名集合非空（反永真：解析器本身没坏）", () => {
@@ -197,15 +210,17 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
 
   it("admin-api 与 executor-node 的判定完全一致", () => {
     const nodeReserved = nodeReservedNames();
+    const nodeUnsafe = nodeUnsafeObjectKeys();
     for (const sample of PARITY_SAMPLES) {
       const adminSays = isInjectableSecretKey(sample);
       // node 侧规则重建（与其 isInjectableSecretName 同序：形状 → 保留名 →
-      // AUTOFLOW_ → PYTHON）
+      // 原型语义键名 → AUTOFLOW_ → PYTHON）
       const shapeOk = /^[A-Za-z_][A-Za-z0-9_]*$/.test(sample);
       const upper = sample.toUpperCase();
       const nodeSays =
         shapeOk &&
         !nodeReserved.has(upper) &&
+        !nodeUnsafe.has(upper) &&
         !upper.startsWith("AUTOFLOW_") &&
         !upper.startsWith("PYTHON");
       expect({ sample, adminSays }).toEqual({ sample, adminSays: nodeSays });
@@ -214,6 +229,7 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
 
   it("admin-api 与 executor-python 的判定完全一致", () => {
     const pyReserved = pythonReservedNames();
+    const pyUnsafe = pythonUnsafeObjectKeys();
     for (const sample of PARITY_SAMPLES) {
       const adminSays = isInjectableSecretKey(sample);
       const shapeOk = /^[A-Za-z_][A-Za-z0-9_]*$/.test(sample);
@@ -221,24 +237,24 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
       const pySays =
         shapeOk &&
         !pyReserved.has(upper) &&
+        !pyUnsafe.has(upper) &&
         !upper.startsWith("AUTOFLOW_") &&
         !upper.startsWith("PYTHON");
       expect({ sample, adminSays }).toEqual({ sample, adminSays: pySays });
     }
   });
 
-  it("node 侧原型语义键名更严（登记的三端已知差异，防回退/扩散）", () => {
-    const nodeUnsafe = nodeUnsafeObjectKeys();
+  it("三端对原型语义键名判定一致（都拒绝）", () => {
     // 默认 sort 按码位：大写字母（0x41-0x5A）在前，下划线（0x5F）在后。
-    expect([...nodeUnsafe].sort()).toEqual([
-      "CONSTRUCTOR",
-      "PROTOTYPE",
-      "__PROTO__",
-    ]);
+    const expected = ["CONSTRUCTOR", "PROTOTYPE", "__PROTO__"];
+    expect([...nodeUnsafeObjectKeys()].sort()).toEqual(expected);
+    expect([...pythonUnsafeObjectKeys()].sort()).toEqual(expected);
     for (const sample of ["__proto__", "constructor", "prototype"]) {
-      // admin-api 与 python 仍放行（普通 dict/map 无语义问题）；node 拒绝。
-      expect(isInjectableSecretKey(sample)).toBe(true);
-      expect(nodeUnsafe.has(sample.toUpperCase())).toBe(true);
+      expect(isInjectableSecretKey(sample)).toBe(false);
+    }
+    // 大小写变体同判（Windows 环境变量名大小写不敏感口径）
+    for (const sample of ["__PROTO__", "Constructor", "Prototype"]) {
+      expect(isInjectableSecretKey(sample)).toBe(false);
     }
   });
 
@@ -301,5 +317,32 @@ describe("SEC-02 续: secrets 键名闸门的三端对等性", () => {
     expect(describeSecretKeyProblem("PATH")).toMatch(/保留/);
     expect(describeSecretKeyProblem("AUTOFLOW_X")).toMatch(/AUTOFLOW_/);
     expect(describeSecretKeyProblem("PYTHONUTF8")).toMatch(/PYTHON/);
+  });
+
+  it("原型语义键名给出可读 400 原因，isInjectableSecretKey 同判 false", () => {
+    for (const sample of ["__proto__", "constructor", "prototype"]) {
+      expect(isInjectableSecretKey(sample)).toBe(false);
+      const problem = describeSecretKeyProblem(sample);
+      expect(problem).toBeTruthy();
+      expect(problem).toMatch(/原型语义冲突/);
+      expect(problem).toMatch(/请换一个名字/);
+    }
+    // 大小写变体同判（Windows 环境变量名大小写不敏感口径）
+    expect(describeSecretKeyProblem("__PROTO__")).toMatch(/原型语义冲突/);
+    expect(describeSecretKeyProblem("Constructor")).toMatch(/原型语义冲突/);
+    // 对照组：相似但非精确匹配的名字不受影响（规则是精确集合，不是子串）
+    expect(describeSecretKeyProblem("constructor_id")).toBeNull();
+    expect(describeSecretKeyProblem("my_prototype")).toBeNull();
+
+    // 行为级：JSON.parse 才能让 `__proto__` 成为自有可枚举键（对象字面量会设置原型）
+    const constraint = new IsSecretKeyMapConstraint();
+    const payload = JSON.parse(
+      '{"__proto__":"leak","constructor":"leak","GOOD_KEY":"ok"}',
+    ) as Record<string, string>;
+    expect(constraint.validate(payload)).toBe(false);
+    const message = constraint.defaultMessage({} as never);
+    expect(message).toMatch(/__proto__[\s\S]*原型语义冲突/);
+    expect(message).toMatch(/constructor[\s\S]*原型语义冲突/);
+    expect(message).not.toMatch(/GOOD_KEY/);
   });
 });

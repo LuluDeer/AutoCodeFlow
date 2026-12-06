@@ -38,7 +38,11 @@ export function apikeysCommand(): Command {
       '--expires <days>',
       'Expires in N days (1-3650; default: never expires)',
       (v: string) => {
-        const n = Number.parseInt(v, 10);
+        // R-AUDIT-CLI：`Number.parseInt('3.5')` → 3、`parseInt('10abc')` → 10，
+        // 用户写错单位会被静默截断成另一个过期天数。只接受纯十进制整数
+        //（与 tasks.ts intOption / artifact.ts intOption 同口径）。
+        const raw = v.trim();
+        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
         if (!Number.isInteger(n) || n < 1 || n > 3650) {
           throw new InvalidArgumentError('must be an integer between 1 and 3650 (days)');
         }

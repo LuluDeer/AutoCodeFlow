@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 225 轮 · 三端 __proto__ 一致拒绝 + api-reference 枚举 21/21 + desktop IPC 安全 + CLI 契约）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 三端 `__proto__` 一致性 | `fix-proto-consistency`：上一轮只修了 node，admin-api DTO 与 python 仍放行 ⇒ 平台保存成功、执行期被跳过（正是要消灭的失败形态）。三端统一拒绝 `__proto__/constructor/prototype`（独立 `UNSAFE_OBJECT_KEYS` 集合，不混入保留名以免破三端同集断言），admin 侧给可读 400 文案；`protocol.json` 补 3 条共享向量；删两处「node 更严」登记 | 6 文件 |
+| api-reference 枚举覆盖 | `fix-api-ref-enums`：enum 新鲜度判据 **13/21（24 处映射）→ 21/21（40 处映射）**。新增「D-手写字面量数组（人工映射表 + why）」与「E-`Object.values(X)` 嵌套解包」两类，刻意不按值域自动猜（源码加值会让自动匹配降级成未覆盖＝假绿）；5 条反证（含歧义→绿且进未覆盖清单）；逻辑外提两个 `api-reference-enum-*.mjs`（非 `check-` 前缀） | 3 文件 |
+| desktop 主进程安全 | `audit-desktop-security`：**P1 真缺陷** —— 28 个 `localAgent:*` handler 注册在**裸 `ipcMain`** 上，完全绕过 `createGuardedIpcMain` 的 sender URL / 主 frame 白名单（能力面含任意 workspace 文件读、`shell.openPath`、provider 凭据写、session purge）⇒ 改为接收 `GuardedIpcMain` + 两条 mutation 反证（改回即红）。另出 18 项风险表（P2：`readWorkspaceFile` 任意 root、`saveProvider` 掩码 key 复用+baseUrl 改写、`test-connection` SSRF 探测、`config:save` 的 adminApiUrl/uvPath、safeStorage 明文降级…）；**命令执行面零注入**（12 处全 argv、无 `shell:true`）、preload 固定白名单 | 4 文件 |
+| acf-cli 终端契约 | `audit-acf-cli`：4 处 P2 修复 —— `template use --body` 坏 JSON **exit 1→2**；本地 `UsageError` 稳定 `CLI_USAGE_ERROR` + `--json` 结构化（stdout 空、stderr 单行 JSON）；非法数字不再静默截断（`--expires/--percentage/--max-concurrent/--limit`）；`isJsonInvocation` 取值型选项补齐。退出码表/凭据处理审计后**零改动**（有依据）；报告项：`--page/--page-size` 9 命令、流式 `--json` 错误面 | 13 文件 |
+
+**集成（lead 亲自处理）**
+- 本轮无跨轮回归：四切片写入面互不重叠，协议/生成物 `check:protocol-sync` / `check:protocol-breaking` / `check:protocol-three-way` 全绿。
+- **遗留一条第四端**：`apps/admin-web/src/utils/secretKeyPolicy.ts` 的 `describeSecretKeyProblemKind` 仍是旧口径（行内不提示原型键、保存时才由后端 400 拦），属 UX 缺口；`packages/mcp-server/src/tools/shared.ts` 的 `taskSecretsMap` 同样旧口径。两处本轮未改（写面不在授权范围），列入下一轮。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **678 suites / 10,871 passed / 11 skipped**；acf-cli **497 passed**；mcp-server **434 passed**；executor-node **2,448 passed / 14 skipped**；python 全量 **exit 0 / coverage 89.57%**（≥86）；desktop `test:desktop` exit 0 + `check:desktop-selftests-wired` 23/23（93 main + 31 renderer selftest 全接线）。
+- `check:api-reference`：**21/21 枚举、40 处映射、279 路径**；size caps 绿（99 基线条目不变）、docs、lint（api/web/cli/mcp/desktop）、typecheck（同 5 端）、consumer-routes 全绿。
+- **本轮未跑 admin-web 全量**：无 admin-web 源码改动（唯一相关面是 `api-types` 未动）。
+- **验收级别如实声明**：desktop 为 **Node selftest（electron stub）**，未启真 Electron/真机 e2e；CLI 为**真实 CLI 子进程 + 本地 HTTP stub**；其余单测。真实浏览器/读屏未验。
+
+**没做/留给下一轮**
+- **desktop P2 清单**（18 项风险表）：`readWorkspaceFile` 无 sessionId 时接受任意 root、`saveProvider` 掩码 key 复用 + baseUrl 改写（可把旧 key 发到新 host）、`config:test-connection` 任意 host SSRF 探测、`config:save` 的 adminApiUrl/uvPath 语义校验、无 keyring 时明文落盘、诊断报表 `knownSecrets` 只含密文、`setLocalAgentProviders` 接受明文 `apiKeyEnc`、`apps:open-folder` 可开 `.app/.exe`、`openExternal` 无 origin 白名单。
+- **第四端 secretKeyPolicy**（admin-web）与 mcp `taskSecretsMap` 同步拒绝原型键。
+- **CLI 报告项**：`--page/--page-size` 9 个命令本地校验、流式命令 `--json` 错误面、`artifact download` 写失败 exit 码、根级 `--json` 位置。
+- **产品决策仍待定**：应用硬删时 `app_deployment_events` 历史随 CASCADE 消失（A1/A2/A3）。
+- 本地 `develop` 领先 `origin/develop` **368 个提交**（本轮 1 个），未 push。
+- **工作区另有用户侧未提交改动**（`AGENTS.md` / `Makefile` / `.gitignore` / `scripts/sem-search.py`，属中文语义检索工具链），本轮**未纳入提交**。
+
 ## 本次交接（2026-12-07 第 224 轮 · MCP 错误通道值级清洗 + DB 池死锁验证 + OpenAPI 契约/守卫）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

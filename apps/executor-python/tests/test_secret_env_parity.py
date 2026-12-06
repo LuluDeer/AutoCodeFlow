@@ -102,7 +102,7 @@ PARITY_CORPUS: list[tuple[str, bool, str]] = [
     ('access_token', True, '任务书点名的正常名（OAuth 常见拼写）'),
     ('A', True, '最短合法名'),
     ('_', True, '单下划线合法'),
-    ('__', True, '双下划线合法（注意：__proto__ 另有 node 对象语义问题，见 live 用例 ⑥ 的残差登记）'),
+    ('__', True, '双下划线合法（注意：__proto__ 本身是原型语义键名，三端都拒绝，另列于下方）'),
     ('A1', True, '字母+数字'),
     ('_FOO', True, '下划线开头'),
     ('__FOO__', True, '下划线包围'),
@@ -144,6 +144,11 @@ PARITY_CORPUS: list[tuple[str, bool, str]] = [
     ('PYTHONUTF8', False, 'I18N-01 的编码开关'),
     ('PYTHONPATH', False, '解释器行为开关'),
     ('PYTHONHASHSEED', False, '解释器行为开关'),
+
+    # ── 原型语义键名：三端同拒（python dict 本无问题，但判定必须一致）──────
+    ('__proto__', False, '对象原型语义：node 普通对象赋值会被 Object.prototype setter 吞值；python/admin 同判拒绝'),
+    ('constructor', False, '对象原型语义键名族，三端同判拒绝'),
+    ('prototype', False, '对象原型语义键名族，三端同判拒绝'),
 
     # ── 前缀规则：AUTOFLOW_ 是 params 命名空间，PYTHON* 是解释器开关 ────────
     ('AUTOFLOW_', False, '只有前缀本身也拒绝（startswith）'),
@@ -200,31 +205,10 @@ KNOWN_ASYMMETRY: list[tuple[str, bool, bool, str]] = [
         False,
         '大小写归一后同 VIRTUAL_ENV（python 用 upper() 查表，node 用 toUpperCase()）。',
     ),
-    # 2026-12-06 R244：node 侧修掉「__proto__ 静默丢凭据」的单端残差——闸门显式
-    # 拒绝原型语义键名。python 是普通 dict，三个名字都能正常注入 ⇒ 本组不对称
-    # 方向为 **node 更严**（与 VIRTUAL_ENV 的「python 更严」相反）。
-    # 若未来 python 也拒绝（或 node 回退），删除对应登记。
-    (
-        '__proto__',
-        False,
-        True,
-        'node 更严：__proto__ 在普通对象上赋值会被 Object.prototype setter 吞掉'
-        '（字符串值静默丢失、无自有属性），故 node 闸门拒绝并 skipped+warn；'
-        'python 是普通 dict，能正常注入。',
-    ),
-    (
-        'constructor',
-        False,
-        True,
-        'node 更严：与 __proto__ 同属对象原型语义名字族，env 被下游合并时行为不确定，'
-        '一并拒绝；python dict 无此语义。',
-    ),
-    (
-        'prototype',
-        False,
-        True,
-        'node 更严：同 constructor/__proto__，原型语义键名族一并拒绝；python dict 无此语义。',
-    ),
+    # 2026-12-07：原型语义键名（__proto__/constructor/prototype）已从本表删除——
+    # 三端同批收敛为一致拒绝，不再是「node 更严」的单端差异；对应样本已并入
+    # PARITY_CORPUS（期望 False）。若任一端回退，test_registered_asymmetry_is_the_only_one
+    # 会把「未登记的两侧分叉」报红。
 ]
 
 _CORPUS_BY_NAME: dict[str, bool] = {row[0]: row[1] for row in PARITY_CORPUS}
@@ -316,9 +300,11 @@ _JS_SAFE_NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 def _node_unsafe_object_keys() -> frozenset[str]:
     """R244：node 侧「原型语义键名」闸门（``UNSAFE_OBJECT_KEYS``，大写归一）。
 
-    这一集合不是平台变量，而是 node 对象模型的单端问题：普通对象上
+    这一集合不是平台变量，而是对象原型语义闸门：普通对象上
     ``env['__proto__'] = v`` 会被 Object.prototype setter 吞掉（静默丢凭据）。
-    解析失败即说明 node 侧规则结构变了，必须同步本重建器与 KNOWN_ASYMMETRY。
+    python 是普通 dict、本无此问题，但三端必须同判（见 PARITY_CORPUS 的
+    ``__proto__``/``constructor``/``prototype`` 三行，期望均为 False）。
+    解析失败即说明 node 侧规则结构变了，必须同步本重建器与语料。
     """
     src = _NODE_SECRET_ENV.read_text(encoding='utf-8')
     decl = src.index('const UNSAFE_OBJECT_KEYS')
@@ -491,11 +477,11 @@ class TestNodeSideOracle:
             'node 判定函数体出现 VIRTUAL_ENV——若 node 已补上这条规则，'
             '请删除 KNOWN_ASYMMETRY 里对应登记（届时两侧应完全同判）'
         )
-        # ⑤ R244：node 侧新增「原型语义键名」闸门（__proto__/constructor/prototype），
-        #    本文件 KNOWN_ASYMMETRY 登记为 node 更严；标记消失说明规则被回退。
-        assert 'UNSAFE_OBJECT_KEYS' in body, (
-            'node 判定函数体缺少 UNSAFE_OBJECT_KEYS 闸门——原型语义键名残差可能回退，'
-            '请同步 KNOWN_ASYMMETRY 的 __proto__/constructor/prototype 登记'
+        # ⑤ R244/2026-12-07：node 侧「原型语义键名」闸门（__proto__/constructor/
+        #    prototype）——三端现已同判拒绝；标记消失说明规则被回退。
+        assert 'UNSAFE_OBJECT_KEYS.has(upper)' in body, (
+            'node 判定函数体缺少 UNSAFE_OBJECT_KEYS.has(upper) 闸门——'
+            '三端同拒的原型语义键名规则可能回退'
         )
 
     def test_python_source_structure_markers(self):
@@ -508,6 +494,13 @@ class TestNodeSideOracle:
         )
         # ② 单端更严的 VIRTUAL_ENV 规则必须在（否则 KNOWN_ASYMMETRY 与实测不符）
         assert "upper == 'VIRTUAL_ENV'" in src
+        # ③ 原型语义键名闸门与 node/admin 同构（三端同拒，单独集合、不得混入保留名）
+        assert re.search(
+            r'^_UNSAFE_OBJECT_KEYS\s*:\s*Set\[str\]\s*=\s*\{', src, re.MULTILINE
+        ), 'python 缺少 _UNSAFE_OBJECT_KEYS 集合声明'
+        assert 'upper in _UNSAFE_OBJECT_KEYS' in src, (
+            'python 判定未使用 _UNSAFE_OBJECT_KEYS——三端同拒的原型语义键名规则可能回退'
+        )
 
     @pytest.mark.parametrize(
         'name,node_expected,note', PARITY_CORPUS, ids=[_short_id(r[0]) for r in PARITY_CORPUS]
@@ -868,13 +861,15 @@ class TestLiveNodeImplementation:
             'node 真跑的契约外值序列化与登记的期望不符（JS String() 语义变了？）'
         )
 
-        # ⑥ 极端键名 __proto__：R244 起 node 闸门拒绝（旧行为是静默丢失、skipped 为空），
-        #    python 是普通 dict 仍能注入 ⇒ 登记为 node 更严的已知不对称。
+        # ⑥ 极端键名 __proto__：三端同拒（node 普通对象赋值会被 Object.prototype
+        #    setter 吞值；python 虽能正常注入，但为三端一致也必须在闸门拒绝）。
         assert out['protoSkipped'] == ['__proto__'], (
             'node 未拒绝 __proto__——「静默丢凭据」残差可能回退'
         )
         assert out['protoKeys'] == ['OK']
         py_proto_env: dict[str, str] = {}
         py_proto_skipped = inject_secret_env(py_proto_env, {'__proto__': 'v', 'OK': 'x'})
-        assert py_proto_skipped == []
-        assert py_proto_env == {'__proto__': 'v', 'OK': 'x'}
+        assert py_proto_skipped == ['__proto__'], (
+            'python 未拒绝 __proto__——三端同拒的原型语义键名规则出现分叉'
+        )
+        assert py_proto_env == {'OK': 'x'}

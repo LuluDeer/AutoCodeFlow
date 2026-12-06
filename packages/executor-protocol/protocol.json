@@ -920,7 +920,7 @@
     "xConsumptionNote": "失败原因码表的元数据 + 分类器契约。运行时消费点：admin `apps/admin-api/src/common/failure-classification/failure-patterns.ts` 先做 errorCode 码化优先、no-match 前置、exitCode 非零后置三条非文本判据，再 import `./generated/failure-classifier` 调 `classify(parts, 'admin')`；node `apps/executor-node/src/routes/execute.ts` import `../generated/failure-classifier`，`prepareFailureReason` 经 `asCallbackFailureReason(classify([message], 'executor'))` 把 null/非白名单码让位；python `apps/executor-python/routers/execute.py` import `generated.failure_classifier`，`_refine_failure_reason` 调 `classify([message], 'executor')`，None 时回调省略 failureReason。bwrap 启动失败另走独立日志入口（`runtimeSandboxStartupFailureReason` / `_sandbox_startup_failure_reason`），不承担文本规则职责。"
   },
   "secrets": {
-    "$comment": "SEC-02 续（本轮协议 SSOT 补全）：任务级 secrets 的**键名规则**。这是审计确认的向量盲区——键名白名单/保留名拒绝此前只在端侧单测（node secret-env.ts isInjectableSecretName / python secret_env.py is_injectable_secret_name），两侧实现逐条对等但无共享向量，任一侧回退另一侧不知情。**为什么不在 schemas.ExecuteRequest 里闸键名**：非法键的线上语义是「静默跳过并 warn」（一个手滑的键名不该让整个任务跑不起来），不是 400——若把 keyPattern 收进 schema 闸门，派发会从「跳过注入」变成「拒绝执行」，改变线上行为，违背本文件的描述性收编原则。故键名规则以**运行时语义向量**钉在这里：三端契约测试对真实实现逐条断言（node src/__tests__/executor-protocol-contract.spec.ts / python tests/test_executor_protocol_contract.py）。注入语义：合法键按**原名**写进子进程 env（params 仍走 AUTOFLOW_<KEY>，两种读法并存）；值为 null 的键跳过而不写 'None' 字面量；被跳过的键名由调用方记一条 warn。保留名全集 = 执行器注入的任务作用域变量 + 环境白名单透传的宿主变量（ENV_WHITELIST 全集，按大写归一）+ 执行器密钥；另有 AUTOFLOW_ 与 PYTHON 两条**前缀**规则（前者是 params 命名空间，后者是解释器行为开关，执行器必须独占）。",
+    "$comment": "SEC-02 续（本轮协议 SSOT 补全）：任务级 secrets 的**键名规则**。这是审计确认的向量盲区——键名白名单/保留名拒绝此前只在端侧单测（node secret-env.ts isInjectableSecretName / python secret_env.py is_injectable_secret_name），两侧实现逐条对等但无共享向量，任一侧回退另一侧不知情。**为什么不在 schemas.ExecuteRequest 里闸键名**：非法键的线上语义是「静默跳过并 warn」（一个手滑的键名不该让整个任务跑不起来），不是 400——若把 keyPattern 收进 schema 闸门，派发会从「跳过注入」变成「拒绝执行」，改变线上行为，违背本文件的描述性收编原则。故键名规则以**运行时语义向量**钉在这里：三端契约测试对真实实现逐条断言（node src/__tests__/executor-protocol-contract.spec.ts / python tests/test_executor_protocol_contract.py）。注入语义：合法键按**原名**写进子进程 env（params 仍走 AUTOFLOW_<KEY>，两种读法并存）；值为 null 的键跳过而不写 'None' 字面量；被跳过的键名由调用方记一条 warn。保留名全集 = 执行器注入的任务作用域变量 + 环境白名单透传的宿主变量（ENV_WHITELIST 全集，按大写归一）+ 执行器密钥；另有 AUTOFLOW_ 与 PYTHON 两条**前缀**规则（前者是 params 命名空间，后者是解释器行为开关，执行器必须独占）；另有**原型语义键名**（`__proto__` / `constructor` / `prototype`）必须拒绝：node 的普通对象上 `env[\"__proto__\"] = v` 会被 `Object.prototype` setter 静默吞掉（字符串值不产生自有属性 ⇒ 凭据丢失），`constructor` / `prototype` 同属对象原型语义名字族；python 是普通 dict、本无此问题，但三端必须同判。",
     "keyPattern": "^[A-Za-z_][A-Za-z0-9_]*$",
     "reservedPrefixes": [
       "AUTOFLOW_",
@@ -971,6 +971,24 @@
         "key": "EXECUTION_ID",
         "injectable": false,
         "$comment": "执行器注入的任务作用域变量——被覆盖会让回调/产物收集/追踪静默失效。"
+      },
+      {
+        "name": "prototype-semantic-proto",
+        "key": "__proto__",
+        "injectable": false,
+        "$comment": "普通对象上 env[\"__proto__\"] = v 会被 Object.prototype setter 吞掉（字符串值静默丢失、不产生自有属性）——三端统一拒绝，宁可 skipped+warn 也不静默丢凭据。"
+      },
+      {
+        "name": "prototype-semantic-constructor",
+        "key": "constructor",
+        "injectable": false,
+        "$comment": "与 __proto__ 同属对象原型语义名字族：env 被 Object.assign / 泛型深合并 / 脱敏器展开时行为不确定，三端统一拒绝。"
+      },
+      {
+        "name": "prototype-semantic-prototype",
+        "key": "prototype",
+        "injectable": false,
+        "$comment": "同 constructor / __proto__，原型语义键名族一并拒绝；python dict 本无此语义，但三端必须同判。"
       },
       {
         "name": "reserved-prefix-AUTOFLOW_",

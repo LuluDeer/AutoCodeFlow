@@ -191,7 +191,9 @@ try {
       './workspace': { listWorkspaceFiles: () => [], readWorkspaceFile: () => ({}) },
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
     });
-    ipc.registerLocalAgentIpcHandlers();
+    // 主进程注册面强制要求传入 sender 闸产物（GuardedIpcMain）；本用例只驱动
+    // handler 的路径 containment，故传入 electron 桩的 ipcMain 记录 handler。
+    ipc.registerLocalAgentIpcHandlers(electronStub.ipcMain);
     const root = mkdtempSync(path.join(tmpdir(), 'result-util-'));
     try {
       mkdirSync(path.join(root, 'src'));

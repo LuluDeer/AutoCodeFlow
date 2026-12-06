@@ -534,7 +534,7 @@ describe('acf apikey', () => {
     expect(mockedPost).not.toHaveBeenCalled();
   });
 
-  it.each(['0', 'abc', '9999'])('create --expires %s 非法 → 参数解析错误，请求不发出', async (bad) => {
+  it.each(['0', 'abc', '9999', '3.5', '10abc'])('create --expires %s 非法 → 参数解析错误，请求不发出', async (bad) => {
     const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       await expect(
@@ -783,7 +783,7 @@ describe('acf app upgrade-all', () => {
 
     const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      for (const bad of ['0', '101', 'abc']) {
+      for (const bad of ['0', '101', 'abc', '50.5', '50abc']) {
         await expect(
           run(appsCommand(), `app upgrade-all app1 --strategy canary --percentage ${bad}`),
         ).rejects.toThrow();
