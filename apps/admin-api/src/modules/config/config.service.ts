@@ -54,6 +54,9 @@ export const CONFIG_HISTORY_RETENTION_BATCH_SIZE = 5000;
  */
 export const SYSTEM_CONFIG_CACHE_TTL_DEFAULT_MS = 1000;
 
+/** 锁内读面：走持锁的同一条 master 连接，绕过缓存与只读副本。 */
+export type LockedConfigReader = (key: string) => Promise<SystemConfig | null>;
+
 @Injectable()
 export class SystemConfigService implements OnModuleInit {
   private readonly logger = new Logger(SystemConfigService.name);
@@ -216,6 +219,69 @@ export class SystemConfigService implements OnModuleInit {
   private notifyConfigChanged(key?: string): void {
     this.invalidateCache();
     void this.cacheSync?.publishInvalidate(key);
+  }
+
+  /**
+   * 按配置键派生的会话级 advisory lock 键（int4，pg_advisory_lock(bigint) 接受）。
+   *
+   * 用 FNV-1a 的 32 位变体：确定性、跨进程/跨语言一致、无需 DB 侧 hashtext()
+   * （从而不引入额外 SQL 往返）。同一 key ⇒ 同一整数 ⇒ 所有实例互斥；不同 key
+   * 之间不互相阻塞。键碰撞概率对本表的个位数配置键可忽略。
+   */
+  static advisoryLockKey(key: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < key.length; i += 1) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return hash | 0;
+  }
+
+  /**
+   * 跨实例互斥地执行一段 read-modify-write（AI provider 注册表的并发写口）。
+   *
+   * ## 为什么不用事务
+   * `system_configs` 是单配置行，读在 SystemConfigService（带缓存）、写在
+   * repo.upsert；跨请求的两读一写无法靠行级锁保护。migration-runner 已有
+   * `pg_try_advisory_lock` 先例，这里复用同一 PG 原语：`pg_advisory_lock`
+   * 是**会话级阻塞锁**，独占一条专用 QueryRunner 的连接，锁与解锁必然同会话。
+   * 锁内回调结束后才释放，故两个实例的两笔保存严格串行，后写基于先写的
+   * 已提交结果。回调收到 `read` 读面：走**持锁的同一条 master 连接**，既绕过
+   * 本地缓存，也绕开读写分离下的只读副本延迟（副本 lag 会让"fresh 读"照样
+   * 读到旧值），且不额外占用连接池。
+   *
+   * ## 失败语义
+   * - 拿锁失败：抛错，回调不执行（fail-closed，绝不退化成无锁 RMW）；
+   * - 回调抛错：锁在 finally 释放，错误原样上抛；
+   * - 解锁失败：warn（与 migration-runner 同口径）——连接归还池前必须解锁，
+   *   否则其他实例会永久等待，这是需要人工介入的故障态。
+   */
+  async withAdvisoryLock<T>(
+    key: string,
+    run: (read: LockedConfigReader) => Promise<T>,
+  ): Promise<T> {
+    const lockKey = SystemConfigService.advisoryLockKey(key);
+    const runner = this.repo.manager.connection.createQueryRunner();
+    let locked = false;
+    const read: LockedConfigReader = async (configKey) =>
+      runner.manager.findOneBy(SystemConfig, { key: configKey });
+    try {
+      await runner.query("SELECT pg_advisory_lock($1)", [lockKey]);
+      locked = true;
+      return await run(read);
+    } finally {
+      try {
+        if (locked) {
+          await runner.query("SELECT pg_advisory_unlock($1)", [lockKey]);
+        }
+      } catch (err) {
+        this.logger.warn(
+          `pg_advisory_unlock(${lockKey}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        await runner.release();
+      }
+    }
   }
 
   async findOne(key: string): Promise<SystemConfig> {

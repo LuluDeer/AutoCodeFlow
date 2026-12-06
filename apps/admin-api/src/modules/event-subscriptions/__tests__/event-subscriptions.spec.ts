@@ -610,6 +610,19 @@ describe("FEAT-07 EventSubscriptionService", () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it("PAGINATION-BOUNDS: listDeadLetters 直调超大 page 也钳到 10000，offset 不越 int32", async () => {
+    subRepoMock.findOne.mockResolvedValue(makeSub({ userId: plainUser.id }));
+    await svc.listDeadLetters(makeSub().id, plainUser, 99999999, 100);
+    expect(dlRepoMock.findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: (10000 - 1) * 100,
+        take: 100,
+      }),
+    );
+    // 反证：钳制前的 (99999999-1)*100 远大于 2^31-1（PG int32 OFFSET）。
+    expect((99999999 - 1) * 100).toBeGreaterThan(2 ** 31 - 1);
+  });
+
   it("getDeadLetterForReplay：死信不属于该订阅时 404", async () => {
     subRepoMock.findOne.mockResolvedValue(makeSub({ userId: plainUser.id }));
     dlRepoMock.findOne.mockResolvedValue(null);

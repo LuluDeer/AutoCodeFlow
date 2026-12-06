@@ -385,7 +385,10 @@ export class EventSubscriptionService {
       throw new AppError(ErrorCode.EVENT_SUBSCRIPTION_NOT_FOUND, { id });
     this.assertCanManage(sub, user);
     const safeLimit = Math.min(Math.max(1, limit), 100);
-    const safePage = Math.max(1, page);
+    // PAGINATION-BOUNDS: DTO 的 @Max(10000) 只守 HTTP 入口；直调 service 的
+    // 路径（内部调用/脚本）同样要封顶，否则 page 大数会生成深 OFFSET +
+    // findAndCount 全量 COUNT，且 (page-1)*limit 越过 int32。两侧都钳。
+    const safePage = Math.min(10000, Math.max(1, page));
     const [data, total] = await this.deadLetterRepo.findAndCount({
       where: { subscriptionId: id },
       order: { createdAt: "DESC" },
