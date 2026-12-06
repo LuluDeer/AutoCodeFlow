@@ -10,6 +10,9 @@
  *   ① 生成一段「补充端点」附录，插在 API-APPENDIX 标记之间，内容来自 openapi.json；
  *   ② 守卫要求**每个 OpenAPI 路径都出现在文档里**（正文或附录），且附录与生成结果**逐字节一致**；
  *   ③ 正文仍手写（职责、约定、鉴权说明是描述不是清单，腐化速度完全不同）。
+ *   ④ 文首目录（TOC）完整性：每个 h2/h3 标题都必须登记到「目录」，反之亦然——
+ *      2026-11-08 的「暂时没有可用执行器 = 503」小节（c51f4fea）新增时漏登记，
+ *      而 TOC 是读者定位长文（1783 行）的唯一入口，漏登记 = 该节不可发现。
  *
  * 用法：
  *   node scripts/gen-api-reference-appendix.mjs          # 重新生成附录（写回文档）
@@ -73,6 +76,63 @@ function extractDocPaths(doc) {
   );
 }
 
+/**
+ * TOC 完整性：h2/h3 标题 ↔「## 目录」条目双向对应。
+ *
+ * 只比对**标签文本**而非重新实现 github-slugger：锚点形态（⚠️ 保留 FE0F、去 U+26A0
+ * 之类）交给渲染器，守卫只负责「有没有登记」，避免自带一套易错的 slug 规则制造假红。
+ * 剥离围栏代码块——curl 示例里的 `# 创建…` 不是标题。
+ */
+function checkToc(doc) {
+  const visible = [];
+  let fence = null;
+  for (const line of doc.split("\n")) {
+    const t = line.trimStart();
+    if (fence) {
+      if (t.startsWith(fence)) fence = null;
+      visible.push("");
+      continue;
+    }
+    if (t.startsWith("```") || t.startsWith("~~~")) {
+      fence = t.slice(0, 3);
+      visible.push("");
+      continue;
+    }
+    visible.push(line);
+  }
+  const headings = [];
+  for (let i = 0; i < visible.length; i++) {
+    const m = visible[i].match(/^(#{2,3})\s+(.+?)\s*$/);
+    if (m) headings.push({ line: i + 1, text: m[2] });
+  }
+  const tocStart = visible.findIndex((l) => l.trim() === "## 目录");
+  const toc = [];
+  if (tocStart >= 0) {
+    for (let i = tocStart + 1; i < visible.length; i++) {
+      const l = visible[i];
+      if (/^---/.test(l.trim()) || (/^#{1,6}\s/.test(l) && l.trim() !== "## 目录")) break;
+      const m = l.match(/^\s*-\s+\[([^\]]+)\]\(#([^)]+)\)\s*$/);
+      if (m) toc.push({ line: i + 1, label: m[1] });
+    }
+  }
+  // 规模下界：目录丢失/结构失效时不能「0 项」永真变绿
+  if (toc.length < 10) return [`目录结构失效：只解析出 ${toc.length} 条 TOC 项`];
+  const norm = (s) => s.replace(/`/g, "").replace(/\s+/g, " ").trim();
+  const errors = [];
+  for (const h of headings) {
+    if (h.text === "目录") continue;
+    if (!toc.some((t) => norm(t.label) === norm(h.text))) {
+      errors.push(`L${h.line} 标题「${h.text}」未登记到文首目录`);
+    }
+  }
+  for (const t of toc) {
+    if (!headings.some((h) => norm(t.label) === norm(h.text))) {
+      errors.push(`L${t.line} 目录项「${t.label}」没有对应标题`);
+    }
+  }
+  return errors;
+}
+
 const check = process.argv.includes("--check");
 const doc = readFileSync(DOC, "utf8");
 const generated = buildAppendix();
@@ -116,6 +176,16 @@ if (!appendixOk || missing.length > 0) {
   process.exit(1);
 }
 
+const tocErrors = checkToc(doc);
+if (tocErrors.length > 0) {
+  console.error("");
+  console.error("✖ api-reference 文首目录与章节标题不一致（" + tocErrors.length + " 处）：");
+  for (const e of tocErrors) console.error("  " + e);
+  console.error("");
+  console.error("  修法：在 docs/api-reference.md「目录」补/改对应条目（锚点由渲染器按 github-slugger 生成）。");
+  process.exit(1);
+}
+
 console.log(
-  "✔ api-reference 端点完整：" + apiPaths.length + " 个路径全部覆盖，附录与 openapi 逐字节一致。",
+  "✔ api-reference 端点完整：" + apiPaths.length + " 个路径全部覆盖，附录与 openapi 逐字节一致；文首目录与 h2/h3 标题双向一致。",
 );
