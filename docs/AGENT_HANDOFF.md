@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-06 第 209 轮 · 表单双击最后 3 处 + i18n/迁移审计）
+
+**编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| 表单双击最后收敛 | `fix-form-double-final`：从剩余 5 处挑 3 高风险新建操作 —— ProjectsPage.handleSubmit（create/update project）、ApplicationListPage.handleSubmit（create/update application）、SopFromVideoPage.saveDraft（create draft+markSaved+navigate）→ submitLockRef 入口判定+finally；ProjectsPage 顶基线压缩注释省行（861/863）；45+68 passed 反证，剩 2 处 | 3 页面 + 3 spec |
+| i18n 动态 key 审计 | `audit-i18n-dynamic-keys`：抽查 8 动态 key 拼装点（attention/INTERPRETER_REASON/nav.lang/diaginbox.stall/execs.status/projects.role/aiProviders.routes/inbox.section），枚举值拼出的完整 key 在 zh/en 全命中；附加全 52 动态调用文件扫描缺失 0；零改动 | 无（65 passed） |
+| 迁移 down 可逆性审计 | `audit-migration-reversibility`：抽查 16 迁移（0208/0207/0206/0205/0201/0051/0037/0059/0073 等），down 全语义可逆或带文档化正当理由；全量 20 处 CONCURRENTLY 索引全配对 DROP；零改动 | 无（60 suites/356 tests） |
+
+**集成（lead 亲自验收）**
+- **验证终态**：完整守卫 **146/146 全绿**；admin-web **510 files / 4,037 passed / 1 skipped**；表单 45+68 passed；19×2 烟测 exit 0；size/STC/lint:migration-symmetry 全绿。
+- 3 agent 中 1 个修复真实缺陷、2 个全面审计零改动。
+
+**没做/留给下一轮**
+- 表单双击剩 2 处：ApplicationListPage.handleGroupSave、ApplicationDetailPage.handleSave（同范式可收敛）。
+- i18n 残留：INTERPRETER_REASON_T_KEY 未知 reason 刻意显示裸 token（设计如此）；execs.status 入参是 string 靠契约测试守同步；i18n-orphans 基线冻结 65 条。
+- 迁移残留：DROP COLUMN 丢数据（0207/0202/0206 回填值，撤销新增列固有语义）；0037/0059/0073 no-op down 刻意不还原；0054 down 全局唯一重建在同址多行时失败需先收敛；QA-08 nightly revert drill 依赖真 DB。
+- 本地 `develop` 领先 `origin/develop` **352 个提交**（本轮 2 个：1 集成 + 1 交接），未 push。
+
 ## 本次交接（2026-12-06 第 207 轮 · 会话错误码漏参 + 表单双击 3 处）
 
 **编排（lead 定位/切分/集成，3 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
