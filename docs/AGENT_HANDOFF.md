@@ -13,6 +13,33 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 231 轮 · develop 合入 main + v2.5.0 发布 + desktop 1.12.3 三平台打包）
+
+**主线合并**：`main` 从 `a1d5a833` fast-forward → `1670f166`（develop 全量），随后合并 release-please PR #217 → `5d195549`；补 Windows selftest 修复 `4c5424d8`；回灌 develop 后 `8404af71`。当前 **main == develop == 8404af71**。
+
+**SDK 发布（v2.5.0）**
+- release-please 在 main push 后把 #217 更新为 **2.5.0**（Features：devx 语义检索/make check、guard 两项；含 388 提交的 fix 汇总）。
+- 合并 #217 → release-please 打 tag `v2.5.0` + GitHub Release；`release.yml` 走 `environment: release` 审批闸（已用 pending_deployments API 以 LuluDeer 批准）→ **npm 3 包 + PyPI 全部发布成功**：
+  - `@autocodeflow/sdk@2.5.0` / `@autocodeflow/cli@2.5.0` / `autocodeflow-mcp-server@2.5.0` / PyPI `autoflow-sdk==2.5.0`（逐一核对注册表）。
+- py-libs 四包 release-please 同时生成 tag/Release `autocodeflow-{http,ai,db,notify}-v0.3.4`（仓内无对应 publish workflow，属既有设计，未发布到 PyPI）。
+
+**桌面打包（desktop-v1.12.3）**
+- 版本 `apps/executor-desktop` 1.12.2 → 1.12.3（含本轮 desktop 安全修复：密钥落盘闸、P3 硬化、local-agent 掩码 key/baseUrl 校验）。
+- 首次 `release-desktop` run **Windows job 红**：`workspace.selftest` 用 `/etc` 断言 `/system directory/`，Windows 上 `path.resolve('/etc')` 落到 `C:\etc`（普通目录）→ 改平台化断言（POSIX `/`、`/etc`；Windows `C:\Windows`、盘符根；symlink 子例仅 POSIX）。
+- 删除首发 release+tag 后在新 main（`4c5424d8`）重打 `desktop-v1.12.3` → **run 47739037531 success，14 个资产全量上传**（Windows `.exe`+`latest.yml`、mac arm64/x64 dmg+`latest-mac.yml`、Linux AppImage/deb+`latest-linux.yml`、三平台 SHA256SUMS）。
+
+**PR 收口**
+- #218~#228 共 11 个 dependabot PR 已全部 squash-merge（上一轮完成）。
+- **#229（minimatch）以 develop 提交 `1670f166` supersede 后关闭**（override `^11.0.10`，lock 解析 11.0.10）。
+- #217 已合并（release PR）；当前 **open PR = 0**。
+
+**验证**：main==develop==`8404af71`；develop CI 在最终 push 后重跑（本轮最后一次提交会触发，观察中）；`check:release-config` / `check-version-line` / size / bundle-drift 全绿。
+
+**遗留/注意**
+- py-libs v0.3.4 tags 已生成但无自动发布 workflow（若需发布需手工 `uv build`/`twine` 或补 workflow）。
+- `main` push 不触发 CI（仓库设计：由 PR/develop CI 验证）。
+- 本地 `develop`/`main` 与 origin 同步，工作区干净。
+
 ## 本次交接（2026-12-07 第 230 轮 · develop 首次推送 + CI 红灯两批修复 + 11 个 dependabot PR 合并）
 
 **背景与决策**：本地 `develop` 领先 `origin/develop` **373 个提交**（origin 停在 12-04 `a1d5a833`），origin 上 12 个 PR（11 dependabot + 1 release-please）全红，但红点均为**旧基线继承**（`check-migrations` 的 `capture-docs-screenshots.mjs` 未登记、`desktop-bundle-drift` 等本地早已修）。判断：**先推 develop、修 CI，再处理依赖 PR**（依赖 PR 基于旧 develop，先合会冲突且不解决基线）；release-please 指向 main，单独处理。

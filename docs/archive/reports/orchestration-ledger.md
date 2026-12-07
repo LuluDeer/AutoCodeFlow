@@ -2152,6 +2152,14 @@
 - 遗留：#229/#217 均 target main 未动；main 仍在 a1d5a833。
 - 验证：首次全绿 run 成功；最终 run 待最后一推确认。
 
+### Round 251 — 2026-12-07（develop 合入 main + v2.5.0 发布 + desktop 1.12.3 三平台打包）
+
+- main FF → 1670f166；合并 release-please #217（2.5.0）→ 5d195549；Windows selftest 修复 4c5424d8；回灌 develop → 8404af71（main==develop）。
+- SDK v2.5.0：release.yml 审批闸通过，npm 3 包 + PyPI 全部发布并核对注册表；py-libs v0.3.4 tag/Release 生成但仓内无 publish workflow。
+- desktop-v1.12.3：首跑 Windows workspace selftest 的 /etc 断言不适用 Windows → 平台化；删 release+tag 后在新 main 重打，run 47739037531 success，14 资产含 Windows exe/latest.yml。
+- PR：#218~#228 已合并；#229 以 1670f166 supersede 关闭；#217 已合并；open PR=0。
+- 验证：check:release-config / version-line / size / bundle-drift 绿；最终 develop CI 重跑待确认。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
