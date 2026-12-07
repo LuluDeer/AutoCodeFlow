@@ -1014,35 +1014,144 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
         _render_package_index(package_name, rows, len(files), len(by_version)))
 
 
+_HANDLE_SIMPLE_PARAMS = ("send", "send_header_only", "send_pathsend")
+_FILE_RESPONSE_INIT_KEYWORDS = ("path", "stat_result", "filename")
+
+
+def _parameters_without_self(func):
+    """``inspect.signature`` 参数列表，去掉惯例的 ``self``/``cls``。"""
+    parameters = list(inspect.signature(func).parameters.values())
+    if parameters and parameters[0].name in ("self", "cls"):
+        return parameters[1:]
+    return parameters
+
+
+def _required_arguments(parameters):
+    """没有默认值的必需参数（位置参数或 keyword-only 参数）。
+
+    ``KEYWORD_ONLY`` 且无默认值同样必须计入：例如
+    ``_handle_simple(..., *, audit)`` 或 ``_open_file(*, scope)`` 都会让
+    现有三类调用点（三个位置实参 / 无参 async with）直接 ``TypeError``。
+    """
+    return [
+        parameter for parameter in parameters
+        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                              inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                              inspect.Parameter.KEYWORD_ONLY)
+        and parameter.default is inspect.Parameter.empty
+    ]
+
+
+def _is_async_generator_shape(member) -> bool:
+    """``@asynccontextmanager`` 会把 async generator 包成普通函数。
+
+    Starlette 1.10.0 的 ``FileResponse._open_file`` 正是这种形态：直接对
+    包装函数调 ``inspect.isasyncgenfunction`` 得到 False，必须看
+    ``__wrapped__`` 才能识别。
+    """
+    return inspect.isasyncgenfunction(member) or inspect.isasyncgenfunction(
+        getattr(member, "__wrapped__", None))
+
+
+def file_response_contract_problems(cls=FileResponse) -> list[str]:
+    """R258：返回 ``_OpenFileResponse`` 依赖的 Starlette 契约漂移清单。
+
+    纯函数：只读 ``cls`` 的属性与签名，返回问题描述（空列表 = 契约满足），
+    不抛异常、不修改类。``assert_file_response_contract`` 负责把清单变成
+    导入期 RuntimeError；测试可直接断言清单内容与点名项。
+
+    签名口径以 ``starlette==1.10.0`` 实测为准：
+    - ``FileResponse.__init__(self, path, ..., filename=None, stat_result=None, ...)``
+      的 ``path``/``stat_result``/``filename`` 均可按关键字传入；
+    - ``FileResponse._handle_simple(self, send, send_header_only, send_pathsend)``；
+    - ``FileResponse._open_file`` 是 ``@asynccontextmanager`` 包装的 async
+      generator（``__wrapped__`` 为 async generator function），且除 self 外
+      不能有必需参数（含 keyword-only 参数）。
+    """
+    problems: list[str] = []
+
+    open_file = getattr(cls, "_open_file", None)
+    if open_file is None or not callable(open_file):
+        problems.append("_open_file 缺失或不可调用")
+    else:
+        try:
+            open_file_parameters = _parameters_without_self(open_file)
+        except (TypeError, ValueError):
+            problems.append(
+                "_open_file 签名不可检视，无法确认 async context manager 形态")
+        else:
+            required = _required_arguments(open_file_parameters)
+            if required:
+                problems.append(
+                    "_open_file 含必需参数 "
+                    f"({', '.join(p.name for p in required)})；"
+                    "应为无参 async context manager/async generator")
+            if not _is_async_generator_shape(open_file):
+                problems.append(
+                    "_open_file 不是异步生成器形态（应为 "
+                    "@asynccontextmanager async def ... yield 或 async generator function）")
+
+    handle_simple = getattr(cls, "_handle_simple", None)
+    if handle_simple is None or not callable(handle_simple):
+        problems.append("_handle_simple 缺失或不可调用")
+    else:
+        try:
+            handle_simple_parameters = _parameters_without_self(handle_simple)
+        except (TypeError, ValueError):
+            problems.append(
+                "_handle_simple 签名不可检视，无法确认 "
+                "(send, send_header_only, send_pathsend) 三个位置参数")
+        else:
+            positional = [
+                parameter for parameter in handle_simple_parameters
+                if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                      inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            required = _required_arguments(handle_simple_parameters)
+            extra_required = [
+                p.name for p in required if p.name not in _HANDLE_SIMPLE_PARAMS
+            ]
+            if (tuple(p.name for p in positional[:3]) != _HANDLE_SIMPLE_PARAMS
+                    or extra_required):
+                problems.append(
+                    "_handle_simple 参数应为 "
+                    "(send, send_header_only, send_pathsend) 三个位置参数，"
+                    f"实际为 {inspect.signature(handle_simple)}"
+                    + (f"；存在额外必需参数 ({', '.join(extra_required)})"
+                       if extra_required else ""))
+
+    try:
+        init_parameters = inspect.signature(cls.__init__).parameters
+    except (TypeError, ValueError):
+        problems.append(
+            "__init__ 签名不可检视，无法确认 path/stat_result/filename 参数")
+    else:
+        for name in _FILE_RESPONSE_INIT_KEYWORDS:
+            parameter = init_parameters.get(name)
+            if parameter is None:
+                problems.append(f"__init__ 缺少 {name} 参数")
+            elif parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+                problems.append(
+                    f"__init__ 的 {name} 只能按位置传入（本实现按关键字调用）")
+    return problems
+
+
 def assert_file_response_contract(cls=FileResponse) -> None:
-    """R257：导入期校验 ``_OpenFileResponse`` 依赖的 Starlette 私有契约。
+    """R257/R258：导入期校验 ``_OpenFileResponse`` 依赖的 Starlette 私有契约。
 
     ``_OpenFileResponse`` 覆盖了 ``FileResponse._open_file`` /
-    ``_handle_simple``，并在构造时按关键字向基类传 ``stat_result``——这三项
-    都不是 Starlette 的公共 API。requirements.txt 虽精确 pin
-    ``starlette==1.10.0``，但镜像替换或绕过 requirements 的升级只会在请求期
-    表现为 500（甚至只在并发删除/Range/HEAD 等分支上出现）。这里在导入
-    （uvicorn 启动即导入 main）时 fail-fast，把契约漂移挡在进程启动之前。
+    ``_handle_simple``，并在构造时按关键字向基类传 ``path`` /
+    ``stat_result`` / ``filename``；其中 ``_open_file`` / ``_handle_simple`` /
+    ``stat_result`` 不是 Starlette 的公共 API。requirements.txt 虽精确 pin
+    ``starlette==1.10.0``，但镜像替换或绕过
+    requirements 的升级只会在请求期表现为 500（甚至只在并发删除/Range/HEAD
+    等分支上出现）。这里在导入（uvicorn 启动即导入 main）时 fail-fast，把
+    契约漂移挡在进程启动之前。
 
     只检查**基类**（默认 ``FileResponse``）。测试通过传入 fake 类制造结构红，
     不 monkeypatch 全局 Starlette 类，避免污染其它用例。
     """
-    problems = []
-    for member_name in ("_open_file", "_handle_simple"):
-        member = getattr(cls, member_name, None)
-        if member is None or not callable(member):
-            problems.append(f"{member_name} 缺失或不可调用")
-    try:
-        parameters = inspect.signature(cls.__init__).parameters
-    except (TypeError, ValueError):
-        problems.append("__init__ 签名不可检视，无法确认 stat_result 参数")
-    else:
-        stat_result_param = parameters.get("stat_result")
-        if stat_result_param is None:
-            problems.append("__init__ 缺少 stat_result 参数")
-        elif stat_result_param.kind is inspect.Parameter.POSITIONAL_ONLY:
-            problems.append(
-                "__init__ 的 stat_result 只能按位置传入（本实现按关键字调用）")
+    problems = file_response_contract_problems(cls)
     if problems:
         raise RuntimeError(
             "Starlette FileResponse 内部契约变更，需回归 registry 下载面或升级实现："
@@ -1074,13 +1183,15 @@ class _OpenFileResponse(FileResponse):
       ``_open_file``）。
     """
 
-    def __init__(self, file_obj, *, path, stat_result=None, **kwargs):
+    def __init__(self, file_obj, *, path, stat_result=None, filename=None,
+                 **kwargs):
         self._file_obj = file_obj
         super().__init__(
             path=str(path),
             stat_result=(
                 os.fstat(file_obj.fileno()) if stat_result is None else stat_result
             ),
+            filename=filename,
             **kwargs,
         )
 

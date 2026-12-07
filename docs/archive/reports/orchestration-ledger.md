@@ -2238,6 +2238,19 @@
 - 验收级别：node 单测+临时目录；python 单测/内存替身；registry 导入期子进程+单测；web jsdom；无真实停机时序/浏览器/真机。
 - 本轮未收口（进 Round 258）：node 落盘失败降级；python D 状态/Windows 真机；registry Starlette 签名级校验；web 带符号年份/周日期；架构 P1 产品决策。
 
+### Round 258 — 2026-12-08（node 停机取消产物上传 + agent 运行时 3 缺陷 + Workbench 2 缺陷 + registry 签名守卫）
+
+- 输入：4 个并行写 agent（executor-node artifacts / agent runtime / Workbench / registry signature）+ 1 个独立复核。
+  - `fix-node-artifact-abort`：`ArtifactGatherAbortedError` + AbortSignal 贯穿 gather/hash/bounded runner/uploadOne/fetch；停机先 abort 再立即 resolve；token 前后检查点；50 tests 定向，96/2,498 全量。
+  - `audit-agent-runtime`：导出泄漏 `reviewKey`（改 `toSessionReadView`）、审批 retention 漏 `expired`、上下文摘要切半 surrogate（`truncateAtCodeUnitBoundary`）；93 suites/1,366 tests。
+  - `audit-workbench-page`：无 seq delta 并入 user step、terminalNotice 跨会话残留、seq 冲突覆盖同 role 尾部；workbench 22 files/98 tests。
+  - `fix-registry-starlette-signature`：签名级 `file_response_contract_problems`（path/filename/stat_result、`_handle_simple` 参数、`_open_file` async generator、required keyword-only）；247 passed。
+  - `verify-round-258`：P2 交付项（未跟踪测试/handoff）已补，P3 已修/登记。
+- 集成：atlas `663 / 9719 / 97 / 1595 / 195 / 504`；bundle 真实重打 `source-digest d3a6af49…` / 字节 `90f7fb4d…`；STC-108/136 specLine 更新（809/627），selftest 61/61。
+- **验证终态**：守卫链 146/146；admin-api 686 / 10,936 / 14 skipped；admin-web 519 / 4,139 / 1 skipped；executor-node 96 / 2,498 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 247；make check 15/15。
+- 验收级别：node 单测+临时目录；agent 单测/内存替身；web jsdom；registry 导入期子进程+ASGI TestClient；无真实浏览器/真机/停机时序。
+- 本轮未收口（进 Round 259）：node shared token refresh 取消；agent runtime 循环前异常/scope/LLM abort；Workbench synced snapshot/tool-loop；registry 签名类型/升级演练；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

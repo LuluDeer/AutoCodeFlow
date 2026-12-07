@@ -203,6 +203,66 @@ describe("planContextWindow —— 超预算时折叠", () => {
     expect(plan.digest!.endsWith("…")).toBe(true);
   });
 
+  /**
+   * JS 的 `String#slice` 按 UTF-16 **code unit** 切，切点落在 emoji（代理对）
+   * 中间会留下孤立 high/low surrogate。摘要最终进入 JSON 请求体，孤立代理项
+   * 会被部分 provider 判成非法 UTF-8（400）或替换成 U+FFFD——两种都是数据损坏。
+   */
+  const hasLoneSurrogate = (text: string): boolean => {
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = text.charCodeAt(i + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+        i += 1;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  it("行内截断不得切半 surrogate：长 emoji 正文折进摘要后仍是合法 UTF-16", () => {
+    const emojiLine = `a${"😀".repeat(80)}`; // 161 code units；按 160 截会切在末个 emoji 中间
+    const messages: Msg[] = [
+      msg("system", "s"),
+      msg("user", emojiLine),
+      msg("assistant", "ok"),
+      ...Array.from({ length: 10 }, (_, i) => [
+        msg("user", `${i}`.padEnd(800, "填")),
+        msg("assistant", "ok"),
+      ]).flat(),
+    ];
+    const plan = planContextWindow(messages as never, {
+      maxTokens: 100,
+      minRecentMessages: 1,
+      digestMaxChars: 4_000,
+    });
+    expect(plan.foldedMessages).toBeGreaterThan(0);
+    expect(plan.digest).not.toBeNull();
+    expect(hasLoneSurrogate(plan.digest!)).toBe(false);
+  });
+
+  it("摘要尾部截断在任意 digestMaxChars 下都不得切半 surrogate", () => {
+    const messages: Msg[] = [
+      msg("system", "s"),
+      msg("user", "😀".repeat(100)),
+      ...Array.from({ length: 10 }, (_, i) => [
+        msg("user", `${i}`.padEnd(800, "填")),
+        msg("assistant", "ok"),
+      ]).flat(),
+    ];
+    for (let budget = 60; budget <= 300; budget += 1) {
+      const plan = planContextWindow(messages as never, {
+        maxTokens: 100,
+        minRecentMessages: 1,
+        digestMaxChars: budget,
+      });
+      if (!plan.digest || !plan.digest.endsWith("…")) continue;
+      expect([budget, hasLoneSurrogate(plan.digest)]).toEqual([budget, false]);
+    }
+  });
+
   it("全部要折叠时至少留最后一组（全折 = 让模型失忆后自问自答）", () => {
     const messages: Msg[] = [
       msg("system", "s"),

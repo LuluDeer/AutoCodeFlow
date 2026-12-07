@@ -322,6 +322,23 @@ describe("AgentController · 读面响应不回显 reviewKey（R-RL-01）", () =
     expect(out.children[0].id).toBe("s-child");
   });
 
+  it("GET /agent/sessions/:id/export —— 导出转录不含 reviewKey（否则去重键随自包含 JSON 出网）", async () => {
+    const h = harness({
+      ...baseSession,
+      reviewKey: REVIEW_KEY,
+      title: "复核会话",
+    } as Partial<AgentSession>);
+
+    const out = (await h.ctl.exportSession("s-1")) as {
+      session: Record<string, unknown>;
+    };
+
+    expect(out.session).not.toHaveProperty("reviewKey");
+    expect(JSON.stringify(out)).not.toContain(REVIEW_KEY);
+    expect(out.session.id).toBe("s-1");
+    expect(out.session.title).toBe("复核会话");
+  });
+
   it("GET /agent/sessions —— 分页 items 不含 reviewKey，total 不变", async () => {
     const { ctl, sessions } = harness({
       ...baseSession,

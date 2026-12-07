@@ -603,7 +603,9 @@ export class AgentController {
     ]);
     return {
       exportedAt: new Date().toISOString(),
-      session,
+      // R-RL-01 的同一投影：reviewKey 是服务端去重键（实体头注明确「不进 DTO/
+      // 前端」），导出是自包含 JSON、同样属于读面——漏在这里会让它随导出出网。
+      session: toSessionReadView(session),
       steps,
       toolCalls,
       approvals,

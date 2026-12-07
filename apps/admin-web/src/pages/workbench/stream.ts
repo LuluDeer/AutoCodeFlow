@@ -121,6 +121,21 @@ function frameText(frame: WorkbenchDeltaFrame): string {
   return frame.text ?? frame.delta ?? '';
 }
 
+/**
+ * Free-text delta frames (token/reasoning) have no seq. They belong to the
+ * step being streamed now: keep appending while the tail step already has the
+ * same role, otherwise open a new step after the highest known seq.
+ *
+ * The tail step can be the user message that started this turn (`step_appended`
+ * is published before the LLM call), so appending blindly to `steps[last].seq`
+ * would move the model's answer into the user's bubble and change its role.
+ */
+function deltaStepSeq(steps: WorkbenchStep[], role: string): number {
+  const last = steps[steps.length - 1];
+  if (last && last.role === role) return last.seq;
+  return steps.reduce((max, step) => Math.max(max, step.seq), 0) + 1;
+}
+
 function previewArgs(value: unknown): string | null {
   if (typeof value === 'string') return value;
   if (value === undefined || value === null) return null;
@@ -186,12 +201,20 @@ export function applyWorkbenchFrame(
   const text = frameText(frame);
   if (text && frame.type.includes('delta')) {
     // Delta frames from the realtime channel carry no seq: append to the
-    // current step instead of minting a new step for every token.
-    const seq = typeof frame.seq === 'number'
-      ? frame.seq
-      : (next.steps.length > 0 ? next.steps[next.steps.length - 1].seq : 1);
+    // current streaming step of the same role instead of contaminating the
+    // last persisted step (often the user message that started this turn).
     const role = frame.type.startsWith('reasoning') ? 'reasoning' : 'assistant';
-    const previous = next.steps.find((s) => s.seq === seq);
+    let seq = typeof frame.seq === 'number' ? frame.seq : deltaStepSeq(next.steps, role);
+    let previous = next.steps.find((s) => s.seq === seq);
+    // A durable delta with an explicit seq must never overwrite a step of a
+    // different role (event seq and step seq are independent namespaces).
+    if (previous && previous.role !== role) {
+      seq = deltaStepSeq(next.steps, role);
+      // `deltaStepSeq` may return the tail step's seq when that step already
+      // has the target role; re-resolve after rewriting `seq`, otherwise the
+      // existing content is overwritten instead of appended.
+      previous = next.steps.find((s) => s.seq === seq);
+    }
     const content = `${previous?.content ?? ''}${text}`;
     next = { ...next, steps: mergeStep(next.steps, { seq, role, content }) };
   }

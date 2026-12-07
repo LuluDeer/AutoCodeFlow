@@ -130,6 +130,11 @@ export default function WorkbenchPage() {
   sessionResetRef.current = sessionCtl.reset;
 
   const { detail, streamStatus, sessionId } = sessionCtl;
+  // 页级终态提示属于触发它的那个会话：切换/恢复到另一个会话时必须清掉，
+  // 否则新会话会挂着上一个会话的「会话已结束」错误横幅（restore 不清 page state）。
+  useEffect(() => {
+    setTerminalNotice(null);
+  }, [sessionId]);
   const running = Boolean(detail && isRecoverableStatus(detail.status));
   const isLive = streamStatus === 'live' && running;
   const terminal = Boolean(detail && isTerminalStatus(detail.status));

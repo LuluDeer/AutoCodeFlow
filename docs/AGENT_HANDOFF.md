@@ -13,6 +13,44 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 238 轮 · node 停机取消产物上传 + agent 运行时 3 缺陷 + Workbench 2 缺陷 + registry 签名守卫）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| executor-node 停机取消产物 | `fix-node-artifact-abort`：`ArtifactGatherAbortedError` + 可选 `AbortSignal` 贯穿 `gatherArtifacts → collectArtifacts/hash → runBounded → uploadOne → putAttempt → putArtifact → fetch`；停机时先 abort 再立即 resolve `undefined`，不阻塞终态回调；`getCurrentToken`/`forceTokenRefresh` 前后加检查点（共享 refreshInFlight 不改签名）；补 9 条新用例（50 tests 定向）。 | 4 文件（96 suites / 2,498 tests） |
+| agent 运行时审计 | `audit-agent-runtime`：3 个真实缺陷——① 导出直接返回实体泄漏服务端 `reviewKey`；② 审批 retention 漏 `expired` 状态导致 TTL 超时单永久残留；③ 上下文摘要按 UTF-16 code unit 截断会切半 surrogate。均补红测并修复。 | 6 文件（93 suites / 1,366 tests） |
+| Workbench 页面审计 | `audit-workbench-page`：2 个真实用户可见缺陷——① SSE 无 `seq` 的 token delta 被并入 user step（用户消息被模型输出污染）；② 终态提示跨会话切换残留；另修 seq 冲突覆盖同 role 尾部内容。 | 4 文件（workbench 22 files / 98 tests） |
+| registry 签名守卫 | `fix-registry-starlette-signature`：`file_response_contract_problems()` 升级为签名级检查（`path`/`filename`/`stat_result` 关键字、`_handle_simple` 三位置参数、`_open_file` async generator 形态、必需 keyword-only 参数）；补 fake 类 + 导入期子进程反证。 | 2 文件（245→247 tests） |
+| 独立复核 | `verify-round-258`：无 P1/阻断；发现 P2 交付项（两个新 workbench 测试未跟踪、handoff/ledger 未补）及 P3（stream seq 冲突、token 刷新不受 abort、registry keyword-only 漏检、abort 测试断言偏弱）；均已修/补。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `663 / 9719`、executor-node `97 / 1595`、registry-pypi `195`、admin-web `504`。
+- **bundle 收口**：`npm run build:executor` 真实 ncc 重打，`source-digest d3a6af49…`、字节 `90f7fb4d…` 回填；`check:desktop-bundle-drift` 绿。
+- 复核 P3 修复：Workbench `deltaStepSeq` 冲突后按最终 seq 重找 previous；registry 守卫纳入 required keyword-only；node artifacts 在 `getCurrentToken`/`forceTokenRefresh` 前后检查 abort。
+- `check:source-text-contracts` 红：STC-108/STC-136 的 specLine 因本轮测试插行漂移 ⇒ 更新 `scripts/source-text-contracts.json`（749→809、417→627），selftest 61/61 绿。
+- 文档：e2e 52/四份、admin-api e2e 49、executor-python 两类合计 1519 等前轮修正保持。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **686 suites / 10,936 passed / 14 skipped**。
+- admin-web **519 files / 4,139 passed / 1 skipped**。
+- executor-node **96 suites / 2,498 passed / 14 skipped**。
+- executor-python **2,860 collected / 2,855 passed / 5 skipped**，覆盖率 **89.68%**（≥86）。
+- registry-pypi **247 passed**。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 executor-desktop / acf-cli / mcp 全量**：这些包本轮零改动，`make check` 覆盖 typecheck。
+
+**验收级别如实声明**：executor-node 为**单测/内存替身 + 临时目录**（fetch mock，无真实 SIGTERM）；admin-api agent 为**单测/内存替身**（无真 PG/Redis）；Workbench 为 **jsdom 单测**；registry 为**导入期子进程 + ASGI TestClient**；无真实浏览器/真机/真实停机时序。
+
+**没做/留给下一轮**
+- **executor-node P3**：`getCurrentToken`/`forceTokenRefresh` 共享 refreshInFlight 仍不可被单订阅者取消（最长约 60s 的 /token 残留）；`Promise.race` 后台 token 之外的细粒度 abort 检查点仍有限；Windows 真机未跑。
+- **agent runtime P3**：`replayApprovedToolCalls`/`rebuildMessages` 位于循环 try 之前，DB 读抛错可能让会话停在 running；`hasPendingOrGrantedForSession` 未限定 scope='once'；LLM 调用无 AbortSignal；同模块其它 `slice` 仍有 surrogate 风险。
+- **Workbench P3**：`useWorkbenchLiveSession` 的 synced 分支未消费后端 snapshot content/reasoning；tool-loop 多轮 assistant 续写未覆盖；真实浏览器 SSE 未验。
+- **registry P3**：签名守卫不校验类型注解与 `_open_file` 运行期关闭；无真实 Starlette 升级演练。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 237 轮 · node 停机回调落盘 + python kill 残余收口 + registry 契约守卫 + ArtifactsPage ISO 兼容）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

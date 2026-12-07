@@ -1869,7 +1869,7 @@
       "id": "STC-108",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/agent/runtime/agent-context.spec.ts",
-      "specLine": 749,
+      "specLine": 809,
       "needle": "const source = fs.readFileSync(",
       "reads": [
         "agent-context.ts"
@@ -2341,7 +2341,7 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 417,
+      "specLine": 627,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"

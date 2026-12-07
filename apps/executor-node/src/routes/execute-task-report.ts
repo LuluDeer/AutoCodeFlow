@@ -93,57 +93,81 @@ export interface TaskRunContext {
 async function collectTerminalArtifacts(
   executionId: string,
   workDir: string,
+  signal?: AbortSignal,
 ): Promise<ArtifactManifestEntry[] | undefined> {
   try {
+    // R258/P3：停机已开始则不进入 token 获取（getCurrentToken 可能等满
+    // /token 的重试预算）；取回 token 后同样先检查，abort 后不再开始 gather。
+    if (signal?.aborted) return undefined;
     const token = await getCurrentToken();
+    if (signal?.aborted) {
+      logger.warn(`artifacts: 终态产物收集在 token 获取后中止（不阻塞回调）: ${executionId}`);
+      return undefined;
+    }
     const manifest = await gatherArtifacts(
       executionId,
       workDir,
       getCurrentAdminUrl(),
       token ?? null,
+      signal,
     );
     return manifest.length ? manifest : undefined;
   } catch (e) {
+    // R258：停机主动 abort 是预期路径（不是收集失败），单独留一条 warn；
+    // 无论哪种异常都照旧返回 undefined——绝不改变终态回调载荷/时序。
+    if (signal?.aborted) {
+      logger.warn(`artifacts: 终态产物收集已被停机中止（不阻塞回调）: ${executionId}`);
+      return undefined;
+    }
     logger.warn(`artifacts: 终态收集异常（忽略，不阻塞回调）: ${String(e)}`);
     return undefined;
   }
 }
 
 /**
- * R256（终态竞态）：终态产物收集必须能被「停机开始」**打断**，而不只是被
- * 「停机已开始」跳过。
+ * R256/R258（终态竞态）：终态产物收集必须能被「停机开始」**真正取消**，而不只是
+ * 被「停机已开始」跳过、也不只是 `Promise.race` 放弃等待。
  *
  * 既有口径（`isExecutorShuttingDown() ? undefined : await gather(...)`）覆盖的是
- * 「进入收集之前就已停机」；但收集本身可能已经在途——单文件重试预算 10s × 最多
- * 20 个 / 4 路并发 ≈ 50s，尚未计入大文件哈希。main.ts 的停机序列是「30s grace
- * → 宽限到期 abort/树杀 → waitForRunningCountZero(5s) → stopCallbackThread()」：
- * 在途收集一旦跨过这个窗口，终态回调会在排空循环退出**之后**才入队——既不投递
- * 也不落盘（node 侧没有 python `_persist_giving_up` 的等价物），admin 只能等
- * stale sweep 兜底，真实终态（success / killed / executor_restart）永久丢失。
+ * 「进入收集之前就已停机」；R256 扩展到「收集已在途」时立即放行终态回调。但只
+ * `race` 不 abort 时，后台 gather 仍在继续 fetch PUT / 哈希 / 读文件——进程退出
+ * 可能留下半写请求/孤儿连接。R258 因此把 AbortSignal 一路贯穿到 artifacts.ts：
+ * 停机通知里 `abortController.abort()` → 在飞 fetch 被销毁、哈希/读写循环在下一个
+ * 检查点停下、不再处理后续文件，然后仍**立即** resolve `undefined` 让终态回调
+ * 入队（artifacts 是可选字段，终态回调优先）。
  *
- * 语义与 python 侧产物段的取消分支同款：**绝不强行中断已发出的 PUT**，只是不再
- * 等待它——artifacts 是可选字段，终态回调优先（与上方 NETOPT-D P3-3 同一取舍，
- * 区别只在判据从「进入前」扩展到「在途」）。
+ * 正常完成（gather 先赢）时 `finally` 退订停机监听，controller 随函数作用域释放：
+ * 没有残留监听器，也不会被后续停机误触发。
  */
 async function collectTerminalArtifactsUnlessShuttingDown(
   executionId: string,
   workDir: string,
 ): Promise<ArtifactManifestEntry[] | undefined> {
   if (isExecutorShuttingDown()) return undefined;
+  const abortController = new AbortController();
   let unsubscribe: () => void = () => undefined;
   const shutdown = new Promise<undefined>((resolve) => {
     // 已停机时 onExecutorShutdown 会同步回调 → 竞速立即结算，不存在
     // 「查完 false、注册前刚好置 true」的漏通知窗口。
     unsubscribe = onExecutorShutdown(() => {
+      // 必须先取消真正的后台工作，再按原逻辑立即结算竞速：只 resolve 而不
+      // abort 就退回 R256 的「放弃等待，但 gather 继续在后台跑」。
+      abortController.abort();
       logger.warn(
-        `artifacts: 停机开始，放弃在途的终态产物收集（不阻塞终态回调）: ${executionId}`,
+        `artifacts: 停机开始，取消在途的终态产物收集（不阻塞终态回调）: ${executionId}`,
       );
       resolve(undefined);
     });
   });
   try {
-    return await Promise.race([collectTerminalArtifacts(executionId, workDir), shutdown]);
+    return await Promise.race([
+      collectTerminalArtifacts(executionId, workDir, abortController.signal),
+      shutdown,
+    ]);
   } finally {
+    // 正常完成时退订停机监听：controller 随函数作用域释放，没有残留监听器；
+    // 停机路径由上面的 listener `abort()`。collectTerminalArtifacts 自己会
+    // 捕获 abort 错误，不会产生 unhandledRejection。
     unsubscribe();
   }
 }

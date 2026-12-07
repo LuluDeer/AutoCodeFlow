@@ -49,6 +49,7 @@ jest.mock('../admin-client', () => ({
 import { pushCallback } from '../callback';
 import { setExecutorShuttingDown, resetShutdownStateForTest } from '../shutdown-state';
 import { gatherArtifacts } from '../artifacts';
+import { getCurrentToken } from '../middleware/auth';
 import { runTaskInner, type TaskRunContext } from './execute-task-report';
 
 const mockCp = childProcess as jest.Mocked<typeof childProcess>;
@@ -237,6 +238,107 @@ describe('execute-task-report 终态上报守卫', () => {
     expect(failed.failureReason).toBe('unknown');
     expect(failed.artifacts).toBeUndefined();
     releaseGather([]);
+  });
+
+  // -------------------------------------------------------------------------
+  // R258（真正取消，而不是只放弃等待）：停机通知必须 abort 传给 gather 的
+  // AbortSignal——后台 fetch/hash 才会停；只 resolve Promise.race 时 gather
+  // 仍在跑（反证：删掉 listener 里的 abortController.abort()，本用例在
+  // `capturedSignal.aborted` 处转红）。
+  // -------------------------------------------------------------------------
+  it('R258：停机 abort 在途 gather 的 signal → 终态回调立即入队且无未处理异常', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      (gatherArtifacts as jest.Mock).mockImplementationOnce(
+        (
+          _executionId: string,
+          _workDir: string,
+          _adminUrl: string,
+          _token: string | null,
+          signal?: AbortSignal,
+        ) => {
+          capturedSignal = signal;
+          return new Promise((_resolve, reject) => {
+            // 模拟真实 gather：signal 一 abort，在途 fetch/hash 以 abort 结束。
+            signal?.addEventListener(
+              'abort',
+              () => reject(new Error('The operation was aborted')),
+              { once: true },
+            );
+          });
+        },
+      );
+      const fake = fakeProc();
+      mockCp.spawn.mockReturnValue(fake.proc as any);
+      const promise = runTaskInner(TASK, {}, 'exec-shutdown-abort-signal', ctx());
+      fake.emitClose(0);
+      await new Promise((r) => setImmediate(r));
+
+      expect(gatherArtifacts).toHaveBeenCalledTimes(1);
+      expect(capturedSignal).toBeInstanceOf(AbortSignal);
+      expect(capturedSignal!.aborted).toBe(false);
+      expect(pushCallback).not.toHaveBeenCalled();
+
+      setExecutorShuttingDown(true);
+      // 终态回调仍按 R256 语义立即入队（不等 gather）。
+      expect(await settlesWithin(promise)).not.toBe('pending');
+      // 关键新增：信号确实被 abort（反证点），后台 gather 收到取消。
+      expect(capturedSignal!.aborted).toBe(true);
+
+      const success = (pushCallback as jest.Mock).mock.calls
+        .map((c) => c[0])
+        .find((p: any) => p.executionId === 'exec-shutdown-abort-signal');
+      expect(success).toBeDefined();
+      expect(success.status).toBe('success');
+      expect(success.artifacts).toBeUndefined();
+
+      // 被 abort 的 gather 以 rejection 结束，但 collectTerminalArtifacts 必须
+      // 已 catch——不能从终态路径漏出 unhandledRejection。
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('R258/P3：停机时 getCurrentToken 挂起 → 不进入 gather，token 返回后也不开始上传', async () => {
+    let resolveToken!: (token: string | null) => void;
+    (getCurrentToken as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveToken = resolve;
+        }),
+    );
+    const fake = fakeProc();
+    mockCp.spawn.mockReturnValue(fake.proc as any);
+    const promise = runTaskInner(TASK, {}, 'exec-shutdown-token-hang', ctx());
+    fake.emitClose(0);
+    await new Promise((r) => setImmediate(r));
+
+    expect(getCurrentToken).toHaveBeenCalledTimes(1);
+    expect(gatherArtifacts).not.toHaveBeenCalled();
+
+    setExecutorShuttingDown(true);
+    // 终态回调仍按 R256 语义立即入队（不等可能在 /token 上挂着的 token 获取）。
+    expect(await settlesWithin(promise)).not.toBe('pending');
+    const success = (pushCallback as jest.Mock).mock.calls
+      .map((c) => c[0])
+      .find((p: any) => p.executionId === 'exec-shutdown-token-hang');
+    expect(success).toBeDefined();
+    expect(success.status).toBe('success');
+    expect(success.artifacts).toBeUndefined();
+
+    // token 最终返回后：abort 检查必须阻止 gather 启动（否则会发 PUT）。
+    resolveToken('late-token');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(gatherArtifacts).not.toHaveBeenCalled();
   });
 
   it('durationMs 记录真实耗时（不是常量 0）', async () => {

@@ -135,14 +135,58 @@ export const ARTIFACT_UPLOAD_TIMEOUT_MS = 60_000;
 export const ARTIFACT_RETRYABLE_STATUSES: readonly number[] = [429, 503];
 
 /**
+ * R258：停机取消产物收集时抛出的**明确 abort 结果**。
+ *
+ * 为什么不用裸 `AbortError`：调用方（execute-task-report）需要把「停机主动取消」
+ * 与「收集/上传的普通 best-effort 失败」分开记日志；给一个稳定的 `code` 也让
+ * 测试和上层不必依赖 Node/DOM 的实现细节。**只有传入 signal 并触发中止时才会
+ * 抛出**——省略 signal 的历史调用路径仍然「绝不抛、返回清单」。
+ *
+ * 注：node 实现不落 tmp 文件（multipart 直接从源文件流式读），所以没有 tmp
+ * 清理分支；abort 时清理的是源 ReadStream（fd）并取消在飞 fetch。
+ */
+export class ArtifactGatherAbortedError extends Error {
+  readonly code = 'ARTIFACT_GATHER_ABORTED';
+
+  constructor(executionId?: string) {
+    super(
+      executionId
+        ? `artifacts: 收集/上传已中止（executionId=${executionId}）`
+        : 'artifacts: 收集/上传已中止',
+    );
+    this.name = 'ArtifactGatherAbortedError';
+  }
+}
+
+function isArtifactGatherAbortedError(err: unknown): err is ArtifactGatherAbortedError {
+  return (
+    err instanceof ArtifactGatherAbortedError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { name?: unknown }).name === 'ArtifactGatherAbortedError')
+  );
+}
+
+/**
+ * 唯一检查点原语：signal 已中止就抛明确的 abort 结果。
+ *
+ * 放在所有异步边界（入口、逐文件、逐 chunk、每次重试/failover 前）调用；
+ * `signal` 省略时是零开销的空操作 —— 这是「默认参数向后兼容」的落点。
+ */
+function throwIfAborted(signal: AbortSignal | undefined, executionId?: string): void {
+  if (signal?.aborted) throw new ArtifactGatherAbortedError(executionId);
+}
+
+/**
  * 可注入的时钟/随机/休眠钩子（ARTIFACT-RETRY）。
  *
  * 测试**不真等**：`jest` 侧把 `sleep` 换成记录器、把 `now` 换成假时钟即可断言
  * 「退避被调用了几次、每次多少 ms、总预算怎么算」。生产默认值逐字等价于改动前
  * 的行为（`setTimeout` / `Math.random` / `Date.now`）。
  *
- * 用模块级可变对象而不是函数参数：`gatherArtifacts` 的对外签名必须保持不变
- * （routes/execute.ts 与既有 16 条用例都在调它），而仓内既有测试写法也是
+ * 用模块级可变对象而不是函数参数：`gatherArtifacts` 的 4 参调用契约必须保持
+ * 向后兼容（R258 只在末尾追加可选 `signal`；routes/execute.ts 与既有用例仍按
+ * 4 参调用，行为逐字不变），而仓内既有测试写法也是
  * 「替换模块级/全局钩子」(见 artifacts.spec.ts 的 `global.fetch = fetchMock`、
  * `jest.spyOn(AbortSignal, 'timeout')`)。
  */
@@ -265,30 +309,59 @@ export function artifactsDirFor(workDir: string): string {
  * 现在每次 `for await` 都让出事件循环（底层是 libuv 的异步 read），内存上限只有一个
  * chunk 大小；哈希算法与输出（hex 小写）与旧实现逐字一致。
  */
-async function sha256OfFile(file: string): Promise<string> {
+async function sha256OfFile(file: string, signal?: AbortSignal): Promise<string> {
+  throwIfAborted(signal);
   const h = crypto.createHash('sha256');
   const stream = fs.createReadStream(file, { highWaterMark: HASH_CHUNK });
+  // R258：停机要**立即**停下哈希，而不是等下一个 1MiB chunk 自然到达。
+  // destroy 无 error ⇒ for-await 结束，再由下一行 throwIfAborted 转成明确 abort。
+  const onAbort = (): void => {
+    stream.destroy();
+  };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     for await (const chunk of stream) {
+      throwIfAborted(signal);
       h.update(chunk as Buffer);
     }
+    // abort 恰好发生在「最后一个 chunk 之后、循环退出前」时这里兜底。
+    throwIfAborted(signal);
   } finally {
-    // 提前 return / 抛错（读取中文件被删等）时释放 fd；正常读完时 destroy 是 no-op。
+    signal?.removeEventListener('abort', onAbort);
+    // 提前 return / 抛错（读取中文件被删、abort）时释放 fd；正常读完时 destroy 是 no-op。
     stream.destroy();
   }
   return h.digest('hex');
 }
 
-/** 扫描 <workDir>/artifacts/（仅顶层普通文件），返回待上传项（best-effort）。 */
-export async function collectArtifacts(workDir: string): Promise<CollectedArtifact[]> {
+/**
+ * 扫描 <workDir>/artifacts/（仅顶层普通文件），返回待上传项（best-effort）。
+ *
+ * R258：可选 `signal` 在目录扫描、逐文件 stat、逐 chunk 哈希处设检查点；
+ * 中止时立即抛出 `ArtifactGatherAbortedError`，不再处理后续文件。省略 signal
+ * 时逐字保持历史的 best-effort 行为（单文件失败只 warn 并跳过）。
+ */
+export async function collectArtifacts(
+  workDir: string,
+  signal?: AbortSignal,
+): Promise<CollectedArtifact[]> {
+  throwIfAborted(signal);
   const dir = artifactsDirFor(workDir);
   let entries: string[];
   try {
     const st = await fs.promises.stat(dir);
+    throwIfAborted(signal);
     if (!st.isDirectory()) return [];
     // 排序是 MAX_ARTIFACT_COUNT 截断的确定性来源：异步化不得改变顺序。
     entries = (await fs.promises.readdir(dir)).sort();
+    throwIfAborted(signal);
   } catch (err) {
+    if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+      throw new ArtifactGatherAbortedError();
+    }
     // ENOENT：没有产物目录是正常情况（旧 existsSync 分支同语义，不告警）。
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return [];
@@ -300,6 +373,8 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
 
   const items: CollectedArtifact[] = [];
   for (const name of entries) {
+    // 每处理下一个文件前检查：停机后不再对剩余文件做 stat/哈希。
+    throwIfAborted(signal);
     if (items.length >= MAX_ARTIFACT_COUNT) {
       logger.warn(`artifacts: 超过 ${MAX_ARTIFACT_COUNT} 上限，跳过其余文件`);
       break;
@@ -307,6 +382,7 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
     const abs = path.join(dir, name);
     try {
       const st = await fs.promises.stat(abs);
+      throwIfAborted(signal);
       if (!st.isFile()) continue;
       if (st.size > MAX_ARTIFACT_SIZE) {
         logger.warn(`artifacts: 跳过超限文件 ${sanitizeLogText(name)} (${st.size} bytes)`);
@@ -316,8 +392,12 @@ export async function collectArtifacts(workDir: string): Promise<CollectedArtifa
         logger.warn(`artifacts: 跳过非法文件名 ${JSON.stringify(name)}`);
         continue;
       }
-      items.push({ name, size: st.size, sha256: await sha256OfFile(abs), absPath: abs });
+      items.push({ name, size: st.size, sha256: await sha256OfFile(abs, signal), absPath: abs });
     } catch (err) {
+      // abort 不是「单文件失败，跳过继续」——必须让整个收集立即停下。
+      if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+        throw new ArtifactGatherAbortedError();
+      }
       logger.warn(`artifacts: 处理 ${sanitizeLogText(name)} 失败: ${sanitizeLogText(String(err))}`);
     }
   }
@@ -348,6 +428,7 @@ function multipartStream(
   filePath: string,
   name: string,
   boundary: string,
+  signal?: AbortSignal,
 ): ReadableStream<Uint8Array> {
   const header = Buffer.from(
     `--${boundary}\r\n` +
@@ -356,19 +437,37 @@ function multipartStream(
   );
   const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
   const file = fs.createReadStream(filePath);
+  // R258：停机 abort 时立刻 destroy 源文件流 —— fetch 收到 abort 后会取消
+  // body，即使某些运行时没有及时 cancel，这里也不会继续读文件。
+  const onAbort = (): void => {
+    file.destroy();
+  };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   const body = Readable.from(
     (async function* () {
       yield header;
       for await (const chunk of file) {
+        // 上传体的逐 chunk 检查点：停止后续读取/写出。
+        throwIfAborted(signal);
         yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       }
+      throwIfAborted(signal);
       yield footer;
     })(),
     { objectMode: false },
   );
-  // 消费者取消（60s 超时 / fetch 抛错）或出错时立即释放文件句柄。
-  body.on('close', () => file.destroy());
-  body.on('error', () => file.destroy());
+  // 消费者取消（60s 超时 / fetch 抛错 / 停机 abort）或出错时立即释放文件句柄。
+  body.on('close', () => {
+    signal?.removeEventListener('abort', onAbort);
+    file.destroy();
+  });
+  body.on('error', () => {
+    signal?.removeEventListener('abort', onAbort);
+    file.destroy();
+  });
   return Readable.toWeb(body) as ReadableStream<Uint8Array>;
 }
 
@@ -413,7 +512,9 @@ async function putArtifact(
   token: string | null,
   boundary: string,
   timeoutMs: number = ARTIFACT_UPLOAD_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<PutResult> {
+  throwIfAborted(signal, executionId);
   const url =
     `${apiBase(base)}/executions/${encodeURIComponent(executionId)}` +
     `/artifacts/${encodeURIComponent(item.name)}?sha256=${item.sha256}`;
@@ -429,15 +530,22 @@ async function putArtifact(
   };
   if (token) headers['Authorization'] = `Bearer ${token}`;
   try {
+    // 顺序与改动前一致：先建 body 流，再建超时信号。
+    const body = multipartStream(item.absPath, item.name, boundary, signal);
+    // ARTIFACT-RETRY：超时信号**不是**写死的 60s —— 调用方按「剩余预算」传入，
+    // 保证单文件（含重试）不越过 ARTIFACT_RETRY_BUDGET_MS。
+    const timeoutSignal = AbortSignal.timeout(Math.max(1, Math.round(timeoutMs)));
+    // R258：把调用方（停机）signal 与单次请求超时**合并**。AbortSignal.any 在
+    // 任一子信号触发时 abort，因此停机能销毁在飞 fetch（连接与请求体流一并停），
+    // 而 60s/剩余预算超时的既有语义保持不变。
+    const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     const resp = await fetch(url, {
       method: 'PUT',
       headers,
-      body: multipartStream(item.absPath, item.name, boundary) as any,
+      body: body as any,
       // Node fetch 要求带流式 body 时显式声明 duplex。
       duplex: 'half',
-      // ARTIFACT-RETRY：这里**不是**写死的 60s —— 调用方按「剩余预算」传入，
-      // 保证单文件（含重试）不越过 ARTIFACT_RETRY_BUDGET_MS。
-      signal: AbortSignal.timeout(Math.max(1, Math.round(timeoutMs))),
+      signal: requestSignal,
     } as RequestInit);
     return {
       ok: resp.ok,
@@ -451,6 +559,11 @@ async function putArtifact(
           : null,
     };
   } catch (err) {
+    // 停机 abort：抛出明确结果，让 uploadOne/runBounded 停止后续尝试与文件；
+    // 不把它降级成 status=0（那会触发 failover，继续打别的 admin）。
+    if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+      throw new ArtifactGatherAbortedError(executionId);
+    }
     logger.warn(`artifacts: 上传 ${item.name} 失败: ${String(err)}`);
     return { ok: false, status: 0, authFailed: false, retryAfter: null };
   }
@@ -478,16 +591,41 @@ async function putAttempt(
   item: CollectedArtifact,
   token: string | null,
   timeoutFor: () => number,
+  signal?: AbortSignal,
 ): Promise<PutResult & { token: string | null }> {
+  throwIfAborted(signal, executionId);
   // 每次尝试都重建 boundary + stream —— fetch 失败后原 stream 不可复用。
-  const first = await putArtifact(base, executionId, item, token, makeBoundary(), timeoutFor());
+  const first = await putArtifact(
+    base,
+    executionId,
+    item,
+    token,
+    makeBoundary(),
+    timeoutFor(),
+    signal,
+  );
   if (first.ok || !first.authFailed) return { ...first, token };
   // 401 = per-executor token 被中台轮换：强制刷新一次并原地址重试
   // （与 admin-client.request 的 401 自愈同语义；预算内仍要做，否则一次轮换
   // 就能让整批产物全丢）。
+  // R258/P3：不把 signal 传进 forceTokenRefresh —— 它等待/触发的是 auth.ts 的
+  // 模块级共享 `refreshInFlight`（心跳、回调、admin-client 共用同一个 /token
+  // promise）。若某个调用方的 signal 能中断它，会把其它组件的刷新一起打断。
+  // 安全做法是只在本调用方设检查点：abort 后不进入强制刷新；刷新返回后不再
+  // 发第二个 PUT（下面紧跟着的 throwIfAborted）。
+  throwIfAborted(signal, executionId);
   const fresh = await forceTokenRefresh();
+  throwIfAborted(signal, executionId);
   if (!fresh || sameToken(fresh, token)) return { ...first, token };
-  const healed = await putArtifact(base, executionId, item, fresh, makeBoundary(), timeoutFor());
+  const healed = await putArtifact(
+    base,
+    executionId,
+    item,
+    fresh,
+    makeBoundary(),
+    timeoutFor(),
+    signal,
+  );
   return { ...healed, token: fresh };
 }
 
@@ -509,12 +647,45 @@ function warnArtifactSkipped(
   );
 }
 
+/**
+ * 可被 abort 的退避等待：保留 `artifactRetryHooks.sleep` 的测试注入（不真等），
+ * 同时让停机 signal 能立刻打断重试间隙，而不是白等满 200/600ms。
+ */
+async function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfAborted(signal);
+  if (!signal) return artifactRetryHooks.sleep(ms);
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      reject(new ArtifactGatherAbortedError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    artifactRetryHooks.sleep(ms).then(
+      () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function uploadOne(
   primaryAdminUrl: string,
   executionId: string,
   item: CollectedArtifact,
   token: string | null,
   onFailover: () => void = failover,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   // 重试预算的计时器**不在文件开头启动**：首个请求必须保留它原本的 60s。
   // 100MB 产物在 20Mbps 链路要约 40s —— 改前能传完；若把「首请求 + 退避 + 重试」
@@ -535,9 +706,12 @@ async function uploadOne(
   // 现场不用在 5 行重复日志里找真正的那一条。
   let warned = false;
   try {
+    throwIfAborted(signal, executionId);
     let currentToken = token;
     const urls = candidateAdminUrls(primaryAdminUrl);
     for (let i = 0; i < urls.length; i++) {
+      // 每个端点 / 文件尝试前都检查：停机后不再发起新的 PUT。
+      throwIfAborted(signal, executionId);
       // 尝试次数按**端点**计（一个 admin 地址 = 一个端点）：
       //   - 重试的是「同一个请求打同一个端点」，所以上限 3 次尝试（2 次重试）
       //     逐字落在**一个地址**上；
@@ -549,10 +723,21 @@ async function uploadOne(
       //     「端点 × 3 次」不会把回调推得更远。
       let attempts = 0;
       for (;;) {
+        throwIfAborted(signal, executionId);
         if (attempts >= ARTIFACT_RETRY_MAX_ATTEMPTS) break;
         attempts += 1;
         lastAttempts = attempts;
-        const result = await putAttempt(urls[i], executionId, item, currentToken, timeoutForAttempt);
+        const result = await putAttempt(
+          urls[i],
+          executionId,
+          item,
+          currentToken,
+          timeoutForAttempt,
+          signal,
+        );
+        // putArtifact 已把 abort 抛成明确错误；这里再兜一层「signal 在
+        // 请求返回后才 abort」的窄窗口，避免继续重试/failover。
+        throwIfAborted(signal, executionId);
         currentToken = result.token;
         lastStatus = result.status;
         if (result.ok) return true;
@@ -577,7 +762,8 @@ async function uploadOne(
                 `第 ${attempts}/${ARTIFACT_RETRY_MAX_ATTEMPTS} 次尝试失败，` +
                 `${delayMs}ms 后重试 execId=${executionId}`,
             );
-            await artifactRetryHooks.sleep(delayMs);
+            await sleepUnlessAborted(delayMs, signal);
+            throwIfAborted(signal, executionId);
             continue;
           }
           // 预算耗尽：任何状态都不再发请求（剩下的是回调的时间）。
@@ -621,6 +807,10 @@ async function uploadOne(
     }
     return false;
   } catch (err) {
+    // 停机 abort 不是「单文件失败」：向上抛，停止整批上传（不再处理剩余文件）。
+    if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+      throw new ArtifactGatherAbortedError(executionId);
+    }
     logger.warn(`artifacts: 上传 ${item.name} 失败: ${String(err)}`);
     return false;
   }
@@ -637,6 +827,7 @@ async function runBounded<T, R>(
   items: readonly T[],
   limit: number,
   worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
   if (items.length === 0) return results;
@@ -644,22 +835,40 @@ async function runBounded<T, R>(
   let cursor = 0;
   const runners = Array.from({ length: width }, async () => {
     for (;;) {
+      // R258：每个 worker 取下一项之前检查 —— abort 后不再启动新文件。
+      throwIfAborted(signal);
       const index = cursor++;
       if (index >= items.length) return;
       results[index] = await worker(items[index], index);
     }
   });
-  await Promise.all(runners);
+  try {
+    await Promise.all(runners);
+  } catch (err) {
+    // 任一 worker abort/抛错后，等在飞 worker 全部收尾再向上抛：避免
+    // gather 已返回而其它文件的请求还在后台跑（这正是本轮要消灭的形态）。
+    await Promise.allSettled(runners);
+    throw err;
+  }
+  throwIfAborted(signal);
   return results;
 }
 
-/** 收集 + 上传，返回入库清单（仅上传成功项）；adminBaseUrl 缺省则返回 []。 */
+/**
+ * 收集 + 上传，返回入库清单（仅上传成功项）；adminBaseUrl 缺省则返回 []。
+ *
+ * `signal` 是 R258 新增的**可选**取消信号（第 5 参，省略时行为与历史逐字相同）：
+ * 中止时在入口/逐文件/逐 chunk/每次请求前停下，销毁在飞 fetch 与文件流，并抛出
+ * `ArtifactGatherAbortedError`——不是普通 best-effort 失败，调用方必须能区分。
+ */
 export async function gatherArtifacts(
   executionId: string,
   workDir: string,
   adminBaseUrl: string | null | undefined,
   token: string | null,
+  signal?: AbortSignal,
 ): Promise<ArtifactManifestEntry[]> {
+  throwIfAborted(signal, executionId);
   if (!adminBaseUrl) return [];
   if (!isSafeExecutionId(executionId)) {
     logger.warn(`artifacts: 拒绝为非法 executionId ${JSON.stringify(executionId)} 上传`);
@@ -667,15 +876,25 @@ export async function gatherArtifacts(
   }
   let items: CollectedArtifact[];
   try {
-    items = await collectArtifacts(workDir);
+    items = await collectArtifacts(workDir, signal);
   } catch (err) {
+    if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+      throw new ArtifactGatherAbortedError(executionId);
+    }
     logger.warn(`artifacts: 收集异常: ${String(err)}`);
     return [];
   }
+  throwIfAborted(signal, executionId);
   if (items.length === 0) return [];
   // 优选 admin-client 当前地址（failover 状态）；调用方传入的地址作兜底。
   const primary = getCurrentAdminUrl() || adminBaseUrl;
+  // R258/P3：getCurrentToken() 也可能在 admin 不可达时等满 token 重试预算
+  // （3 次 fetch + 退避）。同 forceTokenRefresh 的理由不把 signal 传进 auth.ts
+  // 的共享 refreshInFlight；至少保证：abort 后不开始取 token，取回 token 后
+  // 不再发起任何 PUT。
+  throwIfAborted(signal, executionId);
   const effectiveToken = token ?? (await getCurrentToken());
+  throwIfAborted(signal, executionId);
   // failover() 轮换的是**全局** currentIndex。串行上传时一批最多轮换一次；改成
   // 并发后 4 个 worker 会同时命中同一台坏地址、各自 failover() 一次，2 台 admin
   // 下偶数次轮换等于「原地打转」——全局指针仍指向坏地址，后续心跳/回调继续踩。
@@ -687,12 +906,20 @@ export async function gatherArtifacts(
     failoverNoted = true;
     failover();
   };
-  const outcomes = await runBounded(items, ARTIFACT_UPLOAD_CONCURRENCY, (item) =>
-    uploadOne(primary, executionId, item, effectiveToken, noteFailover).catch((err) => {
-      logger.warn(`artifacts: 上传 ${item.name} 抛出（跳过）: ${String(err)}`);
-      return false;
-    }),
+  const outcomes = await runBounded(
+    items,
+    ARTIFACT_UPLOAD_CONCURRENCY,
+    (item) =>
+      uploadOne(primary, executionId, item, effectiveToken, noteFailover, signal).catch((err) => {
+        if (signal?.aborted || isArtifactGatherAbortedError(err)) {
+          throw new ArtifactGatherAbortedError(executionId);
+        }
+        logger.warn(`artifacts: 上传 ${item.name} 抛出（跳过）: ${String(err)}`);
+        return false;
+      }),
+    signal,
   );
+  throwIfAborted(signal, executionId);
   const manifest: ArtifactManifestEntry[] = [];
   for (let i = 0; i < items.length; i++) {
     if (!outcomes[i]) continue;
