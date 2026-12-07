@@ -96,6 +96,11 @@
       "file": "apps/admin-api/src/modules/config/__tests__/config.advisory-lock.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "真 PG 集成夹具（R244 池容量反证）：自建 r244adv_* 独立 schema + 独立连接池，只验证 advisory lock 在 pool=1/2 下的连接占用语义；不建业务表、不写 business/naive 时间列，会话时区对本用例无影响"
+    },
+    {
+      "file": "apps/admin-api/src/modules/artifacts/__tests__/artifacts-upload-quota.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 集成夹具（R253 跨实例配额）：两个 DataSource 模拟两个副本，只用 pg_advisory_lock 验证上传串行化；synchronize=false、不建业务表、不写 business/naive 时间列，会话时区对本用例无影响"
     }
   ]
 }

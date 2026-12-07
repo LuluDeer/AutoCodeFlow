@@ -13,6 +13,40 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 233 轮 · artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| artifacts 跨实例/竞态 | `fix-artifacts-cluster`：① 在进程内 `ArtifactUploadLock` 之上加 `SystemConfigService.withAdvisoryLock('artifacts.upload.<execId>')`，把「目录计数预检 + tmp 写 + rename」整体放进 PG 会话级锁；非测试环境缺 provider 直接 500（杜绝静默降级），真 PG 双 DataSource 实测 19 个存量 + 两副本各传 1 → 恰好 20、1 成功 1 拒、`pg_locks` 无残留。② `openArtifact` 改单次 `open(fd)` 快照：fstat / sha256 / 流同源，并发 rename 不再串版本；EACCES/EPERM/ELOOP 保持旧 `existsSync` 的 404 语义。③ retention 删除阶段只放行 UUID 目录，非 UUID 目录保留并汇总 warn，`LOG_ARTIFACT_DIR` 误指共享目录不再误删。 | 5 改 + 4 新 spec |
+| registry-pypi 审计 | `audit-registry-pypi`：① 包名闸只校验结构不校验「可表示」——NUL 让 `os.stat`/`mkdir` 抛 ValueError、>NAME_MAX 抛 ENAMETOOLONG ⇒ 下载/删除 500、上传 500 且零审计；加控制字符 + 255 字节闸（上传/索引/下载/删除四路共用）。② 登录失败计数 read-modify-write 无锁，FastAPI 同步依赖跑在线程池 ⇒ 并发失败被覆盖、退避阈值可绕过；加 `threading.Lock`。③ sidecar `os.replace` 失败不回滚 ⇒ 500 但制品已发布、旧 sidecar 被永久当成新哈希；补回滚保「500 ⇒ 未发布」。另把 `httpx` 加进 `requirements-dev.txt`（README 测试命令在干净环境 collection 必红，此前 CI 手工补包掩盖）。 | 3 文件 + 7 用例 |
+| Agent 会话积压深链 | `fix-agent-sessions`：上一轮两条「已知」在 HEAD 已修（`14defb47`；回退修复后 8 条里 7 条转红，证明用例承重）⇒ 该两项零改动。新发现并修 3 个用户可见缺陷：① `?attention=backlog` 端点未返回时 `load()` 直接 return ⇒ 首屏把「未读到」谎报成「没有匹配的会话」；② 积压端点失败时页内「重试」只重抛缓存错误、一个请求都不发；③ `clearFilters` 不摘 `attention`，空态「清除筛选」点了 URL/标签/空态全不变。全部先红后绿。 | 3 文件 + 1 新 spec（3 用例） |
+| node-sdk P3 收口 | `fix-node-sdk-p3`：① 自定义 `abort(reason)`：Error 原引用返回，非 Error 包 `AbortError` 并挂 `cause`；在途 abort 在重试判定前终止并释放 half-open 探针槽。真实 loopback `http.createServer` 验证 <1s reject、服务端 close、不重试。② logger `toJSON` 抛错回退：安全访问 `toJSON`、逐键 try/catch、跳过函数型 `toJSON`，不再退化 `[object Object]`。③ 10k 键 / 10k 数组 / 8 层性能与深度测试。④ `exports` 评估后**不加**：最小映射会断 ESM default import 与 `dist/*` 深导入（breaking），留待 3.0。 | 3 源码 + 3 spec（+12 用例） |
+| 独立复核 | `verify-round-253`：无阻断；提出 2 个 P2（SDK `exports` 兼容性、上传锁 fail-open）与若干 P3。两项已修：`exports` 撤销、缺 provider 改非测试环境 fail-closed；`openArtifact` EACCES 语义、notify 类 docstring、registry README 一并收口。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts` 机械同步：admin-api spec 657→661、`it/test` 9688→9689；admin-web 500→501；node-sdk 7→8；registry-pypi 164→171（新增 4 个 artifacts spec、1 个 web spec、1 个 node-sdk spec）。
+- `check:pg-session-timezone-wiring` 红：新真 PG spec 的 `new DataSource` 未登记 ⇒ 在 `pg-session-timezone-wiring-exemptions.json` 加 test-fixture 条目（独立库、只用 advisory lock、不写业务表）。
+- `make check` devx：`scripts/check.mjs` 的 admin-api 测试命令由 `npx jest` 改 `npm test --`（Node 26 + Nest ESM 需要 `--experimental-vm-modules`，原命令让 14 个套件里 13 个假红）→ 15/15 全过。
+- notify 鉴权口径：`docs/atlas/02-packages/python-libs/notify.md`、包 README、模块/类 docstring 统一改为「管理员用户 JWT；manage scope API Key 过不了 `RolesGuard`」。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **684 suites / 10,908 passed / 13 skipped**；artifacts 定向（`DB_HOST=127.0.0.1`）**14 suites / 141 passed**（含真 PG 双副本）；admin-web **516 files / 4,093 passed / 1 skipped**；node-sdk **8 suites / 179 passed**；registry-pypi **212 passed**；lib-notify **39 passed**。
+- `make check` **15/15**；`check:atlas-counts` / `check:pg-session-timezone-wiring` / docs / size caps 全绿。
+- **本轮未跑 executor-node / executor-python / acf-cli / mcp / desktop 全量**：这些包本轮零改动，`make check` 已覆盖其 typecheck。
+
+**验收级别如实声明**：artifacts 上传配额为**真实 PG 进程内集成**（真 PG 16.15 + 两个独立 DataSource/会话 + 真临时目录），`openArtifact`/retention 为**真实临时文件系统 + 真实 fd**；registry-pypi 为 **ASGI TestClient + 真实临时目录**；admin-web 为 **jsdom 单测**；node-sdk 为**真实 loopback HTTP + 真 axios**；notify 为文档/单测。真实浏览器、真机、双进程/双容器、外部渠道均未验。
+
+**没做/留给下一轮**
+- **artifacts P3**：advisory lock 持锁跨整个 ≤100MB 文件写入（每次占 1 条池连接，高峰可能挤压普通 API）；`.name.tmp-*` 残留计入配额；execId 目录内 symlink 仍会被 `open` 跟随；对象存储/多副本共享盘语义未覆盖。
+- **registry-pypi P3**：下载 vs 删除仍有 stat→FileResponse 二次 stat 的 500 窗口；上传 vs 删除会双 500（不损坏）；`_sweep_stale_uploads` 对 >24h 零进展长传会删 `.upload`；HEAD 405 / 无 Content-Disposition；预检 411/413 无审计。
+- **admin-web P3**：`attention=backlog` 但 `backloggedCount` 缺失（仅测试替身）会永久骨架；积压视图状态筛选不生效（产品口径）；导出 `revokeObjectURL` 紧跟 click 的 Safari/Firefox 风险。
+- **node-sdk P3**：`exports` 暂缺（加即破坏 ESM default/深导入，留待 3.0）；BigInt 仍退化 `[object Object]`；revoked Proxy / 数组 getter 极端面；pre-abort + 熔断 open 先抛 `CircuitBreakerOpenError`；默认 abort 错误形态由 axios `CanceledError` 变 DOMException（消费方需注意）；日志 ring 仍只限条数不限字节。
+- **产品决策**：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+- 本地 `develop` 本轮提交后将领先 `origin/develop` 2 个提交（上一轮 1 + 本轮 1），未 push。
+
 ## 本次交接（2026-12-07 第 232 轮 · node-sdk P3 补测收口 + artifacts P2 + notify/ai P2 + 架构约束文档化）
 
 **编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：

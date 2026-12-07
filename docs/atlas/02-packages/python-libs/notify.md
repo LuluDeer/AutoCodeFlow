@@ -1,6 +1,6 @@
 # autocodeflow-notify — 通知工具库
 
-> 所属: docs/atlas/02-packages/python-libs · 最后核对: 2026-09-13 · 对应代码: packages/autocodeflow-notify
+> 所属: docs/atlas/02-packages/python-libs · 最后核对: 2026-12-07 · 对应代码: packages/autocodeflow-notify
 
 ## 职责
 
@@ -47,7 +47,7 @@ await client.notify_success(task_name, duration_ms=0, exec_id="", channels=None,
 
 - 全部 POST 到 **`{base}/api/notification/send`**（N22：admin-api 路由是单数 `notification`，`NotificationConfigController @Controller("notification")`）。
 - 请求体：`title = "[{LEVEL}] {task_name}"`、`content`、`level`，可选 `channels`（枚举值列表）、`taskId`、`webhookUrl`——传了 `webhookUrl` 时服务端会自动追加 webhook 渠道。
-- `auth_token` 可选，存在时带 `Authorization: Bearer`。
+- `auth_token` **通常必填**：存在时带 `Authorization: Bearer`；`/api/notification/send` 是 `@Roles(ADMIN)`，有效凭据目前只有**管理员用户 JWT**。执行器注入的 `AUTOFLOW_CALLBACK_TOKEN` 只用于回调端点，不能调用本端点（401/403）；manage scope API Key 也过不了 `RolesGuard`（它只读 `user.role`）。`auth_token=None` 仍可构造（兼容旧调用方/测试），但调用会被服务端拒绝并返回 `False`。
 - **永不抛异常**（返回值语义）：网络异常记 error 日志返回 False；非 2xx（401 token 无效、400 level/channels 非法…）记含状态码与 body 摘要的日志返回 False（R14：非 2xx 不再与成功不可区分）。body 摘要经 `_body_digest`（剥 HTML 标签、压空白、截 200 字符）保持日志单行有界。
 
 ### 典型用法

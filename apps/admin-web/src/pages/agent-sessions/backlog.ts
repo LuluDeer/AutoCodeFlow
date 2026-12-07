@@ -7,7 +7,7 @@
  *   · total 取 backlog 端点的 count（不取「当前页过滤后剩几条」）；
  *   · probed/truncated 原样透出，前端必须把「只看到这些」说清楚。
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { agentApi } from '../../api/agent';
 import type { AgentSession } from '../../api/agent';
 import type { AgentAttentionKind } from '../../components/AgentAttentionBadges';
@@ -26,13 +26,25 @@ export type AttentionBacklogState = {
   status: 'idle' | 'loading' | 'ready' | 'error';
   snapshot: BacklogSnapshot | null;
   error: unknown;
+  /**
+   * 重新读一次积压快照（错误态重试入口）。
+   *
+   * 为什么必须有：`error` 是**上一次请求的结果**，页内 `load()` 在 `status === 'error'`
+   * 时抛的就是它。只重跑 `load()` 不会发任何请求 ⇒ 重试按钮原地重抛同一条错误、
+   * 永远不恢复。重试必须把「重新读」这件事交回本 hook（唯一持有该请求的地方）。
+   */
+  reload: () => void;
 };
+
+type BacklogReadState = Omit<AttentionBacklogState, 'reload'>;
 
 /** 只探测 backlog 深链；读不到时保持 null（未知），不把 pending 列表冒充积压。 */
 export function useAttentionBacklog(attention: AgentAttentionKind | null): AttentionBacklogState {
-  const [state, setState] = useState<AttentionBacklogState>({
+  const [state, setState] = useState<BacklogReadState>({
     status: 'idle', snapshot: null, error: null,
   });
+  // 重试信号：+1 ⇒ 下面的 effect 重跑一次（同一 attention 也能重读）。
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     if (attention !== 'backlog' || typeof agentApi.backloggedCount !== 'function') {
       setState({ status: 'idle', snapshot: null, error: null });
@@ -56,8 +68,44 @@ export function useAttentionBacklog(attention: AgentAttentionKind | null): Atten
       if (alive) setState({ status: 'error', snapshot: null, error });
     });
     return () => { alive = false; };
-  }, [attention]);
-  return state;
+  }, [attention, nonce]);
+  const reload = useCallback(() => { setNonce(n => n + 1); }, []);
+  return { ...state, reload };
+}
+
+/**
+ * 首屏骨架判据（含积压深链的「未知」态）。
+ *
+ * 积压视图的行来自 `/backlogged` 的 id 集合，端点回来之前页面 `loading` 是 false
+ * （`load()` 在 `status !== 'ready'` 时直接 return，不置 loading）⇒ 单看 `loading`
+ * 会把「还没读到」渲染成「没有匹配的会话」，用户据此以为积压是 0 条。这与 UI-08
+ * 修掉的「加载中误报成没有数据」是同一缺陷类。
+ *
+ * 为什么判据放这里：本页在 `check:size-caps` 的分支密度上已顶格，且「积压快照
+ * 是否未知」本来就属于积压视图的模型（同 `projectBacklogPage` 的口径说明）。
+ */
+export function isFirstPaintPending(
+  loading: boolean,
+  attention: AgentAttentionKind | null,
+  state: AttentionBacklogState,
+): boolean {
+  return loading || (attention === 'backlog' && state.status !== 'ready' && state.status !== 'error');
+}
+
+/**
+ * 错误态「重试」该重发哪一发。
+ *
+ * 积压端点失败时 `load()` 抛的是 hook 里**缓存**的 `state.error`，一个请求都不发
+ * ⇒ 重试按钮原地重抛、永不恢复。只有 `reloadSnapshot`（hook 自己重读）能真的重试；
+ * 其余失败（列表请求、补齐行失败）重跑 `load` 即可。
+ */
+export function backlogRetryHandler(
+  attention: AgentAttentionKind | null,
+  state: AttentionBacklogState,
+  reloadSnapshot: () => void,
+  reloadList: () => void,
+): () => void {
+  return attention === 'backlog' && state.status === 'error' ? reloadSnapshot : reloadList;
 }
 
 /**

@@ -74,5 +74,5 @@ pip install --index-url http://autoflow:your-secret@localhost:8003/simple/ your-
 ## 测试
 
 ```bash
-cd apps/registry-pypi && python -m pytest -q
+cd apps/registry-pypi && pip install -r requirements-dev.txt && python -m pytest -q
 ```

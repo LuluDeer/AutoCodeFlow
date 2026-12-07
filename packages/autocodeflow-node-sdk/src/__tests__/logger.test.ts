@@ -308,6 +308,75 @@ describe('TaskLogger meta 脱敏（P3）', () => {
     expect(logger.getLogs()[0].meta!.error).toBe(axiosErr);
   });
 
+  /**
+   * P3-3：`toJSON()` 自身抛错时的回退。
+   *
+   * 反证（旧实现）：回退遍历把抛错的 `toJSON` 函数原样复制进脱敏副本，
+   * `safeStringify` 的 `JSON.stringify` 对副本**再次调用**它并再次抛错，
+   * 整条日志退化成 `String(副本)` = "[object Object]"——虽然没崩，但脱敏结果
+   * 和兄弟字段全部丢失。下面的 `not.toContain('[object Object]')` 与
+   * `"Authorization":"[REDACTED]"` 断言就是这条反证。
+   */
+  it('toJSON() 抛错：回退属性遍历仍输出脱敏 JSON，entry.meta 原引用不变', () => {
+    const logger = new TaskLogger();
+    const bad = {
+      Authorization: 'Bearer BAD_SECRET',
+      toJSON(): never {
+        throw new Error('toJSON exploded');
+      },
+    };
+    const shared = { password: 'SHARED_SECRET', ok: 2 };
+    const meta: {
+      bad: typeof bad;
+      a: typeof shared;
+      b: typeof shared;
+      self?: unknown;
+    } = { bad, a: shared, b: shared };
+    meta.self = meta;
+
+    expect(() => logger.info('tojson-throws', meta)).not.toThrow();
+
+    const line = printed();
+    expect(line).not.toContain('BAD_SECRET');
+    expect(line).not.toContain('SHARED_SECRET');
+    // 旧实现会退化到这里；回退必须仍然产出可读的脱敏 JSON。
+    expect(line).not.toContain('[object Object]');
+    expect(line).toContain('"Authorization":"[REDACTED]"');
+    expect(line.match(/\[REDACTED\]/g)).toHaveLength(3); // bad.Authorization + shared.password ×2
+    expect(line.match(/"ok":2/g)).toHaveLength(2); // 兄弟节点共享引用各展开一次
+    expect(line).toContain('[Circular]');
+
+    const entry = logger.getLogs()[0];
+    expect(entry.meta).toBe(meta);
+    // 原对象一个字节都不改：调用方后续读到的仍是明文/原引用。
+    expect(meta.bad.Authorization).toBe('Bearer BAD_SECRET');
+    expect(meta.a).toBe(shared);
+    expect(meta.b).toBe(shared);
+    expect(meta.self).toBe(meta);
+  });
+
+  it('toJSON 访问器本身抛错也不崩溃，按属性遍历脱敏', () => {
+    const logger = new TaskLogger();
+    const bad = Object.defineProperty(
+      { Authorization: 'Bearer GETTER_SECRET', ok: 1 },
+      'toJSON',
+      {
+        enumerable: true,
+        get(): never {
+          throw new Error('toJSON getter exploded');
+        },
+      },
+    );
+
+    expect(() => logger.info('tojson-getter-throws', { bad })).not.toThrow();
+
+    const line = printed();
+    expect(line).not.toContain('GETTER_SECRET');
+    expect(line).toContain('"Authorization":"[REDACTED]"');
+    expect(line).toContain('"ok":1');
+    expect(logger.getLogs()[0].meta!.bad).toBe(bad);
+  });
+
   it('Date.toJSON 返回字符串后被原样保留，不抛错', () => {
     const logger = new TaskLogger();
     const at = new Date('2026-01-02T03:04:05.000Z');
@@ -328,4 +397,72 @@ describe('TaskLogger meta 脱敏（P3）', () => {
     expect(line).not.toContain('DEEP_SECRET');
     expect(line).toContain('[MaxDepth]');
   });
+});
+
+// ---------------------------------------------------------------------------
+// P3-4：宽而深的 meta —— 不能栈溢出，也不能是指数/平方级
+// ---------------------------------------------------------------------------
+// 结构：10k 个平铺键 + 10k 个对象的数组 + 两条 8 层链（第 7 层敏感值应脱敏，
+// 第 8 层应截断）。深度上限 8 让递归深度有界，宽度走循环，整体 O(n)。
+// 2s 是**宽松上界**：真实耗时在本地是几十毫秒，这里只用于拦住指数/平方级
+// 退化，不追求精确性能门禁（避免 CI 抖动）。
+describe('TaskLogger 大规模 meta（P3-4）', () => {
+  let infoSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    infoSpy.mockRestore();
+  });
+
+  it(
+    '10k 键 + 10k 数组 + 8 层嵌套：不栈溢出、脱敏正确、耗时 < 2s',
+    () => {
+      const logger = new TaskLogger();
+      const wide: Record<string, unknown> = {};
+      for (let i = 0; i < 10_000; i++) wide[`k${i}`] = i;
+      wide.Authorization = 'Bearer WIDE_SECRET';
+
+      const list = Array.from({ length: 10_000 }, (_, i) => ({
+        index: i,
+        token: `tok-${i}`,
+      }));
+
+      // meta → depth7 是第 1 层，再包 6 层 ⇒ 敏感值落在第 7 层，应被脱敏。
+      let depth7: Record<string, unknown> = {
+        Authorization: 'Bearer DEPTH7_SECRET',
+        leaf: 1,
+      };
+      for (let i = 0; i < 6; i++) depth7 = { child: depth7 };
+
+      // 再包 7 层 ⇒ 第 8 层，应被 [MaxDepth] 截断（敏感值不外泄）。
+      let depth8: Record<string, unknown> = {
+        Authorization: 'Bearer DEPTH8_SECRET',
+        leaf: 1,
+      };
+      for (let i = 0; i < 7; i++) depth8 = { child: depth8 };
+
+      const meta = { wide, list, depth7, depth8 };
+      const startedAt = Date.now();
+      expect(() => logger.info('large-meta', meta)).not.toThrow();
+      const elapsed = Date.now() - startedAt;
+
+      expect(elapsed).toBeLessThan(2_000);
+      const line = String(infoSpy.mock.calls[0][0]);
+      expect(line).not.toContain('WIDE_SECRET');
+      expect(line).not.toContain('DEPTH7_SECRET');
+      expect(line).not.toContain('DEPTH8_SECRET');
+      expect(line).not.toContain('tok-9999');
+      // 10k 个数组 token + wide.Authorization + depth7.Authorization
+      expect(line.match(/\[REDACTED\]/g) ?? []).toHaveLength(10_002);
+      expect(line).toContain('[MaxDepth]');
+      expect(line).toContain('"k0":0');
+      expect(line).toContain('"k9999":9999');
+      expect(line).toContain('"index":9999');
+      expect(logger.getLogs()[0].meta).toBe(meta);
+    },
+    10_000,
+  );
 });

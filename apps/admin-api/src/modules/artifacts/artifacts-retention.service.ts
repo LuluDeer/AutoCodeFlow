@@ -36,6 +36,15 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  * DL-2：产物根下的目录名在进 IN() 前必须过 uuid 形状校验——task_executions.id
  * 是 uuid 列，混入任何非 UUID 目录名都会让 PG 抛 22P02，整 chunk（最多 1000
  * 行）在磁盘已删后每晚永久失败。
+ * P2-3（本轮）：形状校验**前移到删除阶段**。此前先对 root 下所有过期目录
+ * `rm -rf`、只在 DB 回收阶段过滤非 UUID——`LOG_ARTIFACT_DIR` 一旦指向共享/误配
+ * 目录，root 下别人的过期子目录会被直接删除（不可逆），事后只剩一条 warn。
+ * 现在只删除 UUID 形状目录（= 本模块的 execId），非 UUID **目录**跳过并汇总
+ * warn 留证，非 UUID 普通文件照旧不在清理面（不告警，避免 .DS_Store 刷屏）。
+ * 没有引入额外 marker 文件：删除判据已经是「目录名 == 本模块唯一会创建的
+ * execId 形状」，marker 会让存量部署在升级后首轮上传前完全停止清理，且
+ * marker 自身也会成为 root 下的非 UUID 条目——收益不抵复杂度（残余风险见
+ * 报告：共享目录里恰好存在 UUID 形状子目录时仍会被当作产物目录）。
  */
 
 @Injectable()
@@ -113,6 +122,8 @@ export class ArtifactsRetentionService {
     // NETOPT-8⑦: 本轮被清盘的 execId（目录名即执行 id）——清盘后同步置空
     // 这些执行的 DB artifacts 清单列
     const removedExecIds: string[] = [];
+    // P2-3（本轮）：root 下被跳过的非 UUID **目录**（汇总 warn，不逐条刷屏）。
+    const skippedNonUuidDirs: string[] = [];
     try {
       entries = fs.readdirSync(root);
     } catch (err) {
@@ -125,6 +136,18 @@ export class ArtifactsRetentionService {
     for (const entry of entries) {
       const dir = path.join(root, entry);
       try {
+        // P2-3（本轮）：**删除阶段**就只考虑 UUID 形状的目录名（= 本模块的
+        // execId）。旧实现是「先 rm -rf，再在 DB 回收阶段过滤非 UUID」：一旦
+        // LOG_ARTIFACT_DIR 指到共享/误配目录，root 下**所有**过期子目录（别的
+        // 服务的数据）都会在删除阶段被递归删掉，事后只剩一句「非 UUID 已清盘」
+        // 的 warn——数据已经没了。形状校验前移到删除面后，非 UUID 条目连
+        // rm 都不会碰到。
+        if (!ArtifactsRetentionService.UUID_SHAPE.test(entry)) {
+          // 根下的普通文件（.DS_Store / 运维笔记）从来不在清理面，不告警；
+          // 非 UUID **目录**才是「根目录可能指错」的信号，汇总留证。
+          if (fs.statSync(dir).isDirectory()) skippedNonUuidDirs.push(entry);
+          continue;
+        }
         // A-10: 过期判据用目录内**最新** mtime——此前取最旧 mtime，长执行
         // （运行数日，期间持续产出新产物）的目录因旧文件先行过期而被整目录
         // 连坐清除，近期产物一并丢失。最新 mtime 早于保留期 ⟺ 整目录在保留
@@ -143,41 +166,34 @@ export class ArtifactsRetentionService {
       }
     }
 
-    // DL-2: 目录名即 execId，只有与 task_executions.id（uuid 列）同形的才能
-    // 进 IN()。此前把 readdir 的原始目录名直接塞进 IN(chunk)：产物根下一旦出
-    // 现非 UUID 子目录（手工目录/临时目录/历史遗留），PG 解析绑定参数即抛
-    // 22P02，整个 chunk（最多 1000 行）在磁盘已删后每晚永久失败，只留一条 warn。
-    const dbExecIds = removedExecIds.filter((id) =>
-      ArtifactsRetentionService.UUID_SHAPE.test(id),
-    );
-    if (dbExecIds.length !== removedExecIds.length) {
-      const skipped = removedExecIds.filter(
-        (id) => !ArtifactsRetentionService.UUID_SHAPE.test(id),
-      );
-      // 磁盘已删是事实（rm -rf 不因形状校验回滚），故只跳过 DB 回收并留证。
+    if (skippedNonUuidDirs.length > 0) {
+      // 一条汇总 warn（带数量与前 5 个名字）：逐条 warn 会让误配目录下成百上千
+      // 个条目把日志刷爆，反而看不见「根目录指错了」这个结论。
+      const preview = skippedNonUuidDirs.slice(0, 5).join(", ");
+      const suffix = skippedNonUuidDirs.length > 5 ? " …" : "";
       this.logger.warn(
-        `FEAT-05: 产物根目录下 ${skipped.length} 个非 UUID 子目录已清盘但不参与 DB 清单回收（首个: ${skipped[0]}，目录名与 task_executions.id(uuid) 不同形）`,
-      );
-      // 差值显式入日志：删目录数 ≠ 参与 DB 清理数时，运维能立刻看出有多少目录
-      // 只是清了盘、DB 清单仍未收口。
-      this.logger.log(
-        `FEAT-05: 本轮删目录 ${removed} 个，参与 DB 清单回收 ${dbExecIds.length} 个（差值 ${removed - dbExecIds.length} 个仅清盘）`,
+        `FEAT-05: 产物根目录下 ${skippedNonUuidDirs.length} 个非 UUID 子目录已跳过（不删除；目录名与 task_executions.id(uuid) 不同形，疑似 LOG_ARTIFACT_DIR 指向共享/误配目录）：${preview}${suffix}`,
       );
     }
+
+    // DL-2：删除面已经只放行 UUID 形状的目录名，故 `removedExecIds` 全部与
+    // task_executions.id（uuid 列）同形——此前「先删再过滤」的 DB 侧形状校验
+    // 不再是必需的兜底，保留在删除面即可（非 UUID 条目根本没进 removedExecIds，
+    // 不会出现 PG 22P02 让整 chunk 永久失败）。
 
     // NETOPT-8⑦: 磁盘清盘后同步清 DB 清单——修复 30（磁盘 TTL）-90（DB 行）
     // 天窗口内「详情仍列产物但下载 404」的两侧不一致。DB 侧整体 best-effort：
     // 失败只 warn，不回滚已完成的磁盘回收（磁盘已回收是事实），但同一 chunk
     // 的两个写必须同进同退（DL-1，见 sweepChunkDb），失败样本留给下一轮。
-    if (dbExecIds.length === 0) return removed;
+    if (removedExecIds.length === 0) return removed;
     if (!this.execRepo && !this.artifactIndexRepo) return removed;
 
     for (
       let i = 0;
-      i < dbExecIds.length;
+      i < removedExecIds.length;
       i += ArtifactsRetentionService.ARTIFACTS_DB_SWEEP_CHUNK
     ) {
-      const chunk = dbExecIds.slice(
+      const chunk = removedExecIds.slice(
         i,
         i + ArtifactsRetentionService.ARTIFACTS_DB_SWEEP_CHUNK,
       );

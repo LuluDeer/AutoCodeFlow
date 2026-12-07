@@ -15,6 +15,8 @@
  * 任一侧失败 → 整 chunk 回滚（降级装配下即整 chunk 跳过），DB 未清可由下轮重试。
  * DL-2（IN 列表 uuid 形状）：产物根下的非 UUID 子目录不进 IN()，否则 PG 22P02
  * 会让整 chunk 永久失败。
+ * P2-3（本轮）：形状校验前移到删除阶段——非 UUID 目录不再被 `rm -rf`，只汇总
+ * warn 留证；DB 回收自然只针对 UUID（见文件末尾 describe）。
  */
 // 注意：不能用整体工厂替换 fs 模块——spec 间接加载 typeorm（实体装饰器），
 // 其内部 path-scurry 依赖真实 fs。保留真实实现、仅覆盖本服务消费的面。
@@ -408,9 +410,11 @@ describe("ArtifactsRetentionService (NETOPT-8⑦)", () => {
     });
   });
 
-  // DL-2: 目录名即 execId，直接进 In() 与 uuid 列比较；出现任何非 UUID 子目录
-  // ⇒ PG 22P02 ⇒ 整 chunk（最多 1000 行）每晚永久失败（磁盘已删）。
-  describe("DL-2 IN 列表 uuid 形状校验", () => {
+  // P2-3（本轮）：形状校验前移到**删除阶段**。旧实现先对 root 下所有过期目录
+  // `rm -rf`、只在 DB 回收阶段过滤非 UUID —— root 一旦指向共享/误配目录，别人的
+  // 过期子目录已经被递归删除（不可逆），事后只剩一条 warn。现在非 UUID 目录
+  // 连 rm 都不会碰到（DL-2 的「进 IN() 前过滤」随之由删除面统一兜住）。
+  describe("P2-3 删除阶段只处理 UUID 形状目录（非 UUID 不删除）", () => {
     const seedNonUuidDir = () => {
       (mockFs.readdirSync as jest.Mock).mockImplementation((p: string) => {
         if (p === ROOT) return ["not-a-uuid", OLD_ID];
@@ -422,7 +426,7 @@ describe("ArtifactsRetentionService (NETOPT-8⑦)", () => {
       }));
     };
 
-    it("非 UUID 子目录不进 IN()：update 收到的 id 全部合法，合法行仍被置空", async () => {
+    it("非 UUID 目录保留（不 rm）：只删 UUID 目录，DB 只清 UUID", async () => {
       seedNonUuidDir();
       const { warn } = spyLogs();
       const execRepo = makeExecRepo();
@@ -431,29 +435,61 @@ describe("ArtifactsRetentionService (NETOPT-8⑦)", () => {
 
       const removed = await service.cleanupExpiredArtifacts(NOW);
 
-      // 磁盘层两个目录都已过期 → 都删（磁盘回收不受 DB 形状约束）
-      expect(removed).toBe(2);
-      expect(mockFs.promises.rm).toHaveBeenCalledTimes(2);
+      // 磁盘层：只删 UUID 目录（旧实现这里 removed=2、rm 两次）
+      expect(removed).toBe(1);
+      expect(mockFs.promises.rm).toHaveBeenCalledTimes(1);
+      expect(mockFs.promises.rm).toHaveBeenCalledWith(path.join(ROOT, OLD_ID), {
+        recursive: true,
+        force: true,
+      });
+      const rmTargets = (mockFs.promises.rm as jest.Mock).mock.calls.map((c) =>
+        String(c[0]),
+      );
+      expect(rmTargets).not.toContain(path.join(ROOT, "not-a-uuid"));
+
+      // DB 层：只清 UUID（update / delete 的 IN 列表都只有 OLD_ID）
       const ids = (
         execRepo.update.mock.calls[0] as [{ id: { value: string[] } }]
       )[0].id.value;
       expect(ids).toEqual([OLD_ID]);
       expect(ids.every((id) => UUID_SHAPE.test(id))).toBe(true);
-      // 非 UUID 只 warn 跳过（带名字）
+      expect(indexRepo.delete.mock.calls[0][0]).toMatchObject({
+        executionId: { value: [OLD_ID] },
+      });
+
+      // 跳过必须留证：汇总 warn 带数量与名字
       const msgs = warn.mock.calls.map((c) => String(c[0]));
-      expect(msgs.some((m) => m.includes("not-a-uuid"))).toBe(true);
+      expect(
+        msgs.some(
+          (m) => m.includes("1 个非 UUID 子目录") && m.includes("not-a-uuid"),
+        ),
+      ).toBe(true);
     });
 
-    it("「本轮删目录数 vs 参与 DB 清理数」的差值出现在日志里", async () => {
-      seedNonUuidDir();
-      const { log } = spyLogs();
-      const execRepo = makeExecRepo();
-      const service = build({ execRepo });
+    it("非 UUID 目录汇总为一条 warn；非 UUID 普通文件不在清理面也不告警", async () => {
+      (mockFs.readdirSync as jest.Mock).mockImplementation((p: string) => {
+        if (p === ROOT) return ["shared-a", "shared-b", "notes.txt", OLD_ID];
+        return [];
+      });
+      (mockFs.statSync as jest.Mock).mockImplementation((p: string) => ({
+        isDirectory: () => !String(p).endsWith("notes.txt"),
+        mtimeMs: 1_000,
+      }));
+      const { warn } = spyLogs();
+      const service = build({ execRepo: makeExecRepo() });
 
-      await service.cleanupExpiredArtifacts(NOW);
+      expect(await service.cleanupExpiredArtifacts(NOW)).toBe(1);
 
-      const msgs = log.mock.calls.map((c) => String(c[0]));
-      expect(msgs.some((m) => m.includes("差值 1"))).toBe(true);
+      const nonUuidWarns = warn.mock.calls
+        .map((c) => String(c[0]))
+        .filter((m) => m.includes("非 UUID 子目录"));
+      // 汇总成一条（不逐条刷屏）
+      expect(nonUuidWarns).toHaveLength(1);
+      expect(nonUuidWarns[0]).toContain("2 个");
+      expect(nonUuidWarns[0]).toContain("shared-a");
+      expect(nonUuidWarns[0]).toContain("shared-b");
+      // 根下的普通文件从来不在清理面：既不该删，也不该出现在「目录跳过」告警里
+      expect(nonUuidWarns[0]).not.toContain("notes.txt");
     });
   });
 });

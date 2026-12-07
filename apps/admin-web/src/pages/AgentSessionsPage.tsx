@@ -70,6 +70,8 @@ import {
   useAttentionBacklog,
   fetchBacklogRows,
   projectBacklogPage,
+  backlogRetryHandler,
+  isFirstPaintPending,
   type BacklogSnapshot,
 } from './agent-sessions/backlog';
 // R4：积压视图行对象缓存（ids 未变 ⇒ 整拍零请求）；R5：轮询行浅比较（无变化不 setItems）；
@@ -1086,7 +1088,9 @@ export default function AgentSessionsPage() {
         <StateError
           error={loadError}
           title={t('agents.loadFailed')}
-          onRetry={() => void load()}
+          // 积压端点的失败是**缓存**在 hook 里的（load 直接重抛）：只重跑 load 一个请求
+          // 都不会发。这类失败必须交回 hook 重读；其余失败（含补齐行失败）走 load 重试。
+          onRetry={backlogRetryHandler(attentionKind, backlog, backlog.reload, () => void load())}
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -1099,7 +1103,7 @@ export default function AgentSessionsPage() {
           卡片分支在 items=[] 时直接渲染 Empty「暂无 Agent 会话」，把「加载中」
           误报成「没有数据」；桌面表格只有内建 spinner，与全站列表页骨架形态
           不一致。数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
-      {loading && loadError === null && items.length === 0 ? (
+      {isFirstPaintPending(loading, attentionKind, backlog) && loadError === null && items.length === 0 ? (
         <PageSkeleton variant="table" rows={6} />
       ) : isMobile ? (
         // UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——

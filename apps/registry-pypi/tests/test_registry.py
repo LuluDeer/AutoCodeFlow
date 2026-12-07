@@ -1965,6 +1965,37 @@ class TestSidecarWriteFailureP2P4:
         sidecar = pkg / "sc-stale-1.0.whl.sha256"
         assert sidecar.read_text().strip() == hashlib.sha256(payload).hexdigest()
 
+    def test_sidecar_replace_failure_rolls_back_published_artifact(
+            self, client, tmp_packages_dir, audit_caplog, monkeypatch):
+        """R253：上面那条矫正路径自己的失败此前**不回滚**——os.replace 在
+        ``except FileExistsError`` 分支里抛出时异常直接逃到外层：制品已发布却
+        返回 500，而残留的旧 sidecar 会被索引永久当成新制品的哈希（`_HEX64`
+        合法就永不重算）⇒ pip 对该制品永远 hash mismatch。P2-4 的
+        「500 ⇒ 未发布」必须同样覆盖 rename 失败。"""
+        import errno
+        import main as m
+        payload = b"fresh bytes"
+        pkg = tmp_packages_dir / "sc-rep-fail"
+        pkg.mkdir()
+        (pkg / "sc-rep-fail-1.0.whl.sha256").write_text("0" * 64)  # 过期孤儿
+
+        def exploding_replace(src, dst, *args, **kwargs):
+            raise OSError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(m.os, "replace", exploding_replace)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.post("/", auth=AUTH, data={"name": "sc-rep-fail", "version": "1.0"},
+                        files={"content": ("sc-rep-fail-1.0.whl", payload,
+                                           "application/octet-stream")})
+        assert resp.status_code == 500
+        assert not (pkg / "sc-rep-fail-1.0.whl").exists(), \
+            "os.replace 失败后刚发布的制品必须被回滚（500 ⇒ 未发布）"
+        # 索引不得再宣告该制品（也就不会带着过期哈希被 pip 取走）
+        assert "sc-rep-fail-1.0.whl" not in client.get(
+            "/simple/sc-rep-fail/", auth=AUTH).text
+        records = _audit_records(audit_caplog)
+        assert records and records[0]["reason"] == "storage_error"
+
 
 class TestStaleUploadSweepP3P1:
     """P3-1：*.upload 残留清扫（启动 + 上传路由共享判据）。"""
@@ -2298,3 +2329,129 @@ class TestAuthAuditRegAuth1:
         """回归护栏：成功认证不产生认证失败审计（否则噪声淹没归因）。"""
         assert client.get("/simple/", auth=AUTH).status_code == 200
         assert self._auth_records(audit_caplog) == []
+
+
+# ---------------------------------------------------------------------------
+# R253（registry-pypi 安全与一致性审计）：包目录名闸只校验「结构」，没校验
+# 「可表示」——两类客户端可控的名字穿过 is_safe_package_name，让 OS 层错误直接
+# 逃逸成 500。
+#
+# is_safe_package_name 是上传 / 索引 / 下载 / 删除四条路径共用的**唯一**包目录名
+# 判据（pkg_dir 亦以它做纵深防御），但它此前只拦绝对路径 / 盘符 / 分隔符：
+#
+#   ① **NUL 等控制字符**：``os.stat`` / ``os.mkdir`` 抛 ValueError
+#      （"embedded null character in path"），而下载面只 ``except OSError``、
+#      上传面的 ``pkg_dir()`` 在 try 之外 —— 下载 500、上传 500 且**零审计行**
+#      （审计面最坏的形态：以为记了，其实没记）。
+#   ② **超过文件系统 NAME_MAX（255 字节）的名字**：``os.stat`` 抛
+#      OSError(ENAMETOOLONG)；Python ≤3.13 的 ``Path.exists()`` 只吞
+#      ENOENT/ENOTDIR/EBADF/ELOOP，不吞 ENAMETOOLONG —— ``GET /simple/<name>/``
+#      与 ``DELETE /admin/packages/<name>`` 都变成 500，删除面还因此跳过审计
+#      （exists 预检在两条 _audit_event 之前）。
+#
+# 上传面的 name 闸（128 字节）保证本服务**不可能**创建 >128 字节的包目录，所以
+# 这些名字在语义上就是「不存在」：正确形态是 404（读取/删除）/ 400（上传），
+# 与闸的其他分支完全一致（不泄露闸的存在）。
+# ---------------------------------------------------------------------------
+class TestPackageNameRepresentability:
+    LONG_NAME = "a" * 300  # > NAME_MAX(255) ⇒ 必然不可能是真实目录
+
+    def test_overlong_name_simple_index_is_404_not_500(self, client):
+        """ENAMETOOLONG 从 d.exists() 逃逸 → 500（此前）。"""
+        import main as m
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{self.LONG_NAME}/", auth=AUTH)
+        assert resp.status_code == 404, (resp.status_code, resp.text[:200])
+        assert "Internal Server Error" not in resp.text
+
+    def test_overlong_name_delete_is_404_and_audited(self, client, audit_caplog):
+        """删除面：500 之外还**一条审计都没有**（P2-1「失败也记」的缺口）。"""
+        import main as m
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.delete(f"/admin/packages/{self.LONG_NAME}", auth=AUTH)
+        assert resp.status_code == 404, (resp.status_code, resp.text[:200])
+        records = _audit_records(audit_caplog)
+        assert len(records) == 1, records
+        assert records[0]["action"] == "registry.pypi.delete"
+        assert records[0]["result"] == "failure"
+        assert records[0]["reason"] == "invalid_package_name"
+
+    def test_nul_in_package_name_download_is_404_and_audited(self, client, audit_caplog):
+        """下载面 f.stat() 抛 ValueError（不是 OSError）→ 500（此前）。"""
+        import main as m
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get("/packages/%00/probe-1.0.whl", auth=AUTH)
+        assert resp.status_code == 404, (resp.status_code, resp.text[:200])
+        records = [rec for rec in _audit_records(audit_caplog)
+                   if rec["action"] == "registry.pypi.download"]
+        assert len(records) == 1, records
+        assert records[0]["result"] == "failure"
+        assert records[0]["reason"] == "invalid_package_name"
+
+    def test_nul_in_package_name_upload_is_400_and_audited(
+            self, client, audit_caplog, tmp_packages_dir):
+        """上传面 pkg_dir().mkdir() 在 try 之外 → 500 且无审计（此前）。"""
+        import main as m
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.post("/", auth=AUTH,
+                        data={"name": "nul\x00pkg", "version": "1.0"},
+                        files={"content": ("probe-1.0.whl", b"x",
+                                           "application/octet-stream")})
+        assert resp.status_code == 400, (resp.status_code, resp.text[:200])
+        assert "Internal Server Error" not in resp.text
+        assert str(tmp_packages_dir) not in resp.text
+        records = _audit_records(audit_caplog)
+        assert len(records) == 1, records
+        assert records[0]["action"] == "registry.pypi.upload"
+        assert records[0]["reason"] == "invalid_package_name"
+        assert list(tmp_packages_dir.glob("*")) == []
+
+    def test_gate_bounds_bytes_and_control_chars(self):
+        """闸的边界：按**字节**算 NAME_MAX，控制字符（含 NUL）一律拒。"""
+        import main as m
+        assert m.is_safe_package_name("a" * 255)
+        assert not m.is_safe_package_name("a" * 256)
+        assert m.is_safe_package_name("é" * 127)       # 254 字节
+        assert not m.is_safe_package_name("é" * 128)   # 256 字节（按字节而非字符）
+        assert not m.is_safe_package_name("a\x00b")
+        assert not m.is_safe_package_name("a\nb")
+        assert not m.is_safe_package_name("a\x7fb")
+        # 回归护栏：合法名（含 & 与 PEP 503 归一化产物）照常放行
+        assert m.is_safe_package_name("normal-pkg")
+        assert m.is_safe_package_name("a&b")
+
+
+# ---------------------------------------------------------------------------
+# R253：退避计数器是「读 → 加一 → 写」，而 verify_auth 是**同步依赖**——FastAPI
+# 把它放在 anyio 线程池里执行（默认 40 线程），同一 IP 的并发失败会在这个序列上
+# 互相覆盖：N 个并发失败只留下 1 次计数，阈值永远到不了，退避闸形同虚设。
+# GIL 只保证单次 dict 操作原子，不保证这个序列（_auth_record_failure 里还有一次
+# O(n) 的 TTL 清扫，窗口随 dict 规模放大）。
+# ---------------------------------------------------------------------------
+class TestAuthCounterConcurrencyR253:
+    def test_concurrent_failures_from_same_peer_are_all_counted(self, monkeypatch):
+        """并发失败不得被 read-modify-write 覆盖（否则退避阈值可被并发绕过）。
+
+        用「get 里睡 200ms」的 dict 把窗口拉宽到可稳定复现的量级：修复前两个
+        并发失败都读到 count=None，最终只留 1；修复后第二个必须看到 1。
+        """
+        import threading
+        import time
+
+        import main as m
+
+        class SlowGetDict(dict):
+            def get(self, key, default=None):
+                value = super().get(key, default)
+                time.sleep(0.2)
+                return value
+
+        state = SlowGetDict()
+        monkeypatch.setattr(m, "_auth_failures", state)
+        worker = threading.Thread(
+            target=m._auth_record_failure, args=("10.0.0.9", 1000.0))
+        worker.start()
+        time.sleep(0.05)  # 让 worker 先进入 get 的窗口，主线程再发第二个并发请求
+        m._auth_record_failure("10.0.0.9", 1000.0)
+        worker.join(timeout=5)
+        assert state["10.0.0.9"]["count"] == 2

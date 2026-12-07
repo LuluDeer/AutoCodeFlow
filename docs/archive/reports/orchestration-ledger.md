@@ -2172,6 +2172,19 @@
 - 验收级别：artifacts 单测+真实临时目录；node-sdk/notify/ai 单测/内存替身；架构静态复核+历史 PG 证据。
 - 本轮未收口（进 Round 253）：架构 P1 产品决策（共享 UID / CASCADE 优先）；artifacts 跨实例并发；notify auth 镜像文档；node-sdk 真实网络 abort；本地develop 未 push。
 
+### Round 253 — 2026-12-08（artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口）
+
+- 输入：4 个并行写 agent（artifacts / registry-pypi / admin-web 积压深链 / node-sdk）+ 1 个独立复核。
+  - `fix-artifacts-cluster`：`SystemConfigService.withAdvisoryLock('artifacts.upload.<execId>')` 包住「计数预检 + tmp 写 + rename」；非测试环境缺 provider 直接 500（不静默降级）。真 PG 双 DataSource 实测 19+2 并发 → 恰好 20、1 成功 1 拒、`pg_locks` 无残留。`openArtifact` 单次 `open(fd)` 快照（fstat/hash/流同源，EACCES/EPERM/ELOOP 保持 404）；retention 删除阶段只放行 UUID 目录，非 UUID 保留 + 汇总 warn。
+  - `audit-registry-pypi`：包名闸补控制字符 + NAME_MAX(255 字节) 校验（四条路径共用）；登录失败计数加 `threading.Lock`（FastAPI 同步依赖线程池可并发覆盖，退避阈值可绕过）；sidecar `os.replace` 失败补 `_rollback_published_artifact`；`requirements-dev.txt` 补 `httpx`（README 测试命令干净环境必红）。212 passed（+7）。
+  - `fix-agent-sessions`：上一轮两条已知在 HEAD 已修（零改动 + 回退反证 7/8 红）。新修 3 个用户可见缺陷：积压深链未返回时谎报空态（`isFirstPaintPending`）、积压错误态重试死键（`reload()` nonce + `backlogRetryHandler`）、`clearFilters` 不摘 `attention`；1 新 spec/3 用例。
+  - `fix-node-sdk-p3`：自定义 `abort(reason)`（Error 原引用 / 非 Error 包 AbortError + cause）、在途 abort 终止重试并释放 half-open 探针槽、logger `toJSON` 抛错不再退化 `[object Object]`、10k meta 性能/深度测试；`exports` 评估后不加（会断 ESM default import 与 `dist/*` 深导入，留待 3.0）。8 suites / 179 passed（+12）。
+  - `verify-round-253`：无阻断；2 P2（SDK exports、上传锁 fail-open）已修，另收口 `openArtifact` EACCES 语义、notify 类 docstring、registry README。
+- 集成：`check:atlas-counts --update`（admin-api 657→661 spec / 9688→9689 it；admin-web 500→501；node-sdk 7→8；registry 164→171）；`pg-session-timezone-wiring-exemptions.json` 加新真 PG spec；`scripts/check.mjs` 的 admin-api 测试改 `npm test --`（Node 26 + Nest ESM，原 `npx jest` 13/14 假红）→ make check 15/15；notify 鉴权文档三处统一。
+- **验证终态**：守卫链 146/146（146 解析/146 执行/diff 空）；admin-api 684 suites / 10,908 passed / 13 skipped；admin-web 516 files / 4,093 passed / 1 skipped；node-sdk 8/179；registry 212；lib-notify 39；make check 15/15。
+- 验收级别：artifacts 真 PG 进程内集成 + 真临时目录/fd；registry ASGI TestClient + 真临时目录；web jsdom；node-sdk 真 loopback + 真 axios；无真实浏览器/真机/双容器。
+- 本轮未收口（进 Round 254）：artifacts 锁占池连接跨越 100MB 写入、tmp 残留计数、symlink 跟随；registry 下载/删除并发窗口与 HEAD/CD；web backlog idle/骨架边界；node-sdk exports 与 BigInt/Proxy 边缘；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -3,9 +3,10 @@
 Allows task code to send notifications through the AutoCodeFlow admin API.
 
 Auth note: ``/api/notification/send`` is ADMIN-only. ``auth_token`` must be a
-user JWT with the admin role (or a manage-scope API Key where the server
-accepts one); the executor-injected ``AUTOFLOW_CALLBACK_TOKEN`` is only valid
-for ``/api/executions/callback`` and will be rejected here. Passing
+user JWT with the admin role: a manage-scope API Key does **not** pass
+``@Roles(ADMIN)`` today because ``RolesGuard`` reads ``user.role`` only. The
+executor-injected ``AUTOFLOW_CALLBACK_TOKEN`` is only valid for
+``/api/executions/callback`` and will be rejected here. Passing
 ``auth_token=None`` remains constructible for legacy callers/tests, but the
 send call will return False on 401.
 
@@ -126,7 +127,7 @@ class NotifyClient:
 
         client = NotifyClient(
             admin_api_url="http://localhost:3105",
-            auth_token="<admin JWT or manage-scope API Key>",
+            auth_token="<admin user JWT; manage-scope API Keys do not pass @Roles(ADMIN)>",
         )
         await client.notify(
             task_name="daily-report",
@@ -135,11 +136,13 @@ class NotifyClient:
             channels=[NotifyChannel.WECOM],
         )
 
-    ``auth_token`` is normally required: the send endpoint is ``@Roles(ADMIN)``.
-    The executor-injected ``AUTOFLOW_CALLBACK_TOKEN`` is scoped to
-    ``/api/executions/callback`` only and cannot be used here (401). ``None``
-    is still accepted so legacy executors/tests can construct a client, but
-    calls without a valid token will be rejected by the server.
+    ``auth_token`` is normally required: the send endpoint is ``@Roles(ADMIN)``
+    and the only effective credential today is an admin **user JWT** (a
+    manage-scope API Key does not pass ``RolesGuard``). The executor-injected
+    ``AUTOFLOW_CALLBACK_TOKEN`` is scoped to ``/api/executions/callback`` only
+    and cannot be used here (401). ``None`` is still accepted so legacy
+    executors/tests can construct a client, but calls without a valid token
+    will be rejected by the server.
 
     ``timeout`` (default 45s) is a single-stage HTTP timeout. Server-side
     fan-out can take ~33s worst case (3 attempts x 10s + 1s/2s backoff), so the

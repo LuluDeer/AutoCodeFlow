@@ -41,7 +41,11 @@ const C = {
 
 // 包 -> 类型检查命令（带 --noEmit 的只读命令，不污染构建产物）
 const PKGS = [
-  { dir: 'apps/admin-api', tc: [['npx', 'tsc', '--noEmit', '-p', 'tsconfig.json'], ['npx', 'tsc', '-p', 'tsconfig.spec.json', '--noEmit']], test: ['npx', 'jest'] },
+  // R253：admin-api 的 jest 必须带 `--experimental-vm-modules`（Node 26 + Nest ESM）；
+  // 该开关只写在 package.json 的 `test` script 里。直接 `npx jest` 会让 14 个套件里
+  // 13 个在 "Must use import to load ES Module: @nestjs/common" 处失败——包括本轮
+  // 根本没改过的文件。走 `npm test -- <files>` 复用同一份 node-options。
+  { dir: 'apps/admin-api', tc: [['npx', 'tsc', '--noEmit', '-p', 'tsconfig.json'], ['npx', 'tsc', '-p', 'tsconfig.spec.json', '--noEmit']], test: ['npm', 'test', '--'] },
   { dir: 'apps/admin-web', tc: [['npx', 'tsc', '-b', '--pretty', 'false']], test: ['npx', 'vitest', 'run'] },
   { dir: 'apps/executor-node', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'jest'] },
   { dir: 'apps/executor-desktop', tc: [['npx', 'tsc', '-p', 'tsconfig.json', '--noEmit']], test: null,

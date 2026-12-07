@@ -52,7 +52,15 @@ function redactMeta(
   try {
     // Date / AxiosError 等自带 toJSON：先按 JSON 语义展开（AxiosError 的
     // toJSON 会带出 message/config，config.headers 再走下面的脱敏）。
-    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    //
+    // 访问 `toJSON` 本身也可能抛错（对象用 `get toJSON() { throw … }` 定义
+    // 访问器）：同样按「无法展开」处理，退回属性遍历，绝不让日志调用崩溃。
+    let toJSON: unknown;
+    try {
+      toJSON = (value as { toJSON?: unknown }).toJSON;
+    } catch {
+      toJSON = undefined;
+    }
     if (typeof toJSON === 'function') {
       try {
         return redactMeta(
@@ -62,13 +70,27 @@ function redactMeta(
         );
       } catch {
         // toJSON 自身抛错时退回按属性遍历，绝不让一条日志变成崩溃。
+        //
+        // 注意：不能把抛错的 `toJSON` 函数原样复制进副本——safeStringify 的
+        // JSON.stringify 会对副本**再次调用**它并再次抛错，整条日志退化成
+        // `String(副本)` = "[object Object]"，脱敏结果与所有兄弟字段全部丢失。
+        // 下面的遍历会跳过函数型 `toJSON`（函数本来也不会被 JSON 序列化）。
       }
     }
     if (Array.isArray(value)) {
       return value.map((item) => redactMeta(item, depth + 1, seen));
     }
     const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
+      let child: unknown;
+      try {
+        child = (value as Record<string, unknown>)[key];
+      } catch {
+        // 抛错的 getter：跳过该键。一条日志不能因为某个属性读不出来就崩溃。
+        continue;
+      }
+      // 见上：抛错的 toJSON 若进入副本，会让后续 JSON.stringify 再次抛错。
+      if (key === 'toJSON' && typeof child === 'function') continue;
       out[key] = SENSITIVE_META_KEY.test(key)
         ? REDACTED
         : redactMeta(child, depth + 1, seen);

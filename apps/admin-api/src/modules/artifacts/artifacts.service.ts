@@ -35,7 +35,6 @@ import { paginate } from "../../common/dto/pagination.dto";
 import { SystemConfigService } from "../config/config.service";
 import { ExecutorService } from "../executor/executor.service";
 import { verifyExecutorToken } from "../../common/utils/verify-executor-token.util";
-import { createResponseReadStream } from "../../common/utils/response-stream.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -48,7 +47,12 @@ import {
   SAFE_ARTIFACT_NAME_RE,
 } from "./artifacts.constants";
 // P2-1: 同一 execId 的计数预检→写入串行化（实现外提，控制本文件体量）。
-import { ArtifactUploadLock } from "./artifact-upload-lock";
+import {
+  ArtifactUploadLock,
+  artifactUploadLockKey,
+} from "./artifact-upload-lock";
+// P2-2: 单次 open(fd) 读取快照（size / sha256 / 流同源），根治按路径多次访问的 TOCTOU。
+import { openArtifactSnapshot } from "./artifact-open-snapshot";
 // NETOPT-3⑤ 同款先例：ILIKE 的 `_`/`%` 一律转义按字面量匹配（与 audit/users/project 共用工具）。
 import { escapeLikePattern } from "../audit/audit.service";
 // GCO §5：产物读面复用既有任务属主 + 项目角色底座，不新造归属列/权限体系。
@@ -110,10 +114,14 @@ export class ArtifactsService {
   private readonly logger = new Logger(ArtifactsService.name);
 
   /**
-   * P2-1：同一 execId 的「计数预检 → tmp 写入 → rename」串行化。
-   * 仅在进程内有效；跨实例仍靠 tmp+rename 的文件系统原子性防撕裂。
+   * P2-1：同一 execId 的「计数预检 → tmp 写入 → rename」串行化（**进程内**）。
+   * P2-2：进程内锁只解决同进程并发；跨副本的互斥由
+   * `withUploadQuotaLock`（PG 会话级 advisory lock）负责，两层叠加。
    */
   private readonly uploadLock = new ArtifactUploadLock();
+
+  /** P2-2：生产环境缺跨实例锁 provider 时只 error 一次（避免刷屏），随后每次 fail-closed。 */
+  private missingQuotaLockWarned = false;
 
   constructor(
     @InjectRepository(TaskExecution)
@@ -174,8 +182,13 @@ export class ArtifactsService {
 
   /**
    * 落盘一个产物文件（buffer 已在内存，multer memoryStorage 已限 100MB）。
+   *
    * P2-1：同一 execId 串行化「预检 → 写入」，并发多个不同 name 不会各自读到
    * 「未满」后一起落盘；重传同名也走同一把锁，但计数时排除自身（manifest key 不变）。
+   *
+   * P2-2：进程内锁对**多副本**无效——副本 A/B 各自持锁、各自 readdir 到 19，
+   * 然后一起 rename，最终 21 个文件。故「计数预检 + 写文件」还必须在跨实例
+   * 互斥（PG advisory lock）里执行，见 `withUploadQuotaLock`。
    */
   async saveArtifact(
     execId: string,
@@ -184,8 +197,61 @@ export class ArtifactsService {
     declaredSha256?: string,
   ): Promise<ExecutionArtifact> {
     return this.uploadLock.runExclusive(execId, () =>
-      this.writeArtifact(execId, name, buf, declaredSha256),
+      this.withUploadQuotaLock(execId, () =>
+        this.writeArtifact(execId, name, buf, declaredSha256),
+      ),
     );
+  }
+
+  /**
+   * P2-2：跨实例互斥「计数预检 + 写文件」。
+   *
+   * 复用 SystemConfigService 的 `withAdvisoryLock`（PG 会话级
+   * `pg_advisory_lock`，key 经 FNV 哈希；拿锁失败 fail-closed，绝不退化成
+   * 无锁 RMW）。key = `artifacts.upload.<execId>`：只按 execId 分域，不同执行
+   * 的上传互不排队；同一执行无论落在哪个副本都争同一把锁。
+   *
+   * 为什么整段写入都在锁内：配额判据是「目录内文件数」，只有「读目录 → 落盘」
+   * 整体互斥才能让后到者的 readdir 看见先到者已 rename 的文件。锁内工作 =
+   * 一次 readdir + 一次 tmp 写 + rename（100MB 上限），不使用 `read` 读面。
+   *
+   * 连接成本：`withAdvisoryLock` 每次独占 1 条池连接直到回调结束（见该方法
+   * 注释），故本路径会按「并发上传数」占用连接；执行器侧单次回调的上传并发
+   * 上限为 4（ARTIFACT_UPLOAD_CONCURRENCY），不同 execId 之间不互相阻塞。
+   *
+   * 降级边界：只有 **app.nodeEnv === "test"**（或测试替身未提供该配置）的构造
+   * 替身（只有 `findOne`、没有 `withAdvisoryLock`）允许退化为仅进程内锁——否则
+   * 会把「跨实例配额锁没接上」静默降级成单机锁，多副本下重新出现 21 个产物。
+   * 生产/开发环境缺该方法一律 fail-closed（500），并在首次命中时 error 一次，
+   * 避免 DI 换实现后保护静默消失。生产 Nest 注入的真实 provider 恒有该方法
+   * （ArtifactsModule 引入 SystemConfigModule）。
+   */
+  private async withUploadQuotaLock<T>(
+    execId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const locker = this.systemConfigService as
+      | { withAdvisoryLock?: SystemConfigService["withAdvisoryLock"] }
+      | null
+      | undefined;
+    if (typeof locker?.withAdvisoryLock !== "function") {
+      const nodeEnv = this.configService.get<string>("app.nodeEnv");
+      // 单测替身常只实现 get(...) => undefined；此时按测试态处理（显式注入的
+      // ConfigService 缺失值不可能是生产装配——生产 configuration.ts 必有默认值）。
+      if (nodeEnv !== undefined && nodeEnv !== "test") {
+        if (!this.missingQuotaLockWarned) {
+          this.missingQuotaLockWarned = true;
+          this.logger.error(
+            "ArtifactsService: SystemConfigService.withAdvisoryLock unavailable — refusing artifact writes (cross-instance quota lock is required outside tests)",
+          );
+        }
+        throw new Error(
+          "产物服务缺少跨实例配额锁（SystemConfigService.withAdvisoryLock 未装配），已拒绝在无锁状态下落盘产物",
+        );
+      }
+      return run();
+    }
+    return locker.withAdvisoryLock(artifactUploadLockKey(execId), () => run());
   }
 
   /** 若提供 declaredSha256 且与实际不符 → BadRequest；原子写 tmp → rename。 */
@@ -245,20 +311,14 @@ export class ArtifactsService {
     }
   }
 
-  /** 流式计算文件 sha256（不整文件入内存）。 */
-  private hashFile(full: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const hash = crypto.createHash("sha256");
-      const input = fs.createReadStream(full);
-      input.on("error", reject);
-      input.on("data", (chunk) => hash.update(chunk));
-      input.on("end", () => resolve(hash.digest("hex")));
-    });
-  }
-
   /** 打开产物用于流式下载。缺文件 → NotFound。
    *  E-P2-P6：同时计算实际字节 sha256 返回，由下载路由写入 X-SHA256 响应头，
-   *  供安装/消费侧解压前做完整性核对。 */
+   *  供安装/消费侧解压前做完整性核对。
+   *
+   *  P2-2：整段改为**单次 open(fd)** 快照（见 artifact-open-snapshot.ts）——
+   *  旧实现按路径 existsSync → statSync → hashFile → createReadStream 访问四次，
+   *  期间被 rename 覆盖时 size/hash/流可能来自不同版本。现在三者同源于一个 fd，
+   *  Content-Length 与 X-SHA256 描述的必然就是客户端收到的那份字节。 */
   async openArtifact(
     execId: string,
     name: string,
@@ -269,16 +329,13 @@ export class ArtifactsService {
     sha256: string;
   }> {
     const full = this.resolveArtifactPath(execId, name);
-    if (!fs.existsSync(full)) {
-      throw new AppError(ErrorCode.ARTIFACT_NOT_FOUND);
-    }
-    const fileSize = fs.statSync(full).size;
     const ext = path.extname(name).toLowerCase();
-    const sha256 = await this.hashFile(full);
-    // P1-2（ARCH-008）：existsSync/statSync 之后、流 open 之前文件被删的竞态下，
-    // ENOENT 降级为该次下载失败（warn + destroy），不再无监听 error 冒泡。
+    const { stream, fileSize, sha256 } = await openArtifactSnapshot(
+      full,
+      this.logger,
+    );
     return {
-      stream: createResponseReadStream(full, this.logger),
+      stream,
       fileSize,
       contentType: CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream",
       sha256,

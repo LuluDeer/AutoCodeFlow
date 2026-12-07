@@ -22,6 +22,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Depends
@@ -116,6 +117,14 @@ AUTH_BACKOFF_CAP_SECONDS = 300    # 2^n 秒封顶：指数不能无界
 AUTH_STATE_TTL_SECONDS = 3600     # 失败态最后更新超过 TTL 视为过期（可清扫）
 AUTH_STATE_PRUNE_SIZE = 1024      # dict 超过该规模才做 O(n) 清扫（常态零开销）
 _auth_failures: dict[str, dict[str, float]] = {}
+#: R253：失败计数是「读 → 加一 → 写」，必须原子。verify_auth 是**同步依赖**，
+#: FastAPI 把它放进 anyio 线程池执行（默认 40 线程），同一 IP 的并发失败会在该
+#: 序列上互相覆盖——N 个并发失败只留下 1 次计数，阈值永远到不了，退避闸可被
+#: 「并发发请求」直接绕过（GIL 只保证单次 dict 操作原子，不保证这个序列；
+#: _auth_record_failure 里还有一次 O(n) 的 TTL 清扫，窗口随 dict 规模放大）。
+#: 锁只覆盖「读-改-写」：条目每次整体替换（entry 新建后赋值），所以读侧
+#: _auth_lockout_remaining 与成功清零的 pop 都无需加锁。
+_auth_state_lock = threading.Lock()
 
 
 def _auth_lockout_remaining(ip: str, now: float) -> int:
@@ -139,27 +148,28 @@ def _auth_record_failure(ip: str, now: float) -> bool:
     registry.pypi.* 审计面关联。「新进入」＝失败前不在退避期、本次达到阈值
     （含 TTL 过期/退避到期后重新进入），避免每 5 次失败都重复刷一条。
     """
-    if len(_auth_failures) >= AUTH_STATE_PRUNE_SIZE:
-        stale = [key for key, value in _auth_failures.items()
-                 if now - value["last_seen"] > AUTH_STATE_TTL_SECONDS]
-        for key in stale:
-            _auth_failures.pop(key, None)
-    state = _auth_failures.get(ip)
-    was_locked = state is not None and state["lockout_until"] > now
-    count = (state["count"] + 1) if state else 1
-    entry = {"count": count, "last_seen": now, "lockout_until": 0.0}
-    engaged = False
-    if count >= AUTH_FAILURE_THRESHOLD:
-        backoff = min(2.0 ** count, float(AUTH_BACKOFF_CAP_SECONDS))
-        entry["lockout_until"] = now + backoff
-        # 只在退避（重）生效时打一条 warn；429 响应本身不再逐请求刷日志，
-        # 否则攻击者能用垃圾请求把日志预算刷爆。
-        logger.warning(
-            "auth backoff engaged: peer reached %d consecutive failures",
-            count)
-        engaged = not was_locked
-    _auth_failures[ip] = entry
-    return engaged
+    with _auth_state_lock:
+        if len(_auth_failures) >= AUTH_STATE_PRUNE_SIZE:
+            stale = [key for key, value in _auth_failures.items()
+                     if now - value["last_seen"] > AUTH_STATE_TTL_SECONDS]
+            for key in stale:
+                _auth_failures.pop(key, None)
+        state = _auth_failures.get(ip)
+        was_locked = state is not None and state["lockout_until"] > now
+        count = (state["count"] + 1) if state else 1
+        entry = {"count": count, "last_seen": now, "lockout_until": 0.0}
+        engaged = False
+        if count >= AUTH_FAILURE_THRESHOLD:
+            backoff = min(2.0 ** count, float(AUTH_BACKOFF_CAP_SECONDS))
+            entry["lockout_until"] = now + backoff
+            # 只在退避（重）生效时打一条 warn；429 响应本身不再逐请求刷日志，
+            # 否则攻击者能用垃圾请求把日志预算刷爆。
+            logger.warning(
+                "auth backoff engaged: peer reached %d consecutive failures",
+                count)
+            engaged = not was_locked
+        _auth_failures[ip] = entry
+        return engaged
 
 
 def _auth_record_success(ip: str) -> None:
@@ -363,8 +373,27 @@ def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+#: R253：包目录名是**单个路径分量**，因此除结构合法外还必须「可表示」——
+#: 受文件系统 NAME_MAX（Linux ext4/overlayfs/tmpfs 与 APFS 均为 255 字节）约束。
+#: 上传面的 name 闸是 128 字节，这里取 NAME_MAX 本身作上界：不拒绝任何**真实存在**
+#: 的目录（历史制品/手工放置的目录可能比 128 长），同时把「比 NAME_MAX 还长」的
+#: 名字收敛在闸上。否则 ``PACKAGES_DIR / name`` 的 stat/mkdir 抛
+#: OSError(ENAMETOOLONG)，而 Python ≤3.13 的 ``Path.exists()`` 只吞
+#: ENOENT/ENOTDIR/EBADF/ELOOP —— 在 ``GET /simple/<name>/`` 与
+#: ``DELETE /admin/packages/<name>`` 上逃逸成 500（删除面还会因 exists 预检在
+#: 审计之前而**一条审计行都没有**）。
+MAX_PACKAGE_NAME_BYTES = 255
+
+#: R253：控制字符（含 NUL）一律拒绝。NUL 让 ``os.stat``/``os.mkdir`` 抛
+#: **ValueError**（"embedded null character in path"），而读取/删除/上传三处只
+#: 守卫了 OSError——下载面 ``f.stat()`` 与上传面 ``pkg_dir().mkdir()`` 都会把它
+#: 逃逸成 500（上传面连审计行都没有）。文件名闸（_UNSAFE_FILENAME_CHARS）早已
+#: 拒绝这些字符，包目录名用同一判据；其余 C0/DEL 在目录名里没有任何合法用途。
+_UNSAFE_PACKAGE_NAME_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def is_safe_package_name(normalized: str) -> bool:
-    """PKG-DIR-01: 归一化后的包目录名必须是**单个相对路径分量**。
+    """PKG-DIR-01: 归一化后的包目录名必须是**单个、可表示的相对路径分量**。
 
     normalize() 只折叠 `[-_.]+` 并转小写，不处理路径结构：
     - 前导 `/`（POSIX）与盘符（`C:`）/ UNC 前缀（`\\\\?\\`）会原样存活；
@@ -374,10 +403,27 @@ def is_safe_package_name(normalized: str) -> bool:
       把那个目录创建出来。文件名侧的目录分量早已被剥掉，这里补上包目录侧
       的同一道闸：只要是绝对路径、带盘符/UNC，或仍含分隔符，一律拒绝。
 
+    R253：结构合法之外还要求**可表示**——含控制字符（NUL 会让 os.stat 抛
+    ValueError）或超过 NAME_MAX 字节（os.stat 抛 OSError(ENAMETOOLONG)）的名字
+    同样拒绝。本闸是上传/索引/下载/删除四条路径共用的唯一判据，任何「OS 层才会
+    发现」的名字都不该穿过去变成 500：上传面的 name 闸（128 字节）保证本服务
+    不可能创建这类目录，它们在语义上就是「不存在」（读取/删除 404、上传 400）。
+
     合法 PEP 503 名（含 `..`——已被 normalize 折叠为 `-`）与含 `&` 等字符
     的名称都继续放行：它们归一化后都是单个分量。
     """
     if not normalized or normalized in (".", ".."):
+        return False
+    # R253 ①：控制字符（NUL 的 ValueError 面，见 _UNSAFE_PACKAGE_NAME_CHARS）。
+    if _UNSAFE_PACKAGE_NAME_CHARS.search(normalized):
+        return False
+    # R253 ②：NAME_MAX 按**字节**算（非 ASCII 名一个字符占多字节）。孤立代理项
+    # 等不可编码形态同样拒绝——落盘时它会在 os.stat 处抛 UnicodeEncodeError。
+    try:
+        encoded = normalized.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if len(encoded) > MAX_PACKAGE_NAME_BYTES:
         return False
     # 绝对路径（POSIX 的 `/`、Windows 的 `C:`/`\\`），以及归一化后仍存在的
     # 任意分隔符（防御 normalize 未来被改动后重新引入 `a/b` 形态）。
@@ -1316,7 +1362,17 @@ async def _store_upload(
             # 制品是本次 CAS 新建的：同名 sidecar 只可能是旧失败轮残留或懒
             # 回填的过期内容——os.replace 原子矫正（sidecar 是派生数据，制品
             # 才是权威；replace 是 rename，不新增数据块，无 ENOSPC 面）。
-            os.replace(sidecar_tmp, sidecar_path(dest))
+            try:
+                os.replace(sidecar_tmp, sidecar_path(dest))
+            except OSError:
+                # R253：rename 同样会失败（EACCES/EROFS/EIO/挂载点消失）。
+                # 此前这个异常从 except 分支里直接逃到外层：制品**已发布**却返回
+                # 500，且残留的旧 sidecar 会被索引当成新制品的哈希——`_HEX64`
+                # 合法就永不重算（artifact_sha256 只对缺失/非法内容做懒回填），
+                # 于是 pip 对该制品永远 hash mismatch。与 sidecar link 失败同一
+                # 恢复路径：撤下制品再抛，保住「500 ⇒ 未发布」（README P2-4）。
+                _rollback_published_artifact(dest)
+                raise
         except OSError:
             # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
             _rollback_published_artifact(dest)

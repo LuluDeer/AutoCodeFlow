@@ -39,7 +39,12 @@ export function useAgentListUrlState() {
     filterStatus: (status?: string) => patch({ status, stalled: undefined, page: undefined }),
     showStalled: () => patch({ stalled: '1', status: undefined, page: undefined }),
     clearStalled: () => patch({ stalled: undefined, page: undefined }),
-    clearFilters: () => patch({ kind: undefined, status: undefined, stalled: undefined, page: undefined }),
+    // `attention` 必须一起清：页面的 `hasFilters` 含 `attentionKind`，空态据此给「清除筛选」
+    // 出口。只清 kind/status/stalled 时，积压深链（?attention=backlog）点下去 URL、筛选标签、
+    // 空态全都不变——按钮点了等于没点，用户被困在空列表里。回归：agent-sessions-backlog-states。
+    clearFilters: () => patch({
+      kind: undefined, status: undefined, stalled: undefined, page: undefined, attention: undefined,
+    }),
     selectSession: (id?: string) => patch({ session: id, tab: undefined, approvalKey: undefined }),
     selectTab: (key: string) => patch({ tab: key === 'steps' ? undefined : agentSessionTab(key), approvalKey: undefined }),
   };
