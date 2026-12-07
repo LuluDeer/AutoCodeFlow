@@ -45,7 +45,7 @@
 - **admin-web P3**：`attention=backlog` 但 `backloggedCount` 缺失（仅测试替身）会永久骨架；积压视图状态筛选不生效（产品口径）；导出 `revokeObjectURL` 紧跟 click 的 Safari/Firefox 风险。
 - **node-sdk P3**：`exports` 暂缺（加即破坏 ESM default/深导入，留待 3.0）；BigInt 仍退化 `[object Object]`；revoked Proxy / 数组 getter 极端面；pre-abort + 熔断 open 先抛 `CircuitBreakerOpenError`；默认 abort 错误形态由 axios `CanceledError` 变 DOMException（消费方需注意）；日志 ring 仍只限条数不限字节。
 - **产品决策**：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
-- 本地 `develop` 本轮提交后将领先 `origin/develop` 2 个提交（上一轮 1 + 本轮 1），未 push。
+- 本地 `develop` 已 push 到 `origin/develop`（`447d87f6..660a9fd0`，含上一轮 1 + 本轮 1）；远端 CI 由该 push 触发。
 
 ## 本次交接（2026-12-07 第 232 轮 · node-sdk P3 补测收口 + artifacts P2 + notify/ai P2 + 架构约束文档化）
 
