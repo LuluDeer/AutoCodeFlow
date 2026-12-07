@@ -1,5 +1,34 @@
 # Changelog
 
+## [2.5.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.4.0...v2.5.0) (2026-12-07)
+
+
+### Features
+
+* **devx:** 中文语义检索 + make check 验收门 ([ed623f8](https://github.com/LuluDeer/AutoCodeFlow/commit/ed623f883ca09dffd652321fd749f6bcc730807b))
+* **guard:** CI chain 段调用者结构守卫并自举 ([d9fe2bd](https://github.com/LuluDeer/AutoCodeFlow/commit/d9fe2bd0d7aa383951739ce27b232f5701686a0b))
+* **guard:** 枚举契约测试升级为 shell 守卫并接线 ([8b31287](https://github.com/LuluDeer/AutoCodeFlow/commit/8b3128766feb59dc52562d38ac4fefb17aee5f15))
+
+
+### Bug Fixes
+
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** notification P2 批次 + artifacts 2×P1 + SDK 审计 ([b57e29a](https://github.com/LuluDeer/AutoCodeFlow/commit/b57e29ae3f04565cf29bb2dff65995c545cbbe3a))
+* **admin-api,executor-python,executor-desktop,acf-cli:** 三端 __proto__ 一致拒绝 + api-reference 枚举 21/21 + desktop IPC 安全 + CLI 契约 ([8d926c0](https://github.com/LuluDeer/AutoCodeFlow/commit/8d926c047d70bd500500d9696a8ea1b453221400))
+* **api,mcp,web:** releases 分页上限 + MCP 错误文案 + 表单重复提交 ([fbbec3f](https://github.com/LuluDeer/AutoCodeFlow/commit/fbbec3f404184a8b7e7e796982a4d483d2e4e6d5))
+* **build,docs,guards:** node dist 排除测试文件 + preload selftest 接线 + 配置文档校准 ([2ec1c97](https://github.com/LuluDeer/AutoCodeFlow/commit/2ec1c97ae8c23ef048db3305d0e72c96a1ae2fba))
+* **docker,i18n,cron:** 镜像探针 IPv4 修正 + 翻译质量守卫接线 + 错峰注释 ([9f00ac1](https://github.com/LuluDeer/AutoCodeFlow/commit/9f00ac13fc5bb5b26e3a0d5c79d030b87c68fca3))
+* **events,guards:** 事件 UI 选项同步 + 7 面目录守卫 + outbox 补投真库验证 ([7dc0a90](https://github.com/LuluDeer/AutoCodeFlow/commit/7dc0a9048f2dab0af6e4b21fd843c6b3b438ec0b))
+* **executor-desktop,admin-web,mcp-server,acf-cli:** desktop 安全 P2 两批 + 五端 secret 键一致 + CLI 分页/JSON 收口 ([f6dbd42](https://github.com/LuluDeer/AutoCodeFlow/commit/f6dbd4237445ced7307f79c37a95bc0f606d3215))
+* **gitignore:** 审计资产反白改成递归，覆盖 assets/&lt;子目录&gt;/*.png ([a1d5a83](https://github.com/LuluDeer/AutoCodeFlow/commit/a1d5a833f9adf180a3c151ba8e451834695bc2ed))
+* **guards:** CLI atlas flag 守卫 + Web Storage 凭据键禁令 + CI 产物 parity ([610b848](https://github.com/LuluDeer/AutoCodeFlow/commit/610b848b4647f45e12ff05ae2d4e8fae4657d911))
+* **mcp-server,executor-node,admin-api:** MCP 错误通道值级清洗 + DB 池死锁 fail-fast + OpenAPI 契约/守卫 ([782aa5a](https://github.com/LuluDeer/AutoCodeFlow/commit/782aa5a5c5e04dd665c5131ac619d64f8d917600))
+* **mcp-server,executor-python,admin-web:** 凭据剥除绕过修复 + 三方对等/DB 漂移审计 + python 三缺陷 ([14defb4](https://github.com/LuluDeer/AutoCodeFlow/commit/14defb47980b3113baa4e4281a080368b335fa9d))
+* **mcp,web:** UUID 入站收紧 + 执行对比裸 token 清零 ([5b67152](https://github.com/LuluDeer/AutoCodeFlow/commit/5b67152047d7dacaa62fedc35e0fbfa98e18c59b))
+* **mcp:** 同模式 UUID 字段按后端校验器逐字段收紧 ([6c382f7](https://github.com/LuluDeer/AutoCodeFlow/commit/6c382f727fdc0d27993c4109c7db106e8e77876c))
+* **mcp:** 默认项目 ID 不再被 UUID 版本位校验拒绝 ([f15c64a](https://github.com/LuluDeer/AutoCodeFlow/commit/f15c64ac598bbfb1b521e1101129eec6e7571914))
+* **security,guards:** 软删事务原子化 + MCP 文档守卫扩面 ([2c973a1](https://github.com/LuluDeer/AutoCodeFlow/commit/2c973a12ae682bf0f20b40d9f9e238751dbc6ae2))
+* **security:** 日志注入站点收敛 + 畸形数据父页面兜底 ([76cd10f](https://github.com/LuluDeer/AutoCodeFlow/commit/76cd10f5fb682460f370f6186816f5c1db11bda2))
+
 ## [2.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.3.0...v2.4.0) (2026-12-04)
 
 
