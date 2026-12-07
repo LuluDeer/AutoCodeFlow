@@ -86,21 +86,31 @@ async function main(): Promise<void> {
     assert.equal(isTrustedWorkspaceRoot('/etc', trustedRoots), false);
     assert.equal(isTrustedWorkspaceRoot('', trustedRoots), false, '空 root 不可信');
     assert.equal(resolveNoSessionWorkspaceRoot(root, trustedRoots), path.resolve(root));
-    assert.throws(() => resolveNoSessionWorkspaceRoot('/', trustedRoots), /system directory/);
-    assert.throws(() => resolveNoSessionWorkspaceRoot('/etc', trustedRoots), /system directory/);
+    // 平台相关的系统根：POSIX 用 /、/etc；Windows 用 C:\Windows、盘符根
+    // （Windows 上 path.resolve('/etc') 会落到 C:\etc，那是普通目录，不该按系统根拒）。
+    const systemRoots = process.platform === 'win32'
+      ? ['C:\\Windows', 'D:\\']
+      : ['/', '/etc'];
+    for (const denied of systemRoots) {
+      assert.throws(() => resolveNoSessionWorkspaceRoot(denied, trustedRoots), /system directory/);
+    }
     assert.throws(() => resolveNoSessionWorkspaceRoot('/tmp', trustedRoots), /trusted/);
-    // 即使脏历史把 /etc 误列进白名单，黑名单兜底仍拒绝（防御纵深）。
+    // 即使脏历史把系统根误列进白名单，黑名单兜底仍拒绝（防御纵深）。
+    const dirtyRoot = systemRoots[systemRoots.length - 1];
     assert.throws(
-      () => resolveNoSessionWorkspaceRoot('/etc', [...trustedRoots, '/etc']),
+      () => resolveNoSessionWorkspaceRoot(dirtyRoot, [...trustedRoots, dirtyRoot]),
       /system directory/,
     );
     // 符号链接指向系统目录：字面路径在白名单里也必须按 realpath 真身拒绝。
+    // Windows 无 /etc，且开发者模式符号链接权限不稳定，该子例仅在 POSIX 跑。
     const systemLink = path.join(base, 'system-link');
-    fs.symlinkSync('/etc', systemLink);
-    assert.throws(
-      () => resolveNoSessionWorkspaceRoot(systemLink, [...trustedRoots, systemLink]),
-      /system directory/,
-    );
+    if (process.platform !== 'win32') {
+      fs.symlinkSync('/etc', systemLink);
+      assert.throws(
+        () => resolveNoSessionWorkspaceRoot(systemLink, [...trustedRoots, systemLink]),
+        /system directory/,
+      );
+    }
 
     // 8c. 可信来源汇总：recentWorkspaces + 会话记录；单源失败不拖垮另一源。
     const collected = await collectTrustedWorkspaceRoots({
@@ -131,17 +141,19 @@ async function main(): Promise<void> {
       return readWorkspaceFile(resolved, 'README.md').content;
     };
     await assert.rejects(readViaIpcShape('/'), /system directory/);
-    await assert.rejects(readViaIpcShape('/etc'), /system directory/);
+    await assert.rejects(readViaIpcShape(dirtyRoot), /system directory/);
     await assert.rejects(readViaIpcShape('/tmp'), /trusted/);
     assert.equal(readAttempted, false, '被拒 root 不得触发任何文件读取');
     assert.equal(await readViaIpcShape(root), 'hello', '白名单内正常 root 仍可读');
 
     // 8e. workspace.ts 自身兜底：即使绕过 IPC 直接传系统根，也拒绝读/列。
     assert.throws(() => readWorkspaceFile('/', 'etc/passwd'), /system directory/);
-    assert.throws(() => readWorkspaceFile('/etc', 'passwd'), /system directory/);
+    assert.throws(() => readWorkspaceFile(dirtyRoot, 'passwd'), /system directory/);
     assert.throws(() => listWorkspaceFiles('/'), /system directory/);
-    assert.throws(() => readWorkspaceFile(systemLink, 'passwd'), /system directory/,
-      '符号链接指向 /etc 时 readWorkspaceFile 也必须拒绝');
+    if (process.platform !== 'win32') {
+      assert.throws(() => readWorkspaceFile(systemLink, 'passwd'), /system directory/,
+        '符号链接指向 /etc 时 readWorkspaceFile 也必须拒绝');
+    }
 
     // 8f. 真实 IPC 入口函数（注入替身，不碰 Electron 单例）：
     //     无 sessionId 只认白名单；sessionId 路径仍以会话记录为权威且校验系统根。
@@ -151,7 +163,7 @@ async function main(): Promise<void> {
       getSession: async (id: string) => (id === 'sess-1' ? { workspaceRoot: sessionRoot } : null),
     };
     await assert.rejects(resolveIpcWorkspaceRoot({ workspaceRoot: '/' }, ipcDeps), /system directory/);
-    await assert.rejects(resolveIpcWorkspaceRoot({ workspaceRoot: '/etc' }, ipcDeps), /system directory/);
+    await assert.rejects(resolveIpcWorkspaceRoot({ workspaceRoot: dirtyRoot }, ipcDeps), /system directory/);
     await assert.rejects(resolveIpcWorkspaceRoot({ workspaceRoot: '/tmp' }, ipcDeps), /trusted/);
     assert.equal(await resolveIpcWorkspaceRoot({ workspaceRoot: root }, ipcDeps), path.resolve(root));
     assert.equal(await resolveIpcWorkspaceRoot({ sessionId: 'sess-1' }, ipcDeps), sessionRoot);
