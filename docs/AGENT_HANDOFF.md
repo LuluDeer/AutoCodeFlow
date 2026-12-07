@@ -49,6 +49,7 @@
 - **agent runtime P3**：`replayApprovedToolCalls`/`rebuildMessages` 位于循环 try 之前，DB 读抛错可能让会话停在 running；`hasPendingOrGrantedForSession` 未限定 scope='once'；LLM 调用无 AbortSignal；同模块其它 `slice` 仍有 surrogate 风险。
 - **Workbench P3**：`useWorkbenchLiveSession` 的 synced 分支未消费后端 snapshot content/reasoning；tool-loop 多轮 assistant 续写未覆盖；真实浏览器 SSE 未验。
 - **registry P3**：签名守卫不校验类型注解与 `_open_file` 运行期关闭；无真实 Starlette 升级演练。
+- **CI 异常**：`executor-python-test-macos` 在 run 47920241516 / 47932852499 连续约 16m 被 cancelled（其余 jobs 均 success），疑似 runner/步骤超时，下一轮需定位；本轮 push 的 run 47942608838 排队中。
 - 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
 
 ## 本次交接（2026-12-08 第 237 轮 · node 停机回调落盘 + python kill 残余收口 + registry 契约守卫 + ArtifactsPage ISO 兼容）

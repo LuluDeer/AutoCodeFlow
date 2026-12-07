@@ -2249,7 +2249,7 @@
 - 集成：atlas `663 / 9719 / 97 / 1595 / 195 / 504`；bundle 真实重打 `source-digest d3a6af49…` / 字节 `90f7fb4d…`；STC-108/136 specLine 更新（809/627），selftest 61/61。
 - **验证终态**：守卫链 146/146；admin-api 686 / 10,936 / 14 skipped；admin-web 519 / 4,139 / 1 skipped；executor-node 96 / 2,498 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 247；make check 15/15。
 - 验收级别：node 单测+临时目录；agent 单测/内存替身；web jsdom；registry 导入期子进程+ASGI TestClient；无真实浏览器/真机/停机时序。
-- 本轮未收口（进 Round 259）：node shared token refresh 取消；agent runtime 循环前异常/scope/LLM abort；Workbench synced snapshot/tool-loop；registry 签名类型/升级演练；架构 P1 产品决策。
+- 本轮未收口（进 Round 259）：node shared token refresh 取消；agent runtime 循环前异常/scope/LLM abort；Workbench synced snapshot/tool-loop；registry 签名类型/升级演练；CI `executor-python-test-macos` 连续两次约 16m cancelled（其余 jobs success）需定位；架构 P1 产品决策。
 
 ## 5. 模块后续队列（滚动维护）
 
