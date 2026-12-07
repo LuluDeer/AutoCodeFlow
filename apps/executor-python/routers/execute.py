@@ -1445,7 +1445,9 @@ class _LiveExecution:
     """One accepted, not-yet-terminal execution (node ExecutionEntry parity)."""
 
     __slots__ = ('execution_id', 'task_id', 'cancelled', 'killed_by_request',
-                 'killed_callback_pushed', 'slot_released', 'proc', 'traceparent', 'attempt_seq')
+                 'killed_callback_pushed', 'slot_released', 'proc', 'traceparent',
+                 'attempt_seq', 'terminal_result_ready', 'shutdown_swept',
+                 'shutdown_tree_killed')
 
     def __init__(self, execution_id: str):
         self.execution_id = execution_id
@@ -1472,6 +1474,22 @@ class _LiveExecution:
         # 派发时载荷顶层的 attemptSeq（admin claim 世代）。缺省 None = 旧中台
         # 未派该键 ⇒ 终态回调不新增 attemptSeq，行为与引入前逐字节一致。
         self.attempt_seq: Optional[int] = None
+        # 终态结果已产出（run_task 已返回/抛错，或取消路径已落盘最小载荷）：
+        # proc 此时也已清空，但执行不再处于「排队/prepare」阶段。kill 端点与
+        # 停机 prepare 清扫据此区分「尚未开始的执行」与「回调/产物上传在途的
+        # 已完成执行」——node ExecutionEntry.workerFinished 同义。缺了它，
+        # kill/停机会把一个已经跑完、只是回调还没发出去的成功执行改写成
+        # failed（甚至再推一条 killed/executor_restart，造成双终态）。
+        self.terminal_result_ready = False
+        # 停机宽限到期时进程树由 kill_running_task_processes 接管（proc 已被
+        # 摘走）。fail_prepare_stage_executions_on_shutdown 必须跳过这类条目——
+        # 否则「已 spawn、刚被树杀」会被当成「从未开始」补发 executor_restart
+        # 的「尚未开始」回调，并吃掉 worker 即将产出的真实退出回调。
+        self.shutdown_swept = False
+        # 其中**确实**由停机树杀（而非已自行退出后才被 sweep 看见）的执行：
+        # 终态归因用既有中性值 unknown（node abortFailureReason 对 signaled
+        # 运行期退出的同款取值），避免 admin 按非零 exitCode 兜底成 script_error。
+        self.shutdown_tree_killed = False
 
 
 _live_executions: dict[str, _LiveExecution] = {}
@@ -2993,7 +3011,14 @@ async def kill_running_task_processes() -> int:
     """E5 (parity with executor-node main.ts killRunningTaskProcesses):
     tree-kill every task process still registered at shutdown so detached
     children don't outlive the executor as unmanaged orphans. Returns the
-    number of process trees killed."""
+    number of process trees killed.
+
+    Round 255：摘走 proc 的同时在 entry 上落 ``shutdown_swept``（所有被本函数
+    接管的条目）与 ``shutdown_tree_killed``（真的由 SIGKILL 终止的条目）。
+    前者让 ``fail_prepare_stage_executions_on_shutdown`` 不再把「已 spawn、
+    刚被树杀」误判成「proc is None = 尚未开始」的 prepare 条目；后者让终态
+    回调归因到既有中性值 unknown，而不是被 admin 的 exitCode 兜底成
+    script_error（signal 退出没有可分类的文本）。"""
     with _live_lock:
         entries = [e for e in _live_executions.values() if e.proc is not None]
     killed = 0
@@ -3001,11 +3026,25 @@ async def kill_running_task_processes() -> int:
         proc, entry.proc = entry.proc, None
         if proc is None:
             continue
+        entry.shutdown_swept = True
+        if getattr(proc, 'returncode', None) is None:
+            # 只对「调用时仍活着」的进程标记 signal 归因；已自行退出（returncode
+            # 已定）的执行保留其真实结果/文本分类，绝不把它改写成 unknown。
+            entry.shutdown_tree_killed = True
         try:
             await _kill_process_tree(proc)
             killed += 1
         except Exception:  # pragma: no cover - already-dead children
             pass
+        # 再校验一次（POSIX）：预检与真正发 SIGKILL 之间进程可能已自然退出
+        # （returncode 变成非负的正常退出码）。这种竞态下执行器并未杀掉进程，
+        # 必须撤掉 signal 归因，保留任务自身的成功/具体失败分类；SIGKILL 的负
+        # returncode 仍归 unknown（node signaled 同义）。win32 的 taskkill
+        # returncode 语义不是 POSIX signal，不做该推断。
+        rc_after = getattr(proc, 'returncode', None)
+        if (sys.platform != 'win32' and entry.shutdown_tree_killed
+                and isinstance(rc_after, int) and rc_after >= 0):
+            entry.shutdown_tree_killed = False
     return killed
 
 
@@ -3044,11 +3083,19 @@ async def fail_prepare_stage_executions_on_shutdown() -> int:
     与 node task-worker.ts `TaskWorker.stop()` 逐字段同形（该侧同批补上），
     两端的停机回调从此携带同一分类。
 
-    返回成功推送的回调数。best-effort：网络失败只记日志（停机窗口有界）。"""
+    返回成功推送的回调数。best-effort：网络失败只记日志（停机窗口有界）。
+
+    Round 255：`proc is None` **不等于**「从未 spawn」——run_task 结束（成功/
+    失败/被树杀）后、终态产物上传与回调投递在途时 proc 也是 None；停机宽限
+    到期刚被 `kill_running_task_processes` 摘走 proc 的条目同样如此。这两类
+    都必须跳过：前者已有 `terminal_result_ready`，终态由 `_run_and_callback`
+    负责；后者已有 `shutdown_swept`，由 worker 按真实进程退出结果收尾。"""
     with _live_lock:
         entries = [
             e for e in list(_live_executions.values())
             if e.proc is None and not e.killed_callback_pushed
+            and not e.terminal_result_ready
+            and not e.shutdown_swept
         ]
         for e in entries:
             e.killed_callback_pushed = True
@@ -4515,6 +4562,24 @@ async def kill_execution(executionId: str):
         # 不在运行表中（从未领取 / 已结束 / 已清理）
         return JSONResponse(status_code=404, content=_kill_body(False))
 
+    if entry.terminal_result_ready or entry.shutdown_swept:
+        # Round 255（node kill 端点 workerFinished 分支同义）：任务已经跑完，
+        # 只是终态产物上传/回调投递还在途——proc=None 并不代表「还没开始」。
+        # 这里绝不能补推 killed 回调（会与在途的 success/failed 终态形成双回调，
+        # 且先到的 killed 会让中台把成功执行记成手动终止）；也不改
+        # killed_by_request（否则 `_run_and_callback` 会把已定结果二次改写）。
+        # admin 对已完成执行的 kill 按 200 受理，迟到回调由中台终态守卫忽略。
+        #
+        # `shutdown_swept` 同样属于「终态所有权已交给 worker」：停机
+        # kill_running_task_processes 已摘走 proc，但 worker 还没走到
+        # _run_and_callback 的 terminal_result_ready 置位点；这个窗口里 admin
+        # kill 若走排队分支，会抢在自然 success 前补推 killed 并 unregister。
+        logger.info(
+            'Kill ignored (terminal result already produced or shutdown sweep owns it): %s',
+            executionId,
+        )
+        return _kill_body(True)
+
     entry.killed_by_request = True
     entry.cancelled = True
 
@@ -4553,10 +4618,13 @@ def _build_cancel_terminal_payload(
 
       * ``killed``——admin 已请求终止（kill 端点置了 killed_by_request），分类与
         _push_killed_callback / 正常 killed 收尾一致；
+      * ``unknown``——停机宽限到期被树杀的**运行期**执行（signal 退出，node
+        abortFailureReason(executor_shutdown, running, signaled) 同值）；
       * ``executor_restart``——其余情形都是执行器自身停机（本函数只被停机取消
         路径调用），与 fail_prepare_stage_executions_on_shutdown 同款取值。
     """
     failed_by_request = entry is not None and entry.killed_by_request
+    shutdown_signaled = bool(entry is not None and entry.shutdown_tree_killed)
     payload = {
         'executionId': req.executionId,
         'status': 'failed',
@@ -4564,7 +4632,10 @@ def _build_cancel_terminal_payload(
             '任务进程树已按中台请求终止' if failed_by_request
             else '执行器停机，终态回传在任务执行/产物上传阶段被取消（已落盘待重放）'
         ),
-        'failureReason': 'killed' if failed_by_request else 'executor_restart',
+        'failureReason': (
+            'killed' if failed_by_request
+            else ('unknown' if shutdown_signaled else 'executor_restart')
+        ),
         'executorAddress': _executor_callback_address(),
         **_executor_callback_identity(),
     }
@@ -4657,6 +4728,12 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 if reason is not None:
                     payload['failureReason'] = reason
             finally:
+                # Round 255：run_task 段已经结束（返回/异常/取消均已在这里
+                # 收敛）——从这一刻起该执行不再是「排队/prepare」，而是终态
+                # 结果已定、只差产物上传/回调投递。kill 端点与停机 prepare 清扫
+                # 都依赖这个标记把「回调在途」与「尚未开始」分开。
+                if entry is not None:
+                    entry.terminal_result_ready = True
                 if entry is not None and entry.slot_released:
                     # E4-kill：kill 端点已在排队/prepare 路径立即释放槽位，
                     # 这里绝不重复 decrement_running（并发下会吃掉别的任务
@@ -4682,6 +4759,20 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             payload['status'] = 'failed'
             payload['errorMessage'] = '任务进程树已按中台请求终止'
             payload['failureReason'] = 'killed'
+        elif (entry is not None and entry.shutdown_tree_killed
+              and payload.get('status') == 'failed'
+              and not payload.get('failureReason')):
+            # 停机宽限到期：执行器自己 SIGKILL 了进程树（不是 admin kill，也
+            # 不是任务文本失败）。signal 退出没有可分类文本，node 侧
+            # abortFailureReason(executor_shutdown, running, signaled) 的既有
+            # 取值是 unknown；必须显式上报——否则 admin 按 exitCode=-9 的兜底
+            # 会误判成 script_error（把运维停机写成用户脚本错误）。
+            #
+            # 只在没有具体分类时兜底：进程可能在「returncode 预检 → 实际树杀」
+            # 的竞态窗口里自然退出（例如任务自身依赖安装失败），此时
+            # `_refine_failure_reason` 已给出 dependency_install_failed /
+            # runtime_missing 等具体码，绝不能被 unknown 覆盖。
+            payload['failureReason'] = 'unknown'
 
         admin_api_url = _get_admin_api_url()
         if admin_api_url:

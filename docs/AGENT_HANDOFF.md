@@ -13,6 +13,42 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 235 轮 · artifacts symlink/fail-closed + ArtifactsPage 深链 + executor-python 终态竞态 + registry 代理 4 缺陷）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| artifacts P3 | `fix-artifacts-p3`：retention root 条目改 `lstatSync`，UUID 形状 symlink 不跟随/不删除链接本身；`sweepStaleTmpFiles` 入口与候选 tmp 再 lstat 拒 symlink；`newestMtimeMs` 子项 lstat 跳过 symlink；权威 `assertWithinCountCap(...failClosed=true)` 对非 `BadRequestException` 的 readdir 异常原样 500（锁外快速预检仍 best-effort）。 | 5 文件 + 8 条新用例（14 suites / 153 tests） |
+| ArtifactsPage | `audit-artifacts-page`：① 深链 `applicationId/taskId/q/from/to/ext` 首帧从 URL 初始化（旧实现首帧发无过滤请求、可把深链页 3 用无过滤 total 钳成第 1 页）；② 预览 Modal 按行 `key` 重置生命周期（关闭 A 的下载中再开 B 不再被 A 的 loading 卡死）；③ 下载并发去重下沉到 `artifactsApi.downloadArtifact` 模块级 Map（预览/ArtifactsList/表格三入口共享同一 Promise）。 | 4 文件 + 3 组新用例（44 tests） |
+| executor-python 终态竞态 | `audit-executor-python-cancel`：1 组同源 P1（3 症状）——kill 落在「进程已退出、终态结果已定、产物上传/回调在途」窗口会补推 `failed/killed` 后 worker 再发 `success`（双终态）；停机宽限树杀后 `fail_prepare_stage_executions_on_shutdown` 把运行中任务当「尚未开始」补发 `executor_restart` 并吞掉真实回调；树杀运行期无显式 `failureReason` 会被 admin 按 `exitCode=-9` 判成 `script_error`。加 `terminal_result_ready`/`shutdown_swept`/`shutdown_tree_killed` 标记与过滤；复核再修两个 P2（`kill_execution` 的 `shutdown_swept` 早退、`unknown` 不覆盖具体失败归因）。 | 2 文件 + 8 条新用例（2,847 collected / 2,842 passed / 5 skipped，coverage 89.59%） |
+| registry 代理 | `audit-registry-proxy`：4 个真实缺陷——① `fetchText` 上游 RST 时 Promise 永久 pending（补 `settle` 状态机 + `res aborted/error/close` + `req close`）；② 逐 chunk `toString` 把 UTF-8 多字节拆成 U+FFFD（`res.setEncoding('utf8')` + `Buffer.byteLength`）；③ 上传路径完全绕过 R85 出站 SSRF 闸且会带 Basic Auth 打误配地址（上传前同 `upstreamBlockedReason`）；④ 上传响应体无界累积（64KB cap + detail 截断 200B）。 | 2 文件 + 9 条新用例（3 suites / 54 tests） |
+| 独立复核 | `verify-round-255`：无阻断；发现 2 个 P2（kill/shutdown_swept 窗口、unknown 覆盖自然失败归因）与 3 个 P3（artifacts TOCTOU、tmp symlink 测试缺口、文档 async 计数）。P2 已修并补测试；P3 已加固/记录。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `662 / 9711`、executor-python `1312`（本轮新增 1 个 registry 拆分 spec、14 个 admin-api 用例、8 个 executor-python 用例）。
+- 文档真实性：`docs/atlas/07-testing/README.md` 改正根级 e2e「51 例 / 三份」→「52 例 / 四份」、admin-api e2e 6→49、async 180→197/1506；`e2e-testing.md` 同步 51→52 与三份→四份。
+- 复核 P2 修复：`kill_execution` 早退条件加 `shutdown_swept`；`unknown` 仅在 `payload.failureReason` 为空时兜底；`shutdown_tree_killed` 在 `_kill_process_tree` 后再校验自然退出（撤销误标）。
+- 复核 P3 加固：`sweepStaleTmpFiles` 入口二次 lstat、`newestMtimeMs` 子项 lstat 跳过 symlink + 2 条真实目录用例。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **685 suites / 10,928 passed / 14 skipped**；artifacts 定向（`DB_HOST=127.0.0.1`）**14 suites / 153 passed**（含真 PG 双副本）。
+- admin-web **516 files / 4,111 passed / 1 skipped**。
+- executor-python **2,847 collected / 2,842 passed / 5 skipped**，覆盖率 **89.59%**（≥86）。
+- registry-pypi **223 passed**（本轮零改动）。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 executor-node / acf-cli / mcp / desktop 全量**：这些包本轮零改动，`make check` 覆盖 typecheck。
+
+**验收级别如实声明**：artifacts 为**真实临时文件系统 + 真实 PG 定向**（同进程两 DataSource）；registry 代理为**单测/内存替身 + 真实 Nest HTTP（rbac）+ 本地真实 HTTP 桩**（无真实 registry-pypi/Verdaccio）；executor-python 为**单测/内存替身**（kill 端点为 fake proc + mock `_kill_process_tree`，真实进程树测试仅在 prepare/uv 既有用例）；admin-web 为 **jsdom 单测**；无真实浏览器/真机/真实停机时序。
+
+**没做/留给下一轮**
+- **artifacts P3**：root 条目 lstat 与后续 readdir/unlink 之间仍有理论 TOCTOU（需 openat/O_NOFOLLOW）；`newestMtimeMs` 子项 lstat 遇到并发删除会向上抛（外层 best-effort 跳过）；真实 HTTP/浏览器路径未验。
+- **executor-python P3**：artifacts 在停机时没有 node 的 `isExecutorShuttingDown()` skip（大产物可能耗尽 10s worker-flush）；异步 `_kill_process_tree` 自身不 reap，依赖调用方；`fail_prepare` 与 kill 到达顺序仍有窗口；取消路径 `_persist_giving_up` 与已推 killed 回调的理论重放重复；Windows taskkill 真机未跑。
+- **registry 代理 P3**：`fetchText` 无整体 deadline（trickle 可绕过 8s socket 超时）；SSRF 闸只匹配 IP 字面量（DNS rebinding 需另议）；50MB multer 未做 51MB 端到端；全局 `TimeoutInterceptor` 30s 与上传自身 60s 的耦合未裁决；无真实 upstream。
+- **admin-web P3**：深链 `from/to` 非法 ISO、`ext` 非白名单、`q >100` 仍可能把原值发后端吃 400；预览 `size > content.length` 的字节 vs UTF-16 码元比较可能误报截断；`total=0 && page>1` 无钳位提示；真实浏览器未验。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 234 轮 · artifacts 上传锁窗口收窄 + registry 下载单快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

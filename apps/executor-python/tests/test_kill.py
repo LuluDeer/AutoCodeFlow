@@ -438,3 +438,352 @@ async def test_lifespan_shutdown_tree_kills_running_task_processes(monkeypatch):
 
     killed.assert_awaited_once()
     notify_offline.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Round 255: 终态窗口（proc=None 但结果已定）不能按「尚未开始」处理
+#
+# `entry.proc` 在 run_task 的 finally 里清空，而终态回调/产物上传在其后才
+# 发生——这段窗口里 `proc is None` 与真正的排队/prepare 完全同形。旧实现
+# 据此把已完成执行当成 killed/prepare 收尾：
+#   · kill 端点补推 failed/killed，随后 _run_and_callback 又发 success →
+#     同一 executionId 两条互斥终态（先到的 killed 会覆盖真实成功）；
+#   · fail_prepare_stage_executions_on_shutdown 对刚被停机树杀的运行中任务
+#     补发「执行器正在停机，该执行尚未开始」→ 真实退出回调被吞、归因漂移。
+# 下面 5 条用例分别钉住两个消费者 × 两类窗口，以及落盘载荷的归因。
+# ---------------------------------------------------------------------------
+
+def _record_terminal_callbacks(monkeypatch, execute_module):
+    """只观察终态回调入口，不碰网络/落盘。
+
+    `_run_and_callback` 走 `_send_callback_with_retry`（enqueue + flush），
+    `_push_killed_callback` 直接 enqueue + flush；统一在这两个接缝记录即可
+    覆盖 kill 与 worker 两条终态通道。
+    """
+    sent: list[dict] = []
+
+    def fake_enqueue(payload):
+        sent.append(dict(payload))
+
+    async def fake_flush():
+        return 1
+
+    monkeypatch.setattr(execute_module, 'enqueue_callback', fake_enqueue)
+    monkeypatch.setattr(execute_module, '_flush_live_callbacks', fake_flush)
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url', 'http://admin.local')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_internal', '')
+    monkeypatch.setattr(execute_module.settings, 'admin_api_url_external', '')
+    monkeypatch.setattr(execute_module.settings, 'executor_shared_token', 'tok')
+    monkeypatch.setattr(execute_module.settings, 'executor_secret', '')
+    monkeypatch.setattr(execute_module.settings, 'executor_address_public', 'pub:9000')
+    monkeypatch.setattr(execute_module, 'get_current_token', AsyncMock(return_value=None))
+    return sent
+
+
+def test_kill_during_terminal_upload_does_not_duplicate_success_callback(monkeypatch):
+    """kill 落在「run_task 已成功返回、产物上传在途」窗口：不得补推 killed。
+
+    旧行为实测：`_push_killed_callback` 先发 failed/killed，随后
+    `_run_and_callback` 又发 success —— 两条互斥终态。修复后 kill 只返回
+    `{ok:true}`，终态所有权留在 worker，唯一回调必须是 success。
+    """
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    artifacts_started = asyncio.Event()
+    artifacts_release = asyncio.Event()
+
+    async def blocked_artifacts(*args, **kwargs):
+        artifacts_started.set()
+        await artifacts_release.wait()
+        return []
+
+    async def ok_run_task(req, entry=None):
+        return {'success': True, 'logs': 'done', 'exitCode': 0, 'durationMs': 1}
+
+    monkeypatch.setattr(execute_module, 'gather_artifacts_for_callback', blocked_artifacts)
+    monkeypatch.setattr(execute_module, 'run_task', ok_run_task)
+
+    entry = execute_module.register_live_execution('exec-kill-terminal-upload')
+    req = ExecuteRequest(
+        executionId='exec-kill-terminal-upload',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        async def scenario():
+            worker = asyncio.create_task(
+                execute_module._run_and_callback(req, entry))
+            await asyncio.wait_for(artifacts_started.wait(), timeout=2)
+            # 前置事实：进程已退出/句柄已清，终态结果已定，回调尚未发。
+            assert entry.proc is None
+            assert entry.terminal_result_ready is True
+            assert sent == []
+
+            response = await execute_module.kill_execution('exec-kill-terminal-upload')
+            assert response == {'ok': True}
+            artifacts_release.set()
+            await asyncio.wait_for(worker, timeout=2)
+
+        asyncio.run(scenario())
+    finally:
+        sched.running_count = original
+
+    assert [p['status'] for p in sent] == ['success'], (
+        '已完成执行被 kill 窗口改写成多条终态：'
+        f'{[(p["status"], p.get("failureReason")) for p in sent]}')
+
+
+def test_fail_prepare_stage_shutdown_skips_terminal_upload_in_flight(monkeypatch):
+    """停机 prepare 清扫不得把「已成功、回调在途」的执行补成 executor_restart。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    artifacts_started = asyncio.Event()
+    artifacts_release = asyncio.Event()
+
+    async def blocked_artifacts(*args, **kwargs):
+        artifacts_started.set()
+        await artifacts_release.wait()
+        return []
+
+    async def ok_run_task(req, entry=None):
+        return {'success': True, 'logs': 'done', 'exitCode': 0, 'durationMs': 1}
+
+    monkeypatch.setattr(execute_module, 'gather_artifacts_for_callback', blocked_artifacts)
+    monkeypatch.setattr(execute_module, 'run_task', ok_run_task)
+
+    entry = execute_module.register_live_execution('exec-shutdown-terminal-upload')
+    req = ExecuteRequest(
+        executionId='exec-shutdown-terminal-upload',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        async def scenario():
+            worker = asyncio.create_task(
+                execute_module._run_and_callback(req, entry))
+            await asyncio.wait_for(artifacts_started.wait(), timeout=2)
+            assert entry.terminal_result_ready is True
+
+            pushed = await execute_module.fail_prepare_stage_executions_on_shutdown()
+            assert pushed == 0, '已完成执行的终态所有权必须留在 _run_and_callback'
+            assert entry.killed_callback_pushed is False
+            artifacts_release.set()
+            await asyncio.wait_for(worker, timeout=2)
+
+        asyncio.run(scenario())
+    finally:
+        sched.running_count = original
+
+    assert [p['status'] for p in sent] == ['success'], (
+        '停机清扫抢发了 prepare 回调：'
+        f'{[(p["status"], p.get("failureReason")) for p in sent]}')
+
+
+def test_shutdown_tree_killed_running_task_is_not_prepare_stage(monkeypatch):
+    """停机树杀先摘 proc，prepare 清扫不能因此把运行中任务当「尚未开始」。"""
+    from routers import execute as execute_module
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    entry = execute_module.register_live_execution('exec-shutdown-running')
+    entry.proc = SimpleNamespace(pid=4321)
+    monkeypatch.setattr(execute_module, '_kill_process_tree', AsyncMock())
+
+    async def scenario():
+        killed = await execute_module.kill_running_task_processes()
+        assert killed == 1
+        pushed = await execute_module.fail_prepare_stage_executions_on_shutdown()
+        assert pushed == 0
+
+    asyncio.run(scenario())
+
+    assert sent == [], (
+        '运行中任务被停机树杀后又被 prepare 清扫补发终态（真实退出回调会被吞）：'
+        f'{[(p["status"], p.get("failureReason")) for p in sent]}')
+    assert entry.killed_callback_pushed is False
+    assert entry.shutdown_swept is True
+    assert entry.shutdown_tree_killed is True
+
+
+def test_shutdown_tree_killed_running_task_reports_unknown_reason(monkeypatch):
+    """停机树杀的运行期退出按 node 同义值 unknown，而不是交给 exitCode 兜底成 script_error。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    entry = execute_module.register_live_execution('exec-shutdown-signaled')
+    entry.proc = SimpleNamespace(pid=4322)
+    monkeypatch.setattr(execute_module, '_kill_process_tree', AsyncMock())
+
+    async def scenario():
+        await execute_module.kill_running_task_processes()
+
+    asyncio.run(scenario())
+
+    async def killed_run_task(req, entry=None):
+        return {
+            'success': False,
+            'logs': '',
+            'exitCode': -9,
+            'errorMessage': '进程以退出码 -9 结束',
+            'durationMs': 3,
+        }
+
+    monkeypatch.setattr(execute_module, 'run_task', killed_run_task)
+    req = ExecuteRequest(
+        executionId='exec-shutdown-signaled',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        asyncio.run(execute_module._run_and_callback(req, entry))
+    finally:
+        sched.running_count = original
+
+    assert len(sent) == 1
+    assert sent[0]['status'] == 'failed'
+    assert sent[0]['failureReason'] == 'unknown', (
+        '停机树杀必须显式归因 unknown（node abortFailureReason signaled 同值）；'
+        f'实际 {sent[0].get("failureReason")!r}，admin 会按 exitCode=-9 兜底成 script_error')
+
+
+def test_build_cancel_terminal_payload_uses_unknown_for_shutdown_tree_kill():
+    """停机树杀后 worker 被取消时，落盘的最小载荷同样归因 unknown（不是 executor_restart）。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest, _LiveExecution
+
+    entry = _LiveExecution('exec-shutdown-cancel-payload')
+    entry.shutdown_tree_killed = True
+    payload = execute_module._build_cancel_terminal_payload(
+        ExecuteRequest(executionId='exec-shutdown-cancel-payload',
+                       task={'name': 'noop', 'runtime': 'python'}),
+        entry,
+    )
+    assert payload['status'] == 'failed'
+    assert payload['failureReason'] == 'unknown'
+
+
+def test_kill_after_shutdown_sweep_does_not_steal_natural_success(monkeypatch):
+    """shutdown_swept 已置、terminal_result_ready 尚未置的窗口：kill 不得抢终态。
+
+    这是 lead 复核指出的 P2 竞态：kill_running_task_processes 已摘走 proc，但
+    worker 还没进入 _run_and_callback 的 terminal_result_ready 置位点；admin kill
+    若仍走排队分支，会先推 failed/killed 并 unregister，覆盖随后自然成功。
+    """
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    entry = execute_module.register_live_execution('exec-shutdown-sweep-success')
+    # 已自然退出的进程被停机 sweep 接管：shutdown_swept=True，但没有 SIGKILL 归因。
+    entry.proc = SimpleNamespace(pid=4323, returncode=0)
+    monkeypatch.setattr(execute_module, '_kill_process_tree', AsyncMock())
+
+    asyncio.run(execute_module.kill_running_task_processes())
+    assert entry.shutdown_swept is True
+    assert entry.shutdown_tree_killed is False
+    # 关键窗口：sweep 已摘 proc，但 worker 还没产出终态结果。
+    assert entry.proc is None
+    assert entry.terminal_result_ready is False
+
+    response = asyncio.run(
+        execute_module.kill_execution('exec-shutdown-sweep-success'))
+    assert response == {'ok': True}
+    # kill 不得标记 killed_by_request / killed_callback_pushed / unregister
+    assert entry.killed_by_request is False
+    assert entry.killed_callback_pushed is False
+    assert sent == []
+    assert execute_module.execution_exists('exec-shutdown-sweep-success') is True
+
+    async def ok_run_task(req, entry=None):
+        return {'success': True, 'logs': 'done', 'exitCode': 0, 'durationMs': 1}
+
+    monkeypatch.setattr(execute_module, 'run_task', ok_run_task)
+    req = ExecuteRequest(
+        executionId='exec-shutdown-sweep-success',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        asyncio.run(execute_module._run_and_callback(req, entry))
+    finally:
+        sched.running_count = original
+
+    assert [p['status'] for p in sent] == ['success'], (
+        'shutdown_swept 窗口内 kill 抢走了自然成功：'
+        f'{[(p["status"], p.get("failureReason")) for p in sent]}')
+
+
+def test_shutdown_tree_killed_does_not_override_specific_failure_reason(monkeypatch):
+    """停机树杀标记不得把自然失败已有的具体 failureReason 覆盖成 unknown。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+
+    async def failed_run_task(req, entry=None):
+        return {
+            'success': False,
+            'logs': '',
+            'exitCode': 1,
+            'errorMessage': 'runtime "node" 不可用（该任务声明了 requirements，'
+                            '本执行器不具备 node 依赖运行面）',
+            'durationMs': 2,
+        }
+
+    monkeypatch.setattr(execute_module, 'run_task', failed_run_task)
+    entry = execute_module.register_live_execution('exec-shutdown-specific-failure')
+    entry.shutdown_tree_killed = True
+    req = ExecuteRequest(
+        executionId='exec-shutdown-specific-failure',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        asyncio.run(execute_module._run_and_callback(req, entry))
+    finally:
+        sched.running_count = original
+
+    assert len(sent) == 1
+    assert sent[0]['status'] == 'failed'
+    assert sent[0]['failureReason'] == 'runtime_missing', (
+        '停机树杀兜底不得覆盖自然失败的具体分类：'
+        f'{sent[0].get("failureReason")!r}')
+
+
+def test_shutdown_tree_kill_flag_cleared_when_process_exits_naturally_during_kill(
+        monkeypatch):
+    """预检 returncode=None、实际发 kill 前进程自然退出：撤掉 signal 归因。"""
+    from routers import execute as execute_module
+
+    class RaceProc:
+        pid = 4324
+
+        def __init__(self):
+            self.returncode = None
+
+    entry = execute_module.register_live_execution('exec-shutdown-race-natural-exit')
+    entry.proc = RaceProc()
+    monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
+
+    async def natural_exit_during_kill(proc):
+        # 模拟 _kill_process_tree 调用落点前任务已自行成功退出
+        proc.returncode = 0
+
+    monkeypatch.setattr(execute_module, '_kill_process_tree',
+                        natural_exit_during_kill)
+
+    asyncio.run(execute_module.kill_running_task_processes())
+
+    assert entry.shutdown_swept is True
+    assert entry.shutdown_tree_killed is False, (
+        '进程已被预检为 None，但实际 kill 前自然退出（returncode=0）——'
+        '不能按 SIGKILL 归因 unknown')

@@ -19,6 +19,8 @@
  *  4. 成功/抛错都释放锁（抛错后下一次上传不被卡死）；
  *  5. 拿锁失败 fail-closed（不落盘、不降级）；替身缺方法时显式降级为仅进程内锁；
  *  6. `.name.tmp-*` 不占配额（20 个正式 + tmp 仍判满；19 个正式 + tmp 仍可落 1 个）。
+ *  7. P3：锁外快速预检遇非 BadRequest 异常仍可继续；锁内权威检查 fail-closed
+ *     （readdir 抛 EACCES 时 saveArtifact reject，目录无新文件）。
  *
  * 反证：把 `withUploadQuotaLock` 退回直接 `run()` 后，「B 的权威预检被挡在锁外」
  * 与「并发 2 个只成 1 个」立即变红；把 writeFile 移回锁内后，「writeFile 在锁外」
@@ -28,7 +30,11 @@
 // 局部 mock 来观测 readdirSync（配额预检）的调用时机。
 jest.mock("fs", () => {
   const actual = jest.requireActual("fs");
-  return { ...actual, readdirSync: jest.fn(actual.readdirSync) };
+  return {
+    ...actual,
+    existsSync: jest.fn(actual.existsSync),
+    readdirSync: jest.fn(actual.readdirSync),
+  };
 });
 import * as fs from "fs";
 import * as os from "os";
@@ -115,6 +121,9 @@ describe("ArtifactsService.saveArtifact —— 跨实例配额互斥（P2-2）",
   const realReaddirSync = jest.requireActual("fs").readdirSync as (
     p: fs.PathLike,
   ) => string[];
+  const realExistsSync = jest.requireActual("fs").existsSync as (
+    p: fs.PathLike,
+  ) => boolean;
   const realWriteFile = jest.requireActual("fs").promises.writeFile as (
     p: fs.PathLike,
     data: string | Uint8Array,
@@ -124,6 +133,7 @@ describe("ArtifactsService.saveArtifact —— 跨实例配额互斥（P2-2）",
     to: fs.PathLike,
   ) => Promise<void>;
   const readdirMock = () => fs.readdirSync as unknown as jest.Mock;
+  const existsMock = () => fs.existsSync as unknown as jest.Mock;
 
   const seed = (n: number) => {
     for (let i = 0; i < n; i += 1) {
@@ -144,6 +154,8 @@ describe("ArtifactsService.saveArtifact —— 跨实例配额互斥（P2-2）",
     fs.mkdirSync(execDir, { recursive: true });
     readdirMock().mockReset();
     readdirMock().mockImplementation((p: fs.PathLike) => realReaddirSync(p));
+    existsMock().mockReset();
+    existsMock().mockImplementation((p: fs.PathLike) => realExistsSync(p));
     jest.spyOn(Logger.prototype, "log").mockImplementation(() => {});
   });
 
@@ -343,6 +355,63 @@ describe("ArtifactsService.saveArtifact —— 跨实例配额互斥（P2-2）",
     ).rejects.toThrow(/跨实例配额锁/);
     expect(files()).toHaveLength(0);
     expect(hidden()).toEqual([]);
+  });
+
+  // P3（Round 255）：锁外快速预检保持 best-effort；锁内权威检查 fail-closed。
+  // 旧实现两处共用 assertWithinCountCap 且一律吞掉非 BadRequest 异常：readdir
+  // 因权限/IO 故障失败时会被当成「目录没满」，配额保护静默失效。
+  describe("P3（Round 255）：权威配额检查 fail-closed", () => {
+    const eacces = () =>
+      Object.assign(
+        new Error("EACCES: permission denied, scandir '/artifacts'"),
+        { code: "EACCES" },
+      );
+
+    it("锁外快速预检 [] → 锁内权威检查 readdir 抛 EACCES → saveArtifact reject，目录无新文件", async () => {
+      const lock = makeLockServer();
+      const svc = buildService(lock);
+      const err = eacces();
+      existsMock().mockReturnValue(true);
+      readdirMock()
+        // 第 1 次 = 锁外快速预检：目录为空，放行
+        .mockImplementationOnce(() => [])
+        // 第 2 次 = 锁内权威检查：权限故障必须原样抛出（500），不能吞
+        .mockImplementationOnce(() => {
+          throw err;
+        });
+
+      await expect(
+        svc.saveArtifact(EXEC_ID, "must-not-land.bin", Buffer.from("x")),
+      ).rejects.toBe(err);
+
+      // 两次 readdir 都发生过：快速预检放行后确实走到了锁内权威检查。
+      expect(readdirMock()).toHaveBeenCalledTimes(2);
+      // 失败后不落正式文件、也不留半截 tmp；advisory lock 已释放。
+      expect(files()).toEqual([]);
+      expect(hidden()).toEqual([]);
+      expect(lock.held.size).toBe(0);
+    });
+
+    it("锁外快速预检 readdir 抛 EACCES → best-effort 继续，锁内检查通过后正常落盘", async () => {
+      const lock = makeLockServer();
+      const svc = buildService(lock);
+      existsMock().mockReturnValue(true);
+      readdirMock()
+        // 第 1 次 = 锁外快速预检：权限故障按 best-effort 吞掉（继续）
+        .mockImplementationOnce(() => {
+          throw eacces();
+        })
+        // 第 2 次 = 锁内权威检查：正常读到空目录
+        .mockImplementationOnce(() => []);
+
+      await expect(
+        svc.saveArtifact(EXEC_ID, "ok.bin", Buffer.from("ok")),
+      ).resolves.toMatchObject({ name: "ok.bin", size: 2 });
+
+      expect(readdirMock()).toHaveBeenCalledTimes(2);
+      expect(files()).toEqual(["ok.bin"]);
+      expect(hidden()).toEqual([]);
+    });
   });
 
   describe("P2（Round 254）：.name.tmp-* 临时文件不占配额", () => {

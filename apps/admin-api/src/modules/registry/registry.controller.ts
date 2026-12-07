@@ -224,6 +224,21 @@ export class RegistryController {
   ): Promise<{ ok: boolean; status: number; text: string }> {
     return new Promise((resolve) => {
       const parsedUrl = new URL(url);
+      // R255：响应可能「headers 已到、body 未读完就被上游 RST」。Node 对这种
+      // 半途断流不会发 req 'error'，也不会发 res 'end'（只发 res 'aborted' /
+      // res 'error' + req 'close'）——旧实现只监听 end/error，Promise 永久
+      // pending，一次坏上游就能把 admin 列表请求及其连接无限挂住。这里所有
+      // 终止路径统一走 settle，保证有且只有一次结果。
+      let settled = false;
+      const settle = (result: {
+        ok: boolean;
+        status: number;
+        text: string;
+      }): void => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
       // ── R85：出站 SSRF 闸（**posture 声明**，见下方大段注释）──────────────
       // 本面此前**没有任何出站闸**（R84 普查发现）。这里补一道窄闸：
       // 只拦「契约恒拒表」（云元数据，任何 posture × 任何开关都拒，ADR-029），
@@ -273,35 +288,72 @@ export class RegistryController {
           let data = "";
           // P3-6：响应体字节闸——超出即中止连接并按合成 413 resolve（两个
           // 调用方把它当非 2xx 走 throwUpstreamListFailure → 502）。
+          // R255：`res.setEncoding("utf8")` 让 Stream 的 StringDecoder 跨 chunk
+          // 拼接多字节字符；此前逐块 `data += chunk`（每块单独 toString）会把
+          // 横跨 chunk 的中文/emoji 拆成 U+FFFD（JSON 能 parse 但内容已坏）。
+          res.setEncoding("utf8");
           let bytes = 0;
-          res.on("data", (chunk) => {
-            bytes += chunk.length;
+          res.on("data", (chunk: string) => {
+            bytes += Buffer.byteLength(chunk, "utf8");
             if (bytes > RegistryController.FETCH_MAX_BYTES) {
-              req.destroy();
-              resolve({
+              settle({
                 ok: false,
                 status: HttpStatus.PAYLOAD_TOO_LARGE,
                 text: `upstream response body exceeded ${RegistryController.FETCH_MAX_BYTES} bytes`,
               });
+              req.destroy();
               return;
             }
             data += chunk;
           });
           res.on("end", () =>
-            resolve({
+            settle({
               ok: (res.statusCode ?? 500) < 400,
               status: res.statusCode ?? 500,
               text: data,
             }),
           );
+          // R255：半途断流的真实事件序列（Node 实测）：res 'aborted' →
+          // req 'close' → res 'error'(ECONNRESET)。这里全部落到 502 形态，
+          // 不把「上游截断」误报成 504（没超时）或 200（数据不完整）。
+          res.on("aborted", () =>
+            settle({
+              ok: false,
+              status: 500,
+              text: "upstream response aborted before end",
+            }),
+          );
+          res.on("error", (e: Error) =>
+            settle({ ok: false, status: 500, text: e.message }),
+          );
+          res.on("close", () => {
+            if (!settled) {
+              settle({
+                ok: false,
+                status: 500,
+                text: "upstream response closed before end",
+              });
+            }
+          });
         },
       );
       req.on("error", (e) =>
-        resolve({ ok: false, status: 500, text: e.message }),
+        settle({ ok: false, status: 500, text: e.message }),
       );
+      req.on("close", () => {
+        if (!settled) {
+          settle({
+            ok: false,
+            status: 500,
+            text: "upstream connection closed before response",
+          });
+        }
+      });
       req.setTimeout(8000, () => {
+        // 先 settle 再 destroy：destroy() 会触发 close/error，顺序反了会把
+        // 超时误映射成 500/502（既有语义要求 504）。
+        settle({ ok: false, status: 504, text: "timeout" });
         req.destroy();
-        resolve({ ok: false, status: 504, text: "timeout" });
       });
       if (opts?.body !== undefined) req.write(opts.body);
       req.end();
@@ -541,6 +593,14 @@ export class RegistryController {
   /** Allowed PyPI package extensions */
   private static readonly ALLOWED_PYPI_EXTS = [".whl", ".tar.gz", ".zip"];
 
+  /**
+   * R255：上传代理的响应体上限。上游错误页/代理错配可能返回无界 body，而
+   * 该 body 只在 409/413/5xx 的错误详情里被使用（前 200 字节）。此前
+   * `body += c` 无上限——单个上传即可在 50MB 文件缓冲之外再堆一份任意大小的
+   * 响应内存，并把整段 body 塞进 AppError/审计链路。
+   */
+  private static readonly UPLOAD_RESPONSE_MAX_BYTES = 64 * 1024;
+
   /** A7（DEEP_REVIEW §七「registry 面收敛」）：包名/版本的字符级白名单。
    *  这两个值会原样转发给上游私有 PyPI（pypiserver 用它拼存储路径），上游的
    *  健壮性不该是我们唯一的防线——名字里混进 `/` `..` 或 shell 元字符属于
@@ -610,6 +670,20 @@ export class RegistryController {
     // ① 规范路不存在尾斜杠重定向；② 成功判据收紧为 2xx（见下方 end 处理），
     //   任何 3xx 都按 BAD_GATEWAY 显式失败。
     const uploadUrl = `${this.pypiUrl.replace(/\/+$/, "")}/`;
+    // R255：上传面此前绕过 R85 的出站闸——它自己 new http.request，不像
+    // fetchText 那样调用 upstreamBlockedReason。上传同样带 `Authorization:
+    // Basic`，一旦 registry.pypi.url 误配到 link-local/云元数据地址，凭据
+    // 会随 POST 一起发出去（与 R85 修复的读面风险完全同型）。这里在触碰网络
+    // 之前用同一判定短路，失败形状与列表面一致（502 REGISTRY_UPSTREAM_FAILED）。
+    const blockedUploadReason = RegistryController.upstreamBlockedReason(
+      new URL(uploadUrl).hostname.replace(/^\[|\]$/g, ""),
+    );
+    if (blockedUploadReason) {
+      throw new AppError("REGISTRY_UPSTREAM_FAILED", {
+        upstream: "PyPI registry",
+        detail: blockedUploadReason,
+      });
+    }
     const auth = Buffer.from(`${this.pypiUser}:${this.pypiPass}`).toString(
       "base64",
     );
@@ -639,8 +713,10 @@ export class RegistryController {
         // send + response) — the socket timeout alone can be starved by a
         // trickle response that keeps resetting it.
         const deadline = setTimeout(() => {
-          req.destroy();
+          // 先 settle 再 destroy（同 fetchText）：destroy() 会同步/微任务
+          // 触发 error/close，若先 destroy 可能被映射成 502 而非超时 504。
           done(() => reject(new AppError("REGISTRY_UPLOAD_TIMEOUT")));
+          req.destroy();
         }, timeoutMs);
         const parsedUrl = new URL(uploadUrl);
         const lib = parsedUrl.protocol === "https:" ? https : http;
@@ -665,8 +741,32 @@ export class RegistryController {
             headers: uploadHeaders,
           },
           (res) => {
+            // R255：错误响应体只保留前 64KB（实际消费前 200B），避免上游
+            // 无界 body 在 50MB 上传缓冲之外再累积一份。继续 drain 但不追加，
+            // 让连接能正常结束、状态码映射不受影响。
+            res.setEncoding("utf8");
             let body = "";
-            res.on("data", (c) => (body += c));
+            let bodyBytes = 0;
+            res.on("data", (chunk: string) => {
+              if (bodyBytes >= RegistryController.UPLOAD_RESPONSE_MAX_BYTES) {
+                return;
+              }
+              const chunkBytes = Buffer.byteLength(chunk, "utf8");
+              if (
+                bodyBytes + chunkBytes <=
+                RegistryController.UPLOAD_RESPONSE_MAX_BYTES
+              ) {
+                body += chunk;
+                bodyBytes += chunkBytes;
+                return;
+              }
+              const remaining =
+                RegistryController.UPLOAD_RESPONSE_MAX_BYTES - bodyBytes;
+              body += Buffer.from(chunk, "utf8")
+                .subarray(0, remaining)
+                .toString("utf8");
+              bodyBytes = RegistryController.UPLOAD_RESPONSE_MAX_BYTES;
+            });
             res.on("end", () => {
               done(() => {
                 // A7-修复（DEEP-AUDIT B·2.1）：成功判据收紧为 **2xx**。旧实现
@@ -701,7 +801,9 @@ export class RegistryController {
                 } else {
                   reject(
                     new AppError("REGISTRY_UPLOAD_FAILED", {
-                      detail: body,
+                      // R255：错误详情固定截断（与 409/413 分支同口径），
+                      // 避免 64KB 上限内的整段 HTML 进入日志/审计库。
+                      detail: body.slice(0, 200),
                     }),
                   );
                 }
@@ -712,8 +814,8 @@ export class RegistryController {
         // Socket-level inactivity timeout — a stalled connection is destroyed
         // and surfaces through the overall deadline handling above.
         req.setTimeout(timeoutMs, () => {
-          req.destroy();
           done(() => reject(new AppError("REGISTRY_UPLOAD_TIMEOUT")));
+          req.destroy();
         });
         req.on("error", (e) =>
           done(() =>

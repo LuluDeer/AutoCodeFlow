@@ -51,6 +51,11 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  * 报告：共享目录里恰好存在 UUID 形状子目录时仍会被当作产物目录）。
  * P2（Round 254）：每日清理顺带遍历 UUID 目录，best-effort 删除 mtime 超过
  * ARTIFACT_TMP_STALE_MS（24h）的 `.name.tmp-*` 上传残留（见 sweepStaleTmpFiles）。
+ * P3（Round 255）：root 条目改用 lstatSync 做类型判定——UUID 形状的 symlink
+ * 目录一律跳过并汇总 warn（不跟随、不删除链接本身），普通文件也显式跳过；
+ * sweepStaleTmpFiles 对候选 tmp 同样先 lstat，symlink 不 unlink。这样即使 root
+ * 下被放入指向外部目录的链接，也不会经由 `statSync` 跟随进入该目录，更不会
+ * unlink 目标目录里的 `.tmp-*` 或 `rm -rf` 链接路径。
  */
 
 @Injectable()
@@ -133,6 +138,9 @@ export class ArtifactsRetentionService {
     const removedExecIds: string[] = [];
     // P2-3（本轮）：root 下被跳过的非 UUID **目录**（汇总 warn，不逐条刷屏）。
     const skippedNonUuidDirs: string[] = [];
+    // P3（Round 255）：root 下被跳过的符号链接条目（无论名字是否 UUID 形状）。
+    // 一律不跟随、不删除链接本身，汇总一条 warn 留证（不逐条刷屏）。
+    const skippedSymlinkEntries: string[] = [];
     try {
       entries = fs.readdirSync(root);
     } catch (err) {
@@ -145,6 +153,19 @@ export class ArtifactsRetentionService {
     for (const entry of entries) {
       const dir = path.join(root, entry);
       try {
+        // P3（Round 255）：root 条目一律用 lstat 做类型判定，绝不跟随链接。
+        // `statSync` 会跟随 symlink：root 下若出现 UUID 形状的链接目录，旧实现
+        // 会按目标目录的 mtime 判断过期、甚至进入 sweepStaleTmpFiles 把目标
+        // 目录里的 `.tmp-*` unlink 掉（或对链接路径 rm）。lstat 下 symlink 一律
+        // 跳过并汇总 warn：不跟随、不删除链接本身，链接目标完全不受影响。
+        const entryStat = fs.lstatSync(dir);
+        if (entryStat.isSymbolicLink()) {
+          skippedSymlinkEntries.push(entry);
+          continue;
+        }
+        // 非目录条目（普通文件）从来不在清理面：显式跳过，避免对文件路径做
+        // readdir/rm 之类的目录操作（.DS_Store / 运维笔记等不告警）。
+        if (!entryStat.isDirectory()) continue;
         // P2-3（本轮）：**删除阶段**就只考虑 UUID 形状的目录名（= 本模块的
         // execId）。旧实现是「先 rm -rf，再在 DB 回收阶段过滤非 UUID」：一旦
         // LOG_ARTIFACT_DIR 指到共享/误配目录，root 下**所有**过期子目录（别的
@@ -152,9 +173,8 @@ export class ArtifactsRetentionService {
         // 的 warn——数据已经没了。形状校验前移到删除面后，非 UUID 条目连
         // rm 都不会碰到。
         if (!ArtifactsRetentionService.UUID_SHAPE.test(entry)) {
-          // 根下的普通文件（.DS_Store / 运维笔记）从来不在清理面，不告警；
           // 非 UUID **目录**才是「根目录可能指错」的信号，汇总留证。
-          if (fs.statSync(dir).isDirectory()) skippedNonUuidDirs.push(entry);
+          skippedNonUuidDirs.push(entry);
           continue;
         }
         // A-10: 过期判据用目录内**最新** mtime——此前取最旧 mtime，长执行
@@ -167,7 +187,8 @@ export class ArtifactsRetentionService {
         // 会让刚清过 tmp 的目录看起来「刚刚更新」，把已过期目录额外续命一轮。
         // 这里先取原始 dir mtime，且 newestMtimeMs 忽略 tmp 条目；tmp 清理放
         // 在**确认目录未过期之后**（过期目录直接整目录 rm，tmp 随之消失）。
-        const dirMtimeBefore = fs.statSync(dir).mtimeMs;
+        // 该 mtime 取自上面的 lstat（真实目录，无链接跟随）。
+        const dirMtimeBefore = entryStat.mtimeMs;
         const newest = this.newestMtimeMs(dir, dirMtimeBefore);
         if (newest !== null && newest < cutoffMs) {
           await fs.promises.rm(dir, { recursive: true, force: true });
@@ -184,6 +205,15 @@ export class ArtifactsRetentionService {
           `FEAT-05: 跳过产物目录 ${entry}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+
+    if (skippedSymlinkEntries.length > 0) {
+      // P3：一条汇总 warn（数量 + 前 5 个名字），不逐条刷屏。
+      const preview = skippedSymlinkEntries.slice(0, 5).join(", ");
+      const suffix = skippedSymlinkEntries.length > 5 ? " …" : "";
+      this.logger.warn(
+        `FEAT-05: 产物根目录下 ${skippedSymlinkEntries.length} 个符号链接条目已跳过（不跟随、不删除链接本身，链接目标不受影响）：${preview}${suffix}`,
+      );
     }
 
     if (skippedNonUuidDirs.length > 0) {
@@ -313,7 +343,13 @@ export class ArtifactsRetentionService {
    *  - 正式产物名不允许前导点（SAFE_ARTIFACT_NAME_RE），不会误伤正式产物；
    *  - 正在写的 tmp mtime 是刚刚（一次 100MB 内存写最多秒级），24h 阈值远大于
    *    任何正常上传耗时，不会误删在写文件；
-   *  - 单文件 stat/unlink 失败只跳过（best-effort），不影响目录级 TTL 判断。
+   *  - P3（Round 255）：**入口先 `lstatSync(dir)`**——root 条目在循环里 lstat
+   *    之后、真正进入本方法之前若被替换成 symlink，这里直接返回 0，绝不跟随；
+   *    非目录同样返回 0（TOCTOU 纵深防御）；
+   *  - 候选条目先 `lstatSync`，`isSymbolicLink()` 一律跳过（不 unlink）——
+   *    否则 `statSync` 会跟随链接并把**目标目录**里的旧文件当成本目录的 tmp
+   *    删掉；
+   *  - 单文件 lstat/unlink 失败只跳过（best-effort），不影响目录级 TTL 判断。
    *
    * 返回清理的文件数（仅用于日志）。
    */
@@ -324,6 +360,10 @@ export class ArtifactsRetentionService {
     const cutoffMs = nowMs - ARTIFACT_TMP_STALE_MS;
     let entries: string[];
     try {
+      // P3（Round 255 复核）：入口再 lstat 一次，防「root 循环 lstat 通过后、
+      // 调用前被替换成 symlink」的 TOCTOU——不跟随、不清理任何东西。
+      const dirStat = fs.lstatSync(dir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return 0;
       entries = fs.readdirSync(dir);
     } catch {
       return 0;
@@ -333,7 +373,10 @@ export class ArtifactsRetentionService {
       if (!isArtifactTmpName(entry)) continue;
       try {
         const file = path.join(dir, entry);
-        const st = fs.statSync(file);
+        // P3：绝不跟随 symlink——lstat 下 symlink 的 isFile() 为 false，这里
+        // 显式先判 isSymbolicLink()，语义更清楚，也防止未来有人放宽 isFile 判断。
+        const st = fs.lstatSync(file);
+        if (st.isSymbolicLink()) continue;
         if (!st.isFile() || st.mtimeMs >= cutoffMs) continue;
         await fs.promises.unlink(file);
         removed += 1;
@@ -348,16 +391,22 @@ export class ArtifactsRetentionService {
    * A-10: 目录内最新文件 mtime（毫秒）；空目录/不可读回退目录自身 mtime。
    * 判据语义：目录内最近一次产物落盘时间早于保留期才过期——新旧产物混合的
    * 目录因新产物而整体保留（此前取最旧 mtime 会把近期产物连坐清除）。
+   *
+   * P3（Round 255 复核）：目录自身与每个子项都用 `lstatSync` 判定，symlink
+   * 子项一律跳过（不参与「最新 mtime」）——否则链接目标的新 mtime 会伪造
+   * 「目录最近有产物更新」，让本应过期的目录无限续命。
    */
   private newestMtimeMs(dir: string, dirMtimeBefore?: number): number | null {
-    const st = fs.statSync(dir);
-    if (!st.isDirectory()) return null;
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return null;
     // 目录 mtime 用调用方在 sweep 前取的快照（若提供）：unlink tmp 会刷新它。
     let newest = dirMtimeBefore ?? st.mtimeMs;
     for (const f of fs.readdirSync(dir)) {
       // tmp 是未完成上传的中间态，不是「产物更新」——不能延长目录保留期。
       if (isArtifactTmpName(f)) continue;
-      const fst = fs.statSync(path.join(dir, f));
+      const fst = fs.lstatSync(path.join(dir, f));
+      // P3：symlink 不参与 mtime 判断（不跟随、不把链接目标的 mtime 当产物）。
+      if (fst.isSymbolicLink()) continue;
       if (fst.mtimeMs > newest) newest = fst.mtimeMs;
     }
     return newest;

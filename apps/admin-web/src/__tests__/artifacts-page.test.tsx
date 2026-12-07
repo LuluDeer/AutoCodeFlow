@@ -25,6 +25,7 @@ vi.mock('../api/artifacts', () => ({
     listArtifacts: vi.fn(),
     downloadArtifact: vi.fn(),
     fetchBlob: vi.fn(),
+    previewArtifact: vi.fn(),
   },
 }));
 vi.mock('../hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
@@ -87,6 +88,14 @@ beforeEach(() => {
     refetch,
   } as never);
   vi.mocked(artifactsApi.downloadArtifact).mockReset().mockResolvedValue(undefined);
+  vi.mocked(artifactsApi.previewArtifact).mockReset().mockResolvedValue({
+    kind: 'text',
+    content: 'preview',
+    mimeType: 'text/plain',
+    name: 'report.csv',
+    size: 7,
+    truncated: false,
+  } as never);
 });
 
 afterEach(() => {
@@ -155,6 +164,34 @@ describe('ArtifactsPage 任务名字典全量口径', () => {
 
     expect(await screen.findByText('跨页任务')).toBeTruthy();
     expect(screen.queryByText(BEYOND_TASK.id)).toBeNull();
+  });
+
+  it('名称字典缺席/失败时回退显示 taskId/applicationId，不崩溃', async () => {
+    // 零改动审计点：taskMap/appMap 均由 `?? row.taskId / row.applicationId` 回退；
+    // 这里把两个字典 hook 置为 undefined，验证表格仍渲染原始 id。
+    vi.mocked(useAllTasksForNames).mockReturnValue({ data: undefined } as never);
+    vi.mocked(useApplicationsList).mockReturnValue({ data: undefined } as never);
+    const unknownRow = {
+      ...ROW,
+      taskId: 'task-uuid-999',
+      applicationId: 'app-uuid-999',
+    };
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([unknownRow]),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('task-uuid-999')).toBeTruthy();
+    expect(screen.getByText('app-uuid-999')).toBeTruthy();
   });
 });
 
@@ -244,6 +281,109 @@ describe('ArtifactsPage 下载反馈', () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalledWith(specific, 4);
     expect(errorSpy).not.toHaveBeenCalledWith('产物下载失败');
+  });
+});
+
+describe('ArtifactsPage 预览弹窗跨行状态', () => {
+  it('关闭上一行下载中再打开下一行：下载按钮不被上一行的 loading 卡死', async () => {
+    // 反证口径（修复前必红）：ArtifactPreviewModal 是常驻组件，其 downloading
+    // state 不随 row 变化/关闭重置。上一行下载在途时关闭弹窗再打开下一行，
+    // footer 下载按钮仍带 ant-btn-loading，handleDownload 的 !downloading 闸门
+    // 直接 return —— 下一行无法下载（大文件下载期间可无限期阻断）。
+    const ROW2 = { ...ROW, id: 'row-2', name: 'second.txt' };
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW, ROW2], 2),
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+    let releaseFirst!: () => void;
+    vi.mocked(artifactsApi.downloadArtifact)
+      .mockReset()
+      .mockReturnValueOnce(new Promise<void>((resolve) => { releaseFirst = resolve; }))
+      .mockResolvedValue(undefined);
+
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+
+    const previewButtons = await screen.findAllByRole('button', { name: /预览/ });
+    fireEvent.click(previewButtons[0]!);
+    await waitFor(() => expect(document.querySelector('.ant-modal-title')?.textContent).toBe('report.csv'));
+    fireEvent.click(document.querySelector('.ant-modal-footer button') as HTMLElement);
+    await waitFor(() => expect(artifactsApi.downloadArtifact).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(document.querySelector('.ant-modal-close') as HTMLElement);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+
+    fireEvent.click(previewButtons[1]!);
+    await waitFor(() => expect(document.querySelector('.ant-modal-title')?.textContent).toBe('second.txt'));
+    const nextDownload = document.querySelector('.ant-modal-footer button') as HTMLButtonElement;
+    expect(nextDownload.className).not.toContain('ant-btn-loading');
+    fireEvent.click(nextDownload);
+    await waitFor(() =>
+      expect(artifactsApi.downloadArtifact).toHaveBeenLastCalledWith(
+        ROW2.executionId,
+        ROW2.name,
+      ),
+    );
+    await act(async () => { releaseFirst(); });
+  });
+
+  it('切换行后旧预览请求返回不覆盖新行内容（取消/序号守卫）', async () => {
+    // 零改动审计点：ArtifactPreviewModal 用 effect cleanup 的 cancelled +
+    // AbortController 守卫；本用例让旧请求晚于新行返回，断言新行内容不被覆盖。
+    const ROW2 = { ...ROW, id: 'row-2', name: 'second.txt' };
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW, ROW2], 2),
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+    let releaseOld!: (value: unknown) => void;
+    vi.mocked(artifactsApi.previewArtifact)
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => { releaseOld = resolve; }) as never)
+      .mockResolvedValueOnce({
+        kind: 'text',
+        content: 'NEW-CONTENT',
+        mimeType: 'text/plain',
+        name: 'second.txt',
+        size: 11,
+        truncated: false,
+      } as never);
+
+    render(
+      <MemoryRouter initialEntries={['/artifacts']}>
+        <ArtifactsPage />
+      </MemoryRouter>,
+    );
+    const previewButtons = await screen.findAllByRole('button', { name: /预览/ });
+    fireEvent.click(previewButtons[0]!);
+    fireEvent.click(document.querySelector('.ant-modal-close') as HTMLElement);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    fireEvent.click(previewButtons[1]!);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(document.querySelector('.ant-modal-body')?.textContent).toContain('NEW-CONTENT');
+
+    await act(async () => {
+      releaseOld({
+        kind: 'text',
+        content: 'OLD-CONTENT',
+        mimeType: 'text/plain',
+        name: 'report.csv',
+        size: 11,
+        truncated: false,
+      });
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(document.querySelector('.ant-modal-body')?.textContent).not.toContain('OLD-CONTENT');
   });
 });
 
@@ -542,6 +682,136 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
       calls.every(([query]) => (query as { pageSize?: number }).pageSize === 20),
     ).toBe(true);
     // 非法值归一后等于默认值，URL 不再保留 pageSize
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+});
+
+// ─── 深链首屏：筛选必须从第一帧进入查询，不能先发无过滤请求 ───────────────
+describe('ArtifactsPage 深链首屏筛选', () => {
+  function renderDeepLink(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/artifacts', element: <ArtifactsPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+
+  it('首帧查询即带全部深链筛选（applicationId/taskId/q/from/to/ext/page/pageSize）', async () => {
+    // 反证口径（修复前必红）：筛选 state 全部 useState 空初始化，首帧只会发
+    // {page,pageSize}；筛选由 useUrlStateSync 的 effect 在挂载后才回填，第二次
+    // 请求才带 taskId 等。这里断言「第一次调用」就必须带全部参数。
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW], 100),
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+
+    renderDeepLink(
+      '/artifacts?applicationId=app-1&taskId=t-1&q=report&ext=csv&from=2026-11-01T00%3A00%3A00.000Z&to=2026-11-15T23%3A59%3A59.999Z&page=2&pageSize=10',
+    );
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(vi.mocked(useArtifactsIndex).mock.calls[0]![0]).toEqual({
+      page: 2,
+      pageSize: 10,
+      applicationId: 'app-1',
+      taskId: 't-1',
+      q: 'report',
+      from: '2026-11-01T00:00:00.000Z',
+      to: '2026-11-15T23:59:59.999Z',
+      ext: 'csv',
+    });
+  });
+
+  it('未过滤首帧的 total 不会把深链页码钳走（?page=3&taskId=t-1 保持第 3 页）', async () => {
+    // 反证口径（修复前必红）：首帧无 taskId 的请求先返回 total=10（1 页），
+    // 桌面端越界 effect 把 page 3 钳成 1；随后带 taskId 的请求只能从第 1 页重发，
+    // 用户的深链页码被无过滤响应静默改写。修复后首帧即带 taskId，total=100
+    //（5 页）不会触发钳位。
+    vi.mocked(useArtifactsIndex).mockImplementation((query) => {
+      const q = query as { taskId?: string };
+      return {
+        data: q.taskId ? envelope([ROW], 100) : envelope([], 10),
+        isLoading: false,
+        isFetching: false,
+        isError: false,
+        error: null,
+        refetch,
+      } as never;
+    });
+    const router = renderDeepLink('/artifacts?page=3&taskId=t-1');
+
+    expect(await screen.findByText('report.csv')).toBeTruthy();
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 3, taskId: 't-1' }),
+      ),
+    );
+    expect(router.state.location.search).toBe('?page=3&taskId=t-1');
+    expect(
+      vi.mocked(useArtifactsIndex).mock.calls.every(
+        ([query]) => (query as { taskId?: string }).taskId === 't-1',
+      ),
+    ).toBe(true);
+  });
+
+  it('浏览器前进/后退把筛选写回查询并保留 URL', async () => {
+    // 零改动审计点：useUrlStateSync 的 URL→state 方向。仅 use 层手动验证，
+    // 本用例固化「后退回旧筛选」这一用户路径。
+    const router = renderDeepLink('/artifacts?taskId=t-1');
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: 't-1' }),
+      ),
+    );
+    await act(async () => { await router.navigate('/artifacts?taskId=t-2'); });
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: 't-2' }),
+      ),
+    );
+    await act(async () => { await router.navigate(-1); });
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ taskId: 't-1' }),
+      ),
+    );
+    expect(router.state.location.search).toBe('?taskId=t-1');
+  });
+
+  it('清除筛选：查询回到第 1 页且不带任何筛选，URL 同步清空', async () => {
+    // 零改动审计点：clearAllFilters 同时清 6 个筛选并 resetPage；URL 由
+    // useUrlStateSync 回写为无查询串。
+    vi.mocked(useArtifactsIndex).mockReturnValue({
+      data: envelope([ROW], 100),
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    } as never);
+    const router = renderDeepLink('/artifacts?q=report&ext=csv&page=2');
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenCalledWith(
+        expect.objectContaining({ q: 'report', ext: 'csv', page: 2 }),
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => {
+      const calls = vi.mocked(useArtifactsIndex).mock.calls;
+      const last = calls[calls.length - 1]![0] as {
+        page?: number;
+        q?: string;
+        ext?: string;
+      };
+      expect(last.page).toBe(1);
+      expect(last.q).toBeUndefined();
+      expect(last.ext).toBeUndefined();
+    });
     await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 });

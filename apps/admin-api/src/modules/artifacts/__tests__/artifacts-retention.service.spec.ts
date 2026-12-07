@@ -20,13 +20,25 @@
  */
 // 注意：不能用整体工厂替换 fs 模块——spec 间接加载 typeorm（实体装饰器），
 // 其内部 path-scurry 依赖真实 fs。保留真实实现、仅覆盖本服务消费的面。
-jest.mock("fs", () => ({
-  ...jest.requireActual("fs"),
-  existsSync: jest.fn(() => true),
-  readdirSync: jest.fn(() => []),
-  statSync: jest.fn(),
-  promises: { ...jest.requireActual("fs").promises, rm: jest.fn() },
-}));
+jest.mock("fs", () => {
+  const actual = jest.requireActual("fs");
+  const statSync = jest.fn();
+  // P3：生产代码对 root 条目改用 lstatSync。既有用例只给 statSync 配
+  // isDirectory/mtimeMs 桩，这里让 lstat 复用同一份返回值并补默认
+  // isSymbolicLink=false，避免逐条重写既有打桩。
+  const lstatSync = jest.fn((p: unknown) => {
+    const st = statSync(p) as Record<string, unknown> | undefined;
+    return { isSymbolicLink: () => false, ...(st ?? {}) };
+  });
+  return {
+    ...actual,
+    existsSync: jest.fn(() => true),
+    readdirSync: jest.fn(() => []),
+    statSync,
+    lstatSync,
+    promises: { ...actual.promises, rm: jest.fn() },
+  };
+});
 import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "@nestjs/common";
@@ -39,6 +51,7 @@ const mockFs = {
   existsSync: fs.existsSync as unknown as jest.Mock,
   readdirSync: fs.readdirSync as unknown as jest.Mock,
   statSync: fs.statSync as unknown as jest.Mock,
+  lstatSync: fs.lstatSync as unknown as jest.Mock,
   promises: { rm: fs.promises.rm as unknown as jest.Mock },
 };
 

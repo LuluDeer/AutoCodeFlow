@@ -2199,6 +2199,19 @@
 - 验收级别：artifacts 真 PG 进程内集成 + 真 fs；registry ASGI TestClient + 真 fs（另单 worker uvicorn 冒烟）；web jsdom；node-sdk 真 loopback TCP；无真实浏览器/真机/多 worker。
 - 本轮未收口（进 Round 255）：artifacts tmp 最长 48h / symlink / 权威计数 fail-open；registry Starlette 私有 API 耦合 / 多 worker / 上传删除竞态；web total=0 无提示；node-sdk BigInt 极端面 / exports / abort 形态；docs e2e 存量 51→52。
 
+### Round 255 — 2026-12-08（artifacts symlink/fail-closed + ArtifactsPage 深链 + executor-python 终态竞态 + registry 代理 4 缺陷）
+
+- 输入：4 个并行写 agent（artifacts / ArtifactsPage / executor-python / registry 代理）+ 1 个独立复核。
+  - `fix-artifacts-p3`：retention root/子项 lstat 拒 symlink；`sweepStaleTmpFiles` 入口二次 lstat；权威 `assertWithinCountCap(failClosed=true)`。14 suites/153 passed（真 PG 定向）。
+  - `audit-artifacts-page`：深链筛选首帧初始化、预览 Modal 按行 key 重置、下载 Promise 模块级去重。44 tests。
+  - `audit-executor-python-cancel`：kill 终态窗口双终态、停机树杀被误当 prepare、运行期树杀归因 unknown；复核再修 shutdown_swept 早退与 unknown 覆盖具体原因。2,847 collected / 2,842 passed / 5 skipped，coverage 89.59%。
+  - `audit-registry-proxy`：fetchText 断流永久 pending / UTF-8 跨 chunk / 上传 SSRF 绕过 / 上传响应体无界 —— 4 缺陷修复；3 suites/54 tests。
+  - `verify-round-255`：P2 两项已修，P3 已加固/记录。
+- 集成：`check:atlas-counts --update`（admin-api 662/9711、executor-python 1312）；docs e2e 51/3→52/4、admin-api e2e 6→49、async 180→197/1506。
+- **验证终态**：守卫链 146/146；admin-api 685 suites / 10,928 passed / 14 skipped；admin-web 516 files / 4,111 passed / 1 skipped；executor-python 2,842 passed / 5 skipped（89.59%）；registry 223；make check 15/15。
+- 验收级别：artifacts 真 fs + 真 PG 定向；registry 单测 + 真实 Nest HTTP + 本地 HTTP 桩；executor-python 单测/内存替身；admin-web jsdom；无真实浏览器/真机/停机时序。
+- 本轮未收口（进 Round 256）：artifacts openat/O_NOFOLLOW、executor-python artifacts 停机 skip / 异步 reap / fail_prepare-kill 窗口 / Windows 真机、registry 整体 deadline 与上游真机、admin-web 深链非法筛选与预览字节口径。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

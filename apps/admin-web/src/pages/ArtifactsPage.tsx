@@ -379,12 +379,15 @@ export default function ArtifactsPage() {
   const [pageSize, setPageSize] = useState(() =>
     parsePageSize(searchParams.get('pageSize')),
   );
-  const [applicationId, setApplicationId] = useState<string | undefined>();
-  const [taskId, setTaskId] = useState<string | undefined>();
-  const [q, setQ] = useState<string | undefined>();
-  const [from, setFrom] = useState<string | undefined>();
-  const [to, setTo] = useState<string | undefined>();
-  const [ext, setExt] = useState<string | undefined>();
+  // 深链首屏：筛选必须与 page/pageSize 一样从 URL 同步初始化。只靠 useUrlStateSync
+  // 的挂载后 effect 回填会让第一帧先发「无过滤」请求：不仅多打一发，未过滤响应的
+  // total 还会在桌面端越界钳制里把 ?page=3&taskId=... 的页码静默改成 1。
+  const [applicationId, setApplicationId] = useState(searchParams.get('applicationId') || undefined);
+  const [taskId, setTaskId] = useState(searchParams.get('taskId') || undefined);
+  const [q, setQ] = useState(searchParams.get('q') || undefined);
+  const [from, setFrom] = useState(searchParams.get('from') || undefined);
+  const [to, setTo] = useState(searchParams.get('to') || undefined);
+  const [ext, setExt] = useState(searchParams.get('ext') || undefined);
 
   useUrlStateSync(
     { page, pageSize, applicationId, taskId, q, from, to, ext },
@@ -657,7 +660,7 @@ export default function ArtifactsPage() {
         </div>
       </section>
 
-      <ArtifactPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
+      <ArtifactPreviewModal key={previewRow?.id ?? 'closed'} row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 }

@@ -171,8 +171,18 @@ export class ArtifactsService {
    * 故这类条目只可能是未完成上传的 tmp（详见 ARTIFACT_TMP_NAME_RE 注释）。
    * 同一判据同时用于锁外快速预检和锁内权威检查——快速预检只是省掉「目录已满
    * 还白写 100MB tmp」的浪费，**最终判据永远是持锁后的这一次**。
+   *
+   * P3（Round 255）：新增 `failClosed`（默认 false = 锁外快速预检的 best-effort
+   * 语义）。锁内权威检查传 true：`readdirSync` 的非 `BadRequestException`
+   * 异常（EACCES/EPERM/EIO 等权限/IO 故障）必须原样抛出（→ 500），不能让配额
+   * 保护静默失效（旧实现一律吞掉后照常 rename）。业务上的满额拒绝仍是
+   * `BadRequestException`（AppError 按状态码挂到该原型），两种模式都照常抛。
    */
-  private assertWithinCountCap(execId: string, excludeName?: string): void {
+  private assertWithinCountCap(
+    execId: string,
+    excludeName?: string,
+    failClosed = false,
+  ): void {
     const dir = path.join(getArtifactRootDir(), execId);
     try {
       if (fs.existsSync(dir)) {
@@ -189,7 +199,11 @@ export class ArtifactsService {
       }
     } catch (err) {
       if (err instanceof BadRequestException) throw err;
-      // readdir 失败（竞态删除等）——不阻断，落盘阶段自然处理。
+      // 锁外快速预检（failClosed=false）：readdir 失败（竞态删除等）不阻断，
+      // 落盘阶段自然处理——这里只是省流量的优化，不是配额判据。
+      // 锁内权威检查（failClosed=true）：权限/IO 故障下宁可 500 也不能放行，
+      // 否则「配额保护」在故障期间静默退化为无保护。原样抛出，保留 errno/code。
+      if (failClosed) throw err;
     }
   }
 
@@ -276,8 +290,9 @@ export class ArtifactsService {
    *
    * 执行顺序（P2 运营风险：昂贵写盘移出跨实例锁）：
    *  1. **锁外**：路径/大小/sha 校验、只读快速预检、mkdir、writeFile(tmp)；
-   *  2. **锁内**（进程内锁 → advisory lock）：权威 assertWithinCountCap +
-   *     rename(tmp, full)（原子发布）；
+   *  2. **锁内**（进程内锁 → advisory lock）：权威 assertWithinCountCap
+   *     （failClosed=true：非 BadRequest 的 readdir 异常原样抛出）+ rename(tmp, full)
+   *     （原子发布）；
    *  3. 失败清理：任意失败 unlink(tmp)；rename 成功后失败 unlink(full)。
    *
    * 快速预检只是「目录已满时别白写 100MB tmp」的优化，**不能作为最终判据**：
@@ -300,8 +315,8 @@ export class ArtifactsService {
       throw new AppError(ErrorCode.ARTIFACT_SHA256_MISMATCH);
     }
 
-    // 锁外只读快速预检（best-effort）：满额时提前拒绝，避免白写整个 tmp。
-    // 不是最终判据，最终判据在下面的锁内（见方法头注）。
+    // 锁外只读快速预检（best-effort，failClosed 默认 false）：满额时提前拒绝，
+    // 避免白写整个 tmp；readdir 的偶发失败不阻断（真正的判据在锁内）。
     this.assertWithinCountCap(execId, name);
 
     const dir = path.dirname(full);
@@ -324,7 +339,9 @@ export class ArtifactsService {
         this.withUploadQuotaLock(execId, async () => {
           // 锁内只做两件事：权威判据 + 原子发布。
           // 权威判据：持锁后重新读目录，必须看见先到者已 rename 的文件。
-          this.assertWithinCountCap(execId, name);
+          // P3：failClosed=true——权限/IO 故障必须 500（原样抛出），不能把
+          // 「读不到目录」当成「目录没满」放行。
+          this.assertWithinCountCap(execId, name, true);
           // 原子发布：下载端只可能看到完整文件
           await fs.promises.rename(tmp, full);
           published = true;

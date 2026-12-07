@@ -30,9 +30,9 @@
 
 默认实跑的用例数（不是声明数）：
 
-- 不启用私服（`E2E_PRIVATE_REGISTRY` 未设）→ 用例 45 条件跳过，**实跑 51 例**；
+- 不启用私服（`E2E_PRIVATE_REGISTRY` 未设）→ 用例 45 条件跳过，**实跑 52 例**；
 - 本地没起 executor-python（`E2E_PYTHON_EXECUTOR_AVAILABLE!=1`）→ 再少 1 例（E-18 整组 skip），**50 例**；
-- CI 两个 e2e job 都装了 python 3.12（E-18 / L-5），故 **CI 基线 51 例**；46 / 47 / E-3 的 skip 是「共享 token 注册失败」的运行时报错面，不属默认跳过。
+- CI 两个 e2e job 都装了 python 3.12（E-18 / L-5），故 **CI 基线 52 例**；46 / 47 / E-3 的 skip 是「共享 token 注册失败」的运行时报错面，不属默认跳过。
 
 ## 顶层业务用例（无 describe，29 例，编号 1–29）
 
@@ -163,7 +163,7 @@ SKIP_DOCKER=1 bash scripts/e2e-full.sh    # 复用本机已有 PG/Redis（CI 即
 - 编排链路：PG(:15432)+Redis(:16379) → admin-api(:3105，空库跑完整迁移链) → executor-node(:8002 注册在线)（+ 可选 executor-python:8003） → admin-web vite(:5176) → Playwright chromium。前置：bash + docker + node>=20 + 各 apps/*/node_modules 已装（chromium 由脚本兜底 install）。
 - 可覆盖环境变量：`E2E_DB_HOST/PORT/USER/PASS/NAME`、`E2E_REDIS_HOST/PORT/PASS`、`E2E_API_BASE`、`E2E_WORK_DIR`（Windows 须给盘符路径如 `C:/tmp/acf-e2e-tasks`）、`E2E_LOG_ROOT`。
 - 脚本显式钉住的关键 env（防 flake，见脚本头注）：
-  - `LOGIN_THROTTLE_LIMIT/THROTTLE_LIMIT=10000` —— **51 例**（入口口径）合计约 60 次登录 + 高频 API 轮询，默认 20/60 必级联 429（W-22 同根）；
+  - `LOGIN_THROTTLE_LIMIT/THROTTLE_LIMIT=10000` —— **52 例**（入口口径）合计约 60 次登录 + 高频 API 轮询，默认 20/60 必级联 429（W-22 同根）；
   - `EXECUTION_CALLBACK_SECRET` 两端显式同值 —— 消除 fallback 语义漂移；
   - `EXECUTOR_ALLOW_PRIVATE_NETWORK=true` —— 派发目标 localhost:8002 是回环地址，SSRF 守卫默认拦回环；
   - `E2E_EXECUTOR_SECRET` 透传给 spec —— 46 / 47 / E-3 要注册一次性执行器；
@@ -173,21 +173,21 @@ SKIP_DOCKER=1 bash scripts/e2e-full.sh    # 复用本机已有 PG/Redis（CI 即
 - CI：`e2e-full` job（ubuntu，services 提供 PG/Redis + `SKIP_DOCKER=1`）每次 PR/push 跑；`e2e-full-windows`（windows-latest，原生 PG 服务 + portable redis 下载）仅 PR / 手动 / schedule（W-28，盲区恰是 Windows：W-22/W-26 都是 Windows runner 抓出 Linux 漏掉的 bug）。
 - 配置文件 `playwright.e2e.config.js`（2026-10-29 逐项核对）：`testDir: 'apps/admin-web/e2e/legacy'`、`testMatch: '**/e2e-*.spec.js'`、baseURL `http://localhost:5176`（`PLAYWRIGHT_BASE_URL` 可覆盖）、headless、`timeout: 60000`、`actionTimeout: 15000`、`navigationTimeout: 20000`、`workers: 1`、`retries: 1`、`reporter: [['list']]`、`locale: 'zh-CN'`、screenshot only-on-failure。
   - `workers: 1`：全链只起**单**后端实例，多 worker 并行会让两份 spec 同时打同一后端造成数据竞争/状态污染（flaky 根因）。
-  - `locale: 'zh-CN'`：三份 spec 断言的是**中文**文案（`系统`、`普通用户`、`通知设置`…），而 Playwright chromium 默认 `navigator.language` 是 en-US、i18n 又按「跟随浏览器语言、其次英文」判定——不钉死 locale 会 **26 例**集体超时红（LANG-ERR-01 / UI-10）。要英文界面的用例自行 `page.addInitScript` 覆盖 `localStorage('autoflow-lang')`。
+  - `locale: 'zh-CN'`：四份 spec 断言的是**中文**文案（`系统`、`普通用户`、`通知设置`…），而 Playwright chromium 默认 `navigator.language` 是 en-US、i18n 又按「跟随浏览器语言、其次英文」判定——不钉死 locale 会 **26 例**集体超时红（LANG-ERR-01 / UI-10）。要英文界面的用例自行 `page.addInitScript` 覆盖 `localStorage('autoflow-lang')`。
   - 旧文档写的 `testIgnore: '**/apps/**'` **已不存在**：收编后改用「精确 `testDir` 圈 legacy/」实现同一互斥目的（反向由 admin-web config 的 `testIgnore: '**/legacy/**'` 承接）。
 - 本地单跑某用例：`npx playwright test --config=playwright.e2e.config.js -g "pinned"`（`-g` 按标题 grep），但仍需脚本起好的环境或自行起栈。
 
 ## 编号沿革与 CI 里的计数文案（读 CI 注释前先看这段）
 
 - 旧文档「45 例 / 4 组 / 用例 45–46」的来源：清单停在用例 44（私服）+ ui09 自带的 45./46.，**漏了** E-45 追加的 46（pull 派发）、47（token 轮换）与 NETOPT-6⑦ 重编号后的 E-3（解释器匹配）；`rbac` / `ssrf` 两组的编号还各错一位。现在以 spec 内 `test(` 逐行点数为准。
-- `ci.yml` 的 e2e step 名写 **`Run 48-case full-chain e2e`**（ubuntu）与 **`Run 48-case full-chain e2e (Windows)`**：48 只等于 `e2e-full.spec.js` **单文件**声明数，而 step 实际跑的是三份（合计 51），故 step 名偏低 3 例。
-- 同文件 `e2e-full-windows` 的 job 头注释写「Windows 全栈 e2e（29 例）」「同一份根级 29 例 spec」：29 是「顶层无 describe」的例数，既不是单文件 48 也不是套件 51——一个 job 头里两套口径。
+- `ci.yml` 的 e2e step 名写 **`Run 48-case full-chain e2e`**（ubuntu）与 **`Run 48-case full-chain e2e (Windows)`**：48 只等于 `e2e-full.spec.js` **单文件**声明数，而 step 实际跑的是四份（合计 52），故 step 名偏低 4 例。
+- 同文件 `e2e-full-windows` 的 job 头注释写「Windows 全栈 e2e（29 例）」「同一份根级 29 例 spec」：29 是「顶层无 describe」的例数，既不是单文件 48 也不是套件 52——一个 job 头里两套口径。
 - `scripts/e2e-full.sh` 头注写「48 例 test() 声明（编号 1-47 唯一 + E-3）+ 5 例条件 skip」，正确；但同文件 [6/6] 横幅写「Playwright **53 例**声明」（= 48+5，把运行时 skip 也当声明），第 35 行又写「**43 例** ~60 次登录」——脚本内部三处口径互相不一致。
-- 本页一律按 **spec 里实际 `test(` 点数**（51 / 48+1+2）取值；`apps/**` 与 `ci.yml`、`scripts/**` 的上述滞后只登记、不在文档轮越界修。
+- 本页一律按 **spec 里实际 `test(` 点数**（52 / 48+1+2+1）取值；`apps/**` 与 `ci.yml`、`scripts/**` 的上述滞后只登记、不在文档轮越界修。
 
 ## apps/admin-web/e2e/ 与根 e2e 的分工
 
-| | 根级全链（`playwright.e2e.config.js` → legacy 三份，51 例） | `apps/admin-web/e2e/`（6 个 `*.spec.ts`：auth / functional / login_real / navigation / pages / application-versions，另 1 份 `e2e-ui09-mobile.spec.js` 副本） |
+| | 根级全链（`playwright.e2e.config.js` → legacy 四份，52 例） | `apps/admin-web/e2e/`（6 个 `*.spec.ts`：auth / functional / login_real / navigation / pages / application-versions，另 1 份 `e2e-ui09-mobile.spec.js` 副本） |
 |---|---|---|
 | 驱动 | `scripts/e2e-full.sh` 起全栈真环境 | 手动 `npx playwright test`（apps/admin-web 下，`playwright.config.ts`，testDir `./e2e`，`testIgnore: '**/legacy/**'`，baseURL 5176） |
 | 环境 | 全新库全链，含执行器与安全红线 | 需自备已在跑的栈（`login_real` 用真实凭据登录） |
