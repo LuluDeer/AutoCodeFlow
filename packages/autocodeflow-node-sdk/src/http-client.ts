@@ -391,6 +391,8 @@ export function isNetworkLevelError(error: unknown): boolean {
     'ECONNABORTED', // 超时（axios timeout）
     'ECONNREFUSED',
     'ECONNRESET',
+    // R254：对端静默关闭半开连接后的写失败（executor-node download.ts 同口径）。
+    'EPIPE',
     'ENETUNREACH',
     'ETIMEDOUT',
     'EAI_AGAIN',

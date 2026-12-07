@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card, Pagination } from 'antd';
+import { useRef, useState } from 'react';
+import { Tabs, Table, Button, Upload, Form, Input, Modal, Space, Typography, Tag, Empty, Tooltip, Card, Pagination, Alert } from 'antd';
 import { message } from '../utils/toast';
 import {
   UploadOutlined, ReloadOutlined, CodeOutlined, InboxOutlined,
@@ -41,6 +41,56 @@ function TriggerCopy({ text, label }: { text: string; label: string }) {
   );
 }
 
+/** 移动卡片列表每页条数（查询、切片、分页器共用，禁止各处再写 20）。 */
+const REGISTRY_PAGE_SIZE = 20;
+
+/**
+ * R254：移动端页码越界自愈（对齐 TaskDetailPage 的 execPage 钳制先例）。
+ *
+ * 数据刷新后列表可能变短（上游包被删除 / 切 Tab 后重新拉取 / 上传后列表收缩）；
+ * 此时 `page` 可能越过末页。旧实现直接 `slice((page-1)*20, page*20)` ⇒ 空数组，
+ * 而分页器只在 `total > 20` 时渲染 ⇒ 用户看到「空白卡片区 + 分页器消失」，
+ * 被谎报成空态。修法用渲染期 setState（React 官方「props 变化时调整 state」形态）：
+ * 本轮立即以钳后的页码渲染，不留一次空列表提交；钳位只严格变小，有限步收敛。
+ *
+ * 钳位提示必须可见（同 exec-page-clamp 的「不能无声跳页」纪律）：`total` 变化后
+ * 旧提示自动清除，用户主动切页也清除，避免提示与当前数据不一致。
+ */
+function useMobilePage(total: number) {
+  const [page, setPage] = useState(1);
+  const [clampedFrom, setClampedFrom] = useState<{ from: number; total: number; page: number } | null>(null);
+  const maxPage = Math.max(1, Math.ceil(total / REGISTRY_PAGE_SIZE));
+  if (page > maxPage) {
+    if (total > 0) setClampedFrom({ from: page, total, page: maxPage });
+    setPage(maxPage);
+  } else if (clampedFrom && clampedFrom.total !== total) {
+    setClampedFrom(null);
+  }
+  return {
+    page: Math.min(page, maxPage),
+    setPage: (next: number) => {
+      setClampedFrom(null);
+      setPage(next);
+    },
+    clampedFrom,
+  };
+}
+
+function MobilePageClampAlert({
+  testId, from, total, page,
+}: { testId: string; from: number; total: number; page: number }) {
+  const { t } = useTranslation();
+  return (
+    <Alert
+      data-testid={testId}
+      type="warning"
+      showIcon
+      style={{ marginBottom: 8 }}
+      title={t('registry.pageClamped', { from, total, page })}
+    />
+  );
+}
+
 // ─── PyPI tab ────────────────────────────────────────────────────────────────
 function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUploadOpen: (v: boolean) => void }) {
   const { t } = useTranslation();
@@ -50,19 +100,35 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
   const registryBase = registryBaseUrl();
   const [form] = Form.useForm();
   const [uploading, setUploading] = useState(false);
-  const [mobilePage, setMobilePage] = useState(1);
+  // R254：同步锁必须早于 setUploading(true) 生效——state 更新要等本轮渲染，
+  // 首传在途时再次回车/提交会再进 handleUpload（按钮 loading 挡不住表单 onFinish），
+  // 导致同一文件双发、服务端重复包。ref 在同一事件循环内即可见。
+  const uploadLockRef = useRef(false);
 
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'pypi'],
     queryFn: ({ signal }) => registryApi.listPypiPackages(signal),
   });
-  const mobilePageItems = packages.slice((mobilePage - 1) * 20, mobilePage * 20);
+  const { page: mobilePage, setPage: setMobilePage, clampedFrom } = useMobilePage(packages.length);
+  const mobilePageItems = packages.slice(
+    (mobilePage - 1) * REGISTRY_PAGE_SIZE,
+    mobilePage * REGISTRY_PAGE_SIZE,
+  );
+
+  // R254：取消/关闭必须清空表单（含文件列表）——旧实现只在成功路径 resetFields，
+  // 用户取消后重开会带着上一次的包名/版本/文件，极易误传旧包。
+  const closeUploadModal = () => {
+    setUploadOpen(false);
+    form.resetFields();
+  };
 
   const handleUpload = async (values: { name: string; version: string; file?: { originFileObj?: File }[] }) => {
     // normFileList 已将字段值收敛为 UploadFile[]（见 utils/upload.ts）。
+    if (uploadLockRef.current) return;
     const fileObj: File | undefined = values.file?.[0]?.originFileObj;
     if (!fileObj) { message.error(t('registry.upload.chooseFile')); return; }
+    uploadLockRef.current = true;
     setUploading(true);
     try {
       const fd = new FormData();
@@ -71,12 +137,12 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
       fd.append('content', fileObj, fileObj.name);
       await registryApi.uploadPypiPackage(fd);
       message.success(t('registry.upload.success'));
-      setUploadOpen(false);
-      form.resetFields();
+      closeUploadModal();
       refresh();
     } catch (err: unknown) {
       showApiError(err, t('registry.upload.fail'));
     } finally {
+      uploadLockRef.current = false;
       setUploading(false);
     }
   };
@@ -137,6 +203,9 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
           // 在 390 下体验割裂；卡片只保留包名与安装命令（复制 payload 与桌面
           // 列一致，仍含 index-url），每包一张 Card。
           <div data-testid="registry-pypi-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {clampedFrom && (
+              <MobilePageClampAlert testId="registry-pypi-page-clamped" {...clampedFrom} />
+            )}
             {mobilePageItems.map((name) => (
               <Card key={name} size="small">
                 <Text code>{name}</Text>
@@ -152,8 +221,8 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
                 </div>
               </Card>
             ))}
-            {packages.length > 20 ? (
-              <Pagination size="small" current={mobilePage} pageSize={20} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
+            {packages.length > REGISTRY_PAGE_SIZE ? (
+              <Pagination size="small" current={mobilePage} pageSize={REGISTRY_PAGE_SIZE} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
             ) : null}
           </div>
         ) : (
@@ -163,7 +232,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
             rowKey="name"
             size="small"
             scroll={{ x: 460 }}
-            pagination={{ pageSize: 20 }}
+            pagination={{ pageSize: REGISTRY_PAGE_SIZE }}
           />
         )
       )}
@@ -171,7 +240,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
       <Modal
         title={t('registry.pypiUploadTitle')}
         open={uploadOpen}
-        onCancel={() => setUploadOpen(false)}
+        onCancel={closeUploadModal}
         footer={null}
         destroyOnHidden
       >
@@ -201,7 +270,7 @@ function PypiTab({ uploadOpen, setUploadOpen }: { uploadOpen: boolean; setUpload
           </Form.Item>
           <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
             <Space>
-              <Button onClick={() => setUploadOpen(false)}>{t('registry.cancel')}</Button>
+              <Button onClick={closeUploadModal}>{t('registry.cancel')}</Button>
               <Button type="primary" htmlType="submit" loading={uploading}>{t('registry.uploadBtn')}</Button>
             </Space>
           </Form.Item>
@@ -218,13 +287,16 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 改渲染卡片列表（桌面保留原 Table）。
   const isMobile = useIsMobile();
-  const [mobilePage, setMobilePage] = useState(1);
   // F-16（DEEP_REVIEW 0ef3bbe）：ahooks useRequest → TanStack Query useQuery（主栈统一）。
   const { data: packages = [], isLoading: loading, error, refetch: refresh } = useQuery({
     queryKey: ['registry', 'npm'],
     queryFn: ({ signal }) => registryApi.listNpmPackages(signal),
   });
-  const mobilePageItems = packages.slice((mobilePage - 1) * 20, mobilePage * 20);
+  const { page: mobilePage, setPage: setMobilePage, clampedFrom } = useMobilePage(packages.length);
+  const mobilePageItems = packages.slice(
+    (mobilePage - 1) * REGISTRY_PAGE_SIZE,
+    mobilePage * REGISTRY_PAGE_SIZE,
+  );
 
   const columns = [
     { title: t('registry.col.name'), dataIndex: 'name', key: 'name', render: (n: string) => <Text code>{n}</Text> },
@@ -294,6 +366,9 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
           // MOBILE-CARD-01：同 PyPI——窄屏用卡片替代 720px 表格；name + latest
           // 为一行，description 空则整行省略，安装命令保留复制。
           <div data-testid="registry-npm-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {clampedFrom && (
+              <MobilePageClampAlert testId="registry-npm-page-clamped" {...clampedFrom} />
+            )}
             {mobilePageItems.map((pkg) => (
               <Card key={pkg.name} size="small">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -327,8 +402,8 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
                 </div>
               </Card>
             ))}
-            {packages.length > 20 ? (
-              <Pagination size="small" current={mobilePage} pageSize={20} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
+            {packages.length > REGISTRY_PAGE_SIZE ? (
+              <Pagination size="small" current={mobilePage} pageSize={REGISTRY_PAGE_SIZE} total={packages.length} showSizeChanger={false} onChange={setMobilePage} />
             ) : null}
           </div>
         ) : (
@@ -338,7 +413,7 @@ function NpmTab({ publishOpen, setPublishOpen }: { publishOpen: boolean; setPubl
             rowKey="name"
             size="small"
             scroll={{ x: 720 }}
-            pagination={{ pageSize: 20 }}
+            pagination={{ pageSize: REGISTRY_PAGE_SIZE }}
           />
         )
       )}

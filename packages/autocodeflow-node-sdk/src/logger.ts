@@ -9,11 +9,19 @@ import { LogEntry, LogLevel } from './types';
  * 打不出来。context.ts 的 stringifyError 早已用 try/catch 兜住同一风险
  * （注释直指 "circular structures etc."），logger 这边漏了。
  *
- * 兜底策略：序列化失败时退化为 String(meta)，日志行为不变、绝不抛错。
+ * R254：BigInt 不再走「整段 String(meta)」降级——那会把所有字段丢成
+ * `[object Object]`。replacer 把 BigInt 转成带 `n` 后缀的字符串（如
+ * `9007199254740993n` → `"9007199254740993n"`），嵌套对象/数组都覆盖。
+ * 循环引用先由 redactMeta 换成 `[Circular]`；其它无法序列化的异常仍保留
+ * String(value) 兜底，日志行为不变、绝不抛错。
  */
 function safeStringify(value: unknown): string {
   try {
-    return JSON.stringify(value) ?? String(value);
+    return (
+      JSON.stringify(value, (_key: string, val: unknown) =>
+        typeof val === 'bigint' ? `${val.toString()}n` : val,
+      ) ?? String(value)
+    );
   } catch {
     return String(value);
   }
@@ -39,6 +47,8 @@ const MAX_META_DEPTH = 8;
 const REDACTED = '[REDACTED]';
 const MAX_DEPTH_MARKER = '[MaxDepth]';
 const CIRCULAR_MARKER = '[Circular]';
+/** R254：无法展开的 meta 节点（revoked Proxy / 抛错 getter 等）。 */
+const UNSUPPORTED_MARKER = '[Unsupported]';
 
 function redactMeta(
   value: unknown,
@@ -78,7 +88,18 @@ function redactMeta(
       }
     }
     if (Array.isArray(value)) {
-      return value.map((item) => redactMeta(item, depth + 1, seen));
+      // R254：数组元素读取也可能抛错（元素 getter / 原型链 getter），而且
+      // `.map` 一抛就会中断整个数组。改为逐元素兜底：坏元素记
+      // `[Unsupported]`，兄弟元素照常输出。
+      const out: unknown[] = new Array(value.length);
+      for (let index = 0; index < value.length; index += 1) {
+        try {
+          out[index] = redactMeta(value[index], depth + 1, seen);
+        } catch {
+          out[index] = UNSUPPORTED_MARKER;
+        }
+      }
+      return out;
     }
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
@@ -96,6 +117,12 @@ function redactMeta(
         : redactMeta(child, depth + 1, seen);
     }
     return out;
+  } catch {
+    // R254：顶层兜底——revoked Proxy 的 `Array.isArray` / `Object.keys`
+    // （以及被篡改的 ownKeys 等）都可能直接抛 TypeError。日志是排障的最后
+    // 一条观测通道，任何「为了打日志反而把异常抛回用户任务代码」都必须
+    // 收敛成可见标记，而不是崩溃。
+    return UNSUPPORTED_MARKER;
   } finally {
     seen.delete(value);
   }

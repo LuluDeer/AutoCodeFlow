@@ -2186,6 +2186,19 @@
 - 推送：develop `447d87f6..239d312d`（含 Round 252 + Round 253 + 交接 docs），远端 CI 由该 push 触发。
 - 本轮未收口（进 Round 254）：artifacts 锁占池连接跨越 100MB 写入、tmp 残留计数、symlink 跟随；registry 下载/删除并发窗口与 HEAD/CD；web backlog idle/骨架边界；node-sdk exports 与 BigInt/Proxy 边缘；架构 P1 产品决策。
 
+### Round 254 — 2026-12-08（artifacts 上传锁窗口收窄 + registry 下载单快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt）
+
+- 输入：4 个并行写 agent（artifacts / registry-pypi / RegistryPage / node-sdk）+ 1 个独立复核。
+  - `fix-artifacts-lock-scope`：`writeFile(tmp)` 移出 advisory lock，锁内只剩权威 `assertWithinCountCap` + `rename`；配额排除 `.name.tmp-*`；retention 每日清 24h tmp。真 PG 双 DataSource：19+2 → 恰好 20、1 成功 1 拒、同名重传成功、`pg_locks` 无残留。
+  - `fix-registry-download`：`_OpenFileResponse` 单次 `os.open` 快照，消除 stat→FileResponse 二次 stat 500 窗口；GET/HEAD 同鉴权语义、HEAD 不落 success 审计；Content-Disposition（ASCII + RFC 5987）、Range/ETag 回归；`requirements.txt` pin `starlette==1.10.0`。223 passed。
+  - `audit-registry-page`：移动端页码越界自愈 + 可见提示；上传 Modal 取消重置 + 首传同步锁；新增 `registry.pageClamped` 中英 key。24 page tests / 52 with ui09。
+  - `fix-node-sdk-network`：`isNetworkLevelError` 补 EPIPE；真实 TCP 半开连接观察 EPIPE/ECONNRESET 混合，回调 POST maxRetries=1 → 2 次真连接；BigInt replacer（`123n`）；revoked Proxy/数组 getter 返回 `[Unsupported]`。9 suites/187。
+  - `verify-round-254`：1 个 P2——retention 先 sweep tmp 刷新目录 mtime，使过期目录续命；已修（sweep 前缓存 dir mtime + newestMtimeMs 忽略 tmp + 真实 fs 用例）。
+- 集成：`check:atlas-counts --update`（admin-api 661/9696、node-sdk 9、registry 180）；`docs/OPEN-DECISIONS.md` EPIPE 行更新为已实测；`make check` 15/15。
+- **验证终态**：守卫链 146/146（146 解析/146 执行/diff 空）；admin-api 684 suites / 10,913 passed / 14 skipped；artifacts 定向 14/147（真 PG）；admin-web 516 files / 4,102 passed / 1 skipped；node-sdk 9/187；registry 223。
+- 验收级别：artifacts 真 PG 进程内集成 + 真 fs；registry ASGI TestClient + 真 fs（另单 worker uvicorn 冒烟）；web jsdom；node-sdk 真 loopback TCP；无真实浏览器/真机/多 worker。
+- 本轮未收口（进 Round 255）：artifacts tmp 最长 48h / symlink / 权威计数 fail-open；registry Starlette 私有 API 耦合 / 多 worker / 上传删除竞态；web total=0 无提示；node-sdk BigInt 极端面 / exports / abort 形态；docs e2e 存量 51→52。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

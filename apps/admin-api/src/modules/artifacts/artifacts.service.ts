@@ -42,6 +42,7 @@ import {
   ARTIFACT_EXTENSION_FILTERS,
   getArtifactRootDir,
   isArtifactPathWithin,
+  isArtifactTmpName,
   MAX_ARTIFACT_COUNT,
   MAX_ARTIFACT_SIZE_BYTES,
   SAFE_ARTIFACT_NAME_RE,
@@ -114,9 +115,11 @@ export class ArtifactsService {
   private readonly logger = new Logger(ArtifactsService.name);
 
   /**
-   * P2-1：同一 execId 的「计数预检 → tmp 写入 → rename」串行化（**进程内**）。
+   * P2-1：同一 execId 的「**权威**计数预检 → rename」串行化（**进程内**）。
    * P2-2：进程内锁只解决同进程并发；跨副本的互斥由
    * `withUploadQuotaLock`（PG 会话级 advisory lock）负责，两层叠加。
+   * P2（本轮）：tmp 写入已移到这两层锁之外，锁内只保留 readdir + rename，
+   * 避免一次 100MB 写盘独占 1 条 PG 池连接（见 writeArtifact）。
    */
   private readonly uploadLock = new ArtifactUploadLock();
 
@@ -160,14 +163,24 @@ export class ArtifactsService {
     return path.join(base, name);
   }
 
-  /** 目录内文件数上限预检（上传前）；excludeName = 重传同名不占新名额。 */
+  /**
+   * 目录内文件数上限预检；excludeName = 重传同名不占新名额。
+   *
+   * P2（本轮）：`.name.tmp-*` 临时文件不计入配额。正式产物名由
+   * `SAFE_ARTIFACT_NAME_RE` 约束必须以字母/数字开头，永远不可能带前导点，
+   * 故这类条目只可能是未完成上传的 tmp（详见 ARTIFACT_TMP_NAME_RE 注释）。
+   * 同一判据同时用于锁外快速预检和锁内权威检查——快速预检只是省掉「目录已满
+   * 还白写 100MB tmp」的浪费，**最终判据永远是持锁后的这一次**。
+   */
   private assertWithinCountCap(execId: string, excludeName?: string): void {
     const dir = path.join(getArtifactRootDir(), execId);
     try {
       if (fs.existsSync(dir)) {
         const n = fs
           .readdirSync(dir)
-          .filter((entry) => entry !== excludeName).length;
+          .filter(
+            (entry) => entry !== excludeName && !isArtifactTmpName(entry),
+          ).length;
         if (n >= MAX_ARTIFACT_COUNT) {
           throw new AppError(ErrorCode.ARTIFACT_COUNT_LIMIT_REACHED, {
             max: MAX_ARTIFACT_COUNT,
@@ -183,12 +196,17 @@ export class ArtifactsService {
   /**
    * 落盘一个产物文件（buffer 已在内存，multer memoryStorage 已限 100MB）。
    *
-   * P2-1：同一 execId 串行化「预检 → 写入」，并发多个不同 name 不会各自读到
-   * 「未满」后一起落盘；重传同名也走同一把锁，但计数时排除自身（manifest key 不变）。
+   * 锁范围（P2 运营风险：降低上传对 DB 连接池的占用）：
+   *  - **锁外**：路径/大小/sha 校验、mkdir、writeFile(tmp)，以及一次只读快速预检；
+   *  - **锁内**（进程内锁 → PG advisory lock）：只做权威的 assertWithinCountCap +
+   *    rename(tmp, full)。
+   * rename 是元数据操作，advisory lock 独占池连接的时间从「一次最多 100MB 的
+   * 写盘」降为「一次 readdir + 一次 rename」，高并发上传不再长期挤占普通 API 的
+   * DB 连接池。
    *
-   * P2-2：进程内锁对**多副本**无效——副本 A/B 各自持锁、各自 readdir 到 19，
-   * 然后一起 rename，最终 21 个文件。故「计数预检 + 写文件」还必须在跨实例
-   * 互斥（PG advisory lock）里执行，见 `withUploadQuotaLock`。
+   * 并发语义不变：同一 execId 的「读目录 → 发布」仍被两层锁严格串行，后到者的
+   * 权威预检必然看见先到者已 rename 的文件；重传同名计数时排除自身（manifest
+   * key 不变，不占新名额）。
    */
   async saveArtifact(
     execId: string,
@@ -196,28 +214,27 @@ export class ArtifactsService {
     buf: Buffer,
     declaredSha256?: string,
   ): Promise<ExecutionArtifact> {
-    return this.uploadLock.runExclusive(execId, () =>
-      this.withUploadQuotaLock(execId, () =>
-        this.writeArtifact(execId, name, buf, declaredSha256),
-      ),
-    );
+    return this.writeArtifact(execId, name, buf, declaredSha256);
   }
 
   /**
-   * P2-2：跨实例互斥「计数预检 + 写文件」。
+   * P2-2：跨实例互斥「权威计数预检 + rename」。
    *
    * 复用 SystemConfigService 的 `withAdvisoryLock`（PG 会话级
    * `pg_advisory_lock`，key 经 FNV 哈希；拿锁失败 fail-closed，绝不退化成
    * 无锁 RMW）。key = `artifacts.upload.<execId>`：只按 execId 分域，不同执行
    * 的上传互不排队；同一执行无论落在哪个副本都争同一把锁。
    *
-   * 为什么整段写入都在锁内：配额判据是「目录内文件数」，只有「读目录 → 落盘」
-   * 整体互斥才能让后到者的 readdir 看见先到者已 rename 的文件。锁内工作 =
-   * 一次 readdir + 一次 tmp 写 + rename（100MB 上限），不使用 `read` 读面。
+   * 为什么锁内只剩「readdir + rename」：配额判据是「目录内文件数」，只有
+   * 「读目录 → 发布」原子段互斥才能让后到者的 readdir 看见先到者已 rename 的
+   * 文件；而 tmp 写入（可能 100MB）与这判据无关，放到锁外可以避免写盘期间
+   * 独占 1 条 PG 池连接。锁内回调只做一次 readdirSync + 一次 rename，不使用
+   * `read` 读面。
    *
    * 连接成本：`withAdvisoryLock` 每次独占 1 条池连接直到回调结束（见该方法
-   * 注释），故本路径会按「并发上传数」占用连接；执行器侧单次回调的上传并发
-   * 上限为 4（ARTIFACT_UPLOAD_CONCURRENCY），不同 execId 之间不互相阻塞。
+   * 注释），改造后按「并发上传数 × rename 时长」占用连接，而非 × 写盘时长；
+   * 执行器侧单次回调的上传并发上限为 4（ARTIFACT_UPLOAD_CONCURRENCY），不同
+   * execId 之间不互相阻塞。
    *
    * 降级边界：只有 **app.nodeEnv === "test"**（或测试替身未提供该配置）的构造
    * 替身（只有 `findOne`、没有 `withAdvisoryLock`）允许退化为仅进程内锁——否则
@@ -254,7 +271,19 @@ export class ArtifactsService {
     return locker.withAdvisoryLock(artifactUploadLockKey(execId), () => run());
   }
 
-  /** 若提供 declaredSha256 且与实际不符 → BadRequest；原子写 tmp → rename。 */
+  /**
+   * 若提供 declaredSha256 且与实际不符 → BadRequest。
+   *
+   * 执行顺序（P2 运营风险：昂贵写盘移出跨实例锁）：
+   *  1. **锁外**：路径/大小/sha 校验、只读快速预检、mkdir、writeFile(tmp)；
+   *  2. **锁内**（进程内锁 → advisory lock）：权威 assertWithinCountCap +
+   *     rename(tmp, full)（原子发布）；
+   *  3. 失败清理：任意失败 unlink(tmp)；rename 成功后失败 unlink(full)。
+   *
+   * 快速预检只是「目录已满时别白写 100MB tmp」的优化，**不能作为最终判据**：
+   * 它不在锁内，两个副本可能同时看到 19；真正的配额决定永远是持锁后的第二次
+   * assertWithinCountCap（此时先到者已 rename，后到者必然看到 20）。
+   */
   private async writeArtifact(
     execId: string,
     name: string,
@@ -265,12 +294,15 @@ export class ArtifactsService {
     if (buf.length > MAX_ARTIFACT_SIZE_BYTES) {
       throw new AppError(ErrorCode.ARTIFACT_TOO_LARGE);
     }
-    this.assertWithinCountCap(execId, name);
 
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     if (declaredSha256 && declaredSha256.toLowerCase() !== sha256) {
       throw new AppError(ErrorCode.ARTIFACT_SHA256_MISMATCH);
     }
+
+    // 锁外只读快速预检（best-effort）：满额时提前拒绝，避免白写整个 tmp。
+    // 不是最终判据，最终判据在下面的锁内（见方法头注）。
+    this.assertWithinCountCap(execId, name);
 
     const dir = path.dirname(full);
     await fs.promises.mkdir(dir, { recursive: true });
@@ -282,12 +314,22 @@ export class ArtifactsService {
     // 更要命的是发布后的登记失败时，已 publish 的文件没有任何 DB 行指向它——
     // 保留期清理只扫有行的目录，扫不到这个孤儿。三条路径统一收干净再抛原始
     // 异常（对齐 ai-media/sop-media.save 与 external-agent-bypass.atomicWrite）。
+    // 另：崩溃/挂死遗留的 tmp 由 ArtifactsRetentionService 每日按 mtime 清理。
     let published = false;
     try {
+      // 昂贵写盘在锁外：此时尚未申请 advisory lock，不占用任何 PG 池连接。
       await fs.promises.writeFile(tmp, buf);
-      // 原子发布：下载端只可能看到完整文件
-      await fs.promises.rename(tmp, full);
-      published = true;
+
+      await this.uploadLock.runExclusive(execId, () =>
+        this.withUploadQuotaLock(execId, async () => {
+          // 锁内只做两件事：权威判据 + 原子发布。
+          // 权威判据：持锁后重新读目录，必须看见先到者已 rename 的文件。
+          this.assertWithinCountCap(execId, name);
+          // 原子发布：下载端只可能看到完整文件
+          await fs.promises.rename(tmp, full);
+          published = true;
+        }),
+      );
 
       this.logger.log(
         `FEAT-05: stored artifact ${execId}/${name} (${buf.length} bytes, sha256=${sha256.slice(0, 12)}…)`,

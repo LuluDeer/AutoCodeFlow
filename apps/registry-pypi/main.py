@@ -8,6 +8,7 @@
   - 包下载
   - 基本认证（REGISTRY_USER / REGISTRY_PASS）
 """
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
@@ -20,11 +21,13 @@ import logging
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
 import time
 
+import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
@@ -49,7 +52,7 @@ if _CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "HEAD", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -1010,9 +1013,70 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
         _render_package_index(package_name, rows, len(files), len(by_version)))
 
 
-@app.get("/packages/{package_name}/{filename}")
-def download_package(package_name: str, filename: str, request: Request,
-                     _user: str = Depends(verify_auth)):
+class _OpenFileResponse(FileResponse):
+    """FileResponse 读取**已打开**文件对象的单快照版本（R254）。
+
+    背景：Starlette 1.10.0 的 ``FileResponse`` 只接受路径（responses.py:305
+    的 ``path: str | os.PathLike``）。构造后若 ``stat_result`` 缺失，``__call__``
+    会再次 ``os.stat(self.path)``（:353-358），``_open_file`` 又
+    ``anyio.open_file(self.path)``（:417-424）；handler 里 ``f.stat()`` 成功
+    后、响应真正 open 之前若制品被并发 delete，第二次 stat/open 会抛
+    ``FileNotFoundError`` → Starlette 包成 ``RuntimeError`` → 500。实测
+    ``FileResponse(open(...))`` 直接 ``TypeError``（expected str, bytes or
+    os.PathLike object, not BufferedReader）。
+
+    本类保留基类的 Range/ETag/Last-Modified/HEAD/Content-Disposition 逻辑：
+    - 用调用方的 ``os.fstat`` 快照填 ``stat_result``，基类不再 stat 路径；
+    - 覆盖 ``_open_file()``，只包装/消费已打开的 fd，绝不按路径重开；
+    - 覆盖 ``_handle_simple()`` 强制关闭 path send——否则 ASGI 服务器若声明
+      ``http.response.pathsend`` 扩展，基类会在发送时按 ``self.path`` 重新
+      打开，快照失效；
+    - ``__call__`` 的 finally 兜底关闭 fd（HEAD 或异常路径不会进入
+      ``_open_file``）。
+    """
+
+    def __init__(self, file_obj, *, path, stat_result=None, **kwargs):
+        self._file_obj = file_obj
+        super().__init__(
+            path=str(path),
+            stat_result=(
+                os.fstat(file_obj.fileno()) if stat_result is None else stat_result
+            ),
+            **kwargs,
+        )
+
+    @asynccontextmanager
+    async def _open_file(self):
+        file_obj = self._file_obj
+        self._file_obj = None
+        try:
+            async_file = anyio.wrap_file(file_obj)
+        except BaseException:
+            file_obj.close()
+            raise
+        try:
+            yield async_file
+        finally:
+            with anyio.CancelScope(shield=True):
+                await async_file.aclose()
+
+    async def _handle_simple(self, send, send_header_only, send_pathsend):
+        # pathsend 会在发送阶段按 self.path 重新 open；必须走 fd 流式路径。
+        await super()._handle_simple(send, send_header_only, False)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            file_obj = self._file_obj
+            self._file_obj = None
+            if file_obj is not None:
+                file_obj.close()
+
+
+def _serve_download(package_name: str, filename: str, request: Request,
+                    _user: str) -> Response:
+    """GET/HEAD 共用的下载实现（鉴权已由路由依赖完成）。"""
     # S9: path-traversal guard — reject filenames that escape the package directory
     safe_name = normalize(package_name)
     # NETOPT-5⑥: 包目录名同样过 is_safe_package_name——文件名侧的目录分量
@@ -1041,35 +1105,81 @@ def download_package(package_name: str, filename: str, request: Request,
                      reason="invalid_filename")
         raise HTTPException(status_code=404, detail="File not found")
     f = PACKAGES_DIR / safe_name / safe_filename
-    # P3-2：exists/is_file 与 FileResponse 的 open 之间制品可能被并发删除——
-    # 显式 stat 一次（404），否则缺失的文件会让 FileResponse 内部抛 RuntimeError
-    # 逃逸成 500。顺手把 size 带给审计。
+    # R254：单次 open 快照。此前是 f.stat() → FileResponse(path)：FileResponse
+    # 在响应阶段会按路径二次 stat/open，两步之间被并发 delete 时 Starlette 抛
+    # RuntimeError 逃逸成 500。现在只 open 一次，响应从同一 fd 读取——路径被
+    # 删除后已打开的文件仍能完整读完（POSIX unlink 语义），stat→open 的 500
+    # 窗口消失。O_NONBLOCK 只用于防止包目录里出现 FIFO 时 open 永久阻塞；
+    # fstat 后立即按非普通文件拒绝（与旧 f.is_file() 同一语义）。
     try:
-        size = f.stat().st_size
-    except OSError:
+        fd = os.open(f, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except (OSError, ValueError):
         # REG-AUDIT-1：并发删除 / 存储异常导致的 404 也必须留痕，否则
         # 「下载失败」在审计面与「没人下载过」无法区分。
         _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
                      user=_user, package=safe_name, filename=safe_filename,
                      reason="not_found")
         raise HTTPException(status_code=404, detail="File not found")
-    if not f.is_file():
-        # REG-AUDIT-1：stat 成功但不是普通文件（目录/设备等）——与「不存在」
-        # 同一对外语义（404），审计侧同样按 not_found 记。
+    try:
+        stat_result = os.fstat(fd)
+    except OSError:
+        os.close(fd)
         _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
                      user=_user, package=safe_name, filename=safe_filename,
                      reason="not_found")
         raise HTTPException(status_code=404, detail="File not found")
+    if not stat.S_ISREG(stat_result.st_mode):
+        # REG-AUDIT-1：open 成功但不是普通文件（目录/设备/FIFO 等）——与
+        # 「不存在」同一对外语义（404），审计侧同样按 not_found 记。
+        # 必须在 fdopen 之前判：fd 指向目录时 os.fdopen 会抛
+        # IsADirectoryError（fdopen 不在上面的 fstat 守卫里，会变成 500）。
+        os.close(fd)
+        _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
+                     user=_user, package=safe_name, filename=safe_filename,
+                     reason="not_found")
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        file_obj = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    size = stat_result.st_size
     # P2-2（2026-10-26 审计）：下载是私有制品外泄的主路径，直连 8003 时
-    # admin-api 完全看不见——FileResponse 前落 best-effort 审计（谁、取了
-    # 哪个包的哪个文件、多大）。下载是高频面：_audit_event 内部 try/except
-    # 兜底，审计写入失败绝不影响下载本身；行开销 = 一行 JSON 到 stderr，
-    # 内网低频可接受。若未来需要压量，降级形态是「只记失败 + 成功按请求
-    # 采样」（登记，不做——审计的第一性质是「不能丢」）。
-    _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="success",
-                 user=_user, package=safe_name, filename=safe_filename,
-                 size=size)
-    return FileResponse(str(f))
+    # admin-api 完全看不见——响应前落 best-effort 审计（谁、取了哪个包的
+    # 哪个文件、多大）。下载是高频面：_audit_event 内部 try/except 兜底，
+    # 审计写入失败绝不影响下载本身；行开销 = 一行 JSON 到 stderr，内网低频
+    # 可接受。若未来需要压量，降级形态是「只记失败 + 成功按请求采样」（登记，
+    # 不做——审计的第一性质是「不能丢」）。
+    #
+    # HEAD 不落 success：它只取元数据、不传输制品字节，把 HEAD 记成下载会让
+    # 下载量/次数虚增；失败路径（404 等）仍按上面既有稳定码留痕。
+    if request.method != "HEAD":
+        _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="success",
+                     user=_user, package=safe_name, filename=safe_filename,
+                     size=size)
+    try:
+        return _OpenFileResponse(
+            file_obj, path=f, filename=safe_filename,
+            stat_result=stat_result)
+    except BaseException:
+        file_obj.close()
+        raise
+
+
+# GET/HEAD 共用 _serve_download：鉴权、路径闸、404 语义完全一致；HEAD 的 body
+# 由 FileResponse 的 send_header_only 分支保证为空。成功下载审计只记 GET——
+# HEAD 是探测/元数据请求，不传输制品字节，记成功会让「下载次数」虚增。
+@app.get("/packages/{package_name}/{filename}")
+def download_package(package_name: str, filename: str, request: Request,
+                     _user: str = Depends(verify_auth)) -> Response:
+    return _serve_download(package_name, filename, request, _user)
+
+
+@app.head("/packages/{package_name}/{filename}")
+def download_package_head(package_name: str, filename: str, request: Request,
+                          _user: str = Depends(verify_auth)) -> Response:
+    """HEAD：同 GET 的鉴权/404/响应头语义，无 body；不落下载成功审计。"""
+    return _serve_download(package_name, filename, request, _user)
 
 
 @app.delete("/admin/packages/{package_name}")

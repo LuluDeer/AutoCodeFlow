@@ -132,11 +132,23 @@ describe('TaskLogger', () => {
       }
     });
 
-    it('does not throw on BigInt meta', () => {
+    it('BigInt meta 序列化为带 n 后缀的字符串，嵌套对象/数组都覆盖', () => {
       const logger = new TaskLogger();
       const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
       try {
-        expect(() => logger.info('big', { n: 1n })).not.toThrow();
+        expect(() =>
+          logger.info('big', {
+            n: 9007199254740993n,
+            nested: { small: 1n, list: [2n, { deep: 3n }] },
+          }),
+        ).not.toThrow();
+        const line = String(infoSpy.mock.calls[0][0]);
+        expect(line).toContain('"n":"9007199254740993n"');
+        expect(line).toContain('"small":"1n"');
+        expect(line).toContain('["2n",{"deep":"3n"}]');
+        // 旧实现 BigInt 会先让 JSON.stringify 抛错，再退化成 [object Object]：
+        // 所有字段一起丢失，这条断言就是反证。
+        expect(line).not.toContain('[object Object]');
         expect(logger.getLogs()[0].message).toBe('big');
         expect(infoSpy).toHaveBeenCalledTimes(1);
       } finally {
@@ -396,6 +408,85 @@ describe('TaskLogger meta 脱敏（P3）', () => {
     const line = printed();
     expect(line).not.toContain('DEEP_SECRET');
     expect(line).toContain('[MaxDepth]');
+  });
+
+  // R254：redactMeta 的 Object.keys / Array.isArray / 数组元素读取都可能被
+  // revoked Proxy 或抛错 getter 打断。日志是用户任务代码的最后一条观测通道，
+  // 任何「为了打日志反而抛回调用点」都必须兜成 [Unsupported] 标记。
+  it('revoked Proxy 作为 meta 顶层：不崩溃，输出 [Unsupported]，entry.meta 原引用不变', () => {
+    const logger = new TaskLogger();
+    const { proxy, revoke } = Proxy.revocable(
+      { Authorization: 'Bearer REVOKED_SECRET' },
+      {},
+    );
+    revoke();
+
+    expect(() =>
+      logger.info('revoked-top', proxy as Record<string, unknown>),
+    ).not.toThrow();
+
+    const line = printed();
+    expect(line).toContain('[Unsupported]');
+    expect(line).not.toContain('REVOKED_SECRET');
+    expect(logger.getLogs()[0].meta).toBe(proxy);
+  });
+
+  it('嵌套 revoked Proxy：坏节点变 [Unsupported]，兄弟字段照常打印', () => {
+    const logger = new TaskLogger();
+    const { proxy, revoke } = Proxy.revocable({ ok: 'hidden' }, {});
+    revoke();
+    const meta = { bad: proxy, ok: 1 };
+
+    expect(() => logger.info('revoked-nested', meta)).not.toThrow();
+
+    const line = printed();
+    expect(line).toContain('"bad":"[Unsupported]"');
+    expect(line).toContain('"ok":1');
+    expect(line).not.toContain('[object Object]');
+    expect(logger.getLogs()[0].meta).toBe(meta);
+  });
+
+  it('数组元素 getter 抛错：该元素变 [Unsupported]，兄弟元素保留且 entry.meta 原引用不变', () => {
+    const logger = new TaskLogger();
+    const list: unknown[] = ['a', 'b', 'c'];
+    Object.defineProperty(list, 1, {
+      enumerable: true,
+      configurable: true,
+      get(): never {
+        throw new Error('array element getter exploded');
+      },
+    });
+    const meta = { list, ok: 1 };
+
+    expect(() => logger.info('array-getter', meta)).not.toThrow();
+
+    const line = printed();
+    expect(line).toContain('"list":["a","[Unsupported]","c"]');
+    expect(line).toContain('"ok":1');
+    expect(line).not.toContain('[object Object]');
+    expect(logger.getLogs()[0].meta).toBe(meta);
+    expect(logger.getLogs()[0].meta!.list).toBe(list);
+  });
+
+  it('数组原型链上的抛错索引 getter 同样按元素兜住，不抛回调用点', () => {
+    const logger = new TaskLogger();
+    // 只污染这一条数组的原型链（不碰全局 Array.prototype，否则 TaskLogger
+    // 自己的 entries.push 也会被无 setter 的 0 号 getter 挡住）。
+    const proto: object = Object.create(Array.prototype);
+    Object.defineProperty(proto, '0', {
+      configurable: true,
+      get(): never {
+        throw new Error('array prototype[0] getter exploded');
+      },
+    });
+    const list = new Array(1); // 无自有 0 号元素，读取时落到原型 getter
+    Object.setPrototypeOf(list, proto);
+
+    expect(() => logger.info('array-proto-getter', { list, ok: 1 })).not.toThrow();
+    const line = printed();
+    expect(line).toContain('"list":["[Unsupported]"]');
+    expect(line).toContain('"ok":1');
+    expect(line).not.toContain('[object Object]');
   });
 });
 

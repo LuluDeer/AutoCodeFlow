@@ -1,10 +1,14 @@
 /**
- * P2-1：per-execId 上传串行化（**进程内**）。
+ * P2-1：per-execId 的「权威计数预检 → rename」串行化（**进程内**）。
  *
- * 同一 execId 的「计数预检 → tmp 写入 → rename」必须互斥，否则并发上传会各自
- * 读到「未满」后一起落盘，突破 MAX_ARTIFACT_COUNT。本类只覆盖同进程并发；
- * 多副本（P2-2）另由 SystemConfigService.withAdvisoryLock 的 PG 会话级
- * advisory lock 串行，两者叠加（进程内锁先挡一层，减少跨实例锁争用）。
+ * 同一 execId 的「读目录 → 发布」必须互斥，否则并发上传会各自读到「未满」后
+ * 一起落盘，突破 MAX_ARTIFACT_COUNT。本类只覆盖同进程并发；多副本（P2-2）另由
+ * SystemConfigService.withAdvisoryLock 的 PG 会话级 advisory lock 串行，两者
+ * 叠加（进程内锁先挡一层，减少跨实例锁争用）。
+ *
+ * 注意：昂贵的 tmp 写入不在这把锁内——`ArtifactsService.writeArtifact` 先在锁外
+ * 完成 writeFile(tmp)，再进来只做一次 readdir + rename，避免写盘期间占住
+ * advisory lock 的 PG 池连接（P2 运营风险）。
  */
 export class ArtifactUploadLock {
   private readonly locks = new Map<string, Promise<void>>();

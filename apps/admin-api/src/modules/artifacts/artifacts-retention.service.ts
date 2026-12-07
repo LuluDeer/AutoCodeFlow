@@ -5,7 +5,11 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, In, Repository } from "typeorm";
 import * as fs from "fs";
 import * as path from "path";
-import { getArtifactRootDir } from "./artifacts.constants";
+import {
+  ARTIFACT_TMP_STALE_MS,
+  getArtifactRootDir,
+  isArtifactTmpName,
+} from "./artifacts.constants";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 // ARTIFACTS-INDEX-46: 产物索引表（TTL 清理与 jsonb 清单列同批回收）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
@@ -45,6 +49,8 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  * execId 形状」，marker 会让存量部署在升级后首轮上传前完全停止清理，且
  * marker 自身也会成为 root 下的非 UUID 条目——收益不抵复杂度（残余风险见
  * 报告：共享目录里恰好存在 UUID 形状子目录时仍会被当作产物目录）。
+ * P2（Round 254）：每日清理顺带遍历 UUID 目录，best-effort 删除 mtime 超过
+ * ARTIFACT_TMP_STALE_MS（24h）的 `.name.tmp-*` 上传残留（见 sweepStaleTmpFiles）。
  */
 
 @Injectable()
@@ -115,9 +121,12 @@ export class ArtifactsRetentionService {
     const root = getArtifactRootDir();
     if (!fs.existsSync(root)) return 0;
     const retentionDays = this.resolveRetentionDays();
-    const cutoffMs = now.getTime() - retentionDays * 86_400_000;
+    const nowMs = now.getTime();
+    const cutoffMs = nowMs - retentionDays * 86_400_000;
 
     let removed = 0;
+    // P2（本轮）：本轮清掉的崩溃遗留上传 tmp 数（只用于日志；返回值仍是目录数）。
+    let removedTmpFiles = 0;
     let entries: string[] = [];
     // NETOPT-8⑦: 本轮被清盘的 execId（目录名即执行 id）——清盘后同步置空
     // 这些执行的 DB artifacts 清单列
@@ -152,12 +161,23 @@ export class ArtifactsRetentionService {
         // （运行数日，期间持续产出新产物）的目录因旧文件先行过期而被整目录
         // 连坐清除，近期产物一并丢失。最新 mtime 早于保留期 ⟺ 整目录在保留
         // 期内无任何更新，删除才安全。
-        const newest = this.newestMtimeMs(dir);
+        //
+        // P2（Round 254 复核）：目录 mtime 必须在清理 tmp **之前**取。unlink
+        // 目录项会刷新父目录 mtime；旧顺序「先 sweep tmp 再 newestMtimeMs」
+        // 会让刚清过 tmp 的目录看起来「刚刚更新」，把已过期目录额外续命一轮。
+        // 这里先取原始 dir mtime，且 newestMtimeMs 忽略 tmp 条目；tmp 清理放
+        // 在**确认目录未过期之后**（过期目录直接整目录 rm，tmp 随之消失）。
+        const dirMtimeBefore = fs.statSync(dir).mtimeMs;
+        const newest = this.newestMtimeMs(dir, dirMtimeBefore);
         if (newest !== null && newest < cutoffMs) {
           await fs.promises.rm(dir, { recursive: true, force: true });
           removed++;
           removedExecIds.push(entry);
+          continue;
         }
+        // 未过期目录：best-effort 清理 mtime 超过 ARTIFACT_TMP_STALE_MS 的
+        // `.name.tmp-*`（正在写的 tmp mtime 是新的，不会被误删）。
+        removedTmpFiles += await this.sweepStaleTmpFiles(dir, nowMs);
       } catch (err) {
         // best-effort：跳过该目录，等下一轮。
         this.logger.debug(
@@ -180,6 +200,12 @@ export class ArtifactsRetentionService {
     // task_executions.id（uuid 列）同形——此前「先删再过滤」的 DB 侧形状校验
     // 不再是必需的兜底，保留在删除面即可（非 UUID 条目根本没进 removedExecIds，
     // 不会出现 PG 22P02 让整 chunk 永久失败）。
+
+    if (removedTmpFiles > 0) {
+      this.logger.log(
+        `FEAT-05: 清理 ${removedTmpFiles} 个崩溃遗留的产物临时文件（mtime 超过 ${ARTIFACT_TMP_STALE_MS / 3_600_000}h）`,
+      );
+    }
 
     // NETOPT-8⑦: 磁盘清盘后同步清 DB 清单——修复 30（磁盘 TTL）-90（DB 行）
     // 天窗口内「详情仍列产物但下载 404」的两侧不一致。DB 侧整体 best-effort：
@@ -280,15 +306,57 @@ export class ArtifactsRetentionService {
   }
 
   /**
+   * P2（本轮）：清理一个 execId 目录内挂死/崩溃遗留的上传临时文件。
+   *
+   * 只认 `.name.tmp-*` 形态（`ARTIFACT_TMP_NAME_RE`）且 mtime 早于
+   * now - ARTIFACT_TMP_STALE_MS（24h）的**普通文件**：
+   *  - 正式产物名不允许前导点（SAFE_ARTIFACT_NAME_RE），不会误伤正式产物；
+   *  - 正在写的 tmp mtime 是刚刚（一次 100MB 内存写最多秒级），24h 阈值远大于
+   *    任何正常上传耗时，不会误删在写文件；
+   *  - 单文件 stat/unlink 失败只跳过（best-effort），不影响目录级 TTL 判断。
+   *
+   * 返回清理的文件数（仅用于日志）。
+   */
+  private async sweepStaleTmpFiles(
+    dir: string,
+    nowMs: number,
+  ): Promise<number> {
+    const cutoffMs = nowMs - ARTIFACT_TMP_STALE_MS;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const entry of entries) {
+      if (!isArtifactTmpName(entry)) continue;
+      try {
+        const file = path.join(dir, entry);
+        const st = fs.statSync(file);
+        if (!st.isFile() || st.mtimeMs >= cutoffMs) continue;
+        await fs.promises.unlink(file);
+        removed += 1;
+      } catch {
+        // best-effort：可能已被同轮其他实例删除/权限不足，跳过即可。
+      }
+    }
+    return removed;
+  }
+
+  /**
    * A-10: 目录内最新文件 mtime（毫秒）；空目录/不可读回退目录自身 mtime。
    * 判据语义：目录内最近一次产物落盘时间早于保留期才过期——新旧产物混合的
    * 目录因新产物而整体保留（此前取最旧 mtime 会把近期产物连坐清除）。
    */
-  private newestMtimeMs(dir: string): number | null {
+  private newestMtimeMs(dir: string, dirMtimeBefore?: number): number | null {
     const st = fs.statSync(dir);
     if (!st.isDirectory()) return null;
-    let newest = st.mtimeMs;
+    // 目录 mtime 用调用方在 sweep 前取的快照（若提供）：unlink tmp 会刷新它。
+    let newest = dirMtimeBefore ?? st.mtimeMs;
     for (const f of fs.readdirSync(dir)) {
+      // tmp 是未完成上传的中间态，不是「产物更新」——不能延长目录保留期。
+      if (isArtifactTmpName(f)) continue;
       const fst = fs.statSync(path.join(dir, f));
       if (fst.mtimeMs > newest) newest = fst.mtimeMs;
     }

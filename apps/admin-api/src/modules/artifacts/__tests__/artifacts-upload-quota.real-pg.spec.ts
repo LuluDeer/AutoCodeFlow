@@ -3,17 +3,20 @@
  * 真实临时目录；**不是** mock 锁）。
  *
  * P2-2：`ArtifactUploadLock` 只有进程内 Promise 链，多副本并发上传同一 execId
- * 会各自读到「19 < 20」后一起落盘（21 个文件）。修复把「计数预检 + 写文件」包进
- * `SystemConfigService.withAdvisoryLock('artifacts.upload.<execId>')`。
+ * 会各自读到「19 < 20」后一起落盘（21 个文件）。修复把「权威计数预检 + rename」
+ * 包进 `SystemConfigService.withAdvisoryLock('artifacts.upload.<execId>')`。
+ *
+ * Round 254：writeFile(tmp) 移到 advisory lock **之外**（锁内只 readdir + rename）。
+ * 并发语义不变：两个副本都可以先各自把 tmp 写完，但后到者的权威预检必须等先到者
+ * 发布（rename）后才能发生，从而看到 20 并被拒；被拒者清理自己的 tmp。
  *
  * 本 spec 用**两个 ArtifactsService 实例**模拟两个副本：各自持独立的进程内锁，
  * 各自持独立的 DataSource（= 两个 PG 会话，等价于两个进程），共享同一个产物
- * 临时目录。没有跨实例锁时两个预检都会读到 19；有锁时后到者的预检必须等先到者
- * 提交（rename）后才能发生，从而看到 20 并被拒。
+ * 临时目录。
  *
  * 门控：与 `config.advisory-lock.real-pg.spec.ts` 同口径——无 `DB_HOST` 自动
  * skip（普通本地 `npm test` 不执行），CI 的 admin-api job 提供 DB_HOST 即真跑。
- * 运行方式：`DB_HOST=127.0.0.1 npx jest src/modules/artifacts --runInBand`。
+ * 运行方式：`DB_HOST=127.0.0.1 npm test -- src/modules/artifacts --runInBand`。
  */
 import * as fs from "fs";
 import * as os from "os";
@@ -159,6 +162,10 @@ describeWithPg(
       // 副作用断言：磁盘上恰好 20 个文件（旧实现是 21）
       const files = fs.readdirSync(execDir).filter((f) => !f.startsWith("."));
       expect(files).toHaveLength(MAX_ARTIFACT_COUNT);
+      // 被拒副本已清理自己锁外写出的 tmp：目录里没有隐藏残留
+      expect(fs.readdirSync(execDir).filter((f) => f.startsWith("."))).toEqual(
+        [],
+      );
     });
 
     it("锁在 finally 释放：满额后再次上传立即被拒（不会卡在 advisory lock 上）", async () => {
@@ -174,6 +181,10 @@ describeWithPg(
       ).rejects.toMatchObject({ errorCode: "ARTIFACT_COUNT_LIMIT_REACHED" });
       // 锁泄漏（unlock 未执行）时这里会一直等到 jest 超时；正常应在毫秒级返回。
       expect(Date.now() - started).toBeLessThan(5000);
+      // 锁外写出的 tmp 也随失败清理
+      expect(fs.readdirSync(execDir).filter((f) => f.startsWith("."))).toEqual(
+        [],
+      );
 
       // 会话级 advisory lock 未残留：同一 key 的锁计数为 0。
       const lockKey = SystemConfigService.advisoryLockKey(LOCK_KEY);
@@ -183,6 +194,30 @@ describeWithPg(
         [lockKey],
       );
       expect(rows[0].n).toBe(0);
+    });
+
+    it("满 20 后同名重传仍成功（不占新名额），目录恰好 20", async () => {
+      const execDir = path.join(root, EXEC_ID);
+      const target = "seed-00.bin";
+      expect(fs.existsSync(path.join(execDir, target))).toBe(true);
+
+      const replica = buildReplica(dsA);
+      const stored = await replica.saveArtifact(
+        EXEC_ID,
+        target,
+        Buffer.from("replaced"),
+      );
+
+      expect(stored).toMatchObject({ name: target, size: 8 });
+      expect(fs.readFileSync(path.join(execDir, target), "utf8")).toBe(
+        "replaced",
+      );
+      expect(
+        fs.readdirSync(execDir).filter((f) => !f.startsWith(".")),
+      ).toHaveLength(MAX_ARTIFACT_COUNT);
+      expect(fs.readdirSync(execDir).filter((f) => f.startsWith("."))).toEqual(
+        [],
+      );
     });
   },
 );

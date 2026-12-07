@@ -13,6 +13,39 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 234 轮 · artifacts 上传锁窗口收窄 + registry 下载单快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| artifacts 上传锁窗口 | `fix-artifacts-lock-scope`：把 ≤100MB 的 `writeFile(tmp)` 移到 advisory lock 之外，锁内只保留「权威 `assertWithinCountCap` + `rename`」；配额计数排除 `.name.tmp-*`；retention 每日清理 mtime >24h 的孤儿 tmp。真 PG 双 DataSource 仍验证 19+2 → 恰好 20、1 成功 1 拒、同名重传成功、`pg_locks` 无残留。 | 6 文件 + 146→147 用例 |
+| registry 下载面 | `fix-registry-download`：`_OpenFileResponse` 单次 `os.open` 快照（fstat / 流同源），消除 stat→FileResponse 二次 stat 的 500 窗口；GET/HEAD 共用鉴权/404，HEAD 不落 success 下载审计；补 `Content-Disposition`（ASCII + RFC 5987 非 ASCII）、Range/ETag 回归；`requirements.txt` 固定 `starlette==1.10.0`（依赖其内部 `_open_file/_handle_simple` 契约）。 | 3 文件 + 9 新用例 |
+| RegistryPage 双缺陷 | `audit-registry-page`：① 移动端 `mobilePage` 越界后显示空白卡片且分页器消失 ⇒ 渲染期钳到末页 + 可见 `registry.pageClamped` 提示；② 上传 Modal 取消后表单/文件残留 + 首传在途二次提交 ⇒ `closeUploadModal()` 统一 resetFields + `uploadLockRef` 同步锁。 | 4 文件 + 9 用例（page 24 / ui09 52） |
+| node-sdk 网络/序列化 | `fix-node-sdk-network`：`isNetworkLevelError` 补 `EPIPE`（真实 TCP 半开连接本机观察 EPIPE/ECONNRESET 混合，回调 POST `maxRetries=1` 真发 2 次）；`safeStringify` BigInt replacer（`123n`）；`redactMeta` 对 revoked Proxy / 抛错数组 getter 返回 `[Unsupported]` 不抛回调用点。 | 4 文件 + 8 用例 |
+| 独立复核 | `verify-round-254`：无阻断；发现 1 个 P2——retention 先 sweep tmp 会刷新目录 mtime，使过期目录额外续命一轮。已由 lead 修复（sweep 前缓存 dir mtime + `newestMtimeMs` 忽略 tmp）并补「过期目录 + stale tmp 仍应删除」真实临时目录用例；其余 P3 登记。 | 复核报告 + 1 修 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `661 / 9696`、node-sdk `9`、registry-pypi `180`（本轮新增 1 个 node-sdk spec、9 个 registry 用例、1 个 admin-api 用例）。
+- `docs/OPEN-DECISIONS.md` 的 EPIPE 行从「未实测」更新为「已实测（2026-12-08，R254）：真实 TCP 半开连接 EPIPE/ECONNRESET 混合，白名单已补并加回归」。
+- 复核 P2 修复：`artifacts-retention.service.ts` 先取目录原始 mtime 再判断过期，`newestMtimeMs(dir, dirMtimeBefore)` 忽略 tmp 条目；过期目录直接 `rm`，不再先 sweep。新增真实 fs 用例并全绿。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **684 suites / 10,913 passed / 14 skipped**；artifacts 定向（`DB_HOST=127.0.0.1`）**14 suites / 147 passed**（含真 PG 双副本）；admin-web **516 files / 4,102 passed / 1 skipped**；node-sdk **9 suites / 187 passed**；registry-pypi **223 passed**。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 executor-node / executor-python / acf-cli / mcp / desktop 全量**：这些包本轮零改动，`make check` 已覆盖其 typecheck。
+
+**验收级别如实声明**：artifacts 为**真实 PG 进程内集成 + 真临时目录**（两 DataSource/两 PG 会话，不是双 OS 进程）；registry-pypi 为 **ASGI TestClient + 真实临时文件系统**（另做单 worker 真实 uvicorn 冒烟：GET/HEAD/Range/边读边删）；admin-web 为 **jsdom 单测**；node-sdk 为**真实 loopback TCP + 真 axios**；无真实浏览器、真机、多 worker/双容器验收。
+
+**没做/留给下一轮**
+- **artifacts P3**：孤儿 tmp 最长约 48h 才清（24h 阈值 + 每日一轮）；`sweepStaleTmpFiles` 对 UUID 形状的 symlink 目录仍会跟随（应 lstat/realpath 拒）；权威 `assertWithinCountCap` 对 `readdir` 非 BadRequest 异常仍 fail-open；无真实双进程/双容器压力验证。
+- **registry-pypi P3**：`_OpenFileResponse` 依赖 Starlette 私有 `_open_file/_handle_simple`（已 pin 1.10.0，升级需回归）；多 worker/共享卷未测；上传 vs 删除仍可能双 500（不损坏）；预检 411/413 无审计；`requirements-dev` 的 `httpx>=0.27` 无上界（Starlette 已提示 httpx2 迁移）。
+- **admin-web P3**：`total===0 && page>1` 时不显示钳位提示（只在有数据时提示）；上传防双发是客户端锁，服务端重复包防护未做；真实浏览器布局/滚动未验。
+- **node-sdk P3**：真实半开连接 EPIPE/ECONNRESET 比例随 OS/负载变化（测试接受两者）；BigInt 在 `toJSON()` 返回值/TypedArray 内未单独覆盖；Proxy `ownKeys` 等极端 trap 只有顶层兜底；`exports` 仍暂缓（破坏 ESM default/深导入，留待 3.0）；默认 abort 错误形态已从 axios `CanceledError` 变 DOMException。
+- **文档存量**：`docs/atlas/07-testing/README.md` 的根级 e2e 仍写「51 例 / 三份 spec」，实际 4 份 / 52 例（本轮只维护了 `check-atlas-counts` 管理的 12 个数字点）。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 233 轮 · artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

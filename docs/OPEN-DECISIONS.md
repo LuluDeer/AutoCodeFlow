@@ -93,7 +93,7 @@
 | system-config 密钥静态明文 | 同上 | ADR-028 |
 | python 侧**嵌套 zip >64 MiB 仅 warn**（admin 是 fail-closed） | 未统一 | R94 |
 | Slack / Feishu **path 型凭据**日志不掩（掩 path 会破坏「掩码回传保存」） | 有意保留 | R150-A1 |
-| node `isNetworkLevelError` 白名单可能漏 `EPIPE` 类 | **未实测**（需真 socket 半关） | R177-A1 遗留 4 |
+| node `isNetworkLevelError` 白名单可能漏 `EPIPE` 类 | **已实测并修复（2026-12-08，R254）**：真实 TCP 半开连接下 Node 26/macOS 观察到 `EPIPE`（5/12）与 `ECONNRESET`（7/12）混合；白名单已补 `EPIPE`，并加真实 socket + code 替身两条回归 | R177-A1 遗留 4 → R254 |
 
 ### C1. 审批单 `preview` 的两条残余（S1-C3 落地时由实施方自析，2026-11-01）— **残余①已由值级脱敏防线收口（2026-11-21，R289，`1fb7d6f9`）**
 

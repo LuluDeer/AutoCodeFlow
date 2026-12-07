@@ -287,6 +287,175 @@ class TestDownload:
         assert resp.status_code == 404
 
 
+class TestDownloadConcurrencyAndHttpSemanticsR254:
+    """R254：单次 open 快照、HEAD、Content-Disposition、Range 回归。"""
+
+    @staticmethod
+    def _upload(client, name, filename, content=b"r254-bytes"):
+        return client.post(
+            "/", auth=AUTH,
+            data={"name": name, "version": "1.0.0"},
+            files={"content": (filename, content, "application/octet-stream")})
+
+    def test_concurrent_delete_after_open_still_serves_full_body(
+            self, client, tmp_packages_dir, monkeypatch):
+        """R254 反证：删除发生在 handler 快照之后、响应发送之前。
+
+        旧实现 ``f.stat()`` 成功后返回 ``FileResponse(str(f))``，Starlette 在
+        响应阶段按路径二次 stat/open；本钩子在该窗口 unlink 后旧实现必 500
+        （RuntimeError: File ... does not exist）。新实现已持有 fd，仍须完整
+        返回全部字节。
+        """
+        import main as m
+        name = "r254-race"
+        filename = "r254-race-1.0.0-py3-none-any.whl"
+        content = b"R254-single-open-snapshot-" * 5000
+        assert self._upload(client, name, filename, content).status_code == 200
+        artifact = tmp_packages_dir / name / filename
+        assert artifact.is_file()
+
+        real_audit = m._audit_event
+        deleted = []
+
+        def audit_then_unlink(*args, **kwargs):
+            real_audit(*args, **kwargs)
+            if (kwargs.get("action") == m.AUDIT_ACTION_DOWNLOAD
+                    and kwargs.get("result") == "success"):
+                artifact.unlink()
+                deleted.append(True)
+
+        # 成功审计在 handler 内、响应构造/发送之前——用它作为「stat 之后、
+        # 响应之前」的确定性删除点（旧实现的 FileResponse 此刻尚未 open）。
+        monkeypatch.setattr(m, "_audit_event", audit_then_unlink)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/packages/{name}/{filename}", auth=AUTH)
+
+        assert deleted == [True], "测试钩子未命中：删除必须发生在 open 之后、响应之前"
+        assert not artifact.exists()
+        assert resp.status_code == 200, (resp.status_code, resp.text[:200])
+        assert resp.content == content
+        assert resp.headers["content-length"] == str(len(content))
+
+    def test_directory_named_like_artifact_is_404_not_500(
+            self, client, tmp_packages_dir, audit_caplog):
+        """非普通文件（目录）仍是 404：fdopen 目录会抛 IsADirectoryError。"""
+        import main as m
+        package = tmp_packages_dir / "r254-dir"
+        artifact = package / "r254-dir-1.0.0-py3-none-any.whl"
+        artifact.mkdir(parents=True)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/packages/r254-dir/{artifact.name}", auth=AUTH)
+        assert resp.status_code == 404, (resp.status_code, resp.text[:200])
+        records = _audit_records(audit_caplog)
+        assert len(records) == 1, records
+        assert records[0]["result"] == "failure"
+        assert records[0]["reason"] == "not_found"
+
+    def test_head_matches_get_headers_no_body_and_no_success_audit(
+            self, client, audit_caplog):
+        name = "r254-head"
+        filename = "r254-head-1.0.0-py3-none-any.whl"
+        content = b"head-content-" * 128
+        assert self._upload(client, name, filename, content).status_code == 200
+
+        audit_caplog.clear()
+        head = client.head(f"/packages/{name}/{filename}", auth=AUTH)
+        assert head.status_code == 200
+        assert head.content == b""
+        # HEAD 不是下载成功：不传输制品字节，不落 success 审计。
+        assert _audit_records(audit_caplog) == []
+
+        get = client.get(f"/packages/{name}/{filename}", auth=AUTH)
+        assert get.status_code == 200
+        assert get.content == content
+        for header in ("content-type", "content-length", "etag",
+                       "last-modified", "content-disposition", "accept-ranges"):
+            assert head.headers[header] == get.headers[header], header
+        records = _audit_records(audit_caplog)
+        assert len(records) == 1, records
+        assert records[0]["result"] == "success"
+        assert records[0]["size"] == len(content)
+
+    def test_head_requires_auth_and_missing_file_keeps_404_semantics(
+            self, client, audit_caplog):
+        url = "/packages/r254-none/r254-none-1.0.0-py3-none-any.whl"
+        assert client.head(url).status_code == 401
+        audit_caplog.clear()
+        resp = client.head(url, auth=AUTH)
+        assert resp.status_code == 404
+        assert resp.content == b""
+        records = _audit_records(audit_caplog)
+        assert len(records) == 1, records
+        assert records[0]["action"] == "registry.pypi.download"
+        assert records[0]["result"] == "failure"
+        assert records[0]["reason"] == "not_found"
+
+    def test_content_disposition_ascii_is_attachment_filename(self, client):
+        name = "r254-cd-ascii"
+        filename = "r254-cd-ascii-1.0.0-py3-none-any.whl"
+        assert self._upload(client, name, filename).status_code == 200
+        resp = client.get(f"/packages/{name}/{filename}", auth=AUTH)
+        assert resp.status_code == 200
+        disposition = resp.headers["content-disposition"]
+        assert disposition == f'attachment; filename="{filename}"'
+        assert "\r" not in disposition and "\n" not in disposition
+        assert resp.headers["content-type"] == "application/octet-stream"
+
+    def test_content_disposition_non_ascii_uses_rfc5987_filename_star(self, client):
+        from urllib.parse import quote
+        name = "r254-cd-unicode"
+        filename = "café-1.0.0-py3-none-any.whl"
+        assert self._upload(client, name, filename).status_code == 200
+        resp = client.get(f"/packages/{name}/{quote(filename)}", auth=AUTH)
+        assert resp.status_code == 200
+        disposition = resp.headers["content-disposition"]
+        assert disposition == "attachment; filename*=utf-8''caf%C3%A9-1.0.0-py3-none-any.whl"
+        assert disposition.isascii(), "头值必须是 ASCII（RFC 5987 百分号编码）"
+        assert "\r" not in disposition and "\n" not in disposition
+
+    @pytest.mark.parametrize("payload", [
+        'evil"name-1.0.0-py3-none-any.whl',
+        "evil\r\nX-Injected: yes-1.0.0-py3-none-any.whl",
+        "evil\nX-Injected: yes-1.0.0-py3-none-any.whl",
+    ])
+    def test_download_filename_cannot_inject_headers(self, client, payload):
+        """引号/CRLF 文件名在下载闸按 404 拒，绝不进入响应头。"""
+        from urllib.parse import quote
+        resp = client.get(
+            f"/packages/r254-inject/{quote(payload, safe='')}", auth=AUTH)
+        assert resp.status_code == 404
+        assert "x-injected" not in resp.headers
+        assert "content-disposition" not in resp.headers
+
+    def test_range_request_still_returns_206_with_expected_headers(self, client):
+        name = "r254-range"
+        filename = "r254-range-1.0.0-py3-none-any.whl"
+        content = b"0123456789"
+        assert self._upload(client, name, filename, content).status_code == 200
+        url = f"/packages/{name}/{filename}"
+        resp = client.get(url, headers={"Range": "bytes=2-5"}, auth=AUTH)
+        assert resp.status_code == 206
+        assert resp.content == b"2345"
+        assert resp.headers["content-range"] == f"bytes 2-5/{len(content)}"
+        assert resp.headers["content-length"] == "4"
+        assert resp.headers["accept-ranges"] == "bytes"
+        full = client.get(url, auth=AUTH)
+        for header in ("etag", "last-modified", "content-type",
+                       "content-disposition"):
+            assert resp.headers[header] == full.headers[header], header
+
+    def test_unsatisfiable_range_still_returns_416(self, client):
+        name = "r254-range416"
+        filename = "r254-range416-1.0.0-py3-none-any.whl"
+        content = b"0123456789"
+        assert self._upload(client, name, filename, content).status_code == 200
+        resp = client.get(
+            f"/packages/{name}/{filename}",
+            headers={"Range": "bytes=999-1000"}, auth=AUTH)
+        assert resp.status_code == 416
+        assert resp.headers["content-range"] == f"bytes */{len(content)}"
+
+
 # ------------------------------------------------------------------------------
 # NETOPT-5⑥: 读取路径（package_index / download_package）此前直接
 # ``PACKAGES_DIR / normalize(name)``，包名安全闸 is_safe_package_name 只有
