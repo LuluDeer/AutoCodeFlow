@@ -20,6 +20,66 @@ function safeStringify(value: unknown): string {
 }
 
 /**
+ * P3（安全）：meta 脱敏。
+ *
+ * 用户把 `process.env` 或 axios `AxiosError` 直接当 meta 传入时，
+ * `config.headers.Authorization`、`*_TOKEN`、`DB_PASSWORD` 等会原样进入
+ * 执行日志（stdout 随执行记录持久化，可被管理员/日志系统读取）。这里在
+ * 序列化前递归复制并把敏感键的值替换成 `[REDACTED]`；只影响 console 输出，
+ * `entry.meta` 仍保留调用方原对象（不改原对象，调用方后续读到的值不变）。
+ *
+ * 键名用**子串**大小写不敏感匹配：真实来源的键名常带前缀
+ * （`AUTOFLOW_CALLBACK_TOKEN` / `GITHUB_TOKEN` / `DB_PASSWORD` / `X-Api-Key`），
+ * 全等匹配会漏掉它们。深度上限 + WeakSet 同时兜住循环引用；WeakSet 在
+ * 递归返回时删除，兄弟节点共享同一对象不会被误标为环。
+ */
+const SENSITIVE_META_KEY =
+  /(authorization|token|password|secret|api[-_]?key|cookie)/i;
+const MAX_META_DEPTH = 8;
+const REDACTED = '[REDACTED]';
+const MAX_DEPTH_MARKER = '[MaxDepth]';
+const CIRCULAR_MARKER = '[Circular]';
+
+function redactMeta(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_META_DEPTH) return MAX_DEPTH_MARKER;
+  if (seen.has(value)) return CIRCULAR_MARKER;
+  seen.add(value);
+  try {
+    // Date / AxiosError 等自带 toJSON：先按 JSON 语义展开（AxiosError 的
+    // toJSON 会带出 message/config，config.headers 再走下面的脱敏）。
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      try {
+        return redactMeta(
+          (toJSON as () => unknown).call(value),
+          depth + 1,
+          seen,
+        );
+      } catch {
+        // toJSON 自身抛错时退回按属性遍历，绝不让一条日志变成崩溃。
+      }
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => redactMeta(item, depth + 1, seen));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value)) {
+      out[key] = SENSITIVE_META_KEY.test(key)
+        ? REDACTED
+        : redactMeta(child, depth + 1, seen);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
  * Lightweight structured logger for task execution.
  *
  * Writes every entry to the appropriate `console.*` method and
@@ -77,7 +137,7 @@ export class TaskLogger {
     }
 
     const prefix = `[${entry.timestamp}] [${level.toUpperCase()}]`;
-    const suffix = meta ? ` ${safeStringify(meta)}` : '';
+    const suffix = meta ? ` ${safeStringify(redactMeta(meta))}` : '';
     const formatted = `${prefix} ${message}${suffix}`;
 
     switch (level) {

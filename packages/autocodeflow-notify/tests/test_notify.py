@@ -317,3 +317,28 @@ class TestFeishuChannel:
         import json
         body = json.loads(route.calls.last.request.content)
         assert body["channels"] == ["feishu"]
+
+
+class TestClientTimeout:
+    """N22/P2: 单阶段默认超时必须覆盖服务端扇出最坏 ~33s（否则假阴性）。"""
+
+    @pytest.mark.asyncio
+    async def test_default_timeout_covers_server_fanout(self):
+        client = NotifyClient(admin_api_url="http://localhost:3105")
+        try:
+            http_client = client._get_client()
+            # 3 次 ×10s + 1s/2s 退避 ≈ 33s；默认 45s 留出余量。
+            assert http_client.timeout.read >= 45.0
+            assert http_client.timeout.connect >= 45.0
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_explicit_timeout_is_honored(self):
+        client = NotifyClient(admin_api_url="http://localhost:3105", timeout=3.0)
+        try:
+            http_client = client._get_client()
+            assert http_client.timeout.read == 3.0
+            assert http_client.timeout.connect == 3.0
+        finally:
+            await client.aclose()

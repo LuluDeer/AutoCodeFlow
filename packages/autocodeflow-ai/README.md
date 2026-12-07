@@ -18,6 +18,16 @@ AutoCodeFlow 任务脚本的 AI 分析辅助库：为任务失败日志提供**�
   `choices` 为空）归类为 `invalid_response` 而不是 `unknown`；
 - 出站脱敏钩子（PK-17）：`redactor` 回调作用于所有送出的日志/错误文本，
   避免明文密钥流向第三方端点；提示词内置「不得回显凭据」约束；
+- 响应体有界（P3）：provider 响应走流式读取，超过 `MAX_RESPONSE_BYTES`
+  （2 MiB）立即中止并抛 `ResponseTooLargeError`（不重试，降级结果里
+  `error_kind="invalid_response"`），不会把整包响应灌进任务进程内存；
+  入库仍受 `RAW_RESPONSE_MAX_LENGTH`（8 KiB）约束；
+- prompt 输入有界（P3）：`task_name` 截到 512 字符、`error_message` 截到
+  4096 字符（`logs` 沿用既有 4000 字符预算）；
+- 结果字段归一化（P3）：`summary` / `root_cause` 恒为字符串，
+  `suggestions` 恒为列表（非列表的标量转为单元素列表），避免调用方按
+  list 迭代时逐字符遍历；两条降级路径的 `summary` 统一为
+  `"AI analysis unavailable"`，异常细节只进 `error_detail` / 日志；
 - `base_url` 兼容 base 形态（`.../v1`）与完整端点两种写法（自动归一化）。
 
 ## 安装

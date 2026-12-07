@@ -11,6 +11,7 @@ import {
   Req,
   Res,
   UploadedFile,
+  UseFilters,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
@@ -39,6 +40,8 @@ import {
   ArtifactUploadAuthGuard,
   type ArtifactUploadRequest,
 } from "./artifact-upload-auth.guard";
+// P2-2：multer 超限（LIMIT_FILE_SIZE）在 handler 之前抛出，必须由路由级过滤器归一。
+import { ArtifactUploadExceptionFilter } from "./artifact-upload-error.filter";
 import { MAX_ARTIFACT_SIZE_BYTES } from "./artifacts.constants";
 // A-2: 下载成功路径的审计落证（@Optional 与 notification.service 同先例——
 // ArtifactsModule 生产装配 imports AuditModule，存量测试未提供时旁路）。
@@ -162,6 +165,7 @@ export class ArtifactsController {
       "共享令牌被拒绝（SEC-1，需 per-executor 令牌）、或执行行未绑定执行器地址（fail-closed）",
   })
   @ApiResponse({ status: 404, description: "执行记录不存在" })
+  @UseFilters(ArtifactUploadExceptionFilter)
   @UseInterceptors(
     FileInterceptor("file", {
       storage: memoryStorage(),

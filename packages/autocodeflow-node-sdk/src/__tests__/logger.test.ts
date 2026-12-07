@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios';
 import { TaskLogger } from '../logger';
 import { LogLevel } from '../types';
 
@@ -218,5 +219,113 @@ describe('TaskLogger ring buffer (PK-24)', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P3（安全）：console 输出前递归脱敏 meta；entry.meta 保留原对象
+// ---------------------------------------------------------------------------
+// 反证：把 log() 里的 redactMeta(meta) 换回 meta，下面所有「不含明文」断言
+// 立即转红。
+describe('TaskLogger meta 脱敏（P3）', () => {
+  let infoSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    infoSpy.mockRestore();
+  });
+
+  const printed = (): string => String(infoSpy.mock.calls[0][0]);
+
+  it('递归脱敏敏感键并保留普通键，entry.meta 仍是原对象', () => {
+    const logger = new TaskLogger();
+    const meta = {
+      Authorization: 'Bearer SECRET',
+      nested: { GITHUB_TOKEN: 'ghp_x' },
+      ok: 1,
+    };
+    logger.info('x', meta);
+    const line = printed();
+    expect(line).not.toContain('SECRET');
+    expect(line).not.toContain('ghp_x');
+    expect(line).toContain('"ok":1');
+    expect(line.match(/\[REDACTED\]/g)).toHaveLength(2);
+    const entry = logger.getLogs()[0];
+    expect(entry.meta).toBe(meta);
+    expect(entry.meta!.Authorization).toBe('Bearer SECRET');
+    expect((entry.meta!.nested as Record<string, unknown>).GITHUB_TOKEN).toBe('ghp_x');
+  });
+
+  it('大小写不敏感的子串匹配覆盖 X-Api-Key / DB_PASSWORD / cookie', () => {
+    const logger = new TaskLogger();
+    logger.info('x', {
+      'X-Api-Key': 'KEY_SECRET_1',
+      DB_PASSWORD: 'PW_SECRET_2',
+      sessionCookie: 'COOKIE_SECRET_3',
+      ok: 1,
+    });
+    const line = printed();
+    expect(line).not.toContain('KEY_SECRET_1');
+    expect(line).not.toContain('PW_SECRET_2');
+    expect(line).not.toContain('COOKIE_SECRET_3');
+    expect(line.match(/\[REDACTED\]/g)).toHaveLength(3);
+  });
+
+  it('循环引用不崩溃，输出 [Circular] 且 entry.meta 保持原对象', () => {
+    const logger = new TaskLogger();
+    const meta: Record<string, unknown> = { ok: 1 };
+    meta.self = meta;
+    expect(() => logger.info('circular', meta)).not.toThrow();
+    expect(printed()).toContain('[Circular]');
+    expect(logger.getLogs()[0].meta).toBe(meta);
+  });
+
+  it('兄弟节点与对象数组共享引用不被误标 [Circular]（WeakSet 返回时 delete）', () => {
+    const logger = new TaskLogger();
+    const shared = { Authorization: 'Bearer SHARED_SECRET', ok: 2 };
+    logger.info('shared', { a: shared, b: shared, list: [shared, shared] });
+    const line = printed();
+    expect(line).not.toContain('SHARED_SECRET');
+    expect(line).not.toContain('[Circular]');
+    expect(line.match(/\[REDACTED\]/g)).toHaveLength(4);
+    expect(line.match(/"ok":2/g)).toHaveLength(4);
+  });
+
+  it('AxiosError 形态的 toJSON 被展开，config.headers.Authorization 被脱敏', () => {
+    const logger = new TaskLogger();
+    const axiosErr = new AxiosError('boom', 'ERR_BAD_REQUEST', {
+      headers: { Authorization: 'Bearer AX_SECRET', 'X-Api-Key': 'KEY123' },
+    } as never);
+    logger.info('x', { error: axiosErr });
+    const line = printed();
+    expect(line).not.toContain('AX_SECRET');
+    expect(line).not.toContain('KEY123');
+    expect(line).toContain('"message":"boom"');
+    expect(line.match(/\[REDACTED\]/g)).toHaveLength(2);
+    expect(logger.getLogs()[0].meta!.error).toBe(axiosErr);
+  });
+
+  it('Date.toJSON 返回字符串后被原样保留，不抛错', () => {
+    const logger = new TaskLogger();
+    const at = new Date('2026-01-02T03:04:05.000Z');
+    logger.info('date', { at, ok: 1 });
+    expect(printed()).toContain('2026-01-02T03:04:05.000Z');
+    expect(logger.getLogs()[0].meta!.at).toBe(at);
+  });
+
+  it('超过 8 层以 [MaxDepth] 截断，深处敏感值不外泄', () => {
+    const logger = new TaskLogger();
+    let deep: Record<string, unknown> = {
+      Authorization: 'Bearer DEEP_SECRET',
+      leaf: 1,
+    };
+    for (let i = 0; i < 9; i++) deep = { child: deep };
+    logger.info('deep', deep);
+    const line = printed();
+    expect(line).not.toContain('DEEP_SECRET');
+    expect(line).toContain('[MaxDepth]');
   });
 });

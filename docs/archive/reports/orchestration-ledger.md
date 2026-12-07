@@ -2160,6 +2160,18 @@
 - PR：#218~#228 已合并；#229 以 1670f166 supersede 关闭；#217 已合并；open PR=0。
 - 验证：check:release-config / version-line / size / bundle-drift 绿；最终 develop CI 重跑待确认。
 
+### Round 252 — 2026-12-07（node-sdk P3 补测收口 + artifacts P2 + notify/ai P2 + 架构约束文档化）
+
+- 输入：4 个并行 agent（node-sdk 收口 / artifacts P2 / notify+ai P2 / 架构 P1 文档）。
+  - `fix-node-sdk-p3-finalize`：工作区 3 个未提交 P3 改动只改了注释未改实现——`context.ts` 仍是 `TRACE_ID` ⇒ 改 `AUTOFLOW_TRACE_ID || TRACE_ID`（execute.ts:1626 真注入）；`sleep`/`redactMeta` 正确，补 14 条测试（真实 AbortController、meta 递归脱敏 + 引用不变 + AxiosError.toJSON）。
+  - `fix-artifacts-p2`：计数排除同名 + per-execId `ArtifactUploadLock`；multer 超限归一 `ARTIFACT_TOO_LARGE`；API Key 主体 `id ?? userId` 归一（缺则 403 非 500）。
+  - `fix-notify-ai-p2`：notify 默认 timeout 10s→45s + auth 文档口径；ai `client.stream` 2MiB 上限 + prompt 截断 + 降级文案统一 + 字段类型归一化。
+  - `audit-architecture-p1-doc`：4 项架构约束复核仍成立 ⇒ `config.md` 追加「已知架构约束与待决事项」节（只文档不改代码）；修正「裸 JWT 无清洗」的过时结论（sanitize-secrets 已扩展但只挂特定面）。
+- 集成：`check:atlas-counts` node-sdk 6→7 用 `--update` 同步。
+- **验证终态**：守卫 146/146；admin-api 681 suites/10,892 passed；node-sdk 7/167；lib-notify 39；lib-ai 81；lint/typecheck/docs/sdk-docs/release-config 全绿。
+- 验收级别：artifacts 单测+真实临时目录；node-sdk/notify/ai 单测/内存替身；架构静态复核+历史 PG 证据。
+- 本轮未收口（进 Round 253）：架构 P1 产品决策（共享 UID / CASCADE 优先）；artifacts 跨实例并发；notify auth 镜像文档；node-sdk 真实网络 abort；本地develop 未 push。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

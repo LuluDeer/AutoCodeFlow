@@ -11,6 +11,14 @@ leaves the process; with ``redactor=None`` the raw text is sent unchanged
 warning). An ``openai`` run without an ``api_key`` now fails fast with
 ``ValueError`` instead of emitting a literal ``Authorization: Bearer None``
 header, and the prompt templates forbid echoing credentials back.
+
+Response/input bounds (P3): the provider response is read as a stream and
+aborted once ``MAX_RESPONSE_BYTES`` (2 MiB) is exceeded — a rogue provider can
+no longer push an unbounded body into the task process before parsing.
+User-controlled ``task_name`` / ``error_message`` are truncated before they
+reach the prompt. Parsed fields are type-normalized (``suggestions`` is always
+a list), and both fallback paths use the same fixed summary string; exception
+details stay in ``error_detail`` / logs only.
 """
 from __future__ import annotations
 
@@ -25,9 +33,27 @@ logger = logging.getLogger(__name__)
 
 # NETOPT-10-6: raw_response 入库上限——模型跑飞/超长回复时内存与存储有界。
 RAW_RESPONSE_MAX_LENGTH = 8 * 1024
+# P3: 解析输入（HTTP 响应体）上限——与 autocodeflow-http 同量级（2 MiB）。
+# resp.json() 会先把**整包**读进内存，2 MiB 之后才谈 RAW_RESPONSE_MAX_LENGTH
+# 的入库截断；这里在流式读取阶段就封顶。
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+# P3: 送进 prompt 的用户可控字段上限（先截断再定界，token 预算有界）。
+TASK_NAME_MAX_LENGTH = 512
+ERROR_MESSAGE_MAX_LENGTH = 4096
+# P3: 两条降级路径共用的固定 summary——异常细节只进 error_detail / 日志。
+FALLBACK_SUMMARY = "AI analysis unavailable"
 # NETOPT-10-6: 429/5xx/网络类瞬时失败的有界重试（总尝试 = 1 + 1 次退避重试）。
 AI_CALL_MAX_ATTEMPTS = 2
 AI_RETRY_DELAY_S = 0.5
+
+
+class ResponseTooLargeError(RuntimeError):
+    """P3: provider 响应体超过 ``MAX_RESPONSE_BYTES``，读取已提前中止。
+
+    刻意不继承 httpx 异常族：这不是传输抖动（重试大概率同错），而是对端
+    输出异常膨胀；``_call_ai`` 不重试，直接抛给调用方的 fallback 分支，
+    并由 ``_classify_ai_error`` 归为 ``invalid_response``。
+    """
 
 
 @dataclass
@@ -65,6 +91,10 @@ def _classify_ai_error(exc: Exception) -> str:
         # 否则调用方会去查 API key 配置而不是网络/代理层。注意 JSONDecodeError
         # 是 ValueError 子类，必须先于下面的 ValueError 分支判定。
         return "network"
+    if isinstance(exc, ResponseTooLargeError):
+        # P3: 响应体超帽——对端输出不可用，不是传输抖动（不重试），
+        # 归到 invalid_response 让调用方按「AI 结论不可用」分流。
+        return "invalid_response"
     if isinstance(exc, (KeyError, IndexError, TypeError)):
         # R134-A1: 200 + 结构不对（网关返回 {"error": ...} 缺 choices、choices
         # 为空、message/content 缺字段）在 _call_ai 里表现为 KeyError /
@@ -189,6 +219,10 @@ class AIAnalyzer:
         # PK-17: redact error/log text before it leaves the process.
         error_message = self._redact(error_message)
         logs = self._redact(logs)
+        # P3: 用户可控字段先截断再定界——超长 task_name/error_message 不得
+        # 把 prompt 撑到无界（日志侧既有 logs[:4000] 预算保持不变）。
+        task_name = task_name[:TASK_NAME_MAX_LENGTH]
+        error_message = error_message[:ERROR_MESSAGE_MAX_LENGTH]
         # P3-8: 用户可控段全部包进 XML 标签（先截断后定界——logs[:4000] 的
         # token 预算不变，标签只增加常数级开销）。
         prompt = f"""{self._PROMPT_DATA_HEADER}
@@ -220,7 +254,7 @@ JSON:"""
             # 调用方拿到的 AnalysisResult 里一个字都找不到。
             logger.error(f"AI analysis failed: {e}", exc_info=True)
             return AnalysisResult(
-                summary="AI analysis unavailable",
+                summary=FALLBACK_SUMMARY,
                 root_cause=error_message,
                 suggestions=["Check logs for more details"],
                 confidence=0.0,
@@ -234,6 +268,8 @@ JSON:"""
         """Analyze execution logs and answer questions about them."""
         # PK-17: redact log text before it leaves the process.
         logs = self._redact(logs)
+        # P3: 同 analyze_error——task_name 先截断再定界，prompt 大小有界。
+        task_name = task_name[:TASK_NAME_MAX_LENGTH]
         # P3-8: 同 analyze_error——三段用户可控内容（task_name/logs/question）
         # 全部定界；logs[:4000] 截断预算不变。
         prompt = f"""{self._PROMPT_DATA_HEADER}
@@ -263,7 +299,7 @@ JSON:"""
             # R134-A1: 同 analyze_error——traceback + error_detail 一并保留。
             logger.error(f"AI log analysis failed: {e}", exc_info=True)
             return AnalysisResult(
-                summary=str(e),
+                summary=FALLBACK_SUMMARY,
                 confidence=0.0,
                 error_kind=_classify_ai_error(e),
                 error_detail=_describe_error(e),
@@ -330,20 +366,54 @@ JSON:"""
                 # False（直连内网）、AI 外发 True（走代理出网）、凭据 URL 下载
                 # False（防泄漏）。
                 async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-                    resp = await client.post(url, json=body, headers=headers)
-                    if resp.status_code >= 500 or resp.status_code == 429:
-                        last_error = httpx.HTTPStatusError(
-                            f"{resp.status_code} {resp.reason_phrase}",
-                            request=resp.request,
-                            response=resp,
+                    async with client.stream(
+                        "POST", url, json=body, headers=headers
+                    ) as resp:
+                        if resp.status_code >= 500 or resp.status_code == 429:
+                            last_error = httpx.HTTPStatusError(
+                                f"{resp.status_code} {resp.reason_phrase}",
+                                request=resp.request,
+                                response=resp,
+                            )
+                            if attempt < AI_CALL_MAX_ATTEMPTS:
+                                await asyncio.sleep(AI_RETRY_DELAY_S)
+                                continue
+                            raise last_error
+                        resp.raise_for_status()
+                        # P3: 流式累计响应体字节，超帽立即中止（而非
+                        # resp.json() 先把整包灌进内存）。Content-Length 已
+                        # 超帽时一个字节都不读；声明可伪造/缺失，故仍需逐块
+                        # 累计检查。按解码后字节计，与进程内存占用对齐。
+                        declared = resp.headers.get("content-length")
+                        if declared is not None:
+                            try:
+                                declared_bytes = int(declared)
+                            except ValueError:
+                                declared_bytes = None
+                            if (
+                                declared_bytes is not None
+                                and declared_bytes > MAX_RESPONSE_BYTES
+                            ):
+                                raise ResponseTooLargeError(
+                                    f"declared content-length {declared_bytes} "
+                                    f"exceeds MAX_RESPONSE_BYTES="
+                                    f"{MAX_RESPONSE_BYTES} - read aborted before body"
+                                )
+                        buf = bytearray()
+                        async for chunk in resp.aiter_bytes():
+                            buf.extend(chunk)
+                            if len(buf) > MAX_RESPONSE_BYTES:
+                                raise ResponseTooLargeError(
+                                    f"response body exceeded MAX_RESPONSE_BYTES="
+                                    f"{MAX_RESPONSE_BYTES} - read aborted"
+                                )
+                        # 与 resp.json() 同语义：解析 OpenAI 信封；结构错误
+                        # 落到调用方 fallback 的 invalid_response，非 JSON
+                        # 200 抛 JSONDecodeError 归 network。
+                        data = json.loads(
+                            bytes(buf).decode("utf-8", errors="replace")
                         )
-                        if attempt < AI_CALL_MAX_ATTEMPTS:
-                            await asyncio.sleep(AI_RETRY_DELAY_S)
-                            continue
-                        raise last_error
-                    resp.raise_for_status()
-                    data = resp.json()
-                    return data["choices"][0]["message"]["content"]
+                        return data["choices"][0]["message"]["content"]
             except httpx.TransportError as exc:
                 # Timeout/connect/read/protocol reset — retry once, then re-raise.
                 last_error = exc
@@ -418,10 +488,23 @@ JSON:"""
                 raise ValueError(
                     f"AI response is not a JSON object (got {type(obj).__name__})"
                 )
+            # P3: 200 JSON 合法但字段类型错误时归一化——调用方按 list 迭代
+            # suggestions 不能逐字符遍历；summary/root_cause 恒为 str。
+            summary = obj.get("summary", "")
+            root_cause = obj.get("root_cause", "")
+            suggestions = obj.get("suggestions", [])
+            if not isinstance(summary, str):
+                summary = "" if summary is None else str(summary)
+            if not isinstance(root_cause, str):
+                root_cause = "" if root_cause is None else str(root_cause)
+            if not isinstance(suggestions, list):
+                suggestions = [] if suggestions is None else [str(suggestions)]
+            else:
+                suggestions = [str(s) for s in suggestions]
             return AnalysisResult(
-                summary=obj.get("summary", ""),
-                root_cause=obj.get("root_cause", ""),
-                suggestions=obj.get("suggestions", []),
+                summary=summary,
+                root_cause=root_cause,
+                suggestions=suggestions,
                 confidence=float(obj.get("confidence", 0)),
                 # NETOPT-10-6: raw_response 入库截断（有界内存/存储）。
                 raw_response=text[:RAW_RESPONSE_MAX_LENGTH],

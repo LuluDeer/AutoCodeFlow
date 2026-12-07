@@ -47,10 +47,15 @@ import {
   MAX_ARTIFACT_SIZE_BYTES,
   SAFE_ARTIFACT_NAME_RE,
 } from "./artifacts.constants";
+// P2-1: 同一 execId 的计数预检→写入串行化（实现外提，控制本文件体量）。
+import { ArtifactUploadLock } from "./artifact-upload-lock";
 // NETOPT-3⑤ 同款先例：ILIKE 的 `_`/`%` 一律转义按字面量匹配（与 audit/users/project 共用工具）。
 import { escapeLikePattern } from "../audit/audit.service";
 // GCO §5：产物读面复用既有任务属主 + 项目角色底座，不新造归属列/权限体系。
-import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import {
+  AuthUser,
+  type ApiKeyUser,
+} from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { Task, TaskStatus } from "../task/entities/task.entity";
 import { ProjectAccessService } from "../project/project-access.service";
@@ -73,6 +78,12 @@ export type ArtifactViewer = Pick<AuthUser, "id" | "role"> & {
   username?: string;
   isAdmin?: boolean;
 };
+
+/**
+ * P2-3：读面主体还可能是 API Key（AUTH-03：只有 userId、没有 id）。
+ * 归一只在 assertArtifactReadable 入口做，listArtifactRows 的既有 JWT 口径不变。
+ */
+export type ArtifactReadViewer = ArtifactViewer | ApiKeyUser;
 
 const CONTENT_TYPE_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -97,6 +108,12 @@ const CONTENT_TYPE_BY_EXT: Record<string, string> = {
 @Injectable()
 export class ArtifactsService {
   private readonly logger = new Logger(ArtifactsService.name);
+
+  /**
+   * P2-1：同一 execId 的「计数预检 → tmp 写入 → rename」串行化。
+   * 仅在进程内有效；跨实例仍靠 tmp+rename 的文件系统原子性防撕裂。
+   */
+  private readonly uploadLock = new ArtifactUploadLock();
 
   constructor(
     @InjectRepository(TaskExecution)
@@ -135,12 +152,14 @@ export class ArtifactsService {
     return path.join(base, name);
   }
 
-  /** 目录内文件数上限预检（上传前）。 */
-  private assertWithinCountCap(execId: string): void {
+  /** 目录内文件数上限预检（上传前）；excludeName = 重传同名不占新名额。 */
+  private assertWithinCountCap(execId: string, excludeName?: string): void {
     const dir = path.join(getArtifactRootDir(), execId);
     try {
       if (fs.existsSync(dir)) {
-        const n = fs.readdirSync(dir).length;
+        const n = fs
+          .readdirSync(dir)
+          .filter((entry) => entry !== excludeName).length;
         if (n >= MAX_ARTIFACT_COUNT) {
           throw new AppError(ErrorCode.ARTIFACT_COUNT_LIMIT_REACHED, {
             max: MAX_ARTIFACT_COUNT,
@@ -155,10 +174,22 @@ export class ArtifactsService {
 
   /**
    * 落盘一个产物文件（buffer 已在内存，multer memoryStorage 已限 100MB）。
-   * 若提供 declaredSha256 且与实际不符 → BadRequest（完整性核对，防清单/文件错配）。
-   * 原子写：先写 `<name>.tmp-<rand>` 再 rename。返回清单条目 {name,size,sha256}。
+   * P2-1：同一 execId 串行化「预检 → 写入」，并发多个不同 name 不会各自读到
+   * 「未满」后一起落盘；重传同名也走同一把锁，但计数时排除自身（manifest key 不变）。
    */
   async saveArtifact(
+    execId: string,
+    name: string,
+    buf: Buffer,
+    declaredSha256?: string,
+  ): Promise<ExecutionArtifact> {
+    return this.uploadLock.runExclusive(execId, () =>
+      this.writeArtifact(execId, name, buf, declaredSha256),
+    );
+  }
+
+  /** 若提供 declaredSha256 且与实际不符 → BadRequest；原子写 tmp → rename。 */
+  private async writeArtifact(
     execId: string,
     name: string,
     buf: Buffer,
@@ -168,7 +199,7 @@ export class ArtifactsService {
     if (buf.length > MAX_ARTIFACT_SIZE_BYTES) {
       throw new AppError(ErrorCode.ARTIFACT_TOO_LARGE);
     }
-    this.assertWithinCountCap(execId);
+    this.assertWithinCountCap(execId, name);
 
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     if (declaredSha256 && declaredSha256.toLowerCase() !== sha256) {
@@ -330,10 +361,15 @@ export class ArtifactsService {
     return exec.artifacts ?? [];
   }
 
-  private isAdminViewer(viewer?: ArtifactViewer): boolean {
-    return (
-      !!viewer && (viewer.isAdmin === true || viewer.role === UserRole.ADMIN)
-    );
+  private isAdminViewer(viewer?: ArtifactReadViewer): boolean {
+    if (!viewer || !("role" in viewer)) return false;
+    return viewer.isAdmin === true || viewer.role === UserRole.ADMIN;
+  }
+
+  /** AUTH-03/P2-3：JWT 主体看 id，API Key 主体只有 userId；皆无 = 无主体。 */
+  private viewerUserId(viewer: ArtifactReadViewer): number | undefined {
+    const principal = viewer as { id?: number; userId?: number };
+    return principal.id ?? principal.userId;
   }
 
   /** 复用既有 ProjectAccessService.hasProjectRole，不在产物模块复制角色判据。 */
@@ -414,10 +450,12 @@ export class ArtifactsService {
    * GCO §5：按 execId 反查执行行的 taskId → tasks.ownerUserId/projectId，
    * 与 listArtifactRows 同口径校验。无主任务恒 403；ADMIN 与旧的无主体进程内
    * 调用保持全量（controller 三个读端点恒传已认证主体）。
+   * P2-3：主体按 `viewer.id ?? viewer.userId` 归一（API Key 只有 userId）；
+   * 两者皆缺即 fail-closed（403），不再把 undefined 交给 TypeORM 换成 500。
    */
   async assertArtifactReadable(
     execId: string,
-    viewer?: ArtifactViewer,
+    viewer?: ArtifactReadViewer,
   ): Promise<TaskExecution> {
     if (!isUUID(execId)) {
       throw new AppError(ErrorCode.ARTIFACT_EXECUTION_ID_INVALID);
@@ -425,6 +463,9 @@ export class ArtifactsService {
     const exec = await this.execRepo.findOne({ where: { id: execId } });
     if (!exec) throw new AppError(ErrorCode.TASK_EXECUTION_NOT_FOUND);
     if (!viewer || this.isAdminViewer(viewer)) return exec;
+
+    const viewerId = this.viewerUserId(viewer);
+    if (viewerId == null) throw new AppError(ErrorCode.TASK_NOT_OWNER);
 
     const manager = this.execRepo.manager;
     if (!manager || !exec.taskId) throw new AppError(ErrorCode.TASK_NOT_OWNER);
@@ -436,11 +477,11 @@ export class ArtifactsService {
     if (!task || task.ownerUserId == null) {
       throw new AppError(ErrorCode.TASK_NOT_OWNER);
     }
-    if (task.ownerUserId === viewer.id) return exec;
+    if (task.ownerUserId === viewerId) return exec;
     if (
       task.projectId &&
       (await this.projectAccessOf(manager).hasProjectRole(
-        viewer.id,
+        viewerId,
         task.projectId,
         "editor",
       ))

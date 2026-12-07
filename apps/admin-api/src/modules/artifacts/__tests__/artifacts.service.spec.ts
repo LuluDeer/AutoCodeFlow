@@ -14,7 +14,10 @@ import { getRepositoryToken } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
 import { ArtifactsService } from "../artifacts.service";
 import { ArtifactsController } from "../artifacts.controller";
-import { isArtifactPathWithin } from "../artifacts.constants";
+import {
+  isArtifactPathWithin,
+  MAX_ARTIFACT_COUNT,
+} from "../artifacts.constants";
 import { TaskExecution } from "../../task/entities/task-execution.entity";
 import { SystemConfigService } from "../../config/config.service";
 import { ExecutorService } from "../../executor/executor.service";
@@ -691,6 +694,70 @@ describe("ArtifactsService（FEAT-05）", () => {
       expect(await svc.getManifest(EXEC_ID)).toHaveLength(1);
       findOne.mockResolvedValue({ id: EXEC_ID, artifacts: null });
       expect(await svc.getManifest(EXEC_ID)).toEqual([]);
+    });
+  });
+
+  /**
+   * P2-1 反证：并发 25 个不同 name 同时上传，最多 20 个落盘；
+   * 满 20 后同名重传不占新名额（manifest key 不变），新 name 仍 400。
+   */
+  describe("saveArtifact 并发数量上限（P2-1）", () => {
+    const CAP_EXEC = "7c9e6679-7425-4de0-9445-4734e6b1cd7e";
+    const capDir = () => path.join(tmpRoot, CAP_EXEC);
+    const files = () =>
+      fs.existsSync(capDir())
+        ? fs.readdirSync(capDir()).filter((f) => !f.startsWith("."))
+        : [];
+    const nameOf = (i: number) => `f${String(i).padStart(2, "0")}.bin`;
+
+    beforeEach(() => fs.rmSync(capDir(), { recursive: true, force: true }));
+    afterEach(() => fs.rmSync(capDir(), { recursive: true, force: true }));
+
+    it("并发 25 个不同 name → 恰好 20 个落盘，5 个 400", async () => {
+      const results = await Promise.allSettled(
+        Array.from({ length: MAX_ARTIFACT_COUNT + 5 }, (_, i) =>
+          svc.saveArtifact(CAP_EXEC, nameOf(i), Buffer.from(`payload-${i}`)),
+        ),
+      );
+
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(
+        MAX_ARTIFACT_COUNT,
+      );
+      const rejected = results.filter((r) => r.status === "rejected");
+      expect(rejected).toHaveLength(5);
+      for (const r of rejected) {
+        if (r.status === "rejected") {
+          expect(r.reason).toMatchObject({
+            errorCode: "ARTIFACT_COUNT_LIMIT_REACHED",
+          });
+        }
+      }
+      expect(files()).toHaveLength(MAX_ARTIFACT_COUNT);
+    });
+
+    it("满 20 后重传同名成功且不增名额；不同 name 返回 400", async () => {
+      await Promise.all(
+        Array.from({ length: MAX_ARTIFACT_COUNT }, (_, i) =>
+          svc.saveArtifact(CAP_EXEC, nameOf(i), Buffer.from("old")),
+        ),
+      );
+      expect(files()).toHaveLength(MAX_ARTIFACT_COUNT);
+
+      const stored = await svc.saveArtifact(
+        CAP_EXEC,
+        nameOf(0),
+        Buffer.from("new"),
+      );
+      expect(stored).toMatchObject({ name: nameOf(0), size: 3 });
+      expect(fs.readFileSync(path.join(capDir(), nameOf(0)), "utf8")).toBe(
+        "new",
+      );
+      expect(files()).toHaveLength(MAX_ARTIFACT_COUNT);
+
+      await expect(
+        svc.saveArtifact(CAP_EXEC, nameOf(20), Buffer.from("x")),
+      ).rejects.toMatchObject({ errorCode: "ARTIFACT_COUNT_LIMIT_REACHED" });
+      expect(files()).toHaveLength(MAX_ARTIFACT_COUNT);
     });
   });
 });

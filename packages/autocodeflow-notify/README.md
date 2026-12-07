@@ -20,6 +20,15 @@ AutoCodeFlow 任务脚本的告警通知库：任务代码经 admin-api 的
   渠道名拼错是调用方 bug，静默返回 `False` 只会把排障引向网络层；
 - 连接池复用：实例级懒初始化 `httpx.AsyncClient` + `trust_env=False`
   （通知出站与回调/HTTP 客户端同一「不走代理」策略，NETOPT-C P3）；
+- 单阶段超时默认 45s：`timeout` 是**单次 HTTP 阶段**超时，不是端到端投递
+  期限。服务端扇出最坏约 33s（渠道 3 次 ×10s + 1s/2s 退避），默认 45s
+  故意大于它，避免客户端先超时返回 False 而服务端仍在投递（假阴性）；
+  部署扇出预算更长时显式传更大的 `timeout`；
+- 鉴权口径：`/api/notification/send` 是 `@Roles(ADMIN)`，`auth_token` **通常必填**
+  ——需管理员用户 JWT（或服务端接受的 manage scope API Key）。执行器注入的
+  `AUTOFLOW_CALLBACK_TOKEN` 只用于 `/api/executions/callback`，**不能**调用本
+  端点（会 401/403）。`NotifyClient(auth_token=None)` 仍可构造（兼容老执行器
+  与测试），但调用会被服务端拒绝；
 - 默认地址：`admin_api_url` 省略时读取执行器注入的 `AUTOFLOW_ADMIN_API_URL`
   （自动兼容尾部 `/api`），未设置时回退 `http://localhost:3105`；
 - 按次 webhook：`webhook_url` 参数服务端会自动补 webhook 渠道。
@@ -40,10 +49,14 @@ pip install --index-url http://<registry-pypi-host>:8003/simple/ autocodeflow-no
 ## 最小示例
 
 ```python
+import os
 from autocodeflow_notify import NotifyChannel, NotifyClient
 
 async def run():
-    async with NotifyClient(admin_api_url="http://localhost:3105") as client:
+    async with NotifyClient(
+        admin_api_url="http://localhost:3105",
+        auth_token=os.environ["AUTOFLOW_ADMIN_TOKEN"],  # 管理员 JWT / manage scope API Key
+    ) as client:
         ok = await client.notify(
             task_name="daily-report",
             message="Report generation completed",
@@ -53,6 +66,10 @@ async def run():
         if not ok:
             print("alert not delivered")
 ```
+
+`AUTOFLOW_ADMIN_TOKEN` 需由调用方提供管理员凭据；执行器注入的
+`AUTOFLOW_CALLBACK_TOKEN` 不适用于本端点。缺少 `auth_token` 时请求会 401，
+`notify()` 返回 `False`（不抛异常）。
 
 失败告警（带任务 id，便于中台聚合）：
 

@@ -533,8 +533,46 @@ export function parseRetryAfterHeader(error: unknown): number | null {
   return Number.isFinite(parsed) ? Math.max(0, parsed - Date.now()) : null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * P3：可被 `AbortSignal` 打断的退避等待。
+ *
+ * 旧实现只 `setTimeout`：请求已被调用方取消，重试循环仍会在退避里等到
+ * `maxWaitMs`（最长 30s）才离开，任务进程的取消/超时语义被拖住。现在
+ * 监听请求 signal：一旦 abort 立即清理 timer 并以 AbortError reject，
+ * 调用链（`send()`）随之立刻退出；未 abort 时行为与旧实现一致。
+ */
+function abortError(signal?: AxiosRequestConfig['signal']): Error {
+  const reason = (signal as { reason?: unknown } | undefined)?.reason;
+  if (reason instanceof Error) return reason;
+  const error = new Error('Request aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+function sleep(
+  ms: number,
+  signal?: AxiosRequestConfig['signal'],
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    // 用可变持有者而不是 `let timer`：ESLint prefer-const 要求只赋值一次的
+    // 绑定用 const；closure 需要在声明 finish 之后才拿到 timer 的引用。
+    const timerRef: { current?: ReturnType<typeof setTimeout> } = {};
+    let settled = false;
+    const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+      signal?.removeEventListener?.('abort', onAbort);
+      settle();
+    };
+    const onAbort = (): void => finish(() => reject(abortError(signal)));
+    timerRef.current = setTimeout(() => finish(resolve), ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
 }
 
 export class HttpClient {
@@ -855,7 +893,7 @@ export class HttpClient {
           effectiveMaxWaitMs,
           retryAfter === null ? backoff : Math.max(backoff, retryAfter),
         );
-        await sleep(waitMs);
+        await sleep(waitMs, config?.signal);
         continue;
       }
       if (breakerEnabled) this.breaker.onSuccess();

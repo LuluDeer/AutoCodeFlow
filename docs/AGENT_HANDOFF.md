@@ -13,6 +13,35 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-07 第 232 轮 · node-sdk P3 补测收口 + artifacts P2 + notify/ai P2 + 架构约束文档化）
+
+**编排（lead 定位/切分/集成，4 个独立 agent，各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| node-sdk P3 收口 | `fix-node-sdk-p3-finalize`：工作区原有 3 个未提交改动（abort-aware `sleep` / `redactMeta` meta 脱敏 / `AUTOFLOW_TRACE_ID`）**只改了注释没改实现** —— `context.ts` 实际仍是 `process.env['TRACE_ID']` ⇒ 改 `AUTOFLOW_TRACE_ID \|\| TRACE_ID`（执行器 `execute.ts:1626` 真注入）。`sleep`/`redactMeta` 实现经核对正确，只**补 14 条测试**：真实 AbortController 退避中 abort <100ms reject、meta 递归脱敏（`Authorization`/`X-Api-Key`/`DB_PASSWORD`/`cookie` 子串）+ `entry.meta` 引用不变 + 循环/兄弟节点/AxiosError.toJSON/深度上限 | 5 改 + 1 新 spec |
+| artifacts P2 | `fix-artifacts-p2`：① 上传计数与写入非原子 ⇒ 计数排除同名 + per-execId `ArtifactUploadLock`（Promise 链，finally 释放），并发 25 个不同 name 恰好 20 落盘、同名重传成功；② multer 超限 413 ⇒ `ArtifactUploadExceptionFilter` 归一为 `ARTIFACT_TOO_LARGE`（400）；③ API Key 主体只有 `userId` ⇒ `viewer.id ?? userId` 归一，两者皆缺 fail-closed 403（非 500） | 5 文件 + 3 spec |
+| notify/ai P2 | `fix-notify-ai-p2`：notify ① 默认 timeout 10s < 服务端扇出 ~33s ⇒ 45s + 文档；② `auth_token` 文档口径（ADMIN-only、`AUTOFLOW_CALLBACK_TOKEN` 不适用）⇒ 只改 README/docstring；ai ③ `resp.json()` 无上限 ⇒ `client.stream` 逐 chunk 累计 + `MAX_RESPONSE_BYTES=2MiB` + prompt 截断（512/4096）+ 包级导出 `ResponseTooLargeError`；④ `analyze_logs` 降级 summary 统一固定文案；⑤ `summary/root_cause/suggestions` 类型归一化 | 7 文件 |
+| 架构约束文档化 | `audit-architecture-p1-doc`：4 项**复核仍成立**（共享 executor 同 UID / 进程组可 `setsid` 逃逸 / MCP 错误通道只接键级+URL userinfo 两层 / CASCADE 丢事件历史真 PG before=1→after=0）⇒ 在 `config.md` 追加「已知架构约束与待决事项」节（证据/可达路径/现有缓解/A·B·C 代价/决策状态=待产品决策），**不改产品代码**。修正旧结论：裸 JWT/前缀/熵判定已在 `sanitize-secrets.util.ts` 扩展，但只挂特定面，MCP 错误通道仍不适用 | 1 docs 文件 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts` 红：node-sdk 测试文件 6→7（新 `http-client-abort.test.ts`）⇒ `--update` 机械同步。
+- 无其它跨轮回归；守卫链二次通过。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **681 suites / 10,892 passed / 11 skipped**；node-sdk **7 suites / 167 passed**；lib-notify **39 passed**；lib-ai **81 passed**。
+- `lint:api` / `typecheck:api` / `lint:node-sdk` / `typecheck:node-sdk` / `check:docs` / `check:sdk-docs-truthfulness` / `check:release-config` 全绿；size caps 绿（99 基线条目不变）。
+- **本轮未跑 admin-web / executor-node / executor-python / acf-cli / mcp / desktop 全量**：这些包本轮零改动。
+- **验收级别如实声明**：artifacts 为**单测/内存替身 + 真实临时目录落盘**；node-sdk 为**单测/内存替身**（axios mock、真实短时计时）；notify/ai 为单测（respx）；架构约束为**静态源码复核 + 历史真 PG 证据**。真实进程/浏览器/真机均未验。
+
+**没做/留给下一轮**
+- **架构 P1 产品决策优先级**（agent 建议）：① 共享 executor 权限边界（决定 bwrap 能否默认开）② 应用硬删 CASCADE（A1/A2/A3）③ 进程组逃逸（A1 派生）④ MCP 错误通道裸 token（显式接受 + 监控）。
+- **artifacts 边界**：进程内锁只覆盖单实例，多副本同 execId 并发仍可能超额（需 DB 约束/分布式锁）；对象存储不适用本地目录计数。
+- **notify 边界**：manage scope API Key 实际过不了 `@Roles(ADMIN)`（`RolesGuard` 只看 `user.role`），有效硬要求仍是管理员 JWT；`docs/atlas/02-packages/python-libs/notify.md:50` 的「auth_token 可选」镜像文档未在写域内，需另轮修。
+- **node-sdk 边界**：真实网络在途 abort、大规模 meta 性能、`toJSON` 抛错回退、自定义 `abort(reason)` 语义未固化。
+- 本地 `develop` 与 `origin/develop` 同步（main==develop==`8404af71`，v2.5.0 已发布），本轮提交后将领先 1 个提交，未 push。
+
 ## 本次交接（2026-12-07 第 231 轮 · develop 合入 main + v2.5.0 发布 + desktop 1.12.3 三平台打包）
 
 **主线合并**：`main` 从 `a1d5a833` fast-forward → `1670f166`（develop 全量），随后合并 release-please PR #217 → `5d195549`；补 Windows selftest 修复 `4c5424d8`；回灌 develop 后 `8404af71`。当前 **main == develop == 8404af71**。

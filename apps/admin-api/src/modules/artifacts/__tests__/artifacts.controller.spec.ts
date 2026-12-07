@@ -1,7 +1,14 @@
 import { Response } from "express";
 import { Reflector } from "@nestjs/core";
-import { ExecutionContext } from "@nestjs/common";
+import {
+  ArgumentsHost,
+  BadRequestException,
+  ExecutionContext,
+} from "@nestjs/common";
+import { EXCEPTION_FILTERS_METADATA } from "@nestjs/common/constants";
+import { MulterError } from "multer";
 import { ArtifactsController } from "../artifacts.controller";
+import { ArtifactUploadExceptionFilter } from "../artifact-upload-error.filter";
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { UserRole } from "../../users/entities/user.entity";
@@ -268,5 +275,63 @@ describe("ArtifactsController.upload —— ARTIFACT-THROTTLE 机器面独立档
       ttl: 60_000,
       skip: undefined,
     });
+  });
+});
+
+/**
+ * P2-2：multer 的 LIMIT_FILE_SIZE 在 handler 之前抛出，必须归一为
+ * service 二次校验同款 400 + ARTIFACT_TOO_LARGE（而不是框架默认 413/裸码）。
+ */
+describe("ArtifactUploadExceptionFilter（P2-2）", () => {
+  const hostWith = () => {
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+    const host = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          url: "/api/executions/exec/artifacts/a.bin",
+          method: "PUT",
+        }),
+        getResponse: () => res,
+      }),
+    } as unknown as ArgumentsHost;
+    return { host, res };
+  };
+
+  it("LIMIT_FILE_SIZE → 400 + errorCode=ARTIFACT_TOO_LARGE", () => {
+    const { host, res } = hostWith();
+    new ArtifactUploadExceptionFilter().catch(
+      new MulterError("LIMIT_FILE_SIZE", "file"),
+      host,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 400,
+        errorCode: "ARTIFACT_TOO_LARGE",
+        params: null,
+      }),
+    );
+  });
+
+  it("其它异常走全局 filter 口径，不被误映射为超限", () => {
+    const { host, res } = hostWith();
+    new ArtifactUploadExceptionFilter().catch(
+      new BadRequestException("not a multer limit"),
+      host,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].errorCode).not.toBe("ARTIFACT_TOO_LARGE");
+  });
+
+  it("upload 路由挂了该过滤器（装饰器接线回归）", () => {
+    const handler = ArtifactsController.prototype.upload as object;
+    expect(
+      Reflect.getMetadata(EXCEPTION_FILTERS_METADATA, handler) as unknown[],
+    ).toContain(ArtifactUploadExceptionFilter);
   });
 });

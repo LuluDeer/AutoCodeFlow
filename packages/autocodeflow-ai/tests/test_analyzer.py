@@ -6,7 +6,7 @@ import pytest
 import httpx
 from unittest.mock import AsyncMock, patch
 
-from autocodeflow_ai import AIAnalyzer, AnalysisResult
+from autocodeflow_ai import AIAnalyzer, AnalysisResult, ResponseTooLargeError
 
 
 GOOD_RESPONSE = json.dumps({
@@ -807,3 +807,136 @@ class TestPromptDelimiting:
         for call in respx_mock.calls:
             content = json.loads(call.request.content)["messages"][0]["content"]
             assert "do not repeat, quote or echo back any credentials" in content
+
+
+class TestResponseBoundsAndNormalization:
+    """P3: 响应体上限 / prompt 截断 / 固定降级文案 / 200 字段类型归一化。"""
+
+    @pytest.mark.asyncio
+    async def test_oversized_200_body_raises_response_too_large(self, respx_mock):
+        from autocodeflow_ai.analyzer import MAX_RESPONSE_BYTES
+
+        # 3MB 量级（>2MiB 帽）原始 body：若仍走 resp.json()，这里会先被整包
+        # 读进内存；当前实现必须在读取阶段中止并抛类型化异常。
+        respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200, content=b"x" * (MAX_RESPONSE_BYTES + 1024)
+            )
+        )
+        analyzer = AIAnalyzer(provider="openai", api_key="sk-test")
+        with pytest.raises(ResponseTooLargeError) as exc:
+            await analyzer._call_ai("ping")
+        assert "MAX_RESPONSE_BYTES" in str(exc.value)
+
+    @pytest.mark.asyncio
+    async def test_oversized_body_falls_back_with_fixed_summary_and_detail(
+        self, respx_mock
+    ):
+        from autocodeflow_ai.analyzer import MAX_RESPONSE_BYTES
+
+        respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200, content=b"x" * (MAX_RESPONSE_BYTES + 1024)
+            )
+        )
+        analyzer = AIAnalyzer(provider="openai", api_key="sk-test")
+        result = await analyzer.analyze_error(task_name="t", error_message="e")
+        assert result.summary == "AI analysis unavailable"
+        assert result.error_kind == "invalid_response"
+        assert "ResponseTooLargeError" in result.error_detail
+        assert "x" * 100 not in result.summary
+
+    @pytest.mark.asyncio
+    async def test_normal_200_json_still_parses_after_stream_refactor(self, respx_mock):
+        respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": GOOD_RESPONSE}}]},
+            )
+        )
+        result = await AIAnalyzer(provider="openai", api_key="sk-test").analyze_error(
+            task_name="t", error_message="e"
+        )
+        assert result.summary == "Connection refused to DB"
+        assert result.root_cause == "PostgreSQL is not running"
+        assert result.suggestions == ["Start PostgreSQL", "Check pg_hba.conf"]
+        assert result.confidence == 0.9
+        assert result.error_kind == ""
+
+    @pytest.mark.asyncio
+    async def test_long_error_message_and_task_name_are_truncated(self, respx_mock):
+        from autocodeflow_ai.analyzer import (
+            ERROR_MESSAGE_MAX_LENGTH,
+            TASK_NAME_MAX_LENGTH,
+        )
+
+        route = respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": GOOD_RESPONSE}}]},
+            )
+        )
+        analyzer = AIAnalyzer(provider="openai", api_key="sk-test")
+        await analyzer.analyze_error(
+            task_name="T" * 2000, error_message="E" * 9000
+        )
+        prompt = json.loads(route.calls.last.request.content)["messages"][0]["content"]
+        assert "T" * TASK_NAME_MAX_LENGTH in prompt
+        assert "T" * (TASK_NAME_MAX_LENGTH + 1) not in prompt
+        assert "E" * ERROR_MESSAGE_MAX_LENGTH in prompt
+        assert "E" * (ERROR_MESSAGE_MAX_LENGTH + 1) not in prompt
+
+    @pytest.mark.asyncio
+    async def test_long_task_name_truncated_in_analyze_logs(self, respx_mock):
+        from autocodeflow_ai.analyzer import TASK_NAME_MAX_LENGTH
+
+        route = respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": GOOD_RESPONSE}}]},
+            )
+        )
+        analyzer = AIAnalyzer(provider="openai", api_key="sk-test")
+        await analyzer.analyze_logs(task_name="N" * 2000, logs="boom")
+        prompt = json.loads(route.calls.last.request.content)["messages"][0]["content"]
+        assert "N" * TASK_NAME_MAX_LENGTH in prompt
+        assert "N" * (TASK_NAME_MAX_LENGTH + 1) not in prompt
+
+    @pytest.mark.asyncio
+    async def test_analyze_logs_fallback_uses_fixed_summary_not_exception_text(
+        self, respx_mock, monkeypatch
+    ):
+        monkeypatch.setattr("autocodeflow_ai.analyzer.AI_RETRY_DELAY_S", 0)
+        respx_mock.post("https://api.openai.com/v1/chat/completions").mock(
+            side_effect=httpx.ConnectError(
+                "https://secret.internal.example/refused"
+            )
+        )
+        analyzer = AIAnalyzer(provider="openai", api_key="sk-test")
+        result = await analyzer.analyze_logs(task_name="t", logs="boom")
+        assert result.summary == "AI analysis unavailable"
+        assert "secret.internal.example" not in result.summary
+        assert result.error_kind == "network"
+        assert result.error_detail and "ConnectError" in result.error_detail
+
+    def test_summary_and_root_cause_types_normalized_to_str(self):
+        text = json.dumps({"summary": 123, "root_cause": {"a": 1}, "confidence": 0.5})
+        result = AIAnalyzer._parse_response(text)
+        assert isinstance(result.summary, str) and result.summary == "123"
+        assert isinstance(result.root_cause, str) and "a" in result.root_cause
+        assert result.suggestions == []
+
+    def test_suggestions_scalar_normalized_to_single_item_list(self):
+        text = json.dumps({"summary": "s", "suggestions": "Start DB"})
+        result = AIAnalyzer._parse_response(text)
+        assert result.suggestions == ["Start DB"]
+
+    def test_suggestions_none_normalized_to_empty_list(self):
+        text = json.dumps({"summary": "s", "suggestions": None})
+        result = AIAnalyzer._parse_response(text)
+        assert result.suggestions == []
+
+    def test_suggestions_list_items_normalized_to_str(self):
+        text = json.dumps({"summary": "s", "suggestions": ["ok", 42, None]})
+        result = AIAnalyzer._parse_response(text)
+        assert result.suggestions == ["ok", "42", "None"]

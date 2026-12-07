@@ -1,5 +1,5 @@
 """AI analysis helpers for AutoCodeFlow task code."""
-from .analyzer import AIAnalyzer, AnalysisResult
+from .analyzer import AIAnalyzer, AnalysisResult, ResponseTooLargeError
 
 __version__ = "0.3.4"  # x-release-please-version
-__all__ = ["AIAnalyzer", "AnalysisResult"]
+__all__ = ["AIAnalyzer", "AnalysisResult", "ResponseTooLargeError"]
