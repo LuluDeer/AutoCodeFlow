@@ -2,6 +2,15 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.3.4](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-http-v0.3.3...autocodeflow-http-v0.3.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** notification P2 批次 + artifacts 2×P1 + SDK 审计 ([b57e29a](https://github.com/LuluDeer/AutoCodeFlow/commit/b57e29ae3f04565cf29bb2dff65995c545cbbe3a))
+* **executor-desktop,executor-node,autocodeflow-http,autocodeflow-db:** desktop 密钥落盘闸 + P3 硬化 + 命令面 3×P1 + Python SDK 5 修 ([70ff56f](https://github.com/LuluDeer/AutoCodeFlow/commit/70ff56f177d31ad803abcbfbf3cff21d3c76e107))
+* **executor-node,autocodeflow-http,autocodeflow-db:** deploy 路径/SSRF 闸 + workDir 防写穿 + Python SDK 可选参数 ([80b1092](https://github.com/LuluDeer/AutoCodeFlow/commit/80b1092c99768852e9c75d7a7bbfe8ec238cb56f))
+
 ## [0.3.3](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-http-v0.3.2...autocodeflow-http-v0.3.3) (2026-11-22)
 
 
