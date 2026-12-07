@@ -24,11 +24,11 @@
 
 | 层 | 位置 | 规模（2026-12-07 人工复核） | 运行命令 |
 |---|---|---|---|
-| admin-api 单测 | `apps/admin-api/src/**/__tests__`（662 个 `*.spec.ts`） | jest，`it/test` 9711 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
+| admin-api 单测 | `apps/admin-api/src/**/__tests__`（663 个 `*.spec.ts`） | jest，`it/test` 9715 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（49 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
-| executor-node | `apps/executor-node/src`（95 个 `*.spec.ts`） | jest，`it/test` 1575 处（静态） | `npm run test:node` |
-| executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1312 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1506） | `npm run test:python` |
-| admin-web | `apps/admin-web/src/__tests__/`（501 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
+| executor-node | `apps/executor-node/src`（97 个 `*.spec.ts`） | jest，`it/test` 1582 处（静态） | `npm run test:node` |
+| executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1314 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1511） | `npm run test:python` |
+| admin-web | `apps/admin-web/src/__tests__/`（502 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
 | packages（JS） | acf-cli 20 文件 / mcp-server 15 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
 | registry-pypi | `apps/registry-pypi/tests/` | pytest，180 个 `def test_` | `npm run test:pypi` |
@@ -45,13 +45,13 @@
 采样时点 2026-11-25，工作区在动，数字会跟着变，请以命令输出为准）：
 
 ```bash
-find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 662
-grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9711
-find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 95
-grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1575
+find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 663
+grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9715
+find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 97
+grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1582
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 88
-grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1312（async def 另 197）
-find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 501
+grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1314（async def 另 197）
+find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 502
 find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 20
 find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 15
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 9

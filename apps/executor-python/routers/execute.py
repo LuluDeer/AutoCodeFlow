@@ -790,6 +790,21 @@ def _get_admin_api_url() -> str:
     return get_admin_api_base_url()
 
 
+def _is_shutting_down() -> bool:
+    """Read the process-wide shutdown drain gate owned by ``main.py``.
+
+    ``main`` imports this module at top level (``main -> routers.execute``), so
+    the reverse import must stay inside the function — same lazy-import pattern
+    the ``accept_execution`` drain guard has always used. This deliberately
+    reads ``main.is_shutting_down()`` (backed by ``main._shutting_down``, the
+    flag flipped by ``install_signal_drain_gate``) instead of keeping a second
+    copy: the 503 accept gate and the terminal-artifact skip must never
+    disagree about whether the executor is draining.
+    """
+    from main import is_shutting_down
+    return is_shutting_down()
+
+
 def _get_callback_token() -> str:
     """Return the shared token used to authenticate execution callbacks."""
     return settings.executor_shared_token or settings.executor_secret
@@ -3216,10 +3231,8 @@ def accept_execution(
     # 操作：排水窗口内 keep-alive 连接上在途的领取否则会以 200 领到任务，
     # 宽限到期即被 SIGKILL——终态回调丢失、admin 留僵尸 RUNNING 行。
     # main 不能在本模块顶层导入（main → routers.execute 顶层依赖会成环），
-    # 与 sandbox._get_settings 同款延迟导入。
-    from main import is_shutting_down
-
-    if is_shutting_down():
+    # 与 sandbox._get_settings 同款延迟导入；同源读取见 `_is_shutting_down`。
+    if _is_shutting_down():
         raise ExecutionRejected(503, '执行器正在停机')
     if slot_pre_reserved:
         # E-01 预留模式的防御性复查（不再是 add-then-check 的常规预检）。
@@ -4781,31 +4794,43 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             # snapshot stays as the fallback for .env-file-only deployments
             # where os.environ carries nothing.
             token = await get_current_token() or _get_callback_token()
-            # FEAT-05: 收集 <work_dir>/artifacts/ 并 PUT 上传，把清单随终态回调
-            # 上报。best-effort —— 任何异常只记日志，绝不阻塞/污染任务终态。
-            try:
-                artifact_manifest = await gather_artifacts_for_callback(
-                    req.executionId,
-                    Path(settings.work_dir) / req.executionId,
-                    admin_api_url,
-                    token,
-                )
-                if artifact_manifest:
-                    payload['artifacts'] = artifact_manifest
-            except asyncio.CancelledError:
-                # EXEC-CANCEL-1：取消落在**产物段**（≤20 个 ×30s 的 PUT）——
-                # 与 run_task 段同款缺口：`except Exception` 接不住 BaseException，
-                # 载荷已构造但永远不会走到下面的发送分支。跳过未完成的产物上传
-                # 是安全的（artifacts 是可选字段），直接把已构造的终态载荷落盘
-                # 再 re-raise，交给下个进程重放。
-                _persist_giving_up(
-                    payload, build_admin_api_url('/executions/callback'))
-                raise
-            except Exception as art_err:  # noqa: BLE001
+            # NETOPT-D P3-3（node execute-task-report.ts parity）：停机 drain
+            # 期间跳过终态 artifacts 收集/上传。gather 的上传预算（≤20 个 ×30s）
+            # 可能吃掉 worker-flush 窗口——已构造的终态回调若还在队列里，会随
+            # 进程退出丢失；停机路径的产物清单价值远低于终态回调本身。只做
+            # 「进入前跳过」：上传已开始时仍走既有取消 → 落盘重放语义，绝不
+            # 强行中断在途 PUT。
+            if _is_shutting_down():
                 logger.warning(
-                    "artifacts collection/upload failed (non-blocking) for %s: %s",
-                    req.executionId, art_err,
+                    'Artifacts collection/upload skipped (executor shutting down): %s',
+                    req.executionId,
                 )
+            else:
+                # FEAT-05: 收集 <work_dir>/artifacts/ 并 PUT 上传，把清单随终态回调
+                # 上报。best-effort —— 任何异常只记日志，绝不阻塞/污染任务终态。
+                try:
+                    artifact_manifest = await gather_artifacts_for_callback(
+                        req.executionId,
+                        Path(settings.work_dir) / req.executionId,
+                        admin_api_url,
+                        token,
+                    )
+                    if artifact_manifest:
+                        payload['artifacts'] = artifact_manifest
+                except asyncio.CancelledError:
+                    # EXEC-CANCEL-1：取消落在**产物段**（≤20 个 ×30s 的 PUT）——
+                    # 与 run_task 段同款缺口：`except Exception` 接不住 BaseException，
+                    # 载荷已构造但永远不会走到下面的发送分支。跳过未完成的产物上传
+                    # 是安全的（artifacts 是可选字段），直接把已构造的终态载荷落盘
+                    # 再 re-raise，交给下个进程重放。
+                    _persist_giving_up(
+                        payload, build_admin_api_url('/executions/callback'))
+                    raise
+                except Exception as art_err:  # noqa: BLE001
+                    logger.warning(
+                        "artifacts collection/upload failed (non-blocking) for %s: %s",
+                        req.executionId, art_err,
+                    )
             try:
                 # O-20: the terminal payload goes through the batch queue
                 # (enqueue + inline flush, delivered-or-persisted within this

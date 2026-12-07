@@ -22,6 +22,7 @@ export default {
   'artifactLibrary.filter.allApplication': 'All apps',
   'artifactLibrary.filter.allTask': 'All tasks',
   'artifactLibrary.filter.allType': 'All types',
+  'artifactLibrary.filter.invalidDeepLink': 'Ignored invalid filters in the link: {{fields}} (time must be valid ISO, type must be in the allowlist, keyword at most 100 characters).',
   'artifactLibrary.filter.keywordPlaceholder': 'Search file name',
   'artifactLibrary.filter.note': 'Filters by app, task, file-name keyword, time range and extension; conditions sync to the URL for shareable deep links.',
   'artifactLibrary.preview.downloadOk': 'Download started',

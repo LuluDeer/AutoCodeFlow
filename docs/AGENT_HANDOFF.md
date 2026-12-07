@@ -13,6 +13,44 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 236 轮 · executor-python 停机产物 skip + registry 读面整体 deadline + ArtifactsPage 深链/预览 + node 停机在途产物）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| executor-python 停机产物 | `fix-py-shutdown-artifacts`：`_is_shutting_down()` 复用 `main.is_shutting_down` 单一状态源；`_run_and_callback` 进入 artifacts 收集前，停机则跳过 gather、终态回调照常发送（不写 artifacts 键），并留 warning；`accept_execution` 503 排水闸复用同一 helper。 | 2 文件 + 3 新用例 |
+| registry 读面 deadline | `fix-registry-deadline-2`：`fetchText` 增加 15s 整体墙钟 deadline（8s socket inactivity 保留），覆盖 connect+发送+读取；到时先 `settle(504)` 再 `destroy`，所有出口统一 clear timer、单次收口。 | 2 文件 + 4 新用例（4 suites / 58 tests） |
+| ArtifactsPage 深链/预览 | `fix-web-deeplink-preview`：深链 `from/to/ext/q` 三处入口统一 sanitize（含 `from>to` 反序整体丢弃、非法提示）；预览截断口径改 UTF-8 字节数（中文/emoji 不再误报）；`total===0 && page>1` 回第 1 页。 | 6 文件 + 10 新用例（517 files / 4,130 tests） |
+| node 停机在途产物 | `audit-executor-node-terminal`：kill 终态窗口/停机树杀/prepare 补推/槽位均无缺陷；发现 1 个 P1 缺口——终态 artifacts 收集在途时停机只判断进入前，gather 可能拖过 10s flush 窗口导致终态回调丢失。新增 `onExecutorShutdown` 边沿通知 + `Promise.race` 放弃在途 gather（不中断已发 PUT），终态回调立即入队。另补 `shutdown-state.spec.ts` 3 条。 | 6 文件 + 7 新用例（96 suites / 2,485 tests） |
+| 独立复核 | `verify-round-256`：无 P1/阻断；发现 1 个 P2（`from>to` 未校验）与 P3（合法 ISO 过严、docs 合计 1511、bundle 字节哈希）。P2 已修并补用例；ISO 放宽小写 z；bundle 已重打并回填。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `663 / 9715`、executor-node `97 / 1582`、executor-python `1314`、admin-web `502`。
+- **bundle 收口**：`npm run digest:regen` 回填 source-digest `24621d6811e0…`；按复核要求执行 `npm run build:executor`（真实 ncc 产物 4757KB）并把字节行回填为 `edc2bb2e…`；`check:desktop-bundle-drift` 绿。
+- 文档真实性：`docs/atlas/07-testing/README.md` 的 executor-python 两类合计修为 1511；e2e 52/四份、admin-api e2e 49 等 Round 235 修正保持。
+- 复核 P2 修复：ArtifactsPage `isArtifactDateRangeReversed` + `sanitizeArtifactDateRange`，反序时两端一起丢弃并复用既有提示；补红绿用例。
+- 复核 P3：放行小写 `z` ISO；`shutdown-state.spec.ts` 覆盖已停机同步回调/重置清理；bundle 字节哈希已重打回填。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **686 suites / 10,932 passed / 14 skipped**。
+- admin-web **517 files / 4,130 passed / 1 skipped**。
+- executor-node **96 suites / 2,485 passed / 14 skipped**。
+- executor-python **2,850 collected / 2,845 passed / 5 skipped**，覆盖率 **89.61%**（≥86）。
+- registry-pypi **223 passed**（本轮零改动）。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 acf-cli / mcp / desktop 全量**：这些包本轮零改动，`make check` 覆盖 typecheck。
+
+**验收级别如实声明**：executor-python 为**单测/内存替身**（停机标志 monkeypatch + fake run_task/gather/send）；registry 读面为**本地真实 HTTP 桩单测**；node 为**单测/内存替身 + 真实 Express 路由 + fake child_process**；admin-web 为 **jsdom 单测**；无真实 SIGTERM/uvicorn 停机时序、真实浏览器/真机/真实 bundle 运行。
+
+**没做/留给下一轮**
+- **executor-node P3**：Windows `taskkill` 不给 signal ⇒ 停机树杀归因仍可能退化成 `script_error`；`stopCallbackThread()` 之后才入队的回调仍无落盘重放（node 无 python `_persist_giving_up` 等价物）；`Promise.race` 后台上传不取消，可能留半写 tmp/孤儿。
+- **executor-python P3**：`_kill_process_tree` 异步不 reap（依赖调用方），`fail_prepare` 与 kill 到达顺序窗口，取消路径 `_persist_giving_up` 与已推 killed 回调理论重放；Windows 真机未跑。
+- **registry P3**：整体 deadline 测试用缩短常量，生产 15s 未真实等待；TCP connect 黑洞/HTTPS/keep-alive 未覆盖；上传面 60s 与全局 30s 的耦合未裁决；无真实 upstream。
+- **admin-web P3**：`20261101`、`2026-11-01T00:00:00.000+08` 等后端接受但 `Date.parse` 不认的 ISO 仍会被前端丢弃（安全方向）；`from>to` 已修；真实浏览器未验。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 235 轮 · artifacts symlink/fail-closed + ArtifactsPage 深链 + executor-python 终态竞态 + registry 代理 4 缺陷）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

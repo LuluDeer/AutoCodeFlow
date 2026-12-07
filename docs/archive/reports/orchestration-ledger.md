@@ -2212,6 +2212,19 @@
 - 验收级别：artifacts 真 fs + 真 PG 定向；registry 单测 + 真实 Nest HTTP + 本地 HTTP 桩；executor-python 单测/内存替身；admin-web jsdom；无真实浏览器/真机/停机时序。
 - 本轮未收口（进 Round 256）：artifacts openat/O_NOFOLLOW、executor-python artifacts 停机 skip / 异步 reap / fail_prepare-kill 窗口 / Windows 真机、registry 整体 deadline 与上游真机、admin-web 深链非法筛选与预览字节口径。
 
+### Round 256 — 2026-12-08（executor-python 停机产物 skip + registry 读面 deadline + ArtifactsPage 深链/预览 + node 停机在途产物）
+
+- 输入：4 个并行写 agent（executor-python / registry deadline / ArtifactsPage / executor-node）+ 1 个独立复核。
+  - `fix-py-shutdown-artifacts`：`_is_shutting_down` 与 main 同源；停机跳过 gather、回调照常；3 用例。全量 2,850 collected / 2,845 passed / 5 skipped，覆盖率 89.61%。
+  - `fix-registry-deadline-2`：`fetchText` 15s 整体 deadline + 8s socket inactivity；settle 幂等/清 timer；4 suites/58 tests。
+  - `fix-web-deeplink-preview`：深链 from/to/ext/q 校验（含 from>to 反序）、预览 UTF-8 字节口径、total=0 页码；517 files / 4,130 tests。
+  - `audit-executor-node-terminal`：kill/停机 prepare 无缺陷；修「终态 artifacts 收集在途时停机阻断回调」——`onExecutorShutdown` 边沿 + `Promise.race`；96 suites / 2,485 tests。
+  - `verify-round-256`：P2 from>to 已修，P3 ISO/文档/bundle 已收口。
+- 集成：atlas `663 / 9715 / 97 / 1582 / 1314 / 502`；bundle source-digest `24621d6811e0…` + 真实 ncc 字节 `edc2bb2e…`，`check:desktop-bundle-drift` 绿；docs async 合计 1511。
+- **验证终态**：守卫链 146/146；admin-api 686 suites / 10,932 passed / 14 skipped；admin-web 517 / 4,130 / 1 skipped；executor-node 96 / 2,485 / 14 skipped；executor-python 2,845 passed / 5 skipped（89.61%）；make check 15/15。
+- 验收级别：python 单测/内存替身；registry 本地 HTTP 桩；node 单测 + 真实 Express + fake child_process；web jsdom；无真实停机时序/浏览器/真机。
+- 本轮未收口（进 Round 257）：node Windows 停机归因/回调落盘；python 异步 reap/fail_prepare-kill 窗口；registry connect/HTTPS/keep-alive；web 极端 ISO；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -22,6 +22,7 @@ export default {
   'artifactLibrary.filter.allApplication': '全部应用',
   'artifactLibrary.filter.allTask': '全部任务',
   'artifactLibrary.filter.allType': '全部类型',
+  'artifactLibrary.filter.invalidDeepLink': '已忽略链接中无效的筛选条件：{{fields}}（时间需为合法 ISO、类型需在白名单内、关键字不超过 100 个字符）。',
   'artifactLibrary.filter.keywordPlaceholder': '搜索文件名',
   'artifactLibrary.filter.note': '支持按应用、任务、文件名关键字、产出时间范围与扩展名筛选；条件随地址栏同步，可深链分享。',
   'artifactLibrary.preview.downloadOk': '已开始下载',

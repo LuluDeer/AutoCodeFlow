@@ -58,6 +58,26 @@ export class RegistryController {
    */
   private static readonly FETCH_MAX_BYTES = 1024 * 1024;
 
+  /**
+   * R256：fetchText 的 **socket 空闲**上限（既有 8s 语义，保持不变）。
+   * 它约束的是「连接上连续多久没有任何字节」——每次收到数据都会重置。
+   */
+  private static readonly FETCH_SOCKET_TIMEOUT_MS = 8_000;
+
+  /**
+   * R256（P3 复核项）：fetchText 的**整体墙钟** deadline（默认 15s）。
+   *
+   * 8s socket timeout 只保证「不会完全静止」，挡不住慢速 trickle：上游每
+   * <8s 吐 1 字节就能无限重置空闲计时，理论上一直占用连接到 1MB 字节闸
+   * （甚至更久）。本 deadline 从请求建立起计时，覆盖 connect + 发送 +
+   * 响应读取的全程；到点统一按 504 收口并销毁连接。
+   *
+   * 两者关系：socket = 空闲上限（8s）；overall = 总墙钟上限（15s）。
+   * 正常小 GET 远快于两者；一个持续有数据但很慢的响应最多活到 overall。
+   * 测试通过覆盖本类静态字段缩短（见 r256 spec），生产默认恒为 15s。
+   */
+  private static readonly FETCH_OVERALL_TIMEOUT_MS = 15_000;
+
   constructor(
     private readonly config: ConfigService,
     private readonly audit: AuditService,
@@ -230,6 +250,20 @@ export class RegistryController {
       // pending，一次坏上游就能把 admin 列表请求及其连接无限挂住。这里所有
       // 终止路径统一走 settle，保证有且只有一次结果。
       let settled = false;
+      // eslint-disable-next-line prefer-const -- settle 在 SSRF 拦截路径上先于 req 赋值执行
+      let req: http.ClientRequest | undefined;
+      let overallTimer: NodeJS.Timeout | undefined;
+      const clearTimers = (): void => {
+        if (overallTimer !== undefined) {
+          clearTimeout(overallTimer);
+          overallTimer = undefined;
+        }
+        // 8s 空闲 timeout 挂在 socket 上（req.setTimeout），不是独立 JS timer，
+        // 故用 setTimeout(0) 关闭（没有可 clearTimeout 的 handle）。请求收口后
+        // 显式关掉，避免 keep-alive socket 被复用时旧 timeout 在已 resolve 的
+        // 请求上再触发。
+        req?.setTimeout(0);
+      };
       const settle = (result: {
         ok: boolean;
         status: number;
@@ -237,6 +271,7 @@ export class RegistryController {
       }): void => {
         if (settled) return;
         settled = true;
+        clearTimers();
         resolve(result);
       };
       // ── R85：出站 SSRF 闸（**posture 声明**，见下方大段注释）──────────────
@@ -261,7 +296,7 @@ export class RegistryController {
       if (blockedReason) {
         // 与既有失败路径**同形状**（ok:false + status + text）：调用方照常
         // 走 throwUpstreamListFailure → 502 REGISTRY_UPSTREAM_FAILED，文案不变形。
-        resolve({ ok: false, status: 403, text: blockedReason });
+        settle({ ok: false, status: 403, text: blockedReason });
         return;
       }
       const lib = parsedUrl.protocol === "https:" ? https : http;
@@ -276,7 +311,7 @@ export class RegistryController {
       if (opts?.body !== undefined) {
         headers["Content-Type"] = headers["Content-Type"] ?? "application/json";
       }
-      const req = lib.request(
+      req = lib.request(
         {
           hostname: parsedUrl.hostname,
           port: parsedUrl.port,
@@ -349,12 +384,24 @@ export class RegistryController {
           });
         }
       });
-      req.setTimeout(8000, () => {
+      req.setTimeout(RegistryController.FETCH_SOCKET_TIMEOUT_MS, () => {
         // 先 settle 再 destroy：destroy() 会触发 close/error，顺序反了会把
-        // 超时误映射成 500/502（既有语义要求 504）。
+        // 超时误映射成 500/502（既有语义要求 504）。settled 已为 true 说明
+        // 另一条终止路径先收口（如 overall deadline），此处不得再 destroy。
+        if (settled) return;
         settle({ ok: false, status: 504, text: "timeout" });
         req.destroy();
       });
+      // R256：整体 deadline 从请求建立起计时（覆盖 connect + 发送 + 响应读取）。
+      // 与 8s socket 空闲 timeout 互补：慢速 trickle 每 <8s 吐一点就能一直重置
+      // 空闲计时，但重置不了本墙钟计时。到点同样先 settle(504) 再 destroy；
+      // settle 负责 clearTimeout 本 timer ⇒ socket 先超时时本 timer 不会再二次
+      // 收口（r256 spec 用「socket 先到、跨过 overall 后 destroy 仍只一次」验证）。
+      overallTimer = setTimeout(() => {
+        if (settled) return;
+        settle({ ok: false, status: 504, text: "timeout" });
+        req?.destroy();
+      }, RegistryController.FETCH_OVERALL_TIMEOUT_MS);
       if (opts?.body !== undefined) req.write(opts.body);
       req.end();
     });

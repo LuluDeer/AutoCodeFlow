@@ -42,18 +42,9 @@ jest.mock('../admin-client', () => ({
   getCurrentAdminUrl: jest.fn(() => ''),
   post: jest.fn(async () => ({ data: {} })),
 }));
-jest.mock('../shutdown-state', () => {
-  let shuttingDown = false;
-  return {
-    isExecutorShuttingDown: jest.fn(() => shuttingDown),
-    setExecutorShuttingDown: jest.fn((value: boolean) => {
-      shuttingDown = value;
-    }),
-    resetShutdownStateForTest: jest.fn(() => {
-      shuttingDown = false;
-    }),
-  };
-});
+// R256：shutdown-state 用**真实模块**（不 mock）——停机边沿通知是本轮修复的
+// 判据本体，替身化会把「监听器真的被 setExecutorShuttingDown 触发」这条线
+// 一起替掉，红/绿就只剩测试自己跟自己说话。模块无副作用，afterEach 复位。
 
 import { pushCallback } from '../callback';
 import { setExecutorShuttingDown, resetShutdownStateForTest } from '../shutdown-state';
@@ -70,16 +61,16 @@ interface FakeProc {
     kill: jest.Mock;
     pid: number;
   };
-  emitClose: (code: number | null) => void;
+  emitClose: (code: number | null, signal?: string | null) => void;
 }
 
 function fakeProc(): FakeProc {
-  const closeHandlers: Array<(code: number | null) => void> = [];
+  const closeHandlers: Array<(code: number | null, signal?: string | null) => void> = [];
   const proc = {
     stdout: { on: jest.fn() },
     stderr: { on: jest.fn() },
     // 这里只关心 close；error/data 监听不参与这三条行为锁。
-    on: jest.fn((event: string, cb: (code: number | null) => void) => {
+    on: jest.fn((event: string, cb: (code: number | null, signal?: string | null) => void) => {
       if (event === 'close') closeHandlers.push(cb);
     }),
     kill: jest.fn(),
@@ -87,10 +78,18 @@ function fakeProc(): FakeProc {
   };
   return {
     proc,
-    emitClose: (code) => {
-      for (const cb of closeHandlers) cb(code);
+    emitClose: (code, signal) => {
+      for (const cb of closeHandlers) cb(code, signal);
     },
   };
+}
+
+/** 在 ms 内结算则返回结果，否则返回 'pending'——用于断言「不得被在途 gather 拖住」。 */
+async function settlesWithin<T>(promise: Promise<T>, ms = 250): Promise<T | 'pending'> {
+  return Promise.race([
+    promise,
+    new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), ms)),
+  ]);
 }
 
 function ctx(overrides: Partial<TaskRunContext> = {}): TaskRunContext {
@@ -158,6 +157,86 @@ describe('execute-task-report 终态上报守卫', () => {
       .find((p: any) => p.executionId === 'exec-shutdown-artifacts' && p.status === 'success');
     expect(success).toBeDefined();
     expect(success.artifacts).toBeUndefined();
+  });
+
+  // -------------------------------------------------------------------------
+  // R256（终态竞态）：停机开始于**产物收集在途**的窗口。
+  //
+  // 既有判据 `isExecutorShuttingDown() ? undefined : await gather(...)` 只在
+  // 「进入收集之前」求值；收集已在途时（单文件 10s 预算 × 20 个 / 4 路并发）
+  // 停机不会打断它，终态回调被拖到 main.ts 的 flush 窗口之外——回调在
+  // stopCallbackThread 的排空循环退出后入队，既不投递也不落盘（node 侧无
+  // python `_persist_giving_up` 等价物），admin 只能等 stale sweep。
+  // 下面两条用例分别钉住成功/失败两条终态路径。
+  // -------------------------------------------------------------------------
+
+  it('R256：停机开始于产物收集在途 → 终态回调立即入队，不等待 gather', async () => {
+    let releaseGather!: (manifest: unknown[]) => void;
+    (gatherArtifacts as jest.Mock).mockImplementationOnce(
+      () => new Promise((resolve) => { releaseGather = resolve as (m: unknown[]) => void; }),
+    );
+    const fake = fakeProc();
+    mockCp.spawn.mockReturnValue(fake.proc as any);
+    const promise = runTaskInner(TASK, {}, 'exec-shutdown-inflight', ctx());
+    fake.emitClose(0);
+    await new Promise((r) => setImmediate(r));
+
+    expect(gatherArtifacts).toHaveBeenCalledTimes(1);
+    // 收集在途：既有语义是「先产物、后回调」，此刻还没有终态回调。
+    expect(pushCallback).not.toHaveBeenCalled();
+
+    setExecutorShuttingDown(true);
+    // 停机一开始就必须放行终态回调——不能等在途 gather 跑完。
+    expect(await settlesWithin(promise)).not.toBe('pending');
+
+    const success = (pushCallback as jest.Mock).mock.calls
+      .map((c) => c[0])
+      .find((p: any) => p.executionId === 'exec-shutdown-inflight');
+    expect(success).toBeDefined();
+    expect(success.status).toBe('success');
+    expect(success.artifacts).toBeUndefined();
+
+    // 迟到的产物清单不得补写进回调（终态只入队一次）。
+    releaseGather([{ name: 'late.txt', size: 1, sha256: 'x' }]);
+    await new Promise((r) => setImmediate(r));
+    expect(pushCallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('R256：失败终态同样不被在途产物收集拖住，且停机归因不变（unknown）', async () => {
+    let releaseGather!: (manifest: unknown[]) => void;
+    (gatherArtifacts as jest.Mock).mockImplementationOnce(
+      () => new Promise((resolve) => { releaseGather = resolve as (m: unknown[]) => void; }),
+    );
+    const fake = fakeProc();
+    mockCp.spawn.mockReturnValue(fake.proc as any);
+    // 停机宽限到期的顺序：abortAllLiveExecutions() 置 aborted → 树杀 → close。
+    // spawn 前必须尚未 abort（否则走 runProcess 的「尚未启动」拒绝闸，而不是
+    // 本用例要覆盖的运行期树杀路径）。
+    let aborted = false;
+    const promise = runTaskInner(
+      TASK,
+      {},
+      'exec-shutdown-inflight-fail',
+      ctx({ getExecution: () => ({ aborted, killedByRequest: false }) }),
+    );
+    await new Promise((r) => setImmediate(r));
+    aborted = true;
+    fake.emitClose(null, 'SIGKILL');
+    await new Promise((r) => setImmediate(r));
+    expect(gatherArtifacts).toHaveBeenCalledTimes(1);
+
+    setExecutorShuttingDown(true);
+    expect(await settlesWithin(promise)).not.toBe('pending');
+
+    const failed = (pushCallback as jest.Mock).mock.calls
+      .map((c) => c[0])
+      .find((p: any) => p.executionId === 'exec-shutdown-inflight-fail');
+    expect(failed).toBeDefined();
+    expect(failed.status).toBe('failed');
+    // 运行期树杀 = 中性值 unknown（与 python `shutdown_tree_killed` 同义）。
+    expect(failed.failureReason).toBe('unknown');
+    expect(failed.artifacts).toBeUndefined();
+    releaseGather([]);
   });
 
   it('durationMs 记录真实耗时（不是常量 0）', async () => {

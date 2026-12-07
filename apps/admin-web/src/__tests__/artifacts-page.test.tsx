@@ -645,6 +645,34 @@ describe('ArtifactsPage 页码越界与 pageSize 钳制', () => {
     expect(screen.queryByRole('button', { name: '回到第一页' })).toBeNull();
   });
 
+  it('真·空库 total=0 且 ?page=2：页码残留钳回第 1 页，URL 清掉 page', async () => {
+    // 反证口径（旧代码必红）：后端 paginate 对 total=0 返回 totalPages=0，
+    // 旧钳制条件 `totalPages >= 1` 不成立 ⇒ page=2 原样留在请求与地址栏。
+    vi.mocked(useArtifactsIndex).mockImplementation((query) => ({
+      data: {
+        items: [],
+        total: 0,
+        page: (query as { page?: number }).page ?? 1,
+        pageSize: 20,
+        totalPages: 0,
+      },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch,
+    }) as never);
+    const router = renderArtifactsRouter('/artifacts?page=2');
+
+    expect(await screen.findByText(/还没有任何执行产物/)).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() =>
+      expect(useArtifactsIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1 }),
+      ),
+    );
+  });
+
   it('筛选无匹配（total=0）仍走 noMatch + 清除筛选，不误判为越界', async () => {
     vi.mocked(useArtifactsIndex).mockReturnValue({
       data: envelope([], 0),
@@ -813,6 +841,158 @@ describe('ArtifactsPage 深链首屏筛选', () => {
       expect(last.ext).toBeUndefined();
     });
     await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+});
+
+// ─── 深链非法筛选：非法值不得进入请求（否则后端 400，页面只剩错误态）────────
+describe('ArtifactsPage 深链非法筛选校验', () => {
+  function renderDeepLink(initialEntry: string) {
+    const router = createMemoryRouter(
+      [{ path: '/artifacts', element: <ArtifactsPage /> }],
+      { initialEntries: [initialEntry] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+
+  /**
+   * 把「后端 400」如实模拟成 isError：非法值一旦进入请求，页面就会进错误态。
+   * 这是本组用例的反证口径——修复前首帧会把 from/ext/q 原样下推，直接红。
+   */
+  function mockBackendRejectsInvalidFilters() {
+    vi.mocked(useArtifactsIndex).mockImplementation((query) => {
+      const { from, to, ext, q } = query;
+      const reversedRange = Boolean(
+        from && to && Date.parse(from) > Date.parse(to),
+      );
+      const invalid =
+        from === 'not-a-date' ||
+        to === 'not-a-date' ||
+        ext === 'exe' ||
+        (q?.length ?? 0) > 100 ||
+        reversedRange;
+      return {
+        data: invalid ? undefined : envelope([ROW], 1),
+        isLoading: false,
+        isFetching: false,
+        isError: invalid,
+        error: invalid ? new Error('400 VALIDATION_FAILED') : null,
+        refetch,
+      } as never;
+    });
+  }
+
+  it('?from=not-a-date&ext=exe&q=<101> 首帧请求即丢弃非法值，不进入 400 错误态', async () => {
+    mockBackendRejectsInvalidFilters();
+    const router = renderDeepLink(
+      `/artifacts?from=not-a-date&ext=exe&q=${'x'.repeat(101)}`,
+    );
+
+    expect(await screen.findByText('report.csv')).toBeTruthy();
+    expect(screen.queryByTestId('state-error')).toBeNull();
+
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBeUndefined();
+    expect(first.to).toBeUndefined();
+    expect(first.ext).toBeUndefined();
+    expect(first.q).toBeUndefined();
+    // 非法参数不留在地址栏（state 归一为默认值后由 useUrlStateSync 清掉）
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('非法深链筛选有可见提示，点名被忽略的参数', async () => {
+    mockBackendRejectsInvalidFilters();
+    renderDeepLink(`/artifacts?from=not-a-date&ext=exe&q=${'x'.repeat(101)}`);
+
+    const notice = await screen.findByTestId('artifacts-invalid-deep-link');
+    expect(notice.textContent).toContain('from');
+    expect(notice.textContent).toContain('ext');
+    expect(notice.textContent).toContain('q');
+  });
+
+  it('合法值仍保留：只丢弃非法 from，to/ext/q 照常下推', async () => {
+    mockBackendRejectsInvalidFilters();
+    renderDeepLink(
+      '/artifacts?from=not-a-date&to=2026-11-15T23%3A59%3A59.999Z&ext=csv&q=report',
+    );
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBeUndefined();
+    expect(first.to).toBe('2026-11-15T23:59:59.999Z');
+    expect(first.ext).toBe('csv');
+    expect(first.q).toBe('report');
+  });
+
+  it('反序 from>to：首帧请求不带二者、页面不出 state-error、提示可见', async () => {
+    // 反证口径（旧代码必红）：旧实现逐字段校验都合法，From>To 原样下推，
+    // 后端 artifacts.service 明确拒绝反序区间 ⇒ 首帧进 400 错误态。
+    mockBackendRejectsInvalidFilters();
+    const router = renderDeepLink(
+      '/artifacts?from=2026-12-01T00%3A00%3A00Z&to=2026-11-01T00%3A00%3A00Z',
+    );
+
+    expect(await screen.findByText('report.csv')).toBeTruthy();
+    expect(screen.queryByTestId('state-error')).toBeNull();
+
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBeUndefined();
+    expect(first.to).toBeUndefined();
+
+    const notice = await screen.findByTestId('artifacts-invalid-deep-link');
+    expect(notice.textContent).toContain('from');
+    expect(notice.textContent).toContain('to');
+    // 反序区间整体从地址栏清掉
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('非法日历日期 2026-02-30 按后端同口径丢弃（Date.parse 会静默归一化）', async () => {
+    mockBackendRejectsInvalidFilters();
+    renderDeepLink('/artifacts?from=2026-02-30T00%3A00%3A00.000Z');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(vi.mocked(useArtifactsIndex).mock.calls[0]![0].from).toBeUndefined();
+    expect(await screen.findByTestId('artifacts-invalid-deep-link')).toBeTruthy();
+  });
+
+  it('后端会 400 的 ISO 变体（小写 t、24:00）也丢弃', async () => {
+    mockBackendRejectsInvalidFilters();
+    renderDeepLink(
+      '/artifacts?from=2026-11-01t00%3A00%3A00Z&to=2026-11-01T24%3A00%3A00Z',
+    );
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBeUndefined();
+    expect(first.to).toBeUndefined();
+    expect(await screen.findByTestId('artifacts-invalid-deep-link')).toBeTruthy();
+  });
+
+  it('小写 z 的合法 ISO 保留（后端 validator 接受）', async () => {
+    renderDeepLink('/artifacts?from=2026-11-01T00%3A00%3A00z');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(vi.mocked(useArtifactsIndex).mock.calls[0]![0].from).toBe(
+      '2026-11-01T00:00:00z',
+    );
+    expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
+  });
+
+  it('ext 大小写/空白按后端 Transform 归一后再判白名单（CSV → csv）', async () => {
+    renderDeepLink('/artifacts?ext=%20CSV%20');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(vi.mocked(useArtifactsIndex).mock.calls[0]![0].ext).toBe('csv');
+    expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
+  });
+
+  it('全部合法时不显示非法提示', async () => {
+    renderDeepLink(
+      '/artifacts?q=report&ext=csv&from=2026-11-01T00%3A00%3A00.000Z&to=2026-11-15T23%3A59%3A59.999Z',
+    );
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
   });
 });
 

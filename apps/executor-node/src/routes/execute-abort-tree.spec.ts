@@ -112,6 +112,9 @@ jest.mock('../task-worker', () => {
 
 jest.mock('../shutdown-state', () => ({
   isExecutorShuttingDown: jest.fn(() => false),
+  // R256：终态产物收集用「停机开始」边沿竞速退出；本文件从不触发停机，
+  // 订阅即空实现（返回可调用的取消函数，runTaskInner 的 finally 会调它）。
+  onExecutorShutdown: jest.fn(() => () => undefined),
   setExecutorShuttingDown: jest.fn(),
   resetShutdownStateForTest: jest.fn(),
 }));
