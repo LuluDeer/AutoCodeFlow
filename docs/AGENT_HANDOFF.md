@@ -13,6 +13,43 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 237 轮 · node 停机回调落盘 + python kill 残余收口 + registry 契约守卫 + ArtifactsPage ISO 兼容）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| executor-node 停机回调 | `fix-node-callback-stopped`：`pushCallback` 在线程已停后不再只进内存队列，复用 `persistCallbackPayload` 落盘（payload + `.meta` tmp→rename）；同 executionId 的停机落盘复用同一文件；`stopCallbackThread` finally 兜底未 drain 队列；文件名追加随机 hex 后缀解决多进程同毫秒覆盖。 | 2 文件 + 4 新用例 |
+| executor-python kill 残余 | `fix-python-kill-residual`：`_kill_process_tree` 增加 bounded reap（停机 5s、admin kill 1s、停机总预算 10s）；`fail_prepare` 不再先整批置 `killed_callback_pushed`（避免 token 等待取消造成无 owner 终态），逐条原子认领并保留 kill 优先级；取消路径在已推 killed 时跳过 `_persist_giving_up`。 | 4 文件 + 多组新用例（2,860 collected / 2,855 passed / 5 skipped，coverage 89.68%） |
+| registry 契约守卫 | `fix-registry-starlette-guard`：新增导入期 `assert_file_response_contract(FileResponse)`，检查 `_open_file`/`_handle_simple`/`stat_result`；缺失即 RuntimeError 并点名；`requirements-dev` 的 `httpx>=0.27,<0.30`；CI registry job 改走 `requirements-dev.txt`。 | 4 文件 + 6 新用例（229 passed） |
+| ArtifactsPage ISO | `fix-web-iso-compat`：深链日期改为接受后端 validator 可接受且 `Date.parse` 可解析的 basic date / `+08` / 小写 z 等并归一化；`24:00`、`2026-02-30` 仍拒绝；`from>to` 反序仍整体丢弃。 | 2 文件 + 4 新用例（517 files / 4,134 tests） |
+| 独立复核 | `verify-round-257`：源码切片通过；发现 P1 bundle 漂移（node callback 改动未重打）、P2 fail_prepare 取消窗口、reap 5s 超过 admin kill 3s、registry CI 未用 requirements-dev、落盘文件名跨进程不唯一；均已修复/收口；P3 docs 合计与测试计数已修正。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- **bundle 收口（P1）**：`npm run build:executor` 真实 ncc 重打（4761KB），`source-digest 31936130…`、字节 `c255476b…` 回填；`check:desktop-bundle-drift` 绿。
+- `check:atlas-counts --update`：executor-python `1322`（+3）、node `1586`、admin-web `502`；docs executor-python 两类合计修为 `1519`。
+- `fix-python-kill-residual` 复核 P2：`KILL_ENDPOINT_REAP_TIMEOUT_SECONDS=1s` / `TREE_KILL_REAP_TIMEOUT_SECONDS=5s` / `SHUTDOWN_TREE_KILL_BUDGET_SECONDS=10s`；`fail_prepare` 逐条认领；`_persist_giving_up` 在已推 killed 时跳过。
+- 复核 P3：node 落盘文件名追加随机后缀；registry CI 改 `pip install -r requirements-dev.txt pytest-asyncio`；docs 合计从 1516/1511 修正到 1519（1322 + 197）。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **686 suites / 10,932 passed / 14 skipped**（本轮零改动）。
+- admin-web **517 files / 4,134 passed / 1 skipped**。
+- executor-node **96 suites / 2,489 passed / 14 skipped**。
+- executor-python **2,860 collected / 2,855 passed / 5 skipped**，覆盖率 **89.68%**（≥86）。
+- registry-pypi **229 passed**。
+- `make check` **7/7（改动包）**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 admin-api / acf-cli / mcp / desktop 全量**：这些包本轮零改动，`make check`/定向覆盖。
+
+**验收级别如实声明**：executor-node 为**单测 + 临时目录**（真实 fs 落盘，未真实 SIGTERM/process.exit）；executor-python 为**单测/内存替身**（D 状态用 fake wait）；registry 为**导入期子进程 + 单测**（无真实 uvicorn）；admin-web 为 **jsdom 单测**；无真实浏览器/真机/真实 bundle 运行。
+
+**没做/留给下一轮**
+- **executor-node P3**：`persistStoppedCallback` 落盘失败只 error（磁盘满/权限仍丢）；`Promise.race` 后台上传不取消可能留半写 tmp；Windows `taskkill` 不给 signal 的停机归因残差。
+- **executor-python P3**：真实 D 状态内核进程 / 真实 Windows `taskkill` / 真实 SIGTERM 时序未验；`fail_prepare` 在 token 等待被强杀（进程级）仍只能靠 stale sweep。
+- **registry P3**：`assert_file_response_contract` 只校验存在/可调用/`stat_result`，不校验 `path` 参数与 `_open_file` 异步迭代语义；无真实 Starlette 升级演练。
+- **admin-web P3**：`+2026-11-01` 带符号年份、周/序数日期、尾随空格等后端接受但前端 fail-closed；真实浏览器未验。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 236 轮 · executor-python 停机产物 skip + registry 读面整体 deadline + ArtifactsPage 深链/预览 + node 停机在途产物）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

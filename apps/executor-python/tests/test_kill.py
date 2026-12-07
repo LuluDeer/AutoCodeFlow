@@ -12,6 +12,7 @@ killRunningTaskProcesses:
   platform branches as the timeout path).
 """
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -138,7 +139,8 @@ def test_kill_running_execution_tree_kills_process(auth_client, monkeypatch):
     response = auth_client.post('/api/executions/exec-running-kill/kill')
     assert response.status_code == 200
     assert response.json() == {'ok': True}
-    kill_mock.assert_awaited_once_with(fake_proc)
+    kill_mock.assert_awaited_once_with(
+        fake_proc, reap_timeout=execute_module.KILL_ENDPOINT_REAP_TIMEOUT_SECONDS)
     assert entry.killed_by_request and entry.cancelled
     assert not entry.killed_callback_pushed
     assert execute_module.execution_exists('exec-running-kill')
@@ -409,7 +411,8 @@ def test_kill_running_task_processes_tree_kills_registered(monkeypatch):
 
     killed = asyncio.run(execute_module.kill_running_task_processes())
     assert killed == 1
-    kill_mock.assert_awaited_once_with(proc1)
+    kill_mock.assert_awaited_once_with(
+        proc1, reap_timeout=execute_module.TREE_KILL_REAP_TIMEOUT_SECONDS)
     assert entry_run.proc is None
     assert entry_prepare.proc is None
 
@@ -759,6 +762,44 @@ def test_shutdown_tree_killed_does_not_override_specific_failure_reason(monkeypa
         f'{sent[0].get("failureReason")!r}')
 
 
+def test_shutdown_tree_killed_flag_does_not_override_natural_nonzero_exit(
+        monkeypatch):
+    """第二道防线：worker 可能抢在 sweep 撤销 ``shutdown_tree_killed`` 之前
+    构造回调；task 自己产出的非负 exitCode 已证明不是 SIGKILL，不得回 unknown。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+
+    async def failed_run_task(req, entry=None):
+        return {
+            'success': False,
+            'logs': '',
+            'exitCode': 1,
+            'errorMessage': '进程以退出码 1 结束',
+            'durationMs': 1,
+        }
+
+    monkeypatch.setattr(execute_module, 'run_task', failed_run_task)
+    entry = execute_module.register_live_execution('exec-shutdown-stale-flag-r257')
+    entry.shutdown_tree_killed = True  # 模拟 sweep 的撤销尚未来得及执行
+    req = ExecuteRequest(
+        executionId='exec-shutdown-stale-flag-r257',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        asyncio.run(execute_module._run_and_callback(req, entry))
+    finally:
+        sched.running_count = original
+
+    assert len(sent) == 1
+    assert 'failureReason' not in sent[0], (
+        '非负 exitCode 的自然失败仍被停机树杀归因覆盖成 '
+        f'{sent[0].get("failureReason")!r}')
+
+
 def test_shutdown_tree_kill_flag_cleared_when_process_exits_naturally_during_kill(
         monkeypatch):
     """预检 returncode=None、实际发 kill 前进程自然退出：撤掉 signal 归因。"""
@@ -774,7 +815,7 @@ def test_shutdown_tree_kill_flag_cleared_when_process_exits_naturally_during_kil
     entry.proc = RaceProc()
     monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
 
-    async def natural_exit_during_kill(proc):
+    async def natural_exit_during_kill(proc, *, reap_timeout=None):
         # 模拟 _kill_process_tree 调用落点前任务已自行成功退出
         proc.returncode = 0
 
@@ -787,3 +828,281 @@ def test_shutdown_tree_kill_flag_cleared_when_process_exits_naturally_during_kil
     assert entry.shutdown_tree_killed is False, (
         '进程已被预检为 None，但实际 kill 前自然退出（returncode=0）——'
         '不能按 SIGKILL 归因 unknown')
+
+
+# ---------------------------------------------------------------------------
+# Round 257: kill/停机残余竞态
+# ---------------------------------------------------------------------------
+
+def test_shutdown_tree_kill_reaps_child_so_natural_exit_keeps_script_classification(
+        monkeypatch):
+    """树杀后必须 wait 回收直接子进程：否则 returncode 仍为 None，
+    ``kill_running_task_processes`` 的「杀掉了吗」复查会把**预检后自然失败退出**
+    误标成 shutdown_tree_killed，终态随后被 unknown 覆盖（admin 本应按 exitCode
+    兜底成 script_error）。这是异步 `_kill_process_tree` 只 kill 不 reap 的
+    可观测后果——同一缺口在 worker 被取消时也失去唯一的 proc.wait() 回收者。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+
+    class NaturalExitProc:
+        pid = 4325
+        returncode = None
+
+        def __init__(self):
+            self.wait_calls = 0
+
+        async def wait(self):
+            self.wait_calls += 1
+            self.returncode = 1
+            return 1
+
+    proc = NaturalExitProc()
+    entry = execute_module.register_live_execution('exec-shutdown-natural-exit-r257')
+    entry.proc = proc
+    monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(execute_module, '_posix_kill_process_group', lambda _p: None)
+
+    killed = asyncio.run(execute_module.kill_running_task_processes())
+    assert killed == 1
+    assert proc.wait_calls >= 1, '停机树杀后未 wait 回收直接子进程'
+    assert entry.shutdown_tree_killed is False, (
+        '自然失败退出（returncode=1）被误标为停机 SIGKILL——终态会被 unknown 覆盖')
+
+    async def failed_run_task(req, entry=None):
+        return {
+            'success': False,
+            'logs': '',
+            'exitCode': 1,
+            'errorMessage': '进程以退出码 1 结束',
+            'durationMs': 1,
+        }
+
+    monkeypatch.setattr(execute_module, 'run_task', failed_run_task)
+    req = ExecuteRequest(
+        executionId='exec-shutdown-natural-exit-r257',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        asyncio.run(execute_module._run_and_callback(req, entry))
+    finally:
+        sched.running_count = original
+
+    assert len(sent) == 1
+    assert 'failureReason' not in sent[0], (
+        '自然失败（exit 1）被停机树杀归因污染：'
+        f'{sent[0].get("failureReason")!r}')
+
+
+def test_kill_running_task_processes_reap_is_bounded_on_stuck_child(monkeypatch):
+    """D 状态/不响应 SIGKILL 的子进程不能让停机无限等待：树杀后的 reap
+    必须带超时并在超时后 best-effort 返回。"""
+    from routers import execute as execute_module
+
+    class StuckProc:
+        pid = 4326
+        returncode = None
+
+        async def wait(self):
+            await asyncio.sleep(1000)
+            return -9
+
+    entry = execute_module.register_live_execution('exec-shutdown-d-state-r257')
+    entry.proc = StuckProc()
+    monkeypatch.setattr(execute_module, 'TREE_KILL_REAP_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(execute_module, '_posix_kill_process_group', lambda _p: None)
+
+    started = time.monotonic()
+    killed = asyncio.run(asyncio.wait_for(
+        execute_module.kill_running_task_processes(), timeout=2))
+    assert killed == 1
+    assert time.monotonic() - started < 1.0, 'reap 超时未生效，停机被 D 状态进程拖住'
+
+
+def test_kill_execution_reap_timeout_is_bounded_on_stuck_child(monkeypatch):
+    """admin kill HTTP 路径不能吃满 5s reap：端点使用 1s（可 monkeypatch）
+    的短预算，D 状态子进程最多拖 1s，保持低于 admin 3s 客户端超时。"""
+    from routers import execute as execute_module
+
+    class StuckProc:
+        pid = 4401
+        returncode = None
+
+        async def wait(self):
+            await asyncio.sleep(1000)
+            return -9
+
+    entry = execute_module.register_live_execution('exec-kill-endpoint-stuck-r258')
+    entry.proc = StuckProc()
+    monkeypatch.setattr(execute_module, 'KILL_ENDPOINT_REAP_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(execute_module, '_posix_kill_process_group', lambda _p: None)
+
+    started = time.monotonic()
+    response = asyncio.run(asyncio.wait_for(
+        execute_module.kill_execution('exec-kill-endpoint-stuck-r258'), timeout=2))
+    assert response == {'ok': True}
+    assert time.monotonic() - started < 0.8, (
+        'kill 端点被 D 状态子进程的 reap 拖住（admin 3s 超时风险）')
+
+
+def test_kill_running_task_processes_uses_total_reap_budget(monkeypatch):
+    """N 个 D 状态进程不能串行拖 N×5s：整批共享总预算，耗尽后只发 kill。"""
+    from routers import execute as execute_module
+
+    class StuckProc:
+        returncode = None
+
+        def __init__(self, pid):
+            self.pid = pid
+
+        async def wait(self):
+            await asyncio.sleep(1000)
+            return -9
+
+    for i in range(3):
+        entry = execute_module.register_live_execution(f'exec-shutdown-budget-{i}')
+        entry.proc = StuckProc(4500 + i)
+
+    monkeypatch.setattr(execute_module, 'TREE_KILL_REAP_TIMEOUT_SECONDS', 1.0)
+    monkeypatch.setattr(execute_module, 'SHUTDOWN_TREE_KILL_BUDGET_SECONDS', 0.1)
+    monkeypatch.setattr(execute_module, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(execute_module, '_posix_kill_process_group', lambda _p: None)
+
+    started = time.monotonic()
+    killed = asyncio.run(asyncio.wait_for(
+        execute_module.kill_running_task_processes(), timeout=2))
+    assert killed == 3
+    assert time.monotonic() - started < 0.8, (
+        '整批 reap 未按总预算收敛（N×5s 拖长停机）')
+
+
+def test_fail_prepare_stage_kill_after_snapshot_wins_classification(monkeypatch):
+    """admin kill 落在 fail_prepare 取完快照（已置 killed_callback_pushed）之后、
+    真正的回调发出之前：kill 路径因标志已置而不再补推，停机路径必须按
+    **更晚到达的 admin 终止指令**把同一条回调归类为 killed，而不是
+    executor_restart。"""
+    from routers import execute as execute_module
+
+    sent = _record_terminal_callbacks(monkeypatch, execute_module)
+    entry = execute_module.register_live_execution('exec-prepare-kill-order-r257')
+    entry.attempt_seq = 7  # kill 端点 unregister 后仍须保留派发世代（G3 门禁）
+
+    token_started = asyncio.Event()
+    token_release = asyncio.Event()
+
+    async def blocked_token():
+        token_started.set()
+        await token_release.wait()
+        return None
+
+    monkeypatch.setattr(execute_module, 'get_current_token', blocked_token)
+
+    async def scenario():
+        worker = asyncio.create_task(
+            execute_module.fail_prepare_stage_executions_on_shutdown())
+        await asyncio.wait_for(token_started.wait(), timeout=2)
+        # Round 258：快照阶段只下 cancelled 闸，不再提前占据终态回调所有权。
+        assert entry.cancelled is True
+        assert entry.killed_callback_pushed is False
+
+        response = await execute_module.kill_execution(
+            'exec-prepare-kill-order-r257')
+        assert response == {'ok': True}
+        assert entry.killed_by_request is True
+        # kill 端点此时可自行补推 killed（不再被 fail_prepare 的预占标志挡住）。
+        assert entry.killed_callback_pushed is True
+
+        token_release.set()
+        pushed = await asyncio.wait_for(worker, timeout=2)
+        # fail_prepare 发现已被 kill 认领 → 跳过，绝不能双推。
+        assert pushed == 0
+        # 等 kill 的后台推送任务落定。
+        for _ in range(20):
+            if sent:
+                break
+            await asyncio.sleep(0.01)
+        assert sent, 'kill 端点认领后没有推送 killed 回调'
+
+    asyncio.run(scenario())
+
+    assert [p['failureReason'] for p in sent] == ['killed'], (
+        'admin kill 在停机 prepare 快照后到达，终态却被报成 executor_restart：'
+        f'{[(p["status"], p.get("failureReason")) for p in sent]}')
+    assert sent[0]['attemptSeq'] == 7, (
+        'kill 端点 unregister 后停机回调丢了派发世代（G3 会把迟到/重放误判为当前回合）')
+    assert '已按中台请求终止该执行' in sent[0]['errorMessage']
+
+def test_fail_prepare_token_wait_cancel_leaves_entries_unclaimed_and_worker_persists(
+        monkeypatch, tmp_path):
+    """Round 258 P2：fail_prepare 在 `await get_current_token()` 期间被取消时，
+    不能留下「killed_callback_pushed=True 但无人推送」的条目；未发送条目应保持
+    未被认领，由 worker 的取消路径落盘终态。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    entry = execute_module.register_live_execution('exec-prepare-token-cancel-r258')
+    token_started = asyncio.Event()
+    token_never = asyncio.Event()
+
+    async def blocked_token():
+        token_started.set()
+        await token_never.wait()
+        return None
+
+    monkeypatch.setattr(execute_module, 'get_current_token', blocked_token)
+
+    async def scenario():
+        task = asyncio.create_task(
+            execute_module.fail_prepare_stage_executions_on_shutdown())
+        await asyncio.wait_for(token_started.wait(), timeout=2)
+        # 快照阶段只下 cancelled 闸，终态回调所有权尚未被占据。
+        assert entry.cancelled is True
+        assert entry.killed_callback_pushed is False
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert entry.killed_callback_pushed is False, (
+        'fail_prepare 在 token 等待期间被取消后仍占着终态回调所有权——'
+        'worker 取消路径会跳过 _persist_giving_up，形成无 owner 终态丢失窗口')
+
+    # 反证“仍能落盘”：worker 在 run_task 段被取消时，因 flag 未被占而落盘。
+    monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+
+    async def hanging_run_task(req, entry=None):
+        await asyncio.sleep(1000)
+
+    monkeypatch.setattr(execute_module, 'run_task', hanging_run_task)
+    req = ExecuteRequest(
+        executionId='exec-prepare-token-cancel-r258',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        async def cancel_worker():
+            worker = asyncio.create_task(execute_module._run_and_callback(req, entry))
+            await asyncio.sleep(0.02)
+            worker.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await worker
+
+        asyncio.run(cancel_worker())
+    finally:
+        sched.running_count = original
+
+    callback_dir = tmp_path / 'callbacks'
+    files = sorted(callback_dir.glob('callback-*.json')) if callback_dir.exists() else []
+    assert files, '未发送条目既未标记也未落盘——终态丢失'
+    payloads = [
+        json.loads(f.read_text())['payloads'][0]
+        for f in files
+    ]
+    assert payloads[0]['executionId'] == 'exec-prepare-token-cancel-r258'
+    assert payloads[0]['failureReason'] == 'executor_restart'

@@ -1268,6 +1268,53 @@ def test_run_and_callback_persists_terminal_payload_when_artifact_upload_cancell
     assert 'artifacts' not in payload  # 未完成的产物上传不污染载荷
 
 
+def test_run_and_callback_cancel_does_not_persist_duplicate_after_killed_callback(
+        monkeypatch, tmp_path):
+    """终止回调已由 kill 端点推送时，worker 取消路径不得再落盘同一
+    executionId 的终态——否则下个进程重放会向 admin 再投一条互斥终态
+    （duplicate 计数/审计噪音，极端时序下还可能抢占真实分类）。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    async def hanging_run_task(req, entry=None):
+        await asyncio.sleep(1000)  # 模拟被杀子进程/慢 prepare 拖住的 run_task
+
+    async def unexpected_send(url, payload, token):
+        raise AssertionError('kill 回调所有权已确定时不得再发送/落盘第二条')
+
+    monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    monkeypatch.setattr(execute_module, 'run_task', hanging_run_task)
+    monkeypatch.setattr(execute_module, '_send_callback_with_retry', unexpected_send)
+    _patch_cancel_env(monkeypatch, execute_module)
+
+    req = ExecuteRequest(
+        executionId='exec-cancel-dup-killed',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    entry = execute_module.register_live_execution('exec-cancel-dup-killed')
+    entry.killed_by_request = True
+    entry.killed_callback_pushed = True  # kill 端点已认领并推送 killed
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        async def scenario():
+            task = asyncio.create_task(execute_module._run_and_callback(req, entry))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(scenario())
+    finally:
+        sched.running_count = original
+
+    callback_dir = tmp_path / 'callbacks'
+    persisted = sorted(callback_dir.glob('callback-*.json')) if callback_dir.exists() else []
+    assert persisted == [], (
+        'killed 回调已推送，取消路径又落盘同一 executionId 的终态：'
+        f'{[p.name for p in persisted]}')
+
+
 # ---------------------------------------------------------------------------
 # NETOPT-D P3-3 (node execute-task-report.ts parity): 停机 drain 期间跳过
 # 终态产物收集/上传。产物是可选字段，终态回调本身必须照常投递；非停机路径

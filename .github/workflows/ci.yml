@@ -2437,8 +2437,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: apps/registry-pypi/requirements.txt
-      - run: pip install -r requirements.txt pytest pytest-asyncio httpx
+          cache-dependency-path: apps/registry-pypi/requirements-dev.txt
+      # R257：测试依赖统一走 requirements-dev（含 pytest/httpx 上界），
+      # 避免 CI 手工安装无上界 httpx 绕过本地锁定的 TestClient 传输层契约。
+      - run: pip install -r requirements-dev.txt pytest-asyncio
         working-directory: apps/registry-pypi
       - run: python -m pytest tests/ --tb=short
         working-directory: apps/registry-pypi

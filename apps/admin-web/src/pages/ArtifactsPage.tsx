@@ -70,41 +70,86 @@ const { Text } = Typography;
  */
 const ARTIFACT_KEYWORD_MAX_LENGTH = 100;
 
-/** 与后端 `IsCalendarDate` 同源的日期段抽取：扩展式 `YYYY-MM-DD` / 基本式 `YYYYMMDD`。 */
-const ISO_DATE_SEGMENT_RE = /^(\d{4})-?(\d{2})-?(\d{2})(?:[Tt ]|$)/;
-
 /**
- * ISO-8601 形状（后端 validator.js `isISO8601` 的可解析子集）：日期段 + 可选时间。
- * 只收扩展式 `YYYY-MM-DD`、大写 `T`/空格分隔、`Z/z` 或 `±HH:MM`/`±HHMM` 偏移。
- * 基本式日期、周/序数日期与后端会 400 的小写 `t` 形态一律丢弃（宁严勿 400）。
- */
-const ISO_DATE_TIME_SHAPE_RE =
-  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/;
-
-/**
- * `from/to` 校验：ISO 形状 + `Date.parse` 可解析 + 字面 Y/M/D 是真实日历日期。
+ * 后端 `@IsCalendarDate()` 的实际准入面（class-validator 0.15.1 → validator 13.15.35，
+ * `isISO8601` 默认 `strict: false`）：完整日期 `YYYY-MM-DD` / `YYYYMMDD`，可选
+ * `T`/空格分隔的时间（`HH`、`HH:mm`、`HH:mm:ss(.sss)`）与 `Z/z` / `±HH` /
+ * `±HHmm` / `±HH:mm` 偏移；另兼容仅日期粒度的 `YYYY` / `YYYY-MM`。
  *
- * 只信 `Date.parse` 不够：`2026-02-30` 会被静默归一成 3/2（后端 `isCalendarDate`
- * 正是为此对日期段做 UTC 回读）。非法值返回 undefined，调用方丢弃。
+ * 刻意不收周日期（`2026-W45-6`）与序数日期（`2026-365`）：没有字面 Y/M/D 可做
+ * 日历回读，`Date.parse` 也不认；也不收 `24:00`（validator 放行 `T24:00`，但 JS
+ * 会静默归一成次日，与本文件「非法日期不静默平移」的 fail-closed 纪律冲突）。
+ */
+const ARTIFACT_DATE_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?|(\d{2})(\d{2}))?$/;
+const ARTIFACT_TIME_RE =
+  /^(\d{2})(?:(:?)(\d{2})(?:\2(\d{2})(?:[.,](\d+))?)?)?(?:([Zz])|([+-])(\d{2})(?::?(\d{2}))?)?$/;
+
+/** 字面 Y/M/D 必须是真实日历日：`2026-02-30` 会被 `Date.parse` 静默归一成 3/2。 */
+function isRealArtifactCalendarDay(year: string, month: string, day: string): boolean {
+  const dateSegment = `${year}-${month}-${day}`;
+  const dayMs = Date.parse(`${dateSegment}T00:00:00Z`);
+  return !Number.isNaN(dayMs) && new Date(dayMs).toISOString().slice(0, 10) === dateSegment;
+}
+
+/**
+ * `from/to` 校验 + 归一：接受后端 validator 的日历日期子集，返回**扩展式** ISO。
+ *
+ * 归一不是美化，是让「后端 DTO 接受但 `Date.parse` 不认」的值真正可用：
+ *   · `20261101` / `20261101T000000Z` → 扩展式（`Date.parse` 与后端 service 的
+ *     `new Date()` 都只认扩展式；基本式会让 service 抛 400）；
+ *   · `+08` / `+0800` → `+08:00`（同上，`Date.parse('...+08')` 为 NaN）；
+ *   · 逗号小数 `,123` → `.123`（validator 收，`Date.parse` 不收）。
+ * 非法值返回 undefined，调用方丢弃；`2026-02-30` / `24:00` / 小写 `t` 一律拒绝。
  */
 function sanitizeArtifactDate(raw: string | null | undefined): string | undefined {
-  const match = raw ? ISO_DATE_SEGMENT_RE.exec(raw) : null;
-  if (
-    !raw ||
-    !match ||
-    !ISO_DATE_TIME_SHAPE_RE.test(raw) ||
-    Number.isNaN(Date.parse(raw)) ||
-    // validator.js 拒绝 24 时（ISO 允许 24:00 表示当日终点，Date.parse 会归一成次日）。
-    /[T ]24:/.test(raw)
-  ) {
+  if (!raw) return undefined;
+  const separatorIndex = raw.search(/[T ]/);
+  const datePart = separatorIndex === -1 ? raw : raw.slice(0, separatorIndex);
+  const timePart = separatorIndex === -1 ? undefined : raw.slice(separatorIndex + 1);
+  const dateMatch = ARTIFACT_DATE_RE.exec(datePart);
+  if (!dateMatch) return undefined;
+
+  const year = dateMatch[1];
+  const month = dateMatch[2] ?? dateMatch[4];
+  const day = dateMatch[3] ?? dateMatch[5];
+  if (month !== undefined && (Number(month) < 1 || Number(month) > 12)) return undefined;
+  if (day !== undefined && (Number(day) < 1 || Number(day) > 31)) return undefined;
+  // 月级前缀带时间（validator 接受 `2026-11T00:00`）按 JS/后端 `new Date` 的语义
+  // 取当月 1 日；年+时间（`2026T00`）validator 本身就不收，不猜月份。
+  const calendarDay =
+    day ?? (timePart !== undefined && month !== undefined ? '01' : undefined);
+  if (timePart !== undefined && calendarDay === undefined) return undefined;
+
+  let normalizedDate = year;
+  if (month !== undefined) normalizedDate += `-${month}`;
+  if (calendarDay !== undefined) {
+    if (month === undefined || !isRealArtifactCalendarDay(year, month, calendarDay)) {
+      return undefined;
+    }
+    normalizedDate += `-${calendarDay}`;
+  }
+  if (timePart === undefined) return normalizedDate;
+
+  const timeMatch = ARTIFACT_TIME_RE.exec(timePart);
+  if (!timeMatch) return undefined;
+  const hour = Number(timeMatch[1]);
+  const minute = timeMatch[3] ?? '00';
+  const second = timeMatch[4];
+  if (hour > 23 || Number(minute) > 59 || (second !== undefined && Number(second) > 59)) {
     return undefined;
   }
-  const dateSegment = `${match[1]}-${match[2]}-${match[3]}`;
-  const dayMs = Date.parse(`${dateSegment}T00:00:00Z`);
-  if (Number.isNaN(dayMs) || new Date(dayMs).toISOString().slice(0, 10) !== dateSegment) {
-    return undefined;
+  let normalized = `${normalizedDate}T${timeMatch[1]}:${minute}`;
+  if (second !== undefined) normalized += `:${second}`;
+  if (timeMatch[5]) normalized += `.${timeMatch[5]}`;
+  if (timeMatch[6]) {
+    normalized += timeMatch[6];
+  } else if (timeMatch[7]) {
+    const offsetHour = Number(timeMatch[8]);
+    const offsetMinute = timeMatch[9] ?? '00';
+    if (offsetHour > 23 || Number(offsetMinute) > 59) return undefined;
+    normalized += `${timeMatch[7]}${timeMatch[8]}:${offsetMinute}`;
   }
-  return raw;
+  return normalized;
 }
 
 /** `ext` 校验：与后端 `@Transform(trim+toLowerCase)` + `@IsIn(白名单)` 同口径。 */

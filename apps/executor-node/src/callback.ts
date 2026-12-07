@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { config } from './config';
@@ -296,6 +297,19 @@ function warnIfCallbackPayloadDrifted(request: CallbackRequest): void {
 export function pushCallback(request: CallbackRequest): void {
   const callbackRequest = withExecutorAddress(request);
   warnIfCallbackPayloadDrifted(callbackRequest);
+  // 线程已退出（stopCallbackThread 已 resolve）后队列不再有消费者；main.ts
+  // 紧接着 process.exit，只入队等于终态回调永久丢失（node 侧没有 python
+  // `_persist_giving_up` 的等价物）。这里立即写进 callback 持久化目录，下一轮
+  // startCallbackThread 的 retryFailedCallbacks 会按既有重试/死信语义重放。
+  //
+  // 正在停机但 drain 尚未结束（loopStarted=true）时不走此分支：队列仍由
+  // processCallbacks 消费（见「delivers task completion enqueued while drain is
+  // waiting for a send」），保证正常路径行为不变。drain 退出与 finally 之间
+  // 的极小竞态由 stopCallbackThread 收尾时的 persistUndrainedCallbacks 兜底。
+  if (stopped && !loopStarted) {
+    persistStoppedCallback(callbackRequest);
+    return;
+  }
   const existingIndex = callbackQueue.findIndex(r => r.executionId === request.executionId);
   if (existingIndex !== -1) {
     callbackQueue[existingIndex] = callbackRequest;
@@ -332,6 +346,16 @@ async function doCallback(requests: CallbackRequest[]): Promise<boolean> {
   }
 }
 
+/** Persist one callback batch (≤ CALLBACK_BATCH_SIZE) plus its retry metadata
+ *  sidecar. Shared by the normal retry-budget path and the post-stop immediate
+ *  persistence path so both produce re-readable files with identical shape. */
+function persistCallbackPayload(requests: CallbackRequest[], filename: string): void {
+  // NETOPT-4：payload 与 .meta 都走 tmp→rename 原子写——半写主文件会被
+  // 重发循环判成 corrupt payload 毒丸死信（见 atomicWriteFileSync 注释）。
+  atomicWriteFileSync(filename, JSON.stringify(requests, null, 2));
+  atomicWriteFileSync(`${filename}.meta`, JSON.stringify({ retries: 0, persistedAt: Date.now() }));
+}
+
 /** Persist failed callbacks in admin-acceptable chunks. A companion
  *  `<file>.meta` records the retry round so the re-send loop can give up
  *  after CALLBACK_FILE_MAX_RETRIES instead of retrying forever. */
@@ -346,15 +370,57 @@ function persistFailedCallbacks(requests: CallbackRequest[]): void {
     chunks.forEach((chunk, index) => {
       const suffix = chunks.length > 1 ? `-${index}` : '';
       const filename = path.join(getCallbackDir(), `callback-${timestamp}-${sequence}${suffix}.json`);
-      // NETOPT-4：payload 与 .meta 都走 tmp→rename 原子写——半写主文件会被
-      // 重发循环判成 corrupt payload 毒丸死信（见 atomicWriteFileSync 注释）。
-      atomicWriteFileSync(filename, JSON.stringify(chunk, null, 2));
-      atomicWriteFileSync(`${filename}.meta`, JSON.stringify({ retries: 0, persistedAt: timestamp }));
+      persistCallbackPayload(chunk, filename);
       logger.info(`Persisted ${chunk.length} failed callbacks to ${filename}`);
     });
   } catch (error: unknown) {
     logger.error(`Failed to persist callbacks: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/**
+ * 停机后 pushCallback 的立即落盘（见 pushCallback 停机分支）。
+ *
+ * 同一 executionId 的重复 push 必须覆盖同一文件而不是新建第二份：停机期间没有
+ * 重发循环消费这些文件，持久化目录里会出现多份内容不同、仅时间戳可区分的
+ * 载荷，运维/重放时无法判断哪份是最终态。Map 记住该 executionId 上次写入的
+ * 路径；文件若已被下一轮重试成功删除（existsSync=false），则重新生成新文件。
+ */
+const stoppedCallbackFiles = new Map<string, string>();
+
+function persistStoppedCallback(request: CallbackRequest): void {
+  try {
+    const previous = stoppedCallbackFiles.get(request.executionId);
+    const filename =
+      previous && fs.existsSync(previous)
+        ? previous
+        // H-4 parity（python 侧同型）：文件名必须跨进程唯一——两个 executor-node
+        // 共享同一 WORK_DIR 时，同毫秒 + 同进程内计数器会互相覆盖终态回调。
+        : path.join(
+            getCallbackDir(),
+            `callback-${Date.now()}-${persistenceSequence++}-${crypto.randomBytes(4).toString('hex')}.json`,
+          );
+    persistCallbackPayload([request], filename);
+    stoppedCallbackFiles.set(request.executionId, filename);
+    logger.warn(
+      `Callback thread stopped: persisted terminal callback for execution ${request.executionId} to ${filename} (will retry on next start)`,
+    );
+  } catch (error: unknown) {
+    // 终态路径不能因为落盘失败而抛错（调用方正在收尾，抛错会掩盖真实执行结果）。
+    logger.error(
+      `Failed to persist terminal callback for execution ${request.executionId} after callback thread stopped: ` +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  }
+}
+
+/** stopCallbackThread 收尾：loop 已退出但队列里仍有竞态窗口塞进来的载荷，
+ *  在 finally 里同步落盘，避免它们留在内存随 process.exit 丢失。 */
+function persistUndrainedCallbacks(): void {
+  if (callbackQueue.length === 0) return;
+  const pending = callbackQueue.splice(0);
+  logger.warn(`Callback thread stopped with ${pending.length} undrained callback(s); persisting to disk`);
+  for (const request of pending) persistStoppedCallback(request);
 }
 
 /**
@@ -965,8 +1031,13 @@ export function startCallbackThread(): void {
 
 export function stopCallbackThread(): Promise<void> {
   if (stopPromise) return stopPromise;
-  if (!loopStarted || !callbackLoopPromise) return Promise.resolve();
+  // 幂等停机：即使线程从未启动，也标记 stopped——此后 pushCallback 走立即
+  // 落盘分支，而不是往一个永远不会被消费的内存队列里塞载荷。
   stopped = true;
+  if (!loopStarted || !callbackLoopPromise) {
+    persistUndrainedCallbacks();
+    return Promise.resolve();
+  }
   logger.info('Stopping callback thread and draining pending callbacks');
   const timer = setTimeout(() => {
     drainExpired = true;
@@ -979,6 +1050,10 @@ export function stopCallbackThread(): Promise<void> {
     clearTimeout(timer);
     loopStarted = false;
     callbackLoopPromise = null;
+    // loop 的最后一次空队列判断与 finally 之间可能被 pushCallback 塞入载荷
+    // （此时它看到 loopStarted=true 仍走入队）；在这里同步收尾，确保 stop
+    // resolve 后队列必然为空，不依赖下一次 start 才能浮出。
+    persistUndrainedCallbacks();
   });
   return stopPromise;
 }

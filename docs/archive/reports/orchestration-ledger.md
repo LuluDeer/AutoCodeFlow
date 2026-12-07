@@ -2225,6 +2225,19 @@
 - 验收级别：python 单测/内存替身；registry 本地 HTTP 桩；node 单测 + 真实 Express + fake child_process；web jsdom；无真实停机时序/浏览器/真机。
 - 本轮未收口（进 Round 257）：node Windows 停机归因/回调落盘；python 异步 reap/fail_prepare-kill 窗口；registry connect/HTTPS/keep-alive；web 极端 ISO；架构 P1 产品决策。
 
+### Round 257 — 2026-12-08（node 停机回调落盘 + python kill 残余收口 + registry 契约守卫 + ArtifactsPage ISO 兼容）
+
+- 输入：4 个并行写 agent（executor-node callback / executor-python kill / registry Starlette / ArtifactsPage ISO）+ 1 个独立复核。
+  - `fix-node-callback-stopped`：`pushCallback` 停机后走 `persistCallbackPayload` 落盘（payload+meta 原子写），同 executionId 覆盖同文件，stop finally 兜底 drain；文件名加随机后缀；4 新用例。
+  - `fix-python-kill-residual`：`_kill_process_tree` bounded reap（停机 5s / kill 端点 1s / 停机总预算 10s）；`fail_prepare` 逐条原子认领避免 token 取消窗口；已推 killed 时跳过 `_persist_giving_up`；2,860 collected / 2,855 passed / 5 skipped / 89.68%。
+  - `fix-registry-starlette-guard`：导入期 FileResponse 私有契约守卫（`_open_file`/`_handle_simple`/`stat_result`）；`httpx<0.30`；CI registry job 改 `requirements-dev`；229 passed。
+  - `fix-web-iso-compat`：深链日期接受 basic date/+08/小写 z 并归一化，`24:00`/非法日历/反序仍拒；517 files / 4,134 tests。
+  - `verify-round-257`：P1 bundle 漂移、P2 fail_prepare 取消窗口 / 5s reap 超 admin 3s / CI 依赖 / 文件名唯一性；全部收口。
+- 集成：bundle 真实重打 `source-digest 31936130…` / 字节 `c255476b…`；atlas `1322 / 1586 / 502 / 184`；docs 合计 1519；CI registry install 改 requirements-dev。
+- **验证终态**：守卫链 146/146；admin-api 686 / 10,932 / 14 skipped；admin-web 517 / 4,134 / 1 skipped；executor-node 96 / 2,489 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 229；make check 7/7。
+- 验收级别：node 单测+临时目录；python 单测/内存替身；registry 导入期子进程+单测；web jsdom；无真实停机时序/浏览器/真机。
+- 本轮未收口（进 Round 258）：node 落盘失败降级；python D 状态/Windows 真机；registry Starlette 签名级校验；web 带符号年份/周日期；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

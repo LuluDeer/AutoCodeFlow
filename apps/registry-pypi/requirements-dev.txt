@@ -9,4 +9,7 @@ pytest>=8
 # `pip install -r requirements-dev.txt && python -m pytest -q` 在干净环境里
 # 必失败。此处与 CI 用同一个包（starlette 1.10 对 httpx 有 deprecation 提示，
 # 但仍是受支持的传输层；换成 httpx2 需要同步 CI 与全部本地环境，另开一项）。
-httpx>=0.27
+# R257：补上上界。当前本地实测版本是 httpx 0.29.0（整套 registry-pypi
+# 测试通过）；0.30+ 尚未验证，可能改变 starlette TestClient 依赖的传输层
+# 契约。升级上界必须同步验证本服务测试，而不是让干净环境静默解析到未验证版本。
+httpx>=0.27,<0.30

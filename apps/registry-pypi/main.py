@@ -16,6 +16,7 @@ from pathlib import Path
 import base64
 import binascii
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -1013,6 +1014,44 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
         _render_package_index(package_name, rows, len(files), len(by_version)))
 
 
+def assert_file_response_contract(cls=FileResponse) -> None:
+    """R257：导入期校验 ``_OpenFileResponse`` 依赖的 Starlette 私有契约。
+
+    ``_OpenFileResponse`` 覆盖了 ``FileResponse._open_file`` /
+    ``_handle_simple``，并在构造时按关键字向基类传 ``stat_result``——这三项
+    都不是 Starlette 的公共 API。requirements.txt 虽精确 pin
+    ``starlette==1.10.0``，但镜像替换或绕过 requirements 的升级只会在请求期
+    表现为 500（甚至只在并发删除/Range/HEAD 等分支上出现）。这里在导入
+    （uvicorn 启动即导入 main）时 fail-fast，把契约漂移挡在进程启动之前。
+
+    只检查**基类**（默认 ``FileResponse``）。测试通过传入 fake 类制造结构红，
+    不 monkeypatch 全局 Starlette 类，避免污染其它用例。
+    """
+    problems = []
+    for member_name in ("_open_file", "_handle_simple"):
+        member = getattr(cls, member_name, None)
+        if member is None or not callable(member):
+            problems.append(f"{member_name} 缺失或不可调用")
+    try:
+        parameters = inspect.signature(cls.__init__).parameters
+    except (TypeError, ValueError):
+        problems.append("__init__ 签名不可检视，无法确认 stat_result 参数")
+    else:
+        stat_result_param = parameters.get("stat_result")
+        if stat_result_param is None:
+            problems.append("__init__ 缺少 stat_result 参数")
+        elif stat_result_param.kind is inspect.Parameter.POSITIONAL_ONLY:
+            problems.append(
+                "__init__ 的 stat_result 只能按位置传入（本实现按关键字调用）")
+    if problems:
+        raise RuntimeError(
+            "Starlette FileResponse 内部契约变更，需回归 registry 下载面或升级实现："
+            f"{cls.__module__}.{cls.__qualname__} " + "；".join(problems)
+            + "。requirements.txt 固定 starlette==1.10.0，请对照 "
+              "apps/registry-pypi/main.py 的 _OpenFileResponse 覆盖点回归下载面。"
+        )
+
+
 class _OpenFileResponse(FileResponse):
     """FileResponse 读取**已打开**文件对象的单快照版本（R254）。
 
@@ -1072,6 +1111,12 @@ class _OpenFileResponse(FileResponse):
             self._file_obj = None
             if file_obj is not None:
                 file_obj.close()
+
+
+# R257：导入期 fail-fast。uvicorn 启动时先导入 main，契约漂移会在这里直接
+# 让进程起不来；不能等到首个下载请求才暴露（镜像/绕过 requirements 的升级
+# 不受 requirements pin 约束）。测试中导入 main 同样会执行本行。
+assert_file_response_contract()
 
 
 def _serve_download(package_name: str, filename: str, request: Request,

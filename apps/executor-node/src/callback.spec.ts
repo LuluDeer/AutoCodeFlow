@@ -251,6 +251,89 @@ describe('callbacks', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('persists callbacks pushed after stopCallbackThread resolves and replays them on next start', async () => {
+    // Round 257：stop 后线程已退出，pushCallback 若仍只入内存队列，main.ts
+    // 随后 process.exit ⇒ 终态回调永久丢。这里断言落盘且不依赖内存队列，
+    // 再由下一轮 startCallbackThread 的 retryFailedCallbacks 读回投递。
+    cb.startCallbackThread();
+    await cb.stopCallbackThread();
+    expect(cb.getPendingCallbackCount()).toBe(0);
+
+    const request: CallbackRequest = {
+      executionId: 'late-terminal', status: 'failed', errorMessage: 'executor exiting',
+    };
+    cb.pushCallback(request);
+
+    // 反证有牙：删掉 pushCallback 的停机落盘分支后，本断言红（队列=1、无文件）。
+    expect(cb.getPendingCallbackCount()).toBe(0);
+    const jsonFiles = files().filter(f => f.endsWith('.json'));
+    expect(jsonFiles).toHaveLength(1);
+    const payloadPath = path.join(dir, 'callbacks', jsonFiles[0]);
+    expect(JSON.parse(fs.readFileSync(payloadPath, 'utf8'))).toEqual([addressed(request)]);
+    expect(JSON.parse(fs.readFileSync(`${payloadPath}.meta`, 'utf8'))).toEqual({
+      retries: 0, persistedAt: expect.any(Number),
+    });
+    const loggerMock = jest.requireMock('./logger') as { logger: { warn: jest.Mock } };
+    expect(
+      loggerMock.logger.warn.mock.calls.some(call => String(call[0]).includes('late-terminal')),
+    ).toBe(true);
+
+    // 下一轮线程按既有 replay 门控（base 5s）读回并投递；成功后删除持久化文件。
+    await jest.advanceTimersByTimeAsync(cb.CALLBACK_REPLAY_BACKOFF_BASE_MS);
+    cb.startCallbackThread();
+    const stopping = cb.stopCallbackThread();
+    await jest.advanceTimersByTimeAsync(1_000);
+    await stopping;
+    expect(post).toHaveBeenCalledWith('/api/executions/callback', [addressed(request)], {
+      'x-executor-address': 'public-executor:8002',
+    });
+    expect(files()).toEqual([]);
+  });
+
+  it('overwrites the same persisted file for duplicate post-stop pushes of one executionId', async () => {
+    cb.startCallbackThread();
+    await cb.stopCallbackThread();
+
+    const first: CallbackRequest = { executionId: 'dup-after-stop', status: 'success', exitCode: 0 };
+    const latest: CallbackRequest = {
+      executionId: 'dup-after-stop', status: 'failed', errorMessage: 'later terminal state',
+    };
+    cb.pushCallback(first);
+    cb.pushCallback(latest);
+
+    // 同 executionId 只保留一份可重放文件（内容为最后一次 push），
+    // 不会产生仅时间戳不同、无法判断先后的多份载荷。
+    expect(cb.getPendingCallbackCount()).toBe(0);
+    expect(files().filter(f => f.endsWith('.json'))).toHaveLength(1);
+    expect(persisted()).toEqual([addressed(latest)]);
+  });
+
+  it('drains callbacks queued before stop while persisting callbacks pushed after stop', async () => {
+    cb.startCallbackThread();
+    await jest.advanceTimersByTimeAsync(0);
+    const beforeStop: CallbackRequest = { executionId: 'before-stop', status: 'success' };
+    cb.pushCallback(beforeStop);
+    const stopping = cb.stopCallbackThread();
+    await jest.advanceTimersByTimeAsync(1_000);
+    await stopping;
+    expect(post).toHaveBeenCalledWith('/api/executions/callback', [addressed(beforeStop)], {
+      'x-executor-address': 'public-executor:8002',
+    });
+
+    const afterStop: CallbackRequest = { executionId: 'after-stop', status: 'failed', errorMessage: 'late' };
+    cb.pushCallback(afterStop);
+    expect(cb.getPendingCallbackCount()).toBe(0);
+    expect(persisted()).toEqual([addressed(afterStop)]);
+  });
+
+  it('persists a post-stop push even when the callback thread was never started', async () => {
+    await cb.stopCallbackThread();
+    const request: CallbackRequest = { executionId: 'never-started', status: 'failed', errorMessage: 'no consumer' };
+    cb.pushCallback(request);
+    expect(cb.getPendingCallbackCount()).toBe(0);
+    expect(persisted()).toEqual([addressed(request)]);
+  });
+
   it('delivers task completion enqueued while drain is waiting for a send', async () => {
     const flight = deferred<{ status: number }>();
     post.mockReturnValueOnce(flight.promise);

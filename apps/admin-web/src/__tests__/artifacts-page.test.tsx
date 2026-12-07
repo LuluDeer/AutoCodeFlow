@@ -978,6 +978,49 @@ describe('ArtifactsPage 深链非法筛选校验', () => {
     expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
   });
 
+  it('基本式日期 20261101 接受并归一为扩展式（Date.parse 不认基本式）', async () => {
+    renderDeepLink('/artifacts?from=20261101&to=20261115');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    // 归一后两端都能被 Date.parse/后端 new Date 解析；原样下发会让 service 400。
+    expect(first.from).toBe('2026-11-01');
+    expect(first.to).toBe('2026-11-15');
+    expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
+  });
+
+  it('无分钟偏移 +08 补成 +08:00 后接受（Date.parse 只认扩展偏移）', async () => {
+    renderDeepLink(
+      '/artifacts?from=2026-11-01T00%3A00%3A00.000%2B08&to=2026-11-15T23%3A59%3A59.999%2B08',
+    );
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBe('2026-11-01T00:00:00.000+08:00');
+    expect(first.to).toBe('2026-11-15T23:59:59.999+08:00');
+    expect(screen.queryByTestId('artifacts-invalid-deep-link')).toBeNull();
+  });
+
+  it('24:00 仍丢弃（validator 形状放行但 JS 会归一成次日，前端 fail-closed）', async () => {
+    renderDeepLink('/artifacts?from=2026-11-01T24%3A00');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    expect(vi.mocked(useArtifactsIndex).mock.calls[0]![0].from).toBeUndefined();
+    expect(await screen.findByTestId('artifacts-invalid-deep-link')).toBeTruthy();
+  });
+
+  it('基本式日期反序 from>to：归一后仍整体丢弃', async () => {
+    renderDeepLink('/artifacts?from=20261115&to=20261101');
+
+    await waitFor(() => expect(useArtifactsIndex).toHaveBeenCalled());
+    const first = vi.mocked(useArtifactsIndex).mock.calls[0]![0];
+    expect(first.from).toBeUndefined();
+    expect(first.to).toBeUndefined();
+    const notice = await screen.findByTestId('artifacts-invalid-deep-link');
+    expect(notice.textContent).toContain('from');
+    expect(notice.textContent).toContain('to');
+  });
+
   it('ext 大小写/空白按后端 Transform 归一后再判白名单（CSV → csv）', async () => {
     renderDeepLink('/artifacts?ext=%20CSV%20');
 
