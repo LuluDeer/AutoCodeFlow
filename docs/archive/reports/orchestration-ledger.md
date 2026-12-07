@@ -2183,7 +2183,7 @@
 - 集成：`check:atlas-counts --update`（admin-api 657→661 spec / 9688→9689 it；admin-web 500→501；node-sdk 7→8；registry 164→171）；`pg-session-timezone-wiring-exemptions.json` 加新真 PG spec；`scripts/check.mjs` 的 admin-api 测试改 `npm test --`（Node 26 + Nest ESM，原 `npx jest` 13/14 假红）→ make check 15/15；notify 鉴权文档三处统一。
 - **验证终态**：守卫链 146/146（146 解析/146 执行/diff 空）；admin-api 684 suites / 10,908 passed / 13 skipped；admin-web 516 files / 4,093 passed / 1 skipped；node-sdk 8/179；registry 212；lib-notify 39；make check 15/15。
 - 验收级别：artifacts 真 PG 进程内集成 + 真临时目录/fd；registry ASGI TestClient + 真临时目录；web jsdom；node-sdk 真 loopback + 真 axios；无真实浏览器/真机/双容器。
-- 推送：develop `447d87f6..660a9fd0`（含 Round 252 + Round 253 两个提交），远端 CI 由该 push 触发。
+- 推送：develop `447d87f6..239d312d`（含 Round 252 + Round 253 + 交接 docs），远端 CI 由该 push 触发。
 - 本轮未收口（进 Round 254）：artifacts 锁占池连接跨越 100MB 写入、tmp 残留计数、symlink 跟随；registry 下载/删除并发窗口与 HEAD/CD；web backlog idle/骨架边界；node-sdk exports 与 BigInt/Proxy 边缘；架构 P1 产品决策。
 
 ## 5. 模块后续队列（滚动维护）
