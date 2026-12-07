@@ -5,12 +5,15 @@
  *   当前配置读面（invalidate 触发 getHistory/findAll 重查）并提示成功；
  * - 非管理员无配置 Tab/无入口：账号 Tab 之外不渲染系统配置，既不打开历史抽屉，
  *   也不发 ADMIN-only 配置请求。
+ * - A11Y-OVERLAY-01：条件挂载的「编辑配置 / 变更历史」Modal 关闭后焦点必须
+ *   归还行内触发按钮（反证：@rc-component/dialog 卸载路径不触发 focusTriggerAfterClose）。
  *
  * 隔离 api 层（对齐 settings.ai.test 先例）；antd 汉字按钮会自动插空格，
  * 按钮定位用 querySelector + textContent 归一化匹配（同 notification-settings.test 注2）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../pages/settings/index';
 import { configApi } from '../api/config';
@@ -279,5 +282,61 @@ describe('非管理员：无配置 Tab/无回滚入口（IA-SETTINGS）', () => 
     expect(configApi.findAll).not.toHaveBeenCalled();
     expect(configApi.getHistory).not.toHaveBeenCalled();
     expect(configApi.rollback).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A11Y-OVERLAY-01（反证）：配置弹窗由父组件条件挂载（editTarget/historyKey），
+ * 关闭即整棵 Modal 卸载。@rc-component/dialog 的 focusTriggerAfterClose 只在
+ * `doClose()`（visible→false 的 effect / 退出动画结束）里归还焦点，卸载路径
+ * 不经过它 ⇒ 焦点掉到 body，键盘用户丢失位置。两条用例分别钉住「编辑」与
+ * 「变更历史」两个触发入口，修复后必须回到原按钮。
+ */
+describe('A11Y-OVERLAY-01：条件挂载 Modal 关闭后焦点归还触发按钮', () => {
+  it('编辑配置弹窗关闭后焦点回到行内「编辑」按钮', async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
+    renderSettings();
+    fireEvent.click(screen.getByText('系统配置'));
+    const keyCell = await screen.findByText('feature.x');
+    const row = keyCell.closest('tr') as HTMLElement;
+    const editBtn = row.querySelector('button .anticon-edit')?.closest('button') as HTMLButtonElement;
+    expect(editBtn).toBeTruthy();
+
+    await user.click(editBtn);
+    await waitFor(() => expect(document.querySelector('.ant-modal-container')).toBeTruthy());
+    const closeBtn = document.querySelector('.ant-modal-close') as HTMLButtonElement;
+    expect(closeBtn).toBeTruthy();
+    // jsdom 不跑 antd 的入场焦点 effect；显式把焦点放进弹层，模拟真实浏览器
+    // 里用户已在弹层内操作的状态（缺陷只在此时关闭才暴露）。
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    await user.click(closeBtn);
+    await waitFor(() => expect(document.querySelector('.ant-modal')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(editBtn));
+  });
+
+  it('变更历史弹窗关闭后焦点回到行内「历史」按钮', async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
+    renderSettings();
+    fireEvent.click(screen.getByText('系统配置'));
+    const keyCell = await screen.findByText('feature.x');
+    const row = keyCell.closest('tr') as HTMLElement;
+    const historyBtn = row.querySelector('button .anticon-history')?.closest('button') as HTMLButtonElement;
+    expect(historyBtn).toBeTruthy();
+
+    await user.click(historyBtn);
+    await screen.findByText('变更历史：feature.x');
+    // 历史弹窗 footer=null，唯一关闭入口是右上角 X
+    const closeBtn = document.querySelector('.ant-modal-close') as HTMLButtonElement;
+    expect(closeBtn).toBeTruthy();
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    await user.click(closeBtn);
+    await waitFor(() => expect(screen.queryByText('变更历史：feature.x')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(historyBtn));
   });
 });

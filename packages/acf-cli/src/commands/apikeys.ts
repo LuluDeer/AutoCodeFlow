@@ -1,8 +1,9 @@
-import { Command, InvalidArgumentError } from 'commander';
+import { Command } from 'commander';
 import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post, del } from '../client.js';
+import { intOption } from '../args.js';
 import { emitError, emitUsageError, confirmDestructive } from '../ui.js';
 
 /**
@@ -37,13 +38,7 @@ export function apikeysCommand(): Command {
     .option(
       '--expires <days>',
       'Expires in N days (1-3650; default: never expires)',
-      (v: string) => {
-        const n = Number.parseInt(v, 10);
-        if (!Number.isInteger(n) || n < 1 || n > 3650) {
-          throw new InvalidArgumentError('must be an integer between 1 and 3650 (days)');
-        }
-        return n;
-      },
+      intOption('--expires', 1, 3650),
     )
     .option('--json', 'Emit raw JSON (CI-consumable; includes the one-time plaintext)')
     .action(async (opts: { name: string; scope: string; expires?: number; json?: boolean }) => {

@@ -1,6 +1,6 @@
 # 运维手册
 
-> **受众**：日常值守与故障处置的运维值班人员 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：日常值守与故障处置的运维值班人员 · **状态**：稳定 · **最后核对**：2026-12-05
 
 ## 目录
 
@@ -1064,17 +1064,25 @@ docker compose exec admin-api node node_modules/typeorm/cli.js migration:show -d
 
 ### 标准升级步骤
 
+> **顺序硬约束**：迁移必须先于新服务代码上线。凡「加列即写」迁移
+> （如 0206 `agent_sessions.reviewKey`、0207 `sops.convertKey`），新服务 INSERT
+> 立即带上新列；先起新服务、后跑迁移 ⇒ 迁移窗口内写入撞 `42703 undefined column`。
+> 列可空只解决存量回填，不豁免此顺序。旧服务不写新列，故「旧服务在跑 + 迁移先行」
+> 是安全窗口。`deploy.sh` 已按迁移先行实现（备份 → 迁移 → 启动 → 健康门），
+> 手工升级对齐同一顺序。
+
 ```bash
 # 1. 拉取目标版本
 git fetch --tags origin
 git checkout <target-tag-or-commit>
 
-# 2. 重建并滚动启动应用容器
+# 2. 执行迁移（必须在新服务启动前完成；迁移链幂等，可安全续跑）
+#    run --rm 在 admin-api 尚未切到新镜像时也能跑，与 deploy.sh 同形
 docker compose pull
-docker compose up -d --build admin-api admin-web
+docker compose run --rm -T admin-api npm run migration:run:prod
 
-# 3. 执行迁移（迁移链按幂等约束设计，可安全续跑）
-docker compose exec admin-api npm run migration:run:prod
+# 3. 重建并滚动启动应用容器
+docker compose up -d --build admin-api admin-web
 
 # 4. 重启执行器，使运行时配置和 artifact 版本收敛
 docker compose up -d --build executor-node executor-python
@@ -1498,6 +1506,11 @@ CREATE TABLE execution_log_lines_20260910
 
 ### 升级步骤（低峰期执行，预计 10~30 分钟）
 
+> **顺序硬约束**：迁移必须先于新服务代码上线（加列即写迁移如 0206/0207 的
+> `reviewKey` / `convertKey`，新服务 INSERT 带新列，先起服务后跑迁移会撞 42703；
+> 列可空不豁免）。`deploy.sh` 已按「备份 → 迁移 → 启动 → 健康门」实现，手工升级
+> 对齐同一顺序。
+
 ```bash
 # 0. 进入维护窗口前：暂停调度器入队（可选，长迁移时建议）
 #    方式：管理台逐个暂停 cron 任务，或直接在低峰期硬切（BullMQ 在途任务重启后恢复）。
@@ -1505,13 +1518,14 @@ CREATE TABLE execution_log_lines_20260910
 # 1. 拉取目标版本
 git fetch && git checkout <target-tag>   # 或 git pull（develop 跟踪部署）
 
-# 2. 构建并滚动重启（先 API/后执行器；执行器与 API 版本需同批升级）
+# 2. 数据库迁移（幂等；重复执行为 no-op；容器内必须 :prod 入口——镜像无 ts-node）
+#    必须先于第 3 步的新服务启动；run --rm 与 deploy.sh 同形
 docker compose pull
+docker compose run --rm -T admin-api npm run migration:run:prod
+
+# 3. 构建并滚动重启（先 API/后执行器；执行器与 API 版本需同批升级）
 docker compose up -d --build admin-api admin-web
 docker compose up -d --build executor-node executor-python
-
-# 3. 数据库迁移（幂等；重复执行为 no-op；容器内必须 :prod 入口——镜像无 ts-node）
-docker compose exec admin-api npm run migration:run:prod
 
 # 4. 通过判据（逐条验证）
 curl -fsS http://localhost:<api端口>/api/health   # 健康检查 200（另 /api/health/ready）

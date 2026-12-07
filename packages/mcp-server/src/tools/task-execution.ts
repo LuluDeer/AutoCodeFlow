@@ -83,7 +83,10 @@ export function registerTaskExecutionTools(server: McpServer, call: ApiCall): vo
       // （正常路径下后端 404 会抛错；这里兜的是 200 + 空体/空载荷的形态。）
       if (data === null || data === undefined) {
         return JSON_ERROR({
-          error: "Execution not found (the API returned an empty payload)",
+          error:
+            "Execution not found: executionId did not resolve to an execution (the API returned an empty payload). " +
+            "Confirm the ID with list_executions and retry with a valid executionId — a genuinely missing " +
+            "execution normally returns a 404.",
           errorCode: "EXECUTION_NOT_FOUND",
           executionId,
         });

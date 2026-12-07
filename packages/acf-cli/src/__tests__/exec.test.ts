@@ -41,8 +41,40 @@ vi.mock('../config.js', () => ({
   showConfig: vi.fn(),
 }));
 
+// R-AUDIT-CLI 报告项 B：`--json` 的流异常走 ui.emitErrorJson → fs.writeSync
+// (fd 2) 同步写，而不是 process.stderr 流。这里把 fd 2 的写入收进数组，
+// 保持「stderr 单行 JSON」的断言口径（与 error-code.test.ts 同款）。
+const fd2 = vi.hoisted(() => ({ sink: null as string[] | null }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    writeSync: ((
+      fd: number,
+      buf: Uint8Array,
+      offset?: number | null,
+      length?: number | null,
+    ): number => {
+      const off = offset ?? 0;
+      if (fd === 2) {
+        const bytes = Buffer.from(buf);
+        const n = length ?? bytes.length - off;
+        fd2.sink?.push(bytes.subarray(off, off + n).toString('utf8').replace(/\n$/, ''));
+        return n;
+      }
+      return (actual.writeSync as unknown as (a: number, b: Uint8Array, c?: number, d?: number) => number)(
+        fd,
+        buf,
+        off,
+        length ?? undefined,
+      );
+    }) as unknown as typeof actual.writeSync,
+  };
+});
+
 import { createSseParser } from '../commands/exec.js';
 import { get } from '../client.js';
+import { EXIT_CODES } from '../ui.js';
 
 // exec tail 会在 stream.on('data'/'end') 的异步回调里调 process.exit()。回调可能
 // 在用例结束之后才触发，vitest 随即把它记为 unhandled error 并使整轮非零退出。
@@ -456,6 +488,176 @@ describe('D1-P2-3: SSE tail 空闲看门狗（60s 无数据帧）', () => {
       expect(exitSpy).not.toHaveBeenCalledWith(1);
     } finally {
       errSpy.mockRestore();
+    }
+  });
+});
+
+/**
+ * R-AUDIT-CLI 报告项 B：`exec tail --json` 的流式错误面。
+ *
+ * 契约（本命令既有输出形状）：stdout 是 NDJSON，每行 `{ line: <日志行> }`。
+ * 因此：① SSE 非 JSON data 帧必须包成 `{ line: "<原文>" }`，不能把原文直接
+ * 写进 stdout（`| jq` 会碎）；② 流异常（error / 未收到 done 的断流 / 空闲
+ * 超时）在 `--json` 下 stderr 只写**单行 JSON 错误**（ok/scope/message/
+ * exitCode/errorCode），且 `exitCode` 字段与真实退出码同源。
+ */
+describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => {
+  type Listener = (arg?: unknown) => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    exitSpy.mockImplementation((() => undefined) as never);
+    process.exitCode = undefined;
+  });
+  afterEach(() => {
+    process.exitCode = undefined;
+    fd2.sink = null;
+  });
+
+  async function bootTail(json: boolean, waitForHandlers = true) {
+    const { execCommand } = await import('../commands/exec.js');
+    const axiosDefault = (await import('axios')).default as unknown as {
+      get: ReturnType<typeof vi.fn>;
+    };
+    (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'running' } },
+    });
+    (axiosInstance.post as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { code: 0, message: 'success', data: { ticket: 'TK-1' } },
+    });
+    const listeners: Record<string, Listener[]> = {};
+    const fakeStream = {
+      on(evt: string, cb: Listener) {
+        (listeners[evt] ??= []).push(cb);
+        return fakeStream;
+      },
+    };
+    axiosDefault.get.mockResolvedValueOnce({ data: fakeStream });
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    fd2.sink = stderr;
+    const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((c: unknown) => {
+      stdout.push(String(c));
+      return true;
+    }) as never);
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((c: unknown) => {
+      stderr.push(String(c));
+      return true;
+    }) as never);
+
+    const tail = execCommand().parseAsync(
+      ['node', 'acf', 'tail', 'e-1', ...(json ? ['--json'] : [])],
+      { from: 'node' },
+    );
+    if (waitForHandlers) await vi.waitFor(() => expect(listeners['data']).toBeTruthy());
+    return {
+      listeners,
+      stdout,
+      stderr,
+      join: async () => {
+        try {
+          await tail;
+        } catch {
+          /* 建流/解析异常不影响事件断言 */
+        }
+      },
+      restore: () => {
+        outSpy.mockRestore();
+        errSpy.mockRestore();
+      },
+    };
+  }
+
+  it('--json：非 JSON 帧包成 {"line":"<原文>"}，stdout 每一行都能 JSON.parse', async () => {
+    const t = await bootTail(true);
+    try {
+      t.listeners['data']![0]!('data: plain-text-line\n\ndata: "json-line"\n\n');
+      await t.join();
+      const lines = t.stdout.join('').split('\n').filter((l) => l.length > 0);
+      expect(lines.map((l) => JSON.parse(l))).toEqual([
+        { line: 'plain-text-line' },
+        { line: 'json-line' },
+      ]);
+    } finally {
+      t.restore();
+    }
+  });
+
+  it('人读模式：非 JSON 帧仍按原文逐字输出（回归护栏，行为不变）', async () => {
+    const t = await bootTail(false);
+    try {
+      t.listeners['data']![0]!('data: plain-text-line\n\n');
+      await t.join();
+      expect(t.stdout.join('')).toBe('plain-text-line\n');
+    } finally {
+      t.restore();
+    }
+  });
+
+  it('--json：stream error → stderr 仅一行 JSON（exitCode=1 与真实退出码同源）', async () => {
+    const t = await bootTail(true);
+    try {
+      t.listeners['error']![0]!(new Error('socket hang up'));
+      await t.join();
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(t.stderr).toHaveLength(1);
+      const payload = JSON.parse(t.stderr[0]!);
+      expect(payload).toMatchObject({
+        ok: false,
+        scope: 'tail stream error',
+        errorCode: 'CLI_EXEC_STREAM_ERROR',
+        exitCode: 1,
+      });
+      expect(payload.message).toContain('socket hang up');
+      expect(t.stdout.join('')).toBe('');
+    } finally {
+      t.restore();
+    }
+  });
+
+  it('--json：未收到 done 帧就断流 → stderr 仅一行 JSON（exitCode=4）', async () => {
+    const t = await bootTail(true);
+    try {
+      t.listeners['data']![0]!('data: "kept-line"\n\n');
+      t.listeners['end']![0]!();
+      await t.join();
+      expect(process.exitCode).toBe(EXIT_CODES.NETWORK);
+      expect(t.stderr).toHaveLength(1);
+      const payload = JSON.parse(t.stderr[0]!);
+      expect(payload).toMatchObject({
+        ok: false,
+        scope: 'tail log stream interrupted',
+        errorCode: 'CLI_EXEC_STREAM_INTERRUPTED',
+        exitCode: EXIT_CODES.NETWORK,
+      });
+      // stdout 仍是合法 NDJSON（已收到的日志帧不丢）
+      expect(t.stdout.join('')).toBe('{"line":"kept-line"}\n');
+    } finally {
+      t.restore();
+    }
+  });
+
+  it('--json：60s 空闲看门狗 → stderr 仅一行 JSON（exitCode=4）', async () => {
+    vi.useFakeTimers();
+    const t = await bootTail(true, false);
+    try {
+      // 先 flush 建流/注册监听（一次微任务轮转），再快进 61s。
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.listeners['data']).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(exitSpy).toHaveBeenCalledWith(EXIT_CODES.NETWORK);
+      expect(t.stderr).toHaveLength(1);
+      const payload = JSON.parse(t.stderr[0]!);
+      expect(payload).toMatchObject({
+        ok: false,
+        scope: 'tail stream idle timeout',
+        errorCode: 'CLI_EXEC_STREAM_IDLE_TIMEOUT',
+        exitCode: EXIT_CODES.NETWORK,
+      });
+    } finally {
+      vi.useRealTimers();
+      t.restore();
     }
   });
 });

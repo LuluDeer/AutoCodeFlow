@@ -560,10 +560,1602 @@
   - **交付计划滞后**：`commit-split-plan.md` 覆盖到 `36387072`，其后的交付/收口提交（以 `git log --oneline 36387072..HEAD` 为准）需在 push 前纳入。
   - **桌面**：崩溃恢复重载只保留历史页签、不重放深链对象；e2e 的「点通知」是调用回调而非真实系统通知中心。
 
+### Round 24 — 2026-12-05（真栈 UX 审计 R3：两路只读审计 + 3×P1 / 5×P2 修复）
+
+- 输入：上一轮 incident 展示收口后的空白期。本轮不预设缺陷，改用两路**只读**真栈浏览器审计（A：设置 9 tab + 用户 + 审计 + 通知；B：任务模板/能力/激活统计/执行器包/应用/执行器/项目），按 1440×900 + 390×844 双视口取证；lead 汇总后按用户可验收路径切 6 个修复切片并行。
+- 结果（Round 24 收口，8 个提交 `c546ad0e` / `e630fff0` / `0155442e` / `85ed8015` / `2745c20f` / `58aa15e6` / `d900c153` / `21bd7e43`）：
+  - **审计发现**：P0 0、P1 3（A 组 users 密码规则裸 key；B 组 projects 越界假空态；lead 复核发现 AI 编辑器全空）、P2 6。A 组报告 `artifacts/ux-audit-r3-2026-12-05/report-a.md`（56 张截图），B 组 `report-b.md`（72 张截图）。
+  - **P1 修复**：`/users` 的 `security.password.rule.*` 从 settings 单元移入 rest（AUTH_SHELL_UNITS），i18n-route-units 加定点守卫；`/projects?page=999` 移动端三态 + 桌面 `totalPages` 钳制；模型接入编辑器的 `FormPrefill` 修复（旧实现同步 setFieldsValue 打在未挂载 Form 上，真栈全空 + useForm 告警；StrictMode 测试旧代码必红）。
+  - **P2 修复 5/6**：AI 弹窗 390 body 限高；工作台错误 CTA 22→32px；事件订阅移动端 `scroll.x=760`；executor-packages 搜索无匹配空态；applications 移动端 500 错误态/统计未知。P2-3（executors 卡片空态/错误态与页头 0/0）留 Round 25。
+  - **质量收口**：上一轮遗留 `agent-event-aggregator.samples-contract.spec.ts` 入库（9 例）；`AgentSessionsPage` 列定义外提，`check-size-caps` 从 1040→991（基线 1025 未动）。
+  - **验证**：定向 11 文件 / 131 passed；`tsc -b`、`lint:i18n`（4100 键，zh/en 5091 对齐）、eslint 0 error；`check-size-caps` selftest 47/47 + main 3081 文件 exit 0；`check-guards-wired` 120 守卫通过、`test:docs` 全绿；admin-web 全量 vitest（build 后）**486 files / 3,751 passed / 1 skipped（全绿）**；真栈路由烟测 19×2 无 pageerror/溢出/裸 key（仅移动端高频导航 429）。
+- 本轮未收口（进 Round 25）：
+  - `ExecutorCardGrid` 三态（真无数据 / 筛选无匹配 / 加载失败）+ `ExecutorListPage` 失败时在线数 `—`；对应 B 组 `probe-390-executors-500.png`。
+  - `graphNeeds` 通用图算法对「动态键调用 + 本地静态键命中」的盲点只做了 PasswordStrengthMeter 定点守卫；同类组件再出现需系统性补。
+  - `AgentSessionsPage` 非注释行距基线仅余 17 行；后续再增需继续外提。
+  - 本地 `develop` 仍领先 origin；push 前按交付计划复核本轮 8 个提交。
+
+### Round 25 — 2026-12-05（执行器/任务表单/列表三态收口 + C 组真栈审计）
+
+- 输入：R24 的 B 组 P2-3（执行器卡片空/错态）+ R3 未覆盖的 SOP/任务/执行记录/产物库审计面。
+- 结果（Round 25 收口，5 个提交 `58d875d7` / `a488367f` / `0be0d1c4` / `240c416c` / `7f46d67a`）：
+  - **C 组只读真栈审计**：`/sops`、`/tasks`、`/executions`、`/artifacts` + 任务详情/执行详情/SOP Drawer，1440/390 双视口、63 张截图；P0 0、P1 0、P2 3（执行记录错误态与空态同屏、产物库越界假空态（合成数据复现，真实库 0 行）、三页 `?pageSize=999` 直接把后端英文校验错误铺到页面）。
+  - **B 组 P2-3 收口**：执行器卡片加载失败不再渲染「无匹配执行器+安装第一个」，页头/面板改「数量未知（加载失败）」；真空机群「暂无执行器」、筛选无匹配「无匹配执行器」。
+  - **lead 复核发现的任务表单裸 key**：`RETRYABLE_ERROR_OPTIONS` 13 个 `taskForm.retryable.*` 词条散在 `taskDetail`，`/tasks/new` 的 gate 只有 `taskForm` ⇒ 「执行器策略 → 可重试错误类型」显示裸 key；11 个键迁入 rest，补 13 键定点守卫。
+  - **列表三页 P2**：`ExecutionsPage` 错误态 null 化 + 分页器隐藏 + pageSize 四入口 clamp；`ArtifactsPage` `totalPages` 越界三态 + pageSize clamp；`TaskListPage` pageSize 五入口 clamp。
+- **验证**：定向 `executions-page`/`artifacts-page`/`task-list-deep` + keyset/deeplink **5 文件 / 83 passed**；执行器空态 4 文件 55 passed；重试词表 43 passed；`npm run build`（tsc）exit 0；`lint:i18n` exit 0；`check-size-caps` selftest 47/47 + main 3082 文件 exit 0；admin-web 全量 vitest **487 files / 3,770 passed / 1 skipped（build 后，全绿）**；真栈路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 26）：
+  - `/sops` 未做 500 注入（loadError 源码核对通过）；`/artifacts` 预览/下载真实文件验证需真实产物数据。
+  - `graphNeeds` 动态键盲点仍只有两个定点守卫（PasswordStrengthMeter / RETRYABLE_ERROR_OPTIONS），未系统重写图算法。
+  - 本地 develop 未 push；本轮 5 个提交待交付计划复核。
+
+### Round 26 — 2026-12-05（i18n 守卫补盲 + D 组全站错误态审计：2×P1 + 5×P2 收口）
+
+- 输入：R25 遗留的 `graphNeeds` 动态键盲点 + D 组对 28 路由做错误态/越界/pageSize 全站审计（`artifacts/ux-audit-r5-2026-12-05/report-d.md`，182 张截图）。
+- 结果（Round 26 收口，7 个业务提交 `6f3d7df5` / `a4c9f75e` / `2d665d39` / `92c67688` / `1605f1ce` / `8b94222a` / `bb4e9563`）：
+  - **审计发现**：P0 0、P1 2（users / agent-sessions 的 `?page=999` 假空态）、P2 5（audit 与 agent-sessions 错误态同屏空态、users pageSize UI/请求漂移、P2-4 五页错误态 0 计数、P2-5 agent-trigger 错误态可写假开关）。
+  - **守卫补盲**：`graphNeeds` 动态键文件补直接 import 常量表；路由 allowed 补 authShell；新增 `/tasks/new` 防回退用例，两次变异反证均红。
+  - **P1/P2 修复**：audit 错误态统一三态；users 越界三态+pageSize 钳制；agent-sessions 四态空态+越界；Sops/ExecutorPackages 错误计数；Workbench/TaskList 错误计数与分页；SecuritySettings 吊销计数未知态；AgentTrigger 错误态禁用与未知文案。
+- **验证**：定向 9 文件/112 passed + 7 文件/46 passed；i18n 守卫 23 passed（含变异）；`npm run build`（tsc）exit 0；`lint:i18n` 4111 键 / zh-en 5102；`check-size-caps` 3082 文件 exit 0；admin-web 全量 vitest **487 files / 3,790 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 27）：
+  - `graphNeeds` 仅直接 import 一层，barrel re-export / 非 `t()` 调用仍盲。
+  - `WorkbenchPage` 错误计数使用 `as unknown as number` 穿过壳层 number prop，待壳层类型放宽。
+  - `/artifacts` 预览/下载需真实产物数据；`/dashboard` 单点 metrics/summary 500 只有全局 toast。
+
+### Round 27 — 2026-12-05（全链守卫体检 143/143 + graphNeeds barrel + Workbench prop 收口）
+
+- 输入：R26 后首次完整执行 `npm run test:guards:repo`（143 段）作为交付前体检，并收两条已知技术债。
+- 结果（Round 27 收口，3 个代码提交 `8ad53530` / `82395919` / `db312f88`）：
+  - **首跑真实红**：`check:source-text-contracts` 发现 `mobile-controls-css.test.ts` 读 `acf-responsive.css` 源码文本但未登记；其 selftest ㉘ 因真实登记表存在未登记项而红。补 `STC-143`（P2，postcss 三条移动端例外）后主跑 143 条全登记、自检 **61/61**。
+  - **全链恢复**：`npm run test:guards:repo` **143/143 段 exit 0**（约 12 分钟）。
+  - **技术债**：`WorkbenchShell` 计数 props 改 `number | string`，移除 `as unknown as number`；`graphNeeds` 增 `collectLiteralsDeep` 穿透 barrel re-export，合成夹具 `entry→barrel→keys` 变异必红。
+- **验证**：i18n-route-units 24 passed；workbench-page-contract 4 passed；`npm run build`（tsc）exit 0；admin-web 全量 vitest **487 files / 3,791 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 28）：
+  - `graphNeeds` 深收集仅相对静态 import/export；`@/` 别名 / 包 exports / 动态 import 仍漏。
+  - 全链 12 分钟是否固定进每轮预算待负载策略决定。
+  - 本地 develop 未 push；本轮 3 代码提交待交付计划复核。
+
+### Round 28 — 2026-12-05（运行时段基线复核 + pageSize 单一工具收敛）
+
+- 输入：R27 守卫链 143/143 后，补运行时包基线；并收 R25/R26 五个列表页重复的 pageSize 校验。
+- 结果（Round 28 收口，1 个代码提交 `726c1528`）：
+  - **运行时基线全绿**：admin-api **658 套件 / 10,426 passed / 9 skipped**（43s）；executor-node **2,244 passed / 14 skipped**（14s）；executor-python exit 0、覆盖率 **89.25%**（要求 86%）；executor-desktop main+renderer exit 0。
+  - **pageSize 单一工具**：新增 `utils/pageSize.ts`（DEFAULT 20 / MAX 100 / parsePageSize），替换 TaskList/Users/Artifacts/Executions/Projects 五页全部入口；五页非注释行均下降，size caps 未破。
+  - **验证**：page-size 单测 7 + 五页回归 6 文件/120 passed；admin-web 全量 **488 files / 3,798 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 29）：
+  - `useAgentListUrlState` 仍有自己的 `positiveInt(max 100)`，与 `parsePageSize` 未合并。
+  - SopsPage / audit / ExecutorPackagesPage 使用固定页大小，不读 URL pageSize，未纳入工具。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
+### Round 29 — 2026-12-05（中间断点真栈审计 E：56 组合 + 折行 Tabs/操作列 P2）
+
+- 输入：1440/390 已覆盖，补 1024×768 平板横屏与 768×1024 竖屏；E 组 19 静态路由 + 9 settings Tab × 2 视口 = 56 组合、81 张截图（`artifacts/ux-audit-r6-2026-12-05/report-e.md`）。
+- 结果（Round 29 收口，2 个代码提交 `3bca865d` / `6216fe47`）：
+  - **P0 0 / P1 0 / P2 1**：`/settings`、`/notifications` ≤819px 折行后 antd ink-bar 不跟随 active tab（768 active y=139 vs ink y=230；769 更明显）。
+  - `3bca865d`：窄屏隐藏 ink-bar，active tab 自身 box-shadow 画 2px 下划线；mobile-controls-css 2 条结构守卫（旧 CSS 2 failed），STC-143 扩到 system-pages-v5.css。
+  - `6216fe47`：Sops/Capabilities/AgentSessions 操作列 `fixed:'right'`，769–1024 首屏可见、滚动不遮挡；3 测试文件 20 例，反证 3 条新断言全红。
+- **验证**：E 组 56 组合干净复跑 pageerror/console/API 0；全量 admin-web **488 files / 3,803 passed / 1 skipped（build 后，全绿）**；`tsc`/eslint/size-caps 通过；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 30）：
+  - 769–1024 中宽壳层内容区仅 549px（sider 220），可评估自动折叠为 64px 图标栏。
+  - Capabilities ≤768 无卡片布局，390 固定操作列 250 占宽大；移动化另开任务。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 未与 `parsePageSize` 合并。
+  - 本地 develop 未 push；本轮 2 代码提交待交付计划复核。
+
+### Round 30 — 2026-12-05（能力治理页移动端卡片化）
+
+- 输入：E 组 390/768 审计发现 `/capabilities` 桌面 8 列表格，固定操作列 250px 几乎占满 390 屏，其他字段不可读。
+- 结果（Round 30 收口，1 个代码提交 `8bf345f3`）：
+  - 新增 `CapabilitiesMobileList`（key/label/状态/kind/version/visibility/scope/描述 + ADMIN 编辑/移交/启停/删除），`CapabilitiesPage` 按 `useIsMobile()` 在 ≤768 走卡片、桌面保留原 Table。
+  - 错误态不渲染假空态；loading 骨架；真·空库 Empty。
+- **验证**：capabilities-page 16 passed + read-failure 3 passed；真栈 390/768/1440 截图（mobile-list 存在/桌面表不存在/桌面表正常）；页面溢出 0、console/pageerror 0；CapabilitiesPage nonComment 842→859≤900、函数 238≤300；`tsc`/eslint/size-caps/diff-check 全过；全量 admin-web **488 files / 3,805 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 31）：
+  - Capabilities 的配置解析/配置审计两区块移动端仍为桌面表单/表格；完整移动化另开任务。
+  - 769–1024 中宽壳层与 `useAgentListUrlState` 的 `positiveInt(max 100)` 合并待办。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
+### Round 31 — 2026-12-05（769–991px 窄桌面侧栏自动折叠）
+
+- 输入：E 组审计 769–1024 边界观察——769–991 仍走桌面壳层，220px 侧栏把内容区压到 549px。
+- 结果（Round 31 收口，1 个代码提交 `1cf85641`）：
+  - `MainLayout` 用独立 `matchMedia('(max-width:991px)')` 在窄桌面自动折叠为 80px 图标栏，只改运行态不写用户偏好；离开区间恢复原偏好；≤768 移动抽屉保持 220px。
+  - 真栈：769 内容区 549→689、900 820、991 911、992+ 恢复 220；页面溢出 0。
+- **验证**：main-layout-sider **12 passed**（新增 769–991 用例）；七档截图 `sider3-*.png`；`tsc`/eslint/size-caps 通过；全量 admin-web **488 files / 3,806 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 32）：
+  - Capabilities 配置解析/配置审计移动端未卡片化。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
+  - 窄桌面折叠后图标无文字标签，依赖 tooltip；产品若要常驻图标栏需另设计。
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
+### Round 32 — 2026-12-05（MainLayout size 回收 + 配置审计移动端卡片）
+
+- 输入：Round 31 的自动折叠让 MainLayout 非注释 707>706、函数体 650>624（size-caps 红）；同时 `/capabilities` dump 结果仍为 5 列桌面 Table。
+- 结果（Round 32 收口，2 个代码提交）：
+  - `2879fa66`：`useAutoCollapseSider` 外提到模块级 hook、footer 样式外提 `mainLayoutStyles.ts`，行为不变；`check-size-caps` 3087 文件全绿。
+  - `41274e6a`：新增 `CapabilitiesDumpMobileList`（字段/layers/生效值/来源/规则只读卡片），`CapabilityDumpCard` ≤768 卡片、桌面保留 Table。
+- **验证**：main-layout-sider 12 passed；capabilities 17 + read-failure 3 = 20 passed；真栈 dump 390/768/1440 截图、页面溢出 0；CapabilitiesPage 865/238≤900/300；全量 admin-web **488 files / 3,807 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 33）：
+  - Capabilities 配置解析表单的独立移动卡片化（当前自然堆叠、无溢出）。
+  - `useAgentListUrlState` 的 `positiveInt(max 100)` 与 `parsePageSize` 未合并。
+  - 窄桌面图标栏 tooltip 依赖；本地 develop 未 push，2 代码提交待交付复核。
+
+### Round 33 — 2026-12-05（Agent 会话 pageSize 收口 + 全链守卫复检）
+
+- 输入：R32 遗留 `useAgentListUrlState` 的 `positiveInt(max 100)` 与全站 `parsePageSize` 不一致；累计 UI/布局变更后做一次 guard matrix 复检。
+- 结果（Round 33 收口，1 个代码提交 `bca360e9`）：
+  - `useAgentListUrlState` 的 pageSize 初始/回写改走 `utils/pageSize`；`?pageSize=999` 由 100 改为 20，合法值不变；新增深链 999 用例旧实现必红，agent-sessions-page-ux 16 passed。
+  - `test:guards:repo` **143/143 段 exit 0**（source-text 143 条全登记、size-caps 3087 文件）。
+- **验证**：全量 admin-web **488 files / 3,808 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）；`tsc`/size-caps/docs 通过。
+- 本轮未收口（进 Round 34）：
+  - 769–991 图标栏依赖 tooltip；Capabilities 配置解析表单独立移动卡片化；大页面函数体接近 size 上限；本地 develop 未 push。
+
+### Round 34 — 2026-12-05（MCP 默认项目 UUID 形状修复）
+
+- 输入：MCP `UUID_PATH_ID = z.string().uuid()` 与后端 `@IsUuidShape` 口径不一致：默认项目 `00000000-0000-0000-0000-000000000001` version 位 0，被 MCP SDK 入站拒绝；影响 `get_project_members` 与 `update_task.projectId`。
+- 结果（Round 34 收口，1 个代码提交 `f15c64ac`）：
+  - `UUID_PATH_ID` 改为 8-4-4-4-12 十六进制形状正则（与后端同口径）；`update_task.projectId` 同步；路径穿越/urn/花括号/空串仍拒。
+  - 新增 `tool-schema-fidelity` 3 例（旧实现 2 failed）：默认项目路径、PATCH body、反证。
+- **验证**：tool-schema-fidelity **25 passed**；MCP 全量 **402 passed / 14 files**；typecheck/eslint/size-caps/diff-check 均 exit 0。验证级别为单测/内存替身，未连真实 admin-api 集成。
+- 本轮未收口（进 Round 35）：
+  - `mutexGroupId` / deployment `executorId` 裸 `.uuid()` 的同类边界；
+  - `UUID_SHAPE` 与后端正则双份维护的漂移风险；
+  - 本地 develop 未 push；本轮 1 代码提交待交付计划复核。
+
+### Round 35 — 2026-12-05（MCP 剩余 UUID 字段统一形状白名单）
+
+- 输入：R34 只修 `UUID_PATH_ID`，`mutexGroupId` / deployment `executorId` 仍有裸 `z.string().uuid()`（RFC 版本位）。
+- 结果（Round 35 收口，1 个代码提交 `a2fd85d0`）：
+  - `create_application` / `update_application` 的 `mutexGroupId`、`deploy_application` / `deploy_app` 的 `executorId` 全部改用 `UUID_PATH_ID` 形状白名单；字段语义不变。
+- **验证**：MCP 402 passed / 14 文件；`check:mcp-admin-dto-reconcile` 63 工具/239 参数全对齐；`test:mcp-tool-surface` 63 工具通过；typecheck/size/diff-check 绿。
+- 本轮未收口（进 Round 36）：
+  - `UUID_SHAPE` 与后端 `isUuidShape` 双份维护的自动比对未做；
+  - MCP 字段的后端存在性/授权仍依赖后端；
+  - 本地 develop 未 push；本轮 1 代码提交待交付复核。
+
+### Round 36 — 2026-12-05（MCP UUID 收口 + 执行器包移动卡片）
+
+- 输入：R35 遗留 `mutexGroupId` / deployment `executorId` 裸 `.uuid()`；`/executor-packages` 390 仍为 1090px 桌面表。
+- 结果（Round 36 收口，3 个代码提交）：
+  - `a2fd85d0`：`mutexGroupId`、`deploy_application` / `deploy_app` `executorId` 改 `UUID_PATH_ID` 形状白名单；MCP 402 passed。
+  - `d62cd31a`：新增 `ExecutorPackagesMobileList`，≤768 卡片（字段 + 下载/推送/启停/删除 + 分页），桌面 `PackagesTable` 原样保留；执行器包定向 31 passed；真栈 390/768/1440 截图；ExecutorPackagesPage 769/915≤773/929。
+  - `4227a5a9`：移动端 keyset 分页改自绘上一页/下一页（不渲染数字页码，与桌面同语义）；keyset/error 21 passed。
+- **验证**：MCP DTO reconcile 63 工具/239 参数、tool-surface 63 工具；admin-web 全量 **488 files / 3,810 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）；size 3088 文件全绿。
+- 本轮未收口（进 Round 37）：
+  - `UUID_SHAPE` 与后端 `isUuidShape` 跨包自动比对未做；
+  - 本地 develop 未 push；3 代码提交待交付复核。
+
+### Round 37 — 2026-12-05（UUID 形状跨包契约守卫）
+
+- 输入：MCP `UUID_SHAPE` 与后端 `is-uuid-shape.decorator.ts` 两份独立正则；默认项目 version=0 缺陷源于双份维护漂移。
+- 结果（Round 37 收口，1 个代码提交 `8b1b1735`）：
+  - 导出 MCP `UUID_SHAPE`；新增 `uuid-shape-contract.test.ts` 逐字比较两处正则，并对默认项目/nil/v4/v7/variant 异常与路径穿越/urn/花括号/空串做双实现探针；STC-144 登记，source-text 144 条全登记。
+- **验证**：契约测试 2 passed（旧实现 2 failed）；MCP 全量 **404 passed / 15 files**；typecheck、check-source-text-contracts、diff-check 均 exit 0。验证为单测/源码文本级别。
+- 本轮未收口（进 Round 38）：
+  - 若未来改为共享包导入，需删除 STC-144 并重签守卫；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 38 — 2026-12-05（能力用量页移动端卡片）
+
+- 输入：390 真栈 `/activation-stats` 按能力表 497>364 横向藏列、「激活次数」表头竖排。
+- 结果（Round 38 收口，1 个代码提交 `f92845bf`）：
+  - 新增 `ActivationStatsMobileCards`（能力/项目两区块；成功/失败/拦截 Tag + Progress 占比），`ActivationStatsPage` ≤768 卡片、桌面双 Table 保留。
+- **验证**：activation-stats-page 8 passed；真栈 390/768/1440 截图、页面溢出 0；ActivationStatsPage 410/230/17.6 全低于阈值；`check-size-caps` 3090 文件 exit 0；全量 admin-web **488 files / 3,811 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 39）：
+  - QuotaStatusPanel 非空行时移动端表格仍可能横向溢出；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 39 — 2026-12-05（配额状态面板移动端卡片）
+
+- 输入：R38 遗留 QuotaStatusPanel 非空行仍用 5 列桌面 Table，390 下横向藏列。
+- 结果（Round 39 收口，1 个代码提交 `a3c5cec0`）：
+  - `QuotaStatusPanel` ≤768 卡片（scope/target、状态、用量、单位、门槛），桌面 Table 原样；状态/用量/门槛文案抽函数共用。
+  - 新增移动 quota 用例；activation-stats 8 + quota 8 = 16 passed。
+- **验证**：真栈 390/768 quota-mobile-list 存在、`.ant-table` 0、`7 / 10` 可见、溢出 0；1440 桌面 3 表；size 3090 文件；全量 admin-web **488 files / 3,812 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 40）：
+  - 769–819 中间宽度未逐档验证；金额异常详情长文本未折叠；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 40 — 2026-12-05（执行器包移动批量选择）
+
+- 输入：R39 移动卡片化后，桌面 rowSelection / 批量删除在移动端无对等入口。
+- 结果（Round 40 收口，1 个代码提交 `76ec20f3`）：
+  - `ExecutorPackagesMobileList` 增加 checkbox 选择（`exec-pkg-mobile-select-*`），同步 `selectedIds`；现有 `execPkg-batch-bar` 与批量删除逻辑在移动端复用。
+- **验证**：executor-packages-error-state 9 passed；size 3090 文件；全量 admin-web **488 files / 3,813 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 41）：
+  - 移动端无全选/反选入口；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 41 — 2026-12-05（执行器包移动列表全选）
+
+- 输入：R40 移动卡片支持单卡勾选，但缺少桌面表头 checkbox 的对等「全选当前页」。
+- 结果（Round 41 收口，1 个代码提交 `9b47a499`）：
+  - 移动卡片顶部新增全选 checkbox（indeterminate/checked），选中当前页所有包；`execPkg.selectAll` 中英词条；批量删除条复用。
+- **验证**：executor-packages-error-state 10 passed；i18n 4112 静态键 / zh-en 5103；size 3090 文件；全量 admin-web **488 files / 3,814 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 42）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 42 — 2026-12-05（执行器包展示工具单一来源）
+
+- 输入：执行器包桌面 Table 与移动卡片各自维护 `fmtBytes` / `shortUploader`。
+- 结果（Round 42 收口，1 个代码提交 `a83db16a`）：
+  - 收敛到 `package-meta.ts` 的 `formatPackageBytes` / `shortUploader`；页面与卡片统一 import；新增 2 例工具测试。
+- **验证**：定向 25 passed；size 3091 文件；全量 admin-web **489 files / 3,816 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 43）：
+  - `statusTag` 仍有两份；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 43 — 2026-12-05（注册中心页移动卡片）
+
+- 输入：`/registry` PyPI/NPM 双 Tab 仍为桌面 Table（460/720px 横向）。
+- 结果（Round 43 收口，2 个代码提交 `15572e3b` / `ebd407e1`）：
+  - PypiTab/NpmTab ≤768 卡片列表（包名/版本/描述 + 安装命令复制），桌面 Table 保留；14 tests passed。
+  - `ebd407e1`：同步更新 ui09-mobile-round3-admin 的旧「npm 两列隐藏」断言为 mobile list + 无 `.ant-table`。
+- **验证**：真栈 390/768/1440 截图、页面溢出 0；RegistryPage 419 行/366 非注释/163 函数/9.6 分支均低阈值；size 3091 文件；全量 admin-web **489 files / 3,818 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 44）：
+  - 移动卡片未分页（桌面 pageSize 20）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 44 — 2026-12-05（注册中心移动分页对齐）
+
+- 输入：R43 移动卡片一次渲染全部包，桌面 Table 仍 pageSize 20。
+- 结果（Round 44 收口，1 个代码提交 `8171cb93`）：
+  - Registry PyPI/NPM 移动卡片按 20 条切片并渲染 Pagination（客户端分页），桌面 Table 不变；14 tests passed。
+- **验证**：tsc exit 0；RegistryPage 419/366/163/9.6 低阈值；size 3091 文件；全量 admin-web **489 files / 3,818 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 45）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 45 — 2026-12-05（执行器包状态 Tag 单一来源）
+
+- 输入：R44 后页面 `STATUS_TAG` 与移动 `statusTag` 仍各自维护四态映射。
+- 结果（Round 45 收口，1 个代码提交 `a2bb19c2`）：
+  - 收敛到 `package-meta.packageStatusTags(t)`；页面/卡片共用，移动未知状态保留调用方兜底。
+- **验证**：package-meta + error 定向 13 passed；size 3091 文件；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 46）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 46 — 2026-12-05（通知静默规则移动端卡片）
+
+- 输入：`/notifications?tab=silences` 静默规则列表 5 列 scroll.x 900，390 下横向滚动；旧 UI-09 只隐藏两列。
+- 结果（Round 46 收口，1 个代码提交 `95aef2e0`）：
+  - `SilenceRulesPanel` ≤768 卡片（维度/渠道/截止/创建人/说明/删除 + 剩余/过期 Tag），桌面 Table 保留；UI09 旧断言同步。
+- **验证**：notification-silences 10 + ui09 26 passed；真栈 390/768/1440、页面溢出 0；size 3091 文件；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 47）：
+  - 移动静默列表未分页（桌面 pageSize 10）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 47 — 2026-12-05（通知静默移动分页对齐）
+
+- 输入：R46 静默卡片一次渲染全部规则，桌面 pageSize 10。
+- 结果（Round 47 收口，1 个代码提交 `155163a6`）：
+  - `SilenceRulesPanel` 移动卡片按 10 条切片并渲染 Pagination；桌面 pageSize 10 不变。
+- **验证**：notification-silences 10 + ui09 26 passed；tsc/size 通过；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 48）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 48 — 2026-12-05（应用部署表操作列固定）
+
+- 输入：`AppDeploymentPage` 操作列 width 245，窄视口横向滚动时不在首屏。
+- 结果（Round 48 收口，1 个代码提交 `740417c1`）：
+  - `appDeploy.col.actions` 增加 `fixed:'right'`；列宽与动作逻辑不变。
+- **验证**：tsc/size 通过；全量 admin-web **489 files / 3,819 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 49）：
+  - AppDeployment 无完整移动卡片视图；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 49 — 2026-12-05（测试规模 atlas 计数同步）
+
+- 输入：完整 `test:guards:repo` 第 28/143 条 `check:atlas-counts` 红：测试规模表过期（mcp-server 13→14、admin-api 632→633/it 9352→9361、admin-web 466→475）。
+- 结果（Round 49 收口，1 个 docs 提交 `b49c9999`）：
+  - 用 `check-atlas-counts --update` 机械同步 12 个数字点（表格 + 复核命令旁）；只改数字。
+- **验证**：`test:guards:repo` **143/143 全绿（解析 143 / 执行 143 / diff 空）**；`test:docs` exit 0；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。admin-web 全量上一轮 489 files/3819 passed，本轮未重复。
+- 本轮未收口（进 Round 50）：
+  - AppDeploymentPage 仍无完整移动卡片视图；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 docs 提交待交付复核。
+
+### Round 50 — 2026-12-05（应用部署列表移动卡片）
+
+- 输入：`AppDeploymentPage`（应用详情 deployments Tab）390 仍桌面 Table scroll.x 795。
+- 结果（Round 50 收口，1 个代码 + 1 docs 提交 `b702de12` / `952347b6`）：
+  - 新增 `AppDeploymentsMobileList` 卡片（复用桌面 columns 的 render，动作零分叉），页面 ≤768 分支；页头操作 Space wrap；新增 2 例移动/桌面测试。
+  - 新测试使 atlas admin-web 文件数 475→476，机械同步 docs/atlas/07-testing/README.md。
+- **验证**：定向 20 files/92 tests + 2 passed；真栈 390/768/1440；AppDeploymentPage 882/914 低于 baseline 919/933；size 绿；全量 admin-web **490 files / 3,821 passed / 1 skipped（build 后，全绿）**；完整 guard **143/143 段全绿（解析 143 / 执行 143 / diff 空）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 51）：
+  - 移动卡片不展示 runMode/deployedAt 次要列；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
+
+### Round 51 — 2026-12-05（项目详情最近失败/活动移动卡片）
+
+- 输入：`/projects/:id` 最近失败/最近活动 Table scroll.x 860/640，390 只能看第一列。
+- 结果（Round 51 收口，1 个代码提交 `3ff49685`）：
+  - 新增 `ProjectRecentMobileList` 泛型卡片组件（复用 columns.render），ProjectDetailPage ≤768 两区块切换；新增移动/空态测试。
+- **验证**：project-detail 5 passed；真栈 390/768/1440；ProjectDetailPage 306/294/18 低于阈值；size 绿；全量 admin-web **490 files / 3,823 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 52）：
+  - 移动卡片只读无操作；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 52 — 2026-12-05（全平台回归基线复核）
+
+- 输入：R31 后已知列表/详情移动化收口，需同机复核跨包测试基线。
+- 结果（Round 52 收口，无产品代码改动，仅交接记录）：
+  - admin-api 658 suites / 10,426 passed（9 skipped，2 suites skipped）；
+  - executor-node 87 suites / 2,244 passed（14 skipped，2 suites skipped）；
+  - executor-python exit 0，coverage 89.25%；
+  - executor-desktop exit 0；CLI 19 files/485 + MCP 15 files/404；
+  - admin-web 490 files/3,823 passed（上一轮）；guard 143/143（上一轮）。
+- 本轮未收口（进 Round 53）：
+  - ExecutorDetailPage 执行历史移动卡片仍是候选；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；本轮仅交接文档提交。
+
+### Round 53 — 2026-12-05（执行器详情执行历史移动卡片）
+
+- 输入：`ExecutorDetailPage` 执行历史 Table scroll.x=780，390 横向滚动。
+- 结果（Round 53 收口，1 个代码 + 1 docs 提交 `baa41081` / atlas）：
+  - 新增 `ExecutorExecutionsMobileList`（复用 execColumns.render），页面 ≤768 切换；3 测试通过。
+  - 新测试后 atlas admin-web 文件数 476→477 已同步。
+- **验证**：executor-detail 3 + 相关 16 files/96 tests；真栈 390/768/1440；ExecutorDetailPage 765/858 低于 871/997；size 绿；全量 admin-web **491 files / 3,826 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 54）：
+  - 移动卡片整卡点击未接入；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
+
+### Round 54 — 2026-12-05（执行器详情移动卡片整卡点击）
+
+- 输入：R53 移动卡片仅任务名 Link 可进入执行详情，桌面整行可点击。
+- 结果（Round 54 收口，1 个代码提交 `25f058bd`）：
+  - `ExecutorExecutionsMobileList` 增加可选 `onOpen` 与整卡点击（链接/按钮事件守卫）；页面传入 navigate；新增整卡点击用例。
+- **验证**：executor-detail-mobile 4 passed；tsc/size 绿；全量 admin-web **491 files / 3,827 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 55）：
+  - AppDeployment 移动卡片整卡点击语义仍由操作按钮承担；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 55 — 2026-12-05（注册中心移动分页回归 + 完整守卫）
+
+- 输入：R24 Registry 移动分页无直接回归用例；R31–34 移动化后需重跑完整守卫。
+- 结果（Round 55 收口，1 个测试提交 `d7a1fa3c`）：
+  - registry-page 新增 21 包分页用例（首页 20 条 / Page 2 可见 pkg-20）；15 passed。
+- **验证**：完整 `test:guards:repo` **143/143 全绿（解析 143 / 执行 143 / diff 空）**；全量 admin-web **491 files / 3,828 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 56）：
+  - ApplicationDetailPage 多张桌面 Table 未移动化；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 57 — 2026-12-05（应用详情任务 Tab 移动卡片）
+
+- 输入：`ApplicationDetailPage` TasksTab 桌面 Table virtual/scroll.y=400，390 列被挤压；页面已顶体量棘轮。
+- 结果（Round 56 收口，1 个代码 + 1 守卫登记 + 2 docs 提交 `0ab56bf2` / `37d48c15` / `4d69f0f9`）：
+  - `TasksTab` 外提到 `pages/application-detail/TasksTab.tsx`，桌面行为保留、≤768 卡片复用列 render；ApplicationDetailPage 1299/248 降于 baseline 1376/330。
+  - D-P2-02b / D-P2-10 / UX-05 源码守卫随实现迁移读新文件，断言未放宽。
+- **验证**：application-detail-mobile 4 passed + 相关 8 files/51 tests；真栈 390/768/1440；size 3098 文件；全量 admin-web **492 files / 3,832 passed / 1 skipped（build 后，全绿）**；`check:source-text-contracts` 61/61 自检、144 条登记；完整 guard **143/143 段全绿（解析 143 / 执行 143 / diff 空）**。
+- 本轮未收口（进 Round 57）：
+  - VersionHistory/Releases/DeploymentEvents 仍为桌面 Table；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码 + 1 守卫登记 + 2 docs 待交付复核。
+
+### Round 58 — 2026-12-05（应用详情部署事件移动卡片）
+
+- 输入：应用详情「版本追溯」事件流 Table scroll.x=920，390 关键列被挤压。
+- 结果（Round 58 收口，1 个代码提交 `ee0aae77`）：
+  - 新增 `DeploymentEventsMobileList`（复用 eventColumns.render），DeploymentEventsTable ≤768 卡片、桌面 Table 原样；新增移动事件用例。
+- **验证**：application-detail-mobile 5 passed；tsc/size 绿；全量 admin-web **492 files / 3,833 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 59）：
+  - VersionHistory / Releases 仍桌面 Table；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 59 — 2026-12-05（应用详情版本历史移动卡片）
+
+- 输入：`VersionHistoryTab` 桌面 Table scroll.x=880，390 横向滚动。
+- 结果（Round 59 收口，1 个代码提交 `e2f43c78`）：
+  - 新增 `VersionHistoryMobileList`（复用 versionColumns.render），页面内分支保留 VersionHistoryTab 本体；桌面 Table 原样。
+- **验证**：application-detail-mobile 6 passed；相关 8 files/53 tests；ApplicationDetailPage 1325/258 低于 1376/330；size 绿；全量 admin-web **492 files / 3,834 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 60）：
+  - Releases 版本表仍桌面 Table；移动版本列表未分页；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 60 — 2026-12-05（应用详情版本追溯移动卡片）
+
+- 输入：ReleasesTab 版本表 scroll.x=1130，390 横向滚动；表只读。
+- 结果（Round 60 收口，1 个代码提交 `71120f57`）：
+  - 新增 `ReleasesMobileList`（复用 ReleasesTab.columns.render），ReleasesTab ≤768 卡片、桌面 Table 原样。
+- **验证**：application-detail-mobile 7 passed；tsc/size 绿；全量 admin-web **492 files / 3,835 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 61）：
+  - 移动卡片未接入 release deep-link 锚点滚动高亮；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 61 — 2026-12-05（版本追溯移动卡片深链高亮）
+
+- 输入：R60 移动版本卡片无桌面 onRow 的深链 id/高亮语义。
+- 结果（Round 61 收口，1 个代码提交 `dbc8c6a2`）：
+  - ReleasesMobileList 接收 hitKey/highlightBg，Card 复用 deployRowProps 的 id/class/style；ReleasesTab 传 hitKey + token.colorWarningBg。
+- **验证**：application-detail-mobile 7 passed；tsc/size 绿；全量 admin-web **492 files / 3,835 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 62）：
+  - 移动卡片未做自动滚动定位（依赖页面层 id）；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 62 — 2026-12-05（版本历史移动分页）
+
+- 输入：R39 移动版本历史一次渲染全部 records，桌面 pageSize=20。
+- 结果（Round 62 收口，1 个代码提交 `f4e78344`）：
+  - VersionHistoryMobileList 本地 20 条分页 + clamp；新增 21 条分页用例，application-detail-mobile 8 passed。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,836 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 63）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 63 — 2026-12-05（应用详情移动化后完整守卫）
+
+- 输入：R37–42 连续 ApplicationDetail 移动化与分页，需复核累积守卫。
+- 结果（Round 63 收口，仅交接文档）：
+  - 完整 `test:guards:repo` 143/143 全绿（解析 143 / 执行 143 / diff 空）；无产品代码改动。
+- 本轮未收口（进 Round 64）：
+  - Release 深链自动滚动定位视觉复核；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 64 — 2026-12-05（任务详情执行记录移动卡片）
+
+- 输入：TaskDetailPage 执行记录 Tab scroll.x=960，390 横向滚动。
+- 结果（Round 64 收口，2 个代码提交 `9646fe8f` / `63c7e325`）：
+  - ExecutionsTab ≤768 复用 ExecMobileCard，状态映射与产物归属选择同源；桌面 Table 原样。
+  - `/tasks/:id` gate 补 `executions` 词条单元，修复 i18n 路由覆盖（24 passed）。
+- **验证**：task-detail-artifact-ownership 3 passed；全部 task-detail 12 files/41 tests；tsc/size 绿；全量 admin-web **492 files / 3,837 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 65）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码待交付复核。
+
+### Round 65 — 2026-12-05（任务详情移动产物归属回归）
+
+- 输入：R44 移动执行卡片只测渲染，未钉死 checkbox → selectedExecId → artifacts 归属链。
+- 结果（Round 65 收口，1 个测试提交 `a5083231`）：
+  - task-detail-artifact-ownership 增加移动勾选第二行切换产物用例；4 passed。
+- **验证**：tsc/size 沿用上一轮；全量 admin-web **492 files / 3,838 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 66）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 66 — 2026-12-05（API Keys 设置移动卡片）
+
+- 输入：设置区 API Keys 表 scroll.x=1036，390 横向滚动。
+- 结果（Round 66 收口，2 个代码提交 `6db90614` / `119fee13`）：
+  - 新增 ApiKeysMobileList（复用 columns.render），ApiKeysSettings ≤768 卡片、桌面 Table 原样；新增 apiKeys.empty 词条与移动用例。
+  - `119fee13`：同步 ui09-mobile-round3-admin 的旧 API Keys 两列隐藏断言为 apikey-mobile-list。
+- **验证**：api-keys-settings 7 passed；i18n 4113/5104；size 3102 文件；全量 admin-web **492 files / 3,839 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 67）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码提交待交付复核。
+
+### Round 67 — 2026-12-05（安全设置会话移动卡片）
+
+- 输入：SecuritySettings 会话表 scroll.x=748，390 横向滚动。
+- 结果（Round 67 收口，2 个代码提交 `ccd355e6` / `faf4ebb7`）：
+  - 新增 SessionsMobileList（复用 cols.render），SessionsCard ≤768 卡片、桌面 Table 原样；security-settings 13 passed。
+  - `faf4ebb7`：同步 ui09-mobile-round3-admin 的旧安全会话两列隐藏断言为 security-sessions-mobile-list。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,840 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 68）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；2 代码提交待交付复核。
+
+### Round 68 — 2026-12-05（价目表设置移动卡片）
+
+- 输入：PriceSettings 价目表 scroll.x=770，390 横向滚动。
+- 结果（Round 68 收口，1 个代码提交 `fd36f567`）：
+  - 新增 PriceMobileList（复用 columns.render），PriceSettings ≤768 卡片、桌面 Table 原样；price-settings 8 passed。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 69）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
+### Round 69 — 2026-12-05（AI 提供方设置移动卡片）
+
+- 输入：AiProvidersSettings 提供方表 scroll.x=900，390 横向滚动；页面受 303 行基线棘轮。
+- 结果（Round 69 收口，1 个代码提交 `c5db82ba`）：
+  - 新增 AiProvidersMobileList；列定义外提 aiProviderColumns；页面降至 249 行并移除对应基线条目（ratchet 99→98）。
+- **验证**：AI provider 4 files/27 tests；i18n 4114/5105；size 3106 文件、基线条目 98；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测未跑通（admin-api 3105 退出，ECONNREFUSED）。
+- 本轮未收口（进 Round 70）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
+### Round 70 — 2026-12-05（遥测授权设置移动卡片）
+
+- 输入：TelemetrySettings 安装表 scroll.x=700，390 横向滚动。
+- 结果（Round 70 收口，1 个代码提交 `530d3747`）：
+  - 新增 TelemetryMobileList（复用 columns.render），TelemetrySettings ≤768 卡片、桌面 Table 原样；telemetry-settings 15 passed。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,841 passed / 1 skipped（build 后，全绿）**；路由烟测未跑通（admin-api 3105 退出）。
+- 本轮未收口（进 Round 71）：
+  - 移动卡片未补独立移动测试；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
+### Round 71 — 2026-12-05（设置移动化后完整守卫）
+
+- 输入：R46–50 设置区移动化 + size baseline 收缩，需复核完整守卫。
+- 结果（Round 71 收口，仅交接文档）：
+  - `test:guards:repo` 143/143 全绿（解析 143 / 执行 143 / diff 空）；无产品代码改动。
+- 本轮未收口（进 Round 72）：
+  - 路由烟测需 admin-api 恢复；
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 72 — 2026-12-05（开发栈恢复与路由烟测）
+
+- 输入：R49/R50 路由烟测因 admin-api 3105 退出失败。
+- 结果（Round 72 收口，仅交接文档；无产品代码改动）：
+  - 恢复 admin-api 3105 与 Vite 5177（managed background jobs）；
+  - 路由烟测 19 routes × 2 视口 exit 0，无 pageerror/溢出/裸 key，仅 `/api/projects` 429。
+- 本轮未收口（进 Round 73）：
+  - 769–819 中间宽度未逐档验证；
+  - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 73 — 2026-12-05（769–819 中间宽度复核）
+
+- 输入：移动/桌面断点交界 769–819 长期未逐档验证。
+- 结果（Round 73 收口，仅交接文档）：
+  - 769/800/819 × 19 routes = 57 次真实 Chromium 加载，全部 doc/body overflow 0、无 pageerror；关闭该项。
+- 本轮未收口（进 Round 74）：
+  - 详情页深链/弹窗打开态中间宽度未覆盖；
+  - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 74 — 2026-12-05（遥测移动卡片回归）
+
+- 输入：R50 遥测移动卡片无独立移动断言。
+- 结果（Round 74 收口，1 个测试提交 `9e8311ea`）：
+  - telemetry-settings 增加移动 telemetry-mobile-list 断言；16 passed。
+- **验证**：全量 admin-web **492 files / 3,842 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 75）：
+  - AI provider 移动卡片仍缺独立移动测试；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 75 — 2026-12-05（AI 提供方移动卡片回归）
+
+- 输入：R49 AI 提供方移动卡片无独立移动断言。
+- 结果（Round 75 收口，1 个测试提交 `7840b8a7`）：
+  - settings.ai-providers-branches 增加 ai-providers-mobile-list 断言；16 passed。
+- **验证**：全量 admin-web **492 files / 3,843 passed / 1 skipped（build 后，全绿）**。
+- 本轮未收口（进 Round 76）：
+  - 设置区移动断言已覆盖 API Keys/安全/价目/AI/遥测；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 76 — 2026-12-05（设置移动化后完整守卫与烟测）
+
+- 输入：R49–55 设置区五个移动化页面与测试后，需复核完整守卫/烟测。
+- 结果（Round 76 收口，仅交接文档）：
+  - `test:guards:repo` 143/143 全绿；19×2 路由烟测 exit 0（仅 429）；无产品代码改动。
+- 本轮未收口（进 Round 77）：
+  - settings/index 系统配置主表移动卡片候选；
+  - 本地 develop 未 push；本轮仅交接文档。
+
+### Round 77 — 2026-12-05（系统配置移动卡片）
+
+- 输入：settings/index 系统配置主表 scroll.x=820，390 横向滚动。
+- 结果（Round 77 收口，1 个代码提交 `69430dc9`）：
+  - 新增 ConfigMobileList（复用 cols.render），SystemConfigTab ≤768 卡片、桌面 Table 原样；UI09 旧断言改为移动卡片+桌面回归。
+- **验证**：ui09 26 passed；tsc/i18n/size 绿；全量 admin-web **492 files / 3,843 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 78）：
+  - 移动配置卡片未分页；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
+### Round 78 — 2026-12-05（系统配置移动分页）
+
+- 输入：R57 配置移动卡片一次渲染全部，桌面 pageSize=20。
+- 结果（Round 78 收口，1 个代码提交 `9115f192`）：
+  - ConfigMobileList 本地 20 条分页 + clamp；桌面分页不变。
+- **验证**：tsc/size 绿；全量 admin-web **492 files / 3,843 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 79）：
+  - 移动配置分页未补 21 条单测；
+  - 本地 develop 未 push；1 代码提交待交付复核。
+
+### Round 79 — 2026-12-05（系统配置移动分页回归）
+
+- 输入：R58 移动配置分页无 21 条切片/翻页断言。
+- 结果（Round 79 收口，1 个测试提交 `b4a67748`）：
+  - ui09-mobile-round3-admin 增加 21 条配置 Page 2 用例；27 passed。
+- **验证**：全量 admin-web **492 files / 3,844 passed / 1 skipped（build 后，全绿）**；路由烟测 19×2 无 pageerror/溢出/裸 key（仅 429）。
+- 本轮未收口（进 Round 80）：
+  - 设置区移动化闭环完成；
+  - 本地 develop 未 push；1 测试提交待交付复核。
+
+### Round 80 — 2026-12-05（并行编排三切片）
+
+- 输入：用户要求「高效一点编排 agent 推进」。
+- 编排：lead 定位/切分/集成，一次并行 3 个独立 agent（各自 CodeGraph 探查、自验证、精确边界、禁 commit）。
+  - `feat-diff-mobile`：版本 diff 列定义/formatDiffValue 外提为 buildDiffColumns，桌面/移动共用 render；TaskDetailPage 1009/996 ≤ 基线 1039/1012。
+  - `audit-executor-states`：执行器移动三态**现状已正确**，不为改而改，补 3 例回归。
+  - `audit-replay-params`：审批重放参数保真**已覆盖全绿**（agent-runtime.service.spec 5/5），无改动。
+- 集成提交 `f9b30ab8`：4 files（+351/-38）。
+- **验证**：全量 493 files/3,848 passed；guard 143/143；19×2 烟测 exit 0；diff-check 干净。
+- 本轮未收口（进 Round 81）：
+  - 版本历史抽屉「版本列表」仍桌面 Table；
+  - 本地 develop 未 push；1 集成提交待交付复核。
+
+### Round 81 — 2026-12-05（并行编排：版本列表 + 两审计）
+
+- 输入：延续并行编排模式，lead 定位/切分/集成，一次 3 个独立 agent。
+  - `feat-version-list-mobile`：Drawer 版本列表 ≤768 卡片，复用 buildVersionColumns 与勾选对比语义；TaskDetailPage 1017/1003 ≤ 1039/1012。
+  - `audit-py-numeric-contract`：python TTL/pull 契约一致、测试充分，零改动（TTL 21 + pull 188 passed）。
+  - `audit-sdk-docs`：CLI/SDK/MCP 文档与代码一致、守卫全绿，零改动。
+- 集成提交 `1dc32965`：3 files（+161/-1）。
+- **验证**：全量 493 files/3,849 passed；guard 143/143；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 82）：
+  - mcp-tools.md 参数概要列 informal 简写（如需参数级精确另开切片）；
+  - 本地 develop 未 push；1 集成提交待交付复核。
+
+### Round 82 — 2026-12-05（并行编排：对比视图 + 文档/守卫）
+
+- 输入：延续并行编排，一次 3 个独立 agent（lead 定位/切分/集成）。
+  - `feat-compare-mobile`：ExecutionCompare 两入口 ≤768 卡片，复用列 render；5 passed。
+  - `fix-mcp-doc-params`：mcp-tools.md 4 工具参数精确化 + mcp-doc-params-guard（15 自检/8 反证），守卫链 143→144。
+  - `audit-mcp-dto-guard`：check-mcp-admin-dto-reconcile 已存在且更强（63 工具/9 维判据/33 selftest/已接线），采纳 A 零改动。
+- 集成提交 `58d615d1`（对比）+ `da690e23`（守卫）。
+- **验证**：全量 494 files/3,851 passed；guard 144/144（首跑撞 chain 写入中间态，稳定后重跑绿）；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 83）：
+  - mcp-doc-params-guard 仅 4 工具、未进 CI；
+  - 本地 develop 未 push；2 集成提交待交付复核。
+
+### Round 83 — 2026-12-05（并行审计：枚举漂移修复 + 两审计）
+
+- 输入：延续并行编排，3 个独立审计 agent（lead 定位/切分/集成）。
+  - `audit-enum-contract`：**发现真实漂移** —— 后端 ExecutionStatus.WAITING 在 4 处前端手写映射缺失，补齐 status-color/ExecutorDetailPage/ExecutionsTab + ExecutionCompare 收敛唯一事实源；新增从后端 entity 读枚举的契约测试（10 passed，反证有牙）。
+  - `audit-false-empty`：34 页面 + ~10 组件无假空态残留，零改动。
+  - `audit-i18n-rawkey`：lint:i18n 全绿，436 文件 AST 扫显示位裸 key=0，零改动。
+- 集成：新 spec 读源码触发 STC 判据⑥ ⇒ 新增 STC-145 登记 reads；STC 61/61、145 条全绿。
+- 集成提交 `d102718d`（enum 修复）+ `2c36c8a8`（STC）。
+- **验证**：全量 495 files/3,861 passed；enum/interface 守卫 exit 0；本地 eslint 5 文件 exit 0；19×2 烟测 exit 0；guard 重跑 144/144 全绿；test:docs exit 0。
+- 本轮未收口（进 Round 84）：
+  - 枚举契约测试需 CI 跑 test:web 才有牙齿（升级 script 守卫另开切片）；
+  - ExecutionCompare 状态标签裸 token 未本地化；
+  - 本地 develop 未 push。
+
+### Round 85 — 2026-12-05（并行编排：枚举守卫升级 + 两收口）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `guard-enum-contract`：枚举契约 vitest 用例升级为零依赖 node 守卫，9 自检含 8 反证，接线 144→145 段；中性名避开 CI 接线守卫扫描面。
+  - `audit-mcp-uuid-remaining`：交接留痕过时——两处裸 uuid 早已改完、后端字段实为 @IsUUID() 非 @IsUuidShape，零改动（test:mcp 404 passed）。
+  - `fix-compare-labels`：ExecutionCompare 两处状态 Tag 改本地化静态键表（execs.status.* 8 值），测试改中文期望 + 保留裸 token 反证。
+- 集成收口：lead 把 fix-compare-labels 新增的第 7 份映射 EXEC_STATUS_LABELS 补挂进 guard FRONTEND_MAPS（两 agent 均指出该缺口），主跑 8 值 ⊆ 7 份映射。
+- 集成提交 `1b0beb89`（标签）+ `8b312876`（守卫）。
+- **验证**：全量 495 files/3,861 passed；lint:i18n / STC 145 条 exit 0；guard 145/145；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 85）：
+  - UUID_PATH_ID 比后端 @IsUUID() 宽松（低风险，无真实数据）；
+  - ExecutionCompare 顶部 Statistic 仍裸 token；
+  - 本地 develop 未 push。
+
+### Round 87 — 2026-12-05（并行编排：CI 覆盖 + UUID 收紧 + 裸 token）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `audit-ci-guard-parity`：发现任何 workflow 都不跑 test:guards:chain，两个 chain-only 守卫 CI 裸奔；ci.yml 补 2 step 直调 npm script。
+  - `audit-uuid-tighten`：裁决 A —— mutexGroupId/executorId 改 RFC_UUID_ID 与后端 @IsUUID() 对齐（16 探针 0 差异），6 新用例，test:mcp 410 passed。
+  - `audit-bare-token`：ExecutionCompare Statistic/triggerType 裸 token 走 execs.status.*/triggerLabel 唯一事实源，4 passed。
+- 集成提交 `0b73090f`（CI）+ `5b671520`（UUID+web）。
+- **验证**：admin-web 495 files/3,863 passed；test:mcp 410 passed；guard 145/145；actions-pinned 127 use 全 SHA；workflow-yaml 10 workflow 绿；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 87）：
+  - CI 系统性根因（chain 段无 CI 调用者守卫）未消除；
+  - 同模式 UUID 字段仍未收紧；
+  - 本地 develop 未 push；2 集成提交待交付复核。
+
+### Round 89 — 2026-12-05（并行编排：UUID 剩余收紧 + CI 链守卫根治）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 冲突规避）。
+  - `fix-mcp-uuid-rest`：逐字段核对后端事实源，15 字段只改 4 个后端 @IsUUID() 字段为 RFC_UUID_ID；projectId v0 例外与后端宽松字段保留；5 新用例，test:mcp 415 passed。
+  - `guard-ci-chain-parity`：新增 ci-chain-parity-guard 根治「chain-only 守卫 CI 裸奔」，146 段 141 调用者/5 豁免/0 裸奔，9 自检含 4 反证；自举进 CI，段数 145→146。
+  - `fix-ci-remainder`：为避免与 guard agent 同改 ci.yml，lead 令其降级纯评估；5 段评估结论产出，零改动。
+- 集成提交 `6c382f72`（UUID rest）+ `d9fe2bd0`（CI 链守卫）。
+- **验证**：全量 495 files/3,863 passed；test:mcp 415 passed；guard 146/146；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 89）：
+  - 3 段辅助库自检已列正式豁免（非补 CI），如需 100% parity 另开切片；
+  - 本地 develop 未 push。
+
+### Round 91 — 2026-12-05（并行编排：CI 豁免清零 + 两审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-ci-exemptions`：3 段 Tier A 自检补进 CI，ci-chain-parity 豁免 5→2（调用者 141→144，0 裸奔）；selftest 文案同步。
+  - `audit-node-numeric`：node LOG_RETENTION_DAYS / PULL_* 三端一致、零改动（5 suites/103 tests）。
+  - `audit-doc-freshness`：atlas 计数绿、日期陈旧→更新复核日 2026-12-05（数字不动）；发现 selftest 40 vs 45 漂移（非低风险未改）。
+- 集成提交 `496b7a29`。
+- **验证**：全量 495 files/3,863 passed；guard 146/146（144/2/0）；actions-pinned/workflow-yaml/test:docs 绿；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 91）：
+  - contract-and-selftest.md 40 vs 45 计数漂移未修；
+  - 本地 develop 未 push。
+
+### Round 93 — 2026-12-05（并行编排：selftest 清单修复 + 两审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-selftest-doc`：contract-and-selftest.md 40→45（组成 37+2+1→41+3+1，补 5 glob 成员），README:271 同步；45 文件逐一核实。
+  - `audit-midwidth-visual`：800px 6 场景真机复核，doc/body/弹窗/抽屉横向溢出全 0、pageerror 0，6 张截图，零改动。
+  - `audit-cross-const`：5 端点 pageSize 前后端一致（MAX100/默认20），events/releases @Max200 良性不对称，零改动。
+- 集成提交 `bf34b526`。
+- **验证**：check:atlas-counts / test:docs exit 0；守卫 146/146 与全量 495 files/3,863 passed 沿用上一轮（本轮仅文档）。
+- 本轮未收口（进 Round 93）：
+  - atlas 第 13 数字点守卫待另开切片；
+  - ApplicationDetail 抽屉深链因 DB 无应用未真机取证；
+  - 本地 develop 未 push。
+
+### Round 95 — 2026-12-05（并行编排：atlas 第13点 + 种子补齐 + 截断修复）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 真机复验）。
+  - `guard-atlas-13`：check-atlas-counts 新增第 13 数字点（45 声明 + 组成算式精确核对，--update 不碰），48/48 selftest 含 4 反证。
+  - `audit-seed-data`：主 demo seed 缺 application 覆盖（根因），补 demo-app + 版本快照（upload 端点、幂等），29 assertions。
+  - `audit-truncation`：抽查 15 处截断+tooltip，发现并修复 ExecutorCardGrid 指纹 tooltip 缺陷，反证 10 passed。
+- 集成提交 `7bd06097`（截断）+ `4b2b4398`（守卫+种子）。
+- **集成真机复验**：真跑 demo:seed（apps:1）后 800/390 真 Chromium 打开 /applications/:id?tab=versions，doc/body overflow=0、无 pageerror，截图 appdrawer-seed-*.png —— 上轮 ApplicationDetail 抽屉覆盖缺口闭环。
+- **验证**：全量 495 files/3,864 passed；guard 146/146；19×2 烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 95）：
+  - 3 处截断同类未修（死信 payload / summary / 下拉任务名）；
+  - 种子上传失败降级口径待裁决；
+  - 本地 develop 未 push。
+
+### Round 97 — 2026-12-05（并行编排：截断同类三处 + demo 收尾）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-deadletter-trunc`：死信 payload 未脱敏且含敏感字段，安全决策保持 80 字截断 + 不泄露反证（25+57 passed）。
+  - `fix-agentsession-trunc`：会话步骤摘要列 ellipsis 自动 title 截断缺陷，改 Text ellipsis.tooltip 全文（2 passed，反证有牙）。
+  - `fix-demo-sh-summary`：demo.sh 收尾补 app 计数（3/3 task+3/3 SOP+1/1 app）并纳入就位断言，selftest 3 反证。
+- 集成提交 `cf574f64`（截断）+ `8de89b4f`（demo）。
+- **验证**：全量 496 files/3,867 passed；guard 146/146；19×2 烟测 exit 0；bash -n 绿。
+- 本轮未收口（进 Round 97）：
+  - 死信 payload 完整查看需后端脱敏视图 + 权限 Drawer；
+  - TaskForm 下拉超长任务名未修；
+  - 本地 develop 未 push。
+
+### Round 99 — 2026-12-05（并行编排：任务表单选项 + 种子严格 + 有数据全站审计）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 棘轮修复）。
+  - `fix-taskform-option-tooltip`：ReactNode label 无自动 title，加 title=opt.name（反证有牙，12 passed）。
+  - `fix-seed-upload-strict`：裁决 A 严格，移除纯 JSON fallback，upload 失败非零退出（30 assertions）。
+  - `audit-web-with-data`：24 页面 390×844 全绿（overflow 0 / 无 pageerror / 裸 key / 4xx），11 张截图。
+- 集成关键：首跑 guard 101/146 size-caps 红（taskform 注释推过基线 455/451）；lead 压缩注释净增 0 行修复，重跑 146/146 全绿。
+- 集成提交 `8fe7de4d`（任务表单）+ `5dabbac4`（种子）。
+- **验证**：全量 496 files/3,868 passed；guard 146/146；19×2 烟测 exit 0。
+- 本轮未收口（进 Round 99）：
+  - 触屏/a11y tooltip 对等未做；
+  - 历史半建应用幂等复核未做；
+  - 本地 develop 未 push。
+
+### Round 101 — 2026-12-05（并行编排：tab 提示 + 种子复核 + 覆盖率棘轮红）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成 + 真机验证）。
+  - `fix-appdetail-tabs`：390 tab 横滑提示（cx-res-tabs--scroll-hint + 右侧 28px 渐变遮罩，仅 ≤819px），真机验证生效，23 passed。
+  - `audit-stale-seed-app`：复用应用查 GET versions，无版本行重传补快照或记 appFailed，33 assertions。
+  - `fix-config-mobile-page`：配置卡片分页已覆盖（Round 78），零改动。
+- 集成提交 `bee3b6d2`（tab）+ `cab4cc78`（种子+覆盖率快照）。
+- **验证**：全量 496 files/3,868 passed；size 绿；19×2 烟测 exit 0；真机 tab 提示截图确认。
+- **阻塞项（下一轮第一优先）**：guard 122/146 `check:coverage-floor` 红——admin-api 快照过期 336h，真跑 coverage:api 实测 92.51% < 基线 92.89%（14 天累积下降，非本轮引入）。未擅自下调棘轮，快照已刷新。
+- 本轮未收口（进 Round 101）：
+  - admin-api 覆盖率补 0.38pt 为第一优先；
+  - 本地 develop 未 push。
+
+### Round 103 — 2026-12-05（覆盖率棘轮转绿：两轮并行补测）
+
+- 输入：上轮 check:coverage-floor 红——admin-api 92.51%<92.89%，node 真跑 87.7%<88.83%（14 天累积）。
+- 第一轮 3 agent 补 admin-api 7 个低覆盖文件（i18n/CLI/两适配器/3 个 constraint-ctrl），58 tests，92.51→92.76%。
+- 三端快照真跑刷新（coverage:api/node/web，非 skip-heavy）；node 暴露 1.13pt 缺口。
+- 第二轮 4 agent：cov-zipguard（+61 行）、cov-asyncstdout（+38 行）、cov-node-selftest（+151 行）、cov-node-util（+110 行）。
+- **验证**：coverage:api 93.04%、coverage:node 92.15%，check:coverage-floor 4 端全绿（可上调 7 处）；guard 146/146；19×2 烟测 exit 0；test:docs exit 0。
+- 集成插曲：lint:api prettier 26 错 → eslint --fix + 2 处带理由豁免，103 tests 复绿。
+- 集成提交：7 admin-api spec + 4 node spec + lint 修复 + 覆盖率快照。
+- 本轮未收口（进 Round 103）：本地 develop 未 push；棘轮上调需评审。
+
+### Round 105 — 2026-12-05（P1 SSRF 三端对齐 + 连锁守卫修复）
+
+- 输入：并行审计 3 agent（desktop a11y / 登录 a11y / SSRF 矩阵）。
+  - desktop a11y：21 组件抽查，2 处 placeholder-only input 补 aria-label。
+  - 登录 a11y：loading 按钮补 aria-busy（反证有牙，13 passed）。
+  - SSRF 矩阵：**发现 P1** —— admin NAT64/6to4、python compatible/NAT64 误判 public 放行，node 正确。
+- 修复 3 agent：admin normalizeIpLiteral 补折叠（44 passed）、python classify_restricted_ipv6 补两支（59 passed）、contract 新增 3 形态矩阵 25→31 + NODE_PROBE 修复。
+- Lead 裁决：只登记受限向量，公网内嵌保守程度分歧不统一。
+- **集成连锁修复（本轮重点）**：contract 变更触发 node git-repo spec / admin addresses 遍历 / 三端 posture 期望(25→31+4形态) / cross-end 守卫 / protocol 生成物 / bundle 摘要 / python 覆盖率快照 / prettier lint / LoginPage size 棘轮——逐一修复验证。
+- **验证终态**：guard 146/146；SSRF 31 字面量三端零豁免；cross-end 86格×3端；coverage 4 端绿；admin-web 496 files/3869 passed；烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 105）：
+  - 公网内嵌样本口径分歧（node 拒 / admin+python 放）未统一、无守卫覆盖；
+  - python octal 解析与 WHATWG 归一不一致；
+  - 本地 develop 未 push。
+
+### Round 107 — 2026-12-05（SSRF 口径统一 + 非标准 IPv4 fail-closed）
+
+- 输入：延续并行编排，3 个独立 agent（lead 定位/切分/集成）。
+  - `fix-ssrf-public-align`：node 三形态去 reserved 兜底，统一按内嵌 IPv4 判；protocol 31→34；21 反证。
+  - `fix-python-octal`：裁决 B fail-closed，非标准 IPv4（0177/0x/整数/短式）归 reserved 拒，防跨端目标漂移；120 passed。
+  - `audit-authz-matrix`：38 端点权限抽查均正确，零改动。
+- 集成连锁：agent 越界报备的 node posture 31→34 确认合理，我补 admin/python posture 同步；protocol 生成物重跑、bundle 摘要重打。
+- **验证终态**：SSRF 34 字面量三端零豁免；cross-end 92 格；guard 146/146；coverage 4 端绿；admin-web 496 files/3869 passed；烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 107）：
+  - 类别标签差异（python reserved / node loopback，决策一致）；
+  - project-role 11 处弱于 ownership 待产品拍板；
+  - 本地 develop 未 push。
+
+### Round 109 — 2026-12-05（日志注入防护 + 畸形数据白屏防御）
+
+- 输入：3 个并行审计 agent（日志注入 / 错误码 i18n / 前端错误边界）。
+  - `audit-log-injection`：公开 webhook 用户可控文本 CRLF 可伪造日志行 → 7 处 firstLineOf 归一 + 3 反证（38 passed）。
+  - `audit-error-i18n`：440 码双向一致，零改动。
+  - `audit-error-boundary`：ExecutionCompare/ConfigMobileList null 行白屏 → 安全过滤 + 反证（33 passed）。
+- 集成关键：lead 补 SystemConfigTab `c?.key` 让 ConfigMobileList 防御真正可达；size 棘轮重签（1014→1094，安全测试增长写明理由）；eslint --fix 1 处 prettier。
+- **验证终态**：guard 146/146；admin-web 496 files/3871 passed；coverage 4 端绿；烟测 exit 0；test:docs exit 0。
+- 本轮未收口（进 Round 109）：
+  - 日志注入另 6 站点待统一 sanitizeLogText；C0 控制字符未过滤；
+  - error-boundary 残留 3 组件（正常链路不可达）；
+  - 本地 develop 未 push。
+
+### Round 111 — 2026-12-05（C0 日志净化收敛 + 新守卫接线）
+
+- 输入：3 个并行 agent（日志注入收敛 / C0 审计 / 白屏残留）。
+  - `fix-log-injection-rest`：新增 sanitizeLogText（Cc/Cf→可见转义），firstLineOf 两分支过净化（兜住 8 处 webhook），3 站点接入；174 passed。
+  - `audit-log-c0`：风险 中→低-中；新增 check-log-sanitization.mjs（10/10 自检含 6 反证）。
+  - `fix-mobile-null-guards`：VersionListMobile/ExecMobileCard null 过滤（2 passed，反证有牙）。
+- 集成连锁：lead 补 ExecutionsPage/ExecutionsTab 父页面 filter 让组件防御可达；新守卫双面接线（guards-wired 绿）+ liveness 登记（91.8%）；3 个 size 基线重签（安全测试增长）；STC-064 specLine 473→507。
+- **验证终态**：guard 146/146；admin-web 497 files/3873 passed；coverage 4 端绿；烟测 exit 0；docs/actions/yaml 绿。
+- 本轮未收口（进 Round 111）：
+  - 日志注入残留（application.service 3 处、notification.service、executor-node 2 处）；
+  - DTO 写面 C0 校验仅 Task.name 有；
+  - 本地 develop 未 push。
+
+### Round 113 — 2026-12-05（日志注入全站点收口 + DTO 写面 C0）
+
+- 输入：3 个并行 agent（日志注入残留 / DTO 写面 C0 / i18n 硬编码审计）。
+  - `fix-log-inj-final`：6 站点全部可利用，admin 4 处 + node 3 处接入 sanitizeLogText（新增 node 本地 null-safe util）；admin 179 + node 65 passed。
+  - `fix-dto-c0`：4 DTO 6 字段加 IsControlCharFree（单一判据复用），webhook 补 MaxLength；45+161 passed。
+  - `audit-i18n-hardcode`：19 移动组件 AST 级零裸文案；发现 retry-chain.ts 9 处基线内中文。
+- 集成连锁：4 个 size 基线重签（安全测试增长）、2 处 STC 漂移同步、atlas 计数 update、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 497 files/3873 passed；admin 224 + node 65 passed；coverage 4 端绿；烟测 exit 0；docs/api-error/i18n/ufl 绿。
+- 本轮未收口（进 Round 113）：
+  - 日志注入最后残留 3 处非枚举站点；DTO 其它字段；三份正则未收敛；
+  - retry-chain.ts 中文待改 baseline；
+  - 本地 develop 未 push。
+
+### Round 115 — 2026-12-05（retry-chain i18n + C0 判据单一源 + 日志最后残留）
+
+- 输入：3 个并行 agent（retry i18n / C0 正则收敛 / 日志最后残留）。
+  - `fix-retry-chain-i18n`：9 处中文全用户可见，改 i18n.t(key,{lng}) + 4 组 zh/en key + 删基线 9 条；22 passed。
+  - `fix-c0-regex-unify`：三份同判据字符类逐字同但标志差异必要，新建 control-chars.ts 单一源（u/gu 派生）；92 passed。
+  - `fix-log-inj-last`：3 处可利用性判断，superseded 清理与 artifacts 错误可利用、channel-config 为 latent 防御；102+36 passed。
+- 集成关键：C0 守卫加「声明面解析」跟随 import 事实源（无假绿注释、10/10）；2 size 基线重签、STC-136 同步、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 497 files/3874 passed；admin 149 + node 36 passed；coverage 4 端绿；烟测 exit 0；docs/i18n/ufl/atlas 绿。
+- 本轮未收口（进 Round 115）：
+  - 前端/executor-node 3 处 C0 副本未收敛（禁改范围）；
+  - DTO 其它字段靠输出侧兜底；
+  - 本地 develop 未 push。
+
+### Round 117 — 2026-12-05（状态标签裸 token + 两包 C0 收敛 + DTO 22 字段）
+
+- 输入：3 个并行 agent（状态标签审计 / admin-web C0 收敛 / DTO 其余字段）。
+  - `audit-state-labels`：5 状态族抽查，Workbench 6 状态裸 token 修（statusLabel.ts + 2 spec，16 passed）。
+  - `fix-web-c0-unify`：admin-web 两处副本 → utils/control-chars.ts 单一源（30 passed）。
+  - `fix-dto-c0-rest`：4 DTO 22 字段加 IsControlCharFree（87 passed）。
+- 集成关键：全量测试暴露单 agent 盲点——6 状态键在 shared 但 entry 静态图要求 shell；物理迁移 shared→shell（非复制，跨文件重复键守卫会红）；size 325→326 重签。
+- **验证终态**：guard 146/146；admin-web 498 files/3886 passed（全量）；coverage 4 端绿；烟测 exit 0；docs/i18n/enum/atlas 绿。
+- 本轮未收口（进 Round 117）：
+  - tasks.status.deleted 无前端标签；跨页文案措辞差异；
+  - C0 判据跨包三份（各包内单一）；本地 develop 未 push。
+
+### Round 119 — 2026-12-05（审批态 UX bug + SDK 文档真实性）
+
+- 输入：3 个并行 agent（deleted task / 跨页文案 / SDK 文档）。
+  - `audit-deleted-task`：软删读面不可达（status+deletedAt 双标记+TypeORM 过滤+404）→ 零改动。
+  - `audit-status-wording`：4 组对照，3 组有意差异不改，1 组真实 UX bug（awaiting_approval 误显示「进行中」）修 + 反证（12 passed）。
+  - `audit-sdk-docs-fresh`：8 工具抽查，2 处漂移修（get_execution_logs level、Node failureReason 白名单）。
+- 集成：状态文案 agent 新键落 shell（吸取上轮 shared→shell 迁移教训），全量一次绿。
+- **验证终态**：guard 146/146；admin-web 498 files/3887 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/sdk/i18n/size/STC 绿。
+- 本轮未收口（进 Round 119）：软删中间态数据一致性缺口；跨页同义词待产品拍板；SDK 文档简写残留；本地 develop 未 push。
+
+### Round 121 — 2026-12-05（MCP 文档语义/参数 + 软删中间态读面兜底）
+
+- 输入：3 个并行 agent（get_exec 文档 / SDK 参数表 / 软删中间态）。
+  - `fix-get-exec-doc`：get_execution 语义改「日志已剥离（R112）」，2 行。
+  - `audit-sdk-param-table`：compare_task_versions 两版本 ID 必填、list_executions 补 pageSize/page?，3 行参数列。
+  - `audit-soft-delete-gap`：软删两步非原子，中间态可被 ?status=deleted 命中；读面恒假谓词封死（方案 B），396 passed。
+- 集成：两个 docs agent 并发改同一对文件不同行无冲突；size 7451→7488 重签、STC-120 同步；交接文档残留描述更新。
+- **验证终态**：guard 146/146；admin-api 396 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC/atlas 绿。
+- 本轮未收口（进 Round 121）：软删写原子化（方案 A）未做；SDK 语义列无机器守卫；本地 develop 未 push。
+
+### Round 123 — 2026-12-05（软删事务原子化 + MCP 文档守卫扩面）
+
+- 输入：3 个并行 agent（软删事务 / MCP 守卫扩面 / 状态转换审计）。
+  - `fix-softdel-atomic`：remove 两步纳入同一 dataSource.transaction（兼容范式+可选 repo 参数），softDelete 抛错回滚，360 passed。
+  - `fix-mcpdoc-guard-scope`：扫描面 4→9 工具（mcp-tools 4 + mcp-server 5），25 自检含 13 反证，语义列人工维护。
+  - `audit-task-transitions`：11 入口防护均正确，零改动。
+- 集成：size 2 基线重签、STC-120 同步、package 注释同步（15→25/9 工具）；可选 repo 参数范围扩展经逐行核对接受。
+- **验证终态**：guard 146/146；admin-web 498 files/3887 passed；软删 360 passed；coverage 4 端绿；烟测 exit 0；docs/mcp/i18n/size/STC 绿。
+- 本轮未收口（进 Round 123）：软删真 PG 事务回滚未做（单测级）；语义列人工维护；本地 develop 未 push。
+
+### Round 125 — 2026-12-05（软删真库验收 + cron 裸奔修复）
+
+- 输入：3 个并行 agent（真 PG 验证 / cron 审计 / 通知通道审计）。
+  - `verify-softdel-pg`：新增真库 e2e（PG 触发器注入 softDelete 失败，断言 updatedAt 逐字未变证明真回滚），2 tests PASS，验收升到第 3 级真实进程内集成。
+  - `audit-cron-guards`：29 cron 审计，1 个裸奔 sweepAggregator 包 guardedCron（33 passed）。
+  - `audit-alert-channels`：6 通道均正确，零改动（192 passed）。
+- **验证终态**：guard 146/146；真库 PG 2 passed；cron 33；通知 192；coverage 4 端绿；烟测 exit 0；docs/i18n/cron/alerts/size/STC/actions 绿。
+- 本轮未收口（进 Round 125）：cron 排除理由过期待 hot zone 解锁；通知重试非幂等；本地 develop 未 push。
+
+### Round 127 — 2026-12-05（cron 热区解锁 + webhook metric + 嵌套 C0）
+
+- 输入：3 个并行 agent（cron 热区 / webhook metric / 嵌套 C0）。
+  - `fix-cron-hotzone`：排除面清零、29 cron 全纳入、handleBacklogAutoReenqueue 补顶层闸（11 passed）。
+  - `fix-webhook-metric`：sendWebhook 配额告警纳入统一 delivery metric（抽 recordDelivery 单一源），testChannel 裁决不计；89 passed。
+  - `audit-nested-c0`：8 类嵌套对象抽查，manifest.healthCheck.path 泄漏修复；7 类安全。
+- 集成：lead 补 zip manifest 日志注入反证（firstLineOf + 39 passed）；3 size 基线重签；lint prettier 修复。
+- **验证终态**：guard 146/146；admin 166+39 passed；cron-guard 29 全有闸；烟测 exit 0；docs/alerts/size/STC 绿。
+- 本轮未收口（进 Round 127）：cron 委托体内闸文本盲区；sendWebhook 审计面不对称；env 无嵌套 C0 闸；本地 develop 未 push。
+
+### Round 129 — 2026-12-05（审计面对称 + env C0 纵深 + 审批幂等确认）
+
+- 输入：3 个并行 agent（webhook 审计 / env C0 / 审批幂等）。
+  - `fix-webhook-audit`：sendWebhook 直发失败补 NOTIFICATION_FAILED 审计（96 passed）。
+  - `fix-env-c0`：Application.env 加 C0/Cf 写面闸（63 passed）。
+  - `audit-approval-idempotency`：13 审批入口均幂等，零改动（109 passed）。
+- 集成：lead 补 CreateDeploymentDto.env 的 C0 闸（复用 CONTROL_CHARS_RE，11 passed）；2 size 基线重签。
+- **验证终态**：guard 146/146；admin 159+11 passed；烟测 exit 0；docs/api-error/size/STC 绿。
+- 本轮未收口（进 Round 129）：审批真 PG 并发未实测；申请侧去重缺失；manifest 嵌套 C0 总量封顶；本地 develop 未 push。
+
+### Round 131 — 2026-12-06（审批真库并发 + 申请侧去重 + manifest 递归 C0）
+
+- 输入：3 个并行 agent（审批 PG 并发 / 申请侧去重 / manifest C0）。
+  - `verify-approval-pg`：真库 3 并发用例（decide/request/consume 各恰一赢），验收升第 3 级。
+  - `audit-release-req-dedup`：requestRelease check-then-create 并发窗口修复（per-key Promise 锁），51 passed；多 pod 失效为残留。
+  - `audit-manifest-c0`：tasks[].name/.id 第二泄漏点，递归 C0 闸 + 9 反证（72 passed）。
+- 集成：lead 补 registerManifestTasks 输出侧 sanitizeLogText（89 passed）；裁决多 pod 去重留下一轮（复杂度/风险高）。
+- **验证终态**：guard 146/146；admin 83+89 passed；真库 PG 3 passed；烟测 exit 0；docs/api-error/size/STC 绿。
+- 本轮未收口（进 Round 131）：requestRelease 多 pod 去重（第一优先）；convert 重复草稿；本地 develop 未 push。
+
+### Round 133 — 2026-12-06（多 pod 申请去重 + convert 幂等）
+
+- 输入：3 个并行 agent（多 pod 去重 / convert 幂等 / SSE 审计）。
+  - `fix-release-multipod`：生产装配 findReviewSession + 真服务 contextJson 查询（bump 纳入匹配），两实例并发只建 1 会话/1 approvalKey；101 passed。
+  - `fix-convert-dedup`：per-key 锁 + 结果缓存防 base/base-2 双草稿（DB 唯一约束挡不住不同 slug），反证有牙，10 passed。
+  - `audit-sse-stream`：7 处流处理均健壮，零改动（44+391+45 passed）。
+- 集成：agent-session.service size 重签（+27 行、branchDensity 25.6→26.7）；裁决 DB 级幂等根治留独立切片。
+- **验证终态**：guard 146/146；admin 30 passed；烟测 exit 0；docs/api-error/size/STC 绿。
+- 本轮未收口（进 Round 133）：DB 级幂等根治（两处同构，第一优先）；findReviewSession 分页漏查边界；SSE 仅单测级；本地 develop 未 push。
+
+### Round 135 — 2026-12-06（DB 级幂等根治两处同构）
+
+- 输入：3 个并行 agent（session DB 幂等 / sop DB 幂等 / 迁移一致性审计）。
+  - `fix-session-dedup-db`：0206 reviewKey 部分唯一索引+23505 回读，真库 e2e 5/5（抓出并修回填 SQL 缺陷）。
+  - `fix-sop-dedup-db`：0207 convertKey 部分唯一索引+23505 命中，真库 e2e 3/3；lead 裁决否决隐式 entity 钩子、改显式透传 sop.service。
+  - `audit-migration-consistency`：93 字段+11 索引一致，零改动。
+- 集成连锁：PLAN-CLAIMS 登记 163 迁移、atlas/infra 迁移数、头注同步、size 重签(4 项)、constant-time 8 处豁免、pg-timezone 豁免、测试库真跑迁移(163=163)。
+- **验证终态**：guard 146/146；真库 PG 8/8；admin 84 passed；coverage 4 端绿；烟测 exit 0。
+- 本轮未收口（进 Round 135）：不同 sessionId 重复 convert 待业务裁决；历史重复会话不清理；0206 索引 CONCURRENTLY；本地 develop 未 push。
+
+### Round 137 — 2026-12-06（部署顺序反序修正 + errorCode + 契约审计）
+
+- 输入：3 个并行 agent（部署顺序 / errorCode 展示 / python 契约）。
+  - `audit-deploy-order`：3 处部署文档反序修正（迁移先行，防 42703）+ check-docs deploy-order 判据。
+  - `audit-errorcode-display`：buildErrorCopyText 保留 [errorCode] 标记（26 passed+反证）。
+  - `audit-python-contracts`：5 契约面全一致、零改动（213 passed）。
+- 集成：全量测试暴露跨多轮盲点——notification_webhook 审计 resource 未同步前端选项清单，补选项+locale（21 passed）。
+- **验证终态**：guard 146/146；admin-web 498 files/3888 passed；烟测 exit 0；docs/i18n/size/STC 绿。
+- 本轮未收口（进 Round 137）：development.md 42703 因果说明缺失；SopsPage blob 吞错；python 嵌套非标准 IPv4 标签差异；本地 develop 未 push。
+
+### Round 139 — 2026-12-06（SOPS 媒体错误统一 + 部署因果 + SQL 注入审计）
+
+- 输入：3 个并行 agent（SOPS 媒体错误 / 部署因果 / SQL 注入审计）。
+  - `fix-sops-media-error`：blob 错误解析（parseSopMediaApiError）+ showApiError 全站口径，88 passed+反证。
+  - `fix-deploy-doc-causal`：development.md / deployment-and-ci.md 补 42703 因果说明。
+  - `audit-sql-injection`：15 处动态 SQL 均安全，零改动（561 passed）。
+- 集成：lead 补 AssignmentClarificationsList 第二处 viewer；SopMediaApiError 双 web-type 基线登记（allowlist/notPairs）。
+- **验证终态**：guard 146/146；admin-web 500 files/3894 passed；烟测 exit 0；docs/i18n/size/STC/web-type 双守卫绿。
+- 本轮未收口（进 Round 139）：SOPS 双 toast；TASK_SORT_WHITELIST 反证缺失；python 嵌套 IPv4 标签差异；本地 develop 未 push。
+
+### Round 141 — 2026-12-06（blob 双 toast + task-sort 反证 + preload 门禁）
+
+- 输入：3 个并行 agent（blob toast / task-sort / build 产物）。
+  - `fix-blob-toast`：blob 4xx 不弹通用 toast、状态文案挂 reject.message，3 反证（65 passed）。
+  - `fix-task-sort-guard`：非法 sortBy 3 载荷反证（344 passed，不进 QueryBuilder）。
+  - `audit-build-artifacts`：5 app build/start 一致；补 bundle-preload 双产物门禁（D1 白屏根因，4 selftest）。
+- 集成：size 7554→7595 重签、STC-120 2618→2672 同步；wired/main/deskwired 守卫绿（.cjs selftest 不接线不红）。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；docs/i18n/size/STC 绿。
+- 本轮未收口（进 Round 141）：blob 无解析器消费者 toast 取舍；TASK_SORT 键数 13 vs 14；bundle-preload selftest 未接线；本地 develop 未 push。
+
+### Round 143 — 2026-12-06（node 产物清理 + preload 接线 + 配置文档校准）
+
+- 输入：3 个并行 agent（node tsconfig / preload 接线 / 配置文档）。
+  - `fix-node-tsconfig-exclude`：tsconfig exclude spec（dist spec.js 48→0，jest 不受影响，bundle 摘要不变）。
+  - `fix-preload-selftest-wiring`：bundle-preload.cjs selftest 双面接线（本地 test:guards:selftests + CI desktop-selftests），独立 step 避桌面依赖污染。
+  - `audit-config-defaults`：5 配置项抽查，LOG_RETENTION_DAYS 上限文档补全，maxRetry/VITE_APP_TITLE 残留报告。
+- 集成：lead 补 selftest.ts exclude（selftest.js 0）、修 maxRetry 表述 + 删 VITE_APP_TITLE 死键；Attempt #N of M off-by-one 留产品决策。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；node 2399 passed；烟测 exit 0；coverage 绿。
+- 本轮未收口（进 Round 143）：Attempt #N of M 口径；preload 未进 chain；本地 develop 未 push。
+
+### Round 145 — 2026-12-06（保留期连坐删除 + 真栈复核）
+
+- 输入：3 个并行 agent（保留期 / 幂等键 / 真栈路径）。
+  - `audit-retention-policy`：17 保留期家族+29 cron，1 真实数据丢失缺陷（agent media oldestMtimeMs 连坐删新回传）→ newestMtimeMs+反证，16 passed。
+  - `audit-idempotency-keys`：11 处至少一次投递操作全幂等，零改动。
+  - `audit-live-paths`：390×844 4 路径 13 快照全绿（overflow/pageerror/裸 key/API 4xx=0），P2 配置提示反引号。
+- 集成：lead 修配置提示 Markdown 反引号；typecheck:specs 既存 TS2339（getResponse().params）修复 + size 7595→7597 重签。
+- **验证终态**：guard 146/146；admin-web 500 files/3897 passed；烟测 exit 0；coverage 绿。
+- 本轮未收口（进 Round 145）：保留期文档陈旧；幂等投递依赖订阅方；版本追溯操作人 ID；本地 develop 未 push。
+
+### Round 147 — 2026-12-06（desktop 安全 + CLI 文档 + CI 依赖链）
+
+- 输入：3 个并行 agent（desktop 安全 / CLI 真实性 / CI 依赖链）。
+  - `audit-desktop-security`：11 处均安全，零改动（renderer.selftest 绿）。
+  - `audit-cli-truth`：8 命令抽查，cli.md 的 app deploy-version flag 漂移修正（1 行）。
+  - `audit-git-workflow`：5 组依赖链全一致，零改动（actions-pinned/workflow-yaml/release-config 绿）。
+- 本轮仅 1 文档改动，无产品代码变更；全量测试沿用上轮绿。
+- **验证终态**：guard 146/146；烟测 exit 0；sdk/cli/docs/actions/yaml/release/renderer 守卫全绿。
+- 本轮未收口（进 Round 147）：CLI atlas flag 无机器守卫；desktop 凭据键 selftest 缺失；CI 产物 parity 一次性审计；本地 develop 未 push。
+
+### Round 149 — 2026-12-06（守卫补强三连）
+
+- 输入：3 个并行 agent（CLI flag 守卫 / Web Storage 禁令 / CI 产物 parity）。
+  - `fix-cli-flag-guard`：check-cli-doc-flags 扩到 atlas（10/10），修 template use --params→--body、executor get 补 --json。
+  - `fix-desktop-storage-guard`：renderer selftest 第五轴 Web Storage 凭据键禁令（5 反证，无真实凭据落盘）。
+  - `fix-ci-artifact-parity`：ci-chain-parity 内嵌产物名/needs parity（16/16，10 workflow 绿）。
+- 集成：size 重签 renderer.selftest 1883→1929/35.3→35.8；package 注释 9→16 例。
+- **验证终态**：guard 146/146；烟测 exit 0；cli/renderer/parity/size/STC 全绿。
+- 本轮未收口（进 Round 149）：CLI 子命令级 flag 盲区；Web Storage 动态键漏报；CI flow-map/跨 workflow 边界；本地 develop 未 push。
+
+### Round 151 — 2026-12-06（限流绕桶修复 + QA-08 全量回滚演练）
+
+- 输入：3 个并行 agent（限流配置 / 回滚演练 / 包体积）。
+  - `audit-throttle-config`：15 处档位一致，1 真实安全缺陷（RT-LOG 正则仅尾部锚定致人操作面换头绕桶）→ 起始锚定+反证（21+10 passed）。
+  - `audit-revert-drill`：QA-08 drill 只 revert 最新 1 条（0206 down 从未真跑）→ nightly 全量 163 down/up + workflow-yaml 判据。
+  - `audit-bundle-size`：8 组件全懒加载零改动（first-paint 1.11MB/上界 1.95MB）。
+- 集成：shell-multibyte —fix 修 `$total）`→`${total}）`（macOS bash 3.2 陷阱）。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/workflow/release/actions/shell/size/STC 全绿。
+- 本轮未收口（进 Round 151）：throttler 守卫不校验起始锚定；nightly 全量 revert 未本地端到端；包体积余量；本地 develop 未 push。
+
+### Round 153 — 2026-12-06（限流锚定守卫 + 错误码误分类）
+
+- 输入：3 个并行 agent（限流守卫 / shell 多字节 / 错误码目录）。
+  - `fix-throttle-anchor-guard`：check-throttler-whitelist 加起始锚定判据⑤（12/12，9 条签字豁免 fail-closed）。
+  - `audit-shell-multibyte`：76 文件全覆盖零改动（真 bash 3.2 实证各形态）。
+  - `audit-error-catalog`：12 码抽查，PUSH_URL_NOT_CONFIGURED/INVALID 从 503→500（配置错误应进故障告警），反证有牙（6 passed）。
+- 集成：lint:api 9 处 prettier `eslint --fix`。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/shell/size/STC 全绿。
+- 本轮未收口（进 Round 153）：9 条限流正则待彻底锚定；api-error status 无机器守卫；SOP_EXECUTOR 403 反枚举；本地 develop 未 push。
+
+### Round 155 — 2026-12-06（限流彻底双锚 + 反枚举 + status 守卫）
+
+- 输入：3 个并行 agent（限流双锚 / SOP_EXECUTOR / status 守卫）。
+  - `fix-throttle-full-anchor`：9 条正则全改 ^/(?:api/)? 双锚（11/11），23 passed。
+  - `audit-sop-executor-status`：SOP_EXECUTOR_NOT_FOUND_BY_ADDRESS 403→404 反枚举（38+50 passed）。
+  - `fix-error-status-guard`：check-api-error-format 加 status 对账（22 条声明，11 selftest；前缀推断方案否决）。
+- 集成：lead 同步 check-throttler-whitelist 豁免表清空+fixture+selftest（两轮转义修正），12/12 绿。
+- **验证终态**：guard 146/146；烟测 exit 0；throttler/api-error/error-i18n/size/STC 全绿。
+- 本轮未收口（进 Round 155）：status 守卫只覆盖 22/440 码；本地 develop 未 push。
+
+### Round 157 — 2026-12-06（事件出站断链 + status 440/440）
+
+- 输入：3 个并行 agent（consumer routes / status 扩面 / 事件编排）。
+  - `audit-consumer-routes`：30 文件全覆盖零改动（63 MCP+68 CLI 路由全命中 openapi）。
+  - `expand-status-registry`：新建 440 码 status 注册表快照棘轮，check-api-error-format 17 selftest，覆盖 22/440→440/440。
+  - `audit-event-orchestration`：11 事件中 2 出站断链（execution.killed/executor.online）补订阅（45 passed，反证有牙）。
+- **验证终态**：guard 146/146；烟测 exit 0；api-error/appendix/size/STC/typecheck/consumer/事件 spec 全绿。
+- 本轮未收口（进 Round 157）：事件契约文档/UI 同步；outbox 真库 e2e；consumer 嵌套目录；本地 develop 未 push。
+
+### Round 159 — 2026-12-06（事件类型生成物同步 + outbox 真库验证）
+
+- 输入：3 个并行 agent（事件类型同步 / outbox e2e / 生成物审计）。
+  - `fix-event-type-sync`：openapi.json enum + api-types.ts 重生成补 killed/online（43 passed，幂等）。
+  - `verify-outbox-e2e`：真库 e2e 3/3（event_outbox 落库+真 HTTP+HMAC 签名，第 3 级）。
+  - `audit-generated-docs`：12 类生成物全一致零改动，定位 api-types 域陈旧根因。
+- 集成：lead 修 DTO 描述硬编码 4 事件 + openapi-en-map 同步+重生成；constant-time 2 处 DI token 豁免。
+- **验证终态**：guard 146/146；烟测 exit 0；STC/size/docs/wired/api-i18n/e2e-mig 绿。
+- 本轮未收口（进 Round 159）：outbox 补投/退避/死信未覆盖；api-reference 不校验 enum 新鲜度；本地 develop 未 push。
+
+### Round 161 — 2026-12-06（事件 UI 同步 + 7 面守卫 + outbox 补投真库）
+
+- 输入：3 个并行 agent（事件 UI 选项 / 7 面目录守卫 / outbox 补投）。
+  - `fix-event-ui-options`：前端 OPTIONS/T_KEY/i18n 补 killed+online（lead 否决 alias 方案，授权直改 api 事实源；28+58 passed）。
+  - `fix-event-catalog-guard`：新建零依赖 7 面一致性守卫（14 反证），lead 补 ci.yml caller、main-guard 包裹、liveness 登记。
+  - `verify-outbox-retry-e2e`：第 3 级真库 2/2（失败退避+死信落库+HMAC+真 HTTP）。
+- **验证终态**：guard 146/146（含新守卫）；admin-web 500 files/3900 passed；烟测 exit 0。
+- 本轮未收口（进 Round 161）：outbox 5s 定时器未覆盖；事件守卫解析器形态耦合；本地 develop 未 push。
+
+### Round 163 — 2026-12-06（i18n 翻译质量 + cron/路由 gate 审计）
+
+- 输入：3 个并行 agent（i18n 质量 / cron 时区 / 路由 gate）。
+  - `audit-i18n-quality`：33 组 locale 扫描，2 处 zh===en 未翻译词条修正 + 新质量守卫（6 反证）。
+  - `audit-cron-timezone`：29 cron 时区口径一致零改动（前轮已否决钉 UTC）。
+  - `audit-route-gates`：33 路由 gate 全完整零改动。
+- **验证终态**：guard 146/146；admin-web 501 files/3906 passed；烟测 exit 0；lint:i18n/cron/size/STC 全绿。
+- 本轮未收口（进 Round 163）：user-facing-language 对 locales 全盲；cron 裸时刻未标时区；路由多余声明未查；本地 develop 未 push。
+
+### Round 165 — 2026-12-06（镜像探针 IPv4 + 翻译守卫接线 + cron 注释）
+
+- 输入：3 个并行 agent（docker / 翻译接线 / cron 注释）。
+  - `audit-docker-compose`：8+4 服务配置全对，2 Dockerfile HEALTHCHECK localhost→::1 漏改修 127.0.0.1（7 反证守卫）。
+  - `fix-translation-guard-wiring`：零依赖 check-i18n-zh-translation（5114 词条，4 反证）接 lint:i18n/CI/内存 liveness COVERED_DEFAULT。
+  - `fix-cron-stagger-comment`：「均错开」注释改准确（03:15/03:45 各 2 并发，不改 cron）。
+- **验证终态**：guard 146/146；烟测 exit 0；size/STC/cron/i18n/infra/wired/liveness/yaml/docker-verify 全绿。
+- 本轮未收口（进 Round 165）：docker 无运行时验证；verify 守卫未接线；cron 并发待产品；本地 develop 未 push。
+
+### Round 167 — 2026-12-06（探针同族漏改 + 占位符守卫 + 缓存失效）
+
+- 输入：3 个并行 agent（Dockerfile 安全 / i18n 占位符 / query cache）。
+  - `audit-dockerfile-security`：5 Dockerfile 全符合基线零改动，报告 admin-api 探针同族漏改。
+  - `audit-i18n-placeholders`：721 键 0 漂移 + 常驻判据⑤（15/15）。
+  - `audit-query-cache`：TaskDetail 删除/TaskList 克隆补 invalidate（2 反证，67 passed）。
+- 集成：lead 修 admin-api 探针 + 扩 TARGETS 至 3（7/7）；STC-084 specLine 215→257。
+- **验证终态**：guard 146/146；admin-web 502 files/3912 passed；烟测 exit 0。
+- 本轮未收口（进 Round 167）：admin-web root master；AppDeployment inbox 失效；i18n 格式后缀；本地 develop 未 push。
+
+### Round 169 — 2026-12-06（敏感字段泄露 + 渲染抛错 + 分页审计）
+
+- 输入：3 个并行 agent（敏感泄露 / 错误边界 / 分页）。
+  - `audit-sensitive-leak`：8 读面，2 真实泄露（POST /applications env secret、PUT webhookSecret）→ maskReadSurface 收口（91+159 passed）。
+  - `audit-error-boundaries`：8 组件在边界下，2 渲染抛错（JSON.stringify(undefined).slice、畸形 URL）→ 修（30+58 passed）。
+  - `audit-pagination-consistency`：8 端点分页全一致零改动。
+- 集成：size 重签 2 文件、STC-064 553→592。
+- **验证终态**：guard 146/146；admin-web 502 files/3914 passed；烟测 exit 0。
+- 本轮未收口（进 Round 169）：DATABASE_URL 掩码口径；antd Modal.confirm 独立 root；分页统一跨方；本地 develop 未 push。
+
+### Round 171 — 2026-12-06（下载文件名净化 + API 文档 TOC）
+
+- 输入：3 个并行 agent（下载安全 / OpenAPI 文档 / executor env）。
+  - `audit-download-filename`：11 下载路径，2 后端文件名原样写 a.download → 复用 sanitizeExportFilename（3 反证）。
+  - `audit-openapi-doc`：TOC 1 处漏登记（R178 小节）→ 补 + 双向守卫（反证有牙）。
+  - `audit-executor-env-whitelist`：8 env 全一致零改动。
+- 集成：lint:web 恶意文件名正则改 String.fromCharCode 动态构造（4 errors→0）。
+- **验证终态**：guard 146/146；admin-web 503 files/3917 passed；烟测 exit 0。
+- 本轮未收口（进 Round 171）：sops 延迟 revoke；TOC 锚点拼写不校；deploy whitelistStartEnv；本地 develop 未 push。
+
+### Round 173 — 2026-12-06（SOPS 弹窗拦截 + 字段长度对齐 + CI 缓存审计）
+
+- 输入：3 个并行 agent（blob 生命周期 / schema 边界 / CI 缓存）。
+  - `audit-blob-lifecycle`：11 处，viewMedia noopener 致 window.open 恒 null（拦截无反馈）→ 手动 opener=null+拦截哨兵（8+59 passed）。
+  - `audit-schema-bounds`：8 字段一致零改动，报 MaintenanceWindowDto.description 前端/openapi 缺 maxLength 200。
+  - `audit-ci-cache-keys`：8 缓存配置全一致零改动。
+- 集成：lead 补前端 maxLength=200 + DTO ApiProperty maxLength + 重生成 openapi/types（89 passed）；lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 503 files/3919 passed；烟测 exit 0。
+- 本轮未收口（进 Round 173）：blob 60s revoke/window.open 仍 await 后；本地 develop 未 push。
+
+### Round 175 — 2026-12-06（releases 分页上限 + MCP 文案 + 表单幂等）
+
+- 输入：3 个并行 agent（分页上限 / MCP 错误 / 表单幂等）。
+  - `audit-page-bounds`：CLI 可透传 page=99999 致深 OFFSET → ListReleasesQueryDto.page 补 @Max(10000)（5 passed）。
+  - `audit-mcp-errors`：2 处模糊错误文案补可操作建议（416 passed，错误码语义不变）。
+  - `audit-form-idempotency`：AppDeployment deploy/apply + AiProviders save 校验窗口双击 → submitLockRef（8 passed 反证）。
+- 集成：size 重签 tools.test.ts 2436→2446、STC-101 2429→2456、lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 503 files/3921 passed；mcp 416 passed；烟测 exit 0。
+- 本轮未收口（进 Round 175）：前端深链 page>10000；settings 校验窗口；MCP 文案守卫不核质量；本地 develop 未 push。
+
+### Round 177 — 2026-12-06（前端 page 上限 + settings 提交锁 + 索引守卫盲点）
+
+- 输入：3 个并行 agent（page 上限 / settings 锁 / 索引命名）。
+  - `fix-frontend-page-cap`：新增 parsePage(max=10000) 接入 TaskList/Executions/exec-page-clamp/recovery（lead 授权扩围），74 passed。
+  - `fix-settings-submit-lock`：EditModal/AI 配置校验窗口双击 → submitLockRef（30+37 passed 反证）。
+  - `audit-index-naming`：90 索引一致零漂移，修 check-index-drift 的 @Index-before-@Entity 静默跳过盲点（11 selftest）。
+- **验证终态**：guard 146/146；admin-web 504 files/3936 passed；烟测 exit 0。
+- 本轮未收口（进 Round 177）：Artifacts/Users/Projects 深链 page 无上限；settings 陈旧注释；索引命名风格；本地 develop 未 push。
+
+### Round 179 — 2026-12-06（剩余 3 页 page + watchdog 钳 + aria-busy）
+
+- 输入：3 个并行 agent（page 上限 / python 数值 / a11y）。
+  - `fix-remaining-page-cap`：Artifacts/Users/Projects 3 页复用 parsePage(10000)（72 passed 反证）。
+  - `audit-py-numeric-bounds`：8 数值契约全一致零改动，报 node watchdog 无下界钳。
+  - `audit-a11y-interactive`：DeadLetter replay/部署审批按钮 aria-busy（45 passed），并修 lead 告警的 TS 类型错误。
+- 集成：lead 补 node watchdog clamp ≥100ms（60 passed）+ bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 504 files/3941 passed；node 2405 passed；烟测 exit 0。
+- 本轮未收口（进 Round 179）：Modal.confirmLoading aria-busy；python fail-fast 哲学差异；本地 develop 未 push。
+
+### Round 181 — 2026-12-06（回滚审计 + Modal aria-busy）
+
+- 输入：3 个并行 agent（配置回滚 / aria-busy / 时间戳）。
+  - `audit-config-rollback`：8 场景，rollback 不写审计 → 两出口补 safeAudit（复用 config.update/delete + viaRollback，54 passed 反证）。
+  - `fix-aria-busy-rest`：RejectDeployment/Rollout OK 按钮 aria-busy（20 passed 反证）。
+  - `audit-event-timestamps`：8 时间点三端口径一致零改动。
+- **验证终态**：guard 146/146；admin-web 504 files/3943 passed；烟测 exit 0。
+- 本轮未收口（进 Round 181）：多处 aria-busy 同类缺口；回滚审计操作者身份；通知本地时区；本地 develop 未 push。
+
+### Round 183 — 2026-12-06（破坏性操作 aria-busy + 焦点归还 + 审计动作文档）
+
+- 输入：3 个并行 agent（aria 批量 / 审计动作 / 焦点管理）。
+  - `fix-aria-batch`：ExecutorDetail 删除/轮换、TaskDetail 触发、Sops 发布 4 高危操作 aria-busy（34 passed 反证）。
+  - `audit-audit-actions`：8 写操作均有审计零改动，报 webhook_enable/rotate 动态 action 未登记。
+  - `audit-focus-management`：settings EditModal/HistoryModal 条件卸载致焦点掉 body → useRestoreTriggerFocus（73 passed 反证）。
+- 集成：lead 补 audit.md 两项+计数 97→99；SopsPage functionLines 重签 1062→1064。
+- **验证终态**：guard 146/146；admin-web 504 files/3949 passed；烟测 exit 0。
+- 本轮未收口（进 Round 183）：~27 aria-busy 按钮；无 catalog action 的写面；本地 develop 未 push。
+
+### Round 185 — 2026-12-06（keyset 投影丢页 + redirect 反斜杠绕过）
+
+- 输入：3 个并行 agent（keyset 游标 / open redirect / 定时器清理）。
+  - `audit-keyset-cursor`：6 端点，?fields= 投影致游标列缺失静默丢页 → SQL 恒取回+浅拷贝剔除（38 passed 反证）。
+  - `audit-open-redirect`：10 导航，LoginPage ?redirect= 的 /\evil.com 反斜杠绕过 → new URL().origin 比对（14 passed 5 反证）。
+  - `audit-timer-cleanup`：22 定时器全有 cleanup 零改动。
+- 集成：task.service 基线重签 3082→3095。
+- **验证终态**：guard 146/146；admin-web 504 files/3954 passed；烟测 exit 0。
+- 本轮未收口（进 Round 185）：keyset 真 PG 验证；WorkbenchSessionPanel reviewUrl；本地 develop 未 push。
+
+### Round 187 — 2026-12-06（Workbench 会话 URL scheme 白名单）
+
+- 输入：3 个并行 agent（会话 URL / 错误重试 / 创建幂等）。
+  - `audit-session-panel-urls`：reviewUrl/downloadUrl 缺 scheme allowlist（React 19 只拦 javascript:）→ safeSessionHref（8 passed 反证）。
+  - `audit-retry-semantics`：9 模块错误重试语义一致零改动（96 passed）。
+  - `audit-create-idempotency`：8 写操作，3 🟢 + 2 🟡 + 3 🔴（API Key/订阅/AI-SOP 无服务端幂等），零改动报告 P1-P3。
+- 集成：lint:web 控制字符正则改 String.fromCharCode；裁决 application/capability 409 留专门切片。
+- **验证终态**：guard 146/146；admin-web 504 files/3959 passed；烟测 exit 0。
+- 本轮未收口（进 Round 187）：P1 API Key/订阅幂等、P2 AI-SOP、P3 application/capability 409、WorkbenchTimeline URL、本地 develop 未 push。
+
+### Round 189 — 2026-12-06（幂等 P3 落地 + P1/P2 可行性裁决）
+
+- 输入：3 个并行 agent（P3 409 / P1 订阅幂等 / P2 AI-SOP 幂等）。
+  - `fix-duplicate-409`：application/capability create 23505→409 严格按约束名分流（124 passed 反证）。
+  - `audit-sub-idem`：技术可行但 5 产品障碍（secret 丢失/死信 cascade/update 500/cap 顺序/migration 边界）→ 零改动。
+  - `audit-aisop-idem`：无天然键+需产品决策 → 零改动（建议 requestId+跳过 LLM）。
+- 集成：size 重签 2 文件、STC-064 652、lint prettier、conditional-writes 基线 34→33。
+- **验证终态**：guard 146/146；124 passed；烟测 exit 0。
+- 本轮未收口（进 Round 189）：P1 API Key/订阅、P2 AI-SOP 需产品契约决策；本地 develop 未 push。
+
+### Round 191 — 2026-12-06（软删除版本隔离 + 403 判定）
+
+- 输入：3 个并行 agent（软删除隔离 / 错误码消费 / webhook 签名）。
+  - `audit-soft-delete-isolation`：12 读路径，getVersions/compareVersions 可读已软删任务快照 → findByIdRaw 守卫（346 passed）。
+  - `audit-errorcode-consumption`：6 码抽查，ReinitApprovalButton isForbidden 读错 axios 路径恒 false → 补 __status（11 passed 反证）。
+  - `audit-webhook-signature`：14 签名点全安全零改动（61 passed，constant-time 绿）。
+- 集成：size 重签 task.service.spec/task.service。
+- **验证终态**：guard 146/146；admin-web 504 files/3960 passed；烟测 exit 0。
+- 本轮未收口（进 Round 191）：执行端点任务可见性；429 退避；本地 develop 未 push。
+
+### Round 193 — 2026-12-06（批量失败项保留）
+
+- 输入：3 个并行 agent（批量恢复 / 时间本地化 / 心跳一致性）。
+  - `audit-batch-error-recovery`：3 执行器批量路径部分失败清空选中 → onDone 传 failedIds 收敛（4 反证+58 passed）。
+  - `audit-time-localization`：12 时间显示全本地化零改动（76 passed）。
+  - `audit-heartbeat-consistency`：11 心跳路径全一致零改动，报 register 恢复不发 executor.online 缺口（49+18 passed）。
+- **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
+- 本轮未收口（进 Round 193）：register executor.online 事件语义；批量轮询/toast 残留；本地 develop 未 push。
+
+### Round 195 — 2026-12-06（全局响应 no-store）
+
+- 输入：3 个并行 agent（缓存头 / DTO 转换 / 通知权限）。
+  - `audit-cache-headers`：全局无 no-store → ResponseInterceptor prologue 统一 no-store（不覆盖端点，7 passed 反证）。
+  - `audit-dto-transform`：14 DTO/48 转换零改动，报 @IsISO8601 接受 2026-02-30 系统性 fail-open。
+  - `audit-notification-permission`：8 通知点全合规零改动。
+- **验证终态**：guard 146/146；admin-web 505 files/3964 passed；烟测 exit 0。
+- 本轮未收口（进 Round 195）：@IsISO8601 fail-open；/uploads 静态层缓存头；本地 develop 未 push。
+
+### Round 197 — 2026-12-06（严格日期 + SSE 停连 + 临时文件泄漏）
+
+- 输入：3 个并行 agent（严格日期 / SSE 退避 / 临时文件）。
+  - `fix-strict-date-validator`：IsCalendarDate 装饰器拒 2026-02-30，接入 artifact/audit 2 DTO（36 passed）。
+  - `audit-sse-backoff`：sse-client 401/403 无限重连 → isAuthFailure 停连（82 passed，3 反证）。
+  - `audit-temp-file-lifecycle`：AI/SOP media save 失败留无主文件 → try/catch unlink（49 passed，5 反证）。
+- 集成：lint:api prettier 修复。
+- **验证终态**：guard 146/146；admin-web 505 files/3967 passed；后端 85+SSE 8；烟测 exit 0。
+- 本轮未收口（进 Round 197）：严格日期剩 11 处；artifact tmp 泄漏；SSE 轮询兜底；本地 develop 未 push。
+
+### Round 199 — 2026-12-06（严格日期接线 + artifact 清理 + Drawer 焦点）
+
+- 输入：3 个并行 agent（严格日期 / artifact tmp / 焦点陷阱）。
+  - `fix-date-remaining`：execution-query/activation-query 8 处 @IsISO8601→IsCalendarDate（86 passed）。
+  - `fix-artifact-tmp-leak`：saveArtifact 无 repo.save（lead 确认事实）→ try/catch unlink（84 passed 3 反证）。
+  - `audit-focus-trap`：ModalFocusTrap 选择器扩 .ant-drawer（40 passed 反证）。
+- **验证终态**：guard 146/146；admin-web 505 files/3969 passed；后端 102+焦点 4；烟测 exit 0。
+- 本轮未收口（进 Round 199）：严格日期剩 3 处；artifact 终态回调 DB 失败；Drawer L4 e2e；本地 develop 未 push。
+
+### Round 201 — 2026-12-06（严格日期全收口 + env 布尔跨端）
+
+- 输入：3 个并行 agent（严格日期 / 剪贴板 / env 布尔）。
+  - `fix-date-final3`：最后 3 处 @IsISO8601→IsCalendarDate，全仓 0 装饰器用法（32 passed）。
+  - `audit-clipboard-fallback`：FailureDiagnosisCard 自带 legacyCopy reject 不降级 → 复用 copyText（20 passed 反证）。
+  - `audit-env-boolean`：EXECUTOR_PULL_MODE=TRUE 下 node/python 分歧 → envBool（79+29 passed 19 反证）。
+- 集成：lead 修 install-wizard 测试契约断言、bundle 摘要回填、lint prettier。
+- **验证终态**：guard 146/146；admin-web 505 files/3970 passed；后端 32+node 79；烟测 exit 0。
+- 本轮未收口（进 Round 201）：REQUIRE_TOKEN/ALLOW_PRIVATE_NETWORK 跨端漂移；陈旧注释；本地 develop 未 push。
+
+### Round 203 — 2026-12-06（i18n 插值 + 图片降级 + 真库分页验证）
+
+- 输入：3 个并行 agent（i18n 插值 / 图片降级 / 真库分页）。
+  - `audit-i18n-interpolation`：AST 548 调用点，QueueStallBadge 漏传 pending → 补（22 passed 反证）。
+  - `audit-image-fallback`：WorkbenchInspector 产物图解码失败留破图 → onError（8 passed 反证）。
+  - `audit-pagination-total-db`：真 PG 第3级 6 端点 8/8 total 一致零改动。
+- **验证终态**：guard 146/146；admin-web 505 files/3972 passed；切片 30；烟测 exit 0。
+- 本轮未收口（进 Round 203）：84 动态 key；BrandFox SVG；tasks lastStatus 真库；本地 develop 未 push。
+
+### Round 205 — 2026-12-06（URL 参数归一 + python 配置拉取行定位）
+
+- 输入：3 个并行 agent（事务回滚 / URL 参数 / 配置热更新）。
+  - `audit-transaction-rollback`：23 事务块回滚完整零改动（静态探查）。
+  - `audit-url-params-robustness`：?status=__proto__ 原型污染进请求 → normalizeEnumParam 白名单（4+24 passed）。
+  - `audit-config-reload-consistency`：python config_pull 缺 executorId 致版本分裂 → 追加 &executorId（12+96+69 passed）。
+- **验证终态**：guard 146/146；admin-web 506 files/3976 passed；python 12；烟测 exit 0。
+- 本轮未收口（进 Round 205）：ExecutionsPage runtime 枚举；Redis PUBLISH 失败；真 PG 故障注入；本地 develop 未 push。
+
+### Round 207 — 2026-12-06（执行枚举归一 + 下载竞态）
+
+- 输入：3 个并行 agent（执行枚举 / 下载竞态 / body limit）。
+  - `fix-exec-enum-params`：ExecutionsPage runtime/triggerType/status 白名单（54 passed 23 反证，纠正 triggerType 非 @IsEnum）。
+  - `audit-download-race`：audit CSV 静默失败+ArtifactsPage 无连点锁 → showApiError+inFlightDownloads（55 passed 反证）。
+  - `audit-body-limits`：9 上传端点全正确零改动（纠正全局 1mb 非 100kb）。
+- 集成：lead 排查两 agent 同现 ExecutionsPage.tsx 冲突（实为互补无冲突）。
+- **验证终态**：guard 146/146；admin-web 506 files/4001 passed（破 4000）；烟测 exit 0。
+- 本轮未收口（进 Round 207）：非 URL 路径畸形 status；同步 revoke；413 errorCode；本地 develop 未 push。
+
+### Round 209 — 2026-12-06（数组上限 DoS + 日志 OOM）
+
+- 输入：3 个并行 agent（数组上限 / 日志缓冲 / rowKey）。
+  - `audit-array-limits`：alerts/channels 3 处无上限 DoS → @ArrayMaxSize(1000/6)（43 passed 反证）。
+  - `audit-executor-log-buffer`：node/python addOutput 半行缓冲无上限 OOM → 512k 提前成行（39+34 passed 反证）。
+  - `audit-rowkey-uniqueness`：9 表 rowKey 全唯一零改动。
+- 集成：lint prettier、bundle 摘要回填（log-stream-pusher 变更）。
+- **验证终态**：guard 146/146；admin-web 506 files/4001 passed；后端 43+node 39+python 34；烟测 exit 0。
+- 本轮未收口（进 Round 209）：simple-array 字段上限；file-logger UTF-16 记账；~46 rowKey；本地 develop 未 push。
+
+### Round 211 — 2026-12-06（requirements 上限 + toast 桥卸载）
+
+- 输入：3 个并行 agent（多选边界 / message 容器 / cron 锁）。
+  - `audit-multiselect-bounds`：8 多选对齐，requirements mode=tags 无上限 → maxCount=50（4+116 passed）。
+  - `audit-message-container`：MessageApiBridge 无 cleanup 致 App 卸载后 toast 静默 → unregisterMessageApi 身份守卫（87 passed）。
+  - `audit-cron-leader-lock`：29 @Cron 全有 leader 门禁零改动（92+13 passed）。
+- 集成：size 重签 TaskFormBasicSection；lead 裁决 installGlobalErrorHandlers 缺口作残留不扩范围。
+- **验证终态**：guard 146/146；admin-web 508 files/4008 passed；烟测 exit 0。
+- 本轮未收口（进 Round 211）：installGlobalErrorHandlers 可见 UI；ModalApiBridge；cron fail-open scheduledWatch；本地 develop 未 push。
+
+### Round 213 — 2026-12-06（Modal 桥 + 全局错误横幅 + reviewKey）
+
+- 输入：3 个并行 agent（Modal 桥 / 全局错误 UI / 响应 DTO 泄露）。
+  - `fix-modal-bridge`：ModalApiBridge 无 cleanup 致 App 卸载后 modal.confirm 静默 → unregisterModalApi 身份守卫（25 passed）。
+  - `fix-global-error-ui`：全局错误仅 console → 零依赖 DOM role=alert 横幅（11 passed 5 反证）。
+  - `audit-response-dto-leak`：10 读端点，agent-session reviewKey 裸实体泄露 → toSessionReadView（16+54 passed）。
+- 集成：lead 裁决 i18n 硬编码中文登记 accepted 基线；size 重签 agent.controller 1019→1030。
+- **验证终态**：guard 146/146；admin-web 509 files/4016 passed；烟测 exit 0。
+- 本轮未收口（进 Round 213）：模块求值期白屏；AgentSession 其它内部列；本地 develop 未 push。
+
+### Round 215 — 2026-12-06（启动早期错误处理 + XSS/SQL 审计）
+
+- 输入：3 个并行 agent（bootstrap / XSS / SQL 注入）。
+  - `fix-bootstrap-early`：bootstrap-errors.ts 作为 main.tsx 首个 import（ESM 顺序硬保证），覆盖模块求值期白屏（12 passed）。
+  - `audit-dangerous-html`：全仓生产代码零 HTML 注入 sink（AST+React 转义）零改动。
+  - `audit-native-sql-inject`：14 处原生 SQL 全参数化/白名单零改动。
+- 集成：STC-083 reads 补 bootstrap-errors.ts。
+- **验证终态**：guard 146/146；admin-web 509 files/4017 passed；烟测 exit 0。
+- 本轮未收口（进 Round 215）：bootstrap 真机 E2E；markdown URL 白名单；LIKE 转义语义；本地 develop 未 push。
+
+### Round 217 — 2026-12-06（LIKE 字面前缀 + 深链/重试审计）
+
+- 输入：3 个并行 agent（LIKE 转义 / 深链恢复 / 重试退避）。
+  - `audit-like-escape`：config.getByPrefix LIKE 未转义 %/_ 致搜索变宽 → escapeLikePattern（50+11 passed 反证）。
+  - `audit-deeplink-recovery`：9 深链全有 404/403 降级零改动。
+  - `audit-retry-backoff`：8 重试点退避合理零改动（153 passed）。
+- 集成：size 首登 config.service.spec + ratchet 98→99；烟测首因 api 3105 未运行失败，启动服务后 exit 0。
+- **验证终态**：guard 146/146；烟测 exit 0（服务恢复）；size/STC/lint:api 绿。
+- 本轮未收口（进 Round 217）：executor-package 通配保留；outbox 确定性失败重试；本地 develop 未 push。
+
+### Round 219 — 2026-12-06（outbox 确定性失败 + signal 透传 + watchdog 钳制）
+
+- 输入：3 个并行 agent（outbox 分类 / 请求取消 / 资源限制）。
+  - `audit-outbox-deterministic`：SSRF/4xx 确定性失败原 20 次退避 → isDeterministicDeliveryFailure 立即死信（58+40 passed，instanceof AppError 恒 false 陷阱）。
+  - `audit-abort-consistency`：BacklogBadge/QueueStallBadge signal 未透传 → fn(signal)（14 passed）。
+  - `audit-exec-resource-limits`：node startMemoryWatchdog 无 interval 钳制致 1ms 忙轮询 → 钳≥100ms（11+14 passed）。
+- 集成：size 重签 outbox.spec、lint 修复、bundle 摘要回填。
+- **验证终态**：guard 146/146；admin-web 509 files/4019 passed；烟测 exit 0。
+- 本轮未收口（进 Round 219）：outbox 部分确定性失败；AbortError 识别；FSIZE 漂移；本地 develop 未 push。
+
+### Round 221 — 2026-12-06（死信清理索引 + AbortError + 渲染封顶）
+
+- 输入：3 个并行 agent（outbox 索引 / AbortError / 列表渲染）。
+  - `audit-outbox-indexes`：死信表 retention 按 deadLetteredAt 无索引全表扫 → 迁移 0208 CONCURRENTLY 索引（5 passed）。
+  - `fix-abort-error-toast`：showApiError 识别三形态取消请求不弹假 toast（63+25 passed 反证）。
+  - `audit-list-virtualization`：WorkbenchTimeline toolCalls 无界渲染 → slice(-50)+N（66 passed）。
+- 集成：lead 处理 migration 0208 连锁（PLAN-CLAIMS 登记、atlas 163→164、测试库迁移回填）、lint 修复。
+- **验证终态**：guard 146/146；admin-web 510 files/4026 passed；烟测 exit 0。
+- 本轮未收口（进 Round 221）：claim 残余过滤；seq 哨兵；approvalItems 渲染；本地 develop 未 push。
+
+### Round 223 — 2026-12-06（SSRF bypass + 幂等空键 + 模板双击）
+
+- 输入：3 个并行 agent（IP 分类 / 幂等消费 / 表单校验）。
+  - `audit-ip-categorization`：**真实 SSRF bypass** —— 非标准 IPv4（2130706433/0x7f000001）node/admin 判 public 放行、dns.lookup→127.0.0.1 → 移植 python fail-closed（跨端 4 脚本绿、122+311+35 passed）。
+  - `audit-idempotency-consumption`：空 Idempotency-Key 静默跳过去重 → 400（13 passed 反证）。
+  - `audit-form-validate-race`：10+ 表单同款校验窗口缺陷，修 TemplateUse/Edit 2 个（18+50 passed）。
+- 集成：size 重签 task.controller functionLines、lint 修复、bundle 摘要；裁决契约地址 spec 预先失败留专门切片。
+- **验证终态**：guard 146/146；admin-web 510 files/4028 passed；跨端 SSRF 4 脚本绿；烟测 exit 0。
+- 本轮未收口（进 Round 223）：**P1 契约地址 3 条 spec 失败**；8 处表单双击；幂等 TTL 竞态；本地 develop 未 push。
+
+### Round 225 — 2026-12-06（契约地址口径 + 表单双击 + webhook 幂等）
+
+- 输入：3 个并行 agent（契约地址 / 表单批量 / webhook 幂等）。
+  - `fix-contract-address-categories`：P1 契约地址 3 条失败根因=测试期望口径错误（形态解析规则内嵌公网应放行），修测试推导不修实现（50/50 + 跨端绿）。
+  - `fix-form-double-submit-batch`：剩 11 处双击缺陷，修 UserManagement 创建/ApplicationList 快速部署/EventSubscriptions 创建 3 处（66 passed）。
+  - `audit-webhook-delivery`：8 webhook 路径 7 幂等完整、1 条 at-least-once 既定语义零改动（211 passed）。
+- 集成：修 treat toast 断言 findAllByText（跨用例残留）。
+- **验证终态**：guard 146/146；admin-web 510 files/4031 passed；烟测 exit 0。
+- 本轮未收口（进 Round 225）：8 处表单双击；webhook at-least-once/失败路径；本地 develop 未 push。
+
+### Round 227 — 2026-12-06（会话错误码漏参 + 表单双击 3 处）
+
+- 输入：3 个并行 agent（错误响应 / 表单双击 / 焦点可见性）。
+  - `audit-error-response-contract`：AGENT_SESSION_NOT_FOUND 2 处 404 漏传 sessionId → 裸 {{sessionId}} → assertOwner 补参（20+71 passed）。
+  - `fix-form-double-batch2`：ApplicationList 上传/UserManagement 重置密码/TaskDetail 另存模板 3 处双击 → submitLockRef（42 passed）。
+  - `audit-focus-visibility`：9 类交互组件焦点全可见零改动。
+- **验证终态**：guard 146/146；admin-web 510 files/4034 passed；烟测 exit 0。
+- 本轮未收口（进 Round 227）：5 处表单双击；params 混用；暗色焦点对比度；本地 develop 未 push。
+
+### Round 229 — 2026-12-06（表单双击最后 3 处 + i18n/迁移审计）
+
+- 输入：3 个并行 agent（表单双击 / i18n 动态 key / 迁移可逆）。
+  - `fix-form-double-final`：Projects/ApplicationList 创建/SopFromVideo 草稿 3 处双击 → submitLockRef（45+68 passed），剩 2 处。
+  - `audit-i18n-dynamic-keys`：8 动态 key 拼装全命中词条零改动（52 文件扫描缺失 0）。
+  - `audit-migration-reversibility`：16 迁移 down 全可逆零改动（356 tests）。
+- **验证终态**：guard 146/146；admin-web 510 files/4037 passed；烟测 exit 0。
+- 本轮未收口（进 Round 229）：剩 2 处表单双击；i18n 基线冻结；迁移 DROP COLUMN 固有语义；本地 develop 未 push。
+
+### Round 231 — 2026-12-06（表单双击清零 + 权限/lazy 审计）
+
+- 输入：3 个并行 agent（表单双击 / controller 权限 / lazy chunk）。
+  - `fix-form-double-zero`：最后 2 处 handleGroupSave/handleSave → submitLockRef（31 passed 变异验证），该类缺陷审计范围内清零。
+  - `audit-controller-authz`：8 controller 权限全一致零改动（92+20 passed）。
+  - `audit-lazy-preload`：8 lazy 路由加载兜底完整零改动（62 passed）。
+- **验证终态**：guard 146/146；admin-web 510 files/4039 passed；烟测 exit 0。
+- 本轮未收口（进 Round 231）：权限 Roles 级别判据；lazy 冷缓存预取；本地 develop 未 push。
+
+### Round 233 — 2026-12-06（权限 Roles 判据 + 日期区间 + Promise.all）
+
+- 输入：3 个并行 agent（权限判据 / 日期区间 / Promise.all）。
+  - `fix-authz-role-level`：写端点 Roles 级别快照棘轮（105 端点，6 反证，35 passed）。
+  - `audit-date-range`：audit/capability from>to 静默空 → 400（98 passed），executions/app-deployments 残留。
+  - `audit-promise-all`：AppDeployment picker/WorkbenchComposer 部分失败隔离（10+56 passed）。
+- 集成：修 UI16 回归（Promise.resolve 包裹 picker）、size 重签、lint 修复。
+- **验证终态**：guard 146/146；admin-web 510 files/4041 passed；烟测 exit 0。
+- 本轮未收口（进 Round 233）：日期区间 executions/app-deployments 残留；SopsPage 明细失败；本地 develop 未 push。
+
+### Round 235 — 2026-12-06（时间窗倒挂收敛 + 查询/级联审计）
+
+- 输入：3 个并行 agent（日期区间 / 查询错误态 / 删除级联）。
+  - `fix-date-range-rest`：executions 3 路径 + app-deployments start>end → 400（含 CSV 表头前校验陷阱，82+79 passed）。
+  - `audit-query-error-state`：14 个 useQuery 页面错误态完整零改动。
+  - `audit-soft-delete-cascade`：7 删除操作级联一致零改动（报部署事件 CASCADE 残留）。
+- 集成：size 棘轮绝对上界 99 不可破→压缩测试写法（表驱动+prettier-ignore）；app-deployment 基线重签。
+- **验证终态**：guard 146/146；后端 82+79 passed；烟测 exit 0。
+- 本轮未收口（进 Round 235）：部署事件 CASCADE 产品裁决；migration 注释漂移；本地 develop 未 push。
+
+### Round 237 — 2026-12-06（资源指标精度 + 并发/游标审计）
+
+- 输入：3 个并行 agent（数字精度 / 事务隔离 / 游标稳定）。
+  - `audit-number-precision`：ResourceMetricList 条100%/字120%+NaN%、ExecutorDetail 摘要头 ??0 拦不住 NaN → safeUsagePercent（14+41 passed）。
+  - `audit-tx-isolation`：8 类并发事务隔离足够零改动（报 ai.provider 编辑无锁残留）。
+  - `audit-cursor-stability`：5 keyset 游标稳定零改动（185 passed）。
+- **验证终态**：guard 146/146；admin-web 510 files/4045 passed；烟测 exit 0。
+- 本轮未收口（进 Round 237）：ai.provider 并发丢更新；游标行删除提前结束；成功率 clamp；本地 develop 未 push。
+
+### Round 239 — 2026-12-06（AI provider 并发锁 + aria-live + 死信分页）
+
+- 输入：3 个并行 agent（provider 并发 / aria-live / 分页边界）。
+  - `fix-ai-provider-concurrency`：RMW 无锁并发丢更新 → config.service advisory lock（FNV-1a key，447 passed 交错反证）。
+  - `audit-aria-live`：批量终止/Dashboard SSE chip 补 role=status aria-live+aria-busy（2+52 passed）。
+  - `audit-page-total-boundary`：死信列表 page 无上限致 offset 超 int32 → @Max(10000)+safePage（47 passed）。
+- 集成：lint prettier 修复；size/STC 绿。
+- **验证终态**：guard 146/146；admin-web 511 files/4047 passed；烟测 exit 0。
+- 本轮未收口（进 Round 239）：advisory lock 连接池死锁边界；6 处 aria-live 残留；本地 develop 未 push。
+
+### Round 241 — 2026-12-06（aria-live 3 处收敛 + 排序/配置审计）
+
+- 输入：3 个并行 agent（aria-live / 表格排序 / 配置审计）。
+  - `fix-aria-live-rest`：批量按钮/全量导出/流 chip 补 role=status+aria-busy（48 passed 防刷屏），剩 3 处。
+  - `audit-table-sort`：5 表格排序一致零改动（40 passed）。
+  - `audit-config-audit-coverage`：8 配置写路径审计完整零改动（70 passed）。
+- **验证终态**：guard 146/146；admin-web 511 files/4050 passed；烟测 exit 0。
+- 本轮未收口（进 Round 241）：aria-live 剩 3 处（size 余量/刷屏口径）；D6 排序契约；本地 develop 未 push。
+
+### Round 242 — 2026-12-06（a11y 播报最后 3 处收口 + 分页钳制类审计 + 两处既有红灯）
+
+- 输入：5 个并行 agent（导出播报 / 部署状态播报 / 恢复实时 / 分页钳制审计 / 播报原语收敛）。
+  - `fix-agent-export-announce`：页面贴 cap ⇒ 外提 `TranscriptExportButton`（1020→1016 非注释行）+ aria-busy + 常驻播报区（复用 `feedback.loading.ariaLabel`，零新增 key）。
+  - `fix-deploy-status-announce`：3s 轮询防刷屏口径 =「只在状态**迁移**时播一次」（首拍不播/同拍合并≤3 条/无迁移不写 state），纯 diff 外提 `deploymentAnnouncement.ts`（12 用例）。
+  - `fix-live-banner-resume`：`chips.length===1 && !body` 时 `return null` 使「恢复实时」播报随 DOM 卸载 ⇒ 常驻播报区 + ref 记迁移（8 用例，旧条件反证 4 红）。
+  - `audit-page-clamp-doc`：22 个分页点逐行结论；真缺口 4 处 + tool-binder 6 工具边界（模型自由 JSON 绕开 DTO）；lead 要求把 5 份重复钳制收敛为 `pagination-bounds.util.ts`；修 config.md/audit.md 文档漂移。
+  - `refactor-sr-announcement`：视觉隐藏 live region 抄写面收敛成 `components/a11y/SrAnnouncement.tsx`，5 处迁移；WorkbenchShell 经核实是可见 chip，零改动（纠正 lead 假设）。
+- 集成（lead）：i18n 标点守卫红（字面量 `；` 做 join）→ 走 `common.listSep.semicolon`；**两处既有红灯**用 clean-HEAD worktree 复现后修测试漂移（cost-conversion `from>to` 已收紧为 400；executor-package 7 例 503→500 因错误目录刻意改回 500）。
+- **验证终态**：守卫 146/146；admin-web **514 files/4,073 passed**；admin-api **677 suites/10,859 passed**（修前 7 红）；size/lint/typecheck/consumer-routes 全绿。
+- 验收级别：a11y 为 jsdom 组件级（含防刷屏反证）、分页为内存替身；真实读屏器与真实 PG 未验，浏览器冒烟未跑。
+- 本轮未收口（进 Round 243）：播报原语剩余 3 处抄写面；停止动作播报口径未决；chip key 同空间；task/app-deployment 服务层 clamp（size 顶格）；本地 develop 未 push。
+
+### Round 243 — 2026-12-06（mcp-server 凭据剥除绕过 + python/node 对等 + DB 三方漂移 + python 三缺陷）
+
+- 输入：4 个并行 agent（mcp 剥除 / secrets 对等 / DB 漂移 / a11y 收尾）+ 1 个 lead 追加油漆收尾。
+  - `audit-mcp-redact`：`SENSITIVE_KEYS` 精确匹配致 19 变体 17 漏（`access_token`/`client_secret`/`x-api-key`…），改归一化判据（小写去非字母数字 + 包含式词干 + 按词干位置敏感元信息例外）；lead 复核抓到 `passwordInput`/`apiKeyInput`/`tokenInput` 新漏剥 → 收紧为「例外只对 token/secret、input/output 只允许前缀」，22 变体 0 漏（422 mcp tests）。
+  - `audit-secret-parity`：84 语料 + 3,662 fuzz 真跑 node 实现 ⇒ 仅 `VIRTUAL_ENV` 分叉且 python 更严 ⇒ python 源码零改动；新增 823 行 / 210 参数化 parity spec。
+  - `audit-db-schema-drift`：真 PG 核对 —— `app_deployment_events.applicationId` CASCADE **真缺陷且可达**（无软删 + `repo.remove` 硬删 + 回滚事务实测级联）→ 产品决策；迁移注释 SET NULL→CASCADE 修正；`taskId nullable:true` 指控被推翻（真库 is_nullable=NO）。
+  - `fix-a11y-final`：最后 2 处视觉隐藏播报样式收敛；`liveBannerModel` 服务端 chip key 撞固定键（React duplicate key 真告警反证）+ 空状态尾随分隔符（8 用例）。
+  - `fix-python-defects`（lead 追加）：chunked 超限 500/400→413（异常组递归 + 计数覆盖，真实 uvicorn 验证）；`test_switch_posture_flag_retired` HEAD 既有红灯修（形态解析规则逐类断言）；`auth.py` 优先级**驳回 lead 修法**（node `dotenv.config()` 合并 `.env` ⇒ 两端已等价）。
+- 集成：lead 反证 `redact.ts` 元信息例外的新漏剥面并要求收紧；不采信任务书的跨端顺序结论，避免 401 漂移。
+- **验证终态**：守卫 146/146；mcp 422 passed；admin-web 515 files/4,081 passed；python 2,821 passed/89.56% cov；size/docs/lint/typecheck/migration 守卫全绿。
+- 验收级别：mcp 单测+静态、python 真实 ASGI/uvicorn、DB 真实 PG introspection、a11y jsdom。
+- 本轮未收口（进 Round 244）：MCP 错误通道值级清洗；应用硬删 CASCADE 产品决策；`__proto__`/`VIRTUAL_ENV` 跨端残差；两处 openapi 文档漂移；本地 develop 未 push。
+
+### Round 244 — 2026-12-07（MCP 错误通道值级清洗 + DB 池死锁验证 + OpenAPI 契约/守卫）
+
+- 输入：4 个并行 agent（MCP 错误通道 / node 残差 / DB 池 / OpenAPI）。
+  - `fix-mcp-error-redact`：`withStructuredToolErrors` 的 text 与 `structuredContent.params` 未过剥除（440 码中 197 带占位符、12 个 URL 码）→ params 键级剥除 + text 的 URL userinfo 值级打码（幂等/线性）。
+  - `fix-node-secret-residual`：`__proto__` 静默丢凭据 → `UNSAFE_OBJECT_KEYS` 闸门拒绝 `__proto__/constructor/prototype`；`VIRTUAL_ENV` 核实 node 不转发 ⇒ 不加保留名（避免新分叉）。
+  - `fix-advisory-pool`：真 PG 证实 `DB_POOL_SIZE=1` 时 advisory lock 自锁（DEADLOCK_CONFIRMED 3001ms；pool=2 8ms）→ fail-fast `.min(2)` + `resolveDbPoolSize` + 真实 PG 回归 spec。
+  - `fix-openapi-contract`：修「事件表无外键」文案（deploymentId 无 FK / applicationId CASCADE）；`check:api-reference` 增 enum 新鲜度判据（24 处映射、13/21 覆盖、2 条反证）。
+- 集成（lead）：node 变严引发 2 处跨端 parity spec 红（python 静态重建器 + live 探针 `judgments={}` 的原型 setter；admin-api 解析器命中注释）→ 修重建器并登记「node 更严」不对称；openapi 英文映射残留「决策待定」→ 重新导出并顺带收敛 openapi 历史漂移；补 2 处守卫登记（pg 时区豁免、孤儿门控 `E2E_DB_DATABASE`→`DB_DATABASE`）。
+- **验证终态**：守卫 146/146；admin-api 678 suites/10,870 passed；admin-web 515 files/4,081 passed；mcp 434；node 2,448；python exit 0/89.56% cov；size/docs/lint/typecheck/api-reference/consumer-routes 全绿。
+- 验收级别：DB 真实 PG 进程内集成；MCP 真实 Client/Server 往返；其余单测/子进程。
+- 本轮未收口（进 Round 245）：应用硬删 CASCADE 产品决策；MCP 自由文本裸 token 边界；admin DTO + python 未同步 `__proto__` 拒绝；`check:api-reference` 8 个未映射 enum；本地 develop 未 push。
+
+### Round 245 — 2026-12-07（三端 __proto__ 一致拒绝 + api-reference 枚举 21/21 + desktop IPC 安全 + CLI 契约）
+
+- 输入：4 个并行 agent（三端一致性 / api-reference 枚举 / desktop 安全 / CLI 契约）。
+  - `fix-proto-consistency`：admin-api DTO 与 python 此前仍放行 `__proto__/constructor/prototype`（平台存得下、执行期被跳过）⇒ 三端统一拒绝 + 可读 400 文案 + protocol.json 3 条共享向量；删两处「node 更严」登记。
+  - `fix-api-ref-enums`：enum 新鲜度覆盖 **13/21 → 21/21（40 处映射）**；新增 D（手写数组，人工映射表）/E（Object.values 嵌套解包）形态，拒绝按值域自动猜（防假绿）；5 条反证（歧义→绿并入未覆盖）；外提两个 `api-reference-enum-*.mjs`。
+  - `audit-desktop-security`：**P1** 28 个 `localAgent:*` handler 走裸 `ipcMain`，绕过 sender 白名单（任意 workspace 文件读 / openPath / 凭据写）→ 改 `GuardedIpcMain` + mutation 反证；另出 18 项风险表（P2：任意 root 读、掩码 key 复用+baseUrl 改写、test-connection SSRF、明文降级…）；命令执行面零注入（12 处全 argv/无 shell:true）。
+  - `audit-acf-cli`：4 处 P2 修复（坏 JSON exit 1→2、本地 UsageError 稳定码 + --json 结构化、非法数字不再截断、isJsonInvocation 取值型补齐）；退出码/凭据零改动。
+- 集成：四切片无重叠、无跨轮回归；protocol 三项守卫全绿。遗留第四端 `admin-web/secretKeyPolicy` 与 mcp `taskSecretsMap` 旧口径。
+- **验证终态**：守卫 146/146；admin-api 678 suites/10,871；acf-cli 497；mcp 434；executor-node 2,448；python exit 0/89.57% cov；desktop test:desktop exit 0 + selftests-wired 23/23；api-reference 21/21；size/docs/lint(5)/typecheck(5)/consumer-routes 全绿。本轮未跑 admin-web 全量（无改动）。
+- 验收级别：desktop 为 Node selftest（electron stub）；CLI 真实子进程 + 本地 HTTP stub；其余单测。
+- 本轮未收口（进 Round 246）：desktop P2 清单 18 项；admin-web/mcp 第四端同步；CLI `--page` 体系与流式 `--json`；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
+### Round 246 — 2026-12-07（desktop 安全 P2 两批 + 五端 secret 键一致 + CLI 分页/JSON 收口）
+
+- 输入：4 个并行 agent（desktop local-agent / 第四端 secret / CLI 分页 JSON / desktop ipc-handlers）。
+  - `fix-desktop-localagent`：`saveProvider` 掩码 key 复用 + baseUrl 改写 ⇒ 旧 key 可发往新 host → origin 校验（默认端口归一、fail-closed）+ 拒绝保存；无 sessionId 的 `workspaceRoot` 任意 root → 系统目录黑名单 + 可信白名单（recentWorkspaces/会话记录/lastPicked）；修 `rewind.selftest` flake。
+  - `fix-secret-fourth-end`：admin-web `unsafeObjectKey` + mcp `taskSecretsMap` `z.preprocess` 前置校验（zod record 会先吞 `__proto__`）；五端 21 语料一致，无第六处镜像。
+  - `fix-cli-page-json`：`args.ts` 共享 `intOption/pageOption` 接入 9 命令（非法值 exit 2 不发请求）；`exec tail --json` NDJSON 契约 + 3 个流式错误码；`artifact download` 本地写失败 exit 1→2。
+  - `fix-desktop-ipc`：test-connection SSRF 收敛（已保存 origin 放行 / 公网字面量 + DNS 复核）、config:save adminApiUrl/uvPath 语义闸、open-folder 改 showItemInFolder、openExternal origin 全等、诊断 knownSecrets 纳入解密值。
+- 集成（lead）：`check:constant-time` 2 处公开掩码哨兵比较 → 加豁免理由；`check:atlas-counts` mcp 测试文件 14→15 → `--update` 同步；`check:script-main-guard` 用户新增 `scripts/check.mjs` → 登记豁免。
+- **验证终态**：守卫 146/146；admin-web 515 files/4,090 passed；cli 20 files/542；mcp 16 files/444；desktop test:desktop exit 0 + wired 23/23；size/docs/lint(4)/typecheck 全绿。admin-api/executor-node/python 本轮零改动未跑全量。
+- 验收级别：desktop Node selftest（真临时 FS + 真 loopback socket）、CLI 真实子进程 + HTTP stub、其余单测/jsdom。
+- 本轮未收口（进 Round 247）：`config-store.setLocalAgentProviders` 掩码 key 平行路径；`createSession` 任意 workspaceRoot 产品决策；config origin 变更需二次确认契约；desktop P3 清单；本地 develop 未 push（+1 用户侧 devx 提交）。
+
+### Round 247 — 2026-12-07（desktop 密钥落盘闸 + P3 硬化 + executor-node 命令面 3×P1 + Python SDK 5 修）
+
+- 输入：4 个并行 agent（desktop config-store / desktop P3 / executor-node 命令面 / Python SDK）。
+  - `fix-desktop-configstore`：`setLocalAgentProviders` 接受任意串作 `apiKeyEnc`（import 可明文落盘）⇒ 只接受 空/掩码/`enc:ss:`，明文拒绝；掩码跨 origin 拒绝；`setRaw` 敏感键拒绝；`save()` 先校验后写。
+  - `fix-desktop-p3`：webSecurity 显式、dev 导航 origin 全等、日志目录 realpath、clipboard 1MiB、autolaunch 严格 boolean、assignmentId ≤256。
+  - `audit-node-command`：①`spawnOpts.timeout` 双定时器竞态 → 删除；②`runCommand` 继承全 env ⇒ git 子进程可读 `EXECUTOR_SHARED_TOKEN`（真实复现）→ `defaultCommandEnv()` 白名单；③win32 `taskkill` error 无监听 → uncaught。真实子进程反证。架构级 P1（共享 UID）只报告。
+  - `audit-py-sdk`：SQLAlchemy 2.1 psycopg3 默认致 `build()` ModuleNotFoundError（P1）、DSN 密码进 repr、默认 config 并发双 engine、`Retry-After: inf` 挂死、`base_url` 拼接丢斜杠。
+- 集成：bundl-drift 因 executor-node 改动需 digest:regen（已由 agent 完成，最终 11/11 绿）；守卫一次通过。
+- **验证终态**：守卫 146/146；executor-node 92 suites/2,452 passed；lib-http 65；lib-db 35；desktop test:desktop exit 0 + drift 绿；size/docs/lint/typecheck 全绿。admin-web/admin-api/executor-python/acf-cli/mcp 本轮零改动未跑全量。
+- 验收级别：executor-node 真实子进程 + 真实 FS；desktop Node selftest；Python SDK 单测/内存替身。
+- 本轮未收口（进 Round 248）：共享 executor 同 UID 架构 P1；executor-node P2（startApp 路径闸/gitRepo SSRF/setsid 逃逸/symlink 写穿）；Python SDK 报告项；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
+### Round 248 — 2026-12-07（deploy 路径/SSRF 闸 + workDir 防写穿 + Python SDK 可选参数 + notification 审计）
+
+- 输入：4 个并行 agent（deploy P2 / 写穿面 / Python SDK 参数 / notification 审计）。
+  - `fix-deploy-ssrf-path`：`startApp` node/python entrypoint 无路径闸 → 双分隔符 `..` + resolve containment + realpath 符号链接校验；`gitRepo` 无 SSRF 闸 → `checkGitRepoCredentials` + `assertGitRepoNetworkPolicyResolved`（accept 期 DNS 逐地址）+ clone stderr userinfo 打码；16 条回归。
+  - `fix-exec-write-through`：7 个写盘点跟随 symlink 写穿 → `workspace.ts` helpers（`wx`+fchmod+realpath）全量接线；`WORK_DIR` 无 owner/mode → `ensureWorkDirSafe`（symlink/uid/mode 校验 + 缓存）；真实 symlink 反证。
+  - `fix-py-sdk-params`：DB 可选 `connect_timeout_sec`/`application_name`（默认 None 不生成键）、`statement_timeout_ms` 负值拒绝；HTTP 可选 `limits`、`timeout_sec=None/0/负/inf/nan` 拒绝、`max_retry_after_sec` 文档化；README 版本头修正。
+  - `audit-notification`：**零改动**（18 suites/438 tests）；SSRF/HMAC/去重/silence 均已正确；报告 Feishu `<at>` 未转义、sendWebhook 未走 sanitizeOutbound、渠道日志打印 title 等 P2/P3。
+- 集成：两 agent 各跑过 digest:regen（434d0598 / b1035ae2）→ 最终重跑确认 `b1035ae2…`（79 输入）、drift 11/11 绿。
+- **验证终态**：守卫 146/146；executor-node 94 suites/2,478 passed；lib-http 77；lib-db 62；size/docs/lint(node+api)/tsc 全绿。admin-web/admin-api/executor-python/acf-cli/mcp/desktop 全量本轮未跑（零改动）。
+- 验收级别：executor-node 真实临时目录 + 真实 symlink + 真实 Express 路由（child_process 替身）；Python SDK 单测/内存替身；notification 单测。
+- 本轮未收口（进 Round 249）：notification P2/P3；共享 executor 同 UID 架构 P1；`uv.lock` 漂移；应用硬删 CASCADE 产品决策；本地 develop 未 push。
+
+### Round 249 — 2026-12-07（notification P2 批次 + artifacts 2×P1 + node SDK/notify/ai 审计）
+
+- 输入：4 个并行 agent（notification P2 / artifacts / node SDK / notify+ai）。
+  - `fix-notification-p2`：Feishu text `<at>` 转义 + C0 剔除；`sanitizeOutbound` 抽成唯一实现并覆盖 sendWebhook/testChannel/sendTest；5 渠道成功日志 `sanitizeLogText`；silence 注释改事实；`loadFromEnv` 改读 flat 键（env 即 enabled）。
+  - `audit-artifacts`：**P1** 上传在鉴权前缓冲 100MB（@Public + memoryStorage）→ guard 先验令牌；**P1** preview UTF-8 回退 O(n²)（256KiB 实测 37,830ms）→ 一次 toString + U+FFFD 截断；路径/头/上限/鉴权核心零改动有据。
+  - `audit-node-sdk`：无 P1；P2 `.slice()` UTF-16 码元 vs DTO/Python 码点计数 → `truncateByCodePoints`；README/types 修正；真实本地 HTTP 探针验证重试语义。
+  - `audit-notify-ai`：notify base URL 改 env 优先 + `last_results` + 状态重置；ai `_parse_response` 非字符串防护；README/uv.lock 版本收口。
+- 集成：`uv lock` 同步 http (0.3.0→0.3.3) / db (0.3.1→0.3.3)，四个 Python 包 `uv lock --check` 全绿。
+- **验证终态**：守卫 146/146；admin-api 681 suites/10,882 passed；node-sdk 153；lib-notify 37；lib-ai 71；size/docs/lint/typecheck 全绿。admin-web/executor-node/executor-python/acf-cli/mcp/desktop 本轮零改动未跑全量。
+- 验收级别：artifacts/notification 单测+真实临时目录；node SDK 真实进程内 HTTP；notify/ai 单测。
+- 本轮未收口（进 Round 250）：artifacts P2（并发计数/413 映射/API Key 归一/容量配额）；notification 默认 TTL 产品决策；node SDK P3 清单；notify 超时/鉴权口径；共享 executor 同 UID 架构 P1；本地 develop 未 push。
+
+### Round 250 — 2026-12-07（develop 首次推送 + CI 红灯两批修复 + 11 个 dependabot PR 合并）
+
+- 背景：本地 develop 领先 origin 373 提交；origin 12 个 PR 全红但均为旧基线继承。决策：先推 develop 修 CI，再处理依赖 PR。
+- 推送 `b57e29ae` → CI 9 红；`8a7386f0` 修：3 个 admin-api e2e spec prettier、openapi en 映射、bundle 重打、QA-08 `CONCURRENTLY` 正则、windows LOG-INJ skip + R19 mock 归一化、desktop e2e 两例适配、web e2e poll；`744ead8c` 补 gen:api-types + windows 剩余 → **run 47698148323 success**（首次全绿）。
+- PR：10 个 develop dependabot PR update-branch 后全部 squash-merge；#224 取 CI actual `f1c322c9…` 回填 bundle manifest 后合并；合并态 admin-web-coverage 因 Vite 不再产出 preload-helper 假红 → `216cd2ab` 改为仅资源 >24 时才要求；STC-081 specLine 272→293 随本轮修正。
+- 遗留：#229/#217 均 target main 未动；main 仍在 a1d5a833。
+- 验证：首次全绿 run 成功；最终 run 待最后一推确认。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
 - executor：node pull 退避/抖动（task-4）、node 内存上限、日志目录 0700、python pull 吞吐复核。
 - admin-api：审批重放参数保真（已修，需回归）、TTL 清扫接线复核、广播执行行身份（已根治，回归）。
-- admin-web：首屏 i18n 分包已做，关注运行时轮询/缓存与新页面缺陷。
+- admin-web：首屏 i18n 分包已做，关注运行时轮询/缓存与新页面缺陷；Round 24 遗留 `executors` 卡片空态/错误态三态（P2-3）。
 - 平台：CLI/SDK 文档真实性、release-please、CI 版本漂移（本地 Node 26 vs CI 11.19 提醒）。

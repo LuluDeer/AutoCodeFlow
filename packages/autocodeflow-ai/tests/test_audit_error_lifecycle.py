@@ -90,3 +90,35 @@ class TestMalformedSuccessPayloadClassification:
             task_name="t", error_message="e"
         )
         assert result.error_kind == "invalid_response"
+
+
+class TestParseResponseInputBoundary:
+    """Input boundary: message.content is provider-controlled and may be null /
+    object / array even on a 200 response. ``_parse_response`` must degrade to
+    an invalid_response result instead of raising from its own fallback path."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [None, {"summary": "x"}, ["not", "a", "string"]],
+    )
+    def test_non_string_payload_falls_back_without_raising(self, payload):
+        result = AIAnalyzer._parse_response(payload)  # type: ignore[arg-type]
+        assert result.error_kind == "invalid_response"
+        assert result.confidence == 0.0
+        assert isinstance(result.summary, str)
+        assert isinstance(result.raw_response, str)
+
+    @pytest.mark.asyncio
+    async def test_malformed_200_content_object_is_invalid_response(self, respx_mock):
+        """End-to-end: 200 + non-string content must not escape analyze_error."""
+        respx_mock.post(OPENAI_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": {"summary": "x"}}}]},
+            )
+        )
+        result = await AIAnalyzer(provider="openai", api_key="sk-test").analyze_error(
+            task_name="t", error_message="e"
+        )
+        assert result.error_kind == "invalid_response"
+        assert result.confidence == 0.0

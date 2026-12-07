@@ -18,6 +18,8 @@ import { ChannelConfigStore } from "../channel-config.store";
 // A-6: markdown 注入防护（title/content 剥离链接语法字符后再拼 markdown）
 import { escapeMarkdownText } from "./markdown-escape.util";
 import { redactUrlForLog } from "./log-safe-url.util";
+// P3: 成功日志的 title 用户可控，进单行日志前净化控制字符。
+import { sanitizeLogText } from "../../../common/utils/execution-summary.util";
 
 @Injectable()
 export class DingtalkChannel extends BaseChannel {
@@ -100,7 +102,7 @@ export class DingtalkChannel extends BaseChannel {
           },
         );
       });
-      this.logger.log(`[Dingtalk] sent: ${p.title}`);
+      this.logger.log(`[Dingtalk] sent: ${sanitizeLogText(p.title)}`);
       return "sent";
     } catch (error) {
       // R150-A1（轴2）：括号里是失败原因分类（http_4xx/http_5xx/3xx/timeout/

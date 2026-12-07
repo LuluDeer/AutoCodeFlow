@@ -53,7 +53,10 @@ jest.mock("../../../common/errors/app-error", () => ({
   },
 }));
 jest.mock("../../../common/errors/error-codes", () => ({
-  ErrorCode: { RATE_LIMITED: "RATE_LIMITED" },
+  ErrorCode: {
+    RATE_LIMITED: "RATE_LIMITED",
+    VALIDATION_FAILED: "VALIDATION_FAILED",
+  },
 }));
 jest.mock("@nestjs/swagger", () => {
   const deco =
@@ -493,6 +496,110 @@ describe("N15 · query 过滤器", () => {
     expect(page.total).toBe(2);
     expect(page.totalPages).toBe(2);
   });
+
+  // 反证：修复前 from>to 由 Between(late, early) 生成永假谓词，静默回空列表；
+  // 用户无法区分「时间写反」和「这段时间真的没有数据」。现在必须 400 且不查库。
+  it("from>to → 400 VALIDATION_FAILED，不查库（反证：修复前静默空结果）", async () => {
+    const { repo, service } = await seed();
+    const findAndCount = jest.spyOn(repo, "findAndCount");
+    const err = await service
+      .query({
+        from: "2026-11-15T00:00:00.000Z",
+        to: "2026-11-01T00:00:00.000Z",
+      })
+      .catch((e: unknown) => e);
+    expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
+    expect(findAndCount).not.toHaveBeenCalled();
+  });
+
+  it("from==to（同一时刻闭区间）仍合法，不误报 400", async () => {
+    const { repo, service } = await seed();
+    repo.rows[0].createdAt = new Date("2026-11-10T00:00:00.000Z");
+    repo.rows[1].createdAt = new Date("2026-11-20T00:00:00.000Z");
+    const instant = "2026-11-10T00:00:00.000Z";
+    const res = await service.query({ from: instant, to: instant });
+    expect(res.list).toHaveLength(1);
+  });
+});
+
+describe("PAGINATION-BOUNDS · query 分页钳制（内部直调不受 DTO 约束）", () => {
+  /** 3 行、createdAt 递增：cap-2 最新 ⇒ DESC 第一页是 cap-2。 */
+  async function seed3() {
+    const repo = makeRepo();
+    const service = svcOf(repo);
+    for (const key of ["cap-0", "cap-1", "cap-2"]) {
+      await service.record({
+        capabilityKey: key,
+        parameters: {},
+        result: "success",
+      });
+    }
+    repo.rows[0].createdAt = new Date("2026-11-01T00:00:00.000Z");
+    repo.rows[1].createdAt = new Date("2026-11-02T00:00:00.000Z");
+    repo.rows[2].createdAt = new Date("2026-11-03T00:00:00.000Z");
+    return { repo, service };
+  }
+
+  // 反证：修复前 `page = options.page ?? 1`，0/负数原样进入
+  // `skip=(page-1)*pageSize`（-20 之类），NaN 则穿透 Math.min 直达 take。
+  it("page=0 / 负数 / NaN ⇒ 等价第 1 页，skip 不为负", async () => {
+    for (const bad of [0, -5, Number.NaN]) {
+      const { repo, service } = await seed3();
+      const findAndCount = jest.spyOn(repo, "findAndCount");
+      const res = await service.query({ page: bad, pageSize: 2 });
+      const call = findAndCount.mock.calls[0][0] as {
+        skip: number;
+        take: number;
+      };
+      expect(call.skip).toBe(0);
+      expect(call.take).toBe(2);
+      expect(res.page).toBe(1);
+      expect(res.list.map((r) => r.capabilityKey)).toEqual(["cap-2", "cap-1"]);
+    }
+  });
+
+  // 反证：修复前 pageSize 只有上界 `Math.min(...,100)`，负数/NaN 直达 LIMIT。
+  it("pageSize=0 / 负数 ⇒ 钳到 1；NaN ⇒ 回落 20", async () => {
+    const { repo, service } = await seed3();
+    const findAndCount = jest.spyOn(repo, "findAndCount");
+    for (const [bad, expected] of [
+      [0, 1],
+      [-3, 1],
+      [Number.NaN, 20],
+    ] as const) {
+      findAndCount.mockClear();
+      const res = await service.query({ pageSize: bad });
+      const call = findAndCount.mock.calls[0][0] as {
+        skip: number;
+        take: number;
+      };
+      expect(call.take).toBe(expected);
+      expect(res.pageSize).toBe(expected);
+    }
+  });
+
+  it("正常 page=2 仍返回第 2 页切片（防过度钳制把分页压成 1 页）", async () => {
+    const { service } = await seed3();
+    const res = await service.query({ page: 2, pageSize: 1 });
+    expect(res.page).toBe(2);
+    expect(res.total).toBe(3);
+    expect(res.totalPages).toBe(3);
+    expect(res.list.map((r) => r.capabilityKey)).toEqual(["cap-1"]);
+  });
+
+  it("超大 page / pageSize 封顶 10000 / 100（防深 OFFSET 与超大页）", async () => {
+    const { repo, service } = await seed3();
+    const findAndCount = jest.spyOn(repo, "findAndCount");
+    const res = await service.query({ page: 1e9, pageSize: 1e9 });
+    const call = findAndCount.mock.calls[0][0] as {
+      skip: number;
+      take: number;
+    };
+    expect(call.skip).toBe((10000 - 1) * 100);
+    expect(call.take).toBe(100);
+    expect(res.page).toBe(10000);
+    expect(res.pageSize).toBe(100);
+  });
 });
 
 describe("N15 · stats 聚合", () => {
@@ -539,6 +646,36 @@ describe("N15 · stats 聚合", () => {
     ).toBe(1);
     expect(stats.byProject.find((e) => e.projectId === "p1")?.count).toBe(2);
     expect(stats.byProject.find((e) => e.projectId === null)?.count).toBe(1);
+  });
+
+  // 反证：stats 与列表 from/to 同语义，修复前 from>to 会静默回 total=0 的
+  // 「空统计」，与真的没有激活混淆；现在必须在任何 QB 构造前 400。
+  it("stats from>to → 400 VALIDATION_FAILED，不查库（反证：修复前静默空统计）", async () => {
+    const repo = makeRepo();
+    const service = svcOf(repo);
+    const createQueryBuilder = jest.spyOn(repo, "createQueryBuilder");
+    const err = await service
+      .stats({
+        from: "2026-11-15T00:00:00.000Z",
+        to: "2026-11-01T00:00:00.000Z",
+      })
+      .catch((e: unknown) => e);
+    expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
+    expect(createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it("from==to 的统计时间窗合法，不误报 400", async () => {
+    const repo = makeRepo();
+    const service = svcOf(repo);
+    await service.record({
+      capabilityKey: "finance-export",
+      parameters: {},
+      result: "success",
+    });
+    const instant = "2026-11-10T00:00:00.000Z";
+    await expect(
+      service.stats({ from: instant, to: instant }),
+    ).resolves.toBeDefined();
   });
 });
 

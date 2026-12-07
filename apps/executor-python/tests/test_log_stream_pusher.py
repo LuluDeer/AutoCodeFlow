@@ -666,6 +666,25 @@ async def test_r18_900000_is_clipped(pusher_env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_r18_long_partial_without_newline_is_bounded(pusher_env) -> None:
+    """超长无换行单行不得把半行缓冲堆到 OOM：到上限即按一行发出并截断。
+
+    改前：add_output 只按 \n 切分，巨型无换行输出会一直堆在 self._partial，
+    直到 final_flush 才成行——内存峰值已经发生。本用例在 add_output 返回后
+    立即断言缓冲清零，改前转红。
+    """
+    pusher = LogStreamPusher('exec-r18-huge-partial')
+    await pusher.add_output('x' * (lsp.ADMIN_LOG_LINE_MAX_CHARS + 100))
+
+    assert pusher._partial == '', '半行缓冲必须被上限截住，不能无限增长'
+    await pusher.final_flush()
+    sent = pusher_env.calls[0]['json']['lines']
+    assert len(sent) == 1
+    assert len(sent[0]) <= lsp.ADMIN_LOG_LINE_MAX_CHARS
+    assert 'clipped' in sent[0]
+
+
+@pytest.mark.asyncio
 async def test_r18_mixed_lines_still_pack(pusher_env) -> None:
     """一行超长 + 多行正常仍能装片，所有出站行都不超限。"""
     pusher = LogStreamPusher('exec-r18-mixed')

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Button, Form, Input, Modal, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { taskTemplatesApi, type TaskTemplate } from '../api/task-templates';
@@ -39,6 +39,11 @@ export default function TemplateEditModal({
   const [form] = Form.useForm<EditFormValues>();
   const [submitting, setSubmitting] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
+  // FORM-IDEM：入口判定此前用 submitting（React state，批处理挡不住同一帧连点），
+  // 且它要到 await validateFields() 之后才置位 ⇒ 校验在途窗口连点会各发一次
+  // update。同步 ref 锁前移到入口，与 TaskFormPage 的 submitLockRef 同款纪律；
+  // 外层 try/finally 覆盖校验失败/JSON 解析失败等所有提前 return，避免永久拒服。
+  const submitLockRef = useRef(false);
 
   // destroyOnHidden + preserve=false：每次打开都重新挂载 Form，初始值在挂载时
   // 由 initialValues 带入（弹窗未连接时 setFieldsValue 会落空，见既有 use 弹窗注释）。
@@ -52,41 +57,46 @@ export default function TemplateEditModal({
     : undefined;
 
   const handleSubmit = async (): Promise<void> => {
-    if (!template || submitting) return;
-    let values: EditFormValues;
+    if (!template || submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-
-    let config: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(values.configText || '{}');
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new Error('config must be an object');
+      let values: EditFormValues;
+      try {
+        values = await form.validateFields();
+      } catch {
+        return;
       }
-      config = parsed as Record<string, unknown>;
-    } catch (err) {
-      setConfigError(err instanceof Error ? err.message : t('templateEdit.configInvalid'));
-      return;
-    }
-    setConfigError(null);
 
-    setSubmitting(true);
-    try {
-      await taskTemplatesApi.update(template.id, {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        category: values.category?.trim() || null,
-        config,
-      });
-      onSaved();
-      onClose();
-    } catch (err: unknown) {
-      showApiError(err, t('templateEdit.saveFail'));
+      let config: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(values.configText || '{}');
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          throw new Error('config must be an object');
+        }
+        config = parsed as Record<string, unknown>;
+      } catch (err) {
+        setConfigError(err instanceof Error ? err.message : t('templateEdit.configInvalid'));
+        return;
+      }
+      setConfigError(null);
+
+      setSubmitting(true);
+      try {
+        await taskTemplatesApi.update(template.id, {
+          name: values.name.trim(),
+          description: values.description?.trim() || null,
+          category: values.category?.trim() || null,
+          config,
+        });
+        onSaved();
+        onClose();
+      } catch (err: unknown) {
+        showApiError(err, t('templateEdit.saveFail'));
+      } finally {
+        setSubmitting(false);
+      }
     } finally {
-      setSubmitting(false);
+      submitLockRef.current = false;
     }
   };
 

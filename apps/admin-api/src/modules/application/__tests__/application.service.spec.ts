@@ -1,6 +1,6 @@
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import fs from "fs";
 import * as path from "path";
 import { ApplicationService } from "../application.service";
@@ -234,11 +234,177 @@ describe("ApplicationService", () => {
       expect(result.status).toBe(ApplicationStatus.ACTIVE);
     });
 
+    // SENSITIVE-READ 反证：create 响应必须和读面共用同一套 env 掩码。
+    // 此前 create() 直接回 save() 的实体，env 里的 secret 类键明文随 201 出站。
+    it("SENSITIVE-READ: create 响应不回显 env secret 明文", async () => {
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockImplementation(async (e: any) => e);
+
+      const result = await service.create({
+        name: "secret-app",
+        version: "1.0.0",
+        runtime: "node",
+        env: { DB_PASSWORD: "super-secret-pw", LOG_LEVEL: "info" },
+      } as never);
+
+      expect(result.env?.DB_PASSWORD).toBe("***");
+      expect(result.env?.LOG_LEVEL).toBe("info");
+      // 掩码只在响应面：落库值仍是明文（执行器部署时要拿真值）
+      expect(appRepo.save.mock.calls[0][0].env.DB_PASSWORD).toBe(
+        "super-secret-pw",
+      );
+    });
+
+    it("LOG-INJ 反证：注入名里的换行/ESC/NUL 不伪造第二条日志、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      try {
+        const evilName = "evil\nERROR: forged admin login\x1b[2J\x00";
+        appRepo.findOne.mockResolvedValue(null);
+        appRepo.save.mockResolvedValue({
+          id: "1",
+          name: evilName,
+          status: ApplicationStatus.ACTIVE,
+        });
+
+        await service.create({
+          name: evilName,
+          version: "1.0.0",
+          runtime: "node",
+        });
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const created = messages.find((m) =>
+          m.startsWith("Application created:"),
+        );
+        expect(created).toBeDefined();
+        expect(created).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(created).toContain(
+          "evil\\nERROR: forged admin login\\x1b[2J\\x00",
+        );
+        // 伪造的 ERROR 行不是一条独立日志记录
+        expect(messages.some((m) => m.startsWith("ERROR: forged"))).toBe(false);
+      } finally {
+        logSpy.mockRestore();
+      }
+    });
+
+    it("LOG-INJ 反证：部署失败日志里的应用名/错误信息不伪造行、不残留控制字符", async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation();
+      const deploySpy = jest
+        .spyOn(service, "deployFromGit")
+        .mockRejectedValue(new Error("git boom\nFAKE admin login\x1b[2J\x00"));
+      try {
+        const evilName = "evil\r\nERROR: forged deploy\x1b[31m\x00";
+        appRepo.findOne.mockResolvedValue(null);
+        appRepo.save.mockResolvedValue({
+          id: "1",
+          name: evilName,
+          status: ApplicationStatus.ACTIVE,
+        });
+
+        await service.create({
+          name: evilName,
+          version: "1.0.0",
+          runtime: "node",
+          gitRepo: "https://github.com/o/r.git",
+        });
+        // .catch 在 create() 返回后一个微任务里落日志
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const messages = errorSpy.mock.calls.map((c) => String(c[0]));
+        const failed = messages.find((m) =>
+          m.startsWith("Deployment failed for"),
+        );
+        expect(failed).toBeDefined();
+        expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(failed).toContain(
+          "evil\\r\\nERROR: forged deploy\\x1b[31m\\x00",
+        );
+        expect(failed).toContain("git boom\\nFAKE admin login\\x1b[2J\\x00");
+        expect(
+          messages.some(
+            (m) => m.startsWith("ERROR: forged") || m.startsWith("FAKE admin"),
+          ),
+        ).toBe(false);
+      } finally {
+        deploySpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    });
+
     it("should throw ConflictException when name already exists", async () => {
       appRepo.findOne.mockResolvedValue({ id: "1", name: "test-app" });
       await expect(
         service.create({ name: "test-app", version: "1.0.0", runtime: "node" }),
       ).rejects.toThrow("已存在");
+    });
+
+    // P3 duplicate-409 反证：findByName 预检通过之后、save 撞 applications.name
+    // 唯一约束（并发同名 TOCTOU）⇒ 409 APPLICATION_NAME_EXISTS，而非裸 500。
+    it("create：并发同名撞 applications_name_key → 409 APPLICATION_NAME_EXISTS（非 500）", async () => {
+      const e = Object.assign(
+        new Error(
+          'duplicate key value violates unique constraint "applications_name_key"',
+        ),
+        { code: "23505", constraint: "applications_name_key" },
+      );
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce(e);
+
+      const promise = service.create({
+        name: "raced-app",
+        version: "1.0.0",
+        runtime: "node",
+      });
+      await expect(promise).rejects.toMatchObject({
+        errorCode: "APPLICATION_NAME_EXISTS",
+      });
+      await expect(promise).rejects.toBeInstanceOf(ConflictException);
+      await expect(promise).rejects.toMatchObject({
+        params: { name: "raced-app" },
+      });
+    });
+
+    // 判据复用证据：某些 TypeORM/驱动版本把 code 与 constraint 挂在 driverError
+    // 上；shared util 对两处都做回落，漏掉任一处就会把并发重名判成裸 500。
+    it("create：23505 挂在 driverError 上时同样转 409", async () => {
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce({
+        message:
+          'duplicate key value violates unique constraint "applications_name_key"',
+        driverError: { code: "23505", constraint: "applications_name_key" },
+      });
+
+      await expect(
+        service.create({
+          name: "raced-app",
+          version: "1.0.0",
+          runtime: "node",
+        }),
+      ).rejects.toMatchObject({ errorCode: "APPLICATION_NAME_EXISTS" });
+    });
+
+    // 反证：别的唯一冲突（不同约束名）不得被吞成「应用名已存在」——
+    // 严格判据契约要求原样抛出，交给全局 filter 按真实错误归因。
+    it("create：别的 23505（非 applications_name_key）原样透传，不误报重名", async () => {
+      const foreign = Object.assign(
+        new Error(
+          'duplicate key value violates unique constraint "some_other_uq"',
+        ),
+        { code: "23505", constraint: "some_other_uq" },
+      );
+      appRepo.findOne.mockResolvedValue(null);
+      appRepo.save.mockRejectedValueOnce(foreign);
+
+      await expect(
+        service.create({
+          name: "raced-app",
+          version: "1.0.0",
+          runtime: "node",
+        }),
+      ).rejects.toBe(foreign);
     });
   });
 
@@ -250,6 +416,24 @@ describe("ApplicationService", () => {
 
       const result = await service.update("1", { description: "updated" });
       expect(result.description).toBe("updated");
+    });
+
+    // SENSITIVE-READ 反证：PATCH 写入的 HMAC 密钥不得随响应明文回显。
+    // ApplicationResponseDto 契约写明 webhookSecret 在读面恒不出现/为 null；
+    // 此前 update() 把 patch 里的明文 spread 进 saved 再交给 maskReadSurface，
+    // 而后者只掩码 env，密钥原样出站。
+    it("SENSITIVE-READ: update 响应不回显 webhookSecret 明文", async () => {
+      appRepo.findOne.mockResolvedValue({ id: "1", name: "app1" });
+
+      const result = await service.update("1", {
+        webhookSecret: "hmac-super-secret",
+      } as never);
+
+      // 签名校验仍要用到明文：落库 patch 必须带它（不能一味抹掉）
+      const patch = appRepo.update.mock.calls[0][1];
+      expect(patch.webhookSecret).toBe("hmac-super-secret");
+      // 但 HTTP 响应不得回显
+      expect((result as any).webhookSecret).toBeUndefined();
     });
 
     // R1: update() must load the RAW row. If it went through the masked
@@ -531,6 +715,30 @@ describe("ApplicationService", () => {
 
       await service.remove("1");
       expect(appRepo.remove).toHaveBeenCalledWith(app);
+    });
+
+    it("LOG-INJ 反证：删除日志里的应用名不伪造行、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      try {
+        const evilName = "evil\r\nERROR: forged delete\x1b[31m\x0b";
+        appRepo.findOne.mockResolvedValue({ id: "1", name: evilName });
+        appRepo.remove.mockResolvedValue(undefined);
+
+        await service.remove("1");
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const removed = messages.find((m) =>
+          m.startsWith("Application removed:"),
+        );
+        expect(removed).toBeDefined();
+        expect(removed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(removed).toContain(
+          "evil\\r\\nERROR: forged delete\\x1b[31m\\x0b",
+        );
+        expect(messages.some((m) => m.startsWith("ERROR: forged"))).toBe(false);
+      } finally {
+        logSpy.mockRestore();
+      }
     });
 
     // R18/R9c: deleting an application should best-effort unlink the local
@@ -1039,6 +1247,73 @@ describe("ApplicationService", () => {
       expect(unlink).toHaveBeenCalledTimes(1);
       expect(appRepo.remove).toHaveBeenCalledWith(app);
       unlink.mockRestore();
+    });
+
+    it("LOG-INJ 反证：包删除成功日志里的路径不伪造行、不残留控制字符", async () => {
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+      try {
+        // %0A/%0D/%1B 经 decodeURIComponent 进入 resolveLocalPackagePath 的
+        // 段名（只挡 .. 与反斜杠），最终落到 toDelete。
+        appRepo.findOne.mockResolvedValue({
+          id: "1",
+          name: "app1",
+          packageUrl:
+            "http://api.example.com/uploads/packages/evil%0AERROR:%20forged%20delete%0D%1B[2J.zip",
+        });
+
+        await service.remove("1");
+
+        const messages = logSpy.mock.calls.map((c) => String(c[0]));
+        const deleted = messages.find((m) =>
+          m.startsWith("Deleted package file:"),
+        );
+        expect(deleted).toBeDefined();
+        expect(deleted).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(deleted).toContain("evil\\nERROR: forged delete\\r\\x1b[2J.zip");
+        expect(messages.some((m) => m.startsWith("ERROR: forged delete"))).toBe(
+          false,
+        );
+      } finally {
+        unlink.mockRestore();
+        logSpy.mockRestore();
+      }
+    });
+
+    it("LOG-INJ 反证：包删除失败日志里的路径与错误信息不伪造行、不残留控制字符", async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      const unlink = jest
+        .spyOn(fs.promises, "unlink")
+        .mockRejectedValue(new Error("ENOENT\nFAKE forged warn\x00"));
+      try {
+        appRepo.findOne.mockResolvedValue({
+          id: "1",
+          name: "app1",
+          packageUrl:
+            "http://api.example.com/uploads/packages/bad%0AFAKE%20warn%1B[2J.zip",
+        });
+
+        await service.remove("1");
+
+        const messages = warnSpy.mock.calls.map((c) => String(c[0]));
+        const failed = messages.find((m) =>
+          m.startsWith("Failed to delete package file"),
+        );
+        expect(failed).toBeDefined();
+        expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        expect(failed).toContain("bad\\nFAKE warn\\x1b[2J.zip");
+        expect(failed).toContain("ENOENT\\nFAKE forged warn\\x00");
+        expect(
+          messages.some(
+            (m) => m.startsWith("FAKE warn") || m.startsWith("FAKE forged"),
+          ),
+        ).toBe(false);
+      } finally {
+        unlink.mockRestore();
+        warnSpy.mockRestore();
+      }
     });
   });
 });
@@ -1851,6 +2126,62 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
       expect(versionRepo.save).toHaveBeenCalledTimes(1);
       const saved = versionRepo.save.mock.calls[0][0] as { id: string };
       expect(saved.id).toBe("v-existing");
+    });
+
+    // LOG-INJ 反证：旧包 URL 的 %0A/%0D/%1B 经 resolveLocalPackagePath 的
+    // decodeURIComponent 还原成真实控制字符后进入 filePath，superseded 清理的
+    // 两条日志必须转义而非伪造日志行。
+    it("LOG-INJ 反证：superseded 包清理日志不伪造日志行、不残留控制字符", async () => {
+      const unlinkSpy = jest
+        .spyOn(fs.promises, "unlink")
+        .mockResolvedValue(undefined);
+      const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+      const evilUrl =
+        "http://api.example.com/uploads/packages/Demo%0AForged%0D%1Bpkg.zip";
+      const versionRepo = {
+        findOne: jest.fn().mockImplementation(() =>
+          Promise.resolve({
+            id: "v-existing",
+            snapshot: { packageUrl: evilUrl },
+          }),
+        ),
+        save: jest.fn(),
+        create: jest.fn(),
+        createQueryBuilder: jest.fn(() => ({
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          getCount: jest.fn().mockResolvedValue(0),
+        })),
+      };
+      const svc = await buildWithVersionRepo(versionRepo);
+
+      await svc.recordUploadVersion(app, { id: 7 });
+
+      const logs = logSpy.mock.calls.map((c) => String(c[0]));
+      const removed = logs.find((m) =>
+        m.includes("Removed superseded package file"),
+      );
+      expect(removed).toBeDefined();
+      expect(removed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(removed).toContain("Demo\\nForged\\r\\x1bpkg.zip");
+      expect(logs.some((m) => m.startsWith("Forged"))).toBe(false);
+
+      // 失败分支：错误 message 同样带控制字符，必须和 filePath 一起转义。
+      unlinkSpy.mockRejectedValue(
+        new Error("unlink failed\nFAKE-WARN\r\x1b[31m"),
+      );
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      await svc.recordUploadVersion(app, { id: 7 });
+
+      const warns = warnSpy.mock.calls.map((c) => String(c[0]));
+      const failed = warns.find((m) =>
+        m.includes("Failed to clean superseded package file"),
+      );
+      expect(failed).toBeDefined();
+      expect(failed).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(failed).toContain("Demo\\nForged\\r\\x1bpkg.zip");
+      expect(failed).toContain("unlink failed\\nFAKE-WARN\\r\\x1b[31m");
+      expect(warns.some((m) => m.startsWith("FAKE-WARN"))).toBe(false);
     });
 
     it("快照失败只 warn，不抛（best-effort：绝不阻断上传主链）", async () => {

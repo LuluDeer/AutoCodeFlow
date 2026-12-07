@@ -25,6 +25,13 @@ export type SopStatus = (typeof SOP_STATUSES)[number];
 
 @Entity("sops")
 @Index("idx_sops_status_updatedAt", ["status", "updatedAt"])
+// convert-to-sop 的来源唯一键：只约束 convert 写入的行（非 convert 草稿/正式 SOP
+// 的 convertKey 恒为 NULL，PG 唯一索引允许多行 NULL）。与迁移
+// 1790000000207-AddSopConvertDedupKey 的 uq_sops_convertKey 逐字对应。
+@Index("uq_sops_convertKey", ["convertKey"], {
+  unique: true,
+  where: '"convertKey" IS NOT NULL',
+})
 export class Sop {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -64,6 +71,17 @@ export class Sop {
   /** 创建者：`agent:<sessionId>` 或 `user:<id>`（审计与定责用）。 */
   @Column({ type: "varchar", length: 128 })
   createdBy: string;
+
+  /**
+   * convert-to-sop 幂等键，形如 `convert:<sessionId>`；**只有 convert 落库时写**。
+   *
+   * 与 slug 的区别：slug 冲突会自动分配 base-2/base-3，跨进程重启后同一会话
+   * 再次 convert 会绕过进程内缓存再建一份草稿；本列跨进程恒定，部分唯一索引
+   * 把「同一来源只能有一份草稿」变成 DB 级事实。人工 draft / 工具创建的行
+   * 保持 NULL，不受约束影响；普通编辑工作副本也不改写本列（归属键不可被覆写）。
+   */
+  @Column({ type: "varchar", length: 160, nullable: true })
+  convertKey: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

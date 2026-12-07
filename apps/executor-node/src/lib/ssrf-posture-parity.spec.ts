@@ -501,3 +501,56 @@ describe('R86: 语法闸与 DNS 闸认同一组 localhost 系名字（两层纵�
     ).not.toThrow();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 本轮（owner-ip-cat）：非标准 IPv4 写法（0x7f000001 / 2130706433 / 0177.0.0.1 /
+// 127.1）的**三端漂移反证**。python `network_policy.py::_is_nonstandard_ipv4` 对
+// 这些形态一律 fail-closed 归 `reserved`；node 此前 `classifyRestrictedIpv4` 按点
+// 分段（非 4 段即 `null` = 公网）⇒ scp-like / ssh git URL（**不走 WHATWG 归一**）
+// 把可连回环的地址放行（实测 `git@2130706433:repo.git` 同步/异步闸都 PASS，且本机
+// `dns.lookup('2130706433')` → 127.0.0.1）。admin 侧则由 DNS 复核兜住本机实测
+// 会解析到回环的形态。修复：address-category.ts 加同款非标准形态检测 → reserved，
+// 三端在**决策轴**上一致（全部恒拒）。
+// ---------------------------------------------------------------------------
+describe('非标准 IPv4 写法：fail-closed（对齐 python / admin，反证 gitRepo 闸不再 fail-open）', () => {
+  const forms = ['0x7f000001', '2130706433', '0177.0.0.1', '127.1'];
+
+  it.each(forms)('分类器把 %s 归 reserved（不是 public/null）', (host) => {
+    expect(isRestrictedAddressForPolicy(host)).toBe('reserved');
+  });
+
+  it.each(forms)('gitRepo scp-like / ssh 形态在开关两态都拒：%s', (host) => {
+    for (const allow of [false, true]) {
+      expect(() =>
+        assertGitRepoNetworkPolicy(`git@${host}:team/repo.git`, {
+          allowPrivateNetwork: allow,
+        }),
+      ).toThrow(/受限网络地址/);
+      expect(() =>
+        assertGitRepoNetworkPolicy(`ssh://git@${host}/repo.git`, {
+          allowPrivateNetwork: allow,
+        }),
+      ).toThrow(/受限网络地址/);
+    }
+  });
+
+  it('异步闸同样拒（不能因「全数字」被当成 IP 字面量而跳过 DNS 复核）', async () => {
+    for (const host of forms) {
+      await expect(
+        assertGitRepoNetworkPolicyResolved(
+          `git@${host}:team/repo.git`,
+          { allowPrivateNetwork: true },
+          async () => ['8.8.8.8'], // 即使解析器只返回公网也必须先被同步闸拒掉
+        ),
+      ).rejects.toThrow(/受限网络地址/);
+    }
+  });
+
+  it('反证：标准点分四段不受影响（正常公网 IP 仍放行）', () => {
+    expect(isRestrictedAddressForPolicy('127.0.0.1')).toBe('loopback');
+    expect(isRestrictedAddressForPolicy('8.8.8.8')).toBeNull();
+    expect(() =>
+      assertGitRepoNetworkPolicy('git@8.8.8.8:team/repo.git', { allowPrivateNetwork: true }),
+    ).not.toThrow();
+  });
+});

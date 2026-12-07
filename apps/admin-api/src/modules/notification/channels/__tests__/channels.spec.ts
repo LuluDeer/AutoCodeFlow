@@ -523,6 +523,33 @@ describe("EmailChannel", () => {
     );
   });
 
+  it("LOG-INJ 反证：邮件标题里的换行/ESC 不伪造日志行、不残留控制字符", async () => {
+    const logSpy = jest.spyOn(Logger.prototype, "log").mockImplementation();
+    try {
+      const channel = new EmailChannel(
+        makeConfig({
+          "notification.email.host": "smtp.example.com",
+          "notification.email.user": "user@example.com",
+          "notification.email.to": "dest@example.com",
+        }),
+        makeStore(),
+      );
+      const evilTitle = "Subject\nERROR: forged root login\x1b[2J\x00";
+      await expect(
+        channel.send({ title: evilTitle, content: "body" }),
+      ).resolves.toBe("sent");
+
+      const messages = logSpy.mock.calls.map((c) => String(c[0]));
+      const sent = messages.find((m) => m.startsWith("[Email] sent:"));
+      expect(sent).toBeDefined();
+      expect(sent).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(sent).toContain("Subject\\nERROR: forged root login\\x1b[2J\\x00");
+      expect(messages.some((m) => m.startsWith("ERROR: forged"))).toBe(false);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it("logs error and returns 'failed' when sendMail fails", async () => {
     sendMailMock.mockRejectedValue(new Error("SMTP error"));
     const channel = new EmailChannel(

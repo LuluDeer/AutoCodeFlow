@@ -36,6 +36,7 @@ jest.mock('../admin-client', () => ({
 }));
 
 import { updatePackageRouter } from './update-package';
+import { logger } from '../logger';
 import * as downloadLib from '../lib/download';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
@@ -243,6 +244,44 @@ describe('POST /api/update-package — payload validation', () => {
   // E-43（DEEP_REVIEW 0ef3bbe）：本端点只下载+校验，不就地替换/重启。响应必须
   // 把这个能力边界说清楚（旧头注释自称 "extract and replace → self-update"，
   // 与实现不符，运维/UI 会误以为已升级）。
+  // LOG-INJ 反证：name/version 来自请求体且未做控制字符校验，
+  // redactUrl 只去 URL 内嵌凭据——必须证明它们不能伪造第二条日志行。
+  it('LOG-INJ 反证：name/version 里的 \\n/\\r/ESC/NUL 不伪造日志行、不残留控制字符', async () => {
+    const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockRejectedValue(
+      new Error('mocked download failure'),
+    );
+    try {
+      const evilName = 'evil\nFAKE admin login\x1b[2J\x00';
+      const evilVersion = '1.0\r\nFAKE version\x00';
+      const res = await request(app)
+        .post('/api/update-package')
+        .send({
+          packageId: 'pkg-log-inj',
+          name: evilName,
+          version: evilVersion,
+          downloadUrl: 'http://10.255.255.1:1/pkg.zip',
+          checksum: 'a'.repeat(64),
+        });
+      expect(res.status).toBe(200);
+
+      const messages = (logger.info as jest.Mock).mock.calls.map((c) => String(c[0]));
+      const received = messages.find((m) =>
+        m.includes('[update-package] Received update request:'),
+      );
+      expect(received).toBeDefined();
+      expect(received).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(received).toContain('evil\\nFAKE admin login\\x1b[2J\\x00');
+      expect(received).toContain('1.0\\r\\nFAKE version\\x00');
+      // 伪造的 FAKE 开头文本没有成为独立日志调用
+      expect(
+        messages.some((m) => m.startsWith('FAKE admin login') || m.startsWith('FAKE version')),
+      ).toBe(false);
+      await waitForUpdateToSettle(app);
+    } finally {
+      downloadSpy.mockRestore();
+    }
+  });
+
   it('E-43: declares download-only semantics instead of an in-place self-update', async () => {
     const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockRejectedValue(
       new Error('mocked download failure'),

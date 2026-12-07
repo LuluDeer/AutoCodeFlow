@@ -21,6 +21,7 @@ import {
   RELEASE_SOPS_PORT,
   ReleaseApprovalService,
   type ReleaseApprovalsPort,
+  type ReleaseSessionsPort,
 } from "./release-approval.service";
 import { releasePolicyAdapter } from "./release-policy.adapter";
 import { ReleaseRetryController } from "./release-retry.controller";
@@ -295,6 +296,18 @@ function artifactDownloadUrl(
       useFactory: (moduleRef: ModuleRef) => ({
         create: (input: never) =>
           moduleRef.get(AgentSessionService, { strict: false }).create(input),
+        // 多 pod 去重（ADR-045）：工厂期零次 get，调用时才惰性解析真服务。
+        // 匹配逻辑收在 AgentSessionService.findReviewSessionByKey
+        // （list({kind:'sop_review'}) + 内存按 createdBy/contextJson 精确匹配），
+        // 与 convert-to-sop.service.ts 的 SOP 兜底同口径。
+        findReviewSession: (
+          key: Parameters<
+            NonNullable<ReleaseSessionsPort["findReviewSession"]>
+          >[0],
+        ) =>
+          moduleRef
+            .get(AgentSessionService, { strict: false })
+            .findReviewSessionByKey(key),
         // 惰性取真服务：恢复路径只在内存 args 未命中时读 session.contextJson。
         findById: async (id: string) => {
           const row = await moduleRef

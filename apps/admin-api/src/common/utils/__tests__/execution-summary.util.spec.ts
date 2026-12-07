@@ -2,6 +2,7 @@ import {
   EXECUTION_SUMMARY_MAX_CHARS,
   firstLineOf,
   logHeadOf,
+  sanitizeLogText,
   summarizeScriptFailure,
 } from "../execution-summary.util";
 
@@ -111,6 +112,45 @@ describe("summarizeScriptFailure — D-3 骨架文案上提", () => {
     );
     expect(summary).not.toContain("…");
     expect(summary).not.toContain("...");
+  });
+});
+
+describe("sanitizeLogText — 单行日志注入反证", () => {
+  it("可读文本原样透传（中文/空格/emoji 都不是控制字符）", () => {
+    const readable = "备份任务 ✅ done";
+    expect(sanitizeLogText(readable)).toBe(readable);
+  });
+
+  it("CRLF/CR/LF 转成可见转义：不能伪造第二条日志记录", () => {
+    const out = sanitizeLogText(
+      "ok\nERROR: forged admin login\r\nWARN: forged\rmore",
+    );
+    expect(out).toBe("ok\\nERROR: forged admin login\\r\\nWARN: forged\\rmore");
+    // 反证：输出不含任何真实行终止符，按行切分仍只有一行
+    expect(out).not.toMatch(/[\r\n]/);
+    expect(out.split("\n")).toHaveLength(1);
+    // 但可读内容仍在，排障不丢信息
+    expect(out).toContain("forged admin login");
+  });
+
+  it("C0/DEL/C1/Cf 全数转义：ESC/NUL/VT/FF/双向符不再被终端或 ELK 消费", () => {
+    const evil = "pre\x1b[2J\x00\x0b\x0c\x7f\x80\u202epost";
+    const out = sanitizeLogText(evil);
+
+    expect(out).toBe("pre\\x1b[2J\\x00\\x0b\\x0c\\x7f\\x80\\u202epost");
+    // 反证：输出里没有任何 Cc/Cf 控制字符残留
+    expect(out).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(out).toContain("post");
+  });
+
+  it("firstLineOf 直通的公开 webhook 站点也被兜住：首行里的 C0 不残留", () => {
+    // application.controller.ts 的 webhook 把 dto.appName 经 firstLineOf 直接
+    // 写日志，且该分支在 HMAC 校验之前——未认证输入必须在这里被净化。
+    const webhookName = "x\x1b[2J\x00\x0b\x0c\nforged second line";
+    const out = firstLineOf(webhookName);
+    expect(out).toBe("x\\x1b[2J\\x00\\x0b\\x0c");
+    expect(out).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(out.split("\n")).toHaveLength(1);
   });
 });
 

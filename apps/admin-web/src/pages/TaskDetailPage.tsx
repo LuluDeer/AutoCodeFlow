@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, type ReactNode } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense, type ReactNode } from 'react';
 import { Card,
   Descriptions,
   Tag,
@@ -106,6 +106,10 @@ import '../styles/detail-pages-v5.css';
 // 纯声明 + 依赖全显式参数，照 `pages/task-list-columns.tsx` 的先例；**不进任何 hook**
 // （hook 只管数据与请求）——判断见新文件头注与 `useTaskVersionRollback` 的「刻意未搬」。
 import { buildVersionColumns, buildDiffRows } from './task-detail/version-view-models';
+// ≤768px：diff 卡片 Table → 卡片列表；桌面 Table 共用 buildDiffColumns，逐字不变。
+import VersionDiffMobile, { buildDiffColumns } from './task-detail/VersionDiffMobile';
+// ≤768px：版本列表 Table → 卡片列表；桌面 Table 与卡片共用 buildVersionColumns。
+import VersionListMobile from './task-detail/VersionListMobile';
 // R151（F3）：「执行记录」Tab 的整块 UI + 列定义外提到本文件（页面在体量棘轮顶格，
 // 只剩 2 行余量 ⇒ 错误分支无处可放）。整块逐字搬移 + **新增错误态**（读取失败 ⇒
 // 错误块 + 重试，绝不说「暂无执行记录」）；props 全显式，本模块不持有 state、不发请求。
@@ -154,17 +158,6 @@ const CODE_SOURCE_T_KEY: Record<string, string> = {
   git: 'taskForm.field.codeSource.git',
   glue: 'taskForm.field.codeSource.glue',
   application_zip: 'taskForm.field.codeSource.applicationZip',
-};
-
-/**
- * A5（第二轮审计）：版本 diff 单元格值渲染。快照值既有标量也有 jsonb 结构
- * （dependencies / retryableErrors / alarmChannels…），标量原样、结构 JSON
- * 序列化；undefined（旧快照缺键）显示 "-"。
- */
-const formatDiffValue = (v: unknown): string => {
-  if (v === undefined) return '—';
-  if (typeof v === 'string') return v;
-  return JSON.stringify(v) ?? '—';
 };
 
 // D-P2-02a（设计审计）：任务级状态（active/paused/inactive/failed）复用 taskList.status.*
@@ -317,8 +310,12 @@ export default function TaskDetailPage() {
 
   const taskStatusLabels = TASK_STATUS_LABEL(t);
 
+  // FORM-IDEM：tplSaving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个
+  // 模板（重复配置）。同步 ref 入口判定 + finally 释放，覆盖 errorFields 提前 return。
+  const tplSubmitLockRef = useRef(false);
   const handleSaveAsTemplate = async () => {
-    if (!task) return;
+    if (!task || tplSubmitLockRef.current) return;
+    tplSubmitLockRef.current = true;
     try {
       const values = await tplForm.validateFields();
       setTplSaving(true);
@@ -336,9 +333,8 @@ export default function TaskDetailPage() {
         queryKey: queryKeys.taskTemplates.list,
       });
     } catch (err: unknown) {
-      // validateFields 的 reject 是带 errorFields 的校验对象，不是请求错误——
-      // 仅对真正的请求失败弹 toast，表单校验错误由 Form 自带红字呈现。
-      // P2-F7：此前校验失败直接 return，键盘/读屏用户得不到任何反馈；补一条浮层。
+      // validateFields reject 是校验对象而非请求错误：表单红字呈现，仅真请求失败弹
+      // toast；P2-F7 补浮层供键盘/读屏用户反馈（此前校验失败静默 return）。
       if (err && typeof err === 'object' && 'errorFields' in err) {
         const fields = (err as { errorFields?: { errors?: string[] }[] }).errorFields ?? [];
         const first = fields[0]?.errors?.[0];
@@ -348,6 +344,7 @@ export default function TaskDetailPage() {
       showApiError(err, t('taskDetail.saveAsTemplateFail'));
     } finally {
       setTplSaving(false);
+      tplSubmitLockRef.current = false;
     }
   };
 
@@ -461,7 +458,9 @@ export default function TaskDetailPage() {
   };
 
   const handleDelete = async () => {
-    try { await tasksApi.delete(id!); message.success(t('taskDetail.deleted')); nav('/tasks'); }
+    // 缓存一致性：删除是任务面写操作，与 TaskListPage 行内删除同口径——跳转前
+    // 必须失效任务/执行/统计三面，否则列表缓存 30s staleTime 内仍展示已删任务。
+    try { await tasksApi.delete(id!); message.success(t('taskDetail.deleted')); refreshTask(); nav('/tasks'); }
     catch (err: unknown) { showApiError(err, t('taskDetail.deleteFail')); }
   };
 
@@ -536,6 +535,9 @@ export default function TaskDetailPage() {
   // 与 `pages/task-list-columns.tsx` 同形态）——列/行的每一行逐字未改。
   const versionColumns = buildVersionColumns({ t, isAdmin, setRollbackTarget });
   const diffRows = buildDiffRows(versionDiff);
+  // diff 三列已外提到 VersionDiffMobile.tsx（页面原内联数组逐字搬移）：桌面 Table
+  // 与移动卡片列表共用同一份列定义/render，避免两处真相。
+  const diffColumns = buildDiffColumns(t, token.colorSuccess);
 
   // P1-7：页头动作分级——唯一主按钮=立即触发；低频/写面次级动作收进「更多」下拉；
   // 删除（不可逆）独立成危险分组，与主/次级动作以竖分隔线隔开，二次确认写清影响范围。
@@ -629,11 +631,15 @@ export default function TaskDetailPage() {
       />
 
       {/* 页头状态行：独立一行（不再塞进 description）。放行 flex-wrap，375px 下
-          自身换行即可，不会推动上面的操作区。 */}
+          自身换行即可，不会推动上面的操作区。
+          2026-12-04 真栈审查：这里原先把 active 渲染成「运行中」(taskDetail.state.running)，
+          与列表页/依赖图节点的「已启用」不一致，且「运行中」会被读成"有执行在跑"
+          （manual 任务停在「运行中 · 未在调度」）。SEMANTIC-01 的口径是 active =
+          调度启用态 ⇒ 统一走 taskList.status.* 同一词表（DAG 节点/列表早已如此）。 */}
       <div className="cdp-head-meta">
         <Badge
           status={isActive ? 'success' : isPaused ? 'warning' : 'default'}
-          text={isActive ? t('taskDetail.state.running') : isPaused ? t('taskDetail.state.paused') : (taskStatusLabels[task.status] ?? task.status)}
+          text={taskStatusLabels[task.status] ?? task.status}
         />
         <TaskScheduleTags task={task} isActive={isActive} />
         {task.description && <span className="cdp-head-meta-text">{task.description}</span>}
@@ -1020,7 +1026,9 @@ export default function TaskDetailPage() {
         onCancel={() => setTriggerModalOpen(false)}
         onOk={handleTriggerConfirm}
         okText={t('taskDetail.trigger')}
-        okButtonProps={{ loading: triggering, icon: <ThunderboltOutlined /> }}
+        // A11Y: antd v6 okButton loading 只转圈+吞点击，不下发 aria-busy；
+        // 触发执行在途期间读屏无「忙」提示，显式暴露（语义随 triggering）。
+        okButtonProps={{ loading: triggering, icon: <ThunderboltOutlined />, 'aria-busy': triggering }}
         cancelText={t('taskDetail.cancel')}
         width={520}
         destroyOnHidden
@@ -1168,7 +1176,13 @@ export default function TaskDetailPage() {
               />
             }
           >
-            {diffRows.length === 0 ? (
+            {isMobile ? (
+              <VersionDiffMobile
+                rows={diffRows}
+                columns={diffColumns}
+                emptyText={t('taskDetail.version.diff.empty')}
+              />
+            ) : diffRows.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('taskDetail.version.diff.empty')} />
             ) : (
               <Table
@@ -1177,32 +1191,7 @@ export default function TaskDetailPage() {
                 pagination={false}
                 dataSource={diffRows}
                 scroll={{ x: 560 }}
-                columns={[
-                  {
-                    title: t('taskDetail.version.diff.key'),
-                    dataIndex: 'key',
-                    width: 170,
-                    render: (k: string) => <Text code style={{ fontSize: 13 }}>{k}</Text>,
-                  },
-                  {
-                    title: t('taskDetail.version.diff.old'),
-                    dataIndex: 'old',
-                    render: (v: unknown) => (
-                      <Text type="danger" style={{ fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                        {formatDiffValue(v)}
-                      </Text>
-                    ),
-                  },
-                  {
-                    title: t('taskDetail.version.diff.new'),
-                    dataIndex: 'new',
-                    render: (v: unknown) => (
-                      <Text style={{ fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all', color: token.colorSuccess }}>
-                        {formatDiffValue(v)}
-                      </Text>
-                    ),
-                  },
-                ]}
+                columns={diffColumns}
               />
             )}
           </Card>
@@ -1211,12 +1200,19 @@ export default function TaskDetailPage() {
             setVersions([]) + toast ⇒ 抽屉立刻显示下面的空态「暂无版本记录」，与
             「这个任务真的没有版本」同形；用户在最需要回滚的那一刻会据此放弃，
             而事实是「没读到」。失败态给 StateError + 重试（loadVersions），
-            只有**真空数组**才落到空态。 */}
+            只有**真空数组**才落到空态。≤768px 时列表走 VersionListMobile 卡片，勾选仍走同一份 pickedVersionIds（顺序即 compare 的 from/to）。 */}
         {versionsError !== null ? (
           <StateError
             error={versionsError}
             onRetry={loadVersions}
             title={t('taskDetail.version.loadFail')}
+          />
+        ) : isMobile ? (
+          <VersionListMobile
+            versions={versions} columns={versionColumns}
+            selectedRowKeys={pickedVersionIds} selectDisabled={diffLoading}
+            onSelectChange={setPickedVersionIds}
+            emptyText={t('taskDetail.version.empty')} compareHint={t('taskDetail.version.compareHint')}
           />
         ) : (
         <Table<TaskVersion>

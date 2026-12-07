@@ -51,6 +51,26 @@ describe("ListDeadLettersQueryDto（B-8 分页 NaN 直通回归）", () => {
     await expect(validate({ page: "-2" })).rejects.toThrow(BadRequestException);
   });
 
+  it("page=10000 边界内通过（对齐 PageQueryDto 的 @Max(10000) 口径）", async () => {
+    await expect(validate({ page: "10000" })).resolves.toMatchObject({
+      page: 10000,
+    });
+  });
+
+  it.each(["10001", "99999999"])(
+    "page=%s → 400（@Max(10000)，反证深 OFFSET 不再穿到 service）",
+    async (p) => {
+      await expect(validate({ page: p })).rejects.toMatchObject({
+        constructor: BadRequestException,
+        response: expect.objectContaining({
+          message: expect.arrayContaining([
+            expect.stringContaining("page must not be greater than 10000"),
+          ]),
+        }),
+      });
+    },
+  );
+
   it("limit=0 / limit=101 → 400（@Min(1)/@Max(100)，上限对齐 service clamp）", async () => {
     await expect(validate({ limit: "0" })).rejects.toThrow(BadRequestException);
     await expect(validate({ limit: "101" })).rejects.toThrow(

@@ -1103,14 +1103,14 @@
       "id": "STC-064",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/application/__tests__/application.service.spec.ts",
-      "specLine": 473,
+      "specLine": 652,
       "needle": "const SERVICE_SRC = fs.readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/application/application.service.ts"
       ],
       "asserts": "逐字代码形状 toMatch（如 /const CAP = 10 \\* 1024 \\* 1024;/ 与两处 stdout 截断语句），验证 QA8 输出上限",
       "disposition": "keep-and-accept",
-      "dispositionNote": "**fix-before-B5 前提已失效（2026-11-04 实测更正）**：B5a（e3df0b4c）只搬了 release-view，`spawnAsync` 的 `const CAP = 10 * 1024 * 1024`（application.service.ts:97）**仍在原位** ⇒ 本 spec 未撞。⚠️ 含 2 处负向断言 + 多处**逐字代码形状** toMatch（`if (stdout.length < CAP) ...`）：搬 `spawnAsync` 或仅改这几行的写法（哪怕语义等价）都会让逐字形状断言红/或负向断言恒真。⇒ 搬迁前必须先把断言改成「断运行时行为（喂超量输出看是否截断）」而不是断文本。 【R74 更新：spec 因 W3 的 application 模块改动下移（419→473），已同步 specLine；needle 未变。】",
+      "dispositionNote": "**fix-before-B5 前提已失效（2026-11-04 实测更正）**：B5a（e3df0b4c）只搬了 release-view，`spawnAsync` 的 `const CAP = 10 * 1024 * 1024`（application.service.ts:97）**仍在原位** ⇒ 本 spec 未撞。⚠️ 含 2 处负向断言 + 多处**逐字代码形状** toMatch（`if (stdout.length < CAP) ...`）：搬 `spawnAsync` 或仅改这几行的写法（哪怕语义等价）都会让逐字形状断言红/或负向断言恒真。⇒ 搬迁前必须先把断言改成「断运行时行为（喂超量输出看是否截断）」而不是断文本。 【R74 更新：spec 因 W3 的 application 模块改动下移（419→473），已同步 specLine；needle 未变。】 【2026-12-05 R77 日志注入反证测试插入 3 用例（419/473→507），specLine 同步 473→507；needle 未变。】 【2026-12-05 R78 安全反证测试插入后 507→553，同步 specLine；needle 未变。】 【2026-12-06 R106 敏感泄露反证插行 553→592，同步 specLine；needle 未变。】 【2026-12-06 R116 409 反证插行 592→652，同步 specLine；needle 未变。】",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "scannerDiscovered": false
@@ -1361,7 +1361,7 @@
       "id": "STC-079",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/design-audit-shard-b.ux.test.ts",
-      "specLine": 25,
+      "specLine": 27,
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
         "apps/admin-web/src/pages/AppDeploymentPage.tsx",
@@ -1376,7 +1376,8 @@
         "apps/admin-web/src/pages/settings/index.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
-        "apps/admin-web/src/index.css"
+        "apps/admin-web/src/index.css",
+        "apps/admin-web/src/pages/application-detail/TasksTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1392,7 +1393,8 @@
       "specLine": 29,
       "needle": "const APP = stripComments(readFileSync(join(SRC, 'pages/ApplicationDetailPage.tsx'), 'utf-8'));",
       "reads": [
-        "pages/ApplicationDetailPage.tsx"
+        "pages/ApplicationDetailPage.tsx",
+        "pages/application-detail/TasksTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -1405,7 +1407,7 @@
       "id": "STC-081",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/first-paint-no-unused-vendor.test.ts",
-      "specLine": 272,
+      "specLine": 293,
       "needle": "const cfg = readFileSync(join(__dirname, '..', '..', 'vite.config.ts'), 'utf-8');",
       "reads": [
         "apps/admin-web/vite.config.ts",
@@ -1442,20 +1444,21 @@
       "specLine": 110,
       "needle": "const mainSrc = readFileSync(join(__dirname, '..', 'main.tsx'), 'utf8');",
       "reads": [
-        "apps/admin-web/src/main.tsx"
+        "apps/admin-web/src/main.tsx",
+        "apps/admin-web/src/bootstrap-errors.ts"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
+      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 【2026-12-06 R129 bootstrap 提前，spec 新增读取 apps/admin-web/src/bootstrap-errors.ts；补 reads。】"
     },
     {
       "id": "STC-084",
       "tier": "P1",
       "spec": "apps/admin-web/src/__tests__/i18n-key-parity.test.ts",
-      "specLine": 215,
+      "specLine": 257,
       "needle": "const src = readFileSync(resolve(localesDir, file), 'utf-8');",
       "reads": [
         "locales/zh.ts",
@@ -1467,7 +1470,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
+      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 【2026-12-06 R105 占位符判据⑤新增 +77 行致 needle 215→257，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-085",
@@ -1748,7 +1751,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2429,
+      "specLine": 2456,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -1758,7 +1761,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。"
+      "dispositionNote": "读 packages/mcp-server/src/index.ts 源码断工具清单；packages/ 本轮不拆。 【2026-12-06 R109 MCP 错误文案反证插行 2429→2456，同步 specLine；needle 未变。】"
     },
     {
       "id": "STC-102",
@@ -2072,7 +2075,7 @@
       "id": "STC-120",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/task/__tests__/task.service.spec.ts",
-      "specLine": 2466,
+      "specLine": 2672,
       "needle": "const src = [\"task.service.ts\", \"execution-read.collaborator.ts\"]",
       "reads": [
         "apps/admin-api/src/modules/task/task.service.ts",
@@ -2080,7 +2083,7 @@
       ],
       "asserts": "【双向】source guard — ① 负向：四字段（taskName|executorAddress|name|q）不得出现裸 `%${p.<field>}%` 插值（NETOPT-3⑤ ILIKE 元字符当通配符）；② 正向：四字段都必须以 `escapeLikePattern(p.<field>)` 形态存在。读 task.service.ts + execution-read.collaborator.ts **两文件拼接**。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "**2026-11-04 已修（本条债销账）**：原「半恒真」缺陷（B4 第一刀把 taskName/executorAddress 搬进 execution-read.collaborator.ts，而本 guard 只读 task.service.ts ⇒ 四字段只剩 name/q 有牙）已由 `2b6b87cb`+`a05d25e7` 修复：改**两文件拼接** + **补正向断言**（少一个字段立刻红 / 把 escapeLikePattern 误删回去也红）。**并且发现更深的缺陷**：原负向断言在本仓**一直是恒真的**（它搜未修复的裸形态，而代码早已改成 escapeLikePattern ⇒ 恒无命中 ⇒ 判据空转），已由正向断言补上。变异验过：把协作者的 escapeLikePattern 改回裸插值 ⇒ 行为用例 + 本源守卫同时红。⚠️ 删掉任一文件读取 ⇒ 该文件字段立刻查不到 ⇒ 正向断言红，不要因为'另一个文件看起来无关'就简化。",
+      "dispositionNote": "**2026-11-04 已修（本条债销账）**：原「半恒真」缺陷（B4 第一刀把 taskName/executorAddress 搬进 execution-read.collaborator.ts，而本 guard 只读 task.service.ts ⇒ 四字段只剩 name/q 有牙）已由 `2b6b87cb`+`a05d25e7` 修复：改**两文件拼接** + **补正向断言**（少一个字段立刻红 / 把 escapeLikePattern 误删回去也红）。**并且发现更深的缺陷**：原负向断言在本仓**一直是恒真的**（它搜未修复的裸形态，而代码早已改成 escapeLikePattern ⇒ 恒无命中 ⇒ 判据空转），已由正向断言补上。变异验过：把协作者的 escapeLikePattern 改回裸插值 ⇒ 行为用例 + 本源守卫同时红。⚠️ 删掉任一文件读取 ⇒ 该文件字段立刻查不到 ⇒ 正向断言红，不要因为'另一个文件看起来无关'就简化。 【2026-12-05 R82 软删反证插行 2466→2543，同步 specLine；needle 未变。】 【2026-12-05 R83 软删事务反证插行 2543→2618，同步 specLine；needle 未变。】 【2026-12-06 R92 sortBy 反证插行 2618→2672，同步 specLine；needle 未变。】",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
@@ -2338,14 +2341,14 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 345,
+      "specLine": 417,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"
       ],
       "asserts": "读 artifacts.ts 源码文本，断言「机器面地址头只从 executorAddressHeaderFor() 取值，不得另写 executorAddressPublic / EXECUTOR_ADDRESS 分支」——这是防第三份构造点的静态不变量，属代码形态断言，运行时无法替代。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。",
+      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。 【2026-12-05 R78 安全反证测试插入后 345→392，同步 specLine；needle 未变。】 【2026-12-05 R79 artifacts.spec.ts 注入反证插行 392→417，同步 specLine；needle 未变。】",
       "owner": "lead",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged"
@@ -2455,6 +2458,60 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R14 起逐步建立、R16/R18 扩到多组三方契约。为什么必须读源码文本而不是 import：执行器与 admin-api 是**两个独立的 npm 项目 / 两个进程**，执行器侧无法 import admin 的 TS 常量（会拖入 Nest/TypeORM 整条依赖链）；而这类数值契约的失效形态是**静默的**——R14 实测 python 上传超时 30s 恰好等于 admin 的 REQUEST_TIMEOUT_MS，服务端正要回 201 时客户端先 abort。文本解析是这里唯一零依赖、可跨项目的方式。脆弱度已实测：文件改名或常量改计算式时断言会以「找不到 / 不可解析」红（有意为之，需同步维护）；`readPythonConstant` 只做正则 + 纯乘法求值、不 eval。"
+    },
+    {
+      "id": "STC-143",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/mobile-controls-css.test.ts",
+      "specLine": 40,
+      "needle": "const root = parse(readFileSync(CSS_PATH, 'utf8'));",
+      "reads": [
+        "apps/admin-web/src/styles/acf-responsive.css",
+        "apps/admin-web/src/styles/system-pages-v5.css"
+      ],
+      "asserts": "用 postcss 扫 acf-responsive.css 的 @media (max-width:768px)：antd Switch 显式 min-height ≤24px（small ≤18px）、KPI sparkline 容器 <100px、主图 .recharts-responsive-container 仍保留 200px 下界；再扫 system-pages-v5.css 的 @media (max-width:819px)：settings/notifications 折行 Tabs 的 ink-bar display:none + active tab box-shadow 2px 下划线；结构红：文件缺失 / @media 内解析出 0 条声明",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "2026-12-04 真栈 390 审查新增：通用 button 触控最小高度误伤 antd Switch（28×16 变 28×44），通用图表 min-height:200px 误伤 34px KPI sparkline（跨卡重叠 166px）。为什么必须读 CSS 源码文本：jsdom 不跑媒体查询与布局，运行时单测看不见；而这两条是静态样式契约，只改计算样式无法证明「新增一条通用规则又误伤组件」。用 postcss 真解析而非正则，豁免仅限上述三个显式例外；像素级 390×844 复验由真栈 Playwright 承担。"
+    },
+    {
+      "id": "STC-144",
+      "tier": "P2",
+      "spec": "packages/mcp-server/src/__tests__/uuid-shape-contract.test.ts",
+      "specLine": 25,
+      "needle": "const source = readFileSync(BACKEND_DECORATOR, \"utf8\");",
+      "reads": [
+        "apps/admin-api/src/common/decorators/is-uuid-shape.decorator.ts"
+      ],
+      "asserts": "读后端 is-uuid-shape.decorator.ts 的 UUID_SHAPE 正则字面量，逐字比较 MCP UUID_SHAPE；对默认项目/nil/v4/v7/variant 非 8-9ab 与 ../、urn、花括号、空串探针断言两处行为一致",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R14/R15 后续：默认项目 version=0 曾被 MCP z.string().uuid() 拒绝；两包的正则无法互相 import，源码文本契约是唯一零依赖的跨包同口径手段。脆弱度已实测：正则字面量格式改动会按 needle/解析失败红，需与后端同步维护。"
+    },
+    {
+      "id": "STC-145",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/execution-status-enum-contract.test.ts",
+      "specLine": 25,
+      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "reads": [
+        "apps/admin-api/src/modules/task/entities/task-execution.entity.ts",
+        "apps/admin-web/src/pages/ExecutorDetailPage.tsx",
+        "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx",
+        "apps/admin-web/src/pages/ExecutionsPage.tsx",
+        "apps/admin-web/src/pages/ExecutionDetailPage.tsx",
+        "apps/admin-web/src/components/ExecutionCompare.tsx"
+      ],
+      "asserts": "从后端 task-execution.entity.ts 的 ExecutionStatus 枚举源码读值集合，断言后端值 ⊆ 6 份前端手写状态映射（status-color 两表 + ExecutorDetailPage + ExecutionsTab + ExecutionsPage + ExecutionDetailPage）；含后端新增值⇒红反证与 i18n 键存在性",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "前端手写 enum→文案/色映射无其它机器守卫（check:enum-drift 只管 admin-api enum⊆PG enum）；ExecutionStatus.WAITING 曾在 4 处前端映射缺失而全守卫绿，故用源码文本契约从后端 entity 事实源反查前端覆盖，正则格式漂移会按 needle/解析失败红。"
     }
   ],
   "discipline": [

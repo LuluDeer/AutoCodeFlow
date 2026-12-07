@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import {
+  ArrayMaxSize,
   IsArray,
   IsNumber,
   IsObject,
@@ -72,6 +73,16 @@ export class AlertmanagerAlertDto {
   @IsString()
   fingerprint?: string;
 }
+
+/**
+ * ARRAY-LIMIT 审计：alerts[] 的写面硬上限。此前只有 `@ValidateNested({each:true})`
+ * 而无元素数上限——1 MiB 请求体可塞进数万个极小告警对象（如 `{"status":"firing"}`），
+ * 每个都跑一遍嵌套 DTO 校验，随后 `mapAlertmanagerPayload` 又把全部 section
+ * 拼成一条无上界 content，构成 CPU/内存放大面。上限取 1000：远高于真实
+ * Alertmanager group（group_by=alertname，实测个位到两位数），不与
+ * `max_alerts: 0`（上游不截断）的既有语义冲突，只拦异常/恶意放大。
+ */
+export const ALERT_WEBHOOK_MAX_ALERTS = 1000;
 
 /**
  * PK-19（DEEP_REVIEW 0ef3bbe）: POST /alerts/webhook 的 Alertmanager v2 请求体
@@ -151,11 +162,15 @@ export class AlertmanagerWebhookDto {
 
   @ApiPropertyOptional({
     type: [AlertmanagerAlertDto],
+    // 显式 @ApiProperty 不会被 swagger 插件从 @ArrayMaxSize 推导 maxItems
+    // （先例：batch-task.dto.ts），文档与运行时校验必须同口径。
+    maxItems: ALERT_WEBHOOK_MAX_ALERTS,
     description:
-      "告警列表（空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝）",
+      "告警列表（1..1000 条；空数组/缺失由控制器映射层以 400 NOTIFICATION_ALERT_PAYLOAD_EMPTY 拒绝，超限为 400 VALIDATION_FAILED）",
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(ALERT_WEBHOOK_MAX_ALERTS)
   @ValidateNested({ each: true })
   @Type(() => AlertmanagerAlertDto)
   alerts?: AlertmanagerAlertDto[];

@@ -166,7 +166,7 @@ describe('acf task executions — 默认路径（零额外请求、表格逐字�
 
     // ① 请求数：列表 1 次，没有任何详情请求（默认零成本是本次选型的核心理由）。
     expect(mockedGet).toHaveBeenCalledTimes(1);
-    expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', { pageSize: '10', page: 1 });
+    expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', { pageSize: 10, page: 1 });
 
     // ② 列集合与宽度：与引入本功能前逐字相同（6 列）。
     const table = lastTable();
@@ -191,6 +191,20 @@ describe('acf task executions — 默认路径（零额外请求、表格逐字�
       restore();
     }
     expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+});
+
+// R-AUDIT-CLI：--limit 此前是裸字符串（`abc`/`1.5` 会一路发到服务端才 400），
+// 与同文件 task logs 的 intOption 纪律不一致。修复后解析层即报用法错误 2。
+describe('acf task executions --limit 边界（R-AUDIT-CLI）', () => {
+  it.each(['0', 'abc', '1.5'])('--limit %s → 用法错误码 2，请求不发出', async (bad) => {
+    const { program, parseErrorExitCode } = await import('../index.js');
+    const err = await program
+      .parseAsync(['node', 'acf', 'task', 'executions', 't1', '--limit', bad], { from: 'node' })
+      .then(() => null)
+      .catch((e: unknown) => e);
+    expect(parseErrorExitCode(err)).toBe(2);
+    expect(mockedGet).not.toHaveBeenCalled();
   });
 });
 
@@ -220,7 +234,7 @@ describe('acf task executions --show-broadcast（按广播行数补详情）', (
 
     // ① 1 次列表 + 2 次详情（4 行里只有 2 行是广播）——N+1 收窄的证据。
     expect(mockedGet).toHaveBeenCalledTimes(3);
-    expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', { pageSize: '10', page: 1 });
+    expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions', { pageSize: 10, page: 1 });
     expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions/e-bc-1');
     expect(mockedGet).toHaveBeenCalledWith('/tasks/t1/executions/e-bc-2');
     // 非广播行 / 存量 NULL 行既不发详情，也不出现在详情调用里。

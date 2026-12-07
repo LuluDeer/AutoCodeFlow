@@ -150,6 +150,32 @@ describe('LoginPage 登录成功按角色跳转', () => {
     expect(mockNav).not.toHaveBeenCalledWith('/workbench', { replace: true });
   });
 
+  // 反证：?redirect= 的外部形态必须全部落回角色首页，绝不交给 nav() 导航。
+  // 含 /\evil.com —— WHATWG URL 把反斜杠归一化为斜杠，等价于协议相对 URL，
+  // 旧的 `startsWith('/') && !startsWith('//')` 判断会放行它。
+  it.each([
+    'https://evil.example/phish',
+    '//evil.example/phish',
+    '/\\evil.example/phish',
+    '///evil.example/phish',
+    'javascript:alert(1)',
+  ])('拒绝外部 ?redirect=%s（开放重定向反证）', async (external) => {
+    window.history.replaceState({}, '', `/login?redirect=${encodeURIComponent(external)}`);
+    vi.mocked(authApi.login).mockResolvedValue({
+      accessToken: 'user-at',
+      refreshToken: 'user-rt',
+      user: { id: 2, username: 'alice', role: 'user' },
+    } as never);
+
+    renderLogin();
+    submitLogin('alice', 'pw123456');
+
+    await waitFor(() =>
+      expect(mockNav).toHaveBeenCalledWith('/workbench', { replace: true }),
+    );
+    expect(mockNav).not.toHaveBeenCalledWith(external, { replace: true });
+  });
+
   it('ADMIN 响应缺 role：token 存在即落 /workbench，不等 profile（无双跳）', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       accessToken: 'admin-at',

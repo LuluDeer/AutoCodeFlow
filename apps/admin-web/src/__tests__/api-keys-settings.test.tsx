@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import ApiKeysSettings, { apiKeyStatus } from '../pages/settings/ApiKeysSettings';
@@ -66,6 +66,14 @@ function renderPage() {
   );
 }
 
+const originalMatchMedia = window.matchMedia;
+function setViewportMobile(matches: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: matches && q.includes('max-width: 768px'), media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.list.mockResolvedValue([
@@ -73,6 +81,7 @@ beforeEach(() => {
     keyRow({ id: 2, name: 'old-key', scope: 'readonly', revokedAt: '2026-09-01T00:00:00Z' }),
   ]);
 });
+afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 describe('AUTH-03 ApiKeysSettings', () => {
   it('渲染列表：名称/前缀/scope/状态（有效 vs 已吊销）', async () => {
@@ -138,5 +147,14 @@ describe('AUTH-03 ApiKeysSettings', () => {
     mocked.list.mockResolvedValue([keyRow({ lastUsedAt: '2026-09-08T08:00:00Z' })]);
     renderPage();
     await waitFor(() => expect(screen.getByText('永不过期')).toBeTruthy());
+  });
+
+  it('移动端渲染 API Key 卡片列表而非桌面表格', async () => {
+    setViewportMobile(true);
+    renderPage();
+    const list = await screen.findByTestId('apikey-mobile-list');
+    expect(await within(list).findByText('ci-deploy')).toBeTruthy();
+    expect(within(list).getByText('有效')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 });

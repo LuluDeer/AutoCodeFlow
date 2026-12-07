@@ -16,6 +16,7 @@ test_retry_after_header_influences_wait 钉死，不破坏）。
 """
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -82,3 +83,45 @@ class TestRetryAfterHasABound:
         assert resp.status_code == 200
         assert route.call_count == 2
         assert elapsed >= 0.15
+
+
+class TestInvalidRetryAfterValues:
+    """轴 1（续）：RFC 9110 delta-seconds 必须是非负有限值。
+
+    ``float("inf")`` / ``float("1e999")`` 会让 _WaitWithRetryAfter 返回无穷大，
+    tenacity 的 ``asyncio.sleep(inf)`` 永不返回——恶意/错配网关一个
+    ``Retry-After: inf`` 就能把任务进程挂死。非有限值和负值必须按「无法解析」
+    处理，回退到普通指数退避。
+    """
+
+    @pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "1e999", "-5"])
+    def test_non_finite_or_negative_is_ignored(self, raw):
+        from autocodeflow_http.client import _WaitWithRetryAfter
+
+        assert _WaitWithRetryAfter._parse_retry_after(raw) is None
+
+    @pytest.mark.asyncio
+    async def test_infinite_retry_after_does_not_hang(self, respx_mock):
+        route = respx_mock.get(BASE + "/data").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "inf"}),
+                httpx.Response(200, json={"ok": True}),
+            ]
+        )
+        client = AutoFlowHttpClient(
+            base_url=BASE,
+            retry_config=RetryConfig(
+                max_retries=1, min_wait_sec=0.001, max_wait_sec=0.002
+            ),
+        )
+        try:
+            start = time.monotonic()
+            # wait_for keeps the counter-test itself from hanging if the bug
+            # regresses: it fails with TimeoutError instead of wedging CI.
+            resp = await asyncio.wait_for(client.get("/data"), timeout=2.0)
+            elapsed = time.monotonic() - start
+        finally:
+            await client.aclose()
+        assert resp.status_code == 200
+        assert route.call_count == 2
+        assert elapsed < 1.0

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Table,
   Button,
   Space,
@@ -331,7 +331,13 @@ export default function ApplicationListPage() {
   };
 
   // MUTEX-01：内联建组——建组成功后自动选中新组，用户无需再翻下拉。
+  // FORM-IDEM：groupSaving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个
+  // 互斥组（真机即重复组 + 唯一名冲突）。同步 ref 在入口判定（state 批处理挡不住
+  // 同帧连点），复用既有 finally 释放；loading 语义与错误提示不变。
+  const groupSubmitLockRef = useRef(false);
   const handleGroupSave = async () => {
+    if (groupSubmitLockRef.current) return;
+    groupSubmitLockRef.current = true;
     try {
       const values = await groupForm.validateFields();
       setGroupSaving(true);
@@ -352,6 +358,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.mutexGroup.saveFail'));
     } finally {
       setGroupSaving(false);
+      groupSubmitLockRef.current = false;
     }
   };
 
@@ -417,7 +424,13 @@ export default function ApplicationListPage() {
     });
   };
 
+  // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个应用
+  // （真机即重复行）。同步 ref 在入口判定（state 批处理挡不住同帧连点），
+  // 复用既有 finally 释放；loading 语义与错误提示不变。
+  const submitLockRef = useRef(false);
   const handleSubmit = async () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       const values = await form.validateFields();
       setSaving(true);
@@ -438,10 +451,17 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.saveFail'));
     } finally {
       setSaving(false);
+      submitLockRef.current = false;
     }
   };
 
+  // FORM-IDEM：uploading 要到 validateFields 之后才置位 ⇒ 校验在途连点会各传一次包
+  // （真机上就是重复版本/重复 application_versions 快照）。同步 ref 在入口判定，
+  // React state 批处理挡不住同一帧连点；复用既有 finally 释放，loading 语义不变。
+  const uploadSubmitLockRef = useRef(false);
   const handleUpload = async () => {
+    if (uploadSubmitLockRef.current) return;
+    uploadSubmitLockRef.current = true;
     try {
       const values = await uploadForm.validateFields();
       const formData = new FormData();
@@ -466,6 +486,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.uploadFail'));
     } finally {
       setUploading(false);
+      uploadSubmitLockRef.current = false;
     }
   };
 
@@ -516,8 +537,14 @@ export default function ApplicationListPage() {
     await fetchQuickDeployExecutors();
   };
 
+  // FORM-IDEM（audit-form-validate-race 残留）：quickDeploying 要到 validateFields
+  // 之后才置位 ⇒ 校验在途连点会各发一次 deploy。同步 ref 锁在入口判定（React state
+  // 批处理挡不住同一帧连点），复用既有 finally 释放；loading 语义与错误提示不变。
+  const quickDeployLockRef = useRef(false);
+
   const handleQuickDeploy = async () => {
-    if (!quickDeployApp) return;
+    if (!quickDeployApp || quickDeployLockRef.current) return;
+    quickDeployLockRef.current = true;
     try {
       const values = await quickDeployForm.validateFields();
       setQuickDeploying(true);
@@ -545,6 +572,7 @@ export default function ApplicationListPage() {
       showApiError(err, t('appList.deployFail'));
     } finally {
       setQuickDeploying(false);
+      quickDeployLockRef.current = false;
     }
   };
 
@@ -553,6 +581,9 @@ export default function ApplicationListPage() {
   // 面板说的是当前视图。两者口径差异必须可见，故分开计算。
   const runningTotal = apps.filter((a) => a.status === 'running' || a.status === 'active').length;
   const failedTotal = apps.filter((a) => a.status === 'failed').length;
+  // P2-2：主列表加载失败时 rawApps 恒为空，计数不是「真实 0」而是「未知」。
+  // 统计卡必须以「—」+「数量未知」呈现，绝不能把失败伪装成机队真的没有应用。
+  const statsUnknown = loadError !== null;
 
   const columns = [
     {
@@ -819,19 +850,19 @@ export default function ApplicationListPage() {
       <div className="cx-stat-grid">
         <div className="cx-stat">
           <span className="cx-stat-label">{t('resPg.appList.totalLabel')}</span>
-          <span className="cx-stat-value">{apps.length}</span>
+          <span className="cx-stat-value" data-testid="app-stat-total">{statsUnknown ? '—' : apps.length}</span>
           {/* 脚注写口径，不重复面板副标题（V5：一个数字只出现一次） */}
           <span className="cx-stat-foot">{t('resPg.appList.scope')}</span>
         </div>
         <div className="cx-stat">
           <span className="cx-stat-label">{t('resPg.appList.runningLabel')}</span>
-          <span className="cx-stat-value">{runningTotal}</span>
-          <span className="cx-stat-foot">{t('resPg.appList.running', { count: runningTotal })}</span>
+          <span className="cx-stat-value" data-testid="app-stat-running">{statsUnknown ? '—' : runningTotal}</span>
+          <span className="cx-stat-foot">{statsUnknown ? t('appList.statsUnknown') : t('resPg.appList.running', { count: runningTotal })}</span>
         </div>
         <div className="cx-stat">
           <span className="cx-stat-label">{t('resPg.appList.failedLabel')}</span>
-          <span className={`cx-stat-value${failedTotal > 0 ? ' cx-stat-value--danger' : ''}`}>{failedTotal}</span>
-          <span className="cx-stat-foot">{t('resPg.appList.failed', { count: failedTotal })}</span>
+          <span className={`cx-stat-value${!statsUnknown && failedTotal > 0 ? ' cx-stat-value--danger' : ''}`} data-testid="app-stat-failed">{statsUnknown ? '—' : failedTotal}</span>
+          <span className="cx-stat-foot">{statsUnknown ? t('appList.statsUnknown') : t('resPg.appList.failed', { count: failedTotal })}</span>
         </div>
       </div>
 
@@ -842,7 +873,8 @@ export default function ApplicationListPage() {
             <p className="cx-card-sub">{t('resPg.appList.panelSub')}</p>
           </div>
           <div className="cx-card-tools">
-            <span className="cx-res-count">{t('appList.total', { count: filtered.length })}</span>
+            {/* P2-2 同源：主列表失败时面板计数同样未知，不能落「共 0 个应用」。 */}
+            <span className="cx-res-count">{statsUnknown ? t('appList.statsUnknown') : t('appList.total', { count: filtered.length })}</span>
           </div>
         </div>
 
@@ -900,12 +932,18 @@ export default function ApplicationListPage() {
            （P1-13 语义） / 最后部署 / 操作（详情·部署·编辑·删除）。 */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {filtered.length === 0 ? (
-            /* 空态区分（与桌面同口径）：筛选无匹配 vs 真空态给创建引导 */
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasFilters ? t('appList.empty.noMatch') : t('appList.empty.none')}>
-              {!hasFilters && isAdmin && (
-                <Button type="primary" onClick={handleCreate}>{t('appList.empty.createFirst')}</Button>
-              )}
-            </Empty>
+            /* 空态区分（与桌面同口径）：筛选无匹配 vs 真空态给创建引导。
+               P2-2：主列表失败时统一错误块已在页面上方呈现，这里必须门控掉空态——
+               否则「读取失败」被伪装成「真的 0 个应用 + 创建引导」，诱导重复创建。 */
+            loadError !== null ? null : shouldShowSkeleton(loading, loadError, apps.length) ? (
+              <PageSkeleton variant="cards" />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasFilters ? t('appList.empty.noMatch') : t('appList.empty.none')}>
+                {!hasFilters && isAdmin && (
+                  <Button type="primary" onClick={handleCreate}>{t('appList.empty.createFirst')}</Button>
+                )}
+              </Empty>
+            )
           ) : (
             filtered.slice((mobilePage - 1) * MOBILE_PAGE_SIZE, mobilePage * MOBILE_PAGE_SIZE).map((record) => (
               <Card key={record.id} size="small">
@@ -1001,7 +1039,9 @@ export default function ApplicationListPage() {
           emptyText: shouldShowSkeleton(loading, loadError, apps.length)
             ? <PageSkeleton variant="table" />
             : (loadError
-              ? undefined
+              /* P2-2：undefined 会落回 antd 默认「暂无数据」空态；这里必须显式 null，
+                 让失败态只保留页面上方统一错误块（桌面端同样不得出现空态）。 */
+              ? null
               : (hasFilters
                 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('appList.empty.noMatch')} />
                 : (

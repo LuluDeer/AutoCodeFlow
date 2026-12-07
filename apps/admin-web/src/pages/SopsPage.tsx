@@ -514,8 +514,10 @@ export default function SopsPage() {
     if (!id) return;
     try {
       await sopsApi.viewMedia(id);
-    } catch {
-      message.error(t('sops.mediaViewFailed'));
+    } catch (err: unknown) {
+      // MEDIA-ERR-01：viewMedia 已把 blob 错误体解析成带 errorCode 的对象；
+      // 走 showApiError 与全站同口径（本地化文案 / 后端 message），不再吞成泛化提示。
+      showApiError(err, t('sops.mediaViewFailed'));
     }
   }, [t]);
 
@@ -770,6 +772,7 @@ export default function SopsPage() {
     {
       title: t('sops.col.actions'),
       width: 200,
+      fixed: 'right' as const,
       render: (_, record) => renderSopActions(record),
     },
   ], [t, renderSopActions]);
@@ -956,11 +959,16 @@ export default function SopsPage() {
                 : (shouldShowSkeleton(loading, loadError, items.length) ? { emptyText: <PageSkeleton variant="table" /> } : undefined)}
             />
           </div>
-          <div className="cx-panel-foot">
-            <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
-            <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger
-              pageSizeOptions={[10, 20, 50]} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
-          </div>
+          {/* R5 缺陷（D 组 P2-4）：loadError 非空时整条底栏不渲染——错误被读成
+              空数据时，「共 0 条」+ 分页器会二次谎报「确实没有 SOP」。移动端
+              原本只在 items>0 时显示底栏，保持不变。 */}
+          {loadError === null && (
+            <div className="cx-panel-foot">
+              <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
+              <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger
+                pageSizeOptions={[10, 20, 50]} onChange={(p, ps) => { setPage(p); setPageSize(ps); }} />
+            </div>
+          )}
         </section>
       )}
 
@@ -1181,6 +1189,8 @@ export default function SopsPage() {
         onOk={() => void submitPublish()}
         onCancel={() => setPublishTarget(null)}
         confirmLoading={publishing}
+        // A11Y: antd v6 confirmLoading 不下发 aria-busy，发布在途读屏需显式「忙」提示。
+        okButtonProps={{ 'aria-busy': publishing }}
         width={560}
         okText={t('sops.publish.confirmBtn')}
       >

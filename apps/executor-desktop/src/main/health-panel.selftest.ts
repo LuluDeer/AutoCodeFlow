@@ -6,6 +6,8 @@
  * 的字段，只有整串检查才能兜住"新加了一个 values 把路径/凭据带出去"。
  */
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   HEALTH_DISK_CRITICAL_BYTES,
   HEALTH_DISK_WARN_BYTES,
@@ -21,6 +23,14 @@ import {
   workDirState,
   type HealthPanelReport,
 } from './health-panel';
+// P2-5：诊断报告 knownSecrets 的端到端反证（诊断导出不在面板里，但同属
+// diagnostics 纯函数族；放这里避免把已在 size 基线的 export-flows.selftest 撑大）。
+import {
+  DIAGNOSTIC_REDACTED,
+  EXPORT_TOKEN_MASK,
+  buildDiagnosticReport,
+  collectDiagnosticKnownSecrets,
+} from './export-flows';
 
 type Sections = HealthPanelReport['sections'];
 
@@ -251,7 +261,83 @@ function main(): void {
     );
   }
 
-  console.log('[selftest] health-panel: OK (8 行映射 / 状态判定优先级 / 路径脱敏 / 畸形载荷降级)');
+  // ── 11. P2-5：诊断报告 knownSecrets 必须是解密后的 token / provider key ──
+  // 反证：只传 enc:ss: 信封时，日志里的明文 token / provider key 完全匹配不到；
+  // 这里既断言 helper 返回明文（证明 scrub 能命中），又断言报告对象不含明文。
+  {
+    const PLAINTEXT_TOKEN = 'real-plaintext-secret-value-1234567890';
+    const EXECUTOR_ENVELOPE = 'enc:ss:QUJDREVGR0g=';
+    const PROVIDER_KEY = 'provider-api-key-plaintext-9f3c1d7e';
+    const PROVIDER_ENVELOPE = 'enc:ss:UFJPVklERVJfS0VZ';
+    const fakeDecrypt = (value: string): string => {
+      if (value === EXECUTOR_ENVELOPE) return PLAINTEXT_TOKEN;
+      if (value === PROVIDER_ENVELOPE) return PROVIDER_KEY;
+      throw new Error('keyring key lost'); // 解密失败必须跳过、不抛
+    };
+    const known = collectDiagnosticKnownSecrets(
+      {
+        executorToken: EXECUTOR_ENVELOPE,
+        localAgentProviders: [
+          { apiKeyEnc: PROVIDER_ENVELOPE },
+          { apiKeyEnc: 'enc:ss:BROKEN' },
+          { apiKeyEnc: '' },
+          { apiKeyEnc: EXPORT_TOKEN_MASK },
+        ],
+      },
+      fakeDecrypt,
+    );
+    assert.ok(known.includes(PLAINTEXT_TOKEN), 'P2-5: knownSecrets 必须含解密后的 executor token');
+    assert.ok(known.includes(PROVIDER_KEY), 'P2-5: knownSecrets 必须含解密后的 provider apiKey');
+    assert.strictEqual(known.length, 2, 'P2-5: 解密失败/空值/掩码不得进入 knownSecrets');
+
+    const report = buildDiagnosticReport({
+      now: new Date(0),
+      runtime: {
+        appVersion: '1.9.0',
+        electronVersion: '44.4.5',
+        nodeVersion: '24.21.0',
+        chromeVersion: '140.0.7339.41',
+        platform: 'win32',
+        arch: 'x64',
+        osRelease: '10.0.22631',
+      },
+      config: {
+        adminApiUrl: 'https://admin.example.com',
+        executorToken: EXECUTOR_ENVELOPE,
+        localAgentProviders: [{ id: 'p1', apiKeyEnc: PROVIDER_ENVELOPE }],
+      },
+      recentLogs: [
+        `2026-10-05 08:00:01 [INFO] token=${PLAINTEXT_TOKEN}`,
+        `2026-10-05 08:00:02 [INFO] provider=${PROVIDER_KEY}`,
+      ],
+      knownSecrets: known,
+    });
+    const serialized = JSON.stringify(report);
+    for (const secret of [PLAINTEXT_TOKEN, PROVIDER_KEY]) {
+      assert.ok(!serialized.includes(secret), `P2-5: 诊断报告泄漏明文: ${secret}`);
+    }
+    assert.ok(
+      report.sections.recentLogs.lines.some((line) => line.includes(DIAGNOSTIC_REDACTED)),
+      'P2-5: 日志行里的明文必须被统一哨兵抹除',
+    );
+
+    // SYNC：现场收集必须用 collectDiagnosticKnownSecrets(cfg, decryptToken)，
+    // 不得回退为未解密的 `[cfg.executorToken]`。
+    const ipc = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'),
+      'utf-8',
+    );
+    assert.ok(
+      /collectDiagnosticInputs[\s\S]*?collectDiagnosticKnownSecrets\(\s*cfg\s*,\s*decryptToken\s*\)/.test(ipc),
+      'SYNC: 诊断现场必须用 collectDiagnosticKnownSecrets(cfg, decryptToken) 收集 knownSecrets',
+    );
+    assert.ok(
+      !/knownSecrets:\s*\[\s*cfg\.executorToken\s*\]/.test(ipc),
+      'SYNC: knownSecrets 不得回退为未解密的 cfg.executorToken',
+    );
+  }
+
+  console.log('[selftest] health-panel: OK (8 行映射 / 状态判定优先级 / 路径脱敏 / 畸形载荷降级 / P2-5 knownSecrets 解密)');
 }
 
 main();

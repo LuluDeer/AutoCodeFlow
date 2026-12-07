@@ -340,6 +340,8 @@ export default function ExecutorListPage() {
 
   const hasFilters = !!(searchText || statusFilter || groupFilter || modeFilter || offlineReasonFilter);
   const onlineCount = executors.filter(e => e.status === 'online').length;
+  // P2-3：列表请求失败时数组为空，不能把「加载失败」表达成 0/0 台在线。
+  const statsUnknown = !!error;
 
   // UI-07 ③：选中执行器实体（批量操作条需要 status/appName/address）。
   // P3-3（UI 审计）：选中集合与筛选**解耦修正**——旧实现 selectedExecutors 取自
@@ -526,7 +528,7 @@ export default function ExecutorListPage() {
           下沉到面板工具条——此前它们和筛选器各行一条，页头右侧堆了五个控件。 */}
       <PageHeader
         title={t('execList.title')}
-        description={<>{t('execList.onlineSummary', { online: onlineCount, total: executors.length })}</>}
+        description={<>{statsUnknown ? t('execList.statsUnknown') : t('execList.onlineSummary', { online: onlineCount, total: executors.length })}</>}
         extra={
           <Space wrap>
             {/* P2-8（UX-AUDIT）：「安装向导」与「快速添加」两套入口此前无差别说明——
@@ -582,7 +584,7 @@ export default function ExecutorListPage() {
           </div>
           <div className="cx-card-tools">
             <span className="cx-res-count">
-              {t('resPg.execList.onlineOf', { online: onlineCount, total: executors.length })}
+              {statsUnknown ? t('execList.statsUnknown') : t('resPg.execList.onlineOf', { online: onlineCount, total: executors.length })}
             </span>
             {/* UI-07 ④：SSE 连接状态点（live=实时，connecting/reconnecting=30s 轮询兜底） */}
             <Tooltip title={isLive ? t('execList.liveTooltip') : t('execList.pollTooltip')}>
@@ -683,7 +685,9 @@ export default function ExecutorListPage() {
           <BatchActionBar
             selected={selectedExecutors}
             isAdmin={isAdmin}
-            onDone={() => setSelectedRowKeys([])}
+            // B-13：部分失败时把选中集收敛为失败台（与任务批量 reportBatch 同
+            // 口径），用户可直接重试失败项；全成功入参 [] ⇒ 清空选择。
+            onDone={(failedIds?: string[]) => setSelectedRowKeys(failedIds ?? [])}
             onTokenSummary={setTokenResult}
           />
         </div>
@@ -721,6 +725,8 @@ export default function ExecutorListPage() {
       ) : effectiveViewMode === 'card' ? (
         <ExecutorCardGrid
           executors={filtered}
+          loadError={error}
+          emptyDescription={hasFilters ? t('execList.empty.noMatch') : t('execList.empty.none')}
           selectedIds={selectedRowKeys}
           onToggleSelect={toggleSelect}
           onOpenDetail={(id) => navigate(`/executors/${id}`)}
@@ -756,7 +762,7 @@ export default function ExecutorListPage() {
           rowSelection={{ selectedRowKeys, onChange: (keys) => setSelectedRowKeys(keys as string[]) }}
           pagination={{ pageSize: 20, showTotal: (t2) => t('execList.table.count', { count: t2 }) }}
           locale={{
-            emptyText: hasFilters ? (
+            emptyText: error ? null : hasFilters ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('execList.empty.noMatch')}>
                 {/* B-7：与卡片空态同一复位口径（含分组筛选） */}
                 <Button type="link" size="small" onClick={() => { setSearchText(''); setStatusFilter(undefined); setGroupFilter(undefined); setModeFilter(undefined); setOfflineReasonFilter(undefined); }}>
