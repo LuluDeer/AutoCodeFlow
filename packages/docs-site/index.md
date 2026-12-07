@@ -4,7 +4,7 @@ layout: home
 hero:
   name: AutoCodeFlow SDK
   text: 双语言任务开发工具包
-  tagline: 业务工作台发起目标 → SOP 执行运行时在真实桌面执行并留证；Node.js 与 Python 双 SDK，同一回调契约、同一能力矩阵、同一发布节奏（lockstep 2.4.0）  # x-release-please-version
+  tagline: 业务工作台发起目标 → SOP 执行运行时在真实桌面执行并留证；Node.js 与 Python 双 SDK，同一回调契约、同一能力矩阵、同一发布节奏（lockstep 2.5.0）  # x-release-please-version
   actions:
     - theme: brand
       text: 快速开始（5 分钟）

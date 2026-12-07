@@ -2,6 +2,13 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.3.4](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-ai-v0.3.3...autocodeflow-ai-v0.3.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** notification P2 批次 + artifacts 2×P1 + SDK 审计 ([b57e29a](https://github.com/LuluDeer/AutoCodeFlow/commit/b57e29ae3f04565cf29bb2dff65995c545cbbe3a))
+
 ## [0.3.3](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-ai-v0.3.2...autocodeflow-ai-v0.3.3) (2026-11-22)
 
 
