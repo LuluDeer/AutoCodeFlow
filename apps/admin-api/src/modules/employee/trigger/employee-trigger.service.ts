@@ -1,6 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, LessThanOrEqual, Repository } from "typeorm";
+import { EntityManager, In, LessThanOrEqual, Repository } from "typeorm";
 import { Cron } from "@nestjs/schedule";
 
 import { guardedCron } from "../../../common/utils/cron-guard.util";
@@ -47,20 +47,26 @@ export class EmployeeTriggerService {
    * 发布版本后同步触发器：停用旧行 → 按新版本配置插入新行。
    *
    * 由 EmployeeVersionService.publishVersion 在状态切换之后、审计之前调用。
+   *
+   * @param manager 可选事务管理器：发布路径在显式事务内调用时传入，事务内读写
+   *   走 manager 的仓储（参与同一事务、随其提交/回滚）；不传时回落到本服务自己
+   *   的池仓储，行为与既有无事务路径一致。只有一份同步逻辑，不按 manager 分叉。
    */
   async syncTriggers(
     employee: Employee,
     version: EmployeeVersion,
+    manager?: EntityManager,
   ): Promise<void> {
-    await this.triggerRepo.update(
-      { employeeId: employee.id },
-      { enabled: false },
-    );
+    const triggerRepo = manager
+      ? manager.getRepository(EmployeeTrigger)
+      : this.triggerRepo;
+
+    await triggerRepo.update({ employeeId: employee.id }, { enabled: false });
 
     const configs = version.triggerConfig ?? [];
     for (const cfg of configs) {
       const nextRunAt = computeNextCronFirePoint(cfg.expression, cfg.timezone);
-      const row = this.triggerRepo.create({
+      const row = triggerRepo.create({
         employeeId: employee.id,
         employeeVersionId: version.id,
         kind: cfg.kind,
@@ -71,7 +77,7 @@ export class EmployeeTriggerService {
         nextRunAt,
         lastRunAt: null,
       });
-      await this.triggerRepo.save(row);
+      await triggerRepo.save(row);
 
       if (nextRunAt == null) {
         this.logger.warn(

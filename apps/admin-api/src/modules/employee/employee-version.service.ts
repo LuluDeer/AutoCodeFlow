@@ -6,7 +6,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, Not } from "typeorm";
+import { DataSource, Repository, Not } from "typeorm";
 import { Employee } from "./entities/employee.entity";
 import {
   EmployeeVersion,
@@ -42,6 +42,8 @@ export class EmployeeVersionService {
     private readonly versionRepo: Repository<EmployeeVersion>,
     @InjectRepository(Employee)
     private readonly employeeRepo: Repository<Employee>,
+    // P2.3：发布落地走显式事务（①②③ + 触发器重建原子提交/回滚）。
+    private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
     // 必填：触发器同步是发布流程的业务副作用，漏接线必须在装配期报错，
@@ -147,11 +149,16 @@ export class EmployeeVersionService {
    *  ① 新版本置 `published`（记录操作人 / 发布时刻）；
    *  ② 同员工其余 `published` 版本置 `deprecated`（排除新版本自身）；
    *  ③ 员工 `current_version_id` 指向新版本、`status='published'`；
+   *  触发器重建（停用旧触发器 → 按新版本 `trigger_config` 插入新行）；
    *  ④ 写审计 `employee.version.publish`。
    *
-   * SLICE-B HOOK：触发器同步（停用旧触发器 → 按新版本 `trigger_config` 插入
-   * 新行）插在 ②/③ 之后、④ 审计之前；切片 B 只在本方法内追加调用，不改
-   * ①②③ 的状态语义。
+   * P2.3 事务边界：①②③ + 触发器重建包进同一次显式事务，任一步失败整体回滚，
+   * 杜绝「已发布但没触发器」「指针已切但旧版没 deprecated」的半成品。事务内所有
+   * 写都走传入的 manager（`manager.getRepository`），不直连 service 自己的池
+   * 仓储——那会另借一条连接、脱离本事务。
+   *
+   * ④ 审计刻意留在事务**提交之后**（best-effort），原因见方法内注释，不要挪进
+   * 事务回调。
    */
   private async publishVersion(
     employee: Employee,
@@ -160,38 +167,47 @@ export class EmployeeVersionService {
   ): Promise<void> {
     const now = new Date();
 
-    // ① 新版本置 published
-    await this.versionRepo.update(
-      { id: version.id },
-      {
-        status: "published",
-        publishedBy: user?.username ?? null,
-        publishedAt: now,
-      },
-    );
+    await this.dataSource.transaction(async (manager) => {
+      const versionRepo = manager.getRepository(EmployeeVersion);
+      const employeeRepo = manager.getRepository(Employee);
 
-    // ② 旧 published 版本置 deprecated（排除刚发布的新版本）
-    await this.versionRepo.update(
-      { employeeId: employee.id, status: "published", id: Not(version.id) },
-      { status: "deprecated" as EmployeeVersionStatus },
-    );
+      // ① 新版本置 published
+      await versionRepo.update(
+        { id: version.id },
+        {
+          status: "published",
+          publishedBy: user?.username ?? null,
+          publishedAt: now,
+        },
+      );
 
-    // ③ 员工指针与状态
-    await this.employeeRepo.update(
-      { id: employee.id },
-      {
-        currentVersionId: version.id,
-        status: "published",
-        publishedBy: user?.username ?? null,
-        publishedAt: now,
-      },
-    );
+      // ② 旧 published 版本置 deprecated（排除刚发布的新版本）
+      await versionRepo.update(
+        { employeeId: employee.id, status: "published", id: Not(version.id) },
+        { status: "deprecated" as EmployeeVersionStatus },
+      );
 
-    // SLICE-B HOOK：触发器同步（停用旧触发器 → 按新版本 trigger_config 插入
-    // 新行）。位置在 ②/③ 状态切换之后、④ 审计之前；不改 ①②③ 的状态语义。
-    await this.triggerSync.syncTriggers(employee, version);
+      // ③ 员工指针与状态
+      await employeeRepo.update(
+        { id: employee.id },
+        {
+          currentVersionId: version.id,
+          status: "published",
+          publishedBy: user?.username ?? null,
+          publishedAt: now,
+        },
+      );
 
-    // ④ 审计
+      // SLICE-B HOOK：触发器同步（停用旧触发器 → 按新版本 trigger_config 插入
+      // 新行）。参与同一事务：把 manager 传下去，事务内写走 manager 的仓储。
+      await this.triggerSync.syncTriggers(employee, version, manager);
+    });
+
+    // ④ 审计（best-effort）——必须留在事务提交之后。
+    // 不要把下面这条 writeAudit 挪进上面的事务回调：writeAudit 内部是 try/catch
+    // 吞错；PostgreSQL 里事务中一条语句失败会把整个事务置为 aborted 状态，之后
+    // 再 commit 直接报错。审计若进事务，一条审计语句失败就会把「审计挂了」放大成
+    // 「整笔发布挂了」，与 best-effort 语义相悖。
     await this.writeAudit({
       userId: user?.id,
       username: user?.username,

@@ -111,6 +111,7 @@ describe("EmployeeTriggerService", () => {
   let triggers: FakeTrigger[];
   let employees: Employee[];
   let employeeRepo: any;
+  let triggerRepo: any;
   let runService: { execute: jest.Mock };
   let scheduler: { getStats: jest.Mock };
 
@@ -119,6 +120,7 @@ describe("EmployeeTriggerService", () => {
     triggers = repos.triggers;
     employees = repos.employees;
     employeeRepo = repos.employeeRepo;
+    triggerRepo = repos.triggerRepo;
     runService = { execute: jest.fn(async () => ({ status: "ran" as const })) };
     scheduler = { getStats: jest.fn(() => ({ isLeader: true })) };
     employees.push({ id: "emp-1", status: "published" } as Employee);
@@ -171,6 +173,34 @@ describe("EmployeeTriggerService", () => {
     expect(newRows[0].timezone).toBe("Asia/Shanghai");
     expect(newRows[0].params).toEqual({ goal: "写日报" });
     expect(newRows[0].nextRunAt).not.toBeNull();
+  });
+
+  it("(a2) 传入事务 manager：读写走 manager 仓储，不碰默认 triggerRepo", async () => {
+    const txRows: FakeTrigger[] = [];
+    const txRepo: any = {
+      create: jest.fn((d: Partial<FakeTrigger>) => ({ ...d })),
+      save: jest.fn(async (t: FakeTrigger) => {
+        txRows.push(t);
+        return t;
+      }),
+      update: jest.fn(async () => undefined),
+    };
+    const manager = { getRepository: jest.fn(() => txRepo) };
+
+    await service.syncTriggers(employee, version, manager as any);
+
+    // manager 解析到 EmployeeTrigger 仓储，停用旧行 + 插入新行都走它。
+    expect(manager.getRepository).toHaveBeenCalledWith(EmployeeTrigger);
+    expect(txRepo.update).toHaveBeenCalledWith(
+      { employeeId: "emp-1" },
+      { enabled: false },
+    );
+    expect(txRepo.save).toHaveBeenCalledTimes(1);
+    expect(txRows).toHaveLength(1);
+    // 默认池仓储未被触碰（无 manager 路径才回落它，由用例 (a)/(b) 覆盖）。
+    expect(triggerRepo.update).not.toHaveBeenCalled();
+    expect(triggerRepo.save).not.toHaveBeenCalled();
+    expect(triggers).toHaveLength(0);
   });
 
   it("(b) `0 9 * * *` Asia/Shanghai：next_run_at 落在下一个 09:00 CST 落点", async () => {
