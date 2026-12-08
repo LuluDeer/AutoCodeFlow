@@ -25,9 +25,10 @@
  *  ④ **`encodeURIComponent(slug)`** —— 放行（slug 是显式编码过的）；
  *  ⑤ **校验过的 API 响应值**：形如 `app.id` / `tpl.id` 的成员表达式，必须能在**同一块**
  *     里找到**支配该调用点**的 if/return guard：`if (!UUID_PATH_ID.safeParse(app.id).success)`
- *     / `if (!UUID_SHAPE.test(app.id))` 后紧跟 return/throw（覆盖同作用域后续调用），或
- *     `if (UUID_SHAPE.test(app.id)) { call(...) }`（只覆盖 then 分支）。
+ *     / `if (!UUID_SHAPE.test(app.id))` 后紧跟 return/throw/continue/break（覆盖同作用域
+ *     后续调用），或 `if (UUID_SHAPE.test(app.id)) { call(...) }`（只覆盖 then 分支）。
  *     间接布尔量 `const ok = UUID_SHAPE.test(x.id); if (ok) …` 按别名等价还原成直形；
+ *     R252 起顶层 `&&` 合取里的**非取反**校验项也按 then 分支守卫放行（中性项不背书）；
  *     R251 前是「块内任何位置出现同形校验即放行」（会借用到另一分支），已收紧；
  *  ⑥ **其余一律红**：`rows.find(...).id`、`res.id` 这类未校验响应值、改成 `z.string()`
  *     的入参、凭空出现的标识符、以及 path 存进变量再传（`call(method, path)`，静态看不到）。
@@ -66,14 +67,20 @@
  *    作为布尔别名安全支持（selftest 正例），不再要求改写直形；
  *  · ~~注释里的 `*_SCHEMA` 误绿~~：模块级 schema 声明与块内引用都先 `stripComments` 再判定。
  *
+ * **R252 已反证并收口**（selftest 正例 + 反证⑨–⑭ 钉住）：顶层 `&&` 合取里的非取反校验项
+ * （如 `if (okA && UUID_SHAPE.test(x.id))`）与 `continue`/`break` 提前退出（如
+ * `if (!UUID_SHAPE.test(x.id)) continue;` 覆盖后续调用）是真安全组合，不再误报。
+ *
  * 仍在的边界（如实）：
  *  · **泛型/箭头里的 `>`**：`call<Awaited<B>>(...)` 的类型参数配对是手写的浅解析，
  *    当前仓库的 `call<…>` 都是对象字面量类型，不在边界上；
  *  · **非 `call()` 的 URL 拼装**：`fetch`/`api.get` 等其它 sink 不在判据面；
  *  · **query 内容**：类③只证明「走了 URLSearchParams/encodeURIComponent」，不判 query
  *    键是否合法（那是 check-consumer-routes / check-query-param-required 的面）；
- *  · **守卫形态**：只认 `if (validator(expr))` / `if (!validator(expr)) return|throw` 两种
- *    直形（含布尔别名）；`&&`/`||` 组合与三元里的短路校验都不认，宁可红不可漏；
+ *  · **守卫形态（R252 收口）**：直形 `if (validator(expr))` /
+ *    `if (!validator(expr)) return|throw|continue|break`（含布尔别名与冗余外层括号），以及
+ *    **顶层 `&&` 合取中的非取反校验项**（如 `okA && UUID_SHAPE.test(x.id)`）放行；
+ *    `||` 组合、整组取反 `!(A && validator(e))`、取反合取项、三元短路仍保守红（selftest 钉住）；
  *  · **嵌套实参里的校验器**：`validator(rows.find(...).id)` 这类带嵌套括号的实参，轻量
  *    切参只取到第一层，仍按未校验响应值报红（保守）。
  */
@@ -405,15 +412,80 @@ function validatorAliases(code) {
   return map;
 }
 
+/** 提前退出语句（R252）：continue/break 在循环/switch 体内同样支配其后的调用。 */
+const EARLY_EXIT_WORDS = ["return", "throw", "continue", "break"];
+
+/**
+ * if 体里是否真有提前退出语句。用 skipTrivia 跳过字符串/模板/正则后再认关键字，
+ * 避免 `log("return")` 这类文案被当成 guard（那会给后续调用假背书）。
+ */
+function containsEarlyExit(text, file) {
+  let i = 0;
+  while (i < text.length) {
+    const j = skipTrivia(text, i, file);
+    if (j !== i) { i = j; continue; }
+    const ch = text[i];
+    if (isIdentStart(ch)) {
+      const word = /^[A-Za-z_$][\w$]*/.exec(text.slice(i))[0];
+      if (EARLY_EXIT_WORDS.includes(word)) return true;
+      i += word.length;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+/** 剥掉冗余的外层括号（只剥「整段被一对括号包住」的情形），返回剥净后的文本。 */
+function stripOuterParens(text, file) {
+  let s = norm(text);
+  for (;;) {
+    if (!s.startsWith("(")) return s;
+    let close;
+    try { close = findParenClose(s, 0, file); }
+    catch { return s; } // 括号没闭合 ⇒ 结构红由扫描器负责，这里不重复报
+    if (close !== s.length - 1) return s;
+    s = norm(s.slice(1, close));
+  }
+}
+
+/**
+ * 把条件在顶层按 `&&` 切成合取项（跳过括号/字符串/模板/正则里的 `&&`）。
+ * `||` 不切——含 `||` 的条件整体不可判定，parseGuardCondition 会拒收 ⇒ 保守红。
+ */
+function splitConjunctions(cond, file) {
+  const text = norm(cond);
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const j = skipTrivia(text, i, file);
+    if (j !== i) { i = j; continue; }
+    const ch = text[i];
+    if ("([{".includes(ch)) { depth += 1; i += 1; continue; }
+    if (")]}".includes(ch)) { depth = Math.max(0, depth - 1); i += 1; continue; }
+    if (ch === "&" && text[i + 1] === "&" && depth === 0) {
+      parts.push(norm(text.slice(start, i)));
+      i += 2;
+      start = i;
+      continue;
+    }
+    i += 1;
+  }
+  parts.push(norm(text.slice(start)));
+  return parts;
+}
+
 /** if 条件 → `{ expr, negated }`；只认校验器直形或已登记的布尔别名。 */
-function parseGuardCondition(cond, aliases) {
-  let text = norm(cond);
+function parseGuardCondition(cond, aliases, file = "condition") {
+  let text = stripOuterParens(cond, file);
   let negated = false;
   for (;;) {
     const m = /^!\s*([\s\S]+)$/.exec(text);
     if (!m) break;
     negated = !negated;
-    text = norm(m[1]);
+    text = stripOuterParens(m[1], file);
   }
   const direct = new RegExp(
     `^(${ALLOWED_RESPONSE_VALIDATORS.join("|")})\\s*\\.\\s*(?:safeParse|test)\\s*\\(([^)]*?)\\)` +
@@ -454,7 +526,10 @@ function ifBodySpan(code, from, file) {
 /**
  * 同一控制路径上的校验守卫：
  *  · `if (validator(expr)) { … }` / `if (validator(expr)) stmt` —— 只覆盖 then 体；
- *  · `if (!validator(expr)) return/throw;` —— 覆盖**同作用域及其子作用域**里该语句之后的调用。
+ *  · `if (!validator(expr)) return|throw|continue|break;` —— 覆盖**同作用域及其子作用域**里该语句之后的调用；
+ *  · `if (A && validator(expr) && B) { … }`（R252）—— 顶层合取里的**每个非取反**校验项
+ *    各出一条 then 分支守卫；A/B 是中性项，不替任何表达式背书；
+ *    取反合取项、`||`、整组取反 `!(A && validator(e))`、三元短路都不放行（保守红）。
  * `const ok = validator(expr); if (ok) …` 由 validatorAliases 等价还原成直形。
  */
 function collectGuards(code, file, paths) {
@@ -465,23 +540,43 @@ function collectGuards(code, file, paths) {
     let close;
     try { close = findParenClose(code, open, file); }
     catch { continue; } // 括号未闭合已由 scanSource/parseTemplate 判结构红，这里不重复报
-    const parsed = parseGuardCondition(code.slice(open + 1, close), aliases);
-    if (!parsed) continue;
     let body;
     try { body = ifBodySpan(code, close + 1, file); }
     catch { continue; } // 花括号未闭合 ⇒ 结构红由扫描器报，这里不再重复
     const scopePath = paths[m.index] ?? [];
-    const negatedReturn = parsed.negated && /\b(?:return|throw)\b/.test(body.text);
-    if (parsed.negated && !negatedReturn) continue; // 取反却没提前退出 ⇒ 不构成守卫
-    guards.push({
-      expr: parsed.expr,
-      mode: negatedReturn ? "return" : "branch",
+    const earlyExit = containsEarlyExit(body.text, file);
+    const push = (expr, mode) => guards.push({
+      expr,
+      mode,
       start: m.index,
       end: body.end,
       bodyStart: body.start,
       bodyEnd: body.end,
       scopePath,
     });
+
+    let parts;
+    try { parts = splitConjunctions(code.slice(open + 1, close), file); }
+    catch { continue; }
+    if (parts.length === 1) {
+      const parsed = parseGuardCondition(parts[0], aliases, file);
+      if (!parsed) continue;
+      if (parsed.negated) {
+        if (earlyExit) push(parsed.expr, "return");
+      } else {
+        push(parsed.expr, "branch");
+      }
+      continue;
+    }
+    // 顶层 `&&` 合取：只认非取反的校验项，且只作 then 分支守卫。
+    // 提前退出 + 合取的语义是德摩根反转，不能逐项背书 ⇒ 这里不产 "return" 守卫。
+    for (const part of parts) {
+      let parsed;
+      try { parsed = parseGuardCondition(part, aliases, file); }
+      catch { parsed = null; }
+      if (!parsed || parsed.negated) continue;
+      push(parsed.expr, "branch");
+    }
   }
   return guards;
 }
@@ -1009,6 +1104,163 @@ export function selftest() {
         contains: ["未校验的入参插值", "taskId"],
         absent: ["0 处未校验 path 插值"],
         label: "注释里的 SCHEMA 反例",
+      });
+    });
+
+  // R252 正例 A：顶层 && 合取里的非取反校验项支配 then 分支（含反向顺序）⇒ 不误报。
+  withRepo("正例 R252-A：if (okA && UUID_SHAPE.test(x.id)) / 反向顺序 ⇒ exit 0",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const y = { id: '' };",
+        "      const okA = someFlag;",
+        "      if (okA && UUID_SHAPE.test(x.id)) {",
+        '        const rx = await call<unknown>("GET", `/combo/x/${x.id}`);',
+        "      }",
+        "      if (UUID_SHAPE.test(y.id) && okA) {",
+        '        const ry = await call<unknown>("GET", `/combo/y/${y.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 0,
+        contains: ["0 处未校验 path 插值"],
+        absent: ["未校验的 API 响应值", "combo/x", "combo/y"],
+        label: "&& 合取正例",
+      });
+    });
+
+  // R252 正例 B：continue / break 负数形态覆盖同作用域后续调用 ⇒ 不误报。
+  withRepo("正例 R252-B：if (!UUID_SHAPE.test(x.id)) continue|break 覆盖循环体后续调用 ⇒ exit 0",
+    {
+      prelude: [
+        "      const items = [{ id: '' }];",
+        "      for (const x of items) {",
+        "        if (!UUID_SHAPE.test(x.id)) continue;",
+        '        const rx = await call<unknown>("GET", `/loop/${x.id}`);',
+        "      }",
+        "      for (const y of items) {",
+        "        if (!UUID_SHAPE.test(y.id)) break;",
+        '        const ry = await call<unknown>("GET", `/loop-break/${y.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 0,
+        contains: ["0 处未校验 path 插值"],
+        absent: ["未校验的 API 响应值", "loop/", "loop-break/"],
+        label: "continue/break 正例",
+      });
+    });
+
+  // R252 反证⑨：|| 组合里的校验项不背书 then 分支（中性项为真时校验根本没跑）。
+  withRepo("反证⑨ R252：if (UUID_SHAPE.test(x.id) || okA) { call(x.id) } ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const okA = someFlag;",
+        "      if (UUID_SHAPE.test(x.id) || okA) {",
+        '        const rx = await call<unknown>("GET", `/or/${x.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "|| 反例",
+      });
+    });
+
+  // R252 反证⑩：|| 组合 + continue 的提前退出是德摩根反转，不能逐项背书。
+  withRepo("反证⑩ R252：if (!UUID_SHAPE.test(x.id) || !okA) continue; 后续调用 ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const okA = someFlag;",
+        "      for (const item of [x]) {",
+        "        if (!UUID_SHAPE.test(x.id) || !okA) continue;",
+        '        const rx = await call<unknown>("GET", `/or-continue/${x.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "||+continue 反例",
+      });
+    });
+
+  // R252 反证⑪：三元短路里的校验不支配调用点。
+  withRepo("反证⑪ R252：if (UUID_SHAPE.test(x.id) ? true : false) { call(x.id) } ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      if (UUID_SHAPE.test(x.id) ? true : false) {",
+        '        const rx = await call<unknown>("GET", `/ternary/${x.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "三元反例",
+      });
+    });
+
+  // R252 反证⑫：整组取反 !(A && validator(e)) 不是校验守卫。
+  withRepo("反证⑫ R252：if (!(okA && UUID_SHAPE.test(x.id))) return; 后续调用 ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const okA = someFlag;",
+        "      if (!(okA && UUID_SHAPE.test(x.id))) return;",
+        '      const rx = await call<unknown>("GET", `/negated-group/${x.id}`);',
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "整组取反反例",
+      });
+    });
+
+  // R252 反证⑬：合取里的取反校验项是「校验失败」的意思，不构成背书。
+  withRepo("反证⑬ R252：if (okA && !UUID_SHAPE.test(x.id)) { call(x.id) } ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const okA = someFlag;",
+        "      if (okA && !UUID_SHAPE.test(x.id)) {",
+        '        const rx = await call<unknown>("GET", `/negated-conjunct/${x.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "取反合取项反例",
+      });
+    });
+
+  // R252 反证⑭：字符串里的 "return" 不是提前退出语句，不能给后续调用假背书。
+  withRepo("反证⑭ R252：if (!UUID_SHAPE.test(x.id)) log(\"return\"); 后续调用 ⇒ exit 1",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        '      if (!UUID_SHAPE.test(x.id)) log("return");',
+        '      const rx = await call<unknown>("GET", `/fake-exit/${x.id}`);',
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "x.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "字符串假退出反例",
       });
     });
 

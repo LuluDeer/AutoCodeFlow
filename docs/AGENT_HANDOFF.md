@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 252 轮 · scheduler 超上限边界与 MCP path 组合条件）
+
+本轮基于 `7f66994c`，由 `r252-scheduler-cap`、`r252-path-combo` 两个新模型 agent 推进。lead 复核真栈副作用、守卫红绿和接线。
+
+- **scheduler 超上限。** 真 PG/Redis + 真 Nest `recoverStaleExecutionsBody` 验证：17 个 OFFLINE 目标会被 scheduler 逐目标终态化为 timeout，17 个 `broadcastReservedCount` 各 5→4，发出 17 次 kill/命令且写 Redis 释放键；若 17 个目标里有 1 个 ONLINE+fresh，则整个执行行保持 running、零释放、零 kill。源码确认 scheduler 没有 executor 的 16 目标上限：executor 的保守提示明确把超上限交给 stale sweep 逐目标处理，强行设上限会让全 OFFLINE 广播永远卡住。4/4 断言通过；`@Cron`/leader 门禁、真实执行器端点和超绝对兜底未覆盖。
+- **MCP 组合条件。** `check-mcp-path-safety.mjs` 新增合取拆分、外层括号/双取反归一、提前退出关键字识别（含 continue/break），并跳过字符串/模板/正则中的假 `return`。现在安全放行 `okA && UUID_SHAPE.test(x.id)` 作 then guard、`if (!UUID_SHAPE.test(x.id)) continue/break` 后覆盖同/子作用域调用；`||`、整组取反、取反合取、三元短路仍保守报红。selftest 13→21，变异反证让两个新增正例转红；真仓 16 文件/71 call/66 插值、0 拒绝，guard-wired 124/124 通过。
+- **验收级别。** scheduler 为 L3 真进程内集成；path 守卫为静态主判据 + 黑盒 selftest。守卫绿灯只证明静态合取蕴含校验，不证明运行期值安全。
+- **下一轮。** 继续覆盖 executer/scheduler 剩余广播分支、真实执行器端点接收 kill、path 守卫未来新 sink，以及工作台真栈网络抖动。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 251 轮 · 广播活性边界与 MCP path 控制路径守卫）
 
 本轮基于 `e488e175`，由 `r251-broadcast-defer`、`r251-path-guard-flow` 两个新模型 agent 推进。lead 复核差异、脚本与真栈证据。
