@@ -5,6 +5,7 @@ import { Cron } from "@nestjs/schedule";
 
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { computeNextCronFirePoint } from "../../task/fire-point.util";
+import { computeMissedPeriods } from "./missed-periods.util";
 import { SchedulerService } from "../../scheduler/scheduler.service";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
@@ -165,8 +166,33 @@ export class EmployeeTriggerService {
     trigger: EmployeeTrigger,
     now: Date,
   ): Promise<void> {
+    // G1：长 outage 后补发的可见性——算被跨过的整拍数；语义不变（只补最近
+    // 一拍，不逐拍回放），只把「漏了几拍、补的是哪一拍」变得可观测、可追溯。
+    const missed = computeMissedPeriods({
+      cronExpression: trigger.cronExpression,
+      timezone: trigger.timezone,
+      lastRunAt: trigger.lastRunAt,
+      now,
+    });
+
+    if (missed.shouldWarn) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} (employee ${trigger.employeeId}) ` +
+          `caught up after outage: cron="${trigger.cronExpression}" ` +
+          `tz=${trigger.timezone} lastFiredAt=${
+            trigger.lastRunAt ? trigger.lastRunAt.toISOString() : "null"
+          } missedPeriods=${missed.missedPeriods}; only the latest slot ` +
+          `${missed.firedForSlot ? missed.firedForSlot.toISOString() : "?"} ` +
+          `is backfilled, earlier missed slots are NOT re-run`,
+      );
+    }
+
     try {
-      const result = await this.runService.execute(trigger);
+      const result = await this.runService.execute(trigger, {
+        missedPeriods: missed.missedPeriods,
+        lastFiredAt: trigger.lastRunAt,
+        firedForSlot: missed.firedForSlot,
+      });
       const nextRunAt = computeNextCronFirePoint(
         trigger.cronExpression,
         trigger.timezone,

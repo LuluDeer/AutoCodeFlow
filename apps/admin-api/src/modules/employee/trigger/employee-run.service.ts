@@ -20,6 +20,7 @@ import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import { EmployeeTrigger } from "../entities/employee-trigger.entity";
 import { Capability } from "../../capability/entities/capability.entity";
+import type { MissedPeriodsMeta } from "./missed-periods.util";
 
 /** 用户目标缺省文案（任务书 §3.5：`params.goal` 缺省「按岗位职责执行本次任务」）。 */
 const DEFAULT_GOAL = "按岗位职责执行本次任务";
@@ -64,6 +65,7 @@ export class EmployeeRunService {
    */
   async execute(
     trigger: EmployeeTrigger,
+    missedMeta?: MissedPeriodsMeta,
   ): Promise<{ status: "ran" | "skipped"; sessionId?: string }> {
     const employee = await this.employeeRepo.findOne({
       where: { id: trigger.employeeId },
@@ -132,6 +134,15 @@ export class EmployeeRunService {
         // P1.2 notify.send 的范围依据：员工所属 project 快照进会话上下文
         // （模型不可改）；projectId 为空 = 仅全局渠道。
         projectId: employee.projectId ?? null,
+        // G1 补发追溯：本次是长 outage 后的补发、漏了几拍、补的是哪一拍。
+        // 快照进 context（模型可见不可改），可从会话记录反查是否为补发。
+        missedPeriods: missedMeta?.missedPeriods ?? 0,
+        lastFiredAt: missedMeta?.lastFiredAt
+          ? missedMeta.lastFiredAt.toISOString()
+          : null,
+        firedForSlot: missedMeta?.firedForSlot
+          ? missedMeta.firedForSlot.toISOString()
+          : null,
       },
       // 无人值守会话：scope 保守为空，工具面由 employee_run 白名单（只读集）收窄。
       scope: {},

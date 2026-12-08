@@ -235,7 +235,10 @@ describe("EmployeeTriggerService", () => {
     await service.scanDue();
 
     expect(runService.execute).toHaveBeenCalledTimes(1);
-    expect(runService.execute).toHaveBeenCalledWith(due);
+    expect(runService.execute).toHaveBeenCalledWith(
+      due,
+      expect.objectContaining({ missedPeriods: expect.any(Number) }),
+    );
     expect(runService.execute).not.toHaveBeenCalledWith(future);
 
     // 到期行：last_run_at 写入、next_run_at 推进；未到期行原样。
@@ -315,7 +318,10 @@ describe("EmployeeTriggerService", () => {
     await service.scanDue();
 
     expect(runService.execute).toHaveBeenCalledTimes(1);
-    expect(runService.execute).toHaveBeenCalledWith(due);
+    expect(runService.execute).toHaveBeenCalledWith(
+      due,
+      expect.objectContaining({ missedPeriods: expect.any(Number) }),
+    );
     expect(due.lastRunAt).not.toBeNull();
   });
 });

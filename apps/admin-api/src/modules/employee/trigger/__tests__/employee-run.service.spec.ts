@@ -212,6 +212,39 @@ describe("EmployeeRunService", () => {
     expect(ctx.instruction).toBe("按岗位职责执行本次任务");
   });
 
+  it("(e3) G1 补发追溯：missedPeriods/lastFiredAt/firedForSlot 快照进会话 context", async () => {
+    seedEmployee();
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    await service.execute(trigger, {
+      missedPeriods: 2,
+      lastFiredAt: new Date("2026-06-15T11:58:00.000Z"),
+      firedForSlot: new Date("2026-06-15T12:04:00.000Z"),
+    });
+
+    const ctx = sessions.create.mock.calls[0][0].context;
+    expect(ctx.missedPeriods).toBe(2);
+    expect(ctx.lastFiredAt).toBe("2026-06-15T11:58:00.000Z");
+    expect(ctx.firedForSlot).toBe("2026-06-15T12:04:00.000Z");
+  });
+
+  it("(e4) 未传补发元数据：context 兜底 missedPeriods=0、时间戳 null", async () => {
+    seedEmployee();
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+    await service.execute(trigger);
+
+    const ctx = sessions.create.mock.calls[0][0].context;
+    expect(ctx.missedPeriods).toBe(0);
+    expect(ctx.lastFiredAt).toBeNull();
+    expect(ctx.firedForSlot).toBeNull();
+  });
+
   it("白名单：employee_run 只读集 + 唯一受控外发例外 notify.send，不含 write/delete/trigger 类工具", () => {
     const allow = SESSION_TOOL_ALLOWLIST.employee_run;
     expect(Array.isArray(allow)).toBe(true);
