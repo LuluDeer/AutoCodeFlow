@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 253 轮 · kill HTTP 端点与工作台抖动真栈验收）
+
+本轮基于 `aa2142eb`，由 `r253-kill-http`、`r253-wb-jitter` 两个新模型 agent 做独立真栈验收。lead 核对副作用与清理；本轮无产品代码改动。
+
+- **kill 真 HTTP。** admin 生产 `ExecutorService.notifyExecutorKill()` 用真实 axios 发到 executor-node 的 `POST /api/executions/:executionId/kill`（真 SSRF 守卫放行私网地址）；执行器真实进程树被组杀，组长与忽略 SIGTERM 的孙进程均退出，终态回调与本地 meta 都是 `failed/killed/exitCode=137`，admin 侧调用不抛错。此前几轮只证明到 admin 扇出入口，本轮覆盖真实 admin→executor HTTP 网络段和真实进程终止。未启动 admin-api Nest/PG/Redis，也未走 TaskService 的 DB 状态/属主守卫。
+- **工作台抖动。** L4 真栈覆盖 bootstrap 详情延迟、bootstrap 两次 503+axios 重试、首条 SSE abort 后重连，以及 synced 后迟到 running REST 的负面对照：4/4 绿，终态帧与 synced 到达时 `readyState=1`，UI 收敛到真 PG 的权威 steps/conclusion/artifacts，不回退 running，无重复建流或重复权威重读。控制面只注入 REST 时序/失败与首条 SSE abort；SSE 帧、JWT/ticket、权威详情和 DB 都走真栈。边界：`resync_required` 未稳定复现（真后端需订阅队列溢出），用 SSE abort 重连同类恢复覆盖；synced 后永久 stale running 时无法生成 conclusion，但真生产 REST 读真 PG，记为边界；admin-web 为 vite dev，非生产 bundle。
+- **验收级别。** kill 为真实进程内集成 + 真实 admin→executor 私网 HTTP；工作台为真 PG/Redis/Nest/Chromium 的 L4，带受控 REST/SSE 时序。两条切片自建容器、进程和端口均已清理，历史 `infra-*` / `acf-r243-*` 未触碰。
+- **下一轮。** 继续审计剩余可验证边界：真实 `resync_required` 溢出、admin-api 完整 kill 入库、广播混合超上限删除目标，以及工作台生产 bundle + 真栈抖动。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 252 轮 · scheduler 超上限边界与 MCP path 组合条件）
 
 本轮基于 `7f66994c`，由 `r252-scheduler-cap`、`r252-path-combo` 两个新模型 agent 推进。lead 复核真栈副作用、守卫红绿和接线。

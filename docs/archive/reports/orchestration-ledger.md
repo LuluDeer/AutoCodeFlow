@@ -2368,6 +2368,13 @@
 - MCP：守卫支持安全合取与 continue/break 早退，||/取反/三元仍保守红；selftest 21/21，真仓 66/66，wired 124/124。
 - 验收级别：scheduler L3 真进程内集成；守卫静态 + 黑盒 selftest。详见[第 252 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 273 — 2026-12-08（kill HTTP 端点与工作台抖动真栈验收）
+
+- 输入：`r253-kill-http`、`r253-wb-jitter` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- kill：admin 生产 notifyExecutorKill 经真实私网 HTTP 到 executor-node，组长/忽略 SIGTERM 孙进程均被回收，回调与 meta 均 failed/killed/137。
+- 工作台：L4 真 PG/Redis/Nest/Chromium 覆盖 bootstrap 延迟、503 重试、SSE abort 重连与迟到 REST，4/4 绿；权威数据来自真 PG，不回退 running。
+- 边界：未走 admin-api DB kill 状态/属主守卫；resync_required 未稳定复现，生产 bundle+真栈抖动未覆盖。详见[第 253 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
