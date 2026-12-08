@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 281 轮 · Phase 0 生产加固：故障切换 / 优雅停机 / 可观测性 / 运行前提 / 真机走查）
+
+**一句话：敢给内部试点用了——单项目、全局通知渠道、≤2 副本、有值班人看告警；还不敢无人值守跑多项目或跨机房。** 依据见下（凡带数字的都是实测，非静态推断）。
+
+- **多副本接管（真实双进程 + 真 PG/Redis）**。硬崩溃（`kill -9`）接管被 90s 锁 TTL 绑定：实测 kill→接管 **90.5s**，跨 1 拍内由新 leader 迟到补发（迟到约 60s），9 拍全程无同拍双派、无旧 leader 复活。TTL 90s 是扛 GC 停顿（实测 28~40s）的刻意设计，**不要调小**。优雅停机（SIGTERM）则是 **0.3s 退出、锁 145ms 内释放、接管 ≤0.5s**，无 TTL 等待。
+- **优雅停机根因与修复**。`BullModule.forRootAsync` 自建的根 ioredis 不被 Queue/Worker.close() quit，`status=ready` 挂住事件循环，SIGTERM 每次都拖到 15s ShutdownGuard 强退（exit 1）。`AppModule` 末尾 `onApplicationShutdown` 统一 quit（竞态 disconnect 兜底）后实测 **43~81ms exit 0**。另把 `RedisLockService`/`LeaderGateService` 的 destroy 改为「先停 watchdog、再有界 release（1s race）」，否则锁要等 TTL 过期才可被抢。**有界语义**：卡死在途 job 仍会 15s 强退、job 留在 active 靠 ≥60s stale 扫描回收 → 部署 `terminationGracePeriodSeconds` 应 **≥20s**。
+- **漏拍不再无声**。长 outage 实测（停 269s 错过 3 拍）：仍只补最近一拍、**不逐拍回放**，但新增 warn + 会话 context 的 `missedPeriods/lastFiredAt/firedForSlot`，补发可追溯。`missedPeriods==1` 是相邻正常拍，安静。
+- **follower 可观测**。`LOG_LEVEL=info` 时 follower 两条 debug 计数 **0**、`debug` 时 **11**（全局 logLevels 已生效；此前 DI Logger 不继承）。多副本排障可以靠它。
+- **运行前提固化**。`AI_ALLOW_PRIVATE_NETWORK` / `NOTIF_ALLOW_PRIVATE_NETWORK` 已进两份 `.env.example`（带「为什么需要/什么场景该关」注释）、`docs/deployment.md` 最小 env 清单，并新增启动期私网预检（warn 不阻断，四场景实测：私网未开→告警、开启→消失）。调试/灰度实例必须用独立 `REDIS_DB`，否则会抢同一把 `scheduler:leader`（实测发生过）。
+- **真机走查修掉 4 个缺陷**：① 归档员工的草稿仍可经 API 发布（后端守卫缺失，已补 + 单测）；② 空表单校验失败冒泡成全局「页面加载出错」横幅；③ 发布确认没提"触发器重建/线上生效"；④ 归档确认没提"触发器停用/不可再发布"。真机端到端补了最后一环：发布 `*/2` 员工 → 两拍真实运行 → 会话列表与详情在浏览器可见 4 次工具调用。
+- **i18n 存量红按数字收口**：单个键下沉 shell 只 +192B raw，而给三条路由挂 inbox 单元要把 10.92KB 词条带进壳层（且 `/` 就是 MainLayout，B 方案在首屏等价于 A）→ 只迁移该键。顺带把 3 个 `empDetail` 孤儿键判定为「该用没用」并接线。
+- **数据健康**：指向 `192.168.1.229:4599`（接收器已停）的 webhook 渠道改为 `enabled=false`、**保留行**，写审计 `notification.channel.disable_offline_target`；实测发送路径返回 `skipped` 无外发。全库/全 env 扫描无第二条死渠道。
+- **Phase 1 设计冻结**：`docs/adr/adr-047-digital-employee-phase1-evaluation-and-grants.md`——`employee_grant` 用写库侧触发器强制「只能收窄」(D-42)、`memory` 用 CHECK + 前缀索引强制「员工×用户」隔离 (D-41)，四层求值链路与 reason 码/审计字段成文，纯设计不含迁移。
+- **提交**：`408bdb94` 停机/可观测性/运行前提、`8ca5b96f` 漏拍可观测、`b3787967` 走查四缺陷、`c6c66aee` i18n 与审计标签、`ab34a7bd` ADR-047（均在 develop，未 push）。
+- **已知风险（不动，但要写进值班手册）**：R1 竞选抛错 fail-open（`isLeader=true` 无锁），实测被 DB `claimTaskTrigger` 挡住未双派，属可用性优先取舍；O1 `scheduler:leader` 与 `cron:leader` 各自竞选可分裂，派发权威**只认** `scheduler:leader`。
+- **下一轮优先级**：① Phase 1 迁移落地前先确认运行库镜像是否支持 pgvector（否则 `memory.embedding` 挪 Phase 2）；② 真会话级（在线执行器 + LLM）的 SIGTERM 在途排空对照仍未跑（本轮只有 BullMQ 队列替身级 + 一次 11.6s 真实排空观测）；③ `audit_logs.created_at` 是 naive timestamp，手工 SQL 写入会按 UTC 落库（本轮审计 688 行有此 8h 口径差，append-only 无法回改，建议统一写入口径）。
+
 ## 本次交接（2026-12-08 第 280 轮 · P1.2 employee_run 受控通知工具 notify.send）
 
 本轮在 develop 工作区新增 `notify.send`：无人值守员工可向中台**已配置且启用**的渠道发通知，但不构成任意外发通道。单测/内存替身级别；未做真栈 DB 投递断言。
