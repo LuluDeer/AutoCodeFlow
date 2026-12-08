@@ -149,7 +149,9 @@ export const router = createBrowserRouter(
         },
         {
           path: 'employees/:id',
-          element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
+          // 编辑器经 api/capabilities 引用 capabilities.* 词条（invalidJsonObject 等），
+          // gate 必须同拍装载 capabilities 单元，否则冷进详情页会闪 raw key。
+          element: <RequireAdmin>{gatedPage(['employeeDetail', 'capabilities'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
         },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，

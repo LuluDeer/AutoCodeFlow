@@ -3,7 +3,7 @@
 > 状态：**规划稿 · Phase 0 已具备开工条件**
 > 日期：2026-12-08（2026-12-08 更新：Q-01/02/03/07/08/10 已拍板，见 §2.7 与 §6）
 > 代码基线：`develop` @ 2026-12-08
-> 上游文档：[ADR-040 Scope 合并](adr-040-capability-and-merge-rules.md) · [ADR-042 工作台垂直切片](adr-042-workbench-vertical-slice.md) · [ADR-044 企业管控 + 客户端自主](../adr/adr-044-enterprise-control-client-autonomy.md) · [09-permission-profiles](../design/agent-and-deployment/09-permission-profiles.md)
+> 上游文档：[ADR-040 Scope 合并](../adr/adr-040-capability-and-merge-rules.md) · [ADR-042 工作台垂直切片](../adr/adr-042-workbench-vertical-slice.md) · [ADR-044 企业管控 + 客户端自主](../adr/adr-044-enterprise-control-client-autonomy.md) · [09-permission-profiles](../design/agent-and-deployment/09-permission-profiles.md)
 
 ---
 
@@ -33,7 +33,7 @@
 |---|---|---|
 | 生命周期 | 会话开始 / 结束 | 常驻，跨会话、跨月 |
 | 身份 | 无（或绑当前用户） | 独立实体 ID + 版本 |
-| 权限来源 | 当前用户权限 | 员工岗位能力 ∩ 使用授权 ∩ 会话授予 |
+| 权限来源 | 当前用户权限 | 四层收窄：`managed`（中台硬策略层，不可被本地突破）∩ `employee`（岗位能力）∩ `grant`（使用授权）∩ `session`（会话授予），详见 §3.4 |
 | 记忆 | 会话内上下文 | 四域持久记忆 + 工作事实 |
 | 使用者 | 1 对 1 | 多对 1，会话隔离 |
 | 触发 | 用户发起 | 用户发起 + cron + 事件 |
@@ -137,7 +137,7 @@
 
 ### 3.1 实体关系
 
-```
+```text
         ┌──────────────┐
         │   employee   │ 数字员工（组织资产）
         └──────┬───────┘
@@ -277,7 +277,7 @@
 
 ### 3.3 节点状态机
 
-```
+```text
 [未注册]
    │ 登录（业务人员）
    ▼
@@ -302,7 +302,7 @@ personal:online ──锁屏/退出──▶ personal:offline
 
 ### 3.4 权限求值链路
 
-```
+```text
 请求进入
   │
   ├─ 1. 解析 actor(employee) / subject(user) / thread / node
@@ -313,11 +313,14 @@ personal:online ──锁屏/退出──▶ personal:offline
   │
   ├─ 4. 取会话级授予（本地能力，按会话申请）          → S
   │
-  ├─ 5. effective = E ∩ G ∩ S
+  ├─ 5. 能力集求交（集合层面收窄，不产出决策）：
+  │     effective = E ∩ G ∩ S
+  │     E = 岗位能力集，G = grant 授权子集，S = 会话级授予
   │
-  ├─ 6. 逐能力求决策：
+  ├─ 6. 逐能力策略决策（对 effective 内每条能力）：
   │     aggregateDecisions([managed, employee, grant, session])
-  │     → allow / ask / deny（any-deny 生效，空 → ask）
+  │     → allow / ask / deny（any-deny 生效：任一 deny → deny；
+  │       决策集为空回落 ask，fail-closed）
   │
   ├─ 7. deny → 拒绝并审计；ask → 挂起等审批；allow → 继续
   │
@@ -491,7 +494,7 @@ personal:online ──锁屏/退出──▶ personal:offline
 
 ## 6. 待定边界（需要拍板）
 
-**2026-12-08 已拍板 5 条**：Q-01 → D-41、Q-02 → D-42、Q-03 → D-43、Q-07 → D-38、Q-08 → D-39、Q-10 → D-44。原表保留供追溯。
+**2026-12-08 已拍板 6 条**：Q-01 → D-41、Q-02 → D-42、Q-03 → D-43、Q-07 → D-38、Q-08 → D-39、Q-10 → D-44。原表保留供追溯。
 
 | ID | 问题 | 结论 | 状态 |
 |---|---|---|---|

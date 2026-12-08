@@ -268,6 +268,7 @@
     "check:i18n-zh-translation:selftest": "node scripts/check-i18n-zh-translation.mjs --selftest",
     "gen:error-i18n": "node scripts/gen-error-i18n.mjs",
     "check:error-i18n-drift": "node scripts/gen-error-i18n.mjs --check",
+    "check:i18n-units": "node apps/admin-web/scripts/gen-i18n-units.mjs --check",
     "check:error-migration": "node scripts/check-error-migration.mjs --selftest && node scripts/check-error-migration.mjs",
     "//check:mcp-path-safety": "R250/R251/R252：MCP `call(method, path)` 的 path 模板插值静态守卫。R249 只把 deploy_app / create_task_from_template 两处响应 id 直拼 path 改掉，仍靠逐调用点约定；本守卫扫 tools.ts + tools/ 递归下所有 .ts，按块抽取 schema 绑定（含模块级 *_SCHEMA 常量）/ URLSearchParams / encodeURIComponent / 同表达式 UUID 校验四类证据，拒绝未校验的响应值与降级成 z.string() 的入参，path 存变量再传按结构红点名。R251 补强三处自述盲区：校验必须支配同一 path 表达式的调用点（if/return guard 直形，兄弟分支复用不再放行）、间接布尔别名 const ok=validator(expr)+if(ok)/if(!ok) 安全支持不误报、模块级 *_SCHEMA 名与块内引用先剥注释再判定。R252 在不放宽误报边界的前提下支持真实安全组合：顶层 `&&` 合取里的非取反校验项（如 `if (okA && UUID_SHAPE.test(x.id))`）与 `continue`/`break` 负数形态（`if (!UUID_SHAPE.test(x.id)) continue;` 覆盖同作用域后续调用）不再误报；`||` 组合、整组取反 `!(A && validator(e))`、取反合取项、三元短路、字符串里的假 `return` 文案仍保守红并由 selftest 钉住。零依赖、离线、秒级；--selftest 21 例（原 13 例 + R252 新增 2 正例/6 反例）。",
     "check:mcp-path-safety": "node scripts/check-mcp-path-safety.mjs --selftest && node scripts/check-mcp-path-safety.mjs",

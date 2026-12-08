@@ -125,6 +125,12 @@ sem: ## 中文需求语义检索，用法：make sem Q="任务超时怎么重试
 check: ## 改动后的验收门：sync + 受影响包 typecheck + 改动文件 lint + 相邻测试
 	@node scripts/check.mjs $(if $(FILES),--files "$(FILES)",) $(if $(NO_SYNC),--no-sync,)
 
+i18n-units: ## 重新生成 admin-web i18n 单元清单（units.generated.ts）
+	cd apps/admin-web && npm run i18n:units
+
+check-i18n-units: ## 校验 units.generated.ts 与 bundle 文件系统无漂移（不一致 exit 1）
+	cd apps/admin-web && npm run check:i18n:units
+
 # ── 数据库 ────────────────────────────────────────────────────
 db-migrate: ## 运行数据库迁移
 	cd apps/admin-api && npm run migration:run
