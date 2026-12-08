@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 274 轮 · outbox 脱敏与工作台重连/重放幂等）
+
+本轮基于 `89cb95f1`，由 `r274-outbox-sanitize`、`r274-wb-reconnect`、`r274-wb-seq-dedup` 三个新模型 agent 推进。lead 复核合并回归和提交前门。
+
+- **outbox 防御性脱敏。** `DeferredSettleOutbox.enqueue` 在 JSON.stringify 前对 `signal.args` 再过一次 `sanitizeArgs`，其余五字段原文、字段顺序不变，确定性成员与 TTL/ZADD NX/drain 语义未动。注入 password/apiKey 的两条红例修后 12/12；旧实现确实把明文写进 member。
+- **工作台二次断线。** `promotedFromPolling` 原先在第一次 healthy poll promotion 后永不复位，第二次 SSE 断线时永久停在 REST 轮询和降级横幅。`attachStream()` 现在为每个新 SSE client 复位该门，每个新流重新获得一次提升额度；两次 reconnecting→healthy poll→live 从旧实现 2 个 client 变为 3 个且末态 live。相关 5 files 27/27，bootstrap 抖动、终态不重连、切会话 reset 对照组均未回归。
+- **durable delta 重放去重。** `applyWorkbenchFrame` 对带 seq 的 durable token_delta 原先无条件追加，重放+实时队列重叠时正文翻倍；现在以 step 存在性与 role 匹配作幂等判定，重复 seq/较旧 seq 不再追加，无 seq 的实时 delta 与 role 冲突分支行为不变。2 条红例转绿，workbench 26 files 143/143。
+- **边界与下一轮。** 均为单测/内存替身（outbox 为 jest mock，hook 为 mock SSE/REST，stream 为纯函数）；未做真浏览器路径。下一轮优先浏览器 L4 验证两次断线横幅消失、重放文本不翻倍，并继续 NFS staging 与真实用户路径审计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 273 轮 · outbox 长中断真栈与并发对抗验收）
 
 本轮基于 `c214f0e8`，由 `r273-outbox-real`、`r273-outbox-adversarial` 两个新模型 agent 做独立真栈/对抗验收。lead 核对 SQL/ZSET 副作用与清理；本轮无产品代码改动。

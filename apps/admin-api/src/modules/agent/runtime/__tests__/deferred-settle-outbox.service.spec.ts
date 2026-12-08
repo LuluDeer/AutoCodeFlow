@@ -263,4 +263,79 @@ describe("r272-A · DeferredSettleOutbox", () => {
     await service.onModuleDestroy();
     expect(m.quit).toHaveBeenCalledTimes(1);
   });
+
+  // r274：enqueue 必须对 signal.args 做二次脱敏（上游 sanitizeArgs 不是信任边界）。
+  it("S1 enqueue 对 signal.args 二次脱敏：password 明文不落 member，替换 [REDACTED]", async () => {
+    const service = new DeferredSettleOutbox(makeConfig());
+    const client = fakeClient();
+    service.setClient(client as never);
+
+    const signal = {
+      ...SIGNAL,
+      args: { sopId: "x", password: "sk-live-SECRET" },
+    };
+    const ok = await service.enqueue("s-1", "c1", signal, 1_700_000_000_000);
+
+    expect(ok).toBe(true);
+    const member = (client.zadd as jest.Mock).mock.calls[0][3] as string;
+    // 旧实现会把 password 原值写进 member —— 下面两条在旧实现上红。
+    expect(member).not.toContain("sk-live-SECRET");
+    expect(member).toContain('"password":"[REDACTED]"');
+    // signal 其它五字段仍原文。
+    const parsed = JSON.parse(member) as DeferredSettleEntry;
+    expect(parsed.signal.approvalKey).toBe(signal.approvalKey);
+    expect(parsed.signal.toolName).toBe(signal.toolName);
+    expect(parsed.signal.tier).toBe(signal.tier);
+    expect(parsed.signal.errorMessage).toBe(signal.errorMessage);
+    expect(parsed.signal.durationMs).toBe(signal.durationMs);
+    expect(parsed.signal.args).toEqual({ sopId: "x", password: "[REDACTED]" });
+  });
+
+  it("S2 正常字段逐字不变、确定性 member 不变，且不篡改调用方 signal.args", async () => {
+    const service = new DeferredSettleOutbox(makeConfig());
+    const client = fakeClient();
+    service.setClient(client as never);
+
+    const args = { sopId: "x", count: 3, ok: true };
+    const signal = { ...SIGNAL, args };
+    await service.enqueue("s-1", "c1", signal, 1_700_000_000_000);
+
+    const member = (client.zadd as jest.Mock).mock.calls[0][3] as string;
+    const parsed = JSON.parse(member) as DeferredSettleEntry;
+    expect(parsed.signal.args).toEqual({ sopId: "x", count: 3, ok: true });
+    expect(signal.args).toEqual({ sopId: "x", count: 3, ok: true });
+    // 与未脱敏形态逐字一致 ⇒ 确定性语义未被破坏。
+    expect(member).toBe(
+      JSON.stringify({
+        sessionId: "s-1",
+        toolCallId: "c1",
+        signal,
+        enqueuedAt: 1_700_000_000_000,
+      }),
+    );
+  });
+
+  it("S3 嵌套对象/数组中的凭据键递归 [REDACTED]", async () => {
+    const service = new DeferredSettleOutbox(makeConfig());
+    const client = fakeClient();
+    service.setClient(client as never);
+
+    const signal = {
+      ...SIGNAL,
+      args: {
+        params: { sopId: "x", password: "sk-live-NESTED" },
+        items: [{ apiKey: "sk-live-ARR", name: "ok" }],
+      },
+    };
+    await service.enqueue("s-1", "c1", signal, 1_700_000_000_000);
+
+    const member = (client.zadd as jest.Mock).mock.calls[0][3] as string;
+    expect(member).not.toContain("sk-live-NESTED");
+    expect(member).not.toContain("sk-live-ARR");
+    const parsed = JSON.parse(member) as DeferredSettleEntry;
+    expect(parsed.signal.args).toEqual({
+      params: { sopId: "x", password: "[REDACTED]" },
+      items: [{ apiKey: "[REDACTED]", name: "ok" }],
+    });
+  });
 });

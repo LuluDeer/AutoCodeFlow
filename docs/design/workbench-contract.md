@@ -106,7 +106,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 
 | 行为 | 入口 | 语义（不得变） |
 |---|---|---|
-| **SSE 直播** | `useWorkbenchLiveSession`（`hooks/workbench/useWorkbenchLiveSession.ts`） | SSE 事件名只认 `event/delta/synced/resync_required/error`；失败才落 REST 轮询 `POLL_INTERVAL_MS=2000`；`workbenchStreamQuery(lastSeq)` 回 `{fromSeq:lastSeq}`（**不是 lastSeq+1**）；会话切换靠 effect 卸载关流，"一页两流"结构上不可能 |
+| **SSE 直播** | `useWorkbenchLiveSession`（`hooks/workbench/useWorkbenchLiveSession.ts`） | SSE 事件名只认 `event/delta/synced/resync_required/error`；失败才落 REST 轮询 `POLL_INTERVAL_MS=2000`；`workbenchStreamQuery(lastSeq)` 回 `{fromSeq:lastSeq}`（**不是 lastSeq+1**）；会话切换靠 effect 卸载关流，"一页两流"结构上不可能；每次 `attachStream()` 建立新 client 都复位 `promotedFromPolling`，故每次断连都允许一次 healthy poll→live 恢复，不会永久停在 polling |
 | **锚点恢复** | `readSessionId()`（URL `?session=` 优先 → localStorage）、`readWorkbenchAnchor/persistWorkbenchAnchor/clearWorkbenchAnchor`、`sessionAnchor(commit, cardHash, goal)` | 三件齐（commit + cardHash + goal）才算完整锚点；`WorkbenchPage` 里 `activeAnchor = sessionAnchor(...) ?? restoredAnchor`；`restore(id)` 必清 `detail/error/actionError/historyTruncated/lastSeq` |
 | **审批处置** | `WorkbenchPage.handleDecide(key, 'grant'\|'deny'\|'withdraw'\|'grant-session')` | `grant-session` 只置前端策略并降级成一次 `grant`；后端仍逐单收 grant。`ok:false` ⇒ 写 `actionError`（有 `reason` 原样展示，无则 `agents.approval.decideFailed`）、**不 refresh**、不制造假成功 |
 | **会话级自动允许** | `sessionAutoGrant` + `autoGrantKeysRef`/`autoGrantAttemptRef` + 2 个 effect（`WorkbenchPage.tsx:161-206`） | 只处理"新出现 + pending + canDecide + 未处置过"；失败后把本轮 key 从去重集合摘掉、关策略、置 `autoGrantFailedKeys`，错误位提示 `workbench.approval.autoGrantPartialFailed` 并给 `retryAutoGrant` 出口；`sessionId` 变化时全部重置 |
@@ -225,7 +225,7 @@ router.tsx:113  lazy → pages/WorkbenchPage.tsx
 | 文件（行数） | 断言什么 | 分类 | 关键行 |
 |---|---|---|---|
 | `workbench-live-contract.test.ts` (209) | 用后端真实 SSE 帧名（`event`/`delta`）驱动；禁止前端自造顶层 `type` | B | `vi.mock('../api/sse-client')` :16，import `useWorkbenchLiveSession` :9-10 |
-| `workbench-sse-resume.test.ts` (148) | `fromSeq=lastSeq`（非 +1）；`resync_required` 必须**重建 SSE**，不能只 REST 重取 | B | :13-15 mock，:9-11 import |
+| `workbench-sse-resume.test.ts` (258) | `fromSeq=lastSeq`（非 +1）；`resync_required` 必须**重建 SSE**，不能只 REST 重取；R274 两次 reconnecting→healthy poll→live 必得 3 个 client 且终态 live，对照组覆盖 bootstrap 失败恢复/终态不重连/切会话重置 | B | :13-15 mock，:9-11 import，:180-258 R274 |
 | `workbench-session-guards.test.tsx` (154) | 刷新等待期切会话，旧 A 快照不覆盖 B；`loadMore` 先发后到不覆盖 `reload` 结果 | B | :95-105 / :143-152 |
 | `src/pages/workbench/session-status.test.ts` (21) | `isTerminalStatus` 真值集（含 `budget_exceeded`/`canceled`/`aborted`）与 `waiting_input` 可恢复不可终态 | B | 全文 |
 | `src/pages/workbench/workbench-helpers.test.ts` (85) | stream reducer（`parseWorkbenchFrame`/`applyWorkbenchFrame`/`maxObservedSeq`）+ `formatBytes/sessionFallbackTitle/statusTone` | B | 全文 |

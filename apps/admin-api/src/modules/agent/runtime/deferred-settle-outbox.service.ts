@@ -19,6 +19,7 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
 import type { ToolCallSettleSignal } from "./agent-runtime.service";
+import { sanitizeArgs } from "../tools/agent-sanitize.util";
 
 /** 固定 key（与 r271 设计稿的 `agent:settle-deferred` 不同：以本契约为准）。 */
 export const DEFERRED_SETTLE_KEY = "acf:agent:deferred-settle:v1";
@@ -115,11 +116,19 @@ export class DeferredSettleOutbox implements OnModuleDestroy {
     now: number = Date.now(),
   ): Promise<boolean> {
     try {
+      // r274：上游 ToolExecutorService 已 sanitizeArgs，但 enqueue 是 Redis 落盘的
+      // 最后一道契约边界——调用方多塞的凭据字段不能明文进 member。这里对
+      // signal.args 做二次脱敏；其余五字段保持原文，字段顺序不变 ⇒ member 仍确定性。
+      // sanitizeArgs 返回新对象，不改写调用方传入的 signal.args。
+      const safeSignal: ToolCallSettleSignal = {
+        ...signal,
+        args: sanitizeArgs(signal.args),
+      };
       // 固定字段顺序：同一 (sessionId, toolCallId, signal, now) 逐字同 member。
       const entry: DeferredSettleEntry = {
         sessionId,
         toolCallId,
-        signal,
+        signal: safeSignal,
         enqueuedAt: now,
       };
       const member = JSON.stringify(entry);

@@ -205,7 +205,8 @@ export function applyWorkbenchFrame(
     // current streaming step of the same role instead of contaminating the
     // last persisted step (often the user message that started this turn).
     const role = frame.type.startsWith('reasoning') ? 'reasoning' : 'assistant';
-    let seq = typeof frame.seq === 'number' ? frame.seq : deltaStepSeq(next.steps, role);
+    const explicitSeq = typeof frame.seq === 'number' ? frame.seq : null;
+    let seq = explicitSeq ?? deltaStepSeq(next.steps, role);
     let previous = next.steps.find((s) => s.seq === seq);
     // A durable delta with an explicit seq must never overwrite a step of a
     // different role (event seq and step seq are independent namespaces).
@@ -216,8 +217,18 @@ export function applyWorkbenchFrame(
       // existing content is overwritten instead of appended.
       previous = next.steps.find((s) => s.seq === seq);
     }
-    const content = `${previous?.content ?? ''}${text}`;
-    next = { ...next, steps: mergeStep(next.steps, { seq, role, content }) };
+    // R274: a durable event seq identifies exactly one token_delta. When the
+    // replay queue overlaps the live stream the same seq can arrive twice;
+    // re-appending would double the text. If the target step already exists
+    // for this explicit seq (and still matches the role), the event was
+    // already applied — skip it. The role-conflict path above rewrites `seq`
+    // away from `explicitSeq`, so it stays appendable; seq-less realtime
+    // deltas (which carry no event seq) also stay appendable.
+    const alreadyApplied = explicitSeq !== null && seq === explicitSeq && !!previous;
+    if (!alreadyApplied) {
+      const content = `${previous?.content ?? ''}${text}`;
+      next = { ...next, steps: mergeStep(next.steps, { seq, role, content }) };
+    }
   }
 
   if (frame.type.includes('phase') && frame.phase) {

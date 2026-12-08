@@ -95,4 +95,26 @@ describe('工作台 SSE delta 的落点与 role 分流', () => {
       expect.objectContaining({ seq: 3, role: 'assistant', content: '结论，完成' }),
     ]);
   });
+
+  // R274：durable event 的 seq 唯一对应一个 token_delta。重放队列与实时流重叠时
+  // 同一 seq 可能二次到达；旧实现按 seq 追加会把文本翻倍。
+  it('同一 seq 的 durable token_delta 重放两次只追加一次', () => {
+    const durable = { type: 'token_delta', seq: 4, text: '一次输出' };
+    const first = applyWorkbenchFrame(detailWithUserStep(), durable);
+    const replayed = applyWorkbenchFrame(first, durable);
+
+    expect(replayed.steps.find((s) => s.seq === 4)?.content).toBe('一次输出');
+    expect(replayed.steps.filter((s) => s.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('较旧 seq 的 durable token_delta 重放不回退、不重复', () => {
+    const older = { type: 'token_delta', seq: 2, text: '前文' };
+    const newer = { type: 'token_delta', seq: 3, text: '后文' };
+    let state = applyWorkbenchFrame(detailWithUserStep(), older);
+    state = applyWorkbenchFrame(state, newer);
+    state = applyWorkbenchFrame(state, older); // 较旧 seq 重放
+
+    expect(state.steps.find((s) => s.seq === 2)?.content).toBe('前文');
+    expect(state.steps.find((s) => s.seq === 3)?.content).toBe('后文');
+  });
 });

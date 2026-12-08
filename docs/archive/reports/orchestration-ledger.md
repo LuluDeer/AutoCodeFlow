@@ -2513,6 +2513,13 @@
 - 对抗：双进程并发 drain 57/57，NX/TTL/批量/畸形成员/Redis 故障/无凭据泄露；记录 outbox 自不脱敏的契约前提。
 - 验收级别：L3 真进程内集成。详见[第 273 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 294 — 2026-12-08（outbox 脱敏与工作台重连/重放幂等）
+
+- 输入：`r274-outbox-sanitize`、`r274-wb-reconnect`、`r274-wb-seq-dedup`，显式新模型。
+- outbox：args 二次 sanitize，红 2 例转绿，12/12。
+- 工作台：二次断线不再永久轮询（27/27）；durable delta 按 step 存在性去重（143/143）。
+- 验收级别：单测/内存替身；浏览器 L4 与 NFS staging 仍待后续。详见[第 274 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

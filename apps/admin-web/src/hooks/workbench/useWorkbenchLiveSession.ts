@@ -184,6 +184,10 @@ export function useWorkbenchLiveSession({
       const epoch = ++streamEpoch;
       syncedReceived = false;
       replayTerminalSeen = false;
+      // R274：每个新建的 SSE client 都重新授予一次 healthy poll → live 提升额度。
+      // 断连后轮询恢复会再次 attachStream；若不在此复位，第二次断连时
+      // promotedFromPolling 仍为 true，用户永久停留在 REST 轮询与降级横幅。
+      promotedFromPolling = false;
       client?.close();
       const events: Record<string, (e: MessageEvent) => void> = {};
       for (const name of SSE_EVENTS) {
