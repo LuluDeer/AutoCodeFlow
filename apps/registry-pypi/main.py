@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Depends
@@ -472,6 +473,15 @@ UPLOAD_SUFFIX = ".upload"
 # R247: per-artifact 锁文件后缀。锁落在 PACKAGES_DIR 根，但 is_meta_file 同样
 # 过滤它——防止未来误落包目录时作为制品出现在索引/下载面。
 LOCK_SUFFIX = ".lock"
+# R257 代际锁协议（常驻全局锚 A + 每制品代际文件 G_K + 在途持有者 E + L_{K,G}）。
+# 全部放在共享卷 PACKAGES_DIR 的包根/隐藏目录、全部以 LOCK_SUFFIX 结尾以复用
+# is_meta_file；rmtree 只删包目录，不触及这些 inode。协议受显式开关 gate，
+# 默认关闭时完全走 R247 旧稳定锁路径且禁用 GC（混部期间不得锁分裂）。
+_GEN_ENABLED_FLAG = ".registry-lock-gen-enabled.lock"  # 共享卷开关：存在即开启
+_LOCK_ANCHOR_NAME = ".registry-lock-anchor.lock"        # 常驻全局锚 A，永不 unlink
+_GEN_DIR_NAME = ".registry-lock-gen"                    # G_K 目录：<K>.lock
+_INFLIGHT_DIR_NAME = ".registry-lock-inflight"          # E 目录：<K>.<G>.<uuid>.lock
+_GEN_ID_RE = re.compile(r"[0-9a-f]{32}")                # secrets.token_hex(16)
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 # R261: sidecar 比制品旧超过该间隔才判定为「旧代残留」，值得付一次全文件
 # I/O 做校验并自愈。上传面先写制品再写 sidecar（sc.mtime >= path.mtime），
@@ -636,6 +646,15 @@ def _maybe_sweep_stale_uploads() -> None:
         return
     if removed:
         logger.info("swept %d stale .upload temp file(s)", removed)
+    # R257: 代际锁 GC 与 .upload 清扫共用启动/周期入口；受协议开关 gate，关闭时
+    # no-op（防混部锁分裂）。GC 绝不触碰制品/sidecar，且异常绝不影响上传。
+    try:
+        reclaimed = _gc_all_generations()
+    except Exception:  # pragma: no cover - GC 绝不影响上传
+        logger.exception("generation lock GC failed")
+        return
+    if reclaimed:
+        logger.info("reclaimed %d retired generation lock(s)", reclaimed)
 
 
 # ── 上传面文件名闸（R90-A1）───────────────────────────────────────────────────
@@ -750,8 +769,132 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return (s.st_dev, s.st_ino)
 
 
+def _rel_key(sc: Path) -> str:
+    """制品 sidecar 相对共享卷的路径；跨副本挂载点不同也得到同一字符串。"""
+    try:
+        return str(sc.relative_to(PACKAGES_DIR))
+    except (ValueError, TypeError):
+        return os.path.abspath(str(sc))
+
+
+def _lock_key(sc: Path) -> str:
+    """R247 key 推导原样拆出：sha256(相对 sidecar 路径) → 同一制品同一 K。"""
+    return hashlib.sha256(_rel_key(sc).encode()).hexdigest()
+
+
+def _generation_enabled() -> bool:
+    """R257 协议开关：共享卷上显式放 ``.registry-lock-gen-enabled.lock`` 才开启。
+
+    默认关闭。关闭时 ``_sidecar_lock`` 完全走 R247 旧稳定路径且 GC no-op——混部
+    期间新旧副本若锁不同文件会破互斥，故未全副本升级并置位前必须保持关闭。
+    每次动态读 PACKAGES_DIR/flag（测试 monkeypatch 与运行时置位都即时生效）。
+    """
+    try:
+        return (PACKAGES_DIR / _GEN_ENABLED_FLAG).is_file()
+    except OSError:
+        return False
+
+
+def _gen_dir() -> Path:
+    return PACKAGES_DIR / _GEN_DIR_NAME
+
+
+def _inflight_dir() -> Path:
+    return PACKAGES_DIR / _INFLIGHT_DIR_NAME
+
+
+def _gen_file_path(K: str) -> Path:
+    return _gen_dir() / f"{K}{LOCK_SUFFIX}"
+
+
+def _gen_lock_path(K: str, G: str) -> Path:
+    """L_{K,G}：真正的 per-artifact 互斥目标；随机 G 使 retired inode 永不复活。"""
+    return PACKAGES_DIR / f".registry-sidecar-{K}.g{G}{LOCK_SUFFIX}"
+
+
+def _anchor_path() -> Path:
+    return PACKAGES_DIR / _LOCK_ANCHOR_NAME
+
+
+@contextmanager
+def _anchor_lock():
+    """全局常驻锚 A 的阻塞式 flock（只串行化 O(1) 元数据，非业务全局锁）。
+
+    A 只把「读/建 G_K + 建并 flock E」与「GC 判定 + 回收」原子化。持有时长是
+    若干系统调用：**绝不**覆盖 hash_file_streamed / os.link / os.replace /
+    shutil.rmtree / 任何 await，也不覆盖 flock(L) 的等待——业务临界区不在 A 下，
+    R247 的 per-artifact 并发保持。A 文件常驻，永不 unlink。
+    """
+    fd = os.open(_anchor_path(), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _atomic_write(path: Path, data: str) -> None:
+    """tmp + os.replace 的崩溃安全写入；tmp 同目录且以 .lock 结尾被 meta 过滤。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=LOCK_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(data)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _try_flock(path: Path):
+    """非阻塞 flock 判活账：成功返回持有中的 fd，失败/文件缺失返回 None。
+
+    刻意不 O_CREAT——GC 不能凭空造出 E/L；持 fd 到 unlink 之后，防名字复活。
+    """
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _gc_rel_is_safe(K: str, rel: str) -> bool:
+    """G_K 的 rel 是 GC 反查候选的唯一依据：须是包根下单链相对路径且回指本 K。"""
+    if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+        return False
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or not rel.endswith(SIDECAR_SUFFIX):
+        return False
+    if _lock_key(PACKAGES_DIR / rel) != K:  # 完整性锚点：篡改 rel 不得回收别的 K
+        return False
+    return True
+
+
+def _gen_from_file(gp: Path, K: str):
+    """读 G_K 的 (G, rel)；损坏 / 被篡改一律按缺失处理。"""
+    try:
+        text = gp.read_text().strip()
+        G, rel = text.split("\n", 1)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not _GEN_ID_RE.fullmatch(G) or not _gc_rel_is_safe(K, rel):
+        return None
+    return G, rel
+
+
 def _sidecar_lock_path(sc: Path) -> Path:
-    """R247: per-artifact 锁文件落在共享卷 PACKAGES_DIR **根**，按相对路径哈希分片。
+    """R247 旧稳定锁路径（开关关闭）；开关开启时返回当前代际 L_{K,G}。
 
     R246 把锁放在 ``tempfile.gettempdir()``：多副本共享 PACKAGES_DIR 卷但 /tmp
     各自隔离时，同一制品在不同副本得到不同锁文件，flock 形同虚设。改到共享卷
@@ -763,26 +906,92 @@ def _sidecar_lock_path(sc: Path) -> Path:
     ② 根索引只扫目录、下载按包名拼路径，锁文件不会作为制品暴露；
     ③ ``is_meta_file`` 仍过滤 ``.lock`` 作纵深防御（误落包目录也不泄露）。
     key 优先取相对 PACKAGES_DIR 的路径——即便两个副本挂载点不同，同一制品仍
-    得到同一把锁；取不到相对路径时退回绝对路径。
+    得到同一把锁；取不到相对路径时退回绝对路径。R257 的代际路径同样在包根、
+    以 .lock 结尾；正常 acquire 走 _generation_lock_acquire（在 A 内入账）。
     """
-    try:
-        key_source = str(sc.relative_to(PACKAGES_DIR))
-    except (ValueError, TypeError):
-        key_source = os.path.abspath(str(sc))
-    key = hashlib.sha256(key_source.encode()).hexdigest()
-    return PACKAGES_DIR / f".registry-sidecar-{key}{LOCK_SUFFIX}"
+    K = _lock_key(sc)
+    if not _generation_enabled():
+        return PACKAGES_DIR / f".registry-sidecar-{K}{LOCK_SUFFIX}"
+    gp = _gen_file_path(K)
+    parsed = _gen_from_file(gp, K)
+    if parsed is not None:
+        return _gen_lock_path(K, parsed[0])
+    # 尚未建代：在 A 内创建，保持与 acquire 同一写入协议（探测/外部调用者用）
+    with _anchor_lock():
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            _atomic_write(gp, f"{secrets.token_hex(16)}\n{_rel_key(sc)}")
+        parsed = _gen_from_file(gp, K)
+        assert parsed is not None
+        return _gen_lock_path(K, parsed[0])
 
 
-#: R247: 同线程重入深度，按锁文件路径计数。_store_upload 持锁期间会调用
+#: R247: 同线程重入深度，按锁 key 计数。_store_upload 持锁期间会调用
 #: artifact_sha256（同 sha 重传的 FileExistsError 分支），后者同样走
 #: _sidecar_lock；flock 的锁属于 open file description，同一进程第二个 fd
 #: 再 flock 会阻塞自锁，故同线程用 depth 直接重入（跨线程/跨进程仍真 flock）。
+#: R257: 代际模式的 key 按 K 而非 G——G 受 GC 推进，K 稳定；GC 因 E 活账不会
+#: 在持有期间推进代际，故按 K 的重入判定在嵌套调用中始终一致。
 _sidecar_lock_local = threading.local()
+
+
+def _generation_lock_acquire(sc: Path):
+    """I1/I2：A 内原子入账（建/读 G_K + 建并 flock E），A 外才 flock L。"""
+    K = _lock_key(sc)
+    with _anchor_lock():
+        gp = _gen_file_path(K)
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            G = secrets.token_hex(16)  # 随机、永不复用，消除旧 inode 复活
+            _atomic_write(gp, f"{G}\n{_rel_key(sc)}")
+        else:
+            G = parsed[0]
+        epath = _inflight_dir() / f"{K}.{G}.{uuid.uuid4().hex}{LOCK_SUFFIX}"
+        epath.parent.mkdir(parents=True, exist_ok=True)
+        efd = os.open(epath, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(efd, fcntl.LOCK_EX)  # I1：释放 A 前 E 已存在且被 flock
+        except BaseException:
+            os.close(efd)
+            try:
+                os.unlink(epath)
+            except OSError:
+                pass
+            raise
+    lp = _gen_lock_path(K, G)
+    lfd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lfd, fcntl.LOCK_EX)  # I2：真互斥；等待发生在 A 之外
+    except BaseException:
+        os.close(lfd)
+        with _anchor_lock():
+            try:
+                os.unlink(epath)
+            except OSError:
+                pass
+            fcntl.flock(efd, fcntl.LOCK_UN)
+            os.close(efd)
+        raise
+    return (K, G, epath, efd, lp, lfd)
+
+
+def _generation_lock_release(state) -> None:
+    """I3：先退 L，再在 A 内退账（unlink E → unlock/close E fd）。"""
+    K, G, epath, efd, lp, lfd = state
+    fcntl.flock(lfd, fcntl.LOCK_UN)
+    os.close(lfd)
+    with _anchor_lock():
+        try:
+            os.unlink(epath)
+        except FileNotFoundError:
+            pass
+        fcntl.flock(efd, fcntl.LOCK_UN)
+        os.close(efd)
 
 
 @contextmanager
 def _sidecar_lock(sc: Path):
-    """R247: 自愈/上传/删除共用的 per-artifact 独占锁。
+    """自愈/上传/删除共用的 per-artifact 独占锁（R247 语义，R257 代际增强）。
 
     R246: 自愈全过程（hash 快照 → inode 复核 → replace）持有本锁，关闭 CAS
     复核通过后到 ``os.replace`` 之间的换代窗口。R247 把「换代方」也纳入同一
@@ -790,11 +999,15 @@ def _sidecar_lock(sc: Path):
     先拿到它。inode CAS（``_repair_sidecar``）仍保留，作为「持锁前已发生」
     换代的纵深防御；本锁关闭的是「持锁期间」的换代。
 
-    ``flock`` 是阻塞式单次系统调用（无重试循环），进程崩溃/退出内核自动
-    释放；``try/finally`` 保证异常路径也释放锁与 fd。同线程重入由
-    ``_sidecar_lock_local.depth`` 承接，避免 artifact_sha256 自锁。
+    开关关闭：完全等同 R247 旧实现——确定性路径 open(O_CREAT) + 阻塞 flock，
+    try/finally 释放，同线程 depth 重入。
+    开关开启：acquire/release 换成 A + E + L_{K,G} 代际协议；E 活着 ⇒ GC 不敢
+    回收 L 的 inode（CE1/CE2 均被挡）；进程崩溃时内核释放 flock，GC 用非阻塞
+    flock 判死账回收，无 TTL/时钟依赖。业务临界区（全文件 hash / link /
+    replace / rmtree / await）与 flock(L) 的等待始终在 A 之外。
     """
-    key = str(_sidecar_lock_path(sc))
+    use_gen = _generation_enabled()
+    key = ("gen:" + _lock_key(sc)) if use_gen else str(_sidecar_lock_path(sc))
     depth = getattr(_sidecar_lock_local, "depth", None)
     if depth is None:
         depth = {}
@@ -806,24 +1019,31 @@ def _sidecar_lock(sc: Path):
         finally:
             depth[key] -= 1
         return
-    fd = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
+    depth[key] = 1
+    state = None
+    fd = None
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        depth[key] = 1
-        try:
-            yield
-        finally:
-            depth.pop(key, None)
+        if use_gen:
+            state = _generation_lock_acquire(sc)
+        else:
+            fd = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
     finally:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
+        depth.pop(key, None)
+        if state is not None:
+            _generation_lock_release(state)
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
 
 # R255（registry 治理切片 / lock-file GC 可行性结论）：
-# 本文件**不提供**对 `.registry-sidecar-*.lock` 锁文件的 GC。下面登记可执行证明
-# 的结论，避免未来「清理常驻小文件」的改动重新引入 R247 已修掉的换代竞态：
+# 下面登记可执行证明的结论，避免未来「清理常驻小文件」的改动重新引入 R247 已修
+# 掉的换代竞态。R257 已在**显式开关 gate**下实现第 3 点的代际协议；开关关闭时
+# 仍严格遵守本结论（旧稳定锁常驻、GC no-op），防混部锁分裂。
 #
 # 1) POSIX flock 锁的是 open file description（inode）。持锁者 A 仍持 fd 时若把
 #    锁文件路径 unlink，A 继续锁旧 inode I1；新请求 B 重新 open(O_CREAT) 会拿到
@@ -832,14 +1052,95 @@ def _sidecar_lock(sc: Path):
 # 2) 等待者 W 若在 unlink 前已 open 到 I1、只是阻塞在 flock 上，GC 释放后 W 会
 #    在 I1 上获得锁；同期新请求在 I2 上获得锁，二者同样失去互斥。故「额外全局
 #    GC 锁只在 open/GC-unlink 期间短暂持有」也不安全。
-# 3) 唯一严格安全的形态是让**所有**生产路径（上传/删除/自愈）与 GC 全程共用
-#    同一把全局排他锁（从 open 前直到 close 后），但这把整个 registry 串行化，
-#    直接推翻 R247 的 per-artifact 并发设计；要在不串行化的前提下回收，需要跨
-#    进程「代际 / 在途持有者」协议，而当前代码没有任何该协议的载体。
+# 3) 唯一严格安全的「不全局串行化」形态是跨进程「代际 / 在途持有者」协议：
+#    常驻锚 A 只把元数据入账/退账与 GC 判定原子化，业务临界区不在 A 下。R256
+#    设计报告、R257 实现见 _generation_lock_acquire / _gc_generation；载体是
+#    A + G_K + E + L_{K,G}（上方常量区）。
 #
 # 结论：锁文件按 R247 设计**常驻**、不回收（制品删除后同样不 unlink），以保证
-# inode 稳定；`is_meta_file` 继续过滤 `.lock`（索引/下载面零泄露）。覆盖上述
-# 证明与不变量的红测见 tests/test_registry.py::TestLockFileGCSafetyR255。
+# inode 稳定；`is_meta_file` 继续过滤 `.lock`（索引/下载面零泄露）。仅当共享卷
+# 上显式放置 `.registry-lock-gen-enabled.lock` 才启用 R257 代际协议 + GC。
+# 覆盖上述证明与不变量的红测见 tests/test_registry.py::TestLockFileGCSafetyR255
+# 与 TestLockGenerationR256。
+#
+# R257 上线前置 / NFS 语义（未满足禁止置位开关）：
+#   ① 所有副本挂**同一共享卷** PACKAGES_DIR；A / G_K / E / L_{K,G} 均在其上。
+#   ② 该卷须提供跨副本一致的 flock（NFSv4 或启用 locking 的挂载）；NFSv3 把
+#      flock 映射为 POSIX record lock 时语义有差异，A 与 E 的活性探针都不可信。
+#   ③ O_EXCL / mkdir / unlink / rename 须原子且跨副本可见（actimeo=0 / noac 或
+#      等价配置），GEN_DIR / INFLIGHT_DIR 不得被各副本本地属性缓存；E 名用
+#      uuid4 而非 host:pid 规避副本间 PID 撞名。
+#   ④ 正确性不依赖墙上时钟：随机代际 id 无全局计数器，崩溃由内核释放 flock，
+#      无 TTL、无跨副本时钟偏斜依赖。
+#   ⑤ 上线序：先全量部署本代码但**不**放开关文件（新旧副本都走旧稳定路径、GC
+#      no-op，混部不锁分裂）；确认无回退计划后再在共享卷放开关文件置位，由启动/
+#      周期清扫入口（_maybe_sweep_stale_uploads）驱动 GC。若 flock 语义未验证，
+#      保持关闭并退回 R255「常驻不 GC」现状。
+def _gc_generation(K: str) -> bool:
+    """回收 K 的死亡代：A 内判候选 → 非阻塞 flock E 判活账 → 无活账才回收 L/G_K。
+
+    开关关闭时 no-op（False），防混部锁分裂。GC 全程持 A，与所有 acquire/release
+    的入账/退账串行化；任一 E 的 LOCK_NB 失败（活账）即放弃整个 K 的回收。崩溃
+    残留的 E 由内核释放 flock，LOCK_NB 成功 ⇒ 判死账回收，无需 TTL。GC 绝不触碰
+    制品/sidecar 路径，不 invalidate L0 的 inode CAS 快照。
+    """
+    if not _generation_enabled():
+        return False
+    with _anchor_lock():
+        gp = _gen_file_path(K)
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            return False
+        G, rel = parsed
+        sc = PACKAGES_DIR / rel
+        # 候选条件：sidecar 与制品都不存在（宽限期只降本，正确性来自 drain）。
+        if sc.exists():
+            return False
+        if str(sc).endswith(SIDECAR_SUFFIX):
+            artifact = Path(str(sc)[:-len(SIDECAR_SUFFIX)])
+            if artifact.exists():
+                return False
+        # 逐个 E：任一活账 ⇒ 放弃整个 K 的回收（持 A 期间集合稳定）。
+        for ep in _inflight_dir().glob(f"{K}.{G}.*{LOCK_SUFFIX}"):
+            efd = _try_flock(ep)
+            if efd is None:
+                return False
+            try:
+                os.unlink(ep)
+            except OSError:
+                pass
+            finally:
+                os.close(efd)
+        lp = _gen_lock_path(K, G)
+        if lp.exists():
+            lfd = _try_flock(lp)
+            if lfd is None:  # I2/I3 下不应有持有者；保守放弃，绝不 unlink 活跃 L
+                return False
+            try:
+                os.unlink(lp)
+            finally:
+                os.close(lfd)
+        os.unlink(gp)  # 撤代际；下次 acquire 生成新 G'、新 L inode
+        return True
+
+
+def _gc_all_generations() -> int:
+    """枚举 GEN_DIR 的 GC 入口（启动/周期清扫调用）；开关关闭时 no-op。"""
+    if not _generation_enabled():
+        return 0
+    try:
+        gps = list(_gen_dir().glob(f"*{LOCK_SUFFIX}"))
+    except OSError:
+        return 0
+    removed = 0
+    for gp in gps:
+        K = gp.name[:-len(LOCK_SUFFIX)]
+        try:
+            if _gc_generation(K):
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _repair_sidecar(
@@ -1019,7 +1320,11 @@ def _http_date(ts: float) -> str:
 
 def _all_package_dirs() -> list[Path]:
     try:
-        return sorted((d for d in PACKAGES_DIR.iterdir() if d.is_dir()),
+        # R257: 隐藏的代际锁元数据目录（.registry-lock-gen / .registry-lock-inflight）
+        # 不是包；normalize 会把前导 `.` 折叠成 `-`，故没有任何合法包名以 `.` 开头。
+        # 不排除它们会被根索引当成空包列出（meta 名暴露）。
+        return sorted((d for d in PACKAGES_DIR.iterdir()
+                       if d.is_dir() and not d.name.startswith(".")),
                       key=lambda p: p.name)
     except OSError:
         return []

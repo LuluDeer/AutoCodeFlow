@@ -456,6 +456,47 @@ describe("AppDeploymentService", () => {
       expect(String(patch?.statusMessage)).toContain("已不存在");
     });
 
+    // R257：同址多行 + 无 executorId（legacy 行）→ unresolved/executor-address-ambiguous。
+    // 必须与 row-missing 同口径 fail-closed：秒级 FAILED、不打 HTTP；文案按 reason
+    // 区分，ambiguous 绝不谎称"记录已不存在"。
+    it.each([
+      ["executor-address-ambiguous", "多条"] as const,
+      ["executor-row-missing", "已不存在"] as const,
+    ])(
+      "R257: 下发时 unresolved/%s → FAILED 且不打 HTTP",
+      async (reason, phrase) => {
+        executorService.deliverControlCommand.mockResolvedValueOnce({
+          delivered: "unresolved",
+          reason,
+        });
+        const deployment = {
+          id: `deploy-r257-${reason}`,
+          applicationId: "app-1",
+          // legacy 行没有行身份，只能按 address 寻路 → 同址多行即歧义。
+          executorId: null,
+          executorAddress: "198.18.0.1:8002",
+          status: DeploymentStatus.PENDING,
+        } as never;
+
+        await (
+          service as unknown as {
+            pushDeployToExecutor: (
+              d: unknown,
+              a: unknown,
+              u?: boolean,
+            ) => Promise<void>;
+          }
+        ).pushDeployToExecutor(deployment, mockApp, false);
+
+        expect(mockAxiosPost).not.toHaveBeenCalled();
+        const calls = repo.update.mock.calls;
+        const patch = calls[calls.length - 1]?.[1] as
+          Record<string, unknown> | undefined;
+        expect(patch?.status).toBe(DeploymentStatus.FAILED);
+        expect(String(patch?.statusMessage)).toContain(phrase);
+      },
+    );
+
     // QA4: upgrade() leaves the row UPGRADING for the whole push (R5) and
     // the partial unique index intentionally does not constrain UPGRADING rows
     // (concurrent rolling upgrades must not collide on it). A deploy issued
@@ -1977,6 +2018,39 @@ describe("AppDeploymentService", () => {
         STOP_NOT_DELIVERED_PREFIX,
       );
     });
+
+    // R257：unresolved（同址多行歧义 / 悬空 id）时 stop 跳过 HTTP，且不得
+    // 返回干净的"已停止"成功——信号没送到必须和 HTTP 失败同口径可见。
+    it.each([
+      ["executor-address-ambiguous", "多个执行器"] as const,
+      ["executor-row-missing", "已不存在"] as const,
+    ])(
+      "R257: stop unresolved/%s → 跳过 HTTP、不谎报送达成功",
+      async (reason, phrase) => {
+        const deployment = {
+          id: "deploy-1",
+          status: DeploymentStatus.RUNNING,
+          executorId: null,
+          executorAddress: mockExecutor.address,
+          pid: 1234,
+          statusMessage: null,
+        };
+        repo.findOne.mockResolvedValue(deployment);
+        repo.save.mockImplementation(async (d: Record<string, unknown>) => d);
+        executorService.deliverControlCommand.mockResolvedValueOnce({
+          delivered: "unresolved",
+          reason,
+        });
+
+        const result = await service.stop("deploy-1");
+
+        expect(mockAxiosPost).not.toHaveBeenCalled();
+        // best-effort：行仍转 STOPPED，与既有 row-missing 语义一致。
+        expect(result.status).toBe(DeploymentStatus.STOPPED);
+        expect(result.statusMessage).toContain(STOP_NOT_DELIVERED_PREFIX);
+        expect(result.statusMessage).toContain(phrase);
+      },
+    );
   });
 
   // E-P1-R2：乐观锁并发回归——同一行两个 read-modify-write，后写撞 version

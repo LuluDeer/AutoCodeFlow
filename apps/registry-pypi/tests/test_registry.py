@@ -4059,37 +4059,35 @@ class TestLockFileGCSafetyR255:
             os.close(waiter)
             os.close(holder)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=("R255: 当前 per-artifact 路径锁下安全 GC 不可行——见上两条"
-                "证明；若未来实现全局串行化或代际协议使该性质成立，请移除 xfail"),
-    )
     def test_gc_preserves_mutual_exclusion_desired_property(
             self, tmp_packages_dir, monkeypatch):
-        """期望性质（当前不满足）：GC 期间旧持有/等待者与新请求仍互斥。"""
+        """R257: 代际协议下，GC 期间旧持有/等待者与新请求仍互斥（可达）。
+
+        R255 时该性质以 ``xfail(strict=True)`` 登记（旧确定性路径 + flock 模型下
+        任何 unlink 都会分叉 inode，不可达）。R257 的「全局锚 A + 每制品代际文件
+        G_K + 在途持有者 E + 代际锁 L_{K,G}」协议使活动持有者的 E 活账挡住 GC，
+        代际不推进，新请求与旧持有者仍在**同一把 L** 上互斥——故本用例在协议
+        开关置位后可达，移除 xfail。开关关闭时仍走 R247 旧稳定锁、GC no-op。
+        """
         import fcntl
         import main as m
         monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
-        lp = m._sidecar_lock_path(
-            tmp_packages_dir / "gc-xfail" / "a-1.0.whl.sha256")
-
-        holder = self._open_lock(lp)
-        fcntl.flock(holder, fcntl.LOCK_EX)
-        waiter = self._open_lock(lp)
-        try:
-            lp.unlink()
-            fcntl.flock(holder, fcntl.LOCK_UN)
-            fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            new = self._open_lock(lp)
+        # 显式打开协议开关（共享卷 gate）；默认关闭时本性质仍不可达。
+        (tmp_packages_dir / m._GEN_ENABLED_FLAG).touch()
+        sc = tmp_packages_dir / "gc-xfail" / "a-1.0.whl.sha256"
+        with m._sidecar_lock(sc):
+            K = m._lock_key(sc)
+            G = (tmp_packages_dir / m._GEN_DIR_NAME / f"{K}.lock").read_text(
+            ).strip().split("\n", 1)[0]
+            lp = m._gen_lock_path(K, G)
+            assert m._gc_generation(K) is False, "活动持有者的 E 活账必须挡住 GC"
+            fd = os.open(lp, os.O_RDWR)
             try:
-                # 安全 GC 下，新请求必须被旧代持有者挡住。
+                # 安全 GC 下，新请求必须被未退账的旧代持有者挡住。
                 with pytest.raises(OSError):
-                    fcntl.flock(new, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
-                os.close(new)
-        finally:
-            os.close(waiter)
-            os.close(holder)
+                os.close(fd)
 
     def test_delete_keeps_lock_inode_stable(self, tmp_packages_dir, monkeypatch):
         """R247 不变量：制品删除后锁文件常驻、inode 不漂移，故不可 GC。"""
@@ -4140,3 +4138,458 @@ class TestLockFileGCSafetyR255:
         assert lp.name not in idx.text, "锁文件不得出现在包索引页"
         dl = client.get(f"/packages/{name}/{lp.name}", auth=AUTH)
         assert dl.status_code == 404, "锁文件不得被下载"
+
+
+class TestLockGenerationR256:
+    """R256/R257 代际 flock 协议（A + G_K + E + L_{K,G}）的可执行验收。
+
+    全部用真 flock / 真 fork / 真共享 tmp 卷（monkeypatch ``PACKAGES_DIR`` 到
+    tmp_path），不 mock fcntl、不引入墙上时钟 TTL。协议由共享卷上的显式开关
+    ``.registry-lock-gen-enabled.lock`` gate：**默认关闭**时完全走 R247 旧稳定
+    锁路径且 GC no-op（防混部锁分裂）；置位后生产持锁点（自愈/上传换代三段/
+    删除 rmtree）统一走新协议，业务临界区不在 A 下，同线程重入不重复入账。
+
+    NFS 语义（上线前置，未满足禁止置位）：所有副本必须挂**同一共享卷**；卷须
+    提供跨副本一致的 flock（NFSv4 或启用 locking 的挂载），否则 A 与 E 的活性
+    探针都不可信；O_EXCL / mkdir / unlink / rename 须原子且跨副本可见
+    （actimeo=0 / noac 或等价配置），GEN_DIR / INFLIGHT_DIR 不得被各副本本地
+    属性缓存；E 名用 uuid4 而非 host:pid 规避副本间 PID 撞名；正确性不依赖
+    时钟（随机代际 id，无全局计数器、无 TTL）。GC 可由多副本并发发起，A 把
+    判定+回收串行化，后到者重读状态即 no-op。
+
+    上线序：先全量部署本代码但**不**放开关文件——此时新旧副本都走旧稳定路径、
+    GC 关闭，混部不会锁分裂；确认全副本已升级且无回退计划后，再在共享卷放
+    开关文件置位，由启动/周期清扫入口驱动 GC。若未经真实卷验证 flock 语义，
+    保持开关关闭（退回 R255「常驻不 GC」现状），不得上本协议。
+    """
+
+    @staticmethod
+    def _enable_gate(m, pkg: Path) -> None:
+        (pkg / m._GEN_ENABLED_FLAG).write_text("1")
+
+    @staticmethod
+    def _read_gen(m, pkg: Path, K: str):
+        gp = pkg / m._GEN_DIR_NAME / f"{K}.lock"
+        G, rel = gp.read_text().strip().split("\n", 1)
+        return G, rel, gp
+
+    @staticmethod
+    def _inflight(m, pkg: Path, K: str, G: str):
+        return sorted((pkg / m._INFLIGHT_DIR_NAME).glob(f"{K}.{G}.*.lock"))
+
+    def test_ce1_holder_blocks_gc(self, tmp_packages_dir, monkeypatch):
+        """CE1（R255 反例 1）在新协议下消失：持 L 且 E 活 ⇒ GC 放弃。"""
+        import fcntl
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "ce1" / "a-1.0.whl.sha256"
+        with m._sidecar_lock(sc):
+            K = m._lock_key(sc)
+            G, _, gp = self._read_gen(m, tmp_packages_dir, K)
+            lp = m._gen_lock_path(K, G)
+            ino = os.stat(lp).st_ino
+            assert m._gc_generation(K) is False, "活账必须挡住 GC"
+            assert os.stat(lp).st_ino == ino, "GC 不得重建/漂移代际锁 inode"
+            assert self._read_gen(m, tmp_packages_dir, K)[0] == G, "代际不得推进"
+            assert len(self._inflight(m, tmp_packages_dir, K, G)) == 1
+            # 第二个请求在同一 L 上被拒：互斥仍成立（A 只做元数据，不串行化业务）
+            fd = os.open(lp, os.O_RDWR)
+            try:
+                with pytest.raises(OSError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+        # 退账后无活账且制品/ sidecar 不存在 ⇒ 候选成立，GC 成功
+        assert m._gc_generation(K) is True
+        assert not lp.exists() and not gp.exists()
+
+    def test_ce2_waiter_blocks_gc(self, tmp_packages_dir, monkeypatch):
+        """CE2（R255 反例 2）在新协议下消失：等待者已入账 ⇒ 代际不推进。"""
+        import threading
+        import time
+        import fcntl
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "ce2" / "a-1.0.whl.sha256"
+        entered_h, release_h = threading.Event(), threading.Event()
+        entered_w, release_w = threading.Event(), threading.Event()
+        seen, errors = {}, []
+
+        def holder():
+            try:
+                with m._sidecar_lock(sc):
+                    K = m._lock_key(sc)
+                    G, _, _ = self._read_gen(m, tmp_packages_dir, K)
+                    seen.update(K=K, G=G,
+                                ino=os.stat(m._gen_lock_path(K, G)).st_ino)
+                    entered_h.set()
+                    assert release_h.wait(10)
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                errors.append(exc)
+                entered_h.set()
+
+        def waiter():
+            try:
+                with m._sidecar_lock(sc):
+                    entered_w.set()
+                    assert release_w.wait(10)
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                errors.append(exc)
+                entered_w.set()
+
+        th = threading.Thread(target=holder)
+        th.start()
+        assert entered_h.wait(10)
+        tw = threading.Thread(target=waiter)
+        tw.start()
+        deadline = time.time() + 10
+        while time.time() < deadline and len(
+                self._inflight(m, tmp_packages_dir, seen["K"], seen["G"])) < 2:
+            time.sleep(0.01)
+        assert len(self._inflight(m, tmp_packages_dir, seen["K"], seen["G"])) == 2, \
+            "waiter 必须先入账（E 活账）再阻塞在 flock(L)"
+        assert m._gc_generation(seen["K"]) is False, "waiter 活账必须挡住 GC"
+        lp = m._gen_lock_path(seen["K"], seen["G"])
+        assert os.stat(lp).st_ino == seen["ino"], "GC 不得推进/重建代际锁"
+        release_h.set()
+        assert entered_w.wait(10), "waiter 应在同一 inode 上获得锁"
+        assert os.stat(lp).st_ino == seen["ino"], "waiter 不得分锁到新 inode"
+        fd = os.open(lp, os.O_RDWR)
+        try:
+            with pytest.raises(OSError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        release_w.set()
+        th.join(10)
+        tw.join(10)
+        assert not th.is_alive() and not tw.is_alive()
+        assert not errors, errors
+
+    def test_gc_success_advances_generation(self, tmp_packages_dir, monkeypatch):
+        """无活账 + 候选成立 ⇒ GC 回收旧 L/G_K，下次 acquire 得新 G、新 inode。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "gc-ok" / "a-1.0.whl.sha256"
+        with m._sidecar_lock(sc):
+            K = m._lock_key(sc)
+            G, _, gp = self._read_gen(m, tmp_packages_dir, K)
+            lp = m._gen_lock_path(K, G)
+            old_ino = os.stat(lp).st_ino
+        assert m._gc_generation(K) is True
+        assert not lp.exists() and not gp.exists(), "旧代 L 与 G_K 必须被回收"
+        with m._sidecar_lock(sc):
+            G2, _, gp2 = self._read_gen(m, tmp_packages_dir, K)
+            lp2 = m._gen_lock_path(K, G2)
+            assert G2 != G, "随机代际 id 必须换代"
+            assert os.stat(lp2).st_ino != old_ino, "新代锁必须是新 inode"
+            assert not lp.exists(), "旧代路径不得复活（ABA）"
+        assert m._gc_generation(K) is True  # 退账后再次可回收
+
+    def test_crash_recovery_no_ttl(self, tmp_packages_dir, monkeypatch):
+        """子进程持锁后 os._exit（无 finally）：内核释放 flock，GC 无需 TTL 回收。"""
+        import time
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "crash" / "a-1.0.whl.sha256"
+        rd, wr = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # child：入账 + 持 L 后硬退出，不执行 contextmanager finally
+            os.close(rd)
+            try:
+                with m._sidecar_lock(sc):
+                    K = m._lock_key(sc)
+                    G = (tmp_packages_dir / m._GEN_DIR_NAME / f"{K}.lock").read_text(
+                    ).strip().split("\n", 1)[0]
+                    os.write(wr, f"{K}|{G}".encode())
+                    os._exit(0)
+            except BaseException:  # pragma: no cover - 子进程异常标记
+                os.write(wr, b"ERR")
+                os._exit(9)
+        os.close(wr)
+        payload = b""
+        while True:
+            chunk = os.read(rd, 256)
+            if not chunk:
+                break
+            payload += chunk
+        os.close(rd)
+        os.waitpid(pid, 0)
+        assert payload != b"ERR", "子进程未能入账并持锁"
+        K, G = payload.decode().split("|")
+        lp = m._gen_lock_path(K, G)
+        assert lp.exists() and len(self._inflight(m, tmp_packages_dir, K, G)) == 1, \
+            "崩溃应残留 E/L，由 GC 而非 finally 回收"
+        recovered = False
+        for _ in range(10):  # 有限次重试；不依赖 sleep 到 TTL
+            if m._gc_generation(K):
+                recovered = True
+                break
+            time.sleep(0.02)
+        assert recovered, "崩溃后应可立即回收死账（内核已释放 flock）"
+        assert not lp.exists()
+        assert not (tmp_packages_dir / m._GEN_DIR_NAME / f"{K}.lock").exists()
+        with m._sidecar_lock(sc):  # 换代后新 acquire 正常
+            assert len(self._inflight(
+                m, tmp_packages_dir, K,
+                self._read_gen(m, tmp_packages_dir, K)[0])) == 1
+
+    def test_nested_sidecar_lock_single_inflight(self, tmp_packages_dir, monkeypatch):
+        """同线程重入不重复入账：INFLIGHT 始终只有一条活账，退出后清零。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "reentrant" / "a-1.0.whl.sha256"
+        K = m._lock_key(sc)
+        with m._sidecar_lock(sc):
+            with m._sidecar_lock(sc):
+                with m._sidecar_lock(sc):
+                    G = self._read_gen(m, tmp_packages_dir, K)[0]
+                    assert len(self._inflight(m, tmp_packages_dir, K, G)) == 1
+            G = self._read_gen(m, tmp_packages_dir, K)[0]
+            assert len(self._inflight(m, tmp_packages_dir, K, G)) == 1
+        assert not list((tmp_packages_dir / m._INFLIGHT_DIR_NAME).glob("*.lock"))
+
+    def test_upload_reentrant_no_double_inflight(self, tmp_packages_dir, monkeypatch):
+        """真实同 sha 重传触发 artifact_sha256 重入：只有一条 E，且 200 unchanged。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        self._enable_gate(m, tmp_packages_dir)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        name = "r257-reupload"
+        filename = f"{name}-1.0.whl"
+        data = {"name": name, "version": "1.0"}
+        files = {"content": (filename, b"same-bytes", "application/octet-stream")}
+        assert raw.post("/", auth=AUTH, data=data, files=files).status_code == 200
+        real_sha = m.artifact_sha256
+        observed = {}
+
+        def probing(path):
+            K = m._lock_key(m.sidecar_path(path))
+            G = self._read_gen(m, tmp_packages_dir, K)[0]
+            observed["inflight"] = len(self._inflight(m, tmp_packages_dir, K, G))
+            return real_sha(path)
+
+        monkeypatch.setattr(m, "artifact_sha256", probing)
+        resp = raw.post("/", auth=AUTH, data=data, files=files)
+        assert resp.status_code == 200
+        assert resp.json().get("unchanged") is True
+        assert observed["inflight"] == 1, "重入不得重复入账（也不得自锁）"
+
+    def test_delete_upload_selfheal_races_preserved(self, tmp_packages_dir, monkeypatch):
+        """协议开启后复用 R260 上传/删除竞态：哈希一致、无 500、无回滚误删。"""
+        import hashlib
+        import threading
+        import time
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        self._enable_gate(m, tmp_packages_dir)
+        name = "r257-race"
+        filename = f"{name}-1.0.whl"
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        real_link = os.link
+        paused, release = threading.Event(), threading.Event()
+
+        def controlled_link(src, dst, *a, **kw):
+            result = real_link(src, dst, *a, **kw)
+            if not paused.is_set() and ".sha256." not in Path(src).name:
+                paused.set()
+                assert release.wait(timeout=10)
+            return result
+
+        monkeypatch.setattr(m.os, "link", controlled_link)
+        out = {}
+
+        def u1():
+            out["u1"] = raw.post(
+                "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                files={"content": (filename, b"AAAA", "application/octet-stream")}
+            ).status_code
+
+        t1 = threading.Thread(target=u1)
+        t1.start()
+        assert paused.wait(timeout=10), "U1 未到暂停点"
+
+        changer = {}
+
+        def do_changer():
+            changer["del"] = raw.delete(
+                f"/admin/packages/{name}", auth=AUTH).status_code
+            changer["u2"] = raw.post(
+                "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                files={"content": (filename, b"BBBB", "application/octet-stream")}
+            ).status_code
+
+        t2 = threading.Thread(target=do_changer)
+        t2.start()
+        # 确定性等待：delete 已在同一代际锁上入账（E 达到 2 条）并阻塞在 L，
+        # 再放行 U1——避免依赖固定 sleep 造成delete 抢在 U1 落盘前跑的抖动。
+        K = m._lock_key(m.sidecar_path(tmp_packages_dir / name / filename))
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            G = self._read_gen(m, tmp_packages_dir, K)[0]
+            if len(self._inflight(m, tmp_packages_dir, K, G)) >= 2:
+                break
+            time.sleep(0.01)
+        assert len(self._inflight(m, tmp_packages_dir, K, G)) == 2, \
+            "delete 必须在同一代际锁上入账等待"
+        release.set()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        assert not t1.is_alive() and not t2.is_alive(), "上传/删除竞态死锁"
+        # 204=删掉旧目录；404=幂等删除（上传尾部 os.rmdir 与 delete 的 rmtree
+        # 在目录清空后抢最后一个 rmdir，代码本身把该情形定义为幂等 404）。
+        # 两者都证明 delete 没有切进 U1 的 CAS→sidecar 临界区（否则 500）。
+        assert changer.get("del") in (204, 404) and changer.get("u2") == 200, changer
+        artifact = tmp_packages_dir / name / filename
+        assert artifact.read_bytes() == b"BBBB", "U1 回滚误删了 U2 制品"
+        assert artifact.with_name(artifact.name + ".sha256").read_text().strip() == \
+            hashlib.sha256(b"BBBB").hexdigest()
+        idx = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert f"#sha256={hashlib.sha256(b'BBBB').hexdigest()}" in idx.text, \
+            "pip 宣告哈希必须等于制品真实哈希（完整性锚点）"
+
+    def test_selfheal_runs_under_generation_lock(self, tmp_packages_dir, monkeypatch):
+        """R261 自愈在协议开启时同样持有 E 活账（业务临界区不在 A 下）。"""
+        import hashlib
+        import time
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        self._enable_gate(m, tmp_packages_dir)
+        d = tmp_packages_dir / "r257-selfheal"
+        d.mkdir()
+        path = d / "a-1.0.whl"
+        payload = b"authoritative-bytes"
+        path.write_bytes(payload)
+        sc = m.sidecar_path(path)
+        sc.write_text("0" * 64)
+        old = time.time() - m.SIDECAR_STALE_SECONDS - 10
+        os.utime(sc, (old, old))  # 制造 R261 陈旧 sidecar
+        real_hash = m.hash_file_streamed
+        observed = {}
+
+        def spy(p):
+            K = m._lock_key(m.sidecar_path(p))
+            G = self._read_gen(m, tmp_packages_dir, K)[0]
+            observed["inflight"] = len(self._inflight(m, tmp_packages_dir, K, G))
+            return real_hash(p)
+
+        monkeypatch.setattr(m, "hash_file_streamed", spy)
+        assert m.artifact_sha256(path) == hashlib.sha256(payload).hexdigest()
+        assert observed.get("inflight") == 1, "自愈全文件的 hash 必须在代际锁内"
+        assert sc.read_text().strip() == hashlib.sha256(payload).hexdigest()
+
+    def test_multi_delete_lock_order(self, tmp_packages_dir, monkeypatch):
+        """并发两个多制品 delete + 一个 upload：无死锁、无残留 .upload。"""
+        import hashlib
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        self._enable_gate(m, tmp_packages_dir)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        for name in ("r257-a", "r257-b"):
+            d = tmp_packages_dir / name
+            d.mkdir()
+            for i in range(3):
+                f = d / f"{name}-{i}.whl"
+                payload = f"{name}-{i}".encode()
+                f.write_bytes(payload)
+                m.sidecar_path(f).write_text(hashlib.sha256(payload).hexdigest())
+        results = {}
+
+        def delete(name):
+            results[name] = raw.delete(
+                f"/admin/packages/{name}", auth=AUTH).status_code
+
+        def upload():
+            results["upload"] = raw.post(
+                "/", auth=AUTH, data={"name": "r257-c", "version": "1.0"},
+                files={"content": ("r257-c-1.0.whl", b"new",
+                                   "application/octet-stream")}).status_code
+
+        threads = [threading.Thread(target=delete, args=(n,))
+                   for n in ("r257-a", "r257-b")]
+        threads.append(threading.Thread(target=upload))
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+        assert all(not t.is_alive() for t in threads), "多删除锁序死锁"
+        assert results.get("r257-a") == 204 and results.get("r257-b") == 204
+        assert results.get("upload") == 200
+        assert not list(tmp_packages_dir.rglob("*" + m.UPLOAD_SUFFIX)), "残留 .upload"
+
+    def test_meta_names_never_exposed(self, tmp_packages_dir, monkeypatch):
+        """A / G_K / E / L_{K,G} / 开关文件名全部不暴露在索引与下载面。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        self._enable_gate(m, tmp_packages_dir)
+        sc = tmp_packages_dir / "meta" / "a-1.0.whl.sha256"
+        with m._sidecar_lock(sc):
+            K = m._lock_key(sc)
+            G, _, gp = self._read_gen(m, tmp_packages_dir, K)
+            lp = m._gen_lock_path(K, G)
+        (tmp_packages_dir / m._INFLIGHT_DIR_NAME).mkdir(exist_ok=True)
+        fake_e = tmp_packages_dir / m._INFLIGHT_DIR_NAME / f"{K}.{G}.fake.lock"
+        fake_e.touch()
+        names = [m._LOCK_ANCHOR_NAME, m._GEN_ENABLED_FLAG, gp.name,
+                 lp.name, fake_e.name, "plain.lock"]
+        for n in names:
+            assert m.is_meta_file(n), f"is_meta_file 不得放宽：{n}"
+
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        root = raw.get("/", auth=AUTH)
+        assert root.status_code == 200
+        assert m._GEN_DIR_NAME not in root.text, "隐藏元数据目录不得作为包列出"
+        assert m._INFLIGHT_DIR_NAME not in root.text
+        assert m._LOCK_ANCHOR_NAME not in root.text
+
+        d = tmp_packages_dir / "meta"
+        d.mkdir(exist_ok=True)
+        for n in names:
+            (d / n).touch()
+            assert raw.get(f"/packages/meta/{n}", auth=AUTH).status_code == 404, n
+        idx = raw.get("/simple/meta/", auth=AUTH)
+        assert idx.status_code == 200
+        for n in names:
+            assert n not in idx.text, n
+
+    def test_rollout_gate(self, tmp_packages_dir, monkeypatch):
+        """开关关闭 = 完全走 R247 旧稳定锁 + GC no-op；置位后新协议才生效。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        flag = tmp_packages_dir / m._GEN_ENABLED_FLAG
+        assert not flag.exists() and m._generation_enabled() is False
+        sc = tmp_packages_dir / "gate" / "a-1.0.whl.sha256"
+        K = m._lock_key(sc)
+        old_lp = tmp_packages_dir / f".registry-sidecar-{K}.lock"
+        assert m._sidecar_lock_path(sc) == old_lp
+        with m._sidecar_lock(sc):
+            pass
+        # 关闭时不得产生任何新协议元数据
+        assert not (tmp_packages_dir / m._GEN_DIR_NAME).exists()
+        assert not (tmp_packages_dir / m._INFLIGHT_DIR_NAME).exists()
+        assert m._gc_all_generations() == 0
+        assert m._gc_generation(K) is False
+        ino = os.stat(old_lp).st_ino
+        assert m._sidecar_lock_path(sc) == old_lp and os.stat(old_lp).st_ino == ino
+
+        flag.write_text("1")  # 全副本升级完成，显式置位
+        assert m._generation_enabled() is True
+        with m._sidecar_lock(sc):
+            G, _, gp = self._read_gen(m, tmp_packages_dir, K)
+            assert len(self._inflight(m, tmp_packages_dir, K, G)) == 1
+            assert m._sidecar_lock_path(sc) == m._gen_lock_path(K, G)
+        assert m._gc_generation(K) is True

@@ -2396,6 +2396,13 @@
 - registry：给出常驻全局锚 + 代际文件 + 在途持有者记录的 GC 协议设计，仅静态推演，未实现。
 - 验收级别：kill 单测 + L3 真栈；设计报告不产生产品结论。详见[第 256 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 277 — 2026-12-08（控制面歧义分流与 registry 代际锁实现）
+
+- 输入：`r257-control-ambiguous`、`r257-lock-generation-impl`，显式新模型；lead 复核默认 gate 与集成测试。
+- 控制面：reload/deploy/update-package/stop 按 `executor-address-ambiguous` 分流，不再误称行不存在或假成功；R257 8/8，相关 296/296，集成复核 604/604。
+- registry：常驻锚 + 代际文件 + 在途账 + 代际锁实现，默认开关关闭时完全走旧路径；定向 16/16、全量 296/296；NFS flock 语义仍未验证，开关不得置位。
+- 验收级别：控制面单测/mock；registry 单测 + 真 flock/fork。详见[第 257 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

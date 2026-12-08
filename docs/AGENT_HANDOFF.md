@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 257 轮 · 控制面歧义分流与 registry 代际锁实现）
+
+本轮基于 `7e3ec482`，由 `r257-control-ambiguous`、`r257-lock-generation-impl` 两个新模型 agent 互斥推进。lead 复核 diff、默认开关和集成测试。
+
+- **控制面歧义。** 第 256 轮 `deliverControlCommand` 新增 `executor-address-ambiguous` 后，四条调用方都不发 HTTP push，但 config reload/deploy/update-package 把歧义伪装成“记录不存在”，stop 在信号未送达时仍返回干净成功。现在按稳定 `reason` 分流：reload 以 `EXECUTOR_NOT_FOUND` + `reason` 载荷秒级失败；deploy 秒级 FAILED 并给出“地址匹配多条执行器”提示；update-package 逐台返回 ambiguous 错误；stop 写 `STOP_NOT_DELIVERED_PREFIX`，不再假成功。8 条新用例红→绿，相关 6 suites 296/296，集成复核 4 suites 604/604。
+- **registry 代际锁。** 按第 256 轮设计实现全局常驻锚 A、每制品代际文件 G_K、在途持有者 E 和代际业务锁 L_{K,G}；GC 在 A 内判断候选、非阻塞 flock E 识别活账，无 TTL、无全局业务串行。协议由共享卷 `.registry-lock-gen-enabled.lock` gate，**默认关闭**时完全走第 247 轮旧稳定锁且 GC no-op，防止混部锁分裂。所有新路径以 `.lock` 结尾并被 `is_meta_file` 过滤，隐藏元数据目录不进索引。R255 的 strict xfail 已移除；新增 `TestLockGenerationR256` 覆盖 CE1/CE2、GC 后代、fork 崩溃恢复、重入、上传/删除/自愈竞态、锁序、元信息不暴露和 rollout gate。
+- **验收与边界。** 控制面为单测/mock，registry 为单测 + 真 flock/真 fork 进程内；registry 定向 16/16、重复 10 次稳定，全量 296/296，仓库根与包目录下都通过。**上线硬前置**：真实 NFSv4/locking 挂载与 `actimeo=0/noac` 未验证，验证前不得置位协议开关；全局 A 是元数据热点，未做高并发压测；跨副本多 GC worker 端到端未覆盖。
+- **下一轮。** 继续覆盖真实 NFS 共享卷上的代际锁语义、跨副本 GC worker，以及控制面歧义的真栈 HTTP 副作用。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 256 轮 · 存量 pull kill 的 fail-closed 与锁代际设计）
 
 本轮基于 `7eed1aed`，由 `r256-kill-legacy` 真栈发现并复跑、`r256-kill-legacy-fix` 修复、`r256-lock-generation` 做只读设计复核。lead 裁决缺陷范围、复核证据并提交。
