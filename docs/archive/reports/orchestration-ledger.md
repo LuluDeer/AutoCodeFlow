@@ -2465,6 +2465,13 @@
 - NFS：真实 CLI 下 peer 未触达是 volume gate 的预期安全行为；helper 单独 spawn 12 次证明日志有效，双节点 peer 留待真实 NFS staging。
 - 验收级别：consume 单测/内存替身；NFS 真实 CLI 仅覆盖 NO-GO gate。详见[第 266 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 287 — 2026-12-08（consume 收敛真栈与本地提交前聚合门）
+
+- 输入：`r267-consume-real`、`r267-commit-guard`，显式新模型。
+- consume：真 PG/Redis/Nest 5/5，终局 persist 异常后 DB 行收敛 error、审批保持 consumed、重复提交零新副作用。
+- devx：新增可选 `npm run check:precommit`，四门 4/4；红夹具分别点名 size/guards/typecheck；非 hook、不进 CI。
+- 验收级别：consume L3 真进程内集成；precommit 本地 CLI 真跑。详见[第 267 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

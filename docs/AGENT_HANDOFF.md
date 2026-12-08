@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 267 轮 · consume 收敛真栈与本地提交前聚合门）
+
+本轮基于 `c7e479aa`（第 266 轮产品修复及基线收口之后），由 `r267-consume-real`、`r267-commit-guard` 两个新模型 agent 推进。lead 复核真 SQL 副作用和聚合门红绿。
+
+- **consume 收敛真栈。** 真 PG/Redis/Nest AppModule + 假传输层的 L3 验收 5/5 通过：正常路径落 `tool_calls.status=ok`、审批 consumed；终局 persist 被一次性 DB 触发器注入抛错时，`execute` 不外抛、返回 `【调用失败】…`，DB 行收敛为 `error` 且 errorMessage 含“授权已消耗且工具执行失败”，审批保持 consumed，`agent_events` 轨迹为 `in_flight→error`；重复提交落新行 `denied`，API 调用计数与副作用不再增加。5 条断言均为真 SQL/DB 副作用，非内存替身。未覆盖兜底收敛写自身也失败、真实外部 API 与浏览器路径。
+- **本地提交前门。** 审计确认 `.git/hooks` 全为 sample、无 npm 生命周期钩子，常用本地门禁不含 `check:size-caps`/`typecheck:all`，所以第 266 轮红灯只能等 CI。新增可选 `npm run check:precommit`（`scripts/precommit-aggregate.mjs` 与 package.json 两键），逐条真跑 `check:size-caps`→`check:guards-wired`→`check:docs`→`typecheck:all`，任一红列出失败项；干净 HEAD 4/4 exit 0。R266 同类基线红灯、未接线守卫夹具、TS2322 夹具均能点名失败并 exit 1。它不是 git hook，不自动阻止提交，也不进 CI 或既有守卫登记表。
+- **验收级别与边界。** consume 为真实进程内集成；commit guard 为本地 CLI 真跑。下一轮优先在每次提交前使用 `npm run check:precommit`，继续真 PG 验证兜底收敛写自身失败分支，并推进 NFS staging 双节点 peer 联调。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 266 轮 · consume 后台账收敛与 NFS peer CLI 缺口）
 
 本轮基于 `50bb2dcb`，由 `r266-consume-converge`、`r266-nfs-peer` 两个新模型 agent 推进。lead 复核差异与测试。

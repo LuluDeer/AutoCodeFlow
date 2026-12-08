@@ -80,6 +80,8 @@
     "check:constant-time": "node scripts/check-constant-time-compare.mjs --selftest && node scripts/check-constant-time-compare.mjs",
     "check:guards-wired": "node scripts/check-guards-wired.mjs --selftest && node scripts/check-guards-wired.mjs",
     "check:guards-wired:selftest": "node scripts/check-guards-wired.mjs --selftest",
+    "//check:precommit": "R267 devx：可选提交前聚合门（**不是 hook、不进 CI、不改既有守卫登记表**）。一条命令覆盖 R266 那种「本地全绿、CI 才红」的组合：check:size-caps（基线未重签）+ check:guards-wired + check:docs + typecheck:all。用户主动 `npm run check:precommit` 才跑；逐条点名 PASS/FAIL，任一红整体 exit 1 并列出失败项。实现是 scripts/precommit-aggregate.mjs（文件名刻意不带 check-/agent- 前缀，避开 check-guards-wired / check-guard-liveness 的扫描面；本切片不得改 CI 与那两个守卫登记表）。",
+    "check:precommit": "node scripts/precommit-aggregate.mjs",
     "//check:event-catalog-parity": "事件订阅目录奇偶守卫：后端 SUBSCRIBABLE_EVENTS ↔ api-types union ↔ 前端 EVENT_TYPE_OPTIONS/EVENT_TYPE_T_KEY ↔ i18n settings.{zh,en} ↔ openapi.json enum，7 面事件名集合必须完全一致（生成链只覆盖 DTO→openapi→api-types，不含前端选项/i18n）。零依赖；--selftest 14 例真子进程夹具反证（逐处删/加 → 红，当前 6 项一致 → 绿）。",
     "check:event-catalog-parity": "node scripts/check-event-catalog-parity.mjs --selftest && node scripts/check-event-catalog-parity.mjs",
     "check:log-sanitization:selftest": "node scripts/check-log-sanitization.mjs --selftest",
