@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 255 轮 · kill 同址 pull 修复与锁文件 GC 边界）
+
+本轮基于 `7feef48a`，由 `r255-kill-race-pull` 真栈发现 D1，`r255-kill-slot-fix` 修复，`r255-lock-gc` 做安全治理；lead 复核、集成。
+
+- **并发 kill 与 pull 路由。** 真 PG/Redis/Nest 验证同一 tick 两个 kill 只有一个 201、另一个 400 `TASK_EXECUTION_TERMINAL`，DB/审计/事件/执行器通知只有 winner 一次；pull 模式按 `executorId` 把 `kill-execution` 命令精确入 target 队列，同址 sibling 队列 0。
+- **D1 修复。** 真栈暴露同址多个 pull executor 共享 `executorAddress` 时，旧 kill 流程在通知执行器之前按地址冲槽，命中 `releaseExecutorSlotByAddress` 的 PG 21000：DB 已 killed、事件已发，但命令未入队、审计未写。`TaskService.killExecution` 现在优先使用 `transitionToTerminal` RETURNING 的 `executorId`，再退读时快照，统一供按 id 冲槽与通知使用；无 id 的存量行仍回退按地址，保守失败语义不变。单测旧实现 1 红、修后 killExecution 25/25、6 suites 462/462、双 tsc/eslint 全绿；同一 D1 真栈场景修复前 500、修复后 201，12/12 断言通过，target 槽位 1→0、sibling 不变。
+- **registry 锁文件 GC。** 用真实 flock/fstat/临时目录证明当前 per-artifact 锁文件不能安全回收：持锁者或等待者仍持有旧 inode 时 unlink，新请求会创建新 inode 并获得锁，互斥被破；额外全局 GC 锁若不覆盖所有生产路径同样无效，全覆盖则会串行化整个 registry。新增 `TestLockFileGCSafetyR255` 5 例（含 strict xfail 期望性质）和治理注释；全量 284 passed / 1 xfailed。**锁文件仍常驻**，小文件累积问题未解决，后续必须先引入跨进程代际协议或接受全局串行化。
+- **验收级别与边界。** kill 修复为单测 + 真 PG/Redis/Nest 真实进程内集成复跑，GC 为单测（真 flock/真文件）。未覆盖多进程副本并发 kill、PENDING/WAITING、editor/API-Key/pull 旧行 address-only、SSRF 拒绝，也未做真实多副本 GC 集成。
+- **下一轮。** 继续覆盖存量 executorId=null 的 address-only pull kill、SSRF 拒绝、PENDING/WAITING 执行，以及 registry 代际协议设计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 254 轮 · admin kill 全流程与生产 bundle 抖动验收）
 
 本轮基于 `f9094919`，由 `r254-kill-db`、`r254-wb-prod-jitter` 两个新模型 agent 做独立真栈验收。lead 核对 DB/HTTP/事件副作用和 bundle 证据；本轮无产品代码改动。

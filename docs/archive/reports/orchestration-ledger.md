@@ -2382,6 +2382,13 @@
 - 工作台：生产 bundle + 真 PG/Redis/Nest/Chromium 抖动 4/4，bundle SHA `6cb22d50…`，浏览器全程只读。
 - 边界：kill executor 为 HTTP stub（真进程终止由 R273 覆盖）；pull、并发双 kill、SSRF、真实 resync_required 未覆盖。详见[第 254 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 275 — 2026-12-08（kill 同址 pull 修复与锁文件 GC 边界）
+
+- 输入：`r255-kill-race-pull` 真栈发现 D1、`r255-kill-slot-fix` 修复、`r255-lock-gc` 治理，显式新模型。
+- kill：并发双 kill 唯一 winner；同址多 pull 的 D1 由按 RETURNING executorId 冲槽修复，真栈 12/12，单测 462/462。
+- registry：证明 per-artifact 锁文件在当前设计下不可安全 GC，新增 5 例与 strict xfail，284 passed / 1 xfailed；锁文件常驻限制保留。
+- 验收级别：kill 单测 + L3 真栈；GC 单测（真 flock）。详见[第 255 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

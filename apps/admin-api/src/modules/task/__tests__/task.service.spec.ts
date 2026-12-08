@@ -74,6 +74,13 @@ jest.mock("../block-strategy-gate", () => ({
     .mockImplementation(async (_ds: unknown, address?: string | null) => {
       if (!address) return;
     }),
+  // R255-P2/D1：按 executors.id 的无歧义冲销（同址多 pull executor 时按地址
+  // 冲销会命中 PG 21000）。这里同样模仿真实 util 的空 id 早退。
+  releaseExecutorSlotById: jest
+    .fn()
+    .mockImplementation(async (_ds: unknown, executorId?: string | null) => {
+      if (!executorId) return;
+    }),
   // R125（ADR-038 步骤 3/4）：广播占坑的释放减的是**独立列**
   // （`broadcastReservedCount`），与单播的 `runningTaskCount` 分开。
   // 这里同样模仿真实 util 的空地址早退。
@@ -86,10 +93,13 @@ jest.mock("../block-strategy-gate", () => ({
 import {
   applyBlockStrategyGate,
   releaseExecutorSlotByAddress,
+  releaseExecutorSlotById,
   releaseBroadcastSlotByAddress,
 } from "../block-strategy-gate";
 const mockedGate = applyBlockStrategyGate as unknown as jest.Mock;
 const mockedReleaseSlot = releaseExecutorSlotByAddress as unknown as jest.Mock;
+/** R255-P2/D1：kill 命中 executorId 时走的无歧义按 id 冲销入口。 */
+const mockedReleaseSlotById = releaseExecutorSlotById as unknown as jest.Mock;
 /** R125（ADR-038）：广播占坑释放走**独立列**（`broadcastReservedCount`）。 */
 const mockedReleaseBroadcastSlot =
   releaseBroadcastSlotByAddress as unknown as jest.Mock;
@@ -312,6 +322,7 @@ describe("TaskService (__tests__)", () => {
     // ADR-017 阶段 3：冲销经共享 util（已模块打桩），跨用例显式清空调用记录
     // ——否则「本次未释放」类断言会被上一个用例的调用污染。
     mockedReleaseSlot.mockClear();
+    mockedReleaseSlotById.mockClear();
     dataSource = {
       // R4-P2: storeLogLines now runs delete+insert inside ONE DB transaction.
       // Default the mock executes the callback with a manager delegating to
@@ -7137,6 +7148,81 @@ describe("TaskService (__tests__)", () => {
         "10.0.0.9:8002",
         "snapshot-row",
       );
+    });
+
+    // R255-P2/D1（第 255 轮真栈缺陷）：同址多 pull executor 共用 executorAddress，
+    // 按地址冲销会命中 block-strategy-gate.ts 标量子查询多行 → PG 21000，且发生在
+    // notifyExecutorKill 之前 ⇒ DB 已 killed、事件已发，但 audit（controller 后续）
+    // 与 kill 命令入队都没发生。killExecution 必须优先用 transitionToTerminal 的
+    // RETURNING executorId（再退快照），按 id 无歧义冲销；只有存量行（无 executorId）
+    // 才回退按地址。旧实现只按地址 ⇒ 本用例必红。
+    it("R255-P2/D1: releases the slot by RETURNING executorId (unambiguous) before notifying, never by address when id exists", async () => {
+      const exec = {
+        id: "e1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        // 快照尚未落库（dispatch 窗口）：无 executorId，库中行身份来自 RETURNING。
+        executorId: null,
+        startTime: new Date(Date.now() - 1000),
+      };
+      givenOwnedExecution(exec);
+
+      // 模拟 transitionToTerminal 的 RETURNING 命中行（库中实际行身份）。
+      const qb: Record<string, jest.Mock> = {};
+      qb.update = jest.fn(() => qb);
+      qb.set = jest.fn(() => qb);
+      qb.where = jest.fn(() => qb);
+      qb.returning = jest.fn(() => qb);
+      qb.execute = jest.fn().mockResolvedValue({
+        affected: 1,
+        raw: [
+          {
+            id: "e1",
+            executorAddress: "10.0.0.9:8002",
+            executorId: "row-b",
+          },
+        ],
+      });
+      execRepo.createQueryBuilder.mockReturnValueOnce(qb as never);
+
+      await service.killExecution("e1", ADMIN_USER);
+
+      // 有 executorId ⇒ 走按 id 无歧义冲销，绝不按地址（同址多行会 PG 21000）。
+      expect(mockedReleaseSlotById).toHaveBeenCalledWith(
+        expect.anything(),
+        "row-b",
+      );
+      expect(mockedReleaseSlot).not.toHaveBeenCalled();
+      // 槽位释放成功后通知仍被调用，且顺序在释放之后（未被异常吞掉/跳过）。
+      expect(executorServiceMock.notifyExecutorKill).toHaveBeenCalledWith(
+        "e1",
+        "10.0.0.9:8002",
+        "row-b",
+      );
+      expect(mockedReleaseSlotById.mock.invocationCallOrder[0]).toBeLessThan(
+        executorServiceMock.notifyExecutorKill.mock.invocationCallOrder[0],
+      );
+    });
+
+    // R255-P2/D1 边界：存量行（无 executorId）必须仍回退按地址冲销——保留
+    // 「地址多行时按地址冲销保守失败（PG 21000）」语义，不动 block-strategy-gate。
+    it("R255-P2/D1: legacy rows without executorId still fall back to release by address", async () => {
+      const exec = {
+        id: "e1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        executorId: null,
+        startTime: new Date(Date.now() - 1000),
+      };
+      givenOwnedExecution(exec);
+
+      await service.killExecution("e1", ADMIN_USER);
+
+      expect(mockedReleaseSlot).toHaveBeenCalledWith(
+        expect.anything(),
+        "10.0.0.9:8002",
+      );
+      expect(mockedReleaseSlotById).not.toHaveBeenCalled();
     });
 
     it("still returns success and releases the slot when the kill notification fails (改动5 fail-safe)", async () => {

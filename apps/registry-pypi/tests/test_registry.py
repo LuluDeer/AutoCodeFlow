@@ -3992,3 +3992,151 @@ class TestSharedVolumeArtifactLockR247:
         assert not t.is_alive(), "同 sha 重传在持锁调用 artifact_sha256 时自锁"
         assert "error" not in out, out.get("error")
         assert out.get("status") == 200, out
+
+
+class TestLockFileGCSafetyR255:
+    """R255: 锁文件 GC 可行性证明 + 「不可安全 GC」限制登记。
+
+    R247 把 per-artifact flock 锁文件常驻 PACKAGES_DIR 根以保 inode 稳定，交接
+    登记「大量制品会留下小文件，安全 GC 需额外代际协议」。本组用可执行证据
+    证明：在当前「按确定性路径 open(O_CREAT) + flock」的设计下，任何 unlink
+    锁文件的 GC 都会破坏互斥；因此本轮不实施 GC，仅登记限制并锁定不变量。
+    """
+
+    @staticmethod
+    def _open_lock(lp: Path) -> int:
+        return os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
+
+    def test_naive_unlink_while_holder_active_breaks_mutual_exclusion(
+            self, tmp_packages_dir, monkeypatch):
+        """持锁者未释放时 unlink ⇒ 新请求锁到新 inode，互斥失效（证明面）。"""
+        import fcntl
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        lp = m._sidecar_lock_path(
+            tmp_packages_dir / "gc-race" / "a-1.0.whl.sha256")
+
+        holder = self._open_lock(lp)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        holder_ino = os.fstat(holder).st_ino
+        try:
+            lp.unlink()  # 模拟 GC：持锁者仍在临界区
+            new = self._open_lock(lp)
+            try:
+                new_ino = os.fstat(new).st_ino
+                assert new_ino != holder_ino, "unlink 后路径必须指向新 inode"
+                # 若互斥仍成立，这里应阻塞；实际立即成功 ⇒ 两 inode 各有一把锁。
+                fcntl.flock(new, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(new)
+        finally:
+            os.close(holder)
+
+    def test_waiter_on_retired_inode_races_new_opener(
+            self, tmp_packages_dir, monkeypatch):
+        """等待者已 open 旧 inode：GC unlink 后它与新请求分锁两 inode。"""
+        import fcntl
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        lp = m._sidecar_lock_path(
+            tmp_packages_dir / "gc-waiter" / "a-1.0.whl.sha256")
+
+        holder = self._open_lock(lp)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        waiter = self._open_lock(lp)  # 等待者：已在旧 inode 上，阻塞于 flock
+        try:
+            waiter_ino = os.fstat(waiter).st_ino
+            lp.unlink()  # GC
+            fcntl.flock(holder, fcntl.LOCK_UN)  # 持锁者退出，等待者拿到旧 inode
+            fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            new = self._open_lock(lp)  # 新请求：新 inode
+            try:
+                assert os.fstat(new).st_ino != waiter_ino
+                fcntl.flock(new, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 立即成功 ⇒ 破互斥
+            finally:
+                os.close(new)
+        finally:
+            os.close(waiter)
+            os.close(holder)
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=("R255: 当前 per-artifact 路径锁下安全 GC 不可行——见上两条"
+                "证明；若未来实现全局串行化或代际协议使该性质成立，请移除 xfail"),
+    )
+    def test_gc_preserves_mutual_exclusion_desired_property(
+            self, tmp_packages_dir, monkeypatch):
+        """期望性质（当前不满足）：GC 期间旧持有/等待者与新请求仍互斥。"""
+        import fcntl
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        lp = m._sidecar_lock_path(
+            tmp_packages_dir / "gc-xfail" / "a-1.0.whl.sha256")
+
+        holder = self._open_lock(lp)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        waiter = self._open_lock(lp)
+        try:
+            lp.unlink()
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            new = self._open_lock(lp)
+            try:
+                # 安全 GC 下，新请求必须被旧代持有者挡住。
+                with pytest.raises(OSError):
+                    fcntl.flock(new, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(new)
+        finally:
+            os.close(waiter)
+            os.close(holder)
+
+    def test_delete_keeps_lock_inode_stable(self, tmp_packages_dir, monkeypatch):
+        """R247 不变量：制品删除后锁文件常驻、inode 不漂移，故不可 GC。"""
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r255-delete-inode"
+        d = tmp_packages_dir / name
+        d.mkdir()
+        artifact = d / f"{name}-1.0.whl"
+        payload = b"abc"
+        artifact.write_bytes(payload)
+        sc = m.sidecar_path(artifact)
+        sc.write_text(hashlib.sha256(payload).hexdigest())
+        lp = m._sidecar_lock_path(sc)
+        lp.touch()
+        ino_before = os.stat(lp).st_ino
+
+        client = TestClient(m.app, raise_server_exceptions=False)
+        assert client.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
+        assert not d.exists()
+        assert lp.exists() and os.stat(lp).st_ino == ino_before, \
+            "删除不得 unlink/重建锁文件（否则持锁者与后来者分锁不同 inode）"
+
+    def test_stale_lock_file_never_exposed_in_index_or_download(
+            self, tmp_packages_dir, monkeypatch):
+        """GC 候选（制品已删）锁文件仍被 is_meta_file 挡在索引/下载之外。"""
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r255-stale-lock"
+        sc = tmp_packages_dir / name / "a-1.0.whl.sha256"
+        lp = m._sidecar_lock_path(sc)
+        lp.touch()  # 制品不存在 ⇒ 该锁文件是「GC 候选」
+        assert m.is_meta_file(lp.name), "禁止放宽 is_meta_file"
+        assert lp not in m._artifact_files(tmp_packages_dir)
+
+        client = TestClient(m.app, raise_server_exceptions=False)
+        # 包目录内伪造一个同名锁文件：索引页与下载端点都必须挡住。
+        d = tmp_packages_dir / name
+        d.mkdir(exist_ok=True)
+        (d / lp.name).touch()
+        idx = client.get(f"/simple/{name}/", auth=AUTH)
+        assert idx.status_code == 200
+        assert lp.name not in idx.text, "锁文件不得出现在包索引页"
+        dl = client.get(f"/packages/{name}/{lp.name}", auth=AUTH)
+        assert dl.status_code == 404, "锁文件不得被下载"

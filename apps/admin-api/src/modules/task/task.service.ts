@@ -69,6 +69,7 @@ import {
   applyBlockStrategyGate,
   canonicalizeParams,
   releaseExecutorSlotByAddress,
+  releaseExecutorSlotById,
   releaseBroadcastSlotByAddress,
 } from "./block-strategy-gate"; // A4: DB 优先级(4=紧急) → BullMQ 出队优先级(1=最高)的方向换算。
 import { toBullPriority } from "../../common/utils/task-priority.util";
@@ -4097,8 +4098,20 @@ export class TaskService implements OnModuleInit {
    * ⇒ 协作者经 **`deps.releaseSlot` 回调**调本方法；四步链的**调用点**仍全部
    *   在协作者内（`handleCallback`），顺序不变量（终态落库 → 释放槽位）
    *   因而不受影响。
+   *
+   * R255-P2/D1：新增可选 `executorId`——持有行身份时走按 id 的无歧义冲销
+   * （不经地址标量子查询，同址多 pull executor 不会 PG 21000）；只有没有
+   * executorId（存量行）才回退按地址。既有两个调用点都只传 address ⇒ 语义不变，
+   * 「地址多行时按地址冲销保守失败」的语义保留在 block-strategy-gate。
    */
-  private async releaseExecutorSlot(address?: string | null): Promise<void> {
+  private async releaseExecutorSlot(
+    address?: string | null,
+    executorId?: string | null,
+  ): Promise<void> {
+    if (executorId) {
+      await releaseExecutorSlotById(this.dataSource, executorId);
+      return;
+    }
     await releaseExecutorSlotByAddress(this.dataSource, address);
   }
 
@@ -5463,17 +5476,16 @@ export class TaskService implements OnModuleInit {
     // 都由统一入口完成，此处不再自行解析（旧实现在本文件里重复了两版解析）。
     const executorAddress =
       result.rows[0]?.executorAddress ?? execution.executorAddress ?? null;
+    // R255-P2/D1：行身份同样优先取 RETURNING 的库中实际行、再退读时快照；一次
+    // 算出同时供槽位冲销（按 id 无歧义）与执行器通知使用，二者目标必须一致。
+    const executorId = result.rows[0]?.executorId ?? execution.executorId;
 
-    await this.releaseExecutorSlot(executorAddress);
+    await this.releaseExecutorSlot(executorAddress, executorId);
     // 改动5: 通知执行器真正终止进程（best-effort；地址为空则跳过，
     // 任何失败都在 notifyExecutorKill 内被吞掉）。
     // P2-3: 优先透传 RETURNING 命中的库中行身份（覆盖 dispatch 落库窗口），
     // 读时快照仅在该列未取到时兜底（存量行为 null → 上层回落 address 寻路）。
-    await this.notifyExecutorKill(
-      execId,
-      executorAddress,
-      result.rows[0]?.executorId ?? execution.executorId,
-    );
+    await this.notifyExecutorKill(execId, executorAddress, executorId);
     this.logger.warn(`Execution ${execId} has been manually terminated`);
     return { success: true, message: "Execution marked as terminated" };
   }

@@ -821,6 +821,27 @@ def _sidecar_lock(sc: Path):
             os.close(fd)
 
 
+# R255（registry 治理切片 / lock-file GC 可行性结论）：
+# 本文件**不提供**对 `.registry-sidecar-*.lock` 锁文件的 GC。下面登记可执行证明
+# 的结论，避免未来「清理常驻小文件」的改动重新引入 R247 已修掉的换代竞态：
+#
+# 1) POSIX flock 锁的是 open file description（inode）。持锁者 A 仍持 fd 时若把
+#    锁文件路径 unlink，A 继续锁旧 inode I1；新请求 B 重新 open(O_CREAT) 会拿到
+#    新 inode I2 并立刻加锁成功 —— A、B 同时进临界区，互斥失效。故「持有锁 fd
+#    后 unlink」不是安全的 GC。
+# 2) 等待者 W 若在 unlink 前已 open 到 I1、只是阻塞在 flock 上，GC 释放后 W 会
+#    在 I1 上获得锁；同期新请求在 I2 上获得锁，二者同样失去互斥。故「额外全局
+#    GC 锁只在 open/GC-unlink 期间短暂持有」也不安全。
+# 3) 唯一严格安全的形态是让**所有**生产路径（上传/删除/自愈）与 GC 全程共用
+#    同一把全局排他锁（从 open 前直到 close 后），但这把整个 registry 串行化，
+#    直接推翻 R247 的 per-artifact 并发设计；要在不串行化的前提下回收，需要跨
+#    进程「代际 / 在途持有者」协议，而当前代码没有任何该协议的载体。
+#
+# 结论：锁文件按 R247 设计**常驻**、不回收（制品删除后同样不 unlink），以保证
+# inode 稳定；`is_meta_file` 继续过滤 `.lock`（索引/下载面零泄露）。覆盖上述
+# 证明与不变量的红测见 tests/test_registry.py::TestLockFileGCSafetyR255。
+
+
 def _repair_sidecar(
         sc: Path, digest: str, path: Path, *,
         sc_identity: tuple[int, int] | None,
