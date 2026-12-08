@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 275 轮 · 工作台重连与重放去重的浏览器 L4 验收）
+
+本轮基于 `d2191b4d`，由 `r275-wb-reconnect-l4`、`r275-wb-dedup-l4` 两个新模型 agent 做独立浏览器验收。lead 核对生产 bundle、DOM 证据与清理；本轮无产品代码改动。
+
+- **二次断线 L4。** 真生产 bundle `/assets/index-BpzpdwL8.js` + 真 Chromium，stub 真实结束 SSE 响应注入两次断流，浏览器 EventSource 触发两次真 onerror：boot live/无横幅；drop#1 与 drop#2 都进入 polling 并显示“实时连接暂不可用，已切换为定时刷新。”，每次 healthy poll 后分别新建 stream#2/#3 并回到 live、横幅消失；再等 6 秒仍 live、无重复建流/详情请求。1/1 Playwright 通过，截图 `04-polling-after-drop2.png` 与 `06-final-stable.png` 目视核对。边界：后端数据面为 stub，真后端终态/synced/真 PG 权威读属 R254 覆盖，未复跑。
+- **重放去重 L4。** 同一生产 bundle + 真 Chromium + 真 EventSource/SSE 线帧（非 JS 回调替身），注入 seq=4 初始帧、同 seq 重放、seq=5 续传、无 seq 实时 delta、旧 seq 再次重放。DOM 断言 assistant 正文恰为 `['正文甲','正文乙正文丙']`，三段文本各出现一次，无 `正文甲正文甲`，assistant 步骤恰好 2 条；无 seq 实时 delta 仍正常追加。1/1 Playwright 通过。边界：/api 与 SSE body 由 stub 提供（Docker 不可用，未起真栈），不证明真后端会产生重叠 seq，也未覆盖 resync_required 512 溢出、synced 权威 REST、reasoning_delta、跨实例 Pub/Sub。
+- **边界与下一轮。** 两条均达到 L4 浏览器级，但数据面是 stub，未与真 Nest/PG 同时连通；下一轮优先真后端 + 浏览器同场复跑关键帧，并继续 NFS staging 与真实用户路径审计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 274 轮 · outbox 脱敏与工作台重连/重放幂等）
 
 本轮基于 `89cb95f1`，由 `r274-outbox-sanitize`、`r274-wb-reconnect`、`r274-wb-seq-dedup` 三个新模型 agent 推进。lead 复核合并回归和提交前门。
