@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 247 轮 · registry sidecar 共享卷协作锁生产闭环）
+
+本轮基于 `42244830`，由 `r247-lock-write` 实现、`r247-lock-verify` 独立验收，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。lead 复核差异、跑全量并集成。
+
+- **修复。** `artifact_sha256` 自愈、`_store_upload` 的制品 CAS link → sidecar 落位 → 失败回滚、`delete_package` 的 rmtree 现在共用同一把 per-artifact `flock`。锁文件从 `/tmp` 迁到 `PACKAGES_DIR` 根，按制品相对路径哈希命名，跨副本挂载点不同也能得到同一把锁；放包根而非包目录，避免 `delete` 的 rmtree 改变锁 inode。`is_meta_file` 纳入 `.lock`，索引与下载面都不暴露锁文件。
+- **自锁与竞态。** `_sidecar_lock` 改成跨进程真 `flock` + 同线程 thread-local 重入，避免同 sha 重传持锁期间调用 `artifact_sha256` 自锁；`delete_package` 按排序拿齐包内每个制品锁，避免并发删除互等；上传持锁段没有 `await`，tmp 清理移入锁内 `finally`，修掉删除 rmtree 与 cleanup unlink 竞争导致的 500。
+- **验收。** registry 全量 **256/256**；新增 `TestSharedVolumeArtifactLockR247` 8 例，改前 7 红 1 绿、改后 8/8。独立多 OS 进程 harness 以真实 `PACKAGES_DIR` 并发自愈、删除+重传、索引 80 次和崩溃锁释放：基线 RED 中旧代哈希写进新代 sidecar，4 项一致性断言失败；最终 GREEN **18/18**，换代被锁挡在自愈窗口外，索引宣告与制品一致。
+- **级别与边界。** 最高为真实进程集成（多 OS 进程 + 真文件系统 + 产品函数直调；hook 放大 CAS→落盘窗口），未走 HTTP/浏览器。锁文件按制品常驻共享卷根，删除面刻意不删以保持 inode 稳定；单包制品极多时 fd 数随制品数增长。详见 `artifacts/verification/r247-registry-lock-20261208-135400/README.md`。
+- **下一轮。** 继续真实用户路径审计；优先验证工作台重放终态的完整真栈 L4、registry 锁文件的安全 GC，以及 MCP `message`/`detail` 清洗。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 246 轮 · 工作台重放终态补齐、registry sidecar 锁与 MCP 参数清洗）
 
 本轮基于 `67c341ab`，由 `r246-replay`、`r246-sidecar`、`r246-mcp`、`r246-browser` 并行推进，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。lead 负责复核、集成和提交。

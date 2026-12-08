@@ -2742,12 +2742,15 @@ class TestUploadDeleteConcurrencyR260:
 
     def test_rollback_after_delete_keeps_newer_upload(
             self, tmp_packages_dir, monkeypatch):
-        """U1 发布制品后被并发 delete 清目录；随后 U2 以同名重建并 200。
+        """并发 delete + 同名重传不得把 U2 已发布的制品回滚掉。
 
-        U1 的 sidecar 临时文件已随旧目录消失，sidecar link 抛 ENOENT 后旧
-        实现按路径 ``unlink(dest)`` 回滚——此时 dest 已是 U2 的制品，U2
-        的 200 被静默回滚成「目录里只剩 sidecar」。回滚必须校验 inode。
+        R247 前：U1 制品 link 后被钩子暂停，delete 清目录、U2 重建并 200，
+        U1 的 sidecar link ENOENT 后按路径盲删会误删 U2 制品（U1 500）。
+        R247 后：发布段持有 per-artifact 锁，delete 被挡在锁外，U1 反而 200；
+        两种实现都必须保住 U2 的制品和 sidecar。回滚的 inode CAS 本身由
+        TestRollbackPublishedStatRequiredR261 单独钉住。
         """
+        import hashlib
         import threading
 
         import main as m
@@ -2781,22 +2784,35 @@ class TestUploadDeleteConcurrencyR260:
 
         worker = threading.Thread(target=upload_u1)
         worker.start()
-        try:
-            assert paused.wait(timeout=10), "U1 未到制品已 link 的暂停点"
-            assert raw.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
-            u2 = self._upload(raw, name, b"BBBB", filename)
-            assert u2.status_code == 200, (u2.status_code, u2.text[:200])
-            assert artifact.read_bytes() == b"BBBB"
-        finally:
-            release.set()
-            worker.join(timeout=10)
-        assert not worker.is_alive()
-        assert results.get("u1") == 500, results
+        assert paused.wait(timeout=10), "U1 未到制品已 link 的暂停点"
+        changer = {}
+
+        def do_changer():
+            try:
+                changer["del"] = raw.delete(
+                    f"/admin/packages/{name}", auth=AUTH).status_code
+                changer["u2"] = self._upload(
+                    raw, name, b"BBBB", filename).status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                changer["error"] = exc
+
+        changer_thread = threading.Thread(target=do_changer)
+        changer_thread.start()
+        # 给两种实现都留调度窗口：旧实现 changer 能在窗口内完成换代；
+        # 新实现它会被 per-artifact 锁挡住，随后统一放行，最终串行收敛。
+        changer_thread.join(timeout=0.3)
+        release.set()
+        worker.join(timeout=10)
+        changer_thread.join(timeout=10)
+        assert not worker.is_alive() and not changer_thread.is_alive()
+        assert "error" not in changer, changer.get("error")
+        assert changer.get("del") == 204 and changer.get("u2") == 200, changer
+        assert results.get("u1") in (200, 500), results
         # 关键断言：U1 的失败回滚不得删除 U2 已成功发布的制品。
         assert artifact.is_file(), "U2 的 200 制品被 U1 的回滚误删"
         assert artifact.read_bytes() == b"BBBB"
         sidecar = artifact.with_name(artifact.name + ".sha256")
-        assert sidecar.read_text().strip() == __import__("hashlib").sha256(b"BBBB").hexdigest()
+        assert sidecar.read_text().strip() == hashlib.sha256(b"BBBB").hexdigest()
 
     def test_created_dir_cleanup_does_not_break_concurrent_upload(
             self, tmp_packages_dir, monkeypatch):
@@ -2940,20 +2956,32 @@ class TestSidecarBackfillConcurrencyR260:
 
         worker = threading.Thread(target=read_legacy_index)
         worker.start()
-        try:
-            assert hash_entered.wait(timeout=10), "索引未触发懒回填"
-            assert raw.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
-            upload = raw.post(
-                "/", auth=AUTH, data={"name": name, "version": "1.0"},
-                files={"content": (filename, b"new bytes",
-                                   "application/octet-stream")})
-            assert upload.status_code == 200
-            sidecar = artifact.with_name(artifact.name + ".sha256")
-            assert sidecar.read_text().strip() == new_digest
-        finally:
-            release_hash.set()
-            worker.join(timeout=10)
-        assert not worker.is_alive()
+        assert hash_entered.wait(timeout=10), "索引未触发懒回填"
+        changer = {}
+
+        def do_changer():
+            try:
+                changer["del"] = raw.delete(
+                    f"/admin/packages/{name}", auth=AUTH).status_code
+                r = raw.post(
+                    "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                    files={"content": (filename, b"new bytes",
+                                       "application/octet-stream")})
+                changer["post"] = r.status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                changer["error"] = exc
+
+        changer_thread = threading.Thread(target=do_changer)
+        changer_thread.start()
+        # R247 后 delete 会被 artifact_sha256 持有的 per-artifact 锁挡住；
+        # 旧实现则在窗口内完成换代。两种实现都统一放行后校验最终 sidecar。
+        changer_thread.join(timeout=0.3)
+        release_hash.set()
+        worker.join(timeout=10)
+        changer_thread.join(timeout=10)
+        assert not worker.is_alive() and not changer_thread.is_alive()
+        assert "error" not in changer, changer.get("error")
+        assert changer.get("del") == 204 and changer.get("post") == 200, changer
         assert result["response"].status_code == 200
 
         sidecar = artifact.with_name(artifact.name + ".sha256")
@@ -3620,3 +3648,347 @@ class TestActiveUploadSweepR260:
         assert "error" not in out, out.get("error")
         assert isinstance(out.get("value"), dict)
         assert (tmp_packages_dir / name / filename).read_bytes() == b"first-chunksecond-chunk"
+
+
+# ---------------------------------------------------------------------------
+# R247：所有改写 sidecar/制品代际的生产面共用同一把「共享卷」per-artifact 锁
+# ---------------------------------------------------------------------------
+class TestSharedVolumeArtifactLockR247:
+    """R247: 自愈 / 上传 / 删除必须共用同一把落在新共享卷上的 per-artifact flock。
+
+    R246 只让 artifact_sha256 持锁，且锁文件落在 ``tempfile.gettempdir()``：
+    多副本共享 PACKAGES_DIR 卷而 /tmp 各自隔离时锁不互斥；上传/删除换代方根本
+    不持锁，仍能在自愈的 hash→replace 窗口里换代，把旧代哈希写进新代 sidecar。
+    """
+
+    @staticmethod
+    def _auth_client(m):
+        return TestClient(m.app, raise_server_exceptions=False)
+
+    @staticmethod
+    def _probe_lock(m, sc):
+        """非阻塞探测 sc 对应的 per-artifact 锁此刻是否被别人持有。"""
+        import fcntl
+        lp = m._sidecar_lock_path(sc)
+        fd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            return False
+        finally:
+            os.close(fd)
+
+    def test_lock_path_on_shared_volume_and_meta_filtered(
+            self, tmp_packages_dir, monkeypatch):
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        sc = tmp_packages_dir / "pkg" / "a-1.0.whl.sha256"
+        lp = m._sidecar_lock_path(sc)
+        assert lp.parent == tmp_packages_dir, (
+            "锁文件必须落在共享卷 PACKAGES_DIR 根，不能是进程私有 /tmp")
+        assert m.is_meta_file(lp.name), "锁文件必须被 is_meta_file 过滤"
+
+    def test_lock_is_reentrant_same_thread(self, tmp_packages_dir, monkeypatch):
+        """上传面持锁时调用 artifact_sha256（同线程）不得 flock 自锁。"""
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        sc = tmp_packages_dir / "r247-reentrant.sha256"
+        entered = threading.Event()
+
+        def nested():
+            with m._sidecar_lock(sc):
+                with m._sidecar_lock(sc):
+                    entered.set()
+
+        t = threading.Thread(target=nested)
+        t.daemon = True
+        t.start()
+        assert entered.wait(timeout=3), "同一线程嵌套持锁应直接重入，不得阻塞"
+        t.join(timeout=5)
+
+    def test_lock_shared_across_replicas_with_isolated_tmp(
+            self, tmp_packages_dir, monkeypatch):
+        """两个副本 PACKAGES_DIR 相同、TMPDIR 不同，仍是同一把锁。"""
+        import subprocess
+        import sys
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        sc = tmp_packages_dir / "replica" / "a-1.0.whl.sha256"
+        replica_tmp = tmp_packages_dir.parent / "replica-tmp"
+        replica_tmp.mkdir(exist_ok=True)
+        app_dir = str(Path(m.__file__).parent)
+        probe = (
+            "import os, sys, fcntl\n"
+            "from pathlib import Path\n"
+            "import main as m\n"
+            "fd = os.open(m._sidecar_lock_path(Path(sys.argv[1])),\n"
+            "             os.O_CREAT | os.O_RDWR, 0o600)\n"
+            "try:\n"
+            "    try:\n"
+            "        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    except OSError:\n"
+            "        print('blocked')\n"
+            "    else:\n"
+            "        print('acquired')\n"
+            "finally:\n"
+            "    os.close(fd)\n"
+        )
+        env = dict(os.environ)
+        env["PYTHONPATH"] = app_dir + os.pathsep + env.get("PYTHONPATH", "")
+        env["TMPDIR"] = str(replica_tmp)
+        env["PACKAGES_DIR"] = str(tmp_packages_dir)
+        with m._sidecar_lock(sc):
+            out = subprocess.run(
+                [sys.executable, "-c", probe, str(sc)],
+                capture_output=True, text=True, timeout=15, env=env, check=True)
+        assert out.stdout.strip() == "blocked", (out.stdout, out.stderr)
+
+    def test_upload_publication_holds_artifact_lock(
+            self, tmp_packages_dir, monkeypatch):
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r247-upload-lock"
+        filename = f"{name}-1.0.whl"
+        real_link = os.link
+        at_link = threading.Event()
+        release = threading.Event()
+        observed = {}
+
+        def hooked_link(src, dst, *a, **kw):
+            if ".sha256." in Path(src).name and not at_link.is_set():
+                at_link.set()
+                observed["locked"] = self._probe_lock(m, Path(dst))
+                assert release.wait(timeout=10), "上传未被放行"
+            return real_link(src, dst, *a, **kw)
+
+        monkeypatch.setattr(m.os, "link", hooked_link)
+        client = self._auth_client(m)
+        out = {}
+
+        def do_upload():
+            try:
+                r = client.post(
+                    "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                    files={"content": (filename, b"payload",
+                                       "application/octet-stream")})
+                out["status"] = r.status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                out["error"] = exc
+
+        t = threading.Thread(target=do_upload)
+        t.start()
+        try:
+            assert at_link.wait(timeout=10), "上传未到达 sidecar link 点"
+        finally:
+            release.set()
+        t.join(timeout=10)
+        assert not t.is_alive()
+        assert "error" not in out, out.get("error")
+        assert out.get("status") == 200, out
+        assert observed.get("locked") is True, "上传发布段必须持有 per-artifact 锁"
+
+    def test_delete_holds_artifact_lock(self, tmp_packages_dir, monkeypatch):
+        import hashlib
+        import shutil
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r247-delete-lock"
+        filename = f"{name}-1.0.whl"
+        d = tmp_packages_dir / name
+        d.mkdir()
+        artifact = d / filename
+        artifact.write_bytes(b"payload")
+        sc = m.sidecar_path(artifact)
+        sc.write_text(hashlib.sha256(b"payload").hexdigest())
+        real_rmtree = shutil.rmtree
+        at_rmtree = threading.Event()
+        release = threading.Event()
+        observed = {}
+
+        def hooked_rmtree(path, *a, **kw):
+            if Path(path) == d and not at_rmtree.is_set():
+                at_rmtree.set()
+                observed["locked"] = self._probe_lock(m, sc)
+                assert release.wait(timeout=10), "删除未被放行"
+            return real_rmtree(path, *a, **kw)
+
+        monkeypatch.setattr(m.shutil, "rmtree", hooked_rmtree)
+        client = self._auth_client(m)
+        out = {}
+
+        def do_delete():
+            try:
+                r = client.delete(f"/admin/packages/{name}", auth=AUTH)
+                out["status"] = r.status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                out["error"] = exc
+
+        t = threading.Thread(target=do_delete)
+        t.start()
+        try:
+            assert at_rmtree.wait(timeout=10), "删除未到达 rmtree 点"
+        finally:
+            release.set()
+        t.join(timeout=10)
+        assert not t.is_alive()
+        assert "error" not in out, out.get("error")
+        assert out.get("status") == 204, out
+        assert observed.get("locked") is True, "删除整包必须持有 per-artifact 锁"
+
+    def test_generation_change_vs_self_heal_serializes(
+            self, tmp_packages_dir, monkeypatch):
+        """delete+重传换代不得把旧代 repair 的哈希写进新代 sidecar。"""
+        import hashlib
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r247-gen-race"
+        filename = f"{name}-1.0.whl"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / filename
+        artifact.write_bytes(b"OLD")
+        sc = m.sidecar_path(artifact)
+        sc.write_bytes(b"\xff\xfe" + b"0" * 62)  # 非法 ⇒ 走 repair 分支
+        new_payload = b"NEW-GENERATION"
+        new_digest = hashlib.sha256(new_payload).hexdigest()
+        real_replace = os.replace
+        real_rmtree = __import__("shutil").rmtree
+        at_replace = threading.Event()
+        changer_done = threading.Event()
+
+        def hooked_replace(src, dst, *a, **kw):
+            if Path(dst) == sc:
+                at_replace.set()
+                # 新实现里换代方会被同一把锁挡住；有界等待避免测试死锁。
+                changer_done.wait(timeout=3)
+            return real_replace(src, dst, *a, **kw)
+
+        def generation_rmtree(path, *a, **kw):
+            """换代：删制品与 sidecar，保留自愈的 .upload 临时文件。
+
+            rmtree 会把 repair 的 tmp 一并删掉，让 os.replace 抛 ENOENT 从而
+            掩盖竞态；只删「已发布代」才能把 hash→replace 窗口真正拉到可达。
+            """
+            if Path(path) == pkg:
+                for p in sorted(pkg.iterdir()):
+                    if p.is_file() and not p.name.endswith(".upload"):
+                        p.unlink()
+                return
+            return real_rmtree(path, *a, **kw)
+
+        monkeypatch.setattr(m.os, "replace", hooked_replace)
+        monkeypatch.setattr(m.shutil, "rmtree", generation_rmtree)
+        client = self._auth_client(m)
+        changer = {}
+
+        def generation_changer():
+            try:
+                changer["del"] = client.delete(
+                    f"/admin/packages/{name}", auth=AUTH).status_code
+                r = client.post(
+                    "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                    files={"content": (filename, new_payload,
+                                       "application/octet-stream")})
+                changer["post"] = r.status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                changer["error"] = exc
+            finally:
+                changer_done.set()
+
+        heal = {}
+
+        def do_self_heal():
+            try:
+                heal["digest"] = m.artifact_sha256(artifact)
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                heal["error"] = exc
+
+        w = threading.Thread(target=do_self_heal)
+        w.start()
+        assert at_replace.wait(timeout=10), "自愈未到达 replace 前窗口"
+        t = threading.Thread(target=generation_changer)
+        t.start()
+        w.join(timeout=25)
+        t.join(timeout=25)
+        assert not w.is_alive() and not t.is_alive(), "线程未收敛（疑似死锁）"
+        assert "error" not in heal, heal.get("error")
+        assert "error" not in changer, changer.get("error")
+        assert changer.get("del") == 204 and changer.get("post") == 200, changer
+        assert sc.is_file() and sc.read_text().strip() == new_digest, \
+            "换代后 sidecar 必须是新代哈希，不得被旧代 self-heal 覆盖"
+
+    def test_lock_file_not_exposed_in_index_or_download(
+            self, tmp_packages_dir, monkeypatch):
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r247-leak"
+        d = tmp_packages_dir / name
+        d.mkdir()
+        artifact = d / f"{name}-1.0.whl"
+        payload = b"abc"
+        artifact.write_bytes(payload)
+        sc = m.sidecar_path(artifact)
+        sc.write_text(hashlib.sha256(payload).hexdigest())
+        # 规范锁文件在包根；再模拟一个误落进包目录的同名锁文件，索引/下载必须挡住。
+        lock_name = m._sidecar_lock_path(sc).name
+        in_pkg = d / lock_name
+        in_pkg.touch()
+        assert m.is_meta_file(lock_name), "is_meta_file 必须过滤 .lock"
+        assert in_pkg not in m._artifact_files(d)
+        client = self._auth_client(m)
+        idx = client.get(f"/simple/{name}/", auth=AUTH)
+        assert idx.status_code == 200
+        assert lock_name not in idx.text, "锁文件不得出现在包索引页"
+        dl = client.get(f"/packages/{name}/{lock_name}", auth=AUTH)
+        assert dl.status_code == 404, "锁文件不得被下载"
+
+    def test_idempotent_reupload_while_lock_held_does_not_deadlock(
+            self, tmp_packages_dir, monkeypatch):
+        """同 sha 重传的 FileExistsError 分支会在持锁时调 artifact_sha256。"""
+        import threading
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r247-reentrant-upload"
+        filename = f"{name}-1.0.whl"
+        client = self._auth_client(m)
+        args = ("/",)
+
+        def post():
+            return client.post(
+                "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                files={"content": (filename, b"same bytes",
+                                   "application/octet-stream")})
+
+        assert post().status_code == 200
+        out = {}
+
+        def again():
+            try:
+                out["status"] = post().status_code
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                out["error"] = exc
+
+        t = threading.Thread(target=again)
+        t.daemon = True
+        t.start()
+        t.join(timeout=10)
+        assert not t.is_alive(), "同 sha 重传在持锁调用 artifact_sha256 时自锁"
+        assert "error" not in out, out.get("error")
+        assert out.get("status") == 200, out

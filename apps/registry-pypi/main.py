@@ -8,7 +8,7 @@
   - 包下载
   - 基本认证（REGISTRY_USER / REGISTRY_PASS）
 """
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, ExitStack
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
@@ -469,6 +469,9 @@ HASH_CHUNK_SIZE = 1024 * 1024
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 SIDECAR_SUFFIX = ".sha256"
 UPLOAD_SUFFIX = ".upload"
+# R247: per-artifact 锁文件后缀。锁落在 PACKAGES_DIR 根，但 is_meta_file 同样
+# 过滤它——防止未来误落包目录时作为制品出现在索引/下载面。
+LOCK_SUFFIX = ".lock"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 # R261: sidecar 比制品旧超过该间隔才判定为「旧代残留」，值得付一次全文件
 # I/O 做校验并自愈。上传面先写制品再写 sidecar（sc.mtime >= path.mtime），
@@ -543,8 +546,10 @@ def sidecar_path(path: Path) -> Path:
 
 
 def is_meta_file(name: str) -> bool:
-    """Sidecar / in-flight upload files must never appear in the index."""
-    return name.endswith(SIDECAR_SUFFIX) or name.endswith(UPLOAD_SUFFIX)
+    """Sidecar / in-flight upload / lock files must never appear in the index."""
+    return (name.endswith(SIDECAR_SUFFIX)
+            or name.endswith(UPLOAD_SUFFIX)
+            or name.endswith(LOCK_SUFFIX))
 
 
 # P3-1（2026-10-26 审计）：.upload 半成品清扫——上传进程崩溃/容器被杀会在包
@@ -746,30 +751,69 @@ def _identity(path: Path) -> tuple[int, int] | None:
 
 
 def _sidecar_lock_path(sc: Path) -> Path:
-    """R246: per-artifact sidecar 锁文件路径（临时目录，按绝对路径哈希分片）。
+    """R247: per-artifact 锁文件落在共享卷 PACKAGES_DIR **根**，按相对路径哈希分片。
 
-    锁文件不落在包目录：包目录会被索引扫描（``is_meta_file`` 只挡
-    ``.sha256``/``.upload``），额外的 ``.lock`` 文件会作为制品出现。同一
-    绝对路径在进程间/线程间得到同一路径，故 ``fcntl.flock`` 可跨进程互斥。
+    R246 把锁放在 ``tempfile.gettempdir()``：多副本共享 PACKAGES_DIR 卷但 /tmp
+    各自隔离时，同一制品在不同副本得到不同锁文件，flock 形同虚设。改到共享卷
+    才能跨副本互斥。
+
+    放包**根**而非包目录的三个理由：
+    ① delete 的 rmtree 只删 ``PACKAGES_DIR/<name>``，锁 inode 不会被删/重建
+       （否则持锁方与后来者会各自锁在不同 inode 上，互斥失效）；
+    ② 根索引只扫目录、下载按包名拼路径，锁文件不会作为制品暴露；
+    ③ ``is_meta_file`` 仍过滤 ``.lock`` 作纵深防御（误落包目录也不泄露）。
+    key 优先取相对 PACKAGES_DIR 的路径——即便两个副本挂载点不同，同一制品仍
+    得到同一把锁；取不到相对路径时退回绝对路径。
     """
-    key = hashlib.sha256(os.path.abspath(str(sc)).encode()).hexdigest()
-    return Path(tempfile.gettempdir()) / f"registry-pypi-sidecar-{key}.lock"
+    try:
+        key_source = str(sc.relative_to(PACKAGES_DIR))
+    except (ValueError, TypeError):
+        key_source = os.path.abspath(str(sc))
+    key = hashlib.sha256(key_source.encode()).hexdigest()
+    return PACKAGES_DIR / f".registry-sidecar-{key}{LOCK_SUFFIX}"
+
+
+#: R247: 同线程重入深度，按锁文件路径计数。_store_upload 持锁期间会调用
+#: artifact_sha256（同 sha 重传的 FileExistsError 分支），后者同样走
+#: _sidecar_lock；flock 的锁属于 open file description，同一进程第二个 fd
+#: 再 flock 会阻塞自锁，故同线程用 depth 直接重入（跨线程/跨进程仍真 flock）。
+_sidecar_lock_local = threading.local()
 
 
 @contextmanager
 def _sidecar_lock(sc: Path):
-    """R246: 自愈全过程独占 sidecar 锁（hash 快照 → inode 复核 → replace）。
+    """R247: 自愈/上传/删除共用的 per-artifact 独占锁。
 
-    inode CAS（``_repair_sidecar``）只能挡住在复核**之前**发生的换代；复核
-    通过后到 ``os.replace`` 之间的亚微秒窗口里，同 inode 的历史换代仍可被
-    改名换入。这里用 ``fcntl.flock`` 把整个窗口串行化：所有换代方都必须抢
-    同一把锁才能改写该 sidecar。``flock`` 是阻塞式单次系统调用（无重试循环），
-    进程崩溃/退出内核自动释放；``try/finally`` 保证异常路径也释放锁与 fd。
+    R246: 自愈全过程（hash 快照 → inode 复核 → replace）持有本锁，关闭 CAS
+    复核通过后到 ``os.replace`` 之间的换代窗口。R247 把「换代方」也纳入同一
+    把锁：上传的 制品 link → sidecar link → 失败回滚、删除的 rmtree 都必须
+    先拿到它。inode CAS（``_repair_sidecar``）仍保留，作为「持锁前已发生」
+    换代的纵深防御；本锁关闭的是「持锁期间」的换代。
+
+    ``flock`` 是阻塞式单次系统调用（无重试循环），进程崩溃/退出内核自动
+    释放；``try/finally`` 保证异常路径也释放锁与 fd。同线程重入由
+    ``_sidecar_lock_local.depth`` 承接，避免 artifact_sha256 自锁。
     """
-    fd = os.open(_sidecar_lock_path(sc), os.O_CREAT | os.O_RDWR, 0o600)
+    key = str(_sidecar_lock_path(sc))
+    depth = getattr(_sidecar_lock_local, "depth", None)
+    if depth is None:
+        depth = {}
+        _sidecar_lock_local.depth = depth
+    if depth.get(key, 0) > 0:
+        depth[key] += 1
+        try:
+            yield
+        finally:
+            depth[key] -= 1
+        return
+    fd = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        depth[key] = 1
+        try:
+            yield
+        finally:
+            depth.pop(key, None)
     finally:
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -853,9 +897,10 @@ def artifact_sha256(path: Path) -> str:
     重写为合法内容（os.link 无法覆盖，会让非法 sidecar 永久残留）。
     """
     sc = sidecar_path(path)
-    # R246: 自愈全过程（读 sidecar → hash 快照 → inode 复核 → replace）持有
-    # per-artifact flock，关闭 CAS 复核通过后到 os.replace 之间的换代窗口。
-    # 锁路径在临时目录，不污染包目录索引；异常路径由 contextmanager 释放。
+    # R246/R247: 自愈全过程（读 sidecar → hash 快照 → inode 复核 → replace）
+    # 持有 per-artifact flock，关闭 CAS 复核通过后到 os.replace 之间的换代
+    # 窗口；R247 起上传/删除换代方也抢同一把共享卷上的锁。锁文件在包根、
+    # is_meta_file 亦过滤 .lock，不污染索引/下载面；异常路径由 contextmanager 释放。
     with _sidecar_lock(sc):
         digest = _read_sidecar_digest(sc)
         if digest is not None:
@@ -1654,29 +1699,37 @@ def delete_package(package_name: str, request: Request,
             total_bytes += f.stat().st_size
         except OSError:
             pass
-    try:
-        shutil.rmtree(d)
-    except FileNotFoundError:
-        # P3-2：并发删除竞态——exists 预检后另一请求已整包删完。目录确已
-        # 不存在 → 与上方 404 预检同语义（幂等 404）；目录仍在 → 属部分删除
-        # （rmtree 中途子项消失/并发上传重建了目录），按 storage_error 落 500。
-        if d.exists():
+    # R247: 删除换代同样要持锁——否则 rmtree 能切进 artifact_sha256 的
+    # 「CAS 复核通过 → sidecar 落位」窗口，把旧代哈希写进新代 sidecar。
+    # 整包删除按路径排序（_artifact_files 已 sorted）拿齐包内每个制品的
+    # per-artifact 锁，锁序固定，避免两个并发 delete 互相持锁等待。
+    # 锁文件在包根、不在被删目录内，rmtree 不会让锁 inode 漂移。
+    with ExitStack() as locks:
+        for f in artifacts:
+            locks.enter_context(_sidecar_lock(sidecar_path(f)))
+        try:
+            shutil.rmtree(d)
+        except FileNotFoundError:
+            # P3-2：并发删除竞态——exists 预检后另一请求已整包删完。目录确已
+            # 不存在 → 与上方 404 预检同语义（幂等 404）；目录仍在 → 属部分删除
+            # （rmtree 中途子项消失/并发上传重建了目录），按 storage_error 落 500。
+            if d.exists():
+                _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
+                             user=_user, package=normalized,
+                             artifact_count=len(artifacts), size=total_bytes,
+                             reason="storage_error")
+                raise
+            _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
+                         user=_user, package=normalized, reason="not_found")
+            raise HTTPException(status_code=404, detail="Package not found")
+        except OSError:
+            # 非预期存储故障（权限/EBUSY……）：落 storage_error 审计后原样抛给
+            # 框架（对外 500，不额外泄露内部路径）——与上传面 storage_error 同形。
             _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
                          user=_user, package=normalized,
                          artifact_count=len(artifacts), size=total_bytes,
                          reason="storage_error")
             raise
-        _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
-                     user=_user, package=normalized, reason="not_found")
-        raise HTTPException(status_code=404, detail="Package not found")
-    except OSError:
-        # 非预期存储故障（权限/EBUSY……）：落 storage_error 审计后原样抛给
-        # 框架（对外 500，不额外泄露内部路径）——与上传面 storage_error 同形。
-        _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
-                     user=_user, package=normalized,
-                     artifact_count=len(artifacts), size=total_bytes,
-                     reason="storage_error")
-        raise
     _audit_event(request, action=AUDIT_ACTION_DELETE, result="success",
                  user=_user, package=normalized, artifact_count=len(artifacts),
                  size=total_bytes)
@@ -1918,44 +1971,62 @@ async def _store_upload(
         # -> 409. (POSIX hard link; tmp lives in the same directory, hence
         # the same filesystem. Deployment target is Linux — Windows clients
         # without hard-link support are not a concern here.)
-        try:
-            os.link(tmp, dest)
-        except FileExistsError:
-            existing = artifact_sha256(dest)
-            if existing == sha:
-                # Idempotent re-upload (twine retry / CI double-run): same
-                # bytes -> 200, original artifact untouched.
-                audit_upload(request, user=user, result="success", package=name,
-                             version=version, filename=filename, size=total,
-                             sha256=sha, unchanged=True, warning=warning)
-                return {"message": f"Uploaded {filename} (unchanged)",
-                        "package": name, "version": version, "unchanged": True}
-            reject(409, (f"Artifact {filename} already exists with a different "
-                         f"sha256 ({existing} != {sha}); overwriting published "
-                         f"packages is not allowed"),
-                   "conflict", size=total, sha256=sha)
-
-        try:
-            os.link(sidecar_tmp, sidecar_path(dest))
-        except FileExistsError:
-            # 制品是本次 CAS 新建的：同名 sidecar 只可能是旧失败轮残留或懒
-            # 回填的过期内容——os.replace 原子矫正（sidecar 是派生数据，制品
-            # 才是权威；replace 是 rename，不新增数据块，无 ENOSPC 面）。
+        # R247: 换代三段（制品 CAS link → sidecar 落位 → 失败回滚）与
+        # artifact_sha256 自愈、delete_package 共用同一把 per-artifact 锁，
+        # 覆盖「CAS/复核通过 → sidecar 真正落位」之间的换代窗口。临界区内
+        # 没有 await（body 已在锁外流式读完），不会阻塞事件循环；同 sha 重传
+        # 的 artifact_sha256 由 _sidecar_lock 的同线程重入承接，不会自锁。
+        with _sidecar_lock(sidecar_path(dest)):
             try:
-                os.replace(sidecar_tmp, sidecar_path(dest))
-            except OSError:
-                # R253：rename 同样会失败（EACCES/EROFS/EIO/挂载点消失）。
-                # 此前这个异常从 except 分支里直接逃到外层：制品**已发布**却返回
-                # 500，且残留的旧 sidecar 会被索引当成新制品的哈希——`_HEX64`
-                # 合法就永不重算（artifact_sha256 只对缺失/非法内容做懒回填），
-                # 于是 pip 对该制品永远 hash mismatch。与 sidecar link 失败同一
-                # 恢复路径：撤下制品再抛，保住「500 ⇒ 未发布」（README P2-4）。
-                _rollback_published_artifact(dest, published_stat)
-                raise
-        except OSError:
-            # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
-            _rollback_published_artifact(dest, published_stat)
-            raise
+                try:
+                    os.link(tmp, dest)
+                except FileExistsError:
+                    existing = artifact_sha256(dest)
+                    if existing == sha:
+                        # Idempotent re-upload (twine retry / CI double-run): same
+                        # bytes -> 200, original artifact untouched.
+                        audit_upload(request, user=user, result="success", package=name,
+                                     version=version, filename=filename, size=total,
+                                     sha256=sha, unchanged=True, warning=warning)
+                        return {"message": f"Uploaded {filename} (unchanged)",
+                                "package": name, "version": version, "unchanged": True}
+                    reject(409, (f"Artifact {filename} already exists with a different "
+                                 f"sha256 ({existing} != {sha}); overwriting published "
+                                 f"packages is not allowed"),
+                           "conflict", size=total, sha256=sha)
+
+                try:
+                    os.link(sidecar_tmp, sidecar_path(dest))
+                except FileExistsError:
+                    # 制品是本次 CAS 新建的：同名 sidecar 只可能是旧失败轮残留或懒
+                    # 回填的过期内容——os.replace 原子矫正（sidecar 是派生数据，制品
+                    # 才是权威；replace 是 rename，不新增数据块，无 ENOSPC 面）。
+                    try:
+                        os.replace(sidecar_tmp, sidecar_path(dest))
+                    except OSError:
+                        # R253：rename 同样会失败（EACCES/EROFS/EIO/挂载点消失）。
+                        # 此前这个异常从 except 分支里直接逃到外层：制品**已发布**却返回
+                        # 500，且残留的旧 sidecar 会被索引当成新制品的哈希——`_HEX64`
+                        # 合法就永不重算（artifact_sha256 只对缺失/非法内容做懒回填），
+                        # 于是 pip 对该制品永远 hash mismatch。与 sidecar link 失败同一
+                        # 恢复路径：撤下制品再抛，保住「500 ⇒ 未发布」（README P2-4）。
+                        _rollback_published_artifact(dest, published_stat)
+                        raise
+                except OSError:
+                    # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
+                    _rollback_published_artifact(dest, published_stat)
+                    raise
+            finally:
+                # R247: 临时文件清理必须在锁**释放前**完成。否则排在锁上的
+                # delete 一拿到锁就 rmtree 包目录，会与本清理的 unlink 竞争
+                # （rmtree 枚举到已被删的条目 → FileNotFoundError → 500）。
+                # 外层 finally 的同款清理是幂等的，重复调用无副作用。
+                if tmp is not None:
+                    _unregister_active_upload(tmp)
+                    tmp.unlink(missing_ok=True)
+                if sidecar_tmp is not None:
+                    _unregister_active_upload(sidecar_tmp)
+                    sidecar_tmp.unlink(missing_ok=True)
     except HTTPException:
         raise  # reject() 已落过 failure 审计，不重复记
     except Exception as exc:

@@ -2325,6 +2325,13 @@
 - MCP：hint params 长度上限、控制字符与换行清洗；当前路径不可达，作为纵深防御，全量 450/450。
 - 验收级别：浏览器级（API/SSE 替身）与单测级（真 flock/mock fetch）。详见[第 246 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 267 — 2026-12-08（registry sidecar 共享卷协作锁生产闭环）
+
+- 输入：`r247-lock-write` 实现、`r247-lock-verify` 多真实 OS 进程红/绿，显式新模型。
+- 自愈、上传 CAS/落位/回滚、删除 rmtree 共用 per-artifact flock；锁落在共享卷 PACKAGES_DIR 根，thread-local 重入避免自锁，锁文件被 is_meta_file 过滤。
+- registry 全量 256/256；新增 8 例改前 7 红、改后 8/8；独立 harness RED 4 项一致性失败、最终 GREEN 18/18。
+- 验收级别：单测 + 真实多进程集成（产品函数直调 + 真文件系统），未走 HTTP/浏览器。详见[第 247 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
