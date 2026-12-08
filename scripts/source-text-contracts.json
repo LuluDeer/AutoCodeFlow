@@ -2341,7 +2341,7 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 627,
+      "specLine": 669,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"

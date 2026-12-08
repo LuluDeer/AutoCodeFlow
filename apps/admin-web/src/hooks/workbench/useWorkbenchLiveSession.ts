@@ -15,7 +15,10 @@ import { getApiBaseUrl } from '../../api/client';
 import { createSseClient, type SseClient, type SseClientStatus } from '../../api/sse-client';
 import {
   applyWorkbenchFrame,
+  mergeSyncedDetail,
+  mergeWorkbenchLiveSnapshot,
   parseWorkbenchFrame,
+  parseWorkbenchLiveSnapshot,
   type WorkbenchStreamStatus,
 } from '../../pages/workbench/stream';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
@@ -85,6 +88,13 @@ export function useWorkbenchLiveSession({
     const applySnapshot = (next: WorkbenchSessionDetail | null) => {
       if (!alive || !next) return;
       setDetail(next);
+    };
+
+    // `synced` 的 REST 快照是「已落库」视图，可能落后于本地最后一拍 delta。
+    // 只在这里做合并；bootstrap/轮询/rebuild 仍是权威 replace。
+    const applySyncedSnapshot = (next: WorkbenchSessionDetail | null) => {
+      if (!alive || !next) return;
+      setDetail(mergeSyncedDetail(detailRef.current, next));
     };
 
     const stopPolling = () => {
@@ -179,7 +189,29 @@ export function useWorkbenchLiveSession({
 
       if (frame.type === 'synced') {
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
-        void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
+        // 后端 mid-stream 快照（content/reasoning）是比 REST 更新的一手数据：
+        // 有它就合并本地尾部并跳过额外 REST，没有才回退到详情接口。
+        const snapshot = parseWorkbenchLiveSnapshot(frame.snapshot);
+        const previous = detailRef.current;
+        if (
+          snapshot
+          && previous
+          && (snapshot.content !== undefined || snapshot.reasoning !== undefined)
+        ) {
+          const merged = mergeWorkbenchLiveSnapshot(previous, snapshot);
+          const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
+          const keepTerminal = status !== null
+            && isTerminalStatus(merged.status)
+            && !isTerminalStatus(status);
+          setDetail(status !== null && !keepTerminal ? { ...merged, status } : merged);
+          return;
+        }
+        if (snapshot?.phase && previous) {
+          // 只有 phase 的快照不足以补齐步骤，保留它再走 REST；合并时以本地
+          // phase 兜底（REST detail 的 normalize 目前不投影 phase）。
+          setDetail({ ...previous, phase: snapshot.phase });
+        }
+        void fetchDetail(activeId).then(applySyncedSnapshot).catch(() => { /* poll owns retries */ });
         return;
       }
       if (frame.type === 'resync_required') {

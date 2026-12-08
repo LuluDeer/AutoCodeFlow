@@ -13,6 +13,43 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 239 轮 · agent 预循环失败收敛 + Workbench synced 合并 + node token 取消等待 + Inbox 双缺陷）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| agent runtime 预循环 | `fix-agent-runtime-preloop`：`replayApprovedToolCalls`/`rebuildMessages` 移入 `prepareLoopContext` 并由 pre-loop try/catch 收敛到 `AgentSessionService.finish('failed')`（既有唯一终态入口，幂等）；主循环 catch 的 `errorMessage` 也改用同一脱敏分类（不再把 SQL/参数写进会话行）；replay 逻辑平移到 `agent-approved-replay.collaborator.ts`。 | 6 文件 + 6 新用例（94 suites / 1,372 tests） |
+| Workbench synced 合并 | `fix-workbench-synced`：`synced` 不再 REST 全量 replace；按 step seq/role 保留本地更长 content/reasoning、合并 toolCalls/approvals、保留本地终态与 conclusion；空 content/reasoning 不跳过 REST；tool-loop snapshot 归属登记 P3。 | 3 文件 + 12 新用例（workbench 21 files / 102 tests） |
+| node token 取消等待 | `fix-node-token-abort`：`getCurrentToken(signal?)`/`forceTokenRefresh(signal?)` 用 `Promise.race` 让 abort 的调用者立即返回，但**不 abort/替换共享 refreshInFlight**；artifacts gather/401 自愈接 signal；补真实 auth + gather 集成用例。 | 5 文件 + 8 新用例（97 suites / 2,504 tests） |
+| Inbox 异常接管台 | `audit-inbox-page`：① Dashboard `?sections=stalled,backlogged,queueStall` 深链被忽略 ⇒ 收件箱渲染全部 10 节；② 卡住的 `sop_publish` 审批仍显示批准/拒绝（会重复 grant/拒绝已生效授权）⇒ 显示卡点原因 + 查看会话事件。 | 4 文件 + 3 新用例（inbox 10 files / 151 tests） |
+| 独立复核 | `verify-round-259`：无 P1/阻断；发现 P2（agent 主循环 catch 仍泄漏原始 SQL、Workbench conclusion null 覆盖、空 snapshot 跳过 REST、未跟踪生产源文件）及若干 P3；P2 已修/补测，P3 已登记。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `664 / 9725`、executor-node `98 / 1601`、admin-web `506`、executor-python `1322`、registry-pypi `195`。
+- `check:source-text-contracts`：STC-136 specLine 627→669（artifacts 测试插行）。
+- `i18n-key-baseline.json`：新增 `pages/inbox/PublishApprovalCard.tsx` 动态键登记（`diaginbox.stall.*`）。
+- **bundle 收口**：`npm run build:executor` 真实 ncc 重打，source-digest `dbbbe01b…`、字节 `a82d2f17…` 回填；`check:desktop-bundle-drift` 绿。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **687 suites / 10,942 passed / 14 skipped**。
+- admin-web **521 files / 4,154 passed / 1 skipped**。
+- executor-node **97 suites / 2,504 passed / 14 skipped**。
+- executor-python **2,860 collected / 2,855 passed / 5 skipped**，覆盖率 **89.68%**（≥86）。
+- registry-pypi **247 passed**。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` / `check:pg-session-timezone-wiring` 全绿。
+- **本轮未跑 executor-desktop / acf-cli / mcp 全量**：这些包本轮零改动，`make check` 覆盖 typecheck。
+
+**验收级别如实声明**：agent runtime 为**单测/内存替身**（无真 PG/Redis）；Workbench 为 **jsdom 单测**；executor-node 为**单测/内存替身 + 临时目录**（真实 auth 逻辑但 axios mock）；Inbox 为 **jsdom 单测**；无真实浏览器/真机/真实停机时序。
+
+**没做/留给下一轮**
+- **agent runtime P3**：主循环 `RunOutcome.reason` 仍保留原始异常文本（仅进程内，未落库/通知）；`listToolCalls` 抛错未单独建 pre-loop 用例；真实 PG 未跑。
+- **Workbench P3**：tool-loop / 多轮场景 `synced.snapshot.content` 的 step 归属无法可靠区分上一轮 assistant（已在 `mergeSnapshotRole` 注释登记）；轮询/`resync_required` 仍全量 replace；真实浏览器 SSE 未验。
+- **node token P3**：底层 `performTokenRefresh` 的 `/token` 请求本身不可取消（共享刷新设计代价）；`collectTerminalArtifacts` 前还有一次无 signal 的 `getCurrentToken`；真实 60s 网络超时未跑。
+- **Inbox P3**：`?sections=agentFailures` 且小节被 `isSectionVisible` 隐藏时可能渲染只有组标题的空卡片；移动端 CSS/真实接口未验。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 238 轮 · node 停机取消产物上传 + agent 运行时 3 缺陷 + Workbench 2 缺陷 + registry 签名守卫）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

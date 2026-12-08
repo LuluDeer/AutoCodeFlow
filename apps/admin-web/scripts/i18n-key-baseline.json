@@ -37,6 +37,7 @@
     "pages/executions/execColumns.ts",
     "pages/failure-runbook.ts",
     "pages/inbox/InboxSection.tsx",
+    "pages/inbox/PublishApprovalCard.tsx",
     "pages/settings/AiProvidersSettings.tsx",
     "pages/settings/EventSubscriptionsSettings.tsx",
     "pages/settings/SecuritySettings.tsx",

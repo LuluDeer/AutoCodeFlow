@@ -171,6 +171,10 @@ export default function PublishApprovalCard({
       ? approval.argsDigest
       : null;
   const rowActing = actingId === item.id;
+  // R396：卡点行（已批准但未消费）与 ADR-045 发布卡交叉时，行已经是 granted 状态；
+  // 再给「批准 / 拒绝」会重复 grant（409）或拒绝一个已生效的授权。此时只保留
+  // 卡点原因 + 「查看会话事件」深链，与通用审批行的 `InboxRowActions` 同口径。
+  const stalled = !!item.consumeFailureReason;
 
   return (
     <div
@@ -186,6 +190,15 @@ export default function PublishApprovalCard({
           <Text type="secondary" style={{ fontSize: 12 }}>
             {timeText}
           </Text>
+          {stalled && (
+            <Tag
+              color="red"
+              data-testid={`inbox-stall-reason-${item.consumeFailureReason}`}
+              title={t('diaginbox.stall.hint')}
+            >
+              {t(`diaginbox.stall.${item.consumeFailureReason}`)}
+            </Tag>
+          )}
         </Space>
 
         {/* ① 被批对象：摘要抽不出（旧单 / 无参数 / 信封不可解析）⇒ 降级文案，不臆造 */}
@@ -221,13 +234,12 @@ export default function PublishApprovalCard({
               管理员（canWrite）保留原深链（既有测试钉住该行为）。 */}
           {canWrite && item.detailUrl ? (
             <Link to={item.detailUrl} data-testid="inbox-publish-review" style={{ fontSize: 12 }}>
-              {t('inbox.publish.review')}
+              {t(stalled ? 'diaginbox.action.viewEvents' : 'inbox.publish.review')}
             </Link>
           ) : null}
           {/* 业务人员只读：连「批准 / 拒绝」也不出现（写动作仍由后端 RBAC 兜底）。
-              「批准」是审批动作（走二次确认 → grant → 服务端四眼校验），
-              卡内**没有**任何「直接发布」按钮——发布由系统代理在批准后执行。 */}
-          {canWrite ? (
+              卡点行（granted 未消费）不再提供这两个动作。 */}
+          {canWrite && !stalled ? (
             <>
               <Button
                 size="small"

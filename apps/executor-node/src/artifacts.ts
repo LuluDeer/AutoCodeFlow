@@ -168,6 +168,18 @@ function isArtifactGatherAbortedError(err: unknown): err is ArtifactGatherAborte
 }
 
 /**
+ * R259：auth.ts 的等待层在 signal abort 时抛出的明确取消错误（name=AbortError）。
+ * 只取消「本调用方对共享 refreshInFlight 的等待」，底层 /token 仍在跑。
+ */
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+/**
  * 唯一检查点原语：signal 已中止就抛明确的 abort 结果。
  *
  * 放在所有异步边界（入口、逐文件、逐 chunk、每次重试/failover 前）调用；
@@ -608,13 +620,11 @@ async function putAttempt(
   // 401 = per-executor token 被中台轮换：强制刷新一次并原地址重试
   // （与 admin-client.request 的 401 自愈同语义；预算内仍要做，否则一次轮换
   // 就能让整批产物全丢）。
-  // R258/P3：不把 signal 传进 forceTokenRefresh —— 它等待/触发的是 auth.ts 的
-  // 模块级共享 `refreshInFlight`（心跳、回调、admin-client 共用同一个 /token
-  // promise）。若某个调用方的 signal 能中断它，会把其它组件的刷新一起打断。
-  // 安全做法是只在本调用方设检查点：abort 后不进入强制刷新；刷新返回后不再
-  // 发第二个 PUT（下面紧跟着的 throwIfAborted）。
+  // R259：把 signal 传给 forceTokenRefresh 的**等待层** —— abort 时立即放弃
+  // 等待；但底层共享 `refreshInFlight`（心跳、回调、admin-client 共用同一个
+  // /token promise）不会被取消，其它调用方继续复用。abort 后不再发第二个 PUT。
   throwIfAborted(signal, executionId);
-  const fresh = await forceTokenRefresh();
+  const fresh = await forceTokenRefresh(signal);
   throwIfAborted(signal, executionId);
   if (!fresh || sameToken(fresh, token)) return { ...first, token };
   const healed = await putArtifact(
@@ -888,12 +898,24 @@ export async function gatherArtifacts(
   if (items.length === 0) return [];
   // 优选 admin-client 当前地址（failover 状态）；调用方传入的地址作兜底。
   const primary = getCurrentAdminUrl() || adminBaseUrl;
-  // R258/P3：getCurrentToken() 也可能在 admin 不可达时等满 token 重试预算
-  // （3 次 fetch + 退避）。同 forceTokenRefresh 的理由不把 signal 传进 auth.ts
-  // 的共享 refreshInFlight；至少保证：abort 后不开始取 token，取回 token 后
-  // 不再发起任何 PUT。
+  // R259：getCurrentToken 可能因 admin 不可达等满 /token 的重试预算（最长约
+  // 60s）。把 signal 传给 auth.ts 的**等待层**：abort 时只放弃本批对共享
+  // refreshInFlight 的等待（底层刷新仍继续，心跳/回调等其它调用方复用），
+  // gather 立即以 ArtifactGatherAbortedError 结束，绝不进入任何 PUT。
   throwIfAborted(signal, executionId);
-  const effectiveToken = token ?? (await getCurrentToken());
+  let effectiveToken = token;
+  if (effectiveToken === null) {
+    try {
+      effectiveToken = await getCurrentToken(signal);
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err)) {
+        throw new ArtifactGatherAbortedError(executionId);
+      }
+      // 与历史语义一致：token 获取失败是 best-effort，继续按无 token 上传
+      //（getCurrentToken 正常失败路径返回 null，不会走到这里；防御其它异常）。
+      logger.warn(`artifacts: 获取 token 异常（继续按无 token 尝试）: ${String(err)}`);
+    }
+  }
   throwIfAborted(signal, executionId);
   // failover() 轮换的是**全局** currentIndex。串行上传时一批最多轮换一次；改成
   // 并发后 4 个 worker 会同时命中同一台坏地址、各自 failover() 一次，2 台 admin

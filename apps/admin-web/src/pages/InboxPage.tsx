@@ -21,7 +21,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
@@ -32,6 +32,7 @@ import { INBOX_GROUPS, matchesInboxQuery } from '../components/inbox/InboxGroups
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
+import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
 import { showApiError } from '../utils/error';
@@ -411,6 +412,10 @@ export default function InboxPage() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const canWrite = isAdminUser(user);
+  // R259：Dashboard「卡住与积压」行动行用 `?sections=stalled,backlogged,queueStall`
+  // 深链过来；只渲染指定小节。未知/空值 ⇒ null（全量视图，不制造假空页）。
+  const [searchParams] = useSearchParams();
+  const sectionFilter = parseInboxSectionsParam(searchParams.get('sections'));
 
   const [sections, setSections] = useState<InboxSections | null>(null);
   const [loading, setLoading] = useState(true);
@@ -510,6 +515,7 @@ export default function InboxPage() {
   const renderSection = (key: InboxSectionKey) => {
     const section = sections?.[key];
     if (!section) return null;
+    if (sectionFilter && !sectionFilter.has(key)) return null;
     // R279/D1：`agentFailures` 的 0 是**事实**（隐藏）；null 是**读不到**（保留并显示「—」）。
     // 判定在 api/inbox.isSectionVisible，其余七个小节恒为 true（既有交付面不动）。
     if (!isSectionVisible(section)) return null;
@@ -594,7 +600,8 @@ export default function InboxPage() {
           )}
           {INBOX_GROUPS.map((group) => {
             const keys = group.sections.filter((key) =>
-              filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key),
+              (!sectionFilter || sectionFilter.has(key))
+              && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key)),
             );
             if (!keys.length) return null;
             /*

@@ -381,19 +381,83 @@ async function performTokenRefresh(): Promise<void> {
   }
 }
 
-async function refreshTokenIfNeeded(): Promise<void> {
+/**
+ * R259：等待共享 token 刷新时的「可取消等待」错误。
+ *
+ * 只取消**当前调用方对刷新结果的等待**，不取消底层 `/token` 请求本身：
+ * `refreshInFlight` 仍由首个调用者持有并完成，心跳 / 回调 / admin-client 等
+ * 其它等待者继续复用同一 promise（详见 `waitForRefresh`）。
+ */
+function tokenWaitAbortedError(): Error {
+  const err = new Error('token refresh wait aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfSignalAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw tokenWaitAbortedError();
+}
+
+/**
+ * R259：`Promise.race([refreshInFlight, abortPromise])` 的等价实现。
+ *
+ * 关键语义：signal abort 时只 reject **本次等待**；绝不 abort / 替换 / 清空
+ * `refreshInFlight`。底层 `performTokenRefresh()`（可能最长约 60s 的 `/token`
+ * 请求）继续运行，其结果仍写回 dynamicToken，并供其它无 signal 调用者复用。
+ */
+function waitForRefresh(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(tokenWaitAbortedError());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      reject(tokenWaitAbortedError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * R259：启动共享刷新并登记 in-flight 门闩。
+ *
+ * 门闩必须在**底层刷新 promise settle** 时清除，而不是在某个等待者的
+ * `finally` 里清除——否则该等待者 abort 时会提前把仍在飞的共享刷新从
+ * `refreshInFlight` 摘掉，后续调用者会再发一次 `/token`（E-27 单飞语义失效），
+ * 也可能产生无人观察的 rejection。
+ */
+function startSharedRefresh(): Promise<void> {
+  const inFlight = performTokenRefresh();
+  refreshInFlight = inFlight;
+  inFlight.then(
+    () => {
+      if (refreshInFlight === inFlight) refreshInFlight = null;
+    },
+    () => {
+      if (refreshInFlight === inFlight) refreshInFlight = null;
+    },
+  );
+  return inFlight;
+}
+
+async function refreshTokenIfNeeded(signal?: AbortSignal): Promise<void> {
+  throwIfSignalAborted(signal);
   // E-27: a refresh is already underway — await the SAME result instead of
   // firing a duplicate POST /token.
   if (refreshInFlight) {
-    await refreshInFlight;
+    await waitForRefresh(refreshInFlight, signal);
     return;
   }
-  refreshInFlight = performTokenRefresh();
-  try {
-    await refreshInFlight;
-  } finally {
-    refreshInFlight = null;
-  }
+  await waitForRefresh(startSharedRefresh(), signal);
 }
 
 export async function verifyToken(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -450,8 +514,16 @@ export async function verifyToken(req: Request, res: Response, next: NextFunctio
   next();
 }
 
-export async function getCurrentToken(): Promise<string | null> {
-  await refreshTokenIfNeeded();
+/**
+ * R259：可选 `signal` 只取消**本调用方**等待共享刷新的过程；`/token` 请求与
+ * `refreshInFlight` 本身不受影响，其它调用方仍复用同一刷新结果。
+ * 省略 signal 时行为与历史逐字相同。
+ */
+export async function getCurrentToken(signal?: AbortSignal): Promise<string | null> {
+  await refreshTokenIfNeeded(signal);
+  // refresh 恰好先完成、abort 后到时，信号仍优先：调用方看到的是明确的取消，
+  // 而不是「取消后又拿到了 token」的模糊结果。
+  throwIfSignalAborted(signal);
   return dynamicToken || readStaticToken();
 }
 
@@ -472,15 +544,22 @@ export async function getCurrentToken(): Promise<string | null> {
  * fanning out its own, and admin-api's issueToken is idempotent per
  * (address, startupId) so every caller converges on the SAME token rather
  * than rotating.
+ *
+ * R259：可选 `signal` 只取消**本调用方**等待共享刷新的过程；底层 `/token`
+ * 请求与 `refreshInFlight` 本身不受影响，其它调用方继续复用同一结果。
  */
-export async function forceTokenRefresh(): Promise<string | null> {
+export async function forceTokenRefresh(signal?: AbortSignal): Promise<string | null> {
+  throwIfSignalAborted(signal);
   // E-27: join any in-flight refresh (scheduled or forced) instead of stacking
   // another POST /token behind it — the same gate that dedups the per-request
   // path must cover the 401-heal path, otherwise N concurrent 401s still fan
   // out into N fetches.
   if (refreshInFlight) {
     const seqAtJoin = refreshFetchSeq;
-    await refreshInFlight;
+    await waitForRefresh(refreshInFlight, signal);
+    // 等待结束后 signal 仍优先于「复用刷新结果」：调用方已取消就不应再拿到
+    // token（与 getCurrentToken 的检查点同口径）。
+    throwIfSignalAborted(signal);
     // 等待期间若发生过一次真实 fetch（forced 刷新必 fetch；scheduled 刷新
     // 可能因 token 未过期/退避中决定不 fetch），其结果正是我们需要的——直接
     // 复用，避免并发 N 个 401 在等待结束后各自再发 N 次 /token（修复前
@@ -494,13 +573,10 @@ export async function forceTokenRefresh(): Promise<string | null> {
   // its outcome. If what settled was only a scheduled refresh that decided NOT
   // to fetch, the token is still the rotated-out one — fall through and force
   // our own, which is the whole point of the self-heal.
+  throwIfSignalAborted(signal);
   tokenExpiresAt = null;
-  refreshInFlight = performTokenRefresh();
-  try {
-    await refreshInFlight;
-  } finally {
-    refreshInFlight = null;
-  }
+  await waitForRefresh(startSharedRefresh(), signal);
+  throwIfSignalAborted(signal);
   return dynamicToken;
 }
 

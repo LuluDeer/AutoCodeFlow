@@ -2251,6 +2251,19 @@
 - 验收级别：node 单测+临时目录；agent 单测/内存替身；web jsdom；registry 导入期子进程+ASGI TestClient；无真实浏览器/真机/停机时序。
 - 本轮未收口（进 Round 259）：node shared token refresh 取消；agent runtime 循环前异常/scope/LLM abort；Workbench synced snapshot/tool-loop；registry 签名类型/升级演练；CI `executor-python-test-macos` 连续两次约 16m cancelled（其余 jobs success）需定位；架构 P1 产品决策。
 
+### Round 259 — 2026-12-08（agent 预循环失败收敛 + Workbench synced 合并 + node token 取消等待 + Inbox 双缺陷）
+
+- 输入：4 个并行写 agent（agent runtime / Workbench synced / executor-node token / Inbox）+ 1 个独立复核。
+  - `fix-agent-runtime-preloop`：`prepareLoopContext` 预循环异常收敛到 `finish('failed')`；主循环 catch 复用脱敏分类；replay 平移 collaborator；94 suites/1,372 tests。
+  - `fix-workbench-synced`：synced 按 step seq/role 合并保留本地更长内容，conclusion null 不覆盖终态，空 snapshot 仍 fetch；12 tests。
+  - `fix-node-token-abort`：`getCurrentToken(signal?)`/`forceTokenRefresh(signal?)` 可取消等待但不取消共享 refresh；artifacts gather/401 自愈接 signal；97/2,504 tests。
+  - `audit-inbox-page`：Dashboard `?sections=` 深链被忽略；卡住 `sop_publish` 仍显示批准/拒绝；2 缺陷修复，3 tests。
+  - `verify-round-259`：P2 主循环 SQL 泄漏 / Workbench conclusion·空 snapshot 已修，P3 登记。
+- 集成：atlas `664 / 9725 / 98 / 1601 / 506 / 1322 / 195`；STC-136 specLine 627→669；i18n dynamic `PublishApprovalCard`；bundle `dbbbe01b…` / `a82d2f17…`。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,942 / 14 skipped；admin-web 521 / 4,154 / 1 skipped；executor-node 97 / 2,504 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 247；make check 15/15。
+- 验收级别：agent 单测/内存替身；web jsdom；node 单测+临时目录；无真实浏览器/真机/PG/Redis。
+- 本轮未收口（进 Round 260）：agent 主循环原始 reason；Workbench tool-loop snapshot 归属/轮询 replace；node 底层 /token 不可取消；Inbox 隐藏小节空组；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

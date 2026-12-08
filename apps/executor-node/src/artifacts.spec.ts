@@ -445,16 +445,23 @@ describe('artifacts 停机 abort（R258）', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('R258/P3：getCurrentToken 挂起期间 abort → token 返回后不再发起 fetch/PUT', async () => {
+  it('R259：getCurrentToken 刷新等待挂起时 abort → gather 立即 reject、signal 已传入、不发起 fetch/PUT', async () => {
     writeArt(tmp, 'a.png', Buffer.from('1'));
     const authActual = jest.requireActual<typeof import('./middleware/auth')>('./middleware/auth');
-    let resolveToken!: (token: string | null) => void;
-    const tokenPromise = new Promise<string | null>((resolve) => {
-      resolveToken = resolve;
-    });
     const tokenSpy = jest
       .spyOn(authActual, 'getCurrentToken')
-      .mockReturnValue(tokenPromise);
+      .mockImplementation((signal?: AbortSignal) => {
+        return new Promise<string | null>((_resolve, reject) => {
+          if (!signal) return; // 无 signal 的调用保持挂起（本用例只驱动 signal 分支）
+          const rejectAbort = (): void => {
+            const err = new Error('token refresh wait aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (signal.aborted) rejectAbort();
+          else signal.addEventListener('abort', rejectAbort, { once: true });
+        });
+      });
     const controller = new AbortController();
 
     const promise = gatherArtifacts(
@@ -465,25 +472,46 @@ describe('artifacts 停机 abort（R258）', () => {
       controller.signal,
     );
     await waitFor(() => tokenSpy.mock.calls.length === 1);
+    const startedAt = Date.now();
     controller.abort();
-    // token 请求本身可能仍要等它自己超时/返回（共享 refreshInFlight 不能按
-    // 单个调用方取消）；返回后必须立即看到 abort，不得再发任何 PUT。
-    resolveToken('late-token');
 
-    await expect(promise).rejects.toBeInstanceOf(ArtifactGatherAbortedError);
+    // 1s 兜底：若 gather 仍 await 底层 token 刷新（未使用 signal 等待层），
+    // 这里会拿到 'timeout' 而不是 ArtifactGatherAbortedError。
+    let timer!: NodeJS.Timeout;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), 1000);
+    });
+    const outcome = await Promise.race([
+      promise.then(
+        () => 'resolved' as const,
+        (err: unknown) => err,
+      ),
+      timeout,
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBeInstanceOf(ArtifactGatherAbortedError);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(tokenSpy).toHaveBeenCalledWith(controller.signal);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('R258/P3：forceTokenRefresh 挂起期间 abort → 401 自愈不再发第二个 PUT', async () => {
+  it('R259：forceTokenRefresh 等待挂起时 abort → gather 立即 reject，401 自愈不再发第二个 PUT', async () => {
     writeArt(tmp, 'a.png', Buffer.from('1'));
     const authActual = jest.requireActual<typeof import('./middleware/auth')>('./middleware/auth');
-    let resolveRefresh!: (token: string | null) => void;
-    const refreshPromise = new Promise<string | null>((resolve) => {
-      resolveRefresh = resolve;
-    });
     const refreshSpy = jest
       .spyOn(authActual, 'forceTokenRefresh')
-      .mockReturnValue(refreshPromise);
+      .mockImplementation((signal?: AbortSignal) => {
+        return new Promise<string | null>((_resolve, reject) => {
+          if (!signal) return;
+          const rejectAbort = (): void => {
+            const err = new Error('token refresh wait aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (signal.aborted) rejectAbort();
+          else signal.addEventListener('abort', rejectAbort, { once: true });
+        });
+      });
     fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
     const controller = new AbortController();
 
@@ -496,10 +524,24 @@ describe('artifacts 停机 abort（R258）', () => {
     );
     await waitFor(() => refreshSpy.mock.calls.length === 1);
     expect(fetchMock).toHaveBeenCalledTimes(1); // 首发 PUT 已收到 401
+    const startedAt = Date.now();
     controller.abort();
-    resolveRefresh('fresh-token');
 
-    await expect(promise).rejects.toBeInstanceOf(ArtifactGatherAbortedError);
+    let timer!: NodeJS.Timeout;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), 1000);
+    });
+    const outcome = await Promise.race([
+      promise.then(
+        () => 'resolved' as const,
+        (err: unknown) => err,
+      ),
+      timeout,
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBeInstanceOf(ArtifactGatherAbortedError);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(refreshSpy).toHaveBeenCalledWith(controller.signal);
     // 401 自愈的第二个 PUT 不得在 abort 后发出。
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
