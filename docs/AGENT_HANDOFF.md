@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 273 轮 · outbox 长中断真栈与并发对抗验收）
+
+本轮基于 `c214f0e8`，由 `r273-outbox-real`、`r273-outbox-adversarial` 两个新模型 agent 做独立真栈/对抗验收。lead 核对 SQL/ZSET 副作用与清理；本轮无产品代码改动。
+
+- **长中断真栈。** 真 PG/Redis/Nest（真 runtime/session/outbox 双向装配）用 DB 触发器让终局写、兜底写和三次补偿写全失败：settle 进入 Redis ZSET，7 天 TTL 实测 PTTL≈604799588ms，1 秒宽限内 sweep 不取；DROP 触发器后第四段 sweep 收敛 DB 行为 `error`，errorMessage/argsJson/durationMs 正确，`agent_events` 恰一条 error，ZSET 成员 ack；二次 sweep 零扫描/零事件；无 settle 的“结果未知”in-flight 行不进 ZSET、不被触碰。6/6 断言通过。
+- **并发对抗。** 真 Redis 专用 DB + 两个真实 OS Node drain worker：重复 enqueue 只 1 member，宽限边界 999ms/1000ms 精确，单次最多 200 条；40 条 fixture 双进程重叠处理 80 次调用，Redis INCR + Lua 条件写证明 32/32 个正常 id 仅一个赢家、零双重收敛；抛错条目保留下轮重试，畸形成员 warn 后 ack，Redis 关闭端口时 enqueue/drain 只 warn 不抛。57/57 断言通过，成员 JSON 无上游已脱敏的凭据明文。
+- **边界。** 真栈为 L3（真 PG/Redis/Nest，假传输层），未做浏览器、真实进程崩溃重启、多实例 Leader 选举、Redis 不可用真集成与 >7 天 TTL 过期；对抗验收以 Lua 条件写等价模拟生产 sweep 的条件 UPDATE。唯一残留契约前提：outbox 自身不脱敏，依赖上游 `sanitizeArgs`；若调用方多塞字段会原样序列化。
+- **下一轮。** 给 outbox 增加防御性脱敏（不依赖上游），并复核所有 settle 调用点；继续真实 NFS 与浏览器用户路径审计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 272 轮 · deferred-settle outbox 与 cron 第四段）
 
 本轮基于 `edc4215f`，由 `r272-outbox-runtime`、`r272-sweep-replay` 两个新模型 agent 按固定共享契约并行实现。lead 复核契约对齐、合并回归与体量重签。

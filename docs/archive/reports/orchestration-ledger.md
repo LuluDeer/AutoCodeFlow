@@ -2506,6 +2506,13 @@
 - 实现：Redis ZSET outbox 落 settle 决策，guarded/replay 双路径入列，leader cron 第四段条件收敛；合并 42/42。
 - 治理：precommit 拦住体量漂移，2 条既有基线按实测重签、条目数 99；真 Redis/PG 未验。详见[第 272 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 293 — 2026-12-08（outbox 长中断真栈与并发对抗验收）
+
+- 输入：`r273-outbox-real`、`r273-outbox-adversarial`，显式新模型；本轮无产品代码改动。
+- 真栈：长中断 + 恢复 sweep 6/6，ZSET/TTL/宽限/条件 UPDATE/error 事件/幂等与零误伤均由真 SQL+Redis 证明。
+- 对抗：双进程并发 drain 57/57，NX/TTL/批量/畸形成员/Redis 故障/无凭据泄露；记录 outbox 自不脱敏的契约前提。
+- 验收级别：L3 真进程内集成。详见[第 273 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
