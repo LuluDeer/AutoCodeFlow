@@ -2046,3 +2046,109 @@ describe("r266 · consume 成功后的失败收敛（审批不可回退 ⇒ 台�
     expect(h.approvals.consume).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * r269（第 269 轮补偿）：一次审批 consume 成功之后，**r266 兜底收敛写也失败**
+ * 时，`execute` 必须在返回值里带一个进程内 `settle` 回执（只供上层 guarded 消费）。
+ * 模型可见的 `content` 与 `needsApproval` 逐字不变——本组用 `as any` 是为了在
+ * 「信号尚未实现」的起始红态仍能编译，红在行为断言上而不是 TS 错误上。
+ */
+describe("r269 · 双写失败 ⇒ execute 返回内部 settle 信号（模型文案不变）", () => {
+  const granted = () => ({
+    existingApproval: {
+      approvalKey: "apr-s-1-sop_publish-x",
+      status: "granted",
+    },
+  });
+  const SESSION_GRANT_KEY = "aprs-s-1-0123456789abcdef";
+
+  it("U1 兜底收敛写也失败 ⇒ settle 带齐 approvalKey/toolName/tier/args/errorMessage/durationMs，content 仍含【调用失败】且不抛", async () => {
+    const h = harness(granted());
+    h.sessions.updateToolCallByToolCallId
+      .mockImplementationOnce(async () => {
+        throw new Error("DB write failed #1");
+      })
+      .mockImplementationOnce(async () => {
+        throw new Error("DB write failed #2");
+      });
+
+    const out = (await h.svc.execute(
+      session(),
+      call("sop_publish", { sopId: "x" }),
+      null,
+    )) as any;
+
+    expect(out.settle).toBeDefined();
+    // 与被 consume 的那张单严格同一个键（键由 approvals.buildKey 算，非夹具里的字面量）
+    expect(out.settle.approvalKey).toBe(
+      (h.approvals.consume as any).mock.calls[0][0],
+    );
+    expect(out.settle.approvalKey).toContain("sop_publish");
+    expect(out.settle.toolName).toBe("sop_publish");
+    expect(out.settle.tier).toBe(h.ledger.rows[0].tier);
+    expect(out.settle.args).toEqual({ sopId: "x" });
+    expect(String(out.settle.errorMessage)).toContain("已消耗");
+    expect(String(out.settle.errorMessage)).toContain("工具执行失败");
+    expect(typeof out.settle.durationMs).toBe("number");
+    expect(Number.isFinite(out.settle.durationMs)).toBe(true);
+    // 模型可见面逐字不变
+    expect(out.content).toContain("【调用失败】");
+    expect(out.needsApproval).toBeUndefined();
+    expect(h.api.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("U2 正常成功 ⇒ 无 settle，行 status=ok，consume 1 次、API 1 次", async () => {
+    const h = harness(granted());
+    const out = (await h.svc.execute(
+      session(),
+      call("sop_publish", { sopId: "x" }),
+      null,
+    )) as any;
+    expect(out.settle).toBeUndefined();
+    expect(h.ledger.rows).toMatchObject([{ status: "ok" }]);
+    expect(h.approvals.consume).toHaveBeenCalledTimes(1);
+    expect(h.api.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("U3 未 consume 的外层异常（在途写入失败）⇒ 仍 throw，不产生 settle 写", async () => {
+    const h = harness();
+    h.sessions.recordToolCall.mockImplementationOnce(async () => {
+      throw new Error("ledger down");
+    });
+    await expect(
+      h.svc.execute(session(), call("sop_publish", { sopId: "x" }), null),
+    ).rejects.toThrow("ledger down");
+    expect(h.sessions.updateToolCallByToolCallId).not.toHaveBeenCalled();
+  });
+
+  it("U4 NEED_APPROVAL 与会话级授权命中 ⇒ 均无 settle，行分别 awaiting_approval / ok", async () => {
+    // NEED_APPROVAL：dangerous 工具、无授权单 ⇒ 挂起等待，不写 in_flight
+    const need = harness();
+    const pending = (await need.svc.execute(
+      session(),
+      call("stop_deployment", { deploymentId: "d-1", applicationId: "app-1" }),
+      null,
+    )) as any;
+    expect(pending.needsApproval).toBe(true);
+    expect(pending.settle).toBeUndefined();
+    expect(need.ledger.rows).toMatchObject([{ status: "awaiting_approval" }]);
+
+    // 会话级授权：不 consume、直接放行，终局 ok
+    const grant = harness({
+      sessionGrant: {
+        approvalKey: SESSION_GRANT_KEY,
+        status: "granted",
+        scope: "session",
+      },
+    });
+    const ok = (await grant.svc.execute(
+      session(),
+      call("stop_deployment", { deploymentId: "d-1", applicationId: "app-1" }),
+      null,
+    )) as any;
+    expect(ok.settle).toBeUndefined();
+    expect(grant.ledger.rows).toMatchObject([{ status: "ok" }]);
+    expect(grant.approvals.consume).not.toHaveBeenCalled();
+    expect(grant.api.invoke).toHaveBeenCalledTimes(1);
+  });
+});

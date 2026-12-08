@@ -32,7 +32,10 @@ import {
   type AgentSession,
 } from "../entities/agent-session.entity";
 import type { AgentStep } from "../entities/agent-step.entity";
-import type { AgentToolCall } from "../entities/agent-tool-call.entity";
+import type {
+  AgentToolCall,
+  AgentToolTier,
+} from "../entities/agent-tool-call.entity";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
 import type { ReplayDeclaration } from "../tools/tool-call-context";
 // N8：steer inbox 只以注入口进入热路径——缺席时 drain 不调用，主链逐字不变。
@@ -409,6 +412,26 @@ export interface AgentToolDefinition {
 }
 
 /**
+ * r269：consume 成功后**兜底收敛写也失败**时，由 `AgentToolExecutor.execute`
+ * 回给上层的进程内窄回执。它不是 DB 列 / DTO / API 字段，只供
+ * `executeToolCallGuarded` 在 DB 短暂恢复后做幂等条件收敛。
+ *
+ * 四个「回填」字段的存在理由：既有 `updateToolCallByToolCallId` 会无条件写
+ * `argsJson: patch.args ?? null` 与 `durationMs: patch.durationMs ?? 0`，不带回
+ * 就会把 in_flight 行里已有的脱敏参数/真实耗时冲成 NULL/0——那是新的审计损伤。
+ */
+export interface ToolCallSettleSignal {
+  /** = consumedOneTimeApprovalKey（一次性审批单键，不可回退）。 */
+  approvalKey: string;
+  toolName: string;
+  tier: AgentToolTier;
+  args: Record<string, unknown> | null;
+  /** 与模型可见 `content` 同源：`${safe}；${hint}`。 */
+  errorMessage: string;
+  durationMs: number;
+}
+
+/**
  * 工具执行器接口（P3 实现）。
  *
  * 为什么现在就用接口而不是直接留 TODO：循环与工具是**两个独立变化的维度**
@@ -434,7 +457,13 @@ export interface AgentToolExecutor {
      * R63：只能**声明意图**；身份由实现侧入口按真实入参重建，声明不参与写入判定。
      */
     declaration?: ReplayDeclaration,
-  ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }>;
+  ): Promise<{
+    content: string;
+    truncated: boolean;
+    needsApproval?: boolean;
+    /** r269：可选的内部补偿信号；不对外（模型 / run / batch）暴露。 */
+    settle?: ToolCallSettleSignal;
+  }>;
 }
 
 @Injectable()
@@ -1424,7 +1453,19 @@ export class AgentRuntimeService {
   ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
     const toolName = call.function?.name ?? "unknown";
     try {
-      return await this.toolExecutor!.execute(session, call, stepId);
+      const result = await this.toolExecutor!.execute(session, call, stepId);
+      // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
+      // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
+      if (result.settle) {
+        await this.settleAfterConsumeWriteFailure(
+          session.id,
+          call,
+          result.settle,
+        );
+      }
+      // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
+      const { settle: _drop, ...observation } = result;
+      return observation;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.error(
@@ -1452,6 +1493,69 @@ export class AgentRuntimeService {
         truncated: false,
       };
     }
+  }
+
+  /**
+   * r269：consume 后兜底收敛写也失败时的**有界退避收敛**。
+   *
+   * 触发完全由 `settle` 信号门控（见调用点注释），因此「结果未知」的 in_flight
+   * 护栏行永不被触碰。每次都是**条件 UPDATE**：expectedStatus=in_flight +
+   * expectedApprovalId，已落 ok/error/denied/awaiting_approval 的行天然 0 行命中；
+   * 命中后才复用既有指标/事件写入，0 行不产事件 ⇒ 幂等。
+   */
+  private async settleAfterConsumeWriteFailure(
+    sessionId: string,
+    call: ToolCall,
+    signal: ToolCallSettleSignal,
+  ): Promise<void> {
+    const delaysMs = [0, 100, 300];
+    for (let attempt = 0; attempt < delaysMs.length; attempt++) {
+      if (delaysMs[attempt] > 0) {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, delaysMs[attempt]),
+        );
+      }
+      try {
+        const converged = await this.sessionService.updateToolCallByToolCallId(
+          sessionId,
+          call.id,
+          {
+            toolName: signal.toolName,
+            tier: signal.tier,
+            args: signal.args,
+            status: "error",
+            errorMessage: signal.errorMessage,
+            durationMs: signal.durationMs,
+            expectedStatus: "in_flight",
+            expectedApprovalId: signal.approvalKey,
+            // 命中后不再读因果失败造成「假失败」；读侧按既有启发式配对。
+            causedBySeq: null,
+          },
+        );
+        if (converged) {
+          this.logger.log(
+            `Agent post-consume deferred convergence applied: session=${sessionId} ` +
+              `tool=${signal.toolName} toolCallId=${call.id} ` +
+              `approval=${signal.approvalKey} attempt=${attempt}`,
+          );
+        }
+        // 命中与 0 行（已被 r266/r267 收敛或行已清理）都是终局：幂等 no-op。
+        return;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Agent post-consume deferred convergence attempt ${attempt} failed: ` +
+            `session=${sessionId} tool=${signal.toolName} ` +
+            `approval=${signal.approvalKey} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    // 三次都写不动：只留痕，不叠加异常、不改变 execute 的返回内容。
+    this.logger.error(
+      `Agent post-consume deferred convergence exhausted: session=${sessionId} ` +
+        `tool=${signal.toolName} toolCallId=${call.id} ` +
+        `approval=${signal.approvalKey}`,
+    );
   }
 
   /**

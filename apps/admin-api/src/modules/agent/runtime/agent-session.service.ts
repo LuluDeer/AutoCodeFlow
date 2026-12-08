@@ -2180,10 +2180,29 @@ export class AgentSessionService {
        * （两者在库里都是 NULL，区别只在「谁做的判断」，写清楚便于人读）。
        */
       causedBySeq?: number | null;
+      /**
+       * r269：仅当本行当前 status 等于它时才更新（并发/重复收敛的幂等闸）。
+       * 省略时保持旧语义——无条件按 (sessionId, toolCallId) 更新。
+       */
+      expectedStatus?: AgentToolCallStatus;
+      /**
+       * r269：仅当本行审批键等于它时才更新（钉死「同一张被 consume 的单」）。
+       * 省略时保持旧语义——不按审批键过滤。
+       */
+      expectedApprovalId?: string;
     },
   ): Promise<boolean> {
     const res = await this.toolCalls.update(
-      { sessionId, toolCallId },
+      {
+        sessionId,
+        toolCallId,
+        ...(patch.expectedStatus !== undefined
+          ? { status: patch.expectedStatus }
+          : {}),
+        ...(patch.expectedApprovalId !== undefined
+          ? { approvalId: patch.expectedApprovalId }
+          : {}),
+      },
       {
         argsJson: patch.args ?? null,
         // `resultJson` 在上游（`ToolExecutorService`）已过 `sanitizeResult` ⇒

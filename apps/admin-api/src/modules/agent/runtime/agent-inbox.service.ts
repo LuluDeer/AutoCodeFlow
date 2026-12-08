@@ -486,9 +486,19 @@ export class AgentInboxService {
           ),
       // 一次性把「条数 + 截断位」拿回来：截断位必须与条数**同源**，否则并发下
       // 一个请求的 `backlogged=3` 可能配上另一个请求的 `truncated`。
-      this.read("counts.backlogged", () => this.backlog.findBacklogged()),
-      this.read("counts.queueStall", () => this.findQueueStall()),
-      this.read("counts.deployments", () => this.findPendingDeployments()),
+      // W1-S2：与 waiting/stalled/failed 同口径——这三项也是**全局运营量**
+      // （backlogged 是全平台 pending 会话数，deployments 是全平台待批部署数，
+      // queueStall 是全平台队列健康位），非 ADMIN 一律 null=不适用，不下查、
+      // 不泄露平台规模/截断线索。
+      !adminOnly
+        ? { value: null, degraded: false }
+        : this.read("counts.backlogged", () => this.backlog.findBacklogged()),
+      !adminOnly
+        ? { value: null, degraded: false }
+        : this.read("counts.queueStall", () => this.findQueueStall()),
+      !adminOnly
+        ? { value: null, degraded: false }
+        : this.read("counts.deployments", () => this.findPendingDeployments()),
       // R279：窗口内的失败会话（`failed` + `budget_exceeded`，**不含 `aborted`**）；
       // W1-S2：普通用户不查（全局运营计数，null=不适用）。
       !adminOnly

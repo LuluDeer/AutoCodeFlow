@@ -24,6 +24,7 @@ import {
 import type {
   AgentToolDefinition,
   AgentToolExecutor,
+  ToolCallSettleSignal,
 } from "../runtime/agent-runtime.service";
 import { AgentApiClient, type ApiCallResult } from "./agent-api.client";
 // R99（ADR-031 步骤 4）：台账行的**纯构造器**（无副作用；只算「这一行长什么样」）。
@@ -287,8 +288,18 @@ export class ToolExecutorService implements AgentToolExecutor {
     call: { id: string; function: { name: string; arguments: string } },
     stepId: string | null,
     declaration: ReplayDeclaration = {},
-  ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
+  ): Promise<{
+    content: string;
+    truncated: boolean;
+    needsApproval?: boolean;
+    /** r269：进程内窄回执，只有「consume 后兜底收敛写也失败」时才出现。 */
+    settle?: ToolCallSettleSignal;
+  }> {
     const toolName = call.function?.name ?? "unknown";
+    // r269：嵌套 catch 要带回真实耗时；`started` 必须在外层 try 之前声明，
+    // catch 才取得到它（正常路径在调用 API 前重新赋值，计时口径逐字不变）。
+    let started = Date.now();
+    let settle: ToolCallSettleSignal | undefined;
 
     // R99（ADR-031 步骤 4）：一次调用的**身份四元组**整条不变 ⇒ 只构造一次，
     // 供下文的纯行构造器（deniedRow / awaitingRow）复用（原先 8 处各写 9 个字段）。
@@ -743,7 +754,8 @@ export class ToolExecutorService implements AgentToolExecutor {
       // 在途行已成功插入或更新；终局要更新这一行，不能再按入口时的快照插入。
       ledgerRowExists = true;
 
-      const started = Date.now();
+      // 计时锚点重置到副作用开始前（与改动前的 `const started` 同刻同值）。
+      started = Date.now();
       // ── 缺陷 A ①：取消通道 ────────────────────────────────────────
       // 超时不只是「不再等」，还要**告诉执行体别继续**：Promise.race 只是让
       // 等待结束，底层 Promise 仍在跑，副作用可能已经发生（trigger_task 建了
@@ -866,14 +878,28 @@ export class ToolExecutorService implements AgentToolExecutor {
           });
         } catch (settleErr: unknown) {
           // 兜底收敛本身也写不动（如 DB 整体不可用）⇒ 只留痕，不叠加异常；
-          // 上层 executeToolCallGuarded 仍有它自己的兜底机会。
+          // r269：把重试所需的全部字段作为**进程内窄回执**带回，由上层
+          // executeToolCallGuarded 在 DB 短暂恢复后做幂等条件收敛。模型可见面不变。
           this.logger.error(
             `Agent post-consume convergence write failed: session=${session.id} ` +
               `tool=${toolName} approval=${consumedOneTimeApprovalKey} — ` +
               `${settleErr instanceof Error ? settleErr.message : String(settleErr)}`,
           );
+          settle = {
+            approvalKey: consumedOneTimeApprovalKey,
+            toolName,
+            tier: spec.tier,
+            // 已 sanitize：补偿写必须沿用脱敏后的参数，不能把 argsJson 冲成 NULL。
+            args: this.sanitizeArgs(args),
+            errorMessage,
+            durationMs: Date.now() - started,
+          };
         }
-        return { content: `【调用失败】${errorMessage}`, truncated: false };
+        return {
+          content: `【调用失败】${errorMessage}`,
+          truncated: false,
+          ...(settle ? { settle } : {}),
+        };
       }
       // 没消耗过一次性审批 ⇒ 维持原语义：异常继续上抛给上层守卫。
       throw err;

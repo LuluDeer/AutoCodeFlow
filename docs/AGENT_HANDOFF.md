@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 269 轮 · 双写失败补偿与非 ADMIN 计数门控）
+
+本轮基于 `3c6281b8`，由 `r269-compensation-impl`、`r269-counts-scope` 两个新模型 agent 推进。lead 复核合并测试、提交前聚合门和体量重签。
+
+- **双写失败补偿。** 按第 268 轮设计，`ToolExecutorService.execute` 仅在 consume 后兜底收敛写也失败时返回内部 `settle` 信号；`AgentRuntimeService.executeToolCallGuarded` 消费信号后有界重试 `[0,100,300]ms`，用 `(sessionId, toolCallId, status='in_flight', approvalId)` 条件 UPDATE 收敛为 error，复用既有指标/事件，0 行不产事件，并返回时剥离信号。`updateToolCallByToolCallId` 支持 `expectedStatus/expectedApprovalId` 谓词。U1–U4、P1–P5、G1–G6 先红后绿：正常 ok/error/denied/awaiting_approval 与“结果未知”in-flight 行零误伤；补偿命中后 status=error、errorMessage 非空、argsJson 保留、恰好一条 error 事件；二次调用 0 行；DB 全失败不抛。补偿实现 9 suites 311/311，合并 counts 后 6 suites 139/139。
+- **非 ADMIN counts 门控。** 审计确认 `GET /agent/inbox/counts` 对 USER 可调用时，backlogged/queueStall/deployments 没有像 waiting/stalled/failed 那样门控，会暴露全平台 session/deployment 规模与队列健康位，且红例证明不是“查完再丢”而是真的下查。现在三项对非 ADMIN 直接返回 null、不下查，backlogTruncated 随之为 false，degraded 不并入不适用字段。红例 1 条转绿；counts 3 suites 44/44。
+- **提交前门与体量。** 新 `npm run check:precommit` 在提交前准确拦住补偿实现的 10 项体量红灯，其余三项 PASS；lead 只重签 4 条既有基线到实测值并写明 R269 原因，条目数 99、全局阈值不动，重跑 `check-size-caps` 全绿。
+- **边界与下一轮。** 补偿仍为单测/内存替身，未做真 PG 复核；approved-replay 直接调 execute 不经 guarded，仍不补偿；退避窗约 400ms，长时 DB 中断需周期清扫。下一轮优先真 PG 验证补偿条件 UPDATE 与 error 事件，并覆盖 approved-replay 直调路径。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 268 轮 · Dashboard 计数口径与双写失败边界）
 
 本轮基于 `b89d206b`，由 `r268-dashboard-degraded`、`r268-consume-write-fail`、`r268-compensation-design`、`r268-inbox-counts` 推进。lead 复核计数误判、真栈副作用和补偿设计。

@@ -2479,6 +2479,13 @@
 - consume：真 PG 双写失败 5/5，确认只能做到不抛错/日志/回话正确，台账仍 in_flight；补偿设计给出 return-signal + 条件 UPDATE 方案。
 - 验收级别：Dashboard 组件单测；consume L3 真 PG；补偿仅静态设计。详见[第 268 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 289 — 2026-12-08（双写失败补偿与非 ADMIN 计数门控）
+
+- 输入：`r269-compensation-impl`、`r269-counts-scope`，显式新模型。
+- 补偿：execute 返回内部 settle 信号，guarded 条件 UPDATE 收敛 in_flight error，红→绿；9 suites 311/311、合并 139/139。
+- counts：非 ADMIN 不再下查/暴露 backlogged/queueStall/deployments，3 suites 44/44。
+- 治理：precommit 门拦住体量红灯，4 条既有基线按实测重签、条目数不变。补偿仍为单测级，待真 PG。详见[第 269 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
