@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 265 轮 · NFS preflight 可执行化、审批重放闭环与体量治理）
+
+本轮基于 `8508e0c3`，由 `r265-nfs-script`、`r265-replay-audit`、`r265-replay-test`、`r265-mcp-split` 推进。lead 复核基线与集成守卫。
+
+- **NFS preflight。** 新增 `scripts/registry-lock-nfs-preflight.mjs` 与 `npm run preflight:registry-lock-nfs`，把第 264 轮清单变成 staging 可执行检查：同卷锚 inode、NFS 版本/locking/actimeo、跨副本 flock 活性、O_EXCL/mkdir/unlink/rename 可见性、代际开关状态。判据只有全 PASS 才 GO；FAIL→NO-GO(BLOCKED)、SKIP→NO-GO(INCOMPLETE)，本地 APFS 一律 NO-GO。`--selftest` 10/10；本机 `--check` exit 1，正确拒绝 `/data/packages` 缺失和本地卷。双节点 peer 联调仍待 staging，验收级别为静态 + 单测/注入夹具。
+- **审批重放。** 审计确认不存在“审批 args digest 与实际重放 args 不一致”的授权缺口：一次性审批绑定真实入参重算的 `approvalKey`，不是落库 `argsDigest`；execute 从 `toolCallsJson` 原文重算键，篡改 arguments 会新申请并 fail-closed。新增防御性 spec 2/2：批准后 arguments 从 X 改写为 Y 时，只按 Y 重算键、不消费 X、不执行 X 授权下的副作用；对照组确认原文 X 仍正常 consume/invoke。相邻 7 suites 205/205。残余风险：64-bit key 碰撞、consume 后抛错导致台账不一致、未来误把 digest 当授权输入。
+- **体量治理。** HEAD 已存在 30 处体量红灯（前 20 轮受控修复累积未同步基线）。lead 逐项核对 diff 与证据后，只重签 13 条既有基线到实测值并写明 R252–R265 原因，条目数保持 99、全局阈值不动；不新增基线条目。剩余 `mcp-server/api.test.ts` 924 行超绝对 900，将 R248/R249 错误清洗测试拆到 `api.error-sanitization.test.ts`：原文件 924→765、新文件 178、断言零删除；mcp-server 全量 463/463。最终 `check-size-caps` 绿（3230 文件、99 条目），`check-guards-wired` 124/124。
+- **边界与下一轮。** NFS 自检未做真实双节点 staging；审批重放防御为单测/内存替身；体量重签是治理债收口，不代表大文件已拆分。下一轮优先把 NFS preflight 的 peer 命令在 staging 两节点联调，并继续真实用户路径审计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 264 轮 · 真实执行器 kill 与 NFS 上线前置 NO-GO）
 
 本轮基于 `a2ecf804`，由 `r264-exec-kill-real`、`r264-nfs-preflight` 两个新模型 agent 做独立验收。lead 核对真实进程/NFS 证据与清理；本轮无产品代码改动。

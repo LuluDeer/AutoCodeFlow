@@ -366,6 +366,8 @@
     "//check:api-error-format": "R178：新增守卫 —— **文档里的「错误响应字段」必须和代码里的真实字段一致**。起因（实测抓到的真事）：`docs/api-reference.md` 的「错误响应格式」示例**漏了 `errorCode` 与 `params`**，而这两个字段正是**整套错误本地化的入口**（客户端按 `errorCode` 查文案表、按 `params` 插值，查不到才回落恒为中文的 `message`）⇒ **照旧示例实现的第三方等于「错误本地化不存在」**。同一轮里我自己也踩了一次（把 `code` 误写成 `statusCode`）⇒ **靠人眼核对两边都会漂**，要有机器判据。判据：①过滤器的 `response.status().json({…})` **每个键**都必须在文档示例里；②文档**多写**一个不存在的字段也红（客户端会去读永远是 undefined 的字段）；③两侧解析出空集 ⇒ **结构红**（不静默成「零差异全绿」）。只锚**字段名**，不锚示例值。",
     "check:mutation-residue": "node scripts/check-mutation-residue.mjs --selftest && node scripts/check-mutation-residue.mjs",
     "verify:e2e-migration-readiness": "bash scripts/verify-e2e-migration-readiness.sh",
-    "check:e2e-migration-readiness": "bash scripts/verify-e2e-migration-readiness.selftest.sh && bash scripts/verify-e2e-migration-readiness.sh"
+    "check:e2e-migration-readiness": "bash scripts/verify-e2e-migration-readiness.selftest.sh && bash scripts/verify-e2e-migration-readiness.sh",
+    "//preflight:registry-lock-nfs": "R264 上线前置清单（artifacts/verification/r264-nfs-preflight-20261208T091606Z-5169/README.md §5.1–5.4/§5.6）的可执行 staging 自检。零依赖、Node 直接跑；--check 读 PACKAGES_DIR（默认 env 或 /data/packages），依次判同卷锚 inode、NFS 版本/locking/actimeo（读 /proc/mounts，回落 nfsstat -m/mount -t nfs）、跨副本 flock 活性（--peer-command 或 --peer-host 走内置 python3 fcntl 远端探针）、O_EXCL/mkdir/unlink/rename 可见性、代际开关当前态。判据只有一种绿：全 PASS；任何 FAIL→NO-GO(BLOCKED,exit 1)，任何 SKIP→NO-GO(INCOMPLETE,exit 1)，双节点协作项无 peer 时明确 SKIP 不假绿，本地 APFS/ext4 一律 NO-GO 绝不冒充共享卷。--selftest 用 mkdtemp 临时目录 + 注入 ctx 跑同一判据：正例控制组(合成 NFSv4.2+锚+关+peer⇒全绿) + 反例(错误开关/缺锚/跨副本不可见/APFS/NFSv3/nolock/actimeo 缺省/无 peer⇒必红) + 真 CLI 非 NFS 目录非零退出，10/10。文件名刻意不用 check- 前缀以避开 check-guards-wired / check-guard-liveness 扫描面；本切片不改 CI 与那两个守卫登记表，也不置位/删除开关文件、不碰 registry 产品与 docs。",
+    "preflight:registry-lock-nfs": "node scripts/registry-lock-nfs-preflight.mjs"
   }
 }

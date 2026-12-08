@@ -2451,6 +2451,13 @@
 - NFS：本环境不能创建隔离 NFS，APFS 测试不能替代；代际锁开关 NO-GO，报告给出 staging 上线检查清单。
 - 验收级别：executor L3 真进程内集成；NFS 静态+本机能力实测。详见[第 264 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 285 — 2026-12-08（NFS preflight、审批重放闭环与体量治理）
+
+- 输入：`r265-nfs-script`、`r265-replay-audit`、`r265-replay-test`、`r265-mcp-split`，显式新模型。
+- NFS：preflight 脚本 selftest 10/10，本机 --check NO-GO；双节点 staging 仍待联调。
+- 审批重放：审计确认 key 由真实入参重算，防御 spec 2/2；无授权缺口。
+- 治理：13 条既有基线按实测重签、条目数 99 不变；MCP api.test.ts 拆出 9 例到新 spec，mcp 463/463，size-caps 绿。详见[第 265 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
