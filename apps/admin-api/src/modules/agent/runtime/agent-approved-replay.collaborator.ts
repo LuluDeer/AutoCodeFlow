@@ -39,6 +39,21 @@ export interface ApprovedReplayPorts {
     call: ToolCall,
     signal: ToolCallSettleSignal,
   ) => Promise<void>;
+
+  /**
+   * r272：settle 已发出后**先**在这里落一条持久标记（Redis outbox），
+   * 再做上面的有界补偿。长 outage / 进程崩溃时补偿全失败也不丢
+   * 「我们知道终局写失败」这一事实，下一轮 session sweep 据此收敛。
+   *
+   * 由 runtime 装配点绑定 `DeferredSettleOutbox.enqueue`（best-effort：
+   * Redis 不可达返回 false / 不抛）；缺省 fail-open 只 warn，自身异常
+   * 同样吞掉——绝不改变 `replayApprovedToolCalls` 的计数或模型可见 content。
+   */
+  enqueueDeferredSettle?: (
+    sessionId: string,
+    toolCallId: string,
+    signal: ToolCallSettleSignal,
+  ) => Promise<boolean | void>;
 }
 
 /**
@@ -201,9 +216,30 @@ export async function replayApprovedToolCalls(
           replayDeclared: true,
         },
       );
-      // r270：与 guarded 同源的 consume 后补偿——只在显式 settle 信号存在时触发，
-      // 绝不靠「返回后查库发现仍是 in_flight」猜测（那会误伤「结果未知」护栏行）。
       if (result.settle) {
+        // r272：先落持久标记，再走有界补偿。
+        //  · 标记落在独立故障域（Redis），补偿失败/进程崩溃仍留 trace；
+        //  · 入列 best-effort：缺省只 warn，回调自身异常吞掉，都不改变
+        //    replayed 计数，也不阻断同批其它调用。
+        const enqueue = ports.enqueueDeferredSettle;
+        if (enqueue) {
+          try {
+            await enqueue(session.id, row.toolCallId as string, result.settle);
+          } catch (err: unknown) {
+            ports.logger.warn(
+              `Agent approved-call replay deferred-settle enqueue failed: ` +
+                `session=${session.id} tool=${row.toolName} toolCallId=${row.toolCallId} — ` +
+                `${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        } else {
+          ports.logger.warn(
+            `Agent approved-call replay dropped deferred-settle enqueue (no port): ` +
+              `session=${session.id} tool=${row.toolName} toolCallId=${row.toolCallId}`,
+          );
+        }
+        // r270：与 guarded 同源的 consume 后补偿——只在显式 settle 信号存在时触发，
+        // 绝不靠「返回后查库发现仍是 in_flight」猜测（那会误伤「结果未知」护栏行）。
         const compensate = ports.settleAfterConsumeWriteFailure;
         if (compensate) {
           try {

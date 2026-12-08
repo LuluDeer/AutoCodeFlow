@@ -7,7 +7,16 @@
  *   · `settle` 缺省 ⇒ 0 次补偿写（关键反误伤：「结果未知」的 in_flight 必须保留）。
  *
  * 用真实 `AgentSessionService` + 内存仓储替身，断言真实行状态与事件序列。
+ *
+ * r272-A 追加（入列口）：guarded 在 settle 后、有界重试前 best-effort enqueue；
+ * 入列失败不阻断补偿；replay 装配点把同一 outbox 的 enqueue 回调传给 collaborator。
  */
+// collaborator 在 A 切片只验「装配点传了回调」；该 spec 从不调用 run()，mock 不影响既有 G 用例。
+jest.mock("../agent-approved-replay.collaborator", () => ({
+  replayApprovedToolCalls: jest.fn(async () => 0),
+}));
+
+import { replayApprovedToolCalls as replayMock } from "../agent-approved-replay.collaborator";
 import { AgentRuntimeService } from "../agent-runtime.service";
 import { toolLedger } from "../../tools/__tests__/tool-ledger.fixture";
 import type { AgentToolCallStatus } from "../../entities/agent-tool-call.entity";
@@ -71,6 +80,9 @@ function harness() {
     id: TOOL_CALL,
     function: { name: "sop_publish", arguments: "{}" },
   };
+  const outbox = {
+    enqueue: jest.fn(async () => true),
+  };
   const guarded = () =>
     (service as any).executeToolCallGuarded(
       { id: SESSION },
@@ -84,6 +96,7 @@ function harness() {
     recordToolCall,
     updateToolCallByToolCallId,
     execute,
+    outbox,
     guarded,
   };
 }
@@ -236,5 +249,70 @@ describe("r269 · executeToolCallGuarded 有界补偿（settle 门控）", () =>
     );
     expect(out.content).toContain("【调用失败】");
     expect(out).not.toHaveProperty("settle");
+  });
+});
+
+describe("r272-A · executeToolCallGuarded 入列口（best-effort）", () => {
+  it("A1 settle 存在 ⇒ enqueue 在 settleAfterConsumeWriteFailure（首次 UPDATE）之前调用，参数含 session/toolCall/signal", async () => {
+    const h = harness();
+    await seed(h.ledger, "in_flight");
+    h.execute.mockResolvedValueOnce({
+      content: FAILED_CONTENT,
+      truncated: false,
+      settle: SIGNAL,
+    });
+    (h.service as any).setDeferredSettleOutbox(h.outbox as never);
+
+    await h.guarded();
+
+    expect(h.outbox.enqueue).toHaveBeenCalledTimes(1);
+    expect(h.outbox.enqueue).toHaveBeenCalledWith(SESSION, TOOL_CALL, SIGNAL);
+    expect(h.sessionService.updateToolCallByToolCallId).toHaveBeenCalledTimes(
+      1,
+    );
+    const enqueueOrder = (h.outbox.enqueue as jest.Mock).mock
+      .invocationCallOrder[0];
+    const updateOrder = (
+      h.sessionService.updateToolCallByToolCallId as jest.Mock
+    ).mock.invocationCallOrder[0];
+    expect(enqueueOrder).toBeLessThan(updateOrder);
+  });
+
+  it("A2 enqueue 抛错 ⇒ 补偿照常执行、content 不变、不叠加异常", async () => {
+    const h = harness();
+    await seed(h.ledger, "in_flight");
+    h.execute.mockResolvedValueOnce({
+      content: FAILED_CONTENT,
+      truncated: false,
+      settle: SIGNAL,
+    });
+    h.outbox.enqueue.mockRejectedValueOnce(new Error("redis down"));
+    (h.service as any).setDeferredSettleOutbox(h.outbox as never);
+
+    const out = await h.guarded();
+
+    expect(h.sessionService.updateToolCallByToolCallId).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(out.content).toBe(FAILED_CONTENT);
+    expect(out).not.toHaveProperty("settle");
+    expect(h.ledger.rows[0].status).toBe("error");
+  });
+
+  it("A3 replayApprovedToolCalls 装配点 ⇒ 给 collaborator 传 enqueueDeferredSettle（同一 outbox）", async () => {
+    const h = harness();
+    (h.service as any).setDeferredSettleOutbox(h.outbox as never);
+    h.service.setApprovals({ listForSession: async () => [] });
+    (replayMock as jest.Mock).mockClear();
+
+    await (h.service as any).replayApprovedToolCalls({ id: SESSION });
+
+    expect(replayMock).toHaveBeenCalledTimes(1);
+    const ports = (replayMock as jest.Mock).mock.calls[0][0];
+    expect(typeof ports.enqueueDeferredSettle).toBe("function");
+    await expect(
+      ports.enqueueDeferredSettle(SESSION, TOOL_CALL, SIGNAL),
+    ).resolves.toBe(true);
+    expect(h.outbox.enqueue).toHaveBeenCalledWith(SESSION, TOOL_CALL, SIGNAL);
   });
 });

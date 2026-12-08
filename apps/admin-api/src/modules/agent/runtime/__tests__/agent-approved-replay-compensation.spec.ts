@@ -82,6 +82,7 @@ function focusedHarness(executeImpl: ExecuteImpl) {
   };
   const execute = jest.fn(executeImpl);
   const settleAfterConsumeWriteFailure = jest.fn(async () => undefined);
+  const enqueueDeferredSettle = jest.fn(async () => true);
   const logger = { warn: jest.fn() };
   // 故意经 as：RED 阶段补偿口还不在 ApprovedReplayPorts 上，测试须能编译并跑到断言。
   const ports = {
@@ -90,6 +91,7 @@ function focusedHarness(executeImpl: ExecuteImpl) {
     toolExecutor: { execute, availableTools: jest.fn() },
     logger,
     settleAfterConsumeWriteFailure,
+    enqueueDeferredSettle,
   } as unknown as ApprovedReplayPorts;
   return {
     ports,
@@ -97,6 +99,7 @@ function focusedHarness(executeImpl: ExecuteImpl) {
     sessionService,
     execute,
     settleAfterConsumeWriteFailure,
+    enqueueDeferredSettle,
     logger,
   };
 }
@@ -245,5 +248,80 @@ describe("R270 · 已批准重放消费 settle 并与 guarded 语义一致", () 
       ["tool_call_recorded", "awaiting_approval"],
       ["tool_call_status_changed", "error"],
     ]);
+  });
+
+  // ── r272：settle 先入列（持久标记）再补偿；缺省/自身异常都不误伤 replayed ──
+  it("R8 settle 存在 ⇒ 先 enqueueDeferredSettle 再 compensate（同 session/toolCallId/signal），replayed=1 且零 warn", async () => {
+    const h = focusedHarness(async () => settleResult());
+    const order: string[] = [];
+    h.enqueueDeferredSettle.mockImplementation(async () => {
+      order.push("enqueue");
+      return true;
+    });
+    h.settleAfterConsumeWriteFailure.mockImplementation(async () => {
+      order.push("compensate");
+    });
+
+    const replayed = await replayApprovedToolCalls(h.ports, SESSION_ENTITY);
+
+    expect(replayed).toBe(1);
+    expect(order).toEqual(["enqueue", "compensate"]);
+    expect(h.enqueueDeferredSettle).toHaveBeenCalledTimes(1);
+    expect(h.enqueueDeferredSettle).toHaveBeenCalledWith(
+      SESSION,
+      TOOL_CALL,
+      SIGNAL,
+    );
+    expect(h.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("R9 enqueueDeferredSettle 缺省 ⇒ warn 留痕、compensate 照跑、replayed=1", async () => {
+    const h = focusedHarness(async () => settleResult());
+    const ports = { ...h.ports } as Any;
+    delete ports.enqueueDeferredSettle;
+
+    const replayed = await replayApprovedToolCalls(
+      ports as ApprovedReplayPorts,
+      SESSION_ENTITY,
+    );
+
+    expect(replayed).toBe(1);
+    expect(h.settleAfterConsumeWriteFailure).toHaveBeenCalledTimes(1);
+    expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(h.logger.warn.mock.calls[0]?.[0])).toContain("enqueue");
+  });
+
+  it("R10 enqueueDeferredSettle 抛错 ⇒ 吞错只 warn、compensate 照跑、replayed=1", async () => {
+    const h = focusedHarness(async () => settleResult());
+    h.enqueueDeferredSettle.mockRejectedValueOnce(new Error("redis down"));
+
+    const replayed = await replayApprovedToolCalls(h.ports, SESSION_ENTITY);
+
+    expect(replayed).toBe(1);
+    expect(h.enqueueDeferredSettle).toHaveBeenCalledTimes(1);
+    expect(h.settleAfterConsumeWriteFailure).toHaveBeenCalledTimes(1);
+    expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(h.logger.warn.mock.calls[0]?.[0])).toContain("enqueue");
+  });
+
+  it("R11 enqueue 返回 false（Redis 入列失败）不误伤：compensate 照跑、零 warn、replayed=1", async () => {
+    const h = focusedHarness(async () => settleResult());
+    h.enqueueDeferredSettle.mockResolvedValueOnce(false);
+
+    const replayed = await replayApprovedToolCalls(h.ports, SESSION_ENTITY);
+
+    expect(replayed).toBe(1);
+    expect(h.settleAfterConsumeWriteFailure).toHaveBeenCalledTimes(1);
+    expect(h.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("R12 无 settle（正常成功）⇒ 0 次 enqueue、0 warn、replayed=1", async () => {
+    const h = focusedHarness(async () => ({ content: "ok", truncated: false }));
+
+    const replayed = await replayApprovedToolCalls(h.ports, SESSION_ENTITY);
+
+    expect(replayed).toBe(1);
+    expect(h.enqueueDeferredSettle).not.toHaveBeenCalled();
+    expect(h.logger.warn).not.toHaveBeenCalled();
   });
 });

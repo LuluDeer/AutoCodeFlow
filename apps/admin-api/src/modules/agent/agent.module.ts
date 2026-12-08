@@ -35,6 +35,7 @@ import {
   AgentRuntimeService,
   AUTO_RESUME_WAITING_FOR,
 } from "./runtime/agent-runtime.service";
+import { DeferredSettleOutbox } from "./runtime/deferred-settle-outbox.service";
 import {
   AgentProcessor,
   AGENT_QUEUE_NAME,
@@ -148,6 +149,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     AgentApprovalsService,
     AgentBudgetService,
     AgentRuntimeService,
+    // r272：settle 持久标记的 Redis outbox（runtime 入列 / session 第四段 sweep 消费）。
+    DeferredSettleOutbox,
     AgentProcessor,
     // P3：边界闸门 + 工具执行器 + 执行体客户端 + 只读工具绑定
     AgentBoundaryService,
@@ -219,6 +222,8 @@ export class AgentModule implements OnModuleInit {
     // W1-S2：实时事件流（装配入队口/审批查口，避免它直接依赖 BullMQ/审批服务）。
     private readonly eventStream: AgentEventStreamService,
     private readonly doomLoop: AgentDoomLoopGuard,
+    // r272：同一 outbox 实例双向装配（runtime 生产 / session sweep 消费）。
+    private readonly deferredSettleOutbox: DeferredSettleOutbox,
   ) {}
 
   /**
@@ -245,6 +250,10 @@ export class AgentModule implements OnModuleInit {
     this.runtime.setApprovals(this.approvals);
     // N8：同一个进程内 inbox 实例同时供 controller.park 与 runtime.drain。
     this.runtime.setSteerInbox(this.steerInboxes);
+    // r272：settle 持久标记 outbox——runtime 在 guarded/replay 入列，
+    // session 的第四段 sweep 从同一实例 drain 收敛；缺席即 fail-open。
+    this.runtime.setDeferredSettleOutbox(this.deferredSettleOutbox);
+    this.sessions.attachDeferredSettleOutbox(this.deferredSettleOutbox);
     // GAP-3：LLM 瞬态耗尽的自动续跑出队口——agent-jobs delayed job（60s）。
     //
     // jobId 固定为「会话 id + 用途」：同一会话重复收敛（重试耗尽与并发判定

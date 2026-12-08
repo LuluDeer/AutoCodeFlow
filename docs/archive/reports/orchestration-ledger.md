@@ -2500,6 +2500,12 @@
 - 清扫：Redis ZSET outbox + leader cron 第四段的条件收敛设计，静态级；不增 DB 列/事件类型。
 - 验收级别：replay L3 真进程内集成；清扫静态设计。详见[第 271 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 292 — 2026-12-08（deferred-settle outbox 与 cron 第四段）
+
+- 输入：`r272-outbox-runtime`、`r272-sweep-replay`，显式新模型，共享契约固定。
+- 实现：Redis ZSET outbox 落 settle 决策，guarded/replay 双路径入列，leader cron 第四段条件收敛；合并 42/42。
+- 治理：precommit 拦住体量漂移，2 条既有基线按实测重签、条目数 99；真 Redis/PG 未验。详见[第 272 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

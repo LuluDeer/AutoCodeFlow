@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 272 轮 · deferred-settle outbox 与 cron 第四段）
+
+本轮基于 `edc4215f`，由 `r272-outbox-runtime`、`r272-sweep-replay` 两个新模型 agent 按固定共享契约并行实现。lead 复核契约对齐、合并回归与体量重签。
+
+- **DeferredSettleOutbox。** 新增 Redis ZSET `acf:agent:deferred-settle:v1`：settle 决策时先落持久标记（固定字段顺序 JSON 成员、`ZADD NX`、score=入列时刻、7 天 TTL），再做有界补偿；`drain(now, settle)` 读 1 秒宽限前、最多 200 条，回调 true/false 都 ack，抛错保留，畸形条目 warn 后 ack。Redis 故障只 warn 不抛。生产端不增 DB 列/事件类型。
+- **双路径入列与清扫。** `executeToolCallGuarded` 与 `replayApprovedToolCalls` 都在补偿前 best-effort 入列；缺省/异常不阻断原语义。`AgentSessionService` 现有 leader cron 末尾追加第四段 `sweepDeferredToolSettles`，复用条件 UPDATE `(status='in_flight', approvalId)` 收敛并 ack；outbox 缺席零写，前三段语义/顺序与逐段失败隔离不变。
+- **验证与治理。** 切片 A 先红后绿（outbox O1–O9、runtime A1–A3），相邻 48/48；切片 B replay R8–R12 红→绿、cron Q1–Q8，相邻 95/95。合并 5 suites 42/42；提交前门拦住两条既有基线漂移，按实测重签 runtime 1158、session 1297（session 分支密度降到 26.5），条目数 99、阈值不动，size-caps 全绿。
+- **边界与下一轮。** 本轮为单测/内存替身与静态接线，尚未真 Redis/真 PG 验证 outbox 的 ZSET 语义、leader cron 与 DB 条件收敛。下一轮优先真 Redis/PG 验证长中断恢复、多副本 leader 只收敛一次，以及 Redis 不可用时的退化边界。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 271 轮 · replay 补偿真栈与长期清扫设计）
 
 本轮基于 `67f1a87e`，由 `r271-replay-real`、`r271-sweep-design` 两个新模型 agent 推进。lead 核对真 SQL 副作用和清扫设计；本轮无产品代码改动。

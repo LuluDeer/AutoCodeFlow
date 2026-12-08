@@ -46,6 +46,7 @@ import {
   AgentApprovalsService,
 } from "./agent-approvals.service";
 import { WAITING_FOR_APPROVAL_PREFIX } from "./agent-approval-waiting";
+import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 // R9：23505 按约束名归因（四态语义见 util 头注）。
@@ -608,6 +609,13 @@ export class AgentSessionService {
       ) => Promise<void>)
     | null = null;
 
+  /**
+   * r272：延迟 settle outbox（AgentModule.onModuleInit 反向注册，避免 DI 环）。
+   * 缺席即 no-op——既有单测直接 new 装配无 outbox ⇒ 第四段 0 次 DB 写，
+   * 前三段与 cron 的既有行为逐字不变。
+   */
+  deferredSettleOutbox: DeferredSettleOutbox | null = null;
+
   attachApprovalWakeupProbe(probe: (sessionId: string) => Promise<void>): void {
     this.approvalWakeupProbe = probe;
   }
@@ -620,6 +628,11 @@ export class AgentSessionService {
     ) => Promise<void>,
   ): void {
     this.verificationSettle = settle;
+  }
+
+  /** r272：AgentModule.onModuleInit 注册 `DeferredSettleOutbox`。 */
+  attachDeferredSettleOutbox(outbox: DeferredSettleOutbox): void {
+    this.deferredSettleOutbox = outbox;
   }
 
   constructor(
@@ -668,8 +681,9 @@ export class AgentSessionService {
   }
 
   /**
-   * cron 入口（每 10 分钟）：Leader 门禁 + 三段维护清扫
-   * （`sweepStaleRunning` → `sweepStaleApprovals` → `sweepAbandonedWaitingInput`）。
+   * cron 入口（每 10 分钟）：Leader 门禁 + 四段维护清扫
+   * （`sweepStaleRunning` → `sweepStaleApprovals` → `sweepAbandonedWaitingInput`
+   * → `sweepDeferredToolSettles`）。
    * 与 AgentSessionRetentionService.handleDailyCleanup / detectStuckDeployments
    * 同一门禁纪律——多副本下只有 Leader 做维护扫描。
    *
@@ -708,6 +722,13 @@ export class AgentSessionService {
    * 的唯一调用者就是 `sweepStaleApprovals`，而它没有调用点）⇒
    * `AgentApprovalsService` 里「expired 单可复活」那条分支在生产不可达。接上之后
    * 它才第一次真正可达。
+   *
+   * ## r272：第四段 `sweepDeferredToolSettles` 追加在最后
+   *
+   * 前三段是既有稳定性兜底，语义与顺序一律不动；第四段消费独立故障域里的
+   * 「settle 已发出」标记，把长 outage / 崩溃后仍 in_flight 的谎言行收敛为
+   * error。仍走同一道逐段 try/catch：它失败只 log.error，不拖垮前三段；
+   * 排在最后，前三段失败也不阻断它。outbox 缺席时整段 no-op。
    */
   @Cron("0 */10 * * * *")
   async handleStaleRunningSweep(): Promise<void> {
@@ -720,6 +741,7 @@ export class AgentSessionService {
       sweepStaleRunning: () => this.sweepStaleRunning(),
       sweepStaleApprovals: () => this.sweepStaleApprovals(),
       sweepAbandonedWaitingInput: () => this.sweepAbandonedWaitingInput(),
+      sweepDeferredToolSettles: () => this.sweepDeferredToolSettles(),
     };
     for (const [name, sweep] of Object.entries(sweeps)) {
       try {
@@ -2562,5 +2584,35 @@ export class AgentSessionService {
       );
     }
     return swept;
+  }
+
+  /**
+   * r272：长 outage / 进程崩溃后，把 outbox 里「settle 已发出」的行收敛为 error。
+   *
+   * 判别元是 outbox 成员资格（独立故障域），不是任何台账列；幂等靠条件 UPDATE
+   * 的 `expectedStatus='in_flight'` + `expectedApprovalId=approvalKey` 两道闸——
+   * 终态行 0 行命中，绝不误伤「结果未知」护栏行。回填字段（args/tier/durationMs/
+   * errorMessage）全部取自 settle 信号，防止把 in_flight 行的既有事实冲成 NULL/0。
+   *
+   * hit(true) / 0 行(false) 都由 `drain` ack（两者都是终局，重跑得 0 行 ⇒ 幂等）；
+   * 只有回调抛错才保留到下轮。outbox 缺席 ⇒ 整段 no-op（0 次 DB 写）。
+   */
+  async sweepDeferredToolSettles(): Promise<number> {
+    const outbox = this.deferredSettleOutbox;
+    if (!outbox) return 0;
+    const { settled } = await outbox.drain(Date.now(), (entry) =>
+      this.updateToolCallByToolCallId(entry.sessionId, entry.toolCallId, {
+        toolName: entry.signal.toolName,
+        tier: entry.signal.tier,
+        args: entry.signal.args,
+        status: "error",
+        errorMessage: entry.signal.errorMessage,
+        durationMs: entry.signal.durationMs,
+        expectedStatus: "in_flight",
+        expectedApprovalId: entry.signal.approvalKey,
+        causedBySeq: null,
+      }),
+    );
+    return settled;
   }
 }

@@ -60,6 +60,7 @@ import {
   describePreLoopFailure,
 } from "./agent-preloop-failure";
 import { replayApprovedToolCalls as replayApprovedToolCallsFromLedger } from "./agent-approved-replay.collaborator";
+import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
 
 /**
  * 重放进上下文时单条工具结果的上限（字符）。
@@ -530,6 +531,17 @@ export class AgentRuntimeService {
   /** TOOLS-02 装配点：注入审批单读取口（生产由 AgentModule 装配）。 */
   setApprovals(approvals: Pick<AgentApprovalsService, "listForSession">): void {
     this.approvals = approvals;
+  }
+
+  /**
+   * r272：settle 持久标记的入列口。可写字段 + setter（刻意不改构造函数——
+   * 既有构造点不该为一个故障时才走的分支加参数）；缺席即 fail-open：
+   * 跳过入列、补偿照常，退化为 r270 行为。
+   */
+  private deferredSettleOutbox: DeferredSettleOutbox | null = null;
+
+  setDeferredSettleOutbox(outbox: DeferredSettleOutbox): void {
+    this.deferredSettleOutbox = outbox;
   }
 
   /**
@@ -1401,17 +1413,24 @@ export class AgentRuntimeService {
     session: AgentSession,
   ): Promise<number> {
     if (!this.toolExecutor || !this.approvals) return 0;
-    return replayApprovedToolCallsFromLedger(
-      {
-        sessionService: this.sessionService,
-        approvals: this.approvals,
-        toolExecutor: this.toolExecutor,
-        logger: this.logger,
-        settleAfterConsumeWriteFailure: (sid, toolCall, signal) =>
-          this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
-      },
-      session,
-    );
+    // 变量形式传入：多出的 enqueueDeferredSettle 由 slice B 在 collaborator 消费；
+    // 用变量而非字面量避免此处的多余属性检查（两切片可独立落地）。
+    const ports = {
+      sessionService: this.sessionService,
+      approvals: this.approvals,
+      toolExecutor: this.toolExecutor,
+      logger: this.logger,
+      settleAfterConsumeWriteFailure: (sid, toolCall, signal) =>
+        this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
+      enqueueDeferredSettle: (
+        sid: string,
+        tid: string,
+        signal: ToolCallSettleSignal,
+      ) =>
+        this.deferredSettleOutbox?.enqueue(sid, tid, signal) ??
+        Promise.resolve(false),
+    };
+    return replayApprovedToolCallsFromLedger(ports, session);
   }
 
   /**
@@ -1459,6 +1478,11 @@ export class AgentRuntimeService {
       // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
       // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
       if (result.settle) {
+        // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
+        // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
+        await this.deferredSettleOutbox
+          ?.enqueue(session.id, call.id, result.settle)
+          .catch(() => false);
         await this.settleAfterConsumeWriteFailure(
           session.id,
           call,
