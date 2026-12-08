@@ -1466,6 +1466,11 @@ jobs:
       # 四条派发路径必须都写入；任一端漏接会让迟到回调污染新世代，单端测试看不出来。
       - name: Callback contract drift guard
         run: npm run check:callback-contract-drift
+      # R250：MCP path 模板插值守卫。R249 修复了 API 响应 id 直拼 path，但逐调用点
+      # 约定无法阻止下一处复发；本地 check:mcp-path-safety 已含 --selftest + 主判据，
+      # 这里补 CI 面，满足 check-guards-wired 的双面接线判据。
+      - name: MCP path safety guard
+        run: npm run check:mcp-path-safety
       # 守卫的守卫：脚本存在但没人跑 = 它保护不了任何东西，且**完全静默**
       # （本地能跑、README 里可能还写着它，CI 从不执行）。本仓踩过同型的
       # 「测试写了但没被 include」（.spec.ts 放错目录不被收集）。

@@ -24,14 +24,14 @@
 
 | 层 | 位置 | 规模（2026-12-07 人工复核） | 运行命令 |
 |---|---|---|---|
-| admin-api 单测 | `apps/admin-api/src/**/__tests__`（664 个 `*.spec.ts`） | jest，`it/test` 9734 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
+| admin-api 单测 | `apps/admin-api/src/**/__tests__`（664 个 `*.spec.ts`） | jest，`it/test` 9735 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（49 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
-| executor-node | `apps/executor-node/src`（98 个 `*.spec.ts`） | jest，`it/test` 1602 处（静态） | `npm run test:node` |
+| executor-node | `apps/executor-node/src`（99 个 `*.spec.ts`） | jest，`it/test` 1608 处（静态） | `npm run test:node` |
 | executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1322 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1519） | `npm run test:python` |
-| admin-web | `apps/admin-web/src/__tests__/`（508 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
+| admin-web | `apps/admin-web/src/__tests__/`（510 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
 | packages（JS） | acf-cli 20 文件 / mcp-server 15 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
-| registry-pypi | `apps/registry-pypi/tests/` | pytest，216 个 `def test_` | `npm run test:pypi` |
+| registry-pypi | `apps/registry-pypi/tests/` | pytest，228 个 `def test_` | `npm run test:pypi` |
 | 契约测试 | [contract-and-selftest.md](contract-and-selftest.md) | 四端共享 `contract.json` | 随各包测试运行 |
 | 根级全链 e2e | `apps/admin-web/e2e/legacy/` 四份 spec：`e2e-full.spec.js`（48 个 `test()` + 5 个条件 `test.skip()`）、`e2e-python-executor.spec.js`（1 个）、`e2e-ui09-mobile.spec.js`（2 个）、`e2e-release-chain-fullstack.spec.js`（1 个） | Playwright chromium，真栈；`playwright.e2e.config.js` 的 `testDir` **只圈 `legacy/`**（`testMatch: '**/e2e-*.spec.js'`） | `bash scripts/e2e-full.sh` |
 | 自测/真机脚本 | `scripts/*selftest*`（45 个） | 见 [contract-and-selftest.md](contract-and-selftest.md) | 各自独立命令 |
@@ -46,16 +46,16 @@
 
 ```bash
 find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 664
-grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9734
-find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 98
-grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1602
+grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9735
+find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 99
+grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1608
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 88
 grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1322（async def 另 197）
-find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 508
+find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 510
 find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 20
 find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 15
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 9
-grep -rhoE '^\s*def test_' apps/registry-pypi/tests | wc -l                                 # 216
+grep -rhoE '^\s*def test_' apps/registry-pypi/tests | wc -l                                 # 228
 ls scripts/*selftest* | wc -l                                                               # 45（含守卫 check-desktop-selftests-wired.mjs）
 ```
 

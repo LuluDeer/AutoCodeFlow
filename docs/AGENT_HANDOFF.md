@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 250 轮 · MCP path 机械守卫与广播完整扫描/kill 扇出）
+
+本轮基于 `ade74462`，由 `r250-path-guard`、`r250-broadcast-full` 两个新模型 agent 推进。lead 接手 CI 与 atlas 计数，复核并集成。
+
+- **MCP path 机械守卫。** 新增 `scripts/check-mcp-path-safety.mjs`：扫描 `tools.ts` 与 `tools/**/*.ts` 的全部 `call(method, path)`，只允许字面量、UUID/approvalKey 绑定的 SDK 入参、`URLSearchParams`/`encodeURIComponent` 编码值，以及同表达式 UUID 校验过的 API 响应 id；其余按红判。真实仓库扫描 16 文件、71 个 call 点、66 处 path 插值，0 拒绝；selftest 9/9，旧缺陷反例、未校验 `rows.find().id`、schema 降级和 path 存变量都能红。新增 `check:mcp-path-safety` 已进入本地 `test:guards:repo` 和 CI；guard-wired 124/124、liveness 103/113（91.2%）通过。
+- **广播完整扇出。** 真 PG/Redis + 真 Nest 验证完整生产扫描体，而非只调 release：executor lost scan、callback winner、scheduler stale sweep 三场景各跑 winner + 重复扫描 + 重复回调；`broadcastReservedCount` 每目标 5→4 后保持不变，kill 次数按目标恰好一次，回调均 HTTP 201 `success:true`。4/4 断言通过。边界：未跑 @Cron 定时器与真实执行器端点，kill 证明到生产扇出方法入口，未覆盖混合活性 defer、目标删除、超上限等分支。
+- **交付与计数。** `docs/atlas/07-testing/README.md` 按现场更新为 admin-api 9735、executor-node 99/1608、admin-web 510、registry 228；均为前几轮新增测试的真实计数。干净树、本地领先 9 个提交前完成集成。
+- **下一轮。** 继续真实用户路径审计；优先覆盖广播混合活性/删除目标分支、MCP 守卫盲区（控制流与间接校验），以及工作台重放真栈网络抖动。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 249 轮 · MCP path 注入修复与广播槽位真栈验收）
 
 本轮基于 `77b0bcc8`，由 `r249-path-audit`、`r249-path-fix`、`r249-broadcast` 三个新模型 agent 推进。lead 复核 diff、全量测试与真栈证据。

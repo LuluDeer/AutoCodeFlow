@@ -2347,6 +2347,13 @@
 - 广播：真 Nest callback + scheduler/executor 并发释放验证 SETNX 只减一次；预占跳过、Redis 故障 fail-open；4/4，无双减/泄漏。
 - 验收级别：MCP 单测/mock fetch；广播 L3 真进程内集成。详见[第 249 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 270 — 2026-12-08（MCP path 机械守卫与广播完整扫描/kill 扇出）
+
+- 输入：`r250-path-guard` 新增并自证守卫，`r250-broadcast-full` 真栈验收；lead 补 CI 接线和 atlas 计数。
+- MCP：新守卫扫 16 文件/71 call/66 插值，旧缺陷反例必须红；selftest 9/9，guard-wired 124/124，liveness 103/113。
+- 广播：真服务扫描体三场景（executor lost / callback winner / scheduler stale）+ 重复扫描 + 重复回调，4/4；槽位与 kill 都只发生一次，未跑 @Cron/真实执行器端点。
+- 文档计数按现场同步：admin-api 9735、executor-node 99/1608、admin-web 510、registry 228。详见[第 250 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

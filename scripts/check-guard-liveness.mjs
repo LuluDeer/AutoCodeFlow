@@ -152,6 +152,7 @@ export const COVERED_DEFAULT = [
   "check-live-specs-wired.mjs",
   "check-mcp-admin-dto-reconcile.mjs",
   "check-mcp-error-hints.mjs",
+  "check-mcp-path-safety.mjs",
   "check-metric-docs.mjs",
   "check-migration-symmetry.mjs",
   "check-migrations.mjs",
