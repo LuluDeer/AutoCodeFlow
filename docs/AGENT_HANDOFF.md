@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 260 轮 · fan-out 歧义文案与 scheduler 冲槽 best-effort）
+
+本轮基于 `d51d2e9f`，由 `r260-fanout-upgrade`、`r260-scheduler-slot` 两个新模型 agent 互斥推进。lead 复核真栈证据、单测与写面。
+
+- **删除应用 fan-out。** `ApplicationService` 清理目标遇到 unresolved 时不再统一写“executor row no longer exists”：`executor-address-ambiguous` 现在写“地址匹配多条执行器，无法确定清理目标（executorId/地址）”，row-missing 原文案逐字保留；两者均 fail-closed，不入队、不 push、不回退快照地址。2 条单测先红后绿；相关 18 suites 455/455。另用无接缝真栈验证 legacy RUNNING 部署行 `executorId=null` + 同址两 pull executor 的 upgrade：HTTP 201 后 115ms 内落 FAILED，statusMessage 与 deploy 歧义文案逐字一致，真实 push/队列增量均为 0，正向对照确认 stub 可收 push。8/8 真栈断言通过。
+- **scheduler 冲槽。** `SchedulerService.releaseExecutorSlot` 改为 best-effort：零地址早退；按地址冲槽失败（含同址多行的 PG 21000）只 warn，不再阻断后续 kill 通知/新触发入队。COVER_EARLY 的 PG 21000 单测旧实现红（notifyKill 不调用），修后绿（notifyKill、queue.add 均调用且日志含错误）；scheduler 3 suites 242/242，tsc/eslint 全绿。
+- **边界与下一轮。** fan-out 真栈只覆盖 upgrade，未做删除应用端到端；scheduler 仅单测/mock DataSource。`executor.service.ts:7144-7145` 的 detectLost 串行 release→notify 仍经 heartbeat-restart wrapper 直接抛 PG 21000，task.service 的其它 wrapper 同理，需下一轮照 D1-A/best-effort 口径处理；kill/删除清理仍没有用户可见的“未通知”提示。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 259 轮 · 歧义文案可见性与自然可达路径审计）
 
 本轮基于 `80f3ec3d`，由 `r259-ui-messages` 补前端覆盖率、`r259-legacy-audit` 做只读数据路径审计。lead 复核测试与报告。

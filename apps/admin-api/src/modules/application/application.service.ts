@@ -1467,11 +1467,19 @@ export class ApplicationService implements OnModuleInit {
       })
       .catch(() => ({ mode: "push" as const, executor: null }));
     if (transport.mode === "unresolved") {
-      // 行已不存在：没有可通知的对象。清理是 best-effort，如实回报失败而不去
-      // 打一个陈旧快照地址（同策见 executor.service.resolveExecutorTransport）。
-      const msg = `executor row ${target.executorId ?? "(none)"} no longer exists`;
+      // R260：unresolved 按 reason 分流文案——**歧义不是"行不存在"**。
+      // 审计 detail.failedTargets[].error、告警、warn 日志都写真原因：同址多行
+      // （legacy 部署行 executorId=null）被误报成悬空行会让排障方向完全相反
+      // （口径同 pushDeployToExecutor / stop 的中文歧义文案）。
+      // 两种 reason 都 fail-closed：不入队、不 push、不回退快照地址；清理是
+      // best-effort，如实回报失败即可。
+      const reason = transport.reason ?? "unknown";
+      const msg =
+        reason === "executor-address-ambiguous"
+          ? `地址匹配多条执行器，无法确定清理目标（executorId=${target.executorId ?? "(none)"}，地址 ${address}）——请重新选择执行器后重试`
+          : `executor row ${target.executorId ?? "(none)"} no longer exists`;
       this.logger.warn(
-        `NETOPT-8③: 清理命令跳过 appId=${appId}（地址 ${address}）：${msg}`,
+        `NETOPT-8③/R260: 清理命令跳过 appId=${appId}（地址 ${address}，reason=${reason}）：${msg}`,
       );
       return { ok: false, error: msg };
     }

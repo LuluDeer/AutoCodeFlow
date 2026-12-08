@@ -1928,6 +1928,64 @@ describe("SchedulerService", () => {
       expect(queue.add).toHaveBeenCalled();
     });
 
+    // R260（第 260 轮 scheduler 修复）：ADR-017 阶段 3 起 pull 允许同址多行，
+    // 按地址冲槽的标量子查询会抛 PG 21000（cardinality_violation）。冲槽是
+    // 收尾侧的 best-effort 动作，失败只能 warn——旧实现让异常从
+    // hooks.releaseSlot 穿透 gate，把后面的 best-effort notifyKill 一并阻断。
+    it("R260: COVER_EARLY still notifies kill (and logs) when slot release fails with PG 21000", async () => {
+      await makeLeader();
+      const lock = { release: jest.fn().mockResolvedValue(undefined) };
+      redisLockService.acquireLock.mockResolvedValue(lock);
+      const task = makeTask({ blockStrategy: BlockStrategy.COVER_EARLY });
+      taskRepo.findOne.mockResolvedValue(task);
+      const runningExec = {
+        id: "running-1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "host:3002",
+        errorMessage: null,
+        endTime: null,
+        params: {},
+      } as unknown as TaskExecution;
+      execRepo.find.mockResolvedValue([runningExec]);
+      const newExec = { id: "exec-2" } as TaskExecution;
+      execRepo.create.mockReturnValue(newExec);
+      execRepo.save.mockResolvedValue(newExec);
+      execRepo.createQueryBuilder.mockReturnValue(
+        makeUpdateQb({
+          affected: 1,
+          raw: [{ id: "running-1", executorAddress: "host:3002" }],
+        }),
+      );
+      // 同址多行的失败形态：地址标量子查询返回多行 → PG 21000。
+      const pg21000 = Object.assign(
+        new Error("more than one row returned by a subquery"),
+        { code: "21000" },
+      );
+      dataSource.createQueryBuilder.mockReturnValueOnce({
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockRejectedValue(pg21000),
+      } as any);
+      const warnSpy = jest.spyOn((service as any).logger, "warn");
+
+      await expect(service.enqueue(task, "cron")).resolves.not.toBeNull();
+
+      // 红（修前）：releaseSlot 抛断 → gate 在 hooks.releaseSlot 处中断，
+      // notifyKill 从未走到、新触发也没入队。
+      // 绿（修后）：kill 照常下发、终态照常落库、新触发照常入队，错误只 warn。
+      expect(executorService.notifyExecutorKill).toHaveBeenCalledWith(
+        "running-1",
+        "host:3002",
+        null,
+      );
+      expect(queue.add).toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("more than one row returned by a subquery"),
+      );
+      warnSpy.mockRestore();
+    });
+
     it("A4: COVER_EARLY still cancels (and enqueues) when the kill notification throws", async () => {
       await makeLeader();
       const lock = { release: jest.fn().mockResolvedValue(undefined) };

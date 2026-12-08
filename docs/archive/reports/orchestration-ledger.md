@@ -2417,6 +2417,13 @@
 - 审计：address-ambiguous 自然可达不止 stop，还包括 upgrade、手动 kill、删除 fan-out；scheduler 两处被 PG 21000 阻断，待下一轮裁决修复。
 - 验收级别：前端单测/mock API；审计为静态探查（引用既有真栈证据）。详见[第 259 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 280 — 2026-12-08（fan-out 歧义文案与 scheduler 冲槽 best-effort）
+
+- 输入：`r260-fanout-upgrade`、`r260-scheduler-slot`，显式新模型，写面互斥。
+- fan-out：unresolved 按 reason 分流，ambiguous 不再误称行不存在；单测红→绿，upgrade 无接缝真栈 8/8、零 push/入队。
+- scheduler：按地址冲槽 PG 21000 降级 best-effort，COVER_EARLY 不再吞 kill；3 suites 242/242。
+- 边界：删除应用真栈、executor heartbeat/task wrapper 的同类 21000 阻断、用户可见“未通知”仍待后续。详见[第 260 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

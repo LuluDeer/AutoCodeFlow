@@ -824,6 +824,85 @@ describe("ApplicationService", () => {
     });
   });
 
+  // R260：删除应用 fan-out 的 unresolved 分支按 reason 分流文案——歧义不再
+  // 谎称"行不存在"；两种 reason 都 fail-closed（零 push / 零入队），审计可诊断。
+  describe("fan-out cleanup — unresolved reason split (R260)", () => {
+    const target = {
+      id: "dep-r260",
+      executorAddress: "10.255.255.251:8002",
+      executorId: null,
+    };
+
+    const install = (
+      reason: "executor-row-missing" | "executor-address-ambiguous",
+    ) => {
+      const cp = controlPlaneMocks();
+      (cp.resolveExecutorTransport as jest.Mock).mockResolvedValue({
+        mode: "unresolved",
+        executor: null,
+        reason,
+      });
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      (service as any).executorService = cp;
+      (service as any).audit = { log: auditLog };
+      (service as any).notificationService = null;
+      (axios.post as jest.Mock).mockClear();
+      return { cp, auditLog };
+    };
+
+    const lastFanoutError = (auditLog: jest.Mock): string => {
+      const calls = auditLog.mock.calls;
+      const payload = calls[calls.length - 1]?.[0];
+      return String(payload?.detail?.failedTargets?.[0]?.error ?? "");
+    };
+
+    it("R260-red: address-ambiguous 明确歧义、不谎称行不存在；零 push/入队", async () => {
+      const { cp, auditLog } = install("executor-address-ambiguous");
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      try {
+        await (service as any).fanOutAppRemovalToExecutors(
+          "app-r260",
+          "app-r260",
+          [target],
+          1,
+          "alice",
+        );
+        const error = lastFanoutError(auditLog);
+        expect(error).toContain("地址匹配多条执行器，无法确定清理目标");
+        expect(error).not.toContain("no longer exists");
+        expect(error).toContain(target.executorAddress);
+        expect(cp.resolveExecutorTransport).toHaveBeenCalledWith({
+          executorId: null,
+          address: target.executorAddress,
+        });
+        expect(cp.deliverControlCommand).not.toHaveBeenCalled();
+        expect(cp.enqueueExecutorCommand).not.toHaveBeenCalled();
+        expect(axios.post).not.toHaveBeenCalled();
+        const warnText = warnSpy.mock.calls.map((c) => String(c[0])).join("\n");
+        expect(warnText).toContain("executor-address-ambiguous");
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it("R260: row-missing 保留原'行不存在'文案；零 push/入队", async () => {
+      const { cp, auditLog } = install("executor-row-missing");
+      await (service as any).fanOutAppRemovalToExecutors(
+        "app-r260",
+        "app-r260",
+        [target],
+        1,
+        "alice",
+      );
+      const error = lastFanoutError(auditLog);
+      expect(error).toContain("executor row (none) no longer exists");
+      expect(error).not.toContain("地址匹配多条");
+      expect(cp.deliverControlCommand).not.toHaveBeenCalled();
+      expect(cp.enqueueExecutorCommand).not.toHaveBeenCalled();
+      expect(axios.post).not.toHaveBeenCalled();
+    });
+  });
+
   describe("findByNameWithSecret", () => {
     it("returns null when app does not exist", async () => {
       // createQueryBuilder chain
