@@ -2438,6 +2438,12 @@
 - wrapper：真 PG 21000 下 lost-execution 恢复与 kill 路径仅 warn，终态/审计/事件/relay/通知链完整且不盲减槽位，16/16。
 - 边界：L3 真实进程内集成；ambiguous 下 fail-closed 是既有 R256 语义。详见[第 262 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 283 — 2026-12-08（callback 真栈与带 id kill 入队复核）
+
+- 输入：`r263-callback-real`、`r263-kill-id-queue` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- callback：真 HTTP 回调 + PG21000 下终态/事件/日志/下游审计完整，10/10；带 id kill 精确入 target 队列、sibling 零队列/零 push，16/16。
+- 验收级别：L3 真进程内集成，executor 为 stub、无浏览器；真实 executor 取件/杀进程与 NFS 代际锁仍待后续。详见[第 263 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

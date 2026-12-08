@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 263 轮 · callback 真栈与带 id kill 入队复核）
+
+本轮基于 `2381d7a2`，由 `r263-callback-real`、`r263-kill-id-queue` 两个新模型 agent 做独立真栈验收。lead 核对 SQL/Redis/事件证据与清理；本轮无产品代码改动。
+
+- **callback wrapper。** 真 PG/Redis/Nest HTTP `POST /api/executions/callback` 单独触发 `executionCallback` 共用的 `TaskService.releaseExecutorSlot`：executorId=null + 同址两台 pull executor 产生真 PG 21000，但 callback 仍 201、`results[].success=true`，execution 真落 success 且日志/result 落库；`execution.completed` 事件与 Redis relay PUBLISH、3 行 execution_log_lines、下游 `task.trigger_dependency` 审计都完整落库，两台槽位均未盲减。10/10 断言通过。
+- **带 id kill 入队。** 真 HTTP kill 复核带真实 `executorId` 的同址 pull 场景：201、DB killed、审计 1 行、终态事件 1 次；`acf:cmd:<target>` 精确 1 条 kill-execution、`cmdmeta.executorId=target`，sibling 队列 0、push HTTP 0；target 槽位 2→1，sibling 7→7。16/16 断言通过，独立确认 R255 的 RETURNING executorId → 按 id 冲槽 → id 命中唯一 v2 pull 行 → 入队链路闭环。
+- **边界与下一轮。** 仍为 L3 真进程内集成：executor 为 HTTP stub，未验真实 executor-node 取件/杀进程，未做浏览器；callback 的共享令牌 + null executorId 下行身份阶梯刻意不参与，预热 relay 首次 PUBLISH fail-open 是既有行为。下一轮优先验证真实 executor-node 消费 kill 命令并终止进程、悬空 executorId/protocol<2/Redis 入队失败回退、以及 NFS 共享卷上的代际锁。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 262 轮 · 审计主键与冲销 wrapper 真 PG 复核）
 
 本轮基于 `eecc835f`，由 `r262-audit-real`、`r262-wrapper-real` 两个新模型 agent 做真 PG/Redis/Nest 验收。lead 核对 SQL/事件证据与清理；本轮无产品代码改动。
