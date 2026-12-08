@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 271 轮 · replay 补偿真栈与长期清扫设计）
+
+本轮基于 `67f1a87e`，由 `r271-replay-real`、`r271-sweep-design` 两个新模型 agent 推进。lead 核对真 SQL 副作用和清扫设计；本轮无产品代码改动。
+
+- **replay 补偿真栈。** 隔离 PG/Redis + 真 Nest `AppModule`，从 `AgentRuntimeService.replayApprovedToolCalls` 真实装配入口触发：预置 granted 审批、awaiting 台账与 agent_steps 原文，用 DB 触发器让终局写与兜底写失败、随后补偿 UPDATE 成功。6/6 断言通过：补偿端口收 settle 一次；DB 行 `in_flight→error`，errorMessage 含“授权已消耗且工具执行失败”，argsJson 与 durationMs 保留；审批 consumed、API 恰好 1 次；`agent_events` 恰 `in_flight→error` 一条 error 事件；幂等复调 0 行、正常/二次 replay 零误伤。
+- **长期清扫设计。** 只读报告 `artifacts/verification/r271-sweep-design-20261208T103608Z-7b1e42/final-report.md`：现有 DB 列无法区分“结果未知”重启护栏行和 settle 谎言行，判别元必须在 settle 决策时落到 Redis ZSET `DeferredSettleOutbox`（7 天 TTL），在 `agent-session.service.ts` 的 leader cron 增加第四段 `sweepDeferredToolSettles()`，逐条复用 R269 条件 UPDATE，先收敛后 ack；不增 DB 列、不增事件类型、不动前三段。幂等靠确定性 member + ZADD NX 与 `status='in_flight' AND approvalId` 条件 UPDATE；时间戳只做 1s 宽限与批量上限 200。报告给出 12 个单测与 L3 真 PG 方案，尚未实现/运行。
+- **边界与下一轮。** replay 真栈为 L3、传输层假 API；私有入口调用但生产端口集一致。清扫仅静态设计，Redis 同时不可用时退化为 R270 现状，且只覆盖 guarded 路径，replay 入 outbox 列为后续。下一轮优先实现 outbox + cron 第四段并真 PG 验证长期中断恢复。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 270 轮 · 补偿真栈与 approved-replay 同源补偿）
 
 本轮基于 `e231d4a6`，由 `r270-compensation-real`、`r270-replay-compensation` 两个新模型 agent 推进。lead 复核真 SQL 事件、严格类型与提交前门红灯收口。
