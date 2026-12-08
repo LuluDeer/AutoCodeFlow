@@ -2410,6 +2410,13 @@
 - 控制面：真 PG/Redis/Nest HTTP 26/26；ambiguous 四条路径零 push/入队，文案/状态分流；deploy/reload/package 用接缝验证下游，stop 的 legacy 行自然到达。
 - 验收级别：L3 真进程内集成（registry 多 OS 进程 + 真 flock；控制面真 Nest + stub）。详见[第 258 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 279 — 2026-12-08（歧义文案可见性与自然可达路径审计）
+
+- 输入：`r259-ui-messages` 覆盖率补强、`r259-legacy-audit` 只读审计，显式新模型。
+- 前端：精确歧义文案进入 deploy/package 测试，相关 3 files 19/19；生产代码未改。
+- 审计：address-ambiguous 自然可达不止 stop，还包括 upgrade、手动 kill、删除 fan-out；scheduler 两处被 PG 21000 阻断，待下一轮裁决修复。
+- 验收级别：前端单测/mock API；审计为静态探查（引用既有真栈证据）。详见[第 259 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

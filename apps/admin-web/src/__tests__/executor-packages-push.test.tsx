@@ -237,6 +237,36 @@ describe('遗留 P1-10：push 响应 per-executor 明细（status/commandId/erro
     await waitFor(() => expect(screen.getAllByText(/package checksum mismatch/).length).toBeGreaterThanOrEqual(1));
     expect(screen.getByText('10.0.0.3:3002')).toBeTruthy();
   });
+
+  it('R258 精确歧义错误：后端逐台 error 原文对管理员可见（不被吞成通用失败）', async () => {
+    // R258 实证：地址解析到多条执行器记录时，后端逐台返回 status:error 且 error 为下方原文
+    // （apps/admin-api/src/modules/executor-package/executor-package.service.ts:945）。
+    // 上例保留通用 error 守卫；本例钉住真实歧义文案逐字对管理员可见。
+    const ambiguousPushError =
+      'Executor address resolves to multiple executor rows — target ambiguous; package not pushed';
+    vi.mocked(executorsApi.list).mockResolvedValue([
+      mkExecutor({ id: 'ex-on', appName: 'online-node', status: 'online' }),
+    ]);
+    vi.mocked(pushPackage).mockResolvedValue([
+      {
+        executorId: 'ex-on',
+        address: '10.0.0.9:3002',
+        success: false,
+        status: 'error',
+        error: ambiguousPushError,
+      },
+    ]);
+    render(<ExecutorPackagesPage />);
+    expect(await screen.findByText('python-runner')).toBeTruthy();
+
+    openPushModal();
+    expect(await screen.findByText(/共\s*1\s*台在线/)).toBeTruthy();
+    fireEvent.click(startPushButton());
+
+    // 逐台 error 原文与失败机器地址都可见
+    await waitFor(() => expect(document.body.textContent).toContain(ambiguousPushError));
+    expect(screen.getByText('10.0.0.9:3002')).toBeTruthy();
+  });
 });
 
 // 2026-10-23：批量删除。此前只有逐行删除，6 个 agent 产出的 sop-candidate

@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 259 轮 · 歧义文案可见性与自然可达路径审计）
+
+本轮基于 `80f3ec3d`，由 `r259-ui-messages` 补前端覆盖率、`r259-legacy-audit` 做只读数据路径审计。lead 复核测试与报告。
+
+- **前端文案。** 三类信息原有实现已正确：deploy 长 statusMessage 折叠/展开/复制、stop 的 `[Stop not delivered]` warning、package push 逐台 error 均有测试。缺口是 R258 精确歧义文案没有进入前端测试；现补 3 例：部署歧义原文完整可见且复制载荷逐字一致、长堆栈 + 歧义尾部折叠/展开后可复制、package 逐台歧义 error 与地址可见。相关 3 files **19/19**，tsc/eslint 全绿；仅改两个测试文件，生产代码/常量/locale 未动。级别为单测/mock API，未跑浏览器。
+- **自然可达审计。** 只读报告 `artifacts/verification/r259-legacy-audit-20261208T1633.md` 修正 R258：address-ambiguous 不只 stop 自然可达。可自然到达的还有 upgrade（legacy RUNNING 行 executorId=null）、手动 kill（R256 best-effort 后能走到解析器，但 API 仍 success:true，仅日志 warn）、删除应用 fan-out（把 ambiguous 误写为“行不存在”）；scheduler 的 `recoverStaleExecutionsBody` 可传可空 executorId，但 `detectLostExecutionsBody` 与 COVER_EARLY 被按地址冲槽的 PG 21000 阻断。reload、deploy 新建/复用、package push 走非空主键，属防御性分支。
+- **待裁决/下一轮。** 需要决定 kill/删除清理是否要把“未通知”暴露给用户、是否把 D1-A 的 best-effort 冲槽扩展到 scheduler 两处，并为 upgrade 与 fan-out 补真栈测试。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 258 轮 · 代际锁开启态与控制面歧义真栈验收）
 
 本轮基于 `ca42d8c6`，由 `r258-generation-proc`、`r258-control-http` 两个新模型 agent 做独立真栈验收。lead 核对证据与清理；本轮无产品代码改动。
