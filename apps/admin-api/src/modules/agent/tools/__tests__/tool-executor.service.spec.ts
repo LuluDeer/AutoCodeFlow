@@ -1955,3 +1955,94 @@ describe("R102 · approvalId 透传到落库行（denied 分支的集成断言�
     ]);
   });
 });
+
+/**
+ * r266（第 266 轮审批重放残余风险）：**consume 成功之后的任何异常**都必须让
+ * 台账行收敛到明确失败终态，不能停在 awaiting_approval / in_flight。
+ *
+ * 审计结论：
+ *   - `api.invoke` 抛错 → execute 内部 catch 已落 error 行并带「已消耗」提示（R40，起始绿）；
+ *   - 但**落库本身抛错**（persist 失败）时异常冒出 execute，上层 executeToolCallGuarded
+ *     的兜底 `recordToolCall` 命中 (sessionId, toolCallId) 唯一约束而被吞 ⇒
+ *     那一行永久停在 in_flight，审批却已 consumed —— 审计不一致（本组起始红）。
+ * 一次性审批不可回退；票一旦 consumed，台账必须给出终态交代。
+ */
+describe("r266 · consume 成功后的失败收敛（审批不可回退 ⇒ 台账必须给终态）", () => {
+  const granted = () => ({
+    existingApproval: {
+      approvalKey: "apr-s-1-sop_publish-x",
+      status: "granted",
+    },
+  });
+
+  it("执行成功但**终局 persist 抛错** ⇒ 行收敛为 error 且说明「审批已消耗、工具执行失败」，不得停在 in_flight", async () => {
+    const h = harness(granted());
+    // 在途写入走 recordToolCall（无 prior 行）正常成功；终局写入走 update —— 让它抛一次。
+    h.sessions.updateToolCallByToolCallId.mockImplementationOnce(async () => {
+      throw new Error("DB write failed");
+    });
+    await h.svc.execute(session(), call("sop_publish", { sopId: "x" }), null);
+    const row = h.ledger.rows[0];
+    expect(row).toBeDefined();
+    expect(row.status).toBe("error");
+    expect(row.status).not.toBe("in_flight");
+    expect(row.status).not.toBe("awaiting_approval");
+    const msg = String(row.errorMessage ?? "");
+    expect(msg).toContain("已消耗");
+    expect(msg).toContain("工具执行失败");
+  });
+
+  it("执行抛错且其 **persist 也抛错** ⇒ 仍收敛为 error + consume 说明", async () => {
+    const h = harness({
+      ...granted(),
+      invoke: async () => {
+        throw new Error("upstream boom");
+      },
+    });
+    // 第一次 update（catch 分支的终局 persist）抛错；修复后的兜底收敛第二次 update 成功。
+    h.sessions.updateToolCallByToolCallId.mockImplementationOnce(async () => {
+      throw new Error("persist failed");
+    });
+    await h.svc.execute(session(), call("sop_publish", { sopId: "x" }), null);
+    const row = h.ledger.rows[0];
+    expect(row).toBeDefined();
+    expect(row.status).toBe("error");
+    expect(row.status).not.toBe("in_flight");
+    expect(String(row.errorMessage ?? "")).toContain("工具执行失败");
+  });
+
+  it("已 consumed 的单不可重复执行：收敛失败后再次提交 ⇒ consume 失败、API 不再被调用", async () => {
+    const h = harness({
+      ...granted(),
+      invoke: async () => {
+        throw new Error("boom");
+      },
+    });
+    // 第一次 consume 成功；第二次模拟已被用掉（原子条件 UPDATE 命中 0 行）。
+    h.approvals.consume
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await h.svc.execute(session(), call("sop_publish", { sopId: "x" }), null);
+    expect(h.api.invoke).toHaveBeenCalledTimes(1);
+    const out = await h.svc.execute(
+      session(),
+      call("sop_publish", { sopId: "x" }),
+      null,
+    );
+    expect(h.api.invoke).toHaveBeenCalledTimes(1);
+    expect(out.content).toContain("只放行一次");
+    expect(h.approvals.consume).toHaveBeenCalledTimes(2);
+  });
+
+  it("正常成功路径逐字不变：无异常时 ok 行 + 原样 JSON 回传 + 仅 consume 一次", async () => {
+    const h = harness(granted());
+    const out = await h.svc.execute(
+      session(),
+      call("sop_publish", { sopId: "x" }),
+      null,
+    );
+    expect(JSON.parse(out.content)).toEqual({ ok: true });
+    expect(h.ledger.rows).toMatchObject([{ status: "ok" }]);
+    expect(h.approvals.consume).toHaveBeenCalledTimes(1);
+  });
+});

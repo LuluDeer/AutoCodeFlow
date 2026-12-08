@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 266 轮 · consume 后台账收敛与 NFS peer CLI 缺口）
+
+本轮基于 `50bb2dcb`，由 `r266-consume-converge`、`r266-nfs-peer` 两个新模型 agent 推进。lead 复核差异与测试。
+
+- **consume 后台账。** 审批一次性单在副作用前 consume 是正确并发口径，但真实残余路径存在：consume 成功后终局 `persist` 或 catch 内 `persist` 抛错会冒出 `execute`，上层兜底 INSERT 又撞唯一约束并被吞，台账行永久停在 `in_flight`，审批却已 consumed。`ToolExecutorService` 现在把 in-flight 写、执行和终局 persist 包进同一 try/catch：异常且已 consume 时用同一 persist 入口把本行收敛为 `error`，写入脱敏错误与“授权已消耗且工具执行失败”提示；收敛写自身失败只留 warn，不叠加异常。未消耗审批的异常上抛语义与正常成功路径不变。4 条用例（2 红→绿 + 2 防御）通过；主 spec 77/77、相邻 9 suites 157/157。
+- **NFS peer CLI。** 用真实 CLI 子进程和日志 helper 验证 `--peer-command` 协议时，三次运行都未 spawn peer：本机无 NFS，`checkVolume` 先 FAIL，anchor/flock/visibility 按设计 SKIP，所有 peer 调用都在这些被 SKIP 的函数体内。helper 单独真实 spawn 12 次能正确输出 BLOCKED/ACQUIRED、dev:ino、YES/NO、EXISTS/CREATED 与错误钩子，证明 CLI 的 0 行不是日志失效。结论：peer 协议在注入式 selftest 中已覆盖，在真实 CLI 下因 volume gate 未触达；本机 NO-GO 是安全行为，不用伪 `nfsstat`/合成挂载表绕过。
+- **边界与下一轮。** consume 修复为单测/内存替身，未做真 PG/Nest 复核；NFS peer 双节点联调必须在真实 NFSv4 staging。下一轮优先用真 PG 验证 consume 后异常台账收敛，并把 NFS peer 契约纳入 staging 检查脚本。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 265 轮 · NFS preflight 可执行化、审批重放闭环与体量治理）
 
 本轮基于 `8508e0c3`，由 `r265-nfs-script`、`r265-replay-audit`、`r265-replay-test`、`r265-mcp-split` 推进。lead 复核基线与集成守卫。

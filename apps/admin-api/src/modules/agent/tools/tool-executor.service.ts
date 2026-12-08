@@ -730,69 +730,98 @@ export class ToolExecutorService implements AgentToolExecutor {
       return { content: unknown, truncated: false };
     }
     // R67（ADR-031 步骤 4/5）：在途台账写入整段搬成私有方法（判据不变、语义不变）。
-    await this.writeInFlightLedger({
-      session,
-      call,
-      stepId,
-      toolName,
-      tier: spec.tier,
-      args: this.sanitizeArgs(args),
-      ledgerRowExists,
-    });
-    // 在途行已成功插入或更新；终局要更新这一行，不能再按入口时的快照插入。
-    ledgerRowExists = true;
-
-    const started = Date.now();
-    // ── 缺陷 A ①：取消通道 ────────────────────────────────────────
-    // 超时不只是「不再等」，还要**告诉执行体别继续**：Promise.race 只是让
-    // 等待结束，底层 Promise 仍在跑，副作用可能已经发生（trigger_task 建了
-    // 执行、deploy 派发了部署）。这里给每次调用一个 AbortController，超时
-    // 时 abort()，经 invoke 透传给**声明了第二参的组织**的 handler。
-    //
-    // 残差（不假装）：Promise 无法被外部杀死。只对「消费 ctx.signal」的
-    // handler 生效；未改造的 handler 会继续跑完，abort 对它们只是通知。
-    const controller = new AbortController();
-    let result: ApiCallResult;
     try {
-      result = await this.withTimeout(
-        this.api.invoke(spec, args, {
-          signal: controller.signal,
-          sessionId: session.id,
-          // 同一 (session, toolCall) 的确定性幂等键：handler 侧做服务端幂等
-          // 时无需自己拼（当前尚无 handler 消费，接口先钉住，避免以后再改签名）。
-          idempotencyKey: `${session.id}:${call.id}`,
-        }),
-        TOOL_TIMEOUT_MS,
-        spec.name,
-        () =>
-          controller.abort(new ToolTimeoutError(spec.name, TOOL_TIMEOUT_MS)),
-      );
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // R67（ADR-031 步骤 4/5）：失败/超时出口的判断（含「写类超时 = 结果未知」
-      // 这条语义分叉）整段搬到 tool-executor.failure-finalize.util.ts。
-      // 本处只留三件**带副作用**的事：打日志、记熔断、落库。
-      const failed = finalizeToolFailure({
-        sessionId: session.id,
-        message: msg,
-        isTimeout: err instanceof ToolTimeoutError || /timed out/i.test(msg),
-        tier: spec.tier,
+      await this.writeInFlightLedger({
+        session,
+        call,
+        stepId,
         toolName,
-        timeoutMs: TOOL_TIMEOUT_MS,
-        durationMs: Date.now() - started,
-        // R41：失败路径与结果侧同口径脱敏（`sanitizeSecrets` 唯一实现）。
-        safeMessage: sanitize.sanitizeString(msg),
-        consumeHint: consumedOneTimeApprovalKey
-          ? buildConsumeDenialMessage(
-              "execution_failed_after_consume",
-              consumedOneTimeApprovalKey,
-            )
-          : null,
+        tier: spec.tier,
+        args: this.sanitizeArgs(args),
+        ledgerRowExists,
       });
-      if (failed.warnLog) this.logger.warn(failed.warnLog);
-      if (failed.recordFailure) {
-        this.outcomeRecorder.recordOutcome(session.id, toolName, false);
+      // 在途行已成功插入或更新；终局要更新这一行，不能再按入口时的快照插入。
+      ledgerRowExists = true;
+
+      const started = Date.now();
+      // ── 缺陷 A ①：取消通道 ────────────────────────────────────────
+      // 超时不只是「不再等」，还要**告诉执行体别继续**：Promise.race 只是让
+      // 等待结束，底层 Promise 仍在跑，副作用可能已经发生（trigger_task 建了
+      // 执行、deploy 派发了部署）。这里给每次调用一个 AbortController，超时
+      // 时 abort()，经 invoke 透传给**声明了第二参的组织**的 handler。
+      //
+      // 残差（不假装）：Promise 无法被外部杀死。只对「消费 ctx.signal」的
+      // handler 生效；未改造的 handler 会继续跑完，abort 对它们只是通知。
+      const controller = new AbortController();
+      let result: ApiCallResult;
+      try {
+        result = await this.withTimeout(
+          this.api.invoke(spec, args, {
+            signal: controller.signal,
+            sessionId: session.id,
+            // 同一 (session, toolCall) 的确定性幂等键：handler 侧做服务端幂等
+            // 时无需自己拼（当前尚无 handler 消费，接口先钉住，避免以后再改签名）。
+            idempotencyKey: `${session.id}:${call.id}`,
+          }),
+          TOOL_TIMEOUT_MS,
+          spec.name,
+          () =>
+            controller.abort(new ToolTimeoutError(spec.name, TOOL_TIMEOUT_MS)),
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // R67（ADR-031 步骤 4/5）：失败/超时出口的判断（含「写类超时 = 结果未知」
+        // 这条语义分叉）整段搬到 tool-executor.failure-finalize.util.ts。
+        // 本处只留三件**带副作用**的事：打日志、记熔断、落库。
+        const failed = finalizeToolFailure({
+          sessionId: session.id,
+          message: msg,
+          isTimeout: err instanceof ToolTimeoutError || /timed out/i.test(msg),
+          tier: spec.tier,
+          toolName,
+          timeoutMs: TOOL_TIMEOUT_MS,
+          durationMs: Date.now() - started,
+          // R41：失败路径与结果侧同口径脱敏（`sanitizeSecrets` 唯一实现）。
+          safeMessage: sanitize.sanitizeString(msg),
+          consumeHint: consumedOneTimeApprovalKey
+            ? buildConsumeDenialMessage(
+                "execution_failed_after_consume",
+                consumedOneTimeApprovalKey,
+              )
+            : null,
+        });
+        if (failed.warnLog) this.logger.warn(failed.warnLog);
+        if (failed.recordFailure) {
+          this.outcomeRecorder.recordOutcome(session.id, toolName, false);
+        }
+        await persist({
+          sessionId: session.id,
+          stepId,
+          toolCallId: call.id,
+          toolName,
+          tier: spec.tier,
+          args: this.sanitizeArgs(args),
+          ...failed.patch,
+        });
+        return failed.observation;
       }
+
+      const durationMs = Date.now() - started;
+      this.outcomeRecorder.recordOutcome(session.id, toolName, !result.isError);
+
+      // R67（ADR-031 步骤 4/5）：结果整形 + 脱敏副本 + 终局载荷 + 回给模型的观察
+      // 结果，整段搬到 tool-executor.result-finalize.util.ts（纯计算，注入
+      // sanitizeResult/sha256/maxChars 以免造环）。
+      const finalized = finalizeToolResult({
+        data: result.data,
+        isError: result.isError,
+        errorMessage: result.errorMessage,
+        durationMs,
+        maxChars: TOOL_RESULT_MAX_CHARS,
+        sanitizeResult: (d) => this.sanitizeResult(d),
+        sha256: (v) => this.sha256(v),
+      });
+
       await persist({
         sessionId: session.id,
         stepId,
@@ -800,38 +829,55 @@ export class ToolExecutorService implements AgentToolExecutor {
         toolName,
         tier: spec.tier,
         args: this.sanitizeArgs(args),
-        ...failed.patch,
+        ...finalized.patch,
       });
-      return failed.observation;
+
+      return finalized.observation;
+    } catch (err: unknown) {
+      // r266（第 266 轮审批重放残余风险）：一次性审批在副作用**之前**已 consume，
+      // 且**不可回退**。执行或落库一旦抛错，若本行停在 in_flight / awaiting_approval，
+      // 审计面就是「票已消耗、行仍在等」，且没人会再来收（重放只认 granted）。
+      // 这里用与正常终局同一个 persist 写入口把本行收敛为明确失败终态，文案如实
+      // 说明「审批已消耗、工具执行失败」。正常成功路径不进本分支，逐字不变。
+      if (consumedOneTimeApprovalKey) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const safe = sanitize.sanitizeString(raw);
+        const hint = buildConsumeDenialMessage(
+          "execution_failed_after_consume",
+          consumedOneTimeApprovalKey,
+        );
+        const errorMessage = `${safe}；${hint}`;
+        this.logger.warn(
+          `Agent post-consume failure converged to error: session=${session.id} ` +
+            `tool=${toolName} toolCallId=${call.id} ` +
+            `approval=${consumedOneTimeApprovalKey} — ${safe}`,
+        );
+        try {
+          await persist({
+            sessionId: session.id,
+            stepId,
+            toolCallId: call.id,
+            toolName,
+            tier: spec.tier,
+            args: this.sanitizeArgs(args),
+            status: "error",
+            errorMessage,
+            stateChangedAt: new Date(),
+          });
+        } catch (settleErr: unknown) {
+          // 兜底收敛本身也写不动（如 DB 整体不可用）⇒ 只留痕，不叠加异常；
+          // 上层 executeToolCallGuarded 仍有它自己的兜底机会。
+          this.logger.error(
+            `Agent post-consume convergence write failed: session=${session.id} ` +
+              `tool=${toolName} approval=${consumedOneTimeApprovalKey} — ` +
+              `${settleErr instanceof Error ? settleErr.message : String(settleErr)}`,
+          );
+        }
+        return { content: `【调用失败】${errorMessage}`, truncated: false };
+      }
+      // 没消耗过一次性审批 ⇒ 维持原语义：异常继续上抛给上层守卫。
+      throw err;
     }
-
-    const durationMs = Date.now() - started;
-    this.outcomeRecorder.recordOutcome(session.id, toolName, !result.isError);
-
-    // R67（ADR-031 步骤 4/5）：结果整形 + 脱敏副本 + 终局载荷 + 回给模型的观察
-    // 结果，整段搬到 tool-executor.result-finalize.util.ts（纯计算，注入
-    // sanitizeResult/sha256/maxChars 以免造环）。
-    const finalized = finalizeToolResult({
-      data: result.data,
-      isError: result.isError,
-      errorMessage: result.errorMessage,
-      durationMs,
-      maxChars: TOOL_RESULT_MAX_CHARS,
-      sanitizeResult: (d) => this.sanitizeResult(d),
-      sha256: (v) => this.sha256(v),
-    });
-
-    await persist({
-      sessionId: session.id,
-      stepId,
-      toolCallId: call.id,
-      toolName,
-      tier: spec.tier,
-      args: this.sanitizeArgs(args),
-      ...finalized.patch,
-    });
-
-    return finalized.observation;
   }
 
   // ── 内部 ────────────────────────────────────────────────────────

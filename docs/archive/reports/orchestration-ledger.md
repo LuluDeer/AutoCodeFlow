@@ -2458,6 +2458,13 @@
 - 审批重放：审计确认 key 由真实入参重算，防御 spec 2/2；无授权缺口。
 - 治理：13 条既有基线按实测重签、条目数 99 不变；MCP api.test.ts 拆出 9 例到新 spec，mcp 463/463，size-caps 绿。详见[第 265 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 286 — 2026-12-08（consume 后台账收敛与 NFS peer CLI 缺口）
+
+- 输入：`r266-consume-converge`、`r266-nfs-peer`，显式新模型。
+- consume：副作用前领取审批保持正确，但终局 persist 异常可让台账停在 in_flight；现由统一 try/catch 收敛 error，红→绿 2 例，相邻 9 suites 157/157。
+- NFS：真实 CLI 下 peer 未触达是 volume gate 的预期安全行为；helper 单独 spawn 12 次证明日志有效，双节点 peer 留待真实 NFS staging。
+- 验收级别：consume 单测/内存替身；NFS 真实 CLI 仅覆盖 NO-GO gate。详见[第 266 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
