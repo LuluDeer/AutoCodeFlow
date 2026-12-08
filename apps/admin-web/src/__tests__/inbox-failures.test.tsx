@@ -104,8 +104,10 @@ const failedSession = (id: string, errorMessage: string | null, extra: Record<st
 function mockBackend(opts: {
   failures?: { items: unknown[]; total: number };
   counts?: Record<string, unknown>;
+  responses?: Record<string, unknown>;
 } = {}) {
   return vi.spyOn(client, 'get').mockImplementation(async (url, config) => {
+    if (opts.responses && url in opts.responses) return opts.responses[url];
     if (url === '/agent/inbox/counts') {
       return {
         pendingApprovals: 0,
@@ -311,6 +313,92 @@ describe('R279 ② failedSessions 为 0（事实为零）⇒ 小节隐藏', () =
     );
     renderPage();
     expect(await screen.findByTestId('inbox-section-agentFailures')).toBeTruthy();
+  });
+});
+
+describe('R243 三个可隐藏小节只有在确认清零时才消失', () => {
+  it('先读到失败计数 0，随后列表返回一行：显示失败原因、详情及实际列出条数', async () => {
+    mockBackend({
+      counts: { failedSessions: 0 },
+      failures: { items: [failedSession('late', '部署检查失败')], total: 1 },
+    });
+    renderPage();
+
+    const row = within(await screen.findByTestId('inbox-row-agentFailures'));
+    expect(row.getByText('部署检查失败')).toBeTruthy();
+    expect(row.getByRole('link').getAttribute('href')).toBe('/agent-sessions?session=late&status=failed');
+    expect(screen.getByTestId('inbox-count-agentFailures').textContent).toContain('已列出 1 条');
+    expect(screen.queryByText('当前没有待你处理的事项')).toBeNull();
+  });
+
+  it('失败计数 0，后到的列表为空但 rowTotal=3：保留已知行总数及截断提示', async () => {
+    mockBackend({ counts: { failedSessions: 0 }, failures: { items: [], total: 3 } });
+    const { agentFailures } = await loadInbox();
+    expect(agentFailures).toMatchObject({ total: 0, rowTotal: 3, returned: 0 });
+    vi.mocked(loadInbox).mockResolvedValue(sections(agentFailures));
+    renderPage();
+
+    const section = within(await screen.findByTestId('inbox-section-agentFailures'));
+    expect(section.getByTestId('inbox-truncated-agentFailures').textContent).toContain('共 3 条');
+    expect(section.queryByText('本类暂无待办')).toBeNull();
+    expect(section.queryByTestId('inbox-budget-excluded-agentFailures')).toBeNull();
+  });
+
+  it('即使没有截断标记，独立的 rowTotal 已读到正数也不能判全清', () => {
+    const failures = ready('agentFailures', [], { total: 0, rowTotal: 3 });
+    expect(isInboxAllClear(sections(failures))).toBe(false);
+    expect(isSectionVisible(failures)).toBe(true);
+  });
+
+  it.each([
+    ['sopClarifications', '/sop/clarifications/pending', 'degraded'],
+    ['sopBlocked', '/sop/assignments/lagging', 'truncated'],
+  ] as const)('%s 返回 0 但 %s 读取不完整：保留提示，不断言零待办', async (key, url, flag) => {
+    mockBackend({ responses: { [url]: { items: [], total: 0, returned: 0, [flag]: true } } });
+    const result = await loadInbox();
+    vi.mocked(loadInbox).mockResolvedValue({ ...sections(ready('agentFailures', [], { total: 0 })), [key]: result[key] });
+    renderPage();
+
+    const section = within(await screen.findByTestId(`inbox-section-${key}`));
+    const notice = section.getByTestId(`inbox-${flag}-${key}`);
+    expect(notice.textContent).not.toContain('共 0 条');
+    expect(section.getByTestId(`inbox-count-${key}`).textContent).not.toContain('共 0 条');
+    expect(section.queryByText('本类暂无待办')).toBeNull();
+    expect(screen.queryByText('当前没有待你处理的事项')).toBeNull();
+  });
+
+  it('三个读面均确认 0 时继续隐藏，其他待办小节仍可见', async () => {
+    mockBackend({
+      counts: { failedSessions: 0 },
+      responses: { '/sop/clarifications/pending': { items: [], total: 0, returned: 0, truncated: false, degraded: false } },
+    });
+    const result = await loadInbox();
+    for (const key of ['agentFailures', 'sopClarifications', 'sopBlocked'] as const) {
+      expect(isSectionVisible(result[key])).toBe(false);
+    }
+    expect(isSectionVisible(result.deployments)).toBe(true);
+  });
+
+  it('纯函数层：四类不可信的 0 都保留小节且不算清零，与 isInboxAllClear 一致', () => {
+    const unconfirmed: InboxSectionState[] = [
+      ready('agentFailures', [failureItem('s1')], { total: 0, rowTotal: 1, returned: 1 }), // 计数 0 但行返回
+      ready('agentFailures', [], { total: 0, rowTotal: 3 }),                              // rowTotal>0 空行
+      ready('sopClarifications', [], { total: 0, degraded: true }),                       // degraded 0
+      ready('sopBlocked', [], { total: 0, truncated: true }),                             // truncated 0
+    ];
+    const withSection = (s: InboxSectionState): InboxSections => ({
+      ...sections(ready('agentFailures', [], { total: 0, rowTotal: 0, returned: 0 })),
+      [s.key]: s,
+    }) as InboxSections;
+    for (const s of unconfirmed) {
+      expect(isSectionVisible(s)).toBe(true);
+      expect(isInboxAllClear(withSection(s))).toBe(false);
+      expect(describeSectionCount(s)).not.toEqual({ kind: 'total', n: 0, source: 'server' });
+    }
+    // 可信 0（行、行总数、完整性标记一致）才隐藏且计入全清。
+    const confirmed = ready('agentFailures', [], { total: 0, rowTotal: 0, returned: 0 });
+    expect(isSectionVisible(confirmed)).toBe(false);
+    expect(isInboxAllClear(sections(confirmed))).toBe(true);
   });
 });
 

@@ -92,9 +92,9 @@ function SessionDestination() {
   return <><output>{location.search}</output><button onClick={() => navigate(-1)}>返回收件箱</button></>;
 }
 
-function renderPage() {
+function renderPage(path = '/inbox') {
   return render(
-    <MemoryRouter initialEntries={['/inbox']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/agent-sessions" element={<SessionDestination />} />
@@ -120,7 +120,7 @@ function mockAgentInbox(opts: { allFail?: boolean | (() => boolean); unreadable?
   const allFailNow = (): boolean => (typeof opts.allFail === 'function' ? opts.allFail() : opts.allFail ?? false);
   const unreadable = opts.unreadable ?? (() => false);
   const stallBody: QueueStallSnapshot = {
-    stalled: true, reason: null, pendingJobs: 2, degraded: false, degradedCounts: false, workersKnown: true,
+    stalled: true, reason: 'no-worker', pendingJobs: 2, degraded: false, degradedCounts: false, workersKnown: true,
     ...opts.stall,
   };
   return vi.spyOn(client, 'get').mockImplementation(async (url, config) => {
@@ -155,6 +155,13 @@ function mockAgentInbox(opts: { allFail?: boolean | (() => boolean); unreadable?
     }
     throw new Error(`Unexpected request: ${url}`);
   });
+}
+
+async function renderQueueAlert(stall: Partial<QueueStallSnapshot>) {
+  mockAgentInbox({ stall });
+  renderPage('/inbox?sections=queueStall');
+  const section = await screen.findByTestId('inbox-section-queueStall');
+  return within(section).getByRole('alert');
 }
 
 function rowWith(section: keyof InboxSections, text: string) {
@@ -434,38 +441,55 @@ describe('InboxPage 待办收件箱', () => {
     expect((rejectBtn as HTMLButtonElement).disabled).toBe(true);
   });
 
-  // ── UX-A1/A2：停摆横幅 reason 走 i18n 映射；degradedCounts 下界 +；workersKnown 限定语 ──
-  it('A1：reason=paused 映射「暂停」文案，不透出枚举代码 paused', async () => {
-    mockAgentInbox({ stall: { reason: 'paused', pendingJobs: 3, workersKnown: true, degradedCounts: false } });
-    renderPage();
-    const banner = await screen.findByTestId('inbox-section-queueStall');
-    expect(banner.textContent).toContain('暂停');
-    expect(banner.textContent).toContain('3');
-    expect(banner.textContent).not.toContain('paused');
+  it('队列横幅：可靠的未停摆判定显示正常和等待数', async () => {
+    const banner = await renderQueueAlert({ stalled: false, reason: null, pendingJobs: 0 });
+    expect(banner.classList.contains('ant-alert-success')).toBe(true);
+    expect(within(banner).getByText('队列运行正常')).toBeTruthy();
+    expect(banner.textContent).toContain('等待任务 0 个');
+    expect(banner.textContent).not.toContain('判定不完整');
   });
 
-  it('A1：reason=no-worker 且 worker 已知 → 「没有 worker 注册」，不透出 no-worker', async () => {
-    mockAgentInbox({ stall: { reason: 'no-worker', pendingJobs: 5, workersKnown: true, degradedCounts: false } });
-    renderPage();
-    const banner = await screen.findByTestId('inbox-section-queueStall');
-    expect(banner.textContent).toContain('没有 worker 注册');
-    expect(banner.textContent).not.toContain('no-worker');
-  });
-
-  it('A2：workersKnown=false → 「没读到 worker」限定语，不得断言没有 worker', async () => {
-    mockAgentInbox({ stall: { reason: 'no-worker', pendingJobs: 5, workersKnown: false, degradedCounts: false } });
-    renderPage();
-    const banner = await screen.findByTestId('inbox-section-queueStall');
-    expect(banner.textContent).toContain('没读到');
-    expect(banner.textContent).not.toContain('没有 worker 注册');
-  });
-
-  it('A2：degradedCounts=true → 等待任务数带 + 下界标记并附「可能不止这些」', async () => {
-    mockAgentInbox({ stall: { reason: 'paused', pendingJobs: 3, workersKnown: true, degradedCounts: true } });
-    renderPage();
-    const banner = await screen.findByTestId('inbox-section-queueStall');
-    expect(banner.textContent).toContain('3+');
+  it.each([
+    ['paused', '暂停'],
+    ['no-worker', '没有 worker 注册'],
+  ])('队列横幅：可靠停摆按 %s 给出处置，并标出计数下界', async (reason, hint) => {
+    const banner = await renderQueueAlert({ reason, pendingJobs: 3, degradedCounts: true });
+    expect(banner.classList.contains('ant-alert-error')).toBe(true);
+    expect(within(banner).getByText('队列可能已停摆')).toBeTruthy();
+    expect(banner.textContent).toContain(hint);
+    expect(banner.textContent).not.toContain(reason);
+    expect(banner.textContent).not.toContain('判定不完整');
+    expect(banner.textContent).toContain('等待任务 3+ 个');
     expect(banner.textContent).toContain('可能不止这些');
+  });
+
+  it.each([
+    { stalled: false, reason: null, degraded: true, workersKnown: true, degradedCounts: false },
+    { stalled: true, reason: 'no-worker', degraded: true, workersKnown: true, degradedCounts: false },
+    // 队列确实暂停时，即使 worker 读失败，服务仍可能返回 stalled:true。
+    { stalled: true, reason: 'paused', degraded: true, workersKnown: false, degradedCounts: true },
+    // 防御不一致的回包：显式的 workersKnown:false 本身已说明结构观测不全。
+    { stalled: false, reason: null, degraded: false, workersKnown: false, degradedCounts: false },
+  ])('队列横幅：stalled=$stalled / degraded=$degraded / workersKnown=$workersKnown 时的判定不完整', async (stall) => {
+    const banner = await renderQueueAlert({ ...stall, pendingJobs: 5 });
+    expect(within(banner).getByText('判定不完整', { exact: true })).toBeTruthy();
+    expect(banner.classList.contains('ant-alert-warning')).toBe(true);
+    expect(banner.textContent).not.toMatch(/队列运行正常|队列可能已停摆|暂停|没有 worker|检查|进程/);
+    if (stall.degradedCounts) {
+      expect(banner.textContent).toContain('等待任务 5+ 个');
+      expect(banner.textContent).toContain('可能不止这些');
+    } else {
+      expect(banner.textContent).toContain('等待任务 5 个');
+      expect(banner.textContent).not.toContain('可能不止这些');
+    }
+    expect(within(banner).getByRole('link', { name: '查看会话' }).getAttribute('href')).toBe('/agent-sessions');
+  });
+
+  it('队列横幅：普通用户能看观测结果，但看不到管理员会话列表入口', async () => {
+    useAuthStore.setState({ user: { id: 3, username: 'dev', role: 'user' } });
+    const banner = await renderQueueAlert({ stalled: true, reason: 'paused', degraded: true, workersKnown: false });
+    expect(within(banner).getByText('判定不完整', { exact: true })).toBeTruthy();
+    expect(within(banner).queryByRole('link')).toBeNull();
   });
 
   // ── UX-E1：标题缺失回落未命名/类型标签，绝不退回 sessionId ──

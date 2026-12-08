@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 243 轮 · 收件箱降级口径、回调重启补投与逐项失败重投）
+
+本轮基于 `ab42ffd1`，由 `r243b-*` 新模型 agent 分四条用户路径并行推进，`r243b-realstack` 做真栈佐证，`r244b-*` 做下一轮只读预检。lead 完成差异复核、桌面打包、文档和提交。
+
+- **收件箱。** 队列观测降级时，横幅显示「判定不完整」，不再误报「队列运行正常」或给出停摆处置；可靠的未停摆、暂停和缺 worker 仍分别显示既有结论。计数先报 0、但列表已返回失败行或 `rowTotal>0` 时，小节和行都保留，标题显示「已列出 1 条」，不再写「共 0 条」。SOP 截断/降级零也不再自相矛盾；新增的 `inbox.truncated.unknownTotalHint` 已接入。
+- **执行器。** 新增 `callback-restart-replay.spec.ts`：真实子进程在停机时落盘终态回调，第二个进程重放，429 后保留 payload 并重试，201 后清理 payload/sidecar，第三个进程扫描同目录的对照件。判实并修复中台逐项失败：真实回包是 `HTTP 201 + {results:[{success:false}]}`，旧 `doCallback` 只看 2xx 会吞掉业务失败；现在解析响应信封和顶层 `{results}`，任一 `success:false` 都保留整批重投。duplicate 与 stale-attempt 的 `success:true` 幂等语义保持不变。
+- **验收级别。** 收件箱为真实生产构建 + 真实 Chromium，API 用 Playwright 路由替身；收件箱权限与回调回包由隔离 PG/Redis + 真 Nest 提升至真实进程内集成；执行器重启补投为多真实子进程、真实文件和回环 HTTP；callback 缺陷回包形状由真中台探针确认。没有桌面安装包、真实中台多副本或 PG/Redis 下的全链路用户验收。
+- **验证终态。** 收件箱相关 11 份单测 **188/188**；浏览器最终构建 **8/8**；真 PG/Redis 收件箱 **7/7**、`attemptseq-pg` **3/3**、回调回包探针 **1/1**；callback 四份执行器测试 **38/38**；体量守卫、i18n、E2E 接线通过。桌面 ncc 重打，摘要 `9ec8884f…`、SHA-256 `0aeb5e59…`，漂移守卫通过。
+- **后续。** 第 244 轮优先修工作台终态 `synced.status` 被 REST 慢/失败拖住的竞态，以及 `persistFailedCallbacks` 在共享 `WORK_DIR` 下同毫秒文件名碰撞。预留 ADR：项目/能力金额归因、共享执行器同 UID、应用硬删 CASCADE 和 MCP 错误通道裸 token。
+
 ## 本次交接（2026-12-08 第 242 轮 · 收件箱筛选与全清、历史金额配额提示、执行器停机）
 
 本轮基于 `434a5003` 验收。`inbox`、`queue-health`、`quota-view`、`executor` 分别负责一条行为，`browser`、`quota-browser` 共用前端构建，`runtime-check` 独立运行执行器进程。lead 负责定位、切分、复核、桌面打包和交接。

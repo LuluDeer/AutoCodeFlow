@@ -26,7 +26,7 @@ export default {
   'inbox.empty.description': 'All approvals, takeovers and backlog queues are clear. New items will appear here.',
   'inbox.empty.pendingBeyondRows': '{{n}} item(s) are counted in the total but not listed below (the rows could not be assembled this time).',
   'inbox.empty.section': 'No items in this category',
-  'inbox.empty.unknownSection': 'No items could be read for this section, but the total could not be read either — this does NOT mean there is nothing to do.',
+  'inbox.empty.unknownSection': 'No items were returned for this section. The total is unknown, so there may still be work to do.',
   'inbox.failed.analysisFailed': 'AI review failed: {{message}}',
   'inbox.failed.analysisSkipped': 'AI review did not run (no model route)',
   'inbox.failed.executorOffline': 'Executor {{address}} is offline',
@@ -90,4 +90,5 @@ export default {
   'inbox.success.denied': 'Denied',
   'inbox.success.rejected': 'Rejected',
   'inbox.success.resumed': 'Session re-enqueued',
+  'inbox.truncated.unknownTotalHint': 'The list is incomplete, so the total for this section is unknown.',
 } as const;

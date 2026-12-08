@@ -323,6 +323,34 @@ export function pushCallback(request: CallbackRequest): void {
   wakeCallbackThread();
 }
 
+/**
+ * 2xx 回包的逐项业务结果判读。中台在逐项失败时仍回 HTTP 201（Nest POST 默认），
+ * body 是 ResponseInterceptor 信封 `{code,message,data:{results}}`；既有回环夹具
+ * 与未套拦截器的部署是顶层 `{results}`——两种形状都认（unwrap 已有工具）。
+ *
+ * 任一 `results[].success === false` ⇒ 整批判失败：单个 callback-*.json 是重投
+ * 原子单位，不按项拆分（同批成功条目重投在中台是 duplicate 幂等），保留 spool
+ * 与 meta 走既有退避；全部成功 / 空 / 不可解析 ⇒ 沿用 2xx 成功，保持
+ * stale-attempt 显式 success:true「停止重试」语义逐字不变。
+ */
+function callbackResponseSucceeded(raw: unknown, requests: CallbackRequest[]): boolean {
+  const payload = unwrapAdminResponseData(raw);
+  const results = payload && typeof payload === 'object'
+    ? (payload as { results?: unknown }).results
+    : undefined;
+  if (!Array.isArray(results) || results.length === 0) return true;
+  const failed = results.filter((item): item is { success?: unknown; executionId?: unknown } =>
+    item !== null && typeof item === 'object',
+  ).filter(item => item.success === false);
+  if (failed.length === 0) return true;
+  const ids = failed.map(item => String(item.executionId ?? '(unknown)')).join(',');
+  logger.warn(
+    `Callback batch reported ${failed.length}/${results.length} item(s) unsuccessful by admin` +
+      ` (${ids}); keeping ${requests.length} item(s) for retry`,
+  );
+  return false;
+}
+
 async function doCallback(requests: CallbackRequest[]): Promise<boolean> {
   try {
     // OBS-01: 回传 traceparent 头（admin 侧 execution-callback.controller 解析关联）
@@ -336,6 +364,8 @@ async function doCallback(requests: CallbackRequest[]): Promise<boolean> {
     );
     if (!response) return false;
     if (response.status >= 200 && response.status < 300) {
+      // 2xx 不等于逐项成功：读回包，任一 success:false 整批保留重投。
+      if (!callbackResponseSucceeded(response.data, requests)) return false;
       logger.debug(`Callback successful for ${requests.length} execution(s)`);
       return true;
     }

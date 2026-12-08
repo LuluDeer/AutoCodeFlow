@@ -17,5 +17,8 @@ export function isInboxSectionClear(section: InboxSectionState): boolean {
       && snapshot.degradedCounts === false
       && snapshot.workersKnown === true;
   }
-  return section.items.length === 0;
+  // 行分页与独立计数可能不在同一个快照。只有已返回的行和行总数也为空才算清零。
+  return section.items.length === 0
+    && (section.returned === undefined || section.returned === 0)
+    && (section.rowTotal === undefined || section.rowTotal === 0);
 }

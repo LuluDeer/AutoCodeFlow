@@ -26,7 +26,7 @@ export default {
   'inbox.empty.description': '所有审批、接管与积压队列都已清空；有新待办时会出现在这里。',
   'inbox.empty.pendingBeyondRows': '有 {{n}} 条只计入总数、未在下方列出（本次未能装配出对应条目）。',
   'inbox.empty.section': '本类暂无待办',
-  'inbox.empty.unknownSection': '本节暂无条目，但总数读取失败——不能据此认为「没有待办」。',
+  'inbox.empty.unknownSection': '本节暂无条目，总数也尚未确认，不能据此认为「没有待办」。',
   'inbox.failed.analysisFailed': 'AI 复盘失败：{{message}}',
   'inbox.failed.analysisSkipped': 'AI 复盘未运行（模型未接入）',
   'inbox.failed.executorOffline': '执行器 {{address}} 离线',
@@ -90,4 +90,5 @@ export default {
   'inbox.success.denied': '已拒绝',
   'inbox.success.rejected': '已拒绝',
   'inbox.success.resumed': '会话已重新入队',
+  'inbox.truncated.unknownTotalHint': '本次列表不完整，无法确认本节总数。',
 } as const;
