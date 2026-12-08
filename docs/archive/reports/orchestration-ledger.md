@@ -2403,6 +2403,13 @@
 - registry：常驻锚 + 代际文件 + 在途账 + 代际锁实现，默认开关关闭时完全走旧路径；定向 16/16、全量 296/296；NFS flock 语义仍未验证，开关不得置位。
 - 验收级别：控制面单测/mock；registry 单测 + 真 flock/fork。详见[第 257 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 278 — 2026-12-08（代际锁开启态与控制面歧义真栈验收）
+
+- 输入：`r258-generation-proc`、`r258-control-http` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- registry：开关置位后 21 个真 Python 进程、34/34；挡 GC、换代、SIGKILL 恢复、并发哈希一致和元数据不泄露；NFS 语义未验证。
+- 控制面：真 PG/Redis/Nest HTTP 26/26；ambiguous 四条路径零 push/入队，文案/状态分流；deploy/reload/package 用接缝验证下游，stop 的 legacy 行自然到达。
+- 验收级别：L3 真进程内集成（registry 多 OS 进程 + 真 flock；控制面真 Nest + stub）。详见[第 258 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

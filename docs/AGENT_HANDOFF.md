@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 258 轮 · 代际锁开启态与控制面歧义真栈验收）
+
+本轮基于 `ca42d8c6`，由 `r258-generation-proc`、`r258-control-http` 两个新模型 agent 做独立真栈验收。lead 核对证据与清理；本轮无产品代码改动。
+
+- **registry 代际锁开启态。** 在临时共享 `PACKAGES_DIR` 置位 `.registry-lock-gen-enabled.lock`，用 21 个真实 OS Python 进程（真 `main.py` 产品函数、真 flock、无 mock）跑 34/34：holder 与 waiter 活账都挡住 GC，GC 无活账后回收旧代并让新 acquire 得到新 inode，SIGKILL 后 GC 0.301ms 无 TTL 恢复；并发上传/删除/自愈后所有 sidecar 等于制品真实哈希，索引不泄露 `.lock` 元数据。边界：本机 APFS 本地 flock，不等于 NFS；NFSv4/locking、`actimeo=0/noac`、跨副本 O_EXCL/rename 可见性必须在真共享卷验证后才能置位开关。
+- **控制面歧义真栈。** 真 PG/Redis/Nest HTTP + 假执行器 stub 跑 26/26：reload 404 `EXECUTOR_NOT_FOUND` 且 `params.reason=executor-address-ambiguous`；deploy 异步落 FAILED，文案为“地址匹配到多条执行器记录”；stop 对 legacy `executorId=null` 部署行落 STOPPED 但带 `[Stop not delivered]`；update-package 逐台 error。四条路径均零 push、零入队，正向对照确认 stub 能收到真实 push，排除假阴性。边界：deploy/reload/package 的正常路径传非空 `executor.id`，不会自然进入 ambiguous，本轮用 delegating spy 让其以 `executorId=null` 调真解析器验证下游副作用；stop 的 legacy 部署行可自然到达。row-missing 子例是人为编排的真删行竞态。未做浏览器/真机。
+- **下一轮。** 继续验证真实 NFS 共享卷上的代际锁开关、admin-web 对这些控制面文案的展示，以及更多 naturally ambiguous 的 legacy 数据路径。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 257 轮 · 控制面歧义分流与 registry 代际锁实现）
 
 本轮基于 `7e3ec482`，由 `r257-control-ambiguous`、`r257-lock-generation-impl` 两个新模型 agent 互斥推进。lead 复核 diff、默认开关和集成测试。
