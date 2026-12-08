@@ -164,7 +164,10 @@ def _auth_record_failure(ip: str, now: float) -> bool:
         entry = {"count": count, "last_seen": now, "lockout_until": 0.0}
         engaged = False
         if count >= AUTH_FAILURE_THRESHOLD:
-            backoff = min(2.0 ** count, float(AUTH_BACKOFF_CAP_SECONDS))
+            # R260: 2.0 ** count 在 count>=1024 时直接 OverflowError（float
+            # 指数先求值、后 min），失败状态不再落盘、退避失效；先夹指数。
+            backoff = min(2.0 ** min(count, 32),
+                          float(AUTH_BACKOFF_CAP_SECONDS))
             entry["lockout_until"] = now + backoff
             # 只在退避（重）生效时打一条 warn；429 响应本身不再逐请求刷日志，
             # 否则攻击者能用垃圾请求把日志预算刷爆。
@@ -177,7 +180,11 @@ def _auth_record_failure(ip: str, now: float) -> bool:
 
 
 def _auth_record_success(ip: str) -> None:
-    _auth_failures.pop(ip, None)
+    # R260：成功清零与 _auth_record_failure 的 TTL 清扫会并发改同一 dict。
+    # 只锁 pop 本身，保证遍历方不会看到 size 变化（dict 迭代期间 pop 会抛
+    # RuntimeError，认证路径因此 500）。
+    with _auth_state_lock:
+        _auth_failures.pop(ip, None)
 
 
 def verify_auth(request: Request):
@@ -542,10 +549,45 @@ UPLOAD_STALE_SECONDS = 24 * 3600
 UPLOAD_SWEEP_MIN_INTERVAL = 3600
 _last_upload_sweep = 0.0
 
+#: R260：在途上传临时文件（本进程视角）。清扫只按 mtime 无法区分「崩溃残留」
+#: 与「客户端零进展 >24h 的在途长传」——后者 fd 仍被上传线程持有，unlink
+#: 后 os.link 必 ENOENT，整个上传 500。这里登记活跃路径供清扫跳过。
+_active_upload_paths: set[Path] = set()
+_active_upload_paths_lock = threading.Lock()
+
+#: R260：created_dir 判定 + pkg_dir + 两个 mkstemp 与失败尾部的 rmdir 互斥，
+#: 避免并发上传在「目录存在预检」与「首个临时文件创建」之间被 rmdir 踩空。
+_upload_setup_lock = threading.Lock()
+
+
+def _upload_path_key(path: Path) -> Path:
+    """活跃集合用绝对路径，避免 PACKAGES_DIR 相对路径下 glob 结果不等。"""
+    return Path(os.path.abspath(path))
+
+
+def _register_active_upload(path: Path) -> None:
+    with _active_upload_paths_lock:
+        _active_upload_paths.add(_upload_path_key(path))
+
+
+def _unregister_active_upload(path: Path) -> None:
+    with _active_upload_paths_lock:
+        _active_upload_paths.discard(_upload_path_key(path))
+
+
+def _active_upload_snapshot() -> set[Path]:
+    with _active_upload_paths_lock:
+        return set(_active_upload_paths)
+
 
 def _sweep_stale_uploads(now: float | None = None) -> int:
-    """删除 mtime 超阈值的 *.upload 残留，返回删除数（OSError 全守卫）。"""
+    """删除 mtime 超阈值的 *.upload 残留，返回删除数（OSError 全守卫）。
+
+    R260：在途上传路径不参与 mtime 判断——客户端停滞期间文件 mtime 不再
+    刷新，但 fd 仍被上传线程持有，删掉会让恢复后的 os.link 必然 ENOENT。
+    """
     now = time.time() if now is None else now
+    active = _active_upload_snapshot()
     removed = 0
     for d in _all_package_dirs():
         try:
@@ -554,6 +596,8 @@ def _sweep_stale_uploads(now: float | None = None) -> int:
             continue
         for f in candidates:
             if not f.name.endswith(UPLOAD_SUFFIX):
+                continue
+            if _upload_path_key(f) in active:
                 continue
             try:
                 if now - f.stat().st_mtime <= UPLOAD_STALE_SECONDS:
@@ -642,19 +686,64 @@ def hash_file_streamed(path: Path) -> str:
     return h.hexdigest()
 
 
+def _read_sidecar_digest(sc: Path) -> str | None:
+    """读 sidecar；缺失/不可读/非 64 hex 一律按无缓存处理。"""
+    try:
+        if not sc.is_file():
+            return None
+        digest = sc.read_text().strip()
+    except OSError:
+        return None
+    return digest if _HEX64.fullmatch(digest) else None
+
+
+def _backfill_sidecar(sc: Path, digest: str) -> None:
+    """原子回填 sidecar：tmp → os.link，绝不覆盖已存在的 sidecar。
+
+    R260：此前 ``sc.write_text`` 会在「旧制品懒回填」与「delete + 同名重传」
+    并发时，把旧代哈希覆盖到新代 sidecar 上——60 字节 hex 一旦合法就会被
+    ``artifact_sha256`` 永久信任，索引对 pip 宣告错误哈希。os.link 的
+    EEXIST 语义保证并发写入者只有一个生效；上传路径对过期 sidecar 的
+    ``os.replace`` 仍是权威矫正。
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        dir=sc.parent, prefix=sc.name + ".", suffix=UPLOAD_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(digest)
+        try:
+            os.link(tmp_name, sc)
+        except FileExistsError:
+            pass
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+
+
 def artifact_sha256(path: Path) -> str:
     """Read the hash from the sidecar; lazily compute + backfill if missing."""
     sc = sidecar_path(path)
-    if sc.is_file():
-        try:
-            digest = sc.read_text().strip()
-            if _HEX64.fullmatch(digest):
-                return digest
-        except OSError:
-            pass
-    digest = hash_file_streamed(path)
+    digest = _read_sidecar_digest(sc)
+    if digest is not None:
+        return digest
+    # R260：hash_file_streamed 按路径打开；若读完后 path 已指向新 inode
+    # （并发 delete+重传），不要把旧代结果写进新代 sidecar。
     try:
-        sc.write_text(digest)
+        before = path.stat()
+    except OSError:
+        before = None
+    digest = hash_file_streamed(path)
+    if before is not None:
+        try:
+            after = path.stat()
+        except OSError:
+            return digest
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            return digest
+    try:
+        _backfill_sidecar(sc, digest)
     except OSError:
         pass
     return digest
@@ -744,58 +833,94 @@ def _artifact_files(pkg_dir: Path) -> list[Path]:
         return []
 
 
-def _scan_package_entries() -> list[tuple[str, float, float, int]]:
+def _scan_package_entries() -> list[tuple[str, float, float, int, int]]:
     """B-4②: 根索引（/ 与 /simple/）的**单次遍历**扫描。
 
     此前一次请求最多扫两到三遍盘：listing 一遍（iterdir + 每包 glob 计数）、
     ETag/Last-Modified 状态再一遍（_root_listing_state 重复 iterdir + glob）。
     现在一次扫描构建条目结构，listing / 计数 / 校验器三处消费同一份结果。
-    行为不变：条目按包名排序（继承 _all_package_dirs 的排序），四元组为
-    (包名, 目录 mtime, 目录+制品的最大 mtime, 非元数据文件数)。OSError 守卫
-    语义与 _all_package_dirs / _artifact_files 一致——枚举失败按空处理。
+    条目按包名排序（继承 _all_package_dirs 的排序），五元组为
+    (包名, 目录 mtime, 目录+制品的最大 mtime, 非元数据文件数,
+    目录+制品的最大 mtime_ns)。OSError 守卫语义与 _all_package_dirs /
+    _artifact_files 一致——枚举失败按空处理。
     """
-    entries: list[tuple[str, float, float, int]] = []
+    entries: list[tuple[str, float, float, int, int]] = []
     for d in _all_package_dirs():
         dir_mtime = 0.0
+        dir_mtime_ns = 0
         try:
-            dir_mtime = d.stat().st_mtime
+            dir_stat = d.stat()
         except OSError:
             pass
+        else:
+            dir_mtime = dir_stat.st_mtime
+            dir_mtime_ns = dir_stat.st_mtime_ns
         latest = dir_mtime
+        latest_ns = dir_mtime_ns
         file_count = 0
         for f in _artifact_files(d):
             file_count += 1
             try:
-                latest = max(latest, f.stat().st_mtime)
+                file_stat = f.stat()
             except OSError:
-                pass
-        entries.append((d.name, dir_mtime, latest, file_count))
+                continue
+            latest = max(latest, file_stat.st_mtime)
+            latest_ns = max(latest_ns, file_stat.st_mtime_ns)
+        entries.append((d.name, dir_mtime, latest, file_count, latest_ns))
     return entries
 
 
 def _root_state_from_entries(
-    entries: list[tuple[str, float, float, int]],
+    entries: list[tuple[str, float, float, int, int]],
 ) -> tuple[str, float]:
     """从单次扫描结果推导全量索引的 (weak ETag, Last-Modified 秒)。
 
-    ETag 组成与旧 _root_listing_state 逐字节一致：索引只在「包/制品 增删或
-    替换」时变化；上传走 N30 os.link 不可覆盖（同 sha 幂等重传字节不变），
-    故 mtime+计数足以区分任何会让索引内容变化的操作。"""
+    R260：ETag 必须用纳秒级 mtime。旧实现 ``int(mtime)`` 在「删除后同一秒
+    重建另一个包」时生成完全相同的 ETag，客户端 If-None-Match 命中 304，
+    仍看到已删除的旧包列表。Last-Modified 保持秒级（HTTP 头语义）。
+    """
     latest = max((e[2] for e in entries), default=0.0)
+    # 兼容旧的 4 元组调用方（历史测试/外部直接构造）：没有 ns 时用秒级
+    # float 的纳秒近似；_scan_package_entries 新形态带精确 st_mtime_ns。
+    latest_ns = max(
+        (e[4] if len(e) > 4 else int(e[2] * 1_000_000_000)
+         for e in entries),
+        default=0)
     file_count = sum(e[3] for e in entries)
-    return f'W/"root-{int(latest)}-{len(entries)}-{file_count}"', latest
+    return f'W/"root-{latest_ns}-{len(entries)}-{file_count}"', latest
 
 
-def _package_listing_state(pkg_dir: Path) -> tuple[str, float]:
-    """单包索引（/simple/<name>/）的 (weak ETag, Last-Modified 秒)。"""
-    files = _artifact_files(pkg_dir)
+def _package_listing_state(
+        pkg_dir: Path,
+        files: list[Path] | None = None,
+        stats: list[os.stat_result] | None = None,
+) -> tuple[str, float]:
+    """单包索引（/simple/<name>/）的 (weak ETag, Last-Modified 秒)。
+
+    R260：同 _root_state_from_entries——纳秒 mtime + 文件总字节数，保证
+    delete + 同名/同秒重传后的哈希变化不会被 304 掩盖。
+
+    R260 P2：``files``/``stats`` 必须由调用方的 body 扫描传入，不能在这里
+    再 glob 一次。否则并发 delete+重传会让 body 来自旧快照、ETag 来自新
+    快照——客户端把旧哈希缓存到新 ETag 下，后续 304 永久陈旧。
+    """
+    if files is None:
+        files = _artifact_files(pkg_dir)
+    if stats is None:
+        stats = []
+        for f in files:
+            try:
+                stats.append(f.stat())
+            except OSError:
+                continue
     latest = 0.0
-    for f in files:
-        try:
-            latest = max(latest, f.stat().st_mtime)
-        except OSError:
-            pass
-    return f'W/"pkg-{int(latest)}-{len(files)}"', latest
+    latest_ns = 0
+    total_bytes = 0
+    for file_stat in stats:
+        latest = max(latest, file_stat.st_mtime)
+        latest_ns = max(latest_ns, file_stat.st_mtime_ns)
+        total_bytes += file_stat.st_size
+    return f'W/"pkg-{latest_ns}-{len(files)}-{total_bytes}"', latest
 
 
 def _etag_matches(header_value: str, etag: str) -> bool:
@@ -809,19 +934,25 @@ def _etag_matches(header_value: str, etag: str) -> bool:
 
 def _conditional_html_response(request: Request, etag: str,
                                last_modified_ts: float, body: str) -> Response:
-    """返回渲染后的 HTML；若请求的 If-None-Match / If-Modified-Since 仍命中则
-    返回 304 Not Modified（O-26）。保持 ``Cache-Control: no-cache`` 语义——
-    客户端每次都 revalidate，未变的索引走廉价 304。"""
-    headers = {
-        "ETag": etag,
-        "Last-Modified": _http_date(last_modified_ts),
-        **_CACHE_HEADERS,
-    }
+    """返回渲染后的 HTML；条件命中时返回 304 Not Modified（O-26）。
+
+    R260 P2：存在 ``If-None-Match`` 时它是唯一判据——匹配 304、不匹配 200，
+    绝不回退 ``If-Modified-Since``（否则「同秒重建/空根索引」只要 IMS 较新就
+    会拿到旧 304）。只有完全没有 INM 时才看 IMS。空索引（last_modified_ts
+    <= 0）不发 ``Last-Modified: 1970``，并让 IMS 永不命中。保持
+    ``Cache-Control: no-cache`` 语义——客户端每次都 revalidate，未变走廉价
+    304。
+    """
+    headers = {"ETag": etag, **_CACHE_HEADERS}
+    if last_modified_ts > 0:
+        headers["Last-Modified"] = _http_date(last_modified_ts)
     inm = request.headers.get("if-none-match")
-    if inm and _etag_matches(inm, etag):
-        return Response(status_code=304, headers=headers)
+    if inm is not None:
+        if _etag_matches(inm, etag):
+            return Response(status_code=304, headers=headers)
+        return HTMLResponse(body, headers=headers)
     ims = request.headers.get("if-modified-since")
-    if ims:
+    if ims and last_modified_ts > 0:
         try:
             ims_dt = parsedate_to_datetime(ims)
             if ims_dt is not None and int(last_modified_ts) <= int(ims_dt.timestamp()):
@@ -988,6 +1119,8 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
     for f in files:
         by_version.setdefault(_version_from_filename(f.name), []).append(f)
     rows = []
+    # R260 P2：body 的 stat 与 ETag 共用这一份快照；state 不再二次 glob。
+    file_stats: list[os.stat_result] = []
     for version in sorted(by_version, key=_version_sort_key):
         for f in sorted(by_version[version], key=lambda x: x.name):
             # P3-2（2026-10-26 审计）：glob 到 stat/读 sidecar 之间制品可能被
@@ -995,12 +1128,14 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
             # _artifact_files 一致：该文件按不存在处理（正在被删除的索引短暂
             # 少一行，好过 pip 拿到 500）。
             try:
-                size = f.stat().st_size
+                file_stat = f.stat()
+                size = file_stat.st_size
                 mtime = datetime.fromtimestamp(
-                    f.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M")
+                    file_stat.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M")
                 digest = artifact_sha256(f)
             except OSError:
                 continue
+            file_stats.append(file_stat)
             rows.append((
                 version,
                 f.name,
@@ -1008,7 +1143,8 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
                 _human_size(size),
                 mtime,
             ))
-    etag, last_modified = _package_listing_state(d)
+    etag, last_modified = _package_listing_state(
+        d, files=files, stats=file_stats)
     return _conditional_html_response(
         request, etag, last_modified,
         _render_package_index(package_name, rows, len(files), len(by_version)))
@@ -1458,13 +1594,30 @@ async def upload_package_alt(
     return await _store_upload(request, _user, content, name, version)
 
 
-def _rollback_published_artifact(dest: Path) -> None:
+def _rollback_published_artifact(
+        dest: Path, published_stat: os.stat_result | None = None) -> None:
     """P2-4 恢复路径：sidecar 落位失败时撤下刚发布的制品（best-effort）。
+
+    R260：不能按路径盲删。并发 delete 可能已把本上传的包目录清掉，随后
+    另一上传以同名重建并成功发布——此时 ``dest`` 是**新上传的制品**，盲删
+    会把对方已返回 200 的成果静默回滚（只留下它的 sidecar 孤儿）。调用方
+    传入发布时 ``tmp`` 的 fstat 快照；只有 dest 仍指向同一 inode 才 unlink。
 
     unlink 不占用新数据块，ENOSPC 场景下几乎必然成功；若它也失败（极少），
     残留的制品没有 sidecar——下载/索引侧 artifact_sha256 的懒回填会在下次
     访问时补上哈希，一致性最终收敛。完整恢复路径见 README「故障恢复」。
     """
+    if published_stat is not None:
+        try:
+            current = dest.stat()
+        except OSError:
+            return
+        if (current.st_dev, current.st_ino) != (
+                published_stat.st_dev, published_stat.st_ino):
+            logger.warning(
+                "skip artifact rollback: destination was replaced by a "
+                "concurrent upload")
+            return
     try:
         dest.unlink(missing_ok=True)
     except OSError:
@@ -1539,8 +1692,11 @@ async def _store_upload(
             warning = "wheel_dist_name_mismatch"
     # R90-A1: 记下包目录是不是本次新建的——失败清理只删自己新建的空目录
     # （见函数末尾 finally），已发布的包一律不动。
-    created_dir = not (PACKAGES_DIR / normalized).is_dir()
-    d = pkg_dir(name)
+    # R260: created_dir 判定、pkg_dir 与两个 mkstemp 必须在同一临界区：
+    # 旧实现里并发上传 B 可能刚通过「目录已存在」预检、尚未创建临时文件，
+    # 上传 A 的失败 finally 就把空目录 rmdir——B 的 mkstemp ENOENT -> 500。
+    created_dir = False
+    d = PACKAGES_DIR / normalized
     dest = d / filename
 
     # N21 + memory control: stream the upload to a unique temp file in the
@@ -1561,16 +1717,28 @@ async def _store_upload(
     sha = None
     tmp: Path | None = None
     sidecar_tmp: Path | None = None
+    published_fd: int | None = None
+    published_stat: os.stat_result | None = None
     try:
-        # 先建 sidecar tmp 并立即关 fd（mkstemp 失败时不留任何打开的句柄）；
-        # 制品 tmp 的 fd 随后由 os.fdopen 接管。两个 tmp 的创建都在审计面内。
-        sc_fd, sc_tmp_name = tempfile.mkstemp(
-            dir=d, prefix=filename + SIDECAR_SUFFIX + ".", suffix=UPLOAD_SUFFIX)
-        os.close(sc_fd)
-        sidecar_tmp = Path(sc_tmp_name)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=d, prefix=filename + ".", suffix=UPLOAD_SUFFIX)
-        tmp = Path(tmp_name)
+        # R260: 目录判定+创建+两个 mkstemp 是同一「建目录事务」。与 finally
+        # 的 rmdir 同一把锁互斥，才能保证另一并发上传要么看到已存在目录，
+        # 要么在自己的临界区里重建（不会拿到一个刚被 rmdir 的路径）。
+        with _upload_setup_lock:
+            created_dir = not d.is_dir()
+            d = pkg_dir(name)
+            dest = d / filename
+            # 先建 sidecar tmp 并立即关 fd（mkstemp 失败时不留任何打开的句柄）；
+            # 制品 tmp 的 fd 随后由 os.fdopen 接管。两个 tmp 的创建都在审计面内。
+            sc_fd, sc_tmp_name = tempfile.mkstemp(
+                dir=d, prefix=filename + SIDECAR_SUFFIX + ".",
+                suffix=UPLOAD_SUFFIX)
+            os.close(sc_fd)
+            sidecar_tmp = Path(sc_tmp_name)
+            _register_active_upload(sidecar_tmp)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=d, prefix=filename + ".", suffix=UPLOAD_SUFFIX)
+            tmp = Path(tmp_name)
+            _register_active_upload(tmp)
         h = hashlib.sha256()
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -1593,6 +1761,11 @@ async def _store_upload(
         # link，「500 ⇒ 未发布」的保证成立（旧实现是制品 link 之后再
         # write_text，磁盘写满时得到「500 但制品已发布」的语义劈叉）。
         sidecar_tmp.write_text(sha)
+
+        # R260: 留一个只读 fd 钉住本次发布的 inode 身份。回滚只能在 dest
+        # 仍是这个 inode 时执行；fd 同时防止 inode 在回滚前被系统复用。
+        published_fd = os.open(tmp, os.O_RDONLY)
+        published_stat = os.fstat(published_fd)
 
         # N30 (R8): atomic check-and-set via os.link replaces the old
         # dest.exists() pre-check + os.replace, which raced: two concurrent
@@ -1637,11 +1810,11 @@ async def _store_upload(
                 # 合法就永不重算（artifact_sha256 只对缺失/非法内容做懒回填），
                 # 于是 pip 对该制品永远 hash mismatch。与 sidecar link 失败同一
                 # 恢复路径：撤下制品再抛，保住「500 ⇒ 未发布」（README P2-4）。
-                _rollback_published_artifact(dest)
+                _rollback_published_artifact(dest, published_stat)
                 raise
         except OSError:
             # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
-            _rollback_published_artifact(dest)
+            _rollback_published_artifact(dest, published_stat)
             raise
     except HTTPException:
         raise  # reject() 已落过 failure 审计，不重复记
@@ -1654,20 +1827,30 @@ async def _store_upload(
         logger.error("upload failed while storing artifact (%s)", type(exc).__name__)
         raise
     finally:
+        if published_fd is not None:
+            try:
+                os.close(published_fd)
+            except OSError:
+                pass
         if tmp is not None:
+            _unregister_active_upload(tmp)
             tmp.unlink(missing_ok=True)  # no-op after a successful os.link
         if sidecar_tmp is not None:
+            _unregister_active_upload(sidecar_tmp)
             sidecar_tmp.unlink(missing_ok=True)  # P2-4: sidecar tmp 同样清理
         # R90-A1: 失败路径不留「幻影包」——pkg_dir 在流式累计闸之前就 mkdir，
         # 413/异常之后空目录会永久留在盘上并出现在根索引与包索引里（脏数据，
         # 同时也是「某个包名被尝试过」的枚举面）。只删本次新建且仍为空的目录：
         # rmdir 对非空目录抛 OSError（已发布的包自然保住），并发第二发的临时
         # 文件也让 rmdir 失败——两者都按「不删」处理。
+        # R260: rmdir 与建目录事务互斥；否则会删掉另一上传「已通过存在性
+        # 预检、但还没有创建临时文件」的空目录。
         if created_dir:
-            try:
-                os.rmdir(d)
-            except OSError:
-                pass
+            with _upload_setup_lock:
+                try:
+                    os.rmdir(d)
+                except OSError:
+                    pass
 
     audit_upload(request, user=user, result="success", package=name,
                  version=version, filename=filename, size=total, sha256=sha,

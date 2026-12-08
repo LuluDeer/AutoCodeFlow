@@ -431,6 +431,46 @@ describe("N20 · 软阈值告警去重与 fail-open", () => {
     return { svc, notify, channels };
   }
 
+  // 反证：check-then-act（先 has 再 await 发送，最后才 add）在并发 status 下
+  // 两个请求会同时看到「未告警」并各发一次；应在进入发送前原子占位。
+  it("并发 status 调用同一窗口只投递一次（check-then-act 竞态反证）", async () => {
+    let release!: () => void;
+    const pendingSend = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const activation = activationStub();
+    activation.stats.mockResolvedValue({
+      total: 0,
+      byProject: [{ projectId: "proj-a", count: 10 }],
+      byCapability: [],
+    });
+    const notify = notifyStub();
+    notify.sendWebhook.mockImplementation(async () => {
+      await pendingSend;
+      return "sent" as const;
+    });
+    const svc = makeService(
+      activation,
+      configStub([
+        {
+          key: "acf.showback.quota.project.proj-a",
+          value: JSON.stringify(base()),
+        },
+      ]),
+      notify,
+      channelStub(),
+    );
+
+    const first = svc.status(30);
+    const second = svc.status(30);
+    // 让两个 status 都经过 list/stats 进入 maybeAlert；此时两个 send 都在途。
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    await Promise.all([first, second]);
+
+    expect(notify.sendWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it("同 target 连续查询只发一次；回落 ok 清除后再发", async () => {
     let count = 10;
     const { svc, notify } = wired(() => count);
@@ -600,5 +640,39 @@ describe("N20 · 金额闸接线与坏配置跳过", () => {
         expect.stringContaining("invalid amountHardLimit"),
       );
     }
+  });
+
+  // 反证：修复前只校验 scope/target/unit，缺 soft/hard/windowDays 或
+  // softLimit>hardLimit 的行会原样返回，status 里 softLimit/hardLimit 变成
+  // undefined（前端显示 "0 / undefined"），与 list() 头注的「坏行跳过」相反。
+  it("结构性坏行（缺阈值/窗口/soft>hard/target 非字符串）→ list 跳过，只有合法行返回", async () => {
+    const svc = makeService(
+      activationStub(),
+      configStub([
+        {
+          key: "acf.showback.quota.project.bad1",
+          value: JSON.stringify({ scope: "project", target: "p1" }),
+        },
+        {
+          key: "acf.showback.quota.project.bad2",
+          value: JSON.stringify(base({ softLimit: 21, hardLimit: 20 })),
+        },
+        {
+          key: "acf.showback.quota.project.bad3",
+          value: JSON.stringify(base({ windowDays: 0 })),
+        },
+        {
+          key: "acf.showback.quota.project.bad4",
+          value: JSON.stringify({ ...base(), target: 123 }),
+        },
+        {
+          key: "acf.showback.quota.project.ok",
+          value: JSON.stringify(base()),
+        },
+      ]),
+      notifyStub(),
+      channelStub(),
+    );
+    expect(await svc.list()).toEqual([base()]);
   });
 });

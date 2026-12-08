@@ -13,6 +13,43 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 240 轮 · capability-activation 3 缺陷 + registry 并发 8 修 + Workbench 轮询合并/跨 session + Inbox 隐藏小节）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| capability-activation | `audit-capability-activation`：3 个真实缺陷——① 顶层金额部分计价时只汇总可算组、以 `priceReason=OK` 冒充完整金额（现整体返回 null/PRICE_MISSING）；② 软阈值告警 check-then-act 并发重复投递（先占位）；③ 配额坏行只校验部分字段导致硬闸静默失效（完整 `parseConfig` 校验）。 | 4 文件 + 4 新用例（13 suites / 157 tests） |
+| registry 并发 | `audit-registry-concurrency`：6 类 8 个可复现问题——回滚误删并发新上传（inode 比对）、`created_dir` rmdir 竞态（setup lock）、在途长传被 stale sweep（active paths）、auth 计数溢出/成功清零与 TTL 遍历竞态、sidecar 懒回填覆盖新代、索引 ETag 同秒重建；复核再修 `If-None-Match`/IMS 优先级与 body/ETag 单快照。 | 2 文件（258 passed） |
+| Workbench 轮询合并 | `fix-workbench-polling-merge`：polling/resync REST 快照改 merge（保留本地更长流式内容、终态/conclusion，采纳新步骤/工具/审批）；bootstrap 仍 replace；复核补跨 session `lastSeqRef` 重置与 bootstrap null 清空旧 detail。 | 2 文件 + 新增 1 spec（22 files / 107 tests） |
+| Inbox 隐藏小节 | `fix-inbox-hidden-section`：`INBOX_GROUPS` keys 同时要求 `isSectionVisible`，全隐藏组不渲染空卡；默认全量视图不变。 | 2 文件 + 1 新用例（10 files / 153 tests） |
+| 独立复核 | `verify-round-260`：无本轮新增 P1；确认 4 个 P1/P2（金额硬闸既有 fail-open、ETag/IMS、包索引 body/ETag 双扫描、多 worker 锁假安全）与若干 P3；P2 已修/补测，P1 既有项已登记。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `664 / 9729`、admin-web `507`、registry-pypi `206`、executor-node `98 / 1601`、executor-python `1322`。
+- 复核 P2 修复：registry `If-None-Match` 存在时不再回退 IMS（空索引不发 1970 Last-Modified）；包索引 body/ETag 同一次 files/stat 快照。
+- 复核 P3：Workbench sessionId 变化重置 `lastSeqRef`/清空旧 detail，新增 `workbench-session-switch.test.tsx`。
+- **重要既有 P1（未修，需 ADR）**：capability `unit=amount` 的行级 `currencyValue` 在真实 `stats` 形状不存在，金额硬闸仍恒 fail-open；本轮只在报告/handoff 登记，不得对外声称金额硬闸已生效。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **687 suites / 10,946 passed / 14 skipped**。
+- admin-web **522 files / 4,161 passed / 1 skipped**。
+- executor-node **97 suites / 2,504 passed / 14 skipped**（本轮零改动）。
+- executor-python **2,860 collected / 2,855 passed / 5 skipped**，覆盖率 **89.68%**（≥86）。
+- registry-pypi **258 passed**。
+- `make check` **8/8（改动包）**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` / `check:pg-session-timezone-wiring` 全绿。
+- bundle 仍为 `dbbbe01b…` / `a82d2f17…`（本轮无 executor-node 源码改动）。
+
+**验收级别如实声明**：capability 为**单测/内存替身**（无真 PG/Redis）；registry 为 **TestClient + 真实临时目录**（无真实 uvicorn 多 worker）；Workbench/Inbox 为 **jsdom 单测**；executor-node/python 本轮零改动沿用前轮基线；无真实浏览器/真机。
+
+**没做/留给下一轮**
+- **capability P1**：`unit=amount` 行级金额投影缺失 ⇒ 金额硬闸永远 fail-open；需 token 归因/项目级金额 ADR。硬阈 `record()` 的 check-then-act TOCTOU 仍在。
+- **registry P2/P3**：多 worker/多副本下 `_upload_setup_lock`/`_active_upload_paths`/auth 状态仍是进程内假安全；`delete_package` rmtree 与在途上传仍可能双 500（不损坏）；sidecar 已存在但内容错误不纠正、非 UTF-8 sidecar 未捕获。
+- **Workbench P3**：tool-loop 多轮 `synced.snapshot.content` 的 step 归属仍不精确；轮询 `artifacts` 仍以服务端为准；真实浏览器 SSE 未验。
+- **Inbox P3**：全 `?sections=` 均隐藏时只剩工具条（无空态说明）；真实 RBAC 隐藏未验。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 239 轮 · agent 预循环失败收敛 + Workbench synced 合并 + node token 取消等待 + Inbox 双缺陷）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

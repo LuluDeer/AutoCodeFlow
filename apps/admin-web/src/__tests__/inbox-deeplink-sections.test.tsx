@@ -10,7 +10,7 @@ import { render, screen, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '../i18n';
 import InboxPage from '../pages/InboxPage';
-import { loadInbox } from '../api/inbox';
+import { loadInbox, isSectionVisible } from '../api/inbox';
 import { useAuthStore } from '../store/auth';
 import type { InboxItem, InboxSectionState, InboxSections } from '../api/inbox';
 
@@ -92,6 +92,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // R260：本文件只有隐藏组用例会改写 isSectionVisible；恢复原实现，避免污染其它用例。
+  vi.mocked(isSectionVisible).mockRestore();
 });
 
 describe('InboxPage ?sections 深链', () => {
@@ -105,6 +107,8 @@ describe('InboxPage ?sections 深链', () => {
     expect(screen.queryByTestId('inbox-section-agentApprovals')).toBeNull();
     expect(screen.queryByTestId('inbox-section-recentFailures')).toBeNull();
     expect(screen.queryByTestId('inbox-group-approvals')).toBeNull();
+    // 指定小节里仍有可见成员时，所在分组必须保留（R260 不能把组也一起筛掉）。
+    expect(screen.getByTestId('inbox-group-signals')).toBeTruthy();
   });
 
   it('未知/空 sections 回落全量视图（fail-open，不制造空白页）', async () => {
@@ -112,6 +116,39 @@ describe('InboxPage ?sections 深链', () => {
 
     expect(await screen.findByTestId('inbox-section-deployments')).toBeTruthy();
     expect(screen.getByTestId('inbox-section-stalled')).toBeTruthy();
+    expect(screen.getByTestId('inbox-section-recentFailures')).toBeTruthy();
+  });
+
+  it('R260：指定小节被 isSectionVisible 隐藏时，不渲染只有组标题的空卡片', async () => {
+    // 反证点：agentFailures 的数据本身按真实规则是可见的（total: 5），
+    // 只有 mock 的可见性判定说它隐藏——若组 keys 不看 isSectionVisible，
+    // signals 组会渲染一张只有「最近失败」标题、没有任何小节的空卡片。
+    vi.mocked(loadInbox).mockResolvedValue({
+      ...sections(),
+      agentFailures: ready('agentFailures', [], { total: 5 }),
+    });
+    vi.mocked(isSectionVisible).mockImplementation((section) => section.key !== 'agentFailures');
+
+    renderAt('/inbox?sections=agentFailures,deployments');
+
+    // deployments 卡片在 ⇒ 页面已过 loading，后面的「不存在」不是加载期的假阴性。
+    expect(await screen.findByTestId('inbox-section-deployments')).toBeTruthy();
+    expect(screen.getByTestId('inbox-group-approvals')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-section-agentFailures')).toBeNull();
+    expect(screen.queryByTestId('inbox-group-signals')).toBeNull();
+  });
+
+  it('R260：默认全量视图仍显示所有含可见小节的分组（隐藏小节只让出自己）', async () => {
+    renderAt('/inbox');
+
+    expect(await screen.findByTestId('inbox-section-deployments')).toBeTruthy();
+    expect(screen.getByTestId('inbox-group-approvals')).toBeTruthy();
+    expect(screen.getByTestId('inbox-group-needsInput')).toBeTruthy();
+    expect(screen.getByTestId('inbox-group-signals')).toBeTruthy();
+    // agentFailures total: 0 ⇒ 自身隐藏，但同组还有 stalled/backlogged/recentFailures。
+    expect(screen.queryByTestId('inbox-section-agentFailures')).toBeNull();
+    expect(screen.getByTestId('inbox-section-stalled')).toBeTruthy();
+    expect(screen.getByTestId('inbox-section-backlogged')).toBeTruthy();
     expect(screen.getByTestId('inbox-section-recentFailures')).toBeTruthy();
   });
 });

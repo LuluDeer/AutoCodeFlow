@@ -451,7 +451,11 @@ export class CapabilityActivationService {
         string,
         { amount: number; weight: number; groups: number }
       >();
-      let firstFailure: PriceReason | null = null;
+      // 非零 token 的组只要有一组无法计价，顶层总账单就是未知：绝不把可算的
+      // 子集求和后冒充 OK（否则缺价目/坏价目的 provider 会被静默漏计）。
+      // NO_TOKEN_SAMPLE 只代表该组本身没有 token，不使其它组的金额失真。
+      let failureReason: PriceReason | null = null;
+      let failedGroups = 0;
 
       for (const row of rows) {
         const projection = convertToAmount(
@@ -464,7 +468,10 @@ export class CapabilityActivationService {
         // 任何「零样本变 0 元」的回退都在这里立刻转红，由外层 catch 转 fail-soft。
         assertAmountProjectionInvariant(projection);
         if (projection.reason !== "OK") {
-          if (firstFailure === null) firstFailure = projection.reason;
+          if (projection.reason !== "NO_TOKEN_SAMPLE") {
+            failedGroups += 1;
+            if (failureReason === null) failureReason = projection.reason;
+          }
           continue;
         }
         // OK ⇒ amount/currency 非 null（不变量已钉死），类型收窄断言。
@@ -479,6 +486,14 @@ export class CapabilityActivationService {
         bucket.weight += row.in + row.out;
         bucket.groups += 1;
         byCurrency.set(currency, bucket);
+      }
+
+      if (failureReason !== null) {
+        return {
+          currencyValue: null,
+          priceReason: failureReason,
+          note: `顶层金额不可得：${failedGroups} 个 provider/model 组缺价目或价目非法，未做部分求和；`,
+        };
       }
 
       if (byCurrency.size > 0) {
@@ -507,10 +522,10 @@ export class CapabilityActivationService {
         };
       }
 
-      // 有非零样本但全组折算失败：透传首个失败理由，金额仍 null（绝不编造）。
+      // 有行但全部是零 token：不产出金额，保持 NO_TOKEN_SAMPLE（不是 0 元）。
       return {
         currencyValue: null,
-        priceReason: firstFailure ?? "PRICE_MISSING",
+        priceReason: "NO_TOKEN_SAMPLE",
         note: null,
       };
     } catch (err: unknown) {

@@ -10,7 +10,7 @@
  * `synced.lastSeq` as the last replayed seq. The next stream must send that
  * exact `lastSeq`, never `lastSeq + 1` (which would drop the next event).
  */
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { getApiBaseUrl } from '../../api/client';
 import { createSseClient, type SseClient, type SseClientStatus } from '../../api/sse-client';
 import {
@@ -69,12 +69,29 @@ export function useWorkbenchLiveSession({
   fetchDetail,
   onUnauthorized,
 }: WorkbenchLiveSessionOptions): void {
+  // `popstate` / URL 切换只改 sessionId，不会清 detailRef/lastSeqRef；在 effect
+  // 入口记录上一会话，切换时统一丢弃旧会话的游标与时间线（同 session 重跑不动）。
+  const activeSessionRef = useRef<string | null>(null);
+
   useEffect(() => {
+    const previousSessionId = activeSessionRef.current;
+    activeSessionRef.current = sessionId;
+
     if (!sessionId) {
       setDetail(null);
       lastSeqRef.current = 0;
       setHistoryTruncated?.(false);
       return;
+    }
+
+    if (previousSessionId !== sessionId) {
+      lastSeqRef.current = 0;
+      setHistoryTruncated?.(false);
+      // 旧 detail 属于上一个 session：先清空，bootstrap 成功后再替换；避免切换
+      // 瞬间或 bootstrap 返回 null 时继续显示/复用旧会话的时间线。
+      if (detailRef.current && detailRef.current.sessionId !== sessionId) {
+        setDetail(null);
+      }
     }
 
     let alive = true;
@@ -85,16 +102,26 @@ export function useWorkbenchLiveSession({
     let promotedFromPolling = false;
     const activeId = sessionId;
 
-    const applySnapshot = (next: WorkbenchSessionDetail | null) => {
-      if (!alive || !next) return;
-      setDetail(next);
-    };
-
-    // `synced` 的 REST 快照是「已落库」视图，可能落后于本地最后一拍 delta。
-    // 只在这里做合并；bootstrap/轮询/rebuild 仍是权威 replace。
-    const applySyncedSnapshot = (next: WorkbenchSessionDetail | null) => {
-      if (!alive || !next) return;
-      setDetail(mergeSyncedDetail(detailRef.current, next));
+    /**
+     * R260：`replace` 只属于 bootstrap 首次加载（权威首屏）；轮询、`synced` 与
+     * `rebuildStream` 的 REST 快照都是「已落库」视图，可能落后于本地最后一拍
+     * delta。已有同 session detail 时必须按 seq 保守合并，保留本地更长的
+     * content/reasoning 与已落定的终态/conclusion，同时采用服务端新增的步骤、
+     * 工具调用与审批行。
+     */
+    const applySnapshot = (
+      next: WorkbenchSessionDetail | null,
+      mode: 'replace' | 'merge' = 'replace',
+    ): WorkbenchSessionDetail | null => {
+      if (!alive || !next) return null;
+      const local = detailRef.current;
+      if (mode === 'replace' || !local || local.sessionId !== next.sessionId) {
+        setDetail(next);
+        return next;
+      }
+      const merged = mergeSyncedDetail(local, next);
+      setDetail(merged);
+      return merged;
     };
 
     const stopPolling = () => {
@@ -112,8 +139,10 @@ export function useWorkbenchLiveSession({
         try {
           const next = await fetchDetail(activeId);
           if (!alive || !polling) return;
-          applySnapshot(next);
-          if (next && isTerminalStatus(next.status)) { stopPolling(); return; }
+          // 轮询快照只含已落库步骤：与本地 detail 合并，避免 SSE 断开后把
+          // 已流式显示的 assistant/reasoning 尾部截短，或把终态打回运行中。
+          const merged = applySnapshot(next, 'merge');
+          if (merged && isTerminalStatus(merged.status)) { stopPolling(); return; }
           // A transient bootstrap failure must not downgrade the whole session.
           // The first healthy poll restores the SSE primary; epoch guard below
           // keeps frames queued by the pre-recovery client out of the new one.
@@ -173,7 +202,10 @@ export function useWorkbenchLiveSession({
       client?.close();
       client = null;
       setStreamStatus('connecting');
-      void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
+      // resync 后 REST 仍是已落库视图：与本地流式尾部合并，不能整段 replace。
+      void fetchDetail(activeId)
+        .then((next) => applySnapshot(next, 'merge'))
+        .catch(() => { /* poll owns retries */ });
       attachStream();
     }
 
@@ -211,7 +243,9 @@ export function useWorkbenchLiveSession({
           // phase 兜底（REST detail 的 normalize 目前不投影 phase）。
           setDetail({ ...previous, phase: snapshot.phase });
         }
-        void fetchDetail(activeId).then(applySyncedSnapshot).catch(() => { /* poll owns retries */ });
+        void fetchDetail(activeId)
+          .then((next) => applySnapshot(next, 'merge'))
+          .catch(() => { /* poll owns retries */ });
         return;
       }
       if (frame.type === 'resync_required') {
@@ -235,7 +269,16 @@ export function useWorkbenchLiveSession({
 
     const bootstrap = async () => {
       try {
-        applySnapshot(await fetchDetail(activeId));
+        const snapshot = await fetchDetail(activeId);
+        if (!alive) return;
+        // bootstrap 是权威首屏：返回 null 表示当前 session 没有可展示详情，必须
+        // 清空旧 detail，不能把上一个会话的时间线留在页面上。
+        if (!snapshot) {
+          setDetail(null);
+          setHistoryTruncated?.(false);
+          return;
+        }
+        applySnapshot(snapshot);
         setHistoryTruncated?.(false);
       } catch (err: unknown) {
         if (!alive) return;

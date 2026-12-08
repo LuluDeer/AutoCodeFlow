@@ -2264,6 +2264,19 @@
 - 验收级别：agent 单测/内存替身；web jsdom；node 单测+临时目录；无真实浏览器/真机/PG/Redis。
 - 本轮未收口（进 Round 260）：agent 主循环原始 reason；Workbench tool-loop snapshot 归属/轮询 replace；node 底层 /token 不可取消；Inbox 隐藏小节空组；架构 P1 产品决策。
 
+### Round 260 — 2026-12-08（capability-activation 3 缺陷 + registry 并发 8 修 + Workbench 轮询/跨 session + Inbox 隐藏小节）
+
+- 输入：4 个并行写 agent（capability / registry concurrency / workbench polling / Inbox hidden）+ 1 个独立复核。
+  - `audit-capability-activation`：部分计价 top-level 改 null/PRICE_MISSING、软阈值告警先占位、配额坏行完整校验；13 suites/157 tests。
+  - `audit-registry-concurrency`：回滚 inode 比对、setup lock、active uploads、auth clamp/锁、sidecar 不覆盖、ETag ns；复核补 INM/IMS、body/ETag 单快照；258 passed。
+  - `fix-workbench-polling-merge`：polling/resync merge，保留本地更长流式内容/终态；跨 session 重置 lastSeqRef/清旧 detail；22 files/107 tests。
+  - `fix-inbox-hidden-section`：隐藏小节不渲染空组；10 files/153 tests。
+  - `verify-round-260`：P1 既有金额硬闸 fail-open 登记；P2 ETag/IMS、包索引快照、多 worker 锁；P2 已修。
+- 集成：atlas `664 / 9729 / 98 / 1601 / 507 / 1322 / 206`；bundle 不变；新 `workbench-session-switch` spec。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,946 / 14 skipped；admin-web 522 / 4,161 / 1 skipped；executor-node 97 / 2,504 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 258；make check 8/8。
+- 验收级别：capability 单测/内存替身；registry TestClient+真临时目录；web jsdom；无真实浏览器/真机/PG/Redis。
+- 本轮未收口（进 Round 261）：capability 金额硬闸行级投影/硬阈 TOCTOU；registry 多 worker 假安全/delete-upload 双 500；Workbench tool-loop snapshot；Inbox 全隐藏空态；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

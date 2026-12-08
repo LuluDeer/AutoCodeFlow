@@ -599,10 +599,18 @@ export default function InboxPage() {
             </Space>
           )}
           {INBOX_GROUPS.map((group) => {
-            const keys = group.sections.filter((key) =>
-              (!sectionFilter || sectionFilter.has(key))
-              && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key)),
-            );
+            const keys = group.sections.filter((key) => {
+              const section = sections?.[key];
+              // R260：组标题不是内容。小节被 `isSectionVisible`（权限/可见性，如
+              // total 为 0）隐藏时不能算作组内成员，否则该组会渲染一张只有组标题、
+              // 没有任何小节的空卡片。
+              return (
+                !!section
+                && isSectionVisible(section)
+                && (!sectionFilter || sectionFilter.has(key))
+                && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key))
+              );
+            });
             if (!keys.length) return null;
             /*
              * 每个分组一张 `cx-card`（此前是「裸标题 + 每组 N 张 Card」）：

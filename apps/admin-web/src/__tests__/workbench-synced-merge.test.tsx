@@ -1,10 +1,11 @@
 /**
- * R259：SSE `synced` 边界后的 REST 快照可能只包含已落库步骤，而本地 detail
- * 已有更长的流式 assistant/reasoning 内容（最后一拍 delta 尚未落库）。
- * 全量 replace 会把已显示文本截短；本组用例锁定「按 seq 合并、取更长」的契约。
+ * R259/R260：SSE `synced` 边界与轮询/resync 的 REST 快照都可能只包含已落库
+ * 步骤，而本地 detail 已有更长的流式 assistant/reasoning 内容（最后一拍 delta
+ * 尚未落库）。全量 replace 会把已显示文本截短；本组用例锁定「bootstrap 首次
+ * 加载 replace、其余同 session 快照按 seq 合并取更长」的契约。
  *
- * 反证（修复前）：`handleFrame` 的 synced 分支直接 `fetchDetail().then(setDetail)`，
- * 下面第一条 hook 用例在旧实现上会得到空串而不是 'A'。
+ * 反证（R260 修复前）：`startPolling` / `rebuildStream` 直接 `setDetail(server)`，
+ * 本文件 polling / resync 用例在旧实现上会把 'A' 截成空串。
  * Level: 单测 / 内存替身（SSE 与 REST 均 mock）。
  */
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -63,28 +64,31 @@ function sequentialFetch(...snapshots: WorkbenchSessionDetail[]) {
 }
 
 function setup(
-  initial: WorkbenchSessionDetail,
+  initial: WorkbenchSessionDetail | null,
   fetchDetail: (id: string) => Promise<WorkbenchSessionDetail | null>,
 ) {
   const close = vi.fn();
   createSseClientMock.mockReset().mockImplementation(() => ({ close }));
-  const ref = { current: initial };
+  // `initial` 允许为 null 只为覆盖「bootstrap 首次加载无本地 detail」；bootstrap
+  // 完成后 setDetail 会把它填上，其余用例都从非空 local detail 起步。
+  const ref = { current: initial } as { current: WorkbenchSessionDetail };
   const lastSeqRef = { current: 0 };
   const setDetail = vi.fn((next: WorkbenchSessionDetail | null) => {
     if (next) ref.current = next;
   });
+  const setStreamStatus = vi.fn();
   const setHistoryTruncated = vi.fn();
   const hook = renderHook(() => useWorkbenchLiveSession({
     sessionId: 'sess-sync',
     detailRef: ref,
     lastSeqRef,
     setDetail,
-    setStreamStatus: vi.fn(),
+    setStreamStatus,
     setHistoryTruncated,
     fetchDetail,
     onUnauthorized: vi.fn(),
   }));
-  return { close, ref, lastSeqRef, fetchDetail, setDetail, setHistoryTruncated, ...hook };
+  return { close, ref, lastSeqRef, fetchDetail, setDetail, setStreamStatus, setHistoryTruncated, ...hook };
 }
 
 beforeEach(() => {
@@ -337,7 +341,21 @@ describe('useWorkbenchLiveSession：synced 分支端到端（hook）', () => {
     expect(ref.current.steps.find((step) => step.seq === 2)?.content).toBe('SERVER');
   });
 
-  it('resync_required 触发的正常 fetch 仍全量 replace（合并只属于 synced）', async () => {
+  it('bootstrap 首次加载（本地无 detail）仍全量 replace，不做合并', async () => {
+    const server = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: 'SERVER' },
+    ]);
+    const fetchDetail = sequentialFetch(server);
+    const { ref, setDetail } = setup(null, fetchDetail);
+    await act(async () => {});
+
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
+    expect(setDetail).toHaveBeenCalledWith(server);
+    expect(ref.current).toEqual(server);
+  });
+
+  it('resync_required 触发的 rebuild REST 快照与本地合并：保留流式 A 并追加新步骤', async () => {
     const local = detail([
       { seq: 1, role: 'user', content: '问题' },
       { seq: 2, role: 'assistant', content: 'A' },
@@ -345,7 +363,8 @@ describe('useWorkbenchLiveSession：synced 分支端到端（hook）', () => {
     const stale = detail([
       { seq: 1, role: 'user', content: '问题' },
       { seq: 2, role: 'assistant', content: '' },
-    ]);
+      { seq: 3, role: 'user', content: '继续' },
+    ], { stepCount: 3 });
     const fetchDetail = sequentialFetch(local, stale);
     const { ref } = setup(local, fetchDetail);
     await act(async () => {});
@@ -358,6 +377,84 @@ describe('useWorkbenchLiveSession：synced 分支端到端（hook）', () => {
     await act(async () => {});
 
     expect(fetchDetail).toHaveBeenCalledTimes(2);
-    expect(ref.current.steps.find((step) => step.seq === 2)?.content).toBe('');
+    expect(ref.current.steps.find((step) => step.seq === 2)?.content).toBe('A');
+    expect(ref.current.steps.map((step) => step.seq)).toEqual([1, 2, 3]);
+    expect(ref.current.stepCount).toBe(3);
+  });
+});
+
+describe('useWorkbenchLiveSession：轮询 REST 快照合并（R260）', () => {
+  function triggerPolling(): void {
+    const options = captured();
+    expect(options.onStatus).toBeTypeOf('function');
+    act(() => {
+      options.onStatus?.('reconnecting');
+    });
+  }
+
+  it('轮询 REST 返回同 seq 空内容，不截短本地流式 assistant 文本 A', async () => {
+    const initial = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: 'A' },
+    ]);
+    const stale = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: '' },
+    ]);
+    const fetchDetail = sequentialFetch(initial, stale);
+    const { ref, setStreamStatus } = setup(initial, fetchDetail);
+    await act(async () => {});
+    expect(fetchDetail).toHaveBeenCalledTimes(1); // bootstrap
+
+    triggerPolling();
+    expect(setStreamStatus).toHaveBeenCalledWith('polling');
+    await act(async () => {});
+
+    expect(fetchDetail).toHaveBeenCalledTimes(2); // 轮询快照
+    expect(ref.current.steps.find((step) => step.seq === 2)?.content).toBe('A');
+  });
+
+  it('轮询 REST 返回同 seq 短内容时保留本地更长文本，并追加新步骤/工具/审批', async () => {
+    const initial = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: 'ABCD' },
+      { seq: 3, role: 'reasoning', content: '本地更长的推理' },
+    ], {
+      toolCalls: [{ id: 'tc-local', toolName: 'read_file', status: 'in_flight' }],
+      toolCallCount: 1,
+    });
+    const stale = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: 'AB' },
+      { seq: 3, role: 'reasoning', content: '短' },
+      { seq: 4, role: 'user', content: '继续' },
+    ], {
+      stepCount: 4,
+      toolCalls: [
+        { id: 'tc-local', toolName: 'read_file', status: 'completed', stateChangedAt: '2026-01-01T00:00:02.000Z' },
+        { id: 'tc-rest', toolName: 'write_file', status: 'completed' },
+      ],
+      toolCallCount: 2,
+      approvalItems: [{ approvalKey: 'apr-rest', toolName: 'shell', status: 'granted' }],
+    });
+    const fetchDetail = sequentialFetch(initial, stale);
+    const { ref } = setup(initial, fetchDetail);
+    await act(async () => {});
+
+    triggerPolling();
+    await act(async () => {});
+
+    expect(ref.current.steps.find((step) => step.seq === 2)?.content).toBe('ABCD');
+    expect(ref.current.steps.find((step) => step.seq === 3)?.content).toBe('本地更长的推理');
+    expect(ref.current.steps.map((step) => step.seq)).toEqual([1, 2, 3, 4]);
+    expect(ref.current.stepCount).toBe(4);
+    expect(ref.current.toolCalls).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'tc-local', status: 'completed' }),
+      expect.objectContaining({ id: 'tc-rest', toolName: 'write_file' }),
+    ]));
+    expect(ref.current.toolCallCount).toBe(2);
+    expect(ref.current.approvalItems).toEqual([
+      expect.objectContaining({ approvalKey: 'apr-rest', status: 'granted' }),
+    ]);
   });
 });

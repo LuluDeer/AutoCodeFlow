@@ -1345,18 +1345,20 @@ class TestScanPackageEntries:
         assert entries[1][3] == 0
 
     def test_root_state_composition_unchanged(self, tmp_packages_dir, monkeypatch):
-        """ETag 组成与旧 _root_listing_state 一致：root-{int(latest)}-{dirs}-{files}，
-        latest 取目录与制品 mtime 的最大值。"""
+        """ETag 组成：root-{max mtime_ns}-{dirs}-{files}，latest 取目录与
+        制品的秒级最大 mtime（R260 把 ETag 从整数秒升级到纳秒，避免同秒重建
+        命中旧 304；Last-Modified 仍为秒）。"""
         import main as app_module
         monkeypatch.setattr(app_module, "PACKAGES_DIR", tmp_packages_dir)
         (tmp_packages_dir / "pkg").mkdir()
         (tmp_packages_dir / "pkg" / "p-1.0.whl").write_bytes(b"y")
         entries = app_module._scan_package_entries()
         etag, latest = app_module._root_state_from_entries(entries)
-        dir_mtime = (tmp_packages_dir / "pkg").stat().st_mtime
-        file_mtime = (tmp_packages_dir / "pkg" / "p-1.0.whl").stat().st_mtime
-        assert etag == f'W/"root-{int(max(dir_mtime, file_mtime))}-1-1"'
-        assert int(latest) == int(max(dir_mtime, file_mtime))
+        dir_stat = (tmp_packages_dir / "pkg").stat()
+        file_stat = (tmp_packages_dir / "pkg" / "p-1.0.whl").stat()
+        assert etag == (
+            f'W/"root-{max(dir_stat.st_mtime_ns, file_stat.st_mtime_ns)}-1-1"')
+        assert int(latest) == int(max(dir_stat.st_mtime, file_stat.st_mtime))
 
     def test_empty_root_uses_zero_latest(self, tmp_packages_dir, monkeypatch):
         """空仓回归：无包时 latest=0（max 的 default 分支），ETag 为 root-0-0-0。"""
@@ -2624,3 +2626,546 @@ class TestAuthCounterConcurrencyR253:
         m._auth_record_failure("10.0.0.9", 1000.0)
         worker.join(timeout=5)
         assert state["10.0.0.9"]["count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# R260：上传/删除/下载并发 + 活跃清扫 + sidecar 回填一致性
+# ---------------------------------------------------------------------------
+class TestUploadDeleteConcurrencyR260:
+    """``_store_upload`` 与 ``delete_package`` 的跨请求交错。
+
+    这些用例用真实临时目录 + TestClient，不 mock 文件系统；只通过
+    ``m.os.link`` / ``m.pkg_dir`` / ``m.os.rmdir`` 的窄钩子把竞态窗口
+    拉到确定可达（否则要依赖纳秒级调度）。
+    """
+
+    @staticmethod
+    def _upload(raw, name, payload, filename=None):
+        return raw.post(
+            "/", auth=AUTH, data={"name": name, "version": "1.0"},
+            files={"content": (filename or f"{name}-1.0.whl", payload,
+                               "application/octet-stream")})
+
+    def test_rollback_after_delete_keeps_newer_upload(
+            self, tmp_packages_dir, monkeypatch):
+        """U1 发布制品后被并发 delete 清目录；随后 U2 以同名重建并 200。
+
+        U1 的 sidecar 临时文件已随旧目录消失，sidecar link 抛 ENOENT 后旧
+        实现按路径 ``unlink(dest)`` 回滚——此时 dest 已是 U2 的制品，U2
+        的 200 被静默回滚成「目录里只剩 sidecar」。回滚必须校验 inode。
+        """
+        import threading
+
+        import main as m
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r260-rollback"
+        filename = f"{name}-1.0.whl"
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        real_link = os.link
+        paused = threading.Event()
+        release = threading.Event()
+        results = {}
+
+        def controlled_link(src, dst, *args, **kwargs):
+            result = real_link(src, dst, *args, **kwargs)
+            # U1 的制品 link（sidecar 临时文件名含 .sha256.）成功后暂停，
+            # 让主线程完成 delete + U2 的整体上传，再放行 U1 的 sidecar link。
+            if not paused.is_set() and ".sha256." not in Path(src).name:
+                paused.set()
+                assert release.wait(timeout=10), "U1 未被放行"
+            return result
+
+        monkeypatch.setattr(m.os, "link", controlled_link)
+
+        artifact = tmp_packages_dir / name / filename
+
+        def upload_u1():
+            results["u1"] = self._upload(raw, name, b"AAAA", filename).status_code
+
+        worker = threading.Thread(target=upload_u1)
+        worker.start()
+        try:
+            assert paused.wait(timeout=10), "U1 未到制品已 link 的暂停点"
+            assert raw.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
+            u2 = self._upload(raw, name, b"BBBB", filename)
+            assert u2.status_code == 200, (u2.status_code, u2.text[:200])
+            assert artifact.read_bytes() == b"BBBB"
+        finally:
+            release.set()
+            worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert results.get("u1") == 500, results
+        # 关键断言：U1 的失败回滚不得删除 U2 已成功发布的制品。
+        assert artifact.is_file(), "U2 的 200 制品被 U1 的回滚误删"
+        assert artifact.read_bytes() == b"BBBB"
+        sidecar = artifact.with_name(artifact.name + ".sha256")
+        assert sidecar.read_text().strip() == __import__("hashlib").sha256(b"BBBB").hexdigest()
+
+    def test_created_dir_cleanup_does_not_break_concurrent_upload(
+            self, tmp_packages_dir, monkeypatch):
+        """首个上传失败后的 ``os.rmdir`` 不得把另一并发上传的建目录步骤踩掉。
+
+        旧实现 ``created_dir`` 判断、``pkg_dir()`` 与 mkstemp 不在同一临界区：
+        U1 已失败并在 finally 清空目录时，U2 已通过 ``created_dir`` 预检但
+        还没 mkstemp，rmdir 删掉空目录 → U2 的 mkstemp ENOENT 500。
+        """
+        import asyncio
+        import threading
+
+        import main as m
+        from starlette.requests import Request
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        name = "r260-created-dir"
+        filename = f"{name}-1.0.whl"
+        monkeypatch.setattr(m, "_maybe_sweep_stale_uploads", lambda: None)
+        monkeypatch.setattr(m, "MAX_UPLOAD_BYTES", 4)
+
+        def make_request():
+            return Request({
+                "type": "http", "method": "POST", "path": "/",
+                "headers": [], "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80), "scheme": "http",
+                "http_version": "1.1", "query_string": b"",
+            })
+
+        class FakeContent:
+            def __init__(self, chunks):
+                self.filename = filename
+                self._chunks = list(chunks)
+
+            async def read(self, _size):
+                return self._chunks.pop(0) if self._chunks else b""
+
+        real_pkg_dir = m.pkg_dir
+        real_rmdir = os.rmdir
+        rm_dir_entered = threading.Event()
+        release_rmdir = threading.Event()
+        pkg_dir_entered = threading.Event()
+        release_pkg_dir = threading.Event()
+        ids = {}
+
+        def controlled_pkg_dir(pkg_name):
+            result = real_pkg_dir(pkg_name)
+            if threading.get_ident() == ids.get("u2"):
+                pkg_dir_entered.set()
+                assert release_pkg_dir.wait(timeout=10), "U2 pkg_dir 未被放行"
+            return result
+
+        def controlled_rmdir(path):
+            if threading.get_ident() == ids.get("u1"):
+                rm_dir_entered.set()
+                assert release_rmdir.wait(timeout=10), "U1 rmdir 未被放行"
+            return real_rmdir(path)
+
+        monkeypatch.setattr(m, "pkg_dir", controlled_pkg_dir)
+        monkeypatch.setattr(m.os, "rmdir", controlled_rmdir)
+        out = {}
+
+        def run_upload(key, chunks):
+            ids[key] = threading.get_ident()
+
+            async def go():
+                return await m._store_upload(
+                    make_request(), "testuser", FakeContent(chunks), name, "1.0")
+
+            try:
+                out[key] = asyncio.run(go())
+            except BaseException as exc:  # HTTPException 413 is expected for U1
+                out[key] = exc
+
+        u1 = threading.Thread(target=run_upload, args=("u1", [b"12345678"]))
+        u1.start()
+        try:
+            assert rm_dir_entered.wait(timeout=10), "U1 未进入 rmdir 清理"
+            u2 = threading.Thread(target=run_upload, args=("u2", [b"ok", b""]))
+            u2.start()
+            # 旧实现里 U2 会先走到 pkg_dir 再被钩子暂停；修复后 U2 在
+            # setup 锁上等待，不会在 U1 的 rmdir 前进入。给两种实现都留出
+            # 调度时间，随后统一放行。
+            pkg_dir_entered.wait(timeout=0.3)
+        finally:
+            release_rmdir.set()
+            u1.join(timeout=10)
+        release_pkg_dir.set()
+        u2.join(timeout=10)
+        assert not u1.is_alive() and not u2.is_alive()
+
+        from fastapi import HTTPException
+        assert isinstance(out.get("u1"), HTTPException) and out["u1"].status_code == 413
+        assert isinstance(out.get("u2"), dict), out.get("u2")
+        assert (tmp_packages_dir / name / filename).read_bytes() == b"ok"
+
+
+class TestSidecarBackfillConcurrencyR260:
+    def test_lazy_backfill_does_not_overwrite_newer_sidecar(
+            self, tmp_packages_dir, monkeypatch):
+        """旧制品无 sidecar 时索引触发懒回填；回填期间 delete+同名重传。
+
+        旧实现 ``sc.write_text`` 直接把旧代制品哈希覆盖到新代 sidecar 上，
+        之后索引永久信任错误哈希（pip hash mismatch）。修复必须保证回填
+        不覆盖已出现的 sidecar，并在制品已被替换时不写缓存。
+        """
+        import hashlib
+        import threading
+
+        import main as m
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r260-sidecar"
+        filename = f"{name}-1.0.whl"
+        package = tmp_packages_dir / name
+        package.mkdir()
+        artifact = package / filename
+        artifact.write_bytes(b"old bytes")
+        old_digest = hashlib.sha256(b"old bytes").hexdigest()
+        new_digest = hashlib.sha256(b"new bytes").hexdigest()
+
+        real_hash = m.hash_file_streamed
+        hash_entered = threading.Event()
+        release_hash = threading.Event()
+
+        def slow_hash(path):
+            digest = real_hash(path)
+            if Path(path).name == filename:
+                hash_entered.set()
+                assert release_hash.wait(timeout=10), "回填未被放行"
+            return digest
+
+        monkeypatch.setattr(m, "hash_file_streamed", slow_hash)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        result = {}
+
+        def read_legacy_index():
+            result["response"] = raw.get(f"/simple/{name}/", auth=AUTH)
+
+        worker = threading.Thread(target=read_legacy_index)
+        worker.start()
+        try:
+            assert hash_entered.wait(timeout=10), "索引未触发懒回填"
+            assert raw.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
+            upload = raw.post(
+                "/", auth=AUTH, data={"name": name, "version": "1.0"},
+                files={"content": (filename, b"new bytes",
+                                   "application/octet-stream")})
+            assert upload.status_code == 200
+            sidecar = artifact.with_name(artifact.name + ".sha256")
+            assert sidecar.read_text().strip() == new_digest
+        finally:
+            release_hash.set()
+            worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert result["response"].status_code == 200
+
+        sidecar = artifact.with_name(artifact.name + ".sha256")
+        assert sidecar.read_text().strip() == new_digest
+        assert m.artifact_sha256(artifact) == new_digest
+        page = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert f"#sha256={new_digest}" in page.text
+        assert f"#sha256={old_digest}" not in page.text
+
+
+class TestAuthLockoutStateR260:
+    def test_backoff_counter_does_not_overflow_at_large_count(self, monkeypatch):
+        """攻击者持续失败到 count≥1024 时 ``2.0 ** count`` 会 OverflowError。
+
+        一旦溢出，这次失败状态不落盘（count 停在 1023、退避过期后每次
+        错误口令都 500 且不再延长退避），指数退避对长期攻击者失效。
+        """
+        import main as m
+
+        ip = "10.10.0.1"
+        now = 1000.0
+        monkeypatch.setattr(m, "_auth_failures", {
+            ip: {"count": 1023, "last_seen": now, "lockout_until": 0.0},
+        })
+        m._auth_record_failure(ip, now)
+        assert m._auth_failures[ip]["count"] == 1024
+        assert 0 < m._auth_lockout_remaining(ip, now + 1) <= m.AUTH_BACKOFF_CAP_SECONDS
+        # 退避到期后再失败一次也不得溢出。
+        m._auth_record_failure(ip, now + m.AUTH_BACKOFF_CAP_SECONDS + 1)
+        assert m._auth_failures[ip]["count"] == 1025
+
+    def test_success_clear_does_not_mutate_dict_during_prune(self, monkeypatch):
+        """``_auth_record_failure`` 的 TTL 清扫遍历 dict 时，成功登录的
+        ``pop`` 不得并发改表——否则 RuntimeError 把认证 500。"""
+        import threading
+        import time
+
+        import main as m
+
+        class SlowItemsDict(dict):
+            def items(self):
+                for key, value in super().items():
+                    yield key, value
+                    time.sleep(0.02)
+
+        monkeypatch.setattr(m, "AUTH_STATE_PRUNE_SIZE", 4)
+        state = SlowItemsDict({
+            f"ip-{i}": {"count": 1, "last_seen": 0.0, "lockout_until": 0.0}
+            for i in range(4)
+        })
+        monkeypatch.setattr(m, "_auth_failures", state)
+        errors = []
+
+        def fail():
+            try:
+                m._auth_record_failure("fresh-ip", 10_000.0)
+            except BaseException as exc:  # pragma: no cover - 红路径
+                errors.append(exc)
+
+        worker = threading.Thread(target=fail)
+        worker.start()
+        time.sleep(0.03)  # 让 worker 进入 items() 遍历窗口
+        m._auth_record_success("ip-0")
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert errors == [], errors
+        assert "fresh-ip" in state
+        assert "ip-0" not in state
+
+
+class TestIndexValidatorRebuildR260:
+    """R260：索引 ETag 必须能区分「同一秒内 delete + 重建」。
+
+    旧 ETag 把 mtime 截断到整秒：删除后同秒重传（甚至换成另一个包）仍命
+    旧 ETag，客户端带 If-None-Match 拿到 304 + 旧哈希，随后下载新制品
+    直接 hash mismatch。
+    """
+
+    @staticmethod
+    def _upload(client, name, payload, filename=None):
+        return client.post(
+            "/", auth=AUTH, data={"name": name, "version": "1.0"},
+            files={"content": (filename or f"{name}-1.0.whl", payload,
+                               "application/octet-stream")})
+
+    def test_package_index_etag_changes_after_same_second_rebuild(
+            self, client, tmp_packages_dir):
+        import hashlib
+
+        name = "r260-etag-pkg"
+        filename = f"{name}-1.0.whl"
+        assert self._upload(client, name, b"AAAA", filename).status_code == 200
+        artifact = tmp_packages_dir / name / filename
+        # 两次上传的 mtime 都落在同一整数秒（旧 ETag 只看 int(mtime)）。
+        os.utime(artifact, ns=(1_700_000_000_100_000_000,
+                               1_700_000_000_100_000_000))
+        etag_before = client.get(f"/simple/{name}/", auth=AUTH).headers["etag"]
+
+        assert client.delete(f"/admin/packages/{name}", auth=AUTH).status_code == 204
+        assert self._upload(client, name, b"BBBB", filename).status_code == 200
+        artifact = tmp_packages_dir / name / filename
+        os.utime(artifact, ns=(1_700_000_000_900_000_000,
+                               1_700_000_000_900_000_000))
+        etag_after = client.get(f"/simple/{name}/", auth=AUTH).headers["etag"]
+
+        assert etag_before != etag_after
+        resp = client.get(f"/simple/{name}/", auth=AUTH,
+                          headers={"If-None-Match": etag_before})
+        assert resp.status_code == 200, "同一秒重建后不得 304 旧索引"
+        assert f"#sha256={hashlib.sha256(b'BBBB').hexdigest()}" in resp.text
+
+    def test_root_index_etag_changes_after_same_second_package_swap(
+            self, client, tmp_packages_dir):
+        old_name = "r260-etag-old"
+        new_name = "r260-etag-new"
+        assert self._upload(client, old_name, b"old").status_code == 200
+        old_dir = tmp_packages_dir / old_name
+        os.utime(old_dir, ns=(1_700_000_001_100_000_000,
+                              1_700_000_001_100_000_000))
+        os.utime(old_dir / f"{old_name}-1.0.whl",
+                 ns=(1_700_000_001_100_000_000, 1_700_000_001_100_000_000))
+        etag_before = client.get("/simple/", auth=AUTH).headers["etag"]
+
+        assert client.delete(f"/admin/packages/{old_name}", auth=AUTH).status_code == 204
+        assert self._upload(client, new_name, b"new").status_code == 200
+        new_dir = tmp_packages_dir / new_name
+        os.utime(new_dir, ns=(1_700_000_001_900_000_000,
+                              1_700_000_001_900_000_000))
+        os.utime(new_dir / f"{new_name}-1.0.whl",
+                 ns=(1_700_000_001_900_000_000, 1_700_000_001_900_000_000))
+        etag_after = client.get("/simple/", auth=AUTH).headers["etag"]
+
+        assert etag_before != etag_after
+        resp = client.get("/simple/", auth=AUTH,
+                          headers={"If-None-Match": etag_before})
+        assert resp.status_code == 200
+        assert new_name in resp.text and old_name not in resp.text
+
+
+class TestConditionalRequestsR260:
+    """R260 P2：If-None-Match 存在时不得回退 If-Modified-Since。"""
+
+    @staticmethod
+    def _upload(client, name, payload, filename=None):
+        return client.post(
+            "/", auth=AUTH, data={"name": name, "version": "1.0"},
+            files={"content": (filename or f"{name}-1.0.whl", payload,
+                               "application/octet-stream")})
+
+    def test_inm_mismatch_ignores_ims(self, client):
+        name = "r260-cond"
+        filename = f"{name}-1.0.whl"
+        assert self._upload(client, name, b"conditional").status_code == 200
+        etag = client.get(f"/simple/{name}/", auth=AUTH).headers["etag"]
+        url = f"/simple/{name}/"
+
+        # 不匹配的 INM + 命中的旧 IMS：INM 优先，必须返回 200 新内容。
+        resp = client.get(url, auth=AUTH, headers={
+            "If-None-Match": '"stale-etag"',
+            "If-Modified-Since": "Wed, 21 Oct 2099 07:28:00 GMT",
+        })
+        assert resp.status_code == 200
+        assert filename in resp.text
+
+        # 根索引同样必须 INM 优先（不能因 IMS 较新而 304）。
+        resp = client.get("/simple/", auth=AUTH, headers={
+            "If-None-Match": '"stale-root-etag"',
+            "If-Modified-Since": "Wed, 21 Oct 2099 07:28:00 GMT",
+        })
+        assert resp.status_code == 200
+        assert name in resp.text
+
+        # 命中的 INM + 旧 IMS：必须仍以 ETag 判定为 304。
+        resp = client.get(url, auth=AUTH, headers={
+            "If-None-Match": etag,
+            "If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT",
+        })
+        assert resp.status_code == 304
+
+    def test_empty_root_has_no_epoch_last_modified_and_ignores_ims(self, client):
+        resp = client.get("/simple/", auth=AUTH)
+        assert resp.status_code == 200
+        assert "last-modified" not in resp.headers,             "空根索引不能发 Last-Modified: 0（1970）"
+        resp = client.get(
+            "/simple/", auth=AUTH,
+            headers={"If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"})
+        assert resp.status_code == 200
+        assert "Simple Index" in resp.text
+
+
+class TestPackageIndexSnapshotR260:
+    """R260 P2：包索引 body 与 ETag 必须来自同一次 files 扫描。"""
+
+    def test_body_and_etag_share_single_files_snapshot(
+            self, client, tmp_packages_dir, monkeypatch):
+        import hashlib
+        import shutil
+
+        import main as m
+
+        name = "r260-snapshot"
+        filename = f"{name}-1.0.whl"
+        old_bytes = b"old-snapshot-bytes"
+        new_bytes = b"new-snapshot-bytes"
+        old_digest = hashlib.sha256(old_bytes).hexdigest()
+        new_digest = hashlib.sha256(new_bytes).hexdigest()
+        assert client.post(
+            "/", auth=AUTH, data={"name": name, "version": "1.0"},
+            files={"content": (filename, old_bytes,
+                               "application/octet-stream")}).status_code == 200
+        package = tmp_packages_dir / name
+        old_etag = m._package_listing_state(package)[0]
+
+        real_state = m._package_listing_state
+        switched = {"done": False}
+
+        def state_after_delete_reupload(pkg_dir, *args, **kwargs):
+            # 模拟 body 已按旧 files 扫描完成后，delete + 同名重传刚好在
+            # _package_listing_state 之前完成；旧实现会在这里二次 glob 到新
+            # 制品，body 还是旧哈希、ETag 却变成新哈希。
+            if not switched["done"]:
+                switched["done"] = True
+                shutil.rmtree(pkg_dir)
+                pkg_dir.mkdir()
+                new_artifact = pkg_dir / filename
+                new_artifact.write_bytes(new_bytes)
+                new_artifact.with_name(new_artifact.name + ".sha256").write_text(
+                    new_digest)
+            return real_state(pkg_dir, *args, **kwargs)
+
+        monkeypatch.setattr(m, "_package_listing_state",
+                            state_after_delete_reupload)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert switched["done"] is True
+        assert resp.status_code == 200
+        assert old_digest in resp.text
+        assert new_digest not in resp.text
+        assert resp.headers["etag"] == old_etag,             "ETag 必须与 body 使用同一份 files/stat 快照"
+
+
+class TestActiveUploadSweepR260:
+    def test_inflight_upload_is_not_swept_as_stale(self, tmp_packages_dir, monkeypatch):
+        """客户端停滞导致 ``.upload`` mtime 超过 24h 时，清扫不得删在途文件。
+
+        旧实现只按 mtime 判断，把仍被上传线程持有的临时文件 unlink；上传恢复
+        后 ``os.link`` 目标路径消失，整个上传 500（且 finally 把空包目录删掉）。
+        """
+        import asyncio
+        import threading
+        import time
+
+        import main as m
+        from starlette.requests import Request
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        name = "r260-live-sweep"
+        filename = f"{name}-1.0.whl"
+        monkeypatch.setattr(m, "_maybe_sweep_stale_uploads", lambda: None)
+
+        request = Request({
+            "type": "http", "method": "POST", "path": "/",
+            "headers": [], "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80), "scheme": "http",
+            "http_version": "1.1", "query_string": b"",
+        })
+
+        class SlowContent:
+            def __init__(self):
+                self.filename = filename
+                self.calls = 0
+                self.entered = threading.Event()
+                self.resume = threading.Event()
+
+            async def read(self, _size):
+                self.calls += 1
+                if self.calls == 1:
+                    return b"first-chunk"
+                if self.calls == 2:
+                    self.entered.set()
+                    assert self.resume.wait(timeout=10), "上传未被放行"
+                    return b"second-chunk"
+                return b""
+
+        content = SlowContent()
+        out = {}
+
+        def run_upload():
+            try:
+                out["value"] = asyncio.run(m._store_upload(
+                    request, "testuser", content, name, "1.0"))
+            except BaseException as exc:  # pragma: no cover - 红路径
+                out["error"] = exc
+
+        worker = threading.Thread(target=run_upload)
+        worker.start()
+        try:
+            assert content.entered.wait(timeout=10), "上传未进入停滞点"
+            # now 远超 24h 阈值，证明「只看 mtime」会命中在途临时文件。
+            removed = m._sweep_stale_uploads(
+                now=time.time() + m.UPLOAD_STALE_SECONDS + 60)
+            assert removed == 0, f"清掉了 {removed} 个在途 .upload"
+        finally:
+            content.resume.set()
+            worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert "error" not in out, out.get("error")
+        assert isinstance(out.get("value"), dict)
+        assert (tmp_packages_dir / name / filename).read_bytes() == b"first-chunksecond-chunk"

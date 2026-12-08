@@ -286,7 +286,41 @@ export class QuotaService implements QuotaHardLimitGate {
         return null;
       }
       const cfg = parsed as Partial<QuotaConfig>;
-      if (!QUOTA_SCOPES.includes(cfg.scope as QuotaScope) || !cfg.target) {
+      if (
+        !QUOTA_SCOPES.includes(cfg.scope as QuotaScope) ||
+        typeof cfg.target !== "string" ||
+        cfg.target.trim() === ""
+      ) {
+        return null;
+      }
+      if (
+        typeof cfg.softLimit !== "number" ||
+        !Number.isSafeInteger(cfg.softLimit) ||
+        cfg.softLimit <= 0 ||
+        typeof cfg.hardLimit !== "number" ||
+        !Number.isSafeInteger(cfg.hardLimit) ||
+        cfg.hardLimit <= 0
+      ) {
+        this.logger.warn(
+          `[showback] quota config line skipped: invalid softLimit/hardLimit for ${cfg.scope}/${cfg.target}`,
+        );
+        return null;
+      }
+      if (cfg.softLimit > cfg.hardLimit) {
+        this.logger.warn(
+          `[showback] quota config line skipped: softLimit > hardLimit for ${cfg.scope}/${cfg.target}`,
+        );
+        return null;
+      }
+      if (
+        typeof cfg.windowDays !== "number" ||
+        !Number.isSafeInteger(cfg.windowDays) ||
+        cfg.windowDays < 1 ||
+        cfg.windowDays > 90
+      ) {
+        this.logger.warn(
+          `[showback] quota config line skipped: invalid windowDays for ${cfg.scope}/${cfg.target}`,
+        );
         return null;
       }
       if (
@@ -326,6 +360,9 @@ export class QuotaService implements QuotaHardLimitGate {
       return;
     }
     if (this.alerted.has(key)) return;
+    // 先占位再 await：并发 status/evaluateHardLimit 若都在发送前才写 alerted，
+    // 会同时通过 has 检查并重复投递同一窗口的告警。
+    this.alerted.add(key);
 
     const cfg = configs.find(
       (c) => c.scope === row.scope && c.target === row.target,
@@ -356,8 +393,7 @@ export class QuotaService implements QuotaHardLimitGate {
         }`,
       );
     }
-    // 本窗口已尝试过告警即记入，避免每轮查询重复投递。
-    this.alerted.add(key);
+    // 本窗口已尝试过告警即记入，避免每轮查询重复投递（已在发送前占位）。
   }
 
   private globalWebhookUrl(): string | undefined {
