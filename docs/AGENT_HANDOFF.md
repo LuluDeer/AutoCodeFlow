@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 256 轮 · 存量 pull kill 的 fail-closed 与锁代际设计）
+
+本轮基于 `7eed1aed`，由 `r256-kill-legacy` 真栈发现并复跑、`r256-kill-legacy-fix` 修复、`r256-lock-generation` 做只读设计复核。lead 裁决缺陷范围、复核证据并提交。
+
+- **存量 pull kill。** 真 PG/Redis/Nest 发现：execution 的 `executorId=null` 且 `executorAddress` 指向同址两个 pull executor 时，旧 kill 在按地址冲槽处 PG 21000，DB 已 killed 但 API 500、无审计、无通知；传输层 address-only 的 `findOne` 还会把命令静默投进 sibling 队列。修复后 kill 的槽位释放降级为 best-effort（按 id 冲槽仍优先，失败只 warn、不阻断通知/审计）；`resolveExecutorTransport` 的 address-only 分支改为 `find(take: 2)`，同址多行返回 `unresolved/executor-address-ambiguous`，`notifyExecutorKill` 对 unresolved 不入队也不 push。protocolVersion<2 pull 回退 push 是已记录设计语义，本轮不修。
+- **验证。** 旧实现 A/B 单测红，修后定向 5/5、相邻两 spec 766/766，双 tsc/eslint 全绿。同一真栈复跑 12/12：A 的 kill API 从 500 变 201，DB killed、audit 1、事件 1，notify 被调用且不再被槽位异常阻断；B 的三次 address-only 解析全部 unresolved，sibling/target 队列、cmdmeta 与 push HTTP 均为 0。槽位在 legacy 歧义场景允许 stale，由心跳自愈。
+- **registry 锁代际。** 只读报告 `artifacts/verification/r256-lock-generation-design-20261208T1602.md` 给出不改产品的最小代际协议：常驻全局锚只串行化 O(1) 元数据操作，per-artifact 代际文件 + 在途持有者记录使 GC 能识别活账，业务 hash/link/replace/rmtree 仍在 per-artifact 锁内并行；崩溃由内核释放 flock，NFS 语义需先实测。报告仅设计推演，未实现、未跑测试。
+- **边界与下一轮。** 真栈仍为单 Nest 进程、executor HTTP stub，未覆盖真实 executor-node 消费命令；address-only 单行与零行语义本轮未回验；其它控制面调用方遇到 ambiguous 会走既有 unresolved 失败分支但未逐一验证。下一轮优先验证单行/零行 address-only 回归、其它控制面 ambiguous 行为，以及 registry 代际协议实现与反证。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 255 轮 · kill 同址 pull 修复与锁文件 GC 边界）
 
 本轮基于 `7feef48a`，由 `r255-kill-race-pull` 真栈发现 D1，`r255-kill-slot-fix` 修复，`r255-lock-gc` 做安全治理；lead 复核、集成。

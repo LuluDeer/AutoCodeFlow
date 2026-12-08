@@ -2389,6 +2389,13 @@
 - registry：证明 per-artifact 锁文件在当前设计下不可安全 GC，新增 5 例与 strict xfail，284 passed / 1 xfailed；锁文件常驻限制保留。
 - 验收级别：kill 单测 + L3 真栈；GC 单测（真 flock）。详见[第 255 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 276 — 2026-12-08（存量 pull kill 的 fail-closed 与锁代际设计）
+
+- 输入：`r256-kill-legacy` 真栈发现并复跑、`r256-kill-legacy-fix` 修复、`r256-lock-generation` 只读设计。
+- kill：存量 executorId=null 的同址多行 kill 由 500 改为 201，audit/事件恢复；address-only 多行统一 unresolved，不再误投 sibling；单测 766/766、真栈 12/12。
+- registry：给出常驻全局锚 + 代际文件 + 在途持有者记录的 GC 协议设计，仅静态推演，未实现。
+- 验收级别：kill 单测 + L3 真栈；设计报告不产生产品结论。详见[第 256 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

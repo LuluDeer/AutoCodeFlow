@@ -5480,7 +5480,22 @@ export class TaskService implements OnModuleInit {
     // 算出同时供槽位冲销（按 id 无歧义）与执行器通知使用，二者目标必须一致。
     const executorId = result.rows[0]?.executorId ?? execution.executorId;
 
-    await this.releaseExecutorSlot(executorAddress, executorId);
+    // R256-P2/D1-A：槽位释放降级为 best-effort。仍按 `releaseExecutorSlot` 的既有
+    // 优先级——有 executorId 时按 id 无歧义冲销；只有存量行（无 id）才回退按地址。
+    // 按地址冲销经 block-strategy-gate 的标量子查询，同址多行会 PG 21000；它在该
+    // util 内部保持**保守失败**语义不动（其它调用点照旧抛错），但本处（kill 主链）
+    // 只 warn 不抛出，绝不阻断后续 notify/audit。KILLED 终态已先落库，槽位虚高
+    // 是可观测的运维问题，而 500 + 无 kill 命令是用户可感知的事故。
+    try {
+      await this.releaseExecutorSlot(executorAddress, executorId);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to release executor slot for execution ${execId} ` +
+          `(address=${executorAddress ?? "n/a"}, executorId=${executorId ?? "n/a"}): ` +
+          `${err instanceof Error ? err.message : String(err)} — ` +
+          `continuing with kill notification (best-effort; DB terminal state unaffected)`,
+      );
+    }
     // 改动5: 通知执行器真正终止进程（best-effort；地址为空则跳过，
     // 任何失败都在 notifyExecutorKill 内被吞掉）。
     // P2-3: 优先透传 RETURNING 命中的库中行身份（覆盖 dispatch 落库窗口），

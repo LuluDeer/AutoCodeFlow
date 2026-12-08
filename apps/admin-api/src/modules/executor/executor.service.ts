@@ -603,7 +603,8 @@ export type ExecutorTransport =
   /** pull 行 + 协议支持 → 入队；否则走 HTTP（executor 可能为 null = 纯地址寻址）。 */
   | { mode: "push"; executor: Executor | null }
   /**
-   * 行身份无法解析（`executorId` 指向的行已被删除/自动清理）。
+   * 行身份无法解析（`executorId` 指向的行已被删除/自动清理，或 address-only
+   * 寻路命中同址多行、无法确定目标行）。
    *
    * 调用方**必须**按失败处理，不得再回退 push。
    */
@@ -611,7 +612,7 @@ export type ExecutorTransport =
       mode: "unresolved";
       executor: null;
       /** 稳定原因码：落 statusMessage / 审计用。 */
-      reason: "executor-row-missing";
+      reason: "executor-row-missing" | "executor-address-ambiguous";
     };
 
 /**
@@ -2439,6 +2440,16 @@ export class ExecutorService implements OnModuleInit {
         type: "kill-execution",
         payload: { executionId },
       });
+      if (routed.delivered === "unresolved") {
+        // R256-P2/D1-B：行身份无法唯一解析时绝不入队、也绝不拿快照地址
+        // 走 HTTP（同址多行时两者都会静默打错目标）。只留可排查的 warn。
+        this.logger.warn(
+          `Kill notification for execution ${executionId} was not delivered: ` +
+            `executor transport unresolved (${routed.reason ?? "unknown"}) for ` +
+            `address "${executorAddress}" — no command enqueued, no HTTP push`,
+        );
+        return;
+      }
       if (routed.delivered === "pull") return;
 
       const token = await this.getSharedToken();
@@ -2883,9 +2894,27 @@ export class ExecutorService implements OnModuleInit {
           };
         }
       } else if (opts.address) {
-        executor = await this.repo.findOne({
+        // R256-P2/D1-B：address 不是唯一键（ADR-017 §5 允许 pull 同址多行）。
+        // 旧实现 findOne 任取一行 → 命令静默进 sibling 队列、kill 永久 miss。
+        // 改为一次取最多两行：多行一律 fail-closed（unresolved），单行与零行
+        // 的既有语义逐字不变（单行定位该 pull 行；零行保持 push 回落）。
+        const rows = await this.repo.find({
           where: { address: opts.address },
+          take: 2,
         });
+        if (rows.length > 1) {
+          this.logger.warn(
+            `Address "${opts.address}" resolves to multiple executor rows — ` +
+              `refusing to pick one arbitrarily for this control-plane call ` +
+              `(executor-address-ambiguous); pass executorId to target a specific row`,
+          );
+          return {
+            mode: "unresolved",
+            executor: null,
+            reason: "executor-address-ambiguous",
+          };
+        }
+        executor = rows[0] ?? null;
       }
       // 只有地址可用时定位不到行 = 存量行为（push 执行器从未注册过也能被
       // 直接寻址），保持 push 回落；这**不是**悬空行身份。
@@ -2965,7 +2994,7 @@ export class ExecutorService implements OnModuleInit {
     delivered: "push" | "pull" | "unresolved";
     commandId?: string;
     /** `delivered === 'unresolved'` 时的稳定原因码。 */
-    reason?: "executor-row-missing";
+    reason?: "executor-row-missing" | "executor-address-ambiguous";
   }> {
     const transport = await this.resolveExecutorTransport({
       executorId: opts.executorId,

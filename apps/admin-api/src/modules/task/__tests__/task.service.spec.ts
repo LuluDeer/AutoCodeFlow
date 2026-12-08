@@ -7225,6 +7225,57 @@ describe("TaskService (__tests__)", () => {
       expect(mockedReleaseSlotById).not.toHaveBeenCalled();
     });
 
+    // R256-P2/D1-A（真栈 D1-legacy）：executorId 全程为 null，同址两 pull
+    // executor 共用 executorAddress ⇒ releaseExecutorSlotByAddress 的标量子查询
+    // 多行命中 PG 21000。旧实现在 notify 之前 await 释放，异常直接冒泡 ⇒ API 500，
+    // DB 已 killed 但 audit/notify/kill 命令全缺。修后按 best-effort 只 warn，
+    // notify 照常执行、API 返回 success；block-strategy-gate 自身的保守失败语义
+    // 不动（仍由该 util 抛出，其它调用点照旧）。
+    it("R256-P2/D1-A: address release failure (PG 21000) is best-effort — notify still runs, no 500", async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      const pg21000 = Object.assign(
+        new Error(
+          "more than one row returned by a subquery used as an expression",
+        ),
+        { code: "21000" },
+      );
+      mockedReleaseSlot.mockRejectedValueOnce(pg21000);
+      const exec = {
+        id: "e1",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        executorId: null,
+        startTime: new Date(Date.now() - 1000),
+      };
+      givenOwnedExecution(exec);
+
+      try {
+        const result = await service.killExecution("e1", ADMIN_USER);
+        expect(result).toEqual({
+          success: true,
+          message: "Execution marked as terminated",
+        });
+        expect(mockedReleaseSlot).toHaveBeenCalledWith(
+          expect.anything(),
+          "10.0.0.9:8002",
+        );
+        expect(mockedReleaseSlotById).not.toHaveBeenCalled();
+        // 关键：释放失败没有阻断后续通知（旧实现在这里 500，本断言必红）。
+        expect(executorServiceMock.notifyExecutorKill).toHaveBeenCalledWith(
+          "e1",
+          "10.0.0.9:8002",
+          null,
+        );
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("Failed to release executor slot"),
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
     it("still returns success and releases the slot when the kill notification fails (改动5 fail-safe)", async () => {
       jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
       executorServiceMock.notifyExecutorKill.mockRejectedValue(
