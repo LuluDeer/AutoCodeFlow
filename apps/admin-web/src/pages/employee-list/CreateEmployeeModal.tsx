@@ -29,7 +29,14 @@ export default function CreateEmployeeModal({ open, saving, onOk, onCancel }: Cr
   }, [open, form]);
 
   const handleOk = async () => {
-    const values = await form.validateFields();
+    let values: CreateEmployeeValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      // 校验失败：字段标红已可见，静默返回；不把 reject 冒泡成未处理拒绝
+      // （否则全局兜底横幅会误报「页面加载出错」）。
+      return;
+    }
     onOk(values);
   };
 

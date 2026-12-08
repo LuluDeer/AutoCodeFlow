@@ -17,7 +17,7 @@ export default {
   'empList.action.detail': '详情',
   'empList.action.archive': '归档',
   'empList.archive.confirm': '确认归档该员工？',
-  'empList.archive.confirmDesc': '归档后不可再创建新版本，已有版本保留可查。',
+  'empList.archive.confirmDesc': '归档后该员工的定时触发器将停用、不再被触发，也不可再新建版本或发布；已有版本保留可查。',
   'empList.archive.ok': '归档',
   'empList.archive.cancel': '取消',
   'empList.archive.alreadyArchived': '该员工已归档',

@@ -134,6 +134,10 @@ export class EmployeeVersionService {
     user?: AuthUser | null,
   ): Promise<EmployeeVersion> {
     const employee = await this.requireEmployee(employeeId);
+    // 与 createDraft 的归档守卫对称：归档员工已冻结，草稿也不允许再发布。
+    if (employee.status === "archived") {
+      throw new BadRequestException("已归档的员工不可发布版本");
+    }
     const version = await this.findVersion(employeeId, vid);
     if (version.status !== "draft") {
       throw new BadRequestException("仅草稿版本可发布");

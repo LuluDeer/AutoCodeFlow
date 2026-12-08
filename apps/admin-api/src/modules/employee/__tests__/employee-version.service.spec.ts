@@ -240,6 +240,19 @@ describe("EmployeeVersionService", () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it("(d2) 归档员工的草稿版本不可发布", async () => {
+    seedEmployee({ status: "archived" });
+    seedVersion({ id: "v1", version: 1 });
+
+    await expect(
+      service.publish("emp-1", "v1", USER as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    // 守卫在事务/触发器同步之前：既不进事务，也不重建触发器、不写审计。
+    expect(dataSourceStub.transaction).not.toHaveBeenCalled();
+    expect(triggerSync.syncTriggers).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
   it("版本不存在抛 NotFoundException", async () => {
     seedEmployee();
     await expect(service.findVersion("emp-1", "nope")).rejects.toBeInstanceOf(

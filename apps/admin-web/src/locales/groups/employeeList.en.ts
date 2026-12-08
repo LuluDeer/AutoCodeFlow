@@ -16,7 +16,7 @@ export default {
   'empList.action.detail': 'Details',
   'empList.action.archive': 'Archive',
   'empList.archive.confirm': 'Archive this employee?',
-  'empList.archive.confirmDesc': 'No new versions can be created after archiving; existing versions remain readable.',
+  'empList.archive.confirmDesc': 'After archiving, this employee\'s scheduled triggers are disabled and will no longer fire; no new versions can be created or published. Existing versions remain readable.',
   'empList.archive.ok': 'Archive',
   'empList.archive.cancel': 'Cancel',
   'empList.archive.alreadyArchived': 'This employee is archived',

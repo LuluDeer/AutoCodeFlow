@@ -57,7 +57,7 @@ export default {
 
   'empDetail.publish': '发布',
   'empDetail.publish.confirmTitle': '确认发布该版本？',
-  'empDetail.publish.confirmDesc': '发布后旧版本将标记为 deprecated；当前版本将切换到该版本。',
+  'empDetail.publish.confirmDesc': '发布后旧版本将标记为 deprecated；定时触发器会按新版本配置重建；当前版本立即切换到该版本并在线上生效。',
   'empDetail.publish.ok': '发布',
   'empDetail.publish.cancel': '取消',
   'empDetail.publishDone': '版本已发布',

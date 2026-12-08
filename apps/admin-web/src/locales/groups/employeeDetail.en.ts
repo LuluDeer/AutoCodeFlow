@@ -56,7 +56,7 @@ export default {
 
   'empDetail.publish': 'Publish',
   'empDetail.publish.confirmTitle': 'Publish this version?',
-  'empDetail.publish.confirmDesc': 'After publishing, previous versions will be marked deprecated, and the current version will switch to this one.',
+  'empDetail.publish.confirmDesc': 'After publishing, previous versions are marked deprecated; scheduled triggers are rebuilt from this version\'s configuration, and the current version switches to it immediately and goes live.',
   'empDetail.publish.ok': 'Publish',
   'empDetail.publish.cancel': 'Cancel',
   'empDetail.publishDone': 'Version published',
