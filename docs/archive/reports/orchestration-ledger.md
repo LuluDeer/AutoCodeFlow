@@ -2375,6 +2375,13 @@
 - 工作台：L4 真 PG/Redis/Nest/Chromium 覆盖 bootstrap 延迟、503 重试、SSE abort 重连与迟到 REST，4/4 绿；权威数据来自真 PG，不回退 running。
 - 边界：未走 admin-api DB kill 状态/属主守卫；resync_required 未稳定复现，生产 bundle+真栈抖动未覆盖。详见[第 253 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 274 — 2026-12-08（admin kill 全流程与生产 bundle 抖动验收）
+
+- 输入：`r254-kill-db`、`r254-wb-prod-jitter` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- kill：真 Nest DB 属主/admin 201 并落 killed/审计/事件/HTTP kill；非属主 403 无副作用，重复 kill 400 无重复副作用。
+- 工作台：生产 bundle + 真 PG/Redis/Nest/Chromium 抖动 4/4，bundle SHA `6cb22d50…`，浏览器全程只读。
+- 边界：kill executor 为 HTTP stub（真进程终止由 R273 覆盖）；pull、并发双 kill、SSRF、真实 resync_required 未覆盖。详见[第 254 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

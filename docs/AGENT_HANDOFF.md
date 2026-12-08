@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 254 轮 · admin kill 全流程与生产 bundle 抖动验收）
+
+本轮基于 `f9094919`，由 `r254-kill-db`、`r254-wb-prod-jitter` 两个新模型 agent 做独立真栈验收。lead 核对 DB/HTTP/事件副作用和 bundle 证据；本轮无产品代码改动。
+
+- **admin kill 全流程。** 真 PG/Redis + 真 Nest `POST /api/tasks/:id/executions/:execId/kill` 验证属主/admin、非属主和重复 kill：属主/admin 均 201，execution `running→killed`、`failureReason=killed`、endTime/duration/errorMessage/version 落库，审计 +1、真 HTTP kill 到执行器 ×1、`execution.killed` 事件 ×1；非属主 role=user 403 `TASK_NOT_OWNER`，DB/审计/kill HTTP/事件均无变化；重复 kill 400 `TASK_EXECUTION_TERMINAL`，所有副作用不增。throwaway DB 已 DROP、Redis DB15 已清空、executor HTTP stub 已停。
+- **生产 bundle 抖动。** 真 PG/Redis/Nest + `npm run build` 生产 bundle + `vite preview` + 真 Chromium 复跑 bootstrap 延迟、bootstrap 503+axios 重试、首条 SSE abort 重连和迟到 running REST 不回退：4/4 绿。入口是 `/assets/index-CQKKXPCU.js`，无 `/@vite/client`；聚合 bundle SHA-256 `6cb22d50…`。真 DB 每会话 3 steps / 1 resultJson / 1 artifact / 5 events（session_finished@5），浏览器运行后全部只读，权威值来自真 PG。
+- **验收级别与边界。** kill 为 L3 真进程内集成（executor 为 HTTP stub，真实进程终止由第 253 轮覆盖）；工作台为 L4 生产 bundle + 真栈，控制面只注入 REST 时序/失败与首条 SSE abort。未覆盖 PENDING/WAITING 执行、project-role editor、API-Key 主体、pull 模式命令队列、并发双 kill、SSRF 拒绝、真实 `resync_required`（需订阅队列溢出）。
+- **下一轮。** 继续覆盖并发双 kill、pull 模式 kill、真实 resync_required 溢出，以及 registry 锁文件安全 GC。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 253 轮 · kill HTTP 端点与工作台抖动真栈验收）
 
 本轮基于 `aa2142eb`，由 `r253-kill-http`、`r253-wb-jitter` 两个新模型 agent 做独立真栈验收。lead 核对副作用与清理；本轮无产品代码改动。
