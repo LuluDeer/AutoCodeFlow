@@ -61,6 +61,7 @@
 | [ADR-044](adr-044-enterprise-control-client-autonomy.md) | 企业管控 + 客户端自主工作台的治理边界——硬边界走引擎级 restrict deny（不可被 scope.locked/CLI flag/项目 allow/客户端 enabled:false 撤销），客户端自主限白名单内追加；N21 出域+分级标签/N11 Plan 闸门只收紧/N14 事件 invalidate+wait/N22 中台渠道只追加接收人/N26 CLI 共用策略引擎/N24 P4 待第三方能力触发| Accepted |
 | [ADR-045](adr-045-sop-release-four-eyes.md) | 方案卡发布的四眼审批与系统代理发布——业务人员 commit 落 draft 后建 sop_publish 审批单（session.createdBy=user:username 作四眼申请人、contentHash 锚定），主管 grant 端点四眼强制自批校验（phrase 端点禁用），系统代理 consume+publish(publishedBy=agent:tool-call)；业务人员永不拿 publish 权，发布权=指令注入权是 ADR-044 硬边界 | Accepted |
 | [ADR-046](adr-046-digital-employee-identity.md) | 数字员工身份与权限——双身份 on-behalf-of（actor=employee_id 定上限、subject=principal_id 定数据边界）；四层 scope `[managed, employee, grant, session]` 扩层不改 any-deny 算法；grant 只收窄（有效能力=岗位∩grant，无记录 403）；记忆按「员工×用户」隔离、不做岗位继承、离职归档走审批 | Proposed |
+| [ADR-047](adr-047-digital-employee-phase1-evaluation-and-grants.md) | 数字员工 Phase 1 表结构冻结与四层求值落库——`employee_grant` / `node` / `agent_thread` / `memory` 四张表 DDL 草案；D-42 收窄落库（子集触发器 + 部分唯一索引 + 求值求交）；D-41 隔离落库（归属键 NOT NULL + 域 CHECK + 隔离键前缀索引）；四层求值链路与 reason 码；增量迁移边界与 Phase 2 钩子 | Proposed |
 
 ## DOC-04 覆盖状态
 
