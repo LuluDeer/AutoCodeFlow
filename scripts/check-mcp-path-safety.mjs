@@ -24,13 +24,18 @@
  *     或 `const qs = p.toString()` 的 `qs` —— 放行（query 串已被百分号编码）；
  *  ④ **`encodeURIComponent(slug)`** —— 放行（slug 是显式编码过的）；
  *  ⑤ **校验过的 API 响应值**：形如 `app.id` / `tpl.id` 的成员表达式，必须能在**同一块**
- *     里找到 `UUID_PATH_ID.safeParse(<同表达式>).success` / `UUID_SHAPE.test(<同表达式>)`
- *     / `RFC_UUID_ID.safeParse(<同表达式>)`（即两处 R249 修复的形状）—— 放行；
+ *     里找到**支配该调用点**的 if/return guard：`if (!UUID_PATH_ID.safeParse(app.id).success)`
+ *     / `if (!UUID_SHAPE.test(app.id))` 后紧跟 return/throw（覆盖同作用域后续调用），或
+ *     `if (UUID_SHAPE.test(app.id)) { call(...) }`（只覆盖 then 分支）。
+ *     间接布尔量 `const ok = UUID_SHAPE.test(x.id); if (ok) …` 按别名等价还原成直形；
+ *     R251 前是「块内任何位置出现同形校验即放行」（会借用到另一分支），已收紧；
  *  ⑥ **其余一律红**：`rows.find(...).id`、`res.id` 这类未校验响应值、改成 `z.string()`
  *     的入参、凭空出现的标识符、以及 path 存进变量再传（`call(method, path)`，静态看不到）。
  *
  * 允许类②刻意要求「绑定在同一个 `server.tool` 块里」：跨块借用别的工具的校验等于没校验。
- * 允许类⑤刻意要求「表达式逐字同形」：`UUID_SHAPE.test(a.id)` 不能替 `b.id` 背书。
+ * 允许类⑤刻意要求「表达式逐字同形 + 同一控制路径」：`UUID_SHAPE.test(a.id)` 既不能替
+ * `b.id` 背书，也不能替另一条分支上的 `a.id` 背书。模块级 `*_SCHEMA` 常量名和 schema
+ * 绑定只在**剥掉注释后**的代码里认（R251），注释里写一遍不算引用。
  *
  * ## 结构红（判据面塌了 ⇒ exit 1，绝不退化成「0 处违规」）
  *
@@ -54,15 +59,23 @@
  *
  * ## 盲区（写清是为了能被反证，不是为了免责）
  *
- *  · **同块内的跨调用借用**：同一 `server.tool` 块里先校验了 `a.id`、后面又在另一条分支
- *    未校验地使用 `a.id`，类⑤仍会放行（文本判据没有控制流信息）；
- *  · **间接校验**：`const ok = UUID_SHAPE.test(x.id); if (ok) call(..., `/x/${x.id}`)`
- *    —— 中间变量不为本守卫所识别，会误报，需写成 `if (UUID_SHAPE.test(x.id))` 直形；
+ * **R251 已反证并收口的三处**（selftest 正例 + 反证⑥⑦⑧ 钉住）：
+ *  · ~~同块内的跨调用借用~~：R251 起校验必须**支配**该调用点（分支 guard 只盖 then 体；
+ *    return guard 只盖同/子作用域里其后的调用），兄弟分支复用同一表达式不再放行；
+ *  · ~~间接校验误报~~：`const ok = validator(expr); if (ok) …` / `if (!ok) return; …`
+ *    作为布尔别名安全支持（selftest 正例），不再要求改写直形；
+ *  · ~~注释里的 `*_SCHEMA` 误绿~~：模块级 schema 声明与块内引用都先 `stripComments` 再判定。
+ *
+ * 仍在的边界（如实）：
  *  · **泛型/箭头里的 `>`**：`call<Awaited<B>>(...)` 的类型参数配对是手写的浅解析，
  *    当前仓库的 `call<…>` 都是对象字面量类型，不在边界上；
  *  · **非 `call()` 的 URL 拼装**：`fetch`/`api.get` 等其它 sink 不在判据面；
  *  · **query 内容**：类③只证明「走了 URLSearchParams/encodeURIComponent」，不判 query
- *    键是否合法（那是 check-consumer-routes / check-query-param-required 的面）。
+ *    键是否合法（那是 check-consumer-routes / check-query-param-required 的面）；
+ *  · **守卫形态**：只认 `if (validator(expr))` / `if (!validator(expr)) return|throw` 两种
+ *    直形（含布尔别名）；`&&`/`||` 组合与三元里的短路校验都不认，宁可红不可漏；
+ *  · **嵌套实参里的校验器**：`validator(rows.find(...).id)` 这类带嵌套括号的实参，轻量
+ *    切参只取到第一层，仍按未校验响应值报红（保守）。
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -70,6 +83,7 @@ import { fileURLToPath } from "node:url";
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
+import { stripComments } from "./lib/strip-comments.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 // 必须在任何可能抛错的 import 之前打印：崩了 vs 零用例要能被哨兵分开看。
 printCoverageBanner(import.meta.url, "expectExit");
@@ -333,6 +347,153 @@ export function scanSource(src, file) {
   return calls;
 }
 
+/* ──────────────────────────── 控制路径守卫（R251） ──────────────────────────── */
+
+/** 找 `(` 的配对 `)`（跳过 trivia 与嵌套括号）。 */
+function findParenClose(src, open, file) {
+  let depth = 0;
+  let i = open;
+  while (i < src.length) {
+    const j = skipTrivia(src, i, file);
+    if (j !== i) { i = j; continue; }
+    const ch = src[i];
+    if (ch === "(") { depth += 1; i += 1; continue; }
+    if (ch === ")") {
+      depth -= 1; i += 1;
+      if (depth === 0) return i - 1;
+      continue;
+    }
+    i += 1;
+  }
+  throw new StructureError(`${file}:${lineAt(src, open)} if 条件没有闭合的 \`)\``);
+}
+
+/**
+ * 每个偏移处的花括号作用域路径（从外到内的开括号下标）。
+ * 只看代码里的括号：注释/字符串/模板/正则由 skipTrivia 整段跳过。
+ */
+function scopePaths(src, file) {
+  const paths = new Array(src.length + 1);
+  const stack = [];
+  let i = 0;
+  while (i < src.length) {
+    const j = skipTrivia(src, i, file);
+    if (j !== i) {
+      for (let k = i; k < j; k += 1) paths[k] = stack.slice();
+      i = j;
+      continue;
+    }
+    const ch = src[i];
+    if (ch === "{") { stack.push(i); i += 1; paths[i] = stack.slice(); continue; }
+    if (ch === "}") { stack.pop(); i += 1; paths[i] = stack.slice(); continue; }
+    paths[i] = stack.slice();
+    i += 1;
+  }
+  paths[src.length] = stack.slice();
+  return paths;
+}
+
+/** `const ok = VALIDATOR(expr)`（或 `.success`）的布尔别名：ok → expr。 */
+function validatorAliases(code) {
+  const map = new Map();
+  const re = new RegExp(
+    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*` +
+      `(${ALLOWED_RESPONSE_VALIDATORS.join("|")})\\s*\\.\\s*(?:safeParse|test)\\s*\\(([^)]*?)\\)`,
+    "g",
+  );
+  for (const m of code.matchAll(re)) map.set(m[1], norm(m[3]));
+  return map;
+}
+
+/** if 条件 → `{ expr, negated }`；只认校验器直形或已登记的布尔别名。 */
+function parseGuardCondition(cond, aliases) {
+  let text = norm(cond);
+  let negated = false;
+  for (;;) {
+    const m = /^!\s*([\s\S]+)$/.exec(text);
+    if (!m) break;
+    negated = !negated;
+    text = norm(m[1]);
+  }
+  const direct = new RegExp(
+    `^(${ALLOWED_RESPONSE_VALIDATORS.join("|")})\\s*\\.\\s*(?:safeParse|test)\\s*\\(([^)]*?)\\)` +
+      `(?:\\s*\\.\\s*success)?$`,
+  ).exec(text);
+  if (direct) return { expr: norm(direct[2]), negated };
+  if (/^[A-Za-z_$][\w$]*$/.test(text) && aliases.has(text)) {
+    return { expr: aliases.get(text), negated };
+  }
+  return null;
+}
+
+/** if 体：有花括号取花括号区间，否则取到下一条语句结束（含单句 guard）。 */
+function ifBodySpan(code, from, file) {
+  let k = skipTrivia(code, from, file);
+  if (code[k] === "{") {
+    const close = findBraceClose(code, k + 1, file);
+    return { start: k, end: close + 1, text: code.slice(k + 1, close) };
+  }
+  const start = k;
+  let depth = 0;
+  while (k < code.length) {
+    const j = skipTrivia(code, k, file);
+    if (j !== k) { k = j; continue; }
+    const ch = code[k];
+    if ("([{".includes(ch)) { depth += 1; k += 1; continue; }
+    if (")]}".includes(ch)) {
+      if (depth === 0) return { start, end: k, text: code.slice(start, k) };
+      depth -= 1; k += 1; continue;
+    }
+    if (ch === ";" && depth === 0) return { start, end: k + 1, text: code.slice(start, k + 1) };
+    if (ch === "\n" && depth === 0 && k > start) return { start, end: k, text: code.slice(start, k) };
+    k += 1;
+  }
+  return { start, end: k, text: code.slice(start, k) };
+}
+
+/**
+ * 同一控制路径上的校验守卫：
+ *  · `if (validator(expr)) { … }` / `if (validator(expr)) stmt` —— 只覆盖 then 体；
+ *  · `if (!validator(expr)) return/throw;` —— 覆盖**同作用域及其子作用域**里该语句之后的调用。
+ * `const ok = validator(expr); if (ok) …` 由 validatorAliases 等价还原成直形。
+ */
+function collectGuards(code, file, paths) {
+  const guards = [];
+  const aliases = validatorAliases(code);
+  for (const m of code.matchAll(/\bif\s*\(/g)) {
+    const open = m.index + m[0].length - 1;
+    let close;
+    try { close = findParenClose(code, open, file); }
+    catch { continue; } // 括号未闭合已由 scanSource/parseTemplate 判结构红，这里不重复报
+    const parsed = parseGuardCondition(code.slice(open + 1, close), aliases);
+    if (!parsed) continue;
+    let body;
+    try { body = ifBodySpan(code, close + 1, file); }
+    catch { continue; } // 花括号未闭合 ⇒ 结构红由扫描器报，这里不再重复
+    const scopePath = paths[m.index] ?? [];
+    const negatedReturn = parsed.negated && /\b(?:return|throw)\b/.test(body.text);
+    if (parsed.negated && !negatedReturn) continue; // 取反却没提前退出 ⇒ 不构成守卫
+    guards.push({
+      expr: parsed.expr,
+      mode: negatedReturn ? "return" : "branch",
+      start: m.index,
+      end: body.end,
+      bodyStart: body.start,
+      bodyEnd: body.end,
+      scopePath,
+    });
+  }
+  return guards;
+}
+
+/** guard 是否支配这个调用点：作用域是同一条（或祖先），且位置落在 guard 覆盖的区间内。 */
+function coversCall(guard, callOffset, paths) {
+  const cp = paths[callOffset] ?? [];
+  if (!guard.scopePath.every((v, i) => cp[i] === v)) return false;
+  if (guard.mode === "return") return callOffset > guard.end;
+  return callOffset >= guard.bodyStart && callOffset <= guard.bodyEnd;
+}
+
 /* ──────────────────────────── 逐块证据抽取 ──────────────────────────── */
 
 /** `server.tool(` 的块边界：每个块的证据只在本块内生效（防跨工具借用校验）。 */
@@ -370,47 +531,44 @@ function extractBindings(text) {
  */
 export function moduleSchemas(src, file = "module") {
   const map = new Map();
+  const code = stripComments(src); // 注释里的假声明/假常量名不给背书（R251）
   const decl = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g;
-  for (const m of src.matchAll(decl)) {
-    const open = src.indexOf("{", m.index + m[0].length - 1);
+  for (const m of code.matchAll(decl)) {
+    const open = code.indexOf("{", m.index + m[0].length - 1);
     let close;
-    try { close = findBraceClose(src, open + 1, file); }
+    try { close = findBraceClose(code, open + 1, file); }
     catch { continue; } // 非对象字面量的声明（如 `const x = {…}` 被截断）不是本守卫的取数面
-    const bindings = extractBindings(src.slice(open + 1, close));
+    const bindings = extractBindings(code.slice(open + 1, close));
     if (bindings.size > 0) map.set(m[1], bindings);
   }
   return map;
 }
 
-export function blockEvidence(blockSrc, schemas = new Map()) {
-  const validatedInputs = extractBindings(blockSrc);
+export function blockEvidence(blockSrc, schemas = new Map(), file = "block") {
+  const code = stripComments(blockSrc); // R251：注释里的 *_SCHEMA 名字不给出任何背书
+  const validatedInputs = extractBindings(code);
   for (const [name, bindings] of schemas) {
-    if (!new RegExp(`\\b${name}\\b`).test(blockSrc)) continue;
+    if (!new RegExp(`\\b${name}\\b`).test(code)) continue;
     for (const v of bindings) validatedInputs.add(v);
   }
 
   const queryVars = new Set();
-  for (const m of blockSrc.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+URLSearchParams\s*\(/g)) {
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+URLSearchParams\s*\(/g)) {
     queryVars.add(m[1]);
   }
-  for (const m of blockSrc.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*\.\s*toString\s*\(\s*\)/g)) {
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*\.\s*toString\s*\(\s*\)/g)) {
     if (queryVars.has(m[2])) queryVars.add(m[1]);
   }
 
-  const validatedExprs = new Set();
-  const vre = new RegExp(
-    `\\b(${ALLOWED_RESPONSE_VALIDATORS.join("|")})\\s*\\.\\s*(?:safeParse|test)\\s*\\(([^)]*?)\\)`,
-    "g",
-  );
-  for (const m of blockSrc.matchAll(vre)) validatedExprs.add(norm(m[2]));
-
-  return { validatedInputs, queryVars, validatedExprs };
+  const paths = scopePaths(code, file);
+  const guards = collectGuards(code, file, paths);
+  return { validatedInputs, queryVars, guards, paths };
 }
 
 /**
  * 单一 path 插值的分类。返回 `{ ok, kind }`；`kind` 用于报告与 selftest 断言。
  */
-export function classify(expr, evidence) {
+export function classify(expr, evidence, callOffset = 0) {
   const e = norm(expr);
   if (/^encodeURIComponent\s*\(/.test(e)) return { ok: true, kind: "encodeURIComponent slug" };
   if (/^[A-Za-z_$][\w$]*$/.test(e)) {
@@ -418,7 +576,11 @@ export function classify(expr, evidence) {
     if (evidence.queryVars.has(e)) return { ok: true, kind: "URLSearchParams query" };
     return { ok: false, kind: "未校验的入参插值", expr: e };
   }
-  if (evidence.validatedExprs.has(e)) return { ok: true, kind: "校验过的 API 响应值" };
+  if (evidence.paths && (evidence.guards ?? []).some(
+    (g) => g.expr === e && coversCall(g, callOffset, evidence.paths),
+  )) {
+    return { ok: true, kind: "校验过的 API 响应值（同一控制路径）" };
+  }
   return { ok: false, kind: "未校验的 API 响应值", expr: e };
 }
 
@@ -520,11 +682,17 @@ export function check(root = REPO_ROOT) {
       }
       const block = blocks.filter((b) => b.start <= callSite.offset).pop();
       const blockSrc = block ? src.slice(block.start, block.end) : src;
-      const evidence = blockEvidence(blockSrc, schemas);
+      const callOffset = block ? callSite.offset - block.start : callSite.offset;
+      let evidence;
+      try { evidence = blockEvidence(blockSrc, schemas, rel); }
+      catch (err) {
+        structural.push(`${rel}:${callSite.line} 控制路径证据抽取失败：${err.message}`);
+        continue;
+      }
       for (const { expr, line } of exprs) {
         interpolations += 1;
         fileInterps += 1;
-        const verdict = classify(expr, evidence);
+        const verdict = classify(expr, evidence, callOffset);
         if (verdict.ok) {
           allowed += 1;
           continue;
@@ -756,7 +924,95 @@ export function selftest() {
       });
     });
 
-  // ⑥ path 存进变量再传 ⇒ 结构红（不许静默跳过）。
+  // ⑥ R251 正例：间接布尔校验（const ok = validator(expr) + if(ok)/if(!ok)）安全支持，不误报。
+  withRepo("正例 R251：间接布尔校验 const ok = validator(expr) + if(ok)/if(!ok) ⇒ exit 0",
+    {
+      prelude: [
+        "      const x = { id: '' };",
+        "      const y = { id: '' };",
+        "      const ok = UUID_SHAPE.test(x.id);",
+        "      const ok2 = UUID_PATH_ID.safeParse(y.id).success;",
+        "      if (ok) {",
+        '        const rx = await call<unknown>("GET", `/indirect/x/${x.id}`);',
+        "      }",
+        "      if (!ok2) return;",
+        '      const ry = await call<unknown>("GET", `/indirect/y/${y.id}`);',
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 0,
+        contains: ["0 处未校验 path 插值"],
+        absent: ["未校验的 API 响应值"],
+        label: "间接布尔校验正例",
+      });
+    });
+
+  // ⑦ R251 反证：if 守卫只覆盖 then 分支；else 分支复用同一表达式必须红。
+  withRepo("反证⑥ R251：if 守卫只覆盖 then 分支，else 分支复用同一表达式未校验 ⇒ exit 1",
+    {
+      prelude: [
+        "      const a = { id: '' };",
+        "      if (UUID_SHAPE.test(a.id)) {",
+        '        const r1 = await call<unknown>("GET", `/guarded/${a.id}`);',
+        "      } else {",
+        '        const r2 = await call<unknown>("GET", `/unguarded/${a.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "a.id", "未校验的 API 响应值"],
+        absent: ["0 处未校验 path 插值"],
+        label: "跨分支借用反例",
+      });
+    });
+
+  // ⑧ R251 反证：分支内的 return guard 不支配兄弟分支的同一表达式。
+  withRepo("反证⑦ R251：分支内的 return guard 不支配兄弟分支的同一表达式 ⇒ exit 1",
+    {
+      prelude: [
+        "      const b = { id: '' };",
+        "      if (flag) {",
+        "        if (!UUID_SHAPE.test(b.id)) return;",
+        '        const r1 = await call<unknown>("GET", `/inner/${b.id}`);',
+        "      } else {",
+        '        const r2 = await call<unknown>("GET", `/outer/${b.id}`);',
+        "      }",
+      ].join("\n"),
+    }, (repo) => {
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验 path 插值 1 处", "b.id"],
+        absent: ["0 处未校验 path 插值"],
+        label: "跨作用域 return guard 反例",
+      });
+    });
+
+  // ⑨ R251 反证：模块级 *_SCHEMA 只出现在注释里 ⇒ 不给出任何背书。
+  withRepo("反证⑧ R251：模块级 *_SCHEMA 只出现在注释里不给出背书 ⇒ exit 1",
+    { bindings: { taskId: "z.string()" } }, (repo) => {
+      const rel = MCP_TOOLS_ENTRY;
+      let src = readFileSync(join(repo.dir, rel), "utf8");
+      src = src.replace(
+        'import type { ApiCall } from "./shared";',
+        'import type { ApiCall } from "./shared";\n' +
+          "const UPDATE_TASK_SCHEMA = { taskId: UUID_PATH_ID };",
+      );
+      src = src.replace(
+        '      const params = new URLSearchParams({ page: "1" });',
+        "      // 按 UPDATE_TASK_SCHEMA 的口径校验 taskId\n" +
+          '      const params = new URLSearchParams({ page: "1" });',
+      );
+      writeFileSync(join(repo.dir, rel), src, "utf8");
+      expectExit(run(repo), {
+        code: 1,
+        contains: ["未校验的入参插值", "taskId"],
+        absent: ["0 处未校验 path 插值"],
+        label: "注释里的 SCHEMA 反例",
+      });
+    });
+
+  // ⑩ path 存进变量再传 ⇒ 结构红（不许静默跳过）。
   withRepo("反证④：path 存进变量再 call(method, path) ⇒ exit 1 结构红「不是字面量」",
     { calls: [] }, (repo) => {
       const rel = MCP_TOOLS_ENTRY;

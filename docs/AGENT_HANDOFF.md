@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 251 轮 · 广播活性边界与 MCP path 控制路径守卫）
+
+本轮基于 `e488e175`，由 `r251-broadcast-defer`、`r251-path-guard-flow` 两个新模型 agent 推进。lead 复核差异、脚本与真栈证据。
+
+- **广播活性边界。** 真 PG/Redis + 真 Nest 扫描体验证三个分支：一个 ONLINE+fresh 目标与一个 OFFLINE 目标共存时，executor/scheduler 扫描均 defer，保持 running、不释放、不 kill；目标行被物理删除（解析为 null）与 OFFLINE 混合时，按生产扫描体结论终态化，仅对可解析 OFFLINE 目标释放/kill；17 个目标超过 executor 16 上限时保守跳过，不终态化、不释放、不 kill。4/4 断言通过。边界：scheduler 超上限、混合存活超上限、无目标集合广播行、`@Cron` 包装/leader 门禁和 L4 浏览器未覆盖。
+- **MCP path 控制路径。** `check-mcp-path-safety.mjs` 原先把“块内任意位置出现过 `validator(expr)`”当作校验，存在兄弟分支借用；现在删除扁平放宽，改为作用域路径 + guard 覆盖区间：直形 `if (validator(expr))` 只覆盖 then 体，`if (!validator(expr)) return/throw` 覆盖同/子作用域后续调用。安全支持 `const ok = validator(expr); if (ok)` 间接布尔，避免误报；用等长剥注释后再判定模块级 `*_SCHEMA`，堵住注释误绿。selftest 9→13，旧口径两个漏报样例均转红；真仓仍 16 文件/71 call/66 插值、0 拒绝；guard-wired 124/124、liveness 103/113（91.2%）通过。
+- **验收级别。** 广播为 L3 真进程内集成，path 守卫为静态判据 + 黑盒 selftest。守卫的绿灯只证明静态控制路径同形，不证明运行期值安全；`&&`/`||`、三元、嵌套实参和 `continue/break` 仍保守报红。
+- **下一轮。** 继续覆盖广播剩余分支、工作台真栈网络抖动和 MCP 守卫组合条件误报治理。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 250 轮 · MCP path 机械守卫与广播完整扫描/kill 扇出）
 
 本轮基于 `ade74462`，由 `r250-path-guard`、`r250-broadcast-full` 两个新模型 agent 推进。lead 接手 CI 与 atlas 计数，复核并集成。

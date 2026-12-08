@@ -267,7 +267,7 @@
     "gen:error-i18n": "node scripts/gen-error-i18n.mjs",
     "check:error-i18n-drift": "node scripts/gen-error-i18n.mjs --check",
     "check:error-migration": "node scripts/check-error-migration.mjs --selftest && node scripts/check-error-migration.mjs",
-    "//check:mcp-path-safety": "R250：MCP `call(method, path)` 的 path 模板插值静态守卫。R249 只把 deploy_app / create_task_from_template 两处响应 id 直拼 path 改掉，仍靠逐调用点约定；本守卫扫 tools.ts + tools/ 递归下所有 .ts，按块抽取 schema 绑定（含模块级 *_SCHEMA 常量）/ URLSearchParams / encodeURIComponent / 同表达式 UUID 校验四类证据，拒绝未校验的响应值与降级成 z.string() 的入参，path 存变量再传按结构红点名。零依赖、离线、秒级；--selftest 9 例（正例控制组 + 两处 R249 修复同形正例 + 旧缺陷反例必须红）。",
+    "//check:mcp-path-safety": "R250/R251：MCP `call(method, path)` 的 path 模板插值静态守卫。R249 只把 deploy_app / create_task_from_template 两处响应 id 直拼 path 改掉，仍靠逐调用点约定；本守卫扫 tools.ts + tools/ 递归下所有 .ts，按块抽取 schema 绑定（含模块级 *_SCHEMA 常量）/ URLSearchParams / encodeURIComponent / 同表达式 UUID 校验四类证据，拒绝未校验的响应值与降级成 z.string() 的入参，path 存变量再传按结构红点名。R251 补强三处自述盲区：校验必须支配同一 path 表达式的调用点（if/return guard 直形，兄弟分支复用不再放行）、间接布尔别名 const ok=validator(expr)+if(ok)/if(!ok) 安全支持不误报、模块级 *_SCHEMA 名与块内引用先剥注释再判定。零依赖、离线、秒级；--selftest 13 例（原 9 例 + 4 例 R251 正/反证）。",
     "check:mcp-path-safety": "node scripts/check-mcp-path-safety.mjs --selftest && node scripts/check-mcp-path-safety.mjs",
     "check:mcp-error-hints": "node scripts/check-mcp-error-hints.mjs --selftest && node scripts/check-mcp-error-hints.mjs",
     "check:mcp-admin-dto-reconcile": "node scripts/check-mcp-admin-dto-reconcile.mjs --selftest && node scripts/check-mcp-admin-dto-reconcile.mjs",

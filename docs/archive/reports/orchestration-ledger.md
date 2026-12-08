@@ -2354,6 +2354,13 @@
 - 广播：真服务扫描体三场景（executor lost / callback winner / scheduler stale）+ 重复扫描 + 重复回调，4/4；槽位与 kill 都只发生一次，未跑 @Cron/真实执行器端点。
 - 文档计数按现场同步：admin-api 9735、executor-node 99/1608、admin-web 510、registry 228。详见[第 250 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 271 — 2026-12-08（广播活性边界与 MCP path 控制路径守卫）
+
+- 输入：`r251-broadcast-defer` 真栈验收、`r251-path-guard-flow` 守卫增强，均显式新模型。
+- 广播：ONLINE+fresh defer、删除目标与 OFFLINE 混合、17 目标超 16 上限保守跳过，4/4；scheduler 超上限等分支未覆盖。
+- MCP：path 守卫从“块内出现过校验”改为控制路径/作用域覆盖，支持安全间接布尔，剥注释判定 schema；selftest 13/13，真仓 66/66，wired/liveness 绿。
+- 验收级别：广播 L3 真进程内集成；守卫静态 + 黑盒 selftest。详见[第 251 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
