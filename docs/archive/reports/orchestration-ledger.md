@@ -2424,6 +2424,13 @@
 - scheduler：按地址冲槽 PG 21000 降级 best-effort，COVER_EARLY 不再吞 kill；3 suites 242/242。
 - 边界：删除应用真栈、executor heartbeat/task wrapper 的同类 21000 阻断、用户可见“未通知”仍待后续。详见[第 260 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 281 — 2026-12-08（冲销 wrapper、删除审计与歧义真栈）
+
+- 输入：`r261-wrapper-best-effort`、`r261-delete-fanout-real`、`r261-audit-id`，显式新模型。
+- wrapper：heartbeat/task 无 id 冲槽失败降级 best-effort，后续 notify/终态事件不再被 PG 21000 吞掉。
+- 删除 fanout：真 Nest 18/18，ambiguous 审计文案正确、零 push/入队，正向对照有效；审计主键 snapshot 修复 remove 清空 app.id 导致 resourceId/appId 丢失。
+- 合并回归 admin-api 4 suites 692/692；边界：wrapper 与审计主键仍为单测级，需真 PG 复核。详见[第 261 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

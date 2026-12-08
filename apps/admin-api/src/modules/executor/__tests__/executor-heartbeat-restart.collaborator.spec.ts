@@ -7,6 +7,8 @@ import {
 } from "../executor-heartbeat-restart.collaborator";
 import type { Executor } from "../entities/executor.entity";
 import type { TaskExecution } from "../../task/entities/task-execution.entity";
+// R261：按地址冲销 util 的 PG 21000 注入点（commonjs named import ⇒ 可在用例内 spy）。
+import * as blockStrategyGate from "../../task/block-strategy-gate";
 
 /**
  * T1-B3c 的独立单测（**不走 DI 装配**，`new ExecutorHeartbeatRestart({...})` 直构）。
@@ -276,6 +278,46 @@ describe("ExecutorHeartbeatRestart（T1-B3c 独立单测）", () => {
         `"id" = (SELECT "id" FROM "executors" WHERE "address" = :addr)`,
         { addr: "10.0.0.5:3002" },
       );
+    });
+
+    // R261（真栈阻断）：同址多 pull executor 时按地址冲销命中 PG 21000。
+    // 旧实现直接 await util ⇒ 异常冒泡，executor.service.detectLostExecutionsBody
+    // 的 release→notify 链断（notify 不执行）。修后 wrapper 只 warn，调用方继续。
+    // util 自身保守失败语义不动（仍由 util 抛出，其它调用点照旧）。
+    it("R261: address release failure (PG 21000) only warns — caller continues past the wrapper", async () => {
+      const { deps, warn } = makeDeps();
+      const collab = new ExecutorHeartbeatRestart(deps);
+      const pg21000 = Object.assign(
+        new Error(
+          "more than one row returned by a subquery used as an expression",
+        ),
+        { code: "21000" },
+      );
+      const utilSpy = jest
+        .spyOn(blockStrategyGate as any, "releaseExecutorSlotByAddress")
+        .mockRejectedValueOnce(pg21000);
+
+      try {
+        let callerContinued = false;
+        await expect(
+          (async () => {
+            await collab.releaseExecutorSlot("10.0.0.5:3002");
+            // 调用方（detectLostExecutionsBody 的 notify）只有在不抛出时才执行。
+            callerContinued = true;
+          })(),
+        ).resolves.toBeUndefined();
+
+        expect(callerContinued).toBe(true);
+        expect(utilSpy).toHaveBeenCalledWith(
+          expect.anything(),
+          "10.0.0.5:3002",
+        );
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("failed to release executor slot"),
+        );
+      } finally {
+        utilSpy.mockRestore();
+      }
     });
   });
 

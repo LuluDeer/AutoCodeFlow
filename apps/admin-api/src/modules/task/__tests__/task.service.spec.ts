@@ -3306,6 +3306,28 @@ describe("TaskService (__tests__)", () => {
   });
 
   describe("handleCallback", () => {
+    // R261 边界：零地址（WAITING/广播 winner 行）早退——不查 util、不 warn。
+    it("R261 boundary: zero address early-returns without touching the util or warning", async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      try {
+        await expect(
+          (service as any).releaseExecutorSlot(null),
+        ).resolves.toBeUndefined();
+        await expect(
+          (service as any).releaseExecutorSlot(undefined),
+        ).resolves.toBeUndefined();
+        expect(mockedReleaseSlot).not.toHaveBeenCalled();
+        expect(mockedReleaseSlotById).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("Failed to release executor slot"),
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
     // F-11（并行改动）：execution 查询从逐条 findOne 改为批量
     // find({ where: { id: In(ids) } })。各用例仍按旧习惯用
     // findOne.mockResolvedValue(exec) 装配单条 execution——这里把 find 桥接
@@ -3328,6 +3350,65 @@ describe("TaskService (__tests__)", () => {
       ]);
       expect(exec.status).toBe(ExecutionStatus.SUCCESS);
       expect(result[0].success).toBe(true);
+    });
+
+    // R261（真栈阻断）：通用 wrapper `releaseExecutorSlot` 的无 id 分支直接 await
+    // 按地址冲销 ⇒ 同址多 pull executor 时 PG 21000 冒泡，ExecutionCallback 的
+    // release→emitTerminalEvent/notify 链断（旧实现本用例必红：success:false、0 emit）。
+    // 修后 wrapper 只 warn，调用方继续、终态事件照常发布；block-strategy-gate
+    // 的保守失败语义不动（仍由 util 抛出，其它调用点照旧）。
+    it("R261: generic-wrapper address release failure (PG 21000) is best-effort — terminal notify still runs", async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      const pg21000 = Object.assign(
+        new Error(
+          "more than one row returned by a subquery used as an expression",
+        ),
+        { code: "21000" },
+      );
+      mockedReleaseSlot.mockRejectedValueOnce(pg21000);
+      const exec = {
+        id: "e-r261",
+        taskId: "t-r261",
+        taskName: "r261-task",
+        status: ExecutionStatus.RUNNING,
+        executorAddress: "10.0.0.9:8002",
+        logs: "",
+      };
+      execRepo.findOne.mockResolvedValue(exec);
+      taskRepo.findOne.mockResolvedValue({
+        id: "t-r261",
+        alarmEmail: "ops@example.com",
+      });
+
+      try {
+        const result = await service.handleCallback([
+          {
+            executionId: "e-r261",
+            status: "failed",
+            errorMessage: "boom",
+            executorAddress: "10.0.0.9:8002",
+          },
+        ]);
+        expect(result[0].success).toBe(true);
+        // 关键：旧实现在这里断链，终态事件 0 次（红）；修后照常发布（绿）。
+        expect(eventBus.emit).toHaveBeenCalledWith(
+          DOMAIN_EVENTS.EXECUTION_FAILED,
+          expect.objectContaining({ executionId: "e-r261" }),
+        );
+        expect(mockedReleaseSlot).toHaveBeenCalledWith(
+          expect.anything(),
+          "10.0.0.9:8002",
+        );
+        // 无 executorId ⇒ 按地址回退，绝不走按 id 的无歧义冲销。
+        expect(mockedReleaseSlotById).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("Failed to release executor slot"),
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     // F-11（本轮审计）: 批量回调走一次 find({ id: In(ids) }) + Map——单条回调

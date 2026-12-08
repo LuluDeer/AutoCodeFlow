@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 261 轮 · 冲销 wrapper、删除审计与歧义真栈）
+
+本轮基于 `355f627b`，由 `r261-wrapper-best-effort`、`r261-delete-fanout-real`、`r261-audit-id` 三个新模型 agent 推进。lead 复核红绿、真栈副作用和审计主键。
+
+- **剩余冲销 wrapper。** `ExecutorHeartbeatRestart.releaseExecutorSlot` 与 `TaskService.releaseExecutorSlot` 的无 id 分支改为 best-effort：零地址早退，按地址冲销失败（含同址多 pull 的 PG 21000）只 warn，不再阻断后续 notify/终态事件；有 executorId 时仍走无歧义按 id 冲销。红例证明旧实现让 PG 21000 冒泡并吞掉后续流程，修后 heartbeat/task 路径继续。4 suites 803/803（agent 自测），合并回归 4 suites 692/692。
+- **删除 fan-out 真栈。** 隔离 PG/Redis + 真 Nest HTTP + 假执行器 stub，无 spy/repo override：`DELETE /api/applications/:id` 面对 legacy `executorId=null` + 同址两台 v2 pull executor，200/23ms 后应用与部署行真删除；审计 `application.remove.fanout` 的 failedTargets.error 含“地址匹配多条执行器，无法确定清理目标”，不含“no longer exists”；零 push、零入队。正向对照中 push executor 真收到 `app-stop` 与 `app-uninstall`，证明零 push 不是假阴性。18/18 真栈断言通过。
+- **审计主键快照。** 真栈发现 `repo.remove(app)` 会清空 TypeORM generated uuid，导致 fanout 审计 `resourceId=null`、`detail.appId` 缺失。删除前现在钉住 `stableAppId = app.id ?? id` 与 name 快照，fanout 审计使用快照；`application.delete` 审计仍以入参 id 为准。红例模拟 remove 清空实体 id，旧实现 resourceId undefined、修后为 app-1；application.service.spec 97/97，相关 app-deployment 17 suites 359/359。
+- **边界与下一轮。** wrapper 为单测/mock 注入 PG 21000，未跑真 PG 同址多行的 heartbeat/task 进程内集成；删除 fan-out 真栈用 HTTP stub，未做浏览器；审计主键修复未用真 PG 复验，但真栈缺陷根因已由第 261 轮实测确认。下一轮优先把审计主键修复放到真栈复核，并为 heartbeat/task wrapper 补真 PG 同址多行用例。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 260 轮 · fan-out 歧义文案与 scheduler 冲槽 best-effort）
 
 本轮基于 `d51d2e9f`，由 `r260-fanout-upgrade`、`r260-scheduler-slot` 两个新模型 agent 互斥推进。lead 复核真栈证据、单测与写面。

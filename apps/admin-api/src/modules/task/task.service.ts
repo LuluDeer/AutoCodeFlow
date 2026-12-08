@@ -4103,6 +4103,13 @@ export class TaskService implements OnModuleInit {
    * （不经地址标量子查询，同址多 pull executor 不会 PG 21000）；只有没有
    * executorId（存量行）才回退按地址。既有两个调用点都只传 address ⇒ 语义不变，
    * 「地址多行时按地址冲销保守失败」的语义保留在 block-strategy-gate。
+   *
+   * R261（第 261 轮）：**按地址**冲销降级为 best-effort。同址多 pull executor
+   * 时 util 的标量子查询抛 PG 21000（cardinality_violation）；util 刻意保持
+   * 保守失败语义不动（其它调用点照旧抛错），但本 wrapper 的调用方
+   * （`ExecutionCallback` 的 release→emitTerminalEvent/notify、kill 主链）绝不能
+   * 被收尾冲销阻断——只 warn 留证。有 executorId 时仍走按 id 无歧义冲销
+   * （既有分支，不吞错）；零地址早退（无槽位可冲销，不查询也不 warn）。
    */
   private async releaseExecutorSlot(
     address?: string | null,
@@ -4112,7 +4119,16 @@ export class TaskService implements OnModuleInit {
       await releaseExecutorSlotById(this.dataSource, executorId);
       return;
     }
-    await releaseExecutorSlotByAddress(this.dataSource, address);
+    if (!address) return;
+    try {
+      await releaseExecutorSlotByAddress(this.dataSource, address);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to release executor slot for ${address} (task callback path): ${
+          err instanceof Error ? err.message : String(err)
+        } — terminal event / notify proceeds (best-effort slot release)`,
+      );
+    }
   }
 
   /**

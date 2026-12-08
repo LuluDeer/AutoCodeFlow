@@ -159,8 +159,24 @@ export class ExecutorHeartbeatRestart {
    * 同规则）：地址命中多行时**保守跳过**而非盲减（失败方向选保守侧——少减一次
    * 只是该执行器被保守少派，多减一次会让别人的计数虚低而被超发打爆）。
    * 单行命中时行为与引入前逐字节一致。
+   *
+   * R261（第 261 轮）：按地址冲销降级为 **best-effort**。同址多 pull executor
+   * 时 util 的标量子查询会抛 PG 21000（cardinality_violation）；util 刻意保持
+   * 这个**保守失败语义**（宁可不冲销，也不盲减兄弟行），但冲销只是收尾动作——
+   * 绝不能让它阻断后面的 best-effort notify（`executor.service.ts`
+   * `detectLostExecutionsBody` 的 release→notify 串行链）。错误只 warn 留证，
+   * util 本身不改。零地址早退：无槽位可冲销，不查询也不 warn。
    */
   async releaseExecutorSlot(address?: string | null): Promise<void> {
-    await releaseExecutorSlotByAddress(this.manager, address);
+    if (!address) return;
+    try {
+      await releaseExecutorSlotByAddress(this.manager, address);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `REC-01/heartbeat: failed to release executor slot for ${address}: ${
+          err instanceof Error ? err.message : String(err)
+        } — lost-execution recovery / notify proceeds (best-effort slot release)`,
+      );
+    }
   }
 }
