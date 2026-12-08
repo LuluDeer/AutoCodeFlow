@@ -135,7 +135,7 @@ describe('callbacks atomic persistence (NETOPT-4)', () => {
 
     // 最终文件存在（payload + .meta）；目录里没有 .tmp 残留
     expect(jsonFiles()).toHaveLength(1);
-    expect(jsonFiles()[0]).toMatch(/^callback-\d+-\d+\.json$/);
+    expect(jsonFiles()[0]).toMatch(/^callback-\d+-\d+-[0-9a-f]{8}\.json$/);
     expect(fs.existsSync(path.join(callbackDir(), `${jsonFiles()[0]}.meta`))).toBe(true);
     expect(tmpFiles()).toEqual([]);
 
@@ -149,6 +149,52 @@ describe('callbacks atomic persistence (NETOPT-4)', () => {
       expect(writeIdx).toBeLessThan(renameIdx);
       const rename = events[renameIdx];
       expect(rename.tmp).toBe(`${target}.tmp`);
+    }
+  });
+
+  it('共享 WORK_DIR 的两进程同毫秒 + seq=0 写不同 executionId：两份 payload 与 meta 都保留', async () => {
+    // 模拟两个独立进程：各自 jest.resetModules() 得到全新的 persistenceSequence=0，
+    // 且强制 Date.now() 恒定 ⇒ 旧实现 callback-<T>-0.json 两进程互相覆盖（只活 1/2）。
+    const T = 1_700_000_000_000;
+    const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(T);
+
+    async function persistFor(
+      module: CallbackModule,
+      postMock: jest.Mock,
+      executionId: string,
+    ): Promise<void> {
+      const flight = deferred<{ status: number }>();
+      postMock.mockReturnValueOnce(flight.promise);
+      module.pushCallback({ executionId, status: 'success' });
+      module.startCallbackThread();
+      const stopping = module.stopCallbackThread();
+      await jest.advanceTimersByTimeAsync(10_000);
+      await stopping;
+    }
+
+    try {
+      // 进程 A：`cb` / `post` 由 beforeEach 加载（sequence=0）
+      await persistFor(cb, post, 'exec-proc-A');
+
+      // 进程 B：全新模块实例，sequence 重新从 0 起，Date.now() 仍是 T
+      const cbB = loadCallbackModule(dir);
+      const postB = (jest.requireMock('./admin-client') as { post: jest.Mock }).post;
+      postB.mockReset();
+      await persistFor(cbB, postB, 'exec-proc-B');
+
+      const files = jsonFiles();
+      expect(files).toHaveLength(2);
+      const ids = files
+        .map((f) => JSON.parse(fs.readFileSync(path.join(callbackDir(), f), 'utf8')) as Array<{ executionId: string }>)
+        .flat()
+        .map((i) => i.executionId)
+        .sort();
+      expect(ids).toEqual(['exec-proc-A', 'exec-proc-B']);
+      for (const f of files) {
+        expect(fs.existsSync(path.join(callbackDir(), `${f}.meta`))).toBe(true);
+      }
+    } finally {
+      dateNowSpy.mockRestore();
     }
   });
 

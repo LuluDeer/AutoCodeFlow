@@ -2304,6 +2304,13 @@
 - 真栈：隔离 PG/Redis + Nest 的收件箱 7/7、attemptseq 3/3、回调回包探针 1/1；桌面 bundle 重打后摘要 `9ec8884f…`、SHA `0aeb5e59…`。
 - 验收级别：浏览器 4 级；真 PG/Redis 进程内集成 3 级；执行器多进程/回环 HTTP 2–3 级。无桌面安装包与真中台多副本。详见[第 243 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 264 — 2026-12-08（工作台终态 synced 竞态 + 回调落盘跨进程唯一段）
+
+- 输入：`r244-synced` 主修、`r244-filename` 执行器切片、`r244-browser` 独立浏览器验收；三者文件边界互斥，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。
+- 工作台：终态 `synced.status` 不再等待详情 REST，先收敛状态；迟到 running REST 由既有 `keepLocalTerminal` 挡住。旧单测 5 红，修复后相邻 workbench 34/34；真实 Chromium 红 3/3、绿 3/3。
+- 执行器：普通失败回调文件名加入 4 字节随机段，修复共享 WORK_DIR 同毫秒撞名；callback 四份测试 39/39。桌面 ncc 重打，摘要 `c12396fb…`、SHA `ea7ac8ea…`。
+- 验收级别：浏览器级（真 Vite 产物 + Chromium + API/SSE 替身）与单测级（真实模块/文件替身）。未做真 PG/Redis 工作台重连或真双 OS 进程碰撞。详见[第 244 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

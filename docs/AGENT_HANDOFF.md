@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 244 轮 · 工作台终态 synced 竞态 + 回调落盘跨进程唯一段）
+
+本轮基于 `0751345c`，由 `r244-synced`、`r244-filename`、`r244-browser` 三个新模型 agent 并行推进。lead 完成差异复核、桌面打包与提交。
+
+- **工作台。** 后端 `synced.status` 是重放后的权威状态，但旧 hook 只在 REST 成功时落地终态；详情 REST 慢或失败会让 UI 永久停在“运行中”。现在 `useWorkbenchLiveSession.ts` 在终态 `synced` 帧的同步阶段先收敛 status，REST 仍照常补齐权威 steps；既有 `keepLocalTerminal` 保证迟到 running REST 不回退，旧 epoch 帧继续丢弃。
+- **执行器。** `persistFailedCallbacks` 的文件名加入 `crypto.randomBytes(4).toString('hex')`，与 `persistStoppedCallback` 一致。共享 `WORK_DIR` 的两个进程即使同毫秒、各自 seq=0 也不会覆盖整批终态回调；分片后缀 `-i` 和消费面 glob 不变。
+- **验收。** 工作台新测试旧实现 5 红、修复后 8/8；相邻 workbench 测试 34/34。真实生产 Vite 构建 + Chromium 的独立验收在旧构建上 3/3 红、修复后 3/3 绿，覆盖 REST 挂起、503 和迟到 running REST 不回退；浏览器验证使用 API/SSE 传输层替身，不证明真 admin-api/PG/Redis 或落库副作用。callback 四份测试 39/39。
+- **产物。** 桌面 ncc 重打，摘要 `c12396fb…`、SHA-256 `ea7ac8ea…`；漂移守卫全绿。E2E 接线、体量、文档检查通过。
+- **下一轮。** 继续按真实用户路径审计；优先验证工作台真 admin-api/PG/Redis 下的 SSE 重连，以及回调随机段在真实双 OS 进程下的碰撞反证。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 243 轮 · 收件箱降级口径、回调重启补投与逐项失败重投）
 
 本轮基于 `ab42ffd1`，由 `r243b-*` 新模型 agent 分四条用户路径并行推进，`r243b-realstack` 做真栈佐证，`r244b-*` 做下一轮只读预检。lead 完成差异复核、桌面打包、文档和提交。

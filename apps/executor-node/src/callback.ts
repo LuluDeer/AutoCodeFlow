@@ -392,14 +392,24 @@ function persistCallbackPayload(requests: CallbackRequest[], filename: string): 
 function persistFailedCallbacks(requests: CallbackRequest[]): void {
   const timestamp = Date.now();
   const sequence = persistenceSequence++;
+  // H-4 parity（python 侧同型）：文件名必须跨进程唯一——两个 executor-node
+  // 共享同一 WORK_DIR 时，同毫秒 + 各自进程内计数器从 0 起会互相覆盖整批
+  // 终态回调（本进程 seq 与对端 seq 都为 0 ⇒ 同一文件名）。sequence 仅保证
+  // 单进程内单调递增，进程间去重靠这里的随机段（与 persistStoppedCallback 同款）。
+  const unique = crypto.randomBytes(4).toString('hex');
   try {
     const chunks: CallbackRequest[][] = [];
     for (let i = 0; i < requests.length; i += CALLBACK_BATCH_SIZE) {
       chunks.push(requests.slice(i, i + CALLBACK_BATCH_SIZE));
     }
     chunks.forEach((chunk, index) => {
+      // 分片后缀 -i 语义保留：同一次 persist 的多块靠它区分，消费面仅按
+      // callback-*.json glob 读取，无需感知随机段。
       const suffix = chunks.length > 1 ? `-${index}` : '';
-      const filename = path.join(getCallbackDir(), `callback-${timestamp}-${sequence}${suffix}.json`);
+      const filename = path.join(
+        getCallbackDir(),
+        `callback-${timestamp}-${sequence}-${unique}${suffix}.json`,
+      );
       persistCallbackPayload(chunk, filename);
       logger.info(`Persisted ${chunk.length} failed callbacks to ${filename}`);
     });

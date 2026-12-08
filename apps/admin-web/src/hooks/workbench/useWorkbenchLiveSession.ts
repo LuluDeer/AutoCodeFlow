@@ -225,6 +225,16 @@ export function useWorkbenchLiveSession({
         // R261：终态 synced 的落库文本已在 REST steps 里完整存在；snapshot 是
         // 会话级累计文本，不能再改 steps，必须让位给权威 REST。
         const terminalSnapshot = status !== null && isTerminalStatus(status);
+        // R244：`synced.status` 是后端重放后重新 findById 得到的权威状态，必须
+        // 在帧的同步阶段先于 REST 落地。旧实现只把终态交给 REST 的
+        // applySnapshot，REST 慢/失败时 UI 会永久停在 running。这里只收敛
+        // status，不改 steps —— 终态 steps 仍由 REST 权威快照收敛。
+        if (terminalSnapshot && status !== null) {
+          const current = detailRef.current;
+          if (current && current.status !== status) {
+            setDetail({ ...current, status });
+          }
+        }
         // 后端 mid-stream 快照（content/reasoning）是比 REST 更新的一手数据：
         // 有它就合并本地尾部并跳过额外 REST，没有才回退到详情接口。
         const snapshot = parseWorkbenchLiveSnapshot(frame.snapshot);
