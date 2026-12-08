@@ -2541,6 +2541,13 @@
 - P1：handleFrame 帧级 seq 门挡住 role-conflict 路径同 seq 重放，甲甲→甲；P3：rebuildStream 保存恢复 replayTerminalSeen，终态 synced 关流恢复。
 - 合并 8 files 39/39，precommit 4/4；P1/P3 为单测级，待真浏览器专项。详见[第 277 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 298 — 2026-12-08（P1/P3 真后端 L4 红绿对照）
+
+- 输入：`r278-roleconflict-l4`、`r278-resync-close-l4`，显式新模型；本轮无产品代码改动。
+- role-conflict：真 SSE 原字节重放，当前源码 DOM 正文 1 次，回退帧级门 red bundle 2 次；DB 不变。
+- resync：真 durable 终态 + 真 resync 字节乱序，当前源码 closes=[1,2,3]，回退 P3 两行 red bundle stream#3 残留。
+- 级别：L4 真数据面 + 生产 bundle，red 为 sandbox 最小差异。详见[第 278 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

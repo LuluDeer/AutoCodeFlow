@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 278 轮 · P1/P3 真后端 L4 红绿对照）
+
+本轮基于 `1f9b4cc4`，由 `r278-roleconflict-l4`、`r278-resync-close-l4` 两个新模型 agent 做真后端 L4 红绿验收。lead 复核断言差异、DB/bundle 与资源清理；本轮无产品代码改动。
+
+- **role-conflict 同 seq 重放。** 真 PG/Redis/Nest `dist/main` + 真 JWT/ticket/SSE + 真生产 bundle + Chromium，真 durable token_delta(seq=3) 与 user step seq=3 冲突；同端点建立 stream#2 后在真 `synced` 边界把 stream#1 归档的原字节重放一次。当前源码绿：DOM 正文 1 次、assistant 步不增；独立 sandbox **只删帧级 seq 门一行**的 red bundle：DOM 正文 2 次（同一步文本翻倍）。两轮 /api 全 `route.continue()`、DB seed/readback 完全一致，红绿差异仅该一行。
+- **resync 乱序 deferred close。** 同一真栈中让真 durable `session_finished(seq=6)` 先置 defer，再由透明代理在权威 synced 之前转发同一真 `resync_required` 字节，stream#3 以 `fromSeq=6` 重建后收到 terminal synced。当前源码绿：`closes=[1,2,3]`、`openStreamIds=[]`；独立 sandbox **只删 P3 保存/恢复两行**的 red bundle：`closes=[1,2]`、`openStreamIds=[3]`，8s+6s 仍残留。两轮 DOM 终态、真 detail REST 与真 DB（succeeded/resultJson/events/artifact）一致。
+- **边界与下一轮。** 两条 red 均为 sandbox 源码构建而非 tracked 回滚；resync 真字节由生产 `AgentEventStreamService` 对真 PG/Redis 最小 writable `res` 采集（主 dist 单 tick 512 溢出未稳定触发），detail 仅加 1200ms 纯时序延迟，内容未改。未覆盖物理断网、票据过期、跨实例 Pub/Sub 延迟。下一轮回到用户路径审计或 NFS staging，并继续保持提交前门全绿。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 277 轮 · 组合 L4、同 seq 帧门与 resync deferred close）
 
 本轮基于 `617d0558`，由 `r277-combined-l4`、`r277-combined-audit`、`r277-seq-gate`、`r277-deferred-close` 四个新模型 agent 推进。lead 复核红绿、组合 L4 证据和合并回归。
