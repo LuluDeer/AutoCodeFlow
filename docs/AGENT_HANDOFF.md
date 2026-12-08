@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 268 轮 · Dashboard 计数口径与双写失败边界）
+
+本轮基于 `b89d206b`，由 `r268-dashboard-degraded`、`r268-consume-write-fail`、`r268-compensation-design`、`r268-inbox-counts` 推进。lead 复核计数误判、真栈副作用和补偿设计。
+
+- **Dashboard 计数。** 审计发现后端 `degraded` 是“任一子查询失败”的聚合标志，字段 `null` 才表示该字段未知；Dashboard 却用全局 degraded 把已知数字隐藏成“—”。`ApprovalQueueCard` 现在只看 `pendingApprovals == null`，`ActionCenterSection` 只看 stalled/backlogged/queueStall 三项是否为 number，契约文档同步为“字段 null 表示字段未知，degraded 表示至少一个字段未知”。2 条红例转绿，目标 22/22、相邻 33/33，tsc/eslint/check:docs 全绿。其它三项计数口径（failed 与 waiting 不双算、审批与会话不双算、role=user 归属过滤）经审计已闭环。
+- **consume 双写失败。** 真 PG/Redis/Nest L3 验证第 266 轮残余 error 分支：终局 persist 与兜底 error persist 两次都失败时，execute 不外抛，返回“授权已消耗且工具执行失败”，审批不回退、重复提交 denied、API 恰好一次，logger.error 明确点名 convergence write failed。5/5 断言通过，但台账行确实停在 `in_flight`、无 error 事件，不能声称收敛。
+- **补偿设计。** 只读报告 `artifacts/verification/r268-compensation-design-20261208T101115Z-9d4c2a/final-report.md` 给出最小方案：`execute` 返回内部 `settle` 信号，`executeToolCallGuarded` 消费后按 `(sessionId, toolCallId, status='in_flight', approvalId)` 条件 UPDATE 幂等收敛为 error，有界重试 `[0,100,300]ms`，不改模型文案/DTO/事件类型；必须靠显式信号门控，不能扫描所有 in-flight 行，否则误伤“结果未知”重启护栏。已批准重放直接调 execute、不经 guarded，列为后续。
+- **边界与下一轮。** Dashboard 为组件单测/API mock，未做真浏览器；consume 双写失败为 L3 假传输层；补偿仍是设计未实施。下一轮按设计实现 return-backed 补偿并真 PG 复核；同时审计非 ADMIN counts 中 backlogged/queueStall/deployments 未门控的注释口径不对称。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 267 轮 · consume 收敛真栈与本地提交前聚合门）
 
 本轮基于 `c7e479aa`（第 266 轮产品修复及基线收口之后），由 `r267-consume-real`、`r267-commit-guard` 两个新模型 agent 推进。lead 复核真 SQL 副作用和聚合门红绿。

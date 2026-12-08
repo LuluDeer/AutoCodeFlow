@@ -17,6 +17,8 @@
 > - `dashboard-*` 前缀用例本轮实跑 **14 文件 / 93 例通过**；
 > - 路由已改为 `gatedPage([...], () => import(...))`（`router.tsx:91`），不再是 `withSuspense`；下文行号属当时快照。
 
+> **R268 口径校准（2026-12-08）**：后端 `degraded` 是「任一子查询失败」的聚合标志；只有字段本身为 `null` 才代表该字段未知。前端据此修正两处：`ApprovalQueueCard` 的未知态只看 `pendingApprovals == null`；`ActionCenterSection` 的 stuck 三项只看各自 `typeof === 'number'`，不再要求 `degraded !== true`。红/绿由 `boss-cockpit.test.tsx`、`dashboard-consistency-cross-page.test.tsx` 钉住。
+
 路由注册：`src/router.tsx:91` → `{ path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) }`（写作时为 `:76` 的 `withSuspense`，i18n 分包后改 `gatedPage`）；`index` 由 `RoleHomeRedirect` 决定首页（不再是默认 dashboard）。
 页面根：`<div className="console-v4 dash-ux-page">`（`DashboardPage.tsx:409`），样式只 import `styles/dashboard-v2.css` + `styles/console-v4.css`（`:44-45`）。
 
@@ -35,7 +37,7 @@
 | 7 | `useSchedulerMetrics()` `:149` | `GET /metrics/scheduler` | `SchedulerMetricsResponse.counters.triggerLatencyCount` / `.lastTriggerLatencyMs`、`derived.p99TriggerLatencyMs` / `.avgTriggerLatencyMs`（`api/metrics.ts:47-97`） | SSE live 停轮询，否则 30s | 真实契约 |
 | 8 | `useSchedulerStats()` `:150` | `GET /tasks/scheduler/stats` | `{ healthy, activeTimers, activeCronTasks, runningTaskCount, totalScheduledTasks, uptime }`（`queries.ts:273-287`，`api/tasks.ts:1100`） | 30s | 真实契约 |
 | 9 | `useExecutionsList({page:1,pageSize:8,projectId})` `:151-156` | `GET /tasks/executions/all?page=1&pageSize=8[&project]` | `{ items: TaskExecution[], total, nextCursor? }`（`TaskExecution`：`id` `taskId` `taskName` `status` `startTime?` `createdAt` `duration?` `errorMessage?` `failureReason?`，`api/tasks.ts:274+`） | 无 refetchInterval（页面只手动 retry 本路） | 真实契约 |
-| 10 | `useInboxCounts()`（`ActionCenterSection.tsx:51` **与** `ApprovalQueueCard.tsx:21` 同 key 各挂一次 → 实际 1 请求） | `GET /agent/inbox/counts` | `pendingApprovals?` `stalled?` `backlogged?` `queueStall?` `degraded?` `stalledTotal?`（`api/agent.ts:314`，`AgentInboxCountsResponseDto`） | `retry:false` | 真实契约；`null`/`degraded` = 未知，**不是 0** |
+| 10 | `useInboxCounts()`（`ActionCenterSection.tsx:51` **与** `ApprovalQueueCard.tsx:21` 同 key 各挂一次 → 实际 1 请求） | `GET /agent/inbox/counts` | `pendingApprovals?` `stalled?` `backlogged?` `queueStall?` `degraded?` `stalledTotal?`（`api/agent.ts:314`，`AgentInboxCountsResponseDto`） | `retry:false` | 真实契约；字段 `null` = 该字段未知，**不是 0**；`degraded` 只是「任一子查询失败」的聚合标志，**不否决**已读到的数字（R268 修正：审批卡只看 `pendingApprovals == null`，stuck 只看三项各自 `typeof === 'number'`） |
 | 11 | `usePendingApprovals(5)`（`ApprovalQueueCard.tsx:22`） | `GET /agent/approvals/pending?limit=5` | `items[]`：`approvalKey` `toolName` `reason?`（`api/agent.ts:301`） | `retry:false` | 真实契约；`items.length` 不得顶替 #10 的计数 |
 | 12 | `useNorthStarReport()`（`NorthStarCard.tsx:164`，**仅 ADMIN 挂载**） | `GET /agent/north-star/metrics` | `NorthStarReport`（openapi 生成物：`business_confirmed` / `business_results_proxy` / `promotionEligibility` / `warnings` / `gate`） | 5min + `gcTime` 10min | 真实契约；非 admin **零请求**（`dashboard-role-cards` #3 钉死） |
 | 13 | `useMetricsStream()` / `useMetricsStreamDegraded()` `:140-141` | `SSE GET /metrics/stream?ticket=…`（`hooks/useMetricsStream.ts:96-99`） | 状态 `connecting` / `live` / `reconnecting`；`degraded` 布尔；快照写 `summary` / `executors` / `scheduler` 缓存 | 浏览器原生重连 + 退避 | 真实契约（只影响状态徽章与降级提示） |
@@ -45,7 +47,7 @@
 - `buildTrendSeries(trend, days)`（`utils/trendSeries.ts`）：按 UTC 日键补零；`failed = failed + timeout`；`rate = success/(success+failed+timeout)`，分母 0 → `null`；`undefined` → 空序列（不伪造零平线）。
 - `buildSparklineData` / `recentDateKeys`（`KpiSparkline.tsx:36-66`）：UTC 日键 + 7 天补零，与后端 `toISOString().slice(0,10)` 逐字对齐。
 - `FailureTopList` 聚合（`FailureTopList.tsx:39-66`）：按 `taskId` 聚合 → `failCount` 降序 → `lastFailedAt` 降序 → `topN=5`。
-- `stuckCount = stalled + backlogged + queueStall`（`ActionCenterSection.tsx:69-71`）；三项任一非 number → `null`（未知）。
+- `stuckCount = stalled + backlogged + queueStall`（`ActionCenterSection.tsx:65-73`）；三项各自 `typeof === 'number'` 才算已知，任一非 number → `null`（未知）；**不再要求 `degraded !== true`**（R268 修正：degraded 是聚合标志，字段 null 才是该字段未知）。
 - 「在线执行器」取**全局** summary（`KpiRow.tsx:69-74`），不取项目口径。
 - 失败窗口 `SUMMARY_WINDOW_DAYS = 30`（`dashboardLinks.ts:9`），深链补 `from/to`。
 
@@ -291,7 +293,7 @@
 3. **`heat-fill-CPU` / `heat-fill-内存` 把 i18n 值嵌进 testid**：`heatBars.cpuLabel/memLabel` 改文案 → `dashboard-ui04:331-338` 的 `colorOf('CPU'|'内存')` 变红；英文环境 testid 变为 `heat-fill-Memory`。重构若改 testid 生成方式，必须同时改 ui04 与（若保留）e2e。
 4. **`streamStatusBadge` 是源码切片钉子**：`design-audit-shard-a.ux.test.ts:92-94` 用 `indexOf('export function streamStatusBadge')` + 首个 `\n}` 取函数体；把函数搬到 `utils/`、改成箭头函数、或与其他函数合并 → 切片为空，两条守卫同时红（且 `eslint` allowExportNames 同时失效）。
 5. **i18n 三重联动 + 全量键集相等**：`dashboard-positioning#9` 要求 `Object.keys(zh) === Object.keys(en)`；`apps/admin-web/scripts/i18n-key-check.mjs` 要求源码键 ⊂ 双语键；ui16/ui04 还按中文串断言。任何「只加 zh」「顺手删旧 key」都会红；`dashboard.monitor.title` 这类已不渲染的键**不能删**（#9 引用它）。
-6. **诚实性语义（读失败 ≠ 0）遍布 8 个 hook**：`summaryError`→`—` 且不画环；`trendError`→占位不画零平线；`failError`→读失败不显示「近期无失败」；`execError`→读失败不显示「暂无执行器」；`schedMetricsError`/`schedStatsError` 分开表述；`inboxCounts` 的 `null`/`degraded`→未知；`pendingApprovals` 计数不得被 `items.length` 顶替。任一处「优化成 0/空态」都会同时打红 `dashboard-scheduler-read-failure`、`ui16`、`dashboard-consistency`、`boss-cockpit`。
+6. **诚实性语义（读失败 ≠ 0）遍布 8 个 hook**：`summaryError`→`—` 且不画环；`trendError`→占位不画零平线；`failError`→读失败不显示「近期无失败」；`execError`→读失败不显示「暂无执行器」；`schedMetricsError`/`schedStatsError` 分开表述；`inboxCounts` 的字段 `null`→该字段未知；`degraded` 仅为聚合标志、不否决已知数字（R268 修正）；`pendingApprovals` 计数不得被 `items.length` 顶替。任一处「优化成 0/空态」都会同时打红 `dashboard-scheduler-read-failure`、`ui16`、`dashboard-consistency`、`boss-cockpit`。
 7. **`console-v4.css` 跨页共享**：`v4-workspace/v4-col/v4-col-scroll/v4-msg*` 被 workbench 断言。重写该文件会连带 `workbench-ux-visible-composer.test.tsx` 红；安全做法是新增 dashboard 专属 layer，不动 workbench 段。
 8. **`ui09` 的 `.ui09-kpi-stat` 恰好 3 个**：KPI 从 4 卡改 3/5 卡、或把「在线执行器」从 `Statistic` 换写法 → 计数断言红；`9,876,543` 千分位格式也被钉；**并且 `:425-431` 直接读 `src/index.css` 断言其中含 `.ui09-kpi-stat`**——把该规则从 index.css 挪到 dashboard 专属 css 也会红。
 9. **`boss-cockpit` 唯一实例**：`dashboard-role-cards`/`boss-cockpit` 都断言「全页仅一处」。若重构同时保留新壳与 `ExecutiveCockpitSection`（或渲染两份 cockpit）→ 立即红。

@@ -2472,6 +2472,13 @@
 - devx：新增可选 `npm run check:precommit`，四门 4/4；红夹具分别点名 size/guards/typecheck；非 hook、不进 CI。
 - 验收级别：consume L3 真进程内集成；precommit 本地 CLI 真跑。详见[第 267 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 288 — 2026-12-08（Dashboard 计数口径与 consume 双写边界）
+
+- 输入：`r268-dashboard-degraded`、`r268-consume-write-fail`、`r268-compensation-design`、`r268-inbox-counts`，显式新模型。
+- Dashboard：degraded 聚合标志不再一票否决已知字段，2 红转绿，目标 22/22、相邻 33/33。
+- consume：真 PG 双写失败 5/5，确认只能做到不抛错/日志/回话正确，台账仍 in_flight；补偿设计给出 return-signal + 条件 UPDATE 方案。
+- 验收级别：Dashboard 组件单测；consume L3 真 PG；补偿仅静态设计。详见[第 268 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
