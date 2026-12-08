@@ -69,6 +69,7 @@ export default {
   'inbox.title': '待办收件箱',
   'inbox.truncated.hint': '显示前 {{returned}} 条（共 {{total}} 条）；其余未显示，完整列表请到原对象页查看。',
   'inbox.truncated.summary': '显示前 {{returned}} 条（共 {{total}} 条）',
+  'inbox.truncated.unknownTotalHint': '本次列表不完整，无法确认本节总数。',
   'login.account': '登录账号',
   'login.backToLogin': '返回重新登录',
   'login.badCredentials': '用户名或密码错误',

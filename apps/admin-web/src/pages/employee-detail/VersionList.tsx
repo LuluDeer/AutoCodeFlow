@@ -122,7 +122,12 @@ export default function VersionList({
       </Space>
 
       {loadError !== null && !loading && (
-        <StateError error={loadError} onRetry={onRetry} style={{ marginBottom: 16 }} />
+        <StateError
+          error={loadError}
+          title={t('empDetail.version.loadFail')}
+          onRetry={onRetry}
+          style={{ marginBottom: 16 }}
+        />
       )}
 
       <Table

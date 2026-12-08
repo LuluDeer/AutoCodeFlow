@@ -56,6 +56,14 @@
  *
  * 写动作不在本层执行：页面直接复用 `deploymentsApi` / `agentApi` 的既有写接口
  * （后端 `@Roles(ADMIN)` + 第二人规则仍是权威门控）。
+ *
+ * ## i18n 归属约束（P2.6）
+ *
+ * 本文件被壳层静态引用：顶栏 `InboxBadge`（MainLayout）与 `pages/sops/sop-deeplink.ts`
+ * 都静态 import 本模块，文件内所有 `t('inbox.*')` 词条随壳层可达。**本文件新增的词条
+ * 必须落 `shell` 单元**（`locales/groups/shell.{zh,en}.ts`），不能只放 `inbox` 懒加载
+ * 单元——否则 `/`、`/executors`、`/sops` 等非收件箱路由冷进时会闪 raw key。仅被
+ * `InboxPage` 组件树内部消费的文案才放 `inbox` 单元。
  */
 import type { useTranslation } from 'react-i18next';
 import { agentSessionUrl } from '../utils/agentSessionUrl';

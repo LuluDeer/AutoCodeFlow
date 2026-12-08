@@ -90,5 +90,4 @@ export default {
   'inbox.success.denied': '已拒绝',
   'inbox.success.rejected': '已拒绝',
   'inbox.success.resumed': '会话已重新入队',
-  'inbox.truncated.unknownTotalHint': '本次列表不完整，无法确认本节总数。',
 } as const;

@@ -153,21 +153,31 @@ export default function VersionEditor({
         <Text strong>{t('empDetail.editor.triggers')}</Text>
         <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
           {triggers.map((row, index) => (
-            <Space key={index} wrap size={8}>
-              <Input
-                placeholder={t('empDetail.editor.trigger.expressionPlaceholder')}
-                value={row.expression}
-                disabled={!editable}
-                onChange={(e) => updateTrigger(index, { expression: e.target.value })}
-                style={{ width: 220 }}
-              />
-              <Input
-                placeholder={t('empDetail.editor.trigger.timezonePlaceholder')}
-                value={row.timezone}
-                disabled={!editable}
-                onChange={(e) => updateTrigger(index, { timezone: e.target.value })}
-                style={{ width: 200 }}
-              />
+            <Space key={index} wrap size={8} align="start">
+              <Space direction="vertical" size={4}>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('empDetail.editor.trigger.expression')}
+                </Text>
+                <Input
+                  placeholder={t('empDetail.editor.trigger.expressionPlaceholder')}
+                  value={row.expression}
+                  disabled={!editable}
+                  onChange={(e) => updateTrigger(index, { expression: e.target.value })}
+                  style={{ width: 220 }}
+                />
+              </Space>
+              <Space direction="vertical" size={4}>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('empDetail.editor.trigger.timezone')}
+                </Text>
+                <Input
+                  placeholder={t('empDetail.editor.trigger.timezonePlaceholder')}
+                  value={row.timezone}
+                  disabled={!editable}
+                  onChange={(e) => updateTrigger(index, { timezone: e.target.value })}
+                  style={{ width: 200 }}
+                />
+              </Space>
               <Button
                 type="text"
                 size="small"

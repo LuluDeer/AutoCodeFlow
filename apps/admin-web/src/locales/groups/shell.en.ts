@@ -68,6 +68,7 @@ export default {
   'inbox.title': 'Inbox',
   'inbox.truncated.hint': 'Showing the first {{returned}} of {{total}}; the rest are not displayed — open the original page for the complete list.',
   'inbox.truncated.summary': 'Showing the first {{returned}} of {{total}}',
+  'inbox.truncated.unknownTotalHint': 'The list is incomplete, so the total for this section is unknown.',
   'login.account': 'Sign in',
   'login.backToLogin': 'Back to sign in',
   'login.badCredentials': 'Incorrect username or password',

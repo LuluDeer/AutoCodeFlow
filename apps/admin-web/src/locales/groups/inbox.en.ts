@@ -90,5 +90,4 @@ export default {
   'inbox.success.denied': 'Denied',
   'inbox.success.rejected': 'Rejected',
   'inbox.success.resumed': 'Session re-enqueued',
-  'inbox.truncated.unknownTotalHint': 'The list is incomplete, so the total for this section is unknown.',
 } as const;
