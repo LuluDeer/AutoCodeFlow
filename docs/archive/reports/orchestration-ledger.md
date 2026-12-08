@@ -2534,6 +2534,13 @@
 - dedup：真 SSE 字节级重放，当前源码绿 1/1、修复前红 1/1；DOM 不翻倍、DB 不变。
 - 验收级别：L4 浏览器 + 真数据面，仅 SSE 传输层可控。详见[第 276 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 297 — 2026-12-08（组合 L4、帧级 seq 门与 resync deferred close）
+
+- 输入：`r277-combined-l4`、`r277-combined-audit`、`r277-seq-gate`、`r277-deferred-close`，显式新模型。
+- 组合 L4：真数据面两断流+同 seq 重放+真终态 REST，10/10；role-conflict/resync 乱序未覆盖。
+- P1：handleFrame 帧级 seq 门挡住 role-conflict 路径同 seq 重放，甲甲→甲；P3：rebuildStream 保存恢复 replayTerminalSeen，终态 synced 关流恢复。
+- 合并 8 files 39/39，precommit 4/4；P1/P3 为单测级，待真浏览器专项。详见[第 277 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

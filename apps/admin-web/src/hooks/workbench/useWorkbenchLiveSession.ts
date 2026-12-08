@@ -227,7 +227,13 @@ export function useWorkbenchLiveSession({
       void fetchDetail(activeId)
         .then((next) => applySnapshot(next, 'merge'))
         .catch(() => { /* poll owns retries */ });
+      // R277/P3：attachStream 复位 replayTerminalSeen/syncedReceived（普通建流
+      // 语义不变）。但 resync 前已见的重放终态把关闭推迟到权威 synced，不能
+      // 因重建而丢失：保存并在 attach 后仅恢复该 defer 标记，使新流的 terminal
+      // synced 仍走关闭分支。非终态 resync 不恢复，逐字不变。
+      const pendingTerminal = replayTerminalSeen;
       attachStream();
+      if (pendingTerminal) replayTerminalSeen = true;
     }
 
     const handleFrame = (data: string, epoch: number, sseEventName?: string) => {
@@ -298,6 +304,10 @@ export function useWorkbenchLiveSession({
       }
 
       const seq = numericSeq(frame.seq);
+      // R277 帧级去重：durable 事件 seq 是事件身份；role-conflict 会改写目标 step
+      // 的 seq，使 stream.ts 的 alreadyApplied 判据失效。在游标更新前挡住同 seq/
+      // 旧 seq 重放；无 seq 的实时 delta（seq===null）仍照常追加。
+      if (seq !== null && seq <= lastSeqRef.current) return;
       if (seq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, seq);
       const previous = detailRef.current;
       if (!previous) return;

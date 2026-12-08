@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 277 轮 · 组合 L4、同 seq 帧门与 resync deferred close）
+
+本轮基于 `617d0558`，由 `r277-combined-l4`、`r277-combined-audit`、`r277-seq-gate`、`r277-deferred-close` 四个新模型 agent 推进。lead 复核红绿、组合 L4 证据和合并回归。
+
+- **组合 L4。** 真 PG/Redis/Nest `dist/main` + 真 JWT/ticket/SSE + 真生产 bundle + Chromium 同一会话内：boot live → 两次 SSE 传输层 EOF + healthy detail REST → stream#1→#2→#3、横幅两次出现消失 → stream#2 上把真 durable token_delta(seq=4) 原字节重放一次，DOM 正文仍 1 次、assistant 步不增 → 真 `finish()` 产生 session_finished、断流后真权威 REST 收敛终态/结论/产物。10/10 断言通过，数据面全真、无 stub。边界：浏览器流内未收到终态帧，终态 DOM 由 EOF 后真 REST；role-conflict P1 与 resync P3 本组合未构造，不能据此宣称覆盖。
+- **P1 同 seq 帧门。** 审计用红例证明 role-conflict 改写 step seq 后，`stream.ts` 的 `alreadyApplied` 失效，第二次断流恢复后同一 durable seq 追加成“甲甲”。`handleFrame` 在更新 `lastSeqRef` 前加 `if (seq !== null && seq <= lastSeqRef.current) return;`，无 seq 实时 delta、较新 seq、synced/resync/终态 defer 全部不变；红 `甲甲`→绿 `甲`，相关 8 files 39/39（含 P3 测试）。
+- **P3 resync deferred close。** 重放终态后、权威 synced 前插入 resync_required 会经 `attachStream()` 复位 `replayTerminalSeen`，导致新流 terminal synced 不关流。`rebuildStream()` 现在在 attach 前保存并在 attach 后恢复该标记（只恢复 defer，不恢复 syncedReceived）；非终态 resync、普通 attach 复位、bootstrap/轮询提升逐字不变。红 close 2→1 → 绿 2，单测 3/3。
+- **边界与下一轮。** P1/P3 为单测/内存替身，未做浏览器 L4 的角色冲突/resync 乱序专项复跑；组合 L4 只覆盖同 role 主路径。提交前门 4/4 全绿。下一轮优先把 role-conflict 与 resync 乱序做成真后端 L4 红绿，并继续 NFS staging。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 276 轮 · 工作台修复的真后端+浏览器同场验收）
 
 本轮基于 `335ce4b7`，由 `r276-reconnect-realstack`、`r276-dedup-realstack` 两个新模型 agent 做真后端 L4 验收。lead 核对证据、红绿对照与清理；本轮无产品代码改动。
