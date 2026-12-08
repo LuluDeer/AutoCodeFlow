@@ -2444,6 +2444,13 @@
 - callback：真 HTTP 回调 + PG21000 下终态/事件/日志/下游审计完整，10/10；带 id kill 精确入 target 队列、sibling 零队列/零 push，16/16。
 - 验收级别：L3 真进程内集成，executor 为 stub、无浏览器；真实 executor 取件/杀进程与 NFS 代际锁仍待后续。详见[第 263 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 284 — 2026-12-08（真实执行器 kill 与 NFS 前置 NO-GO）
+
+- 输入：`r264-exec-kill-real`、`r264-nfs-preflight`，显式新模型；本轮无产品代码改动。
+- executor：真进程三轮 PASS，pull 命令链与直接 HTTP kill 都杀掉真实进程树，回调/meta failed/killed/137，命令结果上报；中台为 stub。
+- NFS：本环境不能创建隔离 NFS，APFS 测试不能替代；代际锁开关 NO-GO，报告给出 staging 上线检查清单。
+- 验收级别：executor L3 真进程内集成；NFS 静态+本机能力实测。详见[第 264 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

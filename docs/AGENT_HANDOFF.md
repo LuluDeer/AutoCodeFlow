@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 264 轮 · 真实执行器 kill 与 NFS 上线前置 NO-GO）
+
+本轮基于 `a2ecf804`，由 `r264-exec-kill-real`、`r264-nfs-preflight` 两个新模型 agent 做独立验收。lead 核对真实进程/NFS 证据与清理；本轮无产品代码改动。
+
+- **真实执行器 kill。** 自建真实 executor-node 进程、真 shell 任务进程树和中台 HTTP stub，三轮重跑 PASS。阶段 A 稳定构造完整 pull 命令链：pull 响应下发 `kill-execution` → `runControlCommands` → `executeControlCommand` → 回环 `POST /api/executions/:id/kill`；任务 self/child PID 全部消失，回调与 meta 为 `failed/killed/exitCode=137`，命令结果 `ok:true/status:200` 上报中台。阶段 B 直接 HTTP kill 同样杀掉真实进程树并落 failed/killed/137。边界：中台是 HTTP stub，未证明真 admin-api/PG 入库；任务为 shell glue 长 sleep，但确为真实 detached 进程组 SIGKILL。
+- **NFS 上线前置。** 本机不可创建隔离 NFS 共享卷：非 root、`sudo -n` 需密码、`nfsd` 未运行且不能启动、`/etc` 不可写、无容器运行时/FUSE/pyNFS、`mount_nfs`/`showmount` 超时。本地 APFS 的 16/16 代际锁测试通过，但不能替代真实 NFS 跨副本结论。结论为 **NO-GO**：不得置位 `.registry-lock-gen-enabled.lock`，必须保持 R255 常驻不 GC 现状。报告给出 staging 上线清单：同卷/同 inode、NFSv4.1/4.2 + locking、`actimeo=0/noac` 实测、跨副本 flock 与 SIGKILL 释放、O_EXCL/mkdir/unlink/rename 原子可见、两 OS 进程 CE1/CE2/GC、先全量部署不开开关再置位。
+- **边界与下一轮。** executor kill 为 L3 真进程内集成，非浏览器/真机；NFS 为静态 + 本机能力实测，无真实 NFS 结论。下一轮优先补齐 staging 两 OS 进程自检脚本与 NFS 上线检查清单的可执行化，并继续真实用户路径审计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 263 轮 · callback 真栈与带 id kill 入队复核）
 
 本轮基于 `2381d7a2`，由 `r263-callback-real`、`r263-kill-id-queue` 两个新模型 agent 做独立真栈验收。lead 核对 SQL/Redis/事件证据与清理；本轮无产品代码改动。
