@@ -1,3 +1,4 @@
+/* ALLOW: R279 修正 Agent 日志工具位置参数与分页钳制，非注释行 903；拆分 binder 属独立重构任务。 */
 import {
   Injectable,
   Logger,
@@ -282,12 +283,25 @@ export class ToolBinderService implements OnModuleInit {
       this.tasks.getExecution(this.str(args.executionId)),
     );
 
-    this.api.register("get_execution_logs", async (args) =>
-      this.tasks.getExecutionLogs(this.str(args.executionId), {
-        fromLine: this.num(args.fromLine, 0),
-        limit: this.num(args.limit, 500),
-      } as never),
-    );
+    this.api.register("get_execution_logs", async (args) => {
+      // R279-01：位置参数签名 (execId, fromLine, limit, level)；旧代码误传
+      // options 对象致 S3 空页/DB integer 绑定错。按 REST 钳制，小数 trunc；
+      // 工具 schema 无 level，显式传 undefined 占第 4 位。
+      const fromLine = Math.min(
+        Math.max(0, Math.trunc(this.num(args.fromLine, 0))),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const limit = Math.min(
+        Math.max(1, Math.trunc(this.num(args.limit, 500))),
+        2000,
+      );
+      return this.tasks.getExecutionLogs(
+        this.str(args.executionId),
+        fromLine,
+        limit,
+        undefined,
+      );
+    });
 
     this.api.register("get_execution_stats", async (args) =>
       this.tasks.getExecutionStats(this.str(args.taskId)),

@@ -2548,6 +2548,13 @@
 - resync：真 durable 终态 + 真 resync 字节乱序，当前源码 closes=[1,2,3]，回退 P3 两行 red bundle stream#3 残留。
 - 级别：L4 真数据面 + 生产 bundle，red 为 sandbox 最小差异。详见[第 278 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 299 — 2026-12-08（Agent 日志工具参数与日志读面真栈）
+
+- 输入：`r279-logs-audit`、`r279-logs-tool-fix`、`r279-logs-real`，显式新模型。
+- 工具：get_execution_logs 改位置分页参数并钳制，红→绿，42/42 与相邻 211/211。
+- 真栈：日志读面 20/22；路径 alias 纠偏、分页/S3/行号对账通过；跨用户可读列为需产品裁决的读面口径。
+- 验收级别：工具单测、日志 L3 真进程内集成（S3 HTTP stub）。详见[第 279 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 279 轮 · Agent 日志工具参数与日志读面真栈）
+
+本轮基于 `87a134cb`，由 `r279-logs-audit`、`r279-logs-tool-fix`、`r279-logs-real` 推进。lead 复核红绿、真栈断言与权限口径。
+
+- **Agent 日志工具 P1。** `ToolBinderService` 的 `get_execution_logs` 把 `{fromLine,limit}` 当位置参数传给 `TaskService.getExecutionLogs(execId, fromLine, limit, level)`：S3 终态执行返回 `totalLines=4/lines=[]` 的自相矛盾空页，DB 执行会把对象绑进 SQL integer。现在改为位置参数，按 REST 口径钳制 `fromLine∈[0,MAX_SAFE_INTEGER]`、`limit∈[1,2000]`，小数 trunc、level 显式 undefined。旧对象断言翻正后红 `Received: "e-1", {fromLine:0,...}`，修后该 spec 42/42、相邻 12 suites 211/211，双 tsc/eslint 全绿。
+- **日志读面真栈。** 隔离 PG/Redis + 真 Nest + supertest + 进程内 S3 HTTP stub 真跑 22 条断言，20 PASS / 2 FAIL。通过项包括：两条真实端点（`/api/tasks/:id/executions/:execId/logs` 与 `/api/tasks/executions/:execId/logs`）对 owner/admin 响应逐字段相同；`fromLine=-1` 400、`limit=99999` 硬帽 2000、level 白名单、level 模式实测行号游标；运行态 S3+DB 按行号合并（DB 同号优先）、终态 S3 权威、无指针 DB 路径；行号有洞时三页 nextCursor/hasMore/totalLines 与真 DB 精确对账。失败项①：任务书点名的 `/api/executions/:execId/logs` 在本仓库不存在（404），真实 alias 带 `/tasks` 前缀，不能记为通过。失败项②：非 owner 用户 JWT 读他人日志返回 200，readonly API Key 也 200；这是真实读面缺口，但控制器注释与 ADR-013 明示“任务读面=类级 JwtAuthGuard”，列表过滤是 Round16 后加，是否收紧到 owner/project 成员需要产品拍板。本轮不擅自改变权限语义。
+- **边界与下一轮。** 工具修复为单测/内存替身；真栈 S3 是进程内 HTTP stub 而非真 MinIO，未覆盖 S3 读失败/降级、API Key 撤销/过期矩阵、SSE 日志流。下一轮优先给“日志读面是否收紧”出决策材料，并把 `level` DTO/ApiQuery 的“过滤后偏移”文档漂移改为实测行号游标。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 278 轮 · P1/P3 真后端 L4 红绿对照）
 
 本轮基于 `1f9b4cc4`，由 `r278-roleconflict-l4`、`r278-resync-close-l4` 两个新模型 agent 做真后端 L4 红绿验收。lead 复核断言差异、DB/bundle 与资源清理；本轮无产品代码改动。
