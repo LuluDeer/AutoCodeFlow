@@ -56,27 +56,29 @@ jest.mock("class-transformer", () => ({
   Type: () => () => undefined,
 }));
 
-import type { CapabilityActivationService } from "../capability-activation.service";
+import type {
+  ActivationStats,
+  CapabilityActivationService,
+} from "../capability-activation.service";
 import type { SetQuotaDto } from "../dto/quota.dto";
-import { QuotaService } from "../quota.service";
+import { NO_PROJECT_ATTRIBUTION, QuotaService } from "../quota.service";
 import type { SystemConfigService } from "../../config/config.service";
 import type { ChannelConfigStore } from "../../notification/channel-config.store";
 import type { NotificationService } from "../../notification/notification.service";
 import type { NotificationPayload } from "../../notification/channels/base.channel";
 
 type Row = { key: string; value: string | null };
-type StatProject = {
-  projectId: string | null;
-  count: number;
-  currencyValue?: number | null;
-  priceReason?: string;
-};
-type StatCap = {
-  capabilityKey: string;
-  count: number;
-  currencyValue?: number | null;
-  priceReason?: string;
-};
+
+// 严格取真实 stats 行的字段面：增加 currencyValue/priceReason 会触发 TS 错误，
+// 从类型层面封死历史「扩展 mock 字段制造假绿」的路径。
+type StatProject = Pick<
+  ActivationStats["byProject"][number],
+  "projectId" | "count"
+>;
+type StatCap = Pick<
+  ActivationStats["byCapability"][number],
+  "capabilityKey" | "count"
+>;
 
 function configStub(rows: Row[] = []) {
   const store = new Map(rows.map((r) => [r.key, r]));
@@ -511,7 +513,7 @@ describe("N20 · 软阈值告警去重与 fail-open", () => {
   });
 });
 
-describe("N20 · 金额闸接线与坏配置跳过", () => {
+describe("N20 · 金额闸接线（行级归因未实现的显式标缺 + 反证）", () => {
   const dto = { capabilityKey: "cap-a", projectId: "proj-a" };
   const key = "acf.showback.quota.project.proj-a";
 
@@ -524,7 +526,80 @@ describe("N20 · 金额闸接线与坏配置跳过", () => {
     return jest.spyOn(logger, "warn").mockImplementation(() => undefined);
   }
 
-  it("status 投影行级 currencyValue/priceReason；旧配置不新增金额字段", async () => {
+  // 红→绿：upsert 曾接受 unit=amount 并落库，让运维误以为金额闸已生效。
+  it("upsert 明确拒绝 unit=amount（行级金额归因未实现），不落库", async () => {
+    const config = configStub();
+    const svc = makeService(
+      activationStub(),
+      config,
+      notifyStub(),
+      channelStub(),
+    );
+    await expectInvalid(
+      svc.upsert(base({ unit: "amount", amountHardLimit: 10 })),
+      "配额 unit=amount 暂不可用：行级金额归因未实现，金额硬闸不会生效",
+    );
+    expect(config.upsert).not.toHaveBeenCalled();
+  });
+
+  it("upsert 校验 webhookUrl 类型/长度（与 DTO 对齐），合法 URL 仍落库", async () => {
+    const svc = makeService(
+      activationStub(),
+      configStub(),
+      notifyStub(),
+      channelStub(),
+    );
+    await expectInvalid(
+      svc.upsert(base({ webhookUrl: 123 as unknown as string })),
+      "配额 webhookUrl 必须是长度不超过 2000 的字符串",
+    );
+    await expectInvalid(
+      svc.upsert(base({ webhookUrl: "x".repeat(2001) })),
+      "配额 webhookUrl 必须是长度不超过 2000 的字符串",
+    );
+    const config = configStub();
+    const ok = makeService(
+      activationStub(),
+      config,
+      notifyStub(),
+      channelStub(),
+    );
+    await expect(
+      ok.upsert(base({ webhookUrl: "https://own.example/h" })),
+    ).resolves.toEqual(base({ webhookUrl: "https://own.example/h" }));
+    expect(config.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("list() 对历史 unit=amount 配置标注 unavailable，避免运维误以为金额闸已生效", async () => {
+    const svc = makeService(
+      activationStub(),
+      configStub([
+        {
+          key,
+          value: JSON.stringify(base({ unit: "amount", amountHardLimit: 10 })),
+        },
+        {
+          key: "acf.showback.quota.project.normal",
+          value: JSON.stringify(base()),
+        },
+      ]),
+      notifyStub(),
+      channelStub(),
+    );
+    const rows = await svc.list();
+    const amountCfg = rows.find((r) => r.unit === "amount")!;
+    expect(amountCfg.unavailableReason).toBe(NO_PROJECT_ATTRIBUTION);
+    expect(amountCfg.unavailableNote).toContain("行级金额归因未实现");
+    expect(amountCfg.unavailableNote).toContain("金额硬闸不会生效");
+    const normal = rows.find((r) => r.unit === undefined)!;
+    expect(normal.unavailableReason).toBeUndefined();
+    expect(normal.unavailableNote).toBeUndefined();
+  });
+
+  // 真实 stats 行形状（只有 key + count），类型层面封死塞行级金额假字段。
+  const realProjectRows: StatProject[] = [{ projectId: "proj-a", count: 3 }];
+
+  it("status 的 unit=amount 行恒 amount=null + NO_PROJECT_ATTRIBUTION + amountNote；旧配置不新增金额字段", async () => {
     const amountCfg = base({
       unit: "amount",
       amountHardLimit: 10,
@@ -532,14 +607,7 @@ describe("N20 · 金额闸接线与坏配置跳过", () => {
     });
     const legacyCfg = base({ target: "proj-a" });
     const svc = makeService(
-      activationStub([
-        {
-          projectId: "proj-a",
-          count: 3,
-          currencyValue: 12.5,
-          priceReason: "priced",
-        },
-      ]),
+      activationStub(realProjectRows),
       configStub([
         { key, value: JSON.stringify(amountCfg) },
         {
@@ -552,62 +620,77 @@ describe("N20 · 金额闸接线与坏配置跳过", () => {
     );
     const rows = await svc.status(30);
     const amountRow = rows.find((r) => r.unit === "amount")!;
-    expect(amountRow.amount).toBe(12.5);
-    expect(amountRow.priceReason).toBe("priced");
+    expect(amountRow.amount).toBeNull();
+    expect(amountRow.priceReason).toBe(NO_PROJECT_ATTRIBUTION);
+    expect(amountRow.amountNote).toContain("行级金额归因未实现");
+    expect(amountRow.amountNote).toContain("金额硬闸已跳过");
     expect(amountRow.amountHardLimit).toBe(10);
     const legacyRow = rows.find((r) => r.unit === undefined)!;
     expect(legacyRow.amount).toBeUndefined();
     expect(legacyRow.priceReason).toBeUndefined();
+    expect(legacyRow.amountNote).toBeUndefined();
   });
 
-  it("金额达标 → blocked 且 detail 字段齐备；金额不可得 → skip 不比较", async () => {
-    const cfg = base({ unit: "amount", amountHardLimit: 10, windowDays: 7 });
-    const blocked = makeService(
-      activationStub([
-        {
-          projectId: "proj-a",
-          count: 3,
-          currencyValue: 12.5,
-          priceReason: "priced",
-        },
-      ]),
-      configStub([{ key, value: JSON.stringify(cfg) }]),
-      notifyStub(),
-      channelStub(),
-    );
-    expect(await blocked.evaluateHardLimit(dto)).toEqual({
-      blocked: true,
-      matched: {
-        scope: "project",
-        target: "proj-a",
-        usage: 3,
-        hardLimit: 20,
-        windowDays: 7,
-        unit: "amount",
-        amount: 12.5,
+  // 反证：旧假绿用例往 stats 行塞 currencyValue/priceReason 凑出 amount=12.5。
+  // 现在即使运行时硬塞这些字段，status 也绝不采信——假绿路径被物理封死。
+  it("反证：stats 行被硬塞假 currencyValue/priceReason 也不采信", async () => {
+    const fakeRows = [
+      {
+        projectId: "proj-a",
+        count: 3,
+        currencyValue: 1_000_000,
         priceReason: "priced",
-        reason: "priced",
-        amountHardLimit: 10,
       },
-    });
-
-    const skipped = makeService(
-      activationStub([
+    ] as unknown as StatProject[];
+    const svc = makeService(
+      activationStub(fakeRows),
+      configStub([
         {
-          projectId: "proj-a",
-          count: 999,
-          currencyValue: null,
-          priceReason: "NO_TOKEN_SAMPLE",
+          key,
+          value: JSON.stringify(base({ unit: "amount", amountHardLimit: 10 })),
         },
       ]),
+      notifyStub(),
+      channelStub(),
+    );
+    const row = (await svc.status(30))[0];
+    expect(row.amount).toBeNull();
+    expect(row.priceReason).toBe(NO_PROJECT_ATTRIBUTION);
+  });
+
+  it("unit=amount 硬闸显式跳过：reasons 明确、matched 缺席，高 usage 也不比较阈值", async () => {
+    const cfg = base({ unit: "amount", amountHardLimit: 10, windowDays: 7 });
+    const svc = makeService(
+      activationStub([{ projectId: "proj-a", count: 999 }]),
       configStub([{ key, value: JSON.stringify(cfg) }]),
       notifyStub(),
       channelStub(),
     );
-    const decision = await skipped.evaluateHardLimit(dto);
+    const decision = await svc.evaluateHardLimit(dto);
     expect(decision.blocked).toBe(false);
     expect(decision.matched).toBeUndefined();
-    expect(decision.reasons?.[0]).toContain("NO_TOKEN_SAMPLE");
+    expect(decision.reasons).toHaveLength(1);
+    expect(decision.reasons?.[0]).toContain("NO_PROJECT_ATTRIBUTION");
+    expect(decision.reasons?.[0]).toContain("跳过硬闸，未与 0 比较");
+  });
+
+  // 顺带修：parseConfig trim target，避免带空格的历史配置 usage 静默归零。
+  it("parseConfig target trim 后匹配：带首尾空格的历史配置 usage 正常", async () => {
+    const svc = makeService(
+      activationStub([{ projectId: "proj-a", count: 13 }]),
+      configStub([
+        {
+          key,
+          value: JSON.stringify(base({ target: "  proj-a  " })),
+        },
+      ]),
+      notifyStub(),
+      channelStub(),
+    );
+    const rows = await svc.status(30);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target).toBe("proj-a");
+    expect(rows[0].usage).toBe(13);
   });
 
   it("坏 unit / unit=amount 缺阈值或阈值非正 → 跳过本行并 warn", async () => {

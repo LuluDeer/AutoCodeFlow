@@ -638,6 +638,57 @@ class TestHashSidecar:
         assert sidecar.is_file()
         assert sidecar.read_text().strip() == hashlib.sha256(payload).hexdigest()
 
+    def test_invalid_utf8_sidecar_index_200_and_rewritten(
+            self, client, tmp_packages_dir):
+        """R261: 非法 UTF-8 sidecar 曾让 Path.read_text 抛 UnicodeDecodeError
+        （旧实现只捕 OSError）⇒ 索引面 500。现应与缺失/非法 hex 同语义：
+        索引 200、宣告真实文件哈希、sidecar 被重写为合法内容。"""
+        import hashlib
+        pkg = tmp_packages_dir / "bad-utf8"
+        pkg.mkdir(parents=True)
+        payload = b"utf8 hostile wheel bytes"
+        artifact = pkg / "bad-utf8-1.0.whl"
+        artifact.write_bytes(payload)
+        sc = artifact.with_name(artifact.name + ".sha256")
+        sc.write_bytes(b"\xff\xfe" + b"0" * 62)  # 非法 UTF-8
+        real = hashlib.sha256(payload).hexdigest()
+
+        resp = client.get("/simple/bad-utf8/", auth=AUTH)
+        assert resp.status_code == 200
+        assert f"#sha256={real}" in resp.text
+        assert sc.read_text().strip() == real
+
+    def test_valid_sidecar_still_served_without_rehash(
+            self, tmp_packages_dir, monkeypatch):
+        """R261: 正常 sidecar 仍 200，且走快路径——每文件仅额外 stat，
+        零全文件重算（重算调用计数为 0）。"""
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        pkg = tmp_packages_dir / "valid-sc"
+        pkg.mkdir()
+        payload = b"valid sidecar bytes"
+        artifact = pkg / "valid-sc-1.0.whl"
+        artifact.write_bytes(payload)
+        real = hashlib.sha256(payload).hexdigest()
+        artifact.with_name(artifact.name + ".sha256").write_text(real)
+
+        calls = []
+        real_hash = m.hash_file_streamed
+
+        def counting_hash(path):
+            calls.append(path)
+            return real_hash(path)
+
+        monkeypatch.setattr(m, "hash_file_streamed", counting_hash)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get("/simple/valid-sc/", auth=AUTH)
+        assert resp.status_code == 200
+        assert f"#sha256={real}" in resp.text
+        assert calls == [], "正确 sidecar 不得触发全文件重算"
+
 
 class TestUploadDedup:
     """N21: duplicate (name, filename) uploads are hash-checked, never silently overwritten."""
@@ -2168,6 +2219,49 @@ class TestSidecarWriteFailureP2P4:
         assert records and records[0]["reason"] == "storage_error"
 
 
+class TestRollbackPublishedStatRequiredR261:
+    """R261: published_stat 必填——漏传即 TypeError，杜绝静默退回盲删。"""
+
+    def test_omitting_published_stat_raises_typeerror(self, tmp_packages_dir):
+        import main as m
+        dest = tmp_packages_dir / "x-1.0.whl"
+        dest.write_bytes(b"x")
+        with pytest.raises(TypeError):
+            m._rollback_published_artifact(dest)
+
+    def test_replaced_destination_not_deleted(self, tmp_packages_dir):
+        """反证：dest 被并发 delete + 同名重传换代后，传入旧 fstat 快照
+        必须跳过回滚，否则会静默删除对方已返回 200 的新制品。"""
+        import main as m
+        dest = tmp_packages_dir / "x-1.0.whl"
+        dest.write_bytes(b"old")
+        old_stat = dest.stat()
+        dest.unlink()
+        dest.write_bytes(b"new")
+        new_stat = dest.stat()
+        assert (old_stat.st_dev, old_stat.st_ino) != (
+            new_stat.st_dev, new_stat.st_ino)
+        m._rollback_published_artifact(dest, old_stat)
+        assert dest.read_bytes() == b"new"
+
+    def test_same_inode_still_rolled_back(self, tmp_packages_dir):
+        import main as m
+        dest = tmp_packages_dir / "x-1.0.whl"
+        dest.write_bytes(b"x")
+        stat = dest.stat()
+        m._rollback_published_artifact(dest, stat)
+        assert not dest.exists()
+
+    def test_explicit_none_blind_deletes_counterevidence(self, tmp_packages_dir):
+        """反证：显式 None 仍走盲删——说明「默认值」才是漏传中招的根因，
+        去掉默认值后漏传立即 TypeError，不可能再无声退化。"""
+        import main as m
+        dest = tmp_packages_dir / "x-1.0.whl"
+        dest.write_bytes(b"new")
+        m._rollback_published_artifact(dest, None)
+        assert not dest.exists()
+
+
 class TestStaleUploadSweepP3P1:
     """P3-1：*.upload 残留清扫（启动 + 上传路由共享判据）。"""
 
@@ -2868,6 +2962,170 @@ class TestSidecarBackfillConcurrencyR260:
         page = raw.get(f"/simple/{name}/", auth=AUTH)
         assert f"#sha256={new_digest}" in page.text
         assert f"#sha256={old_digest}" not in page.text
+
+
+class TestSidecarStaleSelfHealR261:
+    """R261: 自愈仅限「旧代残留（制品 mtime 明显新于 sidecar）」的代际错位。"""
+
+    def test_wrong_valid_sidecar_old_generation_self_heals(
+            self, tmp_packages_dir, monkeypatch):
+        import hashlib
+        import time
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "stale-sc"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / f"{name}-1.0.whl"
+        sc = artifact.with_name(artifact.name + ".sha256")
+        # 旧代 sidecar：合法 64 hex 但内容错误，mtime 明显早于制品。
+        sc.write_text("0" * 64)
+        old = time.time() - (m.SIDECAR_STALE_SECONDS + 60)
+        os.utime(sc, (old, old))
+        payload = b"genuine artifact bytes"
+        artifact.write_bytes(payload)
+        real = hashlib.sha256(payload).hexdigest()
+
+        calls = []
+        real_hash = m.hash_file_streamed
+
+        def counting_hash(path):
+            calls.append(path)
+            return real_hash(path)
+
+        monkeypatch.setattr(m, "hash_file_streamed", counting_hash)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert resp.status_code == 200
+        assert f"#sha256={real}" in resp.text
+        assert f"#sha256={'0' * 64}" not in resp.text
+        assert len(calls) == 1, "旧代错位只重算一次，不做每次 GET 全文件读"
+        assert sc.read_text().strip() == real, "权威哈希已回填 sidecar"
+
+        calls.clear()
+        resp2 = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert resp2.status_code == 200
+        assert calls == [], "自愈后 sidecar 已新于制品，不得再全文件重算"
+
+    def test_inplace_tamper_slightly_newer_keeps_sidecar_anchor(
+            self, tmp_packages_dir, monkeypatch):
+        """R261 约束：就地篡改只让 mtime 略微变新（<1s），不得触发自愈；
+        索引仍宣告 sidecar 的旧哈希，篡改由 pip hash mismatch 暴露。"""
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "tamper-sc"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / f"{name}-1.0.whl"
+        payload = b"original artifact bytes"
+        artifact.write_bytes(payload)
+        real = hashlib.sha256(payload).hexdigest()
+        sc = artifact.with_name(artifact.name + ".sha256")
+        sc.write_text(real)
+        artifact.write_bytes(b"tampered in place")
+        sc_mtime = sc.stat().st_mtime
+        os.utime(artifact, (sc_mtime + 0.2, sc_mtime + 0.2))
+        gap = artifact.stat().st_mtime - sc.stat().st_mtime
+        assert 0 < gap < m.SIDECAR_STALE_SECONDS
+
+        calls = []
+        real_hash = m.hash_file_streamed
+
+        def counting_hash(path):
+            calls.append(path)
+            return real_hash(path)
+
+        monkeypatch.setattr(m, "hash_file_streamed", counting_hash)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert resp.status_code == 200
+        assert f"#sha256={real}" in resp.text, "仍宣告旧 sidecar 哈希（完整性锚点）"
+        tampered = hashlib.sha256(b"tampered in place").hexdigest()
+        assert f"#sha256={tampered}" not in resp.text
+        assert calls == [], "轻微 mtime 差不得触发全文件重算"
+        assert sc.read_text().strip() == real, "sidecar 未被篡改内容污染"
+
+    def test_repair_abandons_when_generation_changes_at_entry(
+            self, tmp_packages_dir, monkeypatch):
+        """P2-1 决定性复现：换代事件卡在 _repair_sidecar 入口（hash 已完成
+        之后），无条件 os.replace 会把旧代哈希写进新代 sidecar——R260 的
+        pip hash mismatch 回归。修复必须在 replace 前复核 sidecar/制品
+        inode，换代即放弃写入。"""
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "race-sc"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / f"{name}-1.0.whl"
+        sc = artifact.with_name(artifact.name + ".sha256")
+        artifact.write_bytes(b"generation one")
+        sc.write_bytes(b"\xff\xfe" + b"0" * 62)  # 非法 sidecar ⇒ 触发 repair
+        new_payload = b"generation two"
+        new_digest = hashlib.sha256(new_payload).hexdigest()
+
+        real_repair = m._repair_sidecar
+        switched = {"done": False}
+
+        def switch_then_repair(sc_arg, digest, path, **kwargs):
+            if not switched["done"]:
+                switched["done"] = True
+                # 换代：旧代制品 + sidecar 同时换成新 inode。
+                artifact.unlink()
+                sc.unlink()
+                artifact.write_bytes(new_payload)
+                sc.write_text(new_digest)
+            return real_repair(sc_arg, digest, path, **kwargs)
+
+        monkeypatch.setattr(m, "_repair_sidecar", switch_then_repair)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert switched["done"] is True
+        assert resp.status_code == 200
+        assert sc.read_text().strip() == new_digest, \
+            "换代后新代 sidecar 不得被旧代哈希覆盖"
+
+    def test_repair_abandons_when_sidecar_identity_changes_at_entry(
+            self, tmp_packages_dir, monkeypatch):
+        """P2-1：只换代 sidecar（制品 inode 不变）时同样必须放弃覆盖。"""
+        import hashlib
+        import main as m
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "race-sc-sidecar"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / f"{name}-1.0.whl"
+        sc = artifact.with_name(artifact.name + ".sha256")
+        artifact.write_bytes(b"stable artifact")
+        sc.write_bytes(b"\xff\xfe" + b"0" * 62)
+        new_digest = hashlib.sha256(b"another writer").hexdigest()
+
+        real_repair = m._repair_sidecar
+        switched = {"done": False}
+
+        def switch_then_repair(sc_arg, digest, path, **kwargs):
+            if not switched["done"]:
+                switched["done"] = True
+                sc.unlink()  # 新 inode
+                sc.write_text(new_digest)
+            return real_repair(sc_arg, digest, path, **kwargs)
+
+        monkeypatch.setattr(m, "_repair_sidecar", switch_then_repair)
+        raw = TestClient(m.app, raise_server_exceptions=False)
+        resp = raw.get(f"/simple/{name}/", auth=AUTH)
+        assert switched["done"] is True
+        assert resp.status_code == 200
+        assert sc.read_text().strip() == new_digest, \
+            "并发写入的新 sidecar 不得被旧代 repair 覆盖"
 
 
 class TestAuthLockoutStateR260:

@@ -13,6 +13,7 @@ import {
   JSON_CONTENT,
   TASK_STATUS,
   UUID_PATH_ID,
+  rejectRedactionSentinel,
   taskParamsWithinLimits,
 } from "./shared";
 import type { ApiCall } from "./shared";
@@ -121,6 +122,11 @@ export function registerTaskDefinitionTools(server: McpServer, call: ApiCall): v
       const body: Record<string, unknown> = {};
       if (hasParams) body.params = params;
       if (consumeNextFirePoint === true) body.consumeNextFirePoint = true;
+      // F3 写面统一守卫：params 常来自 get_task 的读面快照，敏感键在那里已变成
+      // `[redacted]`。后端对 params 没有掩码语义（掩码只有 secrets 的 ******），
+      // 字面量会直接进入本次执行的输入 ⇒ 必须和 create/update/import 一样在 POST 前拒。
+      const blocked = rejectRedactionSentinel(body, "trigger_task");
+      if (blocked) return blocked;
       const data = await call<unknown>(
         "POST",
         `/tasks/${taskId}/trigger`,

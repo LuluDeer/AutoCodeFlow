@@ -469,6 +469,13 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 SIDECAR_SUFFIX = ".sha256"
 UPLOAD_SUFFIX = ".upload"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+# R261: sidecar 比制品旧超过该间隔才判定为「旧代残留」，值得付一次全文件
+# I/O 做校验并自愈。上传面先写制品再写 sidecar（sc.mtime >= path.mtime），
+# 常态零额外读取；制品被 out-of-band 就地篡改只令 mtime 略微变新（远小于
+# 此阈值），不触发重算——保留「sidecar 是完整性锚点、篡改由 pip hash
+# mismatch 暴露」的既有语义。失败上传/delete+同名重传留下的旧代 sidecar
+# 则明显更旧，触发自愈。
+SIDECAR_STALE_SECONDS = 1.0
 
 # B-6（413 预检）+ P1-1（2026-10-26 审计：认证前无界 body 缓冲）：
 # FastAPI 0.141 在依赖解析（含 verify_auth）之前就 await request.form() 完整
@@ -687,12 +694,18 @@ def hash_file_streamed(path: Path) -> str:
 
 
 def _read_sidecar_digest(sc: Path) -> str | None:
-    """读 sidecar；缺失/不可读/非 64 hex 一律按无缓存处理。"""
+    """读 sidecar；缺失/不可读/非法 UTF-8/非 64 hex 一律按无缓存处理。
+
+    R261: ``Path.read_text`` 对非法 UTF-8（如 ``b'\\xff\\xfe...'``）抛
+    UnicodeDecodeError（ValueError 子类）；旧实现只捕 OSError，索引面因此
+    500。纳入 ValueError 后与「缺失/非法 hex64 一律重算」同语义——交给
+    ``artifact_sha256`` 懒回填并把 sidecar 重写为合法内容。
+    """
     try:
         if not sc.is_file():
             return None
         digest = sc.read_text().strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError, ValueError):
         return None
     return digest if _HEX64.fullmatch(digest) else None
 
@@ -722,28 +735,112 @@ def _backfill_sidecar(sc: Path, digest: str) -> None:
             pass
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """(st_dev, st_ino) 快照；文件缺失/并发删除时返回 None。"""
+    try:
+        s = path.stat()
+    except OSError:
+        return None
+    return (s.st_dev, s.st_ino)
+
+
+def _repair_sidecar(
+        sc: Path, digest: str, path: Path, *,
+        sc_identity: tuple[int, int] | None,
+        artifact_identity: tuple[int, int] | None) -> None:
+    """R261/P2-1: 用权威哈希原子覆盖「已存在但非法」的 sidecar。
+
+    与 ``_backfill_sidecar`` 的 ``os.link``（绝不覆盖已有 sidecar）互补：
+    sidecar 已存在且内容无效（非法 UTF-8 / 非 hex64 / 旧代错误哈希）时必须
+    ``os.replace`` 才能自愈。rename 不新增数据块，无 ENOSPC 面。
+
+    P2-1（决定性复现）：hash 快照之后、``os.replace`` 之前若发生
+    delete + 同名重传（换代），无条件覆盖会把旧代哈希写进新代 sidecar，
+    重新打开 R260 已修的 pip hash mismatch。因此入参携带**重算前**采集的
+    sidecar/制品 (dev, ino) 快照，``os.replace`` 前逐个复核；任一换代即
+    放弃写入（不覆盖新代，新代自己的 sidecar 才是权威）。
+    """
+    if _identity(sc) != sc_identity:
+        logger.warning("skip sidecar repair: sidecar replaced since hash")
+        return
+    if artifact_identity is None or _identity(path) != artifact_identity:
+        logger.warning("skip sidecar repair: artifact generation changed since hash")
+        return
+    fd, tmp_name = tempfile.mkstemp(
+        dir=sc.parent, prefix=sc.name + ".", suffix=UPLOAD_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(digest)
+        os.replace(tmp_name, sc)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+
+
+def _sidecar_is_stale(sc: Path, path: Path) -> bool:
+    """R261: sidecar 是否明显早于制品（旧代残留的信号）。
+
+    常态上传先写制品再写 sidecar，故 ``sc.mtime >= path.mtime``；只有超出
+    ``SIDECAR_STALE_SECONDS`` 才值得付一次全文件 I/O 做校验。阈值避免把
+    「制品被 out-of-band 就地篡改」（仅令 mtime 略微变新）误判为旧代残留。
+    """
+    try:
+        sc_mtime = sc.stat().st_mtime
+        path_mtime = path.stat().st_mtime
+    except OSError:
+        return False
+    return path_mtime - sc_mtime > SIDECAR_STALE_SECONDS
+
+
+def _verify_and_repair_sidecar(sc: Path, path: Path, advertised: str) -> str:
+    """R261: 旧代 sidecar 重算一次校验；不一致则以制品为准回填返回真实哈希。"""
+    sc_identity = _identity(sc)
+    before = _identity(path)
+    if before is None:
+        return advertised
+    real = hash_file_streamed(path)
+    after = _identity(path)
+    if after != before:
+        # 换代中：返回刚算出的哈希，但不写 sidecar（避免旧代结果写进新代）。
+        return real
+    if real != advertised:
+        _repair_sidecar(sc, real, path,
+                        sc_identity=sc_identity, artifact_identity=after)
+    return real
+
+
 def artifact_sha256(path: Path) -> str:
-    """Read the hash from the sidecar; lazily compute + backfill if missing."""
+    """Read the hash from the sidecar; lazily compute + backfill if missing.
+
+    R261: 合法 hex 的 sidecar 也可能是旧代残留（内容错误）。仅当它明显早于
+    制品时才重算一次校验并自愈；常态（sidecar 与制品同批落位）零额外全文件
+    I/O。缺失/非法内容走原懒回填路径；sidecar 已存在但非法时用 os.replace
+    重写为合法内容（os.link 无法覆盖，会让非法 sidecar 永久残留）。
+    """
     sc = sidecar_path(path)
     digest = _read_sidecar_digest(sc)
     if digest is not None:
+        if _sidecar_is_stale(sc, path):
+            return _verify_and_repair_sidecar(sc, path, digest)
         return digest
     # R260：hash_file_streamed 按路径打开；若读完后 path 已指向新 inode
     # （并发 delete+重传），不要把旧代结果写进新代 sidecar。
-    try:
-        before = path.stat()
-    except OSError:
-        before = None
+    sc_identity = _identity(sc)
+    before = _identity(path)
     digest = hash_file_streamed(path)
-    if before is not None:
-        try:
-            after = path.stat()
-        except OSError:
-            return digest
-        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-            return digest
+    after = _identity(path)
+    if before is not None and after != before:
+        return digest
+    # R261: 已存在的非法 sidecar 必须覆盖才能自愈；不存在时才用 os.link 的
+    # 「绝不覆盖已出现的新代 sidecar」语义（R260 并发保证）。
     try:
-        _backfill_sidecar(sc, digest)
+        if sc_identity is not None:
+            _repair_sidecar(sc, digest, path,
+                            sc_identity=sc_identity, artifact_identity=after)
+        else:
+            _backfill_sidecar(sc, digest)
     except OSError:
         pass
     return digest
@@ -1595,13 +1692,19 @@ async def upload_package_alt(
 
 
 def _rollback_published_artifact(
-        dest: Path, published_stat: os.stat_result | None = None) -> None:
+        dest: Path, published_stat: os.stat_result) -> None:
     """P2-4 恢复路径：sidecar 落位失败时撤下刚发布的制品（best-effort）。
 
     R260：不能按路径盲删。并发 delete 可能已把本上传的包目录清掉，随后
     另一上传以同名重建并成功发布——此时 ``dest`` 是**新上传的制品**，盲删
     会把对方已返回 200 的成果静默回滚（只留下它的 sidecar 孤儿）。调用方
     传入发布时 ``tmp`` 的 fstat 快照；只有 dest 仍指向同一 inode 才 unlink。
+
+    R261（反证/说明）：``published_stat`` 曾带 ``= None`` 默认值，任何未来
+    新调用方漏传即静默退回「按路径盲删」——正是 R260 要消除的并发误删风险。
+    改为必填后漏传直接 ``TypeError``，不可能无声退化；两个现有调用点
+    （sidecar link 失败 / os.replace 失败分支）均已显式传入 fstat 快照。
+    显式传 ``None`` 仍是盲删路径（测试有反证），但不再是「漏传即中招」。
 
     unlink 不占用新数据块，ENOSPC 场景下几乎必然成功；若它也失败（极少），
     残留的制品没有 sidecar——下载/索引侧 artifact_sha256 的懒回填会在下次

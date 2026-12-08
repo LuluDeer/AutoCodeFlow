@@ -44,6 +44,13 @@ export interface QuotaConfig {
   unit?: QuotaUnit;
   /** unit='amount' 必填：正数有限金额阈值；非金额配置忽略。 */
   amountHardLimit?: number;
+  /**
+   * 读面派生标记（仅 list() 填充，不落库、不参与硬阈判定）：unit=amount 的
+   * 行级金额归因未实现，金额硬闸不会生效。避免运维从 list 误读为「金额闸已生效」。
+   */
+  unavailableReason?: string;
+  /** 同上，中文说明：把静默 fail-open 显式化，绝不说「未超限/0 元」。 */
+  unavailableNote?: string;
 }
 
 /** quota-status 单行：usage 来自 stats，status 由 soft/hard 边界判定。 */

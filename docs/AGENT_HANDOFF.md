@@ -13,6 +13,43 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 241 轮 · registry sidecar 自愈 + capability 金额硬闸诚实标缺 + workbench tool-loop 草稿 + mcp-server 2 缺陷）
+
+**编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：
+
+| 切片 | agent 结论 | 产出 |
+|---|---|---|
+| registry sidecar | `fix-registry-sidecar`：非法 UTF-8 sidecar 纳入「缺失/非法 → 懒算重写」（索引不再 500）；`_rollback_published_artifact` 去掉 stat 默认值（漏传 TypeError）；旧代合法 sidecar 按 1s mtime 错位阈值 + inode 双快照自愈（快路径零全文件读），完整性锚点语义保留（<1s 就地篡改仍宣告旧哈希）；复核发现并修复 `_repair_sidecar` 在 hash→replace 窗口的换代错哈希 P2（身份快照必填 CAS 复核）。 | 3 文件（268 passed） |
+| capability 金额闸 | `fix-capability-amount-gate`：方案 B（A 需跨模块 token 归因 ADR）——`upsert` 拒绝 `unit=amount`；`status` 恒 `amount=null + NO_PROJECT_ATTRIBUTION` 并显式说明硬闸跳过；`list` 给历史 amount 行标 `unavailableReason/Note`；`parseConfig` target trim；webhookUrl 校验；删掉靠假 `currencyValue` 的假绿测试。 | 3 文件（13 suites / 162 tests） |
+| workbench tool-loop | `fix-workbench-toolloop`：后端 snapshot 是会话级累计文本（无 step 边界）⇒ tool-loop 时只写 `liveStreamText`/`liveReasoningText` 观测字段不污染 steps；Timeline 非终态渲染「实时草稿」块；复核 P2-2（新 assistant step 与草稿重复）已修（tool step 边界抑制）；终态 REST 权威 steps 收敛。 | 5 文件（23 files / 118 tests） |
+| mcp-server | `audit-mcp-server`：2 个真实缺陷——`update_task` 漏 `runOnUpstreamFailure` schema（PATCH 静默剥键）；`trigger_task` 缺 `[redacted]` 写面守卫（读任务→原样触发会把字面量哨兵送进执行输入）。均红→修→绿。 | 3 文件（446 passed） |
+| 独立复核 | `verify-round-261`：无 P1；发现 2 个 P2（sidecar 换代在 hash→replace 窗口、tool-loop 草稿重复渲染）均已修复并补回归；2 项交付待办（测试文件 add、handoff）已处理。 | 复核报告 |
+
+**集成（lead 亲自处理）**
+- `check:atlas-counts --update`：admin-api `664 / 9734`、admin-web `508`、registry-pypi `216`、executor-node `98 / 1601`、executor-python `1322`。
+- 前端 `apps/admin-web/src/api/capability-activation.ts` 的 `PriceReason` 联合补 `NO_PROJECT_ATTRIBUTION`，与后端 `NO_PROJECT_ATTRIBUTION` 对齐。
+- 复核 P2-1 修复：`_repair_sidecar(sc, digest, path, *, sc_identity, artifact_identity)` 两个身份快照必填，`os.replace` 前 CAS 校验，换代放弃写入；2 条入口换代回归。
+- 复核 P2-2 修复：Timeline 按「最后一个 tool step 之后是否已有本轮 assistant/reasoning step」独立抑制草稿 content/reasoning，2 条回归。
+
+**验证终态（lead 亲自跑，全部 exit 0）**
+- 守卫链 **146/146 全绿**（解析 146 / 执行 146 / diff 空）。
+- admin-api **687 suites / 10,951 passed / 14 skipped**。
+- admin-web **523 files / 4,172 passed / 1 skipped**。
+- registry-pypi **268 passed**。
+- mcp-server **16 files / 446 passed**。
+- executor-node **97 suites / 2,504 passed / 14 skipped**、executor-python **2,855 passed / 5 skipped（89.68%）**（本轮零改动）。
+- `make check` **15/15**；`check:atlas-counts` / docs / size caps / `check:desktop-bundle-drift` 全绿。
+- bundle 仍为 `dbbbe01b…` / `a82d2f17…`（本轮无 executor-node 源码改动）。
+
+**验收级别如实声明**：registry 为 **TestClient + 真实临时目录**（无真实多进程 pip 端到端）；capability 为**单测/内存替身**（无真 PG/Redis）；Workbench 为 **jsdom 单测**；mcp-server 为**单测/假传输层**；无真实浏览器/真机/真实进程并发。
+
+**没做/留给下一轮**
+- **registry P2/P3**：自愈 1s 阈值是启发式（mtime 差 >1s 的就地篡改会被当旧代自愈，README 已披露）；`_repair_sidecar` 复核→replace 仍有亚微秒 check-then-act 窗口（需跨进程 flock）；显式 None 仍盲删；多 worker 进程内锁仍假安全。
+- **capability P1**：行级金额归因 ADR 仍未实现；本轮只做到「不假绿、不静默误读」——`unit=amount` 写入被拒、历史配置显式标缺、金额闸永不生效。
+- **workbench P3**：草稿渲染原始累计文本，只有旧 assistant step 的窗口内会含上一轮正文（标签标明临时）；真实浏览器 SSE 未验。
+- **mcp-server P3**：error-hints 若未来后端 params 放任意串，无长度/控制字符清洗；`_registeredTools` SDK 内部耦合；其它 CreateTaskDto 字段 create/update 均未暴露。
+- 产品决策：架构 P1（共享 executor 同 UID / 应用硬删 CASCADE / 进程组逃逸 / MCP 错误通道裸 token）仍待拍板。
+
 ## 本次交接（2026-12-08 第 240 轮 · capability-activation 3 缺陷 + registry 并发 8 修 + Workbench 轮询合并/跨 session + Inbox 隐藏小节）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

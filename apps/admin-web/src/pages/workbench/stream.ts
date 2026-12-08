@@ -549,9 +549,12 @@ function mergeSyncedApprovals(local: WorkbenchApprovalItem[], server: WorkbenchA
 export function mergeSyncedDetail(
   local: WorkbenchSessionDetail | null,
   server: WorkbenchSessionDetail,
-): WorkbenchSessionDetail {
+): WorkbenchLiveTextDetail {
   if (!local) return server;
-  const steps = mergeSyncedSteps(local.steps, server.steps);
+  // 终态 REST 带完整落库文本，是权威 steps：本地流式/快照文本一律让位，
+  // 否则「本地更长」会把 mid-stream 的临时文本永久留在终态时间线里。
+  const serverTerminal = isTerminalStatus(server.status);
+  const steps = serverTerminal ? server.steps : mergeSyncedSteps(local.steps, server.steps);
   const toolCalls = mergeSyncedToolCalls(local.toolCalls, server.toolCalls);
   const approvalItems = mergeSyncedApprovals(local.approvalItems, server.approvalItems);
   const keepLocalTerminal = isTerminalStatus(local.status) && !isTerminalStatus(server.status);
@@ -564,8 +567,14 @@ export function mergeSyncedDetail(
     : serverConclusionPresent
       ? server.conclusion
       : local.conclusion;
+  const live = local as WorkbenchLiveTextDetail;
   return {
     ...server,
+    // 观测字段只在非终态保留：终态由权威 steps 收敛，避免累计文本残影。
+    ...(!serverTerminal && live.liveStreamText !== undefined
+      ? { liveStreamText: live.liveStreamText } : {}),
+    ...(!serverTerminal && live.liveReasoningText !== undefined
+      ? { liveReasoningText: live.liveReasoningText } : {}),
     status: keepLocalTerminal ? local.status : server.status,
     conclusion,
     errorMessage: server.errorMessage ?? local.errorMessage,
@@ -587,6 +596,32 @@ export interface WorkbenchLiveSnapshot {
   phase?: string;
 }
 
+/**
+ * R261：`synced.snapshot` 的 content/reasoning 是**会话级累计**文本（后端
+ * `ActiveStreamAccumulator` 只在终态清空），没有 step 边界。工具循环等一轮里
+ * 出现多次 LLM 调用时，累计文本无法归属到某个具体 step —— 塞进尾部 assistant
+ * step 会把上一轮的正文重复一遍。这类文本只落到 detail 上的观测字段，
+ * **绝不写进 steps**；steps 仍由增量 delta 帧与终态 REST 权威快照驱动。
+ */
+export interface WorkbenchLiveTextDetail extends WorkbenchSessionDetail {
+  liveStreamText?: string;
+  liveReasoningText?: string;
+}
+
+/**
+ * 最后一个 user step 之后是否夹着 tool/system 等非文本步骤。
+ * 有 ⇒ 当前处于 tool-loop（user → assistant(tool call) → tool → assistant streaming），
+ * 尾部 assistant 是上一轮或新开一轮，累计快照都不能按「尾部同类 step」归属。
+ */
+function hasInterleavedToolStep(steps: WorkbenchStep[]): boolean {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const role = steps[i].role;
+    if (role === 'user') return false;
+    if (role !== 'assistant' && role !== 'reasoning') return true;
+  }
+  return false;
+}
+
 export function parseWorkbenchLiveSnapshot(value: unknown): WorkbenchLiveSnapshot | null {
   if (!isRecord(value)) return null;
   const out: WorkbenchLiveSnapshot = {};
@@ -602,9 +637,9 @@ export function parseWorkbenchLiveSnapshot(value: unknown): WorkbenchLiveSnapsho
 }
 
 /**
- * P3（本切片未解决）：后端 `synced.snapshot.content` 是会话级累计文本，没有
- * step 边界；工具循环/多轮场景无法可靠区分上一轮 assistant 与当前轮尾部，
- * 这里只按「最后一个 user step 之后的尾部同类步骤」保守归并。
+ * 单轮（最后一个 user step 之后没有 tool 步骤）的快照归属：累计文本等于当前
+ * LLM 回合文本，按「尾部同类 step」覆盖式取更长；没有目标步骤时新建一步。
+ * tool-loop 由 `mergeWorkbenchLiveSnapshot` 提前分流，不会走到这里。
  */
 function mergeSnapshotRole(
   detail: WorkbenchSessionDetail,
@@ -646,12 +681,23 @@ function mergeSnapshotRole(
 /**
  * 用 `synced.snapshot` 的累计文本合并本地 detail（覆盖式取更长，绝不缩短）。
  * 先 reasoning 后 assistant，保持「思考步骤在前、回答步骤在后」的时间线顺序。
+ *
+ * 两条边界：终态让位给 REST 权威 steps；tool-loop 的会话级累计文本只进观测
+ * 字段，不写 steps（避免把上一轮正文重复进 assistant step）。
  */
 export function mergeWorkbenchLiveSnapshot(
   detail: WorkbenchSessionDetail,
   snapshot: WorkbenchLiveSnapshot,
-): WorkbenchSessionDetail {
-  let next = snapshot.phase ? { ...detail, phase: snapshot.phase } : detail;
+): WorkbenchLiveTextDetail {
+  let next: WorkbenchLiveTextDetail = detail;
+  if (snapshot.phase) next = { ...next, phase: snapshot.phase };
+  // 终态会话的落库文本已由 REST steps 全量承载；迟到的 snapshot 不得再改 steps。
+  if (isTerminalStatus(detail.status)) return next;
+  if (hasInterleavedToolStep(detail.steps)) {
+    if (snapshot.reasoning !== undefined) next = { ...next, liveReasoningText: snapshot.reasoning };
+    if (snapshot.content !== undefined) next = { ...next, liveStreamText: snapshot.content };
+    return next;
+  }
   if (snapshot.reasoning !== undefined) {
     next = mergeSnapshotRole(next, 'reasoning', snapshot.reasoning);
   }

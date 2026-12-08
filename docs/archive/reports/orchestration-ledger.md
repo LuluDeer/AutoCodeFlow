@@ -2277,6 +2277,19 @@
 - 验收级别：capability 单测/内存替身；registry TestClient+真临时目录；web jsdom；无真实浏览器/真机/PG/Redis。
 - 本轮未收口（进 Round 261）：capability 金额硬闸行级投影/硬阈 TOCTOU；registry 多 worker 假安全/delete-upload 双 500；Workbench tool-loop snapshot；Inbox 全隐藏空态；架构 P1 产品决策。
 
+### Round 261 — 2026-12-08（registry sidecar 自愈 + capability 金额闸诚实标缺 + workbench tool-loop 草稿 + mcp-server 2 缺陷）
+
+- 输入：4 个并行写 agent（registry sidecar / capability amount / workbench toolloop / mcp-server）+ 1 个独立复核。
+  - `fix-registry-sidecar`：非法 UTF-8 sidecar 重写、rollback 必填 stat、1s 旧代自愈（inode 双快照、完整性锚点保留）；268 passed。
+  - `fix-capability-amount-gate`：方案 B——拒 unit=amount 写入、status 恒 null + NO_PROJECT_ATTRIBUTION、list 标 unavailable、target trim、webhookUrl 校验、删假绿；162 tests。
+  - `fix-workbench-toolloop`：tool-loop 累计文本只进观测字段、Timeline 实时草稿、tool step 边界抑制重复；23 files/118 tests。
+  - `audit-mcp-server`：update_task 漏 runOnUpstreamFailure、trigger_task 缺 [redacted] 守卫；446 passed。
+  - `verify-round-261`：2 P2（sidecar hash→replace 换代、草稿重复）已修补回归。
+- 集成：atlas `9734 / 508 / 216`；前端 PriceReason 补 NO_PROJECT_ATTRIBUTION。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,951 / 14 skipped；admin-web 523 / 4,172 / 1 skipped；registry 268；mcp 446；executor-node/python 零改动沿用基线；make check 15/15。
+- 验收级别：registry TestClient+临时目录；capability 单测/内存替身；web jsdom；mcp 假传输层；无真实浏览器/真机/多进程。
+- 本轮未收口（进 Round 262）：registry 1s 阈值启发式与跨进程 flock；capability 行级金额归因 ADR；workbench 真实 SSE；mcp error-hints 清洗；架构 P1 产品决策。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

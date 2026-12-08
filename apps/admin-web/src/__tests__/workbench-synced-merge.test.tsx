@@ -6,6 +6,11 @@
  *
  * 反证（R260 修复前）：`startPolling` / `rebuildStream` 直接 `setDetail(server)`，
  * 本文件 polling / resync 用例在旧实现上会把 'A' 截成空串。
+ *
+ * R261 追加：`synced.snapshot` 是会话级累计文本，tool-loop 下按「尾部同类 step」
+ * 归属会把上一轮正文重复进旧 assistant step；累计文本改为只落 detail 观测字段，
+ * 终态由 REST 权威 steps 收敛。反证：把 `hasInterleavedToolStep` 分流关掉，
+ * tool-loop 用例立即红（旧 assistant step 被改成累计文本）。
  * Level: 单测 / 内存替身（SSE 与 REST 均 mock）。
  */
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -15,6 +20,7 @@ import {
   mergeSyncedDetail,
   mergeWorkbenchLiveSnapshot,
   parseWorkbenchLiveSnapshot,
+  type WorkbenchLiveTextDetail,
 } from '../pages/workbench/stream';
 import type {
   WorkbenchSessionDetail,
@@ -456,5 +462,127 @@ describe('useWorkbenchLiveSession：轮询 REST 快照合并（R260）', () => {
     expect(ref.current.approvalItems).toEqual([
       expect.objectContaining({ approvalKey: 'apr-rest', status: 'granted' }),
     ]);
+  });
+});
+
+describe('mergeWorkbenchLiveSnapshot：tool-loop 累计文本归属（R261）', () => {
+  it('user → assistant(旧) → tool 后，累计 snapshot 不写进旧 assistant step，只落观测字段', () => {
+    const local = detail([
+      { seq: 1, role: 'user', content: '做 X' },
+      { seq: 2, role: 'assistant', content: '旧回答' },
+      { seq: 3, role: 'tool', content: '工具结果' },
+    ]);
+
+    const merged = mergeWorkbenchLiveSnapshot(local, {
+      content: '旧回答新回答',
+      reasoning: '旧推理新推理',
+    });
+
+    // 反证锚点：旧 mergeSnapshotRole 会把 seq2 改成 '旧回答新回答' 并新建 reasoning step。
+    expect(merged.steps).toEqual(local.steps);
+    expect(merged.steps.some((step) => (step.content ?? '').includes('新回答'))).toBe(false);
+    expect(merged.stepCount).toBe(3);
+    expect(merged.liveStreamText).toBe('旧回答新回答');
+    expect(merged.liveReasoningText).toBe('旧推理新推理');
+  });
+
+  it('tool-loop 里新一轮 assistant step 已存在时，累计文本也不覆盖它的增量正文', () => {
+    const local = detail([
+      { seq: 1, role: 'user', content: '做 X' },
+      { seq: 2, role: 'assistant', content: '旧回答' },
+      { seq: 3, role: 'tool', content: '工具结果' },
+      { seq: 4, role: 'assistant', content: '新回答' },
+    ]);
+
+    const merged = mergeWorkbenchLiveSnapshot(local, { content: '旧回答新回答' });
+
+    expect(merged.steps).toEqual(local.steps);
+    expect(merged.liveStreamText).toBe('旧回答新回答');
+  });
+
+  it('单轮（无 tool）仍按尾部同类 step 覆盖式取更长，本地更长文本不被截短', () => {
+    const local = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: 'ABC' },
+    ]);
+
+    const grown = mergeWorkbenchLiveSnapshot(local, { content: 'ABCD' });
+    expect(grown.steps.find((step) => step.seq === 2)?.content).toBe('ABCD');
+
+    const shorter = mergeWorkbenchLiveSnapshot(local, { content: 'A' });
+    expect(shorter.steps.find((step) => step.seq === 2)?.content).toBe('ABC');
+    expect(shorter.liveStreamText).toBeUndefined();
+  });
+
+  it('终态 detail 不再接受 snapshot 改 steps（让位 REST 权威文本）', () => {
+    const local = detail([
+      { seq: 1, role: 'user', content: '问题' },
+      { seq: 2, role: 'assistant', content: '落库回答' },
+    ], { status: 'succeeded' });
+
+    const merged = mergeWorkbenchLiveSnapshot(local, { content: '迟到累计文本' });
+
+    expect(merged.steps).toEqual(local.steps);
+    expect(merged.liveStreamText).toBeUndefined();
+  });
+});
+
+describe('终态 REST 权威 steps 收敛（R261）', () => {
+  it('mergeSyncedDetail：server 终态时 steps 全量采用服务端，观测字段清空', () => {
+    const local: WorkbenchLiveTextDetail = {
+      ...detail([
+        { seq: 1, role: 'user', content: '做 X' },
+        { seq: 2, role: 'assistant', content: '旧回答' },
+        { seq: 3, role: 'tool', content: '工具结果' },
+      ]),
+      liveStreamText: '旧回答新回答',
+    };
+    const server = detail([
+      { seq: 1, role: 'user', content: '做 X' },
+      { seq: 2, role: 'assistant', content: '旧回答' },
+      { seq: 3, role: 'tool', content: '工具结果' },
+      { seq: 4, role: 'assistant', content: '旧回答新回答' },
+    ], { status: 'succeeded', stepCount: 4 });
+
+    const merged = mergeSyncedDetail(local, server);
+
+    expect(merged.steps).toEqual(server.steps);
+    expect(merged.stepCount).toBe(4);
+    expect(merged.liveStreamText).toBeUndefined();
+  });
+
+  it('synced 带终态 status + 累计 snapshot 时不改 steps，REST 到达后由权威 steps 收敛', async () => {
+    const local = detail([
+      { seq: 1, role: 'user', content: '做 X' },
+      { seq: 2, role: 'assistant', content: '旧回答' },
+      { seq: 3, role: 'tool', content: '工具结果' },
+    ]);
+    const authoritative = detail([
+      { seq: 1, role: 'user', content: '做 X' },
+      { seq: 2, role: 'assistant', content: '旧回答' },
+      { seq: 3, role: 'tool', content: '工具结果' },
+      { seq: 4, role: 'assistant', content: '旧回答新回答' },
+    ], { status: 'succeeded', stepCount: 4 });
+    const fetchDetail = sequentialFetch(local, authoritative);
+    const { ref } = setup(local, fetchDetail);
+    await act(async () => {});
+    expect(fetchDetail).toHaveBeenCalledTimes(1); // bootstrap
+
+    act(() => {
+      captured().events.synced({
+        data: JSON.stringify({
+          sessionId: 'sess-sync',
+          lastSeq: 9,
+          status: 'succeeded',
+          snapshot: { content: '旧回答新回答' },
+        }),
+      });
+    });
+    await act(async () => {});
+
+    expect(fetchDetail).toHaveBeenCalledTimes(2); // 终态不让 snapshot 吃掉 REST
+    expect(ref.current.status).toBe('succeeded');
+    expect(ref.current.steps).toEqual(authoritative.steps);
+    expect((ref.current as WorkbenchLiveTextDetail).liveStreamText).toBeUndefined();
   });
 });

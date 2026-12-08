@@ -186,6 +186,28 @@ describe("update_task：CreateTaskDto 的写面字段不能缺", () => {
     expect(bodyOf(call)).toEqual({ codeSource: null });
   });
 
+  it("runOnUpstreamFailure：失败边开关 create 能设，update 也必须能改", async () => {
+    // UpdateTaskDto = PartialType(CreateTaskDto) 继承 runOnUpstreamFailure（G6 失败边），
+    // 后端 taskPatchFromDto 会把 DTO 里出现的键逐字写进列级 patch。MCP update_task
+    // 若漏声明该键，z.object(shape).parse 会静默剥掉它 → PATCH body={} →
+    // NO_UPDATABLE_FIELDS（或改不动列），调用方看到失败/假成功却无从纠正。
+    const res = await invoke(tools, "update_task", {
+      taskId,
+      runOnUpstreamFailure: false,
+    });
+    expect(res.isError).toBeUndefined();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0][0]).toBe("PATCH");
+    expect(bodyOf(call)).toEqual({ runOnUpstreamFailure: false });
+
+    call.mockClear();
+    await invoke(tools, "update_task", {
+      taskId,
+      runOnUpstreamFailure: true,
+    });
+    expect(bodyOf(call)).toEqual({ runOnUpstreamFailure: true });
+  });
+
   it("约束与后端 DTO 同口径：runtimeVersion 必须 major.minor、retryDelay 0..86400", async () => {
     await expect(
       invoke(tools, "update_task", { taskId, runtimeVersion: "3" }),
@@ -594,6 +616,20 @@ describe("写面拒绝脱敏哨兵回传（F3）", () => {
     expect(payload.field).toBe("$.params.API_KEY");
     // 提示必须给出下一步动作，而不是只说"错了"
     expect(payload.message).toContain("Re-read");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("trigger_task 的 params 带 [redacted] → 拒绝，不发 POST（否则执行拿字面量去认证）", async () => {
+    // 读任务 → get_task 的 params.API_KEY 变成 [redacted] → 原样 trigger 是常见工作流；
+    // 后端对 params 没有掩码语义，字面量会直接进入本次执行的输入。
+    const res = await invoke(tools, "trigger_task", {
+      taskId,
+      params: { API_KEY: "[redacted]", TIMEOUT: 30 },
+    });
+    expect(res.isError).toBe(true);
+    const payload = JSON.parse(res.content[0].text);
+    expect(payload.error).toBe("REDACTION_SENTINEL_IN_PAYLOAD");
+    expect(payload.field).toBe("$.params.API_KEY");
     expect(call).not.toHaveBeenCalled();
   });
 

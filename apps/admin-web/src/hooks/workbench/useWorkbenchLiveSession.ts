@@ -221,24 +221,28 @@ export function useWorkbenchLiveSession({
 
       if (frame.type === 'synced') {
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
+        const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
+        // R261：终态 synced 的落库文本已在 REST steps 里完整存在；snapshot 是
+        // 会话级累计文本，不能再改 steps，必须让位给权威 REST。
+        const terminalSnapshot = status !== null && isTerminalStatus(status);
         // 后端 mid-stream 快照（content/reasoning）是比 REST 更新的一手数据：
         // 有它就合并本地尾部并跳过额外 REST，没有才回退到详情接口。
         const snapshot = parseWorkbenchLiveSnapshot(frame.snapshot);
         const previous = detailRef.current;
         if (
-          snapshot
+          !terminalSnapshot
+          && snapshot
           && previous
           && (snapshot.content !== undefined || snapshot.reasoning !== undefined)
         ) {
           const merged = mergeWorkbenchLiveSnapshot(previous, snapshot);
-          const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
           const keepTerminal = status !== null
             && isTerminalStatus(merged.status)
             && !isTerminalStatus(status);
           setDetail(status !== null && !keepTerminal ? { ...merged, status } : merged);
           return;
         }
-        if (snapshot?.phase && previous) {
+        if (!terminalSnapshot && snapshot?.phase && previous) {
           // 只有 phase 的快照不足以补齐步骤，保留它再走 REST；合并时以本地
           // phase 兜底（REST detail 的 normalize 目前不投影 phase）。
           setDetail({ ...previous, phase: snapshot.phase });

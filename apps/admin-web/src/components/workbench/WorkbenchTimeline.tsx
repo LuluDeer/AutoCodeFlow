@@ -33,6 +33,7 @@ import type {
   WorkbenchStep,
   WorkbenchToolCall,
 } from '../../pages/workbench/types-public';
+import type { WorkbenchLiveTextDetail } from '../../pages/workbench/stream';
 
 const { Text } = Typography;
 
@@ -286,6 +287,31 @@ function ApprovalCard({
   );
 }
 
+/**
+ * R261 P2-2：tool-loop 里最后一个 tool step 之后若已有本轮同 role 的非空 step，
+ * 增量 delta 已把文本写进 steps —— 草稿必须抑制，否则同一文本会在 step 与
+ * 草稿各渲染一次（终态前）。只认 tool step 之后的新回合步骤，tool step 之前
+ * 的旧 assistant 不算，否则 mid-stream 新文本又会不可见。
+ */
+function hasCurrentTurnTextStep(
+  steps: WorkbenchStep[],
+  role: 'assistant' | 'reasoning',
+): boolean {
+  let lastUser = -1;
+  let lastTool = -1;
+  for (let i = 0; i < steps.length; i += 1) {
+    const stepRole = steps[i].role;
+    if (stepRole === 'user') lastUser = i;
+    else if (stepRole !== 'assistant' && stepRole !== 'reasoning') lastTool = i;
+  }
+  for (let i = Math.max(lastTool + 1, lastUser + 1); i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.role !== role) continue;
+    if (stripActorPrefix(role, step.content || step.contentPreview || '').trim()) return true;
+  }
+  return false;
+}
+
 export interface WorkbenchTimelineProps {
   detail: WorkbenchSessionDetail;
   live: boolean;
@@ -307,6 +333,20 @@ export default function WorkbenchTimeline({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const approvalCountRef = useRef(detail.approvalItems.length);
   const isTerminal = isTerminalStatus(detail.status);
+  /**
+   * R261：tool-loop 的 synced.snapshot 是会话级累计文本，无法归属到既有 step，
+   * 只作为 detail 观测字段存在。非终态时在这里渲染成尾部「实时草稿」，
+   * 让新文本在终态 REST 权威 steps 到达前就可见；终态一律不渲染（由 steps 收敛）。
+   * 既有 steps 渲染与 delta 续写语义都不受影响。
+   */
+  const liveDetail = detail as WorkbenchLiveTextDetail;
+  const draftContent = liveDetail.liveStreamText && !hasCurrentTurnTextStep(detail.steps, 'assistant')
+    ? liveDetail.liveStreamText : '';
+  const draftReasoning = liveDetail.liveReasoningText && !hasCurrentTurnTextStep(detail.steps, 'reasoning')
+    ? liveDetail.liveReasoningText : '';
+  const liveDraft = !isTerminal && (draftContent || draftReasoning)
+    ? { content: draftContent, reasoning: draftReasoning }
+    : null;
   const userSteps = detail.steps.filter((s) => s.role === 'user');
   const assistantSteps = detail.steps.filter((s) => s.role === 'assistant');
   // 失败会话里常有一个「空 assistant step」（模型没产出正文）。它只会在时间线里
@@ -332,6 +372,8 @@ export default function WorkbenchTimeline({
     detail.approvalItems.length,
     conclusionText.length,
     detail.errorMessage ?? '',
+    liveDraft?.content.length ?? 0,
+    liveDraft?.reasoning.length ?? 0,
   ].join(':');
 
   useEffect(() => {
@@ -420,6 +462,28 @@ export default function WorkbenchTimeline({
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
           {lastUserStep ? <StepCard step={lastUserStep} /> : null}
           {visibleAssistantSteps.length > 0 ? visibleAssistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {liveDraft ? (
+            <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
+              <div className="cxwb-msg-main">
+                <div className="cxwb-msg-head">
+                  <span className="cxwb-msg-role">
+                    {t('workbench.role.assistant')} · {t('workbench.timeline.live')}
+                  </span>
+                </div>
+                {liveDraft.reasoning ? (
+                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-reasoning">
+                    <Text type="secondary">{t('workbench.role.reasoning')}</Text>
+                    <MarkdownView source={liveDraft.reasoning} />
+                  </div>
+                ) : null}
+                {liveDraft.content ? (
+                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-content">
+                    <MarkdownView source={liveDraft.content} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           {isTerminal && conclusionText ? (
             <div className="cxwb-msg">
               <span className="cxwb-msg-avatar" aria-hidden="true"><RobotOutlined /></span>
