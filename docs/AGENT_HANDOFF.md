@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 248 轮 · MCP 错误文本清洗、工作台真栈 L4 与回调幂等）
+
+本轮基于 `c130b065`，由 `r248-mcp-text`、`r248-replay-realstack`、`r248-callback-real` 三个新模型 agent 并行推进。lead 复核、集成并提交。
+
+- **MCP 错误文本。** `buildHttpError` 此前把任意 API 响应的 `detail`/raw text 逐字拼入模型读到的 `Error.message`，可造成超长文本、ANSI/OSC、C0/C1 和换行伪造新错误行。第 246 轮 params 清洗规则提取为公共 `sanitizeErrorText`，现在同时清洗 detail 和 raw text；`errorCode/params` 机读字段保持后端原值，已知码 hint 与 HTTP 骨架不变。修前 4 红，修后 MCP 全量 **455/455**、tsc/eslint 全绿。本轮属纵深防御，当前真实后端抛点不可达。
+- **工作台真栈 L4。** 第 246 轮“重放终态帧 → synced 权威 REST 补齐”修复由真 PG/Redis + 真 Nest dist + 真 Chromium 验证：当前修复 1/1 绿，旧 hook 同栈 1/1 红，红点是“权威步骤必须来自真 REST”。真 durable `session_finished(seq5)` 后收到真 `synced(lastSeq=5,status=succeeded)`，两帧 `readyState=1`；UI 显示来自真 PG 的权威步骤、结论和产物，bootstrap 旧值消失。SPA 由 vite dev 提供，bootstrap 旧快照受控；证据在 `artifacts/verification/r248-workbench-replay-realstack-r248wb-20261208-140720-25951/L4-evidence.md`。
+- **回调幂等。** 真 PG/Redis + 真 Nest + 真 HTTP `/api/executions/callback` 验证 mixed 结果整批重投：首批 201 中 A 成功、B 因注入日志失败返回 `success:false`；整批重发后 A/B 终态跃迁仍各 1 次，A 日志增量 0、B 补写恰好一次，槽位未再次释放，status/attemptSeq/endTime/result/depsFiredAt 未被重复覆盖。stale-attempt 两次回调均 `success:true`，C 保持 running 且无终态写/日志/槽位释放。**5/5 断言通过**，级别 L3 真进程内集成，未做浏览器/广播/S3/异步失败分析。
+- **验收级别与边界。** MCP 为单测（mock fetch），工作台为 L4 真栈但 bootstrap 旧快照受控，回调为 L3 真进程内集成。三条自建容器/网络均精确清理，历史 `infra-*` / `acf-r243-*` 未触碰。
+- **下一轮。** 继续真实用户路径审计；优先覆盖广播回调 SETNX 槽位、MCP method/path 注入面，以及工作台重放真栈中的网络抖动。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 247 轮 · registry sidecar 共享卷协作锁生产闭环）
 
 本轮基于 `42244830`，由 `r247-lock-write` 实现、`r247-lock-verify` 独立验收，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。lead 复核差异、跑全量并集成。

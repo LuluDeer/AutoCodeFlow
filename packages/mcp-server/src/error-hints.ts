@@ -77,23 +77,32 @@ export interface BackendErrorHint {
 export const HINT_PARAM_MAX_LENGTH = 256;
 
 /**
- * 把 params 值收敛成可安全插入单行错误面的文本：
+ * 把任意后端文本收敛成可安全插入「模型读到的单行错误面」的文本。
+ *
+ * 复用点：R246 用它清洗已知码的 params 插值；R248 起 `api.ts` 的
+ * `buildHttpError` 也用它清洗 detail / raw text——一份规则两处调用，避免漂移。
+ *
  *   · ANSI CSI / OSC 转义序列整段替换为空格（只删 ESC 会残留误导性的 `[31m`）；
  *   · 其余 C0/C1 控制字符（含 NUL/BEL/TAB/ESC/DEL）一律折叠为空格；
- *   · **换行 / CR / U+2028 / U+2029 刻意不保留**：错误面是与日志同一行的单行
- *     文本，保留换行等于允许响应体伪造新的 `cause:` / `next:` 行（日志注入 +
- *     误导模型）。真实值（枚举 / cron / ISO 时间戳）从不含这些字符，零影响。
- *   · 长度封顶 `HINT_PARAM_MAX_LENGTH`。
- * 不改动 `params` 本身：挂到错误对象上的机读面始终逐字节保持后端原值。
+ *   · 换行 / CR / U+2028 / U+2029 刻意不保留：错误面是与日志同一行的单行
+ *     文本，保留换行等于允许响应体伪造新的 `cause:` / `next:` / `API error (…)`
+ *     行（日志注入 + 误导模型）。真实文案从不含这些字符，零影响；
+ *   · 长度封顶 `maxLength`（默认与 `HINT_PARAM_MAX_LENGTH` 一致）。
+ *
+ * 纯函数：不改动传入值。原文是否保留由调用方决定——本包刻意**不**把原文挂到
+ * Error 的任何机读面上（`structuredContent` 同样会被模型读到，见 api.test.ts）。
  */
-function sanitizeParamValue(value: string): string {
+export function sanitizeErrorText(
+  value: string,
+  maxLength: number = HINT_PARAM_MAX_LENGTH,
+): string {
   return value
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, " ") // CSI: \x1b[31m / \x1b[0m …
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, " ") // OSC: \x1b]…\x07
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
     .replace(/ {2,}/g, " ")
     .trim()
-    .slice(0, HINT_PARAM_MAX_LENGTH)
+    .slice(0, maxLength)
     .trimEnd();
 }
 
@@ -101,7 +110,7 @@ function sanitizeParamValue(value: string): string {
 function paramString(params: ErrorCodeParams, key: string): string | null {
   const value = params?.[key];
   return typeof value === "string" && value.length > 0
-    ? sanitizeParamValue(value)
+    ? sanitizeErrorText(value)
     : null;
 }
 

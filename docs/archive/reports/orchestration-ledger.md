@@ -2332,6 +2332,14 @@
 - registry 全量 256/256；新增 8 例改前 7 红、改后 8/8；独立 harness RED 4 项一致性失败、最终 GREEN 18/18。
 - 验收级别：单测 + 真实多进程集成（产品函数直调 + 真文件系统），未走 HTTP/浏览器。详见[第 247 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 268 — 2026-12-08（MCP 错误文本、工作台真栈 L4 与回调幂等）
+
+- 输入：三个新模型 agent 互斥切片，lead 复核并集成。
+- MCP：detail/raw text 与 params 共用单行、有限长、去控制字符清洗；全量 455/455。
+- 工作台：真 PG/Redis + Nest + Chromium 验证重放终态 → synced → REST 权威补齐，修复 1/1 绿、旧版 1/1 红。
+- 回调：真 PG/Nest HTTP 验证 mixed 结果整批重投幂等 5/5，stale-attempt 停止重投语义不变。
+- 验收级别：MCP 单测；工作台 L4 真栈（bootstrap 旧快照受控）；回调 L3 真进程内集成。详见[第 248 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

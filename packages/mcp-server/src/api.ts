@@ -4,7 +4,8 @@
  * Uses native global fetch (no external node-fetch dependency).
  */
 // R145：已知错误码的「成因 + 下一步」层（表在 error-hints.ts，含与后端码表的对应关系）。
-import { formatBackendErrorHint } from './error-hints';
+// R248：同一模块导出 sanitizeErrorText——与 params 插值共用一份清洗规则。
+import { formatBackendErrorHint, sanitizeErrorText } from './error-hints';
 
 // ---------------------------------------------------------------------------
 // Config
@@ -295,16 +296,24 @@ function buildHttpError(method: string, path: string, status: number, text: stri
   // R31-E2: 错误体只解析一次，人读文案（detail）与机读面（errorCode/params）
   // 都从同一份对象取——两个字段此前在这里被丢弃，agent 只能看到中文 message。
   const body = parseErrorBody(text);
-  const detail = detailFromBody(body);
+  const rawDetail = detailFromBody(body);
+  // R248：detail / raw text 都来自任意 API 响应，逐字拼进 Error.message 等于把
+  // 超长串、ANSI/OSC、C0/C1 和换行（可伪造 `API error (200)` 新行）交给模型。
+  // 与 R246 的 params 插值共用 sanitizeErrorText：有限长、单行、无控制字符。
+  // 骨架（HTTP 状态 / method / path / 已知码 hint）与机读字段均不参与清洗。
+  const detail = sanitizeErrorText(rawDetail);
   const fields = extractErrorCodeFields(body);
   // R145：命中已知码（当前只有 A6b 的三条）时补「成因 + 下一步」，让模型知道
   // **为什么**被拒、**接下来做什么**；未知码 / 无码 ⇒ 空串 ⇒ 既有文案逐字节不变
   //（取舍见 error-hints.ts 头注：不猜、不吞、不做全量码表）。
   const hint = formatBackendErrorHint(fields.errorCode, fields.params) ?? '';
-  if (!detail) {
-    // 解析不出 message 时保持旧行为：透传原始文本，不吞信息。
+  if (!rawDetail) {
+    // 解析不出 message 时保持旧行为：透传原始文本，不吞信息；R248 只做同样的
+    // 收敛（有限长 / 无控制字符 / 单行），骨架与信息量不变。
     return attachErrorCodeFields(
-      new Error(`API ${method} ${path} → ${status}: ${text}${hint}`),
+      new Error(
+        `API ${method} ${path} → ${status}: ${sanitizeErrorText(text)}${hint}`,
+      ),
       fields,
     );
   }
