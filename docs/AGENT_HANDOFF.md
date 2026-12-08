@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 245 轮 · 工作台真栈 L4、SSE 重复响应头与回调碰撞反证）
+
+本轮基于 `ced93c00`，由 `r245-collision-real`、`r245-wb-realstack`、`r245-sse-header` 三个新模型 agent 推进。lead 复核源码和证据、重建 admin-api dist、集成并提交。
+
+- **回调碰撞。** 两个真实 OS Node 进程共享临时 `WORK_DIR`、冻结到同一毫秒且各自 `persistenceSequence=0`。旧文件名模板只留下 1/2 个 payload，一个 executionId 被覆盖；修复后的随机段留下两个不同 payload 和 `.meta`，第三进程按生产 glob 消费两个 executionId 后清空 spool。证据：`artifacts/verification/r245-callback-collision-20261208/report.json`。
+- **工作台真栈。** 隔离 PG/Redis + 真 Nest 的两条 L3 断言通过：重放后 `findById` 给出权威 `synced.status`；真 Nest HTTP + 真 `eventsource@3.0.7` 收到 `{status:'succeeded',lastSeq:2}`。第一次 L4 尝试暴露真实缺陷：`workbench-session.controller.ts:226-230` 重复 setHeader/flushHeaders，与 `agent-event-stream.service.ts:607-611` 冲突，真栈报 3 次 `ERR_HTTP_HEADERS_SENT`。
+- **修复。** 控制器删除重复响应头设置，由 `AgentEventStreamService.streamSession` 单点负责；Express-like res 红例先复现 `ERR_HTTP_HEADERS_SENT`，修复后相关 3 suites / 53 tests、双 tsc、eslint 全绿。
+- **L4 复跑。** 重建 admin-api dist，新隔离 PG/Redis + 真 vite SPA + 真 Chromium + 真 JWT/ticket + 真 SSE：ticket 201、stream 200，浏览器原生 EventSource 收到真 synced 帧；bootstrap 详情为 running、synced 触发的详情 REST 被挂起时，时间线仍收敛为「已完成」且停止按钮消失。`ERR_HTTP_HEADERS_SENT` 从 3 降到 0。证据：`artifacts/verification/r245-wb-realstack-r245wb-rerun-20261208-132732-9739/L4-evidence.md`。
+- **边界。** L4 夹具只在重放中改 DB 状态而不写历史终态事件；若重放包含历史 `session_finished`，前端会在重放帧先关闭 EventSource，UI 仍由该帧收敛，但 synced 权威路径被跳过，需另轮覆盖。回调碰撞以冻结时间确定性模拟同毫秒，随机段理论碰撞概率约 1/2³²；未接真 admin-api/PG。所有第 245 轮自建容器和网络已精确清理，历史 `infra-*` / `acf-r243-*` 未触碰。
+
 ## 本次交接（2026-12-08 第 244 轮 · 工作台终态 synced 竞态 + 回调落盘跨进程唯一段）
 
 本轮基于 `0751345c`，由 `r244-synced`、`r244-filename`、`r244-browser` 三个新模型 agent 并行推进。lead 完成差异复核、桌面打包与提交。

@@ -2311,6 +2311,12 @@
 - 执行器：普通失败回调文件名加入 4 字节随机段，修复共享 WORK_DIR 同毫秒撞名；callback 四份测试 39/39。桌面 ncc 重打，摘要 `c12396fb…`、SHA `ea7ac8ea…`。
 - 验收级别：浏览器级（真 Vite 产物 + Chromium + API/SSE 替身）与单测级（真实模块/文件替身）。未做真 PG/Redis 工作台重连或真双 OS 进程碰撞。详见[第 244 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 265 — 2026-12-08（工作台真栈 L4、SSE 响应头修复与回调碰撞反证）
+
+- 输入：`r245-collision-real` 真实双进程红/绿、`r245-wb-realstack` 真栈 L3/L4、`r245-sse-header` 修复真实缺陷。所有新 agent 显式使用 `magpie/remote-magpie/auto/hy4flash-free`。
+- 回调：旧模板在共享 WORK_DIR 同毫秒仅存活 1/2；随机段模板保留两个 executionId，第三进程按生产 glob 消费。工作台真栈发现并修复重复 setHeader/flushHeaders 导致的 ERR_HTTP_HEADERS_SENT；修复后真 Chromium + 真 PG/Redis + 真 SSE 的 L4 1/1 绿。
+- 验收级别：L3 真 Nest+PG/Redis 两条断言；L4 真浏览器+真后端+真 SSE 1/1；回调双 OS 进程+回环 HTTP。未覆盖重放内含历史终态事件时 synced 路径与真多副本 SSE。详见[第 245 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
