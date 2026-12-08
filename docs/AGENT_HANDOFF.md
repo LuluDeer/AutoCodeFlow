@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 262 轮 · 审计主键与冲销 wrapper 真 PG 复核）
+
+本轮基于 `eecc835f`，由 `r262-audit-real`、`r262-wrapper-real` 两个新模型 agent 做真 PG/Redis/Nest 验收。lead 核对 SQL/事件证据与清理；本轮无产品代码改动。
+
+- **审计主键。** 真 `DELETE /api/applications/:id` 后查 `audit_logs`：`application.delete` 与 `application.remove.fanout` 的 `resourceId` 都等于真实应用 UUID，fanout `detail.appId/detail.appName` 均存在且正确；第 261 轮 `resourceId=null` 的问题消失。歧义文案、零 push/零入队未回归，正向对照中 push executor 真收到 `app-stop/app-uninstall`。25/25 断言通过。
+- **冲销 wrapper。** 真 PG 先确认同址两行的按地址 UPDATE 产生 PG 21000。随后 lost-execution 恢复与 kill HTTP 两条路径中，`ExecutorHeartbeatRestart`/`TaskService` wrapper 都只 warn，后续 notify 链、恢复推进和终态事件照常：两行执行真变 FAILED、kill 201 且审计 1 行、`execution.killed` 事件与 Redis relay PUBLISH 都被真观察到；两行 `runningTaskCount` 未盲减。16/16 断言通过。
+- **边界。** 仍为 L3 真进程内集成，无浏览器/真 executor 进程。ambiguity 的 `executorId=null` + 同址多行按 R256 既有语义 fail-closed（unresolved，不入队/不 push），本轮证明的是“通知链未被冲槽异常阻断”，不是命令落入某行队列。`executionCallback` 共用同一 wrapper 但未单独真栈触发；relay publisher 惰性预热首次 PUBLISH fail-open 是既有行为。
+- **下一轮。** 继续覆盖 executionCallback 共用 wrapper 的真 PG 路径、带 executorId 的 kill 命令真正入队，以及真实 NFS 共享卷上的代际锁开关。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 261 轮 · 冲销 wrapper、删除审计与歧义真栈）
 
 本轮基于 `355f627b`，由 `r261-wrapper-best-effort`、`r261-delete-fanout-real`、`r261-audit-id` 三个新模型 agent 推进。lead 复核红绿、真栈副作用和审计主键。

@@ -2431,6 +2431,13 @@
 - 删除 fanout：真 Nest 18/18，ambiguous 审计文案正确、零 push/入队，正向对照有效；审计主键 snapshot 修复 remove 清空 app.id 导致 resourceId/appId 丢失。
 - 合并回归 admin-api 4 suites 692/692；边界：wrapper 与审计主键仍为单测级，需真 PG 复核。详见[第 261 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 282 — 2026-12-08（审计主键与冲销 wrapper 真 PG 复核）
+
+- 输入：`r262-audit-real`、`r262-wrapper-real`，显式新模型；本轮无产品代码改动。
+- 审计：真 SQL 证明 delete/fanout 两条审计 resourceId 均为真实 app UUID，fanout detail.appId/appName 正确，25/25。
+- wrapper：真 PG 21000 下 lost-execution 恢复与 kill 路径仅 warn，终态/审计/事件/relay/通知链完整且不盲减槽位，16/16。
+- 边界：L3 真实进程内集成；ambiguous 下 fail-closed 是既有 R256 语义。详见[第 262 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
