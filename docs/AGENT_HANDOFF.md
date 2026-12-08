@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 276 轮 · 工作台修复的真后端+浏览器同场验收）
+
+本轮基于 `335ce4b7`，由 `r276-reconnect-realstack`、`r276-dedup-realstack` 两个新模型 agent 做真后端 L4 验收。lead 核对证据、红绿对照与清理；本轮无产品代码改动。
+
+- **二次断线真数据面。** 隔离真 PG/Redis + 真 Nest `dist/main.js` + 真 JWT/SSE ticket/SSE 帧 + 真生产 bundle + Chromium；唯一控制是透明 SSE proxy 在 HTTP 层真实结束响应两次，所有 `/api` 一律 `route.continue()`（6 次详情全来自真后端真 PG）。真 EventSource.onerror ×2 后，stream#1→#2→#3，两次轮询横幅出现又消失，6 秒后仍 live 且 detail/ticket/stream 调用不再增长；真 DB session 仍 running、步骤与事件未变。1/1 通过，比 R275 的 stub 数据面更强。
+- **重放去重真数据面。** 真 PG/Redis/Nest/vite/Chromium + 真 JWT/ticket/stream/detail（无 stub），真 `agent_events` seq=4 durable token_delta；透明 SSE 代理把真帧 event/data 原始字节重放一次，不伪造数据、不改 DB。当前源码绿 1/1：DOM durable 文本恰好 1 次、assistant 步骤 2→2、无 seq 真 delta 正常追加、DB diff unchanged；把 `stream.ts` 回退到修复前源码后红 1/1，失败点正是文本出现 2 次，证明修复真实拦住翻倍。无 seq delta 经真 Redis relay 由真后端产出，非代理伪造。
+- **边界与下一轮。** reconnect 的断流是 proxy HTTP EOF 而非物理网络故障，且本轮为绿证无修复前红对照；dedup 使用 vite dev SPA（非生产 bundle），未覆盖乱序旧 seq/resync 队列溢出重叠，真跨实例 Pub/Sub 未复跑。两轮都未覆盖票据过期、隐藏标签页、真终态重放（R248 已覆盖）。下一轮优先把两条真栈合成一条“断流 + 重放 + 终态 synced”的端到端回归，并继续 NFS staging。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 275 轮 · 工作台重连与重放去重的浏览器 L4 验收）
 
 本轮基于 `d2191b4d`，由 `r275-wb-reconnect-l4`、`r275-wb-dedup-l4` 两个新模型 agent 做独立浏览器验收。lead 核对生产 bundle、DOM 证据与清理；本轮无产品代码改动。

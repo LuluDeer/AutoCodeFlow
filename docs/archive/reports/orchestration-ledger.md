@@ -2527,6 +2527,13 @@
 - 重放去重：真 SSE 线帧、DOM 正文无翻倍且无 seq delta 正常追加，1/1。
 - 验收级别：L4 浏览器，数据面为 stub。详见[第 275 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 296 — 2026-12-08（工作台修复的真后端+浏览器同场验收）
+
+- 输入：`r276-reconnect-realstack`、`r276-dedup-realstack`，显式新模型；本轮无产品代码改动。
+- reconnect：真 PG/Redis/Nest/生产 bundle/Chromium，SSE 传输层两次 EOF；stream#1→#2→#3、横幅两消、DB 不变，1/1。
+- dedup：真 SSE 字节级重放，当前源码绿 1/1、修复前红 1/1；DOM 不翻倍、DB 不变。
+- 验收级别：L4 浏览器 + 真数据面，仅 SSE 传输层可控。详见[第 276 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
