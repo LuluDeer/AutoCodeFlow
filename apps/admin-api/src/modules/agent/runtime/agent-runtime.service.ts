@@ -1407,6 +1407,8 @@ export class AgentRuntimeService {
         approvals: this.approvals,
         toolExecutor: this.toolExecutor,
         logger: this.logger,
+        settleAfterConsumeWriteFailure: (sid, toolCall, signal) =>
+          this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
       },
       session,
     );

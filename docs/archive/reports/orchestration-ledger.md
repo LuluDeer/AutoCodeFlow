@@ -2486,6 +2486,13 @@
 - counts：非 ADMIN 不再下查/暴露 backlogged/queueStall/deployments，3 suites 44/44。
 - 治理：precommit 门拦住体量红灯，4 条既有基线按实测重签、条目数不变。补偿仍为单测级，待真 PG。详见[第 269 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 290 — 2026-12-08（补偿真栈与 approved-replay 同源补偿）
+
+- 输入：`r270-compensation-real`、`r270-replay-compensation`，显式新模型。
+- 真栈：guarded 补偿 6/6，error 事件、argsJson/durationMs、幂等与零误伤均由真 SQL 证明。
+- replay：可选补偿端口复用 guarded 实现，红 4/7→绿 7/7；严格类型问题已修，合并 96/96。
+- 治理：precommit 门拦住类型与体量红灯，1 条既有基线按实测重签。replay 真 PG 与长 outage 清扫仍待后续。详见[第 270 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

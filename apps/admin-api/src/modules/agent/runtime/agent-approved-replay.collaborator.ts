@@ -12,7 +12,10 @@ import type { AgentSession } from "../entities/agent-session.entity";
 import type { AgentToolCall } from "../entities/agent-tool-call.entity";
 import type { AgentApprovalsService } from "./agent-approvals.service";
 import type { AgentSessionService } from "./agent-session.service";
-import type { AgentToolExecutor } from "./agent-runtime.service";
+import type {
+  AgentToolExecutor,
+  ToolCallSettleSignal,
+} from "./agent-runtime.service";
 
 /** 重放所需的最小端口集（runtime 只传它实际拥有的依赖）。 */
 export interface ApprovedReplayPorts {
@@ -23,6 +26,19 @@ export interface ApprovedReplayPorts {
   approvals: Pick<AgentApprovalsService, "listForSession">;
   toolExecutor: Pick<AgentToolExecutor, "execute">;
   logger: Pick<Logger, "warn">;
+  /**
+   * r270：consume 成功后兜底收敛写也失败时的补偿口。
+   *
+   * 由 runtime 装配点绑定 `AgentRuntimeService.settleAfterConsumeWriteFailure`
+   * 注入——与 `executeToolCallGuarded` **复用同一段实现**（有界重试、条件 UPDATE、
+   * 幂等、失败吞错）；这里不复制 SQL，也不改 `execute` 的返回形状。
+   * 缺省即 fail-open：只 warn 留痕（生产装配点恒注入）。
+   */
+  settleAfterConsumeWriteFailure?: (
+    sessionId: string,
+    call: ToolCall,
+    signal: ToolCallSettleSignal,
+  ) => Promise<void>;
 }
 
 /**
@@ -177,9 +193,35 @@ export async function replayApprovedToolCalls(
     }
     try {
       // R63：只声明意图；身份由 execute 入口按真实入参重建。
-      await ports.toolExecutor.execute(session, call, row.stepId, {
-        replayDeclared: true,
-      });
+      const result = await ports.toolExecutor.execute(
+        session,
+        call,
+        row.stepId,
+        {
+          replayDeclared: true,
+        },
+      );
+      // r270：与 guarded 同源的 consume 后补偿——只在显式 settle 信号存在时触发，
+      // 绝不靠「返回后查库发现仍是 in_flight」猜测（那会误伤「结果未知」护栏行）。
+      if (result.settle) {
+        const compensate = ports.settleAfterConsumeWriteFailure;
+        if (compensate) {
+          try {
+            await compensate(session.id, call, result.settle);
+          } catch (err: unknown) {
+            ports.logger.warn(
+              `Agent approved-call replay compensation failed: session=${session.id} ` +
+                `tool=${row.toolName} toolCallId=${row.toolCallId} — ` +
+                `${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        } else {
+          ports.logger.warn(
+            `Agent approved-call replay dropped settle (no compensation port): ` +
+              `session=${session.id} tool=${row.toolName} toolCallId=${row.toolCallId}`,
+          );
+        }
+      }
       replayed += 1;
     } catch (err: unknown) {
       ports.logger.warn(

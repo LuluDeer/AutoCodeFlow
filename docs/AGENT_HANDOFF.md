@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 270 轮 · 补偿真栈与 approved-replay 同源补偿）
+
+本轮基于 `e231d4a6`，由 `r270-compensation-real`、`r270-replay-compensation` 两个新模型 agent 推进。lead 复核真 SQL 事件、严格类型与提交前门红灯收口。
+
+- **补偿真栈。** 隔离 PG/Redis + 真 Nest `AppModule`（真 ToolExecutor/AgentRuntime/Session/Approvals，假 api）+ DB 触发器精确让终局写与兜底写失败、补偿 UPDATE 成功。经 guarded 触发后：台账行 `in_flight→error`，errorMessage 含“授权已消耗且工具执行失败”，argsJson 与 durationMs 保留，审批 consumed，API 恰好 1 次，`agent_events` 恰好新增一条 error 迁移事件；幂等复调 0 行、正常 ok 行与“结果未知”in-flight 行零误伤。6/6 真栈断言通过。
+- **approved-replay 同源补偿。** 审计确认 `replayApprovedToolCalls` 直接调 `execute` 会丢弃 settle，在双写失败时仍停在 in_flight。`ApprovedReplayPorts` 新增可选 `settleAfterConsumeWriteFailure`，唯一生产装配点把 guarded 的同一实现注入；重放只在 settle 存在时补偿，缺省 warn 留痕，回调异常被吞，不改 execute 返回形状、不复制 SQL。红 4/7→绿 7/7；严格类型问题（`any` 替身和 tuple 索引）已修，相关 4 suites 21/21、合并 4 suites 96/96。
+- **提交前门。** 首次聚合门拦住两项真实红灯：新增 spec 类型错误、`agent-runtime.service.ts` 多 2 行基线超限。类型交回原 agent 修复；基线只重签这一条既有条目到实测 1145，条目数 99、阈值不动，重跑 size-caps 全绿。
+- **边界与下一轮。** 真栈仅覆盖 guarded 路径与首次补偿命中；approved-replay 补偿为单测/内存替身（真 service + 真 SessionService + 内存 repo），未做真 PG；有界重试只证「首次即命中」，长时 outage 仍需清扫。下一轮优先真 PG 验证 approved-replay 补偿，并把补偿写纳入周期清扫设计。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 269 轮 · 双写失败补偿与非 ADMIN 计数门控）
 
 本轮基于 `3c6281b8`，由 `r269-compensation-impl`、`r269-counts-scope` 两个新模型 agent 推进。lead 复核合并测试、提交前聚合门和体量重签。
