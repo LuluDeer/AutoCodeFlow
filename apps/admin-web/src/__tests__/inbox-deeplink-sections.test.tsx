@@ -6,9 +6,9 @@
  * 不能让一个拼错的参数把整页变成空白。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import '../i18n';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import i18n from '../i18n';
 import InboxPage from '../pages/InboxPage';
 import { loadInbox, isSectionVisible } from '../api/inbox';
 import { useAuthStore } from '../store/auth';
@@ -61,7 +61,8 @@ const sections = (): InboxSections => ({
   sopBlocked: ready('sopBlocked', [], { total: 0 }),
   stalled: ready('stalled', [item('stalled', 'stal-1', '卡住会话 A')]),
   backlogged: ready('backlogged', [item('backlogged', 'blg-1', '积压会话 A')]),
-  queueStall: ready('queueStall', [], {
+  // loadInbox 用一条横幅承载快照，包括队列健康时。
+  queueStall: ready('queueStall', [{ id: 'queue-stall-banner', section: 'queueStall', title: '', waitingSince: null }], {
     snapshot: {
       stalled: false,
       reason: null,
@@ -74,9 +75,15 @@ const sections = (): InboxSections => ({
   recentFailures: ready('recentFailures', [item('recentFailures', 'fail-1', '最近失败 A')]),
 });
 
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="inbox-location">{pathname}{search}</output>;
+}
+
 function renderAt(url: string) {
   return render(
     <MemoryRouter initialEntries={[url]}>
+      <LocationProbe />
       <Routes>
         <Route path="/inbox" element={<InboxPage />} />
       </Routes>
@@ -117,6 +124,100 @@ describe('InboxPage ?sections 深链', () => {
     expect(await screen.findByTestId('inbox-section-deployments')).toBeTruthy();
     expect(screen.getByTestId('inbox-section-stalled')).toBeTruthy();
     expect(screen.getByTestId('inbox-section-recentFailures')).toBeTruthy();
+  });
+
+  it('所选小节全部为零而其他小节有待办：说明筛选为空，可保留链接上下文返回完整收件箱', async () => {
+    useAuthStore.setState({ user: { id: 2, username: 'reader', role: 'user' } });
+    renderAt('/inbox?sections=agentFailures,sopClarifications,sopBlocked&probe=keep&tag=a&tag=b');
+
+    expect(await screen.findByTestId('inbox-filter-bar')).toBeTruthy();
+    const empty = screen.getByTestId('inbox-filtered-empty');
+    expect(within(empty).getByRole('heading', { name: /当前筛选下没有可显示的小节|No sections match the current filters/ })).toBeTruthy();
+    expect(screen.queryByText(i18n.t('inbox.empty.title'))).toBeNull();
+    expect(screen.queryByTestId('inbox-section-agentFailures')).toBeNull();
+    expect(screen.queryByText('部署 A')).toBeNull();
+
+    fireEvent.click(within(empty).getByRole('button', { name: /查看完整收件箱|View full inbox/ }));
+    expect(await screen.findByText('部署 A')).toBeTruthy();
+    expect(screen.getByTestId('inbox-location').textContent).toBe('/inbox?probe=keep&tag=a&tag=b');
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
+    expect(screen.queryByTestId('inbox-section-agentFailures')).toBeNull();
+    const approve = within(screen.getByTestId('inbox-row-deployments')).getByRole('button', { name: /批\s*准|Approve/ });
+    expect((approve as HTMLButtonElement).disabled).toBe(true);
+    expect(loadInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it('深链小节与当前分段无交集：恢复小节与分段，保留用户输入的行内搜索', async () => {
+    renderAt('/inbox?sections=deployments&from=dashboard');
+    expect(await screen.findByText('部署 A')).toBeTruthy();
+    const search = screen.getByRole('textbox', { name: i18n.t('nav.search.aria') });
+    fireEvent.change(search, { target: { value: '部署 A' } });
+    fireEvent.click(screen.getByRole('radio', { name: i18n.t('inbox.filter.readonly') }));
+
+    const empty = screen.getByTestId('inbox-filtered-empty');
+    expect(screen.queryByTestId('inbox-group-approvals')).toBeNull();
+    fireEvent.click(within(empty).getByRole('button', { name: /查看完整收件箱|View full inbox/ }));
+    expect(await screen.findByText('部署 A')).toBeTruthy();
+    expect(screen.getByTestId('inbox-section-recentFailures')).toBeTruthy();
+    expect(screen.queryByText('最近失败 A')).toBeNull();
+    expect((search as HTMLInputElement).value).toBe('部署 A');
+    expect(screen.getByRole('radio', { name: i18n.t('inbox.filter.all'), checked: true })).toBeTruthy();
+    expect(screen.getByTestId('inbox-location').textContent).toBe('/inbox?from=dashboard');
+  });
+
+  it('全局已清空时，即使深链只选中隐藏小节，仍展示全局清空文案', async () => {
+    const clear = sections();
+    for (const section of Object.values(clear)) {
+      if (section.key === 'queueStall') continue;
+      section.items = [];
+      if (section.key !== 'recentFailures') section.total = 0;
+    }
+    vi.mocked(loadInbox).mockResolvedValue(clear);
+    renderAt('/inbox?sections=agentFailures');
+
+    expect(await screen.findByText(i18n.t('inbox.empty.title'))).toBeTruthy();
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
+  });
+
+  it('选中小节总数未知时仍显示未知计数与警告', async () => {
+    vi.mocked(loadInbox).mockResolvedValue({ ...sections(), agentFailures: ready('agentFailures', [], { total: null }) });
+    renderAt('/inbox?sections=agentFailures');
+
+    expect((await screen.findByTestId('inbox-count-agentFailures')).textContent).toContain('—');
+    expect(screen.getByTestId('inbox-degraded-agentFailures')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
+  });
+
+  it('选中小节读取失败时保留错误与重试，成功后再按真实可见性展示', async () => {
+    vi.mocked(loadInbox).mockResolvedValueOnce({
+      ...sections(),
+      agentFailures: { key: 'agentFailures', status: 'error', items: [], error: new Error('unavailable') },
+    });
+    renderAt('/inbox?sections=agentFailures');
+
+    const section = await screen.findByTestId('inbox-section-agentFailures');
+    expect(within(section).getByRole('alert').textContent).toContain('unavailable');
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: /重试|Retry/i }));
+    expect(await screen.findByTestId('inbox-filtered-empty')).toBeTruthy();
+    expect(loadInbox).toHaveBeenCalledTimes(2);
+  });
+
+  it('初次读取整页失败时展示错误与重试', async () => {
+    vi.mocked(loadInbox).mockRejectedValueOnce(new Error('inbox unavailable'));
+    renderAt('/inbox?sections=agentFailures');
+
+    const error = await screen.findByRole('alert');
+    expect(error.textContent).toContain('inbox unavailable');
+    expect(within(error).getByRole('button', { name: /重试|Retry/i })).toBeTruthy();
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
+  });
+
+  it('可见的普通零条小节继续显示本节空态', async () => {
+    renderAt('/inbox?sections=agentApprovals');
+    const section = await screen.findByTestId('inbox-section-agentApprovals');
+    expect(within(section).getByText(i18n.t('inbox.empty.section'))).toBeTruthy();
+    expect(screen.queryByTestId('inbox-filtered-empty')).toBeNull();
   });
 
   it('R260：指定小节被 isSectionVisible 隐藏时，不渲染只有组标题的空卡片', async () => {

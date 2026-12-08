@@ -2290,6 +2290,12 @@
 - 验收级别：registry TestClient+临时目录；capability 单测/内存替身；web jsdom；mcp 假传输层；无真实浏览器/真机/多进程。
 - 本轮未收口（进 Round 262）：registry 1s 阈值启发式与跨进程 flock；capability 行级金额归因 ADR；workbench 真实 SSE；mcp error-hints 清洗；架构 P1 产品决策。
 
+### Round 262 — 2026-12-08（收件箱筛选与全清、费用配额读面、执行器停机）
+
+- 收件箱由 `inbox` 负责筛选恢复，`queue-health` 负责全清判定。`browser` 用真实 Chromium 和健康队列快照复现两个旧版空白页，并以读取失败及未知计数作对照。
+- 费用配额由 `quota-view` 对齐历史金额行的实际返回字段，`quota-browser` 验证中英文按需加载后的显示，两组浏览器验收共用构建。
+- 执行器由 `executor` 补上停机信号，`runtime-check` 以独立 Node 进程、回环 HTTP 和真实终态文件验证共享刷新。lead 重打桌面产物并核对清单。`make check` 6/6，真实 Chromium 的两个完整 spec 共 8/8，执行器进程实测一次共享刷新和一份成功终态回调落盘。回归命令、覆盖边界及后续项见[第 242 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

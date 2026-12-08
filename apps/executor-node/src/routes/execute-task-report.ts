@@ -96,10 +96,9 @@ async function collectTerminalArtifacts(
   signal?: AbortSignal,
 ): Promise<ArtifactManifestEntry[] | undefined> {
   try {
-    // R258/P3：停机已开始则不进入 token 获取（getCurrentToken 可能等满
-    // /token 的重试预算）；取回 token 后同样先检查，abort 后不再开始 gather。
+    // 停机时只取消本次 token 等待，其他调用者仍可复用同一次刷新。
     if (signal?.aborted) return undefined;
-    const token = await getCurrentToken();
+    const token = await getCurrentToken(signal);
     if (signal?.aborted) {
       logger.warn(`artifacts: 终态产物收集在 token 获取后中止（不阻塞回调）: ${executionId}`);
       return undefined;

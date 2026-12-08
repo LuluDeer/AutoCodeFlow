@@ -60,6 +60,7 @@
 import type { useTranslation } from 'react-i18next';
 import { agentSessionUrl } from '../utils/agentSessionUrl';
 import { client } from './client';
+import { isInboxCountUncertain, isInboxSectionClear } from './inbox-all-clear';
 import { parsePageResponse } from './pagination';
 import {
   agentApi,
@@ -1540,30 +1541,9 @@ export function hasBlockedAssignments(sections: InboxSections): boolean {
   return typeof s.total === 'number' && s.total > 0;
 }
 
-/**
- * 「当前确实没有待你处理的事项」—— 全空态的**唯一**判据（R278/D3 + R279 + R280）。
- *
- * 五条同时成立才算「清零被证实」：
- * ① 所有小节都 ready（有 error 态 ⇒ 未知，不许报空）；
- * ② 没有任何计数不可确定（`hasUncertainCounts`）；
- * ③ 队列未停摆（停摆横幅本身就是要处理的信号）；
- * ④ 没有任何「计数里算、行里没列出」的待办（`pendingBeyondRows`）；
- * ⑤ 没有待人工答复的 SOP 澄清（`hasPendingSopClarifications`，R280/D4）。
- *
- * ⑤ 在 ① 的「全 ready」之外**单独再判一次**：`sopClarifications` 的 `total` 是
- * 独立计数，可能 `> 0` 而行集合为空（降级/截断），此时 ① 仍成立、`items.length` 全 0，
- * 只有 ⑤ 能拦住「数字对、结论错」。
- */
+/** 所有小节完整读到、行与独立计数均为空，且队列观测明确健康时，才显示整页全清。 */
 export function isInboxAllClear(sections: InboxSections): boolean {
-  if (!INBOX_SECTIONS.every((key) => sections[key].status === 'ready')) return false;
-  if (hasUncertainCounts(sections)) return false;
-  if (sections.queueStall.snapshot?.stalled) return false;
-  if (pendingBeyondRows(sections) > 0) return false;
-  if (hasPendingSopClarifications(sections)) return false;
-  // R286：阻塞工单 > 0 ⇒ 不算全清。与 ⑤ 同款单独再判一次：`total` 是独立计数，
-  // 可能 `> 0` 而行集合为空（降级导致行装配不出来），只看 `items.length` 会漏。
-  if (hasBlockedAssignments(sections)) return false;
-  return INBOX_SECTIONS.every((key) => sections[key].items.length === 0);
+  return INBOX_SECTIONS.every((key) => isInboxSectionClear(sections[key]));
 }
 
 /**
@@ -1576,7 +1556,7 @@ export function isInboxAllClear(sections: InboxSections): boolean {
 export function hasUncertainCounts(sections: InboxSections): boolean {
   return INBOX_SECTIONS.some((key) => {
     const s = sections[key];
-    return s.status === 'ready' && (s.total === null || s.degraded === true);
+    return s.status === 'ready' && isInboxCountUncertain(s);
   });
 }
 

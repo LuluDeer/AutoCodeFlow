@@ -51,6 +51,7 @@ import {
   truncateFailureReason,
   type InboxItem,
   type InboxSectionKey,
+  type InboxSectionState,
   type InboxSections,
 } from '../api/inbox';
 import { formatIncidentCause, incidentCause, incidentTitleWithTaskName } from '../utils/incident';
@@ -414,7 +415,7 @@ export default function InboxPage() {
   const canWrite = isAdminUser(user);
   // R259：Dashboard「卡住与积压」行动行用 `?sections=stalled,backlogged,queueStall`
   // 深链过来；只渲染指定小节。未知/空值 ⇒ null（全量视图，不制造假空页）。
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const sectionFilter = parseInboxSectionsParam(searchParams.get('sections'));
 
   const [sections, setSections] = useState<InboxSections | null>(null);
@@ -486,6 +487,24 @@ export default function InboxPage() {
   // 里——页面只读一个布尔，判定不再散落在组件体里（check:size-caps 是结构闸）。
   const allClear = sections ? isInboxAllClear(sections) : false;
   const queueStall = sections?.queueStall.snapshot;
+  // 分组标题、实际小节和筛选空态共享同一份交集。计数未知或读取失败的小节仍可见。
+  const visibleGroups = sections ? INBOX_GROUPS.map((group) => ({
+    ...group,
+    sections: group.sections.map((key) => sections[key]).filter((section) =>
+      isSectionVisible(section)
+      && (!sectionFilter || sectionFilter.has(section.key))
+      && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(section.key)),
+    ),
+  })).filter((group) => group.sections.length > 0) : [];
+
+  const showFullInbox = () => {
+    setFilterMode('all');
+    if (sectionFilter) {
+      const remainingParams = new URLSearchParams(searchParams);
+      remainingParams.delete('sections');
+      setSearchParams(remainingParams, { replace: true });
+    }
+  };
 
   // 行的 JSX 已外提为模块级 `InboxRow`（与 `InboxRowActions` 同理）：这里是
   // 「把已有动作回调绑到当前身份/权限上」的唯一接线点，不再持有 40 行版式。
@@ -505,21 +524,8 @@ export default function InboxPage() {
     />
   );
 
-  /**
-   * 小节版式已外提到 `pages/inbox/InboxSection.tsx`（本页组件体受 `check:size-caps`
-   * 的 300 行约束）。这里只剩三件真正属于页面的接线：
-   * ① `isSectionVisible` 的可显判定（R279/D1）；
-   * ② 搜索过滤 + 按等待时长排序（不改后端语义，只作用于已读到的行）；
-   * ③ 把当前身份/权限/写动作绑到行节点上。
-   */
-  const renderSection = (key: InboxSectionKey) => {
-    const section = sections?.[key];
-    if (!section) return null;
-    if (sectionFilter && !sectionFilter.has(key)) return null;
-    // R279/D1：`agentFailures` 的 0 是**事实**（隐藏）；null 是**读不到**（保留并显示「—」）。
-    // 判定在 api/inbox.isSectionVisible，其余七个小节恒为 true（既有交付面不动）。
-    if (!isSectionVisible(section)) return null;
-
+  // 搜索和排序只作用于可见小节内已读到的行，不改变小节的可见性。
+  const renderSection = (section: InboxSectionState) => {
     const filtered = query.trim()
       ? section.items.filter((item) =>
           matchesInboxQuery(
@@ -531,8 +537,8 @@ export default function InboxPage() {
 
     return (
       <InboxSection
-        key={key}
-        sectionKey={key}
+        key={section.key}
+        sectionKey={section.key}
         section={section}
         rows={sortInboxItemsByWaitingSince(filtered).map(renderRow)}
         queueStall={queueStall ?? undefined}
@@ -598,38 +604,26 @@ export default function InboxPage() {
               <Link to="/executions">{t('nav.executions')}</Link>
             </Space>
           )}
-          {INBOX_GROUPS.map((group) => {
-            const keys = group.sections.filter((key) => {
-              const section = sections?.[key];
-              // R260：组标题不是内容。小节被 `isSectionVisible`（权限/可见性，如
-              // total 为 0）隐藏时不能算作组内成员，否则该组会渲染一张只有组标题、
-              // 没有任何小节的空卡片。
-              return (
-                !!section
-                && isSectionVisible(section)
-                && (!sectionFilter || sectionFilter.has(key))
-                && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(key))
-              );
-            });
-            if (!keys.length) return null;
-            /*
-             * 每个分组一张 `cx-card`（此前是「裸标题 + 每组 N 张 Card」）：
-             * 组标题从 14px 粗体文字升成卡片头，组内小节用 hairline 分隔——
-             * 「十个小组节」在视觉上归成三块，而不是十块同样重的白卡。
-             */
-            return (
-              <section key={group.key} className="cx-card qp-group" data-testid={`inbox-group-${group.key}`}>
-                <div className="cx-card-head">
-                  <div>
-                    <h2 className="cx-card-title">{t(group.labelKey)}</h2>
-                  </div>
+          {visibleGroups.length === 0 && (
+            <div className="cx-card" data-testid="inbox-filtered-empty">
+              <div className="cx-card-body cx-empty">
+                <h2 className="cx-empty-title">{t('inbox.filter.empty')}</h2>
+                <Button onClick={showFullInbox}>{t('inbox.filter.viewFullInbox')}</Button>
+              </div>
+            </div>
+          )}
+          {visibleGroups.map((group) => (
+            <section key={group.key} className="cx-card qp-group" data-testid={`inbox-group-${group.key}`}>
+              <div className="cx-card-head">
+                <div>
+                  <h2 className="cx-card-title">{t(group.labelKey)}</h2>
                 </div>
-                <div className="cx-card-body qp-group-body">
-                  {keys.map(renderSection)}
-                </div>
-              </section>
-            );
-          })}
+              </div>
+              <div className="cx-card-body qp-group-body">
+                {group.sections.map(renderSection)}
+              </div>
+            </section>
+          ))}
         </>
       )}
 

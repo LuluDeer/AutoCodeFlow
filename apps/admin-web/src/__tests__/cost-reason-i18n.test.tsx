@@ -2,7 +2,7 @@
  * 第 95 轮打磨项：成本原因码（后端 PriceReason）不再以英文技术码裸露在中文界面。
  *
  * 覆盖契约（第 2 级：组件级 RTL + API 层 mock，不触网）：
- *   · costReasonLabel 五种 reason 的 zh/en 文案 + 未知码原样回退（含空串不崩）；
+ *   · costReasonLabel 的 zh/en 文案（含历史金额配额的归因缺口）+ 未知码原样回退；
  *   · ActivationStatsPage（用量页）渲染走映射，note 与金额逻辑不变。
  * 反证：删掉任一 case 映射 ⇒ 对应中文文案断言转红；还原即绿。
  *
@@ -45,6 +45,7 @@ const NOTE = '样本窗口内没有 token 计数，金额不可折算。';
 
 const zhCases: Array<[PriceReason, string]> = [
   ['OK', '已折算'],
+  ['NO_PROJECT_ATTRIBUTION', '缺少项目或能力的金额归因'],
   ['NO_TOKEN_SAMPLE', '无 token 样本'],
   ['PRICE_MISSING', '缺价目配置'],
   ['INVALID_TOKEN_COUNT', 'token 样本损坏'],
@@ -53,6 +54,7 @@ const zhCases: Array<[PriceReason, string]> = [
 
 const enCases: Array<[PriceReason, string]> = [
   ['OK', 'Converted'],
+  ['NO_PROJECT_ATTRIBUTION', 'No cost attribution for this project or capability'],
   ['NO_TOKEN_SAMPLE', 'No token sample'],
   ['PRICE_MISSING', 'Price config missing'],
   ['INVALID_TOKEN_COUNT', 'Invalid token sample'],
@@ -104,15 +106,15 @@ afterEach(async () => {
   await setLanguage('zh');
 });
 
-describe('costReasonLabel：五种 PriceReason 的双语映射与回退', () => {
-  it('中文界面下五种 reason 各有中文文案（不裸露英文码）', () => {
+describe('costReasonLabel：已知 PriceReason 的双语映射与回退', () => {
+  it('中文界面下已知 reason 各有中文文案（不裸露英文码）', () => {
     const t = i18n.getFixedT('zh');
     for (const [reason, label] of zhCases) {
       expect(costReasonLabel(reason, t)).toBe(label);
     }
   });
 
-  it('英文界面下五种 reason 各有英文文案（zh/en 词条成对）', async () => {
+  it('英文界面下已知 reason 各有英文文案（zh/en 词条成对）', async () => {
     await setLanguage('en');
     const t = i18n.getFixedT('en');
     for (const [reason, label] of enCases) {

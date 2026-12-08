@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 242 轮 · 收件箱筛选与全清、历史金额配额提示、执行器停机）
+
+本轮基于 `434a5003` 验收。`inbox`、`queue-health`、`quota-view`、`executor` 分别负责一条行为，`browser`、`quota-browser` 共用前端构建，`runtime-check` 独立运行执行器进程。lead 负责定位、切分、复核、桌面打包和交接。
+
+- **收件箱。** 从 `/inbox?sections=agentFailures` 进入，所选小节隐藏但其他小节有待办时，可用「查看完整收件箱」找回待办。恢复仅清理 `sections` 并将分段切为「全部」，保留其他查询参数及搜索词。旧构建在该场景和真正全清场景都只显示工具条。失败与计数未知的浏览器对照用例保留了重试或提示。
+- **用量页。** `/activation-stats` 以 `NO_PROJECT_ATTRIBUTION` 为依据，本地化解释历史金额配额缺少项目或能力归因，并展示金额硬闸已跳过。服务端单测 27/27，前端配额、费用原因和 API 契约单测 18/18。接口的金额归因与硬闸仍待 ADR。
+- **执行器。** 首次获取终态产物凭证时传入停机信号。真实 Node 子任务退出后，回环 HTTP 测试中台扣住 `/token` 响应，触发停机。新实现中该等待立即以 `AbortError` 结束，另外两名调用者在放行后共享一次成功响应。实际终态队列 `0 → 1 → 0`，落盘一份 `success` 回调，退出码为 0，载荷省略产物。旧源码在同样的回调已落盘时，等待仍挂起。两组进程证据保存在本机 `artifacts/verification/executor-auth-waiter-rdsiiV/`。干净检出可运行[终态上报回归](../apps/executor-node/src/routes/execute-task-report.spec.ts)。
+- **桌面产物。** 本机用 ncc 0.45.0 重打，源码摘要 `18432f068a2f…`，产物 SHA-256 `9046e18f7cbf…`。已核对产物字节与清单，漂移守卫通过。执行器全量单测 97 个套件通过（2 个套件跳过），2,505 个用例通过（14 个跳过）。
+
+**最终构建与复验**
+
+- 健康队列的横幅保留在数据层。全清判据只在各节已读完、没有待办或正计数、队列观测完整时成立。积压探针截断、计数降级和真实接口缺快照均保留小节。最终纯判定抽到[小节判定函数](../apps/admin-web/src/api/inbox-all-clear.ts)，通过原体量门槛。
+- 管理端生产构建在真实桌面 Chromium 上通过 **8/8**，收件箱与用量页各 4 例。筛选恢复后实测 URL 为 `/inbox?probe=keep`，审批行和详情链接可见。全清、未知和 503 分别呈现对应状态。中英文金额行显示归因原因、硬闸跳过及 `—`，同屏计次行显示 `4 / 10` 和预警。浏览器使用模拟 API 和登录态。执行器为真实 Node 进程、子任务、回环 HTTP 及文件系统验收，以程序接口触发停机。
+- `make sem-sync` 后执行 `make check NO_SYNC=1`，两包类型检查、lint、邻近单测 **6/6**。管理端最终全量单测 **523 个文件、4,193 项通过、1 项跳过**。新文件 lint、双语词条、E2E 接线、源码文本契约、体量、文档与测试计数守卫均通过。桌面安装包、真实中台及 PG/Redis 的端到端验收留到发布前。
+- **复跑浏览器**可从 `apps/admin-web` 执行 `npm run test:e2e:ux:stub -- e2e/ux-inbox-filter-empty.spec.ts --workers=1`，用量页执行 `./node_modules/.bin/playwright test -c ../../scripts/playwright.stub-suite.config.cjs e2e/activation-stats.spec.ts --workers=1`。
+- **下一轮**优先验证真实中台停止与重启后的回调补投，以及 PG/Redis 环境下的收件箱权限。另有两个已定位的显示边界：结构观测降级时小节的队列标题仍可显示「正常」，零计数与降级并存时部分小节仍按零隐藏。项目/能力金额归因需先明确计费归属规则。
+
 ## 本次交接（2026-12-08 第 241 轮 · registry sidecar 自愈 + capability 金额硬闸诚实标缺 + workbench tool-loop 草稿 + mcp-server 2 缺陷）
 
 **编排（lead 定位/切分/集成，4 个独立 agent + 1 个独立复核；各自 CodeGraph、精确边界、禁 commit）**：

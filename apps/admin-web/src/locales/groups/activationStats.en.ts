@@ -49,6 +49,7 @@ export default {
   'activation.updating': 'Updating usage data…',
   'costReason.INVALID_PRICE': 'Invalid price config',
   'costReason.INVALID_TOKEN_COUNT': 'Invalid token sample',
+  'costReason.NO_PROJECT_ATTRIBUTION': 'No cost attribution for this project or capability',
   'costReason.NO_TOKEN_SAMPLE': 'No token sample',
   'costReason.OK': 'Converted',
   'costReason.PRICE_MISSING': 'Price config missing',

@@ -152,6 +152,7 @@ describe('execute-task-report 终态上报守卫', () => {
     fake.emitClose(0);
     await promise;
 
+    expect(getCurrentToken).not.toHaveBeenCalled();
     expect(gatherArtifacts).not.toHaveBeenCalled();
     const success = (pushCallback as jest.Mock).mock.calls
       .map((c) => c[0])
@@ -305,6 +306,39 @@ describe('execute-task-report 终态上报守卫', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  it('首次 token 刷新等待中停机：取消该 waiter，终态回调入队且无产物', async () => {
+    // 这里只模拟本次等待。多个调用者共用一次 /token 由 auth.spec 的 R259 用例覆盖。
+    const token = jest.mocked(getCurrentToken);
+    const onAbort = jest.fn();
+    token.mockImplementationOnce((signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', (event) => {
+        onAbort(event.target);
+        reject(signal.reason);
+      }, { once: true });
+    }));
+    const fake = fakeProc();
+    mockCp.spawn.mockReturnValue(fake.proc as any);
+    const report = runTaskInner(TASK, {}, 'exec-shutdown-token-wait', ctx());
+    fake.emitClose(0);
+    await new Promise((r) => setImmediate(r));
+
+    expect(token).toHaveBeenCalledTimes(1);
+    const [signal] = token.mock.calls[0];
+    expect(signal?.aborted).toBe(false);
+    expect(pushCallback).not.toHaveBeenCalled();
+
+    setExecutorShuttingDown(true);
+    expect(onAbort).toHaveBeenCalledTimes(1);
+    expect(onAbort.mock.calls[0][0]).toBe(signal);
+    expect(signal?.aborted).toBe(true);
+    expect(await settlesWithin(report)).not.toBe('pending');
+    expect(gatherArtifacts).not.toHaveBeenCalled();
+    expect(pushCallback).toHaveBeenCalledTimes(1);
+    expect(pushCallback).toHaveBeenCalledWith(expect.objectContaining({
+      executionId: 'exec-shutdown-token-wait', status: 'success', artifacts: undefined,
+    }));
   });
 
   it('R258/P3：停机时 getCurrentToken 挂起 → 不进入 gather，token 返回后也不开始上传', async () => {

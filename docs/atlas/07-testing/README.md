@@ -26,7 +26,7 @@
 |---|---|---|---|
 | admin-api 单测 | `apps/admin-api/src/**/__tests__`（664 个 `*.spec.ts`） | jest，`it/test` 9734 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（49 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
-| executor-node | `apps/executor-node/src`（98 个 `*.spec.ts`） | jest，`it/test` 1601 处（静态） | `npm run test:node` |
+| executor-node | `apps/executor-node/src`（98 个 `*.spec.ts`） | jest，`it/test` 1602 处（静态） | `npm run test:node` |
 | executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1322 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1519） | `npm run test:python` |
 | admin-web | `apps/admin-web/src/__tests__/`（508 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
 | packages（JS） | acf-cli 20 文件 / mcp-server 15 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
@@ -48,7 +48,7 @@
 find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 664
 grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 9734
 find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 98
-grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1601
+grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1602
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 88
 grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1322（async def 另 197）
 find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 508
