@@ -4,7 +4,11 @@ import {
   CRON_LEADER_TTL_MS,
   LeaderGateService,
 } from "../leader-gate.service";
-import { Lock, RedisLockService } from "../../services/redis-lock.service";
+import {
+  Lock,
+  RedisLockService,
+  LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS,
+} from "../../services/redis-lock.service";
 import { Repository } from "typeorm";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
@@ -227,6 +231,31 @@ describe("LeaderGateService（ARCH-31 §5 cron 维护任务统一 Leader 门禁�
       await jest.advanceTimersByTimeAsync(CRON_LEADER_TTL_MS * 10);
       expect(lockMock.acquireLock.mock.calls.length).toBe(callsAtDestroy);
       expect(lockMock.extendLock).not.toHaveBeenCalled();
+    });
+
+    it("释放失败不阻塞停机：销毁照常 resolve、清空身份，仅记 warn", async () => {
+      const lock = makeLock({
+        release: jest.fn().mockRejectedValue(new Error("redis down")),
+      });
+      lockMock.acquireLock.mockResolvedValue(lock);
+      const gate = await initGate(lockMock.service);
+
+      await expect(gate.onModuleDestroy()).resolves.not.toThrow();
+      expect(gate.isLeader).toBe(false);
+      expect(lock.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("释放挂起时按有界窗口超时收口，不拖垮停机", async () => {
+      const lock = makeLock({
+        release: jest.fn().mockReturnValue(new Promise(() => undefined)),
+      });
+      lockMock.acquireLock.mockResolvedValue(lock);
+      const gate = await initGate(lockMock.service);
+
+      const destroy = gate.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS + 1);
+      await expect(destroy).resolves.not.toThrow();
+      expect(gate.isLeader).toBe(false);
     });
 
     it("follower 销毁：待发的竞选重试定时器被清除，不再发起 acquire", async () => {

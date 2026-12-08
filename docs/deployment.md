@@ -226,6 +226,20 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `OTEL_ENABLED` | `false` | OBS-01 OpenTelemetry 分布式追踪开关。**默认 false = 零开销零行为变化**（不生成 traceId、不带头、不落库）；`true` 时 traceId 贯穿落库（`task_executions.traceId`）+ W3C traceparent 头 dispatch 透传/回调回传，执行详情页展示追踪标识（详见下方「分布式追踪现状」段；OTLP 出站未实现，无 trace backend） |
 | `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` | `3.7` / `3.14` | Python 任务可声明的运行时版本区间（主.次，`^\d+\.\d+$`）。**admin-api（写面校验）与 executor-python（运行时）必须同源一致**，compose 已对两侧注入同一变量；非法值静默回退契约缺省，不会让写面 500。区间外声明 → 400。3.7 需离线预填（见「解释器缓存与私有化模式」段） |
 
+### 内网部署 LLM / webhook 的最小 env 清单
+
+默认所有出站都按公网姿态拦截非 public 地址；只有当模型端点或通知 webhook 落在内网时才需要放开对应开关。两类开关互不影响，按需开启：
+
+- **内网/本机 LLM（OpenAI 兼容端点，含 Ollama/vLLM）**
+  - `AI_ALLOW_PRIVATE_NETWORK=true`（仅当 provider `baseUrl` 指向 RFC1918 内网 IP：`10/8`、`172.16/12`、`192.168/16`）。
+  - 端点须用**内网 IP 或容器网络地址**，不要指向 `127.0.0.1`/`localhost`——loopback 在任何开关态都恒拒。
+  - 只连公网模型（如 DashScope、OpenAI）时保持 `false`，以缩小 SSRF 暴露面。
+- **内网通知 webhook（企业微信/钉钉/Slack/飞书/自定义 webhook）**
+  - `NOTIF_ALLOW_PRIVATE_NETWORK=true`（仅当渠道 webhook 指向 RFC1918 内网 IP）；SMTP 邮件走独立通道，不受此开关影响。
+  - 只连公网 webhook 时保持 `false`。
+- **恒拒例外（任何开关状态都不可达）**：云元数据地址 `169.254.169.254`、阿里云 `100.100.100.200` 等 link-local / metadata 段，以及 loopback、cgnat（`100.64/10`）、reserved 段。
+- 启动期预检：控制面启动时会扫描运行期配置的 AI 路由与已保存通知渠道，若指向内网 RFC1918 地址但对应开关仍为 `false`，在启动日志打 **warn**（不阻断启动）；开关开启后该 warn 不再出现。
+
 > 注：以上变量均已收入 `.env.example`；其中 `THROTTLE_*`、`STALE_RECOVERY_RETRY_ENABLED`、`EXECUTOR_ALLOW_PRIVATE_NETWORK`、`EXECUTION_CALLBACK_SECRET`、`NPM_REGISTRY_*`、`REGISTRY_UPLOAD_TIMEOUT_MS`、`DISK_CLEANUP_*` 由服务进程直接读取，根 compose 默认未注入——独立部署时通过进程环境传入，或在 compose 的 `environment:` 中显式添加。
 >
 > **解释器缓存相关变量**（`UV_PYTHON_INSTALL_DIR` / `UV_PYTHON_INSTALL_MIRROR` / `INTERPRETER_DOWNLOAD_TIMEOUT_SECONDS` / `INTERPRETER_SINGLE_VERSION_MB` / `INTERPRETER_TOTAL_GB` / `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` / `UV_BIN`）根 compose **已注入并带缺省值**（见 `docker-compose.yml` 两个执行器服务与 `admin-api` 服务），无需配置即可用；需要覆盖时在根 `.env` 设同名变量。执行器侧逐项说明见 `apps/executor-python/.env.example` 与 `apps/executor-node/.env.example`，完整说明见下方「解释器缓存与私有化模式」段。

@@ -50,6 +50,19 @@ export const DB_POOL_SIZE_SCHEMA = Joi.number()
     "number.min":
       "[AutoFlow] DB_POOL_SIZE 必须 ≥ 2：配置注册表的 advisory lock 会独占 1 条数据库连接，锁内写还需 1 条；pool=1 会在运行时连接池自锁（挂起或 5s 超时），故启动即拒绝。",
   });
+
+/**
+ * P1.2 优雅停机：BullMQ 根共享 Redis 实例句柄。
+ *
+ * `BullModule.forRootAsync` 工厂自建 ioredis（唯一目的是挂离线队列只读监控）；
+ * BullMQ 把外部传入的实例视为「调用方所有」，Queue/Worker.close() 不会替它
+ * quit。实测停机后该实例是唯一仍挂住事件循环的 Redis 连接（status=ready 不
+ * 回落 end），其余 DI 自有客户端均已 end；进程因此拖到 15s 兜底强退（exit 1）。
+ * 这里把句柄存到模块级变量，由 AppModule 内的停机 provider 在最后一轮
+ * `onApplicationShutdown` 统一 quit（Nest 按模块注册逆序触发，AppModule 钩子
+ * 晚于各业务模块的 Queue/Worker 关闭，不会在途 job 仍用连接时提前断链）。
+ */
+let bullRootRedis: Redis | null = null;
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
 import { TaskModule } from "./modules/task/task.module";
@@ -64,6 +77,7 @@ import { MetricsModule } from "./modules/metrics/metrics.module";
 import { SystemConfigModule } from "./modules/config/config.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { HealthModule } from "./modules/health/health.module";
+import { PrivateNetworkPreflightModule } from "./modules/health/private-network-preflight.module";
 import { ApplicationModule } from "./modules/application/application.module";
 import { ExecutorPackageModule } from "./modules/executor-package/executor-package.module";
 import { RegistryModule } from "./modules/registry/registry.module";
@@ -734,6 +748,8 @@ import { EmployeeModule } from "./modules/employee/employee.module";
           // retryStrategy 语义对齐：Redis 恢复可达后连接自动重放并冲刷离线队列。
           retryStrategy: (times: number) => Math.min(times * 100, 3000),
         });
+        // P1.2：登记根连接句柄，供停机 provider 统一 quit（见模块级注释）。
+        bullRootRedis = redis;
 
         // Observable offline windows: warn when we drop offline, log recovery.
         redis.on("status", (status: string) => {
@@ -804,6 +820,7 @@ import { EmployeeModule } from "./modules/employee/employee.module";
     SystemConfigModule,
     AuditModule,
     HealthModule,
+    PrivateNetworkPreflightModule,
     ApplicationModule,
     ExecutorPackageModule,
     RegistryModule,
@@ -838,6 +855,24 @@ import { EmployeeModule } from "./modules/employee/employee.module";
     // A2-B: 写面授权**缺省拒绝**——本拦截器不依赖任何人记得在 service 里调
     // assertCanWrite；调了会落证，没落证的 ownership/project-role 写端点一律 500。
     { provide: APP_INTERCEPTOR, useClass: WriteGuardEnforcementInterceptor },
+    // P1.2：关闭 BullMQ 根共享 Redis 实例（见模块级 `bullRootRedis` 注释）。
+    // 这里只做 best-effort quit；quit 竞态（已在重连 / 已 end）时 disconnect 兜底，
+    // 避免外部实例的句柄与内部定时器泄漏、拖住进程自然退出。
+    {
+      provide: "BULL_ROOT_REDIS_SHUTDOWN",
+      useFactory: () => ({
+        async onApplicationShutdown(): Promise<void> {
+          const client = bullRootRedis;
+          bullRootRedis = null;
+          if (!client) return;
+          try {
+            await client.quit();
+          } catch {
+            client.disconnect();
+          }
+        },
+      }),
+    },
   ],
 })
 export class AppModule implements NestModule {
