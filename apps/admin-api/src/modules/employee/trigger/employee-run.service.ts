@@ -129,6 +129,9 @@ export class EmployeeRunService {
         persona: version.personaPrompt,
         instruction: goal,
         capabilitySet,
+        // P1.2 notify.send 的范围依据：员工所属 project 快照进会话上下文
+        // （模型不可改）；projectId 为空 = 仅全局渠道。
+        projectId: employee.projectId ?? null,
       },
       // 无人值守会话：scope 保守为空，工具面由 employee_run 白名单（只读集）收窄。
       scope: {},

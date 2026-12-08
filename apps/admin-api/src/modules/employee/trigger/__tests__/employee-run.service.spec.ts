@@ -212,12 +212,17 @@ describe("EmployeeRunService", () => {
     expect(ctx.instruction).toBe("按岗位职责执行本次任务");
   });
 
-  it("白名单：employee_run 为纯只读集，不含 write/delete/trigger 类工具", () => {
+  it("白名单：employee_run 只读集 + 唯一受控外发例外 notify.send，不含 write/delete/trigger 类工具", () => {
     const allow = SESSION_TOOL_ALLOWLIST.employee_run;
     expect(Array.isArray(allow)).toBe(true);
     const byName = new Map(ALL_AGENT_TOOL_SPECS.map((t) => [t.name, t]));
     for (const name of allow!) {
       const spec = byName.get(name);
+      if (name === "notify.send") {
+        // P1.2 受控例外：唯一放行给无人值守员工的外发工具（规格注释见 registry）
+        expect(spec?.tier).toBe("write");
+        continue;
+      }
       expect(spec?.tier).toBe("read");
     }
     // 显式禁名：写/删除/触发/审批类一个都不得出现。

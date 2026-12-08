@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 280 轮 · P1.2 employee_run 受控通知工具 notify.send）
+
+本轮在 develop 工作区新增 `notify.send`：无人值守员工可向中台**已配置且启用**的渠道发通知，但不构成任意外发通道。单测/内存替身级别；未做真栈 DB 投递断言。
+
+- **三处接线（缺一不可）。** ① registry：`AGENT_INTERNAL_TOOL_SPECS` 新增规格 `notify.send`（参数仅 `title/content/level`，`additionalProperties:false`，`freeTextFields:[title,content]`，`tier:write`、`effectBound:call`、`resourceKind:none`）；② binder：`ToolBinderService` 注册执行体，注入可选 `NotificationService` / `ChannelConfigStore` / `AgentSession` 仓储（NotificationModule 已在 AgentModule imports，无循环依赖）；③ 白名单：`SESSION_TOOL_ALLOWLIST.employee_run` = 既有只读集 + 显式 `notify.send`，`ops_watch` 等其余会话不动。
+- **受控边界。** 不接受 channels/webhookUrl/url/recipients/endpoint/address 等控制参数；未知键与目的地键名硬拒绝，`level` 等控制位置出现 http(s) 串硬拒绝；title/content 正文里的文本 URL 放行但绝不据此构造请求。渠道只从 `ChannelConfigStore` 已配置（非空保存配置）且 `isEnabled` 的集合取；无可用渠道明确失败、零投递，不回落 `sendAll` 全渠道兜底。范围：projectId 取自会话快照 contextJson（员工 projectId，模型不可改）；空 projectId 只允许全局渠道；非空 projectId 在 Phase 0 无项目级渠道配置入口时 fail-closed 为空集（不回落全局，避免跨项目泄漏）。无门理由登记 `GATE_INVENTORY`（upstream-gated）。
+- **验证。** 新增 `notify-send.spec.ts` 17 例：白名单含 `notify.send` 且不含 delete/update/create/deploy/trigger 类；正常路径断言传参断言 `notify(taskName,message,level,undefined,eligibleChannels)`；无渠道/全禁用失败且未调发送；7 类控制参数/URL 拒绝；正文 URL 放行；projectId 空/非空两分支；缺正文/非法 level 拒绝。相邻 5 suites 87 例全绿；`make check` 5/5（sync/tsc×2/eslint/test）；`test:mcp-tool-surface`、`check:enum-consumers`、`check:protocol-sync`（生成物无 diff）、`agent-boundary-check` 全绿。`check:source-text-contracts` 报 3 条 needle 漂移（STC-101/116/137），均在本轮未触碰的既有 spec 文件里，属预存在漂移，未在本轮修。
+- **边界与未覆盖。** 未起真 PG/Redis 断言 DB 通知行/渠道投递记录；未覆盖多实例渠道配置刷新窗口、webhook 渠道签名/加签失败矩阵、project 级渠道配置（待实体加 projectId 后在 `eligibleNotifyChannels` 落地过滤）。employee-run 会话 context 已快照 `projectId`；旧会话无该快照按全局分支处理。
+
 ## 本次交接（2026-12-08 第 279 轮 · Agent 日志工具参数与日志读面真栈）
 
 本轮基于 `87a134cb`，由 `r279-logs-audit`、`r279-logs-tool-fix`、`r279-logs-real` 推进。lead 复核红绿、真栈断言与权限口径。

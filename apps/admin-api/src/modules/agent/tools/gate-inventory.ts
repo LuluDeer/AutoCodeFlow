@@ -234,6 +234,15 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
     note: "搬运的是**已发布**的 SOP 版本（发布那一步有人工闸），指派单只决定「哪台执行器跑哪个已批版本」。",
   },
   {
+    name: "notify.send",
+    kind: "upstream-gated",
+    note:
+      "发送面由上游人工闸收窄：渠道/收件人/地址都来自管理员在中台配置并启用的渠道" +
+      "（ChannelConfigStore），工具只搬运一条已限定范围的通知；不接受任何渠道/URL/" +
+      "收件人参数，无可用渠道时明确失败、零投递（tool-binder.service.ts 的 notifySend）。" +
+      "Phase 0 无人值守会话无人工点头环节，故不挂逐工具审批（P1.2 受控例外）。",
+  },
+  {
     name: "deploy_application",
     kind: "known-gap",
     ref: "03 §3 方案 C",
