@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 246 轮 · 工作台重放终态补齐、registry sidecar 锁与 MCP 参数清洗）
+
+本轮基于 `67c341ab`，由 `r246-replay`、`r246-sidecar`、`r246-mcp`、`r246-browser` 并行推进，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。lead 负责复核、集成和提交。
+
+- **工作台重放终态。** 后端重放的历史 `session_finished` 只携带 status，旧前端在它到达时立刻关闭 EventSource，令紧随其后的权威 `synced` 和 REST 补齐路径被丢弃；`conclusion`、artifacts、steps、errorMessage 会停留于 bootstrap 旧值。现在区分重放期与 synced 后：重放期 durable 终态先收敛 status 但保持流，`synced` 落地并调度 REST 合并后再关闭；synced 后的 live 终态仍立即关闭。新单测 6/6，修前 4 红；工作台相关 40/40；真实 Chromium 旧构建 2/2 红、修复后 2/2 绿。
+- **registry sidecar。** `artifact_sha256` 自愈全过程持有 per-artifact `fcntl.flock`，覆盖读 sidecar、hash 快照、inode 复核与 replace；新增跨线程/真 flock 测试，把换代精确注入 CAS 后、replace 前，旧实现写入旧代哈希而修复后保留新代。全量 `test_registry.py` 248/248。**限制**：锁是建议锁，只有协作方有效；当前只有自愈路径持锁，上传/删除面未持锁，锁文件在 `/tmp` 时多副本不共享卷，不能报成多副本生产闭环。
+- **MCP error-hints。** 当前后端三条抛点只给枚举/合法 cron/ISO 时间，任意串不可达；但 MCP 错误面来自任意 API URL 响应体，为纵深防御给 hint params 增加 256 字符上限，剥离 ANSI/OSC、C0/C1 控制字符与换行，机读 `params` 保持后端原值，未知码语义不变。修前 3 红，修后 MCP 全量 450/450。
+- **验收级别。** 工作台为浏览器级（真 production bundle + Chromium + API/SSE 替身），registry 为单测（真 flock + 真线程 + 真临时文件），MCP 为单测（mock fetch）。浏览器不证明真 admin-api/PG/Redis；sidecar 未跑真实 delete+重传 HTTP；MCP `message`/`detail` 仍未清洗。
+- **下一轮。** 补齐 registry 上传/删除面与多副本共享卷上的同一把锁；给工作台重放路径补真栈 L4；继续按真实用户路径审计。架构 P1 与金额归因仍待产品决策。
+
 ## 本次交接（2026-12-08 第 245 轮 · 工作台真栈 L4、SSE 重复响应头与回调碰撞反证）
 
 本轮基于 `ced93c00`，由 `r245-collision-real`、`r245-wb-realstack`、`r245-sse-header` 三个新模型 agent 推进。lead 复核源码和证据、重建 admin-api dist、集成并提交。

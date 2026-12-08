@@ -2317,6 +2317,14 @@
 - 回调：旧模板在共享 WORK_DIR 同毫秒仅存活 1/2；随机段模板保留两个 executionId，第三进程按生产 glob 消费。工作台真栈发现并修复重复 setHeader/flushHeaders 导致的 ERR_HTTP_HEADERS_SENT；修复后真 Chromium + 真 PG/Redis + 真 SSE 的 L4 1/1 绿。
 - 验收级别：L3 真 Nest+PG/Redis 两条断言；L4 真浏览器+真后端+真 SSE 1/1；回调双 OS 进程+回环 HTTP。未覆盖重放内含历史终态事件时 synced 路径与真多副本 SSE。详见[第 245 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 266 — 2026-12-08（工作台重放终态补齐、registry sidecar 锁与 MCP 参数清洗）
+
+- 输入：四个新模型 agent 互斥切片：workbench replay、registry sidecar、MCP error-hints、浏览器验收。
+- 工作台：重放期 durable 终态不再提前关闭 SSE，synced 调度 REST 补齐后再关闭；真实 Chromium 2/2 红→绿，相关单测 40/40。
+- registry：sidecar 自愈持 per-artifact flock，248/248；限制是协作锁、上传/删除面与多副本共享卷尚未闭合。
+- MCP：hint params 长度上限、控制字符与换行清洗；当前路径不可达，作为纵深防御，全量 450/450。
+- 验收级别：浏览器级（API/SSE 替身）与单测级（真 flock/mock fetch）。详见[第 246 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

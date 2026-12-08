@@ -48,6 +48,15 @@ const SSE_EVENTS = [
   'error',
 ] as const;
 
+/**
+ * 后端 agent_events 表实际持久化的终态 kind 只有 `session_finished`
+ * （AGENT_EVENT_KINDS）；其余终态 kind 是 normalizeDurableEvent 的防御性兼容。
+ * `status_changed` 是实时 delta 的形态，不会作为重放终态到达。
+ */
+const REPLAY_TERMINAL_KINDS = new Set([
+  'session_finished', 'succeeded', 'failed', 'aborted', 'budget_exceeded',
+]);
+
 const POLL_INTERVAL_MS = 2000;
 
 /** Backend replay is `seq > fromSeq`; resume with the last observed seq itself. */
@@ -99,6 +108,12 @@ export function useWorkbenchLiveSession({
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let polling = false;
     let streamEpoch = 0;
+    // R246：`synced` 边界到达前属于重放期。重放期的终态 durable event 不能
+    // 关闭流，否则后端紧随其后的权威 `synced`（及其 REST 补齐）会被 epoch guard
+    // 丢弃；把关闭推迟到 synced 边界之后。`replayTerminalSeen` 只记「synced 前
+    // 见到过终态」，synced 的权威 status 非终态时不误关仍在运行的流。
+    let syncedReceived = false;
+    let replayTerminalSeen = false;
     let promotedFromPolling = false;
     const activeId = sessionId;
 
@@ -167,6 +182,8 @@ export function useWorkbenchLiveSession({
     function attachStream() {
       if (!alive || typeof EventSource === 'undefined') return;
       const epoch = ++streamEpoch;
+      syncedReceived = false;
+      replayTerminalSeen = false;
       client?.close();
       const events: Record<string, (e: MessageEvent) => void> = {};
       for (const name of SSE_EVENTS) {
@@ -220,6 +237,7 @@ export function useWorkbenchLiveSession({
       if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
 
       if (frame.type === 'synced') {
+        syncedReceived = true;
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
         const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
         // R261：终态 synced 的落库文本已在 REST steps 里完整存在；snapshot 是
@@ -260,6 +278,13 @@ export function useWorkbenchLiveSession({
         void fetchDetail(activeId)
           .then((next) => applySnapshot(next, 'merge'))
           .catch(() => { /* poll owns retries */ });
+        // R246：重放期终态事件的关闭点推迟到这里。REST 补齐已调度（其回调只受
+        // alive 约束、不受 epoch 影响），权威 synced 落地后再关流不会丢数据。
+        if (replayTerminalSeen && terminalSnapshot) {
+          streamEpoch += 1;
+          client?.close();
+          client = null;
+        }
         return;
       }
       if (frame.type === 'resync_required') {
@@ -275,9 +300,17 @@ export function useWorkbenchLiveSession({
       const next = applyWorkbenchFrame(previous, frame);
       setDetail(next);
       if (isTerminalStatus(next.status)) {
-        streamEpoch += 1;
-        client?.close();
-        client = null;
+        // 仅「重放期的 durable 终态 kind」推迟关闭；synced 之后或非持久化的
+        // status_changed 等仍按原语义立即关闭（见 workbench-sse-resume 契约）。
+        if (syncedReceived || !REPLAY_TERMINAL_KINDS.has(frame.type)) {
+          streamEpoch += 1;
+          client?.close();
+          client = null;
+        } else {
+          // 重放期：权威 synced 尚未到达，先收敛 status 但保持流存活，
+          // 让 synced 的 REST 补齐（steps/conclusion/artifacts/…）落地。
+          replayTerminalSeen = true;
+        }
       }
     };
 

@@ -69,10 +69,40 @@ export interface BackendErrorHint {
   readonly nextStep: string;
 }
 
+/**
+ * 插入 hint 的 params 值上限（字符数）。后端当前三条抛点给的是枚举 / 合法
+ * cron / ISO 时间戳（远小于此），这个上限只为兜住「未来后端放任意串」的情形：
+ * 保证模型读到的错误面有界，不因响应体里一个 MB 级字符串而无界膨胀。
+ */
+export const HINT_PARAM_MAX_LENGTH = 256;
+
+/**
+ * 把 params 值收敛成可安全插入单行错误面的文本：
+ *   · ANSI CSI / OSC 转义序列整段替换为空格（只删 ESC 会残留误导性的 `[31m`）；
+ *   · 其余 C0/C1 控制字符（含 NUL/BEL/TAB/ESC/DEL）一律折叠为空格；
+ *   · **换行 / CR / U+2028 / U+2029 刻意不保留**：错误面是与日志同一行的单行
+ *     文本，保留换行等于允许响应体伪造新的 `cause:` / `next:` 行（日志注入 +
+ *     误导模型）。真实值（枚举 / cron / ISO 时间戳）从不含这些字符，零影响。
+ *   · 长度封顶 `HINT_PARAM_MAX_LENGTH`。
+ * 不改动 `params` 本身：挂到错误对象上的机读面始终逐字节保持后端原值。
+ */
+function sanitizeParamValue(value: string): string {
+  return value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, " ") // CSI: \x1b[31m / \x1b[0m …
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, " ") // OSC: \x1b]…\x07
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
+    .slice(0, HINT_PARAM_MAX_LENGTH)
+    .trimEnd();
+}
+
 /** 取一个字符串型插值参数；缺 / 空 / 非字符串 ⇒ null（不写 `undefined` 到文案里）。 */
 function paramString(params: ErrorCodeParams, key: string): string | null {
   const value = params?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
+  return typeof value === "string" && value.length > 0
+    ? sanitizeParamValue(value)
+    : null;
 }
 
 /**

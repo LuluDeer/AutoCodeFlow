@@ -3128,6 +3128,199 @@ class TestSidecarStaleSelfHealR261:
             "并发写入的新 sidecar 不得被旧代 repair 覆盖"
 
 
+class TestSidecarSelfHealLockR246:
+    """R246: 自愈的 hash→replace 窗口必须由 per-artifact sidecar 锁覆盖。
+
+    P2-1 现有实现只有 inode CAS：复核发生在 ``os.replace`` 之前，复核通过后
+    到 replace 之间的亚微秒窗口里，同 inode 的历史换代仍可被改名换入，旧代
+    哈希随之写进新代 sidecar。修复要求自愈全过程持有跨进程 flock；换代方
+    （锁的合作者）在窗口内抢锁失败即推迟换代，最终 sidecar 保持新代哈希。
+    """
+
+    @staticmethod
+    def _lock_path(m, sc):
+        """换代方使用的锁路径：新实现暴露 helper；旧实现用无人持有的路径。"""
+        helper = getattr(m, "_sidecar_lock_path", None)
+        if helper is not None:
+            return helper(sc)
+        import hashlib as _hl
+        key = _hl.sha256(str(sc).encode()).hexdigest()
+        return Path(tempfile.gettempdir()) / f"r246-old-{key}.lock"
+
+    def test_self_heal_holds_lock_across_hash_to_replace(
+            self, tmp_packages_dir, monkeypatch):
+        import fcntl
+        import hashlib
+        import threading
+        import main as m
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        monkeypatch.setattr(m, "REGISTRY_USER", "testuser")
+        monkeypatch.setattr(m, "REGISTRY_PASS", "testpass")
+        name = "r246-lock"
+        pkg = tmp_packages_dir / name
+        pkg.mkdir()
+        artifact = pkg / f"{name}-1.0.whl"
+        sc = artifact.with_name(artifact.name + ".sha256")
+        artifact.write_bytes(b"generation one")
+        # 非法 sidecar ⇒ artifact_sha256 走 _repair_sidecar 分支。
+        sc.write_bytes(b"\xff\xfe" + b"0" * 62)
+        new_payload = b"generation two"
+        new_digest = hashlib.sha256(new_payload).hexdigest()
+
+        lock_path = self._lock_path(m, sc)
+        state = {"swapped": False, "deferred": False}
+        swap_requested = threading.Event()
+        swap_done = threading.Event()
+
+        def generation_swapper():
+            """换代方专线程：恰在 replace 前抢锁；抢到即窗口内换代，否则推迟。"""
+            try:
+                if not swap_requested.wait(timeout=10):
+                    return
+                fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError:
+                        # 抢锁失败 ⇒ 自愈方持有锁覆盖了该窗口 ⇒ 推迟换代。
+                        state["deferred"] = True
+                        return
+                    artifact.unlink()
+                    sc.unlink()
+                    artifact.write_bytes(new_payload)
+                    sc.write_text(new_digest)
+                    state["swapped"] = True
+                finally:
+                    os.close(fd)
+            finally:
+                swap_done.set()
+
+        swapper = threading.Thread(target=generation_swapper)
+        swapper.start()
+
+        real_replace = os.replace
+
+        def hooked_replace(src, dst, *a, **kw):
+            # 卡在 _repair_sidecar 的 CAS 复核之后、真正 os.replace 之前。
+            if Path(dst) == sc:
+                swap_requested.set()
+                assert swap_done.wait(timeout=10), "换代方未在窗口内结束"
+            return real_replace(src, dst, *a, **kw)
+
+        monkeypatch.setattr(m.os, "replace", hooked_replace)
+        outcome = {}
+
+        def do_repair():
+            try:
+                outcome["digest"] = m.artifact_sha256(artifact)
+            except BaseException as exc:  # pragma: no cover - 暴露异常
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=do_repair)
+        worker.start()
+        worker.join(timeout=15)
+        swapper.join(timeout=10)
+        assert not worker.is_alive() and not swapper.is_alive()
+        assert "error" not in outcome, outcome.get("error")
+
+        if state["deferred"]:
+            # 窗口内抢锁失败 ⇒ 自愈结束后（锁已释放）补做换代。
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                artifact.unlink()
+                sc.unlink()
+                artifact.write_bytes(new_payload)
+                sc.write_text(new_digest)
+                state["swapped"] = True
+            finally:
+                os.close(fd)
+
+        assert state["swapped"] is True, "换代方未执行换代"
+        assert sc.read_text().strip() == new_digest, \
+            "换代后的 sidecar 不得被旧代 repair 的哈希覆盖"
+
+    def test_lock_released_on_exception(self, tmp_packages_dir, monkeypatch):
+        """锁释放必须可靠：临界区抛异常也要解锁，后续持有者可立即拿到。"""
+        import fcntl
+        import main as m
+
+        sc = tmp_packages_dir / "r246-exception.sha256"
+        lock_path = m._sidecar_lock_path(sc)
+        with pytest.raises(RuntimeError):
+            with m._sidecar_lock(sc):
+                raise RuntimeError("boom")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def test_lock_is_cross_process_flock(self, tmp_packages_dir, monkeypatch):
+        """锁必须是 fcntl.flock（跨进程），不是 threading.Lock 或纯内存锁。"""
+        import subprocess
+        import sys
+        import main as m
+
+        sc = tmp_packages_dir / "r246-cross-process.sha256"
+        lock_path = m._sidecar_lock_path(sc)
+        probe = (
+            "import fcntl, os, sys\n"
+            "fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)\n"
+            "try:\n"
+            "    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "except OSError:\n"
+            "    print('blocked')\n"
+            "else:\n"
+            "    print('acquired')\n"
+            "finally:\n"
+            "    os.close(fd)\n"
+        )
+
+        def ask_child():
+            out = subprocess.run(
+                [sys.executable, "-c", probe, str(lock_path)],
+                capture_output=True, text=True, timeout=15, check=True)
+            return out.stdout.strip()
+
+        with m._sidecar_lock(sc):
+            assert ask_child() == "blocked", "持锁期间子进程应抢锁失败"
+        assert ask_child() == "acquired", "释放后子进程应能抢到锁"
+
+    def test_waiter_completes_after_lock_release(self, tmp_packages_dir, monkeypatch):
+        """避免死循环/无限等待：持锁期间的等待方在释放后有限时间内完成。"""
+        import hashlib
+        import threading
+        import main as m
+
+        monkeypatch.setattr(m, "PACKAGES_DIR", tmp_packages_dir)
+        pkg = tmp_packages_dir / "r246-wait"
+        pkg.mkdir()
+        artifact = pkg / "a-1.0.whl"
+        payload = b"abc"
+        artifact.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        sc = m.sidecar_path(artifact)
+        sc.write_text(digest)  # 合法且与制品同批 ⇒ 快路径，仅验证锁行为
+
+        done = threading.Event()
+        result = {}
+
+        def waiter():
+            result["digest"] = m.artifact_sha256(artifact)
+            done.set()
+
+        with m._sidecar_lock(sc):
+            t = threading.Thread(target=waiter)
+            t.start()
+            assert not done.wait(timeout=0.2), "持锁期间另一线程不应进入临界区"
+        assert done.wait(timeout=10), "释放后等待方应完成（不得无限等待）"
+        t.join(timeout=10)
+        assert not t.is_alive()
+        assert result["digest"] == digest
+
+
 class TestAuthLockoutStateR260:
     def test_backoff_counter_does_not_overflow_at_large_count(self, monkeypatch):
         """攻击者持续失败到 count≥1024 时 ``2.0 ** count`` 会 OverflowError。

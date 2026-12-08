@@ -8,13 +8,14 @@
   - 包下载
   - 基本认证（REGISTRY_USER / REGISTRY_PASS）
 """
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
 from pathlib import Path
 import base64
 import binascii
+import fcntl
 import hashlib
 import inspect
 import json
@@ -744,6 +745,38 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return (s.st_dev, s.st_ino)
 
 
+def _sidecar_lock_path(sc: Path) -> Path:
+    """R246: per-artifact sidecar 锁文件路径（临时目录，按绝对路径哈希分片）。
+
+    锁文件不落在包目录：包目录会被索引扫描（``is_meta_file`` 只挡
+    ``.sha256``/``.upload``），额外的 ``.lock`` 文件会作为制品出现。同一
+    绝对路径在进程间/线程间得到同一路径，故 ``fcntl.flock`` 可跨进程互斥。
+    """
+    key = hashlib.sha256(os.path.abspath(str(sc)).encode()).hexdigest()
+    return Path(tempfile.gettempdir()) / f"registry-pypi-sidecar-{key}.lock"
+
+
+@contextmanager
+def _sidecar_lock(sc: Path):
+    """R246: 自愈全过程独占 sidecar 锁（hash 快照 → inode 复核 → replace）。
+
+    inode CAS（``_repair_sidecar``）只能挡住在复核**之前**发生的换代；复核
+    通过后到 ``os.replace`` 之间的亚微秒窗口里，同 inode 的历史换代仍可被
+    改名换入。这里用 ``fcntl.flock`` 把整个窗口串行化：所有换代方都必须抢
+    同一把锁才能改写该 sidecar。``flock`` 是阻塞式单次系统调用（无重试循环），
+    进程崩溃/退出内核自动释放；``try/finally`` 保证异常路径也释放锁与 fd。
+    """
+    fd = os.open(_sidecar_lock_path(sc), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def _repair_sidecar(
         sc: Path, digest: str, path: Path, *,
         sc_identity: tuple[int, int] | None,
@@ -820,30 +853,34 @@ def artifact_sha256(path: Path) -> str:
     重写为合法内容（os.link 无法覆盖，会让非法 sidecar 永久残留）。
     """
     sc = sidecar_path(path)
-    digest = _read_sidecar_digest(sc)
-    if digest is not None:
-        if _sidecar_is_stale(sc, path):
-            return _verify_and_repair_sidecar(sc, path, digest)
+    # R246: 自愈全过程（读 sidecar → hash 快照 → inode 复核 → replace）持有
+    # per-artifact flock，关闭 CAS 复核通过后到 os.replace 之间的换代窗口。
+    # 锁路径在临时目录，不污染包目录索引；异常路径由 contextmanager 释放。
+    with _sidecar_lock(sc):
+        digest = _read_sidecar_digest(sc)
+        if digest is not None:
+            if _sidecar_is_stale(sc, path):
+                return _verify_and_repair_sidecar(sc, path, digest)
+            return digest
+        # R260：hash_file_streamed 按路径打开；若读完后 path 已指向新 inode
+        # （并发 delete+重传），不要把旧代结果写进新代 sidecar。
+        sc_identity = _identity(sc)
+        before = _identity(path)
+        digest = hash_file_streamed(path)
+        after = _identity(path)
+        if before is not None and after != before:
+            return digest
+        # R261: 已存在的非法 sidecar 必须覆盖才能自愈；不存在时才用 os.link 的
+        # 「绝不覆盖已出现的新代 sidecar」语义（R260 并发保证）。
+        try:
+            if sc_identity is not None:
+                _repair_sidecar(sc, digest, path,
+                                sc_identity=sc_identity, artifact_identity=after)
+            else:
+                _backfill_sidecar(sc, digest)
+        except OSError:
+            pass
         return digest
-    # R260：hash_file_streamed 按路径打开；若读完后 path 已指向新 inode
-    # （并发 delete+重传），不要把旧代结果写进新代 sidecar。
-    sc_identity = _identity(sc)
-    before = _identity(path)
-    digest = hash_file_streamed(path)
-    after = _identity(path)
-    if before is not None and after != before:
-        return digest
-    # R261: 已存在的非法 sidecar 必须覆盖才能自愈；不存在时才用 os.link 的
-    # 「绝不覆盖已出现的新代 sidecar」语义（R260 并发保证）。
-    try:
-        if sc_identity is not None:
-            _repair_sidecar(sc, digest, path,
-                            sc_identity=sc_identity, artifact_identity=after)
-        else:
-            _backfill_sidecar(sc, digest)
-    except OSError:
-        pass
-    return digest
 
 
 def _probe_storage_writable() -> None:
