@@ -2340,6 +2340,13 @@
 - 回调：真 PG/Nest HTTP 验证 mixed 结果整批重投幂等 5/5，stale-attempt 停止重投语义不变。
 - 验收级别：MCP 单测；工作台 L4 真栈（bootstrap 旧快照受控）；回调 L3 真进程内集成。详见[第 248 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 269 — 2026-12-08（MCP path 注入修复与广播槽位真栈验收）
+
+- 输入：`r249-path-audit` 找真可达缺陷、`r249-path-fix` 修复、`r249-broadcast` 真栈验收，均显式新模型。
+- MCP：两处 API 响应 id 直拼 path 可伪造成功错误行；sink 清洗 + 源端 UUID 校验，原红例不再复现，新增 8 例，全量 463/463。
+- 广播：真 Nest callback + scheduler/executor 并发释放验证 SETNX 只减一次；预占跳过、Redis 故障 fail-open；4/4，无双减/泄漏。
+- 验收级别：MCP 单测/mock fetch；广播 L3 真进程内集成。详见[第 249 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

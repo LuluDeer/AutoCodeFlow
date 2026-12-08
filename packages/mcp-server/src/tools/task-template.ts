@@ -13,6 +13,7 @@ import {
   JSON_CONTENT,
   JSON_ERROR,
   TASK_NAME_MAX_LENGTH,
+  UUID_SHAPE,
   taskParamsWithinLimits,
   textWithin,
 } from "./shared";
@@ -75,6 +76,17 @@ export function registerTaskTemplateTools(server: McpServer, call: ApiCall): voi
         return JSON_ERROR({
           error: `Unknown template "${template}" — list the available template keys/uuids with list_task_templates`,
           available: list.map((r) => r?.key).filter(Boolean),
+        });
+      }
+      // R249（纵深）：tpl.id 来自 API 响应，此前只有 TS 类型断言、无运行时校验。
+      // 拼进 path 前按与入站 UUID_PATH_ID 同款的形状校验；畸形 id 直接走
+      // 既有 JSON_ERROR 风格，**不发第二次 instantiate 请求**。不回显原始 id。
+      if (!UUID_SHAPE.test(tpl.id)) {
+        return JSON_ERROR({
+          error: "UNEXPECTED_ID_SHAPE",
+          message:
+            `Template "${template}" resolved to a malformed id; refusing to build the instantiate path. ` +
+            "Re-run list_task_templates and retry with a valid key or uuid.",
         });
       }
       const body = {

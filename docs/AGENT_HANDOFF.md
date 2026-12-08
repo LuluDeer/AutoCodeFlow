@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-08 第 249 轮 · MCP path 注入修复与广播槽位真栈验收）
+
+本轮基于 `77b0bcc8`，由 `r249-path-audit`、`r249-path-fix`、`r249-broadcast` 三个新模型 agent 推进。lead 复核 diff、全量测试与真栈证据。
+
+- **MCP path 注入。** 审计确认 method 全为内部字面量，但 `deploy_app` 和 `create_task_from_template` 把 API 响应中的 `app.id`/`tpl.id` 直接拼进 path；当后续错误响应无 message 时，path 会进入模型可读的 `Error.message`，真实红例能伪造 `API error (200): OK` 成功行。修复分两层：`buildHttpError`、超时文案和非超时 fetch 异常的顶层/cause.message 均用 `sanitizeErrorText` 清洗（method/path 上限 512）；两个工具在第二次请求前用 `UUID_PATH_ID`/`UUID_SHAPE` 校验响应 id，畸形 id 返回 `UNEXPECTED_ID_SHAPE` 且不发第二次请求。原红例不再复现，新增 8 例；mcp-server 全量 **463/463**、tsc/eslint 全绿。
+- **广播槽位。** 真 PG/Redis + 真 Nest HTTP callback + 真 scheduler/executor 释放方法验证 SETNX 闸：duplicate 回调与 scheduler/executor 并发释放下，`broadcastReservedCount` 5→4 恰好一次；SETNX 已占时三条路径全跳过不减；Redis 异常时三条独立路径各 fail-open 减一次且回调仍 201 成功。4/4 断言通过，**未发现双减或槽位泄漏**；广播计数的真实列是 `broadcastReservedCount`，单播 `runningTaskCount` 全程不变。容器已清理。
+- **边界。** MCP 为单测 + 真实源码 mock fetch；`sanitizeThrownError` 只清洗顶层 message 与 cause.message，未来工具若把入参/响应拼进 path 仍依赖逐调用点约定。广播验收直接调用真生产释放方法，未跑完整 cron 扫描/kill 扇出；fail-open 并发双减是按单次调用口径验证的源码取舍。
+- **下一轮。** 继续真实用户路径审计；优先覆盖 MCP 新工具的 path 拼接机械守卫、广播完整 cron 扫描/kill 扇出，以及工作台重放真栈中的网络抖动。项目/能力金额归因与架构 P1 仍待产品决策。
+
 ## 本次交接（2026-12-08 第 248 轮 · MCP 错误文本清洗、工作台真栈 L4 与回调幂等）
 
 本轮基于 `c130b065`，由 `r248-mcp-text`、`r248-replay-realstack`、`r248-callback-real` 三个新模型 agent 并行推进。lead 复核、集成并提交。

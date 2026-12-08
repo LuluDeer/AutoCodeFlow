@@ -69,6 +69,49 @@ export const API_KEY_REFRESH_HINT = `check AUTOCODEFLOW_API_KEY or refresh AUTOC
  * 导出以便测试注入更短的超时（apiRequest 的 timeoutMs 参数）。 */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
+/**
+ * R249：method / path 也是工具拼出来的字符串，path 里可能含 API 响应插值。
+ * 与错误体共用 sanitizeErrorText 的同一套清洗规则，但骨架给更宽的预算（512）：
+ * 正常 path 远短于此，只有被注入的超长串才会被截断；合法 UUID / query 编码 /
+ * slug / approvalKey 均逐字节不变。
+ */
+const ERROR_SKELETON_MAX_LENGTH = 512;
+
+/**
+ * R249：非超时 fetch 异常此前原样 `throw err`。原生 fetch 在 URL 畸形时可能把
+ * 完整请求 URL（含工具拼进 path 的插值）写进 message 或 cause.message，其中若
+ * 夹带换行 / ANSI / C0-C1 就会污染模型读到的 Error.message。这里**就地**清洗
+ * 这两处 message：保留同一个 Error 实例、name、stack、cause 及其余字段；干净
+ * 文案（如 `ECONNREFUSED`）逐字节不变，不改变既有错误语义。
+ */
+function sanitizeThrownError(err: unknown): unknown {
+  if (!(err instanceof Error) || typeof err.message !== "string") return err;
+  const cleaned = sanitizeErrorText(err.message, ERROR_SKELETON_MAX_LENGTH);
+  if (cleaned !== err.message) {
+    try {
+      err.message = cleaned;
+    } catch {
+      // 冻结 / 只读 message 的异常对象：宁可保留原异常，也不吞掉它。
+    }
+  }
+  // Node 原生 fetch 常把原始 URL 放在 cause（TypeError: fetch failed → cause.message）。
+  const cause = (err as Error & { cause?: unknown }).cause;
+  if (cause instanceof Error && typeof cause.message === "string") {
+    const cleanedCause = sanitizeErrorText(
+      cause.message,
+      ERROR_SKELETON_MAX_LENGTH,
+    );
+    if (cleanedCause !== cause.message) {
+      try {
+        cause.message = cleanedCause;
+      } catch {
+        /* 同上 */
+      }
+    }
+  }
+  return err;
+}
+
 let currentToken = API_TOKEN;
 let currentRefreshToken = process.env.AUTOCODEFLOW_API_REFRESH_TOKEN || '';
 let refreshInFlight: Promise<boolean> | null = null;
@@ -169,9 +212,13 @@ export async function apiRequest<T>(
     // 不依赖错误名在不同实现下的差异。
     if (signal.aborted) {
       const budget = timeoutMs >= 1000 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
-      throw new Error(`API request timed out after ${budget}: ${method} ${path}`);
+      // R249：超时文案里的 method / path 也过同一份清洗，畸形响应 id 拼进 path
+      // 时不能另起一行伪造状态文案。
+      throw new Error(
+        `API request timed out after ${budget}: ${sanitizeErrorText(method, ERROR_SKELETON_MAX_LENGTH)} ${sanitizeErrorText(path, ERROR_SKELETON_MAX_LENGTH)}`,
+      );
     }
-    throw err;
+    throw sanitizeThrownError(err);
   }
   if (!res.ok) {
     // BUG-13/14 同款自愈（/_retried 钉死单次重放；/auth/* 与 API Key 自身不触发——/auth/* 为 JWT-only 面）
@@ -300,7 +347,10 @@ function buildHttpError(method: string, path: string, status: number, text: stri
   // R248：detail / raw text 都来自任意 API 响应，逐字拼进 Error.message 等于把
   // 超长串、ANSI/OSC、C0/C1 和换行（可伪造 `API error (200)` 新行）交给模型。
   // 与 R246 的 params 插值共用 sanitizeErrorText：有限长、单行、无控制字符。
-  // 骨架（HTTP 状态 / method / path / 已知码 hint）与机读字段均不参与清洗。
+  // R249：method / path 也可能夹带 API 响应插值，同样过一份清洗（更宽上限），
+  // 其余骨架（HTTP 状态 / 已知码 hint）与机读字段保持原样。
+  const safeMethod = sanitizeErrorText(method, ERROR_SKELETON_MAX_LENGTH);
+  const safePath = sanitizeErrorText(path, ERROR_SKELETON_MAX_LENGTH);
   const detail = sanitizeErrorText(rawDetail);
   const fields = extractErrorCodeFields(body);
   // R145：命中已知码（当前只有 A6b 的三条）时补「成因 + 下一步」，让模型知道
@@ -312,7 +362,7 @@ function buildHttpError(method: string, path: string, status: number, text: stri
     // 收敛（有限长 / 无控制字符 / 单行），骨架与信息量不变。
     return attachErrorCodeFields(
       new Error(
-        `API ${method} ${path} → ${status}: ${sanitizeErrorText(text)}${hint}`,
+        `API ${safeMethod} ${safePath} → ${status}: ${sanitizeErrorText(text)}${hint}`,
       ),
       fields,
     );
