@@ -307,6 +307,8 @@ export const AGENT_KINDS = [
   "chat",
   // N11（ADR-044）：Plan 只读身份作为一等会话 kind，指标标签方可枚举。
   "plan",
+  // 切片 B（Phase 0 数字员工）：无人值守定时执行。
+  "employee_run",
 ] as const;
 
 export const AGENT_TERMINAL_STATUSES = [

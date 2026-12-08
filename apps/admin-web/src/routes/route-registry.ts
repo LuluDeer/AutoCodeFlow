@@ -60,6 +60,8 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/executors', labelKey: 'nav.executors', descriptionKey: 'palette.pageNav.executorsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/executor-packages', labelKey: 'nav.executorPackages', descriptionKey: 'palette.pageNav.executorPackagesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/applications', labelKey: 'nav.applications', descriptionKey: 'palette.pageNav.applicationsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
+  { path: '/employees', labelKey: 'nav.employees', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: true, palette: true, adminOnly: true },
+  { path: '/employees/:id', labelKey: 'nav.employeesDetail', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: false, palette: false, adminOnly: true },
   { path: '/registry', labelKey: 'nav.registry', descriptionKey: 'palette.pageNav.registryDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/users', labelKey: 'nav.users', descriptionKey: 'palette.pageNav.usersDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/projects', labelKey: 'nav.projects', descriptionKey: 'palette.pageNav.projectsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
@@ -144,7 +146,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/registry', '/applications', '/executor-packages'] },
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/registry', '/applications', '/employees', '/executor-packages'] },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
   { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];

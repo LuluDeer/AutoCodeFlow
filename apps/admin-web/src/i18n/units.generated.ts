@@ -29,6 +29,8 @@ export type I18nUnit =
   | 'capabilities'
   | 'activationStats'
   | 'applicationList'
+  | 'employeeList'
+  | 'employeeDetail'
   | 'projects'
   | 'projectDetail'
   | 'applicationDetail'
@@ -66,6 +68,8 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   capabilities: () => import('../locales/groups/bundle/capabilities'),
   activationStats: () => import('../locales/groups/bundle/activationStats'),
   applicationList: () => import('../locales/groups/bundle/applicationList'),
+  employeeList: () => import('../locales/groups/bundle/employeeList'),
+  employeeDetail: () => import('../locales/groups/bundle/employeeDetail'),
   projects: () => import('../locales/groups/bundle/projects'),
   projectDetail: () => import('../locales/groups/bundle/projectDetail'),
   applicationDetail: () => import('../locales/groups/bundle/applicationDetail'),

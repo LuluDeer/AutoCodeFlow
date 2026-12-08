@@ -1,0 +1,53 @@
+import { Module, forwardRef } from "@nestjs/common";
+import { TypeOrmModule } from "@nestjs/typeorm";
+import { BullModule } from "@nestjs/bullmq";
+import { Employee } from "./entities/employee.entity";
+import { EmployeeVersion } from "./entities/employee-version.entity";
+import { EmployeeTrigger } from "./entities/employee-trigger.entity";
+import { Capability } from "../capability/entities/capability.entity";
+import { EmployeeService } from "./employee.service";
+import { EmployeeVersionService } from "./employee-version.service";
+import { EmployeeTriggerService } from "./trigger/employee-trigger.service";
+import { EmployeeRunService } from "./trigger/employee-run.service";
+import { EmployeeController } from "./employee.controller";
+import { AuditModule } from "../audit/audit.module";
+import { AgentModule } from "../agent/agent.module";
+import { SchedulerModule } from "../scheduler/scheduler.module";
+import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
+
+/**
+ * 切片 A/B：数字员工实体、版本发布、触发与执行。
+ *
+ * 两个 CRUD service 与触发/执行 service 一并 export——后续管理页与 Agent
+ * 侧读面可能复用。`AgentModule` 提供 `AgentSessionService`；`SchedulerModule`
+ * 提供 leader 状态；`agent-jobs` 队列在本模块重复注册（BullMQ 模块内注入口径）。
+ * AgentModule 不 import EmployeeModule，无循环依赖。
+ */
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      Employee,
+      EmployeeVersion,
+      EmployeeTrigger,
+      Capability,
+    ]),
+    AuditModule,
+    AgentModule,
+    forwardRef(() => SchedulerModule),
+    BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
+  ],
+  controllers: [EmployeeController],
+  providers: [
+    EmployeeService,
+    EmployeeVersionService,
+    EmployeeTriggerService,
+    EmployeeRunService,
+  ],
+  exports: [
+    EmployeeService,
+    EmployeeVersionService,
+    EmployeeTriggerService,
+    EmployeeRunService,
+  ],
+})
+export class EmployeeModule {}

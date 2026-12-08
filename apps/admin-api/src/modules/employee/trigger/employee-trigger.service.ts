@@ -1,0 +1,197 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { In, LessThanOrEqual, Repository } from "typeorm";
+import { Cron } from "@nestjs/schedule";
+
+import { guardedCron } from "../../../common/utils/cron-guard.util";
+import { computeNextCronFirePoint } from "../../task/fire-point.util";
+import { SchedulerService } from "../../scheduler/scheduler.service";
+import { Employee } from "../entities/employee.entity";
+import { EmployeeVersion } from "../entities/employee-version.entity";
+import { EmployeeTrigger } from "../entities/employee-trigger.entity";
+import { EmployeeRunService } from "./employee-run.service";
+
+/** 单次扫描上限：积压时一轮最多拾取 50 条，防止打爆队列（任务书 §3.5）。 */
+const SCAN_LIMIT = 50;
+
+/**
+ * 切片 B：员工触发器同步 + 定时扫描器。
+ *
+ * ## 两条硬纪律（沿用 AgentTriggerService）
+ *
+ * ① **扫描型 tick 仅 leader 执行**：复用 `SchedulerService.getStats().isLeader`，
+ *    不另造分布式锁；读不到状态时保守跳过。
+ * ② **cron 体必须经 `guardedCron` 包裹**：@nestjs/schedule 不 await 回调，
+ *    未捕获异常会变 unhandledRejection → 整实例退出。
+ *
+ * 发布同步（任务书 §3.5）：旧触发器全置 `enabled=false`（不删，保留审计痕迹）；
+ * 按新版本 `trigger_config` 插入新行，`next_run_at` 用 cron 表达式算下一次落点。
+ */
+@Injectable()
+export class EmployeeTriggerService {
+  private readonly logger = new Logger(EmployeeTriggerService.name);
+
+  constructor(
+    @InjectRepository(EmployeeTrigger)
+    private readonly triggerRepo: Repository<EmployeeTrigger>,
+    @InjectRepository(Employee)
+    private readonly employeeRepo: Repository<Employee>,
+    private readonly runService: EmployeeRunService,
+    private readonly scheduler: SchedulerService,
+  ) {}
+
+  /** 已跳过（员工非 published）触发器的去重集合：按 trigger id 只 warn 一次，避免每分钟刷屏。 */
+  private readonly skippedNonPublished = new Set<string>();
+
+  /**
+   * 发布版本后同步触发器：停用旧行 → 按新版本配置插入新行。
+   *
+   * 由 EmployeeVersionService.publishVersion 在状态切换之后、审计之前调用。
+   */
+  async syncTriggers(
+    employee: Employee,
+    version: EmployeeVersion,
+  ): Promise<void> {
+    await this.triggerRepo.update(
+      { employeeId: employee.id },
+      { enabled: false },
+    );
+
+    const configs = version.triggerConfig ?? [];
+    for (const cfg of configs) {
+      const nextRunAt = computeNextCronFirePoint(cfg.expression, cfg.timezone);
+      const row = this.triggerRepo.create({
+        employeeId: employee.id,
+        employeeVersionId: version.id,
+        kind: cfg.kind,
+        cronExpression: cfg.expression,
+        timezone: cfg.timezone || "Asia/Shanghai",
+        params: cfg.params ?? {},
+        enabled: true,
+        nextRunAt,
+        lastRunAt: null,
+      });
+      await this.triggerRepo.save(row);
+
+      if (nextRunAt == null) {
+        this.logger.warn(
+          `trigger for employee ${employee.id} has unparseable cron ` +
+            `"${cfg.expression}" (next_run_at=NULL, scanner will not pick it up)`,
+        );
+      }
+    }
+  }
+
+  /** 每分钟扫描到期触发器；leader 门禁 + guardedCron 异常闸。 */
+  @Cron("* * * * *")
+  async scanDue(): Promise<void> {
+    await guardedCron("employee.trigger.scanDue", this.logger, () =>
+      this.scanDueBody(),
+    );
+  }
+
+  /** scanDue 的函数体（与 @Cron 方法分开：可测 + 被异常闸包裹）。 */
+  private async scanDueBody(): Promise<void> {
+    if (!this.isLeader()) {
+      this.logger.debug(
+        "employee trigger scanDue skipped: not the scheduler leader",
+      );
+      return;
+    }
+
+    const now = new Date();
+    const due = await this.triggerRepo.find({
+      where: { enabled: true, nextRunAt: LessThanOrEqual(now) },
+      order: { nextRunAt: "ASC" },
+      take: SCAN_LIMIT,
+    });
+
+    // 防御层：批量关联员工状态，跳过 archived/draft/缺失员工的触发器（扫描侧第一兜）。
+    const employeeIds = [...new Set(due.map((t) => t.employeeId))];
+    const employees = employeeIds.length
+      ? await this.employeeRepo.find({ where: { id: In(employeeIds) } })
+      : [];
+    const employeeById = new Map(employees.map((e) => [e.id, e]));
+
+    for (const trigger of due) {
+      if (
+        trigger.nextRunAt == null ||
+        trigger.nextRunAt.getTime() > now.getTime()
+      ) {
+        continue;
+      }
+
+      const employee = employeeById.get(trigger.employeeId);
+      if (!employee || employee.status !== "published") {
+        this.warnSkippedNonPublished(trigger, employee?.status ?? "missing");
+        await this.advanceNextRunAt(trigger);
+        continue;
+      }
+
+      await this.processTrigger(trigger, now);
+    }
+  }
+
+  /** 员工非 published 的去重 warn：同一触发器只记一次，避免每分钟重复刷屏。 */
+  private warnSkippedNonPublished(
+    trigger: EmployeeTrigger,
+    status: string,
+  ): void {
+    if (this.skippedNonPublished.has(trigger.id)) return;
+    this.skippedNonPublished.add(trigger.id);
+    this.logger.warn(
+      `employee trigger ${trigger.id} skip: employee ${trigger.employeeId} ` +
+        `status=${status} (not published; not scheduling)`,
+    );
+  }
+
+  /** 推进到下一个 cron 落点（不写 last_run_at：本次未发起执行）。 */
+  private async advanceNextRunAt(trigger: EmployeeTrigger): Promise<void> {
+    const nextRunAt = computeNextCronFirePoint(
+      trigger.cronExpression,
+      trigger.timezone,
+    );
+    await this.triggerRepo.update({ id: trigger.id }, { nextRunAt });
+  }
+
+  /** 单条触发器执行 + 推进落点；失败不阻塞同轮其它触发器。 */
+  private async processTrigger(
+    trigger: EmployeeTrigger,
+    now: Date,
+  ): Promise<void> {
+    try {
+      const result = await this.runService.execute(trigger);
+      const nextRunAt = computeNextCronFirePoint(
+        trigger.cronExpression,
+        trigger.timezone,
+      );
+      await this.triggerRepo.update(
+        { id: trigger.id },
+        result.status === "ran" ? { lastRunAt: now, nextRunAt } : { nextRunAt },
+      );
+    } catch (err: unknown) {
+      // 失败不重试本轮：推进到下一个落点，避免每分钟热重试；下一拍再跑。
+      this.logger.warn(
+        `employee trigger ${trigger.id} run failed (advancing to next fire point): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      const nextRunAt = computeNextCronFirePoint(
+        trigger.cronExpression,
+        trigger.timezone,
+      );
+      await this.triggerRepo.update({ id: trigger.id }, { nextRunAt });
+    }
+  }
+
+  /**
+   * 是否本实例是 leader（复用 SchedulerService 状态，不另造选举）。
+   * 读不到 leader 状态时保守跳过：宁可少触发，不可多副本重复触发。
+   */
+  private isLeader(): boolean {
+    try {
+      return this.scheduler.getStats().isLeader === true;
+    } catch {
+      return false;
+    }
+  }
+}

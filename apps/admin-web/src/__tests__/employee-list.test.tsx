@@ -1,0 +1,126 @@
+/**
+ * EmployeeListPage 列表渲染 / 空态 / 错误态回归。
+ *
+ * 验收口径（任务书 §4.3 列表页）：
+ *  · 列 = 名称 / 岗位 / 状态 / 当前版本 / 更新时间；操作 = 新建、归档；
+ *  · 空态、加载态、错误态齐全；列表请求失败不得伪装成「真的 0 个员工」。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import EmployeeListPage from '../pages/EmployeeListPage';
+import { employeesApi } from '../api/employees';
+import { useAuthStore } from '../store/auth';
+
+vi.mock('../api/employees', () => ({
+  employeesApi: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    archive: vi.fn(),
+    listVersions: vi.fn(),
+    createVersion: vi.fn(),
+    updateVersion: vi.fn(),
+    publishVersion: vi.fn(),
+  },
+}));
+
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (!window.matchMedia) {
+  window.matchMedia = ((q: string) => ({
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const NOW = '2026-12-08T08:00:00.000Z';
+
+const EMPLOYEE_FIXTURE = {
+  id: 'emp-1',
+  name: '日报员工',
+  title: '报表自动化',
+  status: 'published',
+  currentVersion: { id: 'ver-1', version: 2, status: 'published' },
+  updatedAt: NOW,
+  createdAt: NOW,
+} as never;
+
+beforeEach(() => {
+  vi.mocked(employeesApi.list).mockReset();
+  useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('EmployeeListPage 列表渲染', () => {
+  it('列表返回信封行时渲染名称 / 岗位 / 状态 / 当前版本，不出现空态引导', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue({
+      items: [EMPLOYEE_FIXTURE],
+      total: 1,
+    } as never);
+
+    render(
+      <MemoryRouter>
+        <EmployeeListPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('日报员工')).toBeTruthy();
+    expect(screen.getByText('报表自动化')).toBeTruthy();
+    expect(screen.getByText('已发布')).toBeTruthy();
+    expect(screen.getByText('v2')).toBeTruthy();
+    expect(screen.queryByText('暂无数字员工，点击右上角「新建员工」开始')).toBeNull();
+  });
+
+  it('空列表渲染真空态与创建引导，不出现错误块', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue({ items: [], total: 0 } as never);
+
+    render(
+      <MemoryRouter>
+        <EmployeeListPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('暂无数字员工，点击右上角「新建员工」开始')).toBeTruthy();
+    expect(screen.getByText('创建第一个员工')).toBeTruthy();
+    expect(screen.queryByTestId('state-error')).toBeNull();
+  });
+
+  it('列表请求失败渲染 StateError，空态文案不出现，重试重新发起请求', async () => {
+    vi.mocked(employeesApi.list)
+      .mockRejectedValueOnce(new Error('网关超时'))
+      .mockResolvedValueOnce({ items: [], total: 0 } as never);
+
+    render(
+      <MemoryRouter>
+        <EmployeeListPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('state-error')).toBeTruthy();
+    expect(screen.getByText('网关超时')).toBeTruthy();
+    expect(screen.queryByText(/暂无数字员工/)).toBeNull();
+
+    screen.getByText('重试').click();
+    await waitFor(() => {
+      expect(employeesApi.list).toHaveBeenCalledTimes(2);
+    });
+  });
+});

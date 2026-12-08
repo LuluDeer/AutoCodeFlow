@@ -142,6 +142,15 @@ export const router = createBrowserRouter(
           ),
         },
         { path: 'applications', element: gatedPage(['applicationList'], () => import('./pages/ApplicationListPage')) },
+        // 数字员工：管理面功能（创建/版本/发布均 ADMIN-only），路由级门控同 /users、/audit。
+        {
+          path: 'employees',
+          element: <RequireAdmin>{gatedPage(['employeeList'], () => import('./pages/EmployeeListPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'employees/:id',
+          element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
+        },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。

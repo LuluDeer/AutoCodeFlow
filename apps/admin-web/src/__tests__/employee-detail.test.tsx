@@ -1,0 +1,153 @@
+/**
+ * EmployeeDetailPage 版本倒序与发布二次确认回归。
+ *
+ * 验收口径（任务书 §4.3 详情页）：
+ *  · 版本列表倒序（版本号、状态、发布时间、changelog）；
+ *  · 发布按钮带二次确认：点「发布」只弹确认、不发请求；点确认才发 publish 请求；
+ *    点取消不发请求；确认文案必须提示「发布后旧版本将标记为 deprecated」。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, waitFor, act } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import EmployeeDetailPage from '../pages/EmployeeDetailPage';
+import { employeesApi, type EmployeeVersion } from '../api/employees';
+import { capabilitiesApi } from '../api/capabilities';
+import { Modal as confirmModal } from '../utils/modal';
+import { useAuthStore } from '../store/auth';
+
+vi.mock('../api/employees', () => ({
+  employeesApi: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    archive: vi.fn(),
+    listVersions: vi.fn(),
+    createVersion: vi.fn(),
+    updateVersion: vi.fn(),
+    publishVersion: vi.fn(),
+  },
+}));
+vi.mock('../api/capabilities', () => ({
+  capabilitiesApi: { list: vi.fn() },
+}));
+
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (!window.matchMedia) {
+  window.matchMedia = ((q: string) => ({
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const EMPLOYEE = {
+  id: 'emp-1',
+  name: '日报员工',
+  title: '报表自动化',
+  status: 'draft',
+  currentVersion: null,
+  createdAt: '2026-12-01T08:00:00.000Z',
+  updatedAt: '2026-12-08T08:00:00.000Z',
+} as never;
+
+function versionFixture(overrides: Partial<EmployeeVersion> & Pick<EmployeeVersion, 'id' | 'version' | 'status'>): EmployeeVersion {
+  return {
+    employeeId: 'emp-1',
+    personaPrompt: '',
+    capabilitySet: [],
+    memoryPolicy: {},
+    triggerConfig: [],
+    approvalPolicy: {},
+    changelog: null,
+    publishedBy: null,
+    publishedAt: null,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+// 后端契约为倒序；夹具故意乱序返回，验证页面侧按 version 降序兜底排序。
+const VERSIONS = [
+  versionFixture({ id: 'ver-1', version: 1, status: 'published', publishedAt: '2026-12-02T08:00:00.000Z', changelog: '首版' }),
+  versionFixture({ id: 'ver-3', version: 3, status: 'draft', changelog: '第三次迭代' }),
+  versionFixture({ id: 'ver-2', version: 2, status: 'deprecated', changelog: '旧版' }),
+];
+
+function renderDetail() {
+  return render(
+    <MemoryRouter initialEntries={['/employees/emp-1']}>
+      <Routes>
+        <Route path="/employees/:id" element={<EmployeeDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.mocked(employeesApi.get).mockReset().mockResolvedValue(EMPLOYEE);
+  vi.mocked(employeesApi.listVersions).mockReset().mockResolvedValue(VERSIONS);
+  vi.mocked(employeesApi.publishVersion).mockReset().mockResolvedValue(VERSIONS[1]);
+  vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue([]);
+  useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('版本列表倒序', () => {
+  it('夹具乱序返回时，表格按版本号 3 → 2 → 1 降序渲染', async () => {
+    renderDetail();
+
+    await screen.findAllByText('第三次迭代');
+
+    const versionTags = Array.from(document.querySelectorAll('.ant-tag'))
+      .map((el) => el.textContent?.trim())
+      .filter((text): text is string => /^v\d+$/.test(text ?? ''));
+    expect(versionTags).toEqual(['v3', 'v2', 'v1']);
+  });
+});
+
+describe('发布二次确认', () => {
+  it('点「发布」只弹确认不发请求；取消不发；确认后才 publishVersion', async () => {
+    const spy = vi.spyOn(confirmModal, 'confirm');
+    renderDetail();
+
+    const publishButton = await screen.findByTestId('publish-version-button');
+    publishButton.click();
+
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    // 确认文案必须提示旧版本将被标记 deprecated
+    const content = String(spy.mock.calls[0][0].content);
+    expect(content).toMatch(/deprecated|旧版本/);
+    // 弹窗打开瞬间 publish 端点未被调用
+    expect(employeesApi.publishVersion).not.toHaveBeenCalled();
+
+    // 取消：不发请求
+    spy.mock.calls[0][0].onCancel?.();
+    expect(employeesApi.publishVersion).not.toHaveBeenCalled();
+
+    // 确认：才发 publish 请求，参数为员工 id + 选中草稿版本 id
+    await act(async () => {
+      await spy.mock.calls[0][0].onOk?.();
+    });
+    await waitFor(() => {
+      expect(employeesApi.publishVersion).toHaveBeenCalledTimes(1);
+    });
+    expect(employeesApi.publishVersion).toHaveBeenCalledWith('emp-1', 'ver-3');
+  });
+});

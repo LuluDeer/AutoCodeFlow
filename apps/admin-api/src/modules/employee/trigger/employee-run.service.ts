@@ -1,0 +1,182 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { In, Repository } from "typeorm";
+import { InjectQueue } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
+
+import { AgentSessionService } from "../../agent/runtime/agent-session.service";
+import {
+  AGENT_QUEUE_NAME,
+  type AgentJobData,
+} from "../../agent/runtime/agent.processor";
+import { AuditService } from "../../audit/audit.service";
+import { Employee } from "../entities/employee.entity";
+import { EmployeeVersion } from "../entities/employee-version.entity";
+import { EmployeeTrigger } from "../entities/employee-trigger.entity";
+import { Capability } from "../../capability/entities/capability.entity";
+
+/** 用户目标缺省文案（任务书 §3.5：`params.goal` 缺省「按岗位职责执行本次任务」）。 */
+const DEFAULT_GOAL = "按岗位职责执行本次任务";
+
+/**
+ * 切片 B：员工无人值守执行（一次 `employee_run`）。
+ *
+ * 流程（任务书 §3.5）：
+ *  1. 加载 employee + version；版本必须 `published`，`deprecated`（或残留 draft）
+ *     跳过并记 warn；
+ *  2. 校验 `capability_set` 每个 key 在能力表存在——任一不存在即本次执行失败
+ *     （fail-closed），不建会话；
+ *  3. 建 `kind="employee_run"` 会话：persona 走 context，用户目标走 `context.instruction`；
+ *  4. 入 `agent-jobs` 队列；
+ *  5. 写审计：`actor=employee:<id>`、`principal=system:employee_trigger`、
+ *     `capability=employee.run`（AuditService payload 无这几个字段，落 detail）。
+ *
+ * 审计走 @Optional 注入（同 EmployeeVersionService 先例）：单测缺席时降级为仅日志。
+ */
+@Injectable()
+export class EmployeeRunService {
+  private readonly logger = new Logger(EmployeeRunService.name);
+
+  constructor(
+    @InjectRepository(Employee)
+    private readonly employeeRepo: Repository<Employee>,
+    @InjectRepository(EmployeeVersion)
+    private readonly versionRepo: Repository<EmployeeVersion>,
+    @InjectRepository(Capability)
+    private readonly capabilityRepo: Repository<Capability>,
+    private readonly sessions: AgentSessionService,
+    @InjectQueue(AGENT_QUEUE_NAME)
+    private readonly queue: Queue<AgentJobData>,
+    @Optional()
+    private readonly audit: AuditService | null = null,
+  ) {}
+
+  /**
+   * 执行一条触发器。
+   *
+   * @returns `status=ran` 会话已建并入队；`status=skipped` 版本非 published，未发起执行。
+   */
+  async execute(
+    trigger: EmployeeTrigger,
+  ): Promise<{ status: "ran" | "skipped"; sessionId?: string }> {
+    const employee = await this.employeeRepo.findOne({
+      where: { id: trigger.employeeId },
+    });
+    if (!employee)
+      throw new NotFoundException(`员工 ${trigger.employeeId} 不存在`);
+
+    const version = await this.versionRepo.findOne({
+      where: { id: trigger.employeeVersionId },
+    });
+    if (!version)
+      throw new NotFoundException(`版本 ${trigger.employeeVersionId} 不存在`);
+
+    // 员工生命周期兜底（防御层）：archived/draft 员工一律跳过，不建会话、不入队、
+    // 不写审计。切片 A 归档路径会置触发器 enabled=false；这里兜住手工改库或未来
+    // 新增别的归档路径导致的空转，与现有 deprecated 版本跳过同口径 fail-closed。
+    if (employee.status !== "published") {
+      this.logger.warn(
+        `employee trigger ${trigger.id} skip: employee ${employee.id} ` +
+          `status=${employee.status} (not published)`,
+      );
+      return { status: "skipped" };
+    }
+
+    // 必须 published；deprecated 跳过并记 warn（不发起执行）。
+    if (version.status !== "published") {
+      this.logger.warn(
+        `employee trigger ${trigger.id} skip: version ${version.id} ` +
+          `status=${version.status} (not published)`,
+      );
+      return { status: "skipped" };
+    }
+
+    // 能力 key 全部存在（fail-closed）：任一不存在即本次执行失败，不建会话。
+    const capabilitySet = version.capabilitySet ?? [];
+    if (capabilitySet.length > 0) {
+      const existing = await this.capabilityRepo.find({
+        where: { key: In(capabilitySet) },
+      });
+      const known = new Set(existing.map((c) => c.key));
+      const missing = capabilitySet.filter((k) => !known.has(k));
+      if (missing.length > 0) {
+        throw new BadRequestException(`能力 key 不存在: ${missing.join(", ")}`);
+      }
+    }
+
+    const params = trigger.params ?? {};
+    const goal =
+      typeof params.goal === "string" && params.goal.trim()
+        ? params.goal.trim()
+        : DEFAULT_GOAL;
+
+    const session = await this.sessions.create({
+      kind: "employee_run",
+      triggerSource: "cron:employee_trigger",
+      createdBy: "system:employee_trigger",
+      title: `${employee.name} · 定时执行`,
+      context: {
+        employeeId: employee.id,
+        versionId: version.id,
+        triggerId: trigger.id,
+        // persona_prompt 走 context（rebuildMessages 原样拼进首条 system 消息）。
+        persona: version.personaPrompt,
+        instruction: goal,
+        capabilitySet,
+      },
+      // 无人值守会话：scope 保守为空，工具面由 employee_run 白名单（只读集）收窄。
+      scope: {},
+    });
+
+    await this.queue.add(
+      "run",
+      { sessionId: session.id, reason: "trigger:cron" },
+      { jobId: session.id, attempts: 1 },
+    );
+
+    await this.writeAudit({
+      resourceId: employee.id,
+      detail: {
+        actor: `employee:${employee.id}`,
+        principal: "system:employee_trigger",
+        capability: "employee.run",
+        sessionId: session.id,
+        versionId: version.id,
+        triggerId: trigger.id,
+        cronExpression: trigger.cronExpression,
+        timezone: trigger.timezone,
+      },
+    });
+
+    this.logger.log(
+      `employee_run session created: ${session.id} (employee=${employee.id})`,
+    );
+    return { status: "ran", sessionId: session.id };
+  }
+
+  private async writeAudit(payload: {
+    resourceId: string;
+    detail: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        action: "employee.run",
+        resource: "employee",
+        resourceId: payload.resourceId,
+        detail: payload.detail,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Audit write failed for employee.run: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+}

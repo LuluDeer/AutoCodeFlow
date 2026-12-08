@@ -1,0 +1,241 @@
+import { Test } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
+import { BadRequestException } from "@nestjs/common";
+import { Employee } from "../../entities/employee.entity";
+import { EmployeeVersion } from "../../entities/employee-version.entity";
+import { EmployeeTrigger } from "../../entities/employee-trigger.entity";
+import { Capability } from "../../../capability/entities/capability.entity";
+import { EmployeeRunService } from "../employee-run.service";
+import { AgentSessionService } from "../../../agent/runtime/agent-session.service";
+import { AuditService } from "../../../audit/audit.service";
+import {
+  SESSION_TOOL_ALLOWLIST,
+  ALL_AGENT_TOOL_SPECS,
+} from "../../../agent/tools/tool-registry";
+
+/**
+ * 切片 B：EmployeeRunService 单测（假仓储）。
+ * 覆盖任务书 §3.6 执行侧两条：
+ *  (d) 版本已 deprecated 时跳过执行（warn，不建会话、不入队）；
+ *  (e) capability_set 含不存在 key 时执行失败（fail-closed，不建会话）。
+ * 另断言 employee_run 白名单为纯只读集、无写/删除/触发类工具。
+ */
+
+const makeRepos = () => ({
+  employeeRepo: { findOne: jest.fn() },
+  versionRepo: { findOne: jest.fn() },
+  capabilityRepo: { find: jest.fn() },
+});
+
+describe("EmployeeRunService", () => {
+  let service: EmployeeRunService;
+  let repos: ReturnType<typeof makeRepos>;
+  let sessions: { create: jest.Mock };
+  let queue: { add: jest.Mock };
+  let audit: { log: jest.Mock };
+
+  const trigger: EmployeeTrigger = {
+    id: "trg-1",
+    employeeId: "emp-1",
+    employeeVersionId: "v1",
+    kind: "cron",
+    cronExpression: "*/2 * * * *",
+    timezone: "Asia/Shanghai",
+    params: { goal: "巡检日报" },
+    enabled: true,
+    nextRunAt: new Date(),
+    lastRunAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    version: null as never,
+    employee: null as never,
+  };
+
+  beforeEach(async () => {
+    repos = makeRepos();
+    sessions = { create: jest.fn(async () => ({ id: "sess-1" })) };
+    queue = { add: jest.fn(async () => undefined) };
+    audit = { log: jest.fn(async () => undefined) };
+
+    const module = await Test.createTestingModule({
+      providers: [
+        EmployeeRunService,
+        { provide: getRepositoryToken(Employee), useValue: repos.employeeRepo },
+        {
+          provide: getRepositoryToken(EmployeeVersion),
+          useValue: repos.versionRepo,
+        },
+        {
+          provide: getRepositoryToken(Capability),
+          useValue: repos.capabilityRepo,
+        },
+        { provide: AgentSessionService, useValue: sessions },
+        { provide: "BullQueue_agent-jobs", useValue: queue },
+        { provide: AuditService, useValue: audit },
+      ],
+    }).compile();
+    service = module.get(EmployeeRunService);
+  });
+
+  const seedEmployee = (over: Partial<Employee> = {}) =>
+    repos.employeeRepo.findOne.mockResolvedValue({
+      id: "emp-1",
+      name: "日报员工",
+      status: "published",
+      ...over,
+    } as Employee);
+
+  const seedVersion = (over: Partial<EmployeeVersion> = {}) =>
+    repos.versionRepo.findOne.mockResolvedValue({
+      id: "v1",
+      status: "published",
+      personaPrompt: "你是财务日报助手",
+      capabilitySet: ["browser"],
+      triggerConfig: [],
+      ...over,
+    } as EmployeeVersion);
+
+  it("(d) published 版本：建 employee_run 会话、入队、写审计（actor/principal/capability 落 detail）", async () => {
+    seedEmployee();
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    const result = await service.execute(trigger);
+
+    expect(result).toEqual({ status: "ran", sessionId: "sess-1" });
+    expect(sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "employee_run",
+        triggerSource: "cron:employee_trigger",
+        createdBy: "system:employee_trigger",
+        scope: {},
+        context: expect.objectContaining({
+          employeeId: "emp-1",
+          versionId: "v1",
+          persona: "你是财务日报助手",
+          instruction: "巡检日报",
+          capabilitySet: ["browser"],
+        }),
+      }),
+    );
+    expect(queue.add).toHaveBeenCalledWith(
+      "run",
+      { sessionId: "sess-1", reason: "trigger:cron" },
+      { jobId: "sess-1", attempts: 1 },
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "employee.run",
+        resource: "employee",
+        resourceId: "emp-1",
+        detail: expect.objectContaining({
+          actor: "employee:emp-1",
+          principal: "system:employee_trigger",
+          capability: "employee.run",
+          sessionId: "sess-1",
+        }),
+      }),
+    );
+  });
+
+  it("(d2) 版本 deprecated：跳过执行，不建会话、不入队、不写审计", async () => {
+    seedEmployee();
+    seedVersion({ status: "deprecated" });
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    const result = await service.execute(trigger);
+
+    expect(result).toEqual({ status: "skipped" });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(d3) 员工 archived：跳过执行，不建会话、不入队、不写审计", async () => {
+    seedEmployee({ status: "archived" });
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    const result = await service.execute(trigger);
+
+    expect(result).toEqual({ status: "skipped" });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(d4) 员工 draft：跳过执行，不建会话、不入队、不写审计", async () => {
+    seedEmployee({ status: "draft" });
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    const result = await service.execute(trigger);
+
+    expect(result).toEqual({ status: "skipped" });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(e) capability_set 含不存在 key：fail-closed 抛错，不建会话", async () => {
+    seedEmployee();
+    seedVersion({ capabilitySet: ["browser", "ghost_key"] });
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+
+    await expect(service.execute(trigger)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(e2) params.goal 缺省：用户目标回落「按岗位职责执行本次任务」", async () => {
+    seedEmployee();
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+    await service.execute({ ...trigger, params: {} });
+
+    const ctx = sessions.create.mock.calls[0][0].context;
+    expect(ctx.instruction).toBe("按岗位职责执行本次任务");
+  });
+
+  it("白名单：employee_run 为纯只读集，不含 write/delete/trigger 类工具", () => {
+    const allow = SESSION_TOOL_ALLOWLIST.employee_run;
+    expect(Array.isArray(allow)).toBe(true);
+    const byName = new Map(ALL_AGENT_TOOL_SPECS.map((t) => [t.name, t]));
+    for (const name of allow!) {
+      const spec = byName.get(name);
+      expect(spec?.tier).toBe("read");
+    }
+    // 显式禁名：写/删除/触发/审批类一个都不得出现。
+    const forbidden = [
+      "trigger_task",
+      "retry_execution",
+      "kill_execution",
+      "pause_task",
+      "resume_task",
+      "update_task",
+      "delete_application",
+      "delete_mutex_group",
+      "create_application",
+      "deploy_application",
+      "approve_deployment",
+    ];
+    for (const name of forbidden) {
+      expect(allow).not.toContain(name);
+    }
+  });
+});

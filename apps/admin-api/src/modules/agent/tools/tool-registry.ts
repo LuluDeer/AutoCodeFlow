@@ -1413,6 +1413,16 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     plan: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
       (t) => t.name,
     ), // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
+
+    /**
+     * 数字员工无人值守执行（切片 B，Phase 0）：纯只读，与 `ops_watch` 同集。
+     * 仓库当前不存在通知/发消息类工具（无 notify/send_message 条目），故不放
+     * 任何写操作、外发、删除类工具；有副作用的工具留待 Phase 1 接入
+     * human-in-the-loop 后再评估。
+     */
+    employee_run: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
+      (t) => t.name,
+    ),
   };
 
 /**

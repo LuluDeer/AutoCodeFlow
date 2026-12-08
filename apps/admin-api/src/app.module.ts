@@ -94,6 +94,8 @@ import { CapabilityModule } from "./modules/capability/capability.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
+// Phase 0 切片 A：数字员工实体与版本发布。
+import { EmployeeModule } from "./modules/employee/employee.module";
 
 @Module({
   imports: [
@@ -818,6 +820,7 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
     CapabilityModule,
     ImIdentityModule,
     CapabilityActivationModule,
+    EmployeeModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally
