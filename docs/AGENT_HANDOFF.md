@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 289 轮 · 审批闭环真机 L4 / 告警接线 / 并发与预算测试 / ask 策略来源修复）
+
+**一句话：R288 的三处新路径第一次被真浏览器走通（收件箱看到 pending → UI 批准 → 会话恢复重放 → 审计 success；UI 拒绝 → rejected）；L4 暴露的真缺陷「ask 在真实求值路径永不可达」已修——employee 策略层改由能力注册表治理决策产出；告警规则接线 43 条，守卫链 146/146。**
+
+- **真机 L4（`artifacts/verification/r289-l4-approval-20261209T112944Z/final-report.md`）**：真生产 bundle `81cfaf82…` + 真 `main.js` `a6fc0b69…` + Chromium + 隔离 PG（173 迁移）/Redis；Playwright **3/3 exit 0**，红对照 grant→403 **1 failed**（预期红）后字节还原重跑 3/3。T0 收件箱真 DOM 显示 2 张 `notify.send` pending；T1 真点「批准」→ `POST grant` 201 → PG `approval=consumed` / `tool_calls=ok` / 重放审计 `success`；T2 真点「拒绝」→ `rejected`。**边界**：传输是本地 stub、ask 审计行与部分桥接靠 seed，员工会话经真 API 创建（真 UI 无入口）——审批的查看/处置是真 L4，模型链路只到 L3。
+- **ask 策略来源修复（L4 发现的真实缺陷）**：`evaluateSystemEmployeeRun` 原先四层硬编码 allow，`ASK_PENDING_APPROVAL` 只被 mock 覆盖。现在 `employee` 层复用既有纯函数 `classifyCapabilityPermission(row,'write')`（ADR-040/041 口径），ask 自然产出；**注册来源守卫**：只有 `createdBy` 非空的真实注册行参与治理，无行/disabled/查询失败/裸 SQL 行回退 allow+warn（`details.policySource` 归因）。新真 PG e2e 4/4 + 6 份回归全绿；反证改回硬编码 allow → 1 failed/3 passed。
+- **告警接线**：`config/monitoring/alerts.yml` 新增 `autoflow-sweep` group 3 条（`AUTOFLOW_SWEEP_STALLED` / `AUTOFLOW_SWEEP_ERROR` / `AUTOFLOW_NODE_SWEEP_OFFLINE_STORM`）；停摆判据先排除 `leader_skipped`（follower 每 tick 也 +1，裸和恒非零），掉线风暴改 `1h increase >= 3`（原 `rate>0.05` 在每 tick +1 口径下不可达）。阅读版 `docs/observability/alerting-rules.yml` 同步；`test:alerts` **43 条**全绿、反证 1 处红后还原。
+- **测试硬化**：新增并发真 PG e2e 3/3（同 `(会话,工具,参数)` 并发两次 ask ⇒ 审批单**恰好 1 行**、两条审计行各自桥接同一 uuid、批准后只执行一次）；private 记忆补预算临界/UTF-16/端口失败/无 writeback；回填失败旁路 2 例。为避免 ratchet 红，把 TTL sweep 回填 2 例从顶格的 `agent-session.service.spec.ts` 拆到新 spec（原文件回到基线内），未改 baseline。
+- **验收（最终）**：`make check` 5/5；`check:precommit` **4/4**；`test:guards:chain` **146/146 / 20 批 / 284.7s**；8 份真 PG e2e **35/35**；`test:alerts` 43 条 / `check:metric-docs` / `check:docs` / `check-mutation-residue` / tz-wiring 全 exit 0。四套件：`test:api` 735 suites / **11527 passed**；`test:web` 535 files / 4277 passed；`test:node` 2511/14；`test:python` coverage 89.66%。**最高级别：第 4 级浏览器路径（模型/传输仍为 stub），ask 策略来源为第 3 级真 PG。**
+- **AI key 卫生**：本轮无 key 命中、无 `.env` diff、无残留容器/端口/schema；无 push。
+
+**R289 未收口 / 下一轮优先级**
+1. **DB 策略开关缺口（L4 发现）**：`agent-boundary.service.ts:626-640` 的 `agent.policy.*` 只认 `process.env`，DB `system_configs` 写入无效；应按 `AgentTriggerService` 先例改「DB 优先、env 兜底」并补真栈用例。默认 `dangerousRequiresApproval=true` 是 fail-closed，故本轮未阻断。
+2. **测试债**：`employee-run-thread-real-pg.e2e-spec.ts` 的 R287-C① 裸插 `capabilities` 行且不清理，泄漏到后续用例；注册来源守卫使其无害，但夹具应改唯一 key 或加清理。
+3. **ask 策略来源的存量**：`createdBy` 为空的能力行仍走过渡 allow；补齐 createdBy 才能纳入治理（不可逆点前置条件）。
+4. **L4 补齐**：真 LLM provider/SSE 传输（用户已授权本地 endpoint，key 不入 git）、真 UI 发起员工会话入口、移动端视口。
+5. **并发边界**：同一 toolCallId 并发插入的唯一键冲突未覆盖；多副本 leader 切换下指标分布未真机观测。
+
 ## 本次交接（2026-12-09 第 288 轮 · ask 接真审批 / 审计终态回填 / sweep 指标 / private 记忆入上下文）
 
 **一句话：Phase 1 最后三处「半接线」收口——`ASK_PENDING_APPROVAL` 从直接 deny 升级为真审批单（批准前零执行）；`audit_action.result_status/approval_id` 在 ok/error/deny/expire 四条路径回填；两个 leader sweep 接 Prometheus 计数；private 记忆只按服务端主体注入 Agent 上下文且对 system 主体 fail-closed。**
@@ -27,7 +45,7 @@
 
 **R288 未收口 / 下一轮优先级**
 1. **3b-4 真 UI 路径**：审批从挂起到人工批准再到自动恢复的浏览器 L4 未做；`result_status` 在审批工作台的展示也未接。
-2. **并发边界**：同员工同参并发建单时先到者独占 `approval_id`，后到者 expire 批量回填不可见（其执行终态仍由 persist 回填）；多副本 leader 切换下的 sweep 指标分布未实测。
+2. **并发边界（R289 实测修正）**：同 `(会话,工具,参数)` 并发调用共用一张审批单，两条审计行各自桥接同一审批 uuid（非「先到者独占」）；多副本 leader 切换下的 sweep 指标分布未实测。
 3. **私有记忆**：token 预算临界/UTF-16 边界只单测；未验证「Agent 不回写私有记忆」的负面路径；员工维度授权未在 `listPrivate` 前叠加 grant 门禁。
 4. **可观测性**：临时迁移登记仍靠人；`config/monitoring/alerts.yml` 未接新告警表达式（本轮只写文档）。
 5. **未覆盖细节**：见 `artifacts/verification/r288-verify-2026-12-09T10-49-12Z/90-uncovered-edges.md`（含原生 TS import、mutation-residue、docs 死链、size-caps 等已修项的历史记录）。

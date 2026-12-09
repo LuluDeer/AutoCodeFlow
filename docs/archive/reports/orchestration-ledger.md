@@ -2564,6 +2564,15 @@
 - 独立验收发现 4 缺陷（原生 TS import / 死链 / size 基线 / mutation-residue）均由 lead 修复；补 controller deny 回填单测 3/3。
 - 验收：`precommit` 4/4、`guards:chain` 146/146（393.8s）、真 PG 6 套件 28/28；最高 L3，未跑浏览器 L4。详见[第 288 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 308 — 2026-12-09（审批闭环真机 L4、告警接线、ask 策略来源修复）
+
+- 输入：`r289-l4-approval`、`r289-alerts`、`r289-test-hardening`、`r289-ask-policy-source`，显式新模型。
+- L4：真 bundle + 真 Chromium + 真 Nest/PG，收件箱 pending → 批准 → 重放 3/3；拒绝 → rejected；403 红对照有效。模型/SSE 仍 stub，故只到 L4 浏览器路径、L3 模型链路。
+- 真缺陷：employee 四层策略硬编码 allow 使 ask 永不可达；改为能力注册表治理决策 + 注册来源守卫，真 PG 4/4 + 6 回归全绿。
+- 告警：新增 3 条 sweep 规则（43 条全绿）；停摆判据排除 leader_skipped，风暴改 1h increase ≥3。
+- 测试硬化：并发审批 3/3、private 预算/负面路径、回填旁路；顶格 spec 拆分避免 ratchet 红。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（284.7s）、8 份真 PG 35/35、四套件全绿。详见[第 289 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
