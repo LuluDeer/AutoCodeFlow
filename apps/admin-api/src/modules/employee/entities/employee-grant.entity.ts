@@ -55,7 +55,7 @@ export class EmployeeGrant {
   })
   scopeJson: Record<string, unknown>;
 
-  /** `{ tokens, runs, minutes }`；Phase 1 只存不计量。 */
+  /** 配额（Phase 1 只存不计量）：{ 调用词元数, 运行次数, 分钟数 }。 */
   @Column({
     name: "quota",
     type: "jsonb",
