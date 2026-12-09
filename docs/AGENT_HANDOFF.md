@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 299 轮 · 会话授权当前策略一致性状态）
+
+**一句话：R296/R298 的授权面板不再只显示“库里还没过期”，而是逐行告诉操作者：在当前审批策略下它是否真的还能免审——`current / stale / unknown` 三态，`unknown` 绝不伪装成不可用或可用。**
+
+- **后端（`6f9026d48`）**：`GET /agent/sessions/:id/grants` 每行新增 `policyState` 与 `usable`。当前指纹只从既有 `AgentPolicySnapshotService.getSnapshot()` 取一次并用 `computeApprovalPolicyFingerprint` 计算；行指纹相等→`current/true`，不等或行指纹 NULL→`stale/false`，快照服务缺席→`unknown/null`（列表仍 200，不 503）。原始 `policyFingerprint` 仍不出域。
+- **前端**：`SessionGrantsPanel` 新增「策略状态」列——绿「当前策略有效」/ 橙「策略已变更，需重新审批」+ tooltip / 灰「无法确认（策略服务不可用）」；旧响应缺字段回落 `unknown`；撤销按钮不受状态影响（stale/unknown 仍可撤销，只是不显示为可用）。
+- **验收（lead 复跑）**：后端 policy-state spec **6/6**（三态纯函数 + controller 10 键投影 + 快照缺席 200）；面板 **9/9**（current/stale/unknown/旧响应回落 + 原撤销 6 例）；真栈 e2e **7/7**（新增 ⑦：快照指纹命中→current/true、哨兵→stale/false、NULL→stale/false，三行均无 `policyFingerprint` 自有键；临时 6 会话 0 残留）；`make check` 8/8、size-caps、api-i18n 2612、api-reference 299、i18n 全绿。
+- **边界**：① `unknown` 只在快照服务缺席时出现，正常 AppModule 不可达（有单测/装配证据）；② stale 行仍留在 `GET /grants` 里（供核对/撤销），不会自动隐藏或自动删除；③ 本状态是**读面派生**，不改变执行侧 consume 的 `policy_changed` 判定；④ 未做“策略变更后自动通知/自动清理 stale 授权”。
+
 ## 本次交接（2026-12-10 第 298 轮 · 会话级免审授权撤销闭环）
 
 **一句话：R296 只能看、不能收的 `aprs-` 会话级授权，现在可由管理员主动撤销；撤销落 `revoked` 终态 + `revokedBy/revokedAt` 留痕，原批准人 `decidedBy` 不被覆盖，后续同参免审立即失效，已发生调用不回滚。**

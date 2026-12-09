@@ -2643,6 +2643,13 @@
 - 前端：面板每行撤销 + 二次确认 + 409 reload；i18n 成对。
 - 验收：撤销 spec 9/9、面板 6/6、真栈 e2e 6/6（含撤销 ⑥）、make check 8/8、migration/symmetry/size/api/i18n/docs 全绿。提交 `fb4dbc4de`（develop 未 push）。
 
+### Round 318 — 2026-12-10（会话授权当前策略一致性状态）
+
+- 输入：`r299-grant-policy-state`（R298 撤销后的“是否仍可用”读面）。
+- 后端：grants 每行加 `policyState: current|stale|unknown`、`usable: boolean|null`；快照指纹只读一次，原始指纹不出域；快照缺席 unknown 且列表 200。
+- 前端：策略状态列（绿/橙+tooltip/灰），旧响应回落 unknown，撤销入口不受状态影响。
+- 验收：policy-state spec 6/6、面板 9/9、真栈 e2e 7/7、make check 8/8、size/api/i18n 全绿。提交 `6f9026d48`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
