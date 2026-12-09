@@ -153,6 +153,8 @@ describe("notify.send · employee_run 能力门禁", () => {
       projectId: null,
       capabilityKey: "notify.send",
       args: NOTIFY_ARGS,
+      // R287-A：executor 侧写唯一审计行，binder 侧不重复落审计。
+      audit: false,
     });
   });
 

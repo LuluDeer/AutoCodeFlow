@@ -65,6 +65,12 @@ import {
   createBoundaryOutcomeRecorder,
   type OutcomeRecorder,
 } from "./tool-executor.outcome-recorder";
+// R287-A（重试 slice A）：employee_run 副作用工具的统一求值门禁。只 import
+// 窄口类型 + 纯决策包装，不新增构造器参数（ctorParams 已在 size baseline 顶格）。
+import {
+  evaluateEmployeeRunTool,
+  type EmployeeRunEvaluator,
+} from "../../employee/evaluation/employee-run-tool-evaluator";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -257,6 +263,19 @@ export class ToolExecutorService implements AgentToolExecutor {
     @Inject(forwardRef(() => SopService))
     private readonly sops: SopService,
   ) {}
+
+  /**
+   * R287-A：employee_run 求值门禁的装配口（setter 而非 ctor——ctorParams 顶格 6）。
+   *
+   * 先例：`AgentRuntimeService.setToolExecutor` / `ToolBinderService.moduleRef`
+   * 都在 onModuleInit 注入。缺席即 fail-closed：所有 employee_run 非只读工具
+   * 在 boundary 通过之后被拒绝，绝不退化成「无门禁执行」。
+   */
+  private employeeEvaluator: EmployeeRunEvaluator | null = null;
+
+  setEmployeeEvaluator(evaluator: EmployeeRunEvaluator): void {
+    this.employeeEvaluator = evaluator;
+  }
 
   /** 本次会话可用的工具（白名单过滤后的定义，喂给 LLM）。 */
   async availableTools(session: AgentSession): Promise<AgentToolDefinition[]> {
@@ -616,6 +635,53 @@ export class ToolExecutorService implements AgentToolExecutor {
         truncated: false,
         needsApproval: true,
       };
+    }
+
+    // ── R287-A：employee_run 副作用工具统一求值门禁 ─────────────────
+    // 位置：boundary 放行之后、审批单领取与执行体之前。非 employee_run 与只读
+    // 工具逐字不变（求值包装内部亦做保险，但这里先挡掉绝大多数调用）。
+    // evaluator 缺失 / 未映射 / deny / ask ⇒ 复用既有 deniedRow + persist 路径，
+    // 返回拒绝观察文案，**不执行**任何执行体。
+    if (session.kind === "employee_run" && verdict.spec.tier !== "read") {
+      let decision: Awaited<ReturnType<typeof evaluateEmployeeRunTool>>;
+      try {
+        decision = await evaluateEmployeeRunTool(
+          this.employeeEvaluator,
+          session,
+          toolName,
+          verdict.spec.tier,
+          args,
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Employee run tool evaluation failed — failing closed: ` +
+            `session=${session.id} tool=${toolName} err=${msg}`,
+        );
+        const why = `${toolName}: 员工能力求值异常（fail-closed）：${msg}`;
+        await persist(
+          deniedRow(rowIds, verdict.spec.tier, this.sanitizeArgs(args), why),
+        );
+        return { content: `【调用被拒绝】${why}`, truncated: false };
+      }
+      if (!decision.allowed) {
+        await persist(
+          deniedRow(
+            rowIds,
+            verdict.spec.tier,
+            this.sanitizeArgs(args),
+            decision.reason,
+          ),
+        );
+        this.logger.warn(
+          `Employee run tool gated: session=${session.id} tool=${toolName} ` +
+            `reason=${decision.reason}`,
+        );
+        return {
+          content: `【调用被拒绝】${decision.reason}`,
+          truncated: false,
+        };
+      }
     }
 
     // ── 执行 ──

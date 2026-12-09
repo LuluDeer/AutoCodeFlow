@@ -1,4 +1,5 @@
 import { Module, OnModuleInit, Logger, forwardRef } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ConfigModule } from "@nestjs/config";
 import { BullModule, InjectQueue } from "@nestjs/bullmq";
@@ -75,6 +76,9 @@ import { AgentBoundaryService } from "./boundary/agent-boundary.service";
 import { ToolExecutorService } from "./tools/tool-executor.service";
 import { AgentApiClient } from "./tools/agent-api.client";
 import { ToolBinderService } from "./tools/tool-binder.service";
+// R287-A：employee_run 工具门禁的求值服务（只作 ModuleRef 解析 token，
+// 不 import EmployeeModule，保持 AgentModule 不被业务模块依赖的单向性）。
+import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { AiModule } from "../ai/ai.module";
 import { TaskModule } from "../task/task.module";
 import { TaskTemplateModule } from "../task-template/task-template.module";
@@ -215,6 +219,7 @@ export class AgentModule implements OnModuleInit {
   private readonly logger = new Logger(AgentModule.name);
 
   constructor(
+    private readonly moduleRef: ModuleRef,
     private readonly runtime: AgentRuntimeService,
     private readonly executor: ToolExecutorService,
     private readonly approvals: AgentApprovalsService,
@@ -252,6 +257,28 @@ export class AgentModule implements OnModuleInit {
       this.wakeup.probe.bind(this.wakeup),
     );
     this.runtime.setToolExecutor(this.executor);
+    // R287-A：employee_run 副作用工具门禁的求值服务注入（setter，非构造器）。
+    // EmployeeModule 在 AppModule 装配但 AgentModule 刻意不 import 它；经
+    // ModuleRef 惰性解析。解析失败只 warn 不抛（保持模块启动稳定），executor
+    // 侧拿到 null 后对所有 employee_run 非只读工具 fail-closed 拒绝。
+    let employeeEvaluator: EmployeeEvaluationService | null = null;
+    try {
+      employeeEvaluator =
+        this.moduleRef.get(EmployeeEvaluationService, { strict: false }) ??
+        null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `EmployeeEvaluationService 解析失败（employee_run 工具门禁将 fail-closed）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (employeeEvaluator) {
+      this.executor.setEmployeeEvaluator(employeeEvaluator);
+    } else {
+      this.logger.warn(
+        "EmployeeEvaluationService 未装配——employee_run 非只读工具将被门禁拒绝",
+      );
+    }
     this.runtime.setEventStream(this.eventStream);
     this.runtime.setDoomLoopGuard(this.doomLoop);
     // TOOLS-02：重放文案要知道审批单真实状态（已批准 → 提示重提执行）。

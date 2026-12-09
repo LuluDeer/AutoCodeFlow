@@ -1218,6 +1218,9 @@ export class ToolBinderService implements OnModuleInit {
       projectId,
       capabilityKey: "notify.send",
       args,
+      // R287-A：executor 侧已对同一调用写唯一一条 audit_action，binder 侧只做
+      // 纵深防御判定，不再重复落审计（一次调用一条）。
+      audit: false,
     });
     if (evaluation.decision !== "allow") {
       throw new Error(

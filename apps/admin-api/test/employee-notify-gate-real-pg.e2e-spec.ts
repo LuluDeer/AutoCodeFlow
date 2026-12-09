@@ -48,6 +48,8 @@ import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
+import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
+import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
@@ -123,6 +125,8 @@ const migrations = [
   new AddDigitalEmployeePhase1Tables1790000000211(),
   new CreateAuditAction1790000000212(),
   new AddThreadSessionCapabilities1790000000213(),
+  new AddEmployeeGrantSystemPrincipal1790000000215(),
+  new AddThreadSystemPrincipal1790000000217(),
 ];
 
 let admin: DataSource;
@@ -249,6 +253,19 @@ async function seedEmployee(opts: {
   await employeeRepo.update(
     { id: employeeId },
     { currentVersionId: versionId },
+  );
+  // R287-B：evaluateSystemEmployeeRun 读持久化 system grant；旧隐式 grant 已移除。
+  // 这里按此前隐式 grant 的口径 seed 一条空子集授权（projectId 作为 grant 资源边界），
+  // 保持本 spec 既有 allow/deny/scope 断言的语义。
+  await ds.query(
+    `INSERT INTO "employee_grant"
+       ("employee_id", "principal_kind", "principal_ref", "user_id",
+        "capability_subset", "scope_json", "status")
+     VALUES ($1, 'system', 'system:schedule', NULL, '[]'::jsonb, $2::jsonb, 'active')`,
+    [
+      employeeId,
+      JSON.stringify(opts.projectId ? { projects: [opts.projectId] } : {}),
+    ],
   );
   return { employeeId, versionId };
 }
@@ -515,7 +532,7 @@ describe("R286-A evaluateSystemEmployeeRun（真实 PG · 真 Nest service）", 
 });
 
 describe("R286-A ToolBinderService · notify.send 门禁（真 Nest + 真 PG + 假通知）", () => {
-  it("⑤ employee_run + E 不含 notify.send → 拒绝且零发送，audit_action 真行 deny", async () => {
+  it("⑤ employee_run + E 不含 notify.send → 拒绝且零发送，审计由 executor 侧统一落（此处零行）", async () => {
     const seeded = await seedEmployee({ capabilitySet: ["file.read"] });
     const sessionId = await seedSession({ employeeId: seeded.employeeId });
 
@@ -529,17 +546,12 @@ describe("R286-A ToolBinderService · notify.send 门禁（真 Nest + 真 PG + �
     ).rejects.toThrow(/员工能力求值拒绝（NOT_IN_EMPLOYEE）/);
 
     expect(notifications.notify).not.toHaveBeenCalled();
-    const rows = await auditRows(seeded.employeeId);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      principal_id: "system:schedule",
-      capability_id: "notify.send",
-      decision: "deny",
-      reason_code: "NOT_IN_EMPLOYEE",
-    });
+    // R287-A：binder 门禁传 audit:false，审计由 executor 侧唯一写入；
+    // 本组直调 binder 不经 executor，故此处应为零行。
+    expect(await auditRows(seeded.employeeId)).toHaveLength(0);
   });
 
-  it("⑥ employee_run + E 含 notify.send → allow 并经既有渠道发送；audit_action allow", async () => {
+  it("⑥ employee_run + E 含 notify.send → allow 并经既有渠道发送；审计由 executor 侧统一落（此处零行）", async () => {
     const seeded = await seedEmployee({
       capabilitySet: ["notify.send", "file.read"],
     });
@@ -553,14 +565,7 @@ describe("R286-A ToolBinderService · notify.send 门禁（真 Nest + 真 PG + �
 
     expect(res).toMatchObject({ ok: true, channels: [AlertChannel.EMAIL] });
     expect(notifications.notify).toHaveBeenCalledTimes(1);
-    const rows = await auditRows(seeded.employeeId);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      principal_id: "system:schedule",
-      capability_id: "notify.send",
-      decision: "allow",
-      reason_code: null,
-    });
+    expect(await auditRows(seeded.employeeId)).toHaveLength(0);
   });
 
   it("⑦ 非 employee_run（chat）→ 不调用 evaluator，发送行为不变", async () => {
