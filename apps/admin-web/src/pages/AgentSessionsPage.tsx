@@ -1309,9 +1309,6 @@ export default function AgentSessionsPage() {
                     ) : approvalsState === 'loading' ? (
                       <Text type="secondary">{t('agents.approvalsLoading')}</Text>
                     ) : <>
-                      {/* R301：信号取 pending 计数而非 approvals.length——后端 listForSession 不按 status 过滤，grant/deny 后单子仍在数组、长度不变，length 作信号不触发重拉；pending 数处置后减少、新单出现时增加。 */}
-                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} />
-                      <SessionGrantRevocationsPanel sessionId={detail.id} />
                       {approvalKey !== null && <Paragraph>
                         <Text>{visibleApprovals.length ? t('agents.approval.linked') : t('agents.approval.notFound')}</Text>{' '}
                         <Button type="link" size="small" onClick={() => selectTab('approvals')}>{t('agents.approval.showAll')}</Button>
@@ -1327,6 +1324,11 @@ export default function AgentSessionsPage() {
                         // R295：可派生单的操作列扩到 220（仅本次 / 本会话 / 拒绝三键），scroll.x 同步上调。
                         scroll={{ x: 1250 }}
                       /> : approvalKey === null && <Text type="secondary">{t('agents.approvalsEmpty')}</Text>}
+                      {/* R306：授权治理是次级信息，下沉到审批单**下方**——390px 首屏先给待办
+                          审批表，避免授权面板占满视口把审批行挤出（窄屏回归见 R305 交接）。
+                          R301：refreshToken 取 pending 计数而非 approvals.length（后者处置后长度不变）。 */}
+                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} />
+                      <SessionGrantRevocationsPanel sessionId={detail.id} />
                     </>,
                 },
                 {

@@ -345,6 +345,14 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     await expect(drawer.getByText('本会话生效的免审授权', { exact: true })).toBeVisible();
     await expect(drawer.getByText('策略已变更，需重新审批', { exact: true })).toBeVisible();
     await expect(drawer.getByText('当前策略有效', { exact: true })).toBeVisible();
+    // R306：授权治理是次级信息，面板必须在审批表**下方**。这条断言钉住信息层级——
+    // R305 的窄屏回归根因就是授权面板压在审批表上方，390px 首屏被它占满、审批行被挤出。
+    const approvalsTable = drawer.getByRole('table').first();
+    const tableBox = await approvalsTable.boundingBox();
+    const grantsTitleBox = await drawer.getByText('本会话生效的免审授权', { exact: true }).boundingBox();
+    expect(tableBox, '审批表应已渲染').not.toBeNull();
+    expect(grantsTitleBox, '授权面板标题应已渲染').not.toBeNull();
+    expect(grantsTitleBox!.y).toBeGreaterThan(tableBox!.y);
     // R303 入口只数 stale：stale 1 条 ⇒ 按钮文案带 (1)。
     const bulk = drawer.getByRole('button', { name: '撤销全部已失效（1）' });
     await expect(bulk).toBeVisible();

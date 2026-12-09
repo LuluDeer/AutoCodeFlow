@@ -91,12 +91,13 @@ describe('R302 · SessionGrantRevocationsPanel', () => {
     ]);
     render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
 
-    // 表头 5 列
-    expect(await screen.findByText('工具')).toBeTruthy();
-    expect(screen.getByText('审批键')).toBeTruthy();
-    expect(screen.getByText('原批准人')).toBeTruthy();
-    expect(screen.getByText('撤销人')).toBeTruthy();
-    expect(screen.getByText('撤销时间')).toBeTruthy();
+    // 表头 5 列。R306 给 Table 加了 `scroll.x`（窄屏横向滚动），antd 会额外渲染
+    // 一个 `height:0` 的测宽 div 复制表头文本 —— 按**列头角色**取，既不受该副产物
+    // 影响，也比按文本更贴近「用户看到一列表头」的语义。
+    expect(await screen.findByRole('columnheader', { name: '工具' })).toBeTruthy();
+    expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      '工具', '审批键', '原批准人', '撤销人', '撤销时间',
+    ]);
 
     const row1 = (await screen.findByText('task_restart')).closest('tr')!;
     // 审批键短码：前 8 位 + …

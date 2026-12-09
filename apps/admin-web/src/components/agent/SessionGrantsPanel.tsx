@@ -244,6 +244,9 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
         size="small"
         pagination={false}
         dataSource={sortedGrants}
+        // R306：390px 抽屉里 6 列（工具/摘要/批准人/到期/策略/操作）会把工具名
+        // 压成逐字竖排——交给横向滚动，列宽按内容估 880（对齐本页审批表 scroll.x 先例）。
+        scroll={{ x: 880 }}
         columns={[
           {
             title: t('agents.grants.col.tool'),

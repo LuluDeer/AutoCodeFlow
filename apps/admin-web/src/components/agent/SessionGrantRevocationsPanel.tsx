@@ -109,6 +109,9 @@ export default function SessionGrantRevocationsPanel({
         size="small"
         pagination={false}
         dataSource={state.rows}
+        // R306：390px 抽屉里 5 列会把工具名/审批键压成逐字竖排——横向滚动兜住，
+        // 列宽按内容估 760（审批键短码 + 两个用户名 + 时间）。
+        scroll={{ x: 760 }}
         columns={[
           {
             title: t('agents.grantRevocations.col.tool'),
