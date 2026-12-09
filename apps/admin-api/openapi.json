@@ -12909,10 +12909,10 @@
             "x-i18n-en": "Client version"
           },
           "deviceFingerprint": {
-            "description": "稳定设备指纹（IOPlatformUUID / MachineGuid），全局唯一",
+            "description": "稳定设备指纹（操作系统级硬件标识，全局唯一）",
             "maxLength": 128,
             "type": "string",
-            "x-i18n-en": "Stable device fingerprint (IOPlatformUUID / MachineGuid), globally unique"
+            "x-i18n-en": "Stable device fingerprint (OS-level hardware identifier, globally unique)"
           },
           "machineToken": {
             "description": "设备明文令牌；服务端只持久化 sha256 摘要，永不存明文",

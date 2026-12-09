@@ -2304,5 +2304,6 @@
   "当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize）": "Current user's private memories under an employee (optional q search, page/pageSize)",
   "内容关键词（trim 后空串视为未传）": "Content keyword (an empty string after trim is treated as absent)",
   "写一条仅当前用户可见的私人记忆": "Write a private memory visible only to the current user",
-  "删除自己的私人记忆（非本人统一 404）": "Delete one of your own private memories (404 uniformly for non-owners)"
+  "删除自己的私人记忆（非本人统一 404）": "Delete one of your own private memories (404 uniformly for non-owners)",
+  "稳定设备指纹（操作系统级硬件标识，全局唯一）": "Stable device fingerprint (OS-level hardware identifier, globally unique)"
 }

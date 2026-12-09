@@ -14,7 +14,7 @@ import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
 export class RegisterPersonalNodeDto {
   @ApiProperty({
     maxLength: 128,
-    description: "稳定设备指纹（IOPlatformUUID / MachineGuid），全局唯一",
+    description: "稳定设备指纹（操作系统级硬件标识，全局唯一）",
   })
   @IsString()
   @IsNotEmpty()

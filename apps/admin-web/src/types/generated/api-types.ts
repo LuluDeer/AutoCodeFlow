@@ -10237,7 +10237,7 @@ export interface components {
         RegisterPersonalNodeDto: {
             /** @description 客户端版本号 */
             clientVersion?: string;
-            /** @description 稳定设备指纹（IOPlatformUUID / MachineGuid），全局唯一 */
+            /** @description 稳定设备指纹（操作系统级硬件标识，全局唯一） */
             deviceFingerprint: string;
             /** @description 设备明文令牌；服务端只持久化 sha256 摘要，永不存明文 */
             machineToken: string;
