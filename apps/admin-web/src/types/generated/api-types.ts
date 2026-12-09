@@ -7488,6 +7488,13 @@ export interface components {
             expiryAt?: string;
             /** @description 收窄链父授权 ID */
             parentGrantId?: string;
+            /**
+             * @description 授权主体类别；缺省 user，system 主体仅 ADMIN 可创建
+             * @enum {string}
+             */
+            principalKind?: "user" | "system";
+            /** @description system 主体标识（如 system:schedule）；principalKind=system 时必填 */
+            principalRef?: string;
             /** @description 配额（Phase 1 只存不计量） */
             quota?: {
                 [key: string]: unknown;
@@ -7496,8 +7503,8 @@ export interface components {
             scopeJson?: {
                 [key: string]: unknown;
             };
-            /** @description 被授权使用者 ID（users.id，integer） */
-            userId: number;
+            /** @description 被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填 */
+            userId?: number;
         };
         CreateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
@@ -7997,6 +8004,13 @@ export interface components {
             id: string;
             /** @description 父授权 ID */
             parentGrantId?: string | null;
+            /**
+             * @description 授权主体类别
+             * @enum {string}
+             */
+            principalKind: "user" | "system";
+            /** @description system 主体标识；user 主体行为 NULL */
+            principalRef?: string | null;
             /** @description 配额 */
             quota: {
                 [key: string]: unknown;
@@ -8011,8 +8025,8 @@ export interface components {
             status: string;
             /** Format: date-time */
             updatedAt: string;
-            /** @description 被授权使用者 ID（users.id） */
-            userId: number;
+            /** @description 被授权使用者 ID（users.id）；system 主体行为 NULL */
+            userId?: number | null;
         };
         EmployeeListItemDto: {
             /** @description 岗位头像 URL */

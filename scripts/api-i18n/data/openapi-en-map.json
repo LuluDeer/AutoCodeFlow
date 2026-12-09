@@ -2305,5 +2305,11 @@
   "内容关键词（trim 后空串视为未传）": "Content keyword (an empty string after trim is treated as absent)",
   "写一条仅当前用户可见的私人记忆": "Write a private memory visible only to the current user",
   "删除自己的私人记忆（非本人统一 404）": "Delete one of your own private memories (404 uniformly for non-owners)",
-  "稳定设备指纹（操作系统级硬件标识，全局唯一）": "Stable device fingerprint (OS-level hardware identifier, globally unique)"
+  "稳定设备指纹（操作系统级硬件标识，全局唯一）": "Stable device fingerprint (OS-level hardware identifier, globally unique)",
+  "被授权使用者 ID（users.id）；system 主体行为 NULL": "Authorized user ID (users.id); NULL for system principals",
+  "授权主体类别": "Principal kind",
+  "system 主体标识；user 主体行为 NULL": "System principal identifier; NULL for user principals",
+  "授权主体类别；缺省 user，system 主体仅 ADMIN 可创建": "Principal kind; defaults to user, system principals can only be created by ADMIN",
+  "system 主体标识（如 system:schedule）；principalKind=system 时必填": "System principal identifier (e.g. system:schedule); required when principalKind=system",
+  "被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填": "Authorized user ID (users.id, integer); required when principalKind=user or omitted"
 }

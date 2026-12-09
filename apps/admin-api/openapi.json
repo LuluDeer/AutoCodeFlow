@@ -5525,6 +5525,20 @@
             "type": "string",
             "x-i18n-en": "Parent grant ID in the narrowing chain"
           },
+          "principalKind": {
+            "description": "授权主体类别；缺省 user，system 主体仅 ADMIN 可创建",
+            "enum": [
+              "user",
+              "system"
+            ],
+            "type": "string",
+            "x-i18n-en": "Principal kind; defaults to user, system principals can only be created by ADMIN"
+          },
+          "principalRef": {
+            "description": "system 主体标识（如 system:schedule）；principalKind=system 时必填",
+            "type": "string",
+            "x-i18n-en": "System principal identifier (e.g. system:schedule); required when principalKind=system"
+          },
           "quota": {
             "additionalProperties": true,
             "description": "配额（Phase 1 只存不计量）",
@@ -5538,14 +5552,11 @@
             "x-i18n-en": "Resource-level boundary (Phase 1 shape { projects, resources })"
           },
           "userId": {
-            "description": "被授权使用者 ID（users.id，integer）",
+            "description": "被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填",
             "type": "number",
-            "x-i18n-en": "Grantee user ID (users.id, integer)"
+            "x-i18n-en": "Authorized user ID (users.id, integer); required when principalKind=user or omitted"
           }
         },
-        "required": [
-          "userId"
-        ],
         "type": "object"
       },
       "CreateEmployeeVersionDto": {
@@ -6802,6 +6813,21 @@
             "type": "string",
             "x-i18n-en": "Parent grant ID"
           },
+          "principalKind": {
+            "description": "授权主体类别",
+            "enum": [
+              "user",
+              "system"
+            ],
+            "type": "string",
+            "x-i18n-en": "Principal kind"
+          },
+          "principalRef": {
+            "description": "system 主体标识；user 主体行为 NULL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "System principal identifier; NULL for user principals"
+          },
           "quota": {
             "additionalProperties": true,
             "description": "配额",
@@ -6828,15 +6854,16 @@
             "type": "string"
           },
           "userId": {
-            "description": "被授权使用者 ID（users.id）",
+            "description": "被授权使用者 ID（users.id）；system 主体行为 NULL",
+            "nullable": true,
             "type": "number",
-            "x-i18n-en": "Grantee user ID (users.id)"
+            "x-i18n-en": "Authorized user ID (users.id); NULL for system principals"
           }
         },
         "required": [
           "id",
           "employeeId",
-          "userId",
+          "principalKind",
           "capabilitySubset",
           "scopeJson",
           "quota",

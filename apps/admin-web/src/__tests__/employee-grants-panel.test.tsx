@@ -78,6 +78,8 @@ function grantFixture(overrides: Partial<EmployeeGrant> & Pick<EmployeeGrant, 'i
   return {
     employeeId: 'emp-1',
     parentGrantId: null,
+    principalKind: 'user',
+    principalRef: null,
     capabilitySubset: [],
     scopeJson: {},
     quota: {},
