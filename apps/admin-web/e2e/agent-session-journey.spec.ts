@@ -435,17 +435,26 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     // toast 如实报数，不是「看起来成功」。
     await expect(page.getByText('已撤销 1 条授权，跳过 0 条')).toBeVisible();
 
-    // 列表自动收口：stale 行消失、current 行仍在、批量入口消失（staleCount 归零）。
-    await expect(drawer.getByText('策略已变更，需重新审批')).toHaveCount(0);
-    await expect(drawer.getByText('当前策略有效', { exact: true })).toBeVisible();
-    await expect(drawer.getByText(STALE_TOOL, { exact: true })).toHaveCount(0);
-    await expect(drawer.getByText(CURRENT_TOOL, { exact: true })).toBeVisible();
+    // 列表自动收口：stale 行从**授权表**消失、current 行仍在、批量入口消失（staleCount 归零）。
+    // R308：撤销历史现在会立即刷新，被撤工具名会同时出现在下方历史表里 ⇒「消失」必须
+    // 限定在授权表内（按「策略状态」列头定位），否则会把自己刚写进历史的行当成残留。
+    const grantsTable = drawer.getByRole('table').filter({ hasText: '策略状态' }).first();
+    await expect(grantsTable).toBeVisible();
+    await expect(grantsTable.getByText('策略已变更，需重新审批')).toHaveCount(0);
+    await expect(grantsTable.getByText('当前策略有效', { exact: true })).toBeVisible();
+    await expect(grantsTable.getByText(STALE_TOOL, { exact: true })).toHaveCount(0);
+    await expect(grantsTable.getByText(CURRENT_TOOL, { exact: true })).toBeVisible();
     await expect(drawer.getByRole('button', { name: /撤销全部已失效/ })).toHaveCount(0);
 
-    // 撤销历史面板：本面板只在挂载时取数（antd 非激活页签保持挂载，切 tab 不会重拉），
-    // 故重载页面让抽屉与面板重新挂载、按最新内存态重新拉历史；断言本次撤销的业务键
-    // 出现在历史里、撤销人为 admin，且原因列展示填写的原因。
-    await page.reload();
+    // ── R308 撤销历史自动刷新（不再整页重载）────────────────────────────
+    // 历史面板挂在审批 tab 里、antd 非激活页签**保持挂载**：撤销成功后面板靠页面的
+    // `revocationRefreshToken` 就地重拉，切走再切回只是重新显示（不会重挂载、不会
+    // 重新发请求）。这里**不用 page.reload()**——整页重载也能让数据出现，但那是
+    // 「刷新就有了」，证明不了 token 生效；切 tab 回来即出现才是本轮要的证据。
+    await drawer.getByRole('tab', { name: /推理步骤/ }).click();
+    await expect(drawer.getByRole('tab', { name: /推理步骤/ })).toHaveAttribute('aria-selected', 'true');
+    await drawer.getByRole('tab', { name: /审批单/ }).click();
+    await expect(drawer.getByRole('tabpanel', { name: /审批单/ })).toBeVisible();
     await expect(drawer.getByText('撤销授权历史', { exact: true })).toBeVisible();
     // 三个业务键共享 `aprs-1fc…` 前 8 位短码，单行定位必须再用工具名消歧。
     const staleRow = drawer.getByRole('row')
@@ -483,8 +492,10 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     // 夹具侧留痕同样为 null（poll 等到 handler 跑完，避开 waitForRequest 竞态）。
     await expect.poll(() => api.singleRevokePosts).toEqual([{ raw: null }]);
 
-    // 再次重载让历史面板按最新状态重新取数；无原因的单行撤销在原因列渲染占位符 —。
-    await page.reload();
+    // R308：同样不重载——单行撤销成功后 token 再 bump 一次，历史面板就地重拉；
+    // 切走再切回让表格可见。无原因的单行撤销在原因列渲染占位符 —。
+    await drawer.getByRole('tab', { name: /推理步骤/ }).click();
+    await drawer.getByRole('tab', { name: /审批单/ }).click();
     await expect(drawer.getByText('撤销授权历史', { exact: true })).toBeVisible();
     const currentRow = drawer.getByRole('row')
       .filter({ hasText: shortKey(CURRENT_GRANT_KEY) })
@@ -492,12 +503,12 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     await expect(currentRow).toBeVisible();
     const currentReasonCell = currentRow.getByRole('cell').nth(4);
     await expect(currentReasonCell).toHaveText('—');
-    // 批量撤销的原因行在重载后仍在（历史是追加，不是被覆盖）。
+    // 批量撤销的原因行仍在（历史是追加，不是被覆盖）。
     const staleRowAfterReload = drawer.getByRole('row')
       .filter({ hasText: shortKey(STALE_GRANT_KEY) })
       .filter({ hasText: STALE_TOOL });
     await expect(staleRowAfterReload).toBeVisible();
-    expect(api.grantRevokePosts).toBe(1); // 刷新/切 tab 不得重放写请求
+    expect(api.grantRevokePosts).toBe(1); // 切 tab / 重拉不得重放写请求
   });
 
   test.describe('窄屏收件箱', { tag: '@narrow' }, () => {

@@ -43,6 +43,17 @@ interface SessionGrantsPanelProps {
    * 变化只重拉列表；**不把面板打回 loading**——在途请求 abort 后，旧表格保留到新数据回来。
    */
   refreshToken?: number;
+  /**
+   * R308 · 撤销动作已改变历史事实源时的通知（页面据此 bump 撤销历史面板的 refreshToken）。
+   *
+   * 调用时机（与「撤销是否真的发生」对齐，不谎报）：
+   * · 单行撤销：HTTP 成功，或 409（对方已撤——历史同样多了一条，必须同步）；
+   * · 批量撤销：HTTP 成功（`revokedCount` 为 0 也算，因为 skipped 可能已产生撤销行）；
+   * · 其它失败（非 409 / 抛错）：不调用——历史没变，不制造无谓重拉。
+   * 回调是**通知**：同步调用、不 await、不参与 toast / 本面板重拉逻辑；异常被吞掉，
+   * 不允许它把撤销流程打成失败。
+   */
+  onRevocationChanged?: () => void;
 }
 
 type GrantsState =
@@ -100,7 +111,11 @@ function RevokeReasonField({ reasonRef }: { reasonRef: MutableRefObject<string> 
   );
 }
 
-export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionGrantsPanelProps) {
+export default function SessionGrantsPanel({
+  sessionId,
+  refreshToken,
+  onRevocationChanged,
+}: SessionGrantsPanelProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<GrantsState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
@@ -139,6 +154,18 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
   /** R307：批量撤销原因输入值（独立 ref，不与单行串味）。 */
   const revokeStaleReasonRef = useRef<string>('');
 
+  /**
+   * R308：通知页面「撤销已发生」。同步、不阻塞、异常吞掉——通知失败不能让撤销
+   * 变失败，也不能打断本面板的 toast / 重拉。
+   */
+  const notifyRevocationChanged = (): void => {
+    try {
+      onRevocationChanged?.();
+    } catch {
+      // 页面侧通知异常与本面板无关：静默忽略，撤销结果照旧呈现。
+    }
+  };
+
   const handleRevoke = async (grant: AgentSessionGrant, reason?: string): Promise<void> => {
     if (revokingKey) return;
     // 方法缺失防御：测试替身常只 mock 面板读到的方法；不抛到渲染层，走失败提示。
@@ -152,12 +179,16 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
       await fn(sessionId, grant.approvalKey, reason);
       message.success(t('agents.grants.revokeOk', { tool: grant.toolName }));
       setReloadToken((n) => n + 1);
+      // R308：撤销已落库 ⇒ 通知页面刷新撤销历史面板（历史事实源已变）。
+      notifyRevocationChanged();
     } catch (err: unknown) {
       // 409：对方已撤 / 单据已变——如实跟进并刷新列表，不当成错误重试。
       const status = (err as { __status?: unknown } | null)?.__status;
       if (status === 409) {
         message.warning(t('agents.grants.revokeAlready'));
         setReloadToken((n) => n + 1);
+        // R308：他人已撤也是一条历史事实，历史面板同样需要同步。
+        notifyRevocationChanged();
       } else {
         // 其它失败：保留表格与按钮以便重试。
         message.error(t('agents.grants.revokeFailed'));
@@ -194,6 +225,9 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
     setRevokingStale(true);
     try {
       const res = await fn(sessionId, reason);
+      // R308：HTTP 成功即通知（`revokedCount=0` 也算——调用成功本身就是一次收口尝试，
+      // 历史面板按事实源重拉才不会停留在旧视图）。抛错走 catch，不通知。
+      notifyRevocationChanged();
       const revoked = res.revokedCount ?? 0;
       const skipped = res.skippedCount ?? 0;
       message.success(t('agents.grants.revokeStaleResult', { revoked, skipped }));

@@ -409,6 +409,7 @@ export default function AgentSessionsPage() {
   const [total, setTotal] = useState(0);
   const [backlogLoaded, setBacklogLoaded] = useState(0); // 积压端点实际补齐到行的条数
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0); // R198：待接管徽标的刷新信号
+  const [revocationRefreshToken, setRevocationRefreshToken] = useState(0); // R308：撤销历史面板的刷新信号（撤销成功后接管 bump）
   const [loading, setLoading] = useState(false);
   // UI-16：非静默加载（首屏/手动刷新/筛选变化）失败时记录错误并原位呈现；
   // B-14 的静默轮询失败仍保持静默（列表保留旧数据，不弹错误块刷屏）。
@@ -1326,9 +1327,11 @@ export default function AgentSessionsPage() {
                       /> : approvalKey === null && <Text type="secondary">{t('agents.approvalsEmpty')}</Text>}
                       {/* R306：授权治理是次级信息，下沉到审批单**下方**——390px 首屏先给待办
                           审批表，避免授权面板占满视口把审批行挤出（窄屏回归见 R305 交接）。
-                          R301：refreshToken 取 pending 计数而非 approvals.length（后者处置后长度不变）。 */}
-                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} />
-                      <SessionGrantRevocationsPanel sessionId={detail.id} />
+                          R301：refreshToken 取 pending 计数而非 approvals.length（后者处置后长度不变）。
+                          R308：撤销（单行成功/409、批量成功）后由授权面板回调 bump 历史面板信号——
+                          历史不再只在挂载时取数，切 tab 回来即是最新事实，不依赖整页重载。 */}
+                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} onRevocationChanged={() => setRevocationRefreshToken((n) => n + 1)} />
+                      <SessionGrantRevocationsPanel sessionId={detail.id} refreshToken={revocationRefreshToken} />
                     </>,
                 },
                 {

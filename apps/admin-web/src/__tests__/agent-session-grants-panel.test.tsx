@@ -488,3 +488,148 @@ describe('R307 · 撤销原因（可选，仅写审计）', () => {
     expect(batchSpy.mock.calls[0][1]).toBeUndefined();
   });
 });
+
+/**
+ * R308 · 撤销后自动刷新历史面板：授权面板只负责「通知」，从不亲自去拉历史。
+ *
+ * 断言的是**回调时序**而不是 DOM：页面拿这个信号 bump 撤销历史面板的 refreshToken，
+ * 历史面板据此重拉（该面板侧的 token→GET 由 revocations 测试覆盖，浏览器层由
+ * `agent-session-journey` 的「切 tab 即出现」用例覆盖）。口径要点：
+ * · 单行成功 与 409（他人已撤，历史同样多一条）都通知；
+ * · 其它失败（非 409）不通知——历史没变，不制造无谓重拉；
+ * · 批量 HTTP 成功即使 revokedCount=0 也通知；抛错不通知；
+ * · 通知只是通知：回调抛异常不得把撤销打成失败（toast 仍成功、列表仍重拉）。
+ */
+describe('R308 · 撤销后通知页面刷新历史面板', () => {
+  const batchButton = (): HTMLButtonElement =>
+    screen.getByRole('button', { name: /撤销全部已失效/ }) as HTMLButtonElement;
+
+  it('① 单行撤销成功 ⇒ onRevocationChanged 恰好 1 次，且不改变既有刷新/toast', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    vi.mocked(agentApi.revokeSessionGrant).mockResolvedValue({ ok: true } as never);
+    const onChanged = vi.fn();
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('task_restart');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('task_restart'));
+    // 既有「面板自己重拉」不受影响：listSessionGrants 从 1 次变 2 次
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
+  });
+
+  it('② 单行 409（他人已撤）⇒ 也通知：历史事实源已经变了', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    vi.mocked(agentApi.revokeSessionGrant).mockRejectedValue({
+      __status: 409,
+      message: 'AGENT_APPROVAL_ALREADY_DECIDED',
+    });
+    const onChanged = vi.fn();
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('task_restart');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.warning)).toHaveBeenCalledWith(expect.stringContaining('已被撤销或状态已变更'));
+  });
+
+  it('③ 单行非 409 失败 ⇒ 不通知（历史没变，不制造无谓重拉）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    vi.mocked(agentApi.revokeSessionGrant).mockRejectedValue({ __status: 500, message: 'boom' });
+    const onChanged = vi.fn();
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('task_restart');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(vi.mocked(message.error)).toHaveBeenCalled());
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('④ 批量成功但 revokedCount=0 ⇒ 仍通知（契约：HTTP 成功即通知）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    vi.mocked(agentApi.revokeStaleSessionGrants).mockResolvedValue(
+      staleResult({ revokedCount: 0, skippedCount: 0 }) as never,
+    );
+    const onChanged = vi.fn();
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('已撤销 0 条授权'));
+  });
+
+  it('⑤ 批量抛错（503）⇒ 不通知', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    vi.mocked(agentApi.revokeStaleSessionGrants).mockRejectedValue({
+      __status: 503,
+      message: 'DEPENDENCY_UNAVAILABLE',
+    });
+    const onChanged = vi.fn();
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(vi.mocked(message.error)).toHaveBeenCalledWith(expect.stringContaining('批量撤销失败')));
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('⑥ 回调抛异常 ⇒ 撤销仍成功（不把通知异常当成撤销失败）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    vi.mocked(agentApi.revokeSessionGrant).mockResolvedValue({ ok: true } as never);
+    const onChanged = vi.fn(() => { throw new Error('page callback boom'); });
+
+    render(<SessionGrantsPanel sessionId="s-wait" onRevocationChanged={onChanged} />);
+    await screen.findByText('task_restart');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('task_restart'));
+    expect(vi.mocked(message.error)).not.toHaveBeenCalled();
+  });
+
+  it('⑦ 未传回调 ⇒ 撤销照旧成功（可选 prop，不强制页面接线）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    vi.mocked(agentApi.revokeSessionGrant).mockResolvedValue({ ok: true } as never);
+
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('task_restart');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(vi.mocked(message.success)).toHaveBeenCalled());
+    expect(vi.mocked(message.error)).not.toHaveBeenCalled();
+  });
+});

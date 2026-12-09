@@ -188,3 +188,71 @@ describe('R307 · 撤销原因列', () => {
     expect(headers).toEqual(['工具', '审批键', '原批准人', '撤销人', '撤销原因', '撤销时间']);
   });
 });
+
+/**
+ * R308 · 外部刷新信号：撤销成功后页面 bump `refreshToken`，历史面板就地重拉。
+ *
+ * 这是「撤销 → 历史立即出现」不依赖整页重载的关键一环（浏览器层由
+ * `agent-session-journey` 的「切 tab 即出现」用例覆盖）。
+ */
+describe('R308 · refreshToken 触发重拉', () => {
+  it('① token 0→1 ⇒ 第二次 GET，新行按最新事实源渲染（旧行消失）', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations)
+      .mockResolvedValueOnce([revocationOf({ auditId: 301, toolName: 'tool_old' })])
+      .mockResolvedValueOnce([
+        revocationOf({ auditId: 301, toolName: 'tool_old' }),
+        revocationOf({ auditId: 302, toolName: 'tool_new', reason: '浏览器验收：策略收紧' }),
+      ]);
+    const { rerender } = render(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={0} />);
+    await screen.findByText('tool_old');
+    expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1);
+
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={1} />);
+
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('tool_new')).toBeTruthy();
+    // 追加语义：旧行仍在（历史不会被新结果覆盖）
+    expect(screen.getByText('tool_old')).toBeTruthy();
+    expect(screen.getByText('浏览器验收：策略收紧')).toBeTruthy();
+  });
+
+  it('② token 不变（同值 rerender / 省略 prop 等价 0）⇒ 不重复请求', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockResolvedValue([revocationOf()]);
+    const { rerender } = render(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={3} />);
+    await screen.findByText('task_restart');
+
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={3} />);
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={3} />);
+    expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1);
+
+    // `refreshToken` 缺省即 0：0 → 省略 prop 是**同一个值**，不应触发重拉。
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={0} />);
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+    expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2);
+  });
+
+  it('③ 重拉失败 ⇒ 落到错误态（读不到 ≠ 没有撤销），不保留旧表格冒充最新', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations)
+      .mockResolvedValueOnce([revocationOf()])
+      .mockRejectedValueOnce(new Error('boom'));
+    const { rerender } = render(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={0} />);
+    await screen.findByText('task_restart');
+
+    rerender(<SessionGrantRevocationsPanel sessionId="s-wait" refreshToken={1} />);
+
+    expect(await screen.findByText('撤销记录读取失败')).toBeTruthy();
+    expect(screen.queryByText('task_restart')).toBeNull();
+  });
+
+  it('④ 换会话（sessionId 变化）与 token 同时变 ⇒ 只按新会话拉一次，不串会话数据', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockResolvedValue([revocationOf()]);
+    const { rerender } = render(<SessionGrantRevocationsPanel sessionId="s-1" refreshToken={0} />);
+    await screen.findByText('task_restart');
+
+    rerender(<SessionGrantRevocationsPanel sessionId="s-2" refreshToken={1} />);
+
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(agentApi.listSessionGrantRevocations).mock.calls[1][0]).toBe('s-2');
+  });
+});

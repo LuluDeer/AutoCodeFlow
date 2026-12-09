@@ -27,6 +27,10 @@ import type { AgentApproval, AgentSession, AgentToolCall } from '../api/agent';
 vi.mock('../api/agent', () => ({
   agentApi: {
     listSessionGrants: vi.fn().mockResolvedValue([]),
+    // R308：授权面板的撤销入口与「撤销历史」面板（页面接线用例要用）。
+    revokeSessionGrant: vi.fn(),
+    revokeStaleSessionGrants: vi.fn(),
+    listSessionGrantRevocations: vi.fn().mockResolvedValue([]),
     list: vi.fn(),
     detail: vi.fn(),
     resume: vi.fn(),
@@ -749,5 +753,70 @@ describe('审批单深链', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看此会话的全部审批单' }));
     await screen.findByRole('button', { name: /批\s*准/ });
     expect(agentApi.grantApproval).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * R308 · 页面级接线：撤销成功后，撤销历史面板拿到**新 token** 就地重拉。
+ *
+ * 这里只钉「页面把两个面板接上了」这件事（回调 → state → prop），不复制面板内部
+ * 判定逻辑（那由两个面板自己的单测覆盖），也不做脆弱的 DOM 结构断言：
+ * 断言对象是 `listSessionGrantRevocations` 的调用次数 1 → 2。
+ */
+describe('R308：撤销成功 ⇒ 撤销历史面板自动重拉（页面接线）', () => {
+  const grantOf = () => ({
+    approvalKey: 'aprs-s-wait-1700000000000',
+    toolName: 'task_restart',
+    argsDigest: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    decidedBy: 'admin',
+    decidedAt: '2026-01-01T00:01:00Z',
+    expiresAt: '2026-01-02T00:00:00Z',
+    createdAt: '2026-01-01T00:00:00Z',
+    reason: '派生免审',
+    policyState: 'current' as const,
+    usable: true,
+  });
+
+  it('单行撤销成功 ⇒ refreshToken 0→1 ⇒ 历史面板第二次取数（无整页重载）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockReset().mockResolvedValue([grantOf()] as never);
+    vi.mocked(agentApi.listSessionGrantRevocations).mockReset().mockResolvedValue([]);
+    vi.mocked(agentApi.revokeSessionGrant).mockReset().mockResolvedValue({ ok: true } as never);
+
+    renderPage();
+    await openDetail('s-wait');
+    await openApprovalsTab();
+
+    // 首次挂载取数
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1));
+
+    // 授权面板里的「撤销」入口（antd 两字按钮插空格 ⇒ 正则收敛）
+    const revokeBtn = (await screen.findAllByRole('button', { name: /撤\s*销/ }))[0];
+    await act(async () => { fireEvent.click(revokeBtn); });
+    await clickConfirmOk();
+
+    await waitFor(() => expect(agentApi.revokeSessionGrant).toHaveBeenCalledTimes(1));
+    // 页面 bump token ⇒ 历史面板重拉；不重载、不重挂载
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+  });
+
+  it('撤销失败（非 409）⇒ 历史面板不重拉（历史没变，不制造无谓请求）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockReset().mockResolvedValue([grantOf()] as never);
+    vi.mocked(agentApi.listSessionGrantRevocations).mockReset().mockResolvedValue([]);
+    vi.mocked(agentApi.revokeSessionGrant).mockReset().mockRejectedValue({ __status: 500, message: 'boom' });
+
+    renderPage();
+    await openDetail('s-wait');
+    await openApprovalsTab();
+
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1));
+
+    const revokeBtn = (await screen.findAllByRole('button', { name: /撤\s*销/ }))[0];
+    await act(async () => { fireEvent.click(revokeBtn); });
+    await clickConfirmOk();
+
+    await waitFor(() => expect(agentApi.revokeSessionGrant).toHaveBeenCalledTimes(1));
+    // 给一点时间让潜在的错误回调落地，再断言仍是 1 次
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1);
   });
 });

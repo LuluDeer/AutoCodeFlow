@@ -28,6 +28,11 @@ const { Text, Paragraph } = Typography;
 interface SessionGrantRevocationsPanelProps {
   sessionId: string;
   className?: string;
+  /**
+   * R308：外部刷新信号。递增即重拉（撤销/批量撤销成功后由页面 bump），
+   * 使「撤销 → 历史出现」不依赖整页重载；不变不重复请求（默认 0）。
+   */
+  refreshToken?: number;
 }
 
 type RevocationsState =
@@ -49,6 +54,7 @@ function approvalKeyShort(key: string | null | undefined, dash: string): string 
 export default function SessionGrantRevocationsPanel({
   sessionId,
   className,
+  refreshToken = 0,
 }: SessionGrantRevocationsPanelProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<RevocationsState>({ status: 'loading' });
@@ -75,7 +81,10 @@ export default function SessionGrantRevocationsPanel({
     const ac = new AbortController();
     void load(ac.signal);
     return () => ac.abort();
-  }, [load, reloadToken]);
+    // R308：refreshToken 变化即重拉（撤销成功后页面 bump）；effect 重跑时 abort 上一次
+    // 在途请求 ⇒ 先发后至的旧响应不会覆盖新数据（沿用本文件既有 AbortController 口径，
+    // 未新增依赖）。reloadToken 是面板内「重试」按钮的独立信号，两者互不替代。
+  }, [load, reloadToken, refreshToken]);
 
   const dash = t('agents.grantRevocations.dash');
 
