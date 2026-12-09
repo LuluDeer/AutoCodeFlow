@@ -6055,6 +6055,8 @@ export interface components {
             usable: boolean | null;
         };
         AgentSessionGrantRevokeResponseDto: {
+            /** @description Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort) */
+            auditRecorded: boolean;
             /** @description 被撤销的会话级授权快照；成功时返回 */
             grant?: components["schemas"]["AgentSessionGrantRevokedDto"];
             /** @description 撤销是否成功落库（true = 该会话级授权已被收回） */

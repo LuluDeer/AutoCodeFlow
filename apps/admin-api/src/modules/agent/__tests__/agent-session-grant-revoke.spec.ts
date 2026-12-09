@@ -294,6 +294,9 @@ describe("R298-A · 控制器装配层：归属 / 存在性 / 范围校验", () 
         revokedBy: "alice",
         revokedAt: NOW,
       },
+      // R300-A：harness 未装配 audit（定位参数末尾缺席）⇒ auditRecorded=false，
+      // 撤销仍 2xx。
+      auditRecorded: false,
     });
     expect(approvals.revokeSessionGrant).toHaveBeenCalledWith(KEY, "alice");
   });

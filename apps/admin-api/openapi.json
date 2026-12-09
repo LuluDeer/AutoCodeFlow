@@ -1519,6 +1519,10 @@
       },
       "AgentSessionGrantRevokeResponseDto": {
         "properties": {
+          "auditRecorded": {
+            "description": "Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort)",
+            "type": "boolean"
+          },
           "grant": {
             "allOf": [
               {
@@ -1535,7 +1539,8 @@
           }
         },
         "required": [
-          "ok"
+          "ok",
+          "auditRecorded"
         ],
         "type": "object"
       },

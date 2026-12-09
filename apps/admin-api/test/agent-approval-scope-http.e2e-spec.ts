@@ -13,9 +13,11 @@
  *  ④ `GET /agent/sessions/:id/approvals`：`stop_deployment` → `sessionGrantEligible=true`，
  *     `notify.send` → `false`；
  *  ⑤ 鉴权（低成本附带）：无 token → 401；普通 USER → 403；
- *  ⑥ R298 撤销：ADMIN `POST /grants/:key/revoke` → 派生行翻 `revoked`、落
+ *  ⑥ R298/R300 撤销：ADMIN `POST /grants/:key/revoke` → 派生行翻 `revoked`、落
  *     `revokedAt`/`revokedBy` 且**不覆盖原 `decidedBy`**；GET grants 不再返回；
- *     重复撤销 → 409 `AGENT_APPROVAL_ALREADY_DECIDED`。
+ *     重复撤销 → 409 `AGENT_APPROVAL_ALREADY_DECIDED`；撤销成功 best-effort 落
+ *     一条 `audit_logs`（`action=agent.session_grant.revoke`），响应 `auditRecorded=true`，
+ *     经 `GET /audit?action=…&resourceId=<aprs- key>&pageSize=5` 回读核对字段与脱敏口径。
  *  ⑦ R299 策略一致性三态（真栈）：先取 ADMIN 快照 `fingerprint`，独立临时会话
  *     seed 三条 active 会话级授权——指纹命中当前策略 → `current`/`usable=true`；
  *     指纹为哨兵（必然不等）→ `stale`/`usable=false`；指纹 NULL（历史旧单口径）
@@ -43,6 +45,7 @@ import request from "supertest";
 import { DataSource } from "typeorm";
 
 import { createTestApp, loginAsAdmin } from "./helpers/app.helper";
+import { AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION } from "../src/modules/agent/runtime/agent-approvals.service";
 
 jest.setTimeout(120_000);
 
@@ -587,6 +590,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     expect(body.grant.status).toBe("revoked");
     expect(body.grant.revokedBy).toBe(adminUsername);
     expect(Number.isFinite(Date.parse(body.grant.revokedAt))).toBe(true);
+    // R300-A：真栈装配了 AuditService，撤销成功后审计必须已落库（best-effort 标记）。
+    expect(body.auditRecorded).toBe(true);
 
     // DB 直查：status=revoked、revokedAt 非空、revokedBy=admin；decidedBy 仍是原批准人。
     const row = await db.query(
@@ -624,6 +629,60 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       `[approval-scope-http] ⑥ repeatRevoke body=${JSON.stringify(again.body)}`,
     );
     expect(again.body?.errorCode).toBe("AGENT_APPROVAL_ALREADY_DECIDED");
+
+    // R300-A：回读审计行核对落库口径。audit_logs 是 append-only，本用例不清表；
+    // 过滤器只绑本次 runId 唯一的 aprs- key，不做「全库总数恰好 1 条」口径断言。
+    const auditRes = await request(app.getHttpServer())
+      .get(
+        `/audit?action=${encodeURIComponent(AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION)}&resourceId=${encodeURIComponent(key)}&pageSize=5`,
+      )
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(auditRes.status).toBe(200);
+    const auditPayload = auditRes.body?.data ?? auditRes.body;
+    const auditRows: Record<string, unknown>[] = Array.isArray(auditPayload)
+      ? auditPayload
+      : (auditPayload?.data ?? []);
+    console.log(
+      `[approval-scope-http] ⑥ audit filters=${JSON.stringify({ action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION, resourceId: key, pageSize: 5 })} filteredRows=${auditRows.length}`,
+    );
+
+    const auditRow = auditRows.find((r) => r.resourceId === key) as
+      Record<string, unknown> | undefined;
+    // 拿不到该行：先把脱敏响应打到日志再判断，不靠放宽过滤器掩盖。
+    if (!auditRow) {
+      console.log(
+        `[approval-scope-http] ⑥ audit rows(脱敏)=${JSON.stringify(auditRows)}`,
+      );
+    }
+    expect(auditRow).toBeTruthy();
+
+    expect(auditRow.action).toBe(AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION);
+    expect(auditRow.username).toBe(adminUsername);
+    expect(auditRow.result).toBe("success");
+    expect(auditRow.resource).toBe("agent_session_grant");
+
+    const detail = (auditRow.detail ?? {}) as Record<string, unknown>;
+    expect(detail.sessionId).toBe(sid);
+    expect(detail.toolName).toBe("stop_deployment");
+    expect(detail.originalDecidedBy).toBe(originalApprover);
+    expect(detail.revokedBy).toBe(adminUsername);
+    expect(typeof detail.revokedAt === "string").toBe(true);
+    expect(Number.isFinite(Date.parse(String(detail.revokedAt)))).toBe(true);
+    const detailRevokedAt = Date.parse(String(detail.revokedAt));
+    const grantRevokedAt = Date.parse(String(body.grant.revokedAt));
+    expect(Math.abs(detailRevokedAt - grantRevokedAt)).toBeLessThanOrEqual(
+      1_000,
+    );
+
+    // detail 不得带出域敏感字段 / 原始参数摘要。
+    const detailSerialized = JSON.stringify(detail);
+    expect(detailSerialized).not.toContain("preview");
+    expect(detailSerialized).not.toContain("argsDigest");
+    expect(detailSerialized).not.toContain("policyFingerprint");
+    expect(detailSerialized).not.toContain(digestRevoke);
+    expect(detailSerialized).not.toContain(fpRevoke);
+
+    console.log(`[approval-scope-http] ⑥ auditRow=${JSON.stringify(auditRow)}`);
   });
 
   it("⑦ R299 策略一致性三态（真栈）：current/true、哨兵 stale/false、NULL 指纹 stale/false", async () => {

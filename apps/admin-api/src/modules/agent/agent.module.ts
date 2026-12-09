@@ -6,6 +6,9 @@ import { BullModule, InjectQueue } from "@nestjs/bullmq";
 // R305：TelemetryOptinService 的总闸读 SystemConfigService（DB 动态开关，非 env）。
 // SystemConfigModule 只依赖 TypeOrmModule，与 AgentModule 无循环依赖。
 import { SystemConfigModule } from "../config/config.module";
+// R300-A：撤销会话级免审授权写通用 append-only `audit_logs`。只取 `AuditService`；
+// AuditModule 只依赖 TypeOrm/Config/LeaderGate，不回指 AgentModule ⇒ 无环。
+import { AuditModule } from "../audit/audit.module";
 import type { Queue } from "bullmq";
 
 import { AgentSession } from "./entities/agent-session.entity";
@@ -140,6 +143,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     NotificationModule,
     // P5/P6: SOP 工具体（ToolBinder 绑定 sop_* 到 SopService）。
     forwardRef(() => SopModule),
+    // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
+    AuditModule,
   ],
   controllers: [AgentController, AgentInteractionController],
   providers: [

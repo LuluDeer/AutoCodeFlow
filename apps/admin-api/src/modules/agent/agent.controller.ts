@@ -49,7 +49,10 @@ import { AgentApprovalsService } from "./runtime/agent-approvals.service";
 import {
   computeApprovalPolicyFingerprint,
   classifyGrantPolicyState,
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
 } from "./runtime/agent-approvals.service";
+// R300-A：撤销结果回写通用 append-only 审计（best-effort，缺席/失败不影响撤销落库）。
+import { AuditService } from "../audit/audit.service";
 // R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
 import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
@@ -353,6 +356,16 @@ export class AgentController {
      */
     @Optional()
     private readonly policySnapshot?: AgentPolicySnapshotService | null,
+    /**
+     * R300-A：通用审计写入口（撤销会话级免审授权落 `audit_logs`）。
+     *
+     * ⚠️ **必须继续追加在构造器末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/
+     * R327/N8/R283-C/R292 多次教训）：既有 20+ spec 用**定位参数**装配本 controller，
+     * 插在中间会让它们整体错位。生产里 Nest 由 AgentModule 注入 AuditService；
+     * 单测缺席时撤销仍 2xx，只是不写审计（best-effort，审计失败不回滚撤销）。
+     */
+    @Optional()
+    private readonly audit?: AuditService | null,
   ) {}
 
   /**
@@ -1345,6 +1358,38 @@ export class AgentController {
       // 不回 200 空信封。
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
+    // R300-A：撤销已落库，审计 best-effort——缺席或写失败都仍回 2xx，不回滚撤销；
+    // 404/409 失败路径不会走到这里（前置校验已抛）。detail 只放脱敏核对字段，
+    // 不含 preview / argsDigest / policyFingerprint / 原始参数 / 密钥。
+    let auditRecorded = false;
+    try {
+      // 缺席 = 生产装配异常：撤销照常生效，但必须在日志里留痕，否则「审计静默缺失」
+      // 无从发现。
+      if (!this.audit) throw new Error("AuditService unavailable");
+      await this.audit.log({
+        userId: user.id,
+        username: user.username,
+        action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+        resource: "agent_session_grant",
+        resourceId: approvalKey,
+        detail: {
+          sessionId: session.id,
+          toolName: row.toolName,
+          approvalKey,
+          originalDecidedBy: row.decidedBy,
+          revokedBy: row.revokedBy,
+          revokedAt: row.revokedAt?.toISOString() ?? null,
+        },
+        result: "success",
+      });
+      auditRecorded = true;
+    } catch (err) {
+      this.logger.error(
+        `Agent session grant revoke audited failed: approval=${approvalKey} ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+    }
     return {
       ok: true,
       grant: {
@@ -1353,6 +1398,7 @@ export class AgentController {
         revokedBy: row.revokedBy,
         revokedAt: row.revokedAt,
       },
+      auditRecorded,
     };
   }
 
